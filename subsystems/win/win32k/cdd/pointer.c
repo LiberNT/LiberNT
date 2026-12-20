@@ -322,8 +322,10 @@ static VOID
 RcddClearPointerExclude(
    IN RECTL *prcl)
 {
+   static const RECTL NoExclusion = { -1, -1, -1, -1 };
+
    if (prcl != NULL)
-      prcl->left = prcl->top = prcl->right = prcl->bottom = -1;
+      *prcl = NoExclusion;
 }
 
 VOID

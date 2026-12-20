@@ -163,6 +163,7 @@ list(APPEND SOURCE
     LoadImage.c
     LoadImageGCC.c
     LookupIconIdFromDirectoryEx.c
+    LowColorModes.c
     LowLevelHooks.c
     MainDisplaySettings.c
     MaximizedCaptionClick.c

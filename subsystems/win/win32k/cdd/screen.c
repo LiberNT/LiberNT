@@ -1,136 +1,297 @@
 /*
- * PROJECT:     ReactOS Canonical Display Driver (cdd.dll)
+ * PROJECT:     LiberNT Canonical Display Driver (cdd.dll)
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Mode enumeration, PDEV mode/caps init and assert-mode.
- * COPYRIGHT:   Copyright 2026 Ahmed Arif <arif193@gmail.com>
+ * PURPOSE:     Display modes, device capabilities and mode assertion
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "cdd.h"
-
-#ifndef USER_DEFAULT_SCREEN_DPI
-#define USER_DEFAULT_SCREEN_DPI 96
-#endif
 #include <libernt/drivers/directx/dxgkdispbridge.h>
 
+#define RCDD_LOGICAL_DPI 96
+#define RCDD_PIXEL_ASPECT 36
+#define RCDD_PIXEL_ASPECT_DIAGONAL 51
+#define RCDD_NTSC_GAMMA 22000
+#define RCDD_WHITE_LUMINANCE 100
+
 C_ASSERT(DXGK_DISP_DRIVERSPEC_ORIENTATION(DXGK_DISP_DRIVERSPEC_ORIENTATION_180) == DMDO_180);
+C_ASSERT(RCDD_PIXEL_ASPECT_DIAGONAL * RCDD_PIXEL_ASPECT_DIAGONAL >= 2 * RCDD_PIXEL_ASPECT * RCDD_PIXEL_ASPECT);
+C_ASSERT((RCDD_PIXEL_ASPECT_DIAGONAL - 1) * (RCDD_PIXEL_ASPECT_DIAGONAL - 1) < 2 * RCDD_PIXEL_ASPECT * RCDD_PIXEL_ASPECT);
+
+typedef struct _RCDD_MODE_LIST
+{
+   PVIDEO_MODE_INFORMATION Modes;
+   ULONG Count;
+   ULONG Stride;
+} RCDD_MODE_LIST;
+
+typedef enum _RCDD_MODE_LOOKUP
+{
+   RcddModeListed,
+   RcddModeUnlisted,
+   RcddModeListUnread
+} RCDD_MODE_LOOKUP;
+
+static const VIDEO_MODE_INFORMATION *
+RcddModeAt(
+   const RCDD_MODE_LIST *List,
+   ULONG Index)
+{
+   ASSERT(List->Modes != NULL);
+   ASSERT(Index < List->Count);
+   ASSERT(List->Stride >= sizeof(VIDEO_MODE_INFORMATION));
+   return (const VIDEO_MODE_INFORMATION *)((const UCHAR *)List->Modes + (SIZE_T)Index * List->Stride);
+}
+
+static VOID
+RcddFreeModeList(
+   RCDD_MODE_LIST *List)
+{
+   if (List->Modes != NULL)
+      EngFreeMem(List->Modes);
+   List->Modes = NULL;
+   List->Count = 0;
+}
+
+/* FALSE when the device does not give its list; a device without modes gives an empty one */
+static BOOL
+RcddReadModeList(
+   HANDLE Driver,
+   RCDD_MODE_LIST *List)
+{
+   VIDEO_NUM_MODES Number;
+   DWORD Returned;
+   ULONG Bytes;
+
+   List->Modes = NULL;
+   List->Count = 0;
+   List->Stride = sizeof(VIDEO_MODE_INFORMATION);
+
+   if (W32kWddmHandOverEngineInterface() != NULL)
+   {
+      struct _RCDD_DXGK_ADAPTER *Adapter = RcddDxgkGetAdapter(Driver);
+      DWORD Stride;
+
+      if (Adapter == NULL)
+         return FALSE;
+      List->Count = RcddDxgkGetModes(Adapter, &List->Modes, &Stride);
+      List->Stride = Stride;
+      ASSERT(List->Modes == NULL || List->Count != 0);
+      return List->Modes != NULL;
+   }
+
+   RtlZeroMemory(&Number, sizeof(Number));
+   if (EngDeviceIoControl(Driver, IOCTL_VIDEO_QUERY_NUM_AVAIL_MODES, NULL, 0, &Number, sizeof(Number), &Returned) != 0 ||
+       Returned < sizeof(Number))
+   {
+      return FALSE;
+   }
+   if (Number.NumModes == 0)
+      return TRUE;
+   if (Number.ModeInformationLength < sizeof(VIDEO_MODE_INFORMATION) ||
+       Number.NumModes > MAXULONG / Number.ModeInformationLength)
+   {
+      return FALSE;
+   }
+
+   Bytes = Number.NumModes * Number.ModeInformationLength;
+   List->Modes = EngAllocMem(0, Bytes, ALLOC_TAG);
+   if (List->Modes == NULL)
+      return FALSE;
+   if (EngDeviceIoControl(Driver, IOCTL_VIDEO_QUERY_AVAIL_MODES, NULL, 0, List->Modes, Bytes, &Returned) != 0 ||
+       Returned < Bytes)
+   {
+      RcddFreeModeList(List);
+      return FALSE;
+   }
+   List->Count = Number.NumModes;
+   List->Stride = Number.ModeInformationLength;
+   return TRUE;
+}
+
+/* GDI draws the primary itself: a graphics mode of one plane of 32 bits per pixel */
+static BOOL
+RcddModeIsUsable(
+   const VIDEO_MODE_INFORMATION *Mode)
+{
+   return Mode->Length >= sizeof(VIDEO_MODE_INFORMATION) &&
+          (Mode->AttributeFlags & VIDEO_MODE_GRAPHICS) &&
+          Mode->NumberOfPlanes == 1 &&
+          Mode->BitsPerPlane == 32 &&
+          Mode->VisScreenWidth != 0 && Mode->VisScreenWidth <= MAXLONG &&
+          Mode->VisScreenHeight != 0 && Mode->VisScreenHeight <= MAXLONG &&
+          Mode->ScreenStride >= (ULONGLONG)Mode->VisScreenWidth * 4;
+}
 
 static ULONG
 RcddModeOrientation(
-   const VIDEO_MODE_INFORMATION *ModeInfo)
+   const VIDEO_MODE_INFORMATION *Mode)
 {
-   if (!(ModeInfo->DriverSpecificAttributeFlags & DXGK_DISP_DRIVERSPEC_SYSMEM_FB))
+   if (!(Mode->DriverSpecificAttributeFlags & DXGK_DISP_DRIVERSPEC_SYSMEM_FB))
       return DMDO_DEFAULT;
-   return DXGK_DISP_DRIVERSPEC_ORIENTATION(ModeInfo->DriverSpecificAttributeFlags);
+   return DXGK_DISP_DRIVERSPEC_ORIENTATION(Mode->DriverSpecificAttributeFlags);
 }
 
-static const LOGFONTW SystemFont = { 16, 7, 0, 0, 700, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, VARIABLE_PITCH | FF_DONTCARE, L"System" };
-static const LOGFONTW AnsiVariableFont = { 12, 9, 0, 0, 400, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_STROKE_PRECIS, PROOF_QUALITY, VARIABLE_PITCH | FF_DONTCARE, L"MS Sans Serif" };
-static const LOGFONTW AnsiFixedFont = { 12, 9, 0, 0, 400, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_STROKE_PRECIS, PROOF_QUALITY, FIXED_PITCH | FF_DONTCARE, L"Courier" };
-
-/*
- * RcddGetAvailableModes
- *
- * Asks the WDDM display device (dxgkrnl) for its mode list and filters it to
- * the modes cdd supports (one plane, graphics, 8/16/24/32 bpp). Rejected modes
- * have their Length zeroed.
- */
-static DWORD
-RcddGetAvailableModes(
-   HANDLE hDriver,
-   PVIDEO_MODE_INFORMATION *ModeInfo,
-   DWORD *ModeInfoSize)
+/* A display frequency of 0 or 1 asks for the default of the hardware */
+static BOOL
+RcddModeMatches(
+   const DEVMODEW *DevMode,
+   const VIDEO_MODE_INFORMATION *Mode)
 {
-   ULONG ulTemp;
-   ULONG ModeBufferSize;
-   VIDEO_NUM_MODES Modes;
-   PVIDEO_MODE_INFORMATION ModeInfoPtr;
+   ULONG Orientation = (DevMode->dmFields & DM_DISPLAYORIENTATION) ? DevMode->dmDisplayOrientation : DMDO_DEFAULT;
 
-   *ModeInfo = NULL;
-   *ModeInfoSize = 0;
+   return DevMode->dmPelsWidth == Mode->VisScreenWidth &&
+          DevMode->dmPelsHeight == Mode->VisScreenHeight &&
+          (DevMode->dmBitsPerPel == 0 || DevMode->dmBitsPerPel == Mode->BitsPerPlane * Mode->NumberOfPlanes) &&
+          (DevMode->dmDisplayFrequency <= 1 || DevMode->dmDisplayFrequency == Mode->Frequency) &&
+          Orientation == RcddModeOrientation(Mode);
+}
 
-   if (RosWddmHandOverEngineInterface() != NULL)
+/* The first usable mode when nothing is asked for; otherwise the first match of the scan asked for, else the first match */
+static const VIDEO_MODE_INFORMATION *
+RcddSelectMode(
+   const RCDD_MODE_LIST *List,
+   const DEVMODEW *DevMode)
+{
+   BOOL Unspecified = DevMode->dmPelsWidth == 0 && DevMode->dmPelsHeight == 0 &&
+                      DevMode->dmBitsPerPel == 0 && DevMode->dmDisplayFrequency == 0;
+   BOOL Interlaced = (DevMode->dmFields & DM_DISPLAYFLAGS) && (DevMode->dmDisplayFlags & DM_INTERLACED);
+   const VIDEO_MODE_INFORMATION *Candidate = NULL;
+   ULONG Index;
+
+   for (Index = 0; Index < List->Count; Index++)
    {
-      struct _RCDD_DXGK_ADAPTER *Adapter = RcddDxgkGetAdapter(hDriver);
+      const VIDEO_MODE_INFORMATION *Mode = RcddModeAt(List, Index);
 
-      return Adapter != NULL ? RcddDxgkGetModes(Adapter, ModeInfo, ModeInfoSize) : 0;
+      if (!RcddModeIsUsable(Mode))
+         continue;
+      if (Unspecified)
+         return Mode;
+      if (!RcddModeMatches(DevMode, Mode))
+         continue;
+      if (!Interlaced == !(Mode->AttributeFlags & VIDEO_MODE_INTERLACED))
+         return Mode;
+      if (Candidate == NULL)
+         Candidate = Mode;
    }
+   return Candidate;
+}
 
-   if (EngDeviceIoControl(hDriver, IOCTL_VIDEO_QUERY_NUM_AVAIL_MODES, NULL,
-                          0, &Modes, sizeof(VIDEO_NUM_MODES), &ulTemp) ||
-       ulTemp < sizeof(VIDEO_NUM_MODES))
-   {
-      return 0;
-   }
+/* Millimetres of a number of pixels at a logical resolution, to the nearest */
+static ULONG
+RcddMillimetres(
+   ULONG Pixels,
+   ULONG Dpi)
+{
+   ASSERT(Dpi != 0);
+   return (ULONG)(((ULONGLONG)Pixels * 254 + Dpi * 5) / (Dpi * 10));
+}
 
-   if (Modes.NumModes == 0)
-   {
-      /* Only an empty list has a size without modes, a failed query has none */
-      *ModeInfoSize = sizeof(VIDEO_MODE_INFORMATION);
-      return 0;
-   }
-
-   if (Modes.ModeInformationLength < sizeof(VIDEO_MODE_INFORMATION))
-   {
-      return 0;
-   }
-
-   if (Modes.NumModes > ((ULONG)-1) / Modes.ModeInformationLength)
-   {
-      return 0;
-   }
-
-   ModeBufferSize = Modes.NumModes * Modes.ModeInformationLength;
-
-   *ModeInfo = (PVIDEO_MODE_INFORMATION)EngAllocMem(0, ModeBufferSize, ALLOC_TAG);
-   if (*ModeInfo == NULL)
-   {
-      return 0;
-   }
-
-   if (EngDeviceIoControl(hDriver, IOCTL_VIDEO_QUERY_AVAIL_MODES, NULL, 0,
-                          *ModeInfo, ModeBufferSize, &ulTemp) ||
-       ulTemp < ModeBufferSize)
-   {
-      EngFreeMem(*ModeInfo);
-      *ModeInfo = NULL;
-      return 0;
-   }
-
-   *ModeInfoSize = Modes.ModeInformationLength;
-   ulTemp = Modes.NumModes;
-   ModeInfoPtr = *ModeInfo;
-
-   while (ulTemp--)
-   {
-      if ((ModeInfoPtr->Length < sizeof(VIDEO_MODE_INFORMATION)) ||
-          (ModeInfoPtr->NumberOfPlanes != 1) ||
-          !(ModeInfoPtr->AttributeFlags & VIDEO_MODE_GRAPHICS) ||
-          ModeInfoPtr->VisScreenWidth == 0 ||
-          ModeInfoPtr->VisScreenHeight == 0 ||
-          ModeInfoPtr->VisScreenWidth > MAXLONG ||
-          ModeInfoPtr->VisScreenHeight > MAXLONG ||
-          ModeInfoPtr->ScreenStride == 0 ||
-          ((ModeInfoPtr->BitsPerPlane != 8) &&
-           (ModeInfoPtr->BitsPerPlane != 16) &&
-           (ModeInfoPtr->BitsPerPlane != 24) &&
-           (ModeInfoPtr->BitsPerPlane != 32)))
-      {
-         ModeInfoPtr->Length = 0;
-      }
-
-      ModeInfoPtr = (PVIDEO_MODE_INFORMATION)
-         (((PUCHAR)ModeInfoPtr) + Modes.ModeInformationLength);
-   }
-
-   return Modes.NumModes;
+static VOID
+RcddSetChroma(
+   CIECHROMA *Chroma,
+   LONG X,
+   LONG Y,
+   LONG Luminance)
+{
+   Chroma->x = X;
+   Chroma->y = Y;
+   Chroma->Y = Luminance;
 }
 
 /*
- * RcddInitScreenInfo
- *
- * Selects the mode requested in pDevMode (or the first supported mode) and
- * fills GDIINFO/DEVINFO from the committed WDDM mode.
+ * The monitor's colors as the device reports them, else the NTSC primaries and
+ * white; the device gives every value times 10000, GDI a luminance of 0 to 100.
  */
+static VOID
+RcddDescribeColors(
+   PRCDD_PDEV Pdev,
+   COLORINFO *Colors)
+{
+   VIDEO_COLOR_CAPABILITIES Capabilities;
+   DWORD Returned = 0;
+   LONG Gamma;
+
+   RtlZeroMemory(&Capabilities, sizeof(Capabilities));
+   /* TODO: the colors of the monitor are not taken from the display driver interface of a handed-over graphics kernel */
+   if (Pdev->DxgkAdapter == NULL &&
+       EngDeviceIoControl(Pdev->hDriver, IOCTL_VIDEO_QUERY_COLOR_CAPABILITIES, NULL, 0, &Capabilities,
+                          sizeof(Capabilities), &Returned) == 0 &&
+       Returned >= sizeof(Capabilities) && Capabilities.Length >= sizeof(Capabilities))
+   {
+      RcddSetChroma(&Colors->Red, Capabilities.RedChromaticity_x, Capabilities.RedChromaticity_y, 0);
+      RcddSetChroma(&Colors->Green, Capabilities.GreenChromaticity_x, Capabilities.GreenChromaticity_y, 0);
+      RcddSetChroma(&Colors->Blue, Capabilities.BlueChromaticity_x, Capabilities.BlueChromaticity_y, 0);
+      RcddSetChroma(&Colors->AlignmentWhite, Capabilities.WhiteChromaticity_x, Capabilities.WhiteChromaticity_y,
+                    (Capabilities.WhiteChromaticity_Y + 50) / 100);
+      Gamma = Capabilities.WhiteGamma != 0 ? Capabilities.WhiteGamma : RCDD_NTSC_GAMMA;
+      if ((Capabilities.AttributeFlags & VIDEO_DEVICE_COLOR) && Capabilities.RedGamma != 0 &&
+          Capabilities.GreenGamma != 0 && Capabilities.BlueGamma != 0)
+      {
+         Colors->RedGamma = Capabilities.RedGamma;
+         Colors->GreenGamma = Capabilities.GreenGamma;
+         Colors->BlueGamma = Capabilities.BlueGamma;
+      }
+      else
+      {
+         Colors->RedGamma = Gamma;
+         Colors->GreenGamma = Gamma;
+         Colors->BlueGamma = Gamma;
+      }
+      return;
+   }
+
+   RcddSetChroma(&Colors->Red, 6700, 3300, 0);
+   RcddSetChroma(&Colors->Green, 2100, 7100, 0);
+   RcddSetChroma(&Colors->Blue, 1400, 800, 0);
+   RcddSetChroma(&Colors->AlignmentWhite, 3101, 3162, RCDD_WHITE_LUMINANCE);
+   Colors->RedGamma = RCDD_NTSC_GAMMA;
+   Colors->GreenGamma = RCDD_NTSC_GAMMA;
+   Colors->BlueGamma = RCDD_NTSC_GAMMA;
+}
+
+/* GDI zeroes both structures before it enables the device; only the members a display uses are set */
+static VOID
+RcddDescribeDevice(
+   PRCDD_PDEV Pdev,
+   const VIDEO_MODE_INFORMATION *Mode,
+   ULONG Dpi,
+   PGDIINFO GdiInfo,
+   PDEVINFO DevInfo)
+{
+   GdiInfo->ulVersion = GDI_DRIVER_VERSION;
+   GdiInfo->ulTechnology = DT_RASDISPLAY;
+   GdiInfo->ulHorzSize = RcddMillimetres(Mode->VisScreenWidth, Dpi);
+   GdiInfo->ulVertSize = RcddMillimetres(Mode->VisScreenHeight, Dpi);
+   GdiInfo->ulHorzRes = Mode->VisScreenWidth;
+   GdiInfo->ulVertRes = Mode->VisScreenHeight;
+   GdiInfo->cBitsPixel = Mode->BitsPerPlane;
+   GdiInfo->cPlanes = Mode->NumberOfPlanes;
+   GdiInfo->ulNumColors = (ULONG)-1;
+   GdiInfo->ulLogPixelsX = Dpi;
+   GdiInfo->ulLogPixelsY = Dpi;
+   GdiInfo->flTextCaps = TC_RA_ABLE;
+   GdiInfo->ulDACRed = Mode->NumberRedBits;
+   GdiInfo->ulDACGreen = Mode->NumberGreenBits;
+   GdiInfo->ulDACBlue = Mode->NumberBlueBits;
+   GdiInfo->ulAspectX = RCDD_PIXEL_ASPECT;
+   GdiInfo->ulAspectY = RCDD_PIXEL_ASPECT;
+   GdiInfo->ulAspectXY = RCDD_PIXEL_ASPECT_DIAGONAL;
+   GdiInfo->xStyleStep = 1;
+   GdiInfo->yStyleStep = 1;
+   GdiInfo->denStyleStep = 3;
+   RcddDescribeColors(Pdev, &GdiInfo->ciDevice);
+   GdiInfo->ulPrimaryOrder = PRIMARY_ORDER_CBA;
+   GdiInfo->ulHTPatternSize = HT_PATSIZE_4x4_M;
+   GdiInfo->ulHTOutputFormat = HT_FORMAT_32BPP;
+   GdiInfo->flHTFlags = HT_FLAG_ADDITIVE_PRIMS;
+   GdiInfo->ulVRefresh = Mode->Frequency;
+   GdiInfo->ulBltAlignment = 1;
+
+   DevInfo->flGraphicsCaps2 = GCAPS2_SYNCFLUSH | GCAPS2_SYNCTIMER;
+   DevInfo->iDitherFormat = BMF_32BPP;
+}
+
 BOOL
 RcddInitScreenInfo(
    PRCDD_PDEV ppdev,
@@ -138,408 +299,205 @@ RcddInitScreenInfo(
    PGDIINFO pGdiInfo,
    PDEVINFO pDevInfo)
 {
-   ULONG ModeCount;
-   ULONG ModeInfoSize;
-   PVIDEO_MODE_INFORMATION ModeInfo, ModeInfoPtr, SelectedMode = NULL;
-   VIDEO_COLOR_CAPABILITIES ColorCapabilities;
-   ULONG Temp, Dpi;
+   const VIDEO_MODE_INFORMATION *Mode;
+   RCDD_MODE_LIST List;
+   ULONG Dpi;
 
-   ModeCount = RcddGetAvailableModes(ppdev->hDriver, &ModeInfo, &ModeInfoSize);
-   if (ModeCount == 0)
+   ASSERT(ppdev != NULL);
+   ASSERT(pDevMode != NULL);
+
+   if (!RcddReadModeList(ppdev->hDriver, &List))
+      return FALSE;
+   Mode = RcddSelectMode(&List, pDevMode);
+   if (Mode == NULL)
    {
+      RcddFreeModeList(&List);
       return FALSE;
    }
+   ASSERT(RcddModeIsUsable(Mode));
 
-   if (pDevMode->dmPelsWidth == 0 && pDevMode->dmPelsHeight == 0 &&
-       pDevMode->dmBitsPerPel == 0 && pDevMode->dmDisplayFrequency == 0)
-   {
-      ModeInfoPtr = ModeInfo;
-      while (ModeCount-- > 0)
-      {
-         if (ModeInfoPtr->Length == 0)
-         {
-            ModeInfoPtr = (PVIDEO_MODE_INFORMATION)
-               (((PUCHAR)ModeInfoPtr) + ModeInfoSize);
-            continue;
-         }
-         SelectedMode = ModeInfoPtr;
-         break;
-      }
-   }
-   else
-   {
-      PVIDEO_MODE_INFORMATION FirstMatch = NULL;
-      BOOL Interlaced = (pDevMode->dmFields & DM_DISPLAYFLAGS) &&
-                        (pDevMode->dmDisplayFlags & DM_INTERLACED);
-      ULONG Orientation = (pDevMode->dmFields & DM_DISPLAYORIENTATION) ? pDevMode->dmDisplayOrientation : DMDO_DEFAULT;
+   ppdev->ModeIndex = Mode->ModeIndex;
+   ppdev->Orientation = RcddModeOrientation(Mode);
+   ppdev->Frequency = Mode->Frequency;
+   ppdev->Interlaced = (Mode->AttributeFlags & VIDEO_MODE_INTERLACED) != 0;
+   ppdev->ScreenWidth = Mode->VisScreenWidth;
+   ppdev->ScreenHeight = Mode->VisScreenHeight;
+   ppdev->ScreenDelta = Mode->ScreenStride;
+   ppdev->BitsPerPixel = (BYTE)(Mode->BitsPerPlane * Mode->NumberOfPlanes);
+   ppdev->RedMask = Mode->RedMask;
+   ppdev->GreenMask = Mode->GreenMask;
+   ppdev->BlueMask = Mode->BlueMask;
 
-      ModeInfoPtr = ModeInfo;
-      while (ModeCount-- > 0)
-      {
-         if (ModeInfoPtr->Length > 0 &&
-             pDevMode->dmPelsWidth == ModeInfoPtr->VisScreenWidth &&
-             pDevMode->dmPelsHeight == ModeInfoPtr->VisScreenHeight &&
-             (pDevMode->dmBitsPerPel == 0 ||
-              pDevMode->dmBitsPerPel == (ModeInfoPtr->BitsPerPlane *
-                                         ModeInfoPtr->NumberOfPlanes)) &&
-             (pDevMode->dmDisplayFrequency == 0 ||
-              pDevMode->dmDisplayFrequency == 1 ||
-              pDevMode->dmDisplayFrequency == ModeInfoPtr->Frequency) &&
-             Orientation == RcddModeOrientation(ModeInfoPtr))
-         {
-            if (FirstMatch == NULL)
-               FirstMatch = ModeInfoPtr;
-            if (!Interlaced == !(ModeInfoPtr->AttributeFlags & VIDEO_MODE_INTERLACED))
-            {
-               SelectedMode = ModeInfoPtr;
-               break;
-            }
-         }
-
-         ModeInfoPtr = (PVIDEO_MODE_INFORMATION)
-            (((PUCHAR)ModeInfoPtr) + ModeInfoSize);
-      }
-      if (SelectedMode == NULL)
-         SelectedMode = FirstMatch;
-   }
-
-   if (SelectedMode == NULL)
-   {
-      EngFreeMem(ModeInfo);
-      return FALSE;
-   }
-
-   ppdev->ModeIndex = SelectedMode->ModeIndex;
-   ppdev->Orientation = RcddModeOrientation(SelectedMode);
-   ppdev->ScreenWidth = SelectedMode->VisScreenWidth;
-   ppdev->ScreenHeight = SelectedMode->VisScreenHeight;
-   ppdev->ScreenDelta = SelectedMode->ScreenStride;
-   ppdev->BitsPerPixel = (UCHAR)(SelectedMode->BitsPerPlane * SelectedMode->NumberOfPlanes);
-
-   ppdev->RedMask = SelectedMode->RedMask;
-   ppdev->GreenMask = SelectedMode->GreenMask;
-   ppdev->BlueMask = SelectedMode->BlueMask;
-
-   pGdiInfo->ulVersion = GDI_DRIVER_VERSION;
-   pGdiInfo->ulTechnology = DT_RASDISPLAY;
-   Dpi = pDevMode->dmLogPixels != 0 ? pDevMode->dmLogPixels : USER_DEFAULT_SCREEN_DPI;
-   pGdiInfo->ulHorzSize = (SelectedMode->VisScreenWidth * 254 + Dpi * 5) / (Dpi * 10);
-   pGdiInfo->ulVertSize = (SelectedMode->VisScreenHeight * 254 + Dpi * 5) / (Dpi * 10);
-   pGdiInfo->ulHorzRes = SelectedMode->VisScreenWidth;
-   pGdiInfo->ulVertRes = SelectedMode->VisScreenHeight;
-   pGdiInfo->ulPanningHorzRes = SelectedMode->VisScreenWidth;
-   pGdiInfo->ulPanningVertRes = SelectedMode->VisScreenHeight;
-   pGdiInfo->cBitsPixel = SelectedMode->BitsPerPlane;
-   pGdiInfo->cPlanes = SelectedMode->NumberOfPlanes;
-   pGdiInfo->ulVRefresh = SelectedMode->Frequency;
-   pGdiInfo->ulBltAlignment = 1;
-   pGdiInfo->ulLogPixelsX = pDevMode->dmLogPixels;
-   pGdiInfo->ulLogPixelsY = pDevMode->dmLogPixels;
-   pGdiInfo->flTextCaps = TC_RA_ABLE;
-   pGdiInfo->flRaster = 0;
-   pGdiInfo->ulDACRed = SelectedMode->NumberRedBits;
-   pGdiInfo->ulDACGreen = SelectedMode->NumberGreenBits;
-   pGdiInfo->ulDACBlue = SelectedMode->NumberBlueBits;
-   pGdiInfo->ulAspectX = 0x24;
-   pGdiInfo->ulAspectY = 0x24;
-   pGdiInfo->ulAspectXY = 0x33;
-   pGdiInfo->xStyleStep = 1;
-   pGdiInfo->yStyleStep = 1;
-   pGdiInfo->denStyleStep = 3;
-   pGdiInfo->ptlPhysOffset.x = 0;
-   pGdiInfo->ptlPhysOffset.y = 0;
-   pGdiInfo->szlPhysSize.cx = 0;
-   pGdiInfo->szlPhysSize.cy = 0;
-
-   if (ppdev->DxgkAdapter == NULL &&
-       !EngDeviceIoControl(ppdev->hDriver, IOCTL_VIDEO_QUERY_COLOR_CAPABILITIES,
-                           NULL, 0, &ColorCapabilities,
-                           sizeof(VIDEO_COLOR_CAPABILITIES), &Temp))
-   {
-      pGdiInfo->ciDevice.Red.x = ColorCapabilities.RedChromaticity_x;
-      pGdiInfo->ciDevice.Red.y = ColorCapabilities.RedChromaticity_y;
-      pGdiInfo->ciDevice.Green.x = ColorCapabilities.GreenChromaticity_x;
-      pGdiInfo->ciDevice.Green.y = ColorCapabilities.GreenChromaticity_y;
-      pGdiInfo->ciDevice.Blue.x = ColorCapabilities.BlueChromaticity_x;
-      pGdiInfo->ciDevice.Blue.y = ColorCapabilities.BlueChromaticity_y;
-      pGdiInfo->ciDevice.AlignmentWhite.x = ColorCapabilities.WhiteChromaticity_x;
-      pGdiInfo->ciDevice.AlignmentWhite.y = ColorCapabilities.WhiteChromaticity_y;
-      pGdiInfo->ciDevice.AlignmentWhite.Y = ColorCapabilities.WhiteChromaticity_Y;
-      if (ColorCapabilities.AttributeFlags & VIDEO_DEVICE_COLOR)
-      {
-         pGdiInfo->ciDevice.RedGamma = ColorCapabilities.RedGamma;
-         pGdiInfo->ciDevice.GreenGamma = ColorCapabilities.GreenGamma;
-         pGdiInfo->ciDevice.BlueGamma = ColorCapabilities.BlueGamma;
-      }
-      else
-      {
-         pGdiInfo->ciDevice.RedGamma = ColorCapabilities.WhiteGamma;
-         pGdiInfo->ciDevice.GreenGamma = ColorCapabilities.WhiteGamma;
-         pGdiInfo->ciDevice.BlueGamma = ColorCapabilities.WhiteGamma;
-      }
-   }
-   else
-   {
-      pGdiInfo->ciDevice.Red.x = 6700;
-      pGdiInfo->ciDevice.Red.y = 3300;
-      pGdiInfo->ciDevice.Green.x = 2100;
-      pGdiInfo->ciDevice.Green.y = 7100;
-      pGdiInfo->ciDevice.Blue.x = 1400;
-      pGdiInfo->ciDevice.Blue.y = 800;
-      pGdiInfo->ciDevice.AlignmentWhite.x = 3127;
-      pGdiInfo->ciDevice.AlignmentWhite.y = 3290;
-      pGdiInfo->ciDevice.AlignmentWhite.Y = 0;
-      pGdiInfo->ciDevice.RedGamma = 20000;
-      pGdiInfo->ciDevice.GreenGamma = 20000;
-      pGdiInfo->ciDevice.BlueGamma = 20000;
-   }
-
-   pGdiInfo->ciDevice.Red.Y = 0;
-   pGdiInfo->ciDevice.Green.Y = 0;
-   pGdiInfo->ciDevice.Blue.Y = 0;
-   pGdiInfo->ciDevice.Cyan.x = 0;
-   pGdiInfo->ciDevice.Cyan.y = 0;
-   pGdiInfo->ciDevice.Cyan.Y = 0;
-   pGdiInfo->ciDevice.Magenta.x = 0;
-   pGdiInfo->ciDevice.Magenta.y = 0;
-   pGdiInfo->ciDevice.Magenta.Y = 0;
-   pGdiInfo->ciDevice.Yellow.x = 0;
-   pGdiInfo->ciDevice.Yellow.y = 0;
-   pGdiInfo->ciDevice.Yellow.Y = 0;
-   pGdiInfo->ciDevice.MagentaInCyanDye = 0;
-   pGdiInfo->ciDevice.YellowInCyanDye = 0;
-   pGdiInfo->ciDevice.CyanInMagentaDye = 0;
-   pGdiInfo->ciDevice.YellowInMagentaDye = 0;
-   pGdiInfo->ciDevice.CyanInYellowDye = 0;
-   pGdiInfo->ciDevice.MagentaInYellowDye = 0;
-   pGdiInfo->ulDevicePelsDPI = 0;
-   pGdiInfo->ulPrimaryOrder = PRIMARY_ORDER_CBA;
-   pGdiInfo->ulHTPatternSize = HT_PATSIZE_4x4_M;
-   pGdiInfo->flHTFlags = HT_FLAG_ADDITIVE_PRIMS;
-
-   pDevInfo->flGraphicsCaps = 0;
-   pDevInfo->lfDefaultFont = SystemFont;
-   pDevInfo->lfAnsiVarFont = AnsiVariableFont;
-   pDevInfo->lfAnsiFixFont = AnsiFixedFont;
-   pDevInfo->cFonts = 0;
-   pDevInfo->cxDither = 0;
-   pDevInfo->cyDither = 0;
-   pDevInfo->hpalDefault = 0;
-   pDevInfo->flGraphicsCaps2 = GCAPS2_SYNCFLUSH | GCAPS2_SYNCTIMER;
-
-   if (ppdev->BitsPerPixel == 8)
-   {
-      pGdiInfo->ulNumColors = 20;
-      pGdiInfo->ulNumPalReg = 1 << ppdev->BitsPerPixel;
-      pGdiInfo->ulHTOutputFormat = HT_FORMAT_8BPP;
-      pDevInfo->flGraphicsCaps |= GCAPS_PALMANAGED;
-      pDevInfo->iDitherFormat = BMF_8BPP;
-      /* Assuming palette is orthogonal - all colors are same size. */
-      ppdev->PaletteShift = (UCHAR)(8 - pGdiInfo->ulDACRed);
-   }
-   else
-   {
-      pGdiInfo->ulNumColors = (ULONG)(-1);
-      pGdiInfo->ulNumPalReg = 0;
-      switch (ppdev->BitsPerPixel)
-      {
-         case 16:
-            pGdiInfo->ulHTOutputFormat = HT_FORMAT_16BPP;
-            pDevInfo->iDitherFormat = BMF_16BPP;
-            break;
-
-         case 24:
-            pGdiInfo->ulHTOutputFormat = HT_FORMAT_24BPP;
-            pDevInfo->iDitherFormat = BMF_24BPP;
-            break;
-
-         default:
-            pGdiInfo->ulHTOutputFormat = HT_FORMAT_32BPP;
-            pDevInfo->iDitherFormat = BMF_32BPP;
-      }
-   }
+   Dpi = ((pDevMode->dmFields & DM_LOGPIXELS) && pDevMode->dmLogPixels != 0) ? pDevMode->dmLogPixels : RCDD_LOGICAL_DPI;
+   RcddDescribeDevice(ppdev, Mode, Dpi, pGdiInfo, pDevInfo);
+   RcddFreeModeList(&List);
 
    RcddInitHardwarePointer(ppdev);
    if (ppdev->HwPointerSupported)
       pDevInfo->flGraphicsCaps |= GCAPS_ASYNCMOVE;
-
-   EngFreeMem(ModeInfo);
    return TRUE;
 }
 
-/*
- * RcddGetModes
- *
- * Returns the list of available modes for the device.
- */
+BOOL
+RcddInitDefaultPalette(
+   PRCDD_PDEV ppdev,
+   PDEVINFO pDevInfo)
+{
+   ASSERT(ppdev->BitsPerPixel == 32);
+   ppdev->DefaultPalette = EngCreatePalette(PAL_BITFIELDS, 0, NULL, ppdev->RedMask, ppdev->GreenMask, ppdev->BlueMask);
+   pDevInfo->hpalDefault = ppdev->DefaultPalette;
+   return ppdev->DefaultPalette != NULL;
+}
+
+static VOID
+RcddDescribeMode(
+   const VIDEO_MODE_INFORMATION *Mode,
+   DEVMODEW *DevMode)
+{
+   RtlZeroMemory(DevMode, sizeof(*DevMode));
+   RtlCopyMemory(DevMode->dmDeviceName, DEVICE_NAME, sizeof(DEVICE_NAME));
+   DevMode->dmSpecVersion = DM_SPECVERSION;
+   DevMode->dmDriverVersion = DM_SPECVERSION;
+   DevMode->dmSize = sizeof(*DevMode);
+   DevMode->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_DISPLAYFLAGS;
+   DevMode->dmBitsPerPel = Mode->BitsPerPlane * Mode->NumberOfPlanes;
+   DevMode->dmPelsWidth = Mode->VisScreenWidth;
+   DevMode->dmPelsHeight = Mode->VisScreenHeight;
+   DevMode->dmDisplayFrequency = Mode->Frequency;
+   DevMode->dmDisplayFlags = (Mode->AttributeFlags & VIDEO_MODE_INTERLACED) ? DM_INTERLACED : 0;
+   if (Mode->DriverSpecificAttributeFlags & DXGK_DISP_DRIVERSPEC_SYSMEM_FB)
+   {
+      DevMode->dmFields |= DM_DISPLAYORIENTATION;
+      DevMode->dmDisplayOrientation = RcddModeOrientation(Mode);
+   }
+}
+
+/* The bytes all the modes take when there is no buffer, else the bytes of the whole modes written; 0 on an error */
 ULONG APIENTRY
 RcddGetModes(
    IN HANDLE hDriver,
    IN ULONG cjSize,
    OUT DEVMODEW *pdm)
 {
-   ULONG ModeCount;
-   ULONG ModeInfoSize;
-   PVIDEO_MODE_INFORMATION ModeInfo, ModeInfoPtr;
-   ULONG OutputSize;
+   RCDD_MODE_LIST List;
+   DEVMODEW *Next = pdm;
+   ULONG Usable = 0;
+   ULONG Written = 0;
+   ULONG Index;
 
-   ModeCount = RcddGetAvailableModes(hDriver, &ModeInfo, &ModeInfoSize);
-   if (ModeCount == 0)
-   {
+   if (!RcddReadModeList(hDriver, &List))
       return 0;
-   }
 
-   if (pdm == NULL)
+   for (Index = 0; Index < List.Count; Index++)
    {
-      ULONG SupportedModes = 0;
+      const VIDEO_MODE_INFORMATION *Mode = RcddModeAt(&List, Index);
 
-      ModeInfoPtr = ModeInfo;
-      while (ModeCount-- > 0)
-      {
-         if (ModeInfoPtr->Length != 0)
-            SupportedModes++;
-         ModeInfoPtr = (PVIDEO_MODE_INFORMATION)(((ULONG_PTR)ModeInfoPtr) + ModeInfoSize);
-      }
-      EngFreeMem(ModeInfo);
-      return SupportedModes * sizeof(DEVMODEW);
-   }
-
-   OutputSize = 0;
-   ModeInfoPtr = ModeInfo;
-
-   while (ModeCount-- > 0)
-   {
-      if (ModeInfoPtr->Length == 0)
-      {
-         ModeInfoPtr = (PVIDEO_MODE_INFORMATION)(((ULONG_PTR)ModeInfoPtr) + ModeInfoSize);
+      if (!RcddModeIsUsable(Mode))
          continue;
-      }
-
-      if (cjSize - min(cjSize, OutputSize) < sizeof(DEVMODEW))
+      Usable++;
+      if (pdm == NULL)
+         continue;
+      if (cjSize - Written < sizeof(DEVMODEW))
          break;
-
-      memset(pdm, 0, sizeof(DEVMODEW));
-      memcpy(pdm->dmDeviceName, DEVICE_NAME, sizeof(DEVICE_NAME));
-      pdm->dmSpecVersion =
-      pdm->dmDriverVersion = DM_SPECVERSION;
-      pdm->dmSize = sizeof(DEVMODEW);
-      pdm->dmDriverExtra = 0;
-      pdm->dmBitsPerPel = ModeInfoPtr->NumberOfPlanes * ModeInfoPtr->BitsPerPlane;
-      pdm->dmPelsWidth = ModeInfoPtr->VisScreenWidth;
-      pdm->dmPelsHeight = ModeInfoPtr->VisScreenHeight;
-      pdm->dmDisplayFrequency = ModeInfoPtr->Frequency;
-      pdm->dmDisplayFlags = (ModeInfoPtr->AttributeFlags & VIDEO_MODE_INTERLACED) ? DM_INTERLACED : 0;
-      pdm->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT |
-                      DM_DISPLAYFREQUENCY | DM_DISPLAYFLAGS;
-      if (ModeInfoPtr->DriverSpecificAttributeFlags & DXGK_DISP_DRIVERSPEC_SYSMEM_FB)
-      {
-         pdm->dmDisplayOrientation = RcddModeOrientation(ModeInfoPtr);
-         pdm->dmFields |= DM_DISPLAYORIENTATION;
-      }
-
-      ModeInfoPtr = (PVIDEO_MODE_INFORMATION)(((ULONG_PTR)ModeInfoPtr) + ModeInfoSize);
-      pdm = (LPDEVMODEW)(((ULONG_PTR)pdm) + sizeof(DEVMODEW));
-      OutputSize += sizeof(DEVMODEW);
+      RcddDescribeMode(Mode, Next);
+      Next++;
+      Written += sizeof(DEVMODEW);
    }
+   RcddFreeModeList(&List);
 
-   EngFreeMem(ModeInfo);
-   return OutputSize;
+   if (pdm != NULL)
+      return Written;
+   return Usable <= MAXULONG / sizeof(DEVMODEW) ? Usable * sizeof(DEVMODEW) : 0;
 }
 
-static BOOL
-RcddRefreshModeIndex(
-   PRCDD_PDEV ppdev,
-   PBOOL ModeGone)
+/* The index the mode of the PDEV, size, depth, rate, scan and orientation, has in the list the device gives now */
+static RCDD_MODE_LOOKUP
+RcddLookUpPdevMode(
+   PRCDD_PDEV Pdev)
 {
-   ULONG ModeCount;
-   ULONG ModeInfoSize;
-   PVIDEO_MODE_INFORMATION ModeInfo, ModeInfoPtr;
-   BOOL Found = FALSE;
+   RCDD_MODE_LOOKUP Result = RcddModeUnlisted;
+   RCDD_MODE_LIST List;
+   ULONG Index;
 
-   ModeCount = RcddGetAvailableModes(ppdev->hDriver, &ModeInfo, &ModeInfoSize);
-   *ModeGone = ModeCount == 0 && ModeInfoSize != 0;
-   if (ModeCount == 0)
-   {
-      return FALSE;
-   }
+   if (!RcddReadModeList(Pdev->hDriver, &List))
+      return RcddModeListUnread;
 
-   ModeInfoPtr = ModeInfo;
-   while (ModeCount-- > 0)
+   for (Index = 0; Index < List.Count; Index++)
    {
-      if (ModeInfoPtr->Length > 0 &&
-          ModeInfoPtr->VisScreenWidth == ppdev->ScreenWidth &&
-          ModeInfoPtr->VisScreenHeight == ppdev->ScreenHeight &&
-          (ModeInfoPtr->BitsPerPlane * ModeInfoPtr->NumberOfPlanes) == ppdev->BitsPerPixel &&
-          RcddModeOrientation(ModeInfoPtr) == ppdev->Orientation)
+      const VIDEO_MODE_INFORMATION *Mode = RcddModeAt(&List, Index);
+
+      if (RcddModeIsUsable(Mode) &&
+          Mode->VisScreenWidth == Pdev->ScreenWidth &&
+          Mode->VisScreenHeight == Pdev->ScreenHeight &&
+          Mode->BitsPerPlane * Mode->NumberOfPlanes == Pdev->BitsPerPixel &&
+          Mode->Frequency == Pdev->Frequency &&
+          !(Mode->AttributeFlags & VIDEO_MODE_INTERLACED) == !Pdev->Interlaced &&
+          RcddModeOrientation(Mode) == Pdev->Orientation)
       {
-         ppdev->ModeIndex = ModeInfoPtr->ModeIndex;
-         Found = TRUE;
+         Pdev->ModeIndex = Mode->ModeIndex;
+         Result = RcddModeListed;
          break;
       }
-
-      ModeInfoPtr = (PVIDEO_MODE_INFORMATION)
-         (((PUCHAR)ModeInfoPtr) + ModeInfoSize);
    }
+   RcddFreeModeList(&List);
+   return Result;
+}
 
-   EngFreeMem(ModeInfo);
-   *ModeGone = !Found;
-   return Found;
+BOOL
+RcddSetMode(
+   PRCDD_PDEV Pdev)
+{
+   DWORD Returned;
+
+   return EngDeviceIoControl(Pdev->hDriver, IOCTL_VIDEO_SET_CURRENT_MODE, &Pdev->ModeIndex, sizeof(Pdev->ModeIndex),
+                             NULL, 0, &Returned) == 0;
 }
 
 /*
- * RcddAssertMode
- *
- * Enables or disables the device on a mode switch / power transition. On
- * re-enable the WDDM mode is re-committed and the whole shadow is re-presented
- * because the scan-out contents are undefined.
+ * Enabling sets the mode of the PDEV again and shows the whole primary, whose
+ * scan-out is unknown; disabling hands the device back in its default state.
  */
 BOOL APIENTRY
 RcddAssertMode(
    IN DHPDEV dhpdev,
    IN BOOL bEnable)
 {
-   PRCDD_PDEV ppdev = (PRCDD_PDEV)dhpdev;
-   ULONG ulTemp;
-   BOOL ModeGone;
+   PRCDD_PDEV Pdev = (PRCDD_PDEV)dhpdev;
+   DWORD Returned;
 
-   if (ppdev->DxgkAdapter != NULL)
+   ASSERT(Pdev != NULL);
+
+   if (Pdev->DxgkAdapter != NULL)
    {
       /* TODO: the source is neither disabled nor re-enabled in the graphics kernel on a mode switch */
       if (bEnable)
-         RcddPresent(ppdev, NULL);
+         RcddPresent(Pdev, NULL);
       return TRUE;
    }
 
-   if (bEnable)
+   if (!bEnable)
+      return EngDeviceIoControl(Pdev->hDriver, IOCTL_VIDEO_RESET_DEVICE, NULL, 0, NULL, 0, &Returned) == 0;
+
+   if (!RcddSetMode(Pdev))
    {
-      if (EngDeviceIoControl(ppdev->hDriver, IOCTL_VIDEO_SET_CURRENT_MODE,
-                             &(ppdev->ModeIndex), sizeof(ULONG), NULL, 0,
-                             &ulTemp))
+      switch (RcddLookUpPdevMode(Pdev))
       {
-         /* Retrying cannot bring back a mode that left the list; the display change that removed it selects another one */
-         if (!RcddRefreshModeIndex(ppdev, &ModeGone))
-            return ModeGone;
-         if (EngDeviceIoControl(ppdev->hDriver, IOCTL_VIDEO_SET_CURRENT_MODE,
-                                &(ppdev->ModeIndex), sizeof(ULONG), NULL, 0,
-                                &ulTemp))
-         {
+         case RcddModeUnlisted:
+            /* The display change that took the mode off the list sets another one */
+            return TRUE;
+
+         case RcddModeListUnread:
+            /* FIXME: the contract does not let an enable fail; the caller tries again */
             return FALSE;
-         }
+
+         case RcddModeListed:
+            if (!RcddSetMode(Pdev))
+               return FALSE;
+            break;
       }
-      if (ppdev->BitsPerPixel == 8)
-      {
-         RcddSetPaletteEntries(dhpdev, ppdev->PaletteEntries, 0, 256);
-      }
-
-      RcddRemapSurface(ppdev);
-
-      /* The scan-out contents are unknown; re-present the full shadow. */
-      RcddPresent(ppdev, NULL);
-
-      return TRUE;
    }
 
-   /* Reset the device to a known state via the WDDM display device. */
-   return !EngDeviceIoControl(ppdev->hDriver, IOCTL_VIDEO_RESET_DEVICE,
-                              NULL, 0, NULL, 0, &ulTemp);
+   RcddRemapSurface(Pdev);
+   RcddPresent(Pdev, NULL);
+   return TRUE;
 }

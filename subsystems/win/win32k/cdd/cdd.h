@@ -1,5 +1,5 @@
 /*
- * PROJECT:     ReactOS Canonical Display Driver (cdd.dll)
+ * PROJECT:     LiberNT Canonical Display Driver (cdd.dll)
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     WDDM canonical GDI display driver - private declarations.
  * COPYRIGHT:   Copyright 2026 Ahmed Arif <arif193@gmail.com>
@@ -12,10 +12,6 @@
  * uses the "Rcdd" prefix and no Microsoft cdd internals are reused. The module
  * is named cdd.dll only because that is the free-form string an INF places in
  * the registry's InstalledDisplayDrivers value.
- *
- * The implementation is derived from win32ss/drivers/displays/framebuf, with
- * the surface/present/escape seams factored out so the WDDM (D3DKMT) present
- * path can be slotted in additively.
  */
 
 #ifndef _CDD_PCH_
@@ -43,6 +39,8 @@ typedef struct _RCDD_PDEV
    HSURF hSurfEng;             /* The primary surface handed to GDI          */
    ULONG ModeIndex;
    ULONG Orientation;          /* DMDO_* of the mode at ModeIndex */
+   ULONG Frequency;
+   BOOLEAN Interlaced;
    ULONG ScreenWidth;
    ULONG ScreenHeight;
    ULONG ScreenDelta;          /* Stride in bytes                            */
@@ -50,7 +48,6 @@ typedef struct _RCDD_PDEV
    ULONG RedMask;
    ULONG GreenMask;
    ULONG BlueMask;
-   BYTE PaletteShift;
    PVOID ScreenPtr;            /* Mapped WDDM scan-out (dxgkrnl shadow FB)    */
    BOOL ScreenMirrorNeeded;   /* The driver cannot capture: reads use DWM's copy */
    BOOL ScreenMirrorValid;    /* CaptureSurface holds such a copy */
@@ -59,7 +56,6 @@ typedef struct _RCDD_PDEV
    HSURF CaptureBitmap;
    SURFOBJ *CaptureSurface;
    HPALETTE DefaultPalette;
-   PALETTEENTRY *PaletteEntries;
 
    /* Hardware pointer (declined by the software GPU -> GDI draws a SW cursor) */
    KMUTEX PointerMutex;       /* Serializes pointer DDIs with suppression escapes. */
@@ -227,33 +223,20 @@ RcddGetModes(
    OUT DEVMODEW *pdm);
 
 BOOL
+RcddSetMode(
+   PRCDD_PDEV ppdev);
+
+BOOL
 RcddInitScreenInfo(
    PRCDD_PDEV ppdev,
    LPDEVMODEW pDevMode,
    PGDIINFO pGdiInfo,
    PDEVINFO pDevInfo);
 
-/* ---- palette.c ---------------------------------------------------------- */
-
-BOOL APIENTRY
-RcddSetPalette(
-   IN DHPDEV dhpdev,
-   IN PALOBJ *ppalo,
-   IN FLONG fl,
-   IN ULONG iStart,
-   IN ULONG cColors);
-
 BOOL
 RcddInitDefaultPalette(
    PRCDD_PDEV ppdev,
    PDEVINFO pDevInfo);
-
-BOOL APIENTRY
-RcddSetPaletteEntries(
-   IN DHPDEV dhpdev,
-   IN PPALETTEENTRY ppalent,
-   IN ULONG iStart,
-   IN ULONG cColors);
 
 /* ---- pointer.c ---------------------------------------------------------- */
 

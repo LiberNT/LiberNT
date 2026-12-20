@@ -3,7 +3,6 @@ list(APPEND SOURCE
     enable.c
     dxgkcdd.c
     escape.c
-    palette.c
     pointer.c
     present.c
     redirection.c

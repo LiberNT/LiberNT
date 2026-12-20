@@ -63,7 +63,6 @@ static const DRVFN gaRcddDriverFunctions[] =
    {INDEX_DrvDisableSurface, (PFN)RcddDisableSurface},
    {INDEX_DrvAssertMode, (PFN)RcddAssertMode},
    {INDEX_DrvGetModes, (PFN)RcddGetModes},
-   {INDEX_DrvSetPalette, (PFN)RcddSetPalette},
    {INDEX_DrvSetPointerShape, (PFN)RcddSetPointerShape},
    {INDEX_DrvMovePointer, (PFN)RcddMovePointer},
    {INDEX_DrvBitBlt, (PFN)RcddBitBlt},
@@ -105,16 +104,13 @@ RcddEnableDriver(
 {
    UNREFERENCED_PARAMETER(iEngineVersion);
 
-   if (cj >= sizeof(DRVENABLEDATA))
-   {
-      RcddDxgkInitialize();
-      pded->c = sizeof(gaRcddDriverFunctions) / sizeof(DRVFN);
-      pded->pdrvfn = (DRVFN *)gaRcddDriverFunctions;
-      pded->iDriverVersion = DDI_DRIVER_VERSION_NT5;
-      return TRUE;
-   }
-
-   return FALSE;
+   if (cj < sizeof(*pded))
+      return FALSE;
+   RcddDxgkInitialize();
+   pded->iDriverVersion = DDI_DRIVER_VERSION_NT5;
+   pded->c = RTL_NUMBER_OF(gaRcddDriverFunctions);
+   pded->pdrvfn = (DRVFN *)gaRcddDriverFunctions;
+   return TRUE;
 }
 
 /*
@@ -200,8 +196,8 @@ RcddEnablePDEV(
       return NULL;
    }
 
-   memcpy(pdi, &DevInfo, min(sizeof(DEVINFO), cjDevInfo));
-   memcpy(pdevcaps, &GdiInfo, min(sizeof(GDIINFO), cjCaps));
+   RtlCopyMemory(pdi, &DevInfo, min(cjDevInfo, sizeof(DevInfo)));
+   RtlCopyMemory(pdevcaps, &GdiInfo, min(cjCaps, sizeof(GdiInfo)));
 
    return (DHPDEV)ppdev;
 }
@@ -235,11 +231,6 @@ RcddDisablePDEV(
    if (ppdev->DefaultPalette)
    {
       EngDeletePalette(ppdev->DefaultPalette);
-   }
-
-   if (ppdev->PaletteEntries != NULL)
-   {
-      EngFreeMem(ppdev->PaletteEntries);
    }
 
    RcddDisableHardwarePointer(ppdev);
