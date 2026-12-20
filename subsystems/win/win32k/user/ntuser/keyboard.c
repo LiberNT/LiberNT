@@ -862,31 +862,63 @@ SnapWindow(HWND hWnd)
     HBITMAP hbm = NULL, hbmOld;
     HDC hdc = NULL, hdcMem;
     SETCLIPBDATA scd;
-    INT cx, cy;
+    INT x = 0, y = 0, cx = 0, cy = 0;
     PWND pWnd = NULL;
+    BOOL bFullScreen = (hWnd == NULL);
 
     TRACE("SnapWindow(%p)\n", hWnd);
 
-    /* If no windows is given, make snapshot of desktop window */
-    if (!hWnd)
-        hWnd = IntGetInputDesktopWindow();
-
-    pWnd = UserGetWindowObject(hWnd);
-    if (!pWnd)
+    if (bFullScreen)
     {
-        ERR("Invalid window\n");
-        goto cleanup;
+        /* Capture the composed screen DC rather than the desktop window's DC,
+         * which only holds the wallpaper and watermark under DWM composition. */
+        hdc = UserGetDCEx(NULL, NULL, DCX_CACHE | DCX_WINDOW);
+        if (!hdc)
+        {
+            ERR("UserGetDCEx(screen) failed!\n");
+            goto cleanup;
+        }
+        x = UserGetSystemMetrics(SM_XVIRTUALSCREEN);
+        y = UserGetSystemMetrics(SM_YVIRTUALSCREEN);
+        cx = UserGetSystemMetrics(SM_CXVIRTUALSCREEN);
+        cy = UserGetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if (cx <= 0 || cy <= 0)
+        {
+            PWND pDesktop = UserGetWindowObject(IntGetInputDesktopWindow());
+            if (!pDesktop)
+            {
+                ERR("Invalid desktop window\n");
+                goto cleanup;
+            }
+            x = 0;
+            y = 0;
+            cx = pDesktop->rcWindow.right - pDesktop->rcWindow.left;
+            cy = pDesktop->rcWindow.bottom - pDesktop->rcWindow.top;
+        }
+        IntCompositionPrepareScreenReadFromSnap(hdc);
+    }
+    else
+    {
+        pWnd = UserGetWindowObject(hWnd);
+        if (!pWnd)
+        {
+            ERR("Invalid window\n");
+            goto cleanup;
+        }
+
+        hdc = UserGetDCEx(pWnd, NULL, DCX_USESTYLE | DCX_WINDOW);
+        if (!hdc)
+        {
+            ERR("UserGetDCEx failed!\n");
+            goto cleanup;
+        }
+
+        cx = pWnd->rcWindow.right - pWnd->rcWindow.left;
+        cy = pWnd->rcWindow.bottom - pWnd->rcWindow.top;
     }
 
-    hdc = UserGetDCEx(pWnd, NULL, DCX_USESTYLE | DCX_WINDOW);
-    if (!hdc)
-    {
-        ERR("UserGetDCEx failed!\n");
+    if (cx <= 0 || cy <= 0)
         goto cleanup;
-    }
-
-    cx = pWnd->rcWindow.right - pWnd->rcWindow.left;
-    cy = pWnd->rcWindow.bottom - pWnd->rcWindow.top;
 
     hbm = NtGdiCreateCompatibleBitmap(hdc, cx, cy);
     if (!hbm)
@@ -903,7 +935,7 @@ SnapWindow(HWND hWnd)
     }
 
     hbmOld = NtGdiSelectBitmap(hdcMem, hbm);
-    NtGdiBitBlt(hdcMem, 0, 0, cx, cy, hdc, 0, 0, SRCCOPY, CLR_INVALID, 0);
+    NtGdiBitBlt(hdcMem, 0, 0, cx, cy, hdc, x, y, SRCCOPY | CAPTUREBLT, CLR_INVALID, 0);
     NtGdiSelectBitmap(hdcMem, hbmOld);
     IntGdiDeleteDC(hdcMem, FALSE);
 
@@ -933,7 +965,7 @@ static PKL FASTCALL
 IntGetNextKL(
     _In_ PKL pKL,
     _In_ BOOL bNext,
-    _In_ BOOL bSameLang)
+    _In_ KEYBOARD_LAYOUT_FILTER Filter)
 {
     PKL pFirstKL = pKL;
     LANGID LangID = LOWORD(pKL->hkl);
@@ -942,7 +974,9 @@ IntGetNextKL(
     {
         pKL = (bNext ? pKL->pklNext : pKL->pklPrev);
 
-        if (!(pKL->dwKL_Flags & KL_UNLOAD) && bSameLang == (LangID == LOWORD(pKL->hkl)))
+        if (!(pKL->dwKL_Flags & KL_UNLOAD) &&
+            (Filter == KeyboardLayoutAnyLanguage ||
+             (Filter == KeyboardLayoutSameLanguage) == (LangID == LOWORD(pKL->hkl))))
             return pKL;
     } while (pKL != pFirstKL);
 
@@ -950,15 +984,17 @@ IntGetNextKL(
 }
 
 /* Perform layout toggle by [Left Alt]+Shift or Ctrl+Shift */
-static VOID
+VOID FASTCALL
 IntLanguageToggle(
     _In_ PUSER_MESSAGE_QUEUE pFocusQueue,
-    _In_ BOOL bSameLang,
+    _In_ KEYBOARD_LAYOUT_FILTER Filter,
     _In_ INT nKeyState)
 {
     PWND pWnd;
     PTHREADINFO pti;
     PKL pkl;
+
+    ASSERT(nKeyState == INPUTLANGCHANGE_FORWARD || nKeyState == INPUTLANGCHANGE_BACKWARD);
 
     if (!pFocusQueue)
     {
@@ -973,13 +1009,16 @@ IntLanguageToggle(
 
     pti = pWnd->head.pti;
     pkl = pti->KeyboardLayout;
+    if (!pkl)
+        return;
 
     if (nKeyState == INPUTLANGCHANGE_FORWARD)
-        pkl = IntGetNextKL(pkl, TRUE, bSameLang);
+        pkl = IntGetNextKL(pkl, TRUE, Filter);
     else if (nKeyState == INPUTLANGCHANGE_BACKWARD)
-        pkl = IntGetNextKL(pkl, FALSE, bSameLang);
+        pkl = IntGetNextKL(pkl, FALSE, Filter);
 
-    IntSetForegroundKeyboardLayout(pkl->hkl);
+    if (pkl)
+        IntSetForegroundKeyboardLayout(pkl->hkl);
 }
 
 /* Check Language Toggle by [Left Alt]+Shift or Ctrl+Shift */
@@ -1008,7 +1047,10 @@ IntCheckLanguageToggle(
         if (*pKeyState == 0)
             return FALSE;
 
-        IntLanguageToggle(pFocusQueue, (pKeyState == &gLayoutToggleKeyState), *pKeyState);
+        IntLanguageToggle(pFocusQueue,
+                          pKeyState == &gLayoutToggleKeyState ?
+                              KeyboardLayoutSameLanguage : KeyboardLayoutOtherLanguages,
+                          *pKeyState);
         *pKeyState = 0;
     }
     return TRUE;

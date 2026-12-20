@@ -35,12 +35,22 @@ typedef union _ACPI_OBJECT
     struct { UINT32 Type; UINT32 ActualType; ACPI_HANDLE Handle; } Reference;
 } ACPI_OBJECT;
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
-typedef struct { LIST_ENTRY Link; ACPI_HANDLE AcpiHandle; PVOID GpioRegion; PVOID GsbRegion; } PDO_DEVICE_DATA, *PPDO_DEVICE_DATA;
-typedef struct { LIST_ENTRY ListOfPDOs; } FDO_DEVICE_DATA, *PFDO_DEVICE_DATA;
+typedef struct { int References; } DEVICE_OBJECT, *PDEVICE_OBJECT;
+typedef struct { PDEVICE_OBJECT Self; } COMMON_DEVICE_DATA;
+typedef struct { int Held; } FAST_MUTEX;
+typedef struct { COMMON_DEVICE_DATA Common; LIST_ENTRY Link; ACPI_HANDLE AcpiHandle; PVOID GpioRegion; PVOID GsbRegion; BOOLEAN Missing; } PDO_DEVICE_DATA, *PPDO_DEVICE_DATA;
+typedef struct { LIST_ENTRY ListOfPDOs; FAST_MUTEX Mutex; } FDO_DEVICE_DATA, *PFDO_DEVICE_DATA;
 #define ReadPointerAcquire(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
 
 static const char *Scenario;
-static int Evaluations, Frees;
+static int Evaluations, Frees, References;
+
+/* A PDO can go away once its FDO mutex is dropped: the walk holds the mutex and hands out a reference */
+static void ExAcquireFastMutex(FAST_MUTEX *Mutex) { ASSERT(!Mutex->Held); Mutex->Held = 1; }
+static void ExReleaseFastMutex(FAST_MUTEX *Mutex) { ASSERT(Mutex->Held); Mutex->Held = 0; }
+static FAST_MUTEX *WalkMutex;
+static void ObReferenceObject(PDEVICE_OBJECT Object) { ASSERT(WalkMutex->Held); Object->References++; References++; }
+static void ObDereferenceObject(PDEVICE_OBJECT Object) { ASSERT(Object->References > 0); Object->References--; References--; }
 
 /* Surface RT namespace (DSDT/SSDT dump): the handles are the names */
 static char GPIO[] = "\\_SB.GPIO", I2C1[] = "\\_SB.I2C1", I2C5[] = "\\_SB.I2C5", PEPD[] = "\\_SB.PEPD";
@@ -112,16 +122,24 @@ static void Expect(PFDO_DEVICE_DATA Fdo, ACPI_HANDLE Device, BOOLEAN Want)
         printf("FAIL %s: %s %s, expected %s\n", Scenario, (char *)Device, Ready ? "ready" : "held", Want ? "ready" : "held");
         exit(1);
     }
+    if (References != 0 || Fdo->Mutex.Held)
+    {
+        printf("FAIL %s: %s left %d PDO references, mutex %s\n", Scenario, (char *)Device, References,
+               Fdo->Mutex.Held ? "held" : "free");
+        exit(1);
+    }
 }
 
 int main(void)
 {
-    FDO_DEVICE_DATA Fdo;
-    PDO_DEVICE_DATA Gpio = { { 0 }, GPIO, NULL, NULL };
-    PDO_DEVICE_DATA I2c1 = { { 0 }, I2C1, NULL, NULL };
-    PDO_DEVICE_DATA I2c5 = { { 0 }, I2C5, NULL, NULL };
+    FDO_DEVICE_DATA Fdo = { { 0 } };
+    DEVICE_OBJECT GpioPdo = { 0 }, I2c1Pdo = { 0 }, I2c5Pdo = { 0 };
+    PDO_DEVICE_DATA Gpio = { { &GpioPdo }, { 0 }, GPIO, NULL, NULL };
+    PDO_DEVICE_DATA I2c1 = { { &I2c1Pdo }, { 0 }, I2C1, NULL, NULL };
+    PDO_DEVICE_DATA I2c5 = { { &I2c5Pdo }, { 0 }, I2C5, NULL, NULL };
     int Region;
 
+    WalkMutex = &Fdo.Mutex;
     Fdo.ListOfPDOs.Flink = Fdo.ListOfPDOs.Blink = &Fdo.ListOfPDOs;
 
     Scenario = "no GPIO controller device yet";
@@ -166,6 +184,12 @@ int main(void)
     I2c5.GsbRegion = &Region;
     Expect(&Fdo, SNMU, TRUE);
     Expect(&Fdo, EMMC, TRUE);
+
+    Scenario = "I2C5 reported missing, its region still connected";
+    I2c5.Missing = TRUE;
+    Expect(&Fdo, SNMU, TRUE);
+    Expect(&Fdo, EMMC, FALSE);
+    I2c5.Missing = FALSE;
 
     Scenario = "GPIO region disconnected";
     Gpio.GpioRegion = NULL;

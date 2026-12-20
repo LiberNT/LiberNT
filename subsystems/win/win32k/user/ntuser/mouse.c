@@ -35,7 +35,7 @@ IntMouseAccelApplyGain(LONG Delta, LONGLONG Gain, LONGLONG *Remainder)
 {
     LONGLONG Value, Whole;
 
-    Value = ((((LONGLONG)Delta << 16) * Gain) >> 16) + *Remainder;
+    Value = ((((LONGLONG)Delta * 0x10000) * Gain) >> 16) + *Remainder;
     Whole = (Value < 0) ? -((-Value) & ~0xFFFFLL) : (Value & ~0xFFFFLL);
     *Remainder = Value - Whole;
     ASSERT(*Remainder > -0x10000 && *Remainder < 0x10000);
@@ -56,8 +56,8 @@ IntApplyMouseAcceleration(LONG *pdx, LONG *pdy)
     if (!gspv.caiMouse.Acceleration)
         return;
 
-    AbsX = (*pdx < 0) ? -((LONGLONG)*pdx << 16) : ((LONGLONG)*pdx << 16);
-    AbsY = (*pdy < 0) ? -((LONGLONG)*pdy << 16) : ((LONGLONG)*pdy << 16);
+    AbsX = ((*pdx < 0) ? -(LONGLONG)*pdx : (LONGLONG)*pdx) * 0x10000;
+    AbsY = ((*pdy < 0) ? -(LONGLONG)*pdy : (LONGLONG)*pdy) * 0x10000;
     Magnitude = max(AbsX, AbsY) + min(AbsX, AbsY) / 2;
     if (!Magnitude)
         return;
@@ -92,9 +92,9 @@ IntApplyMouseAcceleration(LONG *pdx, LONG *pdy)
     ASSERT(Segment < MOUSE_CURVE_POINTS - 1);
     ASSERT(gMouseAccelSegment < MOUSE_CURVE_POINTS - 1);
 
-    Gain = (Intercept[Segment] << 16) / Magnitude + Slope[Segment];
+    Gain = (Intercept[Segment] * 0x10000) / Magnitude + Slope[Segment];
     if (gMouseAccelSegment < Segment)
-        Gain = (Gain + (Intercept[gMouseAccelSegment] << 16) / Magnitude + Slope[gMouseAccelSegment]) >> 1;
+        Gain = (Gain + (Intercept[gMouseAccelSegment] * 0x10000) / Magnitude + Slope[gMouseAccelSegment]) >> 1;
     gMouseAccelSegment = Segment;
 
     *pdx = IntMouseAccelApplyGain(*pdx, Gain, &gMouseAccelRemainder[0]);

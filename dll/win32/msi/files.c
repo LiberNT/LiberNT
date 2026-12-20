@@ -44,7 +44,7 @@
 #include "winreg.h"
 #include "shlwapi.h"
 #include "patchapi.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "sfc.h"
 #endif
 #include "wine/debug.h"
@@ -313,7 +313,36 @@ static BOOL file_hash_matches( MSIPACKAGE *package, MSIFILE *file )
     return !memcmp( &hash, &file->hash, sizeof(hash) );
 }
 
+#ifdef __LIBERNT__
+static BOOL has_reinstall_mode( const WCHAR *mode, const WCHAR *letters )
+{
+    for (; *mode; mode++)
+        if (wcschr( letters, towlower( *mode ) )) return TRUE;
+    return FALSE;
+}
+
+static BOOL is_user_modified( MSIPACKAGE *package, const WCHAR *path )
+{
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    BOOL ret;
+
+    msi_disable_fs_redirection( package );
+    ret = GetFileAttributesExW( path, GetFileExInfoStandard, &data );
+    msi_revert_fs_redirection( package );
+    return ret && CompareFileTime( &data.ftLastWriteTime, &data.ftCreationTime ) > 0;
+}
+
+static BOOL reinstall_file_version( int comparison, const WCHAR *mode )
+{
+    if (comparison < 0) return has_reinstall_mode( mode, L"oed" );
+    if (comparison > 0) return has_reinstall_mode( mode, L"d" );
+    return has_reinstall_mode( mode, L"e" );
+}
+
+static msi_file_state calculate_install_state( MSIPACKAGE *package, MSIFILE *file, const WCHAR *mode )
+#else
 static msi_file_state calculate_install_state( MSIPACKAGE *package, MSIFILE *file )
+#endif
 {
     MSICOMPONENT *comp = file->Component;
     VS_FIXEDFILEINFO *file_version;
@@ -337,11 +366,22 @@ static msi_file_state calculate_install_state( MSIPACKAGE *package, MSIFILE *fil
         TRACE("installing %s (missing)\n", debugstr_w(file->File));
         return msifs_missing;
     }
+#ifdef __LIBERNT__
+    if (has_reinstall_mode( mode, L"a" ))
+    {
+        TRACE("overwriting %s (reinstall mode %s)\n", debugstr_w(file->File), debugstr_w(mode));
+        return msifs_overwrite;
+    }
+#endif
     if (file->Version)
     {
         if ((file_version = msi_get_disk_file_version( package, file->TargetPath )))
         {
+#ifdef __LIBERNT__
+            if (reinstall_file_version( msi_compare_file_versions( file_version, file->Version ), mode ))
+#else
             if (msi_compare_file_versions( file_version, file->Version ) < 0)
+#endif
             {
                 TRACE("overwriting %s (new version %s old version %u.%u.%u.%u)\n",
                       debugstr_w(file->File), debugstr_w(file->Version),
@@ -377,7 +417,33 @@ static msi_file_state calculate_install_state( MSIPACKAGE *package, MSIFILE *fil
             free( font_version );
             return state;
         }
+#ifdef __LIBERNT__
+        else if (has_reinstall_mode( mode, L"oed" ))
+        {
+            TRACE("overwriting %s (new version %s, no version on disk)\n", debugstr_w(file->File), debugstr_w(file->Version));
+            return msifs_overwrite;
+        }
+        else
+        {
+            TRACE("keeping %s (reinstall mode %s)\n", debugstr_w(file->File), debugstr_w(mode));
+            return msifs_present;
+        }
+#endif
     }
+#ifdef __LIBERNT__
+    /* A size difference alone does not override the repair mode or the file dates. */
+    if (!file->hash.dwFileHashInfoSize && has_reinstall_mode( mode, L"poed" ))
+    {
+        if (has_reinstall_mode( mode, L"d" ) ||
+            (has_reinstall_mode( mode, L"oe" ) && !is_user_modified( package, file->TargetPath )))
+        {
+            TRACE("overwriting %s (unversioned, reinstall mode %s)\n", debugstr_w(file->File), debugstr_w(mode));
+            return msifs_overwrite;
+        }
+        TRACE("keeping %s (unversioned, reinstall mode %s)\n", debugstr_w(file->File), debugstr_w(mode));
+        return msifs_present;
+    }
+#endif
     if ((size = msi_get_disk_file_size( package, file->TargetPath )) != file->FileSize)
     {
         TRACE("overwriting %s (old size %lu new size %d)\n", debugstr_w(file->File), size, file->FileSize);
@@ -401,17 +467,22 @@ static msi_file_state calculate_install_state( MSIPACKAGE *package, MSIFILE *fil
     return msifs_present;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_resource_protected( MSIPACKAGE *package, MSIFILE *file )
 {
-    MSIRECORD *row;
     BOOL is_protected;
 
     msi_disable_fs_redirection( package );
     is_protected = SfcIsFileProtected( NULL, file->TargetPath );
     msi_revert_fs_redirection( package );
-    if (!is_protected) return FALSE;
+    return is_protected;
+}
 
+static BOOL skip_protected_install( MSIPACKAGE *package, MSIFILE *file )
+{
+    MSIRECORD *row;
+
+    if (!is_resource_protected( package, file )) return FALSE;
     WARN("not overwriting %s, protected by Windows Resource Protection\n", debugstr_w(file->TargetPath));
     if ((row = MSI_CreateRecord( 1 )))
     {
@@ -422,28 +493,80 @@ static BOOL is_resource_protected( MSIPACKAGE *package, MSIFILE *file )
     }
     return TRUE;
 }
+
+/* Windows 11 24H2 limits repairs of these runtime components on ARM64.
+ * The key file identifies the component, including its companion files.
+ * Names verified with private versioned files on build 26100. */
+static BOOL is_redist_component( const MSICOMPONENT *comp, const WCHAR *windows, UINT len )
+{
+    static const WCHAR *const names[] =
+    {
+        L"concrt140.dll", L"vcamp140.dll", L"vccorlib140.dll", L"vcomp140.dll",
+        L"vcruntime140.dll", L"vcruntime140_1.dll", L"vcruntime140_threads.dll",
+        L"msvcp140.dll", L"msvcp140_1.dll", L"msvcp140_2.dll", L"msvcp140_atomic_wait.dll",
+        L"msvcp140_codecvt_ids.dll", L"mfc140.dll", L"mfc140u.dll", L"mfcm140.dll", L"mfcm140u.dll",
+        L"mfc140chs.dll", L"mfc140cht.dll", L"mfc140deu.dll", L"mfc140enu.dll", L"mfc140esn.dll",
+        L"mfc140fra.dll", L"mfc140ita.dll", L"mfc140jpn.dll", L"mfc140kor.dll", L"mfc140rus.dll"
+    };
+    const WCHAR *key = comp->FullKeypath;
+    UINT i;
+
+    /* Build 26100 also matches a sibling whose name starts with this prefix. */
+    if (!key || wcsnicmp( key, windows, len ) != 0) return FALSE;
+    key = PathFindFileNameW( key );
+    for (i = 0; i < ARRAY_SIZE(names); i++)
+        if (!wcsicmp( key, names[i] )) return TRUE;
+    return FALSE;
+}
 #endif
 
 static void schedule_install_files(MSIPACKAGE *package)
 {
     MSIFILE *file;
+#ifdef __LIBERNT__
+    WCHAR *mode = msi_dup_property( package->db, L"REINSTALLMODE" );
+    const WCHAR *rules = mode && mode[0] ? mode : L"omus";
+    WCHAR windows[MAX_PATH];
+    UINT len = 0;
+
+    if (has_reinstall_mode( rules, L"ade" ))
+    {
+        SYSTEM_INFO info;
+
+        GetNativeSystemInfo( &info );
+        if (info.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_ARM64)
+        {
+            len = GetWindowsDirectoryW( windows, ARRAY_SIZE(windows) );
+            if (len >= ARRAY_SIZE(windows)) len = 0;
+        }
+    }
+#endif
 
     LIST_FOR_EACH_ENTRY(file, &package->files, MSIFILE, entry)
     {
         MSICOMPONENT *comp = file->Component;
 
+#ifdef __LIBERNT__
+        const WCHAR *file_mode = len && is_redist_component( comp, windows, len ) ? L"o" : rules;
+
+        file->state = calculate_install_state( package, file, file_mode );
+#else
         file->state = calculate_install_state( package, file );
+#endif
         if (file->state == msifs_overwrite && (comp->Attributes & msidbComponentAttributesNeverOverwrite))
         {
             TRACE("not overwriting %s\n", debugstr_w(file->TargetPath));
             file->state = msifs_skipped;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* Windows Installer skips a file Windows Resource Protection owns, logs it and goes on */
-        if (file->state == msifs_overwrite && is_resource_protected( package, file ))
+        if (file->state == msifs_overwrite && skip_protected_install( package, file ))
             file->state = msifs_skipped;
 #endif
     }
+#ifdef __LIBERNT__
+    free( mode );
+#endif
 }
 
 static UINT copy_file_attributes( MSIPACKAGE *package, MSIFILE *file, WCHAR *source )
@@ -616,7 +739,7 @@ UINT ACTION_InstallFiles(MSIPACKAGE *package)
 
     schedule_install_files(package);
     mi = calloc(1, sizeof(MSIMEDIAINFO));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!mi)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1268,7 +1391,7 @@ static WCHAR *get_duplicate_filename( MSIPACKAGE *package, MSIRECORD *row, const
     {
         WCHAR *p;
         dst_path = wcsdup( src );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!dst_path)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1618,7 +1741,14 @@ UINT ACTION_RemoveFiles( MSIPACKAGE *package )
         if (file->Version)
         {
             ver = msi_get_disk_file_version( package, file->TargetPath );
+#ifdef __LIBERNT__
+            /* An update does not release a locally installed component's files.
+             * Keep the version guard for rollback and files we do not own. */
+            if (ver && msi_compare_file_versions( ver, file->Version ) > 0 &&
+                (package->need_rollback || comp->Installed != INSTALLSTATE_LOCAL || is_resource_protected( package, file )))
+#else
             if (ver && msi_compare_file_versions( ver, file->Version ) > 0)
+#endif
             {
                 TRACE("newer version detected, not removing file\n");
                 free( ver );

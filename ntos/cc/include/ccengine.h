@@ -108,11 +108,16 @@ typedef struct _CC_MAP
 
     CC_LOCK BcbLock;
     ULONG64 BcbGeneration;
+    ULONG64 WriteStart;
+    ULONG64 WriteEnd;
+    PVOID WriteOwner;
 
     LIST_ENTRY DirtyLink;
     BOOLEAN OnDirtyList;
     volatile LONG64 DirtyPages;
     volatile LONG FlushesInProgress;
+    volatile LONG FlushWaiters;
+    CC_RESOURCE FlushResource;
     LONG64 DirtyPageThreshold;
     ULONG ReclaimsInProgress;
     BOOLEAN ReclaimsDraining;
@@ -213,6 +218,7 @@ VOID CcViewReference(_Inout_ PCC_VIEW View);
 VOID CcViewDereference(_Inout_ PCC_VIEW View);
 NTSTATUS CcViewMakeResident(_Inout_ PCC_MAP Map, _In_ PCC_VIEW_RANGE Range, _In_ BOOLEAN SkipRead);
 BOOLEAN CcMapDetachViews(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 Length);
+BOOLEAN CcMapViewsBusy(_Inout_ PCC_MAP Map);
 
 typedef NTSTATUS (*CC_MOVE_ROUTINE)(_In_opt_ PVOID MoveContext, _In_ PVOID CacheAddress,
                                     _In_ ULONG64 FileOffset, _In_ ULONG Length);
@@ -222,9 +228,17 @@ NTSTATUS CcCopyRange(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 
 NTSTATUS CcPrefetchRange(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 Length);
 
 NTSTATUS CcDirtyMark(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG Length);
+NTSTATUS CcDirtyMarkPrepare(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG Length);
+LONG64 CcDirtyMarkBits(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG Length, _Out_ LONG64 *Before);
+VOID CcDirtyPublish(_Inout_ PCC_MAP Map, _In_ LONG64 Before, _In_ LONG64 Pages);
 NTSTATUS CcDirtyFlush(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 Length,
                       _In_ ULONG MaximumPages, _Out_opt_ PULONG PagesFlushed);
 VOID CcDirtyDiscard(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 Length);
+typedef VOID (*PCC_FLUSH_LOG_ROUTINE)(_In_opt_ PVOID Context, _In_ ULONG64 Lsn);
+NTSTATUS CcMapFlush(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 Length, _In_ ULONG MaximumPages,
+                    _In_opt_ PCC_FLUSH_LOG_ROUTINE LogRoutine, _In_opt_ PVOID LogContext,
+                    _Out_opt_ PULONG PagesFlushed);
+BOOLEAN CcDirtyRangeMarked(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _In_ ULONG64 End);
 BOOLEAN CcDirtyQuery(_In_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 Length);
 BOOLEAN CcDirtyCanWrite(_In_ PCC_CACHE Cache, _In_opt_ PCC_MAP Map, _In_ ULONG BytesToWrite);
 PCC_MAP CcDirtyNextMap(_Inout_ PCC_CACHE Cache);
@@ -236,14 +250,27 @@ NTSTATUS CcBcbAcquire(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG L
 PVOID CcBcbAddress(_In_ PCC_BCB Bcb, _In_ ULONG64 FileOffset);
 VOID CcBcbReference(_Inout_ PCC_BCB Bcb);
 VOID CcBcbDereference(_Inout_ PCC_BCB Bcb);
-VOID CcBcbPin(_Inout_ PCC_BCB Bcb);
+BOOLEAN CcBcbTryPin(_Inout_ PCC_BCB Bcb);
+BOOLEAN CcBcbPin(_Inout_ PCC_BCB Bcb);
 VOID CcBcbUnpin(_Inout_ PCC_BCB Bcb);
 NTSTATUS CcBcbMakeResident(_Inout_ PCC_BCB Bcb, _In_ BOOLEAN SkipRead);
 NTSTATUS CcBcbSetDirty(_Inout_ PCC_BCB Bcb, _In_ ULONG64 Lsn);
 ULONG64 CcBcbBeginFlush(_Inout_ PCC_MAP Map);
 BOOLEAN CcBcbCompleteFlush(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _In_ ULONG64 End, _In_ ULONG64 Generation);
 VOID CcBcbRetireWritten(_Inout_ PCC_MAP Map, _In_ ULONG64 Generation);
+VOID CcBcbFailFlush(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _In_ ULONG64 End, _In_ ULONG64 Generation,
+                    _In_ ULONG64 LoggedLsn);
+VOID CcBcbDiscard(_Inout_ PCC_MAP Map);
 BOOLEAN CcBcbRangeBusy(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _In_ ULONG64 End);
+NTSTATUS CcBcbBeginWrite(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _Inout_ PULONG64 WriteEnd,
+                         _In_ PCC_FLUSH_LOG_ROUTINE LogRoutine, _In_opt_ PVOID LogContext, _Inout_ PULONG64 LoggedLsn,
+                         _In_ BOOLEAN Wait);
+VOID CcBcbWaitUnpinned(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _In_ ULONG64 End);
+VOID CcBcbEndWrite(_Inout_ PCC_MAP Map);
+typedef VOID (*PCC_DIRTY_BCB_ROUTINE)(_In_opt_ PVOID Context, _In_ ULONG64 FileOffset, _In_ ULONG Length,
+                                      _In_ ULONG64 OldestLsn, _In_ ULONG64 NewestLsn);
+ULONG64 CcBcbEnumerateDirty(_Inout_ PCC_MAP Map, _In_ PCC_DIRTY_BCB_ROUTINE Routine, _In_opt_ PVOID Context);
+BOOLEAN CcBcbTruncateDetach(_Inout_ PCC_MAP Map, _In_ ULONG64 ViewStart, _In_ ULONG64 Boundary);
 BOOLEAN CcBcbDirtyLsns(_Inout_ PCC_MAP Map, _Out_ PULONG64 OldestLsn, _Out_ PULONG64 NewestLsn,
                        _Out_ PULONG DirtyBcbs);
 

@@ -149,13 +149,13 @@ void notify_download_state(DocHost *dochost, BOOL is_downloading)
     DISPPARAMS dwl_dp = {NULL};
     TRACE("(%x)\n", is_downloading);
     dochost->busy = is_downloading ? VARIANT_TRUE : VARIANT_FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     dochost->download_begun = is_downloading;
 #endif
     call_sink(dochost->cps.wbe2, is_downloading ? DISPID_DOWNLOADBEGIN : DISPID_DOWNLOADCOMPLETE, &dwl_dp);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void set_container_download_state(DocHost *dochost, BOOL is_downloading)
 {
     VARIANT state;
@@ -438,7 +438,7 @@ static HRESULT WINAPI BindStatusCallback_OnStopBinding(IBindStatusCallback *ifac
 
     if(!This->doc_host->olecmd)
         notify_download_state(This->doc_host, FALSE);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else
         set_container_download_state(This->doc_host, FALSE);
 #endif
@@ -622,7 +622,7 @@ static BindStatusCallback *create_callback(DocHost *doc_host, LPCWSTR url, PBYTE
         ULONG post_data_len, LPCWSTR headers)
 {
     BindStatusCallback *ret = malloc(sizeof(BindStatusCallback));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -708,7 +708,7 @@ static void on_before_navigate2(DocHost *This, LPCWSTR url, SAFEARRAY *post_data
 
     SysFreeString(V_BSTR(&var_url));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!*cancel) {
         VARIANTARG lock_icon;
         DISPPARAMS lock_dp = {&lock_icon, NULL, 1, 0};
@@ -976,7 +976,7 @@ static HRESULT navigate_bsc(DocHost *This, BindStatusCallback *bsc, IMoniker *mo
 
     notify_download_state(This, TRUE);
     This->busy = VARIANT_FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     set_container_download_state(This, TRUE);
 
     if(fire_file_download(This)) {
@@ -1094,7 +1094,7 @@ HRESULT navigate_url(DocHost *This, LPCWSTR url, const VARIANT *Flags,
         task_navigate_bsc_t *task;
 
         task = malloc(sizeof(*task));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!task)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1126,7 +1126,7 @@ static HRESULT navigate_hlink(DocHost *This, IMoniker *mon, IBindCtx *bindctx,
     if(FAILED(hres))
         FIXME("GetDisplayName failed: %08lx\n", hres);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(callback) {
 #endif
     hres = IBindStatusCallback_QueryInterface(callback, &IID_IHttpNegotiate,
@@ -1138,14 +1138,14 @@ static HRESULT navigate_hlink(DocHost *This, IMoniker *mon, IBindCtx *bindctx,
                                             &headers);
         IHttpNegotiate_Release(http_negotiate);
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     }
 #endif
 
     memset(&bindinfo, 0, sizeof(bindinfo));
     bindinfo.cbSize = sizeof(bindinfo);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(callback)
 #endif
     hres = IBindStatusCallback_GetBindInfo(callback, &bindf, &bindinfo);
@@ -1766,7 +1766,7 @@ static const IWebBrowserPriv2IE9Vtbl WebBrowserPriv2IE9Vtbl = {
     WebBrowserPriv2IE9_NavigateWithBindCtx2
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline HlinkFrame *impl_from_IWebBrowserPriv(IWebBrowserPriv *iface)
 {
     return CONTAINING_RECORD(iface, HlinkFrame, IWebBrowserPriv_iface);
@@ -1885,7 +1885,7 @@ BOOL HlinkFrame_QI(HlinkFrame *This, REFIID riid, void **ppv)
     }else if(IsEqualGUID(&IID_IWebBrowserPriv2IE9, riid)) {
         TRACE("(%p)->(IID_IWebBrowserPriv2IE9 %p)\n", This, ppv);
         *ppv = &This->IWebBrowserPriv2IE9_iface;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     }else if(IsEqualGUID(&IID_IWebBrowserPriv, riid)) {
         TRACE("(%p)->(IID_IWebBrowserPriv %p)\n", This, ppv);
         *ppv = &This->IWebBrowserPriv_iface;
@@ -1908,7 +1908,7 @@ void HlinkFrame_Init(HlinkFrame *This, IUnknown *outer, DocHost *doc_host)
     This->ITargetFrame2_iface.lpVtbl = &TargetFrame2Vtbl;
     This->ITargetFramePriv2_iface.lpVtbl = &TargetFramePriv2Vtbl;
     This->IWebBrowserPriv2IE9_iface.lpVtbl = &WebBrowserPriv2IE9Vtbl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->IWebBrowserPriv_iface.lpVtbl = &WebBrowserPrivVtbl;
     This->ISecMgrCacheSeedTarget_iface.lpVtbl = &SecMgrCacheSeedTargetVtbl;
 #endif

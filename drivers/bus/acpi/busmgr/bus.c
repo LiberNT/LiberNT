@@ -118,19 +118,6 @@ acpi_device_unregister (
                                 Device Management
    -------------------------------------------------------------------------- */
 
-void
-acpi_bus_data_handler (
-	ACPI_HANDLE		handle,
-	void			*context)
-{
-	DPRINT1("acpi_bus_data_handler not implemented\n");
-
-	/* TBD */
-
-	return;
-}
-
-
 int
 acpi_bus_get_device (
 	ACPI_HANDLE		handle,
@@ -878,71 +865,12 @@ acpi_bus_walk (
                              Notification Handling
    -------------------------------------------------------------------------- */
 
-static void
-acpi_bus_check_device (ACPI_HANDLE handle)
-{
-	struct acpi_device *device;
-	ACPI_STATUS status = 0;
-	struct acpi_device_status old_status;
-
-	if (acpi_bus_get_device(handle, &device))
-		return;
-	if (!device)
-		return;
-
-	old_status = device->status;
-
-	/*
-	 * Make sure this device's parent is present before we go about
-	 * messing with the device.
-	 */
-	if (device->parent && !device->parent->status.present) {
-		device->status = device->parent->status;
-		return;
-	}
-
-	status = acpi_bus_get_status(device);
-	if (ACPI_FAILURE(status))
-		return;
-
-	if (STRUCT_TO_INT(old_status) == STRUCT_TO_INT(device->status))
-		return;
-
-
-	/*
-	 * Device Insertion/Removal
-	 */
-	if ((device->status.present) && !(old_status.present)) {
-		DPRINT("Device insertion detected\n");
-		/* TBD: Handle device insertion */
-	}
-	else if (!(device->status.present) && (old_status.present)) {
-		DPRINT("Device removal detected\n");
-		/* TBD: Handle device removal */
-	}
-
-}
-
-
-static void
-acpi_bus_check_scope (ACPI_HANDLE handle)
-{
-	/* Status Change? */
-	acpi_bus_check_device(handle);
-
-	/*
-	 * TBD: Enumerate child devices within this device's scope and
-	 *       run acpi_bus_check_device()'s on them.
-	 */
-}
-
-
 /**
  * acpi_bus_notify
  * ---------------
  * Callback for all 'system-level' device notifications (values 0x00-0x7F).
  */
-static void
+void
 acpi_bus_notify (
 	ACPI_HANDLE             handle,
 	UINT32                     type,
@@ -964,7 +892,6 @@ acpi_bus_notify (
 	case ACPI_NOTIFY_BUS_CHECK:
 		DPRINT("Received BUS CHECK notification for device [%s]\n",
 			device ? device->pnp.bus_id : "n/a");
-		acpi_bus_check_scope(handle);
 		/*
 		 * TBD: We'll need to outsource certain events to non-ACPI
 		 *	drivers via the device manager (device.c).
@@ -974,7 +901,6 @@ acpi_bus_notify (
 	case ACPI_NOTIFY_DEVICE_CHECK:
 		DPRINT("Received DEVICE CHECK notification for device [%s]\n",
 			device ? device->pnp.bus_id : "n/a");
-		acpi_bus_check_device(handle);
 		/*
 		 * TBD: We'll need to outsource certain events to non-ACPI
 		 *	drivers via the device manager (device.c).
@@ -985,7 +911,6 @@ acpi_bus_notify (
 		DPRINT("Received DEVICE WAKE notification for device [%s]\n",
 			device ? device->pnp.bus_id : "n/a");
 		AcpiWakeSignal(handle);
-		acpi_bus_check_device(handle);
 		/*
 		 * TBD: We'll need to outsource certain events to non-ACPI
 		 *      drivers via the device manager (device.c).
@@ -1730,6 +1655,8 @@ acpi_bus_remove (
 	if (!device)
 		return_VALUE(AE_NOT_FOUND);
 
+	if (device->handle != AcpiDepartedHandle)
+		AcpiDetachData(device->handle, acpi_bus_data_handler);
 	AcpiWakeRemoveDevice(device);
 	acpi_device_unregister(device);
 
@@ -1743,6 +1670,34 @@ acpi_bus_remove (
 		ExFreePoolWithTag(device, 'DpcA');
 
 	return_VALUE(0);
+}
+
+
+void
+acpi_bus_detach (
+	struct acpi_device	*device)
+{
+	ASSERT(device->handle == AcpiDepartedHandle);
+	ASSERT(device->pdo == NULL);
+
+	while (!list_empty(&device->children)) {
+		struct acpi_device *child = NODE_TO_DEVICE(device->children.next);
+
+		ASSERT(child->parent == device);
+		child->parent = NULL;
+		list_del_init(&child->node);
+	}
+
+	if (device->parent) {
+		list_del(&device->node);
+		device->parent = NULL;
+	}
+
+	/* FIXME: the busmgr drivers keep the handle of the deleted node and the device, so a bound device is never freed */
+	if (device->driver)
+		return;
+
+	acpi_bus_remove(device, ACPI_BUS_REMOVAL_EJECT);
 }
 
 
@@ -2063,7 +2018,7 @@ acpi_bus_init (void)
 	/*
 	 * Register the for all standard device notifications.
 	 */
-	status = AcpiInstallNotifyHandler(ACPI_ROOT_OBJECT, ACPI_SYSTEM_NOTIFY, acpi_bus_notify, NULL);
+	status = AcpiInstallNotifyHandler(ACPI_ROOT_OBJECT, ACPI_SYSTEM_NOTIFY, AcpiSystemNotify, NULL);
 	if (ACPI_FAILURE(status)) {
 		DPRINT1("Unable to register for device notifications\n");
 		result = AE_NOT_FOUND;
@@ -2094,7 +2049,7 @@ acpi_bus_init (void)
 	/* Mimic structured exception handling */
 error2:
 	AcpiRemoveNotifyHandler(ACPI_ROOT_OBJECT,
-		ACPI_SYSTEM_NOTIFY, acpi_bus_notify);
+		ACPI_SYSTEM_NOTIFY, AcpiSystemNotify);
 error1:
 	AcpiTerminate();
 	return_VALUE(AE_NOT_FOUND);
@@ -2108,7 +2063,7 @@ acpi_bus_exit (void)
 	DPRINT1("acpi_bus_exit\n");
 
 	status = AcpiRemoveNotifyHandler(ACPI_ROOT_OBJECT,
-		ACPI_SYSTEM_NOTIFY, acpi_bus_notify);
+		ACPI_SYSTEM_NOTIFY, AcpiSystemNotify);
 	if (ACPI_FAILURE(status))
 		DPRINT1("Error removing notify handler\n");
 
