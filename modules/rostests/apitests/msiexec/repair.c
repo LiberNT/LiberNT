@@ -451,10 +451,17 @@ static BOOL read_versioned_file(PCWSTR path, PCWSTR expected, MSIFILEHASHINFO *h
 {
     WCHAR version[32];
     DWORD length = ARRAYSIZE(version);
+    UINT result;
 
     hash->dwFileHashInfoSize = sizeof(*hash);
-    return MsiGetFileVersionW(path, version, &length, NULL, NULL) == ERROR_SUCCESS &&
-           !lstrcmpW(version, expected) && MsiGetFileHashW(path, 0, hash) == ERROR_SUCCESS;
+    result = MsiGetFileVersionW(path, version, &length, NULL, NULL);
+
+    if (result != ERROR_SUCCESS)
+    {
+        trace("MsiGetFileVersionW(%ls) returned %u, expected version %ls\n", path, result, expected);
+        return FALSE;
+    }
+    return !lstrcmpW(version, expected) && MsiGetFileHashW(path, 0, hash) == ERROR_SUCCESS;
 }
 
 static void test_file_versions(PCWSTR name, FIXTURE_LOCATION location, PCSTR modes, BOOL older_only)
@@ -480,7 +487,7 @@ static void test_file_versions(PCWSTR name, FIXTURE_LOCATION location, PCSTR mod
     if (!setup_fixture(&fixture, L"2.0.0.0", name, location) ||
         !read_versioned_file(fixture.SourceFile, fixture.Version, &source))
     {
-        ok(0, "Cannot create a package with a readable file version\n");
+        ok(0, "Cannot create a package with a readable file version in %ls\n", fixture.Root);
         cleanup_fixture(&fixture);
         return;
     }
