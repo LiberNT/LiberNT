@@ -231,6 +231,7 @@ list(APPEND SOURCE
     ProcessPreferredUILanguages.c
     PseudoConsoleCtrlC.c
     PseudoConsoleDuplexPipe.c
+    PseudoConsoleLifetime.c
     PseudoConsoleNamedPipe.c
     PseudoConsoleVtInput.c
     PseudoConsoleVtOutput.c
