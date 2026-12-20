@@ -167,7 +167,10 @@ NtGdiGetTextFaceW(
     if (Name != NULL)
     {
         if (Count <= 0)
+        {
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
             return 0;
+        }
         Captured = W32kFontAlloc((SIZE_T)Count * sizeof(WCHAR), TRUE);
         if (Captured == NULL)
             return 0;
