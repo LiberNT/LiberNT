@@ -53,7 +53,7 @@ void d3d12_runtime_remove_device(const struct d3d12_runtime *runtime, HRESULT re
 
 BOOL d3d12_runtime_device_removed(const struct d3d12_runtime *runtime)
 {
-    return FAILED(*(const volatile HRESULT *)runtime->removed_reason);
+    return FAILED(ReadAcquire((LONG volatile *)runtime->removed_reason));
 }
 
 HRESULT d3d12_runtime_feature_levels(D3D12_FEATURE_DATA_FEATURE_LEVELS *data, D3D_FEATURE_LEVEL device_level)

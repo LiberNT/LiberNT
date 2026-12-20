@@ -120,13 +120,9 @@ static BOOL RemoveWithInvalidCall(struct removed_env *env)
     return env->device->GetDeviceRemovedReason() == DXGI_ERROR_INVALID_CALL;
 }
 
-static BOOL RemoveByRequest(struct removed_env *env)
+static BOOL RemoveByRequest(struct removed_env *env, ID3D12Device5 *device5)
 {
-    ID3D12Device5 *device5;
-
-    if (FAILED(env->device->QueryInterface(__uuidof(ID3D12Device5), reinterpret_cast<void **>(&device5)))) return FALSE;
     device5->RemoveDevice();
-    device5->Release();
     return env->device->GetDeviceRemovedReason() == DXGI_ERROR_DEVICE_REMOVED;
 }
 
@@ -289,22 +285,33 @@ static void CheckCalls(struct removed_env *env, const char *how, HRESULT reason)
 static void RunRemovedCalls(void *)
 {
     struct removed_env env;
+    ID3D12Device5 *device5;
+    BOOL removed;
 
     if (!CreateEnv(&env))
     {
         skip("no device\n");
         return;
     }
-    ok(RemoveWithInvalidCall(&env), "an invalid constant buffer view did not remove the device\n");
-    CheckCalls(&env, "invalid call", DXGI_ERROR_INVALID_CALL);
+    removed = RemoveWithInvalidCall(&env);
+    ok(removed, "an invalid constant buffer view did not remove the device\n");
+    if (removed)
+        CheckCalls(&env, "invalid call", DXGI_ERROR_INVALID_CALL);
     DestroyEnv(&env);
 
     if (!CreateEnv(&env))
         return;
-    if (RemoveByRequest(&env))
+    if (FAILED(env.device->QueryInterface(__uuidof(ID3D12Device5), reinterpret_cast<void **>(&device5))))
+    {
+        skip("ID3D12Device5 is not available\n");
+        DestroyEnv(&env);
+        return;
+    }
+    removed = RemoveByRequest(&env, device5);
+    device5->Release();
+    ok(removed, "RemoveDevice did not remove the device\n");
+    if (removed)
         CheckCalls(&env, "removal request", DXGI_ERROR_DEVICE_REMOVED);
-    else
-        skip("ID3D12Device5::RemoveDevice is not available\n");
     DestroyEnv(&env);
 }
 
