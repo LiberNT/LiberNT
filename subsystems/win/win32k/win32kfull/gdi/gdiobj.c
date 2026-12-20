@@ -591,7 +591,7 @@ NtGdiCreateDIBBrush(
     W32kDeleteGdiHandle(Bitmap, W32kGdiTypeBitmap);
     if (Pattern == NULL)
         return NULL;
-    Brush = W32kCreateBrush(BS_DIBPATTERN, Usage, (ULONG_PTR)Client, Pattern, Pen);
+    Brush = W32kCreateBrush(BS_DIBPATTERN, 0, (ULONG_PTR)Client, Pattern, Pen);
     if (Brush == NULL)
         W32kDereferenceGdiObject(Pattern);
     return Brush;

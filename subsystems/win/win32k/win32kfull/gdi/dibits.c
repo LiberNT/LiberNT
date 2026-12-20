@@ -973,7 +973,8 @@ W32kSetDIBitsToBitmap(
     BOOL Opened;
 
     PAGED_CODE();
-    if (!W32kCaptureDibInfo(&Dib.Info, Info, ColorUse, 0, W32K_DIB_ALLOW_COMPRESSION | (Flags & W32K_DIB_ANY_RLE_SIZE)))
+    if (!W32kCaptureDibInfo(&Dib.Info, Info, ColorUse, 0,
+                            W32K_DIB_ALLOW_COMPRESSION | (Flags & (W32K_DIB_ANY_RLE_SIZE | W32K_DIB_INDEX_TABLE))))
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return 0;
@@ -1117,7 +1118,8 @@ W32kCreateDibFormatBitmap(
     _In_opt_ const VOID *Bits,
     _In_ const BITMAPINFO *User,
     _In_ UINT ColorUse,
-    _In_ UINT MaxInfo)
+    _In_ UINT MaxInfo,
+    _In_ ULONG Flags)
 {
     W32K_DIB_INFO Info;
     PW32K_PALETTE DcPalette;
@@ -1132,11 +1134,14 @@ W32kCreateDibFormatBitmap(
         return NULL;
     if ((Init & CBM_INIT) && Bits == NULL)
         return NULL;
-    if (!W32kCaptureDibInfo(&Info, User, ColorUse, MaxInfo, 0))
+    if (!W32kCaptureDibInfo(&Info, User, ColorUse, MaxInfo, Flags & W32K_DIB_INDEX_TABLE))
         return NULL;
     if (ColorUse == DIB_PAL_COLORS && Info.Info.bmiHeader.biBitCount <= 8)
     {
-        DcPalette = Dc != NULL ? W32kReferenceDcPalette(Dc) : NULL;
+        if (Dc != NULL)
+            DcPalette = W32kReferenceDcPalette(Dc);
+        else
+            DcPalette = (Flags & W32K_DIB_DEFAULT_PALETTE) ? W32kReferenceStock(DEFAULT_PALETTE) : NULL;
         if (DcPalette == NULL)
             return NULL;
         Converted = W32kDibColorsFromPalColors(&Info.Info, DcPalette);
@@ -1161,7 +1166,9 @@ W32kCreateDibFormatBitmap(
     Bitmap->Palette = Palette;
     W32kDereferenceGdiObject(Bitmap);
     if ((Init & CBM_INIT) && !W32kInitCreatedBitmap(Handle, ColorUse == DIB_RGB_COLORS ? NULL : Dc, Height, Bits, User,
-                                                    ColorUse, W32K_DIB_SAME_FORMAT))
+                                                    ColorUse,
+                                                    W32K_DIB_SAME_FORMAT |
+                                                    (Flags & (W32K_DIB_DEFAULT_PALETTE | W32K_DIB_INDEX_TABLE))))
     {
         W32kDeleteGdiHandle(Handle, W32kGdiTypeBitmap);
         return NULL;
@@ -1180,7 +1187,7 @@ W32kCreatePackedDibBitmap(
     UINT BitCount;
 
     PAGED_CODE();
-    if (ColorUse != DIB_RGB_COLORS && ColorUse != DIB_PAL_COLORS)
+    if (ColorUse > DIB_PAL_INDICES)
         return NULL;
     RtlZeroMemory(&Header, sizeof(Header));
     _SEH2_TRY
@@ -1217,7 +1224,10 @@ W32kCreatePackedDibBitmap(
     if (HeaderSize == sizeof(BITMAPCOREHEADER))
     {
         Colors = BitCount <= 8 ? 1UL << BitCount : 0;
-        InfoSize = HeaderSize + Colors * (ColorUse == DIB_RGB_COLORS ? sizeof(RGBTRIPLE) : sizeof(WORD));
+        if (ColorUse != DIB_PAL_INDICES)
+            InfoSize = HeaderSize + Colors * (ColorUse == DIB_RGB_COLORS ? sizeof(RGBTRIPLE) : sizeof(WORD));
+        else
+            InfoSize = HeaderSize;
     }
     else
     {
@@ -1229,17 +1239,19 @@ W32kCreatePackedDibBitmap(
         InfoSize = max(HeaderSize, (ULONG)(sizeof(BITMAPINFOHEADER) + Masks * sizeof(DWORD)));
         if (InfoSize > sizeof(BITMAPV5HEADER) + 3 * sizeof(DWORD))
             return NULL;
-        InfoSize += Colors * (ColorUse == DIB_RGB_COLORS ? sizeof(RGBQUAD) : sizeof(WORD));
+        if (ColorUse != DIB_PAL_INDICES)
+            InfoSize += Colors * (ColorUse == DIB_RGB_COLORS ? sizeof(RGBQUAD) : sizeof(WORD));
     }
     if (Width <= 0 || Height == 0 || Height == MINLONG)
         return NULL;
-    if (ColorUse == DIB_PAL_COLORS)
-    {
-        /* TODO: DIB_PAL_COLORS pattern brushes, whose colors come from the palette of the DC they are realized in */
-        return NULL;
-    }
+    /* FIXME: DIB_PAL_COLORS and DIB_PAL_INDICES patterns index the default palette, not that of the DC they are realized in */
+    if (ColorUse == DIB_PAL_INDICES)
+        return W32kCreateDibFormatBitmap(NULL, Width, Height < 0 ? -Height : Height, CBM_INIT,
+                                         (const UCHAR *)User + InfoSize, User, DIB_PAL_COLORS, InfoSize,
+                                         W32K_DIB_DEFAULT_PALETTE | W32K_DIB_INDEX_TABLE);
     return W32kCreateDibFormatBitmap(NULL, Width, Height < 0 ? -Height : Height, CBM_INIT,
-                                     (const UCHAR *)User + InfoSize, User, ColorUse, InfoSize);
+                                     (const UCHAR *)User + InfoSize, User, ColorUse, InfoSize,
+                                     ColorUse == DIB_PAL_COLORS ? W32K_DIB_DEFAULT_PALETTE : 0);
 }
 
 HBITMAP
@@ -1268,7 +1280,7 @@ NtGdiCreateDIBitmapInternal(
         return NULL;
     cy = cy < 0 ? -cy : cy;
     if (fInit & CBM_CREATDIB)
-        return W32kCreateDibFormatBitmap(hdc, cx, cy, fInit, pjInit, pbmi, iUsage, cjMaxInitInfo);
+        return W32kCreateDibFormatBitmap(hdc, cx, cy, fInit, pjInit, pbmi, iUsage, cjMaxInitInfo, 0);
     if (hdc == NULL)
     {
         Handle = NtGdiCreateBitmap(cx, cy, 1, 1, NULL);

@@ -20,9 +20,11 @@ W32kCaptureDibInfo(
     UCHAR Raw[W32K_DIB_RAW_SIZE];
     PBITMAPINFOHEADER Header = (PBITMAPINFOHEADER)Raw;
     const BITMAPCOREHEADER *Core = (const BITMAPCOREHEADER *)Raw;
-    ULONG HeaderSize = 0, Captured = 0, Extra = 0, Colors, Entry, BitCount;
+    ULONG HeaderSize = 0, Captured = 0, Extra = 0, Indices = 0, Colors, Entry, BitCount;
+    WORD Index;
     BOOLEAN Valid = TRUE;
 
+    ASSERT(!(Flags & W32K_DIB_INDEX_TABLE) || ColorUse == DIB_PAL_COLORS);
     RtlZeroMemory(Raw, sizeof(Raw));
     if (User == NULL)
         return FALSE;
@@ -63,6 +65,11 @@ W32kCaptureDibInfo(
             }
             if (ColorUse == DIB_PAL_INDICES)
                 Colors = 0;
+            if (Flags & W32K_DIB_INDEX_TABLE)
+            {
+                Indices = Colors;
+                Colors = 0;
+            }
             if (Extra == 0)
                 Extra = Colors * Entry;
             ASSERT(Captured + Extra <= sizeof(Raw));
@@ -87,6 +94,13 @@ W32kCaptureDibInfo(
     _SEH2_END;
     if (!Valid)
         return FALSE;
+    ASSERT(Indices <= 256);
+    ASSERT(Captured + Indices * sizeof(WORD) <= sizeof(Raw));
+    for (Entry = 0; Entry < Indices; Entry++)
+    {
+        Index = (WORD)Entry;
+        RtlCopyMemory(Raw + Captured + Entry * sizeof(WORD), &Index, sizeof(WORD));
+    }
     return W32kDibInfoFromUser(&Info->Info, (const BITMAPINFO *)Raw, ColorUse, Flags);
 }
 
