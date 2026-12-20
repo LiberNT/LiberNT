@@ -745,6 +745,7 @@ HWND W32kDefaultImeWindow(_In_opt_ PW32K_THREAD W32Thread);
 VOID W32kSendImeInternal(_In_ PW32K_WINDOW Window, _In_ WPARAM Code);
 BOOLEAN W32kPostQueueImeDestroy(_In_ PW32K_THREAD W32Thread, _In_ HWND ImeWindow);
 VOID W32kShellWindowGone(_In_ PW32K_WINDOW Window);
+VOID W32kShellThreadWindowGone(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kIsTaskWindow(_In_ PW32K_WINDOW Window);
 VOID W32kShellNotify(_In_ PW32K_WINDOW Window, _In_ INT Code, _In_ WPARAM HookWParam, _In_ LPARAM HookLParam,
                      _In_ LPARAM WindowLParam, _In_ BOOLEAN HighBit);

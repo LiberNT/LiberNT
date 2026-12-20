@@ -395,12 +395,23 @@ W32kSetWindowPos(
         W32kNotifyWinEvent(EVENT_OBJECT_HIDE, Window, OBJID_WINDOW, 0);
         if (W32kWindowAlive(Window))
             W32kHideWindowCaret(Window);
+        if (W32kWindowAlive(Window) && !(Window->Flags & W32K_WINDOW_DESTROYING) && W32kIsTaskWindow(Window))
+            W32kShellNotifyWindow(Window, HSHELL_WINDOWDESTROYED, 0, FALSE);
     }
     else if (Pos.flags & SWP_SHOWWINDOW)
     {
         W32kNotifyWinEvent(EVENT_OBJECT_SHOW, Window, OBJID_WINDOW, 0);
         if (W32kWindowAlive(Window))
             W32kShowWindowCaret(Window);
+        if (W32kWindowAlive(Window) && W32kIsTaskWindow(Window))
+        {
+            W32kShellNotifyWindow(Window, HSHELL_WINDOWCREATED, 0, FALSE);
+            if (W32kWindowAlive(Window) && W32kThreadInput(Window->Thread) != NULL &&
+                (PW32K_WINDOW)W32kThreadInput(Window->Thread)->Active == Window)
+            {
+                W32kShellNotifyWindow(Window, HSHELL_WINDOWACTIVATED, FALSE, FALSE);
+            }
+        }
     }
 
     if (!(Pos.flags & (SWP_NOACTIVATE | SWP_HIDEWINDOW)))

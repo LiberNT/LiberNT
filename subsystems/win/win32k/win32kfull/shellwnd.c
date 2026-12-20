@@ -54,8 +54,45 @@ W32kIsTaskWindow(
     _In_ PW32K_WINDOW Window)
 {
     ASSERT(W32kIsUserLocked());
-    return Window->Owner == NULL && Window->Parent != NULL && Window->Parent == W32kGetDesktopWindow(Window->Desktop) &&
-           !(Window->Style & WS_CHILD);
+    if (!(W32kGetSystemMetric(SM_ARRANGE) & ARW_HIDE))
+        return FALSE;
+    if (Window->Desktop == NULL || Window->Desktop->Info == NULL || Window->Desktop->Info->TaskmanWindow == 0)
+        return FALSE;
+    if ((Window->Style & WS_CHILD) || Window->Parent == NULL || Window->Parent != W32kGetDesktopWindow(Window->Desktop))
+        return FALSE;
+    if (Window->ExStyle & WS_EX_APPWINDOW)
+        return TRUE;
+    if (Window->ExStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE))
+        return FALSE;
+    /* TODO: a window or owner without 4.0 compatibility takes the 3.1 path instead of the owner test */
+    return Window->Owner == NULL;
+}
+
+static
+VOID
+W32kPostShellHookWindows(
+    _In_ PW32K_WINDOW Window,
+    _In_ INT Code,
+    _In_ LPARAM WindowLParam,
+    _In_ BOOLEAN HighBit)
+{
+    PW32K_SHELL_HOOK_WINDOW Hook;
+    PLIST_ENTRY Entry;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Code > 0);
+
+    if (W32kShellHookMessage == 0)
+        return;
+    for (Entry = W32kShellHookWindows.Flink; Entry != &W32kShellHookWindows; Entry = Entry->Flink)
+    {
+        Hook = CONTAINING_RECORD(Entry, W32K_SHELL_HOOK_WINDOW, Link);
+        ASSERT(Hook->Window != NULL);
+        if (Hook->Window->Desktop != Window->Desktop || Hook->Window->Thread == NULL)
+            continue;
+        W32kPostMessage(W32kThreadQueue(Hook->Window->Thread), W32kWindowHandle(Hook->Window), W32kShellHookMessage,
+                        (WPARAM)(Code | (HighBit ? HSHELL_HIGHBIT : 0)), WindowLParam);
+    }
 }
 
 VOID
@@ -67,28 +104,28 @@ W32kShellNotify(
     _In_ LPARAM WindowLParam,
     _In_ BOOLEAN HighBit)
 {
-    PW32K_SHELL_HOOK_WINDOW Hook;
-    PLIST_ENTRY Entry;
     W32K_THREAD_LOCK Lock;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Code > 0);
 
-    if (W32kShellHookMessage != 0)
-    {
-        for (Entry = W32kShellHookWindows.Flink; Entry != &W32kShellHookWindows; Entry = Entry->Flink)
-        {
-            Hook = CONTAINING_RECORD(Entry, W32K_SHELL_HOOK_WINDOW, Link);
-            if (Hook->Window->Desktop != Window->Desktop || Hook->Window->Thread == NULL)
-                continue;
-            W32kPostMessage(W32kThreadQueue(Hook->Window->Thread), W32kWindowHandle(Hook->Window),
-                            W32kShellHookMessage, (WPARAM)(Code | (HighBit ? HSHELL_HIGHBIT : 0)), WindowLParam);
-        }
-    }
+    W32kPostShellHookWindows(Window, Code, WindowLParam, HighBit);
     W32kThreadLock(Window, &Lock);
     W32kCallHooks(WH_SHELL, Code, HookWParam, HookLParam, NULL, 0, NULL, 0);
     W32kThreadUnlock(&Lock);
+}
+
+/* An exiting thread can no longer run shell hooks, so its task windows are only reported to the shell hook windows */
+VOID
+W32kShellThreadWindowGone(
+    _In_ PW32K_WINDOW Window)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (!(Window->Flags & (W32K_WINDOW_DESTROYING | W32K_WINDOW_KERNEL_DESTROYED)) && W32kIsTaskWindow(Window))
+        W32kPostShellHookWindows(Window, HSHELL_WINDOWDESTROYED, (LPARAM)W32kWindowHandle(Window), FALSE);
 }
 
 static
@@ -291,11 +328,10 @@ NtUserSetShellWindowEx(
     return TRUE;
 }
 
-static
 HWND
-W32kSetDesktopShellField(
-    _In_opt_ HWND Handle,
-    _In_ BOOLEAN Taskman)
+NTAPI
+NtUserSetProgmanWindow(
+    _In_opt_ HWND Handle)
 {
     PW32K_DESKTOP_INFO Info;
     PW32K_WINDOW Window = NULL;
@@ -312,26 +348,40 @@ W32kSetDesktopShellField(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return NULL;
     }
-    WriteULongRelease(Taskman ? &Info->TaskmanWindow : &Info->ProgmanWindow,
-                      (Window != NULL) ? HandleToULong(W32kWindowHandle(Window)) : 0);
+    WriteULongRelease(&Info->ProgmanWindow, (Window != NULL) ? HandleToULong(W32kWindowHandle(Window)) : 0);
     W32kLeaveUser();
     return Handle;
 }
 
-HWND
-NTAPI
-NtUserSetProgmanWindow(
-    _In_opt_ HWND Handle)
-{
-    return W32kSetDesktopShellField(Handle, FALSE);
-}
-
-HWND
+BOOL
 NTAPI
 NtUserSetTaskmanWindow(
     _In_opt_ HWND Handle)
 {
-    return W32kSetDesktopShellField(Handle, TRUE);
+    PW32K_DESKTOP_INFO Info;
+    PW32K_WINDOW Window = NULL;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Info = W32kCurrentDesktopInfo();
+    if (Handle != NULL)
+        Window = W32kValidateWindow(Handle);
+    if (Info == NULL || (Handle != NULL && Window == NULL))
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (Window != NULL && Info->TaskmanWindow != 0)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    WriteULongRelease(&Info->TaskmanWindow, (Window != NULL) ? HandleToULong(W32kWindowHandle(Window)) : 0);
+    W32kLeaveUser();
+    return TRUE;
 }
 
 /* TODO: post the shell change notifications win32k raises to this window */
@@ -367,5 +417,5 @@ NTAPI
 NtUserRegisterTasklist(
     _In_opt_ HWND Handle)
 {
-    return W32kSetDesktopShellField(Handle, TRUE) != NULL || Handle == NULL;
+    return NtUserSetTaskmanWindow(Handle);
 }

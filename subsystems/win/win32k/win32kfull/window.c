@@ -578,6 +578,7 @@ W32kDestroyThreadWindows(
     {
         Window = CONTAINING_RECORD(Queue->Windows.Flink, W32K_WINDOW, ThreadLink);
         ASSERT(Window->Thread == W32Thread);
+        W32kShellThreadWindowGone(Window);
         W32kFreeWindowTreeSilently(Window);
     }
 }
@@ -936,8 +937,6 @@ W32kCreateSequence(
             Context->ShowCommand = SW_SHOWMINIMIZED;
         W32kShowWindow(Window, Context->ShowCommand);
     }
-    if (W32kWindowAlive(Window) && W32kIsTaskWindow(Window))
-        W32kShellNotifyWindow(Window, HSHELL_WINDOWCREATED, 0, FALSE);
     return TRUE;
 }
 

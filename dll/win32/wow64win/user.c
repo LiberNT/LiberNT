@@ -4617,7 +4617,7 @@ NTSTATUS WINAPI wow64_NtUserSetTaskmanWindow( UINT *args )
 {
     HWND hwnd = get_handle( &args );
 
-    return HandleToUlong( NtUserSetTaskmanWindow( hwnd ));
+    return NtUserSetTaskmanWindow( hwnd );
 }
 
 NTSTATUS WINAPI wow64_NtUserSetThreadDesktop( UINT *args )
