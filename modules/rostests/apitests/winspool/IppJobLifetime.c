@@ -897,6 +897,108 @@ Cleanup:
 }
 
 static VOID
+Ipp4_TestRestartLostAck(PCWSTR pwszDropAckUri, PCWSTR pwszGoodUri, DWORD dwNonce)
+{
+    HANDLE hPrinter = NULL;
+    DWORD dwJobId = 0;
+    DWORD dwRecoveryJob = 0;
+    DWORD dwLastStatus = 0;
+    DWORD dwStatus = 0;
+    DWORD dwStart;
+    BOOL bRestarted = FALSE;
+    BOOL bTerminalError = FALSE;
+    IPP4_WATCH_RESULT Watch;
+    WCHAR wszDocument[128];
+
+    ok(Ipp4_ConfigurePort(IPP4_PORT_A, pwszDropAckUri) == ERROR_SUCCESS,
+       "restart-lostack configure endpoint failed with %lu\n", GetLastError());
+
+    if (!OpenPrinterW((PWSTR)IPP4_QUEUE_A, &hPrinter, NULL))
+    {
+        ok(0, "restart-lostack OpenPrinterW failed with %lu\n", GetLastError());
+        return;
+    }
+
+    StringCchPrintfW(wszDocument, ARRAYSIZE(wszDocument), L"P4 restart lostack %06lx", (unsigned long)dwNonce);
+    trace("restart-lostack submit name=%ls\n", wszDocument);
+    dwJobId = Ipp4_SubmitPdfJob(hPrinter, wszDocument);
+    ok(dwJobId != 0, "restart-lostack job submission failed\n");
+    if (!dwJobId)
+        goto Cleanup;
+
+    ok(Ipp4_WaitJobStatus(hPrinter, dwJobId, JOB_STATUS_PRINTING, 5000),
+       "restart-lostack job never entered PRINTING\n");
+    Sleep(700);
+
+    ClosePrinter(hPrinter);
+    hPrinter = NULL;
+    ok(Ipp4_StopSpooler(), "restart-lostack stopping the spooler failed with %lu\n", GetLastError());
+    ok(Ipp4_StartSpooler(), "restart-lostack starting the spooler failed with %lu\n", GetLastError());
+    bRestarted = TRUE;
+
+    if (!OpenPrinterW((PWSTR)IPP4_QUEUE_A, &hPrinter, NULL))
+    {
+        ok(0, "restart-lostack reopening the queue failed with %lu\n", GetLastError());
+        goto Cleanup;
+    }
+
+    dwStart = GetTickCount();
+    for (;;)
+    {
+        if (!Ipp4_GetJobStatus(hPrinter, dwJobId, &dwStatus))
+            break;
+        if ((dwStatus & JOB_STATUS_ERROR) &&
+            !(dwStatus & (JOB_STATUS_PRINTING | JOB_STATUS_SPOOLING)))
+        {
+            bTerminalError = TRUE;
+            break;
+        }
+        if ((long)(GetTickCount() - dwStart) > 7000)
+            break;
+        Sleep(100);
+    }
+
+    ok(bTerminalError,
+       "restart-lostack ambiguous job was not retained as a terminal error; last status 0x%lx\n",
+       dwStatus);
+    if (!Ipp4_GetJobStatus(hPrinter, dwJobId, &dwStatus))
+    {
+        ok(0, "restart-lostack job vanished after the lost acknowledgement\n");
+        goto Recovery;
+    }
+
+    ok(SetJobW(hPrinter, dwJobId, 0, NULL, JOB_CONTROL_DELETE),
+       "restart-lostack deleting retained job failed with %lu\n", GetLastError());
+    ok(Ipp4_WaitJobGone(hPrinter, dwJobId, 7000),
+       "restart-lostack retained job was not reclaimed\n");
+
+Recovery:
+    ok(Ipp4_ConfigurePort(IPP4_PORT_A, pwszGoodUri) == ERROR_SUCCESS,
+       "restart-lostack restore good endpoint failed with %lu\n", GetLastError());
+    StringCchPrintfW(wszDocument, ARRAYSIZE(wszDocument), L"P4 lostack recovery %06lx", (unsigned long)dwNonce);
+    dwRecoveryJob = Ipp4_SubmitPdfJob(hPrinter, wszDocument);
+    ok(dwRecoveryJob != 0, "restart-lostack recovery job submission failed\n");
+    if (dwRecoveryJob)
+    {
+        Watch = Ipp4_WatchJob(hPrinter, dwRecoveryJob, IPP4_JOB_WAIT_MS, &dwLastStatus);
+        ok(Watch == Ipp4WatchVanished,
+           "restart-lostack next valid job did not finish, watch %d status 0x%lx\n",
+           (int)Watch, dwLastStatus);
+        if (Watch != Ipp4WatchVanished)
+        {
+            SetJobW(hPrinter, dwRecoveryJob, 0, NULL, JOB_CONTROL_DELETE);
+            Ipp4_WaitJobGone(hPrinter, dwRecoveryJob, 3000);
+        }
+    }
+
+Cleanup:
+    if (hPrinter)
+        ClosePrinter(hPrinter);
+    if (!bRestarted)
+        Ipp4_StartSpooler();
+}
+
+static VOID
 Ipp4_TestCrossQueueIsolation(PCWSTR pwszOfflineUri, PCWSTR pwszGoodUri, DWORD dwNonce)
 {
     HANDLE hPrinterA = NULL;
@@ -1043,6 +1145,7 @@ START_TEST(IppJobLifetime)
     WCHAR wszOfflineUri[256] = {0};
     WCHAR wszSlowUri[256] = {0};
     WCHAR wszAcceptDelayUri[256] = {0};
+    WCHAR wszDropAckUri[256] = {0};
     DWORD dwNonce = (GetTickCount() ^ (GetCurrentProcessId() << 16)) & 0xFFFFFF;
     DWORD dwNeeded;
     DWORD dwStatus;
@@ -1061,6 +1164,7 @@ START_TEST(IppJobLifetime)
     Ipp4_GetEnvironment(L"IPPTEST_OFFLINE_URI", wszOfflineUri, ARRAYSIZE(wszOfflineUri));
     Ipp4_GetEnvironment(L"IPPTEST_SLOW_URI", wszSlowUri, ARRAYSIZE(wszSlowUri));
     Ipp4_GetEnvironment(L"IPPTEST_ACCEPTDELAY_URI", wszAcceptDelayUri, ARRAYSIZE(wszAcceptDelayUri));
+    Ipp4_GetEnvironment(L"IPPTEST_DROPACK_URI", wszDropAckUri, ARRAYSIZE(wszDropAckUri));
 
     if (!Ipp4_MonitorPresent())
     {
@@ -1118,6 +1222,10 @@ START_TEST(IppJobLifetime)
         Ipp4_TestCancelAfterAcceptance(wszAcceptDelayUri, dwNonce);
     else
         skip("IPPTEST_ACCEPTDELAY_URI is not set\n");
+    if (wszDropAckUri[0])
+        Ipp4_TestRestartLostAck(wszDropAckUri, wszGoodUri, dwNonce);
+    else
+        skip("IPPTEST_DROPACK_URI is not set\n");
     Ipp4_TestPausedRestart(wszGoodUri, dwNonce);
 
 Cleanup:
