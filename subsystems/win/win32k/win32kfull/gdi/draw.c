@@ -473,12 +473,36 @@ W32kDrawColor(
     _In_ PW32K_DRAW Draw,
     _In_ COLORREF Color)
 {
+    PW32K_PALETTE Logical;
     W32K_XLATE Xlate;
+    ULONG Bits, Index = LOWORD(Color);
+    COLORREF Rgb = Color & 0x00FFFFFF;
 
     ASSERT(Draw->Active);
-    /* TODO: PALETTEINDEX and PALETTERGB colors through the DC palette */
+    if ((Color >> 16) == 0x10FF)
+    {
+        Bits = W32kEngBitsPerPixel(Draw->Surface->iBitmapFormat);
+        if (Draw->Palette == NULL || Draw->Palette->Mode != PAL_INDEXED || Bits > 8)
+            return 0;
+        return Index & ((1UL << Bits) - 1);
+    }
+    if (Color & 0x01000000)
+    {
+        ASSERT(Draw->Dc == NULL || Draw->Dc->Lock != 0);
+        Logical = Draw->Dc != NULL ? Draw->Dc->Palette : W32kGetStockGdiObject(DEFAULT_PALETTE);
+        Rgb = 0;
+        if (Logical != NULL)
+        {
+            W32kAcquirePaletteLock(FALSE);
+            if (Logical->Count != 0)
+                Rgb = Logical->Entries[Index < Logical->Count ? Index : 0] & 0x00FFFFFF;
+            W32kReleasePaletteLock(FALSE);
+            if (Draw->Dc == NULL)
+                W32kDereferenceGdiObject(Logical);
+        }
+    }
     W32kEngInitXlate(&Xlate, &W32kRgbPalette, Draw->Palette);
-    return W32kEngTranslate(&Xlate.XlateObj, Color & 0x00FFFFFF);
+    return W32kEngTranslate(&Xlate.XlateObj, Rgb);
 }
 
 VOID
