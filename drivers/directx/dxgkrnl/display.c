@@ -1,30 +1,28 @@
 /*
  * PROJECT:     LiberNT WDDM DirectX Graphics Kernel
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     WDDM display device registration for win32ss integration
+ * PURPOSE:     WDDM display device registration for win32k integration
  * COPYRIGHT:   Copyright 2024-2025 LiberNT WDDM Team
  *
  * Overview
  * --------
  * This file bridges the gap between dxgkrnl's WDDM adapter lifecycle and
- * the win32ss display subsystem (win32k) which discovers display adapters
+ * the win32k display subsystem (win32k) which discovers display adapters
  * through the XPDM-era \Device\VideoN device objects and the
  * HARDWARE\DEVICEMAP\VIDEO registry key.
  *
  * After DxgkAdapterStart succeeds we:
  *   1. Create a \Device\Video0 device object owned by dxgkrnl
- *   2. Write the DEVICEMAP\VIDEO registry entries that win32ss reads
- *   3. Write InstalledDisplayDrivers=cdd for full WDDM adapters, or
- *      framebuf for display-only fallbacks
- *   4. Handle IOCTL_VIDEO_* requests from the display driver/win32ss
+ *   2. Write the DEVICEMAP\VIDEO registry entries that win32k reads
+ *   3. Write InstalledDisplayDrivers=cdd
+ *   4. Handle IOCTL_VIDEO_* requests from the display driver/win32k
  *
  * GPU scanout pipeline:
  *   SET_CURRENT_MODE  -> CommitVidPn (creates GPU resource, sets scanout)
  *   MAP_VIDEO_MEMORY  -> Allocate the display-only system-memory source
  *   CDD completed flush -> DxgkDdiPresentDisplayOnly (push pixels to GPU)
  *
- * This enables the existing win32ss EngpUpdateGraphicsDeviceList path to
- * discover the WDDM adapter without any changes to win32ss itself.
+ * win32k then enumerates the WDDM adapter as a graphics device.
  *
  * x86/amd64 notes
  * ---------------
@@ -172,18 +170,7 @@ PCWSTR
 DxgkpSelectDisplayDriver(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
-    /*
-     * cdd.dll (ReactOS Canonical Display Driver, win32ss/drivers/displays/cdd)
-     * is the WDDM GDI display driver for EVERY WDDM adapter, exactly as on
-     * Windows — including display-only (DOD) miniports such as viogpudo. It
-     * stands up the primary surface, lets the GDI engine draw into it, and
-     * presents through the WDDM path (dxgkrnl's shadow framebuffer + present
-     * timer -> firmware GOP for Option A; a dxgkrnl-owned D3DKMT primary for
-     * Option B), and exposes the DWM composition escape contract. framebuf is
-     * written after cdd in the InstalledDisplayDrivers multi-sz as the
-     * load/enable fallback (see DxgkpRegWriteDisplayDrivers), so a cdd failure
-     * still boots the desktop.
-     */
+    /* cdd is the GDI display driver of every WDDM adapter, display-only miniports included */
     UNREFERENCED_PARAMETER(Adapter);
     return L"cdd";
 }
@@ -1165,40 +1152,25 @@ DxgkpRegWriteString(
                          (ULONG)((wcslen(Value) + 1) * sizeof(WCHAR)));
 }
 
-/* ========================================================================
- * Write InstalledDisplayDrivers as the ordered list {Primary, "framebuf"}.
- * win32k tries the entries in order, so cdd is loaded first and framebuf is
- * the load/enable fallback that keeps the desktop coming up if cdd fails.
- * ====================================================================== */
+/* InstalledDisplayDrivers names the display driver win32k loads for the adapter */
 static NTSTATUS
 DxgkpRegWriteDisplayDrivers(
     _In_ HANDLE  KeyHandle,
     _In_ PCWSTR  Primary)
 {
     UNICODE_STRING Name;
-    static const WCHAR Fallback[] = L"framebuf";
-    SIZE_T PrimCch = wcslen(Primary);
-    SIZE_T FbCch = (wcscmp(Primary, Fallback) != 0) ? wcslen(Fallback) : 0;
-    /* REG_MULTI_SZ: Primary '\0' [Fallback '\0'] final '\0' */
-    ULONG Len = (ULONG)((PrimCch + 1 + (FbCch ? FbCch + 1 : 0) + 1) * sizeof(WCHAR));
-    PWCHAR Buffer, p;
+    SIZE_T Characters = wcslen(Primary);
+    ULONG Length = (ULONG)((Characters + 2) * sizeof(WCHAR));
+    PWCHAR Buffer;
     NTSTATUS Status;
 
+    ASSERT(Characters != 0);
     RtlInitUnicodeString(&Name, L"InstalledDisplayDrivers");
-
-    Buffer = ExAllocatePoolWithTag(PagedPool, Len, TAG_DXGK_DISPLAY);
-    if (!Buffer)
+    Buffer = ExAllocatePoolZero(PagedPool, Length, TAG_DXGK_DISPLAY);
+    if (Buffer == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
-
-    RtlZeroMemory(Buffer, Len);
-    p = Buffer;
-    wcscpy(p, Primary);
-    p += PrimCch + 1;
-    if (FbCch)
-        wcscpy(p, Fallback);
-    /* trailing double-NUL already zeroed by RtlZeroMemory */
-
-    Status = ZwSetValueKey(KeyHandle, &Name, 0, REG_MULTI_SZ, Buffer, Len);
+    RtlCopyMemory(Buffer, Primary, Characters * sizeof(WCHAR));
+    Status = ZwSetValueKey(KeyHandle, &Name, 0, REG_MULTI_SZ, Buffer, Length);
     ExFreePoolWithTag(Buffer, TAG_DXGK_DISPLAY);
     return Status;
 }
@@ -8448,8 +8420,6 @@ DxgkDisplayRegister(
         Bridge->InitialModePending = !Bridge->PersistentSettings || Disposition == REG_CREATED_NEW_KEY;
         DisplayDriverName = DxgkpSelectDisplayDriver(Adapter);
 
-        /* cdd is the canonical GDI driver for every WDDM adapter; framebuf is
-         * appended as the load/enable fallback so a cdd failure still boots. */
         DxgkpRegWriteDisplayDrivers(hDriverKey, DisplayDriverName);
 
         /* Write Device Description */
@@ -8469,10 +8439,7 @@ DxgkDisplayRegister(
             }
             else
             {
-                DxgkpRegWriteString(hDriverKey, L"Device Description",
-                                    (DisplayDriverName[0] == L'c')
-                                        ? L"WDDM Display Adapter (dxgkrnl/cdd)"
-                                        : L"WDDM Display-Only Adapter (dxgkrnl/framebuf)");
+                DxgkpRegWriteString(hDriverKey, L"Device Description", L"WDDM Display Adapter (dxgkrnl/cdd)");
             }
         }
 
