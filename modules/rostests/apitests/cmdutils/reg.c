@@ -7,6 +7,7 @@
 
 #include "run.h"
 #include <winreg.h>
+#include <ntsecapi.h>
 
 #define KEY_ITSELF L"\\"
 
@@ -14,13 +15,14 @@ typedef struct _PROMPT_TEST
 {
     PCWSTR Arguments;
     PCSTR Input;
+    BOOL Pipe;
     DWORD Result;
     ULONG Prompts;
     PCWSTR Value;
     PCWSTR Data;
 } PROMPT_TEST, *PPROMPT_TEST;
 
-static WCHAR Key[64];
+static WCHAR Root[64], Key[96];
 
 /* {K} names the test key */
 static VOID
@@ -100,55 +102,87 @@ CheckState(ULONG Index, const PROMPT_TEST *Test)
            Test->Value, Data, Test->Data);
 }
 
-START_TEST(reg)
+static VOID
+TestPrompts(VOID)
 {
     static const PROMPT_TEST Tests[] =
     {
-        { L"add {K} /v S /d one /f", NULL, 0, 0, L"S", L"one" },
-        { L"add {K} /v S /d two", "y\r\n", 0, 1, L"S", L"two" },
-        { L"add {K} /v S /d three", "n\r\n", 0, 1, L"S", L"two" },
-        { L"add {K} /v S /d four", "x\r\ny\r\n", 0, 3, L"S", L"four" },
-        { L"add {K} /v S /d five", "yes\r\n", 0, 1, L"S", L"five" },
-        { L"add {K} /v S /d six", "xy\r\ny\r\n", 0, 2, L"S", L"six" },
-        { L"add {K} /v S /d seven", "\r\ny\r\n", 0, 2, L"S", L"seven" },
-        { L"add {K} /v S /d eight", "\r\ry\r\n", 0, 3, L"S", L"eight" },
-        { L"add {K} /v S /d nine", "\n\ny\r\n", 0, 3, L"S", L"nine" },
-        { L"delete {K} /v S", "x\r\nn\r\n", 1, 3, L"S", L"nine" },
-        { L"delete {K} /v S", "y\r\n", 0, 1, L"S", NULL },
-        { L"add {K} /v A /d a /f", NULL, 0, 0, L"A", L"a" },
-        { L"delete {K} /va", "n\r\n", 1, 1, L"A", L"a" },
-        { L"delete {K} /va", "y\r\n", 0, 1, L"A", NULL },
-        { L"export {K} k.reg /y", NULL, 0, 0, NULL, NULL },
-        { L"export {K} k.reg", "n\r\n", 0, 1, NULL, NULL },
-        { L"export {K} k.reg", "y\r\n", 0, 1, NULL, NULL },
-        { L"delete {K}", "n\r\n", 0, 1, KEY_ITSELF, L"" },
-        { L"delete {K}", "y\r\n", 0, 1, KEY_ITSELF, NULL },
+        { L"add {K} /v S /d one /f", NULL, FALSE, 0, 0, L"S", L"one" },
+        { L"add {K} /v S /d two", "y\r\n", FALSE, 0, 1, L"S", L"two" },
+        { L"add {K} /v S /d three", "n\r\n", FALSE, 0, 1, L"S", L"two" },
+        { L"add {K} /v S /d four", "x\r\ny\r\n", FALSE, 0, 3, L"S", L"four" },
+        { L"add {K} /v S /d five", "yes\r\n", FALSE, 0, 1, L"S", L"five" },
+        { L"add {K} /v S /d six", "xy\r\ny\r\n", FALSE, 0, 2, L"S", L"six" },
+        { L"add {K} /v S /d seven", "\r\ny\r\n", FALSE, 0, 2, L"S", L"seven" },
+        { L"add {K} /v S /d eight", "\r\ry\r\n", FALSE, 0, 3, L"S", L"eight" },
+        { L"add {K} /v S /d nine", "\n\ny\r\n", FALSE, 0, 3, L"S", L"nine" },
+        { L"add {K} /v S /d ten", "y\r\n", TRUE, 0, 1, L"S", L"ten" },
+        { L"add {K} /v S /d eleven", "n\r\n", TRUE, 0, 1, L"S", L"ten" },
+        { L"add {K} /v S /d twelve", "x\r\ny\r\n", TRUE, 0, 3, L"S", L"twelve" },
+        { L"add {K} /v S /d thirteen", "Y\n", TRUE, 0, 1, L"S", L"thirteen" },
+        { L"delete {K} /v S", "x\r\nn\r\n", FALSE, 1, 3, L"S", L"thirteen" },
+        { L"delete {K} /v S", "y\r\n", FALSE, 0, 1, L"S", NULL },
+        { L"add {K} /v A /d a /f", NULL, FALSE, 0, 0, L"A", L"a" },
+        { L"delete {K} /va", "n\r\n", FALSE, 1, 1, L"A", L"a" },
+        { L"delete {K} /va", "y\r\n", TRUE, 0, 1, L"A", NULL },
+        { L"export {K} k.reg /y", NULL, FALSE, 0, 0, NULL, NULL },
+        { L"export {K} k.reg", "n\r\n", FALSE, 0, 1, NULL, NULL },
+        { L"export {K} k.reg", "y\r\n", TRUE, 0, 1, NULL, NULL },
+        { L"delete {K}", "n\r\n", TRUE, 0, 1, KEY_ITSELF, L"" },
+        { L"delete {K}", "y\r\n", FALSE, 0, 1, KEY_ITSELF, NULL },
     };
-    WCHAR Folder[MAX_PATH], Arguments[256];
+    WCHAR Arguments[256];
     ULONG Index;
     DWORD Result;
+    BOOL Finished;
 
-    swprintf(Key, ARRAYSIZE(Key), L"Software\\LiberNTRegTest%lu", GetCurrentProcessId());
-    ok(!KeyExists(Key), "%ls already exists\n", Key);
-    if (KeyExists(Key))
+    if (!IsEnglish())
+    {
+        skip("The answers are the English letters Y and N\n");
         return;
-    if (!CreateTestFolder(Folder))
-        return;
-    EnterTestFolder(Folder);
-
+    }
     for (Index = 0; Index < ARRAYSIZE(Tests); ++Index)
     {
         ExpandArguments(Tests[Index].Arguments, Arguments, ARRAYSIZE(Arguments));
-        Result = RunTool(L"reg", Arguments, Tests[Index].Input);
+        Finished = RunToolBounded(L"reg", Arguments, Tests[Index].Input, Tests[Index].Pipe, &Result);
+        ok(Finished, "%lu: reg %ls was stopped after %lu bytes\n", Index, Tests[Index].Arguments, OutputLength);
         ok(Result == Tests[Index].Result, "%lu: reg %ls returned %lu\n", Index, Tests[Index].Arguments, Result);
         ok(CountPrompts(Output) == Tests[Index].Prompts, "%lu: reg %ls asked %lu times, expected %lu\n", Index,
            Tests[Index].Arguments, CountPrompts(Output), Tests[Index].Prompts);
         ok(!Errors[0], "%lu: reg %ls reported '%s'\n", Index, Tests[Index].Arguments, Errors);
         CheckState(Index, &Tests[Index]);
     }
+}
 
-    if (KeyExists(Key))
-        ok(RegDeleteTreeW(HKEY_CURRENT_USER, Key) == ERROR_SUCCESS, "%ls could not be removed\n", Key);
-    LeaveTestFolder();
-    DeleteTestFolder(Folder);
+START_TEST(reg)
+{
+    WCHAR Folder[MAX_PATH];
+    ULONG Random[2] = { 0 };
+    DWORD Disposition = 0;
+    LSTATUS Error;
+    HKEY Handle;
+
+    ok(RtlGenRandom(Random, sizeof(Random)), "RtlGenRandom failed with %lu\n", GetLastError());
+    swprintf(Root, ARRAYSIZE(Root), L"Software\\LiberNTRegTest%08lx%08lx", Random[0], Random[1]);
+    swprintf(Key, ARRAYSIZE(Key), L"%ls\\Key", Root);
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, Root, 0, NULL, REG_OPTION_NON_VOLATILE, KEY_READ, NULL, &Handle, &Disposition);
+    ok(Error == ERROR_SUCCESS, "Creating %ls returned %ld\n", Root, Error);
+    if (Error != ERROR_SUCCESS)
+        return;
+    RegCloseKey(Handle);
+    ok(Disposition == REG_CREATED_NEW_KEY, "%ls already existed\n", Root);
+    if (Disposition != REG_CREATED_NEW_KEY)
+        return;
+
+    if (CreateTestFolder(Folder))
+    {
+        EnterTestFolder(Folder);
+        TestPrompts();
+        LeaveTestFolder();
+        DeleteTestFolder(Folder);
+    }
+
+    Error = RegDeleteTreeW(HKEY_CURRENT_USER, Root);
+    ok(Error == ERROR_SUCCESS, "Removing %ls returned %ld\n", Root, Error);
+    ok(!KeyExists(Root), "%ls is still there\n", Root);
 }
