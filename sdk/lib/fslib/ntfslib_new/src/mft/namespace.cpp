@@ -542,7 +542,7 @@ MasterFileTable::InsertFileNameAttribute(
     _In_ ULONG Length,
     _Out_ PAttribute* NewAttribute)
 {
-    ULONGLONG ExtentReferences[64];
+    PULONGLONG ExtentReferences = NULL;
     ULONGLONG OwnerReference;
     ULONG ExtentCount = 0;
     PFileRecord Owner = File;
@@ -562,7 +562,7 @@ MasterFileTable::InsertFileNameAttribute(
 
     if (Status == STATUS_BUFFER_TOO_SMALL)
     {
-        Status = CollectDistinctExtentReferences(File, ExtentReferences, RTL_NUMBER_OF(ExtentReferences),
+        Status = CollectDistinctExtentReferences(File, &ExtentReferences,
                                                  &ExtentCount);
         if (!NT_SUCCESS(Status))
             return Status;
@@ -571,9 +571,13 @@ MasterFileTable::InsertFileNameAttribute(
         {
             Owner = File->GetExtentRecord(ExtentReferences[Index]);
             if (!Owner)
+            {
+                delete[] ExtentReferences;
                 return STATUS_FILE_CORRUPT_ERROR;
+            }
             Status = PlaceFileNameValue(Owner, Value, Length, &Inserted);
         }
+        delete[] ExtentReferences;
     }
     if (Status == STATUS_BUFFER_TOO_SMALL)
     {
@@ -909,13 +913,15 @@ Fail:
 NTSTATUS
 MasterFileTable::CollectDistinctExtentReferences(
     _In_ PFileRecord File,
-    _Out_ PULONGLONG ExtentReferences,
-    _In_ ULONG Capacity,
+    _Out_ PULONGLONG* ExtentReferences,
     _Out_ PULONG ExtentCount)
 {
     ULONG Offset = 0;
+    ULONG Capacity = 0;
+    PULONGLONG References = NULL;
     NTSTATUS Status;
 
+    *ExtentReferences = NULL;
     *ExtentCount = 0;
     if (!File->GetAttribute(TypeAttributeList, NULL))
         return STATUS_SUCCESS;
@@ -937,7 +943,8 @@ MasterFileTable::CollectDistinctExtentReferences(
             Entry->RecordLength >
                 File->AttributeListLength - Offset)
         {
-            return STATUS_FILE_CORRUPT_ERROR;
+            Status = STATUS_FILE_CORRUPT_ERROR;
+            goto Fail;
         }
         Offset += Entry->RecordLength;
 
@@ -950,7 +957,7 @@ MasterFileTable::CollectDistinctExtentReferences(
              Index < *ExtentCount;
              Index++)
         {
-            if (ExtentReferences[Index] ==
+            if (References[Index] ==
                 Entry->BaseFileRef)
             {
                 Known = TRUE;
@@ -960,11 +967,47 @@ MasterFileTable::CollectDistinctExtentReferences(
         if (Known)
             continue;
         if (*ExtentCount == Capacity)
-            return STATUS_FILE_CORRUPT_ERROR;
-        ExtentReferences[(*ExtentCount)++] =
+        {
+            ULONG NewCapacity;
+
+            if (Capacity &&
+                (Capacity > MAXULONG / 2 ||
+                 (SIZE_T)Capacity >
+                     (~(SIZE_T)0) / sizeof(ULONGLONG) / 2))
+            {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                goto Fail;
+            }
+            NewCapacity = Capacity ? Capacity * 2 : 8;
+            PULONGLONG Grown =
+                new(PagedPool, TAG_MFT) ULONGLONG[NewCapacity];
+
+            if (!Grown)
+            {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                goto Fail;
+            }
+            if (References)
+            {
+                RtlCopyMemory(Grown,
+                              References,
+                              *ExtentCount * sizeof(ULONGLONG));
+                delete[] References;
+            }
+            References = Grown;
+            Capacity = NewCapacity;
+        }
+        References[(*ExtentCount)++] =
             Entry->BaseFileRef;
     }
+    *ExtentReferences = References;
     return STATUS_SUCCESS;
+
+Fail:
+    if (References)
+        delete[] References;
+    *ExtentCount = 0;
+    return Status;
 }
 
 NTSTATUS
@@ -1126,6 +1169,21 @@ MasterFileTable::DeleteLookedUpChild(
                        KeepUnlinkedRecord);
 }
 
+namespace
+{
+struct ExtentReferenceCollection
+{
+    PULONGLONG References = NULL;
+    ULONG Count = 0;
+
+    ~ExtentReferenceCollection()
+    {
+        if (References)
+            delete[] References;
+    }
+};
+}
+
 NTSTATUS
 MasterFileTable::DeleteChild(
     _Inout_ PFileRecord Parent,
@@ -1149,6 +1207,7 @@ MasterFileTable::DeleteChild(
     WCHAR AliasName[
         NTFS_MAX_FILE_NAME_LENGTH + 1];
     UNICODE_STRING AliasString = {};
+    ExtentReferenceCollection Extents;
     BOOLEAN IsDirectory;
     NTSTATUS Status;
 
@@ -1228,6 +1287,17 @@ MasterFileTable::DeleteChild(
         return Status;
     }
 
+    if (Child->Header->HardLinkCount <= RemovedLinks &&
+        !KeepUnlinkedRecord)
+    {
+        Status = CollectDistinctExtentReferences(
+            Child,
+            &Extents.References,
+            &Extents.Count);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
     {
         Directory ParentIndex(DiskVolume);
 
@@ -1284,18 +1354,20 @@ MasterFileTable::DeleteChild(
     return ReleaseFileRecordSet(
         Child,
         ChildReference,
-        RecordDeleted);
+        RecordDeleted,
+        Extents.References,
+        Extents.Count);
 }
 
 NTSTATUS
 MasterFileTable::ReleaseFileRecordSet(
     _Inout_ PFileRecord File,
     _In_ ULONGLONG FileReference,
-    _Out_opt_ PBOOLEAN RecordDeleted)
+    _Out_opt_ PBOOLEAN RecordDeleted,
+    _In_reads_opt_(ExtentCount) PULONGLONG ExtentReferences,
+    _In_ ULONG ExtentCount)
 {
     PDataRun ReleaseRuns = NULL;
-    ULONGLONG ExtentReferences[64];
-    ULONG ExtentCount = 0;
     BOOLEAN HasReparseTag = FALSE;
     BOOLEAN HasObjectId;
     ULONG ReparseTag = 0;
@@ -1322,14 +1394,6 @@ MasterFileTable::ReleaseFileRecordSet(
     Status = CollectReleasableRuns(
         File,
         &ReleaseRuns);
-    if (NT_SUCCESS(Status))
-    {
-        Status = CollectDistinctExtentReferences(
-            File,
-            ExtentReferences,
-            RTL_NUMBER_OF(ExtentReferences),
-            &ExtentCount);
-    }
     for (ULONG Index = 0;
          NT_SUCCESS(Status) && Index < ExtentCount;
          Index++)
@@ -1381,6 +1445,7 @@ MasterFileTable::DeleteUnlinkedFile(
     _Out_opt_ PBOOLEAN RecordDeleted)
 {
     PFileRecord File = NULL;
+    ExtentReferenceCollection Extents;
     NTSTATUS Status;
 
     if (RecordDeleted)
@@ -1421,7 +1486,21 @@ MasterFileTable::DeleteUnlinkedFile(
             Status = STATUS_SUCCESS;
     }
     if (NT_SUCCESS(Status))
-        Status = ReleaseFileRecordSet(File, FileReference, RecordDeleted);
+    {
+        Status = CollectDistinctExtentReferences(
+            File,
+            &Extents.References,
+            &Extents.Count);
+    }
+    if (NT_SUCCESS(Status))
+    {
+        Status = ReleaseFileRecordSet(
+            File,
+            FileReference,
+            RecordDeleted,
+            Extents.References,
+            Extents.Count);
+    }
     delete File;
     return Status;
 }
