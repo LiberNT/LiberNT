@@ -308,11 +308,12 @@ START_TEST(ConsoleNotConsoleHandle)
 {
     WCHAR Directory[MAX_PATH], Path[MAX_PATH], Name[64];
     HANDLE File, Null, PipeRead, PipeWrite, Event, Folder, Mailslot, Input, Output;
-    DWORD Mode;
+    DWORD Mode, Length;
 
-    if (!GetTempPathW(RTL_NUMBER_OF(Directory), Directory))
+    Length = GetTempPathW(RTL_NUMBER_OF(Directory), Directory);
+    if (Length == 0 || Length >= RTL_NUMBER_OF(Directory))
     {
-        ok(0, "GetTempPathW failed with %lu\n", GetLastError());
+        ok(0, "GetTempPathW returned %lu, error %lu\n", Length, GetLastError());
         return;
     }
     if (!GetTempFileNameW(Directory, L"cnc", 0, Path))
