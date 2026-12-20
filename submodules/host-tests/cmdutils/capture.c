@@ -21,17 +21,26 @@
 #define INVALID_HANDLE_VALUE (-1)
 #define CREATE_NO_WINDOW 0
 #define HANDLE_FLAG_INHERIT 1
+#define INVALID_SET_FILE_POINTER MAXDWORD
+#define FILE_BEGIN 0
+#define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
 
 typedef int BOOL, HANDLE;
-typedef uint32_t DWORD, *PDWORD;
+typedef void VOID;
+typedef char CHAR, *PSTR;
+typedef uint32_t DWORD, *PDWORD, ULONG;
 typedef const char *PCSTR;
 typedef const wchar_t *PCWSTR;
+typedef struct { PCWSTR Arguments; DWORD Result; PCSTR Errors; } CLOSED_OUTPUT_TEST;
 typedef struct { DWORD Size; void *Descriptor; BOOL Inherit; } SECURITY_ATTRIBUTES;
 typedef struct { HANDLE hProcess, hThread; } PROCESS_INFORMATION;
 
 enum { InputFile = 1, Feed, PipeRead, PipeWrite, ErrorFile, Child, Thread };
-enum { Exited, NoErrorFile, StopFailed, StopPending, Stopped, WaitFailed, Full, Empty, WriterOpen, PeekFailed, ShortWrite, WriteFailed };
+enum { Exited, NoErrorFile, StopFailed, StopPending, Stopped, WaitFailed, Full, Empty, WriterOpen, PeekFailed, ShortWrite, WriteFailed,
+       Diagnostic, SeekFailed, ReadFailed };
 static int Case, Starts, Waits, Stops, Feeds, Writes;
+static BOOL ClosedOutput;
+static int Failures, Seeks, Reads, Comparisons;
 static unsigned Open;
 static char Output[16], Errors[16];
 static DWORD OutputLength;
@@ -56,7 +65,7 @@ CreateStream(PCSTR Text)
 {
     if (!Text && Case == NoErrorFile)
         return INVALID_HANDLE_VALUE;
-    return Acquire(Text ? InputFile : ErrorFile);
+    return Acquire(Text || (ClosedOutput && !Open) ? InputFile : ErrorFile);
 }
 
 static BOOL
@@ -70,7 +79,7 @@ CreatePipe(HANDLE *Read, HANDLE *Write, SECURITY_ATTRIBUTES *Security, DWORD Siz
         *Write = Acquire(Feed);
         return TRUE;
     }
-    CHECK(Size == sizeof(Output));
+    CHECK(Size == (ClosedOutput ? 0 : sizeof(Output)));
     *Read = Acquire(PipeRead);
     *Write = Acquire(PipeWrite);
     return TRUE;
@@ -80,6 +89,7 @@ static BOOL
 StartTool(PCWSTR Tool, PCWSTR Arguments, HANDLE In, HANDLE Out, HANDLE Error, DWORD Flags, PROCESS_INFORMATION *Process)
 {
     CHECK(!(Open & (1u << Feed)));
+    CHECK(!!(Open & (1u << PipeRead)) == !ClosedOutput);
     ++Starts;
     CHECK(Case != NoErrorFile && In == InputFile && Out == PipeWrite && Error == ErrorFile);
     Process->hProcess = Acquire(Child);
@@ -122,7 +132,7 @@ PeekNamedPipe(HANDLE Handle, char *Buffer, DWORD Size, PDWORD Read, PDWORD Avail
     return TRUE;
 }
 
-#define ok(...) ((void)0)
+#define ok(test, ...) do { if (!(test)) ++Failures; } while (0)
 #define GetLastError() (Case == Empty ? ERROR_BROKEN_PIPE : 5)
 #define SetHandleInformation(h, mask, flags) TRUE
 
@@ -136,9 +146,57 @@ WriteFile(HANDLE Handle, PCSTR Text, DWORD Size, PDWORD Written, void *Overlappe
 }
 
 #define GetExitCodeProcess(h, result) (*(result) = 7, TRUE)
-#define ReadStream(h, buf, size) CloseHandle(h)
 
+static DWORD
+SetFilePointer(HANDLE File, int Distance, void *High, DWORD Origin)
+{
+    CHECK(File == ErrorFile && (Open & (1u << File)));
+    CHECK(!Distance && !High && Origin == FILE_BEGIN);
+    ++Seeks;
+    return Case == SeekFailed ? INVALID_SET_FILE_POINTER : 0;
+}
+
+static BOOL
+ReadFile(HANDLE File, PSTR Text, DWORD Size, PDWORD Length, void *Overlapped)
+{
+    CHECK(File == ErrorFile && Text == Errors && Size == sizeof(Errors) - 1 && !Overlapped);
+    ++Reads;
+    *Length = Case == Diagnostic ? 1 : 0;
+    Text[0] = 'x';
+    return Case != ReadFailed;
+}
+
+static int
+CompareErrors(PCSTR Actual, PCSTR Expected)
+{
+    CHECK(Actual == Errors);
+    ++Comparisons;
+    return strcmp(Actual, Expected);
+}
+
+#define IsEnglish() TRUE
+#define strcmp CompareErrors
 #include "runner.h"
+#undef strcmp
+
+static void
+TestClosedOutput(int Outcome, PCSTR Expected, BOOL Pass, BOOL Compare)
+{
+    CLOSED_OUTPUT_TEST Test = { L"", 7, Expected };
+
+    Case = Outcome;
+    Starts = Waits = Stops = Failures = Seeks = Reads = Comparisons = 0;
+    memset(Errors, '!', sizeof(Errors));
+    CheckClosedOutput(L"find", &Test, 1);
+    CHECK(!Open && Starts == 1 && Waits == 1);
+    CHECK((Failures == 0) == Pass);
+    CHECK(Comparisons == Compare);
+    if (Outcome != StopFailed)
+    {
+        CHECK(Seeks == 1 && Reads == (Outcome != SeekFailed));
+        CHECK(!strcmp(Errors, Outcome == Diagnostic ? "x" : ""));
+    }
+}
 
 int
 main(void)
@@ -186,5 +244,13 @@ main(void)
     Starts = Waits = Feeds = Writes = 0;
     CHECK(RunToolBounded(L"reg", L"", "", TRUE, &Result));
     CHECK(!Open && Feeds == 1 && !Writes && Starts == 1 && Waits == 1 && Result == 7);
+
+    ClosedOutput = TRUE;
+    TestClosedOutput(Exited, "", TRUE, TRUE);
+    TestClosedOutput(Diagnostic, "x", TRUE, TRUE);
+    TestClosedOutput(Diagnostic, "", FALSE, TRUE);
+    TestClosedOutput(SeekFailed, "", FALSE, FALSE);
+    TestClosedOutput(ReadFailed, "", FALSE, FALSE);
+    TestClosedOutput(StopFailed, "", FALSE, FALSE);
     return 0;
 }
