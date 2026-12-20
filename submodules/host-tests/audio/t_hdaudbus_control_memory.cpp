@@ -18,7 +18,7 @@ typedef struct _CONTROL_PAGE
     PVOID Base;
     SIZE_T Size;
     BOOLEAN NonCached;
-    BOOLEAN Freed;
+    ULONG FreeCount;
 } CONTROL_PAGE;
 
 static FDO_CONTEXT Fdo;
@@ -27,11 +27,19 @@ static CM_PARTIAL_RESOURCE_DESCRIPTOR Resources[2];
 static CONTROL_PAGE Pages[MAX_PAGES];
 static ULONG PageCount;
 static ULONG CachedFrees;
+static ULONG Attempts;
+static BOOLEAN FailRings;
+static ULONGLONG Ceiling;
 
-static CONTROL_PAGE *Allocate(SIZE_T Size, BOOLEAN NonCached)
+static CONTROL_PAGE *Allocate(SIZE_T Size, BOOLEAN NonCached, PHYSICAL_ADDRESS Highest)
 {
     CONTROL_PAGE *Page;
 
+    Attempts++;
+    HOST_CHECK_MSG((ULONGLONG)Highest.QuadPart == Ceiling, "allocation %u DMA limit %#llx, expected %#llx",
+                   Attempts, (unsigned long long)Highest.QuadPart, (unsigned long long)Ceiling);
+    if (FailRings && Attempts == 2)
+        return NULL;
     HOST_CHECK_MSG(PageCount < MAX_PAGES, "more than %u contiguous allocations", MAX_PAGES);
     if (PageCount >= MAX_PAGES)
         return NULL;
@@ -39,7 +47,6 @@ static CONTROL_PAGE *Allocate(SIZE_T Size, BOOLEAN NonCached)
     Page->Base = aligned_alloc(PAGE_SIZE, (Size + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1));
     Page->Size = Size;
     Page->NonCached = NonCached;
-    Page->Freed = FALSE;
     return Page;
 }
 
@@ -56,7 +63,7 @@ static CONTROL_PAGE *Find(PVOID Base)
 
 extern "C" PVOID NTAPI MmAllocateContiguousMemory(SIZE_T NumberOfBytes, PHYSICAL_ADDRESS HighestAcceptableAddress)
 {
-    CONTROL_PAGE *Page = Allocate(NumberOfBytes, FALSE);
+    CONTROL_PAGE *Page = Allocate(NumberOfBytes, FALSE, HighestAcceptableAddress);
     return Page ? Page->Base : NULL;
 }
 
@@ -65,7 +72,7 @@ extern "C" PVOID NTAPI MmAllocateContiguousMemorySpecifyCache(SIZE_T NumberOfByt
                                                                PHYSICAL_ADDRESS BoundaryAddressMultiple,
                                                                MEMORY_CACHING_TYPE CacheType)
 {
-    CONTROL_PAGE *Page = Allocate(NumberOfBytes, CacheType == MmNonCached);
+    CONTROL_PAGE *Page = Allocate(NumberOfBytes, CacheType == MmNonCached, HighestAcceptableAddress);
     return Page ? Page->Base : NULL;
 }
 
@@ -74,7 +81,7 @@ extern "C" PVOID NTAPI MmAllocateContiguousNodeMemory(SIZE_T NumberOfBytes, PHYS
                                                        PHYSICAL_ADDRESS BoundaryAddressMultiple, ULONG Protect,
                                                        NODE_REQUIREMENT PreferredNode)
 {
-    CONTROL_PAGE *Page = Allocate(NumberOfBytes, (Protect & PAGE_NOCACHE) != 0);
+    CONTROL_PAGE *Page = Allocate(NumberOfBytes, (Protect & PAGE_NOCACHE) != 0, HighestAcceptableAddress);
     return Page ? Page->Base : NULL;
 }
 
@@ -84,7 +91,7 @@ extern "C" VOID NTAPI MmFreeContiguousMemory(PVOID BaseAddress)
 
     CachedFrees++;
     if (Page)
-        Page->Freed = TRUE;
+        Page->FreeCount++;
 }
 
 extern "C" VOID NTAPI MmFreeContiguousMemorySpecifyCache(PVOID BaseAddress, SIZE_T NumberOfBytes, MEMORY_CACHING_TYPE CacheType)
@@ -96,7 +103,7 @@ extern "C" VOID NTAPI MmFreeContiguousMemorySpecifyCache(PVOID BaseAddress, SIZE
     HOST_CHECK_MSG(NumberOfBytes == Page->Size, "%p freed with size %zu, allocated %zu", BaseAddress,
                    (size_t)NumberOfBytes, (size_t)Page->Size);
     HOST_CHECK_MSG(CacheType == MmNonCached, "%p freed with cache type %d", BaseAddress, (int)CacheType);
-    Page->Freed = TRUE;
+    Page->FreeCount++;
 }
 
 extern "C" PVOID NTAPI MmMapIoSpace(PHYSICAL_ADDRESS PhysicalAddress, SIZE_T NumberOfBytes, MEMORY_CACHING_TYPE CacheType)
@@ -167,12 +174,57 @@ static VOID NTAPI InterruptInfo(PWDF_DRIVER_GLOBALS DriverGlobals, WDFINTERRUPT 
     Info->MessageSignaled = TRUE;
 }
 
+static VOID CheckController(USHORT Gcap, ULONGLONG Limit, BOOLEAN RejectRings)
+{
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Fdo, sizeof(Fdo));
+    RtlZeroMemory(Registers, sizeof(Registers));
+    RtlZeroMemory(Pages, sizeof(Pages));
+    PageCount = CachedFrees = Attempts = 0;
+    Ceiling = Limit;
+    FailRings = RejectRings;
+    RtlCopyMemory(&Registers[HDA_REG_GCAP], &Gcap, sizeof(Gcap));
+    Registers[HDA_REG_CORBSIZE] = 0x42;
+    Registers[HDA_REG_RIRBSIZE] = 0x42;
+    Fdo.Interrupt = (WDFINTERRUPT)&Fdo;
+
+    Status = Fdo_EvtDevicePrepareHardware((WDFDEVICE)&Fdo, (WDFCMRESLIST)Resources, (WDFCMRESLIST)Resources);
+    if (RejectRings)
+    {
+        HOST_CHECK_MSG(Status == STATUS_NO_MEMORY, "failed ring allocation returned 0x%08X", (unsigned)Status);
+        HOST_CHECK_MSG(Attempts == 2 && PageCount == 1, "%u attempts, %u allocations", Attempts, PageCount);
+        HOST_CHECK_MSG(Fdo.posbuf && Fdo.posbuf == Pages[0].Base, "position buffer missing");
+        HOST_CHECK_MSG(Pages[0].Size == PAGE_SIZE, "position buffer size %zu", (size_t)Pages[0].Size);
+        HOST_CHECK_MSG(Fdo.rb == NULL, "ring page installed after failed allocation");
+    }
+    else
+    {
+        HOST_CHECK_MSG(Status == STATUS_SUCCESS, "prepare hardware 0x%08X", (unsigned)Status);
+        HOST_CHECK_MSG(Fdo.numStreams == 8, "%u streams for GCAP 0x%04X", Fdo.numStreams, Gcap);
+        HOST_CHECK_MSG(PageCount == 2 + Fdo.numStreams, "%u allocations for the position buffer, rings and %u BDLs",
+                       PageCount, Fdo.numStreams);
+    }
+    for (ULONG i = 0; i < PageCount; i++)
+    {
+        HOST_CHECK_MSG(Pages[i].FreeCount == 0, "allocation %u freed before release", i);
+        HOST_CHECK_MSG(Pages[i].Base != NULL, "allocation %u failed", i);
+        HOST_CHECK_MSG(Pages[i].NonCached, "allocation %u (%zu bytes) is cached", i, (size_t)Pages[i].Size);
+    }
+
+    Status = Fdo_EvtDeviceReleaseHardware((WDFDEVICE)&Fdo, (WDFCMRESLIST)Resources);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "release hardware 0x%08X", (unsigned)Status);
+    HOST_CHECK_MSG(CachedFrees == 0, "%u control pages freed as cached memory", CachedFrees);
+    HOST_CHECK_MSG(!Fdo.posbuf && !Fdo.rb && !Fdo.streams, "control memory still referenced after release");
+    for (ULONG i = 0; i < PageCount; i++)
+    {
+        HOST_CHECK_MSG(Pages[i].FreeCount == 1, "allocation %u freed %u times", i, Pages[i].FreeCount);
+        free(Pages[i].Base);
+    }
+}
+
 int main()
 {
-    USHORT Gcap = 0x4401;
-    NTSTATUS Status;
-    ULONG Streams;
-
     HostWdfSet(WdfObjectGetTypedContextWorker, GetTypedContext);
     HostWdfSet(WdfCmResourceListGetCount, ResourceCount);
     HostWdfSet(WdfCmResourceListGetDescriptor, ResourceDescriptor);
@@ -185,27 +237,9 @@ int main()
     Resources[1].Type = CmResourceTypeInterrupt;
     Resources[1].Flags = CM_RESOURCE_INTERRUPT_MESSAGE;
     Resources[1].u.Interrupt.Vector = 0x51;
-    RtlCopyMemory(&Registers[HDA_REG_GCAP], &Gcap, sizeof(Gcap));
-    Registers[HDA_REG_CORBSIZE] = 0x42;
-    Registers[HDA_REG_RIRBSIZE] = 0x42;
-    Fdo.Interrupt = (WDFINTERRUPT)&Fdo;
 
-    Status = Fdo_EvtDevicePrepareHardware((WDFDEVICE)&Fdo, (WDFCMRESLIST)Resources, (WDFCMRESLIST)Resources);
-    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "prepare hardware 0x%08X", (unsigned)Status);
-    Streams = Fdo.numStreams;
-    HOST_CHECK_MSG(Streams == 8, "%u streams for GCAP 0x%04X", Streams, Gcap);
-    HOST_CHECK_MSG(PageCount == 2 + Streams, "%u contiguous allocations, expected the position buffer, the rings and %u BDLs",
-                   PageCount, Streams);
-    for (ULONG i = 0; i < PageCount; i++)
-    {
-        HOST_CHECK_MSG(Pages[i].Base != NULL, "allocation %u failed", i);
-        HOST_CHECK_MSG(Pages[i].NonCached, "allocation %u (%zu bytes) is cached", i, (size_t)Pages[i].Size);
-    }
-
-    Status = Fdo_EvtDeviceReleaseHardware((WDFDEVICE)&Fdo, (WDFCMRESLIST)Resources);
-    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "release hardware 0x%08X", (unsigned)Status);
-    HOST_CHECK_MSG(CachedFrees == 0, "%u control pages freed as cached memory", CachedFrees);
-    for (ULONG i = 0; i < PageCount; i++)
-        HOST_CHECK_MSG(Pages[i].Freed, "allocation %u was not freed", i);
+    CheckController(0x4401, MAXULONG64, FALSE);
+    CheckController(0x4400, MAXULONG32, FALSE);
+    CheckController(0x4400, MAXULONG32, TRUE);
     return HOST_CHECK_DONE();
 }
