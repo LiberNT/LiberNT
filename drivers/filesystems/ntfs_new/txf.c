@@ -2976,9 +2976,11 @@ NtfsTxfNormalizedName(_In_ PVolumeContextBlock VolCB,
         if (Component.Length)
         {
             if (Length > 1)
+            {
+                if (Length >= Capacity)
+                    return STATUS_NAME_TOO_LONG;
                 Path[Length++] = L'\\';
-            if (Length >= Capacity)
-                return STATUS_NAME_TOO_LONG;
+            }
             Status = NtfsTxfComponentLeaf(VolCB, FileCB->Txf, &Prefix, &Component, Path + Length,
                                           Capacity - Length, &LeafLength);
             if (!NT_SUCCESS(Status))
