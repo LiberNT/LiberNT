@@ -11,6 +11,12 @@
 #include <ndk/rtlfuncs.h>
 
 #include <ndk/obfuncs.h>
+#include <winioctl.h>
+
+#ifndef FSCTL_REQUEST_BATCH_OPLOCK
+/* TODO: winioctl.h lacks FSCTL_REQUEST_BATCH_OPLOCK */
+#define FSCTL_REQUEST_BATCH_OPLOCK CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 2, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#endif
 
 #define OW_H FILE_ATTRIBUTE_HIDDEN
 #define OW_S FILE_ATTRIBUTE_SYSTEM
@@ -237,6 +243,129 @@ TestNamedStream(VOID)
     RtlFreeUnicodeString(&Name);
 }
 
+typedef struct _OVERWRITE_RACE
+{
+    PUNICODE_STRING Name;
+    volatile NTSTATUS Status;
+} OVERWRITE_RACE;
+
+static DWORD WINAPI
+OverwriteDuringBreak(LPVOID Context)
+{
+    OVERWRITE_RACE *Race = Context;
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK Io;
+    HANDLE Handle = NULL;
+    NTSTATUS Status;
+
+    InitializeObjectAttributes(&Attributes, Race->Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtCreateFile(&Handle, GENERIC_WRITE | SYNCHRONIZE, &Attributes, &Io, NULL, FILE_ATTRIBUTE_NORMAL,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OVERWRITE_IF,
+                          FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    if (NT_SUCCESS(Status))
+        NtClose(Handle);
+    InterlockedExchange((volatile LONG *)&Race->Status, Status);
+    return 0;
+}
+
+typedef struct _OVERWRITE_BREAK_TEST
+{
+    DWORD Set;
+    NTSTATUS Status;
+    DWORD After;
+} OVERWRITE_BREAK_TEST;
+
+static VOID
+TestAttributeDuringBreak(ULONG Index, const OVERWRITE_BREAK_TEST *Test)
+{
+    OVERWRITE_RACE Race;
+    UNICODE_STRING Name;
+    OVERLAPPED Overlapped = { 0 };
+    FILE_BASIC_INFORMATION Basic;
+    IO_STATUS_BLOCK Io;
+    HANDLE Holder, Thread;
+    NTSTATUS Status;
+    DWORD Bytes, Wait, Error;
+    BOOL Requested;
+
+    if (!RtlDosPathNameToNtPathName_U(Item, &Name, NULL, NULL))
+    {
+        ok(0, "%ls was not converted\n", Item);
+        return;
+    }
+    if (!MakeItem(OW_A))
+    {
+        RtlFreeUnicodeString(&Name);
+        return;
+    }
+    Holder = CreateFileW(Item, GENERIC_READ | FILE_WRITE_ATTRIBUTES,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                         FILE_FLAG_OVERLAPPED, NULL);
+    ok(Holder != INVALID_HANDLE_VALUE, "break %lu: the holder was not opened: %lu\n", Index, GetLastError());
+    Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Overlapped.hEvent != NULL, "break %lu: the event was not made: %lu\n", Index, GetLastError());
+    if (Holder == INVALID_HANDLE_VALUE || !Overlapped.hEvent)
+    {
+        if (Holder != INVALID_HANDLE_VALUE)
+            CloseHandle(Holder);
+        if (Overlapped.hEvent)
+            CloseHandle(Overlapped.hEvent);
+        RtlFreeUnicodeString(&Name);
+        return;
+    }
+    SetLastError(0xdeadbeef);
+    Requested = DeviceIoControl(Holder, FSCTL_REQUEST_BATCH_OPLOCK, NULL, 0, NULL, 0, &Bytes, &Overlapped);
+    Error = GetLastError();
+    ok(!Requested && Error == ERROR_IO_PENDING, "break %lu: the batch oplock was not granted: %d %lu\n", Index,
+       Requested, Error);
+    Race.Name = &Name;
+    Race.Status = STATUS_PENDING;
+    Thread = (!Requested && Error == ERROR_IO_PENDING) ? CreateThread(NULL, 0, OverwriteDuringBreak, &Race, 0, NULL)
+                                                       : NULL;
+    if (Thread)
+    {
+        Wait = WaitForSingleObject(Overlapped.hEvent, 30000);
+        ok(Wait == WAIT_OBJECT_0, "break %lu: the overwrite did not break the oplock: %lu\n", Index, Wait);
+        ok(InterlockedCompareExchange((volatile LONG *)&Race.Status, 0, 0) == STATUS_PENDING,
+           "break %lu: the overwrite ended before the break was acknowledged: 0x%lx\n", Index, Race.Status);
+        Status = NtQueryInformationFile(Holder, &Io, &Basic, sizeof(Basic), FileBasicInformation);
+        ok(Status == STATUS_SUCCESS, "break %lu: the attributes were not read: 0x%lx\n", Index, Status);
+        Basic.CreationTime.QuadPart = 0;
+        Basic.LastAccessTime.QuadPart = 0;
+        Basic.LastWriteTime.QuadPart = 0;
+        Basic.ChangeTime.QuadPart = 0;
+        Basic.FileAttributes |= Test->Set;
+        Status = NtSetInformationFile(Holder, &Io, &Basic, sizeof(Basic), FileBasicInformation);
+        ok(Status == STATUS_SUCCESS, "break %lu: the holder did not set 0x%lx: 0x%lx\n", Index, Test->Set, Status);
+    }
+    CloseHandle(Holder);
+    if (Thread)
+    {
+        Wait = WaitForSingleObject(Thread, 30000);
+        ok(Wait == WAIT_OBJECT_0, "break %lu: the overwrite did not finish: %lu\n", Index, Wait);
+        CloseHandle(Thread);
+        ok(Race.Status == Test->Status, "break %lu: status 0x%lx\n", Index, Race.Status);
+        CheckItem("break", Index, NT_SUCCESS(Race.Status), Test->After);
+    }
+    CloseHandle(Overlapped.hEvent);
+    RtlFreeUnicodeString(&Name);
+}
+
+static VOID
+TestAttributesDuringBreak(VOID)
+{
+    static const OVERWRITE_BREAK_TEST Tests[] =
+    {
+        { OW_H, STATUS_ACCESS_DENIED, OW_H | OW_A },
+        { OW_S, STATUS_ACCESS_DENIED, OW_S | OW_A },
+        { OW_R, STATUS_ACCESS_DENIED, OW_R | OW_A },
+    };
+    ULONG Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Tests); ++Index)
+        TestAttributeDuringBreak(Index, &Tests[Index]);
+}
+
 START_TEST(OverwriteAttributes)
 {
     WCHAR Temp[MAX_PATH], Root[MAX_PATH], FileSystem[16], Base[MAX_PATH];
@@ -277,6 +406,7 @@ START_TEST(OverwriteAttributes)
     TestNative();
     TestWin32();
     TestNamedStream();
+    TestAttributesDuringBreak();
     SetFileAttributesW(Item, FILE_ATTRIBUTE_NORMAL);
     DeleteFileW(Item);
     ok(RemoveDirectoryW(Base), "%ls was not removed: %lu\n", Base, GetLastError());

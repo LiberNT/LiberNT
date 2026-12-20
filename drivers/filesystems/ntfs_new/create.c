@@ -2335,6 +2335,43 @@ NtfsCanOpenShared(
 
 static
 NTSTATUS
+NtfsRecheckOverwrittenFile(_In_ PVolumeContextBlock VolCB,
+                           _In_ PFileContextBlock FileCB,
+                           _In_ ULONG RequestedAttributes)
+{
+    NtfsFileBasicInformation Basic;
+    PNtfsFileRecord FreshRecord = NULL;
+    ULONGLONG FileReference;
+    NTSTATUS Status;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
+    ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
+    ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetPagingIoResource(FileCB)));
+    ASSERT(FileCB->StreamCB != NULL);
+    ASSERT(FileCB->FileRec != NULL);
+    FileReference = FileCB->StreamCB->FileReference;
+    Status = NtfsMasterFileTableGetFileRecordByReference(NtfsVolumeGetMft(VolCB->DiskVolume),
+                                                         FileReference,
+                                                         &FreshRecord);
+    if (NT_SUCCESS(Status) && (NtfsFileRecordGetHeader(FreshRecord)->Flags & FR_IS_DIRECTORY))
+        Status = STATUS_FILE_CORRUPT_ERROR;
+    if (NT_SUCCESS(Status))
+        Status = NtfsFileRecordGetBasicInformation(FreshRecord, &Basic);
+    if (NT_SUCCESS(Status) &&
+        ((Basic.FileAttributes & FILE_ATTRIBUTE_READONLY) ||
+         (Basic.FileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) & ~RequestedAttributes)))
+    {
+        Status = STATUS_ACCESS_DENIED;
+    }
+    if (NT_SUCCESS(Status))
+        Status = NtfsFileRecordRefresh(FileCB->FileRec, FreshRecord);
+    if (FreshRecord)
+        NtfsFileRecordDestroy(FreshRecord);
+    return Status;
+}
+
+static
+NTSTATUS
 NtfsCommonCreate(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                  _Inout_ PIRP Irp,
                  _Inout_ PNTFS_TXF_OPEN TxfOpen)
@@ -3897,7 +3934,9 @@ LookupName:
         ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
         ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
         NtfsAcquireMetadata(VolCB);
-        Status = NtfsFileRecordSetFileDataSize(FileCB->FileRec, FileCB->RequestedType, FileCB->RequestedStream, 0);
+        Status = NtfsRecheckOverwrittenFile(VolCB, FileCB, IrpSp->Parameters.Create.FileAttributes);
+        if (NT_SUCCESS(Status))
+            Status = NtfsFileRecordSetFileDataSize(FileCB->FileRec, FileCB->RequestedType, FileCB->RequestedStream, 0);
         if (NT_SUCCESS(Status))
         {
             PFSRTL_ADVANCED_FCB_HEADER OverwriteHeader = NtfsGetCommonFcbHeader(FileCB);
