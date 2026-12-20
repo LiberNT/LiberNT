@@ -78,8 +78,9 @@ GetNamedExportInfo(
 
 static
 BOOL
-GetOldImportPath(
-    _Out_writes_(MAX_PATH) PWSTR Path)
+GetSiblingModulePath(
+    _Out_writes_(MAX_PATH) PWSTR Path,
+    _In_ PCWSTR FileName)
 {
     PWSTR Separator;
     DWORD Length;
@@ -91,16 +92,75 @@ GetOldImportPath(
     if (!Separator)
         return FALSE;
     Separator[1] = L'\0';
-    return SUCCEEDED(StringCchCatW(Path, MAX_PATH, L"kernel32_vcioldimport.dll"));
+    return SUCCEEDED(StringCchCatW(Path, MAX_PATH, FileName));
+}
+
+#define IMPORT_FROM_KERNEL32   0x1
+#define IMPORT_FROM_KERNELBASE 0x2
+#define IMPORT_FROM_OTHER      0x4
+
+static
+BOOL
+GetNamedImportMask(
+    _In_ PCWSTR ModulePath,
+    _In_ PCSTR ImportName,
+    _Out_ PULONG Mask)
+{
+    PIMAGE_IMPORT_DESCRIPTOR Descriptor;
+    HMODULE Module;
+    PUCHAR Base;
+    ULONG Size;
+    BOOL Result = FALSE;
+
+    *Mask = 0;
+    Module = LoadLibraryExW(ModulePath, NULL, LOAD_LIBRARY_AS_IMAGE_RESOURCE | LOAD_LIBRARY_AS_DATAFILE);
+    if (!Module)
+        return FALSE;
+
+    Base = (PUCHAR)((ULONG_PTR)Module & ~(ULONG_PTR)3);
+    Descriptor = RtlImageDirectoryEntryToData(Base, TRUE, IMAGE_DIRECTORY_ENTRY_IMPORT, &Size);
+    if (Descriptor)
+    {
+        for (; Descriptor->Name != 0; Descriptor++)
+        {
+            PCSTR DllName = (PCSTR)(Base + Descriptor->Name);
+            PIMAGE_THUNK_DATA Thunk;
+            ULONG DllMask;
+
+            if (!_stricmp(DllName, "kernel32.dll"))
+                DllMask = IMPORT_FROM_KERNEL32;
+            else if (!_stricmp(DllName, "kernelbase.dll"))
+                DllMask = IMPORT_FROM_KERNELBASE;
+            else
+                DllMask = IMPORT_FROM_OTHER;
+
+            Thunk = (PIMAGE_THUNK_DATA)(Base +
+                (Descriptor->OriginalFirstThunk ? Descriptor->OriginalFirstThunk : Descriptor->FirstThunk));
+            for (; Thunk->u1.AddressOfData != 0; Thunk++)
+            {
+                PIMAGE_IMPORT_BY_NAME Import;
+
+                if (IMAGE_SNAP_BY_ORDINAL(Thunk->u1.Ordinal))
+                    continue;
+                Import = (PIMAGE_IMPORT_BY_NAME)(Base + (ULONG_PTR)Thunk->u1.AddressOfData);
+                if (strcmp((PCSTR)Import->Name, ImportName) == 0)
+                    *Mask |= DllMask;
+            }
+        }
+        Result = TRUE;
+    }
+
+    FreeLibrary(Module);
+    return Result;
 }
 
 START_TEST(VerifyConsoleIoHandle)
 {
     NAMED_EXPORT_INFO Kernel32Export, KernelBaseExport;
-    PFN_VERIFY_CONSOLE_IO_HANDLE Kernel32Fn = NULL, KernelBaseFn = NULL, OldImportFn = NULL;
-    WCHAR TempPath[MAX_PATH], TempFile[MAX_PATH], OldImportPath[MAX_PATH];
+    PFN_VERIFY_CONSOLE_IO_HANDLE Kernel32Fn = NULL, KernelBaseFn = NULL, OldImportFn = NULL, NewImportFn = NULL;
+    WCHAR TempPath[MAX_PATH], TempFile[MAX_PATH], OldImportPath[MAX_PATH], NewImportPath[MAX_PATH];
     HANDLE Console = INVALID_HANDLE_VALUE, FileHandle = INVALID_HANDLE_VALUE;
-    HMODULE Kernel32, KernelBase = NULL, OldImport;
+    HMODULE Kernel32, KernelBase = NULL, OldImport, NewImport;
     DWORD Error = 0xdeadbeef, OldImportError;
     BOOL ConsoleAllocated = FALSE, HaveFile;
     BOOL RunningOnLiberNT = is_reactos();
@@ -205,10 +265,22 @@ START_TEST(VerifyConsoleIoHandle)
            "the kernelbase compatibility resolution accepted an invalid handle\n");
     }
 
-    Success = GetOldImportPath(OldImportPath);
+    Success = GetSiblingModulePath(OldImportPath, L"kernel32_vcioldimport.dll");
     ok(Success, "cannot construct the old-import caller path\n");
     if (Success)
     {
+        ULONG OldImportMask = 0;
+
+        Success = GetNamedImportMask(OldImportPath, "VerifyConsoleIoHandle", &OldImportMask);
+        ok(Success, "cannot inspect the old-import caller import table: %lu\n", GetLastError());
+        if (Success)
+        {
+            ok(OldImportMask & IMPORT_FROM_KERNELBASE,
+               "the old-import caller does not import VerifyConsoleIoHandle from kernelbase.dll\n");
+            ok(!(OldImportMask & IMPORT_FROM_KERNEL32),
+               "the old-import caller imports VerifyConsoleIoHandle from kernel32.dll\n");
+        }
+
         OldImport = LoadLibraryW(OldImportPath);
         OldImportError = GetLastError();
         if (RunningOnLiberNT)
@@ -232,6 +304,45 @@ START_TEST(VerifyConsoleIoHandle)
         {
             ok(OldImport == NULL, "the old-import caller loads on Windows\n");
             ok_long(OldImportError, ERROR_PROC_NOT_FOUND);
+        }
+    }
+
+    Success = GetSiblingModulePath(NewImportPath, L"kernel32_vcinewimport.dll");
+    ok(Success, "cannot construct the rebuilt-client caller path\n");
+    if (Success)
+    {
+        ULONG NewImportMask = 0;
+
+        Success = GetNamedImportMask(NewImportPath, "VerifyConsoleIoHandle", &NewImportMask);
+        ok(Success, "cannot inspect the rebuilt-client caller import table: %lu\n", GetLastError());
+        if (Success)
+        {
+            ok(NewImportMask & IMPORT_FROM_KERNEL32,
+               "the rebuilt client does not import VerifyConsoleIoHandle from kernel32.dll\n");
+            ok(!(NewImportMask & IMPORT_FROM_KERNELBASE),
+               "the rebuilt client imports VerifyConsoleIoHandle from kernelbase.dll\n");
+        }
+
+        /* The rebuilt client binds kernel32.dll, so it must load on Windows as well */
+        NewImport = LoadLibraryW(NewImportPath);
+        ok(NewImport != NULL, "the rebuilt-client caller failed to load: %lu\n", GetLastError());
+        if (NewImport)
+        {
+            NewImportFn = (PFN_VERIFY_CONSOLE_IO_HANDLE)GetProcAddress(NewImport, "VerifyConsoleIoHandleNewImport");
+            ok(NewImportFn != NULL, "the rebuilt-client caller lacks its call thunk\n");
+            if (NewImportFn)
+            {
+                if (Console != INVALID_HANDLE_VALUE)
+                {
+                    if (RunningOnLiberNT)
+                        ok(NewImportFn(Console), "the rebuilt-client caller rejected a live console handle\n");
+                    else
+                        ok(!NewImportFn(Console), "the rebuilt-client caller accepted a live console handle\n");
+                }
+                ok(!NewImportFn((HANDLE)(ULONG_PTR)0xdeadbee0),
+                   "the rebuilt-client caller accepted an invalid handle\n");
+            }
+            FreeLibrary(NewImport);
         }
     }
 
