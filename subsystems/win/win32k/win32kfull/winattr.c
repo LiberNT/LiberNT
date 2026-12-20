@@ -771,3 +771,14 @@ NtUserUpdateLayeredWindow(
     NtUserReleaseDC(Handle, WindowDc);
     return Result;
 }
+
+/* FIXME: what the extended form adds stands in until measured */
+INT
+NTAPI
+NtUserSetWindowRgnEx(
+    _In_ HWND Handle,
+    _In_opt_ HRGN RegionHandle,
+    _In_ BOOL Redraw)
+{
+    return NtUserSetWindowRgn(Handle, RegionHandle, Redraw);
+}

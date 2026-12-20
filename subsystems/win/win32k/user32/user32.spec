@@ -875,7 +875,7 @@
 2559 stub GetOwnerTransformedMonitorRect
 2560 stub @
 2561 stdcall -noname EnableMouseInPointerForThread() NtUserEnableMouseInPointerForThread
-2563 stub ClearForeground
+2563 stdcall ClearForeground() NtUserClearForeground
 2564 stub RegisterWindowArrangementCallout
 2565 stub @
 2566 stub @
@@ -1007,7 +1007,7 @@
 @ stdcall GetCursorFrameInfo(long long long ptr ptr)
 @ stdcall GetDpiForMonitorInternal(long long ptr ptr) NtUserGetDpiForMonitor
 @ stub GetInternalWindowPos
-@ stub GetMenuIndex
+@ stdcall GetMenuIndex(ptr ptr) NtUserGetMenuIndex
 @ stdcall GetProcessDpiAwarenessInternal(long ptr)
 @ stdcall GetProgmanWindow()
 @ stdcall GetTaskmanWindow()

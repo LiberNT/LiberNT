@@ -1123,3 +1123,41 @@ NtUserSetClassWord(
     }
     return (WORD)W32kSetClassLongService(Handle, Offset, Value, sizeof(WORD), TRUE);
 }
+
+/* FIXME: the argument shape stands in until measured */
+HANDLE
+NTAPI
+NtUserGetClassIcoCur(
+    _In_ HWND Handle,
+    _In_ INT Index)
+{
+    PW32K_WINDOW Window;
+    ULONG_PTR Value = 0;
+
+    PAGED_CODE();
+
+    if (Index != GCLP_HICON && Index != GCLP_HICONSM && Index != GCLP_HCURSOR)
+    {
+        W32kSetLastError(ERROR_INVALID_INDEX);
+        return NULL;
+    }
+    W32kEnterUserShared();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return NULL;
+    }
+    if (Window->Class != NULL)
+    {
+        if (Index == GCLP_HICON)
+            Value = Window->Class->Icon;
+        else if (Index == GCLP_HICONSM)
+            Value = Window->Class->IconSmall;
+        else
+            Value = Window->Class->Cursor;
+    }
+    W32kLeaveUser();
+    return (HANDLE)Value;
+}

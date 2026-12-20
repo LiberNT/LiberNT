@@ -1837,3 +1837,48 @@ NtUserCanCurrentThreadChangeForeground(VOID)
     W32kLeaveUser();
     return Allowed;
 }
+
+/* FIXME: the argument shape stands in until measured */
+VOID
+APIENTRY
+NtUserZapActiveAndFocus(VOID)
+{
+    PW32K_THREAD W32Thread;
+    PW32K_INPUT_QUEUE Input;
+
+    PAGED_CODE();
+
+    Input = W32kEnterCurrentInput(&W32Thread);
+    if (Input == NULL)
+        return;
+    W32kLockInputQueue(Input);
+    W32kSetQueueWindow(&Input->Active, NULL);
+    W32kSetQueueWindow(&Input->Focus, NULL);
+    W32kUnlockInputQueue(Input);
+    W32kLeaveUser();
+}
+
+/* FIXME: the argument shape and the rights it needs stand in until measured */
+BOOL
+APIENTRY
+NtUserClearForeground(VOID)
+{
+    PW32K_THREAD W32Thread;
+    PW32K_INPUT_QUEUE Input;
+    BOOL Cleared = FALSE;
+
+    PAGED_CODE();
+
+    Input = W32kEnterCurrentInput(&W32Thread);
+    if (Input == NULL)
+        return FALSE;
+    if (W32kGetForegroundInputQueue() == Input)
+    {
+        W32kSetForegroundInputQueue(NULL);
+        W32kUpdateForegroundBoost();
+        W32kDeactivateQueue(Input, 0);
+        Cleared = TRUE;
+    }
+    W32kLeaveUser();
+    return Cleared;
+}

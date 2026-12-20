@@ -1816,3 +1816,282 @@ NtUserDrawAnimatedRects(
     /* TODO: the wireframe caption animation from Rects[0] to Rects[1] on a desktop drawn without the compositor */
     return TRUE;
 }
+
+/* FIXME: the argument shapes, results and last errors of the services below stand in until measured */
+static
+PW32K_WINDOW
+W32kNcServiceWindow(
+    _In_ HWND Handle)
+{
+    PW32K_WINDOW Window;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    return Window;
+}
+
+static
+HBRUSH
+W32kDefControlColor(
+    _In_ HDC Dc,
+    _In_ UINT Type)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Type == CTLCOLOR_SCROLLBAR)
+    {
+        W32kKSetTextColor(Dc, W32kGetSysColor(COLOR_3DFACE));
+        W32kKSetBkColor(Dc, W32kGetSysColor(COLOR_3DHILIGHT));
+        /* FIXME: the scroll bar brush is the 0x55AA pattern when COLOR_3DHILIGHT matches COLOR_WINDOW */
+        return W32kGetSysColorBrush(COLOR_SCROLLBAR);
+    }
+    W32kKSetTextColor(Dc, W32kGetSysColor(COLOR_WINDOWTEXT));
+    if (Type == CTLCOLOR_EDIT || Type == CTLCOLOR_LISTBOX)
+    {
+        W32kKSetBkColor(Dc, W32kGetSysColor(COLOR_WINDOW));
+        return W32kGetSysColorBrush(COLOR_WINDOW);
+    }
+    W32kKSetBkColor(Dc, W32kGetSysColor(COLOR_3DFACE));
+    return W32kGetSysColorBrush(COLOR_3DFACE);
+}
+
+static
+HBRUSH
+W32kGetControlColorLocked(
+    _In_ PW32K_WINDOW Parent,
+    _In_ PW32K_WINDOW Window,
+    _In_ HDC Dc,
+    _In_ UINT Message)
+{
+    W32K_THREAD_LOCK Lock;
+    HBRUSH Brush = NULL;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Message >= WM_CTLCOLORMSGBOX && Message <= WM_CTLCOLORSTATIC);
+
+    if (Parent->Thread == W32kGetCurrentThread())
+    {
+        W32kThreadLock(Parent, &Lock);
+        Brush = (HBRUSH)W32kSendMessage(Parent, Message, (WPARAM)Dc, (LPARAM)W32kWindowHandle(Window), FALSE);
+        W32kThreadUnlock(&Lock);
+    }
+    /* FIXME: a returned value that is not a brush handle also takes the default colours */
+    if (Brush == NULL)
+        Brush = W32kDefControlColor(Dc, Message - WM_CTLCOLORMSGBOX);
+    return Brush;
+}
+
+static
+PW32K_WINDOW
+W32kControlColorTarget(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_WINDOW Target;
+
+    Target = (Window->Style & WS_POPUP) ? Window->Owner : Window->Parent;
+    if (Target == NULL || Target == W32kGetDesktopWindow(Window->Desktop))
+        Target = Window;
+    return Target;
+}
+
+HBRUSH
+APIENTRY
+NtUserGetControlColor(
+    _In_ HWND ParentHandle,
+    _In_ HWND Handle,
+    _In_ HDC Dc,
+    _In_ UINT Message)
+{
+    PW32K_WINDOW Parent;
+    PW32K_WINDOW Window;
+    HBRUSH Brush;
+
+    PAGED_CODE();
+
+    if (Message < WM_CTLCOLORMSGBOX || Message > WM_CTLCOLORSTATIC)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    W32kEnterUserExclusive();
+    Parent = W32kNcServiceWindow(ParentHandle);
+    Window = Parent != NULL ? W32kNcServiceWindow(Handle) : NULL;
+    Brush = Window != NULL ? W32kGetControlColorLocked(Parent, Window, Dc, Message) : NULL;
+    W32kLeaveUser();
+    return Brush;
+}
+
+HBRUSH
+APIENTRY
+NtUserGetControlBrush(
+    _In_ HWND Handle,
+    _In_ HDC Dc,
+    _In_ UINT Message)
+{
+    PW32K_WINDOW Window;
+    HBRUSH Brush = NULL;
+
+    PAGED_CODE();
+
+    if (Message < WM_CTLCOLORMSGBOX || Message > WM_CTLCOLORSTATIC)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    W32kEnterUserExclusive();
+    Window = W32kNcServiceWindow(Handle);
+    if (Window != NULL)
+        Brush = W32kGetControlColorLocked(W32kControlColorTarget(Window), Window, Dc, Message);
+    W32kLeaveUser();
+    return Brush;
+}
+
+BOOL
+APIENTRY
+NtUserFillWindow(
+    _In_opt_ HWND ParentHandle,
+    _In_ HWND Handle,
+    _In_ HDC Dc,
+    _In_ HBRUSH Brush)
+{
+    PW32K_WINDOW Parent = NULL;
+    PW32K_WINDOW Window;
+    RECT Rect;
+    BOOL Done = FALSE;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kNcServiceWindow(Handle);
+    if (Window != NULL && ParentHandle != NULL)
+        Parent = W32kNcServiceWindow(ParentHandle);
+    if (Window != NULL && (ParentHandle == NULL || Parent != NULL))
+    {
+        if ((ULONG_PTR)Brush <= CTLCOLOR_MAX)
+        {
+            if (Parent == NULL)
+                Parent = W32kControlColorTarget(Window);
+            Brush = W32kGetControlColorLocked(Parent, Window, Dc, WM_CTLCOLORMSGBOX + (UINT)(ULONG_PTR)Brush);
+        }
+        Rect.left = 0;
+        Rect.top = 0;
+        Rect.right = Window->ClientRect.right - Window->ClientRect.left;
+        Rect.bottom = Window->ClientRect.bottom - Window->ClientRect.top;
+        Done = W32kKFillRect(Dc, &Rect, Brush);
+    }
+    W32kLeaveUser();
+    return Done;
+}
+
+BOOL
+APIENTRY
+NtUserRedrawFrame(
+    _In_ HWND Handle)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kNcServiceWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    if (Window->Style & WS_VISIBLE)
+    {
+        W32kThreadLock(Window, &Lock);
+        W32kSendMessage(Window, WM_NCPAINT, 1, 0, FALSE);
+        W32kThreadUnlock(&Lock);
+    }
+    W32kLeaveUser();
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserRedrawFrameAndHook(
+    _In_ HWND Handle)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kNcServiceWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    W32kThreadLock(Window, &Lock);
+    if (Window->Style & WS_VISIBLE)
+        W32kSendMessage(Window, WM_NCPAINT, 1, 0, FALSE);
+    if (W32kWindowAlive(Window) && W32kIsTaskWindow(Window))
+        W32kShellNotifyWindow(Window, HSHELL_REDRAW, FALSE, FALSE);
+    W32kThreadUnlock(&Lock);
+    W32kLeaveUser();
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserRedrawTitle(
+    _In_ HWND Handle,
+    _In_ UINT Flags)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+    /* FIXME: the whole frame is repainted instead of the caption parts the DC_ flags name */
+    UNREFERENCED_PARAMETER(Flags);
+
+    W32kEnterUserExclusive();
+    Window = W32kNcServiceWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    if ((Window->Style & (WS_VISIBLE | WS_CAPTION)) == (WS_VISIBLE | WS_CAPTION))
+    {
+        W32kThreadLock(Window, &Lock);
+        W32kNcPaint(Window, (HRGN)1);
+        W32kThreadUnlock(&Lock);
+    }
+    W32kLeaveUser();
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserUpdateClientRect(
+    _In_ HWND Handle)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Window;
+    BOOL Done;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kNcServiceWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    W32kThreadLock(Window, &Lock);
+    Done = W32kSetWindowPos(Window, NULL, 0, 0, 0, 0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    W32kThreadUnlock(&Lock);
+    W32kLeaveUser();
+    return Done;
+}

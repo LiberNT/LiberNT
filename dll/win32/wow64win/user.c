@@ -6488,3 +6488,157 @@ NTSTATUS WINAPI wow64_NtUserTestForInteractiveUser( UINT *args )
 
     return NtUserTestForInteractiveUser( luid );
 }
+
+NTSTATUS WINAPI wow64_NtUserCalcMenuBar( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    DWORD left = get_ulong( &args );
+    DWORD right = get_ulong( &args );
+    DWORD top = get_ulong( &args );
+    RECT * rect = get_ptr( &args );
+
+    return NtUserCalcMenuBar( hwnd, left, right, top, rect );
+}
+
+NTSTATUS WINAPI wow64_NtUserPaintMenuBar( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    HDC hdc = get_handle( &args );
+    DWORD left = get_ulong( &args );
+    DWORD right = get_ulong( &args );
+    DWORD top = get_ulong( &args );
+    BOOL active = get_ulong( &args );
+
+    return NtUserPaintMenuBar( hwnd, hdc, left, right, top, active );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetMenuIndex( UINT *args )
+{
+    HMENU menu = get_handle( &args );
+    HMENU sub = get_handle( &args );
+
+    return NtUserGetMenuIndex( menu, sub );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetMenuFlagRtoL( UINT *args )
+{
+    HMENU menu = get_handle( &args );
+
+    return NtUserSetMenuFlagRtoL( menu );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetSysMenu( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserSetSysMenu( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetDialogSystemMenu( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserSetDialogSystemMenu( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserZapActiveAndFocus( UINT *args )
+{
+    NtUserZapActiveAndFocus();
+    return 0;
+}
+
+NTSTATUS WINAPI wow64_NtUserClearForeground( UINT *args )
+{
+    return NtUserClearForeground();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetControlColor( UINT *args )
+{
+    HWND parent = get_handle( &args );
+    HWND hwnd = get_handle( &args );
+    HDC hdc = get_handle( &args );
+    UINT msg = get_ulong( &args );
+
+    return HandleToUlong( NtUserGetControlColor( parent, hwnd, hdc, msg ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetControlBrush( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    HDC hdc = get_handle( &args );
+    UINT msg = get_ulong( &args );
+
+    return HandleToUlong( NtUserGetControlBrush( hwnd, hdc, msg ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserFillWindow( UINT *args )
+{
+    HWND parent = get_handle( &args );
+    HWND hwnd = get_handle( &args );
+    HDC hdc = get_handle( &args );
+    HBRUSH brush = get_handle( &args );
+
+    return NtUserFillWindow( parent, hwnd, hdc, brush );
+}
+
+NTSTATUS WINAPI wow64_NtUserRedrawFrame( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserRedrawFrame( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserRedrawFrameAndHook( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserRedrawFrameAndHook( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserRedrawTitle( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    UINT flags = get_ulong( &args );
+
+    return NtUserRedrawTitle( hwnd, flags );
+}
+
+NTSTATUS WINAPI wow64_NtUserUpdateClientRect( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserUpdateClientRect( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowRgnEx( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    HRGN hrgn = get_handle( &args );
+    BOOL redraw = get_ulong( &args );
+
+    return NtUserSetWindowRgnEx( hwnd, hrgn, redraw );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetClassIcoCur( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    INT index = get_ulong( &args );
+
+    return HandleToUlong( NtUserGetClassIcoCur( hwnd, index ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserMinMaximize( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    UINT cmd = get_ulong( &args );
+    BOOL keep_hidden = get_ulong( &args );
+
+    return NtUserMinMaximize( hwnd, cmd, keep_hidden );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetMsgBox( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserSetMsgBox( hwnd );
+}

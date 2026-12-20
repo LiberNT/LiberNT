@@ -6260,3 +6260,208 @@ NtUserGetMenuBarInfo(
     }
     return Done;
 }
+
+/* FIXME: the argument shapes, results and last errors of the services below stand in until measured */
+DWORD
+NTAPI
+NtUserCalcMenuBar(
+    _In_ HWND Handle,
+    _In_ DWORD Left,
+    _In_ DWORD Right,
+    _In_ DWORD Top,
+    _Out_opt_ PRECT UserRect)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Window;
+    RECT Rect;
+    DWORD Height;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
+    W32kThreadLock(Window, &Lock);
+    Height = W32kMenuBarHeight(Window, (LONG)Right - (LONG)Left, (LONG)Left, (LONG)Top);
+    W32kThreadUnlock(&Lock);
+    W32kLeaveUser();
+    if (UserRect == NULL)
+        return Height;
+    Rect.left = (LONG)Left;
+    Rect.top = (LONG)Top;
+    Rect.right = (LONG)Right;
+    Rect.bottom = (LONG)Top + (LONG)Height;
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserRect, sizeof(*UserRect), sizeof(ULONG));
+        *UserRect = Rect;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return 0);
+    }
+    _SEH2_END;
+    return Height;
+}
+
+DWORD
+NTAPI
+NtUserPaintMenuBar(
+    _In_ HWND Handle,
+    _In_ HDC Dc,
+    _In_ DWORD Left,
+    _In_ DWORD Right,
+    _In_ DWORD Top,
+    _In_ BOOL Active)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Window;
+    RECT Rect;
+    DWORD Height;
+
+    PAGED_CODE();
+    /* TODO: draw the menu bar of an inactive window in the inactive colours */
+    UNREFERENCED_PARAMETER(Active);
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
+    if (W32kValidateMenu(W32kWindowMenuHandle(Window)) == NULL)
+    {
+        W32kLeaveUser();
+        return 0;
+    }
+    Rect.left = (LONG)Left;
+    Rect.top = (LONG)Top;
+    Rect.right = (LONG)Right;
+    Rect.bottom = (LONG)Top;
+    W32kThreadLock(Window, &Lock);
+    Height = W32kDrawMenuBarTemp(Window, Dc, &Rect, NULL, NULL);
+    W32kThreadUnlock(&Lock);
+    W32kLeaveUser();
+    return Height;
+}
+
+UINT
+NTAPI
+NtUserGetMenuIndex(
+    _In_ HMENU Handle,
+    _In_ HMENU SubMenu)
+{
+    PW32K_MENU Menu;
+    UINT Index;
+    UINT Found = (UINT)-1;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Menu = W32kValidateMenu(Handle);
+    if (Menu == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_MENU_HANDLE);
+        return Found;
+    }
+    for (Index = 0; Index < Menu->ItemCount; Index++)
+    {
+        if ((Menu->Items[Index].Type & MF_POPUP) && Menu->Items[Index].SubMenu == SubMenu)
+        {
+            Found = Index;
+            break;
+        }
+    }
+    W32kLeaveUser();
+    return Found;
+}
+
+BOOL
+NTAPI
+NtUserSetMenuFlagRtoL(
+    _In_ HMENU Handle)
+{
+    PW32K_MENU Menu;
+    UINT Index;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Menu = W32kValidateMenu(Handle);
+    if (Menu == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_MENU_HANDLE);
+        return FALSE;
+    }
+    for (Index = 0; Index < Menu->ItemCount; Index++)
+        Menu->Items[Index].Type |= MFT_RIGHTORDER;
+    Menu->Height = 0;
+    W32kLeaveUser();
+    return TRUE;
+}
+
+BOOL
+NTAPI
+NtUserSetSysMenu(
+    _In_ HWND Handle)
+{
+    PW32K_WINDOW Window;
+    HMENU Popup;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    Popup = W32kGetSystemMenu(Window, FALSE);
+    if (Popup != NULL && W32kWindowAlive(Window))
+        W32kInitSysMenuPopup(Popup, Window->Style, (Window->Class != NULL) ? Window->Class->Style : 0);
+    W32kLeaveUser();
+    return Popup != NULL;
+}
+
+BOOL
+NTAPI
+NtUserSetDialogSystemMenu(
+    _In_ HWND Handle)
+{
+    PW32K_WINDOW Window;
+    HMENU Popup;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    Popup = W32kGetSystemMenu(Window, FALSE);
+    if (Popup != NULL)
+    {
+        /* FIXME: which items a dialog system menu keeps; Move and Close stand in */
+        W32kDeleteMenu(Popup, SC_RESTORE, MF_BYCOMMAND);
+        W32kDeleteMenu(Popup, SC_SIZE, MF_BYCOMMAND);
+        W32kDeleteMenu(Popup, SC_MINIMIZE, MF_BYCOMMAND);
+        W32kDeleteMenu(Popup, SC_MAXIMIZE, MF_BYCOMMAND);
+    }
+    W32kLeaveUser();
+    return Popup != NULL;
+}

@@ -2020,3 +2020,47 @@ NtUserModifyUserStartupInfoFlags(
     }
     return TRUE;
 }
+
+/* FIXME: the argument shape and the result stand in until measured */
+BOOL
+APIENTRY
+NtUserMinMaximize(
+    _In_ HWND Handle,
+    _In_ UINT Command,
+    _In_ BOOL KeepHidden)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Window;
+    RECT NewPos;
+    UINT Flags;
+
+    PAGED_CODE();
+
+    if (Command != SW_MINIMIZE && Command != SW_SHOWMINIMIZED && Command != SW_SHOWMINNOACTIVE &&
+        Command != SW_MAXIMIZE && Command != SW_RESTORE && Command != SW_SHOWNORMAL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    W32kThreadLock(Window, &Lock);
+    Flags = SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOZORDER;
+    if (!KeepHidden)
+        Flags |= SWP_SHOWWINDOW;
+    Flags |= W32kMinMaximize(Window, Command, &NewPos);
+    if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+    {
+        W32kSetWindowPos(Window, HWND_TOP, NewPos.left, NewPos.top, NewPos.right - NewPos.left,
+                         NewPos.bottom - NewPos.top, Flags);
+    }
+    W32kThreadUnlock(&Lock);
+    W32kLeaveUser();
+    return TRUE;
+}

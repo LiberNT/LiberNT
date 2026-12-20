@@ -483,3 +483,12 @@ NtUserGetWindowMinimizeRect(
         W32kSetLastError(ERROR_NOACCESS);
     return Found;
 }
+
+BOOL
+APIENTRY
+NtUserSetMsgBox(
+    _In_ HWND Handle)
+{
+    /* TODO: what Windows does differently for a window marked as a message box */
+    return W32kSetBehaviorFlag(Handle, W32K_BEHAVIOR_MESSAGE_BOX, TRUE, FALSE);
+}

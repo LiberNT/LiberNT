@@ -891,8 +891,7 @@ INT WINAPI MenuItemFromPoint( HWND hwnd, HMENU menu, POINT pt )
  */
 DWORD WINAPI CalcMenuBar(HWND hwnd, DWORD left, DWORD right, DWORD top, RECT *rect)
 {
-    FIXME("(%p, %ld, %ld, %ld, %p): stub\n", hwnd, left, right, top, rect);
-    return 0;
+    return NtUserCalcMenuBar( hwnd, left, right, top, rect );
 }
 
 

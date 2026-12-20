@@ -1210,6 +1210,25 @@ W32KAPI BOOL     WINAPI NtUserCheckProcessSession( DWORD pid );
 W32KAPI BOOL     WINAPI NtUserLockWindowStation( HWINSTA handle );
 W32KAPI BOOL     WINAPI NtUserUnlockWindowStation( HWINSTA handle );
 W32KAPI BOOL     WINAPI NtUserTestForInteractiveUser( LUID * luid );
+W32KAPI DWORD    WINAPI NtUserCalcMenuBar( HWND hwnd, DWORD left, DWORD right, DWORD top, RECT * rect );
+W32KAPI DWORD    WINAPI NtUserPaintMenuBar( HWND hwnd, HDC hdc, DWORD left, DWORD right, DWORD top, BOOL active );
+W32KAPI UINT     WINAPI NtUserGetMenuIndex( HMENU menu, HMENU sub );
+W32KAPI BOOL     WINAPI NtUserSetMenuFlagRtoL( HMENU menu );
+W32KAPI BOOL     WINAPI NtUserSetSysMenu( HWND hwnd );
+W32KAPI BOOL     WINAPI NtUserSetDialogSystemMenu( HWND hwnd );
+W32KAPI void     WINAPI NtUserZapActiveAndFocus( void );
+W32KAPI BOOL     WINAPI NtUserClearForeground( void );
+W32KAPI HBRUSH   WINAPI NtUserGetControlColor( HWND parent, HWND hwnd, HDC hdc, UINT msg );
+W32KAPI HBRUSH   WINAPI NtUserGetControlBrush( HWND hwnd, HDC hdc, UINT msg );
+W32KAPI BOOL     WINAPI NtUserFillWindow( HWND parent, HWND hwnd, HDC hdc, HBRUSH brush );
+W32KAPI BOOL     WINAPI NtUserRedrawFrame( HWND hwnd );
+W32KAPI BOOL     WINAPI NtUserRedrawFrameAndHook( HWND hwnd );
+W32KAPI BOOL     WINAPI NtUserRedrawTitle( HWND hwnd, UINT flags );
+W32KAPI BOOL     WINAPI NtUserUpdateClientRect( HWND hwnd );
+W32KAPI INT      WINAPI NtUserSetWindowRgnEx( HWND hwnd, HRGN hrgn, BOOL redraw );
+W32KAPI HANDLE   WINAPI NtUserGetClassIcoCur( HWND hwnd, INT index );
+W32KAPI BOOL     WINAPI NtUserMinMaximize( HWND hwnd, UINT cmd, BOOL keep_hidden );
+W32KAPI BOOL     WINAPI NtUserSetMsgBox( HWND hwnd );
 
 /* NtUserCallNoParam codes, not compatible with Windows */
 enum
