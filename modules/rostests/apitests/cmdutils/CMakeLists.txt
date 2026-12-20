@@ -7,6 +7,7 @@ list(APPEND SOURCE
     setx.c
     sort.c
     takeown.c
+    timeout.c
     testlist.c
     tzutil.c
     wmic.c

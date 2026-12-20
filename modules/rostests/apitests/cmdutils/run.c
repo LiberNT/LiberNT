@@ -123,9 +123,9 @@ TypeKeys(HANDLE Console, PCWSTR Keys)
     }
 }
 
-/* The keys are typed once the tool has written its prompt, which ends with a question mark */
+/* The keys are typed once the tool has written its prompt, which ends with PromptEnd */
 BOOL
-RunToolWithKeys(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, PCWSTR Keys, PDWORD Result)
+RunToolWithKeysAfter(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, CHAR PromptEnd, PCWSTR Keys, PDWORD Result)
 {
     SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
     PROCESS_INFORMATION Process;
@@ -147,7 +147,7 @@ RunToolWithKeys(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, PCWSTR Keys, PD
     CloseHandle(Write);
     while (Started && Length < sizeof(Output) - 1 && ReadFile(Read, Output + Length, 1, &Count, NULL) && Count)
     {
-        if (Output[Length++] == '?')
+        if (Output[Length++] == PromptEnd)
         {
             TypeKeys(Console, Keys);
             Keys = L"";
@@ -161,6 +161,12 @@ RunToolWithKeys(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, PCWSTR Keys, PD
     CloseHandle(Read);
     ReadStream(Error, Errors, sizeof(Errors));
     return TRUE;
+}
+
+BOOL
+RunToolWithKeys(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, PCWSTR Keys, PDWORD Result)
+{
+    return RunToolWithKeysAfter(Tool, Arguments, EarlyKeys, '?', Keys, Result);
 }
 
 VOID
