@@ -14,6 +14,7 @@
 
 #define ADVANCED_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
 #define MAX_WINDOWS 64
+#define SYNC_TIMEOUT 30000
 
 static const WCHAR ClassName[] = L"ExplorerApiTestTaskbarGlomLevel";
 static const WCHAR ShortTitle[] = L"Glom";
@@ -38,23 +39,54 @@ static INT ButtonCount(HWND Toolbar)
     return (INT)SendMessageW(Toolbar, TB_BUTTONCOUNT, 0, 0);
 }
 
-static VOID FinishTaskbarUpdates(HWND Toolbar)
+static BOOL GetMarkerColor(HWND Toolbar, DWORD Timeout, COLORREF *Color)
 {
-    const COLORREF Color = (COLORREF)SendMessageW(Toolbar, TB_GETINSERTMARKCOLOR, 0, 0);
+    DWORD_PTR Result;
+
+    if (!SendMessageTimeoutW(Toolbar, TB_GETINSERTMARKCOLOR, 0, 0, SMTO_ABORTIFHUNG, Timeout, &Result))
+        return FALSE;
+    *Color = (COLORREF)Result;
+    return TRUE;
+}
+
+static BOOL WaitForMarker(HWND Toolbar, COLORREF Wanted, ULONGLONG Start, DWORD Timeout)
+{
+    COLORREF Color;
+    ULONGLONG Elapsed;
     MSG Message;
 
-    for (UINT i = 0; i < 2; i++)
+    for (;;)
     {
-        const COLORREF Wanted = i ? Color : Color ^ 1;
-
-        ok(PostMessageW(Toolbar, TB_SETINSERTMARKCOLOR, 0, Wanted), "The taskbar takes no message: %lu\n",
-           GetLastError());
-        while ((COLORREF)SendMessageW(Toolbar, TB_GETINSERTMARKCOLOR, 0, 0) != Wanted)
-        {
-            while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
-                DispatchMessageW(&Message);
-        }
+        Elapsed = GetTickCount64() - Start;
+        if (Elapsed >= Timeout)
+            return FALSE;
+        if (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+        else if (!GetMarkerColor(Toolbar, (DWORD)(Timeout - Elapsed), &Color))
+            return FALSE;
+        else if (Color == Wanted)
+            return TRUE;
     }
+}
+
+static BOOL FinishTaskbarUpdates(HWND Toolbar)
+{
+    const ULONGLONG Start = GetTickCount64();
+    COLORREF Original;
+    BOOL Applied, Restoring;
+
+    if (!GetMarkerColor(Toolbar, SYNC_TIMEOUT, &Original) ||
+        !PostMessageW(Toolbar, TB_SETINSERTMARKCOLOR, 0, Original ^ 1))
+    {
+        ok(0, "The taskbar takes no message: %lu\n", GetLastError());
+        return FALSE;
+    }
+    Applied = WaitForMarker(Toolbar, Original ^ 1, Start, SYNC_TIMEOUT);
+    Restoring = PostMessageW(Toolbar, TB_SETINSERTMARKCOLOR, 0, Original);
+    if (Applied && Restoring && WaitForMarker(Toolbar, Original, Start, SYNC_TIMEOUT))
+        return TRUE;
+    ok(0, "The taskbar did not handle its pending messages\n");
+    return FALSE;
 }
 
 typedef struct
@@ -165,23 +197,24 @@ static VOID AppName(PWSTR Name, SIZE_T cchName)
     }
 }
 
-static VOID NotifyTaskbar(HWND Toolbar)
+static BOOL NotifyTaskbar(HWND Toolbar)
 {
     DWORD_PTR Result;
+    BOOL Sent;
 
-    ok(SendMessageTimeoutW(FindWindowW(L"Shell_TrayWnd", NULL), WM_SETTINGCHANGE, 0, (LPARAM)L"TraySettings",
-                           SMTO_ABORTIFHUNG, 30000, &Result) != 0,
-       "The taskbar did not take the new TaskbarGlomLevel\n");
-    FinishTaskbarUpdates(Toolbar);
+    Sent = SendMessageTimeoutW(FindWindowW(L"Shell_TrayWnd", NULL), WM_SETTINGCHANGE, 0, (LPARAM)L"TraySettings",
+                               SMTO_ABORTIFHUNG, SYNC_TIMEOUT, &Result) != 0;
+    ok(Sent, "The taskbar did not take the new TaskbarGlomLevel\n");
+    return Sent && FinishTaskbarUpdates(Toolbar);
 }
 
-static VOID SetLevel(HWND Toolbar, DWORD Level)
+static BOOL SetLevel(HWND Toolbar, DWORD Level)
 {
     LSTATUS Status;
 
     Status = RegSetKeyValueW(HKEY_CURRENT_USER, ADVANCED_KEY, L"TaskbarGlomLevel", REG_DWORD, &Level, sizeof(Level));
     ok(Status == ERROR_SUCCESS, "TaskbarGlomLevel %lu could not be set: %ld\n", Level, Status);
-    NotifyTaskbar(Toolbar);
+    return Status == ERROR_SUCCESS && NotifyTaskbar(Toolbar);
 }
 
 static HWND OpenWindow(PCWSTR Title, INT Offset)
@@ -195,7 +228,7 @@ static HWND OpenWindow(PCWSTR Title, INT Offset)
     return Window;
 }
 
-static VOID CloseWindows(HWND Toolbar, HWND *Windows, UINT Count)
+static BOOL CloseWindows(HWND Toolbar, HWND *Windows, UINT Count)
 {
     for (UINT i = 0; i < Count; i++)
     {
@@ -203,13 +236,13 @@ static VOID CloseWindows(HWND Toolbar, HWND *Windows, UINT Count)
             DestroyWindow(Windows[i]);
         Windows[i] = NULL;
     }
-    FinishTaskbarUpdates(Toolbar);
+    return FinishTaskbarUpdates(Toolbar);
 }
 
 static INT NeverButtons;
 static BOOL NeverShrank;
 
-static VOID TestLevel(HWND Toolbar, DWORD Level, PCWSTR Name, BOOL Modern)
+static BOOL CheckLevel(HWND Toolbar, DWORD Level, PCWSTR Name, BOOL Modern)
 {
     HWND Windows[MAX_WINDOWS] = { NULL };
     WCHAR Title[64];
@@ -218,7 +251,6 @@ static VOID TestLevel(HWND Toolbar, DWORD Level, PCWSTR Name, BOOL Modern)
     INT Initial, Full;
     LONG Width = 0;
 
-    SetLevel(Toolbar, Level);
     Initial = ButtonCount(Toolbar);
     if (Level == 2)
     {
@@ -228,11 +260,15 @@ static VOID TestLevel(HWND Toolbar, DWORD Level, PCWSTR Name, BOOL Modern)
     if (Level == 1 && (Initial != NeverButtons || NeverShrank))
     {
         skip("The taskbar has no room for two more labelled buttons\n");
-        return;
+        return TRUE;
     }
     Windows[0] = OpenWindow(ShortTitle, 0);
     Windows[1] = OpenWindow(LongTitle, 20);
-    FinishTaskbarUpdates(Toolbar);
+    if (!FinishTaskbarUpdates(Toolbar))
+    {
+        CloseWindows(Toolbar, Windows, 2);
+        return FALSE;
+    }
     if (Level == 2)
         NeverShrank = ButtonsWidth(Toolbar, Initial) < Width;
 
@@ -258,22 +294,70 @@ static VOID TestLevel(HWND Toolbar, DWORD Level, PCWSTR Name, BOOL Modern)
             StringCchPrintfW(Title, ARRAYSIZE(Title), L"%s %d", ShortTitle, i);
             Windows[i] = OpenWindow(Title, i);
         }
-        FinishTaskbarUpdates(Toolbar);
+        if (!FinishTaskbarUpdates(Toolbar))
+        {
+            CloseWindows(Toolbar, Windows, Full);
+            return FALSE;
+        }
         ok(ButtonsLabelled(Toolbar, ShortTitle, NULL) == 0, "A full taskbar still shows the window title\n");
         ok(ButtonsLabelled(Toolbar, LongTitle, NULL) == 0, "A full taskbar still shows the long window title\n");
         ok(ButtonsLabelled(Toolbar, Name, NULL) == 1, "A full taskbar does not combine the windows under %s\n",
            wine_dbgstr_w(Name));
 
-        CloseWindows(Toolbar, Windows + 2, Full - 2);
+        if (!CloseWindows(Toolbar, Windows + 2, Full - 2))
+        {
+            CloseWindows(Toolbar, Windows, 2);
+            return FALSE;
+        }
         ok(ButtonsLabelled(Toolbar, ShortTitle, NULL) == 1, "The taskbar does not split the windows again\n");
         ok(ButtonsLabelled(Toolbar, LongTitle, NULL) == 1, "The taskbar does not show the long title again\n");
         ok(ButtonCount(Toolbar) == Initial + 2, "%d buttons after the taskbar emptied, %d before\n",
            ButtonCount(Toolbar), Initial);
     }
 
-    CloseWindows(Toolbar, Windows, 2);
+    if (!CloseWindows(Toolbar, Windows, 2))
+        return FALSE;
     ok(ButtonCount(Toolbar) == Initial, "TaskbarGlomLevel %lu: %d buttons once the windows closed, %d before\n",
        Level, ButtonCount(Toolbar), Initial);
+    return TRUE;
+}
+
+static BOOL TestLevel(HWND Toolbar, DWORD Level, PCWSTR Name, BOOL Modern)
+{
+    return SetLevel(Toolbar, Level) && CheckLevel(Toolbar, Level, Name, Modern);
+}
+
+static BOOL TestLegacyGlomming(HWND Toolbar, PCWSTR Name, BOOL Modern)
+{
+    LSTATUS Status;
+
+    for (DWORD Glomming = 0; Glomming < 2; Glomming++)
+    {
+        Status = RegDeleteKeyValueW(HKEY_CURRENT_USER, ADVANCED_KEY, L"TaskbarGlomLevel");
+        ok(Status == ERROR_SUCCESS || Status == ERROR_FILE_NOT_FOUND, "TaskbarGlomLevel could not be removed: %ld\n",
+           Status);
+        Status = RegSetKeyValueW(HKEY_CURRENT_USER, ADVANCED_KEY, L"TaskbarGlomming", REG_DWORD, &Glomming,
+                                 sizeof(Glomming));
+        ok(Status == ERROR_SUCCESS, "TaskbarGlomming %lu could not be set: %ld\n", Glomming, Status);
+        if (Status != ERROR_SUCCESS || !NotifyTaskbar(Toolbar) ||
+            !CheckLevel(Toolbar, Glomming ? 0 : 2, Name, Modern))
+        {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static VOID RestoreValue(PCWSTR Value, BOOL Present, DWORD Saved)
+{
+    LSTATUS Status;
+
+    if (Present)
+        Status = RegSetKeyValueW(HKEY_CURRENT_USER, ADVANCED_KEY, Value, REG_DWORD, &Saved, sizeof(Saved));
+    else
+        Status = RegDeleteKeyValueW(HKEY_CURRENT_USER, ADVANCED_KEY, Value);
+    ok(Status == ERROR_SUCCESS || (!Present && Status == ERROR_FILE_NOT_FOUND), "%s could not be restored: %ld\n",
+       wine_dbgstr_w(Value), Status);
 }
 
 START_TEST(TaskbarGlomLevel)
@@ -281,9 +365,9 @@ START_TEST(TaskbarGlomLevel)
     HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL), Toolbar = NULL;
     WNDCLASSW Class = { 0 };
     WCHAR Name[MAX_PATH];
-    DWORD Saved = 0, Size = sizeof(Saved);
+    DWORD Saved = 0, SavedGlomming = 0, Size = sizeof(Saved);
     LSTATUS Status;
-    BOOL Present;
+    BOOL Present, PresentGlomming;
 
     if (!winetest_interactive || !Tray)
     {
@@ -300,6 +384,11 @@ START_TEST(TaskbarGlomLevel)
     Status = RegGetValueW(HKEY_CURRENT_USER, ADVANCED_KEY, L"TaskbarGlomLevel", RRF_RT_REG_DWORD, NULL, &Saved, &Size);
     ok(Status == ERROR_SUCCESS || Status == ERROR_FILE_NOT_FOUND, "TaskbarGlomLevel could not be read: %ld\n", Status);
     Present = Status == ERROR_SUCCESS;
+    Size = sizeof(SavedGlomming);
+    Status = RegGetValueW(HKEY_CURRENT_USER, ADVANCED_KEY, L"TaskbarGlomming", RRF_RT_REG_DWORD, NULL, &SavedGlomming,
+                          &Size);
+    ok(Status == ERROR_SUCCESS || Status == ERROR_FILE_NOT_FOUND, "TaskbarGlomming could not be read: %ld\n", Status);
+    PresentGlomming = Status == ERROR_SUCCESS;
 
     Class.lpfnWndProc = DefWindowProcW;
     Class.hInstance = GetModuleHandleW(NULL);
@@ -308,15 +397,14 @@ START_TEST(TaskbarGlomLevel)
     ok(RegisterClassW(&Class) != 0, "The window class could not be registered: %lu\n", GetLastError());
     AppName(Name, ARRAYSIZE(Name));
 
-    TestLevel(Toolbar, 0, Name, IsThemeActive());
-    TestLevel(Toolbar, 2, Name, IsThemeActive());
-    TestLevel(Toolbar, 1, Name, IsThemeActive());
+    if (TestLevel(Toolbar, 0, Name, IsThemeActive()) && TestLevel(Toolbar, 2, Name, IsThemeActive()) &&
+        TestLevel(Toolbar, 1, Name, IsThemeActive()))
+    {
+        TestLegacyGlomming(Toolbar, Name, IsThemeActive());
+    }
 
-    if (Present)
-        Status = RegSetKeyValueW(HKEY_CURRENT_USER, ADVANCED_KEY, L"TaskbarGlomLevel", REG_DWORD, &Saved, sizeof(Saved));
-    else
-        Status = RegDeleteKeyValueW(HKEY_CURRENT_USER, ADVANCED_KEY, L"TaskbarGlomLevel");
-    ok(Status == ERROR_SUCCESS, "TaskbarGlomLevel could not be restored: %ld\n", Status);
+    RestoreValue(L"TaskbarGlomLevel", Present, Saved);
+    RestoreValue(L"TaskbarGlomming", PresentGlomming, SavedGlomming);
     NotifyTaskbar(Toolbar);
     UnregisterClassW(ClassName, GetModuleHandleW(NULL));
 }

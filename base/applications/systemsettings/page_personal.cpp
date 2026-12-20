@@ -986,12 +986,27 @@ SetTaskbarValue(LPCWSTR key, LPCWSTR value, DWORD data)
     BroadcastSetting(L"TraySettings");
 }
 
+static DWORD
+ReadGlomLevel(LPCWSTR value)
+{
+    DWORD level = ReadDword(HKEY_CURRENT_USER, ADVANCED_KEY, value, MAXDWORD);
+
+    if (level <= 2)
+        return level;
+    if (RegGetValueW(HKEY_CURRENT_USER, ADVANCED_KEY, L"TaskbarGlomming", RRF_RT_REG_DWORD, NULL, NULL, NULL) ==
+        ERROR_SUCCESS)
+    {
+        return ReadDword(HKEY_CURRENT_USER, ADVANCED_KEY, L"TaskbarGlomming", 0) ? 0 : 2;
+    }
+    return 0;
+}
+
 static void
 AddCombineChoice(PageBuilder &page, UINT title, LPCWSTR value)
 {
     std::vector<std::wstring> levels;
     std::wstring valueText = value;
-    DWORD level = ReadDword(HKEY_CURRENT_USER, ADVANCED_KEY, value, 0);
+    DWORD level = ReadGlomLevel(value);
 
     levels.push_back(Str(IDS_COMBINE_ALWAYS));
     levels.push_back(Str(IDS_COMBINE_WHEN_FULL));

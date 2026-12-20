@@ -29,12 +29,19 @@ ReadGlomLevel(LPCWSTR Name)
 {
     DWORD Data, Size = sizeof(Data);
 
-    if (RegGetValueW(HKEY_CURRENT_USER, ADVANCED_KEY, Name, RRF_RT_REG_DWORD, NULL, &Data, &Size) != ERROR_SUCCESS ||
-        Data > TASKBAR_GLOM_NEVER)
+    if (RegGetValueW(HKEY_CURRENT_USER, ADVANCED_KEY, Name, RRF_RT_REG_DWORD, NULL, &Data, &Size) == ERROR_SUCCESS &&
+        Data <= TASKBAR_GLOM_NEVER)
     {
-        return TASKBAR_GLOM_ALWAYS;
+        return Data;
     }
-    return Data;
+    /* Profiles saved before TaskbarGlomLevel keep the choice they made with TaskbarGlomming */
+    Size = sizeof(Data);
+    if (RegGetValueW(HKEY_CURRENT_USER, ADVANCED_KEY, L"TaskbarGlomming", RRF_RT_REG_DWORD, NULL, &Data, &Size) ==
+        ERROR_SUCCESS)
+    {
+        return Data ? TASKBAR_GLOM_ALWAYS : TASKBAR_GLOM_NEVER;
+    }
+    return TASKBAR_GLOM_ALWAYS;
 }
 
 static VOID
