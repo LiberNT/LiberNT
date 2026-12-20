@@ -5242,7 +5242,12 @@ static RETURN_CODE handle_pipe_command(CMD_NODE *node)
     if (!CreatePipe(&read_pipe, &write_pipe, &sa, 0))
         return ERROR_INVALID_FUNCTION;
 #ifdef __LIBERNT__
-    SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0);
+    if (!SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0))
+    {
+        CloseHandle(write_pipe);
+        CloseHandle(read_pipe);
+        return ERROR_INVALID_FUNCTION;
+    }
 #endif
     saved_output = GetStdHandle(STD_OUTPUT_HANDLE);
     SetStdHandle(STD_OUTPUT_HANDLE, write_pipe);
@@ -5253,15 +5258,20 @@ static RETURN_CODE handle_pipe_command(CMD_NODE *node)
     if (return_code == NO_ERROR)
     {
 #ifdef __LIBERNT__
-        SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
-        saved_input = GetStdHandle(STD_INPUT_HANDLE);
-#endif
-        SetStdHandle(STD_INPUT_HANDLE, read_pipe);
-        return_code = spawn_pipe_sub_command(node->right, &rhs_child);
-#ifdef __LIBERNT__
-        SetStdHandle(STD_INPUT_HANDLE, saved_input);
+        if (!SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT))
+            return_code = ERROR_INVALID_FUNCTION;
+        else
+        {
+            saved_input = GetStdHandle(STD_INPUT_HANDLE);
+            SetStdHandle(STD_INPUT_HANDLE, read_pipe);
+            return_code = spawn_pipe_sub_command(node->right, &rhs_child);
+            SetStdHandle(STD_INPUT_HANDLE, saved_input);
+        }
         CloseHandle(read_pipe);
         read_pipe = NULL;
+#else
+        SetStdHandle(STD_INPUT_HANDLE, read_pipe);
+        return_code = spawn_pipe_sub_command(node->right, &rhs_child);
 #endif
         if (return_code == NO_ERROR)
         {

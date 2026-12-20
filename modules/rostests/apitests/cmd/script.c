@@ -633,66 +633,66 @@ static void test_start_passes_arguments_verbatim(void)
            tail + strlen(" script cmdline "), arguments);
 }
 
-#define PIPE_READER_CLOSED_EVENT "LiberNT_cmd_apitest_pipe_reader_closed"
-
-static void pipe_reader(void)
+static HANDLE open_pipe_event(const char *name, const char *suffix, DWORD access)
 {
-    HANDLE event = OpenEventA(EVENT_MODIFY_STATE, FALSE, PIPE_READER_CLOSED_EVENT);
+    char event_name[96];
+
+    StringCbPrintfA(event_name, sizeof(event_name), "%s_%s", name, suffix);
+    return OpenEventA(access, FALSE, event_name);
+}
+
+static HANDLE create_pipe_event(const char *name, const char *suffix)
+{
+    char event_name[96];
+
+    StringCbPrintfA(event_name, sizeof(event_name), "%s_%s", name, suffix);
+    return CreateEventA(NULL, TRUE, FALSE, event_name);
+}
+
+static void pipe_reader(const char *name)
+{
+    HANDLE closed = open_pipe_event(name, "closed", EVENT_MODIFY_STATE);
 
     CloseHandle(GetStdHandle(STD_INPUT_HANDLE));
-    if (event)
+    if (closed)
     {
-        SetEvent(event);
-        CloseHandle(event);
+        SetEvent(closed);
+        CloseHandle(closed);
     }
 }
 
-static void pipe_writer(void)
+static void write_small_file(const char *name, const char *content)
 {
-    HANDLE event = OpenEventA(SYNCHRONIZE, FALSE, PIPE_READER_CLOSED_EVENT);
-    char result[32];
-    DWORD written, error;
-    HANDLE file;
+    HANDLE file = CreateFileA(name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD written;
 
-    if (!event)
-        StringCbCopyA(result, sizeof(result), "no event");
-    else if (WaitForSingleObject(event, 30000) != WAIT_OBJECT_0)
-        StringCbCopyA(result, sizeof(result), "reader never closed");
-    else
-    {
-        SetLastError(0xdeadbeef);
-        if (WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), "x", 1, &written, NULL))
-            error = ERROR_SUCCESS;
-        else
-            error = GetLastError();
-        StringCbPrintfA(result, sizeof(result), "%lu", error);
-    }
-    if (event)
-        CloseHandle(event);
-    file = CreateFileA("pipewrite.txt", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file == INVALID_HANDLE_VALUE)
         return;
-    WriteFile(file, result, lstrlenA(result), &written, NULL);
+    WriteFile(file, content, lstrlenA(content), &written, NULL);
     CloseHandle(file);
 }
 
-static void test_pipe_reader_exit(void)
+static void pipe_writer(const char *name)
 {
-    char self[MAX_PATH], script[3 * MAX_PATH];
-    HANDLE event;
+    HANDLE closed = open_pipe_event(name, "closed", SYNCHRONIZE);
+    char result[32];
+    DWORD written;
 
-    event = CreateEventA(NULL, TRUE, FALSE, PIPE_READER_CLOSED_EVENT);
-    ok(event != NULL, "CreateEventA failed with %lu\n", GetLastError());
-    if (!event)
-        return;
-    GetModuleFileNameA(NULL, self, sizeof(self));
-    StringCbPrintfA(script, sizeof(script), "@echo off\r\n\"%s\" script pipewriter | \"%s\" script pipereader\r\n",
-                    self, self);
-    write_file("pipeexit.cmd", script);
-    check_cmd(__LINE__, "cmd /c pipeexit.cmd", NULL, 0, "script: 0 tests executed", FALSE);
-    delete_file("pipeexit.cmd");
-    CloseHandle(event);
-    check_file(__LINE__, "pipewrite.txt", "232");
+    StringCbPrintfA(result, sizeof(result), "%lu", GetCurrentProcessId());
+    write_small_file("pipewriter.pid", result);
+    if (!closed)
+        StringCbCopyA(result, sizeof(result), "no event");
+    else if (WaitForSingleObject(closed, 30000) != WAIT_OBJECT_0)
+        StringCbCopyA(result, sizeof(result), "reader never closed");
+    else
+    {
+        while (WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), "x", 1, &written, NULL))
+            ;
+        StringCbPrintfA(result, sizeof(result), "%lu", GetLastError());
+    }
+    if (closed)
+        CloseHandle(closed);
+    write_small_file("pipewrite.txt", result);
 }
 
 static BOOL run_cmd_bounded(const char *cmdline, DWORD *exit_code, char *output, DWORD size)
@@ -738,6 +738,67 @@ static BOOL run_cmd_bounded(const char *cmdline, DWORD *exit_code, char *output,
     output[got] = 0;
     DeleteFileA(path);
     return exited;
+}
+
+static BOOL read_pipe_writer_id(DWORD *id)
+{
+    char path[MAX_PATH], buffer[16];
+    HANDLE file;
+    DWORD got = 0;
+
+    StringCbPrintfA(path, sizeof(path), "%s\\pipewriter.pid", s_dir);
+    file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        return FALSE;
+    ReadFile(file, buffer, sizeof(buffer) - 1, &got, NULL);
+    buffer[got] = 0;
+    CloseHandle(file);
+    DeleteFileA(path);
+    *id = strtoul(buffer, NULL, 10);
+    return got != 0;
+}
+
+static void test_pipe_reader_exit(void)
+{
+    char name[64], self[MAX_PATH], script[3 * MAX_PATH];
+    static char output[4096];
+    DWORD exit_code = 0xdeadbeef;
+    HANDLE closed, writer;
+    DWORD writer_id;
+    BOOL exited, started;
+
+    StringCbPrintfA(name, sizeof(name), "LiberNT_cmd_apitest_pipe_%lu", GetCurrentProcessId());
+    closed = create_pipe_event(name, "closed");
+    ok(closed != NULL, "CreateEventA failed with %lu\n", GetLastError());
+    if (!closed)
+        return;
+    GetModuleFileNameA(NULL, self, sizeof(self));
+    StringCbPrintfA(script, sizeof(script), "@echo off\r\n\"%s\" script pipewriter %s | \"%s\" script pipereader %s\r\n",
+                    self, name, self, name);
+    write_file("pipeexit.cmd", script);
+    exited = run_cmd_bounded("cmd /c pipeexit.cmd", &exit_code, output, sizeof(output));
+    ok(exited, "The pipeline did not end after its reader exited\n");
+    started = read_pipe_writer_id(&writer_id);
+    ok(started, "The writer did not start\n");
+    if (started && !exited)
+    {
+        writer = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, FALSE, writer_id);
+        ok(writer != NULL, "OpenProcess failed with %lu\n", GetLastError());
+        if (writer)
+        {
+            TerminateProcess(writer, 0xdead);
+            WaitForSingleObject(writer, INFINITE);
+            CloseHandle(writer);
+        }
+    }
+    if (exited)
+    {
+        ok(exit_code == 0, "exit code %lu, expected 0\n", exit_code);
+        check_file(__LINE__, "pipewrite.txt", "232");
+    }
+    delete_file("pipeexit.cmd");
+    delete_file("pipewrite.txt");
+    CloseHandle(closed);
 }
 
 static void check_nul_batch(int line, const char *data, DWORD size, DWORD expected_code, const char *expected)
@@ -811,14 +872,14 @@ START_TEST(script)
         write_own_command_line();
         return;
     }
-    if (argc >= 3 && !strcmp(argv[2], "pipewriter"))
+    if (argc >= 4 && !strcmp(argv[2], "pipewriter"))
     {
-        pipe_writer();
+        pipe_writer(argv[3]);
         return;
     }
-    if (argc >= 3 && !strcmp(argv[2], "pipereader"))
+    if (argc >= 4 && !strcmp(argv[2], "pipereader"))
     {
-        pipe_reader();
+        pipe_reader(argv[3]);
         return;
     }
 
