@@ -30,6 +30,7 @@ add_library(win32kfull MODULE
     coremsg.c
     restrict.c
     winaction.c
+    wndquery.c
     focus.c
     attach.c
     hook.c

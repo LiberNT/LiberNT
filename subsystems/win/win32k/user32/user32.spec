@@ -817,7 +817,7 @@
 1554 stub @
 2001 stub @
 2002 stub @
-2005 stub SetChildWindowNoActivate
+2005 stdcall SetChildWindowNoActivate(ptr) NtUserSetChildWindowNoActivate
 2010 stub SlicerControl
 2503 stub DelegateInput
 2504 stub UndelegateInput
@@ -946,7 +946,7 @@
 2651 stub DownlevelTouchpad
 2652 stub GetUniformSpaceMapping
 2653 stub GetPointerProprietaryId
-2656 stub EnableMouseInPointerForWindow
+2656 stdcall EnableMouseInPointerForWindow(ptr long) NtUserEnableMouseInPointerForWindow
 2657 stub SetProcessMousewheelRoutingMode
 2658 stub SetDesktopVisualInputSink
 2659 stub @
@@ -971,7 +971,7 @@
 2703 stub IsNonClientDpiScalingEnabled
 2704 stdcall -noname EnableChildWindowDpiMessage(ptr long) NtUserEnableChildWindowDpiMessage
 2705 stdcall -noname IsChildWindowDpiMessageEnabled(ptr) NtUserIsChildWindowDpiMessageEnabled
-2706 stub IsWindowBroadcastingDpiToChildren
+2706 stdcall IsWindowBroadcastingDpiToChildren(ptr) NtUserIsWindowBroadcastingDpiToChildren
 2707 stub @
 2708 stub BroadcastThemeChangeEvent
 2709 stub EnableWindowGDIScaledDpiMessage

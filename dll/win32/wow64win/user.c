@@ -6236,3 +6236,192 @@ NTSTATUS WINAPI wow64_NtUserSetShellChangeNotifyHWND( UINT *args )
 
     return NtUserSetShellChangeNotifyHWND( hwnd );
 }
+
+NTSTATUS WINAPI wow64_NtUserIsTopLevelWindow( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserIsTopLevelWindow( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetTopLevelWindow( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return HandleToUlong( NtUserGetTopLevelWindow( hwnd ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetWindowProcessHandle( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    ACCESS_MASK access = get_ulong( &args );
+
+    return HandleToUlong( NtUserGetWindowProcessHandle( hwnd, access ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserCheckWindowThreadDesktop( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    DWORD tid = get_ulong( &args );
+
+    return NtUserCheckWindowThreadDesktop( hwnd, tid );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetChildWindowNoActivate( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserSetChildWindowNoActivate( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserIsWindowBroadcastingDpiToChildren( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserIsWindowBroadcastingDpiToChildren( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableWindowGDIScaledDpiMessage( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL enable = get_ulong( &args );
+
+    return NtUserEnableWindowGDIScaledDpiMessage( hwnd, enable );
+}
+
+NTSTATUS WINAPI wow64_NtUserIsWindowGDIScaledDpiMessageEnabled( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserIsWindowGDIScaledDpiMessageEnabled( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserSuppressWindowDisplayChange( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL suppress = get_ulong( &args );
+
+    return NtUserSuppressWindowDisplayChange( hwnd, suppress );
+}
+
+NTSTATUS WINAPI wow64_NtUserIsWindowDisplayChangeSuppressed( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserIsWindowDisplayChangeSuppressed( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableWindowResizeOptimization( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL enable = get_ulong( &args );
+
+    return NtUserEnableWindowResizeOptimization( hwnd, enable );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableResizeLayoutSynchronization( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL enable = get_ulong( &args );
+
+    return NtUserEnableResizeLayoutSynchronization( hwnd, enable );
+}
+
+NTSTATUS WINAPI wow64_NtUserIsResizeLayoutSynchronizationEnabled( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserIsResizeLayoutSynchronizationEnabled( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableMouseInPointerForWindow( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL enable = get_ulong( &args );
+
+    return NtUserEnableMouseInPointerForWindow( hwnd, enable );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableWindowShellWindowManagementBehavior( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL enable = get_ulong( &args );
+
+    return NtUserEnableWindowShellWindowManagementBehavior( hwnd, enable );
+}
+
+NTSTATUS WINAPI wow64_NtUserMarkWindowForRawMouse( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserMarkWindowForRawMouse( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserDeferWindowDpiChanges( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL defer = get_ulong( &args );
+
+    return NtUserDeferWindowDpiChanges( hwnd, defer );
+}
+
+NTSTATUS WINAPI wow64_NtUserRestoreWindowDpiChanges( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserRestoreWindowDpiChanges( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableModernAppWindowKeyboardIntercept( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL enable = get_ulong( &args );
+
+    return NtUserEnableModernAppWindowKeyboardIntercept( hwnd, enable );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetWindowBand( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    DWORD * band = get_ptr( &args );
+
+    return NtUserGetWindowBand( hwnd, band );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowBand( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    HWND insert_after = get_handle( &args );
+    DWORD band = get_ulong( &args );
+
+    return NtUserSetWindowBand( hwnd, insert_after, band );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowState( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    UINT state = get_ulong( &args );
+
+    return NtUserSetWindowState( hwnd, state );
+}
+
+NTSTATUS WINAPI wow64_NtUserClearWindowState( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    UINT state = get_ulong( &args );
+
+    return NtUserClearWindowState( hwnd, state );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetWindowMinimizeRect( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    RECT * rect = get_ptr( &args );
+
+    return NtUserGetWindowMinimizeRect( hwnd, rect );
+}
+
+NTSTATUS WINAPI wow64_NtUserCanCurrentThreadChangeForeground( UINT *args )
+{
+    return NtUserCanCurrentThreadChangeForeground();
+}

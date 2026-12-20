@@ -1177,6 +1177,31 @@ W32KAPI DWORD   WINAPI NtUserWaitForInputIdle( HANDLE process, DWORD timeout, BO
 W32KAPI BOOL    WINAPI NtUserWaitMessage(void);
 W32KAPI HWND    WINAPI NtUserWindowFromDC( HDC hdc );
 W32KAPI HWND    WINAPI NtUserWindowFromPoint( LONG x, LONG y );
+W32KAPI BOOL     WINAPI NtUserIsTopLevelWindow( HWND hwnd );
+W32KAPI HWND     WINAPI NtUserGetTopLevelWindow( HWND hwnd );
+W32KAPI HANDLE   WINAPI NtUserGetWindowProcessHandle( HWND hwnd, ACCESS_MASK access );
+W32KAPI BOOL     WINAPI NtUserCheckWindowThreadDesktop( HWND hwnd, DWORD tid );
+W32KAPI BOOL     WINAPI NtUserSetChildWindowNoActivate( HWND hwnd );
+W32KAPI BOOL     WINAPI NtUserIsWindowBroadcastingDpiToChildren( HWND hwnd );
+W32KAPI BOOL     WINAPI NtUserEnableWindowGDIScaledDpiMessage( HWND hwnd, BOOL enable );
+W32KAPI BOOL     WINAPI NtUserIsWindowGDIScaledDpiMessageEnabled( HWND hwnd );
+W32KAPI BOOL     WINAPI NtUserSuppressWindowDisplayChange( HWND hwnd, BOOL suppress );
+W32KAPI BOOL     WINAPI NtUserIsWindowDisplayChangeSuppressed( HWND hwnd );
+W32KAPI BOOL     WINAPI NtUserEnableWindowResizeOptimization( HWND hwnd, BOOL enable );
+W32KAPI BOOL     WINAPI NtUserEnableResizeLayoutSynchronization( HWND hwnd, BOOL enable );
+W32KAPI BOOL     WINAPI NtUserIsResizeLayoutSynchronizationEnabled( HWND hwnd );
+W32KAPI BOOL     WINAPI NtUserEnableMouseInPointerForWindow( HWND hwnd, BOOL enable );
+W32KAPI BOOL     WINAPI NtUserEnableWindowShellWindowManagementBehavior( HWND hwnd, BOOL enable );
+W32KAPI BOOL     WINAPI NtUserMarkWindowForRawMouse( HWND hwnd );
+W32KAPI BOOL     WINAPI NtUserDeferWindowDpiChanges( HWND hwnd, BOOL defer );
+W32KAPI BOOL     WINAPI NtUserRestoreWindowDpiChanges( HWND hwnd );
+W32KAPI BOOL     WINAPI NtUserEnableModernAppWindowKeyboardIntercept( HWND hwnd, BOOL enable );
+W32KAPI BOOL     WINAPI NtUserGetWindowBand( HWND hwnd, DWORD * band );
+W32KAPI BOOL     WINAPI NtUserSetWindowBand( HWND hwnd, HWND insert_after, DWORD band );
+W32KAPI BOOL     WINAPI NtUserSetWindowState( HWND hwnd, UINT state );
+W32KAPI BOOL     WINAPI NtUserClearWindowState( HWND hwnd, UINT state );
+W32KAPI BOOL     WINAPI NtUserGetWindowMinimizeRect( HWND hwnd, RECT * rect );
+W32KAPI BOOL     WINAPI NtUserCanCurrentThreadChangeForeground( void );
 
 /* NtUserCallNoParam codes, not compatible with Windows */
 enum

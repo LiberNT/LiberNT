@@ -1820,3 +1820,20 @@ NtUserGetAltTabInfo(
     W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
     return FALSE;
 }
+
+/* FIXME: the argument shape stands in until measured */
+BOOL
+APIENTRY
+NtUserCanCurrentThreadChangeForeground(VOID)
+{
+    PW32K_THREAD W32Thread;
+    BOOL Allowed;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    W32Thread = W32kGetCurrentThread();
+    Allowed = W32Thread != NULL && W32Thread->Process != NULL && W32kMaySetForeground(W32Thread, FALSE);
+    W32kLeaveUser();
+    return Allowed;
+}
