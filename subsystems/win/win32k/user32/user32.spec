@@ -746,7 +746,7 @@
 @ stdcall ShutdownBlockReasonCreate(long wstr) NtUserShutdownBlockReasonCreate
 @ stdcall ShutdownBlockReasonDestroy(ptr) NtUserShutdownReasonDestroy
 @ stdcall ShutdownBlockReasonQuery(ptr ptr ptr) NtUserShutdownBlockReasonQuery
-@ stdcall SkipPointerFrameMessages(ptr)
+@ stdcall SkipPointerFrameMessages(long) NtUserDiscardPointerFrameMessages
 @ stdcall SoundSentry() NtUserSoundSentry
 @ stdcall SubtractRect(ptr ptr ptr)
 @ stdcall SwapMouseButton(long) NtUserSwapMouseButton

@@ -213,3 +213,39 @@ NtUserRegisterPointerDeviceNotifications(
     W32kLeaveUser();
     return TRUE;
 }
+
+/* FIXME: the two arguments after the type are taken without effect, as Wine names them, until measured */
+BOOL
+NTAPI
+NtUserGetPointerInfoList(
+    _In_ UINT32 PointerId,
+    _In_ POINTER_INPUT_TYPE Type,
+    _In_ UINT_PTR Reserved0,
+    _In_ UINT_PTR Reserved1,
+    _In_ SIZE_T Size,
+    _Inout_ UINT32 *UserEntries,
+    _Inout_ UINT32 *UserPointers,
+    _Out_opt_ PVOID UserInfo)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Type);
+    UNREFERENCED_PARAMETER(Reserved0);
+    UNREFERENCED_PARAMETER(Reserved1);
+    UNREFERENCED_PARAMETER(Size);
+    UNREFERENCED_PARAMETER(UserEntries);
+    UNREFERENCED_PARAMETER(UserPointers);
+    UNREFERENCED_PARAMETER(UserInfo);
+    return W32kNoPointer(PointerId);
+}
+
+BOOL
+NTAPI
+NtUserDiscardPointerFrameMessages(
+    _In_ UINT32 PointerId)
+{
+    PAGED_CODE();
+
+    /* TODO: drop the queued pointer messages of the frame of the last one retrieved for this pointer */
+    return W32kNoPointer(PointerId);
+}

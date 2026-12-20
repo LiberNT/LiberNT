@@ -454,6 +454,8 @@
 @ stdcall NtUserGetPointerCursorId(long ptr)
 @ stdcall NtUserGetPointerInputTransform(long long ptr)
 @ stdcall NtUserRegisterPointerDeviceNotifications(ptr long)
+@ stdcall NtUserGetPointerInfoList(long long ptr ptr long ptr ptr ptr)
+@ stdcall NtUserDiscardPointerFrameMessages(long)
 @ stdcall NtUserModifyWindowTouchCapability(ptr long long)
 @ stdcall NtUserIsTouchWindow(ptr ptr)
 @ stdcall NtUserGetTouchInputInfo(ptr long ptr long)
