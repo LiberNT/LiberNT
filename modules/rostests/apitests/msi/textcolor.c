@@ -229,7 +229,6 @@ static BOOL high_contrast_enabled(void)
 
     enabled = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
               (contrast.dwFlags & HCF_HIGHCONTRASTON);
-    LocalFree(contrast.lpszDefaultScheme);
     return enabled;
 }
 
