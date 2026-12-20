@@ -203,6 +203,7 @@ set(COMPAT_RUNTIME_MODULES
     mciwave
     mf
     mf3216
+    mfaacenc
     mfasfsrcsnk
     mferror
     mfh264enc
