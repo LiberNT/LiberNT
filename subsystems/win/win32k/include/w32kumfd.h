@@ -8,7 +8,7 @@
 #pragma once
 
 #define W32K_UMFD_ESCAPE 0x55464457L
-#define W32K_UMFD_VERSION 1
+#define W32K_UMFD_VERSION 2
 #define W32K_UMFD_NAME_CHARS 256
 #define W32K_UMFD_PATH_CHARS 520
 #define W32K_UMFD_MAX_DATA (16 * 1024 * 1024)
@@ -32,6 +32,8 @@ typedef enum _W32K_UMFD_CODE
     W32kUmfdSetOutlineTextMetrics,
     W32kUmfdSetBitmapTextMetrics,
     W32kUmfdGetKerningPairs,
+    W32kUmfdAddMemFont,
+    W32kUmfdRemoveMemFont,
     W32kUmfdCodeMax
 } W32K_UMFD_CODE;
 
@@ -44,6 +46,7 @@ typedef enum _W32K_UMFD_CODE
 typedef struct _W32K_UMFD_FONT_STATE
 {
     ULONG Id;
+    ULONG MemoryId;
     ULONG Charset;
     ULONG Codepage;
     FONTSIGNATURE Fs;
@@ -91,6 +94,7 @@ typedef struct _W32K_UMFD_REQUEST
     ULONG Code;
     ULONG Sequence;
     ULONG Flags;
+    ULONG DataSize;
     ULONG Arg[6];
     MAT2 Transform;
     BOOLEAN HasFont;
@@ -121,3 +125,4 @@ typedef struct _W32K_UMFD_REPLY
 } W32K_UMFD_REPLY, *PW32K_UMFD_REPLY;
 
 #define W32K_UMFD_REPLY_DATA(Reply) ((PUCHAR)(Reply) + sizeof(W32K_UMFD_REPLY))
+#define W32K_UMFD_REQUEST_DATA(Request) ((PUCHAR)(Request) + sizeof(W32K_UMFD_REQUEST))

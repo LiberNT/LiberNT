@@ -4833,15 +4833,43 @@ INT GreAddFontResourceW( const WCHAR *str, ULONG size, ULONG files, DWORD flags,
 
 HANDLE GreAddFontMemResourceEx( void *ptr, DWORD size, void *dv, ULONG dv_size, DWORD *count )
 {
-    /* TODO: memory fonts, the host needs a copy of the font bytes */
+    ULONG memory_id;
+    INT num_fonts;
+
     *count = 0;
-    return NULL;
+    if (!font_funcs) return NULL;
+    /* FIXME: memory fonts are enumerable and shared by every process, and stay after their process exits */
+    W32kFontLock( &font_lock );
+    num_fonts = W32kUmfdAddMemoryFont( ptr, size, ADDFONT_ALLOW_BITMAP | ADDFONT_ADD_RESOURCE, &memory_id );
+    W32kFontUnlock( &font_lock );
+    if (!num_fonts) return NULL;
+    *count = num_fonts;
+    return (HANDLE)(ULONG_PTR)memory_id;
 }
 
 BOOL GreRemoveFontMemResourceEx( HANDLE handle )
 {
-    /* TODO: memory fonts */
-    return FALSE;
+    struct gdi_font_family *family, *family_next;
+    struct gdi_font_face *face, *face_next;
+    ULONG memory_id = (ULONG)(ULONG_PTR)handle;
+    int count = 0;
+
+    if (!font_funcs || !memory_id || (ULONG_PTR)handle != memory_id) return FALSE;
+    W32kFontLock( &font_lock );
+    WINE_RB_FOR_EACH_ENTRY_DESTRUCTOR( family, family_next, &family_name_tree, struct gdi_font_family, name_entry )
+    {
+        family->refcount++;
+        LIST_FOR_EACH_ENTRY_SAFE( face, face_next, &family->faces, struct gdi_font_face, entry )
+        {
+            if (face->file || (ULONG_PTR)face->data_ptr != memory_id) continue;
+            release_face( face );
+            count++;
+        }
+        release_family( family );
+    }
+    if (count) W32kUmfdRemoveMemoryFont( memory_id );
+    W32kFontUnlock( &font_lock );
+    return count != 0;
 }
 
 /***********************************************************************

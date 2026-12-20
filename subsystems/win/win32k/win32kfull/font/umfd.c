@@ -65,6 +65,7 @@ W32kUmfdCall(
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(Request->Code > W32kUmfdRegister && Request->Code < W32kUmfdCodeMax);
     ASSERT(DataRoom <= W32K_UMFD_MAX_DATA);
+    ASSERT(Request->DataSize <= W32K_UMFD_MAX_DATA);
     *Reply = NULL;
     if (PsGetCurrentThread() == W32kUmfdHostThread)
     {
@@ -265,7 +266,12 @@ W32kUmfdEscape(
                CONTAINING_RECORD(RemoveHeadList(&W32kUmfdQueue), W32K_UMFD_PENDING, Entry);
         KeReleaseGuardedMutex(&W32kUmfdLock);
         if (Next != NULL)
-            break;
+        {
+            if (Next->Request->DataSize <= (ULONG)OutputSize - sizeof(W32K_UMFD_REQUEST))
+                break;
+            W32kUmfdComplete(Next, STATUS_BUFFER_TOO_SMALL);
+            continue;
+        }
         Status = KeWaitForSingleObject(&W32kUmfdWork, UserRequest, UserMode, TRUE, NULL);
         if (Status != STATUS_SUCCESS)
             return 0;
@@ -273,7 +279,7 @@ W32kUmfdEscape(
     W32kUmfdCurrent = Next;
     _SEH2_TRY
     {
-        RtlCopyMemory(Output, Next->Request, sizeof(W32K_UMFD_REQUEST));
+        RtlCopyMemory(Output, Next->Request, sizeof(W32K_UMFD_REQUEST) + Next->Request->DataSize);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -282,7 +288,7 @@ W32kUmfdEscape(
         _SEH2_YIELD(return -1);
     }
     _SEH2_END;
-    return sizeof(W32K_UMFD_REQUEST);
+    return (INT)(sizeof(W32K_UMFD_REQUEST) + Next->Request->DataSize);
 }
 
 static
@@ -305,6 +311,7 @@ W32kUmfdCaptureFont(
 {
     RtlZeroMemory(State, sizeof(*State));
     State->Id = (ULONG)(ULONG_PTR)Font->private;
+    State->MemoryId = Font->file[0] == 0 ? (ULONG)(ULONG_PTR)Font->data_ptr : 0;
     State->Charset = Font->charset;
     State->Codepage = Font->codepage;
     State->Fs = Font->fs;
@@ -427,6 +434,23 @@ W32kUmfdNewRequest(
 }
 
 static
+PW32K_UMFD_REQUEST
+W32kUmfdNewDataRequest(
+    _In_ W32K_UMFD_CODE Code,
+    _In_ ULONG DataSize)
+{
+    PW32K_UMFD_REQUEST Request;
+
+    ASSERT(DataSize <= W32K_UMFD_MAX_DATA);
+    Request = ExAllocatePoolZero(PagedPool, sizeof(*Request) + DataSize, W32K_UMFD_TAG);
+    if (Request == NULL)
+        return NULL;
+    Request->Code = Code;
+    Request->DataSize = DataSize;
+    return Request;
+}
+
+static
 VOID
 W32kUmfdFreeRequest(
     _In_opt_ PW32K_UMFD_REQUEST Request)
@@ -536,10 +560,86 @@ static INT umfd_add_font(const WCHAR *file, UINT flags)
     return Added;
 }
 
+VOID
+W32kUmfdRemoveMemoryFont(
+    _In_ ULONG MemoryId)
+{
+    PW32K_UMFD_REQUEST Request = W32kUmfdNewRequest(W32kUmfdRemoveMemFont, NULL);
+    PW32K_UMFD_REPLY Reply;
+
+    ASSERT(MemoryId != 0);
+    if (Request == NULL)
+        return;
+    Request->Arg[0] = MemoryId;
+    Reply = W32kUmfdFontCall(Request, NULL, 0, FALSE);
+    W32kUmfdFreeReply(Reply);
+    W32kUmfdFreeRequest(Request);
+}
+
+INT
+W32kUmfdAddMemoryFont(
+    _In_reads_bytes_(Size) const VOID *Data,
+    _In_ SIZE_T Size,
+    _In_ UINT Flags,
+    _Out_ PULONG MemoryId)
+{
+    PW32K_UMFD_REQUEST Request;
+    PW32K_UMFD_REPLY Reply;
+    PW32K_UMFD_FACE Face;
+    ULONG Index, Id = 0;
+    INT Added = 0;
+
+    *MemoryId = 0;
+    if (Size == 0 || Size > W32K_UMFD_MAX_DATA)
+        return 0;
+    Request = W32kUmfdNewDataRequest(W32kUmfdAddMemFont, (ULONG)Size);
+    if (Request == NULL)
+        return 0;
+    RtlCopyMemory(W32K_UMFD_REQUEST_DATA(Request), Data, Size);
+    Request->Arg[0] = Flags;
+    Reply = W32kUmfdFontCall(Request, NULL, W32K_UMFD_MAX_FACES * sizeof(W32K_UMFD_FACE), FALSE);
+    if (Reply != NULL && Reply->Arg[0] != 0 && Reply->FaceCount <= W32K_UMFD_MAX_FACES &&
+        Reply->DataSize == Reply->FaceCount * sizeof(W32K_UMFD_FACE))
+    {
+        Id = Reply->Arg[0];
+        Face = (PW32K_UMFD_FACE)W32K_UMFD_REPLY_DATA(Reply);
+        for (Index = 0; Index < Reply->FaceCount; Index++, Face++)
+        {
+            struct bitmap_font_size BitmapSize;
+
+            Face->FamilyName[W32K_UMFD_NAME_CHARS - 1] = 0;
+            Face->SecondName[W32K_UMFD_NAME_CHARS - 1] = 0;
+            Face->StyleName[W32K_UMFD_NAME_CHARS - 1] = 0;
+            Face->FullName[W32K_UMFD_NAME_CHARS - 1] = 0;
+            if (Face->HasBitmapSize)
+            {
+                BitmapSize.width = Face->BitmapSize[0];
+                BitmapSize.height = Face->BitmapSize[1];
+                BitmapSize.size = Face->BitmapSize[2];
+                BitmapSize.x_ppem = Face->BitmapSize[3];
+                BitmapSize.y_ppem = Face->BitmapSize[4];
+                BitmapSize.internal_leading = Face->BitmapSize[5];
+            }
+            Added += add_gdi_face(Face->FamilyName, Face->SecondName[0] ? Face->SecondName : NULL,
+                                  Face->StyleName, Face->FullName, NULL, (void *)(ULONG_PTR)Id, Size, Face->Index,
+                                  Face->Fs, Face->NtmFlags, Face->Weight, Face->Version, Face->Flags,
+                                  Face->HasBitmapSize ? &BitmapSize : NULL);
+        }
+    }
+    W32kUmfdFreeReply(Reply);
+    W32kUmfdFreeRequest(Request);
+    if (Added == 0 && Id != 0)
+        W32kUmfdRemoveMemoryFont(Id);
+    else
+        *MemoryId = Id;
+    return Added;
+}
+
 static INT umfd_add_mem_font(void *ptr, SIZE_T size, UINT flags)
 {
-    /* TODO: memory fonts, the host needs a copy of the font bytes */
-    return 0;
+    ULONG MemoryId;
+
+    return W32kUmfdAddMemoryFont(ptr, size, flags, &MemoryId);
 }
 
 static BOOL umfd_load_font(struct gdi_font *font)

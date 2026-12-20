@@ -53,6 +53,17 @@ static const struct font_backend_funcs *font_funcs;
 static struct gdi_font **host_fonts;
 static ULONG host_font_count;
 static PW32K_UMFD_FACE face_collector;
+
+struct memory_font
+{
+    void *data;
+    SIZE_T size;
+    ULONG users;
+    BOOL removed;
+};
+
+static struct memory_font *memory_fonts;
+static ULONG memory_font_count;
 static ULONG face_collector_count;
 static ULONG face_collector_dropped;
 
@@ -275,8 +286,65 @@ static void get_name(WCHAR *dst, const char *slot)
     copy_name(dst, (const WCHAR *)slot);
 }
 
+static struct memory_font *find_memory_font(ULONG id)
+{
+    if (id == 0 || id > memory_font_count || memory_fonts[id - 1].data == NULL)
+        return NULL;
+    return &memory_fonts[id - 1];
+}
+
+static ULONG add_memory_font(const void *data, SIZE_T size)
+{
+    struct memory_font *grown;
+    ULONG index;
+
+    for (index = 0; index < memory_font_count && memory_fonts[index].data != NULL; index++)
+        ;
+    if (index == memory_font_count)
+    {
+        ULONG count = memory_font_count != 0 ? memory_font_count * 2 : 16;
+
+        if (!(grown = realloc(memory_fonts, count * sizeof(*grown))))
+            return 0;
+        memset(grown + memory_font_count, 0, (count - memory_font_count) * sizeof(*grown));
+        memory_fonts = grown;
+        memory_font_count = count;
+    }
+    if (!(memory_fonts[index].data = malloc(size)))
+        return 0;
+    memcpy(memory_fonts[index].data, data, size);
+    memory_fonts[index].size = size;
+    memory_fonts[index].users = 0;
+    memory_fonts[index].removed = FALSE;
+    return index + 1;
+}
+
+static void release_memory_font(struct memory_font *memory)
+{
+    if (!memory->removed || memory->users != 0)
+        return;
+    free(memory->data);
+    memset(memory, 0, sizeof(*memory));
+}
+
+static struct memory_font *memory_font_of(const struct gdi_font *font)
+{
+    ULONG index;
+
+    if (font->file[0] != 0 || font->data_ptr == NULL)
+        return NULL;
+    for (index = 0; index < memory_font_count; index++)
+    {
+        if (memory_fonts[index].data == font->data_ptr)
+            return &memory_fonts[index];
+    }
+    return NULL;
+}
+
 static void apply_state(struct gdi_font *font, const W32K_UMFD_FONT_STATE *state)
 {
+    struct memory_font *memory = find_memory_font(state->MemoryId);
+
     char *family = font->otm.otmpFamilyName;
     char *style = font->otm.otmpStyleName;
     char *face = font->otm.otmpFaceName;
@@ -316,6 +384,12 @@ static void apply_state(struct gdi_font *font, const W32K_UMFD_FONT_STATE *state
     set_name(&font->otm.otmpFaceName, state->FaceName);
     set_name(&font->otm.otmpFullName, state->FullName);
     lstrcpynW(font->file, state->File, W32K_UMFD_PATH_CHARS);
+    if (state->MemoryId != 0)
+    {
+        font->file[0] = 0;
+        font->data_ptr = memory != NULL ? memory->data : NULL;
+        font->data_size = memory != NULL ? memory->size : 0;
+    }
 }
 
 static void capture_state(const struct gdi_font *font, ULONG id, W32K_UMFD_FONT_STATE *state)
@@ -398,11 +472,19 @@ static struct gdi_font *find_host_font(ULONG id)
 static void free_host_font(ULONG id)
 {
     struct gdi_font *font = find_host_font(id);
+    struct memory_font *memory;
 
     if (font == NULL)
         return;
     if (font->private != NULL)
+    {
+        if ((memory = memory_font_of(font)) != NULL)
+        {
+            memory->users--;
+            release_memory_font(memory);
+        }
         font_funcs->destroy_font(font);
+    }
     free(font->otm.otmpFamilyName);
     free(font->otm.otmpStyleName);
     free(font->otm.otmpFaceName);
@@ -520,6 +602,7 @@ static void serve_font_request(const W32K_UMFD_REQUEST *request, PW32K_UMFD_REPL
 static void serve_request(const W32K_UMFD_REQUEST *request, PW32K_UMFD_REPLY reply)
 {
     struct gdi_font *font = NULL, *base = NULL;
+    struct memory_font *memory;
     ULONG id = 0;
 
     switch (request->Code)
@@ -535,6 +618,36 @@ static void serve_request(const W32K_UMFD_REQUEST *request, PW32K_UMFD_REPLY rep
             reply->FaceCount = face_collector_count;
             reply->DataSize = face_collector_count * sizeof(W32K_UMFD_FACE);
             face_collector = NULL;
+            return;
+        case W32kUmfdAddMemFont:
+            id = add_memory_font(W32K_UMFD_REQUEST_DATA(request), request->DataSize);
+            if (id == 0)
+                return;
+            face_collector = (PW32K_UMFD_FACE)W32K_UMFD_REPLY_DATA(reply);
+            face_collector_count = 0;
+            face_collector_dropped = 0;
+            reply->Result = font_funcs->add_mem_font(memory_fonts[id - 1].data, request->DataSize, request->Arg[0]);
+            if (face_collector_dropped != 0)
+                ERR("memory font %lu: %lu faces past the first %u dropped\n", id, face_collector_dropped,
+                    W32K_UMFD_MAX_FACES);
+            reply->FaceCount = face_collector_count;
+            reply->DataSize = face_collector_count * sizeof(W32K_UMFD_FACE);
+            face_collector = NULL;
+            if (reply->FaceCount == 0)
+            {
+                memory_fonts[id - 1].removed = TRUE;
+                release_memory_font(&memory_fonts[id - 1]);
+                return;
+            }
+            reply->Arg[0] = id;
+            return;
+        case W32kUmfdRemoveMemFont:
+            if (find_memory_font(request->Arg[0]) != NULL)
+            {
+                memory_fonts[request->Arg[0] - 1].removed = TRUE;
+                release_memory_font(&memory_fonts[request->Arg[0] - 1]);
+                reply->Result = TRUE;
+            }
             return;
         case W32kUmfdEnumFamilyFallbacks:
             reply->Result = font_funcs->enum_family_fallbacks(request->Arg[0], request->Arg[1], reply->Name);
@@ -568,6 +681,8 @@ static void serve_request(const W32K_UMFD_REQUEST *request, PW32K_UMFD_REPLY rep
             free_host_font(id);
             return;
         }
+        if ((memory = memory_font_of(font)) != NULL)
+            memory->users++;
     }
     else
     {
@@ -610,7 +725,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR command_line,
         ERR("the FreeType backend did not start\n");
         return 1;
     }
-    request = VirtualAlloc(NULL, sizeof(*request), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    request = VirtualAlloc(NULL, sizeof(*request) + W32K_UMFD_MAX_DATA, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     reply = VirtualAlloc(NULL, sizeof(*reply) + W32K_UMFD_MAX_DATA, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (request == NULL || reply == NULL)
         return 1;
@@ -621,7 +736,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR command_line,
     for (;;)
     {
         received = NtGdiExtEscape(NULL, NULL, 0, W32K_UMFD_ESCAPE, (INT)reply->Size, (const char *)reply,
-                                  sizeof(*request), (char *)request);
+                                  (INT)(sizeof(*request) + W32K_UMFD_MAX_DATA), (char *)request);
         if (received == 0)
         {
             memset(reply, 0, sizeof(*reply));
@@ -634,7 +749,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR command_line,
             ERR("the font engine refused the host (%d)\n", received);
             return 1;
         }
-        if (received != sizeof(*request) || request->Size != sizeof(*request) ||
+        if (received < (INT)sizeof(*request) || request->Size != sizeof(*request) ||
+            request->DataSize > W32K_UMFD_MAX_DATA || (ULONG)received != sizeof(*request) + request->DataSize ||
             request->Code <= W32kUmfdRegister || request->Code >= W32kUmfdCodeMax)
         {
             ERR("bad request %u of %d bytes\n", request->Code, received);

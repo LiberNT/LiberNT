@@ -190,6 +190,12 @@ The split is the Windows 11 one:
   escape: each call returns the answer to one request and blocks until the
   next. The requests and the escape are private to LiberNT, as the `Umfd*`
   protocol is on Windows 11.
+- `AddFontMemResourceEx` copies the font bytes to the host in the request
+  that adds them; the host keeps them under a memory font id until
+  `RemoveFontMemResourceEx` and the last realized font of them are gone, and
+  the engine's faces carry that id in place of a file. The handle is the id.
+  Not written yet: memory fonts private to their process and removed when it
+  exits.
 - Fonts are loaded at logon: `user32!LoadLocalFonts` calls
   `NtUserLW_LoadFonts`, which reads `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts`
   and adds each file through the `__ClientAddFontResourceW` callback, that is

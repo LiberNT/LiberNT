@@ -336,6 +336,9 @@ extern const struct font_backend_funcs W32kUmfdBackend;
 NTSTATUS W32kUmfdInitialize(VOID);
 BOOLEAN W32kUmfdIsHostRegistered(VOID);
 VOID W32kUmfdThreadExit(_In_ PETHREAD Thread);
+INT W32kUmfdAddMemoryFont(_In_reads_bytes_(Size) const VOID *Data, _In_ SIZE_T Size, _In_ UINT Flags,
+                          _Out_ PULONG MemoryId);
+VOID W32kUmfdRemoveMemoryFont(_In_ ULONG MemoryId);
 INT W32kUmfdEscape(_In_ INT InputSize, _In_reads_bytes_opt_(InputSize) PCSTR Input, _In_ INT OutputSize,
                    _Out_writes_bytes_opt_(OutputSize) PSTR Output);
 VOID W32kFontHostRegistered(VOID);

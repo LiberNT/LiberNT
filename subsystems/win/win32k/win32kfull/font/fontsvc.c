@@ -687,6 +687,88 @@ NtGdiRemoveFontResourceW(
     return Result;
 }
 
+HANDLE
+APIENTRY
+NtGdiAddFontMemResourceEx(
+    _In_reads_bytes_(Size) const VOID *Buffer,
+    _In_ DWORD Size,
+    _In_reads_bytes_opt_(DesignSize) const DESIGNVECTOR *Design,
+    _In_ ULONG DesignSize,
+    _Out_ PDWORD UserCount)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    DWORD Count = 0;
+    HANDLE Result;
+    PVOID Copy;
+
+    UNREFERENCED_PARAMETER(Design);
+    UNREFERENCED_PARAMETER(DesignSize);
+    if (Buffer == NULL || Size == 0 || UserCount == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    if (Size > W32K_UMFD_MAX_DATA)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    Copy = ExAllocatePoolWithTag(PagedPool, Size, W32K_TAG_GDIFULL);
+    if (Copy == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    _SEH2_TRY
+    {
+        ProbeForRead(Buffer, Size, sizeof(UCHAR));
+        RtlCopyMemory(Copy, Buffer, Size);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Copy, W32K_TAG_GDIFULL);
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    W32kFontEnsureLoaded();
+    /* TODO: the DESIGNVECTOR of multiple master fonts */
+    Result = GreAddFontMemResourceEx(Copy, Size, NULL, 0, &Count);
+    ExFreePoolWithTag(Copy, W32K_TAG_GDIFULL);
+    if (Result == NULL)
+        return NULL;
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserCount, sizeof(*UserCount), sizeof(DWORD));
+        *UserCount = Count;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        GreRemoveFontMemResourceEx(Result);
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    return Result;
+}
+
+BOOL
+APIENTRY
+NtGdiRemoveFontMemResourceEx(
+    _In_ HANDLE Handle)
+{
+    W32kFontEnsureLoaded();
+    return GreRemoveFontMemResourceEx(Handle);
+}
+
 BOOL
 APIENTRY
 NtGdiGetFontFileData(

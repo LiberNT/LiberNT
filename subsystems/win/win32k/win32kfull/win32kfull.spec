@@ -373,3 +373,5 @@
 @ stdcall NtGdiDeleteClientObj(ptr)
 @ stdcall NtGdiUnrealizeObject(ptr)
 @ stdcall NtGdiUpdateColors(ptr)
+@ stdcall NtGdiAddFontMemResourceEx(ptr long ptr long ptr)
+@ stdcall NtGdiRemoveFontMemResourceEx(ptr)
