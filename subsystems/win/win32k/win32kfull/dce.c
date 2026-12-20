@@ -842,3 +842,53 @@ NtUserWindowFromDC(
     W32kLeaveUser();
     return Result;
 }
+
+/* FIXME: the last error of a second, different pixel format stands in until measured */
+BOOL
+APIENTRY
+NtGdiSetPixelFormat(
+    _In_ HDC Handle,
+    _In_ INT Format)
+{
+    PW32K_DCE Dce;
+    PW32K_DC Dc;
+    LONG Previous;
+    BOOL Result;
+
+    PAGED_CODE();
+
+    if (Format <= 0)
+    {
+        W32kSetLastError(ERROR_INVALID_PIXEL_FORMAT);
+        return FALSE;
+    }
+
+    W32kEnterUserExclusive();
+    Dc = W32kReferenceDc(Handle);
+    if (Dc == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    Dce = Dc->Dce;
+    if (Dce != NULL && W32kIsDceActive(Dce))
+    {
+        ASSERT(Dce->Window != NULL);
+        if (Dce->Window->PixelFormat == 0)
+            Dce->Window->PixelFormat = Format;
+        Result = (Dce->Window->PixelFormat == Format);
+    }
+    else
+    {
+        Previous = InterlockedCompareExchange(&Dc->PixelFormat, Format, 0);
+        ASSERT(Previous >= 0);
+        Result = (Previous == 0 || Previous == Format);
+    }
+    W32kDereferenceGdiObject(Dc);
+    W32kLeaveUser();
+
+    if (!Result)
+        W32kSetLastError(ERROR_INVALID_PIXEL_FORMAT);
+    return Result;
+}

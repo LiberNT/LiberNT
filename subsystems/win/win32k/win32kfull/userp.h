@@ -172,6 +172,7 @@ struct _W32K_WINDOW
     BOOLEAN TooltipDismiss;
     BOOLEAN NonClientDpiScaling;
     UCHAR TouchHitTesting;
+    LONG PixelFormat;
     USHORT FeedbackConfigured;
     USHORT FeedbackEnabled;
 };

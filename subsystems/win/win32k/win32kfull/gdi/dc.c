@@ -1811,6 +1811,55 @@ NtGdiCancelDC(
     return TRUE;
 }
 
+INT
+APIENTRY
+NtGdiDescribePixelFormat(
+    _In_ HDC Handle,
+    _In_ INT Format,
+    _In_ UINT Size,
+    _Out_writes_bytes_opt_(Size) PPIXELFORMATDESCRIPTOR UserDescriptor)
+{
+    PW32K_DC Dc;
+
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Format);
+    UNREFERENCED_PARAMETER(Size);
+    UNREFERENCED_PARAMETER(UserDescriptor);
+
+    Dc = W32kReferenceDc(Handle);
+    if (Dc == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_HANDLE);
+        return 0;
+    }
+    W32kDereferenceGdiObject(Dc);
+    /* TODO: the pixel formats of a display driver (DrvDescribePixelFormat); WDDM display drivers have none and opengl32 describes the ICD and generic formats */
+    return 0;
+}
+
+BOOL
+APIENTRY
+NtGdiSwapBuffers(
+    _In_ HDC Handle)
+{
+    PW32K_DC Dc;
+
+    PAGED_CODE();
+
+    Dc = W32kReferenceDc(Handle);
+    if (Dc == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    W32kDereferenceGdiObject(Dc);
+    /* TODO: the buffer swap of a display driver (DrvSwapBuffers); WDDM ICDs present through D3DKMT and opengl32 swaps the generic formats */
+    /* FIXME: the last error of a DC with no display driver swap stands in until measured */
+    W32kSetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
+
 DWORD
 APIENTRY
 NtGdiInitSpool(VOID)

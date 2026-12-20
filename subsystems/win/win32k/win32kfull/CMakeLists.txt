@@ -58,6 +58,7 @@ add_library(win32kfull MODULE
     gdi/kgdi.c
     gdi/palette.c
     gdi/path.c
+    gdi/print.c
     gdi/shapes.c
     gdi/xform.c
     eng/engline.c
