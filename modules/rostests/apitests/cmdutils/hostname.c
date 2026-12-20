@@ -93,7 +93,7 @@ LoadHostName(VOID)
         ok(0, "GetComputerNameExW failed: %lu\n", GetLastError());
         return FALSE;
     }
-    Converted = WideCharToMultiByte(CP_ACP, 0, Name, -1, HostName, sizeof(HostName), NULL, NULL);
+    Converted = WideCharToMultiByte(CP_OEMCP, 0, Name, -1, HostName, sizeof(HostName), NULL, NULL);
     ok(Converted > 1, "Cannot convert the host name: %lu\n", GetLastError());
     return Converted > 1;
 }
@@ -218,10 +218,85 @@ TestHelp(VOID)
     }
 }
 
+static const WCHAR ClusterVariable[] = L"_CLUSTER_NETWORK_NAME_";
+
+static VOID
+CheckClusterName(PCWSTR Value, PCSTR Expected, DWORD ExitCode)
+{
+    DWORD Result;
+    BOOL Ended;
+
+    if (!SetEnvironmentVariableW(ClusterVariable, Value))
+    {
+        ok(0, "Cannot change the cluster name in the test environment: %lu\n", GetLastError());
+        return;
+    }
+    Ended = RunToolBounded(L"hostname", L"", NULL, FALSE, &Result);
+    ok(Ended, "hostname did not end\n");
+    if (!Ended)
+        return;
+    ok(Result == ExitCode, "hostname returned %lu, expected %lu\n", Result, ExitCode);
+    ok(OutputLength == strlen(Expected) && !memcmp(Output, Expected, OutputLength),
+       "Unexpected hostname output (%lu bytes)\n", OutputLength);
+    if (!ExitCode || IsEnglish())
+        ok(!strcmp(Errors, ExitCode ? "> gethostname:Bad address\r\n" : ""), "Unexpected hostname diagnostic\n");
+}
+
+static VOID
+TestClusterName(VOID)
+{
+    WCHAR LongName[258];
+    CHAR Expected[259];
+    ULONG Index;
+
+    CheckClusterName(L"LiberNT Cluster Name", "LiberNT Cluster Name\r\n", 0);
+    if (GetACP() == 1252 && GetOEMCP() == 437)
+    {
+        CheckClusterName(L"x\x00e9", "x\x82\r\n", 0);
+        CheckClusterName(L"x\x03b8y", "x?y\r\n", 0);
+    }
+    for (Index = 0; Index < 256; ++Index)
+    {
+        LongName[Index] = L'Z';
+        Expected[Index] = 'Z';
+    }
+    LongName[256] = 0;
+    strcpy(Expected + 256, "\r\n");
+    CheckClusterName(LongName, Expected, 0);
+    LongName[256] = 'Z';
+    LongName[257] = 0;
+    CheckClusterName(LongName, "", 1);
+    strcpy(Expected, HostName);
+    strcat(Expected, "\r\n");
+    CheckClusterName(L"", Expected, 0);
+    CheckClusterName(NULL, Expected, 0);
+}
+
 START_TEST(hostname)
 {
-    if (!LoadHostName())
-        return;
-    TestArguments();
-    TestHelp();
+    DWORD Size = GetEnvironmentVariableW(ClusterVariable, NULL, 0);
+    PWSTR Saved = NULL;
+
+    if (Size)
+    {
+        Saved = malloc(Size * sizeof(*Saved));
+        if (!Saved || GetEnvironmentVariableW(ClusterVariable, Saved, Size) != Size - 1 ||
+            !SetEnvironmentVariableW(ClusterVariable, NULL))
+        {
+            ok(0, "Cannot save and clear the cluster name\n");
+            free(Saved);
+            return;
+        }
+    }
+    if (LoadHostName())
+    {
+        TestArguments();
+        TestHelp();
+        TestClusterName();
+    }
+    if (Saved)
+    {
+        ok(SetEnvironmentVariableW(ClusterVariable, Saved), "Cannot restore the cluster name: %lu\n", GetLastError());
+        free(Saved);
+    }
 }

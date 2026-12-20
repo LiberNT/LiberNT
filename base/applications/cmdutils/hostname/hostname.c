@@ -23,7 +23,7 @@ static WCHAR Reason[HOSTNAME_TEXT_LENGTH];
 static CHAR Bytes[3 * HOSTNAME_TEXT_LENGTH];
 
 static VOID
-WriteText(DWORD StdHandle, PCWSTR Text, size_t Length)
+WriteText(DWORD StdHandle, PCWSTR Text, size_t Length, UINT CodePage)
 {
     HANDLE Handle = GetStdHandle(StdHandle);
     DWORD Mode, Written;
@@ -36,8 +36,7 @@ WriteText(DWORD StdHandle, PCWSTR Text, size_t Length)
         WriteConsoleW(Handle, Text, (DWORD)Length, &Written, NULL);
         return;
     }
-    /* FIXME: the code page of redirected output was not measured with a name outside ASCII; the ANSI code page is used */
-    Size = WideCharToMultiByte(CP_ACP, 0, Text, (int)Length, Bytes, sizeof(Bytes), NULL, NULL);
+    Size = WideCharToMultiByte(CodePage, 0, Text, (int)Length, Bytes, sizeof(Bytes), NULL, NULL);
     if (Size > 0)
         WriteFile(Handle, Bytes, (DWORD)Size, &Written, NULL);
 }
@@ -56,7 +55,7 @@ Print(DWORD StdHandle, UINT Id, ...)
     if (Length < 0)
         Length = ARRAYSIZE(Message) - 1;
     Message[Length] = UNICODE_NULL;
-    WriteText(StdHandle, Message, (size_t)Length);
+    WriteText(StdHandle, Message, (size_t)Length, CP_ACP);
 }
 
 static PCWSTR
@@ -79,7 +78,9 @@ static int
 PrintHostName(VOID)
 {
     WSADATA Data;
+    CHAR Cluster[HOSTNAME_NAME_LENGTH + 1];
     WCHAR Name[HOSTNAME_NAME_LENGTH + 2];
+    DWORD Size;
     int Error, Length;
 
     Error = WSAStartup(MAKEWORD(2, 2), &Data);
@@ -89,20 +90,33 @@ PrintHostName(VOID)
         Print(STD_ERROR_HANDLE, IDS_WSA_FAILED, ErrorText((DWORD)Error));
         return 1;
     }
-    if (GetHostNameW(Name, HOSTNAME_NAME_LENGTH))
+    Size = GetEnvironmentVariableA("_CLUSTER_NETWORK_NAME_", Cluster, ARRAYSIZE(Cluster));
+    if (Size >= ARRAYSIZE(Cluster))
+        Error = WSAEFAULT;
+    else if (Size)
     {
+        if (!MultiByteToWideChar(CP_ACP, 0, Cluster, -1, Name, ARRAYSIZE(Name)))
+            Error = GetLastError();
+    }
+    else if (GetHostNameW(Name, HOSTNAME_NAME_LENGTH + 1))
         Error = WSAGetLastError();
-        WSACleanup();
+    WSACleanup();
+    if (Error == WSAEFAULT)
+    {
+        Print(STD_ERROR_HANDLE, IDS_BAD_ADDRESS);
+        return 1;
+    }
+    if (Error)
+    {
         /* FIXME: the text after the prefix was not observed; the system message for the error is used */
         Print(STD_ERROR_HANDLE, IDS_GET_FAILED, ErrorText((DWORD)Error));
         return 1;
     }
-    WSACleanup();
     Name[HOSTNAME_NAME_LENGTH] = UNICODE_NULL;
     Length = (int)wcslen(Name);
     Name[Length++] = L'\r';
     Name[Length++] = L'\n';
-    WriteText(STD_OUTPUT_HANDLE, Name, (size_t)Length);
+    WriteText(STD_OUTPUT_HANDLE, Name, (size_t)Length, CP_OEMCP);
     return 0;
 }
 

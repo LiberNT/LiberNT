@@ -11,6 +11,7 @@ STRINGTABLE
 BEGIN
     IDS_HELP "\r\nPrint the network name of this computer.\r\n\r\nhostname\r\n\r\n"
     IDS_NO_SET "sethostname: Use the Network Control Panel Applet to set hostname.\r\nhostname -s is not supported.\r\n"
+    IDS_BAD_ADDRESS "> gethostname:Bad address\r\n"
     IDS_GET_FAILED "gethostname: %ls\r\n"
     IDS_WSA_FAILED "hostname: WSAStartup: %ls\r\n"
 END

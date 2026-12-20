@@ -11,3 +11,4 @@
 #define IDS_NO_SET      101
 #define IDS_GET_FAILED  102
 #define IDS_WSA_FAILED  103
+#define IDS_BAD_ADDRESS 104
