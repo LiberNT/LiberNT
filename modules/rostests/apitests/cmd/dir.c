@@ -153,10 +153,12 @@ TestLargeTotal(PCWSTR Cmd, PCWSTR Dir)
 static void
 CheckRecursiveTotals(PCWSTR Cmd, PCWSTR Dir)
 {
+    static const char FileTotal[] = "               1 File(s)              3 bytes\r\n";
     WCHAR Arguments[MAX_PATH + 32];
     const char *Header, *Line;
     char *Output;
     size_t Length;
+    BOOL Matches;
 
     StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"dir /s \"%s\"", Dir);
     Output = RunCmd(Cmd, Arguments, FALSE);
@@ -165,10 +167,12 @@ CheckRecursiveTotals(PCWSTR Cmd, PCWSTR Dir)
     if (Header == NULL)
         return;
     Line = Header + 4 + strlen("     Total Files Listed:\r\n");
-    ok(!strncmp(Line, "               1 File(s)              3 bytes\r\n", 46), "file total: \"%.*s\"\n",
-       (int)LineLength(Line), Line);
+    Matches = !strncmp(Line, FileTotal, sizeof(FileTotal) - 1);
+    ok(Matches, "file total: \"%.*s\"\n", (int)LineLength(Line), Line);
+    if (!Matches)
+        return;
     CheckTotal(__LINE__, Line, "               1 File(s)", 1, " bytes");
-    Line += LineLength(Line) + 2;
+    Line += sizeof(FileTotal) - 1;
     CheckTotal(__LINE__, Line, "               5 Dir(s)", 2, " bytes free");
     Length = LineLength(Line);
     ok(!strcmp(Line + Length, "\r\n"), "after the totals: \"%s\"\n", Line + Length);
