@@ -12,6 +12,7 @@
 
 static CHAR WorkDir[MAX_PATH];
 static CHAR LogDir[MAX_PATH];
+static BOOL ChildPending;
 
 typedef struct _CMD_RESULT
 {
@@ -91,8 +92,13 @@ RemoveTree(PCSTR Path)
         {
             if (!strcmp(Data.cFileName, ".") || !strcmp(Data.cFileName, ".."))
                 continue;
-            StringCbPrintfA(Child, sizeof(Child), "%s\\%s", Path, Data.cFileName);
-            SetFileAttributesA(Child, FILE_ATTRIBUTE_NORMAL);
+            if (FAILED(StringCbPrintfA(Child, sizeof(Child), "%s\\%s", Path, Data.cFileName)))
+            {
+                ok(FALSE, "Cannot construct a cleanup path in %s\n", Path);
+                continue;
+            }
+            if (!(Data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+                SetFileAttributesA(Child, FILE_ATTRIBUTE_NORMAL);
             if (!(Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
                 DeleteFileA(Child);
             else if (Data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
@@ -115,6 +121,7 @@ RunCmd(PCSTR Command, PCSTR Input, PCMD_RESULT Result)
     HANDLE In, Out, Err;
     DWORD Written = 0;
     BOOL Created;
+    DWORD Wait;
 
     Result->Out[0] = Result->Err[0] = ANSI_NULL;
     Result->Exit = 0xdeadbeef;
@@ -155,64 +162,89 @@ RunCmd(PCSTR Command, PCSTR Input, PCMD_RESULT Result)
     if (!Created)
         return FALSE;
 
-    ok(WaitForSingleObject(Process.hProcess, 30000) == WAIT_OBJECT_0, "%s did not exit\n", Command);
-    GetExitCodeProcess(Process.hProcess, &Result->Exit);
+    Wait = WaitForSingleObject(Process.hProcess, 4000);
+    ok(Wait == WAIT_OBJECT_0, "%s wait returned %lu\n", Command, Wait);
+    if (Wait != WAIT_OBJECT_0)
+    {
+        if (!TerminateProcess(Process.hProcess, MAXDWORD))
+            ok(FALSE, "Cannot terminate %s: %lu\n", Command, GetLastError());
+        ChildPending = WaitForSingleObject(Process.hProcess, 4000) != WAIT_OBJECT_0;
+        ok(!ChildPending, "%s may still be using %s\n", Command, LogDir);
+    }
+    else
+    {
+        GetExitCodeProcess(Process.hProcess, &Result->Exit);
+    }
     CloseHandle(Process.hProcess);
     CloseHandle(Process.hThread);
+    if (Wait != WAIT_OBJECT_0)
+        return FALSE;
 
     ReadText(OutPath, Result->Out, sizeof(Result->Out));
     ReadText(ErrPath, Result->Err, sizeof(Result->Err));
     return TRUE;
 }
 
-#define CheckCmd(c, i, o, e, x) CheckCmd_(__LINE__, c, i, o, e, x)
-static VOID
+#define CheckCmd(c, i, o, e, x) \
+    do { if (!CheckCmd_(__LINE__, c, i, o, e, x)) goto cleanup; } while (0)
+static BOOL
 CheckCmd_(INT Line, PCSTR Command, PCSTR Input, PCSTR Out, PCSTR Err, DWORD Exit)
 {
     CMD_RESULT Result;
 
     if (!RunCmd(Command, Input, &Result))
-        return;
+        return FALSE;
     ok_(__FILE__, Line)(!strcmp(Result.Out, Out), "%s: stdout %s, expected %s\n",
                         Command, wine_dbgstr_a(Result.Out), wine_dbgstr_a(Out));
     ok_(__FILE__, Line)(!strcmp(Result.Err, Err), "%s: stderr %s, expected %s\n",
                         Command, wine_dbgstr_a(Result.Err), wine_dbgstr_a(Err));
     ok_(__FILE__, Line)(Result.Exit == Exit, "%s: exit code %lu, expected %lu\n", Command, Result.Exit, Exit);
+    return TRUE;
 }
 
 static BOOL
 SetupDirs(PCSTR Name)
 {
     CHAR Temp[MAX_PATH];
-    DWORD Length;
+    DWORD Length, Attempt, Error;
 
     Length = GetTempPathA(sizeof(Temp), Temp);
     ok(Length != 0 && Length < sizeof(Temp), "GetTempPathA returned %lu\n", Length);
     if (Length == 0 || Length >= sizeof(Temp))
         return FALSE;
-    StringCbPrintfA(WorkDir, sizeof(WorkDir), "%scmdfo%lx%s", Temp, GetCurrentProcessId(), Name);
-    StringCbPrintfA(LogDir, sizeof(LogDir), "%scmdfo%lx%slog", Temp, GetCurrentProcessId(), Name);
-    RemoveTree(WorkDir);
-    RemoveTree(LogDir);
-    if (!CreateDirectoryA(LogDir, NULL))
+    for (Attempt = 0; Attempt < 100; ++Attempt)
     {
-        ok(FALSE, "CreateDirectoryA(%s) failed with %lu\n", LogDir, GetLastError());
-        return FALSE;
+        if (FAILED(StringCbPrintfA(LogDir, sizeof(LogDir), "%scmdfo%lx%s-%lu", Temp, GetCurrentProcessId(), Name, Attempt)) ||
+            FAILED(StringCbPrintfA(WorkDir, sizeof(WorkDir), "%s\\work", LogDir)) ||
+            lstrlenA(WorkDir) + sizeof("\\ten\\t0.dat") > MAX_PATH)
+        {
+            ok(FALSE, "The temporary path is too long\n");
+            return FALSE;
+        }
+        if (CreateDirectoryA(LogDir, NULL))
+        {
+            if (CreateDirectoryA(WorkDir, NULL))
+            {
+                ChildPending = FALSE;
+                return TRUE;
+            }
+            ok(FALSE, "CreateDirectoryA(%s) failed with %lu\n", WorkDir, GetLastError());
+            RemoveDirectoryA(LogDir);
+            return FALSE;
+        }
+        Error = GetLastError();
+        if (Error != ERROR_ALREADY_EXISTS)
+            break;
     }
-    if (!CreateDirectoryA(WorkDir, NULL))
-    {
-        ok(FALSE, "CreateDirectoryA(%s) failed with %lu\n", WorkDir, GetLastError());
-        RemoveDirectoryA(LogDir);
-        return FALSE;
-    }
-    return TRUE;
+    ok(FALSE, "Cannot reserve %s: %lu\n", LogDir, Error);
+    return FALSE;
 }
 
 static VOID
 CleanupDirs(VOID)
 {
-    RemoveTree(WorkDir);
-    RemoveTree(LogDir);
+    if (!ChildPending)
+        RemoveTree(LogDir);
 }
 
 START_TEST(move)
@@ -304,6 +336,7 @@ START_TEST(move)
     StringCbCatA(Expected, sizeof(Expected), "       10 file(s) moved.\r\n");
     CheckCmd("move t*.dat ten", NULL, Expected, "", 0);
 
+cleanup:
     CleanupDirs();
 }
 
@@ -356,5 +389,6 @@ START_TEST(mklink)
     CheckCmd("mklink one.txt two.txt three.txt", NULL, "", "The syntax of the command is incorrect.\r\n", 1);
     CheckCmd("mklink /z x.txt a.txt", NULL, "", "Invalid switch - \"z\".\r\n", 1);
 
+cleanup:
     CleanupDirs();
 }
