@@ -7,6 +7,7 @@ list(APPEND SOURCE
     CertUpdateStore.c
     ChainNotBefore.c
     ChainRevocation.c
+    ChainServerName.c
     Countersign.c
     CryptBinaryToStringHex.c
     CryptProtectMemory.c

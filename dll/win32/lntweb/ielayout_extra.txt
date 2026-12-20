@@ -1,0 +1,61 @@
+# PROJECT:     LiberNT HTML document
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Interface members that Wine's documentmode tests expect on the prototypes of the IE document
+#              modes and that Wine's mshtml.idl does not declare; a line per member:
+#              object, member, interface, kinds, first document mode, last document mode
+# COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+CSSStyleDeclaration alignContent IHTMLCSSStyleDeclaration3 gps 11 11
+CSSStyleDeclaration alignItems IHTMLCSSStyleDeclaration3 gps 11 11
+CSSStyleDeclaration alignSelf IHTMLCSSStyleDeclaration3 gps 11 11
+CSSStyleDeclaration borderImage IHTMLCSSStyleDeclaration3 gps 11 11
+CSSStyleDeclaration borderImageOutset IHTMLCSSStyleDeclaration3 gps 11 11
+CSSStyleDeclaration borderImageRepeat IHTMLCSSStyleDeclaration3 gps 11 11
+CSSStyleDeclaration borderImageSlice IHTMLCSSStyleDeclaration3 gps 11 11
+CSSStyleDeclaration borderImageSource IHTMLCSSStyleDeclaration3 gps 11 11
+CSSStyleDeclaration borderImageWidth IHTMLCSSStyleDeclaration3 gps 11 11
+CSSStyleDeclaration flex IHTMLCSSStyleDeclaration3 gps 11 11
+CSSStyleDeclaration flexBasis IHTMLCSSStyleDeclaration3 gp 11 11
+CSSStyleDeclaration flexDirection IHTMLCSSStyleDeclaration3 gps 11 11
+CSSStyleDeclaration flexFlow IHTMLCSSStyleDeclaration3 gps 11 11
+CSSStyleDeclaration flexGrow IHTMLCSSStyleDeclaration3 gp 11 11
+CSSStyleDeclaration flexShrink IHTMLCSSStyleDeclaration3 gp 11 11
+CSSStyleDeclaration flexWrap IHTMLCSSStyleDeclaration3 gps 11 11
+CSSStyleDeclaration justifyContent IHTMLCSSStyleDeclaration3 gps 11 11
+CSSStyleDeclaration msImeAlign IHTMLCSSStyleDeclaration3 gps 11 11
+CSSStyleDeclaration msTextCombineHorizontal IHTMLCSSStyleDeclaration3 gps 11 11
+CSSStyleDeclaration touchAction IHTMLCSSStyleDeclaration3 gps 11 11
+CSSStyleSheet addPageRule IHTMLStyleSheet2 f 9 11
+CSSStyleSheet isAlternate IHTMLStyleSheet3 g 9 11
+CSSStyleSheet isPrefAlternate IHTMLStyleSheet3 g 9 11
+CSSStyleSheet pages IHTMLStyleSheet2 g 9 11
+HTMLAnchorElement charset IHTMLAnchorElement2 gps 9 11
+HTMLAnchorElement coords IHTMLAnchorElement3 gps 9 11
+HTMLAnchorElement hreflang IHTMLAnchorElement2 gps 9 11
+HTMLAnchorElement shape IHTMLAnchorElement3 gps 9 11
+HTMLAnchorElement type IHTMLAnchorElement2 gps 9 11
+HTMLEmbedElement getSVGDocument IGetSVGDocument f 9 11
+HTMLImageElement msPlayToDisabled IHTMLMSImgElement gp 10 11
+HTMLImageElement msPlayToPrimary IHTMLMSImgElement gp 10 11
+HTMLImageElement naturalHeight IHTMLImgElement4 g 9 11
+HTMLImageElement naturalWidth IHTMLImgElement4 g 9 11
+HTMLInputElement max IHTMLInputRangeElement gps 10 11
+HTMLInputElement min IHTMLInputRangeElement gps 10 11
+HTMLInputElement step IHTMLInputRangeElement gps 10 11
+HTMLInputElement stepDown IHTMLInputRangeElement f 10 11
+HTMLInputElement stepUp IHTMLInputRangeElement f 10 11
+HTMLInputElement valueAsNumber IHTMLInputRangeElement gp 10 11
+HTMLLabelElement form IHTMLLabelElement2 g 9 11
+HTMLLinkElement sheet IHTMLLinkElement5 g 9 11
+HTMLObjectElement contentDocument IHTMLObjectElement4 g 9 11
+HTMLObjectElement getSVGDocument IGetSVGDocument f 9 11
+HTMLSelectElement namedItem IHTMLSelectElement4 f 9 11
+HTMLSelectElement urns IHTMLSelectElement2 f 9 11
+HTMLTableElement createTBody IHTMLTable4 f 9 11
+HTMLTextAreaElement selectionEnd IHTMLTextAreaElement2 gp 9 11
+HTMLTextAreaElement selectionStart IHTMLTextAreaElement2 gp 9 11
+HTMLTextAreaElement setSelectionRange IHTMLTextAreaElement2 f 9 11
+Text replaceWholeText IHTMLDOMTextNode3 f 9 11
+Text wholeText IHTMLDOMTextNode3 gs 9 11
+XMLHttpRequest addEventListener IEventTarget f 9 11
+XMLHttpRequest dispatchEvent IEventTarget f 9 11
+XMLHttpRequest removeEventListener IEventTarget f 9 11

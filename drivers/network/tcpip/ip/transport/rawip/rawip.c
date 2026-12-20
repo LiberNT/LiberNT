@@ -156,7 +156,7 @@ NTSTATUS BuildRawIpPacket(
         return STATUS_SUCCESS;
     }
 
-    Packet->TotalSize = sizeof(IPv4_HEADER) + DataLen;
+    Packet->TotalSize = sizeof(IPv4_HEADER) + AddrFile->IpOptionsSize + DataLen;
 
     /* Prepare packet */
     Status = AllocatePacketWithBuffer( &Packet->NdisPacket,
@@ -175,7 +175,19 @@ NTSTATUS BuildRawIpPacket(
             (AddrFile, RemoteAddress, RemotePort,
              LocalAddress, LocalPort, Packet, DataLen,
              AddrFile->Protocol,
-             0, (PVOID *)&Payload );
+             AddrFile->IpOptionsSize, (PVOID *)&Payload );
+        if (NT_SUCCESS(Status))
+        {
+            IPv4Header = (PIPv4_HEADER)Packet->Header;
+            if (AddrFile->DF && AddrFile->Protocol == IPPROTO_ICMP)
+                IPv4Header->FlagsFragOfs = WH2N(IPv4_DF_MASK);
+            if (AddrFile->IpOptionsSize)
+            {
+                RtlCopyMemory(Payload, AddrFile->IpOptions, AddrFile->IpOptionsSize);
+                Packet->HeaderSize += AddrFile->IpOptionsSize;
+                IPv4Header->VerIHL = (UCHAR)(0x40 | (Packet->HeaderSize / 4));
+            }
+        }
 	break;
     case IP_ADDRESS_V6:
 	/* FIXME: Support IPv6 */
@@ -314,6 +326,14 @@ NTSTATUS RawIPSendDatagram(
             UnlockObject(AddrFile);
             return STATUS_NETWORK_UNREACHABLE;
         }
+    }
+
+    if (AddrFile->DF && AddrFile->Protocol == IPPROTO_ICMP && !AddrFile->HeaderIncl &&
+        sizeof(IPv4_HEADER) + AddrFile->IpOptionsSize + DataSize > NCE->Interface->MTU)
+    {
+        UnlockObject(AddrFile);
+        NBDereferenceNeighbor(NCE);
+        return STATUS_BUFFER_OVERFLOW;
     }
 
     Status = BuildRawIpPacket( AddrFile,

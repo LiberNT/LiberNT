@@ -104,6 +104,11 @@
 
 #define AHCI_PX_SSTS_DET_MASK 0xF
 #define AHCI_PX_SSTS_DET_PRESENT 0x3
+#define AHCI_PX_SSTS_DET_NO_COMM 0x1
+#define AHCI_PX_SSTS_IPM_MASK (0xFu << 8)
+#define AHCI_PX_SSTS_IPM_PARTIAL (0x2u << 8)
+#define AHCI_PX_SSTS_IPM_SLUMBER (0x6u << 8)
+#define AHCI_PX_SSTS_IPM_DEVSLEEP (0x8u << 8)
 #define AHCI_PX_SCTL_DET_MASK 0xF
 #define AHCI_PX_SCTL_DET_COMRESET 0x1
 #define AHCI_PX_SCTL_IPM_DISABLED (0x3u << 8)
@@ -288,6 +293,21 @@ typedef enum _AHCI_COMMAND_KIND
     AhciCommandSense
 } AHCI_COMMAND_KIND;
 
+typedef enum _AHCI_START_STATE
+{
+    AhciStartIdle,
+    AhciStartWaitLink,
+    AhciStartWaitReset,
+    AhciStartWaitReady,
+    AhciStartWaitIdentify
+} AHCI_START_STATE;
+
+#define AHCI_START_TICK_US 10000
+#define AHCI_START_LINK_TICKS 3
+#define AHCI_START_RESET_TICKS 10
+#define AHCI_START_READY_TICKS 500
+#define AHCI_START_IDENTIFY_TICKS 500
+
 typedef struct _AHCI_PORT
 {
     ULONG Index;
@@ -323,6 +343,12 @@ typedef struct _AHCI_PORT
     PSCSI_REQUEST_BLOCK ActiveSrb;
     UCHAR FailedError;
     BOOLEAN PassThroughCheckCondition;
+
+    AHCI_START_STATE StartState;
+    AHCI_DEVICE_TYPE StartType;
+    ULONG StartTicks;
+    BOOLEAN StartResetRetried;
+    PVOID StartTimer;
 } AHCI_PORT, *PAHCI_PORT;
 
 typedef struct _AHCI_ADAPTER

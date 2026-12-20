@@ -32,7 +32,7 @@ static __inline ULONG
 FdtReadBigEndian32(
     _In_reads_bytes_(sizeof(ULONG)) const VOID *Address)
 {
-    const UCHAR *Bytes = Address;
+    const UCHAR *Bytes = (const UCHAR *)Address;
 
     return ((ULONG)Bytes[0] << 24) |
            ((ULONG)Bytes[1] << 16) |
@@ -55,7 +55,7 @@ FdtValidateHeader(
     _In_ SIZE_T AvailableSize,
     _Out_opt_ PULONG TotalSize)
 {
-    const UCHAR *Bytes = Blob;
+    const UCHAR *Bytes = (const UCHAR *)Blob;
     ULONG Size, StructureOffset, StringsOffset, ReservationsOffset;
     ULONG StructureSize, StringsSize, Version, LastCompatibleVersion;
 

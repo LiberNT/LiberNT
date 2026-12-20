@@ -187,13 +187,13 @@
 @ stdcall RegisterServiceCtrlHandlerW(wstr ptr) advapi32.RegisterServiceCtrlHandlerW
 @ stdcall RegisterTraceGuidsA(ptr ptr ptr long ptr str str ptr) advapi32.RegisterTraceGuidsA
 @ stub ReleaseIdentityProviderEnumContext
-@ stdcall RemoveTraceCallback(ptr)
+@ stdcall RemoveTraceCallback(ptr) advapi32.RemoveTraceCallback
 @ stub RpcClientCapabilityCheck
 @ stub SetLocalRpcServerInterfaceSecurity
 @ stub SetLocalRpcServerProtseqSecurity
 @ stdcall SetServiceObjectSecurity(long long ptr) advapi32.SetServiceObjectSecurity
 @ stdcall SetServiceStatus(long ptr) advapi32.SetServiceStatus
-@ stdcall SetTraceCallback(ptr ptr)
+@ stdcall SetTraceCallback(ptr ptr) advapi32.SetTraceCallback
 @ stdcall StartServiceA(long long ptr) advapi32.StartServiceA
 @ stdcall StartServiceCtrlDispatcherA(ptr) advapi32.StartServiceCtrlDispatcherA
 @ stdcall StartServiceCtrlDispatcherW(ptr) advapi32.StartServiceCtrlDispatcherW

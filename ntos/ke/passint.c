@@ -6,11 +6,28 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/etw.h>
 
 #define NDEBUG
 #include <debug.h>
 
 #define TAG_PASSIVE_INTERRUPT 'iPeK'
+
+BOOLEAN
+NTAPI
+KiCallInterruptServiceRoutine(
+    _In_ PKINTERRUPT Interrupt)
+{
+    ETWP_KERNEL_TIMING Timing;
+    BOOLEAN Trace, Handled;
+
+    ASSERT(Interrupt->ServiceRoutine != NULL);
+    Trace = ReadAcquire(&EtwpKernelLoggerId) && EtwpBeginKernelEvent(&Timing);
+    Handled = Interrupt->ServiceRoutine(Interrupt, Interrupt->ServiceContext);
+    if (Trace)
+        EtwpEndInterrupt(&Timing, Interrupt, Handled);
+    return Handled;
+}
 
 typedef struct _KI_PASSIVE_INTERRUPT
 {
@@ -109,7 +126,7 @@ KiPassiveInterruptWorker(
             ASSERT(Previous == 0 || Previous == 1);
             if (Previous == 0 || Passive->Disconnecting)
                 break;
-            Interrupt->ServiceRoutine(Interrupt, Interrupt->ServiceContext);
+            KiCallInterruptServiceRoutine(Interrupt);
             if (Interrupt->Mode == LevelSensitive)
                 HalEnableSystemInterrupt(Interrupt->Vector, PASSIVE_LEVEL, LevelSensitive);
         }

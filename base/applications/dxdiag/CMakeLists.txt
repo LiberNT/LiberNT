@@ -6,6 +6,7 @@ list(APPEND SOURCE
     system.c
     display.c
     drvfiles.c
+    drvmodel.c
     sound.c
     music.c
     input.c

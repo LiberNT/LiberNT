@@ -151,12 +151,15 @@ WINAPI SystemFunction004(const struct ustring *in,
 
     CRYPT_DEShash(out->Buffer, deskey, data.uc);
 
-    for(ofs=0; ofs<(crypt_len-8); ofs+=8)
-        CRYPT_DEShash(out->Buffer+8+ofs, deskey, in->Buffer+ofs);
+    if (crypt_len)
+    {
+        for(ofs=0; ofs<(crypt_len-8); ofs+=8)
+            CRYPT_DEShash(out->Buffer+8+ofs, deskey, in->Buffer+ofs);
 
-    memset(data.uc, 0, sizeof data.uc);
-    memcpy(data.uc, in->Buffer+ofs, in->Length +8-crypt_len);
-    CRYPT_DEShash(out->Buffer+8+ofs, deskey, data.uc);
+        memset(data.uc, 0, sizeof data.uc);
+        memcpy(data.uc, in->Buffer+ofs, in->Length +8-crypt_len);
+        CRYPT_DEShash(out->Buffer+8+ofs, deskey, data.uc);
+    }
 
     out->Length = crypt_len+8;
 
@@ -194,6 +197,9 @@ WINAPI SystemFunction005(const struct ustring *in,
     if (key->Length<=0)
         return STATUS_INVALID_PARAMETER_2;
 
+    if (in->Length < 8)
+        return STATUS_INVALID_PARAMETER_1;
+
     if (key->Length<sizeof deskey)
     {
         memset(deskey, 0, sizeof deskey);
@@ -208,6 +214,9 @@ WINAPI SystemFunction005(const struct ustring *in,
         return STATUS_UNKNOWN_REVISION;
 
     crypt_len = data.ui[0];
+    if (crypt_len > in->Length - 8 || ((crypt_len + 7) & ~7) > in->Length - 8)
+        return STATUS_INVALID_PARAMETER_1;
+
     if (crypt_len > out->MaximumLength)
     {
         out->Length = crypt_len;

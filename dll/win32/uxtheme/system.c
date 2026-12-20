@@ -29,12 +29,17 @@
 #include "vfwmsgs.h"
 #include "uxtheme.h"
 #include "vssym32.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "winnls.h"
 #include "resource.h"
 #include <libernt/dwmframe.h>
+#include <libernt/uxundoc.h>
 #include <libernt/colorscheme.h>
+#include <undocuser.h>
 #include <dwmapi.h>
+#include <stdlib.h>
+#include "immersive.h"
+void UXTHEME_NotifyWin32kThemeActive(BOOL Active);
 #endif
 
 #include "uxthemedll.h"
@@ -68,7 +73,7 @@ struct user_api_hook user_api = {0};
 
 /***********************************************************************/
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static BOOL CALLBACK UXTHEME_broadcast_msg_enumchild (HWND hWnd, LPARAM msg)
 {
     PostMessageW(hWnd, msg, 0, 0);
@@ -146,7 +151,7 @@ static DWORD query_reg_path (HKEY hKey, LPCWSTR lpszValue,
  *
  * Set the current active theme from the registry
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void UXTHEME_LoadTheme(BOOL bKeepActive)
 #else
 static void UXTHEME_LoadTheme(void)
@@ -182,7 +187,7 @@ static void UXTHEME_LoadTheme(void)
     else
         TRACE("Failed to open theme registry key\n");
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (bThemeActive && bKeepActive &&
         MSSTYLES_IsActiveTheme(szCurrentTheme,
                                szCurrentColor[0] ? szCurrentColor : NULL,
@@ -221,6 +226,7 @@ static void UXTHEME_LoadTheme(void)
         MSSTYLES_SetActiveTheme(NULL, FALSE);
         TRACE("Theming not active\n");
     }
+    UXTHEME_NotifyWin32kThemeActive(bThemeActive);
 }
 
 /***********************************************************************/
@@ -277,10 +283,8 @@ static BOOL UXTHEME_GetSystemMetrics(struct system_metrics *metrics)
 {
     DPI_AWARENESS_CONTEXT old_context;
     BOOL ret = FALSE;
-    int i;
 
-    for (i = 0; i < NUM_SYS_COLORS; ++i)
-        metrics->system_colors[i] = GetSysColor(i);
+    UserGetSysColorTable(FALSE, NUM_SYS_COLORS, metrics->system_colors);
 
     old_context = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
 
@@ -381,8 +385,12 @@ static void UXTHEME_SaveUnthemedSystemMetrics(struct system_metrics *metrics)
             RegCloseKey(color_key);
         }
 
-        RegSetValueExW(theme_manager_key, L"NonClientMetrics", 0, REG_BINARY,
-                       (BYTE *)&metrics->non_client_metrics, sizeof(metrics->non_client_metrics));
+        {
+            NONCLIENTMETRICSW ncm = metrics->non_client_metrics;
+            ncm.iPaddedBorderWidth = 0;
+            RegSetValueExW(theme_manager_key, L"NonClientMetrics", 0, REG_BINARY,
+                           (BYTE *)&ncm, sizeof(ncm));
+        }
         RegSetValueExW(theme_manager_key, L"IconTitleFont", 0, REG_BINARY,
                        (BYTE *)&metrics->icon_title_font, sizeof(metrics->icon_title_font));
         RegSetValueExW(theme_manager_key, L"GradientCaption", 0, REG_DWORD,
@@ -418,7 +426,7 @@ static void UXTHEME_SaveSystemColors(const struct system_metrics *metrics)
     }
 }
 
-static void UXTHEME_SaveSystemMetrics(struct system_metrics *metrics, BOOL send_syscolor_change)
+static void UXTHEME_SaveSystemMetrics(struct system_metrics *metrics, BOOL send_syscolor_change, BOOL silent)
 {
     int i, index[NUM_SYS_COLORS];
     DPI_AWARENESS_CONTEXT old_context;
@@ -430,7 +438,7 @@ static void UXTHEME_SaveSystemMetrics(struct system_metrics *metrics, BOOL send_
         for (i = 0; i < NUM_SYS_COLORS; ++i)
             index[i] = i;
 
-        SetSysColors(NUM_SYS_COLORS, index, metrics->system_colors);
+        UserSetSysColorTable(FALSE, NUM_SYS_COLORS, index, metrics->system_colors);
     }
 
     old_context = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
@@ -442,7 +450,7 @@ static void UXTHEME_SaveSystemMetrics(struct system_metrics *metrics, BOOL send_
     SystemParametersInfoW(SPI_SETGRADIENTCAPTIONS, 0, (void *)(INT_PTR)metrics->gradient_caption,
                           SPIF_UPDATEINIFILE);
     SystemParametersInfoW(SPI_SETFLATMENU, 0, (void *)(INT_PTR)metrics->flat_menu,
-                          SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+                          silent ? SPIF_UPDATEINIFILE : (SPIF_UPDATEINIFILE | SPIF_SENDCHANGE));
 
     SetThreadDpiAwarenessContext(old_context);
 }
@@ -452,7 +460,7 @@ static void UXTHEME_SaveSystemMetrics(struct system_metrics *metrics, BOOL send_
  *
  * Change the current active theme
  */
-HRESULT UXTHEME_SetActiveTheme(PTHEME_FILE tf)
+static HRESULT UXTHEME_SetActiveThemeEx(PTHEME_FILE tf, BOOL silent)
 {
     BOOL ret, loaded_before = FALSE, same_theme = FALSE;
     struct system_metrics metrics;
@@ -508,7 +516,7 @@ HRESULT UXTHEME_SetActiveTheme(PTHEME_FILE tf)
             RegSetValueExW(hKey, L"DllName", 0, REG_SZ, (const BYTE*)szCurrentTheme,
 		(lstrlenW(szCurrentTheme)+1)*sizeof(WCHAR));
             RegSetValueExW(hKey, L"LoadedBefore", 0, REG_SZ, (const BYTE *)tmp, sizeof(WCHAR) * 2);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             {
                 WCHAR buffer[sizeof("4294967295")];
                 UINT length = wsprintfW(buffer, L"%u", GetUserDefaultUILanguage());
@@ -523,7 +531,7 @@ HRESULT UXTHEME_SetActiveTheme(PTHEME_FILE tf)
             RegDeleteValueW(hKey, L"SizeName");
             RegDeleteValueW(hKey, L"DllName");
             RegDeleteValueW(hKey, L"LoadedBefore");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             RegDeleteValueW(hKey, L"LastUserLangID");
 #endif
         }
@@ -533,17 +541,29 @@ HRESULT UXTHEME_SetActiveTheme(PTHEME_FILE tf)
         TRACE("Failed to open theme registry key\n");
 
     hr = MSSTYLES_SetActiveTheme(tf, TRUE);
+    UXTHEME_NotifyWin32kThemeActive(bThemeActive);
     if (bThemeActive)
     {
         if (UXTHEME_GetSystemMetrics(&metrics))
-            UXTHEME_SaveSystemMetrics(&metrics, FALSE);
+            UXTHEME_SaveSystemMetrics(&metrics, FALSE, silent);
     }
     else
     {
-        if (UXTHEME_GetUnthemedSystemMetrics(&metrics))
-            UXTHEME_SaveSystemMetrics(&metrics, TRUE);
+        if (!UXTHEME_GetUnthemedSystemMetrics(&metrics))
+            ZeroMemory(&metrics, sizeof(metrics));
+        if (metrics.non_client_metrics.cbSize == sizeof(metrics.non_client_metrics) ||
+            UXTHEME_GetSystemMetrics(&metrics))
+        {
+            metrics.non_client_metrics.iPaddedBorderWidth = 0;
+            UXTHEME_SaveSystemMetrics(&metrics, TRUE, silent);
+        }
     }
     return hr;
+}
+
+HRESULT UXTHEME_SetActiveTheme(PTHEME_FILE tf)
+{
+    return UXTHEME_SetActiveThemeEx(tf, FALSE);
 }
 
 /***********************************************************************
@@ -551,7 +571,7 @@ HRESULT UXTHEME_SetActiveTheme(PTHEME_FILE tf)
  */
 void UXTHEME_InitSystem(HINSTANCE hInst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hDllInst = hInst;
     gdwErrorInfoTlsIndex = TlsAlloc();
 #endif
@@ -562,19 +582,19 @@ void UXTHEME_InitSystem(HINSTANCE hInst)
     atDialogBrush        = GlobalAddAtomW(L"wine_dialog_brush");
     atDialogHook         = GlobalAddAtomW(L"uxtheme_dlg_hook");
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UXTHEME_LoadTheme(FALSE);
 #else
     UXTHEME_LoadTheme();
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     ThemeHooksInstall();
 #endif
 }
 
 void UXTHEME_UninitSystem(void)
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     ThemeHooksRemove();
 #endif
     MSSTYLES_SetActiveTheme(NULL, FALSE);
@@ -585,18 +605,20 @@ void UXTHEME_UninitSystem(void)
     GlobalDeleteAtom(atDialogThemeEnabled);
     GlobalDeleteAtom(atDialogBrush);
     GlobalDeleteAtom(atDialogHook);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UXTHEME_DeleteParseErrorInfo();
     TlsFree(gdwErrorInfoTlsIndex);
     gdwErrorInfoTlsIndex = TLS_OUT_OF_INDEXES;
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void UXTHEME_ReloadTheme(BOOL load)
 {
+    UXTHEME_ReloadWidgets();
+    UXTHEME_ResetDecorations();
     if (load)
-        UXTHEME_LoadTheme(FALSE);
+        UXTHEME_LoadTheme(TRUE);
     else
         MSSTYLES_SetActiveTheme(NULL, FALSE);
 }
@@ -617,7 +639,7 @@ BOOL UXTHEME_IsAppThemed(void)
 
 BOOL WINAPI IsAppThemed(void)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("\n");
     SetLastError(ERROR_SUCCESS);
     return bThemeActive && UXTHEME_LoadThemeHooks();
@@ -664,11 +686,12 @@ HRESULT WINAPI EnableTheming(BOOL fEnable)
     if (bThemeActive && !fEnable)
     {
         bThemeActive = fEnable;
+        UXTHEME_NotifyWin32kThemeActive(FALSE);
         if(!RegOpenKeyW(HKEY_CURRENT_USER, szThemeManager, &hKey)) {
             RegSetValueExW(hKey, L"ThemeActive", 0, REG_SZ, (BYTE *)L"0", 2 * sizeof(WCHAR));
             RegCloseKey(hKey);
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UXTHEME_broadcast_theme_changed(NULL, fEnable);
 #else
 	UXTHEME_broadcast_msg (NULL, WM_THEMECHANGED);
@@ -714,7 +737,7 @@ static LPWSTR UXTHEME_GetWindowProperty(HWND hwnd, ATOM aProp, LPWSTR pszBuffer,
     return NULL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL UXTHEME_ClassListContains(LPCWSTR classList, LPCWSTR wanted)
 {
     SIZE_T wantedLength = lstrlenW(wanted);
@@ -735,6 +758,16 @@ static BOOL UXTHEME_ClassListContains(LPCWSTR classList, LPCWSTR wanted)
     return FALSE;
 }
 
+static const WCHAR szWidgetFrameGlassProp[] = L"LiberNT.UxTheme.WidgetFrameGlass";
+
+static void UXTHEME_ClearWidgetFrameGlass(HWND hwnd)
+{
+    if (!RemovePropW(hwnd, szWidgetFrameGlassProp))
+        return;
+    RemovePropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE);
+    RemovePropW(hwnd, DWM_PROP_BACKDROP_GLASS);
+}
+
 static void UXTHEME_ClearLiquidProperties(HWND hwnd, ULONG region)
 {
     ULONG_PTR currentRegion = (ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_REGION);
@@ -743,15 +776,75 @@ static void UXTHEME_ClearLiquidProperties(HWND hwnd, ULONG region)
     if (region == DWM_BACKDROP_REGION_NONCLIENT &&
         currentRegion == DWM_BACKDROP_REGION_WINDOW)
         return;
-    RemovePropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE);
+    RemovePropW(hwnd, DWM_PROP_UXTHEME_BACKDROP_TYPE);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_OPACITY);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_COLOR);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_COLORIZATION);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_REGION);
+    RemovePropW(hwnd, DWM_PROP_BACKDROP_GLASS);
+    UXTHEME_ClearWidgetFrameGlass(hwnd);
 }
 
 void UXTHEME_ClearNonClientLiquidProperties(HWND hwnd)
 {
+    UXTHEME_ClearLiquidProperties(hwnd, DWM_BACKDROP_REGION_NONCLIENT);
+}
+
+static BOOL UXTHEME_WindowExtendsFrame(HWND hwnd)
+{
+    /* TODO: a DWMWA_SYSTEMBACKDROP_TYPE mica request should opt into the frame glass as well */
+    return GetPropW(hwnd, DWM_PROP_BACKDROP_NC_EXTEND) || GetPropW(hwnd, DWM_PROP_BACKDROP_NC_EXTEND_LEFT) ||
+           GetPropW(hwnd, DWM_PROP_BACKDROP_NC_EXTEND_RIGHT) || GetPropW(hwnd, DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM) ||
+           GetPropW(hwnd, DWM_PROP_SHEET_OF_GLASS);
+}
+
+void UXTHEME_ApplyAdaptiveMica(HWND hwnd)
+{
+    typedef HRESULT (WINAPI *PFN_OPEN_STYLE)(DWORD, HLNTSTYLE *);
+    typedef VOID (WINAPI *PFN_CLOSE_STYLE)(HLNTSTYLE);
+    typedef HRESULT (WINAPI *PFN_LUMA)(HLNTSTYLE, const RECT *, HWND, PULONG);
+    typedef HRESULT (WINAPI *PFN_ADAPTIVE)(HLNTSTYLE, PCWSTR, ULONG, COLORREF *, PULONG);
+    HMODULE engine = UXTHEME_ThemeEngine();
+    PFN_OPEN_STYLE pOpen = engine ? (PFN_OPEN_STYLE)GetProcAddress(engine, "LntThemeOpenActiveStyle") : NULL;
+    PFN_CLOSE_STYLE pClose = engine ? (PFN_CLOSE_STYLE)GetProcAddress(engine, "LntThemeCloseStyle") : NULL;
+    PFN_LUMA pLuma = engine ? (PFN_LUMA)GetProcAddress(engine, "LntThemeGetBackdropLuma") : NULL;
+    PFN_ADAPTIVE pAdaptive = engine ? (PFN_ADAPTIVE)GetProcAddress(engine, "LntThemeGetAdaptiveGlass") : NULL;
+    HLNTSTYLE style = NULL;
+    COLORREF tint;
+    ULONG luma, alpha;
+    RECT rect;
+
+    if (!pOpen || !pClose || !pLuma || !pAdaptive || !UXTHEME_WidgetStyleDrawsFrames() ||
+        (ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_REGION) != DWM_BACKDROP_REGION_NONCLIENT ||
+        !GetPropW(hwnd, DWM_PROP_BACKDROP_GLASS) || !GetWindowRect(hwnd, &rect) || pOpen(0, &style) != S_OK || !style)
+        return;
+    /* TODO: the spec eases a new backdrop luminance in over .42 s */
+    /* TODO: a window moving or closing underneath does not refresh this window's luminance */
+    if (pLuma(style, &rect, hwnd, &luma) == S_OK && pAdaptive(style, L"mica", luma, &tint, &alpha) == S_OK)
+    {
+        SetPropW(hwnd, DWM_PROP_BACKDROP_COLORIZATION, (HANDLE)(ULONG_PTR)((ULONG)tint + 1));
+        SetPropW(hwnd, DWM_PROP_BACKDROP_OPACITY, (HANDLE)(ULONG_PTR)(alpha + 1));
+    }
+    pClose(style);
+}
+
+void UXTHEME_ApplyWidgetFrameGlass(HWND hwnd)
+{
+    LNT_FRAME_GLASS glass;
+
+    if ((ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_REGION) != DWM_BACKDROP_REGION_WINDOW &&
+        UXTHEME_WindowExtendsFrame(hwnd) && UXTHEME_GetWidgetFrameGlass(TRUE, &glass) &&
+        SetPropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE, (HANDLE)(ULONG_PTR)DWM_BACKDROP_TRANSIENT) &&
+        SetPropW(hwnd, DWM_PROP_BACKDROP_OPACITY, (HANDLE)(ULONG_PTR)(glass.Alpha + 1)) &&
+        SetPropW(hwnd, DWM_PROP_BACKDROP_COLOR, (HANDLE)(ULONG_PTR)((ULONG)glass.Tint + 1)) &&
+        SetPropW(hwnd, DWM_PROP_BACKDROP_COLORIZATION, (HANDLE)(ULONG_PTR)((ULONG)glass.Tint + 1)) &&
+        SetPropW(hwnd, DWM_PROP_BACKDROP_REGION, (HANDLE)(ULONG_PTR)DWM_BACKDROP_REGION_NONCLIENT) &&
+        SetPropW(hwnd, DWM_PROP_BACKDROP_GLASS, (HANDLE)(ULONG_PTR)DWM_BACKDROP_GLASS(glass.Blur96, glass.Saturation)) &&
+        SetPropW(hwnd, szWidgetFrameGlassProp, (HANDLE)1))
+    {
+        UXTHEME_ApplyAdaptiveMica(hwnd);
+        return;
+    }
     UXTHEME_ClearLiquidProperties(hwnd, DWM_BACKDROP_REGION_NONCLIENT);
 }
 
@@ -767,7 +860,7 @@ enum
 BOOLEAN WINAPI ShouldAppsUseDarkMode(void);
 
 static LONG g_PreferredAppMode = PreferredAppModeDefault;
-static const WCHAR szAllowDarkModeProp[] = L"ReactOS.UxTheme.AllowDarkMode";
+static const WCHAR szAllowDarkModeProp[] = L"LiberNT.UxTheme.AllowDarkMode";
 
 static BOOL UXTHEME_AppUsesDarkContent(HWND hwnd)
 {
@@ -795,6 +888,76 @@ static BOOL UXTHEME_UseLightClasses(HWND hwnd, LPCWSTR classList, DWORD flags)
     return UXTHEME_UsesDefaultSysColors();
 }
 
+static const struct
+{
+    LPCWSTR App;
+    LPCWSTR Class;
+} UXTHEME_DarkModeClasses[] =
+{
+    { L"ABComposited", L"AddressBand" },
+    { L"AccessibleToolbar", L"Toolbar" },
+    { L"AddressComposited", L"ComboBox" },
+    { L"AddressComposited", L"Edit" },
+    { L"BBComposited", L"Toolbar" },
+    { L"CFD", L"Combobox" },
+    { L"CFD", L"Edit" },
+    { L"CommonItemDialogPreviewPaneControl", L"Edit" },
+    { L"Explorer", L"Button" },
+    { L"Explorer", L"CommandModule" },
+    { L"Explorer", L"Edit" },
+    { L"Explorer", L"ItemsView" },
+    { L"Explorer", L"ListView" },
+    { L"Explorer", L"ScrollBar" },
+    { L"Explorer", L"Spin" },
+    { L"Explorer", L"TaskDialog" },
+    { L"Explorer", L"Tooltip" },
+    { L"Explorer", L"TreeView" },
+    { L"ImmersiveStart", L"Menu" },
+    { L"InactiveAddressComposited", L"ComboBox" },
+    { L"InactiveAddressComposited", L"Edit" },
+    { L"InactiveBBComposited", L"Toolbar" },
+    { L"InactiveSearchBoxComposited", L"SearchBox" },
+    { L"InactiveSearchBoxEditComposited", L"Edit" },
+    { L"InfoPaneButton", L"Button" },
+    { L"InfoPaneToolbar", L"Toolbar" },
+    { L"ItemsViewAccessible", L"Header" },
+    { L"ItemsView", L"Header" },
+    { L"ItemsView", L"ListView" },
+    { L"MaxAddressComposited", L"ComboBox" },
+    { L"MaxAddressComposited", L"Edit" },
+    { L"MaxBBComposited", L"Toolbar" },
+    { L"MaxInactiveAddressComposited", L"ComboBox" },
+    { L"MaxInactiveAddressComposited", L"Edit" },
+    { L"MaxInactiveBBComposited", L"Toolbar" },
+    { L"MaxInactiveSearchBoxComposited", L"SearchBox" },
+    { L"MaxInactiveSearchBoxEditComposited", L"Edit" },
+    { L"MaxSearchBoxComposited", L"SearchBox" },
+    { L"MaxSearchBoxEditComposited", L"Edit" },
+    { L"SearchBoxComposited", L"SearchBox" },
+    { L"SearchBoxEditComposited", L"Edit" },
+    { L"UISubsetFooter", L"ControlPanel" },
+};
+
+BOOL UXTHEME_IsDarkModeClass(LPCWSTR App, LPCWSTR ClassName)
+{
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(UXTHEME_DarkModeClasses); i++)
+    {
+        if (!lstrcmpiW(App, UXTHEME_DarkModeClasses[i].App) && !lstrcmpiW(ClassName, UXTHEME_DarkModeClasses[i].Class))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static LPCWSTR UXTHEME_DarkModeAppName(LPCWSTR AppName)
+{
+    static const WCHAR DarkModePrefix[] = L"DarkMode_";
+    const SIZE_T PrefixLength = ARRAY_SIZE(DarkModePrefix) - 1;
+
+    return AppName && !_wcsnicmp(AppName, DarkModePrefix, PrefixLength) ? AppName + PrefixLength : NULL;
+}
+
 static PTHEME_CLASS UXTHEME_OpenShellMaterial(DWORD scheme, UINT dpi)
 {
     PTHEME_CLASS liquid = MSSTYLES_OpenThemeClass(DWM_SHELL_MATERIAL_APP(scheme), L"Liquid", dpi);
@@ -808,6 +971,12 @@ static PTHEME_CLASS UXTHEME_OpenShellMaterial(DWORD scheme, UINT dpi)
     if (!liquid && scheme == DWM_COLOR_SCHEME_LIGHT)
         return UXTHEME_OpenShellMaterial(DWM_COLOR_SCHEME_DARK, dpi);
     return liquid;
+}
+
+BOOL UXTHEME_HasStableDarkFrame(HWND hwnd)
+{
+    return GetPropW(hwnd, UXTHEME_PROP_STABLE_DARK_FRAME) != NULL &&
+           DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_DARK;
 }
 
 static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
@@ -826,8 +995,14 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
 
     if (!IsWindow(hwnd) || GetAncestor(hwnd, GA_ROOT) != hwnd)
         return;
+    if ((flags & OTD_NONCLIENT) && UXTHEME_WidgetStyleDrawsFrames())
+    {
+        UXTHEME_ApplyWidgetFrameGlass(hwnd);
+        return;
+    }
     if (flags & OTD_NONCLIENT)
     {
+        UXTHEME_ClearWidgetFrameGlass(hwnd);
         role = L"NonClient";
         backdropType = DWM_BACKDROP_TRANSIENT;
         region = DWM_BACKDROP_REGION_NONCLIENT;
@@ -892,7 +1067,7 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
             color = shellColor;
         MSSTYLES_CloseThemeClass(liquid);
     }
-    if (FAILED(colorizationResult))
+    if (FAILED(colorizationResult) || UXTHEME_HasStableDarkFrame(hwnd))
         colorization = color;
     if (region == DWM_BACKDROP_REGION_NONCLIENT && GetPropW(hwnd, DWM_PROP_CONTENT_BACKDROP))
     {
@@ -902,7 +1077,7 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
     if (region == DWM_BACKDROP_REGION_NONCLIENT &&
         (ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_REGION) == DWM_BACKDROP_REGION_WINDOW)
         region = DWM_BACKDROP_REGION_WINDOW;
-    if (!SetPropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE,
+    if (!SetPropW(hwnd, DWM_PROP_UXTHEME_BACKDROP_TYPE,
                   (HANDLE)(ULONG_PTR)backdropType) ||
         !SetPropW(hwnd, DWM_PROP_BACKDROP_OPACITY,
                   (HANDLE)(ULONG_PTR)(opacity + 1)) ||
@@ -918,7 +1093,7 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HTHEME
 open_theme_data_prop(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT dpi,
                      BOOL bSetWindowProp)
@@ -939,7 +1114,7 @@ static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT
         return NULL;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!g_bThemeHooksActive && (!bThemeActive || !UXTHEME_LoadThemeHooks()))
     {
         SetLastError(E_PROP_ID_UNSUPPORTED);
@@ -979,25 +1154,26 @@ static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT
         if(!pszUseClassList)
             pszUseClassList = pszClassList;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (pszUseClassList)
             hTheme = MSSTYLES_OpenThemeClassForApp(pszAppName,
                                                    UXTHEME_UseLightClasses(hwnd, pszUseClassList, flags) ?
                                                    L"ContentLight" : NULL,
+                                                   UXTHEME_DarkModeAppName(pszAppName),
                                                    pszUseClassList, dpi);
 #else
         if (pszUseClassList)
             hTheme = MSSTYLES_OpenThemeClass(pszAppName, pszUseClassList, dpi);
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UXTHEME_ApplyLiquidProperties(hwnd, pszUseClassList, flags, dpi);
 #endif
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else
         UXTHEME_ApplyLiquidProperties(hwnd, pszClassList, flags, dpi);
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (bSetWindowProp && IsWindow(hwnd))
 #else
     if(IsWindow(hwnd))
@@ -1009,7 +1185,7 @@ static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT
     return hTheme;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HTHEME
 open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT dpi)
 {
@@ -1124,7 +1300,7 @@ HRESULT WINAPI GetCurrentThemeName(LPWSTR pszThemeFileName, int dwMaxNameChars,
 {
     if(!bThemeActive)
         return E_PROP_ID_UNSUPPORTED;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if((pszThemeFileName && (dwMaxNameChars < 0 || (dwMaxNameChars > 0 && dwMaxNameChars <= lstrlenW(szCurrentTheme)))) ||
        (pszColorBuff && (cchMaxColorChars < 0 || (cchMaxColorChars > 0 && cchMaxColorChars <= lstrlenW(szCurrentColor)))) ||
        (pszSizeBuff && (cchMaxSizeChars < 0 || (cchMaxSizeChars > 0 && cchMaxSizeChars <= lstrlenW(szCurrentSize)))))
@@ -1155,7 +1331,7 @@ void WINAPI SetThemeAppProperties(DWORD dwFlags)
 {
     TRACE("(0x%08lx)\n", dwFlags);
     dwThemeAppProperties = dwFlags;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SetLastError(ERROR_SUCCESS);
 #endif
 }
@@ -1197,7 +1373,13 @@ BOOL WINAPI IsThemePartDefined(HTHEME hTheme, int iPartId, int iStateId)
     }
 
     SetLastError(NO_ERROR);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+    {
+        BOOL defined;
+
+        if (iPartId > 0 && !iStateId && UXTHEME_IsPartDefined(hTheme, iPartId, &defined))
+            return defined;
+    }
     return iPartId > 0 && !iStateId && MSSTYLES_FindPart(hTheme, iPartId);
 #else
     return !iStateId && MSSTYLES_FindPart(hTheme, iPartId);
@@ -1305,7 +1487,7 @@ HRESULT WINAPI OpenThemeFile(LPCWSTR pszThemeFileName, LPCWSTR pszColorName,
     TRACE("(%s,%s,%s,%p,%ld)\n", debugstr_w(pszThemeFileName),
           debugstr_w(pszColorName), debugstr_w(pszSizeName),
           hThemeFile, unknown);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!hThemeFile)
         return E_POINTER;
     *hThemeFile = NULL;
@@ -1358,21 +1540,22 @@ HRESULT WINAPI CloseThemeFile(HTHEMEFILE hThemeFile)
  * char *b = "\0" or NULL; where \0 can be zero or more of any character, makes no difference
  *   the function fails returning invalid parameter... very strange
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT WINAPI ApplyTheme(HTHEMEFILE hThemeFile, UINT flags, HWND hWnd)
 #else
 HRESULT WINAPI ApplyTheme(HTHEMEFILE hThemeFile, char *unknown, HWND hWnd)
 #endif
 {
     HRESULT hr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("(%p,%#x,%p)\n", hThemeFile, flags, hWnd);
 #else
     TRACE("(%p,%s,%p)\n", hThemeFile, unknown, hWnd);
 #endif
-    hr = UXTHEME_SetActiveTheme(hThemeFile);
-#ifdef __REACTOS__
-    UXTHEME_broadcast_theme_changed(NULL, hThemeFile != NULL);
+    hr = UXTHEME_SetActiveThemeEx(hThemeFile, (flags & UXTAPPLYFLAG_NOBROADCAST) != 0);
+#ifdef __LIBERNT__
+    if (!(flags & UXTAPPLYFLAG_NOBROADCAST))
+        UXTHEME_broadcast_theme_changed(NULL, hThemeFile != NULL);
 #else
     UXTHEME_broadcast_msg (NULL, WM_THEMECHANGED);
 #endif
@@ -1445,7 +1628,7 @@ HRESULT WINAPI GetThemeDefaults(LPCWSTR pszThemeFileName, LPWSTR pszColorName,
     hr = MSSTYLES_OpenThemeFile(pszThemeFileName, NULL, NULL, &pt);
     if(FAILED(hr)) return hr;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (pszColorName)
         lstrcpynW(pszColorName, pt->pszSelectedColor, dwColorNameLen);
     if (pszSizeName)
@@ -1726,7 +1909,7 @@ HRESULT WINAPI CheckThemeSignature(LPCWSTR pszThemeFileName)
     return S_OK;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 BOOL WINAPI ThemeHooksInstall(void)
 {
     struct user_api_hook hooks;
@@ -1779,7 +1962,13 @@ BOOLEAN WINAPI ShouldSystemUseDarkMode(void)
  */
 BOOLEAN WINAPI ShouldAppsUseDarkMode(void)
 {
+    LONG Mode = ReadAcquire(&g_PreferredAppMode);
     DWORD light_theme = TRUE, light_theme_size = sizeof(light_theme);
+
+    if (Mode == PreferredAppModeForceDark)
+        return TRUE;
+    if (Mode == PreferredAppModeForceLight)
+        return FALSE;
 
     RegGetValueW(HKEY_CURRENT_USER,
                  L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
@@ -1876,10 +2065,29 @@ DWORD WINAPI GetImmersiveColorFromColorSetEx(UINT color_set, UINT color_type,
  *      GetImmersiveColorTypeFromName                      (UXTHEME.96)
  *
  */
+#ifdef __LIBERNT__
+static int __cdecl compare_immersive_color_type(const void *key, const void *entry)
+{
+    return _wcsicmp(key, ((const IMMERSIVE_COLOR_TYPE *)entry)->Name);
+}
+#endif
+
 UINT WINAPI GetImmersiveColorTypeFromName(const WCHAR *name)
 {
+#ifdef __LIBERNT__
+    const IMMERSIVE_COLOR_TYPE *type;
+
+    TRACE("%s\n", debugstr_w(name));
+
+    if (wcslen(name) <= 9)
+        return ~0u;
+    type = bsearch(name + 9, ImmersiveColorTypes, ARRAY_SIZE(ImmersiveColorTypes),
+                   sizeof(ImmersiveColorTypes[0]), compare_immersive_color_type);
+    return type ? type->Type : ~0u;
+#else
     FIXME("%s: stub\n", debugstr_w(name));
     return ~0u;
+#endif
 }
 
 /**********************************************************************
@@ -1900,8 +2108,18 @@ int WINAPI GetImmersiveUserColorSetPreference(BOOL force_check_registry, BOOL sk
  */
 const WCHAR ** WINAPI GetImmersiveColorNamedTypeByIndex(UINT index)
 {
+#ifdef __LIBERNT__
+    C_ASSERT(FIELD_OFFSET(IMMERSIVE_COLOR_TYPE, Name) == 0);
+
+    TRACE("%u\n", index);
+
+    if (index >= ARRAY_SIZE(ImmersiveColorTypes))
+        return NULL;
+    return (const WCHAR **)&ImmersiveColorTypes[index].Name;
+#else
     FIXME("%u: stub\n", index);
     return NULL;
+#endif
 }
 
 /***********************************************************************

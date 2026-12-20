@@ -38,6 +38,7 @@ typedef struct _BCM2711_VC_MBOX
 
 static BCM2711_VC_MBOX Bcm2711Vc;
 static KSPIN_LOCK Bcm2711VcLock;
+static BOOLEAN Bcm2711VcReplyOutstanding;
 
 #define BCM2711_VC_BUFFER_BYTES         256
 #define BCM2711_VC_POLL_STALL_US        10
@@ -62,14 +63,13 @@ Bcm2711VcWrite32(
 
 static
 BOOLEAN
-Bcm2711VcWaitStatusClear(
-    _In_ ULONG Mask)
+Bcm2711VcWaitForTxSpace(VOID)
 {
     ULONG Tries;
 
     for (Tries = 0; Tries < BCM2711_VC_POLL_MAX; Tries++)
     {
-        if ((Bcm2711VcRead32(BCM2711_VC_MBOX_STATUS) & Mask) == 0)
+        if (!(Bcm2711VcRead32(BCM2711_VC_MBOX_TX_STATUS) & BCM2711_VC_MBOX_STATUS_FULL))
             return TRUE;
 
         KeStallExecutionProcessor(BCM2711_VC_POLL_STALL_US);
@@ -80,7 +80,8 @@ Bcm2711VcWaitStatusClear(
 
 static
 BOOLEAN
-Bcm2711VcDrain(VOID)
+Bcm2711VcDrain(
+    _In_ ULONG BusAddr)
 {
     ULONG Tries;
 
@@ -89,7 +90,8 @@ Bcm2711VcDrain(VOID)
         if (Bcm2711VcRead32(BCM2711_VC_MBOX_STATUS) & BCM2711_VC_MBOX_STATUS_EMPTY)
             return TRUE;
 
-        (VOID)Bcm2711VcRead32(BCM2711_VC_MBOX_READ);
+        if (Bcm2711VcRead32(BCM2711_VC_MBOX_READ) == BusAddr)
+            Bcm2711VcReplyOutstanding = FALSE;
         KeStallExecutionProcessor(BCM2711_VC_POLL_STALL_US);
     }
 
@@ -171,6 +173,7 @@ HalpBcm2711VcMailboxProperty(
     KIRQL OldIrql;
     ULONG BusAddr;
     ULONG Value;
+    ULONG Poll;
     BOOLEAN Ok = FALSE;
 
     if (!Bcm2711Detected)
@@ -187,35 +190,42 @@ HalpBcm2711VcMailboxProperty(
 
     KeAcquireSpinLock(&Bcm2711VcLock, &OldIrql);
 
-    RtlCopyMemory(Bcm2711Vc.BufferVa, Buffer, SizeBytes);
+    BusAddr = (ULONG)(((Bcm2711Vc.BufferPhys | BCM2711_VC_BUS_ALIAS) & ~0xFULL) |
+                      BCM2711_VC_MBOX_CHANNEL_PROP);
 
-    if (!Bcm2711VcDrain())
+    if (!Bcm2711VcDrain(BusAddr))
     {
         DPRINT1("[BCM2711][VC] Drain timeout\n");
         goto Done;
     }
 
-    if (!Bcm2711VcWaitStatusClear(BCM2711_VC_MBOX_STATUS_FULL))
+    if (Bcm2711VcReplyOutstanding)
+        goto Done;
+    RtlCopyMemory(Bcm2711Vc.BufferVa, Buffer, SizeBytes);
+
+    if (!Bcm2711VcWaitForTxSpace())
     {
         DPRINT1("[BCM2711][VC] Outbox full timeout\n");
         goto Done;
     }
 
-    BusAddr = (ULONG)(((Bcm2711Vc.BufferPhys | BCM2711_VC_BUS_ALIAS) & ~0xFULL) |
-                      BCM2711_VC_MBOX_CHANNEL_PROP);
     Bcm2711VcWrite32(BCM2711_VC_MBOX_WRITE, BusAddr);
 
-    for (;;)
+    for (Poll = 0; Poll < BCM2711_VC_POLL_MAX; ++Poll)
     {
-        if (!Bcm2711VcWaitStatusClear(BCM2711_VC_MBOX_STATUS_EMPTY))
+        if (!(Bcm2711VcRead32(BCM2711_VC_MBOX_STATUS) & BCM2711_VC_MBOX_STATUS_EMPTY))
         {
-            DPRINT1("[BCM2711][VC] Inbox empty timeout\n");
-            goto Done;
+            Value = Bcm2711VcRead32(BCM2711_VC_MBOX_READ);
+            if (Value == BusAddr)
+                break;
         }
-
-        Value = Bcm2711VcRead32(BCM2711_VC_MBOX_READ);
-        if ((Value & BCM2711_VC_MBOX_CHANNEL_MASK) == BCM2711_VC_MBOX_CHANNEL_PROP)
-            break;
+        KeStallExecutionProcessor(BCM2711_VC_POLL_STALL_US);
+    }
+    if (Poll == BCM2711_VC_POLL_MAX)
+    {
+        Bcm2711VcReplyOutstanding = TRUE;
+        DPRINT1("[BCM2711][VC] No matching property reply for %08lx\n", BusAddr);
+        goto Done;
     }
 
     RtlCopyMemory(Buffer, Bcm2711Vc.BufferVa, SizeBytes);

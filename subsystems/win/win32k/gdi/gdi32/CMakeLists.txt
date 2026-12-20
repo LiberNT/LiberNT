@@ -38,6 +38,7 @@ list(APPEND SOURCE
     objects/metafile.c
     objects/painting.c
     objects/printdrv.c
+    objects/umpd.c
     objects/palette.c
     objects/pen.c
     objects/region.c

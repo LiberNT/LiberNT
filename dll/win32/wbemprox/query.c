@@ -94,7 +94,7 @@ void destroy_view( struct view *view )
     free( view );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const WCHAR *eval_like_set( WCHAR c, const WCHAR *pattern, BOOL *match )
 {
     const WCHAR *p = pattern + 1;
@@ -128,13 +128,13 @@ static const WCHAR *eval_like_set( WCHAR c, const WCHAR *pattern, BOOL *match )
 
 static BOOL eval_like( const WCHAR *text, const WCHAR *pattern )
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (wcsstr( pattern, L"[" )) FIXME( "character ranges (i.e. [abc], [^a-z]) are not supported\n" );
 #endif
 
     while (*text)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         const WCHAR *next;
         BOOL match;
 #else
@@ -150,7 +150,7 @@ static BOOL eval_like( const WCHAR *text, const WCHAR *pattern )
             return !!*text;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (*pattern == '[' && (next = eval_like_set( *text, pattern, &match )))
         {
             if (!match) return FALSE;
@@ -531,7 +531,7 @@ HRESULT eval_cond( const struct table *table, UINT row, const struct expr *cond,
     return WBEM_E_INVALID_QUERY;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static WCHAR *build_assoc_query( const WCHAR *class, UINT class_len )
 {
     static const WCHAR fmtW[] = L"SELECT * FROM __ASSOCIATORS WHERE Class='%s'";
@@ -583,7 +583,7 @@ static BSTR build_namespace(void)
     return SysAllocString( L"ROOT\\CIMV2" );
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static WCHAR *build_canonical_path( const WCHAR *relpath )
 {
     BSTR server, namespace;
@@ -663,7 +663,7 @@ static HRESULT do_query( enum wbm_namespace ns, const WCHAR *str, struct query *
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const WCHAR *get_keyword_value( const struct keyword *keyword, const WCHAR *name )
 {
     for (; keyword; keyword = keyword->next)
@@ -1109,14 +1109,13 @@ static BSTR build_relpath( const struct view *view, UINT table_index, UINT resul
 {
     BSTR class, proplist, ret = NULL;
     struct table *table = view->table[table_index];
-    UINT row = view->result[result_index];
     UINT num_keys, len;
 
     if (view->proplist) return NULL;
 
     if (!(class = SysAllocString( view->table[table_index]->name ))) return NULL;
-    if (!(num_keys = count_key_columns( table ))) return class;
-    if (!(proplist = build_proplist( table, row, num_keys, &len ))) goto done;
+    if (!view->result_count || !(num_keys = count_key_columns( table ))) return class;
+    if (!(proplist = build_proplist( table, view->result[result_index], num_keys, &len ))) goto done;
 
     len += lstrlenW( L"%s.%s" ) + SysStringLen( class );
     if (!(ret = SysAllocStringLen( NULL, len ))) goto done;
@@ -1198,7 +1197,7 @@ static HRESULT get_system_propval( const struct view *view, UINT table_index, UI
         if (ret)
         {
             V_VT( ret ) = VT_I4;
-            V_I4( ret ) = WBEM_GENUS_INSTANCE; /* FIXME */
+            V_I4( ret ) = view->result_count ? WBEM_GENUS_INSTANCE : WBEM_GENUS_CLASS;
         }
         if (type) *type = CIM_SINT32;
         return S_OK;
@@ -1488,7 +1487,7 @@ HRESULT get_propval( const struct view *view, UINT index, const WCHAR *name, VAR
         val_ptr = get_value_bstr( table, row, column );
         break;
     case CIM_UINT64:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((table->columns[column].type & COL_FLAG_NULLABLE) && (ULONGLONG)val == ~0ull)
         {
             vartype = VT_NULL;
@@ -1498,7 +1497,7 @@ HRESULT get_propval( const struct view *view, UINT index, const WCHAR *name, VAR
         vartype = VT_BSTR;
         val_ptr = get_value_bstr( table, row, column );
         break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case CIM_BOOLEAN:
         if ((table->columns[column].type & COL_FLAG_NULLABLE) && val == WBEMPROX_NULL_BOOLEAN)
             vartype = VT_NULL;
@@ -1507,10 +1506,16 @@ HRESULT get_propval( const struct view *view, UINT index, const WCHAR *name, VAR
         if ((table->columns[column].type & COL_FLAG_NULLABLE) && val == WBEMPROX_NULL_UINT32)
             vartype = VT_NULL;
         break;
-    case CIM_SINT8:
-    case CIM_UINT8:
-    case CIM_SINT16:
     case CIM_UINT16:
+        if ((table->columns[column].type & COL_FLAG_NULLABLE) && val == WBEMPROX_NULL_UINT16)
+            vartype = VT_NULL;
+        break;
+    case CIM_UINT8:
+        if ((table->columns[column].type & COL_FLAG_NULLABLE) && val == WBEMPROX_NULL_UINT8)
+            vartype = VT_NULL;
+        break;
+    case CIM_SINT8:
+    case CIM_SINT16:
     case CIM_SINT32:
     case CIM_REAL32:
         break;

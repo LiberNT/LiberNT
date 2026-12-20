@@ -119,6 +119,43 @@ static void Test_Offsets(ID3D11Buffer *Buffer, ID3D11RenderTargetView *View, ID3
     ok(DrawAndRead(View, Target, Staging) == 0xff0000ff, "The whole buffer did not draw its first constant\n");
 }
 
+static void Test_LargeBuffer(ID3D11RenderTargetView *View, ID3D11Texture2D *Target, ID3D11Texture2D *Staging)
+{
+    static const UINT ConstantCount = 2 * D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT;
+    D3D11_BUFFER_DESC desc = {ConstantCount * 16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER};
+    D3D11_SUBRESOURCE_DATA init;
+    ID3D11Buffer *buffer = NULL;
+    UINT first = D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT, count = 16;
+    float (*constants)[4];
+    HRESULT hr;
+
+    constants = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, desc.ByteWidth);
+    ok(constants != NULL, "Out of memory\n");
+    if (!constants)
+        return;
+    constants[0][0] = constants[0][3] = 1.0f;
+    constants[first][2] = constants[first][3] = 1.0f;
+    init.pSysMem = constants;
+    init.SysMemPitch = init.SysMemSlicePitch = 0;
+
+    hr = ID3D11Device_CreateBuffer(Device, &desc, &init, &buffer);
+    ok(hr == S_OK, "A constant buffer of %u constants: 0x%08lx\n", ConstantCount, hr);
+    if (buffer)
+    {
+        ID3D11DeviceContext1_PSSetConstantBuffers1(Context, 0, 1, &buffer, &first, &count);
+        CheckBinding(first, count, "past the first 4096 constants");
+        ok(DrawAndRead(View, Target, Staging) == 0xffff0000, "The constant at offset 4096 was not the one drawn\n");
+        ID3D11Buffer_Release(buffer);
+    }
+
+    desc.ByteWidth = ConstantCount * 16 + 8;
+    buffer = (ID3D11Buffer *)0xdeadbeef;
+    hr = ID3D11Device_CreateBuffer(Device, &desc, NULL, &buffer);
+    ok(hr == E_INVALIDARG, "A constant buffer size that is not a multiple of 16: 0x%08lx\n", hr);
+    ok(buffer == NULL, "The failed buffer was %p\n", buffer);
+    HeapFree(GetProcessHeap(), 0, constants);
+}
+
 START_TEST(cb_offset)
 {
     static const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
@@ -172,6 +209,7 @@ START_TEST(cb_offset)
         ID3D11DeviceContext1_VSSetShader(Context, vertex, NULL, 0);
         ID3D11DeviceContext1_PSSetShader(Context, pixel, NULL, 0);
         Test_Offsets(buffer, view, target, staging);
+        Test_LargeBuffer(view, target, staging);
         ID3D11DeviceContext1_ClearState(Context);
     }
 

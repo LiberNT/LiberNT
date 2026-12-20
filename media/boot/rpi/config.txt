@@ -26,6 +26,7 @@ arm_freq_min=1000
 [pi4]
 force_turbo=1
 dtoverlay=disable-bt
+dtoverlay=vc4-fkms-v3d-pi4
 enable_gic=1
 disable_commandline_tags=1
 device_tree_address=0x3e0000

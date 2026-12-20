@@ -1,0 +1,83 @@
+/*
+ * PROJECT:     LiberNT Optimize Drives
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDD_MAIN DIALOGEX 0, 0, 400, 253
+STYLE DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN
+CAPTION "Optimize Drives"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "You can optimize your drives to help your computer run more efficiently, or analyze them to find out if they need to be optimized. Only drives on or connected to your computer are shown.\n", IDC_INTRO, 7, 7, 359, 25
+    LTEXT "Status", IDC_STATIC, 7, 35, 55, 8
+    CONTROL "", IDC_LINE_STATUS, "Static", SS_ETCHEDHORZ, 58, 40, 336, 1
+    CONTROL "", IDC_DRIVES, "SysListView32", LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 7, 50, 387, 81
+    AUTOCHECKBOX " Advanced &View", IDC_ADVANCED, 7, 136, 79, 10
+    PUSHBUTTON "&Analyze", IDC_ANALYZE, 245, 136, 70, 14
+    PUSHBUTTON "&Optimize", IDC_OPTIMIZE, 323, 136, 70, 14
+    LTEXT "Scheduled optimization", IDC_STATIC, 7, 162, 85, 8
+    CONTROL "", IDC_LINE_SCHEDULE, "Static", SS_ETCHEDHORZ, 92, 166, 302, 1
+    LTEXT "", IDC_SCHEDULE_STATE, 19, 177, 232, 8
+    LTEXT "", IDC_SCHEDULE_TEXT, 19, 188, 285, 8
+    LTEXT "", IDC_FREQUENCY_TEXT, 19, 200, 232, 8
+    PUSHBUTTON "", IDC_CHANGE, 308, 174, 85, 14
+    CONTROL "", IDC_LINE_BOTTOM, "Static", SS_ETCHEDHORZ, 0, 228, 400, 1
+    DEFPUSHBUTTON "&Close", IDC_CLOSE, 342, 234, 50, 14
+END
+
+IDD_SCHEDULE DIALOGEX 0, 0, 230, 92
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Optimization schedule"
+FONT 9, "Segoe UI"
+BEGIN
+    AUTOCHECKBOX "&Run on a schedule (recommended)", IDC_SCHEDULE_ON, 10, 12, 210, 10
+    LTEXT "&Frequency", IDC_STATIC, 22, 34, 50, 8
+    COMBOBOX IDC_FREQUENCY, 76, 32, 90, 60, CBS_DROPDOWNLIST | WS_TABSTOP
+    DEFPUSHBUTTON "OK", IDOK, 116, 70, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 172, 70, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_COLUMN_DRIVE    "Drive"
+    IDS_COLUMN_MEDIA    "Media type"
+    IDS_COLUMN_LAST     "Last analyzed or optimized"
+    IDS_COLUMN_STATUS   "Current status"
+    IDS_MEDIA_HDD       "Hard disk drive"
+    IDS_MEDIA_SSD       "Solid state drive"
+    IDS_MEDIA_REMOVABLE "Removable drive"
+    IDS_NEVER           "Never run"
+    IDS_STATUS_OK       "OK (%u%% fragmented)"
+    IDS_STATUS_NEEDED   "Needs optimization (%u%% fragmented)"
+    IDS_STATUS_UNKNOWN  "Not analyzed yet"
+    IDS_STATUS_NONE     "Optimization not available"
+    IDS_STATUS_WAITING  "Waiting"
+    IDS_STATUS_ANALYSIS "Analyzing"
+    IDS_STATUS_DEFRAG   "%u%% defragmented"
+    IDS_STATUS_JOIN     "%u%% consolidated"
+    IDS_STATUS_BUSY     "In use by another optimization"
+    IDS_STATUS_DENIED   "Administrator rights are needed"
+    IDS_STATUS_STOPPED  "Stopped"
+    IDS_STATUS_FAILED   "Failed (error %u)"
+    IDS_ANALYZE         "&Analyze"
+    IDS_ANALYZE_ALL     "&Analyze all"
+    IDS_OPTIMIZE        "&Optimize"
+    IDS_OPTIMIZE_ALL    "&Optimize all"
+    IDS_STOP            "&Stop"
+    IDS_ON              "On"
+    IDS_OFF             "Off"
+    IDS_SCHEDULE_ON     "Drives are being analyzed on a scheduled cadence and optimized as needed."
+    IDS_SCHEDULE_OFF    "Drives are not being optimized automatically."
+    IDS_FREQUENCY       "Frequency: %s"
+    IDS_DAILY           "Daily"
+    IDS_WEEKLY          "Weekly"
+    IDS_MONTHLY         "Monthly"
+    IDS_CHANGE          "Change &settings"
+    IDS_TURN_ON         "&Turn on"
+    IDS_SCHEDULE_FAILED "The schedule could not be changed (error 0x%08X)."
+    IDS_TITLE           "Optimize Drives"
+END

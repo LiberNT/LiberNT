@@ -2,8 +2,10 @@
 #include <apitest.h>
 
 extern void func_BcdPartitionPresent(void);
+extern void func_EfiLoaderFiles(void);
 extern void func_ForeignBootManager(void);
 extern void func_IsValidInstallDirectory(void);
+extern void func_PartitionCommitFailure(void);
 extern void func_PartitionListRegions(void);
 extern void func_PrepareUpgradeFileCopy(void);
 extern void func_SystemPartitionChoice(void);
@@ -13,8 +15,10 @@ extern void func_KeyboardLayoutRegistry(void);
 const struct test winetest_testlist[] =
 {
     { "BcdPartitionPresent", func_BcdPartitionPresent },
+    { "EfiLoaderFiles", func_EfiLoaderFiles },
     { "ForeignBootManager", func_ForeignBootManager },
     { "IsValidInstallDirectory", func_IsValidInstallDirectory },
+    { "PartitionCommitFailure", func_PartitionCommitFailure },
     { "PartitionListRegions", func_PartitionListRegions },
     { "PrepareUpgradeFileCopy", func_PrepareUpgradeFileCopy },
     { "SystemPartitionChoice", func_SystemPartitionChoice },

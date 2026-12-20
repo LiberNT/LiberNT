@@ -46,4 +46,8 @@ DWORD
 WINAPI
 RegisterIpv6Helper(VOID);
 
+DWORD
+WINAPI
+RegisterWlanHelper(VOID);
+
 #endif /* PRECOMP_H */

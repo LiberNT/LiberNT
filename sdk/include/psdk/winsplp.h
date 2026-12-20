@@ -505,12 +505,17 @@ typedef struct _PRINTPROVIDOR {
     _Out_ PDWORD pdwServerMajorVersion,
     _Out_ PDWORD pdwServerMinorVersion);
 
-  HANDLE (WINAPI *fpFindFirstPrinterChangeNotification)(HANDLE hPrinter,
-                                                        DWORD fdwFlags,
-                                                        DWORD fdwOptions,
-                                                        LPVOID pPrinterNotifyOptions);
+  BOOL
+  (WINAPI *fpFindFirstPrinterChangeNotification)(
+    _In_ HANDLE hPrinter,
+    _In_ DWORD fdwFlags,
+    _In_ DWORD fdwOptions,
+    _Inout_ HANDLE hNotify,
+    _Out_ PDWORD pfdwStatus,
+    _In_ PVOID pPrinterNotifyOptions,
+    _In_ PVOID pPrinterNotifyInit);
 
-  BOOL (WINAPI *fpFindClosePrinterChangeNotification)(_In_ HANDLE hChange);
+  BOOL (WINAPI *fpFindClosePrinterChangeNotification)(_In_ HANDLE hPrinter);
 
   BOOL
   (WINAPI *fpAddPortEx)(
@@ -1515,12 +1520,17 @@ ProvidorFindFirstPrinterChangeNotification(
 BOOL WINAPI ProvidorFindClosePrinterChangeNotification(_In_ HANDLE hPrinter);
 
 /* Spooler */
-BOOL WINAPI SpoolerFindFirstPrinterChangeNotification(HANDLE hPrinter,
-                                                      DWORD fdwFlags,
-                                                      DWORD fdwOptions,
-                                                      PHANDLE phEvent,
-                                                      PVOID pPrinterNotifyOptions,
-                                                      PVOID pvReserved);
+BOOL
+WINAPI
+SpoolerFindFirstPrinterChangeNotification(
+  _In_ HANDLE hPrinter,
+  _In_ DWORD fdwFilterFlags,
+  _In_ DWORD fdwOptions,
+  _In_ PVOID pPrinterNotifyOptions,
+  _In_opt_ PVOID pvReserved,
+  _In_ PVOID pNotificationConfig,
+  _Out_opt_ PHANDLE phNotify,
+  _Out_opt_ PHANDLE phEvent);
 
 BOOL
 WINAPI

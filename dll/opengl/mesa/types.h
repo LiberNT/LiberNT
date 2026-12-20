@@ -942,6 +942,9 @@ struct gl_texture_attrib {
 	struct gl_texture_object *Current2D;
 	struct gl_texture_object *Current3D;
 	struct gl_texture_object *Current;  /* = Current1D, 2D, 3D or NULL */
+	struct gl_texture_object *Default1D;
+	struct gl_texture_object *Default2D;
+	struct gl_texture_object *Default3D;
 #ifdef GL_VERSION_1_1
 	struct gl_texture_object *Proxy1D;
 	struct gl_texture_object *Proxy2D;
@@ -1154,9 +1157,7 @@ struct gl_shared_state {
    struct HashTable *DisplayList;	/* Display lists hash table */
    struct HashTable *TexObjects;	/* Texture objects hash table */
    struct gl_texture_object *TexObjectList;/* Linked list of texture objects */
-   struct gl_texture_object *Default1D;	/* Default texture objects */
-   struct gl_texture_object *Default2D;
-   struct gl_texture_object *Default3D;
+   void *Lock;
 };
 
 

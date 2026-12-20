@@ -214,7 +214,7 @@ START_TEST(hdgfx_gen_session)
         skip("D3DKMT entry points not exported\n");
         return;
     }
-    wcscpy(Open.DeviceName, L"\\\\.\\DISPLAY1");
+    (void)GetMainDisplayName(&Open.DeviceName);
     if (!NT_SUCCESS(OpenAdapterFromGdiDisplayName(&Open)))
     {
         skip("No adapter on \\\\.\\DISPLAY1\n");

@@ -35,7 +35,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(dmo);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #undef __out
 #endif
 
@@ -245,6 +245,8 @@ static void mf_video_format_init( const AVCodecParameters *params, MFVIDEOFORMAT
         if (params->codec_id == AV_CODEC_ID_MPEG1VIDEO) format->guidFormat = MEDIASUBTYPE_MPEG1Payload;
         else if (params->codec_id == AV_CODEC_ID_H264) format->guidFormat.Data1 = MFVideoFormat_H264.Data1;
         else if (params->codec_id == AV_CODEC_ID_VP9) format->guidFormat.Data1 = MFVideoFormat_VP90.Data1;
+        else if (params->codec_id == AV_CODEC_ID_MPEG4 && params->codec_tag == MKTAG('m','p','4','v'))
+            format->guidFormat.Data1 = MFVideoFormat_M4S2.Data1;
         else if (params->codec_tag) format->guidFormat.Data1 = params->codec_tag;
         else format->guidFormat.Data1 = video_format_tag_from_codec_id( params->codec_id );
     }

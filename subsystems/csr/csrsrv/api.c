@@ -111,12 +111,20 @@ CsrpMapPortView(IN PCSR_PROCESS CsrProcess,
     ULONG_PTR ZeroBits = (CsrProcess->Flags & CsrProcessIsWow64) ? MAXULONG : 0;
 
     SectionSize.QuadPart = CSR_CSRSS_SECTION_SIZE;
+    /* The port view holds the client's CSR port heap.  On Windows 11 this
+     * memory is fully committed (black-box verified: the committed region at
+     * the heap base spans the whole 64 KB in every process), while a
+     * SEC_RESERVE section would leave only the one or two pages the RTL heap
+     * commits on creation.  Besides diverging from the reference behavior,
+     * the mostly-reserved state breaks error-checking tooling such as
+     * Dr. Memory, which places its own arena into the committed slack of
+     * pre-existing heaps that live in shared memory. */
     Status = NtCreateSection(&SectionHandle,
                              SECTION_ALL_ACCESS,
                              NULL,
                              &SectionSize,
                              PAGE_READWRITE,
-                             SEC_RESERVE,
+                             SEC_COMMIT,
                              NULL);
     if (!NT_SUCCESS(Status)) return Status;
 
@@ -1236,8 +1244,8 @@ CsrApiPortInitialize(VOID)
         CsrApiPortSacl = RtlAllocateHeap(CsrHeap, 0, SaclSize);
         if (!CsrApiPortSacl) return STATUS_NO_MEMORY;
         RtlCreateAcl(CsrApiPortSacl, SaclSize, ACL_REVISION);
-        RtlAddMandatoryAce(CsrApiPortSacl, ACL_REVISION, 0, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP,
-                           SYSTEM_MANDATORY_LABEL_ACE_TYPE, UntrustedSid);
+        RtlAddMandatoryAce(CsrApiPortSacl, ACL_REVISION, 0, UntrustedSid,
+                           SYSTEM_MANDATORY_LABEL_ACE_TYPE, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
         RtlCreateSecurityDescriptor(&CsrApiPortSd, SECURITY_DESCRIPTOR_REVISION);
         RtlSetDaclSecurityDescriptor(&CsrApiPortSd, TRUE, NULL, FALSE);
         RtlSetSaclSecurityDescriptor(&CsrApiPortSd, TRUE, CsrApiPortSacl, FALSE);

@@ -34,6 +34,7 @@ public:
 
     Rect fillBoundingBox() const override { return m_fillBoundingBox; }
     Rect strokeBoundingBox() const override;
+    Rect computeGeometryBounds(const Transform& transform) const override;
     void layoutElement(const SVGLayoutState& state) override;
 
     bool isRenderable() const { return !m_path.isNull() && !isDisplayNone() && !isVisibilityHidden(); }

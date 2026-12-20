@@ -55,7 +55,7 @@
 @ stub FwpmProviderContextAdd0
 @ stub FwpmProviderContextCreateEnumHandle0
 @ stub FwpmProviderContextDeleteById0
-@ stub FwpmProviderContextDeleteByKey0
+@ stdcall FwpmProviderContextDeleteByKey0(ptr ptr)
 @ stub FwpmProviderContextDestroyEnumHandle0
 @ stub FwpmProviderContextEnum0
 @ stub FwpmProviderContextGetById0
@@ -69,7 +69,7 @@
 @ stdcall FwpmProviderDeleteByKey0(ptr ptr)
 @ stub FwpmProviderDestroyEnumHandle0
 @ stub FwpmProviderEnum0
-@ stub FwpmProviderGetByKey0
+@ stdcall FwpmProviderGetByKey0(ptr ptr ptr)
 @ stub FwpmProviderGetSecurityInfoByKey0
 @ stub FwpmProviderSetSecurityInfoByKey0
 @ stub FwpmProviderSubscribeChanges0
@@ -144,3 +144,5 @@
 @ stub WfpFilterListIpsecTransportV6Create
 @ stub WfpGetV4TransportSaSelectors
 @ stub wfpdiagW
+@ stdcall FwpmProviderContextAdd2(ptr ptr ptr ptr)
+@ stdcall FwpmProviderContextGetByKey2(ptr ptr ptr)

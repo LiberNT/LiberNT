@@ -76,7 +76,9 @@ NTSTATUS GetHDACapabilities(PFDO_CONTEXT fdoCtx) {
 	SklHdAudBusPrint(DEBUG_LEVEL_INFO, DBG_INIT,
 		"chipset global capabilities = 0x%x\n", gcap);
 
+	UINT16 nsdo = (gcap >> 1) & 0x3;
 	fdoCtx->is64BitOK = !!(gcap & 0x1);
+	fdoCtx->isStripingSupported = nsdo == 0x1 || nsdo == 0x2;
 	SklHdAudBusPrint(DEBUG_LEVEL_INFO, DBG_INIT,
 		"64 bit OK? %d\n", fdoCtx->is64BitOK);
 
@@ -290,7 +292,7 @@ NTSTATUS RunSingleHDACmd(PFDO_CONTEXT fdoCtx, ULONG val, ULONG* res) {
 	HDAUDIO_CODEC_TRANSFER transfer = { 0 };
 	transfer.Output.Command = val;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	SklHdAudBusPrint(DEBUG_LEVEL_VERBOSE, DBG_IOCTL,
 		"%s: Called. Command: 0x%x\n", __func__, val);
 #else
@@ -366,8 +368,10 @@ static void HDAFlushRIRB(PFDO_CONTEXT fdoCtx) {
 			UINT Tag = response.Unsolicited.Tag;
 			CODEC_UNSOLICITED_CALLBACK callback = codec->unsolitCallbacks[Tag];
 			if (callback.inUse && callback.Routine) {
+				InterlockedIncrement(&codec->unsolitCallbacksRunning);
 				WdfInterruptReleaseLock(fdoCtx->Interrupt);
 				callback.Routine(response, callback.Context);
+				NT_VERIFY(InterlockedDecrement(&codec->unsolitCallbacksRunning) >= 0);
 				WdfInterruptAcquireLock(fdoCtx->Interrupt);
 			}
 		}
@@ -497,6 +501,7 @@ hda_dpc(
 		PHDAC_STREAM stream = &fdoCtx->streams[i];
 		if (InterlockedExchange(&stream->notificationPending, FALSE)) {
 
+			/* FIXME: a callback can still run after it is unregistered */
 			for (int j = 0; j < MAX_NOTIF_EVENTS; j++) {
 				if (stream->registeredCallbacks[j].InUse) {
 					LARGE_INTEGER unknownVal = { 0 };
@@ -505,11 +510,13 @@ hda_dpc(
 				}
 			}
 
+			KeAcquireSpinLockAtDpcLevel(&stream->eventLock);
 			for (int j = 0; j < MAX_NOTIF_EVENTS; j++) {
 				if (stream->registeredEvents[j]) {
 					KeSetEvent(stream->registeredEvents[j], IO_NO_INCREMENT, FALSE);
 				}
 			}
+			KeReleaseSpinLockFromDpcLevel(&stream->eventLock);
 		}
 	}
 

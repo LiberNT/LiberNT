@@ -37,7 +37,10 @@ BOOL d3d12_format_get_info(DXGI_FORMAT format, struct d3d12_format_info *info)
         info->planes = 2;
     }
     else if (value >= DXGI_FORMAT_R8G8_TYPELESS && value <= DXGI_FORMAT_R16_SINT) info->block_bytes = 2;
-    else if (value >= DXGI_FORMAT_R8_TYPELESS && value <= DXGI_FORMAT_A8_UNORM) info->block_bytes = 1;
+    else if ((value >= DXGI_FORMAT_R8_TYPELESS && value <= DXGI_FORMAT_A8_UNORM) || value == DXGI_FORMAT_420_OPAQUE
+            || (value >= DXGI_FORMAT_AI44 && value <= DXGI_FORMAT_P8))
+        info->block_bytes = 1;
+    else if (value == DXGI_FORMAT_A8P8) info->block_bytes = 2;
     else if (value == DXGI_FORMAT_R9G9B9E5_SHAREDEXP) info->block_bytes = 4;
     else if (value == DXGI_FORMAT_R8G8_B8G8_UNORM || value == DXGI_FORMAT_G8R8_G8B8_UNORM || value == DXGI_FORMAT_YUY2)
     {
@@ -212,4 +215,22 @@ UINT d3d12_resource_volume_slices(const D3D12_RESOURCE_DESC *desc, UINT mip)
     UINT slices = mip < 16 ? desc->DepthOrArraySize >> mip : 0;
 
     return slices ? slices : 1;
+}
+
+BOOL d3d12_format_clears(DXGI_FORMAT resource, DXGI_FORMAT clear)
+{
+    if (d3d12_format_is_typeless(clear)) return FALSE;
+    if (clear == resource) return TRUE;
+    switch (resource)
+    {
+        case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+        case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+            return d3d12_format_family(clear) == d3d12_format_family(resource);
+        case DXGI_FORMAT_R10G10B10A2_UNORM:
+            return clear == DXGI_FORMAT_R10G10B10A2_UINT;
+        case DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM: case DXGI_FORMAT_R10G10B10A2_TYPELESS:
+            return clear == DXGI_FORMAT_R10G10B10A2_UNORM || clear == DXGI_FORMAT_R10G10B10A2_UINT;
+        default:
+            return d3d12_format_is_typeless(resource) && d3d12_format_family(clear) == resource;
+    }
 }
