@@ -80,7 +80,7 @@ static WCHAR *reg_data_to_wchar(DWORD type, const BYTE *src, DWORD size_bytes)
             swprintf(buffer, zero_x_dword + 1, L"0x%x", *(DWORD *)src);
             break;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case REG_QWORD:
         {
             const int zero_x_qword = 18;
@@ -200,6 +200,9 @@ static int query_value(HKEY hkey, WCHAR *value_name, WCHAR *path, BOOL recurse)
         {
             if (value_name && *value_name)
             {
+#ifdef __LIBERNT__
+                output_string(newlineW);
+#endif
                 output_message(STRING_VALUE_NONEXIST);
                 return 1;
             }

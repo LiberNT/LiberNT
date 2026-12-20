@@ -34,6 +34,7 @@ list(APPEND SOURCE
     DragDrop.cpp
     DriveOptimizeAvailability.cpp
     DriveRemovedNotify.cpp
+    ExplorerCommandVerb.cpp
     ExtractIconEx.cpp
     FileTypeName.cpp
     FindExecutable.cpp
@@ -60,6 +61,7 @@ list(APPEND SOURCE
     PathResolve.cpp
     PreviewHandler.cpp
     ProgramFilesDir.cpp
+    QuickAccessPin.cpp
     SHGetFolderPathToken.cpp
     SHSetFolderPath.cpp
     RealShellExecuteEx.cpp
@@ -91,6 +93,7 @@ list(APPEND SOURCE
     ShellExecuteEx.cpp
     ShellExecuteSlash.cpp
     ShellExecuteLink.cpp
+    ShellApplicationScript.cpp
     ShellExecuteUrlExe.cpp
     #ShellExecuteW.cpp # Broke on Windows
     ShellHook.cpp

@@ -699,6 +699,7 @@ windows/system32/mpr.dll
 windows/system32/mprapi.dll
 windows/system32/msacm32.dll
 windows/system32/msacm32.drv
+windows/system32/msado15.dll
 windows/system32/msadp32.acm
 windows/system32/msafd.dll
 windows/system32/msasn1.dll
@@ -962,6 +963,7 @@ windows/system32/windows.devices.bluetooth.dll
 windows/system32/windows.devices.enumeration.dll
 windows/system32/windows.devices.radios.dll
 windows/system32/windows.devices.usb.dll
+windows/system32/windows.energy.dll
 windows/system32/windows.gaming.input.dll
 windows/system32/windows.gaming.ui.gamebar.dll
 windows/system32/windows.globalization.dll
@@ -1282,6 +1284,7 @@ windows/syswow64/mprapi.dll
 windows/syswow64/msacm32.dll
 windows/syswow64/msacm32.drv
 windows/syswow64/msadp32.acm
+windows/syswow64/msado15.dll
 windows/syswow64/msafd.dll
 windows/syswow64/msasn1.dll
 windows/syswow64/msauddecmft.dll
@@ -1486,6 +1489,7 @@ windows/syswow64/whoami.exe
 windows/syswow64/win32u.dll
 windows/syswow64/windows.applicationmodel.dll
 windows/syswow64/windows.data.pdf.dll
+windows/syswow64/windows.energy.dll
 windows/syswow64/windows.storage.dll
 windows/syswow64/windows.system.profile.systemid.dll
 windows/syswow64/windows.ui.dll

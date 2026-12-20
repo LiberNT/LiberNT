@@ -13,6 +13,7 @@ extern void func_IndexMetadata(void);
 extern void func_FullBaseGrowth(void);
 extern void func_FreeClusters(void);
 extern void func_DismountWrite(void);
+extern void func_DismountRemountWrite(void);
 extern void func_SurpriseRemovalWrite(void);
 extern void func_ConcurrentIo(void);
 extern void func_CreateRace(void);
@@ -22,14 +23,28 @@ extern void func_ResidentWrite(void);
 extern void func_UnalignedWriteThrough(void);
 extern void func_CreateSecurity(void);
 extern void func_DeleteAfterChange(void);
+extern void func_RenameTarget(void);
 extern void func_AppendWrite(void);
 extern void func_CachedParentName(void);
 extern void func_ColdDirectory(void);
+extern void func_ControlDevice(void);
 extern void func_OverwriteFlush(void);
 extern void func_SparseWriteGrowth(void);
+extern void func_SparseVolumeFlag(void);
 extern void func_WriteTime(void);
 extern void func_DirectoryTime(void);
 extern void func_ArchiveAttribute(void);
+extern void func_ShortNameDelete(void);
+extern void func_ShortNameReplace(void);
+extern void func_ShortNameReuse(void);
+extern void func_UsnJournalLifecycle(void);
+extern void func_UsnJournalMapped(void);
+extern void func_UsnJournalRecords(void);
+extern void func_UsnJournalFileData(void);
+extern void func_UsnJournalPage(void);
+extern void func_UsnJournalWait(void);
+extern void func_UsnJournalMetadata(void);
+extern void func_StreamAfterChange(void);
 
 const struct test winetest_testlist[] =
 {
@@ -38,6 +53,7 @@ const struct test winetest_testlist[] =
     { "FullBaseGrowth", func_FullBaseGrowth },
     { "FreeClusters", func_FreeClusters },
     { "DismountWrite", func_DismountWrite },
+    { "DismountRemountWrite", func_DismountRemountWrite },
     { "SurpriseRemovalWrite", func_SurpriseRemovalWrite },
     { "ConcurrentIo", func_ConcurrentIo },
     { "CreateRace", func_CreateRace },
@@ -47,13 +63,27 @@ const struct test winetest_testlist[] =
     { "UnalignedWriteThrough", func_UnalignedWriteThrough },
     { "CreateSecurity", func_CreateSecurity },
     { "DeleteAfterChange", func_DeleteAfterChange },
+    { "RenameTarget", func_RenameTarget },
     { "AppendWrite", func_AppendWrite },
     { "CachedParentName", func_CachedParentName },
     { "ColdDirectory", func_ColdDirectory },
+    { "ControlDevice", func_ControlDevice },
     { "OverwriteFlush", func_OverwriteFlush },
     { "SparseWriteGrowth", func_SparseWriteGrowth },
+    { "SparseVolumeFlag", func_SparseVolumeFlag },
     { "WriteTime", func_WriteTime },
     { "DirectoryTime", func_DirectoryTime },
     { "ArchiveAttribute", func_ArchiveAttribute },
+    { "ShortNameDelete", func_ShortNameDelete },
+    { "ShortNameReplace", func_ShortNameReplace },
+    { "ShortNameReuse", func_ShortNameReuse },
+    { "UsnJournalLifecycle", func_UsnJournalLifecycle },
+    { "UsnJournalMapped", func_UsnJournalMapped },
+    { "UsnJournalRecords", func_UsnJournalRecords },
+    { "UsnJournalFileData", func_UsnJournalFileData },
+    { "UsnJournalPage", func_UsnJournalPage },
+    { "UsnJournalWait", func_UsnJournalWait },
+    { "UsnJournalMetadata", func_UsnJournalMetadata },
+    { "StreamAfterChange", func_StreamAfterChange },
     { 0, 0 }
 };

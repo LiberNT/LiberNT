@@ -172,6 +172,15 @@ HalpRecordPciMaxGsi(
     );
 
 NTHALAPI
+VOID
+NTAPI
+HalpSetAcpiInterruptShape(
+    _In_ ULONG Gsi,
+    _In_ UCHAR Polarity,
+    _In_ UCHAR TriggerMode
+    );
+
+NTHALAPI
 BOOLEAN
 NTAPI
 HalIsPciMsiSupported(

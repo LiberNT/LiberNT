@@ -6,6 +6,7 @@ list(APPEND SOURCE
     ClassList.c
     CloseThemeData.c
     ColorPreference.c
+    DarkModeSubApp.c
     DrawThemeParentBackground.c
     DrawThemeParentBackgroundEx.c
     FrameMica.c

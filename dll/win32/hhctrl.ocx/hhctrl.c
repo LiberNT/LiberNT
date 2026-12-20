@@ -342,7 +342,7 @@ HWND WINAPI HtmlHelpW(HWND caller, LPCWSTR filename, UINT command, DWORD_PTR dat
         if (!info)
         {
             info = calloc(1, sizeof(HHInfo));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!info)
                 RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -570,7 +570,7 @@ int WINAPI doWinMain(HINSTANCE hInstance, LPSTR szCmdLine)
 
     buflen = MultiByteToWideChar(CP_ACP, 0, szCmdLine, len, NULL, 0) + 1;
     filename = malloc(buflen * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!filename)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

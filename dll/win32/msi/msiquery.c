@@ -35,7 +35,7 @@
 
 #include "msipriv.h"
 #include "query.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "winemsi_s.h"
 #else
 #include "winemsi.h"
@@ -150,7 +150,7 @@ UINT WINAPIV MSI_OpenQuery( MSIDATABASE *db, MSIQUERY **view, LPCWSTR fmt, ... )
     {
         va_list va;
         query = malloc(size * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!query)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -219,7 +219,7 @@ MSIRECORD * WINAPIV MSI_QueryGetRecord( MSIDATABASE *db, LPCWSTR fmt, ... )
     {
         va_list va;
         query = malloc(size * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!query)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -791,7 +791,7 @@ MSIDBERROR WINAPI MsiViewGetErrorW( MSIHANDLE handle, WCHAR *buffer, DWORD *bufl
         MSIHANDLE remote;
 
         if (!(remote = msi_get_remote(handle)))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             return rpc_handle ? MSIDBERROR_FUNCTIONERROR : MSIDBERROR_INVALIDARG;
 #else
             return MSIDBERROR_INVALIDARG;
@@ -825,7 +825,7 @@ MSIDBERROR WINAPI MsiViewGetErrorW( MSIHANDLE handle, WCHAR *buffer, DWORD *bufl
     if (msi_strncpyW(column, -1, buffer, buflen) == ERROR_MORE_DATA)
         r = MSIDBERROR_MOREDATA;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (buffer) query->view->error = MSIDBERROR_NOERROR;
 #endif
     msiobj_release( &query->hdr );
@@ -849,7 +849,7 @@ MSIDBERROR WINAPI MsiViewGetErrorA( MSIHANDLE handle, char *buffer, DWORD *bufle
         MSIHANDLE remote;
 
         if (!(remote = msi_get_remote(handle)))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             return rpc_handle ? MSIDBERROR_FUNCTIONERROR : MSIDBERROR_INVALIDARG;
 #else
             return MSIDBERROR_INVALIDARG;
@@ -883,7 +883,7 @@ MSIDBERROR WINAPI MsiViewGetErrorA( MSIHANDLE handle, char *buffer, DWORD *bufle
     if (msi_strncpyWtoA(column, -1, buffer, buflen, FALSE) == ERROR_MORE_DATA)
         r = MSIDBERROR_MOREDATA;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (buffer) query->view->error = MSIDBERROR_NOERROR;
 #endif
     msiobj_release( &query->hdr );
@@ -970,7 +970,7 @@ UINT WINAPI MsiDatabaseApplyTransformA( MSIHANDLE hdb, const char *transform, in
 UINT WINAPI MsiDatabaseGenerateTransformA( MSIHANDLE hdb, MSIHANDLE hdbref, const char *szTransformFile,
                                            int iReserved1, int iReserved2 )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     MSIDATABASE *db, *ref;
 
     if (!(db = msihandle2msiinfo( hdb, MSIHANDLETYPE_DATABASE )))
@@ -987,7 +987,7 @@ UINT WINAPI MsiDatabaseGenerateTransformA( MSIHANDLE hdb, MSIHANDLE hdbref, cons
 UINT WINAPI MsiDatabaseGenerateTransformW( MSIHANDLE hdb, MSIHANDLE hdbref, const WCHAR *szTransformFile,
                                            int iReserved1, int iReserved2 )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     MSIDATABASE *db, *ref;
 
     if (!(db = msihandle2msiinfo( hdb, MSIHANDLETYPE_DATABASE )))
@@ -1039,7 +1039,7 @@ UINT WINAPI MsiDatabaseCommit( MSIHANDLE hdb )
 
     /* FIXME: unlock the database */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (r == ERROR_SUCCESS && !db->memory_only)
     {
         free( db->deletefile );
@@ -1292,7 +1292,7 @@ UINT __cdecl s_remote_ViewGetColumnInfo(MSIHANDLE view, MSICOLINFO info, struct 
 
 MSIDBERROR __cdecl s_remote_ViewGetError(MSIHANDLE view, LPWSTR *column)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD size = 0;
 
     MsiViewGetErrorW(view, NULL, &size);

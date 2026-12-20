@@ -126,7 +126,7 @@ endif()
 
 set(MESA_WORK_DIR "${CMAKE_CURRENT_BINARY_DIR}/mesa-source")
 set(MESA_BINARY_DIR "${MESA_WORK_DIR}/cmake-build")
-set(MESA_SDK_LIBDIR "${MESA_WORK_DIR}/reactos-sdk-lib")
+set(MESA_SDK_LIBDIR "${MESA_WORK_DIR}/libernt-sdk-lib")
 
 set(_mesa_sdk_targets
     msvcrtex libucrtbase libmsvcrt libkernel32 libntdll ucrtoldnames libuser32 libgdi32
@@ -137,7 +137,7 @@ elseif(ARCH STREQUAL "arm64")
     list(APPEND _mesa_sdk_targets setjmp loadconfig)
 endif()
 list(APPEND _mesa_support_targets vkd3d_shader_core)
-export_sdk_libraries(mesa_reactos_sdk_libs "${MESA_SDK_LIBDIR}"
+export_sdk_libraries(mesa_libernt_sdk_libs "${MESA_SDK_LIBDIR}"
     LIBRARIES ${_mesa_sdk_targets}
     DEPENDS ${_mesa_sdk_targets} ucrtoldnames_target ${_mesa_support_targets})
 
@@ -262,7 +262,7 @@ ExternalProject_Add(mesa_gallium_build
     BUILD_BYPRODUCTS ${_mesa_build_byproducts}
     USES_TERMINAL_CONFIGURE TRUE
     USES_TERMINAL_BUILD TRUE)
-ExternalProject_Add_StepDependencies(mesa_gallium_build configure mesa_reactos_sdk_libs)
+ExternalProject_Add_StepDependencies(mesa_gallium_build configure mesa_libernt_sdk_libs)
 if(_mesa_d3d12_headers_target)
     ExternalProject_Add_StepDependencies(mesa_gallium_build configure ${_mesa_d3d12_headers_target})
 endif()
@@ -321,7 +321,7 @@ if(ARCH STREQUAL "riscv64" AND ENABLE_FELIX86)
         INSTALL_COMMAND ""
         USES_TERMINAL_CONFIGURE TRUE
         USES_TERMINAL_BUILD TRUE)
-    ExternalProject_Add_StepDependencies(mesa_host_build configure mesa_reactos_sdk_libs)
+    ExternalProject_Add_StepDependencies(mesa_host_build configure mesa_libernt_sdk_libs)
 endif()
 
 function(mesa_stage_dll _target _dll _stage_dir)
