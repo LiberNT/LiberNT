@@ -1,0 +1,355 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test what cmd.exe reports for copy, move and mklink
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "precomp.h"
+#include <strsafe.h>
+
+#define FILEOPS_OUTPUT_SIZE 4096
+
+static CHAR WorkDir[MAX_PATH];
+static CHAR LogDir[MAX_PATH];
+
+typedef struct _CMD_RESULT
+{
+    CHAR Out[FILEOPS_OUTPUT_SIZE];
+    CHAR Err[FILEOPS_OUTPUT_SIZE];
+    DWORD Exit;
+} CMD_RESULT, *PCMD_RESULT;
+
+static VOID
+WriteText(PCSTR Name, PCSTR Text)
+{
+    CHAR Path[MAX_PATH];
+    HANDLE File;
+    DWORD Written = 0;
+
+    StringCbPrintfA(Path, sizeof(Path), "%s\\%s", WorkDir, Name);
+    File = CreateFileA(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "CreateFileA(%s) failed with %lu\n", Path, GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+    ok(WriteFile(File, Text, lstrlenA(Text), &Written, NULL), "WriteFile(%s) failed with %lu\n", Path, GetLastError());
+    CloseHandle(File);
+}
+
+static VOID
+MakeDir(PCSTR Name)
+{
+    CHAR Path[MAX_PATH];
+
+    StringCbPrintfA(Path, sizeof(Path), "%s\\%s", WorkDir, Name);
+    ok(CreateDirectoryA(Path, NULL), "CreateDirectoryA(%s) failed with %lu\n", Path, GetLastError());
+}
+
+static DWORD
+Attributes(PCSTR Name)
+{
+    CHAR Path[MAX_PATH];
+
+    StringCbPrintfA(Path, sizeof(Path), "%s\\%s", WorkDir, Name);
+    return GetFileAttributesA(Path);
+}
+
+static BOOL
+Exists(PCSTR Name)
+{
+    return Attributes(Name) != INVALID_FILE_ATTRIBUTES;
+}
+
+static VOID
+ReadText(PCSTR Path, PSTR Buffer, DWORD Size)
+{
+    HANDLE File;
+    DWORD Got = 0;
+
+    Buffer[0] = ANSI_NULL;
+    File = CreateFileA(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "CreateFileA(%s) failed with %lu\n", Path, GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+    if (ReadFile(File, Buffer, Size - 1, &Got, NULL))
+        Buffer[Got] = ANSI_NULL;
+    CloseHandle(File);
+}
+
+static VOID
+RemoveTree(PCSTR Path)
+{
+    CHAR Pattern[MAX_PATH], Child[MAX_PATH];
+    WIN32_FIND_DATAA Data;
+    HANDLE Find;
+
+    StringCbPrintfA(Pattern, sizeof(Pattern), "%s\\*", Path);
+    Find = FindFirstFileA(Pattern, &Data);
+    if (Find != INVALID_HANDLE_VALUE)
+    {
+        do
+        {
+            if (!strcmp(Data.cFileName, ".") || !strcmp(Data.cFileName, ".."))
+                continue;
+            StringCbPrintfA(Child, sizeof(Child), "%s\\%s", Path, Data.cFileName);
+            SetFileAttributesA(Child, FILE_ATTRIBUTE_NORMAL);
+            if (!(Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                DeleteFileA(Child);
+            else if (Data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+                RemoveDirectoryA(Child);
+            else
+                RemoveTree(Child);
+        } while (FindNextFileA(Find, &Data));
+        FindClose(Find);
+    }
+    RemoveDirectoryA(Path);
+}
+
+static BOOL
+RunCmd(PCSTR Command, PCSTR Input, PCMD_RESULT Result)
+{
+    SECURITY_ATTRIBUTES Inherit = { sizeof(Inherit), NULL, TRUE };
+    STARTUPINFOA Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    CHAR System[MAX_PATH], CommandLine[MAX_PATH * 4], InPath[MAX_PATH], OutPath[MAX_PATH], ErrPath[MAX_PATH];
+    HANDLE In, Out, Err;
+    DWORD Written = 0;
+    BOOL Created;
+
+    Result->Out[0] = Result->Err[0] = ANSI_NULL;
+    Result->Exit = 0xdeadbeef;
+    StringCbPrintfA(InPath, sizeof(InPath), "%s\\in.txt", LogDir);
+    StringCbPrintfA(OutPath, sizeof(OutPath), "%s\\out.txt", LogDir);
+    StringCbPrintfA(ErrPath, sizeof(ErrPath), "%s\\err.txt", LogDir);
+
+    In = CreateFileA(InPath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, &Inherit, CREATE_ALWAYS, 0, NULL);
+    Out = CreateFileA(OutPath, GENERIC_WRITE, FILE_SHARE_READ, &Inherit, CREATE_ALWAYS, 0, NULL);
+    Err = CreateFileA(ErrPath, GENERIC_WRITE, FILE_SHARE_READ, &Inherit, CREATE_ALWAYS, 0, NULL);
+    ok(In != INVALID_HANDLE_VALUE && Out != INVALID_HANDLE_VALUE && Err != INVALID_HANDLE_VALUE,
+       "Cannot create the redirection files: %lu\n", GetLastError());
+    if (In == INVALID_HANDLE_VALUE || Out == INVALID_HANDLE_VALUE || Err == INVALID_HANDLE_VALUE)
+    {
+        if (In != INVALID_HANDLE_VALUE)
+            CloseHandle(In);
+        if (Out != INVALID_HANDLE_VALUE)
+            CloseHandle(Out);
+        if (Err != INVALID_HANDLE_VALUE)
+            CloseHandle(Err);
+        return FALSE;
+    }
+    if (Input)
+        WriteFile(In, Input, lstrlenA(Input), &Written, NULL);
+    SetFilePointer(In, 0, NULL, FILE_BEGIN);
+
+    GetSystemDirectoryA(System, sizeof(System));
+    StringCbPrintfA(CommandLine, sizeof(CommandLine), "\"%s\\cmd.exe\" /d /c %s", System, Command);
+    Startup.dwFlags = STARTF_USESTDHANDLES;
+    Startup.hStdInput = In;
+    Startup.hStdOutput = Out;
+    Startup.hStdError = Err;
+    Created = CreateProcessA(NULL, CommandLine, NULL, NULL, TRUE, 0, NULL, WorkDir, &Startup, &Process);
+    ok(Created, "CreateProcessA(%s) failed with %lu\n", CommandLine, GetLastError());
+    CloseHandle(In);
+    CloseHandle(Out);
+    CloseHandle(Err);
+    if (!Created)
+        return FALSE;
+
+    ok(WaitForSingleObject(Process.hProcess, 30000) == WAIT_OBJECT_0, "%s did not exit\n", Command);
+    GetExitCodeProcess(Process.hProcess, &Result->Exit);
+    CloseHandle(Process.hProcess);
+    CloseHandle(Process.hThread);
+
+    ReadText(OutPath, Result->Out, sizeof(Result->Out));
+    ReadText(ErrPath, Result->Err, sizeof(Result->Err));
+    return TRUE;
+}
+
+#define CheckCmd(c, i, o, e, x) CheckCmd_(__LINE__, c, i, o, e, x)
+static VOID
+CheckCmd_(INT Line, PCSTR Command, PCSTR Input, PCSTR Out, PCSTR Err, DWORD Exit)
+{
+    CMD_RESULT Result;
+
+    if (!RunCmd(Command, Input, &Result))
+        return;
+    ok_(__FILE__, Line)(!strcmp(Result.Out, Out), "%s: stdout %s, expected %s\n",
+                        Command, wine_dbgstr_a(Result.Out), wine_dbgstr_a(Out));
+    ok_(__FILE__, Line)(!strcmp(Result.Err, Err), "%s: stderr %s, expected %s\n",
+                        Command, wine_dbgstr_a(Result.Err), wine_dbgstr_a(Err));
+    ok_(__FILE__, Line)(Result.Exit == Exit, "%s: exit code %lu, expected %lu\n", Command, Result.Exit, Exit);
+}
+
+static BOOL
+SetupDirs(PCSTR Name)
+{
+    CHAR Temp[MAX_PATH];
+    DWORD Length;
+
+    Length = GetTempPathA(sizeof(Temp), Temp);
+    ok(Length != 0 && Length < sizeof(Temp), "GetTempPathA returned %lu\n", Length);
+    if (Length == 0 || Length >= sizeof(Temp))
+        return FALSE;
+    StringCbPrintfA(WorkDir, sizeof(WorkDir), "%scmdfo%lx%s", Temp, GetCurrentProcessId(), Name);
+    StringCbPrintfA(LogDir, sizeof(LogDir), "%scmdfo%lx%slog", Temp, GetCurrentProcessId(), Name);
+    RemoveTree(WorkDir);
+    RemoveTree(LogDir);
+    if (!CreateDirectoryA(LogDir, NULL))
+    {
+        ok(FALSE, "CreateDirectoryA(%s) failed with %lu\n", LogDir, GetLastError());
+        return FALSE;
+    }
+    if (!CreateDirectoryA(WorkDir, NULL))
+    {
+        ok(FALSE, "CreateDirectoryA(%s) failed with %lu\n", WorkDir, GetLastError());
+        RemoveDirectoryA(LogDir);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static VOID
+CleanupDirs(VOID)
+{
+    RemoveTree(WorkDir);
+    RemoveTree(LogDir);
+}
+
+START_TEST(move)
+{
+    CHAR Expected[(MAX_PATH + 16) * 11];
+    ULONG Index;
+
+    if (!SetupDirs("m"))
+        return;
+
+    WriteText("a.txt", "a\r\n");
+    CheckCmd("move a.txt b.txt", NULL, "        1 file(s) moved.\r\n", "", 0);
+    ok(!Exists("a.txt") && Exists("b.txt"), "move a.txt b.txt did not rename\n");
+
+    MakeDir("sub");
+    CheckCmd("move b.txt sub", NULL, "        1 file(s) moved.\r\n", "", 0);
+    ok(!Exists("b.txt") && Exists("sub\\b.txt"), "move b.txt sub did not move\n");
+
+    WriteText("x.log", "x\r\n");
+    WriteText("y.log", "y\r\n");
+    StringCbPrintfA(Expected, sizeof(Expected), "%s\\x.log\r\n%s\\y.log\r\n        2 file(s) moved.\r\n", WorkDir, WorkDir);
+    CheckCmd("move *.log sub", NULL, Expected, "", 0);
+    ok(!Exists("x.log") && Exists("sub\\x.log") && Exists("sub\\y.log"), "move *.log sub did not move\n");
+
+    MakeDir("d1");
+    CheckCmd("move d1 d2", NULL, "        1 dir(s) moved.\r\n", "", 0);
+    ok(!Exists("d1") && Exists("d2"), "move d1 d2 did not rename\n");
+
+    CheckCmd("move missing.txt z.txt", NULL, "", "The system cannot find the file specified.\r\n", 1);
+    CheckCmd("move *.none sub", NULL, "", "A duplicate file name exists, or the file\r\ncannot be found.\r\n", 1);
+
+    WriteText("c.txt", "c\r\n");
+    WriteText("e.txt", "e\r\n");
+    CheckCmd("move /Y c.txt e.txt", NULL, "        1 file(s) moved.\r\n", "", 0);
+    ok(!Exists("c.txt") && Exists("e.txt"), "move /Y c.txt e.txt did not replace\n");
+
+    WriteText("c.txt", "c\r\n");
+
+    CheckCmd("move c.txt c.txt", NULL, "        1 file(s) moved.\r\n", "", 0);
+    ok(Exists("c.txt"), "move c.txt c.txt lost the file\n");
+
+    CheckCmd("move", NULL, "", "The syntax of the command is incorrect.\r\n", 1);
+
+    WriteText("z1.txt", "z\r\n");
+    StringCbPrintfA(Expected, sizeof(Expected), "%s\\z1.txt\r\n        1 file(s) moved.\r\n", WorkDir);
+    CheckCmd("move z*.txt sub", NULL, Expected, "", 0);
+    ok(!Exists("z1.txt") && Exists("sub\\z1.txt"), "move z*.txt sub did not move\n");
+
+    MakeDir("d3");
+    CheckCmd("move d3 sub", NULL, "        1 dir(s) moved.\r\n", "", 0);
+    ok(!Exists("d3") && Exists("sub\\d3"), "move d3 sub did not move\n");
+
+    MakeDir("dst");
+    MakeDir("md");
+    WriteText("mf.txt", "m\r\n");
+    StringCbPrintfA(Expected, sizeof(Expected), "%s\\mf.txt\r\n        1 file(s) moved.\r\n", WorkDir);
+    CheckCmd("move m* dst", NULL, Expected, "", 0);
+    ok(Exists("md") && !Exists("mf.txt") && !Exists("dst\\md") && Exists("dst\\mf.txt"), "move m* dst moved the wrong entries\n");
+    CheckCmd("move md* dst", NULL, "", "The filename, directory name, or volume label syntax is incorrect.\r\n", 1);
+    ok(Exists("md") && !Exists("dst\\md"), "move md* dst moved a directory\n");
+
+    WriteText("q1.q", "q\r\n");
+    WriteText("q2.q", "q\r\n");
+    CheckCmd("move *.q single.txt", NULL, "", "Cannot move multiple files to a single file.\r\n", 1);
+    ok(Exists("q1.q") && Exists("q2.q") && !Exists("single.txt"), "move *.q single.txt moved files\n");
+
+    CheckCmd("move c.txt nodir\\x.txt", NULL, "        0 file(s) moved.\r\n", "The system cannot find the path specified.\r\n", 1);
+    ok(Exists("c.txt"), "the failed move lost c.txt\n");
+    MakeDir("d5");
+    CheckCmd("move d5 nodir\\d6", NULL, "        0 dir(s) moved.\r\n", "The system cannot find the path specified.\r\n", 1);
+    ok(Exists("d5"), "the failed move lost d5\n");
+
+    MakeDir("ten");
+    for (Index = 0; Index < 10; Index++)
+    {
+        CHAR Name[16];
+
+        StringCbPrintfA(Name, sizeof(Name), "t%lu.dat", Index);
+        WriteText(Name, "t\r\n");
+    }
+    Expected[0] = ANSI_NULL;
+    for (Index = 0; Index < 10; Index++)
+    {
+        CHAR Line[MAX_PATH + 16];
+
+        StringCbPrintfA(Line, sizeof(Line), "%s\\t%lu.dat\r\n", WorkDir, Index);
+        StringCbCatA(Expected, sizeof(Expected), Line);
+    }
+    StringCbCatA(Expected, sizeof(Expected), "       10 file(s) moved.\r\n");
+    CheckCmd("move t*.dat ten", NULL, Expected, "", 0);
+
+    CleanupDirs();
+}
+
+START_TEST(mklink)
+{
+    CHAR Expected[1024];
+    static const CHAR MklinkUsage[] =
+        "Creates a symbolic link.\r\n"
+        "\r\n"
+        "MKLINK [[/D] | [/H] | [/J]] Link Target\r\n"
+        "\r\n"
+        "        /D      Creates a directory symbolic link.  Default is a file\r\n"
+        "                symbolic link.\r\n"
+        "        /H      Creates a hard link instead of a symbolic link.\r\n"
+        "        /J      Creates a Directory Junction.\r\n"
+        "        Link    Specifies the new symbolic link name.\r\n"
+        "        Target  Specifies the path (relative or absolute) that the new link\r\n"
+        "                refers to.\r\n";
+
+    if (!SetupDirs("k"))
+        return;
+
+    WriteText("a.txt", "a\r\n");
+    MakeDir("src");
+    CheckCmd("mklink /h hl.txt a.txt", NULL, "Hardlink created for hl.txt <<===>> a.txt\r\n", "", 0);
+    ok(Exists("hl.txt"), "mklink /h created no link\n");
+    CheckCmd("mklink /j jdir src", NULL, "Junction created for jdir <<===>> src\r\n", "", 0);
+    ok(Attributes("jdir") != INVALID_FILE_ATTRIBUTES && (Attributes("jdir") & FILE_ATTRIBUTE_REPARSE_POINT),
+       "mklink /j created no junction\n");
+    CheckCmd("mklink sl.txt a.txt", NULL, "symbolic link created for sl.txt <<===>> a.txt\r\n", "", 0);
+    ok(Attributes("sl.txt") != INVALID_FILE_ATTRIBUTES && (Attributes("sl.txt") & FILE_ATTRIBUTE_REPARSE_POINT),
+       "mklink created no symbolic link\n");
+    CheckCmd("mklink /d sd src", NULL, "symbolic link created for sd <<===>> src\r\n", "", 0);
+    ok(Attributes("sd") != INVALID_FILE_ATTRIBUTES && (Attributes("sd") & FILE_ATTRIBUTE_DIRECTORY),
+       "mklink /d created no directory link\n");
+
+    CheckCmd("mklink /h hl.txt a.txt", NULL, "", "Cannot create a file when that file already exists.\r\n", 1);
+    CheckCmd("mklink /h h2.txt missing.txt", NULL, "", "The system cannot find the file specified.\r\n", 1);
+    CheckCmd("mklink", NULL, "", MklinkUsage, 1);
+    StringCbPrintfA(Expected, sizeof(Expected), "The syntax of the command is incorrect.\r\n%s", MklinkUsage);
+    CheckCmd("mklink one.txt", NULL, "", Expected, 1);
+    CheckCmd("mklink \"s p.txt\" a.txt", NULL, "symbolic link created for s p.txt <<===>> a.txt\r\n", "", 0);
+    CheckCmd("mklink /j jx nowhere", NULL, "Junction created for jx <<===>> nowhere\r\n", "", 0);
+    CheckCmd("mklink /H /D hd.txt a.txt", NULL, "Hardlink created for hd.txt <<===>> a.txt\r\n", "", 0);
+    CheckCmd("mklink one.txt two.txt three.txt", NULL, "", "The syntax of the command is incorrect.\r\n", 1);
+    CheckCmd("mklink /z x.txt a.txt", NULL, "", "Invalid switch - \"z\".\r\n", 1);
+
+    CleanupDirs();
+}
