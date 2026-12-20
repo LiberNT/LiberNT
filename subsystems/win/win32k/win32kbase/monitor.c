@@ -999,7 +999,52 @@ W32kMatchDisplayMode(
     return Found;
 }
 
-/* The mode a requested DEVMODE stands for: the registry mode when it names nothing, the current size and position where it leaves them out */
+/* A flagged size, depth or frequency of zero names no mode */
+static
+BOOLEAN
+W32kFlagsZeroSetting(
+    _In_ const DEVMODEW *Mode)
+{
+    return ((Mode->dmFields & DM_PELSWIDTH) && Mode->dmPelsWidth == 0) ||
+           ((Mode->dmFields & DM_PELSHEIGHT) && Mode->dmPelsHeight == 0) ||
+           ((Mode->dmFields & DM_BITSPERPEL) && Mode->dmBitsPerPel == 0) ||
+           ((Mode->dmFields & DM_DISPLAYFREQUENCY) && Mode->dmDisplayFrequency == 0);
+}
+
+/* A requested DEVMODE changes the current mode in the fields it flags */
+static
+VOID
+W32kMergeDisplayMode(
+    _In_ PW32K_DISPLAY_SNAPSHOT Snapshot,
+    _In_ const DEVMODEW *Requested,
+    _Inout_ PDEVMODEW Full)
+{
+    PAGED_CODE();
+
+    W32kCurrentDisplaySettings(Snapshot, Full);
+    if (Requested->dmFields & DM_PELSWIDTH)
+        Full->dmPelsWidth = Requested->dmPelsWidth;
+    if (Requested->dmFields & DM_PELSHEIGHT)
+        Full->dmPelsHeight = Requested->dmPelsHeight;
+    if (Requested->dmFields & DM_BITSPERPEL)
+        Full->dmBitsPerPel = Requested->dmBitsPerPel;
+    if (Requested->dmFields & DM_DISPLAYFREQUENCY)
+        Full->dmDisplayFrequency = Requested->dmDisplayFrequency;
+    if (Requested->dmFields & DM_DISPLAYFLAGS)
+        Full->dmDisplayFlags = Requested->dmDisplayFlags;
+    if (Requested->dmFields & DM_DISPLAYORIENTATION)
+        Full->dmDisplayOrientation = Requested->dmDisplayOrientation;
+    if (Requested->dmFields & DM_POSITION)
+        Full->dmPosition = Requested->dmPosition;
+    if (Requested->dmFields & DM_DISPLAYFIXEDOUTPUT)
+    {
+        Full->dmDisplayFixedOutput = Requested->dmDisplayFixedOutput;
+        Full->dmFields |= DM_DISPLAYFIXEDOUTPUT;
+    }
+    ASSERT((Full->dmFields & W32K_DISPLAY_SETTINGS_FIELDS) == W32K_DISPLAY_SETTINGS_FIELDS);
+}
+
+/* The mode a request stands for: the registry mode without a DEVMODE, else the current mode with the fields the DEVMODE flags */
 static
 BOOLEAN
 W32kFullDisplayMode(
@@ -1011,23 +1056,21 @@ W32kFullDisplayMode(
 
     PAGED_CODE();
 
-    if (Requested != NULL && !W32kIsDetachedMode(Requested) &&
-        (!(Requested->dmFields & DM_BITSPERPEL) || Requested->dmBitsPerPel == 0) &&
-        (!(Requested->dmFields & DM_PELSWIDTH) || Requested->dmPelsWidth == 0) &&
-        (!(Requested->dmFields & DM_PELSHEIGHT) || Requested->dmPelsHeight == 0) &&
-        (!(Requested->dmFields & DM_DISPLAYFREQUENCY) || Requested->dmDisplayFrequency == 0))
-        Requested = NULL;
-
     W32kInitDisplayMode(Snapshot->Pdev, Full);
     if (Requested != NULL)
     {
-        RtlCopyMemory(&Full->dmFields, &Requested->dmFields,
-                      FIELD_OFFSET(DEVMODEW, dmICMMethod) - FIELD_OFFSET(DEVMODEW, dmFields));
+        if (W32kIsDetachedMode(Requested))
+        {
+            /* TODO: detaching a display */
+            return FALSE;
+        }
+        if (W32kFlagsZeroSetting(Requested))
+            return FALSE;
+        W32kMergeDisplayMode(Snapshot, Requested, Full);
+        return W32kMatchDisplayMode(Snapshot->Pdev, Full);
     }
-    else if (!W32kRegistryDisplaySettings(Snapshot, Full))
-    {
+    if (!W32kRegistryDisplaySettings(Snapshot, Full))
         return FALSE;
-    }
     if ((Full->dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) != (DM_PELSWIDTH | DM_PELSHEIGHT))
         return FALSE;
     if (W32kIsDetachedMode(Full))
