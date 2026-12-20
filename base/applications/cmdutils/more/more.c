@@ -184,13 +184,16 @@ Show(PCWSTR Text, size_t Length)
     {
         size_t Chunk = MORE_PENDING_LENGTH - PendingLength;
 
+        assert(PendingLength < MORE_PENDING_LENGTH);
         if (Chunk > Length)
             Chunk = Length;
+        else if (Chunk < Length && IS_SURROGATE_PAIR(Text[Chunk - 1], Text[Chunk]))
+            --Chunk;
         wmemcpy(Pending + PendingLength, Text, Chunk);
         PendingLength += Chunk;
         Text += Chunk;
         Length -= Chunk;
-        if (PendingLength == MORE_PENDING_LENGTH)
+        if (Length || PendingLength == MORE_PENDING_LENGTH)
             Flush();
     }
 }

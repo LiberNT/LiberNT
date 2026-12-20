@@ -788,6 +788,48 @@ TestRegistry(VOID)
 }
 
 static VOID
+TestUtf8Boundary(VOID)
+{
+    static const CHAR Suffix[] = "\xf0\x9f\x98\x80\r\n";
+    static WCHAR Text[1 + 16383 + 2];
+    ULONG Index, Prefix, Length;
+
+    if (!SetConsoleCP(CP_UTF8) || !SetConsoleOutputCP(CP_UTF8))
+    {
+        skip("Cannot select UTF-8 in the console: %lu\n", GetLastError());
+        return;
+    }
+    for (Index = 0; Index < 3; ++Index)
+    {
+        DWORD Result;
+        BOOL Ended;
+
+        Prefix = Index == 0 ? 16382 : 16383;
+        Text[0] = 0xfeff;
+        for (Length = 1; Length <= Prefix; ++Length)
+            Text[Length] = L'a';
+        if (Index == 2)
+        {
+            Text[Length - 2] = L'\r';
+            Text[Length - 1] = L'\n';
+        }
+        Text[Length++] = 0xd83d;
+        Text[Length++] = 0xde00;
+        if (!MakeData(L"pair.txt", Text, Length * sizeof(WCHAR)))
+            return;
+        Ended = RunToolBoundedKeys(L"more.com", L"pair.txt", NULL, L"", &Result);
+        ok(Ended, "UTF-8 case %lu did not end\n", Index);
+        ok(Result == 0, "UTF-8 case %lu returned %lu\n", Index, Result);
+        ok(!Errors[0], "UTF-8 case %lu reported '%s'\n", Index, Errors);
+        ok(OutputLength == Prefix + sizeof(Suffix) - 1 &&
+           strspn(Output, "a") == (Index == 2 ? Prefix - 2 : Prefix) &&
+           (Index != 2 || !memcmp(Output + Prefix - 2, "\r\n", 2)) &&
+           !memcmp(Output + Prefix, Suffix, sizeof(Suffix) - 1),
+           "UTF-8 case %lu wrote %lu bytes at offset %lu\n", Index, OutputLength, Prefix);
+    }
+}
+
+static VOID
 TestCodePages(VOID)
 {
     static const struct
@@ -829,6 +871,7 @@ TestCodePages(VOID)
         Ended = RunToolBoundedKeys(L"more.com", Values[Index].Arguments, NULL, L"", &Result);
         CheckRun(Index, Values[Index].Arguments, Ended, Result, &Tests[Index]);
     }
+    TestUtf8Boundary();
     ok(SetConsoleCP(Input) && SetConsoleOutputCP(Shown), "Cannot restore the console code pages: %lu\n", GetLastError());
 }
 
