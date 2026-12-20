@@ -1,0 +1,114 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Pin sin/cos/tan bit-exact results measured on Windows 11
+ * COPYRIGHT:   Copyright 2026 LiberNT Contributors
+ */
+#include <apitest.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdint.h>
+#include <string.h>
+
+/* Measured on Windows 11 (trigx87probe x276, both arches): inputs strictly
+   below 2^63, where the 32-bit ucrtbase evaluates through the x87 hardware
+   and amd64 through the libm_sse2 reduction. w32 is the WoW64 result, w64
+   the amd64 result; they agree at small magnitudes and diverge once the
+   reduction paths differ. fn: 0=sin 1=cos 2=tan. */
+static const struct { int fn; uint64_t x, w32, w64; } rows[] = {
+    { 0, 0x4059800000000000ULL, 0x3fefd59efec23502ULL, 0x3fefd59efec23502ULL },  /* tsin(1.020000e+02) */
+    { 0, 0x408f400000000000ULL, 0x3fea75cc150a206bULL, 0x3fea75cc150a206bULL },  /* tsin(1.000000e+03) */
+    { 0, 0x40c3880000000000ULL, 0xbfd38f2fa75d9289ULL, 0xbfd38f2fa75d9289ULL },  /* tsin(1.000000e+04) */
+    { 0, 0x40f86a0000000000ULL, 0x3fa24daa9c527e84ULL, 0x3fa24daa9c527e96ULL },  /* tsin(1.000000e+05) */
+    { 0, 0x40fe240c9fbe76c9ULL, 0xbfeff50e60ab53f9ULL, 0xbfeff50e60ab53f9ULL },  /* tsin(1.234568e+05) */
+    { 0, 0x412e848000000000ULL, 0xbfd6664b2568d852ULL, 0xbfd6664b2568d867ULL },  /* tsin(1.000000e+06) */
+    { 0, 0x416312d000000000ULL, 0x3fdaea414a8a327fULL, 0x3fdaea414a8a3352ULL },  /* tsin(1.000000e+07) */
+    { 0, 0x418efe9200000000ULL, 0x3fee5f6e18ebf4baULL, 0x3fee5f6e18ebf5a8ULL },  /* tsin(6.500000e+07) */
+    { 0, 0x4197d78400000000ULL, 0x3fedcffca623a066ULL, 0x3fedcffca623a20bULL },  /* tsin(1.000000e+08) */
+    { 0, 0x41cdcd6500000000ULL, 0x3fe1778cae83ec8fULL, 0x3fe1778cae83c69bULL },  /* tsin(1.000000e+09) */
+    { 0, 0x4270000000000000ULL, 0xbfd9f712287a78c6ULL, 0xbfd9f7122716d5d9ULL },  /* tsin(1.099512e+12) */
+    { 0, 0x430c6bf526340000ULL, 0x3feb76f71e81bc08ULL, 0x3feb76f88136cebaULL },  /* tsin(1.000000e+15) */
+    { 0, 0x4310000000000000ULL, 0x3fdfc4fb2ac30ce0ULL, 0x3fdfc4f5e3aaeddbULL },  /* tsin(1.125900e+15) */
+    { 0, 0x4341c37937e08000ULL, 0x3fe8f3235b3a0b1cULL, 0x3fe8f334432ebba5ULL },  /* tsin(1.000000e+16) */
+    { 0, 0x4376345785d8a000ULL, 0xbfddbcbaa50a1f71ULL, 0xbfddbadc7a119fc8ULL },  /* tsin(1.000000e+17) */
+    { 0, 0x43abc16d674ec800ULL, 0xbfefc526473b316cULL, 0xbfefc66798d05d2eULL },  /* tsin(1.000000e+18) */
+    { 0, 0x43b0000000000000ULL, 0xbfea9b70ee528bb0ULL, 0xbfea94adab06665cULL },  /* tsin(1.152922e+18) */
+    { 0, 0x43c0000000000000ULL, 0x3fed905cf89c97b0ULL, 0x3fed99a2f42e2075ULL },  /* tsin(2.305843e+18) */
+    { 0, 0x43d0000000000000ULL, 0xbfe6a0d53baab39eULL, 0xbfe67e57355f0147ULL },  /* tsin(4.611686e+18) */
+    { 0, 0x43dfffffffffdcd1ULL, 0x3fc6869e0e6ab361ULL, 0x3fc80539fc3bc59cULL },  /* tsin(9.223372e+18) */
+    { 0, 0xc12e848000000000ULL, 0x3fd6664b2568d852ULL, 0x3fd6664b2568d867ULL },  /* tsin(-1.000000e+06) */
+    { 0, 0xc30c6bf526340000ULL, 0xbfeb76f71e81bc08ULL, 0xbfeb76f88136cebaULL },  /* tsin(-1.000000e+15) */
+    { 1, 0x4059800000000000ULL, 0x3fba01854b1e3e18ULL, 0x3fba01854b1e3e18ULL },  /* tcos(1.020000e+02) */
+    { 1, 0x408f400000000000ULL, 0x3fe1ff026793f1bbULL, 0x3fe1ff026793f1bbULL },  /* tcos(1.000000e+03) */
+    { 1, 0x40c3880000000000ULL, 0xbfee780e88ec4409ULL, 0xbfee780e88ec4409ULL },  /* tcos(1.000000e+04) */
+    { 1, 0x40f86a0000000000ULL, 0xbfeffac3841b3da7ULL, 0xbfeffac3841b3da7ULL },  /* tcos(1.000000e+05) */
+    { 1, 0x40fe240c9fbe76c9ULL, 0x3faa74d27c41b241ULL, 0x3faa74d27c41b22aULL },  /* tcos(1.234568e+05) */
+    { 1, 0x412e848000000000ULL, 0x3fedf9df9906d330ULL, 0x3fedf9df9906d32cULL },  /* tcos(1.000000e+06) */
+    { 1, 0x416312d000000000ULL, 0xbfed085be7a8f4d1ULL, 0xbfed085be7a8f4a1ULL },  /* tcos(1.000000e+07) */
+    { 1, 0x418efe9200000000ULL, 0xbfd4261ecc13f30fULL, 0xbfd4261ecc13ed78ULL },  /* tcos(6.500000e+07) */
+    { 1, 0x4197d78400000000ULL, 0xbfd741b388a8c89aULL, 0xbfd741b388a8c02aULL },  /* tcos(1.000000e+08) */
+    { 1, 0x41cdcd6500000000ULL, 0x3feacff8c736297aULL, 0x3feacff8c7364234ULL },  /* tcos(1.000000e+09) */
+    { 1, 0x4270000000000000ULL, 0xbfed3f857764bc9fULL, 0xbfed3f8577b3aa88ULL },  /* tcos(1.099512e+12) */
+    { 1, 0x430c6bf526340000ULL, 0xbfe06c1797415982ULL, 0xbfe06c154609d33eULL },  /* tcos(1.000000e+15) */
+    { 1, 0x4310000000000000ULL, 0x3febc76f8dbebdedULL, 0x3febc7711009e00bULL },  /* tcos(1.125900e+15) */
+    { 1, 0x4341c37937e08000ULL, 0xbfe409a6f094e84bULL, 0xbfe40991e398dbfcULL },  /* tcos(1.000000e+16) */
+    { 1, 0x4376345785d8a000ULL, 0xbfec55fee35960b6ULL, 0xbfec567c5278afcbULL },  /* tcos(1.000000e+17) */
+    { 1, 0x43abc16d674ec800ULL, 0x3fbea1662c6379fbULL, 0x3fbe4da072c0759aULL },  /* tcos(1.000000e+18) */
+    { 1, 0x43b0000000000000ULL, 0xbfe1c72b1b19d2dfULL, 0xbfe1d146047d6947ULL },  /* tcos(1.152922e+18) */
+    { 1, 0x43c0000000000000ULL, 0xbfd87e2a4b65b761ULL, 0xbfd85134001b993fULL },  /* tcos(2.305843e+18) */
+    { 1, 0x43d0000000000000ULL, 0xbfe6a06790cee2a7ULL, 0xbfe6c2b1f820c708ULL },  /* tcos(4.611686e+18) */
+    { 1, 0x43dfffffffffdcd1ULL, 0xbfef80261b4194d5ULL, 0xbfef6e764c3a131bULL },  /* tcos(9.223372e+18) */
+    { 1, 0xc12e848000000000ULL, 0x3fedf9df9906d330ULL, 0x3fedf9df9906d32cULL },  /* tcos(-1.000000e+06) */
+    { 1, 0xc30c6bf526340000ULL, 0xbfe06c1797415982ULL, 0xbfe06c154609d33eULL },  /* tcos(-1.000000e+15) */
+    { 2, 0x4059800000000000ULL, 0x40239601825484efULL, 0x40239601825484efULL },  /* ttan(1.020000e+02) */
+    { 2, 0x408f400000000000ULL, 0x3ff786729f34311aULL, 0x3ff786729f34311aULL },  /* ttan(1.000000e+03) */
+    { 2, 0x40c3880000000000ULL, 0x3fd48aca838ad5c5ULL, 0x3fd48aca838ad5c5ULL },  /* ttan(1.000000e+04) */
+    { 2, 0x40f86a0000000000ULL, 0xbfa250a9d503312aULL, 0xbfa250a9d503313dULL },  /* ttan(1.000000e+05) */
+    { 2, 0x40fe240c9fbe76c9ULL, 0xc03353a85fe8d6c4ULL, 0xc03353a85fe8d6d5ULL },  /* ttan(1.234568e+05) */
+    { 2, 0x412e848000000000ULL, 0xbfd7e9768ab734a6ULL, 0xbfd7e9768ab734c0ULL },  /* ttan(1.000000e+06) */
+    { 2, 0x416312d000000000ULL, 0xbfddaa7d349379abULL, 0xbfddaa7d34937ac4ULL },  /* ttan(1.000000e+07) */
+    { 2, 0x418efe9200000000ULL, 0xc0081e5fa0fa652fULL, 0xc0081e5fa0fa6c9cULL },  /* ttan(6.500000e+07) */
+    { 2, 0x4197d78400000000ULL, 0xc004829e83f48cf5ULL, 0xc004829e83f49589ULL },  /* ttan(1.000000e+08) */
+    { 2, 0x41cdcd6500000000ULL, 0x3fe4d8b249e41c2cULL, 0x3fe4d8b249e3dba7ULL },  /* ttan(1.000000e+09) */
+    { 2, 0x4270000000000000ULL, 0x3fdc68795e2654acULL, 0x3fdc68795c549234ULL },  /* ttan(1.099512e+12) */
+    { 2, 0x430c6bf526340000ULL, 0xbffac230e07a4813ULL, 0xbffac23600a95be4ULL },  /* ttan(1.000000e+15) */
+    { 2, 0x4310000000000000ULL, 0x3fe24c621de0e109ULL, 0x3fe24c5e153a88aeULL },  /* ttan(1.125900e+15) */
+    { 2, 0x4341c37937e08000ULL, 0xbff3ec188d174a3dULL, 0xbff3ec3afb0422e0ULL },  /* ttan(1.000000e+16) */
+    { 2, 0x4376345785d8a000ULL, 0x3fe0ca8f74f6b71cULL, 0x3fe0c93726adf98cULL },  /* ttan(1.000000e+17) */
+    { 2, 0x43abc16d674ec800ULL, 0xc0209865c30750a2ULL, 0xc020c6effbd60ad2ULL },  /* ttan(1.000000e+18) */
+    { 2, 0x43b0000000000000ULL, 0x3ff7f2384a118c87ULL, 0x3ff7de90e3bee983ULL },  /* ttan(1.152922e+18) */
+    { 2, 0x43c0000000000000ULL, 0xc003500d03542322ULL, 0xc00379dc7d2ecda9ULL },  /* ttan(2.305843e+18) */
+    { 2, 0x43d0000000000000ULL, 0x3ff0004d8ca83411ULL, 0x3fef9fe5be664fa7ULL },  /* ttan(4.611686e+18) */
+    { 2, 0x43dfffffffffdcd1ULL, 0xbfc6e20afa69b1f4ULL, 0xbfc87472e0b46db8ULL },  /* ttan(9.223372e+18) */
+    { 2, 0xc12e848000000000ULL, 0x3fd7e9768ab734a6ULL, 0x3fd7e9768ab734c0ULL },  /* ttan(-1.000000e+06) */
+    { 2, 0xc30c6bf526340000ULL, 0x3ffac230e07a4813ULL, 0x3ffac23600a95be4ULL },  /* ttan(-1.000000e+15) */
+};
+
+START_TEST(trig_x87)
+{
+    size_t i;
+    int failures = 0;
+    for (i = 0; i < sizeof(rows)/sizeof(rows[0]); i++)
+    {
+        double x, r;
+        uint64_t rb, expect;
+        memcpy(&x, &rows[i].x, 8);
+        if (rows[i].fn == 0) r = sin(x);
+        else if (rows[i].fn == 1) r = cos(x);
+        else r = tan(x);
+        memcpy(&rb, &r, 8);
+#ifdef _M_IX86
+        expect = rows[i].w32;
+#else
+        expect = rows[i].w64;
+#endif
+        if (rb != expect)
+        {
+            printf("trig_x87 row %u fn=%d x=%016llx: got %016llx expect %016llx\n",
+                   (unsigned)i, rows[i].fn, (unsigned long long)rows[i].x,
+                   (unsigned long long)rb, (unsigned long long)expect);
+            failures++;
+        }
+    }
+    ok(failures == 0, "trig_x87 bit-exact rows: %d failures\n", failures);
+}

@@ -24,6 +24,7 @@ list(APPEND SOURCE
     fenv_rounding.c
     math_edge.c
     fpflags.c
+    trig_x87.c
     startup_command_line.c
     startup_argv_config.c
     startup_environment.c
