@@ -237,3 +237,89 @@ cleanup:
     FwpmEngineClose0(Other);
     ok(FwpmEngineClose0(Engine) == ERROR_SUCCESS, "close\n");
 }
+
+START_TEST(FilterEnum)
+{
+    FWPM_FILTER_ENUM_TEMPLATE0 Template = { 0 };
+    FWPM_SESSION0 Session = { 0 };
+    FWPM_FILTER0 **Entries;
+    UINT64 Ids[3] = { 0 };
+    HANDLE Engine, Enum, Blocks = NULL;
+    UINT32 Count, Index;
+    DWORD Error;
+    ULONG Found = 0;
+
+    Session.flags = FWPM_SESSION_FLAG_DYNAMIC;
+    Error = FwpmEngineOpen0(NULL, RPC_C_AUTHN_WINNT, NULL, &Session, &Engine);
+    ok(!Error, "open: %lx\n", Error);
+    if (Error)
+        return;
+    AddObjects(Engine, Ids);
+    Template.providerKey = (GUID *)&ProviderKey;
+    Template.layerKey = FWPM_LAYER_ALE_AUTH_CONNECT_V4;
+    Template.enumType = FWP_FILTER_ENUM_FULLY_CONTAINED;
+    Template.actionMask = 0xffffffff;
+    Error = FwpmFilterCreateEnumHandle0(Engine, &Template, &Enum);
+    ok(!Error && Enum != NULL, "create: %lx\n", Error);
+    if (Error || !Enum)
+        goto cleanup;
+
+    Template.actionMask = FWP_ACTION_BLOCK ^ FWP_ACTION_FLAG_TERMINATING;
+    Error = FwpmFilterCreateEnumHandle0(Engine, &Template, &Blocks);
+    ok(!Error && Blocks != NULL, "create block filter view: %lx\n", Error);
+    ok(!FwpmFilterDeleteByKey0(Engine, &Filter2Key), "delete after snapshot\n");
+    for (Index = 0; Index < 3; Index++)
+    {
+        Count = 0;
+        Entries = NULL;
+        Error = FwpmFilterEnum0(Engine, Enum, 1, &Entries, &Count);
+        ok(!Error && Count == 1 && Entries && Entries[0], "page %u: %lx count %u\n", Index, Error, Count);
+        if (!Error && Count == 1 && Entries && Entries[0])
+        {
+            FWPM_FILTER0 *Filter = Entries[0];
+            UINT32 Which;
+
+            for (Which = 0; Which < ARRAYSIZE(Ids); Which++)
+                if (Filter->filterId == Ids[Which])
+                    break;
+            ok(Which < ARRAYSIZE(Ids), "unexpected ID %I64u\n", Filter->filterId);
+            if (Which < ARRAYSIZE(Ids))
+            {
+                Found |= 1u << Which;
+                ok(Filter->displayData.name && Filter->displayData.name[0] == L'F' &&
+                   Filter->displayData.name[1] == L'1' + Which, "name for filter %u\n", Which);
+                ok(IsEqualGUID(&Filter->subLayerKey, &SubLayerKey), "sublayer for filter %u\n", Which);
+                ok(Filter->providerKey && IsEqualGUID(Filter->providerKey, &ProviderKey), "provider for filter %u\n", Which);
+            }
+        }
+        if (Entries)
+            FwpmFreeMemory0((void **)&Entries);
+    }
+    ok(Found == 7, "snapshot mask %lx\n", Found);
+    Count = 1;
+    Entries = NULL;
+    Error = FwpmFilterEnum0(Engine, Enum, 4, &Entries, &Count);
+    ok(!Error && !Count, "exhausted: %lx count %u\n", Error, Count);
+    if (Entries)
+        FwpmFreeMemory0((void **)&Entries);
+    ok(!FwpmFilterDestroyEnumHandle0(Engine, Enum), "destroy\n");
+
+    if (Blocks)
+    {
+        Entries = NULL;
+        Count = 0;
+        Error = FwpmFilterEnum0(Engine, Blocks, 10, &Entries, &Count);
+        ok(!Error && Count == 2 && Entries, "block filters: %lx count %u\n", Error, Count);
+        if (!Error && Count == 2 && Entries)
+        {
+            ok(Entries[0]->action.type == FWP_ACTION_BLOCK && Entries[1]->action.type == FWP_ACTION_BLOCK,
+               "actions %x %x\n", Entries[0]->action.type, Entries[1]->action.type);
+            ok(Entries[0]->filterId != Entries[1]->filterId, "duplicate filter\n");
+        }
+        if (Entries)
+            FwpmFreeMemory0((void **)&Entries);
+        ok(!FwpmFilterDestroyEnumHandle0(Engine, Blocks), "destroy second view\n");
+    }
+cleanup:
+    ok(!FwpmEngineClose0(Engine), "close\n");
+}

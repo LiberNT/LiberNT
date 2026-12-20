@@ -778,11 +778,38 @@ FwpmFilterCreateEnumHandle0(
     _In_opt_ const FWPM_FILTER_ENUM_TEMPLATE0 *enumTemplate,
     _Out_ HANDLE *enumHandle)
 {
-    UNREFERENCED_PARAMETER(engineHandle);
-    UNREFERENCED_PARAMETER(enumTemplate);
+    WFP_IOCTL_FILTER_TEMPLATE Input = { 0 };
+    ULONG Id;
+    DWORD Error;
 
+    if (!enumHandle)
+        return ERROR_INVALID_PARAMETER;
     *enumHandle = NULL;
-    return RPC_S_CANNOT_SUPPORT;
+    if (enumTemplate)
+    {
+        if (enumTemplate->providerContextTemplate || enumTemplate->numFilterConditions ||
+            (enumTemplate->flags & (FWP_FILTER_ENUM_FLAG_SORTED | FWP_FILTER_ENUM_FLAG_BEST_TERMINATING_MATCH)))
+            return RPC_S_CANNOT_SUPPORT;
+        if (enumTemplate->providerKey)
+        {
+            Input.HasProvider = TRUE;
+            Input.Provider = *enumTemplate->providerKey;
+        }
+        if (enumTemplate->calloutKey)
+        {
+            Input.HasCallout = TRUE;
+            Input.Callout = *enumTemplate->calloutKey;
+        }
+        Input.Layer = enumTemplate->layerKey;
+        Input.ActionMask = enumTemplate->actionMask;
+        Input.Type = enumTemplate->enumType;
+        Input.Flags = enumTemplate->flags;
+    }
+
+    Error = WfpControl(engineHandle, IOCTL_WFP_FILTER_ENUM_CREATE, &Input, enumTemplate ? sizeof(Input) : 0, &Id, sizeof(Id));
+    if (!Error)
+        *enumHandle = ULongToHandle(Id);
+    return Error;
 }
 
 DWORD
@@ -791,10 +818,67 @@ FwpmFilterDestroyEnumHandle0(
     _In_ HANDLE engineHandle,
     _Inout_ HANDLE enumHandle)
 {
-    UNREFERENCED_PARAMETER(engineHandle);
-    UNREFERENCED_PARAMETER(enumHandle);
+    ULONG Id = HandleToULong(enumHandle);
 
-    return RPC_S_CANNOT_SUPPORT;
+    if (!Id || ULongToHandle(Id) != enumHandle)
+        return ERROR_INVALID_HANDLE;
+    return WfpControl(engineHandle, IOCTL_WFP_FILTER_ENUM_DESTROY, &Id, sizeof(Id), NULL, 0);
+}
+
+static
+DWORD
+WfpExpandFilterPage(
+    _In_ const WFP_IOCTL_BLOCK *Block,
+    _Out_ FWPM_FILTER0 ***Entries)
+{
+    const ULONG Header = FIELD_OFFSET(WFP_IOCTL_BLOCK, Data);
+    const WFP_FILTER_RESULT *Result;
+    const UCHAR *Data = (const UCHAR *)Block->Data;
+    FWPM_FILTER0 **Array;
+    ULONG Size, Index, Offset = 0, Start, Total, Remaining;
+    DWORD Error;
+
+    if (Block->Size < Header || Block->Count > (MAXULONG - (sizeof(UINT64) - 1)) / sizeof(*Array))
+        return ERROR_INVALID_DATA;
+    Remaining = Block->Size - Header;
+    Start = (Block->Count * sizeof(*Array) + sizeof(UINT64) - 1) & ~(sizeof(UINT64) - 1);
+    Total = Start;
+    for (Index = 0; Index < Block->Count; Index++)
+    {
+        Result = (const WFP_FILTER_RESULT *)(Data + Offset);
+        Error = WfpExpandFilter(Result, Remaining, NULL, &Size);
+        if (Error)
+            return Error;
+        if (Size > MAXULONG - Total)
+            return ERROR_ARITHMETIC_OVERFLOW;
+        Total += Size;
+        Offset += Result->Size;
+        Remaining -= Result->Size;
+    }
+    if (Remaining)
+        return ERROR_INVALID_DATA;
+    if (!Block->Count)
+        return ERROR_SUCCESS;
+
+    Array = (FWPM_FILTER0 **)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Total);
+    if (!Array)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Offset = 0;
+    for (Index = 0; Index < Block->Count; Index++)
+    {
+        Array[Index] = (FWPM_FILTER0 *)((PUCHAR)Array + Start);
+        Result = (const WFP_FILTER_RESULT *)(Data + Offset);
+        Error = WfpExpandFilter(Result, Block->Size - Header - Offset, Array[Index], &Size);
+        if (Error)
+        {
+            HeapFree(GetProcessHeap(), 0, Array);
+            return Error;
+        }
+        Start += Size;
+        Offset += Result->Size;
+    }
+    *Entries = Array;
+    return ERROR_SUCCESS;
 }
 
 DWORD
@@ -806,13 +890,26 @@ FwpmFilterEnum0(
     _Outptr_ FWPM_FILTER0 ***entries,
     _Out_ UINT32 *numEntriesReturned)
 {
-    UNREFERENCED_PARAMETER(engineHandle);
-    UNREFERENCED_PARAMETER(enumHandle);
-    UNREFERENCED_PARAMETER(numEntriesRequested);
+    WFP_IOCTL_ENUM_PAGE Page;
+    PWFP_IOCTL_BLOCK Block;
+    DWORD Error;
 
+    if (!entries || !numEntriesReturned)
+        return ERROR_INVALID_PARAMETER;
     *entries = NULL;
     *numEntriesReturned = 0;
-    return RPC_S_CANNOT_SUPPORT;
+    Page.Id = HandleToULong(enumHandle);
+    if (!Page.Id || ULongToHandle(Page.Id) != enumHandle)
+        return ERROR_INVALID_HANDLE;
+    Page.Requested = numEntriesRequested;
+    Error = WfpQueryBlock(engineHandle, IOCTL_WFP_FILTER_ENUM_PAGE, &Page, sizeof(Page), &Block);
+    if (Error)
+        return Error;
+    Error = Block->Count <= numEntriesRequested ? WfpExpandFilterPage(Block, entries) : ERROR_INVALID_DATA;
+    if (!Error)
+        *numEntriesReturned = Block->Count;
+    HeapFree(GetProcessHeap(), 0, Block);
+    return Error;
 }
 
 DWORD

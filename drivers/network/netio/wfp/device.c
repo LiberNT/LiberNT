@@ -13,9 +13,22 @@
 typedef struct _WFP_FILE
 {
     FAST_MUTEX Lock;
+    LIST_ENTRY Enumerators;
     HANDLE Session;
     volatile LONG ReportsState;
 } WFP_FILE, *PWFP_FILE;
+
+typedef struct _WFP_FILTER_SNAPSHOT
+{
+    LIST_ENTRY Link;
+    ULONG Id;
+    ULONG Next;
+    ULONG Length;
+    UINT64 Records[ANYSIZE_ARRAY];
+} WFP_FILTER_SNAPSHOT, *PWFP_FILTER_SNAPSHOT;
+
+static LONG WfpNextSnapshot;
+C_ASSERT(FIELD_OFFSET(WFP_FILTER_SNAPSHOT, Records) % sizeof(UINT64) == 0);
 
 static
 NTSTATUS
@@ -109,6 +122,157 @@ WfpReturnFilter(
 }
 
 static
+PWFP_FILTER_SNAPSHOT
+WfpFindSnapshot(
+    _In_ PWFP_FILE File,
+    _In_ ULONG Id)
+{
+    PLIST_ENTRY Entry;
+
+    ASSERT(File->Lock.Owner == KeGetCurrentThread());
+    for (Entry = File->Enumerators.Flink; Entry != &File->Enumerators; Entry = Entry->Flink)
+    {
+        PWFP_FILTER_SNAPSHOT Snapshot = CONTAINING_RECORD(Entry, WFP_FILTER_SNAPSHOT, Link);
+
+        if (Snapshot->Id == Id)
+            return Snapshot;
+    }
+    return NULL;
+}
+
+static
+NTSTATUS
+WfpCreateSnapshot(
+    _In_ PWFP_FILE File,
+    _In_reads_bytes_opt_(InputLength) PWFP_IOCTL_FILTER_TEMPLATE Input,
+    _In_ ULONG InputLength,
+    _Out_ PULONG Id)
+{
+    const ULONG Header = FIELD_OFFSET(WFP_FILTER_SNAPSHOT, Records);
+    FWPM_FILTER_ENUM_TEMPLATE0 Template = { 0 };
+    PWFP_FILTER_SNAPSHOT Snapshot;
+    FWPM_FILTER0 **Filters;
+    UINT32 Count, Index;
+    ULONG Size, Length = 0;
+    NTSTATUS Status;
+    PUCHAR Cursor;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(File->Lock.Owner == KeGetCurrentThread());
+    if (InputLength)
+    {
+        if (InputLength != sizeof(*Input) || Input->HasProvider > 1 || Input->HasCallout > 1 ||
+            Input->Type >= FWP_FILTER_ENUM_TYPE_MAX)
+            return STATUS_INVALID_PARAMETER;
+        if (Input->Flags & ~(FWP_FILTER_ENUM_FLAG_BOOTTIME_ONLY | FWP_FILTER_ENUM_FLAG_INCLUDE_BOOTTIME |
+                             FWP_FILTER_ENUM_FLAG_INCLUDE_DISABLED))
+            return STATUS_NOT_SUPPORTED;
+        Template.providerKey = Input->HasProvider ? &Input->Provider : NULL;
+        Template.layerKey = Input->Layer;
+        Template.enumType = Input->Type;
+        Template.flags = Input->Flags;
+        Template.actionMask = Input->ActionMask;
+        Template.calloutKey = Input->HasCallout ? &Input->Callout : NULL;
+    }
+
+    Status = WfpSnapshotFilters(File->Session, InputLength ? &Template : NULL, &Filters, &Count);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT(!Count || Filters);
+    for (Index = 0; Index < Count; Index++)
+    {
+        Status = WfpPackFilterResult(Filters[Index], NULL, MAXULONG - Header - Length, &Size);
+        if (!NT_SUCCESS(Status))
+            goto cleanup;
+        Length += Size;
+    }
+    Snapshot = ExAllocatePoolWithQuotaTag(PagedPool | POOL_QUOTA_FAIL_INSTEAD_OF_RAISE, Header + Length, WFP_TAG);
+    if (!Snapshot)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto cleanup;
+    }
+    Snapshot->Length = Length;
+    Snapshot->Next = 0;
+    Cursor = (PUCHAR)Snapshot->Records;
+    for (Index = 0; Index < Count; Index++)
+    {
+        Status = WfpPackFilterResult(Filters[Index], NULL, Length, &Size);
+        if (NT_SUCCESS(Status))
+            Status = WfpPackFilterResult(Filters[Index], (PWFP_FILTER_RESULT)Cursor, Size, &Size);
+        if (!NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(Snapshot, WFP_TAG);
+            goto cleanup;
+        }
+        ASSERT(Size <= Length);
+        Cursor += Size;
+        Length -= Size;
+    }
+    ASSERT(Length == 0);
+
+    /* Only the file can resolve this number. Never send a kernel address. */
+    do
+    {
+        Snapshot->Id = (ULONG)InterlockedIncrement(&WfpNextSnapshot);
+    } while (!Snapshot->Id || WfpFindSnapshot(File, Snapshot->Id));
+    InsertTailList(&File->Enumerators, &Snapshot->Link);
+    *Id = Snapshot->Id;
+cleanup:
+    FwpmFreeMemory0((PVOID *)&Filters);
+    return Status;
+}
+
+static
+NTSTATUS
+WfpReadSnapshot(
+    _In_ PWFP_FILE File,
+    _In_ const WFP_IOCTL_ENUM_PAGE *Page,
+    _Out_writes_bytes_(Capacity) PWFP_IOCTL_BLOCK Block,
+    _In_ ULONG Capacity,
+    _Out_ PULONG_PTR Information)
+{
+    const ULONG Header = FIELD_OFFSET(WFP_IOCTL_BLOCK, Data);
+    PWFP_FILTER_SNAPSHOT Snapshot;
+    ULONG End, Size, Count = 0;
+    PUCHAR Data;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(File->Lock.Owner == KeGetCurrentThread());
+    if (Capacity < Header)
+        return STATUS_BUFFER_TOO_SMALL;
+    Snapshot = WfpFindSnapshot(File, Page->Id);
+    if (!Snapshot)
+        return STATUS_INVALID_HANDLE;
+    ASSERT(Snapshot->Next <= Snapshot->Length);
+    Data = (PUCHAR)Snapshot->Records;
+    End = Snapshot->Next;
+    while (End < Snapshot->Length && Count < Page->Requested)
+    {
+        PWFP_FILTER_RESULT Result = (PWFP_FILTER_RESULT)(Data + End);
+
+        ASSERT(Result->Size >= FIELD_OFFSET(WFP_FILTER_RESULT, Filter));
+        ASSERT(Result->Size <= Snapshot->Length - End);
+        ASSERT(Result->Size % sizeof(UINT64) == 0);
+        End += Result->Size;
+        Count++;
+    }
+    Size = End - Snapshot->Next;
+    Block->Size = Header + Size;
+    Block->Count = 0;
+    *Information = Header;
+    if (Capacity < Block->Size)
+        return STATUS_SUCCESS;
+
+    if (Size)
+        RtlCopyMemory(Block->Data, Data + Snapshot->Next, Size);
+    Block->Count = Count;
+    *Information = Block->Size;
+    Snapshot->Next = End;
+    return STATUS_SUCCESS;
+}
+
+static
 NTSTATUS
 WfpQueryProviderObject(
     _In_ HANDLE Session,
@@ -158,6 +322,8 @@ WfpDeviceControl(
     FWPM_CALLOUT0 Callout;
     FWPM_SESSION0 Session;
     WFP_IOCTL_FILTER_QUERY Query;
+    WFP_IOCTL_ENUM_PAGE Page;
+    PWFP_FILTER_SNAPSHOT Snapshot;
     FWPM_FILTER0 *Copy;
     SIZE_T CopySize;
     NTSTATUS Status;
@@ -223,6 +389,33 @@ WfpDeviceControl(
             if (InputLength < sizeof(GUID))
                 return STATUS_INVALID_PARAMETER;
             return WfpDeleteGeneralContext(File->Session, Buffer);
+
+        case IOCTL_WFP_FILTER_ENUM_CREATE:
+            if (OutputLength < sizeof(ULONG))
+                return STATUS_BUFFER_TOO_SMALL;
+            Status = WfpCreateSnapshot(File, Buffer, InputLength, &Page.Id);
+            if (NT_SUCCESS(Status))
+            {
+                *(PULONG)Buffer = Page.Id;
+                *Information = sizeof(ULONG);
+            }
+            return Status;
+
+        case IOCTL_WFP_FILTER_ENUM_PAGE:
+            if (InputLength != sizeof(Page))
+                return STATUS_INVALID_PARAMETER;
+            Page = *(PWFP_IOCTL_ENUM_PAGE)Buffer;
+            return WfpReadSnapshot(File, &Page, Buffer, OutputLength, Information);
+
+        case IOCTL_WFP_FILTER_ENUM_DESTROY:
+            if (InputLength != sizeof(ULONG))
+                return STATUS_INVALID_PARAMETER;
+            Snapshot = WfpFindSnapshot(File, *(PULONG)Buffer);
+            if (!Snapshot)
+                return STATUS_INVALID_HANDLE;
+            RemoveEntryList(&Snapshot->Link);
+            ExFreePoolWithTag(Snapshot, WFP_TAG);
+            return STATUS_SUCCESS;
 
         case IOCTL_WFP_FILTER_ADD:
             if (OutputLength < sizeof(UINT64))
@@ -360,6 +553,7 @@ WfpDispatch(
                 break;
             }
             ExInitializeFastMutex(&File->Lock);
+            InitializeListHead(&File->Enumerators);
             File->Session = NULL;
             File->ReportsState = FALSE;
             Stack->FileObject->FsContext = File;
@@ -368,6 +562,12 @@ WfpDispatch(
         case IRP_MJ_CLEANUP:
             KeEnterCriticalRegion();
             ExAcquireFastMutexUnsafe(&File->Lock);
+            while (!IsListEmpty(&File->Enumerators))
+            {
+                PLIST_ENTRY Entry = RemoveHeadList(&File->Enumerators);
+
+                ExFreePoolWithTag(CONTAINING_RECORD(Entry, WFP_FILTER_SNAPSHOT, Link), WFP_TAG);
+            }
             if (File->Session != NULL)
             {
                 FwpmEngineClose0(File->Session);

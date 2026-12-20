@@ -270,6 +270,13 @@ WfpDeleteGeneralContext(
     _In_ const GUID *Key);
 
 NTSTATUS
+WfpSnapshotFilters(
+    _In_ HANDLE EngineHandle,
+    _In_opt_ const FWPM_FILTER_ENUM_TEMPLATE0 *Template,
+    _Outptr_result_buffer_(*Count) FWPM_FILTER0 ***Filters,
+    _Out_ UINT32 *Count);
+
+NTSTATUS
 WfpQueryFilter(
     _In_ HANDLE EngineHandle,
     _In_opt_ const GUID *Key,
