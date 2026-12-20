@@ -754,6 +754,7 @@ START_TEST(script)
     StringCbPrintfA(s_dir, sizeof(s_dir), "%scmd_script_test", temp);
     CreateDirectoryA(s_dir, NULL);
 
+    check_cmd(__LINE__, "cmd /d /c set /a 6*7", NULL, 0, "42", TRUE);
     test_echo_on_display();
     test_echo_on_redirections_and_keywords();
     test_set_filter_redirections();
