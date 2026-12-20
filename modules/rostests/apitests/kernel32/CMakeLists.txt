@@ -112,6 +112,7 @@ list(APPEND SOURCE
     ProcessorAffinity.c
     ProcessorGroups.c
     CreateSymbolicLink.c
+    CreateSymbolicLinkDevMode.c
     dosdev.c
     ExportStubs.c
     DirectoryEntryUpdates.c
