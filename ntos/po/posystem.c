@@ -52,6 +52,19 @@ static EX_PUSH_LOCK PopIdlenessLock;
 static ULONG64 PopIdlenessTime;
 static ULONG64 PopIdlenessIdleTicks;
 static ULONG PopIdleness;
+static BOOLEAN PopNoMoreInput;
+static BOOLEAN PopHiberBootForceMonitorOff;
+
+typedef struct _POP_SESSION_POWER_INIT
+{
+    PBOOLEAN NoMoreInput;
+    PBOOLEAN HiberBootForceMonitorOff;
+    ULONG State[12];
+} POP_SESSION_POWER_INIT, *PPOP_SESSION_POWER_INIT;
+
+C_ASSERT(sizeof(PVOID) != 8 || sizeof(POP_SESSION_POWER_INIT) == 0x40);
+
+static const ULONG PopSessionPowerBootState[12] = { 0, 0, 0, 0, 100, 0, 100, 100, 0x100, 0, 0x100, 0 };
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -1486,6 +1499,35 @@ PopQueryBatteryState(
     State->EstimatedTime = EstimatedTime;
 }
 
+static
+NTSTATUS
+PopInitializeSessionPower(
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _In_opt_ PVOID InputBuffer,
+    _In_ ULONG InputBufferLength,
+    _Out_writes_bytes_opt_(OutputBufferLength) PVOID OutputBuffer,
+    _In_ ULONG OutputBufferLength)
+{
+    PPOP_SESSION_POWER_INIT Reply = OutputBuffer;
+
+    PAGED_CODE();
+
+    if (PreviousMode != KernelMode)
+        return STATUS_ACCESS_DENIED;
+
+    if ((InputBuffer != NULL) || (InputBufferLength != 0) ||
+        (Reply == NULL) || (OutputBufferLength != sizeof(*Reply)))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    Reply->NoMoreInput = &PopNoMoreInput;
+    Reply->HiberBootForceMonitorOff = &PopHiberBootForceMonitorOff;
+    /* FIXME: the session's power state is handed over as it stands at boot; nothing keeps it current */
+    RtlCopyMemory(Reply->State, PopSessionPowerBootState, sizeof(Reply->State));
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 NtPowerInformation(
@@ -1591,6 +1633,31 @@ NtPowerInformation(
                 }
 
                 *(PEXECUTION_STATE)OutputBuffer = PopQueryKeptOnState();
+                break;
+
+            case SystemVideoState:
+                if ((InputBuffer != NULL) || (InputBufferLength != 0) || (OutputBuffer == NULL))
+                {
+                    Status = STATUS_INVALID_PARAMETER;
+                    break;
+                }
+
+                if (OutputBufferLength < sizeof(ULONG))
+                {
+                    Status = STATUS_BUFFER_TOO_SMALL;
+                    break;
+                }
+
+                /* FIXME: the video is reported as on, whatever the console display does */
+                *(PULONG)OutputBuffer = 1;
+                break;
+
+            case SessionPowerInit:
+                Status = PopInitializeSessionPower(PreviousMode,
+                                                   InputBuffer,
+                                                   InputBufferLength,
+                                                   OutputBuffer,
+                                                   OutputBufferLength);
                 break;
 
             case SessionDisplayState:

@@ -578,6 +578,8 @@ KMT_TESTFUNC Test_PoDisplayStateOn;
 KMT_TESTFUNC Test_PoPowerButton;
 KMT_TESTFUNC Test_PoSettingSession;
 KMT_TESTFUNC Test_PoSetSystemState;
+KMT_TESTFUNC Test_PoSessionPowerInit;
+KMT_TESTFUNC Test_PoSystemVideoState;
 KMT_TESTFUNC Test_PoSleepInformation;
 KMT_TESTFUNC Test_PoPepVersions;
 KMT_TESTFUNC Test_PoBatteryState;
@@ -1212,6 +1214,8 @@ const KMT_TEST TestList[] =
     { "-PoSettingSession",                  Test_PoSettingSession },
     { "PoSetSystemState",                   Test_PoSetSystemState },
     { "-PoSleepInformation",                Test_PoSleepInformation },
+    { "PoSessionPowerInit",                 Test_PoSessionPowerInit },
+    { "PoSystemVideoState",                 Test_PoSystemVideoState },
     { "PoPepVersions",                      Test_PoPepVersions },
     { "PoBatteryState",                     Test_PoBatteryState },
     { "PoFxState",                          Test_PoFxState },

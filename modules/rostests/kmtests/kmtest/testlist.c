@@ -104,6 +104,8 @@ KMT_TESTFUNC Test_PoHibernate;
 KMT_TESTFUNC Test_PoSettingSession;
 KMT_TESTFUNC Test_PoSleepInformation;
 KMT_TESTFUNC Test_PoExecutionState;
+KMT_TESTFUNC Test_PoSessionPowerInitUser;
+KMT_TESTFUNC Test_PoSystemVideoStateUser;
 KMT_TESTFUNC Test_PoShutdownPersist;
 KMT_TESTFUNC Test_PoShutdownTime;
 KMT_TESTFUNC Test_PoInitiatePowerAction;
@@ -253,6 +255,8 @@ const KMT_TEST TestList[] =
     { "PoSettingSession",             Test_PoSettingSession },
     { "PoSleepInformation",           Test_PoSleepInformation },
     { "PoExecutionState",             Test_PoExecutionState },
+    { "PoSessionPowerInitUser",       Test_PoSessionPowerInitUser },
+    { "PoSystemVideoStateUser",       Test_PoSystemVideoStateUser },
     { "-PoShutdownPersist",           Test_PoShutdownPersist },
     { "-PoShutdownTime",              Test_PoShutdownTime },
     { "-PoInitiatePowerAction",       Test_PoInitiatePowerAction },
