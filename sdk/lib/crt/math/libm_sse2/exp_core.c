@@ -92,10 +92,12 @@ double __cdecl __libm_sse2_core_exp(double x)
 
     if (ux <= EXP_2_TO_NEG_26)
     {
-        if (ux <= EXP_MIN_NORMAL)
+        if (ux != 0 && ux <= EXP_MIN_NORMAL)
         {
             /* 1 + min_normal rounds back to 1 but raises inexact, exactly
-             * like the reference implementation. */
+             * like the reference implementation. Exact zero is excluded:
+             * measured on Windows 11, exp(+-0) returns 1 without raising
+             * inexact, where the reference implementation raises it. */
             volatile double min_normal = bits_to_double(EXP_MIN_NORMAL);
             return 1.0 + min_normal;
         }
