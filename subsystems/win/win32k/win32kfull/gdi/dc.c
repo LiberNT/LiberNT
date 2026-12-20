@@ -1359,11 +1359,11 @@ NtGdiGetDCObject(
     _In_ HDC Handle,
     _In_ INT Type)
 {
-    PW32K_GDI_OBJECT Object = NULL;
+    PW32K_GDI_OBJECT Object = NULL, Stock = NULL;
     HANDLE Result = NULL;
     PW32K_DC Dc;
 
-    Dc = W32kLockDc(Handle);
+    Dc = W32kLockDcQuiet(Handle);
     if (Dc == NULL)
         return NULL;
     switch ((ULONG)Type)
@@ -1381,9 +1381,17 @@ NtGdiGetDCObject(
         case W32kGdiTypeBitmap << 16:
             if (Dc->Bitmap != NULL)
                 Object = &Dc->Bitmap->Surface.Header;
+            else
+                Object = Stock = W32kGetStockGdiObject(W32K_DEFAULT_BITMAP);
             break;
         case W32kGdiTypePalette << 16:
             Object = &Dc->Palette->Header;
+            break;
+        case W32kGdiTypeColorSpace << 16:
+            if (Dc->ColorSpace != NULL)
+                Object = &Dc->ColorSpace->Header;
+            else
+                Object = Stock = W32kGetStockGdiObject(STOCK_LAST + 1);
             break;
         default:
             break;
@@ -1391,6 +1399,8 @@ NtGdiGetDCObject(
     if (Object != NULL)
         Result = W32kStockAwareHandle(Object);
     W32kUnlockDc(Dc);
+    if (Stock != NULL)
+        W32kDereferenceGdiObject(Stock);
     return Result;
 }
 

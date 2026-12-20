@@ -407,11 +407,13 @@ HGDIOBJ WINAPI SelectObject( HDC hdc, HGDIOBJ obj )
     case NTGDI_OBJ_REGION:
         ret = ULongToHandle(SelectClipRgn( hdc, obj ));
         break;
+    case NTGDI_OBJ_PAL:
+        SetLastError( ERROR_INVALID_FUNCTION );
+        return 0;
     default:
         return 0;
     }
 
-    if (!ret) SetLastError( ERROR_INVALID_HANDLE );
     return ret;
 }
 
@@ -442,11 +444,9 @@ HGDIOBJ WINAPI GetCurrentObject( HDC hdc, UINT type )
     case OBJ_PAL:    obj_type = NTGDI_OBJ_PAL; break;
     case OBJ_FONT:   obj_type = NTGDI_OBJ_FONT; break;
     case OBJ_BITMAP: obj_type = NTGDI_OBJ_SURF; break;
-    case OBJ_REGION:
-        /* tests show that OBJ_REGION is explicitly ignored */
-        return 0;
+    case OBJ_COLORSPACE: obj_type = NTGDI_OBJ_COLORSPACE; break;
     default:
-        FIXME( "(%p,%d): unknown type.\n", hdc, type );
+        SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
     }
 
