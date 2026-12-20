@@ -2796,6 +2796,42 @@ FwpmFilterDestroyEnumHandle0(
     return WfpDestroyEnum(engineHandle, enumHandle, WfpEnumFilter);
 }
 
+/* Hold the engine transaction across both passes so a deletion cannot
+ * invalidate an ID between collecting it and copying its filter. */
+NTSTATUS
+WfpSnapshotFilters(
+    _In_ HANDLE EngineHandle,
+    _In_opt_ const FWPM_FILTER_ENUM_TEMPLATE0 *Template,
+    _Outptr_result_buffer_(*Count) FWPM_FILTER0 ***Filters,
+    _Out_ UINT32 *Count)
+{
+    PWFP_SESSION Session;
+    BOOLEAN Implicit;
+    HANDLE Enum;
+    NTSTATUS Status, CloseStatus;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Status = WfpBeginOperation(EngineHandle, &Session, &Implicit);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT(Implicit || Session->InTransaction);
+    Status = FwpmFilterCreateEnumHandle0(EngineHandle, Template, &Enum);
+    if (NT_SUCCESS(Status))
+    {
+        Status = FwpmFilterEnum0(EngineHandle, Enum, MAXULONG, Filters, Count);
+        CloseStatus = FwpmFilterDestroyEnumHandle0(EngineHandle, Enum);
+        ASSERT(NT_SUCCESS(CloseStatus));
+        if (NT_SUCCESS(Status) && !NT_SUCCESS(CloseStatus))
+        {
+            FwpmFreeMemory0((PVOID *)Filters);
+            Status = CloseStatus;
+        }
+    }
+    if (Implicit)
+        KeReleaseSemaphore(&WfpTransactionLock, IO_NO_INCREMENT, 1, FALSE);
+    return Status;
+}
+
 static
 BOOLEAN
 WfpCalloutMatchesEnumLocked(

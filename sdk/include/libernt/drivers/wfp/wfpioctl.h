@@ -34,6 +34,27 @@
 #define IOCTL_WFP_CONTEXT_GET         WFP_IOCTL(17)
 #define IOCTL_WFP_CONTEXT_DELETE      WFP_IOCTL(18)
 #define IOCTL_WFP_PROVIDER_GET        WFP_IOCTL(19)
+#define IOCTL_WFP_FILTER_ENUM_CREATE  WFP_IOCTL(20)
+#define IOCTL_WFP_FILTER_ENUM_PAGE    WFP_IOCTL(21)
+#define IOCTL_WFP_FILTER_ENUM_DESTROY WFP_IOCTL(22)
+
+typedef struct _WFP_IOCTL_FILTER_TEMPLATE
+{
+    GUID Provider;
+    GUID Layer;
+    GUID Callout;
+    ULONG Type;
+    ULONG Flags;
+    ULONG ActionMask;
+    ULONG HasProvider;
+    ULONG HasCallout;
+} WFP_IOCTL_FILTER_TEMPLATE, *PWFP_IOCTL_FILTER_TEMPLATE;
+
+typedef struct _WFP_IOCTL_ENUM_PAGE
+{
+    ULONG Id;
+    ULONG Requested;
+} WFP_IOCTL_ENUM_PAGE, *PWFP_IOCTL_ENUM_PAGE;
 
 /* The three terminated strings precede the arbitrary, possibly odd-sized data. */
 typedef struct _WFP_IOCTL_PROVIDER
