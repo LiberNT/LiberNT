@@ -3743,12 +3743,15 @@ RegDeleteKeyTransactedW(
     _Reserved_ PVOID pExtendedParameter)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
-    UNICODE_STRING SubKeyString;
-    HANDLE ParentKey;
-    HANDLE TargetKey;
+    UNICODE_STRING KeyName;
+    PKEY_NAME_INFORMATION NameInfo = NULL;
+    ULONG NameInfoSize = 0;
+    LONG (WINAPI *pRegOpenKeyExW)(HKEY, LPCWSTR, DWORD, REGSAM, PHKEY);
+    HKEY ViewKey;
+    HANDLE TransactedKey;
     NTSTATUS Status;
+    LONG ErrorCode;
 
-    UNREFERENCED_PARAMETER(samDesired);
     UNREFERENCED_PARAMETER(Reserved);
 
     if (!lpSubKey || pExtendedParameter)
@@ -3757,25 +3760,50 @@ RegDeleteKeyTransactedW(
     if (!hTransaction || hTransaction == INVALID_HANDLE_VALUE)
         return ERROR_INVALID_TRANSACTION;
 
-    Status = MapDefaultKey(&ParentKey, hKey);
-    if (!NT_SUCCESS(Status))
-        return RtlNtStatusToDosError(Status);
+    /* The registry views are resolved by the kernelbase registry; the RegOpenKeyExW of this file has no view redirection */
+    pRegOpenKeyExW = (PVOID)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "RegOpenKeyExW");
+    if (!pRegOpenKeyExW)
+        return GetLastError();
 
-    RtlInitUnicodeString(&SubKeyString, lpSubKey);
-    InitializeObjectAttributes(&ObjectAttributes,
-                               &SubKeyString,
-                               OBJ_CASE_INSENSITIVE,
-                               (HANDLE)((ULONG_PTR)ParentKey & ~0x2),
-                               NULL);
+    ErrorCode = pRegOpenKeyExW(hKey, lpSubKey, 0, DELETE | (samDesired & KEY_WOW64_RES), &ViewKey);
+    if (ErrorCode != ERROR_SUCCESS)
+        return ErrorCode;
 
-    Status = NtOpenKeyTransactedEx(&TargetKey, DELETE, &ObjectAttributes, 0, hTransaction);
+    Status = NtQueryKey(ViewKey, KeyNameInformation, NULL, 0, &NameInfoSize);
+    while (Status == STATUS_BUFFER_TOO_SMALL || Status == STATUS_BUFFER_OVERFLOW)
+    {
+        if (NameInfo)
+            RtlFreeHeap(RtlGetProcessHeap(), 0, NameInfo);
+        NameInfo = RtlAllocateHeap(RtlGetProcessHeap(), 0, NameInfoSize);
+        if (!NameInfo)
+        {
+            Status = STATUS_NO_MEMORY;
+            break;
+        }
+        Status = NtQueryKey(ViewKey, KeyNameInformation, NameInfo, NameInfoSize, &NameInfoSize);
+    }
+    RegCloseKey(ViewKey);
+
     if (NT_SUCCESS(Status))
     {
-        Status = NtDeleteKey(TargetKey);
-        NtClose(TargetKey);
+        ASSERT(NameInfo != NULL);
+        ASSERT(NameInfo->NameLength % sizeof(WCHAR) == 0);
+        ASSERT(FIELD_OFFSET(KEY_NAME_INFORMATION, Name) + NameInfo->NameLength <= NameInfoSize);
+
+        KeyName.Buffer = NameInfo->Name;
+        KeyName.Length = KeyName.MaximumLength = (USHORT)NameInfo->NameLength;
+        InitializeObjectAttributes(&ObjectAttributes, &KeyName, OBJ_CASE_INSENSITIVE, NULL, NULL);
+
+        Status = NtOpenKeyTransactedEx(&TransactedKey, DELETE | KEY_WOW64_64KEY, &ObjectAttributes, 0, hTransaction);
+        if (NT_SUCCESS(Status))
+        {
+            Status = NtDeleteKey(TransactedKey);
+            NtClose(TransactedKey);
+        }
     }
 
-    ClosePredefKey(ParentKey);
+    if (NameInfo)
+        RtlFreeHeap(RtlGetProcessHeap(), 0, NameInfo);
 
     return NT_SUCCESS(Status) ? ERROR_SUCCESS : RtlNtStatusToDosError(Status);
 }

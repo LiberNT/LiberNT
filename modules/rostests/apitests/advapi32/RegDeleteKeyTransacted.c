@@ -23,7 +23,9 @@ static FN_CreateTransaction pCreateTransaction;
 static FN_CommitTransaction pCommitTransaction;
 static FN_RollbackTransaction pRollbackTransaction;
 
-#define TEST_KEY L"Software\\LiberNTTxDeleteTest"
+static WCHAR TestKeyName[64];
+static WCHAR ViewKeyName[96];
+static WCHAR ViewKey32Name[96];
 
 static BOOL
 KeyExists(HKEY hParent, LPCWSTR SubKey)
@@ -41,7 +43,7 @@ CreateTestKey(LPCWSTR Child)
     HKEY hParent, hChild;
     LONG Error;
 
-    Error = RegCreateKeyExW(HKEY_CURRENT_USER, TEST_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hParent, NULL);
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, TestKeyName, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hParent, NULL);
     ok(Error == ERROR_SUCCESS, "RegCreateKeyExW parent: error %ld\n", Error);
     if (Error != ERROR_SUCCESS)
         return NULL;
@@ -58,7 +60,7 @@ DeleteTestKey(HKEY hParent)
 {
     RegDeleteKeyW(hParent, L"Child");
     RegCloseKey(hParent);
-    RegDeleteKeyW(HKEY_CURRENT_USER, TEST_KEY);
+    RegDeleteKeyW(HKEY_CURRENT_USER, TestKeyName);
 }
 
 static void
@@ -85,7 +87,7 @@ Test_Parameters(HANDLE hTransaction)
 
     Error = pRegDeleteKeyTransactedW(hParent, NULL, 0, 0, hTransaction, NULL);
     ok(Error == ERROR_INVALID_PARAMETER, "NULL subkey: error %ld\n", Error);
-    ok(KeyExists(HKEY_CURRENT_USER, TEST_KEY), "NULL subkey deleted the parent\n");
+    ok(KeyExists(HKEY_CURRENT_USER, TestKeyName), "NULL subkey deleted the parent\n");
 
     Error = pRegDeleteKeyTransactedW(hParent, L"LiberNTNoSuchKeyVx", 0, 0, hTransaction, NULL);
     ok(Error == ERROR_FILE_NOT_FOUND, "missing key: error %ld\n", Error);
@@ -93,7 +95,7 @@ Test_Parameters(HANDLE hTransaction)
     Error = pRegDeleteKeyTransactedW((HKEY)(ULONG_PTR)0xdead0, L"Child", 0, 0, hTransaction, NULL);
     ok(Error == ERROR_INVALID_HANDLE, "invalid parent key: error %ld\n", Error);
 
-    Error = pRegDeleteKeyTransactedW(HKEY_CURRENT_USER, TEST_KEY, 0, 0, hTransaction, NULL);
+    Error = pRegDeleteKeyTransactedW(HKEY_CURRENT_USER, TestKeyName, 0, 0, hTransaction, NULL);
     ok(Error == ERROR_ACCESS_DENIED, "key with a subkey: error %ld\n", Error);
 
     DeleteTestKey(hParent);
@@ -152,6 +154,76 @@ Test_Rollback(void)
     DeleteTestKey(hParent);
 }
 
+static BOOL
+KeyExistsInView(LPCWSTR SubKey, REGSAM View)
+{
+    HKEY hKey;
+    LONG Error = RegOpenKeyExW(HKEY_CURRENT_USER, SubKey, 0, KEY_READ | View, &hKey);
+    if (Error == ERROR_SUCCESS)
+        RegCloseKey(hKey);
+    return Error == ERROR_SUCCESS;
+}
+
+static BOOL
+CreateKeyInView(LPCWSTR SubKey, REGSAM View)
+{
+    HKEY hKey;
+    LONG Error = RegCreateKeyExW(HKEY_CURRENT_USER, SubKey, 0, NULL, 0, KEY_ALL_ACCESS | View, NULL, &hKey, NULL);
+    ok(Error == ERROR_SUCCESS, "RegCreateKeyExW view 0x%lx: error %ld\n", View, Error);
+    if (Error == ERROR_SUCCESS)
+        RegCloseKey(hKey);
+    return Error == ERROR_SUCCESS;
+}
+
+static void
+DeleteInViewTransacted(REGSAM DeleteView, REGSAM OtherView)
+{
+    HANDLE hTransaction;
+    LONG Error;
+
+    hTransaction = pCreateTransaction(NULL, NULL, 0, 0, 0, 0, NULL);
+    ok(hTransaction != INVALID_HANDLE_VALUE, "CreateTransaction failed, error %lu\n", GetLastError());
+    if (hTransaction == INVALID_HANDLE_VALUE)
+        return;
+
+    Error = pRegDeleteKeyTransactedW(HKEY_CURRENT_USER, ViewKeyName, DeleteView, 0, hTransaction, NULL);
+    ok(Error == ERROR_SUCCESS, "view 0x%lx: error %ld\n", DeleteView, Error);
+    ok(KeyExistsInView(ViewKeyName, DeleteView), "view 0x%lx: the key is gone before the commit\n", DeleteView);
+
+    ok(pCommitTransaction(hTransaction), "CommitTransaction failed, error %lu\n", GetLastError());
+    ok(!KeyExistsInView(ViewKeyName, DeleteView), "view 0x%lx: the key is still there after the commit\n", DeleteView);
+    ok(KeyExistsInView(ViewKeyName, OtherView), "view 0x%lx: the key of the other view is gone\n", DeleteView);
+    CloseHandle(hTransaction);
+}
+
+static void
+Test_RegistryView(void)
+{
+    BOOL IsWow64 = FALSE;
+
+    if (sizeof(PVOID) != 8 && (!IsWow64Process(GetCurrentProcess(), &IsWow64) || !IsWow64))
+    {
+        skip("the registry has a single view on a 32-bit system\n");
+        return;
+    }
+
+    if (!CreateKeyInView(ViewKeyName, KEY_WOW64_64KEY) || !CreateKeyInView(ViewKey32Name, KEY_WOW64_64KEY))
+        goto Cleanup;
+    ok(KeyExistsInView(ViewKeyName, KEY_WOW64_32KEY), "the Wow6432Node key is not the 32-bit view\n");
+
+    DeleteInViewTransacted(KEY_WOW64_64KEY, KEY_WOW64_32KEY);
+
+    if (!CreateKeyInView(ViewKeyName, KEY_WOW64_64KEY))
+        goto Cleanup;
+
+    DeleteInViewTransacted(KEY_WOW64_32KEY, KEY_WOW64_64KEY);
+
+Cleanup:
+    RegDeleteKeyExW(HKEY_CURRENT_USER, ViewKeyName, KEY_WOW64_64KEY, 0);
+    RegDeleteKeyExW(HKEY_CURRENT_USER, ViewKeyName, KEY_WOW64_32KEY, 0);
+    RegDeleteKeyExW(HKEY_CURRENT_USER, ViewKey32Name, KEY_WOW64_64KEY, 0);
+}
+
 static void
 Test_Ansi(void)
 {
@@ -192,6 +264,11 @@ START_TEST(RegDeleteKeyTransacted)
     HMODULE hAdvapi32 = GetModuleHandleW(L"advapi32.dll");
     HMODULE hKtm = LoadLibraryW(L"ktmw32.dll");
     HANDLE hTransaction;
+    ULONG RunId = GetCurrentProcessId() ^ GetTickCount();
+
+    _snwprintf(TestKeyName, ARRAYSIZE(TestKeyName), L"Software\\LiberNTTxDeleteTest%08lx", RunId);
+    _snwprintf(ViewKeyName, ARRAYSIZE(ViewKeyName), L"Software\\Classes\\CLSID\\{6E1C4F2A-9B7D-4C3E-8A51-2F0D%08lX}", RunId);
+    _snwprintf(ViewKey32Name, ARRAYSIZE(ViewKey32Name), L"Software\\Classes\\Wow6432Node\\CLSID\\{6E1C4F2A-9B7D-4C3E-8A51-2F0D%08lX}", RunId);
 
     pRegDeleteKeyTransactedW = (FN_RegDeleteKeyTransactedW)GetProcAddress(hAdvapi32, "RegDeleteKeyTransactedW");
     pRegDeleteKeyTransactedA = (FN_RegDeleteKeyTransactedA)GetProcAddress(hAdvapi32, "RegDeleteKeyTransactedA");
@@ -218,5 +295,6 @@ START_TEST(RegDeleteKeyTransacted)
 
     Test_Commit();
     Test_Rollback();
+    Test_RegistryView();
     Test_Ansi();
 }
