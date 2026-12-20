@@ -23,3 +23,18 @@
 #define W32K_TAG_ENGINE 'eK3W'
 
 ULONG W32kQueryDisplayPdevs(_Out_writes_to_(Count, return) PW32K_PDEV *Pdevs, _In_ ULONG Count);
+
+typedef struct _W32K_DISPLAY_PATH
+{
+    PW32K_PDEV Pdev;
+    ULONG Flags;
+    DEVMODEW Mode;
+    WCHAR Device[32];
+    LUID AdapterLuid;
+    ULONG SourceId;
+    ULONG TargetId;
+} W32K_DISPLAY_PATH, *PW32K_DISPLAY_PATH;
+
+ULONG W32kQueryDisplayPaths(_Out_writes_to_(Count, return) PW32K_DISPLAY_PATH Paths, _In_ ULONG Count);
+BOOLEAN W32kPreferredDisplayMode(_In_ PW32K_PDEV Pdev, _Out_ PDEVMODEW Mode);
+LONG W32kChangeDisplayMode(_In_ PCUNICODE_STRING Name, _In_opt_ const DEVMODEW *Requested, _In_ DWORD Flags);

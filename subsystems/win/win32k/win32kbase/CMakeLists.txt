@@ -12,6 +12,7 @@ list(APPEND SOURCE
     region.c
     sysparams.c
     monitor.c
+    dispconfig.c
     usrhandle.c
     threadlock.c
     winsta.c

@@ -24,6 +24,7 @@
 #include <ntifs.h>
 #include <windef.h>
 #include <pseh/pseh2.h>
+#include <ntstrsafe.h>
 #include "wddm_bridge.h"
 #include <d3dkmthk.h>
 #include <libernt/rddm/rxgkinterface.h>
@@ -747,7 +748,8 @@ Cleanup:
 /* ---- Adapter management -------------------------------------------------- */
 
 NTSTATUS
-WddmBridgeQueryPrimarySource(
+WddmBridgeQueryDisplaySource(
+    _In_ PCWSTR DeviceName,
     _Out_ LUID *AdapterLuid,
     _Out_ ULONG *VidPnSourceId)
 {
@@ -756,14 +758,16 @@ WddmBridgeQueryPrimarySource(
     ULONG_PTR Information = 0;
     NTSTATUS Status;
     NTSTATUS CloseStatus;
+    SIZE_T Length;
 
-    if (AdapterLuid == NULL || VidPnSourceId == NULL)
+    if (DeviceName == NULL || AdapterLuid == NULL || VidPnSourceId == NULL)
         return STATUS_INVALID_PARAMETER;
+    if (!NT_SUCCESS(RtlStringCchLengthW(DeviceName, RTL_NUMBER_OF(OpenAdapter.DeviceName), &Length)))
+        return STATUS_NAME_TOO_LONG;
+    ASSERT(Length < RTL_NUMBER_OF(OpenAdapter.DeviceName));
 
-    /* Resolve the registered desktop owner, which may differ from the
-     * hardware render adapter selected by the legacy HDC bridge. */
     RtlZeroMemory(&OpenAdapter, sizeof(OpenAdapter));
-    RtlCopyMemory(OpenAdapter.DeviceName, L"\\\\.\\DISPLAY1", sizeof(L"\\\\.\\DISPLAY1"));
+    RtlCopyMemory(OpenAdapter.DeviceName, DeviceName, Length * sizeof(WCHAR));
     Status = WddmBridgeSendIoctlWithInformation(
                  IOCTL_D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME,
                  &OpenAdapter, sizeof(OpenAdapter),
@@ -789,6 +793,16 @@ WddmBridgeQueryPrimarySource(
     *AdapterLuid = OpenAdapter.AdapterLuid;
     *VidPnSourceId = OpenAdapter.VidPnSourceId;
     return STATUS_SUCCESS;
+}
+
+NTSTATUS
+WddmBridgeQueryPrimarySource(
+    _Out_ LUID *AdapterLuid,
+    _Out_ ULONG *VidPnSourceId)
+{
+    /* Resolve the registered desktop owner, which may differ from the
+     * hardware render adapter selected by the legacy HDC bridge. */
+    return WddmBridgeQueryDisplaySource(L"\\\\.\\DISPLAY1", AdapterLuid, VidPnSourceId);
 }
 
 NTSTATUS

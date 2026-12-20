@@ -414,6 +414,8 @@ typedef struct _W32K_DISPLAY_SNAPSHOT
     WCHAR Device[32];
 } W32K_DISPLAY_SNAPSHOT, *PW32K_DISPLAY_SNAPSHOT;
 
+C_ASSERT(RTL_FIELD_SIZE(W32K_DISPLAY_PATH, Device) == RTL_FIELD_SIZE(W32K_DISPLAY_SNAPSHOT, Device));
+
 static
 NTSTATUS
 W32kCaptureDisplayName(
@@ -539,6 +541,7 @@ W32kOpenDisplayKey(
     _In_ PW32K_PDEV Pdev,
     _Out_writes_(PathCount) PWCHAR Path,
     _In_ ULONG PathCount,
+    _In_ ACCESS_MASK Access,
     _Out_opt_ PHANDLE Key)
 {
     UNICODE_STRING MapName = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\HARDWARE\\DEVICEMAP\\VIDEO");
@@ -578,7 +581,7 @@ W32kOpenDisplayKey(
 
     RtlInitUnicodeString(&KeyName, Path);
     InitializeObjectAttributes(&Attributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    return ZwOpenKey(Key, KEY_READ, &Attributes);
+    return ZwOpenKey(Key, Access, &Attributes);
 }
 
 static
@@ -696,7 +699,7 @@ NtUserEnumDisplayDevices(
         Info.StateFlags = DISPLAY_DEVICE_ATTACHED_TO_DESKTOP;
         if (Snapshot.Flags & W32K_MONITOR_PRIMARY)
             Info.StateFlags |= DISPLAY_DEVICE_PRIMARY_DEVICE;
-        if (NT_SUCCESS(W32kOpenDisplayKey(Snapshot.Pdev, Info.DeviceKey, RTL_NUMBER_OF(Info.DeviceKey), &Key)))
+        if (NT_SUCCESS(W32kOpenDisplayKey(Snapshot.Pdev, Info.DeviceKey, RTL_NUMBER_OF(Info.DeviceKey), KEY_READ, &Key)))
         {
             W32kReadKeyString(Key, L"Device Description", Info.DeviceString, RTL_NUMBER_OF(Info.DeviceString));
             ZwClose(Key);
@@ -786,7 +789,7 @@ W32kRegistryDisplaySettings(
 
     PAGED_CODE();
 
-    if (!NT_SUCCESS(W32kOpenDisplayKey(Snapshot->Pdev, Path, RTL_NUMBER_OF(Path), &Key)))
+    if (!NT_SUCCESS(W32kOpenDisplayKey(Snapshot->Pdev, Path, RTL_NUMBER_OF(Path), KEY_READ, &Key)))
         return FALSE;
     Mode->dmFields = W32K_DISPLAY_SETTINGS_FIELDS;
     Mode->dmPelsWidth = W32kReadKeyDword(Key, L"DefaultSettings.XResolution");
@@ -938,4 +941,320 @@ NtUserEnumDisplaySettings(
         return FALSE;
     }
     return TRUE;
+}
+
+static
+BOOLEAN
+W32kIsDetachedMode(
+    _In_ const DEVMODEW *Mode)
+{
+    return (Mode->dmFields & (DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT)) == (DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT) &&
+           Mode->dmPelsWidth == 0 && Mode->dmPelsHeight == 0;
+}
+
+static
+BOOLEAN
+W32kMatchDisplayMode(
+    _In_ PW32K_PDEV Pdev,
+    _Inout_ PDEVMODEW Mode)
+{
+    PDEVMODEW Modes, Entry;
+    POINTL Position;
+    ULONG Count, Index;
+    BOOLEAN Found = FALSE;
+
+    PAGED_CODE();
+
+    Modes = W32kQueryDisplayModes(Pdev, &Count);
+    for (Index = 0; Index < Count; Index++)
+    {
+        Entry = &Modes[Index];
+        if ((Mode->dmFields & DM_BITSPERPEL) && Mode->dmBitsPerPel != 0 && Mode->dmBitsPerPel != Entry->dmBitsPerPel)
+            continue;
+        if ((Mode->dmFields & DM_PELSWIDTH) && Mode->dmPelsWidth != Entry->dmPelsWidth)
+            continue;
+        if ((Mode->dmFields & DM_PELSHEIGHT) && Mode->dmPelsHeight != Entry->dmPelsHeight)
+            continue;
+        if ((Mode->dmFields & DM_DISPLAYFREQUENCY) && Mode->dmDisplayFrequency != Entry->dmDisplayFrequency &&
+            Mode->dmDisplayFrequency > 1 && Entry->dmDisplayFrequency != 0)
+            continue;
+        if ((Mode->dmFields & DM_DISPLAYORIENTATION) && Mode->dmDisplayOrientation != Entry->dmDisplayOrientation)
+            continue;
+        if ((Mode->dmFields & DM_DISPLAYFLAGS) && (Entry->dmFields & DM_DISPLAYFLAGS) &&
+            (Mode->dmDisplayFlags & DM_INTERLACED) != (Entry->dmDisplayFlags & DM_INTERLACED))
+            continue;
+        if ((Mode->dmFields & DM_DISPLAYFIXEDOUTPUT) && (Entry->dmFields & DM_DISPLAYFIXEDOUTPUT) &&
+            Mode->dmDisplayFixedOutput != Entry->dmDisplayFixedOutput)
+            continue;
+        Position = Mode->dmPosition;
+        RtlCopyMemory(&Mode->dmFields, &Entry->dmFields,
+                      FIELD_OFFSET(DEVMODEW, dmICMMethod) - FIELD_OFFSET(DEVMODEW, dmFields));
+        Mode->dmFields |= DM_POSITION;
+        Mode->dmPosition = Position;
+        Found = TRUE;
+        break;
+    }
+    if (Modes != NULL)
+        ExFreePoolWithTag(Modes, W32K_TAG_DISPLAY_MODES);
+    return Found;
+}
+
+/* The mode a requested DEVMODE stands for: the registry mode when it names nothing, the current size and position where it leaves them out */
+static
+BOOLEAN
+W32kFullDisplayMode(
+    _In_ PW32K_DISPLAY_SNAPSHOT Snapshot,
+    _In_opt_ const DEVMODEW *Requested,
+    _Out_ PDEVMODEW Full)
+{
+    DEVMODEW Current;
+
+    PAGED_CODE();
+
+    if (Requested != NULL && !W32kIsDetachedMode(Requested) &&
+        (!(Requested->dmFields & DM_BITSPERPEL) || Requested->dmBitsPerPel == 0) &&
+        (!(Requested->dmFields & DM_PELSWIDTH) || Requested->dmPelsWidth == 0) &&
+        (!(Requested->dmFields & DM_PELSHEIGHT) || Requested->dmPelsHeight == 0) &&
+        (!(Requested->dmFields & DM_DISPLAYFREQUENCY) || Requested->dmDisplayFrequency == 0))
+        Requested = NULL;
+
+    W32kInitDisplayMode(Snapshot->Pdev, Full);
+    if (Requested != NULL)
+    {
+        RtlCopyMemory(&Full->dmFields, &Requested->dmFields,
+                      FIELD_OFFSET(DEVMODEW, dmICMMethod) - FIELD_OFFSET(DEVMODEW, dmFields));
+    }
+    else if (!W32kRegistryDisplaySettings(Snapshot, Full))
+    {
+        return FALSE;
+    }
+    if ((Full->dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) != (DM_PELSWIDTH | DM_PELSHEIGHT))
+        return FALSE;
+    if (W32kIsDetachedMode(Full))
+    {
+        /* TODO: detaching a display */
+        return FALSE;
+    }
+    if (Full->dmPelsWidth == 0 || Full->dmPelsHeight == 0 || !(Full->dmFields & DM_POSITION))
+    {
+        W32kInitDisplayMode(Snapshot->Pdev, &Current);
+        W32kCurrentDisplaySettings(Snapshot, &Current);
+        if (Full->dmPelsWidth == 0)
+            Full->dmPelsWidth = Current.dmPelsWidth;
+        if (Full->dmPelsHeight == 0)
+            Full->dmPelsHeight = Current.dmPelsHeight;
+        if (!(Full->dmFields & DM_POSITION))
+        {
+            Full->dmPosition = Current.dmPosition;
+            Full->dmFields |= DM_POSITION;
+        }
+    }
+    return W32kMatchDisplayMode(Snapshot->Pdev, Full);
+}
+
+static
+BOOLEAN
+W32kWriteKeyDword(
+    _In_ HANDLE Key,
+    _In_ PCWSTR Name,
+    _In_ ULONG Value)
+{
+    UNICODE_STRING ValueName;
+
+    PAGED_CODE();
+    RtlInitUnicodeString(&ValueName, Name);
+    return NT_SUCCESS(ZwSetValueKey(Key, &ValueName, 0, REG_DWORD, &Value, sizeof(Value)));
+}
+
+static
+BOOLEAN
+W32kWriteRegistryDisplaySettings(
+    _In_ PW32K_DISPLAY_SNAPSHOT Snapshot,
+    _In_ const DEVMODEW *Mode)
+{
+    WCHAR Path[160];
+    HANDLE Key;
+    BOOLEAN Written;
+
+    PAGED_CODE();
+
+    if (!NT_SUCCESS(W32kOpenDisplayKey(Snapshot->Pdev, Path, RTL_NUMBER_OF(Path), KEY_SET_VALUE, &Key)))
+        return FALSE;
+    Written = W32kWriteKeyDword(Key, L"DefaultSettings.XResolution", Mode->dmPelsWidth) &&
+              W32kWriteKeyDword(Key, L"DefaultSettings.YResolution", Mode->dmPelsHeight) &&
+              W32kWriteKeyDword(Key, L"DefaultSettings.BitsPerPel", Mode->dmBitsPerPel) &&
+              W32kWriteKeyDword(Key, L"DefaultSettings.VRefresh", Mode->dmDisplayFrequency) &&
+              W32kWriteKeyDword(Key, L"DefaultSettings.Flags", Mode->dmDisplayFlags) &&
+              W32kWriteKeyDword(Key, L"DefaultSettings.Orientation", Mode->dmDisplayOrientation) &&
+              W32kWriteKeyDword(Key, L"DefaultSettings.FixedOutput", Mode->dmDisplayFixedOutput) &&
+              W32kWriteKeyDword(Key, L"Attach.RelativeX", (ULONG)Mode->dmPosition.x) &&
+              W32kWriteKeyDword(Key, L"Attach.RelativeY", (ULONG)Mode->dmPosition.y);
+    ZwClose(Key);
+    return Written;
+}
+
+static
+LONG
+W32kApplyDisplayMode(
+    _In_ PW32K_DISPLAY_SNAPSHOT Snapshot,
+    _In_ const DEVMODEW *Mode)
+{
+    DEVMODEW Current;
+
+    PAGED_CODE();
+
+    W32kInitDisplayMode(Snapshot->Pdev, &Current);
+    W32kCurrentDisplaySettings(Snapshot, &Current);
+    if (Mode->dmPelsWidth == Current.dmPelsWidth && Mode->dmPelsHeight == Current.dmPelsHeight &&
+        Mode->dmBitsPerPel == Current.dmBitsPerPel && Mode->dmDisplayOrientation == Current.dmDisplayOrientation &&
+        Mode->dmPosition.x == Current.dmPosition.x && Mode->dmPosition.y == Current.dmPosition.y &&
+        (Mode->dmDisplayFrequency == Current.dmDisplayFrequency || Mode->dmDisplayFrequency <= 1 ||
+         Current.dmDisplayFrequency == 0))
+        return DISP_CHANGE_SUCCESSFUL;
+    /* FIXME: a mode other than the current one is not set: the graphics kernel's mode change and the WM_DISPLAYCHANGE broadcast are missing */
+    return DISP_CHANGE_FAILED;
+}
+
+/* A display named by its GDI name, or every display back to its registry mode when the name is empty and no mode is given */
+LONG
+W32kChangeDisplayMode(
+    _In_ PCUNICODE_STRING Name,
+    _In_opt_ const DEVMODEW *Requested,
+    _In_ DWORD Flags)
+{
+    W32K_DISPLAY_SNAPSHOT Snapshot;
+    DEVMODEW Full;
+    LONG Result = DISP_CHANGE_SUCCESSFUL;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(Requested == NULL || Requested->dmSize >= FIELD_OFFSET(DEVMODEW, dmICMMethod));
+
+    if (Name->Length == 0 && Requested == NULL)
+    {
+        for (Index = 0; W32kSnapshotDisplay(Name, Index, &Snapshot); Index++)
+        {
+            if (!W32kFullDisplayMode(&Snapshot, NULL, &Full))
+                return DISP_CHANGE_BADMODE;
+            Result = W32kApplyDisplayMode(&Snapshot, &Full);
+            if (Result != DISP_CHANGE_SUCCESSFUL)
+                break;
+        }
+        return Result;
+    }
+
+    if (!W32kSnapshotDisplay(Name, 0, &Snapshot))
+        return DISP_CHANGE_BADPARAM;
+    if (!W32kFullDisplayMode(&Snapshot, Requested, &Full))
+        return DISP_CHANGE_BADMODE;
+    if ((Flags & CDS_UPDATEREGISTRY) && !W32kWriteRegistryDisplaySettings(&Snapshot, &Full))
+        return DISP_CHANGE_NOTUPDATED;
+    if (Flags & (CDS_TEST | CDS_NORESET))
+        return DISP_CHANGE_SUCCESSFUL;
+    return W32kApplyDisplayMode(&Snapshot, &Full);
+}
+
+LONG
+NTAPI
+NtUserChangeDisplaySettings(
+    _In_opt_ PUNICODE_STRING UserDevice,
+    _In_opt_ DEVMODEW *UserMode,
+    _In_opt_ HWND Window,
+    _In_ DWORD Flags,
+    _In_opt_ PVOID Parameter)
+{
+    WCHAR NameBuffer[W32K_DISPLAY_NAME_CHARS];
+    UNICODE_STRING Name;
+    DEVMODEW Requested;
+    NTSTATUS Status = STATUS_SUCCESS;
+    WORD Size = 0;
+    WORD Extra = 0;
+
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(Window);
+    UNREFERENCED_PARAMETER(Parameter);
+    /* TODO: CDS_VIDEOPARAMETERS, CDS_GLOBAL and CDS_SET_PRIMARY */
+
+    Status = W32kCaptureDisplayName(UserDevice, NameBuffer, &Name);
+    if (!NT_SUCCESS(Status))
+        return DISP_CHANGE_BADPARAM;
+    if (UserMode != NULL)
+    {
+        RtlZeroMemory(&Requested, sizeof(Requested));
+        _SEH2_TRY
+        {
+            ProbeForRead(UserMode, FIELD_OFFSET(DEVMODEW, dmFields), sizeof(WORD));
+            Size = UserMode->dmSize;
+            Extra = UserMode->dmDriverExtra;
+            ProbeForRead(UserMode, (SIZE_T)Size + Extra, sizeof(WORD));
+            RtlCopyMemory(&Requested, UserMode, min(Size, sizeof(Requested)));
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+        if (!NT_SUCCESS(Status))
+            return DISP_CHANGE_BADPARAM;
+        if (Size < FIELD_OFFSET(DEVMODEW, dmICMMethod))
+            return DISP_CHANGE_BADMODE;
+        Requested.dmSize = (WORD)min(Size, sizeof(Requested));
+        Requested.dmDriverExtra = 0;
+    }
+    return W32kChangeDisplayMode(&Name, UserMode != NULL ? &Requested : NULL, Flags);
+}
+
+ULONG
+W32kQueryDisplayPaths(
+    _Out_writes_to_(Count, return) PW32K_DISPLAY_PATH Paths,
+    _In_ ULONG Count)
+{
+    W32K_DISPLAY_SNAPSHOT Snapshot;
+    UNICODE_STRING Empty = { 0 };
+    ULONG Index;
+
+    PAGED_CODE();
+
+    for (Index = 0; Index < Count && W32kSnapshotDisplay(&Empty, Index, &Snapshot); Index++)
+    {
+        RtlZeroMemory(&Paths[Index], sizeof(Paths[Index]));
+        Paths[Index].Pdev = Snapshot.Pdev;
+        Paths[Index].Flags = Snapshot.Flags;
+        W32kInitDisplayMode(Snapshot.Pdev, &Paths[Index].Mode);
+        W32kCurrentDisplaySettings(&Snapshot, &Paths[Index].Mode);
+        RtlCopyMemory(Paths[Index].Device, Snapshot.Device, sizeof(Paths[Index].Device));
+    }
+    return Index;
+}
+
+/* The largest mode of the display, at its highest refresh rate */
+BOOLEAN
+W32kPreferredDisplayMode(
+    _In_ PW32K_PDEV Pdev,
+    _Out_ PDEVMODEW Mode)
+{
+    PDEVMODEW Modes, Entry, Found = NULL;
+    ULONG Count, Index;
+
+    PAGED_CODE();
+
+    /* FIXME: the preferred timing of the monitor's EDID is not read */
+    W32kInitDisplayMode(Pdev, Mode);
+    Modes = W32kQueryDisplayModes(Pdev, &Count);
+    for (Index = 0; Index < Count; Index++)
+    {
+        Entry = &Modes[Index];
+        if (Found == NULL ||
+            (Entry->dmPelsWidth > Found->dmPelsWidth && Entry->dmPelsHeight >= Found->dmPelsHeight) ||
+            (Entry->dmPelsHeight > Found->dmPelsHeight && Entry->dmPelsWidth >= Found->dmPelsWidth) ||
+            (Entry->dmPelsWidth == Found->dmPelsWidth && Entry->dmPelsHeight == Found->dmPelsHeight &&
+             Entry->dmDisplayFrequency > Found->dmDisplayFrequency))
+            Found = Entry;
+    }
+    if (Found != NULL)
+        RtlCopyMemory(&Mode->dmFields, &Found->dmFields,
+                      FIELD_OFFSET(DEVMODEW, dmICMMethod) - FIELD_OFFSET(DEVMODEW, dmFields));
+    if (Modes != NULL)
+        ExFreePoolWithTag(Modes, W32K_TAG_DISPLAY_MODES);
+    return Found != NULL;
 }

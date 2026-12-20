@@ -81,6 +81,12 @@ WddmBridgeQueryPrimarySource(
     _Out_ ULONG *VidPnSourceId);
 
 NTSTATUS
+WddmBridgeQueryDisplaySource(
+    _In_ PCWSTR DeviceName,
+    _Out_ LUID *AdapterLuid,
+    _Out_ ULONG *VidPnSourceId);
+
+NTSTATUS
 WddmBridgeSetCompositorSourceOwner(
     _In_ const LUID *AdapterLuid,
     _In_ ULONG VidPnSourceId,

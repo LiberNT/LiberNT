@@ -670,7 +670,7 @@
 @ stdcall SetDialogControlDpiChangeBehavior(ptr ptr ptr)
 @ stdcall SetDialogDpiChangeBehavior(ptr ptr ptr)
 @ stdcall SetDisplayAutoRotationPreferences(long)
-@ stdcall SetDisplayConfig(long ptr long ptr long)
+@ stdcall SetDisplayConfig(long ptr long ptr long) NtUserSetDisplayConfig
 @ stdcall SetDlgItemInt(long long long long)
 @ stdcall SetDlgItemTextA(long long str)
 @ stdcall SetDlgItemTextW(long long wstr)

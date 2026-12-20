@@ -1063,25 +1063,14 @@ LONG WINAPI DisplayConfigGetDeviceInfo(DISPLAYCONFIG_DEVICE_INFO_HEADER *packet)
     return RtlNtStatusToDosError(NtUserDisplayConfigGetDeviceInfo(packet));
 }
 
+NTSTATUS WINAPI NtUserDisplayConfigSetDeviceInfo( DISPLAYCONFIG_DEVICE_INFO_HEADER *packet );
+
 /***********************************************************************
  *              DisplayConfigSetDeviceInfo (USER32.@)
  */
 LONG WINAPI DisplayConfigSetDeviceInfo( DISPLAYCONFIG_DEVICE_INFO_HEADER *packet )
 {
-    FIXME( "stub!\n" );
-    return RtlNtStatusToDosError( STATUS_NOT_IMPLEMENTED );
-}
-
-/***********************************************************************
- *              SetDisplayConfig (USER32.@)
- */
-LONG WINAPI SetDisplayConfig(UINT32 path_info_count, DISPLAYCONFIG_PATH_INFO *path_info, UINT32 mode_info_count,
-        DISPLAYCONFIG_MODE_INFO *mode_info, UINT32 flags)
-{
-    FIXME("path_info_count %u, path_info %p, mode_info_count %u, mode_info %p, flags %#x stub.\n",
-            path_info_count, path_info, mode_info_count, mode_info, flags);
-
-    return ERROR_SUCCESS;
+    return RtlNtStatusToDosError( NtUserDisplayConfigSetDeviceInfo( packet ) );
 }
 
 
