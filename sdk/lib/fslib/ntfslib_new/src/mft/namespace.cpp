@@ -2210,11 +2210,6 @@ MasterFileTable::RenameFile(
 
     if (CaseOnly)
     {
-        /*
-         * The colliding old entry must leave the index before the new
-         * spelling can enter it. This touches only the parent index, so
-         * the source name below stays valid.
-         */
         Status =
             OldParentIndex.
                 RemoveFileFromDirectory(
@@ -2411,7 +2406,6 @@ Rollback:
         }
         if (OldEntryRemoved)
         {
-            /* Restore the original entry in every flow that removed it. */
             PAttribute OriginalAttribute;
             PFileNameEx OriginalValue;
             PAttribute OriginalAlias;
