@@ -418,6 +418,19 @@ RunToolBoundedBytes(PCWSTR Tool, PCWSTR Arguments, const VOID *Input, DWORD Size
 }
 
 /* Every write to standard output fails: the reader of its pipe is closed before the tool starts. */
+static BOOL
+CaptureStream(HANDLE File, PSTR Text, DWORD Size)
+{
+    DWORD Length = 0;
+    BOOL Read;
+
+    Read = SetFilePointer(File, 0, NULL, FILE_BEGIN) != INVALID_SET_FILE_POINTER &&
+           ReadFile(File, Text, Size - 1, &Length, NULL);
+    Text[Read ? Length : 0] = 0;
+    CloseHandle(File);
+    return Read;
+}
+
 BOOL
 RunToolClosedOutput(PCWSTR Tool, PCWSTR Arguments, PDWORD Result)
 {
@@ -425,7 +438,7 @@ RunToolClosedOutput(PCWSTR Tool, PCWSTR Arguments, PDWORD Result)
     PROCESS_INFORMATION Process;
     HANDLE In, Error, Read, Write;
     DWORD Wait;
-    BOOL Success = FALSE;
+    BOOL Success = FALSE, Captured;
 
     *Result = MAXDWORD;
     Errors[0] = 0;
@@ -474,8 +487,9 @@ RunToolClosedOutput(PCWSTR Tool, PCWSTR Arguments, PDWORD Result)
     }
     CloseHandle(Write);
     CloseHandle(In);
-    ReadStream(Error, Errors, sizeof(Errors));
-    return Success;
+    Captured = CaptureStream(Error, Errors, sizeof(Errors));
+    ok(Captured, "Cannot read the error stream of %ls %ls: %lu\n", Tool, Arguments, GetLastError());
+    return Success && Captured;
 }
 
 VOID
@@ -488,9 +502,12 @@ CheckClosedOutput(PCWSTR Tool, const CLOSED_OUTPUT_TEST *Tests, ULONG Count)
     {
         DWORD Result;
         size_t From, To = 0;
+        BOOL Ended;
 
-        ok(RunToolClosedOutput(Tool, Tests[Index].Arguments, &Result), "closed %lu: %ls %ls did not end\n", Index, Tool,
-           Tests[Index].Arguments);
+        Ended = RunToolClosedOutput(Tool, Tests[Index].Arguments, &Result);
+        ok(Ended, "closed %lu: %ls %ls did not end\n", Index, Tool, Tests[Index].Arguments);
+        if (!Ended)
+            continue;
         ok(Result == Tests[Index].Result, "closed %lu: %ls %ls returned %lu\n", Index, Tool, Tests[Index].Arguments,
            Result);
         if (!IsEnglish())
