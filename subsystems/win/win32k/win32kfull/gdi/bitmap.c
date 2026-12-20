@@ -191,7 +191,11 @@ W32kFreeDibBits(
     }
     if (Dib->Secure != NULL)
         MmUnsecureVirtualMemory(Dib->Secure);
-    if (Dib->View != NULL)
+    if (Dib->External)
+    {
+        NOTHING;
+    }
+    else if (Dib->View != NULL)
     {
         ZwUnmapViewOfSection(NtCurrentProcess(), Dib->View);
     }
@@ -526,6 +530,87 @@ W32kCreateDibSection(
 
     if (Bits != NULL)
         *Bits = Bitmap->Dib.Bits;
+    W32kDereferenceGdiObject(Bitmap);
+    return (HBITMAP)Handle;
+}
+
+HBITMAP
+W32kCreateDibOverMemory(
+    _In_ const BITMAPINFO *Info,
+    _In_ PVOID Memory,
+    _In_ UINT Pitch)
+{
+    const BITMAPINFOHEADER *Header = &Info->bmiHeader;
+    PW32K_BITMAP Bitmap;
+    HPALETTE Palette;
+    HANDLE Handle;
+    ULONG Format = W32kDibFormat(Header->biBitCount);
+    LONG Height = abs(Header->biHeight);
+    DWORD Bitfields[3];
+    SIZE_T Size;
+    HANDLE Secure = NULL;
+
+    PAGED_CODE();
+    ASSERT(Header->biHeight < 0);
+    if (Format == 0 || Height == 0 || Pitch < W32kDibStride(Header->biWidth, Header->biBitCount))
+        return NULL;
+    Size = (SIZE_T)Pitch * (SIZE_T)Height;
+    _SEH2_TRY
+    {
+        ProbeForWrite(Memory, Size, 1);
+        Secure = MmSecureVirtualMemory(Memory, Size, PAGE_READWRITE);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Secure = NULL;
+    }
+    _SEH2_END;
+    if (Secure == NULL)
+        return NULL;
+    W32kDibBitfields(Info, Bitfields);
+    Palette = W32kCreateDibPalette(Info, Bitfields);
+    if (Palette == NULL)
+    {
+        MmUnsecureVirtualMemory(Secure);
+        return NULL;
+    }
+    Bitmap = W32kCreateGdiObject(W32kGdiTypeBitmap, sizeof(W32K_BITMAP), 0, &Handle);
+    if (Bitmap == NULL)
+    {
+        EngDeletePalette(Palette);
+        MmUnsecureVirtualMemory(Secure);
+        return NULL;
+    }
+    Bitmap->Palette = Palette;
+    Bitmap->Dib.Present = TRUE;
+    Bitmap->Dib.External = TRUE;
+    Bitmap->Dib.Header = *Header;
+    Bitmap->Dib.Header.biSizeImage = (DWORD)Size;
+    RtlCopyMemory(Bitmap->Dib.Bitfields, Bitfields, sizeof(Bitfields));
+    Bitmap->Dib.Bits = Memory;
+    Bitmap->Dib.Size = Size;
+    Bitmap->Dib.Secure = Secure;
+    Bitmap->Dib.Process = PsGetCurrentProcess();
+    ObReferenceObject(Bitmap->Dib.Process);
+
+    Bitmap->Surface.SurfObj.hsurf = (HSURF)Handle;
+    Bitmap->Surface.SurfObj.sizlBitmap.cx = Header->biWidth;
+    Bitmap->Surface.SurfObj.sizlBitmap.cy = Height;
+    Bitmap->Surface.SurfObj.iUniq = 1;
+    Bitmap->Surface.SurfObj.iBitmapFormat = Format;
+    Bitmap->Surface.SurfObj.iType = STYPE_BITMAP;
+    Bitmap->Surface.SurfObj.pvBits = Memory;
+    Bitmap->Surface.SurfObj.cjBits = (ULONG)Size;
+    Bitmap->Surface.SurfObj.fjBitmap = BMF_TOPDOWN;
+    Bitmap->Surface.SurfObj.pvScan0 = Memory;
+    Bitmap->Surface.SurfObj.lDelta = (LONG)Pitch;
+    Bitmap->Info.bmType = 0;
+    Bitmap->Info.bmWidth = Header->biWidth;
+    Bitmap->Info.bmHeight = Height;
+    Bitmap->Info.bmWidthBytes = (LONG)Pitch;
+    Bitmap->Info.bmPlanes = 1;
+    Bitmap->Info.bmBitsPixel = Header->biBitCount;
+    Bitmap->Info.bmBits = Memory;
     W32kDereferenceGdiObject(Bitmap);
     return (HBITMAP)Handle;
 }

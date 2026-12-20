@@ -144,6 +144,8 @@
 @ stdcall NtGdiPolyPatBlt(ptr long ptr long long)
 @ stdcall NtGdiExtTextOutW(ptr long long long ptr ptr long ptr long)
 @ stdcall NtGdiCreateDIBSection(ptr ptr long ptr long long long ptr ptr)
+@ stdcall NtGdiDdDDICreateDCFromMemory(ptr)
+@ stdcall NtGdiDdDDIDestroyDCFromMemory(ptr)
 @ stdcall NtGdiCreateCompatibleBitmap(ptr long long)
 @ stdcall NtGdiBitBlt(ptr long long long long ptr long long long long long)
 @ stdcall NtGdiStretchBlt(ptr long long long long ptr long long long long long long)

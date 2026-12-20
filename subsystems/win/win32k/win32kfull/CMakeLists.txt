@@ -41,6 +41,7 @@ add_library(win32kfull MODULE
     gdi/blt.c
     gdi/bltcoords.c
     gdi/dc.c
+    gdi/dcmemory.c
     gdi/dibinfo.c
     gdi/dibits.c
     gdi/draw.c
