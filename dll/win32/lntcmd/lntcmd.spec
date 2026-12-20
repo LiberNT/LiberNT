@@ -12,6 +12,6 @@
 @ cdecl CmdPrintUsageHint(wstr)
 @ cdecl CmdReportHeader(long ptr long long)
 @ cdecl CmdReportRow(long ptr long ptr)
-@ cdecl CmdSetOutputCodePage(long)
 @ cdecl CmdWarnLocalLogon()
 @ cdecl CmdWrite(long wstr)
+@ cdecl CmdSetOutputCodePage(long)
