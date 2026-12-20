@@ -241,7 +241,7 @@ struct DetailsPage : Page, ITreeListOwner
                 Data::KillProcess(target.pid, TRUE);
             break;
         }
-        case 4: Dlg_Affinity(g_app.hFrame, p->pid); break;
+        case 4: Dlg_Affinity(g_app.hFrame, target); break;
         case 5: Action_ToggleEfficiency(hwnd, p); break;
         case 6: Data::OpenFileLocation(*p); break;
         case 7: Data::SearchOnline(p->image); break;

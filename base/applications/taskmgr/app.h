@@ -952,9 +952,11 @@ struct ConfirmOpts
     BOOL         danger;      /* primary button red                */
 };
 
+struct ProcTarget;
+
 BOOL Dlg_Confirm(HWND owner, const ConfirmOpts& o);
 BOOL Dlg_RunTask(HWND owner, WCHAR* cmd, int cch, BOOL* admin);
-BOOL Dlg_Affinity(HWND owner, ULONG pid);
+BOOL Dlg_Affinity(HWND owner, const ProcTarget& target);
 
 /* ------------------------------------------------------------------ */
 /*  Pages                                                              */

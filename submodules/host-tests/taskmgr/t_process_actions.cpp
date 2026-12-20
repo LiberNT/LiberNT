@@ -15,6 +15,7 @@ typedef uint32_t ULONG, UINT, DWORD;
 typedef int32_t LONG;
 typedef int64_t LONGLONG;
 typedef uint64_t ULONGLONG;
+typedef uintptr_t DWORD_PTR;
 typedef wchar_t WCHAR;
 typedef void *HWND, *HICON;
 typedef intptr_t LPARAM;
@@ -32,9 +33,11 @@ struct POINT { LONG x, y; };
 enum Change { Stable, Reorder, Exit, Reuse };
 static Change InMenu, InDialog;
 static ULONG Ended, Efficiency, Priority;
+static ULONG Queried, Affinity;
+static DWORD_PTR ChosenMask, AppliedMask;
 static UINT Command;
 static int Calls, Dialogs;
-static BOOL Confirm, Tree;
+static BOOL Confirm, Tree, CanQuery;
 static HWND hwnd;
 static struct { struct { BOOL noEffPrompt; } st; HWND hFrame; } g_app;
 
@@ -63,6 +66,22 @@ namespace Data
     static void SetEfficiency(ULONG pid, BOOL) { ++Calls; Efficiency = pid; }
     static DWORD GetPriClass(ULONG) { return NORMAL_PRIORITY_CLASS; }
     static BOOL SetPriClass(ULONG pid, DWORD) { ++Calls; Priority = pid; return TRUE; }
+    static BOOL GetAffinity(ULONG pid, DWORD_PTR* mask, DWORD_PTR* sysMask)
+    {
+        Queried = pid;
+        if (!CanQuery) return FALSE;
+        *mask = *sysMask = 3;
+        return TRUE;
+    }
+
+    static BOOL SetAffinity(ULONG pid, DWORD_PTR mask)
+    {
+        ++Calls;
+        Affinity = pid;
+        AppliedMask = mask;
+        return TRUE;
+    }
+
     static void OpenFileLocation(const ProcRow&) { abort(); }
     static void ShowFileProperties(const ProcRow&) { abort(); }
     static void SearchOnline(const WCHAR*) { abort(); }
@@ -79,6 +98,10 @@ static ProcRow* Reset()
     rows[1].createTime = 20;
     InMenu = InDialog = Stable;
     Ended = Efficiency = Priority = Calls = Dialogs = 0;
+    Queried = Affinity = 0;
+    ChosenMask = 2;
+    AppliedMask = 0;
+    CanQuery = TRUE;
     Command = 1;
     Tree = FALSE;
     Confirm = TRUE;
@@ -117,16 +140,37 @@ static BOOL Dlg_Confirm(HWND, const ConfirmOpts&)
 }
 
 static void StringCchPrintfW(WCHAR*, size_t, const WCHAR*, ...) {}
+static void StringCchCopyW(WCHAR*, size_t, const WCHAR*) {}
 static void Settings_Save() { abort(); }
 static void Frame_UpdateCommandStates() {}
 static void Frame_SwitchToDetails(ULONG) { abort(); }
 static void DisplayName(const ProcRow&, WCHAR*, int) { abort(); }
 static ProcRow* RowProc(LPARAM data) { return reinterpret_cast<ProcRow*>(data); }
 static ProcRow* PR(LPARAM data) { return RowProc(data); }
-static BOOL Dlg_Affinity(HWND, ULONG) { abort(); }
+
+struct AffinityDlg
+{
+    ULONG pid; /* Also build the same fixture with the original Dlg_Affinity. */
+    DWORD_PTR mask, sysMask;
+    int nCpu;
+    WCHAR title[96];
+    int TitleH() { return 0; }
+    int BodyHeight() { return 0; }
+};
+
+static int S(int size) { return size; }
+
+static UINT RunDlg(AffinityDlg* dlg, HWND, int, int)
+{
+    ++Dialogs;
+    Refresh(InDialog);
+    dlg->mask = ChosenMask;
+    return Confirm ? 1 : 0;
+}
 
 #include "target.inc"
 #include "actions.inc"
+#include "affinity.inc"
 namespace Processes
 {
 #include "processes.inc"
@@ -138,6 +182,7 @@ namespace Details
 namespace Users
 {
     static UserRow* User(LPARAM) { return NULL; }
+    inline BOOL SessionPresent(const UserRow&) { abort(); }
     static BOOL IsExpanded(DWORD) { abort(); }
     static void SetExpanded(DWORD, BOOL) { abort(); }
     static void Rebuild() { abort(); }
@@ -203,6 +248,23 @@ int main()
         HOST_CHECK(Priority == pid);
 
         row = Reset();
+        Command = 4;
+        InMenu = change;
+        Details::TLOnContext(reinterpret_cast<LPARAM>(row), {});
+        HOST_CHECK(Queried == pid);
+        HOST_CHECK(Dialogs == expected);
+        HOST_CHECK(Calls == expected);
+        HOST_CHECK(Affinity == pid && AppliedMask == (expected ? ChosenMask : 0));
+
+        row = Reset();
+        Command = 4;
+        InDialog = change;
+        Details::TLOnContext(reinterpret_cast<LPARAM>(row), {});
+        HOST_CHECK(Queried == 100 && Dialogs == 1);
+        HOST_CHECK(Calls == expected);
+        HOST_CHECK(Affinity == pid && AppliedMask == (expected ? ChosenMask : 0));
+
+        row = Reset();
         InDialog = change;
         Confirm = FALSE;
         Action_EndTask(hwnd, row, TRUE);
@@ -211,6 +273,24 @@ int main()
     }
 
     ProcRow* row = Reset();
+    Command = 4;
+    Confirm = FALSE;
+    Details::TLOnContext(reinterpret_cast<LPARAM>(row), {});
+    HOST_CHECK(Dialogs == 1 && !Calls);
+
+    row = Reset();
+    Command = 4;
+    ChosenMask = 0;
+    Details::TLOnContext(reinterpret_cast<LPARAM>(row), {});
+    HOST_CHECK(Dialogs == 1 && !Calls);
+
+    row = Reset();
+    Command = 4;
+    CanQuery = FALSE;
+    Details::TLOnContext(reinterpret_cast<LPARAM>(row), {});
+    HOST_CHECK(Queried == 100 && !Dialogs && !Calls);
+
+    row = Reset();
     row->category = CAT_WINDOWS;
     InMenu = InDialog = Reorder;
     Processes::TLOnContext(reinterpret_cast<LPARAM>(row), {});
