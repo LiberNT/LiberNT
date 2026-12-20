@@ -143,15 +143,20 @@ InterfaceShowInterface(
     BOOL *pbDone)
 {
     TAG_TYPE Tags[] = {{L"name", NS_REQ_ZERO, FALSE}};
-    DWORD TagTypes[1], Index, Found = 0;
+    DWORD Index, Found = 0;
     PCWSTR Wanted = NULL;
     LAN_INTERFACE Interface;
     SP_DEVINFO_DATA Device;
     HDEVINFO DeviceSet;
+    PDWORD TagTypes;
     DWORD Error;
 
+    TagTypes = HeapAlloc(GetProcessHeap(), 0, (dwArgCount - dwCurrentIndex + 1) * sizeof(DWORD));
+    if (TagTypes == NULL)
+        return ERROR_NOT_ENOUGH_MEMORY;
     Error = PreprocessCommand(hDllInstance, argv, dwCurrentIndex, dwArgCount, Tags, ARRAYSIZE(Tags), 0,
                               ARRAYSIZE(Tags), TagTypes);
+    HeapFree(GetProcessHeap(), 0, TagTypes);
     if (Error != ERROR_SUCCESS)
         return Error;
     if (dwArgCount > dwCurrentIndex)
