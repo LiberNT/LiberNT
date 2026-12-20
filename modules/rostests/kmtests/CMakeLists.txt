@@ -841,6 +841,7 @@ list(APPEND KMTEST_SOURCE
     ntos_mm/NtUserPhysicalPages.c
     ntos_mm/NtProcessClone.c
     ndis/NdisSgDma_user.c
+    ntos_mm/MmSessionView_user.c
     ks/KsBda_user.c
     ks/KsPin_user.c
     ntos_po/BatteryClassNotify_user.c
@@ -951,6 +952,7 @@ add_dependencies(kmtest_drivers
     poirp_drv
     tcpip_drv
     cccopyread_drv
+    mmsessionview_drv
     cccopywrite_drv
     ccmapdata_drv
     ccpinmappeddata_drv

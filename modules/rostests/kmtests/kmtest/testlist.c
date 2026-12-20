@@ -93,6 +93,8 @@ KMT_TESTFUNC Test_IoSwDeviceRemoveInUse;
 KMT_TESTFUNC Test_IoSwDeviceUninstallInUse;
 KMT_TESTFUNC Test_MmMapLockedPagesSpecifyCache;
 KMT_TESTFUNC Test_NtCreateSection;
+KMT_TESTFUNC Test_MmSessionView;
+KMT_TESTFUNC Test_MmSessionViewCommitted;
 KMT_TESTFUNC Test_NtSystemDebugControl;
 KMT_TESTFUNC Test_NtUserPhysicalPages;
 KMT_TESTFUNC Test_NtProcessClone;
@@ -236,6 +238,8 @@ const KMT_TEST TestList[] =
     { "NdisSgDma",                    Test_NdisSgDma },
     { "NdisCheckForHang",             Test_NdisCheckForHang },
     { "NdisMessageDpc",               Test_NdisMessageDpc },
+    { "MmSessionView",                Test_MmSessionView },
+    { "MmSessionViewCommitted",       Test_MmSessionViewCommitted },
     { "NdisMessageBlock",             Test_NdisMessageBlock },
     { "NdisMessageFallback",          Test_NdisMessageFallback },
     { "NdisMessageHold",              Test_NdisMessageHold },
