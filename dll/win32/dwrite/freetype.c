@@ -28,14 +28,14 @@
 #include <math.h>
 #include <stdlib.h>
 #include <sys/types.h>
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include <dlfcn.h>
 #else
 #include <stdarg.h>
 #include <stdio.h>
 #endif
 
-#if defined(HAVE_FT2BUILD_H) || defined(__REACTOS__)
+#if defined(HAVE_FT2BUILD_H) || defined(__LIBERNT__)
 #include <ft2build.h>
 #include FT_ADVANCES_H
 #include FT_BBOX_H
@@ -46,7 +46,7 @@
 #include FT_TRIGONOMETRY_H
 #include FT_SIZES_H
 #include FT_MULTIPLE_MASTERS_H
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include FT_DRIVER_H
 #include FT_PARAMETER_TAGS_H
 #endif
@@ -59,11 +59,11 @@
 
 #include "dwrite_private.h"
 
-#if defined(SONAME_LIBFREETYPE) || defined(__REACTOS__)
+#if defined(SONAME_LIBFREETYPE) || defined(__LIBERNT__)
 
 WINE_DEFAULT_DEBUG_CHANNEL(dwrite);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void FT_Message(const char *format, ...)
 {
     char buffer[1024];
@@ -99,7 +99,7 @@ typedef struct
     FT_Int patch;
 } FT_Version_t;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define pFT_Activate_Size FT_Activate_Size
 #define pFT_Done_Face FT_Done_Face
 #define pFT_Done_FreeType FT_Done_FreeType
@@ -186,7 +186,7 @@ static FT_Size freetype_set_face_size(FT_Face face, float emsize)
     FT_Size size;
     FT_Error error;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!face)
         return NULL;
 #endif
@@ -229,10 +229,10 @@ static NTSTATUS process_attach(void *args)
 {
     FT_Version_t FT_Version;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     InitializeCriticalSection(&library_cs);
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     ft_handle = dlopen(SONAME_LIBFREETYPE, RTLD_NOW);
     if (!ft_handle)
     {
@@ -283,7 +283,7 @@ static NTSTATUS process_attach(void *args)
     if (pFT_Init_FreeType(&library) != 0)
     {
         ERR("Can't init FreeType library\n");
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         dlclose(ft_handle);
         ft_handle = NULL;
 #else
@@ -296,7 +296,7 @@ static NTSTATUS process_attach(void *args)
     TRACE("FreeType version is %d.%d.%d\n", FT_Version.major, FT_Version.minor, FT_Version.patch);
     return STATUS_SUCCESS;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 sym_not_found:
     WINE_MESSAGE("Wine cannot find certain functions that it needs from FreeType library.\n");
     dlclose(ft_handle);
@@ -307,11 +307,11 @@ sym_not_found:
 
 static NTSTATUS process_detach(void *args)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     EnterCriticalSection(&library_cs);
 #endif
     pFT_Done_FreeType(library);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     library = NULL;
     LeaveCriticalSection(&library_cs);
     DeleteCriticalSection(&library_cs);
@@ -326,7 +326,7 @@ static FT_Error set_font_axis_coordinates(FT_Face face, const DWRITE_FONT_AXIS_V
     FT_Error error;
     UINT32 i, j;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (!pFT_Get_MM_Var || !pFT_Done_MM_Var || !pFT_Set_Var_Design_Coordinates)
         return FT_Err_Unimplemented_Feature;
 #endif
@@ -372,7 +372,7 @@ static NTSTATUS create_font_object(void *args)
     FT_Face face = NULL;
     FT_Error fterror;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     FT_Parameter parameter = {FT_PARAM_TAG_IGNORE_TRUETYPE_VVAR, NULL};
     const FT_Open_Args open_args =
     {
@@ -394,7 +394,7 @@ static NTSTATUS create_font_object(void *args)
         if (fterror)
             pFT_Done_Face(face);
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LeaveCriticalSection(&library_cs);
 #endif
     if (fterror != FT_Err_Ok)
@@ -411,11 +411,11 @@ static NTSTATUS create_font_object(void *args)
 static NTSTATUS release_font_object(void *args)
 {
     struct release_font_object_params *params = args;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     EnterCriticalSection(&library_cs);
 #endif
     pFT_Done_Face(FaceFromObject(params->object));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LeaveCriticalSection(&library_cs);
 #endif
     return STATUS_SUCCESS;
@@ -464,7 +464,7 @@ static NTSTATUS get_design_glyph_metrics(void *args)
     BOOL truetype = !!(params->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE);
     BOOL cff = !!(params->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF);
     FT_Int32 flags = cff ? FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP : FT_LOAD_NO_SCALE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (cff)
         flags |= FT_LOAD_CFF_FRACTIONAL;
     else if (truetype && FT_HAS_MULTIPLE_MASTERS(face) && FT_HAS_VERTICAL(face))
@@ -953,7 +953,7 @@ static NTSTATUS get_glyph_outline(void *args)
         load_size = face->units_per_EM;
         scale *= params->emsize / load_size;
         load_flags |= FT_LOAD_NO_HINTING;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (cff)
         {
             load_flags |= FT_LOAD_CFF_FRACTIONAL;
@@ -977,7 +977,7 @@ static NTSTATUS get_glyph_outline(void *args)
         FT_Fixed oblique = params->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE ? 87 << 8 : 0;
         FT_Matrix m;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (ft_outline->flags & FT_OUTLINE_LIBERNT_CFF2_DESIGN)
             scale *= 1.0f / (1u << (FT_CFF2_DESIGN_FRACTION_BITS - FT_CFF_EXTENDED_FRACTION_BITS));
 #endif
@@ -1131,7 +1131,7 @@ static BOOL use_cff_cleartype_area(struct dwrite_sample_grid grid, BOOL cff_clea
 
 static unsigned int get_sampled_glyph_vertical_scale(BOOL area_coverage)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (area_coverage)
         return 1u << (FT_OUTLINE_LIBERNT_COVERAGE_Y_BITS - 6);
 #else
@@ -1212,7 +1212,7 @@ static BOOL prepare_sampled_glyph(FT_Glyph glyph, float offset_x, float offset_y
 static int get_cff_sample_darkening(FT_Face face, unsigned int glyph, unsigned int sampling,
         BOOL gridfit, BOOL transformed, float emsize)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     FT_UInt units_per_em;
     FT_Pos stem_width;
     float width;
@@ -1389,7 +1389,7 @@ static NTSTATUS get_glyph_bbox(void *args)
     load_flags = get_glyph_load_flags(params->gridfit, needs_transform);
     if (params->rounding)
         load_flags |= FT_LOAD_NO_BITMAP;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (use_cff_cleartype_area(grid, cff_cleartype, params->emsize * (needs_transform ? params->m.m11 : 1.0f)))
         load_flags |= FT_LOAD_CFF_FRACTIONAL;
 #endif
@@ -1664,7 +1664,7 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
         else
             set_subsample_dropout_mode(outline);
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (area_coverage)
         outline->flags |= FT_OUTLINE_LIBERNT_BINARY_COVERAGE;
 #endif
@@ -1732,7 +1732,7 @@ static NTSTATUS get_glyph_bitmap(void *args)
     load_flags = get_glyph_load_flags(params->gridfit, needs_transform);
     if (params->sampling)
         load_flags |= FT_LOAD_NO_BITMAP;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (use_cff_cleartype_area(grid, cff_cleartype, params->emsize * (needs_transform ? params->m.m11 : 1.0f)))
         load_flags |= FT_LOAD_CFF_FRACTIONAL;
 #endif
@@ -1778,7 +1778,7 @@ static NTSTATUS get_glyph_advance(void *args)
 
     if (params->mode == DWRITE_GLYPH_ADVANCE_HINT_DELTA)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         FT_Int32 flags = FT_LOAD_NO_AUTOHINT | FT_LOAD_TARGET_MONO | FT_LOAD_NO_BITMAP | FT_LOAD_NO_SVG |
                 FT_LOAD_COMPUTE_METRICS | FT_LOAD_TT_HINT_ADVANCE_DELTA;
 
@@ -1803,7 +1803,7 @@ static NTSTATUS get_glyph_advance(void *args)
     return STATUS_SUCCESS;
 }
 
-#else /* SONAME_LIBFREETYPE || __REACTOS__ */
+#else /* SONAME_LIBFREETYPE || __LIBERNT__ */
 
 static NTSTATUS process_attach(void *args)
 {
@@ -1862,9 +1862,9 @@ static NTSTATUS get_design_glyph_metrics(void *args)
     return STATUS_NOT_IMPLEMENTED;
 }
 
-#endif /* SONAME_LIBFREETYPE || __REACTOS__ */
+#endif /* SONAME_LIBFREETYPE || __LIBERNT__ */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 NTSTATUS dwrite_backend_call(enum font_backend_funcs func, void *params)
 {
     static NTSTATUS (*const funcs[])(void *) =
@@ -2159,4 +2159,4 @@ const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
 C_ASSERT( ARRAYSIZE(__wine_unix_call_wow64_funcs) == unix_funcs_count );
 
 #endif  /* _WIN64 */
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */

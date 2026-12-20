@@ -6,8 +6,13 @@
  */
 
 #include <apitest.h>
+#include <ntstatus.h>
+#define WIN32_NO_STATUS
 #include <windows.h>
+#include <initguid.h>
+#include <devguid.h>
 #include <setupapi.h>
+#include <cfgmgr32.h>
 
 static const GUID NoClass;
 
@@ -157,4 +162,104 @@ START_TEST(DriverInfoDetailIds)
 
     SetupDiDestroyDeviceInfoList(Set);
     ok(DeleteFileW(Path), "DeleteFileW failed, error %lu\n", GetLastError());
+}
+
+START_TEST(ClassDriverId)
+{
+    SP_DEVINSTALL_PARAMS_W Params = { sizeof(Params) };
+    SP_DRVINFO_DATA_W Driver = { sizeof(Driver) };
+    SP_DEVINFO_DATA Device = { sizeof(Device) };
+    union
+    {
+        SP_DRVINFO_DETAIL_DATA_W Detail;
+        BYTE Buffer[4096];
+    } Info;
+    WCHAR Id[MAX_DEVICE_ID_LEN] = {0};
+    DWORD Index, Size = sizeof(Id), Type, Length;
+    BOOL Found = FALSE, Result;
+    HDEVINFO Set;
+    HKEY Key;
+    LONG Error;
+
+    Set = SetupDiCreateDeviceInfoList(&GUID_DEVCLASS_SYSTEM, NULL);
+    ok(Set != INVALID_HANDLE_VALUE, "Creating device list failed with %lu\n", GetLastError());
+    if (Set == INVALID_HANDLE_VALUE)
+        return;
+
+    Result = SetupDiCreateDeviceInfoW(Set, L"LNTCLASSID", &GUID_DEVCLASS_SYSTEM, NULL, NULL, DICD_GENERATE_ID, &Device);
+    ok(Result, "Creating device failed with %lu\n", GetLastError());
+    if (!Result)
+        goto done;
+    Result = SetupDiRegisterDeviceInfo(Set, &Device, 0, NULL, NULL, NULL);
+    ok(Result, "Registering device failed with %lu\n", GetLastError());
+    if (!Result)
+        goto done;
+
+    Result = SetupDiGetDeviceInstallParamsW(Set, &Device, &Params);
+    ok(Result, "Getting install parameters failed with %lu\n", GetLastError());
+    if (!Result)
+        goto remove;
+    Params.Flags |= DI_ENUMSINGLEINF | DI_QUIETINSTALL | DI_DONOTCALLCONFIGMG;
+    Params.FlagsEx |= DI_FLAGSEX_ALLOWEXCLUDEDDRVS;
+    Length = GetWindowsDirectoryW(Params.DriverPath, ARRAYSIZE(Params.DriverPath));
+    if (!Length || Length > ARRAYSIZE(Params.DriverPath) - ARRAYSIZE(L"\\inf\\machine.inf"))
+    {
+        ok(0, "Invalid Windows directory length %lu\n", Length);
+        goto remove;
+    }
+    lstrcatW(Params.DriverPath, L"\\inf\\machine.inf");
+    Result = SetupDiSetDeviceInstallParamsW(Set, &Device, &Params);
+    ok(Result, "Setting install parameters failed with %lu\n", GetLastError());
+    if (!Result)
+        goto remove;
+    Result = SetupDiBuildDriverInfoList(Set, &Device, SPDIT_CLASSDRIVER);
+    ok(Result, "Building class list failed with %lu\n", GetLastError());
+    if (!Result)
+        goto remove;
+
+    for (Index = 0; SetupDiEnumDriverInfoW(Set, &Device, SPDIT_CLASSDRIVER, Index, &Driver); ++Index)
+    {
+        Info.Detail.cbSize = sizeof(Info.Detail);
+        if (SetupDiGetDriverInfoDetailW(Set, &Device, &Driver, &Info.Detail, sizeof(Info), NULL) &&
+            !lstrcmpiW(Info.Detail.HardwareID, L"*PNP0C02"))
+        {
+            Found = TRUE;
+            break;
+        }
+    }
+    ok(Found, "Missing *PNP0C02 model in machine.inf\n");
+    if (!Found)
+        goto remove;
+    Result = SetupDiSetSelectedDriverW(Set, &Device, &Driver);
+    ok(Result, "Selecting class driver failed with %lu\n", GetLastError());
+    if (!Result)
+        goto remove;
+
+    Result = FALSE;
+    StartSeh()
+    {
+        Result = SetupDiCallClassInstaller(DIF_INSTALLDEVICE, Set, &Device);
+    }
+    EndSeh(STATUS_SUCCESS);
+    ok(Result, "DIF_INSTALLDEVICE failed with %#lx\n", GetLastError());
+    if (!Result)
+        goto remove;
+    Key = SetupDiOpenDevRegKey(Set, &Device, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_QUERY_VALUE);
+    ok(Key != INVALID_HANDLE_VALUE, "Opening driver key failed with %lu\n", GetLastError());
+    if (Key != INVALID_HANDLE_VALUE)
+    {
+        Error = RegQueryValueExW(Key, L"MatchingDeviceId", NULL, &Type, (BYTE *)Id, &Size);
+        ok(!Error, "Querying MatchingDeviceId failed with %ld\n", Error);
+        if (!Error)
+        {
+            ok(Type == REG_SZ && Size == sizeof(L"*PNP0C02"), "Type %lu, size %lu\n", Type, Size);
+            ok(Id[ARRAYSIZE(L"*PNP0C02") - 1] == 0 && !lstrcmpiW(Id, L"*PNP0C02"), "Unexpected MatchingDeviceId\n");
+        }
+        RegCloseKey(Key);
+    }
+remove:
+    ok(SetupDiRemoveDevice(Set, &Device), "Removing device failed with %lu\n", GetLastError());
+done:
+    Result = SetupDiDestroyDeviceInfoList(Set);
+    ok(Result || GetLastError() == ERROR_DEVINFO_LIST_LOCKED, "Destroying device list failed with %#lx\n", GetLastError());
 }

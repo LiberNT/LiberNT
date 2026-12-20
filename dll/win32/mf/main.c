@@ -961,7 +961,7 @@ HRESULT WINAPI MFEnumDeviceSources(IMFAttributes *attributes, IMFActivate ***sou
 
     if (IsEqualGUID(&source_type, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return enum_ks_video_sources(sources, ret_count);
 #else
         FIXME("Not implemented for video capture devices.\n");
@@ -980,7 +980,7 @@ HRESULT WINAPI MFEnumDeviceSources(IMFAttributes *attributes, IMFActivate ***sou
  */
 HRESULT WINAPI MFCreateDeviceSource(IMFAttributes *attributes, IMFMediaSource **source)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     GUID source_type;
     HRESULT hr;
 

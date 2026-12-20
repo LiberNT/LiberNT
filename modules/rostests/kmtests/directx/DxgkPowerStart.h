@@ -22,3 +22,4 @@
 #define POWER_VALUE_REQUEST L"PowerComponents"
 #define POWER_VALUE_PREPARE L"PowerPrepareStep"
 #define POWER_VALUE_STARTED L"PowerStartedStep"
+#define CAPS_VALUE_QUERIES  L"DriverCapsQueries"

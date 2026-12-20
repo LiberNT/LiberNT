@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 #include "resource.h"
+#include "networkrows.h"
 
 #ifndef min
 #define min(a, b) (((a) < (b)) ? (a) : (b))
@@ -59,6 +60,11 @@ enum class PageId
     WiFi,
     WiFiKnown,
     Adapter,
+    AdapterProperties,
+    WiFiJoin,
+    AdapterIp,
+    AdapterDns,
+    Vpn,
     Proxy,
     NetworkAdvanced,
     Personalization,
@@ -301,6 +307,8 @@ struct SettingRow
     bool Device = false;
     std::vector<HeroTile> Tiles;
     DisplayLayoutDraft *Draft = NULL;
+    NetworkStatus Status = NetworkStatus::Disconnected;
+    AdapterAddresses Addresses;
 };
 
 struct SettingGroup
@@ -309,6 +317,7 @@ struct SettingGroup
     std::wstring Footer;
     bool Panel = false;
     bool Heading = false;
+    NetworkSection Network = NetworkSection::None;
     std::vector<SettingRow> Rows;
 };
 
@@ -364,6 +373,7 @@ public:
     std::wstring Param;
     bool Indexing;
     std::wstring Title;
+    std::wstring AdapterTitle;
     std::vector<SettingGroup> Groups;
     int Width = 800;
 };
@@ -450,6 +460,13 @@ void BuildNetwork(PageBuilder &page);
 void BuildWiFi(PageBuilder &page);
 void BuildWiFiKnown(PageBuilder &page);
 void BuildAdapter(PageBuilder &page);
+void BuildAdapterProperties(PageBuilder &page);
+void BuildWiFiJoin(PageBuilder &page);
+void BuildAdapterIp(PageBuilder &page);
+void BuildAdapterDns(PageBuilder &page);
+void ApplyNetworkAssignment(SettingsHost *host, const std::wstring &name, bool dns, bool manual,
+                            const std::vector<std::wstring> &values, Settings::RowCallback<void> done);
+void BuildVpn(PageBuilder &page);
 void BuildProxy(PageBuilder &page);
 void BuildNetworkAdvanced(PageBuilder &page);
 void BuildPersonalization(PageBuilder &page);
@@ -457,6 +474,14 @@ void BuildBackground(PageBuilder &page);
 void BuildTaskbar(PageBuilder &page);
 void BuildLockScreen(PageBuilder &page);
 void BuildFonts(PageBuilder &page);
+struct InstalledAppsWatch
+{
+    std::vector<HANDLE> Events;
+    std::vector<HKEY> Keys;
+
+    void Reset(bool active);
+};
+
 void BuildApps(PageBuilder &page);
 void BuildInstalledApps(PageBuilder &page);
 void BuildDefaultApps(PageBuilder &page);

@@ -287,7 +287,7 @@ static void TEXT_PathEllipsify (HDC hdc, WCHAR *str, unsigned int max_len,
     lastFwdSlash = strrchrW (str, FORWARD_SLASH);
 #endif
     lastSlash = lastBkSlash > lastFwdSlash ? lastBkSlash : lastFwdSlash;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!lastSlash) lastSlash = str + *len_str;
 #else
     if (!lastSlash) lastSlash = str;
@@ -1220,7 +1220,7 @@ INT WINAPI DrawTextExWorker( HDC hdc,
             last_line = !(flags & DT_NOCLIP) && y + ((flags & DT_EDITCONTROL) ? 2*lh : lh) > rect->bottom;
 	strPtr = TEXT_NextLineW(hdc, strPtr, &count, line, &len, width, flags, &size, last_line, &p_retstr, tabwidth, &prefix_offset, &ellip);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (flags & DT_CENTER)
     {
         if (((rect->right - rect->left) < size.cx) && (flags & DT_CALCRECT))
@@ -1240,7 +1240,7 @@ INT WINAPI DrawTextExWorker( HDC hdc,
 
 	if (flags & DT_SINGLELINE)
 	{
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (flags & DT_VCENTER) y = rect->top +
             (rect->bottom - rect->top + (invert_y ? size.cy : -size.cy)) / 2;
         else if (flags & DT_BOTTOM)

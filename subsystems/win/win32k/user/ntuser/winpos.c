@@ -3605,6 +3605,11 @@ co_WinPosMinMaximize(PWND Wnd, UINT ShowFlag, RECT* NewPos)
                   SwpFlags = SWP_NOSIZE | SWP_NOMOVE;
                   break;
                }
+               if (WinPosIsMaximizedTopLevel(Wnd))
+               {
+                  ASSERT(!(Wnd->style & WS_VISIBLE));
+                  Wnd->InternalPos.MaxPos.x = Wnd->InternalPos.MaxPos.y = -1;
+               }
                co_WinPosGetMinMaxInfo(Wnd, &Size, &wpl.ptMaxPosition, NULL, NULL);
 
                /*ERR("Maximize: %d,%d %dx%d\n",

@@ -1564,7 +1564,7 @@ int _vsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Argume
     /* A result that fills the buffer has no terminator. Windows rules: %s, %c and %ws take wide arguments, %S and %hs narrow ones, %wZ a UNICODE_STRING, %Z an ANSI_STRING */
     size_t Out = 0;
     char Spec[32], Text[128];
-#define HOST_PUT(c) do { if (Out < Count) Buffer[Out] = (WCHAR)(c); Out++; } while (0)
+#define HOST_PUT(c) do { WCHAR HostPutChar = (WCHAR)(c); if (Out < Count) Buffer[Out] = HostPutChar; Out++; } while (0)
     while (*Format)
     {
         size_t s = 0;

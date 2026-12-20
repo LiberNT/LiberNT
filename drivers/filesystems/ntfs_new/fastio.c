@@ -114,6 +114,7 @@ NtfsFastIoRead(
     BOOLEAN Result;
 
     if (!FileCB || FileCB->IsVolumeOpen || !FileCB->FileRec || !FileCB->StreamCB ||
+        ReadBooleanAcquire(&((PVolumeContextBlock)DeviceObject->DeviceExtension)->Dismounted) ||
         FileObject->FsContext != FileCB->StreamCB ||
         FsRtlAreThereCurrentFileLocks(&FileCB->StreamCB->FileLock) ||
         !FsRtlOplockIsFastIoPossible(&FileCB->StreamCB->Oplock))

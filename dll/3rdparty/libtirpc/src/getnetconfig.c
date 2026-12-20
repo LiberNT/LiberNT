@@ -44,7 +44,7 @@
 //#include <unistd.h>
 #include "rpc_com.h"
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 // XXX FIXME - this is in wintirpc.c, but that is not currently built
 static void wintirpc_debug(char *fmt, ...)
 {
@@ -184,7 +184,7 @@ __nc_error()
 	}
 	if ((nc_addr = (int *)thr_getspecific(nc_key)) == NULL) {
 		nc_addr = (int *)malloc(sizeof (int *));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		if (!nc_addr)
 			abort();
 #endif

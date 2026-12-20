@@ -1,12 +1,20 @@
 
 list(APPEND SOURCE
+    attrib.c
     choice.c
+    comp.c
     forfiles.c
+    reg.c
     robocopy.c
     run.c
     setx.c
+    sort.c
     takeown.c
-    testlist.c)
+    timeout.c
+    testlist.c
+    tzutil.c
+    wmic.c
+    xcopy.c)
 
 add_executable(cmdutils_apitest ${SOURCE})
 set_module_type(cmdutils_apitest win32cui)

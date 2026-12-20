@@ -21,7 +21,7 @@
 
 #include <stdarg.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <ndk/kefuncs.h>
 #include <ndk/rtlfuncs.h>
 #else
@@ -32,7 +32,7 @@
 #include "winbase.h"
 #include "wingdi.h"
 #include "winuser.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <libernt/user32_compat.h>
 #include <libernt/dwmframe.h>
 #endif
@@ -41,7 +41,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(dwmapi);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Chromium intentionally discovers DirectComposition with GetModuleHandleW()
  * after loading the desktop composition stack. Keep dcomp.dll resident as a
  * real dwmapi dependency, matching that system-level availability contract. */
@@ -332,7 +332,7 @@ dwm_set_dword_attribute(HWND hwnd, DWORD attribute, DWORD value)
  */
 HRESULT WINAPI DwmIsCompositionEnabled(BOOL *enabled)
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     RTL_OSVERSIONINFOEXW version;
 #endif
 
@@ -341,11 +341,11 @@ HRESULT WINAPI DwmIsCompositionEnabled(BOOL *enabled)
     if (!enabled)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     (void)dcomp_create_device3_import;
 #endif
     *enabled = FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *enabled = NtUserCallOneParam(0, DWM_ROUTINE_ISENABLED) != 0 && !dwm_composition_disabled_by_layer();
 #else
     version.dwOSVersionInfoSize = sizeof(version);
@@ -366,7 +366,7 @@ HRESULT WINAPI DwmEnableComposition(UINT uCompositionAction)
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void dwm_inset_resize_borders(HWND hwnd, RECT *rect)
 {
     WINDOWINFO info;
@@ -441,7 +441,7 @@ static BOOL dwm_get_caption_button_bounds(HWND hwnd, RECT *rect)
  */
 HRESULT WINAPI DwmExtendFrameIntoClientArea(HWND hwnd, const MARGINS* margins)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LONG top, left, right, bottom;
 
     TRACE("(%p, %p)\n", hwnd, margins);
@@ -667,7 +667,7 @@ HRESULT WINAPI DwmGetGraphicsStreamTransformHint(UINT uIndex, MilMatrix3x2D *pTr
  */
 HRESULT WINAPI DwmEnableBlurBehindWindow(HWND hWnd, const DWM_BLURBEHIND *pBlurBuf)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWM_BLUR_REQUEST Request;
     NTSTATUS Status;
 #endif
@@ -683,7 +683,7 @@ HRESULT WINAPI DwmEnableBlurBehindWindow(HWND hWnd, const DWM_BLURBEHIND *pBlurB
         return E_INVALIDARG;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RtlZeroMemory(&Request, sizeof(Request));
     Request.StructSize = sizeof(Request);
     Request.Flags = pBlurBuf->dwFlags;
@@ -711,7 +711,7 @@ HRESULT WINAPI DwmEnableBlurBehindWindow(HWND hWnd, const DWM_BLURBEHIND *pBlurB
  */
 BOOL WINAPI DwmDefWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, LRESULT *plResult)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     dwm_load_theme_hooks();
     if (dwm_theme_defwndproc)
         return dwm_theme_defwndproc(hWnd, Msg, wParam, lParam, plResult);
@@ -791,7 +791,7 @@ HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attribute, PVOID pv_attrib
             hr = S_OK;
         else
             hr = HRESULT_FROM_WIN32(GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (hr == S_OK)
             dwm_inset_resize_borders(hwnd, rect);
 #endif
@@ -809,7 +809,7 @@ HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attribute, PVOID pv_attrib
         if (size < sizeof(*rect))
             return E_NOT_SUFFICIENT_BUFFER;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (dwm_get_caption_button_bounds(hwnd, rect))
         {
             hr = S_OK;
@@ -965,7 +965,7 @@ HRESULT WINAPI DwmFlush(void)
     LARGE_INTEGER qpf, qpc, delay;
     LONG64 qpc_refresh_period;
     int display_frequency;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     NTSTATUS status;
 
     if (!GdiFlush())

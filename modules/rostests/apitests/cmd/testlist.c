@@ -5,15 +5,20 @@ extern void func_attrib(void);
 extern void func_block(void);
 extern void func_cd(void);
 extern void func_confirm(void);
+extern void func_copy(void);
 extern void func_ctrlc(void);
 extern void func_date(void);
 extern void func_dir(void);
 extern void func_echo(void);
 extern void func_exit(void);
 extern void func_fc(void);
+extern void func_mklink(void);
 extern void func_mode(void);
 extern void func_more(void);
+extern void func_move(void);
+extern void func_movevolume(void);
 extern void func_pushd(void);
+extern void func_redirect(void);
 extern void func_script(void);
 extern void func_time(void);
 extern void func_title(void);
@@ -27,15 +32,20 @@ const struct test winetest_testlist[] =
     { "block", func_block },
     { "cd", func_cd },
     { "confirm", func_confirm },
+    { "copy", func_copy },
     { "ctrlc", func_ctrlc },
     { "date", func_date },
     { "dir", func_dir },
     { "echo", func_echo },
     { "exit", func_exit },
     { "fc", func_fc },
+    { "mklink", func_mklink },
     { "mode", func_mode },
     { "more", func_more },
+    { "move", func_move },
+    { "movevolume", func_movevolume },
     { "pushd", func_pushd },
+    { "redirect", func_redirect },
     { "script", func_script },
     { "time", func_time },
     { "title", func_title },

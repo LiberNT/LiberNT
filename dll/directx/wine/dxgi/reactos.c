@@ -1,6 +1,6 @@
 /* ReactOS-specific DXGI integration. */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 #define WIN32_NO_STATUS
 #include "dxgi_private.h"
@@ -1034,4 +1034,4 @@ HRESULT WINAPI DXGIDeclareAdapterRemovalSupport(void)
     return S_OK;
 }
 
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
