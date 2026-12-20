@@ -38,6 +38,8 @@
 #include "windows.system.userprofile.h"
 
 extern IActivationFactory *geographic_region_factory;
+extern IActivationFactory *language_activation_factory;
+void *language_statics_query(REFIID iid);
 
 #include "wine/debug.h"
 #include "wine/list.h"

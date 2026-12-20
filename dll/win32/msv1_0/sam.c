@@ -611,6 +611,8 @@ SamValidateUser(
 
             if (LogonType != Service)
                 return STATUS_LOGON_FAILURE;
+            if (!LogonPwdData->TrustedClient)
+                return STATUS_ACCESS_DENIED;
 
             *UserInfoPtr = RtlAllocateHeap(RtlGetProcessHeap(),
                                            HEAP_ZERO_MEMORY,
@@ -627,6 +629,8 @@ SamValidateUser(
 
             if (LogonType != Service)
                 return STATUS_LOGON_FAILURE;
+            if (!LogonPwdData->TrustedClient)
+                return STATUS_ACCESS_DENIED;
 
             *UserInfoPtr = RtlAllocateHeap(RtlGetProcessHeap(),
                                            HEAP_ZERO_MEMORY,

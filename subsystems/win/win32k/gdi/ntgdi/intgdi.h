@@ -99,6 +99,9 @@ IntGetSysColorBrush(INT Object);
 DWORD FASTCALL
 IntGetSysColor(INT nIndex);
 
+DWORD FASTCALL
+IntGetDefaultSysColor(INT nIndex);
+
 /* Other Stuff */
 
 VOID

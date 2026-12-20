@@ -23,6 +23,8 @@ foreach(_target IN LISTS ARM64EC_RUNTIME_BUILD_MODULES)
     endif()
 endforeach()
 
+compat_runtime_check_dynamic_modules("ARM64EC" ${ARM64EC_RUNTIME_BUILD_MODULES})
+
 # A nested build mirrors the primary tree, so target output paths can be
 # derived from the already configured primary target without hard-coded paths.
 function(_arm64ec_get_target_file _target _output)
@@ -98,7 +100,6 @@ set(_fex_common_cmake_args
     -DPCH:BOOL=${PCH}
     -DREACTOS_CLANG_LLVM_MINGW_ROOT:PATH=${REACTOS_CLANG_LLVM_MINGW_ROOT}
     -DREACTOS_LIBCXX_ROOT:PATH=${REACTOS_LIBCXX_ROOT}
-    -DREACTOS_GRAPHICS_DRIVER_MODEL:STRING=${REACTOS_GRAPHICS_DRIVER_MODEL}
     -DREACTOS_TARGET_NT:STRING=${REACTOS_TARGET_NT}
     -DREACTOS_WDDM_LEVEL:STRING=${REACTOS_WDDM_LEVEL}
     -DLNTCONFIG_PROFILE:STRING=generic

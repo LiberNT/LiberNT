@@ -41,6 +41,15 @@ static PKTHREAD MiPagingFileExtendThread;
 static WORK_QUEUE_ITEM MiCommitReportItem;
 static volatile LONG MiCommitReportQueued;
 
+PVOID
+MiKmPagingFile(
+    _In_ PMI_PAGEFILE PageFile)
+{
+    PMI_NT_PAGEFILE PagingFile = CONTAINING_RECORD(PageFile, MI_NT_PAGEFILE, Core);
+    ASSERT(PagingFile == PageFile->Context);
+    return PagingFile->FileObject;
+}
+
 CODE_SEG("INIT")
 VOID
 MiPageFileCreationInitialize(VOID)
@@ -613,7 +622,7 @@ MmShutdownSystem(
 
     for (Rounds = 0; Rounds < 64; Rounds++)
     {
-        if (MiWriteModifiedPages(&MiSystem, 1024) == 0)
+        if (MiWriteModifiedFilePages(&MiSystem, 1024) == 0)
             break;
     }
 }

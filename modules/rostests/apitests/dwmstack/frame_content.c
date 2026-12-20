@@ -64,6 +64,7 @@ static const struct
 {
     { "mica", DWM_BACKDROP_MAIN, 0 },
     { "theme glass", DWM_BACKDROP_TRANSIENT, DWM_BACKDROP_GLASS(30, 150) },
+    { "plain", DWM_BACKDROP_NONE, 0 },
 };
 
 START_TEST(frame_content)
@@ -131,6 +132,10 @@ START_TEST(frame_content)
         ClientToScreen(Window, &Probe);
         Near = GetPixel(Screen, Probe.x, Probe.y);
         ReleaseDC(NULL, Screen);
+        if (ContentCases[i].Type == DWM_BACKDROP_NONE)
+            ok(Black == GetSysColor(COLOR_INACTIVECAPTION),
+               "The black part of an extended frame without a material shows 0x%06lx instead of the caption colour "
+               "0x%06lx\n", Black, GetSysColor(COLOR_INACTIVECAPTION));
         ok(Black != RGB(0, 0, 0), "The black part of the %s extended frame shows black instead of the material\n",
            ContentCases[i].Name);
         ok(Near == CONTENT_NEAR,

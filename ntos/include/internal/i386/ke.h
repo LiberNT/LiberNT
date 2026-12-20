@@ -962,8 +962,10 @@ extern PCONTEXT KiProcessorContext[MAXIMUM_PROCESSORS];
 #define KI_PRCB_VENDOR_STRING_OFFSET FIELD_OFFSET(KPRCB, VendorString)
 
 #define KI_PRCB_CONTEXT_OFFSET 0
+#define KiQueryProcessorCycles() ((ULONG64)__rdtsc())
 #define KiClockTickSuspended(Prcb) FALSE
 #define KiClockTimerInserted(DueTime) ((VOID)(DueTime))
 #define KiRefreshProcessorRunTime(Prcb) ((VOID)(Prcb))
 #define KiQueryEffectiveProcessorMhz(Number) (KiProcessorBlock[(Number)]->MHz)
-#define KiQueryClockTickBaseline(Counter, Remainder) (*(Counter) = KeQueryPerformanceCounter(NULL), *(Remainder) = 0)
+#define KiQueryClockTickBaseline(Counter, Remainder, Stopped) KiQueryClockCatchUpBaseline(Counter, Remainder, Stopped)
+#define KiQueryClockStoppedTicks() (KdTimerDifference.QuadPart)

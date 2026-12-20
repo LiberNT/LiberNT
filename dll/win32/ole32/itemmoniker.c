@@ -529,7 +529,7 @@ static HRESULT WINAPI ItemMonikerImpl_Enum(IMoniker* iface,BOOL fForward, IEnumM
     TRACE("(%p,%d,%p)\n",iface,fForward,ppenumMoniker);
 
     if (ppenumMoniker == NULL)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return E_INVALIDARG;
 #else
         return E_POINTER;

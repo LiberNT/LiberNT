@@ -214,7 +214,7 @@ ScmCreateNewControlPipe(
     SecurityAttributes.bInheritHandle = FALSE;
 
     pServiceImage->hControlPipe = CreateNamedPipeW(szControlPipeName,
-                                                   PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                                                   PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
                                                    PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
                                                    100,
                                                    8000,
@@ -233,12 +233,12 @@ ScmCreateNewControlPipe(
 
 
 static PSERVICE_IMAGE
-ScmGetServiceImageByImagePath(LPWSTR lpImagePath)
+ScmFindSharedServiceImage(PCWSTR lpImagePath)
 {
     PLIST_ENTRY ImageEntry;
     PSERVICE_IMAGE CurrentImage;
 
-    DPRINT("ScmGetServiceImageByImagePath(%S) called\n", lpImagePath);
+    DPRINT("ScmFindSharedServiceImage(%S) called\n", lpImagePath);
 
     ImageEntry = ImageListHead.Flink;
     while (ImageEntry != &ImageListHead)
@@ -246,7 +246,8 @@ ScmGetServiceImageByImagePath(LPWSTR lpImagePath)
         CurrentImage = CONTAINING_RECORD(ImageEntry,
                                          SERVICE_IMAGE,
                                          ImageListEntry);
-        if (!CurrentImage->bStopping && _wcsicmp(CurrentImage->pszImagePath, lpImagePath) == 0)
+        if (CurrentImage->bSharedProcess && !CurrentImage->bStopping &&
+            _wcsicmp(CurrentImage->pszImagePath, lpImagePath) == 0)
         {
             DPRINT("Found image: '%S'\n", CurrentImage->pszImagePath);
             return CurrentImage;
@@ -722,7 +723,8 @@ ScmCreateOrReferenceServiceImage(PSERVICE pService)
     DPRINT("ImagePath: '%wZ'\n", &ImagePath);
     DPRINT("ObjectName: '%wZ'\n", &ObjectName);
 
-    pServiceImage = ScmGetServiceImageByImagePath(ImagePath.Buffer);
+    if (pService->Status.dwServiceType & SERVICE_WIN32_SHARE_PROCESS)
+        pServiceImage = ScmFindSharedServiceImage(ImagePath.Buffer);
     if (pServiceImage == NULL)
     {
         dwRecordSize = sizeof(SERVICE_IMAGE) +
@@ -739,6 +741,7 @@ ScmCreateOrReferenceServiceImage(PSERVICE pService)
             goto done;
         }
 
+        pServiceImage->bSharedProcess = (pService->Status.dwServiceType & SERVICE_WIN32_SHARE_PROCESS) != 0;
         pServiceImage->dwImageRunCount = 1;
         pServiceImage->hControlPipe = INVALID_HANDLE_VALUE;
         pServiceImage->hProcess = INVALID_HANDLE_VALUE;
@@ -813,7 +816,8 @@ ScmCreateOrReferenceServiceImage(PSERVICE pService)
     }
     else
     {
-//        if ((lpService->Status.dwServiceType & SERVICE_WIN32_SHARE_PROCESS) == 0)
+        ASSERT(pServiceImage->bSharedProcess);
+        ASSERT(pService->Status.dwServiceType & SERVICE_WIN32_SHARE_PROCESS);
 
         /* Fail if services in an image use different accounts */
         if (!ScmIsSameServiceAccount(pServiceImage->pszAccountName, ObjectName.Buffer))
@@ -1557,6 +1561,12 @@ CreateServiceListEntry(LPCWSTR lpServiceName,
     lpService->dwErrorControl = dwErrorControl;
     lpService->dwTag = dwTagId;
 
+    dwSize = sizeof(lpService->dwServiceSidType);
+    if (RegGetValueW(hServiceKey, NULL, L"ServiceSidType", RRF_RT_REG_DWORD, NULL,
+                     &lpService->dwServiceSidType, &dwSize) != ERROR_SUCCESS ||
+        dwSize != sizeof(lpService->dwServiceSidType))
+        lpService->dwServiceSidType = SERVICE_SID_TYPE_NONE;
+
     if (lpGroup != NULL)
     {
         dwError = ScmSetServiceGroup(lpService, lpGroup);
@@ -1586,14 +1596,14 @@ CreateServiceListEntry(LPCWSTR lpServiceName,
     else
         ScmGenerateServiceTag(lpService);
 
-    if (lpService->Status.dwServiceType & SERVICE_WIN32)
+    if (lpService->Status.dwServiceType & (SERVICE_WIN32 | SERVICE_DRIVER))
     {
         dwError = ScmReadSecurityDescriptor(hServiceKey,
                                             &lpService->pSecurityDescriptor);
         if (dwError != ERROR_SUCCESS)
             goto done;
 
-        /* Assing the default security descriptor if the security descriptor cannot be read */
+        /* Assign a default descriptor when none was persisted */
         if (lpService->pSecurityDescriptor == NULL)
         {
             DPRINT("No security descriptor found! Assign default security descriptor\n");

@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    ChangeNotification.c
     ClosePrinter.c
     EnumPrinters.c
     EnumPrintProcessorDatatypes.c
@@ -10,6 +11,7 @@ list(APPEND SOURCE
     IsValidDevmode.c
     OpenPrinter.c
     OpenPrinter2.c
+    PrinterHandle.c
     StartDocPrinter.c
     testlist.c)
 

@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Kernel
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     ARMv7 LPAE memory manager definitions
+ * PURPOSE:     ARMv7 short-descriptor memory manager definitions
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define _MI_PAGING_LEVELS 3
+#define _MI_PAGING_LEVELS 2
 #define _MI_HAS_NO_EXECUTE 1
 
 #define MI_USER_PROBE_ADDRESS           ((PVOID)0x7FFF0000)

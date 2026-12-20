@@ -51,6 +51,7 @@ typedef struct _PDO_DEVICE_DATA
     CODEC_IDS CodecIds;
 
     CODEC_UNSOLICITED_CALLBACK unsolitCallbacks[MAX_UNSOLICIT_CALLBACKS];
+    volatile LONG unsolitCallbacksRunning;
 
 } PDO_DEVICE_DATA, * PPDO_DEVICE_DATA;
 

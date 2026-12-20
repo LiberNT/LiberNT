@@ -6,12 +6,14 @@ list(APPEND SOURCE
     ClassList.c
     CloseThemeData.c
     ColorPreference.c
+    DarkModeSubApp.c
     DrawThemeParentBackground.c
     DrawThemeParentBackgroundEx.c
     FrameMica.c
     GetThemeParseErrorInfo.c
     MenuTheme.c
     NonClientBorder.c
+    MirroredCaption.c
     NonClientCaption.c
     NonClientFrameEdge.c
     NonClientHitTest.c
@@ -20,12 +22,15 @@ list(APPEND SOURCE
     SettingsBorderPaint.c
     SetWindowTheme.c
     StatusBarTheme.c
+    SystemStyleColors.c
     TabPageParts.c
     TextScaling.c
+    ThemeAnimations.c
     ThemeChangeRedraw.c
     ThemeDpi.c
     ThemeParts.c
     SetThemeAppProperties.c
+    ThemeReload.c
     ThemeRendering.c
     ThemeShellTransition.c
     ThemeSysSize.c

@@ -330,56 +330,31 @@ VOID
 InstallStartMenuItems(
     _In_ PITEMSDATA pItemsData)
 {
-    HINF hShortcutsInf1 = INVALID_HANDLE_VALUE;
-    HINF hShortcutsInf2 = INVALID_HANDLE_VALUE;
+    HINF hShortcutsInf = INVALID_HANDLE_VALUE;
     LONG Steps = 0;
     DWORD LastError = 0;
     REGISTRATIONNOTIFY Notify;
 
     ZeroMemory(&Notify, sizeof(Notify));
 
-    hShortcutsInf1 = SetupOpenInfFileW(L"shortcuts.inf",
-                                      NULL,
-                                      INF_STYLE_WIN4,
-                                      NULL);
-    if (hShortcutsInf1 == INVALID_HANDLE_VALUE)
+    hShortcutsInf = SetupOpenInfFileW(L"shortcuts.inf",
+                                     NULL,
+                                     INF_STYLE_WIN4,
+                                     NULL);
+    if (hShortcutsInf == INVALID_HANDLE_VALUE)
     {
         DPRINT1("Failed to open shortcuts.inf");
         return;
     }
 
-    hShortcutsInf2 = SetupOpenInfFileW(L"rosapps_shortcuts.inf",
-                                       NULL,
-                                       INF_STYLE_WIN4,
-                                       NULL);
-
-    Steps = CountShortcuts(hShortcutsInf1, L"ShortcutFolders");
-    if (hShortcutsInf2 != INVALID_HANDLE_VALUE)
-        Steps += CountShortcuts(hShortcutsInf2, L"ShortcutFolders");
+    Steps = CountShortcuts(hShortcutsInf, L"ShortcutFolders");
 
     SendMessage(pItemsData->hwndDlg, PM_ITEM_START, 1, (LPARAM)Steps);
 
-    if (!CreateShortcuts(pItemsData, &Notify, hShortcutsInf1, L"ShortcutFolders"))
-    {
+    if (!CreateShortcuts(pItemsData, &Notify, hShortcutsInf, L"ShortcutFolders"))
         DPRINT1("CreateShortcuts() failed");
-        goto done;
-    }
 
-    if (hShortcutsInf2 != INVALID_HANDLE_VALUE)
-    {
-        if (!CreateShortcuts(pItemsData, &Notify, hShortcutsInf2, L"ShortcutFolders"))
-        {
-            DPRINT1("CreateShortcuts(rosapps) failed");
-            goto done;
-        }
-    }
-
-done:
-    if (hShortcutsInf2 != INVALID_HANDLE_VALUE)
-        SetupCloseInfFile(hShortcutsInf2);
-
-    if (hShortcutsInf1 != INVALID_HANDLE_VALUE)
-        SetupCloseInfFile(hShortcutsInf1);
+    SetupCloseInfFile(hShortcutsInf);
 
     SendMessage(pItemsData->hwndDlg, PM_ITEM_END, 1, LastError);
 }
@@ -557,11 +532,11 @@ static HANDLE hWow64Registration = NULL;
 static DWORD Wow64RegistrationTimeout;
 
 VOID
-StartWow64Registration(VOID)
+StartWow64Registration(
+    _In_opt_ HANDLE DosDevices)
 {
     WCHAR Wow64Dir[MAX_PATH], WindowsDir[MAX_PATH], Rundll32[MAX_PATH], CommandLine[3 * MAX_PATH];
-    PROCESS_INFORMATION ProcessInformation;
-    STARTUPINFOW StartupInfo;
+    DWORD Error;
     LONG Count;
 
     if (hWow64Registration)
@@ -580,16 +555,12 @@ StartWow64Registration(VOID)
         return;
     }
 
-    ZeroMemory(&StartupInfo, sizeof(StartupInfo));
-    StartupInfo.cb = sizeof(StartupInfo);
-    if (!CreateProcessW(Rundll32, CommandLine, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL,
-                        &StartupInfo, &ProcessInformation))
+    Error = StartProcessOnDosDevices(Rundll32, CommandLine, DosDevices, &hWow64Registration);
+    if (Error != ERROR_SUCCESS)
     {
-        DPRINT1("Could not start the 32-bit registration (Error %lu)\n", GetLastError());
+        DPRINT1("Could not start the 32-bit registration (Error %lu)\n", Error);
         return;
     }
-    CloseHandle(ProcessInformation.hThread);
-    hWow64Registration = ProcessInformation.hProcess;
 
     Count = SetupGetLineCountW(hSysSetupInf, L"Wow64RegisterDlls");
     Wow64RegistrationTimeout = 60000 * max(Count, 0);
@@ -1622,7 +1593,7 @@ error:
     if (!pSetupEnablePrivilege(SE_SHUTDOWN_NAME, TRUE))
         DPRINT1("pSetupEnablePrivilege(SE_SHUTDOWN_NAME) failed (Error %lu)\n", GetLastError());
     ExitWindowsEx(EWX_REBOOT, 0);
-    return 0;
+    return ERROR_INSTALL_FAILURE;
 }
 
 

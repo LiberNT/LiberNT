@@ -218,6 +218,22 @@ TestInterruptGatingAndCoalescing(VOID)
     ok_bool_false(
         DxgkMonitoredInterruptCoreAffinityMatches(2, 0),
         "foreign physical adapter matched");
+
+    ok_bool_true(
+        DxgkMonitoredInterruptCoreEvaluatesFences(DXGK_INTERRUPT_MONITORED_FENCE_SIGNALED),
+        "a monitored fence interrupt did not evaluate the node's fences");
+    ok_bool_true(
+        DxgkMonitoredInterruptCoreEvaluatesFences(DXGK_INTERRUPT_DMA_COMPLETED),
+        "a DMA completion did not evaluate the node's fences");
+    ok_bool_false(
+        DxgkMonitoredInterruptCoreEvaluatesFences(DXGK_INTERRUPT_CRTC_VSYNC),
+        "a vertical sync evaluated the node's fences");
+    ok_bool_false(
+        DxgkMonitoredInterruptCoreEvaluatesFences(DXGK_INTERRUPT_DMA_PREEMPTED),
+        "a preemption evaluated the node's fences");
+    ok_bool_false(
+        DxgkMonitoredInterruptCoreEvaluatesFences(DXGK_INTERRUPT_DMA_FAULTED),
+        "a DMA fault evaluated the node's fences");
 }
 
 static VOID

@@ -15,6 +15,7 @@ extern "C" {
 
 LONG DwmPublishCompositionInfo(HKEY Root, PCWSTR Renderer, DWORD FeatureLevel, BOOL Software, LUID AdapterLuid);
 LONG DwmRemoveCompositionInfo(HKEY Root);
+LONG DwmPublishLatePipelines(HKEY Root, DWORD Count);
 
 #ifdef __cplusplus
 }

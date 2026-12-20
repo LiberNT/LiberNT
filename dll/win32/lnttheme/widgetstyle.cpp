@@ -452,6 +452,16 @@ FindPart(const LNT_MSSTYLES_PART *Part, WidgetPart &Result)
         Result.State = Vertical ? "vertical-normal" : "normal";
         return true;
     }
+    if (!lstrcmpiW(Part->ClassName, L"STATUS"))
+    {
+        if (Part->PartId != SP_PANE && Part->PartId != SP_GRIPPERPANE)
+            return false;
+        Result.Control = "window";
+        Result.State = "normal";
+        Result.KvantumSection = L"StatusBar";
+        Result.KvantumState = L"normal";
+        return true;
+    }
     if (!lstrcmpiW(Part->ClassName, L"TAB"))
     {
         static const char *const States[] = { "normal", "hot", "selected", "disabled", "selected" };
@@ -496,6 +506,14 @@ KvantumDefines(const _LNT_WIDGET_STYLE *Style, const WidgetPart &Entry)
     return Style->Kvantum && Entry.KvantumSection && KvantumHasSection(Style->Kvantum, Entry.KvantumSection);
 }
 
+/* Kvantum leaves a part its theme does not name on the window's own background */
+bool
+KvantumWindowColor(const _LNT_WIDGET_STYLE *Style, const WidgetPart &Entry, COLORREF *Color)
+{
+    return Style->Kvantum && Style->Colors && Entry.Control == "window" && !KvantumDefines(Style, Entry) &&
+           LntThemeGetSchemeColor(Style->Colors, LntColorSetWindow, LntColorStateActive, LntBackgroundNormal, Color) == S_OK;
+}
+
 }
 
 extern "C" HRESULT WINAPI
@@ -517,6 +535,8 @@ LntThemeOpenActiveWidgetStyle(HLNTWIDGETSTYLE *Style)
         Status = LntThemeOpenActiveWidgets(&Result->Kvantum);
         if (Status == S_OK)
         {
+            if (LntThemeLoadActiveColorScheme(&Result->Colors) != S_OK)
+                Result->Colors = NULL;
             *Style = Result.release();
             return S_OK;
         }
@@ -579,6 +599,20 @@ LntThemeDrawWidgetPart(HLNTWIDGETSTYLE Style, HDC Dc, const LNT_MSSTYLES_PART *P
 
         if (!Style->Breeze)
         {
+            COLORREF Window;
+
+            if (KvantumWindowColor(Style, Entry, &Window))
+            {
+                HBRUSH Brush;
+
+                if (Clip && !IntersectRect(&Target, Rect, Clip))
+                    return S_OK;
+                Brush = CreateSolidBrush(Window);
+                Drawn = Brush && FillRect(Dc, &Target, Brush);
+                if (Brush)
+                    DeleteObject(Brush);
+                return Drawn ? S_OK : E_FAIL;
+            }
             if (!KvantumDefines(Style, Entry))
                 return S_FALSE;
             if (Entry.KvantumNone)
@@ -752,6 +786,10 @@ LntThemeIsWidgetPartTransparent(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *
                    : S_OK;
     if (!Style->Breeze && Style->Kvantum && FindPart(Part, Entry))
     {
+        COLORREF Window;
+
+        if (KvantumWindowColor(Style, Entry, &Window))
+            return S_FALSE;
         if (!KvantumDefines(Style, Entry))
             return E_NOTIMPL;
         if (Entry.KvantumNone)
@@ -772,7 +810,7 @@ LntThemeIsWidgetPartTransparent(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *
     if (Entry.Control == "groupbox" || Entry.Control == "base" || Entry.Control == "framebackground" ||
         Entry.Control == "scrolltrack" || Entry.Control == "scrollthumb" || Entry.Control == "tick" ||
         Entry.Control == "titlebar" || Entry.Control == "frameborder" || Entry.Control == "header" ||
-        Entry.Control == "tooltip" || Entry.Control == "menuframe")
+        Entry.Control == "tooltip" || Entry.Control == "menuframe" || Entry.Control == "window")
         return S_FALSE;
     return E_NOTIMPL;
 }

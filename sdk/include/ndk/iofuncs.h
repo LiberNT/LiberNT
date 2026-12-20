@@ -133,6 +133,61 @@ IoPnPDeliverServicePowerNotification(
     _In_ ULONG PowerNotificationData,
     _In_ BOOLEAN Synchronous
 );
+
+NTKERNELAPI
+USHORT
+NTAPI
+IoSizeofGenericIrpExtension(VOID);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+IoGetGenericIrpExtension(
+    _In_ PIRP Irp,
+    _Out_writes_bytes_(GenericExtensionDataSize) PUCHAR GenericExtensionData,
+    _In_ USHORT GenericExtensionDataSize);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+IoSetGenericIrpExtension(
+    _Inout_ PIRP Irp,
+    _In_reads_bytes_(GenericExtensionDataSize) PUCHAR GenericExtensionData,
+    _In_ USHORT GenericExtensionDataSize,
+    _In_ BOOLEAN OverwriteIfPresent);
+
+NTKERNELAPI
+PIO_MINI_COMPLETION_PACKET_USER
+NTAPI
+IoAllocateMiniCompletionPacket(
+    _In_ PIO_MINI_PACKET_CALLBACK_ROUTINE CallbackRoutine,
+    _In_opt_ PVOID Context);
+
+NTKERNELAPI
+VOID
+NTAPI
+IoInitializeMiniCompletionPacket(
+    _Inout_ PIO_MINI_COMPLETION_PACKET_USER MiniPacket,
+    _In_ PIO_MINI_PACKET_CALLBACK_ROUTINE CallbackRoutine,
+    _In_opt_ PVOID Context);
+
+NTKERNELAPI
+VOID
+NTAPI
+IoFreeMiniCompletionPacket(
+    _Inout_ PIO_MINI_COMPLETION_PACKET_USER MiniPacket);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+IoSetIoCompletionEx(
+    _In_ PVOID IoCompletion,
+    _In_opt_ PVOID KeyContext,
+    _In_opt_ PVOID ApcContext,
+    _In_ NTSTATUS IoStatus,
+    _In_ ULONG_PTR IoStatusInformation,
+    _In_ BOOLEAN Quota,
+    _In_opt_ PIO_MINI_COMPLETION_PACKET_USER MiniPacket);
 #endif
 
 //

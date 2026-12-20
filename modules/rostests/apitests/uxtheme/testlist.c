@@ -7,10 +7,13 @@ extern void func_CaptionGlyphs(void);
 extern void func_ClassList(void);
 extern void func_CaptionTitle(void);
 extern void func_ClientCaptionButtons(void);
+extern void func_ThemeAnimations(void);
 extern void func_ThemeChangePlates(void);
 extern void func_ThemeChangeOrder(void);
+extern void func_MirroredCaption(void);
 extern void func_CloseThemeData(void);
 extern void func_ColorPreference(void);
+extern void func_DarkModeSubApp(void);
 extern void func_DrawThemeParentBackground(void);
 extern void func_DrawThemeParentBackgroundEx(void);
 extern void func_DwmCaptionButton(void);
@@ -22,6 +25,7 @@ extern void func_NonClientActivate(void);
 extern void func_NonClientBorder(void);
 extern void func_NonClientCaption(void);
 extern void func_ToolWindowCaption(void);
+extern void func_ScreenCaption(void);
 extern void func_NonClientFrameEdge(void);
 extern void func_NonClientContentBackdrop(void);
 extern void func_NonClientHitTest(void);
@@ -33,11 +37,13 @@ extern void func_TaskManagerFrameOptIn(void);
 extern void func_SetThemeAppProperties(void);
 extern void func_SetWindowTheme(void);
 extern void func_StatusBarTheme(void);
+extern void func_SystemStyleColors(void);
 extern void func_TabPageParts(void);
 extern void func_TextScaling(void);
 extern void func_ThemeChangeRedraw(void);
 extern void func_ThemeDpi(void);
 extern void func_ThemeParts(void);
+extern void func_ThemeReload(void);
 extern void func_ThemeRendering(void);
 extern void func_ThemeShellTransition(void);
 extern void func_ThemeSysSize(void);
@@ -50,10 +56,13 @@ const struct test winetest_testlist[] =
     { "ClassList", func_ClassList },
     { "CaptionTitle", func_CaptionTitle },
     { "ClientCaptionButtons", func_ClientCaptionButtons },
+    { "ThemeAnimations", func_ThemeAnimations },
     { "ThemeChangePlates", func_ThemeChangePlates },
     { "ThemeChangeOrder", func_ThemeChangeOrder },
+    { "MirroredCaption", func_MirroredCaption },
     { "CloseThemeData", func_CloseThemeData },
     { "ColorPreference", func_ColorPreference },
+    { "DarkModeSubApp", func_DarkModeSubApp },
     { "FrameMica", func_FrameMica },
     { "DrawThemeParentBackground", func_DrawThemeParentBackground },
     { "DrawThemeParentBackgroundEx", func_DrawThemeParentBackgroundEx },
@@ -65,6 +74,7 @@ const struct test winetest_testlist[] =
     { "NonClientBorder", func_NonClientBorder },
     { "NonClientCaption", func_NonClientCaption },
     { "ToolWindowCaption", func_ToolWindowCaption },
+    { "ScreenCaption", func_ScreenCaption },
     { "NonClientFrameEdge", func_NonClientFrameEdge },
     { "NonClientContentBackdrop", func_NonClientContentBackdrop },
     { "NonClientHitTest", func_NonClientHitTest },
@@ -75,12 +85,14 @@ const struct test winetest_testlist[] =
     { "TaskManagerFrameOptIn", func_TaskManagerFrameOptIn },
     { "SetWindowTheme", func_SetWindowTheme },
     { "StatusBarTheme", func_StatusBarTheme },
+    { "SystemStyleColors", func_SystemStyleColors },
     { "TabPageParts", func_TabPageParts },
     { "TextScaling",    func_TextScaling },
     { "ThemeChangeRedraw", func_ThemeChangeRedraw },
     { "SetThemeAppProperties", func_SetThemeAppProperties },
     { "ThemeDpi", func_ThemeDpi },
     { "ThemeParts", func_ThemeParts },
+    { "ThemeReload", func_ThemeReload },
     { "ThemeRendering", func_ThemeRendering },
     { "ThemeShellTransition", func_ThemeShellTransition },
     { "ThemeSysSize", func_ThemeSysSize },

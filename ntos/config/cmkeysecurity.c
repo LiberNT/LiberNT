@@ -652,6 +652,12 @@ CmpCopyKeySecurity(
     Security = (PCM_KEY_SECURITY)HvGetCell(SourceHive, Cell);
     if (Security == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
+    if (!CmpIsSecurityCellValid(SourceHive, Security))
+    {
+        HvReleaseCell(SourceHive, Cell);
+        return STATUS_REGISTRY_CORRUPT;
+    }
+
     *NewCell = CmpFindOrCreateSecurityCell(DestinationHive,
                                            StorageType,
                                            *AnchorCell,

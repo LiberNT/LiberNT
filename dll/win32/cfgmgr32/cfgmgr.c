@@ -341,33 +341,169 @@ RpcStatusToCmStatus(
 }
 
 
+/* The PnP manager answers the state of a device to any caller through its device API device, as on Windows:
+ * a sandboxed process cannot reach the PnP service, and still finds its devices */
+static
+CONFIGRET
+GetLocalDeviceStatus(
+    _In_ PCWSTR pszDeviceID,
+    _Out_ PULONG pulStatus,
+    _Out_ PULONG pulProblem)
+{
+    CMAPI_DEVICE_STATUS Result;
+    DWORD Returned, Error = ERROR_SUCCESS;
+    HANDLE Device;
+
+    Device = CreateFileW(CMAPI_USER_DEVICE_NAME, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0,
+                         NULL);
+    if (Device == INVALID_HANDLE_VALUE)
+        return CR_FAILURE;
+
+    if (!DeviceIoControl(Device, IOCTL_CMAPI_GET_DEVICE_STATUS, (PVOID)pszDeviceID,
+                         (lstrlenW(pszDeviceID) + 1) * sizeof(WCHAR), &Result, sizeof(Result), &Returned, NULL))
+    {
+        Error = GetLastError();
+    }
+    CloseHandle(Device);
+
+    if (Error == ERROR_NO_SUCH_DEVICE)
+        return CR_NO_SUCH_DEVNODE;
+    if (Error != ERROR_SUCCESS)
+        return CR_FAILURE;
+
+    *pulStatus = Result.Status;
+    *pulProblem = Result.Problem;
+    return CR_SUCCESS;
+}
+
+
+static
+BOOL
+IsDeviceInstanceId(
+    _In_ PCWSTR pszDeviceID)
+{
+    ULONG ulParts = 1, ulPartLength = 0;
+
+    for (; *pszDeviceID != UNICODE_NULL; pszDeviceID++)
+    {
+        if (*pszDeviceID != L'\\')
+        {
+            ulPartLength++;
+            continue;
+        }
+        if (ulPartLength == 0 || ++ulParts > 3)
+            return FALSE;
+        ulPartLength = 0;
+    }
+
+    return ulParts == 3 && ulPartLength != 0;
+}
+
+
+static
+HKEY
+OpenLocalDeviceKey(
+    _In_ PCWSTR pszDeviceID)
+{
+    HKEY hEnumKey, hDeviceKey;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, REGSTR_PATH_SYSTEMENUM, 0, KEY_ENUMERATE_SUB_KEYS, &hEnumKey) != ERROR_SUCCESS)
+        return NULL;
+    if (RegOpenKeyExW(hEnumKey, pszDeviceID, 0, KEY_QUERY_VALUE, &hDeviceKey) != ERROR_SUCCESS)
+        hDeviceKey = NULL;
+    RegCloseKey(hEnumKey);
+    return hDeviceKey;
+}
+
+
+static
+ULONG
+QueryDeviceKeyDword(
+    _In_ HKEY hDeviceKey,
+    _In_ PCWSTR pszValue)
+{
+    DWORD Value = 0, Size = sizeof(Value), Type = REG_NONE;
+
+    if (RegQueryValueExW(hDeviceKey, pszValue, NULL, &Type, (PBYTE)&Value, &Size) != ERROR_SUCCESS ||
+        Type != REG_DWORD || Size != sizeof(Value))
+    {
+        return 0;
+    }
+    return Value;
+}
+
+
+/* The state the PnP manager keeps, with what the device key adds to it */
+static
+CONFIGRET
+QueryLocalDeviceStatus(
+    _In_ PCWSTR pszDeviceID,
+    _Out_ PULONG pulStatus,
+    _Out_ PULONG pulProblem)
+{
+    ULONG ulConfigFlags;
+    HKEY hDeviceKey;
+    CONFIGRET ret;
+
+    if (!IsDeviceInstanceId(pszDeviceID))
+        return CR_INVALID_DEVINST;
+
+    ret = GetLocalDeviceStatus(pszDeviceID, pulStatus, pulProblem);
+    if (ret != CR_SUCCESS)
+        return ret;
+
+    hDeviceKey = OpenLocalDeviceKey(pszDeviceID);
+    if (hDeviceKey == NULL)
+        return CR_SUCCESS;
+
+    if (QueryDeviceKeyDword(hDeviceKey, REGSTR_VAL_CAPABILITIES) & CM_DEVCAP_REMOVABLE)
+        *pulStatus |= DN_REMOVABLE;
+
+    ulConfigFlags = QueryDeviceKeyDword(hDeviceKey, REGSTR_VAL_CONFIGFLAGS);
+    if (ulConfigFlags & CONFIGFLAG_MANUAL_INSTALL)
+        *pulStatus |= DN_MANUAL;
+    if (!(*pulStatus & DN_HAS_PROBLEM) && (ulConfigFlags & CONFIGFLAG_FAILEDINSTALL))
+    {
+        *pulStatus |= DN_HAS_PROBLEM;
+        *pulProblem = CM_PROB_FAILED_INSTALL;
+    }
+    RegCloseKey(hDeviceKey);
+    return CR_SUCCESS;
+}
+
+
+static
+CONFIGRET
+ValidateLocalDevice(
+    _In_ PCWSTR pszDeviceID,
+    _In_ ULONG ulFlags)
+{
+    ULONG Status, Problem;
+    HKEY hDeviceKey;
+
+    if (!IsDeviceInstanceId(pszDeviceID))
+        return CR_INVALID_DEVINST;
+
+    hDeviceKey = OpenLocalDeviceKey(pszDeviceID);
+    if (hDeviceKey == NULL)
+        return CR_NO_SUCH_DEVNODE;
+    RegCloseKey(hDeviceKey);
+
+    if (ulFlags & CM_LOCATE_DEVNODE_PHANTOM)
+        return CR_SUCCESS;
+    return GetLocalDeviceStatus(pszDeviceID, &Status, &Problem);
+}
+
+
 /* A device is present when the PnP manager can locate it the way CM_LOCATE_DEVNODE_NORMAL does */
 BOOL
 CfgmgrIsDevicePresent(
     _In_ PCWSTR pszDeviceID)
 {
-    WCHAR DeviceIdBuffer[MAX_DEVICE_ID_LEN];
-    RPC_BINDING_HANDLE BindingHandle = NULL;
-    CONFIGRET ret;
-
-    if (pszDeviceID == NULL || lstrlenW(pszDeviceID) >= ARRAYSIZE(DeviceIdBuffer) ||
-        !PnpGetLocalHandles(&BindingHandle))
-    {
+    if (pszDeviceID == NULL || lstrlenW(pszDeviceID) >= MAX_DEVICE_ID_LEN)
         return FALSE;
-    }
-    lstrcpyW(DeviceIdBuffer, pszDeviceID);
 
-    RpcTryExcept
-    {
-        ret = PNP_ValidateDeviceInstance(BindingHandle, DeviceIdBuffer, CM_LOCATE_DEVNODE_NORMAL);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        ret = RpcStatusToCmStatus(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    return ret == CR_SUCCESS;
+    return ValidateLocalDevice(pszDeviceID, CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS;
 }
 
 
@@ -3577,7 +3713,6 @@ CM_Get_DevNode_Status_Ex(
     _In_ ULONG ulFlags,
     _In_opt_ HMACHINE hMachine)
 {
-    RPC_BINDING_HANDLE BindingHandle = NULL;
     LPWSTR lpDevInst;
     CONFIGRET ret = 0;
     ULONG Status, Problem;
@@ -3594,35 +3729,15 @@ CM_Get_DevNode_Status_Ex(
     if (ulFlags != 0)
         return CR_INVALID_FLAG;
 
-    if (hMachine != NULL)
-    {
-        BindingHandle = ((PMACHINE_INFO)hMachine)->BindingHandle;
-        if (BindingHandle == NULL)
-            return CR_FAILURE;
-    }
-    else
-    {
-        if (!PnpGetLocalHandles(&BindingHandle))
-            return CR_FAILURE;
-    }
+    if (!CfgmgrIsValidMachine(hMachine))
+        return CR_FAILURE;
 
     lpDevInst = CmpIdFromDevInst(dnDevInst);
     if (lpDevInst == NULL)
         return CR_INVALID_DEVNODE;
 
-    RpcTryExcept
-    {
-        ret = PNP_GetDeviceStatus(BindingHandle,
-                                  lpDevInst,
-                                  &Status,
-                                  &Problem,
-                                  ulFlags);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        ret = RpcStatusToCmStatus(RpcExceptionCode());
-    }
-    RpcEndExcept;
+    /* Every machine handle names the local computer: CM_Connect_Machine refuses the others */
+    ret = QueryLocalDeviceStatus(lpDevInst, &Status, &Problem);
 
     if (ret == CR_SUCCESS)
     {
@@ -5300,21 +5415,9 @@ CM_Locate_DevNode_ExW(
 
         lstrcpyW(DeviceIdBuffer, pDeviceID);
 
+        /* Every machine handle names the local computer: CM_Connect_Machine refuses the others */
         if (!(ulFlags & CM_LOCATE_DEVNODE_NOVALIDATION))
-        {
-            RpcTryExcept
-            {
-                /* Validate the device ID */
-                ret = PNP_ValidateDeviceInstance(BindingHandle,
-                                                 DeviceIdBuffer,
-                                                 ulFlags);
-            }
-            RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-            {
-                ret = RpcStatusToCmStatus(RpcExceptionCode());
-            }
-            RpcEndExcept;
-        }
+            ret = ValidateLocalDevice(DeviceIdBuffer, ulFlags);
     }
     else
     {

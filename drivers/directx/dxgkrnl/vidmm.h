@@ -108,6 +108,7 @@ typedef struct _DXGKRNL_SEGMENT
      * Protected by Lock.
      */
     LIST_ENTRY          AllocationList;
+    RTL_RB_TREE         AllocationTree;
 
     /*
      * FAST_MUTEX serialising all segment-level operations.
@@ -245,6 +246,10 @@ typedef struct _DXGKVMM_RESOURCE
     ULONG              AllocationCount;
     LIST_ENTRY         AllocationList;
 
+    /* Destroyed allocations an opener or a shared handle still references. */
+    LIST_ENTRY         SharedBackingList;
+    BOOLEAN            SharedBackingLost;
+
     /* Per-open arrays used to close all surviving bindings in one DDI call. */
     struct _DXGKVMM_ALLOCATION **OpenAllocations;
     PHANDLE             OpenBindingScratch;
@@ -278,6 +283,7 @@ typedef struct _DXGKVMM_USER_MAPPING
     PVOID               Address;
     PMDL                Mdl;
     PEPROCESS           Process;
+    D3DKMT_HANDLE       DeviceHandle;
     ULONG               LockCount;
 
     /*
@@ -593,6 +599,7 @@ typedef struct _DXGKVMM_ALLOCATION
      * Head == ListHead when not resident in any segment.
      */
     LIST_ENTRY          SegmentEntry;
+    RTL_BALANCED_NODE   SegmentTreeNode;
 
     /*
      * Linkage in DXGKRNL_DEVICE.AllocationListHead (or similar).
@@ -610,6 +617,7 @@ typedef struct _DXGKVMM_ALLOCATION
 
     /* Ordered membership in DXGKVMM_RESOURCE.AllocationList. */
     LIST_ENTRY          ResourceEntry;
+    LIST_ENTRY          SharedBackingEntry;
 
     D3DGPU_VIRTUAL_ADDRESS CreationGpuVirtualAddress;
 
@@ -829,6 +837,7 @@ DxgkVidMmMapAllocationCpu(
 NTSTATUS
 DxgkVidMmMapAllocationUser(
     _In_  PDXGKVMM_ALLOCATION   Allocation,
+    _In_  D3DKMT_HANDLE         DeviceHandle,
     _Out_ PVOID                *OutVa);
 
 VOID
@@ -842,6 +851,16 @@ DxgkVidMmUnmapAllocationUser(
 VOID
 DxgkVidMmProcessCleanup(
     _In_ PEPROCESS Process);
+
+/* Returns TRUE when memory of the device stands behind queued work; the last of its destroy batches then finishes the device. */
+BOOLEAN
+DxgkVidMmLeaveDeviceToBatches(
+    _Inout_ PDXGKRNL_DEVICE Device);
+
+VOID
+DxgkVidMmReleaseKeptMappings(
+    _In_ PEPROCESS Process,
+    _In_ D3DKMT_HANDLE DeviceHandle);
 
 NTSTATUS
 DxgkVidMmCleanupDeviceAllocations(
@@ -1092,6 +1111,15 @@ typedef struct _DXGKVMM_RETIRED_BACKING
     ULONG       LastRefFenceId[DXGK_MAX_TRACKED_NODES];
 } DXGKVMM_RETIRED_BACKING, *PDXGKVMM_RETIRED_BACKING;
 
+typedef struct _DXGKVMM_KEPT_MAPPINGS
+{
+    LIST_ENTRY                  ListEntry;
+    LIST_ENTRY                  MappingList;
+    DXGKVMM_RETIRED_BACKING     *Backing;
+    PMDL                        SysMemMdl;
+    BOOLEAN                     BackingAttached;
+} DXGKVMM_KEPT_MAPPINGS, *PDXGKVMM_KEPT_MAPPINGS;
+
 VOID
 DxgkVidMmReapRetiredBackings(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -1118,6 +1146,10 @@ DxgkVidMmReferenceResource(
     _In_ BOOLEAN GlobalShareHandle,
     _In_opt_ PDXGKRNL_DEVICE ExpectedDevice,
     _Out_ PDXGKVMM_RESOURCE *OutResource);
+
+PDXGKVMM_RESOURCE
+DxgkVidMmReferenceBackingResource(
+    _In_ PDXGKVMM_RESOURCE Resource);
 
 BOOLEAN
 DxgkVidMmSharedAccessAllowed(

@@ -506,14 +506,14 @@ static void TestNoRedirectionGeometry(void)
         Row = (ULONG_PTR)GetPropW(Wnd, DWM_PROP_CAPTION_ROW);
         Close = (ULONG_PTR)GetPropW(Wnd, DWM_PROP_CAPTION_CLOSE);
         ok((State & DWM_CAPTION_STATE_VALID) != 0, "A window without redirection published no caption state (0x%Ix)\n",
-           State);
+           (size_t)State);
         ok(Row != 0 && LOWORD(Row) == Info.rgrect[5].top - Window.top &&
                HIWORD(Row) == Info.rgrect[5].bottom - Window.top,
-           "The published caption row 0x%Ix is not the close button's %ld..%ld\n", Row,
+           "The published caption row 0x%Ix is not the close button's %ld..%ld\n", (size_t)Row,
            Info.rgrect[5].top - Window.top, Info.rgrect[5].bottom - Window.top);
         ok(Close != 0 && LOWORD(Close) == Window.right - Info.rgrect[5].right &&
                HIWORD(Close) == Window.right - Info.rgrect[5].left,
-           "The published close span 0x%Ix is not the close button's %ld..%ld from the right\n", Close,
+           "The published close span 0x%Ix is not the close button's %ld..%ld from the right\n", (size_t)Close,
            Window.right - Info.rgrect[5].right, Window.right - Info.rgrect[5].left);
         DestroyWindow(Wnd);
     }
@@ -605,7 +605,10 @@ static void TestCaptionButtons(void)
     TITLEBARINFOEX Info = {sizeof(Info)};
     DPI_AWARENESS_CONTEXT OldContext;
     WNDCLASSW Class = {0};
+    BOOL NoTransition = TRUE, Composed = FALSE;
+    HRESULT Hr;
     HWND Wnd;
+    MSG Msg;
     UINT Dpi;
 
     if (!pSetThreadDpiAwarenessContext || !pGetDpiForSystem)
@@ -621,7 +624,7 @@ static void TestCaptionButtons(void)
     Class.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     Class.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
     RegisterClassW(&Class);
-    Wnd = CreateWindowExW(WS_EX_TOPMOST, Class.lpszClassName, L"Caption glyphs", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+    Wnd = CreateWindowExW(WS_EX_TOPMOST, Class.lpszClassName, L"Caption glyphs", WS_OVERLAPPEDWINDOW,
                           MulDiv(40, Dpi, 96), MulDiv(40, Dpi, 96), MulDiv(360, Dpi, 96), MulDiv(200, Dpi, 96), NULL,
                           NULL, Class.hInstance, NULL);
     ok(Wnd != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
@@ -630,11 +633,26 @@ static void TestCaptionButtons(void)
         pSetThreadDpiAwarenessContext(OldContext);
         return;
     }
+    Hr = DwmSetWindowAttribute(Wnd, DWMWA_TRANSITIONS_FORCEDISABLED, &NoTransition, sizeof(NoTransition));
+    ok(Hr == S_OK, "The opening animation could not be turned off: %#lx\n", Hr);
+    ShowWindow(Wnd, SW_SHOWNORMAL);
     SetForegroundWindow(Wnd);
     SetCursorPos(MulDiv(220, Dpi, 96), MulDiv(180, Dpi, 96));
-    Pump(800);
+    UpdateWindow(Wnd);
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Msg);
+    /* Without a compositor the window already drew on the screen */
+    Hr = DwmIsCompositionEnabled(&Composed);
+    ok(Hr == S_OK, "DwmIsCompositionEnabled failed: %#lx\n", Hr);
+    if (Composed)
+    {
+        Hr = DwmFlush();
+        ok(Hr == S_OK, "DwmFlush failed: %#lx\n", Hr);
+    }
     SendMessageW(Wnd, WM_GETTITLEBARINFOEX, 0, (LPARAM)&Info);
-    if (Dpi <= 96)
+    if (Hr != S_OK)
+        skip("The window is not on the screen\n");
+    else if (Dpi <= 96)
     {
         HTHEME Theme = OpenThemeData(Wnd, L"WINDOW");
 

@@ -12,6 +12,31 @@
 #define INTERVAL 80
 
 static DWORD s_dwMainThreadID;
+static HANDLE s_hTabHandled;
+
+static LRESULT CALLBACK GetMsgProc(int nCode, WPARAM wParam, LPARAM lParam)
+{
+    const MSG *pMsg = (const MSG *)lParam;
+
+    if (nCode == HC_ACTION && (wParam & PM_REMOVE) && pMsg->wParam == VK_TAB &&
+        (pMsg->message == WM_KEYUP || pMsg->message == WM_SYSKEYUP))
+    {
+        SetEvent(s_hTabHandled);
+    }
+    return CallNextHookEx(NULL, nCode, wParam, lParam);
+}
+
+static void PressTab(HWND hwnd)
+{
+    BOOL bForeground = (GetForegroundWindow() == hwnd);
+
+    ok(bForeground, "The dialog is not the foreground window\n");
+    if (!bForeground)
+        return;
+    keybd_event(VK_TAB, 0, 0, 0);
+    keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0);
+    WaitForSingleObject(s_hTabHandled, INFINITE);
+}
 
 static HWND GetMainThreadFocus(void)
 {
@@ -42,27 +67,19 @@ static unsigned __stdcall thread_proc_0(void *arg)
 
     ok_int(GetFocus() == NULL, TRUE);
     ok_int(GetMainThreadFocus() == GetDlgItem(hwnd, psh1), TRUE);
-    keybd_event(VK_TAB, 0, 0, 0);
-    keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0);
-    Sleep(INTERVAL);
+    PressTab(hwnd);
 
     ok_int(GetFocus() == NULL, TRUE);
     ok_int(GetMainThreadFocus() == GetDlgItem(hwnd, IDOK), TRUE);
-    keybd_event(VK_TAB, 0, 0, 0);
-    keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0);
-    Sleep(INTERVAL);
+    PressTab(hwnd);
 
     ok_int(GetFocus() == NULL, TRUE);
     ok_int(GetMainThreadFocus() == GetDlgItem(hwnd, IDCANCEL), TRUE);
-    keybd_event(VK_TAB, 0, 0, 0);
-    keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0);
-    Sleep(INTERVAL);
+    PressTab(hwnd);
 
     ok_int(GetFocus() == NULL, TRUE);
     ok_int(GetMainThreadFocus() == GetDlgItem(hwnd, psh1), TRUE);
-    keybd_event(VK_TAB, 0, 0, 0);
-    keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0);
-    Sleep(INTERVAL);
+    PressTab(hwnd);
 
     ok_int(GetFocus() == NULL, TRUE);
     ok_int(GetMainThreadFocus() == GetDlgItem(hwnd, IDOK), TRUE);
@@ -77,15 +94,11 @@ static unsigned __stdcall thread_proc_1(void *arg)
 
     ok_int(GetFocus() == NULL, TRUE);
     ok_int(GetMainThreadFocus() == NULL, TRUE);
-    keybd_event(VK_TAB, 0, 0, 0);
-    keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0);
-    Sleep(INTERVAL);
+    PressTab(hwnd);
 
     ok_int(GetFocus() == NULL, TRUE);
     ok_int(GetMainThreadFocus() == NULL, TRUE);
-    keybd_event(VK_TAB, 0, 0, 0);
-    keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0);
-    Sleep(INTERVAL);
+    PressTab(hwnd);
 
     ok_int(GetFocus() == NULL, TRUE);
     ok_int(GetMainThreadFocus() == NULL, TRUE);
@@ -100,21 +113,15 @@ static unsigned __stdcall thread_proc_2(void *arg)
 
     ok_int(GetFocus() == NULL, TRUE);
     ok_int(GetMainThreadFocus() == GetDlgItem(hwnd, IDCANCEL), TRUE);
-    keybd_event(VK_TAB, 0, 0, 0);
-    keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0);
-    Sleep(INTERVAL);
+    PressTab(hwnd);
 
     ok_int(GetFocus() == NULL, TRUE);
     ok_int(GetMainThreadFocus() == GetDlgItem(hwnd, psh1), TRUE);
-    keybd_event(VK_TAB, 0, 0, 0);
-    keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0);
-    Sleep(INTERVAL);
+    PressTab(hwnd);
 
     ok_int(GetFocus() == NULL, TRUE);
     ok_int(GetMainThreadFocus() == GetDlgItem(hwnd, IDOK), TRUE);
-    keybd_event(VK_TAB, 0, 0, 0);
-    keybd_event(VK_TAB, 0, KEYEVENTF_KEYUP, 0);
-    Sleep(INTERVAL);
+    PressTab(hwnd);
 
     PostMessageA(hwnd, WM_COMMAND, psh4, 0);
     return 0;
@@ -221,8 +228,17 @@ DialogProc_1(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
 START_TEST(SetFocus)
 {
+    HHOOK hHook;
+
     s_dwMainThreadID = GetCurrentThreadId();
+    s_hTabHandled = CreateEventA(NULL, FALSE, FALSE, NULL);
+    hHook = SetWindowsHookExA(WH_GETMESSAGE, GetMsgProc, NULL, s_dwMainThreadID);
+    ok(s_hTabHandled != NULL && hHook != NULL, "The Tab key could not be watched\n");
+    if (!s_hTabHandled || !hHook)
+        return;
     Sleep(INTERVAL);
     ok_int((INT)DialogBoxA(GetModuleHandleA(NULL), "SETFOCUS", NULL, DialogProc_0), IDCLOSE);
     ok_int((INT)DialogBoxA(GetModuleHandleA(NULL), "SETFOCUS", NULL, DialogProc_1), IDCLOSE);
+    UnhookWindowsHookEx(hHook);
+    CloseHandle(s_hTabHandled);
 }

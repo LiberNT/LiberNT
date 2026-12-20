@@ -43,7 +43,7 @@ struct apartment
     LONG calls;              /* incoming calls being dispatched (CS apt_cs) */
     CONDITION_VARIABLE call_done; /* woken when an incoming call ends (CS apt_cs) */
     BOOL being_destroyed;    /* is currently being destroyed */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL leaving;
 #endif
 
@@ -57,7 +57,7 @@ struct apartment
 
     /* MTA-only */
     struct list usage_cookies; /* Used for refcount control with CoIncrementMTAUsage()/CoDecrementMTAUsage(). */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UINT64 identifier;       /* RoGetApartmentIdentifier value (RO) */
     struct list shutdown_registrations; /* RoRegisterForApartmentShutdown callbacks (CS cs) */
 #endif
@@ -65,7 +65,7 @@ struct apartment
 
 HRESULT open_key_for_clsid(REFCLSID clsid, const WCHAR *keyname, REGSAM access, HKEY *subkey);
 HRESULT open_appidkey_from_clsid(REFCLSID clsid, REGSAM access, HKEY *subkey);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 ULONG_PTR get_global_option(GLOBALOPT_PROPERTIES property);
 #endif
 
@@ -140,8 +140,9 @@ HRESULT rpc_revoke_local_server(unsigned int cookie);
 HRESULT rpc_create_clientchannel(const OXID *oxid, const IPID *ipid, const OXID_INFO *oxid_info, const IID *iid,
         DWORD dest_context, void *dest_context_data, IRpcChannelBuffer **chan, struct apartment *apt);
 HRESULT rpc_create_serverchannel(DWORD dest_context, void *dest_context_data, IRpcChannelBuffer **chan);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern DWORD com_default_imp_level;
+DWORD *rpc_client_imp_level(IRpcChannelBuffer *iface);
 #endif
 HRESULT rpc_register_interface(REFIID riid);
 void rpc_unregister_interface(REFIID riid);
@@ -182,7 +183,7 @@ BOOL apartment_enter_call(struct apartment *apt);
 void apartment_leave_call(struct apartment *apt);
 BOOL apartment_attach_call_thread(struct tlsdata *data, struct apartment *apt);
 void apartment_detach_call_thread(struct tlsdata *data);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void apartment_notify_shutdown(struct apartment *apt);
 #endif
 struct apartment * apartment_get_current_or_mta(void);
@@ -193,10 +194,10 @@ struct apartment * apartment_get_mta(void);
 HRESULT apartment_get_inproc_class_object(struct apartment *apt, const struct class_reg_data *regdata,
         REFCLSID rclsid, REFIID riid, DWORD class_context, void **ppv);
 HRESULT apartment_get_local_server_stream(struct apartment *apt, IStream **ret);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT apartment_track_dll(struct apartment *apt, const WCHAR *dllpath);
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 IUnknown *com_get_registered_class_object_ex(const struct apartment *apt, REFCLSID rclsid, DWORD clscontext,
         BOOL include_suspended, BOOL *suspended);
 #endif
@@ -252,7 +253,7 @@ struct ifstub
     IUnknown         *iface;      /* RO */
     MSHLFLAGS         flags;      /* so we can enforce process-local marshalling rules (RO) */
     IRpcChannelBuffer*chan;       /* channel passed to IRpcStubBuffer::Invoke (RO) */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG             extrefs;
 #endif
 };
@@ -266,7 +267,7 @@ struct stub_manager
     struct apartment *apt;        /* owning apt (RO) */
 
     ULONG             extrefs;    /* number of 'external' references (CS lock) */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG             lockrefs;
 #endif
     ULONG             refs;       /* internal reference count (CS apt->cs) */
@@ -288,7 +289,7 @@ struct stub_manager
     BOOL              disconnected; /* CoDisconnectObject has been called (CS lock) */
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT WINAPI ComCat_CreateInstance(IClassFactory *iface, IUnknown *pUnk, REFIID riid, void **ppv);
 LSTATUS create_classes_key(HKEY hkey, const WCHAR *name, REGSAM access, HKEY *retkey);
 LSTATUS open_classes_key(HKEY hkey, const WCHAR *name, REGSAM access, HKEY *retkey);
@@ -299,7 +300,7 @@ struct stub_manager * get_stub_manager_from_object(struct apartment *apt, IUnkno
 void stub_manager_disconnect(struct stub_manager *m);
 ULONG stub_manager_ext_addref(struct stub_manager *m, ULONG refs, BOOL tableweak);
 ULONG stub_manager_ext_release(struct stub_manager *m, ULONG refs, BOOL tableweak, BOOL last_unlock_releases);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 ULONG stub_manager_ext_addref_ex(struct stub_manager *m, struct ifstub *ifstub, ULONG refs, BOOL tableweak);
 ULONG stub_manager_ext_release_ex(struct stub_manager *m, struct ifstub *ifstub, ULONG refs, BOOL tableweak,
                                   BOOL last_unlock_releases);

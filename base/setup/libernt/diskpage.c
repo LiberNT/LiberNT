@@ -1070,6 +1070,139 @@ ResizeDlgProc(
     return FALSE;
 }
 
+typedef struct _SHRINK_WORK
+{
+    PCUNICODE_STRING VolumePath;
+    ULONGLONG Bytes;
+    HANDLE Thread;
+    NTSTATUS Status;
+    volatile LONG Percent;
+    BOOLEAN Finished;
+} SHRINK_WORK, *PSHRINK_WORK;
+
+static BOOLEAN
+NTAPI
+ShrinkProgress(
+    _In_opt_ PVOID Context,
+    _In_ ULONG Percent)
+{
+    PSHRINK_WORK Work = (PSHRINK_WORK)Context;
+
+    ASSERT(Work && Percent <= 100);
+    InterlockedExchange(&Work->Percent, (LONG)Percent);
+    return TRUE;
+}
+
+static DWORD
+WINAPI
+ShrinkThread(
+    _In_ PVOID Parameter)
+{
+    PSHRINK_WORK Work = (PSHRINK_WORK)Parameter;
+
+    Work->Status = VolResizeShrink(Work->VolumePath, Work->Bytes, ShrinkProgress, Work);
+    return 0;
+}
+
+static HRESULT
+CALLBACK
+ShrinkDialogCallback(
+    _In_ HWND hwnd,
+    _In_ UINT msg,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam,
+    _In_ LONG_PTR lpRefData)
+{
+    PSHRINK_WORK Work = (PSHRINK_WORK)lpRefData;
+
+    UNREFERENCED_PARAMETER(wParam);
+    UNREFERENCED_PARAMETER(lParam);
+
+    switch (msg)
+    {
+        case TDN_CREATED:
+            SetupApplyDialogFont(hwnd);
+            SendMessageW(hwnd, TDM_ENABLE_BUTTON, IDOK, FALSE);
+            SendMessageW(hwnd, TDM_SET_PROGRESS_BAR_RANGE, 0, MAKELPARAM(0, 100));
+            break;
+
+        case TDN_TIMER:
+            SendMessageW(hwnd, TDM_SET_PROGRESS_BAR_POS, InterlockedCompareExchange(&Work->Percent, 0, 0), 0);
+            if (!Work->Finished && WaitForSingleObject(Work->Thread, 0) == WAIT_OBJECT_0)
+            {
+                Work->Finished = TRUE;
+                SendMessageW(hwnd, TDM_ENABLE_BUTTON, IDOK, TRUE);
+                SendMessageW(hwnd, TDM_CLICK_BUTTON, IDOK, 0);
+            }
+            break;
+
+        case TDN_BUTTON_CLICKED:
+            return Work->Finished ? S_OK : S_FALSE;
+    }
+    return S_OK;
+}
+
+/* The files that are in the way are moved by a thread of its own, so that the window shows how far it is */
+static NTSTATUS
+ShrinkWithProgress(
+    _In_ HWND hwndOwner,
+    _In_ PSETUPDATA pSetupData,
+    _In_ PCUNICODE_STRING VolumePath,
+    _In_ ULONGLONG Bytes,
+    _In_ PCWSTR Name)
+{
+    TASKDIALOGCONFIG Config;
+    SHRINK_WORK Work;
+    WCHAR Format[128];
+    WCHAR Text[256];
+
+    ZeroMemory(&Work, sizeof(Work));
+    Work.VolumePath = VolumePath;
+    Work.Bytes = Bytes;
+    Work.Status = STATUS_PENDING;
+    Work.Thread = CreateThread(NULL, 0, ShrinkThread, &Work, 0, NULL);
+    if (!Work.Thread)
+        return VolResizeShrink(VolumePath, Bytes, NULL, NULL);
+
+    LoadStringW(pSetupData->hInstance, IDS_HOST_STEP_SHRINK, Format, ARRAYSIZE(Format));
+    StringCchPrintfW(Text, ARRAYSIZE(Text), Format, Name);
+    ZeroMemory(&Config, sizeof(Config));
+    Config.cbSize = sizeof(Config);
+    Config.hwndParent = hwndOwner;
+    Config.hInstance = pSetupData->hInstance;
+    Config.dwFlags = TDF_POSITION_RELATIVE_TO_WINDOW | TDF_SHOW_PROGRESS_BAR | TDF_CALLBACK_TIMER;
+    Config.dwCommonButtons = TDCBF_OK_BUTTON;
+    Config.pszWindowTitle = MAKEINTRESOURCEW(IDS_CAPTION);
+    Config.pszMainInstruction = Text;
+    Config.pfCallback = ShrinkDialogCallback;
+    Config.lpCallbackData = (LONG_PTR)&Work;
+    TaskDialogIndirect(&Config, NULL, NULL, NULL);
+
+    WaitForSingleObject(Work.Thread, INFINITE);
+    CloseHandle(Work.Thread);
+    ASSERT(Work.Status != STATUS_PENDING);
+    return Work.Status;
+}
+
+static VOID
+ShowResizeError(
+    _In_ HWND hwndOwner,
+    _In_ PSETUPDATA pSetupData,
+    _In_ NTSTATUS Status)
+{
+    WCHAR Text[768];
+    size_t Length;
+
+    LoadStringW(pSetupData->hInstance, IDS_RESIZE_FAILED, Text, ARRAYSIZE(Text));
+    if (!NT_SUCCESS(Status) && SUCCEEDED(StringCchCatW(Text, ARRAYSIZE(Text), L"\n\n")) &&
+        SUCCEEDED(StringCchLengthW(Text, ARRAYSIZE(Text), &Length)))
+    {
+        FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, RtlNtStatusToDosError(Status), 0,
+                       Text + Length, (DWORD)(ARRAYSIZE(Text) - Length), NULL);
+    }
+    SetupMessage(hwndOwner, TD_ERROR_ICON, TDCBF_OK_BUTTON, IDOK, NULL, Text);
+}
+
 static VOID
 DoResizePartition(
     _In_ HWND hwndDlg,
@@ -1128,27 +1261,22 @@ DoResizePartition(
         return;
     }
 
-    OldCursor = SetCursor(LoadCursorW(NULL, IDC_WAIT));
     if (Extend)
     {
+        OldCursor = SetCursor(LoadCursorW(NULL, IDC_WAIT));
         Status = VolResizeExtend(&VolumePath,
                                  Ctx.AmountMb * DISK_MEGABYTE,
                                  !IsUnformatted(&PartEntry->Volume->Info));
+        SetCursor(OldCursor);
     }
     else
     {
-        Status = VolResizeShrink(&VolumePath,
-                                 min(Ctx.AmountMb * DISK_MEGABYTE, Info.MaxReclaimableBytes),
-                                 NULL,
-                                 NULL);
+        Status = ShrinkWithProgress(GetParent(hwndDlg), pSetupData, &VolumePath,
+                                    min(Ctx.AmountMb * DISK_MEGABYTE, Info.MaxReclaimableBytes), Name);
     }
-    SetCursor(OldCursor);
 
     if (!NT_SUCCESS(Status))
-    {
-        LoadStringW(pSetupData->hInstance, IDS_RESIZE_FAILED, Text, ARRAYSIZE(Text));
-        SetupMessage(GetParent(hwndDlg), TD_ERROR_ICON, TDCBF_OK_BUTTON, IDOK, NULL, Text);
-    }
+        ShowResizeError(GetParent(hwndDlg), pSetupData, Status);
 
     ReloadDiskList(hwndDlg, pSetupData);
 }
@@ -1166,17 +1294,16 @@ PlanAlongsideInstall(
     UNICODE_STRING VolumePath;
     HCURSOR OldCursor;
     NTSTATUS Status = STATUS_SUCCESS;
-    WCHAR Text[256];
 
     if (!Windows || !Windows->Volume)
         return FALSE;
 
-    OldCursor = SetCursor(LoadCursorW(NULL, IDC_WAIT));
     if (ShrinkBytes)
     {
         RtlInitUnicodeString(&VolumePath, Windows->Volume->Info.DeviceName);
-        Status = VolResizeShrink(&VolumePath, ShrinkBytes, NULL, NULL);
+        Status = ShrinkWithProgress(GetParent(hwndDlg), pSetupData, &VolumePath, ShrinkBytes, pSetupData->WindowsName);
     }
+    OldCursor = SetCursor(LoadCursorW(NULL, IDC_WAIT));
     ResetPartitionList(pSetupData);
 
     Windows = FindPartitionAt(pSetupData->PartitionList, DiskNumber, StartSector);
@@ -1191,8 +1318,7 @@ PlanAlongsideInstall(
 
     if (!Region)
     {
-        LoadStringW(pSetupData->hInstance, IDS_RESIZE_FAILED, Text, ARRAYSIZE(Text));
-        SetupMessage(GetParent(hwndDlg), TD_ERROR_ICON, TDCBF_OK_BUTTON, IDOK, NULL, Text);
+        ShowResizeError(GetParent(hwndDlg), pSetupData, Status);
         return FALSE;
     }
 

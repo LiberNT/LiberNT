@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <windows.h>
 #include <shellapi.h>
+#include <uxtheme.h>
 
 static UINT TaskbarCreated;
 static BOOL ShellReady;
@@ -22,6 +23,12 @@ ChevronOwnerProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
         return 0;
     }
     return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static VOID CALLBACK
+ChevronShown(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
 }
 
 typedef struct _CHEVRON_FIND
@@ -65,15 +72,21 @@ START_TEST(TrayChevronRestart)
 {
     WNDCLASSW Class = { 0 };
     NOTIFYICONDATAW Icon = { sizeof(Icon) };
-    HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL), Owner, Chevron, Overflow;
+    HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL), Owner, Chevron, Overflow, Desktop;
     PROCESS_INFORMATION Info = { 0 };
     DWORD Pid = 0;
     HANDLE Shell;
+    HWINEVENTHOOK Hook, ForegroundHook;
     MSG Message;
 
     if (!Tray)
     {
         skip("No taskbar\n");
+        return;
+    }
+    if (!IsThemeActive())
+    {
+        skip("The Classic taskbar has no overflow chevron\n");
         return;
     }
     TaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
@@ -107,22 +120,38 @@ START_TEST(TrayChevronRestart)
     Icon.uFlags = NIF_ICON | NIF_TIP;
     Icon.hIcon = LoadIconW(NULL, (PCWSTR)IDI_APPLICATION);
     lstrcpyW(Icon.szTip, L"Overflow test icon");
+    Hook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, NULL, ChevronShown, 0, 0, WINEVENT_OUTOFCONTEXT);
+    ForegroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, ChevronShown, 0, 0,
+                                     WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL && ForegroundHook != NULL, "The windows could not be watched: %lu\n", GetLastError());
     ok(Shell_NotifyIconW(NIM_ADD, &Icon), "The overflow icon could not be added\n");
+    /* The desktop takes the activation when it appears, which cancels a click that is under way */
+    while (Hook && ForegroundHook &&
+           (!(Chevron = ChevronFind()) || !IsWindowVisible(Chevron) || !(Desktop = FindWindowW(L"Progman", NULL)) ||
+            GetForegroundWindow() != Desktop) &&
+           GetMessageW(&Message, NULL, 0, 0))
+        DispatchMessageW(&Message);
     Chevron = ChevronFind();
     ok(Chevron != NULL && IsWindowVisible(Chevron),
        "The restarted shell shows no overflow chevron (%p) for an icon in the overflow\n", Chevron);
-    if (Chevron && IsWindowVisible(Chevron))
+    if (Hook && ForegroundHook && Chevron && IsWindowVisible(Chevron))
     {
-        SendMessageW(Chevron, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
-        SendMessageW(Chevron, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
-        Overflow = FindWindowW(L"TrayOverflowFlyout", NULL);
+        /* Posted messages are read after the activation change that is already in the taskbar's queue */
+        PostMessageW(Chevron, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+        PostMessageW(Chevron, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+        while ((!(Overflow = FindWindowW(L"TrayOverflowFlyout", NULL)) || !IsWindowVisible(Overflow)) &&
+               GetMessageW(&Message, NULL, 0, 0))
+            DispatchMessageW(&Message);
         ok(Overflow != NULL && IsWindowVisible(Overflow), "The chevron did not open the overflow (%p)\n", Overflow);
-        if (Overflow && IsWindowVisible(Overflow))
-        {
-            SendMessageW(Chevron, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
-            SendMessageW(Chevron, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
-        }
+        PostMessageW(Chevron, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+        PostMessageW(Chevron, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+        while (IsWindowVisible(Overflow) && GetMessageW(&Message, NULL, 0, 0))
+            DispatchMessageW(&Message);
     }
+    if (Hook)
+        UnhookWinEvent(Hook);
+    if (ForegroundHook)
+        UnhookWinEvent(ForegroundHook);
     Shell_NotifyIconW(NIM_DELETE, &Icon);
 
 Done:

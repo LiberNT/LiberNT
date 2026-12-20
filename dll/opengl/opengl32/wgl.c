@@ -1187,9 +1187,7 @@ BOOL WINAPI wglShareLists(HGLRC hglrcSrc, HGLRC hglrcDst)
         return FALSE;
     }
 
-    /* Check this is the same pixel format */
-    if((ctx_dst->icd_data != ctx_src->icd_data) ||
-        (ctx_dst->pixelformat != ctx_src->pixelformat))
+    if (ctx_dst->icd_data != ctx_src->icd_data)
     {
         SetLastError(ERROR_INVALID_PIXEL_FORMAT);
         return FALSE;

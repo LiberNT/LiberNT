@@ -2432,6 +2432,10 @@ CdConsoleIoctl(
             return CdGetProcessList(Console, Irp->AssociatedIrp.SystemBuffer, OutLength,
                                     &Irp->IoStatus.Information);
 
+        case IOCTL_CONDRV_WRITE_CONSOLE:
+        case IOCTL_CONDRV_WRITE_FILE:
+            return STATUS_INVALID_HANDLE;
+
         default:
         {
             NTSTATUS Status;
@@ -2853,7 +2857,9 @@ CdWinCreateObject(
 
     ASSERT(Stack->Parameters.Create.SecurityContext);
     Information.ObjectType = ObjectType;
-    Information.ShareMode = Stack->Parameters.Create.ShareAccess;
+    /* Only the creator of a new screen buffer chooses how it is shared */
+    Information.ShareMode = (ObjectType == CD_IO_OBJECT_NEW_OUTPUT) ? Stack->Parameters.Create.ShareAccess
+                                                                    : FILE_SHARE_READ | FILE_SHARE_WRITE;
     Access = Stack->Parameters.Create.SecurityContext->DesiredAccess;
     Information.DesiredAccess = ((Access & (GENERIC_READ | FILE_READ_DATA)) ? GENERIC_READ : 0) |
                                 ((Access & (GENERIC_WRITE | FILE_WRITE_DATA)) ? GENERIC_WRITE : 0);
@@ -3712,6 +3718,28 @@ CdServerIoctl(
 
 static
 NTSTATUS
+CdCheckBindAccess(
+    _In_ PEPROCESS Process,
+    _In_ KPROCESSOR_MODE RequestorMode)
+{
+    HANDLE ProcessHandle;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Process);
+
+    if (RequestorMode == KernelMode)
+        return STATUS_SUCCESS;
+
+    Status = ObOpenObjectByPointer(Process, 0, NULL, PROCESS_DUP_HANDLE, *PsProcessType, UserMode, &ProcessHandle);
+    if (!NT_SUCCESS(Status))
+        return STATUS_ACCESS_DENIED;
+    ZwClose(ProcessHandle);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 CdConnectionIoctl(
     _In_ PFILE_OBJECT FileObject,
     _In_ PIRP Irp,
@@ -3740,6 +3768,14 @@ CdConnectionIoctl(
             if (!NT_SUCCESS(Status))
                 return STATUS_INVALID_PARAMETER;
 
+            ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+            Status = CdCheckBindAccess(Process, Irp->RequestorMode);
+            if (!NT_SUCCESS(Status))
+            {
+                ObDereferenceObject(Process);
+                return Status;
+            }
+
             OldIrql = ExAcquireSpinLockExclusive(&CdLock);
             if (CdFindProcess(PsGetCurrentProcess()))
             {
@@ -3751,7 +3787,7 @@ CdConnectionIoctl(
                 if (Target)
                     Status = CdAttachProcess(PsGetCurrentProcess(), Target->Console, FileObject);
                 else
-                    Status = STATUS_ACCESS_DENIED;
+                    Status = STATUS_INVALID_HANDLE;
                 if (NT_SUCCESS(Status) && Target->Console->Server && Target->Console->Server->Windows)
                 {
                     WinConsole = Target->Console;
@@ -3889,6 +3925,26 @@ CdNameIs(
 }
 
 static
+PCUNICODE_STRING
+CdClassifyName(
+    _In_ PCUNICODE_STRING Name)
+{
+    static const PCUNICODE_STRING Names[] =
+    {
+        &CdNameServer, &CdNameConnection, &CdNameInput, &CdNameOutput, &CdNameCurrentIn, &CdNameCurrentOut,
+        &CdNameScreenBuffer, &CdNameConsole, &CdNameRoot, &CdNameReference, &CdNameRelReference, &CdNameRelConnection
+    };
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Names); Index++)
+    {
+        if (CdNameIs(Name, Names[Index]))
+            return Names[Index];
+    }
+    return NULL;
+}
+
+static
 VOID
 CdReleaseFile(
     _In_ PFILE_OBJECT FileObject,
@@ -3956,6 +4012,7 @@ CdDispatchCreate(
     PCD_FILE Related = FileObject->RelatedFileObject ? FileObject->RelatedFileObject->FsContext : NULL;
     ACCESS_MASK Access = Stack->Parameters.Create.SecurityContext->DesiredAccess;
     PEPROCESS Process = PsGetCurrentProcess();
+    PCUNICODE_STRING Kind;
     PCD_PROCESS Attached;
     PCD_SERVER Server = NULL;
     PCD_CONSOLE WinConsole = NULL;
@@ -3985,7 +4042,8 @@ CdDispatchCreate(
         }
     }
 
-    if (!Related && CdNameIs(Name, &CdNameServer))
+    Kind = CdClassifyName(Name);
+    if (!Related && Kind == &CdNameServer)
     {
         Server = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Server), CD_TAG);
         if (!Server)
@@ -4018,7 +4076,7 @@ CdDispatchCreate(
     else if (Related)
     {
         if (Related->Type == CdFileServer &&
-            (CdNameIs(Name, &CdNameRelReference) || CdNameIs(Name, &CdNameReference)))
+            (Kind == &CdNameRelReference || Kind == &CdNameReference))
         {
             if (Related->Server->Console)
             {
@@ -4034,21 +4092,21 @@ CdDispatchCreate(
                     Status = STATUS_NO_MEMORY;
             }
         }
-        else if (Related->Type == CdFileServer && (CdNameIs(Name, &CdNameInput) || CdNameIs(Name, &CdNameOutput)))
+        else if (Related->Type == CdFileServer && (Kind == &CdNameInput || Kind == &CdNameOutput))
         {
             if (!Related->Server->Windows)
                 Status = STATUS_INVALID_DEVICE_STATE;
             else
-                File->Type = CdNameIs(Name, &CdNameInput) ? CdFileInput : CdFileOutput;
+                File->Type = Kind == &CdNameInput ? CdFileInput : CdFileOutput;
         }
-        else if (Related->Type == CdFileConsole && CdNameIs(Name, &CdNameRelConnection))
+        else if (Related->Type == CdFileConsole && Kind == &CdNameRelConnection)
         {
             File->Type = CdFileConnection;
             Status = CdAttachProcess(Process, Related->Console, FileObject);
             if (NT_SUCCESS(Status) && Related->Console->Server && !Related->Console->Server->Legacy)
                 WinConsole = Related->Console;
         }
-        else if (Related->Type == CdFileConnection && CdNameIs(Name, &CdNameRelReference))
+        else if (Related->Type == CdFileConnection && Kind == &CdNameRelReference)
         {
             if (!Attached)
             {
@@ -4071,19 +4129,19 @@ CdDispatchCreate(
         File->Type = CdFileServer;
         File->Server = Server;
     }
-    else if (CdNameIs(Name, &CdNameConnection))
+    else if (Kind == &CdNameConnection)
     {
         File->Type = CdFileConnection;
     }
-    else if (CdNameIs(Name, &CdNameInput))
+    else if (Kind == &CdNameInput)
     {
         File->Type = CdFileInput;
     }
-    else if (CdNameIs(Name, &CdNameOutput))
+    else if (Kind == &CdNameOutput)
     {
         File->Type = CdFileOutput;
     }
-    else if (CdNameIs(Name, &CdNameCurrentIn))
+    else if (Kind == &CdNameCurrentIn)
     {
         if (!Attached)
         {
@@ -4097,7 +4155,7 @@ CdDispatchCreate(
             WinObjectType = CD_IO_OBJECT_CURRENT_INPUT;
         }
     }
-    else if (CdNameIs(Name, &CdNameCurrentOut))
+    else if (Kind == &CdNameCurrentOut)
     {
         if (!Attached || !Attached->Console->Active)
         {
@@ -4111,7 +4169,7 @@ CdDispatchCreate(
             WinObjectType = CD_IO_OBJECT_CURRENT_OUTPUT;
         }
     }
-    else if (CdNameIs(Name, &CdNameScreenBuffer))
+    else if (Kind == &CdNameScreenBuffer)
     {
         if (!Attached)
         {
@@ -4126,7 +4184,7 @@ CdDispatchCreate(
             WinObjectType = CD_IO_OBJECT_NEW_OUTPUT;
         }
     }
-    else if (!Name->Length || CdNameIs(Name, &CdNameRoot) || CdNameIs(Name, &CdNameConsole))
+    else if (!Name->Length || Kind == &CdNameRoot || Kind == &CdNameConsole)
     {
         BOOLEAN IsOutput = (Access & FILE_WRITE_DATA) != 0;
 
@@ -5078,6 +5136,11 @@ CdFastIoDeviceControl(
             else if (IoControlCode == IOCTL_CONDRV_GET_PROCESS_LIST)
             {
                 Status = CdGetProcessList(Console, Request->OutBuffer, OutputBufferLength, &Information);
+                Console = NULL;
+            }
+            else if (IoControlCode == IOCTL_CONDRV_WRITE_CONSOLE || IoControlCode == IOCTL_CONDRV_WRITE_FILE)
+            {
+                Status = STATUS_INVALID_HANDLE;
                 Console = NULL;
             }
         }

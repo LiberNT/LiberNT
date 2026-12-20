@@ -37,6 +37,31 @@ DwmKawaseStep(ULONG Strength)
     return DwmKawaseSteps[Strength - 1];
 }
 
+/* Taps of one pass: x and y in half texels times the offset, and the weight */
+static __inline ULONG
+DwmKawaseTaps(BOOL Down, float (*Taps)[4])
+{
+    static const float DownTaps[][3] =
+    {
+        {0, 0, 4}, {-1, -1, 1}, {1, 1, 1}, {1, -1, 1}, {-1, 1, 1}
+    };
+    static const float UpTaps[][3] =
+    {
+        {-2, 0, 1}, {-1, 1, 2}, {0, 2, 1}, {1, 1, 2}, {2, 0, 1}, {1, -1, 2}, {0, -2, 1}, {-1, -1, 2}
+    };
+    const float (*Source)[3] = Down ? DownTaps : UpTaps;
+    ULONG Count = Down ? ARRAYSIZE(DownTaps) : ARRAYSIZE(UpTaps), Index;
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        Taps[Index][0] = Source[Index][0];
+        Taps[Index][1] = Source[Index][1];
+        Taps[Index][2] = Source[Index][2] / (Down ? 8.0f : 12.0f);
+        Taps[Index][3] = 0.0f;
+    }
+    return Count;
+}
+
 static __inline LONG
 DwmKawaseLevelSize(LONG Size, ULONG Level)
 {

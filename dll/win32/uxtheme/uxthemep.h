@@ -157,6 +157,7 @@ void ThemeDwmUpdateCaptionButtons(HWND hWnd);
 LONG SCROLL_getObjectId(INT nBar);
 void ThemeDrawScrollBarEx(PDRAW_CONTEXT pcontext, INT nBar, PSCROLLBARINFO psbi, POINT* pt);
 void ThemeDrawScrollBar(PDRAW_CONTEXT pcontext, INT Bar, POINT* pt);
+void ThemeDrawScrollBarCorner(PDRAW_CONTEXT pcontext, const RECT *r);
 VOID NC_TrackScrollBar(HWND Wnd, WPARAM wParam, POINT Pt);
 VOID ThemeTrackScrollBarCtl(HWND Wnd, POINT Pt);
 BOOL ThemeIsScrollBarControl(HWND hWnd, DWORD style);
@@ -177,6 +178,8 @@ extern HINSTANCE hDllInst;
 extern BOOL g_bThemeHooksActive;
 
 void UXTHEME_InitSystem(HINSTANCE hInst);
+void UXTHEME_NotifyWin32kThemeActive(BOOL Active);
+BOOL UXTHEME_IsDwmComposing(void);
 BOOL UXTHEME_IsAppThemed(void);
 void UXTHEME_ReloadTheme(BOOL load);
 void UXTHEME_LoadThemeIfChanged(void);

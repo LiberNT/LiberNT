@@ -347,8 +347,98 @@ Test_ProcessAffinity(void)
     ok_hex(Status, STATUS_SUCCESS);
 }
 
+static
+void
+Test_ProcessAccessRights(void)
+{
+    static const struct
+    {
+        PROCESSINFOCLASS Class;
+        ACCESS_MASK Needed;
+        ACCESS_MASK Withheld;
+        BOOLEAN Tcb;
+    } Cases[] =
+    {
+        { ProcessExceptionPort, PROCESS_SUSPEND_RESUME, PROCESS_SUSPEND_RESUME, TRUE },
+        { ProcessSessionInformation, PROCESS_SET_INFORMATION | PROCESS_SET_SESSIONID, PROCESS_SET_SESSIONID, TRUE },
+        { ProcessSessionInformation, PROCESS_SET_INFORMATION | PROCESS_SET_SESSIONID, PROCESS_SET_INFORMATION, TRUE },
+        { ProcessForegroundInformation, PROCESS_SET_LIMITED_INFORMATION, PROCESS_SET_INFORMATION | PROCESS_SET_LIMITED_INFORMATION, FALSE },
+        { ProcessWorkingSetWatch, PROCESS_SET_INFORMATION, PROCESS_SET_INFORMATION, FALSE },
+        { ProcessBasePriority, PROCESS_SET_INFORMATION, PROCESS_SET_INFORMATION, FALSE },
+    };
+    WCHAR Path[MAX_PATH];
+    STARTUPINFOW StartupInfo = { sizeof(StartupInfo) };
+    PROCESS_INFORMATION ProcessInfo;
+    PROCESS_SESSION_INFORMATION Session;
+    PROCESS_FOREGROUND_BACKGROUND Foreground = { FALSE };
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    KPRIORITY BasePriority = LOW_PRIORITY + 8;
+    HANDLE Port = NULL, Process;
+    BOOLEAN WasEnabled, HasTcb;
+    PVOID Data;
+    ULONG Length, i;
+    NTSTATUS Status;
+
+    HasTcb = NT_SUCCESS(RtlAdjustPrivilege(SE_TCB_PRIVILEGE, TRUE, FALSE, &WasEnabled));
+    InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
+    Status = NtCreatePort(&Port, &ObjectAttributes, 0, 256, 0);
+    ok_hex(Status, STATUS_SUCCESS);
+
+    GetModuleFileNameW(NULL, Path, RTL_NUMBER_OF(Path));
+    if (!CreateProcessW(Path, NULL, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &StartupInfo, &ProcessInfo))
+    {
+        ok(FALSE, "CreateProcessW failed with %lu\n", GetLastError());
+        return;
+    }
+    Session.SessionId = NtCurrentPeb()->SessionId;
+
+    for (i = 0; i < RTL_NUMBER_OF(Cases); i++)
+    {
+        if (Cases[i].Tcb && !HasTcb)
+        {
+            skip("Class %u needs the TCB privilege\n", Cases[i].Class);
+            continue;
+        }
+
+        Data = NULL;
+        Length = 0;
+        switch (Cases[i].Class)
+        {
+            case ProcessExceptionPort: Data = &Port; Length = sizeof(Port); break;
+            case ProcessSessionInformation: Data = &Session; Length = sizeof(Session); break;
+            case ProcessForegroundInformation: Data = &Foreground; Length = sizeof(Foreground); break;
+            case ProcessBasePriority: Data = &BasePriority; Length = sizeof(BasePriority); break;
+            default: break;
+        }
+
+        Status = NtDuplicateObject(NtCurrentProcess(), ProcessInfo.hProcess, NtCurrentProcess(), &Process,
+                                   PROCESS_ALL_ACCESS & ~Cases[i].Withheld, 0, 0);
+        ok_hex(Status, STATUS_SUCCESS);
+        Status = NtSetInformationProcess(Process, Cases[i].Class, Data, Length);
+        ok(Status == STATUS_ACCESS_DENIED, "[%lu] class %u without 0x%lx returned 0x%lx\n",
+           i, Cases[i].Class, Cases[i].Withheld, Status);
+        NtClose(Process);
+
+        Status = NtDuplicateObject(NtCurrentProcess(), ProcessInfo.hProcess, NtCurrentProcess(), &Process,
+                                   Cases[i].Needed, 0, 0);
+        ok_hex(Status, STATUS_SUCCESS);
+        Status = NtSetInformationProcess(Process, Cases[i].Class, Data, Length);
+        ok(Status == STATUS_SUCCESS || Status == STATUS_PORT_ALREADY_SET, "[%lu] class %u with 0x%lx returned 0x%lx\n",
+           i, Cases[i].Class, Cases[i].Needed, Status);
+        NtClose(Process);
+    }
+
+    TerminateProcess(ProcessInfo.hProcess, 0);
+    CloseHandle(ProcessInfo.hThread);
+    CloseHandle(ProcessInfo.hProcess);
+    NtClose(Port);
+    if (HasTcb)
+        RtlAdjustPrivilege(SE_TCB_PRIVILEGE, WasEnabled, FALSE, &WasEnabled);
+}
+
 START_TEST(NtSetInformationProcess)
 {
+    Test_ProcessAccessRights();
     Test_ProcessAffinity();
     Test_ProcForegroundBackgroundClass();
     Test_ProcBasePriorityClass();

@@ -104,8 +104,7 @@ ShellPlasmaPanelColor(COLORREF *pcr)
     if (pActiveStyleColor && pActiveStyleColor(LntColorSetWindow, LntBackgroundNormal, pcr) == S_OK)
         return TRUE;
     if (!pPanelLayout || !pLayoutStyle || !pStyleColors || !pSchemeColor || !pCloseStyle ||
-        pPanelLayout(&Layout) != S_OK || Layout.Location != LntPanelBottom || Layout.LengthMode != LntPanelLengthFit ||
-        Layout.Alignment != LntPanelAlignCenter || Layout.Height <= 0 || pLayoutStyle(0, &Style) != S_OK || !Style)
+        pPanelLayout(&Layout) != S_OK || !LntPanelIsDock(&Layout) || pLayoutStyle(0, &Style) != S_OK || !Style)
         return FALSE;
     bFound = pSchemeColor(pStyleColors(Style), LntColorSetWindow, LntColorStateActive, LntBackgroundNormal, pcr) == S_OK;
     pCloseStyle(Style);
@@ -134,10 +133,9 @@ ShellTrayPanelSplit(VOID)
             pWidgetPanel = (PFN_WIDGET_PANEL)GetProcAddress(hEngine, "LntThemeGetActiveWidgetPanel");
         }
     }
-    return pPanelLayout && pWidgetPanel && pPanelLayout(&Dock) == S_OK && Dock.Location == LntPanelBottom &&
-           Dock.LengthMode == LntPanelLengthFit && Dock.Alignment == LntPanelAlignCenter && Dock.Height > 0 &&
+    return pPanelLayout && pWidgetPanel && pPanelLayout(&Dock) == S_OK && LntPanelIsDock(&Dock) &&
            pWidgetPanel(L"org.kde.plasma.systemtray", &Tray, &Index) == S_OK && Index != 0 &&
-           Tray.Location == LntPanelBottom && Tray.Alignment == LntPanelAlignRight;
+           Tray.Location == LntPanelBottom && Tray.Alignment != LntPanelAlignCenter;
 }
 
 static inline BOOL

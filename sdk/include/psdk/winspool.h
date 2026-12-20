@@ -1568,7 +1568,6 @@ __MINGW_TYPEDEF_AW(PCORE_PRINTER_DRIVER)
 #define GetCorePrinterDrivers __MINGW_NAME_AW(GetCorePrinterDrivers)
 #define GetPrinterDriver2 __MINGW_NAME_AW(GetPrinterDriver2)
 #define GetPrinterDriverPackagePath __MINGW_NAME_AW(GetPrinterDriverPackagePath)
-#define GetSpoolFileHandle __MINGW_NAME_AW(GetSpoolFileHandle)
 
 HRESULT WINAPI GetCorePrinterDriversA(
   LPCSTR pszServer,
@@ -1627,11 +1626,7 @@ HRESULT WINAPI GetPrinterDriverPackagePathW(
   LPDWORD pcchRequiredSize
 );
 
-HANDLE WINAPI GetSpoolFileHandleA(
-  HANDLE hPrinter
-);
-
-HANDLE WINAPI GetSpoolFileHandleW(
+HANDLE WINAPI GetSpoolFileHandle(
   HANDLE hPrinter
 );
 

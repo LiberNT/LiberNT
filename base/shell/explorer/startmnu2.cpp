@@ -1,4 +1,6 @@
 #include "precomp.h"
+#include "starttools.h"
+#include <libernt/startpins.h>
 #include <commctrl.h>
 #include <menuglyphs.h>
 #include <windowsx.h>
@@ -40,9 +42,14 @@ enum
     SM2_PLACE_ROWS = 4,
     SM2_EARZU_COLUMNS = 6,
     SM2_EARZU_ROWS = 3,
+    SM2_MAX_COLUMNS = LNT_START_COLUMNS_MAX,
     SM2_CONTEXT_FIRST = 1,
     SM2_CONTEXT_LAST = 0x6FFF,
     SM2_CONTEXT_REMOVE_RECENT = 0x7000,
+    SM2_CONTEXT_PIN = 0x7001,
+    SM2_CONTEXT_UNPIN = 0x7002,
+    SM2_CONTEXT_MOVE_LEFT = 0x7003,
+    SM2_CONTEXT_MOVE_RIGHT = 0x7004,
     SM2M_FLYOUTCMD = WM_APP + 41,
     SM2M_FLYOUTGONE = WM_APP + 42
 };
@@ -221,7 +228,8 @@ BOOL StartMenu2_DockDesign(VOID)
     const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
     LNT_PANEL_LAYOUT Layout;
 
-    return IsAppThemed() && Engine && Engine->ActivePanelLayout(&Layout) == S_OK && ShellPanelIsDock(&Layout);
+    return IsAppThemed() && Engine && Engine->ActivePanelLayout(&Layout) == S_OK &&
+           (Layout.Flags & LNT_PANEL_THEME_DOCK);
 }
 
 static VOID
@@ -618,14 +626,37 @@ SM2LoadSizedIcon(LPCWSTR pszPath, INT cxIcon)
     return SM2LoadLinkIcon(pszPath);
 }
 
+static HWND g_hwndStartPanel = NULL;
+
+static BOOL
+SM2ExecuteOnPanel(SHELLEXECUTEINFOW *pInfo)
+{
+    if (IsWindow(g_hwndStartPanel))
+    {
+        pInfo->fMask |= SEE_MASK_HMONITOR;
+        pInfo->hMonitor = MonitorFromWindow(g_hwndStartPanel, MONITOR_DEFAULTTONEAREST);
+    }
+    return ShellExecuteExW(pInfo);
+}
+
+BOOL StartMenu2_Execute(IN PCWSTR pszVerb, IN PCWSTR pszFile)
+{
+    SHELLEXECUTEINFOW Info = { sizeof(Info) };
+
+    Info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    Info.lpVerb = pszVerb;
+    Info.lpFile = pszFile;
+    Info.nShow = SW_SHOWNORMAL;
+    return SM2ExecuteOnPanel(&Info);
+}
+
 static VOID
 SM2LaunchItem(SM2ITEM *pItem)
 {
     if (!pItem || pItem->bFolder)
         return;
 
-    HINSTANCE hResult = ShellExecuteW(NULL, NULL, pItem->szPath, NULL, NULL, SW_SHOWNORMAL);
-    if ((INT_PTR)hResult > 32 && GetAdvancedBool(L"Start_TrackProgs", TRUE))
+    if (StartMenu2_Execute(NULL, pItem->szPath) && GetAdvancedBool(L"Start_TrackProgs", TRUE))
         SM2SetLastUsed(SM2_RECENT_LINK_KEY, pItem->szPath);
 }
 
@@ -822,7 +853,7 @@ SM2DoShutdownCmd(HWND hwndOwner, int nCmd)
 static VOID
 SM2OpenPath(LPCWSTR pszPath)
 {
-    ShellExecuteW(NULL, L"open", pszPath, NULL, NULL, SW_SHOWNORMAL);
+    StartMenu2_Execute(L"open", pszPath);
 }
 
 static VOID
@@ -844,7 +875,7 @@ SM2OpenCsidlIdList(int csidl)
     sei.lpIDList = SHCloneSpecialIDList(NULL, csidl, FALSE);
     if (sei.lpIDList)
     {
-        ShellExecuteExW(&sei);
+        SM2ExecuteOnPanel(&sei);
         ILFree((LPITEMIDLIST)sei.lpIDList);
     }
 }
@@ -900,10 +931,10 @@ SM2ExecRightCmd(int nCmd)
         case SM2C_MUSIC:     SM2OpenCsidlFolder(CSIDL_MYMUSIC); break;
         case SM2C_GAMES:     SM2OpenGames(); break;
         case SM2C_COMPUTER:  SM2OpenCsidlIdList(CSIDL_DRIVES); break;
-        case SM2C_CONTROL:   ShellExecuteW(NULL, NULL, L"ms-settings:", NULL, NULL, SW_SHOWNORMAL); break;
-        case SM2C_PRINTERS:  ShellExecuteW(NULL, NULL, L"ms-settings:devices", NULL, NULL, SW_SHOWNORMAL); break;
+        case SM2C_CONTROL:   StartMenu2_Execute(NULL, L"ms-settings:"); break;
+        case SM2C_PRINTERS:  StartMenu2_Execute(NULL, L"ms-settings:devices"); break;
 #ifdef REMOTE_ASSISTANCE
-        case SM2C_ASSIST:    ShellExecuteW(NULL, NULL, L"netassist.exe", NULL, NULL, SW_SHOWNORMAL); break;
+        case SM2C_ASSIST:    StartMenu2_Execute(NULL, L"netassist.exe"); break;
 #endif
     }
 }
@@ -1301,9 +1332,12 @@ public:
     SM2ITEM m_Root;
     CAtlArray<SM2ITEM*> m_Flat;
     CAtlArray<SM2ITEM*> m_RecentExecutables;
+    HINF m_hSystemTools;
     SM2ITEM *m_pCommand;
     SM2ITEM *m_pEzSettings;
     CAtlArray<SM2ITEM*> m_Recent;
+    CAtlArray<SM2ITEM*> m_PinItems;
+    SIZE_T m_nPinned;
     CAtlArray<SM2ITEM*> m_RecentFiles;
     CAtlArray<SM2ITEM*> m_Results;
     CAtlArray<SM2ITEM*> m_TreeVis;
@@ -1370,7 +1404,8 @@ public:
         m_Tray(NULL), m_hwndTray(NULL), m_hwndEdit(NULL), m_szRun(), m_RightW(0),
         m_hFont(NULL), m_hFontCue(NULL), m_hFontUser(NULL), m_hSearchIcon(NULL),
         m_hLiquidTheme(NULL), m_PlasmaStyle(NULL), m_iDpi(96),
-        m_pCommand(NULL), m_pEzSettings(NULL), m_nView(SM2V_MAIN), m_nScroll(0), m_nContentH(0),
+        m_hSystemTools(NULL), m_pCommand(NULL), m_pEzSettings(NULL), m_nPinned(0),
+        m_nView(SM2V_MAIN), m_nScroll(0), m_nContentH(0),
         m_bScrollVis(FALSE), m_bDragScroll(FALSE), m_nDragOff(0),
         m_iHot(-1), m_iSel(-1), m_iPressed(-1),
         m_AnimPhase(SM2A_NONE), m_AnimT0(0), m_dxSlide(0), m_dySlide(0),
@@ -1429,7 +1464,12 @@ public:
         return TRUE;
     }
     int MenuW() const { return Sc(496); }
-    int MenuH() const { return Sc(520); }
+    int MenuH() const { return Sc(520) + (GridRows() - SM2_GRID_ROWS) * Sc(84); }
+    int GridColumns() const
+    {
+        return ShellThemeOption(LntOptionStartColumns, m_bEarzu ? SM2_EARZU_COLUMNS : SM2_GRID_COLUMNS);
+    }
+    int GridRows() const { return ShellThemeOption(LntOptionStartRows, m_bEarzu ? SM2_EARZU_ROWS : SM2_GRID_ROWS); }
     int Pad() const { return Sc(24); }
     int FooterH() const { return Sc(62); }
     int LeftW() const { return Sc(250); }
@@ -1496,21 +1536,125 @@ public:
         return m_pEzSettings;
     }
 
+    VOID ClearPinItems()
+    {
+        for (SIZE_T i = 0; i < m_PinItems.GetCount(); i++)
+            delete m_PinItems[i];
+        m_PinItems.SetCount(0);
+        m_nPinned = 0;
+    }
+
+    SM2ITEM *PinItem(PCWSTR pszPath)
+    {
+        SM2ITEM *pSettings = EzSettingsItem(), *pItem;
+
+        if (pSettings && !pSettings->szPath.CompareNoCase(pszPath))
+            return pSettings;
+        for (SIZE_T i = 0; i < m_Flat.GetCount(); i++)
+        {
+            if (!m_Flat[i]->szPath.CompareNoCase(pszPath))
+                return m_Flat[i];
+        }
+        if (GetFileAttributesW(pszPath) == INVALID_FILE_ATTRIBUTES)
+            return NULL;
+        pItem = new SM2ITEM;
+        if (!pItem)
+            return NULL;
+        pItem->szName = PathFindFileNameW(pszPath);
+        pItem->szName = pItem->szName.Left((int)(PathFindExtensionW(pItem->szName) - (LPCWSTR)pItem->szName));
+        pItem->szPath = pszPath;
+        m_PinItems.Add(pItem);
+        return pItem;
+    }
+
+    VOID BuildPinned(SIZE_T cMax)
+    {
+        PWSTR pszPins = StartPinsRead();
+
+        ClearPinItems();
+        if (pszPins)
+        {
+            for (PCWSTR p = pszPins; *p && m_Recent.GetCount() < cMax; p += lstrlenW(p) + 1)
+            {
+                SM2ITEM *pItem = PinItem(p);
+
+                if (pItem)
+                    m_Recent.Add(pItem);
+            }
+            LocalFree(pszPins);
+        }
+        else if (m_bEarzu && EzSettingsItem())
+        {
+            m_Recent.Add(EzSettingsItem());
+        }
+        m_nPinned = m_Recent.GetCount();
+        ATLASSERT(m_nPinned <= cMax);
+    }
+
+    BOOL IsPinned(const SM2ITEM *pItem) const
+    {
+        for (SIZE_T i = 0; i < m_nPinned && i < m_Recent.GetCount(); i++)
+        {
+            if (m_Recent[i] == pItem)
+                return TRUE;
+        }
+        return FALSE;
+    }
+
+    VOID ChangePin(PCWSTR pszPath, UINT uCommand)
+    {
+        static const WCHAR Empty[] = L"";
+        PWSTR pszPins = StartPinsRead(), pszNew;
+
+        if (!pszPins)
+            pszPins = StartPinsAdd(Empty, m_bEarzu && EzSettingsItem() ? (PCWSTR)EzSettingsItem()->szPath : Empty);
+        if (!pszPins)
+            return;
+        switch (uCommand)
+        {
+            case SM2_CONTEXT_PIN:
+                pszNew = StartPinsAdd(pszPins, pszPath);
+                if (pszNew)
+                {
+                    LocalFree(pszPins);
+                    pszPins = pszNew;
+                }
+                break;
+            case SM2_CONTEXT_UNPIN:
+                StartPinsRemove(pszPins, pszPath);
+                break;
+            default:
+                StartPinsMove(pszPins, pszPath, uCommand == SM2_CONTEXT_MOVE_LEFT ? -1 : 1);
+                break;
+        }
+        StartPinsWrite(pszPins);
+        LocalFree(pszPins);
+    }
+
+    VOID LoadRecentIcons()
+    {
+        for (SIZE_T i = 0; i < m_Recent.GetCount(); i++)
+        {
+            if (!m_Recent[i]->hLargeIcon)
+                m_Recent[i]->hLargeIcon = SM2LoadLinkIcon(m_Recent[i]->szPath);
+            if (m_bEarzu && !m_Recent[i]->hTileIcon)
+                m_Recent[i]->hTileIcon = SM2LoadSizedIcon(m_Recent[i]->szPath, Sc(40));
+        }
+    }
+
     VOID BuildRecent()
     {
-        SM2ITEM *pPinned = m_bEarzu ? EzSettingsItem() : NULL;
+        SIZE_T cMax = GridColumns() * GridRows();
 
         m_Recent.SetCount(0);
-        if (pPinned)
-        {
-            if (!pPinned->hLargeIcon)
-                pPinned->hLargeIcon = SM2LoadLinkIcon(pPinned->szPath);
-            if (!pPinned->hTileIcon)
-                pPinned->hTileIcon = SM2LoadSizedIcon(pPinned->szPath, Sc(40));
-            m_Recent.Add(pPinned);
-        }
-        if (!GetAdvancedBool(L"Start_TrackProgs", TRUE))
-            return;
+        BuildPinned(cMax);
+        if (GetAdvancedBool(L"Start_TrackProgs", TRUE))
+            AddUsedApps(cMax);
+        LoadRecentIcons();
+    }
+
+    VOID AddUsedApps(SIZE_T cMax)
+    {
 
         CAtlArray<ULONGLONG> LastUsed;
         LastUsed.SetCount(m_Flat.GetCount());
@@ -1559,9 +1703,16 @@ public:
         CAtlArray<BOOL> Used;
         Used.SetCount(m_Flat.GetCount());
         for (SIZE_T i = 0; i < m_Flat.GetCount(); i++)
-            Used[i] = pPinned && SM2GetTargetPath(m_Flat[i]) && !m_Flat[i]->szTargetPath.CompareNoCase(pPinned->szPath);
+        {
+            Used[i] = FALSE;
+            for (SIZE_T j = 0; j < m_nPinned && !Used[i]; j++)
+            {
+                Used[i] = m_Recent[j] == m_Flat[i] ||
+                          (SM2GetTargetPath(m_Recent[j]) && SM2GetTargetPath(m_Flat[i]) &&
+                           !m_Recent[j]->szTargetPath.CompareNoCase(m_Flat[i]->szTargetPath));
+            }
+        }
 
-        SIZE_T cMax = m_bEarzu ? SM2_EARZU_COLUMNS * SM2_EARZU_ROWS : 10;
         while (m_Recent.GetCount() < cMax)
         {
             int best = -1;
@@ -1580,14 +1731,6 @@ public:
                 break;
             Used[best] = TRUE;
             m_Recent.Add(m_Flat[best]);
-        }
-
-        for (SIZE_T i = 0; i < m_Recent.GetCount(); i++)
-        {
-            if (!m_Recent[i]->hLargeIcon)
-                m_Recent[i]->hLargeIcon = SM2LoadLinkIcon(m_Recent[i]->szPath);
-            if (m_bEarzu && !m_Recent[i]->hTileIcon)
-                m_Recent[i]->hTileIcon = SM2LoadSizedIcon(m_Recent[i]->szPath, Sc(40));
         }
     }
 
@@ -1777,7 +1920,8 @@ public:
 
     VOID WarmStep()
     {
-        if (IsWindowVisible())
+        /* Kickoff shows the same items */
+        if (IsWindowVisible() || Kickoff_IsVisible())
         {
             KillTimer(SM2_TIMER_WARM);
             return;
@@ -1892,6 +2036,13 @@ public:
         else
         {
             DWORD cch = SearchPathW(NULL, szFile, NULL, cchPath, pszPath, NULL);
+            if (!cch && !m_Results.GetCount() && !*PathFindExtensionW(pszQuery))
+            {
+                if (!m_hSystemTools)
+                    m_hSystemTools = SetupOpenInfFileW(L"shortcuts.inf", NULL, INF_STYLE_WIN4, NULL);
+                return m_hSystemTools != INVALID_HANDLE_VALUE &&
+                       StartFindSystemTool(m_hSystemTools, pszQuery, pszPath, cchPath);
+            }
             if (!cch || cch >= cchPath)
                 return FALSE;
         }
@@ -2024,11 +2175,12 @@ public:
 
     VOID EzColumns(HDC hdc, int n, int width, double *colW)
     {
-        double minc[SM2_EARZU_COLUMNS], share = 0.0, avail = width - (SM2_EARZU_COLUMNS - 1) * Sc(2);
-        BOOL frozen[SM2_EARZU_COLUMNS];
+        const int columns = GridColumns();
+        double minc[SM2_MAX_COLUMNS], share = 0.0, avail = width - (columns - 1) * Sc(2);
+        BOOL frozen[SM2_MAX_COLUMNS];
         BOOL changed;
 
-        for (int c = 0; c < SM2_EARZU_COLUMNS; c++)
+        for (int c = 0; c < columns; c++)
         {
             minc[c] = Sc(40) + Sc(8);
             frozen[c] = FALSE;
@@ -2038,7 +2190,7 @@ public:
             SIZE size = { 0, 0 };
 
             GetTextExtentPoint32W(hdc, m_Recent[i]->szName, m_Recent[i]->szName.GetLength(), &size);
-            minc[i % SM2_EARZU_COLUMNS] = max(minc[i % SM2_EARZU_COLUMNS], (double)(size.cx + Sc(8)));
+            minc[i % columns] = max(minc[i % columns], (double)(size.cx + Sc(8)));
         }
         do
         {
@@ -2046,7 +2198,7 @@ public:
             int flex = 0;
 
             changed = FALSE;
-            for (int c = 0; c < SM2_EARZU_COLUMNS; c++)
+            for (int c = 0; c < columns; c++)
             {
                 if (frozen[c])
                     fixed += minc[c];
@@ -2054,7 +2206,7 @@ public:
                     flex++;
             }
             share = flex ? (avail - fixed) / flex : 0.0;
-            for (int c = 0; c < SM2_EARZU_COLUMNS; c++)
+            for (int c = 0; c < columns; c++)
             {
                 if (!frozen[c] && minc[c] > share)
                 {
@@ -2063,7 +2215,7 @@ public:
                 }
             }
         } while (changed);
-        for (int c = 0; c < SM2_EARZU_COLUMNS; c++)
+        for (int c = 0; c < columns; c++)
             colW[c] = frozen[c] ? minc[c] : share;
     }
 
@@ -2099,20 +2251,21 @@ public:
         {
             case SM2V_MAIN:
             {
-                int n = (int)min(m_Recent.GetCount(), (SIZE_T)(SM2_EARZU_COLUMNS * SM2_EARZU_ROWS));
-                int rows = (n + SM2_EARZU_COLUMNS - 1) / SM2_EARZU_COLUMNS;
+                int columns = GridColumns();
+                int n = (int)min(m_Recent.GetCount(), (SIZE_T)(columns * GridRows()));
+                int rows = (n + columns - 1) / columns;
                 int gridTop = headTop + Sc(24) + Sc(10), cellH = Sc(88), head2, recTop, recW;
-                double colW[SM2_EARZU_COLUMNS], colX[SM2_EARZU_COLUMNS];
+                double colW[SM2_MAX_COLUMNS], colX[SM2_MAX_COLUMNS];
 
                 SetRect(&m_rcCapApps, headL, headTop, headR, headTop + Sc(24));
                 AddRow(EzButton(hdc, IDS_SM2_ALLPROGRAMS, headR, headTop), SM2R_ALLPROGRAMS, NULL, 0);
                 EzColumns(hdc, n, x1 - x0, colW);
                 colX[0] = x0;
-                for (int c = 1; c < SM2_EARZU_COLUMNS; c++)
+                for (int c = 1; c < columns; c++)
                     colX[c] = colX[c - 1] + colW[c - 1] + gap;
                 for (int i = 0; i < n; i++)
                 {
-                    int c = i % SM2_EARZU_COLUMNS, top = gridTop + (i / SM2_EARZU_COLUMNS) * (cellH + gap);
+                    int c = i % columns, top = gridTop + (i / columns) * (cellH + gap);
                     RECT rc = { (int)(colX[c] + 0.5), top, (int)(colX[c] + colW[c] + 0.5), top + cellH };
 
                     AddRow(rc, SM2R_RECENT, m_Recent[i], i);
@@ -2279,9 +2432,10 @@ public:
         {
             case SM2V_MAIN:
             {
-                int cellW = (m_rcList.right - m_rcList.left) / SM2_GRID_COLUMNS, cellH = Sc(84);
+                int columns = GridColumns(), cells = columns * GridRows();
+                int cellW = (m_rcList.right - m_rcList.left) / columns, cellH = Sc(84);
                 int gridTop = m_rcList.top + Sc(26);
-                int listTop = gridTop + SM2_GRID_ROWS * cellH + Sc(34);
+                int listTop = gridTop + GridRows() * cellH + Sc(34);
                 int split = m_rcList.left + (m_rcList.right - m_rcList.left) * 48 / 100;
                 int placeLeft = split + Sc(16), placeW = (m_rcList.right - placeLeft) / 2;
                 UINT place = 0;
@@ -2289,10 +2443,10 @@ public:
                 SetRect(&m_rcCapApps, m_rcList.left + Sc(6), m_rcList.top, m_rcList.right - Sc(130), m_rcList.top + Sc(20));
                 SetRect(&m_rcCapFiles, m_rcList.left + Sc(6), listTop - Sc(24), split, listTop - Sc(4));
                 SetRect(&m_rcCapPlaces, placeLeft + Sc(8), listTop - Sc(24), m_rcList.right, listTop - Sc(4));
-                for (SIZE_T i = 0; i < m_Recent.GetCount() && i < SM2_GRID_COLUMNS * SM2_GRID_ROWS; i++)
+                for (SIZE_T i = 0; i < m_Recent.GetCount() && i < (SIZE_T)cells; i++)
                 {
-                    int left = m_rcList.left + (int)(i % SM2_GRID_COLUMNS) * cellW;
-                    int top = gridTop + (int)(i / SM2_GRID_COLUMNS) * cellH;
+                    int left = m_rcList.left + (int)(i % columns) * cellW;
+                    int top = gridTop + (int)(i / columns) * cellH;
                     RECT rc = { left + Sc(2), top, left + cellW - Sc(2), top + cellH - Sc(4) };
 
                     AddRow(rc, SM2R_RECENT, m_Recent[i], (int)i);
@@ -3245,7 +3399,14 @@ public:
         SetLayeredWindowAttributes(m_UserPic.m_hWnd, 0, alpha, LWA_ALPHA);
     }
 
-    HRESULT Popup(const RECT *prcBtn, UINT uPos, BOOL bFromClick)
+    static int AlignedLeft(const RECT *prcScreen, LNT_PANEL_ALIGNMENT Align, int Width, int Gap)
+    {
+        if (Align == LntPanelAlignCenter)
+            return (prcScreen->left + prcScreen->right - Width) / 2;
+        return Align == LntPanelAlignRight ? prcScreen->right - Gap - Width : prcScreen->left + Gap;
+    }
+
+    HRESULT Popup(HWND hwndPanel, const RECT *prcBtn, UINT uPos, BOOL bFromClick)
     {
         if (!IsWindow())
             return E_FAIL;
@@ -3259,7 +3420,11 @@ public:
         m_uPosition = uPos;
         m_bClassic = !IsAppThemed();
         m_bEarzu = StartMenu2_DockDesign();
-        BOOL bCenter = !m_bClassic && GetAdvancedBool(L"TaskbarAl", FALSE);
+        LNT_PANEL_LAYOUT Dock;
+        LNT_PANEL_ALIGNMENT Align = !m_bClassic && GetAdvancedBool(L"TaskbarAl", FALSE) ? LntPanelAlignCenter
+                                                                                        : LntPanelAlignLeft;
+        if (!m_bClassic && ShellActiveDock(&Dock))
+            Align = Dock.Alignment;
         int gap = m_bClassic ? 0 : Sc(6);
         SetPropW(m_hWnd, DWM_PROP_CORNER_RADIUS, (HANDLE)(ULONG_PTR)(m_bClassic ? 0 : Sc(m_bEarzu ? 28 : 12)));
         SM2SelectPalette();
@@ -3272,14 +3437,14 @@ public:
         mi.cbSize = sizeof(mi);
         POINT ptRef = { prcBtn->left, prcBtn->top };
         GetMonitorInfoW(MonitorFromPoint(ptRef, MONITOR_DEFAULTTONEAREST), &mi);
-        ::GetWindowRect(m_hwndTray, &rcTray);
+        ::GetWindowRect(hwndPanel, &rcTray);
 
         m_RightW = MeasureRightW();
         int w = MenuW(), h = MenuH();
         if (m_bEarzu)
         {
             w = Sc(660);
-            h = min(Sc(724), mi.rcWork.bottom - mi.rcMonitor.top - Sc(24));
+            h = min(Sc(724) + max(0, GridRows() - SM2_EARZU_ROWS) * Sc(90), mi.rcWork.bottom - mi.rcMonitor.top - Sc(24));
         }
         m_size.cx = w;
         m_size.cy = h;
@@ -3317,7 +3482,7 @@ public:
         switch (uPos)
         {
             case ABE_TOP:
-                x = bCenter ? (mi.rcMonitor.left + mi.rcMonitor.right - w) / 2 : mi.rcMonitor.left + gap;
+                x = AlignedLeft(&mi.rcMonitor, Align, w, gap);
                 y = rcTray.bottom + gap;
                 m_dySlide = -Sc(16);
                 break;
@@ -3332,14 +3497,14 @@ public:
                 m_dxSlide = Sc(16);
                 break;
             default:
-                x = bCenter ? (mi.rcMonitor.left + mi.rcMonitor.right - w) / 2 : mi.rcMonitor.left + gap;
+                x = AlignedLeft(&mi.rcMonitor, Align, w, gap);
                 y = rcTray.top - h - gap;
                 m_dySlide = Sc(16);
                 break;
         }
         if (m_bEarzu)
         {
-            x = (mi.rcMonitor.left + mi.rcMonitor.right - w) / 2;
+            x = AlignedLeft(&mi.rcMonitor, Align, w, Sc(12));
             y = mi.rcWork.bottom - Sc(4) - h;
         }
 
@@ -3809,7 +3974,25 @@ public:
         hr = ContextMenu->QueryContextMenu(hMenu, 0, SM2_CONTEXT_FIRST,
                                            SM2_CONTEXT_LAST, uFlags);
         UINT cCommands = SUCCEEDED(hr) ? HRESULT_CODE(hr) : 0;
-        if (SUCCEEDED(hr) && Row.nType == SM2R_RECENT)
+        if (SUCCEEDED(hr) && !Row.pItem->bFolder)
+        {
+            PWSTR pszPins = StartPinsRead();
+            BOOL bPinned = pszPins ? StartPinsFind(pszPins, ItemPath) != START_PINS_NONE : IsPinned(Row.pItem);
+
+            if (GetMenuItemCount(hMenu) > 0)
+                InsertMenuW(hMenu, 0, MF_BYPOSITION | MF_SEPARATOR, 0, NULL);
+            if (pszPins && bPinned && StartPinsGet(pszPins, StartPinsFind(pszPins, ItemPath) + 1))
+                InsertMenuW(hMenu, 0, MF_BYPOSITION | MF_STRING, SM2_CONTEXT_MOVE_RIGHT, SM2Str(IDS_SM2_MOVERIGHT));
+            if (pszPins && bPinned && StartPinsFind(pszPins, ItemPath) > 0)
+                InsertMenuW(hMenu, 0, MF_BYPOSITION | MF_STRING, SM2_CONTEXT_MOVE_LEFT, SM2Str(IDS_SM2_MOVELEFT));
+            InsertMenuW(hMenu, 0, MF_BYPOSITION | MF_STRING, bPinned ? SM2_CONTEXT_UNPIN : SM2_CONTEXT_PIN,
+                        SM2Str(bPinned ? IDS_SM2_UNPIN : IDS_SM2_PIN));
+            ShellFrame::SetMenuGlyph(hMenu, bPinned ? SM2_CONTEXT_UNPIN : SM2_CONTEXT_PIN, FALSE,
+                                     bPinned ? L"pin_off_16_regular" : L"pin_16_regular");
+            if (pszPins)
+                LocalFree(pszPins);
+        }
+        if (SUCCEEDED(hr) && Row.nType == SM2R_RECENT && !IsPinned(Row.pItem))
         {
             RemoveContextVerb(ContextMenu, hMenu, cCommands, L"cut");
             RemoveContextVerb(ContextMenu, hMenu, cCommands, L"delete");
@@ -3846,6 +4029,15 @@ public:
             if (idCommand == SM2_CONTEXT_REMOVE_RECENT)
             {
                 RemoveRecentItem(Row.pItem);
+            }
+            else if (idCommand >= SM2_CONTEXT_PIN && idCommand <= SM2_CONTEXT_MOVE_RIGHT)
+            {
+                ChangePin(ItemPath, idCommand);
+                BuildRecent();
+                ClearHotAnims();
+                m_iHot = m_iSel = -1;
+                LayoutRows();
+                InvalidateRect(NULL, FALSE);
             }
             else if (idCommand >= SM2_CONTEXT_FIRST &&
                      idCommand < SM2_CONTEXT_FIRST + cCommands)
@@ -4154,8 +4346,12 @@ public:
         ClearRecentExecutables();
         ClearRecentFiles();
         FreeBuffers();
+        if (m_hSystemTools && m_hSystemTools != INVALID_HANDLE_VALUE)
+            SetupCloseInfFile(m_hSystemTools);
+        m_hSystemTools = NULL;
         delete m_pCommand;
         m_pCommand = NULL;
+        ClearPinItems();
         delete m_pEzSettings;
         m_pEzSettings = NULL;
         if (m_bFrameStarted)
@@ -4519,12 +4715,13 @@ HRESULT StartMenu2_Create(IN ITrayWindow *Tray, IN HWND hwndTray)
     return S_OK;
 }
 
-HRESULT StartMenu2_Popup(IN const RECT *prcStartBtn, IN UINT uPosition, IN BOOL bFromClick)
+HRESULT StartMenu2_Popup(IN HWND hwndPanel, IN const RECT *prcStartBtn, IN UINT uPosition, IN BOOL bFromClick)
 {
     const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
     LNT_LAUNCHER Launcher = LntLauncherDefault;
     HRESULT hr;
 
+    g_hwndStartPanel = hwndPanel;
     if (!g_pStartMenu2)
         return E_FAIL;
     if (Engine && Engine->ActiveLauncher(&Launcher) != S_OK)
@@ -4532,11 +4729,11 @@ HRESULT StartMenu2_Popup(IN const RECT *prcStartBtn, IN UINT uPosition, IN BOOL 
     if (Launcher != LntLauncherDefault)
     {
         /* TODO: Kicker and the application dashboard open Kickoff until they exist */
-        hr = Kickoff_Popup(g_pStartMenu2->m_Tray, g_pStartMenu2->m_hwndTray, prcStartBtn, uPosition);
+        hr = Kickoff_Popup(g_pStartMenu2->m_Tray, g_pStartMenu2->m_hwndTray, hwndPanel, prcStartBtn, uPosition, bFromClick);
         if (hr != E_NOTIMPL)
             return hr;
     }
-    return g_pStartMenu2->Popup(prcStartBtn, uPosition, bFromClick);
+    return g_pStartMenu2->Popup(hwndPanel, prcStartBtn, uPosition, bFromClick);
 }
 
 VOID StartMenu2_Hide(VOID)
@@ -4549,6 +4746,13 @@ VOID StartMenu2_Hide(VOID)
 BOOL StartMenu2_IsVisible(VOID)
 {
     return Kickoff_IsVisible() || (g_pStartMenu2 && g_pStartMenu2->IsMenuVisible());
+}
+
+VOID StartMenu2_ClearHistory(VOID)
+{
+    SHAddToRecentDocs(SHARD_PIDL, NULL);
+    SHDeleteKeyW(HKEY_CURRENT_USER, L"Software\\ReactOS\\StartMenu2\\RecentApps");
+    /* TODO: clear the jump lists too, as the policy that calls this documents */
 }
 
 VOID StartMenu2_RecordUsage(IN HWND hWnd)
