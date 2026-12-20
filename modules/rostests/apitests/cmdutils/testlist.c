@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_attrib(void);
 extern void func_choice(void);
 extern void func_forfiles(void);
 extern void func_reg(void);
@@ -15,6 +16,7 @@ extern void func_xcopy(void);
 
 const struct test winetest_testlist[] =
 {
+    { "attrib", func_attrib },
     { "choice", func_choice },
     { "forfiles", func_forfiles },
     { "reg", func_reg },
