@@ -279,6 +279,26 @@ W32kCreateStockPalette(VOID)
     return Palette;
 }
 
+static
+PVOID
+W32kCreateStockColorSpace(VOID)
+{
+    PW32K_COLORSPACE ColorSpace;
+    HANDLE Handle;
+
+    ColorSpace = W32kCreateStockGdiObject(W32kGdiTypeColorSpace, sizeof(*ColorSpace), STOCK_LAST + 1, &Handle);
+    if (ColorSpace == NULL)
+        return NULL;
+    RtlZeroMemory(&ColorSpace->Logical, sizeof(ColorSpace->Logical));
+    ColorSpace->Logical.lcsColorSpace.lcsSignature = LCS_SIGNATURE;
+    ColorSpace->Logical.lcsColorSpace.lcsVersion = 0x400;
+    ColorSpace->Logical.lcsColorSpace.lcsSize = sizeof(LOGCOLORSPACEW);
+    ColorSpace->Logical.lcsColorSpace.lcsCSType = LCS_sRGB;
+    /* FIXME: the rendering intent of the default colour space is not measured */
+    ColorSpace->Logical.lcsColorSpace.lcsIntent = LCS_GM_IMAGES;
+    return ColorSpace;
+}
+
 NTSTATUS
 W32kInitializeGdiObjects(VOID)
 {
@@ -313,6 +333,7 @@ W32kInitializeGdiObjects(VOID)
     if (Objects[DC_PEN] != NULL)
         ((PW32K_GDI_PEN)Objects[DC_PEN])->Flags |= W32K_PEN_DC;
 
+    Objects[STOCK_LAST + 1] = W32kCreateStockColorSpace();
     Bitmap = W32kAllocateBitmap(1, 1, 1, W32K_GDI_CREATE_PUBLIC, W32K_DEFAULT_BITMAP, (HBITMAP *)&Handle);
     Objects[W32K_DEFAULT_BITMAP] = Bitmap;
     Objects[W32K_DEFAULT_BITMAP + 1] = W32kCreateStockFont(W32K_DEFAULT_BITMAP + 1, &W32kSystemFont);
@@ -321,9 +342,6 @@ W32kInitializeGdiObjects(VOID)
 
     for (Index = 0; Index < RTL_NUMBER_OF(Objects); Index++)
     {
-        /* TODO: the object of stock slot STOCK_LAST + 1; the slot is left empty */
-        if (Index == STOCK_LAST + 1)
-            continue;
         if (Objects[Index] == NULL)
             return STATUS_NO_MEMORY;
         W32kDereferenceGdiObject(Objects[Index]);

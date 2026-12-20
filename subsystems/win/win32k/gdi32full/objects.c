@@ -458,7 +458,7 @@ HGDIOBJ WINAPI GetCurrentObject( HDC hdc, UINT type )
  */
 HGDIOBJ WINAPI DECLSPEC_HOTPATCH GetStockObject( INT obj )
 {
-    if (obj < 0 || obj > STOCK_LAST + 2 || obj == 9 || obj == STOCK_LAST + 1) return 0;
+    if (obj < 0 || obj > STOCK_LAST + 2 || obj == 9) return 0;
 
     /* Wine stores stock objects in predictable order, see init_stock_objects */
     switch (obj)
