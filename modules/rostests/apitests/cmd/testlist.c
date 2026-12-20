@@ -5,6 +5,7 @@ extern void func_attrib(void);
 extern void func_block(void);
 extern void func_cd(void);
 extern void func_confirm(void);
+extern void func_copy(void);
 extern void func_ctrlc(void);
 extern void func_date(void);
 extern void func_dir(void);
@@ -31,6 +32,7 @@ const struct test winetest_testlist[] =
     { "block", func_block },
     { "cd", func_cd },
     { "confirm", func_confirm },
+    { "copy", func_copy },
     { "ctrlc", func_ctrlc },
     { "date", func_date },
     { "dir", func_dir },
