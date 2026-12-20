@@ -378,3 +378,5 @@
 @ stdcall NtGdiCreateDIBBrush(ptr long long long long ptr)
 @ stdcall NtGdiIcmBrushInfo(ptr ptr ptr ptr ptr ptr ptr long)
 @ stdcall NtGdiMakeFontDir(long ptr long ptr long)
+@ stdcall NtUserPrintWindow(ptr ptr long)
+@ stdcall NtUserUpdateLayeredWindow(ptr ptr ptr ptr ptr ptr long ptr long ptr)

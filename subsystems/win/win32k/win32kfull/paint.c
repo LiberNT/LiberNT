@@ -1634,3 +1634,35 @@ NtUserEndPaint(
     }
     return UserPaint != NULL;
 }
+
+BOOL
+NTAPI
+NtUserPrintWindow(
+    _In_ HWND Handle,
+    _In_ HDC Dc,
+    _In_ UINT Flags)
+{
+    W32K_THREAD_LOCK WindowLock;
+    PW32K_WINDOW Window;
+    LPARAM Print;
+
+    PAGED_CODE();
+
+    Print = PRF_CHILDREN | PRF_ERASEBKGND | PRF_OWNED | PRF_CLIENT;
+    if (!(Flags & PW_CLIENTONLY))
+        Print |= PRF_NONCLIENT;
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    /* TODO: PW_RENDERFULLCONTENT, the composed content of the window, once windows have redirection surfaces */
+    W32kThreadLock(Window, &WindowLock);
+    W32kSendMessage(Window, WM_PRINT, (WPARAM)Dc, Print, FALSE);
+    W32kThreadUnlock(&WindowLock);
+    W32kLeaveUser();
+    return TRUE;
+}

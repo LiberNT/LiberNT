@@ -615,3 +615,157 @@ NtUserDragDetect(
     W32kLeaveUser();
     return Result;
 }
+
+BOOL
+NTAPI
+NtUserUpdateLayeredWindow(
+    _In_ HWND Handle,
+    _In_opt_ HDC TargetDc,
+    _In_opt_ POINT *UserTarget,
+    _In_opt_ SIZE *UserSize,
+    _In_opt_ HDC SourceDc,
+    _In_opt_ POINT *UserSource,
+    _In_ COLORREF Key,
+    _In_opt_ BLENDFUNCTION *UserBlend,
+    _In_ DWORD Flags,
+    _In_opt_ RECT *UserDirty)
+{
+    UINT Swp = SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW;
+    BLENDFUNCTION Blend = { AC_SRC_OVER, 0, 0xFF, 0 };
+    POINT Target = { 0 }, Source = { 0 }, Origin;
+    W32K_THREAD_LOCK WindowLock;
+    RECT Rect, Dirty = { 0 };
+    PW32K_WINDOW Window;
+    NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN HasDirty = FALSE, Moved;
+    SIZE Size = { 0 };
+    HDC WindowDc;
+    BOOL Result = TRUE;
+
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(TargetDc);
+
+    if (Flags & ~(ULW_COLORKEY | ULW_ALPHA | ULW_OPAQUE | ULW_EX_NORESIZE))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    _SEH2_TRY
+    {
+        if (UserTarget != NULL)
+        {
+            ProbeForRead(UserTarget, sizeof(*UserTarget), sizeof(ULONG));
+            Target = *UserTarget;
+        }
+        if (UserSize != NULL)
+        {
+            ProbeForRead(UserSize, sizeof(*UserSize), sizeof(ULONG));
+            Size = *UserSize;
+        }
+        if (UserSource != NULL)
+        {
+            ProbeForRead(UserSource, sizeof(*UserSource), sizeof(ULONG));
+            Source = *UserSource;
+        }
+        if (UserBlend != NULL)
+        {
+            ProbeForRead(UserBlend, sizeof(*UserBlend), sizeof(UCHAR));
+            Blend = *UserBlend;
+        }
+        if (UserDirty != NULL)
+        {
+            ProbeForRead(UserDirty, sizeof(*UserDirty), sizeof(ULONG));
+            Dirty = *UserDirty;
+            HasDirty = TRUE;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (!(Window->ExStyle & WS_EX_LAYERED) || (Window->Flags & W32K_WINDOW_LAYERED_INFO))
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    W32kParentOrigin(Window, &Origin.x, &Origin.y);
+    Rect = Window->WindowRect;
+    W32kOffsetRect(&Rect, -Origin.x, -Origin.y);
+    if (UserTarget != NULL)
+    {
+        W32kOffsetRect(&Rect, Target.x - Rect.left, Target.y - Rect.top);
+        Swp &= ~SWP_NOMOVE;
+    }
+    if (UserSize != NULL)
+    {
+        if (Size.cx <= 0 || Size.cy <= 0)
+        {
+            W32kLeaveUser();
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+        if ((Flags & ULW_EX_NORESIZE) &&
+            (Size.cx != Rect.right - Rect.left || Size.cy != Rect.bottom - Rect.top))
+        {
+            W32kLeaveUser();
+            W32kSetLastError(ERROR_INCORRECT_SIZE);
+            return FALSE;
+        }
+        Rect.right = Rect.left + Size.cx;
+        Rect.bottom = Rect.top + Size.cy;
+        Swp &= ~SWP_NOSIZE;
+    }
+    W32kThreadLock(Window, &WindowLock);
+    Moved = (Swp & (SWP_NOMOVE | SWP_NOSIZE)) != (SWP_NOMOVE | SWP_NOSIZE);
+    if (Moved)
+        Result = W32kSetWindowPos(Window, NULL, Rect.left, Rect.top, Rect.right - Rect.left, Rect.bottom - Rect.top,
+                                  Swp);
+    W32kThreadUnlock(&WindowLock);
+    W32kLeaveUser();
+    if (!Result || SourceDc == NULL)
+        return Result;
+
+    W32kOffsetRect(&Rect, -Rect.left, -Rect.top);
+    if (HasDirty)
+    {
+        Rect.left = max(Rect.left, Dirty.left);
+        Rect.top = max(Rect.top, Dirty.top);
+        Rect.right = min(Rect.right, Dirty.right);
+        Rect.bottom = min(Rect.bottom, Dirty.bottom);
+        if (Rect.left >= Rect.right || Rect.top >= Rect.bottom)
+            return TRUE;
+    }
+    /* FIXME: the content is drawn once on the screen instead of being kept and composed with what is below it */
+    WindowDc = NtUserGetDCEx(Handle, NULL, DCX_WINDOW | DCX_CACHE);
+    if (WindowDc == NULL)
+        return FALSE;
+    if (Flags & ULW_ALPHA)
+        Result = NtGdiAlphaBlend(WindowDc, Rect.left, Rect.top, Rect.right - Rect.left, Rect.bottom - Rect.top, SourceDc,
+                                 Rect.left + Source.x, Rect.top + Source.y, Rect.right - Rect.left,
+                                 Rect.bottom - Rect.top, Blend, NULL);
+    else if (Flags & ULW_COLORKEY)
+        Result = NtGdiTransparentBlt(WindowDc, Rect.left, Rect.top, Rect.right - Rect.left, Rect.bottom - Rect.top,
+                                     SourceDc, Rect.left + Source.x, Rect.top + Source.y, Rect.right - Rect.left,
+                                     Rect.bottom - Rect.top, Key);
+    else
+        Result = NtGdiBitBlt(WindowDc, Rect.left, Rect.top, Rect.right - Rect.left, Rect.bottom - Rect.top, SourceDc,
+                             Rect.left + Source.x, Rect.top + Source.y, SRCCOPY, 0, 0);
+    NtUserReleaseDC(Handle, WindowDc);
+    return Result;
+}
