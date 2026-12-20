@@ -24,6 +24,7 @@ add_dependencies(mmdevapi_child dxsdk)
 add_executable(mmdevapi_apitest
     capturestream.c
     clientrules.c
+    defaultswitch.c
     deviceapi.c
     deviceenum.c
     deviceformat.c

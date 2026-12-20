@@ -9,6 +9,7 @@ list(APPEND SOURCE
     fc.c
     mode.c
     more.c
+    redirect.c
     script.c
     time.c
     title.c
