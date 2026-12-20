@@ -23,7 +23,6 @@
 #define KI_ARM_SECTION_SHIFT     20
 #define KI_ARM_ROOT_ENTRIES      4096
 #define KI_ARM_ROOT_BYTES        (KI_ARM_ROOT_ENTRIES * sizeof(ULONG))
-#define KI_ARM_ROOT_KERNEL_INDEX (ARM_LOADER_KSEG0_BASE >> KI_ARM_SECTION_SHIFT)
 
 extern ULONG KiArmDcacheLineSize;
 
@@ -60,6 +59,7 @@ C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, Self) == KI_SB_SELF);
 C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, Continuation) == KI_SB_CONTINUATION);
 C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, Pcr) == KI_SB_PCR);
 C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, KernelStack) == KI_SB_KERNEL_STACK);
+C_ASSERT(KI_ARM_SPIN_SLOT_MASK + 1 == KI_ARM_SPIN_STARTUP_BLOCKS);
 C_ASSERT(sizeof(KI_ARM_STARTUP_BLOCK) <= PAGE_SIZE);
 
 static KSPIN_LOCK KiArmGenericCallLock;
@@ -97,18 +97,6 @@ KiArmActiveSet(VOID)
 }
 
 static
-PULONG
-KiArmMapSystemRoot(
-    _In_ ULONGLONG RootPhysical)
-{
-    ULONGLONG Kseg0Base = KeLoaderBlock->u.Arm.Kseg0PhysicalBase;
-
-    if ((RootPhysical < Kseg0Base) || (RootPhysical + KI_ARM_ROOT_BYTES > Kseg0Base + ARM_LOADER_KSEG0_SIZE))
-        return NULL;
-    return (PULONG)(ULONG_PTR)(RootPhysical - Kseg0Base + ARM_LOADER_KSEG0_BASE);
-}
-
-static
 VOID
 KiArmCleanToPointOfCoherency(
     _In_ PVOID Address,
@@ -131,27 +119,31 @@ KiArmPrepareStartupBlock(
     _Inout_ PKI_ARM_STARTUP_BLOCK Block,
     _In_ ULONG_PTR TrampolinePhysical)
 {
-    PULONG SystemRoot;
     ULONG_PTR DirectoryTableBase = KiInitialProcess.Pcb.DirectoryTableBase;
+    ULONG_PTR TrampolineVirtual = (ULONG_PTR)KiArmSecondaryTrampoline & ~1UL;
     PHYSICAL_ADDRESS RootPhysical, Highest;
-    ULONG Index, Identity;
+    ULONG Index, Identity, Alias;
 
     Block->Prrr = KiArmReadCp15(10, 0, 2, 0);
     Block->Nmrr = KiArmReadCp15(10, 0, 2, 1);
     Block->Dacr = KiArmReadCp15(3, 0, 0, 0);
     Block->Ttbcr = KiArmReadCp15(2, 0, 0, 2);
     Block->Sctlr = KiArmReadCp15(1, 0, 0, 0);
-    ASSERT(Block->Prrr == ARM_LOADER_PRRR);
-    ASSERT(Block->Nmrr == ARM_LOADER_NMRR);
+    ASSERT((Block->Prrr & ARM_LOADER_PRRR_FIXED_MASK) == (ARM_LOADER_PRRR & ARM_LOADER_PRRR_FIXED_MASK));
+    ASSERT((Block->Nmrr & ARM_LOADER_NMRR_FIXED_MASK) == (ARM_LOADER_NMRR & ARM_LOADER_NMRR_FIXED_MASK));
     ASSERT(Block->Dacr == ARM_LOADER_DACR);
     ASSERT(Block->Ttbcr == 0);
     ASSERT((DirectoryTableBase & (KI_ARM_ROOT_BYTES - 1)) == 0);
     Block->SystemTtbr0 = (ULONG)DirectoryTableBase | ARM_LOADER_TTBR_ATTRIBUTES;
 
     Identity = (ULONG)(TrampolinePhysical >> KI_ARM_SECTION_SHIFT);
-    SystemRoot = KiArmMapSystemRoot(DirectoryTableBase);
-    if ((Identity + 1 >= KI_ARM_ROOT_KERNEL_INDEX) || !SystemRoot)
+    Alias = (ULONG)(TrampolineVirtual >> KI_ARM_SECTION_SHIFT);
+    if ((Identity + 1 >= KI_ARM_ROOT_ENTRIES) || (Alias + 1 >= KI_ARM_ROOT_ENTRIES) ||
+        (((TrampolineVirtual ^ TrampolinePhysical) & ((1UL << KI_ARM_SECTION_SHIFT) - 1)) != 0) ||
+        ((Alias + 1 >= Identity) && (Alias <= Identity + 1) && (Alias != Identity)))
+    {
         return FALSE;
+    }
 
     Highest.QuadPart = MAXULONG;
     Block->TemporaryRootAllocation = MmAllocateContiguousMemory(2 * KI_ARM_ROOT_BYTES - PAGE_SIZE, Highest);
@@ -162,14 +154,15 @@ KiArmPrepareStartupBlock(
     Block->TemporaryRoot = (PULONG)((PUCHAR)Block->TemporaryRootAllocation +
                                     (ROUND_UP(RootPhysical.LowPart, KI_ARM_ROOT_BYTES) - RootPhysical.LowPart));
 
-    /* The kernel half is the system root's; the trampoline's two megabytes map to themselves. */
+    /* Only the trampoline's two megabytes, at their physical address and at their kernel address. */
     RtlZeroMemory(Block->TemporaryRoot, KI_ARM_ROOT_BYTES);
-    for (Index = KI_ARM_ROOT_KERNEL_INDEX; Index < KI_ARM_ROOT_ENTRIES; Index++)
-        Block->TemporaryRoot[Index] = SystemRoot[Index];
-    for (Index = Identity; Index <= Identity + 1; Index++)
+    for (Index = 0; Index <= 1; Index++)
     {
-        Block->TemporaryRoot[Index] = (Index << KI_ARM_SECTION_SHIFT) | KI_ARM_SECTION_S | KI_ARM_SECTION_AF |
-                                      KI_ARM_SECTION;
+        Block->TemporaryRoot[Identity + Index] = ((Identity + Index) << KI_ARM_SECTION_SHIFT) | KI_ARM_SECTION_S |
+                                                 KI_ARM_SECTION_AF | KI_ARM_SECTION;
+        ASSERT(Block->TemporaryRoot[Alias + Index] == 0 ||
+               Block->TemporaryRoot[Alias + Index] == Block->TemporaryRoot[Identity + Index]);
+        Block->TemporaryRoot[Alias + Index] = Block->TemporaryRoot[Identity + Index];
     }
     RootPhysical = MmGetPhysicalAddress(Block->TemporaryRoot);
     ASSERT((RootPhysical.LowPart & (KI_ARM_ROOT_BYTES - 1)) == 0);

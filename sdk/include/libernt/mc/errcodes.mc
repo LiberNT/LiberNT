@@ -43261,6 +43261,168 @@ Language=Japanese
 クラスの使用が許可されていません。
 .
 
+MessageId=0x0150
+Severity=Warning
+Facility=ITF
+SymbolicName=REGDB_E_READREGDB
+Language=English
+Could not read key from registry
+.
+Language=Russian
+Could not read key from registry
+.
+Language=Polish
+Could not read key from registry
+.
+Language=Romanian
+Could not read key from registry
+.
+Language=Japanese
+Could not read key from registry
+.
+
+MessageId=0x0151
+Severity=Warning
+Facility=ITF
+SymbolicName=REGDB_E_WRITEREGDB
+Language=English
+Could not write key to registry
+.
+Language=Russian
+Could not write key to registry
+.
+Language=Polish
+Could not write key to registry
+.
+Language=Romanian
+Could not write key to registry
+.
+Language=Japanese
+Could not write key to registry
+.
+
+MessageId=0x0152
+Severity=Warning
+Facility=ITF
+SymbolicName=REGDB_E_KEYMISSING
+Language=English
+Could not find the key in the registry
+.
+Language=Russian
+Could not find the key in the registry
+.
+Language=Polish
+Could not find the key in the registry
+.
+Language=Romanian
+Could not find the key in the registry
+.
+Language=Japanese
+Could not find the key in the registry
+.
+
+MessageId=0x0153
+Severity=Warning
+Facility=ITF
+SymbolicName=REGDB_E_INVALIDVALUE
+Language=English
+Invalid value for registry
+.
+Language=Russian
+Invalid value for registry
+.
+Language=Polish
+Invalid value for registry
+.
+Language=Romanian
+Invalid value for registry
+.
+Language=Japanese
+Invalid value for registry
+.
+
+MessageId=0x0154
+Severity=Warning
+Facility=ITF
+SymbolicName=REGDB_E_CLASSNOTREG
+Language=English
+Class not registered
+.
+Language=Russian
+Class not registered
+.
+Language=Polish
+Class not registered
+.
+Language=Romanian
+Class not registered
+.
+Language=Japanese
+Class not registered
+.
+
+MessageId=0x0155
+Severity=Warning
+Facility=ITF
+SymbolicName=REGDB_E_IIDNOTREG
+Language=English
+Interface not registered
+.
+Language=Russian
+Interface not registered
+.
+Language=Polish
+Interface not registered
+.
+Language=Romanian
+Interface not registered
+.
+Language=Japanese
+Interface not registered
+.
+
+MessageId=0x0156
+Severity=Warning
+Facility=ITF
+SymbolicName=REGDB_E_BADTHREADINGMODEL
+Language=English
+Threading model entry is not valid
+.
+Language=Russian
+Threading model entry is not valid
+.
+Language=Polish
+Threading model entry is not valid
+.
+Language=Romanian
+Threading model entry is not valid
+.
+Language=Japanese
+Threading model entry is not valid
+.
+
+MessageId=0x0157
+Severity=Warning
+Facility=ITF
+SymbolicName=REGDB_E_PACKAGEPOLICYVIOLATION
+Language=English
+A registration in a package violates package-specific policies
+.
+Language=Russian
+A registration in a package violates package-specific policies
+.
+Language=Polish
+A registration in a package violates package-specific policies
+.
+Language=Romanian
+A registration in a package violates package-specific policies
+.
+Language=Japanese
+A registration in a package violates package-specific policies
+.
+
+; TODO: the other FACILITY_ITF messages, VIEW_E_DRAW and CAT_E_ to CO_E_, are missing
+
 MessageId=0x0001
 Severity=Warning
 Facility=CERT

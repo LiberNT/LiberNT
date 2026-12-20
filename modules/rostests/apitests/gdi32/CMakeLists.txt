@@ -9,6 +9,7 @@ list(APPEND SOURCE
     BeginPath.c
     BrushOrgState.c
     CjkFaceNames.c
+    ClearTypeBlend.c
     ClearTypeStrikes.c
     CombineRgn.c
     CombineTransform.c
@@ -98,6 +99,8 @@ list(APPEND SOURCE
     StretchBlt.c
     StretchDIBitsLimits.c
     StretchDIBitsRle.c
+    TextOutRows.c
+    SymbolFont.c
     TextTransform.c
     TypoMetrics.c)
 

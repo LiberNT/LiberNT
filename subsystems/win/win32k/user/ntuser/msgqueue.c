@@ -658,6 +658,35 @@ MsqClearTakenInputBits(PTHREADINFO pti)
    UserDomainUnlockExclusive(DLT_QUEUE, bDom0);
 }
 
+/* A peek that cannot deliver the queued events still stops them from waking the thread */
+VOID FASTCALL
+MsqForgetEvents(PTHREADINFO pti)
+{
+   BOOLEAN bDomPost, bDomQueue;
+   PLIST_ENTRY Entry;
+
+   ASSERT(pti == PsGetCurrentThreadWin32Thread());
+
+   bDomPost = UserDomainLockExclusive(DLT_POST);
+   Entry = pti->PostedMessagesListHead.Flink;
+   while (Entry != &pti->PostedMessagesListHead &&
+          CONTAINING_RECORD(Entry, USER_MESSAGE, ListEntry)->dwQEvent != POSTEVENT_NWE)
+   {
+      Entry = Entry->Flink;
+   }
+   if (Entry != &pti->PostedMessagesListHead)
+   {
+      bDomQueue = UserDomainLockExclusive(DLT_QUEUE);
+      if (IsListEmpty(&pti->SentMessagesListHead))
+      {
+         pti->pcti->fsWakeBits &= ~QS_SENDMESSAGE;
+         pti->pcti->fsChangeBits &= ~QS_SENDMESSAGE;
+      }
+      UserDomainUnlockExclusive(DLT_QUEUE, bDomQueue);
+   }
+   UserDomainUnlockExclusive(DLT_POST, bDomPost);
+}
+
 VOID FASTCALL
 MsqIncPaintCountQueue(PTHREADINFO pti)
 {
@@ -1784,8 +1813,8 @@ static void MsqSendParentNotify( PWND pwnd, WORD event, WORD idChild, POINT pt )
     PWND pwndDesktop = UserGetInputDesktopWindow();
 
     /* pt has to be in the client coordinates of the parent window */
-    pt.x += pwndDesktop->rcClient.left - pwnd->rcClient.left;
-    pt.y += pwndDesktop->rcClient.top - pwnd->rcClient.top;
+    pt.x -= pwnd->rcClient.left;
+    pt.y -= pwnd->rcClient.top;
 
     for (;;)
     {
@@ -1965,8 +1994,8 @@ BOOL co_IntProcessMouseMessage(MSG* msg, BOOL* RemoveMessages, BOOL* NotForUs, L
             /* FIXME: should differentiate popups and top-level menus */
             if (!(MessageQueue->MenuOwner))
             {
-                pt.x += pwndDesktop->rcClient.left - pwndMsg->rcClient.left;
-                pt.y += pwndDesktop->rcClient.top - pwndMsg->rcClient.top;
+                pt.x -= pwndMsg->rcClient.left;
+                pt.y -= pwndMsg->rcClient.top;
             }
         }
     }
@@ -2564,6 +2593,30 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
    return Ret;
 }
 
+static BOOL
+MsqMatchesPostedWindow(PWND Window, const USER_MESSAGE *Message)
+{
+    PWND Target;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Message != NULL);
+
+    if (!Window)
+        return TRUE;
+    if (Window == PWND_BOTTOM)
+        return Message->Msg.hwnd == NULL;
+    if (Message->dwQEvent == POSTEVENT_NWE || UserHMGetHandle(Window) == Message->Msg.hwnd)
+        return TRUE;
+
+    /* Internal events share the queue but retain their exact window filter. */
+    if (!(Message->QS_Flags & QS_POSTMESSAGE))
+        return FALSE;
+
+    /* Check the current parent chain without following owners or disturbing the queue. */
+    Target = ValidateHwndNoErr(Message->Msg.hwnd);
+    return Target && IntIsChildWindow(Window, Target);
+}
+
 BOOLEAN APIENTRY
 MsqPeekMessage(IN PTHREADINFO pti,
                   IN BOOLEAN Remove,
@@ -2592,20 +2645,16 @@ MsqPeekMessage(IN PTHREADINFO pti,
    {
       CurrentMessage = CONTAINING_RECORD(ListHead, USER_MESSAGE, ListEntry);
       ListHead = ListHead->Flink;
-/*
- MSDN:
- 1: any window that belongs to the current thread, and any messages on the current thread's message queue whose hwnd value is NULL.
- 2: retrieves only messages on the current thread's message queue whose hwnd value is NULL.
- 3: handle to the window whose messages are to be retrieved.
- */
       if (!(QSflags & QS_POSTMESSAGE) && !(CurrentMessage->QS_Flags & QSflags))
          continue;
+      if ((CurrentMessage->QS_Flags & QS_EVENT) && !(QSflags & QS_EVENT))
+         continue;
+      if (CurrentMessage->dwQEvent == POSTEVENT_NWE && !(QSflags & QS_SENDMESSAGE))
+         continue;
 
-      if ( ( !Window || // 1
-            ( Window == PWND_BOTTOM && CurrentMessage->Msg.hwnd == NULL ) || // 2
-            ( Window != PWND_BOTTOM && UserHMGetHandle(Window) == CurrentMessage->Msg.hwnd ) ) && // 3
-            ( ( ( MsgFilterLow == 0 && MsgFilterHigh == 0 ) && CurrentMessage->QS_Flags & QSflags ) ||
-              ( MsgFilterLow <= CurrentMessage->Msg.message && MsgFilterHigh >= CurrentMessage->Msg.message ) ) )
+      if ( ( ( ( MsgFilterLow == 0 && MsgFilterHigh == 0 ) && CurrentMessage->QS_Flags & QSflags ) ||
+              ( MsgFilterLow <= CurrentMessage->Msg.message && MsgFilterHigh >= CurrentMessage->Msg.message ) ) &&
+           MsqMatchesPostedWindow(Window, CurrentMessage) )
       {
          *Message   = CurrentMessage->Msg;
          *ExtraInfo = CurrentMessage->ExtraInfo;

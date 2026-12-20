@@ -18,9 +18,7 @@
 #include "captioncache.h"
 #include "flushwait.h"
 #include "screencopy.h"
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
 #include "drivers/wddm/wddm_bridge.h"
-#endif
 DBG_DEFAULT_CHANNEL(UserPainting);
 
 /* OFF until dwm.exe attaches (Windows model: no compositor -> direct draw;
@@ -708,16 +706,12 @@ IntCompositionReleaseGpuOutput(_Inout_ DWM_GPU_OUTPUT_SLOT *Slot, _In_ BOOL Forc
         OutputWindow = (HWND)(ULONG_PTR)Slot->Owner.Window;
     if (Slot->Owner.Generation != 0)
     {
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
         Status = WddmBridgeSetCompositorSourceOwner(
                      &Slot->Owner.AdapterLuid,
                      Slot->Owner.VidPnSourceId,
                      Slot->Owner.ProcessId,
                      Slot->Owner.Window,
                      Slot->Owner.Generation, 0, 0, FALSE);
-#else
-        Status = STATUS_NOT_SUPPORTED;
-#endif
         /* Device/process rundown may have retired this exact generation.
          * Ownership release never acknowledges a GPU surface read. */
         if (Status == STATUS_NOT_FOUND)
@@ -762,23 +756,18 @@ IntCompositionReleaseGpuOutputs(_In_ BOOL Force)
     return Status;
 }
 
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
 /* An output scans out on the VidPn source of the display holding its window. */
 static NTSTATUS
 IntCompositionQueryOutputSource(
     _In_ PWND Window,
+    _In_ PCWSTR Device,
     _Out_ LUID *AdapterLuid,
     _Out_ ULONG *VidPnSourceId)
 {
     PMONITOR Monitor;
     PPDEVOBJ ppdev;
-    RECTL Rect;
 
-    Rect.left = Window->rcWindow.left;
-    Rect.top = Window->rcWindow.top;
-    Rect.right = Window->rcWindow.right;
-    Rect.bottom = Window->rcWindow.bottom;
-    Monitor = UserMonitorFromRect(&Rect, MONITOR_DEFAULTTOPRIMARY);
+    Monitor = UserMonitorFromDevice(Device, &Window->rcWindow);
     if (Monitor == NULL || Monitor->hDev == NULL)
         return STATUS_NOT_FOUND;
     ppdev = (PPDEVOBJ)Monitor->hDev;
@@ -786,12 +775,10 @@ IntCompositionQueryOutputSource(
         return STATUS_NOT_FOUND;
     return D3dkmtQueryDisplayDeviceSource(ppdev->pGraphicsDevice->szNtDeviceName, AdapterLuid, VidPnSourceId);
 }
-#endif
 
 static NTSTATUS
 IntCompositionClaimGpuOutput(_In_ const DWM_GPU_OUTPUT *Request, _In_ PWND Window)
 {
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
     DWM_GPU_OUTPUT_SLOT *Slot;
     DWM_GPU_OUTPUT_OWNER Owner;
     NTSTATUS Status;
@@ -819,7 +806,7 @@ IntCompositionClaimGpuOutput(_In_ const DWM_GPU_OUTPUT *Request, _In_ PWND Windo
         return STATUS_INTEGER_OVERFLOW;
 
     RtlZeroMemory(&Owner, sizeof(Owner));
-    Status = IntCompositionQueryOutputSource(Window, &Owner.AdapterLuid, &Owner.VidPnSourceId);
+    Status = IntCompositionQueryOutputSource(Window, Request->Device, &Owner.AdapterLuid, &Owner.VidPnSourceId);
     if (!NT_SUCCESS(Status))
         return Status;
     Owner.ProcessId = PsGetProcessId(g_DwmProcess);
@@ -842,11 +829,6 @@ IntCompositionClaimGpuOutput(_In_ const DWM_GPU_OUTPUT *Request, _In_ PWND Windo
     InterlockedExchangePointer((PVOID volatile *)&Slot->Window,
                                (PVOID)Owner.Window);
     return STATUS_SUCCESS;
-#else
-    UNREFERENCED_PARAMETER(Request);
-    UNREFERENCED_PARAMETER(Window);
-    return STATUS_NOT_SUPPORTED;
-#endif
 }
 
 /* Native producers retain their GPU allocations until these events signal.
@@ -1138,31 +1120,19 @@ IntCompositionScreenReadServed(_In_ ULONG Request)
     KeSetEvent(g_ScreenReadEvent, IO_NO_INCREMENT, FALSE);
 }
 
-/* A screen read sees the drawing before it. A driver that cannot capture the composed desktop reads dwm's copy instead:
- * have dwm refresh it. The others capture the displayed picture: have dwm present what it has not shown yet. */
-VOID
-IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
+#define SNAP_SCREEN_READ_WAIT (500 * 10000ULL)
+
+static NTSTATUS IntCompositionDwmFlushWithin(_In_ ULONGLONG MaxWait);
+
+static VOID
+IntCompositionPrepareScreenReadUnlocked(_In_ ULONGLONG MaxWait)
 {
     LARGE_INTEGER Timeout;
     NTSTATUS Status;
     PKEVENT Event;
     LONG Target;
-    PDC pdc;
-    BOOL Screen;
+    ULONGLONG End = 0, Now;
 
-    if (!g_DwmAttached || hDC == NULL || ExGetPreviousMode() != UserMode || UserIsEntered() ||
-        IntCompositionIsAttachedProcess())
-    {
-        return;
-    }
-    pdc = DC_LockDc(hDC);
-    if (pdc == NULL)
-        return;
-    Screen = pdc->dctype == DCTYPE_DIRECT && pdc->ppdev != NULL &&
-             pdc->dclevel.pSurface != NULL && pdc->dclevel.pSurface == pdc->ppdev->pSurface;
-    DC_UnlockDc(pdc);
-    if (!Screen)
-        return;
     if (!g_DwmScreenMirror)
     {
         UserEnterExclusive();
@@ -1182,7 +1152,8 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
     ASSERT(Event != NULL);
     Target = InterlockedIncrement(&g_ScreenReadRequest);
     IntCompositionDwmWake();
-    Timeout.QuadPart = -100 * 10000LL;
+    if (MaxWait != 0)
+        End = KeQueryInterruptTime() + MaxWait;
     for (;;)
     {
         ASSERT(g_ScreenReadEvent == Event);
@@ -1192,10 +1163,73 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
         if (!g_DwmAttached || !g_DwmScreenMirror)
             return;
         /* The timeout only recovers a wakeup another reader's clear consumed. */
+        Timeout.QuadPart = -100 * 10000LL;
+        if (End != 0)
+        {
+            Now = KeQueryInterruptTime();
+            if (Now >= End)
+                return;
+            if (End - Now < 100 * 10000ULL)
+                Timeout.QuadPart = -(LONGLONG)(End - Now);
+        }
         Status = KeWaitForSingleObject(Event, Executive, KernelMode, FALSE, &Timeout);
         ASSERT(Status == STATUS_SUCCESS || Status == STATUS_TIMEOUT);
         DBG_UNREFERENCED_LOCAL_VARIABLE(Status);
     }
+}
+
+/* A screen read sees the drawing before it. A driver that cannot capture the composed desktop reads dwm's copy instead:
+ * have dwm refresh it. The others capture the displayed picture: have dwm present what it has not shown yet. */
+VOID
+IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
+{
+    PDC pdc;
+    BOOL Screen;
+
+    if (!g_DwmAttached || hDC == NULL || ExGetPreviousMode() != UserMode || UserIsEntered() ||
+        IntCompositionIsAttachedProcess())
+    {
+        return;
+    }
+    pdc = DC_LockDc(hDC);
+    if (pdc == NULL)
+        return;
+    Screen = pdc->dctype == DCTYPE_DIRECT && pdc->ppdev != NULL &&
+             pdc->dclevel.pSurface != NULL && pdc->dclevel.pSurface == pdc->ppdev->pSurface;
+    DC_UnlockDc(pdc);
+    if (!Screen)
+        return;
+    IntCompositionPrepareScreenReadUnlocked(0);
+}
+
+/* Kernel-mode PrintScreen (SnapWindow) runs under UserEnterExclusive(); flush or temporarily
+ * drop the unnested USER lock so DWM can refresh its composed screen mirror before BitBlt. */
+VOID
+IntCompositionPrepareScreenReadFromSnap(_In_opt_ HDC hDC)
+{
+    PDC pdc;
+    BOOL Screen;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (!g_DwmAttached || hDC == NULL || IntCompositionIsAttachedProcess())
+        return;
+    pdc = DC_LockDc(hDC);
+    if (pdc == NULL)
+        return;
+    Screen = pdc->dctype == DCTYPE_DIRECT && pdc->ppdev != NULL &&
+             pdc->dclevel.pSurface != NULL && pdc->dclevel.pSurface == pdc->ppdev->pSurface;
+    DC_UnlockDc(pdc);
+    if (!Screen)
+        return;
+    if (!g_DwmScreenMirror)
+    {
+        (VOID)IntCompositionDwmFlushWithin(SNAP_SCREEN_READ_WAIT);
+        return;
+    }
+    UserLeave();
+    if (!UserIsEntered())
+        IntCompositionPrepareScreenReadUnlocked(SNAP_SCREEN_READ_WAIT);
+    UserEnterExclusive();
 }
 
 static BOOL IntCompositionPaintOpen(_In_ REDIRECT_ENTRY *Entry, _In_ LONGLONG Now);
@@ -1226,14 +1260,14 @@ IntCompositionHeld(VOID)
                                IntCompositionHoldRuns(Desktop, AtomDwmShellHold));
 }
 
-NTSTATUS
-IntCompositionDwmFlush(VOID)
+static NTSTATUS
+IntCompositionDwmFlushWithin(_In_ ULONGLONG MaxWait)
 {
     DWM_FLUSH_TARGET *Targets;
     DWM_FLUSH_WAITER Waiter;
     ULONG Index, Count = 0;
     DWM_FLUSH_CLOCK Clock;
-    ULONGLONG Frame;
+    ULONGLONG Frame, End = 0;
     LONGLONG Now = (LONGLONG)KeQueryInterruptTime();
     PEPROCESS Compositor;
     NTSTATUS Status = STATUS_SUCCESS;
@@ -1312,6 +1346,8 @@ IntCompositionDwmFlush(VOID)
     Compositor = g_DwmProcess;
     ObReferenceObject(Compositor);
     DwmFlushClockStart(&Clock, Frame, g_DwmFramePresented, KeQueryInterruptTime());
+    if (MaxWait != 0)
+        End = KeQueryInterruptTime() + MaxWait;
     KeInitializeEvent(&Waiter.Event, NotificationEvent, FALSE);
     InsertTailList(&g_DwmFlushWaiters, &Waiter.Entry);
     if (Count != 0)
@@ -1359,13 +1395,13 @@ IntCompositionDwmFlush(VOID)
         if (Complete)
             break;
         Now = KeQueryInterruptTime();
-        if (DwmFlushClockExpired(&Clock, g_DwmFrameIssued, g_DwmFramePresented, Now))
+        if (DwmFlushClockExpired(&Clock, g_DwmFrameIssued, g_DwmFramePresented, Now) || (End != 0 && Now >= End))
         {
             Status = STATUS_TIMEOUT;
             break;
         }
         ASSERT(Now < Clock.Deadline);
-        Timeout.QuadPart = -(LONGLONG)(Clock.Deadline - Now);
+        Timeout.QuadPart = -(LONGLONG)(((End != 0 && End < Clock.Deadline) ? End : Clock.Deadline) - Now);
         KeClearEvent(&Waiter.Event);
         UserLeave();
         Status = KeWaitForSingleObject(&Waiter.Event, WrUserRequest, KernelMode, FALSE, &Timeout);
@@ -1378,6 +1414,12 @@ IntCompositionDwmFlush(VOID)
     ObDereferenceObject(Compositor);
     ExFreePoolWithTag(Targets, 'fwDC');
     return Status;
+}
+
+NTSTATUS
+IntCompositionDwmFlush(VOID)
+{
+    return IntCompositionDwmFlushWithin(0);
 }
 
 static BOOL
@@ -5367,6 +5409,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     if (UserGetDesktopWindow() != NULL && AtomDwmCloseTransitionProgress != 0)
         Frame.CloseProgress = (ULONG)(ULONG_PTR)UserGetProp(UserGetDesktopWindow(), AtomDwmCloseTransitionProgress, FALSE);
     Frame.ClosedCount = g_DwmClosedCount;
+    Frame.Displays = gpmdev != NULL ? gpmdev->cDev : 1;
     Frame.GlassClip = UserGetDesktopWindow() != NULL && AtomDwmGlassClip != 0 &&
                       UserGetProp(UserGetDesktopWindow(), AtomDwmGlassClip, FALSE) != NULL;
     C_ASSERT(sizeof(Frame.Shadow) == 2 * LNT_SHADOW_LAYERS * sizeof(DWM_SHADOW_LAYER));
@@ -5639,6 +5682,7 @@ IntCompositionDwmSetGpuOutput(_In_ PVOID pUser)
     {
         return STATUS_ACCESS_DENIED;
     }
+    Request.Device[ARRAYSIZE(Request.Device) - 1] = UNICODE_NULL;
     if (Request.Output >= DWM_MAX_GPU_OUTPUTS)
         return STATUS_INVALID_PARAMETER;
     if (Request.Window == 0)
@@ -5668,11 +5712,6 @@ IntCompositionDwmSetGpuOutput(_In_ PVOID pUser)
 NTSTATUS
 IntCompositionDwmAttach(_In_ PVOID pUser)
 {
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_XPDM)
-    /* No composition on the legacy model: XPDM drivers draw direct. */
-    UNREFERENCED_PARAMETER(pUser);
-    return STATUS_NOT_SUPPORTED;
-#else
     DWM_ATTACH req = {0};
     HANDLE hWake = NULL;
     PKEVENT WakeEvent = NULL;
@@ -5793,7 +5832,6 @@ IntCompositionDwmAttach(_In_ PVOID pUser)
     }
 
     return Status;
-#endif
 }
 
 /*
@@ -5987,6 +6025,23 @@ IntCompositionUpdateDxPlacement(
     Redirect->DxDrawHeight = (ULONG)Height;
     IntCompositionSetDxLayer(SourceWnd, TopWnd, NULL, Redirect);
     return TRUE;
+}
+
+static BOOLEAN
+IntCompositionGdiSurfaceInSystemMemory(
+    _In_ PWND TopWnd,
+    _Inout_ PWND_REDIRECT Redirect)
+{
+    PSURFACE psurf;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (IntCompositionHasNoRedirectionBitmap(TopWnd))
+        return FALSE;
+    psurf = IntCompositionEnsureSurface(TopWnd, Redirect);
+    if (psurf == NULL || Redirect->BackGlobalShare == 0)
+        return FALSE;
+    ASSERT(psurf == Redirect->psurf);
+    return (psurf->SurfObj.fjBitmap & BMF_NOTSYSMEM) == 0;
 }
 
 static NTSTATUS
@@ -6325,7 +6380,6 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
             if (Publish)
             {
                 ULONG Index;
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
                 Status = WddmBridgeValidateSharedResourceOwner(&Request.AdapterLuid, Request.GlobalShare);
                 /* Without the bridge a global share handle exists only for legacy sharing, which any process may open */
                 /* TODO: validate the share owner through a graphics kernel that has no bridge */
@@ -6334,9 +6388,6 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                 {
                     Status = STATUS_SUCCESS;
                 }
-#else
-                Status = STATUS_NOT_SUPPORTED;
-#endif
                 if (!NT_SUCCESS(Status))
                     return Status;
                 for (Index = 0; Index < ARRAYSIZE(g_DxPublications); ++Index)
@@ -6554,10 +6605,18 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
             break;
 
         case DWM_DX_SURFACE_ISSUE_GDI:
+            if (IntCompositionGdiSurfaceInSystemMemory(TopWnd, &Entry->Redirect))
+            {
+                Request.Flags = DWM_DX_ISSUE_GDI_SYSTEM_MEMORY;
+                Request.GlobalShare = 0;
+                Request.UpdateId = 0;
+                break;
+            }
             Status = IntCompositionIssueGdiUpdate(Entry, TopWnd, FALSE, &Request.UpdateId);
             if (!NT_SUCCESS(Status))
                 return Status;
 
+            Request.Flags = 0;
             Request.GlobalShare = Entry->Redirect.BackGlobalShare;
             Request.SurfaceId = (ULONG)(Entry - g_Redirects);
             Request.Generation = Entry->Redirect.BackGeneration;

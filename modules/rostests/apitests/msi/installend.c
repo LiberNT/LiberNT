@@ -257,3 +257,266 @@ cleanup:
     for (i = 0; i < ARRAYSIZE(Products); i++)
         DeleteFileW(packages[i]);
 }
+
+static WCHAR *read_log(PCWSTR path)
+{
+    HANDLE file;
+    WCHAR *data = NULL;
+    DWORD size, read;
+    BOOL result;
+
+    file = CreateFileW(path, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    ok(file != INVALID_HANDLE_VALUE, "Opening %s after close failed with %lu\n", wine_dbgstr_w(path), GetLastError());
+    if (file == INVALID_HANDLE_VALUE)
+        return NULL;
+
+    size = GetFileSize(file, NULL);
+    ok(size >= sizeof(WCHAR) && !(size % sizeof(WCHAR)), "Log size %lu\n", size);
+    if (size >= sizeof(WCHAR) && !(size % sizeof(WCHAR)))
+    {
+        data = calloc(size / sizeof(WCHAR) + 1, sizeof(WCHAR));
+        ok(data != NULL, "Cannot allocate log buffer\n");
+        if (data)
+        {
+            result = ReadFile(file, data, size, &read, NULL);
+            ok(result && read == size, "Failed to read log\n");
+            if (!result || read != size)
+            {
+                free(data);
+                data = NULL;
+            }
+        }
+    }
+    CloseHandle(file);
+    return data;
+}
+
+static void check_log_contents(PCWSTR path, BOOL appended)
+{
+    WCHAR *data = read_log(path);
+
+    if (data)
+    {
+        ok(data[0] == 0xfeff, "Expected UTF-16LE log, first character %#x\n", data[0]);
+        ok((wcsstr(data, L"previous entry") != NULL) == appended, "Previous entry, append %d\n", appended);
+        ok(!wcschr(data + 1, 0xfeff), "Repeated byte order mark\n");
+        ok(wcsstr(data, L"msi_apitest log entry") != NULL, "Missing message in %s\n", wine_dbgstr_w(path));
+        free(data);
+    }
+}
+
+static void test_log_mode(PCWSTR package, PCWSTR target, DWORD attributes)
+{
+    static const WCHAR entry[] = L"\xfeffprevious entry\r\n";
+    WCHAR path[MAX_PATH] = {0}, mode[32] = {0};
+    MSIHANDLE handle, record;
+    DWORD length, written;
+    HANDLE file;
+    UINT r;
+
+    file = CreateFileW(target, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    ok(file != INVALID_HANDLE_VALUE, "Opening log target failed with %lu\n", GetLastError());
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+    ok(WriteFile(file, entry, sizeof(entry) - sizeof(WCHAR), &written, NULL) &&
+       written == sizeof(entry) - sizeof(WCHAR), "Writing log prefix failed\n");
+    CloseHandle(file);
+
+    r = MsiEnableLogW(INSTALLLOGMODE_INFO, target, attributes);
+    ok(!r, "MsiEnableLogW returned %u\n", r);
+    r = MsiOpenPackageW(package, &handle);
+    ok(!r, "MsiOpenPackageW returned %u\n", r);
+    if (!r)
+    {
+        length = ARRAYSIZE(path);
+        r = MsiGetPropertyW(handle, L"MsiLogFileLocation", path, &length);
+        ok(!r && !lstrcmpiW(path, target), "Expected %s, got %s (error %u)\n", wine_dbgstr_w(target), wine_dbgstr_w(path), r);
+        ok(GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES, "No log at %s\n", wine_dbgstr_w(path));
+        length = ARRAYSIZE(mode);
+        r = MsiGetPropertyW(handle, L"MsiLogging", mode, &length);
+        ok(!r && !lstrcmpW(mode, L"voicewarmupx"), "MsiLogging returned %u, %s\n", r, wine_dbgstr_w(mode));
+        record = MsiCreateRecord(0);
+        ok(record != 0, "MsiCreateRecord failed\n");
+        if (record)
+        {
+            MsiRecordSetStringW(record, 0, L"msi_apitest log entry");
+            MsiProcessMessage(handle, INSTALLMESSAGE_INFO, record);
+            MsiCloseHandle(record);
+        }
+        MsiCloseHandle(handle);
+    }
+    r = MsiEnableLogW(0, NULL, 0);
+    ok(!r, "Disabling explicit logging returned %u\n", r);
+    check_log_contents(target, !!(attributes & INSTALLLOGATTRIBUTES_APPEND));
+}
+
+START_TEST(logfile)
+{
+    static const PCWSTR logging[] =
+    {
+        L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('MsiLogging', 'voicewarmupx')",
+        L"INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('MissingLog', 19, '', 'Expected a log path')",
+        L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('CostInitialize', 100)",
+        L"INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) VALUES ('MissingLog', 'NOT MsiLogFileLocation', 200)",
+        NULL
+    };
+    WCHAR temp[MAX_PATH], package[MAX_PATH], target[MAX_PATH], path[MAX_PATH];
+    INSTALLUILEVEL previous;
+    MSIHANDLE handle;
+    DWORD length;
+    UINT r;
+
+    length = GetTempPathW(ARRAYSIZE(temp), temp);
+    if (!length || length >= ARRAYSIZE(temp) || !GetTempFileNameW(temp, L"pkg", 0, package))
+    {
+        ok(0, "Failed to create a package path, error %lu\n", GetLastError());
+        return;
+    }
+    previous = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+    if (!create_package(package, logging, L"{CCED6AC2-6D51-44B4-9C4B-101ADB6C85F6}") ||
+        !GetTempFileNameW(temp, L"log", 0, target))
+    {
+        ok(0, "Failed to create logging package or log target\n");
+        goto cleanup;
+    }
+
+    r = MsiEnableLogW(0, target, 0);
+    ok(r == ERROR_INVALID_PARAMETER, "Zero log mode returned %u\n", r);
+    if (SUCCEEDED(StringCchPrintfW(path, ARRAYSIZE(path), L"%s\\missing.log", target)))
+    {
+        r = MsiEnableLogW(INSTALLLOGMODE_INFO, path, 0);
+        ok(!r, "Configuring log below a regular file returned %u\n", r);
+        r = MsiOpenPackageW(package, &handle);
+        ok(r == ERROR_INSTALL_LOG_FAILURE, "Opening package with unusable log returned %u\n", r);
+        if (!r)
+            MsiCloseHandle(handle);
+        MsiEnableLogW(0, NULL, 0);
+    }
+
+    test_log_mode(package, target, INSTALLLOGATTRIBUTES_APPEND | INSTALLLOGATTRIBUTES_FLUSHEACHLINE);
+    test_log_mode(package, target, 0);
+    DeleteFileW(target);
+
+    r = MsiInstallProductW(package, L"REBOOT=ReallySuppress");
+    ok(!r, "Package logging did not supply MsiLogFileLocation, install returned %u\n", r);
+    ok(GetFileAttributesW(target) == INVALID_FILE_ATTRIBUTES, "Reused disabled log %s\n", wine_dbgstr_w(target));
+
+cleanup:
+    DeleteFileW(package);
+    MsiSetInternalUI(previous, NULL);
+}
+
+static void check_policy_log(PCWSTR package, PCWSTR directory, BOOL disabled)
+{
+    WIN32_FIND_DATAW found;
+    WCHAR path[MAX_PATH], *data;
+    HANDLE search;
+    MSIHANDLE handle;
+    HRESULT hr;
+    DWORD length;
+    UINT r;
+
+    r = MsiInstallProductW(package, L"REBOOT=ReallySuppress");
+    ok(!r, "DisableLoggingFromPackage %d, install returned %u\n", disabled, r);
+
+    hr = StringCchPrintfW(path, ARRAYSIZE(path), L"%s\\MSI*.LOG", directory);
+    ok(SUCCEEDED(hr), "Cannot construct log pattern, hr %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+    search = FindFirstFileW(path, &found);
+    ok(search != INVALID_HANDLE_VALUE, "No installer log, error %lu\n", GetLastError());
+    if (search == INVALID_HANDLE_VALUE)
+        return;
+    hr = StringCchPrintfW(path, ARRAYSIZE(path), L"%s\\%s", directory, found.cFileName);
+    ok(!FindNextFileW(search, &found) && GetLastError() == ERROR_NO_MORE_FILES, "Expected a single installer log\n");
+    FindClose(search);
+    ok(SUCCEEDED(hr), "Cannot construct log path, hr %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    data = read_log(path);
+    if (data)
+    {
+        ok(data[0] == 0xfeff, "Expected UTF-16LE log, first character %#x\n", data[0]);
+        ok((wcsstr(data, L"CostInitialize") != NULL) == !disabled, "DisableLoggingFromPackage %d, unexpected information logging\n", disabled);
+        free(data);
+    }
+    ok(DeleteFileW(path), "Removing installer log failed, error %lu\n", GetLastError());
+
+    r = MsiOpenPackageW(package, &handle);
+    ok(!r, "Opening package under machine policy returned %u\n", r);
+    if (!r)
+    {
+        length = ARRAYSIZE(path);
+        r = MsiGetPropertyW(handle, L"MsiLogFileLocation", path, &length);
+        MsiCloseHandle(handle);
+        ok(!r && length, "MsiLogFileLocation returned %u, length %lu\n", r, length);
+        if (!r && length)
+        {
+            size_t prefix = wcslen(directory);
+            BOOL local = !_wcsnicmp(path, directory, prefix) && path[prefix] == L'\\';
+
+            ok(local, "Standalone log outside test directory: %s\n", wine_dbgstr_w(path));
+            if (local)
+                ok(DeleteFileW(path), "Removing standalone log failed, error %lu\n", GetLastError());
+        }
+    }
+}
+
+START_TEST(logpolicy)
+{
+    static const PCWSTR logging[] =
+    {
+        L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('MsiLogging', 'i')",
+        L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('CostInitialize', 100)",
+        NULL
+    };
+    static const WCHAR policy[] = L"Software\\Policies\\Microsoft\\Windows\\Installer";
+    WCHAR temp[MAX_PATH], package[MAX_PATH], directory[MAX_PATH], old[MAX_PATH];
+    DWORD length, disabled = 0, size;
+    WCHAR mode[8];
+    INSTALLUILEVEL previous;
+    LONG err;
+
+    size = sizeof(mode);
+    err = RegGetValueW(HKEY_LOCAL_MACHINE, policy, L"Logging", RRF_RT_REG_SZ, NULL, mode, &size);
+    if (err || lstrcmpW(mode, L"e"))
+    {
+        skip("Requires installer Logging policy e, status %ld\n", err);
+        return;
+    }
+    size = sizeof(disabled);
+    err = RegGetValueW(HKEY_LOCAL_MACHINE, policy, L"DisableLoggingFromPackage", RRF_RT_REG_DWORD, NULL, &disabled, &size);
+    if (err != ERROR_FILE_NOT_FOUND && (err || disabled != 1))
+    {
+        skip("Requires DisableLoggingFromPackage either absent or set to 1, status %ld\n", err);
+        return;
+    }
+    trace("Logging=e DisableLoggingFromPackage=%lu\n", disabled);
+    length = GetTempPathW(ARRAYSIZE(temp), temp);
+    if (!length || length >= ARRAYSIZE(temp) || !GetTempFileNameW(temp, L"pkg", 0, package))
+    {
+        ok(0, "Cannot reserve package name\n");
+        return;
+    }
+    if (!create_package(package, logging, L"{45E1CC17-54FD-4E33-A0A8-C908B25D8565}") ||
+        !GetTempFileNameW(temp, L"log", 0, directory) || !DeleteFileW(directory) || !CreateDirectoryW(directory, NULL))
+    {
+        ok(0, "Cannot create policy logging fixture\n");
+        goto cleanup;
+    }
+    length = GetEnvironmentVariableW(L"TMP", old, ARRAYSIZE(old));
+    if (length >= ARRAYSIZE(old) || !SetEnvironmentVariableW(L"TMP", directory))
+    {
+        ok(0, "Cannot isolate installer logs\n");
+        goto remove_dir;
+    }
+    previous = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+    check_policy_log(package, directory, disabled != 0);
+    MsiSetInternalUI(previous, NULL);
+    ok(SetEnvironmentVariableW(L"TMP", length ? old : NULL), "Cannot restore TMP, error %lu\n", GetLastError());
+remove_dir:
+    ok(RemoveDirectoryW(directory), "Removing log directory failed, error %lu\n", GetLastError());
+cleanup:
+    DeleteFileW(package);
+}

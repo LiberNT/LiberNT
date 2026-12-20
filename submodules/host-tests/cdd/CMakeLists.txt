@@ -7,3 +7,5 @@ set(CDD_HOST_INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${REACTOS_BI
 host_c_test(NAME cdd.enable_display SOURCE t_enable_display.c COMPONENT win32k
             INCLUDES ${CDD_HOST_INCLUDES} ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/drivers/displays/cdd)
 host_c_test(NAME cdd.monitor_event SOURCE t_monitor_event.c COMPONENT win32k INCLUDES ${CDD_HOST_INCLUDES})
+host_c_test(NAME cdd.redirection_placement SOURCE t_redirection_placement.c COMPONENT win32k
+            INCLUDES ${CDD_HOST_INCLUDES} ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/drivers/displays/cdd)

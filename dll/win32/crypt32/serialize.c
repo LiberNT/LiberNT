@@ -436,7 +436,7 @@ static BOOL CRYPT_ReadContextProp(
         case CERT_ENROLLMENT_PROP_ID:
         case CERT_CROSS_CERT_DIST_POINTS_PROP_ID:
         case CERT_RENEWAL_PROP_ID:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case CERT_NOT_BEFORE_FILETIME_PROP_ID:
         case CERT_NOT_BEFORE_ENHKEY_USAGE_PROP_ID:
 #endif
@@ -620,7 +620,7 @@ static const BYTE fileHeader[] = { 0, 0, 0, 0, 'C','E','R','T' };
 typedef BOOL (*read_serialized_func)(void *handle, void *buffer,
  DWORD bytesToRead, DWORD *bytesRead);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* The properties of a context precede it, and a context is added as it is found */
 static BOOL CRYPT_ReadSerializedStore(void *handle,
  read_serialized_func read_func, HCERTSTORE store)
@@ -875,7 +875,7 @@ BOOL CRYPT_ReadSerializedStoreFromBlob(const CRYPT_DATA_BLOB *blob,
     return CRYPT_ReadSerializedStore(&reader, read_blob_wrapper, store);
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static BOOL WINAPI CRYPT_SerializeCertNoHash(PCCERT_CONTEXT pCertContext,
  DWORD dwFlags, BYTE *pbElement, DWORD *pcbElement)
 {
@@ -947,7 +947,7 @@ static BOOL CRYPT_WriteSerializedStoreToStream(HCERTSTORE store,
     if (ret)
     {
         interface = *pCertInterface;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         interface.serialize = (SerializeElementFunc)CRYPT_SerializeCertNoHash;
 #endif
         ret = CRYPT_SerializeContextsToStream(output, handle, &interface,
@@ -956,7 +956,7 @@ static BOOL CRYPT_WriteSerializedStoreToStream(HCERTSTORE store,
     if (ret)
     {
         interface = *pCRLInterface;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         interface.serialize = (SerializeElementFunc)CRYPT_SerializeCRLNoHash;
 #endif
         ret = CRYPT_SerializeContextsToStream(output, handle, &interface,
@@ -965,7 +965,7 @@ static BOOL CRYPT_WriteSerializedStoreToStream(HCERTSTORE store,
     if (ret)
     {
         interface = *pCTLInterface;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         interface.serialize = (SerializeElementFunc)CRYPT_SerializeCTLNoHash;
 #endif
         ret = CRYPT_SerializeContextsToStream(output, handle, &interface,
