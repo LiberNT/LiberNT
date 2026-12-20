@@ -249,3 +249,126 @@ NtUserDiscardPointerFrameMessages(
     /* TODO: drop the queued pointer messages of the frame of the last one retrieved for this pointer */
     return W32kNoPointer(PointerId);
 }
+
+static
+PW32K_QUEUE
+W32kPointerThreadQueue(VOID)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    NTSTATUS Status;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
+    Status = W32kEnsureThreadState(W32Thread);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return NULL;
+    }
+    return W32kThreadQueue(W32Thread);
+}
+
+BOOL
+NTAPI
+NtUserEnableMouseInPointerForThread(VOID)
+{
+    PW32K_QUEUE Queue;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Queue = W32kPointerThreadQueue();
+    if (Queue == NULL)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    /* TODO: mouse input delivered to the thread as WM_POINTER messages once the pointer stack exists */
+    Queue->MouseInPointer = TRUE;
+    W32kLeaveUser();
+    return TRUE;
+}
+
+BOOL
+NTAPI
+NtUserRegisterTouchPadCapable(
+    _In_ BOOL Capable)
+{
+    PW32K_QUEUE Queue;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Queue = W32kPointerThreadQueue();
+    if (Queue == NULL)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    /* TODO: precision touchpad contacts delivered to the thread as WM_POINTER messages once touchpads are read */
+    Queue->TouchpadCapable = Capable != FALSE;
+    W32kLeaveUser();
+    return TRUE;
+}
+
+/* FIXME: whether a window of another thread is refused, and the last errors, stand in until measured */
+BOOL
+NTAPI
+NtUserRegisterTouchpadCapableWindow(
+    _In_ HWND Handle,
+    _In_ BOOL Enable)
+{
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (Window->Thread != W32kGetCurrentThread())
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    /* TODO: precision touchpad contacts delivered to the window as WM_POINTER messages once touchpads are read */
+    if (Enable)
+        Window->Flags |= W32K_WINDOW_TOUCHPAD_CAPABLE;
+    else
+        Window->Flags &= ~W32K_WINDOW_TOUCHPAD_CAPABLE;
+    W32kLeaveUser();
+    return TRUE;
+}
+
+/* FIXME: the sensitivity is kept for the calling thread, which stands in for the scope Windows gives it until measured */
+BOOL
+NTAPI
+NtUserSetMaxTouchpadSensitivity(
+    _In_ BOOL MaxSensitivity)
+{
+    PW32K_QUEUE Queue;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Queue = W32kPointerThreadQueue();
+    if (Queue == NULL)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    /* TODO: the touchpad sensitivity the setting selects once touchpads are read */
+    Queue->MaxTouchpadSensitivity = MaxSensitivity != FALSE;
+    W32kLeaveUser();
+    return TRUE;
+}

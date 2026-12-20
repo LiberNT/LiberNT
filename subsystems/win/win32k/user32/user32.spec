@@ -611,8 +611,8 @@
 @ stdcall RegisterShellHookWindow(long) NtUserRegisterShellHookWindow
 @ stdcall RegisterSuspendResumeNotification(long long)
 @ stdcall RegisterTouchHitTestingWindow(long long) NtUserRegisterTouchHitTestingWindow
-@ stdcall RegisterTouchpadCapableThread(ptr)
-@ stdcall RegisterTouchpadCapableWindow(ptr ptr)
+@ stdcall RegisterTouchpadCapableThread(long) NtUserRegisterTouchPadCapable
+@ stdcall RegisterTouchpadCapableWindow(ptr long) NtUserRegisterTouchpadCapableWindow
 @ stdcall RegisterTouchWindow(long long)
 @ stdcall RegisterWindowMessageA(str)
 @ stdcall RegisterWindowMessageW(wstr)
@@ -681,7 +681,7 @@
 @ stdcall SetKeyboardState(ptr) NtUserSetKeyboardState
 @ stdcall SetLastErrorEx(long long)
 @ stdcall SetLayeredWindowAttributes(ptr long long long) NtUserSetLayeredWindowAttributes
-@ stdcall SetMaxTouchpadSensitivity(ptr)
+@ stdcall SetMaxTouchpadSensitivity(long) NtUserSetMaxTouchpadSensitivity
 @ stdcall SetMenu(long long) NtUserSetMenu
 @ stdcall SetMenuContextHelpId(long long) NtUserSetMenuContextHelpId
 @ stdcall SetMenuDefaultItem(long long long) NtUserSetMenuDefaultItem
@@ -969,7 +969,7 @@
 2689 stub RegisterPrecisionTouchpadWindow
 2700 stub @
 2703 stub IsNonClientDpiScalingEnabled
-2704 stub EnableChildWindowDpiMessage
+2704 stdcall -noname EnableChildWindowDpiMessage(ptr long) NtUserEnableChildWindowDpiMessage
 2705 stdcall -noname IsChildWindowDpiMessageEnabled(ptr) NtUserIsChildWindowDpiMessageEnabled
 2706 stub IsWindowBroadcastingDpiToChildren
 2707 stub @

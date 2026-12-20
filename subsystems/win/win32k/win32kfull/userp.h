@@ -195,6 +195,8 @@ struct _W32K_WINDOW
 #define W32K_WINDOW_HIDDEN_OWNED_POPUP 0x00400000UL
 #define W32K_WINDOW_LAYERED_INFO 0x00800000UL
 #define W32K_WINDOW_HAS_IME_WINDOW 0x01000000UL
+#define W32K_WINDOW_CHILD_DPI_MESSAGE 0x02000000UL
+#define W32K_WINDOW_TOUCHPAD_CAPABLE 0x04000000UL
 
 /* Not in the SDK: sent at the end of a move or size loop, wParam TRUE unless the window is minimized */
 #define W32K_WM_SETVISIBLE 0x0009
@@ -382,6 +384,9 @@ struct _W32K_QUEUE
     HWND ImeWindow;
     ULONG ImeWindowCount;
     BOOLEAN ImeDisabled;
+    BOOLEAN MouseInPointer;
+    BOOLEAN TouchpadCapable;
+    BOOLEAN MaxTouchpadSensitivity;
     HANDLE CompletionPort;
     HANDLE CompletionPortClient;
     PVOID CompletionObject;

@@ -517,3 +517,60 @@ NtUserSetDialogControlDpiChangeBehavior(
     W32kLeaveUser();
     return TRUE;
 }
+
+/* FIXME: whether a window of another process or a top-level window is refused, and the last errors, stand in until measured */
+BOOL
+NTAPI
+NtUserEnableChildWindowDpiMessage(
+    _In_ HWND Handle,
+    _In_ BOOL Enable)
+{
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (Window->Thread == NULL || Window->Thread->Process != W32kGetCurrentProcess())
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    /* TODO: WM_DPICHANGED for the child windows that ask for it once DPI changes are sent */
+    if (Enable)
+        Window->Flags |= W32K_WINDOW_CHILD_DPI_MESSAGE;
+    else
+        Window->Flags &= ~W32K_WINDOW_CHILD_DPI_MESSAGE;
+    W32kLeaveUser();
+    return TRUE;
+}
+
+BOOL
+NTAPI
+NtUserIsChildWindowDpiMessageEnabled(
+    _In_ HWND Handle)
+{
+    PW32K_WINDOW Window;
+    BOOL Enabled;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    Enabled = (Window->Flags & W32K_WINDOW_CHILD_DPI_MESSAGE) != 0;
+    W32kLeaveUser();
+    return Enabled;
+}
