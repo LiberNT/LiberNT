@@ -2424,7 +2424,7 @@ NTSTATUS WINAPI wow64_NtGdiEnumObjects( UINT *args )
 NTSTATUS WINAPI wow64_NtGdiGetCharacterPlacementW( UINT *args )
 {
     HDC hdc = get_handle( &args );
-    const WCHAR *str = get_ptr( &args );
+    WCHAR *str = get_ptr( &args );
     INT count = get_ulong( &args );
     INT max_extent = get_ulong( &args );
     struct
@@ -3380,7 +3380,7 @@ NTSTATUS WINAPI wow64_NtGdiGetEudcTimeStampEx( UINT *args )
 
 NTSTATUS WINAPI wow64_NtGdiGetFontResourceInfoInternalW( UINT *args )
 {
-    const WCHAR *files = get_ptr( &args );
+    WCHAR *files = get_ptr( &args );
     ULONG cwc = get_ulong( &args );
     ULONG count = get_ulong( &args );
     UINT size = get_ulong( &args );
