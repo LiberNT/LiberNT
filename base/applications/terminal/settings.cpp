@@ -65,7 +65,7 @@ struct SchemeSource
 };
 
 /* The LiberNT schemes are this project's own palettes; Solarized and Tango keep the
-   published values of those palettes. */
+   published values of those palettes, and the Campbell schemes those of Windows Terminal. */
 const SchemeSource BuiltInSchemes[] =
 {
     { L"LiberNT Dark", RGB(0xD4, 0xD8, 0xDF), RGB(0x14, 0x17, 0x1D), RGB(0xE8, 0xEA, 0xEE), RGB(0x34, 0x45, 0x60),
@@ -103,6 +103,16 @@ const SchemeSource BuiltInSchemes[] =
         RGB(0x34, 0x65, 0xA4), RGB(0x75, 0x50, 0x7B), RGB(0x06, 0x98, 0x9A), RGB(0xD3, 0xD7, 0xCF),
         RGB(0x55, 0x57, 0x53), RGB(0xEF, 0x29, 0x29), RGB(0x8A, 0xE2, 0x34), RGB(0xFC, 0xE9, 0x4F),
         RGB(0x72, 0x9F, 0xCF), RGB(0xAD, 0x7F, 0xA8), RGB(0x34, 0xE2, 0xE2), RGB(0xEE, 0xEE, 0xEC) } },
+    { L"Campbell", RGB(0xCC, 0xCC, 0xCC), RGB(0x0C, 0x0C, 0x0C), RGB(0xFF, 0xFF, 0xFF), RGB(0xFF, 0xFF, 0xFF),
+      { RGB(0x0C, 0x0C, 0x0C), RGB(0xC5, 0x0F, 0x1F), RGB(0x13, 0xA1, 0x0E), RGB(0xC1, 0x9C, 0x00),
+        RGB(0x00, 0x37, 0xDA), RGB(0x88, 0x17, 0x98), RGB(0x3A, 0x96, 0xDD), RGB(0xCC, 0xCC, 0xCC),
+        RGB(0x76, 0x76, 0x76), RGB(0xE7, 0x48, 0x56), RGB(0x16, 0xC6, 0x0C), RGB(0xF9, 0xF1, 0xA5),
+        RGB(0x3B, 0x78, 0xFF), RGB(0xB4, 0x00, 0x9E), RGB(0x61, 0xD6, 0xD6), RGB(0xF2, 0xF2, 0xF2) } },
+    { L"Campbell Powershell", RGB(0xCC, 0xCC, 0xCC), RGB(0x01, 0x24, 0x56), RGB(0xFF, 0xFF, 0xFF), RGB(0xFF, 0xFF, 0xFF),
+      { RGB(0x0C, 0x0C, 0x0C), RGB(0xC5, 0x0F, 0x1F), RGB(0x13, 0xA1, 0x0E), RGB(0xC1, 0x9C, 0x00),
+        RGB(0x00, 0x37, 0xDA), RGB(0x88, 0x17, 0x98), RGB(0x3A, 0x96, 0xDD), RGB(0xCC, 0xCC, 0xCC),
+        RGB(0x76, 0x76, 0x76), RGB(0xE7, 0x48, 0x56), RGB(0x16, 0xC6, 0x0C), RGB(0xF9, 0xF1, 0xA5),
+        RGB(0x3B, 0x78, 0xFF), RGB(0xB4, 0x00, 0x9E), RGB(0x61, 0xD6, 0xD6), RGB(0xF2, 0xF2, 0xF2) } },
 };
 
 const wchar_t *const ColorNames[16] =
@@ -199,6 +209,78 @@ bool FileExistsInSystem(const wchar_t *name)
     wcscat_s(path, MAX_PATH, L"\\");
     wcscat_s(path, MAX_PATH, name);
     return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+}
+
+std::wstring ExpandText(const wchar_t *text)
+{
+    DWORD length = ExpandEnvironmentStringsW(text, NULL, 0);
+    std::vector<wchar_t> buffer(length ? length : 1);
+    std::wstring result;
+
+    if (!length || ExpandEnvironmentStringsW(text, buffer.data(), length) != length)
+        return result;
+    result = buffer.data();
+    return result.find(L'%') == std::wstring::npos ? result : std::wstring();
+}
+
+void SplitProgram(const std::wstring &commandLine, std::wstring &program, std::wstring &arguments)
+{
+    size_t end;
+
+    if (!commandLine.empty() && commandLine[0] == L'"')
+    {
+        end = commandLine.find(L'"', 1);
+        program = commandLine.substr(1, end == std::wstring::npos ? std::wstring::npos : end - 1);
+        arguments = end == std::wstring::npos ? std::wstring() : commandLine.substr(end + 1);
+        return;
+    }
+    end = commandLine.find(L' ');
+    program = commandLine.substr(0, end);
+    arguments = end == std::wstring::npos ? std::wstring() : commandLine.substr(end);
+}
+
+bool EndsWith(const std::wstring &text, const wchar_t *suffix)
+{
+    size_t length = wcslen(suffix);
+
+    return text.size() >= length && _wcsicmp(text.c_str() + text.size() - length, suffix) == 0;
+}
+
+bool IsFile(const std::wstring &path)
+{
+    DWORD attributes = GetFileAttributesW(path.c_str());
+
+    return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+Profile *FindProfile(Settings &settings, const wchar_t *name)
+{
+    for (Profile &profile : settings.Profiles)
+    {
+        if (_wcsicmp(profile.Name.c_str(), name) == 0)
+            return &profile;
+    }
+    return NULL;
+}
+
+bool WasGenerated(const Settings &settings, const wchar_t *name)
+{
+    for (const std::wstring &generated : settings.GeneratedProfiles)
+    {
+        if (_wcsicmp(generated.c_str(), name) == 0)
+            return true;
+    }
+    return false;
+}
+
+bool ShouldAdd(Settings &settings, const wchar_t *name)
+{
+    bool present = FindProfile(settings, name) != NULL;
+    bool generated = WasGenerated(settings, name);
+
+    if (!generated)
+        settings.GeneratedProfiles.push_back(name);
+    return !present && !generated;
 }
 
 const wchar_t *CursorName(Vt::CursorShape shape)
@@ -359,6 +441,131 @@ FilePath()
     return path + L"\\LiberNT\\Terminal\\settings.json";
 }
 
+std::vector<std::wstring>
+PowerShellRoots()
+{
+    static const wchar_t *const Variables[] =
+    {
+        L"%ProgramW6432%", L"%ProgramFiles%", L"%ProgramFiles(x86)%", L"%ProgramFiles(Arm)%"
+    };
+    std::vector<std::wstring> roots;
+
+    for (const wchar_t *variable : Variables)
+    {
+        std::wstring root = ExpandText(variable);
+        bool seen = false;
+
+        if (root.empty())
+            continue;
+        root += L"\\PowerShell";
+        for (const std::wstring &other : roots)
+            seen = seen || _wcsicmp(other.c_str(), root.c_str()) == 0;
+        if (!seen)
+            roots.push_back(root);
+    }
+    return roots;
+}
+
+std::wstring
+FindPowerShell(const std::vector<std::wstring> &roots)
+{
+    std::wstring best;
+    unsigned long bestMajor = 0;
+    bool bestPreview = true;
+
+    for (const std::wstring &root : roots)
+    {
+        WIN32_FIND_DATAW data;
+        HANDLE find = FindFirstFileW((root + L"\\*").c_str(), &data);
+
+        if (find == INVALID_HANDLE_VALUE)
+            continue;
+        do
+        {
+            wchar_t *end;
+            unsigned long major;
+            bool preview;
+            std::wstring executable;
+
+            if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || data.cFileName[0] < L'0' ||
+                data.cFileName[0] > L'9')
+            {
+                continue;
+            }
+            major = wcstoul(data.cFileName, &end, 10);
+            preview = _wcsicmp(end, L"-preview") == 0;
+            if (*end && !preview)
+                continue;
+            executable = root + L"\\" + data.cFileName + L"\\pwsh.exe";
+            if (!IsFile(executable))
+                continue;
+            if (best.empty() || (bestPreview && !preview) || (bestPreview == preview && major > bestMajor))
+            {
+                best = executable;
+                bestMajor = major;
+                bestPreview = preview;
+            }
+        } while (FindNextFileW(find, &data));
+        FindClose(find);
+    }
+    return best;
+}
+
+DetectedPrograms
+DetectPrograms()
+{
+    DetectedPrograms found;
+
+    found.WindowsPowerShell = FileExistsInSystem(L"WindowsPowerShell\\v1.0\\powershell.exe");
+    found.PowerShell = FindPowerShell(PowerShellRoots());
+    found.Ubuntu = FileExistsInSystem(L"lxterm.exe");
+    return found;
+}
+
+void
+MergeDetectedProfiles(Settings &settings, const Profile &base, const DetectedPrograms &found)
+{
+    if (found.WindowsPowerShell && ShouldAdd(settings, L"Windows PowerShell"))
+    {
+        Profile powershell = base;
+        powershell.Name = L"Windows PowerShell";
+        powershell.CommandLine = L"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+        settings.Profiles.push_back(powershell);
+    }
+    if (!found.PowerShell.empty())
+    {
+        Profile *existing = FindProfile(settings, L"PowerShell");
+
+        if (ShouldAdd(settings, L"PowerShell"))
+        {
+            Profile powershell = base;
+            powershell.Name = L"PowerShell";
+            powershell.CommandLine = L"\"" + found.PowerShell + L"\"";
+            settings.Profiles.push_back(powershell);
+        }
+        else if (existing)
+        {
+            std::wstring program, arguments, expanded;
+
+            SplitProgram(existing->CommandLine, program, arguments);
+            expanded = ExpandText(program.c_str());
+            if (EndsWith(expanded, L"\\pwsh.exe") && !IsFile(expanded) &&
+                _wcsicmp(expanded.c_str(), found.PowerShell.c_str()) != 0)
+            {
+                existing->CommandLine = L"\"" + found.PowerShell + L"\"" + arguments;
+            }
+        }
+    }
+    if (found.Ubuntu && ShouldAdd(settings, L"Ubuntu"))
+    {
+        Profile ubuntu = base;
+        ubuntu.Name = L"Ubuntu";
+        ubuntu.CommandLine = L"%SystemRoot%\\System32\\lxterm.exe";
+        ubuntu.StartingDirectory = L"";
+        settings.Profiles.push_back(ubuntu);
+    }
+}
+
 Settings
 Defaults()
 {
@@ -371,22 +578,7 @@ Defaults()
     cmd.ColorScheme = L"LiberNT Dark";
     cmd.FontFace = L"Lucida Console";
     settings.Profiles.push_back(cmd);
-
-    if (FileExistsInSystem(L"WindowsPowerShell\\v1.0\\powershell.exe"))
-    {
-        Profile powershell = cmd;
-        powershell.Name = L"Windows PowerShell";
-        powershell.CommandLine = L"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
-        settings.Profiles.push_back(powershell);
-    }
-    if (FileExistsInSystem(L"lxterm.exe"))
-    {
-        Profile ubuntu = cmd;
-        ubuntu.Name = L"Ubuntu";
-        ubuntu.CommandLine = L"%SystemRoot%\\System32\\lxterm.exe";
-        ubuntu.StartingDirectory = L"";
-        settings.Profiles.push_back(ubuntu);
-    }
+    MergeDetectedProfiles(settings, cmd, DetectPrograms());
 
     for (const SchemeSource &source : BuiltInSchemes)
         settings.Schemes.push_back(SchemeFromSource(source));
@@ -523,6 +715,15 @@ Load(std::wstring *error)
             Profile base = defaults.Profiles.front();
 
             settings.Profiles.clear();
+            settings.GeneratedProfiles.clear();
+            if (const Json::Value *generated = root.Find(U"generatedProfiles"))
+            {
+                for (size_t i = 0; generated->IsArray() && i < generated->Size(); i++)
+                {
+                    if ((*generated)[i].IsString() && !(*generated)[i].AsString().empty())
+                        settings.GeneratedProfiles.push_back(W((*generated)[i].AsString()));
+                }
+            }
             for (size_t i = 0; i < profiles->Size(); i++)
             {
                 Profile profile = base;
@@ -537,6 +738,7 @@ Load(std::wstring *error)
             }
             if (settings.Profiles.empty())
                 settings.Profiles = defaults.Profiles;
+            MergeDetectedProfiles(settings, base, DetectPrograms());
         }
     }
 
@@ -619,6 +821,13 @@ Save(const Settings &settings, std::wstring *error)
     for (const Profile &profile : settings.Profiles)
         profiles.Append(WriteProfile(profile));
     root.Set(U"profiles", profiles);
+    {
+        Json::Value generated = Json::Value::MakeArray();
+
+        for (const std::wstring &name : settings.GeneratedProfiles)
+            generated.Append(Str(name));
+        root.Set(U"generatedProfiles", generated);
+    }
 
     for (const ColorScheme &scheme : settings.Schemes)
     {
