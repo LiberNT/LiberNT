@@ -549,6 +549,38 @@ static void test_for_f_code_page(void)
     DeleteFileW(path);
 }
 
+static void test_external_help(void)
+{
+    static const struct
+    {
+        const char *usage, *help;
+    } cases[] =
+    {
+        { "cmd /d /c xcopy /?", "cmd /d /c help xcopy" },
+        { "cmd /d /c attrib /?", "cmd /d /c help AtTrIb" },
+    };
+    static char usage[16384], help[16384];
+    unsigned int i;
+    BOOL ret;
+
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        DWORD code = 0xdeadbeef;
+
+        ret = run_cmd(cases[i].usage, NULL, &code, usage, sizeof(usage));
+        ok(ret, "%s failed with %lu\n", cases[i].usage, GetLastError());
+        if (!ret) continue;
+        ok(code == 0, "%s returned %lu\n", cases[i].usage, code);
+        ok(usage[0] && strlen(usage) < sizeof(usage) - 1, "%s missing or truncated output\n", cases[i].usage);
+
+        ret = run_cmd(cases[i].help, NULL, &code, help, sizeof(help));
+        ok(ret, "%s failed with %lu\n", cases[i].help, GetLastError());
+        if (!ret) continue;
+        ok(code == 1, "%s returned %lu\n", cases[i].help, code);
+        ok(!strcmp(usage, help), "%s output differs from %s\n", cases[i].help, cases[i].usage);
+    }
+}
+
 /* DIR takes a path that starts with two backslashes as it is, not as a path on the current drive */
 static void test_dir_double_backslash(void)
 {
@@ -792,6 +824,7 @@ START_TEST(script)
     test_if_redirections();
     test_redirection_before_block();
     test_for_f_code_page();
+    test_external_help();
     test_dir_double_backslash();
     test_dir_symlink_target();
     test_start_passes_arguments_verbatim();
