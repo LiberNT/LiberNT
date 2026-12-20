@@ -62,6 +62,7 @@ extern void func_DocumentScript(void);
 extern void func_DocumentSelectorAlias(void);
 extern void func_DocumentUrlObject(void);
 extern void func_DocumentTokenList(void);
+extern void func_DocumentAnimationSelector(void);
 extern void func_DocumentScriptError(void);
 extern void func_DocumentBodyColor(void);
 extern void func_DocumentScrollRender(void);
@@ -150,6 +151,7 @@ const struct test winetest_testlist[] =
     { "DocumentSelectorAlias", func_DocumentSelectorAlias },
     { "DocumentUrlObject", func_DocumentUrlObject },
     { "DocumentTokenList", func_DocumentTokenList },
+    { "DocumentAnimationSelector", func_DocumentAnimationSelector },
     { "DocumentScriptError", func_DocumentScriptError },
     { "DocumentBodyColor", func_DocumentBodyColor },
     { "DocumentScrollRender", func_DocumentScrollRender },

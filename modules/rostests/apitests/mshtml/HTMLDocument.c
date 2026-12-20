@@ -2910,3 +2910,22 @@ START_TEST(DocumentTokenList)
                          Script, L"11|true|true|true|true|x|true|true|x", "DOMTokenList in mode 11");
     CoUninitialize();
 }
+
+START_TEST(DocumentAnimationSelector)
+{
+    static const CHAR Page[] =
+        "<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=11'>"
+        "<style>@keyframes fade { from { opacity: 0; } to { opacity: 1; } }"
+        ".plain { color: red; } .other { animation: fade 1s; }</style>"
+        "</head><body><div id='box'></div><script>"
+        "var box = document.getElementById('box'), calls = 0;"
+        "box.matches = function () { ++calls; return false; };"
+        "box.className = 'plain';"
+        "</script></body></html>";
+    static const WCHAR Script[] =
+        L"document.title = [calls, box.msMatchesSelector('.plain'), box.matches('.other'), calls].join('|');";
+
+    CoInitialize(NULL);
+    CheckPageScriptTitle(Page, Script, L"0|true|false|1", "animation matching and the page's matches method");
+    CoUninitialize();
+}

@@ -2021,17 +2021,14 @@
             Object.defineProperty(form, "elements", { configurable: true, get() { return controls(this); } });
 
         const animated = new WeakMap();
-        const cssAnimation = el => {
+        const animationMatcher = () => {
             const text = [...document.querySelectorAll("style")].map(n => n.textContent || "").join("\n");
-            if (!/@keyframes/i.test(text)) return null;
+            if (!/@keyframes/i.test(text)) return () => null;
             const frames = new Set();
             let m;
             for (const kf = /@keyframes\s+([\w-]+)\s*\{/gi; (m = kf.exec(text));) frames.add(m[1]);
-            let found = null;
+            const rules = [];
             for (const rule = /([^{}]+)\{([^{}]*)\}/g; (m = rule.exec(text));) {
-                let hit = false;
-                try { hit = el.matches(m[1].trim()); } catch (e) {}
-                if (!hit) continue;
                 const decl = m[2];
                 let name = /animation-name\s*:\s*([\w-]+)/i.exec(decl), time = /animation-duration\s*:\s*([\d.]+)(m?s)/i.exec(decl);
                 const short = /animation\s*:\s*([^;]+)/i.exec(decl);
@@ -2041,9 +2038,19 @@
                     if (!time) { const t = tokens.map(t => /^([\d.]+)(m?s)$/.exec(t)).find(Boolean); if (t) time = t; }
                 }
                 if (name || time)
-                    found = { name: name ? name[1] : (found && found.name), ms: time ? parseFloat(time[1]) * (time[2] === "s" ? 1000 : 1) : (found ? found.ms : 0) };
+                    rules.push({ selector: m[1].trim(), name: name?.[1], ms: time && parseFloat(time[1]) * (time[2] === "s" ? 1000 : 1) });
             }
-            return found && found.name && frames.has(found.name) && found.ms > 0 ? found : null;
+            return el => {
+                let name, ms = 0;
+                for (const rule of rules) {
+                    try {
+                        if (!elementMatches.call(el, rule.selector)) continue;
+                    } catch (e) { continue; }
+                    name = rule.name ?? name;
+                    ms = rule.ms ?? ms;
+                }
+                return name && frames.has(name) && ms > 0 ? { name, ms } : null;
+            };
         };
         const animationEvent = (el, type, name) => {
             const event = new (engineClass("Event"))(type, { bubbles: true, cancelable: false });
@@ -2051,9 +2058,7 @@
             try { Object.defineProperty(event, "srcElement", { configurable: true, enumerable: true, get: () => sources.has(event) ? sources.get(event) : el }); } catch (e) {}
             dispatchIE(el, event);
         };
-        const checkAnimation = el => {
-            if (!el || el.nodeType !== 1 || !el.isConnected) return;
-            const anim = cssAnimation(el);
+        const updateAnimation = (el, anim) => {
             if (!anim) { animated.delete(el); return; }
             if (animated.get(el) === anim.name) return;
             animated.set(el, anim.name);
@@ -2067,6 +2072,12 @@
         if (window.MutationObserver) {
             try {
                 new window.MutationObserver(records => {
+                    let match;
+                    const checkAnimation = el => {
+                        if (!el || el.nodeType !== 1 || !el.isConnected) return;
+                        if (!match) match = animationMatcher();
+                        updateAnimation(el, match(el));
+                    };
                     for (const r of records) {
                         if (r.type === "attributes") { if (r.attributeName === "class" || r.attributeName === "style") checkAnimation(r.target); }
                         else for (const n of r.addedNodes || []) {
