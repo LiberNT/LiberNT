@@ -59,7 +59,6 @@ FirstInstance(IWbemServices *Services, const WCHAR *Text)
     BSTR Language = SysAllocString(L"WQL"), Query = SysAllocString(Text);
     IEnumWbemClassObject *Enum = NULL;
     IWbemClassObject *Object = NULL;
-    ULONG Got = 0;
     HRESULT hr;
 
     hr = IWbemServices_ExecQuery(Services, Language, Query, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, NULL,
@@ -67,8 +66,7 @@ FirstInstance(IWbemServices *Services, const WCHAR *Text)
     ok_hex(hr, S_OK);
     if (Enum)
     {
-        if (IEnumWbemClassObject_Next(Enum, WBEM_INFINITE, 1, &Object, &Got) != S_OK || !Got)
-            Object = NULL;
+        WmiNextRow(Enum, 0, &Object);
         IEnumWbemClassObject_Release(Enum);
     }
     SysFreeString(Language);
