@@ -399,6 +399,41 @@ W32kMouseEvent(
         W32kMouseWheel(Desktop, NoLegacy, WM_MOUSEHWHEEL, (SHORT)Mouse->mouseData, Time, Mouse->dwExtraInfo, &Source);
 }
 
+/* FIXME: the low bits of the extra information of mouse input promoted from touch stand in until measured */
+VOID
+W32kPromotedTouchEvent(
+    _In_ POINT Point,
+    _In_ BOOLEAN Move,
+    _In_ DWORD Buttons,
+    _In_ DWORD Time)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_DESKTOP Desktop = W32Thread != NULL ? W32Thread->Desktop : W32kGetInputDesktop();
+    INPUT_MESSAGE_SOURCE Source = { IMDT_TOUCH, IMO_INJECTED };
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT((Buttons & ~(MOUSEEVENTF_LEFTDOWN | MOUSEEVENTF_LEFTUP)) == 0);
+
+    if (W32kInputBlocked(TRUE))
+        return;
+    if (Move)
+    {
+        W32kClampCursorPosition(&Point);
+        if (!W32kMouseHookBlocks(WM_MOUSEMOVE, &Point, 0, Time, W32K_TOUCH_PROMOTED_EXTRA_INFO, TRUE))
+        {
+            W32kSetCursorPosition(Point.x, Point.y);
+            W32kGetCursorPosition(&Point);
+            W32kPostMouseMove(Desktop, Point, Time, W32K_TOUCH_PROMOTED_EXTRA_INFO, TRUE, &Source);
+        }
+    }
+    if ((Buttons & MOUSEEVENTF_LEFTDOWN) &&
+        !W32kMouseHookBlocks(WM_LBUTTONDOWN, NULL, 0, Time, W32K_TOUCH_PROMOTED_EXTRA_INFO, TRUE))
+        W32kMouseButton(Desktop, FALSE, VK_LBUTTON, TRUE, WM_LBUTTONDOWN, 0, Time, W32K_TOUCH_PROMOTED_EXTRA_INFO, &Source);
+    if ((Buttons & MOUSEEVENTF_LEFTUP) &&
+        !W32kMouseHookBlocks(WM_LBUTTONUP, NULL, 0, Time, W32K_TOUCH_PROMOTED_EXTRA_INFO, TRUE))
+        W32kMouseButton(Desktop, FALSE, VK_LBUTTON, FALSE, WM_LBUTTONUP, 0, Time, W32K_TOUCH_PROMOTED_EXTRA_INFO, &Source);
+}
+
 static
 BOOLEAN
 W32kIsButtonDown(

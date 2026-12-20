@@ -452,9 +452,9 @@
 @ stdcall IMPSetIMEW(ptr ptr)
 @ stdcall InflateRect(ptr long long)
 @ stdcall InheritWindowMonitor(ptr ptr)
-@ stdcall InitializeTouchInjection(ptr ptr)
+@ stdcall InitializeTouchInjection(long long) NtUserInitializeTouchInjection
 @ stdcall InjectSyntheticPointerInput(ptr ptr ptr)
-@ stdcall InjectTouchInput(ptr ptr)
+@ stdcall InjectTouchInput(long ptr) NtUserInjectTouchInput
 @ stdcall InjectTouchpadAction(ptr ptr)
 @ stdcall InSendMessage()
 @ stdcall InSendMessageEx(ptr)

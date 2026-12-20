@@ -471,3 +471,5 @@
 @ stdcall NtUserSetWindowsHookAW(long ptr long)
 @ stdcall NtUserUserHandleGrantAccess(ptr ptr long)
 @ stdcall NtUserSetProcessRestrictionExemption(long)
+@ stdcall NtUserInitializeTouchInjection(long long)
+@ stdcall NtUserInjectTouchInput(long ptr)

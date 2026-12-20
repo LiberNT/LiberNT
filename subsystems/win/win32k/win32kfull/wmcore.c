@@ -319,6 +319,8 @@ W32kFullProcessExit(
     ASSERT(IsListEmpty(&FullProcess->ClipboardCache));
     ASSERT(IsListEmpty(&FullProcess->ClipboardStale));
     W32kFreeUipiFilter(&FullProcess->MessageFilter);
+    W32kFreeTouchInjection(FullProcess);
+    ASSERT(FullProcess->TouchInjection == NULL);
     RemoveEntryList(&FullProcess->Link);
     KeSetEvent(&FullProcess->Idle->Event, IO_NO_INCREMENT, FALSE);
     W32kReleaseProcessIdle(FullProcess->Idle);

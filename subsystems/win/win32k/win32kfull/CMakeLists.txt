@@ -23,6 +23,7 @@ add_library(win32kfull MODULE
     feedback.c
     pointer.c
     touch.c
+    touchinj.c
     coremsg.c
     restrict.c
     focus.c

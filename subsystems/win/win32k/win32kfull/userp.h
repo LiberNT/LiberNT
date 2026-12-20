@@ -455,6 +455,7 @@ typedef struct _W32K_FULL_PROCESS
     PW32K_UIPI_FILTER MessageFilter;
     ORIENTATION_PREFERENCE OrientationPreference;
     BOOLEAN RestrictionExempt;
+    struct _W32K_TOUCH_INJECTION *TouchInjection;
 } W32K_FULL_PROCESS, *PW32K_FULL_PROCESS;
 
 /* An entry of the property list user32 reads through NtUserBuildPropList */
@@ -666,6 +667,9 @@ VOID W32kRemoveInputMessages(_In_ PW32K_QUEUE Queue, _In_opt_ HWND Window);
 VOID W32kFreeInputMessage(_Inout_ PW32K_INPUT_MESSAGE Entry);
 PW32K_INPUT_MESSAGE W32kPostInputMessage(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ DWORD Time, _In_ POINT Point, _In_ ULONG_PTR ExtraInfo, _In_ WCHAR Packet, _In_ ULONG WakeBit, _In_opt_ const INPUT_MESSAGE_SOURCE *Source);
 VOID W32kMouseEvent(_In_ const MOUSEINPUT *Mouse, _In_opt_ HANDLE Device, _In_opt_ const RAWMOUSE *Raw);
+#define W32K_TOUCH_PROMOTED_EXTRA_INFO ((ULONG_PTR)0xFF515780UL)
+VOID W32kPromotedTouchEvent(_In_ POINT Point, _In_ BOOLEAN Move, _In_ DWORD Buttons, _In_ DWORD Time);
+VOID W32kFreeTouchInjection(_Inout_ PW32K_FULL_PROCESS FullProcess);
 VOID W32kKeyEvent(_In_ const KEYBDINPUT *Key, _In_opt_ HANDLE Device, _In_ USHORT RawFlags);
 BOOLEAN W32kTranslateMouseInput(_Inout_ PW32K_QUEUE Queue, _Inout_ PW32K_INPUT_MESSAGE Entry);
 BOOLEAN W32kTranslateKeyMessage(_In_ const MSG *Message);
