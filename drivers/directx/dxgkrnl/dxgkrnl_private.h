@@ -3851,7 +3851,7 @@ NTSTATUS
 DxgkSyncObjectReferenceKmdCpuEvent(
     _In_ D3DKMT_HANDLE Handle,
     _In_ PEPROCESS OwnerProcess,
-    _In_ PDXGKRNL_DEVICE Device,
+    _In_opt_ PDXGKRNL_DEVICE Device,
     _Out_ PDXGKRNL_SYNC_OBJECT *OutSyncObject,
     _Out_ PHANDLE OutKmdCpuEvent);
 
