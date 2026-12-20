@@ -35,6 +35,7 @@ option(HOST_TEST_I8042 "Build native PS/2 controller tests" ON)
 option(HOST_TEST_ACPI "Build native firmware table tests" ON)
 option(HOST_TEST_HALTIME "Build native HAL time arithmetic tests" ON)
 option(HOST_TEST_HALEXT "Build native HAL extension tests" ON)
+option(HOST_TEST_HALGSI "Build native HAL interrupt line shape tests" ON)
 option(HOST_TEST_KSECDD "Build native kernel security driver tests" ON)
 option(HOST_TEST_USBEHCI "Build native EHCI register layout tests" ON)
 option(HOST_TEST_GPIO "Build native GPIO controller tests" ON)
@@ -162,6 +163,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_HALEXT)
     add_subdirectory(halext)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_HALGSI)
+    add_subdirectory(halgsi)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_KSECDD)
