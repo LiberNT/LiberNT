@@ -146,7 +146,7 @@ W32kIsGdiType(
         case W32kGdiTypeRegion:
         case W32kGdiTypeSurface:
         case W32kGdiTypePalette:
-        case W32kGdiTypeBitmap:
+        case W32kGdiTypeColorSpace:
         case W32kGdiTypeFont:
         case W32kGdiTypeBrush:
         case W32kGdiTypeEnhMetaDc:

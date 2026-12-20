@@ -813,11 +813,10 @@ typedef enum _W32K_GDI_TYPE
     W32kGdiTypeDc = 0x01,
     W32kGdiTypeRegion = 0x04,
     W32kGdiTypeSurface = 0x05,
+    W32kGdiTypeBitmap = W32kGdiTypeSurface,
     W32kGdiTypePalette = 0x08,
-    W32kGdiTypeBitmap = 0x09,
+    W32kGdiTypeColorSpace = 0x09,
     W32kGdiTypeFont = 0x0A,
-    /* FIXME: the colour space type value stands in until measured */
-    W32kGdiTypeColorSpace = 0x0C,
     W32kGdiTypeBrush = 0x10,
     W32kGdiTypeEnhMetaDc = 0x21,
     W32kGdiTypeMetafile = 0x26,

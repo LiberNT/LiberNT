@@ -76,9 +76,9 @@ typedef struct _GDI_HANDLE_ENTRY
 #define NTGDI_OBJ_ENHMETAFILE     0x460000
 #define NTGDI_OBJ_METADC          0x660000
 #define NTGDI_OBJ_PAL             0x080000
-#define NTGDI_OBJ_BITMAP          0x090000
+#define NTGDI_OBJ_BITMAP          NTGDI_OBJ_SURF
 #define NTGDI_OBJ_FONT            0x0a0000
-#define NTGDI_OBJ_COLORSPACE      0x0c0000
+#define NTGDI_OBJ_COLORSPACE      0x090000
 #define NTGDI_OBJ_BRUSH           0x100000
 #define NTGDI_OBJ_PEN             0x300000
 #define NTGDI_OBJ_EXTPEN          0x500000

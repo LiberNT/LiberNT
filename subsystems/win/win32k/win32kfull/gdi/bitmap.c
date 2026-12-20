@@ -483,6 +483,7 @@ W32kCreateDibSection(
         EngDeletePalette(Palette);
         return NULL;
     }
+    Bitmap->Surface.BitmapCleanup = W32kCleanupBitmap;
     Bitmap->Palette = Palette;
     Bitmap->Dib.Present = TRUE;
     Bitmap->Dib.Section = Section;
@@ -581,6 +582,7 @@ W32kCreateDibOverMemory(
         MmUnsecureVirtualMemory(Secure);
         return NULL;
     }
+    Bitmap->Surface.BitmapCleanup = W32kCleanupBitmap;
     Bitmap->Palette = Palette;
     Bitmap->Dib.Present = TRUE;
     Bitmap->Dib.External = TRUE;

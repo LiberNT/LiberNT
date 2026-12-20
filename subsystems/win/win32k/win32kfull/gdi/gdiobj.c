@@ -88,7 +88,6 @@ W32kCleanupBrush(
     }
 }
 
-static
 VOID
 NTAPI
 W32kCleanupBitmap(
@@ -97,6 +96,7 @@ W32kCleanupBitmap(
     PW32K_BITMAP Bitmap = CONTAINING_RECORD(Object, W32K_BITMAP, Surface.Header);
 
     PAGED_CODE();
+    ASSERT(Bitmap->Surface.BitmapCleanup == W32kCleanupBitmap);
     ASSERT(Bitmap->SelectCount == 0);
 
     if (Bitmap->Surface.OwnedBits != NULL)
@@ -158,6 +158,7 @@ W32kAllocateBitmap(
         ExFreePoolWithTag(Bits, W32K_TAG_GDIFULL);
         return NULL;
     }
+    Bitmap->Surface.BitmapCleanup = W32kCleanupBitmap;
 
     Bitmap->Surface.OwnedBits = Bits;
     Bitmap->Surface.OwnedSize = Size;
@@ -288,7 +289,6 @@ W32kInitializeGdiObjects(VOID)
     PAGED_CODE();
 
     W32kRegisterGdiCleanup(W32kGdiTypeBrush, W32kCleanupBrush);
-    W32kRegisterGdiCleanup(W32kGdiTypeBitmap, W32kCleanupBitmap);
     W32kRegisterGdiCleanup(W32kGdiTypePalette, W32kCleanupPalette);
 
     RtlZeroMemory(Objects, sizeof(Objects));
@@ -449,8 +449,18 @@ W32kReferenceBitmap(
     _In_opt_ HBITMAP Handle)
 {
     PW32K_GDI_OBJECT Object = W32kReferenceGdiHandle(Handle, W32kGdiTypeBitmap);
+    PW32K_BITMAP Bitmap;
 
-    return Object != NULL ? CONTAINING_RECORD(Object, W32K_BITMAP, Surface.Header) : NULL;
+    if (Object == NULL)
+        return NULL;
+    Bitmap = CONTAINING_RECORD(Object, W32K_BITMAP, Surface.Header);
+    if (Bitmap->Surface.BitmapCleanup == NULL)
+    {
+        W32kDereferenceGdiObject(Object);
+        return NULL;
+    }
+    ASSERT(Bitmap->Surface.BitmapCleanup == W32kCleanupBitmap);
+    return Bitmap;
 }
 
 static

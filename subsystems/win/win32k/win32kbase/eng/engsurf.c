@@ -147,6 +147,11 @@ W32kEngCleanupSurface(
 
     PAGED_CODE();
 
+    if (Surface->BitmapCleanup != NULL)
+    {
+        Surface->BitmapCleanup(Object);
+        return;
+    }
     if (Surface->OwnedBits != NULL)
     {
         ExFreePoolWithTag(Surface->OwnedBits, W32K_TAG_SURFACE);

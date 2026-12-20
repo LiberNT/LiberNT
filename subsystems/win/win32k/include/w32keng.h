@@ -21,6 +21,7 @@ typedef struct _W32K_SURFACE
     PVOID OwnedBits;
     SIZE_T OwnedSize;
     PW32K_PDEV Pdev;
+    PW32K_GDI_CLEANUP BitmapCleanup;
 } W32K_SURFACE, *PW32K_SURFACE;
 
 #define W32K_SURFACE_OF(pso) CONTAINING_RECORD((pso), W32K_SURFACE, SurfObj)
