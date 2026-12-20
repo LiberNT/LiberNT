@@ -342,153 +342,6 @@ FwpmCalloutDeleteByKey0(
     return WfpControl(engineHandle, IOCTL_WFP_CALLOUT_DELETE_KEY, &Object, sizeof(Object), NULL, 0);
 }
 
-static
-BOOL
-WfpEncodeValue(
-    _In_ const FWP_CONDITION_VALUE0 *Value,
-    _Out_opt_ PWFP_IOCTL_VALUE Encoded,
-    _In_opt_ PUCHAR Base,
-    _Inout_ PULONG Offset)
-{
-    const VOID *Data = NULL;
-    ULONG Size = 0;
-    ULONG64 Number = 0;
-
-    switch (Value->type)
-    {
-        case FWP_EMPTY:
-            break;
-
-        case FWP_UINT8:
-            Number = Value->uint8;
-            break;
-
-        case FWP_UINT16:
-            Number = Value->uint16;
-            break;
-
-        case FWP_UINT32:
-            Number = Value->uint32;
-            break;
-
-        case FWP_UINT64:
-            if (Value->uint64 == NULL)
-            {
-                return FALSE;
-            }
-            Number = *Value->uint64;
-            break;
-
-        case FWP_BYTE_ARRAY16_TYPE:
-            Data = Value->byteArray16;
-            Size = sizeof(FWP_BYTE_ARRAY16);
-            break;
-
-        case FWP_BYTE_ARRAY6_TYPE:
-            Data = Value->byteArray6;
-            Size = sizeof(FWP_BYTE_ARRAY6);
-            break;
-
-        case FWP_BYTE_BLOB_TYPE:
-        case FWP_SECURITY_DESCRIPTOR_TYPE:
-        case FWP_TOKEN_ACCESS_INFORMATION_TYPE:
-            if (Value->byteBlob == NULL)
-            {
-                return FALSE;
-            }
-            Data = Value->byteBlob->data;
-            Size = Value->byteBlob->size;
-            break;
-
-        case FWP_SID:
-            if (Value->sid == NULL || !IsValidSid(Value->sid))
-            {
-                return FALSE;
-            }
-            Data = Value->sid;
-            Size = GetLengthSid(Value->sid);
-            break;
-
-        case FWP_UNICODE_STRING_TYPE:
-            if (Value->unicodeString == NULL)
-            {
-                return FALSE;
-            }
-            Data = Value->unicodeString;
-            Size = (lstrlenW(Value->unicodeString) + 1) * sizeof(WCHAR);
-            break;
-
-        case FWP_V4_ADDR_MASK:
-            Data = Value->v4AddrMask;
-            Size = sizeof(FWP_V4_ADDR_AND_MASK);
-            break;
-
-        case FWP_V6_ADDR_MASK:
-            Data = Value->v6AddrMask;
-            Size = sizeof(FWP_V6_ADDR_AND_MASK);
-            break;
-
-        default:
-            return FALSE;
-    }
-
-    if (Size != 0 && Data == NULL)
-    {
-        return FALSE;
-    }
-
-    if (Encoded != NULL)
-    {
-        Encoded->Type = Value->type;
-        Encoded->Size = Size;
-        Encoded->Offset = Size != 0 ? *Offset : 0;
-        Encoded->Number = Number;
-        if (Size != 0)
-        {
-            CopyMemory(Base + *Offset, Data, Size);
-        }
-    }
-    *Offset += (Size + sizeof(UINT64) - 1) & ~(sizeof(UINT64) - 1);
-    return TRUE;
-}
-
-static
-BOOL
-WfpEncodeCondition(
-    _In_ const FWPM_FILTER_CONDITION0 *Condition,
-    _Out_opt_ PWFP_IOCTL_CONDITION Encoded,
-    _In_opt_ PUCHAR Base,
-    _Inout_ PULONG Offset)
-{
-    const FWP_RANGE0 *Range;
-
-    if (Encoded != NULL)
-    {
-        ZeroMemory(Encoded, sizeof(*Encoded));
-        Encoded->FieldKey = Condition->fieldKey;
-        Encoded->MatchType = Condition->matchType;
-    }
-
-    if (Condition->conditionValue.type != FWP_RANGE_TYPE)
-    {
-        return WfpEncodeValue(&Condition->conditionValue, Encoded != NULL ? &Encoded->Value : NULL, Base, Offset);
-    }
-
-    Range = Condition->conditionValue.rangeValue;
-    if (Range == NULL || Range->valueHigh.type == FWP_EMPTY)
-    {
-        return FALSE;
-    }
-    return WfpEncodeValue((const FWP_CONDITION_VALUE0 *)&Range->valueLow,
-                          Encoded != NULL ? &Encoded->Value : NULL,
-                          Base,
-                          Offset) &&
-           WfpEncodeValue((const FWP_CONDITION_VALUE0 *)&Range->valueHigh,
-                          Encoded != NULL ? &Encoded->High : NULL,
-                          Base,
-                          Offset);
-}
-
 DWORD
 WINAPI
 FwpmFilterAdd0(
@@ -497,87 +350,28 @@ FwpmFilterAdd0(
     _In_opt_ PSECURITY_DESCRIPTOR sd,
     _Out_opt_ UINT64 *id)
 {
-    FWP_CONDITION_VALUE0 Name = { FWP_EMPTY }, Description = { FWP_EMPTY }, ProviderData = { FWP_EMPTY };
+    FWPM_FILTER0 Input;
     PWFP_IOCTL_FILTER Encoded;
-    ULONG Fixed, Offset, Total, Index;
+    ULONG Total, Used;
     DWORD Error;
 
     UNREFERENCED_PARAMETER(sd);
 
-    if (filter == NULL || (filter->numFilterConditions != 0 && filter->filterCondition == NULL) ||
-        (filter->providerData.size != 0 && filter->providerData.data == NULL))
-    {
+    if (!filter)
         return ERROR_INVALID_PARAMETER;
-    }
-    if (filter->displayData.name != NULL)
-    {
-        Name.type = FWP_UNICODE_STRING_TYPE;
-        Name.unicodeString = filter->displayData.name;
-    }
-    if (filter->displayData.description != NULL)
-    {
-        Description.type = FWP_UNICODE_STRING_TYPE;
-        Description.unicodeString = filter->displayData.description;
-    }
-    if (filter->providerData.size != 0)
-    {
-        ProviderData.type = FWP_BYTE_BLOB_TYPE;
-        ProviderData.byteBlob = (FWP_BYTE_BLOB *)&filter->providerData;
-    }
-
-    Fixed = FIELD_OFFSET(WFP_IOCTL_FILTER, Conditions) + filter->numFilterConditions * sizeof(WFP_IOCTL_CONDITION);
-    Fixed = (Fixed + sizeof(UINT64) - 1) & ~(sizeof(UINT64) - 1);
-    Offset = Fixed;
-    for (Index = 0; Index < filter->numFilterConditions; Index++)
-    {
-        if (!WfpEncodeCondition(&filter->filterCondition[Index], NULL, NULL, &Offset))
-        {
-            return FWP_E_TYPE_MISMATCH;
-        }
-    }
-    WfpEncodeValue(&Name, NULL, NULL, &Offset);
-    WfpEncodeValue(&Description, NULL, NULL, &Offset);
-    WfpEncodeValue(&ProviderData, NULL, NULL, &Offset);
-
-    Total = Offset;
-
-    Encoded = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Total);
-    if (Encoded == NULL)
-    {
+    Input = *filter;
+    if ((Input.numFilterConditions && !Input.filterCondition) || (Input.providerData.size && !Input.providerData.data))
+        return ERROR_INVALID_PARAMETER;
+    if (!WfpEncodeFilter(&Input, NULL, MAXULONG, &Total))
+        return FWP_E_TYPE_MISMATCH;
+    Encoded = HeapAlloc(GetProcessHeap(), 0, Total);
+    if (!Encoded)
         return ERROR_NOT_ENOUGH_MEMORY;
-    }
-
-    Encoded->FilterKey = filter->filterKey;
-    Encoded->Flags = filter->flags;
-    if (filter->providerKey != NULL)
+    if (!WfpEncodeFilter(&Input, Encoded, Total, &Used) || Used != Total)
     {
-        Encoded->HasProvider = TRUE;
-        Encoded->ProviderKey = *filter->providerKey;
+        HeapFree(GetProcessHeap(), 0, Encoded);
+        return FWP_E_TYPE_MISMATCH;
     }
-    Encoded->LayerKey = filter->layerKey;
-    Encoded->SubLayerKey = filter->subLayerKey;
-    Encoded->ActionKey = filter->action.calloutKey;
-    Encoded->ActionType = filter->action.type;
-    Encoded->WeightType = filter->weight.type;
-    if (filter->weight.type == FWP_UINT8)
-    {
-        Encoded->Weight = filter->weight.uint8;
-    }
-    else if (filter->weight.type == FWP_UINT64 && filter->weight.uint64 != NULL)
-    {
-        Encoded->Weight = *filter->weight.uint64;
-    }
-    Encoded->RawContext = filter->rawContext;
-    Encoded->ConditionCount = filter->numFilterConditions;
-
-    Offset = Fixed;
-    for (Index = 0; Index < filter->numFilterConditions; Index++)
-    {
-        WfpEncodeCondition(&filter->filterCondition[Index], &Encoded->Conditions[Index], (PUCHAR)Encoded, &Offset);
-    }
-    WfpEncodeValue(&Name, &Encoded->Name, (PUCHAR)Encoded, &Offset);
-    WfpEncodeValue(&Description, &Encoded->Description, (PUCHAR)Encoded, &Offset);
-    WfpEncodeValue(&ProviderData, &Encoded->ProviderData, (PUCHAR)Encoded, &Offset);
 
     Error = WfpControl(engineHandle, IOCTL_WFP_FILTER_ADD, Encoded, Total, Encoded, sizeof(UINT64));
     if (Error == ERROR_SUCCESS && id != NULL)
@@ -864,33 +658,78 @@ FwpmProviderContextGetByKey2(
 
 static
 DWORD
+WfpExpandFilter(
+    _In_reads_bytes_(Available) const WFP_FILTER_RESULT *Result,
+    _In_ ULONG Available,
+    _Out_opt_ FWPM_FILTER0 *Copy,
+    _Out_ PULONG Size)
+{
+    const ULONG Header = FIELD_OFFSET(WFP_FILTER_RESULT, Filter);
+    ULONG Workspace, Length;
+    PWFP_FILTER_RESULT Local;
+    FWPM_FILTER_CONDITION0 *Conditions;
+
+    if (Available < Header || Result->Size < Header || Result->Size > Available ||
+        Result->Size % sizeof(UINT64))
+        return ERROR_INVALID_DATA;
+    Length = Result->Size - Header;
+    if (!WfpFilterWorkspace(&Result->Filter, Length, &Workspace))
+        return ERROR_INVALID_DATA;
+    if ((UINT64)sizeof(*Copy) + Workspace + Result->Size > MAXULONG)
+        return ERROR_ARITHMETIC_OVERFLOW;
+    *Size = sizeof(*Copy) + Workspace + Result->Size;
+    if (!Copy)
+        return ERROR_SUCCESS;
+
+    Conditions = Workspace ? (FWPM_FILTER_CONDITION0 *)(Copy + 1) : NULL;
+    Local = (PWFP_FILTER_RESULT)((PUCHAR)(Copy + 1) + Workspace);
+    CopyMemory(Local, Result, Result->Size);
+    if (!NT_SUCCESS(WfpDecodeFilter(&Local->Filter, Length, Conditions, Copy)))
+        return ERROR_INVALID_DATA;
+    Copy->filterId = Local->Id;
+    Copy->effectiveWeight.type = FWP_UINT64;
+    Copy->effectiveWeight.uint64 = &Local->EffectiveWeight;
+    return ERROR_SUCCESS;
+}
+
+static
+DWORD
 WfpGetFilter(
     _In_ HANDLE EngineHandle,
     _In_ const WFP_IOCTL_FILTER_QUERY *Query,
     _Outptr_ FWPM_FILTER0 **Filter)
 {
+    const ULONG Header = FIELD_OFFSET(WFP_IOCTL_BLOCK, Data);
     PWFP_IOCTL_BLOCK Block;
+    PWFP_FILTER_RESULT Result;
     FWPM_FILTER0 *Copy;
     ULONG Size;
     DWORD Error;
 
     Error = WfpQueryBlock(EngineHandle, IOCTL_WFP_FILTER_GET, (PVOID)Query, sizeof(*Query), &Block);
-    if (Error != ERROR_SUCCESS)
-    {
+    if (Error)
         return Error;
-    }
-    Size = Block->Size - FIELD_OFFSET(WFP_IOCTL_BLOCK, Data);
-    Copy = Block->Count == 1 ? HeapAlloc(GetProcessHeap(), 0, Size) : NULL;
-    if (Copy == NULL)
+    Result = (PWFP_FILTER_RESULT)Block->Data;
+    Error = Block->Count == 1 && Block->Size >= Header ?
+            WfpExpandFilter(Result, Block->Size - Header, NULL, &Size) : ERROR_INVALID_DATA;
+    if (!Error)
     {
-        HeapFree(GetProcessHeap(), 0, Block);
-        return ERROR_NOT_ENOUGH_MEMORY;
+        Copy = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
+        if (!Copy)
+        {
+            Error = ERROR_NOT_ENOUGH_MEMORY;
+        }
+        else
+        {
+            Error = WfpExpandFilter(Result, Block->Size - Header, Copy, &Size);
+            if (Error)
+                HeapFree(GetProcessHeap(), 0, Copy);
+            else
+                *Filter = Copy;
+        }
     }
-    CopyMemory(Copy, Block->Data, Size);
     HeapFree(GetProcessHeap(), 0, Block);
-    WfpRelocateFilter(Copy, (PUCHAR)Copy, 0, (ULONG_PTR)Copy);
-    *Filter = Copy;
-    return ERROR_SUCCESS;
+    return Error;
 }
 
 DWORD
@@ -939,11 +778,38 @@ FwpmFilterCreateEnumHandle0(
     _In_opt_ const FWPM_FILTER_ENUM_TEMPLATE0 *enumTemplate,
     _Out_ HANDLE *enumHandle)
 {
-    UNREFERENCED_PARAMETER(engineHandle);
-    UNREFERENCED_PARAMETER(enumTemplate);
+    WFP_IOCTL_FILTER_TEMPLATE Input = { 0 };
+    ULONG Id;
+    DWORD Error;
 
+    if (!enumHandle)
+        return ERROR_INVALID_PARAMETER;
     *enumHandle = NULL;
-    return RPC_S_CANNOT_SUPPORT;
+    if (enumTemplate)
+    {
+        if (enumTemplate->providerContextTemplate || enumTemplate->numFilterConditions ||
+            (enumTemplate->flags & (FWP_FILTER_ENUM_FLAG_SORTED | FWP_FILTER_ENUM_FLAG_BEST_TERMINATING_MATCH)))
+            return RPC_S_CANNOT_SUPPORT;
+        if (enumTemplate->providerKey)
+        {
+            Input.HasProvider = TRUE;
+            Input.Provider = *enumTemplate->providerKey;
+        }
+        if (enumTemplate->calloutKey)
+        {
+            Input.HasCallout = TRUE;
+            Input.Callout = *enumTemplate->calloutKey;
+        }
+        Input.Layer = enumTemplate->layerKey;
+        Input.ActionMask = enumTemplate->actionMask;
+        Input.Type = enumTemplate->enumType;
+        Input.Flags = enumTemplate->flags;
+    }
+
+    Error = WfpControl(engineHandle, IOCTL_WFP_FILTER_ENUM_CREATE, &Input, enumTemplate ? sizeof(Input) : 0, &Id, sizeof(Id));
+    if (!Error)
+        *enumHandle = ULongToHandle(Id);
+    return Error;
 }
 
 DWORD
@@ -952,10 +818,67 @@ FwpmFilterDestroyEnumHandle0(
     _In_ HANDLE engineHandle,
     _Inout_ HANDLE enumHandle)
 {
-    UNREFERENCED_PARAMETER(engineHandle);
-    UNREFERENCED_PARAMETER(enumHandle);
+    ULONG Id = HandleToULong(enumHandle);
 
-    return RPC_S_CANNOT_SUPPORT;
+    if (!Id || ULongToHandle(Id) != enumHandle)
+        return ERROR_INVALID_HANDLE;
+    return WfpControl(engineHandle, IOCTL_WFP_FILTER_ENUM_DESTROY, &Id, sizeof(Id), NULL, 0);
+}
+
+static
+DWORD
+WfpExpandFilterPage(
+    _In_ const WFP_IOCTL_BLOCK *Block,
+    _Out_ FWPM_FILTER0 ***Entries)
+{
+    const ULONG Header = FIELD_OFFSET(WFP_IOCTL_BLOCK, Data);
+    const WFP_FILTER_RESULT *Result;
+    const UCHAR *Data = (const UCHAR *)Block->Data;
+    FWPM_FILTER0 **Array;
+    ULONG Size, Index, Offset = 0, Start, Total, Remaining;
+    DWORD Error;
+
+    if (Block->Size < Header || Block->Count > (MAXULONG - (sizeof(UINT64) - 1)) / sizeof(*Array))
+        return ERROR_INVALID_DATA;
+    Remaining = Block->Size - Header;
+    Start = (Block->Count * sizeof(*Array) + sizeof(UINT64) - 1) & ~(sizeof(UINT64) - 1);
+    Total = Start;
+    for (Index = 0; Index < Block->Count; Index++)
+    {
+        Result = (const WFP_FILTER_RESULT *)(Data + Offset);
+        Error = WfpExpandFilter(Result, Remaining, NULL, &Size);
+        if (Error)
+            return Error;
+        if (Size > MAXULONG - Total)
+            return ERROR_ARITHMETIC_OVERFLOW;
+        Total += Size;
+        Offset += Result->Size;
+        Remaining -= Result->Size;
+    }
+    if (Remaining)
+        return ERROR_INVALID_DATA;
+    if (!Block->Count)
+        return ERROR_SUCCESS;
+
+    Array = (FWPM_FILTER0 **)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Total);
+    if (!Array)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Offset = 0;
+    for (Index = 0; Index < Block->Count; Index++)
+    {
+        Array[Index] = (FWPM_FILTER0 *)((PUCHAR)Array + Start);
+        Result = (const WFP_FILTER_RESULT *)(Data + Offset);
+        Error = WfpExpandFilter(Result, Block->Size - Header - Offset, Array[Index], &Size);
+        if (Error)
+        {
+            HeapFree(GetProcessHeap(), 0, Array);
+            return Error;
+        }
+        Start += Size;
+        Offset += Result->Size;
+    }
+    *Entries = Array;
+    return ERROR_SUCCESS;
 }
 
 DWORD
@@ -967,13 +890,26 @@ FwpmFilterEnum0(
     _Outptr_ FWPM_FILTER0 ***entries,
     _Out_ UINT32 *numEntriesReturned)
 {
-    UNREFERENCED_PARAMETER(engineHandle);
-    UNREFERENCED_PARAMETER(enumHandle);
-    UNREFERENCED_PARAMETER(numEntriesRequested);
+    WFP_IOCTL_ENUM_PAGE Page;
+    PWFP_IOCTL_BLOCK Block;
+    DWORD Error;
 
+    if (!entries || !numEntriesReturned)
+        return ERROR_INVALID_PARAMETER;
     *entries = NULL;
     *numEntriesReturned = 0;
-    return RPC_S_CANNOT_SUPPORT;
+    Page.Id = HandleToULong(enumHandle);
+    if (!Page.Id || ULongToHandle(Page.Id) != enumHandle)
+        return ERROR_INVALID_HANDLE;
+    Page.Requested = numEntriesRequested;
+    Error = WfpQueryBlock(engineHandle, IOCTL_WFP_FILTER_ENUM_PAGE, &Page, sizeof(Page), &Block);
+    if (Error)
+        return Error;
+    Error = Block->Count <= numEntriesRequested ? WfpExpandFilterPage(Block, entries) : ERROR_INVALID_DATA;
+    if (!Error)
+        *numEntriesReturned = Block->Count;
+    HeapFree(GetProcessHeap(), 0, Block);
+    return Error;
 }
 
 DWORD
