@@ -11,6 +11,7 @@
 #include <wchar.h>
 
 #include <libernt/lntcmd.h>
+#include <winnls.h>
 
 #include "resource.h"
 
@@ -392,6 +393,7 @@ wmain(int argc, WCHAR **argv)
     PCWSTR Typed;
     BOOL Help;
 
+    CmdSetOutputCodePage(CP_ACP);
     State = calloc(1, sizeof(*State));
     if (!State)
     {
