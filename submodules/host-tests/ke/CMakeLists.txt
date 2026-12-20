@@ -16,6 +16,7 @@ host_c_test(NAME ke.group_affinity_index SOURCE t_group_affinity_index.c COMPONE
 host_c_test(NAME ke.process_flags SOURCE t_process_flags.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.service_tables SOURCE t_service_tables.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.compact_service_table SOURCE t_compact_service_table.c COMPONENT ntoskrnl)
+host_c_test(NAME io.load_driver_name SOURCE t_load_driver_name.c COMPONENT ntoskrnl)
 host_c_test(NAME ps.win32_callouts SOURCE t_win32_callouts.c COMPONENT ntoskrnl)
 host_c_test(NAME po.power_action_callout SOURCE t_power_action_callout.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.pnp_stack_drivers SOURCE t_pnp_stack_drivers.c COMPONENT ntoskrnl)
