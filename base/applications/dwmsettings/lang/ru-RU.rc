@@ -1,8 +1,5 @@
-/*
- * PROJECT:     LiberNT dwmsettings
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Russian (Russia) resource file
- * COPYRIGHT:   Copyright 2026 Armen Mkrtchyan <mkrtchyanarmen200@gmail.com>
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-FileCopyrightText: 2026 Armen Mkrtchyan <mkrtchyanarmen200@gmail.com>
  */
 
 LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
