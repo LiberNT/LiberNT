@@ -8,7 +8,7 @@
 @ stdcall AnyPopup()
 @ stdcall AppendMenuA(long long long ptr)
 @ stdcall AppendMenuW(long long long ptr)
-@ stdcall ApplyWindowAction(ptr ptr)
+@ stdcall ApplyWindowAction(ptr ptr) NtUserApplyWindowAction
 @ stdcall AreDpiAwarenessContextsEqual(long long)
 @ stdcall ArrangeIconicWindows(long) NtUserArrangeIconicWindows
 @ stdcall AttachThreadInput(long long long) NtUserAttachThreadInput
@@ -74,7 +74,7 @@
 @ stdcall CloseWindowStation(long) NtUserCloseWindowStation
 @ stdcall ConsoleControl(long ptr long)
 @ stdcall ConvertPrimaryPointerToMouseDrag()
-@ stdcall ConvertToInterceptWindow(ptr)
+@ stdcall ConvertToInterceptWindow(ptr) NtUserConvertToInterceptWindow
 @ stdcall CopyAcceleratorTableA(long ptr long)
 @ stdcall CopyAcceleratorTableW(long ptr long) NtUserCopyAcceleratorTable
 @ stdcall CopyIcon(long)
@@ -205,7 +205,7 @@
 @ stdcall EndMenu() NtUserEndMenu
 @ stdcall EndPaint(long ptr) NtUserEndPaint
 @ stdcall EndTask(ptr ptr ptr)
-@ stdcall EnterMoveSizeLoop(ptr ptr ptr ptr)
+@ stdcall EnterMoveSizeLoop(ptr int64 long) NtUserEnterMoveSizeLoop
 @ stdcall EnumChildWindows(long ptr long)
 @ stdcall EnumClipboardFormats(long) NtUserEnumClipboardFormats
 @ stdcall EnumDesktopsA(ptr ptr long)
@@ -486,7 +486,7 @@
 @ stdcall IsIconic(long)
 @ stdcall IsImmersiveProcess(ptr)
 @ stdcall IsInDesktopWindowBand(ptr)
-@ stdcall IsInterceptWindow(ptr ptr)
+@ stdcall IsInterceptWindow(ptr ptr) NtUserIsInterceptWindow
 @ stdcall IsMenu(long)
 @ stdcall IsMouseInPointerEnabled() NtUserIsMouseInPointerEnabled
 @ stdcall IsProcessDPIAware()
@@ -598,7 +598,7 @@
 @ stdcall RegisterClassW(ptr)
 @ stdcall RegisterClipboardFormatA(str)
 @ stdcall RegisterClipboardFormatW(wstr)
-@ stdcall RegisterCloakedNotification(ptr ptr)
+@ stdcall RegisterCloakedNotification(ptr long) NtUserRegisterCloakedNotification
 @ stdcall RegisterDeviceNotificationA(long ptr long)
 @ stdcall RegisterDeviceNotificationW(long ptr long)
 @ stdcall RegisterForTooltipDismissNotification(ptr long) NtUserRegisterForTooltipDismissNotification
