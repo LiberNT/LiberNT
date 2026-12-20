@@ -76,6 +76,7 @@ extern void func_GetTextFace(void);
 extern void func_GetTextMetrics(void);
 extern void func_LPtoDP(void);
 extern void func_LongFamilyName(void);
+extern void func_MarlettGlyphs(void);
 extern void func_MaskBlt(void);
 extern void func_NtGdiAddFontResource(void);
 extern void func_OffsetClipRgn(void);
@@ -195,6 +196,7 @@ const struct test winetest_testlist[] =
     { "GetTextFace", func_GetTextFace },
     { "LPtoDP", func_LPtoDP },
     { "LongFamilyName", func_LongFamilyName },
+    { "MarlettGlyphs", func_MarlettGlyphs },
     { "MaskBlt", func_MaskBlt },
     { "NtGdiAddFontResource", func_NtGdiAddFontResource},
     { "OffsetClipRgn", func_OffsetClipRgn },

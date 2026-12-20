@@ -75,6 +75,7 @@ list(APPEND SOURCE
     GetTextMetrics.c
     LongFamilyName.c
     LPtoDP.c
+    MarlettGlyphs.c
     MaskBlt.c
     NtGdiAddFontResource.c
     OffsetClipRgn.c
