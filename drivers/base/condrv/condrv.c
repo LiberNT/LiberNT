@@ -2432,6 +2432,10 @@ CdConsoleIoctl(
             return CdGetProcessList(Console, Irp->AssociatedIrp.SystemBuffer, OutLength,
                                     &Irp->IoStatus.Information);
 
+        case IOCTL_CONDRV_WRITE_CONSOLE:
+        case IOCTL_CONDRV_WRITE_FILE:
+            return STATUS_INVALID_HANDLE;
+
         default:
         {
             NTSTATUS Status;
@@ -5132,6 +5136,11 @@ CdFastIoDeviceControl(
             else if (IoControlCode == IOCTL_CONDRV_GET_PROCESS_LIST)
             {
                 Status = CdGetProcessList(Console, Request->OutBuffer, OutputBufferLength, &Information);
+                Console = NULL;
+            }
+            else if (IoControlCode == IOCTL_CONDRV_WRITE_CONSOLE || IoControlCode == IOCTL_CONDRV_WRITE_FILE)
+            {
+                Status = STATUS_INVALID_HANDLE;
                 Console = NULL;
             }
         }

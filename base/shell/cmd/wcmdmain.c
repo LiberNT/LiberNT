@@ -30,7 +30,7 @@
 #include "wcmd.h"
 #include "shellapi.h"
 #include "wine/debug.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <libernt/buildno.h>
 #include <libernt/version.h>
 #endif
@@ -63,7 +63,7 @@ int errorlevel;
 WCHAR quals[MAXSTRING], param1[MAXSTRING], param2[MAXSTRING];
 FOR_CONTEXT *forloopcontext; /* The 'for' loop context */
 BOOL delayedsubst = FALSE; /* The current delayed substitution setting */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL extensions = TRUE;
 #endif
 
@@ -82,7 +82,7 @@ static int line_count;
 static int max_height;
 
 static HANDLE control_c_event;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static volatile LONG at_prompt;
 #endif
 
@@ -334,7 +334,7 @@ static void update_input_buffer(WCHAR *inputBuffer, const DWORD inputBufferLengt
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static int __cdecl compare_entries(const void *first, const void *second)
 {
     return _wcsicmp(((const WIN32_FIND_DATAW *)first)->cFileName, ((const WIN32_FIND_DATAW *)second)->cFileName);
@@ -555,7 +555,7 @@ BOOL WCMD_read_console(const HANDLE hInput, WCHAR *inputBuffer, const DWORD inpu
     BOOL done = FALSE;
     BOOL ret = FALSE;
     int maxLen = 0;  /* Track maximum length in case user fetches a long string from a previous iteration in history. */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL listed = FALSE;
 #endif
 
@@ -598,14 +598,14 @@ BOOL WCMD_read_console(const HANDLE hInput, WCHAR *inputBuffer, const DWORD inpu
         inputControl.dwControlKeyState = 0;
 
         /* Allow room for NULL terminator. inputBufferLength is at least 1 due to check above. */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         SetLastError(NO_ERROR);
 #endif
         ret = ReadConsoleW(hInput, inputBuffer, inputBufferLength - 1, numRead, &inputControl);
         if (!ret) {
             break;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!*numRead && GetLastError() == ERROR_OPERATION_ABORTED && ReadAcquire(&at_prompt))
         {
             /* Ctrl+C abandoned the typed line: leave it on screen and start the next prompt below it */
@@ -651,7 +651,7 @@ BOOL WCMD_read_console(const HANDLE hInput, WCHAR *inputBuffer, const DWORD inpu
 
                 free_directory_entry_list(&sc);
                 build_directory_entry_list(&sc);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!sc.is_dir_search && is_command_position(inputBuffer, sc.search_pos))
                     add_command_entries(&sc);
                 if (sc.entry_count > 1)
@@ -660,7 +660,7 @@ BOOL WCMD_read_console(const HANDLE hInput, WCHAR *inputBuffer, const DWORD inpu
 #endif
             }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (sc.entry_count > 1 && !listed) {
                 WCHAR *before = xstrdupW(inputBuffer);
                 int typed, prefix;
@@ -1101,7 +1101,7 @@ static void WCMD_show_prompt(void)
 	  *q++ = '(';
 	  break;
 	case 'D':
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	  WCMD_format_date(q, MAX_PATH - (q - out_string));
 #else
 	  GetDateFormatW(LOCALE_USER_DEFAULT, DATE_SHORTDATE, NULL, NULL, q, MAX_PATH - (q - out_string));
@@ -1145,7 +1145,7 @@ static void WCMD_show_prompt(void)
 	  *q++ = ' ';
 	  break;
 	case 'T':
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	  WCMD_format_time(q, MAX_PATH - (q - out_string));
 #else
 	  GetTimeFormatW(LOCALE_USER_DEFAULT, 0, NULL, NULL, q, MAX_PATH);
@@ -1303,7 +1303,7 @@ static WCHAR *WCMD_expand_envvar(WCHAR *start)
 
     /* env variables (when set) have priority over magic env variables */
     len = GetEnvironmentVariableW(thisVar, thisVarContents, ARRAY_SIZE(thisVarContents));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!len && extensions)
 #else
     if (!len)
@@ -1312,14 +1312,14 @@ static WCHAR *WCMD_expand_envvar(WCHAR *start)
         if (CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE | SORT_STRINGSORT, thisVar, -1, L"ERRORLEVEL", -1) == CSTR_EQUAL)
             len = wsprintfW(thisVarContents, L"%d", errorlevel);
         else if (CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE | SORT_STRINGSORT, thisVar, -1, L"DATE", -1) == CSTR_EQUAL)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             len = WCMD_format_date(thisVarContents, ARRAY_SIZE(thisVarContents)) ? lstrlenW(thisVarContents) : 0;
 #else
             len = GetDateFormatW(LOCALE_USER_DEFAULT, DATE_SHORTDATE, NULL,
                                  NULL, thisVarContents, ARRAY_SIZE(thisVarContents));
 #endif
         else if (CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE | SORT_STRINGSORT, thisVar, -1, L"TIME", -1) == CSTR_EQUAL)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             len = WCMD_format_time(thisVarContents, ARRAY_SIZE(thisVarContents)) ? lstrlenW(thisVarContents) : 0;
 #else
             len = GetTimeFormatW(LOCALE_USER_DEFAULT, TIME_NOSECONDS, NULL,
@@ -1471,7 +1471,7 @@ static void handleExpansion(WCHAR *cmd, BOOL atExecute) {
   WCHAR *delayedp = NULL;
   WCHAR  startchar = '%';
   WCHAR *normalp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   BOOL carets = delayed && wcschr(cmd, L'!') != NULL;
   WCHAR *caretp = NULL;
 #endif
@@ -1489,18 +1489,18 @@ static void handleExpansion(WCHAR *cmd, BOOL atExecute) {
     /* Find the next environment variable delimiter */
     normalp = wcschr(p, '%');
     if (delayed) delayedp = wcschr(p, '!');
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (carets) caretp = wcschr(p, L'^');
 #endif
     if (!normalp) p = delayedp;
     else if (!delayedp) p = normalp;
     else p = min(p,delayedp);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (caretp && (!p || caretp < p)) p = caretp;
 #endif
     if (!p) break;
     startchar = *p;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (startchar == L'^')
     {
         WCMD_strsubstW(p, p + 1, NULL, 0);
@@ -1535,7 +1535,7 @@ static void handleExpansion(WCHAR *cmd, BOOL atExecute) {
       if (startOfParms != NULL) {
         startOfParms += lstrlenW(thisParm);
         while (*startOfParms==' ' || *startOfParms == '\t') startOfParms++;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             int len = lstrlenW(startOfParms);
 
@@ -1847,7 +1847,7 @@ static BOOL if_condition_parse(WCHAR *start, WCHAR **end, CMD_IF_CONDITION *cond
     /* /I is the only option supported */
     if (!wcsicmp(param_copy, L"/I"))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (cond) wcscpy(cond->case_option, param_copy);
 #endif
         param_copy = WCMD_parameter(start, narg++, &param_start, TRUE, FALSE);
@@ -1855,7 +1855,7 @@ static BOOL if_condition_parse(WCHAR *start, WCHAR **end, CMD_IF_CONDITION *cond
     }
     if (!wcsicmp(param_copy, L"NOT"))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (cond) wcscpy(cond->negation, param_copy);
 #endif
         param_copy = WCMD_parameter(start, narg++, &param_start, TRUE, FALSE);
@@ -1863,7 +1863,7 @@ static BOOL if_condition_parse(WCHAR *start, WCHAR **end, CMD_IF_CONDITION *cond
     }
     if (!wcsicmp(param_copy, L"errorlevel"))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (cond) wcscpy(cond->unary, param_copy);
 #endif
         param_copy = WCMD_parameter(start, narg++, &param_start, TRUE, FALSE);
@@ -1872,7 +1872,7 @@ static BOOL if_condition_parse(WCHAR *start, WCHAR **end, CMD_IF_CONDITION *cond
     }
     else if (!wcsicmp(param_copy, L"exist"))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (cond) wcscpy(cond->unary, param_copy);
 #endif
         param_copy = WCMD_parameter(start, narg++, &param_start, FALSE, FALSE);
@@ -1881,7 +1881,7 @@ static BOOL if_condition_parse(WCHAR *start, WCHAR **end, CMD_IF_CONDITION *cond
     }
     else if (!wcsicmp(param_copy, L"defined"))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (cond) wcscpy(cond->unary, param_copy);
 #endif
         param_copy = WCMD_parameter(start, narg++, &param_start, TRUE, FALSE);
@@ -2155,7 +2155,7 @@ static RETURN_CODE spawn_external_full_path(const WCHAR *file, WCHAR *full_cmdli
     {
         SHELLEXECUTEINFOW sei = {.cbSize = sizeof(sei)};
         WCHAR *args;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         WCHAR *start;
         const WCHAR *program = WCMD_parameter(full_cmdline, 0, &start, TRUE, TRUE);
 
@@ -2209,7 +2209,7 @@ static RETURN_CODE run_external_full_path(const WCHAR *file, WCHAR *full_cmdline
     return errorlevel;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL prompt_mode;
 
 static RETURN_CODE run_external_with_title(const WCHAR *file, WCHAR *full_cmdline)
@@ -2326,7 +2326,7 @@ static BOOL search_in_pathext(WCHAR *path)
                     !last[cached_pathext[i].length])
                     efound = i;
         } while (FindNextFileW(h, &find));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         FindClose(h);
 #else
         CloseHandle(h);
@@ -2522,6 +2522,30 @@ static void pop_std_redirections(HANDLE saved[3])
     }
 }
 
+static BOOL undo_std_redirections(HANDLE saved[3])
+{
+    DWORD error = GetLastError();
+
+    pop_std_redirections(saved);
+    SetLastError(error);
+    return FALSE;
+}
+
+static void print_redirection_error(void)
+{
+    LPWSTR message;
+    DWORD error_code = GetLastError();
+
+    if (!FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                        NULL, error_code, 0, (LPWSTR)&message, 0, NULL))
+    {
+        WINE_FIXME("Cannot display message for error %ld, status %ld\n", error_code, GetLastError());
+        return;
+    }
+    WCMD_output_unbuffered(message, -1, GetStdHandle(STD_ERROR_HANDLE));
+    LocalFree(message);
+}
+
 static BOOL push_std_redirections(CMD_REDIRECTION *redir, HANDLE saved[3])
 {
     static SECURITY_ATTRIBUTES sa = {.nLength = sizeof(sa), .lpSecurityDescriptor = NULL, .bInheritHandle = TRUE};
@@ -2544,12 +2568,12 @@ static BOOL push_std_redirections(CMD_REDIRECTION *redir, HANDLE saved[3])
         case REDIR_READ_FROM:
             wcscpy(expanded_filename, redir->file);
             handleExpansion(expanded_filename, TRUE);
-            h = CreateFileW(expanded_filename, GENERIC_READ, FILE_SHARE_READ,
+            h = CreateFileW(expanded_filename, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                             &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
             if (h == INVALID_HANDLE_VALUE)
             {
                 WARN("Failed to open (%ls)\n", expanded_filename);
-                return FALSE;
+                return undo_std_redirections(saved);
             }
             TRACE("Open (%ls) => %p\n", expanded_filename, h);
             break;
@@ -2559,12 +2583,12 @@ static BOOL push_std_redirections(CMD_REDIRECTION *redir, HANDLE saved[3])
                 DWORD disposition = redir->kind == REDIR_WRITE_TO ? CREATE_ALWAYS : OPEN_ALWAYS;
                 wcscpy(expanded_filename, redir->file);
                 handleExpansion(expanded_filename, TRUE);
-                h = CreateFileW(expanded_filename, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                h = CreateFileW(expanded_filename, GENERIC_WRITE, FILE_SHARE_READ,
                                 &sa, disposition, FILE_ATTRIBUTE_NORMAL, NULL);
                 if (h == INVALID_HANDLE_VALUE)
                 {
                     WARN("Failed to open (%ls)\n", expanded_filename);
-                    return FALSE;
+                    return undo_std_redirections(saved);
                 }
                 TRACE("Open %u (%ls) => %p\n", redir->fd, expanded_filename, h);
                 if (SetFilePointer(h, 0, NULL, FILE_END) == INVALID_SET_FILE_POINTER)
@@ -2575,7 +2599,7 @@ static BOOL push_std_redirections(CMD_REDIRECTION *redir, HANDLE saved[3])
             if (redir->clone > 2 || redir->clone == redir->fd)
             {
                 WARN("Can't duplicate %d from %d\n", redir->fd, redir->clone);
-                return FALSE;
+                return undo_std_redirections(saved);
             }
             if (!DuplicateHandle(GetCurrentProcess(),
                                  GetStdHandle(std_index[redir->clone]),
@@ -2584,7 +2608,7 @@ static BOOL push_std_redirections(CMD_REDIRECTION *redir, HANDLE saved[3])
                                  0, TRUE, DUPLICATE_SAME_ACCESS))
             {
                 WARN("Duplicating handle failed with gle %ld\n", GetLastError());
-                return FALSE;
+                return undo_std_redirections(saved);
             }
             break;
         }
@@ -2631,7 +2655,7 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
         return_code = WCMD_copy(parms_start);
         break;
     case WCMD_DATE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return_code = WCMD_setshow_date(parms_start);
 #else
         return_code = WCMD_setshow_date();
@@ -2675,7 +2699,7 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
     case WCMD_REM:
         return_code = NO_ERROR;
         break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case WCMD_BREAK:
         return_code = NO_ERROR;
         break;
@@ -2704,7 +2728,7 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
         return_code = WCMD_start(parms_start);
         break;
     case WCMD_TIME:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return_code = WCMD_setshow_time(parms_start);
 #else
         return_code = WCMD_setshow_time();
@@ -2790,7 +2814,7 @@ static RETURN_CODE execute_single_command(const WCHAR *command)
     return_code = search_command(cmd, &sc, TRUE);
     if (return_code != NO_ERROR && sc.cmd_index == WCMD_EXIT + 1)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         WCHAR *file_part = sc.has_path ? wcsrchr(sc.path, L'\\') : NULL;
         DWORD attributes = INVALID_FILE_ATTRIBUTES;
 
@@ -2815,7 +2839,7 @@ static RETURN_CODE execute_single_command(const WCHAR *command)
          * does not seem to have any associated constant definition
          */
         errorlevel = RETURN_CODE_CANT_LAUNCH;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         }
 #endif
         return_code = ERROR_INVALID_FUNCTION;
@@ -2847,7 +2871,7 @@ static RETURN_CODE execute_single_command(const WCHAR *command)
                 }
             }
             else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 return_code = run_external_with_title(sc.path, cmd);
 #else
                 return_code = run_external_full_path(sc.path, cmd);
@@ -3315,7 +3339,7 @@ static BOOL node_builder_parse(struct node_builder *builder, unsigned precedence
             {
                 node_builder_consume(builder);
                 ERROR_IF(!node_builder_parse(builder, token_get_precedence(tkn), &right));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 ERROR_IF(!right);
 #endif
                 left = node_create_binary(CMD_ONSUCCESS, left, right);
@@ -3327,7 +3351,7 @@ static BOOL node_builder_parse(struct node_builder *builder, unsigned precedence
             {
                 node_builder_consume(builder);
                 ERROR_IF(!node_builder_parse(builder, token_get_precedence(tkn), &right));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 ERROR_IF(!right);
 #endif
                 left = node_create_binary(CMD_PIPE, left, right);
@@ -3339,7 +3363,7 @@ static BOOL node_builder_parse(struct node_builder *builder, unsigned precedence
             {
                 node_builder_consume(builder);
                 ERROR_IF(!node_builder_parse(builder, token_get_precedence(tkn), &right));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 ERROR_IF(!right);
 #endif
                 left = node_create_binary(CMD_ONFAILURE, left, right);
@@ -3361,7 +3385,7 @@ static BOOL node_builder_parse(struct node_builder *builder, unsigned precedence
                 CMD_IF_CONDITION cond;
                 CMD_NODE *then_block;
                 CMD_NODE *else_block;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 const WCHAR *keyword = pmt.none;
 #endif
 
@@ -3376,7 +3400,7 @@ static BOOL node_builder_parse(struct node_builder *builder, unsigned precedence
                     break;
                 }
                 ERROR_IF(!if_condition_parse(pmt.command, &end, &cond));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 cond.keyword = keyword;
 #endif
                 free(pmt.command);
@@ -3386,7 +3410,7 @@ static BOOL node_builder_parse(struct node_builder *builder, unsigned precedence
                     if_condition_dispose(&cond);
                     ERROR_IF(TRUE);
                 }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 tkn = node_builder_peek_next_token(builder, &pmt);
                 cond.else_keyword = tkn == TKN_ELSE ? pmt.none : NULL;
 #else
@@ -3455,7 +3479,7 @@ static BOOL node_builder_parse(struct node_builder *builder, unsigned precedence
             break;
         case TKN_REDIRECTION:
             ERROR_IF(left && (left->op == CMD_IF || left->op == CMD_FOR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             ERROR_IF(pmt.redirection->kind != REDIR_WRITE_CLONE && !pmt.redirection->file[0]);
 #endif
             redirection_list_append(left ? &left->redirects : &redir, pmt.redirection);
@@ -3656,7 +3680,7 @@ static WCHAR *fetch_next_line(BOOL first_line, WCHAR* buffer)
 
     if (!context) /* interactive mode */
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         InterlockedExchange(&at_prompt, TRUE);
 #endif
         /* native does is this way... not symmetrical wrt. echo_mode */
@@ -3725,7 +3749,7 @@ struct rebuild_flags
 {
     unsigned in_echo : 1,
              depth;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     unsigned show_noecho : 1,
              noecho_shown : 1;
 #endif
@@ -3821,7 +3845,7 @@ static BOOL rebuild_append_all_redirections(struct command_rebuild *rb, const CM
 
 static BOOL rebuild_append_command(struct command_rebuild *rb, const CMD_NODE *node, struct rebuild_flags rbflags);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL rebuild_command_has_arguments(const WCHAR *command)
 {
     BOOL in_quotes = FALSE;
@@ -3867,7 +3891,7 @@ static BOOL rebuild_command_binary(struct command_rebuild *rb, const CMD_NODE *n
     default: return FALSE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (rbflags.in_echo)
     {
         new_rbflags.depth = rbflags.depth;
@@ -3897,7 +3921,7 @@ static BOOL rebuild_command_if(struct command_rebuild *rb, const CMD_NODE *node,
     struct rebuild_flags new_rbflags = {.depth = rbflags.depth + 1, .in_echo = rbflags.in_echo};
     BOOL ret;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (rbflags.in_echo)
         new_rbflags.depth = rbflags.depth;
     ret = rebuild_append(rb, node->condition.keyword ? node->condition.keyword : L"if") &&
@@ -3931,7 +3955,7 @@ static BOOL rebuild_command_if(struct command_rebuild *rb, const CMD_NODE *node,
     }
     if (unop)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ret = ret && rebuild_append(rb, node->condition.unary) && rebuild_append(rb, L" ");
 #else
         ret = ret && rebuild_append(rb, unop);
@@ -3947,7 +3971,7 @@ static BOOL rebuild_command_if(struct command_rebuild *rb, const CMD_NODE *node,
     else
         return FALSE;
     ret = ret && rebuild_append(rb, L" ");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (node->else_block && rbflags.in_echo)
     {
         ret = ret && rebuild_append_command(rb, node->then_block, new_rbflags);
@@ -4041,7 +4065,7 @@ static BOOL rebuild_command_for(struct command_rebuild *rb, const CMD_NODE *node
         break;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     new_rflags.show_noecho = 1;
     if (rbflags.in_echo)
         new_rflags.depth = rbflags.depth;
@@ -4051,7 +4075,7 @@ static BOOL rebuild_command_for(struct command_rebuild *rb, const CMD_NODE *node
         rebuild_expand_and_append(rb, for_ctrl->set, rbflags.depth == 0) &&
         rebuild_append(rb, L") do ") &&
         rebuild_append_command(rb, node->do_block, new_rflags);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ret && node->do_block->op == CMD_SINGLE && !rbflags.in_echo)
 #else
     if (ret && node->do_block->op == CMD_SINGLE)
@@ -4066,7 +4090,7 @@ static BOOL rebuild_append_command(struct command_rebuild *rb, const CMD_NODE *n
 
     if (!node->do_echo)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (rbflags.in_echo && !rbflags.show_noecho) return TRUE;
         if (!rbflags.noecho_shown && !rebuild_append(rb, L"@")) return FALSE;
 #else
@@ -4078,7 +4102,7 @@ static BOOL rebuild_append_command(struct command_rebuild *rb, const CMD_NODE *n
     {
     case CMD_SINGLE:
         ret = rebuild_expand_and_append(rb, node->command, rbflags.depth == 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (rbflags.in_echo && rebuild_command_has_arguments(node->command))
             rebuild_append(rb, L" ");
 #else
@@ -4105,11 +4129,11 @@ static BOOL rebuild_append_command(struct command_rebuild *rb, const CMD_NODE *n
         break;
     case CMD_BLOCK:
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             unsigned depth = rbflags.depth;
 #endif
             struct rebuild_flags new_rbflags = {.depth = rbflags.depth = 1, .in_echo = rbflags.in_echo};
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (rbflags.in_echo)
             {
                 rbflags.depth = new_rbflags.depth = depth;
@@ -4129,7 +4153,7 @@ static BOOL rebuild_append_command(struct command_rebuild *rb, const CMD_NODE *n
         ret = FALSE;
     }
     ret = ret && rebuild_append_all_redirections(rb, node, rbflags.depth == 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (rbflags.in_echo && node->redirects)
         ret = ret && rebuild_append(rb, L" ");
 #endif
@@ -4137,7 +4161,7 @@ static BOOL rebuild_append_command(struct command_rebuild *rb, const CMD_NODE *n
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const WCHAR *lexer_keyword(const WCHAR *source, unsigned len)
 {
     static WCHAR keywords[32][5];
@@ -4234,7 +4258,7 @@ enum read_parse_line WCMD_ReadAndParseLine(CMD_NODE **output)
     static WCHAR    *extraSpace = NULL;  /* Deliberately never freed */
     struct node_builder builder;
     BOOL      ret;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const WCHAR *redirEnd = NULL, *redirStart;
     int       redirEndLen = 0;
 #endif
@@ -4273,7 +4297,7 @@ enum read_parse_line WCMD_ReadAndParseLine(CMD_NODE **output)
       /* If we have reached the end, add this command into the list
          Do not add command to list if escape char ^ was last */
       if (*curPos == L'\0') {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           redirEnd = NULL;
 #endif
           /* Add an entry to the command list */
@@ -4316,7 +4340,7 @@ enum read_parse_line WCMD_ReadAndParseLine(CMD_NODE **output)
            would take and skip parsing it here. */
         } else if (lexer_at_command_start(&builder) && WCMD_keyword_ws_found(L"if", curPos)) {
           WCHAR *command;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           union token_parameter if_pmt = {.none = (void *)lexer_keyword(curPos, 2)};
 
           node_builder_push_token_parameter(&builder, TKN_IF, if_pmt);
@@ -4343,7 +4367,7 @@ enum read_parse_line WCMD_ReadAndParseLine(CMD_NODE **output)
           }
           continue;
         } else if (WCMD_keyword_ws_found(L"else", curPos)) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           union token_parameter else_pmt = {.none = (void *)lexer_keyword(curPos, 4)};
 
           node_builder_push_token_parameter(&builder, TKN_ELSE, else_pmt);
@@ -4392,7 +4416,7 @@ enum read_parse_line WCMD_ReadAndParseLine(CMD_NODE **output)
       case L' ':
           /* If finishing off a redirect, add a whitespace delimiter */
           if (curCopyTo == curRedirs) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
               redirEnd = curPos;
               redirEndLen = curStringLen;
 #endif
@@ -4410,7 +4434,7 @@ enum read_parse_line WCMD_ReadAndParseLine(CMD_NODE **output)
           curCopyTo = curRedirs;
           curLen = &curRedirsLen;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           redirStart = lexer_is_redirection_handle_digit(extraSpace, curPos, curString, curStringLen) ? curPos - 1 : curPos;
 #endif
           /* A single-digit parameter before the operator is a handle number. */
@@ -4420,7 +4444,7 @@ enum read_parse_line WCMD_ReadAndParseLine(CMD_NODE **output)
               curString[curStringLen] = L'\0';
               curCopyTo[(*curLen)++] = curPos[-1];
           }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           if (redirEnd && redirEndLen <= curStringLen)
           {
               const WCHAR *ws = redirEnd;
@@ -4487,7 +4511,7 @@ enum read_parse_line WCMD_ReadAndParseLine(CMD_NODE **output)
           */
           if ((lexer_at_command_start(&builder) || node_builder_top(&builder, 0) == TKN_IN) &&
               lexer_white_space_only(curString, curStringLen)) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
               if (curRedirsLen)
               {
                   curStringLen = 0;
@@ -4855,7 +4879,7 @@ static RETURN_CODE for_control_execute_from_FILE(CMD_FOR_CONTROL *for_ctrl, FILE
     WCHAR buffer[MAXSTRING];
     int skip_count = for_ctrl->num_lines_to_skip;
     RETURN_CODE return_code = NO_ERROR;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     char bufferA[MAXSTRING];
     UINT code_page = GetConsoleOutputCP();
 
@@ -4864,7 +4888,7 @@ static RETURN_CODE for_control_execute_from_FILE(CMD_FOR_CONTROL *for_ctrl, FILE
 #endif
 
     /* Read line by line until end of file */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     while (!WCMD_is_break(return_code) && fgets(bufferA, ARRAY_SIZE(bufferA), input))
 #else
     while (!WCMD_is_break(return_code) && fgetws(buffer, ARRAY_SIZE(buffer), input))
@@ -4872,7 +4896,7 @@ static RETURN_CODE for_control_execute_from_FILE(CMD_FOR_CONTROL *for_ctrl, FILE
     {
         size_t len;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!MultiByteToWideChar(code_page, 0, bufferA, -1, buffer, ARRAY_SIZE(buffer)))
             buffer[0] = L'\0';
 #endif
@@ -4929,7 +4953,7 @@ static RETURN_CODE for_control_execute_fileset(CMD_FOR_CONTROL *for_ctrl, CMD_NO
         args++;
         wsprintfW(temp_cmd, L"CMD.EXE /C %s", args);
         TRACE("Reading output of '%s'\n", wine_dbgstr_w(temp_cmd));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         input = _wpopen(temp_cmd, L"rt");
 #else
         input = _wpopen(temp_cmd, L"rt,ccs=unicode");
@@ -4941,7 +4965,7 @@ static RETURN_CODE for_control_execute_fileset(CMD_FOR_CONTROL *for_ctrl, CMD_NO
             return errorlevel = ERROR_INVALID_FUNCTION; /* FOR loop aborts at first failure here */
         }
         return_code = for_control_execute_from_FILE(for_ctrl, input, node);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         _pclose(input);
 #else
         pclose(input);
@@ -4956,7 +4980,7 @@ static RETURN_CODE for_control_execute_fileset(CMD_FOR_CONTROL *for_ctrl, CMD_NO
             if (element[0] == L'"' && match_ending_delim(element)) element++;
             /* Open the file, read line by line and process */
             TRACE("Reading input to parse from '%s'\n", wine_dbgstr_w(element));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             input = _wfopen(element, L"rt");
 #else
             input = _wfopen(element, L"rt,ccs=unicode");
@@ -5181,7 +5205,7 @@ static RETURN_CODE spawn_pipe_sub_command(CMD_NODE *node, HANDLE *child)
 
                 if (!push_std_redirections(node->redirects, saved))
                 {
-                    WCMD_print_error();
+                    print_redirection_error();
                     return ERROR_INVALID_FUNCTION;
                 }
 
@@ -5283,7 +5307,7 @@ static DECLSPEC_NOINLINE void node_echo(const CMD_NODE *node)
     struct rebuild_flags rbflags = {.depth = 0, .in_echo = 1};
 
     buffer[0] = L'\0';
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL saved_delayed = delayedsubst;
     BOOL rebuilt;
 
@@ -5313,7 +5337,7 @@ static RETURN_CODE node_execute_with_echo(CMD_NODE *node, BOOL with_echo)
         node_echo(node);
     if (!push_std_redirections(node->redirects, saved))
     {
-        WCMD_print_error();
+        print_redirection_error();
         return_code = ERROR_INVALID_FUNCTION;
     }
     else switch (node->op)
@@ -5378,7 +5402,7 @@ RETURN_CODE WCMD_ctrlc_status(void)
 
 static BOOL WINAPI my_event_handler(DWORD ctrl)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ctrl != CTRL_C_EVENT || !ReadAcquire(&at_prompt))
 #endif
     WCMD_output(L"\n");
@@ -5510,7 +5534,7 @@ static void parse_command_line_parameters(struct cmd_parameters *parameters)
             if (arg[2] == L':')
                 delayedsubst = wcsnicmp(&arg[3], L"OFF", 3);
             break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case L'e':
             if (arg[2] == L':')
                 extensions = wcsnicmp(&arg[3], L"OFF", 3);
@@ -5621,7 +5645,7 @@ static void WCMD_setup(void)
 
     /* Pre initialize some messages */
     lstrcpyW(anykey, WCMD_LoadMessage(WCMD_ANYKEY));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     sprintf(osver, "%lu.%lu.%lu.%lu", osv.dwMajorVersion, osv.dwMinorVersion, osv.dwBuildNumber,
             (ULONG)VER_PRODUCTBUILD_QFE);
 #else
@@ -5661,7 +5685,7 @@ int __cdecl wmain(int argc, WCHAR *argvW[])
     {
         RETURN_CODE return_code = WCMD_call_batch(NULL, parameters.initial_command);
         if (return_code == RETURN_CODE_GOTO) return NO_ERROR;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (return_code != RETURN_CODE_ABORTED && return_code != RETURN_CODE_EXITED)
 #else
         if (return_code != RETURN_CODE_ABORTED && return_code != RETURN_CODE_EXITED && return_code != NO_ERROR)
@@ -5682,7 +5706,7 @@ int __cdecl wmain(int argc, WCHAR *argvW[])
         if (return_code == RETURN_CODE_ABORTED)
             return errorlevel;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else
     {
         WCHAR *banner = WCMD_format_string(WCMD_LoadMessage(WCMD_BANNER), KERNEL_VERSION_STR, KERNEL_VERSION_BUILD_STR,
@@ -5697,7 +5721,7 @@ int __cdecl wmain(int argc, WCHAR *argvW[])
 #endif
 
     /* Loop forever getting commands and executing them. */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     prompt_mode = TRUE;
 #endif
     if (echo_mode) WCMD_output_asis(L"\r\n");
@@ -5706,7 +5730,7 @@ int __cdecl wmain(int argc, WCHAR *argvW[])
     {
         if (rpl_status == RPL_SUCCESS && toExecute)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             InterlockedExchange(&at_prompt, FALSE);
 #endif
             ResetEvent(control_c_event);

@@ -7,6 +7,8 @@ list(APPEND SOURCE
     DateTimeFormatting.c
     DesignMode.c
     DispatcherQueue.c
+    DisplayInformationInterop.c
+    GraphicsCapture.c
     guid.c
     HString.c
     HttpClient.c
@@ -18,6 +20,7 @@ list(APPEND SOURCE
     PackageManager.c
     PdfRenderer.c
     PenDevice.c
+    PowerManager.c
     RoRegistration.c
     shortcut.c
     StringList.c
@@ -31,6 +34,6 @@ list(APPEND SOURCE
 add_executable(winrt_apitest ${SOURCE})
 target_link_libraries(winrt_apitest uuid)
 set_module_type(winrt_apitest win32cui)
-add_importlibs(winrt_apitest wintypes combase ole32 shell32 advapi32 user32 ws2_32 msvcrt kernel32)
+add_importlibs(winrt_apitest wintypes combase ole32 shell32 advapi32 user32 gdi32 ws2_32 msvcrt kernel32)
 add_dependencies(winrt_apitest psdk)
 add_rostests_file(TARGET winrt_apitest)

@@ -517,7 +517,7 @@ AddDriverToList(
         DriverDescription,
         ProviderName,
         ManufacturerName,
-        MatchingId,
+        DriverType == SPDIT_CLASSDRIVER ? InfIds : MatchingId,
         DriverDate,
         DriverVersion,
         Rank,
@@ -3331,7 +3331,7 @@ SETUPAPI_FindDeviceExtensions(
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /***********************************************************************
  *		SetupDiGetDriverInstallParamsA (SETUPAPI.@)
  */

@@ -53,7 +53,58 @@ static VOID TestRemovalVeto(DEVINST Device)
     ok(Status & DN_STARTED, "Vetoed devnode stopped: status %lx, problem %lu\n", Status, Problem);
 }
 
+/* The device is disabled and enabled with a start dependency on a provider nobody answers to yet; it starts once somebody does */
+static VOID TestStartDependency(DEVINST Device)
+{
+    KMT_PNP_VETO_STATE State = { 0 };
+    ULONG Status = 0, Problem = 0;
+    DEVINST Root = 0;
+    DWORD Returned;
+    CONFIGRET Cr;
+    BOOL Success;
+    DWORD Error;
+
+    Cr = CM_Disable_DevNode(Device, 0);
+    ok_eq_hex(Cr, CR_SUCCESS);
+    Success = DeviceIoControl(KmtestHandle, IOCTL_KMTEST_PNP_VETO, &State, sizeof(State), &State, sizeof(State), &Returned, NULL);
+    ok(Success && Returned == sizeof(State), "Reading the device state failed: %lu\n", GetLastError());
+    ok(!State.Started, "The disabled device is still started\n");
+
+    Cr = CM_Enable_DevNode(Device, 0);
+    ok_eq_hex(Cr, CR_SUCCESS);
+    Cr = CM_Locate_DevNodeW(&Root, NULL, CM_LOCATE_DEVNODE_NORMAL);
+    ok_eq_hex(Cr, CR_SUCCESS);
+    Cr = CM_Reenumerate_DevNode(Root, CM_REENUMERATE_SYNCHRONOUS);
+    ok_eq_hex(Cr, CR_SUCCESS);
+
+    RtlZeroMemory(&State, sizeof(State));
+    Success = DeviceIoControl(KmtestHandle, IOCTL_KMTEST_PNP_VETO, &State, sizeof(State), &State, sizeof(State), &Returned, NULL);
+    ok(Success && Returned == sizeof(State), "Reading the device state failed: %lu\n", GetLastError());
+    ok(!State.Started, "The device started without its provider\n");
+    Cr = CM_Get_DevNode_Status(&Status, &Problem, Device, 0);
+    ok_eq_hex(Cr, CR_SUCCESS);
+    ok(!(Status & DN_STARTED), "The devnode is started without its provider: status %lx, problem %lu\n", Status, Problem);
+
+    Error = KmtRunKernelTest("IoStartDependencyResolve");
+    ok_eq_ulong(Error, ERROR_SUCCESS);
+
+    RtlZeroMemory(&State, sizeof(State));
+    Success = DeviceIoControl(KmtestHandle, IOCTL_KMTEST_PNP_VETO, &State, sizeof(State), &State, sizeof(State), &Returned, NULL);
+    ok(Success && Returned == sizeof(State), "Reading the device state failed: %lu\n", GetLastError());
+    ok(State.Started, "The device did not start with its provider\n");
+    Cr = CM_Get_DevNode_Status(&Status, &Problem, Device, 0);
+    ok_eq_hex(Cr, CR_SUCCESS);
+    ok(Status & DN_STARTED, "The devnode did not start with its provider: status %lx, problem %lu\n", Status, Problem);
+}
+
+static VOID TestWithPnpDeviceEx(PCSTR TestName, VOID (*After)(DEVINST));
+
 static VOID TestWithPnpDevice(PCSTR TestName)
+{
+    TestWithPnpDeviceEx(TestName, NULL);
+}
+
+static VOID TestWithPnpDeviceEx(PCSTR TestName, VOID (*After)(DEVINST))
 {
     HDEVINFO Devices = INVALID_HANDLE_VALUE;
     SP_DEVINFO_DATA Device = { sizeof(Device) };
@@ -103,7 +154,10 @@ static VOID TestWithPnpDevice(PCSTR TestName)
     trace("PoFx fixture installed, reboot requested: %u; kernel requires START_DEVICE\n", Reboot);
     Error = KmtRunKernelTest(TestName);
     ok_eq_ulong(Error, ERROR_SUCCESS);
-    TestRemovalVeto(Device.DevInst);
+    if (After != NULL)
+        After(Device.DevInst);
+    else
+        TestRemovalVeto(Device.DevInst);
 
 Cleanup:
     if (Registered)
@@ -138,4 +192,9 @@ START_TEST(ExWddmPoFx)
 START_TEST(IoDeviceNumaNode)
 {
     TestWithPnpDevice("IoDeviceNumaNode");
+}
+
+START_TEST(IoStartDependency)
+{
+    TestWithPnpDeviceEx("IoStartDependencyReserve", TestStartDependency);
 }

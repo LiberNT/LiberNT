@@ -475,7 +475,7 @@ ExfTryAcquirePushLockShared(
 {
     EX_PUSH_LOCK OldValue, NewValue;
 
-    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
 
     for (;;)
     {
@@ -894,6 +894,44 @@ ExfUnblockPushLock(
         /* Another unblock took the caller's block with the queue: it is not done with it yet */
         ExpSleepOnWaitBlock(Current, NULL);
     }
+}
+
+BOOLEAN
+FASTCALL
+ExTryConvertPushLockSharedToExclusiveEx(
+    _Inout_ PEX_PUSH_LOCK PushLock,
+    _In_ ULONG Flags)
+{
+    if (Flags & ~7)
+        KeBugCheckEx(INVALID_PUSH_LOCK_FLAGS, Flags, (ULONG_PTR)PushLock, 0, 0);
+
+    /* Only a sole sharer nobody waits behind becomes the owner */
+    return ExConvertPushLockSharedToExclusive(PushLock);
+}
+
+VOID
+FASTCALL
+ExConvertPushLockExclusiveToShared(
+    _Inout_ PEX_PUSH_LOCK PushLock)
+{
+    ASSERT(PushLock->Locked);
+
+    /* With waiters queued the lock stays exclusive */
+    (VOID)ExpChangePushlock(PushLock, EX_PUSH_LOCK_LOCK | EX_PUSH_LOCK_SHARE_INC, EX_PUSH_LOCK_LOCK);
+}
+
+VOID
+FASTCALL
+ExUnblockPushLockEx(
+    _Inout_ PEX_PUSH_LOCK PushLock,
+    _In_ ULONG Flags)
+{
+    if (Flags & ~7)
+        KeBugCheckEx(INVALID_PUSH_LOCK_FLAGS, Flags, (ULONG_PTR)PushLock, 0, 0);
+
+    KeMemoryBarrier();
+    if (ReadPointerNoFence(&PushLock->Ptr) != NULL)
+        ExfUnblockPushLock(PushLock, NULL);
 }
 
 /*

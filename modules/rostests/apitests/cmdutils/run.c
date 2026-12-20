@@ -8,6 +8,7 @@
 #include "run.h"
 
 CHAR Output[64 * 1024];
+DWORD OutputLength;
 CHAR Errors[16 * 1024];
 
 static WCHAR Previous[MAX_PATH];
@@ -38,7 +39,7 @@ CreateStream(PCSTR Text)
     return File;
 }
 
-static VOID
+static DWORD
 ReadStream(HANDLE File, PSTR Text, DWORD Size)
 {
     DWORD Length = 0;
@@ -48,6 +49,7 @@ ReadStream(HANDLE File, PSTR Text, DWORD Size)
         Length = 0;
     Text[Length] = 0;
     CloseHandle(File);
+    return Length;
 }
 
 static BOOL
@@ -79,17 +81,26 @@ FinishTool(PPROCESS_INFORMATION Process)
 }
 
 DWORD
-RunTool(PCWSTR Tool, PCWSTR Arguments, PCSTR Input)
+RunToolWithStdin(PCWSTR Tool, PCWSTR Arguments, HANDLE Input)
 {
-    HANDLE In = CreateStream(Input), Out = CreateStream(NULL), Error = CreateStream(NULL);
+    HANDLE Out = CreateStream(NULL), Error = CreateStream(NULL);
     PROCESS_INFORMATION Process;
     DWORD Result = MAXDWORD;
 
-    if (StartTool(Tool, Arguments, In, Out, Error, CREATE_NO_WINDOW, &Process))
+    if (StartTool(Tool, Arguments, Input, Out, Error, CREATE_NO_WINDOW, &Process))
         Result = FinishTool(&Process);
-    CloseHandle(In);
-    ReadStream(Out, Output, sizeof(Output));
+    OutputLength = ReadStream(Out, Output, sizeof(Output));
     ReadStream(Error, Errors, sizeof(Errors));
+    return Result;
+}
+
+DWORD
+RunTool(PCWSTR Tool, PCWSTR Arguments, PCSTR Input)
+{
+    HANDLE In = CreateStream(Input);
+    DWORD Result = RunToolWithStdin(Tool, Arguments, In);
+
+    CloseHandle(In);
     return Result;
 }
 
@@ -112,9 +123,9 @@ TypeKeys(HANDLE Console, PCWSTR Keys)
     }
 }
 
-/* The keys are typed once the tool has written its prompt, which ends with a question mark */
+/* The keys are typed once the tool has written its prompt, which ends with PromptEnd */
 BOOL
-RunToolWithKeys(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, PCWSTR Keys, PDWORD Result)
+RunToolWithKeysAfter(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, CHAR PromptEnd, PCWSTR Keys, PDWORD Result)
 {
     SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
     PROCESS_INFORMATION Process;
@@ -136,7 +147,7 @@ RunToolWithKeys(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, PCWSTR Keys, PD
     CloseHandle(Write);
     while (Started && Length < sizeof(Output) - 1 && ReadFile(Read, Output + Length, 1, &Count, NULL) && Count)
     {
-        if (Output[Length++] == '?')
+        if (Output[Length++] == PromptEnd)
         {
             TypeKeys(Console, Keys);
             Keys = L"";
@@ -150,6 +161,12 @@ RunToolWithKeys(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, PCWSTR Keys, PD
     CloseHandle(Read);
     ReadStream(Error, Errors, sizeof(Errors));
     return TRUE;
+}
+
+BOOL
+RunToolWithKeys(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, PCWSTR Keys, PDWORD Result)
+{
+    return RunToolWithKeysAfter(Tool, Arguments, EarlyKeys, '?', Keys, Result);
 }
 
 VOID
@@ -240,4 +257,106 @@ VOID
 LeaveTestFolder(VOID)
 {
     SetCurrentDirectoryW(Previous);
+}
+
+#define TOOL_BOUND_MS 4000
+
+/* Capture the direct child's output without waiting for descendants to close inherited writers. */
+BOOL
+RunToolBounded(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, BOOL InputPipe, PDWORD Result)
+{
+    SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
+    PROCESS_INFORMATION Process;
+    HANDLE In, Feed, Read, Write, Error;
+    DWORD Wait, Length, Available, Written;
+    BOOL Started, Sent, Success = FALSE;
+
+    *Result = MAXDWORD;
+    Output[0] = 0;
+    Errors[0] = 0;
+    OutputLength = 0;
+    if (InputPipe)
+    {
+        size_t Size = Input ? strlen(Input) : 0;
+
+        /* Only the tested REG prompt replies may be queued before the reader starts. */
+        if (Size > sizeof("x\r\ny\r\n") - 1)
+        {
+            ok(FALSE, "Pipe input exceeds the longest REG prompt reply\n");
+            return FALSE;
+        }
+        if (!CreatePipe(&In, &Feed, &Security, 0))
+            return FALSE;
+        Sent = !Size || (WriteFile(Feed, Input, (DWORD)Size, &Written, NULL) && Written == Size);
+        ok(Sent, "Cannot write input for %ls %ls: %lu\n", Tool, Arguments, GetLastError());
+        CloseHandle(Feed);
+        if (!Sent)
+        {
+            CloseHandle(In);
+            return FALSE;
+        }
+    }
+    else
+    {
+        In = CreateStream(Input);
+        if (In == INVALID_HANDLE_VALUE)
+        {
+            ok(0, "Cannot create the input of %ls: %lu\n", Tool, GetLastError());
+            return FALSE;
+        }
+    }
+
+    Error = CreateStream(NULL);
+    if (Error == INVALID_HANDLE_VALUE)
+    {
+        ok(0, "Cannot create the error stream of %ls: %lu\n", Tool, GetLastError());
+        CloseHandle(In);
+        return FALSE;
+    }
+    if (!CreatePipe(&Read, &Write, &Security, sizeof(Output)))
+    {
+        ok(0, "Cannot create the output pipe of %ls: %lu\n", Tool, GetLastError());
+        CloseHandle(Error);
+        CloseHandle(In);
+        return FALSE;
+    }
+    Started = SetHandleInformation(Read, HANDLE_FLAG_INHERIT, 0) &&
+              StartTool(Tool, Arguments, In, Write, Error, CREATE_NO_WINDOW, &Process);
+    CloseHandle(Write);
+    CloseHandle(In);
+    if (Started)
+    {
+        Wait = WaitForSingleObject(Process.hProcess, TOOL_BOUND_MS);
+        if (Wait == WAIT_OBJECT_0)
+        {
+            if (PeekNamedPipe(Read, Output, sizeof(Output) - 1, &Length, &Available, NULL))
+            {
+                Output[Length] = 0;
+                OutputLength = Length;
+                Success = Length && Length == Available && Length < sizeof(Output) - 1;
+            }
+            else
+            {
+                Success = GetLastError() == ERROR_BROKEN_PIPE;
+            }
+            if (Success)
+                Success = GetExitCodeProcess(Process.hProcess, Result);
+            ReadStream(Error, Errors, sizeof(Errors));
+            Error = INVALID_HANDLE_VALUE;
+        }
+        else
+        {
+            ok(0, "%ls %ls wait returned %lu\n", Tool, Arguments, Wait);
+            if (!TerminateProcess(Process.hProcess, MAXDWORD))
+                ok(0, "TerminateProcess failed: %lu\n", GetLastError());
+            else if (WaitForSingleObject(Process.hProcess, TOOL_BOUND_MS) != WAIT_OBJECT_0)
+                ok(0, "%ls %ls did not terminate\n", Tool, Arguments);
+        }
+        CloseHandle(Process.hThread);
+        CloseHandle(Process.hProcess);
+    }
+    CloseHandle(Read);
+    if (Error != INVALID_HANDLE_VALUE)
+        CloseHandle(Error);
+    return Success;
 }

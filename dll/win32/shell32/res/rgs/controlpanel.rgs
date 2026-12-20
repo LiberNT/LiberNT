@@ -439,12 +439,12 @@ HKCR
 			val 'System.Software.TasksFileUrl' = s 'Internal'
 			val InfoTip = s 'Make your computer easier to use.'
 			val LocalizedString = s 'Ease of Access Center'
-			DefaultIcon = e '%%SystemRoot%%\system32\access.cpl,-110'
+			DefaultIcon = e '%%SystemRoot%%\ImmersiveControlPanel\SystemSettings.exe,-2'
 			Shell
 			{
 				Open
 				{
-					Command = e '%%SystemRoot%%\system32\rundll32.exe shell32.dll,Control_RunDLL access.cpl'
+					Command = e '%%SystemRoot%%\ImmersiveControlPanel\SystemSettings.exe ms-settings:easeofaccess'
 				}
 			}
 			ShellFolder
