@@ -62,6 +62,40 @@ IppMonCreateTempDirectory(PWSTR Path, DWORD PathChars)
     return Error;
 }
 
+static VOID
+IppMonCleanupTempDirectory(PCWSTR Path)
+{
+    WCHAR SearchPath[MAX_PATH];
+    WCHAR FilePath[MAX_PATH];
+    WIN32_FIND_DATAW FindData;
+    HANDLE hFind;
+    HRESULT hr;
+
+    /* A newly initialized monitor instance cannot own an in-flight document. */
+    hr = StringCchPrintfW(SearchPath, ARRAYSIZE(SearchPath), L"%s\\ipp*.tmp", Path);
+    if (FAILED(hr))
+        return;
+
+    hFind = FindFirstFileW(SearchPath, &FindData);
+    if (hFind == INVALID_HANDLE_VALUE)
+        return;
+
+    do
+    {
+        if (FindData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            continue;
+
+        hr = StringCchPrintfW(FilePath, ARRAYSIZE(FilePath), L"%s\\%s", Path, FindData.cFileName);
+        if (FAILED(hr))
+            continue;
+        if (!DeleteFileW(FilePath))
+            ERR("Failed to delete stale IPP temporary document %S, error %lu\n",
+                FilePath, GetLastError());
+    } while (FindNextFileW(hFind, &FindData));
+
+    FindClose(hFind);
+}
+
 LPMONITOR2 WINAPI
 InitializePrintMonitor2(PMONITORINIT pMonitorInit, PHANDLE phMonitor)
 {
@@ -94,6 +128,7 @@ InitializePrintMonitor2(PMONITORINIT pMonitorInit, PHANDLE phMonitor)
     Error = IppMonCreateTempDirectory(Monitor->TempDirectory, ARRAYSIZE(Monitor->TempDirectory));
     if (Error != ERROR_SUCCESS)
         goto Failure;
+    IppMonCleanupTempDirectory(Monitor->TempDirectory);
 
     Monitor->HttpSession = WinHttpOpen(L"LiberNT IPP Port Monitor", WINHTTP_ACCESS_TYPE_NO_PROXY,
                                        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS,
