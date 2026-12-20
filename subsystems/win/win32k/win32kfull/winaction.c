@@ -329,11 +329,13 @@ NtUserApplyWindowAction(
     return Done;
 }
 
+/* FIXME: the cursor point is taken as two coordinates, which keeps the argument slots equal on every architecture, until the shape is measured */
 BOOL
 NTAPI
 NtUserEnterMoveSizeLoop(
     _In_ HWND Handle,
-    _In_ POINT Cursor,
+    _In_ LONG X,
+    _In_ LONG Y,
     _In_ MOVESIZE_OPERATION Operation)
 {
     W32K_THREAD_LOCK WindowLock;
@@ -367,7 +369,7 @@ NtUserEnterMoveSizeLoop(
         return FALSE;
     }
     W32kThreadLock(Window, &WindowLock);
-    W32kSendMessage(Window, WM_SYSCOMMAND, Command, MAKELPARAM(Cursor.x, Cursor.y), FALSE);
+    W32kSendMessage(Window, WM_SYSCOMMAND, Command, MAKELPARAM(X, Y), FALSE);
     W32kThreadUnlock(&WindowLock);
     W32kLeaveUser();
     return TRUE;

@@ -650,6 +650,11 @@ BOOL WINAPI CloseGestureInfoHandle( HGESTUREINFO handle )
     return FALSE;
 }
 
+BOOL WINAPI EnterMoveSizeLoop( HWND hwnd, POINT cursor, MOVESIZE_OPERATION op )
+{
+    return NtUserEnterMoveSizeLoop( hwnd, cursor.x, cursor.y, op );
+}
+
 BOOL WINAPI RegisterPointerInputTarget( HWND hwnd, POINTER_INPUT_TYPE type )
 {
     return NtUserRegisterPointerInputTarget( hwnd, type, TRUE, FALSE );

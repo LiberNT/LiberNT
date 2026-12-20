@@ -205,7 +205,7 @@
 @ stdcall EndMenu() NtUserEndMenu
 @ stdcall EndPaint(long ptr) NtUserEndPaint
 @ stdcall EndTask(ptr ptr ptr)
-@ stdcall EnterMoveSizeLoop(ptr int64 long) NtUserEnterMoveSizeLoop
+@ stdcall EnterMoveSizeLoop(ptr int64 long)
 @ stdcall EnumChildWindows(long ptr long)
 @ stdcall EnumClipboardFormats(long) NtUserEnumClipboardFormats
 @ stdcall EnumDesktopsA(ptr ptr long)

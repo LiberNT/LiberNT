@@ -918,7 +918,7 @@
     W32KSVC(UserEndMenu, 0, FULL, ZERO, LASTERROR)
     W32KSVC(UserEndPaint, 2, FULL, ZERO, LASTERROR)
     W32KSVC(UserEnsureDpiDepSysMetCacheForPlateau, 0, STUB, INVALID, LASTERROR)
-    W32KSVC(UserEnterMoveSizeLoop, 3, FULL, INVALID, LASTERROR)
+    W32KSVC(UserEnterMoveSizeLoop, 4, FULL, INVALID, LASTERROR)
     W32KSVC(UserEnumClipboardFormats, 1, FULL, INVALID, LASTERROR)
     W32KSVC(UserEnumDisplayDevices, 4, BASE, INVALID, STATUS)
     W32KSVC(UserEnumDisplayMonitors, 4, BASE, ZERO, LASTERROR)

@@ -498,7 +498,7 @@
 @ stdcall NtGdiUpdateTransform(ptr)
 @ stdcall NtUserApplyWindowAction(ptr ptr)
 @ stdcall NtUserConvertToInterceptWindow(ptr)
-@ stdcall NtUserEnterMoveSizeLoop(ptr int64 long)
+@ stdcall NtUserEnterMoveSizeLoop(ptr long long long)
 @ stdcall NtUserIsInterceptWindow(ptr ptr)
 @ stdcall NtUserRegisterCloakedNotification(ptr long)
 @ stdcall NtUserGetClipboardMetadata(long ptr)
