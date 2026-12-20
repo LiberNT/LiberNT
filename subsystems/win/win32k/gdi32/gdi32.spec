@@ -652,14 +652,14 @@
 @ stub GdiAssociateObject
 @ stub GdiCleanCacheDC
 @ stub GdiConvertAndCheckDC
-@ stub GdiConvertBitmap
-@ stub GdiConvertBrush
-@ stub GdiConvertDC
+@ stdcall GdiConvertBitmap(ptr) gdi32full.GdiConvertBitmap
+@ stdcall GdiConvertBrush(ptr) gdi32full.GdiConvertBrush
+@ stdcall GdiConvertDC(ptr) gdi32full.GdiConvertDC
 @ stub GdiConvertEnhMetaFile
-@ stub GdiConvertFont
+@ stdcall GdiConvertFont(ptr) gdi32full.GdiConvertFont
 @ stub GdiConvertMetaFilePict
-@ stub GdiConvertPalette
-@ stub GdiConvertRegion
+@ stdcall GdiConvertPalette(ptr) gdi32full.GdiConvertPalette
+@ stdcall GdiConvertRegion(ptr) gdi32full.GdiConvertRegion
 @ stdcall GdiConvertToDevmodeW(ptr) gdi32full.GdiConvertToDevmodeW
 @ stub GdiCreateLocalBitmap
 @ stub GdiCreateLocalBrush
@@ -679,7 +679,7 @@
 @ stub GdiDciInitialize
 @ stub GdiDciSetClipList
 @ stub GdiDciSetDestination
-@ stub GdiDeleteLocalDC
+@ stdcall GdiDeleteLocalDC(ptr) gdi32full.GdiDeleteLocalDC
 @ stub GdiDeleteLocalObject
 @ stdcall GdiDescribePixelFormat(long long long ptr) gdi32full.GdiDescribePixelFormat
 @ stdcall GdiDllInitialize(ptr long ptr) gdi32full.GdiDllInitialize
@@ -689,8 +689,8 @@
 @ stdcall GdiGetCharDimensions(long ptr ptr) gdi32full.GdiGetCharDimensions
 @ stdcall GdiGetCodePage(long) gdi32full.GdiGetCodePage
 @ stub GdiGetLocalBitmap
-@ stub GdiGetLocalBrush
-@ stub GdiGetLocalDC
+@ stdcall GdiGetLocalBrush(ptr) gdi32full.GdiGetLocalBrush
+@ stdcall GdiGetLocalDC(ptr) gdi32full.GdiGetLocalDC
 @ stub GdiGetLocalFont
 @ stdcall GdiGetSpoolMessage(ptr long ptr long) gdi32full.GdiGetSpoolMessage
 @ stdcall GdiInitSpool() gdi32full.GdiInitSpool
@@ -699,8 +699,8 @@
 @ stdcall GdiIsMetaPrintDC(long) gdi32full.GdiIsMetaPrintDC
 @ stdcall GdiIsPlayMetafileDC(long) gdi32full.GdiIsPlayMetafileDC
 @ stdcall GdiRealizationInfo(long ptr) gdi32full.GdiRealizationInfo
-@ stub GdiReleaseLocalDC
-@ stub GdiSetAttrs
+@ stdcall GdiReleaseLocalDC(ptr) gdi32full.GdiReleaseLocalDC
+@ stdcall GdiSetAttrs(ptr) gdi32full.GdiSetAttrs
 @ stdcall GdiSetPixelFormat(long long ptr) gdi32full.GdiSetPixelFormat
 @ stub GdiSetServerAttr
 @ stdcall GdiSwapBuffers(long) gdi32full.GdiSwapBuffers
@@ -715,7 +715,7 @@
 @ stdcall GetFontFileInfo(long long ptr long ptr) gdi32full.GetFontFileInfo
 @ stdcall GetFontRealizationInfo(long ptr) gdi32full.GetFontRealizationInfo
 @ stub GetFontResourceInfo
-@ stub GetGlyphOutlineWow
+@ stdcall GetGlyphOutlineWow(ptr long long ptr long ptr ptr) gdi32full.GetGlyphOutlineWow
 @ stdcall GetTransform(long long ptr) gdi32full.GetTransform
 @ stub LoadImageColorMatcherA
 @ stub LoadImageColorMatcherW

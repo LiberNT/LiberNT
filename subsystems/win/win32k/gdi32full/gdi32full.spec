@@ -461,14 +461,14 @@
 @ stub GdiAssociateObject
 @ stub GdiCleanCacheDC
 @ stub GdiConvertAndCheckDC
-@ stub GdiConvertBitmap
-@ stub GdiConvertBrush
-@ stub GdiConvertDC
+@ stdcall GdiConvertBitmap(long)
+@ stdcall GdiConvertBrush(long)
+@ stdcall GdiConvertDC(long)
 @ stub GdiConvertEnhMetaFile
-@ stub GdiConvertFont
+@ stdcall GdiConvertFont(long)
 @ stub GdiConvertMetaFilePict
-@ stub GdiConvertPalette
-@ stub GdiConvertRegion
+@ stdcall GdiConvertPalette(long)
+@ stdcall GdiConvertRegion(long)
 @ stdcall GdiConvertToDevmodeW(ptr)
 @ stub GdiCreateLocalBitmap
 @ stub GdiCreateLocalBrush
@@ -488,7 +488,7 @@
 @ stub GdiDciInitialize
 @ stub GdiDciSetClipList
 @ stub GdiDciSetDestination
-@ stub GdiDeleteLocalDC
+@ stdcall GdiDeleteLocalDC(long)
 @ stub GdiDeleteLocalObject
 @ stdcall GdiDescribePixelFormat(long long long ptr) NtGdiDescribePixelFormat
 @ stdcall GdiDllInitialize(ptr long ptr)
@@ -498,8 +498,8 @@
 @ stdcall GdiGetCharDimensions(long ptr ptr)
 @ stdcall GdiGetCodePage(long)
 @ stub GdiGetLocalBitmap
-@ stub GdiGetLocalBrush
-@ stub GdiGetLocalDC
+@ stdcall GdiGetLocalBrush(long)
+@ stdcall GdiGetLocalDC(long)
 @ stub GdiGetLocalFont
 @ stdcall GdiGetSpoolMessage(ptr long ptr long) NtGdiGetSpoolMessage
 @ stdcall GdiInitSpool() NtGdiInitSpool
@@ -508,8 +508,8 @@
 @ stdcall GdiIsMetaPrintDC(long)
 @ stdcall GdiIsPlayMetafileDC(long)
 @ stdcall GdiRealizationInfo(long ptr)
-@ stub GdiReleaseLocalDC
-@ stub GdiSetAttrs
+@ stdcall GdiReleaseLocalDC(long)
+@ stdcall GdiSetAttrs(long)
 @ stdcall GdiSetPixelFormat(long long ptr)
 @ stub GdiSetServerAttr
 @ stdcall GdiSwapBuffers(long) NtGdiSwapBuffers
@@ -524,7 +524,7 @@
 @ stdcall GetFontFileInfo(long long ptr long ptr) NtGdiGetFontFileInfo
 @ stdcall GetFontRealizationInfo(long ptr) NtGdiGetRealizationInfo
 @ stub GetFontResourceInfo
-@ stub GetGlyphOutlineWow
+@ stdcall GetGlyphOutlineWow(long long long ptr long ptr ptr) GetGlyphOutlineA
 @ stdcall GetTransform(long long ptr) NtGdiGetTransform
 @ stub LoadImageColorMatcherA
 @ stub LoadImageColorMatcherW

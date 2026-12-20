@@ -47,3 +47,95 @@ GetTextFaceAliasW(
 {
     return NtGdiGetTextFaceW(Dc, Count, AliasName, TRUE);
 }
+
+/* The handle conversions of 16-bit GDI give back the 32-bit handle itself */
+HBITMAP
+WINAPI
+GdiConvertBitmap(
+    _In_opt_ HBITMAP Bitmap)
+{
+    return Bitmap;
+}
+
+HBRUSH
+WINAPI
+GdiConvertBrush(
+    _In_opt_ HBRUSH Brush)
+{
+    return Brush;
+}
+
+HDC
+WINAPI
+GdiConvertDC(
+    _In_opt_ HDC Dc)
+{
+    return Dc;
+}
+
+HFONT
+WINAPI
+GdiConvertFont(
+    _In_opt_ HFONT Font)
+{
+    return Font;
+}
+
+HPALETTE
+WINAPI
+GdiConvertPalette(
+    _In_opt_ HPALETTE Palette)
+{
+    return Palette;
+}
+
+HRGN
+WINAPI
+GdiConvertRegion(
+    _In_opt_ HRGN Region)
+{
+    return Region;
+}
+
+HBRUSH
+WINAPI
+GdiGetLocalBrush(
+    _In_opt_ HBRUSH Brush)
+{
+    return Brush;
+}
+
+HDC
+WINAPI
+GdiGetLocalDC(
+    _In_opt_ HDC Dc)
+{
+    return Dc;
+}
+
+BOOL
+WINAPI
+GdiDeleteLocalDC(
+    _In_opt_ HDC Dc)
+{
+    UNREFERENCED_PARAMETER(Dc);
+    return TRUE;
+}
+
+BOOL
+WINAPI
+GdiReleaseLocalDC(
+    _In_opt_ HDC Dc)
+{
+    UNREFERENCED_PARAMETER(Dc);
+    return TRUE;
+}
+
+BOOL
+WINAPI
+GdiSetAttrs(
+    _In_opt_ HDC Dc)
+{
+    UNREFERENCED_PARAMETER(Dc);
+    return TRUE;
+}
