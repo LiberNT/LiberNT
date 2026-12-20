@@ -9,6 +9,7 @@
 
 #include <windows.h>
 #include <tlhelp32.h>
+#include <shlobj.h>
 #include "../../../../base/shell/explorer/starttools.h"
 #include <libernt/lnttheme.h>
 
@@ -286,6 +287,115 @@ static void TestSearchPrefix(HWND Tray, PCWSTR Prefix, PCWSTR Name, BOOL Launch)
         SendMessageW(Tray, WM_USER + 260, 0, 0);
 }
 
+static BOOL TaskManagerShortcut(_Out_writes_(MAX_PATH) PWSTR Folder, _Out_writes_(MAX_PATH) PWSTR Title)
+{
+    WCHAR Command[MAX_PATH];
+    INFCONTEXT Context;
+    BOOL Found = FALSE;
+    HINF Inf = SetupOpenInfFileW(L"shortcuts.inf", NULL, INF_STYLE_WIN4, NULL);
+
+    if (Inf == INVALID_HANDLE_VALUE)
+        return FALSE;
+    if (SetupFindFirstLineW(Inf, L"ShortcutFolders", L"SystemToolsShortcuts", &Context) &&
+        SetupGetStringFieldW(&Context, 2, Folder, MAX_PATH, NULL) &&
+        SetupFindFirstLineW(Inf, L"SystemToolsShortcuts", NULL, &Context))
+    {
+        do
+        {
+            if (SetupGetStringFieldW(&Context, 1, Command, _countof(Command), NULL) &&
+                !lstrcmpiW(PathFindFileNameW(Command), L"taskmgr.exe"))
+            {
+                Found = SetupGetStringFieldW(&Context, 2, Title, MAX_PATH, NULL);
+                break;
+            }
+        } while (SetupFindNextLine(&Context, &Context));
+    }
+    SetupCloseInfFile(Inf);
+    return Found;
+}
+
+static void TestMissingShortcut(HWND Tray)
+{
+    static const int Roots[] = {CSIDL_PROGRAMS, CSIDL_COMMON_PROGRAMS};
+    WCHAR Folder[MAX_PATH], Title[MAX_PATH], Root[MAX_PATH], Path[MAX_PATH];
+    HANDLE Links[_countof(Roots)] = {0};
+    FILE_BASIC_INFO Original[_countof(Roots)], Hidden = {0}, Current;
+    DWORD Index;
+
+    if (!TaskManagerShortcut(Folder, Title))
+    {
+        ok(0, "Cannot find the Task Manager shortcut in shortcuts.inf\n");
+        return;
+    }
+    for (Index = 0; Index < _countof(Roots); Index++)
+    {
+        HANDLE Link;
+        DWORD Error;
+
+        if (FAILED(SHGetFolderPathW(NULL, Roots[Index], NULL, SHGFP_TYPE_CURRENT, Root)) ||
+            FAILED(StringCchPrintfW(Path, _countof(Path), L"%s\\%s\\%s.lnk", Root, Folder, Title)))
+        {
+            ok(0, "Cannot locate the Programs folder %d\n", Roots[Index]);
+            break;
+        }
+        Link = CreateFileW(Path, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, NULL,
+                           OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        if (Link == INVALID_HANDLE_VALUE)
+        {
+            Error = GetLastError();
+            if (Error == ERROR_FILE_NOT_FOUND || Error == ERROR_PATH_NOT_FOUND)
+                continue;
+            ok(0, "Cannot open %ls, error %lu\n", Path, Error);
+            break;
+        }
+        if (!GetFileInformationByHandleEx(Link, FileBasicInfo, &Original[Index], sizeof(Original[Index])) ||
+            (Original[Index].FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        {
+            ok(0, "Cannot inspect shortcut %ls\n", Path);
+            CloseHandle(Link);
+            break;
+        }
+        if (Original[Index].FileAttributes & FILE_ATTRIBUTE_HIDDEN)
+        {
+            CloseHandle(Link);
+            continue;
+        }
+
+        /* Start rebuilds its tree on each popup and excludes hidden entries. */
+        Hidden.FileAttributes = (Original[Index].FileAttributes & ~FILE_ATTRIBUTE_NORMAL) | FILE_ATTRIBUTE_HIDDEN;
+        if (!SetFileInformationByHandle(Link, FileBasicInfo, &Hidden, sizeof(Hidden)))
+        {
+            ok(0, "Cannot hide %ls, error %lu\n", Path, GetLastError());
+            CloseHandle(Link);
+            break;
+        }
+        Links[Index] = Link;
+        if (!GetFileInformationByHandleEx(Link, FileBasicInfo, &Current, sizeof(Current)) ||
+            !(Current.FileAttributes & FILE_ATTRIBUTE_HIDDEN))
+        {
+            ok(0, "Shortcut %ls is still visible\n", Path);
+            break;
+        }
+    }
+    if (Index == _countof(Roots))
+    {
+        TestSearchPrefix(Tray, Title, L"taskmgr.exe", FALSE);
+        TestSearchPrefix(Tray, L"TaSk", L"taskmgr.exe", TRUE);
+    }
+    for (Index = 0; Index < _countof(Roots); Index++)
+    {
+        if (!Links[Index])
+            continue;
+        if (!SetFileInformationByHandle(Links[Index], FileBasicInfo, &Original[Index], sizeof(Original[Index])))
+            ok(0, "Cannot restore the Task Manager shortcut in folder %d, error %lu\n", Roots[Index], GetLastError());
+        else
+            ok(GetFileInformationByHandleEx(Links[Index], FileBasicInfo, &Current, sizeof(Current)) &&
+               Current.FileAttributes == Original[Index].FileAttributes,
+               "Task Manager shortcut attributes changed in folder %d\n", Roots[Index]);
+        CloseHandle(Links[Index]);
+    }
+}
+
 START_TEST(StartSearchPrefix)
 {
     HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL);
@@ -298,7 +408,7 @@ START_TEST(StartSearchPrefix)
     }
 
     TestSearchPrefix(Tray, L"WinV", L"winver.exe", FALSE);
-    TestSearchPrefix(Tray, L"TaSk", L"taskmgr.exe", TRUE);
+    TestMissingShortcut(Tray);
 }
 
 static HWND OpenStartMenu(void)
