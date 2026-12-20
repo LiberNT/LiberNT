@@ -57,6 +57,14 @@ float __cdecl expm1f(float x)
 	if (hx >= 0x4195b844) {  /* if |x|>=27*ln2 */
 		if (hx > 0x7f800000)  /* NaN */
 			return u.i == 0xff800000 ? -1 : x;
+		if (hx == 0x7f800000) {
+			/* +-infinity has an exact result and raises nothing: the
+			   strict-greater NaN check above used to pass infinity
+			   through to the finite-input exception forcing, which
+			   raised underflow and inexact and reported ERANGE for
+			   -inf. Windows 11 oracle: frontierprobe x308. */
+			return sign ? -1 : x;
+		}
 		if (sign) {
 			/* Windows 11 raises the inexact exception for the saturated
 			   result: expm1f(x) is never exactly -1 for finite x.

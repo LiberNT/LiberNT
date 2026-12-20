@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Pin tanh/expm1 bits, fp flags and errno measured on Windows 11
  * COPYRIGHT:   Copyright 2026 LiberNT Contributors
  */
@@ -483,12 +483,16 @@ static const struct { int fn; uint64_t x, r32, r64; int fp32, fp64, en32, en64; 
     { 11, 0x0133339131c46f8bULL, 0x0135aa9fa3363f0dULL, 0x0135aa9fa3363f0dULL, 3, 3, 0, 0 },  /* erf(7e-303) */
     { 11, 0x20b4f31f8832dd2aULL, 0x20b7a3a2eee66c5bULL, 0x20b7a3a2eee66c5bULL, 3, 3, 0, 0 },  /* erf(4e-151) */
     { 11, 0x3b5e392010175ee6ULL, 0x3b610d3499b0d3c3ULL, 0x3b610d3499b0d3c3ULL, 1, 1, 0, 0 },  /* erf(1e-22) */
+    /* expm1f nonfinite inputs, win oracle x308: exact results, no exceptions,
+       errno untouched — identical on WoW64 and amd64 */
+    { 7, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 0, 0, 0, 0 },  /* expm1f(+inf) */
+    { 7, 0xfff0000000000000ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 0, 0, 0, 0 },  /* expm1f(-inf) */
+    { 7, 0x7ff8000000000000ULL, 0x7ff8000000000000ULL, 0x7ff8000000000000ULL, 0, 0, 0, 0 },  /* expm1f(qnan) */
 };
 
 START_TEST(fpflags)
 {
     size_t i;
-    int fails = 0;
     for (i = 0; i < sizeof(rows)/sizeof(rows[0]); i++)
     {
         double x, r;
@@ -516,13 +520,9 @@ START_TEST(fpflags)
 #else
         want = rows[i].r64; wantfp = rows[i].fp64; wanten = rows[i].en64;
 #endif
-        if (rb != want || fp != wantfp || en != wanten)
-        {
-            printf("fpflags row %d fn=%d: bits %llx want %llx fp %x want %x errno %d want %d\n",
-                   (int)i, rows[i].fn, (unsigned long long)rb,
-                   (unsigned long long)want, fp, wantfp, en, wanten);
-            fails++;
-        }
+        ok(rb == want && fp == wantfp && en == wanten,
+           "fpflags row %d fn=%d: bits %llx want %llx fp %x want %x errno %d want %d\n",
+           (int)i, rows[i].fn, (unsigned long long)rb,
+           (unsigned long long)want, fp, wantfp, en, wanten);
     }
-    ok(fails == 0, "fpflags: %d rows diverge from the measured Windows 11 values\n", fails);
 }

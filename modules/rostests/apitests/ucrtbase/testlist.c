@@ -198,6 +198,7 @@ extern void func__ismbbkana_l(void);
 extern void func_wcsrtombs_s(void);
 extern void func_exp2_range(void);
 extern void func_exp_pow_status(void);
+extern void func_fpflags(void);
 extern void func_nan_domain_status(void);
 extern void func_strspn(void);
 extern void func_mbrtoc16(void);
@@ -570,6 +571,7 @@ const struct test winetest_testlist[] =
     { "wcsrtombs_s", func_wcsrtombs_s },
     { "exp2_range", func_exp2_range },
     { "exp_pow_status", func_exp_pow_status },
+    { "fpflags", func_fpflags },
     { "nan_domain_status", func_nan_domain_status },
     { "strspn", func_strspn },
     { "mbrtoc16", func_mbrtoc16 },
