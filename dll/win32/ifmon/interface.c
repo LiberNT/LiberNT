@@ -91,43 +91,49 @@ ReadLanInterface(
     return TRUE;
 }
 
-static PWSTR
+static DWORD
 LoadWord(
-    _In_ UINT Id)
+    _In_ UINT Id,
+    _Out_ PWSTR *Text)
 {
     PCWSTR Resource;
-    PWSTR Text;
     int Length = LoadStringW(hDllInstance, Id, (PWSTR)&Resource, 0);
 
-    Text = HeapAlloc(GetProcessHeap(), 0, (Length + 1) * sizeof(WCHAR));
-    if (Text)
-    {
-        CopyMemory(Text, Resource, Length * sizeof(WCHAR));
-        Text[Length] = UNICODE_NULL;
-    }
-    return Text;
+    if (Length == 0)
+        return ERROR_RESOURCE_NAME_NOT_FOUND;
+
+    *Text = HeapAlloc(GetProcessHeap(), 0, (Length + 1) * sizeof(WCHAR));
+    if (*Text == NULL)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    CopyMemory(*Text, Resource, Length * sizeof(WCHAR));
+    (*Text)[Length] = UNICODE_NULL;
+    return ERROR_SUCCESS;
 }
 
-static VOID
+static DWORD
 PrintLanInterface(
     _In_ PLAN_INTERFACE Interface,
     _In_ BOOL Details)
 {
-    PWSTR Admin = LoadWord(Interface->AdminState);
-    PWSTR Connect = LoadWord(Interface->ConnectState);
-    PWSTR Type = LoadWord(IDS_IFCTX_DEDICATED);
+    UINT Message = Details ? IDS_IFCTX_DETAILS : IDS_IFCTX_ROW;
+    PWSTR Admin = NULL, Connect = NULL, Type = NULL;
+    DWORD Error;
 
-    if (Admin && Connect && Type)
-    {
-        PrintMessageFromModule(hDllInstance, Details ? IDS_IFCTX_DETAILS : IDS_IFCTX_ROW,
-                               Admin, Connect, Type, Interface->Name);
-    }
+    Error = LoadWord(Interface->AdminState, &Admin);
+    if (Error == ERROR_SUCCESS)
+        Error = LoadWord(Interface->ConnectState, &Connect);
+    if (Error == ERROR_SUCCESS)
+        Error = LoadWord(IDS_IFCTX_DEDICATED, &Type);
+    if (Error == ERROR_SUCCESS && !PrintMessageFromModule(hDllInstance, Message, Admin, Connect, Type, Interface->Name))
+        Error = ERROR_WRITE_FAULT;
+
     if (Admin)
         HeapFree(GetProcessHeap(), 0, Admin);
     if (Connect)
         HeapFree(GetProcessHeap(), 0, Connect);
     if (Type)
         HeapFree(GetProcessHeap(), 0, Type);
+    return Error;
 }
 
 static DWORD
@@ -165,9 +171,9 @@ ShowInterface(
     DeviceSet = SetupDiGetClassDevsW(&GUID_DEVCLASS_NET, NULL, NULL, DIGCF_PRESENT);
     if (DeviceSet == INVALID_HANDLE_VALUE)
         return GetLastError();
-    if (Wanted == NULL)
-        PrintMessageFromModule(hDllInstance, IDS_IFCTX_HEADER);
-    for (Index = 0; ; Index++)
+    if (Wanted == NULL && !PrintMessageFromModule(hDllInstance, IDS_IFCTX_HEADER))
+        Error = ERROR_WRITE_FAULT;
+    for (Index = 0; Error == ERROR_SUCCESS; Index++)
     {
         Device.cbSize = sizeof(Device);
         if (!SetupDiEnumDeviceInfo(DeviceSet, Index, &Device))
@@ -176,16 +182,16 @@ ShowInterface(
             continue;
         if (Wanted && _wcsicmp(Wanted, Interface.Name) != 0)
             continue;
-        PrintLanInterface(&Interface, Wanted != NULL);
-        Found++;
+        Error = PrintLanInterface(&Interface, Wanted != NULL);
+        if (Error == ERROR_SUCCESS)
+            Found++;
     }
     SetupDiDestroyDeviceInfoList(DeviceSet);
 
+    if (Error != ERROR_SUCCESS)
+        return Error;
     if (Wanted == NULL)
-    {
-        PrintMessage(L"\n");
-        return ERROR_SUCCESS;
-    }
+        return PrintMessage(L"\n") ? ERROR_SUCCESS : ERROR_WRITE_FAULT;
     if (Found)
         return ERROR_SUCCESS;
     PrintMessageFromModule(hDllInstance, IDS_IFCTX_NOT_REGISTERED);
