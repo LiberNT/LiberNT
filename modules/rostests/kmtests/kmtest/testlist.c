@@ -93,9 +93,9 @@ KMT_TESTFUNC Test_IoSwDeviceInUse;
 KMT_TESTFUNC Test_IoSwDeviceRemoveInUse;
 KMT_TESTFUNC Test_IoSwDeviceUninstallInUse;
 KMT_TESTFUNC Test_MmMapLockedPagesSpecifyCache;
-KMT_TESTFUNC Test_NtCreateSection;
 KMT_TESTFUNC Test_MmSessionView;
 KMT_TESTFUNC Test_MmSessionViewCommitted;
+KMT_TESTFUNC Test_NtCreateSection;
 KMT_TESTFUNC Test_NtSystemDebugControl;
 KMT_TESTFUNC Test_NtUserPhysicalPages;
 KMT_TESTFUNC Test_NtProcessClone;
@@ -192,9 +192,9 @@ const KMT_TEST TestList[] =
     { "DxgkBootDisplayOwner",         Test_DxgkBootDisplayOwner },
     { "DxgkEnumHeldRelations",        Test_DxgkEnumHeldRelations },
     { "DxgkPowerStart",               Test_DxgkPowerStart },
+    { "DxgkWin32kHandOver",           Test_DxgkWin32kHandOver },
     { "DisplayClassInstall",          Test_DisplayClassInstall },
     { "IoAsyncStart",                 Test_IoAsyncStart },
-    { "DxgkWin32kHandOver",           Test_DxgkWin32kHandOver },
     { "IoAsyncEnum",                  Test_IoAsyncEnum },
     { "IoFilterMessages",             Test_IoFilterMessages },
     { "IoFilterRequirements",         Test_IoFilterRequirements },
@@ -238,12 +238,12 @@ const KMT_TEST TestList[] =
     { "IoSwDeviceRemoveInUse",        Test_IoSwDeviceRemoveInUse },
     { "IoSwDeviceUninstallInUse",     Test_IoSwDeviceUninstallInUse },
     { "MmMapLockedPagesSpecifyCache", Test_MmMapLockedPagesSpecifyCache },
+    { "MmSessionView",                Test_MmSessionView },
+    { "MmSessionViewCommitted",       Test_MmSessionViewCommitted },
     { "NtCreateSection",              Test_NtCreateSection },
     { "NdisSgDma",                    Test_NdisSgDma },
     { "NdisCheckForHang",             Test_NdisCheckForHang },
     { "NdisMessageDpc",               Test_NdisMessageDpc },
-    { "MmSessionView",                Test_MmSessionView },
-    { "MmSessionViewCommitted",       Test_MmSessionViewCommitted },
     { "NdisMessageBlock",             Test_NdisMessageBlock },
     { "NdisMessageFallback",          Test_NdisMessageFallback },
     { "NdisMessageHold",              Test_NdisMessageHold },

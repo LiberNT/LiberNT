@@ -114,8 +114,8 @@ KMT_TESTFUNC Test_ExLookaside;
 KMT_TESTFUNC Test_ExPoolExtra;
 KMT_TESTFUNC Test_ExProbeForWrite;
 KMT_TESTFUNC Test_ExPushLock;
-KMT_TESTFUNC Test_ExResourceExtra;
 KMT_TESTFUNC Test_ExPriorityRegionShared;
+KMT_TESTFUNC Test_ExResourceExtra;
 KMT_TESTFUNC Test_ExResourceStress;
 KMT_TESTFUNC Test_ExTimerExtra;
 KMT_TESTFUNC Test_ExTimerInvalidAttributes;
@@ -354,9 +354,9 @@ KMT_TESTFUNC Test_IoInterfaceOrderCheck;
 KMT_TESTFUNC Test_IoResourceSearch;
 KMT_TESTFUNC Test_IoMessageInterruptClaim;
 KMT_TESTFUNC Test_IoCreateDriverContext;
+KMT_TESTFUNC Test_IoCreateDriverImage;
 KMT_TESTFUNC Test_IoBuildFsdRequest;
 KMT_TESTFUNC Test_IoDefaultDispatch;
-KMT_TESTFUNC Test_IoCreateDriverImage;
 KMT_TESTFUNC Test_PciLineInterrupt;
 KMT_TESTFUNC Test_IoStorageDumpPath;
 KMT_TESTFUNC Test_IoWmiAcpi;
@@ -578,9 +578,9 @@ KMT_TESTFUNC Test_PoDisplayStateOff;
 KMT_TESTFUNC Test_PoDisplayStateOn;
 KMT_TESTFUNC Test_PoPowerButton;
 KMT_TESTFUNC Test_PoSettingSession;
-KMT_TESTFUNC Test_PoSetSystemState;
 KMT_TESTFUNC Test_PoSessionPowerInit;
 KMT_TESTFUNC Test_PoSystemVideoState;
+KMT_TESTFUNC Test_PoSetSystemState;
 KMT_TESTFUNC Test_PoSleepInformation;
 KMT_TESTFUNC Test_PoPepVersions;
 KMT_TESTFUNC Test_PoBatteryState;
@@ -707,10 +707,10 @@ const KMT_TEST TestList[] =
     { "UsbAudioPace",                       Test_UsbAudioPace },
     { "UsbAudioTopology",                   Test_UsbAudioTopology },
     { "WdSessionManager",                   Test_WdSessionManager },
+    { "DxgkWin32kImports",                  Test_DxgkWin32kImports },
     { "DxgkPresentMoves",                  Test_DxgkPresentMoves },
     { "DxgkPresentUserSource",             Test_DxgkPresentUserSource },
     { "DxgkGpuVaAddress",                   Test_DxgkGpuVaAddress },
-    { "DxgkWin32kImports",                  Test_DxgkWin32kImports },
     { "DxgkGpuVaPageTable",                 Test_DxgkGpuVaPageTable },
     { "DxgkGpuVaPte",                       Test_DxgkGpuVaPte },
     { "DxgkFenceOrdering",                  Test_DxgkFenceOrdering },
@@ -796,12 +796,12 @@ const KMT_TEST TestList[] =
     { "ExPoolExtra",                        Test_ExPoolExtra },
     { "ExProbeForWrite",                    Test_ExProbeForWrite },
     { "ExPushLock",                         Test_ExPushLock },
+    { "ExPriorityRegionShared",             Test_ExPriorityRegionShared },
     { "ExResourceExtra",                    Test_ExResourceExtra },
     { "ExResourceStress",                   Test_ExResourceStress },
     { "ExTimerExtra",                       Test_ExTimerExtra },
     { "-ExTimerInvalidAttributes",           Test_ExTimerInvalidAttributes },
     { "-ExTimerCombinedAttributes",          Test_ExTimerCombinedAttributes },
-    { "ExPriorityRegionShared",             Test_ExPriorityRegionShared },
     { "ExTimeZone",                         Test_ExTimeZone },
     { "ExHeadless",                         Test_ExHeadless },
     { "ExLicenseDif",                       Test_ExLicenseDif },
@@ -955,6 +955,7 @@ const KMT_TEST TestList[] =
     { "IoResourceSearch",                   Test_IoResourceSearch },
     { "IoMessageInterruptClaim",            Test_IoMessageInterruptClaim },
     { "IoCreateDriverContext",              Test_IoCreateDriverContext },
+    { "IoCreateDriverImage",                Test_IoCreateDriverImage },
     { "IoBuildFsdRequest",                  Test_IoBuildFsdRequest },
     { "IoDefaultDispatch",                  Test_IoDefaultDispatch },
     { "PciLineInterrupt",                   Test_PciLineInterrupt },
@@ -962,7 +963,6 @@ const KMT_TEST TestList[] =
     { "IoFilesystem",                       Test_IoFilesystem },
     { "IoInterrupt",                        Test_IoInterrupt },
     { "IoIommu",                            Test_IoIommu },
-    { "IoCreateDriverImage",                Test_IoCreateDriverImage },
     { "InbvVirtualFrameBuffer",              Test_InbvVirtualFrameBuffer },
     { "IoIrp",                              Test_IoIrp },
     { "IoWaitCompletionPacket",             Test_IoWaitCompletionPacket },
@@ -1214,10 +1214,10 @@ const KMT_TEST TestList[] =
     { "-PoDisplayStateOn",                  Test_PoDisplayStateOn },
     { "-PoPowerButton",                     Test_PoPowerButton },
     { "-PoSettingSession",                  Test_PoSettingSession },
-    { "PoSetSystemState",                   Test_PoSetSystemState },
-    { "-PoSleepInformation",                Test_PoSleepInformation },
     { "PoSessionPowerInit",                 Test_PoSessionPowerInit },
     { "PoSystemVideoState",                 Test_PoSystemVideoState },
+    { "PoSetSystemState",                   Test_PoSetSystemState },
+    { "-PoSleepInformation",                Test_PoSleepInformation },
     { "PoPepVersions",                      Test_PoPepVersions },
     { "PoBatteryState",                     Test_PoBatteryState },
     { "PoFxState",                          Test_PoFxState },

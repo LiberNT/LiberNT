@@ -206,8 +206,8 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_wmi/WmiEventKM.c
     ntos_ex/ExAuxKlibFirmwareTable.c
     ntos_ex/ExExtras.c
-    ntos_ex/ExWorkerOnDemand.c
     ntos_ex/ExPriorityRegion.c
+    ntos_ex/ExWorkerOnDemand.c
     ntos_ex/ExCallback.c
     ntos_ex/ExCallbackExtra.c
     ntos_ex/ExDoubleList.c
@@ -291,9 +291,9 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoResourceSearch.c
     ntos_io/IoMessageInterruptClaim.c
     ntos_io/IoCreateDriverContext.c
+    ntos_io/IoCreateDriverImage.c
     ntos_io/IoBuildFsdRequest.c
     ntos_io/IoDefaultDispatch.c
-    ntos_io/IoCreateDriverImage.c
     ntos_io/PciLineInterrupt.c
     ntos_io/IoStorageDumpPath.c
     ntos_io/IoFilesystem.c
@@ -472,8 +472,8 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_po/PoRequestPowerIrp.c
     ntos_po/PoPowerButton.c
     ntos_po/PoSettingSession.c
-    ntos_po/PoPowerLimit.c
     ntos_po/PoSessionPowerInit.c
+    ntos_po/PoPowerLimit.c
     ntos_po/PoPowerSettings.c
     ntos_po/PoThermalZone.c
     ntos_po/PoEffectivePowerMode.c
@@ -801,9 +801,9 @@ list(APPEND KMTEST_SOURCE
     directx/DxgkBootDisplayOwner_user.c
     directx/DxgkEnumHeldRelations_user.c
     directx/DxgkPowerStart_user.c
+    directx/DxgkWin32kHandOver_user.c
     directx/DisplayClassInstall_user.c
     ntos_io/IoAsyncStart_user.c
-    directx/DxgkWin32kHandOver_user.c
     ntos_io/IoAsyncEnum_user.c
     ntos_ke/KeWaitTerminate_user.c
     ntos_io/IoFilterRequirements_user.c
@@ -841,11 +841,11 @@ list(APPEND KMTEST_SOURCE
     ntos_kd/KdPullRemoteFile_user.c
     ntos_kd/NtSystemDebugControl.c
     ntos_mm/MmMapLockedPagesSpecifyCache_user.c
+    ntos_mm/MmSessionView_user.c
     ntos_mm/NtCreateSection_user.c
     ntos_mm/NtUserPhysicalPages.c
     ntos_mm/NtProcessClone.c
     ndis/NdisSgDma_user.c
-    ntos_mm/MmSessionView_user.c
     ks/KsBda_user.c
     ks/KsPin_user.c
     ntos_po/BatteryClassNotify_user.c
@@ -855,8 +855,8 @@ list(APPEND KMTEST_SOURCE
     ntos_po/PoSleepInformation_user.c
     ntos_po/PoIrp_user.c
     ntos_po/PoExecutionState_user.c
-    ntos_ps/XpdmVersion_user.c
     ntos_po/PoSessionPowerInit_user.c
+    ntos_ps/XpdmVersion_user.c
     ntos_po/PoFxState_user.c
     ntos_po/PoShutdownPersist_user.c
     ntos_po/PoShutdownTime_user.c
@@ -939,10 +939,10 @@ add_dependencies(kmtest_drivers
     dxgkasyncstart_filter
     dxgkdisplay_mp
     dispclass_drv
+    dxgkwin32khandover_drv
     iofilterrequirements_drv
     iocreatefile_drv
     iodeviceobject_drv
-    dxgkwin32khandover_drv
     iohelper_drv
     ioi8042startinformation_drv
     ioreadwrite_drv
@@ -952,13 +952,13 @@ add_dependencies(kmtest_drivers
     ioswdeviceinuse_drv
     kernel32_drv
     mmmaplockedpagesspecifycache_drv
+    mmsessionview_drv
     ntcreatesection_drv
     batteryclassnotify_drv
     kspin_drv
     poirp_drv
     tcpip_drv
     cccopyread_drv
-    mmsessionview_drv
     cccopywrite_drv
     ccmapdata_drv
     ccpinmappeddata_drv
