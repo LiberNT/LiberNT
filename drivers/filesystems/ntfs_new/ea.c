@@ -702,8 +702,8 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     }
 
     /* EA input stays caller-writable; validate and consume one private copy. */
-    CapturedInput = ExAllocatePoolWithQuotaTag(
-        PagedPool | POOL_QUOTA_FAIL_INSTEAD_OF_RAISE,
+    CapturedInput = ExAllocatePool2(
+        POOL_FLAG_PAGED | POOL_FLAG_USE_QUOTA | POOL_FLAG_UNINITIALIZED,
         InputLength,
         TAG_NTFS);
     if (!CapturedInput)

@@ -38,7 +38,9 @@
 #define UserMode 1
 #define KernelMode 0
 #define TAG_NTFS 0x4e544653u
-#define POOL_QUOTA_FAIL_INSTEAD_OF_RAISE 0x8
+#define POOL_FLAG_USE_QUOTA 0x0000000000000001ULL
+#define POOL_FLAG_UNINITIALIZED 0x0000000000000002ULL
+#define POOL_FLAG_PAGED 0x0000000000000100ULL
 #define EXCEPTION_EXECUTE_HANDLER 1
 #define STATUS_EA_LIST_INCONSISTENT ((NTSTATUS)0x80000014)
 #define STATUS_UNSUCCESSFUL ((NTSTATUS)0xc0000001)
@@ -71,6 +73,7 @@ typedef char CHAR;
 typedef CHAR* PCHAR;
 typedef const CHAR* PCSTR;
 typedef ULONG ACCESS_MASK;
+typedef ULONGLONG POOL_FLAGS;
 
 typedef struct _FILE_FULL_EA_INFORMATION
 {
@@ -204,6 +207,8 @@ KeLeaveCriticalRegion()
 static unsigned AllocationOrdinal;
 static unsigned FailAllocationAt;
 static unsigned LiveAllocations;
+static unsigned CaptureAllocationCalls;
+static POOL_FLAGS CapturePoolFlags;
 
 static void*
 AllocatePool(SIZE_T Size)
@@ -226,8 +231,10 @@ ExAllocatePoolWithTag(POOL_TYPE, SIZE_T Size, ULONG)
 }
 
 static void*
-ExAllocatePoolWithQuotaTag(POOL_TYPE, SIZE_T Size, ULONG)
+ExAllocatePool2(POOL_FLAGS Flags, SIZE_T Size, ULONG)
 {
+    ++CaptureAllocationCalls;
+    CapturePoolFlags = Flags;
     return AllocatePool(Size);
 }
 
@@ -405,6 +412,8 @@ struct SetEaResult
     ULONG_PTR Information;
     unsigned Completions;
     ULONG ObjectFlags;
+    unsigned CaptureCalls;
+    POOL_FLAGS CaptureFlags;
 };
 
 static SetEaResult
@@ -444,14 +453,29 @@ RunSetEa(bool Mutate, unsigned FailAllocation, ULONG InputLength, bool HaveInput
     StoredName.clear();
     StoredValue.clear();
     AllocationOrdinal = 0;
+    CaptureAllocationCalls = 0;
+    CapturePoolFlags = 0;
     FailAllocationAt = FailAllocation;
     Result.Status = NtfsFsdSetEa(&Device, &Irp);
     Result.IoStatus = Irp.IoStatus.Status;
     Result.Information = Irp.IoStatus.Information;
     Result.Completions = Irp.Completions;
     Result.ObjectFlags = Object.Flags;
+    Result.CaptureCalls = CaptureAllocationCalls;
+    Result.CaptureFlags = CapturePoolFlags;
     Check(LiveAllocations == 0, "set-EA pool allocation leak");
     return Result;
+}
+
+static void
+CheckCaptureState(const SetEaResult& Result, unsigned ExpectedCalls)
+{
+    const POOL_FLAGS ExpectedFlags = ExpectedCalls ?
+        (POOL_FLAG_PAGED | POOL_FLAG_USE_QUOTA | POOL_FLAG_UNINITIALIZED) : 0;
+
+    Check(Result.CaptureCalls == ExpectedCalls &&
+          Result.CaptureFlags == ExpectedFlags,
+          "input-capture pool flags or call count");
 }
 
 int main()
@@ -480,8 +504,10 @@ int main()
           "post-validation name mutation reached the EA update");
     Check(StoredValue == "good",
           "post-validation value mutation reached the EA update");
+    CheckCaptureState(Result, 1);
 
     Result = RunSetEa(false, 1, ExactInputLength, true);
+    CheckCaptureState(Result, 1);
     Check(Result.Status == STATUS_INSUFFICIENT_RESOURCES &&
           Result.IoStatus == STATUS_INSUFFICIENT_RESOURCES &&
           Result.Completions == 1 &&
@@ -491,6 +517,7 @@ int main()
           "input-capture allocation failure still applied an update");
 
     Result = RunSetEa(false, 2, ExactInputLength, true);
+    CheckCaptureState(Result, 1);
     Check(Result.Status == STATUS_INSUFFICIENT_RESOURCES &&
           Result.IoStatus == STATUS_INSUFFICIENT_RESOURCES &&
           Result.Completions == 1 &&
@@ -500,12 +527,14 @@ int main()
           "update-list allocation failure still applied an update");
 
     Result = RunSetEa(false, 0, 0, true);
+    CheckCaptureState(Result, 0);
     Check(Result.Status == STATUS_EA_LIST_INCONSISTENT &&
           Result.Completions == 1 &&
           Result.Information == 0,
           "zero-length input boundary state");
 
     Result = RunSetEa(false, 0, ExactInputLength, false);
+    CheckCaptureState(Result, 0);
     Check(Result.Status == STATUS_INVALID_USER_BUFFER &&
           Result.Completions == 1 &&
           Result.Information == 0,
