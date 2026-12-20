@@ -76,6 +76,7 @@ int _wcsicmp(const wchar_t *a, const wchar_t *b);
 int _wcsnicmp(const wchar_t *a, const wchar_t *b, size_t n);
 int _stricmp(const char *a, const char *b);
 int _strnicmp(const char *a, const char *b, size_t n);
+unsigned long long _strtoui64(const char *String, char **End, int Base);
 wchar_t *_wcsupr(wchar_t *s);
 wchar_t *_wcslwr(wchar_t *s);
 int _vsnwprintf(wchar_t *Buffer, size_t Count, const wchar_t *Format, va_list Arguments);

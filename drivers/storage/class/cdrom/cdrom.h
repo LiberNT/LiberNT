@@ -58,11 +58,11 @@ Revision History:
     #define WPP_CONTROL_GUIDS   WPP_CONTROL_GUIDS_NORMAL_FLAGS(WPP_GUID_CDROM)
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <pseh/pseh2.h>
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #undef MdlMappingNoExecute
 #define MdlMappingNoExecute 0
 #define NonPagedPoolNx NonPagedPool
@@ -235,7 +235,7 @@ typedef struct _CDROM_DRIVER_EXTENSION {
 } CDROM_DRIVER_EXTENSION, *PCDROM_DRIVER_EXTENSION;
 
 #define CDROM_FLAG_WINPE_MODE   0x00000001
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define CDROM_FLAG_OFFLINE_ALL  0x00000002
 #endif
 
@@ -810,7 +810,7 @@ VOID
 #define CLEAR_FLAG(Flags, Bit)  ((Flags) &= ~(Bit))
 #define TEST_FLAG(Flags, Bit)   (((Flags) & (Bit)) != 0)
 
-FORCEINLINE // __REACTOS__
+FORCEINLINE // __LIBERNT__
 BOOLEAN
 ValidChar(UCHAR Ch)
 {
@@ -824,7 +824,7 @@ ValidChar(UCHAR Ch)
 }
 
 // could be #define, but this allows typechecking
-FORCEINLINE // __REACTOS__
+FORCEINLINE // __LIBERNT__
 BOOLEAN
 PORT_ALLOCATED_SENSE(
     _In_ PCDROM_DEVICE_EXTENSION  DeviceExtension,
@@ -837,7 +837,7 @@ PORT_ALLOCATED_SENSE(
             );
 }
 
-FORCEINLINE // __REACTOS__
+FORCEINLINE // __LIBERNT__
 VOID
 FREE_PORT_ALLOCATED_SENSE_BUFFER(
     _In_ PCDROM_DEVICE_EXTENSION  DeviceExtension,
@@ -1512,7 +1512,7 @@ FORCEINLINE ULONG CountOfSetBitsUlongPtr(ULONG_PTR _X)
                     { ULONG i = 0; while (_X) { _X &= _X - 1; i++; } return i; }
 
 
-FORCEINLINE // __REACTOS__
+FORCEINLINE // __LIBERNT__
 BOOLEAN
 IsVolumeMounted(
     _In_ PDEVICE_OBJECT DeviceObject
@@ -1552,7 +1552,7 @@ ConvertSectorsPerSecondTo100nsUnitsFor64kWrite(
     return 320000000 / SectorsPerSecond;
 }
 
-FORCEINLINE // __REACTOS__
+FORCEINLINE // __LIBERNT__
 UCHAR
 RequestGetCurrentStackLocationFlags(
     _In_ WDFREQUEST Request
@@ -1567,7 +1567,7 @@ RequestGetCurrentStackLocationFlags(
     return currentStack->Flags;
 }
 
-FORCEINLINE // __REACTOS__
+FORCEINLINE // __LIBERNT__
 ULONG
 TimeOutValueGetCapValue(
     _In_ ULONG  TimeOutValue,

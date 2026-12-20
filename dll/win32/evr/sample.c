@@ -619,7 +619,7 @@ static HRESULT sample_allocator_create_samples(struct sample_allocator *allocato
         }
 
         queued_sample = malloc(sizeof(*queued_sample));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!queued_sample)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
