@@ -20,6 +20,18 @@ foreach(Component IN LISTS HOSTWDK_COMPONENTS)
     set(Unused "${HOSTWDK_${Component}_DEFINES}${HOSTWDK_${Component}_INCLUDES}${HOSTWDK_${Component}_PCH}${HOSTWDK_${Component}_SOURCE_DIR}")
 endforeach()
 
+# host_extract(<output> SOURCE <file> [FUNCTIONS <names>] [BLOCKS <first line> <last line> ...] [FROM <first line>])
+# Copies functions and blocks of lines of a real source into <output> at build time (extract.cmake), for a test that
+# cannot include the whole file: an architecture-specific source, or code a cross compiler builds.
+function(host_extract OUTPUT)
+    cmake_parse_arguments(E "" "SOURCE;FROM" "FUNCTIONS;BLOCKS" ${ARGN})
+    add_custom_command(OUTPUT ${OUTPUT}
+        COMMAND ${CMAKE_COMMAND} -DSOURCE=${E_SOURCE} -DOUTPUT=${OUTPUT} "-DFUNCTIONS=${E_FUNCTIONS}" "-DBLOCKS=${E_BLOCKS}"
+                "-DFROM=${E_FROM}" -P ${HOSTWDK_DIR}/extract.cmake
+        DEPENDS ${E_SOURCE} ${HOSTWDK_DIR}/extract.cmake
+        VERBATIM)
+endfunction()
+
 if(NOT EXISTS "${REACTOS_BINARY_DIR}/sdk/include/ddk/wdm.h")
     message(STATUS "hostwdk: no target build headers in '${REACTOS_BINARY_DIR}', the C host tests are not built")
     function(host_c_test)
@@ -80,7 +92,7 @@ endforeach()
 
 # A component's own include directories and definitions, without those every target of the build shares (the SDK,
 # its C library and exception support) and those the host cannot honour (the sanitizer, native SEH)
-set(HOSTWDK_SHARED_INCLUDES "/sdk/include(/(crt|ddk|ndk|psdk|xdk|vcruntime|winrt|dxsdk|libernt|libernt/libs|libernt/mc|reactos|reactos/libs|reactos/mc))?/?$|/sdk/lib/pseh/include/?$")
+set(HOSTWDK_SHARED_INCLUDES "/sdk/include(/(crt|ddk|ndk|psdk|xdk|vcruntime|winrt|dxsdk|libernt|libernt/libs|libernt/mc|reactos|reactos/libs|reactos/mc))?/?$|/sdk/lib/pseh/include/?$|/include/c[+][+](/|$)")
 set(HOSTWDK_UNSUPPORTED_DEFINES "^(KERNEL_UBSAN|USE_COMPILER_EXCEPTIONS|_USE_NATIVE_SEH|_SEH_ENABLE_TRACE|__x86_64__|_GLIBCXX_[A-Z_]*|_GCC_SAL_CHECK_RETURN|MINGW_HAS_SECURE_API|_CRT_SUPPRESS_RESTRICT|_NEW_DELETE_OPERATORS_|ZY[A-Z_]*)(=|$)")
 
 function(hostwdk_flags TARGET)
@@ -89,12 +101,14 @@ function(hostwdk_flags TARGET)
         list(APPEND After "SHELL:-idirafter ${Dir}")
     endforeach()
     target_include_directories(${TARGET} BEFORE PRIVATE ${HOSTWDK_DIR}/include ${HOSTWDK_MIRROR})
-    target_compile_definitions(${TARGET} PRIVATE __REACTOS__ _M_AMD64 _WIN64 _AMD64_ DBG=1 NTDDI_VERSION=${HOSTWDK_TARGET_NTDDI})
+    target_compile_definitions(${TARGET} PRIVATE __LIBERNT__ _M_AMD64 _WIN64 _AMD64_ DBG=1 NTDDI_VERSION=${HOSTWDK_TARGET_NTDDI})
     # -O0: a guarded block returns through sigsetjmp, so every local its handler reads must live in memory
-    target_compile_options(${TARGET} PRIVATE -std=gnu11 -fshort-wchar -fms-extensions -fno-strict-aliasing -mcx16 -g -O0
+    target_compile_options(${TARGET} PRIVATE
+        $<$<COMPILE_LANGUAGE:C>:-std=gnu11> "$<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17;-fno-exceptions;-fno-rtti;-fpermissive>"
+        -fshort-wchar -fms-extensions -fno-strict-aliasing -mcx16 -g -O0
         -Wall -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unknown-pragmas
         -Wno-missing-braces -Wno-multichar -Wno-pragma-pack -Wno-attributes -Wno-unused-value
-        -Werror=implicit-function-declaration -Werror=incompatible-pointer-types -Werror=int-conversion
+        $<$<COMPILE_LANGUAGE:C>:-Werror=implicit-function-declaration> $<$<COMPILE_LANGUAGE:C>:-Werror=incompatible-pointer-types> $<$<COMPILE_LANGUAGE:C>:-Werror=int-conversion>
         "SHELL:-include ${HOSTWDK_DIR}/include/hostprelude.h" "SHELL:-iquote ${Root}" ${After})
 endfunction()
 

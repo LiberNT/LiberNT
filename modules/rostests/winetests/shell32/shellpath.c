@@ -2407,7 +2407,7 @@ static void test_knownFolders(void)
                         if (SUCCEEDED(hr))
                         {
                             bRes = SHGetPathFromIDListW(pidl, resolved);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                             WCHAR sExampleLongPath[MAX_PATH];
                             if (!GetLongPathNameW(sExamplePath, sExampleLongPath, ARRAY_SIZE(sExampleLongPath)))
                                 lstrcpyW(sExampleLongPath, sExamplePath);

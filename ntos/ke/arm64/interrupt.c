@@ -11,6 +11,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/etw.h>
 #if defined(_M_ARM64)
 #include <libernt/cpuaudit.h>
 #endif
@@ -1600,7 +1601,7 @@ KiArm64CallInterruptServiceRoutine(
 
     if (RaiseIrql) KfRaiseIrql(Interrupt->SynchronizeIrql);
     if (AcquireLock) KxAcquireSpinLock(Interrupt->ActualLock);
-    Handled = Interrupt->ServiceRoutine(Interrupt, Interrupt->ServiceContext);
+    Handled = KiCallInterruptServiceRoutine(Interrupt);
     if (AcquireLock) KxReleaseSpinLock(Interrupt->ActualLock);
     if (RaiseIrql) KfLowerIrql(OldIrql);
     return Handled;

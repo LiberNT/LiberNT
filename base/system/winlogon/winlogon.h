@@ -370,6 +370,9 @@ VOID
 PlayLogonSound(
     _In_ PWLSESSION Session);
 
+VOID
+ReportBootOk(VOID);
+
 /* screensaver.c */
 BOOL
 InitializeScreenSaver(IN OUT PWLSESSION Session);

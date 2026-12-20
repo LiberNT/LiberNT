@@ -213,6 +213,7 @@ extern BOOL g_PaintDesktopVersion;
 
 BOOL InitSysParams();
 VOID SpiSetBootScreenWallpaper(VOID);
+BOOLEAN SpiIsPortableChassis(VOID);
 UINT UserGetSystemDpi(VOID);
 INT UserScaleForDpi(INT Value, UINT Dpi);
 INT UserScaleForSystemDpi(INT Value);

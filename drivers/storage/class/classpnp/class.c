@@ -29,7 +29,7 @@ Revision History:
 #include <process.h>
 #include <devpkey.h>
 #include <ntiologc.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <libernt/drivers/dumpstor.h>
 #endif
 
@@ -253,7 +253,7 @@ ClassInitialize(
     //
     // Initialize the security cookie if needed.
     //
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (InitSecurityCookie == FALSE) {
         __security_init_cookie();
         InitSecurityCookie = TRUE;
@@ -3648,7 +3648,7 @@ Return Value:
                 }
 
                 entireXferLen -= thisPieceLen;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 bufPtr = (PUCHAR)((ULONG_PTR)bufPtr + thisPieceLen);
 #else
                 bufPtr += thisPieceLen;
@@ -3888,7 +3888,7 @@ ClassIoComplete(
             retry = TRUE;
         }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #pragma warning(suppress:4213) // okay to cast Arg4 as a ulong for this use case
         if (retry && ((ULONG)(ULONG_PTR)irpStack->Parameters.Others.Argument4)--) {
 #else
@@ -7323,6 +7323,55 @@ ClassDeviceControlDispatch(
 } // end ClassDeviceControlDispatch()
 
 
+#ifdef __LIBERNT__
+ULONG
+ClasspDumpTransferLimit(
+    _In_ ULONG PortLimit,
+    _In_ ULONG BytesPerSector,
+    _In_ PCLASS_VPD_B0_DATA BlockLimits
+    )
+{
+    ULONG64 diskLimit;
+
+    NT_ASSERT(BytesPerSector != 0);
+    NT_ASSERT((PortLimit % BytesPerSector) == 0);
+
+    if (!NT_SUCCESS(BlockLimits->CommandStatus) || (BlockLimits->MaximumTransferLength == 0)) {
+        return PortLimit;
+    }
+    diskLimit = (ULONG64)BlockLimits->MaximumTransferLength * BytesPerSector;
+    return (diskLimit < PortLimit) ? (ULONG)diskLimit : PortLimit;
+}
+
+static
+VOID
+ClasspLimitDumpTransfer(
+    _In_ PFUNCTIONAL_DEVICE_EXTENSION FdoExtension,
+    _Inout_ PROS_STORAGE_DUMP_INTERFACE Interface
+    )
+{
+    CLASS_VPD_B0_DATA blockLimits;
+    ULONG generation;
+    ULONG limit;
+
+    PAGED_CODE();
+
+    if ((Interface->Version != ROS_STORAGE_DUMP_INTERFACE_VERSION) || (Interface->BytesPerSector == 0) ||
+        ((Interface->MaximumTransferLength % Interface->BytesPerSector) != 0) ||
+        (FdoExtension->FunctionSupportInfo == NULL)) {
+        return;
+    }
+    if (!NT_SUCCESS(ClasspBlockLimitsDataSnapshot(FdoExtension, FALSE, &blockLimits, &generation))) {
+        return;
+    }
+    limit = ClasspDumpTransferLimit(Interface->MaximumTransferLength, Interface->BytesPerSector, &blockLimits);
+    NT_ASSERT(limit != 0);
+    NT_ASSERT(limit <= Interface->MaximumTransferLength);
+    NT_ASSERT((limit % Interface->BytesPerSector) == 0);
+    Interface->MaximumTransferLength = limit;
+}
+#endif
+
 /*++////////////////////////////////////////////////////////////////////////////
 
 ClassDeviceControl()
@@ -7619,11 +7668,22 @@ ClassDeviceControl(
             break;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE:
-            IoCopyCurrentIrpStackLocationToNext(Irp);
+            if (!commonExtension->IsFdo) {
+                IoCopyCurrentIrpStackLocationToNext(Irp);
+                ClassReleaseRemoveLock(DeviceObject, Irp);
+                return IoCallDriver(commonExtension->LowerDeviceObject, Irp);
+            }
+            status = ClassForwardIrpSynchronous(commonExtension, Irp);
+            if (NT_SUCCESS(status) &&
+                (irpStack->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(ROS_STORAGE_DUMP_INTERFACE)) &&
+                (Irp->IoStatus.Information >= sizeof(ROS_STORAGE_DUMP_INTERFACE))) {
+                ClasspLimitDumpTransfer((PFUNCTIONAL_DEVICE_EXTENSION)commonExtension, Irp->AssociatedIrp.SystemBuffer);
+            }
             ClassReleaseRemoveLock(DeviceObject, Irp);
-            return IoCallDriver(commonExtension->LowerDeviceObject, Irp);
+            ClassCompleteRequest(DeviceObject, Irp, IO_NO_INCREMENT);
+            return status;
 #endif
 
         default:

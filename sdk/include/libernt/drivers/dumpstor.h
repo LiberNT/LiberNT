@@ -16,7 +16,7 @@
 #define ROS_STORAGE_DUMP_INTERFACE_VERSION 1
 #define IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE CTL_CODE(FILE_DEVICE_MASS_STORAGE, 0x900, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
-#define ROS_USB_DUMP_INTERFACE_VERSION 2
+#define ROS_USB_DUMP_INTERFACE_VERSION 4
 #define IOCTL_INTERNAL_REACTOS_USB_GET_DUMP_INTERFACE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x900, METHOD_NEITHER, FILE_ANY_ACCESS)
 
 typedef NTSTATUS(NTAPI *PROS_STORAGE_DUMP_PREPARE)(_In_ PVOID Context);
@@ -38,16 +38,38 @@ typedef struct _ROS_STORAGE_DUMP_INTERFACE
     PROS_STORAGE_DUMP_FLUSH Flush;
 } ROS_STORAGE_DUMP_INTERFACE, *PROS_STORAGE_DUMP_INTERFACE;
 
+/* StorPort asks a virtual miniport for its crash-time path with this adapter control, only when the miniport lists it. */
+#define ROS_ADAPTER_CONTROL_DUMP_INTERFACE 0x80
+
+typedef struct _ROS_ADAPTER_CONTROL_DUMP
+{
+    ULONG Size;
+    UCHAR PathId;
+    UCHAR TargetId;
+    UCHAR Lun;
+    UCHAR Reserved;
+    NTSTATUS Status;
+    PROS_STORAGE_DUMP_INTERFACE Interface;
+} ROS_ADAPTER_CONTROL_DUMP, *PROS_ADAPTER_CONTROL_DUMP;
+
 typedef NTSTATUS(NTAPI *PROS_USB_DUMP_PREPARE)(_In_ PVOID Context);
 
 typedef NTSTATUS(NTAPI *PROS_USB_DUMP_TRANSFER)(_In_ PVOID Context, _In_ BOOLEAN DirectionIn, _In_reads_bytes_(Length) PVOID Buffer, _In_ ULONG Length);
 
 typedef NTSTATUS(NTAPI *PROS_USB_DUMP_TRANSFER_PHYSICAL)(_In_ PVOID Context, _In_ PHYSICAL_ADDRESS Buffer, _In_ ULONG Length);
 
+typedef NTSTATUS(NTAPI *PROS_USB_DUMP_START_STATUS_READ)(_In_ PVOID Context, _In_ ULONG Length);
+
+typedef NTSTATUS(NTAPI *PROS_USB_DUMP_FINISH_STATUS_READ)(_In_ PVOID Context, _Out_writes_bytes_(Length) PVOID Buffer, _In_ ULONG Length, _Out_ PULONG ReturnedLength);
+
 /*
- * This interface is private to USBSTOR, USBHUB, and USBPORT. USBHUB supplies
+ * This interface is private to USBSTOR, LNTUAS, USBHUB, and USBPORT. USBHUB supplies
  * DeviceHandle while forwarding the request to the root host-controller
  * stack. USBPORT replaces the request fields with the crash-safe callbacks.
+ * A caller with a DataOutPipe speaks USB Attached SCSI: BulkOutPipe carries
+ * its commands, BulkInPipe their status, and TransferPhysical the data. A
+ * status that arrives before the data was taken ends TransferPhysical with
+ * STATUS_CANCELLED.
  */
 typedef struct _ROS_USB_DUMP_INTERFACE
 {
@@ -59,11 +81,15 @@ typedef struct _ROS_USB_DUMP_INTERFACE
     UCHAR InterfaceNumber;
     UCHAR BulkInEndpointAddress;
     UCHAR BulkOutEndpointAddress;
-    UCHAR Reserved;
+    UCHAR DataOutEndpointAddress;
+    PVOID DataOutPipe;
     PVOID Context;
     PROS_USB_DUMP_PREPARE Prepare;
     PROS_USB_DUMP_TRANSFER Transfer;
     PROS_USB_DUMP_TRANSFER_PHYSICAL TransferPhysical;
+    PROS_USB_DUMP_START_STATUS_READ StartStatusRead;
+    PROS_USB_DUMP_FINISH_STATUS_READ FinishStatusRead;
+    ULONG MaximumTransferLength;
 } ROS_USB_DUMP_INTERFACE, *PROS_USB_DUMP_INTERFACE;
 
 #define ROS_USB_KEYBOARD_INTERFACE_VERSION 1

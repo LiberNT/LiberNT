@@ -12,13 +12,21 @@
 #include <stdarg.h>
 /* The host stdarg.h gives va_list */
 #define _VA_LIST_DEFINED
+#ifdef __cplusplus
+#include <mm_malloc.h>
+#define _Thread_local __thread
+#endif
 #define __stdcall
 #define __cdecl
 #define __fastcall
 #define __thiscall
 #define _stdcall
 #define _cdecl
+#ifdef __cplusplus
+#define __forceinline inline __attribute__((__always_inline__))
+#else
 #define __forceinline extern __inline__ __attribute__((__always_inline__, __gnu_inline__))
+#endif
 #define __int8 char
 #define __int16 short
 #define __int32 int
@@ -51,6 +59,14 @@
 #define _MSC_EXTENSIONS 0
 #define __unaligned
 #include <wchar.h>
+#ifdef __cplusplus
+#include <string.h>
+#include <new>
+/* The SAL headers define __null, which the compiler's NULL would expand to */
+#undef NULL
+#define NULL 0LL
+extern "C" {
+#endif
 /* The Microsoft C library names the sources use; hostrt.c has them with a 16-bit wchar_t */
 int _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments);
 int _snprintf(char *Buffer, size_t Count, const char *Format, ...);
@@ -60,9 +76,13 @@ int _wcsicmp(const wchar_t *a, const wchar_t *b);
 int _wcsnicmp(const wchar_t *a, const wchar_t *b, size_t n);
 int _stricmp(const char *a, const char *b);
 int _strnicmp(const char *a, const char *b, size_t n);
+unsigned long long _strtoui64(const char *String, char **End, int Base);
 wchar_t *_wcsupr(wchar_t *s);
 wchar_t *_wcslwr(wchar_t *s);
 int _vsnwprintf(wchar_t *Buffer, size_t Count, const wchar_t *Format, va_list Arguments);
+#ifdef __cplusplus
+}
+#endif
 #define __MINGW_EXTENSION __extension__
 #ifndef _countof
 #define _countof(a) (sizeof(a) / sizeof((a)[0]))

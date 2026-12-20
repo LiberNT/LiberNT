@@ -12,7 +12,7 @@
 #include <netiodef.h>
 #include <wine/nsi.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD get_interface_alias(const GUID *guid, WCHAR *name, ULONG *size)
 {
     WCHAR alias[IF_MAX_STRING_SIZE + 1];

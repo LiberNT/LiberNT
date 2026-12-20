@@ -6,6 +6,7 @@ list(APPEND SOURCE
     ClassList.c
     CloseThemeData.c
     ColorPreference.c
+    DarkModeSubApp.c
     DrawThemeParentBackground.c
     DrawThemeParentBackgroundEx.c
     FrameMica.c
@@ -24,6 +25,7 @@ list(APPEND SOURCE
     SystemStyleColors.c
     TabPageParts.c
     TextScaling.c
+    ThemeAnimations.c
     ThemeChangeRedraw.c
     ThemeDpi.c
     ThemeParts.c
