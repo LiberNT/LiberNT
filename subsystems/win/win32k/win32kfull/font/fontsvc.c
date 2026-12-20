@@ -424,7 +424,7 @@ NtGdiGetGlyphOutline(
     {
         _SEH2_TRY
         {
-            ProbeForRead(Transform, sizeof(*Transform), sizeof(ULONG));
+            ProbeForRead(Transform, sizeof(*Transform), 1);
             CapturedTransform = *Transform;
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
@@ -444,7 +444,7 @@ NtGdiGetGlyphOutline(
                                 Transform != NULL ? &CapturedTransform : NULL, IgnoreRotation);
     if (Result != GDI_ERROR)
     {
-        if (!W32kFontCopyOut(Metrics, &CapturedMetrics, sizeof(CapturedMetrics), sizeof(ULONG)) ||
+        if (!W32kFontCopyOut(Metrics, &CapturedMetrics, sizeof(CapturedMetrics), 1) ||
             (Captured != NULL && !W32kFontCopyOut(Buffer, Captured, min(Result, Size), 1)))
             Result = GDI_ERROR;
     }

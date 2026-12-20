@@ -53,6 +53,7 @@ list(APPEND SOURCE
     GdiGetLocalDC.c
     GdiReleaseLocalDC.c
     GdiSetAttrs.c
+    GlyphOutlineAlignment.c
     GradientFill.c
     GetCharWidth.c
     GetClipBox.c
