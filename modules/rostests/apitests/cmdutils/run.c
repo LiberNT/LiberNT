@@ -190,12 +190,33 @@ BOOL
 CreateTestFolder(PWSTR Folder)
 {
     WCHAR Temp[MAX_PATH], Long[MAX_PATH];
+    DWORD Length;
+    int Written;
+    BOOL Created;
 
-    if (!GetTempPathW(ARRAYSIZE(Temp), Temp) || !GetLongPathNameW(Temp, Long, ARRAYSIZE(Long)))
+    Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
+    if (!Length || Length >= ARRAYSIZE(Temp))
+    {
+        ok(0, "Invalid temporary path length %lu\n", Length);
         return FALSE;
-    _snwprintf(Folder, MAX_PATH, L"%lscmdutils%lu", Long, GetCurrentProcessId());
-    ok(CreateDirectoryW(Folder, NULL), "cannot create '%ls': %lu\n", Folder, GetLastError());
-    return GetFileAttributesW(Folder) != INVALID_FILE_ATTRIBUTES;
+    }
+    Length = GetLongPathNameW(Temp, Long, ARRAYSIZE(Long));
+    if (!Length || Length >= ARRAYSIZE(Long))
+    {
+        ok(0, "Invalid expanded path length %lu\n", Length);
+        return FALSE;
+    }
+    Written = _snwprintf(Folder, MAX_PATH, L"%lscmdutils%lu", Long, GetCurrentProcessId());
+    if (Written < 0 || Written >= MAX_PATH)
+    {
+        ok(0, "Test folder path is too long\n");
+        return FALSE;
+    }
+
+    /* Only the caller that created the directory may populate and remove it. */
+    Created = CreateDirectoryW(Folder, NULL);
+    ok(Created, "cannot create '%ls': %lu\n", Folder, GetLastError());
+    return Created;
 }
 
 VOID
