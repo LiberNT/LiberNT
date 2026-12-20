@@ -677,7 +677,7 @@ HBRUSH WINAPI CreateDIBPatternBrushPt( const void *data, UINT coloruse )
  */
 HBITMAP WINAPI CreateBitmapIndirect( const BITMAP *bmp )
 {
-    if (!bmp || bmp->bmType)
+    if (!bmp || (bmp->bmWidthBytes & 1))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return NULL;
