@@ -7,6 +7,7 @@
 
 #include <ntifs.h>
 #include <windef.h>
+#include <pseh/pseh2.h>
 #include <d3dkmthk.h>
 #include <libernt/rddm/rxgkinterface.h>
 #include "wddm_bridge.h"
@@ -206,3 +207,221 @@ W32K_DXGK_SERVICE(OutputDuplPresentToHwQueue)
 W32K_DXGK_SERVICE(RegisterVailProcess)
 W32K_DXGK_SERVICE(SubmitPresentBltToHwQueue)
 W32K_DXGK_SERVICE(SubmitPresentToHwQueue)
+
+/* TODO: the services below wait for their shape to be measured, or for the dxgkrnl feature behind them */
+
+NTSTATUS
+NTAPI
+NtGdiDdDDICacheHybridQueryValue(VOID)
+{
+    /* TODO: measure the shape; the hybrid query value cache is not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDIGetCachedHybridQueryValue(VOID)
+{
+    /* TODO: measure the shape; the hybrid query value cache is not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDIDDisplayEnum(VOID)
+{
+    /* TODO: measure the shape; the DDisplay enumeration is not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDIDispMgrCreate(VOID)
+{
+    /* TODO: measure the shape; the display manager is not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDIDispMgrSourceOperation(VOID)
+{
+    /* TODO: measure the shape; the display manager is not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDIDispMgrTargetOperation(VOID)
+{
+    /* TODO: measure the shape; the display manager is not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDIGetMemoryBudgetTarget(VOID)
+{
+    /* TODO: measure the shape; memory budget targets are not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDISetMemoryBudgetTarget(VOID)
+{
+    /* TODO: measure the shape; memory budget targets are not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDIGetProcessSchedulingPriorityBand(VOID)
+{
+    /* TODO: measure the shape; scheduling priority bands are not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDISetProcessSchedulingPriorityBand(VOID)
+{
+    /* TODO: measure the shape; scheduling priority bands are not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDIGetYieldPercentage(VOID)
+{
+    /* TODO: measure the shape; the yield percentage is not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDISetYieldPercentage(VOID)
+{
+    /* TODO: measure the shape; the yield percentage is not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDIGetSharedResourceAdapterLuidFlipManager(VOID)
+{
+    /* TODO: measure the shape; the flip manager is not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDIGetSwapChainSurfacePhysicalAddress(VOID)
+{
+    /* TODO: measure the shape; swap chain surface addresses are not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDINetDispGetNextChunkInfo(VOID)
+{
+    /* TODO: measure the shape; Miracast is not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDINetDispQueryMiracastDisplayDeviceStatus(VOID)
+{
+    /* TODO: measure the shape; Miracast is not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDINetDispQueryMiracastDisplayDeviceSupport(VOID)
+{
+    /* TODO: measure the shape; Miracast is not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDINetDispStartMiracastDisplayDevice(VOID)
+{
+    /* TODO: measure the shape; Miracast is not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDINetDispStopMiracastDisplayDevice(VOID)
+{
+    /* TODO: measure the shape; Miracast is not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDIOpenBundleObjectNtHandleFromName(VOID)
+{
+    /* TODO: measure the shape; bundle objects are not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDISetProcessDeviceRemovalSupport(VOID)
+{
+    /* TODO: measure the shape; device removal support is not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDIGetPresentQueueEvent(
+    _In_ D3DKMT_HANDLE Adapter,
+    _Inout_ HANDLE *Event)
+{
+    /* TODO: the present queue events of the legacy presentation model */
+    UNREFERENCED_PARAMETER(Adapter);
+    UNREFERENCED_PARAMETER(Event);
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDISharedPrimaryLockNotification(
+    _In_ CONST D3DKMT_SHAREDPRIMARYLOCKNOTIFICATION *UserData)
+{
+    D3DKMT_SHAREDPRIMARYLOCKNOTIFICATION Data;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    if (UserData == NULL)
+        return STATUS_INVALID_PARAMETER;
+    _SEH2_TRY
+    {
+        ProbeForRead(UserData, sizeof(*UserData), sizeof(ULONG));
+        RtlCopyMemory(&Data, UserData, sizeof(Data));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    /* FIXME: no shared primary exists, so the lock is acknowledged without a notification */
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDISetStereoEnabled(
+    _In_ BOOL Enabled)
+{
+    /* FIXME: stereo presentation is not driven; the setting is accepted and dropped */
+    UNREFERENCED_PARAMETER(Enabled);
+    return STATUS_SUCCESS;
+}
