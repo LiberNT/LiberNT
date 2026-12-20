@@ -5165,12 +5165,8 @@ static RETURN_CODE spawn_pipe_sub_command(CMD_NODE *node, HANDLE *child)
         {
             struct search_command sc;
 #ifdef __LIBERNT__
-            BOOL saved_delayed = delayedsubst;
-
             lstrcpynW(cmd_string, node->command, ARRAY_SIZE(cmd_string));
-            delayedsubst = FALSE;
             handleExpansion(cmd_string, TRUE);
-            delayedsubst = saved_delayed;
             return_code = search_command(cmd_string, &sc, TRUE);
 #else
 
