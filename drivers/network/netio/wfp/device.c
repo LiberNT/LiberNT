@@ -8,7 +8,6 @@
 #include "wfp.h"
 
 #include <wdmsec.h>
-#include <drivers/wfp/wfpioctl.h>
 #include <drivers/wfp/wfprelocate.h>
 
 typedef struct _WFP_FILE
@@ -304,6 +303,40 @@ WfpReturnFilter(
 
 static
 NTSTATUS
+WfpQueryProviderObject(
+    _In_ HANDLE Session,
+    _In_ BOOLEAN IsContext,
+    _Inout_ PVOID Buffer,
+    _In_ ULONG InputLength,
+    _In_ ULONG OutputLength,
+    _Out_ PULONG_PTR Information)
+{
+    const ULONG Header = FIELD_OFFSET(WFP_IOCTL_BLOCK, Data);
+    PWFP_IOCTL_BLOCK Block = Buffer;
+    NTSTATUS Status;
+    GUID Key;
+    ULONG Length;
+
+    if (InputLength < sizeof(Key))
+        return STATUS_INVALID_PARAMETER;
+    if (OutputLength < Header)
+        return STATUS_BUFFER_TOO_SMALL;
+
+    Key = *(GUID *)Buffer;
+    Status = WfpGetProviderObject(Session, IsContext, &Key, Block->Data, OutputLength - Header, &Length);
+    if (!NT_SUCCESS(Status) && Status != STATUS_BUFFER_TOO_SMALL)
+        return Status;
+    ASSERT(Length >= (IsContext ? sizeof(WFP_IOCTL_GENERAL_CONTEXT) : sizeof(WFP_IOCTL_PROVIDER)));
+    ASSERT(Length <= MAXULONG - Header);
+    Block->Size = Header + Length;
+    Block->Count = NT_SUCCESS(Status) ? 1 : 0;
+    *Information = Block->Count ? Block->Size : Header;
+    ASSERT(*Information <= OutputLength);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 WfpDeviceControl(
     _In_ PWFP_FILE File,
     _In_ ULONG ControlCode,
@@ -354,6 +387,35 @@ WfpDeviceControl(
 
         case IOCTL_WFP_TRANSACTION_ABORT:
             return FwpmTransactionAbort0(File->Session);
+
+        case IOCTL_WFP_CONTEXT_ADD:
+        {
+            UINT64 Id;
+
+            if (OutputLength < sizeof(Id))
+                return STATUS_BUFFER_TOO_SMALL;
+            Status = WfpAddGeneralContext(File->Session, Buffer, InputLength, &Id);
+            if (NT_SUCCESS(Status))
+            {
+                *(PUINT64)Buffer = Id;
+                *Information = sizeof(Id);
+            }
+            return Status;
+        }
+
+        case IOCTL_WFP_PROVIDER_ADD:
+            if (!WfpUnpackProvider(Buffer, InputLength, &Provider))
+                return STATUS_INVALID_PARAMETER;
+            return FwpmProviderAdd0(File->Session, &Provider, NULL);
+
+        case IOCTL_WFP_PROVIDER_GET:
+        case IOCTL_WFP_CONTEXT_GET:
+            return WfpQueryProviderObject(File->Session, ControlCode == IOCTL_WFP_CONTEXT_GET, Buffer, InputLength, OutputLength, Information);
+
+        case IOCTL_WFP_CONTEXT_DELETE:
+            if (InputLength < sizeof(GUID))
+                return STATUS_INVALID_PARAMETER;
+            return WfpDeleteGeneralContext(File->Session, Buffer);
 
         case IOCTL_WFP_FILTER_ADD:
             if (OutputLength < sizeof(UINT64))
@@ -407,12 +469,6 @@ WfpDeviceControl(
 
     switch (ControlCode)
     {
-        case IOCTL_WFP_PROVIDER_ADD:
-            RtlZeroMemory(&Provider, sizeof(Provider));
-            Provider.providerKey = Object->Key;
-            Provider.flags = Object->Flags;
-            return FwpmProviderAdd0(File->Session, &Provider, NULL);
-
         case IOCTL_WFP_PROVIDER_DELETE:
             return FwpmProviderDeleteByKey0(File->Session, &Object->Key);
 
