@@ -3261,9 +3261,3 @@ LRESULT ListBoxWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
     return unicode ? DefWindowProcW( hwnd, msg, wParam, lParam ) :
                      DefWindowProcA( hwnd, msg, wParam, lParam );
 }
-
-DWORD WINAPI GetListBoxInfo(HWND hwnd)
-{
-    TRACE("%p\n", hwnd);
-    return SendMessageW(hwnd, LB_GETLISTBOXINFO, 0, 0);
-}

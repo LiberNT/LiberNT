@@ -114,63 +114,6 @@ LRESULT WINAPI DesktopWndProcW( HWND hwnd, UINT message, WPARAM wParam, LPARAM l
 }
 
 /***********************************************************************
- *           PaintDesktop   (USER32.@)
- *
- */
-BOOL WINAPI PaintDesktop(HDC hdc)
-{
-    HWND hwnd = GetDesktopWindow();
-
-    /* check for an owning thread; otherwise don't paint anything (non-desktop mode) */
-    if (GetWindowThreadProcessId( hwnd, NULL ))
-    {
-        RECT rect;
-
-        GetClientRect( hwnd, &rect );
-
-        /* Paint desktop pattern (only if wall paper does not cover everything) */
-
-        if (!hbitmapWallPaper ||
-            (!fTileWallPaper && ((bitmapSize.cx < rect.right) || (bitmapSize.cy < rect.bottom))))
-        {
-            HBRUSH brush = hbrushPattern;
-            if (!brush) brush = (HBRUSH)GetClassLongPtrW( hwnd, GCLP_HBRBACKGROUND );
-            /* Set colors in case pattern is a monochrome bitmap */
-            SetBkColor( hdc, RGB(0,0,0) );
-            SetTextColor( hdc, GetSysColor(COLOR_BACKGROUND) );
-            FillRect( hdc, &rect, brush );
-        }
-
-        /* Paint wall paper */
-
-        if (hbitmapWallPaper)
-        {
-            INT x, y;
-            HDC hMemDC = CreateCompatibleDC( hdc );
-
-            SelectObject( hMemDC, hbitmapWallPaper );
-
-            if (fTileWallPaper)
-            {
-                for (y = 0; y < rect.bottom; y += bitmapSize.cy)
-                    for (x = 0; x < rect.right; x += bitmapSize.cx)
-                        BitBlt( hdc, x, y, bitmapSize.cx, bitmapSize.cy, hMemDC, 0, 0, SRCCOPY );
-            }
-            else
-            {
-                x = (rect.left + rect.right - bitmapSize.cx) / 2;
-                y = (rect.top + rect.bottom - bitmapSize.cy) / 2;
-                if (x < 0) x = 0;
-                if (y < 0) y = 0;
-                BitBlt( hdc, x, y, bitmapSize.cx, bitmapSize.cy, hMemDC, 0, 0, SRCCOPY );
-            }
-            DeleteDC( hMemDC );
-        }
-    }
-    return TRUE;
-}
-
-/***********************************************************************
  *           SetDeskWallpaper   (USER32.@)
  */
 BOOL WINAPI SetDeskWallpaper( const char *filename )

@@ -1666,3 +1666,34 @@ NtUserPrintWindow(
     W32kLeaveUser();
     return TRUE;
 }
+
+BOOL
+NTAPI
+NtUserUpdateWindow(
+    _In_ HWND Handle)
+{
+    PAGED_CODE();
+
+    if (Handle == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    return W32kRedrawWindowService(Handle, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+}
+
+BOOL
+NTAPI
+NtUserPaintDesktop(
+    _In_ HDC Dc)
+{
+    BOOL Result;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    /* TODO: the wallpaper and the pattern, aligned with the origin of the screen */
+    Result = W32kFillDcBackground(Dc, NULL, COLOR_BACKGROUND + 1);
+    W32kLeaveUser();
+    return Result;
+}

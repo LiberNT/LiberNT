@@ -1754,3 +1754,18 @@ NtUserDrawCaptionTemp(
         ExFreePoolWithTag(String, W32K_TAG_NC);
     return Result;
 }
+
+BOOL
+APIENTRY
+NtUserDrawCaption(
+    _In_opt_ HWND Handle,
+    _In_ HDC Dc,
+    _In_ const RECT *UserRect,
+    _In_ UINT Flags)
+{
+    PAGED_CODE();
+
+    return NtUserDrawCaptionTemp(Handle, Dc, UserRect, NULL, NULL, NULL,
+                                 Flags & (DC_ACTIVE | DC_SMALLCAP | DC_ICON | DC_TEXT | DC_INBUTTON | DC_GRADIENT |
+                                          DC_BUTTONS));
+}

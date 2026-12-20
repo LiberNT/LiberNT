@@ -1738,3 +1738,37 @@ NtUserLockSetForegroundWindow(
     }
     return Result;
 }
+
+VOID
+NTAPI
+NtUserSwitchToThisWindow(
+    _In_ HWND Handle,
+    _In_ BOOL AltTab)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(AltTab);
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL || (Window->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)))
+    {
+        W32kLeaveUser();
+        return;
+    }
+    W32kThreadLock(Window, &Lock);
+    /* FIXME: whether a switch made by the task switcher overrides the foreground lock */
+    if (Window->Style & WS_MINIMIZE)
+    {
+        if (Window->Thread == W32kGetCurrentThread())
+            W32kShowWindow(Window, SW_RESTORE);
+        else
+            W32kPostShowWindowEvent(Window, SW_RESTORE);
+    }
+    if (W32kWindowAlive(Window))
+        W32kSetForegroundWindowLocked(Window, FALSE);
+    W32kThreadUnlock(&Lock);
+    W32kLeaveUser();
+}

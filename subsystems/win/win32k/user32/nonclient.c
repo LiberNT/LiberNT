@@ -26,15 +26,6 @@
 #define SC_ABOUTWINE            (SC_SCREENSAVE+1)
 
 /***********************************************************************
- *		DrawCaption (USER32.@) Draws a caption bar
- */
-BOOL WINAPI DrawCaption( HWND hwnd, HDC hdc, const RECT *rect, UINT flags )
-{
-    return NtUserDrawCaptionTemp( hwnd, hdc, rect, 0, 0, NULL, flags & 0x103f );
-}
-
-
-/***********************************************************************
  *		DrawCaptionTempA (USER32.@)
  */
 BOOL WINAPI DrawCaptionTempA (HWND hwnd, HDC hdc, const RECT *rect, HFONT hFont,

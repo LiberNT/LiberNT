@@ -176,6 +176,9 @@ W32kPackedSize(
         case SBM_GETSCROLLBARINFO:
             Size = sizeof(SCROLLBARINFO);
             break;
+        case CB_GETCOMBOBOXINFO:
+            Size = sizeof(COMBOBOXINFO);
+            break;
         case WM_GETTEXT:
             *ReplySize = WParam * sizeof(WCHAR);
             return max(*ReplySize, W32K_MIN_STRING_BUFFER);
@@ -324,6 +327,9 @@ W32kCopyPackedResult(
         case SBM_GETSCROLLBARINFO:
             Copy = sizeof(SCROLLBARINFO);
             break;
+        case CB_GETCOMBOBOXINFO:
+            Copy = sizeof(COMBOBOXINFO);
+            break;
         case WM_GETTEXT:
             if (WParam == 0)
                 return;
@@ -467,6 +473,8 @@ W32kKernelLParamSize(
             return sizeof(SCROLLINFO);
         case SBM_GETSCROLLBARINFO:
             return sizeof(SCROLLBARINFO);
+        case CB_GETCOMBOBOXINFO:
+            return sizeof(COMBOBOXINFO);
         default:
             return 0;
     }

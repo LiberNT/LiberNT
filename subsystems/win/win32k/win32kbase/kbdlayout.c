@@ -1335,6 +1335,43 @@ NtUserUnloadKeyboardLayout(
     return TRUE;
 }
 
+INT
+APIENTRY
+NtUserGetKeyboardType(
+    _In_ INT TypeFlag)
+{
+    /* The number of function keys of each original keyboard type */
+    static const UCHAR FunctionKeys[] = { 0, 10, 12, 10, 12, 10, 24 };
+    PW32K_KBD_LAYOUT Layout;
+    DWORD Type = 0, SubType = 0;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Layout = W32kThreadLayout(W32kGetCurrentThread());
+    if (Layout != NULL)
+    {
+        Type = Layout->Tables->dwType;
+        SubType = Layout->Tables->dwSubType;
+    }
+    W32kLeaveUser();
+
+    /* FIXME: a layout without a type takes the enhanced 101/102-key keyboard, not the type of the hardware keyboard */
+    if (Type == 0)
+        Type = 4;
+    switch (TypeFlag)
+    {
+        case 0:
+            return (INT)Type;
+        case 1:
+            return (INT)SubType;
+        case 2:
+            return Type < RTL_NUMBER_OF(FunctionKeys) ? FunctionKeys[Type] : 12;
+        default:
+            return 0;
+    }
+}
+
 HKL
 APIENTRY
 NtUserGetKeyboardLayout(

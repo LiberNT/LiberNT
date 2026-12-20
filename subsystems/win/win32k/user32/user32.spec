@@ -21,7 +21,7 @@
 @ stdcall BroadcastSystemMessageExA(long ptr long long long ptr)
 @ stdcall BroadcastSystemMessageExW(long ptr long long long ptr)
 @ stdcall BroadcastSystemMessageW(long ptr long long long)
-@ stdcall CalculatePopupWindowPosition(ptr ptr ptr ptr ptr)
+@ stdcall CalculatePopupWindowPosition(ptr ptr long ptr ptr) NtUserCalculatePopupWindowPosition
 @ stdcall CallMsgFilter(ptr long) NtUserCallMsgFilter
 @ stdcall CallMsgFilterA(ptr long) NtUserCallMsgFilter
 @ stdcall CallMsgFilterW(ptr long) NtUserCallMsgFilter
@@ -178,7 +178,7 @@
 @ stdcall DragDetect(long int64)
 @ stdcall DragObject(long long long long long) NtUserDragObject
 @ stdcall DrawAnimatedRects(long long ptr ptr)
-@ stdcall DrawCaption(long long ptr long)
+@ stdcall DrawCaption(long long ptr long) NtUserDrawCaption
 @ stdcall DrawEdge(long ptr long long)
 @ stdcall DrawFocusRect(long ptr)
 @ stdcall DrawFrame(ptr ptr ptr ptr)
@@ -271,7 +271,7 @@
 @ stdcall GetClipboardSequenceNumber() NtUserGetClipboardSequenceNumber
 @ stdcall GetClipboardViewer() NtUserGetClipboardViewer
 @ stdcall GetClipCursor(ptr) NtUserGetClipCursor
-@ stdcall GetComboBoxInfo(long ptr)
+@ stdcall GetComboBoxInfo(long ptr) NtUserGetComboBoxInfo
 @ stdcall GetCurrentInputMessageSource(ptr) NtUserGetCurrentInputMessageSource
 @ stdcall GetCurrentMonitorTopologyId()
 @ stdcall GetCursor() NtUserGetCursor
@@ -315,14 +315,14 @@
 @ stdcall GetKeyboardLayoutNameA(ptr)
 @ stdcall GetKeyboardLayoutNameW(ptr) NtUserGetKeyboardLayoutName
 @ stdcall GetKeyboardState(ptr) NtUserGetKeyboardState
-@ stdcall GetKeyboardType(long)
+@ stdcall GetKeyboardType(long) NtUserGetKeyboardType
 @ stdcall GetKeyNameTextA(long ptr long)
 @ stdcall GetKeyNameTextW(long ptr long) NtUserGetKeyNameText
 @ stdcall GetKeyState(long) NtUserGetKeyState
 @ stdcall GetLastActivePopup(long)
 @ stdcall GetLastInputInfo(ptr)
 @ stdcall GetLayeredWindowAttributes(long ptr ptr ptr) NtUserGetLayeredWindowAttributes
-@ stdcall GetListBoxInfo(long)
+@ stdcall GetListBoxInfo(long) NtUserGetListBoxInfo
 @ stdcall GetMenu(long)
 @ stdcall GetMenuBarInfo(long long long ptr) NtUserGetMenuBarInfo
 @ stdcall GetMenuCheckMarkDimensions()
@@ -572,7 +572,7 @@
 @ stdcall OpenWindowStationW(wstr long long)
 @ stdcall PackDDElParam(long long long)
 @ stdcall PackTouchHitTestingProximityEvaluation(ptr ptr)
-@ stdcall PaintDesktop(long)
+@ stdcall PaintDesktop(long) NtUserPaintDesktop
 @ stdcall PeekMessageA(ptr long long long long)
 @ stdcall PeekMessageW(ptr long long long long)
 @ stdcall PhysicalToLogicalPoint(long ptr) NtUserPhysicalToLogicalPoint
@@ -751,7 +751,7 @@
 @ stdcall SubtractRect(ptr ptr ptr)
 @ stdcall SwapMouseButton(long) NtUserSwapMouseButton
 @ stdcall SwitchDesktop(long) NtUserSwitchDesktop
-@ stdcall SwitchToThisWindow(long long)
+@ stdcall SwitchToThisWindow(long long) NtUserSwitchToThisWindow
 @ stdcall SystemParametersInfoA(long long ptr long)
 @ stdcall SystemParametersInfoForDpi(long long ptr long long)
 @ stdcall SystemParametersInfoW(long long ptr long)

@@ -650,17 +650,6 @@ UINT WINAPI GetDpiForWindow( HWND hwnd )
     return NtUserGetDpiForWindow( hwnd );
 }
 
-
-/***********************************************************************
- *           SwitchToThisWindow (USER32.@)
- */
-void WINAPI SwitchToThisWindow( HWND hwnd, BOOL alt_tab )
-{
-    if (IsIconic( hwnd )) NtUserShowWindow( hwnd, SW_RESTORE );
-    else BringWindowToTop( hwnd );
-}
-
-
 /***********************************************************************
  *           GetWindowRect (USER32.@)
  */
@@ -1503,18 +1492,14 @@ BOOL WINAPI GetProcessDefaultLayout( DWORD *layout )
 }
 
 
+BOOL WINAPI NtUserUpdateWindow( HWND hwnd );
+
 /***********************************************************************
  *           UpdateWindow (USER32.@)
  */
 BOOL WINAPI UpdateWindow( HWND hwnd )
 {
-    if (!hwnd)
-    {
-        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
-        return FALSE;
-    }
-
-    return NtUserRedrawWindow( hwnd, NULL, 0, RDW_UPDATENOW | RDW_ALLCHILDREN );
+    return NtUserUpdateWindow( hwnd );
 }
 
 
