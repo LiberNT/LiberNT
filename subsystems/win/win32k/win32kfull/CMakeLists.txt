@@ -29,6 +29,7 @@ add_library(win32kfull MODULE
     paint.c
     winpos.c
     winevent.c
+    shellwnd.c
     winattr.c
     hittest.c
     scroll.c

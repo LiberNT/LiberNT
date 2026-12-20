@@ -253,6 +253,16 @@ typedef struct _W32K_LOAD_IMAGE_PARAMS
     UINT Flags;
 } W32K_LOAD_IMAGE_PARAMS, *PW32K_LOAD_IMAGE_PARAMS;
 
+/* Wine's struct copy_image_params: the CopyImage callback block */
+typedef struct _W32K_COPY_IMAGE_PARAMS
+{
+    HANDLE Image;
+    UINT Type;
+    INT Width;
+    INT Height;
+    UINT Flags;
+} W32K_COPY_IMAGE_PARAMS, *PW32K_COPY_IMAGE_PARAMS;
+
 /* Wine's struct enum_display_monitor_params: the EnumDisplayMonitors callback block */
 typedef struct _W32K_ENUM_MONITOR_PARAMS
 {

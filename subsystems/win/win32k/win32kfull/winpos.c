@@ -193,6 +193,9 @@ W32kFixupPositionFlags(
     if (Pos->flags & SWP_NOZORDER)
         return;
 
+    if (W32kIsShellWindow(Window))
+        Pos->hwndInsertAfter = HWND_BOTTOM;
+
     if (Pos->hwndInsertAfter == HWND_TOP || Pos->hwndInsertAfter == HWND_TOPMOST ||
         Pos->hwndInsertAfter == HWND_NOTOPMOST)
     {
@@ -1128,11 +1131,21 @@ W32kShowWindow(
     LONG OriginX;
     LONG OriginY;
     WPARAM SizeType;
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_FULL_PROCESS FullProcess = (W32Thread != NULL) ? W32kFullProcess(W32Thread->Process) : NULL;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
-    /* TODO: the first ShowWindow of a top-level window takes the STARTF_USESHOWWINDOW command of the process */
+    if (FullProcess != NULL &&
+        (!(Style & (WS_POPUP | WS_CHILD)) || (Style & (WS_POPUP | WS_CHILD | WS_CAPTION)) == (WS_POPUP | WS_CAPTION)) &&
+        Window->Owner == NULL &&
+        (W32kModifyStartupFlags(FullProcess, STARTF_USESHOWWINDOW, 0) & STARTF_USESHOWWINDOW))
+    {
+        if (Command == SW_SHOW || Command == SW_SHOWNORMAL || Command == SW_SHOWDEFAULT)
+            Command = FullProcess->StartupShow;
+    }
+
     switch (Command)
     {
         case SW_HIDE:
@@ -1188,7 +1201,6 @@ W32kShowWindow(
         case SW_RESTORE:
         case SW_SHOWNORMAL:
         case SW_SHOWDEFAULT:
-            /* TODO: SW_SHOWDEFAULT takes the show command of the process startup information */
             if (Command == SW_SHOWNOACTIVATE)
                 Flags |= SWP_NOACTIVATE | SWP_NOZORDER;
             if (!WasVisible)
@@ -1980,4 +1992,31 @@ NtUserArrangeIconicWindows(
         ExFreePoolWithTag(List, W32K_TAG_MESSAGE);
     W32kLeaveUser();
     return Arranged;
+}
+
+BOOL
+NTAPI
+NtUserModifyUserStartupInfoFlags(
+    _In_ DWORD Mask,
+    _In_ DWORD Flags)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (W32Thread == NULL)
+        return FALSE;
+
+    W32kEnterUserExclusive();
+    Status = W32kEnsureThreadState(W32Thread);
+    if (NT_SUCCESS(Status))
+        W32kModifyStartupFlags(W32kFullProcess(W32Thread->Process), Mask, Flags);
+    W32kLeaveUser();
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    return TRUE;
 }

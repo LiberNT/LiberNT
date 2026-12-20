@@ -382,9 +382,17 @@ typedef struct _W32K_CLIENT_PFNS
     ULONG_PTR Workers[W32K_CLIENT_WORKER_COUNT];
 } W32K_CLIENT_PFNS, *PW32K_CLIENT_PFNS;
 
+/* The input idle event of a process, shared with the WaitForInputIdle waiters that reference it */
+typedef struct _W32K_PROCESS_IDLE
+{
+    LONG References;
+    KEVENT Event;
+} W32K_PROCESS_IDLE, *PW32K_PROCESS_IDLE;
+
 typedef struct _W32K_FULL_PROCESS
 {
     PW32K_PROCESS Process;
+    LIST_ENTRY Link;
     LIST_ENTRY Classes;
     BOOLEAN BuiltinsRegistered;
     W32K_CLIENT_PFNS Pfns;
@@ -394,6 +402,9 @@ typedef struct _W32K_FULL_PROCESS
     LIST_ENTRY ClipboardCache;
     LIST_ENTRY ClipboardStale;
     ULONG DefaultLayout;
+    PW32K_PROCESS_IDLE Idle;
+    ULONG StartupFlags;
+    USHORT StartupShow;
 } W32K_FULL_PROCESS, *PW32K_FULL_PROCESS;
 
 /* An entry of the property list user32 reads through NtUserBuildPropList */
@@ -608,6 +619,12 @@ VOID W32kInitializeWinEvents(VOID);
 VOID W32kFreeThreadWinEvents(_In_ PW32K_THREAD W32Thread);
 VOID W32kRunWinEventRequest(_In_ PVOID Object, _In_reads_bytes_(Size) PVOID Data, _In_ ULONG Size);
 VOID W32kNotifyWinEvent(_In_ DWORD Event, _In_opt_ PW32K_WINDOW Window, _In_ LONG ObjectId, _In_ LONG ChildId);
+VOID W32kReleaseProcessIdle(_In_ PW32K_PROCESS_IDLE Idle);
+PW32K_FULL_PROCESS W32kLookupFullProcess(_In_ PEPROCESS Process);
+VOID W32kSetThreadIdle(_In_ PW32K_THREAD W32Thread);
+ULONG W32kModifyStartupFlags(_Inout_ PW32K_FULL_PROCESS FullProcess, _In_ ULONG Mask, _In_ ULONG Flags);
+BOOLEAN W32kIsShellWindow(_In_ PW32K_WINDOW Window);
+VOID W32kShellWindowGone(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kIsHooked(_In_ INT Id);
 LRESULT W32kCallHooks(_In_ INT Id, _In_ INT Code, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_reads_bytes_opt_(Size) PVOID Data, _In_ ULONG Size, _Out_writes_bytes_opt_(ReplySize) PVOID Reply, _In_ ULONG ReplySize);
 VOID W32kCallWndProcHooks(_In_ INT Id, _In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam, _In_ BOOLEAN OtherThread, _In_ LRESULT Result);

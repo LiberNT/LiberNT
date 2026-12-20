@@ -3420,6 +3420,15 @@ NTSTATUS WINAPI wow64_NtUserMenuItemFromPoint( UINT *args )
     return NtUserMenuItemFromPoint( hwnd, handle, x, y );
 }
 
+#ifdef __REACTOS__
+NTSTATUS WINAPI wow64_NtUserSetMessageExtraInfo( UINT *args )
+{
+    LONG info = get_ulong( &args );
+
+    return NtUserSetMessageExtraInfo( info );
+}
+#endif
+
 NTSTATUS WINAPI wow64_NtUserMessageBeep( UINT *args )
 {
     UINT type = get_ulong( &args );

@@ -764,6 +764,7 @@ W32KAPI HKL     WINAPI NtUserLoadKeyboardLayoutEx( HANDLE file, DWORD offset, vo
                                                    UNICODE_STRING *klid, DWORD layout, UINT flags );
 W32KAPI BOOL    WINAPI NtUserUnloadKeyboardLayout( HKL layout );
 W32KAPI BOOL    WINAPI NtUserSetDialogPointer( HWND hwnd, void *info );
+W32KAPI LPARAM  WINAPI NtUserSetMessageExtraInfo( LPARAM info );
 #endif
 W32KAPI BOOL    WINAPI NtUserAddClipboardFormatListener( HWND hwnd );
 W32KAPI ULONG   WINAPI NtUserAlterWindowStyle( HWND hwnd, UINT mask, UINT style );

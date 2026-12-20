@@ -1530,6 +1530,8 @@ W32kPeekMessageLocked(
 
     if ((Types & QS_TIMER) && W32kPeekTimer(Queue, Filter, Message))
     {
+        if (!(Filter->Flags & PM_NOYIELD))
+            W32kSetThreadIdle(Queue->Thread);
         Queue->MessageTime = Message->time;
         Queue->MessagePos = MAKELONG(Message->pt.x, Message->pt.y);
         W32kRefreshQueueBits(Queue);
@@ -1544,7 +1546,7 @@ static
 INT
 W32kGetMessageLocked(
     _In_ PW32K_THREAD W32Thread,
-    _In_ PW32K_MESSAGE_FILTER Filter,
+    _Inout_ PW32K_MESSAGE_FILTER Filter,
     _In_ BOOLEAN Wait,
     _Out_ PMSG Message)
 {
@@ -1563,6 +1565,8 @@ W32kGetMessageLocked(
     }
     Queue = W32kThreadQueue(W32Thread);
 
+    if (Filter->Window == (HWND)(ULONG_PTR)0xFFFF)
+        Filter->Window = W32K_HWND_TOPMOST;
     if (Filter->Window != NULL && Filter->Window != W32K_HWND_TOPMOST && W32kValidateWindow(Filter->Window) == NULL)
     {
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
@@ -1575,8 +1579,13 @@ W32kGetMessageLocked(
         if (W32kPeekMessageLocked(Queue, Filter, Message))
             break;
         if (!Wait)
+        {
+            if (Filter->Window == W32K_HWND_TOPMOST)
+                W32kSetThreadIdle(W32Thread);
             return 0;
+        }
 
+        W32kSetThreadIdle(W32Thread);
         Queue->WakeMask = QS_ALLINPUT | QS_ALLPOSTMESSAGE | W32K_QS_EVENT;
         Delay = W32kNextTimerDelay(Queue);
         if (Delay >= 0)
@@ -1767,6 +1776,7 @@ NtUserWaitMessage(VOID)
         if (Queue->ChangedBits & (QS_ALLINPUT | QS_ALLPOSTMESSAGE | W32K_QS_EVENT))
             break;
 
+        W32kSetThreadIdle(W32Thread);
         Queue->ChangedMask = QS_ALLINPUT | QS_ALLPOSTMESSAGE | W32K_QS_EVENT;
         Delay = W32kNextTimerDelay(Queue);
         Timeout.QuadPart = -Delay * 10000;
@@ -1891,6 +1901,7 @@ NtUserMsgWaitForMultipleObjectsEx(
         }
         Timeout.QuadPart = -Delay * 10000;
 
+        W32kSetThreadIdle(Queue->Thread);
         /* FIXME: MWMO_ALERTABLE waits in kernel mode, so user APCs are not delivered during it */
         Depth = W32kLeaveUserForCallout();
         Status = ZwWaitForMultipleObjects(Count + 1, Handles, (Flags & MWMO_WAITALL) ? WaitAll : WaitAny,
@@ -2768,4 +2779,143 @@ NtUserMessageCall(
     Result = W32kMessageCallLocked(Handle, Message, WParam, LParam, ResultInfo, Type, Ansi != FALSE);
     W32kLeaveUser();
     return Result;
+}
+
+DWORD
+NTAPI
+NtUserWaitForInputIdle(
+    _In_ HANDLE ProcessHandle,
+    _In_ DWORD Milliseconds,
+    _In_ BOOL Wow)
+{
+    PW32K_FULL_PROCESS FullProcess;
+    PW32K_PROCESS_IDLE Idle;
+    PW32K_THREAD W32Thread;
+    PW32K_QUEUE Queue;
+    PEPROCESS Process;
+    PVOID Objects[3];
+    LARGE_INTEGER Timeout;
+    ULONGLONG Deadline = 0;
+    LONGLONG Left;
+    LONG References;
+    ULONG Depth;
+    NTSTATUS Status;
+    DWORD Result;
+
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(Wow);
+
+    W32Thread = W32kGetCurrentThread();
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return WAIT_FAILED;
+    }
+
+    Status = ObReferenceObjectByHandle(ProcessHandle, SYNCHRONIZE, *PsProcessType, UserMode, (PVOID *)&Process, NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return WAIT_FAILED;
+    }
+
+    W32kEnterUserExclusive();
+    Status = W32kEnsureThreadState(W32Thread);
+    FullProcess = W32kLookupFullProcess(Process);
+    if (!NT_SUCCESS(Status) || FullProcess == NULL)
+    {
+        /* FIXME: a process gets its idle event at its first win32k call, Windows gives one to every GUI process when it is created */
+        W32kLeaveUser();
+        ObDereferenceObject(Process);
+        if (!NT_SUCCESS(Status))
+            W32kSetLastNtError(Status);
+        return WAIT_FAILED;
+    }
+    Idle = FullProcess->Idle;
+    ASSERT(Idle != NULL);
+    References = InterlockedIncrement(&Idle->References);
+    ASSERT(References > 1);
+    Queue = W32kThreadQueue(W32Thread);
+
+    Objects[0] = &Idle->Event;
+    Objects[1] = Process;
+    Objects[2] = Queue->Event;
+    if (Milliseconds != INFINITE)
+        Deadline = W32kGetTickCount64() + Milliseconds;
+
+    for (;;)
+    {
+        KeClearEvent(Queue->Event);
+        W32kDispatchSentMessages(Queue);
+        if (KeReadStateEvent(&Idle->Event))
+        {
+            Result = 0;
+            break;
+        }
+
+        if (Milliseconds != INFINITE)
+        {
+            Left = (LONGLONG)(Deadline - W32kGetTickCount64());
+            if (Left < 0)
+                Left = 0;
+            Timeout.QuadPart = -Left * 10000;
+        }
+        Queue->WakeMask = QS_SENDMESSAGE;
+        Depth = W32kLeaveUserForCallout();
+        Status = KeWaitForMultipleObjects(RTL_NUMBER_OF(Objects), Objects, WaitAny, WrUserRequest, UserMode, FALSE,
+                                          (Milliseconds != INFINITE) ? &Timeout : NULL, NULL);
+        W32kEnterUserAfterCallout(Depth);
+        Queue->WakeMask = 0;
+        if (Status == STATUS_WAIT_0 || Status == STATUS_WAIT_1)
+        {
+            Result = 0;
+            break;
+        }
+        if (Status == STATUS_TIMEOUT)
+        {
+            Result = WAIT_TIMEOUT;
+            break;
+        }
+        if (Status != STATUS_WAIT_2)
+        {
+            W32kSetLastNtError((Status == STATUS_USER_APC) ? STATUS_THREAD_IS_TERMINATING : Status);
+            Result = WAIT_FAILED;
+            break;
+        }
+    }
+
+    W32kReleaseProcessIdle(Idle);
+    W32kLeaveUser();
+    ObDereferenceObject(Process);
+    return Result;
+}
+
+LPARAM
+NTAPI
+NtUserSetMessageExtraInfo(
+    _In_ LPARAM ExtraInfo)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_QUEUE Queue;
+    LPARAM Previous;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (W32Thread == NULL)
+        return 0;
+
+    W32kEnterUserExclusive();
+    Status = W32kEnsureThreadState(W32Thread);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kLeaveUser();
+        W32kSetLastNtError(Status);
+        return 0;
+    }
+    Queue = W32kThreadQueue(W32Thread);
+    Previous = Queue->MessageExtra;
+    Queue->MessageExtra = ExtraInfo;
+    W32kLeaveUser();
+    return Previous;
 }

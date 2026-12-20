@@ -139,6 +139,94 @@ W32kPublishThreadWindows(
     /* TODO: the 32-bit TEB of a WoW64 thread */
 }
 
+static LIST_ENTRY W32kFullProcesses;
+
+/* Another process's W32K_PROCESS is freed outside the user lock: reach it only through a state still on this list */
+PW32K_FULL_PROCESS
+W32kLookupFullProcess(
+    _In_ PEPROCESS Process)
+{
+    PW32K_FULL_PROCESS FullProcess;
+    PLIST_ENTRY Entry;
+
+    ASSERT(W32kIsUserLocked());
+
+    for (Entry = W32kFullProcesses.Flink; Entry != &W32kFullProcesses; Entry = Entry->Flink)
+    {
+        FullProcess = CONTAINING_RECORD(Entry, W32K_FULL_PROCESS, Link);
+        ASSERT(FullProcess->Process->FullState == FullProcess);
+        if (FullProcess->Process->Process == Process)
+            return FullProcess;
+    }
+    return NULL;
+}
+
+VOID
+W32kReleaseProcessIdle(
+    _In_ PW32K_PROCESS_IDLE Idle)
+{
+    LONG References = InterlockedDecrement(&Idle->References);
+
+    ASSERT(References >= 0);
+    if (References == 0)
+        ExFreePoolWithTag(Idle, W32K_TAG_FULL);
+}
+
+VOID
+W32kSetThreadIdle(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_FULL_PROCESS FullProcess = W32kFullProcess(W32Thread->Process);
+
+    ASSERT(W32kIsUserLocked());
+
+    if (FullProcess != NULL && FullProcess->Idle != NULL)
+        KeSetEvent(&FullProcess->Idle->Event, IO_NO_INCREMENT, FALSE);
+}
+
+ULONG
+W32kModifyStartupFlags(
+    _Inout_ PW32K_FULL_PROCESS FullProcess,
+    _In_ ULONG Mask,
+    _In_ ULONG Flags)
+{
+    ULONG Previous = FullProcess->StartupFlags;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    FullProcess->StartupFlags = (Previous & ~Mask) | Flags;
+    return Previous;
+}
+
+static
+VOID
+W32kCaptureStartupInfo(
+    _Inout_ PW32K_FULL_PROCESS FullProcess)
+{
+    PRTL_USER_PROCESS_PARAMETERS Parameters;
+    PPEB Peb = PsGetProcessPeb(PsGetCurrentProcess());
+
+    if (Peb == NULL)
+        return;
+    _SEH2_TRY
+    {
+        ProbeForRead(Peb, sizeof(*Peb), sizeof(ULONG_PTR));
+        Parameters = Peb->ProcessParameters;
+        if (Parameters != NULL)
+        {
+            ProbeForRead(Parameters, sizeof(*Parameters), sizeof(ULONG_PTR));
+            FullProcess->StartupFlags = Parameters->WindowFlags;
+            FullProcess->StartupShow = (USHORT)Parameters->ShowWindowFlags;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        FullProcess->StartupFlags = 0;
+        FullProcess->StartupShow = 0;
+    }
+    _SEH2_END;
+}
+
 NTSTATUS
 W32kEnsureThreadState(
     _In_ PW32K_THREAD W32Thread)
@@ -154,7 +242,18 @@ W32kEnsureThreadState(
         FullProcess = ExAllocatePoolZero(PagedPool, sizeof(*FullProcess), W32K_TAG_FULL);
         if (FullProcess == NULL)
             return STATUS_NO_MEMORY;
+        FullProcess->Idle = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*FullProcess->Idle), W32K_TAG_FULL);
+        if (FullProcess->Idle == NULL)
+        {
+            ExFreePoolWithTag(FullProcess, W32K_TAG_FULL);
+            return STATUS_NO_MEMORY;
+        }
+        FullProcess->Idle->References = 1;
+        KeInitializeEvent(&FullProcess->Idle->Event, NotificationEvent, FALSE);
+        if (W32Thread->Process->Process == PsGetCurrentProcess())
+            W32kCaptureStartupInfo(FullProcess);
         FullProcess->Process = W32Thread->Process;
+        InsertTailList(&W32kFullProcesses, &FullProcess->Link);
         InitializeListHead(&FullProcess->Classes);
         InitializeListHead(&FullProcess->RawInputLink);
         InitializeListHead(&FullProcess->ClipboardCache);
@@ -218,6 +317,10 @@ W32kFullProcessExit(
     W32kClipboardProcessExit(FullProcess);
     ASSERT(IsListEmpty(&FullProcess->ClipboardCache));
     ASSERT(IsListEmpty(&FullProcess->ClipboardStale));
+    RemoveEntryList(&FullProcess->Link);
+    KeSetEvent(&FullProcess->Idle->Event, IO_NO_INCREMENT, FALSE);
+    W32kReleaseProcessIdle(FullProcess->Idle);
+    FullProcess->Idle = NULL;
     W32Process->FullState = NULL;
     ExFreePoolWithTag(FullProcess, W32K_TAG_FULL);
 }
@@ -291,6 +394,8 @@ W32kFullInitialize(
     PAGED_CODE();
     ASSERT(W32kUserAtomTable == NULL);
     ASSERT(DriverObject != NULL);
+
+    InitializeListHead(&W32kFullProcesses);
 
     Status = RtlCreateAtomTable(0, &W32kUserAtomTable);
     if (!NT_SUCCESS(Status))

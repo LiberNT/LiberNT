@@ -342,6 +342,7 @@ W32kFreeWindowObject(
     W32kFreeWindowHotKeys(Window);
     W32kClipboardWindowGone(Window);
     W32kFreeWindowMenus(Window);
+    W32kShellWindowGone(Window);
 
     if (Parent != NULL)
     {
@@ -1302,6 +1303,8 @@ W32kSetWindowLongLocked(
             }
             else
             {
+                /* WS_EX_TOPMOST is changed only through SetWindowPos */
+                StyleChange.styleNew = (StyleChange.styleNew & ~WS_EX_TOPMOST) | (Window->ExStyle & WS_EX_TOPMOST);
                 Window->ExStyle = W32kFixExStyle(Window->Style, StyleChange.styleNew);
                 /* Clearing WS_EX_LAYERED drops the layered attributes */
                 if (!(Window->ExStyle & WS_EX_LAYERED))

@@ -375,10 +375,13 @@ W32kDrawNcFrame(
     }
 }
 
-HICON
-W32kDefaultWindowIcon(VOID)
+static
+HANDLE
+W32kCallImageClient(
+    _In_ W32K_CALLBACK Callback,
+    _In_reads_bytes_(Length) PVOID Params,
+    _In_ ULONG Length)
 {
-    W32K_LOAD_IMAGE_PARAMS Params;
     ULONG OutputLength;
     PVOID Output;
     HANDLE Handle = NULL;
@@ -386,13 +389,7 @@ W32kDefaultWindowIcon(VOID)
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    RtlZeroMemory(&Params, sizeof(Params));
-    Params.Name = (const WCHAR *)(ULONG_PTR)IDI_WINLOGO;
-    Params.Type = IMAGE_ICON;
-    Params.Width = W32kGetSystemMetric(SM_CXSMICON);
-    Params.Height = W32kGetSystemMetric(SM_CYSMICON);
-    Params.Flags = LR_DEFAULTCOLOR | LR_SHARED;
-    Status = W32kCallClient(W32kCallbackLoadImage, &Params, sizeof(Params), &Output, &OutputLength);
+    Status = W32kCallClient(Callback, Params, Length, &Output, &OutputLength);
     ASSERT(W32kIsUserLockedExclusive());
     if (!NT_SUCCESS(Status) || Output == NULL || OutputLength < sizeof(HANDLE))
         return NULL;
@@ -406,7 +403,85 @@ W32kDefaultWindowIcon(VOID)
         Handle = NULL;
     }
     _SEH2_END;
-    return (HICON)Handle;
+    return Handle;
+}
+
+HICON
+W32kDefaultWindowIcon(VOID)
+{
+    W32K_LOAD_IMAGE_PARAMS Params;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlZeroMemory(&Params, sizeof(Params));
+    Params.Name = (const WCHAR *)(ULONG_PTR)IDI_WINLOGO;
+    Params.Type = IMAGE_ICON;
+    Params.Width = W32kGetSystemMetric(SM_CXSMICON);
+    Params.Height = W32kGetSystemMetric(SM_CYSMICON);
+    Params.Flags = LR_DEFAULTCOLOR | LR_SHARED;
+    return (HICON)W32kCallImageClient(W32kCallbackLoadImage, &Params, sizeof(Params));
+}
+
+HICON
+NTAPI
+NtUserInternalGetWindowIcon(
+    _In_ HWND Handle,
+    _In_ UINT Type)
+{
+    W32K_LOAD_IMAGE_PARAMS Load;
+    W32K_COPY_IMAGE_PARAMS Copy;
+    PW32K_WINDOW Window;
+    HICON Icon;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return NULL;
+    }
+
+    switch (Type)
+    {
+        case ICON_BIG:
+            Icon = Window->Icon;
+            if (Icon == NULL && Window->Class != NULL)
+                Icon = (HICON)Window->Class->Icon;
+            break;
+        case ICON_SMALL:
+        case ICON_SMALL2:
+            Icon = Window->SmallIcon;
+            if (Icon == NULL && Window->Class != NULL)
+                Icon = (HICON)Window->Class->IconSmall;
+            if (Icon == NULL && Window->Class != NULL)
+                Icon = (HICON)Window->Class->Icon;
+            break;
+        default:
+            W32kLeaveUser();
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
+            return NULL;
+    }
+
+    if (Icon == NULL)
+    {
+        RtlZeroMemory(&Load, sizeof(Load));
+        Load.Name = (const WCHAR *)(ULONG_PTR)IDI_APPLICATION;
+        Load.Type = IMAGE_ICON;
+        Load.Flags = LR_SHARED | LR_DEFAULTSIZE;
+        Icon = (HICON)W32kCallImageClient(W32kCallbackLoadImage, &Load, sizeof(Load));
+    }
+    if (Icon != NULL)
+    {
+        RtlZeroMemory(&Copy, sizeof(Copy));
+        Copy.Image = Icon;
+        Copy.Type = IMAGE_ICON;
+        Icon = (HICON)W32kCallImageClient(W32kCallbackCopyImage, &Copy, sizeof(Copy));
+    }
+    W32kLeaveUser();
+    return Icon;
 }
 
 /* The icon of the caption: the window's, then its class's, then the default one; the default one calls user32 */
