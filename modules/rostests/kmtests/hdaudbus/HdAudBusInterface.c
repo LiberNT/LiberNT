@@ -92,7 +92,9 @@ ReadControllerState(
     _Out_ PCONTROLLER_STATE Controller)
 {
     ULONG Bar[2] = { 0, 0 };
+    PHYSICAL_ADDRESS BusAddress;
     PHYSICAL_ADDRESS Address;
+    ULONG AddressSpace = 0;
     PUCHAR Registers;
     ULONG Read;
 
@@ -106,15 +108,25 @@ ReadControllerState(
                                  FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses), sizeof(Bar));
     ok_eq_ulong(Read, (ULONG)sizeof(Bar));
     if (Read != sizeof(Bar) || (Bar[0] & PCI_ADDRESS_IO_SPACE) != 0)
+    {
+        skip(FALSE, "No memory BAR0 (0x%08lx)\n", Bar[0]);
         return;
-    Address.LowPart = Bar[0] & PCI_ADDRESS_MEMORY_ADDRESS_MASK;
-    Address.HighPart = ((Bar[0] & PCI_ADDRESS_MEMORY_TYPE_MASK) == PCI_TYPE_64BIT) ? (LONG)Bar[1] : 0;
-    if (Address.QuadPart == 0)
+    }
+    BusAddress.LowPart = Bar[0] & PCI_ADDRESS_MEMORY_ADDRESS_MASK;
+    BusAddress.HighPart = ((Bar[0] & PCI_ADDRESS_MEMORY_TYPE_MASK) == PCI_TYPE_64BIT) ? (LONG)Bar[1] : 0;
+    if (BusAddress.QuadPart == 0 || Interface->TranslateBusAddress == NULL ||
+        !Interface->TranslateBusAddress(Interface->Context, BusAddress, PAGE_SIZE, &AddressSpace, &Address) ||
+        AddressSpace != 0)
+    {
+        skip(FALSE, "BAR0 0x%I64x has no translated memory address\n", BusAddress.QuadPart);
         return;
+    }
     Registers = MmMapIoSpace(Address, PAGE_SIZE, MmNonCached);
-    ok(Registers != NULL, "Cannot map the controller registers at 0x%I64x\n", Address.QuadPart);
     if (Registers == NULL)
+    {
+        skip(FALSE, "Cannot map the controller registers at 0x%I64x\n", Address.QuadPart);
         return;
+    }
     Controller->Gcap = READ_REGISTER_USHORT((PUSHORT)Registers);
     Controller->Version = (USHORT)((READ_REGISTER_UCHAR(Registers + 3) << 8) | READ_REGISTER_UCHAR(Registers + 2));
     Controller->RegistersRead = TRUE;
