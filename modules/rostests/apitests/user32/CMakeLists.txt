@@ -196,6 +196,7 @@ list(APPEND SOURCE
     PhysicalPoint.c
     PhysicalToLogicalPoint.c
     LogicalToPhysicalPoint.c
+    PrintScreenCapture.c
     PrintWindowContent.c
     PrivateExtractIcons.c
     RealGetWindowClass.c

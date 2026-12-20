@@ -3,6 +3,7 @@
 #include <wine/test.h>
 
 extern void func_LegacyHelpers(void);
+extern void func_MiniDumpModules(void);
 extern void func_MiniDumpSelf(void);
 extern void func_MiniDumpSnapshot(void);
 extern void func_MiniDumpThreads(void);
@@ -12,6 +13,7 @@ extern void func_TypeFromName(void);
 const struct test winetest_testlist[] =
 {
     { "LegacyHelpers", func_LegacyHelpers },
+    { "MiniDumpModules", func_MiniDumpModules },
     { "MiniDumpSelf", func_MiniDumpSelf },
     { "MiniDumpSnapshot", func_MiniDumpSnapshot },
     { "MiniDumpThreads", func_MiniDumpThreads },

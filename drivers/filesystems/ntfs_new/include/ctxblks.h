@@ -56,6 +56,12 @@ typedef struct _VolumeContextBlock
     volatile LONG LinklessOpenCount;
     PNOTIFY_SYNC NotifySync;
     LIST_ENTRY NotifyList;
+    FAST_MUTEX UsnMutex;
+    struct _NTFS_USN_JOURNAL* UsnJournal;
+    ULONGLONG UsnLastJournalId;
+    IO_CSQ UsnWaitQueue;
+    KSPIN_LOCK UsnWaitLock;
+    LIST_ENTRY UsnWaiters;
     TUNNEL Tunnel;
     ULONG BytesPerSector;
 
@@ -209,14 +215,16 @@ NtfsEvictCachedRecord(_In_ PVolumeContextBlock VolCB,
                       _In_ BOOLEAN RecordAlreadyFreed);
 
 VOID
-NtfsEvictCachedRecordsUnder(_In_ PVolumeContextBlock VolCB,
-                            _In_reads_(Length) PCWSTR Directory,
-                            _In_ USHORT Length);
+NtfsEvictAllCachedRecords(_In_ PVolumeContextBlock VolCB);
 
 PWCHAR
 NtfsCopyCachedRecordName(_In_ PVolumeContextBlock VolCB,
                          _In_ ULONGLONG FileReference,
                          _Out_ PUSHORT Length);
+
+VOID
+NtfsEvictCachedRecordsOfFile(_In_ PVolumeContextBlock VolCB,
+                             _In_ ULONGLONG FileReference);
 
 typedef struct _NTFS_NATIVE_SCB
 {

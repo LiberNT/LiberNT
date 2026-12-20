@@ -64,8 +64,20 @@ CcResourceReuse(_Inout_ CC_RESOURCE *Resource)
     UNREFERENCED_PARAMETER(Resource);
 }
 
+FORCEINLINE
+VOID
+CcWaitBriefly(VOID)
+{
+    LARGE_INTEGER Interval;
+
+    Interval.QuadPart = -10 * 1000;
+    KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+}
+
 #define CC_CACHE_ALIGNED                DECLSPEC_CACHEALIGN
 #define CC_CURRENT_PROCESSOR()          KeGetCurrentProcessorNumber()
+#define CC_CURRENT_THREAD()             ((PVOID)KeGetCurrentThread())
+#define CC_WAIT_BRIEFLY()               CcWaitBriefly()
 #define CC_LOCK_INIT(l)                 KeInitializeSpinLock(l)
 #define CC_LOCK_ACQUIRE(l, i)           KeAcquireSpinLock((l), (i))
 #define CC_LOCK_RELEASE(l, i)           KeReleaseSpinLock((l), (i))

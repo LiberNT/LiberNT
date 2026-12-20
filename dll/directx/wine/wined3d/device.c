@@ -673,7 +673,7 @@ static void wined3d_device_gl_create_dummy_textures(struct wined3d_device_gl *de
         gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, textures->tex_2d_ms);
         GL_EXTCALL(glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, 1, GL_RGBA8, 1, 1, GL_TRUE));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (gl_info->supported[EXT_TEXTURE_ARRAY])
         {
 #endif
@@ -681,14 +681,14 @@ static void wined3d_device_gl_create_dummy_textures(struct wined3d_device_gl *de
             TRACE("Dummy multisample array texture given name %u.\n", textures->tex_2d_ms_array);
             gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_2D_MULTISAMPLE_ARRAY, textures->tex_2d_ms_array);
             GL_EXTCALL(glTexImage3DMultisample(GL_TEXTURE_2D_MULTISAMPLE_ARRAY, 1, GL_RGBA8, 1, 1, 1, GL_TRUE));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         }
 #endif
 
         if (gl_info->supported[ARB_CLEAR_TEXTURE])
         {
             GL_EXTCALL(glClearTexImage(textures->tex_2d_ms, 0, GL_RGBA, GL_UNSIGNED_INT_8_8_8_8, &color));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (textures->tex_2d_ms_array)
 #endif
                 GL_EXTCALL(glClearTexImage(textures->tex_2d_ms_array, 0, GL_RGBA, GL_UNSIGNED_INT_8_8_8_8, &color));
@@ -2207,7 +2207,7 @@ out:
     wined3d_device_context_unlock(context);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Hazard tracking: outputs (RTV, UAV, stream output) unset the inputs and other outputs they overlap. */
 static bool wined3d_view_ranges_overlap(const struct wined3d_resource *resource,
         const struct wined3d_view_desc *a, const struct wined3d_view_desc *b)
@@ -2340,7 +2340,7 @@ void CDECL wined3d_device_context_set_shader_resource_views(struct wined3d_devic
             WARN("Application is trying to bind resource which is attached as render target.\n");
             real_views[i] = NULL;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else if (view && wined3d_state_output_bound(state, view->resource, &view->desc))
         {
             WARN("Application is trying to bind a resource that is bound as an output.\n");
@@ -2426,7 +2426,7 @@ void CDECL wined3d_device_context_set_unordered_access_views(struct wined3d_devi
     if (!memcmp(uavs, &state->unordered_access_view[pipeline][start_idx], count * sizeof(*uavs)) && !initial_counts)
         goto out;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: ignore calls that bind one subresource to several output slots */
     for (i = 0; i < count; ++i)
     {
@@ -2621,7 +2621,7 @@ HRESULT CDECL wined3d_device_context_set_rendertarget_views(struct wined3d_devic
         }
 
         wined3d_device_context_unbind_srv_for_rtv(context, view, FALSE);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* TODO: unset overlapping graphics UAVs once calls binding one subresource to several outputs are ignored */
         if (view)
             wined3d_device_context_unbind_uavs(context, WINED3D_PIPELINE_COMPUTE, view->resource, &view->desc);
@@ -2693,7 +2693,7 @@ HRESULT CDECL wined3d_device_context_set_stream_sources(struct wined3d_device_co
         unsigned int start_idx, unsigned int count, const struct wined3d_stream_state *streams)
 {
     struct wined3d_state *state = context->state;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct wined3d_stream_state checked[WINED3D_MAX_STREAMS];
 #endif
     unsigned int i;
@@ -2721,7 +2721,7 @@ HRESULT CDECL wined3d_device_context_set_stream_sources(struct wined3d_device_co
     if (!memcmp(streams, &state->streams[start_idx], count * sizeof(*streams)))
         goto out;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     memcpy(checked, streams, count * sizeof(*streams));
     for (i = 0; i < count; ++i)
     {
@@ -2770,7 +2770,7 @@ void CDECL wined3d_device_context_set_index_buffer(struct wined3d_device_context
     if (prev_buffer == buffer && prev_format == format_id && prev_offset == offset)
         goto out;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (buffer && wined3d_state_output_bound(state, &buffer->resource, NULL))
     {
         WARN("Application is trying to bind an index buffer that is bound as an output.\n");
@@ -2821,7 +2821,7 @@ void CDECL wined3d_device_context_set_stream_outputs(struct wined3d_device_conte
     TRACE("context %p, outputs %p.\n", context, outputs);
 
     wined3d_device_context_lock(context);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     for (i = 0; i < WINED3D_MAX_STREAM_OUTPUT_BUFFERS; ++i)
     {
         struct wined3d_buffer *buffer = outputs[i].buffer;
@@ -4025,7 +4025,7 @@ void CDECL wined3d_device_context_get_primitive_type(const struct wined3d_device
     TRACE("Returning %s.\n", debug_d3dprimitivetype(*primitive_type));
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT wined3d_device_update_converted_volume(struct wined3d_device *device, struct wined3d_texture *src_texture,
         unsigned int src_idx, struct wined3d_texture *dst_texture, unsigned int dst_idx, unsigned int dst_level,
         unsigned int src_level)
@@ -4137,7 +4137,7 @@ HRESULT CDECL wined3d_device_update_texture(struct wined3d_device *device,
         return WINED3DERR_INVALIDCALL;
     }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (src_texture->resource.format != dst_texture->resource.format)
     {
         WARN("Source and destination formats do not match.\n");
@@ -4162,12 +4162,12 @@ HRESULT CDECL wined3d_device_update_texture(struct wined3d_device *device,
     if (wined3d_texture_get_level_width(src_texture, src_skip_levels) != dst_texture->resource.width
             || wined3d_texture_get_level_height(src_texture, src_skip_levels) != dst_texture->resource.height
             || wined3d_texture_get_level_depth(src_texture, src_skip_levels) != dst_texture->resource.depth
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             || src_texture->resource.format != dst_texture->resource.format
 #endif
             )
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return wined3d_device_update_converted_texture(device, src_texture, dst_texture, src_skip_levels, layer_count);
 #else
         WARN("Source and destination dimensions do not match.\n");
@@ -4681,7 +4681,7 @@ void CDECL wined3d_device_context_update_sub_resource(struct wined3d_device_cont
     if (flags)
         FIXME("Ignoring flags %#x.\n", flags);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Without 3D, default resources such as swap chain buffers live in system memory and cannot be mapped. */
     if (!(resource->access & WINED3D_RESOURCE_ACCESS_GPU) && !((resource->device->wined3d->flags & WINED3D_NO3D)
             && !(resource->access & (WINED3D_RESOURCE_ACCESS_MAP_R | WINED3D_RESOURCE_ACCESS_MAP_W))))
@@ -5657,7 +5657,7 @@ HDC wined3d_device_gl_get_backup_dc(struct wined3d_device_gl *device_gl)
             return NULL;
         }
 
-#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
         if (device_gl->d.adapter->software_rasterizer)
             wined3d_gl_use_software_icd(device_gl->backup_wnd);
 #endif

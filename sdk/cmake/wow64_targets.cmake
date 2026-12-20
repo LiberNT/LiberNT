@@ -25,6 +25,7 @@ set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     stdole2.tlb
     stdole32.tlb
     windows_applicationmodel
+    windows_energy
     windows_system_profile_systemid
     windows_web_http
     winsqlite3

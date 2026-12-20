@@ -3108,14 +3108,12 @@ HRESULT stream_reset(struct audio_stream *stream)
         LeaveCriticalSection(&stream->lock);
         return AUDCLNT_E_BUFFER_OPERATION_PENDING;
     }
-    LeaveCriticalSection(&stream->lock);
 
     if (stream->shared_render)
     {
         hr = reactos_shared_render_reset(stream->shared_render);
         if (SUCCEEDED(hr))
         {
-            EnterCriticalSection(&stream->lock);
             stream->overflow_read_frame = 0;
             stream->overflow_frames = 0;
             stream->render_locked = FALSE;
@@ -3125,10 +3123,11 @@ HRESULT stream_reset(struct audio_stream *stream)
             stream->render_device_frames = 0;
             stream->position_floor = 0;
             stream->render_history_valid = FALSE;
-            LeaveCriticalSection(&stream->lock);
         }
+        LeaveCriticalSection(&stream->lock);
         return hr;
     }
+    LeaveCriticalSection(&stream->lock);
 
     reset_stream_pin(stream);
     if (stream->rt_client_writes &&
@@ -3253,15 +3252,14 @@ HRESULT stream_get_render_buffer(struct audio_stream *stream, UINT32 frames, BYT
 static float reactos_render_peak(const struct audio_stream *stream, UINT32 frames)
 {
     const WAVEFORMATEX *fmt = &stream->format.Format;
-    UINT32 channels = fmt->nChannels ? fmt->nChannels : 1;
-    UINT32 samples = frames * channels;
-    UINT32 i;
+    SIZE_T samples = (SIZE_T)frames * fmt->nChannels;
+    SIZE_T i;
     float peak = 0.0f;
 
     if (!frames || !stream->buffer)
         return 0.0f;
-    if (samples > 8192)
-        samples = 8192;
+    assert(frames <= stream->buffer_alloc_frames);
+    assert(fmt->nChannels > 0);
     if (is_float_format(fmt) && fmt->wBitsPerSample == 32)
     {
         const float *p = (const float *)stream->buffer;
@@ -3299,7 +3297,7 @@ static float reactos_render_peak(const struct audio_stream *stream, UINT32 frame
         LONG best = 0;
         for (i = 0; i < samples; i++)
         {
-            LONG v = (LONG)((p[i * 3 + 2] << 24) | (p[i * 3 + 1] << 16) | (p[i * 3] << 8)) >> 8;
+            LONG v = read_pcm_sample(p + i * 3, 24, 24) >> 8;
             if (v < 0) v = -v;
             if (v > best) best = v;
         }

@@ -23,6 +23,9 @@ IDR_DESTINATIONLIST REGISTRY "res/rgs/destinationlist.rgs"
 IDR_APPLICATIONDOCUMENTLISTS REGISTRY "res/rgs/applicationdocumentlists.rgs"
 IDR_APPLICATIONDESTINATIONS REGISTRY "res/rgs/applicationdestinations.rgs"
 IDR_USERSFILES REGISTRY "res/rgs/usersfiles.rgs"
+IDR_QUICKACCESS REGISTRY "res/rgs/quickaccess.rgs"
+IDR_PINTOFREQUENT REGISTRY "res/rgs/pintofrequent.rgs"
+IDR_UNPINFROMFREQUENT REGISTRY "res/rgs/unpinfromfrequent.rgs"
 
 IDI_USERSFILES ICON "res/usersfiles.ico"
 
