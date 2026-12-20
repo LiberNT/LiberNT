@@ -2872,6 +2872,8 @@ START_TEST(DocumentResourceScript)
     if (!Update)
         goto Cleanup;
     Added = UpdateResourceW(Update, MAKEINTRESOURCEW(10), L"202", 0, (PVOID)Literal, sizeof(Literal) - 1);
+    if (Added)
+        Added = UpdateResourceW(Update, MAKEINTRESOURCEW(10), L"501", 0, (PVOID)Literal, sizeof(Literal) - 1);
     ok(Added, "Cannot add the literal resource name, error %lu\n", GetLastError());
     Saved = EndUpdateResourceW(Update, !Added);
     ok(Saved, "EndUpdateResourceW failed, error %lu\n", GetLastError());
@@ -2884,6 +2886,9 @@ START_TEST(DocumentResourceScript)
     Number = FindResourceW(Copy, MAKEINTRESOURCEW(202), MAKEINTRESOURCEW(10));
     Name = FindResourceW(Copy, L"202", MAKEINTRESOURCEW(10));
     ok(Number && Name && Number != Name, "Expected distinct numeric and named script resources\n");
+    Number = FindResourceW(Copy, MAKEINTRESOURCEW(501), MAKEINTRESOURCEW(10));
+    Name = FindResourceW(Copy, L"501", MAKEINTRESOURCEW(10));
+    ok(!Number && Name, "Expected only the literal name for script 501\n");
     FreeLibrary(Copy);
     CheckResourceScript(File, 101, L"start-named-numbered-both");
 Cleanup:
