@@ -72,7 +72,7 @@ HasSymlinkPrivilege(HANDLE Token)
     DWORD Size, i;
     LUID Luid;
 
-    if (!LookupPrivilegeValueW(NULL, SE_CREATE_SYMBOLIC_LINK_NAME, &Luid) ||
+    if (!LookupPrivilegeValue(NULL, SE_CREATE_SYMBOLIC_LINK_NAME, &Luid) ||
         !GetTokenInformation(Token, TokenPrivileges, Privileges, sizeof(Buffer), &Size))
     {
         return TRUE;
