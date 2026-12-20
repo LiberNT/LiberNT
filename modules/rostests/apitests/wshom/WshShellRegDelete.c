@@ -96,22 +96,66 @@ static void CheckDelete(IWshShell3 *pShell, PCWSTR SubKey, PCWSTR Rest, HRESULT 
     ok_(__FILE__, Line)(hr == Expected, "RegDelete(HKCU\\%ls%ls) returned 0x%08lx instead of 0x%08lx\n", SubKey, Rest, hr, Expected);
 }
 
-static void TestRootValue(IWshShell3 *pShell)
+static LSTATUS CreateTestValue(HKEY Key, PCWSTR Name, DWORD Data)
 {
-    DWORD Data = 1;
     LSTATUS Error;
 
-    ok(!ValueExists(NULL, RootValue), "%ls already exists\n", RootValue);
-    if (ValueExists(NULL, RootValue))
-        return;
-    Error = RegSetKeyValueW(HKEY_CURRENT_USER, NULL, RootValue, REG_DWORD, &Data, sizeof(Data));
-    ok(Error == ERROR_SUCCESS, "RegSetKeyValueW failed with %ld\n", Error);
+    Error = RegQueryValueExW(Key, Name, NULL, NULL, NULL, NULL);
+    if (Error == ERROR_SUCCESS)
+        return ERROR_ALREADY_EXISTS;
+    if (Error != ERROR_FILE_NOT_FOUND)
+        return Error;
+    return RegSetKeyValueW(Key, NULL, Name, REG_DWORD, &Data, sizeof(Data));
+}
+
+static LSTATUS RemoveTestKeys(BOOL CreatedSubKey)
+{
+    LSTATUS Error;
+
+    if (CreatedSubKey)
+    {
+        Error = RegDeleteKeyW(HKEY_CURRENT_USER, TestSubKey);
+        if (Error != ERROR_SUCCESS && Error != ERROR_FILE_NOT_FOUND)
+            return Error;
+    }
+    return RegDeleteKeyW(HKEY_CURRENT_USER, TestKey);
+}
+
+static void TestOwnership(void)
+{
+    DWORD Data = 0, Size = sizeof(Data);
+    HKEY WriteOnly;
+    LSTATUS Error;
+
+    ok_long(RemoveTestKeys(FALSE), ERROR_ACCESS_DENIED);
+    ok(KeyExists(TestSubKey), "Cleanup removed a child it did not create\n");
+
+    Error = RegOpenKeyExW(HKEY_CURRENT_USER, TestKey, 0, KEY_SET_VALUE, &WriteOnly);
+    ok_long(Error, ERROR_SUCCESS);
     if (Error != ERROR_SUCCESS)
         return;
+    ok_long(CreateTestValue(WriteOnly, L"Other", 2), ERROR_ACCESS_DENIED);
+    RegCloseKey(WriteOnly);
+
+    Error = RegGetValueW(HKEY_CURRENT_USER, TestKey, L"Other", RRF_RT_REG_DWORD, NULL, &Data, &Size);
+    ok_long(Error, ERROR_SUCCESS);
+    ok_hex(Data, 1);
+}
+
+static void TestRootValue(IWshShell3 *pShell)
+{
+    LSTATUS Error;
+
+    Error = CreateTestValue(HKEY_CURRENT_USER, RootValue, 1);
+    ok_long(Error, ERROR_SUCCESS);
+    if (Error != ERROR_SUCCESS)
+        return;
+    ok_long(CreateTestValue(HKEY_CURRENT_USER, RootValue, 2), ERROR_ALREADY_EXISTS);
     CheckDelete(pShell, RootValue, L"", S_OK, __LINE__);
-    ok(!ValueExists(NULL, RootValue), "The value of the root key is still there\n");
-    if (ValueExists(NULL, RootValue))
-        RegDeleteKeyValueW(HKEY_CURRENT_USER, NULL, RootValue);
+    Error = RegQueryValueExW(HKEY_CURRENT_USER, RootValue, NULL, NULL, NULL, NULL);
+    ok_long(Error, ERROR_FILE_NOT_FOUND);
+    if (Error == ERROR_SUCCESS)
+        ok_long(RegDeleteKeyValueW(HKEY_CURRENT_USER, NULL, RootValue), ERROR_SUCCESS);
 }
 
 static void TestKeys(IWshShell3 *pShell)
@@ -150,7 +194,6 @@ START_TEST(WshShellRegDelete)
 {
     IWshShell3 *pShell;
     HRESULT hr;
-    BOOL Created;
 
     hr = CoInitialize(NULL);
     ok(hr == S_OK, "CoInitialize returned 0x%08lx\n", hr);
@@ -170,12 +213,18 @@ START_TEST(WshShellRegDelete)
         return;
     }
 
-    ok(!KeyExists(TestKey), "%ls already exists\n", TestKey);
-    Created = !KeyExists(TestKey) && CreateTestKey(TestKey);
-    if (Created && CreateTestKey(TestSubKey))
-        TestKeys(pShell);
-    if (Created && KeyExists(TestKey))
-        RegDeleteTreeW(HKEY_CURRENT_USER, TestKey);
+    if (CreateTestKey(TestKey))
+    {
+        BOOL CreatedSubKey = CreateTestKey(TestSubKey);
+
+        if (CreatedSubKey)
+        {
+            TestOwnership();
+            TestKeys(pShell);
+        }
+        if (KeyExists(TestKey))
+            ok_long(RemoveTestKeys(CreatedSubKey), ERROR_SUCCESS);
+    }
     TestRootValue(pShell);
 
     IWshShell3_Release(pShell);
