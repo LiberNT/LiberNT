@@ -19,7 +19,7 @@
 #ifndef __WINE_NTDSAPI_H
 #define __WINE_NTDSAPI_H
 
-/* FIXME: #include <schedule.h> */
+#include <schedule.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -1496,9 +1496,18 @@ typedef struct DS_SITE_COST_INFO {
 #define GUID_USERS_CONTAINER_A "a9d1ca15768811d1aded00c04fd8d5cd"
 #define GUID_USERS_CONTAINER_BYTE "\xa9\xd1\xca\x15\x76\x88\x11\xd1\xad\xed\x00\xc0\x4f\xd8\xd5\xcd"
 #define GUID_USERS_CONTAINER_W L"a9d1ca15768811d1aded00c04fd8d5cd"
+#if !defined(_NTDSAPI_)
 #define NTDSAPI DECLSPEC_IMPORT
-#define NTDSAPI_BIND_ALLOW_DELEGATION (0x00000001)
+#if !defined(_NTDSAPI_POSTXP_ASLIB_)
 #define NTDSAPI_POSTXP DECLSPEC_IMPORT
+#else
+#define NTDSAPI_POSTXP
+#endif
+#else
+#define NTDSAPI
+#define NTDSAPI_POSTXP
+#endif
+#define NTDSAPI_BIND_ALLOW_DELEGATION (0x00000001)
 #define NTDSCONN_KCC_GC_TOPOLOGY 1
 #define NTDSCONN_KCC_INTERSITE_GC_TOPOLOGY 0x20
 #define NTDSCONN_KCC_INTERSITE_TOPOLOGY 0x40
@@ -1653,8 +1662,8 @@ NTDSAPI void WINAPI DsFreeSchemaGuidMapA(PDS_SCHEMA_GUID_MAPA pGuidMap);
 NTDSAPI void WINAPI DsFreeSchemaGuidMapW(PDS_SCHEMA_GUID_MAPW pGuidMap);
 NTDSAPI void WINAPI DsFreeSpnArrayA(DWORD cSpn, LPSTR *rpszSpn);
 NTDSAPI void WINAPI DsFreeSpnArrayW(DWORD cSpn, LPWSTR *rpszSpn);
-DWORD DsGetDomainControllerInfoA(HANDLE hDs, LPCSTR DomainName, DWORD InfoLevel, DWORD *pcOut, void **ppInfo);
-DWORD DsGetDomainControllerInfoW(HANDLE hDs, LPCWSTR DomainName, DWORD InfoLevel, DWORD *pcOut, void **ppInfo);
+NTDSAPI DWORD WINAPI DsGetDomainControllerInfoA(HANDLE hDs, LPCSTR DomainName, DWORD InfoLevel, DWORD *pcOut, void **ppInfo);
+NTDSAPI DWORD WINAPI DsGetDomainControllerInfoW(HANDLE hDs, LPCWSTR DomainName, DWORD InfoLevel, DWORD *pcOut, void **ppInfo);
 NTDSAPI DWORD WINAPI DsGetSpnW(DS_SPN_NAME_TYPE ServiceType, LPCWSTR ServiceClass, LPCWSTR ServiceName, USHORT InstancePort, USHORT cInstanceNames, LPCWSTR *pInstanceNames, const USHORT *pInstancePorts, DWORD *pcSpn, LPWSTR **prpszSpn);
 NTDSAPI DWORD WINAPI DsInheritSecurityIdentityA(HANDLE hDS, DWORD Flags, LPCSTR SrcPrincipal, LPCSTR DstPrincipal);
 NTDSAPI DWORD WINAPI DsInheritSecurityIdentityW(HANDLE hDS, DWORD Flags, LPCWSTR SrcPrincipal, LPCWSTR DstPrincipal);
@@ -1682,9 +1691,13 @@ NTDSAPI DWORD WINAPI DsRemoveDsDomainW(HANDLE hDs, LPWSTR DomainDN);
 NTDSAPI DWORD WINAPI DsRemoveDsServerA(HANDLE hDs, LPSTR ServerDN, LPSTR DomainDN, BOOL *fLastDcInDomain, BOOL fCommit);
 NTDSAPI DWORD WINAPI DsRemoveDsServerW(HANDLE hDs, LPWSTR ServerDN, LPWSTR DomainDN, BOOL *fLastDcInDomain, BOOL fCommit);
 NTDSAPI DWORD WINAPI DsReplicaConsistencyCheck(HANDLE hDS, DS_KCC_TASKID TaskID, DWORD dwFlags);
+NTDSAPI DWORD WINAPI DsReplicaAddA(HANDLE hDS, LPCSTR NameContext, LPCSTR SourceDsaDn, LPCSTR TransportDn, LPCSTR SourceDsaAddress, const PSCHEDULE pSchedule, DWORD Options);
+NTDSAPI DWORD WINAPI DsReplicaAddW(HANDLE hDS, LPCWSTR NameContext, LPCWSTR SourceDsaDn, LPCWSTR TransportDn, LPCWSTR SourceDsaAddress, const PSCHEDULE pSchedule, DWORD Options);
 NTDSAPI DWORD WINAPI DsReplicaDelA(HANDLE hDS, LPCSTR NameContext, LPCSTR DsaSrc, ULONG Options);
 NTDSAPI DWORD WINAPI DsReplicaDelW(HANDLE hDS, LPCWSTR NameContext, LPCWSTR DsaSrc, ULONG Options);
 NTDSAPI void WINAPI DsReplicaFreeInfo(DS_REPL_INFO_TYPE InfoType, void *pInfo);
+NTDSAPI DWORD WINAPI DsReplicaModifyA(HANDLE hDS, LPCSTR NameContext, const UUID *pUuidSourceDsa, LPCSTR TransportDn, LPCSTR SourceDsaAddress, const PSCHEDULE pSchedule, DWORD ReplicaFlags, DWORD ModifyFields, DWORD Options);
+NTDSAPI DWORD WINAPI DsReplicaModifyW(HANDLE hDS, LPCWSTR NameContext, const UUID *pUuidSourceDsa, LPCWSTR TransportDn, LPCWSTR SourceDsaAddress, const PSCHEDULE pSchedule, DWORD ReplicaFlags, DWORD ModifyFields, DWORD Options);
 NTDSAPI DWORD WINAPI DsReplicaGetInfo2W(HANDLE hDS, DS_REPL_INFO_TYPE InfoType, LPCWSTR pszObject, UUID *puuidForSourceDsaObjGuid, LPCWSTR pszAttributeName, LPCWSTR pszValue, DWORD dwFlags, DWORD dwEnumerationContext, void **ppInfo);
 NTDSAPI DWORD WINAPI DsReplicaGetInfoW(HANDLE hDS, DS_REPL_INFO_TYPE InfoType, LPCWSTR pszObject, UUID *puuidForSourceDsaObjGuid, void **ppInfo);
 NTDSAPI DWORD WINAPI DsReplicaSyncA(HANDLE hDS, LPCSTR NameContext, const UUID *pUuidDsaSrc, ULONG Options);
@@ -1719,6 +1732,5 @@ NTDSAPI DWORD WINAPI DsWriteAccountSpnW(HANDLE hDS, DS_SPN_WRITE_OP Operation, L
 #define FRSCONN_GET_PRIORITY(_options_) (((((_options_) & FRSCONN_PRIORITY_MASK) >> 28) != 0) ? (((_options_) & FRSCONN_PRIORITY_MASK) >> 28) : FRSCONN_MAX_PRIORITY)
 #define NTDSCONN_IGNORE_SCHEDULE(_options_) (((_options_) & NTDSCONN_OPT_IGNORE_SCHEDULE_MASK) >> 31)
 
-/* TODO: DsReplicaAddA/W and DsReplicaModifyA/W, which need SCHEDULE from schedule.h */
 
 #endif /* __WINE_NTDSAPI_H */

@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     A custom event a driver reports on a device reaches a window watching a handle to it, with its data
+ * PURPOSE:     Custom events a driver reports on a device reach a window watching a handle to it, with their data
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -14,7 +14,9 @@
 #define CUSTOM_DATA "KMTEST!!"
 
 static const GUID TestEvent = {0x5a1d3e27, 0x9c4b, 0x4f6e, {0x8b, 0x02, 0x3d, 0x71, 0xc9, 0x48, 0xae, 0x15}};
+static const GUID TestAsyncEvent = {0x5a1d3e28, 0x9c4b, 0x4f6e, {0x8b, 0x02, 0x3d, 0x71, 0xc9, 0x48, 0xae, 0x15}};
 static BOOLEAN Received;
+static BOOLEAN ReceivedAsync;
 
 static
 LRESULT
@@ -28,9 +30,13 @@ WindowProc(
     PDEV_BROADCAST_HANDLE Event = (PDEV_BROADCAST_HANDLE)LParam;
 
     if (Message == WM_DEVICECHANGE && WParam == DBT_CUSTOMEVENT && Event != NULL &&
-        Event->dbch_devicetype == DBT_DEVTYP_HANDLE && IsEqualGUID(&Event->dbch_eventguid, &TestEvent))
+        Event->dbch_devicetype == DBT_DEVTYP_HANDLE &&
+        (IsEqualGUID(&Event->dbch_eventguid, &TestEvent) || IsEqualGUID(&Event->dbch_eventguid, &TestAsyncEvent)))
     {
-        Received = TRUE;
+        if (IsEqualGUID(&Event->dbch_eventguid, &TestEvent))
+            Received = TRUE;
+        else
+            ReceivedAsync = TRUE;
         ok(Event->dbch_size >= FIELD_OFFSET(DEV_BROADCAST_HANDLE, dbch_data) + sizeof(CUSTOM_DATA) - 1 &&
            memcmp(Event->dbch_data, CUSTOM_DATA, sizeof(CUSTOM_DATA) - 1) == 0,
            "the event carries %lu bytes, not the reported data\n", Event->dbch_size);
@@ -73,7 +79,7 @@ WaitForEvent(VOID)
     DWORD Start = GetTickCount();
     MSG Message;
 
-    while (!Received && GetTickCount() - Start < 2000)
+    while ((!Received || !ReceivedAsync) && GetTickCount() - Start < 2000)
     {
         MsgWaitForMultipleObjects(0, NULL, FALSE, 10, QS_ALLINPUT);
         while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
@@ -84,6 +90,7 @@ WaitForEvent(VOID)
     }
 
     ok(Received, "the custom event did not reach the window\n");
+    ok(ReceivedAsync, "the asynchronously reported custom event did not reach the window\n");
 }
 
 START_TEST(IoCustomTargetEvent)

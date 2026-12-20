@@ -93,6 +93,7 @@ foreach(_file IN LISTS _files)
     # and stack layouts. They must resolve through ntdll_chpe.dll.
     string(REPLACE "\r\n" "\n" _imports "${_imports}")
     string(REPLACE "\n" ";" _import_lines "${_imports}")
+    get_filename_component(_file_name "${_file}" NAME)
     set(_import_dll "")
     foreach(_import_line IN LISTS _import_lines)
         if(_import_line MATCHES "^  Name: (.+)$")
@@ -102,6 +103,10 @@ foreach(_file IN LISTS _files)
             if(_import_symbol MATCHES "^(DbgPrint|DbgPrintEx|DbgPrintReturnControlC|EtwTraceMessage|_snprintf|_snwprintf|_swprintf|sprintf|sscanf|swprintf)$")
                 message(FATAL_ERROR "ARM64EC image imports variadic native ABI export ntdll.dll!${_import_symbol}; route it through ntdll_chpe.dll: ${_file}")
             endif()
+        elseif(_import_dll STREQUAL "ntdll_chpe.dll" AND
+               _file_name MATCHES "^(lib)?arm64ecfex\\.dll$" AND
+               _import_line MATCHES "^  Symbol: (LdrGetDllHandle|LdrGetProcedureAddress|NtGetContextThread) ")
+            message(FATAL_ERROR "FEX requires native ntdll.dll!${CMAKE_MATCH_1}, not the ARM64EC application bridge: ${_file}")
         endif()
     endforeach()
 endforeach()

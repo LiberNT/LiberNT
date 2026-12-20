@@ -669,7 +669,7 @@ static VOID NteRelease(PIP_NTE Nte, PIP_NTE Successor)
     if (NCE)
     {
         if (Nte->RouteOwner)
-            RouterRemoveRoute(&Network, &Nte->Unicast);
+            RouterRemoveRoute(Interface, &Network, &Nte->Netmask, &Nte->Unicast);
         NBRemoveNeighbor(NCE);
         NBDereferenceNeighbor(NCE);
     }

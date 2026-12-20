@@ -149,6 +149,22 @@ void d3d12_test_destroy(struct d3d12_test_context *context)
     ZeroMemory(context, sizeof(*context));
 }
 
+BOOL d3d12_test_is_software(ID3D12Device *device)
+{
+    const LUID luid = device->GetAdapterLuid();
+    IDXGIFactory4 *factory = NULL;
+    IDXGIAdapter1 *adapter = NULL;
+    DXGI_ADAPTER_DESC1 desc = {};
+    HRESULT hr = CreateDXGIFactory1(__uuidof(IDXGIFactory4), reinterpret_cast<void **>(&factory));
+
+    if (SUCCEEDED(hr)) hr = factory->EnumAdapterByLuid(luid, __uuidof(IDXGIAdapter1), reinterpret_cast<void **>(&adapter));
+    if (SUCCEEDED(hr)) hr = adapter->GetDesc1(&desc);
+    ok(hr == S_OK, "adapter of the device: %#lx\n", hr);
+    if (adapter) adapter->Release();
+    if (factory) factory->Release();
+    return (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || desc.VendorId == 0x1414;
+}
+
 BOOL d3d12_test_wait_queue(ID3D12Device *device, ID3D12CommandQueue *queue, DWORD timeout)
 {
     ID3D12Fence *fence = NULL;

@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "הצג גישה מהירה"
     IDS_CAB_TITLE "סייר הקבצים"
     IDS_CAB_TITLE_FORMAT "%s - סייר הקבצים"
+    IDS_CAB_HOME "בית"
+    IDS_CAB_PINNED "מוצמדים"
+    IDS_CAB_LOCATION "מיקום"
+    IDS_CAB_NEW_FOLDER "תיקיה חדשה"
 END

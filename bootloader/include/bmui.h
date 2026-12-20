@@ -9,6 +9,7 @@
 
 #define KEY_EXTENDED    0x00
 #define KEY_BACKSPACE   0x08
+#define KEY_TAB         0x09
 #define KEY_ENTER       0x0D
 #define KEY_ESC         0x1B
 #define KEY_F1          0x3B

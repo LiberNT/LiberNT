@@ -58,6 +58,7 @@ list(APPEND SOURCE
     ntuser/NtUserGetKeyboardLayoutName.c
     ntuser/NtUserGetThreadState.c
     ntuser/NtUserGetTitleBarInfo.c
+    ntuser/NtUserMessageCall.c
     ntuser/NtUserProcessConnect.c
     ntuser/NtUserRedrawWindow.c
     ntuser/NtUserSBGetParms.c
@@ -67,6 +68,7 @@ list(APPEND SOURCE
     ntuser/NtUserSystemParametersInfo.c
     ntuser/NtUserToUnicodeEx.c
     ntuser/NtUserUpdatePerUserSystemParameters.c
+    ntuser/SendMessageCopyDataSize.c
 
     #osver.c
     )

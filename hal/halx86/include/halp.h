@@ -333,6 +333,7 @@ VOID NTAPI HalpReleaseRaisedSpinLock(_In_ PKSPIN_LOCK SpinLock, _In_ ULONG_PTR F
 /* generic/gsihints.c: MADT interrupt-source-override hints for IOAPIC RTE programming */
 VOID NTAPI HalpRegisterInterruptOverride(_In_ ULONG SourceIrq, _In_ ULONG GlobalIrq, _In_ USHORT IntiFlags);
 BOOLEAN NTAPI HalpQueryMadtRteHints(_In_ ULONG Gsi, _Out_ PBOOLEAN ActiveLow, _Out_ PBOOLEAN LevelTriggered);
+BOOLEAN NTAPI HalpQueryAcpiDeviceRteHints(_In_ ULONG Gsi, _Out_ PBOOLEAN ActiveLow, _Out_ PBOOLEAN LevelTriggered);
 
 /* dma.c */
 CODE_SEG("INIT") VOID HalpReserveMapBuffers(IN PLOADER_PARAMETER_BLOCK LoaderBlock);
@@ -597,6 +598,12 @@ HalpQueryAcpiResourceRequirements(
 
 BOOLEAN
 NTAPI
+HalpIsCmosRtcPresent(VOID);
+
+extern PHYSICAL_ADDRESS HalpHpetPhysicalAddress;
+
+BOOLEAN
+NTAPI
 HalpGetPmTimer(
     OUT PULONG Port,
     OUT PULONG Mask
@@ -654,57 +661,6 @@ HalpAcpiPcieInitializeExtendedConfig(
 );
 #endif
 
-#ifdef _M_AMD64
-/* MSI/MSI-X Capability Functions */
-
-UCHAR
-NTAPI
-HalpPciDetectMsiCapability(
-    IN PBUS_HANDLER BusHandler,
-    IN PCI_SLOT_NUMBER Slot
-);
-
-UCHAR
-NTAPI
-HalpPciDetectMsiXCapability(
-    IN PBUS_HANDLER BusHandler,
-    IN PCI_SLOT_NUMBER Slot
-);
-
-BOOLEAN
-NTAPI
-HalpPciEnableMsi(
-    IN PBUS_HANDLER BusHandler,
-    IN PCI_SLOT_NUMBER Slot,
-    IN ULONG Vector,
-    IN UCHAR ProcessorNumber
-);
-
-BOOLEAN
-NTAPI
-HalpPciEnableMsiX(
-    IN PBUS_HANDLER BusHandler,
-    IN PCI_SLOT_NUMBER Slot,
-    IN ULONG TableEntry,
-    IN ULONG Vector,
-    IN UCHAR ProcessorNumber
-);
-
-BOOLEAN
-NTAPI
-HalpPciDisableMsi(
-    IN PBUS_HANDLER BusHandler,
-    IN PCI_SLOT_NUMBER Slot
-);
-
-BOOLEAN
-NTAPI
-HalpPciDisableMsiX(
-    IN PBUS_HANDLER BusHandler,
-    IN PCI_SLOT_NUMBER Slot
-);
-#endif /* _M_AMD64 */
-
 VOID
 NTAPI
 HalpInitProcessor(
@@ -741,7 +697,7 @@ extern BOOLEAN HalBootViaEfi;
 #endif
 #endif
 
-extern BOOLEAN HalpNMIInProgress;
+extern volatile LONG HalpNMIInProgress;
 
 extern ADDRESS_USAGE HalpDefaultIoSpace;
 
@@ -766,6 +722,12 @@ NTSTATUS
 HalpSecondaryQueryInformation(
     _In_ ULONG BufferSize,
     _Out_ PVOID Buffer,
+    _Out_opt_ PULONG ReturnedLength);
+
+NTSTATUS
+HalpQueryProfileSourceInformation(
+    _In_ ULONG BufferSize,
+    _Inout_ PVOID Buffer,
     _Out_opt_ PULONG ReturnedLength);
 
 NTSTATUS

@@ -12,13 +12,137 @@
 #include <dbt.h>
 #include <cfgmgr32.h>
 #include <shlwapi.h>
-
-#define DISPLAY_NAME_LEN 40
+#include <winioctl.h>
+#include <initguid.h>
+#include <devpkey.h>
+#include <ntddstor.h>
 
 CSimpleArray<DEVINST> g_devList;
 CString g_strHotplugTooltip;
 static HICON g_hIconHotplug = NULL;
-static WCHAR g_strMenuSel[DISPLAY_NAME_LEN];
+static CString g_strMenuSel;
+
+static BOOL
+HotplugRequiresSafeRemoval(
+    _In_ DEVINST DevInst)
+{
+    DEVPROP_BOOLEAN Required = DEVPROP_FALSE;
+    DEVPROPTYPE Type = DEVPROP_TYPE_EMPTY;
+    ULONG Size = sizeof(Required);
+    ULONG Status = 0, Problem = 0;
+
+    if (CM_Get_DevNode_Status(&Status, &Problem, DevInst, 0) != CR_SUCCESS || Problem != 0)
+        return FALSE;
+    if (CM_Get_DevNode_PropertyW(DevInst, &DEVPKEY_Device_SafeRemovalRequired, &Type, (PBYTE)&Required, &Size, 0) != CR_SUCCESS)
+        return FALSE;
+    return Type == DEVPROP_TYPE_BOOLEAN && Size == sizeof(Required) && Required != DEVPROP_FALSE;
+}
+
+static DEVINST
+HotplugGetEjectTarget(
+    _In_ DEVINST DevInst)
+{
+    DEVINST Node = DevInst, Parent;
+    ULONG Capabilities, Size;
+
+    for (;;)
+    {
+        Capabilities = 0;
+        Size = sizeof(Capabilities);
+        if (CM_Get_DevNode_Registry_PropertyW(Node, CM_DRP_CAPABILITIES, NULL, &Capabilities, &Size, 0) == CR_SUCCESS &&
+            (Capabilities & CM_DEVCAP_REMOVABLE))
+        {
+            return Node;
+        }
+        if (CM_Get_Parent(&Parent, Node, 0) != CR_SUCCESS)
+            return DevInst;
+        Node = Parent;
+    }
+}
+
+static BOOL
+HotplugGetDiskNumber(
+    _In_ PCWSTR Path,
+    _Out_ PULONG Number)
+{
+    STORAGE_DEVICE_NUMBER DeviceNumber;
+    DWORD Returned = 0;
+    HANDLE Handle;
+    BOOL Result;
+
+    Handle = CreateFileW(Path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (Handle == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Result = DeviceIoControl(Handle, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0, &DeviceNumber, sizeof(DeviceNumber), &Returned, NULL) &&
+             Returned >= sizeof(DeviceNumber) && DeviceNumber.DeviceType == FILE_DEVICE_DISK;
+    CloseHandle(Handle);
+    if (Result)
+        *Number = DeviceNumber.DeviceNumber;
+    return Result;
+}
+
+static VOID
+HotplugAppendDrives(
+    _In_ DEVINST DevInst,
+    _Inout_ CString &Name)
+{
+    WCHAR DeviceId[MAX_DEVICE_ID_LEN];
+    WCHAR Interfaces[1024];
+    WCHAR Path[] = L"\\\\.\\?:";
+    WCHAR Root[] = L"?:\\";
+    CString Drives, Format;
+    ULONG Disk, VolumeDisk, Count = 0;
+    DWORD Mask;
+    UINT Type;
+
+    if (CM_Get_Device_IDW(DevInst, DeviceId, _countof(DeviceId), 0) != CR_SUCCESS)
+        return;
+    if (CM_Get_Device_Interface_ListW((LPGUID)&GUID_DEVINTERFACE_DISK, DeviceId, Interfaces, _countof(Interfaces),
+                                      CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || !Interfaces[0])
+        return;
+    if (!HotplugGetDiskNumber(Interfaces, &Disk))
+        return;
+
+    Mask = GetLogicalDrives();
+    for (WCHAR Letter = L'C'; Letter <= L'Z'; Letter++)
+    {
+        if (!(Mask & (1UL << (Letter - L'A'))))
+            continue;
+        Root[0] = Letter;
+        Type = GetDriveTypeW(Root);
+        if (Type != DRIVE_REMOVABLE && Type != DRIVE_FIXED)
+            continue;
+        Path[4] = Letter;
+        if (!HotplugGetDiskNumber(Path, &VolumeDisk) || VolumeDisk != Disk)
+            continue;
+        if (Count++)
+            Drives += CString(MAKEINTRESOURCEW(IDS_HOTPLUG_COMMA));
+        Drives.AppendFormat(L"%c:", Letter);
+    }
+    if (Count == 0)
+        return;
+    Format.LoadStringW(Count == 1 ? IDS_HOTPLUG_DRIVE : IDS_HOTPLUG_DRIVES);
+    Name.AppendFormat(Format, Drives.GetString());
+}
+
+static VOID
+HotplugGetDisplayName(
+    _In_ DEVINST DevInst,
+    _Out_ CString &Name)
+{
+    WCHAR Buffer[MAX_PATH];
+    ULONG Length = sizeof(Buffer);
+    CONFIGRET cr;
+
+    cr = CM_Get_DevNode_Registry_PropertyW(DevInst, CM_DRP_FRIENDLYNAME, NULL, Buffer, &Length, 0);
+    if (cr != CR_SUCCESS)
+    {
+        Length = sizeof(Buffer);
+        cr = CM_Get_DevNode_Registry_PropertyW(DevInst, CM_DRP_DEVICEDESC, NULL, Buffer, &Length, 0);
+    }
+    Name = (cr == CR_SUCCESS) ? Buffer : L"Unknown Device";
+    HotplugAppendDrives(DevInst, Name);
+}
 
 /*++
 * @name EnumHotpluggedDevices
@@ -43,25 +167,8 @@ HRESULT EnumHotpluggedDevices(CSimpleArray<DEVINST> &devList)
     // Enumerate all the attached devices.
     for (int idev = 0; SetupDiEnumDeviceInfo(hdev, idev, &did); idev++)
     {
-        DWORD dwCapabilities = 0, dwSize = sizeof(dwCapabilities);
-        ULONG ulStatus = 0, ulProblem = 0;
-        CONFIGRET cr = CM_Get_DevNode_Status(&ulStatus, &ulProblem, did.DevInst, 0);
-        if (cr != CR_SUCCESS)
-            continue;
-
-        cr = CM_Get_DevNode_Registry_Property(did.DevInst, CM_DRP_CAPABILITIES, NULL, &dwCapabilities, &dwSize, 0);
-        if (cr != CR_SUCCESS)
-            continue;
-
-        // Filter and make list of only the appropriate safely removable devices.
-        if ( (dwCapabilities & CM_DEVCAP_REMOVABLE) &&
-            !(dwCapabilities & CM_DEVCAP_DOCKDEVICE) &&
-            !(dwCapabilities & CM_DEVCAP_SURPRISEREMOVALOK) &&
-            ((dwCapabilities & CM_DEVCAP_EJECTSUPPORTED) || (ulStatus & DN_DISABLEABLE)) &&
-            !ulProblem)
-        {
+        if (HotplugRequiresSafeRemoval(did.DevInst))
             devList.Add(did.DevInst);
-        }
     }
     SetupDiDestroyDeviceInfoList(hdev);
 
@@ -71,50 +178,6 @@ HRESULT EnumHotpluggedDevices(CSimpleArray<DEVINST> &devList)
     }
 
     return S_OK;
-}
-
-/*++
-* @name NotifyBalloon
-*
-* Pops the balloon notification of the given notification icon.
-*
-* @param pSysTray
-*        Provides interface for acquiring CSysTray information as required.
-* @param szTitle
-*        Title for the balloon notification.
-* @param szInfo
-*        Main content for the balloon notification.
-* @param uId
-*        Represents the particular notification icon.
-*
-* @return The error code.
-*
-*--*/
-HRESULT NotifyBalloon(CSysTray* pSysTray, LPCWSTR szTitle = NULL, LPCWSTR szInfo = NULL, UINT uId = ID_ICON_HOTPLUG)
-{
-    NOTIFYICONDATA nim = { 0 };
-
-    nim.cbSize = sizeof(nim);
-    nim.uID = uId;
-    nim.hWnd = pSysTray->GetHWnd();
-
-    nim.uFlags = NIF_INFO;
-    nim.uTimeout = 10;
-    nim.dwInfoFlags = NIIF_INFO;
-
-    StringCchCopy(nim.szInfoTitle, _countof(nim.szInfoTitle), szTitle);
-    StringCchCopy(nim.szInfo, _countof(nim.szInfo), szInfo);
-    BOOL ret = Shell_NotifyIcon(NIM_MODIFY, &nim);
-
-    Sleep(10000); /* As per windows, the balloon notification remains visible for atleast 10 sec.
-                     This timer maintains the same condition.
-                     Also it is required so that the icon doesn't hide instantly after last device is removed,
-                     as that will prevent popping of notification.
-                  */
-    StringCchCopy(nim.szInfoTitle, _countof(nim.szInfoTitle), L"");
-    StringCchCopy(nim.szInfo, _countof(nim.szInfo), L"");
-    ret = Shell_NotifyIcon(NIM_MODIFY, &nim);
-    return ret ? S_OK : E_FAIL;
 }
 
 HRESULT STDMETHODCALLTYPE Hotplug_Init(_In_ CSysTray * pSysTray)
@@ -142,6 +205,8 @@ HRESULT STDMETHODCALLTYPE Hotplug_Shutdown(_In_ CSysTray * pSysTray)
 {
     TRACE("Hotplug_Shutdown\n");
 
+    HotplugEndEjectBalloon(pSysTray);
+
     DestroyIcon(g_hIconHotplug);
     g_hIconHotplug = NULL;
 
@@ -156,18 +221,16 @@ static void _RunHotplug(CSysTray * pSysTray)
 static void _ShowContextMenu(CSysTray * pSysTray)
 {
     HMENU hPopup = CreatePopupMenu();
-    ULONG ulLength = DISPLAY_NAME_LEN * sizeof(WCHAR);
 
     for (INT index = 0; index < g_devList.GetSize(); index++)
     {
-        WCHAR dispName[DISPLAY_NAME_LEN];
+        CString dispName;
         CString menuName;
-        CONFIGRET cr = CM_Get_DevNode_Registry_Property(g_devList[index], CM_DRP_DEVICEDESC, NULL, dispName, &ulLength, 0);
-        if (cr != CR_SUCCESS)
-            StrCpyW(dispName, L"Unknown Device");
+        HotplugGetDisplayName(g_devList[index], dispName);
 
-        menuName.Format(IDS_HOTPLUG_REMOVE_3, dispName);
+        menuName.Format(IDS_HOTPLUG_REMOVE_3, dispName.GetString());
         AppendMenuW(hPopup, MF_STRING, index+1, menuName);
+        ShellFrame::SetMenuGlyph(hPopup, index + 1, FALSE, L"arrow_eject_20_regular");
     }
 
     SetForegroundWindow(pSysTray->GetHWnd());
@@ -182,20 +245,19 @@ static void _ShowContextMenu(CSysTray * pSysTray)
     if (id > 0)
     {
         id--; // since array indices starts from zero.
-        CONFIGRET cr = CM_Get_DevNode_Registry_Property(g_devList[id], CM_DRP_DEVICEDESC, NULL, g_strMenuSel, &ulLength, 0);
-        if (cr != CR_SUCCESS)
-            StrCpyW(g_strMenuSel, L"Unknown Device");
+        HotplugGetDisplayName(g_devList[id], g_strMenuSel);
 
-        cr = CM_Request_Device_Eject_Ex(g_devList[id], 0, 0, 0, 0, 0);
+        CONFIGRET cr = CM_Request_Device_Eject_Ex(HotplugGetEjectTarget(g_devList[id]), 0, 0, 0, 0, 0);
         if (cr != CR_SUCCESS)
         {
-            WCHAR strInfo[128];
-            _swprintf(strInfo, L"Problem Ejecting %wS", g_strMenuSel);
+            CString strInfo;
+            strInfo.Format(L"Problem Ejecting %ls", g_strMenuSel.GetString());
             MessageBox(0, L"The device cannot be stopped right now! Try stopping it again later!", strInfo, MB_OK | MB_ICONEXCLAMATION);
         }
         else
         {
             //MessageBox(0, L"Device ejected successfully!! You can safely remove the device now!", L"Safely Remove Hardware", MB_OK | MB_ICONINFORMATION);
+            HotplugShowEjectBalloon(pSysTray, g_strMenuSel);
             g_devList.RemoveAt(id); /* thing is.. even after removing id at this point, the devnode_change occurs after some seconds of sucessful removal
                                        and since pendrive is still plugged in it gets enumerated, if problem number is not filtered.
                                     */
@@ -210,6 +272,7 @@ static void _ShowContextMenuR(CSysTray * pSysTray)
     CString strMenu((LPWSTR)IDS_HOTPLUG_REMOVE_2);
     HMENU hPopup = CreatePopupMenu();
     AppendMenuW(hPopup, MF_STRING, IDS_HOTPLUG_REMOVE_2, strMenu);
+    ShellFrame::SetMenuGlyph(hPopup, IDS_HOTPLUG_REMOVE_2, FALSE, L"arrow_eject_20_regular");
     SetMenuDefaultItem(hPopup, IDS_HOTPLUG_REMOVE_2, FALSE);
 
     SetForegroundWindow(pSysTray->GetHWnd());
@@ -238,7 +301,7 @@ HotplugDeviceTimer(
 
     EnumHotpluggedDevices(g_devList);
 
-    if (g_devList.GetSize() > 0)
+    if (g_devList.GetSize() > 0 || HotplugEjectBalloonShown())
         pSysTray->NotifyIcon(NIM_MODIFY, ID_ICON_HOTPLUG, g_hIconHotplug, g_strHotplugTooltip);
     else
         pSysTray->NotifyIcon(NIM_MODIFY, ID_ICON_HOTPLUG, g_hIconHotplug, g_strHotplugTooltip, NIS_HIDDEN);
@@ -286,6 +349,11 @@ HRESULT STDMETHODCALLTYPE Hotplug_Message(_In_ CSysTray * pSysTray, UINT uMsg, W
             else if (wParam == HOTPLUG_DEVICE_TIMER_ID)
             {
                 KillTimer(pSysTray->GetHWnd(), HOTPLUG_DEVICE_TIMER_ID);
+                HotplugDeviceTimer(pSysTray);
+            }
+            else if (wParam == HOTPLUG_BALLOON_TIMER_ID)
+            {
+                HotplugEndEjectBalloon(pSysTray);
                 HotplugDeviceTimer(pSysTray);
             }
             break;
@@ -336,10 +404,6 @@ HRESULT STDMETHODCALLTYPE Hotplug_Message(_In_ CSysTray * pSysTray, UINT uMsg, W
                 case DBT_DEVICEQUERYREMOVEFAILED:
                     break;
                 case DBT_DEVICEREMOVECOMPLETE:
-                    WCHAR strInfo[128];
-                    _swprintf(strInfo, L"The %wS can now be safely removed from the system.", g_strMenuSel);
-                    NotifyBalloon(pSysTray, L"Safe to Remove Hardware", strInfo);
-
                     lResult = true;
                     break;
                 case DBT_DEVICEREMOVEPENDING:

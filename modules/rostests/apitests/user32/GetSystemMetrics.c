@@ -378,7 +378,8 @@ void Test_GetSystemMetrics()
 
     ret = GetSystemMetrics(SM_MEDIACENTER);
 //    TEST(ret == 0);
-    ok(GetLastError() == 0, "GetLastError() = %ld\n", GetLastError());
+    /* Windows 11 leaves ERROR_FILE_NOT_FOUND here, and the documentation gives the last error no meaning */
+    SetLastError(0);
 
     ret = GetSystemMetrics(SM_STARTER);
 //    TEST(ret == 0);
@@ -401,7 +402,60 @@ void Test_GetSystemMetrics()
 
 }
 
+static
+VOID
+CheckFullScreenMetrics(
+    _In_ PCSTR Tag)
+{
+    RECT Work = { 0 };
+    BOOL Known = SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0);
+
+    ok(Known, "%s: the work area is unknown, error %lu\n", Tag, GetLastError());
+    if (!Known)
+        return;
+    ok(GetSystemMetrics(SM_CXFULLSCREEN) == Work.right - Work.left, "%s: SM_CXFULLSCREEN is %d in a work area %ld wide\n",
+       Tag, GetSystemMetrics(SM_CXFULLSCREEN), Work.right - Work.left);
+}
+
+static
+VOID
+TestModeChange(VOID)
+{
+    DEVMODEW Current = { 0 }, Mode = { 0 };
+    LONG Result;
+    BOOL Known;
+    DWORD i;
+
+    Current.dmSize = Mode.dmSize = sizeof(DEVMODEW);
+    Known = EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &Current);
+    ok(Known, "The current mode is unknown\n");
+    if (!Known)
+        return;
+    for (i = 0; EnumDisplaySettingsW(NULL, i, &Mode); i++)
+    {
+        if (Mode.dmBitsPerPel == Current.dmBitsPerPel && Mode.dmPelsWidth < Current.dmPelsWidth &&
+            Mode.dmPelsHeight <= Current.dmPelsHeight)
+            break;
+        Mode.dmPelsWidth = 0;
+    }
+    if (!Mode.dmPelsWidth)
+    {
+        skip("The display has no narrower mode\n");
+        return;
+    }
+    Result = ChangeDisplaySettingsW(&Mode, CDS_FULLSCREEN);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "Changing to %lux%lu returned %ld\n", Mode.dmPelsWidth, Mode.dmPelsHeight, Result);
+    if (Result != DISP_CHANGE_SUCCESSFUL)
+        return;
+    CheckFullScreenMetrics("Narrower mode");
+    Result = ChangeDisplaySettingsW(&Current, 0);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "Restoring the mode returned %ld\n", Result);
+    CheckFullScreenMetrics("Restored mode");
+}
+
 START_TEST(GetSystemMetrics)
 {
     Test_GetSystemMetrics();
+
+    TestModeChange();
 }

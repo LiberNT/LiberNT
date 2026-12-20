@@ -63,6 +63,7 @@
 #define NPFS_CLIENT_SEC_CTX_TAG 'sFpN'
 #define NPFS_WAIT_BLOCK_TAG     'tFpN'
 #define NPFS_WRITE_BLOCK_TAG    'wFpN'
+#define NPFS_ATTRIBUTE_TAG      'aFpN'
 
 //
 // NPFS bugchecking support
@@ -197,6 +198,7 @@ typedef struct _NP_CB_HEADER
     ULONG CurrentInstances;
     ULONG ServerOpenCount;
     PSECURITY_DESCRIPTOR SecurityDescriptor;
+    LIST_ENTRY Attributes;
 } NP_CB_HEADER, *PNP_CB_HEADER;
 
 /* The footer that both FCB and DCB share */
@@ -276,7 +278,17 @@ typedef struct _NP_CCB
     NP_DATA_QUEUE DataQueue[2];
     PSECURITY_CLIENT_CONTEXT ClientContext;
     LIST_ENTRY IrpList;
+    LIST_ENTRY ConnectionAttributes;
+    LIST_ENTRY HandleAttributes[2];
 } NP_CCB, *PNP_CCB;
+
+typedef struct _NP_ATTRIBUTE
+{
+    LIST_ENTRY Link;
+    ULONG NameLength;
+    ULONG ValueLength;
+    CHAR Data[ANYSIZE_ARRAY];
+} NP_ATTRIBUTE, *PNP_ATTRIBUTE;
 
 /* A Volume Control Block (VCB) */
 typedef struct _NP_VCB
@@ -469,6 +481,10 @@ VOID
 NTAPI
 NpDeleteCcb(IN PNP_CCB Ccb,
             IN PLIST_ENTRY ListEntry);
+
+VOID
+NTAPI
+NpFreeAttributes(IN PLIST_ENTRY AttributeList);
 
 VOID
 NTAPI

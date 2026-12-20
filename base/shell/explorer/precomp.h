@@ -49,6 +49,158 @@
 #include <ui/rosdlgs.h>
 #include <shellutils.h>
 #include <libernt/trayicons.h>
+
+typedef HRESULT(WINAPI *PFN_LNT_OPEN_ACTIVE_STYLE)(DWORD, HLNTSTYLE *);
+typedef VOID(WINAPI *PFN_LNT_CLOSE_STYLE)(HLNTSTYLE);
+typedef HRESULT(WINAPI *PFN_LNT_HAS_FRAME)(HLNTSTYLE, PCWSTR, PCWSTR);
+typedef HRESULT(WINAPI *PFN_LNT_DRAW_FRAME)(HLNTSTYLE, HDC, const RECT *, PCWSTR, PCWSTR, DWORD, UINT, LNT_COLOR_SET,
+                                            LNT_SVG_STATUS);
+typedef HRESULT(WINAPI *PFN_LNT_FRAME_MARGINS)(HLNTSTYLE, PCWSTR, PCWSTR, DWORD, UINT, PLNT_FRAME_MARGINS);
+typedef HRESULT(WINAPI *PFN_LNT_FRAME_INSETS)(HLNTSTYLE, PCWSTR, PCWSTR, UINT, PLNT_FRAME_MARGINS);
+typedef HRESULT(WINAPI *PFN_LNT_RENDER_FRAME)(HLNTSTYLE, PCWSTR, PCWSTR, DWORD, INT, INT, UINT, LNT_COLOR_SET,
+                                              LNT_SVG_STATUS, HBITMAP *);
+typedef HRESULT(WINAPI *PFN_LNT_ELEMENT_SIZE)(HLNTSTYLE, PCWSTR, PCWSTR, UINT, SIZE *);
+typedef HRESULT(WINAPI *PFN_LNT_DRAW_ELEMENT)(HLNTSTYLE, HDC, const RECT *, PCWSTR, PCWSTR, LNT_COLOR_SET,
+                                              LNT_SVG_STATUS);
+typedef HLNTCOLORS(WINAPI *PFN_LNT_STYLE_COLORS)(HLNTSTYLE);
+typedef HRESULT(WINAPI *PFN_LNT_STYLE_BLUR_BEHIND)(HLNTSTYLE);
+typedef HRESULT(WINAPI *PFN_LNT_STYLE_GLASS)(HLNTSTYLE, PCWSTR, PULONG, PULONG);
+typedef HRESULT(WINAPI *PFN_LNT_STYLE_RUNNING_DOTS)(HLNTSTYLE, PULONG);
+typedef HRESULT(WINAPI *PFN_LNT_BACKDROP_LUMA)(HLNTSTYLE, const RECT *, HWND, PULONG);
+typedef HRESULT(WINAPI *PFN_LNT_ADAPTIVE_GLASS)(HLNTSTYLE, PCWSTR, ULONG, COLORREF *, PULONG);
+typedef HRESULT(WINAPI *PFN_LNT_SCHEME_COLOR)(HLNTCOLORS, LNT_COLOR_SET, LNT_COLOR_STATE, LNT_COLOR_ROLE, COLORREF *);
+typedef HRESULT(WINAPI *PFN_LNT_ACTIVE_LAUNCHER)(LNT_LAUNCHER *);
+typedef HRESULT(WINAPI *PFN_LNT_ACTIVE_PANEL_LAYOUT)(PLNT_PANEL_LAYOUT);
+typedef HRESULT(WINAPI *PFN_LNT_GET_OPTION)(LNT_THEME_OPTION, PULONG);
+typedef HRESULT(WINAPI *PFN_LNT_ACTIVE_WIDGET_PANEL)(PCWSTR, PLNT_PANEL_LAYOUT, PUINT);
+typedef HRESULT(WINAPI *PFN_LNT_ACTIVE_LAYOUT)(LNT_LAYOUT *);
+typedef HRESULT(WINAPI *PFN_LNT_OPEN_LAYOUT_STYLE)(DWORD, HLNTSTYLE *);
+#define TWM_DOCKCONTENTCHANGED (WM_APP + 0x102)
+#define TWM_GETDOCKCELL (WM_APP + 0x103)
+
+typedef struct _SHELL_THEME_ENGINE
+{
+    PFN_LNT_OPEN_ACTIVE_STYLE OpenActiveStyle;
+    PFN_LNT_CLOSE_STYLE CloseStyle;
+    PFN_LNT_HAS_FRAME HasFrame;
+    PFN_LNT_DRAW_FRAME DrawFrame;
+    PFN_LNT_FRAME_MARGINS FrameMargins;
+    PFN_LNT_FRAME_INSETS FrameInsets;
+    PFN_LNT_RENDER_FRAME RenderFrame;
+    PFN_LNT_ELEMENT_SIZE ElementSize;
+    PFN_LNT_DRAW_ELEMENT DrawElement;
+    PFN_LNT_STYLE_COLORS StyleColors;
+    PFN_LNT_SCHEME_COLOR SchemeColor;
+    PFN_LNT_STYLE_BLUR_BEHIND StyleBlurBehind;
+    PFN_LNT_STYLE_GLASS StyleGlass;
+    PFN_LNT_STYLE_RUNNING_DOTS StyleRunningDots;
+    PFN_LNT_ACTIVE_LAUNCHER ActiveLauncher;
+    PFN_LNT_ACTIVE_PANEL_LAYOUT ActivePanelLayout;
+    PFN_LNT_ACTIVE_WIDGET_PANEL ActiveWidgetPanel;
+    PFN_LNT_GET_OPTION GetOption;
+    PFN_LNT_ACTIVE_LAYOUT ActiveLayout;
+    PFN_LNT_OPEN_LAYOUT_STYLE OpenLayoutStyle;
+    PFN_LNT_BACKDROP_LUMA BackdropLuma;
+    PFN_LNT_ADAPTIVE_GLASS AdaptiveGlass;
+} SHELL_THEME_ENGINE;
+
+typedef VOID (*PFN_SHELL_PLASMA_CONTENT)(PVOID Context, HDC hdc);
+
+const SHELL_THEME_ENGINE *ShellThemeEngine(VOID);
+HRESULT ShellOpenTaskbarStyle(DWORD Flags, HLNTSTYLE *Style);
+
+static inline BOOL
+ShellActiveDock(PLNT_PANEL_LAYOUT Layout)
+{
+    const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+
+    return Engine && Engine->ActivePanelLayout(Layout) == S_OK && LntPanelIsDock(Layout);
+}
+
+static inline INT
+ShellThemeOption(LNT_THEME_OPTION Option, INT Default)
+{
+    const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+    ULONG Value;
+
+    return Engine && Engine->GetOption(Option, &Value) == S_OK ? (INT)Value : Default;
+}
+
+static inline LONG
+ShellPopupLeft(const RECT *prcScreen, const RECT *prcAnchor, LONG Width, LONG Gap)
+{
+    LONG Center = (prcAnchor->left + prcAnchor->right) / 2;
+
+    if (Center < prcScreen->left + (prcScreen->right - prcScreen->left) / 3)
+        return prcScreen->left + Gap;
+    return prcScreen->right - Gap - Width;
+}
+
+static inline BOOL
+ShellLayoutIsClassic(VOID)
+{
+    const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+    LNT_LAYOUT Layout;
+
+    return Engine && Engine->ActiveLayout(&Layout) == S_OK && Layout == LntLayoutClassic;
+}
+PCWSTR ShellPlasmaEdgePrefix(HWND hwnd);
+HLNTSTYLE ShellOpenPlasmaDialogStyle(DWORD Flags);
+BOOL ShellPlasmaDialogColors(HLNTSTYLE Style, COLORREF *Background, COLORREF *Text);
+DWORD ShellPlasmaDialogBorders(HWND hwnd, const RECT *prcWindow);
+VOID ShellDrawPlasmaDialog(HLNTSTYLE Style, HWND hwnd, HDC hdc, const RECT *prc);
+VOID ShellClosePlasmaStyle(HLNTSTYLE *Style);
+VOID ShellClearBackdrop(HWND hwnd);
+#define SHELL_GLASS_LUMA_PROP L"LiberNT.Shell.GlassLuma"
+VOID ShellPublishDesktopEffects(VOID);
+BOOL ShellAdaptiveLuma(HLNTSTYLE Style, PCWSTR Image, const RECT *Screen, ULONG *Luma);
+BOOL ShellAdaptiveGlass(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, ULONG Luma);
+BOOL ShellPlasmaGlass(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, PCWSTR Prefix, INT Width, INT Height, UINT Dpi,
+                      COLORREF *Tint);
+BOOL ShellPlasmaComposited(VOID);
+VOID ShellPlasmaBlurBehind(HWND hwnd, HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, DWORD Borders);
+HBITMAP ShellComposePlasmaDialog(HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, DWORD Borders,
+                                 PFN_SHELL_PLASMA_CONTENT pfnContent, PVOID Context);
+typedef struct _SHELL_PLASMA_LAYER
+{
+    HBITMAP hbmBlack;
+    HBITMAP hbmWhite;
+} SHELL_PLASMA_LAYER;
+
+BOOL ShellRenderPlasmaLayer(INT Width, INT Height, PFN_SHELL_PLASMA_CONTENT pfnContent, PVOID Context,
+                            SHELL_PLASMA_LAYER *Layer);
+VOID ShellFreePlasmaLayer(SHELL_PLASMA_LAYER *Layer);
+VOID ShellBlendPlasmaLayer(HBITMAP hbmDst, const SHELL_PLASMA_LAYER *Layer, LONG dx, BYTE Alpha);
+BOOL ShellPresentLayered(HWND hwnd, HBITMAP hbm, INT Width, INT Height);
+#define SHELL_PLASMA_SLIDE_MS 200
+#define SHELL_PLASMA_PAGE_MS 200
+#define SHELL_PLASMA_HEADING_MS 50
+
+typedef struct _SHELL_PLASMA_PAGE_FRAME
+{
+    LONG OldX;
+    LONG NewX;
+    BYTE OldAlpha;
+    BYTE NewAlpha;
+    LONG Heading;
+} SHELL_PLASMA_PAGE_FRAME;
+
+VOID ShellPlasmaPageFrame(ULONGLONG Elapsed, BOOL bPush, LONG Width, LONG HeadingFrom, LONG HeadingTo,
+                          SHELL_PLASMA_PAGE_FRAME *Frame);
+UINT ShellPlasmaPanelEdge(HWND hwndPanel);
+BOOL ShellPlasmaAnimations(VOID);
+double ShellPlasmaSlideValue(ULONGLONG Elapsed, BOOL bOut);
+VOID ShellPlasmaShadow(HWND hwnd, HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, DWORD Borders);
+VOID ShellPlasmaShadowImage(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, INT Width, INT Height, UINT Dpi, DWORD Borders);
+VOID ShellPlasmaShadowImageAlpha(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, INT Width, INT Height, UINT Dpi,
+                                 DWORD Borders, BYTE Alpha);
+VOID ShellPlasmaShadowAlpha(HWND hwnd, BYTE Alpha);
+BOOL ShellPlasmaAttachChild(HWND hwndChild, HWND hwndHost);
+VOID ShellPlasmaPrintChildren(HWND hwndHost, HDC hdc, COLORREF Caret);
+VOID ShellPlasmaSlideLayered(HWND hwnd, HBITMAP hbm, HWND hwndPanel, UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen,
+                             double Value);
+VOID ShellPlasmaSlideOutLayered(HBITMAP hbmComposed, HLNTSTYLE Style, UINT Dpi, DWORD Borders, HWND hwndPanel,
+                                UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen);
 #include <libernt/colorscheme.h>
 
 #include "tmschema.h"
@@ -59,8 +211,10 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(explorernew);
 
-HIMAGELIST CreateStartOrbImageList(INT Size);
-HBITMAP CreateStartOrbBitmap(INT Size, UINT ResourceId);
+HIMAGELIST CreateStartOrbImageList(INT Size, BOOL White);
+HBITMAP CreateStartOrbBitmap(INT Size, UINT ResourceId, BOOL White);
+HICON CreateTaskIcon(HICON Icon, INT Size);
+HICON LoadTaskIcon(PCWSTR Path, INT Size);
 INT GetStartOrbExtent(HBITMAP Bitmap);
 BOOL DrawStartOrbBitmap(HDC hdc, HBITMAP Source, INT x, INT y, INT Size, double Scale);
 
@@ -93,6 +247,10 @@ ShellGetTaskbarMaterial(COLORREF *pcr, INT *pcyTaskRow = NULL)
     if (pcyTaskRow)
         *pcyTaskRow = 0;
 
+    if (ShellLayoutIsClassic())
+        return FALSE;
+    if (ShellPlasmaPanelColor(pcr))
+        return TRUE;
     if (!IsThemeActive())
         return FALSE;
     hTheme = ShellOpenTaskbarMaterial();
@@ -135,15 +293,47 @@ ShellTaskbarIsLight(VOID)
     return ShellGetTaskbarMaterial(&cr) && ShellColorIsLight(cr);
 }
 
+#define SHELL_TRAY_PANEL_CLASS L"PlasmaTrayPanel"
+#define SHELL_TRAY_PANEL_SOLID L"LiberNT.Shell.TrayPanelSolid"
+
+static inline BOOL
+ShellTrayOnPanel(HWND hwnd)
+{
+    WCHAR szClass[32];
+    HWND hwndRoot = GetAncestor(hwnd, GA_ROOT);
+
+    return hwndRoot && GetClassNameW(hwndRoot, szClass, _countof(szClass)) && !wcscmp(szClass, SHELL_TRAY_PANEL_CLASS);
+}
+
+static inline BOOL
+ShellTrayOnWallpaper(HWND hwnd)
+{
+    return ShellTrayOnPanel(hwnd) && !GetPropW(GetAncestor(hwnd, GA_ROOT), SHELL_TRAY_PANEL_SOLID);
+}
+
+static inline BOOL
+ShellTrayIsLight(HWND hwnd)
+{
+    return !ShellTrayOnWallpaper(hwnd) && ShellTaskbarIsLight();
+}
+
+static inline HWND
+ShellTrayNotifyWindow(HWND hwndTray)
+{
+    HWND hwndNotify = FindWindowExW(hwndTray, NULL, L"TrayNotifyWnd", NULL);
+    HWND hwndPanel = NULL;
+
+    /* The panels of other taskbars hold a clock only */
+    while (!hwndNotify && (hwndPanel = FindWindowExW(NULL, hwndPanel, SHELL_TRAY_PANEL_CLASS, NULL)) != NULL)
+        hwndNotify = FindWindowExW(hwndPanel, NULL, L"TrayNotifyWnd", NULL);
+    return hwndNotify;
+}
+
 #define ASSERT(cond) \
     do if (!(cond)) { \
         Win32DbgPrint(__FILE__, __LINE__, "ASSERTION %s FAILED!\n", #cond); \
         } while (0)
 
-extern HINSTANCE hExplorerInstance;
-extern HANDLE hProcessHeap;
-extern HKEY hkExplorer;
-extern BOOL bExplorerIsShell;
 
 /*
  * explorer.c
@@ -199,19 +389,14 @@ BOOL GetVersionInfoString(IN LPCWSTR szFileName, IN LPCWSTR szVersionInfo, OUT L
 VOID ShellDrawTrayPill(IN HDC hdc, IN const RECT *prc, IN INT iState);
 VOID ShellGetTrayPillRect(IN const RECT *prcClient, OUT RECT *prcPill);
 VOID ShellDrawTrayGlyph(IN HDC hdc, IN const RECT *prc, IN UINT nIconId);
+VOID ShellDrawTrayGlyphEx(IN HDC hdc, IN const RECT *prc, IN UINT nIconId, IN BOOL bLight, IN BOOL bShadow);
 VOID ShellDrawIconTinted(IN HDC hdc, IN INT x, IN INT y, IN HICON hIcon, IN INT cx, IN INT cy, IN COLORREF crInk);
-
-/*
- *  rshell.c
- */
-
-VOID InitRSHELL(VOID);
-HRESULT WINAPI _CStartMenu_CreateInstance(REFIID riid, void **ppv);
-HANDLE WINAPI _SHCreateDesktop(IShellDesktopTray *ShellDesk);
-BOOL WINAPI _SHDesktopMessageLoop(HANDLE hDesktop);
-void WINAPI _ShellDDEInit(BOOL bInit);
-HRESULT WINAPI _CBandSiteMenu_CreateInstance(REFIID riid, void **ppv);
-HRESULT WINAPI _CBandSite_CreateInstance(LPUNKNOWN pUnkOuter, REFIID riid, void **ppv);
+VOID ShellDrawIconShadowed(IN HDC hdc, IN INT x, IN INT y, IN HICON hIcon, IN INT cx, IN INT cy);
+VOID ShellDrawTextLayer(IN HDC hdc, IN INT x, IN INT y, IN INT cx, IN INT cy, IN const ULONG *pLayer, IN BOOL bShadow);
+HBITMAP ShellRenderTextShadow(IN const ULONG *pLayer, IN INT cx, IN INT cy, OUT INT *pPad);
+VOID ShellBlendShadow(IN HDC hdc, IN INT x, IN INT y, IN HBITMAP hbm, IN INT Pad);
+#define TNWM_DRAWTEXTSHADOW (WM_USER + 0x7608)
+#define SHELL_TEXT_SHADOW_SPREAD 38
 
 /*
  * traywnd.c
@@ -227,6 +412,7 @@ HRESULT WINAPI _CBandSite_CreateInstance(LPUNKNOWN pUnkOuter, REFIID riid, void 
 #define TWM_SETTINGSCHANGED (WM_USER + 300)
 #define TWM_SETZORDER (WM_USER + 338)
 #define TWM_UPDATESECONDARYTRAYS (WM_USER + 339)
+#define TWM_WINDOWACTIVATED (WM_USER + 340)
 
 extern const GUID IID_IShellDesktopTray;
 
@@ -277,107 +463,11 @@ TrayProcessMessages(IN OUT ITrayWindow *Tray);
 VOID
 TrayMessageLoop(IN OUT ITrayWindow *Tray);
 
-/*
- * settings.c
- */
-
-enum TrayIconsMode
-{
-    TIM_Default,
-    TIM_NeverCompact,
-    TIM_AlwaysCompact,
-    TIM_Max = TIM_AlwaysCompact
-};
-
-typedef struct _TW_STUCKRECTS2
-{
-    DWORD cbSize;
-    LONG Unknown;
-    union
-    {
-        DWORD dwFlags;
-        struct
-        {
-            DWORD AutoHide : 1;
-            DWORD AlwaysOnTop : 1;
-            DWORD SmSmallIcons : 1; // Start menu Small Icons
-            DWORD HideClock : 1;
-        };
-    };
-    DWORD Position;
-    SIZE Size;
-    RECT Rect;
-} TW_STRUCKRECTS2, *PTW_STUCKRECTS2;
-
-struct TaskbarSettings
-{
-    BOOL bLock;
-    BOOL bGroupButtons;
-    BOOL bShowSeconds;
-    BOOL bPreferDate;
-    BOOL bHideInactiveIcons;
-    BOOL bSmallIcons;
-    TrayIconsMode eCompactTrayIcons;
-    BOOL bShowDesktopButton;
-    TW_STRUCKRECTS2 sr;
-
-    BOOL Load();
-    BOOL Save();
-    inline BOOL UseCompactTrayIcons()
-    {
-        switch (eCompactTrayIcons)
-        {
-            case TIM_NeverCompact:
-                return FALSE;
-            case TIM_AlwaysCompact:
-                return TRUE;
-            default:
-                return bSmallIcons;
-        }
-    }
-};
-
-extern TaskbarSettings g_TaskbarSettings;
-
-/*
- * shellservice.cpp
- */
-HRESULT InitShellServices(HDPA * phdpa);
-HRESULT ShutdownShellServices(HDPA hdpa);
-
-/*
- * startup.cpp
- */
-
-VOID ReleaseStartupMutex();
-VOID ProcessRunOnceItems();
-BOOL DoStartStartupItems(ITrayWindow *Tray);
-INT ProcessStartupItems(BOOL bRunOnce);
-static inline INT ProcessStartupItems() { return ProcessStartupItems(FALSE); }
-static inline VOID DoFinishStartupItems() { ReleaseStartupMutex(); }
-
-/*
- * trayprop.h
- */
-
-VOID
-DisplayTrayProperties(IN HWND hwndOwner, IN HWND hwndTaskbar);
-
-/*
- * desktop.cpp
- */
-HANDLE
-DesktopCreateWindow(IN OUT ITrayWindow *Tray);
-
-VOID
-DesktopDestroyShellWindow(IN HANDLE hDesktop);
+#include "host/host.h"
 
 
-/*
- * notifyiconscust.cpp
- */
-VOID
-ShowCustomizeNotifyIcons(HINSTANCE, HWND);
+
+
 
 /*
  * taskband.cpp
@@ -425,41 +515,8 @@ DECLARE_INTERFACE_(ITrayBandSite, IUnknown)
 
 HRESULT CTrayBandSite_CreateInstance(IN ITrayWindow *tray, IN IDeskBand* pTaskBand, OUT ITrayBandSite** pBandSite);
 
-/*
- * startctxmnu.cpp
- */
-HRESULT CStartMenuBtnCtxMenu_CreateInstance(ITrayWindow * TrayWnd, IN HWND hWndOwner, IContextMenu ** ppCtxMenu);
-
-/*
- * startmnu.cpp
- */
-IMenuPopup*
-CreateStartMenu(IN ITrayWindow *Tray,
-                OUT IMenuBand **ppMenuBand,
-                IN HBITMAP hbmBanner OPTIONAL,
-                IN BOOL bSmallIcons);
-HRESULT
-UpdateStartMenu(IN OUT IMenuPopup *pMenuPopup,
-                IN HBITMAP hbmBanner  OPTIONAL,
-                IN BOOL bSmallIcons,
-                IN BOOL bRefresh);
-
 #include "startmnu2.h"
 #include "trayflyouts.h"
-
-/*
- * startmnucust.cpp
- */
-VOID
-ShowCustomizeClassic(HINSTANCE, HWND);
-VOID
-ClearRecentAndMru();
-
-/*
-* startmnusite.cpp
-*/
-HRESULT
-CStartMenuSite_CreateInstance(IN OUT ITrayWindow *Tray, const IID & riid, PVOID * ppv);
 
 /*
  * trayntfy.c
@@ -482,6 +539,13 @@ static inline BOOL GetHideClock()
 #define TNWM_SETPROMOTED    (WM_USER + 0x7604)
 #define TNWM_GETICONANCHOR  (WM_USER + 0x7605)
 #define TCWM_NOTIFICATIONSCHANGED (WM_USER + 0x7606)
+#define TNWM_GETPANELROW    (WM_USER + 0x7607)
+#define TNWM_GETSYSTEMICONS (WM_USER + 0x7609)
+
+#define SHELL_PANEL_TRAY_GAP       2
+#define SHELL_PANEL_TRAY_PAD       10
+#define SHELL_PANEL_TRAY_CELL      20
+#define SHELL_PANEL_TRAY_ICON_GAP  10
 
 #define TNWM_MINSIZE_MODERN 2
 
@@ -537,6 +601,9 @@ HRESULT CSysPagerWnd_CreateInstance(HWND hwndParent, REFIID riid, void **ppv);
 
 #define TSWM_UPDATETASKBARPOS   (WM_USER + 2)
 #define TSWM_ACTIVATETASKINDEX  (WM_USER + 8)
+#define TSWM_GETIDEALWIDTH      (WM_USER + 9)
+#define TSWM_ICONANSWERED       (WM_USER + 10)
+#define TSWM_REFRESHPLACES      (WM_USER + 11)
 
 HRESULT CTaskSwitchWnd_CreateInstance(IN HWND hWndParent, IN OUT ITrayWindow *Tray, REFIID riid, void **ppv);
 

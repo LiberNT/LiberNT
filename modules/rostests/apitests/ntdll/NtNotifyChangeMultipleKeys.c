@@ -108,6 +108,63 @@ NtNotifyChangeMultipleKeys_ApcRoutine(PVOID ApcContext, PIO_STATUS_BLOCK IoStatu
     ApcState->ApcRan = TRUE;
 }
 
+/* A subordinate key deleted right after it answered must not be torn down twice */
+static void
+TestDeleteAnsweredSubordinate(void)
+{
+    UNICODE_STRING MasterName = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SOFTWARE\\TestKeyDelete");
+    UNICODE_STRING SubordinateName = RTL_CONSTANT_STRING(L"\\Registry\\User\\.DEFAULT\\SOFTWARE\\TestKeyDelete");
+    UNICODE_STRING ValueName = RTL_CONSTANT_STRING(L"TestValue");
+    OBJECT_ATTRIBUTES MasterAttributes = RTL_CONSTANT_OBJECT_ATTRIBUTES(&MasterName, OBJ_CASE_INSENSITIVE);
+    OBJECT_ATTRIBUTES SubordinateAttributes = RTL_CONSTANT_OBJECT_ATTRIBUTES(&SubordinateName, OBJ_CASE_INSENSITIVE);
+    OBJECT_ATTRIBUTES Subordinate[1];
+    IO_STATUS_BLOCK IoStatusBlock;
+    HANDLE Master, Key, Event;
+    DWORD Value = 1;
+    NTSTATUS Status;
+    ULONG i, Answered = 0;
+
+    Subordinate[0] = SubordinateAttributes;
+    Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Status = NtCreateKey(&Master, KEY_ALL_ACCESS, &MasterAttributes, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        CloseHandle(Event);
+        return;
+    }
+
+    for (i = 0; i < 500; i++)
+    {
+        Status = NtCreateKey(&Key, KEY_ALL_ACCESS, &SubordinateAttributes, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            ok_ntstatus(Status, STATUS_SUCCESS);
+            break;
+        }
+        ResetEvent(Event);
+        Status = NtNotifyChangeMultipleKeys(Master, 1, Subordinate, Event, NULL, NULL, &IoStatusBlock,
+                                            REG_NOTIFY_CHANGE_LAST_SET, TRUE, NULL, 0, TRUE);
+        if (Status != STATUS_PENDING)
+        {
+            ok_ntstatus(Status, STATUS_PENDING);
+            NtDeleteKey(Key);
+            NtClose(Key);
+            break;
+        }
+        NtSetValueKey(Key, &ValueName, 0, REG_DWORD, &Value, sizeof(Value));
+        NtDeleteKey(Key);
+        NtClose(Key);
+        if (WaitForSingleObject(Event, 1000) == WAIT_OBJECT_0)
+            Answered++;
+    }
+    ok(Answered == i, "%lu of %lu notifications answered\n", Answered, i);
+
+    NtDeleteKey(Master);
+    NtClose(Master);
+    CloseHandle(Event);
+}
+
 START_TEST(NtNotifyChangeMultipleKeys)
 {
     NTSTATUS Status;
@@ -134,6 +191,8 @@ START_TEST(NtNotifyChangeMultipleKeys)
     HANDLE KeyHandle = NULL, SubKeyHandle = NULL, SecondaryKeyHandle = NULL;
     HANDLE WatchThread1Handle = NULL, WatchThread2Handle = NULL;
     HANDLE EventHandle = NULL;
+
+    TestDeleteAnsweredSubordinate();
 
     /* Create event */
     EventHandle = CreateEvent(NULL, FALSE, FALSE, NULL);

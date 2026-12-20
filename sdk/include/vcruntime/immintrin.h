@@ -19,6 +19,7 @@
 #else
 
 #include <wmmintrin.h>
+#include <smmintrin.h>
 #include <tmmintrin.h>
 #include <shaintrin.h>
 #include <emmintrin.h>

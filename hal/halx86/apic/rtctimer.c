@@ -50,6 +50,10 @@ HalpCanUseApicTimerClock(VOID)
     if (CpuInfo[2] & (1UL << 31))
         return TRUE;
 
+    /* FIXME: without ARAT the local APIC timer stops in deep C-states, but there is no RTC to tick instead */
+    if (!HalpIsCmosRtcPresent())
+        return TRUE;
+
     __cpuid(CpuInfo, 0);
     if (CpuInfo[0] < 6)
         return FALSE;

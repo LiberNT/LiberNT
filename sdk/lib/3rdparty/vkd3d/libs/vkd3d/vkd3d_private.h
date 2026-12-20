@@ -35,6 +35,7 @@
 #include "wine/rbtree.h"
 
 #include "vkd3d.h"
+#include "d3d12_runtime.h"
 #include "vkd3d_shader.h"
 
 #include <inttypes.h>
@@ -362,13 +363,18 @@ HRESULT vkd3d_set_private_data_interface(struct vkd3d_private_store *store, cons
 
 struct vkd3d_null_event
 {
+#ifdef _WIN32
+    HANDLE event;
+#else
     struct vkd3d_mutex mutex;
     struct vkd3d_cond cond;
     bool signalled;
+#endif
 };
 
 void vkd3d_null_event_cleanup(struct vkd3d_null_event *e);
-void vkd3d_null_event_init(struct vkd3d_null_event *e);
+HANDLE vkd3d_null_event_handle(struct vkd3d_null_event *e);
+bool vkd3d_null_event_init(struct vkd3d_null_event *e);
 void vkd3d_null_event_wait(struct vkd3d_null_event *e);
 HRESULT vkd3d_signal_null_event(HANDLE h);
 
@@ -439,7 +445,7 @@ VkResult vkd3d_create_timeline_semaphore(const struct d3d12_device *device, uint
 /* ID3D12Heap */
 struct d3d12_heap
 {
-    ID3D12Heap ID3D12Heap_iface;
+    ID3D12Heap1 ID3D12Heap_iface;
     unsigned int refcount;
     unsigned int internal_refcount;
 
@@ -957,6 +963,7 @@ struct d3d12_root_constant
 {
     VkShaderStageFlags stage_flags;
     uint32_t offset;
+    uint32_t count;
 };
 
 struct d3d12_root_descriptor
@@ -1104,6 +1111,7 @@ struct d3d12_pipeline_state
 {
     ID3D12PipelineState ID3D12PipelineState_iface;
     unsigned int refcount;
+    unsigned int internal_refcount;
 
     union
     {
@@ -1256,6 +1264,8 @@ struct d3d12_command_allocator
     struct vkd3d_private_store private_store;
     struct vkd3d_dred_list *dred_records;
 };
+
+struct d3d12_command_allocator *unsafe_impl_from_ID3D12CommandAllocator(ID3D12CommandAllocator *iface);
 
 HRESULT d3d12_command_allocator_create(struct d3d12_device *device,
         D3D12_COMMAND_LIST_TYPE type, struct d3d12_command_allocator **allocator);
@@ -1607,14 +1617,15 @@ struct d3d12_command_signature
     unsigned int internal_refcount;
 
     D3D12_COMMAND_SIGNATURE_DESC desc;
+    ID3D12RootSignature *root_signature;
 
     struct d3d12_device *device;
 
     struct vkd3d_private_store private_store;
 };
 
-HRESULT d3d12_command_signature_create(struct d3d12_device *device,
-        const D3D12_COMMAND_SIGNATURE_DESC *desc, struct d3d12_command_signature **signature);
+HRESULT d3d12_command_signature_create(struct d3d12_device *device, const D3D12_COMMAND_SIGNATURE_DESC *desc,
+        ID3D12RootSignature *root_signature, struct d3d12_command_signature **signature);
 struct d3d12_command_signature *unsafe_impl_from_ID3D12CommandSignature(ID3D12CommandSignature *iface);
 
 /* NULL resources */
@@ -1673,9 +1684,13 @@ struct vkd3d_uav_clear_state
 
     VkPipeline predicate_latch;
     VkPipeline predicate_copy;
+
+    struct vkd3d_mutex pipeline_mutex;
 };
 
 HRESULT vkd3d_uav_clear_state_init(struct vkd3d_uav_clear_state *state, struct d3d12_device *device);
+VkPipeline vkd3d_uav_clear_state_get_pipeline(struct vkd3d_uav_clear_state *state, struct d3d12_device *device,
+        VkPipeline *pipeline);
 void vkd3d_uav_clear_state_cleanup(struct vkd3d_uav_clear_state *state, struct d3d12_device *device);
 
 struct desc_object_cache_head
@@ -1768,6 +1783,7 @@ struct d3d12_device
     struct vkd3d_private_store private_store;
 
     HRESULT removed_reason;
+    struct d3d12_runtime validation;
 
     const struct vkd3d_format *depth_stencil_formats;
     unsigned int format_compatibility_list_count;
@@ -1907,7 +1923,6 @@ VkCompareOp vk_compare_op_from_d3d12(D3D12_COMPARISON_FUNC op);
 VkSampleCountFlagBits vk_samples_from_dxgi_sample_desc(const DXGI_SAMPLE_DESC *desc);
 VkSampleCountFlagBits vk_samples_from_sample_count(unsigned int sample_count);
 
-bool is_valid_feature_level(D3D_FEATURE_LEVEL feature_level);
 
 bool is_valid_resource_state(D3D12_RESOURCE_STATES state);
 bool is_write_resource_state(D3D12_RESOURCE_STATES state);

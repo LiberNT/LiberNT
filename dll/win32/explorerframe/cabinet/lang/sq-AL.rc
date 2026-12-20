@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Shfaq Qasjen e shpejtë"
     IDS_CAB_TITLE "Eksploruesi i skedarëve"
     IDS_CAB_TITLE_FORMAT "%s - Eksploruesi i skedarëve"
+    IDS_CAB_HOME "Kreu"
+    IDS_CAB_PINNED "Të fiksuara"
+    IDS_CAB_LOCATION "Vendndodhja"
+    IDS_CAB_NEW_FOLDER "Dosje e re"
 END

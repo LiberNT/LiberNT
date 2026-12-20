@@ -13,3 +13,7 @@ target_compile_options(mkdiskimg_hybrid_cd PRIVATE -Wall -Werror -g -O1)
 add_test(NAME mkdiskimg.hybrid_cd
          COMMAND mkdiskimg_hybrid_cd $<TARGET_FILE:mkdiskimg_tool> ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(mkdiskimg.hybrid_cd PROPERTIES TIMEOUT 20)
+
+find_program(MKDISKIMG_X86_CLANG NAMES clang)
+find_program(MKDISKIMG_X86_LD NAMES ld.lld)
+find_program(MKDISKIMG_X86_QEMU NAMES qemu-system-x86_64)

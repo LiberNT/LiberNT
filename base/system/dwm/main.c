@@ -12,6 +12,7 @@
 #include <objbase.h>
 #include <d3dkmthk.h>
 #include <libernt/dwmcore.h>
+#include <libernt/colorscheme.h>
 
 typedef struct _DWM_APP_HOST
 {
@@ -72,6 +73,17 @@ DwmSignalComposition(void)
         SignalStartNow();
 }
 
+static VOID
+DwmReloadCaptionTheme(VOID)
+{
+    typedef VOID(WINAPI * PFN_RELOAD)(VOID);
+    HMODULE Module = GetModuleHandleW(L"uxtheme.dll");
+    PFN_RELOAD pReload = Module ? (PFN_RELOAD)GetProcAddress(Module, "ThemeDwmReloadWidgets") : NULL;
+
+    if (pReload)
+        pReload();
+}
+
 static LRESULT CALLBACK
 DwmNotificationWindowProc(HWND Window, UINT Message, WPARAM WParam,
                           LPARAM LParam)
@@ -116,10 +128,14 @@ DwmNotificationWindowProc(HWND Window, UINT Message, WPARAM WParam,
             PostQuitMessage(0);
             return 0;
 
+        case WM_THEMECHANGED:
+            DwmReloadCaptionTheme();
+            DwmSignalComposition();
+            return 0;
+
         case WM_DISPLAYCHANGE:
         case WM_SETTINGCHANGE:
         case WM_SYSCOLORCHANGE:
-        case WM_THEMECHANGED:
         case WM_DWMCOMPOSITIONCHANGED:
             DwmSignalComposition();
             return 0;
@@ -132,7 +148,7 @@ DwmNotificationWindowProc(HWND Window, UINT Message, WPARAM WParam,
 static HWND
 DwmCreateNotificationWindow(HINSTANCE Instance, DWM_APP_HOST *Host)
 {
-    static const WCHAR ClassName[] = L"ReactOS.Dwm.Notification";
+    static const WCHAR ClassName[] = DWM_NOTIFICATION_CLASS;
     WNDCLASSEXW Class;
 
     ZeroMemory(&Class, sizeof(Class));

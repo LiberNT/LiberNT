@@ -1391,13 +1391,47 @@ RtlAddAuditAccessObjectAce(
 NTSYSAPI
 NTSTATUS
 NTAPI
+RtlAddProcessTrustLabelAce(
+    _Inout_ PACL Acl,
+    _In_ ULONG AceRevision,
+    _In_ ULONG AceFlags,
+    _In_ PSID ProcessTrustLabelSid,
+    _In_ UCHAR AceType,
+    _In_ ACCESS_MASK AccessMask);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlSidHashInitialize(
+    _In_reads_opt_(SidCount) PSID_AND_ATTRIBUTES SidAttr,
+    _In_ ULONG SidCount,
+    _Out_ PSID_AND_ATTRIBUTES_HASH SidAttrHash);
+
+NTSYSAPI
+PSID_AND_ATTRIBUTES
+NTAPI
+RtlSidHashLookup(
+    _In_opt_ PSID_AND_ATTRIBUTES_HASH SidAttrHash,
+    _In_opt_ PSID Sid);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlCheckTokenCapability(
+    _In_opt_ HANDLE TokenHandle,
+    _In_ PSID CapabilitySidToCheck,
+    _Out_ PBOOLEAN HasCapability);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
 RtlAddMandatoryAce(
     _Inout_ PACL Acl,
     _In_ ULONG Revision,
     _In_ ULONG Flags,
-    _In_ ULONG MandatoryFlags,
+    _In_ PSID LabelSid,
     _In_ UCHAR AceType,
-    _In_ PSID LabelSid);
+    _In_ ACCESS_MASK AccessMask);
 
 NTSYSAPI
 NTSTATUS
@@ -3070,7 +3104,7 @@ RtlCreateUserProcess(
  * The Win7+ variant has a completely different parameter layout that
  * ReactOS does not implement.
  */
-#if !defined(__REACTOS__)
+#if !defined(__LIBERNT__)
 NTSYSAPI
 NTSTATUS
 NTAPI
@@ -3985,7 +4019,7 @@ RtlFindSetBitsAndClear(
     _In_ ULONG HintIndex
 );
 
-#ifdef __REACTOS__ // ReactOS improvement
+#ifdef __LIBERNT__ // ReactOS improvement
 _At_(BitMapHeader->SizeOfBitMap, _Post_equal_to_(SizeOfBitMap))
 _At_(BitMapHeader->Buffer, _Post_equal_to_(BitMapBuffer))
 #endif

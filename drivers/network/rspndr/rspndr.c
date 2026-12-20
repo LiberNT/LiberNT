@@ -936,6 +936,7 @@ RspndrBindAdapter(
     NDIS_MEDIUM Media[] = { NdisMedium802_3 };
     NET_BUFFER_LIST_POOL_PARAMETERS PoolParameters;
     NDIS_OPEN_PARAMETERS OpenParameters;
+    NET_FRAME_TYPE FrameTypes[] = { RtlUshortByteSwap(LLTD_ETHERTYPE) };
     PRSPNDR_ADAPTER Adapter;
     NDIS_STATUS Status;
     ULONG Filter;
@@ -989,6 +990,8 @@ RspndrBindAdapter(
     OpenParameters.MediumArray = Media;
     OpenParameters.MediumArraySize = ARRAYSIZE(Media);
     OpenParameters.SelectedMediumIndex = &Medium;
+    OpenParameters.FrameTypeArray = FrameTypes;
+    OpenParameters.FrameTypeArraySize = ARRAYSIZE(FrameTypes);
     Status = NdisOpenAdapterEx(RspndrProtocolHandle, Adapter, &OpenParameters, BindContext, &Adapter->BindingHandle);
     if (Status == NDIS_STATUS_PENDING)
     {

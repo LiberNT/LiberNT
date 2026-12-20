@@ -11,105 +11,9 @@
 #define NDEBUG
 #include <debug.h>
 
-#define NLS_SECTION_SORTKEYS  9
-#define NLS_SECTION_CASEMAP   10
-#define NLS_SECTION_CODEPAGE  11
 #define NLS_SECTION_NORMALIZE 12
 
-#define NLS_NORMALIZATION_C   1
-#define NLS_NORMALIZATION_D   2
-#define NLS_NORMALIZATION_KC  5
-#define NLS_NORMALIZATION_KD  6
 #define NLS_NORMALIZATION_IDN 13
-
-static NTSTATUS
-NlsBuildCodePageFileName(
-    _In_ ULONG CodePage,
-    _Out_writes_(FileNameLength) PWCHAR FileName,
-    _In_ USHORT FileNameLength)
-{
-    WCHAR DigitsBuffer[11];
-    USHORT DigitsLength;
-    UNICODE_STRING Digits;
-    UNICODE_STRING Name;
-    NTSTATUS Status;
-
-    RtlInitEmptyUnicodeString(&Name, FileName, FileNameLength * sizeof(WCHAR));
-    Status = RtlAppendUnicodeToString(&Name, L"c_");
-    if (!NT_SUCCESS(Status)) return Status;
-
-    RtlInitEmptyUnicodeString(&Digits, DigitsBuffer, sizeof(DigitsBuffer));
-    Status = RtlIntegerToUnicodeString(CodePage, 10, &Digits);
-    if (!NT_SUCCESS(Status)) return Status;
-
-    DigitsLength = Digits.Length;
-    while (DigitsLength < 3 * sizeof(WCHAR))
-    {
-        Status = RtlAppendUnicodeToString(&Name, L"0");
-        if (!NT_SUCCESS(Status)) return Status;
-        DigitsLength += sizeof(WCHAR);
-    }
-
-    Status = RtlAppendUnicodeStringToString(&Name, &Digits);
-    if (!NT_SUCCESS(Status)) return Status;
-    return RtlAppendUnicodeToString(&Name, L".nls");
-}
-
-static NTSTATUS
-NlsGetFileName(
-    _In_ ULONG Type,
-    _In_ ULONG Id,
-    _Out_writes_(FileNameLength) PWCHAR FileName,
-    _In_ USHORT FileNameLength)
-{
-    PCWSTR Source;
-    UNICODE_STRING Name;
-
-    switch (Type)
-    {
-        case NLS_SECTION_SORTKEYS:
-            if (Id) return STATUS_INVALID_PARAMETER_1;
-            Source = L"sortdefault.nls";
-            break;
-
-        case NLS_SECTION_CASEMAP:
-            if (Id) return STATUS_UNSUCCESSFUL;
-            Source = L"l_intl.nls";
-            break;
-
-        case NLS_SECTION_CODEPAGE:
-            return NlsBuildCodePageFileName(Id, FileName, FileNameLength);
-
-        case NLS_SECTION_NORMALIZE:
-            switch (Id)
-            {
-                case NLS_NORMALIZATION_C:
-                    Source = L"normnfc.nls";
-                    break;
-                case NLS_NORMALIZATION_D:
-                    Source = L"normnfd.nls";
-                    break;
-                case NLS_NORMALIZATION_KC:
-                    Source = L"normnfkc.nls";
-                    break;
-                case NLS_NORMALIZATION_KD:
-                    Source = L"normnfkd.nls";
-                    break;
-                case NLS_NORMALIZATION_IDN:
-                    Source = L"normidna.nls";
-                    break;
-                default:
-                    return STATUS_OBJECT_NAME_NOT_FOUND;
-            }
-            break;
-
-        default:
-            return STATUS_INVALID_PARAMETER_1;
-    }
-
-    RtlInitEmptyUnicodeString(&Name, FileName, FileNameLength * sizeof(WCHAR));
-    return RtlAppendUnicodeToString(&Name, Source);
-}
 
 static NTSTATUS
 NlsMapFile(
@@ -155,26 +59,6 @@ NlsMapFile(
 
     *ViewSize = Size;
     return STATUS_SUCCESS;
-}
-
-NTSTATUS
-NTAPI
-NtGetNlsSectionPtr(
-    _In_ ULONG Type,
-    _In_ ULONG Id,
-    _In_opt_ PVOID Unknown,
-    _Out_ PVOID *BaseAddress,
-    _Out_ PSIZE_T ViewSize)
-{
-    WCHAR FileName[20];
-    NTSTATUS Status;
-
-    UNREFERENCED_PARAMETER(Unknown);
-
-    if (!BaseAddress || !ViewSize) return STATUS_INVALID_PARAMETER;
-    Status = NlsGetFileName(Type, Id, FileName, RTL_NUMBER_OF(FileName));
-    if (!NT_SUCCESS(Status)) return Status;
-    return NlsMapFile(FileName, BaseAddress, ViewSize);
 }
 
 NTSTATUS

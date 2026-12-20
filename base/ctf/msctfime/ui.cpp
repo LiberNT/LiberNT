@@ -1406,7 +1406,7 @@ BOOL RegisterImeClass(VOID)
 /// @implemented
 VOID UnregisterImeClass(VOID)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* The class icons are shared system objects. */
     UnregisterClassW(L"MSCTFIME UI", g_hInst);
     UnregisterClassW(L"MSCTFIME Composition", g_hInst);

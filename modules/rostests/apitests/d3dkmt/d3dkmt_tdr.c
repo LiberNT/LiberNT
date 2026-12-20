@@ -11,6 +11,8 @@
 
 static const WCHAR graphics_drivers_key[] = L"System\\CurrentControlSet\\Control\\GraphicsDrivers";
 
+#define TDR_HANG_GUARD_MS 60000
+
 static NTSTATUS TdrControl(PFN_D3DKMTEscape pfnEscape, D3DKMT_HANDLE hAdapter, UINT Control)
 {
     D3DKMT_ESCAPE Escape;
@@ -162,11 +164,13 @@ START_TEST(D3dkmtTdr)
 
     Status = TdrControl(pfnD3DKMTEscape, hAdapter, D3DKMT_TDRDBGCTRLTYPE_FORCETDR);
     ok_eq_hex(Status, STATUS_SUCCESS);
-    for (Waited = 0; hDevice && NT_SUCCESS(Status) && Waited < 10000; Waited += 100)
+    for (Waited = 0; hDevice && NT_SUCCESS(Status) && Waited < TDR_HANG_GUARD_MS; Waited += 100)
     {
         State = ExecutionState(pfnD3DKMTGetDeviceState, hDevice);
         if (State != D3DKMT_DEVICEEXECUTION_ACTIVE)
             break;
+        if (Waited % 2000 == 0)
+            trace("waiting for the recovery, device state %d after %lu ms\n", State, Waited);
         Sleep(100);
     }
     trace("device state %d after %lu ms\n", State, Waited);

@@ -60,7 +60,7 @@
 #endif
 #include <locale.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "reactos_math.h"
 #endif
 
@@ -128,6 +128,9 @@ enum vkd3d_shader_error
     VKD3D_SHADER_ERROR_RS_INVALID_DESCRIPTOR_RANGE_TYPE = 3003,
     VKD3D_SHADER_ERROR_RS_MIXED_DESCRIPTOR_RANGE_TYPES  = 3004,
     VKD3D_SHADER_ERROR_RS_INVALID_STATIC_SAMPLER        = 3005,
+    VKD3D_SHADER_ERROR_RS_INVALID_SHADER_VISIBILITY     = 3006,
+    VKD3D_SHADER_ERROR_RS_INVALID_DESCRIPTOR_RANGE      = 3007,
+    VKD3D_SHADER_ERROR_RS_REGISTER_OVERLAP              = 3008,
 
     VKD3D_SHADER_ERROR_PP_INVALID_SYNTAX                = 4000,
     VKD3D_SHADER_ERROR_PP_ERROR_DIRECTIVE               = 4001,
@@ -188,6 +191,7 @@ enum vkd3d_shader_error
     VKD3D_SHADER_ERROR_HLSL_MISPLACED_STREAM_OUTPUT     = 5044,
     VKD3D_SHADER_ERROR_HLSL_MISSING_INPUT_PATCH         = 5045,
     VKD3D_SHADER_ERROR_HLSL_CANNOT_FLATTEN              = 5046,
+    VKD3D_SHADER_ERROR_HLSL_INVALID_INSTANCE_COUNT      = 5047,
 
     VKD3D_SHADER_WARNING_HLSL_IMPLICIT_TRUNCATION       = 5300,
     VKD3D_SHADER_WARNING_HLSL_DIVISION_BY_ZERO          = 5301,
@@ -443,6 +447,7 @@ enum vkd3d_shader_opcode
     VSIR_OP_EQU,
     VSIR_OP_EVAL_CENTROID,
     VSIR_OP_EVAL_SAMPLE_INDEX,
+    VSIR_OP_EVAL_SNAPPED,
     VSIR_OP_EXP,
     VSIR_OP_EXPP,
     VSIR_OP_F16TOF32,
@@ -621,6 +626,7 @@ enum vkd3d_shader_opcode
     VSIR_OP_TEXREG2AR,
     VSIR_OP_TEXREG2GB,
     VSIR_OP_TEXREG2RGB,
+    VSIR_OP_UADDC,
     VSIR_OP_UBFE,
     VSIR_OP_UDIV,
     VSIR_OP_UDIV_SIMPLE,
@@ -632,6 +638,7 @@ enum vkd3d_shader_opcode
     VSIR_OP_UNO,
     VSIR_OP_UREM,
     VSIR_OP_USHR,
+    VSIR_OP_USUBB,
     VSIR_OP_UTOD,
     VSIR_OP_UTOF,
     VSIR_OP_UTOU,
@@ -1746,6 +1753,7 @@ struct vsir_program
     enum vkd3d_shader_denormal_mode f64_denormal_mode;
 };
 
+bool vsir_src_is_masked(enum vkd3d_shader_opcode opcode, unsigned int src_idx);
 enum vkd3d_result vsir_allocate_temp_registers(struct vsir_program *program,
         struct vkd3d_shader_message_context *message_context);
 enum vkd3d_result vsir_update_dcl_temps(struct vsir_program *program,

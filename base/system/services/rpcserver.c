@@ -34,13 +34,6 @@ typedef struct _SCMGR_HANDLE
 } SCMGR_HANDLE;
 
 
-typedef struct _MANAGER_HANDLE
-{
-    SCMGR_HANDLE Handle;
-    WCHAR DatabaseName[1];
-} MANAGER_HANDLE, *PMANAGER_HANDLE;
-
-
 typedef struct _NOTIFY_HANDLE
 {
     SCMGR_HANDLE Handle;
@@ -49,6 +42,15 @@ typedef struct _NOTIFY_HANDLE
     DWORD dwNotifyMask;
     PSC_RPC_NOTIFY_PARAMS_LIST pParamsList;
 } NOTIFY_HANDLE, *PNOTIFY_HANDLE;
+
+
+typedef struct _MANAGER_HANDLE
+{
+    SCMGR_HANDLE Handle;
+    LIST_ENTRY ManagerListEntry;
+    PNOTIFY_HANDLE pNotify;
+    WCHAR DatabaseName[1];
+} MANAGER_HANDLE, *PMANAGER_HANDLE;
 
 
 typedef struct _SERVICE_HANDLE
@@ -116,6 +118,7 @@ ScmServiceMapping = {SERVICE_READ,
 DWORD g_dwServiceBits = 0;
 
 static CRITICAL_SECTION ScmNotifyLock;
+static LIST_ENTRY ScmManagerHandleList = { &ScmManagerHandleList, &ScmManagerHandleList };
 CRITICAL_SECTION ScmStatusChangeLock;
 CONDITION_VARIABLE ScmStatusChanged;
 
@@ -265,6 +268,8 @@ ScmReleaseNotify(PNOTIFY_HANDLE pNotify)
     CloseHandle(pNotify->hEvent);
     if (pNotify->pParamsList != NULL)
     {
+        if (pNotify->pParamsList->NotifyParamsArray[0].pStatusChangeParam2->pszServiceNames != NULL)
+            HeapFree(GetProcessHeap(), 0, pNotify->pParamsList->NotifyParamsArray[0].pStatusChangeParam2->pszServiceNames);
         HeapFree(GetProcessHeap(), 0, pNotify->pParamsList->NotifyParamsArray[0].pStatusChangeParam2);
         HeapFree(GetProcessHeap(), 0, pNotify->pParamsList);
     }
@@ -347,6 +352,74 @@ ScmNotifyServiceStatus(PSERVICE lpService)
 }
 
 
+static VOID
+ScmNotifyServiceDatabase(LPCWSTR lpServiceName,
+                         DWORD dwEvent)
+{
+    PSC_RPC_NOTIFY_PARAMS_LIST pList;
+    PSERVICE_NOTIFY_STATUS_CHANGE_PARAMS_2 pParams;
+    PMANAGER_HANDLE hManager;
+    PNOTIFY_HANDLE pNotify;
+    PLIST_ENTRY Entry;
+    SIZE_T cchName;
+
+    ASSERT(dwEvent == SERVICE_NOTIFY_CREATED || dwEvent == SERVICE_NOTIFY_DELETED);
+    cchName = wcslen(lpServiceName);
+
+    EnterCriticalSection(&ScmNotifyLock);
+
+    for (Entry = ScmManagerHandleList.Flink;
+         Entry != &ScmManagerHandleList;
+         Entry = Entry->Flink)
+    {
+        hManager = CONTAINING_RECORD(Entry, MANAGER_HANDLE, ManagerListEntry);
+        pNotify = hManager->pNotify;
+        if (pNotify == NULL || !(pNotify->dwNotifyMask & dwEvent))
+            continue;
+
+        ASSERT(pNotify->pParamsList == NULL);
+        pList = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(SC_RPC_NOTIFY_PARAMS_LIST));
+        pParams = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(SERVICE_NOTIFY_STATUS_CHANGE_PARAMS_2));
+        if (pParams != NULL)
+            pParams->pszServiceNames = HeapAlloc(GetProcessHeap(), 0, (cchName + 2) * sizeof(WCHAR));
+        if (pList == NULL || pParams == NULL || pParams->pszServiceNames == NULL)
+        {
+            if (pParams != NULL && pParams->pszServiceNames != NULL)
+                HeapFree(GetProcessHeap(), 0, pParams->pszServiceNames);
+            if (pParams != NULL)
+                HeapFree(GetProcessHeap(), 0, pParams);
+            if (pList != NULL)
+                HeapFree(GetProcessHeap(), 0, pList);
+        }
+        else
+        {
+            if (dwEvent == SERVICE_NOTIFY_CREATED)
+            {
+                pParams->pszServiceNames[0] = L'/';
+                wcscpy(&pParams->pszServiceNames[1], lpServiceName);
+            }
+            else
+            {
+                wcscpy(pParams->pszServiceNames, lpServiceName);
+            }
+            pParams->dwNotifyMask = pNotify->dwNotifyMask;
+            pParams->dwNotificationStatus = ERROR_SUCCESS;
+            pParams->dwNotificationTriggered = dwEvent;
+            pList->cElements = 1;
+            pList->NotifyParamsArray[0].dwInfoLevel = 2;
+            pList->NotifyParamsArray[0].pStatusChangeParam2 = pParams;
+            pNotify->pParamsList = pList;
+        }
+
+        SetEvent(pNotify->hEvent);
+        ScmReleaseNotify(pNotify);
+        hManager->pNotify = NULL;
+    }
+
+    LeaveCriticalSection(&ScmNotifyLock);
+}
+
+
 static PMANAGER_HANDLE
 ScmGetServiceManagerFromHandle(SC_RPC_HANDLE Handle)
 {
@@ -388,32 +461,130 @@ ScmGetServiceFromHandle(SC_RPC_HANDLE Handle)
 
 
 static DWORD
+ScmCheckClientAccess(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ PGENERIC_MAPPING GenericMapping,
+    _In_ DWORD dwDesiredAccess,
+    _Out_ PDWORD pdwGrantedAccess)
+{
+    PRIVILEGE_SET PrivilegeSet[8];
+    DWORD dwPrivilegeSetLength = sizeof(PrivilegeSet);
+    DWORD dwGrantedAccess = 0;
+    BOOL bAccessStatus = FALSE;
+    HANDLE hToken = NULL;
+    DWORD dwError = ERROR_SUCCESS;
+
+    *pdwGrantedAccess = 0;
+
+    if (SecurityDescriptor == NULL)
+    {
+        DPRINT1("No security descriptor, denying access\n");
+        return ERROR_ACCESS_DENIED;
+    }
+
+    RtlMapGenericMask(&dwDesiredAccess, GenericMapping);
+    if (RpcImpersonateClient(NULL) != RPC_S_OK)
+        return ERROR_ACCESS_DENIED;
+
+    if (!OpenThreadToken(GetCurrentThread(),
+                         TOKEN_QUERY,
+                         TRUE,
+                         &hToken))
+    {
+        dwError = GetLastError();
+        DPRINT1("OpenThreadToken() failed (Error %lu)\n", dwError);
+        goto done;
+    }
+
+    if (!AccessCheck(SecurityDescriptor,
+                     hToken,
+                     dwDesiredAccess,
+                     GenericMapping,
+                     PrivilegeSet,
+                     &dwPrivilegeSetLength,
+                     &dwGrantedAccess,
+                     &bAccessStatus))
+    {
+        dwError = GetLastError();
+        DPRINT1("AccessCheck() failed (Error %lu)\n", dwError);
+        goto done;
+    }
+
+    if (!bAccessStatus)
+    {
+        DPRINT("Access denied (desired %lx, granted %lx)\n",
+               dwDesiredAccess, dwGrantedAccess);
+        dwError = ERROR_ACCESS_DENIED;
+        goto done;
+    }
+
+done:
+    if (hToken != NULL)
+        CloseHandle(hToken);
+
+    if (RpcRevertToSelf() != RPC_S_OK)
+    {
+        /* Never return an impersonating worker to the RPC thread pool. */
+        if (!RevertToSelf())
+            RtlRaiseStatus(STATUS_CANNOT_IMPERSONATE);
+        return ERROR_ACCESS_DENIED;
+    }
+
+    if (dwError == ERROR_SUCCESS)
+        *pdwGrantedAccess = dwGrantedAccess;
+
+    return dwError;
+}
+
+
+static DWORD
 ScmCheckAccess(SC_HANDLE Handle,
                DWORD dwDesiredAccess)
 {
     PMANAGER_HANDLE hMgr;
+    PSECURITY_DESCRIPTOR pSecurityDescriptor;
+    PGENERIC_MAPPING pGenericMapping;
+    DWORD dwGrantedAccess = 0;
+    DWORD dwError;
 
     hMgr = (PMANAGER_HANDLE)Handle;
     if (hMgr->Handle.Tag == MANAGER_TAG)
     {
-        RtlMapGenericMask(&dwDesiredAccess,
-                          &ScmManagerMapping);
-
-        hMgr->Handle.DesiredAccess = dwDesiredAccess;
-
-        return ERROR_SUCCESS;
+        pSecurityDescriptor = ScmGetManagerSD();
+        pGenericMapping = &ScmManagerMapping;
     }
     else if (hMgr->Handle.Tag == SERVICE_TAG)
     {
-        RtlMapGenericMask(&dwDesiredAccess,
-                          &ScmServiceMapping);
+        PSERVICE_HANDLE hSvc = (PSERVICE_HANDLE)Handle;
 
-        hMgr->Handle.DesiredAccess = dwDesiredAccess;
+        if (hSvc->ServiceEntry == NULL ||
+            hSvc->ServiceEntry->pSecurityDescriptor == NULL)
+        {
+            DPRINT1("Service handle without a security descriptor\n");
+            return ERROR_INVALID_HANDLE;
+        }
 
-        return ERROR_SUCCESS;
+        pSecurityDescriptor = hSvc->ServiceEntry->pSecurityDescriptor;
+        pGenericMapping = &ScmServiceMapping;
+    }
+    else
+    {
+        return ERROR_INVALID_HANDLE;
     }
 
-    return ERROR_INVALID_HANDLE;
+    /* AccessCheck resolves MAXIMUM_ALLOWED natively: the granted mask then
+       holds the maximal subset the security descriptor allows the caller,
+       while plain requested rights are mandatory and deny the open. */
+    dwError = ScmCheckClientAccess(pSecurityDescriptor,
+                                   pGenericMapping,
+                                   dwDesiredAccess,
+                                   &dwGrantedAccess);
+    if (dwError != ERROR_SUCCESS)
+        return dwError;
+
+    hMgr->Handle.DesiredAccess = dwGrantedAccess;
+
+    return ERROR_SUCCESS;
 }
 
 
@@ -1102,6 +1273,16 @@ RCloseServiceHandle(
     {
         DPRINT("Found manager handle\n");
 
+        EnterCriticalSection(&ScmNotifyLock);
+        RemoveEntryList(&hManager->ManagerListEntry);
+        if (hManager->pNotify != NULL)
+        {
+            SetEvent(hManager->pNotify->hEvent);
+            ScmReleaseNotify(hManager->pNotify);
+            hManager->pNotify = NULL;
+        }
+        LeaveCriticalSection(&ScmNotifyLock);
+
         /* Make sure we don't access stale memory if someone tries to use this handle again. */
         hManager->Handle.Tag = INVALID_TAG;
 
@@ -1453,6 +1634,8 @@ RDeleteService(
     lpService->bDeleted = TRUE;
 
     dwError = ScmMarkServiceForDelete(lpService);
+    if (dwError == ERROR_SUCCESS)
+        ScmNotifyServiceDatabase(lpService->lpServiceName, SERVICE_NOTIFY_DELETED);
 
 Done:
     /* Unlock the service database */
@@ -2731,13 +2914,10 @@ RCreateServiceW(
             goto done;
     }
 
-    /* Assign the default security descriptor */
-    if (dwServiceType & SERVICE_WIN32)
-    {
-        dwError = ScmCreateDefaultServiceSD(&lpService->pSecurityDescriptor);
-        if (dwError != ERROR_SUCCESS)
-            goto done;
-    }
+    /* Both driver and Win32 service handles undergo the same access check. */
+    dwError = ScmCreateDefaultServiceSD(&lpService->pSecurityDescriptor);
+    if (dwError != ERROR_SUCCESS)
+        goto done;
 
     /* Write service data to the registry */
     /* Create the service key */
@@ -2878,13 +3058,12 @@ RCreateServiceW(
             if (dwError != ERROR_SUCCESS)
                 goto done;
         }
-
-        /* Write the security descriptor */
-        dwError = ScmWriteSecurityDescriptor(hServiceKey,
-                                             lpService->pSecurityDescriptor);
-        if (dwError != ERROR_SUCCESS)
-            goto done;
     }
+
+    dwError = ScmWriteSecurityDescriptor(hServiceKey,
+                                         lpService->pSecurityDescriptor);
+    if (dwError != ERROR_SUCCESS)
+        goto done;
 
     dwError = ScmCreateServiceHandle(lpService,
                                      &hServiceHandle);
@@ -2904,6 +3083,9 @@ RCreateServiceW(
     DPRINT("CreateService - lpService->RefCount %u\n", lpService->RefCount);
 
 done:
+    if (dwError != ERROR_SUCCESS && lpService != NULL)
+        ScmDeleteServiceRecord(lpService);
+
     /* Unlock the service database */
     ScmUnlockDatabase();
 
@@ -2923,28 +3105,17 @@ done:
         DPRINT("hService %p\n", hServiceHandle);
         ScmLinkServiceHandle(hServiceHandle);
         *lpServiceHandle = (SC_RPC_HANDLE)hServiceHandle;
+        ScmNotifyServiceDatabase(lpService->lpServiceName, SERVICE_NOTIFY_CREATED);
 
         if (lpdwTagId != NULL)
             *lpdwTagId = lpService->dwTag;
     }
     else
     {
-        if (lpService != NULL &&
-            lpService->lpServiceName != NULL)
-        {
-            /* Release the display name buffer */
-            HeapFree(GetProcessHeap(), 0, lpService->lpDisplayName);
-        }
-
         if (hServiceHandle)
         {
             /* Remove the service handle */
             HeapFree(GetProcessHeap(), 0, hServiceHandle);
-        }
-
-        if (lpService != NULL)
-        {
-            /* FIXME: remove the service entry */
         }
     }
 
@@ -3160,6 +3331,11 @@ ROpenSCManagerW(
         HeapFree(GetProcessHeap(), 0, hHandle);
         return dwError;
     }
+
+    /* A denied open frees the handle without going through RCloseServiceHandle. */
+    EnterCriticalSection(&ScmNotifyLock);
+    InsertTailList(&ScmManagerHandleList, &((PMANAGER_HANDLE)hHandle)->ManagerListEntry);
+    LeaveCriticalSection(&ScmNotifyLock);
 
     *lpScHandle = (SC_RPC_HANDLE)hHandle;
     DPRINT("*hScm = %p\n", *lpScHandle);
@@ -3559,6 +3735,7 @@ RStartServiceW(
         return ERROR_SERVICE_MARKED_FOR_DELETE;
 
     /* Start the service */
+    lpService->dwStartReason = SERVICE_START_REASON_DEMAND;
     dwError = ScmStartService(lpService, argc, (PCWSTR*)argv);
 
     return dwError;
@@ -4681,6 +4858,7 @@ RStartServiceA(
     }
 
     /* Start the service */
+    lpService->dwStartReason = SERVICE_START_REASON_DEMAND;
     dwError = ScmStartService(lpService, argc, (PCWSTR*)pVector);
 
 done:
@@ -5819,6 +5997,9 @@ RQueryServiceConfig2A(
     DPRINT("RQueryServiceConfig2A() called hService %p dwInfoLevel %u, lpBuffer %p cbBufSize %u pcbBytesNeeded %p\n",
            hService, dwInfoLevel, lpBuffer, cbBufSize, pcbBytesNeeded);
 
+    if (dwInfoLevel == SERVICE_CONFIG_SERVICE_SID_INFO)
+        return RQueryServiceConfig2W(hService, dwInfoLevel, lpBuffer, cbBufSize, pcbBytesNeeded);
+
     if (!lpBuffer)
         return ERROR_INVALID_ADDRESS;
 
@@ -6054,7 +6235,7 @@ RQueryServiceConfig2W(
     if (ScmShutdown)
         return ERROR_SHUTDOWN_IN_PROGRESS;
 
-    if (!ScmIsSupportedConfigLevel(dwInfoLevel))
+    if (dwInfoLevel != SERVICE_CONFIG_SERVICE_SID_INFO && !ScmIsSupportedConfigLevel(dwInfoLevel))
     {
         return ERROR_INVALID_LEVEL;
     }
@@ -6082,6 +6263,15 @@ RQueryServiceConfig2W(
 
     /* Lock the service database shared */
     ScmLockDatabaseShared();
+    if (dwInfoLevel == SERVICE_CONFIG_SERVICE_SID_INFO)
+    {
+        *pcbBytesNeeded = sizeof(SERVICE_SID_INFO);
+        if (cbBufSize < sizeof(SERVICE_SID_INFO))
+            dwError = ERROR_INSUFFICIENT_BUFFER;
+        else
+            ((LPSERVICE_SID_INFO)lpBuffer)->dwServiceSidType = lpService->dwServiceSidType;
+        goto done;
+    }
 
     dwError = ScmOpenServiceKey(lpService->lpServiceName,
                                 KEY_READ,
@@ -7002,6 +7192,7 @@ RNotifyServiceStatusChange(
     PBOOL pfCreateRemoteQueue,
     LPSC_NOTIFY_RPC_HANDLE phNotify)
 {
+    PMANAGER_HANDLE hManager;
     PSERVICE_HANDLE hSvc;
     PSERVICE lpService;
     PNOTIFY_HANDLE pNotify;
@@ -7012,10 +7203,49 @@ RNotifyServiceStatusChange(
     if (ScmShutdown)
         return ERROR_SHUTDOWN_IN_PROGRESS;
 
-    if (ScmGetServiceManagerFromHandle(hService) != NULL)
+    hManager = ScmGetServiceManagerFromHandle(hService);
+    if (hManager != NULL)
     {
-        UNIMPLEMENTED;
-        return ERROR_CALL_NOT_IMPLEMENTED;
+        if (!RtlAreAllAccessesGranted(hManager->Handle.DesiredAccess,
+                                      SC_MANAGER_ENUMERATE_SERVICE))
+            return ERROR_ACCESS_DENIED;
+
+        if (NotifyParams.dwInfoLevel != 2 || NotifyParams.pStatusChangeParam2 == NULL)
+            return ERROR_INVALID_LEVEL;
+
+        dwMask = NotifyParams.pStatusChangeParam2->dwNotifyMask;
+        if (dwMask == 0 || (dwMask & ~(SERVICE_NOTIFY_CREATED | SERVICE_NOTIFY_DELETED)))
+            return ERROR_INVALID_PARAMETER;
+
+        pNotify = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(NOTIFY_HANDLE));
+        if (pNotify == NULL)
+            return ERROR_NOT_ENOUGH_MEMORY;
+
+        pNotify->hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+        if (pNotify->hEvent == NULL)
+        {
+            HeapFree(GetProcessHeap(), 0, pNotify);
+            return ERROR_NOT_ENOUGH_MEMORY;
+        }
+
+        pNotify->Handle.Tag = NOTIFY_TAG;
+        pNotify->RefCount = 1;
+        pNotify->dwNotifyMask = dwMask;
+
+        EnterCriticalSection(&ScmNotifyLock);
+        if (hManager->pNotify != NULL)
+        {
+            LeaveCriticalSection(&ScmNotifyLock);
+            ScmReleaseNotify(pNotify);
+            return ERROR_ALREADY_REGISTERED;
+        }
+        InterlockedIncrement(&pNotify->RefCount);
+        hManager->pNotify = pNotify;
+        LeaveCriticalSection(&ScmNotifyLock);
+
+        *pfCreateRemoteQueue = FALSE;
+        *phNotify = (SC_NOTIFY_RPC_HANDLE)pNotify;
+        return ERROR_SUCCESS;
     }
 
     hSvc = ScmGetServiceFromHandle(hService);

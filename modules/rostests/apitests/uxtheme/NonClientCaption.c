@@ -7,6 +7,7 @@
 
 #include <apitest.h>
 #include <windows.h>
+#include <dwmapi.h>
 #include <uxtheme.h>
 #include <vssym32.h>
 #include <libernt/dwmframe.h>
@@ -182,6 +183,143 @@ START_TEST(NonClientCaption)
     DestroyWindow(Window);
 }
 
+static BOOL
+capture_screen_caption(HWND Window, DWORD *Pixels, int Height)
+{
+    RECT Rect;
+    HDC Screen;
+    int x, y;
+
+    if (!GetWindowRect(Window, &Rect))
+        return FALSE;
+    Screen = GetDC(NULL);
+    if (!Screen)
+        return FALSE;
+    for (y = 0; y < Height; y++)
+    {
+        for (x = 0; x < CAPTURE_WIDTH; x++)
+            Pixels[y * CAPTURE_WIDTH + x] = GetPixel(Screen, Rect.left + x, Rect.top + y);
+    }
+    ReleaseDC(NULL, Screen);
+    return TRUE;
+}
+
+static void
+compose_title(HWND Window, const WCHAR *Title, DWORD *Surface, DWORD *Screen, int Height)
+{
+    MSG Message;
+
+    SetWindowTextW(Window, Title);
+    RedrawWindow(Window, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+    {
+        TranslateMessage(&Message);
+        DispatchMessageW(&Message);
+    }
+    DwmFlush();
+    DwmFlush();
+    ok(capture_caption(Window, Surface, Height), "cannot capture the window's caption \"%ls\"\n", Title);
+    ok(capture_screen_caption(Window, Screen, Height), "cannot capture the composed caption \"%ls\"\n", Title);
+}
+
+START_TEST(ToolWindowCaption)
+{
+    HWND Window;
+    RECT WindowRect;
+    POINT ClientOrigin = { 0, 0 };
+    DWORD *Pixels;
+    int Height, Top, Bottom;
+
+    if (!IsThemeActive())
+    {
+        skip("Visual styles are not active\n");
+        return;
+    }
+
+    Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", L"", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                             60, 60, 360, 160, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (!Window)
+        return;
+    SetForegroundWindow(Window);
+
+    GetWindowRect(Window, &WindowRect);
+    ClientToScreen(Window, &ClientOrigin);
+    Height = ClientOrigin.y - WindowRect.top;
+    ok(Height > 0 && Height < 100, "unexpected tool caption band height %d\n", Height);
+    if (Height <= 0 || Height >= 100)
+    {
+        DestroyWindow(Window);
+        return;
+    }
+
+    Pixels = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 4 * CAPTURE_WIDTH * Height * sizeof(DWORD));
+    ok(Pixels != NULL, "HeapAlloc failed\n");
+    if (Pixels)
+    {
+        DWORD *EmptySurface = Pixels, *EmptyScreen = Pixels + CAPTURE_WIDTH * Height;
+        DWORD *TextSurface = EmptyScreen + CAPTURE_WIDTH * Height, *TextScreen = TextSurface + CAPTURE_WIDTH * Height;
+
+        compose_title(Window, L"", EmptySurface, EmptyScreen, Height);
+        compose_title(Window, L"oooo", TextSurface, TextScreen, Height);
+        text_rows(EmptySurface, TextSurface, Height, &Top, &Bottom);
+        ok(Top >= 0, "tool window caption text was not painted\n");
+        text_rows(EmptyScreen, TextScreen, Height, &Top, &Bottom);
+        ok(Top >= 0, "tool window caption text was not composed to the screen\n");
+        HeapFree(GetProcessHeap(), 0, Pixels);
+    }
+    DestroyWindow(Window);
+}
+
+START_TEST(ScreenCaption)
+{
+    HWND Window;
+    RECT WindowRect;
+    POINT ClientOrigin = { 0, 0 };
+    DWORD *Pixels;
+    int Height, Top, Bottom;
+
+    if (!IsThemeActive())
+    {
+        skip("Visual styles are not active\n");
+        return;
+    }
+
+    Window = CreateWindowExW(WS_EX_TOPMOST, L"STATIC", L"", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                             60, 60, 360, 160, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (!Window)
+        return;
+    SetForegroundWindow(Window);
+
+    GetWindowRect(Window, &WindowRect);
+    ClientToScreen(Window, &ClientOrigin);
+    Height = ClientOrigin.y - WindowRect.top;
+    ok(Height > 0 && Height < 100, "unexpected caption band height %d\n", Height);
+    if (Height <= 0 || Height >= 100)
+    {
+        DestroyWindow(Window);
+        return;
+    }
+
+    Pixels = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 4 * CAPTURE_WIDTH * Height * sizeof(DWORD));
+    ok(Pixels != NULL, "HeapAlloc failed\n");
+    if (Pixels)
+    {
+        DWORD *EmptySurface = Pixels, *EmptyScreen = Pixels + CAPTURE_WIDTH * Height;
+        DWORD *TextSurface = EmptyScreen + CAPTURE_WIDTH * Height, *TextScreen = TextSurface + CAPTURE_WIDTH * Height;
+        BOOL Composited = FALSE;
+
+        DwmIsCompositionEnabled(&Composited);
+        compose_title(Window, L"", EmptySurface, EmptyScreen, Height);
+        compose_title(Window, L"oooo", TextSurface, TextScreen, Height);
+        text_rows(EmptyScreen, TextScreen, Height, &Top, &Bottom);
+        ok(Top >= 0, "caption text is not on the screen, composition %d\n", Composited);
+        HeapFree(GetProcessHeap(), 0, Pixels);
+    }
+    DestroyWindow(Window);
+}
+
 static COLORREF
 paint_and_activate(HWND Window, LPARAM Parameter, COLORREF *Before)
 {
@@ -312,10 +450,8 @@ START_TEST(CustomCaptionInset)
 }
 
 static BOOL
-render_caption_button(PFN_THEME_DWM_DRAW_CAPTION_BUTTON Draw, HTHEME Theme, UINT Button, ULONG State,
-                      DWORD *Pixels)
+render_caption_button(PFN_THEME_DWM_DRAW_CAPTION_BUTTON Draw, UINT Button, ULONG State, BOOL Dark, DWORD *Pixels)
 {
-    static const int Parts[DWM_CAPTION_BUTTONS] = { WP_CLOSEBUTTON, WP_MAXBUTTON, WP_MINBUTTON };
     RECT Rect = { 0, 0, BUTTON_WIDTH, BUTTON_HEIGHT };
     BITMAPINFO Info;
     HBITMAP Bitmap, Old;
@@ -344,12 +480,7 @@ render_caption_button(PFN_THEME_DWM_DRAW_CAPTION_BUTTON Draw, HTHEME Theme, UINT
     for (i = 0; i < BUTTON_WIDTH * BUTTON_HEIGHT; i++)
         Bits[i] = BUTTON_KEY;
     Old = SelectObject(Dc, Bitmap);
-    if (Draw)
-        Drawn = Draw(Dc, &Rect, Button, State, TRUE, TRUE);
-    else
-        Drawn = SUCCEEDED(DrawThemeBackground(Theme, Dc, Parts[Button],
-                                              (State & DWM_CAPTION_STATE_HOT(Button)) ? CBS_HOT : CBS_NORMAL,
-                                              &Rect, NULL));
+    Drawn = Draw(Dc, &Rect, Button, State, TRUE, Dark);
     GdiFlush();
     for (i = 0; i < BUTTON_WIDTH * BUTTON_HEIGHT; i++)
         Pixels[i] = Bits[i] & 0x00FFFFFFu;
@@ -363,7 +494,7 @@ START_TEST(DwmCaptionButton)
 {
     static const char *Names[DWM_CAPTION_BUTTONS] = { "close", "maximize", "minimize" };
     PFN_THEME_DWM_DRAW_CAPTION_BUTTON Draw;
-    DWORD Dwm[BUTTON_WIDTH * BUTTON_HEIGHT], Theme[BUTTON_WIDTH * BUTTON_HEIGHT];
+    DWORD Dwm[BUTTON_WIDTH * BUTTON_HEIGHT], Light[BUTTON_WIDTH * BUTTON_HEIGHT];
     COLORREF Fill;
     HTHEME Window;
     BOOL DarkCaption;
@@ -395,13 +526,13 @@ START_TEST(DwmCaptionButton)
             ULONG State = Hot ? DWM_CAPTION_STATE_HOT(Button) : 0;
             BOOL Same;
 
-            ok(render_caption_button(Draw, NULL, Button, State, Dwm),
+            ok(render_caption_button(Draw, Button, State, TRUE, Dwm),
                "the DWM %s button (hot %u) was not drawn\n", Names[Button], Hot);
-            ok(render_caption_button(NULL, Window, Button, State, Theme),
-               "the theme %s button (hot %u) was not drawn\n", Names[Button], Hot);
-            Same = !memcmp(Dwm, Theme, sizeof(Dwm));
+            ok(render_caption_button(Draw, Button, State, FALSE, Light),
+               "the DWM %s button of a light window (hot %u) was not drawn\n", Names[Button], Hot);
+            Same = !memcmp(Dwm, Light, sizeof(Dwm));
             if (DarkCaption)
-                ok(Same, "a dark window's DWM %s button (hot %u) differs from the dark theme's\n",
+                ok(Same, "a dark window's DWM %s button (hot %u) does not follow the dark theme's caption rule\n",
                    Names[Button], Hot);
             else
                 ok(!Same, "a dark window's DWM %s button (hot %u) kept the light theme's\n",
@@ -409,4 +540,167 @@ START_TEST(DwmCaptionButton)
         }
     }
     CloseThemeData(Window);
+}
+
+static BOOL is_task_manager(HWND window)
+{
+    WCHAR image[MAX_PATH];
+    DWORD pid = 0, length = ARRAY_SIZE(image);
+    const WCHAR *name;
+    HANDLE process;
+    BOOL queried;
+
+    GetWindowThreadProcessId(window, &pid);
+    process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process)
+    {
+        trace("Could not open foreground window process %lu, error %lu\n", pid, GetLastError());
+        return FALSE;
+    }
+    queried = QueryFullProcessImageNameW(process, 0, image, &length);
+    if (!queried)
+        trace("Could not identify foreground window process %lu, error %lu\n", pid, GetLastError());
+    CloseHandle(process);
+    if (!queried)
+        return FALSE;
+
+    name = wcsrchr(image, L'\\');
+    name = name ? name + 1 : image;
+    return !lstrcmpiW(name, L"taskmgr.exe");
+}
+
+static HWND foreground_root(void)
+{
+    return GetAncestor(GetForegroundWindow(), GA_ROOT);
+}
+
+static HWND wait_for_task_manager(void)
+{
+    ULONGLONG end = GetTickCount64() + 120000;
+    HWND previous = NULL;
+
+    while (GetTickCount64() < end)
+    {
+        HWND window = foreground_root();
+        if (window && window != previous && IsWindowVisible(window) && is_task_manager(window))
+        {
+            Sleep(500);
+            if (foreground_root() == window)
+                return window;
+        }
+        previous = window;
+        Sleep(50);
+    }
+    return NULL;
+}
+
+static BOOL wait_for_deactivation(HWND window)
+{
+    ULONGLONG end = GetTickCount64() + 120000;
+
+    while (GetTickCount64() < end)
+    {
+        HWND foreground = foreground_root();
+        if (foreground && foreground != window)
+        {
+            Sleep(500);
+            if (foreground_root() == foreground)
+                return TRUE;
+        }
+        Sleep(50);
+    }
+    return FALSE;
+}
+
+static BOOL sample_frame(HWND window, const RECT *frame, UINT dpi, COLORREF *pixels)
+{
+    LONG x = (frame->left + frame->right) / 2;
+    LONG y = frame->top + (frame->bottom - frame->top) / 2;
+    LONG borderSample = max(2, MulDiv(3, dpi, 96));
+    LONG clientSample = MulDiv(16, dpi, 96);
+    POINT sample[] = {
+        { frame->left + borderSample, y }, { frame->right - 1 - borderSample, y }, { x, frame->bottom - 1 - borderSample },
+        { frame->left + clientSample, y }, { frame->right - 1 - clientSample, y }, { x, frame->bottom - 1 - clientSample }
+    };
+    UINT i;
+    HDC screen = GetDC(NULL);
+    if (!screen)
+        return FALSE;
+
+    for (i = 0; i < ARRAY_SIZE(sample); ++i)
+    {
+        if (GetAncestor(WindowFromPoint(sample[i]), GA_ROOT) != window)
+            break;
+        pixels[i] = GetPixel(screen, sample[i].x, sample[i].y);
+        if (pixels[i] == CLR_INVALID)
+            break;
+    }
+    ReleaseDC(NULL, screen);
+    return i == ARRAY_SIZE(sample);
+}
+
+static BOOL similar_pixel(COLORREF before, COLORREF after)
+{
+    return abs((int)GetRValue(before) - GetRValue(after)) <= 5 &&
+           abs((int)GetGValue(before) - GetGValue(after)) <= 5 &&
+           abs((int)GetBValue(before) - GetBValue(after)) <= 5;
+}
+
+START_TEST(NonClientContentBackdrop)
+{
+    RECT frame, inactiveFrame;
+    COLORREF active[6], inactive[6];
+    HWND window;
+    HRESULT hr;
+    BOOL inactiveReady, captured;
+    UINT i, dpi, changed = 0, changedContent = 0;
+
+    if (!winetest_interactive)
+    {
+        skip("Run interactively on a dark 100%% DPI desktop\n");
+        return;
+    }
+    trace("Focus the dark Task Manager Processes window. Keep it in front for five seconds, then open Run over the lower left.\n");
+    fflush(stdout);
+    window = wait_for_task_manager();
+    ok(window != NULL, "Expected a visible foreground Task Manager within two minutes\n");
+    if (!window)
+        return;
+    dpi = GetDpiForWindow(window);
+    if (!dpi)
+    {
+        ok(FALSE, "Could not read the Task Manager DPI\n");
+        return;
+    }
+    hr = DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof(frame));
+    ok(hr == S_OK, "Getting the visible frame bounds returned %#lx\n", hr);
+    if (hr != S_OK)
+        return;
+    captured = sample_frame(window, &frame, dpi, active);
+    ok(captured, "Could not sample the unobscured active frame\n");
+    if (!captured)
+        return;
+
+    inactiveReady = wait_for_deactivation(window);
+    ok(inactiveReady, "Timed out waiting for the inactive frame\n");
+    if (!inactiveReady)
+        return;
+    hr = DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &inactiveFrame, sizeof(inactiveFrame));
+    if (foreground_root() == window || hr != S_OK || !EqualRect(&frame, &inactiveFrame))
+    {
+        ok(FALSE, "Expected the same visible Task Manager frame without foreground focus\n");
+        return;
+    }
+    captured = sample_frame(window, &frame, dpi, inactive);
+    ok(captured, "Could not sample the unobscured inactive frame\n");
+    if (!captured)
+        return;
+
+    for (i = 0; i < 3; ++i)
+    {
+        changed += !similar_pixel(active[i], inactive[i]);
+        changedContent += !similar_pixel(active[i + 3], inactive[i + 3]);
+    }
+    ok(changedContent == 0, "%u of three adjacent content samples changed\n", changedContent);
+    ok(changed == 0, "%u of three frame bands visibly changed color on deactivation\n", changed);
 }

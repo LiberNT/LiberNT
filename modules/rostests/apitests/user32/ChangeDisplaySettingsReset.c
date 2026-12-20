@@ -50,16 +50,200 @@ CheckScreen(
        Width, Height);
 }
 
+static void
+ObservePrimaryDisplayMode(PCWSTR Expected)
+{
+    const DWORD Sources[] = { ENUM_CURRENT_SETTINGS, ENUM_REGISTRY_SETTINGS };
+    const PCSTR Names[] = { "active", "saved" };
+    DEVMODEW Mode;
+    WCHAR Dimensions[24];
+    UINT Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Sources); ++Index)
+    {
+        ZeroMemory(&Mode, sizeof(Mode));
+        Mode.dmSize = sizeof(Mode);
+        if (!EnumDisplaySettingsExW(NULL, Sources[Index], &Mode, 0))
+        {
+            ok(FALSE, "Could not read the %s default display mode\n", Names[Index]);
+            continue;
+        }
+        wsprintfW(Dimensions, L"%lux%lu", Mode.dmPelsWidth, Mode.dmPelsHeight);
+        trace("%s=%ls %lu bpp %lu Hz\n", Names[Index], Dimensions, Mode.dmBitsPerPel,
+              Mode.dmDisplayFrequency);
+        ok(Mode.dmPelsWidth != 0 && Mode.dmPelsHeight != 0, "Empty %s mode %ls\n", Names[Index], Dimensions);
+        if (wcscmp(Expected, L"1"))
+            ok(!wcscmp(Expected, Dimensions), "%s mode %ls, expected %ls\n", Names[Index], Dimensions, Expected);
+    }
+}
+
+#define RESET_COLOR RGB(0x12, 0x34, 0x56)
+
+static LRESULT CALLBACK
+ResetPaintProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_PAINT)
+    {
+        PAINTSTRUCT Paint;
+        HDC Dc = BeginPaint(Window, &Paint);
+        HBRUSH Brush = CreateSolidBrush(RESET_COLOR);
+
+        FillRect(Dc, &Paint.rcPaint, Brush);
+        DeleteObject(Brush);
+        EndPaint(Window, &Paint);
+        return 0;
+    }
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static COLORREF
+ReadClientPixel(_In_ HWND Window)
+{
+    HDC Dc = GetDC(Window);
+    COLORREF Color = GetPixel(Dc, 4, 4);
+
+    ReleaseDC(Window, Dc);
+    return Color;
+}
+
+static void
+TestSameModeReset(_In_ const DEVMODEW *Current)
+{
+    WNDCLASSW Class = { 0 };
+    DEVMODEW Mode = *Current;
+    HWND Window;
+    COLORREF Color;
+    LONG Result;
+
+    Class.lpfnWndProc = ResetPaintProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"SameModeReset";
+    RegisterClassW(&Class);
+    Window = CreateWindowExW(WS_EX_TOPMOST, Class.lpszClassName, L"", WS_POPUP | WS_VISIBLE,
+                             16, 16, 64, 64, NULL, NULL, Class.hInstance, NULL);
+    ok(Window != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
+    if (!Window)
+        return;
+    UpdateWindow(Window);
+    Color = ReadClientPixel(Window);
+    ok(Color == RESET_COLOR, "Painted window reads 0x%06lx\n", Color);
+
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_RESET, NULL);
+    if (Result != DISP_CHANGE_SUCCESSFUL)
+    {
+        skip("Resetting the current mode returned %ld\n", Result);
+        DestroyWindow(Window);
+        return;
+    }
+    Color = ReadClientPixel(Window);
+    ok(Color == RESET_COLOR, "Resetting the current mode lost the window content: 0x%06lx\n", Color);
+    CheckScreen(Current->dmPelsWidth, Current->dmPelsHeight, "Same mode reset");
+    DestroyWindow(Window);
+}
+
+static void
+TestPartialDevMode(
+    _In_ const DEVMODEW *Current)
+{
+    DEVMODEW Mode;
+    LONG Result;
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_DISPLAYFREQUENCY;
+    Mode.dmDisplayFrequency = Current->dmDisplayFrequency;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "DM_DISPLAYFREQUENCY alone returned %ld\n", Result);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_DISPLAYFREQUENCY;
+    Mode.dmPelsWidth = 1;
+    Mode.dmPelsHeight = 1;
+    Mode.dmDisplayFrequency = Current->dmDisplayFrequency;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "DM_DISPLAYFREQUENCY with unflagged 1x1 returned %ld\n", Result);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_BITSPERPEL;
+    Mode.dmBitsPerPel = Current->dmBitsPerPel;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "DM_BITSPERPEL alone returned %ld\n", Result);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_PELSWIDTH;
+    Mode.dmPelsWidth = Current->dmPelsWidth;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "DM_PELSWIDTH alone returned %ld\n", Result);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_PELSHEIGHT;
+    Mode.dmPelsHeight = Current->dmPelsHeight;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "DM_PELSHEIGHT alone returned %ld\n", Result);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = 0;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "dmFields=0 returned %ld\n", Result);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_DISPLAYFREQUENCY;
+    Mode.dmDisplayFrequency = 0;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_BADMODE || Result == DISP_CHANGE_FAILED, "DM_DISPLAYFREQUENCY=0 returned %ld\n", Result);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_PELSWIDTH;
+    Mode.dmPelsWidth = 0;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_BADMODE || Result == DISP_CHANGE_FAILED, "DM_PELSWIDTH=0 returned %ld\n", Result);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_PELSHEIGHT;
+    Mode.dmPelsHeight = 0;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_BADMODE || Result == DISP_CHANGE_FAILED, "DM_PELSHEIGHT=0 returned %ld\n", Result);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_BITSPERPEL;
+    Mode.dmBitsPerPel = 0;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_BADMODE || Result == DISP_CHANGE_FAILED, "DM_BITSPERPEL=0 returned %ld\n", Result);
+}
+
 START_TEST(ChangeDisplaySettingsReset)
 {
     DEVMODEW Registry = { 0 }, After = { 0 }, Current = { 0 }, Target;
+    WCHAR Expected[24];
+    DWORD Length;
     LONG Result;
+
+    Length = GetEnvironmentVariableW(L"LIBERNT_TEST_DISPLAY_RESTART", Expected, ARRAYSIZE(Expected));
+    if (Length)
+    {
+        if (Length < ARRAYSIZE(Expected))
+            ObservePrimaryDisplayMode(Expected);
+        else
+            ok(FALSE, "Expected display mode is too long\n");
+        return;
+    }
 
     Registry.dmSize = After.dmSize = Current.dmSize = sizeof(DEVMODEW);
     ok(EnumDisplaySettingsW(NULL, ENUM_REGISTRY_SETTINGS, &Registry), "No registry settings\n");
     ok(EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &Current), "No current settings\n");
     ok((Registry.dmFields & (DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT)) ==
        (DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT), "Registry fields 0x%lx\n", Registry.dmFields);
+    TestSameModeReset(&Current);
+    TestPartialDevMode(&Current);
     if (Current.dmPelsWidth != Registry.dmPelsWidth || Current.dmPelsHeight != Registry.dmPelsHeight)
     {
         skip("The display already runs a dynamic mode %lux%lu instead of %lux%lu\n",

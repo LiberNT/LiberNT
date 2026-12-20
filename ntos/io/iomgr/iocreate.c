@@ -36,6 +36,7 @@ IopCheckBackupRestorePrivilege(
         AccessState->PreviouslyGrantedAccess |=
             AccessState->RemainingDesiredAccess & Backup;
         AccessState->RemainingDesiredAccess &= ~Backup;
+        AccessState->Flags |= TOKEN_HAS_BACKUP_PRIVILEGE;
         Granted = TRUE;
     }
 
@@ -44,6 +45,7 @@ IopCheckBackupRestorePrivilege(
         AccessState->PreviouslyGrantedAccess |=
             AccessState->RemainingDesiredAccess & Restore;
         AccessState->RemainingDesiredAccess &= ~Restore;
+        AccessState->Flags |= TOKEN_HAS_RESTORE_PRIVILEGE;
         Granted = TRUE;
     }
 
@@ -501,7 +503,8 @@ IoCreateFileEx(
                          CreateFileType,
                          InternalParameters,
                          Options,
-                         0,
+                         (DriverContext != NULL && DriverContext->DeviceObjectHint != NULL) ?
+                             IOP_USE_TOP_LEVEL_DEVICE_HINT : 0,
                          DriverContext);
 }
 

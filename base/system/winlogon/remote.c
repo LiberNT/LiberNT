@@ -60,15 +60,28 @@ NotifyTimeChange(VOID)
 
 static
 VOID
+CallSessionState(
+    _Inout_ PSESSION_STATE_MESSAGE Message);
+
+static
+VOID
 NotifyServices(
     _In_ DWORD Event,
     _In_ DWORD SessionId)
 {
     WTSSESSION_NOTIFICATION Notification = { sizeof(Notification), SessionId };
     LPENUM_SERVICE_STATUS_PROCESSW Services = NULL;
+    SESSION_STATE_MESSAGE Message;
     SERVICE_STATUS_HANDLE hStatus;
     SC_HANDLE hManager;
     DWORD Size = 0, Count = 0, Resume = 0, i;
+
+    if (Event == WTS_CONSOLE_DISCONNECT || Event == WTS_REMOTE_DISCONNECT)
+    {
+        RtlZeroMemory(&Message, sizeof(Message));
+        Message.Code = SESSION_STATE_DISCONNECTED;
+        CallSessionState(&Message);
+    }
 
     hManager = OpenSCManagerW(NULL, SERVICES_ACTIVE_DATABASEW, SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE);
     if (!hManager)
@@ -101,46 +114,86 @@ NotifyServices(
 }
 
 static
+BOOL
+IsSystemService(
+    _In_ DWORD ProcessId);
+
+static SRWLOCK ReportLock = SRWLOCK_INIT;
+static ULONG ReportedRemote;
+static ULONG ReportedConnection;
+static HANDLE ReportedToken;
+
+/* A session state the session manager is not running to take is reported again when it starts */
+static
+VOID
+CallSessionState(
+    _Inout_ PSESSION_STATE_MESSAGE Message)
+{
+    DWORD Length, Server = 0, Mode = PIPE_READMODE_MESSAGE;
+    HANDLE Pipe;
+
+    Pipe = CreateFileW(SESSION_STATE_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                       SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+    if (Pipe == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY && WaitNamedPipeW(SESSION_STATE_PIPE, 5000))
+    {
+        Pipe = CreateFileW(SESSION_STATE_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                           SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+    }
+    if (Pipe == INVALID_HANDLE_VALUE)
+        return;
+    if (!GetNamedPipeServerProcessId(Pipe, &Server) || !IsSystemService(Server) ||
+        !SetNamedPipeHandleState(Pipe, &Mode, NULL, NULL) ||
+        !WriteFile(Pipe, Message, sizeof(*Message), &Length, NULL) ||
+        !ReadFile(Pipe, Message, sizeof(*Message), &Length, NULL) || Length != sizeof(*Message))
+    {
+        ERR("WL: The session manager did not take the state of session %lu\n", RemoteSessionId);
+    }
+    else if (Message->Status != ERROR_SUCCESS)
+    {
+        ERR("WL: The session manager refused the state of session %lu: %lu\n", RemoteSessionId, Message->Status);
+    }
+    CloseHandle(Pipe);
+}
+
+static
+VOID
+ReportSessionState(VOID)
+{
+    SESSION_STATE_MESSAGE Message;
+
+    AcquireSRWLockExclusive(&ReportLock);
+    RtlZeroMemory(&Message, sizeof(Message));
+    Message.Code = ReportedToken ? SESSION_STATE_LOGON : SESSION_STATE_LOGOFF;
+    Message.Token = (ULONG64)(ULONG_PTR)ReportedToken;
+    CallSessionState(&Message);
+    RtlZeroMemory(&Message, sizeof(Message));
+    Message.Code = SESSION_STATE_REMOTE;
+    Message.Flags = ReportedRemote;
+    Message.Connection = ReportedConnection;
+    CallSessionState(&Message);
+    ReleaseSRWLockExclusive(&ReportLock);
+}
+
+static
 VOID
 SetRemoteRecord(
     _In_ BOOL Present,
     _In_ BOOL Connected,
     _In_ ULONG Connection)
 {
-    WCHAR KeyName[MAX_PATH], StationName[32];
-    DWORD Value;
-    HKEY hKey;
+    SESSION_STATE_MESSAGE Message;
 
-    StringCchPrintfW(KeyName, ARRAYSIZE(KeyName), L"%s\\%lu", REMOTE_CONSOLE_KEY, RemoteSessionId);
-    if (!Present)
-    {
-        RegDeleteKeyW(HKEY_LOCAL_MACHINE, KeyName);
-        return;
-    }
-
-    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, REMOTE_CONSOLE_KEY, 0, NULL, REG_OPTION_VOLATILE,
-                        KEY_CREATE_SUB_KEY, NULL, &hKey, NULL) == ERROR_SUCCESS)
-    {
-        RegCloseKey(hKey);
-    }
-    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, KeyName, 0, NULL, REG_OPTION_VOLATILE,
-                        KEY_SET_VALUE, NULL, &hKey, NULL) != ERROR_SUCCESS)
-    {
-        ERR("WL: Cannot record the remote connection of session %lu\n", RemoteSessionId);
-        return;
-    }
-
-    if (Connected)
-        StringCchPrintfW(StationName, ARRAYSIZE(StationName), L"RDP-Tcp#%lu", Connection);
-    else
-        StationName[0] = UNICODE_NULL;
-    RegSetValueExW(hKey, L"WinStationName", 0, REG_SZ, (PBYTE)StationName,
-                   (DWORD)(wcslen(StationName) + 1) * sizeof(WCHAR));
-    Value = 2;
-    RegSetValueExW(hKey, L"ProtocolType", 0, REG_DWORD, (PBYTE)&Value, sizeof(Value));
-    Value = Connected ? WTSActive : WTSDisconnected;
-    RegSetValueExW(hKey, L"ConnectState", 0, REG_DWORD, (PBYTE)&Value, sizeof(Value));
-    RegCloseKey(hKey);
+    AcquireSRWLockExclusive(&ReportLock);
+    ReportedRemote = Present ? SESSION_STATE_REMOTE_PRESENT : 0;
+    if (Present && Connected)
+        ReportedRemote |= SESSION_STATE_REMOTE_CONNECTED;
+    ReportedConnection = (Present && Connected) ? Connection : 0;
+    RtlZeroMemory(&Message, sizeof(Message));
+    Message.Code = SESSION_STATE_REMOTE;
+    Message.Flags = ReportedRemote;
+    Message.Connection = ReportedConnection;
+    CallSessionState(&Message);
+    ReleaseSRWLockExclusive(&ReportLock);
 }
 
 static
@@ -675,6 +728,14 @@ RemoteConsoleThread(
                         PostMessageW(Session->SASWindow, WLX_WM_REMOTE_END, 0, 0);
                     continue;
                 }
+                if (Message.Code == REMOTE_CONSOLE_REPORT)
+                {
+                    ReportSessionState();
+                    Message.Status = ERROR_SUCCESS;
+                    if (!WriteRemoteMessage(Pipe, &Message))
+                        break;
+                    continue;
+                }
                 if (Message.Code == REMOTE_CONSOLE_ASK)
                 {
                     Message.Status = AskToLeave(Session, &Message);
@@ -1019,6 +1080,22 @@ HandOverConsoleSignIn(
     if (Message.Status == ERROR_BUSY && !ResolveConsoleContention(Session, Message.User))
         return ERROR_CANCELLED;
     return Message.Status == ERROR_BUSY ? ERROR_NOT_FOUND : Message.Status;
+}
+
+/* The user signed in to this session, for wtsapi32 */
+VOID
+SetSessionLogon(
+    _In_opt_ HANDLE UserToken)
+{
+    SESSION_STATE_MESSAGE Message;
+
+    AcquireSRWLockExclusive(&ReportLock);
+    ReportedToken = UserToken;
+    RtlZeroMemory(&Message, sizeof(Message));
+    Message.Code = UserToken ? SESSION_STATE_LOGON : SESSION_STATE_LOGOFF;
+    Message.Token = (ULONG64)(ULONG_PTR)UserToken;
+    CallSessionState(&Message);
+    ReleaseSRWLockExclusive(&ReportLock);
 }
 
 BOOL

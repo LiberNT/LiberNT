@@ -427,7 +427,7 @@ AcpiEvaluateObject (
         goto CleanupReturnObject;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     AcpiExEnterInterpreter ();
 #endif
 
@@ -465,7 +465,7 @@ AcpiEvaluateObject (
         }
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     AcpiUtRemoveReference (Info->ReturnObject);
     AcpiExExitInterpreter ();
     goto Cleanup;

@@ -91,6 +91,9 @@ USBPORT_FreePoolWithTagDbg(
 #define USBPORT_CONTROL_TRANSFER_TIMEOUT 5000
 
 #define USB_PORT_TAG 'pbsu'
+
+#define USBPORT_INTEGRATED_TT_HUB_ADDRESS 0
+
 /* Highest URB function code we recognize (Win8+ stream/chained MDL included). */
 #define URB_FUNCTION_MAX 0x38
 #define USBPORT_DEFAULT_ISOCH_PATH_DELAY_MS 1
@@ -210,6 +213,7 @@ typedef struct _USBPORT_TIMESYNC_CONTEXT {
 #define TRANSFER_FLAG_ALLOCATED_MDL 0x00002000
 #define TRANSFER_FLAG_DUMP       0x00004000
 #define TRANSFER_FLAG_TIMED_OUT  0x00008000
+#define TRANSFER_FLAG_MAP_QUEUED 0x00010000 // TransferLink is on MapTransferList, guarded by MapTransferSpinLock
 
 extern KSPIN_LOCK USBPORT_SpinLock;
 extern LIST_ENTRY USBPORT_MiniPortDrivers;
@@ -326,6 +330,7 @@ typedef struct _USBPORT_ENDPOINT {
   KSPIN_LOCK StateChangeSpinLock;
   /* Transfer lists */
   LIST_ENTRY PendingTransferList;
+  LIST_ENTRY MappingTransferList; // MappingLink, from PendingTransferList until it is mapped
   LIST_ENTRY TransferList;
   LIST_ENTRY CancelList;
   LIST_ENTRY AbortList;
@@ -388,6 +393,7 @@ typedef struct _USBPORT_TRANSFER {
   LIST_ENTRY SplitLink; // for splitted transfers
   ULONG Period;
   PUSBPORT_ISO_BLOCK IsoBlockPtr; // pointer on IsoBlock
+  LIST_ENTRY MappingLink; // for Endpoint->MappingTransferList, guarded by EndpointSpinLock
   LIST_ENTRY DoneLink; // separate link for DoneTransferList (avoids conflict with TransferLink)
   PVOID DumpContext;
   // SgList should be LAST field
@@ -448,6 +454,21 @@ typedef struct _USBPORT_TT_CLEAR_RUNDOWN {
   LIST_ENTRY Queue;
   BOOLEAN WorkerActive;
 } USBPORT_TT_CLEAR_RUNDOWN, *PUSBPORT_TT_CLEAR_RUNDOWN;
+
+typedef struct _USBPORT_ASYNC_CALLBACK_RUNDOWN {
+  KSPIN_LOCK Lock;
+  ULONG Count;
+  BOOLEAN Stopping;
+  KEVENT Idle;
+} USBPORT_ASYNC_CALLBACK_RUNDOWN, *PUSBPORT_ASYNC_CALLBACK_RUNDOWN;
+
+/* HcWakeState */
+#define USBPORT_HC_WAKE_IDLE       0
+#define USBPORT_HC_WAKE_ARMED      1
+#define USBPORT_HC_WAKE_CANCELLING 2
+#define USBPORT_HC_WAKE_SENT       3 /* passed down, the IRP can be cancelled */
+#define USBPORT_HC_WAKE_STOPPING   4 /* IoCancelIrp is called for it */
+#define USBPORT_HC_WAKE_HELD       5 /* it ended meanwhile, whoever cancels completes it */
 
 typedef struct _USBPORT_DEVICE_EXTENSION {
   USBPORT_COMMON_DEVICE_EXTENSION CommonExtension;
@@ -520,6 +541,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION {
   KDPC TransferFlushDpc;
   KSPIN_LOCK FlushTransferSpinLock;
   KSPIN_LOCK FlushPendingTransferSpinLock;
+  BOOLEAN PendingTransfersStopped; // FlushPendingTransferSpinLock
   /* Timer */
   ULONG TimerValue; // Timer period (500) msec. default
   ULONG TimerFlags;
@@ -585,6 +607,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION {
       PVOID DumpContext;
       PUSBPORT_TT_CLEAR_RUNDOWN TtClearRundown;
       PVOID KeyboardContext;
+      PUSBPORT_ASYNC_CALLBACK_RUNDOWN AsyncCallbackRundown;
     } Aux;
   };
 #else
@@ -599,6 +622,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION {
       PVOID DumpContext;
       PUSBPORT_TT_CLEAR_RUNDOWN TtClearRundown;
       PVOID KeyboardContext;
+      PUSBPORT_ASYNC_CALLBACK_RUNDOWN AsyncCallbackRundown;
     } Aux;
   };
 #endif
@@ -606,6 +630,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION {
 } USBPORT_DEVICE_EXTENSION, *PUSBPORT_DEVICE_EXTENSION;
 
 #define USBPORT_DUMP_CONTEXT_TAG 'pDsU'
+#define USBPORT_DUMP_MAX_TRANSFER 0x100000
 
 typedef struct _USBPORT_DUMP_CONTEXT {
   PUSBPORT_DEVICE_EXTENSION FdoExtension;
@@ -613,13 +638,20 @@ typedef struct _USBPORT_DUMP_CONTEXT {
   PUSBPORT_ENDPOINT ControlEndpoint;
   PUSBPORT_ENDPOINT BulkInEndpoint;
   PUSBPORT_ENDPOINT BulkOutEndpoint;
+  PUSBPORT_ENDPOINT DataOutEndpoint;
+  struct _USBPORT_DUMP_CONTEXT *StatusContext;
+  ULONG StatusStreamId;
+  ULONG DataOutStreamId;
+  ULONG ActiveStreamId;
   PUSBPORT_TRANSFER Transfer;
   SIZE_T TransferAllocationSize;
   PVOID BounceBuffer;
   PHYSICAL_ADDRESS BouncePhysicalAddress;
+  ULONG BounceLength;
   UCHAR InterfaceNumber;
   UCHAR BulkInEndpointAddress;
   UCHAR BulkOutEndpointAddress;
+  UCHAR DataOutEndpointAddress;
   volatile BOOLEAN DumpMode;
   volatile LONG Completed;
   USBD_STATUS TransferStatus;
@@ -971,6 +1003,22 @@ VOID
 USBPORT_StopTtClearRundown(
   IN PUSBPORT_DEVICE_EXTENSION FdoExtension);
 
+NTSTATUS
+USBPORT_StartAsyncCallbacks(
+  IN PUSBPORT_DEVICE_EXTENSION FdoExtension);
+
+VOID
+USBPORT_DrainAsyncCallbacks(
+  IN PUSBPORT_DEVICE_EXTENSION FdoExtension);
+
+VOID
+USBPORT_AllowAsyncCallbacks(
+  IN PUSBPORT_DEVICE_EXTENSION FdoExtension);
+
+VOID
+USBPORT_StopAsyncCallbacks(
+  IN PUSBPORT_DEVICE_EXTENSION FdoExtension);
+
 VOID
 NTAPI
 USBPORT_CompleteTransfer(
@@ -1201,6 +1249,12 @@ USBPORT_ValidateDeviceHandle(
   IN PDEVICE_OBJECT FdoDevice,
   IN PUSBPORT_DEVICE_HANDLE DeviceHandle);
 
+BOOLEAN
+NTAPI
+USBPORT_HoldDeviceHandle(
+  IN PDEVICE_OBJECT FdoDevice,
+  IN PUSBPORT_DEVICE_HANDLE DeviceHandle);
+
 NTSTATUS
 NTAPI
 USBPORT_CreateDevice(
@@ -1263,6 +1317,13 @@ USBPORT_Initialize20Hub(
   IN PDEVICE_OBJECT FdoDevice,
   IN PUSBPORT_DEVICE_HANDLE HubDeviceHandle,
   IN ULONG TtCount);
+
+NTSTATUS
+NTAPI
+USBPORT_InitializeRootHubTts(
+  IN PDEVICE_OBJECT FdoDevice,
+  IN PUSBPORT_DEVICE_HANDLE RootHubDeviceHandle,
+  IN ULONG NumberOfPorts);
 
 /* endpoint.c */
 NTSTATUS
@@ -1334,6 +1395,16 @@ VOID
 NTAPI
 USBPORT_FlushClosedEndpointList(
   IN PDEVICE_OBJECT FdoDevice);
+
+VOID
+NTAPI
+USBPORT_ReleaseEndpointLock(
+  IN PUSBPORT_ENDPOINT Endpoint);
+
+VOID
+NTAPI
+USBPORT_ReleaseEndpointPin(
+  IN PUSBPORT_ENDPOINT Endpoint);
 
 VOID
 NTAPI
@@ -1520,11 +1591,6 @@ USBPORT_ArmHcWake(
 VOID
 NTAPI
 USBPORT_DisarmHcWake(
-  IN PDEVICE_OBJECT FdoDevice);
-
-VOID
-NTAPI
-USBPORT_DoSetPowerD0(
   IN PDEVICE_OBJECT FdoDevice);
 
 VOID

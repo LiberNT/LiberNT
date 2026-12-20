@@ -600,6 +600,95 @@ HRESULT d2d_bounds_adjustment_transform_create(const D2D1_RECT_L *rect,
     return S_OK;
 }
 
+static inline struct d2d_transform *impl_from_ID2D1TransformNode(ID2D1TransformNode *iface)
+{
+    return CONTAINING_RECORD(iface, struct d2d_transform, ID2D1TransformNode_iface);
+}
+
+static HRESULT STDMETHODCALLTYPE d2d_effect_transform_node_QueryInterface(ID2D1TransformNode *iface,
+        REFIID iid, void **out)
+{
+    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
+
+    if (IsEqualGUID(iid, &IID_ID2D1TransformNode)
+            || IsEqualGUID(iid, &IID_IUnknown))
+    {
+        *out = iface;
+        ID2D1TransformNode_AddRef(iface);
+        return S_OK;
+    }
+
+    WARN("Unsupported interface %s.\n", debugstr_guid(iid));
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE d2d_effect_transform_node_AddRef(ID2D1TransformNode *iface)
+{
+    struct d2d_transform *transform = impl_from_ID2D1TransformNode(iface);
+    ULONG refcount = InterlockedIncrement(&transform->refcount);
+
+    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
+
+    assert(refcount > 1);
+    return refcount;
+}
+
+static ULONG STDMETHODCALLTYPE d2d_effect_transform_node_Release(ID2D1TransformNode *iface)
+{
+    struct d2d_transform *transform = impl_from_ID2D1TransformNode(iface);
+    ULONG refcount = InterlockedDecrement(&transform->refcount);
+
+    TRACE("%p decreasing refcount to %lu.\n", iface, refcount);
+
+    assert(refcount != ~0u);
+    if (!refcount)
+    {
+        ID2D1Effect_Release(transform->effect);
+        free(transform);
+    }
+
+    return refcount;
+}
+
+static UINT32 STDMETHODCALLTYPE d2d_effect_transform_node_GetInputCount(ID2D1TransformNode *iface)
+{
+    struct d2d_transform *transform = impl_from_ID2D1TransformNode(iface);
+
+    TRACE("iface %p.\n", iface);
+
+    assert(transform->effect);
+    return ID2D1Effect_GetInputCount(transform->effect);
+}
+
+static const ID2D1TransformNodeVtbl d2d_effect_transform_node_vtbl =
+{
+    d2d_effect_transform_node_QueryInterface,
+    d2d_effect_transform_node_AddRef,
+    d2d_effect_transform_node_Release,
+    d2d_effect_transform_node_GetInputCount,
+};
+
+HRESULT d2d_effect_transform_node_create(ID2D1Effect *effect, ID2D1TransformNode **node)
+{
+    struct d2d_transform *object;
+
+    assert(effect);
+    *node = NULL;
+
+    if (!(object = calloc(1, sizeof(*object))))
+        return E_OUTOFMEMORY;
+
+    object->ID2D1TransformNode_iface.lpVtbl = &d2d_effect_transform_node_vtbl;
+    object->refcount = 1;
+    object->effect = effect;
+    ID2D1Effect_AddRef(object->effect);
+
+    *node = &object->ID2D1TransformNode_iface;
+
+    return S_OK;
+}
+
 static struct d2d_transform_node * d2d_transform_graph_get_node(const struct d2d_transform_graph *graph,
         ID2D1TransformNode *object)
 {

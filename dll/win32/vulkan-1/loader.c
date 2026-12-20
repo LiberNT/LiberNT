@@ -213,14 +213,65 @@ static WCHAR *vk_query_adapter_value(D3DKMT_HANDLE Adapter, const WCHAR *ValueNa
     return Value;
 }
 
+static BOOL vk_umd_is_bridge_or_software(const WCHAR *Path)
+{
+    const WCHAR *Base = Path;
+    const WCHAR *P;
+
+    if (!Path || !Path[0])
+        return TRUE;
+
+    for (P = Path; *P; P++)
+    {
+        if (*P == L'\\' || *P == L'/')
+            Base = P + 1;
+    }
+
+    return _wcsicmp(Base, L"d3d12vk.dll") == 0 ||
+           _wcsicmp(Base, L"softgpud3d12.dll") == 0 ||
+           _wcsicmp(Base, L"d3d10warp.dll") == 0;
+}
+
+static BOOL vk_adapter_has_native_dx12_umd(D3DKMT_HANDLE Adapter)
+{
+    D3DKMT_UMDFILENAMEINFO Name;
+    D3DKMT_QUERYADAPTERINFO Query;
+
+    ZeroMemory(&Name, sizeof(Name));
+    ZeroMemory(&Query, sizeof(Query));
+    Name.Version = KMTUMDVERSION_DX12;
+    Query.hAdapter = Adapter;
+    Query.Type = KMTQAITYPE_UMDRIVERNAME;
+    Query.pPrivateDriverData = &Name;
+    Query.PrivateDriverDataSize = sizeof(Name);
+    if (D3DKMTQueryAdapterInfo(&Query) < 0)
+        return FALSE;
+
+    Name.UmdFileName[ARRAYSIZE(Name.UmdFileName) - 1] = UNICODE_NULL;
+    return !vk_umd_is_bridge_or_software(Name.UmdFileName);
+}
+
+static void vk_load_adapter_manifest(D3DKMT_HANDLE Adapter, const WCHAR *ValueName)
+{
+    WCHAR *Value, *Path;
+
+    Value = vk_query_adapter_value(Adapter, ValueName, REG_MULTI_SZ);
+    if (!Value)
+        Value = vk_query_adapter_value(Adapter, ValueName, REG_SZ);
+    for (Path = Value; Path && *Path && !VkActiveIcd; Path += wcslen(Path) + 1)
+        vk_load_icd(Path);
+    HeapFree(GetProcessHeap(), 0, Value);
+}
+
 static void vk_load_adapter_icds(void)
 {
     D3DKMT_ENUMADAPTERS2 Enumeration;
     D3DKMT_ADAPTERINFO *Adapters;
+    D3DKMT_ADAPTERTYPE *Types;
     D3DKMT_CLOSEADAPTER Close;
     const WCHAR *ValueName = L"VulkanDriverName";
-    WCHAR *Value, *Path;
     BOOL Wow64 = FALSE;
+    BOOL HasNativeDx12Hw = FALSE;
     ULONG i;
 
     if (sizeof(void *) == sizeof(ULONG) && IsWow64Process(GetCurrentProcess(), &Wow64) && Wow64)
@@ -230,31 +281,77 @@ static void vk_load_adapter_icds(void)
     if (D3DKMTEnumAdapters2(&Enumeration) < 0 || !Enumeration.NumAdapters)
         return;
     Adapters = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Enumeration.NumAdapters * sizeof(*Adapters));
-    if (!Adapters)
+    Types = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Enumeration.NumAdapters * sizeof(*Types));
+    if (!Adapters || !Types)
+    {
+        HeapFree(GetProcessHeap(), 0, Adapters);
+        HeapFree(GetProcessHeap(), 0, Types);
         return;
+    }
     Enumeration.pAdapters = Adapters;
     if (D3DKMTEnumAdapters2(&Enumeration) < 0)
     {
         HeapFree(GetProcessHeap(), 0, Adapters);
+        HeapFree(GetProcessHeap(), 0, Types);
         return;
     }
 
     for (i = 0; i < Enumeration.NumAdapters; i++)
     {
-        if (!VkActiveIcd)
+        D3DKMT_QUERYADAPTERINFO Query;
+        ZeroMemory(&Query, sizeof(Query));
+        Query.hAdapter = Adapters[i].hAdapter;
+        Query.Type = KMTQAITYPE_ADAPTERTYPE;
+        Query.pPrivateDriverData = &Types[i];
+        Query.PrivateDriverDataSize = sizeof(Types[i]);
+        (void)D3DKMTQueryAdapterInfo(&Query);
+    }
+
+    for (i = 0; i < Enumeration.NumAdapters && !VkActiveIcd; i++)
+    {
+        if (!Types[i].SoftwareDevice && Types[i].RenderSupported)
+            vk_load_adapter_manifest(Adapters[i].hAdapter, ValueName);
+    }
+
+    if (!VkActiveIcd)
+    {
+        for (i = 0; i < Enumeration.NumAdapters; i++)
         {
-            Value = vk_query_adapter_value(Adapters[i].hAdapter, ValueName, REG_MULTI_SZ);
-            if (!Value)
-                Value = vk_query_adapter_value(Adapters[i].hAdapter, ValueName, REG_SZ);
-            for (Path = Value; Path && *Path && !VkActiveIcd; Path += wcslen(Path) + 1)
-                vk_load_icd(Path);
-            HeapFree(GetProcessHeap(), 0, Value);
+            if (!Types[i].SoftwareDevice && Types[i].RenderSupported &&
+                vk_adapter_has_native_dx12_umd(Adapters[i].hAdapter))
+            {
+                HasNativeDx12Hw = TRUE;
+                break;
+            }
         }
+        if (HasNativeDx12Hw)
+        {
+            WCHAR DozenPath[MAX_PATH];
+            UINT Len = GetSystemDirectoryW(DozenPath, ARRAYSIZE(DozenPath));
+            if (Len && Len + 14 < ARRAYSIZE(DozenPath))
+            {
+                if (DozenPath[Len - 1] != L'\\')
+                    DozenPath[Len++] = L'\\';
+                wcscpy(DozenPath + Len, L"dzn_icd.json");
+                vk_load_icd(DozenPath);
+            }
+        }
+    }
+
+    for (i = 0; i < Enumeration.NumAdapters && !VkActiveIcd; i++)
+    {
+        if (Types[i].SoftwareDevice)
+            vk_load_adapter_manifest(Adapters[i].hAdapter, ValueName);
+    }
+
+    for (i = 0; i < Enumeration.NumAdapters; i++)
+    {
         Close.hAdapter = Adapters[i].hAdapter;
         D3DKMTCloseAdapter(&Close);
     }
 
     HeapFree(GetProcessHeap(), 0, Adapters);
+    HeapFree(GetProcessHeap(), 0, Types);
 }
 
 static struct vk_icd *vk_get_icd(void)

@@ -3,70 +3,124 @@
 
 extern void func_buttonv6(void);
 extern void func_DllGetVersion(void);
+extern void func_ButtonBoxPlacement(void);
 extern void func_ButtonClickPoint(void);
 extern void func_ClassModule(void);
+extern void func_ComboCloseSelect(void);
+extern void func_ControlBackground(void);
 extern void func_EditCreateNotify(void);
+extern void func_ButtonImeContext(void);
 extern void func_EditImeContext(void);
 extern void func_ImageListApi(void);
+extern void func_ImageListResize(void);
+extern void func_ImageListResizeEdges(void);
+extern void func_ImageListStatistics(void);
 extern void func_ListViewActivate(void);
+extern void func_ListViewEmptyMarkup(void);
+extern void func_ListViewArrangeScroll(void);
+extern void func_ListViewFirstPaint(void);
+extern void func_ListViewFocusCues(void);
+extern void func_StatusBarHeight(void);
 extern void func_ListViewGroups(void);
+extern void func_ListViewHeaderSync(void);
 extern void func_ListViewHover(void);
 extern void func_ListViewIconLabel(void);
 extern void func_ListViewLabelEdit(void);
 extern void func_ListViewListMode(void);
 extern void func_ListViewRedrawHeader(void);
 extern void func_ListViewSnapToGrid(void);
+extern void func_ListViewTileColumns(void);
+extern void func_ListViewTileViewSettings(void);
+extern void func_ListViewFixedTileLayout(void);
+extern void func_ListViewTilePaint(void);
 extern void func_ListViewWorkAreas(void);
 extern void func_LoadIconWithScaleDown(void);
 extern void func_OwnerDrawButtonCues(void);
 extern void func_propsheetv6(void);
 extern void func_PropSheetRecalc(void);
 extern void func_PropSheetTitle(void);
+extern void func_PropSheetWizardInit(void);
+extern void func_RebarColors(void);
+extern void func_ScrollBarControl(void);
 extern void func_TabControlKeys(void);
 extern void func_StatusBarResize(void);
 extern void func_SysLinkIdealSize(void);
+extern void func_ButtonIdealFont(void);
+extern void func_DialogButtonHeight(void);
+extern void func_TaskDialogFont(void);
 extern void func_TaskDialogTitle(void);
 extern void func_TreeViewItemOffset(void);
 extern void func_TreeViewItemRect(void);
 extern void func_TreeViewLabelEdit(void);
+extern void func_ThemeChangeColors(void);
+extern void func_ToolbarAutoSizeText(void);
 extern void func_themestate(void);
 extern void func_toolbarv6(void);
 extern void func_ToolbarExtras(void);
+extern void func_ToolbarLayout(void);
+extern void func_ToolbarMixedButtons(void);
 extern void func_tooltipv6(void);
 
 const struct test winetest_testlist[] =
 {
     { "buttonv6", func_buttonv6 },
     { "DllGetVersion", func_DllGetVersion },
+    { "ButtonBoxPlacement", func_ButtonBoxPlacement },
     { "ButtonClickPoint", func_ButtonClickPoint },
     { "ClassModule", func_ClassModule },
+    { "ComboCloseSelect", func_ComboCloseSelect },
+    { "ControlBackground", func_ControlBackground },
     { "EditCreateNotify", func_EditCreateNotify },
+    { "ButtonImeContext", func_ButtonImeContext },
     { "EditImeContext", func_EditImeContext },
     { "ImageListApi", func_ImageListApi },
+    { "ImageListResize", func_ImageListResize },
+    { "ImageListResizeEdges", func_ImageListResizeEdges },
+    { "ImageListStatistics", func_ImageListStatistics },
     { "ListViewActivate", func_ListViewActivate },
+    { "ListViewEmptyMarkup", func_ListViewEmptyMarkup },
+    { "ListViewArrangeScroll", func_ListViewArrangeScroll },
+    { "ListViewFirstPaint", func_ListViewFirstPaint },
+    { "ListViewFocusCues", func_ListViewFocusCues },
+    { "StatusBarHeight", func_StatusBarHeight },
     { "ListViewGroups", func_ListViewGroups },
+    { "ListViewHeaderSync", func_ListViewHeaderSync },
     { "ListViewHover", func_ListViewHover },
     { "ListViewIconLabel", func_ListViewIconLabel },
     { "ListViewLabelEdit", func_ListViewLabelEdit },
     { "ListViewListMode", func_ListViewListMode },
     { "ListViewRedrawHeader", func_ListViewRedrawHeader },
     { "ListViewSnapToGrid", func_ListViewSnapToGrid },
+    { "ListViewTileColumns", func_ListViewTileColumns },
+    { "ListViewTileViewSettings", func_ListViewTileViewSettings },
+    { "ListViewFixedTileLayout", func_ListViewFixedTileLayout },
+    { "ListViewTilePaint", func_ListViewTilePaint },
     { "ListViewWorkAreas", func_ListViewWorkAreas },
     { "LoadIconWithScaleDown", func_LoadIconWithScaleDown },
     { "OwnerDrawButtonCues", func_OwnerDrawButtonCues },
     { "propsheetv6", func_propsheetv6 },
     { "PropSheetRecalc", func_PropSheetRecalc },
     { "PropSheetTitle", func_PropSheetTitle },
+    { "PropSheetWizardInit", func_PropSheetWizardInit },
+    { "RebarColors", func_RebarColors },
+    { "ScrollBarControl", func_ScrollBarControl },
     { "TabControlKeys", func_TabControlKeys },
     { "StatusBarResize", func_StatusBarResize },
     { "SysLinkIdealSize", func_SysLinkIdealSize },
+    { "ButtonIdealFont", func_ButtonIdealFont },
+    { "DialogButtonHeight", func_DialogButtonHeight },
+    { "TaskDialogFont", func_TaskDialogFont },
     { "TaskDialogTitle", func_TaskDialogTitle },
     { "TreeViewItemOffset", func_TreeViewItemOffset },
     { "TreeViewItemRect", func_TreeViewItemRect },
     { "TreeViewLabelEdit", func_TreeViewLabelEdit },
+    { "ThemeChangeColors", func_ThemeChangeColors },
+    { "ToolbarAutoSizeText", func_ToolbarAutoSizeText },
     { "themestate", func_themestate },
     { "toolbarv6", func_toolbarv6 },
     { "ToolbarExtras", func_ToolbarExtras },
+    { "ToolbarLayout", func_ToolbarLayout },
+    { "ToolbarMixedButtons", func_ToolbarMixedButtons },
     { "tooltipv6", func_tooltipv6 },
     { 0, 0 }
 };

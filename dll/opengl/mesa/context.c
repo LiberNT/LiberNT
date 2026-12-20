@@ -251,6 +251,7 @@
 #include "points.h"
 #include "pointers.h"
 #include "quads.h"
+#include "shared.h"
 #include "stencil.h"
 #include "triangle.h"
 #include "teximage.h"
@@ -452,24 +453,12 @@ static struct gl_shared_state *alloc_shared_state( void )
 
    ss->TexObjects = NewHashTable();
 
-   /* Default Texture objects */
-   ss->Default1D = gl_alloc_texture_object(ss, 0, 1);
-   ss->Default2D = gl_alloc_texture_object(ss, 0, 2);
-   ss->Default3D = gl_alloc_texture_object(ss, 0, 3);
-
-   if (!ss->DisplayList || !ss->TexObjects
-       || !ss->Default1D || !ss->Default2D || !ss->Default3D) {
+   if (!ss->DisplayList || !ss->TexObjects || !gl_create_shared_lock(ss)) {
       /* Ran out of memory at some point.  Free everything and return NULL */
       if (ss->DisplayList)
          DeleteHashTable(ss->DisplayList);
       if (ss->TexObjects)
          DeleteHashTable(ss->TexObjects);
-      if (ss->Default1D)
-         gl_free_texture_object(ss, ss->Default1D);
-      if (ss->Default2D)
-         gl_free_texture_object(ss, ss->Default2D);
-      if (ss->Default3D)
-         gl_free_texture_object(ss, ss->Default3D);
       free(ss);
       return NULL;
    }
@@ -482,7 +471,7 @@ static struct gl_shared_state *alloc_shared_state( void )
 /*
  * Deallocate a shared state context and all children structures.
  */
-static void free_shared_state( GLcontext *ctx, struct gl_shared_state *ss )
+void gl_free_shared_state( GLcontext *ctx, struct gl_shared_state *ss )
 {
    /* Free display lists */
    while (1) {
@@ -504,6 +493,7 @@ static void free_shared_state( GLcontext *ctx, struct gl_shared_state *ss )
    }
    DeleteHashTable(ss->TexObjects);
 
+   gl_delete_shared_lock(ss);
    free(ss);
 }
 
@@ -817,9 +807,9 @@ static void initialize_context( GLcontext *ctx )
       ASSIGN_4V( ctx->Texture.EyePlaneR, 0.0, 0.0, 0.0, 0.0 );
       ASSIGN_4V( ctx->Texture.EyePlaneQ, 0.0, 0.0, 0.0, 0.0 );
 
-      ctx->Texture.Current1D = ctx->Shared->Default1D;
-      ctx->Texture.Current2D = ctx->Shared->Default2D;
-      ctx->Texture.Current3D = ctx->Shared->Default3D;
+      ctx->Texture.Current1D = ctx->Texture.Default1D;
+      ctx->Texture.Current2D = ctx->Texture.Default2D;
+      ctx->Texture.Current3D = ctx->Texture.Default3D;
 
       ctx->Texture.AnyDirty = GL_FALSE;
 
@@ -1049,6 +1039,30 @@ void gl_destroy_visual( GLvisual *vis )
 
 
 
+static void free_default_textures( GLcontext *ctx )
+{
+   if (ctx->Texture.Default1D)
+      gl_free_texture_object(NULL, ctx->Texture.Default1D);
+   if (ctx->Texture.Default2D)
+      gl_free_texture_object(NULL, ctx->Texture.Default2D);
+   if (ctx->Texture.Default3D)
+      gl_free_texture_object(NULL, ctx->Texture.Default3D);
+}
+
+
+static GLboolean alloc_default_textures( GLcontext *ctx )
+{
+   ctx->Texture.Default1D = gl_alloc_texture_object(NULL, 0, 1);
+   ctx->Texture.Default2D = gl_alloc_texture_object(NULL, 0, 2);
+   ctx->Texture.Default3D = gl_alloc_texture_object(NULL, 0, 3);
+   if (ctx->Texture.Default1D && ctx->Texture.Default2D && ctx->Texture.Default3D)
+      return GL_TRUE;
+
+   free_default_textures(ctx);
+   return GL_FALSE;
+}
+
+
 /*
  * Allocate the proxy textures.  If we run out of memory part way through
  * the allocations clean up and return GL_FALSE.
@@ -1174,7 +1188,15 @@ GLcontext *gl_create_context( GLvisual *visual,
          return NULL;
       }
    }
-   ctx->Shared->RefCount++;
+   gl_reference_shared_state(ctx->Shared);
+
+   if (!alloc_default_textures(ctx)) {
+      gl_release_shared_state(ctx, ctx->Shared);
+      free(ctx->VB);
+      free(ctx->PB);
+      free(ctx);
+      return NULL;
+   }
 
    initialize_context( ctx );
 
@@ -1193,7 +1215,8 @@ GLcontext *gl_create_context( GLvisual *visual,
 
 #ifdef GL_VERSION_1_1
    if (!alloc_proxy_textures(ctx)) {
-      free_shared_state(ctx, ctx->Shared);
+      gl_release_shared_state(ctx, ctx->Shared);
+      free_default_textures(ctx);
       free(ctx->VB);
       free(ctx->PB);
       free(ctx);
@@ -1207,6 +1230,13 @@ GLcontext *gl_create_context( GLvisual *visual,
    return ctx;
 }
 
+
+
+static void release_bound_texture( struct gl_texture_object *t )
+{
+   if (t->Name > 0 && t->RefCount > 0)
+      t->RefCount--;
+}
 
 
 /*
@@ -1225,12 +1255,13 @@ void gl_destroy_context( GLcontext *ctx )
       free( ctx->PB );
       free( ctx->VB );
 
-      ctx->Shared->RefCount--;
-      assert(ctx->Shared->RefCount>=0);
-      if (ctx->Shared->RefCount==0) {
-	 /* free shared state */
-	 free_shared_state( ctx, ctx->Shared );
-      }
+      gl_lock_shared(ctx->Shared);
+      release_bound_texture(ctx->Texture.Current1D);
+      release_bound_texture(ctx->Texture.Current2D);
+      release_bound_texture(ctx->Texture.Current3D);
+      gl_unlock_shared(ctx->Shared);
+      gl_release_shared_state(ctx, ctx->Shared);
+      free_default_textures(ctx);
 
       /* Free proxy texture objects */
       gl_free_texture_object( NULL, ctx->Texture.Proxy1D );

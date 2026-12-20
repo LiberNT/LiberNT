@@ -1753,6 +1753,23 @@ BOOLEAN WINAPI AuditSetSecurity(SECURITY_INFORMATION SecurityInformation, PSECUR
 NTSTATUS WINAPI LsaGetAppliedCAPIDs(PLSA_UNICODE_STRING SystemName, PSID **CAPIDs, PULONG CAPIDCount);
 NTSTATUS LsaInsertProtectedProcessAddress(PVOID BufferAddress, ULONG BufferSize);
 NTSTATUS WINAPI LsaLookupSids2(LSA_HANDLE PolicyHandle, ULONG LookupOptions, ULONG Count, PSID *Sids, PLSA_REFERENCED_DOMAIN_LIST *ReferencedDomains, PLSA_TRANSLATED_NAME *Names);
+
+#define LOOKUP_VIEW_LOCAL_INFORMATION 0x00000001
+#define LOOKUP_TRANSLATE_NAMES 0x00000800
+
+typedef enum _LSA_LOOKUP_DOMAIN_INFO_CLASS {
+    AccountDomainInformation = 5,
+    DnsDomainInformation = 12
+} LSA_LOOKUP_DOMAIN_INFO_CLASS, *PLSA_LOOKUP_DOMAIN_INFO_CLASS;
+
+typedef PVOID LSA_LOOKUP_HANDLE, *PLSA_LOOKUP_HANDLE;
+
+NTSTATUS LsaLookupOpenLocalPolicy(PLSA_OBJECT_ATTRIBUTES ObjectAttributes, ACCESS_MASK AccessMask, PLSA_LOOKUP_HANDLE PolicyHandle);
+NTSTATUS LsaLookupClose(LSA_LOOKUP_HANDLE ObjectHandle);
+NTSTATUS LsaLookupTranslateSids(LSA_LOOKUP_HANDLE PolicyHandle, ULONG Count, PSID *Sids, PLSA_REFERENCED_DOMAIN_LIST *ReferencedDomains, PLSA_TRANSLATED_NAME *Names);
+NTSTATUS LsaLookupTranslateNames(LSA_LOOKUP_HANDLE PolicyHandle, ULONG Flags, ULONG Count, PLSA_UNICODE_STRING Names, PLSA_REFERENCED_DOMAIN_LIST *ReferencedDomains, PLSA_TRANSLATED_SID2 *Sids);
+NTSTATUS LsaLookupGetDomainInfo(LSA_LOOKUP_HANDLE PolicyHandle, LSA_LOOKUP_DOMAIN_INFO_CLASS DomainInfoClass, PVOID *DomainInfo);
+NTSTATUS LsaLookupFreeMemory(PVOID Buffer);
 NTSTATUS WINAPI LsaQueryCAPs(PSID *CAPIDs, ULONG CAPIDCount, PCENTRAL_ACCESS_POLICY *CAPs, PULONG CAPCount);
 NTSTATUS WINAPI LsaQueryForestTrustInformation2(LSA_HANDLE PolicyHandle, PLSA_UNICODE_STRING TrustedDomainName, LSA_FOREST_TRUST_RECORD_TYPE HighestRecordType, PLSA_FOREST_TRUST_INFORMATION2 *ForestTrustInfo);
 NTSTATUS LsaRemoveProtectedProcessAddress(PVOID BufferAddress, ULONG BufferSize);
@@ -2233,6 +2250,8 @@ typedef struct _KERB_TRANSFER_CRED_REQUEST *PKERB_TRANSFER_CRED_REQUEST;
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+BOOLEAN NTAPI AuditQuerySystemPolicy(const GUID *pSubCategoryGuids, ULONG dwPolicyCount, PAUDIT_POLICY_INFORMATION *ppAuditPolicy);
 
 /* TODO: LiberNT does not implement the functions below yet */
 BOOLEAN WINAPI AuditSetPerUserPolicy(const PSID pSid, PCAUDIT_POLICY_INFORMATION pAuditPolicy, ULONG dwPolicyCount);

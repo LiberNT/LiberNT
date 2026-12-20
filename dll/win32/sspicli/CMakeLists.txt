@@ -4,6 +4,7 @@ spec2def(sspicli.dll sspicli.spec ADD_IMPORTLIB)
 list(APPEND SOURCE
     main.c
     sspicli_main.c
+    targetinfo.c
     ${CMAKE_CURRENT_BINARY_DIR}/sspicli.def)
 
 add_library(sspicli MODULE ${SOURCE})

@@ -136,7 +136,7 @@ NetStatisticsGet(
         }
         RpcExcept(EXCEPTION_EXECUTE_HANDLER)
         {
-            ApiStatus = I_RpcMapWin32Status(RpcExceptionCode());
+            ApiStatus = RpcExceptionCode();
         }
         RpcEndExcept;
 
@@ -155,7 +155,7 @@ NetStatisticsGet(
         }
         RpcExcept(EXCEPTION_EXECUTE_HANDLER)
         {
-            ApiStatus = I_RpcMapWin32Status(RpcExceptionCode());
+            ApiStatus = RpcExceptionCode();
         }
         RpcEndExcept;
 

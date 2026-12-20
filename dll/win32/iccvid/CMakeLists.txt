@@ -9,5 +9,8 @@ add_library(iccvid MODULE ${SOURCE} rsrc.rc)
 set_module_type(iccvid win32dll)
 target_link_libraries(iccvid wine)
 add_importlibs(iccvid user32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET iccvid DESTINATION reactos/system32 FOR all)
+if(ARCH STREQUAL "i386")
+    # 64-bit Windows ships Cinepak only as the 32-bit SysWOW64 codec.
+    add_cd_file(TARGET iccvid DESTINATION reactos/system32 FOR all)
+endif()
 set_wine_module_FIXME(iccvid) # CORE-5743: No ARRAY_SIZE macro

@@ -533,7 +533,9 @@ MiniportStartIo(
     _In_ PSCSI_REQUEST_BLOCK Srb)
 {
     STOR_LOCK_HANDLE LockHandle;
+    STOR_LOCK_HANDLE InterruptLockHandle;
     BOOLEAN Serialize;
+    BOOLEAN HalfDuplex;
     BOOLEAN Result;
 
     DPRINT("StorPort: HwStartIo request %p function 0x%02x length %u status 0x%02x\n", Srb, Srb->Function, Srb->Length, Srb->SrbStatus);
@@ -548,7 +550,13 @@ MiniportStartIo(
     else
         ExAcquireSpinLockSharedAtDpcLevel(&Miniport->DeviceExtension->ChannelLock);
     PortFdoStartRequestIo(Miniport->DeviceExtension, Srb);
+    HalfDuplex = Serialize && PortHalfDuplex(Miniport->DeviceExtension);
+    if (HalfDuplex)
+        PortAcquireSpinLock(Miniport->DeviceExtension, InterruptLock, NULL, &InterruptLockHandle);
     Result = Miniport->InitData->HwStartIo(&Miniport->MiniportExtension->HwDeviceExtension, Srb);
+    if (HalfDuplex)
+        PortReleaseSpinLock(Miniport->DeviceExtension, &InterruptLockHandle);
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
     if (Serialize)
         PortReleaseSpinLock(Miniport->DeviceExtension, &LockHandle);
     else

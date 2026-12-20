@@ -73,7 +73,7 @@
 @ stdcall ChangeTimerQueueTimer(ptr ptr long long)
 @ stdcall -stub -version=0x600+ CheckElevation(ptr ptr ptr ptr ptr)
 @ stdcall -version=0x600+ CheckElevationEnabled(ptr)
-@ stub -version=0x600+ CheckForReadOnlyResource
+@ stdcall -version=0x600+ CheckForReadOnlyResource(ptr long)
 @ stdcall CheckNameLegalDOS8Dot3A(str str long long long)
 @ stdcall CheckNameLegalDOS8Dot3W(wstr str long long long)
 @ stdcall CheckRemoteDebuggerPresent(long ptr)
@@ -380,7 +380,7 @@
 @ stdcall -thunk FreeConsole() kernelbase.FreeConsole
 @ stdcall FreeEnvironmentStringsA(ptr)
 @ stdcall FreeEnvironmentStringsW(ptr)
-@ stdcall FreeLibrary(long)
+@ stdcall -thunk FreeLibrary(long) kernelbase.FreeLibrary
 @ stdcall FreeLibraryAndExitThread(long long)
 @ stdcall -version=0x600+ FreeLibraryWhenCallbackReturns(ptr ptr) ntdll.TpCallbackUnloadDllOnCompletion
 @ stdcall FreeResource(long)
@@ -588,7 +588,7 @@
 @ stdcall GetModuleHandleW(wstr)
 @ stdcall -thunk GetNLSVersion(long long ptr) kernelbase.GetNLSVersion
 @ stdcall -thunk GetNLSVersionEx(long wstr ptr) kernelbase.GetNLSVersionEx
-@ stub -version=0x600+ GetNamedPipeAttribute
+@ stdcall -version=0x600+ GetNamedPipeAttribute(ptr long str ptr ptr)
 @ stdcall -version=0x600+ GetNamedPipeClientComputerNameA(ptr ptr long)
 @ stdcall -version=0x600+ GetNamedPipeClientComputerNameW(ptr ptr long)
 @ stdcall -version=0x600+ GetNamedPipeClientProcessId(ptr ptr)
@@ -848,6 +848,7 @@
 @ stdcall IsDebuggerPresent()
 @ stdcall -thunk IsNLSDefinedString(long long ptr long long) kernelbase.IsNLSDefinedString
 @ stdcall -thunk -version=0x600+ IsNormalizedString(long wstr long) kernelbase.IsNormalizedString
+@ stdcall -version=0x603+ IsProcessCritical(ptr ptr)
 @ stdcall IsProcessInJob(long long ptr)
 @ stdcall IsProcessorFeaturePresent(long)
 @ stdcall IsSystemResumeAutomatic()
@@ -910,13 +911,13 @@
 @ stdcall -thunk -version=0x601+ LoadAppInitDlls() kernelbase.LoadAppInitDlls
 @ stdcall LoadLibraryA(str)
 @ stdcall LoadLibraryExA(str long long)
-@ stdcall LoadLibraryExW(wstr long long)
+@ stdcall -thunk LoadLibraryExW(wstr long long) kernelbase.LoadLibraryExW
 @ stdcall LoadLibraryW(wstr)
 @ stdcall LoadModule(str ptr)
 @ stdcall -thunk -version=0x602+ LoadPackagedLibrary(wstr long) kernelbase.LoadPackagedLibrary
 @ stdcall LoadResource(long long)
-@ stub -version=0x600+ LoadStringBaseExW
-@ stub -version=0x600+ LoadStringBaseW
+@ stdcall -version=0x600+ LoadStringBaseExW(ptr long ptr long long)
+@ stdcall -version=0x600+ LoadStringBaseW(ptr long ptr long)
 @ stdcall LocalAlloc(long long)
 @ stdcall LocalCompact(long)
 @ stdcall LocalFileTimeToFileTime(ptr ptr)
@@ -966,7 +967,6 @@
 @ stdcall -thunk -version=0x600+ NormalizeString(long wstr long ptr long) kernelbase.NormalizeString
 @ stdcall -stub -version=0x600+ NotifyUILanguageChange(long wstr wstr long ptr)
 @ stdcall -thunk OpenConsoleW(wstr long long long) kernelbase.OpenConsoleW
-@ stdcall -version=0x500-0x502 OpenDataFile(long long)
 @ stdcall OpenEventA(long long str)
 @ stdcall OpenEventW(long long wstr)
 @ stdcall OpenFile(str ptr long)
@@ -1136,7 +1136,7 @@
 @ stdcall ReplaceFile(wstr wstr wstr long ptr ptr) ReplaceFileW
 @ stdcall ReplaceFileA(str str str long ptr ptr)
 @ stdcall ReplaceFileW(wstr wstr wstr long ptr ptr)
-@ stub -version=0x600+ ReplacePartitionUnit
+@ stdcall -version=0x600+ ReplacePartitionUnit(wstr wstr long)
 @ stdcall RequestDeviceWakeup(long)
 @ stdcall RequestWakeupLatency(long)
 @ stdcall -version=0x602+ ResolveDelayLoadedAPI(ptr ptr ptr ptr ptr long) ntdll.LdrResolveDelayLoadedAPI
@@ -1267,7 +1267,7 @@
 @ stdcall -thunk SetLocaleInfoW(long long wstr) kernelbase.SetLocaleInfoW
 @ stdcall SetMailslotInfo(long long)
 @ stdcall SetMessageWaitingIndicator(ptr long)
-@ stub -version=0x600+ SetNamedPipeAttribute
+@ stdcall -version=0x600+ SetNamedPipeAttribute(ptr long str ptr long)
 @ stdcall SetNamedPipeHandleState(long ptr ptr ptr)
 @ stdcall SetPriorityClass(long long)
 @ stdcall SetProcessAffinityMask(long long)
@@ -1532,3 +1532,12 @@
 @ stdcall -version=0x602+ ClosePackageInfo(ptr) kernelbase.ClosePackageInfo
 @ stdcall -version=0x602+ GetPackageInfo(ptr long ptr ptr ptr) kernelbase.GetPackageInfo
 @ stdcall -version=0x602+ OpenPackageInfoByFullName(wstr long ptr) kernelbase.OpenPackageInfoByFullName
+@ stdcall -version=0xA00+ FormatApplicationUserModelId(wstr wstr ptr ptr) kernelbase.FormatApplicationUserModelId
+@ stdcall -version=0xA00+ IsDeveloperModeEnabled(ptr) kernelbase.IsDeveloperModeEnabled
+@ stdcall -version=0xA00+ OfferVirtualMemory(ptr long long) kernelbase.OfferVirtualMemory
+@ stdcall -version=0xA00+ ReclaimVirtualMemory(ptr long) kernelbase.ReclaimVirtualMemory
+@ stdcall -version=0xA00+ TerminateProcessOnMemoryExhaustion(long) kernelbase.TerminateProcessOnMemoryExhaustion
+@ stdcall -version=0xA00+ VerifyApplicationUserModelId(wstr) kernelbase.VerifyApplicationUserModelId
+@ stdcall -version=0xA00+ VerifyPackageFamilyName(wstr) kernelbase.VerifyPackageFamilyName
+@ stdcall -version=0xA00+ VerifyPackageFullName(wstr) kernelbase.VerifyPackageFullName
+@ stdcall -version=0xA00+ VerifyPackageRelativeApplicationId(wstr) kernelbase.VerifyPackageRelativeApplicationId

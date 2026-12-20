@@ -25,6 +25,10 @@
 #define KiArchSetInitialServiceTable(Thread) ((VOID)(Thread))
 #endif
 
+#ifndef KiArchInitializeProcess
+#define KiArchInitializeProcess(Process) ((VOID)(Process))
+#endif
+
 #ifndef KiArchIdleProcessorNeedsWake
 #define KiArchIdleProcessorNeedsWake(Prcb) ((VOID)(Prcb), TRUE)
 #endif
@@ -472,6 +476,29 @@ extern VOID __cdecl KiInterruptTemplate(VOID);
 #define TIMER_WAIT_BLOCK 0x3L
 
 #define KTHREAD_ALERTED_BY_THREAD_ID_BIT 4
+
+/*
+ * Where one processor's balance passes stand in another processor's ready
+ * lists. Only the owner sets or drops it; a thread that leaves those lists
+ * moves it back to the entry before, under that processor's lock.
+ */
+typedef struct _KI_READY_PLACE
+{
+    PLIST_ENTRY Entry;
+    KPRIORITY Priority;
+    ULONG Source;
+    BOOLEAN Held;
+} KI_READY_PLACE, *PKI_READY_PLACE;
+
+/* Entries of a processor's ready lists that a balance pass must find again after it dropped that processor's lock */
+typedef struct DECLSPEC_CACHEALIGN _KI_READY_MARKS
+{
+    PLIST_ENTRY Chosen[MAXIMUM_PRIORITY];
+    KAFFINITY Placed[KE_MAXIMUM_GROUPS];
+    KI_READY_PLACE Place;
+} KI_READY_MARKS, *PKI_READY_MARKS;
+
+extern KI_READY_MARKS KiReadyMarks[KE_MAXIMUM_PROCESSORS];
 
 typedef enum _KI_BALANCE_REASON
 {
@@ -941,6 +968,13 @@ KiQueryTimeAdjustment(
 
 VOID
 NTAPI
+KiQueryClockCatchUpBaseline(
+    _Out_ PLARGE_INTEGER Counter,
+    _Out_ PULONGLONG Remainder,
+    _Out_ PLONGLONG Stopped);
+
+VOID
+NTAPI
 KiResumeClockTime(
     ULONGLONG SleepTime);
 
@@ -986,7 +1020,8 @@ ULONGLONG
 NTAPI
 KiUpdateSharedTime(
     ULONG Increment,
-    BOOLEAN UpdateSystem);
+    BOOLEAN UpdateSystem,
+    PLARGE_INTEGER TickCounter);
 
 VOID
 FASTCALL
@@ -1107,6 +1142,14 @@ CODE_SEG("INIT")
 VOID
 NTAPI
 KiInitializeBugCheck(VOID);
+
+#define KE_BOOT_CRASH_DRIVER_CHARS 64
+
+BOOLEAN
+NTAPI
+KeTakeBootCrashDriver(
+    _Out_writes_z_(KE_BOOT_CRASH_DRIVER_CHARS) PWSTR Driver,
+    _Out_ PULONG BugCheckCode);
 
 BOOLEAN
 KiIsBugCheckEntryOwner(
@@ -1903,5 +1946,9 @@ KiExtTimerPeriodToMilliseconds(
 
     return PeriodMs;
 }
+
+ULONG64
+NTAPI
+KiReadTimeStampCounter(VOID);
 
 #include "ke_x.h"

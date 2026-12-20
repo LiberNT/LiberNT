@@ -144,10 +144,9 @@ NTSTATUS
 MiProcessCreate(
     _Inout_ PMI_SYSTEM System,
     _Inout_ PMI_PROCESS_MANAGER Manager,
+    _In_ BOOLEAN MapSharedData,
     _Out_ PMI_PROCESS Process)
 {
-    ULONG64 Base = MI_SHARED_USER_DATA_VA;
-    ULONG64 ViewSize = PAGE_SIZE;
     NTSTATUS Status;
 
     RtlZeroMemory(Process, sizeof(*Process));
@@ -159,11 +158,17 @@ MiProcessCreate(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Status = MiMapView(&Process->Space, Manager->UserSharedSegment, &Base, 0, &ViewSize, MI_PROT_READONLY, 0);
-    if (!NT_SUCCESS(Status))
+    if (MapSharedData)
     {
-        MiAddressSpaceDestroy(&Process->Space);
-        return Status;
+        ULONG64 Base = MI_SHARED_USER_DATA_VA;
+        ULONG64 ViewSize = PAGE_SIZE;
+
+        Status = MiMapView(&Process->Space, Manager->UserSharedSegment, &Base, 0, &ViewSize, MI_PROT_READONLY, 0);
+        if (!NT_SUCCESS(Status))
+        {
+            MiAddressSpaceDestroy(&Process->Space);
+            return Status;
+        }
     }
 
     MI_MUTEX_ACQUIRE(&Manager->Lock);
@@ -333,6 +338,7 @@ MiProcessQueryCounters(
     MiProcessUpdatePeaks(Process);
 
     Counters->PageFaultCount = (ULONG64)MI_ATOMIC_READ64(&Process->Space.Faults);
+    Counters->HardFaultCount = (ULONG64)MI_ATOMIC_READ64(&Process->Space.HardFaults);
     Counters->WorkingSetSize = (ULONG64)MI_ATOMIC_READ64(&Process->Space.ResidentPages) << PAGE_SHIFT;
     Counters->PrivateWorkingSetSize = (ULONG64)MI_ATOMIC_READ64(&Process->Space.ResidentPrivatePages) << PAGE_SHIFT;
     Counters->PeakWorkingSetSize = (ULONG64)MI_ATOMIC_READ64(&Process->PeakWorkingSet) << PAGE_SHIFT;
@@ -390,19 +396,32 @@ static const MI_TRIM_STEP MiTrimSteps[] =
 {
     { MiTrimClassSystem, FALSE, FALSE },
     { MiTrimClassNonInteractive, FALSE, TRUE },
+    { MiTrimClassBackground, FALSE, TRUE },
+    { MiTrimClassForeground, FALSE, TRUE },
     { MiTrimClassNonInteractive, TRUE, TRUE },
     { MiTrimClassNonInteractive, TRUE, FALSE },
-    { MiTrimClassBackground, FALSE, TRUE },
     { MiTrimClassBackground, TRUE, TRUE },
     { MiTrimClassBackground, TRUE, FALSE },
-    { MiTrimClassForeground, FALSE, TRUE },
     { MiTrimClassForeground, TRUE, TRUE },
-    { MiTrimClassCritical, FALSE, TRUE },
-    { MiTrimClassCritical, TRUE, TRUE },
     { MiTrimClassSystem, TRUE, FALSE },
     { MiTrimClassForeground, TRUE, FALSE },
+    { MiTrimClassCritical, FALSE, TRUE },
+    { MiTrimClassCritical, TRUE, TRUE },
     { MiTrimClassCritical, TRUE, FALSE },
 };
+
+ULONG
+MiWriteBackPages(
+    _Inout_ PMI_SYSTEM System,
+    _In_ PMI_PROCESS_MANAGER Manager,
+    _In_ ULONG MaximumPages)
+{
+    MI_ASSERT(Manager->AvailableLow <= Manager->AvailableHigh);
+    if (MiPfnAvailablePages(&System->Pfn) >= Manager->AvailableHigh)
+        return MiWriteModifiedFilePages(System, MaximumPages);
+
+    return MiWriteModifiedPages(System, MaximumPages);
+}
 
 ULONG
 MiBalanceMemory(
@@ -418,7 +437,7 @@ MiBalanceMemory(
 
     if (Available >= Manager->AvailableLow)
     {
-        MiWriteModifiedPages(System, 64);
+        MiWriteBackPages(System, Manager, 64);
         return 0;
     }
 
@@ -482,10 +501,12 @@ MiBalanceMemory(
     return Trimmed;
 }
 
+static
 ULONG
-MiRelieveFragmentation(
+MiTrimForContiguousAllocation(
     _Inout_ PMI_SYSTEM System,
-    _Inout_ PMI_PROCESS_MANAGER Manager)
+    _Inout_ PMI_PROCESS_MANAGER Manager,
+    _In_ BOOLEAN Critical)
 {
     PLIST_ENTRY Link;
     ULONG Relieved = 0;
@@ -494,11 +515,17 @@ MiRelieveFragmentation(
     MI_MUTEX_ACQUIRE(&Manager->Lock);
     MiAssertProcessList(Manager, NULL, NULL);
     for (Link = Manager->ProcessList.Flink; Link != &Manager->ProcessList; Link = Link->Flink)
-        Relieved += MiProcessEmptyWorkingSet(CONTAINING_RECORD(Link, MI_PROCESS, SystemLink));
+    {
+        PMI_PROCESS Process = CONTAINING_RECORD(Link, MI_PROCESS, SystemLink);
+
+        if ((MiProcessTrimClass(Process) == MiTrimClassCritical) == Critical)
+            Relieved += MiProcessEmptyWorkingSet(Process);
+    }
     MiAssertProcessList(Manager, NULL, NULL);
     MI_MUTEX_RELEASE(&Manager->Lock);
 
-    Relieved += MiTrimAddressSpace(&System->SystemSpace, ~0u, TRUE);
+    if (!Critical)
+        Relieved += MiTrimAddressSpace(&System->SystemSpace, ~0u, TRUE);
     MI_ATOMIC_ADD64(&Manager->PagesTrimmed, Relieved);
 
     for (Round = 0; Round < 64; Round++)
@@ -511,6 +538,24 @@ MiRelieveFragmentation(
     }
 
     return Relieved;
+}
+
+BOOLEAN
+MiRelieveFragmentation(
+    _Inout_ PMI_SYSTEM System,
+    _Inout_ PMI_PROCESS_MANAGER Manager,
+    _Inout_ PULONG Pass)
+{
+    MI_ASSERT(*Pass <= 2);
+    while (*Pass < 2)
+    {
+        BOOLEAN Critical = (BOOLEAN)(*Pass != 0);
+
+        ++*Pass;
+        if (MiTrimForContiguousAllocation(System, Manager, Critical) != 0)
+            return TRUE;
+    }
+    return FALSE;
 }
 
 NTSTATUS

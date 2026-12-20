@@ -16,31 +16,31 @@
 #define KI_ARM_IPI_GENERIC       0x100
 #define KI_ARM_FROZEN            1
 
-/* Long-descriptor level 1 block (ARM ARM B3.6.1): AF, inner shareable, PL1 read/write. */
-#define KI_ARM_BLOCK_VALID       0x1ULL
-#define KI_ARM_BLOCK_ATTR(Index) ((ULONGLONG)(Index) << 2)
-#define KI_ARM_BLOCK_SH_INNER    (3ULL << 8)
-#define KI_ARM_BLOCK_AF          (1ULL << 10)
-#define KI_ARM_BLOCK_1GB_MASK    0x000000FFC0000000ULL
-#define KI_ARM_ROOT_ENTRIES      4
-#define KI_ARM_ROOT_KERNEL_INDEX (ARM_LOADER_KSEG0_BASE >> 30)
-#define KI_ARM_TTBR_ROOT_MASK    0x000000FFFFFFFFE0ULL
+/* Short-descriptor section (ARM ARM B3.5.1): Normal memory index 0, AF, shareable, PL1 read/write, domain 0. */
+#define KI_ARM_SECTION           0x00000002UL
+#define KI_ARM_SECTION_AF        0x00000400UL
+#define KI_ARM_SECTION_S         0x00010000UL
+#define KI_ARM_SECTION_SHIFT     20
+#define KI_ARM_ROOT_ENTRIES      4096
+#define KI_ARM_ROOT_BYTES        (KI_ARM_ROOT_ENTRIES * sizeof(ULONG))
 
 extern ULONG KiArmDcacheLineSize;
 
 typedef struct DECLSPEC_ALIGN(32) _KI_ARM_STARTUP_BLOCK
 {
-    ULONGLONG TemporaryRoot[KI_ARM_ROOT_ENTRIES];
-    ULONGLONG TemporaryRootPhysical;
-    ULONGLONG SystemRoot;
-    ULONG Mair0;
-    ULONG Mair1;
+    ULONG TemporaryTtbr0;
+    ULONG SystemTtbr0;
+    ULONG Prrr;
+    ULONG Nmrr;
+    ULONG Dacr;
     ULONG Ttbcr;
     ULONG Sctlr;
     ULONG Self;
     ULONG Continuation;
     ULONG Pcr;
     ULONG KernelStack;
+    PULONG TemporaryRoot;
+    PVOID TemporaryRootAllocation;
     PKTHREAD Thread;
     PVOID DpcStack;
     PVOID PanicStack;
@@ -48,17 +48,18 @@ typedef struct DECLSPEC_ALIGN(32) _KI_ARM_STARTUP_BLOCK
     volatile LONG Started;
 } KI_ARM_STARTUP_BLOCK, *PKI_ARM_STARTUP_BLOCK;
 
-C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, TemporaryRoot) == KI_SB_TEMPORARY_ROOT);
-C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, TemporaryRootPhysical) == KI_SB_TEMPORARY_ROOT_PA);
-C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, SystemRoot) == KI_SB_SYSTEM_ROOT);
-C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, Mair0) == KI_SB_MAIR0);
-C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, Mair1) == KI_SB_MAIR1);
+C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, TemporaryTtbr0) == KI_SB_TEMPORARY_TTBR0);
+C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, SystemTtbr0) == KI_SB_SYSTEM_TTBR0);
+C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, Prrr) == KI_SB_PRRR);
+C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, Nmrr) == KI_SB_NMRR);
+C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, Dacr) == KI_SB_DACR);
 C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, Ttbcr) == KI_SB_TTBCR);
 C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, Sctlr) == KI_SB_SCTLR);
 C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, Self) == KI_SB_SELF);
 C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, Continuation) == KI_SB_CONTINUATION);
 C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, Pcr) == KI_SB_PCR);
 C_ASSERT(FIELD_OFFSET(KI_ARM_STARTUP_BLOCK, KernelStack) == KI_SB_KERNEL_STACK);
+C_ASSERT(KI_ARM_SPIN_SLOT_MASK + 1 == KI_ARM_SPIN_STARTUP_BLOCKS);
 C_ASSERT(sizeof(KI_ARM_STARTUP_BLOCK) <= PAGE_SIZE);
 
 static KSPIN_LOCK KiArmGenericCallLock;
@@ -96,36 +97,6 @@ KiArmActiveSet(VOID)
 }
 
 static
-ULONG
-KiArmNormalMemoryAttribute(
-    _In_ ULONG Mair0,
-    _In_ ULONG Mair1)
-{
-    ULONGLONG Mair = ((ULONGLONG)Mair1 << 32) | Mair0;
-    ULONG Index;
-
-    /* Normal memory, inner and outer write-back read/write-allocate (ARM ARM B4.1.104). */
-    for (Index = 0; Index < 8; Index++)
-    {
-        if (((Mair >> (Index * 8)) & 0xFF) == 0xFF)
-            return Index;
-    }
-    return MAXULONG;
-}
-
-static
-PULONGLONG
-KiArmMapSystemRoot(
-    _In_ ULONGLONG RootPhysical)
-{
-    ULONGLONG Kseg0Base = KeLoaderBlock->u.Arm.Kseg0PhysicalBase;
-
-    if ((RootPhysical < Kseg0Base) || (RootPhysical >= Kseg0Base + ARM_LOADER_KSEG0_SIZE))
-        return NULL;
-    return (PULONGLONG)(ULONG_PTR)(RootPhysical - Kseg0Base + ARM_LOADER_KSEG0_BASE);
-}
-
-static
 VOID
 KiArmCleanToPointOfCoherency(
     _In_ PVOID Address,
@@ -148,29 +119,55 @@ KiArmPrepareStartupBlock(
     _Inout_ PKI_ARM_STARTUP_BLOCK Block,
     _In_ ULONG_PTR TrampolinePhysical)
 {
-    PULONGLONG SystemRoot;
-    ULONG Attribute, Index, Identity;
+    ULONG_PTR DirectoryTableBase = KiInitialProcess.Pcb.DirectoryTableBase;
+    ULONG_PTR TrampolineVirtual = (ULONG_PTR)KiArmSecondaryTrampoline & ~1UL;
+    PHYSICAL_ADDRESS RootPhysical, Highest;
+    ULONG Index, Identity, Alias;
 
-    Block->Mair0 = KiArmReadCp15(10, 0, 2, 0);
-    Block->Mair1 = KiArmReadCp15(10, 0, 2, 1);
+    Block->Prrr = KiArmReadCp15(10, 0, 2, 0);
+    Block->Nmrr = KiArmReadCp15(10, 0, 2, 1);
+    Block->Dacr = KiArmReadCp15(3, 0, 0, 0);
     Block->Ttbcr = KiArmReadCp15(2, 0, 0, 2);
     Block->Sctlr = KiArmReadCp15(1, 0, 0, 0);
-    Block->SystemRoot = (ULONGLONG)KiInitialProcess.Pcb.DirectoryTableBase;
+    ASSERT((Block->Prrr & ARM_LOADER_PRRR_FIXED_MASK) == (ARM_LOADER_PRRR & ARM_LOADER_PRRR_FIXED_MASK));
+    ASSERT((Block->Nmrr & ARM_LOADER_NMRR_FIXED_MASK) == (ARM_LOADER_NMRR & ARM_LOADER_NMRR_FIXED_MASK));
+    ASSERT(Block->Dacr == ARM_LOADER_DACR);
+    ASSERT(Block->Ttbcr == 0);
+    ASSERT((DirectoryTableBase & (KI_ARM_ROOT_BYTES - 1)) == 0);
+    Block->SystemTtbr0 = (ULONG)DirectoryTableBase | ARM_LOADER_TTBR_ATTRIBUTES;
 
-    Attribute = KiArmNormalMemoryAttribute(Block->Mair0, Block->Mair1);
-    Identity = (ULONG)(TrampolinePhysical >> 30);
-    SystemRoot = KiArmMapSystemRoot(Block->SystemRoot & KI_ARM_TTBR_ROOT_MASK);
-    if ((Attribute == MAXULONG) || (Identity >= KI_ARM_ROOT_KERNEL_INDEX) || !SystemRoot)
+    Identity = (ULONG)(TrampolinePhysical >> KI_ARM_SECTION_SHIFT);
+    Alias = (ULONG)(TrampolineVirtual >> KI_ARM_SECTION_SHIFT);
+    if ((Identity + 1 >= KI_ARM_ROOT_ENTRIES) || (Alias + 1 >= KI_ARM_ROOT_ENTRIES) ||
+        (((TrampolineVirtual ^ TrampolinePhysical) & ((1UL << KI_ARM_SECTION_SHIFT) - 1)) != 0) ||
+        ((Alias + 1 >= Identity) && (Alias <= Identity + 1) && (Alias != Identity)))
+    {
         return FALSE;
+    }
 
-    /* The kernel half is the system root's; the trampoline's gigabyte maps to itself. */
-    RtlZeroMemory(Block->TemporaryRoot, sizeof(Block->TemporaryRoot));
-    for (Index = KI_ARM_ROOT_KERNEL_INDEX; Index < KI_ARM_ROOT_ENTRIES; Index++)
-        Block->TemporaryRoot[Index] = SystemRoot[Index];
-    Block->TemporaryRoot[Identity] = ((ULONGLONG)TrampolinePhysical & KI_ARM_BLOCK_1GB_MASK) |
-                                     KI_ARM_BLOCK_AF | KI_ARM_BLOCK_SH_INNER |
-                                     KI_ARM_BLOCK_ATTR(Attribute) | KI_ARM_BLOCK_VALID;
-    Block->TemporaryRootPhysical = (ULONGLONG)MmGetPhysicalAddress(Block->TemporaryRoot).QuadPart;
+    Highest.QuadPart = MAXULONG;
+    Block->TemporaryRootAllocation = MmAllocateContiguousMemory(2 * KI_ARM_ROOT_BYTES - PAGE_SIZE, Highest);
+    if (!Block->TemporaryRootAllocation)
+        return FALSE;
+    RootPhysical = MmGetPhysicalAddress(Block->TemporaryRootAllocation);
+    ASSERT(RootPhysical.HighPart == 0);
+    Block->TemporaryRoot = (PULONG)((PUCHAR)Block->TemporaryRootAllocation +
+                                    (ROUND_UP(RootPhysical.LowPart, KI_ARM_ROOT_BYTES) - RootPhysical.LowPart));
+
+    /* Only the trampoline's two megabytes, at their physical address and at their kernel address. */
+    RtlZeroMemory(Block->TemporaryRoot, KI_ARM_ROOT_BYTES);
+    for (Index = 0; Index <= 1; Index++)
+    {
+        Block->TemporaryRoot[Identity + Index] = ((Identity + Index) << KI_ARM_SECTION_SHIFT) | KI_ARM_SECTION_S |
+                                                 KI_ARM_SECTION_AF | KI_ARM_SECTION;
+        ASSERT(Block->TemporaryRoot[Alias + Index] == 0 ||
+               Block->TemporaryRoot[Alias + Index] == Block->TemporaryRoot[Identity + Index]);
+        Block->TemporaryRoot[Alias + Index] = Block->TemporaryRoot[Identity + Index];
+    }
+    RootPhysical = MmGetPhysicalAddress(Block->TemporaryRoot);
+    ASSERT((RootPhysical.LowPart & (KI_ARM_ROOT_BYTES - 1)) == 0);
+    Block->TemporaryTtbr0 = RootPhysical.LowPart | ARM_LOADER_TTBR_ATTRIBUTES;
+    KiArmCleanToPointOfCoherency(Block->TemporaryRoot, KI_ARM_ROOT_BYTES);
     Block->Self = (ULONG)(ULONG_PTR)Block;
     Block->Continuation = (ULONG)(ULONG_PTR)KiArmSecondaryEntry;
     ASSERT(Block->Continuation & 1);
@@ -190,6 +187,8 @@ KiArmFreeStartupResources(
         MmDeleteKernelStack((PVOID)(ULONG_PTR)Block->KernelStack, FALSE);
     if (Block->Thread)
         ExFreePoolWithTag(Block->Thread, KI_ARM_STARTUP_TAG);
+    if (Block->TemporaryRootAllocation)
+        MmFreeContiguousMemory(Block->TemporaryRootAllocation);
     if (Block->Pcr)
         ExFreePoolWithTag((PVOID)(ULONG_PTR)Block->Pcr, KI_ARM_STARTUP_TAG);
     ExFreePoolWithTag(Block, KI_ARM_STARTUP_TAG);

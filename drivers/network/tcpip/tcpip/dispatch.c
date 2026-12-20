@@ -16,6 +16,7 @@
 #include <pseh/pseh2.h>
 #include <tcpip_undoc.h>
 #include <libernt/drivers/qosmark.h>
+#include <libernt/drivers/udprecv.h>
 
 C_ASSERT(TCP_SOCKET_QOS_DSCP == AO_OPTION_QOS_DSCP);
 
@@ -431,6 +432,7 @@ NTSTATUS DispTdiAssociateAddress(
   if (AddrFile->Connection == NULL)
   {
       AddrFile->Connection = Connection;
+      WriteULongRelease(&Connection->InitialRto, AddrFile->InitialRto);
 
       if (AddrFile->PendingKeepAliveSet)
           TCPSetKeepAlive(Connection, AddrFile->PendingKeepAlive);
@@ -701,6 +703,7 @@ NTSTATUS DispTdiListen(
           ReferenceObject(Connection->AddressFile);
 	  Connection->AddressFile->Listener->AddressFile =
 	      Connection->AddressFile;
+          WriteULongRelease(&Connection->AddressFile->Listener->InitialRto, Connection->AddressFile->InitialRto);
 	  NewListener = TRUE;
       }
   }
@@ -1786,7 +1789,7 @@ NTSTATUS DispTdiSetInformationEx(
     Request.RequestContext      = NULL;
 
     if (Irp->RequestorMode != KernelMode && Info->ID.toi_class == INFO_CLASS_PROTOCOL &&
-        Info->ID.toi_id == AO_OPTION_QOS_DSCP &&
+        (Info->ID.toi_id == AO_OPTION_QOS_DSCP || Info->ID.toi_id == AO_OPTION_UDP_RECEIVE_WINDOW) &&
         (Info->ID.toi_type == INFO_TYPE_ADDRESS_OBJECT || Info->ID.toi_type == INFO_TYPE_CONNECTION))
     {
         return STATUS_ACCESS_DENIED;
@@ -2092,7 +2095,7 @@ NTSTATUS DispTdiQueryIpHwAddress( PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STA
         }
 
         if (!(NCE->State & NUD_INCOMPLETE)) {
-            PVOID LinkAddress = ExAllocatePoolWithTag(PagedPool, NCE->LinkAddressLength, QUERY_CONTEXT_TAG);
+            PVOID LinkAddress = ExAllocatePoolWithTag(NonPagedPool, NCE->LinkAddressLength, QUERY_CONTEXT_TAG);
             if (LinkAddress == NULL) {
                 NBDereferenceNeighbor(NCE);
                 NCE = NULL;

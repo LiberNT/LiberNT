@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/etw.h>
 #include <libernt/smpdbg.h>
 #include "keprivate.h"
 #define NDEBUG
@@ -219,7 +220,7 @@ KiDpcThreadRoutine(
 
     for (;;)
     {
-        KeWaitForSingleObject(&Prcb->DpcEvent,
+        KeWaitForSingleObject(&Prcb->DpcGate,
                               WrDispatchInt,
                               KernelMode,
                               FALSE,
@@ -243,7 +244,11 @@ KiDpcThreadRoutine(
                     break;
 
                 /* A threaded DPC runs where it may block, unlike an ordinary one */
+                ETWP_KERNEL_TIMING Timing;
+                BOOLEAN Trace = ReadAcquire(&EtwpKernelLoggerId) && EtwpBeginKernelEvent(&Timing);
                 Routine(Dpc, DeferredContext, SystemArgument1, SystemArgument2);
+                if (Trace)
+                    EtwpEndDpc(&Timing, 66, Routine);
             }
 
             /*
@@ -279,7 +284,7 @@ KiDpcThreadWakeRoutine(
 
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
-    KeSetEvent(&Prcb->DpcEvent, 0, FALSE);
+    KeSetEvent(&Prcb->DpcGate, 0, FALSE);
 }
 
 /* Says whether a thread is the one working through this processor's threaded DPCs right now */
@@ -763,7 +768,11 @@ KiRetireDpcList(
          */
         KiPrcbDpcTimeCount(Prcb) = 0;
 
+        ETWP_KERNEL_TIMING Timing;
+        BOOLEAN Trace = ReadAcquire(&EtwpKernelLoggerId) && EtwpBeginKernelEvent(&Timing);
         Routine(Dpc, Context, SystemArgument1, SystemArgument2);
+        if (Trace)
+            EtwpEndDpc(&Timing, 68, Routine);
 
         if (KeGetCurrentIrql() != DISPATCH_LEVEL)
         {
@@ -788,6 +797,12 @@ KiRetireDpcList(
                             Prcb->DpcRequestRate) / 2;
     Prcb->DpcLastCount = DpcData->DpcCount;
 
+    /* A DPC queued after the last look at the queue but before the pass went inactive requested no interrupt: request it now */
+    if (DpcData->DpcQueueDepth != 0)
+    {
+        KiSetDpcInterruptRequested(Prcb);
+        HalRequestSoftwareInterrupt(DISPATCH_LEVEL);
+    }
 }
 
 /*

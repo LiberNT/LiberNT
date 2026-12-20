@@ -233,6 +233,16 @@ MiControlImageRead(
     return Status;
 }
 
+PVOID
+MiKmSegmentFile(
+    _In_ PMI_SEGMENT Segment)
+{
+    if (Segment->FileOps.Read != MiControlRead && Segment->FileOps.Read != MiControlImageRead)
+        return NULL;
+    ASSERT(Segment->FileContext != NULL);
+    return ((PMI_CONTROL_AREA)Segment->FileContext)->FileObject;
+}
+
 /* Called only by the modified page writer threads, which run with no top-level
  * IRP of their own. */
 static
@@ -310,6 +320,20 @@ static MI_FILE_OPS MiControlFileOps =
     .AcquireForFlush = MiControlAcquireForFlush,
     .ReleaseForFlush = MiControlReleaseForFlush
 };
+static
+PMI_SEGMENT
+MiControlReferenceData(
+    _In_opt_ PVOID Context)
+{
+    PMI_CONTROL_AREA Control = Context;
+    PMI_CONTROL_AREA Data;
+
+    ASSERT(Control->Image);
+    ASSERT(Control->FileObject->SectionObjectPointer != NULL);
+    Data = MiReferenceDataControlArea(Control->FileObject->SectionObjectPointer);
+    return (Data != NULL) ? Data->Segment : NULL;
+}
+
 static MI_FILE_OPS MiControlImageOps =
 {
     .Read = MiControlImageRead,
@@ -321,7 +345,8 @@ static MI_FILE_OPS MiControlImageOps =
     .AcquireForModWrite = MiControlAcquireForModWrite,
     .ReleaseForModWrite = MiControlReleaseForModWrite,
     .AcquireForFlush = MiControlAcquireForFlush,
-    .ReleaseForFlush = MiControlReleaseForFlush
+    .ReleaseForFlush = MiControlReleaseForFlush,
+    .ReferenceData = MiControlReferenceData
 };
 static MI_FILE_OPS MiControlAnonymousOps = { .Release = MiControlRelease };
 
@@ -580,47 +605,6 @@ MiReadImageClrFlags(
 }
 
 static
-NTSTATUS
-MiImageRelocationBytes(
-    _Inout_ PMI_CONTROL_AREA Control,
-    _Inout_ PUCHAR *Pages,
-    _In_ ULONG64 Address,
-    _Inout_updates_bytes_(Length) PVOID Buffer,
-    _In_ ULONG Length,
-    _In_ BOOLEAN Write)
-{
-    ULONG Done = 0;
-
-    if (Address > Control->ImageSize || Length > Control->ImageSize - Address)
-        return STATUS_INVALID_IMAGE_FORMAT;
-
-    while (Done < Length)
-    {
-        ULONG Page = (ULONG)((Address + Done) >> PAGE_SHIFT);
-        ULONG Offset = (ULONG)((Address + Done) & (PAGE_SIZE - 1));
-        ULONG Bytes = min(Length - Done, PAGE_SIZE - Offset);
-        NTSTATUS Status;
-
-        if (Pages[Page] == NULL)
-        {
-            Pages[Page] = ExAllocatePoolWithTag(PagedPool, PAGE_SIZE, 'rImM');
-            if (Pages[Page] == NULL)
-                return STATUS_INSUFFICIENT_RESOURCES;
-            (VOID)MiSegmentFaultIn(Control->Segment, Page, MI_MAX_FILE_IO_PAGES - 1);
-            Status = MiReadImageSegment(Control->Segment, (ULONG64)Page << PAGE_SHIFT, Pages[Page], PAGE_SIZE);
-            if (!NT_SUCCESS(Status))
-                return Status;
-        }
-        if (Write)
-            RtlCopyMemory(Pages[Page] + Offset, (PUCHAR)Buffer + Done, Bytes);
-        else
-            RtlCopyMemory((PUCHAR)Buffer + Done, Pages[Page] + Offset, Bytes);
-        Done += Bytes;
-    }
-    return STATUS_SUCCESS;
-}
-
-static
 PMI_IMAGE_WINDOW
 MiImageWindowFor(
     _In_ ULONG64 Lowest,
@@ -649,47 +633,33 @@ MiImageWindowFor(
     return Window;
 }
 
-/* A MOVW/MOVT pair (PE/COFF IMAGE_REL_BASED_ARM_MOV32, IMAGE_REL_BASED_THUMB_MOV32) moved by Delta. */
+C_ASSERT(MI_FIXUP_ABSOLUTE == IMAGE_REL_BASED_ABSOLUTE);
+C_ASSERT(MI_FIXUP_HIGH == IMAGE_REL_BASED_HIGH);
+C_ASSERT(MI_FIXUP_LOW == IMAGE_REL_BASED_LOW);
+C_ASSERT(MI_FIXUP_HIGHLOW == IMAGE_REL_BASED_HIGHLOW);
+C_ASSERT(MI_FIXUP_HIGHADJ == IMAGE_REL_BASED_HIGHADJ);
+C_ASSERT(MI_FIXUP_THUMB_MOV32 == IMAGE_REL_BASED_THUMB_MOV32);
+C_ASSERT(MI_FIXUP_DIR64 == IMAGE_REL_BASED_DIR64);
+
 static
-BOOLEAN
-MiRelocateArmMov32(
-    _In_ BOOLEAN Thumb,
-    _Inout_ PULONGLONG Pair,
-    _In_ ULONG Delta)
+ULONG
+MiImageFixupTypes(
+    _In_ USHORT Machine)
 {
-    ULONG Movw = (ULONG)*Pair;
-    ULONG Movt = (ULONG)(*Pair >> 32);
-    ULONG Low, High, Value;
+    ULONG Types = (1 << MI_FIXUP_ABSOLUTE) | (1 << MI_FIXUP_HIGHLOW) | (1 << MI_FIXUP_DIR64);
 
-    if (Thumb)
+    switch (Machine)
     {
-        if (((Movw & 0xFBF0) != 0xF240) || ((Movt & 0xFBF0) != 0xF2C0))
-            return FALSE;
-        Low = ((Movw & 0xF) << 12) | (((Movw >> 10) & 1) << 11) | (((Movw >> 28) & 7) << 8) | ((Movw >> 16) & 0xFF);
-        High = ((Movt & 0xF) << 12) | (((Movt >> 10) & 1) << 11) | (((Movt >> 28) & 7) << 8) | ((Movt >> 16) & 0xFF);
-        Value = ((High << 16) | Low) + Delta;
-        Low = Value & 0xFFFF;
-        High = Value >> 16;
-        Movw = (Movw & ~0x70FF040FUL) | ((Low >> 12) & 0xF) | (((Low >> 11) & 1) << 10) |
-               (((Low >> 8) & 7) << 28) | ((Low & 0xFF) << 16);
-        Movt = (Movt & ~0x70FF040FUL) | ((High >> 12) & 0xF) | (((High >> 11) & 1) << 10) |
-               (((High >> 8) & 7) << 28) | ((High & 0xFF) << 16);
+        case IMAGE_FILE_MACHINE_ARM64:
+        case IMAGE_FILE_MACHINE_AMD64:
+        case IMAGE_FILE_MACHINE_I386:
+        case IMAGE_FILE_MACHINE_ARMNT:
+            return Types | (1 << MI_FIXUP_THUMB_MOV32);
+        case IMAGE_FILE_MACHINE_POWERPC:
+            return Types | (1 << MI_FIXUP_HIGH) | (1 << MI_FIXUP_LOW) | (1 << MI_FIXUP_HIGHADJ);
+        default:
+            return Types;
     }
-    else
-    {
-        if (((Movw & 0x0FF00000) != 0x03000000) || ((Movt & 0x0FF00000) != 0x03400000))
-            return FALSE;
-        Low = ((Movw >> 4) & 0xF000) | (Movw & 0xFFF);
-        High = ((Movt >> 4) & 0xF000) | (Movt & 0xFFF);
-        Value = ((High << 16) | Low) + Delta;
-        Low = Value & 0xFFFF;
-        High = Value >> 16;
-        Movw = (Movw & ~0x000F0FFFUL) | ((Low & 0xF000) << 4) | (Low & 0xFFF);
-        Movt = (Movt & ~0x000F0FFFUL) | ((High & 0xF000) << 4) | (High & 0xFFF);
-    }
-
-    *Pair = ((ULONGLONG)Movt << 32) | Movw;
-    return TRUE;
 }
 
 static
@@ -700,7 +670,6 @@ MiRelocateImageControlArea(
     _In_opt_ PIMAGE_DATA_DIRECTORY Directory)
 {
     PSECTION_IMAGE_INFORMATION Information = &Control->ImageInformation;
-    ULONG PageCount = (ULONG)(Control->ImageSize >> PAGE_SHIFT);
     ULONG64 OldBase = (ULONG64)(ULONG_PTR)Control->BasedAddress;
     ULONG64 WindowSize = Control->ImageSize + (Control->CfgScp ? PAGE_SIZE : 0);
     ULONG64 Highest = (ULONG64)(ULONG_PTR)MM_HIGHEST_VAD_ADDRESS;
@@ -712,13 +681,11 @@ MiRelocateImageControlArea(
     BOOLEAN Reserved = FALSE;
     BOOLEAN Applied = FALSE;
     LONG Bias, Previous;
-    ULONG Seed, Page, Position = 0;
-    PUCHAR Relocations = NULL;
-    PUCHAR *Pages = NULL;
-    ULONG Length = Directory ? Directory->Size : 0;
+    ULONG Seed;
+    PMI_IMAGE_FIXUPS Fixups;
     BOOLEAN Invalid = FALSE;
     BOOLEAN Unsupported = FALSE;
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS Status;
 
     if (!Information->ImageDynamicallyRelocated)
         return STATUS_SUCCESS;
@@ -775,140 +742,21 @@ MiRelocateImageControlArea(
         Reserved = MiImageWindowReserve(Window, WindowSize, (Base - Lowest) / MI_ALLOCATION_GRANULARITY, &Base);
     Delta = Base - OldBase;
 
-    if (Length != 0)
+    Status = MiCreateImageFixups(Control->Segment, Directory ? Directory->VirtualAddress : 0,
+                                 Directory ? Directory->Size : 0,
+                                 MiImageFixupTypes(Information->Machine), &Fixups);
+    Invalid = (BOOLEAN)(Status == STATUS_INVALID_IMAGE_FORMAT || Status == STATUS_ACCESS_VIOLATION);
+    Unsupported = (BOOLEAN)(Status == STATUS_NOT_SUPPORTED);
+    if (NT_SUCCESS(Status))
     {
-        if (Directory->VirtualAddress > Control->ImageSize || Length > Control->ImageSize - Directory->VirtualAddress)
-        {
-            Invalid = TRUE;
-            goto Done;
-        }
-        Relocations = ExAllocatePoolWithTag(PagedPool, Length, 'rImM');
-        if (Relocations == NULL)
-        {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            goto Done;
-        }
-        Status = MiReadImageSegment(Control->Segment, Directory->VirtualAddress, Relocations, Length);
+        Status = MiRelocateImageSegment(Control->Segment, Fixups, Delta, Base,
+                                        HeaderOffset + (Control->Image64
+                                            ? FIELD_OFFSET(IMAGE_NT_HEADERS64, OptionalHeader.ImageBase)
+                                            : FIELD_OFFSET(IMAGE_NT_HEADERS32, OptionalHeader.ImageBase)),
+                                        Control->Image64 ? sizeof(ULONGLONG) : sizeof(ULONG));
         if (!NT_SUCCESS(Status))
-        {
-            Invalid = (BOOLEAN)(Status == STATUS_INVALID_PARAMETER || Status == STATUS_ACCESS_VIOLATION);
-            goto Done;
-        }
+            MiDeleteImageFixups(Fixups);
     }
-
-    Pages = ExAllocatePoolWithTag(PagedPool, (SIZE_T)PageCount * sizeof(*Pages), 'rImM');
-    if (Pages == NULL)
-    {
-        Status = STATUS_INSUFFICIENT_RESOURCES;
-        goto Done;
-    }
-    RtlZeroMemory(Pages, (SIZE_T)PageCount * sizeof(*Pages));
-
-    while (Position < Length)
-    {
-        IMAGE_BASE_RELOCATION Block;
-        ULONG EntryPosition;
-
-        if (Length - Position < sizeof(Block))
-        {
-            Invalid = TRUE;
-            goto Done;
-        }
-        RtlCopyMemory(&Block, Relocations + Position, sizeof(Block));
-        if (Block.SizeOfBlock < sizeof(Block) || Block.SizeOfBlock > Length - Position ||
-            (Block.SizeOfBlock & (sizeof(USHORT) - 1)) || Block.VirtualAddress >= Control->ImageSize)
-        {
-            Invalid = TRUE;
-            goto Done;
-        }
-        EntryPosition = sizeof(Block);
-        while (EntryPosition < Block.SizeOfBlock)
-        {
-            USHORT Entry;
-            USHORT Type;
-            SHORT Adjustment = 0;
-            ULONG Bytes;
-            ULONG64 Address;
-            ULONGLONG Value = 0;
-
-            RtlCopyMemory(&Entry, Relocations + Position + EntryPosition, sizeof(Entry));
-            EntryPosition += sizeof(Entry);
-            Type = Entry >> 12;
-            Address = (ULONG64)Block.VirtualAddress + (Entry & 0xFFF);
-            switch (Type)
-            {
-                case IMAGE_REL_BASED_ABSOLUTE:
-                    continue;
-                case IMAGE_REL_BASED_HIGH:
-                case IMAGE_REL_BASED_LOW:
-                    Bytes = sizeof(USHORT);
-                    break;
-                case IMAGE_REL_BASED_HIGHADJ:
-                    if (Block.SizeOfBlock - EntryPosition < sizeof(Adjustment))
-                    {
-                        Invalid = TRUE;
-                        goto Done;
-                    }
-                    RtlCopyMemory(&Adjustment, Relocations + Position + EntryPosition, sizeof(Adjustment));
-                    EntryPosition += sizeof(Adjustment);
-                    Bytes = sizeof(USHORT);
-                    break;
-                case IMAGE_REL_BASED_HIGHLOW:
-                    Bytes = sizeof(ULONG);
-                    break;
-                case IMAGE_REL_BASED_DIR64:
-                    Bytes = sizeof(ULONGLONG);
-                    break;
-                case IMAGE_REL_BASED_ARM_MOV32:
-                case IMAGE_REL_BASED_THUMB_MOV32:
-                    if (Information->Machine != IMAGE_FILE_MACHINE_ARMNT)
-                    {
-                        Unsupported = TRUE;
-                        goto Done;
-                    }
-                    Bytes = 2 * sizeof(ULONG);
-                    break;
-                default:
-                    Unsupported = TRUE;
-                    goto Done;
-            }
-            Status = MiImageRelocationBytes(Control, Pages, Address, &Value, Bytes, FALSE);
-            if (!NT_SUCCESS(Status))
-            {
-                Invalid = (BOOLEAN)(Status == STATUS_INVALID_IMAGE_FORMAT || Status == STATUS_ACCESS_VIOLATION);
-                goto Done;
-            }
-            if (Type == IMAGE_REL_BASED_ARM_MOV32 || Type == IMAGE_REL_BASED_THUMB_MOV32)
-            {
-                if (!MiRelocateArmMov32(Type == IMAGE_REL_BASED_THUMB_MOV32, &Value, (ULONG)Delta))
-                {
-                    Invalid = TRUE;
-                    goto Done;
-                }
-            }
-            else if (Type == IMAGE_REL_BASED_HIGH)
-                Value = ((Value << 16) + Delta) >> 16;
-            else if (Type == IMAGE_REL_BASED_LOW)
-                Value += (USHORT)Delta;
-            else if (Type == IMAGE_REL_BASED_HIGHADJ)
-                Value = ((Value << 16) + (LONGLONG)Adjustment + Delta + 0x8000) >> 16;
-            else
-                Value += Delta;
-            Status = MiImageRelocationBytes(Control, Pages, Address, &Value, Bytes, TRUE);
-            if (!NT_SUCCESS(Status))
-                goto Done;
-        }
-        Position += Block.SizeOfBlock;
-    }
-
-    Status = MiImageRelocationBytes(Control, Pages,
-                                     HeaderOffset + (Control->Image64
-                                         ? FIELD_OFFSET(IMAGE_NT_HEADERS64, OptionalHeader.ImageBase)
-                                         : FIELD_OFFSET(IMAGE_NT_HEADERS32, OptionalHeader.ImageBase)),
-                                     &Base, Control->Image64 ? sizeof(ULONGLONG) : sizeof(ULONG), TRUE);
-    if (!NT_SUCCESS(Status))
-        goto Done;
-    Status = MiReplaceImagePages(Control->Segment, Pages, PageCount);
     if (NT_SUCCESS(Status))
     {
         Control->BasedAddress = (PVOID)(ULONG_PTR)Base;
@@ -916,7 +764,6 @@ MiRelocateImageControlArea(
         Applied = TRUE;
     }
 
-Done:
     if (Reserved && Applied)
     {
         Control->ImageWindow = Window;
@@ -927,20 +774,12 @@ Done:
     {
         MiImageWindowRelease(Window, Base, WindowSize);
     }
-    if (Pages != NULL)
-    {
-        for (Page = 0; Page < PageCount; Page++)
-            if (Pages[Page] != NULL)
-                ExFreePoolWithTag(Pages[Page], 'rImM');
-        ExFreePoolWithTag(Pages, 'rImM');
-    }
-    if (Relocations != NULL)
-        ExFreePoolWithTag(Relocations, 'rImM');
     if (Invalid || Unsupported)
     {
         Information->ImageDynamicallyRelocated = FALSE;
-        Status = (Invalid && Information->Machine == IMAGE_FILE_MACHINE_ARM64)
-            ? STATUS_INVALID_IMAGE_FORMAT : STATUS_SUCCESS;
+        if (Unsupported ||
+            (Information->Machine != IMAGE_FILE_MACHINE_ARM64 && Information->Machine != IMAGE_FILE_MACHINE_ARMNT))
+            Status = STATUS_SUCCESS;
     }
     return Status;
 }
@@ -1221,9 +1060,11 @@ MiCaptureImageGuardTargets(PMI_CONTROL_AREA Control, const IMAGE_DATA_DIRECTORY 
         return Status;
     if (Config.Size < Bytes || !(Config.GuardFlags & IMAGE_GUARD_CF_INSTRUMENTED))
         return STATUS_SUCCESS;
+    Count = Config.GuardCFFunctionCount;
+    if (!Count && !(Config.GuardFlags & IMAGE_GUARD_CF_FUNCTION_TABLE_PRESENT))
+        return STATUS_SUCCESS;
     Segment->CfgInstrumented = TRUE;
     Segment->CfgExportSuppression = (BOOLEAN)((Config.GuardFlags & IMAGE_GUARD_CF_ENABLE_EXPORT_SUPPRESSION) != 0);
-    Count = Config.GuardCFFunctionCount;
     if (!Count)
         return STATUS_SUCCESS;
     if (!(Config.GuardFlags & IMAGE_GUARD_CF_FUNCTION_TABLE_PRESENT) || Config.GuardCFFunctionTable < Preferred)
@@ -1289,7 +1130,8 @@ static
 NTSTATUS
 MiBuildImageControlArea(
     _Inout_ PMI_CONTROL_AREA Control,
-    _In_ ULONG64 FileSize)
+    _In_ ULONG64 FileSize,
+    _In_ BOOLEAN Writers)
 {
     PIMAGE_DATA_DIRECTORY DataDirectory = NULL;
     PIMAGE_DATA_DIRECTORY ClrDirectory = NULL;
@@ -1324,7 +1166,7 @@ MiBuildImageControlArea(
     if (Data != NULL)
     {
         HeaderFromData = MiSegmentCopyResident(Data->Segment, Buffer, HeaderBytes);
-        MiDereferenceControlArea(Data);
+        MiSegmentDereferenceCloseLater(Data->Segment);
     }
 
     Status = STATUS_INVALID_IMAGE_FORMAT;
@@ -1617,6 +1459,11 @@ MiBuildImageControlArea(
         if (NT_SUCCESS(Status))
             Status = MiRelocateImageControlArea(Control, DosHeader->e_lfanew,
                                                 HasRelocations ? &DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC] : NULL);
+        if (NT_SUCCESS(Status) && Writers)
+        {
+            Status = MiDetachImageFromFile(Control->Segment);
+            MiSegmentCloseWhenUnused(Control->Segment);
+        }
         if (NT_SUCCESS(Status))
             Control->Segment->FileOps.Release = MiControlRelease;
         else
@@ -1636,9 +1483,11 @@ Done:
 
 static
 NTSTATUS
-MiCreateImageControlArea(
+MiCreateImageControlAreaLocked(
     _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG64 FileSize,
     _In_ BOOLEAN SystemDll,
+    _In_ BOOLEAN Writers,
     _Out_ PMI_CONTROL_AREA *ControlOut)
 {
     PSECTION_OBJECT_POINTERS Pointers = FileObject->SectionObjectPointer;
@@ -1646,31 +1495,10 @@ MiCreateImageControlArea(
     PMI_CONTROL_AREA Control;
     PMI_CONTROL_AREA Existing = NULL;
     PMI_IMAGE_BUILD Build;
-    LARGE_INTEGER FileSize;
     NTSTATUS Status;
 
     *ControlOut = NULL;
-
-    if (Pointers == NULL)
-        return STATUS_INVALID_FILE_FOR_SECTION;
-
     ControlLock = MiControlLockFor(Pointers);
-
-    Status = FsRtlGetFileSize(FileObject, &FileSize);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    if (FileSize.QuadPart == 0)
-        return STATUS_INVALID_FILE_FOR_SECTION;
-
-    if (Pointers->SharedCacheMap != NULL || Pointers->DataSectionObject != NULL)
-    {
-        IO_STATUS_BLOCK IoStatus;
-
-        CcFlushCache(Pointers, NULL, 0, &IoStatus);
-        if (!NT_SUCCESS(IoStatus.Status))
-            return IoStatus.Status;
-    }
 
     MI_RW_ACQUIRE_EXCLUSIVE(ControlLock);
 
@@ -1717,7 +1545,7 @@ MiCreateImageControlArea(
     Control = MiAllocateControlArea(FileObject, TRUE);
     if (Control != NULL)
         Control->CfgScp = SystemDll;
-    Status = (Control != NULL) ? MiBuildImageControlArea(Control, (ULONG64)FileSize.QuadPart)
+    Status = (Control != NULL) ? MiBuildImageControlArea(Control, FileSize, Writers)
                                : STATUS_INSUFFICIENT_RESOURCES;
 
     MI_RW_ACQUIRE_EXCLUSIVE(ControlLock);
@@ -1759,9 +1587,83 @@ MiCreateImageControlArea(
 }
 
 static
+BOOLEAN
+MiFileHasWritableSections(
+    _In_ PSECTION_OBJECT_POINTERS Pointers)
+{
+    PMI_CONTROL_AREA Data = MiReferenceDataControlArea(Pointers);
+    BOOLEAN Writable;
+
+    if (Data == NULL)
+        return FALSE;
+
+    Writable = (BOOLEAN)(MI_ATOMIC_READ32(&Data->Segment->WritableSections) != 0 ||
+                         MI_ATOMIC_READ32(&Data->Segment->WritableUserViews) != 0);
+    MiSegmentDereferenceCloseLater(Data->Segment);
+    return Writable;
+}
+
+static
+NTSTATUS
+MiCreateImageControlArea(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG SectionPageProtection,
+    _In_ BOOLEAN SystemDll,
+    _Out_ PMI_CONTROL_AREA *ControlOut)
+{
+    PSECTION_OBJECT_POINTERS Pointers = FileObject->SectionObjectPointer;
+    PMI_RWLOCK ControlLock;
+    LARGE_INTEGER FileSize;
+    BOOLEAN Writers;
+    NTSTATUS Status;
+
+    *ControlOut = NULL;
+
+    if (Pointers == NULL)
+        return STATUS_INVALID_FILE_FOR_SECTION;
+
+    ControlLock = MiControlLockFor(Pointers);
+    MI_RW_ACQUIRE_SHARED(ControlLock);
+    MiLookupControlArea(Pointers, TRUE, ControlOut);
+    MI_RW_RELEASE_SHARED(ControlLock);
+    if (*ControlOut != NULL)
+        return STATUS_SUCCESS;
+
+    Status = FsRtlGetFileSize(FileObject, &FileSize);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (FileSize.QuadPart == 0)
+        return STATUS_INVALID_FILE_FOR_SECTION;
+
+    if (Pointers->SharedCacheMap != NULL || Pointers->DataSectionObject != NULL)
+    {
+        IO_STATUS_BLOCK IoStatus;
+
+        CcFlushCache(Pointers, NULL, 0, &IoStatus);
+        if (!NT_SUCCESS(IoStatus.Status))
+            return IoStatus.Status;
+    }
+
+    /* File system locks order before the control area lock and the segment locks. */
+    Status = FsRtlAcquireToCreateMappedSection(FileObject, SectionPageProtection);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    /* TODO: NFS does not report the writers of a file; there only this file object counts */
+    Writers = (BOOLEAN)(Status == STATUS_FILE_LOCKED_WITH_WRITERS ||
+                        (Status != STATUS_FILE_LOCKED_WITH_ONLY_READERS && FileObject->WriteAccess) ||
+                        MiFileHasWritableSections(Pointers));
+    Status = MiCreateImageControlAreaLocked(FileObject, (ULONG64)FileSize.QuadPart, SystemDll, Writers, ControlOut);
+    FsRtlReleaseFile(FileObject);
+    return Status;
+}
+
+static
 NTSTATUS
 MiCreateImageControlAreaWaiting(
     _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG SectionPageProtection,
     _In_ BOOLEAN SystemDll,
     _Out_ PMI_CONTROL_AREA *ControlOut)
 {
@@ -1772,7 +1674,7 @@ MiCreateImageControlAreaWaiting(
 
     do
     {
-        Status = MiCreateImageControlArea(FileObject, SystemDll, ControlOut);
+        Status = MiCreateImageControlArea(FileObject, SectionPageProtection, SystemDll, ControlOut);
         ASSERT(NT_SUCCESS(Status) || *ControlOut == NULL);
     } while (Status == STATUS_NO_MEMORY && NT_SUCCESS(MiWaitForMemory(Status, &Attempts)));
 
@@ -1797,7 +1699,11 @@ MiDeleteSection(
     else
     {
         if (!Section->Control->Image && Section->Control->FileObject != NULL && !Section->DataScan)
+        {
             MiAdjustSegmentCount(&Section->Control->Segment->SectionObjects, -1);
+            if (MI_PROT_IS_WRITABLE(Section->Protection))
+                MiAdjustSegmentCount(&Section->Control->Segment->WritableSections, -1);
+        }
         MiDereferenceControlArea(Section->Control);
     }
 }
@@ -1930,6 +1836,7 @@ MiCreateSectionWithMode(
     BOOLEAN FileReferenced = FALSE;
     ULONG64 Size = 0;
     ULONG Protection;
+    ULONG FragmentationPass = 0;
     NTSTATUS Status;
 
     if (!(AllocationAttributes & (SEC_COMMIT | SEC_RESERVE | SEC_IMAGE)))
@@ -2052,8 +1959,8 @@ MiCreateSectionWithMode(
                                       &Control->Segment)
             : MiSegmentCreate(&MiSystem, MiSegmentPageFileBacked, Size, SegmentProtection,
                                &MiControlAnonymousOps, Control, NULL, 0, &Control->Segment);
-        if (Status == STATUS_NO_MEMORY && (AllocationAttributes & SEC_LARGE_PAGES) &&
-            MiRelieveFragmentation(&MiSystem, &MiProcessManager) != 0)
+        while (Status == STATUS_NO_MEMORY && (AllocationAttributes & SEC_LARGE_PAGES) &&
+               MiRelieveFragmentation(&MiSystem, &MiProcessManager, &FragmentationPass))
         {
             Status = MiSegmentCreateLarge(&MiSystem, Size, Protection, &MiControlAnonymousOps, Control,
                                           &Control->Segment);
@@ -2069,10 +1976,12 @@ MiCreateSectionWithMode(
         BOOLEAN SystemDll = (BOOLEAN)(IMAGE_FILE_MACHINE_NATIVE == IMAGE_FILE_MACHINE_AMD64 &&
                                       SectionObject == &PspSystemDllSection);
         /* Include the native system DLL's supplemental page in its ASLR reservation. */
-        Status = MiCreateImageControlAreaWaiting(File, SystemDll, &Control);
+        Status = MiCreateImageControlAreaWaiting(File, SectionPageProtection, SystemDll, &Control);
         if (NT_SUCCESS(Status))
         {
-            Status = MiValidateImageSigningPolicy(File, &Control->SigningState);
+            /* An image section that cannot execute gets no signature check. */
+            if (!(AllocationAttributes & SEC_NOCACHE))
+                Status = MiValidateImageSigningPolicy(File, &Control->SigningState);
             if (!NT_SUCCESS(Status))
                 MiDereferenceControlArea(Control);
             else if (SystemDll)
@@ -2103,7 +2012,7 @@ MiCreateSectionWithMode(
         }
         else if (NT_SUCCESS(Status) && Size > (ULONG64)FileSize.QuadPart)
         {
-            if (!MI_PROT_IS_WRITABLE(Protection) || ((Size - 1) >> PAGE_SHIFT) >= (1ULL << 40))
+            if (!MI_PROT_IS_WRITABLE(Protection) || ((Size - 1) >> PAGE_SHIFT) >= MI_MAXIMUM_SEGMENT_PAGES)
             {
                 Status = STATUS_SECTION_TOO_BIG;
             }
@@ -2148,7 +2057,11 @@ MiCreateSectionWithMode(
     Section->Control = Control;
     Section->DataScan = DataScan;
     if (!Control->Image && Control->FileObject != NULL && !DataScan)
+    {
         MiAdjustSegmentCount(&Control->Segment->SectionObjects, 1);
+        if (MI_PROT_IS_WRITABLE(Protection))
+            MiAdjustSegmentCount(&Control->Segment->WritableSections, 1);
+    }
     Section->SizeOfSection.QuadPart = (LONGLONG)Size;
     Section->InitialProtection = SectionPageProtection;
     Section->Protection = Protection;
@@ -2286,7 +2199,9 @@ MiMapSectionView(
     _Inout_ PSIZE_T ViewSize,
     _In_ ULONG AllocationType,
     _In_ ULONG Win32Protect,
-    _In_ BOOLEAN Inherit)
+    _In_ BOOLEAN Inherit,
+    _In_ ULONG64 LowestAddress,
+    _In_ ULONG64 HighestEndingAddress)
 {
     PMI_CONTROL_AREA Control = Section->Control;
     ULONG64 Offset = (SectionOffset != NULL) ? (ULONG64)SectionOffset->QuadPart : 0;
@@ -2336,6 +2251,9 @@ MiMapSectionView(
 
             Highest = min(Highest, Mask);
         }
+
+        if (HighestEndingAddress != 0)
+            Highest = min(Highest, HighestEndingAddress);
     }
 
     if (Control->Image)
@@ -2407,13 +2325,13 @@ MiMapSectionView(
         ULONG64 TryBase = Base;
         ULONG64 TrySize = Size;
 
-        Status = MiMapViewEx(Space, Control->Segment, &TryBase, Offset, &TrySize,
-                             Protection | ((Win32Protect & PAGE_TARGETS_INVALID) ? MI_PROT_CFG_NO_UPDATE : 0),
-                             (AllocationType & (MEM_TOP_DOWN | MEM_RESERVE | MEM_LARGE_PAGES)) |
-                             ((AllocationType & MEM_REPLACE_PLACEHOLDER) ? MI_MEM_REPLACE_PLACEHOLDER : 0) |
-                             ((AllocationType & MEM_DOS_LIM) ? MI_MEM_PAGE_GRANULAR : 0) |
-                             (NoExecute ? MI_MEM_NO_EXECUTE_IMAGE : 0) | (CfgScp ? MI_MEM_CFG_SCP : 0),
-                             Highest, Control->Image ? 0 : Section->Protection, Inherit);
+        Status = MiMapViewBounded(Space, Control->Segment, &TryBase, Offset, &TrySize,
+                                  Protection | ((Win32Protect & PAGE_TARGETS_INVALID) ? MI_PROT_CFG_NO_UPDATE : 0),
+                                  (AllocationType & (MEM_TOP_DOWN | MEM_RESERVE | MEM_LARGE_PAGES)) |
+                                  ((AllocationType & MEM_REPLACE_PLACEHOLDER) ? MI_MEM_REPLACE_PLACEHOLDER : 0) |
+                                  ((AllocationType & MEM_DOS_LIM) ? MI_MEM_PAGE_GRANULAR : 0) |
+                                  (NoExecute ? MI_MEM_NO_EXECUTE_IMAGE : 0) | (CfgScp ? MI_MEM_CFG_SCP : 0),
+                                  LowestAddress, Highest, Control->Image ? 0 : Section->Protection, Inherit);
 
         if (NT_SUCCESS(Status))
         {
@@ -2453,9 +2371,9 @@ MiMapSectionView(
     return STATUS_SUCCESS;
 }
 
+static
 NTSTATUS
-NTAPI
-MmMapViewOfSection(
+MiMapViewOfSectionInProcess(
     _In_ PVOID SectionObject,
     _In_ PEPROCESS Process,
     _Inout_ PVOID *BaseAddress,
@@ -2465,7 +2383,9 @@ MmMapViewOfSection(
     _Inout_ PSIZE_T ViewSize,
     _In_ SECTION_INHERIT InheritDisposition,
     _In_ ULONG AllocationType,
-    _In_ ULONG Protect)
+    _In_ ULONG Protect,
+    _In_ ULONG64 LowestAddress,
+    _In_ ULONG64 HighestEndingAddress)
 {
     PMI_SECTION_OBJECT Section = SectionObject;
     BOOLEAN Attached = FALSE;
@@ -2495,7 +2415,8 @@ MmMapViewOfSection(
     }
 
     Status = MiMapSectionView(Section, MiSpaceOfProcess(Process), BaseAddress, ZeroBits, SectionOffset, ViewSize,
-                              AllocationType, Protect, (BOOLEAN)(InheritDisposition == ViewShare));
+                              AllocationType, Protect, (BOOLEAN)(InheritDisposition == ViewShare), LowestAddress,
+                              HighestEndingAddress);
 
     if (NT_SUCCESS(Status) && !(AllocationType & MEM_REPLACE_PLACEHOLDER))
     {
@@ -2508,6 +2429,24 @@ MmMapViewOfSection(
         KeUnstackDetachProcess(&ApcState);
 
     return Status;
+}
+
+NTSTATUS
+NTAPI
+MmMapViewOfSection(
+    _In_ PVOID SectionObject,
+    _In_ PEPROCESS Process,
+    _Inout_ PVOID *BaseAddress,
+    _In_ ULONG_PTR ZeroBits,
+    _In_ SIZE_T CommitSize,
+    _Inout_opt_ PLARGE_INTEGER SectionOffset,
+    _Inout_ PSIZE_T ViewSize,
+    _In_ SECTION_INHERIT InheritDisposition,
+    _In_ ULONG AllocationType,
+    _In_ ULONG Protect)
+{
+    return MiMapViewOfSectionInProcess(SectionObject, Process, BaseAddress, ZeroBits, CommitSize, SectionOffset,
+                                       ViewSize, InheritDisposition, AllocationType, Protect, 0, 0);
 }
 
 static
@@ -2564,7 +2503,7 @@ MmMapViewInSystemSpaceEx(
 
     *MappedBase = NULL;
     return MiMapSectionView(Section, &MiSystem.SystemSpace, MappedBase, 0, SectionOffset, ViewSize, 0,
-                            MI_PROT_IS_WRITABLE(Section->Protection) ? PAGE_READWRITE : PAGE_READONLY, FALSE);
+                            MI_PROT_IS_WRITABLE(Section->Protection) ? PAGE_READWRITE : PAGE_READONLY, FALSE, 0, 0);
 }
 
 NTSTATUS
@@ -3022,6 +2961,83 @@ NtCreateSection(
 
 NTSTATUS
 NTAPI
+NtCreateSectionEx(
+    _Out_ PHANDLE SectionHandle,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_opt_ PLARGE_INTEGER MaximumSize,
+    _In_ ULONG SectionPageProtection,
+    _In_ ULONG AllocationAttributes,
+    _In_opt_ HANDLE FileHandle,
+    _Inout_updates_opt_(ExtendedParameterCount) PMEM_EXTENDED_PARAMETER ExtendedParameters,
+    _In_ ULONG ExtendedParameterCount)
+{
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    NTSTATUS Status = STATUS_SUCCESS;
+    MEM_EXTENDED_PARAMETER Parameter;
+    ULONG i;
+
+    PAGED_CODE();
+
+    if (ExtendedParameterCount != 0 && ExtendedParameters == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode && ExtendedParameterCount != 0)
+        {
+            ProbeForRead(ExtendedParameters,
+                         (SIZE_T)ExtendedParameterCount * sizeof(MEM_EXTENDED_PARAMETER),
+                         sizeof(ULONG64));
+        }
+
+        for (i = 0; i < ExtendedParameterCount; i++)
+        {
+            Parameter = ExtendedParameters[i];
+
+            switch (Parameter.Type)
+            {
+                case MemSectionExtendedParameterNumaNode:
+                    /* The node is a preference; it only has to exist */
+                    if (Parameter.ULong >= KeNumberNodes)
+                        Status = STATUS_INVALID_PARAMETER;
+                    break;
+
+                case MemSectionExtendedParameterUserPhysicalFlags:
+                case MemSectionExtendedParameterSigningLevel:
+                    /* TODO: user physical flags and a signing level are not taken */
+                    Status = STATUS_NOT_SUPPORTED;
+                    break;
+
+                default:
+                    Status = STATUS_INVALID_PARAMETER;
+                    break;
+            }
+
+            if (!NT_SUCCESS(Status))
+                break;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    return NtCreateSection(SectionHandle,
+                           DesiredAccess,
+                           ObjectAttributes,
+                           MaximumSize,
+                           SectionPageProtection,
+                           AllocationAttributes,
+                           FileHandle);
+}
+
+NTSTATUS
+NTAPI
 NtOpenSection(
     _Out_ PHANDLE SectionHandle,
     _In_ ACCESS_MASK DesiredAccess,
@@ -3065,9 +3081,9 @@ NtOpenSection(
     return Status;
 }
 
+static
 NTSTATUS
-NTAPI
-NtMapViewOfSection(
+MiMapViewOfSectionNt(
     _In_ HANDLE SectionHandle,
     _In_ HANDLE ProcessHandle,
     _Inout_ PVOID *BaseAddress,
@@ -3077,9 +3093,11 @@ NtMapViewOfSection(
     _Inout_ PSIZE_T ViewSize,
     _In_ SECTION_INHERIT InheritDisposition,
     _In_ ULONG AllocationType,
-    _In_ ULONG Protect)
+    _In_ ULONG Protect,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _In_ ULONG64 LowestAddress,
+    _In_ ULONG64 HighestEndingAddress)
 {
-    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     PMI_SECTION_OBJECT Section;
     LARGE_INTEGER SafeOffset;
     ACCESS_MASK DesiredAccess;
@@ -3207,8 +3225,9 @@ NtMapViewOfSection(
     }
     else
     {
-        Status = MmMapViewOfSection(Section, Process, &SafeBase, ZeroBits, CommitSize, &SafeOffset, &SafeSize,
-                                    InheritDisposition, AllocationType, Protect);
+        Status = MiMapViewOfSectionInProcess(Section, Process, &SafeBase, ZeroBits, CommitSize, &SafeOffset, &SafeSize,
+                                             InheritDisposition, AllocationType, Protect, LowestAddress,
+                                             HighestEndingAddress);
         if (RundownAcquired)
             ExReleaseRundownProtection(&Process->RundownProtect);
         if (NT_SUCCESS(Status) && Section->Control->Image &&
@@ -3247,6 +3266,158 @@ NtMapViewOfSection(
     _SEH2_END;
 
     return Status;
+}
+
+NTSTATUS
+NTAPI
+NtMapViewOfSection(
+    _In_ HANDLE SectionHandle,
+    _In_ HANDLE ProcessHandle,
+    _Inout_ PVOID *BaseAddress,
+    _In_ ULONG_PTR ZeroBits,
+    _In_ SIZE_T CommitSize,
+    _Inout_opt_ PLARGE_INTEGER SectionOffset,
+    _Inout_ PSIZE_T ViewSize,
+    _In_ SECTION_INHERIT InheritDisposition,
+    _In_ ULONG AllocationType,
+    _In_ ULONG Protect)
+{
+    return MiMapViewOfSectionNt(SectionHandle, ProcessHandle, BaseAddress, ZeroBits, CommitSize, SectionOffset,
+                                ViewSize, InheritDisposition, AllocationType, Protect, ExGetPreviousMode(), 0, 0);
+}
+
+NTSTATUS
+NTAPI
+NtMapViewOfSectionEx(
+    _In_ HANDLE SectionHandle,
+    _In_ HANDLE ProcessHandle,
+    _Inout_ PVOID *BaseAddress,
+    _Inout_opt_ PLARGE_INTEGER SectionOffset,
+    _Inout_ PSIZE_T ViewSize,
+    _In_ ULONG AllocationType,
+    _In_ ULONG PageProtection,
+    _Inout_updates_opt_(ExtendedParameterCount) PMEM_EXTENDED_PARAMETER ExtendedParameters,
+    _In_ ULONG ExtendedParameterCount)
+{
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    PMI_SECTION_OBJECT Section;
+    MEM_EXTENDED_PARAMETER Parameter;
+    MEM_ADDRESS_REQUIREMENTS Requirements;
+    ULONG64 LowestAddress = 0;
+    ULONG64 HighestEndingAddress = 0;
+    PVOID RequestedBase = NULL;
+    USHORT Machine = 0;
+    ULONG Present = 0;
+    ULONG Index;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    Status = ObReferenceObjectByHandle(SectionHandle, 0, MmSectionObjectType, PreviousMode, (PVOID *)&Section, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if ((ExtendedParameterCount == 0) != (ExtendedParameters == NULL) ||
+        ExtendedParameterCount > MemExtendedParameterMax)
+    {
+        Status = STATUS_INVALID_PARAMETER;
+    }
+
+    _SEH2_TRY
+    {
+        if (NT_SUCCESS(Status) && PreviousMode != KernelMode)
+        {
+            ProbeForWritePointer(BaseAddress);
+            if (ExtendedParameterCount != 0)
+                ProbeForRead(ExtendedParameters, ExtendedParameterCount * sizeof(MEM_EXTENDED_PARAMETER), sizeof(ULONG64));
+        }
+        if (NT_SUCCESS(Status))
+            RequestedBase = *BaseAddress;
+
+        for (Index = 0; NT_SUCCESS(Status) && Index < ExtendedParameterCount; Index++)
+        {
+            Parameter = ExtendedParameters[Index];
+            if (Parameter.Reserved != 0 || Parameter.Type >= MemExtendedParameterMax ||
+                (Present & (1u << Parameter.Type)) != 0)
+            {
+                Status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+            Present |= 1u << Parameter.Type;
+
+            switch (Parameter.Type)
+            {
+                case MemExtendedParameterAddressRequirements:
+                    if (Parameter.Pointer == NULL)
+                    {
+                        Status = STATUS_INVALID_PARAMETER;
+                        break;
+                    }
+                    if (PreviousMode != KernelMode)
+                        ProbeForRead(Parameter.Pointer, sizeof(MEM_ADDRESS_REQUIREMENTS), sizeof(PVOID));
+                    Requirements = *(PMEM_ADDRESS_REQUIREMENTS)Parameter.Pointer;
+                    if (Requirements.Alignment != 0)
+                    {
+                        Status = STATUS_INVALID_PARAMETER;
+                        break;
+                    }
+                    LowestAddress = (ULONG64)(ULONG_PTR)Requirements.LowestStartingAddress;
+                    HighestEndingAddress = (ULONG64)(ULONG_PTR)Requirements.HighestEndingAddress;
+                    if ((LowestAddress & (MI_ALLOCATION_GRANULARITY - 1)) != 0 ||
+                        (HighestEndingAddress != 0 &&
+                         (((HighestEndingAddress + 1) & (PAGE_SIZE - 1)) != 0 ||
+                          HighestEndingAddress > (ULONG64)(ULONG_PTR)MmHighestUserAddress ||
+                          HighestEndingAddress < LowestAddress)))
+                    {
+                        Status = STATUS_INVALID_PARAMETER;
+                    }
+                    break;
+
+                case MemExtendedParameterNumaNode:
+                    if (Parameter.ULong64 >= KeNumberNodes)
+                        Status = STATUS_INVALID_PARAMETER;
+                    break;
+
+                case MemExtendedParameterAttributeFlags:
+                    if (Parameter.ULong64 != 0)
+                        Status = STATUS_INVALID_PARAMETER;
+                    break;
+
+                case MemExtendedParameterImageMachine:
+                    Machine = (USHORT)Parameter.ULong;
+                    break;
+
+                default:
+                    Status = STATUS_INVALID_PARAMETER;
+                    break;
+            }
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (NT_SUCCESS(Status) && Machine != 0)
+    {
+        /* TODO: an ARM64X image cannot be mapped as its other machine's view */
+        if (!Section->Control->Image)
+            Status = STATUS_INVALID_PARAMETER;
+        else if (Machine != Section->Control->ImageInformation.Machine)
+            Status = STATUS_NOT_SUPPORTED;
+    }
+
+    ObDereferenceObject(Section);
+
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (RequestedBase != NULL && (LowestAddress | HighestEndingAddress) != 0)
+        return STATUS_INVALID_PARAMETER;
+
+    return MiMapViewOfSectionNt(SectionHandle, ProcessHandle, BaseAddress, 0, 0, SectionOffset, ViewSize, ViewUnmap,
+                                AllocationType, PageProtection, PreviousMode, LowestAddress, HighestEndingAddress);
 }
 
 static

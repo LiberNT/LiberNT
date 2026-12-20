@@ -20,21 +20,22 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(d2d);
 
-static inline struct d2d_gradient *impl_from_ID2D1GradientStopCollection(ID2D1GradientStopCollection *iface)
+static inline struct d2d_gradient *impl_from_ID2D1GradientStopCollection1(ID2D1GradientStopCollection1 *iface)
 {
-    return CONTAINING_RECORD(iface, struct d2d_gradient, ID2D1GradientStopCollection_iface);
+    return CONTAINING_RECORD(iface, struct d2d_gradient, ID2D1GradientStopCollection1_iface);
 }
 
-static HRESULT STDMETHODCALLTYPE d2d_gradient_QueryInterface(ID2D1GradientStopCollection *iface,
+static HRESULT STDMETHODCALLTYPE d2d_gradient_QueryInterface(ID2D1GradientStopCollection1 *iface,
         REFIID iid, void **out)
 {
     TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
 
-    if (IsEqualGUID(iid, &IID_ID2D1GradientStopCollection)
+    if (IsEqualGUID(iid, &IID_ID2D1GradientStopCollection1)
+            || IsEqualGUID(iid, &IID_ID2D1GradientStopCollection)
             || IsEqualGUID(iid, &IID_ID2D1Resource)
             || IsEqualGUID(iid, &IID_IUnknown))
     {
-        ID2D1GradientStopCollection_AddRef(iface);
+        ID2D1GradientStopCollection1_AddRef(iface);
         *out = iface;
         return S_OK;
     }
@@ -45,9 +46,9 @@ static HRESULT STDMETHODCALLTYPE d2d_gradient_QueryInterface(ID2D1GradientStopCo
     return E_NOINTERFACE;
 }
 
-static ULONG STDMETHODCALLTYPE d2d_gradient_AddRef(ID2D1GradientStopCollection *iface)
+static ULONG STDMETHODCALLTYPE d2d_gradient_AddRef(ID2D1GradientStopCollection1 *iface)
 {
-    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection(iface);
+    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
     ULONG refcount = InterlockedIncrement(&gradient->refcount);
 
     TRACE("%p increasing refcount to %lu.\n", iface, refcount);
@@ -55,9 +56,9 @@ static ULONG STDMETHODCALLTYPE d2d_gradient_AddRef(ID2D1GradientStopCollection *
     return refcount;
 }
 
-static ULONG STDMETHODCALLTYPE d2d_gradient_Release(ID2D1GradientStopCollection *iface)
+static ULONG STDMETHODCALLTYPE d2d_gradient_Release(ID2D1GradientStopCollection1 *iface)
 {
-    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection(iface);
+    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
     ULONG refcount = InterlockedDecrement(&gradient->refcount);
 
     TRACE("%p decreasing refcount to %lu.\n", iface, refcount);
@@ -73,53 +74,113 @@ static ULONG STDMETHODCALLTYPE d2d_gradient_Release(ID2D1GradientStopCollection 
     return refcount;
 }
 
-static void STDMETHODCALLTYPE d2d_gradient_GetFactory(ID2D1GradientStopCollection *iface, ID2D1Factory **factory)
+static void STDMETHODCALLTYPE d2d_gradient_GetFactory(ID2D1GradientStopCollection1 *iface, ID2D1Factory **factory)
 {
-    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection(iface);
+    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
 
     TRACE("iface %p, factory %p.\n", iface, factory);
 
     ID2D1Factory_AddRef(*factory = gradient->factory);
 }
 
-static UINT32 STDMETHODCALLTYPE d2d_gradient_GetGradientStopCount(ID2D1GradientStopCollection *iface)
+static UINT32 STDMETHODCALLTYPE d2d_gradient_GetGradientStopCount(ID2D1GradientStopCollection1 *iface)
 {
-    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection(iface);
+    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
 
     TRACE("iface %p.\n", iface);
 
     return gradient->stop_count;
 }
 
-static void STDMETHODCALLTYPE d2d_gradient_GetGradientStops(ID2D1GradientStopCollection *iface,
+static void STDMETHODCALLTYPE d2d_gradient_GetGradientStops(ID2D1GradientStopCollection1 *iface,
         D2D1_GRADIENT_STOP *stops, UINT32 stop_count)
 {
-    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection(iface);
+    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
 
     TRACE("iface %p, stops %p, stop_count %u.\n", iface, stops, stop_count);
 
     memcpy(stops, gradient->stops, min(gradient->stop_count, stop_count) * sizeof(*stops));
 }
 
-static D2D1_GAMMA STDMETHODCALLTYPE d2d_gradient_GetColorInterpolationGamma(ID2D1GradientStopCollection *iface)
+static D2D1_GAMMA STDMETHODCALLTYPE d2d_gradient_GetColorInterpolationGamma(ID2D1GradientStopCollection1 *iface)
 {
-    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection(iface);
+    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
 
     TRACE("iface %p.\n", iface);
 
     return gradient->gamma;
 }
 
-static D2D1_EXTEND_MODE STDMETHODCALLTYPE d2d_gradient_GetExtendMode(ID2D1GradientStopCollection *iface)
+static D2D1_EXTEND_MODE STDMETHODCALLTYPE d2d_gradient_GetExtendMode(ID2D1GradientStopCollection1 *iface)
 {
-    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection(iface);
+    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
 
     TRACE("iface %p.\n", iface);
 
     return gradient->extend_mode;
 }
 
-static const struct ID2D1GradientStopCollectionVtbl d2d_gradient_vtbl =
+static float d2d_srgb_to_linear(float c)
+{
+    return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
+}
+
+static void STDMETHODCALLTYPE d2d_gradient_GetGradientStops1(ID2D1GradientStopCollection1 *iface,
+        D2D1_GRADIENT_STOP *stops, UINT32 stop_count)
+{
+    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
+    UINT32 copied = min(gradient->stop_count, stop_count);
+    UINT32 i;
+
+    TRACE("iface %p, stops %p, stop_count %u.\n", iface, stops, stop_count);
+
+    assert(copied <= stop_count);
+    memcpy(stops, gradient->stops, copied * sizeof(*stops));
+    if (gradient->gamma == D2D1_GAMMA_1_0)
+    {
+        for (i = 0; i < copied; ++i)
+        {
+            stops[i].color.r = d2d_srgb_to_linear(stops[i].color.r);
+            stops[i].color.g = d2d_srgb_to_linear(stops[i].color.g);
+            stops[i].color.b = d2d_srgb_to_linear(stops[i].color.b);
+        }
+    }
+    memset(stops + copied, 0, (stop_count - copied) * sizeof(*stops));
+}
+
+static D2D1_COLOR_SPACE STDMETHODCALLTYPE d2d_gradient_GetPreInterpolationSpace(ID2D1GradientStopCollection1 *iface)
+{
+    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
+
+    TRACE("iface %p.\n", iface);
+
+    return gradient->gamma == D2D1_GAMMA_1_0 ? D2D1_COLOR_SPACE_SCRGB : D2D1_COLOR_SPACE_SRGB;
+}
+
+static D2D1_COLOR_SPACE STDMETHODCALLTYPE d2d_gradient_GetPostInterpolationSpace(ID2D1GradientStopCollection1 *iface)
+{
+    TRACE("iface %p.\n", iface);
+
+    return D2D1_COLOR_SPACE_SRGB;
+}
+
+static D2D1_BUFFER_PRECISION STDMETHODCALLTYPE d2d_gradient_GetBufferPrecision(ID2D1GradientStopCollection1 *iface)
+{
+    TRACE("iface %p.\n", iface);
+
+    return D2D1_BUFFER_PRECISION_8BPC_UNORM;
+}
+
+static D2D1_COLOR_INTERPOLATION_MODE STDMETHODCALLTYPE d2d_gradient_GetColorInterpolationMode(
+        ID2D1GradientStopCollection1 *iface)
+{
+    TRACE("iface %p.\n", iface);
+
+    /* FIXME: INFO_NEEDED the mode of collections created by a render target; they interpolate straight colors */
+    return D2D1_COLOR_INTERPOLATION_MODE_STRAIGHT;
+}
+
+static const struct ID2D1GradientStopCollection1Vtbl d2d_gradient_vtbl =
 {
     d2d_gradient_QueryInterface,
     d2d_gradient_AddRef,
@@ -129,6 +190,11 @@ static const struct ID2D1GradientStopCollectionVtbl d2d_gradient_vtbl =
     d2d_gradient_GetGradientStops,
     d2d_gradient_GetColorInterpolationGamma,
     d2d_gradient_GetExtendMode,
+    d2d_gradient_GetGradientStops1,
+    d2d_gradient_GetPreInterpolationSpace,
+    d2d_gradient_GetPostInterpolationSpace,
+    d2d_gradient_GetBufferPrecision,
+    d2d_gradient_GetColorInterpolationMode,
 };
 
 HRESULT d2d_gradient_create(ID2D1Factory *factory, ID3D11Device1 *device, const D2D1_GRADIENT_STOP *stops,
@@ -200,7 +266,7 @@ HRESULT d2d_gradient_create(ID2D1Factory *factory, ID3D11Device1 *device, const 
     gradient->gamma = gamma;
     gradient->extend_mode = extend_mode;
 
-    gradient->ID2D1GradientStopCollection_iface.lpVtbl = &d2d_gradient_vtbl;
+    gradient->ID2D1GradientStopCollection1_iface.lpVtbl = &d2d_gradient_vtbl;
     gradient->refcount = 1;
     ID2D1Factory_AddRef(gradient->factory = factory);
     gradient->view = view;
@@ -223,8 +289,8 @@ static struct d2d_gradient *unsafe_impl_from_ID2D1GradientStopCollection(ID2D1Gr
 {
     if (!iface)
         return NULL;
-    assert(iface->lpVtbl == &d2d_gradient_vtbl);
-    return CONTAINING_RECORD(iface, struct d2d_gradient, ID2D1GradientStopCollection_iface);
+    assert(iface->lpVtbl == (ID2D1GradientStopCollectionVtbl *)&d2d_gradient_vtbl);
+    return CONTAINING_RECORD((ID2D1GradientStopCollection1 *)iface, struct d2d_gradient, ID2D1GradientStopCollection1_iface);
 }
 
 static void d2d_gradient_bind(struct d2d_gradient *gradient, ID3D11Device1 *device, unsigned int brush_idx)
@@ -447,7 +513,7 @@ static ULONG STDMETHODCALLTYPE d2d_linear_gradient_brush_Release(ID2D1LinearGrad
 
     if (!refcount)
     {
-        ID2D1GradientStopCollection_Release(&brush->u.linear.gradient->ID2D1GradientStopCollection_iface);
+        ID2D1GradientStopCollection1_Release(&brush->u.linear.gradient->ID2D1GradientStopCollection1_iface);
         d2d_brush_destroy(brush);
     }
 
@@ -551,7 +617,7 @@ static void STDMETHODCALLTYPE d2d_linear_gradient_brush_GetGradientStopCollectio
 
     TRACE("iface %p, gradient %p.\n", iface, gradient);
 
-    ID2D1GradientStopCollection_AddRef(*gradient = &brush->u.linear.gradient->ID2D1GradientStopCollection_iface);
+    ID2D1GradientStopCollection_AddRef(*gradient = (ID2D1GradientStopCollection *)&brush->u.linear.gradient->ID2D1GradientStopCollection1_iface);
 }
 
 static const struct ID2D1LinearGradientBrushVtbl d2d_linear_gradient_brush_vtbl =
@@ -581,7 +647,7 @@ HRESULT d2d_linear_gradient_brush_create(ID2D1Factory *factory,
     d2d_brush_init(*brush, factory, D2D_BRUSH_TYPE_LINEAR, brush_desc,
             (ID2D1BrushVtbl *)&d2d_linear_gradient_brush_vtbl);
     (*brush)->u.linear.gradient = unsafe_impl_from_ID2D1GradientStopCollection(gradient);
-    ID2D1GradientStopCollection_AddRef(&(*brush)->u.linear.gradient->ID2D1GradientStopCollection_iface);
+    ID2D1GradientStopCollection1_AddRef(&(*brush)->u.linear.gradient->ID2D1GradientStopCollection1_iface);
     (*brush)->u.linear.start = gradient_brush_desc->startPoint;
     (*brush)->u.linear.end = gradient_brush_desc->endPoint;
 
@@ -634,7 +700,7 @@ static ULONG STDMETHODCALLTYPE d2d_radial_gradient_brush_Release(ID2D1RadialGrad
 
     if (!refcount)
     {
-        ID2D1GradientStopCollection_Release(&brush->u.radial.gradient->ID2D1GradientStopCollection_iface);
+        ID2D1GradientStopCollection1_Release(&brush->u.radial.gradient->ID2D1GradientStopCollection1_iface);
         d2d_brush_destroy(brush);
     }
 
@@ -774,7 +840,7 @@ static void STDMETHODCALLTYPE d2d_radial_gradient_brush_GetGradientStopCollectio
 
     TRACE("iface %p, gradient %p.\n", iface, gradient);
 
-    ID2D1GradientStopCollection_AddRef(*gradient = &brush->u.radial.gradient->ID2D1GradientStopCollection_iface);
+    ID2D1GradientStopCollection_AddRef(*gradient = (ID2D1GradientStopCollection *)&brush->u.radial.gradient->ID2D1GradientStopCollection1_iface);
 }
 
 static const struct ID2D1RadialGradientBrushVtbl d2d_radial_gradient_brush_vtbl =
@@ -809,7 +875,7 @@ HRESULT d2d_radial_gradient_brush_create(ID2D1Factory *factory,
 
     d2d_brush_init(b, factory, D2D_BRUSH_TYPE_RADIAL, brush_desc, (ID2D1BrushVtbl *)&d2d_radial_gradient_brush_vtbl);
     b->u.radial.gradient = unsafe_impl_from_ID2D1GradientStopCollection(gradient);
-    ID2D1GradientStopCollection_AddRef(&b->u.radial.gradient->ID2D1GradientStopCollection_iface);
+    ID2D1GradientStopCollection1_AddRef(&b->u.radial.gradient->ID2D1GradientStopCollection1_iface);
     b->u.radial.centre = gradient_desc->center;
     b->u.radial.offset = gradient_desc->gradientOriginOffset;
     b->u.radial.radius.x = gradient_desc->radiusX;

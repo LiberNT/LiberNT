@@ -147,6 +147,8 @@ typedef struct _FDO_EXTENSION {
     ULONG Adma2MaxDescriptors;
     BOOLEAN Adma2Use64;
     BOOLEAN PciDevice;
+    BOOLEAN Adma2ViaAdapter;
+    BOOLEAN Adma2TableFromAdapter;
     BOOLEAN Gl9755Pll;
     BUS_INTERFACE_STANDARD Gl9755Bus;
 

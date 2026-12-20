@@ -15,6 +15,7 @@
 #define IOP_BOOT_LOG_SIZE (PAGE_SIZE * 8)
 
 static BOOLEAN IopBootLogEnabled = FALSE;
+static BOOLEAN IopBootDriverDisplayEnabled = FALSE;
 static BOOLEAN IopBootLogSaved = FALSE;
 static PCHAR IopBootLogBuffer = NULL;
 static ULONG IopBootLogUsed = 0;
@@ -29,21 +30,14 @@ static
 VOID
 IopAppendBootLogLine(
     _In_ PCSTR Prefix,
-    _In_ PUNICODE_STRING Name)
+    _In_ PCANSI_STRING Name)
 {
-    ANSI_STRING AnsiName;
-    NTSTATUS Status;
     KIRQL OldIrql;
     ULONG PrefixLength;
     ULONG Needed;
 
-    if (!IopBootLogEnabled || IopBootLogBuffer == NULL) return;
-
-    Status = RtlUnicodeStringToAnsiString(&AnsiName, Name, TRUE);
-    if (!NT_SUCCESS(Status)) return;
-
     PrefixLength = (ULONG)strlen(Prefix);
-    Needed = PrefixLength + AnsiName.Length + 2;
+    Needed = PrefixLength + Name->Length + 2;
 
     KeAcquireSpinLock(&IopBootLogLock, &OldIrql);
 
@@ -55,17 +49,15 @@ IopAppendBootLogLine(
         IopBootLogUsed += PrefixLength;
 
         RtlCopyMemory(IopBootLogBuffer + IopBootLogUsed,
-                      AnsiName.Buffer,
-                      AnsiName.Length);
-        IopBootLogUsed += AnsiName.Length;
+                      Name->Buffer,
+                      Name->Length);
+        IopBootLogUsed += Name->Length;
 
         IopBootLogBuffer[IopBootLogUsed++] = '\r';
         IopBootLogBuffer[IopBootLogUsed++] = '\n';
     }
 
     KeReleaseSpinLock(&IopBootLogLock, OldIrql);
-
-    RtlFreeAnsiString(&AnsiName);
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/
@@ -101,13 +93,39 @@ IopStopBootLog(VOID)
     IopBootLogEnabled = FALSE;
 }
 
+CODE_SEG("INIT")
+VOID
+IopEnableBootDriverDisplay(VOID)
+{
+    IopBootDriverDisplayEnabled = TRUE;
+}
+
 VOID
 IopBootLog(
-    IN PUNICODE_STRING DriverName,
-    IN BOOLEAN Success)
+    _In_ PUNICODE_STRING DriverName,
+    _In_ BOOLEAN Success)
 {
-    IopAppendBootLogLine(Success ? "Loaded driver " : "Did not load driver ",
-                         DriverName);
+    BOOLEAN LogDriver = IopBootLogEnabled && IopBootLogBuffer != NULL;
+    BOOLEAN DisplayDriver = IopBootDriverDisplayEnabled && Success;
+    ANSI_STRING AnsiName;
+    PCSTR FileName;
+
+    if (!LogDriver && !DisplayDriver) return;
+
+    if (!NT_SUCCESS(RtlUnicodeStringToAnsiString(&AnsiName, DriverName, TRUE))) return;
+
+    if (LogDriver)
+        IopAppendBootLogLine(Success ? "Loaded driver " : "Did not load driver ",
+                             &AnsiName);
+
+    if (DisplayDriver && AnsiName.Length != 0)
+    {
+        FileName = strrchr(AnsiName.Buffer, '\\');
+        InbvDisplayString(FileName ? FileName + 1 : AnsiName.Buffer);
+        InbvDisplayString("\r\n");
+    }
+
+    RtlFreeAnsiString(&AnsiName);
 }
 
 VOID

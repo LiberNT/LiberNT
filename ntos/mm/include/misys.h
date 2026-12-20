@@ -40,6 +40,8 @@ typedef struct MI_CACHE_ALIGNED _MI_SYSPTE_CPU_CACHE
     MI_SPINLOCK Lock;
     ULONG Depth[MI_SYSPTE_CLASSES];
     ULONG64 Entry[MI_SYSPTE_CLASSES][MI_SYSPTE_CACHE_DEPTH];
+    ULONG RetiredDepth[MI_SYSPTE_CLASSES];
+    ULONG64 Retired[MI_SYSPTE_CLASSES][MI_SYSPTE_CACHE_DEPTH];
     ULONG StackDepth;
     ULONG64 Stack[MI_KSTACK_CACHE_DEPTH];
     ULONG64 Reservations;
@@ -114,6 +116,7 @@ ULONG64 MiReserveSystemPtes(_Inout_ PMI_SYSTEM System, _In_ ULONG PageCount);
 NTSTATUS MiReserveSystemPtesEx(_Inout_ PMI_SYSTEM System, _In_ ULONG PageCount, _Out_ PULONG64 Base);
 ULONG64 MiSystemPteCacheHits(_In_ PMI_SYSTEM System);
 VOID MiReleaseSystemPtes(_Inout_ PMI_SYSTEM System, _In_ ULONG64 VirtualAddress, _In_ ULONG PageCount);
+VOID MiRetireSystemPtes(_Inout_ PMI_SYSTEM System, _In_ ULONG64 VirtualAddress, _In_ ULONG PageCount);
 
 NTSTATUS MiCreateKernelStack(_Inout_ PMI_SYSTEM System, _In_ ULONG ReservePages, _In_ ULONG CommitPages,
                              _Out_ PULONG64 StackTop);

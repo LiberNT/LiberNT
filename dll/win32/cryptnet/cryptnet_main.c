@@ -20,6 +20,7 @@
 
 #define CERT_REVOCATION_PARA_HAS_EXTRA_FIELDS
 
+#include <assert.h>
 #include <share.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -34,7 +35,7 @@
 #include "initguid.h"
 #include "knownfolders.h"
 #include "shlobj.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <shlwapi.h>
 #endif
 
@@ -44,7 +45,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(cryptnet);
 
 #define IS_INTOID(x)    (((ULONG_PTR)(x) >> 16) == 0)
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* We don't have SHGetKnownFolderPath yet */
 #define SHGetKnownFolderPath(a,b,c,out) CryptnetSHGetKnownFolderPath(out)
 static HRESULT CryptnetSHGetKnownFolderPath(WCHAR **out)
@@ -57,7 +58,22 @@ static HRESULT CryptnetSHGetKnownFolderPath(WCHAR **out)
     }
     return hr;
 }
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
+
+#ifdef __LIBERNT__
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
+{
+    HMODULE module;
+
+    if (reason == DLL_PROCESS_ATTACH)
+    {
+        DisableThreadLibraryCalls(instance);
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                           (LPCWSTR)instance, &module);
+    }
+    return TRUE;
+}
+#endif
 
 /***********************************************************************
  *    DllRegisterServer (CRYPTNET.@)
@@ -623,6 +639,9 @@ struct InetContext
     HANDLE event;
     DWORD  timeout;
     DWORD  error;
+#ifdef __LIBERNT__
+    LONG   refs;
+#endif
 };
 
 static struct InetContext *CRYPT_MakeInetContext(DWORD dwTimeout)
@@ -641,10 +660,33 @@ static struct InetContext *CRYPT_MakeInetContext(DWORD dwTimeout)
         {
             context->timeout = dwTimeout;
             context->error = ERROR_SUCCESS;
+#ifdef __LIBERNT__
+            context->refs = 1;
+#endif
         }
     }
     return context;
 }
+
+#ifdef __LIBERNT__
+static void CRYPT_AddRefInetContext(struct InetContext *context)
+{
+    LONG refs = InterlockedIncrement(&context->refs);
+
+    assert(refs > 1);
+}
+
+static void CRYPT_ReleaseInetContext(struct InetContext *context)
+{
+    LONG refs = InterlockedDecrement(&context->refs);
+
+    assert(refs >= 0);
+    if (refs)
+        return;
+    CloseHandle(context->event);
+    CryptMemFree(context);
+}
+#endif
 
 static BOOL CRYPT_DownloadObject(DWORD dwRetrievalFlags, HINTERNET hHttp,
  struct InetContext *context, PCRYPT_BLOB_ARRAY pObject,
@@ -699,6 +741,10 @@ static BOOL CRYPT_DownloadObject(DWORD dwRetrievalFlags, HINTERNET hHttp,
             if (WaitForSingleObject(context->event, context->timeout) ==
              WAIT_TIMEOUT)
                 SetLastError(ERROR_TIMEOUT);
+#ifdef __LIBERNT__
+            else if (context->error)
+                SetLastError(context->error);
+#endif
             else
                 ret = TRUE;
         }
@@ -802,6 +848,12 @@ static void CALLBACK CRYPT_InetStatusCallback(HINTERNET hInt,
         result = statusInfo;
         context->error = result->dwError;
         SetEvent(context->event);
+#ifdef __LIBERNT__
+        break;
+    case INTERNET_STATUS_HANDLE_CLOSING:
+        CRYPT_ReleaseInetContext(context);
+        break;
+#endif
     }
 }
 
@@ -837,6 +889,10 @@ static BOOL CRYPT_Connect(const URL_COMPONENTSW *components,
         /* FIXME: use pCredentials for username/password */
         *phHost = InternetConnectW(*phInt, components->lpszHostName,
          components->nPort, NULL, NULL, service, 0, (DWORD_PTR)context);
+#ifdef __LIBERNT__
+        if (*phHost && context)
+            CRYPT_AddRefInetContext(context);
+#endif
         if (!*phHost)
         {
             InternetCloseHandle(*phInt);
@@ -917,6 +973,10 @@ static BOOL WINAPI HTTP_RetrieveEncodedObjectW(LPCWSTR pszURL,
                  INTERNET_FLAG_NO_COOKIES | INTERNET_FLAG_NO_UI,
                  (DWORD_PTR)context);
 
+#ifdef __LIBERNT__
+                if (hHttp && context)
+                    CRYPT_AddRefInetContext(context);
+#endif
                 if (hHttp)
                 {
                     if (dwTimeout)
@@ -934,6 +994,10 @@ static BOOL WINAPI HTTP_RetrieveEncodedObjectW(LPCWSTR pszURL,
                         if (WaitForSingleObject(context->event,
                          context->timeout) == WAIT_TIMEOUT)
                             SetLastError(ERROR_TIMEOUT);
+#ifdef __LIBERNT__
+                        else if (context->error)
+                            SetLastError(context->error);
+#endif
                         else
                             ret = TRUE;
                     }
@@ -944,6 +1008,10 @@ static BOOL WINAPI HTTP_RetrieveEncodedObjectW(LPCWSTR pszURL,
                         if (WaitForSingleObject(context->event,
                          context->timeout) == WAIT_TIMEOUT)
                             SetLastError(ERROR_TIMEOUT);
+#ifdef __LIBERNT__
+                        else if (context->error)
+                            SetLastError(context->error);
+#endif
                         else
                             ret = TRUE;
                     }
@@ -967,8 +1035,12 @@ static BOOL WINAPI HTTP_RetrieveEncodedObjectW(LPCWSTR pszURL,
             }
             if (context)
             {
+#ifdef __LIBERNT__
+                CRYPT_ReleaseInetContext(context);
+#else
                 CloseHandle(context->event);
                 CryptMemFree(context);
+#endif
             }
             CryptMemFree(components.lpszUrlPath);
             CryptMemFree(components.lpszHostName);
@@ -1020,7 +1092,7 @@ static BOOL WINAPI File_RetrieveEncodedObjectW(LPCWSTR pszURL,
              components.dwUrlPathLength + 1);
             hFile = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ,
              NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if ((hFile == INVALID_HANDLE_VALUE) && (lstrlenW(components.lpszUrlPath) > 1) && (components.lpszUrlPath[1] != ':'))
 #else
             if (hFile == INVALID_HANDLE_VALUE)
@@ -1695,7 +1767,7 @@ static DWORD verify_cert_revocation_with_crl_online(const CERT_CONTEXT *cert,
     return ERROR_SUCCESS;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define REVOCATION_DEFAULT_URL_TIMEOUT 15000
 
 static DWORD revocation_url_timeout(const CERT_REVOCATION_PARA *params)
@@ -1766,7 +1838,7 @@ static DWORD verify_cert_revocation_from_dist_points_ext(const CRYPT_DATA_BLOB *
         return GetLastError();
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     timeout = revocation_url_timeout(params);
 #else
     if (params && params->cbSize >= RTL_SIZEOF_THROUGH_FIELD(CERT_REVOCATION_PARA, dwUrlRetrievalTimeout))
@@ -2072,7 +2144,7 @@ static DWORD verify_cert_revocation_with_ocsp(const CERT_CONTEXT *cert, const WC
     DWORD flags = INTERNET_FLAG_KEEP_CONNECTION;
     URL_COMPONENTSW comp;
     WCHAR *url = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD timeout;
 #endif
 
@@ -2119,7 +2191,7 @@ static DWORD verify_cert_revocation_with_ocsp(const CERT_CONTEXT *cert, const WC
         ret = GetLastError();
         goto done;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     timeout = revocation_url_timeout(revpara);
     InternetSetOptionW(ses, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout, sizeof(timeout));
     InternetSetOptionW(ses, INTERNET_OPTION_SEND_TIMEOUT, &timeout, sizeof(timeout));
@@ -2289,7 +2361,7 @@ static DWORD verify_cert_revocation(const CERT_CONTEXT *cert, FILETIME *pTime,
         TRACE("verify_cert_revocation_from_dist_points_ext() returned %08lx\n", error);
         if (error == ERROR_SUCCESS || error == CRYPT_E_REVOKED) goto done;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ext && error != CRYPT_E_REVOCATION_OFFLINE)
 #else
     if (!ext)
@@ -2415,7 +2487,7 @@ BOOL WINAPI CertDllVerifyRevocation(DWORD dwEncodingType, DWORD dwRevType,
     }
     if (!cContext)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         memset(&pRevStatus->dwIndex, 0, pRevStatus->cbSize - sizeof(DWORD));
         pRevStatus->dwError = E_INVALIDARG;
 #endif
@@ -2431,7 +2503,7 @@ BOOL WINAPI CertDllVerifyRevocation(DWORD dwEncodingType, DWORD dwRevType,
         pTime = &now;
     }
     memset(&pRevStatus->dwIndex, 0, pRevStatus->cbSize - sizeof(DWORD));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (dwRevType != CERT_CONTEXT_REVOCATION_TYPE ||
         GET_CERT_ENCODING_TYPE(dwEncodingType) != X509_ASN_ENCODING)
 #else

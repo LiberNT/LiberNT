@@ -65,7 +65,7 @@ static KSDATARANGE_AUDIO WavePinDataRangesAC3Stream[] =
                 0,
                 0,
                 {STATICGUIDOF(KSDATAFORMAT_TYPE_AUDIO)},
-                {STATICGUIDOF(KSDATAFORMAT_SUBTYPE_DOLBY_AC3_SPDIF)},
+                {STATICGUIDOF(KSDATAFORMAT_SUBTYPE_IEC61937_DOLBY_DIGITAL)},
                 {STATICGUIDOF(KSDATAFORMAT_SPECIFIER_WAVEFORMATEX)}
             }
         },
@@ -83,7 +83,7 @@ static KSDATARANGE_AUDIO WavePinDataRangesAC3Stream[] =
                 0,
                 0,
                 {STATICGUIDOF(KSDATAFORMAT_TYPE_AUDIO)},
-                {STATICGUIDOF(KSDATAFORMAT_SUBTYPE_DOLBY_AC3_SPDIF)},
+                {STATICGUIDOF(KSDATAFORMAT_SUBTYPE_IEC61937_DOLBY_DIGITAL)},
                 {STATICGUIDOF(KSDATAFORMAT_SPECIFIER_DSOUND)}
             }
         },
