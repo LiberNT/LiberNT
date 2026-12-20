@@ -50,10 +50,10 @@ typedef struct { WCHAR FileSystemName[16]; int UserChosen; } VOL_CREATE_INFO, *P
 static PARTENTRY Selected;
 static PPARTENTRY InstallPartition;
 static VOL_CREATE_INFO PlanState;
-static int Plans, Failures, FailAllocation;
+static int Plans, Failures, FailAllocation, Checks;
 static DWORD OverrideLength;
 
-#define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "line %d: %s\n", __LINE__, #expr); ++Failures; } } while (0)
+#define CHECK(expr) do { ++Checks; if (!(expr)) { fprintf(stderr, "line %d: %s\n", __LINE__, #expr); ++Failures; } } while (0)
 
 static PVOL_CREATE_INFO
 FindVolumeFormatPlan(PVOLENTRY volume)
@@ -144,5 +144,6 @@ main(void)
     CHECK(IsSystemPartitionEntry(&Selected));
     DoFormatPartition(NULL, &setup);
     CHECK(!wcscmp(PlanState.FileSystemName, L"FAT32"));
+    printf("%d checks, %d failures\n", Checks, Failures);
     return Failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

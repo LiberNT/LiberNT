@@ -6,6 +6,7 @@
  */
 
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -60,6 +61,10 @@ LoadLibraryW(const wchar_t *name)
 
 #include "f2fs_provider.h"
 
+static int Checks, Failures;
+
+#define CHECK(expr) do { ++Checks; if (!(expr)) { fprintf(stderr, "line %d: %s\n", __LINE__, #expr); ++Failures; } } while (0)
+
 int
 main(void)
 {
@@ -69,9 +74,13 @@ main(void)
         Succeed = i == 2;
         NTSTATUS expected = MissingExport ? STATUS_NOT_SUPPORTED :
                             Succeed ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
-        if (FormatF2fsProvider(&Name, Sectors, FMIFS_HARDDISK, &Label, 1, 4096, Notify) != expected ||
-            Modules || Calls != i || Notifications != i + 1)
-            return EXIT_FAILURE;
+        NTSTATUS actual = FormatF2fsProvider(&Name, Sectors, FMIFS_HARDDISK, &Label, 1, 4096, Notify);
+
+        CHECK(actual == expected);
+        CHECK(Modules == 0);
+        CHECK(Calls == i);
+        CHECK(Notifications == i + 1);
     }
-    return EXIT_SUCCESS;
+    printf("%d checks, %d failures\n", Checks, Failures);
+    return Failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }
