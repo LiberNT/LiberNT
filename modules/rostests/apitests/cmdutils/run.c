@@ -8,6 +8,7 @@
 #include "run.h"
 
 CHAR Output[64 * 1024];
+DWORD OutputLength;
 CHAR Errors[16 * 1024];
 
 static WCHAR Previous[MAX_PATH];
@@ -38,7 +39,7 @@ CreateStream(PCSTR Text)
     return File;
 }
 
-static VOID
+static DWORD
 ReadStream(HANDLE File, PSTR Text, DWORD Size)
 {
     DWORD Length = 0;
@@ -48,6 +49,7 @@ ReadStream(HANDLE File, PSTR Text, DWORD Size)
         Length = 0;
     Text[Length] = 0;
     CloseHandle(File);
+    return Length;
 }
 
 static BOOL
@@ -79,17 +81,26 @@ FinishTool(PPROCESS_INFORMATION Process)
 }
 
 DWORD
-RunTool(PCWSTR Tool, PCWSTR Arguments, PCSTR Input)
+RunToolWithStdin(PCWSTR Tool, PCWSTR Arguments, HANDLE Input)
 {
-    HANDLE In = CreateStream(Input), Out = CreateStream(NULL), Error = CreateStream(NULL);
+    HANDLE Out = CreateStream(NULL), Error = CreateStream(NULL);
     PROCESS_INFORMATION Process;
     DWORD Result = MAXDWORD;
 
-    if (StartTool(Tool, Arguments, In, Out, Error, CREATE_NO_WINDOW, &Process))
+    if (StartTool(Tool, Arguments, Input, Out, Error, CREATE_NO_WINDOW, &Process))
         Result = FinishTool(&Process);
-    CloseHandle(In);
-    ReadStream(Out, Output, sizeof(Output));
+    OutputLength = ReadStream(Out, Output, sizeof(Output));
     ReadStream(Error, Errors, sizeof(Errors));
+    return Result;
+}
+
+DWORD
+RunTool(PCWSTR Tool, PCWSTR Arguments, PCSTR Input)
+{
+    HANDLE In = CreateStream(Input);
+    DWORD Result = RunToolWithStdin(Tool, Arguments, In);
+
+    CloseHandle(In);
     return Result;
 }
 
@@ -112,9 +123,9 @@ TypeKeys(HANDLE Console, PCWSTR Keys)
     }
 }
 
-/* The keys are typed once the tool has written its prompt, which ends with a question mark */
+/* The keys are typed once the tool has written its prompt, which ends with PromptEnd */
 BOOL
-RunToolWithKeys(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, PCWSTR Keys, PDWORD Result)
+RunToolWithKeysAfter(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, CHAR PromptEnd, PCWSTR Keys, PDWORD Result)
 {
     SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
     PROCESS_INFORMATION Process;
@@ -136,7 +147,7 @@ RunToolWithKeys(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, PCWSTR Keys, PD
     CloseHandle(Write);
     while (Started && Length < sizeof(Output) - 1 && ReadFile(Read, Output + Length, 1, &Count, NULL) && Count)
     {
-        if (Output[Length++] == '?')
+        if (Output[Length++] == PromptEnd)
         {
             TypeKeys(Console, Keys);
             Keys = L"";
@@ -150,6 +161,12 @@ RunToolWithKeys(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, PCWSTR Keys, PD
     CloseHandle(Read);
     ReadStream(Error, Errors, sizeof(Errors));
     return TRUE;
+}
+
+BOOL
+RunToolWithKeys(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, PCWSTR Keys, PDWORD Result)
+{
+    return RunToolWithKeysAfter(Tool, Arguments, EarlyKeys, '?', Keys, Result);
 }
 
 VOID
@@ -240,4 +257,58 @@ VOID
 LeaveTestFolder(VOID)
 {
     SetCurrentDirectoryW(Previous);
+}
+
+/* Standard output goes through a pipe; a tool still writing once the output buffer is full is stopped and FALSE returned */
+BOOL
+RunToolBounded(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, BOOL InputPipe, PDWORD Result)
+{
+    SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
+    PROCESS_INFORMATION Process;
+    HANDLE In = INVALID_HANDLE_VALUE, Feed, Read, Write, Error;
+    DWORD Length = 0, Count, Written, Size = Input ? (DWORD)strlen(Input) : 0;
+    BOOL Started, Stopped = FALSE;
+
+    *Result = MAXDWORD;
+    Output[0] = 0;
+    Errors[0] = 0;
+    OutputLength = 0;
+    if (!InputPipe)
+    {
+        In = CreateStream(Input);
+    }
+    else if (CreatePipe(&In, &Feed, &Security, 0))
+    {
+        SetHandleInformation(Feed, HANDLE_FLAG_INHERIT, 0);
+        ok(!Size || (WriteFile(Feed, Input, Size, &Written, NULL) && Written == Size), "got %lu\n", GetLastError());
+        CloseHandle(Feed);
+    }
+    if (In == INVALID_HANDLE_VALUE)
+        return FALSE;
+    if (!CreatePipe(&Read, &Write, &Security, 0))
+    {
+        CloseHandle(In);
+        return FALSE;
+    }
+    SetHandleInformation(Read, HANDLE_FLAG_INHERIT, 0);
+    Error = CreateStream(NULL);
+    Started = StartTool(Tool, Arguments, In, Write, Error, CREATE_NO_WINDOW, &Process);
+    CloseHandle(Write);
+    CloseHandle(In);
+    while (Started && ReadFile(Read, Output + Length, sizeof(Output) - 1 - Length, &Count, NULL) && Count)
+    {
+        Length += Count;
+        if (Length == sizeof(Output) - 1)
+        {
+            Stopped = TerminateProcess(Process.hProcess, MAXDWORD);
+            break;
+        }
+    }
+    Output[Length] = 0;
+    OutputLength = Length;
+    if (Started)
+        *Result = FinishTool(&Process);
+    CloseHandle(Read);
+    ReadStream(Error, Errors, sizeof(Errors));
+    return Started && !Stopped;
 }
