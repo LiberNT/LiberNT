@@ -712,6 +712,9 @@ HRESULT WINAPI DECLSPEC_HOTPATCH GetActiveObject(REFCLSID rcid,LPVOID preserved,
  */
 ULONG WINAPI OaBuildVersion(void)
 {
+#ifdef __LIBERNT__
+    return MAKELONG(5014, 50);
+#else
     switch(GetVersion() & 0x8000ffff)  /* mask off build number */
     {
     case 0x80000a03:  /* WIN31 */
@@ -738,6 +741,7 @@ ULONG WINAPI OaBuildVersion(void)
 		FIXME("Version value not known yet. Please investigate it !\n");
 		return MAKELONG(0xffff, 50);  /* for now return the same value as for Win10 */
     }
+#endif
 }
 
 /******************************************************************************
