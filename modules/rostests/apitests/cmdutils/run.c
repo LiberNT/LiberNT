@@ -261,180 +261,102 @@ LeaveTestFolder(VOID)
 
 #define TOOL_BOUND_MS 4000
 
-typedef struct _TOOL_WATCH
-{
-    HANDLE Process;
-    HANDLE Stop;
-    LONG Expired;
-    BOOL Terminated;
-} TOOL_WATCH, *PTOOL_WATCH;
-
-static VOID CALLBACK
-StopQuietTool(PVOID Context, BOOLEAN TimedOut)
-{
-    PTOOL_WATCH Watch = Context;
-
-    if (!TimedOut)
-        return;
-    InterlockedExchange(&Watch->Expired, TRUE);
-    Watch->Terminated = TerminateProcess(Watch->Process, MAXDWORD);
-    SetEvent(Watch->Stop);
-}
-
-static BOOL
-CreateOutputPipe(PHANDLE Read, PHANDLE Write)
-{
-    static LONG Instance;
-    SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
-    WCHAR Name[64];
-
-    _snwprintf(Name, ARRAYSIZE(Name), L"\\\\.\\pipe\\cmdutils_apitest_%lx_%lx", GetCurrentProcessId(),
-               (ULONG)InterlockedIncrement(&Instance));
-    Name[ARRAYSIZE(Name) - 1] = 0;
-    *Read = CreateNamedPipeW(Name, PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
-                             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 0, 4096, 0, NULL);
-    if (*Read == INVALID_HANDLE_VALUE)
-        return FALSE;
-    *Write = CreateFileW(Name, GENERIC_WRITE, 0, &Security, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (*Write == INVALID_HANDLE_VALUE)
-    {
-        CloseHandle(*Read);
-        return FALSE;
-    }
-    return TRUE;
-}
-
-/* Reads one chunk; FALSE at the end of the output or once the watchdog has stopped the tool */
-static BOOL
-ReadOutputChunk(HANDLE Read, HANDLE Stop, PSTR Buffer, DWORD Size, PDWORD Count)
-{
-    OVERLAPPED Overlapped = { 0 };
-    HANDLE Handles[2];
-    BOOL Done;
-
-    *Count = 0;
-    Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!Overlapped.hEvent)
-        return FALSE;
-    Done = ReadFile(Read, Buffer, Size, NULL, &Overlapped);
-    if (!Done && GetLastError() == ERROR_IO_PENDING)
-    {
-        Handles[0] = Overlapped.hEvent;
-        Handles[1] = Stop;
-        if (WaitForMultipleObjects(2, Handles, FALSE, INFINITE) != WAIT_OBJECT_0)
-            CancelIoEx(Read, &Overlapped);
-        Done = GetOverlappedResult(Read, &Overlapped, Count, TRUE);
-    }
-    else if (Done)
-    {
-        Done = GetOverlappedResult(Read, &Overlapped, Count, FALSE);
-    }
-    CloseHandle(Overlapped.hEvent);
-    return Done && *Count != 0;
-}
-
-/* Standard output goes through a pipe; a tool still writing once the output buffer is full, or still running after TOOL_BOUND_MS, is stopped and FALSE returned */
+/* Capture the direct child's output without waiting for descendants to close inherited writers. */
 BOOL
 RunToolBounded(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, BOOL InputPipe, PDWORD Result)
 {
     SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
     PROCESS_INFORMATION Process;
-    HANDLE In = INVALID_HANDLE_VALUE, Feed, Read, Write, Error, Wait = NULL, Handles[2];
-    DWORD Length = 0, Count, Written, Size = Input ? (DWORD)strlen(Input) : 0;
-    BOOL Started, Stopped = FALSE, Terminated = FALSE, Exited;
-    TOOL_WATCH Watch = { NULL, NULL, FALSE, FALSE };
+    HANDLE In, Feed, Read, Write, Error;
+    DWORD Wait, Length, Available, Written;
+    BOOL Started, Sent, Success = FALSE;
 
     *Result = MAXDWORD;
     Output[0] = 0;
     Errors[0] = 0;
     OutputLength = 0;
-    Watch.Stop = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!Watch.Stop)
+    if (InputPipe)
     {
-        ok(0, "CreateEventW failed: %lu\n", GetLastError());
-        return FALSE;
+        size_t Size = Input ? strlen(Input) : 0;
+
+        /* Only the tested REG prompt replies may be queued before the reader starts. */
+        if (Size > sizeof("x\r\ny\r\n") - 1)
+        {
+            ok(FALSE, "Pipe input exceeds the longest REG prompt reply\n");
+            return FALSE;
+        }
+        if (!CreatePipe(&In, &Feed, &Security, 0))
+            return FALSE;
+        Sent = !Size || (WriteFile(Feed, Input, (DWORD)Size, &Written, NULL) && Written == Size);
+        ok(Sent, "Cannot write input for %ls %ls: %lu\n", Tool, Arguments, GetLastError());
+        CloseHandle(Feed);
+        if (!Sent)
+        {
+            CloseHandle(In);
+            return FALSE;
+        }
     }
-    if (!InputPipe)
+    else
     {
         In = CreateStream(Input);
+        if (In == INVALID_HANDLE_VALUE)
+        {
+            ok(0, "Cannot create the input of %ls: %lu\n", Tool, GetLastError());
+            return FALSE;
+        }
     }
-    else if (CreatePipe(&In, &Feed, &Security, 0))
-    {
-        SetHandleInformation(Feed, HANDLE_FLAG_INHERIT, 0);
-        ok(!Size || (WriteFile(Feed, Input, Size, &Written, NULL) && Written == Size), "got %lu\n", GetLastError());
-        CloseHandle(Feed);
-    }
-    if (In == INVALID_HANDLE_VALUE)
-    {
-        ok(0, "Cannot create the input of %ls: %lu\n", Tool, GetLastError());
-        CloseHandle(Watch.Stop);
-        return FALSE;
-    }
+
     Error = CreateStream(NULL);
     if (Error == INVALID_HANDLE_VALUE)
     {
         ok(0, "Cannot create the error stream of %ls: %lu\n", Tool, GetLastError());
         CloseHandle(In);
-        CloseHandle(Watch.Stop);
         return FALSE;
     }
-    if (!CreateOutputPipe(&Read, &Write))
+    if (!CreatePipe(&Read, &Write, &Security, sizeof(Output)))
     {
         ok(0, "Cannot create the output pipe of %ls: %lu\n", Tool, GetLastError());
         CloseHandle(Error);
         CloseHandle(In);
-        CloseHandle(Watch.Stop);
         return FALSE;
     }
-    Started = StartTool(Tool, Arguments, In, Write, Error, CREATE_NO_WINDOW, &Process);
+    Started = SetHandleInformation(Read, HANDLE_FLAG_INHERIT, 0) &&
+              StartTool(Tool, Arguments, In, Write, Error, CREATE_NO_WINDOW, &Process);
     CloseHandle(Write);
     CloseHandle(In);
     if (Started)
     {
-        Watch.Process = Process.hProcess;
-        if (!RegisterWaitForSingleObject(&Wait, Process.hProcess, StopQuietTool, &Watch, TOOL_BOUND_MS, WT_EXECUTEONLYONCE))
+        Wait = WaitForSingleObject(Process.hProcess, TOOL_BOUND_MS);
+        if (Wait == WAIT_OBJECT_0)
         {
-            ok(0, "RegisterWaitForSingleObject failed: %lu\n", GetLastError());
-            Wait = NULL;
-            Terminated = TerminateProcess(Process.hProcess, MAXDWORD);
-            Stopped = TRUE;
-        }
-    }
-    while (Started && !Stopped && ReadOutputChunk(Read, Watch.Stop, Output + Length, sizeof(Output) - 1 - Length, &Count))
-    {
-        Length += Count;
-        if (Length == sizeof(Output) - 1)
-        {
-            TerminateProcess(Process.hProcess, MAXDWORD);
-            Stopped = TRUE;
-        }
-    }
-    Output[Length] = 0;
-    OutputLength = Length;
-    if (Started)
-    {
-        Handles[0] = Process.hProcess;
-        Handles[1] = Watch.Stop;
-        if (Wait)
-        {
-            WaitForMultipleObjects(2, Handles, FALSE, INFINITE);
-            UnregisterWaitEx(Wait, INVALID_HANDLE_VALUE);
-            Terminated = Watch.Terminated;
-        }
-        Exited = WaitForSingleObject(Process.hProcess, Terminated ? INFINITE : 0) == WAIT_OBJECT_0;
-        if (Exited)
-        {
-            *Result = FinishTool(&Process);
+            if (PeekNamedPipe(Read, Output, sizeof(Output) - 1, &Length, &Available, NULL))
+            {
+                Output[Length] = 0;
+                OutputLength = Length;
+                Success = Length && Length == Available && Length < sizeof(Output) - 1;
+            }
+            else
+            {
+                Success = GetLastError() == ERROR_BROKEN_PIPE;
+            }
+            if (Success)
+                Success = GetExitCodeProcess(Process.hProcess, Result);
+            ReadStream(Error, Errors, sizeof(Errors));
+            Error = INVALID_HANDLE_VALUE;
         }
         else
         {
-            ok(0, "%ls %ls could not be stopped\n", Tool, Arguments);
-            CloseHandle(Process.hThread);
-            CloseHandle(Process.hProcess);
+            ok(0, "%ls %ls wait returned %lu\n", Tool, Arguments, Wait);
+            if (!TerminateProcess(Process.hProcess, MAXDWORD))
+                ok(0, "TerminateProcess failed: %lu\n", GetLastError());
+            else if (WaitForSingleObject(Process.hProcess, TOOL_BOUND_MS) != WAIT_OBJECT_0)
+                ok(0, "%ls %ls did not terminate\n", Tool, Arguments);
         }
+        CloseHandle(Process.hThread);
+        CloseHandle(Process.hProcess);
     }
     CloseHandle(Read);
-    ReadStream(Error, Errors, sizeof(Errors));
-    CloseHandle(Watch.Stop);
-    return Started && !Stopped && !Watch.Expired;
+    if (Error != INVALID_HANDLE_VALUE)
+        CloseHandle(Error);
+    return Success;
 }
