@@ -92,6 +92,7 @@ list(APPEND SOURCE
     CreateDirectoryReparse.c
     CreateDirectoryRoot.c
     CreateFileDirectory.c
+    CreateFileTruncate.c
     CreateProcess.c
     CreateProcessProtection.c
     FatFileSecurity.c
@@ -182,6 +183,7 @@ list(APPEND SOURCE
     LockFileClose.c
     LockFileEx.c
     OpenFileByIdRename.c
+    OpenFileModes.c
     LoaderLock.c
     PagingFileOpen.c
     ProcessMitigationPolicy.c
