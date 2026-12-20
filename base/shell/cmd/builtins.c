@@ -461,7 +461,11 @@ RETURN_CODE WCMD_choice(WCHAR *args)
     /* print the question, when needed */
     if (opt_m)
     {
-        WCMD_output_asis(opt_m);
+        ptr = WCMD_skip_leading_spaces(opt_m);
+        end = ptr + wcslen(ptr);
+        while (end > ptr && (end[-1] == L' ' || end[-1] == L'\t'))
+            *--end = L'\0';
+        WCMD_output_asis(ptr);
         WCMD_output_asis(L" ");
     }
 
