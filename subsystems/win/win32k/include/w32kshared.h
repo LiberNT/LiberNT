@@ -188,6 +188,20 @@ typedef struct _W32K_HOOK_PARAMS
     WCHAR Module[1];
 } W32K_HOOK_PARAMS, *PW32K_HOOK_PARAMS;
 
+/* Wine's struct win_event_hook_params: the CallWinEventHook callback block, cut after the end of the module path */
+typedef struct _W32K_WIN_EVENT_PARAMS
+{
+    DWORD Event;
+    HWND Window;
+    LONG ObjectId;
+    LONG ChildId;
+    HANDLE Handle;
+    DWORD ThreadId;
+    DWORD Time;
+    ULONG_PTR Proc;
+    WCHAR Module[MAX_PATH];
+} W32K_WIN_EVENT_PARAMS, *PW32K_WIN_EVENT_PARAMS;
+
 /* Wine's struct send_message_timeout_params and send_message_callback_params */
 typedef struct _W32K_SEND_TIMEOUT_PARAMS
 {

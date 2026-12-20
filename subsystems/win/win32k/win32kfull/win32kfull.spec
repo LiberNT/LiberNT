@@ -337,3 +337,6 @@
 @ stdcall NtUserEnableScrollBar(ptr long long)
 @ stdcall NtUserScrollDC(ptr long long ptr ptr ptr ptr)
 @ stdcall NtUserScrollWindowEx(ptr long long ptr ptr ptr ptr long)
+@ stdcall NtUserSetWinEventHook(long long ptr ptr ptr long long long)
+@ stdcall NtUserUnhookWinEvent(ptr)
+@ stdcall NtUserNotifyWinEvent(long ptr long long)

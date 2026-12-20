@@ -1558,7 +1558,10 @@ W32kDefWindowProc(
             return W32kDefGetText(Window, WParam, (PVOID)LParam, Ansi, KernelLParam);
 
         case WM_SETTEXT:
-            return W32kDefSetText(Window, (LPCVOID)LParam, Ansi, KernelLParam);
+            if (!W32kDefSetText(Window, (LPCVOID)LParam, Ansi, KernelLParam))
+                return FALSE;
+            W32kNotifyWinEvent(EVENT_OBJECT_NAMECHANGE, Window, OBJID_WINDOW, CHILDID_SELF);
+            return TRUE;
 
         case WM_CLOSE:
             W32kDestroyWindow(Window);

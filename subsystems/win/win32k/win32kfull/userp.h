@@ -230,8 +230,19 @@ typedef enum _W32K_SENT_KIND
 {
     W32kSentSync,
     W32kSentNotify,
-    W32kSentCallback
+    W32kSentCallback,
+    W32kSentWinEvent
 } W32K_SENT_KIND;
+
+typedef struct _W32K_WIN_EVENT_RECORD
+{
+    DWORD Event;
+    HWND Window;
+    LONG ObjectId;
+    LONG ChildId;
+    DWORD ThreadId;
+    DWORD Time;
+} W32K_WIN_EVENT_RECORD, *PW32K_WIN_EVENT_RECORD;
 
 typedef enum _W32K_SENT_STATE
 {
@@ -593,6 +604,10 @@ NTSTATUS W32kSendHookRequest(_Inout_ PW32K_QUEUE Receiver, _In_ PVOID Hook, _In_
 /* hook.c */
 VOID W32kInitializeHooks(VOID);
 VOID W32kFreeThreadHooks(_In_ PW32K_THREAD W32Thread);
+VOID W32kInitializeWinEvents(VOID);
+VOID W32kFreeThreadWinEvents(_In_ PW32K_THREAD W32Thread);
+VOID W32kRunWinEventRequest(_In_ PVOID Object, _In_reads_bytes_(Size) PVOID Data, _In_ ULONG Size);
+VOID W32kNotifyWinEvent(_In_ DWORD Event, _In_opt_ PW32K_WINDOW Window, _In_ LONG ObjectId, _In_ LONG ChildId);
 BOOLEAN W32kIsHooked(_In_ INT Id);
 LRESULT W32kCallHooks(_In_ INT Id, _In_ INT Code, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_reads_bytes_opt_(Size) PVOID Data, _In_ ULONG Size, _Out_writes_bytes_opt_(ReplySize) PVOID Reply, _In_ ULONG ReplySize);
 VOID W32kCallWndProcHooks(_In_ INT Id, _In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam, _In_ BOOLEAN OtherThread, _In_ LRESULT Result);

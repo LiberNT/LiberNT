@@ -388,9 +388,17 @@ W32kSetWindowPos(
     W32kExposeWindowPos(Window, &OldScreenWindow, &OldScreenClient, &OldVisible, Pos.flags);
     W32kRgnFree(&OldVisible);
     if (Pos.flags & SWP_HIDEWINDOW)
-        W32kHideWindowCaret(Window);
+    {
+        W32kNotifyWinEvent(EVENT_OBJECT_HIDE, Window, OBJID_WINDOW, 0);
+        if (W32kWindowAlive(Window))
+            W32kHideWindowCaret(Window);
+    }
     else if (Pos.flags & SWP_SHOWWINDOW)
-        W32kShowWindowCaret(Window);
+    {
+        W32kNotifyWinEvent(EVENT_OBJECT_SHOW, Window, OBJID_WINDOW, 0);
+        if (W32kWindowAlive(Window))
+            W32kShowWindowCaret(Window);
+    }
 
     if (!(Pos.flags & (SWP_NOACTIVATE | SWP_HIDEWINDOW)))
     {
@@ -410,6 +418,8 @@ W32kSetWindowPos(
         Pos.cy = NewWindow.bottom - NewWindow.top;
         W32kSendMessage(Window, WM_WINDOWPOSCHANGED, 0, (LPARAM)&Pos, TRUE);
     }
+    if (W32kWindowAlive(Window) && (Pos.flags & (SWP_NOSIZE | SWP_NOMOVE | SWP_FRAMECHANGED)) != (SWP_NOSIZE | SWP_NOMOVE))
+        W32kNotifyWinEvent(EVENT_OBJECT_LOCATIONCHANGE, Window, OBJID_WINDOW, 0);
 
     W32kThreadUnlock(&WindowLock);
     return TRUE;
@@ -1240,7 +1250,13 @@ W32kShowWindow(
     }
     if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
         return WasVisible;
-    /* TODO: EVENT_SYSTEM_MINIMIZESTART and EVENT_SYSTEM_MINIMIZEEND once win events are delivered */
+    if ((Style ^ Window->Style) & WS_MINIMIZE)
+    {
+        W32kNotifyWinEvent((Window->Style & WS_MINIMIZE) ? EVENT_SYSTEM_MINIMIZESTART : EVENT_SYSTEM_MINIMIZEEND, Window,
+                           OBJID_WINDOW, 0);
+        if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+            return WasVisible;
+    }
 
     if (Command == SW_HIDE)
     {

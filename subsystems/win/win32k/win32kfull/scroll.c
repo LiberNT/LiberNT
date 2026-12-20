@@ -1233,7 +1233,15 @@ W32kSetScrollInfoLocked(
         W32kRefreshScrollBar(Window, Bar, TRUE, TRUE);
     else if (Action & W32K_SA_SSI_REPAINT_ARROWS)
         W32kRefreshScrollBar(Window, Bar, TRUE, FALSE);
-    /* TODO: EVENT_OBJECT_VALUECHANGE for OBJID_CLIENT, OBJID_HSCROLL or OBJID_VSCROLL once win events exist */
+    if (Redraw && W32kWindowAlive(Window))
+    {
+        if (Bar == SB_CTL)
+            W32kNotifyWinEvent(EVENT_OBJECT_VALUECHANGE, Window, OBJID_CLIENT, 0);
+        else if (Bar == SB_HORZ && (Window->Style & WS_HSCROLL))
+            W32kNotifyWinEvent(EVENT_OBJECT_VALUECHANGE, Window, OBJID_HSCROLL, 0);
+        else if (Bar == SB_VERT && (Window->Style & WS_VSCROLL))
+            W32kNotifyWinEvent(EVENT_OBJECT_VALUECHANGE, Window, OBJID_VSCROLL, 0);
+    }
     return Result;
 }
 

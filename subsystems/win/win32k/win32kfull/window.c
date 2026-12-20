@@ -519,6 +519,8 @@ W32kDestroyWindow(
     if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
         W32kReleaseClipboardOwner(Window);
     if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+        W32kNotifyWinEvent(EVENT_OBJECT_DESTROY, Window, OBJID_WINDOW, 0);
+    if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
         W32kSendDestroyMessages(Window);
     if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
         W32kFreeWindowTree(Window);
@@ -845,6 +847,9 @@ W32kCreateSequence(
 
     Result = W32kSendMessage(Window, WM_CREATE, 0, (LPARAM)Create, TRUE);
     if ((Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) || Result == -1)
+        return FALSE;
+    W32kNotifyWinEvent(EVENT_OBJECT_CREATE, Window, OBJID_WINDOW, 0);
+    if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
         return FALSE;
 
     if (!(Window->Flags & W32K_WINDOW_NEED_SIZE))

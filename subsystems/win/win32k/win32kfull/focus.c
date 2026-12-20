@@ -343,8 +343,10 @@ W32kSetFocusWindowLocked(
     }
     if (W32kWindowAlive(Window) && (PW32K_WINDOW)Input->Focus == Window)
     {
-        /* TODO: activate the input context of the default IME window and send EVENT_OBJECT_FOCUS */
-        W32kSendMessage(Window, WM_SETFOCUS, (WPARAM)PreviousHandle, 0, FALSE);
+        /* TODO: activate the input context of the default IME window */
+        W32kNotifyWinEvent(EVENT_OBJECT_FOCUS, Window, OBJID_CLIENT, 0);
+        if (W32kWindowAlive(Window) && (PW32K_WINDOW)Input->Focus == Window)
+            W32kSendMessage(Window, WM_SETFOCUS, (WPARAM)PreviousHandle, 0, FALSE);
     }
 
     if (Window != NULL)
@@ -491,6 +493,8 @@ W32kActivateInputLocked(
     Desktop = (W32Thread != NULL) ? W32Thread->Desktop : NULL;
     W32kSetQueueWindow(&Input->Active, Window);
     Previous = NULL;
+    if (W32kWindowAlive(Window) && Window == W32kGetForegroundWindow())
+        W32kNotifyWinEvent(EVENT_SYSTEM_FOREGROUND, Window, OBJID_WINDOW, 0);
 
     /* TODO: bring the activated window to the top of the Z order */
     /* TODO: WM_QUERYNEWPALETTE to the activated window and WM_PALETTEISCHANGING to the others */
@@ -1026,6 +1030,8 @@ W32kSetCaptureModeLocked(
 {
     PW32K_WINDOW Previous = (PW32K_WINDOW)Input->Capture;
     HWND PreviousHandle = W32kWindowHandle(Previous);
+    HWND Handle = W32kWindowHandle(Window);
+    W32K_THREAD_LOCK WindowLock;
     W32K_THREAD_LOCK Lock;
 
     ASSERT(W32kIsUserLockedExclusive());
@@ -1041,11 +1047,19 @@ W32kSetCaptureModeLocked(
     }
     if (Previous != NULL)
         W32kThreadLock(Previous, &Lock);
+    if (Window != NULL)
+        W32kThreadLock(Window, &WindowLock);
     W32kSetQueueWindow(&Input->Capture, Window);
     W32kSetQueueWindow(&Input->MenuOwner, (Mode & GUI_INMENUMODE) ? Window : NULL);
     W32kSetQueueWindow(&Input->MoveSize, (Mode & GUI_INMOVESIZE) ? Window : NULL);
     if (W32kWindowAlive(Previous))
-        W32kSendMessage(Previous, WM_CAPTURECHANGED, 0, (LPARAM)W32kWindowHandle(Window), FALSE);
+        W32kNotifyWinEvent(EVENT_SYSTEM_CAPTUREEND, Previous, OBJID_WINDOW, 0);
+    if (W32kWindowAlive(Window))
+        W32kNotifyWinEvent(EVENT_SYSTEM_CAPTURESTART, Window, OBJID_WINDOW, 0);
+    if (W32kWindowAlive(Previous))
+        W32kSendMessage(Previous, WM_CAPTURECHANGED, 0, (LPARAM)Handle, FALSE);
+    if (Window != NULL)
+        W32kThreadUnlock(&WindowLock);
     if (Previous != NULL)
         W32kThreadUnlock(&Lock);
     return PreviousHandle;
@@ -1134,7 +1148,9 @@ NtUserEnableWindow(
         {
             Window->Style &= ~WS_DISABLED;
             W32kUpdateWindowView(Window);
-            W32kSendMessage(Window, WM_ENABLE, TRUE, 0, FALSE);
+            W32kNotifyWinEvent(EVENT_OBJECT_STATECHANGE, Window, OBJID_WINDOW, 0);
+            if (W32kWindowAlive(Window))
+                W32kSendMessage(Window, WM_ENABLE, TRUE, 0, FALSE);
         }
     }
     else
@@ -1145,6 +1161,7 @@ NtUserEnableWindow(
         {
             Window->Style |= WS_DISABLED;
             W32kUpdateWindowView(Window);
+            W32kNotifyWinEvent(EVENT_OBJECT_STATECHANGE, Window, OBJID_WINDOW, 0);
             Input = W32kThreadInput(W32kGetCurrentThread());
             if (Input != NULL && (PW32K_WINDOW)Input->Focus == Window)
                 W32kSetFocus(NULL);

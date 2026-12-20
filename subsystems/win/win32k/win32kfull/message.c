@@ -415,6 +415,16 @@ W32kDispatchOneSentMessage(
     if (IsListEmpty(&Queue->Sent) && IsListEmpty(&Queue->Results))
         W32kClearQueueBits(Queue, QS_SENDMESSAGE);
 
+    if (Sent->Kind == W32kSentWinEvent)
+    {
+        RemoveEntryList(&Sent->Link);
+        InitializeListHead(&Sent->Link);
+        W32kRunWinEventRequest(Sent->Hook, Sent->Copy, (ULONG)Sent->CopySize);
+        Sent->State = W32kSentQueued;
+        W32kCompleteSent(Sent, 0);
+        return TRUE;
+    }
+
     switch (Sent->Kind)
     {
         case W32kSentNotify:

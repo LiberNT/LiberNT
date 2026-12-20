@@ -185,6 +185,7 @@ W32kFullThreadExit(
 
     W32kUmfdThreadExit(W32Thread->Thread);
     W32kFreeThreadHooks(W32Thread);
+    W32kFreeThreadWinEvents(W32Thread);
     W32kClipboardThreadExit(W32Thread);
     if (W32Thread->FullState == NULL)
         return;
@@ -302,6 +303,7 @@ W32kFullInitialize(
     if (NT_SUCCESS(Status))
     {
         W32kInitializeHooks();
+        W32kInitializeWinEvents();
         W32kInitializeRawInput();
         W32kInitializeRawDevices(DriverObject);
     }
