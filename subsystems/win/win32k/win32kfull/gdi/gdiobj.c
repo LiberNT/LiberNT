@@ -1139,3 +1139,17 @@ NtGdiUnrealizeObject(
     W32kDereferenceGdiObject(Object);
     return TRUE;
 }
+
+BOOL
+APIENTRY
+NtGdiFlush(VOID)
+{
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtGdiInit(VOID)
+{
+    return W32kGetCurrentProcess() != NULL;
+}

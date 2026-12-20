@@ -1811,6 +1811,14 @@ NtGdiCancelDC(
     return TRUE;
 }
 
+DWORD
+APIENTRY
+NtGdiInitSpool(VOID)
+{
+    /* TODO: connect the process to the spooler for print DCs */
+    return TRUE;
+}
+
 BOOL
 APIENTRY
 NtGdiGetColorAdjustment(

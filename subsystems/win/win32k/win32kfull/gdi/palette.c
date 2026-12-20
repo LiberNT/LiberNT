@@ -660,3 +660,22 @@ NtGdiUpdateColors(
     /* TODO: remap the pixels of the DC's window to the realized palette on a palette-managed (8 bpp) device */
     return TRUE;
 }
+
+BOOL
+APIENTRY
+NtGdiSetMagicColors(
+    _In_ HDC Handle,
+    _In_ PALETTEENTRY Color,
+    _In_ ULONG Index)
+{
+    PW32K_DC Dc;
+
+    UNREFERENCED_PARAMETER(Color);
+    UNREFERENCED_PARAMETER(Index);
+    Dc = W32kReferenceDc(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    W32kDereferenceGdiObject(Dc);
+    /* TODO: store the magic colors in the system palette of a palette-managed (8 bpp) device */
+    return TRUE;
+}

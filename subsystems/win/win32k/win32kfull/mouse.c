@@ -1038,3 +1038,67 @@ NtUserGetMouseMovePointsEx(
     }
     return Copied;
 }
+
+BOOL
+APIENTRY
+NtUserEnableMouseInPointer(
+    _In_ BOOL Enable)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_FULL_PROCESS FullProcess;
+    NTSTATUS Status;
+    BOOL Result = TRUE;
+
+    PAGED_CODE();
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    Status = W32kEnsureThreadState(W32Thread);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kLeaveUser();
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    FullProcess = W32kFullProcess(W32Thread->Process);
+    ASSERT(FullProcess != NULL);
+    /* TODO: mouse input delivered as WM_POINTER messages once the pointer stack exists */
+    if (!FullProcess->MouseInPointerSet)
+    {
+        FullProcess->MouseInPointerSet = TRUE;
+        FullProcess->MouseInPointer = (Enable != FALSE);
+    }
+    else if (FullProcess->MouseInPointer != (Enable != FALSE))
+    {
+        Result = FALSE;
+    }
+    W32kLeaveUser();
+    if (!Result)
+    {
+        /* FIXME: the last error of a refused change is not measured yet; ERROR_ACCESS_DENIED stands in */
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+    }
+    return Result;
+}
+
+BOOL
+APIENTRY
+NtUserIsMouseInPointerEnabled(VOID)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_FULL_PROCESS FullProcess;
+    BOOL Result = FALSE;
+
+    PAGED_CODE();
+    if (W32Thread == NULL)
+        return FALSE;
+    W32kEnterUserShared();
+    FullProcess = W32kFullProcess(W32Thread->Process);
+    if (FullProcess != NULL)
+        Result = FullProcess->MouseInPointer;
+    W32kLeaveUser();
+    return Result;
+}

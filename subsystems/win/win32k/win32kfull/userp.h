@@ -422,6 +422,8 @@ typedef struct _W32K_FULL_PROCESS
     USHORT StartupShow;
     ULONG DpiContext;
     BOOLEAN ImeDisabled;
+    BOOLEAN MouseInPointerSet;
+    BOOLEAN MouseInPointer;
 } W32K_FULL_PROCESS, *PW32K_FULL_PROCESS;
 
 /* An entry of the property list user32 reads through NtUserBuildPropList */
@@ -652,6 +654,8 @@ HWND W32kDefaultImeWindow(_In_opt_ PW32K_THREAD W32Thread);
 VOID W32kSendImeInternal(_In_ PW32K_WINDOW Window, _In_ WPARAM Code);
 BOOLEAN W32kPostQueueImeDestroy(_In_ PW32K_THREAD W32Thread, _In_ HWND ImeWindow);
 VOID W32kShellWindowGone(_In_ PW32K_WINDOW Window);
+VOID W32kUpdateForegroundBoost(VOID);
+VOID W32kForegroundBoostWindowGone(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kIsHooked(_In_ INT Id);
 LRESULT W32kCallHooks(_In_ INT Id, _In_ INT Code, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_reads_bytes_opt_(Size) PVOID Data, _In_ ULONG Size, _Out_writes_bytes_opt_(ReplySize) PVOID Reply, _In_ ULONG ReplySize);
 VOID W32kCallWndProcHooks(_In_ INT Id, _In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam, _In_ BOOLEAN OtherThread, _In_ LRESULT Result);

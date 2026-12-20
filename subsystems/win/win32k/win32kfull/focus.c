@@ -494,6 +494,7 @@ W32kActivateInputLocked(
     NewThreadId = W32kThreadId(NewThread);
     Desktop = (W32Thread != NULL) ? W32Thread->Desktop : NULL;
     W32kSetQueueWindow(&Input->Active, Window);
+    W32kUpdateForegroundBoost();
     Previous = NULL;
     if (W32kWindowAlive(Window) && Window == W32kGetForegroundWindow())
         W32kNotifyWinEvent(EVENT_SYSTEM_FOREGROUND, Window, OBJID_WINDOW, 0);
@@ -684,6 +685,7 @@ W32kSetForegroundOtherQueue(
     if (Previous != NULL && Previous != Input && Previous->Active != NULL)
         PreviousThreadId = W32kThreadId(((PW32K_WINDOW)Previous->Active)->Thread);
     W32kSetForegroundInputQueue(Input);
+    W32kUpdateForegroundBoost();
     if (Previous != NULL && Previous != Input)
         W32kDeactivateQueue(Previous, W32kThreadId(Window->Thread));
     if (!W32kWindowAlive(Window))
@@ -709,6 +711,7 @@ W32kSetForegroundLocked(
     if (Previous != Input && Previous != NULL && Previous->Active != NULL)
         PreviousThreadId = W32kThreadId(((PW32K_WINDOW)Previous->Active)->Thread);
     W32kSetForegroundInputQueue(Window != NULL ? Input : NULL);
+    W32kUpdateForegroundBoost();
     if (Previous != Input && Previous != NULL)
         W32kDeactivateQueue(Previous, W32kThreadId(W32Thread));
     return W32kActivateLocked(Input, Window, Mouse, TRUE, PreviousThreadId, NULL);

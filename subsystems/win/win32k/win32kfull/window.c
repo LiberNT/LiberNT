@@ -372,6 +372,7 @@ W32kFreeWindowObject(
     W32kRemoveWindowMessages(Window);
     W32kFreeWindowPaint(Window);
     W32kReleaseWindowInput(Window);
+    W32kForegroundBoostWindowGone(Window);
     Window->Flags |= W32K_WINDOW_KERNEL_DESTROYED;
     W32kDestroyUserObject(Window);
 }
