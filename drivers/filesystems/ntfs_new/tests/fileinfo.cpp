@@ -484,11 +484,48 @@ static PIO_STACK_LOCATION IoGetCurrentIrpStackLocation(PIRP Irp) { return &Irp->
 static void IoCompleteRequest(PIRP Irp, int) { ++Irp->Flags; }
 static void KeEnterCriticalRegion() {}
 static void KeLeaveCriticalRegion() {}
-static void *ExAllocatePoolWithTag(int, SIZE_T Size, ULONG) { return std::malloc(Size); }
-static void *ExAllocatePoolZero(int, SIZE_T Size, ULONG) { return std::calloc(1, Size); }
-static void *ExAllocatePoolUninitialized(int, SIZE_T Size, ULONG) { return std::malloc(Size); }
-static void ExFreePoolWithTag(void *Block, ULONG) { std::free(Block); }
-static void ExFreePool(void *Block) { std::free(Block); }
+/*
+ * Pool allocations carry a trailing redzone so a write even one byte past
+ * the requested size is reported when the block is released: the normalized
+ * -name separators that motivated it slip into heap padding otherwise and
+ * stay invisible without a sanitizer.
+ */
+static bool HarnessPoolRedzoneTripped;
+static void *HarnessPoolAllocate(SIZE_T Size, bool Zero)
+{
+    unsigned char *Raw = static_cast<unsigned char*>(std::malloc(Size + 32));
+    std::memset(Raw, 0xA5, Size + 32);
+    if (Zero)
+        std::memset(Raw + 16, 0, Size);
+    std::memcpy(Raw, &Size, sizeof(SIZE_T));
+    return Raw + 16;
+}
+static bool HarnessPoolCheck(void *Block)
+{
+    unsigned char *Raw = static_cast<unsigned char*>(Block) - 16;
+    SIZE_T Size = 0;
+    ULONG Index;
+    std::memcpy(&Size, Raw, sizeof(SIZE_T));
+    for (Index = 16 + Size; Index < 16 + Size + 16; Index++)
+    {
+        if (Raw[Index] != 0xA5)
+            return false;
+    }
+    return true;
+}
+static void HarnessPoolFree(void *Block)
+{
+    if (!Block)
+        return;
+    if (!HarnessPoolCheck(Block))
+        HarnessPoolRedzoneTripped = true;
+    std::free(static_cast<unsigned char*>(Block) - 16);
+}
+static void *ExAllocatePoolWithTag(int, SIZE_T Size, ULONG) { return HarnessPoolAllocate(Size, false); }
+static void *ExAllocatePoolZero(int, SIZE_T Size, ULONG) { return HarnessPoolAllocate(Size, true); }
+static void *ExAllocatePoolUninitialized(int, SIZE_T Size, ULONG) { return HarnessPoolAllocate(Size, false); }
+static void ExFreePoolWithTag(void *Block, ULONG) { HarnessPoolFree(Block); }
+static void ExFreePool(void *Block) { HarnessPoolFree(Block); }
 static void RtlZeroMemory(void *Buffer, SIZE_T Length) { std::memset(Buffer, 0, Length); }
 static void RtlCopyMemory(void *Dest, const void *Source, SIZE_T Length) { std::memmove(Dest, Source, Length); }
 static void RtlMoveMemory(void *Dest, const void *Source, SIZE_T Length) { std::memmove(Dest, Source, Length); }
@@ -510,7 +547,30 @@ static BOOLEAN RtlEqualUnicodeString(PCUNICODE_STRING A, PCUNICODE_STRING B, BOO
 static BOOLEAN RtlPrefixUnicodeString(PCUNICODE_STRING Prefix, PCUNICODE_STRING Value, BOOLEAN) { return Prefix->Length <= Value->Length && std::memcmp(Prefix->Buffer, Value->Buffer, Prefix->Length) == 0; }
 NTSTATUS NtfsRefreshDirectoryRecord(PVolumeContextBlock, PFileContextBlock) { return STATUS_SUCCESS; }
 NTSTATUS NtfsTxfNormalizedName(PVolumeContextBlock, PFileContextBlock, PWCHAR, ULONG, PULONG) { return STATUS_OBJECT_NAME_NOT_FOUND; }
-NTSTATUS NtfsReferenceNameParent(PVolumeContextBlock, PUNICODE_STRING, PStreamContextBlock*, PUNICODE_STRING) { return STATUS_OBJECT_NAME_NOT_FOUND; }
+
+/*
+ * Controllable seam for the normalized-name boundary test: when enabled,
+ * NtfsReferenceNameParent hands out the static parent stand-in and the two
+ * master-file-table queries answer with the scripted parent path and link
+ * name, so the test chooses the exact lengths the boundary arithmetic sees.
+ */
+static BOOLEAN HarnessNormalizedSeam;
+static StreamContextBlock HarnessParentStream;
+static WCHAR HarnessParentPath[33000];
+static ULONG HarnessParentChars;
+static WCHAR HarnessLeaf[16];
+static WCHAR HarnessLinkLeaf[300];
+static ULONG HarnessLinkChars;
+
+NTSTATUS NtfsReferenceNameParent(PVolumeContextBlock, PUNICODE_STRING, PStreamContextBlock* Out, PUNICODE_STRING Leaf)
+{
+    if (!HarnessNormalizedSeam)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    *Out = &HarnessParentStream;
+    Leaf->Buffer = HarnessLeaf;
+    Leaf->Length = Leaf->MaximumLength = 4 * sizeof(WCHAR);
+    return STATUS_SUCCESS;
+}
 VOID NtfsDereferenceStreamContext(PVolumeContextBlock, PStreamContextBlock) {}
 NTSTATUS NtfsQueryLxMetadata(PFileContextBlock, PFILE_STAT_LX_INFORMATION) { return STATUS_SUCCESS; }
 PCUNICODE_STRING NtfsTxfDisplayName(PFileContextBlock FileCB) { return &FileCB->FileName; }
@@ -521,8 +581,24 @@ extern "C" UINT64 NtfsAttributeGetPhysicalAllocationSize(PAttribute Attribute) {
 
 extern "C" PNtfsMasterFileTable NtfsVolumeGetMft(PNtfsVolume) { return nullptr; }
 extern "C" NTSTATUS NtfsMasterFileTableGetLinkShortName(PNtfsMasterFileTable, PNtfsFileRecord, ULONGLONG, PUNICODE_STRING, PUNICODE_STRING) { return STATUS_OBJECT_NAME_NOT_FOUND; }
-extern "C" NTSTATUS NtfsMasterFileTableGetPathFromFileReference(PNtfsMasterFileTable, ULONGLONG, PWCHAR, ULONG, PULONG) { return STATUS_OBJECT_NAME_NOT_FOUND; }
-extern "C" NTSTATUS NtfsMasterFileTableGetLinkName(PNtfsMasterFileTable, PNtfsFileRecord, ULONGLONG, PUNICODE_STRING, PUNICODE_STRING) { return STATUS_OBJECT_NAME_NOT_FOUND; }
+extern "C" NTSTATUS NtfsMasterFileTableGetPathFromFileReference(PNtfsMasterFileTable, ULONGLONG, PWCHAR Path, ULONG Capacity, PULONG PathLength)
+{
+    if (!HarnessNormalizedSeam)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    if (HarnessParentChars > Capacity)
+        return STATUS_NAME_TOO_LONG;
+    std::memcpy(Path, HarnessParentPath, HarnessParentChars * sizeof(WCHAR));
+    *PathLength = HarnessParentChars;
+    return STATUS_SUCCESS;
+}
+extern "C" NTSTATUS NtfsMasterFileTableGetLinkName(PNtfsMasterFileTable, PNtfsFileRecord, ULONGLONG, PUNICODE_STRING, PUNICODE_STRING LinkName)
+{
+    if (!HarnessNormalizedSeam)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    LinkName->Buffer = HarnessLinkLeaf;
+    LinkName->Length = LinkName->MaximumLength = (USHORT)(HarnessLinkChars * sizeof(WCHAR));
+    return STATUS_SUCCESS;
+}
 extern "C" NTSTATUS NtfsFileRecordReadReparsePoint(PNtfsFileRecord, PUCHAR, PULONG) { return STATUS_NOT_FOUND; }
 extern "C" NTSTATUS NtfsVolumeQueryInformation(PNtfsVolume, PNtfsVolumeInformation Information)
 {
@@ -946,6 +1022,72 @@ void CheckRollbackDriver(PNtfsVolume Disk, PNtfsFileRecord Record, LONGLONG Size
           "unexpected cache access across rollback");
 }
 #else
+/*
+ * The separator-before-bounds-check defect in the normalized file name
+ * builder: GetFileNormalizedNameInformation fixes its capacity at
+ * MAXUSHORT/sizeof(WCHAR), so the scripted seam chooses the exact lengths
+ * the boundary arithmetic sees instead of building a real tree tens of
+ * thousands of characters deep. Before the fix the full-capacity parent
+ * makes the separator write land one WCHAR past the allocation, which
+ * AddressSanitizer reports; after it the write never happens.
+ */
+static void CheckNormalizedNameBoundary()
+{
+    VolumeContextBlock Volume = {};
+    FileContextBlock File = {};
+    int RecordOwner = 0;
+    int VolumeOwner = 0;
+    const ULONG Capacity = MAXUSHORT / sizeof(WCHAR);
+    const ULONG LeafChars = 6;
+    ULONG i;
+
+    InitializeEmptyLists(Volume);
+    Volume.DiskVolume = reinterpret_cast<PNtfsVolume>(&VolumeOwner);
+    Volume.BytesPerSector = 512;
+    File.FileRec = reinterpret_cast<PNtfsFileRecord>(&RecordOwner);
+    File.FileName.Buffer = const_cast<PWCHAR>(L"\\a\\leaf");
+    File.FileName.Length = File.FileName.MaximumLength = 8 * sizeof(WCHAR);
+
+    std::memset(&HarnessParentStream, 0, sizeof(HarnessParentStream));
+    HarnessParentStream.FileReference = 2;
+    HarnessLinkChars = LeafChars;
+    for (i = 0; i < LeafChars; i++)
+        HarnessLinkLeaf[i] = static_cast<WCHAR>(L'z');
+    HarnessParentPath[0] = static_cast<WCHAR>(L'\\');
+    HarnessNormalizedSeam = TRUE;
+    HarnessPoolRedzoneTripped = false;
+
+    /* Exact fit: parent + separator + leaf reaches the capacity exactly. */
+    HarnessParentChars = Capacity - 1 - LeafChars;
+    for (i = 1; i < HarnessParentChars; i++)
+        HarnessParentPath[i] = static_cast<WCHAR>(L'p');
+    {
+        const ULONG OutCap = FIELD_OFFSET(FILE_NAME_INFORMATION, FileName) + (Capacity + 8) * sizeof(WCHAR);
+        PFILE_NAME_INFORMATION Info = static_cast<PFILE_NAME_INFORMATION>(std::calloc(1, OutCap));
+        ULONG Length = OutCap;
+        NTSTATUS Status = GetFileNormalizedNameInformation(&Volume, &File, Info, &Length);
+        Check(Status == STATUS_SUCCESS, "exactly fitting normalized file name is rejected");
+        Check(Info->FileNameLength == Capacity * sizeof(WCHAR), "exact-fit normalized file name length is wrong");
+        std::free(Info);
+    }
+
+    /* Full parent: the separator alone no longer fits and must be rejected before any write. */
+    HarnessParentChars = Capacity;
+    for (i = 1; i < HarnessParentChars; i++)
+        HarnessParentPath[i] = static_cast<WCHAR>(L'p');
+    {
+        const ULONG OutCap = FIELD_OFFSET(FILE_NAME_INFORMATION, FileName) + (Capacity + 8) * sizeof(WCHAR);
+        PFILE_NAME_INFORMATION Info = static_cast<PFILE_NAME_INFORMATION>(std::calloc(1, OutCap));
+        ULONG Length = OutCap;
+        NTSTATUS Status = GetFileNormalizedNameInformation(&Volume, &File, Info, &Length);
+        Check(Status == STATUS_NAME_TOO_LONG, "an over-capacity normalized file name is not rejected");
+        std::free(Info);
+    }
+
+    Check(!HarnessPoolRedzoneTripped, "normalized file name construction writes past its path buffer");
+    HarnessNormalizedSeam = FALSE;
+}
+
 int main()
 {
     VolumeContextBlock Volume = {};
@@ -996,6 +1138,8 @@ int main()
         return 1;
     }
     std::printf("PASS: stream enumeration respects the declared length and the chain contract\n");
+
+    CheckNormalizedNameBoundary();
     return 0;
 }
 #endif

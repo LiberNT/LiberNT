@@ -313,12 +313,15 @@ GetFileNormalizedNameInformation(_In_ PVolumeContextBlock VolCB,
                                                    &LeafName, &LinkName);
         if (NT_SUCCESS(Status))
         {
-            if (PathLength != 1)
-                Path[PathLength++] = L'\\';
-            if (PathLength + LinkName.Length / sizeof(WCHAR) > Capacity)
+            ULONG Separator = (PathLength != 1) ? 1 : 0;
+            if (PathLength + Separator + LinkName.Length / sizeof(WCHAR) > Capacity)
+            {
                 Status = STATUS_NAME_TOO_LONG;
+            }
             else
             {
+                if (Separator)
+                    Path[PathLength++] = L'\\';
                 RtlCopyMemory(&Path[PathLength], LinkName.Buffer, LinkName.Length);
                 PathLength += LinkName.Length / sizeof(WCHAR);
             }
