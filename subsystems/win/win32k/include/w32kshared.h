@@ -117,15 +117,6 @@ typedef struct _W32K_CONNECT_INFO
     ULONG Reserved;
 } W32K_CONNECT_INFO, *PW32K_CONNECT_INFO;
 
-/* NtUserInitialize: what csrss hands the session's window manager */
-typedef struct _W32K_SESSION_START
-{
-    ULONG Version;
-    ULONG Flags;
-    HANDLE PowerRequestEvent;
-    HANDLE MediaChangeEvent;
-} W32K_SESSION_START, *PW32K_SESSION_START;
-
 /* TEB.Win32ClientInfo starts with Wine's struct ntuser_thread_info; LiberNT's part follows at this offset */
 #define W32K_CLIENT_INFO_OFFSET 0x80
 

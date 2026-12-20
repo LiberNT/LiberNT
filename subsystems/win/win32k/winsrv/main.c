@@ -15,15 +15,18 @@
 #include <ndk/rtltypes.h>
 #include <ndk/umfuncs.h>
 #include <ndk/obfuncs.h>
+#include <ndk/exfuncs.h>
 #include <ndk/rtlfuncs.h>
 #include <csr/csrsrv.h>
 
 #include <w32kshared.h>
 
-NTSTATUS NTAPI NtUserInitialize(_In_ PW32K_SESSION_START Start);
+NTSTATUS NTAPI NtUserInitialize(_In_ HANDLE PowerRequestEvent, _In_ HANDLE MediaChangeEvent);
 NTSTATUS NTAPI NtUserCreateSystemThreads(VOID);
 BOOL WINAPI ClientThreadSetup(VOID);
 
+static HANDLE UserPowerRequestEvent;
+static HANDLE UserMediaChangeEvent;
 static PCSR_API_ROUTINE UserServerApiDispatchTable[1];
 static BOOLEAN UserServerApiValidTable[1];
 
@@ -67,7 +70,6 @@ UserStartSystemThreads(VOID)
 
 CSR_SERVER_DLL_INIT(UserServerDllInitialization)
 {
-    W32K_SESSION_START Start;
     NTSTATUS Status;
 
     /* TODO: the user server APIs: shutdown, logon notification, hard errors, end task */
@@ -84,9 +86,15 @@ CSR_SERVER_DLL_INIT(UserServerDllInitialization)
     LoadedServerDll->HardErrorCallback = NULL;
     LoadedServerDll->ShutdownProcessCallback = NULL;
 
-    RtlZeroMemory(&Start, sizeof(Start));
-    Start.Version = W32K_CONTRACT_VERSION;
-    Status = NtUserInitialize(&Start);
+    /* FIXME: the kind of the two events is not settled; both are notification events */
+    Status = NtCreateEvent(&UserPowerRequestEvent, EVENT_ALL_ACCESS, NULL, NotificationEvent, FALSE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = NtCreateEvent(&UserMediaChangeEvent, EVENT_ALL_ACCESS, NULL, NotificationEvent, FALSE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = NtUserInitialize(UserPowerRequestEvent, UserMediaChangeEvent);
     if (!NT_SUCCESS(Status))
         DbgPrint("winsrv: the window manager did not start: 0x%08lx\n", Status);
     else if (!ClientThreadSetup())

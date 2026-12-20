@@ -252,7 +252,7 @@
 @ stdcall NtUserCreateWindowStation(ptr ptr ptr ptr ptr ptr ptr)
 @ stdcall NtUserGetProcessWindowStation()
 @ stdcall NtUserGetThreadDesktop(ptr)
-@ stdcall NtUserInitialize(ptr)
+@ stdcall NtUserInitialize(ptr ptr)
 @ stdcall NtUserOpenDesktop(ptr ptr ptr)
 @ stdcall NtUserOpenInputDesktop(ptr ptr ptr)
 @ stdcall NtUserOpenWindowStation(ptr ptr)

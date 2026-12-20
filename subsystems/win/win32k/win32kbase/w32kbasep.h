@@ -80,6 +80,8 @@ typedef struct _W32K_SESSION
     PW32K_WINSTA InteractiveWindowStation;
     PW32K_DESKTOP InputDesktop;
     HANDLE WindowStationsDirectory;
+    PKEVENT PowerRequestEvent;
+    PKEVENT MediaChangeEvent;
 } W32K_SESSION, *PW32K_SESSION;
 
 extern W32K_SESSION W32kSession;

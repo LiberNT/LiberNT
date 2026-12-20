@@ -1103,7 +1103,7 @@
     W32KSVC(UserInitAnsiOem, 0, FULL, INVALID, LASTERROR)
     W32KSVC(UserInitThreadCoreMessagingIocp, 2, FULL, INVALID, LASTERROR)
     W32KSVC(UserInitThreadCoreMessagingIocp2, 2, FULL, ZERO, LASTERROR)
-    W32KSVC(UserInitialize, 1, BASE, INVALID, STATUS)
+    W32KSVC(UserInitialize, 2, BASE, INVALID, STATUS)
     W32KSVC(UserInitializeClientPfnArrays, 4, FULL, INVALID, STATUS)
     W32KSVC(UserInitializeGenericHidInjection, 0, FULL, INVALID, LASTERROR)
     W32KSVC(UserInitializeInputDeviceInjection, 0, FULL, INVALID, LASTERROR)

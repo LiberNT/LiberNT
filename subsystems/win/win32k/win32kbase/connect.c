@@ -105,12 +105,14 @@ W32kStartDisplay(
 NTSTATUS
 NTAPI
 NtUserInitialize(
-    _In_ PW32K_SESSION_START Start)
+    _In_ HANDLE PowerRequestEvent,
+    _In_ HANDLE MediaChangeEvent)
 {
-    W32K_SESSION_START Captured;
     PW32K_PROCESS W32Process;
+    PKEVENT PowerEvent;
+    PKEVENT MediaEvent;
     HANDLE Directory;
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS Status;
 
     PAGED_CODE();
 
@@ -118,31 +120,32 @@ NtUserInitialize(
     if (W32Process == NULL)
         return STATUS_ACCESS_DENIED;
 
-    _SEH2_TRY
-    {
-        ProbeForRead(Start, sizeof(*Start), sizeof(ULONG));
-        Captured = *Start;
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        Status = _SEH2_GetExceptionCode();
-    }
-    _SEH2_END;
-
+    Status = ObReferenceObjectByHandle(PowerRequestEvent, EVENT_ALL_ACCESS, *ExEventObjectType, UserMode,
+                                       (PVOID *)&PowerEvent, NULL);
     if (!NT_SUCCESS(Status))
         return Status;
-
-    if (Captured.Version != W32K_CONTRACT_VERSION)
-        return STATUS_REVISION_MISMATCH;
+    Status = ObReferenceObjectByHandle(MediaChangeEvent, EVENT_ALL_ACCESS, *ExEventObjectType, UserMode,
+                                       (PVOID *)&MediaEvent, NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        ObDereferenceObject(PowerEvent);
+        return Status;
+    }
 
     W32kEnterUserExclusive();
     if (W32kSession.CsrProcess != NULL)
     {
         W32kLeaveUser();
+        ObDereferenceObject(MediaEvent);
+        ObDereferenceObject(PowerEvent);
         return STATUS_ACCESS_DENIED;
     }
+    ASSERT(W32kSession.PowerRequestEvent == NULL);
+    ASSERT(W32kSession.MediaChangeEvent == NULL);
     W32kSession.CsrProcess = PsGetCurrentProcess();
     W32kSession.SessionId = PsGetCurrentProcessSessionId();
+    W32kSession.PowerRequestEvent = PowerEvent;
+    W32kSession.MediaChangeEvent = MediaEvent;
     W32Process->Flags |= W32K_PROCESS_CSRSS | W32K_PROCESS_CONNECTED;
     W32kLeaveUser();
 
@@ -152,13 +155,17 @@ NtUserInitialize(
         DPRINT1("win32kbase: no window stations directory: 0x%08lx\n", Status);
         W32kEnterUserExclusive();
         W32kSession.CsrProcess = NULL;
+        W32kSession.PowerRequestEvent = NULL;
+        W32kSession.MediaChangeEvent = NULL;
         W32Process->Flags &= ~(W32K_PROCESS_CSRSS | W32K_PROCESS_CONNECTED);
         W32kLeaveUser();
+        ObDereferenceObject(MediaEvent);
+        ObDereferenceObject(PowerEvent);
         return Status;
     }
     W32kSession.WindowStationsDirectory = Directory;
 
-    /* TODO: the power request and media change events of the session start block */
+    /* TODO: power requests and media changes are not signalled through the session's events */
     W32kStartDisplay(W32Process);
 
     /* TODO: the desktop thread of the session */
