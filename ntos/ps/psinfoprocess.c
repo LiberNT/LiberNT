@@ -132,8 +132,8 @@ static const PSP_INFORMATION_CLASS PspQueryProcessClasses[MaxProcessInfoClass] =
 /*
  * Checks the arguments the way every information class does before the
  * object is looked up: where the buffer is and how it is aligned first,
- * without reading or writing it, then whether the class goes this way and
- * whether the length is one it accepts.
+ * without reading or writing it, then the returned length's pointer, then
+ * whether the class goes this way and whether the length is one it accepts.
  */
 NTSTATUS
 NTAPI
@@ -141,6 +141,7 @@ PspCheckInformationClass(
     _In_ const PSP_INFORMATION_CLASS *Class,
     _In_reads_bytes_opt_(Length) PVOID Buffer,
     _In_ ULONG Length,
+    _Out_opt_ PULONG ReturnLength,
     _In_ KPROCESSOR_MODE PreviousMode)
 {
     ULONG Alignment = (Class->Alignment != 0) ? Class->Alignment : sizeof(ULONG);
@@ -150,6 +151,8 @@ PspCheckInformationClass(
         _SEH2_TRY
         {
             ProbeForRead(Buffer, Length, Alignment);
+            if (ReturnLength != NULL)
+                ProbeForWriteUlong(ReturnLength);
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
@@ -525,6 +528,33 @@ PspQueryCommandLine(
     return Status;
 }
 
+NTSTATUS
+NTAPI
+PsQueryProcessCommandLine(
+    _In_ PEPROCESS Process,
+    _Out_writes_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Out_opt_ PULONG ReturnLength)
+{
+    ULONG Needed = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    /* TODO: the buffer is written as the caller's own whatever mode is named */
+    UNREFERENCED_PARAMETER(PreviousMode);
+
+    if (Process->Peb == NULL)
+        return STATUS_NOT_FOUND;
+
+    Status = PspQueryCommandLine(Process, Buffer, Length, &Needed);
+    if (ReturnLength != NULL)
+        *ReturnLength = Needed;
+
+    return Status;
+}
+
 /*
  * Fills in what identifies this run of the process. The names come after the
  * fixed part, so a caller has to ask twice: once for the length and once
@@ -547,6 +577,7 @@ PspQueryTelemetryId(
     ULONG PathLength;
     ULONG Needed;
     PSID UserSid = NULL;
+    NTSTATUS Status;
 
     PAGED_CODE();
 
@@ -617,34 +648,52 @@ PspQueryTelemetryId(
             Header.PackageNameOffset = 0;
             Header.RelativeAppNameOffset = 0;
             Header.CommandLineOffset = 0;
-            RtlCopyMemory(Buffer, &Header, sizeof(Header));
+            Status = STATUS_BUFFER_OVERFLOW;
+            _SEH2_TRY
+            {
+                RtlCopyMemory(Buffer, &Header, sizeof(Header));
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
 
             if (Token != NULL) PsDereferencePrimaryToken(Token);
-            return STATUS_BUFFER_OVERFLOW;
+            return Status;
         }
 
         if (Token != NULL) PsDereferencePrimaryToken(Token);
         return STATUS_INFO_LENGTH_MISMATCH;
     }
 
-    RtlZeroMemory(Buffer, Needed);
-    RtlCopyMemory(Buffer, &Header, sizeof(Header));
-
-    Cursor = (PUCHAR)Buffer;
-
-    if (SidLength != 0)
-        RtlCopyMemory(Cursor + Header.UserSidOffset, UserSid, SidLength);
-
-    if (ImagePath.Length != 0)
+    Status = STATUS_SUCCESS;
+    _SEH2_TRY
     {
-        RtlCopyMemory(Cursor + Header.ImagePathOffset,
-                      ImagePath.Buffer,
-                      ImagePath.Length);
+        RtlZeroMemory(Buffer, Needed);
+        RtlCopyMemory(Buffer, &Header, sizeof(Header));
+
+        Cursor = (PUCHAR)Buffer;
+
+        if (SidLength != 0)
+            RtlCopyMemory(Cursor + Header.UserSidOffset, UserSid, SidLength);
+
+        if (ImagePath.Length != 0)
+        {
+            RtlCopyMemory(Cursor + Header.ImagePathOffset,
+                          ImagePath.Buffer,
+                          ImagePath.Length);
+        }
     }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
 
     if (Token != NULL) PsDereferencePrimaryToken(Token);
 
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 /*
@@ -798,21 +847,9 @@ NtQueryInformationProcess(
     Status = PspCheckInformationClass(&PspQueryProcessClasses[ProcessInformationClass],
                                       ProcessInformation,
                                       ProcessInformationLength,
+                                      ReturnLength,
                                       PreviousMode);
     if (!NT_SUCCESS(Status)) return Status;
-
-    if ((PreviousMode != KernelMode) && (ReturnLength != NULL))
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteUlong(ReturnLength);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
 
     /*
      * A few of the classes say only what the process is, not what it is
@@ -1437,7 +1474,17 @@ NtQueryInformationProcess(
                 break;
             }
 
-            Value = *(PULONG)ProcessInformation;
+            _SEH2_TRY
+            {
+                Value = *(PULONG)ProcessInformation;
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
+            if (!NT_SUCCESS(Status)) break;
+
             if (Value >= PSP_EXTENDED_POLICY_COUNT)
             {
                 Status = STATUS_INVALID_PARAMETER;
@@ -1445,7 +1492,17 @@ NtQueryInformationProcess(
             }
 
             Value = PsGetProcessMitigationPolicyFlags(Process, Value);
-            ((PULONG)ProcessInformation)[1] = Value;
+            _SEH2_TRY
+            {
+                ((PULONG)ProcessInformation)[1] = Value;
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
+            if (!NT_SUCCESS(Status)) break;
+
             Length = sizeof(ULONG) * 2;
             Status = STATUS_SUCCESS;
             break;

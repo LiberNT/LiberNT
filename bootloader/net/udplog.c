@@ -331,15 +331,19 @@ UdpLogOpen(VOID)
     UINTN Count, i;
     ULONG j;
 
-    if (!FwDebugEnabled || UdpLogOpened || BootServicesExitedFlag || !UdpLogEnter(&OldTpl))
+    if (!FwDebugEnabled || BootServicesExitedFlag || !UdpLogEnter(&OldTpl))
         return UdpLogAdapterCount;
 
-    UdpLogOpened = TRUE;
-    UdpLogAdapterCount = 0;
+    if (!UdpLogOpened)
+    {
+        UdpLogOpened = TRUE;
+        UdpLogAdapterCount = 0;
+    }
+    ASSERT(UdpLogAdapterCount <= UDPLOG_MAX_ADAPTERS);
     if (EFI_ERROR(BootServices->LocateHandleBuffer(ByProtocol, &UdpLogSnpGuid, NULL, &Count, &Handles)))
     {
         BootServices->RestoreTPL(OldTpl);
-        return 0;
+        return UdpLogAdapterCount;
     }
 
     for (i = 0; i < Count && UdpLogAdapterCount < UDPLOG_MAX_ADAPTERS; i++)

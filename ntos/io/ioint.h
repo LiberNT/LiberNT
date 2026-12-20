@@ -80,6 +80,7 @@ typedef struct _IOP_DEVICE_INTERFACE
 {
     LIST_ENTRY ListEntry;
     UNICODE_STRING SymbolicLinkName;
+    UNICODE_STRING LinkObjectName;
     GUID ClassGuid;
     PDEVICE_OBJECT PhysicalDeviceObject;
     BOOLEAN Enabled;
@@ -171,16 +172,6 @@ NTSTATUS IopSetDeviceSecurityDescriptor(_In_ PDEVICE_OBJECT DeviceObject,
                                         _In_ PULONG BufferLength,
                                         _In_ POOL_TYPE PoolType,
                                         _In_ PGENERIC_MAPPING GenericMapping);
-
-/* devqueue.c */
-
-VOID IopStartNextPacket(_In_ PDEVICE_OBJECT DeviceObject, _In_ BOOLEAN Cancelable);
-VOID IopStartNextPacketByKey(_In_ PDEVICE_OBJECT DeviceObject,
-                             _In_ BOOLEAN Cancelable,
-                             _In_ ULONG Key);
-VOID IopStartNextPacketByKeyEx(_In_ PDEVICE_OBJECT DeviceObject,
-                               _In_ ULONG Key,
-                               _In_ ULONG Flags);
 
 /* iopacket.c */
 
@@ -490,6 +481,11 @@ VOID PiEnumerationFinished(_In_opt_ PDEVICE_NODE DeviceNode);
 /* pnpquery.c */
 
 NTSTATUS NTAPI IopInvalidDeviceRequest(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp);
+NTSTATUS NTAPI IoCreateDeviceSecure(_In_ PDRIVER_OBJECT DriverObject, _In_ ULONG DeviceExtensionSize,
+                                    _In_opt_ PUNICODE_STRING DeviceName, _In_ DEVICE_TYPE DeviceType,
+                                    _In_ ULONG DeviceCharacteristics, _In_ BOOLEAN Exclusive,
+                                    _In_ PCUNICODE_STRING DefaultSDDLString, _In_opt_ LPCGUID DeviceClassGuid,
+                                    _Outptr_ PDEVICE_OBJECT *DeviceObject);
 
 /* pnpregutil.c */
 

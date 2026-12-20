@@ -499,7 +499,11 @@ Ndis6RegisterMiniportDriverInternal(
          * never see our adapter FDO — interpose a per-device demux. */
         for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; i++)
         {
-            if (DriverObject->MajorFunction[i] == NULL)
+            /* A slot the miniport never set still holds the IO manager's
+             * pre-fill, the value a mailslot create (never a miniport's) has. */
+            if (DriverObject->MajorFunction[i] == NULL ||
+                (!Block->IsWdfHybrid && i != IRP_MJ_PNP && i != IRP_MJ_POWER && i != IRP_MJ_SYSTEM_CONTROL &&
+                 Block->OriginalMajorFunction[i] == Block->OriginalMajorFunction[IRP_MJ_CREATE_MAILSLOT]))
                 DriverObject->MajorFunction[i] = Ndis6DispatchUnknown;
             else if (Block->IsWdfHybrid && i != IRP_MJ_PNP && i != IRP_MJ_POWER && i != IRP_MJ_SYSTEM_CONTROL)
                 DriverObject->MajorFunction[i] = Ndis6DispatchHybridGeneric;
@@ -1871,6 +1875,15 @@ Ndis6DispatchPower(
         return Ndis6CompleteIrp(Irp, STATUS_INVALID_DEVICE_STATE);
 
     Stack = IoGetCurrentIrpStackLocation(Irp);
+
+    if (Ext != NULL &&
+        Stack->MinorFunction == IRP_MN_SET_POWER &&
+        Stack->Parameters.Power.Type == SystemPowerState &&
+        Stack->Parameters.Power.State.SystemState == PowerSystemShutdown)
+    {
+        ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+        Ndis6CallMiniportShutdownEx(Adapter, NdisShutdownPowerOff);
+    }
 
     /* NDIS power sequencing has two separate contracts: Pause/Restart gates
      * network traffic, while OID_PNP_SET_POWER makes the miniport save or

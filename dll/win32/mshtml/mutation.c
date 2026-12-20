@@ -283,7 +283,7 @@ static void parse_complete(HTMLDocumentObj *doc)
     call_property_onchanged(&doc->cp_container, 1005);
     call_explorer_69(doc);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(doc->doc_object_service && !(doc->window->load_flags & BINDING_REFRESH) &&
        (doc->webbrowser || (doc->download_state && !doc->is_mhtml)))
 #else
@@ -314,7 +314,7 @@ static nsresult run_end_load(HTMLDocumentNode *This, nsISupports *arg1, nsISuppo
         parse_complete(doc_obj);
         IUnknown_Release(doc_obj->outer_unk);
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if(window->base.outer_window && window->base.outer_window->parent && doc_obj->doc_object_service &&
             !(window->base.outer_window->load_flags & BINDING_REFRESH)) {
         IUnknown_AddRef(doc_obj->outer_unk);

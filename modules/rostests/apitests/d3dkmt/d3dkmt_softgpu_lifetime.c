@@ -203,7 +203,9 @@ static void round_test(unsigned cross)
     CHECK(SignalGpu(&sg));
     CHECK(WaitCpu(&wc));
     ok(WaitForSingleObject(event, 0) == WAIT_TIMEOUT, "Gate did not hold queued work\n");
+    memset(&d.args, 0xff, sizeof(d.args));
     d.args.hDevice = dev[0];
+    d.args.hResource = 0;
     d.args.phAllocationList = &alloc[1];
     d.args.AllocationCount = 1;
     thread = CreateThread(NULL, 0, destroy_thread, &d, 0, NULL);

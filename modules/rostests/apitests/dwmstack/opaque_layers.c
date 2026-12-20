@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <windows.h>
 #include <dwmapi.h>
+#include <libernt/dwmframe.h>
 
 #define LOWER_X      80
 #define LOWER_Y      80
@@ -87,6 +88,7 @@ LayersReddish(COLORREF Pixel)
 
 START_TEST(opaque_layers)
 {
+    HANDLE SavedOpen = GetPropW(GetDesktopWindow(), DWM_PROP_OPEN_TRANSITION);
     WNDCLASSW Class = {0};
     HWND Lower, Upper;
     RECT Client, Bounds;
@@ -100,6 +102,7 @@ START_TEST(opaque_layers)
     Class.lpszClassName = LayersClass;
     ok(RegisterClassW(&Class) != 0, "RegisterClassW failed, error %lu\n", GetLastError());
 
+    RemovePropW(GetDesktopWindow(), DWM_PROP_OPEN_TRANSITION);
     Lower = LayersWindow(WS_POPUP | WS_VISIBLE, LOWER_X, LOWER_Y, LOWER_WIDTH, LOWER_HEIGHT, RGB(255, 0, 0));
     Upper = LayersWindow(WS_OVERLAPPEDWINDOW | WS_VISIBLE, UPPER_X, UPPER_Y, UPPER_WIDTH, UPPER_HEIGHT,
                          RGB(0, 0, 255));
@@ -110,6 +113,8 @@ START_TEST(opaque_layers)
         if (Lower)
             DestroyWindow(Lower);
         UnregisterClassW(LayersClass, Class.hInstance);
+        if (SavedOpen)
+            SetPropW(GetDesktopWindow(), DWM_PROP_OPEN_TRANSITION, SavedOpen);
         return;
     }
     LayersPump();
@@ -120,6 +125,8 @@ START_TEST(opaque_layers)
         DestroyWindow(Upper);
         DestroyWindow(Lower);
         UnregisterClassW(LayersClass, Class.hInstance);
+        if (SavedOpen)
+            SetPropW(GetDesktopWindow(), DWM_PROP_OPEN_TRANSITION, SavedOpen);
         return;
     }
     ok(SUCCEEDED(Hr), "DwmFlush failed, hr %#lx\n", Hr);
@@ -152,4 +159,6 @@ START_TEST(opaque_layers)
     DestroyWindow(Upper);
     DestroyWindow(Lower);
     UnregisterClassW(LayersClass, Class.hInstance);
+    if (SavedOpen)
+        SetPropW(GetDesktopWindow(), DWM_PROP_OPEN_TRANSITION, SavedOpen);
 }

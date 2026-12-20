@@ -501,6 +501,15 @@ FltpCreateTargetInstance(
     _In_ PIRP Irp);
 
 NTSTATUS
+FltpQueryVolumeFile(
+    _In_ PFLT_VOLUME Volume,
+    _In_ PFILE_OBJECT FileObject,
+    _Out_writes_bytes_to_(Length, *LengthReturned) PVOID FileInformation,
+    _In_ ULONG Length,
+    _In_ FILE_INFORMATION_CLASS FileInformationClass,
+    _Out_ PULONG LengthReturned);
+
+NTSTATUS
 FltpGeneratedIo(
     _In_ PFLT_INSTANCE Instance,
     _In_opt_ PFILE_OBJECT FileObject,

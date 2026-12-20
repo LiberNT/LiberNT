@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "无法断开连接（错误代码：%lu）。"
     IDS_SHV_COLUMN_NAME "名称"
     IDS_SHV_COLUMN_TYPE "类型"
+    IDS_SHV_COLUMN_ITEMTYPE "类型"
     IDS_SHV_COLUMN_DISK_CAPACITY "使用空间"
     IDS_SHV_COLUMN_DISK_AVAILABLE "剩余空间"
     IDS_SHV_COLUMN_COMMENTS "备注"
@@ -46,4 +47,7 @@ BEGIN
     IDS_PROGRAM_FILES "Program Files"
     IDS_SHORTCUT_INFOTIP_LOCATION "位置: %s (%s)"
     IDS_PROGRAM_FILES_COMMON "Program Files\\Common Files"
+    IDS_QUICKACCESS_NAME "Home"
+    IDS_PINTOHOME "Pin to &Quick access"
+    IDS_UNPINFROMHOME "Unpin from &Quick access"
 END

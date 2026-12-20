@@ -111,6 +111,13 @@ RtlpCheckForActiveDebugger(VOID)
 
 BOOLEAN
 NTAPI
+RtlpWaitCouldDeadlock(VOID)
+{
+    return FALSE;
+}
+
+BOOLEAN
+NTAPI
 RtlpKernelDebuggerEnabled(VOID)
 {
     return KdDebuggerEnabled;

@@ -21,7 +21,7 @@
 
 #include <stdarg.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <ndk/kefuncs.h>
 #include <ndk/rtlfuncs.h>
 #else
@@ -32,7 +32,7 @@
 #include "winbase.h"
 #include "wingdi.h"
 #include "winuser.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <libernt/user32_compat.h>
 #include <libernt/dwmframe.h>
 #endif
@@ -41,7 +41,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(dwmapi);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Chromium intentionally discovers DirectComposition with GetModuleHandleW()
  * after loading the desktop composition stack. Keep dcomp.dll resident as a
  * real dwmapi dependency, matching that system-level availability contract. */
@@ -52,25 +52,25 @@ DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 #endif
 
 /* Shared with the themed non-client renderer in uxtheme.dll. */
-static const WCHAR immersive_dark_mode_propW[] = L"ReactOS.Dwm.ImmersiveDarkMode";
-static const WCHAR nc_rendering_policy_propW[] = L"ReactOS.Dwm.NcRenderingPolicy";
-static const WCHAR transitions_disabled_propW[] = L"ReactOS.Dwm.TransitionsDisabled";
-static const WCHAR allow_ncpaint_propW[] = L"ReactOS.Dwm.AllowNcPaint";
-static const WCHAR nc_rtl_layout_propW[] = L"ReactOS.Dwm.NcRtlLayout";
-static const WCHAR force_iconic_propW[] = L"ReactOS.Dwm.ForceIconicRepresentation";
-static const WCHAR has_iconic_bitmap_propW[] = L"ReactOS.Dwm.HasIconicBitmap";
-static const WCHAR disallow_peek_propW[] = L"ReactOS.Dwm.DisallowPeek";
-static const WCHAR excluded_from_peek_propW[] = L"ReactOS.Dwm.ExcludedFromPeek";
-static const WCHAR cloak_propW[] = L"ReactOS.Dwm.Cloak";
-static const WCHAR freeze_representation_propW[] = L"ReactOS.Dwm.FreezeRepresentation";
-static const WCHAR passive_update_propW[] = L"ReactOS.Dwm.PassiveUpdateMode";
-static const WCHAR host_backdrop_propW[] = L"ReactOS.Dwm.UseHostBackdropBrush";
-static const WCHAR corner_preference_propW[] = L"ReactOS.Dwm.WindowCornerPreference";
-static const WCHAR border_color_propW[] = L"ReactOS.Dwm.BorderColor";
-static const WCHAR caption_color_propW[] = L"ReactOS.Dwm.CaptionColor";
-static const WCHAR text_color_propW[] = L"ReactOS.Dwm.TextColor";
-static const WCHAR system_backdrop_propW[] = L"ReactOS.Dwm.SystemBackdropType";
-static const WCHAR mica_effect_propW[] = L"ReactOS.Dwm.MicaEffect";
+static const WCHAR immersive_dark_mode_propW[] = L"LiberNT.Dwm.ImmersiveDarkMode";
+static const WCHAR nc_rendering_policy_propW[] = L"LiberNT.Dwm.NcRenderingPolicy";
+static const WCHAR transitions_disabled_propW[] = L"LiberNT.Dwm.TransitionsDisabled";
+static const WCHAR allow_ncpaint_propW[] = L"LiberNT.Dwm.AllowNcPaint";
+static const WCHAR nc_rtl_layout_propW[] = L"LiberNT.Dwm.NcRtlLayout";
+static const WCHAR force_iconic_propW[] = L"LiberNT.Dwm.ForceIconicRepresentation";
+static const WCHAR has_iconic_bitmap_propW[] = L"LiberNT.Dwm.HasIconicBitmap";
+static const WCHAR disallow_peek_propW[] = L"LiberNT.Dwm.DisallowPeek";
+static const WCHAR excluded_from_peek_propW[] = L"LiberNT.Dwm.ExcludedFromPeek";
+static const WCHAR cloak_propW[] = L"LiberNT.Dwm.Cloak";
+static const WCHAR freeze_representation_propW[] = L"LiberNT.Dwm.FreezeRepresentation";
+static const WCHAR passive_update_propW[] = L"LiberNT.Dwm.PassiveUpdateMode";
+static const WCHAR host_backdrop_propW[] = L"LiberNT.Dwm.UseHostBackdropBrush";
+static const WCHAR corner_preference_propW[] = L"LiberNT.Dwm.WindowCornerPreference";
+static const WCHAR border_color_propW[] = L"LiberNT.Dwm.BorderColor";
+static const WCHAR caption_color_propW[] = L"LiberNT.Dwm.CaptionColor";
+static const WCHAR text_color_propW[] = L"LiberNT.Dwm.TextColor";
+static const WCHAR system_backdrop_propW[] = L"LiberNT.Dwm.SystemBackdropType";
+static const WCHAR mica_effect_propW[] = L"LiberNT.Dwm.MicaEffect";
 
 static BOOL (WINAPI *dwm_theme_defwndproc)(HWND, UINT, WPARAM, LPARAM, LRESULT *);
 static VOID (WINAPI *dwm_theme_frame_changed)(HWND);
@@ -332,7 +332,7 @@ dwm_set_dword_attribute(HWND hwnd, DWORD attribute, DWORD value)
  */
 HRESULT WINAPI DwmIsCompositionEnabled(BOOL *enabled)
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     RTL_OSVERSIONINFOEXW version;
 #endif
 
@@ -341,11 +341,11 @@ HRESULT WINAPI DwmIsCompositionEnabled(BOOL *enabled)
     if (!enabled)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     (void)dcomp_create_device3_import;
 #endif
     *enabled = FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *enabled = NtUserCallOneParam(0, DWM_ROUTINE_ISENABLED) != 0 && !dwm_composition_disabled_by_layer();
 #else
     version.dwOSVersionInfoSize = sizeof(version);
@@ -366,12 +366,31 @@ HRESULT WINAPI DwmEnableComposition(UINT uCompositionAction)
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void dwm_inset_resize_borders(HWND hwnd, RECT *rect)
 {
     WINDOWINFO info;
+    MONITORINFO monitor;
 
     info.cbSize = sizeof(info);
+    monitor.cbSize = sizeof(monitor);
+    if (GetWindowInfo(hwnd, &info) && (info.dwStyle & (WS_CHILD | WS_MINIMIZE | WS_MAXIMIZE)) == WS_MAXIMIZE &&
+        ((info.dwStyle & WS_THICKFRAME) || (info.dwStyle & WS_CAPTION) == WS_CAPTION))
+    {
+        if (GetMonitorInfoW(MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST), &monitor))
+            IntersectRect(rect, rect, &monitor.rcWork);
+        return;
+    }
+    if (GetWindowInfo(hwnd, &info) && !(info.dwStyle & (WS_CHILD | WS_MINIMIZE | WS_MAXIMIZE)) &&
+        GetPropW(hwnd, DWM_PROP_RESIZE_ONLY_FRAME) &&
+        ((info.dwStyle & WS_THICKFRAME) || (info.dwStyle & WS_CAPTION) == WS_CAPTION))
+    {
+        rect->left += max(0, min((LONG)info.cxWindowBorders, info.rcClient.left - info.rcWindow.left));
+        rect->right -= max(0, min((LONG)info.cxWindowBorders, info.rcWindow.right - info.rcClient.right));
+        rect->bottom -= max(0, min((LONG)info.cyWindowBorders, info.rcWindow.bottom - info.rcClient.bottom));
+        rect->top += max(0, min((LONG)info.cyWindowBorders, info.rcClient.top - info.rcWindow.top));
+        return;
+    }
     if (!GetWindowInfo(hwnd, &info) || (info.dwStyle & (WS_CHILD | WS_MINIMIZE)) ||
         info.rcClient.top != info.rcWindow.top ||
         ((ULONG_PTR)GetPropW(hwnd, DWM_PROP_CAPTION_STATE) & DWM_CAPTION_STATE_VALID) ||
@@ -422,7 +441,7 @@ static BOOL dwm_get_caption_button_bounds(HWND hwnd, RECT *rect)
  */
 HRESULT WINAPI DwmExtendFrameIntoClientArea(HWND hwnd, const MARGINS* margins)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LONG top, left, right, bottom;
 
     TRACE("(%p, %p)\n", hwnd, margins);
@@ -648,7 +667,7 @@ HRESULT WINAPI DwmGetGraphicsStreamTransformHint(UINT uIndex, MilMatrix3x2D *pTr
  */
 HRESULT WINAPI DwmEnableBlurBehindWindow(HWND hWnd, const DWM_BLURBEHIND *pBlurBuf)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWM_BLUR_REQUEST Request;
     NTSTATUS Status;
 #endif
@@ -664,7 +683,7 @@ HRESULT WINAPI DwmEnableBlurBehindWindow(HWND hWnd, const DWM_BLURBEHIND *pBlurB
         return E_INVALIDARG;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RtlZeroMemory(&Request, sizeof(Request));
     Request.StructSize = sizeof(Request);
     Request.Flags = pBlurBuf->dwFlags;
@@ -692,7 +711,7 @@ HRESULT WINAPI DwmEnableBlurBehindWindow(HWND hWnd, const DWM_BLURBEHIND *pBlurB
  */
 BOOL WINAPI DwmDefWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, LRESULT *plResult)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     dwm_load_theme_hooks();
     if (dwm_theme_defwndproc)
         return dwm_theme_defwndproc(hWnd, Msg, wParam, lParam, plResult);
@@ -772,7 +791,7 @@ HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attribute, PVOID pv_attrib
             hr = S_OK;
         else
             hr = HRESULT_FROM_WIN32(GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (hr == S_OK)
             dwm_inset_resize_borders(hwnd, rect);
 #endif
@@ -790,7 +809,7 @@ HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attribute, PVOID pv_attrib
         if (size < sizeof(*rect))
             return E_NOT_SUFFICIENT_BUFFER;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (dwm_get_caption_button_bounds(hwnd, rect))
         {
             hr = S_OK;
@@ -946,7 +965,7 @@ HRESULT WINAPI DwmFlush(void)
     LARGE_INTEGER qpf, qpc, delay;
     LONG64 qpc_refresh_period;
     int display_frequency;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     NTSTATUS status;
 
     if (!GdiFlush())

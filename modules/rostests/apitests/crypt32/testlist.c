@@ -9,6 +9,7 @@ extern void func_CertImplicitProperties(void);
 extern void func_CertUpdateStore(void);
 extern void func_ChainNotBefore(void);
 extern void func_ChainRevocation(void);
+extern void func_ChainServerName(void);
 extern void func_Countersign(void);
 extern void func_CryptBinaryToStringHex(void);
 extern void func_CryptProtectMemory(void);
@@ -40,6 +41,7 @@ const struct test winetest_testlist[] =
     { "CertUpdateStore", func_CertUpdateStore },
     { "ChainNotBefore", func_ChainNotBefore },
     { "ChainRevocation", func_ChainRevocation },
+    { "ChainServerName", func_ChainServerName },
     { "Countersign", func_Countersign },
     { "CryptBinaryToStringHex", func_CryptBinaryToStringHex },
     { "CryptProtectMemory", func_CryptProtectMemory },

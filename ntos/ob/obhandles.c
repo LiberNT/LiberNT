@@ -527,44 +527,20 @@ ObpRollbackHandleCount(
     _In_ POBJECT_TYPE ObjectType,
     _In_ PEPROCESS Process)
 {
-    POBJECT_HEADER_HANDLE_INFO HandleInfo;
-    POBJECT_HANDLE_COUNT_DATABASE HandleDatabase;
-    POBJECT_HANDLE_COUNT_ENTRY HandleEntry = NULL;
     LONG NewCount;
-    ULONG i;
 
     ObpAcquireObjectLock(ObjectHeader);
     NewCount = InterlockedDecrementSizeT(&ObjectHeader->HandleCount);
     if (!(NewCount) && (ObjectHeader->Flags & OB_FLAG_EXCLUSIVE)) OBJECT_HEADER_TO_PROCESS_INFO(ObjectHeader)->ExclusiveProcess = NULL;
 
-    if (ObjectType->TypeInfo.MaintainHandleCount)
-    {
-        HandleInfo = OBJECT_HEADER_TO_HANDLE_INFO(ObjectHeader);
-        if (ObjectHeader->Flags & OB_FLAG_SINGLE_PROCESS)
-        {
-            ASSERT(HandleInfo->SingleEntry.Process == Process);
-            HandleEntry = &HandleInfo->SingleEntry;
-        }
-        else
-        {
-            HandleDatabase = HandleInfo->HandleCountDatabase;
-            if (HandleDatabase)
-            {
-                HandleEntry = &HandleDatabase->HandleCountEntries[0];
-                for (i = 0; i < HandleDatabase->CountEntries; i++, HandleEntry++)
-                {
-                    if (HandleEntry->HandleCount && HandleEntry->Process == Process) break;
-                }
-                if (i == HandleDatabase->CountEntries) HandleEntry = NULL;
-            }
-        }
+    if (ObjectType->TypeInfo.MaintainHandleCount && Process != NULL)
+        ObpDecrementHandleDataBase(ObjectHeader, Process);
 
-        ASSERT(HandleEntry != NULL);
-        ASSERT(!HandleEntry || HandleEntry->HandleCount != 0);
-        if (HandleEntry && HandleEntry->HandleCount && !--HandleEntry->HandleCount) HandleEntry->Process = NULL;
-    }
+    if (!NewCount) ObpFreeHandleDataBase(ObjectHeader);
 
     ObpReleaseObjectLock(ObjectHeader);
+
+    InterlockedDecrement((PLONG)&ObjectType->TotalNumberOfHandles);
 }
 
 static
@@ -2340,42 +2316,58 @@ ObpCloseSourceHandle(
 static
 NTSTATUS
 ObpReuseHandleForDuplicate(
+    _In_ PEPROCESS Process,
     _In_ HANDLE Handle,
+    _In_ POBJECT_HEADER Header,
     _In_ ACCESS_MASK GrantedAccess,
     _In_ ULONG HandleAttributes,
     _In_ KPROCESSOR_MODE AccessMode)
 {
-    PHANDLE_TABLE HandleTable = PsGetCurrentProcess()->ObjectTable;
+    PHANDLE_TABLE HandleTable;
     PHANDLE_TABLE_ENTRY Entry;
     HANDLE TableHandle = Handle;
+    BOOLEAN KernelHandle = ObpIsKernelHandle(Handle, AccessMode);
+    NTSTATUS Status = STATUS_INVALID_HANDLE;
 
     PAGED_CODE();
 
-    if (ObpIsKernelHandle(Handle, AccessMode))
+    if (KernelHandle)
     {
         HandleTable = ObpKernelHandleTable;
         TableHandle = ObKernelHandleToHandle(Handle);
     }
+    else
+    {
+        HandleTable = ObReferenceProcessHandleTable(Process);
+        if (HandleTable == NULL) return STATUS_PROCESS_IS_TERMINATING;
+    }
 
     KeEnterCriticalRegion();
 
+    /* The value may name another object by now, or the same one with fewer rights */
     Entry = ExMapHandleToPointer(HandleTable, TableHandle);
-    if (Entry == NULL)
+    if (Entry != NULL)
     {
-        KeLeaveCriticalRegion();
-        return STATUS_INVALID_HANDLE;
+        if (ObpGetHandleObject(Entry) == Header &&
+            !(Entry->GrantedAccess & ObpAccessProtectCloseBit) &&
+            (GrantedAccess & ~Entry->GrantedAccess) == 0)
+        {
+            Entry->GrantedAccess = GrantedAccess;
+            if (HandleAttributes & OBJ_PROTECT_CLOSE)
+                Entry->GrantedAccess |= ObpAccessProtectCloseBit;
+            Entry->ObAttributes &= ~(OBJ_INHERIT | OBJ_AUDIT_OBJECT_CLOSE);
+            Entry->ObAttributes |= (HandleAttributes & (OBJ_INHERIT | OBJ_AUDIT_OBJECT_CLOSE));
+            Status = STATUS_SUCCESS;
+        }
+
+        ExUnlockHandleTableEntry(HandleTable, Entry);
     }
 
-    Entry->GrantedAccess = GrantedAccess;
-    if (HandleAttributes & OBJ_PROTECT_CLOSE)
-        Entry->GrantedAccess |= ObpAccessProtectCloseBit;
-    Entry->ObAttributes &= ~(OBJ_INHERIT | OBJ_AUDIT_OBJECT_CLOSE);
-    Entry->ObAttributes |= (HandleAttributes & (OBJ_INHERIT | OBJ_AUDIT_OBJECT_CLOSE));
-
-    ExUnlockHandleTableEntry(HandleTable, Entry);
     KeLeaveCriticalRegion();
 
-    return STATUS_SUCCESS;
+    if (!KernelHandle) ObDereferenceProcessHandleTable(Process);
+
+    return Status;
 }
 
 NTSTATUS
@@ -2467,7 +2459,9 @@ ObDuplicateObject(
         !(HandleInformation.HandleAttributes & OBJ_PROTECT_CLOSE) &&
         (ObpIsKernelHandle(SourceHandle, PreviousMode) == KernelHandle))
     {
-        Status = ObpReuseHandleForDuplicate(SourceHandle,
+        Status = ObpReuseHandleForDuplicate(SourceProcess,
+                                            SourceHandle,
+                                            Header,
                                             Granted,
                                             HandleAttributes,
                                             PreviousMode);
@@ -2512,8 +2506,7 @@ ObDuplicateObject(
         AccessState.PreviouslyGrantedAccess = SourceAccess;
         AccessState.RemainingDesiredAccess = 0;
     }
-    else if (PreviousMode != KernelMode &&
-             ObjectType == IoFileObjectType &&
+    else if (ObjectType == IoFileObjectType &&
              (AccessState.RemainingDesiredAccess & ~(SourceAccess | MAXIMUM_ALLOWED)) != 0)
     {
         /* What a file handle may do was settled when the file was opened */

@@ -143,6 +143,44 @@ TestVolumeInfo(
     ok_eq_ulong(IoStatusBlock.Information, sizeof(FileFsFullSizeInfo));
 }
 
+static
+VOID
+QueryShort(
+    IN HANDLE ServerHandle,
+    IN FS_INFORMATION_CLASS InfoClass,
+    IN ULONG Length,
+    IN NTSTATUS ExpectedStatus,
+    IN ULONG_PTR ExpectedInformation)
+{
+    UCHAR Buffer[64];
+    IO_STATUS_BLOCK IoStatusBlock;
+    NTSTATUS Status;
+
+    RtlFillMemory(Buffer, sizeof(Buffer), 0xAB);
+    RtlFillMemory(&IoStatusBlock, sizeof(IoStatusBlock), 0x55);
+    Status = ZwQueryVolumeInformationFile(ServerHandle, &IoStatusBlock, Buffer, Length, InfoClass);
+    ok(Status == ExpectedStatus, "Class %d length %lu: status %lx, expected %lx\n", InfoClass, Length, Status, ExpectedStatus);
+    if (NT_ERROR(ExpectedStatus))
+    {
+        ok(IoStatusBlock.Status == (NTSTATUS)0x55555555, "Class %d length %lu: the I/O status block was written\n", InfoClass, Length);
+        return;
+    }
+    ok(IoStatusBlock.Status == ExpectedStatus, "Class %d length %lu: I/O status %lx\n", InfoClass, Length, IoStatusBlock.Status);
+    ok(IoStatusBlock.Information == ExpectedInformation, "Class %d length %lu: information %Iu, expected %Iu\n",
+       InfoClass, Length, IoStatusBlock.Information, ExpectedInformation);
+    ok(Buffer[ExpectedInformation] == 0xAB, "Class %d length %lu: byte %Iu was written\n", InfoClass, Length, ExpectedInformation);
+}
+
+static
+VOID
+TestShortBuffers(
+    IN HANDLE ServerHandle)
+{
+    QueryShort(ServerHandle, FileFsVolumeInformation, 23, STATUS_BUFFER_OVERFLOW, 23);
+    QueryShort(ServerHandle, FileFsAttributeInformation, 17, STATUS_BUFFER_OVERFLOW, 17);
+    QueryShort(ServerHandle, FileFsDeviceInformation, 4, STATUS_INFO_LENGTH_MISMATCH, 0);
+}
+
 static KSTART_ROUTINE RunTest;
 static
 VOID
@@ -167,6 +205,7 @@ RunTest(
     if (!skip(NT_SUCCESS(Status) && ServerHandle != NULL && ServerHandle != INVALID_HANDLE_VALUE, "No pipe\n"))
     {
         TestVolumeInfo(ServerHandle);
+        TestShortBuffers(ServerHandle);
         ObCloseHandle(ServerHandle, KernelMode);
     }
 }

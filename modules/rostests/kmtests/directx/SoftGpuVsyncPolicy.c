@@ -5,6 +5,9 @@
  */
 
 #include <kmt_test.h>
+#include <windef.h>
+#include <dispmprt.h>
+#include "adapter_start_core.h"
 #include "vsync_policy_core.h"
 
 static VOID
@@ -24,8 +27,23 @@ CheckPolicy(
     ok_eq_bool(Policy.CancelTimer, CancelTimer);
 }
 
+static VOID
+CheckControlSource(VOID)
+{
+    /* The request dxgkrnl makes when it starts a display adapter */
+    ok_eq_bool(SoftGpuVsyncControlSourceValid(DxgkAdapterStartVsyncControlSourceId(), 1), TRUE);
+    ok_eq_bool(SoftGpuVsyncControlSourceValid(D3DDDI_ID_ALL, 1), TRUE);
+    ok_eq_bool(SoftGpuVsyncControlSourceValid(D3DDDI_ID_ALL, 2), TRUE);
+    ok_eq_bool(SoftGpuVsyncControlSourceValid(0, 1), TRUE);
+    ok_eq_bool(SoftGpuVsyncControlSourceValid(1, 2), TRUE);
+    ok_eq_bool(SoftGpuVsyncControlSourceValid(1, 1), FALSE);
+    ok_eq_bool(SoftGpuVsyncControlSourceValid(D3DDDI_ID_UNINITIALIZED, 1), FALSE);
+}
+
 START_TEST(SoftGpuVsyncPolicy)
 {
+    CheckControlSource();
+
     CheckPolicy(
         SoftGpuVsyncEnable,
         TRUE,

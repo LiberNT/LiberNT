@@ -45,6 +45,7 @@ list(APPEND SOURCE
     waitaddr.c
     wine_debug.c
     access.c
+    aceutil.c
     acl.c
     altitude.c
     appverifier.c
@@ -52,6 +53,7 @@ list(APPEND SOURCE
     atom.c
     avltable.c
     bitmap.c
+    bitmaprun.c
     bootdata.c
     cmresource.c
     compress.c
@@ -75,6 +77,7 @@ list(APPEND SOURCE
     heapuser.c
     image.c
     interlck.c
+    istextunicode.c
     largeint.c
     locale.c
     luid.c
@@ -100,6 +103,7 @@ list(APPEND SOURCE
     sd.c
     security.c
     sid.c
+    sidhash.c
     boundary.c
     slist.c
     splaytree.c

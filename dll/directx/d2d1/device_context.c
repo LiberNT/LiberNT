@@ -106,6 +106,12 @@ static HRESULT STDMETHODCALLTYPE d2d_device_context_inner_QueryInterface(IUnknow
         *out = &context->ID2D1GdiInteropRenderTarget_iface;
         return S_OK;
     }
+    else if (IsEqualGUID(iid, &IID_ID2D1PrivateCompositorDeviceContext))
+    {
+        ID2D1DeviceContext6_AddRef(&context->ID2D1DeviceContext6_iface);
+        *out = &context->ID2D1PrivateCompositorDeviceContext_iface;
+        return S_OK;
+    }
 
     WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
 
@@ -134,6 +140,7 @@ static ULONG STDMETHODCALLTYPE d2d_device_context_inner_Release(IUnknown *iface)
     {
         unsigned int i, j, k;
 
+        d2d_device_context_discard_compositor(context);
         d2d_clip_stack_cleanup(&context->clip_stack);
         d2d_device_context_discard_layers(context);
         for (i = 0; i < context->layer_stack.initialized; ++i)
@@ -615,6 +622,9 @@ static void d2d_device_context_layer_release(struct d2d_device_context_layer *la
         ID2D1Brush_Release(layer->parameters.opacityBrush);
     layer->parameters.geometricMask = NULL;
     layer->parameters.opacityBrush = NULL;
+    if (layer->target)
+        ID2D1Bitmap1_Release(&layer->target->ID2D1Bitmap1_iface);
+    layer->target = NULL;
 }
 
 static void d2d_device_context_compose_layer(struct d2d_device_context *context,
@@ -746,7 +756,8 @@ static void d2d_device_context_push_layer(struct d2d_device_context *context,
         EnterCriticalSection(context->cs);
     ID3D11Device1_GetImmediateContext(context->d3d_device, &d3d_context);
     if (parameters->layerOptions & D2D1_LAYER_OPTIONS1_INITIALIZE_FROM_BACKGROUND)
-        ID3D11DeviceContext_CopyResource(d3d_context, layer->bitmap->resource, target->resource);
+        ID3D11DeviceContext_CopySubresourceRegion(d3d_context, layer->bitmap->resource, 0, 0, 0, 0,
+                target->resource, target->subresource, NULL);
     else
         ID3D11DeviceContext_ClearRenderTargetView(d3d_context, layer->bitmap->rtv, transparent);
     ID3D11DeviceContext_Release(d3d_context);
@@ -761,6 +772,7 @@ static void d2d_device_context_push_layer(struct d2d_device_context *context,
         layer->clip = TRUE;
     }
 
+    ID2D1Bitmap1_AddRef(&target->ID2D1Bitmap1_iface);
     layer->target = target;
     layer->active = TRUE;
     context->target.bitmap = layer->bitmap;
@@ -772,8 +784,12 @@ static void d2d_device_context_pop_layer(struct d2d_device_context *context, BOO
 
     if (layer->active)
     {
-        context->target.bitmap = layer->target;
-        d2d_device_context_compose_layer(context, layer, apply_parameters);
+        assert(layer->target);
+        if (context->target.type == D2D_TARGET_BITMAP)
+        {
+            context->target.bitmap = layer->target;
+            d2d_device_context_compose_layer(context, layer, apply_parameters);
+        }
         if (layer->clip)
             d2d_clip_stack_pop(&context->clip_stack);
     }
@@ -790,12 +806,40 @@ static void d2d_device_context_discard_layers(struct d2d_device_context *context
 
         if (layer->active)
         {
-            context->target.bitmap = layer->target;
+            if (context->target.type == D2D_TARGET_BITMAP)
+                context->target.bitmap = layer->target;
             if (layer->clip)
                 d2d_clip_stack_pop(&context->clip_stack);
         }
         d2d_device_context_layer_release(layer);
     }
+}
+
+static void d2d_device_context_retarget_layers(struct d2d_device_context *context)
+{
+    struct d2d_layer_stack *stack = &context->layer_stack;
+    struct d2d_bitmap *target = context->target.bitmap;
+    struct d2d_device_context_layer *layer;
+    size_t i;
+
+    assert(context->target.type == D2D_TARGET_BITMAP);
+    for (i = 0; i < stack->count; ++i)
+    {
+        layer = &stack->stack[i];
+        if (!layer->active)
+            continue;
+        assert(layer->bitmap);
+        assert(layer->target);
+        /* FIXME: a layer keeps the bitmap sized for the target it was pushed on */
+        if (layer->target != target)
+        {
+            ID2D1Bitmap1_AddRef(&target->ID2D1Bitmap1_iface);
+            ID2D1Bitmap1_Release(&layer->target->ID2D1Bitmap1_iface);
+            layer->target = target;
+        }
+        target = layer->bitmap;
+    }
+    context->target.bitmap = target;
 }
 
 static void STDMETHODCALLTYPE d2d_device_context_PushLayer(ID2D1DeviceContext6 *iface,
@@ -947,6 +991,7 @@ static void STDMETHODCALLTYPE d2d_device_context_BeginDraw(ID2D1DeviceContext6 *
         d2d_command_list_begin_draw(context->target.command_list, context);
 
     memset(&context->error, 0, sizeof(context->error));
+    context->drawing = TRUE;
 }
 
 static HRESULT STDMETHODCALLTYPE d2d_device_context_EndDraw(ID2D1DeviceContext6 *iface,
@@ -957,6 +1002,7 @@ static HRESULT STDMETHODCALLTYPE d2d_device_context_EndDraw(ID2D1DeviceContext6 
 
     TRACE("iface %p, tag1 %p, tag2 %p.\n", iface, tag1, tag2);
 
+    context->drawing = FALSE;
     if (context->target.type == D2D_TARGET_COMMAND_LIST)
     {
         FIXME("Unimplemented for command list target.\n");
@@ -971,6 +1017,8 @@ static HRESULT STDMETHODCALLTYPE d2d_device_context_EndDraw(ID2D1DeviceContext6 
             d2d_device_context_set_error(context, D2DERR_PUSH_POP_UNBALANCED);
     }
 
+    if (FAILED(hr = d2d_device_context_render_compositor(context)))
+        d2d_device_context_set_error(context, hr);
     d2d_device_context_state_out(context);
     if (tag1)
         *tag1 = context->error.tag1;
@@ -1425,10 +1473,13 @@ static void STDMETHODCALLTYPE d2d_device_context_GetDevice(ID2D1DeviceContext6 *
 
 static void d2d_device_context_reset_target(struct d2d_device_context *context)
 {
+    HRESULT hr;
+
     if (!context->target.object)
         return;
 
-    d2d_device_context_discard_layers(context);
+    if (FAILED(hr = d2d_device_context_render_compositor(context)))
+        d2d_device_context_set_error(context, hr);
     IUnknown_Release(context->target.object);
     memset(&context->target, 0, sizeof(context->target));
 
@@ -1472,6 +1523,7 @@ static void STDMETHODCALLTYPE d2d_device_context_SetTarget(ID2D1DeviceContext6 *
         context->target.bitmap = bitmap_impl;
         context->target.object = target;
         context->target.type = D2D_TARGET_BITMAP;
+        d2d_device_context_retarget_layers(context);
     }
     else if (SUCCEEDED(ID2D1Image_QueryInterface(target, &IID_ID2D1CommandList, (void **)&command_list)))
     {
@@ -1482,6 +1534,8 @@ static void STDMETHODCALLTYPE d2d_device_context_SetTarget(ID2D1DeviceContext6 *
         context->target.command_list = command_list_impl;
         context->target.object = target;
         context->target.type = D2D_TARGET_COMMAND_LIST;
+        if (context->drawing)
+            d2d_command_list_begin_draw(command_list_impl, context);
     }
     else
     {

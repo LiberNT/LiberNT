@@ -77,6 +77,19 @@ static void check_bstr_length(BSTR str, int line)
 
 static void test_wshshell(void)
 {
+    static const struct
+    {
+        const WCHAR *src;
+        const WCHAR *expected;
+    }
+    expand_tests[] =
+    {
+        { L"%wshom_test%", L"C:\\value" },
+        { L"<%wshom_test%>", L"<C:\\value>" },
+        { L"%wshom_undefined%", L"%wshom_undefined%" },
+        { L"plain", L"plain" },
+        { L"", L"" },
+    };
     static const WCHAR emptyW[] = L"empty";
     static const WCHAR cmdexeW[] = L"\\cmd.exe";
     WCHAR path[MAX_PATH], path2[MAX_PATH], buf[MAX_PATH];
@@ -90,6 +103,7 @@ static void test_wshshell(void)
     IFolderCollection *folders;
     IWshShortcut *shcut;
     ITypeInfo *ti;
+    UINT i;
     HRESULT hr;
     TYPEATTR *tattr;
     DISPPARAMS dp;
@@ -190,6 +204,23 @@ static void test_wshshell(void)
     hr = IWshShell3_ExpandEnvironmentStrings(sh3, str, NULL);
     ok(hr == E_POINTER, "Unexpected hr %#lx.\n", hr);
     SysFreeString(str);
+
+    SetEnvironmentVariableW(L"wshom_test", L"C:\\value");
+    SetEnvironmentVariableW(L"wshom_undefined", NULL);
+    for (i = 0; i < ARRAY_SIZE(expand_tests); i++)
+    {
+        winetest_push_context("%s", wine_dbgstr_w(expand_tests[i].src));
+        str = SysAllocString(expand_tests[i].src);
+        ret = NULL;
+        hr = IWshShell3_ExpandEnvironmentStrings(sh3, str, &ret);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        ok(!lstrcmpW(ret ? ret : L"", expand_tests[i].expected), "got %s\n", wine_dbgstr_w(ret));
+        ok(SysStringLen(ret) == lstrlenW(expand_tests[i].expected), "got length %u\n", SysStringLen(ret));
+        SysFreeString(ret);
+        SysFreeString(str);
+        winetest_pop_context();
+    }
+    SetEnvironmentVariableW(L"wshom_test", NULL);
 
     V_VT(&arg) = VT_BSTR;
     V_BSTR(&arg) = SysAllocString(L"SYSTEM");
@@ -642,6 +673,57 @@ static void test_registry(void)
     IWshShell3_Release(sh3);
 }
 
+static void test_registry_root_value(void)
+{
+    static const WCHAR valueW[] = L"wshom_root_value";
+    WCHAR data[16];
+    DWORD size;
+    VARIANT value, type;
+    IWshShell3 *sh3;
+    HRESULT hr;
+    BSTR name;
+    LONG ret;
+
+    hr = CoCreateInstance(&CLSID_WshShell, NULL, CLSCTX_INPROC_SERVER|CLSCTX_INPROC_HANDLER,
+            &IID_IWshShell3, (void**)&sh3);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, NULL, valueW);
+
+    name = SysAllocString(L"HKCU\\wshom_root_value");
+    V_VT(&value) = VT_BSTR;
+    V_BSTR(&value) = SysAllocString(L"root");
+    V_VT(&type) = VT_BSTR;
+    V_BSTR(&type) = SysAllocString(L"REG_SZ");
+    hr = IWshShell3_RegWrite(sh3, name, &value, &type);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    VariantClear(&value);
+    VariantClear(&type);
+
+    size = sizeof(data);
+    ret = RegGetValueW(HKEY_CURRENT_USER, NULL, valueW, RRF_RT_REG_SZ, NULL, data, &size);
+    ok(!ret, "Unexpected retval %ld.\n", ret);
+    ok(!ret && !wcscmp(data, L"root"), "Unexpected value %s.\n", wine_dbgstr_w(ret ? NULL : data));
+
+    V_VT(&value) = VT_EMPTY;
+    hr = IWshShell3_RegRead(sh3, name, &value);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok(V_VT(&value) == VT_BSTR, "Unexpected type %d.\n", V_VT(&value));
+    ok(V_VT(&value) == VT_BSTR && !wcscmp(V_BSTR(&value), L"root"), "Unexpected value %s.\n",
+            V_VT(&value) == VT_BSTR ? wine_dbgstr_w(V_BSTR(&value)) : "");
+    VariantClear(&value);
+    SysFreeString(name);
+
+    name = SysAllocString(L"HKCU\\wshom_root_missing");
+    V_VT(&value) = VT_EMPTY;
+    hr = IWshShell3_RegRead(sh3, name, &value);
+    ok(hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), "Unexpected hr %#lx.\n", hr);
+    SysFreeString(name);
+
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, NULL, valueW);
+    IWshShell3_Release(sh3);
+}
+
 static void test_popup(void)
 {
     VARIANT timeout, type, title, optional;
@@ -850,6 +932,7 @@ START_TEST(wshom)
 
     test_wshshell();
     test_registry();
+    test_registry_root_value();
     test_popup();
     test_wshnetwork();
     test_wshshortcut();

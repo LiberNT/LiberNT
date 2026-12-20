@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Intel Gigabit Ethernet Driver
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Intel I225 and I226 2.5 Gigabit Ethernet controllers
+ * PURPOSE:     Intel 82576 and I225/I226 Ethernet controllers
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 

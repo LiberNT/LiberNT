@@ -130,15 +130,21 @@ static HRESULT apartment_add_dll(const WCHAR *library_name, struct opendll **ret
     hLibrary = LoadLibraryExW(library_name, 0, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!hLibrary)
     {
+#ifdef __LIBERNT__
+        hr = HRESULT_FROM_WIN32(GetLastError());
+        ERR("couldn't load in-process dll %s, hr %#lx\n", debugstr_w(library_name), hr);
+        return hr;
+#else
         ERR("couldn't load in-process dll %s\n", debugstr_w(library_name));
         /* failure: DLL could not be loaded */
         return E_ACCESSDENIED; /* FIXME: or should this be CO_E_DLLNOTFOUND? */
+#endif
     }
 
     /* DllCanUnloadNow is optional */
     DllCanUnloadNow = (void *)GetProcAddress(hLibrary, "DllCanUnloadNow");
     DllGetClassObject = (void *)GetProcAddress(hLibrary, "DllGetClassObject");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!DllGetClassObject && !GetProcAddress(hLibrary, "DllGetActivationFactory"))
 #else
     if (!DllGetClassObject)
@@ -147,7 +153,11 @@ static HRESULT apartment_add_dll(const WCHAR *library_name, struct opendll **ret
         /* failure: the dll did not export DllGetClassObject */
         ERR("couldn't find function DllGetClassObject in %s\n", debugstr_w(library_name));
         FreeLibrary(hLibrary);
+#ifdef __LIBERNT__
+        return CO_E_ERRORINDLL;
+#else
         return CO_E_DLLNOTFOUND;
+#endif
     }
 
     EnterCriticalSection(&dlls_cs);
@@ -299,7 +309,7 @@ static HRESULT WINAPI local_server_QueryService(IServiceProvider *iface, REFGUID
     if (!local_server->apt)
         return E_UNEXPECTED;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         BOOL suspended;
 
@@ -384,7 +394,7 @@ static struct apartment *apartment_construct(DWORD model)
     TRACE("creating new apartment, model %ld\n", model);
 
     apt = calloc(1, sizeof(*apt));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!apt)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -394,7 +404,7 @@ static struct apartment *apartment_construct(DWORD model)
     list_init(&apt->stubmgrs);
     list_init(&apt->loaded_dlls);
     list_init(&apt->usage_cookies);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         static LONG apartment_sequence;
 
@@ -404,6 +414,8 @@ static struct apartment *apartment_construct(DWORD model)
 #endif
     apt->ipidc = 0;
     apt->refs = 1;
+    apt->owners = 1;
+    InitializeConditionVariable(&apt->call_done);
     apt->remunk_exported = FALSE;
     apt->oidc = 1;
     InitializeCriticalSectionEx(&apt->cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
@@ -471,118 +483,237 @@ void apartment_freeunusedlibraries(struct apartment *apt, DWORD delay)
     LeaveCriticalSection(&apt->cs);
 }
 
-void apartment_release(struct apartment *apt)
+/* returns TRUE when the caller has to destroy the apartment (CS apt_cs) */
+static BOOL apartment_drop_reference(struct apartment *apt)
 {
-    DWORD refcount;
+    LONG refcount = InterlockedDecrement(&apt->refs);
 
-    EnterCriticalSection(&apt_cs);
-
-    refcount = InterlockedDecrement(&apt->refs);
     TRACE("%s: after = %ld\n", wine_dbgstr_longlong(apt->oxid), refcount);
+    assert(refcount >= 0);
 
-    if (apt->being_destroyed)
+    if (refcount || apt->being_destroyed)
+        return FALSE;
+
+    assert(!apt->owners);
+    assert(!apt->calls);
+    apt->being_destroyed = TRUE;
+    return TRUE;
+}
+
+static void apartment_destroy(struct apartment *apt)
+{
+    struct list *cursor, *cursor2;
+
+    TRACE("destroying apartment %p, oxid %s\n", apt, wine_dbgstr_longlong(apt->oxid));
+
+    if (apt->local_server)
     {
-        LeaveCriticalSection(&apt_cs);
-        return;
+        struct local_server *local_server = apt->local_server;
+        LARGE_INTEGER zero;
+
+        memset(&zero, 0, sizeof(zero));
+        IStream_Seek(local_server->marshal_stream, zero, STREAM_SEEK_SET, NULL);
+        CoReleaseMarshalData(local_server->marshal_stream);
+        IStream_Release(local_server->marshal_stream);
+        local_server->marshal_stream = NULL;
+
+        apt->local_server = NULL;
+        local_server->apt = NULL;
+        IServiceProvider_Release(&local_server->IServiceProvider_iface);
     }
 
-    /* destruction stuff that needs to happen under global */
-    if (!refcount)
+    /* Release the references to the registered class objects */
+    apartment_revoke_all_classes(apt);
+
+    /* no locking is needed for this apartment, because no other thread
+     * can access it at this point */
+
+    apartment_disconnectproxies(apt);
+
+    if (apt->win) DestroyWindow(apt->win);
+    if (apt->host_apt_tid) PostThreadMessageW(apt->host_apt_tid, WM_QUIT, 0, 0);
+
+    LIST_FOR_EACH_SAFE(cursor, cursor2, &apt->stubmgrs)
     {
-        apt->being_destroyed = TRUE;
+        struct stub_manager *stubmgr = LIST_ENTRY(cursor, struct stub_manager, entry);
+        /* release the implicit reference given by the fact that the
+         * stub has external references (it must do since it is in the
+         * stub manager list in the apartment and all non-apartment users
+         * must have a ref on the apartment and so it cannot be destroyed).
+         */
+#ifdef __LIBERNT__
+        if (stubmgr->extern_conn)
+        {
+            struct ifstub *ifstub;
+
+            LIST_FOR_EACH_ENTRY(ifstub, &stubmgr->ifstubs, struct ifstub, entry)
+                if (ifstub->extrefs)
+                    IExternalConnection_ReleaseConnection(stubmgr->extern_conn, EXTCONN_STRONG, 0, FALSE);
+            if (stubmgr->lockrefs)
+                IExternalConnection_ReleaseConnection(stubmgr->extern_conn, EXTCONN_STRONG, 0, FALSE);
+        }
+#endif
+        stub_manager_int_release(stubmgr);
+    }
+
+    /* if this assert fires, then another thread took a reference to a
+     * stub manager without taking a reference to the containing
+     * apartment, which it must do. */
+    assert(list_empty(&apt->stubmgrs));
+
+    if (apt->filter) IMessageFilter_Release(apt->filter);
+
+    /* free as many unused libraries as possible... */
+    apartment_freeunusedlibraries(apt, 0);
+
+    /* ... and free the memory for the apartment loaded dll entry and
+     * release the dll list reference without freeing the library for the
+     * rest */
+    while ((cursor = list_head(&apt->loaded_dlls)))
+    {
+        struct apartment_loaded_dll *apartment_loaded_dll = LIST_ENTRY(cursor, struct apartment_loaded_dll, entry);
+        apartment_release_dll(apartment_loaded_dll->dll, FALSE);
+        list_remove(cursor);
+        free(apartment_loaded_dll);
+    }
+
+    apt->cs.DebugInfo->Spare[0] = 0;
+    DeleteCriticalSection(&apt->cs);
+
+    free(apt);
+}
+
+void apartment_release(struct apartment *apt)
+{
+    BOOL destroy;
+
+    EnterCriticalSection(&apt_cs);
+    destroy = apartment_drop_reference(apt);
+    LeaveCriticalSection(&apt_cs);
+
+    if (destroy)
+        apartment_destroy(apt);
+}
+
+/* Waits for the incoming calls to end, except those running on this very thread (CS apt_cs) */
+static void apartment_wait_for_calls(struct apartment *apt)
+{
+    struct tlsdata *data = NtCurrentTeb()->ReservedForOle;
+    LONG own = 0;
+
+    if (data)
+        own = data->flags & OLETLS_DISPATCHTHREAD ? 1 : data->pending_call_count_server;
+
+    while (apt->calls > own)
+        SleepConditionVariableCS(&apt->call_done, &apt_cs, INFINITE);
+}
+
+/* Gives up one ownership with its reference. The last owner closes the apartment to new calls. */
+void apartment_leave(struct apartment *apt, BOOL wait)
+{
+    BOOL closed;
+
+    EnterCriticalSection(&apt_cs);
+    assert(apt->owners > 0);
+    closed = !--apt->owners;
+    if (closed)
+    {
         if (apt == mta) mta = NULL;
         else if (apt == main_sta) main_sta = NULL;
         list_remove(&apt->entry);
     }
-
     LeaveCriticalSection(&apt_cs);
 
-    if (!refcount)
+    if (closed)
     {
-        struct list *cursor, *cursor2;
-
-        TRACE("destroying apartment %p, oxid %s\n", apt, wine_dbgstr_longlong(apt->oxid));
-
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         apartment_notify_shutdown(apt);
 #endif
-
-        if (apt->local_server)
+        if (wait)
         {
-            struct local_server *local_server = apt->local_server;
-            LARGE_INTEGER zero;
-
-            memset(&zero, 0, sizeof(zero));
-            IStream_Seek(local_server->marshal_stream, zero, STREAM_SEEK_SET, NULL);
-            CoReleaseMarshalData(local_server->marshal_stream);
-            IStream_Release(local_server->marshal_stream);
-            local_server->marshal_stream = NULL;
-
-            apt->local_server = NULL;
-            local_server->apt = NULL;
-            IServiceProvider_Release(&local_server->IServiceProvider_iface);
+            EnterCriticalSection(&apt_cs);
+            apartment_wait_for_calls(apt);
+            LeaveCriticalSection(&apt_cs);
         }
-
-        /* Release the references to the registered class objects */
-        apartment_revoke_all_classes(apt);
-
-        /* no locking is needed for this apartment, because no other thread
-         * can access it at this point */
-
-        apartment_disconnectproxies(apt);
-
-        if (apt->win) DestroyWindow(apt->win);
-        if (apt->host_apt_tid) PostThreadMessageW(apt->host_apt_tid, WM_QUIT, 0, 0);
-
-        LIST_FOR_EACH_SAFE(cursor, cursor2, &apt->stubmgrs)
-        {
-            struct stub_manager *stubmgr = LIST_ENTRY(cursor, struct stub_manager, entry);
-            /* release the implicit reference given by the fact that the
-             * stub has external references (it must do since it is in the
-             * stub manager list in the apartment and all non-apartment users
-             * must have a ref on the apartment and so it cannot be destroyed).
-             */
-#ifdef __REACTOS__
-            if (stubmgr->extern_conn)
-            {
-                struct ifstub *ifstub;
-
-                LIST_FOR_EACH_ENTRY(ifstub, &stubmgr->ifstubs, struct ifstub, entry)
-                    if (ifstub->extrefs)
-                        IExternalConnection_ReleaseConnection(stubmgr->extern_conn, EXTCONN_STRONG, 0, FALSE);
-                if (stubmgr->lockrefs)
-                    IExternalConnection_ReleaseConnection(stubmgr->extern_conn, EXTCONN_STRONG, 0, FALSE);
-            }
-#endif
-            stub_manager_int_release(stubmgr);
-        }
-
-        /* if this assert fires, then another thread took a reference to a
-         * stub manager without taking a reference to the containing
-         * apartment, which it must do. */
-        assert(list_empty(&apt->stubmgrs));
-
-        if (apt->filter) IMessageFilter_Release(apt->filter);
-
-        /* free as many unused libraries as possible... */
-        apartment_freeunusedlibraries(apt, 0);
-
-        /* ... and free the memory for the apartment loaded dll entry and
-         * release the dll list reference without freeing the library for the
-         * rest */
-        while ((cursor = list_head(&apt->loaded_dlls)))
-        {
-            struct apartment_loaded_dll *apartment_loaded_dll = LIST_ENTRY(cursor, struct apartment_loaded_dll, entry);
-            apartment_release_dll(apartment_loaded_dll->dll, FALSE);
-            list_remove(cursor);
-            free(apartment_loaded_dll);
-        }
-
-        apt->cs.DebugInfo->Spare[0] = 0;
-        DeleteCriticalSection(&apt->cs);
-
-        free(apt);
     }
+
+    apartment_release(apt);
+}
+
+/* Counts an incoming call on a referenced apartment, unless it is already closed */
+BOOL apartment_enter_call(struct apartment *apt)
+{
+    BOOL open;
+
+    EnterCriticalSection(&apt_cs);
+    open = apt->owners != 0;
+    if (open)
+        apt->calls++;
+    LeaveCriticalSection(&apt_cs);
+
+    return open;
+}
+
+/* Ends an incoming call and drops its reference in one step, so a waiting owner destroys the apartment */
+void apartment_leave_call(struct apartment *apt)
+{
+    BOOL destroy;
+
+    EnterCriticalSection(&apt_cs);
+    assert(apt->calls > 0);
+    apt->calls--;
+    WakeAllConditionVariable(&apt->call_done);
+    destroy = apartment_drop_reference(apt);
+    LeaveCriticalSection(&apt_cs);
+
+    if (destroy)
+        apartment_destroy(apt);
+}
+
+/* Puts a thread in the MTA for one call. The call holds the reference, so the thread is not an owner. */
+BOOL apartment_attach_call_thread(struct tlsdata *data, struct apartment *apt)
+{
+    assert(apt->multi_threaded);
+
+    if (data->apt)
+        return FALSE;
+
+    data->apt = apt;
+    data->inits = 1;
+    data->flags |= OLETLS_DISPATCHTHREAD | OLETLS_MULTITHREADED | OLETLS_DISABLE_OLE1DDE;
+    return TRUE;
+}
+
+static void clear_thread_apartment(struct tlsdata *data)
+{
+    data->apt = NULL;
+    data->inits = 0;
+    data->flags &= ~(OLETLS_DISABLE_OLE1DDE | OLETLS_APARTMENTTHREADED | OLETLS_MULTITHREADED);
+}
+
+void apartment_detach_call_thread(struct tlsdata *data)
+{
+    struct apartment *apt = data->apt;
+    BOOL owner = FALSE;
+
+    assert(data->flags & OLETLS_DISPATCHTHREAD);
+    assert(data->inits > 0);
+
+    data->flags &= ~OLETLS_DISPATCHTHREAD;
+    if (--data->inits)
+    {
+        /* the call left the thread initialized, so it stays in the apartment as an owner */
+        EnterCriticalSection(&apt_cs);
+        owner = apt->owners != 0;
+        if (owner)
+        {
+            apt->owners++;
+            InterlockedIncrement(&apt->refs);
+        }
+        LeaveCriticalSection(&apt_cs);
+    }
+    if (!owner)
+        clear_thread_apartment(data);
 }
 
 static DWORD apartment_addref(struct apartment *apt)
@@ -620,7 +751,7 @@ static struct apartment *apartment_get_or_create(DWORD model)
 
             LeaveCriticalSection(&apt_cs);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             /* CSRSS can use an STA to load an in-process shell link without a
              * desktop. Defer its message window until marshalling needs one. */
             if (apt->main && GetThreadDesktop(GetCurrentThreadId()))
@@ -640,6 +771,7 @@ static struct apartment *apartment_get_or_create(DWORD model)
             {
                 TRACE("entering the multithreaded apartment %s\n", wine_dbgstr_longlong(mta->oxid));
                 apartment_addref(mta);
+                mta->owners++;
             }
             else
                 mta = apartment_construct(model);
@@ -866,7 +998,7 @@ static HRESULT apartment_getclassobject(struct apartment *apt, LPCWSTR dllpath,
 
     LeaveCriticalSection(&apt->cs);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (SUCCEEDED(hr) && !apartment_loaded_dll->dll->DllGetClassObject)
         hr = CO_E_DLLNOTFOUND;
 #endif
@@ -888,7 +1020,7 @@ static HRESULT apartment_getclassobject(struct apartment *apt, LPCWSTR dllpath,
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT apartment_track_dll(struct apartment *apt, const WCHAR *dllpath)
 {
     struct apartment_loaded_dll *apartment_loaded_dll;
@@ -1240,7 +1372,7 @@ HRESULT enter_apartment(struct tlsdata *data, DWORD model)
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void apartment_dispatch_pending_calls(struct apartment *apt)
 {
     MSG msg;
@@ -1269,7 +1401,12 @@ static void apartment_dispatch_pending_calls(struct apartment *apt)
 
 void leave_apartment(struct tlsdata *data)
 {
-#ifdef __REACTOS__
+    if (data->inits == 1 && (data->flags & OLETLS_DISPATCHTHREAD))
+    {
+        WARN("Ignoring the uninitialization of a thread that only serves a call\n");
+        return;
+    }
+#ifdef __LIBERNT__
     if (data->inits == 1)
         apartment_dispatch_pending_calls(data->apt);
 #endif
@@ -1277,14 +1414,13 @@ void leave_apartment(struct tlsdata *data)
     {
         if (data->ole_inits)
             WARN( "Uninitializing apartment while Ole is still initialized\n" );
-        apartment_release(data->apt);
+        apartment_leave(data->apt, TRUE);
+        clear_thread_apartment(data);
         if (data->implicit_mta_cookie)
         {
-            apartment_decrement_mta_usage(data->implicit_mta_cookie);
+            apartment_decrement_mta_usage(data->implicit_mta_cookie, TRUE);
             data->implicit_mta_cookie = NULL;
         }
-        data->apt = NULL;
-        data->flags &= ~(OLETLS_DISABLE_OLE1DDE | OLETLS_APARTMENTTHREADED | OLETLS_MULTITHREADED);
     }
 }
 
@@ -1305,7 +1441,10 @@ HRESULT apartment_increment_mta_usage(CO_MTA_USAGE_COOKIE *cookie)
     EnterCriticalSection(&apt_cs);
 
     if (mta)
+    {
         apartment_addref(mta);
+        mta->owners++;
+    }
     else
         mta = apartment_construct(COINIT_MULTITHREADED);
     list_add_head(&mta->usage_cookies, &mta_cookie->entry);
@@ -1317,9 +1456,10 @@ HRESULT apartment_increment_mta_usage(CO_MTA_USAGE_COOKIE *cookie)
     return S_OK;
 }
 
-void apartment_decrement_mta_usage(CO_MTA_USAGE_COOKIE cookie)
+void apartment_decrement_mta_usage(CO_MTA_USAGE_COOKIE cookie, BOOL wait)
 {
     struct mta_cookie *mta_cookie = (struct mta_cookie *)cookie;
+    struct apartment *apt = NULL;
 
     EnterCriticalSection(&apt_cs);
 
@@ -1333,13 +1473,16 @@ void apartment_decrement_mta_usage(CO_MTA_USAGE_COOKIE cookie)
             {
                 list_remove(&cur->entry);
                 free(cur);
-                apartment_release(mta);
+                apt = mta;
                 break;
             }
         }
     }
 
     LeaveCriticalSection(&apt_cs);
+
+    if (apt)
+        apartment_leave(apt, wait);
 }
 
 static const WCHAR aptwinclassW[] = L"OleMainThreadWndClass";
