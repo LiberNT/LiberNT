@@ -226,6 +226,7 @@ BOOL APIENTRY NtGdiPatBlt(_In_ HDC Handle, _In_ INT Left, _In_ INT Top, _In_ INT
 HDC APIENTRY NtGdiCreateCompatibleDC(_In_opt_ HDC Handle);
 HGDIOBJ APIENTRY NtGdiSelectBrush(_In_ HDC Handle, _In_ HBRUSH BrushHandle);
 HGDIOBJ APIENTRY NtGdiSelectBitmap(_In_ HDC Handle, _In_ HBITMAP BitmapHandle);
+HGDIOBJ APIENTRY NtGdiSelectFont(_In_ HDC Handle, _In_ HFONT FontHandle);
 BOOL APIENTRY NtGdiBitBlt(_In_ HDC TargetHandle, _In_ INT TargetX, _In_ INT TargetY, _In_ INT Width, _In_ INT Height, _In_opt_ HDC SourceHandle, _In_ INT SourceX, _In_ INT SourceY, _In_ DWORD Rop, _In_ DWORD BackColor, _In_ FLONG Flags);
 W32KBASEAPI BOOL APIENTRY NtGdiDeleteObjectApp(_In_ HANDLE Object);
 INT APIENTRY NtGdiExtSelectClipRgn(_In_ HDC Handle, _In_opt_ HRGN RegionHandle, _In_ INT Mode);

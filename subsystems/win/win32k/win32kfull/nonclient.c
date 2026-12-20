@@ -1167,7 +1167,7 @@ W32kDrawCaptionTemp(
         if (Created != NULL)
             NtGdiDeleteObjectApp(Created);
     }
-    return FALSE;
+    return TRUE;
 }
 
 static

@@ -81,6 +81,7 @@ extern void func_DpiAwareness(void);
 extern void func_DpiProcessDefault(void);
 extern void func_DpiScaling(void);
 extern void func_DpiVirtualization(void);
+extern void func_DrawCaptionFont(void);
 extern void func_DrawIconEx(void);
 extern void func_DrawText(void);
 extern void func_desktop(void);
@@ -376,6 +377,7 @@ const struct test winetest_testlist[] =
     { "DpiProcessDefault", func_DpiProcessDefault },
     { "DpiScaling", func_DpiScaling },
     { "DpiVirtualization", func_DpiVirtualization },
+    { "DrawCaptionFont", func_DrawCaptionFont },
     { "DrawIconEx", func_DrawIconEx },
     { "DrawText", func_DrawText },
     { "desktop", func_desktop },

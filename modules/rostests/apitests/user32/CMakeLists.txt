@@ -84,6 +84,7 @@ list(APPEND SOURCE
     DpiAwareness.c
     DpiScaling.c
     DpiVirtualization.c
+    DrawCaptionFont.c
     DrawIconEx.c
     DrawText.c
     desktop.c

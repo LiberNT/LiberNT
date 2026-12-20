@@ -276,7 +276,7 @@ W32kKSelectFont(
     _In_ HDC Dc,
     _In_ HFONT Font)
 {
-    return GreSelectFont(Dc, Font);
+    return (HFONT)NtGdiSelectFont(Dc, Font);
 }
 
 HGDIOBJ
