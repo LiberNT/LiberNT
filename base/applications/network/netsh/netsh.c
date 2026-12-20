@@ -358,7 +358,7 @@ MatchTagsInCmdLine(
             return ERROR_INVALID_SYNTAX;
         }
         *Equal = L'=';
-        if (pttTags[Tag].bPresent)
+        if (pttTags[Tag].bPresent && !(pttTags[Tag].dwRequired & NS_REQ_ALLOW_MULTIPLE))
         {
             PrintError(NULL, ERROR_TAG_ALREADY_PRESENT);
             return ERROR_TAG_ALREADY_PRESENT;
