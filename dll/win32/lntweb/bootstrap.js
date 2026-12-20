@@ -1142,6 +1142,8 @@
             URL = g.URL;
             URLSearchParams = g.URLSearchParams;
         }
+        /* MSHTML exposes a URL object to the page and keeps the parser private. */
+        const urlObject = { [Symbol.toStringTag]: "URL" };
         pageUrl = parsePageUrl(url);
         loadInfo = info || {};
         inPlaceActive = !!loadInfo.inPlaceActive;
@@ -4144,6 +4146,8 @@
                 hide(["Intl", "Uint8ClampedArray"]);
             if (mode < 10)
                 hide(["URL"]);
+            else
+                defineProp(g, "URL", { configurable: true, writable: true, enumerable: false, value: urlObject });
             hide(["URLSearchParams"]);
             if (mode < 11) {
                 delete Object.prototype.__proto__;

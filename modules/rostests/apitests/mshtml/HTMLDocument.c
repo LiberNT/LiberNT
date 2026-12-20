@@ -2830,3 +2830,43 @@ START_TEST(DocumentSelectorAlias)
     }
     CoUninitialize();
 }
+
+static void CheckUrlObject(const CHAR *Page, LPCWSTR Expected)
+{
+    static const WCHAR Script[] =
+        L"(function () {"
+        L"var u = window.URL, result = [document.documentMode, typeof u, typeof window.URLSearchParams];"
+        L"if (u) {"
+        L"  result.push(typeof u.prototype, Object.prototype.toString.call(u));"
+        L"  try { new u('https://example.org/'); result.push('constructed'); }"
+        L"  catch (e) { result.push(e.name); }"
+        L"}"
+        L"document.title = result.join('|');"
+        L"})();";
+    IHTMLDocument2 *Document = CreateDocument();
+    HRESULT hr;
+
+    if (!Document)
+        return;
+    LoadFromStreamText(Document, Page);
+    if (WaitReadyState(Document, READYSTATE_COMPLETE, "URL object page"))
+    {
+        hr = ExecScriptDocument(Document, Script, L"javascript");
+        ok(hr == S_OK, "execScript returned %08lx\n", hr);
+        CheckTitle(Document, Expected, "window.URL");
+    }
+    IHTMLDocument2_Release(Document);
+    PumpMessages();
+}
+
+START_TEST(DocumentUrlObject)
+{
+    CoInitialize(NULL);
+    CheckUrlObject("<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=9'></head><body></body></html>",
+                   L"9|undefined|undefined");
+    CheckUrlObject("<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=10'></head><body></body></html>",
+                   L"10|object|undefined|undefined|[object URL]|TypeError");
+    CheckUrlObject("<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=11'></head><body></body></html>",
+                   L"11|object|undefined|undefined|[object URL]|TypeError");
+    CoUninitialize();
+}
