@@ -1477,3 +1477,196 @@ NtGdiGetProcessSessionFonts(
     UNREFERENCED_PARAMETER(PathsSize);
     return STATUS_NOT_SUPPORTED;
 }
+
+/* TODO: universal font ids for spool files and font linking; no font has one yet, so the services below find none */
+BOOL
+APIENTRY
+NtGdiGetUFI(
+    _In_ HDC Handle,
+    _Out_ PVOID FontId,
+    _Out_opt_ DESIGNVECTOR *Design,
+    _Out_ ULONG *DesignSize,
+    _Out_ ULONG *BaseCheckSum,
+    _Out_ FLONG *Flags)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(FontId);
+    UNREFERENCED_PARAMETER(Design);
+    UNREFERENCED_PARAMETER(DesignSize);
+    UNREFERENCED_PARAMETER(BaseCheckSum);
+    UNREFERENCED_PARAMETER(Flags);
+    return FALSE;
+}
+
+BOOL
+APIENTRY
+NtGdiGetEmbUFI(
+    _In_ HDC Handle,
+    _Out_ PVOID FontId,
+    _Out_opt_ DESIGNVECTOR *Design,
+    _Out_ ULONG *DesignSize,
+    _Out_ ULONG *BaseCheckSum,
+    _Out_ FLONG *Flags,
+    _Out_ PVOID *EmbedFontId)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(FontId);
+    UNREFERENCED_PARAMETER(Design);
+    UNREFERENCED_PARAMETER(DesignSize);
+    UNREFERENCED_PARAMETER(BaseCheckSum);
+    UNREFERENCED_PARAMETER(Flags);
+    UNREFERENCED_PARAMETER(EmbedFontId);
+    return FALSE;
+}
+
+INT
+APIENTRY
+NtGdiQueryFonts(
+    _Out_writes_(Count) PVOID FontIds,
+    _In_ ULONG Count,
+    _Out_ PLARGE_INTEGER TimeStamp)
+{
+    UNREFERENCED_PARAMETER(FontIds);
+    UNREFERENCED_PARAMETER(Count);
+    UNREFERENCED_PARAMETER(TimeStamp);
+    return 0;
+}
+
+BOOL
+APIENTRY
+NtGdiForceUFIMapping(
+    _In_ HDC Handle,
+    _In_ PVOID FontId)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(FontId);
+    return FALSE;
+}
+
+BOOL
+APIENTRY
+NtGdiGetUFIPathname(
+    _In_ PVOID FontId,
+    _Out_ ULONG *Chars,
+    _Out_writes_to_opt_(MAX_PATH * 3, *Chars) LPWSTR Pathname,
+    _Out_opt_ ULONG *Files,
+    _In_ FLONG Flags,
+    _Out_opt_ BOOL *MemoryFont,
+    _Out_opt_ ULONG *ViewSize,
+    _Out_opt_ PVOID View,
+    _Out_opt_ BOOL *Collection,
+    _Out_opt_ ULONG *CollectionIndex)
+{
+    UNREFERENCED_PARAMETER(FontId);
+    UNREFERENCED_PARAMETER(Chars);
+    UNREFERENCED_PARAMETER(Pathname);
+    UNREFERENCED_PARAMETER(Files);
+    UNREFERENCED_PARAMETER(Flags);
+    UNREFERENCED_PARAMETER(MemoryFont);
+    UNREFERENCED_PARAMETER(ViewSize);
+    UNREFERENCED_PARAMETER(View);
+    UNREFERENCED_PARAMETER(Collection);
+    UNREFERENCED_PARAMETER(CollectionIndex);
+    return FALSE;
+}
+
+INT
+APIENTRY
+NtGdiGetLinkedUFIs(
+    _In_ HDC Handle,
+    _Out_writes_opt_(Count) PVOID FontIds,
+    _In_ INT Count)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(FontIds);
+    UNREFERENCED_PARAMETER(Count);
+    return 0;
+}
+
+BOOL
+APIENTRY
+NtGdiSetLinkedUFIs(
+    _In_ HDC Handle,
+    _In_reads_(Count) PVOID FontIds,
+    _In_ ULONG Count)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(FontIds);
+    UNREFERENCED_PARAMETER(Count);
+    return FALSE;
+}
+
+BOOL
+APIENTRY
+NtGdiGetFontResourceInfoInternalW(
+    _In_reads_(Chars) LPWSTR Files,
+    _In_ ULONG Chars,
+    _In_ ULONG FileCount,
+    _In_ UINT Size,
+    _Out_ LPDWORD Written,
+    _Out_writes_bytes_(Size) LPVOID Buffer,
+    _In_ DWORD Type)
+{
+    /* TODO: the font resource information of font files that are not loaded */
+    UNREFERENCED_PARAMETER(Files);
+    UNREFERENCED_PARAMETER(Chars);
+    UNREFERENCED_PARAMETER(FileCount);
+    UNREFERENCED_PARAMETER(Size);
+    UNREFERENCED_PARAMETER(Written);
+    UNREFERENCED_PARAMETER(Buffer);
+    UNREFERENCED_PARAMETER(Type);
+    W32kSetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
+
+BOOL
+APIENTRY
+NtGdiGetETM(
+    _In_ HDC Handle,
+    _Out_opt_ PVOID Metrics)
+{
+    /* FIXME: extended text metrics come from printer fonts only; every DC reports none */
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Metrics);
+    return FALSE;
+}
+
+BOOL
+APIENTRY
+NtGdiGetWidthTable(
+    _In_ HDC Handle,
+    _In_ ULONG Special,
+    _In_reads_(Count) const WCHAR *Chars,
+    _In_ ULONG Count,
+    _Out_writes_(Count) USHORT *Widths,
+    _Out_opt_ PVOID WidthData,
+    _Out_ FLONG *Info)
+{
+    /* TODO: the width table gdi32 caches for the selected font; without it gdi32 asks for each width */
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Special);
+    UNREFERENCED_PARAMETER(Chars);
+    UNREFERENCED_PARAMETER(Count);
+    UNREFERENCED_PARAMETER(Widths);
+    UNREFERENCED_PARAMETER(WidthData);
+    UNREFERENCED_PARAMETER(Info);
+    return FALSE;
+}
+
+UINT
+APIENTRY
+NtGdiGetStringBitmapW(
+    _In_ HDC Handle,
+    _In_ LPWSTR String,
+    _In_ UINT Count,
+    _In_ UINT Size,
+    _Out_writes_bytes_(Size) BYTE *Bitmap)
+{
+    /* TODO: the string bitmaps of the IME */
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(String);
+    UNREFERENCED_PARAMETER(Count);
+    UNREFERENCED_PARAMETER(Size);
+    UNREFERENCED_PARAMETER(Bitmap);
+    return 0;
+}

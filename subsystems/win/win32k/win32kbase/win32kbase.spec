@@ -442,3 +442,4 @@
 @ stdcall NtGdiGetCertificateSize(ptr long ptr)
 @ stdcall NtGdiGetCertificateByHandle(ptr long ptr long)
 @ stdcall NtGdiGetCertificateSizeByHandle(ptr long ptr)
+@ stdcall NtGdiGetPhysicalMonitorFromTarget()

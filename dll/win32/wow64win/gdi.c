@@ -30,28 +30,11 @@
 #include "native_stubs.h"
 
 #ifdef __REACTOS__
-W32KAPI DWORD WINAPI NtGdiGetCharacterPlacementW( HDC hdc, const WCHAR *str, INT count, INT max_extent,
-                                                  GCP_RESULTSW *results, DWORD flags );
 W32KAPI BOOL WINAPI NtGdiInit(void);
-W32KAPI HBITMAP WINAPI NtGdiSetBitmapAttributes( HBITMAP bitmap, DWORD flags );
-W32KAPI HBITMAP WINAPI NtGdiClearBitmapAttributes( HBITMAP bitmap, DWORD flags );
-W32KAPI HBRUSH WINAPI NtGdiSetBrushAttributes( HBRUSH brush, DWORD flags );
-W32KAPI HBRUSH WINAPI NtGdiClearBrushAttributes( HBRUSH brush, DWORD flags );
 W32KAPI DWORD WINAPI NtGdiGetCharSet( HDC hdc );
 W32KAPI HDC WINAPI NtGdiGetDCforBitmap( HBITMAP bitmap );
-W32KAPI BOOL WINAPI NtGdiGetDeviceCapsAll( HDC hdc, void *caps );
 W32KAPI LONG WINAPI NtGdiGetDeviceWidth( HDC hdc );
-W32KAPI BOOL WINAPI NtGdiGetETM( HDC hdc, void *etm );
-W32KAPI ULONG WINAPI NtGdiGetEudcTimeStampEx( WCHAR *face, ULONG count, BOOL system );
-W32KAPI BOOL WINAPI NtGdiGetFontResourceInfoInternalW( const WCHAR *files, ULONG cwc, ULONG count, UINT size,
-                                                       DWORD *written, void *buffer, DWORD type );
 W32KAPI HBITMAP WINAPI NtGdiGetObjectBitmapHandle( HBRUSH brush, UINT *usage );
-W32KAPI UINT WINAPI NtGdiGetStringBitmapW( HDC hdc, WCHAR *str, UINT count, BYTE *buffer, UINT size );
-W32KAPI BOOL WINAPI NtGdiMirrorWindowOrg( HDC hdc );
-W32KAPI ULONG WINAPI NtGdiQueryFontAssocInfo( HDC hdc );
-W32KAPI HANDLE WINAPI NtGdiCreateServerMetaFile( DWORD type, ULONG size, BYTE *data, DWORD mm, DWORD xext, DWORD yext );
-W32KAPI ULONG WINAPI NtGdiGetServerMetaFileBits( HANDLE handle, ULONG size, BYTE *data, DWORD *type, DWORD *mm,
-                                                 DWORD *xext, DWORD *yext );
 W32KAPI BOOL WINAPI NtGdiPolyPatBlt( HDC hdc, DWORD rop, void *poly, DWORD count, DWORD mode );
 #endif
 
@@ -3416,17 +3399,6 @@ NTSTATUS WINAPI wow64_NtGdiGetObjectBitmapHandle( UINT *args )
     return HandleToUlong( NtGdiGetObjectBitmapHandle( brush, usage ));
 }
 
-NTSTATUS WINAPI wow64_NtGdiGetStringBitmapW( UINT *args )
-{
-    HDC hdc = get_handle( &args );
-    WCHAR *str = get_ptr( &args );
-    UINT count = get_ulong( &args );
-    BYTE *buffer = get_ptr( &args );
-    UINT size = get_ulong( &args );
-
-    return NtGdiGetStringBitmapW( hdc, str, count, buffer, size );
-}
-
 NTSTATUS WINAPI wow64_NtGdiMirrorWindowOrg( UINT *args )
 {
     HDC hdc = get_handle( &args );
@@ -3618,65 +3590,6 @@ typedef struct
     INT nMaxFit;
 } GCP_RESULTSW32;
 
-NTSTATUS WINAPI wow64_NtGdiGetCharacterPlacementW( UINT *args )
-{
-    HDC hdc = get_handle( &args );
-    WCHAR *str = get_ptr( &args );
-    INT count = get_ulong( &args );
-    INT max_extent = get_ulong( &args );
-    GCP_RESULTSW32 *results32 = get_ptr( &args );
-    DWORD flags = get_ulong( &args );
-    GCP_RESULTSW results;
-    DWORD ret;
-
-    if (!results32) return NtGdiGetCharacterPlacementW( hdc, str, count, max_extent, NULL, flags );
-    results.lStructSize = sizeof(results);
-    results.lpOutString = ULongToPtr( results32->lpOutString );
-    results.lpOrder = ULongToPtr( results32->lpOrder );
-    results.lpDx = ULongToPtr( results32->lpDx );
-    results.lpCaretPos = ULongToPtr( results32->lpCaretPos );
-    results.lpClass = ULongToPtr( results32->lpClass );
-    results.lpGlyphs = ULongToPtr( results32->lpGlyphs );
-    results.nGlyphs = results32->nGlyphs;
-    results.nMaxFit = results32->nMaxFit;
-    ret = NtGdiGetCharacterPlacementW( hdc, str, count, max_extent, &results, flags );
-    results32->nGlyphs = results.nGlyphs;
-    results32->nMaxFit = results.nMaxFit;
-    return ret;
-}
-
-NTSTATUS WINAPI wow64_NtGdiSetBitmapAttributes( UINT *args )
-{
-    HBITMAP hbm = get_handle( &args );
-    DWORD flags = get_ulong( &args );
-
-    return HandleToUlong( NtGdiSetBitmapAttributes( hbm, flags ) );
-}
-
-NTSTATUS WINAPI wow64_NtGdiClearBitmapAttributes( UINT *args )
-{
-    HBITMAP hbm = get_handle( &args );
-    DWORD flags = get_ulong( &args );
-
-    return HandleToUlong( NtGdiClearBitmapAttributes( hbm, flags ) );
-}
-
-NTSTATUS WINAPI wow64_NtGdiSetBrushAttributes( UINT *args )
-{
-    HBRUSH hbr = get_handle( &args );
-    DWORD flags = get_ulong( &args );
-
-    return HandleToUlong( NtGdiSetBrushAttributes( hbr, flags ) );
-}
-
-NTSTATUS WINAPI wow64_NtGdiClearBrushAttributes( UINT *args )
-{
-    HBRUSH hbr = get_handle( &args );
-    DWORD flags = get_ulong( &args );
-
-    return HandleToUlong( NtGdiClearBrushAttributes( hbr, flags ) );
-}
-
 NTSTATUS WINAPI wow64_NtGdiMakeObjectXferable( UINT *args )
 {
     HANDLE handle = get_handle( &args );
@@ -3699,13 +3612,6 @@ NTSTATUS WINAPI wow64_NtGdiSetSizeDevice( UINT *args )
     INT cy = get_ulong( &args );
 
     return NtGdiSetSizeDevice( hdc, cx, cy );
-}
-
-NTSTATUS WINAPI wow64_NtGdiMirrorWindowOrg( UINT *args )
-{
-    HDC hdc = get_handle( &args );
-
-    return NtGdiMirrorWindowOrg( hdc );
 }
 
 NTSTATUS WINAPI wow64_NtGdiConvertMetafileRect( UINT *args )
@@ -3960,13 +3866,6 @@ NTSTATUS WINAPI wow64_NtGdiSetFontEnumeration( UINT *args )
     return NtGdiSetFontEnumeration( type );
 }
 
-NTSTATUS WINAPI wow64_NtGdiQueryFontAssocInfo( UINT *args )
-{
-    HDC hdc = get_handle( &args );
-
-    return NtGdiQueryFontAssocInfo( hdc );
-}
-
 NTSTATUS WINAPI wow64_NtGdiEnableEudc( UINT *args )
 {
     BOOL enable = get_ulong( &args );
@@ -3985,15 +3884,6 @@ NTSTATUS WINAPI wow64_NtGdiEudcLoadUnloadLink( UINT *args )
     BOOL load = get_ulong( &args );
 
     return NtGdiEudcLoadUnloadLink( face, face_len, path, path_len, priority, type, load );
-}
-
-NTSTATUS WINAPI wow64_NtGdiGetEudcTimeStampEx( UINT *args )
-{
-    WCHAR * face = get_ptr( &args );
-    ULONG face_len = get_ulong( &args );
-    BOOL system = get_ulong( &args );
-
-    return NtGdiGetEudcTimeStampEx( face, face_len, system );
 }
 
 NTSTATUS WINAPI wow64_NtGdiGetEmbedFonts( UINT *args )
@@ -4082,15 +3972,6 @@ NTSTATUS WINAPI wow64_NtGdiSetUMPDSandboxState( UINT *args )
     BOOL enabled = get_ulong( &args );
 
     return NtGdiSetUMPDSandboxState( enabled );
-}
-
-NTSTATUS WINAPI wow64_NtGdiDrawStream( UINT *args )
-{
-    HDC hdc = get_handle( &args );
-    ULONG size = get_ulong( &args );
-    void * stream = get_ptr( &args );
-
-    return NtGdiDrawStream( hdc, size, stream );
 }
 
 NTSTATUS WINAPI wow64_NtGdiGetStats( UINT *args )
@@ -4775,4 +4656,325 @@ NTSTATUS WINAPI wow64_NtGdiXLATEOBJ_iXlate( UINT *args )
     ULONG iColor = get_ulong( &args );
 
     return NtGdiXLATEOBJ_iXlate( pxlo, iColor );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEnsureDpiDepDefaultGuiFontForPlateau( UINT *args )
+{
+    INT dpi = get_ulong( &args );
+
+    return NtGdiEnsureDpiDepDefaultGuiFontForPlateau( dpi );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetCurrentDpiInfo( UINT *args )
+{
+    HMONITOR monitor = get_handle( &args );
+    void * info = get_ptr( &args );
+
+    return NtGdiGetCurrentDpiInfo( monitor, info );
+}
+
+NTSTATUS WINAPI wow64_NtGdiCreateColorTransform( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    LOGCOLORSPACEW * cs = get_ptr( &args );
+    void * src = get_ptr( &args );
+    ULONG src_size = get_ulong( &args );
+    void * dst = get_ptr( &args );
+    ULONG dst_size = get_ulong( &args );
+    void * target = get_ptr( &args );
+    ULONG target_size = get_ulong( &args );
+
+    return HandleToUlong( NtGdiCreateColorTransform( hdc, cs, src, src_size, dst, dst_size, target, target_size ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiDeleteColorTransform( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    HANDLE transform = get_handle( &args );
+
+    return NtGdiDeleteColorTransform( hdc, transform );
+}
+
+NTSTATUS WINAPI wow64_NtGdiCheckBitmapBits( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    HANDLE transform = get_handle( &args );
+    void * bits = get_ptr( &args );
+    ULONG format = get_ulong( &args );
+    DWORD width = get_ulong( &args );
+    DWORD height = get_ulong( &args );
+    DWORD stride = get_ulong( &args );
+    BYTE * results = get_ptr( &args );
+
+    return NtGdiCheckBitmapBits( hdc, transform, bits, format, width, height, stride, results );
+}
+
+NTSTATUS WINAPI wow64_NtGdiColorCorrectPalette( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    HPALETTE palette = get_handle( &args );
+    ULONG first = get_ulong( &args );
+    ULONG count = get_ulong( &args );
+    PALETTEENTRY * entries = get_ptr( &args );
+    ULONG command = get_ulong( &args );
+
+    return NtGdiColorCorrectPalette( hdc, palette, first, count, entries, command );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetDCDpiScaleValue( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+
+    return NtGdiGetDCDpiScaleValue( hdc );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetBitmapDpiScaleValue( UINT *args )
+{
+    HBITMAP bitmap = get_handle( &args );
+
+    return NtGdiGetBitmapDpiScaleValue( bitmap );
+}
+
+NTSTATUS WINAPI wow64_NtGdiCreateSessionMappedDIBSection( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    HANDLE section = get_handle( &args );
+    DWORD offset = get_ulong( &args );
+    BITMAPINFO * info = get_ptr( &args );
+    DWORD usage = get_ulong( &args );
+    UINT header_size = get_ulong( &args );
+    ULONG flags = get_ulong( &args );
+    ULONG_PTR color_space = (ULONG_PTR) get_ulong( &args );
+
+    return HandleToUlong( NtGdiCreateSessionMappedDIBSection( hdc, section, offset, info, usage, header_size, flags, color_space ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiCreateBitmapFromDxSurface( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    UINT width = get_ulong( &args );
+    UINT height = get_ulong( &args );
+    DWORD format = get_ulong( &args );
+    HANDLE surface = get_handle( &args );
+
+    return HandleToUlong( NtGdiCreateBitmapFromDxSurface( hdc, width, height, format, surface ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiCreateBitmapFromDxSurface2( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    UINT width = get_ulong( &args );
+    UINT height = get_ulong( &args );
+    DWORD format = get_ulong( &args );
+    DWORD subresource = get_ulong( &args );
+    BOOL nt_handle = get_ulong( &args );
+    HANDLE surface = get_handle( &args );
+
+    return HandleToUlong( NtGdiCreateBitmapFromDxSurface2( hdc, width, height, format, subresource, nt_handle, surface ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiBeginGdiRendering( UINT *args )
+{
+    HBITMAP bitmap = get_handle( &args );
+    BOOL discard = get_ulong( &args );
+    void * device = get_ptr( &args );
+
+    return NtGdiBeginGdiRendering( bitmap, discard, device );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEndGdiRendering( UINT *args )
+{
+    HBITMAP bitmap = get_handle( &args );
+    BOOL discard = get_ulong( &args );
+    BOOL * removed = get_ptr( &args );
+    void * device = get_ptr( &args );
+
+    return NtGdiEndGdiRendering( bitmap, discard, removed, device );
+}
+
+NTSTATUS WINAPI wow64_NtGdiDwmCreatedBitmapRemotingOutput( UINT *args )
+{
+    return NtGdiDwmCreatedBitmapRemotingOutput();
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetUFI( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    void * ufi = get_ptr( &args );
+    DESIGNVECTOR * dv = get_ptr( &args );
+    ULONG * dv_size = get_ptr( &args );
+    ULONG * checksum = get_ptr( &args );
+    ULONG * flags = get_ptr( &args );
+
+    return NtGdiGetUFI( hdc, ufi, dv, dv_size, checksum, flags );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetEmbUFI( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    void * ufi = get_ptr( &args );
+    DESIGNVECTOR * dv = get_ptr( &args );
+    ULONG * dv_size = get_ptr( &args );
+    ULONG * checksum = get_ptr( &args );
+    ULONG * flags = get_ptr( &args );
+    void ** embed_id = get_ptr( &args );
+
+    return NtGdiGetEmbUFI( hdc, ufi, dv, dv_size, checksum, flags, embed_id );
+}
+
+NTSTATUS WINAPI wow64_NtGdiQueryFonts( UINT *args )
+{
+    void * ufis = get_ptr( &args );
+    ULONG count = get_ulong( &args );
+    LARGE_INTEGER * timestamp = get_ptr( &args );
+
+    return NtGdiQueryFonts( ufis, count, timestamp );
+}
+
+NTSTATUS WINAPI wow64_NtGdiForceUFIMapping( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    void * ufi = get_ptr( &args );
+
+    return NtGdiForceUFIMapping( hdc, ufi );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetUFIPathname( UINT *args )
+{
+    void * ufi = get_ptr( &args );
+    ULONG * chars = get_ptr( &args );
+    WCHAR * path = get_ptr( &args );
+    ULONG * files = get_ptr( &args );
+    ULONG flags = get_ulong( &args );
+    BOOL * mem_font = get_ptr( &args );
+    ULONG * view_size = get_ptr( &args );
+    void * view = get_ptr( &args );
+    BOOL * ttc = get_ptr( &args );
+    ULONG * ttc_index = get_ptr( &args );
+
+    return NtGdiGetUFIPathname( ufi, chars, path, files, flags, mem_font, view_size, view, ttc, ttc_index );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetLinkedUFIs( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    void * ufis = get_ptr( &args );
+    INT count = get_ulong( &args );
+
+    return NtGdiGetLinkedUFIs( hdc, ufis, count );
+}
+
+NTSTATUS WINAPI wow64_NtGdiSetLinkedUFIs( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    void * ufis = get_ptr( &args );
+    ULONG count = get_ulong( &args );
+
+    return NtGdiSetLinkedUFIs( hdc, ufis, count );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetWidthTable( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    ULONG special = get_ulong( &args );
+    const WCHAR * chars = get_ptr( &args );
+    ULONG count = get_ulong( &args );
+    USHORT * widths = get_ptr( &args );
+    void * width_data = get_ptr( &args );
+    ULONG * info = get_ptr( &args );
+
+    return NtGdiGetWidthTable( hdc, special, chars, count, widths, width_data, info );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetStringBitmapW( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    WCHAR * str = get_ptr( &args );
+    UINT count = get_ulong( &args );
+    UINT size = get_ulong( &args );
+    BYTE * bitmap = get_ptr( &args );
+
+    return NtGdiGetStringBitmapW( hdc, str, count, size, bitmap );
+}
+
+NTSTATUS WINAPI wow64_NtGdiSetFontXform( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    DWORD xscale = get_ulong( &args );
+    DWORD yscale = get_ulong( &args );
+
+    return NtGdiSetFontXform( hdc, xscale, yscale );
+}
+
+NTSTATUS WINAPI wow64_NtGdiScaleRgn( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    HRGN region = get_handle( &args );
+
+    return NtGdiScaleRgn( hdc, region );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetMonitorID( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    DWORD size = get_ulong( &args );
+    WCHAR * id = get_ptr( &args );
+
+    return NtGdiGetMonitorID( hdc, size, id );
+}
+
+NTSTATUS WINAPI wow64_NtGdiFullscreenControl( UINT *args )
+{
+    return NtGdiFullscreenControl();
+}
+
+NTSTATUS WINAPI wow64_NtGdiHLSurfGetInformation( UINT *args )
+{
+    HANDLE surface = get_handle( &args );
+    ULONG info_class = get_ulong( &args );
+    void * info = get_ptr( &args );
+    ULONG * length = get_ptr( &args );
+
+    return NtGdiHLSurfGetInformation( surface, info_class, info, length );
+}
+
+NTSTATUS WINAPI wow64_NtGdiHLSurfSetInformation( UINT *args )
+{
+    HANDLE surface = get_handle( &args );
+    ULONG info_class = get_ulong( &args );
+    void * info = get_ptr( &args );
+    ULONG length = get_ulong( &args );
+
+    return NtGdiHLSurfSetInformation( surface, info_class, info, length );
+}
+
+NTSTATUS WINAPI wow64_NtGdiDdCreateFullscreenSprite( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    COLORREF key = get_ulong( &args );
+    HANDLE * sprite = get_ptr( &args );
+    HDC * sprite_dc = get_ptr( &args );
+
+    return NtGdiDdCreateFullscreenSprite( hdc, key, sprite, sprite_dc );
+}
+
+NTSTATUS WINAPI wow64_NtGdiDdDestroyFullscreenSprite( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    HANDLE sprite = get_handle( &args );
+
+    return NtGdiDdDestroyFullscreenSprite( hdc, sprite );
+}
+
+NTSTATUS WINAPI wow64_NtGdiDdNotifyFullscreenSpriteUpdate( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    HANDLE sprite = get_handle( &args );
+
+    return NtGdiDdNotifyFullscreenSpriteUpdate( hdc, sprite );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetPhysicalMonitorFromTarget( UINT *args )
+{
+    return NtGdiGetPhysicalMonitorFromTarget();
 }

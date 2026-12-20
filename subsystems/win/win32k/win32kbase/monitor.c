@@ -1691,3 +1691,11 @@ NtGdiGetCertificateSizeByHandle(
     UNREFERENCED_PARAMETER(Size);
     return STATUS_GRAPHICS_OPM_NOT_SUPPORTED;
 }
+
+NTSTATUS
+APIENTRY
+NtGdiGetPhysicalMonitorFromTarget(VOID)
+{
+    /* TODO: measure the shape; physical monitors are handed out per display name only */
+    return STATUS_NOT_SUPPORTED;
+}

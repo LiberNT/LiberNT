@@ -2946,3 +2946,147 @@ NtGdiScaleValues(
     _SEH2_END;
     return Done;
 }
+
+/* FIXME: the services below stand in until measured */
+BOOL
+APIENTRY
+NtGdiSetFontXform(
+    _In_ HDC Handle,
+    _In_ DWORD XScale,
+    _In_ DWORD YScale)
+{
+    PW32K_DC Dc = W32kLockDc(Handle);
+
+    /* TODO: scale the fonts of a metafile played back at another resolution */
+    UNREFERENCED_PARAMETER(XScale);
+    UNREFERENCED_PARAMETER(YScale);
+    if (Dc == NULL)
+        return FALSE;
+    W32kUnlockDc(Dc);
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtGdiScaleRgn(
+    _In_ HDC Handle,
+    _In_ HRGN Region)
+{
+    PW32K_DC Dc = W32kLockDc(Handle);
+    PVOID Object;
+
+    /* TODO: scale the region by the DC's GDI DPI scaling, which LiberNT does not apply */
+    if (Dc == NULL)
+        return FALSE;
+    W32kUnlockDc(Dc);
+    Object = W32kReferenceGdiHandle(Region, W32kGdiTypeRegion);
+    if (Object == NULL)
+        return FALSE;
+    W32kDereferenceGdiObject(Object);
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtGdiGetDeviceCapsAll(
+    _In_opt_ HDC Handle,
+    _Out_ PVOID Caps)
+{
+    /* TODO: DEVCAPS has no published layout */
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Caps);
+    return FALSE;
+}
+
+BOOL
+APIENTRY
+NtGdiGetMonitorID(
+    _In_ HDC Handle,
+    _In_ DWORD Size,
+    _Out_writes_bytes_(Size) LPWSTR MonitorId)
+{
+    /* TODO: the device id of the monitor a display DC shows on */
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Size);
+    UNREFERENCED_PARAMETER(MonitorId);
+    return FALSE;
+}
+
+BOOL
+APIENTRY
+NtGdiFullscreenControl(VOID)
+{
+    /* TODO: measure the shape; full-screen text mode does not exist on WDDM */
+    W32kSetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
+
+/* TODO: the logical surfaces of redirected windows and the full-screen sprites of DWM */
+BOOL
+APIENTRY
+NtGdiHLSurfGetInformation(
+    _In_ HANDLE Surface,
+    _In_ ULONG InformationClass,
+    _In_reads_bytes_opt_(*Length) PVOID Information,
+    _Inout_ PULONG Length)
+{
+    UNREFERENCED_PARAMETER(Surface);
+    UNREFERENCED_PARAMETER(InformationClass);
+    UNREFERENCED_PARAMETER(Information);
+    UNREFERENCED_PARAMETER(Length);
+    W32kSetLastError(ERROR_INVALID_HANDLE);
+    return FALSE;
+}
+
+BOOL
+APIENTRY
+NtGdiHLSurfSetInformation(
+    _In_ HANDLE Surface,
+    _In_ ULONG InformationClass,
+    _In_reads_bytes_opt_(Length) PVOID Information,
+    _In_ ULONG Length)
+{
+    UNREFERENCED_PARAMETER(Surface);
+    UNREFERENCED_PARAMETER(InformationClass);
+    UNREFERENCED_PARAMETER(Information);
+    UNREFERENCED_PARAMETER(Length);
+    W32kSetLastError(ERROR_INVALID_HANDLE);
+    return FALSE;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiDdCreateFullscreenSprite(
+    _In_ HDC Handle,
+    _In_ COLORREF Key,
+    _Out_ HANDLE *Sprite,
+    _Out_ HDC *SpriteDc)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Key);
+    UNREFERENCED_PARAMETER(Sprite);
+    UNREFERENCED_PARAMETER(SpriteDc);
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiDdDestroyFullscreenSprite(
+    _In_ HDC Handle,
+    _In_ HANDLE Sprite)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Sprite);
+    return STATUS_INVALID_HANDLE;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiDdNotifyFullscreenSpriteUpdate(
+    _In_ HDC Handle,
+    _In_ HANDLE Sprite)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Sprite);
+    return STATUS_INVALID_HANDLE;
+}

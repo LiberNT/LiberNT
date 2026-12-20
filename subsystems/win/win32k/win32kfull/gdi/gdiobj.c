@@ -1338,3 +1338,143 @@ NtGdiGetStats(
     UNREFERENCED_PARAMETER(Size);
     return STATUS_NOT_SUPPORTED;
 }
+
+/* FIXME: the object type and the size limit of a server metafile stand in until measured */
+#define W32K_SERVER_METAFILE_MAX_DATA (64UL * 1024UL * 1024UL)
+
+typedef struct _W32K_SERVER_METAFILE
+{
+    W32K_GDI_OBJECT Header;
+    DWORD Type;
+    DWORD MapMode;
+    DWORD XExtent;
+    DWORD YExtent;
+    ULONG Size;
+    UCHAR Data[ANYSIZE_ARRAY];
+} W32K_SERVER_METAFILE, *PW32K_SERVER_METAFILE;
+
+HANDLE
+APIENTRY
+NtGdiCreateServerMetaFile(
+    _In_ DWORD Type,
+    _In_ ULONG Size,
+    _In_reads_bytes_(Size) LPBYTE Data,
+    _In_ DWORD MapMode,
+    _In_ DWORD XExtent,
+    _In_ DWORD YExtent)
+{
+    PW32K_SERVER_METAFILE Metafile;
+    NTSTATUS Status = STATUS_SUCCESS;
+    HANDLE Handle;
+
+    PAGED_CODE();
+
+    if (Size == 0 || Size > W32K_SERVER_METAFILE_MAX_DATA || Data == NULL)
+        return NULL;
+    Metafile = W32kCreateGdiObject(W32kGdiTypeMetafile,
+                                   FIELD_OFFSET(W32K_SERVER_METAFILE, Data) + Size,
+                                   0,
+                                   &Handle);
+    if (Metafile == NULL)
+        return NULL;
+    Metafile->Type = Type;
+    Metafile->MapMode = MapMode;
+    Metafile->XExtent = XExtent;
+    Metafile->YExtent = YExtent;
+    Metafile->Size = Size;
+    _SEH2_TRY
+    {
+        ProbeForRead(Data, Size, sizeof(UCHAR));
+        RtlCopyMemory(Metafile->Data, Data, Size);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    W32kDereferenceGdiObject(Metafile);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kDeleteGdiHandle(Handle, W32kGdiTypeMetafile);
+        return NULL;
+    }
+    return Handle;
+}
+
+ULONG
+APIENTRY
+NtGdiGetServerMetaFileBits(
+    _In_ HANDLE Handle,
+    _In_ ULONG Size,
+    _Out_writes_bytes_opt_(Size) LPBYTE Data,
+    _Out_ PDWORD Type,
+    _Out_ PDWORD MapMode,
+    _Out_ PDWORD XExtent,
+    _Out_ PDWORD YExtent)
+{
+    PW32K_SERVER_METAFILE Metafile;
+    ULONG Result;
+
+    PAGED_CODE();
+
+    Metafile = W32kReferenceGdiHandle(Handle, W32kGdiTypeMetafile);
+    if (Metafile == NULL)
+        return 0;
+    Result = Metafile->Size;
+    _SEH2_TRY
+    {
+        if (Data != NULL)
+        {
+            if (Size < Metafile->Size)
+            {
+                Result = 0;
+            }
+            else
+            {
+                ProbeForWrite(Data, Metafile->Size, sizeof(UCHAR));
+                RtlCopyMemory(Data, Metafile->Data, Metafile->Size);
+            }
+        }
+        if (Result != 0)
+        {
+            ProbeForWrite(Type, sizeof(*Type), sizeof(DWORD));
+            ProbeForWrite(MapMode, sizeof(*MapMode), sizeof(DWORD));
+            ProbeForWrite(XExtent, sizeof(*XExtent), sizeof(DWORD));
+            ProbeForWrite(YExtent, sizeof(*YExtent), sizeof(DWORD));
+            *Type = Metafile->Type;
+            *MapMode = Metafile->MapMode;
+            *XExtent = Metafile->XExtent;
+            *YExtent = Metafile->YExtent;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Result = 0;
+    }
+    _SEH2_END;
+    W32kDereferenceGdiObject(Metafile);
+    return Result;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiEnsureDpiDepDefaultGuiFontForPlateau(
+    _In_ INT Dpi)
+{
+    /* TODO: a DEFAULT_GUI_FONT for each DPI plateau; every plateau shares the 96 DPI font */
+    if (Dpi <= 0)
+        return STATUS_INVALID_PARAMETER;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiGetCurrentDpiInfo(
+    _In_ HMONITOR Monitor,
+    _Out_ PVOID Information)
+{
+    /* TODO: DPI_INFORMATION has no published layout */
+    UNREFERENCED_PARAMETER(Monitor);
+    UNREFERENCED_PARAMETER(Information);
+    return STATUS_NOT_SUPPORTED;
+}

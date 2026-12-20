@@ -908,3 +908,116 @@ NtGdiGetDCforBitmap(
     W32kDereferenceGdiObject(Bitmap);
     return Result;
 }
+
+/* FIXME: the DPI scale values stand in until measured; LiberNT does not scale GDI output, so every DC and bitmap reports no scaling */
+LONG
+APIENTRY
+NtGdiGetDCDpiScaleValue(
+    _In_ HDC Handle)
+{
+    PW32K_DC Dc = W32kLockDc(Handle);
+
+    if (Dc == NULL)
+        return 0;
+    W32kUnlockDc(Dc);
+    return 0;
+}
+
+LONG
+APIENTRY
+NtGdiGetBitmapDpiScaleValue(
+    _In_ HBITMAP Handle)
+{
+    PW32K_BITMAP Bitmap = W32kReferenceBitmap(Handle);
+
+    if (Bitmap == NULL)
+        return 0;
+    W32kDereferenceGdiObject(Bitmap);
+    return 0;
+}
+
+HBITMAP
+APIENTRY
+NtGdiCreateSessionMappedDIBSection(
+    _In_opt_ HDC Handle,
+    _In_opt_ HANDLE Section,
+    _In_ DWORD Offset,
+    _In_reads_bytes_opt_(HeaderSize) LPBITMAPINFO Info,
+    _In_ DWORD Usage,
+    _In_ UINT HeaderSize,
+    _In_ FLONG Flags,
+    _In_ ULONG_PTR ColorSpace)
+{
+    /* FIXME: the bits are mapped in the calling process instead of session space */
+    return NtGdiCreateDIBSection(Handle, Section, Offset, Info, Usage, HeaderSize, Flags, ColorSpace, NULL);
+}
+
+/* TODO: GDI rendering on DirectX surfaces through dxgkrnl; there is no bitmap backed by a DirectX surface yet */
+HBITMAP
+APIENTRY
+NtGdiCreateBitmapFromDxSurface(
+    _In_ HDC Handle,
+    _In_ UINT Width,
+    _In_ UINT Height,
+    _In_ DWORD Format,
+    _In_opt_ HANDLE Surface)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Width);
+    UNREFERENCED_PARAMETER(Height);
+    UNREFERENCED_PARAMETER(Format);
+    UNREFERENCED_PARAMETER(Surface);
+    W32kSetLastError(ERROR_NOT_SUPPORTED);
+    return NULL;
+}
+
+HBITMAP
+APIENTRY
+NtGdiCreateBitmapFromDxSurface2(
+    _In_ HDC Handle,
+    _In_ UINT Width,
+    _In_ UINT Height,
+    _In_ DWORD Format,
+    _In_ DWORD Subresource,
+    _In_ BOOL NtHandle,
+    _In_opt_ HANDLE Surface)
+{
+    UNREFERENCED_PARAMETER(Subresource);
+    UNREFERENCED_PARAMETER(NtHandle);
+    return NtGdiCreateBitmapFromDxSurface(Handle, Width, Height, Format, Surface);
+}
+
+BOOL
+APIENTRY
+NtGdiBeginGdiRendering(
+    _In_ HBITMAP Handle,
+    _In_ BOOL Discard,
+    _In_ PVOID Device)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Discard);
+    UNREFERENCED_PARAMETER(Device);
+    return FALSE;
+}
+
+BOOL
+APIENTRY
+NtGdiEndGdiRendering(
+    _In_ HBITMAP Handle,
+    _In_ BOOL Discard,
+    _Out_ BOOL *DeviceRemoved,
+    _In_ PVOID Device)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Discard);
+    UNREFERENCED_PARAMETER(DeviceRemoved);
+    UNREFERENCED_PARAMETER(Device);
+    return FALSE;
+}
+
+BOOL
+APIENTRY
+NtGdiDwmCreatedBitmapRemotingOutput(VOID)
+{
+    return FALSE;
+}

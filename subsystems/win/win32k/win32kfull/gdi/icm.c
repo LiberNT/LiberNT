@@ -156,3 +156,83 @@ NtGdiSetIcmMode(
     W32kUnlockDc(Dc);
     return TRUE;
 }
+
+/* TODO: device colour management; LiberNT has no kernel colour transform, so the services below fail as with ICM off */
+HANDLE
+APIENTRY
+NtGdiCreateColorTransform(
+    _In_ HDC Handle,
+    _In_ LPLOGCOLORSPACEW ColorSpace,
+    _In_reads_bytes_opt_(SourceSize) PVOID SourceProfile,
+    _In_ ULONG SourceSize,
+    _In_reads_bytes_opt_(DestinationSize) PVOID DestinationProfile,
+    _In_ ULONG DestinationSize,
+    _In_reads_bytes_opt_(TargetSize) PVOID TargetProfile,
+    _In_ ULONG TargetSize)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(ColorSpace);
+    UNREFERENCED_PARAMETER(SourceProfile);
+    UNREFERENCED_PARAMETER(SourceSize);
+    UNREFERENCED_PARAMETER(DestinationProfile);
+    UNREFERENCED_PARAMETER(DestinationSize);
+    UNREFERENCED_PARAMETER(TargetProfile);
+    UNREFERENCED_PARAMETER(TargetSize);
+    W32kSetLastError(ERROR_NOT_SUPPORTED);
+    return NULL;
+}
+
+BOOL
+APIENTRY
+NtGdiDeleteColorTransform(
+    _In_ HDC Handle,
+    _In_ HANDLE Transform)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Transform);
+    W32kSetLastError(ERROR_INVALID_HANDLE);
+    return FALSE;
+}
+
+BOOL
+APIENTRY
+NtGdiCheckBitmapBits(
+    _In_ HDC Handle,
+    _In_ HANDLE Transform,
+    _In_ PVOID Bits,
+    _In_ ULONG Format,
+    _In_ DWORD Width,
+    _In_ DWORD Height,
+    _In_ DWORD Stride,
+    _Out_writes_bytes_(Width * Height) PBYTE Results)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Transform);
+    UNREFERENCED_PARAMETER(Bits);
+    UNREFERENCED_PARAMETER(Format);
+    UNREFERENCED_PARAMETER(Width);
+    UNREFERENCED_PARAMETER(Height);
+    UNREFERENCED_PARAMETER(Stride);
+    UNREFERENCED_PARAMETER(Results);
+    W32kSetLastError(ERROR_INVALID_HANDLE);
+    return FALSE;
+}
+
+ULONG
+APIENTRY
+NtGdiColorCorrectPalette(
+    _In_ HDC Handle,
+    _In_ HPALETTE Palette,
+    _In_ ULONG First,
+    _In_ ULONG Count,
+    _Inout_updates_(Count) PALETTEENTRY *Entries,
+    _In_ ULONG Command)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Palette);
+    UNREFERENCED_PARAMETER(First);
+    UNREFERENCED_PARAMETER(Count);
+    UNREFERENCED_PARAMETER(Entries);
+    UNREFERENCED_PARAMETER(Command);
+    return 0;
+}
