@@ -1,0 +1,30 @@
+/*
+ * PROJECT:     LiberNT Registry Console Tool
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English wording of the messages scripts read
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    STRING_LNT_INVALID_SYNTAX, "ERROR: Invalid syntax.\n"
+    STRING_LNT_REG_HELP, "Type ""REG /?"" for usage.\n"
+    STRING_LNT_FUNC_HELP, "Type ""REG %s /?"" for usage.\n"
+    STRING_LNT_INVALID_OPTION, "ERROR: Invalid Argument/Option - '%s'.\n"
+    STRING_LNT_INVALID_KEY, "ERROR: Invalid key name.\nType ""REG %s /?"" for usage.\n"
+    STRING_LNT_NOT_FOUND, "ERROR: The system was unable to find the specified registry key or value.\n"
+    STRING_LNT_BAD_NUMBER, "ERROR: Invalid syntax. Specify valid numeric value for '/d'.\nType ""REG ADD /?"" for usage.\n"
+    STRING_LNT_BAD_HEX, "ERROR: Invalid syntax. Specify valid hex value for '/d'.\nType ""REG ADD /?"" for usage.\n"
+    STRING_LNT_BAD_TYPE, "ERROR: Invalid syntax.\nType ""REG ADD /?"" for usage.\n"
+    STRING_LNT_BAD_VALUE, "ERROR: Invalid value specified for '/d'.\nType ""REG ADD /?"" for usage.\n"
+    STRING_LNT_COPY_ITSELF, "ERROR: The registry entry cannot be copied onto itself.\nType ""REG COPY /?"" for usage.\n"
+    STRING_LNT_HIVE_ROOT, "ERROR: The root key must be HKLM or HKU for LOAD/UNLOAD.\nType ""REG %s /?"" for usage.\n"
+    STRING_LNT_FILE_OPEN, "ERROR: Error opening the file. There may be a disk or file system error.\n"
+    STRING_LNT_OVERWRITE_VALUE, "Value %s exists, overwrite(Yes/No)? "
+    STRING_LNT_DELETE_VALUE, "Delete the registry value %s (Yes/No)? "
+    STRING_LNT_DELETE_VALUEALL, "Delete all values under the registry key %s (Yes/No)? "
+    STRING_LNT_DELETE_KEY, "Permanently delete the registry key %s (Yes/No)? "
+    STRING_LNT_OVERWRITE_FILE, "File %s already exists. Overwrite (Yes/No)?"
+}
