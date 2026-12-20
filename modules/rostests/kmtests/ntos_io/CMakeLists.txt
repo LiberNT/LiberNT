@@ -17,6 +17,20 @@ target_compile_definitions(iocreatefile_drv PRIVATE KMT_STANDALONE_DRIVER)
 add_rostests_file(TARGET iocreatefile_drv)
 
 #
+# IoSecureOpen
+#
+list(APPEND IOSECUREOPEN_DRV_SOURCE
+    ../kmtest_drv/kmtest_standalone.c
+    IoSecureOpen_drv.c)
+
+add_library(iosecureopen_drv MODULE ${IOSECUREOPEN_DRV_SOURCE})
+set_module_type(iosecureopen_drv kernelmodedriver)
+target_link_libraries(iosecureopen_drv kmtest_printf ${PSEH_LIB})
+add_importlibs(iosecureopen_drv ntoskrnl hal)
+target_compile_definitions(iosecureopen_drv PRIVATE KMT_STANDALONE_DRIVER)
+add_rostests_file(TARGET iosecureopen_drv)
+
+#
 # IoDeviceObject
 #
 list(APPEND IODEVICEOBJECT_DRV_SOURCE

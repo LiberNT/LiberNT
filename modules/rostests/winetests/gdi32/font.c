@@ -28,7 +28,7 @@
 #include "wingdi.h"
 #include "winuser.h"
 #include "winnls.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "winreg.h"
 #endif
 
@@ -1704,7 +1704,7 @@ static void test_GetGlyphIndices(void)
     ok(ret, "Failed to delete font file, %ld.\n", GetLastError());
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Metrics Windows 11 reports for an Arial that is not Microsoft's (LiberNT's arial.ttf, vendor KHMZ);
    Microsoft's Arial carries its own VDMX/hdmx device metrics and lowest recommended size */
 static const struct
@@ -1864,7 +1864,7 @@ static void test_GetKerningPairs(void)
         expected.otmMacDescent = kd[i].otmMacDescent;
         expected.otmMacLineGap = kd[i].otmMacLineGap;
         expected.otmusMinimumPPEM = kd[i].otmusMinimumPPEM;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!font_vendor_is(hdc, "TMC "))
         {
             UINT j;
@@ -3035,7 +3035,7 @@ static void get_charset_statsW(struct enum_font_dataW *efd,
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL font_has_cyrillic(HDC hdc, const char *font_name)
 {
     FONTSIGNATURE fs = { { 0 } };
@@ -3179,7 +3179,7 @@ static void test_EnumFontFamilies(const char *font_name, INT font_charset)
                "ANSI_CHARSET should enumerate ANSI_CHARSET for %s\n", font_name);
             ok(!symbol_charset,
                "ANSI_CHARSET should NOT enumerate SYMBOL_CHARSET for %s\n", font_name);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             /* Only a font whose code page range has Cyrillic is enumerated under RUSSIAN_CHARSET */
             if (!font_has_cyrillic(hdc, font_name))
                 skip("%s has no Cyrillic code page\n", font_name);
@@ -5742,7 +5742,7 @@ static WCHAR *prepend_at(WCHAR *family)
     return family;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* A family name listed under FontSubstitutes stands for another font, so its name table carries another name */
 static BOOL is_font_substitute(const char *family)
 {
@@ -5777,7 +5777,7 @@ static void test_fullname2_helper(const char *Family)
     BOOL want_vertical, get_vertical;
     want_vertical = ( Family[0] == '@' );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (is_font_substitute(Family))
     {
         skip("%s is a font substitute, not an installed font\n", Family);
@@ -7695,7 +7695,7 @@ static int CALLBACK get_char_width_proc(const LOGFONTA *lf,
     float f;
     ABC abc;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!strcmp(lf->lfFaceName, "Segoe UI Emoji  ")) // Fails on Vista x64 testbot
     {
         win_skip("broken font: %s\n", lf->lfFaceName);
@@ -8003,7 +8003,7 @@ START_TEST(font)
     test_logfont();
     test_bitmap_font();
     test_outline_font();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (is_reactos())
         skip("FIXME: ReactOS does not support bitmap (raster) fonts at this time\n");
     else

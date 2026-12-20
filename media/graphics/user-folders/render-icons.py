@@ -46,8 +46,6 @@ ICONS = (
     ("folder-violet-videos", ("dll/win32/shell32/res/icons/238.ico",)),
     ("web-browser", ("dll/win32/shell32/res/icons/512.ico", "base/applications/iexplore/iexplore.ico")),
     ("folder-green-download", ("dll/win32/shell32/res/icons/downloads.ico",)),
-    ("folder-blue-code", ("dll/shellext/ntobjshex/resources/1.ico",)),
-    ("folder-blue-private", ("dll/shellext/ntobjshex/resources/7.ico",)),
     ("system-software-install", ("base/applications/cmdutils/lntget/res/lntget.ico",)),
     ("utilities-terminal", ("base/shell/cmd/res/terminal.ico", "base/applications/terminal/res/terminal.ico")),
     ("preferences-system-windows", ("base/applications/dwmsettings/res/dwm-settings.ico",)),
@@ -58,7 +56,7 @@ SCREENS = {
     "computer": {16: (2, 3, 14, 11), 22: (1, 2, 21, 16), 24: (2, 3, 22, 17), 32: (3, 5, 29, 22), 48: (4, 6, 44, 34), 64: (6, 9, 58, 44)},
 }
 ON_SCREEN = (
-    ("computer", "com.github.stsdc.monitor", ("base/applications/taskmgr/res/taskmgr.ico", "base/applications/taskmgr11/res/taskmgr11.ico")),
+    ("computer", "com.github.stsdc.monitor", ("base/applications/taskmgr/res/taskmgr11.ico",)),
 )
 FLUENT = (
     ("input-mouse", ("dll/win32/setupapi/res/2.ico",)),

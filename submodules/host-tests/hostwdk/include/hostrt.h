@@ -38,14 +38,10 @@ VOID HostUseProcessorBlock(PVOID Pcr);
 extern BOOLEAN (*HostFaultHook)(PVOID Address);
 PIRP HostAllocateIrp(CCHAR StackSize);
 
-/* A check that counts, prints its expression and keeps going; HOST_CHECK_DONE() turns the count into the exit code */
-extern ULONG HostChecks, HostCheckFailures;
-#define HOST_CHECK(e) do { HostChecks++; if (!(e)) { HostCheckFailures++; fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__, #e); } } while (0)
-#define HOST_CHECK_MSG(e, ...) do { HostChecks++; if (!(e)) { HostCheckFailures++; fprintf(stderr, "%s:%d: check failed: %s: ", __FILE__, __LINE__, #e); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
-#define HOST_CHECK_DONE() (printf("%u checks, %u failures\n", HostChecks, HostCheckFailures), HostCheckFailures ? 1 : 0)
-
 #ifdef __cplusplus
 }
 #endif
+
+#include <hostcheck.h>
 
 #endif

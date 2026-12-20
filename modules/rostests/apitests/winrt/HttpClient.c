@@ -15,6 +15,7 @@
 #define WIDL_using_Windows_Web_Http_Headers
 #include <windows.web.http.h>
 #include <robuffer.h>
+#include <rometadataresolution.h>
 
 #define MAX_REQUESTS 16
 
@@ -1012,5 +1013,41 @@ done:
     if (Factory) IHttpClientFactory_Release(Factory);
     if (Filter) IHttpFilter_Release(Filter);
     StopServer();
+    RoUninitialize();
+}
+
+
+START_TEST(HttpResponseMetadata)
+{
+    static const WCHAR class_name[] = L"Windows.Web.Http.HttpResponseMessage";
+    HSTRING_HEADER header;
+    HSTRING name, path = NULL;
+    const WCHAR *filename, *value;
+    HANDLE file;
+    HRESULT hr;
+
+    hr = RoInitialize(RO_INIT_MULTITHREADED);
+    ok(SUCCEEDED(hr), "RoInitialize returned %#lx\n", hr);
+    if (FAILED(hr)) return;
+
+    hr = WindowsCreateStringReference(class_name, ARRAYSIZE(class_name) - 1, &header, &name);
+    ok(hr == S_OK, "Creating the type name returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = RoGetMetaDataFile(name, NULL, &path, NULL, NULL);
+        ok(hr == S_OK, "Resolving the response type returned %#lx\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            value = WindowsGetStringRawBuffer(path, NULL);
+            filename = wcsrchr(value, L'\\');
+            ok(filename && !_wcsicmp(filename + 1, L"Windows.Web.winmd"),
+               "Unexpected metadata path %s\n", wine_dbgstr_w(value));
+            file = CreateFileW(value, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL,
+                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            ok(file != INVALID_HANDLE_VALUE, "Opening the resolved file failed with %lu\n", GetLastError());
+            if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+        }
+        WindowsDeleteString(path);
+    }
     RoUninitialize();
 }

@@ -321,6 +321,19 @@ co_UserProcessHotKeys(WORD wVk, BOOL bIsDown, UINT fModifiers)
             return TRUE;
         }
 
+        if (pHotKey->id == IDHK_LANG_NEXT || pHotKey->id == IDHK_LANG_PREV)
+        {
+            if (bIsDown)
+            {
+                IntLanguageToggle(gpqForeground,
+                                  KeyboardLayoutAnyLanguage,
+                                  pHotKey->id == IDHK_LANG_PREV ?
+                                      INPUTLANGCHANGE_BACKWARD :
+                                      INPUTLANGCHANGE_FORWARD);
+            }
+            return TRUE;
+        }
+
         if (!pHotKey->pWnd)
         {
             TRACE("UPTM Hot key Id %d Key %u\n", pHotKey->id, wVk );

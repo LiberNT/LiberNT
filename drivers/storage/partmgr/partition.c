@@ -734,6 +734,7 @@ PartitionHandleQueryCapabilities(
     devCaps->SilentInstall = TRUE;
     devCaps->RawDeviceOK = TRUE;
     devCaps->NoDisplayInUI = TRUE;
+    devCaps->SurpriseRemovalOK = TRUE;
     devCaps->Address = PartExt->OnDiskNumber;
     devCaps->UniqueID = FALSE;
 

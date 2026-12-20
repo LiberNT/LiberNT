@@ -141,6 +141,85 @@ TestSameModeReset(_In_ const DEVMODEW *Current)
     DestroyWindow(Window);
 }
 
+static void
+TestPartialDevMode(
+    _In_ const DEVMODEW *Current)
+{
+    DEVMODEW Mode;
+    LONG Result;
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_DISPLAYFREQUENCY;
+    Mode.dmDisplayFrequency = Current->dmDisplayFrequency;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "DM_DISPLAYFREQUENCY alone returned %ld\n", Result);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_DISPLAYFREQUENCY;
+    Mode.dmPelsWidth = 1;
+    Mode.dmPelsHeight = 1;
+    Mode.dmDisplayFrequency = Current->dmDisplayFrequency;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "DM_DISPLAYFREQUENCY with unflagged 1x1 returned %ld\n", Result);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_BITSPERPEL;
+    Mode.dmBitsPerPel = Current->dmBitsPerPel;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "DM_BITSPERPEL alone returned %ld\n", Result);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_PELSWIDTH;
+    Mode.dmPelsWidth = Current->dmPelsWidth;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "DM_PELSWIDTH alone returned %ld\n", Result);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_PELSHEIGHT;
+    Mode.dmPelsHeight = Current->dmPelsHeight;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "DM_PELSHEIGHT alone returned %ld\n", Result);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = 0;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "dmFields=0 returned %ld\n", Result);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_DISPLAYFREQUENCY;
+    Mode.dmDisplayFrequency = 0;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_BADMODE || Result == DISP_CHANGE_FAILED, "DM_DISPLAYFREQUENCY=0 returned %ld\n", Result);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_PELSWIDTH;
+    Mode.dmPelsWidth = 0;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_BADMODE || Result == DISP_CHANGE_FAILED, "DM_PELSWIDTH=0 returned %ld\n", Result);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_PELSHEIGHT;
+    Mode.dmPelsHeight = 0;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_BADMODE || Result == DISP_CHANGE_FAILED, "DM_PELSHEIGHT=0 returned %ld\n", Result);
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_BITSPERPEL;
+    Mode.dmBitsPerPel = 0;
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
+    ok(Result == DISP_CHANGE_BADMODE || Result == DISP_CHANGE_FAILED, "DM_BITSPERPEL=0 returned %ld\n", Result);
+}
+
 START_TEST(ChangeDisplaySettingsReset)
 {
     DEVMODEW Registry = { 0 }, After = { 0 }, Current = { 0 }, Target;
@@ -164,6 +243,7 @@ START_TEST(ChangeDisplaySettingsReset)
     ok((Registry.dmFields & (DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT)) ==
        (DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT), "Registry fields 0x%lx\n", Registry.dmFields);
     TestSameModeReset(&Current);
+    TestPartialDevMode(&Current);
     if (Current.dmPelsWidth != Registry.dmPelsWidth || Current.dmPelsHeight != Registry.dmPelsHeight)
     {
         skip("The display already runs a dynamic mode %lux%lu instead of %lux%lu\n",

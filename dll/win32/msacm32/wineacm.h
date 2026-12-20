@@ -112,7 +112,7 @@ typedef struct _WINE_ACMNOTIFYWND
 
 /* From internal.c */
 extern HANDLE MSACM_hHeap;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern void MSACM_InitializeDriverList(void);
 extern void MSACM_DeleteDriverList(void);
 extern PWINE_ACMDRIVERID MSACM_GetFirstDriverID(void);

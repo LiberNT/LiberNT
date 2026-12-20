@@ -805,6 +805,7 @@ Fdo_EvtDevicePrepareHardware(
 
                 PHDAC_STREAM stream = &fdoCtx->streams[i];
                 stream->FdoContext = fdoCtx;
+                KeInitializeSpinLock(&stream->eventLock);
                 /* offset: SDI0=0x80, SDI1=0xa0, ... SDO3=0x160 */
                 stream->sdAddr = fdoCtx->m_BAR0.Base.baseptr + (0x20 * idx + 0x80);
                 /* int mask: SDI0=0x01, SDI1=0x02, ... SDO3=0x80 */
@@ -1031,7 +1032,7 @@ Fdo_EvtDeviceD0Entry(
         val = val | INTEL_HDA_CGCTL_MISCBDCGE;
         pci_write_cfg_dword(&fdoCtx->BusInterface, INTEL_HDA_CGCTL, val);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (fdoCtx->mlcap)
             hda_update32(fdoCtx, VS_EM2, HDA_VS_EM2_DUM, HDA_VS_EM2_DUM);
 #else

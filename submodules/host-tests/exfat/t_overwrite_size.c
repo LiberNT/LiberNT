@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Overwriting an exFAT file keeps the size that a write through another handle sets
+ * PURPOSE:     Overwriting an exFAT file keeps the size that a write through another handle sets, and fails for a mapped image
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -15,6 +15,7 @@
 static PEXFAT_FCB Fcb;
 static LONGLONG CacheFileSize;
 static BOOLEAN WriteWaiting, WriteHolds, WriteLate, WriteRan, InWrite;
+static BOOLEAN ImageMapped, CheckedUnlocked;
 
 static VOID WaitingWriteGetsResource(VOID);
 
@@ -72,6 +73,13 @@ BOOLEAN NTAPI MmCanFileBeTruncated(PSECTION_OBJECT_POINTERS SectionPointer, PLAR
     return TRUE;
 }
 
+BOOLEAN NTAPI MmFlushImageSection(PSECTION_OBJECT_POINTERS SectionPointer, MMFLUSH_TYPE FlushType)
+{
+    if (!Fcb->MainResource.ActiveCount)
+        CheckedUnlocked = TRUE;
+    return !ImageMapped;
+}
+
 FRESULT f_open(FIL *fp, const TCHAR *path, BYTE mode)
 {
     RtlZeroMemory(fp, sizeof(*fp));
@@ -121,13 +129,13 @@ VOID NTAPI ExLocalTimeToSystemTime(PLARGE_INTEGER LocalTime, PLARGE_INTEGER Syst
     *SystemTime = *LocalTime;
 }
 
-static VOID Run(ULONG Disposition, BOOLEAN WithWrite, BOOLEAN Late)
+static VOID Run(ULONG Disposition, ACCESS_MASK Access, BOOLEAN WithWrite, BOOLEAN Late)
 {
     static EXFAT_VCB Vcb;
     static DEVICE_OBJECT Device, Global;
     static FILE_OBJECT FileObject;
     static WCHAR Name[] = L"\\a.txt";
-    IO_SECURITY_CONTEXT Security = { .DesiredAccess = FILE_WRITE_DATA };
+    IO_SECURITY_CONTEXT Security = { .DesiredAccess = Access };
     UNICODE_STRING Path = RTL_CONSTANT_STRING(L"\\a.txt");
     FILINFO Information = { .fsize = OLD_SIZE, .fattrib = AM_ARC };
     PIO_STACK_LOCATION Stack;
@@ -162,9 +170,20 @@ static VOID Run(ULONG Disposition, BOOLEAN WithWrite, BOOLEAN Late)
     Stack->Parameters.Create.ShareAccess = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     WriteWaiting = WithWrite;
     WriteLate = Late;
-    WriteHolds = WriteRan = FALSE;
+    WriteHolds = WriteRan = CheckedUnlocked = FALSE;
 
     Status = ExFatCreate(&Device, Irp);
+    HOST_CHECK_MSG(!CheckedUnlocked, "disposition %u: the image was checked without the file lock", (unsigned)Disposition);
+    if (ImageMapped)
+    {
+        HOST_CHECK_MSG(Status == STATUS_SHARING_VIOLATION && !Fcb->MainResource.ActiveCount && !Vcb.Resource.ActiveCount,
+                       "disposition %u, access 0x%X on a mapped image returned 0x%08X", (unsigned)Disposition,
+                       (unsigned)Access, (unsigned)Status);
+        HOST_CHECK_MSG(Fcb->Header.FileSize.QuadPart == OLD_SIZE && CacheFileSize == OLD_SIZE && Fcb->OpenHandleCount == 1,
+                       "disposition %u, access 0x%X changed the file of a mapped image", (unsigned)Disposition,
+                       (unsigned)Access);
+        return;
+    }
     if (WriteHolds)
         Write();
     HOST_CHECK_MSG(Status == STATUS_SUCCESS && WriteRan == WithWrite && !Fcb->MainResource.ActiveCount,
@@ -180,10 +199,15 @@ static VOID Run(ULONG Disposition, BOOLEAN WithWrite, BOOLEAN Late)
 
 int main(void)
 {
-    Run(FILE_OVERWRITE, FALSE, FALSE);
-    Run(FILE_OVERWRITE, TRUE, FALSE);
-    Run(FILE_OVERWRITE, TRUE, TRUE);
-    Run(FILE_SUPERSEDE, TRUE, FALSE);
-    Run(FILE_SUPERSEDE, TRUE, TRUE);
+    Run(FILE_OVERWRITE, FILE_WRITE_DATA, FALSE, FALSE);
+    Run(FILE_OVERWRITE, FILE_WRITE_DATA, TRUE, FALSE);
+    Run(FILE_OVERWRITE, FILE_WRITE_DATA, TRUE, TRUE);
+    Run(FILE_SUPERSEDE, FILE_WRITE_DATA, TRUE, FALSE);
+    Run(FILE_SUPERSEDE, FILE_WRITE_DATA, TRUE, TRUE);
+
+    ImageMapped = TRUE;
+    Run(FILE_OPEN, FILE_WRITE_DATA, FALSE, FALSE);
+    Run(FILE_OVERWRITE, FILE_READ_DATA, FALSE, FALSE);
+    Run(FILE_OVERWRITE_IF, FILE_READ_DATA, FALSE, FALSE);
     return HOST_CHECK_DONE();
 }

@@ -27,12 +27,10 @@ records the icon name, design size, file and SHA-256 of each one.
 | Videos | `places/folder-violet-videos` (`folder-violet-video`) | shell32.dll, -238 |
 | Internet browser | `apps/web-browser` (`internet-web-browser`) | shell32.dll, -512; iexplore.exe |
 | Downloads | `places/folder-green-download` | shell32.dll, 16722 (`downloads.ico`) |
-| NT Object Namespace | `places/folder-blue-code` | ntobjshex.dll, 1 |
-| System Registry | `places/folder-blue-private` | ntobjshex.dll, -7 |
 | LntGet | `apps/system-software-install` | lntget.exe |
 | DWM Settings | `apps/preferences-system-windows` | dwmsettings.exe |
 | Command Prompt, Terminal | `apps/utilities-terminal` | cmd.exe, terminal.exe |
-| Task Manager | `devices/computer` with `apps/com.github.stsdc.monitor` centered on its screen | taskmgr.exe, taskmgr11.exe |
+| Task Manager | `devices/computer` with `apps/com.github.stsdc.monitor` centered on its screen | taskmgr.exe |
 | Device Manager | `devices/computer` with `emblems/emblem-system` over its bottom-right quarter | devmgmt.exe |
 | LiberNT Setup | `apps/yast-vm-install` | libernt.exe, oobe.exe |
 | Linux applications | `apps/tux` | lxwinhost.exe |
