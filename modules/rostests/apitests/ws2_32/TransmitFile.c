@@ -20,6 +20,7 @@ typedef struct _RECEIVER
 } RECEIVER, *PRECEIVER;
 
 static UCHAR FileData[FILE_LENGTH];
+static int TransmitError;
 static UCHAR Received[FILE_LENGTH + 64];
 static CHAR Head[] = "head of the transfer";
 static CHAR Tail[] = "and its tail";
@@ -289,6 +290,168 @@ TestDisconnect(LPFN_TRANSMITFILE TransmitFile)
     closesocket(Server);
 }
 
+static BOOL
+TransmitAndReceive(LPFN_TRANSMITFILE TransmitFile, HANDLE File, DWORD WriteLength, DWORD PerSend,
+                   LPOVERLAPPED Overlapped, LPTRANSMIT_FILE_BUFFERS Buffers, DWORD Flags, ULONG Expected,
+                   PULONG Bytes, PRECEIVER Receiver)
+{
+    SOCKET Client, Server;
+    HANDLE Thread;
+    BOOL Result;
+    DWORD Done = 0;
+
+    *Bytes = 0;
+    if (!ConnectedPair(&Client, &Server))
+        return FALSE;
+
+    Thread = StartReceiver(Receiver, Server, Expected);
+    Result = TransmitFile(Client, File, WriteLength, PerSend, Overlapped, Buffers, Flags);
+    TransmitError = Result ? 0 : WSAGetLastError();
+    if (!Result && Overlapped && WSAGetLastError() == WSA_IO_PENDING)
+    {
+        Result = GetOverlappedResult((HANDLE)Client, Overlapped, &Done, TRUE);
+        TransmitError = Result ? 0 : (int)GetLastError();
+        *Bytes = Done;
+    }
+    else if (Result && Overlapped)
+    {
+        ok(GetOverlappedResult((HANDLE)Client, Overlapped, &Done, TRUE), "GetOverlappedResult failed, error %lu\n", GetLastError());
+        *Bytes = Done;
+    }
+    closesocket(Client);
+    WaitForSingleObject(Thread, INFINITE);
+    CloseHandle(Thread);
+    closesocket(Server);
+    return Result;
+}
+
+static VOID
+TestSmallPackets(LPFN_TRANSMITFILE TransmitFile, HANDLE File)
+{
+    RECEIVER Receiver;
+    ULONG Bytes;
+    BOOL Result;
+
+    SetFilePointer(File, 0, NULL, FILE_BEGIN);
+    Result = TransmitAndReceive(TransmitFile, File, 0, 1000, NULL, NULL, 0, FILE_LENGTH, &Bytes, &Receiver);
+    ok(Result, "TransmitFile with 1000 bytes per send failed, error %d\n", TransmitError);
+    ok(Receiver.Received == FILE_LENGTH, "Received %lu of %u bytes with 1000 bytes per send\n", Receiver.Received, FILE_LENGTH);
+    ok(!memcmp(Received, FileData, FILE_LENGTH), "File data sent 1000 bytes at a time differs\n");
+
+    SetFilePointer(File, 0, NULL, FILE_BEGIN);
+    Result = TransmitAndReceive(TransmitFile, File, 4097, 1, NULL, NULL, 0, 4097, &Bytes, &Receiver);
+    ok(Result, "TransmitFile with 1 byte per send failed, error %d\n", TransmitError);
+    ok(Receiver.Received == 4097, "Received %lu of 4097 bytes with 1 byte per send\n", Receiver.Received);
+    ok(!memcmp(Received, FileData, 4097), "File data sent 1 byte at a time differs\n");
+}
+
+static VOID
+TestEndOfFile(LPFN_TRANSMITFILE TransmitFile, HANDLE File)
+{
+    OVERLAPPED Overlapped;
+    RECEIVER Receiver;
+    ULONG Bytes;
+    BOOL Result;
+
+    ZeroMemory(&Overlapped, sizeof(Overlapped));
+    Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Overlapped.Offset = FILE_LENGTH - 100;
+    Result = TransmitAndReceive(TransmitFile, File, 5000, 0, &Overlapped, NULL, 0, 101, &Bytes, &Receiver);
+    ok(!Result, "TransmitFile of more bytes than the file has left succeeded\n");
+    ok(TransmitError == ERROR_HANDLE_EOF, "TransmitFile of more bytes than the file has left, error %d\n", TransmitError);
+    ok(Receiver.Received == 0, "Received %lu bytes of a transfer longer than the file\n", Receiver.Received);
+
+    ResetEvent(Overlapped.hEvent);
+    Result = TransmitAndReceive(TransmitFile, File, 100, 0, &Overlapped, NULL, 0, 101, &Bytes, &Receiver);
+    ok(Result, "TransmitFile of the last bytes of the file failed, error %d\n", TransmitError);
+    ok(Bytes == 100, "TransmitFile of the last bytes of the file reported %lu bytes\n", Bytes);
+    ok(Receiver.Received == 100 && Receiver.LastResult == 0, "Received %lu bytes at the end of the file, last recv %d\n", Receiver.Received, Receiver.LastResult);
+    ok(!memcmp(Received, FileData + FILE_LENGTH - 100, 100), "The last bytes of the file differ\n");
+
+    ResetEvent(Overlapped.hEvent);
+    Overlapped.Offset = FILE_LENGTH + 10;
+    Result = TransmitAndReceive(TransmitFile, File, 0, 0, &Overlapped, NULL, 0, 1, &Bytes, &Receiver);
+    ok(!Result, "TransmitFile from past the end of the file succeeded\n");
+    ok(TransmitError == ERROR_INVALID_PARAMETER, "TransmitFile from past the end of the file, error %d\n", TransmitError);
+    ok(Bytes == 0, "TransmitFile from past the end of the file reported %lu bytes\n", Bytes);
+    ok(Receiver.Received == 0, "Received %lu bytes from past the end of the file\n", Receiver.Received);
+    CloseHandle(Overlapped.hEvent);
+}
+
+static VOID
+TestBuffersOnly(LPFN_TRANSMITFILE TransmitFile)
+{
+    TRANSMIT_FILE_BUFFERS Buffers = { NULL, 0, Tail, sizeof(Tail) };
+    RECEIVER Receiver;
+    ULONG Bytes;
+    BOOL Result;
+
+    Result = TransmitAndReceive(TransmitFile, NULL, 0, 0, NULL, &Buffers, 0, sizeof(Tail), &Bytes, &Receiver);
+    ok(Result, "TransmitFile with only a tail failed, error %d\n", TransmitError);
+    ok(Receiver.Received == sizeof(Tail) && !memcmp(Received, Tail, sizeof(Tail)), "Received %lu bytes of the tail\n", Receiver.Received);
+
+    Result = TransmitAndReceive(TransmitFile, NULL, 0, 0, NULL, NULL, 0, 1, &Bytes, &Receiver);
+    ok(Result, "TransmitFile with nothing to send failed, error %d\n", TransmitError);
+    ok(Receiver.Received == 0, "Received %lu bytes when nothing was sent\n", Receiver.Received);
+}
+
+static VOID
+TestOtherFiles(LPFN_TRANSMITFILE TransmitFile)
+{
+    TRANSMIT_FILE_BUFFERS Buffers = { Head, sizeof(Head), Tail, sizeof(Tail) };
+    CHAR Directory[MAX_PATH], Path[MAX_PATH];
+    OVERLAPPED Overlapped;
+    RECEIVER Receiver;
+    HANDLE File, Async;
+    DWORD Written;
+    ULONG Bytes;
+    BOOL Result;
+
+    GetTempPathA(sizeof(Directory), Directory);
+    GetTempFileNameA(Directory, "tf", 0, Path);
+    File = CreateFileA(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS,
+                       FILE_ATTRIBUTE_TEMPORARY, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "CreateFile failed, error %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+
+    Result = TransmitAndReceive(TransmitFile, File, 0, 0, NULL, &Buffers, 0, sizeof(Head) + sizeof(Tail), &Bytes, &Receiver);
+    ok(Result, "TransmitFile of an empty file failed, error %d\n", TransmitError);
+    ok(Receiver.Received == sizeof(Head) + sizeof(Tail), "Received %lu bytes around an empty file\n", Receiver.Received);
+    ok(!memcmp(Received + sizeof(Head), Tail, sizeof(Tail)), "The tail after an empty file differs\n");
+
+    ok(WriteFile(File, FileData, 9000, &Written, NULL) && Written == 9000, "WriteFile failed, error %lu\n", GetLastError());
+    CloseHandle(File);
+
+    Async = CreateFileA(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    ok(Async != INVALID_HANDLE_VALUE, "CreateFile for an overlapped file failed, error %lu\n", GetLastError());
+    if (Async != INVALID_HANDLE_VALUE)
+    {
+        ZeroMemory(&Overlapped, sizeof(Overlapped));
+        Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+        Overlapped.Offset = 1234;
+        Result = TransmitAndReceive(TransmitFile, Async, 0, 0, &Overlapped, NULL, 0, 9000 - 1234, &Bytes, &Receiver);
+        ok(Result, "TransmitFile of an overlapped file failed, error %d\n", TransmitError);
+        ok(Bytes == 9000 - 1234, "TransmitFile of an overlapped file reported %lu bytes\n", Bytes);
+        ok(Receiver.Received == 9000 - 1234 && !memcmp(Received, FileData + 1234, 9000 - 1234),
+           "Received %lu bytes of an overlapped file\n", Receiver.Received);
+        CloseHandle(Overlapped.hEvent);
+        CloseHandle(Async);
+    }
+
+    File = CreateFileA(Path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "CreateFile for writing failed, error %lu\n", GetLastError());
+    if (File != INVALID_HANDLE_VALUE)
+    {
+        Result = TransmitAndReceive(TransmitFile, File, 0, 0, NULL, NULL, 0, 1, &Bytes, &Receiver);
+        ok(!Result, "TransmitFile of a file opened without read access succeeded\n");
+        ok(TransmitError == ERROR_ACCESS_DENIED, "TransmitFile of a file opened without read access, error %d\n", TransmitError);
+        ok(Receiver.Received == 0, "Received %lu bytes of a file opened without read access\n", Receiver.Received);
+        CloseHandle(File);
+    }
+    DeleteFileA(Path);
+}
+
 START_TEST(TransmitFile)
 {
     LPFN_TRANSMITFILE TransmitFile;
@@ -315,6 +478,10 @@ START_TEST(TransmitFile)
         TestCurrentPosition(TransmitFile, File);
         TestCompletionPort(TransmitFile, File);
         TestDisconnect(TransmitFile);
+        TestSmallPackets(TransmitFile, File);
+        TestEndOfFile(TransmitFile, File);
+        TestBuffersOnly(TransmitFile);
+        TestOtherFiles(TransmitFile);
     }
 
     if (File)
