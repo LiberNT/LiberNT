@@ -217,6 +217,9 @@ static HRESULT WINAPI WshExec_get_Status(IWshExec *iface, WshExecStatus *status)
     if (!GetExitCodeProcess(This->info.hProcess, &code))
         return HRESULT_FROM_WIN32(GetLastError());
 
+#ifdef __LIBERNT__
+    *status = code == STILL_ACTIVE ? WshRunning : WshFinished;
+#else
     switch (code)
     {
     case 0:
@@ -228,6 +231,7 @@ static HRESULT WINAPI WshExec_get_Status(IWshExec *iface, WshExecStatus *status)
     default:
         *status = WshFailed;
     }
+#endif
 
     return S_OK;
 }
@@ -284,10 +288,25 @@ static HRESULT WINAPI WshExec_get_ProcessID(IWshExec *iface, int *pid)
 static HRESULT WINAPI WshExec_get_ExitCode(IWshExec *iface, int *code)
 {
     WshExecImpl *This = impl_from_IWshExec(iface);
+#ifdef __LIBERNT__
+    DWORD exit_code;
+
+    TRACE("(%p)->(%p)\n", This, code);
+
+    if (!code)
+        return E_INVALIDARG;
+
+    if (!GetExitCodeProcess(This->info.hProcess, &exit_code))
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    *code = exit_code == STILL_ACTIVE ? 0 : (int)exit_code;
+    return S_OK;
+#else
 
     FIXME("(%p)->(%p): stub\n", This, code);
 
     return E_NOTIMPL;
+#endif
 }
 
 static BOOL CALLBACK enum_thread_wnd_proc(HWND hwnd, LPARAM lParam)
@@ -422,7 +441,11 @@ static HRESULT WshExec_create(BSTR command, IWshExec **ret)
 
     if (SUCCEEDED(hr))
     {
+#ifdef __LIBERNT__
+        if (!CreateProcessW(NULL, command, NULL, NULL, TRUE, 0, NULL, NULL, &si, &object->info))
+#else
         if (!CreateProcessW(NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &si, &object->info))
+#endif
             hr = HRESULT_FROM_WIN32(GetLastError());
     }
 
