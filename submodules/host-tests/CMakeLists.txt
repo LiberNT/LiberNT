@@ -380,6 +380,10 @@ if(BUILD_TESTING AND HOST_TEST_GETMAC)
     add_subdirectory(getmac)
 endif()
 
+if(BUILD_TESTING)
+    add_subdirectory(ifmon)
+endif()
+
 if(BUILD_TESTING AND HOST_TEST_LNTEXPAND)
     add_subdirectory(lntexpand)
 endif()
