@@ -320,3 +320,67 @@ START_TEST(PhysicalMemoryArray)
 done:
     HeapFree(GetProcessHeap(), 0, Table);
 }
+
+START_TEST(ProcessorStatus)
+{
+    IWbemServices *Services;
+    IWbemClassObject *Object;
+    UCHAR *Entry, *Strings;
+    LONG Count;
+    HRESULT hr;
+
+    SmbiosSize = GetSystemFirmwareTable(RSMB_SIGNATURE, 0, NULL, 0);
+    if (SmbiosSize < 8)
+    {
+        skip("No SMBIOS table\n");
+        return;
+    }
+    Smbios = HeapAlloc(GetProcessHeap(), 0, SmbiosSize);
+    ok(Smbios != NULL, "Could not allocate %lu bytes\n", SmbiosSize);
+    if (!Smbios)
+        return;
+    if (GetSystemFirmwareTable(RSMB_SIGNATURE, 0, Smbios, SmbiosSize) != SmbiosSize)
+    {
+        ok(0, "Could not read SMBIOS table\n");
+        goto done;
+    }
+    Entry = FindStructure(4, &Strings);
+    if (!Entry || Entry[1] <= 0x18 || !(Entry[0x18] & 0x40))
+    {
+        skip("First processor socket is not populated\n");
+        goto done;
+    }
+
+    hr = WmiInitialize();
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        goto done;
+    Services = WmiConnect(L"ROOT\\CIMV2", &hr);
+    ok_hex(hr, S_OK);
+    if (Services)
+    {
+        Object = FirstInstance(Services, L"SELECT * FROM Win32_Processor WHERE DeviceID = 'CPU0'");
+        ok(Object != NULL, "No CPU0\n");
+        if (Object)
+        {
+            VARIANT Value;
+            CIMTYPE Type;
+
+            ok_long(GetLong(Object, L"CpuStatus", CIM_UINT16), Entry[0x18] & 7);
+            hr = WmiGet(Object, L"Status", &Value, &Type, NULL);
+            ok(hr == S_OK && Type == CIM_STRING, "Status: hr %#lx, type %ld\n", hr, Type);
+            ok(V_VT(&Value) == VT_BSTR && V_BSTR(&Value) && !wcscmp(V_BSTR(&Value), L"OK"),
+               "Status type %u, value %ls\n", V_VT(&Value),
+               V_VT(&Value) == VT_BSTR && V_BSTR(&Value) ? V_BSTR(&Value) : L"(null)");
+            VariantClear(&Value);
+            IWbemClassObject_Release(Object);
+        }
+        hr = WmiQuery(Services, L"SELECT DeviceID FROM Win32_Processor WHERE DeviceID = 'CPU0' AND Status = 'OK'", &Count);
+        ok_hex(hr, S_OK);
+        ok_long(Count, 1);
+        IWbemServices_Release(Services);
+    }
+    CoUninitialize();
+done:
+    HeapFree(GetProcessHeap(), 0, Smbios);
+}

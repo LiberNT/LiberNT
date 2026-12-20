@@ -609,6 +609,9 @@ static const struct column col_processor[] =
     { L"ProcessorId",               CIM_STRING|COL_FLAG_DYNAMIC },
     { L"ProcessorType",             CIM_UINT16 },
     { L"Revision",                  CIM_UINT16 },
+#ifdef __LIBERNT__
+    { L"Status",                    CIM_STRING },
+#endif
     { L"UniqueId",                  CIM_STRING },
     { L"Version",                   CIM_STRING|COL_FLAG_DYNAMIC },
 };
@@ -1520,6 +1523,9 @@ struct record_processor
     const WCHAR *processor_id;
     UINT16       processortype;
     UINT16       revision;
+#ifdef __LIBERNT__
+    const WCHAR *status;
+#endif
     const WCHAR *unique_id;
     const WCHAR *version;
 };
@@ -6653,6 +6659,7 @@ static enum fill_status fill_processor_without_smbios( struct table *table, cons
     rec->processor_id           = wcsdup( L"0000000000000000" );
     rec->processortype          = 3;
     rec->revision               = info->ProcessorRevision;
+    rec->status                 = L"OK";
     rec->unique_id              = NULL;
     rec->version                = wcsdup( version );
 
@@ -6717,7 +6724,12 @@ static enum fill_status fill_processor( struct table *table, const struct expr *
         rec->addresswidth           = (proc->characteristics & 4) ? 64 : 32;
         rec->architecture           = info.ProcessorArchitecture;
         rec->caption                = get_processor_caption( i );
+#ifdef __LIBERNT__
+        rec->cpu_status             = proc->status & 7;
+        rec->status                 = L"OK";
+#else
         rec->cpu_status             = proc->status;
+#endif
         rec->currentclockspeed      = get_processor_currentclockspeed( i );
         rec->datawidth              = rec->addresswidth;
         rec->description            = get_processor_caption( i );
