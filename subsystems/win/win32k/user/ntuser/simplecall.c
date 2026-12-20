@@ -275,6 +275,7 @@ NtUserCallOneParam(
         case ONEPARAM_ROUTINE_GETDESKTOPMAPPING:
         case ONEPARAM_ROUTINE_ROS_GETGRAYBRUSH:
         case ONEPARAM_ROUTINE_ROS_GETSYSCOLOR:
+        case ONEPARAM_ROUTINE_ROS_GETDEFAULTSYSCOLOR:
         case ONEPARAM_ROUTINE_ROS_GETSYSCOLORBRUSH:
         case ONEPARAM_ROUTINE_ROS_GETSYSTEMMETRICS:
         case ONEPARAM_ROUTINE_ROS_GETDESKTOPWINDOW:
@@ -407,6 +408,10 @@ NtUserCallOneParam(
 
         case ONEPARAM_ROUTINE_ROS_GETSYSCOLOR:
             Result = IntGetSysColor((INT)Param);
+            break;
+
+        case ONEPARAM_ROUTINE_ROS_GETDEFAULTSYSCOLOR:
+            Result = IntGetDefaultSysColor((INT)Param);
             break;
 
         case ONEPARAM_ROUTINE_ROS_GETSYSCOLORBRUSH:

@@ -31,6 +31,8 @@ CcMapInitialize(
     CC_LOCK_INIT(&Map->BcbLock);
     InitializeListHead(&Map->BcbList);
     InitializeListHead(&Map->DirtyLink);
+    if (!CC_RESOURCE_INIT(&Map->FlushResource))
+        CC_ASSERT(FALSE);
 }
 
 VOID
@@ -55,19 +57,24 @@ CcMapUninitialize(
 {
     ULONG i;
     KIRQL OldIrql;
+    BOOLEAN Detached;
     BOOLEAN Busy;
 
-    if (CcBcbRangeBusy(Map, 0, (ULONG64)-1))
+    if (CcBcbRangeBusy(Map, 0, (ULONG64)-1) || CcMapViewsBusy(Map))
         return FALSE;
 
-    CcBcbCompleteFlush(Map, 0, (ULONG64)-1, (ULONG64)-1);
+    CcBcbDiscard(Map);
+    CC_ASSERT(IsListEmpty(&Map->BcbList));
 
-    if (!CcMapDetachViews(Map, 0, (ULONG64)-1))
+    Detached = CcMapDetachViews(Map, 0, (ULONG64)-1);
+    CC_ASSERT(Detached);
+    if (!Detached)
         return FALSE;
 
     CC_LOCK_ACQUIRE(&Map->IndexLock, &OldIrql);
     Busy = (Map->ReclaimsInProgress != 0);
     CC_LOCK_RELEASE(&Map->IndexLock, OldIrql);
+    CC_ASSERT(!Busy);
     if (Busy)
         return FALSE;
 
@@ -87,5 +94,6 @@ CcMapUninitialize(
 
     Map->Leaf = NULL;
     CC_ATOMIC_WRITE32(&Map->LeafCount, 0);
+    CC_RESOURCE_DELETE(&Map->FlushResource);
     return TRUE;
 }

@@ -10,6 +10,11 @@
 #define NDEBUG
 #include <debug.h>
 
+C_ASSERT(FIELD_OFFSET(KIPCR, CurrentPrcb) == KI_PCR_CURRENT_PRCB);
+C_ASSERT(FIELD_OFFSET(KPRCB, PanicStackBase) == KI_PRCB_PANIC_STACK);
+C_ASSERT(KI_BUGCHECK_UNEXPECTED_KERNEL_MODE_TRAP == UNEXPECTED_KERNEL_MODE_TRAP);
+C_ASSERT(KI_EXCEPTION_DOUBLE_FAULT == EXCEPTION_DOUBLE_FAULT);
+
 /* Short-descriptor fault status (ARM ARM B3.13.3, TTBCR.EAE = 0): FS is FSR[10]:FSR[3:0]. */
 #define FSR_STATUS(s)        ((((s) >> 6) & 0x10) | ((s) & 0x0F))
 #define FSR_WNR              0x800
@@ -90,6 +95,8 @@ KiArmHandleAbort(
 
     if (!FSR_TRANSLATION(Fsr) && !FSR_ACCESS_FLAG(Fsr) && !FSR_PERMISSION(Fsr))
     {
+        if (Mode == KernelMode && KiArmRecoverFirmwareFault(TrapFrame))
+            return;
         KeBugCheckEx(KERNEL_DATA_INPAGE_ERROR, Status, Address, TrapFrame->Pc, Instruction);
     }
 
@@ -106,6 +113,9 @@ KiArmHandleAbort(
         KeInvalidateTlbEntry((PVOID)(ULONG_PTR)Address);
         return;
     }
+
+    if (Mode == KernelMode && KiArmRecoverFirmwareFault(TrapFrame))
+        return;
 
     if (Irql > APC_LEVEL)
         KeBugCheckEx(IRQL_NOT_LESS_OR_EQUAL, Address, Irql, Write, TrapFrame->Pc);

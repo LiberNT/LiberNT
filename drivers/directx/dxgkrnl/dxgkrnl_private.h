@@ -672,6 +672,18 @@ typedef struct _DXGKP_VSYNC_SAMPLE
     volatile LONG               ReportsPresentId;
 } DXGKP_VSYNC_SAMPLE, *PDXGKP_VSYNC_SAMPLE;
 
+/*
+ * DxgkpQueryDriverCaps
+ *
+ * DXGKQAITYPE_DRIVERCAPS query into a caller buffer of
+ * DXGKP_DRIVERCAPS_QUERY_SIZE bytes.  The generous size absorbs
+ * WDK-size DXGK_DRIVERCAPS writes from miniports built against newer
+ * headers (WDDM 2.x/3.x additions); only the head of the structure —
+ * stable since Vista and mirrored exactly by our DXGK_DRIVERCAPS — may
+ * be interpreted.
+ */
+#define DXGKP_DRIVERCAPS_QUERY_SIZE 1024
+
 struct _DXGKRNL_ADAPTER
 {
     /* Back-pointer to the per-miniport driver context. */
@@ -706,6 +718,7 @@ struct _DXGKRNL_ADAPTER
     BOOLEAN                     RuntimePowerManagement;
     UNICODE_STRING              GraphicsPowerInterfaceName;
     BOOLEAN                     GraphicsPowerInterfaceEnabled;
+    BOOLEAN                     GraphicsPowerInterfacePending;
     BOOLEAN                     SharedPowerOpen;
     KSPIN_LOCK                  SharedPowerLock;
     LIST_ENTRY                  SharedPowerRegistrations;
@@ -832,6 +845,7 @@ struct _DXGKRNL_ADAPTER
     volatile LONG               BasicDisplayUiSuppressed;
     BOOLEAN                     IsBasicDisplayFallback;
     volatile LONG               MiniportStartFailed;
+    volatile LONG               DeviceFailed;
     BOOLEAN                     StartDeferred;
     PCM_RESOURCE_LIST           DeferredResources;
     PCM_RESOURCE_LIST           DeferredTranslatedResources;
@@ -1003,6 +1017,13 @@ struct _DXGKRNL_ADAPTER
     BOOLEAN                     SupportContextlessPresent;
     BOOLEAN                     DisplayableSupport;
     ULONG                       DriverCapsWddmVersion;
+    FAST_MUTEX                  DriverCapsLock;
+    NTSTATUS                    DriverCapsStatus;
+    union
+    {
+        DXGK_DRIVERCAPS         Caps;
+        UCHAR                   Buffer[DXGKP_DRIVERCAPS_QUERY_SIZE];
+    } DriverCaps;
     BOOLEAN                     SurpriseRemovalHandled;
 
     /*
@@ -1501,6 +1522,7 @@ struct _DXGKRNL_ADAPTER
     /* Memory-lifetime boundary: successful completion or confirmed abort.
      * Never use this to signal a client fence or report successful execution. */
     volatile ULONG              NodeLastTerminalFenceId[DXGK_MAX_TRACKED_NODES];
+    volatile ULONG              NodeResetSubmittedFenceId[DXGK_MAX_TRACKED_NODES];
     volatile LONG64             NextRedirectionFenceId;
     volatile LONG64             SubmittedFenceIdentities[DXGK_SUBMITTED_FENCE_IDENTITY_CAPACITY];
 
@@ -2973,18 +2995,6 @@ VOID
 DxgkUnblockInterruptCallbacks(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
-/*
- * DxgkpQueryDriverCaps
- *
- * DXGKQAITYPE_DRIVERCAPS query into a caller buffer of
- * DXGKP_DRIVERCAPS_QUERY_SIZE bytes.  The generous size absorbs
- * WDK-size DXGK_DRIVERCAPS writes from miniports built against newer
- * headers (WDDM 2.x/3.x additions); only the head of the structure —
- * stable since Vista and mirrored exactly by our DXGK_DRIVERCAPS — may
- * be interpreted.
- */
-#define DXGKP_DRIVERCAPS_QUERY_SIZE 1024
-
 NTSTATUS
 DxgkpQueryPageTableLevelDesc(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -3014,6 +3024,11 @@ DxgkSyncPublishFenceBatch(
 
 NTSTATUS
 DxgkpQueryDriverCaps(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Out_writes_bytes_(DXGKP_DRIVERCAPS_QUERY_SIZE) PDXGK_DRIVERCAPS Caps);
+
+NTSTATUS
+DxgkpGetDriverCaps(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Out_writes_bytes_(DXGKP_DRIVERCAPS_QUERY_SIZE) PDXGK_DRIVERCAPS Caps);
 
@@ -4045,6 +4060,10 @@ NTSTATUS
 DxgkVidPnQueueHotPlugRebuild(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+BOOLEAN
+DxgkVidPnHasHotPlugWork(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
 NTSTATUS
 DxgkVidPnQueueConnectionChangeDrain(
     _In_ PDXGKRNL_ADAPTER Adapter);
@@ -4661,6 +4680,7 @@ DxgkPresentCancelAllStopped(
  * ====================================================================== */
 /* sharedpower.c */
 VOID DxgkpSharedPowerRegisterInterface(_In_ PDXGKRNL_ADAPTER Adapter);
+VOID DxgkpSharedPowerArmInterfaceLocked(_In_ PDXGKRNL_ADAPTER Adapter);
 VOID DxgkpSharedPowerEnableInterface(_In_ PDXGKRNL_ADAPTER Adapter);
 VOID DxgkpSharedPowerShutdown(_In_ PDXGKRNL_ADAPTER Adapter);
 VOID DxgkpSharedPowerNotifyFState(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Component,

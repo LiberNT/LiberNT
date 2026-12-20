@@ -193,6 +193,7 @@ WEAK UCHAR _bittest64(LONG64 const *Base, LONG64 Bit) { return (UCHAR)((Base[Bit
 WEAK UCHAR _bittestandset64(LONG64 *Base, LONG64 Bit) { UCHAR Old = _bittest64(Base, Bit); Base[Bit >> 6] |= (LONG64)(1ULL << (Bit & 63)); return Old; }
 WEAK UCHAR _bittestandreset64(LONG64 *Base, LONG64 Bit) { UCHAR Old = _bittest64(Base, Bit); Base[Bit >> 6] &= (LONG64)~(1ULL << (Bit & 63)); return Old; }
 WEAK UCHAR _bittestandcomplement64(LONG64 *Base, LONG64 Bit) { UCHAR Old = _bittest64(Base, Bit); Base[Bit >> 6] ^= (LONG64)(1ULL << (Bit & 63)); return Old; }
+WEAK ULONG64 _byteswap_uint64(ULONG64 Value) { return __builtin_bswap64(Value); }
 
 /* Debug output and checks */
 WEAK ULONG vDbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, va_list ap)
@@ -691,6 +692,7 @@ WEAK BOOLEAN ExAcquireRundownProtection(PEX_RUNDOWN_REF RunRef) { if (RunRef->Co
 WEAK VOID ExReleaseRundownProtection(PEX_RUNDOWN_REF RunRef) { if (RunRef->Count < 2) HostFail("rundown %p released while not acquired", (void *)RunRef); RunRef->Count -= 2; }
 WEAK VOID ExWaitForRundownProtectionRelease(PEX_RUNDOWN_REF RunRef) { if (RunRef->Count & ~(ULONG_PTR)1) HostFail("rundown %p wait would block", (void *)RunRef); RunRef->Count = 1; }
 WEAK VOID ExRundownCompleted(PEX_RUNDOWN_REF RunRef) { RunRef->Count = 1; }
+WEAK VOID ExInitializeRundownProtection(PEX_RUNDOWN_REF RunRef) { RunRef->Count = 0; }
 WEAK VOID ExReInitializeRundownProtection(PEX_RUNDOWN_REF RunRef) { RunRef->Count = 0; }
 
 /* Lists under a lock */
@@ -1562,7 +1564,7 @@ int _vsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Argume
     /* A result that fills the buffer has no terminator. Windows rules: %s, %c and %ws take wide arguments, %S and %hs narrow ones, %wZ a UNICODE_STRING, %Z an ANSI_STRING */
     size_t Out = 0;
     char Spec[32], Text[128];
-#define HOST_PUT(c) do { if (Out < Count) Buffer[Out] = (WCHAR)(c); Out++; } while (0)
+#define HOST_PUT(c) do { WCHAR HostPutChar = (WCHAR)(c); if (Out < Count) Buffer[Out] = HostPutChar; Out++; } while (0)
     while (*Format)
     {
         size_t s = 0;
@@ -1741,6 +1743,7 @@ WEAK VOID IoSetStartIoAttributes(PDEVICE_OBJECT DeviceObject, BOOLEAN DeferredSt
 int _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments) { int n = vsnprintf(Buffer, Count, Format, Arguments); return n < 0 || (size_t)n >= Count ? -1 : n; }
 int _snprintf(char *Buffer, size_t Count, const char *Format, ...) { va_list ap; int n; va_start(ap, Format); n = _vsnprintf(Buffer, Count, Format, ap); va_end(ap); return n; }
 int _stricmp(const char *a, const char *b) { return strcasecmp(a, b); }
+unsigned long long _strtoui64(const char *String, char **End, int Base) { return strtoull(String, End, Base); }
 int _strnicmp(const char *a, const char *b, size_t n) { return strncasecmp(a, b, n); }
 WCHAR *_wcsupr(WCHAR *s) { WCHAR *p; for (p = s; *p; p++) *p = HostUpcase(*p); return s; }
 WCHAR *_wcslwr(WCHAR *s) { WCHAR *p; for (p = s; *p; p++) *p = HostDowncase(*p); return s; }

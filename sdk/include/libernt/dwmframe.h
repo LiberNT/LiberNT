@@ -243,6 +243,8 @@ typedef struct _DXGK_REDIRECTION_SURFACE_CREATE
     ULONGLONG CpuAddress;
 } DXGK_REDIRECTION_SURFACE_CREATE, *PDXGK_REDIRECTION_SURFACE_CREATE;
 
+#define DXGK_REDIRECTION_SURFACE_VIDEO_MEMORY 0x00000001u
+
 typedef struct _DXGK_REDIRECTION_SURFACE_DESTROY
 {
     ULONG StructSize;
@@ -374,6 +376,19 @@ DwmScaleTransitionUnits(ULONG Units, ULONG_PTR Percent)
     LONGLONG Scaled = DwmScaleAnimation(Units, Percent);
 
     return Scaled > 0xFF ? 0xFFu : Scaled == 0 && Units != 0 ? 1u : (ULONG)Scaled;
+}
+
+/* On the desktop window: DWM_BLUR_SCALE(percent) of every theme glass and material blur, absent = 100 */
+#define DWM_PROP_BLUR_SCALE           L"LiberNT.Dwm.BlurScale"
+#define DWM_BLUR_SCALE_MAX            200u
+#define DWM_BLUR_SCALE(Percent)       ((ULONG_PTR)(Percent) + 1u)
+
+static __inline ULONG
+DwmScaleBlur(ULONG Radius, ULONG_PTR Scale)
+{
+    if (Scale == 0 || Scale > DWM_BLUR_SCALE(DWM_BLUR_SCALE_MAX))
+        return Radius;
+    return (ULONG)(Radius * (Scale - 1) / 100);
 }
 
 #define DWM_PROP_WALLPAPER_DIM        L"LiberNT.Dwm.WallpaperDim"
@@ -707,6 +722,7 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
 #define DWM_DX_SURFACE_IDLE       12u
 
 #define DWM_DX_REDIRECTION_GDI_SURFACE 0x00000010u
+#define DWM_DX_ISSUE_GDI_SYSTEM_MEMORY 0x00000020u
 
 #define DWM_DX_PUBLISH_PREMULTIPLIED 0x00000001u
 #define DWM_DX_PUBLISH_RETAINED      0x00000002u

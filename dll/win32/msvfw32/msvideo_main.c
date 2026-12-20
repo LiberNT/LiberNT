@@ -102,7 +102,7 @@ static struct list reg_driver_list = LIST_INIT(reg_driver_list);
 
 HMODULE MSVFW32_hModule;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void snapshot_loaded_codecs(void);
 #endif
 
@@ -115,7 +115,7 @@ BOOL WINAPI DllMain( HINSTANCE hinst, DWORD reason, LPVOID reserved )
         case DLL_PROCESS_ATTACH:
             DisableThreadLibraryCalls(hinst);
             MSVFW32_hModule = hinst;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             snapshot_loaded_codecs();
 #endif
             break;
@@ -218,7 +218,7 @@ static int compare_fourcc(DWORD fcc1, DWORD fcc2)
   return _strnicmp(fcc_str1, fcc_str2, 4);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD *loaded_codecs;
 static DWORD loaded_codec_count;
 
@@ -353,7 +353,7 @@ BOOL VFWAPI ICInfo(DWORD type, DWORD handler, ICINFO *info)
             ret_type = mmioStringToFOURCCA(name_buf, 0);
             ret_handler = mmioStringToFOURCCA(name_buf + 5, 0);
             if (type && compare_fourcc(type, ret_type)) continue;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (compare_fourcc(handler, ret_handler) &&
                 (!is_loaded_codec(ret_type, ret_handler) || handler != count++)) continue;
 #else
@@ -378,7 +378,7 @@ BOOL VFWAPI ICInfo(DWORD type, DWORD handler, ICINFO *info)
             ret_type = mmioStringToFOURCCA(s, 0);
             ret_handler = mmioStringToFOURCCA(s + 5, 0);
             if (type && compare_fourcc(type, ret_type)) continue;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (compare_fourcc(handler, ret_handler) &&
                 (!is_loaded_codec(ret_type, ret_handler) || handler != count++)) continue;
 #else
@@ -965,7 +965,7 @@ static BOOL enum_compressors(HWND list, COMPVARS *pcv, BOOL enum_all)
             idx = SendMessageW(list, CB_ADDSTRING, 0, (LPARAM)icinfo.szDescription);
 
             ic = malloc(sizeof(*ic));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!ic)
                 RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1022,7 +1022,7 @@ static INT_PTR CALLBACK icm_choose_compressor_dlgproc(HWND hdlg, UINT msg, WPARA
         SendDlgItemMessageW(hdlg, IDC_COMP_LIST, CB_ADDSTRING, 0, (LPARAM)buf);
 
         ic = malloc(sizeof(*ic));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!ic)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

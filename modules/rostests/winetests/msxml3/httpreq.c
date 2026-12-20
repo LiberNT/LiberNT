@@ -36,7 +36,7 @@
 #include "mshtml.h"
 
 #include "wine/test.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "../mshtml/httpserver.h"
 #endif
 
@@ -1925,7 +1925,7 @@ START_TEST(httpreq)
 
     IXMLHttpRequest_Release(xhr);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* The requests load their test.winehq.org pages from a loopback server, with their URLs unchanged */
     ok(start_local_http_server(L"invalid.host.test.winehq.org"), "the local http server did not start\n");
 #endif
@@ -1935,7 +1935,7 @@ START_TEST(httpreq)
     test_safe_httpreq();
     test_supporterrorinfo();
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     stop_local_http_server();
 #endif
     CoUninitialize();

@@ -899,6 +899,16 @@ FwIsUsbVolume(
 }
 
 BOOLEAN
+FwIsUsbDisk(
+    _In_ PDK_DEVICE Device,
+    _Out_ PBOOLEAN Xhci)
+{
+    UNREFERENCED_PARAMETER(Device);
+    *Xhci = FALSE;
+    return FALSE;
+}
+
+BOOLEAN
 FwIsBootVolume(
     _In_ PVOID Device)
 {
