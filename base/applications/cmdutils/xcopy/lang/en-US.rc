@@ -24,70 +24,37 @@ STRINGTABLE
     STRING_ALL_CHAR, "A"
     STRING_FILE_CHAR,"F"
     STRING_DIR_CHAR, "D"
-    STRING_HELP,     "Copies files and directory trees.\n\
+    STRING_HELP,     "XCOPY source [destination] [options]\n\
 \n\
-XCOPY source [destination] [/A | /M] [/D[:date]] [/P] [/S [/E]] [/V] [/W]\n\
-                           [/C] [/I] [/-I] [/Q] [/F] [/L] [/G] [/H] [/R] [/T]\n\
-                           [/U] [/K] [/N] [/O] [/X] [/Y] [/-Y] [/Z] [/B] [/J]\n\
-                           [/EXCLUDE:file1[+file2][+file3]...] [/COMPRESS]\n\
-                           [/[-]SPARSE] [/NOCLONE]\n\
+Copy files from a path or wildcard pattern. If you omit the destination,\n\
+XCOPY uses the current directory.\n\
 \n\
-  source       Specifies the file(s) to copy.\n\
-  destination  Specifies the location and/or name of new files.\n\
-  /A           Copies only files with the archive attribute set,\n\
-               doesn't change the attribute.\n\
-  /M           Copies only files with the archive attribute set,\n\
-               turns off the archive attribute.\n\
-  /D:m-d-y     Copies files changed on or after the specified date.\n\
-               If no date is given, copies only those files whose\n\
-               source time is newer than the destination time.\n\
-  /EXCLUDE:file1[+file2][+file3]...\n\
-               Specifies a list of files containing strings.  Each string\n\
-               should be in a separate line in the files.  When any of the\n\
-               strings match any part of the absolute path of the file to be\n\
-               copied, that file will be excluded from being copied.  For\n\
-               example, specifying a string like \\obj\\ or .obj will exclude\n\
-               all files underneath the directory obj or all files with the\n\
-               .obj extension respectively.\n\
-  /P           Prompts you before creating each destination file.\n\
-  /S           Copies directories and subdirectories except empty ones.\n\
-  /E           Copies directories and subdirectories, including empty ones.\n\
-               Same as /S /E. May be used to modify /T.\n\
-  /V           Verifies the size of each new file.\n\
-  /W           Prompts you to press a key before copying.\n\
-  /C           Continues copying even if errors occur.\n\
-  /I           If destination does not exist and copying more than one file,\n\
-               assumes that destination must be a directory.\n\
-  /-I          If destination does not exist and copying a single specified file,\n\
-               assumes that destination must be a file.\n\
-  /Q           Does not display file names while copying.\n\
-  /F           Displays full source and destination file names while copying.\n\
-  /L           Displays files that would be copied.\n\
-  /G           Allows the copying of encrypted files to destination that does\n\
-               not support encryption.\n\
-  /H           Copies hidden and system files also.\n\
-  /R           Overwrites read-only files.\n\
-  /T           Creates directory structure, but does not copy files. Does not\n\
-               include empty directories or subdirectories. /T /E includes\n\
-               empty directories and subdirectories.\n\
-  /U           Copies only files that already exist in destination.\n\
-  /K           Copies attributes. Normal Xcopy will reset read-only attributes.\n\
-  /N           Copies using the generated short names.\n\
-  /O           Copies file ownership and ACL information.\n\
-  /X           Copies file audit settings (implies /O).\n\
-  /Y           Suppresses prompting to confirm you want to overwrite an\n\
-               existing destination file.\n\
-  /-Y          Causes prompting to confirm you want to overwrite an\n\
-               existing destination file.\n\
-  /Z           Copies networked files in restartable mode.\n\
-  /B           Copies the Symbolic Link itself versus the target of the link.\n\
-  /J           Copies using unbuffered I/O. Recommended for very large files.\n\
-  /COMPRESS    Request network compression during file transfer where\n\
-               applicable.\n\
-  /[-]SPARSE   Enable or disable retaining the sparse state of files during \n\
-               copy. /-SPARSE overrides /SPARSE if both are provided.\n\
-  /NOCLONE     Do not attempt block cloning as an optimization.\n\
+Choosing files\n\
+  /S             Descend into subdirectories that contain matching files.\n\
+  /E             Include empty directories too.\n\
+  /T             Create the directory tree without copying files.\n\
+  /H             Include hidden and system files (the default).\n\
+  /U             Update existing files only.\n\
+  /D             Replace a file only if the source is newer.\n\
+  /D:mm-dd-yyyy  Select files modified on or after this date.\n\
+  /EXCLUDE:list  Skip paths matching strings in the listed files.\n\
+                 Join multiple list names with a plus sign.\n\
+  /A             Select files with the archive bit set.\n\
+  /M             As for /A, then clear the source archive bit after copying.\n\
 \n\
-The switch /Y may be preset in the COPYCMD environment variable.\n\
-This may be overridden with /-Y on the command line.\n"
+Destination\n\
+  /I             Treat a missing target as a directory for wildcard copies.\n\
+  /N             Use short file names.\n\
+  /K             Preserve the read-only attribute.\n\
+  /R             Allow replacement of read-only files.\n\
+  /Y             Replace files without asking.\n\
+  /-Y            Ask before replacing files, overriding /Y in COPYCMD.\n\
+\n\
+Prompts and output\n\
+  /W             Wait for a key before starting.\n\
+  /P             Ask about each source file.\n\
+  /C             Continue after copy errors.\n\
+  /L             Preview the selection without copying.\n\
+  /F             Show both full paths for each file.\n\
+  /Q             Omit file names from the report.\n"
 }

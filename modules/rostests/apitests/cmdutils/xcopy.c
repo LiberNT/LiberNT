@@ -7,74 +7,6 @@
 
 #include "run.h"
 
-#define XCOPY_HELP \
-    "Copies files and directory trees.\r\n" \
-    "\r\n" \
-    "XCOPY source [destination] [/A | /M] [/D[:date]] [/P] [/S [/E]] [/V] [/W]\r\n" \
-    "                           [/C] [/I] [/-I] [/Q] [/F] [/L] [/G] [/H] [/R] [/T]\r\n" \
-    "                           [/U] [/K] [/N] [/O] [/X] [/Y] [/-Y] [/Z] [/B] [/J]\r\n" \
-    "                           [/EXCLUDE:file1[+file2][+file3]...] [/COMPRESS]\r\n" \
-    "                           [/[-]SPARSE] [/NOCLONE]\r\n" \
-    "\r\n" \
-    "  source       Specifies the file(s) to copy.\r\n" \
-    "  destination  Specifies the location and/or name of new files.\r\n" \
-    "  /A           Copies only files with the archive attribute set,\r\n" \
-    "               doesn't change the attribute.\r\n" \
-    "  /M           Copies only files with the archive attribute set,\r\n" \
-    "               turns off the archive attribute.\r\n" \
-    "  /D:m-d-y     Copies files changed on or after the specified date.\r\n" \
-    "               If no date is given, copies only those files whose\r\n" \
-    "               source time is newer than the destination time.\r\n" \
-    "  /EXCLUDE:file1[+file2][+file3]...\r\n" \
-    "               Specifies a list of files containing strings.  Each string\r\n" \
-    "               should be in a separate line in the files.  When any of the\r\n" \
-    "               strings match any part of the absolute path of the file to be\r\n" \
-    "               copied, that file will be excluded from being copied.  For\r\n" \
-    "               example, specifying a string like \\obj\\ or .obj will exclude\r\n" \
-    "               all files underneath the directory obj or all files with the\r\n" \
-    "               .obj extension respectively.\r\n" \
-    "  /P           Prompts you before creating each destination file.\r\n" \
-    "  /S           Copies directories and subdirectories except empty ones.\r\n" \
-    "  /E           Copies directories and subdirectories, including empty ones.\r\n" \
-    "               Same as /S /E. May be used to modify /T.\r\n" \
-    "  /V           Verifies the size of each new file.\r\n" \
-    "  /W           Prompts you to press a key before copying.\r\n" \
-    "  /C           Continues copying even if errors occur.\r\n" \
-    "  /I           If destination does not exist and copying more than one file,\r\n" \
-    "               assumes that destination must be a directory.\r\n" \
-    "  /-I          If destination does not exist and copying a single specified file,\r\n" \
-    "               assumes that destination must be a file.\r\n" \
-    "  /Q           Does not display file names while copying.\r\n" \
-    "  /F           Displays full source and destination file names while copying.\r\n" \
-    "  /L           Displays files that would be copied.\r\n" \
-    "  /G           Allows the copying of encrypted files to destination that does\r\n" \
-    "               not support encryption.\r\n" \
-    "  /H           Copies hidden and system files also.\r\n" \
-    "  /R           Overwrites read-only files.\r\n" \
-    "  /T           Creates directory structure, but does not copy files. Does not\r\n" \
-    "               include empty directories or subdirectories. /T /E includes\r\n" \
-    "               empty directories and subdirectories.\r\n" \
-    "  /U           Copies only files that already exist in destination.\r\n" \
-    "  /K           Copies attributes. Normal Xcopy will reset read-only attributes.\r\n" \
-    "  /N           Copies using the generated short names.\r\n" \
-    "  /O           Copies file ownership and ACL information.\r\n" \
-    "  /X           Copies file audit settings (implies /O).\r\n" \
-    "  /Y           Suppresses prompting to confirm you want to overwrite an\r\n" \
-    "               existing destination file.\r\n" \
-    "  /-Y          Causes prompting to confirm you want to overwrite an\r\n" \
-    "               existing destination file.\r\n" \
-    "  /Z           Copies networked files in restartable mode.\r\n" \
-    "  /B           Copies the Symbolic Link itself versus the target of the link.\r\n" \
-    "  /J           Copies using unbuffered I/O. Recommended for very large files.\r\n" \
-    "  /COMPRESS    Request network compression during file transfer where\r\n" \
-    "               applicable.\r\n" \
-    "  /[-]SPARSE   Enable or disable retaining the sparse state of files during \r\n" \
-    "               copy. /-SPARSE overrides /SPARSE if both are provided.\r\n" \
-    "  /NOCLONE     Do not attempt block cloning as an optimization.\r\n" \
-    "\r\n" \
-    "The switch /Y may be preset in the COPYCMD environment variable.\r\n" \
-    "This may be overridden with /-Y on the command line.\r\n"
-
 typedef struct _XCOPY_TEST
 {
     PCWSTR Arguments;
@@ -107,6 +39,51 @@ Visible(ULONG Slot, PCSTR Text)
     }
     Target[Used] = 0;
     return Target;
+}
+
+static VOID
+CheckHelp(VOID)
+{
+    static const PCSTR Switches[] =
+    {
+        "/A", "/M", "/D", "/EXCLUDE", "/P", "/S", "/E", "/W", "/C", "/I",
+        "/Q", "/F", "/L", "/H", "/R", "/T", "/U", "/K", "/N", "/Y", "/-Y"
+    };
+    BOOL Found[ARRAYSIZE(Switches)] = { FALSE };
+    PSTR Line;
+    PCSTR Option;
+    SIZE_T Length;
+    ULONG Index;
+    DWORD Result;
+
+    Result = RunTool(L"xcopy", L"/?", NULL);
+    ok(Result == 0, "/? returned %lu\n", Result);
+    ok(OutputLength != 0, "/? wrote nothing\n");
+    ok(!Errors[0], "/? reported '%s'\n", Visible(0, Errors));
+    if (!IsEnglish())
+        return;
+
+    /* Read the option at the start of each entry, ignoring examples in the prose. */
+    for (Line = strtok(Output, "\r\n"); Line; Line = strtok(NULL, "\r\n"))
+    {
+        Option = Line + strspn(Line, " \t");
+        if (*Option != '/')
+            continue;
+        Length = strcspn(Option, " \t:");
+        for (Index = 0; Index < ARRAYSIZE(Switches); ++Index)
+        {
+            if (Length == strlen(Switches[Index]) && !strncmp(Option, Switches[Index], Length))
+            {
+                Found[Index] = TRUE;
+                break;
+            }
+        }
+        /* Windows has additional switches which LiberNT does not implement. */
+        if (is_reactos())
+            ok(Index < ARRAYSIZE(Switches), "help advertises unsupported switch '%.*s'\n", (int)Length, Option);
+    }
+    for (Index = 0; Index < ARRAYSIZE(Switches); ++Index)
+        ok(Found[Index], "help omits %s\n", Switches[Index]);
 }
 
 static BOOL
@@ -179,7 +156,6 @@ START_TEST(xcopy)
         { L"src\\x.txt d24\\ /l", NULL, 0, "src\\x.txt\r\n1 File(s)\r\n", "" },
         { L"src\\x.txt d25\\ /l /q", NULL, 0, "1 File(s)\r\n", "" },
         { L"src d26 /e /i /l /q", NULL, 0, "2 File(s)\r\n", "" },
-        { L"/?", NULL, 0, XCOPY_HELP, "" },
         { L"src\\x.txt m1\\ /p", "y\r\n", 0, "src\\x.txt (Y/N)? y\r\n1 File(s) copied\r\n", "" },
         { L"src\\x.txt m2\\ /p", "n\r\n", 0, "src\\x.txt (Y/N)? n\r\n0 File(s) copied\r\n", "" },
         { L"src m3 /p /i /s", "y\r\nn\r\n", 0, "src\\x.txt (Y/N)? y\r\nsrc\\sub\\y.txt (Y/N)? \r\r\nsrc\\sub\\y.txt (Y/N)? \n\r\nsrc\\sub\\y.txt (Y/N)? n\r\n1 File(s) copied\r\n", "" },
@@ -244,6 +220,7 @@ START_TEST(xcopy)
     ok(Exists(L"m3\\x.txt"), "m3\\x.txt is missing\n");
     ok(!Exists(L"m7") && !Exists(L"m8") && !Exists(L"d13"), "a destination of a missing source was created\n");
 
+    CheckHelp();
     CheckFullNames(Folder);
     CheckOverwrite(Folder, L"n\r\n", "n", 0);
     CheckOverwrite(Folder, L"a\r\n", "a", 1);
