@@ -1,0 +1,91 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     A failed disk flush must leave the volume mounted and writable
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "../hostwdk/include/hostcheck.h"
+
+unsigned int HostChecks, HostCheckFailures;
+#define _In_
+#define _Inout_
+#define VOID void
+#define TRUE 1
+#define FALSE 0
+#define NT_SUCCESS(s) ((s) >= 0)
+typedef int NTSTATUS, KIRQL;
+typedef struct { unsigned Flags; } Vpb;
+typedef struct { Vpb *Vpb; void *DeviceExtension; } Device, *PDEVICE_OBJECT;
+static int Mutex, Spin;
+static void ExAcquireFastMutex(int *M) { ++Mutex; }
+static void ExReleaseFastMutex(int *M) { --Mutex; }
+static void IoAcquireVpbSpinLock(KIRQL *Irql) { ++Spin; *Irql = 0; }
+static void IoReleaseVpbSpinLock(KIRQL Irql) { --Spin; }
+
+enum { STATUS_SUCCESS, STATUS_INVALID_PARAMETER = -1, STATUS_VOLUME_DISMOUNTED = -2,
+       STATUS_DEVICE_BUSY = -3, WriteError = -4, FlushError = -5 };
+enum { VPB_DIRECT_WRITES_ALLOWED = 1, FSRTL_VOLUME_DISMOUNT, FSRTL_VOLUME_DISMOUNT_FAILED };
+typedef struct { int IsVolumeOpen, DismountedVolume; } File, *PFileContextBlock, *PFILE_OBJECT;
+typedef struct { File *FileObject; } Stack, *PIO_STACK_LOCATION;
+typedef struct {
+    int VolumeStateMutex, Dismounting, Dismounted, FileWrites, PagingWrites;
+    Device *StorageDevice;
+} Volume, *PVolumeContextBlock;
+#define NtfsGetFileContext(f) (f)
+#define WriteBooleanRelease(p, v) (*(p) = (v))
+#define ExWaitForRundownProtectionRelease(p) (++*(p))
+#define ExReInitializeRundownProtection(p) (--*(p))
+#define KeEnterCriticalRegion()
+#define KeLeaveCriticalRegion()
+#define NtfsAcquireMetadata(v)
+#define NtfsReleaseMetadata(v)
+static unsigned Failed, Closed, Flushes;
+static Device Disk;
+static NTSTATUS WriteStatus, DiskStatus;
+static void FsRtlNotifyVolumeEvent(File *F, int Event) { Failed += Event == FSRTL_VOLUME_DISMOUNT_FAILED; }
+static void NtfsUsnDismountVolume(Volume *V) { ++Closed; }
+static NTSTATUS NtfsFlushVolume(Volume *V, int Purge)
+{
+    if (!Purge || !V->Dismounting || !V->FileWrites || V->PagingWrites)
+        abort();
+    return STATUS_SUCCESS;
+}
+static NTSTATUS NtfsDiskFlushVolumeKm(Device *D) { return WriteStatus; }
+static NTSTATUS NtfsDiskFlushMediaKm(Device *D)
+{
+    Volume *V = D->DeviceExtension;
+    if (D != &Disk || !V->PagingWrites || !V->FileWrites || Mutex || Spin)
+        abort();
+    ++Flushes;
+    return DiskStatus;
+}
+
+#include "dismount.h"
+
+int main(void)
+{
+    Vpb V = {0};
+    static Volume Vol = {0};
+    Device D = { &V, &Vol };
+    File F = { TRUE, FALSE };
+    Stack S = { &F };
+    Vol.StorageDevice = &Disk;
+    Disk.DeviceExtension = &Vol;
+
+    WriteStatus = WriteError;
+    HOST_CHECK(NtfsDismountVolume(&D, &S) == WriteError);
+    HOST_CHECK(!Vol.FileWrites && !Vol.PagingWrites && !Flushes && Failed == 1);
+    WriteStatus = STATUS_SUCCESS;
+    DiskStatus = FlushError;
+    HOST_CHECK(NtfsDismountVolume(&D, &S) == FlushError);
+    HOST_CHECK(!Vol.FileWrites && !Vol.PagingWrites && !Vol.Dismounting);
+    HOST_CHECK(!Vol.Dismounted && !F.DismountedVolume && !V.Flags);
+    HOST_CHECK(!Closed && Failed == 2 && Flushes == 1);
+    DiskStatus = STATUS_SUCCESS;
+    HOST_CHECK(NtfsDismountVolume(&D, &S) == STATUS_SUCCESS);
+    HOST_CHECK(Vol.Dismounted && F.DismountedVolume && V.Flags == VPB_DIRECT_WRITES_ALLOWED);
+    HOST_CHECK(Vol.FileWrites && Vol.PagingWrites && !Vol.Dismounting);
+    HOST_CHECK(Closed == 1 && Flushes == 2 && !Mutex && !Spin);
+    return HOST_CHECK_DONE();
+}

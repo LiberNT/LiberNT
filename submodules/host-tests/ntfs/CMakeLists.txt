@@ -5,5 +5,11 @@
 
 find_program(NTFS_TEST_CXX NAMES c++ clang++ g++)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/dismount.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/fsctrl.c FUNCTIONS NtfsDismountVolume)
+add_executable(ntfs_dismount t_dismount.c ${CMAKE_CURRENT_BINARY_DIR}/dismount.h)
+target_include_directories(ntfs_dismount PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ntfs.dismount COMMAND ntfs_dismount)
+
 host_c_test(NAME ntfs.write_stamp SOURCE t_write_stamp.c COMPONENT ntfs)
 host_c_test(NAME ntfs.basic_archive SOURCE t_basic_archive.c COMPONENT ntfs)
