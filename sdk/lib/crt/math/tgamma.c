@@ -346,5 +346,10 @@ double __cdecl tgamma(double x)
 
 float __cdecl tgammaf(float x)
 {
-	return (float)tgamma(x);
+	double y = tgamma(x);
+	float r = (float)y;
+	if (isinf(r) && isfinite(y))
+		/* the finite double-precision result overflows float range */
+		errno = ERANGE;
+	return r;
 }
