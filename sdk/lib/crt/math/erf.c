@@ -227,10 +227,11 @@ double __cdecl erf(double x)
 		if (ix < 0x3e300000) {  /* |x| < 2**-28 */
 			/* Windows 11 reports underflow as well as inexact for tiny
 			   inputs: the evaluation produces a subnormal inexact
-			   intermediate. Measured on Windows 11 (x291/x292): contiguous
-			   fp=3 for both signs from the least subnormal through
-			   4e-151, fp=1 from 4.5e-151 upward, both architectures. */
-			if (x != 0 && fabs(x) < 4.25e-151) {
+			   intermediate. Measured on Windows 11 (x291/x292/x306):
+			   contiguous fp=3 for both signs from the least subnormal
+			   through 4.28e-151, fp=1 from 4.30e-151 upward, both
+			   architectures. */
+			if (x != 0 && fabs(x) < 4.29e-151) {
 				static volatile double tiny = 2.2250738585072014e-308;
 				volatile double sink = tiny * tiny;
 				(void)sink;
@@ -289,10 +290,11 @@ double __cdecl erfc(double x)
 		if (ix < 0x3c700000) {  /* |x| < 2**-56 */
 			/* Windows 11 reports underflow as well as inexact for tiny
 			   inputs: the evaluation produces a subnormal inexact
-			   intermediate. Measured on Windows 11 (x291/x292): contiguous
-			   fp=3 for both signs from the least subnormal through
-			   4e-151, fp=1 from 4.5e-151 upward, both architectures. */
-			if (x != 0 && fabs(x) < 4.25e-151) {
+			   intermediate. Measured on Windows 11 (x291/x292/x306):
+			   contiguous fp=3 for both signs from the least subnormal
+			   through 4.28e-151, fp=1 from 4.30e-151 upward, both
+			   architectures. */
+			if (x != 0 && fabs(x) < 4.29e-151) {
 				static volatile double tiny = 2.2250738585072014e-308;
 				volatile double sink = tiny * tiny;
 				(void)sink;
