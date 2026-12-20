@@ -1046,15 +1046,12 @@ NwifiMsmReturnLowerToInit(
 
     if (Operating)
     {
-        /* A station that lost its BSS fails the disconnect with NDIS_STATUS_INVALID_STATE but is still in OP;
-         * a peer-disassociated station may answer success yet stay in OP, so a disassoc forces the reset. */
         Status = NwifiDoRequest(Adapter, NdisRequestSetInformation, OID_DOT11_DISCONNECT_REQUEST, NULL, 0, NULL);
         if (Status == NDIS_STATUS_INVALID_STATE || NeedsReset)
             Status = NwifiMsmResetLowerToInit(Msm);
     }
     else
     {
-        /* A disconnect was reported successful earlier, yet a disassoc followed; the adapter may still operate. */
         Status = NwifiMsmResetLowerToInit(Msm);
     }
 

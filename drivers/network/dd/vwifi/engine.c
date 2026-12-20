@@ -136,9 +136,6 @@ VWifiInitFakeBssList(
     Bss->RoamAfterConnect = TRUE;
     Bss->RoamFails = TRUE;
 
-    /* "ReactOS-Kick": the AP disassociates the station during the roam with
-     * reason 2, every association attempt fails, and connects are answered
-     * with candidate list exhausted until a reset. */
     Bss = &Adapter->Bss[Adapter->BssCount++];
     Bss->Bssid[0] = 0x02; Bss->Bssid[1] = 0x11; Bss->Bssid[2] = 0x22;
     Bss->Bssid[3] = 0x33; Bss->Bssid[4] = 0x44; Bss->Bssid[5] = 0xcc;
@@ -155,8 +152,6 @@ VWifiInitFakeBssList(
     Bss->RoamFails = TRUE;
     Bss->RoamPeerKick = TRUE;
 
-    /* "ReactOS-Drop": the AP kicks the station during the roam and the roam
-     * never completes; connects exhaust until a reset. */
     Bss = &Adapter->Bss[Adapter->BssCount++];
     Bss->Bssid[0] = 0x02; Bss->Bssid[1] = 0x11; Bss->Bssid[2] = 0x22;
     Bss->Bssid[3] = 0x33; Bss->Bssid[4] = 0x44; Bss->Bssid[5] = 0xdd;
@@ -852,7 +847,6 @@ VWifiEngineWorker(
 
                     VWifiIndicateAssocStart(Adapter, Bss);
                     VWifiIndicateAssocComplete(Adapter, Bss, DOT11_ASSOC_STATUS_FAILURE);
-                    /* Announce the still-unresolved roam again; it also marks the kick sequence complete */
                     VWifiIndicateRoamingStart(Adapter, DOT11_ASSOC_STATUS_ROAMING_ASSOCIATION_LOST);
                     break;
                 }
