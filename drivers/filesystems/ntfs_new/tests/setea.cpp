@@ -47,7 +47,7 @@
 #define STATUS_INVALID_USER_BUFFER ((NTSTATUS)0xc00000e8)
 #define STATUS_NONEXISTENT_EA_ENTRY ((NTSTATUS)0xc0000051)
 #define PAGED_CODE() ((void)0)
-#define ASSERT(x) ((void)0)
+#define ASSERT(x) do { if (!(x)) std::abort(); } while (0)
 #define DPRINT1(...) ((void)0)
 #define ANSI_NULL '\0'
 #define _SEH2_TRY if (true) {
@@ -216,9 +216,9 @@ AllocatePool(SIZE_T Size)
     void* Block;
 
     ++AllocationOrdinal;
-    if (AllocationOrdinal == FailAllocationAt)
+    if (AllocationOrdinal == FailAllocationAt || Size == 0)
         return NULL;
-    Block = std::malloc(Size ? Size : 1);
+    Block = std::malloc(Size);
     if (Block)
         ++LiveAllocations;
     return Block;

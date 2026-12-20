@@ -738,6 +738,7 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     Offset = 0;
     for (;;)
     {
+        ASSERT(Offset < InputLength);
         Entry = (PFILE_FULL_EA_INFORMATION)
             (Input + Offset);
         EntryCount++;
@@ -745,6 +746,7 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             break;
         Offset += Entry->NextEntryOffset;
     }
+    ASSERT(EntryCount != 0);
     if (EntryCount >
         MAXULONG / sizeof(*Updates))
     {
@@ -767,6 +769,7 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
          EntryIndex < EntryCount;
          EntryIndex++)
     {
+        ASSERT(Offset < InputLength);
         Entry = (PFILE_FULL_EA_INFORMATION)
             (Input + Offset);
         if (Entry->EaNameLength == 0 ||
@@ -823,6 +826,7 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             Entry->EaNameLength + 1;
         UpdateCount++;
     }
+    ASSERT(UpdateCount <= EntryCount);
 
     Status = STATUS_SUCCESS;
     if (UpdateCount != 0)
@@ -835,6 +839,7 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     }
     if (UpdateCount != 0 && NT_SUCCESS(Status))
     {
+        ASSERT(Updates != NULL);
         Status = NtfsFileRecordUpdateExtendedAttributes(
             FileCB->FileRec,
             Updates,
