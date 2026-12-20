@@ -131,6 +131,38 @@ PsIsBase64(
     return Padding <= 2 && Count % 4 == 0;
 }
 
+static BOOLEAN
+PsIsExecutionPolicy(
+    _In_ PCWSTR Value)
+{
+    static const PCWSTR Policies[] =
+    {
+        L"Unrestricted", L"RemoteSigned", L"AllSigned", L"Restricted", L"Default", L"Bypass", L"Undefined"
+    };
+    ULONG Index;
+
+    ASSERT(Value != NULL);
+
+    for (Index = 0; Index < ARRAYSIZE(Policies); Index++)
+    {
+        if (!_wcsicmp(Value, Policies[Index]))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOLEAN
+PsIsScriptName(
+    _In_ PCWSTR File)
+{
+    SIZE_T Length;
+
+    ASSERT(File != NULL);
+
+    Length = wcslen(File);
+    return Length > 4 && !_wcsicmp(File + Length - 4, L".ps1");
+}
+
 /* Splits like CommandLineToArgvW and keeps where the token starts in the raw text. */
 static BOOLEAN
 PsNextToken(
@@ -301,7 +333,7 @@ PsTranslateArguments(
             case PsSwitchUnsupported:
                 if (!PsNextToken(&Cursor, &ValueStart, Value, TokenLength))
                 {
-                    Status = PsTranslateUnsupported;
+                    Status = PsTranslateMissingValue;
                     break;
                 }
                 if (Switch->Kind == PsSwitchUnsupported)
@@ -317,7 +349,14 @@ PsTranslateArguments(
                     break;
                 }
                 if (!wcscmp(Switch->Canonical, L"-ExecutionPolicy"))
+                {
+                    if (!PsIsExecutionPolicy(Value))
+                    {
+                        Status = PsTranslateBadPolicy;
+                        break;
+                    }
                     *HasExecutionPolicy = TRUE;
+                }
                 if (!PsAppend(Output, OutputLength, Switch->Canonical, L" ") ||
                     FAILED(StringCchCatNW(Output, OutputLength, ValueStart, Cursor - ValueStart)))
                 {
@@ -328,6 +367,11 @@ PsTranslateArguments(
             case PsSwitchCommand:
                 while (PsIsBlank(*Cursor))
                     Cursor++;
+                if (!*Cursor)
+                {
+                    Status = PsTranslateMissingValue;
+                    break;
+                }
                 if (!PsAppend(Output, OutputLength, L"-Command", NULL) ||
                     (*Cursor && !PsAppend(Output, OutputLength, Cursor, NULL)))
                 {
@@ -339,8 +383,13 @@ PsTranslateArguments(
             case PsSwitchFile:
                 while (PsIsBlank(*Cursor))
                     Cursor++;
+                if (!*Cursor)
+                {
+                    Status = PsTranslateMissingValue;
+                    break;
+                }
                 if (!PsAppend(Output, OutputLength, L"-File", NULL) ||
-                    (*Cursor && !PsAppend(Output, OutputLength, Cursor, NULL)))
+                    !PsAppend(Output, OutputLength, Cursor, NULL))
                 {
                     Status = PsTranslateBufferTooSmall;
                 }
@@ -348,6 +397,10 @@ PsTranslateArguments(
                     FAILED(StringCchCopyW(File, FileLength, Value)))
                 {
                     Status = PsTranslateBufferTooSmall;
+                }
+                else if (Status == PsTranslateSuccess && !PsIsScriptName(File))
+                {
+                    Status = PsTranslateNotScript;
                 }
                 Cursor += wcslen(Cursor);
                 break;

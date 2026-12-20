@@ -69,7 +69,8 @@ main(void)
                L"-NoProfile -NonInteractive -Command Write-Output a b \"c d\"");
     TRANSLATES(L"-c \"a \\\"b\\\" c\"", L"-Command \"a \\\"b\\\" c\"");
     TRANSLATES(L"-Command -", L"-Command -");
-    TRANSLATES(L"-Command", L"-Command");
+    CheckTranslation(__LINE__, L"-Command", PsTranslateMissingValue, NULL, NULL, FALSE);
+    CheckTranslation(__LINE__, L"-nop -c  \t", PsTranslateMissingValue, NULL, NULL, FALSE);
     TRANSLATES(L"-Co x", L"-Command x");
     TRANSLATES(L"-COMMAND x", L"-Command x");
     TRANSLATES(L"-Version 5.1 -NoProfile -Command exit 7", L"-NoProfile -Command exit 7");
@@ -98,20 +99,48 @@ main(void)
     TRANSLATES(L"-H", L"-?");
     TRANSLATES(L"-help", L"-?");
     TRANSLATES(L"  -nop\t-c  x  y ", L"-NoProfile -Command x  y ");
+    TRANSLATES(L"-NoProfileX -c x", L"-Command -NoProfileX -c x");
+    TRANSLATES(L"\"\" -nop", L"-Command \"\" -nop");
+    TRANSLATES(L"-c \"&{exit 3}\"", L"-Command \"&{exit 3}\"");
+    TRANSLATES(L"-c \"a\\\\\" b", L"-Command \"a\\\\\" b");
+    TRANSLATES(L"-w Hidden -Wi Normal -c x", L"-WindowStyle Hidden -WindowStyle Normal -Command x");
+    TRANSLATES(L"-InputFormat xml -c x", L"-InputFormat xml -Command x");
+    TRANSLATES(L"-v 5.1 -v 2.0 -c x", L"-Command x");
+    TRANSLATES(L"-ec ZQB4AGkAdAAgADkA -nop", L"-EncodedCommand ZQB4AGkAdAAgADkA -NoProfile");
+    TRANSLATES(L"-NoProfile -Sta -NoProfile -c x", L"-NoProfile -Sta -NoProfile -Command x");
+    TRANSLATES(L"-ConfigurationName \"my config\" -c x", L"-ConfigurationName \"my config\" -Command x");
+    TRANSLATES(L"-c \"\x05D0\x05D1\"", L"-Command \"\x05D0\x05D1\"");
 
     CheckTranslation(__LINE__, L"-nop -noni -ex bypass -c \"exit 8\"", PsTranslateSuccess,
                      L"-NoProfile -NonInteractive -ExecutionPolicy bypass -Command \"exit 8\"", L"", TRUE);
-    CheckTranslation(__LINE__, L"-ExecutionPolicy \"Remote Signed\" x", PsTranslateSuccess,
-                     L"-ExecutionPolicy \"Remote Signed\" -Command x", L"", TRUE);
+    CheckTranslation(__LINE__, L"-ExecutionPolicy \"Remote Signed\" x", PsTranslateBadPolicy, NULL, NULL, FALSE);
+    CheckTranslation(__LINE__, L"-ExecutionPolicy \"RemoteSigned\" x", PsTranslateSuccess,
+                     L"-ExecutionPolicy \"RemoteSigned\" -Command x", L"", TRUE);
     CheckTranslation(__LINE__, L"-File \"C:\\a b\\t.ps1\" x \"y z\"", PsTranslateSuccess,
                      L"-File \"C:\\a b\\t.ps1\" x \"y z\"", L"C:\\a b\\t.ps1", FALSE);
     CheckTranslation(__LINE__, L"-nop -f t.ps1 -NoProfile", PsTranslateSuccess,
                      L"-NoProfile -File t.ps1 -NoProfile", L"t.ps1", FALSE);
-    CheckTranslation(__LINE__, L"-File", PsTranslateSuccess, L"-File", L"", FALSE);
+    CheckTranslation(__LINE__, L"-File", PsTranslateMissingValue, NULL, NULL, FALSE);
+    CheckTranslation(__LINE__, L"-File   ", PsTranslateMissingValue, NULL, NULL, FALSE);
+    CheckTranslation(__LINE__, L"-File t.txt", PsTranslateNotScript, NULL, NULL, FALSE);
+    CheckTranslation(__LINE__, L"-File .ps1", PsTranslateNotScript, NULL, NULL, FALSE);
+    CheckTranslation(__LINE__, L"-File t.ps1x", PsTranslateNotScript, NULL, NULL, FALSE);
+    CheckTranslation(__LINE__, L"-File T.PS1", PsTranslateSuccess, L"-File T.PS1", L"T.PS1", FALSE);
+    CheckTranslation(__LINE__, L"-ex Bogus -c x", PsTranslateBadPolicy, NULL, NULL, FALSE);
+    CheckTranslation(__LINE__, L"-ex \"\" -c x", PsTranslateBadPolicy, NULL, NULL, FALSE);
+    CheckTranslation(__LINE__, L"-ex remotesigned -c x", PsTranslateSuccess,
+                     L"-ExecutionPolicy remotesigned -Command x", L"", TRUE);
+    CheckTranslation(__LINE__, L"-ex Undefined -c x", PsTranslateSuccess,
+                     L"-ExecutionPolicy Undefined -Command x", L"", TRUE);
+    CheckTranslation(__LINE__, L"-File \"x y.ps1\" -a \"b c\"", PsTranslateSuccess,
+                     L"-File \"x y.ps1\" -a \"b c\"", L"x y.ps1", FALSE);
+    CheckTranslation(__LINE__, L"-f .\\\x05D0.ps1", PsTranslateSuccess, L"-File .\\\x05D0.ps1", L".\\\x05D0.ps1", FALSE);
+    CheckTranslation(__LINE__, L"-ex Bypass -f t.ps1 -ex Restricted", PsTranslateSuccess,
+                     L"-ExecutionPolicy Bypass -File t.ps1 -ex Restricted", L"t.ps1", TRUE);
 
     CheckTranslation(__LINE__, L"-PSConsoleFile x.psc1", PsTranslateUnsupported, NULL, NULL, FALSE);
-    CheckTranslation(__LINE__, L"-ExecutionPolicy", PsTranslateUnsupported, NULL, NULL, FALSE);
-    CheckTranslation(__LINE__, L"-Version", PsTranslateUnsupported, NULL, NULL, FALSE);
+    CheckTranslation(__LINE__, L"-ExecutionPolicy", PsTranslateMissingValue, NULL, NULL, FALSE);
+    CheckTranslation(__LINE__, L"-Version", PsTranslateMissingValue, NULL, NULL, FALSE);
     CheckTranslation(__LINE__, L"-E Bypass", PsTranslateBadValue, NULL, NULL, FALSE);
     CheckTranslation(__LINE__, L"-ec Z", PsTranslateBadValue, NULL, NULL, FALSE);
     CheckTranslation(__LINE__, L"-ec \"\"", PsTranslateBadValue, NULL, NULL, FALSE);

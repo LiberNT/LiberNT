@@ -35,15 +35,31 @@ static void delete_file(PCWSTR name)
     DeleteFileW(path);
 }
 
-static BOOL run_powershell(PCWSTR arguments, PCSTR input, DWORD *exit_code, char *output, DWORD size)
+static void read_all(HANDLE file, char *output, DWORD size)
+{
+    char buffer[512];
+    DWORD got, total = 0;
+
+    while (ReadFile(file, buffer, sizeof(buffer), &got, NULL) && got)
+    {
+        if (total + got >= size)
+            got = size - 1 - total;
+        memcpy(output + total, buffer, got);
+        total += got;
+    }
+    output[total] = 0;
+}
+
+static BOOL run_program(PCWSTR program, PCWSTR arguments, PCSTR input, DWORD *exit_code,
+                        char *output, DWORD size, char *error, DWORD error_size)
 {
     SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
     STARTUPINFOW si = { sizeof(si) };
     PROCESS_INFORMATION pi;
     HANDLE read_pipe, write_pipe, in, err;
-    WCHAR command_line[1024], path[MAX_PATH];
-    char buffer[512];
-    DWORD got, total = 0;
+    WCHAR path[MAX_PATH], error_path[MAX_PATH];
+    PWSTR command_line;
+    SIZE_T length;
     BOOL ret;
 
     if (input)
@@ -56,17 +72,24 @@ static BOOL run_powershell(PCWSTR arguments, PCSTR input, DWORD *exit_code, char
     {
         in = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
     }
-    err = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    StringCchPrintfW(error_path, ARRAYSIZE(error_path), L"%s\\stderr.txt", s_dir);
+    err = CreateFileW(error_path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_ALWAYS, 0, NULL);
     if (!CreatePipe(&read_pipe, &write_pipe, &sa, 0))
         return FALSE;
     SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0);
+
+    length = wcslen(program) + wcslen(arguments) + 4;
+    command_line = HeapAlloc(GetProcessHeap(), 0, length * sizeof(WCHAR));
+    if (!command_line)
+        return FALSE;
+    StringCchPrintfW(command_line, length, L"\"%s\" %s", program, arguments);
 
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = in;
     si.hStdOutput = write_pipe;
     si.hStdError = err;
-    StringCchPrintfW(command_line, ARRAYSIZE(command_line), L"\"%s\" %s", s_powershell, arguments);
-    ret = CreateProcessW(s_powershell, command_line, NULL, NULL, TRUE, 0, NULL, s_dir, &si, &pi);
+    ret = CreateProcessW(program, command_line, NULL, NULL, TRUE, 0, NULL, s_dir, &si, &pi);
+    HeapFree(GetProcessHeap(), 0, command_line);
     CloseHandle(write_pipe);
     CloseHandle(in);
     CloseHandle(err);
@@ -76,23 +99,32 @@ static BOOL run_powershell(PCWSTR arguments, PCSTR input, DWORD *exit_code, char
         return FALSE;
     }
 
-    while (ReadFile(read_pipe, buffer, sizeof(buffer), &got, NULL) && got)
-    {
-        if (total + got >= size)
-            got = size - 1 - total;
-        memcpy(output + total, buffer, got);
-        total += got;
-    }
-    output[total] = 0;
+    read_all(read_pipe, output, size);
     CloseHandle(read_pipe);
 
     WaitForSingleObject(pi.hProcess, INFINITE);
     GetExitCodeProcess(pi.hProcess, exit_code);
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
+
+    err = CreateFileW(error_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (error)
+    {
+        error[0] = 0;
+        if (err != INVALID_HANDLE_VALUE)
+            read_all(err, error, error_size);
+    }
+    if (err != INVALID_HANDLE_VALUE)
+        CloseHandle(err);
+    DeleteFileW(error_path);
     if (input)
         delete_file(L"input.txt");
     return TRUE;
+}
+
+static BOOL run_powershell(PCWSTR arguments, PCSTR input, DWORD *exit_code, char *output, DWORD size)
+{
+    return run_program(s_powershell, arguments, input, exit_code, output, size, NULL, 0);
 }
 
 static void check_powershell(int line, PCWSTR arguments, PCSTR input, DWORD expected_code, PCSTR expected_output)
@@ -175,6 +207,188 @@ static void test_command_line(void)
     check_powershell(__LINE__, L"-NoProfile -NonInteractive -File C:\\nonexistent_ps_zz.ps1", NULL, 0xfffd0000, NULL);
 }
 
+#define STDERR_ANY   0
+#define STDERR_EMPTY 1
+#define STDERR_TEXT  2
+
+static void check_program(int line, PCWSTR program, PCWSTR arguments, PCSTR input, DWORD expected_code,
+                          PCSTR expected_output, int expected_error)
+{
+    static char output[16384], error[16384];
+    DWORD exit_code = 0xdeadbeef;
+
+    if (!run_program(program, arguments, input, &exit_code, output, sizeof(output), error, sizeof(error)))
+    {
+        ok_(__FILE__, line)(FALSE, "Running %ls %ls failed with %lu\n", program, arguments, GetLastError());
+        return;
+    }
+    ok_(__FILE__, line)(exit_code == expected_code, "powershell %.200ls: exit code %ld, expected %ld\n",
+                        arguments, (LONG)exit_code, (LONG)expected_code);
+    if (expected_output)
+        ok_(__FILE__, line)(!strcmp(output, expected_output), "powershell %.200ls: output '%.200s', expected '%.200s'\n",
+                            arguments, output, expected_output);
+    if (expected_error == STDERR_EMPTY)
+        ok_(__FILE__, line)(error[0] == 0, "powershell %.200ls: error output '%.200s'\n", arguments, error);
+    else if (expected_error == STDERR_TEXT)
+        ok_(__FILE__, line)(error[0] != 0, "powershell %.200ls: no error output\n", arguments);
+}
+
+#define check_streams(arguments, input, code, out, err) check_program(__LINE__, s_powershell, arguments, input, code, out, err)
+
+static void test_streams(void)
+{
+    check_streams(L"-NoProfile -NonInteractive -Command \"[Console]::Error.Write('e'); [Console]::Out.Write('o')\"", NULL, 0, "o", STDERR_TEXT);
+    check_streams(L"-NoProfile -NonInteractive -Command \"Write-Error x; exit 2\"", NULL, 2, "", STDERR_TEXT);
+    check_streams(L"-NoProfile -NonInteractive -Command \"Write-Output a\"", NULL, 0, "a\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -Command \"throw 'x'\"", NULL, 1, "", STDERR_TEXT);
+    check_streams(L"-NoProfile -NonInteractive -Command \"Read-Host\"", NULL, 1, "", STDERR_TEXT);
+}
+
+static void test_native_commands(void)
+{
+    WCHAR arguments[512];
+
+    check_streams(L"-NoProfile -NonInteractive -Command \"cmd /c exit 4\"", NULL, 1, "", STDERR_ANY);
+    check_streams(L"-NoProfile -NonInteractive -Command \"cmd /c exit 0\"", NULL, 0, "", STDERR_ANY);
+    check_streams(L"-NoProfile -NonInteractive -Command \"cmd /c exit 4; exit $LASTEXITCODE\"", NULL, 4, "", STDERR_ANY);
+    check_streams(L"-NoProfile -NonInteractive -Command \"cmd /c echo hi\"", NULL, 0, "hi\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -Command \"cmd /c exit 4; Write-Output $LASTEXITCODE\"", NULL, 0, "4\r\n", STDERR_ANY);
+
+    write_file(L"native.ps1", "cmd /c exit 6\r\n");
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%s\\native.ps1\"", s_dir);
+    check_streams(arguments, NULL, 0, "", STDERR_ANY);
+    delete_file(L"native.ps1");
+}
+
+static void test_arguments(void)
+{
+    WCHAR arguments[512];
+    PWSTR long_arguments;
+    char expected[MAX_PATH + 4];
+    SIZE_T index;
+
+    check_streams(L"-NoProfile -NonInteractive -Command \"[int][char]'\x05D0'\"", NULL, 0, "1488\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -Command \"Write-Output \\\"a b\\\"\"", NULL, 0, "a b\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -Command \"Write-Output 'it''s'\"", NULL, 0, "it's\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -Command Write-Output 'a  b'", NULL, 0, "a b\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -Command \"('x' * 5000).Length\"", NULL, 0, "5000\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -Command -", "exit 6\r\n", 6, "", STDERR_ANY);
+    check_streams(L"-NoProfile -NonInteractive -Command -", "Write-Output a\r\nWrite-Output b\r\n", 0, "a\r\nb\r\n", STDERR_EMPTY);
+
+    long_arguments = HeapAlloc(GetProcessHeap(), 0, 8192 * sizeof(WCHAR));
+    if (long_arguments)
+    {
+        StringCchCopyW(long_arguments, 8192, L"-NoProfile -NonInteractive -Command \"$s = '");
+        for (index = 0; index < 6000; index++)
+            StringCchCatW(long_arguments, 8192, L"x");
+        StringCchCatW(long_arguments, 8192, L"'; $s.Length\"");
+        check_streams(long_arguments, NULL, 0, "6000\r\n", STDERR_EMPTY);
+        HeapFree(GetProcessHeap(), 0, long_arguments);
+    }
+
+    WideCharToMultiByte(CP_ACP, 0, s_dir, -1, expected, MAX_PATH, NULL, NULL);
+    StringCchCatA(expected, ARRAYSIZE(expected), "\r\n");
+    check_streams(L"-NoProfile -NonInteractive -Command \"(Get-Location).Path\"", NULL, 0, expected, STDERR_EMPTY);
+
+    SetEnvironmentVariableW(L"POWERSHELL_APITEST", L"abc");
+    check_streams(L"-NoProfile -NonInteractive -Command \"$env:POWERSHELL_APITEST\"", NULL, 0, "abc\r\n", STDERR_EMPTY);
+    SetEnvironmentVariableW(L"POWERSHELL_APITEST", NULL);
+
+    check_streams(L"-?", NULL, 0, NULL, STDERR_ANY);
+    check_streams(L"-Help", NULL, 0, NULL, STDERR_ANY);
+    check_streams(L"-NoProfile -NonInteractive -File", NULL, 0xfffd0000, NULL, STDERR_ANY);
+    check_streams(L"-NoProfile -NonInteractive -Command", NULL, 0xfffd0000, NULL, STDERR_ANY);
+    check_streams(L"-NoProfile -NonInteractive -ExecutionPolicy", NULL, 0xfffd0000, NULL, STDERR_ANY);
+
+    write_file(L"\x05D0.ps1", "exit 12\r\n");
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%s\\\x05D0.ps1\"", s_dir);
+    check_streams(arguments, NULL, 12, "", STDERR_ANY);
+    delete_file(L"\x05D0.ps1");
+}
+
+static void test_script_files(void)
+{
+    WCHAR arguments[512];
+
+    write_file(L"args.ps1", "\"args: \" + ($args -join \"|\")\r\nexit 5\r\n");
+    check_streams(L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File args.ps1 a", NULL, 5, "args: a\r\n", STDERR_ANY);
+    check_streams(L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\\args.ps1 b", NULL, 5, "args: b\r\n", STDERR_ANY);
+    delete_file(L"args.ps1");
+
+    write_file(L"switch.ps1", "param([switch]$Flag, [int]$Count = 1)\r\n\"flag: $Flag count: $Count\"\r\n");
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%s\\switch.ps1\" -Flag -Count 3", s_dir);
+    check_streams(arguments, NULL, 0, "flag: True count: 3\r\n", STDERR_EMPTY);
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%s\\switch.ps1\"", s_dir);
+    check_streams(arguments, NULL, 0, "flag: False count: 1\r\n", STDERR_EMPTY);
+    delete_file(L"switch.ps1");
+
+    write_file(L"leaf.ps1", "Split-Path -Leaf $PSCommandPath\r\n");
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%s\\leaf.ps1\"", s_dir);
+    check_streams(arguments, NULL, 0, "leaf.ps1\r\n", STDERR_EMPTY);
+    delete_file(L"leaf.ps1");
+
+    write_file(L"input.ps1", "$input | ForEach-Object { \"<$_>\" }\r\n");
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%s\\input.ps1\"", s_dir);
+    check_streams(arguments, "a\r\nb\r\n", 0, "<a>\r\n<b>\r\n", STDERR_EMPTY);
+    delete_file(L"input.ps1");
+
+    write_file(L"text.txt", "exit 3\r\n");
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%s\\text.txt\"", s_dir);
+    check_streams(arguments, NULL, 0xfffd0000, NULL, STDERR_ANY);
+    delete_file(L"text.txt");
+}
+
+static void test_execution_policy(void)
+{
+    WCHAR arguments[512];
+
+    write_file(L"policy.ps1", "exit 5\r\n");
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \"%s\\policy.ps1\"", s_dir);
+    check_streams(arguments, NULL, 5, "", STDERR_ANY);
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -ExecutionPolicy Unrestricted -File \"%s\\policy.ps1\"", s_dir);
+    check_streams(arguments, NULL, 5, "", STDERR_ANY);
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -ExecutionPolicy Restricted -File \"%s\\policy.ps1\"", s_dir);
+    check_streams(arguments, NULL, 1, "", STDERR_ANY);
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -ExecutionPolicy AllSigned -File \"%s\\policy.ps1\"", s_dir);
+    check_streams(arguments, NULL, 1, "", STDERR_ANY);
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -ExecutionPolicy Bogus -File \"%s\\policy.ps1\"", s_dir);
+    check_streams(arguments, NULL, 1, NULL, STDERR_ANY);
+
+    SetEnvironmentVariableW(L"PSExecutionPolicyPreference", L"Bypass");
+    StringCchPrintfW(arguments, ARRAYSIZE(arguments), L"-NoProfile -NonInteractive -File \"%s\\policy.ps1\"", s_dir);
+    check_streams(arguments, NULL, 5, "", STDERR_ANY);
+    SetEnvironmentVariableW(L"PSExecutionPolicyPreference", NULL);
+    delete_file(L"policy.ps1");
+
+    check_streams(L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"Get-ExecutionPolicy\"", NULL, 0, "Bypass\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -Command \"Get-ExecutionPolicy\"", NULL, 0, "Restricted\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -Command \"Get-ExecutionPolicy -Scope Process\"", NULL, 0, "Undefined\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -Command \"Get-ExecutionPolicy -Scope LocalMachine\"", NULL, 0, "Undefined\r\n", STDERR_EMPTY);
+}
+
+static void test_other_view(void)
+{
+    WCHAR windows_dir[MAX_PATH], program[MAX_PATH];
+    BOOL wow64 = FALSE;
+
+    GetWindowsDirectoryW(windows_dir, ARRAYSIZE(windows_dir));
+    IsWow64Process(GetCurrentProcess(), &wow64);
+    check_streams(L"-NoProfile -NonInteractive -Command \"[Environment]::Is64BitProcess\"", NULL, 0,
+                  sizeof(void *) == 8 ? "True\r\n" : "False\r\n", STDERR_EMPTY);
+    if (sizeof(void *) == 8)
+    {
+        StringCchPrintfW(program, ARRAYSIZE(program), L"%s\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe", windows_dir);
+        check_program(__LINE__, program, L"-NoProfile -NonInteractive -Command \"[Environment]::Is64BitProcess\"", NULL, 0, "False\r\n", STDERR_EMPTY);
+        check_program(__LINE__, program, L"-NoProfile -NonInteractive -Command \"exit 23\"", NULL, 23, "", STDERR_EMPTY);
+    }
+    else if (wow64)
+    {
+        StringCchPrintfW(program, ARRAYSIZE(program), L"%s\\Sysnative\\WindowsPowerShell\\v1.0\\powershell.exe", windows_dir);
+        check_program(__LINE__, program, L"-NoProfile -NonInteractive -Command \"[Environment]::Is64BitProcess\"", NULL, 0, "True\r\n", STDERR_EMPTY);
+        check_program(__LINE__, program, L"-NoProfile -NonInteractive -Command \"exit 23\"", NULL, 23, "", STDERR_EMPTY);
+    }
+}
+
 static DWORD view_flags(REGSAM view)
 {
     if (view == KEY_WOW64_32KEY)
@@ -240,6 +454,28 @@ static void test_registration(void)
     }
 }
 
+static void test_search_path(void)
+{
+    WCHAR value[2048], expected[MAX_PATH], found[MAX_PATH];
+    DWORD size = sizeof(value);
+    LONG error;
+
+    error = RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", L"Path",
+                         RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL, value, &size);
+    ok(error == ERROR_SUCCESS, "Reading the system Path failed with %ld\n", error);
+    if (error == ERROR_SUCCESS)
+    {
+        _wcsupr(value);
+        ok(wcsstr(value, L"%SYSTEMROOT%\\SYSTEM32\\WINDOWSPOWERSHELL\\V1.0\\") != NULL,
+           "The system Path '%ls' has no PowerShell folder\n", value);
+    }
+
+    ExpandEnvironmentStringsW(L"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", expected, ARRAYSIZE(expected));
+    ok(SearchPathW(NULL, L"powershell.exe", NULL, ARRAYSIZE(found), found, NULL) != 0,
+       "powershell.exe is not on the Path, error %lu\n", GetLastError());
+    ok(!_wcsicmp(found, expected), "powershell.exe found as '%ls', expected '%ls'\n", found, expected);
+}
+
 static BOOL pwsh_installed(void)
 {
     static const WCHAR key[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\pwsh.exe";
@@ -274,6 +510,7 @@ START_TEST(launcher)
     CreateDirectoryW(s_dir, NULL);
 
     test_registration();
+    test_search_path();
     ok(GetFileAttributesW(s_powershell) != INVALID_FILE_ATTRIBUTES, "%ls does not exist\n", s_powershell);
     if (GetFileAttributesW(s_powershell) == INVALID_FILE_ATTRIBUTES)
     {
@@ -283,7 +520,15 @@ START_TEST(launcher)
     if (!engine_runs() && !pwsh_installed())
         skip("PowerShell 7 is not installed\n");
     else
+    {
         test_command_line();
+        test_streams();
+        test_native_commands();
+        test_arguments();
+        test_script_files();
+        test_execution_policy();
+        test_other_view();
+    }
 
     RemoveDirectoryW(s_dir);
 }
