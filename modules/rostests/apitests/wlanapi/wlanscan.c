@@ -76,7 +76,7 @@ FindWlanscan(PWSTR Path, DWORD Count)
         }
     }
     Length = GetSystemDirectoryW(Path, Count);
-    if (!Length || Length + sizeof("\\wlanscan.exe") / sizeof(WCHAR) > Count)
+    if (!Length || Length + ARRAYSIZE(L"\\wlanscan.exe") > Count)
         return FALSE;
     wcscat(Path, L"\\wlanscan.exe");
     return GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES;

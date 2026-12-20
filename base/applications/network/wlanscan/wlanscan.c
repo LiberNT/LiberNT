@@ -125,6 +125,7 @@ ListBss(HANDLE hClient, const GUID *pGuid)
 typedef struct _SCAN_WAIT_CONTEXT
 {
     HANDLE Event;
+    GUID InterfaceGuid;
     DWORD NotificationCode;
     WLAN_REASON_CODE ReasonCode;
 } SCAN_WAIT_CONTEXT;
@@ -139,6 +140,9 @@ ScanNotify(PWLAN_NOTIFICATION_DATA Data, PVOID Context)
 
     if (Data->NotificationCode != wlan_notification_acm_scan_complete &&
         Data->NotificationCode != wlan_notification_acm_scan_fail)
+        return;
+
+    if (!IsEqualGUID(&Data->InterfaceGuid, &Wait->InterfaceGuid) || Wait->NotificationCode != 0)
         return;
 
     Wait->NotificationCode = Data->NotificationCode;
@@ -158,15 +162,21 @@ ScanInterface(HANDLE hClient, const GUID *pGuid)
     SCAN_WAIT_CONTEXT Wait;
     DWORD PrevSource = 0;
     DWORD WaitResult;
+    DWORD WaitError = ERROR_SUCCESS;
     BOOLEAN ScanFresh = FALSE;
 
     wprintf(L"  Scanning...\n");
 
     Wait.Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Wait.InterfaceGuid = *pGuid;
     Wait.NotificationCode = 0;
     Wait.ReasonCode = WLAN_REASON_CODE_SUCCESS;
-    if (Wait.Event != NULL)
-        WlanRegisterNotification(hClient, WLAN_NOTIFICATION_SOURCE_ACM, FALSE, ScanNotify, &Wait, NULL, &PrevSource);
+    if (Wait.Event != NULL &&
+        WlanRegisterNotification(hClient, WLAN_NOTIFICATION_SOURCE_ACM, FALSE, ScanNotify, &Wait, NULL, &PrevSource) != ERROR_SUCCESS)
+    {
+        CloseHandle(Wait.Event);
+        Wait.Event = NULL;
+    }
 
     dwResult = WlanScan(hClient, pGuid, NULL, NULL, NULL);
     if (dwResult != ERROR_SUCCESS)
@@ -174,14 +184,22 @@ ScanInterface(HANDLE hClient, const GUID *pGuid)
 
     if (Wait.Event != NULL)
     {
-        WaitResult = WaitForSingleObject(Wait.Event, 10000);
+        WaitResult = WAIT_FAILED;
+        if (dwResult == ERROR_SUCCESS)
+        {
+            WaitResult = WaitForSingleObject(Wait.Event, 10000);
+            if (WaitResult == WAIT_FAILED)
+                WaitError = GetLastError();
+        }
         WlanRegisterNotification(hClient, WLAN_NOTIFICATION_SOURCE_NONE, FALSE, NULL, NULL, NULL, &PrevSource);
         CloseHandle(Wait.Event);
     }
     else
     {
-        Sleep(4000);
+        if (dwResult == ERROR_SUCCESS)
+            Sleep(4000);
         WaitResult = WAIT_FAILED;
+        WaitError = ERROR_INVALID_HANDLE;
     }
 
     if (dwResult == ERROR_SUCCESS)
@@ -208,7 +226,7 @@ ScanInterface(HANDLE hClient, const GUID *pGuid)
         }
         else
         {
-            wprintf(L"  Scan status: wait error %lu; showing cached results\n", GetLastError());
+            wprintf(L"  Scan status: wait error %lu; showing cached results\n", WaitError);
         }
     }
     wprintf(L"  Results: %s\n", ScanFresh ? L"fresh scan data" : L"scan cache (may be stale)");
