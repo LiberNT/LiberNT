@@ -254,3 +254,66 @@ START_TEST(FolderNavigation)
         Sleep(20);
     Cleanup();
 }
+
+static BOOL
+IsLiveIcon(HICON Icon)
+{
+    ICONINFO Info;
+
+    if (!Icon || !GetIconInfo(Icon, &Info))
+        return FALSE;
+    DeleteObject(Info.hbmMask);
+    if (Info.hbmColor)
+        DeleteObject(Info.hbmColor);
+    return TRUE;
+}
+
+START_TEST(FolderIcons)
+{
+    WCHAR Temp[MAX_PATH], Folder[MAX_PATH], Name[64], Title[MAX_PATH];
+    HWND Window = NULL;
+    HICON Small, Large;
+    HANDLE Thread;
+    DWORD Wait;
+    INT Try;
+
+    StringCchPrintfW(Name, ARRAYSIZE(Name), L"FolderIcons-%lu-%lu", GetCurrentProcessId(), GetTickCount());
+    if (!GetTempPathW(ARRAYSIZE(Temp), Temp) ||
+        FAILED(StringCchPrintfW(Folder, ARRAYSIZE(Folder), L"%s%s", Temp, Name)) ||
+        !CreateDirectoryW(Folder, NULL))
+    {
+        skip("Cannot create the test folder\n");
+        return;
+    }
+
+    ShellExecuteW(NULL, L"open", Folder, NULL, NULL, SW_SHOWNORMAL);
+    for (Try = 0; Try < WAIT_TRIES && !Window; Try++)
+    {
+        while ((Window = FindWindowExW(NULL, Window, L"CabinetWClass", NULL)) != NULL)
+        {
+            if (IsWindowVisible(Window) && GetWindowTextW(Window, Title, ARRAYSIZE(Title)) && wcsstr(Title, Name))
+                break;
+        }
+        if (!Window)
+            Sleep(20);
+    }
+    ok(Window != NULL, "The test folder did not open\n");
+    if (Window)
+    {
+        Thread = OpenThread(SYNCHRONIZE, FALSE, GetWindowThreadProcessId(Window, NULL));
+        Small = (HICON)SendMessageW(Window, WM_GETICON, ICON_SMALL, 0);
+        Large = (HICON)SendMessageW(Window, WM_GETICON, ICON_BIG, 0);
+        ok(IsLiveIcon(Small), "Missing small folder icon\n");
+        ok(IsLiveIcon(Large), "Missing large folder icon\n");
+
+        /* The folder object is released after the window's message loop exits. */
+        PostMessageW(Window, WM_CLOSE, 0, 0);
+        Wait = Thread ? WaitForSingleObject(Thread, 10000) : WAIT_FAILED;
+        if (Thread)
+            CloseHandle(Thread);
+        ok(Wait == WAIT_OBJECT_0, "Folder thread wait returned %#lx\n", Wait);
+        ok(!IsLiveIcon(Small), "Small folder icon %p survived close\n", Small);
+        ok(!IsLiveIcon(Large), "Large folder icon %p survived close\n", Large);
+    }
+    RemoveDirectoryW(Folder);
+}
