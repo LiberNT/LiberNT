@@ -8,6 +8,7 @@ enable_language(CXX)
 host_c_test(NAME ntfs.volume_flush SOURCE t_volume_flush.cpp COMPONENT ntfslib_new_km)
 host_c_test(NAME ntfs.lazy_flush SOURCE t_lazy_flush.cpp COMPONENT ntfslib_new_km)
 host_c_test(NAME ntfs.eviction SOURCE t_eviction.cpp COMPONENT ntfslib_new_km)
+host_c_test(NAME ntfs.cache_fill SOURCE t_cache_fill.cpp COMPONENT ntfslib_new_km)
 
 set(apitests "${LIBERNT_HOST_SOURCE_ROOT}/modules/rostests/apitests")
 set(journal "${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/usn.c")
