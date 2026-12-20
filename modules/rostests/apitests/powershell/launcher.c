@@ -79,14 +79,14 @@ static BOOL run_program(PCWSTR program, PCWSTR arguments, PCSTR input, DWORD *ex
     static READER reader;
     BOOL ret, ended;
 
-    output[0] = 0;
-    if (error)
-        error[0] = 0;
     if (s_reader_stuck)
     {
         SetLastError(ERROR_BUSY);
         return FALSE;
     }
+    output[0] = 0;
+    if (error)
+        error[0] = 0;
     if (input)
     {
         write_file(L"input.txt", input);
@@ -634,13 +634,15 @@ START_TEST(launcher)
         skip("PowerShell 7 is not installed\n");
     else
     {
-        test_command_line();
-        test_streams();
-        test_native_commands();
-        test_arguments();
-        test_script_files();
-        test_execution_policy();
-        test_other_view();
+        static void (*const tests[])(void) =
+        {
+            test_command_line, test_streams, test_native_commands, test_arguments,
+            test_script_files, test_execution_policy, test_other_view
+        };
+
+        for (index = 0; index < ARRAYSIZE(tests) && !s_reader_stuck; index++)
+            tests[index]();
+        ok(!s_reader_stuck, "A child kept its output open; the remaining cases did not run\n");
     }
 
     ok(RemoveDirectoryW(s_dir), "RemoveDirectoryW(%ls) failed with %lu\n", s_dir, GetLastError());
