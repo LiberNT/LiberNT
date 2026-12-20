@@ -1097,7 +1097,10 @@ IppMonSendRequest(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
     }
     Async.CallbackArmed = TRUE;
 
-    if (!WinHttpSetTimeouts(Request, Timeout, Timeout, Timeout, Timeout))
+    /* WinHttpSetTimeouts alone can leave the longer response-header
+     * timeout in effect when the printer accepts the upload but goes silent. */
+    if (!WinHttpSetTimeouts(Request, Timeout, Timeout, Timeout, Timeout) ||
+        !WinHttpSetOption(Request, WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, &Timeout, sizeof(Timeout)))
     {
         Error = GetLastError();
         goto Done;
