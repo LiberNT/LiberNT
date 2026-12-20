@@ -2192,6 +2192,12 @@ struct smbios_memarray
     BYTE                 location;
     BYTE                 use;
     BYTE                 error_correction;
+#ifdef __LIBERNT__
+    DWORD                maximum_capacity;
+    WORD                 error_handle;
+    WORD                 device_count;
+    UINT64               extended_maximum_capacity;
+#endif
 };
 
 struct smbios_processor
@@ -6022,6 +6028,53 @@ static enum fill_status fill_pagefileusage( struct table *table, const struct ex
     return status;
 }
 
+#ifdef __LIBERNT__
+static enum fill_status fill_physicalmemoryarray( struct table *table, const struct expr *cond )
+{
+    enum fill_status status = FILL_STATUS_UNFILTERED;
+    const struct smbios_memarray *array;
+    struct record_physicalmemoryarray *rec;
+    UINT len, index = 0, row = 0;
+    char *buf;
+
+    table->num_rows = 0;
+    if (!(len = GetSystemFirmwareTable( RSMB, 0, NULL, 0 ))) return status;
+    if (!(buf = malloc( len ))) return FILL_STATUS_FAILED;
+    if (GetSystemFirmwareTable( RSMB, 0, buf, len ) != len)
+    {
+        free( buf );
+        return FILL_STATUS_FAILED;
+    }
+
+    while ((array = (const struct smbios_memarray *)find_smbios_entry( SMBIOS_TYPE_MEMARRAY, index++, buf, len )))
+    {
+        if (array->hdr.length < offsetof(struct smbios_memarray, extended_maximum_capacity)) continue;
+        if (!resize_table( table, row + 1, sizeof(*rec) ))
+        {
+            free( buf );
+            return FILL_STATUS_FAILED;
+        }
+
+        rec = (struct record_physicalmemoryarray *)(table->data + row * sizeof(*rec));
+        rec->caption = rec->name = L"Physical Memory Array";
+        rec->memoryerrorcorrection = array->error_correction;
+        if (array->maximum_capacity == 0x80000000)
+        {
+            /* Windows 11 returns the extended SMBIOS value in bytes, despite the WMI qualifier. */
+            rec->max_capacity = 0;
+            rec->max_capacity_ex = array->hdr.length >= sizeof(*array) ? array->extended_maximum_capacity : 0;
+        }
+        else
+            rec->max_capacity_ex = rec->max_capacity = array->maximum_capacity;
+
+        if (!match_row( table, row, cond, &status )) free_row_values( table, row );
+        else row++;
+    }
+    free( buf );
+    table->num_rows = row;
+    return status;
+}
+#else
 static UINT16 get_physicalmemoryarray_errorcorrection(void)
 {
     const struct smbios_header *hdr;
@@ -6063,6 +6116,7 @@ static enum fill_status fill_physicalmemoryarray( struct table *table, const str
     table->num_rows = row;
     return status;
 }
+#endif
 
 static WCHAR *get_reg_value( HKEY key, const WCHAR *value )
 {
