@@ -4,7 +4,9 @@ list(APPEND SOURCE
     bitmap.c
     bitmap_render_target.c
     brush.c
+    color_context.c
     command_list.c
+    compositor.c
     coverage.c
     dc_render_target.c
     device.c
@@ -14,6 +16,7 @@ list(APPEND SOURCE
     effect_builtins.c
     effect_context.c
     effect_draw_info.c
+    effect_render.c
     effect_properties.c
     effect_transform.c
     factory.c
@@ -33,6 +36,7 @@ list(APPEND SOURCE
     wic_render_target.c
     d2d1_command_list.h
     d2d1_common.h
+    d2d1_compositor.h
     d2d1_device.h
     d2d1_effect.h
     d2d1_factory.h
@@ -52,7 +56,7 @@ add_library(d2d1 MODULE
 
 set_module_type(d2d1 win32dll)
 target_compile_definitions(d2d1 PRIVATE __WINESRC__ _USE_MATH_DEFINES)
-target_link_libraries(d2d1 dx10guid uuid wine)
+target_link_libraries(d2d1 dx10guid uuid wine lcms2)
 add_importlibs(d2d1 d3d10_1 d3dcompiler_47 gdi32 user32 advapi32 msvcrt ucrtbase kernel32 ntdll)
 add_delay_importlibs(d2d1 dwrite xmllite ole32)
 add_dependencies(d2d1 d3d_idl_headers psdk)

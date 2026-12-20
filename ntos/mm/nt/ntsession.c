@@ -119,6 +119,17 @@ MiSessionSpaceOfProcess(
     return &Session->Space;
 }
 
+ULONG64
+MiDbgSessionRootFrame(
+    _In_ PEPROCESS Process)
+{
+    PMI_SESSION Session = MiSessionOfProcess(Process);
+
+    if (Session == NULL || !Session->HasSpace || !Session->Space.IsSession)
+        return 0;
+    return Session->Space.RootFrame;
+}
+
 #if DBG || defined(MM_HOST_TEST)
 static
 VOID

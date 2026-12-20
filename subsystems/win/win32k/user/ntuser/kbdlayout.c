@@ -606,7 +606,7 @@ IntReorderKeyboardLayouts(
 {
     PKL pOldKL = gspklBaseLayout;
 
-    if ((pWinSta->Flags & WSS_NOIO) || pNewKL == pOldKL)
+    if (!pWinSta || (pWinSta->Flags & WSS_NOIO) || pNewKL == pOldKL)
         return;
 
     pNewKL->pklPrev->pklNext = pNewKL->pklNext;
@@ -771,7 +771,7 @@ co_UserActivateKeyboardLayout(
         ghklForeground = pKL->hkl;
 
     /* Send shell message if necessary */
-    if (gptiForeground && (gptiForeground->ppi == pti->ppi) && ISITHOOKED(WH_SHELL))
+    if (gptiForeground && (gptiForeground->ppi == pti->ppi))
     {
         /* Send the HKL if needed and remember it */
         if (ghKLSentToShell != pKL->hkl)
@@ -974,7 +974,7 @@ co_IntLoadKeyboardLayoutEx(
 
     UNREFERENCED_PARAMETER(hSafeFile);
 
-    if (hNewKL == NULL || (pWinSta->Flags & WSS_NOIO))
+    if (!pWinSta || hNewKL == NULL || (pWinSta->Flags & WSS_NOIO))
         return NULL;
 
     /* If hOldKL is specified, unload it and load new layput as default */
@@ -1183,7 +1183,7 @@ NtUserGetKeyboardLayoutName(
     BOOL bRet = FALSE;
     PKL pKl;
     PTHREADINFO pti;
-    UNICODE_STRING ustrNameSafe;
+    UNICODE_STRING ustrNameSafe, ustrKF;
     NTSTATUS Status;
 
     UserEnterShared();
@@ -1216,8 +1216,11 @@ NtUserGetKeyboardLayoutName(
             }
 
             /* FIXME: Do not use awchKF */
-            ustrNameSafe.Length = 0;
-            Status = RtlAppendUnicodeToString(&ustrNameSafe, pKl->spkf->awchKF);
+            RtlInitUnicodeString(&ustrKF, pKl->spkf->awchKF);
+            ASSERT(ustrKF.Length < KL_NAMELENGTH * sizeof(WCHAR));
+            Status = RtlUpcaseUnicodeString(&ustrNameSafe, &ustrKF, FALSE);
+            if (NT_SUCCESS(Status))
+                ustrNameSafe.Buffer[ustrNameSafe.Length / sizeof(WCHAR)] = UNICODE_NULL;
         }
 
         if (NT_SUCCESS(Status))

@@ -171,10 +171,8 @@ BOOLEAN AddrIsBroadcastMatch(
     TcpipAcquireSpinLock(&InterfaceListLock, &OldIrql);
 
     ForEachInterface(IF) {
-        if (IF->Unicast.Type != IP_ADDRESS_V4 || IF->Broadcast.Type != IP_ADDRESS_V4)
-            continue;
-
-        if ((AddrIsUnspecified(UnicastAddress) ||
+        if (IF->Unicast.Type == IP_ADDRESS_V4 && IF->Broadcast.Type == IP_ADDRESS_V4 &&
+            (AddrIsUnspecified(UnicastAddress) ||
              AddrIsEqual(&IF->Unicast, UnicastAddress)) &&
             (AddrIsEqual(&IF->Broadcast, BroadcastAddress))) {
             Match = TRUE;
@@ -523,9 +521,10 @@ PADDRESS_FILE AddrSearchNext(
             SearchContext->Protocol,
             A2S(SearchContext->Address)));
 
-        /* See if this address matches the search criteria */
+        /* See if this address matches the search criteria; a closed address only waits for its last reference */
         if ((Current->Port    == SearchContext->Port) &&
             (Current->Protocol == SearchContext->Protocol) &&
+            (ReadNoFence(&Current->Sharers) != 0) &&
             (AddrFileReceiveMatch(Current, SearchContext->Address)) &&
             /* This also takes the reference returned to the caller. An
              * address file being freed is not a match. */
@@ -791,6 +790,7 @@ NTSTATUS FileOpenAddress(
   /* Set our default options */
   AddrFile->TTL = 128;
   AddrFile->MulticastTTL = 1;
+  AddrFile->MulticastLoop = TRUE;
   AddrFile->DF = 0;
   AddrFile->BCast = 1;
   AddrFile->HeaderIncl = 0;

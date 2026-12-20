@@ -9,6 +9,9 @@ typedef int (CDECL *PFN_mbsnbicmp)(const unsigned char *, const unsigned char *,
 static void pair(PFN_mbsnbicmp fn, const char *name, unsigned char a, unsigned char b, size_t len, int expected)
 {
     unsigned char s1[2]={a,0},s2[2]={b,0};
+#ifdef _M_IX86
+    expected = (expected > 0) - (expected < 0);
+#endif
     ok(fn(s1,s2,len)==expected,"%s: got %d, expected %d\n",name,fn(s1,s2,len),expected);
 }
 START_TEST(_mbsnbicmp)
@@ -30,5 +33,9 @@ START_TEST(_mbsnbicmp)
     pair(fn,"c0-e0-1",0xc0,0xe0,1,-32);
     pair(fn,"ff-9f-1",0xff,0x9f,1,96);
     ok(fn(az,a,1)==0,"az-a-1 mismatch\n");
+#ifdef _M_IX86
+    ok(fn(az,a,2)==1,"az-a-2 mismatch\n");
+#else
     ok(fn(az,a,2)==122,"az-a-2 mismatch\n");
+#endif
 }

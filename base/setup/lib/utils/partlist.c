@@ -1237,7 +1237,9 @@ AddVolume:
     else if (IsRecognizedPartition(PartEntry->PartitionType) || // PartitionInfo->RecognizedPartition
              IsOEMPartition(PartEntry->PartitionType) ||
              PartEntry->PartitionType == PARTITION_SYSTEM ||
-             IsEqualGUID(&PartEntry->PartitionTypeGuid, &PARTITION_SYSTEM_GUID))
+             IsEqualGUID(&PartEntry->PartitionTypeGuid, &PARTITION_SYSTEM_GUID) ||
+             (DiskEntry->DiskStyle == PARTITION_STYLE_GPT &&
+              !IsEqualGUID(&PartEntry->PartitionTypeGuid, &PARTITION_MSFT_RESERVED_GUID)))
     {
         PVOLENTRY Volume;
         NTSTATUS Status;
@@ -4887,7 +4889,7 @@ WaitForPartitionDevice(
     DPRINT1("Partition device %S did not appear\n", PartEntry->DeviceName);
 }
 
-BOOLEAN
+NTSTATUS
 WritePartitionsToDisk(
     IN PPARTLIST List)
 {
@@ -4897,7 +4899,7 @@ WritePartitionsToDisk(
     PVOLENTRY Volume;
 
     if (!List)
-        return TRUE;
+        return STATUS_SUCCESS;
 
     /* Unmount all the pending volumes */
     Status = STATUS_SUCCESS;
@@ -4912,7 +4914,7 @@ WritePartitionsToDisk(
         RtlFreeHeap(ProcessHeap, 0, Volume);
     }
     if (!NT_SUCCESS(Status))
-        return FALSE;
+        return Status;
 
     /* Write all the partitions to all the disks */
     for (Entry = List->DiskListHead.Flink;
@@ -4928,6 +4930,7 @@ WritePartitionsToDisk(
             {
                 DPRINT1("WritePartitionsToDisk() failed to update disk %lu, Status 0x%08lx\n",
                         DiskEntry->DiskNumber, Status);
+                return Status;
             }
         }
     }
@@ -4946,7 +4949,7 @@ WritePartitionsToDisk(
         InitVolumeDeviceName(Volume, NULL);
     }
 
-    return TRUE;
+    return STATUS_SUCCESS;
 }
 
 
@@ -5085,6 +5088,32 @@ SetMBRPartitionType(
     DiskEntry->LayoutBuffer->PartitionEntry[PartEntry->PartitionIndex].PartitionType = PartitionType;
     DiskEntry->LayoutBuffer->PartitionEntry[PartEntry->PartitionIndex].RecognizedPartition = IsRecognizedPartition(PartitionType);
     DiskEntry->LayoutBuffer->PartitionEntry[PartEntry->PartitionIndex].RewritePartition = TRUE;
+}
+
+VOID
+SetGptPartitionType(
+    _In_ PPARTENTRY PartEntry,
+    _In_ const GUID* PartitionType)
+{
+    PDISKENTRY DiskEntry = PartEntry->DiskEntry;
+    PPARTITION_INFORMATION_EX PartitionInfo;
+
+    ASSERT(DiskEntry->DiskStyle == PARTITION_STYLE_GPT);
+    ASSERT(PartEntry->IsPartitioned);
+    ASSERT(DiskEntry->LayoutBufferEx);
+    ASSERT(PartEntry->PartitionIndex < DiskEntry->LayoutBufferEx->PartitionCount);
+
+    if (IsEqualGUID(&PartEntry->PartitionTypeGuid, PartitionType))
+        return;
+
+    PartEntry->PartitionTypeGuid = *PartitionType;
+    PartEntry->PartitionType = GptPartitionClass(PartitionType);
+
+    PartitionInfo = &DiskEntry->LayoutBufferEx->PartitionEntry[PartEntry->PartitionIndex];
+    ASSERT(PartitionInfo->PartitionStyle == PARTITION_STYLE_GPT);
+    PartitionInfo->Gpt.PartitionType = *PartitionType;
+    PartitionInfo->RewritePartition = TRUE;
+    DiskEntry->Dirty = TRUE;
 }
 
 /* EOF */

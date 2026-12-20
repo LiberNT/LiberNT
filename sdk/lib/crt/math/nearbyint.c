@@ -6,17 +6,21 @@
  */
 #include <math.h>
 #include <fenv.h>
+#include <stdint.h>
+#include <string.h>
 
 double __cdecl nearbyint(double x)
 {
-    volatile double Input = x;
     volatile double Result;
     fenv_t Environment;
+    uint64_t Bits;
 
-    if (isnan(x))
+    /* The operand is read as bits: loading a subnormal outside the held environment would leave the denormal exception */
+    memcpy(&Bits, &x, sizeof(Bits));
+    if ((Bits & 0x7fffffffffffffffULL) > 0x7ff0000000000000ULL)
         return x + x;
     feholdexcept(&Environment);
-    Result = rint(Input);
+    Result = rint(x);
     fesetenv(&Environment);
     return Result;
 }

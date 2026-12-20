@@ -1344,13 +1344,20 @@ IopReinitializeBootDrivers(VOID)
                                &DriverBootReinitTailEntry);
 }
 
+typedef struct _IOP_LOAD_UNLOAD_PACKET
+{
+    WORK_QUEUE_ITEM WorkItem;
+    KEVENT Event;
+    PUNICODE_STRING DriverServiceName;
+    BOOLEAN Unload;
+    NTSTATUS Status;
+} IOP_LOAD_UNLOAD_PACKET, *PIOP_LOAD_UNLOAD_PACKET;
+
+static
 NTSTATUS
-NTAPI
-NtLoadDriver(
+IopLoadDriverByServiceName(
     _In_ PUNICODE_STRING DriverServiceName)
 {
-    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
-    UNICODE_STRING CapturedName;
     PDRIVER_OBJECT DriverObject;
     OBJECT_ATTRIBUTES ObjectAttributes;
     NTSTATUS Status;
@@ -1358,33 +1365,14 @@ NtLoadDriver(
 
     PAGED_CODE();
 
-    if (!SeSinglePrivilegeCheck(SeLoadDriverPrivilege, PreviousMode))
-    {
-        return STATUS_PRIVILEGE_NOT_HELD;
-    }
-
-    Status = ProbeAndCaptureUnicodeString(&CapturedName,
-                                          PreviousMode,
-                                          DriverServiceName);
-    if (!NT_SUCCESS(Status)) return Status;
-
-    if (CapturedName.Length == 0)
-    {
-        ReleaseCapturedUnicodeString(&CapturedName, PreviousMode);
-        return STATUS_INVALID_PARAMETER;
-    }
-
     /* The caller names the service by the full path of its key */
     InitializeObjectAttributes(&ObjectAttributes,
-                               &CapturedName,
+                               DriverServiceName,
                                OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
                                NULL,
                                NULL);
 
     Status = ZwOpenKey(&ServiceHandle, KEY_READ, &ObjectAttributes);
-
-    ReleaseCapturedUnicodeString(&CapturedName, PreviousMode);
-
     if (!NT_SUCCESS(Status)) return Status;
 
     KeEnterCriticalRegion();
@@ -1411,6 +1399,132 @@ NtLoadDriver(
 
     /* A driver with no device to attach still gets to finish initializing */
     if (IopSystemDriversInitialized) IopReinitializeDrivers();
+
+    return Status;
+}
+
+static
+NTSTATUS
+IopUnloadDriverByServiceName(
+    _In_ PUNICODE_STRING DriverServiceName)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(&IopDriverLoadResource, TRUE);
+
+    Status = IopUnloadDriver(DriverServiceName, FALSE);
+
+    ExReleaseResourceLite(&IopDriverLoadResource);
+    KeLeaveCriticalRegion();
+
+    return Status;
+}
+
+static
+VOID
+IopRunLoadUnloadPacket(
+    _Inout_ PIOP_LOAD_UNLOAD_PACKET Packet)
+{
+    PAGED_CODE();
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(PsGetCurrentProcess() == PsInitialSystemProcess);
+    ASSERT(PsIsSystemThread(PsGetCurrentThread()));
+    ASSERT(ExGetPreviousMode() == KernelMode);
+    ASSERT(Packet->DriverServiceName != NULL);
+    ASSERT(Packet->DriverServiceName->Length != 0);
+
+    if (Packet->Unload)
+    {
+        Packet->Status = IopUnloadDriverByServiceName(Packet->DriverServiceName);
+    }
+    else
+    {
+        Packet->Status = IopLoadDriverByServiceName(Packet->DriverServiceName);
+    }
+}
+
+static
+VOID
+NTAPI
+IopLoadUnloadDriverWorker(
+    _In_ PVOID Context)
+{
+    PIOP_LOAD_UNLOAD_PACKET Packet = Context;
+
+    PAGED_CODE();
+
+    IopRunLoadUnloadPacket(Packet);
+    KeSetEvent(&Packet->Event, IO_NO_INCREMENT, FALSE);
+}
+
+static
+NTSTATUS
+IopLoadUnloadDriverInSystemProcess(
+    _In_ PUNICODE_STRING DriverServiceName,
+    _In_ BOOLEAN Unload)
+{
+    IOP_LOAD_UNLOAD_PACKET Packet;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    ASSERT(DriverServiceName != NULL);
+    ASSERT(DriverServiceName->Length != 0);
+
+    Packet.DriverServiceName = DriverServiceName;
+    Packet.Unload = Unload;
+    Packet.Status = STATUS_UNSUCCESSFUL;
+
+    if (PsGetCurrentProcess() == PsInitialSystemProcess && PsIsSystemThread(PsGetCurrentThread()))
+    {
+        IopRunLoadUnloadPacket(&Packet);
+        return Packet.Status;
+    }
+
+    KeInitializeEvent(&Packet.Event, NotificationEvent, FALSE);
+    ExInitializeWorkItem(&Packet.WorkItem, IopLoadUnloadDriverWorker, &Packet);
+    ExQueueWorkItem(&Packet.WorkItem, DelayedWorkQueue);
+
+    Status = KeWaitForSingleObject(&Packet.Event, UserRequest, KernelMode, FALSE, NULL);
+    ASSERT(Status == STATUS_SUCCESS);
+
+    return Packet.Status;
+}
+
+NTSTATUS
+NTAPI
+NtLoadDriver(
+    _In_ PUNICODE_STRING DriverServiceName)
+{
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    UNICODE_STRING CapturedName;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!SeSinglePrivilegeCheck(SeLoadDriverPrivilege, PreviousMode))
+    {
+        return STATUS_PRIVILEGE_NOT_HELD;
+    }
+
+    Status = ProbeAndCaptureUnicodeString(&CapturedName,
+                                          PreviousMode,
+                                          DriverServiceName);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    if (CapturedName.Length == 0)
+    {
+        ReleaseCapturedUnicodeString(&CapturedName, PreviousMode);
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    Status = IopLoadUnloadDriverInSystemProcess(&CapturedName, FALSE);
+
+    ReleaseCapturedUnicodeString(&CapturedName, PreviousMode);
 
     return Status;
 }
@@ -1442,13 +1556,7 @@ NtUnloadDriver(
         return STATUS_INVALID_PARAMETER;
     }
 
-    KeEnterCriticalRegion();
-    ExAcquireResourceExclusiveLite(&IopDriverLoadResource, TRUE);
-
-    Status = IopUnloadDriver(&CapturedName, FALSE);
-
-    ExReleaseResourceLite(&IopDriverLoadResource);
-    KeLeaveCriticalRegion();
+    Status = IopLoadUnloadDriverInSystemProcess(&CapturedName, TRUE);
 
     ReleaseCapturedUnicodeString(&CapturedName, PreviousMode);
 

@@ -39,7 +39,7 @@ struct domentity
     IXMLDOMEntity IXMLDOMEntity_iface;
     LONG refcount;
     struct domnode *node;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct node_tearoff tearoff;
 #endif
 };
@@ -58,7 +58,7 @@ static inline struct domentity *impl_from_IXMLDOMEntity(IXMLDOMEntity *iface)
     return CONTAINING_RECORD(iface, struct domentity, IXMLDOMEntity_iface);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const IID * const domentity_typed_iids[] =
 {
     &IID_IXMLDOMEntity,
@@ -71,7 +71,7 @@ static HRESULT WINAPI domentity_QueryInterface(IXMLDOMEntity *iface, REFIID riid
     struct domentity *entity = impl_from_IXMLDOMEntity(iface);
 
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), obj);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (node_tearoff_query_interface(&entity->tearoff, (IUnknown *)iface, &entity->dispex, entity->node,
             domentity_typed_iids, riid, obj))
         return *obj ? S_OK : E_NOINTERFACE;
@@ -114,7 +114,7 @@ static ULONG WINAPI domentity_AddRef(IXMLDOMEntity *iface)
 
     TRACE("%p, refcount %ld.\n", iface, refcount);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return node_tearoff_refcount(&entity->tearoff, entity->node, refcount);
 #else
     return refcount;
@@ -124,7 +124,7 @@ static ULONG WINAPI domentity_AddRef(IXMLDOMEntity *iface)
 static ULONG WINAPI domentity_Release(IXMLDOMEntity *iface)
 {
     struct domentity *entity = impl_from_IXMLDOMEntity(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG reported;
     ULONG refcount = node_tearoff_decrement(&entity->tearoff, entity->node, &entity->refcount, &reported);
 #else
@@ -135,14 +135,14 @@ static ULONG WINAPI domentity_Release(IXMLDOMEntity *iface)
 
     if (!refcount)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         node_tearoff_cleanup(&entity->tearoff);
 #endif
         domnode_release(entity->node);
         free(entity);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return reported;
 #else
     return refcount;
@@ -386,7 +386,7 @@ static HRESULT WINAPI domentity_put_dataType(IXMLDOMEntity *iface, BSTR p)
 
 static HRESULT WINAPI domentity_get_xml(IXMLDOMEntity *iface, BSTR *p)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct domentity *entity = impl_from_IXMLDOMEntity(iface);
 
     TRACE("%p, %p.\n", iface, p);

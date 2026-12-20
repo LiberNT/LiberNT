@@ -159,8 +159,8 @@ Directory::CreateNode(
         (NodeBuffer->IndexHeader.IndexOffset & 7) != 0 ||
         NodeBuffer->IndexHeader.IndexOffset >
             NodeBuffer->IndexHeader.TotalIndexSize ||
-        (ULONG)FIELD_OFFSET(IndexBuffer, IndexHeader) +
-            NodeBuffer->IndexHeader.TotalIndexSize > IndexRecordSize)
+        NodeBuffer->IndexHeader.TotalIndexSize >
+            IndexRecordSize - (ULONG)FIELD_OFFSET(IndexBuffer, IndexHeader))
     {
         return STATUS_FILE_CORRUPT_ERROR;
     }
@@ -295,9 +295,8 @@ Directory::CreateRootNode(_In_  PFileRecord File,
                          (IndexRootData->Header.TotalIndexSize);
 
     // Make sure we won't try reading past the attribute-end
-    if (((ULONG)FIELD_OFFSET(IndexRootEx, Header) +
-         IndexRootData->Header.TotalIndexSize) >
-        IndexRootAttribute->Resident.DataLength ||
+    if (IndexRootData->Header.TotalIndexSize >
+            IndexRootAttribute->Resident.DataLength - (ULONG)FIELD_OFFSET(IndexRootEx, Header) ||
         (IndexRootData->Header.IndexOffset & 7) != 0 ||
         IndexRootData->Header.IndexOffset >
             IndexRootData->Header.TotalIndexSize)

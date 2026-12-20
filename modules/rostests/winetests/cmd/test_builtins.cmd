@@ -2060,6 +2060,13 @@ echo > notbaz
 echo --- basic wildcards
 for %%i in (ba*) do echo %%i
 for %%i in ("ba*" "ba?baz" "notbaz") do echo %%i
+mkdir "sp@space@ace"
+echo > "sp@space@ace\bazbaz"
+for %%i in ("sp@space@ace\ba*") do echo %%i
+for %%i in ("sp@space@ace"\ba*) do echo %%i
+for %%i in (sp"@space@"ace\ba*) do echo %%i
+for %%i in (b"a"z*) do echo %%i
+rmdir /s/q "sp@space@ace"
 echo --- wildcards in subdirs
 echo something>pop\bar1
 echo something>pop\bar2.txt

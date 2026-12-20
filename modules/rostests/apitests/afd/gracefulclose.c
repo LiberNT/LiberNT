@@ -133,34 +133,18 @@ TestShutdownBehindBufferedSends(void)
     if (listener != INVALID_SOCKET) closesocket(listener);
 }
 
-typedef struct _BLOCKED_SEND
-{
-    SOCKET Socket;
-    int Result;
-    int Error;
-} BLOCKED_SEND;
-
-static DWORD WINAPI
-BlockedSendThread(PVOID Parameter)
-{
-    static char buffer[65536];
-    BLOCKED_SEND *Send = Parameter;
-
-    Send->Result = send(Send->Socket, buffer, sizeof(buffer), 0);
-    Send->Error = WSAGetLastError();
-    return 0;
-}
-
 /* A send shutdown while another send still waits keeps the data accepted before it */
 static void
 TestShutdownBehindBlockedSend(void)
 {
     static char buffer[65536];
+    static char pending_buffer[65536];
     SOCKET listener, client, server;
-    BLOCKED_SEND Send = { INVALID_SOCKET, 0, 0 };
-    DWORD timeout = 5000;
+    WSAOVERLAPPED overlapped = { 0 };
+    WSABUF pending_send = { sizeof(pending_buffer), pending_buffer };
+    DWORD timeout = 5000, bytes = 0, flags = 0;
     u_long mode = 1;
-    HANDLE thread;
+    BOOL pending;
     int result, sent = 0, received = 0;
 
     if (!ConnectLoopback(&listener, &client, &server))
@@ -179,11 +163,11 @@ TestShutdownBehindBlockedSend(void)
     result = ioctlsocket(client, FIONBIO, &mode);
     ok(!result, "FIONBIO failed: %d\n", WSAGetLastError());
 
-    Send.Socket = client;
-    thread = CreateThread(NULL, 0, BlockedSendThread, &Send, 0, NULL);
-    ok(thread != NULL, "CreateThread failed: %lu\n", GetLastError());
-    if (thread)
-        ok(WaitForSingleObject(thread, 300) == WAIT_TIMEOUT, "The send did not wait\n");
+    overlapped.hEvent = WSACreateEvent();
+    ok(overlapped.hEvent != WSA_INVALID_EVENT, "WSACreateEvent failed: %d\n", WSAGetLastError());
+    result = WSASend(client, &pending_send, 1, &bytes, 0, &overlapped, NULL);
+    pending = (result == SOCKET_ERROR && WSAGetLastError() == WSA_IO_PENDING);
+    ok(pending, "The send did not wait: returned %d, error %d\n", result, WSAGetLastError());
 
     result = shutdown(client, SD_SEND);
     ok(!result, "shutdown returned %d, error %d\n", result, WSAGetLastError());
@@ -195,14 +179,16 @@ TestShutdownBehindBlockedSend(void)
     ok(result == 0, "Expected EOF, got %d, error %d\n", result, WSAGetLastError());
     ok(received >= sent, "Received %d of the %d bytes accepted before the shutdown\n", received, sent);
 
-    if (thread)
+    if (pending)
     {
-        ok(WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0, "The send did not end\n");
-        ok(Send.Result == sizeof(buffer), "The waiting send returned %d, error %d\n", Send.Result, Send.Error);
-        ok(received == sent + (int)sizeof(buffer), "Received %d of %d bytes\n", received, sent + (int)sizeof(buffer));
-        CloseHandle(thread);
+        ok(WSAWaitForMultipleEvents(1, &overlapped.hEvent, TRUE, 5000, FALSE) == WSA_WAIT_EVENT_0, "The send did not end\n");
+        ok(WSAGetOverlappedResult(client, &overlapped, &bytes, FALSE, &flags) && bytes == sizeof(pending_buffer),
+           "The waiting send returned %lu bytes, error %d\n", bytes, WSAGetLastError());
+        ok(received == sent + (int)sizeof(pending_buffer), "Received %d of %d bytes\n", received, sent + (int)sizeof(pending_buffer));
     }
 
+    if (overlapped.hEvent != WSA_INVALID_EVENT)
+        WSACloseEvent(overlapped.hEvent);
     closesocket(server);
     closesocket(client);
     closesocket(listener);

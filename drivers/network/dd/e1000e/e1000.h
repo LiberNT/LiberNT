@@ -472,7 +472,8 @@ typedef struct _E1000_ADAPTER
     BOOLEAN                 IsPCIe;             /* PCIe vs PCI device */
     BOOLEAN                 HasFlash;           /* Has flash NVM */
     BOOLEAN                 IsPchLan;
-    BOOLEAN                 IsIgc;
+    BOOLEAN                 IsIgc;              /* 82576, I225 and I226 queues and descriptors */
+    BOOLEAN                 IsIgb;              /* 82576; IsIgc is set too */
     BOOLEAN                 IgcMsix;
     BOOLEAN                 PchHalting;
     ULONG                   PchGeneration;
@@ -682,10 +683,10 @@ typedef struct _E1000_ADAPTER
 FORCEINLINE
 ULONG
 E1000RegisterOffset(
-    _In_ BOOLEAN IsIgc,
+    _In_ BOOLEAN Remapped,
     _In_ ULONG Reg)
 {
-    if (!IsIgc)
+    if (!Remapped)
         return Reg;
     switch (Reg)
     {
@@ -699,10 +700,10 @@ E1000RegisterOffset(
 }
 
 #define E1000_READ_REG(Adapter, Reg) \
-    READ_REGISTER_ULONG((PULONG)((Adapter)->IoBase + E1000RegisterOffset((Adapter)->IsIgc, (Reg))))
+    READ_REGISTER_ULONG((PULONG)((Adapter)->IoBase + E1000RegisterOffset((Adapter)->IsIgc && !(Adapter)->IsIgb, (Reg))))
 
 #define E1000_WRITE_REG(Adapter, Reg, Value) \
-    WRITE_REGISTER_ULONG((PULONG)((Adapter)->IoBase + E1000RegisterOffset((Adapter)->IsIgc, (Reg))), (Value))
+    WRITE_REGISTER_ULONG((PULONG)((Adapter)->IoBase + E1000RegisterOffset((Adapter)->IsIgc && !(Adapter)->IsIgb, (Reg))), (Value))
 
 #define E1000_READ_REG_ARRAY(Adapter, Reg, Index) \
     READ_REGISTER_ULONG((PULONG)((Adapter)->IoBase + (Reg) + ((Index) << 2)))

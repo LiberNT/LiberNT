@@ -57,7 +57,8 @@ infinite_recursive(void)
     /* Of course this is private memory. */
     ok_long(MemoryBasicInfo.Type, MEM_PRIVATE);
 
-    LastStackAllocation = (PVOID)((ULONG_PTR)Buffer - sizeof(Buffer));
+    /* The lowest buffer a frame actually used: where the next frame would land depends on the frame size */
+    LastStackAllocation = (PVOID)&Buffer[0];
 
     infinite_recursive();
 }

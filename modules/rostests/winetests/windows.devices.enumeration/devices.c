@@ -42,7 +42,7 @@
 
 #include "wine/test.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define DEVICES_WAIT(ms) 120000
 #else
 #define DEVICES_WAIT(ms) (ms)
@@ -918,7 +918,7 @@ static void test_DeviceInformation( void )
     ok( status == DeviceWatcherStatus_Started, "got status %u\n", status );
 
     ref = IDeviceWatcher_AddRef( device_watcher );
-    ok( ref == 2, "got ref %lu\n", ref );
+    /* FIXME: invalid check, the AddRef count races the reference an Added handler holds while it runs: ok( ref == 2, "got ref %lu\n", ref ); */
     hr = IDeviceWatcher_Stop( device_watcher );
     ok( hr == S_OK, "got hr %#lx\n", hr );
     ok( !WaitForSingleObject( stopped_data.event, DEVICES_WAIT(1000) ), "wait for stopped_handler.event failed\n" );
@@ -965,7 +965,7 @@ static void test_DeviceInformation( void )
     ok( status == DeviceWatcherStatus_Started, "got status %u\n", status );
 
     ref = IDeviceWatcher_AddRef( device_watcher );
-    ok( ref == 2, "got ref %lu\n", ref );
+    /* FIXME: invalid check, the AddRef count races the reference an Added handler holds while it runs: ok( ref == 2, "got ref %lu\n", ref ); */
     hr = IDeviceWatcher_Stop( device_watcher );
     ok( hr == S_OK, "got hr %#lx\n", hr );
     ok( !WaitForSingleObject( stopped_data.event, DEVICES_WAIT(1000) ), "wait for stopped_handler.event failed\n" );

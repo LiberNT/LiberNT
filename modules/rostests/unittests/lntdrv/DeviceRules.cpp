@@ -58,6 +58,25 @@ static void CheckVersion(const wchar_t *installed, const wchar_t *offered, Drive
        offered, (int)CompareVersionText(device, offered), (int)expected);
 }
 
+static void CheckPublishedBeforeInstalledDriver()
+{
+    DeviceInfo gpio = Device(L"ACPI\\AMDI0030\\0", { L"ACPI\\AMDI0030", L"*AMDI0030" }, {});
+    const std::vector<std::wstring> sameId = { L"ACPI\\AMDI0030" };
+    SYSTEMTIME installed = { 2026, 10, 0, 22 };
+
+    gpio.Inf = L"amdgpio.inf";
+    gpio.Service = L"amdgpio";
+    gpio.DriverVersion = L"1.0.0.0";
+    gpio.MatchingId = L"ACPI\\AMDI0030";
+    ok(SystemTimeToFileTime(&installed, &gpio.DriverDateData), "SystemTimeToFileTime failed\n");
+    ok(CompareVersionText(gpio, L"2.2.0.121", sameId, L"6/11/2021") == DriverOrder::Older,
+       "update published before the installed driver's date: order %d\n",
+       (int)CompareVersionText(gpio, L"2.2.0.121", sameId, L"6/11/2021"));
+    ok(CompareVersionText(gpio, L"2.2.0.121", sameId, L"12/1/2026") == DriverOrder::Newer,
+       "update published after the installed driver's date: order %d\n",
+       (int)CompareVersionText(gpio, L"2.2.0.121", sameId, L"12/1/2026"));
+}
+
 static void CheckOfferedRank()
 {
     DeviceInfo gpu = Device(L"PCI\\VEN_1002&DEV_15D8&SUBSYS_01231002&REV_C2\\4&8AC26EC8&0&0041",
@@ -343,6 +362,7 @@ START_TEST(DeviceRules)
     CheckVersion(L"65535.0.0.0", L"1.0.0.0", DriverOrder::Older);
     CheckVersion(L"1.65535.0.0", L"2.0.0.0", DriverOrder::Newer);
     CheckOfferedRank();
+    CheckPublishedBeforeInstalledDriver();
     CheckCatalogSource();
     CheckCatalogTarget();
     CheckInstallAllSelection();

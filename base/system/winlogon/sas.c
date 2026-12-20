@@ -289,7 +289,7 @@ StartDesktopCompositor(
     UINT Length;
     BOOL ret;
 
-    ASSERT(Session->UserToken != NULL);
+    ASSERT(Session->UserToken != NULL || Session->LiveSystem);
     ASSERT(Session->DwmProcess == NULL);
     ASSERT(Session->DwmWait == NULL);
     if (IsConsoleBoot())
@@ -301,27 +301,44 @@ StartDesktopCompositor(
         ERR("WL: Failed to build the desktop compositor path\n");
         return FALSE;
     }
-    /* TODO: run the compositor under its own Window Manager account instead of the user's token */
-    if (!DuplicateTokenEx(Session->UserToken, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenPrimary, &hToken))
-    {
-        ERR("WL: DuplicateTokenEx() failed with error %lu\n", GetLastError());
-        return FALSE;
-    }
     ZeroMemory(&StartupInfo, sizeof(StartupInfo));
     StartupInfo.cb = sizeof(StartupInfo);
     StartupInfo.lpDesktop = L"WinSta0\\Default";
-    ret = CreateProcessAsUserW(hToken,
-                               Path,
-                               NULL,
-                               NULL,
-                               NULL,
-                               FALSE,
-                               CREATE_UNICODE_ENVIRONMENT,
-                               Environment,
-                               NULL,
-                               &StartupInfo,
-                               &ProcessInformation);
-    CloseHandle(hToken);
+    if (Session->UserToken == NULL)
+    {
+        /* The live system's shell runs without a signed-in user, so its compositor runs as the system too */
+        ret = CreateProcessW(Path,
+                             NULL,
+                             NULL,
+                             NULL,
+                             FALSE,
+                             CREATE_UNICODE_ENVIRONMENT,
+                             Environment,
+                             NULL,
+                             &StartupInfo,
+                             &ProcessInformation);
+    }
+    else
+    {
+        /* TODO: run the compositor under its own Window Manager account instead of the user's token */
+        if (!DuplicateTokenEx(Session->UserToken, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenPrimary, &hToken))
+        {
+            ERR("WL: DuplicateTokenEx() failed with error %lu\n", GetLastError());
+            return FALSE;
+        }
+        ret = CreateProcessAsUserW(hToken,
+                                   Path,
+                                   NULL,
+                                   NULL,
+                                   NULL,
+                                   FALSE,
+                                   CREATE_UNICODE_ENVIRONMENT,
+                                   Environment,
+                                   NULL,
+                                   &StartupInfo,
+                                   &ProcessInformation);
+        CloseHandle(hToken);
+    }
     if (!ret)
     {
         ERR("WL: Failed to start the desktop compositor %s (error %lu)\n", debugstr_w(Path), GetLastError());
@@ -343,14 +360,14 @@ StartDesktopCompositor(
     return TRUE;
 }
 
-static VOID
+VOID
 RestartDesktopCompositor(
     _Inout_ PWLSESSION Session)
 {
     LPVOID lpEnvironment = NULL;
     BOOLEAN Old;
 
-    if (Session->UserToken == NULL || Session->DwmProcess != NULL)
+    if ((Session->UserToken == NULL && !Session->LiveSystem) || Session->DwmProcess != NULL)
         return;
     if (!CreateEnvironmentBlock(&lpEnvironment, Session->UserToken, TRUE))
     {
@@ -748,17 +765,17 @@ PlayLogonSoundThread(
         goto Cleanup;
     }
 
-    /* Open the wdmaud service */
-    hService = OpenServiceW(hSCManager, L"wdmaud", GENERIC_READ);
+    /* Open the audio service */
+    hService = OpenServiceW(hSCManager, L"AudioSrv", GENERIC_READ);
     if (!hService)
     {
         /* The service is not installed */
-        TRACE("Failed to open wdmaud service (%x)\n", GetLastError());
+        TRACE("Failed to open the audio service (%x)\n", GetLastError());
         CloseServiceHandle(hSCManager);
         goto Cleanup;
     }
 
-    /* Wait for wdmaud to start */
+    /* Wait for the audio service to start */
     do
     {
         if (!QueryServiceStatusEx(hService, SC_STATUS_PROCESS_INFO, (LPBYTE)&Info, sizeof(SERVICE_STATUS_PROCESS), &dwSize))
@@ -777,10 +794,10 @@ PlayLogonSoundThread(
     CloseServiceHandle(hService);
     CloseServiceHandle(hSCManager);
 
-    /* If wdmaud is not running exit */
+    /* If the audio service is not running exit */
     if (Info.dwCurrentState != SERVICE_RUNNING)
     {
-        WARN("wdmaud has not started!\n");
+        WARN("The audio service has not started!\n");
         goto Cleanup;
     }
 
@@ -804,7 +821,6 @@ Cleanup:
     return 0;
 }
 
-static
 VOID
 PlayLogonSound(
     _In_ PWLSESSION Session)
@@ -829,7 +845,6 @@ PlayLogonSound(
 }
 
 /* A logon accepts the boot unless Winlogon\ReportBootOk is "0" (a boot verification program reports it instead). */
-static
 VOID
 ReportBootOk(VOID)
 {
@@ -1683,6 +1698,7 @@ HandleShutdown(
     if (Session->LogonState == STATE_INIT)
     {
         /* A setup shell has no separate user-logoff phase. */
+        StopDesktopCompositorWatch(Session);
         CallNotificationDlls(Session, ShutdownHandler);
         if (Session->Gina.Initialized)
             Session->Gina.Functions.WlxShutdown(Session->Gina.Context, wlxAction);

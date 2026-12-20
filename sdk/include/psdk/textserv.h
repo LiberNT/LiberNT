@@ -23,7 +23,7 @@
 extern "C" {
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <wine/asm.h>
 #endif
 
@@ -180,6 +180,18 @@ enum TXTNATURALSIZE {
 enum TXTVIEW {
     TXTVIEW_ACTIVE = 0,
     TXTVIEW_INACTIVE = -1
+};
+
+enum CHANGETYPE {
+    CN_GENERIC = 0,
+    CN_TEXTCHANGED = 1,
+    CN_NEWUNDO = 2,
+    CN_NEWREDO = 4
+};
+
+struct CHANGENOTIFY {
+    DWORD dwChangeType;
+    void *pvCookieData;
 };
 
 #define TXTBIT_RICHTEXT         0x000001

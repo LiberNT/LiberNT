@@ -272,7 +272,7 @@ DefWndHandleSetCursor(PWND pWnd, WPARAM wParam, LPARAM lParam)
                if ( pwndPopUP != UserGetDesktopWindow()->spwndChild )
                {
                   // Get original active window.
-                  PWND pwndOrigActive = gpqForeground->spwndActive;
+                  PWND pwndOrigActive = gpqForeground ? gpqForeground->spwndActive : NULL;
 
                   co_WinPosSetWindowPos(pWnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 
@@ -282,7 +282,7 @@ DefWndHandleSetCursor(PWND pWnd, WPARAM wParam, LPARAM lParam)
                   UserDerefObjectCo(pwndPopUP);
 
                   // If the change was made, break out.
-                  if (pwndOrigActive != gpqForeground->spwndActive)
+                  if (pwndOrigActive != (gpqForeground ? gpqForeground->spwndActive : NULL))
                      break;
                }
             }
@@ -434,6 +434,12 @@ UserPaintCaption(PWND pWnd, INT Flags)
 
   if ( (pWnd->style & WS_VISIBLE) && ((pWnd->style & WS_CAPTION) == WS_CAPTION) )
   {
+      if (pWnd->ExStyle & WS_EX_NOREDIRECTIONBITMAP)
+      {
+         IntCompositionDamageWindowMetadata(pWnd);
+         if (gbCompositionEnabled)
+            return TRUE;
+      }
       if (pWnd->state & WNDS_HASCAPTION && pWnd->head.pti->MessageQueue == gpqForeground)
          Flags |= DC_ACTIVE;
     /*
@@ -719,7 +725,9 @@ IntDefWindowProc(
    LRESULT lResult = 0;
    USER_REFERENCE_ENTRY Ref;
 
-   if (Msg > WM_USER) return 0;
+   ASSERT(Wnd != NULL);
+
+   if (Msg > WM_USER || IntMessageLacksData(Msg, wParam, lParam)) return 0;
 
    switch (Msg)
    {
@@ -729,6 +737,8 @@ IntDefWindowProc(
       case WM_POINTERDOWN:
       case WM_POINTERUPDATE:
       case WM_POINTERUP:
+      case WM_POINTERWHEEL:
+      case WM_POINTERHWHEEL:
       case WM_NCPOINTERDOWN:
       case WM_NCPOINTERUPDATE:
       case WM_NCPOINTERUP:
@@ -945,7 +955,7 @@ IntDefWindowProc(
          {
             if (!pti->pDeskInfo)
                break;
-            Action = pti->pDeskInfo->LastInputWasKbd ? UIS_CLEAR : UIS_SET;
+            Action = pti->pDeskInfo->LastInputWasMouse ? UIS_SET : UIS_CLEAR;
             Flags = UISF_HIDEFOCUS | UISF_HIDEACCEL;
             wParam = MAKEWPARAM(Action, Flags);
          }
@@ -1201,8 +1211,8 @@ IntDefWindowProc(
 
                 if (wParam == VK_F4) /* Try to close the window */
                 {
-                   PWND top = UserGetAncestor(Wnd, GA_ROOT);
-                   if (!(top->pcls->style & CS_NOCLOSE))
+                   PWND top = pti->MessageQueue->spwndActive;
+                   if (top && !(top->pcls->style & CS_NOCLOSE))
                       UserPostMessage(UserHMGetHandle(top), WM_SYSCOMMAND, SC_CLOSE, 0);
                 }
                 else if (wParam == VK_SNAPSHOT) // Alt-VK_SNAPSHOT?
@@ -1246,7 +1256,11 @@ IntDefWindowProc(
             if (((wParam == VK_MENU || wParam == VK_LMENU || wParam == VK_RMENU)
                  && (pti->MessageQueue->QF_flags & (QF_FMENUSTATUS|QF_FMENUSTATUSBREAK)) == QF_FMENUSTATUS /*iMenuSysKey*/) ||
                  ((wParam == VK_F10) && pti->MessageQueue->QF_flags & QF_FF10STATUS /*iF10Key*/))
-                co_IntSendMessage( UserHMGetHandle(UserGetAncestor( Wnd, GA_ROOT )), WM_SYSCOMMAND, SC_KEYMENU, 0L );
+            {
+                PWND top = UserGetAncestor(Wnd, GA_ROOT);
+                if (top)
+                    co_IntSendMessage(UserHMGetHandle(top), WM_SYSCOMMAND, SC_KEYMENU, 0L);
+            }
             pti->MessageQueue->QF_flags &= ~(QF_FMENUSTATUS|QF_FMENUSTATUSBREAK|QF_FF10STATUS); //iMenuSysKey = iF10Key = 0;
             break;
       }

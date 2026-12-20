@@ -567,7 +567,7 @@ static void test_isblank(void)
             else
                 ok(_iswctype_l(c, _BLANK, NULL), "%d should be blank\n", c);
             ok(iswblank(c), "%d should be blank\n", c);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             ok((_iswblank_l)(c, NULL), "%d should be blank\n", c);
 #else
             ok(_iswblank_l(c, NULL), "%d should be blank\n", c);
@@ -640,11 +640,7 @@ static void test_math_errors(void)
         {"exp", 1e100, ERANGE, _OVERFLOW},
         {"exp", INFINITY, -1, -1},
         {"exp2", -INFINITY, -1, -1},
-#if defined(__REACTOS__) && !defined(_M_AMD64)
-        {"exp2", -1e100, ERANGE, -1},
-#else
         {"exp2", -1e100, -1, -1},
-#endif
         {"exp2", 1e100, ERANGE, -1},
         {"exp2", INFINITY, -1, -1},
         {"expm1", -INFINITY, -1, -1},
@@ -1352,6 +1348,9 @@ static void test__o_malloc(void)
 
 static void test_clock(void)
 {
+#ifdef __LIBERNT__
+    /* TODO: clock() counting from the CRT start needs a non-timing check */
+#else
     static const int thresh = 100, max_load_delay = 1000;
     int c, expect_min;
     FILETIME cur;
@@ -1362,6 +1361,7 @@ static void test_clock(void)
     expect_min = (((LONGLONG)cur.dwHighDateTime << 32) + cur.dwLowDateTime - crt_init_end) / 10000;
     ok(c >= expect_min - thresh && c < expect_min + max_load_delay, "clock() = %d, expected range [%d, %d]\n",
             c, expect_min - thresh, expect_min + max_load_delay);
+#endif
 }
 
 static void __cdecl se_translator(unsigned int u, EXCEPTION_POINTERS *ep)

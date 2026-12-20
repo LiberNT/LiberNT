@@ -17,6 +17,20 @@ target_compile_definitions(iocreatefile_drv PRIVATE KMT_STANDALONE_DRIVER)
 add_rostests_file(TARGET iocreatefile_drv)
 
 #
+# IoSecureOpen
+#
+list(APPEND IOSECUREOPEN_DRV_SOURCE
+    ../kmtest_drv/kmtest_standalone.c
+    IoSecureOpen_drv.c)
+
+add_library(iosecureopen_drv MODULE ${IOSECUREOPEN_DRV_SOURCE})
+set_module_type(iosecureopen_drv kernelmodedriver)
+target_link_libraries(iosecureopen_drv kmtest_printf ${PSEH_LIB})
+add_importlibs(iosecureopen_drv ntoskrnl hal)
+target_compile_definitions(iosecureopen_drv PRIVATE KMT_STANDALONE_DRIVER)
+add_rostests_file(TARGET iosecureopen_drv)
+
+#
 # IoDeviceObject
 #
 list(APPEND IODEVICEOBJECT_DRV_SOURCE
@@ -62,12 +76,64 @@ target_compile_definitions(iois32bitprocess_drv PRIVATE KMT_STANDALONE_DRIVER)
 add_rostests_file(TARGET iois32bitprocess_drv)
 
 #
+# IoQueryDirectory
+#
+list(APPEND IOQUERYDIRECTORY_DRV_SOURCE
+    ../kmtest_drv/kmtest_standalone.c
+    IoQueryDirectory_drv.c)
+
+add_library(ioquerydirectory_drv MODULE ${IOQUERYDIRECTORY_DRV_SOURCE})
+set_module_type(ioquerydirectory_drv kernelmodedriver)
+target_link_libraries(ioquerydirectory_drv kmtest_printf ${PSEH_LIB})
+add_importlibs(ioquerydirectory_drv ntoskrnl hal)
+target_compile_definitions(ioquerydirectory_drv PRIVATE KMT_STANDALONE_DRIVER)
+add_rostests_file(TARGET ioquerydirectory_drv)
+
+#
+# IoQueryEa
+#
+list(APPEND IOQUERYEA_DRV_SOURCE
+    ../kmtest_drv/kmtest_standalone.c
+    IoQueryEa_drv.c)
+
+add_library(ioqueryea_drv MODULE ${IOQUERYEA_DRV_SOURCE})
+set_module_type(ioqueryea_drv kernelmodedriver)
+target_link_libraries(ioqueryea_drv kmtest_printf ${PSEH_LIB})
+add_importlibs(ioqueryea_drv ntoskrnl hal)
+target_compile_definitions(ioqueryea_drv PRIVATE KMT_STANDALONE_DRIVER)
+add_rostests_file(TARGET ioqueryea_drv)
+
+#
 # IoAddDeviceUnload
 #
 add_library(ioadddeviceunload_drv MODULE IoAddDeviceUnload_drv.c)
 set_module_type(ioadddeviceunload_drv kernelmodedriver)
 add_importlibs(ioadddeviceunload_drv ntoskrnl hal)
 add_rostests_file(TARGET ioadddeviceunload_drv)
+
+#
+# IoStartStateOrder
+#
+add_library(iostartstate_drv MODULE IoStartStateOrder_drv.c)
+set_module_type(iostartstate_drv kernelmodedriver)
+add_importlibs(iostartstate_drv ntoskrnl hal)
+add_rostests_file(TARGET iostartstate_drv)
+
+#
+# IoAsyncStart
+#
+add_library(ioasyncstart_drv MODULE IoAsyncStart_drv.c)
+set_module_type(ioasyncstart_drv kernelmodedriver)
+add_importlibs(ioasyncstart_drv ntoskrnl hal)
+add_rostests_file(TARGET ioasyncstart_drv)
+
+#
+# IoAsyncEnum
+#
+add_library(ioasyncenum_drv MODULE IoAsyncEnum_drv.c)
+set_module_type(ioasyncenum_drv kernelmodedriver)
+add_importlibs(ioasyncenum_drv ntoskrnl hal)
+add_rostests_file(TARGET ioasyncenum_drv)
 
 #
 # IoFilterRequirements
@@ -84,6 +150,14 @@ add_library(ioremovechild_drv MODULE IoRemoveChild_drv.c)
 set_module_type(ioremovechild_drv kernelmodedriver)
 add_importlibs(ioremovechild_drv ntoskrnl hal)
 add_rostests_file(TARGET ioremovechild_drv)
+
+#
+# IoClassRemove
+#
+add_library(ioclassremove_drv MODULE IoClassRemove_drv.c)
+set_module_type(ioclassremove_drv kernelmodedriver)
+add_importlibs(ioclassremove_drv ntoskrnl hal)
+add_rostests_file(TARGET ioclassremove_drv)
 
 #
 # IoRemoveUnload

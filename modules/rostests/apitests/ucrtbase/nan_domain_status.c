@@ -186,17 +186,42 @@ static ULONGLONG Call(const ROW *Row)
     return 0;
 }
 
+static void ExpectedFor(const ROW *Row, ULONGLONG *Expected, unsigned int *Status)
+{
+    *Expected = Row->Expected;
+    *Status = Row->Status;
+
+#ifdef _M_IX86
+    /* On x86 a signaling NaN operand and result pass through st(0): loading it there quiets it and raises invalid */
+    if (Row->Function == AcoshF || Row->Function == AtanhF || Row->Function == Log1pF || Row->Function == Log2F)
+    {
+        if ((Row->X & 0x7f800000) == 0x7f800000 && (Row->X & 0x007fffff) && !(Row->X & 0x00400000))
+        {
+            *Expected |= 0x00400000;
+            *Status |= _SW_INVALID;
+        }
+    }
+    else if ((Row->X & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL && (Row->X & 0x000fffffffffffffULL) &&
+             !(Row->X & 0x0008000000000000ULL))
+    {
+        *Expected |= 0x0008000000000000ULL;
+        *Status |= _SW_INVALID;
+    }
+#endif
+}
+
 START_TEST(nan_domain_status)
 {
     unsigned int Index;
-    unsigned int Status;
-    ULONGLONG Result;
+    unsigned int Status, ExpectedStatus;
+    ULONGLONG Result, Expected;
     int Error;
 
     for (Index = 0; Index < ARRAYSIZE(Rows); Index++)
     {
         const ROW *Row = &Rows[Index];
 
+        ExpectedFor(Row, &Expected, &ExpectedStatus);
         _clearfp();
         errno = ERRNO_KEPT;
         Result = Call(Row);
@@ -204,8 +229,8 @@ START_TEST(nan_domain_status)
         Status = _statusfp() & STATUS_MASK;
         _clearfp();
 
-        ok(Result == Row->Expected, "%s returned %#I64x, expected %#I64x\n", Row->Name, Result, Row->Expected);
+        ok(Result == Expected, "%s returned %#I64x, expected %#I64x\n", Row->Name, Result, Expected);
         ok(Error == Row->Errno, "%s set errno to %d, expected %d\n", Row->Name, Error, Row->Errno);
-        ok(Status == Row->Status, "%s raised %#x, expected %#x\n", Row->Name, Status, Row->Status);
+        ok(Status == ExpectedStatus, "%s raised %#x, expected %#x\n", Row->Name, Status, ExpectedStatus);
     }
 }

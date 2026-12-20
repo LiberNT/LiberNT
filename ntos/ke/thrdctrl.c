@@ -45,11 +45,17 @@ VOID
 KiArmThreadSuspension(
     _Inout_ PKTHREAD Thread)
 {
-    if (Thread->SchedulerApc.Inserted)
-        return;
+    ASSERT(KeGetCurrentIrql() == SYNCH_LEVEL);
+    ASSERT(Thread->SuspendCount + Thread->FreezeCount == 1);
 
+    /* An APC still queued from an earlier suspension is reused; the resume that ended that one signalled the event */
     KeClearEvent(&Thread->SuspendEvent);
-    KiInsertQueueApc(&Thread->SchedulerApc, KI_RESUME_BOOST);
+    ASSERT(Thread->SuspendEvent.Header.SignalState == 0);
+
+    if (!Thread->SchedulerApc.Inserted)
+        KiInsertQueueApc(&Thread->SchedulerApc, KI_RESUME_BOOST);
+
+    ASSERT(Thread->SchedulerApc.Inserted);
 }
 
 /*
@@ -1694,6 +1700,7 @@ KeSetDisableBoostThread(
     _In_ BOOLEAN Disable)
 {
     ASSERT_THREAD(Thread);
+    ASSERT((Disable == FALSE) || (Disable == TRUE));
 
     if (Disable)
     {

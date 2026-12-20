@@ -16,7 +16,7 @@
 #include "rpi3mmal.h"
 #include <libernt/drivers/directx/softgpu_2d_shared.h>
 
-#include "../softgpuum/softgpuum_backend.h"
+#include "rpi3vc4um_backend.h"
 
 #define RPI3_H264_PARAMETER_SET_SIZE 1024
 #define RPI3_H264_MAX_FRAME_SIZE (16u * 1024u * 1024u)

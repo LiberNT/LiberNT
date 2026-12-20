@@ -43,10 +43,15 @@ GlassColor(const Theme &theme, GlassTone tone)
         RGB(255, 255, 255), RGB(0xC8, 0xC8, 0xC8), RGB(0x80, 0x80, 0x80), RGB(0x1C, 0x1C, 0x1C),
         RGB(0x30, 0x30, 0x30), RGB(0x60, 0x60, 0x60), RGB(0, 0, 0),
     };
+    static const COLORREF LightTones[] =
+    {
+        RGB(0x1B, 0x1B, 0x1B), RGB(0x5D, 0x5D, 0x5D), RGB(0xA0, 0xA0, 0xA0), RGB(234, 234, 234),
+        RGB(234, 234, 234), RGB(229, 229, 229), RGB(0, 0, 0),
+    };
     const Palette &c = theme.Colors();
 
     if (!theme.IsHighContrast() && IsAppThemed())
-        return Tones[(int)tone];
+        return theme.IsDark() ? Tones[(int)tone] : LightTones[(int)tone];
     switch (tone)
     {
         case GlassTone::Text:
@@ -60,38 +65,65 @@ GlassColor(const Theme &theme, GlassTone tone)
     }
 }
 
-COLORREF
-FrameWindow::Glass(GlassTone tone) const
+static COLORREF
+GlassShade(BYTE alpha, COLORREF key)
 {
-    ULONG_PTR key = (ULONG_PTR)GetPropW(m_hwnd, DWM_PROP_BACKDROP_COLOR);
-    COLORREF clear;
+    return RGB((GetRValue(key) * (255 - alpha) + 127) / 255, (GetGValue(key) * (255 - alpha) + 127) / 255,
+               (GetBValue(key) * (255 - alpha) + 127) / 255);
+}
 
-    if (!key || m_Theme.IsHighContrast() || !IsAppThemed())
-        return GlassColor(m_Theme, tone);
-    clear = (COLORREF)(key - 1);
+COLORREF
+GlassToneColor(const Theme &theme, COLORREF key, GlassTone tone)
+{
+    if (key == CLR_INVALID || theme.IsHighContrast() || !IsAppThemed())
+        return GlassColor(theme, tone);
     if (tone == GlassTone::Clear)
-        return clear;
-    if (GetRValue(clear) * 299 + GetGValue(clear) * 587 + GetBValue(clear) * 114 < 128000)
-        return GlassColor(m_Theme, tone);
+        return key;
+    if (GetRValue(key) * 299 + GetGValue(key) * 587 + GetBValue(key) * 114 < 128000)
+        return GlassColor(theme, tone);
     switch (tone)
     {
         case GlassTone::TextSecondary:
             return RGB(0x5D, 0x5D, 0x5D);
         case GlassTone::TextDisabled:
             return RGB(0xA0, 0xA0, 0xA0);
+        case GlassTone::Hover:
+        case GlassTone::Selected:
+            return GlassShade(0x09, key);
+        case GlassTone::Stroke:
+            return GlassShade(0x0F, key);
         default:
             return RGB(0x1B, 0x1B, 0x1B);
     }
 }
 
 COLORREF
-FrameWindow::GlassTint(BYTE opacity) const
+FrameWindow::Glass(GlassTone tone) const
 {
-    COLORREF back = Glass(GlassTone::Clear), ink = Glass(GlassTone::Text);
+    ULONG_PTR key = (ULONG_PTR)GetPropW(m_hwnd, DWM_PROP_BACKDROP_COLOR);
+
+    return GlassToneColor(m_Theme, key ? (COLORREF)(key - 1) : CLR_INVALID, tone);
+}
+
+COLORREF
+GlassTintColor(const Theme &theme, COLORREF key, BYTE opacity)
+{
+    COLORREF back = GlassToneColor(theme, key, GlassTone::Clear), ink = GlassToneColor(theme, key, GlassTone::Text);
+
+    if (key == CLR_INVALID && !theme.IsDark() && !theme.IsHighContrast() && IsAppThemed())
+        back = RGB(0xF3, 0xF3, 0xF3);
 
     return RGB((GetRValue(ink) * opacity + GetRValue(back) * (255 - opacity)) / 255,
                (GetGValue(ink) * opacity + GetGValue(back) * (255 - opacity)) / 255,
                (GetBValue(ink) * opacity + GetBValue(back) * (255 - opacity)) / 255);
+}
+
+COLORREF
+FrameWindow::GlassTint(BYTE opacity) const
+{
+    ULONG_PTR key = (ULONG_PTR)GetPropW(m_hwnd, DWM_PROP_BACKDROP_COLOR);
+
+    return GlassTintColor(m_Theme, key ? (COLORREF)(key - 1) : CLR_INVALID, opacity);
 }
 
 HFONT
@@ -189,12 +221,13 @@ void
 FrameWindow::ApplyFrameAttributes()
 {
 #if SHELLFRAME_CUSTOM_CAPTION_BUTTONS
+    BOOL glass = FALSE;
     MARGINS margins = { 0, 0, 0, 0 };
 #else
     BOOL glass = !m_Theme.IsHighContrast() && IsAppThemed();
     MARGINS margins = { glass ? GlassWidth() : 0, 0, glass ? GlassTop() : 0, 0 };
 #endif
-    DWORD corner = 2;
+    DWORD corner = (!m_Theme.IsHighContrast() && IsAppThemed()) ? 2 : 1;
 
     m_GlassWidth = GlassWidth();
     m_GlassTop = GlassTop();
@@ -227,21 +260,6 @@ FrameWindow::CaptionButtonsWidth() const
 #endif
 }
 
-#if !SHELLFRAME_CUSTOM_CAPTION_BUTTONS
-void
-FrameWindow::ClearCaptionButtons(Canvas &canvas)
-{
-    RECT bounds, window;
-    POINT origin = { 0, 0 };
-
-    if (!ClientCaption() ||
-        FAILED(DwmGetWindowAttribute(m_hwnd, DWMWA_CAPTION_BUTTON_BOUNDS, &bounds, sizeof(bounds))) ||
-        !GetWindowRect(m_hwnd, &window) || !ClientToScreen(m_hwnd, &origin))
-        return;
-    OffsetRect(&bounds, window.left - origin.x, window.top - origin.y);
-    canvas.Fill(bounds, RGB(0, 0, 0));
-}
-#endif
 
 #if SHELLFRAME_CUSTOM_CAPTION_BUTTONS
 RECT
@@ -494,9 +512,6 @@ FrameWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             {
                 Canvas canvas(hdc, client);
                 OnPaint(canvas, client);
-#if !SHELLFRAME_CUSTOM_CAPTION_BUTTONS
-                ClearCaptionButtons(canvas);
-#endif
             }
             EndPaint(m_hwnd, &ps);
             return 0;

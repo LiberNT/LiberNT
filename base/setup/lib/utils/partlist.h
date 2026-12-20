@@ -435,7 +435,7 @@ NTSTATUS
 WritePartitions(
     IN PDISKENTRY DiskEntry);
 
-BOOLEAN
+NTSTATUS
 WritePartitionsToDisk(
     IN PPARTLIST List);
 
@@ -448,5 +448,10 @@ VOID
 SetMBRPartitionType(
     IN PPARTENTRY PartEntry,
     IN UCHAR PartitionType);
+
+VOID
+SetGptPartitionType(
+    _In_ PPARTENTRY PartEntry,
+    _In_ const GUID* PartitionType);
 
 /* EOF */

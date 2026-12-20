@@ -96,6 +96,9 @@ SmpExecuteImage(IN PUNICODE_STRING FileName,
     /* And always force NX for anything that SMSS launches */
     ProcessParameters->Flags |= RTL_USER_PROCESS_PARAMETERS_NX;
 
+    if (Flags & SMP_PROTECTED_FLAG)
+        ProcessParameters->Flags |= RTL_USER_PROCESS_PARAMETERS_PROTECTED_PROCESS;
+
     /* Now create the process in suspended state */
     Status = RtlCreateUserProcess(FileName,
                                   OBJ_CASE_INSENSITIVE,
@@ -290,6 +293,7 @@ NTSTATUS
 NTAPI
 SmpExecuteInitialCommand(IN ULONG MuSessionId,
                          IN PUNICODE_STRING InitialCommand,
+                         IN ULONG ImageFlags,
                          IN HANDLE InitialCommandProcess,
                          OUT PHANDLE ReturnPid)
 {
@@ -337,7 +341,7 @@ SmpExecuteInitialCommand(IN ULONG MuSessionId,
                              &Directory,
                              InitialCommand,
                              MuSessionId,
-                             SMP_DEFERRED_FLAG,
+                             ImageFlags | SMP_DEFERRED_FLAG,
                              &ProcessInfo);
 
     /* Free all the token parameters */
@@ -526,6 +530,7 @@ _main(IN INT argc,
         /* Execute the initial command (Winlogon.exe) */
         Status = SmpExecuteInitialCommand((AttachedSessionId != -1) ? AttachedSessionId : 0,
                                           &InitialCommand,
+                                          0,
                                           &InitialCommandProcess,
                                           NULL);
         if (!NT_SUCCESS(Status))

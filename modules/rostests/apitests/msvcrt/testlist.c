@@ -78,6 +78,7 @@ extern void func__mbsset(void);
 extern void func__mbscat(void);
 extern void func__mbscpy(void);
 extern void func__mbsnbicoll(void);
+extern void func__stricoll(void);
 extern void func__mbscmp(void);
 extern void func__mbccpy(void);
 extern void func__ismbcalpha(void);
@@ -117,6 +118,7 @@ extern void func__strset(void);
 extern void func__wcsrev(void);
 extern void func__wcsset(void);
 extern void func__wcsnset(void);
+extern void func_secure_fltcvt(void);
 extern void func_secure_string(void);
 extern void func_secure_memory(void);
 extern void func_secure_case(void);
@@ -125,7 +127,12 @@ extern void func_secure_env(void);
 extern void func_secure_error(void);
 extern void func_secure_token(void);
 extern void func_secure_printf(void);
+extern void func_secure_vprintf(void);
+extern void func_secure_streamprintf(void);
+extern void func_secure_consoleprintf(void);
 extern void func_secure_scanf(void);
+extern void func_secure_consoleinput(void);
+extern void func_secure_streaminput(void);
 extern void func_secure_path(void);
 extern void func_secure_file(void);
 extern void func_secure_time(void);
@@ -177,6 +184,7 @@ extern void func_mbstowcs(void);
 extern void func_mbtowc(void);
 extern void func_onexit_export(void);
 extern void func_rand_s(void);
+extern void func_scanf_endinput(void);
 extern void func_setjmp(void);
 extern void func_sin(void);
 extern void func_sqrt(void);
@@ -192,6 +200,7 @@ extern void func_time_conversion(void);
 extern void func_wcsstr(void);
 extern void func_wcstombs(void);
 extern void func_wcstoul(void);
+extern void func_wcrtomb(void);
 extern void func_wctomb(void);
 #if defined(_M_IX86)
 extern void func___getmainargs(void);
@@ -210,6 +219,7 @@ extern void func_ieee(void);
 extern void func_popen(void);
 extern void func_ProcessHeap(void);
 extern void func_splitpath(void);
+extern void func_StartupHostCheck(void);
 
 extern void func_legacy_exports(void);
 const struct test winetest_testlist[] =
@@ -290,6 +300,7 @@ const struct test winetest_testlist[] =
     { "_mbscat", func__mbscat },
     { "_mbscpy", func__mbscpy },
     { "_mbsnbicoll", func__mbsnbicoll },
+    { "_stricoll", func__stricoll },
     { "_mbscmp", func__mbscmp },
     { "_mbccpy", func__mbccpy },
     { "_ismbcalpha", func__ismbcalpha },
@@ -329,6 +340,7 @@ const struct test winetest_testlist[] =
     { "_wcsrev", func__wcsrev },
     { "_wcsset", func__wcsset },
     { "_wcsnset", func__wcsnset },
+    { "secure_fltcvt", func_secure_fltcvt },
     { "secure_string", func_secure_string },
     { "secure_memory", func_secure_memory },
     { "secure_case", func_secure_case },
@@ -337,7 +349,12 @@ const struct test winetest_testlist[] =
     { "secure_error", func_secure_error },
     { "secure_token", func_secure_token },
     { "secure_printf", func_secure_printf },
+    { "secure_vprintf", func_secure_vprintf },
+    { "secure_streamprintf", func_secure_streamprintf },
+    { "secure_consoleprintf", func_secure_consoleprintf },
     { "secure_scanf", func_secure_scanf },
+    { "secure_consoleinput", func_secure_consoleinput },
+    { "secure_streaminput", func_secure_streaminput },
     { "secure_path", func_secure_path },
     { "secure_file", func_secure_file },
     { "secure_time", func_secure_time },
@@ -382,6 +399,7 @@ const struct test winetest_testlist[] =
     { "mbtowc", func_mbtowc },
     { "onexit_export", func_onexit_export },
     { "rand_s", func_rand_s },
+    { "scanf_endinput", func_scanf_endinput },
     { "setjmp", func_setjmp },
     { "sin", func_sin },
     { "sqrt", func_sqrt },
@@ -397,6 +415,7 @@ const struct test winetest_testlist[] =
     { "wcsstr", func_wcsstr },
     { "wcstombs", func_wcstombs },
     { "wcstoul", func_wcstoul },
+    { "wcrtomb", func_wcrtomb },
     { "wctomb", func_wctomb },
 
 #if defined(_M_IX86)
@@ -418,6 +437,7 @@ const struct test winetest_testlist[] =
     { "popen", func_popen },
     { "ProcessHeap", func_ProcessHeap },
     { "splitpath", func_splitpath },
+    { "StartupHostCheck", func_StartupHostCheck },
     { "_mbstrnlen", func__mbstrnlen },
     { "_mbsstr_l", func__mbsstr_l },
     { "_mbsset_s", func__mbsset_s },

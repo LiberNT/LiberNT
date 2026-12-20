@@ -86,7 +86,12 @@ static HRESULT WINAPI d3dcompiler_include_from_file_open(ID3DInclude *iface, D3D
     ULONG read;
     DWORD len;
 
-    if ((initial_dir = strrchr(include->initial_filename, '\\')))
+    if ((filename[0] && filename[1] == ':') || filename[0] == '\\' || filename[0] == '/')
+    {
+        len = 0;
+        initial_dir = "";
+    }
+    else if ((initial_dir = strrchr(include->initial_filename, '\\')))
     {
         len = initial_dir - include->initial_filename + 1;
         initial_dir = include->initial_filename;
@@ -293,6 +298,10 @@ HRESULT WINAPI D3DAssemble(const void *data, SIZE_T datasize, const char *filena
             free(preproc_terminated);
         }
     }
+    else if (hr == E_FAIL)
+    {
+        hr = D3DXERR_INVALIDDATA;
+    }
     LeaveCriticalSection(&wpp_mutex);
     return hr;
 }
@@ -489,8 +498,10 @@ end:
     return hr;
 }
 
+#if !defined(__LIBERNT__) || D3D_COMPILER_VERSION != 47
 HRESULT WINAPI D3DLoadModule(const void *data, SIZE_T size, ID3D11Module **module)
 {
     FIXME("data %p, size %Iu, module %p stub!\n", data, size, module);
     return E_NOTIMPL;
 }
+#endif
