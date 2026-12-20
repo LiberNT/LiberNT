@@ -301,7 +301,7 @@ UINT WINAPI WNetEnumCachedPasswords(
         /* read the value data */
         size = offsetof( PASSWORD_CACHE_ENTRY, abResource[val_sz + data_sz] );
         entry = malloc( size );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!entry)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

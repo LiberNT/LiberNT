@@ -28,6 +28,7 @@ static PKEVENT SharedReached;
 static HANDLE SharedReachedHandle;
 static volatile LONG PowerSteps;
 static volatile LONG SharedRequested;
+static volatile LONG DriverCapsQueries;
 static PIO_WORKITEM ActivateWork;
 static KEVENT ActivateDone;
 
@@ -165,9 +166,13 @@ static NTSTATUS APIENTRY MpStartDevice(_In_ PVOID MiniportDeviceContext, _In_ PD
                                        _In_ PDXGKRNL_INTERFACE DxgkInterface, _Out_ PULONG NumberOfVideoPresentSources,
                                        _Out_ PULONG NumberOfChildren)
 {
+    LONG Previous;
+
     UNREFERENCED_PARAMETER(MiniportDeviceContext);
     UNREFERENCED_PARAMETER(DxgkStartInfo);
 
+    Previous = InterlockedExchange(&DriverCapsQueries, 0);
+    ASSERT(Previous >= 0);
     Dxgk = *DxgkInterface;
     *NumberOfVideoPresentSources = 1;
     *NumberOfChildren = 1;
@@ -290,6 +295,8 @@ static NTSTATUS APIENTRY MpQueryAdapterInfo(IN_CONST_HANDLE hAdapter,
         case DXGKQAITYPE_DRIVERCAPS:
             if (pQueryAdapterInfo->OutputDataSize < FIELD_OFFSET(DXGK_DRIVERCAPS, HybridDiscrete))
                 return STATUS_BUFFER_TOO_SMALL;
+            ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+            RecordValue(CAPS_VALUE_QUERIES, (ULONG)InterlockedIncrement(&DriverCapsQueries));
             Caps = pQueryAdapterInfo->pOutputData;
             RtlZeroMemory(Caps, min(pQueryAdapterInfo->OutputDataSize, sizeof(*Caps)));
             Caps->HighestAcceptableAddress.QuadPart = -1;

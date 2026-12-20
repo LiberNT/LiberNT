@@ -994,6 +994,8 @@ ThemeDwmDrawCaptionButton(HDC hDC, const RECT *prc, UINT Button, ULONG State, BO
 
     if (!hDC || !prc || Button >= DWM_CAPTION_BUTTONS)
         return FALSE;
+    if (!Dark && UXTHEME_WidgetStyleIsDark())
+        return FALSE;
 
     if (State & DWM_CAPTION_STATE_DISABLED(Button))
         iState = Active ? BUTTON_DISABLED : BUTTON_INACTIVE_DISABLED;
@@ -1140,7 +1142,8 @@ ThemeDrawCaptionButtons(PDRAW_CONTEXT pcontext, DWORD htHot, DWORD htDown)
     if (ThemeDwmHasCaptionButtons(pcontext->hWnd, &pcontext->wi))
     {
         ThemeDwmPublishCaptionButtons(pcontext->hWnd, &pcontext->wi, htHot, htDown);
-        return;
+        if (UXTHEME_IsDwmComposing())
+            return;
     }
 
     OffsetRect(&rcCurrent, -pcontext->wi.rcWindow.left, -pcontext->wi.rcWindow.top);
@@ -1464,7 +1467,8 @@ ThemePaintWindow(PDRAW_CONTEXT pcontext, RECT* prcCurrent, BOOL bDoDoubleBufferi
     {
         if (!(pcontext->wi.dwStyle & WS_CHILD) &&
             (ThemeDwmHasCaptionButtons(pcontext->hWnd, &pcontext->wi) ||
-             GetPropW(pcontext->hWnd, DWM_PROP_THEMED_FRAME) != NULL))
+             GetPropW(pcontext->hWnd, DWM_PROP_THEMED_FRAME) != NULL) &&
+            UXTHEME_IsDwmComposing())
         {
             /* DWM GPU is the sole renderer of top-level window frames and captions.
              * Only advance prcCurrent so menu bar and scrollbars paint accurately. */

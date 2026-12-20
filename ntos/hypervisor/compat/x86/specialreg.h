@@ -29,7 +29,7 @@
  * SUCH DAMAGE.
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #pragma GCC system_header
 #endif
 

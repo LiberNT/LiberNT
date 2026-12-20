@@ -29,7 +29,7 @@
 #ifndef _VLAPIC_PRIV_H_
 #define	_VLAPIC_PRIV_H_
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include <x86/apicreg.h>
 #endif
 

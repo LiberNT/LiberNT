@@ -21,14 +21,14 @@ Revision History:
 
 --*/
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "stddef.h"
 #include "ntddk.h"
 #include "scsi.h"
 #endif
 #include "classp.h"
 
-// #include <stdarg.h> __REACTOS__
+// #include <stdarg.h> __LIBERNT__
 
 #ifdef DEBUG_USE_WPP
 #include "power.tmh"

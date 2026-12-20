@@ -1,0 +1,22 @@
+foreach(_dll ldrinit_c ldrinit_x)
+    spec2def(${_dll}.dll ${_dll}.spec ADD_IMPORTLIB)
+endforeach()
+foreach(_dll ldrinit_a ldrinit_b)
+    spec2def(${_dll}.dll ${_dll}.spec)
+endforeach()
+
+foreach(_dll ldrinit_a ldrinit_x ldrinit_b ldrinit_c)
+    add_library(${_dll} MODULE ${_dll}.c ${CMAKE_CURRENT_BINARY_DIR}/${_dll}.def)
+    set_module_type(${_dll} win32dll ENTRYPOINT DllMain 12)
+    add_dependencies(${_dll} psdk)
+endforeach()
+
+add_importlibs(ldrinit_a ldrinit_x ldrinit_c kernel32 ntdll)
+add_importlibs(ldrinit_x kernel32 ntdll)
+add_importlibs(ldrinit_b ldrinit_c kernel32 ntdll)
+add_importlibs(ldrinit_c kernel32 ntdll)
+
+add_executable(ldrinit_exe ldrinit_exe.c)
+set_module_type(ldrinit_exe win32cui ENTRYPOINT LdrInitExeMain 0)
+add_importlibs(ldrinit_exe ldrinit_x ldrinit_c kernel32 ntdll)
+add_dependencies(ldrinit_exe psdk)

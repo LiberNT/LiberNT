@@ -11,6 +11,7 @@ extern void func_GetExtendedTcpTable(void);
 extern void func_GetExtendedUdpTable(void);
 extern void func_GetIfEntry(void);
 extern void func_GetIfStackTable(void);
+extern void func_GetInterfaceDnsSettings(void);
 extern void func_IfPacketCounters(void);
 extern void func_GetInterfaceName(void);
 extern void func_GetIpForwardTable(void);
@@ -30,6 +31,7 @@ extern void func_IcmpReplyFlags(void);
 extern void func_InitializeIpInterfaceEntry(void);
 extern void func_IpRenewAddress(void);
 extern void func_IpconfigOutput(void);
+extern void func_LoopbackInterface(void);
 extern void func_NotifyIpInterfaceChange(void);
 extern void func_SendARP(void);
 extern void func_TcpTableAccepted(void);
@@ -48,6 +50,7 @@ const struct test winetest_testlist[] =
     { "GetExtendedUdpTable",        func_GetExtendedUdpTable },
     { "GetIfEntry",                 func_GetIfEntry },
     { "GetIfStackTable",            func_GetIfStackTable },
+    { "GetInterfaceDnsSettings",    func_GetInterfaceDnsSettings },
     { "IfPacketCounters",           func_IfPacketCounters },
     { "GetInterfaceName",           func_GetInterfaceName },
     { "GetIpForwardTable",          func_GetIpForwardTable },
@@ -67,6 +70,7 @@ const struct test winetest_testlist[] =
     { "InitializeIpInterfaceEntry", func_InitializeIpInterfaceEntry },
     { "IpRenewAddress",            func_IpRenewAddress },
     { "IpconfigOutput",             func_IpconfigOutput },
+    { "LoopbackInterface",          func_LoopbackInterface },
     { "NotifyIpInterfaceChange",    func_NotifyIpInterfaceChange },
     { "SendARP",                    func_SendARP },
     { "TcpTableAccepted",           func_TcpTableAccepted },

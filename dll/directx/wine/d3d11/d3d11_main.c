@@ -25,7 +25,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d11);
 
-#if defined(__REACTOS__) && defined(REACTOS_D3D11_NATIVE_UMD)
+#if defined(__LIBERNT__) && defined(REACTOS_D3D11_NATIVE_UMD)
 HRESULT d3d11_native_on12_create_device(IUnknown *device, UINT flags,
         const D3D_FEATURE_LEVEL *feature_levels, UINT feature_level_count, IUnknown * const *queues,
         UINT queue_count, UINT node_mask, ID3D11Device **d3d11_device, ID3D11DeviceContext **d3d11_context,
@@ -52,7 +52,7 @@ static const char *debug_d3d_driver_type(D3D_DRIVER_TYPE driver_type)
     }
 }
 
-#if defined(__REACTOS__) && defined(REACTOS_D3D11_NATIVE_UMD)
+#if defined(__LIBERNT__) && defined(REACTOS_D3D11_NATIVE_UMD)
 HRESULT WINAPI D3D11CoreRegisterLayers(void)
 {
     return S_OK;
@@ -166,7 +166,7 @@ HRESULT WINAPI D3D11CoreCreateDevice(IDXGIFactory *factory, IDXGIAdapter *adapte
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT d3d11_create_null_adapter(IDXGIAdapter **adapter)
 {
     HRESULT (WINAPI *create)(REFIID iid, void **adapter);
@@ -208,7 +208,7 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
     if (immediate_context)
         *immediate_context = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (flags & D3D11_CREATE_DEVICE_DEBUG)
     {
         WARN("The Direct3D 11 SDK layers are not installed.\n");
@@ -252,11 +252,11 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
 
         switch(driver_type)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             case D3D_DRIVER_TYPE_NULL:
 #endif
             case D3D_DRIVER_TYPE_WARP:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             {
                 IDXGIFactory4 *factory4;
 
@@ -302,7 +302,7 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
                 break;
             }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
             case D3D_DRIVER_TYPE_NULL:
                 FIXME("NULL device not implemented, falling back to refrast.\n");
                 /* fall through, for now */
@@ -312,7 +312,7 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
                 HMODULE refrast = LoadLibraryA("d3d11ref.dll");
                 if (!refrast)
                 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     WARN("Failed to load refrast, returning DXGI_ERROR_UNSUPPORTED.\n");
                     IDXGIFactory_Release(factory);
                     return DXGI_ERROR_UNSUPPORTED;
@@ -337,7 +337,7 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
             {
                 if (!swrast)
                 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     WARN("Software device requested, but NULL swrast passed, returning E_INVALIDARG.\n");
                     hr = E_INVALIDARG;
 #else
@@ -369,7 +369,7 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
         feature_levels = default_feature_levels;
         levels = ARRAY_SIZE(default_feature_levels);
     }
-#if defined(__REACTOS__) && defined(REACTOS_D3D11_NATIVE_UMD)
+#if defined(__LIBERNT__) && defined(REACTOS_D3D11_NATIVE_UMD)
     if (driver_type == D3D_DRIVER_TYPE_HARDWARE || driver_type == D3D_DRIVER_TYPE_UNKNOWN
             || driver_type == D3D_DRIVER_TYPE_WARP || driver_type == D3D_DRIVER_TYPE_NULL)
     {
@@ -507,7 +507,7 @@ HRESULT WINAPI D3D11On12CreateDevice(IUnknown *device, UINT flags,
         ID3D11Device **d3d11_device, ID3D11DeviceContext **d3d11_immediate_context,
         D3D_FEATURE_LEVEL *obtained_feature_level)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #ifdef REACTOS_D3D11_NATIVE_UMD
     return d3d11_native_on12_create_device(device, flags, feature_levels, feature_level_count, queues,
             queue_count, node_mask, d3d11_device, d3d11_immediate_context, obtained_feature_level);

@@ -290,7 +290,7 @@ NTSTATUS RunSingleHDACmd(PFDO_CONTEXT fdoCtx, ULONG val, ULONG* res) {
 	HDAUDIO_CODEC_TRANSFER transfer = { 0 };
 	transfer.Output.Command = val;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	SklHdAudBusPrint(DEBUG_LEVEL_VERBOSE, DBG_IOCTL,
 		"%s: Called. Command: 0x%x\n", __func__, val);
 #else

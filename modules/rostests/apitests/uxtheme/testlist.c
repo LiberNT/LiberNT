@@ -13,6 +13,7 @@ extern void func_ThemeChangeOrder(void);
 extern void func_MirroredCaption(void);
 extern void func_CloseThemeData(void);
 extern void func_ColorPreference(void);
+extern void func_DarkModeSubApp(void);
 extern void func_DrawThemeParentBackground(void);
 extern void func_DrawThemeParentBackgroundEx(void);
 extern void func_DwmCaptionButton(void);
@@ -24,6 +25,7 @@ extern void func_NonClientActivate(void);
 extern void func_NonClientBorder(void);
 extern void func_NonClientCaption(void);
 extern void func_ToolWindowCaption(void);
+extern void func_ScreenCaption(void);
 extern void func_NonClientFrameEdge(void);
 extern void func_NonClientContentBackdrop(void);
 extern void func_NonClientHitTest(void);
@@ -60,6 +62,7 @@ const struct test winetest_testlist[] =
     { "MirroredCaption", func_MirroredCaption },
     { "CloseThemeData", func_CloseThemeData },
     { "ColorPreference", func_ColorPreference },
+    { "DarkModeSubApp", func_DarkModeSubApp },
     { "FrameMica", func_FrameMica },
     { "DrawThemeParentBackground", func_DrawThemeParentBackground },
     { "DrawThemeParentBackgroundEx", func_DrawThemeParentBackgroundEx },
@@ -71,6 +74,7 @@ const struct test winetest_testlist[] =
     { "NonClientBorder", func_NonClientBorder },
     { "NonClientCaption", func_NonClientCaption },
     { "ToolWindowCaption", func_ToolWindowCaption },
+    { "ScreenCaption", func_ScreenCaption },
     { "NonClientFrameEdge", func_NonClientFrameEdge },
     { "NonClientContentBackdrop", func_NonClientContentBackdrop },
     { "NonClientHitTest", func_NonClientHitTest },

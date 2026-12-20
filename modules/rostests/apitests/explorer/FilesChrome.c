@@ -10,10 +10,12 @@
 #include <shellapi.h>
 #include <dwmapi.h>
 #include <libernt/lnttheme.h>
+#include <libernt/colorscheme.h>
 #include <shlobj.h>
 #include <commctrl.h>
 #include <uxtheme.h>
 #include <vssym32.h>
+#include <strsafe.h>
 
 #define IDC_CABINET_NAVBAR 103
 #define IDC_CABINET_COMMANDS 107
@@ -294,27 +296,101 @@ Done:
     RemoveDirectoryW(Folder);
 }
 
-static COLORREF
-ExplorerSysColor(INT Index)
+typedef struct _COLOR_MODE
 {
-    typedef BOOL(WINAPI * PFN_GET_TABLE)(BOOL, INT, COLORREF *);
-    PFN_GET_TABLE pGet = (PFN_GET_TABLE)GetProcAddress(GetModuleHandleW(L"user32.dll"), "UserGetSysColorTable");
-    COLORREF Colors[COLOR_MENUBAR + 1];
+    PCWSTR Key;
+    PCWSTR Value;
+    BOOL Present;
+    DWORD Data;
+} COLOR_MODE;
 
-    return pGet && pGet(FALSE, _countof(Colors), Colors) ? Colors[Index] : GetSysColor(Index);
+static COLOR_MODE ColorModes[] = {
+    { REACTOS_PERSONALIZE_KEY, L"AppsUseLightTheme" },
+    { REACTOS_PERSONALIZE_KEY, L"SystemUsesLightTheme" },
+    { REACTOS_DWM_SETTINGS_KEY, REACTOS_DWM_COLOR_SCHEME },
+};
+
+static VOID
+BroadcastColorMode(VOID)
+{
+    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet", SMTO_ABORTIFHUNG, 10000,
+                        NULL);
+}
+
+static BOOL
+SaveColorMode(VOID)
+{
+    for (UINT i = 0; i < _countof(ColorModes); i++)
+    {
+        COLOR_MODE *Mode = &ColorModes[i];
+        DWORD Size = sizeof(Mode->Data);
+        LONG Error = RegGetValueW(HKEY_CURRENT_USER, Mode->Key, Mode->Value, RRF_RT_REG_DWORD, NULL, &Mode->Data, &Size);
+
+        if (Error != ERROR_SUCCESS && Error != ERROR_FILE_NOT_FOUND && Error != ERROR_PATH_NOT_FOUND)
+            return FALSE;
+        Mode->Present = Error == ERROR_SUCCESS;
+    }
+    return TRUE;
 }
 
 static VOID
-CheckPixel(PCSTR Name, HDC Dc, LONG X, LONG Y, INT Index)
+RestoreColorMode(VOID)
 {
-    const COLORREF Pixel = GetPixel(Dc, X, Y), Expected = ExplorerSysColor(Index);
+    for (UINT i = 0; i < _countof(ColorModes); i++)
+    {
+        COLOR_MODE *Mode = &ColorModes[i];
+        LONG Error;
+
+        if (Mode->Present)
+            Error = DwmSettingsSetDword(Mode->Key, Mode->Value, Mode->Data);
+        else
+        {
+            Error = RegDeleteKeyValueW(HKEY_CURRENT_USER, Mode->Key, Mode->Value);
+            if (Error == ERROR_FILE_NOT_FOUND || Error == ERROR_PATH_NOT_FOUND)
+                Error = ERROR_SUCCESS;
+        }
+        ok(Error == ERROR_SUCCESS, "Could not restore %ls, error %ld\n", Mode->Value, Error);
+    }
+    BroadcastColorMode();
+}
+
+static VOID
+CheckPixel(PCSTR Name, HDC Dc, LONG X, LONG Y, INT Index, const COLORREF *Colors)
+{
+    const COLORREF Pixel = GetPixel(Dc, X, Y), Expected = Colors[Index];
 
     ok(Pixel == Expected, "The %s is %06lx at %ld,%ld instead of the system color %d, %06lx\n", Name, Pixel, X, Y, Index,
        Expected);
 }
 
+static HWND
+WaitForClassicWindow(VOID)
+{
+    DWORD Start = GetTickCount();
+    MSG Message;
+
+    while (!TitledRoot)
+    {
+        DWORD Elapsed = GetTickCount() - Start;
+        if (Elapsed >= 5000 || MsgWaitForMultipleObjectsEx(0, NULL, 5000 - Elapsed, QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_OBJECT_0)
+            break;
+        if (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+        {
+            if (Message.message == WM_QUIT)
+            {
+                PostQuitMessage((INT)Message.wParam);
+                break;
+            }
+            DispatchMessageW(&Message);
+        }
+    }
+    return TitledRoot;
+}
+
 START_TEST(FilesClassicChrome)
 {
+    typedef BOOL(WINAPI * PFN_GET_TABLE)(BOOL, INT, COLORREF *);
+    PFN_GET_TABLE pGet = (PFN_GET_TABLE)GetProcAddress(GetModuleHandleW(L"user32.dll"), "UserGetSysColorTable");
     HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
     PFN_APPLY pApply = Engine ? (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
     PFN_CLEAR pClear = Engine ? (PFN_CLEAR)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;
@@ -323,41 +399,80 @@ START_TEST(FilesClassicChrome)
     static const PCWSTR Fields[] = { L"LiberNTExplorerAddressBand", L"LiberNTExplorerSearchBox" };
     WCHAR Previous[MAX_PATH] = L"", Temp[MAX_PATH], Folder[MAX_PATH], Style[MAX_PATH] = L"", Color[64], Scheme[64];
     DWORD Size = sizeof(Previous);
-    HWINEVENTHOOK Hook;
+    COLORREF Colors[COLOR_MENUBAR + 1];
+    HWINEVENTHOOK Hook = NULL;
     HWND Window = NULL;
     BOOL Styled = IsThemeActive();
     RECT Box;
-    MSG Message;
+    LONG Error;
+    HRESULT Result;
+    BOOL Ready;
     HDC Dc;
 
     if (!pApply || !pClear || !pSetStyle)
     {
         skip("The theme engine is not available\n");
-        return;
+        goto Exit;
     }
     if (Styled && FAILED(GetCurrentThemeName(Style, _countof(Style), Color, _countof(Color), Scheme, _countof(Scheme))))
     {
         skip("The visual style is unknown\n");
-        return;
+        goto Exit;
     }
-    if (RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_GLOBAL, RRF_RT_REG_SZ, NULL, Previous, &Size) !=
-        ERROR_SUCCESS)
-        Previous[0] = 0;
-    GetTempPathW(_countof(Temp), Temp);
-    wsprintfW(Folder, L"%slntclassic", Temp);
-    CreateDirectoryW(Folder, NULL);
-    ok(pClear() == S_OK, "The theme selection could not be cleared\n");
-    ok(pSetStyle(NULL, NULL, NULL, 0) == S_OK, "The visual style could not be turned off\n");
+    Error = RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_GLOBAL, RRF_RT_REG_SZ, NULL, Previous, &Size);
+    if ((Error != ERROR_SUCCESS && Error != ERROR_FILE_NOT_FOUND && Error != ERROR_PATH_NOT_FOUND) || !SaveColorMode())
+    {
+        skip("Cannot save the current theme and color settings\n");
+        goto Exit;
+    }
+    Size = GetTempPathW(_countof(Temp), Temp);
+    if (!Size || Size >= _countof(Temp) ||
+        FAILED(StringCchPrintfW(Folder, _countof(Folder), L"%slntclassic-%lu", Temp, GetCurrentProcessId())) ||
+        !CreateDirectoryW(Folder, NULL))
+    {
+        ok(FALSE, "Cannot create the test directory\n");
+        goto Exit;
+    }
+    Result = pClear();
+    ok(Result == S_OK, "The theme selection could not be cleared\n");
+    if (Result != S_OK)
+        goto Done;
+    Error = DwmSettingsWriteColorScheme(DWM_COLOR_SCHEME_LIGHT);
+    ok(Error == ERROR_SUCCESS, "Light mode could not be set, error %ld\n", Error);
+    if (Error != ERROR_SUCCESS)
+        goto Done;
+    BroadcastColorMode();
+    Result = pSetStyle(NULL, NULL, NULL, 0);
+    ok(Result == S_OK, "The visual style could not be turned off\n");
+    if (Result != S_OK)
+        goto Done;
+
+    Ready = pGet && pGet(FALSE, _countof(Colors), Colors);
+    ok(Ready, "Cannot read the live system color table\n");
+    if (!Ready)
+        goto Done;
+    for (INT Index = COLOR_SCROLLBAR; Index <= COLOR_MENUBAR; Index++)
+    {
+        COLORREF Read = GetSysColor(Index);
+        COLORREF Expected = Colors[Index];
+
+        ok(Read == Expected, "This process reads color %d as %06lx instead of %06lx\n", Index, Read, Expected);
+    }
     Hook = SetWinEventHook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE, NULL, TitleChanged, 0, 0,
                            WINEVENT_OUTOFCONTEXT);
     ok(Hook != NULL, "The folder window could not be watched\n");
     if (!Hook)
         goto Done;
-    ok(ExpectTitle(Folder), "The window title for %ls is unknown\n", Folder);
-    ShellExecuteW(NULL, L"open", L"explorer.exe", Folder, NULL, SW_SHOWNORMAL);
-    while (!TitledRoot && GetMessageW(&Message, NULL, 0, 0))
-        DispatchMessageW(&Message);
-    Window = TitledRoot;
+    Ready = ExpectTitle(Folder);
+    ok(Ready, "The window title for %ls is unknown\n", Folder);
+    if (!Ready)
+        goto Done;
+    if ((INT_PTR)ShellExecuteW(NULL, L"open", L"explorer.exe", Folder, NULL, SW_SHOWNORMAL) <= 32)
+    {
+        ok(FALSE, "Explorer could not be launched\n");
+        goto Done;
+    }
+    Window = WaitForClassicWindow();
     ok(Window != NULL, "The folder window did not open\n");
     if (!Window)
         goto Done;
@@ -368,9 +483,9 @@ START_TEST(FilesClassicChrome)
 
     Dc = GetDC(Window);
     ok(ChildBox(Window, GetDlgItem(Window, IDC_CABINET_NAVBAR), &Box), "The navigation buttons are missing\n");
-    CheckPixel("address row", Dc, 1, (Box.top + Box.bottom) / 2, COLOR_BTNFACE);
+    CheckPixel("address row", Dc, 1, (Box.top + Box.bottom) / 2, COLOR_BTNFACE, Colors);
     ok(ChildBox(Window, GetDlgItem(Window, IDC_CABINET_COMMANDS), &Box), "The command bar is missing\n");
-    CheckPixel("command row", Dc, 1, (Box.top + Box.bottom) / 2, COLOR_BTNFACE);
+    CheckPixel("command row", Dc, 1, (Box.top + Box.bottom) / 2, COLOR_BTNFACE, Colors);
     ReleaseDC(Window, Dc);
     for (UINT i = 0; i < _countof(Fields); i++)
     {
@@ -381,11 +496,11 @@ START_TEST(FilesClassicChrome)
             continue;
         GetClientRect(Field, &Box);
         Dc = GetDC(Field);
-        CheckPixel("field's corner", Dc, 0, 0, COLOR_BTNSHADOW);
-        CheckPixel("field's left edge", Dc, 0, Box.bottom / 2, COLOR_BTNSHADOW);
-        CheckPixel("field's inner left edge", Dc, 1, Box.bottom / 2, COLOR_3DDKSHADOW);
-        CheckPixel("field's right edge", Dc, Box.right - 1, Box.bottom / 2, COLOR_BTNHIGHLIGHT);
-        CheckPixel("field", Dc, 3, 3, COLOR_WINDOW);
+        CheckPixel("field's corner", Dc, 0, 0, COLOR_BTNSHADOW, Colors);
+        CheckPixel("field's left edge", Dc, 0, Box.bottom / 2, COLOR_BTNSHADOW, Colors);
+        CheckPixel("field's inner left edge", Dc, 1, Box.bottom / 2, COLOR_3DDKSHADOW, Colors);
+        CheckPixel("field's right edge", Dc, Box.right - 1, Box.bottom / 2, COLOR_BTNHIGHLIGHT, Colors);
+        CheckPixel("field", Dc, 3, 3, COLOR_WINDOW, Colors);
         ReleaseDC(Field, Dc);
     }
 
@@ -397,8 +512,13 @@ Done:
     if (Styled)
         ok(pSetStyle(Style, Color, Scheme, 0) == S_OK, "The visual style could not be restored\n");
     if (Previous[0])
-        pApply(Previous);
+        ok(pApply(Previous) == S_OK, "The previous theme could not be restored\n");
+    RestoreColorMode();
     RemoveDirectoryW(Folder);
+
+Exit:
+    if (Engine)
+        FreeLibrary(Engine);
 }
 
 START_TEST(FilesNavigationScroll)

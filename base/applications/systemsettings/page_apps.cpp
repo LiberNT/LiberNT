@@ -6,12 +6,50 @@
  */
 
 #include "settings.h"
+#include "appwatch.h"
 #include <algorithm>
 
-#define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
 #define RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 #define APPROVED_RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"
 #define APPROVED_FOLDER_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder"
+
+static const struct
+{
+    HKEY Root;
+    REGSAM View;
+} AppLocations[] = {
+    { HKEY_LOCAL_MACHINE, 0 },
+    { HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY },
+    { HKEY_CURRENT_USER, 0 }
+};
+
+void
+InstalledAppsWatch::Reset(bool active)
+{
+    for (HKEY key : Keys)
+        RegCloseKey(key);
+    Keys.clear();
+    for (HANDLE event : Events)
+        CloseHandle(event);
+    Events.clear();
+    if (!active)
+        return;
+
+    for (const auto &location : AppLocations)
+    {
+        HANDLE event = CreateEventW(NULL, FALSE, FALSE, NULL);
+        if (!event)
+            continue;
+        HKEY key = WatchApps(location.Root, location.View, event);
+        if (key)
+        {
+            Keys.push_back(key);
+            Events.push_back(event);
+        }
+        else
+            CloseHandle(event);
+    }
+}
 
 struct InstalledApp
 {
@@ -177,9 +215,8 @@ BuildInstalledApps(PageBuilder &page)
                 [](int index) { SortOrder = index; });
     if (page.Indexing)
         return;
-    CollectApps(HKEY_LOCAL_MACHINE, 0, apps);
-    CollectApps(HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, apps);
-    CollectApps(HKEY_CURRENT_USER, 0, apps);
+    for (const auto &location : AppLocations)
+        CollectApps(location.Root, location.View, apps);
     std::sort(apps.begin(), apps.end(), [](const InstalledApp &a, const InstalledApp &b)
               {
                   if (SortOrder == 1 && a.SizeKb != b.SizeKb)

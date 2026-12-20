@@ -795,7 +795,7 @@ tcp_write(struct tcp_pcb *pcb, const void *arg, u16_t len, u8_t apiflags)
     TCPH_SET_FLAG(seg->tcphdr, TCP_PSH);
   }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if ((apiflags & TCP_WRITE_FLAG_URG) && (pcb->unsent != NULL)) {
     for (seg = pcb->unsent; seg->next != NULL; seg = seg->next);
     TCPH_SET_FLAG(seg->tcphdr, TCP_URG);
@@ -1059,6 +1059,9 @@ tcp_enqueue_flags(struct tcp_pcb *pcb, u8_t flags)
   /* Get options for this segment. This is a special case since this is the
      only place where a SYN can be sent. */
   if (flags & TCP_SYN) {
+#ifdef LWIP_HOOK_TCP_INITIAL_RTO
+    LWIP_HOOK_TCP_INITIAL_RTO(pcb);
+#endif
     optflags = TF_SEG_OPTS_MSS;
 #if LWIP_WND_SCALE
     if ((pcb->state != SYN_RCVD) || (pcb->flags & TF_WND_SCALE)) {
@@ -1977,7 +1980,7 @@ tcp_output_control_segment_netif(const struct tcp_pcb *pcb, struct pbuf *p,
     tos = 0;
   }
   TCP_STATS_INC(tcp.xmit);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   MIB2_STATS_INC(mib2.tcpoutsegs);
 #endif
   err = ip_output_if(p, src, dst, ttl, tos, IP_PROTO_TCP, netif);

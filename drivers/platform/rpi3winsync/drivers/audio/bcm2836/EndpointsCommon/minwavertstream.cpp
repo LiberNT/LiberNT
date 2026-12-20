@@ -16,7 +16,7 @@ Copyright (c) Microsoft Corporation All Rights Reserved
 #include "simple.h"
 #include "minwavert.h"
 #include "minwavertstream.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "rpi_audio_platform.h"
 #endif
 #define MINWAVERTSTREAM_POOLTAG 'SRWM'
@@ -843,7 +843,7 @@ Return Value:
 {
     ASSERT(m_PwmInitialized);
     ASSERT(m_PwmAudioConfig.PwmRange >= 2 && m_PwmAudioConfig.PwmRange <= PCMRANGE);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RpiAudioConvertPcmToPwm(InBuffer, OutBuffer, SampleCount, m_PwmAudioConfig.PwmRange);
 #else
     while (SampleCount--)
@@ -960,7 +960,7 @@ Return Value:
 
     ASSERT((ULONG *)(m_PwmAudioConfig.DmaPacketLinkInfo[packetIndex].LinkPtr));
     *((ULONG *)(m_PwmAudioConfig.DmaPacketLinkInfo[packetIndex].LinkPtr)) = m_PwmAudioConfig.DmaPacketLinkInfo[packetIndex].LinkValue;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     KeMemoryBarrier();
 #endif
 
@@ -1538,7 +1538,7 @@ Return Value:
                     ntStatus = PwmIoctlCall(IOCTL_BCM_PWM_INITIALIZE_AUDIO, &audioConfig, sizeof(BCM_PWM_AUDIO_CONFIG), &m_PwmAudioConfig, sizeof(BCM_PWM_AUDIO_CONFIG));
                     if (!NT_SUCCESS(ntStatus))
                     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                         DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
                             "RPIWAV: InitializeAudio failed %08lx, PWM bytes=%lu notifications=%lu range=%lu\n",
                             ntStatus, audioConfig.RequestedBufferSize,

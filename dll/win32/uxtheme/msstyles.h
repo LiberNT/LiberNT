@@ -60,7 +60,7 @@ typedef struct _THEME_CLASS {
     UINT dpi;
     PTHEME_PARTSTATE partstate;
     struct _THEME_CLASS *overrides;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct _THEME_VALUE **values;
 #endif
 
@@ -89,7 +89,7 @@ typedef struct _THEME_FILE {
     PTHEME_CLASS classes;
     PTHEME_PROPERTY metrics;
     PTHEME_IMAGE images;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct _LNT_MSSTYLES *style;
     struct _THEME_VALUE **values;
     BOOL loaded;
@@ -105,11 +105,12 @@ HRESULT MSSTYLES_SetActiveTheme(PTHEME_FILE tf, BOOL setMetrics);
 BOOL MSSTYLES_ReapplyActiveThemeMetrics(void);
 BOOL UXTHEME_IsAnimationClass(LPCWSTR ClassName);
 PTHEME_CLASS MSSTYLES_OpenThemeClass(LPCWSTR pszAppName, LPCWSTR pszClassList, UINT dpi);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL MSSTYLES_IsActiveTheme(LPCWSTR pszThemeFile, LPCWSTR pszColorName, LPCWSTR pszSizeName,
                             LPWSTR pszSelectedColor, int cchColor, LPWSTR pszSelectedSize, int cchSize);
 PTHEME_CLASS MSSTYLES_OpenThemeClassForApp(LPCWSTR pszAppName, LPCWSTR pszDefaultAppName,
-                                           LPCWSTR pszClassList, UINT dpi);
+                                           LPCWSTR pszDarkModeAppName, LPCWSTR pszClassList, UINT dpi);
+BOOL UXTHEME_IsDarkModeClass(LPCWSTR App, LPCWSTR ClassName);
 PTHEME_CLASS MSSTYLES_OpenThemeClassFromFile(PTHEME_FILE tf, LPCWSTR pszAppName,
                                              LPCWSTR pszClassList, UINT dpi);
 #endif
@@ -119,13 +120,13 @@ BOOL MSSTYLES_LookupEnum(LPCWSTR pszValueName, int dwEnum, int *dwValue);
 BOOL MSSTYLES_LookupPartState(LPCWSTR pszClass, LPCWSTR pszPart, LPCWSTR pszState, int *iPartId, int *iStateId);
 PUXINI_FILE MSSTYLES_GetThemeIni(PTHEME_FILE tf);
 UINT MSSTYLES_GetThemeDPI(PTHEME_CLASS tc);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL MSSTYLES_FindPart(PTHEME_CLASS tc, int iPartId);
 #else
 PTHEME_PARTSTATE MSSTYLES_FindPart(PTHEME_CLASS tc, int iPartId);
 #endif
 BOOL MSSTYLES_ValidateHandle(HTHEME hTheme);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <libernt/lnttheme.h>
 VOID UXTHEME_ReloadWidgets(VOID);
 BOOL UXTHEME_DrawWidgetBackground(PTHEME_CLASS ThemeClass, HDC Dc, int PartId, int StateId, const RECT *Rect);
@@ -137,6 +138,7 @@ HMODULE UXTHEME_ThemeEngine(VOID);
 VOID UXTHEME_ApplySchemeColors(VOID);
 BOOL UXTHEME_IsWidgetPartTransparent(PTHEME_CLASS ThemeClass, int PartId, int StateId, BOOL *Transparent);
 BOOL UXTHEME_WidgetStyleDrawsFrames(VOID);
+BOOL UXTHEME_WidgetStyleIsDark(VOID);
 BOOL UXTHEME_GetWidgetFrameGlass(BOOL Active, PLNT_FRAME_GLASS Glass);
 BOOL UXTHEME_EnginePart(PTHEME_CLASS ThemeClass, int PartId, int StateId, LNT_MSSTYLES_PART *Part);
 LPCWSTR MSSTYLES_LookupPropertyName(int *dwPrimitive, int dwId);
@@ -163,7 +165,7 @@ PTHEME_PROPERTY UXTHEME_FindMetricValue(PTHEME_CLASS ThemeClass, int Primitive, 
 BOOL UXTHEME_DefaultPropertyValue(PTHEME_CLASS ThemeClass, int PartId, int StateId, int Primitive, int PropertyId,
                                   PTHEME_PROPERTY Property, PWSTR Value, UINT Length);
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL MSSTYLES_FindPartState(PTHEME_CLASS tc, int iPartId, int iStateId, PTHEME_CLASS *tcNext);
 #else
 PTHEME_PARTSTATE MSSTYLES_FindPartState(PTHEME_CLASS tc, int iPartId, int iStateId, PTHEME_CLASS *tcNext);
@@ -171,7 +173,7 @@ PTHEME_PARTSTATE MSSTYLES_FindPartState(PTHEME_CLASS tc, int iPartId, int iState
 PTHEME_PROPERTY MSSTYLES_FindProperty(PTHEME_CLASS tc, int iPartId, int iStateId, int iPropertyPrimitive, int iPropertyId);
 PTHEME_PROPERTY MSSTYLES_FindMetric(PTHEME_CLASS tc, int iPropertyPrimitive, int iPropertyId);
 HBITMAP MSSTYLES_LoadBitmap(PTHEME_CLASS tc, LPCWSTR lpFilename, BOOL* hasAlpha, BOOL *hasDefaultTransparentColour);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern CRITICAL_SECTION MSSTYLES_ImageLock;
 #endif
 
@@ -188,7 +190,7 @@ HRESULT MSSTYLES_GetPropertyMargins(PTHEME_PROPERTY tp, RECT *prc, MARGINS *pMar
 
 void UXINI_CloseINI(PUXINI_FILE uf);
 PUXINI_FILE UXINI_LoadINI(HMODULE hTheme, const WCHAR *name) __WINE_DEALLOC(UXINI_CloseINI);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 PUXINI_FILE UXINI_LoadINIFile(LPCWSTR lpFileName) __WINE_DEALLOC(UXINI_CloseINI);
 INT UXINI_GetLine(PUXINI_FILE uf, LPCWSTR lpPos, LPWSTR lpLine, DWORD cchLine);
 #endif

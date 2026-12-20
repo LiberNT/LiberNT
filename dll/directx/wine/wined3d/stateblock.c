@@ -465,7 +465,7 @@ static void stateblock_init_lights(struct wined3d_stateblock *stateblock, const 
     RB_FOR_EACH_ENTRY(src_light, src_tree, struct wined3d_light_info, entry)
     {
         struct wined3d_light_info *dst_light = malloc(sizeof(*dst_light));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!dst_light)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -3480,7 +3480,7 @@ void CDECL wined3d_device_apply_stateblock(struct wined3d_device *device,
                                 state->rs[WINED3D_RS_ENABLEADAPTIVETESSELLATION]);
                     break;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 case WINED3D_RS_POINTSIZE:
                     if (state->rs[idx] == WINED3D_RESZ_CODE)
                     {
@@ -4065,7 +4065,7 @@ void CDECL wined3d_device_apply_stateblock(struct wined3d_device *device,
         wined3d_color_from_d3dcolor(&fog.colour, state->rs[WINED3D_RS_FOGCOLOR]);
         fog.density = int_to_float(state->rs[WINED3D_RS_FOGDENSITY]);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (state->rs[WINED3D_RS_FOGTABLEMODE] != WINED3D_FOG_NONE
                 || (state->rs[WINED3D_RS_FOGVERTEXMODE] == WINED3D_FOG_LINEAR && !state->vs && !rhw))
 #else
@@ -4085,7 +4085,7 @@ void CDECL wined3d_device_apply_stateblock(struct wined3d_device *device,
                 fog.end = 0.0f;
                 fog.scale = 0.0f;
             }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             else if (start == end)
             {
                 /* An infinite scale is undefined on a GPU compiling shaders with fast math. */
