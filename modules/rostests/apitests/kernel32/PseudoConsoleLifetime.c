@@ -171,7 +171,7 @@ TestFailedCreateFreesHandle(VOID)
     ok(Failed == FAILED_CREATES, "%lu of %u creations failed\n", Failed, FAILED_CREATES);
     ok(After <= Before + FAILED_CREATES * 8,
        "%u failed creations left %Iu more bytes allocated (%Iu before, %Iu after)\n",
-       FAILED_CREATES, After - Before, Before, After);
+       FAILED_CREATES, (size_t)(After - Before), (size_t)Before, (size_t)After);
 
     CloseHandle(InRead);
     CloseHandle(InWrite);
