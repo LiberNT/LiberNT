@@ -147,6 +147,28 @@ PsRun(
     return ExitCode;
 }
 
+static UINT
+PsStatusMessage(
+    _In_ PS_TRANSLATE_STATUS Status)
+{
+    switch (Status)
+    {
+        case PsTranslateUnsupported:
+            return IDS_UNSUPPORTED;
+        case PsTranslateBadValue:
+            return IDS_BAD_ENCODED;
+        case PsTranslateMissingValue:
+            return IDS_MISSING_VALUE;
+        case PsTranslateNotScript:
+            return IDS_NOT_SCRIPT;
+        case PsTranslateBadPolicy:
+            return IDS_BAD_POLICY;
+        default:
+            ASSERT(Status == PsTranslateBufferTooSmall);
+            return IDS_TOO_LONG;
+    }
+}
+
 int
 wmain(void)
 {
@@ -171,10 +193,9 @@ wmain(void)
     Status = PsTranslateArguments(Arguments, Translated, Length, File, ARRAYSIZE(File), &HasExecutionPolicy);
     if (Status != PsTranslateSuccess)
     {
-        ConResPuts(StdErr, Status == PsTranslateUnsupported ? IDS_UNSUPPORTED :
-                           Status == PsTranslateBadValue ? IDS_BAD_ENCODED : IDS_TOO_LONG);
+        ConResPuts(StdErr, PsStatusMessage(Status));
         HeapFree(GetProcessHeap(), 0, Translated);
-        return (int)PS_COMMAND_LINE_ERROR;
+        return Status == PsTranslateBadPolicy ? 1 : (int)PS_COMMAND_LINE_ERROR;
     }
 
     if (File[0] && GetFileAttributesW(File) == INVALID_FILE_ATTRIBUTES)
