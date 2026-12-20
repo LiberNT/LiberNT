@@ -1025,7 +1025,7 @@ NtGdiFillRgn(
     return Result;
 }
 
-/* The frame of a region: its pixels that move out of it when the region is shifted by Width or Height in any direction */
+/* The frame of a region: its pixels that leave it when the region is shifted diagonally by Width and Height */
 static
 BOOLEAN
 W32kFrameRegion(
@@ -1034,27 +1034,24 @@ W32kFrameRegion(
     _In_ INT Width,
     _In_ INT Height)
 {
+    static const LONG Signs[4][2] = { { 1, 1 }, { -1, 1 }, { -1, -1 }, { 1, -1 } };
     W32K_RGN Shifted;
     BOOLEAN Result;
+    ULONG Index;
 
     if (Source->Count == 0)
         return W32kRgnCopy(Frame, Source);
     W32kRgnInitialize(&Shifted);
     Result = W32kRgnCopy(Frame, Source);
-    if (Result)
-        W32kRgnOffset(Frame, -Width, 0);
-    Result = Result && W32kRgnCopy(&Shifted, Source);
-    if (Result)
-        W32kRgnOffset(&Shifted, Width, 0);
-    Result = Result && W32kRgnCombine(Frame, Frame, &Shifted, RGN_AND);
-    Result = Result && W32kRgnCopy(&Shifted, Source);
-    if (Result)
-        W32kRgnOffset(&Shifted, 0, -Height);
-    Result = Result && W32kRgnCombine(Frame, Frame, &Shifted, RGN_AND);
-    Result = Result && W32kRgnCopy(&Shifted, Source);
-    if (Result)
-        W32kRgnOffset(&Shifted, 0, Height);
-    Result = Result && W32kRgnCombine(Frame, Frame, &Shifted, RGN_AND);
+    for (Index = 0; Result && Index < RTL_NUMBER_OF(Signs); Index++)
+    {
+        Result = W32kRgnCopy(&Shifted, Source);
+        if (Result)
+        {
+            W32kRgnOffset(&Shifted, Signs[Index][0] * Width, Signs[Index][1] * Height);
+            Result = W32kRgnCombine(Frame, Frame, &Shifted, RGN_AND);
+        }
+    }
     Result = Result && W32kRgnCombine(Frame, Source, Frame, RGN_DIFF);
     W32kRgnFree(&Shifted);
     return Result;
