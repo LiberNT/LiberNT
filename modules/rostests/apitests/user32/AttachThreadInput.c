@@ -974,6 +974,17 @@ static BOOL Attach(int From, int To, BOOL Link)
     return AttachThreadInput(data[From].tid, data[To].tid, Link);
 }
 
+static void cleanup_extra_thread()
+{
+    int i;
+
+    for (i = 0; i < 5; i++)
+    {
+        AttachThreadInput(data[i].tid, data[5].tid, FALSE);
+        AttachThreadInput(data[5].tid, data[i].tid, FALSE);
+    }
+}
+
 void Test_AttachGroupToGroup()
 {
     char Sharing[16];
@@ -1019,8 +1030,16 @@ void Test_ChainThreadExit()
     ok(Attach(5, 2, TRUE), "attaching 5 to 2 failed with %lu\n", GetLastError());
     GetSharing(Sharing);
     ok(!strcmp(Sharing, "100 011 011"), "threads linked through a third share %s\n", Sharing);
-    ok(PostThreadMessageW(data[5].tid, WM_QUIT, 0, 0), "PostThreadMessage failed with %lu\n", GetLastError());
-    ok(WaitForSingleObject(data[5].hThread, INFINITE) == WAIT_OBJECT_0, "the linking thread did not end\n");
+    if (!PostThreadMessageW(data[5].tid, WM_QUIT, 0, 0))
+    {
+        ok(0, "PostThreadMessage failed with %lu\n", GetLastError());
+        return;
+    }
+    if (WaitForSingleObject(data[5].hThread, 30000) != WAIT_OBJECT_0)
+    {
+        ok(0, "the linking thread did not end\n");
+        return;
+    }
     GetSharing(Sharing);
     ok(!strcmp(Sharing, "100 010 001"), "after the linking thread ended, sharing %s\n", Sharing);
     ok(!Attach(1, 2, FALSE), "1 and 2 were still attached after the linking thread ended\n");
@@ -1044,10 +1063,12 @@ START_TEST(AttachThreadInput)
     if (CreateTestThread(5, NULL))
     {
         Test_AttachGroupToGroup();
+        cleanup_extra_thread();
         cleanup_attachments();
         Test_AttachTwice();
         cleanup_attachments();
         Test_ChainThreadExit();
+        cleanup_extra_thread();
         cleanup_attachments();
     }
     Test_DesktopSwitchAfterAttach();
