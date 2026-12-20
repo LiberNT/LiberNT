@@ -110,6 +110,7 @@ extern void func_StretchBlt(void);
 extern void func_StretchDIBitsLimits(void);
 extern void func_StretchDIBitsRle(void);
 extern void func_StretchDIBitsRows(void);
+extern void func_SystemBitmapFonts(void);
 extern void func_TextOutRows(void);
 extern void func_SymbolFont(void);
 extern void func_TextTransform(void);
@@ -226,6 +227,7 @@ const struct test winetest_testlist[] =
     { "StretchDIBitsLimits", func_StretchDIBitsLimits },
     { "StretchDIBitsRle", func_StretchDIBitsRle },
     { "StretchDIBitsRows", func_StretchDIBitsRows },
+    { "SystemBitmapFonts", func_SystemBitmapFonts },
     { "TextOutRows", func_TextOutRows },
     { "SymbolFont", func_SymbolFont },
     { "TextTransform", func_TextTransform },

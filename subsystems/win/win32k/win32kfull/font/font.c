@@ -3114,6 +3114,22 @@ static BOOL font_GetTextMetrics( PHYSDEV dev, TEXTMETRICW *metrics )
 }
 
 
+static BOOL face_has_oem_code_page( const struct gdi_font_face *face )
+{
+    static const struct { WORD code_page; DWORD mask; } oem_code_pages[] =
+    {
+        { 869, 1u << 16 }, { 866, 1u << 17 }, { 865, 1u << 18 }, { 864, 1u << 19 },
+        { 863, 1u << 20 }, { 862, 1u << 21 }, { 861, 1u << 22 }, { 860, 1u << 23 },
+        { 857, 1u << 24 }, { 855, 1u << 25 }, { 852, 1u << 26 }, { 775, 1u << 27 },
+        { 737, 1u << 28 }, { 708, 1u << 29 }, { 850, 1u << 30 }, { 437, 1u << 31 },
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(oem_code_pages); i++)
+        if (oem_code_pages[i].code_page == oem_cp.CodePage) return !!(face->fs.fsCsb[1] & oem_code_pages[i].mask);
+    return FALSE;
+}
+
 static void get_nearest_charset( const WCHAR *family_name, struct gdi_font_face *face, CHARSETINFO *csi )
 {
   /* Only get here if lfCharSet == DEFAULT_CHARSET or we couldn't find
@@ -3123,6 +3139,12 @@ static void get_nearest_charset( const WCHAR *family_name, struct gdi_font_face 
 
     int i;
 
+    if (!face->fs.fsCsb[0])
+    {
+        csi->ciCharset = OEM_CHARSET;
+        csi->ciACP = oem_cp.CodePage;
+        return;
+    }
     if (translate_charset_info( (DWORD*)(INT_PTR)ansi_cp.CodePage, csi, TCI_SRCCODEPAGE ))
     {
         const struct gdi_font_link *font_link;
@@ -3181,7 +3203,12 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
     font->use_logfont_name = substituted;
     font->matrix = dcmat;
     font->can_use_bitmap = can_use_bitmap;
-    if (!csi.fs.fsCsb[0]) get_nearest_charset( face->family->family_name, face, &csi );
+    if (lf->lfCharSet == OEM_CHARSET && face_has_oem_code_page( face ))
+    {
+        csi.ciCharset = OEM_CHARSET;
+        csi.ciACP = oem_cp.CodePage;
+    }
+    else if (!csi.fs.fsCsb[0]) get_nearest_charset( face->family->family_name, face, &csi );
     font->charset = csi.ciCharset;
     font->codepage = csi.ciACP;
 
@@ -4659,18 +4686,24 @@ static BOOL remove_font_resource( LPCWSTR file, DWORD flags )
 static void load_system_bitmap_fonts(void)
 {
     static const char * const fonts[] = { "FONTS.FON", "OEMFONT.FON", "FIXEDFON.FON" };
+    static const WCHAR * const default_fonts[] = { L"vgasys.fon", L"vgaoem.fon", L"vgafix.fon" };
+    static const WCHAR gre_initialize_keyW[] =
+        L"\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion\\GRE_Initialize";
     char value_buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data[MAX_PATH * sizeof(WCHAR)])];
     KEY_VALUE_PARTIAL_INFORMATION *info = (void *)value_buffer;
     HKEY hkey;
     DWORD i;
 
-    if (!(hkey = reg_open_key( NULL, fonts_config_keyW, sizeof(fonts_config_keyW) ))) return;
+    C_ASSERT( ARRAY_SIZE(fonts) == ARRAY_SIZE(default_fonts) );
+    hkey = reg_open_key( NULL, gre_initialize_keyW, sizeof(gre_initialize_keyW) - sizeof(WCHAR) );
     for (i = 0; i < ARRAY_SIZE(fonts); i++)
     {
-        if (query_reg_ascii_value( hkey, fonts[i], info, sizeof(value_buffer) ) && info->Type == REG_SZ)
+        if (hkey && query_reg_ascii_value( hkey, fonts[i], info, sizeof(value_buffer) ) && info->Type == REG_SZ)
             add_system_font_resource( (const WCHAR *)info->Data, ADDFONT_ALLOW_BITMAP );
+        else
+            add_system_font_resource( default_fonts[i], ADDFONT_ALLOW_BITMAP );
     }
-    NtClose( hkey );
+    if (hkey) NtClose( hkey );
 }
 
 static void load_directory_fonts( WCHAR *path, UINT flags )
