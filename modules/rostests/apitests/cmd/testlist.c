@@ -11,8 +11,11 @@ extern void func_dir(void);
 extern void func_echo(void);
 extern void func_exit(void);
 extern void func_fc(void);
+extern void func_mklink(void);
 extern void func_mode(void);
 extern void func_more(void);
+extern void func_move(void);
+extern void func_movevolume(void);
 extern void func_pushd(void);
 extern void func_redirect(void);
 extern void func_script(void);
@@ -34,8 +37,11 @@ const struct test winetest_testlist[] =
     { "echo", func_echo },
     { "exit", func_exit },
     { "fc", func_fc },
+    { "mklink", func_mklink },
     { "mode", func_mode },
     { "more", func_more },
+    { "move", func_move },
+    { "movevolume", func_movevolume },
     { "pushd", func_pushd },
     { "redirect", func_redirect },
     { "script", func_script },
