@@ -93,6 +93,7 @@ static ULONG64 KdpDhcpNext;
 static ULONG64 KdpDhcpRenew;
 static ULONG64 KdpDhcpExpire;
 static ULONG KdpDhcpBackoff;
+static BOOLEAN KdpDhcpLinkLost;
 
 #ifdef REMOTE_ASSISTANCE
 static ULONG KdpDnsServer;
@@ -892,7 +893,19 @@ KdIpTimer(
     _In_ ULONG64 Now)
 {
     if (!KdNicLinkState || KdNetOptions.Broadcast)
+    {
+        KdpDhcpLinkLost = TRUE;
         return;
+    }
+
+    if (KdpDhcpLinkLost)
+    {
+        /* The link may come back on another network; the address stays in use until a server gives one */
+        KdpDhcpLinkLost = FALSE;
+        KdpDhcpState = DhcpInit;
+        KdpDhcpNext = Now;
+        RtlZeroMemory(KdpArp, sizeof(KdpArp));
+    }
 
 #ifdef REMOTE_ASSISTANCE
     KdpDnsTimer(Now);
@@ -960,4 +973,13 @@ KdIpInitialize(VOID)
     KdCryptoRandom((PUCHAR)&KdpIpIdentification, sizeof(KdpIpIdentification));
     KdpDhcpState = DhcpInit;
     KdpDhcpNext = 0;
+    KdpDhcpLinkLost = FALSE;
+    KdIpAddress = 0;
+    KdIpGateway = 0;
+    KdIpMask = 0;
+    RtlZeroMemory(KdpArp, sizeof(KdpArp));
+#ifdef REMOTE_ASSISTANCE
+    KdpDnsServer = 0;
+    KdpDnsNext = 0;
+#endif
 }

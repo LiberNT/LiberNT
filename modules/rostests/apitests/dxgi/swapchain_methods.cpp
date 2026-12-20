@@ -61,6 +61,11 @@ struct CHAIN
 
 static void TestNull(CHAIN &C)
 {
+    ID3D12CommandQueue *Queue = NULL;
+    const bool D3D12 = SUCCEEDED(C.Owner->QueryInterface(__uuidof(ID3D12CommandQueue), reinterpret_cast<void **>(&Queue)));
+
+    if (Queue)
+        Queue->Release();
     CHECK(DXGI_ERROR_INVALID_CALL, C.Chain->GetFrameStatistics(NULL));
     CHECK(DXGI_ERROR_INVALID_CALL, C.Chain->GetLastPresentCount(NULL));
     CHECK(DXGI_ERROR_INVALID_CALL, C.Chain->GetHwnd(NULL));
@@ -78,7 +83,7 @@ static void TestNull(CHAIN &C)
     CHECK(E_INVALIDARG, C.Chain->GetFullscreenDesc(NULL));
     CHECK(E_POINTER, C.Chain->GetDevice(IID_IUnknown, NULL));
     CHECK(S_OK, C.Chain->GetFullscreenState(NULL, NULL));
-    CHECK((C.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) ? DXGI_ERROR_INVALID_CALL : S_OK,
+    CHECK((C.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) && !D3D12 ? DXGI_ERROR_INVALID_CALL : S_OK,
           C.Chain->SetFullscreenState(FALSE, NULL));
 }
 

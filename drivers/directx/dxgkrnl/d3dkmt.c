@@ -5500,7 +5500,7 @@ DxgkpQueryAdapterInfoCaptured(
             if (DriverCaps == NULL)
                 DXGKP_QUERY_RETURN(STATUS_INSUFFICIENT_RESOURCES);
             RtlZeroMemory(DriverCaps, DXGKP_DRIVERCAPS_QUERY_SIZE);
-            CapsStatus = DxgkpQueryDriverCaps(Adapter, DriverCaps);
+            CapsStatus = DxgkpGetDriverCaps(Adapter, DriverCaps);
             if (!NT_SUCCESS(CapsStatus))
             {
                 ExFreePoolWithTag(DriverCaps, TAG_DXGK_CAPTURE);
@@ -5556,7 +5556,7 @@ DxgkpQueryAdapterInfoCaptured(
             if (DriverCaps == NULL)
                 DXGKP_QUERY_RETURN(STATUS_INSUFFICIENT_RESOURCES);
             RtlZeroMemory(DriverCaps, DXGKP_DRIVERCAPS_QUERY_SIZE);
-            CapsStatus = DxgkpQueryDriverCaps(Adapter, DriverCaps);
+            CapsStatus = DxgkpGetDriverCaps(Adapter, DriverCaps);
             if (!NT_SUCCESS(CapsStatus))
             {
                 ExFreePoolWithTag(DriverCaps, TAG_DXGK_CAPTURE);
@@ -6843,12 +6843,29 @@ DxgkpEscapeCaptured(
 
     /* The advanced colour state and the target of an output are dxgkrnl's
      * own; they never reach the miniport. */
-    if ((UINT)pEscape->Type == RXGK_ESCAPE_ADVANCED_COLOR ||
-        (UINT)pEscape->Type == RXGK_ESCAPE_TARGET_INFO)
+    if ((UINT)pEscape->Type == RXGK_ESCAPE_ADVANCED_COLOR)
     {
-        Status = ((UINT)pEscape->Type == RXGK_ESCAPE_ADVANCED_COLOR) ?
-            DxgkAdvancedColorEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize) :
-            DxgkTargetInfoEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
+        Status = DxgkAdvancedColorEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
+        goto Cleanup;
+    }
+    if ((UINT)pEscape->Type == RXGK_ESCAPE_TARGET_INFO)
+    {
+        Status = DxgkTargetInfoEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
+        goto Cleanup;
+    }
+    if ((UINT)pEscape->Type == RXGK_ESCAPE_TARGET_ENUM)
+    {
+        Status = DxgkTargetEnumEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
+        goto Cleanup;
+    }
+    if ((UINT)pEscape->Type == RXGK_ESCAPE_TARGET_MONITOR)
+    {
+        Status = DxgkTargetMonitorEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
+        goto Cleanup;
+    }
+    if ((UINT)pEscape->Type == RXGK_ESCAPE_SOURCE_DEVICE)
+    {
+        Status = DxgkSourceDeviceEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
         goto Cleanup;
     }
 
@@ -9034,7 +9051,7 @@ DxgkpSetGammaRampCore(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     RtlZeroMemory(Caps, DXGKP_DRIVERCAPS_QUERY_SIZE);
-    Status = DxgkpQueryDriverCaps(Adapter, Caps);
+    Status = DxgkpGetDriverCaps(Adapter, Caps);
     Supported = NT_SUCCESS(Status) && DxgkpGammaTypeSupported(Caps, pData->Type);
     ExFreePoolWithTag(Caps, TAG_DXGK_CAPTURE);
     if (NT_SUCCESS(Status) && !Supported && pData->Type == D3DDDI_GAMMARAMP_RGB256x3x16)

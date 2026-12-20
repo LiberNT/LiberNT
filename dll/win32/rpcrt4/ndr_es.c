@@ -195,7 +195,7 @@ RPC_STATUS RPC_ENTRY MesEncodeFixedBufferHandleCreate(
     if (!pEncodedSize)
         return RPC_S_INVALID_ARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!BufferSize)
         return RPC_S_INVALID_ARG;
 #else
@@ -519,7 +519,7 @@ void WINAPIV NdrMesProcEncodeDecode(handle_t Handle, const MIDL_STUB_DESC * pStu
         NdrFullPointerXlatFree(pEsMsg->StubMsg.FullPtrXlatTables);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define MES_TYPE_HEADER_DONE 0x01
 #define MES_TYPE_COMMON_HEADER_SIZE 8
 #define MES_TYPE_PRIVATE_HEADER_SIZE 8

@@ -965,7 +965,7 @@ static PKL FASTCALL
 IntGetNextKL(
     _In_ PKL pKL,
     _In_ BOOL bNext,
-    _In_ BOOL bSameLang)
+    _In_ KEYBOARD_LAYOUT_FILTER Filter)
 {
     PKL pFirstKL = pKL;
     LANGID LangID = LOWORD(pKL->hkl);
@@ -974,7 +974,9 @@ IntGetNextKL(
     {
         pKL = (bNext ? pKL->pklNext : pKL->pklPrev);
 
-        if (!(pKL->dwKL_Flags & KL_UNLOAD) && bSameLang == (LangID == LOWORD(pKL->hkl)))
+        if (!(pKL->dwKL_Flags & KL_UNLOAD) &&
+            (Filter == KeyboardLayoutAnyLanguage ||
+             (Filter == KeyboardLayoutSameLanguage) == (LangID == LOWORD(pKL->hkl))))
             return pKL;
     } while (pKL != pFirstKL);
 
@@ -982,15 +984,17 @@ IntGetNextKL(
 }
 
 /* Perform layout toggle by [Left Alt]+Shift or Ctrl+Shift */
-static VOID
+VOID FASTCALL
 IntLanguageToggle(
     _In_ PUSER_MESSAGE_QUEUE pFocusQueue,
-    _In_ BOOL bSameLang,
+    _In_ KEYBOARD_LAYOUT_FILTER Filter,
     _In_ INT nKeyState)
 {
     PWND pWnd;
     PTHREADINFO pti;
     PKL pkl;
+
+    ASSERT(nKeyState == INPUTLANGCHANGE_FORWARD || nKeyState == INPUTLANGCHANGE_BACKWARD);
 
     if (!pFocusQueue)
     {
@@ -1005,13 +1009,16 @@ IntLanguageToggle(
 
     pti = pWnd->head.pti;
     pkl = pti->KeyboardLayout;
+    if (!pkl)
+        return;
 
     if (nKeyState == INPUTLANGCHANGE_FORWARD)
-        pkl = IntGetNextKL(pkl, TRUE, bSameLang);
+        pkl = IntGetNextKL(pkl, TRUE, Filter);
     else if (nKeyState == INPUTLANGCHANGE_BACKWARD)
-        pkl = IntGetNextKL(pkl, FALSE, bSameLang);
+        pkl = IntGetNextKL(pkl, FALSE, Filter);
 
-    IntSetForegroundKeyboardLayout(pkl->hkl);
+    if (pkl)
+        IntSetForegroundKeyboardLayout(pkl->hkl);
 }
 
 /* Check Language Toggle by [Left Alt]+Shift or Ctrl+Shift */
@@ -1040,7 +1047,10 @@ IntCheckLanguageToggle(
         if (*pKeyState == 0)
             return FALSE;
 
-        IntLanguageToggle(pFocusQueue, (pKeyState == &gLayoutToggleKeyState), *pKeyState);
+        IntLanguageToggle(pFocusQueue,
+                          pKeyState == &gLayoutToggleKeyState ?
+                              KeyboardLayoutSameLanguage : KeyboardLayoutOtherLanguages,
+                          *pKeyState);
         *pKeyState = 0;
     }
     return TRUE;

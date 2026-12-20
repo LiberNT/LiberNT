@@ -630,6 +630,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION {
 } USBPORT_DEVICE_EXTENSION, *PUSBPORT_DEVICE_EXTENSION;
 
 #define USBPORT_DUMP_CONTEXT_TAG 'pDsU'
+#define USBPORT_DUMP_MAX_TRANSFER 0x100000
 
 typedef struct _USBPORT_DUMP_CONTEXT {
   PUSBPORT_DEVICE_EXTENSION FdoExtension;
@@ -637,13 +638,20 @@ typedef struct _USBPORT_DUMP_CONTEXT {
   PUSBPORT_ENDPOINT ControlEndpoint;
   PUSBPORT_ENDPOINT BulkInEndpoint;
   PUSBPORT_ENDPOINT BulkOutEndpoint;
+  PUSBPORT_ENDPOINT DataOutEndpoint;
+  struct _USBPORT_DUMP_CONTEXT *StatusContext;
+  ULONG StatusStreamId;
+  ULONG DataOutStreamId;
+  ULONG ActiveStreamId;
   PUSBPORT_TRANSFER Transfer;
   SIZE_T TransferAllocationSize;
   PVOID BounceBuffer;
   PHYSICAL_ADDRESS BouncePhysicalAddress;
+  ULONG BounceLength;
   UCHAR InterfaceNumber;
   UCHAR BulkInEndpointAddress;
   UCHAR BulkOutEndpointAddress;
+  UCHAR DataOutEndpointAddress;
   volatile BOOLEAN DumpMode;
   volatile LONG Completed;
   USBD_STATUS TransferStatus;
@@ -1387,6 +1395,16 @@ VOID
 NTAPI
 USBPORT_FlushClosedEndpointList(
   IN PDEVICE_OBJECT FdoDevice);
+
+VOID
+NTAPI
+USBPORT_ReleaseEndpointLock(
+  IN PUSBPORT_ENDPOINT Endpoint);
+
+VOID
+NTAPI
+USBPORT_ReleaseEndpointPin(
+  IN PUSBPORT_ENDPOINT Endpoint);
 
 VOID
 NTAPI
