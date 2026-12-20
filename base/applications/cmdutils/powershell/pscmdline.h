@@ -12,7 +12,10 @@ typedef enum _PS_TRANSLATE_STATUS
     PsTranslateSuccess,
     PsTranslateBufferTooSmall,
     PsTranslateUnsupported,
-    PsTranslateBadValue
+    PsTranslateBadValue,
+    PsTranslateMissingValue,
+    PsTranslateNotScript,
+    PsTranslateBadPolicy
 } PS_TRANSLATE_STATUS;
 
 SIZE_T
