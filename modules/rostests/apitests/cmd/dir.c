@@ -90,13 +90,14 @@ CheckTotal(int Caller, const char *Output, const char *Label, size_t Gap, const 
 }
 
 static BOOL
-CreateOwnDirectory(PCWSTR Parent, PWSTR Dir, size_t Size)
+CreateTestDirectory(PCWSTR Root, PWSTR Dir)
 {
-    UINT Try;
+    DWORD ProcessId = GetCurrentProcessId(), Index;
 
-    for (Try = 0; Try < 100; Try++)
+    for (Index = 0; Index < 16; Index++)
     {
-        StringCchPrintfW(Dir, Size, L"%sdirtest-%lu-%u", Parent, GetCurrentProcessId(), Try);
+        if (FAILED(StringCchPrintfW(Dir, MAX_PATH, L"%sdirtest919-%lu-%lu", Root, ProcessId, Index)))
+            return FALSE;
         if (CreateDirectoryW(Dir, NULL))
             return TRUE;
         if (GetLastError() != ERROR_ALREADY_EXISTS)
@@ -122,7 +123,7 @@ CreateSparseFile(PCWSTR File)
         Done = SetFileInformationByHandle(Handle, FileEndOfFileInfo, &End, sizeof(End));
     CloseHandle(Handle);
     if (!Done)
-        DeleteFileW(File);
+        ok(DeleteFileW(File), "Cannot delete %ls, error %lu\n", File, GetLastError());
     return Done;
 }
 
@@ -184,24 +185,21 @@ TestRecursiveTotals(PCWSTR Cmd, PCWSTR Dir)
     StringCchPrintfW(Sub, ARRAYSIZE(Sub), L"%s\\sub", Dir);
     StringCchPrintfW(File, ARRAYSIZE(File), L"%s\\abc.txt", Sub);
     Created = CreateDirectoryW(Sub, NULL);
-    ok(Created, "CreateDirectoryW(%ls) failed with %lu\n", Sub, GetLastError());
+    ok(Created, "Cannot create %ls, error %lu\n", Sub, GetLastError());
     if (!Created)
         return;
     Handle = CreateFileW(File, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-    ok(Handle != INVALID_HANDLE_VALUE, "CreateFileW(%ls) failed with %lu\n", File, GetLastError());
-    if (Handle == INVALID_HANDLE_VALUE)
+    ok(Handle != INVALID_HANDLE_VALUE, "Cannot create %ls, error %lu\n", File, GetLastError());
+    if (Handle != INVALID_HANDLE_VALUE)
     {
-        RemoveDirectoryW(Sub);
-        return;
+        Done = WriteFile(Handle, "abc", 3, &Written, NULL);
+        ok(Done && Written == 3, "WriteFile wrote %lu of 3 bytes, error %lu\n", Written, GetLastError());
+        CloseHandle(Handle);
+        if (Done && Written == 3)
+            CheckRecursiveTotals(Cmd, Dir);
+        ok(DeleteFileW(File), "Cannot delete %ls, error %lu\n", File, GetLastError());
     }
-    Done = WriteFile(Handle, "abc", 3, &Written, NULL);
-    ok(Done && Written == 3, "WriteFile wrote %lu of 3 bytes, error %lu\n", Written, GetLastError());
-    CloseHandle(Handle);
-    if (Done && Written == 3)
-        CheckRecursiveTotals(Cmd, Dir);
-
-    DeleteFileW(File);
-    RemoveDirectoryW(Sub);
+    ok(RemoveDirectoryW(Sub), "Cannot remove %ls, error %lu\n", Sub, GetLastError());
 }
 
 static void
@@ -215,16 +213,20 @@ TestLargeTotals(PCWSTR Cmd)
     {
         if (!(Drives & (1 << (Root[0] - L'A'))) || GetDriveTypeW(Root) != DRIVE_FIXED)
             continue;
-        if (!CreateOwnDirectory(Root, Dir, ARRAYSIZE(Dir)))
+        if (!CreateTestDirectory(Root, Dir))
             continue;
         StringCchPrintfW(File, ARRAYSIZE(File), L"%s\\sparse.bin", Dir);
         if (CreateSparseFile(File))
         {
+            BOOL Created = CreateSparseFile(File);
+            DWORD Error = GetLastError();
+
+            ok(!Created && Error == ERROR_FILE_EXISTS, "Recreating %ls returned %d, error %lu\n", File, Created, Error);
             TestLargeTotal(Cmd, Dir);
-            DeleteFileW(File);
+            ok(DeleteFileW(File), "Cannot delete %ls, error %lu\n", File, GetLastError());
             Volumes++;
         }
-        RemoveDirectoryW(Dir);
+        ok(RemoveDirectoryW(Dir), "Cannot remove %ls, error %lu\n", Dir, GetLastError());
     }
     if (Volumes == 0)
         skip("No volume takes a 200 GB sparse file\n");
@@ -232,18 +234,23 @@ TestLargeTotals(PCWSTR Cmd)
 
 START_TEST(dir)
 {
-    WCHAR Cmd[MAX_PATH], Parent[MAX_PATH], Dir[MAX_PATH], Arguments[MAX_PATH + 32];
+    WCHAR Cmd[MAX_PATH], Dir[MAX_PATH], Arguments[MAX_PATH + 32];
+    WCHAR Public[] = L"C:\\Users\\Public\\";
     char Expected[MAX_PATH + 32], *Output;
-    BOOL Created;
+    DWORD Length;
 
-    GetSystemDirectoryW(Cmd, ARRAYSIZE(Cmd));
-    StringCchCatW(Cmd, ARRAYSIZE(Cmd), L"\\cmd.exe");
-    GetWindowsDirectoryW(Parent, ARRAYSIZE(Parent));
-    StringCchPrintfW(Parent, ARRAYSIZE(Parent), L"%c:\\Users\\Public\\", Parent[0]);
-    Created = CreateOwnDirectory(Parent, Dir, ARRAYSIZE(Dir));
-    ok(Created, "Cannot create a directory of this run under %ls: %lu\n", Parent, GetLastError());
-    if (!Created)
+    Length = GetSystemDirectoryW(Cmd, ARRAYSIZE(Cmd));
+    if (!Length || Length >= ARRAYSIZE(Cmd) || FAILED(StringCchCatW(Cmd, ARRAYSIZE(Cmd), L"\\cmd.exe")))
+    {
+        ok(0, "Cannot build the path to cmd.exe\n");
         return;
+    }
+    Public[0] = Cmd[0];
+    if (!CreateTestDirectory(Public, Dir))
+    {
+        ok(0, "Cannot create a test directory in %ls, error %lu\n", Public, GetLastError());
+        return;
+    }
 
     StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"dir \"%s\"", Dir);
     Output = RunCmd(Cmd, Arguments, FALSE);
@@ -264,5 +271,5 @@ START_TEST(dir)
     TestRecursiveTotals(Cmd, Dir);
     TestLargeTotals(Cmd);
 
-    RemoveDirectoryW(Dir);
+    ok(RemoveDirectoryW(Dir), "Cannot remove %ls, error %lu\n", Dir, GetLastError());
 }
