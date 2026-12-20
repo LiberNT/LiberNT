@@ -6,7 +6,7 @@
 set(runner "${CMAKE_CURRENT_BINARY_DIR}/runner.h")
 host_extract("${runner}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/apitests/cmdutils/run.c"
     BLOCKS "#define TOOL_BOUND_MS" "#define TOOL_BOUND_MS"
-    FUNCTIONS RunToolBounded)
+    FUNCTIONS RunToolBoundedOn RunToolBounded)
 add_executable(cmdutils_capture capture.c "${runner}")
 target_include_directories(cmdutils_capture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME cmdutils.capture COMMAND cmdutils_capture)
