@@ -1,5 +1,5 @@
 # PROJECT:     LiberNT host-native tests
-# LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
 # PURPOSE:     Check incremental SDK library exports after removing the export directory
 # COPYRIGHT:   Copyright 2026 LiberNT
 
@@ -36,7 +36,6 @@ if(NOT Result STREQUAL "0" OR NOT Members OR Members MATCHES "\n")
 endif()
 file(SHA256 "${Archive}" Original)
 
-# No commands should run while the export and its inputs are unchanged.
 file(SHA256 "${Build}/.ninja_log" Before)
 run("${NINJA}" -C "${Build}" export_probe)
 file(SHA256 "${Build}/.ninja_log" After)

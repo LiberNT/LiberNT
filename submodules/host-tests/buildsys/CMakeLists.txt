@@ -80,7 +80,7 @@ if(BUILDSYS_ARM_CLANG AND BUILDSYS_LD AND BUILDSYS_ARM_QEMU)
 endif()
 
 find_program(BUILDSYS_NINJA NAMES ninja ninja-build)
-find_program(BUILDSYS_LLVM_AR NAMES llvm-ar)
+find_program(BUILDSYS_LLVM_AR NAMES llvm-ar llvm-ar-21 llvm-ar-20 llvm-ar-19)
 if(BUILDSYS_NINJA AND BUILDSYS_LLVM_AR)
     add_test(NAME buildsys.export_sdk_libraries
         COMMAND ${CMAKE_COMMAND} -DMACROS=${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/CMakeMacros.cmake
