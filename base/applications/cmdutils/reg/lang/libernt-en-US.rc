@@ -22,6 +22,7 @@ STRINGTABLE
     STRING_LNT_COPY_ITSELF, "ERROR: The registry entry cannot be copied onto itself.\nType ""REG COPY /?"" for usage.\n"
     STRING_LNT_HIVE_ROOT, "ERROR: The root key must be HKLM or HKU for LOAD/UNLOAD.\nType ""REG %s /?"" for usage.\n"
     STRING_LNT_FILE_OPEN, "ERROR: Error opening the file. There may be a disk or file system error.\n"
+    STRING_LNT_CONFIRM_KEYS, "YN"
     STRING_LNT_OVERWRITE_VALUE, "Value %s exists, overwrite(Yes/No)? "
     STRING_LNT_DELETE_VALUE, "Delete the registry value %s (Yes/No)? "
     STRING_LNT_DELETE_VALUEALL, "Delete all values under the registry key %s (Yes/No)? "

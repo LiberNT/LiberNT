@@ -103,9 +103,12 @@
 #define STRING_LNT_COPY_ITSELF        1034
 #define STRING_LNT_HIVE_ROOT          1035
 #define STRING_LNT_FILE_OPEN          1036
-#define STRING_LNT_OVERWRITE_VALUE    1037
-#define STRING_LNT_DELETE_VALUE       1038
-#define STRING_LNT_DELETE_VALUEALL    1039
+
+/* Load the reply keys and all five questions from the same 16-string block. */
+#define STRING_LNT_CONFIRM_KEYS       1052
+#define STRING_LNT_OVERWRITE_VALUE    1053
+#define STRING_LNT_DELETE_VALUE       1054
+#define STRING_LNT_DELETE_VALUEALL    1055
 #define STRING_LNT_DELETE_KEY         1040
 #define STRING_LNT_OVERWRITE_FILE     1041
 /* Written from the system message table, with no string of its own */

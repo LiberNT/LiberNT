@@ -298,15 +298,14 @@ static WCHAR read_answer(void)
 BOOL ask_confirm(unsigned int msgid, WCHAR *reg_info)
 {
     HMODULE hmod;
-    WCHAR Ybuffer[4];
-    WCHAR Nbuffer[4];
+    WCHAR keys[4];
     WCHAR defval[32];
     WCHAR *str;
     WCHAR answer;
 
     hmod = GetModuleHandleW(NULL);
-    LoadStringW(hmod, STRING_YES, Ybuffer, ARRAY_SIZE(Ybuffer));
-    LoadStringW(hmod, STRING_NO,  Nbuffer, ARRAY_SIZE(Nbuffer));
+    if (LoadStringW(hmod, STRING_LNT_CONFIRM_KEYS, keys, ARRAY_SIZE(keys)) != 2)
+        return FALSE;
     LoadStringW(hmod, STRING_DEFAULT_VALUE, defval, ARRAY_SIZE(defval));
 
     str = (reg_info && *reg_info) ? reg_info : defval;
@@ -319,9 +318,9 @@ BOOL ask_confirm(unsigned int msgid, WCHAR *reg_info)
         if (answer == WEOF)
             return FALSE;
         answer = towupper(answer);
-        if (answer == Ybuffer[0])
+        if (answer == towupper(keys[0]))
             return TRUE;
-        if (answer == Nbuffer[0])
+        if (answer == towupper(keys[1]))
             return FALSE;
     }
 }
