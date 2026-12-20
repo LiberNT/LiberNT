@@ -98,6 +98,7 @@ list(APPEND SOURCE
     LdrGetDllHandleByName.c
     LdrImageFileOptions.c
     LdrLoadDll.c
+    LdrLoadILonlyEntryPoint.c
     LdrLoadILonlyLegacyStamp.c
     LdrQueryProcessModuleInformation.c
     ResourceFile.c
