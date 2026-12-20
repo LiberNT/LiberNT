@@ -25,7 +25,7 @@ typedef struct _W32K_JOB
 } W32K_JOB, *PW32K_JOB;
 
 static LIST_ENTRY W32kJobs = { &W32kJobs, &W32kJobs };
-static EX_PUSH_LOCK W32kJobLock;
+static ULONG_PTR W32kJobLock;
 static volatile LONG W32kJobCount;
 
 C_ASSERT(W32K_USER_HANDLE_LIMIT <= MAXULONG / 2);

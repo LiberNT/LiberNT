@@ -31,7 +31,6 @@
 #include <w32kshared.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(win);
-WINE_DECLARE_DEBUG_CHANNEL(keyboard);
 
 typedef void *(WINAPI *kbd_layer_descriptor_func)(void);
 

@@ -31,7 +31,6 @@
 static HBRUSH hbrushPattern;
 static HBITMAP hbitmapWallPaper;
 static SIZE bitmapSize;
-static BOOL fTileWallPaper;
 
 
 /***********************************************************************
@@ -69,7 +68,6 @@ static void init_wallpaper( const WCHAR *wallpaper )
 	GetObjectA( hbitmap, sizeof(bmp), &bmp );
 	bitmapSize.cx = (bmp.bmWidth != 0) ? bmp.bmWidth : 1;
 	bitmapSize.cy = (bmp.bmHeight != 0) ? bmp.bmHeight : 1;
-        fTileWallPaper = GetProfileIntA( "desktop", "TileWallPaper", 0 );
     }
 }
 

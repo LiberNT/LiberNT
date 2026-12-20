@@ -58,7 +58,7 @@ NtUserUserHandleGrantAccess(
 
     PAGED_CODE();
 
-    Status = ObReferenceObjectByHandle(JobHandle, JOB_OBJECT_SET_ATTRIBUTES, *PsJobType, UserMode, (PVOID *)&Job, NULL);
+    Status = ObReferenceObjectByHandle(JobHandle, JOB_OBJECT_SET_ATTRIBUTES, PsJobType, UserMode, (PVOID *)&Job, NULL);
     if (!NT_SUCCESS(Status))
     {
         W32kSetLastNtError(Status);

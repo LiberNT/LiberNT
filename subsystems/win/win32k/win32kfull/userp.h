@@ -29,6 +29,17 @@
 #include "../include/w32kfull.h"
 #include "screen.h"
 
+#ifndef STARTF_USESHOWWINDOW
+#define STARTF_USESHOWWINDOW 0x00000001
+#endif
+/* Wine user32 passes its private scroll flags through to the services */
+#ifndef SIF_RETURNPREV
+#define SIF_RETURNPREV 0x1000
+#endif
+#ifndef SW_NODCCACHE
+#define SW_NODCCACHE 0x8000
+#endif
+
 #define W32K_TAG_CLASS 'cK3W'
 #define W32K_TAG_QUEUE 'qK3W'
 #define W32K_TAG_MESSAGE 'mK3W'
@@ -74,6 +85,7 @@
 #endif
 
 NTKERNELAPI PVOID NTAPI PsGetProcessSectionBaseAddress(_In_ PEPROCESS Process);
+NTKERNELAPI PPEB NTAPI PsGetProcessPeb(_In_ PEPROCESS Process);
 
 #define W32K_FNID_DESKTOP 0x029D
 #define W32K_FNID_MESSAGE 0x02A7

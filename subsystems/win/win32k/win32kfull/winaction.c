@@ -231,7 +231,7 @@ W32kApplyWindowActionLocked(
     }
     if (Action->kinds & WAK_POSITION)
     {
-        OffsetRect(&Rect, Action->position.x - Rect.left, Action->position.y - Rect.top);
+        W32kOffsetRect(&Rect, Action->position.x - Rect.left, Action->position.y - Rect.top);
         Flags &= ~SWP_NOMOVE;
     }
     if (Action->kinds & WAK_SIZE)
@@ -248,7 +248,7 @@ W32kApplyWindowActionLocked(
         if (W32kGetMonitorRectsLocked(&Rect, MONITOR_DEFAULTTONEAREST, &Monitor, &Work) &&
             W32kGetMonitorRectsLocked(&Point, MONITOR_DEFAULTTONEAREST, &TargetMonitor, &TargetWork))
         {
-            OffsetRect(&Rect, TargetWork.left - Work.left, TargetWork.top - Work.top);
+            W32kOffsetRect(&Rect, TargetWork.left - Work.left, TargetWork.top - Work.top);
             W32kFitRectToWork(&Rect, &TargetWork);
             Flags &= ~(SWP_NOMOVE | SWP_NOSIZE);
         }

@@ -184,7 +184,7 @@ typedef struct _DCOMP_CHANNEL
     PVOID SessionView;
     PVOID UserView;
     UINT SectionSize;
-    EX_PUSH_LOCK ResourceLock;
+    ULONG_PTR ResourceLock;
     RTL_AVL_TABLE ResourceTable;
     LIST_ENTRY Resources;
     LIST_ENTRY ChangedResources;
@@ -213,7 +213,7 @@ typedef struct _DCOMP_PROCESS
 
 /* This lock protects identifiers and references, never section mapping or
  * destruction. USER may precede it during compositor/process teardown. */
-static EX_PUSH_LOCK g_DCompLock;
+static ULONG_PTR g_DCompLock;
 /* A sink that visuals refer to. The compositor only knows its identifier. */
 typedef struct _DCOMP_INPUT_SINK
 {
@@ -238,7 +238,7 @@ typedef struct _DCOMP_INPUT_TABLE
 /* This lock is taken last: USER, g_DCompLock and the resource lock of a channel may all precede it */
 static LIST_ENTRY g_DCompInputSinks = {&g_DCompInputSinks, &g_DCompInputSinks};
 static LIST_ENTRY g_DCompInputTables = {&g_DCompInputTables, &g_DCompInputTables};
-static EX_PUSH_LOCK g_DCompInputLock;
+static ULONG_PTR g_DCompInputLock;
 static ULONGLONG g_DCompInputSinkId;
 
 static LIST_ENTRY g_DCompConnections = {&g_DCompConnections, &g_DCompConnections};

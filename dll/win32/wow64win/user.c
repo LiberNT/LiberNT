@@ -5232,17 +5232,6 @@ typedef struct
 
 typedef struct
 {
-    DWORD cbSize;
-    RECT rcItem;
-    RECT rcButton;
-    DWORD stateButton;
-    ULONG hwndCombo;
-    ULONG hwndItem;
-    ULONG hwndList;
-} COMBOBOXINFO32;
-
-typedef struct
-{
     UINT cbSize;
     DWORD dwFlags;
     DWORD dwID;

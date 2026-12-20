@@ -3318,7 +3318,7 @@ NtUserRealWaitMessageEx(
     _In_ UINT Mask,
     _In_ DWORD Milliseconds)
 {
-    return NtUserMsgWaitForMultipleObjectsEx(0, NULL, Milliseconds, Mask, 0) == WAIT_OBJECT_0;
+    return NtUserMsgWaitForMultipleObjectsEx(0, NULL, Milliseconds, Mask, 0) == (DWORD)STATUS_WAIT_0;
 }
 
 BOOL
@@ -3327,7 +3327,7 @@ NtUserWaitAvailableMessageEx(
     _In_ UINT Mask,
     _In_ DWORD Milliseconds)
 {
-    return NtUserMsgWaitForMultipleObjectsEx(0, NULL, Milliseconds, Mask, MWMO_INPUTAVAILABLE) == WAIT_OBJECT_0;
+    return NtUserMsgWaitForMultipleObjectsEx(0, NULL, Milliseconds, Mask, MWMO_INPUTAVAILABLE) == (DWORD)STATUS_WAIT_0;
 }
 
 BOOL
