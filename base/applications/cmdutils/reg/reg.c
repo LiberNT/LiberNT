@@ -121,6 +121,104 @@ void WINAPIV output_string(const WCHAR *fmt, ...)
     va_end(va_args);
 }
 
+#ifdef __LIBERNT__
+/* An answer is read one character at a time, a carriage return and line feed pair counting as one */
+static WCHAR answer_line[MAX_PATH];
+static DWORD answer_length, answer_next;
+static int answer_pending = -1;
+
+static int read_answer_byte(HANDLE input)
+{
+    BYTE byte;
+    DWORD count;
+    int value;
+
+    if (answer_pending >= 0)
+    {
+        value = answer_pending;
+        answer_pending = -1;
+        return value;
+    }
+    if (!ReadFile(input, &byte, 1, &count, NULL) || !count)
+        return -1;
+    return byte;
+}
+
+static WCHAR read_answer(void)
+{
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    WCHAR character;
+    DWORD mode;
+    CHAR byte;
+    int value;
+
+    if (GetConsoleMode(input, &mode))
+    {
+        if (answer_next >= answer_length)
+        {
+            answer_next = 0;
+            if (!ReadConsoleW(input, answer_line, ARRAY_SIZE(answer_line), &answer_length, NULL) || !answer_length)
+            {
+                answer_length = 0;
+                return WEOF;
+            }
+        }
+        character = answer_line[answer_next++];
+        if (character == '\r' && answer_next < answer_length && answer_line[answer_next] == '\n')
+            character = answer_line[answer_next++];
+        return character;
+    }
+
+    value = read_answer_byte(input);
+    if (value < 0)
+        return WEOF;
+    if (value == '\r')
+    {
+        answer_pending = read_answer_byte(input);
+        if (answer_pending == '\n')
+        {
+            answer_pending = -1;
+            return '\n';
+        }
+    }
+    byte = (CHAR)value;
+    if (!MultiByteToWideChar(GetConsoleCP() ? GetConsoleCP() : CP_OEMCP, 0, &byte, 1, &character, 1))
+        character = (WCHAR)value;
+    return character;
+}
+
+BOOL ask_confirm(unsigned int msgid, WCHAR *reg_info)
+{
+    HMODULE hmod;
+    WCHAR Ybuffer[4];
+    WCHAR Nbuffer[4];
+    WCHAR defval[32];
+    WCHAR *str;
+    WCHAR answer;
+
+    hmod = GetModuleHandleW(NULL);
+    LoadStringW(hmod, STRING_YES, Ybuffer, ARRAY_SIZE(Ybuffer));
+    LoadStringW(hmod, STRING_NO,  Nbuffer, ARRAY_SIZE(Nbuffer));
+    LoadStringW(hmod, STRING_DEFAULT_VALUE, defval, ARRAY_SIZE(defval));
+
+    str = (reg_info && *reg_info) ? reg_info : defval;
+
+    while (1)
+    {
+        output_message(msgid, str);
+        output_message(STRING_YESNO);
+        answer = read_answer();
+        /* FIXME: the end of the input cancels the operation; Windows asks again for ever */
+        if (answer == WEOF)
+            return FALSE;
+        answer = towupper(answer);
+        if (answer == Ybuffer[0])
+            return TRUE;
+        if (answer == Nbuffer[0])
+            return FALSE;
+    }
+}
+#else
 /* ask_confirm() adapted from programs/cmd/builtins.c */
 BOOL ask_confirm(unsigned int msgid, WCHAR *reg_info)
 {
@@ -151,6 +249,7 @@ BOOL ask_confirm(unsigned int msgid, WCHAR *reg_info)
             return FALSE;
     }
 }
+#endif
 
 static inline BOOL path_rootname_cmp(const WCHAR *input_path, const WCHAR *rootkey_name)
 {
