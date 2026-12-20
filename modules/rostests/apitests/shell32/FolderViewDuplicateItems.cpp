@@ -195,6 +195,23 @@ START_TEST(FolderViewDuplicateItems)
     if (FAILED(hr))
         return;
 
+    const auto Cleanup = [&]()
+    {
+        if (HaveSub)
+            RemoveDirectoryW(PathSub);
+        if (HaveA)
+            DeleteFileW(PathA);
+        if (HaveB)
+            DeleteFileW(PathB);
+        if (HaveDir)
+            RemoveDirectoryW(Dir);
+        if (HaveIncoming)
+            DeleteFileW(OutsideSrc);
+        if (HaveOutside)
+            RemoveDirectoryW(OutsideDir);
+        CoUninitialize();
+    };
+
     Length = GetTempPathW(_countof(BaseDir), BaseDir);
     HaveDir = Length && Length < _countof(BaseDir) && CreateTestDirectory(BaseDir, Dir);
     HaveOutside = HaveDir &&
@@ -203,7 +220,8 @@ START_TEST(FolderViewDuplicateItems)
     if (!HaveOutside)
     {
         ok(0, "Could not create the test directories: %lu\n", GetLastError());
-        goto Cleanup;
+        Cleanup();
+        return;
     }
 
     if (FAILED(StringCchPrintfW(PathA, _countof(PathA), L"%s\\a.txt", Dir)) ||
@@ -214,7 +232,8 @@ START_TEST(FolderViewDuplicateItems)
         FAILED(StringCchPrintfW(OutsideSub, _countof(OutsideSub), L"%s\\incomingsub", OutsideDir)))
     {
         ok(0, "The test paths are too long\n");
-        goto Cleanup;
+        Cleanup();
+        return;
     }
     HaveA = CreateTestFile(PathA);
     HaveB = HaveA && CreateTestFile(PathB);
@@ -223,7 +242,8 @@ START_TEST(FolderViewDuplicateItems)
     if (!HaveSub)
     {
         ok(0, "Could not create the test items: %lu\n", GetLastError());
-        goto Cleanup;
+        Cleanup();
+        return;
     }
 
     {
@@ -340,18 +360,5 @@ START_TEST(FolderViewDuplicateItems)
         ILFree(Pidl);
     }
 
-Cleanup:
-    if (HaveSub)
-        RemoveDirectoryW(PathSub);
-    if (HaveA)
-        DeleteFileW(PathA);
-    if (HaveB)
-        DeleteFileW(PathB);
-    if (HaveDir)
-        RemoveDirectoryW(Dir);
-    if (HaveIncoming)
-        DeleteFileW(OutsideSrc);
-    if (HaveOutside)
-        RemoveDirectoryW(OutsideDir);
-    CoUninitialize();
+    Cleanup();
 }
