@@ -25,7 +25,6 @@ PrintRawJob(PWINPRINT_HANDLE pHandle, PWSTR pwszPrinterAndJob)
     // Use a read buffer of 256 KB size like Windows does.
     const DWORD cbReadBuffer = 262144;
 
-    BOOL bStartedDoc = FALSE;
     DOC_INFO_1W DocInfo1;
     DWORD cbRead;
     DWORD cbWritten;
@@ -63,8 +62,6 @@ PrintRawJob(PWINPRINT_HANDLE pHandle, PWSTR pwszPrinterAndJob)
         goto Cleanup;
     }
 
-    bStartedDoc = TRUE;
-
     // Allocate a read buffer on the heap. This would easily exceed the stack size.
     pBuffer = DllAllocSplMem(cbReadBuffer);
     if (!pBuffer)
@@ -74,17 +71,23 @@ PrintRawJob(PWINPRINT_HANDLE pHandle, PWSTR pwszPrinterAndJob)
         goto Cleanup;
     }
 
-    // Loop as long as data is available.
-    while (ReadPrinter(hPrintJob, pBuffer, cbReadBuffer, &cbRead) && cbRead)
+    for (;;)
     {
-        // A cancellation through ControlPrintProcessor stops the job at the
-        // next chunk boundary. The output written so far is an incomplete
-        // document, which is exactly what a cancelled job must leave behind.
         if (pHandle->lCancelled)
         {
             dwErrorCode = ERROR_PRINT_CANCELLED;
             goto Cleanup;
         }
+
+        if (!ReadPrinter(hPrintJob, pBuffer, cbReadBuffer, &cbRead))
+        {
+            dwErrorCode = GetLastError();
+            if (dwErrorCode == ERROR_SUCCESS)
+                dwErrorCode = ERROR_READ_FAULT;
+            goto Cleanup;
+        }
+        if (!cbRead)
+            break;
 
         // A paused job waits here; cancellation still breaks out of the wait.
         while (pHandle->lPaused && !pHandle->lCancelled)
@@ -97,11 +100,16 @@ PrintRawJob(PWINPRINT_HANDLE pHandle, PWSTR pwszPrinterAndJob)
         }
 
         // Write it to the Print Monitor.
-        if (!WritePrinter(hPrintMonitor, pBuffer, cbRead, &cbWritten) || cbWritten != cbRead)
+        if (!WritePrinter(hPrintMonitor, pBuffer, cbRead, &cbWritten))
         {
             dwErrorCode = GetLastError();
             if (dwErrorCode == ERROR_SUCCESS)
                 dwErrorCode = ERROR_WRITE_FAULT;
+            goto Cleanup;
+        }
+        if (cbWritten != cbRead)
+        {
+            dwErrorCode = ERROR_WRITE_FAULT;
             goto Cleanup;
         }
     }
@@ -112,21 +120,23 @@ PrintRawJob(PWINPRINT_HANDLE pHandle, PWSTR pwszPrinterAndJob)
         goto Cleanup;
     }
 
+    // EndDocPrinter submits the buffered document. Only reach it after EOF.
+    ClosePrinter(hPrintJob);
+    hPrintJob = NULL;
     dwErrorCode = ERROR_SUCCESS;
+    if (!EndDocPrinter(hPrintMonitor))
+    {
+        dwErrorCode = GetLastError();
+        if (dwErrorCode == ERROR_SUCCESS)
+            dwErrorCode = ERROR_WRITE_FAULT;
+    }
 
 Cleanup:
     if (pBuffer)
         DllFreeSplMem(pBuffer);
 
-    /* Close the spooled job before ending the document at the monitor: the
-     * end of the document reclaims the job object together with its spool
-     * files, and the spool file cannot be deleted while this handle still
-     * keeps it open. */
     if (hPrintJob)
         ClosePrinter(hPrintJob);
-
-    if (bStartedDoc && !EndDocPrinter(hPrintMonitor) && dwErrorCode == ERROR_SUCCESS)
-        dwErrorCode = GetLastError();
 
     if (hPrintMonitor)
         ClosePrinter(hPrintMonitor);

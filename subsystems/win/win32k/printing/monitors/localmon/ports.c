@@ -476,6 +476,8 @@ LocalmonClosePort(HANDLE hPort)
         pPort->hPrinter = NULL;
     }
 
+    pPort->bStartedDoc = FALSE;
+
     // Free virtual FILE: ports which were created in LocalmonOpenPort.
     if (pPort->PortType == PortType_FILE)
     {
