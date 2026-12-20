@@ -22,10 +22,13 @@ typedef struct _W32K_GDI_BRUSH
     ULONG_PTR Hatch;
     ULONG Flags;
     struct _W32K_BITMAP *Pattern;
+    PUSHORT PaletteIndices;
+    ULONG PaletteIndexCount;
 } W32K_GDI_BRUSH, *PW32K_GDI_BRUSH;
 
 #define W32K_BRUSH_PEN 0x00000001UL
 #define W32K_BRUSH_DC 0x00000002UL
+#define W32K_BRUSH_PAL_INDICES 0x00000004UL
 
 #define W32K_PEN_DC 0x00000001UL
 
@@ -190,7 +193,7 @@ PW32K_GDI_FONT W32kReferenceFont(_In_opt_ HFONT Handle);
 PW32K_COLORSPACE W32kReferenceColorSpace(_In_opt_ HANDLE Handle);
 PW32K_BITMAP W32kReferenceBitmap(_In_opt_ HBITMAP Handle);
 VOID NTAPI W32kCleanupBitmap(_Inout_ PW32K_GDI_OBJECT Object);
-HBITMAP W32kCreatePackedDibBitmap(_In_ const BITMAPINFO *User, _In_ UINT ColorUse);
+HBITMAP W32kCreatePackedDibBitmap(_In_ const BITMAPINFO *User, _In_ UINT ColorUse, _Outptr_opt_result_maybenull_ PUSHORT *Indices, _Out_opt_ PULONG IndexCount);
 HBITMAP W32kCreateDibOverMemory(_In_ const BITMAPINFO *Info, _In_ PVOID Memory, _In_ UINT Pitch);
 
 typedef struct _W32K_ICON_FRAME

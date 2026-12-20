@@ -81,6 +81,7 @@ typedef struct _W32K_BRUSH
     PVOID Realized;
     SIZE_T RealizedSize;
     SURFOBJ *Pattern;
+    W32K_XLATE PatternXlate;
 } W32K_BRUSH, *PW32K_BRUSH;
 
 #define W32K_BRUSH_OF(pbo) CONTAINING_RECORD((pbo), W32K_BRUSH, BrushObj)

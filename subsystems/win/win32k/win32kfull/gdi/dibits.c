@@ -1179,14 +1179,23 @@ W32kCreateDibFormatBitmap(
 HBITMAP
 W32kCreatePackedDibBitmap(
     _In_ const BITMAPINFO *User,
-    _In_ UINT ColorUse)
+    _In_ UINT ColorUse,
+    _Outptr_opt_result_maybenull_ PUSHORT *Indices,
+    _Out_opt_ PULONG IndexCount)
 {
     BITMAPINFOHEADER Header;
     ULONG HeaderSize, Colors, Masks, InfoSize;
     LONG Width, Height;
     UINT BitCount;
+    PUSHORT Table = NULL;
+    BOOLEAN Captured = TRUE;
+    HBITMAP Bitmap;
 
     PAGED_CODE();
+    if (Indices != NULL)
+        *Indices = NULL;
+    if (IndexCount != NULL)
+        *IndexCount = 0;
     if (ColorUse > DIB_PAL_INDICES)
         return NULL;
     RtlZeroMemory(&Header, sizeof(Header));
@@ -1244,14 +1253,50 @@ W32kCreatePackedDibBitmap(
     }
     if (Width <= 0 || Height == 0 || Height == MINLONG)
         return NULL;
-    /* FIXME: DIB_PAL_COLORS and DIB_PAL_INDICES patterns index the default palette, not that of the DC they are realized in */
     if (ColorUse == DIB_PAL_INDICES)
         return W32kCreateDibFormatBitmap(NULL, Width, Height < 0 ? -Height : Height, CBM_INIT,
                                          (const UCHAR *)User + InfoSize, User, DIB_PAL_COLORS, InfoSize,
                                          W32K_DIB_DEFAULT_PALETTE | W32K_DIB_INDEX_TABLE);
-    return W32kCreateDibFormatBitmap(NULL, Width, Height < 0 ? -Height : Height, CBM_INIT,
-                                     (const UCHAR *)User + InfoSize, User, ColorUse, InfoSize,
-                                     ColorUse == DIB_PAL_COLORS ? W32K_DIB_DEFAULT_PALETTE : 0);
+    if (ColorUse == DIB_PAL_COLORS && BitCount <= 8 && Colors != 0 && Indices != NULL && IndexCount != NULL)
+    {
+        ASSERT(Colors <= 256);
+        ASSERT(InfoSize >= Colors * sizeof(WORD));
+        Table = ExAllocatePoolUninitialized(PagedPool, Colors * sizeof(USHORT), W32K_TAG_GDIFULL);
+        if (Table == NULL)
+            return NULL;
+        _SEH2_TRY
+        {
+            ProbeForRead((const UCHAR *)User + InfoSize - Colors * sizeof(WORD), Colors * sizeof(WORD), 1);
+            RtlCopyMemory(Table, (const UCHAR *)User + InfoSize - Colors * sizeof(WORD), Colors * sizeof(WORD));
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Captured = FALSE;
+        }
+        _SEH2_END;
+        if (!Captured)
+        {
+            ExFreePoolWithTag(Table, W32K_TAG_GDIFULL);
+            return NULL;
+        }
+    }
+    Bitmap = W32kCreateDibFormatBitmap(NULL, Width, Height < 0 ? -Height : Height, CBM_INIT,
+                                       (const UCHAR *)User + InfoSize, User, ColorUse, InfoSize,
+                                       ColorUse == DIB_PAL_COLORS ? W32K_DIB_DEFAULT_PALETTE : 0);
+    if (Bitmap == NULL)
+    {
+        if (Table != NULL)
+            ExFreePoolWithTag(Table, W32K_TAG_GDIFULL);
+        return NULL;
+    }
+    if (Table != NULL)
+    {
+        ASSERT(Indices != NULL);
+        ASSERT(IndexCount != NULL);
+        *Indices = Table;
+        *IndexCount = Colors;
+    }
+    return Bitmap;
 }
 
 HBITMAP

@@ -531,6 +531,85 @@ W32kDrawAddBounds(
     Draw->Drawn.bottom = max(Draw->Drawn.bottom, Clipped.bottom);
 }
 
+static
+VOID
+W32kDrawInitPatternTable(
+    _In_ PW32K_DRAW Draw,
+    _Out_ PW32K_XLATE Xlate,
+    _In_ ULONG Count)
+{
+    ASSERT(Count != 0);
+    ASSERT(Count <= RTL_NUMBER_OF(Xlate->Table));
+    Xlate->XlateObj.flXlate = XO_TABLE;
+    Xlate->XlateObj.iSrcType = PAL_INDEXED;
+    Xlate->XlateObj.iDstType = Draw->Palette->Mode;
+    Xlate->XlateObj.cEntries = Count;
+    Xlate->XlateObj.pulXlate = Xlate->Table;
+}
+
+/* The colors of a pattern on the target: palette indices through the DC palette, a monochrome DDB through the text and background colors */
+static
+BOOLEAN
+W32kDrawPatternXlate(
+    _In_ PW32K_DRAW Draw,
+    _In_ PW32K_GDI_BRUSH Brush,
+    _Out_ PW32K_XLATE Xlate)
+{
+    PW32K_BITMAP Pattern = Brush->Pattern;
+    ULONG Format = Pattern->Surface.SurfObj.iBitmapFormat;
+    COLORREF Colors[256];
+    PW32K_PALETTE Logical;
+    PW32K_PALETTE Source;
+    ULONG Index, Count;
+
+    ASSERT(Draw->Active);
+    ASSERT(Draw->Dc == NULL || Draw->Dc->Lock != 0);
+    RtlZeroMemory(Xlate, FIELD_OFFSET(W32K_XLATE, Table));
+    if (Brush->Flags & W32K_BRUSH_PAL_INDICES)
+    {
+        ASSERT(Brush->PaletteIndices == NULL);
+        Xlate->XlateObj.flXlate = XO_TRIVIAL;
+        return Draw->Palette->Mode == PAL_INDEXED;
+    }
+    if (Brush->PaletteIndices != NULL && (Format == BMF_1BPP || Format == BMF_4BPP || Format == BMF_8BPP))
+    {
+        Count = min(Brush->PaletteIndexCount, (ULONG)RTL_NUMBER_OF(Colors));
+        Logical = Draw->Dc != NULL ? Draw->Dc->Palette : W32kGetStockGdiObject(DEFAULT_PALETTE);
+        ASSERT(Logical != NULL);
+        W32kAcquirePaletteLock(FALSE);
+        for (Index = 0; Index < Count; Index++)
+            Colors[Index] = Logical->Count != 0 ? Logical->Entries[Brush->PaletteIndices[Index] % Logical->Count] : 0;
+        W32kReleasePaletteLock(FALSE);
+        if (Draw->Dc == NULL)
+            W32kDereferenceGdiObject(Logical);
+        for (Index = 0; Index < Count; Index++)
+            Xlate->Table[Index] = W32kDrawColor(Draw, Colors[Index] & 0x00FFFFFF);
+        W32kDrawInitPatternTable(Draw, Xlate, Count);
+        return TRUE;
+    }
+    if (Format == BMF_1BPP && Pattern->Palette == NULL)
+    {
+        Xlate->Table[0] = W32kDrawColor(Draw, Draw->Attr.TextColor);
+        Xlate->Table[1] = W32kDrawColor(Draw, Draw->Attr.BackgroundColor);
+        W32kDrawInitPatternTable(Draw, Xlate, 2);
+        return TRUE;
+    }
+    Source = Pattern->Palette != NULL ? W32kEngReferencePalette(Pattern->Palette) : NULL;
+    if (Source == NULL)
+    {
+        Xlate->XlateObj.flXlate = XO_TRIVIAL;
+        return Format == Draw->Surface->iBitmapFormat;
+    }
+    W32kEngInitXlate(Xlate, Source, Draw->Palette);
+    W32kDereferenceGdiObject(Source);
+    Xlate->SourcePalette = NULL;
+    Xlate->DestinationPalette = NULL;
+    if (Xlate->XlateObj.flXlate & XO_TABLE)
+        return TRUE;
+    /* FIXME: a direct-color pattern of another format than the target is painted with the brush color */
+    return (Xlate->XlateObj.flXlate & XO_TRIVIAL) && Format == Draw->Surface->iBitmapFormat;
+}
+
 BOOLEAN
 W32kDrawRealizeBrush(
     _In_ PW32K_DRAW Draw,
@@ -547,14 +626,18 @@ W32kDrawRealizeBrush(
     Realized->BrushObj.iSolidColor = W32kDrawColor(Draw, Color);
     if (Brush->Style == BS_PATTERN || Brush->Style == BS_DIBPATTERN || Brush->Style == BS_DIBPATTERNPT)
     {
-        if (Brush->Pattern != NULL && Brush->Pattern->Surface.SurfObj.iBitmapFormat == Draw->Surface->iBitmapFormat)
+        if (Brush->Pattern != NULL && W32kDrawPatternXlate(Draw, Brush, &Realized->PatternXlate))
         {
             Realized->Pattern = &Brush->Pattern->Surface.SurfObj;
             Realized->BrushObj.iSolidColor = 0xFFFFFFFF;
         }
+        else if (Brush->Flags & W32K_BRUSH_PAL_INDICES)
+        {
+            return FALSE;
+        }
         else
         {
-            /* FIXME: a pattern brush whose bitmap format differs from the target is painted with its color */
+            RtlZeroMemory(&Realized->PatternXlate, FIELD_OFFSET(W32K_XLATE, Table));
         }
     }
     else if (Brush->Style == BS_HATCHED)

@@ -84,6 +84,7 @@ W32kEngBrushColor(
 {
     PW32K_BRUSH Engine;
     SURFOBJ *Pattern;
+    ULONG Color;
     LONG OriginX = Origin != NULL ? Origin->x : 0;
     LONG OriginY = Origin != NULL ? Origin->y : 0;
 
@@ -96,8 +97,11 @@ W32kEngBrushColor(
     Pattern = Engine->Pattern;
     if (Pattern == NULL || Pattern->pvScan0 == NULL || Pattern->sizlBitmap.cx <= 0 || Pattern->sizlBitmap.cy <= 0)
         return 0;
-    return W32kEngGetPixel(Pattern, W32kWrap(X - OriginX, Pattern->sizlBitmap.cx),
-                           W32kWrap(Y - OriginY, Pattern->sizlBitmap.cy));
+    Color = W32kEngGetPixel(Pattern, W32kWrap(X - OriginX, Pattern->sizlBitmap.cx),
+                            W32kWrap(Y - OriginY, Pattern->sizlBitmap.cy));
+    if (Engine->PatternXlate.XlateObj.flXlate & (XO_TABLE | XO_TO_MONO))
+        Color = W32kEngTranslate(&Engine->PatternXlate.XlateObj, Color);
+    return Color;
 }
 
 static

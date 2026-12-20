@@ -6,6 +6,7 @@
  */
 
 #include "gdip.h"
+#include "dibinfo.h"
 
 static const LOGBRUSH W32kStockBrushes[] =
 {
@@ -87,6 +88,13 @@ W32kCleanupBrush(
         W32kDereferenceGdiObject(Brush->Pattern);
         Brush->Pattern = NULL;
     }
+    if (Brush->PaletteIndices != NULL)
+    {
+        ExFreePoolWithTag(Brush->PaletteIndices, W32K_TAG_GDIFULL);
+        Brush->PaletteIndices = NULL;
+        Brush->PaletteIndexCount = 0;
+    }
+    ASSERT(Brush->PaletteIndexCount == 0);
 }
 
 VOID
@@ -541,12 +549,17 @@ W32kCreateBrush(
     _In_ COLORREF Color,
     _In_ ULONG_PTR Hatch,
     _In_opt_ PW32K_BITMAP Pattern,
-    _In_ BOOL Pen)
+    _In_opt_ PUSHORT PaletteIndices,
+    _In_ ULONG PaletteIndexCount,
+    _In_ ULONG Flags)
 {
     PW32K_GDI_BRUSH Brush;
     HANDLE Handle;
 
     PAGED_CODE();
+    ASSERT((PaletteIndices != NULL) == (PaletteIndexCount != 0));
+    ASSERT(PaletteIndices == NULL || Pattern != NULL);
+    ASSERT(!(Flags & ~(W32K_BRUSH_PEN | W32K_BRUSH_PAL_INDICES)));
 
     Brush = W32kCreateGdiObject(W32kGdiTypeBrush, sizeof(*Brush), 0, &Handle);
     if (Brush == NULL)
@@ -557,8 +570,10 @@ W32kCreateBrush(
     Brush->Style = Style;
     Brush->Color = Color;
     Brush->Hatch = Hatch;
-    Brush->Flags = Pen ? W32K_BRUSH_PEN : 0;
+    Brush->Flags = Flags;
     Brush->Pattern = Pattern;
+    Brush->PaletteIndices = PaletteIndices;
+    Brush->PaletteIndexCount = PaletteIndexCount;
     W32kDereferenceGdiObject(Brush);
     return (HBRUSH)Handle;
 }
@@ -571,7 +586,7 @@ NtGdiCreateSolidBrush(
 {
     /* TODO: reuse the brush the client cached when it passes one */
     UNREFERENCED_PARAMETER(Reuse);
-    return W32kCreateBrush(BS_SOLID, Color, 0, NULL, FALSE);
+    return W32kCreateBrush(BS_SOLID, Color, 0, NULL, NULL, 0, 0);
 }
 
 HBRUSH
@@ -585,9 +600,9 @@ NtGdiCreateHatchBrushInternal(
     {
         if (Style >= HS_API_MAX)
             return NULL;
-        return W32kCreateBrush(BS_SOLID, Color, 0, NULL, Pen);
+        return W32kCreateBrush(BS_SOLID, Color, 0, NULL, NULL, 0, Pen ? W32K_BRUSH_PEN : 0);
     }
-    return W32kCreateBrush(BS_HATCHED, Color, Style, NULL, Pen);
+    return W32kCreateBrush(BS_HATCHED, Color, Style, NULL, NULL, 0, Pen ? W32K_BRUSH_PEN : 0);
 }
 
 static
@@ -631,7 +646,7 @@ NtGdiCreatePatternBrushInternal(
     if (Pattern == NULL)
         return NULL;
 
-    Brush = W32kCreateBrush(BS_PATTERN, 0, (ULONG_PTR)BitmapHandle, Pattern, Pen);
+    Brush = W32kCreateBrush(BS_PATTERN, 0, (ULONG_PTR)BitmapHandle, Pattern, NULL, 0, Pen ? W32K_BRUSH_PEN : 0);
     if (Brush == NULL)
         W32kDereferenceGdiObject(Pattern);
     return Brush;
@@ -648,23 +663,40 @@ NtGdiCreateDIBBrush(
     _In_ PVOID Client)
 {
     PW32K_BITMAP Pattern;
+    PUSHORT Indices;
+    ULONG IndexCount;
     HBITMAP Bitmap;
     HBRUSH Brush;
 
     UNREFERENCED_PARAMETER(Size);
     UNREFERENCED_PARAMETER(Is8x8);
+    UNREFERENCED_PARAMETER(Client);
     if (Data == NULL)
         return NULL;
-    Bitmap = W32kCreatePackedDibBitmap(Data, Usage);
+    if (Usage > DIB_PAL_INDICES)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    Bitmap = W32kCreatePackedDibBitmap(Data, Usage, &Indices, &IndexCount);
     if (Bitmap == NULL)
         return NULL;
     Pattern = W32kReferenceBitmap(Bitmap);
     W32kDeleteGdiHandle(Bitmap, W32kGdiTypeBitmap);
     if (Pattern == NULL)
+    {
+        if (Indices != NULL)
+            ExFreePoolWithTag(Indices, W32K_TAG_GDIFULL);
         return NULL;
-    Brush = W32kCreateBrush(BS_DIBPATTERN, 0, (ULONG_PTR)Client, Pattern, Pen);
+    }
+    Brush = W32kCreateBrush(BS_DIBPATTERN, 0, (ULONG_PTR)Data, Pattern, Indices, IndexCount,
+                            (Pen ? W32K_BRUSH_PEN : 0) | (Usage == DIB_PAL_INDICES ? W32K_BRUSH_PAL_INDICES : 0));
     if (Brush == NULL)
+    {
         W32kDereferenceGdiObject(Pattern);
+        if (Indices != NULL)
+            ExFreePoolWithTag(Indices, W32K_TAG_GDIFULL);
+    }
     return Brush;
 }
 
