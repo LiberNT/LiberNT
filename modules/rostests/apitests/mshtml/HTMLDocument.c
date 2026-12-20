@@ -2752,3 +2752,49 @@ Cleanup:
 Done:
     CoUninitialize();
 }
+
+START_TEST(DocumentResourceScript)
+{
+    WCHAR Module[MAX_PATH], Url[INTERNET_MAX_URL_LENGTH];
+    IHTMLDocument2 *Document;
+    IPersistMoniker *Persist = NULL;
+    IMoniker *Moniker = NULL;
+    DWORD Length;
+    HRESULT hr;
+
+    Length = GetModuleFileNameW(NULL, Module, ARRAYSIZE(Module));
+    ok(Length && Length < ARRAYSIZE(Module), "GetModuleFileNameW returned %lu\n", Length);
+    if (!Length || Length >= ARRAYSIZE(Module))
+        return;
+    hr = StringCchPrintfW(Url, ARRAYSIZE(Url), L"res://%s/101", Module);
+    ok(hr == S_OK, "StringCchPrintfW returned %08lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    CoInitialize(NULL);
+    Document = CreateDocument();
+    if (!Document)
+        goto Cleanup;
+    hr = CreateURLMoniker(NULL, Url, &Moniker);
+    ok(hr == S_OK, "CreateURLMoniker returned %08lx\n", hr);
+    if (FAILED(hr))
+        goto Cleanup;
+    hr = IHTMLDocument2_QueryInterface(Document, &IID_IPersistMoniker, (VOID **)&Persist);
+    ok(hr == S_OK, "IPersistMoniker returned %08lx\n", hr);
+    if (FAILED(hr))
+        goto Cleanup;
+    hr = IPersistMoniker_Load(Persist, FALSE, Moniker, NULL, 0);
+    ok(hr == S_OK, "IPersistMoniker::Load returned %08lx\n", hr);
+    if (FAILED(hr) || !WaitReadyState(Document, READYSTATE_COMPLETE, "resource script"))
+        goto Cleanup;
+    CheckTitle(Document, L"start-named-numbered-both", "relative scripts in a res page");
+Cleanup:
+    if (Persist)
+        IPersistMoniker_Release(Persist);
+    if (Moniker)
+        IMoniker_Release(Moniker);
+    if (Document)
+        IHTMLDocument2_Release(Document);
+    PumpMessages();
+    CoUninitialize();
+}
