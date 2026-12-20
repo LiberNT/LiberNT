@@ -69,6 +69,7 @@ option(HOST_TEST_SYSTEMSETTINGS_CONTRAST "Build native Settings contrast theme t
 option(HOST_TEST_KDNET "Build native network debugger tests" ON)
 option(HOST_TEST_REDIRECTION "Build native window redirection tests" ON)
 option(HOST_TEST_MMDEVAPI "Build native audio device tests" ON)
+option(HOST_TEST_DBGHELP "Build native debug help library tests" ON)
 option(HOST_TEST_PCI "Build native PCI bus driver tests" ON)
 option(HOST_TEST_PCMCIA "Build native PCMCIA bus driver tests" ON)
 option(HOST_TEST_MOUNTMGR "Build native mount manager tests" ON)
@@ -218,6 +219,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MMDEVAPI)
     add_subdirectory(mmdevapi)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_DBGHELP)
+    add_subdirectory(dbghelp)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_PCI)
