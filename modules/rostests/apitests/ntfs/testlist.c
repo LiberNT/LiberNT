@@ -28,6 +28,7 @@ extern void func_CachedParentName(void);
 extern void func_ColdDirectory(void);
 extern void func_OverwriteFlush(void);
 extern void func_SparseWriteGrowth(void);
+extern void func_SparseVolumeFlag(void);
 extern void func_WriteTime(void);
 extern void func_DirectoryTime(void);
 extern void func_ArchiveAttribute(void);
@@ -58,6 +59,7 @@ const struct test winetest_testlist[] =
     { "ColdDirectory", func_ColdDirectory },
     { "OverwriteFlush", func_OverwriteFlush },
     { "SparseWriteGrowth", func_SparseWriteGrowth },
+    { "SparseVolumeFlag", func_SparseVolumeFlag },
     { "WriteTime", func_WriteTime },
     { "DirectoryTime", func_DirectoryTime },
     { "ArchiveAttribute", func_ArchiveAttribute },

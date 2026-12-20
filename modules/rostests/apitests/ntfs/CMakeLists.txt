@@ -13,6 +13,7 @@ list(APPEND SOURCE
     ColdDirectory.c
     OverwriteFlush.c
     SparseWriteGrowth.c
+    SparseVolumeFlag.c
     WriteTime.c
     DirectoryTime.c
     ArchiveAttribute.c
