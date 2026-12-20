@@ -757,6 +757,88 @@ static GpStatus alpha_blend_pixels(GpGraphics *graphics, INT dst_x, INT dst_y,
     return alpha_blend_pixels_hrgn(graphics, dst_x, dst_y, src, src_width, src_height, src_stride, NULL, fmt);
 }
 
+#ifdef __LIBERNT__
+/* Source copy replaces only the pixels a shape covers; the rest of its bounds stays untouched. */
+static GpStatus alpha_blend_covered_pixels(GpGraphics *graphics, INT dst_x, INT dst_y,
+    const BYTE *src, INT src_width, INT src_height, INT src_stride, const BYTE *covered)
+{
+    RGNDATA *data;
+    RECT *rect;
+    HRGN region, clip = NULL;
+    SIZE_T count = 0, size;
+    GpStatus stat;
+    INT x, y, start;
+
+    assert(src_width > 0);
+    assert(src_height > 0);
+    assert(graphics->compmode == CompositingModeSourceCopy);
+
+    for (y = 0; y < src_height; y++)
+    {
+        const BYTE *row = covered + (SIZE_T)y * src_width;
+
+        for (x = 0; x < src_width; x++)
+        {
+            if (row[x] && (x == 0 || !row[x - 1]))
+                count++;
+        }
+    }
+    if (!count)
+        return Ok;
+
+    if (count > (MAXDWORD - sizeof(RGNDATAHEADER)) / sizeof(RECT))
+        return OutOfMemory;
+    size = sizeof(RGNDATAHEADER) + count * sizeof(RECT);
+    data = malloc(size);
+    if (!data)
+        return OutOfMemory;
+
+    data->rdh.dwSize = sizeof(data->rdh);
+    data->rdh.iType = RDH_RECTANGLES;
+    data->rdh.nCount = (DWORD)count;
+    data->rdh.nRgnSize = (DWORD)(count * sizeof(RECT));
+    SetRect(&data->rdh.rcBound, dst_x, dst_y, dst_x + src_width, dst_y + src_height);
+    rect = (RECT *)data->Buffer;
+    for (y = 0; y < src_height; y++)
+    {
+        const BYTE *row = covered + (SIZE_T)y * src_width;
+
+        x = 0;
+        while (x < src_width)
+        {
+            if (!row[x])
+            {
+                x++;
+                continue;
+            }
+            start = x;
+            while (x < src_width && row[x])
+                x++;
+            SetRect(rect++, dst_x + start, dst_y + y, dst_x + x, dst_y + y + 1);
+        }
+    }
+    assert(rect == (RECT *)data->Buffer + count);
+
+    region = ExtCreateRegion(NULL, (DWORD)size, data);
+    free(data);
+    if (!region)
+        return OutOfMemory;
+
+    stat = get_clip_hrgn(graphics, &clip);
+    if (stat == Ok && clip && CombineRgn(region, region, clip, RGN_AND) == ERROR)
+        stat = GenericError;
+    if (clip)
+        DeleteObject(clip);
+
+    if (stat == Ok)
+        stat = alpha_blend_pixels_hrgn(graphics, dst_x, dst_y, src, src_width, src_height,
+            src_stride, region, PixelFormat32bppARGB);
+
+    DeleteObject(region);
+    return stat;
+}
+#endif
+
 static ARGB blend_colors(ARGB start, ARGB end, REAL position)
 {
     INT start_a, end_a, final_a;
@@ -2579,6 +2661,25 @@ static void apply_mask_coverage(const BYTE *mask_row, INT mask_stride, ARGB *out
         apply_pixel_coverage(mask_row, mask_stride, output, x);
 }
 
+static void mask_covered_pixels(const BYTE *mask_bits, INT mask_stride, BYTE *covered, INT width, INT height)
+{
+    INT x, y, sy;
+
+    for (y = 0; y < height; y++)
+    {
+        const BYTE *mask_row = mask_bits + (SIZE_T)y * ANTIALIAS_SCALE_Y * mask_stride;
+
+        for (x = 0; x < width; x++)
+        {
+            BYTE bits = 0;
+
+            for (sy = 0; sy < ANTIALIAS_SCALE_Y; sy++)
+                bits |= mask_row[sy * mask_stride + x];
+            covered[(SIZE_T)y * width + x] = (bits != 0);
+        }
+    }
+}
+
 /* Bounds of the graphics clip in GDI device space; nothing outside them is drawn. */
 static GpStatus get_clip_gdi_bounds(GpGraphics *graphics, GpRectF *bounds)
 {
@@ -2616,6 +2717,7 @@ static GpStatus antialias_fill_path(GpGraphics *graphics, GpBrush *brush, GpPath
     POINT *mask_points = NULL;
     BYTE *types = NULL;
     BYTE *mask_bits = NULL;
+    BYTE *covered = NULL;
     DWORD *output_bits = NULL;
     struct
     {
@@ -2802,9 +2904,23 @@ static GpStatus antialias_fill_path(GpGraphics *graphics, GpBrush *brush, GpPath
         apply_mask_coverage(mask_bits + (SIZE_T)y * ANTIALIAS_SCALE_Y * mask_stride, mask_stride,
             output_bits + (SIZE_T)y * fill_area.Width, fill_area.Width);
 
-    status = alpha_blend_pixels(graphics, fill_area.X, fill_area.Y,
-        (BYTE *)output_bits, fill_area.Width, fill_area.Height,
-        fill_area.Width * sizeof(*output_bits), PixelFormat32bppARGB);
+    if (graphics->compmode != CompositingModeSourceCopy)
+        status = alpha_blend_pixels(graphics, fill_area.X, fill_area.Y,
+            (BYTE *)output_bits, fill_area.Width, fill_area.Height,
+            fill_area.Width * sizeof(*output_bits), PixelFormat32bppARGB);
+    else
+    {
+        covered = malloc(pixel_count);
+        if (!covered)
+            status = OutOfMemory;
+        else
+        {
+            mask_covered_pixels(mask_bits, mask_stride, covered, fill_area.Width, fill_area.Height);
+            status = alpha_blend_covered_pixels(graphics, fill_area.X, fill_area.Y,
+                (BYTE *)output_bits, fill_area.Width, fill_area.Height,
+                fill_area.Width * sizeof(*output_bits), covered);
+        }
+    }
 
 done:
     if (transform_acquired)
@@ -2814,6 +2930,7 @@ done:
     if (old_bitmap) SelectObject(mask_dc, old_bitmap);
     if (mask_bitmap) DeleteObject(mask_bitmap);
     if (mask_dc) DeleteDC(mask_dc);
+    free(covered);
     free(output_bits);
     free(types);
     free(mask_points);
@@ -4499,6 +4616,9 @@ static GpStatus SOFTWARE_GdipDrawThinPath(GpGraphics *graphics, GpPen *pen, GpPa
     RECT output_area;
     INT output_height, output_width;
     DWORD *output_bits, *brush_bits=NULL;
+#ifdef __LIBERNT__
+    BYTE *covered = NULL;
+#endif
     int i;
     static const BYTE static_dash_pattern[] = {1,1,1,0,1,0,1,0};
     const BYTE *dash_pattern;
@@ -4586,6 +4706,17 @@ static GpStatus SOFTWARE_GdipDrawThinPath(GpGraphics *graphics, GpPen *pen, GpPa
         output_bits = calloc(output_width * output_height, sizeof(DWORD));
         if (!output_bits)
             stat = OutOfMemory;
+#ifdef __LIBERNT__
+        if (stat == Ok && graphics->compmode == CompositingModeSourceCopy)
+        {
+            covered = calloc((SIZE_T)output_width * output_height, 1);
+            if (!covered)
+            {
+                free(output_bits);
+                stat = OutOfMemory;
+            }
+        }
+#endif
     }
 
     if (stat == Ok)
@@ -4741,6 +4872,10 @@ static GpStatus SOFTWARE_GdipDrawThinPath(GpGraphics *graphics, GpPen *pen, GpPa
                             output_bits[x + y*output_width] = brush_bits[x + y*output_width];
                         else
                             output_bits[x + y*output_width] = ((GpSolidFill*)pen->brush)->color;
+#ifdef __LIBERNT__
+                        if (covered)
+                            covered[x + y*output_width] = 1;
+#endif
                     }
                 }
                 else
@@ -4783,6 +4918,10 @@ static GpStatus SOFTWARE_GdipDrawThinPath(GpGraphics *graphics, GpPen *pen, GpPa
                             output_bits[x + y*output_width] = brush_bits[x + y*output_width];
                         else
                             output_bits[x + y*output_width] = ((GpSolidFill*)pen->brush)->color;
+#ifdef __LIBERNT__
+                        if (covered)
+                            covered[x + y*output_width] = 1;
+#endif
                     }
                 }
             }
@@ -4831,6 +4970,10 @@ static GpStatus SOFTWARE_GdipDrawThinPath(GpGraphics *graphics, GpPen *pen, GpPa
                                             output_bits[x + y*output_width] = brush_bits[x + y*output_width];
                                         else
                                             output_bits[x + y*output_width] = ((GpSolidFill*)pen->brush)->color;
+#ifdef __LIBERNT__
+                                        if (covered)
+                                            covered[x + y*output_width] = 1;
+#endif
                                     }
                                 }
                             }
@@ -4853,6 +4996,12 @@ static GpStatus SOFTWARE_GdipDrawThinPath(GpGraphics *graphics, GpPen *pen, GpPa
         {
             gdi_transform_acquire(graphics);
 
+#ifdef __LIBERNT__
+            if (covered)
+                stat = alpha_blend_covered_pixels(graphics, output_area.left, output_area.top,
+                    (BYTE*)output_bits, output_width, output_height, output_width * 4, covered);
+            else
+#endif
             stat = alpha_blend_pixels(graphics, output_area.left, output_area.top,
                 (BYTE*)output_bits, output_width, output_height, output_width * 4,
                 PixelFormat32bppARGB);
@@ -4863,6 +5012,9 @@ static GpStatus SOFTWARE_GdipDrawThinPath(GpGraphics *graphics, GpPen *pen, GpPa
         free(brush_bits);
         free(dyn_dash_pattern);
         free(output_bits);
+#ifdef __LIBERNT__
+        free(covered);
+#endif
     }
 
     GdipDeletePath(flat_path);
