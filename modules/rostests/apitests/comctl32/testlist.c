@@ -3,6 +3,7 @@
 
 extern void func_buttonv6(void);
 extern void func_DllGetVersion(void);
+extern void func_ButtonBoxPlacement(void);
 extern void func_ButtonClickPoint(void);
 extern void func_ClassModule(void);
 extern void func_ComboCloseSelect(void);
@@ -52,6 +53,7 @@ extern void func_TreeViewItemOffset(void);
 extern void func_TreeViewItemRect(void);
 extern void func_TreeViewLabelEdit(void);
 extern void func_ThemeChangeColors(void);
+extern void func_ToolbarAutoSizeText(void);
 extern void func_themestate(void);
 extern void func_toolbarv6(void);
 extern void func_ToolbarExtras(void);
@@ -63,6 +65,7 @@ const struct test winetest_testlist[] =
 {
     { "buttonv6", func_buttonv6 },
     { "DllGetVersion", func_DllGetVersion },
+    { "ButtonBoxPlacement", func_ButtonBoxPlacement },
     { "ButtonClickPoint", func_ButtonClickPoint },
     { "ClassModule", func_ClassModule },
     { "ComboCloseSelect", func_ComboCloseSelect },
@@ -112,6 +115,7 @@ const struct test winetest_testlist[] =
     { "TreeViewItemRect", func_TreeViewItemRect },
     { "TreeViewLabelEdit", func_TreeViewLabelEdit },
     { "ThemeChangeColors", func_ThemeChangeColors },
+    { "ToolbarAutoSizeText", func_ToolbarAutoSizeText },
     { "themestate", func_themestate },
     { "toolbarv6", func_toolbarv6 },
     { "ToolbarExtras", func_ToolbarExtras },

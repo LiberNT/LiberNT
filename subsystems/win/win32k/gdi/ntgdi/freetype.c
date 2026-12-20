@@ -462,7 +462,7 @@ SharedFace_Create(FT_Face Face, PSHARED_MEM Memory)
         Ptr->Face = Face;
         Ptr->RefCount = 1;
         Ptr->Memory = Memory;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         Ptr->CmapCached = FALSE;
         Ptr->CmapFirst = 0;
         Ptr->CmapLast = 0;
@@ -1872,7 +1872,7 @@ static BOOL select_charmap(FT_Face ft_face, FT_Encoding encoding)
                     break;
             }
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 // Wine bug: for each loop iteration, a FT_Set_Charmap() call is made.
 // ReactOS fix: Instead, loop until we retrieve all the cmap pointers
 // of interest, then do one single FT_Set_Charmap() call using the
@@ -3471,7 +3471,7 @@ static BOOL face_has_symbol_charmap(FT_Face ft_face)
     return FALSE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static USHORT
 IntCmapWord(_In_reads_bytes_(Size) const UCHAR *Cmap, _In_ ULONG Size, _In_ ULONG Offset)
 {
@@ -3784,7 +3784,7 @@ FillTM(TEXTMETRICW *TM, PFONTGDI FontGDI,
     }
     else
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* The char range comes from the cmap, while the break char
            is derived from the OS/2 table's first char field */
         IntGetCmapRange(FontGDI->SharedFace);
@@ -4436,7 +4436,7 @@ FontFamilyFillInfo(PFONTFAMILYINFO Info, LPCWSTR FaceName,
 
     Ntm->ntmSizeEM = Otm->otmEMSquare;
     Ntm->ntmCellHeight = (FT_Short)pOS2->usWinAscent + (FT_Short)pOS2->usWinDescent;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Ntm->ntmAvgWidth = pOS2->xAvgCharWidth;
 
     /* For scalable fonts the enumerated metrics describe a nominal
@@ -6437,10 +6437,15 @@ ftGdiGetGlyphOutline(
     }
     FontGDI = ObjToGDI(TextObj->Font, FONT);
     ft_face = FontGDI->SharedFace->Face;
+    if (!FT_IS_SCALABLE(ft_face))
+    {
+        TEXTOBJ_UnlockText(TextObj);
+        return GDI_ERROR;
+    }
 
     plf = &TextObj->logfont.elfEnumLogfontEx.elfLogFont;
-    aveWidth = FT_IS_SCALABLE(ft_face) ? abs(plf->lfWidth) : 0;
-    orientation = FT_IS_SCALABLE(ft_face) ? IntGetFontOrientation(plf) : 0;
+    aveWidth = abs(plf->lfWidth);
+    orientation = IntGetFontOrientation(plf);
     bEmuBold = EMUBOLD_NEEDED(FontGDI->OriginalWeight, plf->lfWeight);
 
     ASSERT_FREETYPE_LOCK_NOT_HELD();
@@ -6476,7 +6481,7 @@ ftGdiGetGlyphOutline(
     TEXTOBJ_UnlockText(TextObj);
 
     glyph_index = get_glyph_index_flagged(ft_face, wch, (iFormat & GGO_GLYPH_INDEX));
-    if (FontGDI->IsVertical && !(iFormat & GGO_GLYPH_INDEX) && glyph_index && FT_IS_SCALABLE(ft_face))
+    if (FontGDI->IsVertical && !(iFormat & GGO_GLYPH_INDEX) && glyph_index)
     {
         FT_UInt HoriIndex = glyph_index;
 
@@ -6508,7 +6513,7 @@ ftGdiGetGlyphOutline(
         if (potm) ExFreePoolWithTag(potm, GDITAG_TEXT);
         return GDI_ERROR;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Some glyphs exceed the boundaries set by the text metrics;
        Windows clips the glyph metrics to the ascent and descent */
     {
@@ -6749,7 +6754,7 @@ ftGdiGetGlyphOutline(
 
     if (iFormat == GGO_METRICS)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* Windows returns sizeof(GLYPHMETRICS) plus a step for each
            black box dimension above the step size (empirical, see the
            gdi32:GetGlyphOutline apitest) */
@@ -9437,7 +9442,7 @@ IntExtTextOutW(
     BOOL bResult, DoBreak;
     FONT_CACHE_ENTRY Cache;
     FT_Matrix mat;
-    BOOL bNoTransform, bSubpixel, bStandardSmoothing;
+    BOOL bNoTransform, bSubpixel, bStandardSmoothing, bClipGlyphs;
     DWORD ch0, ch1;
     const DWORD del = 0x7f, nbsp = 0xa0; // DEL is ASCII DELETE and nbsp is a non-breaking space
     FONTLINK_CHAIN Chain;
@@ -9621,6 +9626,10 @@ IntExtTextOutW(
     /* Is there no transformation? */
     bNoTransform = ((mat.xy == 0) && (mat.yx == 0) &&
                     (mat.xx == (1 << 16)) && (mat.yy == (1 << 16)));
+    /* TODO: Glyphs of vertical fonts and glyphs turned by other angles than quarter circles are not cut yet */
+    bClipGlyphs = FT_IS_SCALABLE(face) && !FontGDI->IsVertical &&
+                  ((Cache.Hashed.matTransform.xy == 0 && Cache.Hashed.matTransform.yx == 0) ||
+                   (Cache.Hashed.matTransform.xx == 0 && Cache.Hashed.matTransform.yy == 0));
 
     /* Calculate the ascent point and the descent point */
     vecAscent64.x = 0;
@@ -9810,6 +9819,33 @@ IntExtTextOutW(
         DestRect.top    = ((Y64 - vecGlyphOffset.y + 32) >> 6) - realglyph->top;
         DestRect.bottom = DestRect.top + glyphSize.cy;
 
+        /* Windows draws no part of a glyph outside of the ascent and descent of its font */
+        if (bClipGlyphs && face == FontGDI->SharedFace->Face)
+        {
+            INT Ascent, Descent;
+
+            if (Cache.Hashed.matTransform.xy == 0)
+            {
+                INT Baseline = (Y64 - vecGlyphOffset.y + 32) >> 6;
+
+                Ascent = Baseline - ((vecAscent64.y + 32) >> 6);
+                Descent = Baseline - ((vecDescent64.y + 32) >> 6);
+                MaskRect.top = max(min(Ascent, Descent) - DestRect.top, 0);
+                DestRect.top += MaskRect.top;
+                DestRect.bottom = min(DestRect.bottom, max(Ascent, Descent));
+            }
+            else
+            {
+                INT Baseline = (X64 + vecGlyphOffset.x + 32) >> 6;
+
+                Ascent = Baseline + ((vecAscent64.x + 32) >> 6);
+                Descent = Baseline + ((vecDescent64.x + 32) >> 6);
+                MaskRect.left = max(min(Ascent, Descent) - DestRect.left, 0);
+                DestRect.left += MaskRect.left;
+                DestRect.right = min(DestRect.right, max(Ascent, Descent));
+            }
+        }
+
         /* Check if the bitmap has any pixels */
         if ((maskSize.cx != 0) && (maskSize.cy != 0))
         {
@@ -9859,13 +9895,13 @@ IntExtTextOutW(
 
                 if (DestRect.left < lprc->left)
                 {
-                    MaskRect.left = lprc->left - DestRect.left;
+                    MaskRect.left += lprc->left - DestRect.left;
                     DestRect.left = lprc->left;
                 }
 
                 if (DestRect.top < lprc->top)
                 {
-                    MaskRect.top = lprc->top - DestRect.top;
+                    MaskRect.top += lprc->top - DestRect.top;
                     DestRect.top = lprc->top;
                 }
             }
@@ -10510,7 +10546,7 @@ GreGetCharWidthW(
         Width = IntFontScaleValue(&Scale, Width, TRUE, FALSE);
         if (!fl)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             /* The float width is the integer width in 1/16 units
                (GetCharWidthFloat returns exactly GetCharWidth / 16) */
             SafeBuffF[i - FirstChar] = (FLOAT)Width / 16.0f;

@@ -225,7 +225,6 @@ KiArmIdentifyProcessor(
     Prcb->MaxBreakpoints = 0;
     Prcb->MaxWatchpoints = 0;
     Prcb->MHz = 1000;
-    Prcb->CycleCounterFrequency = KiArmReadCp15(14, 0, 0, 0);
     KiArmCaptureCaches(Prcb->Number);
 }
 

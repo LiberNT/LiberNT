@@ -38,6 +38,7 @@ list(APPEND SOURCE
     TraceEnable.c
     TraceQueryInformation.c
     TraceCallback.c
+    EventLogDefaults.c
     eventlog.c
     Hash.c
     HKEY_CLASSES_ROOT.c
@@ -71,6 +72,7 @@ list(APPEND SOURCE
     RegEnumKey.c
     RegEnumValueW.c
     RegFlushKey.c
+    RegGetValue.c
     RegCreateKeyLink.c
     RegNotifyThreadAgnostic.c
     RegNotifyThreadExit.c
@@ -82,6 +84,7 @@ list(APPEND SOURCE
     RegQueryInfoKey.c
     PerfData.c
     RegQueryValueExW.c
+    RegSetValueEx.c
     RestrictedTokenUser.c
     RtlEncryptMemory.c
     SaferIdentifyLevel.c
@@ -89,11 +92,13 @@ list(APPEND SOURCE
     SaferLevels.c
     SaferRules.c
     SeclogonCaller.c
+    SetSecurityClosedFolder.c
     SetSecurityInfoAcl.c
     ServiceArgs.c
     ServiceCrash.c
     ServiceControlDuringStart.c
     ServiceProcessAccess.c
+    ServiceProcessIsolation.c
     ServiceControlPipe.c
     ServiceDisplay.c
     ServiceEnv.c
@@ -111,6 +116,7 @@ list(APPEND SOURCE
     svchlp.c)
 
 list(APPEND PCH_SKIP_SOURCE
+    SystemFunction004.c
     testlist.c
     ${CMAKE_CURRENT_BINARY_DIR}/seclogon_c.c)
 

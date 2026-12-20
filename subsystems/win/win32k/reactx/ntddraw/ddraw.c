@@ -13,17 +13,9 @@
 // #define NDEBUG
 #include <debug.h>
 
-PGD_DXDDSTARTUPDXGRAPHICS gpfnStartupDxGraphics = NULL;
-PGD_DXDDCLEANUPDXGRAPHICS gpfnCleanupDxGraphics = NULL;
-
-/* export from dxeng.c */
-extern DRVFN gaEngFuncs[];
-extern ULONG gcEngFuncs;
 extern EDD_DIRECTDRAW_GLOBAL edd_DdirectDraw_Global;
 
 DRVFN gpDxFuncs[DXG_INDEX_DxDdIoctl + 1];
-HANDLE ghDxGraphics = NULL;
-ULONG gdwDirectDrawContext = 0;
 
 #define DXDBG 1
 
@@ -39,7 +31,6 @@ DxDdStartupDxGraphics(  ULONG ulc1,
                         PULONG DirectDrawContext,
                         PEPROCESS Proc)
 {
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
     /* The XDDM DirectX kernel (dxg.sys) was removed in Windows 8; a WDDM
      * build keeps gpDxFuncs empty so every legacy Dd DDI reports
      * DDHAL_DRIVER_NOTHANDLED and user mode stays on the D3DKMT path. */
@@ -51,84 +42,6 @@ DxDdStartupDxGraphics(  ULONG ulc1,
     UNREFERENCED_PARAMETER(Proc);
     DPRINT("DxDdStartupDxGraphics: WDDM build, legacy dxg.sys path disabled\n");
     return STATUS_SUCCESS;
-#else
-    DRVENABLEDATA DxEngDrv;
-    DRVENABLEDATA DxgDrv;
-
-    NTSTATUS Status = STATUS_PROCEDURE_NOT_FOUND;
-
-    /* FIXME: Setup of gaEngFuncs driver export list
-     * but not in this api, we can add it here tempary until we figout where
-     * no code have been writen for it yet
-     */
-
-    /* FIXME: ReactOS does not loading the dxapi.sys or import functions from it yet */
-    // DxApiGetVersion()
-
-    /* Loading the kernel interface of DirectX for win32k */
-
-    DPRINT1("Warning: trying loading xp/2003/windows7/reactos dxg.sys\n");
-    ghDxGraphics = EngLoadImage(L"\\SystemRoot\\System32\\drivers\\dxg.sys");
-    if ( ghDxGraphics == NULL)
-    {
-        Status = STATUS_DLL_NOT_FOUND;
-        DPRINT1("Warning: no ReactX or DirectX kernel driver found\n");
-    }
-    else
-    {
-        /* Import DxDdStartupDxGraphics and  DxDdCleanupDxGraphics */
-        gpfnStartupDxGraphics = EngFindImageProcAddress(ghDxGraphics,"DxDdStartupDxGraphics");
-        gpfnCleanupDxGraphics = EngFindImageProcAddress(ghDxGraphics,"DxDdCleanupDxGraphics");
-
-        if ((gpfnStartupDxGraphics) &&
-            (gpfnCleanupDxGraphics))
-        {
-            /* Setup driver data for activate the dx interface */
-            DxEngDrv.iDriverVersion = DDI_DRIVER_VERSION_NT5_01;
-            DxEngDrv.pdrvfn = gaEngFuncs;
-            DxEngDrv.c = gcEngFuncs;
-
-            Status = gpfnStartupDxGraphics ( sizeof(DRVENABLEDATA),
-                                             &DxEngDrv,
-                                             sizeof(DRVENABLEDATA),
-                                             &DxgDrv,
-                                             &gdwDirectDrawContext,
-                                             Proc );
-        }
-
-        /* Check if we manage loading the data and execute the dxStartupDxGraphics if it is successful */
-        if (!NT_SUCCESS(Status))
-        {
-            gpfnStartupDxGraphics = NULL;
-            gpfnCleanupDxGraphics = NULL;
-            if (ghDxGraphics != NULL)
-            {
-                EngUnloadImage( ghDxGraphics);
-                ghDxGraphics = NULL;
-            }
-            DPRINT1("Warning: DirectX graphics interface can not be initialized\n");
-        }
-        else
-        {
-            /* Sort the drv functions list in index order, this allows us doing, smaller optimize
-             * in API that are redirect to dx.sys
-             */
-
-            PDRVFN lstDrvFN = DxgDrv.pdrvfn;
-            INT t;
-            for (t=0;t<=DXG_INDEX_DxDdIoctl;t++)
-            {
-                gpDxFuncs[lstDrvFN[t].iFunc].iFunc =lstDrvFN[t].iFunc;
-                gpDxFuncs[lstDrvFN[t].iFunc].pfn =lstDrvFN[t].pfn;
-            }
-
-            DPRINT("DirectX interface is activated\n");
-        }
-    }
-
-    /* Return the status */
-    return Status;
-#endif
 }
 
 /************************************************************************/

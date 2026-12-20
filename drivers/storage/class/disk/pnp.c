@@ -21,7 +21,7 @@ Revision History:
 --*/
 
 #include "disk.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <initguid.h>
 #include <devpkey.h>
 #endif
@@ -31,7 +31,7 @@ Revision History:
 #include "pnp.tmh"
 #endif
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 extern PULONG InitSafeBootMode;
 #else
 extern NTSYSAPI ULONG InitSafeBootMode;
@@ -52,7 +52,7 @@ extern BOOLEAN DiskIsPastReinit;
 #endif
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static
 VOID
 DiskSetFriendlyName(
@@ -226,7 +226,7 @@ Return Value:
         //
 
         configurationInformation->DiskCount++;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         DiskSetFriendlyName(PhysicalDeviceObject);
 #endif
 
@@ -563,7 +563,7 @@ Return Value:
     // and enable failure prediction polling.
     //
 
-    if (InitSafeBootMode == 0) // __REACTOS__
+    if (InitSafeBootMode == 0) // __LIBERNT__
     {
         DiskDetectFailurePrediction(fdoExtension,
                                     &diskData->FailurePredictionCapability,

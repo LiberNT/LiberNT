@@ -10,6 +10,7 @@ extern void func_DefaultProperties(void);
 extern void func_ILLoadFromStreamEx(void);
 extern void func_ItemPropertyStores(void);
 extern void func_KnownFolderName(void);
+extern void func_LegacyPrograms(void);
 extern void func_LocalizedName(void);
 extern void func_AssocUserChoice(void);
 extern void func_SHAssocEnumHandlers(void);
@@ -29,6 +30,7 @@ extern void func_ControlPanelItem(void);
 extern void func_CShellDesktop(void);
 extern void func_DesktopWallpaper(void);
 extern void func_DesktopBackgroundMenu(void);
+extern void func_NewMenuRegistration(void);
 extern void func_BackgroundStaticVerb(void);
 extern void func_DesktopHideThisPC(void);
 extern void func_DesktopHideNetwork(void);
@@ -51,6 +53,7 @@ extern void func_CUserNotification(void);
 extern void func_DragDrop(void);
 extern void func_DragDropAlt(void);
 extern void func_DriveOptimizeAvailability(void);
+extern void func_ExplorerCommandVerb(void);
 extern void func_ExtractIconEx(void);
 extern void func_FileTypeName(void);
 extern void func_FindExecutable(void);
@@ -59,6 +62,7 @@ extern void func_FolderReuseObserver(void);
 extern void func_FolderOptionsControlPanel(void);
 extern void func_GetDisplayNameOf(void);
 extern void func_GUIDFromString(void);
+extern void func_DesktopIconPlaces(void);
 extern void func_IconPositions(void);
 extern void func_ExplorerLabelLanguage(void);
 extern void func_FolderTileModes(void);
@@ -72,6 +76,7 @@ extern void func_ILCreateFromPath(void);
 extern void func_ILIsEqual(void);
 extern void func_Int64ToString(void);
 extern void func_FolderViewClosing(void);
+extern void func_FolderViewDriveNotifications(void);
 extern void func_FolderViewResize(void);
 extern void func_FolderViewSelectItem(void);
 extern void func_IShellFolderViewCB(void);
@@ -156,6 +161,7 @@ extern void func_SearchFolder(void);
 extern void func_RecentDocs(void);
 extern void func_RunFileDlg(void);
 extern void func_PreviewHandler(void);
+extern void func_QuickAccessPin(void);
 
 const struct test winetest_testlist[] =
 {
@@ -169,6 +175,7 @@ const struct test winetest_testlist[] =
     { "RecentDocs", func_RecentDocs },
     { "RunFileDlg", func_RunFileDlg },
     { "PreviewHandler", func_PreviewHandler },
+    { "QuickAccessPin", func_QuickAccessPin },
     { "WindowPropertyStore", func_WindowPropertyStore },
     { "StartButtonExplorerMenu", func_StartButtonExplorerMenu },
     { "ShellMergeMenusBitmap", func_ShellMergeMenusBitmap },
@@ -181,6 +188,7 @@ const struct test winetest_testlist[] =
     { "ILLoadFromStreamEx", func_ILLoadFromStreamEx },
     { "ItemPropertyStores", func_ItemPropertyStores },
     { "KnownFolderName", func_KnownFolderName },
+    { "LegacyPrograms", func_LegacyPrograms },
     { "LocalizedName", func_LocalizedName },
     { "AssocUserChoice", func_AssocUserChoice },
     { "SHAssocEnumHandlers", func_SHAssocEnumHandlers },
@@ -200,6 +208,7 @@ const struct test winetest_testlist[] =
     { "CShellDesktop", func_CShellDesktop },
     { "DesktopWallpaper", func_DesktopWallpaper },
     { "DesktopBackgroundMenu", func_DesktopBackgroundMenu },
+    { "NewMenuRegistration", func_NewMenuRegistration },
     { "BackgroundStaticVerb", func_BackgroundStaticVerb },
     { "DesktopHideThisPC", func_DesktopHideThisPC },
     { "DesktopHideNetwork", func_DesktopHideNetwork },
@@ -222,6 +231,7 @@ const struct test winetest_testlist[] =
     { "DragDrop", func_DragDrop },
     { "DragDropAlt", func_DragDropAlt },
     { "DriveOptimizeAvailability", func_DriveOptimizeAvailability },
+    { "ExplorerCommandVerb", func_ExplorerCommandVerb },
     { "ExtractIconEx", func_ExtractIconEx },
     { "FileTypeName", func_FileTypeName },
     { "FindExecutable", func_FindExecutable },
@@ -230,6 +240,7 @@ const struct test winetest_testlist[] =
     { "FolderOptionsControlPanel", func_FolderOptionsControlPanel },
     { "GetDisplayNameOf", func_GetDisplayNameOf },
     { "GUIDFromString", func_GUIDFromString },
+    { "DesktopIconPlaces", func_DesktopIconPlaces },
     { "IconPositions", func_IconPositions },
     { "ExplorerLabelLanguage", func_ExplorerLabelLanguage },
     { "FolderTileModes", func_FolderTileModes },
@@ -243,6 +254,7 @@ const struct test winetest_testlist[] =
     { "ILIsEqual", func_ILIsEqual },
     { "Int64ToString", func_Int64ToString },
     { "FolderViewClosing", func_FolderViewClosing },
+    { "FolderViewDriveNotifications", func_FolderViewDriveNotifications },
     { "FolderViewResize", func_FolderViewResize },
     { "FolderViewSelectItem", func_FolderViewSelectItem },
     { "IShellFolderViewCB", func_IShellFolderViewCB },

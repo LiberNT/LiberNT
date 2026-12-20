@@ -96,7 +96,7 @@ static inline BOOL set_security_flag(HttpProtocol *This, DWORD flags)
     return res;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define _SECURITY_FLAG_CERT_REV_FAILED    0x00800000
 #define _SECURITY_FLAG_CERT_INVALID_CA    0x01000000
 #define _SECURITY_FLAG_CERT_INVALID_CN    0x02000000
@@ -121,7 +121,7 @@ static inline HRESULT internet_error_to_hres(DWORD error)
     case ERROR_INTERNET_HTTPS_TO_HTTP_ON_REDIR:
     case ERROR_HTTP_REDIRECT_NEEDS_CONFIRMATION:
         return INET_E_REDIRECT_FAILED;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case ERROR_INTERNET_NAME_NOT_RESOLVED:
         return HRESULT_FROM_WIN32(error);
 #endif
@@ -143,7 +143,7 @@ static HRESULT handle_http_error(HttpProtocol *This, DWORD error)
 
     TRACE("(%p %lu)\n", This, error);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(error == ERROR_INTERNET_SEC_CERT_ERRORS) {
         DWORD flags, size = sizeof(flags);
 

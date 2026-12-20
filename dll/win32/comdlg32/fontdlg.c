@@ -216,7 +216,7 @@ BOOL WINAPI ChooseFontW(LPCHOOSEFONTW lpChFont)
     if (lpChFont->Flags & CF_SELECTSCRIPT)
         FIXME(": unimplemented flag (ignored)\n");
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         LPLOGFONTW logfont = lpChFont->lpLogFont;
         LOGFONTW saved;
@@ -721,7 +721,7 @@ static LRESULT CFn_WMInitDialog(HWND hDlg, LPARAM lParam, LPCHOOSEFONTW lpcf)
     {
         /* look for fitting font name in combobox1 */
         j=SendDlgItemMessageW(hDlg,cmb1,CB_FINDSTRING,-1,(LPARAM)lpxx->lfFaceName);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (j==CB_ERR)
         {
             WCHAR substitute[LF_FACESIZE];
@@ -749,7 +749,7 @@ static LRESULT CFn_WMInitDialog(HWND hDlg, LPARAM lParam, LPCHOOSEFONTW lpcf)
             CFn_FitFontSize(hDlg, points);
             CFn_FitCharSet( hDlg, charset );
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else
         {
             INT height = lpxx->lfHeight < 0 ? -lpxx->lfHeight : lpxx->lfHeight;
@@ -1256,7 +1256,7 @@ static INT_PTR CALLBACK FormatCharDlgProcA(HWND hDlg, UINT uMsg, WPARAM wParam, 
         SetPropW(hDlg, strWineFontData_a, (HANDLE)lParam);
 
         lpcfw = malloc(sizeof(*lpcfw));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!lpcfw)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

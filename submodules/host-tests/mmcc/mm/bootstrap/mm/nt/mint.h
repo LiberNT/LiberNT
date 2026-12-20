@@ -29,6 +29,7 @@ extern MI_PROCESS_MANAGER MiProcessManager;
 #define NTAPI
 #define _In_
 #define _Inout_
+#define DECLSPEC_ALIGN(x) __attribute__((aligned(x)))
 #define ROUND_UP(v,a) (((v)+((a)-1))&~((a)-1))
 #define NonPagedPool 0
 #define MI_CORE_TAG 0

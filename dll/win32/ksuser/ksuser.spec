@@ -1,0 +1,8 @@
+1 stdcall KsCreateAllocator(ptr ptr ptr)
+2 stdcall KsCreateAllocator2(ptr ptr ptr)
+3 stdcall KsCreateClock(ptr ptr ptr)
+4 stdcall KsCreateClock2(ptr ptr ptr)
+5 stdcall KsCreatePin(ptr ptr long ptr)
+6 stdcall KsCreatePin2(ptr ptr long ptr)
+7 stdcall KsCreateTopologyNode(ptr ptr long ptr)
+8 stdcall KsCreateTopologyNode2(ptr ptr long ptr)

@@ -51,6 +51,33 @@ NtfsFsdDispatch(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     return Status;
 }
 
+static
+NTSTATUS
+NTAPI
+NtfsPreAcquireForSectionSynchronization(
+    _In_ PFS_FILTER_CALLBACK_DATA Data,
+    _Out_ PVOID *CompletionContext)
+{
+    PVolumeContextBlock VolCB = (PVolumeContextBlock)Data->DeviceObject->DeviceExtension;
+    PFileContextBlock FileCB = NtfsGetFileContext(Data->FileObject);
+    ULONG Writers;
+
+    UNREFERENCED_PARAMETER(CompletionContext);
+    ASSERT(Data->Operation == FS_FILTER_ACQUIRE_FOR_SECTION_SYNCHRONIZATION);
+    if (!FileCB)
+        return STATUS_SUCCESS;
+
+    KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
+    if (!FileCB->StreamCB || Data->Parameters.AcquireForSectionSynchronization.SyncType != SyncTypeCreateSection)
+        return STATUS_FSFILTER_OP_COMPLETED_SUCCESSFULLY;
+
+    NtfsLockStreamBucket(VolCB, FileCB->StreamCB->FileReference);
+    Writers = FileCB->StreamCB->ShareAccess.Writers;
+    NtfsUnlockStreamBucket(VolCB, FileCB->StreamCB->FileReference);
+    return Writers ? STATUS_FILE_LOCKED_WITH_WRITERS : STATUS_FILE_LOCKED_WITH_ONLY_READERS;
+}
+
 NTSTATUS
 NTAPI
 DriverEntry(_In_ PDRIVER_OBJECT DriverObject,
@@ -58,6 +85,7 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject,
 {
     NTSTATUS Status;
     UNICODE_STRING UnicodeString;
+    FS_FILTER_CALLBACKS FilterCallbacks;
     ULONG Index;
     NtfsDriverObject = DriverObject;
     UNREFERENCED_PARAMETER(RegistryPath);
@@ -135,6 +163,16 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject,
 
     // Register Fast I/O dispatch at driver level so all created FS device objects inherit it
     DriverObject->FastIoDispatch = &FastIoDispatch;
+
+    RtlZeroMemory(&FilterCallbacks, sizeof(FilterCallbacks));
+    FilterCallbacks.SizeOfFsFilterCallbacks = sizeof(FilterCallbacks);
+    FilterCallbacks.PreAcquireForSectionSynchronization = NtfsPreAcquireForSectionSynchronization;
+    Status = FsRtlRegisterFileSystemFilterCallbacks(DriverObject, &FilterCallbacks);
+    if (!NT_SUCCESS(Status))
+    {
+        IoDeleteDevice(NtfsDiskFileSystemDeviceObject);
+        return Status;
+    }
 
     // Get global driver settings from registry
     GetGlobalSettingsFromRegistry();
@@ -379,6 +417,7 @@ NtfsUnlinkOpenFile(_In_ PVolumeContextBlock VolCB,
                                            FileCB->FileRec);
     InterlockedIncrement(&VolCB->DirGeneration);
     NtfsEvictCachedRecord(VolCB, DeletePath, (USHORT)DeletePathLength, FALSE);
+    NtfsEvictCachedRecordsOfFile(VolCB, BaseStream->FileReference);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("NtfsFsdCleanup: unlink failed 0x%08lx\n", Status);
@@ -694,6 +733,7 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
                               DeletePath,
                               (USHORT)DeletePathLength,
                               RecordDeleted);
+        NtfsEvictCachedRecordsOfFile(VolCB, FileCB->StreamCB->FileReference);
     }
     if (Deleted && !Unlinked)
         NtfsRecordNameMissing(VolCB, DeletePath, (USHORT)DeletePathLength);
@@ -816,6 +856,60 @@ NtfsCleanupFailedCreate(_In_ PVolumeContextBlock VolCB,
     {
         NtfsFinalizePendingDelete(VolCB, FileCB, FileObject, DeleteLink);
     }
+}
+
+static
+VOID
+NtfsRefreshNames(_In_ PVolumeContextBlock VolCB,
+                 _In_ PFileContextBlock FileCB)
+{
+    const ACCESS_MASK ChangeAccess = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES |
+                                     DELETE | WRITE_DAC | WRITE_OWNER | ACCESS_SYSTEM_SECURITY;
+    BOOLEAN IsDirectory;
+    BOOLEAN Acquired;
+    BOOLEAN Outdated;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(FileCB->FileRec != NULL);
+    ASSERT(FileCB->StreamCB != NULL);
+    if (FileCB->Txf || !VolCB->DiskVolume || NtfsVolumeIsReadOnly(VolCB->DiskVolume) ||
+        NtfsFileRecordGetNumber(FileCB->FileRec) == _Root)
+    {
+        return;
+    }
+    IsDirectory = !!(NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY);
+    if (!IsDirectory && !(FileCB->DesiredAccess & ChangeAccess))
+        return;
+
+    KeEnterCriticalRegion();
+    Acquired = NtfsAcquireMetadataSharedUnlessHeld(VolCB);
+    Outdated = (IsDirectory && FileCB->OpenGeneration != ReadAcquire(&VolCB->DirGeneration)) ||
+               NtfsFileRecordNamesAreOutdated(FileCB->FileRec);
+    if (Acquired)
+        NtfsReleaseMetadataShared(VolCB);
+    if (!Outdated)
+    {
+        KeLeaveCriticalRegion();
+        return;
+    }
+
+    ASSERT(Acquired || ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
+    NtfsAcquireMetadata(VolCB);
+    if (!VolCB->Dismounted && !FileCB->StreamCB->DeletePending && !FileCB->StreamCB->Deleted &&
+        !FileCB->StreamCB->Unlinked)
+    {
+        Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+        if (NT_SUCCESS(Status) && NtfsFileRecordNamesAreOutdated(FileCB->FileRec))
+        {
+            Status = NtfsFileRecordRefreshNames(FileCB->FileRec);
+            InterlockedIncrement(&VolCB->DirGeneration);
+        }
+        if (!NT_SUCCESS(Status))
+            DPRINT1("The listed times of a file were not updated: 0x%08lx\n", Status);
+    }
+    NtfsReleaseMetadata(VolCB);
+    KeLeaveCriticalRegion();
 }
 
 _Function_class_(IRP_MJ_CLEANUP)
@@ -1011,6 +1105,20 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             NtfsPersistPendingSize(VolCB, FileCB, LastHandle);
             ExReleaseResourceLite(NtfsGetMainResource(FileCB));
             KeLeaveCriticalRegion();
+        }
+
+        if (FirstCleanup && FileCB->StreamCB && FileCB->FileRec && !FileCB->DeletePending &&
+            !(FileCB->CreateOptions & FILE_DELETE_ON_CLOSE))
+        {
+            if (ReadAcquire(&FileCB->ArchivePending))
+            {
+                KeEnterCriticalRegion();
+                ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
+                NtfsApplyPendingArchive(VolCB, FileCB);
+                ExReleaseResourceLite(NtfsGetMainResource(FileCB));
+                KeLeaveCriticalRegion();
+            }
+            NtfsRefreshNames(VolCB, FileCB);
         }
 
         /* The handle is going away, so a requested delete happens now. */

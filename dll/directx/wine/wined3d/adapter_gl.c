@@ -309,7 +309,7 @@ static BOOL wined3d_caps_gl_ctx_create_attribs(struct wined3d_caps_gl_ctx *caps_
     return TRUE;
 }
 
-#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
 void wined3d_gl_use_software_icd(HWND window)
 {
     BOOL (WINAPI *use_software_icd)(HWND);
@@ -339,7 +339,7 @@ static BOOL wined3d_caps_gl_ctx_create(struct wined3d_adapter_gl *adapter_gl, st
         ERR("Failed to create a window.\n");
         goto fail;
     }
-#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
     if (wined3d_creation_flags & WINED3D_SOFTWARE_RASTERIZER)
         wined3d_gl_use_software_icd(ctx->wnd);
 #endif
@@ -368,7 +368,7 @@ static BOOL wined3d_caps_gl_ctx_create(struct wined3d_adapter_gl *adapter_gl, st
     }
     if (!DescribePixelFormat(ctx->dc, iPixelFormat, sizeof(pfd), &pfd))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ERR("Failed to describe pixel format %d for window %p, dc %p, last error %#lx.\n",
                 iPixelFormat, ctx->wnd, ctx->dc, GetLastError());
 #endif
@@ -376,7 +376,7 @@ static BOOL wined3d_caps_gl_ctx_create(struct wined3d_adapter_gl *adapter_gl, st
     }
     if (!SetPixelFormat(ctx->dc, iPixelFormat, &pfd))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ERR("Failed to set pixel format %d for window %p, dc %p, last error %#lx.\n",
                 iPixelFormat, ctx->wnd, ctx->dc, GetLastError());
 #endif
@@ -386,7 +386,7 @@ static BOOL wined3d_caps_gl_ctx_create(struct wined3d_adapter_gl *adapter_gl, st
     /* Create a GL context. */
     if (!(ctx->gl_ctx = wglCreateContext(ctx->dc)))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ERR("Failed to create default context for window %p, dc %p, pixel format %d, last error %#lx.\n",
                 ctx->wnd, ctx->dc, iPixelFormat, GetLastError());
 #endif
@@ -562,7 +562,7 @@ static void test_pbo_functionality(struct wined3d_gl_info *gl_info)
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_buffer_storage_functionality(struct wined3d_gl_info *gl_info)
 {
     /* VirtualBox's SVGA3D driver advertises the extension but never sends what is written through a persistent mapping to the GPU. */
@@ -1376,7 +1376,7 @@ static void fixup_extensions(struct wined3d_gl_info *gl_info, struct wined3d_cap
 
     /* Find out if PBOs work as they are supposed to. */
     test_pbo_functionality(gl_info);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_buffer_storage_functionality(gl_info);
 #endif
 }
@@ -2241,7 +2241,7 @@ static enum wined3d_pci_device wined3d_guess_card(enum wined3d_feature_level fea
     if (*card_vendor == HW_VENDOR_BROADCOM)
         return wined3d_gpu_from_feature_level(card_vendor, feature_level);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (*card_vendor == HW_VENDOR_SOFTWARE)
     {
         *card_vendor = HW_VENDOR_MICROSOFT;
@@ -3282,7 +3282,7 @@ static void wined3d_adapter_init_limits(struct wined3d_gl_info *gl_info)
         gl_info->gl_ops.gl.p_glGetIntegerv(GL_MAX_3D_TEXTURE_SIZE_EXT, &gl_max);
         gl_info->limits.texture3d_size = gl_max;
         TRACE("Max texture3D size: %d.\n", gl_info->limits.texture3d_size);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (gl_max <= 0)
         {
             gl_info->supported[EXT_TEXTURE3D] = FALSE;
@@ -5237,7 +5237,7 @@ static void wined3d_adapter_gl_init_d3d_info(struct wined3d_adapter_gl *adapter_
     d3d_info->srgb_write_control = !!gl_info->supported[ARB_FRAMEBUFFER_SRGB];
     d3d_info->clip_control = !!gl_info->supported[ARB_CLIP_CONTROL];
     d3d_info->full_ffp_varyings = !!(shader_caps.wined3d_caps & WINED3D_SHADER_CAP_FULL_FFP_VARYINGS);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* The full-varyings path also sources every fixed-function texture
      * coordinate from a distinct generic vertex attribute. */
     if (gl_info->limits.vertex_attribs < WINED3D_FFP_ATTRIBS_COUNT)
@@ -5354,7 +5354,7 @@ static BOOL wined3d_adapter_gl_init(struct wined3d_adapter_gl *adapter_gl,
         return FALSE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         BOOL (WINAPI *get_adapter_luid)(HDC, LUID *);
 
@@ -5436,7 +5436,7 @@ static BOOL wined3d_adapter_gl_init(struct wined3d_adapter_gl *adapter_gl,
     }
     TRACE("Reporting (fake) driver version 0x%08x-0x%08x.\n",
             driver_info->version_high, driver_info->version_low);
-#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
     adapter_gl->a.software_rasterizer = (wined3d_creation_flags & WINED3D_SOFTWARE_RASTERIZER)
             && driver_info->vendor == HW_VENDOR_MICROSOFT && driver_info->device == CARD_MICROSOFT_BASIC_RENDER;
 #endif

@@ -425,6 +425,8 @@ NTAPI
 InbvNotifyDisplayOwnershipChange(
     _In_ BOOLEAN DisplayOwned)
 {
+    if (!DisplayOwned) InbvFinishBootScreen();
+
     InbvAcquireLock();
     InbvSetDisplayOwnership(DisplayOwned);
     InbvReleaseLock();

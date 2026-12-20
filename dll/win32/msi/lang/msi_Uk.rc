@@ -33,7 +33,7 @@ STRINGTABLE
     13 "мережевий диск для даної можливості не вказаний"
     14 "можливість з:"
     15 "виберіть папку, що містить %s"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     34 "LiberNT Installer Package"
     35 "LiberNT Installer Patch"
     36 "&Install"

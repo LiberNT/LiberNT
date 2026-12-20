@@ -5058,6 +5058,7 @@ DxgkpVidMmDestroyResourceBehindWork(
     _In_ PDXGKVMM_RESOURCE Resource,
     _In_opt_ PDXGKRNL_DEVICE QueuedWorkDevice)
 {
+    PLIST_ENTRY Bucket;
     PLIST_ENTRY Entry;
     PDXGKVMM_DESTROY_BATCH ResourceDestroyBatch = NULL;
     BOOLEAN ResourcePinned = FALSE;
@@ -5081,9 +5082,10 @@ DxgkpVidMmDestroyResourceBehindWork(
         Status = STATUS_INVALID_PARAMETER;
     else
     {
-        for (Entry = DxgkVidMmResourceListHead.Flink; Entry != &DxgkVidMmResourceListHead && CONTAINING_RECORD(Entry, DXGKVMM_RESOURCE, GlobalResourceEntry) != Resource; Entry = Entry->Flink)
+        Bucket = &DxgkVidMmResourceHashHeads[(ULONG)Resource->Handle & (DXGKVMM_ALLOCATION_HASH_BUCKETS - 1)];
+        for (Entry = Bucket->Flink; Entry != Bucket && CONTAINING_RECORD(Entry, DXGKVMM_RESOURCE, HandleHashEntry) != Resource; Entry = Entry->Flink)
             NOTHING;
-        if (Entry == &DxgkVidMmResourceListHead)
+        if (Entry == Bucket)
             Status = STATUS_INVALID_PARAMETER;
         else
         {
@@ -7950,6 +7952,8 @@ DxgkpVidMmForceQuarantinedDestroyBatches(
     PLIST_ENTRY Entry;
     ULONG ProcessedCount = 0;
     BOOLEAN MadeProgress;
+    BOOLEAN KickDeferred = FALSE;
+    LONG Previous;
 
     InitializeListHead(&ForcedBatches);
     ExAcquireFastMutex(&DxgkVidMmDestroyBatchListLock);
@@ -7976,6 +7980,8 @@ DxgkpVidMmForceQuarantinedDestroyBatches(
             InsertTailList(&ForcedBatches, &Batch->QuarantineEntry);
             InterlockedExchange(&Batch->Listed, 0);
             InterlockedExchange(&Batch->Quarantined, 0);
+            Previous = InterlockedExchange(&Batch->WorkQueued, 1);
+            ASSERT(Previous == 0);
         }
     }
     ExReleaseFastMutex(&DxgkVidMmDestroyBatchListLock);
@@ -8086,8 +8092,17 @@ DxgkpVidMmForceQuarantinedDestroyBatches(
         InsertTailList(&DxgkVidMmDestroyBatchListHead, &Batch->QuarantineEntry);
         InterlockedExchange(&Batch->Listed, 1);
         InterlockedExchange(&Batch->Quarantined, 1);
+        Previous = InterlockedExchange(&Batch->WorkQueued, 0);
+        ASSERT(Previous == 1);
+        if (InterlockedCompareExchange(&Batch->DestroyCommitted, 0, 0) != 0 && InterlockedCompareExchange(&Batch->PendingAllocationCount, 0, 0) == 0 && !Batch->AwaitingStopBoundary)
+        {
+            InterlockedExchange(&Batch->AdmissionDeferred, 1);
+            KickDeferred = TRUE;
+        }
     }
     ExReleaseFastMutex(&DxgkVidMmDestroyBatchListLock);
+    if (KickDeferred)
+        DxgkVidMmKickDeferredDestroyBatches(Adapter);
     return ProcessedCount;
 }
 

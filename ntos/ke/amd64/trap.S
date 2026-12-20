@@ -11,6 +11,7 @@
 #include <trapamd64.inc>
 
 EXTERN KiDispatchException:PROC
+EXTERN KiCallInterruptServiceRoutine:PROC
 EXTERN KeBugCheckWithTf:PROC
 EXTERN KeBugCheckEx:PROC
 EXTERN KiRaiseSecurityCheckFailureHandler:PROC
@@ -1001,8 +1002,7 @@ FUNC KiInterruptDispatch
     call KeAcquireSpinLockAtDpcLevel
 
     mov rcx, rbx
-    mov rdx, [rbx + KINTERRUPT_ServiceContext]
-    call qword ptr [rbx + KINTERRUPT_ServiceRoutine]
+    call KiCallInterruptServiceRoutine
 
     mov rcx, [rbx + KINTERRUPT_ActualLock]
     call KeReleaseSpinLockFromDpcLevel

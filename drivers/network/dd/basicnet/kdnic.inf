@@ -1,0 +1,52 @@
+; PROJECT:     LiberNT Kernel Debug Network Adapter
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; PURPOSE:     Installation file for the adapter that shares the network debugger's adapter
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature  = "$Windows NT$"
+LayoutFile = layout.inf
+Class      = Net
+ClassGUID  = {4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider   = %LiberNT%
+DriverVer  = 06/21/2006,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%LiberNT% = KdNicMfg
+
+[KdNicMfg]
+%KdNic.DeviceDesc% = KdNic_Inst.ndi,ROOT\KDNIC
+
+; NCF_VIRTUAL
+[KdNic_Inst.ndi.NT]
+Characteristics = 0x1
+*IfType = 6
+*MediaType = 0
+*PhysicalMediaType = 14
+AddReg = KdNic_AddReg.NT
+CopyFiles = KdNic_CopyFiles.NT
+
+[KdNic_CopyFiles.NT]
+kdnic.sys
+
+[KdNic_AddReg.NT]
+HKR, Ndi,            Service,    0, "kdnic"
+HKR, Ndi\Interfaces, UpperRange, 0, "ndis5"
+HKR, Ndi\Interfaces, LowerRange, 0, "ethernet"
+
+[KdNic_Inst.ndi.NT.Services]
+AddService = kdnic, 0x00000002, KdNic_Service_Inst
+
+[KdNic_Service_Inst]
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\kdnic.sys
+LoadOrderGroup = NDIS
+
+[Strings]
+LiberNT = "LiberNT Project"
+KdNic.DeviceDesc = "LiberNT Kernel Debug Network Adapter"
