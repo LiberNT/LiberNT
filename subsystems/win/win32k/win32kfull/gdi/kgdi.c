@@ -226,6 +226,26 @@ W32kKGetTextExtent(
     return GreGetTextExtentExW(Dc, String, Count, 0, NULL, NULL, Size, 0);
 }
 
+VOID
+W32kPublishDialogBaseUnits(VOID)
+{
+    PW32K_DC Dc;
+    HDC Handle;
+    LONG Width, Height;
+
+    PAGED_CODE();
+
+    Dc = W32kCreateDc(W32kDcMemory, W32kGetPrimaryPdev(), TRUE, &Handle);
+    if (Dc == NULL)
+        return;
+    W32kDereferenceGdiObject(Dc);
+    Width = W32kGetCharDimensions(Handle, &Height);
+    if (Width > 0 && Width <= MAXUSHORT && Height > 0 && Height <= MAXUSHORT)
+        W32kSetDialogBaseUnits(MAKELONG(Width, Height));
+    if (!W32kDeleteGdiHandle(Handle, W32kGdiTypeMemoryDc))
+        ASSERT(FALSE);
+}
+
 BOOL
 W32kKTextOut(
     _In_ HDC Dc,

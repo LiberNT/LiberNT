@@ -632,7 +632,7 @@ typedef struct _W32K_USER_SYSTEM_INFO
 {
     LONG Metrics[W32K_SYSTEM_METRIC_COUNT];
     ULONG Colors[W32K_SYSTEM_COLOR_COUNT];
-    ULONG Reserved;
+    ULONG DialogBaseUnits;
     ULONG64 ColorBrushes[W32K_SYSTEM_COLOR_COUNT];
     ULONG64 ColorPens[W32K_SYSTEM_COLOR_COUNT];
     ULONG SystemDpi;

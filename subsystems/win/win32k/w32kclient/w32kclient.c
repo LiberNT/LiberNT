@@ -87,6 +87,8 @@ WINAPI
 NtUserCallNoParam(
     ULONG Code)
 {
+    const W32K_USER_SYSTEM_INFO *System;
+
     switch (Code)
     {
     case NtUserCallNoParam_GetDesktopWindow:
@@ -95,8 +97,10 @@ NtUserCallNoParam(
     case NtUserCallNoParam_GetShellWindow:
     case NtUserCallNoParam_GetTaskmanWindow:
         return HandleToUlong(W32kClientDesktopWindow(Code));
-    case NtUserCallNoParam_DisplayModeChanged:
     case NtUserCallNoParam_GetDialogBaseUnits:
+        System = W32kClientSystemInfo();
+        return System != NULL ? *(volatile const ULONG *)&System->DialogBaseUnits : 0;
+    case NtUserCallNoParam_DisplayModeChanged:
     case NtUserCallNoParam_GetLastInputTime:
         /* TODO: read the answer from the session's shared window state once the window manager publishes it */
         return 0;

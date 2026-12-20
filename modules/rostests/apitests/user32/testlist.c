@@ -43,6 +43,7 @@ extern void func_CreateDialog(void);
 extern void func_CreateStructHook(void);
 extern void func_DesktopClassClone(void);
 extern void func_DesktopCloseWindows(void);
+extern void func_DialogBaseUnits(void);
 extern void func_DisplayChangeBroadcast(void);
 extern void func_DisplayChangeDesktops(void);
 extern void func_DisplayChangeMaximized(void);
@@ -339,6 +340,7 @@ const struct test winetest_testlist[] =
     { "CreateStructHook", func_CreateStructHook },
     { "DesktopClassClone", func_DesktopClassClone },
     { "DesktopCloseWindows", func_DesktopCloseWindows },
+    { "DialogBaseUnits", func_DialogBaseUnits },
     { "DisplayChangeBroadcast", func_DisplayChangeBroadcast },
     { "DisplayChangeDesktops", func_DisplayChangeDesktops },
     { "DisplayChangeMaximized", func_DisplayChangeMaximized },

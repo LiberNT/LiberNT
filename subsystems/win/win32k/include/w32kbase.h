@@ -277,6 +277,7 @@ W32KBASEAPI COLORREF NTAPI W32kGetSysColor(_In_ INT Index);
 W32KBASEAPI HBRUSH NTAPI W32kGetSysColorBrush(_In_ INT Index);
 W32KBASEAPI HPEN NTAPI W32kGetSysColorPen(_In_ INT Index);
 W32KBASEAPI VOID NTAPI W32kSetSystemColorObjects(_In_reads_(Count) const HBRUSH *Brushes, _In_reads_(Count) const HPEN *Pens, _In_ ULONG Count);
+W32KBASEAPI VOID NTAPI W32kSetDialogBaseUnits(_In_ ULONG Units);
 W32KBASEAPI VOID NTAPI W32kSetGdiUserPointer(_In_ PVOID Object, _In_opt_ PVOID UserPointer);
 W32KBASEAPI VOID NTAPI W32kSetGdiOwner(_In_ PVOID Object, _In_opt_ HANDLE ProcessId);
 W32KBASEAPI VOID NTAPI W32kRegisterGdiCleanup(_In_ W32K_GDI_TYPE Type, _In_ PW32K_GDI_CLEANUP Cleanup);

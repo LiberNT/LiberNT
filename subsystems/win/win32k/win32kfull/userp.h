@@ -870,6 +870,8 @@ BOOL W32kKGetBitmap(_In_ HBITMAP Handle, _Out_ BITMAP *Info);
 INT W32kKDrawText(_In_ HDC Dc, _In_reads_(Count) PCWSTR String, _In_ INT Count, _Inout_ PRECT Rect, _In_ UINT Flags);
 BOOL W32kKGetTextMetrics(_In_ HDC Dc, _Out_ TEXTMETRICW *Metrics);
 BOOL W32kKGetTextExtent(_In_ HDC Dc, _In_reads_(Count) PCWSTR String, _In_ INT Count, _Out_ PSIZE Size);
+LONG W32kGetCharDimensions(_In_ HDC Dc, _Out_opt_ PLONG Height);
+VOID W32kPublishDialogBaseUnits(VOID);
 BOOL W32kKTextOut(_In_ HDC Dc, _In_ INT X, _In_ INT Y, _In_ UINT Flags, _In_opt_ const RECT *Rect, _In_reads_(Count) PCWSTR String, _In_ UINT Count);
 HFONT W32kKCreateFont(_In_ const LOGFONTW *Logical);
 HFONT W32kKCreateSessionFont(_In_ const LOGFONTW *Logical);

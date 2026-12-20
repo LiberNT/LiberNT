@@ -1791,6 +1791,21 @@ W32kSetSystemColorObjects(
 
 VOID
 NTAPI
+W32kSetDialogBaseUnits(
+    _In_ ULONG Units)
+{
+    PW32K_USER_SYSTEM_INFO System = W32kGetSharedSystemInfo();
+
+    PAGED_CODE();
+    ASSERT(LOWORD(Units) != 0);
+    ASSERT(HIWORD(Units) != 0);
+
+    if (System != NULL)
+        WriteULongRelease(&System->DialogBaseUnits, Units);
+}
+
+VOID
+NTAPI
 W32kGetNonClientMetricsLocked(
     _Out_ PNONCLIENTMETRICSW Metrics,
     _In_ ULONG Dpi)

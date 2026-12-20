@@ -311,6 +311,8 @@ W32kFontEnsureLoaded(VOID)
         State = InterlockedExchange(&W32kFontLoadState, W32K_FONT_LOADED);
         ASSERT(State == W32K_FONT_LOADING);
         KeSetEvent(&W32kFontLoadedEvent, IO_NO_INCREMENT, FALSE);
+        /* FIXME: GetDialogBaseUnits returns 0 until a font call after the font host started has loaded the fonts */
+        W32kPublishDialogBaseUnits();
         return;
     }
     ASSERT(State == W32K_FONT_LOADING || State == W32K_FONT_LOADED);

@@ -382,6 +382,7 @@
 @ stdcall W32kSystemParametersInfo(long long ptr long long)
 @ stdcall W32kReloadSystemParameters(long)
 @ stdcall W32kSetSystemColorObjects(ptr ptr long)
+@ stdcall W32kSetDialogBaseUnits(long)
 @ stdcall W32kToUnicode(ptr long long ptr ptr long)
 @ stdcall W32kVkFromScan(ptr long long)
 @ stdcall W32kGetThreadLayoutName(ptr ptr)

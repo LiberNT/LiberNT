@@ -1454,7 +1454,6 @@ W32kGetMenuFont(
     return Font;
 }
 
-static
 LONG
 W32kGetCharDimensions(
     _In_ HDC Dc,
