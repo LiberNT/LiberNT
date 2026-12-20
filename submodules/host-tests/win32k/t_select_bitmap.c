@@ -97,6 +97,8 @@ VOID FASTCALL ExReleasePushLockExclusiveEx(PULONG_PTR Lock, ULONG Flags)
 VOID W32kFontReleaseDc(PW32K_DC Dc) { (VOID)Dc; }
 KPROCESSOR_MODE NTAPI ExGetPreviousMode(VOID) { return KernelMode; }
 VOID NTAPI W32kSetLastError(ULONG Error) { (VOID)Error; }
+VOID W32kResetDcBounds(PRECT Bounds) { RtlZeroMemory(Bounds, sizeof(*Bounds)); }
+VOID W32kFreeGdiPath(struct _W32K_GDI_PATH *Path) { HOST_CHECK_MSG(Path == NULL, "a DC of this test owns a path"); }
 
 static
 PW32K_BITMAP

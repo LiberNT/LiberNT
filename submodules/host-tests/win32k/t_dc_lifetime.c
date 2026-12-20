@@ -130,6 +130,7 @@ INT NTAPI W32kRgnComplexity(const W32K_RGN *Rgn)
 
 KPROCESSOR_MODE NTAPI ExGetPreviousMode(VOID) { return KernelMode; }
 VOID NTAPI W32kSetLastError(ULONG Error) { (VOID)Error; }
+VOID W32kResetDcBounds(PRECT Bounds) { RtlZeroMemory(Bounds, sizeof(*Bounds)); }
 
 static HDC CreateDisplayDc(VOID)
 {

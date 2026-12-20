@@ -76,6 +76,7 @@ VOID NTAPI W32kLeaveUser(VOID)
 BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 VOID NTAPI W32kSetLastError(ULONG Error) { LastError = Error; }
+VOID W32kResetScrollPainted(PW32K_WINDOW Window) { (VOID)Window; }
 VOID NTAPI W32kSetLastNtError(NTSTATUS Status) { LastError = (ULONG)Status; }
 PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return &Thread1; }
 VOID NTAPI W32kCleanupThreadLocks(PW32K_THREAD W32Thread) __attribute__((weak));

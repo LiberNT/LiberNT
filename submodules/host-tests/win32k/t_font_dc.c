@@ -112,6 +112,7 @@ PW32K_GDI_FONT W32kReferenceFont(HFONT Handle)
 
 KPROCESSOR_MODE NTAPI ExGetPreviousMode(VOID) { return KernelMode; }
 VOID NTAPI W32kSetLastError(ULONG Error) { (VOID)Error; }
+VOID W32kResetDcBounds(PRECT Bounds) { RtlZeroMemory(Bounds, sizeof(*Bounds)); }
 
 static PW32K_DC CreateDisplayDc(HDC *Handle)
 {

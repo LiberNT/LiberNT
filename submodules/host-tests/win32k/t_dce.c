@@ -63,6 +63,7 @@ VOID NTAPI W32kLeaveUser(VOID)
 BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0 && Exclusive; }
 VOID NTAPI W32kSetLastError(ULONG Error) { LastError = Error; }
+BOOLEAN W32kIsUpdateLocked(PW32K_WINDOW Window) { (VOID)Window; return FALSE; }
 PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return &Thread1; }
 PW32K_PDEV W32kGetPrimaryPdev(VOID) { return NULL; }
 PEPROCESS PsGetCurrentProcess(VOID) { return (PEPROCESS)&CurrentProcessObject; }

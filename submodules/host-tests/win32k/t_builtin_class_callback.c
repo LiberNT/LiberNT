@@ -27,6 +27,7 @@ VOID NTAPI W32kLeaveUser(VOID)
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
 VOID NTAPI W32kSetLastError(ULONG Error) { (VOID)Error; }
+VOID W32kLoadSystemCursors(VOID) { }
 VOID NTAPI W32kSetLastNtError(NTSTATUS Status) { (VOID)Status; }
 
 NTSTATUS NTAPI RtlAddAtomToAtomTable(PRTL_ATOM_TABLE AtomTable, PWSTR AtomName, PRTL_ATOM Atom)
