@@ -104,6 +104,7 @@ option(HOST_TEST_EXFAT "Build native exFAT driver tests" ON)
 option(HOST_TEST_BTRFS "Build native Btrfs driver tests" ON)
 option(HOST_TEST_RDBSS "Build native RDBSS library tests" ON)
 option(HOST_TEST_SYSTEMSETTINGS "Build native Settings UI tests" ON)
+option(HOST_TEST_CALC "Build native calculator tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
@@ -153,6 +154,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_APPLEAGX)
     add_subdirectory(appleagx)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_CALC)
+    add_subdirectory(calc)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_NDIS)
