@@ -36,13 +36,55 @@ ULONG NtfsMaxCachedRecords = NTFS_MAX_CACHED_RECORDS;
 static PDRIVER_DISPATCH NtfsFsdDispatchTable[IRP_MJ_MAXIMUM_FUNCTION + 1];
 /* FUNCTIONS ****************************************************************/
 static
+BOOLEAN
+NtfsControlDeviceRefuses(_In_ PIO_STACK_LOCATION IrpSp,
+                         _Out_ PNTSTATUS Status)
+{
+    switch (IrpSp->MajorFunction)
+    {
+        case IRP_MJ_CREATE:
+        case IRP_MJ_CLEANUP:
+        case IRP_MJ_CLOSE:
+        case IRP_MJ_SHUTDOWN:
+        case IRP_MJ_PNP:
+        case IRP_MJ_QUERY_SECURITY:
+        case IRP_MJ_SET_SECURITY:
+            return FALSE;
+        case IRP_MJ_FILE_SYSTEM_CONTROL:
+            if (IrpSp->MinorFunction != IRP_MN_USER_FS_REQUEST)
+                return FALSE;
+            *Status = STATUS_INVALID_DEVICE_REQUEST;
+            return TRUE;
+        case IRP_MJ_DEVICE_CONTROL:
+        case IRP_MJ_LOCK_CONTROL:
+            *Status = STATUS_INVALID_PARAMETER;
+            return TRUE;
+        default:
+            *Status = STATUS_INVALID_DEVICE_REQUEST;
+            return TRUE;
+    }
+}
+
+static
 NTSTATUS
 NTAPI
 NtfsFsdDispatch(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                 _Inout_ PIRP Irp)
 {
-    UCHAR MajorFunction = IoGetCurrentIrpStackLocation(Irp)->MajorFunction;
+    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    UCHAR MajorFunction = IrpSp->MajorFunction;
     NTSTATUS Status;
+
+    ASSERT(MajorFunction <= IRP_MJ_MAXIMUM_FUNCTION);
+    if (VolumeDeviceObject == NtfsDiskFileSystemDeviceObject &&
+        NtfsControlDeviceRefuses(IrpSp, &Status))
+    {
+        ASSERT(!NT_SUCCESS(Status));
+        Irp->IoStatus.Status = Status;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return Status;
+    }
 
     FsRtlEnterFileSystem();
     Status = NtfsFsdDispatchTable[MajorFunction](VolumeDeviceObject, Irp);
@@ -981,7 +1023,11 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         FirstCleanup = TRUE;
 
         if (FileCB->IsVolumeOpen)
+        {
             NtfsCancelShrink(VolCB, IrpSp->FileObject);
+            if (FileCB->DismountedVolume)
+                NtfsCompleteDismount(VolumeDeviceObject);
+        }
 
         if (NotifyUnlock)
         {

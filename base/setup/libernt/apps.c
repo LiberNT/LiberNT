@@ -72,6 +72,35 @@ GetInfString(
 }
 
 static BOOL
+IsInstalledVersion32(_In_ PCWSTR Path, _In_ PCWSTR Value)
+{
+    WCHAR Version[64];
+    DWORD Size = sizeof(Version);
+    PCWSTR p = Version;
+    ULONG Part;
+    BOOL Nonzero = FALSE;
+
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, Path, Value, RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY,
+                     NULL, Version, &Size) != ERROR_SUCCESS)
+        return FALSE;
+
+    for (Part = 0; Part < 4; Part++)
+    {
+        if (Part && *p++ != L'.')
+            return FALSE;
+        if (*p < L'0' || *p > L'9')
+            return FALSE;
+        do
+        {
+            if (*p != L'0')
+                Nonzero = TRUE;
+            p++;
+        } while (*p >= L'0' && *p <= L'9');
+    }
+    return Nonzero && !*p;
+}
+
+static BOOL
 IsOobeAppPresent(
     _In_ HINF hInf,
     _In_ PCWSTR Section)
@@ -124,6 +153,13 @@ IsOobeAppPresent(
                         GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES; ++Index);
         if (Index > SetupGetFieldCount(&Context) && Index > 1)
             return TRUE;
+    }
+
+    if (SetupFindFirstLineW(hInf, Section, L"DetectVersion32", &Context))
+    {
+        return SetupGetStringFieldW(&Context, 1, Path, ARRAYSIZE(Path), NULL) &&
+               SetupGetStringFieldW(&Context, 2, Value, ARRAYSIZE(Value), NULL) &&
+               IsInstalledVersion32(Path, Value);
     }
 
     if (!SetupFindFirstLineW(hInf, Section, L"DetectRegistry", &Context) ||

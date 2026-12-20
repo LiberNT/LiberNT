@@ -24,3 +24,8 @@ host_c_test(NAME explorer.plasma_shadow_teardown SOURCE t_plasma_shadow_teardown
 
 add_executable(systemsettings_network_rows t_network_rows.cpp)
 add_test(NAME systemsettings.network_rows COMMAND systemsettings_network_rows)
+
+add_executable(explorer_tray_icon_alpha t_tray_icon_alpha.c)
+target_include_directories(explorer_tray_icon_alpha PRIVATE ${REACTOS_HOST_SOURCE_ROOT})
+target_compile_options(explorer_tray_icon_alpha PRIVATE -Wall -Wextra -Werror)
+add_test(NAME explorer.tray_icon_alpha COMMAND explorer_tray_icon_alpha)

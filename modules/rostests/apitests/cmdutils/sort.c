@@ -1,0 +1,446 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test the sort command
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "run.h"
+
+#define MESSAGE(x) x "\r\r\n\r\n"
+#define BAD_SWITCH MESSAGE("Invalid switch.")
+#define BAD_LOCALE MESSAGE("Invalid locale.")
+#define BAD_POSITION MESSAGE("Sort position must be greater than zero.")
+#define BAD_RECORD MESSAGE("Record maximum cannot exceed 65535.")
+#define LONG_RECORD MESSAGE("Input record exceeds maximum length.  Specify larger maximum.")
+#define LOW_MEMORY MESSAGE("Warning: the specified memory size is too low and will be adjusted to the minimum.")
+#define INPUT_TWICE MESSAGE("Input file specified two times.")
+#define NOT_FOUND "The system cannot find the file specified.\r\r\n"
+
+typedef struct _SORT_TEST
+{
+    PCWSTR Arguments;
+    PCSTR Input;
+    DWORD Result;
+    PCSTR Output;
+    PCSTR Errors;
+} SORT_TEST;
+
+static CHAR Shown[2][8192];
+
+static PCSTR
+Visible(ULONG Slot, PCSTR Text, DWORD Length)
+{
+    PSTR Target = Shown[Slot];
+    DWORD Index, Used = 0;
+
+    for (Index = 0; Index < Length && Used + 5 < sizeof(Shown[Slot]); ++Index)
+    {
+        UCHAR Character = (UCHAR)Text[Index];
+
+        if (Character == '\r')
+            Used += sprintf(Target + Used, "\\r");
+        else if (Character == '\n')
+            Used += sprintf(Target + Used, "\\n");
+        else if (Character < 0x20 || Character >= 0x7F)
+            Used += sprintf(Target + Used, "\\x%02x", Character);
+        else
+            Target[Used++] = (CHAR)Character;
+    }
+    Target[Used] = 0;
+    return Target;
+}
+
+static VOID
+CheckSort(ULONG Index, const SORT_TEST *Test)
+{
+    DWORD Result = RunTool(L"sort", Test->Arguments, Test->Input);
+
+    ok(Result == Test->Result, "%lu: sort %ls returned %ld\n", Index, Test->Arguments, Result);
+    ok(OutputLength == strlen(Test->Output) && !strcmp(Output, Test->Output), "%lu: sort %ls wrote '%s', expected '%s'\n",
+       Index, Test->Arguments, Visible(0, Output, OutputLength), Visible(1, Test->Output, (DWORD)strlen(Test->Output)));
+    if (!IsEnglish())
+        return;
+    ok(!strcmp(Errors, Test->Errors), "%lu: sort %ls reported '%s', expected '%s'\n",
+       Index, Test->Arguments, Visible(0, Errors, (DWORD)strlen(Errors)), Visible(1, Test->Errors, (DWORD)strlen(Test->Errors)));
+}
+
+static VOID
+WriteBytes(PCWSTR Name, const VOID *Bytes, DWORD Size)
+{
+    DWORD Written = 0;
+    HANDLE File;
+
+    File = CreateFileW(Name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "cannot create '%ls': %lu\n", Name, GetLastError());
+    ok(WriteFile(File, Bytes, Size, &Written, NULL) && Written == Size, "cannot write '%ls': %lu\n", Name, GetLastError());
+    CloseHandle(File);
+}
+
+static DWORD
+ReadBytes(PCWSTR Name, PSTR Bytes, DWORD Size)
+{
+    DWORD Read = 0;
+    HANDLE File;
+
+    Bytes[0] = 0;
+    File = CreateFileW(Name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return MAXDWORD;
+    if (!ReadFile(File, Bytes, Size - 1, &Read, NULL))
+        Read = 0;
+    Bytes[Read] = 0;
+    CloseHandle(File);
+    return Read;
+}
+
+static VOID
+TestHelp(VOID)
+{
+    DWORD Result;
+
+    Result = RunTool(L"sort", L"/?", NULL);
+    ok(Result == 0, "/? returned %lu\n", Result);
+    ok(OutputLength > 0, "/? wrote nothing\n");
+    ok(!strcmp(Errors, ""), "/? reported '%s'\n", Visible(0, Errors, (DWORD)strlen(Errors)));
+
+    Result = RunTool(L"sort", L"/? /X", NULL);
+    ok(Result == 0, "/? /X returned %lu\n", Result);
+    ok(OutputLength > 0, "/? /X wrote nothing\n");
+}
+
+static VOID
+TestRecordLimits(VOID)
+{
+    static const struct
+    {
+        PCWSTR Arguments;
+        DWORD Length;
+        PCSTR End;
+        BOOL Accepted;
+    } Cases[] =
+    {
+        { L"long.txt", 4094, "\r\n", TRUE },
+        { L"long.txt", 4095, "\r\n", FALSE },
+        { L"long.txt", 4095, "\n", TRUE },
+        { L"long.txt", 4096, "\n", FALSE },
+        { L"long.txt", 4095, "", TRUE },
+        { L"long.txt", 4096, "", FALSE },
+        { L"/REC 5 long.txt", 126, "\r\n", TRUE },
+        { L"/REC 5 long.txt", 127, "\r\n", FALSE },
+        { L"/REC 0 long.txt", 126, "\r\n", TRUE },
+        { L"/REC 0 long.txt", 127, "\r\n", FALSE },
+        { L"/REC -1 long.txt", 126, "\r\n", TRUE },
+        { L"/REC -1 long.txt", 127, "\r\n", FALSE },
+        { L"/REC abc long.txt", 4094, "\r\n", FALSE },
+        { L"/REC 128 long.txt", 126, "\r\n", TRUE },
+        { L"/REC 128 long.txt", 127, "\r\n", FALSE },
+        { L"/REC 129 long.txt", 127, "\r\n", TRUE },
+        { L"/REC 300 long.txt", 298, "\r\n", TRUE },
+        { L"/REC 300 long.txt", 299, "\r\n", FALSE },
+        { L"/REC 65535 long.txt", 4095, "\r\n", TRUE },
+        { L"/REC 5000 long.txt", 4097, "\r\n", TRUE },
+    };
+    static CHAR Line[5000];
+    ULONG Index;
+    DWORD Result;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        memset(Line, 'x', Cases[Index].Length);
+        strcpy(Line + Cases[Index].Length, Cases[Index].End);
+        WriteBytes(L"long.txt", Line, Cases[Index].Length + (DWORD)strlen(Cases[Index].End));
+        Result = RunTool(L"sort", Cases[Index].Arguments, NULL);
+        if (Cases[Index].Accepted)
+        {
+            ok(Result == 0, "record %lu: returned %lu\n", Index, Result);
+            ok(OutputLength == Cases[Index].Length + 2 && Output[Cases[Index].Length] == '\r' && !strncmp(Output, Line, Cases[Index].Length),
+               "record %lu: wrote %lu bytes\n", Index, OutputLength);
+            ok(!strcmp(Errors, ""), "record %lu: reported '%s'\n", Index, Visible(0, Errors, (DWORD)strlen(Errors)));
+        }
+        else
+        {
+            ok(Result == 1, "record %lu: returned %lu\n", Index, Result);
+            ok(OutputLength == 0, "record %lu: wrote %lu bytes\n", Index, OutputLength);
+            if (IsEnglish())
+                ok(!strcmp(Errors, LONG_RECORD), "record %lu: reported '%s'\n", Index, Visible(0, Errors, (DWORD)strlen(Errors)));
+        }
+    }
+}
+
+static VOID
+TestOutputFile(VOID)
+{
+    CHAR Bytes[256];
+    DWORD Result;
+
+    Result = RunTool(L"sort", L"/O out.txt in.txt", NULL);
+    ok(Result == 0, "/O returned %lu\n", Result);
+    ok(OutputLength == 0, "/O wrote '%s'\n", Visible(0, Output, OutputLength));
+    ok(ReadBytes(L"out.txt", Bytes, sizeof(Bytes)) != MAXDWORD, "out.txt is missing\n");
+    ok(!strcmp(Bytes, "apple\r\nbanana\r\ncherry\r\n"), "out.txt holds '%s'\n", Visible(0, Bytes, (DWORD)strlen(Bytes)));
+
+    WriteBytes(L"out.txt", "old contents that are longer than the sorted text\r\n", 51);
+    Result = RunTool(L"sort", L"/R /OUTPUT out.txt", "b\r\na\r\n");
+    ok(Result == 0, "/OUTPUT returned %lu\n", Result);
+    ReadBytes(L"out.txt", Bytes, sizeof(Bytes));
+    ok(!strcmp(Bytes, "b\r\na\r\n"), "out.txt holds '%s'\n", Visible(0, Bytes, (DWORD)strlen(Bytes)));
+
+    Result = RunTool(L"sort", L"/OU o1.txt", "b\r\na\r\n");
+    ok(Result == 0 && OutputLength == 0, "/OU returned %lu and wrote %lu bytes\n", Result, OutputLength);
+    ReadBytes(L"o1.txt", Bytes, sizeof(Bytes));
+    ok(!strcmp(Bytes, "a\r\nb\r\n"), "o1.txt holds '%s'\n", Visible(0, Bytes, (DWORD)strlen(Bytes)));
+
+    Result = RunTool(L"sort", L"/OUTP o2.txt", "b\r\na\r\n");
+    ok(Result == 0 && OutputLength == 0, "/OUTP returned %lu and wrote %lu bytes\n", Result, OutputLength);
+    ReadBytes(L"o2.txt", Bytes, sizeof(Bytes));
+    ok(!strcmp(Bytes, "a\r\nb\r\n"), "o2.txt holds '%s'\n", Visible(0, Bytes, (DWORD)strlen(Bytes)));
+
+    WriteBytes(L"same.txt", "b\r\na\r\n", 6);
+    Result = RunTool(L"sort", L"/O same.txt same.txt", NULL);
+    ReadBytes(L"same.txt", Bytes, sizeof(Bytes));
+    ok(Result == 0, "/O same.txt same.txt returned %lu\n", Result);
+    ok(!strcmp(Bytes, "a\r\nb\r\n"), "same.txt holds '%s'\n", Visible(0, Bytes, (DWORD)strlen(Bytes)));
+}
+
+static VOID
+TestReadFailure(VOID)
+{
+    SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
+    HANDLE In, Write;
+    CHAR Bytes[64];
+    DWORD Result, Written;
+
+    WriteBytes(L"keep.txt", "keep", 4);
+    In = CreateFileW(L"writeonly.txt", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &Security, CREATE_ALWAYS,
+                     FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(In != INVALID_HANDLE_VALUE, "cannot create writeonly.txt: %lu\n", GetLastError());
+    if (In == INVALID_HANDLE_VALUE)
+        return;
+    Result = RunToolWithStdin(L"sort", L"/O keep.txt", In);
+    ok(Result == 1, "a failed read with /O returned %lu\n", Result);
+    ok(OutputLength == 0, "a failed read with /O wrote '%s'\n", Visible(0, Output, OutputLength));
+    ok(!IsEnglish() || !strcmp(Errors, "<input file>\r\r\nAccess is denied.\r\r\n"), "a failed read with /O reported '%s'\n", Visible(0, Errors, (DWORD)strlen(Errors)));
+    ok(ReadBytes(L"keep.txt", Bytes, sizeof(Bytes)) != MAXDWORD && !strcmp(Bytes, "keep"), "keep.txt holds '%s'\n",
+       Visible(0, Bytes, (DWORD)strlen(Bytes)));
+
+    Result = RunToolWithStdin(L"sort", L"", In);
+    ok(Result == 1, "a failed read returned %lu\n", Result);
+    ok(OutputLength == 0, "a failed read wrote '%s'\n", Visible(0, Output, OutputLength));
+    ok(!IsEnglish() || !strcmp(Errors, "<input file>\r\r\nAccess is denied.\r\r\n"), "a failed read reported '%s'\n", Visible(0, Errors, (DWORD)strlen(Errors)));
+    CloseHandle(In);
+
+    ok(CreatePipe(&In, &Write, &Security, 0), "CreatePipe failed with %lu\n", GetLastError());
+    ok(WriteFile(Write, "b\r\na\r\n", 6, &Written, NULL) && Written == 6, "cannot write the pipe: %lu\n", GetLastError());
+    CloseHandle(Write);
+    Result = RunToolWithStdin(L"sort", L"/O piped.txt", In);
+    CloseHandle(In);
+    ok(Result == 0, "a closed pipe returned %lu\n", Result);
+    ok(!strcmp(Errors, ""), "a closed pipe reported '%s'\n", Visible(0, Errors, (DWORD)strlen(Errors)));
+    ok(ReadBytes(L"piped.txt", Bytes, sizeof(Bytes)) != MAXDWORD && !strcmp(Bytes, "a\r\nb\r\n"), "piped.txt holds '%s'\n",
+       Visible(0, Bytes, (DWORD)strlen(Bytes)));
+
+}
+
+static VOID
+CheckBytes(PCWSTR Arguments, PCSTR Input, const VOID *Expected, DWORD Length)
+{
+    DWORD Result = RunTool(L"sort", Arguments, Input);
+
+    ok(Result == 0, "sort %ls returned %lu\n", Arguments, Result);
+    ok(OutputLength == Length && !memcmp(Output, Expected, Length), "sort %ls wrote %lu bytes '%s'\n",
+       Arguments, OutputLength, Visible(0, Output, OutputLength));
+}
+
+static VOID
+TestUnicode(VOID)
+{
+    static const BYTE Unicode[] = { 0xFF, 0xFE, 'b', 0, '\r', 0, '\n', 0, 0xE9, 0, '\r', 0, '\n', 0, 'a', 0, '\r', 0, '\n', 0 };
+    static const BYTE Sorted[] = { 'a', 0, '\r', 0, '\n', 0, 'b', 0, '\r', 0, '\n', 0, 0xE9, 0, '\r', 0, '\n', 0 };
+    static const BYTE Repeated[] = { 'a', 0, '\r', 0, '\n', 0, 'b', 0, '\r', 0, '\n', 0, 'b', 0, '\r', 0, '\n', 0 };
+    static const BYTE Accented[] = { 'b', 0, '\r', 0, '\n', 0, 0xE9, 0, '\r', 0, '\n', 0 };
+    CHAR Bytes[256];
+    DWORD Length;
+
+    WriteBytes(L"unicode.txt", Unicode, sizeof(Unicode));
+    CheckBytes(L"unicode.txt", NULL, "a\r\nb\r\n\x82\r\n", 9);
+    CheckBytes(L"/U unicode.txt", NULL, Sorted, sizeof(Sorted));
+    CheckBytes(L"/U", "b\r\na\r\nb\r\n", Repeated, sizeof(Repeated));
+    CheckBytes(L"/UN", "b\r\na\r\nb\r\n", Repeated, sizeof(Repeated));
+    CheckBytes(L"/UNI", "b\r\na\r\nb\r\n", Repeated, sizeof(Repeated));
+    CheckBytes(L"/U", "b\r\n\x82\r\n", Accented, sizeof(Accented));
+
+    CheckBytes(L"/U /O u.txt", "b\r\na\r\n", "", 0);
+    Length = ReadBytes(L"u.txt", Bytes, sizeof(Bytes));
+    ok(Length == 12 && !memcmp(Bytes, Repeated, 12), "u.txt holds %lu bytes '%s'\n", Length,
+       Visible(0, Bytes, Length == MAXDWORD ? 0 : Length));
+}
+
+START_TEST(sort)
+{
+    static const SORT_TEST Tests[] =
+    {
+        { L"in.txt", NULL, 0, "apple\r\nbanana\r\ncherry\r\n", "" },
+        { L"\"in.txt\"", NULL, 0, "apple\r\nbanana\r\ncherry\r\n", "" },
+        { L"", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"", "b\na\n", 0, "??\r\n", "" },
+        { L"", "b\nab\n", 0, "ab\r\nb\r\n", "" },
+        { L"", "bb\naa\n", 0, "aa\r\nbb\r\n", "" },
+        { L"", "b\r\na", 0, "a\r\nb\r\n", "" },
+        { L"", "abcd", 0, "abcd\r\n", "" },
+        { L"", "b\ra\r\n", 0, "b\ra\r\n", "" },
+        { L"", "b\r\r\na\r\n", 0, "a\r\nb\r\r\n", "" },
+        { L"", "", 0, "", "" },
+        { L"", "\r\n", 0, "\r\n", "" },
+        { L"", "\r\n\r\n", 0, "\r\n\r\n", "" },
+        { L"", "b\r\n\r\na\r\n", 0, "\r\na\r\nb\r\n", "" },
+        { L"", "Banana\r\napple\r\nCherry\r\napple\r\n", 0, "apple\r\napple\r\nBanana\r\nCherry\r\n", "" },
+        { L"", "Ab\r\naB\r\nAB\r\nab\r\n", 0, "AB\r\naB\r\nAb\r\nab\r\n", "" },
+        { L"", "ab\r\nAB\r\nAb\r\naB\r\n", 0, "Ab\r\nAB\r\nab\r\naB\r\n", "" },
+        { L"", "Ab\r\naB\r\n", 0, "Ab\r\naB\r\n", "" },
+        { L"", "aB\r\nAb\r\n", 0, "aB\r\nAb\r\n", "" },
+        { L"", "c\r\nB\r\nb\r\na\r\nC\r\nA\r\n", 0, "a\r\nA\r\nb\r\nB\r\nc\r\nC\r\n", "" },
+        { L"/R", "Ab\r\naB\r\nAB\r\nab\r\n", 0, "AB\r\naB\r\nAb\r\nab\r\n", "" },
+        { L"", "10\r\n9\r\n1\r\n", 0, "1\r\n10\r\n9\r\n", "" },
+        { L"", "a\tb \r\na\r\n", 0, "a\r\na\tb \r\n", "" },
+        { L"", "b \r\nb\r\nb  \r\n", 0, "b\r\nb \r\nb  \r\n", "" },
+        { L"", "\tb\r\na\r\n b\r\n", 0, " b\r\n\tb\r\na\r\n", "" },
+        { L"", "co-op\r\ncoop\r\ncop\r\n", 0, "co-op\r\ncoop\r\ncop\r\n", "" },
+        { L"", "_\r\nb\r\nA\r\n1\r\n-\r\n", 0, "-\r\n_\r\n1\r\nA\r\nb\r\n", "" },
+        { L"", "f\r\n\xe9\r\ne\r\n", 0, "e\r\nf\r\n\xe9\r\n", "" },
+        { L"", "\x82\r\ne\r\nf\r\nE\r\n", 0, "e\r\nE\r\n\x82\r\nf\r\n", "" },
+        { L"", "a\x01" "b\r\na\r\n", 0, "a\r\na\x01" "b\r\n", "" },
+        { L"", "\xef\xbb\xbf" "b\r\na\r\n", 0, "\xef\xbb\xbf" "b\r\na\r\n", "" },
+        { L"", "b\r\n\x1a\r\na\r\n", 0, "b\r\n", "" },
+        { L"", "z\r\n\x1a", 0, "z\r\n", "" },
+        { L"", "\x1a", 0, "", "" },
+        { L"", "b\r\n\x1a" "a\r\n", 0, "b\r\n", "" },
+        { L"", "b\x1a\r\na\r\n", 0, "b\r\n", "" },
+        { L"/L C", "co-op\r\ncoop\r\ncop\r\n", 0, "co-op\r\ncoop\r\ncop\r\n", "" },
+        { L"/L C", "_\r\nb\r\nA\r\n", 0, "_\r\nA\r\nb\r\n", "" },
+        { L"/L C", "\x82\r\ne\r\nf\r\n", 0, "e\r\nf\r\n\x82\r\n", "" },
+        { L"/LOCALE C", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/LO C", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/LOC C", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/L C /L C", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/l c", "b\r\na\r\n", 1, "", BAD_LOCALE },
+        { L"/L xx", "b\r\na\r\n", 1, "", BAD_LOCALE },
+        { L"/L", "b\r\na\r\n", 1, "", BAD_SWITCH },
+        { L"/LOCALEX C", "b\r\na\r\n", 1, "", BAD_SWITCH },
+        { L"/R", "a\r\nc\r\nb\r\n", 0, "c\r\nb\r\na\r\n", "" },
+        { L"/r in.txt", NULL, 0, "cherry\r\nbanana\r\napple\r\n", "" },
+        { L"/RE", "a\r\nb\r\n", 0, "b\r\na\r\n", "" },
+        { L"/REV", "a\r\nb\r\n", 0, "b\r\na\r\n", "" },
+        { L"/REVE", "a\r\nb\r\n", 0, "b\r\na\r\n", "" },
+        { L"/REVERS", "a\r\nb\r\n", 0, "b\r\na\r\n", "" },
+        { L"/REVERSE", "a\r\nb\r\n", 0, "b\r\na\r\n", "" },
+        { L"/R /R", "a\r\nb\r\n", 0, "b\r\na\r\n", "" },
+        { L"/REVERSEX", "a\r\nb\r\n", 1, "", BAD_SWITCH },
+        { L"/Rx", "a\r\nb\r\n", 1, "", BAD_SWITCH },
+        { L"-r", "a\r\nb\r\n", 1, "", "-r" NOT_FOUND },
+        { L"/+2", "xb\r\nya\r\nz\r\n", 0, "z\r\nya\r\nxb\r\n", "" },
+        { L"/+2 /R", "xb\r\nya\r\nz\r\n", 0, "xb\r\nya\r\nz\r\n", "" },
+        { L"/+10", "b\r\nc\r\na\r\n", 0, "a\r\nb\r\nc\r\n", "" },
+        { L"/+3", "zz\r\nab\r\nxyz\r\nm\r\n", 0, "ab\r\nm\r\nzz\r\nxyz\r\n", "" },
+        { L"/+3", "xxb\r\nyya\r\nzz\r\n", 0, "zz\r\nyya\r\nxxb\r\n", "" },
+        { L"/+2", "ab\r\nb\r\naa\r\n", 0, "b\r\naa\r\nab\r\n", "" },
+        { L"/+2", "B\r\na\r\n", 0, "a\r\nB\r\n", "" },
+        { L"/+2 /R", "a\r\nb\r\nxa\r\nxb\r\n", 0, "xb\r\nxa\r\nb\r\na\r\n", "" },
+        { L"/+2", "ya\r\nxa\r\n", 0, "xa\r\nya\r\n", "" },
+        { L"/+2", "yA\r\nxa\r\n", 0, "xa\r\nyA\r\n", "" },
+        { L"/+2", "\r\nb\r\nxa\r\n", 0, "\r\nb\r\nxa\r\n", "" },
+        { L"/+2x", "xb\r\nya\r\n", 0, "ya\r\nxb\r\n", "" },
+        { L"/+1 /+2", "xb\r\nya\r\n", 0, "ya\r\nxb\r\n", "" },
+        { L"/+2 /+1", "ya\r\nxb\r\n", 0, "xb\r\nya\r\n", "" },
+        { L"/+0", "b\r\na\r\n", 1, "", BAD_POSITION },
+        { L"/+", "b\r\na\r\n", 1, "", BAD_POSITION },
+        { L"/+x", "b\r\na\r\n", 1, "", BAD_POSITION },
+        { L"/+-1", "b\r\na\r\n", 1, "", BAD_POSITION },
+        { L"/+ 2", "xb\r\nya\r\n", 1, "", BAD_POSITION },
+        { L"/RECORD_MAXIMUM 20", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/RECORD_MAX 300", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/RECORD_MA 300", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/RECORD_M 300", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/RECORD_ 300", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/RECORD 300", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/RECO 300", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/RECORD", "b\r\na\r\n", 1, "", BAD_SWITCH },
+        { L"/RECORD_MAXIMUMX 300", "b\r\na\r\n", 1, "", BAD_SWITCH },
+        { L"/REC:10", "b\r\na\r\n", 1, "", BAD_SWITCH },
+        { L"/REC5", "a\r\nb\r\n", 1, "", BAD_SWITCH },
+        { L"/REC", "b\r\na\r\n", 1, "", BAD_SWITCH },
+        { L"/REC 70000", "b\r\na\r\n", 1, "", BAD_RECORD },
+        { L"/REC 65536", "b\r\na\r\n", 1, "", BAD_RECORD },
+        { L"/REC 65535", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/REC 0", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/REC -1", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/REC abc", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/REC 10x", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/REC 5", "0123456789\r\n", 0, "0123456789\r\n", "" },
+        { L"/M 100", "b\r\na\r\n", 0, "a\r\nb\r\n", LOW_MEMORY },
+        { L"/M 159", "b\r\na\r\n", 0, "a\r\nb\r\n", LOW_MEMORY },
+        { L"/M 160", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/M 0", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/M abc", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/MEMORY 1000", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/ME 1000", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/MEM 1000", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/MEMO 1000", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/MEMORYX 1000", "b\r\na\r\n", 1, "", BAD_SWITCH },
+        { L"/M", "b\r\na\r\n", 1, "", BAD_SWITCH },
+        { L"/T .", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/TE .", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/TEMP .", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/TEMPORARY .", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/T missingdir", "b\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/TEMPX .", "b\r\na\r\n", 1, "", BAD_SWITCH },
+        { L"/T", "b\r\na\r\n", 1, "", BAD_SWITCH },
+        { L"/O", "b\r\na\r\n", 1, "", BAD_SWITCH },
+        { L"/O out2.txt /O out3.txt", "b\r\na\r\n", 1, "", BAD_SWITCH },
+        { L"/OUTPUTX o3.txt", "b\r\na\r\n", 1, "", BAD_SWITCH },
+        { L"/O missingdir\\out.txt", "b\r\na\r\n", 1, "", "missingdir\\out.txtThe system cannot find the path specified.\r\r\n" },
+        { L"/UNIQUE", "b\r\na\r\nb\r\nB\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/UNIQ", "b\r\na\r\nb\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/UNIQUE", "B\r\nb\r\na\r\n", 0, "a\r\nB\r\n", "" },
+        { L"/UNIQUE", "b\r\nB\r\na\r\n", 0, "a\r\nb\r\n", "" },
+        { L"/UNIQUE /C", "b\r\nB\r\nb\r\n", 0, "b\r\nB\r\n", "" },
+        { L"/UNIQUE /R", "a\r\nb\r\na\r\n", 0, "b\r\na\r\n", "" },
+        { L"/UNIQUE /+2", "xa\r\nya\r\nzb\r\n", 0, "xa\r\nya\r\nzb\r\n", "" },
+        { L"/UNIQUE", "a\r\n\r\n\r\nb\r\n", 0, "\r\na\r\nb\r\n", "" },
+        { L"/UNIQUEX", "b\r\na\r\nb\r\n", 1, "", BAD_SWITCH },
+        { L"/UNICODE", "b\r\na\r\nb\r\n", 1, "", BAD_SWITCH },
+        { L"/C", "b\r\nB\r\na\r\nA\r\n", 0, "a\r\nA\r\nb\r\nB\r\n", "" },
+        { L"/CA", "b\r\nB\r\na\r\nA\r\n", 0, "a\r\nA\r\nb\r\nB\r\n", "" },
+        { L"/CASE", "b\r\nB\r\na\r\nA\r\n", 0, "a\r\nA\r\nb\r\nB\r\n", "" },
+        { L"/CASE_SENSITIVE", "b\r\nB\r\na\r\nA\r\n", 0, "a\r\nA\r\nb\r\nB\r\n", "" },
+        { L"/CASE_SENSITIVEX", "b\r\nB\r\na\r\nA\r\n", 1, "", BAD_SWITCH },
+        { L"/CS", "b\r\nB\r\na\r\nA\r\n", 1, "", BAD_SWITCH },
+        { L"/C /L C", "b\r\nB\r\na\r\n_\r\n", 0, "B\r\n_\r\na\r\nb\r\n", "" },
+        { L"/", "a\r\nb\r\n", 0, "a\r\nb\r\n", "" },
+        { L"//R", "a\r\nb\r\n", 1, "", BAD_SWITCH },
+        { L"/X", "b\r\na\r\n", 1, "", BAD_SWITCH },
+        { L"/X /?", "", 1, "", BAD_SWITCH },
+        { L"in.txt in.txt", NULL, 1, "", INPUT_TWICE },
+        { L"missing.txt", NULL, 1, "", "missing.txt" NOT_FOUND },
+        { L"folder", NULL, 1, "", "folderAccess is denied.\r\r\n" },
+    };
+    WCHAR Folder[MAX_PATH];
+    ULONG Index;
+
+    if (!CreateTestFolder(Folder))
+        return;
+    CreateTestFile(Folder, L"in.txt", "banana\r\napple\r\ncherry\r\n");
+    CreateTestFile(Folder, L"folder", NULL);
+    EnterTestFolder(Folder);
+
+    for (Index = 0; Index < ARRAYSIZE(Tests); ++Index)
+        CheckSort(Index, &Tests[Index]);
+    TestHelp();
+    TestRecordLimits();
+    TestOutputFile();
+    TestReadFailure();
+    TestUnicode();
+
+    LeaveTestFolder();
+    DeleteTestFolder(Folder);
+}

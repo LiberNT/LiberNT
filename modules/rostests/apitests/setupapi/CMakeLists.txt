@@ -39,6 +39,7 @@ list(APPEND SOURCE
     InboxClasses.c
     InboxAudioIncludes.c
     InboxDriverDate.c
+    InboxIdeControllers.c
     InboxNetworkAdapters.c
     InstallCatalog.c
     InterruptAffinityPolicy.c

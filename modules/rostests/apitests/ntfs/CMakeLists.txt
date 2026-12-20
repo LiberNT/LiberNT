@@ -11,12 +11,15 @@ list(APPEND SOURCE
     DeleteAfterChange.c
     AppendWrite.c
     ColdDirectory.c
+    ControlDevice.c
     OverwriteFlush.c
     SparseWriteGrowth.c
+    SparseVolumeFlag.c
     WriteTime.c
     DirectoryTime.c
     ArchiveAttribute.c
     ShortName.c
+    StreamAfterChange.c
     testlist.c)
 
 add_executable(ntfs_apitest ${SOURCE})
