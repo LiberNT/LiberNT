@@ -3,6 +3,7 @@ list(APPEND SOURCE
     attrib.c
     choice.c
     comp.c
+    find.c
     forfiles.c
     reg.c
     robocopy.c

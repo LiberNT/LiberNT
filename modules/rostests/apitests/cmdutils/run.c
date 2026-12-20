@@ -20,7 +20,7 @@ IsEnglish(VOID)
 }
 
 static HANDLE
-CreateStream(PCSTR Text)
+CreateStreamBytes(const VOID *Data, DWORD Size)
 {
     SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
     WCHAR Temp[MAX_PATH], Path[MAX_PATH];
@@ -31,12 +31,18 @@ CreateStream(PCSTR Text)
         return INVALID_HANDLE_VALUE;
     File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                        &Security, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    if (File != INVALID_HANDLE_VALUE && Text)
+    if (File != INVALID_HANDLE_VALUE && Data)
     {
-        WriteFile(File, Text, (DWORD)strlen(Text), &Written, NULL);
+        WriteFile(File, Data, Size, &Written, NULL);
         SetFilePointer(File, 0, NULL, FILE_BEGIN);
     }
     return File;
+}
+
+static HANDLE
+CreateStream(PCSTR Text)
+{
+    return CreateStreamBytes(Text, Text ? (DWORD)strlen(Text) : 0);
 }
 
 static DWORD
@@ -283,49 +289,14 @@ LeaveTestFolder(VOID)
 #define TOOL_BOUND_MS 4000
 
 /* Capture the direct child's output without waiting for descendants to close inherited writers. */
-BOOL
-RunToolBounded(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, BOOL InputPipe, PDWORD Result)
+static BOOL
+RunToolBoundedOn(PCWSTR Tool, PCWSTR Arguments, HANDLE In, PDWORD Result)
 {
     SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
     PROCESS_INFORMATION Process;
-    HANDLE In, Feed, Read, Write, Error;
-    DWORD Wait, Length, Available, Written;
-    BOOL Started, Sent, Success = FALSE;
-
-    *Result = MAXDWORD;
-    Output[0] = 0;
-    Errors[0] = 0;
-    OutputLength = 0;
-    if (InputPipe)
-    {
-        size_t Size = Input ? strlen(Input) : 0;
-
-        /* Only the tested REG prompt replies may be queued before the reader starts. */
-        if (Size > sizeof("x\r\ny\r\n") - 1)
-        {
-            ok(FALSE, "Pipe input exceeds the longest REG prompt reply\n");
-            return FALSE;
-        }
-        if (!CreatePipe(&In, &Feed, &Security, 0))
-            return FALSE;
-        Sent = !Size || (WriteFile(Feed, Input, (DWORD)Size, &Written, NULL) && Written == Size);
-        ok(Sent, "Cannot write input for %ls %ls: %lu\n", Tool, Arguments, GetLastError());
-        CloseHandle(Feed);
-        if (!Sent)
-        {
-            CloseHandle(In);
-            return FALSE;
-        }
-    }
-    else
-    {
-        In = CreateStream(Input);
-        if (In == INVALID_HANDLE_VALUE)
-        {
-            ok(0, "Cannot create the input of %ls: %lu\n", Tool, GetLastError());
-            return FALSE;
-        }
-    }
+    HANDLE Read, Write, Error;
+    DWORD Wait, Length, Available;
+    BOOL Started, Success = FALSE;
 
     Error = CreateStream(NULL);
     if (Error == INVALID_HANDLE_VALUE)
@@ -380,4 +351,68 @@ RunToolBounded(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, BOOL InputPipe, PDWOR
     if (Error != INVALID_HANDLE_VALUE)
         CloseHandle(Error);
     return Success;
+}
+
+BOOL
+RunToolBounded(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, BOOL InputPipe, PDWORD Result)
+{
+    SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
+    HANDLE In, Feed;
+    DWORD Written;
+    BOOL Sent;
+
+    *Result = MAXDWORD;
+    Output[0] = 0;
+    Errors[0] = 0;
+    OutputLength = 0;
+    if (InputPipe)
+    {
+        size_t Size = Input ? strlen(Input) : 0;
+
+        /* Only the tested REG prompt replies may be queued before the reader starts. */
+        if (Size > sizeof("x\r\ny\r\n") - 1)
+        {
+            ok(FALSE, "Pipe input exceeds the longest REG prompt reply\n");
+            return FALSE;
+        }
+        if (!CreatePipe(&In, &Feed, &Security, 0))
+            return FALSE;
+        Sent = !Size || (WriteFile(Feed, Input, (DWORD)Size, &Written, NULL) && Written == Size);
+        ok(Sent, "Cannot write input for %ls %ls: %lu\n", Tool, Arguments, GetLastError());
+        CloseHandle(Feed);
+        if (!Sent)
+        {
+            CloseHandle(In);
+            return FALSE;
+        }
+    }
+    else
+    {
+        In = CreateStream(Input);
+        if (In == INVALID_HANDLE_VALUE)
+        {
+            ok(0, "Cannot create the input of %ls: %lu\n", Tool, GetLastError());
+            return FALSE;
+        }
+    }
+
+    return RunToolBoundedOn(Tool, Arguments, In, Result);
+}
+
+BOOL
+RunToolBoundedBytes(PCWSTR Tool, PCWSTR Arguments, const VOID *Input, DWORD Size, PDWORD Result)
+{
+    HANDLE In;
+
+    *Result = MAXDWORD;
+    Output[0] = 0;
+    Errors[0] = 0;
+    OutputLength = 0;
+    In = CreateStreamBytes(Input, Size);
+    if (In == INVALID_HANDLE_VALUE)
+    {
+        ok(0, "Cannot create the input of %ls: %lu\n", Tool, GetLastError());
+        return FALSE;
+    }
+    return RunToolBoundedOn(Tool, Arguments, In, Result);
 }
