@@ -27,6 +27,7 @@ static const COLORREF LEAF_DARK  = RGB(0x6C, 0xCB, 0x5F);
 void Action_EndTask(HWND owner, ProcRow* p, BOOL confirm)
 {
     if (!p || p->pid <= 4) return;
+    const ProcTarget target(*p);
 
     if ((p->flags & PF_CRITICAL) || p->category == CAT_WINDOWS)
     {
@@ -52,7 +53,7 @@ void Action_EndTask(HWND owner, ProcRow* p, BOOL confirm)
             return;
     }
 
-    if (!Data::KillProcess(p->pid, FALSE))
+    if (target.Resolve() && !Data::KillProcess(target.pid, FALSE))
     {
         ConfirmOpts o = { L"Unable to terminate process",
                           L"The operation could not be completed.\nAccess is denied.",
@@ -64,6 +65,7 @@ void Action_EndTask(HWND owner, ProcRow* p, BOOL confirm)
 void Action_ToggleEfficiency(HWND owner, ProcRow* p)
 {
     if (!p || p->pid <= 4) return;
+    const ProcTarget target(*p);
 
     BOOL on = Data::IsEfficiency(*p);
     if (!on && !g_app.st.noEffPrompt)
@@ -85,7 +87,8 @@ void Action_ToggleEfficiency(HWND owner, ProcRow* p)
         }
         if (!go) return;
     }
-    Data::SetEfficiency(p->pid, !on);
+    if (!target.Resolve()) return;
+    Data::SetEfficiency(target.pid, !on);
     Frame_UpdateCommandStates();
 }
 
@@ -675,7 +678,10 @@ struct ProcessesPage : Page, ITreeListOwner
             { 6, L"Properties", (p->x && p->x->path[0]) ? 0u : MIF_DISABLED, NULL, 0 },
         };
 
+        const ProcTarget target(*p);
         UINT cmd = Menu_Show(hwnd, scr, items, _countof(items));
+        p = target.Resolve();
+        if (!p) return;
         switch (cmd)
         {
         case 1: Action_EndTask(hwnd, p, FALSE); break;

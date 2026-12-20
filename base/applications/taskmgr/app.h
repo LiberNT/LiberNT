@@ -1014,6 +1014,20 @@ void Frame_SwitchToServices(void);
 void DetailsPage_SelectPid(ULONG pid);  /* implemented by details page */
 
 /* shared process actions with Win11 UX (confirm dialogs etc.) */
+struct ProcTarget
+{
+    ULONG pid;
+    LONGLONG createTime;
+
+    explicit ProcTarget(const ProcRow& p) : pid(p.pid), createTime(p.createTime) {}
+
+    ProcRow* Resolve() const
+    {
+        ProcRow* p = Data::FindProc(pid);
+        return p && p->createTime == createTime ? p : NULL;
+    }
+};
+
 void Action_EndTask(HWND owner, ProcRow* p, BOOL confirm);
 void Action_ToggleEfficiency(HWND owner, ProcRow* p);
 BOOL GetFileCompany(const WCHAR* path, WCHAR* buf, int cch);

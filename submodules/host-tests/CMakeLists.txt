@@ -18,6 +18,7 @@ if(BUILD_TESTING)
     add_subdirectory(netsh)
     add_subdirectory(cmd)
     add_subdirectory(samsrv)
+    add_subdirectory(taskmgr)
     add_subdirectory(tcpip)
 endif()
 
