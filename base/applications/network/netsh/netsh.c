@@ -1,273 +1,211 @@
 /*
- * PROJECT:    ReactOS NetSh
- * LICENSE:    GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:    Network Shell main file
- * COPYRIGHT:  Copyright 2023 Eric Kohl <eric.kohl@reactos.org>
+ * PROJECT:     LiberNT Network Shell
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Entry point and the helper API of netsh.exe
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
-
-/* INCLUDES *******************************************************************/
 
 #include "precomp.h"
 
 #define NDEBUG
 #include <debug.h>
 
-/* GLOBALS ********************************************************************/
-
 HMODULE g_hModule = NULL;
 
-/* FUNCTIONS ******************************************************************/
+static
+BOOL
+IsOption(
+    _In_ PCWSTR Argument,
+    _In_ WCHAR Letter)
+{
+    return (Argument[0] == L'-' || Argument[0] == L'/') && towlower(Argument[1]) == Letter && Argument[2] == UNICODE_NULL;
+}
+
+static
+BOOL
+IsHelpOption(
+    _In_ PCWSTR Argument)
+{
+    return !_wcsicmp(Argument, L"-?") || !_wcsicmp(Argument, L"/?") || !_wcsicmp(Argument, L"?");
+}
 
 DWORD
 RunScript(
     _In_ LPCWSTR filename)
 {
-    WCHAR tmp_string[MAX_STRING_SIZE];
-    FILE *script;
-    DWORD dwError = ERROR_SUCCESS;
+    WCHAR Line[MAX_STRING_SIZE];
+    DWORD Error = ERROR_SUCCESS;
+    FILE *Script;
 
-    /* Open the file for processing */
-    script = _wfopen(filename, L"r");
-    if (script == NULL)
+    Script = _wfopen(filename, L"r");
+    if (Script == NULL)
     {
         ConResPrintf(StdErr, IDS_OPEN_FAILED, filename);
         return ERROR_FILE_NOT_FOUND;
     }
-
-    /* Read and process the script */
-    while (fgetws(tmp_string, MAX_STRING_SIZE, script) != NULL)
-    {
-        dwError = InterpretLine(tmp_string);
-        if (dwError != ERROR_SUCCESS)
-            break;
-    }
-
-    /* Close the file */
-    fclose(script);
-
-    return dwError;
+    while (Error == ERROR_SUCCESS && fgetws(Line, ARRAYSIZE(Line), Script) != NULL)
+        Error = InterpretLine(Line);
+    fclose(Script);
+    return Error;
 }
-
 
 LPWSTR
 MergeStrings(
     _In_ LPWSTR pszStringArray[],
     _In_ UINT nCount)
 {
-    LPWSTR pszOutString = NULL;
-    size_t nLength;
-    UINT i;
+    SIZE_T Length = 0;
+    LPWSTR Merged, Next;
+    UINT Index;
 
-    if ((pszStringArray == NULL) || (nCount == 0))
+    if (pszStringArray == NULL || nCount == 0)
         return NULL;
-
-    nLength = 0;
-    for (i = 0; i < nCount; i++)
-        nLength += wcslen(pszStringArray[i]);
-
-    if (nLength > 0)
-        nLength += nCount; /* Space characters and terminating zero */
-
-    pszOutString = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, nLength * sizeof(WCHAR));
-    if (pszOutString == NULL)
+    for (Index = 0; Index < nCount; Index++)
+        Length += wcslen(pszStringArray[Index]) + 1;
+    Merged = HeapAlloc(GetProcessHeap(), 0, Length * sizeof(WCHAR));
+    if (Merged == NULL)
         return NULL;
-
-    for (i = 0; i < nCount; i++)
+    Next = Merged;
+    for (Index = 0; Index < nCount; Index++)
     {
-        if (i != 0)
-            wcscat(pszOutString, L" ");
-        wcscat(pszOutString, pszStringArray[i]);
-    }
+        SIZE_T Part = wcslen(pszStringArray[Index]);
 
-    return pszOutString;
+        if (Index != 0)
+            *Next++ = L' ';
+        CopyMemory(Next, pszStringArray[Index], Part * sizeof(WCHAR));
+        Next += Part;
+    }
+    *Next = UNICODE_NULL;
+    ASSERT((SIZE_T)(Next - Merged) + 1 == Length);
+    return Merged;
 }
 
+static
+DWORD
+SetMachine(
+    _In_ PCWSTR Machine)
+{
+    SIZE_T Size = (wcslen(Machine) + 1) * sizeof(WCHAR);
 
-/*
- * wmain():
- * Main entry point of the application.
- */
+    g_pszMachine = HeapAlloc(GetProcessHeap(), 0, Size);
+    if (g_pszMachine == NULL)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    CopyMemory(g_pszMachine, Machine, Size);
+    return ERROR_SUCCESS;
+}
+
+static
+DWORD
+RunCommandLine(
+    _In_ int argc,
+    _In_ LPWSTR argv[])
+{
+    LPWSTR AliasFile = NULL, Context = NULL, ScriptFile = NULL;
+    DWORD Error;
+    int Index;
+
+    for (Index = 1; Index < argc; Index++)
+    {
+        LPWSTR *Value;
+
+        if (IsHelpOption(argv[Index]))
+        {
+            ConResPuts(StdOut, IDS_APP_USAGE);
+            return ERROR_SUCCESS;
+        }
+        if (IsOption(argv[Index], L'a'))
+            Value = &AliasFile;
+        else if (IsOption(argv[Index], L'c'))
+            Value = &Context;
+        else if (IsOption(argv[Index], L'f'))
+            Value = &ScriptFile;
+        else if (IsOption(argv[Index], L'r'))
+            Value = NULL;
+        else
+            break;
+        /* TODO: the -u and -p options of a remote session */
+        if (Index + 1 >= argc)
+        {
+            ConResPuts(StdOut, IDS_APP_USAGE);
+            return ERROR_INVALID_SYNTAX;
+        }
+        Index++;
+        if (Value)
+        {
+            *Value = argv[Index];
+            continue;
+        }
+        if (g_pszMachine == NULL && SetMachine(argv[Index]) != ERROR_SUCCESS)
+        {
+            PrintError(NULL, ERROR_NOT_ENOUGH_MEMORY);
+            return ERROR_NOT_ENOUGH_MEMORY;
+        }
+    }
+    if (ScriptFile != NULL && Index < argc)
+    {
+        ConResPuts(StdOut, IDS_APP_USAGE);
+        return ERROR_INVALID_SYNTAX;
+    }
+
+    if (AliasFile != NULL)
+    {
+        Error = RunScript(AliasFile);
+        if (Error != ERROR_SUCCESS)
+            return Error;
+    }
+    if (Context != NULL)
+    {
+        Error = InterpretLine(Context);
+        if (Error != ERROR_SUCCESS)
+            return Error;
+    }
+    if (ScriptFile != NULL)
+        return RunScript(ScriptFile);
+    if (Index >= argc)
+        return InterpretInteractive();
+    if (wcspbrk(argv[Index], L" \t") == NULL)
+        return InterpretArguments(&argv[Index], argc - Index);
+
+    {
+        LPWSTR Line = MergeStrings(&argv[Index], argc - Index);
+
+        if (Line == NULL)
+        {
+            PrintError(NULL, ERROR_NOT_ENOUGH_MEMORY);
+            return ERROR_NOT_ENOUGH_MEMORY;
+        }
+        Error = InterpretLine(Line);
+        HeapFree(GetProcessHeap(), 0, Line);
+        return Error;
+    }
+}
+
 int
 wmain(
     _In_ int argc,
     _In_ LPWSTR argv[])
 {
-    LPCWSTR pszScriptFileName = NULL;
-    LPCWSTR pszAliasFileName = NULL;
-    LPCWSTR pszContext = NULL;
-    int index, CommandIndex = argc;
-    DWORD dwError = ERROR_SUCCESS;
-
-    DPRINT("wmain(%S)\n", GetCommandLineW());
+    DWORD Error;
 
     GetWmiVersionInfo();
-
-    g_hModule = GetModuleHandle(NULL);
-
-    /* Initialize the Console Standard Streams */
+    g_hModule = GetModuleHandleW(NULL);
     ConInitStdStreams();
-
-    /* FIXME: Init code goes here */
     InitAliases();
     CreateRootHelper();
     CreateRootContext();
     LoadHelpers();
 
-    /* Process the command arguments */
-    for (index = 1; index < argc; index++)
-    {
-        if ((_wcsicmp(argv[index], L"-?") == 0) ||
-            (_wcsicmp(argv[index], L"/?") == 0) ||
-            (_wcsicmp(argv[index], L"?") == 0))
-        {
-            /* Help option */
-            ConResPuts(StdOut, IDS_APP_USAGE);
-            dwError = ERROR_SUCCESS;
-            goto done;
-        }
-        else if ((_wcsicmp(argv[index], L"-a") == 0) ||
-                 (_wcsicmp(argv[index], L"/a") == 0))
-        {
-            /* Aliasfile option */
-            if ((index + 1) < argc)
-            {
-                index++;
-                ConPuts(StdOut, L"\nThe -a option is not implemented yet\n");
-                pszAliasFileName = argv[index];
-            }
-            else
-            {
-                ConResPuts(StdOut, IDS_APP_USAGE);
-                dwError = ERROR_INVALID_SYNTAX;
-                goto done;
-            }
-        }
-        else if ((_wcsicmp(argv[index], L"-c") == 0) ||
-                 (_wcsicmp(argv[index], L"/c") == 0))
-        {
-            /* Context option */
-            if ((index + 1) < argc)
-            {
-                index++;
-                pszContext = argv[index];
-            }
-            else
-            {
-                ConResPuts(StdOut, IDS_APP_USAGE);
-                dwError = ERROR_INVALID_SYNTAX;
-                goto done;
-            }
-        }
-        else if ((_wcsicmp(argv[index], L"-f") == 0) ||
-                 (_wcsicmp(argv[index], L"/f") == 0))
-        {
-            /* File option */
-            if ((index + 1) < argc)
-            {
-                index++;
-                pszScriptFileName = argv[index];
-            }
-            else
-            {
-                ConResPuts(StdOut, IDS_APP_USAGE);
-                dwError = ERROR_INVALID_SYNTAX;
-                goto done;
-            }
-        }
-        else if ((_wcsicmp(argv[index], L"-r") == 0) ||
-                 (_wcsicmp(argv[index], L"/r") == 0))
-        {
-            /* Remote option */
-            if ((index + 1) < argc)
-            {
-                index++;
-                g_pszMachine = HeapAlloc(GetProcessHeap(), 0, (wcslen(argv[index]) + 1) * sizeof(WCHAR));
-                if (g_pszMachine == NULL)
-                {
-                    dwError = ERROR_NOT_ENOUGH_MEMORY;
-                    PrintError(g_hModule, dwError);
-                    goto done;
-                }
+    Error = RunCommandLine(argc, argv);
 
-                wcscpy(g_pszMachine, argv[index]);
-            }
-            else
-            {
-                ConResPuts(StdOut, IDS_APP_USAGE);
-                dwError = ERROR_INVALID_SYNTAX;
-                goto done;
-            }
-        }
-        else
-        {
-            if (pszScriptFileName != NULL)
-            {
-                ConResPuts(StdOut, IDS_APP_USAGE);
-                dwError = ERROR_INVALID_SYNTAX;
-                goto done;
-            }
-            CommandIndex = index;
-            break;
-        }
-    }
-
-    /* Run the alias file */
-    if (pszAliasFileName != NULL)
-    {
-        dwError = RunScript(pszAliasFileName);
-        if (dwError != ERROR_SUCCESS)
-            goto done;
-    }
-
-    /* Set a context */
-    if (pszContext)
-    {
-        dwError = InterpretLine((LPWSTR)pszContext);
-        if (dwError != ERROR_SUCCESS)
-            goto done;
-    }
-
-    /* Run a script, the command line instruction or the interactive interpeter */
-    if (pszScriptFileName != NULL)
-    {
-        dwError = RunScript(pszScriptFileName);
-    }
-    else if (CommandIndex < argc)
-    {
-        if (wcspbrk(argv[CommandIndex], L" \t"))
-        {
-            PWSTR Command = MergeStrings(&argv[CommandIndex], argc - CommandIndex);
-            if (Command)
-            {
-                dwError = InterpretLine(Command);
-                HeapFree(GetProcessHeap(), 0, Command);
-            }
-            else
-            {
-                dwError = ERROR_NOT_ENOUGH_MEMORY;
-                PrintError(g_hModule, dwError);
-            }
-        }
-        else
-        {
-            dwError = InterpretArguments(&argv[CommandIndex], argc - CommandIndex);
-        }
-    }
-    else
-    {
-        dwError = InterpretInteractive();
-    }
-
-done:
-    /* FIXME: Cleanup code goes here */
     if (g_pszMachine != NULL)
+    {
         HeapFree(GetProcessHeap(), 0, g_pszMachine);
-
+        g_pszMachine = NULL;
+    }
     CleanupContext();
     UnloadHelpers();
     DestroyAliases();
-
-    return (dwError == ERROR_SUCCESS) ? EXIT_SUCCESS : EXIT_FAILURE;
+    return Error == ERROR_SUCCESS ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 VOID
@@ -275,7 +213,6 @@ WINAPI
 FreeQuotedString(
     _In_ LPWSTR pszQuotedString)
 {
-    DPRINT("FreeQuotedString(%S)\n", pszQuotedString);
     HeapFree(GetProcessHeap(), 0, pszQuotedString);
 }
 
@@ -284,7 +221,6 @@ WINAPI
 FreeString(
     _In_ LPWSTR pszString)
 {
-    DPRINT("FreeString(%S)\n", pszString);
     LocalFree(pszString);
 }
 
@@ -293,17 +229,17 @@ WINAPI
 MakeQuotedString(
     _In_ LPWSTR pszString)
 {
-    LPWSTR pszQuotedString;
+    SIZE_T Length = wcslen(pszString);
+    LPWSTR Quoted;
 
-    DPRINT("MakeQuotedString(%S)\n", pszString);
-
-    pszQuotedString = HeapAlloc(GetProcessHeap(), 0, (wcslen(pszString) + 3) * sizeof(WCHAR));
-    if (pszQuotedString == NULL)
+    Quoted = HeapAlloc(GetProcessHeap(), 0, (Length + 3) * sizeof(WCHAR));
+    if (Quoted == NULL)
         return NULL;
-
-    _swprintf(pszQuotedString, L"\"%s\"", pszString);
-
-    return pszQuotedString;
+    Quoted[0] = L'"';
+    CopyMemory(Quoted + 1, pszString, Length * sizeof(WCHAR));
+    Quoted[Length + 1] = L'"';
+    Quoted[Length + 2] = UNICODE_NULL;
+    return Quoted;
 }
 
 LPWSTR
@@ -313,37 +249,40 @@ MakeString(
     _In_ DWORD dwMsgId,
     ...)
 {
-    LPCWSTR pszStr;
-    LPWSTR pszInBuffer, pszOutBuffer = NULL;
-    DWORD dwLength;
-    va_list ap;
+    LPWSTR Format, Result = NULL;
+    PCWSTR Resource;
+    va_list Arguments;
+    int Length;
 
-    DPRINT("MakeString(%p %lu ...)\n", hModule, dwMsgId);
-
-    dwLength = LoadStringW(hModule, dwMsgId, (LPWSTR)&pszStr, 0);
-    if (dwLength == 0)
+    Length = LoadStringW(hModule, dwMsgId, (LPWSTR)&Resource, 0);
+    if (Length <= 0)
         return NULL;
-
-    /* Allocate and copy the resource string, NUL-terminated */
-    pszInBuffer = HeapAlloc(GetProcessHeap(), 0, (dwLength + 1) * sizeof(WCHAR));
-    if (pszInBuffer == NULL)
+    Format = HeapAlloc(GetProcessHeap(), 0, (Length + 1) * sizeof(WCHAR));
+    if (Format == NULL)
         return NULL;
-    CopyMemory(pszInBuffer, pszStr, dwLength * sizeof(WCHAR));
-    pszInBuffer[dwLength] = UNICODE_NULL;
+    CopyMemory(Format, Resource, Length * sizeof(WCHAR));
+    Format[Length] = UNICODE_NULL;
 
-    va_start(ap, dwMsgId);
-    FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_STRING,
-                   pszInBuffer,
-                   0,
-                   0,
-                   (LPWSTR)&pszOutBuffer,
-                   0,
-                   &ap);
-    va_end(ap);
+    va_start(Arguments, dwMsgId);
+    if (!FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_STRING, Format, 0, 0, (LPWSTR)&Result, 0,
+                        &Arguments))
+    {
+        Result = NULL;
+    }
+    va_end(Arguments);
+    HeapFree(GetProcessHeap(), 0, Format);
+    return Result;
+}
 
-    HeapFree(GetProcessHeap(), 0, pszInBuffer);
-
-    return pszOutBuffer;
+BOOL
+WINAPI
+MatchToken(
+    _In_ LPCWSTR pwszUserToken,
+    _In_ LPCWSTR pwszCmdToken)
+{
+    if (pwszUserToken == NULL || pwszCmdToken == NULL)
+        return FALSE;
+    return _wcsnicmp(pwszUserToken, pwszCmdToken, wcslen(pwszUserToken)) == 0;
 }
 
 DWORD
@@ -355,24 +294,36 @@ MatchEnumTag(
     _In_ const TOKEN_VALUE *pEnumTable,
     _Out_ PDWORD pdwValue)
 {
-    DWORD i;
+    DWORD Index;
 
-    DPRINT("MatchEnumTag(%p %p %lu %p %p)\n", hModule, pwcArg, dwNumArg, pEnumTable, pdwValue);
-
-    if ((pEnumTable == NULL) || (pdwValue == NULL))
+    if (pEnumTable == NULL || pdwValue == NULL)
         return ERROR_INVALID_PARAMETER;
-
-    for (i = 0; i < dwNumArg; i++)
+    for (Index = 0; Index < dwNumArg; Index++)
     {
-        DPRINT("%S -- %S\n", pwcArg, pEnumTable[i].pwszToken);
-        if (MatchToken(pwcArg, pEnumTable[i].pwszToken))
+        if (MatchToken(pwcArg, pEnumTable[Index].pwszToken))
         {
-            *pdwValue = pEnumTable[i].dwValue;
+            *pdwValue = pEnumTable[Index].dwValue;
             return ERROR_SUCCESS;
         }
     }
-
     return ERROR_NOT_FOUND;
+}
+
+static
+DWORD
+FindTag(
+    _In_ PCWSTR Name,
+    _In_ const TAG_TYPE *Tags,
+    _In_ DWORD TagCount)
+{
+    DWORD Index;
+
+    for (Index = 0; Index < TagCount; Index++)
+    {
+        if (MatchToken(Name, Tags[Index].pwszTag))
+            return Index;
+    }
+    return (DWORD)-1;
 }
 
 DWORD
@@ -386,175 +337,51 @@ MatchTagsInCmdLine(
     _In_ DWORD dwTagCount,
     _Out_ DWORD *pdwTagType)
 {
-    PWSTR pszEqual;
-    DWORD i, j, dwTagLength;
+    DWORD Index, Tag;
 
-    DPRINT1("MatchTagsInCmdLine(%p %p %lu %lu %p %lu %p)\n",
-            hModule, ppwcArguments, dwCurrentIndex, dwArgCount,
-            pttTags, dwTagCount, pdwTagType);
-
-    /* Identify tagged arguments (tag=value) */
-    for (i = dwCurrentIndex; i < dwArgCount; i++)
+    ASSERT(dwCurrentIndex <= dwArgCount);
+    for (Index = dwCurrentIndex; Index < dwArgCount; Index++)
     {
-        DPRINT("Argument %lu: %S\n", i, ppwcArguments[i]);
-        pdwTagType[i - dwCurrentIndex] = (DWORD)-1;
+        PWSTR Equal = wcschr(ppwcArguments[Index], L'=');
 
-        /* Skip arguments that do not have a tag */
-        pszEqual = wcschr(ppwcArguments[i], L'=');
-        if (pszEqual == NULL)
+        pdwTagType[Index - dwCurrentIndex] = (DWORD)-1;
+        if (Equal == NULL)
             continue;
 
-        dwTagLength = pszEqual - ppwcArguments[i];
-        DPRINT("Tag length %lu\n", dwTagLength);
-        DPRINT("Value length %lu\n", wcslen(pszEqual + 1));
-
-        pdwTagType[i - dwCurrentIndex] = (DWORD)-1;
-        for (j = 0; j < dwTagCount; j++)
+        *Equal = UNICODE_NULL;
+        Tag = Equal != ppwcArguments[Index] ? FindTag(ppwcArguments[Index], pttTags, dwTagCount) : (DWORD)-1;
+        if (Tag == (DWORD)-1)
         {
-            DPRINT("Test tag %S -- %S\n", pttTags[j].pwszTag, ppwcArguments[i]);
-            if ((wcslen(pttTags[j].pwszTag) == dwTagLength) &&
-                (_wcsnicmp(ppwcArguments[i], pttTags[j].pwszTag, dwTagLength) == 0))
-            {
-                DPRINT("Found tag %S\n", pttTags[j].pwszTag);
-                if (pttTags[j].bPresent)
-                {
-                    PrintError(NULL, ERROR_TAG_ALREADY_PRESENT);
-                    return ERROR_TAG_ALREADY_PRESENT;
-                }
-                pttTags[j].bPresent = TRUE;
-                pdwTagType[i - dwCurrentIndex] = j;
-
-                /* Remove the tag name from the argument */
-                wcscpy(ppwcArguments[i], pszEqual + 1);
-                break;
-            }
-        }
-
-        if (pdwTagType[i - dwCurrentIndex] == (DWORD)-1)
-        {
-            *pszEqual = UNICODE_NULL;
-            PrintError(NULL, ERROR_INVALID_OPTION_TAG, ppwcArguments[i]);
-            *pszEqual = L'=';
+            PrintError(NULL, ERROR_INVALID_OPTION_TAG, ppwcArguments[Index]);
+            *Equal = L'=';
             return ERROR_INVALID_SYNTAX;
         }
+        *Equal = L'=';
+        if (pttTags[Tag].bPresent)
+        {
+            PrintError(NULL, ERROR_TAG_ALREADY_PRESENT);
+            return ERROR_TAG_ALREADY_PRESENT;
+        }
+        pttTags[Tag].bPresent = TRUE;
+        pdwTagType[Index - dwCurrentIndex] = Tag;
+        MoveMemory(ppwcArguments[Index], Equal + 1, (wcslen(Equal + 1) + 1) * sizeof(WCHAR));
     }
 
-    /* Identify un-tagged arguments (value) */
-    for (i = dwCurrentIndex; i < dwArgCount; i++)
+    for (Index = dwCurrentIndex; Index < dwArgCount; Index++)
     {
-        if (pdwTagType[i - dwCurrentIndex] != (DWORD)-1)
+        if (pdwTagType[Index - dwCurrentIndex] != (DWORD)-1)
             continue;
-
-        for (j = 0; j < dwTagCount; j++)
+        for (Tag = 0; Tag < dwTagCount; Tag++)
         {
-            DPRINT("Test tag %S\n", pttTags[j].pwszTag);
-            if (pttTags[j].bPresent == FALSE)
+            if (!pttTags[Tag].bPresent)
             {
-                DPRINT("Found tag %S\n", pttTags[j].pwszTag);
-                pttTags[j].bPresent = TRUE;
-                pdwTagType[i - dwCurrentIndex] = j;
+                pttTags[Tag].bPresent = TRUE;
+                pdwTagType[Index - dwCurrentIndex] = Tag;
                 break;
             }
         }
     }
-
     return ERROR_SUCCESS;
-}
-
-BOOL
-WINAPI
-MatchToken(
-    _In_ LPCWSTR pwszUserToken,
-    _In_ LPCWSTR pwszCmdToken)
-{
-    DPRINT("MatchToken(%S %S)\n", pwszUserToken, pwszCmdToken);
-
-    if ((pwszUserToken == NULL) || (pwszCmdToken == NULL))
-        return FALSE;
-
-    return (_wcsnicmp(pwszUserToken, pwszCmdToken, wcslen(pwszUserToken)) == 0) ? TRUE : FALSE;
-}
-
-DWORD
-WINAPI 
-NsGetFriendlyNameFromIfName(
-    _In_ DWORD dwUnknown1,
-    _In_ PWSTR pszIfName, 
-    _Inout_ PWSTR pszFriendlyName,
-    _Inout_ PDWORD pdwFriendlyName)
-{
-    UNICODE_STRING UnicodeIfName;
-    GUID InterfaceGuid;
-    NTSTATUS Status;
-    DWORD ret;
-
-    DPRINT("NsGetFriendlyNameFromIfName(%lx %S %p %p)\n",
-           dwUnknown1, pszIfName, pszFriendlyName, pdwFriendlyName);
-
-    RtlInitUnicodeString(&UnicodeIfName, pszIfName);
-    Status = RtlGUIDFromString(&UnicodeIfName,
-                               &InterfaceGuid);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("RtlGUIDFromString failed 0x%08lx\n", Status);
-        return RtlNtStatusToDosError(Status);
-    }
-
-    ret = NhGetInterfaceNameFromDeviceGuid(&InterfaceGuid,
-                                           pszFriendlyName,
-                                           pdwFriendlyName,
-                                           0, 0);
-    if (ret != ERROR_SUCCESS)
-    {
-        DPRINT1("NhGetInterfaceNameFromDeviceGuid() failed %lu\n", ret);
-    }
-
-    return ret;
-}
-
-DWORD
-WINAPI
-NsGetIfNameFromFriendlyName(
-    _In_ DWORD dwUnknown1,
-    _In_ PWSTR pszFriendlyName, 
-    _Inout_ PWSTR pszIfName,
-    _Inout_ PDWORD pdwIfName)
-{
-    UNICODE_STRING UnicodeIfName;
-    GUID InterfaceGuid;
-    NTSTATUS Status;
-    DWORD ret;
-
-    DPRINT("NsGetIfNameFromFriendlyName(%lx %S %p %p)\n",
-           dwUnknown1, pszFriendlyName, pszIfName, pdwIfName);
-
-    ret = NhGetGuidFromInterfaceName(pszFriendlyName,
-                                     &InterfaceGuid,
-                                     0, 0);
-    if (ret != ERROR_SUCCESS)
-    {
-        DPRINT1("NhGetGuidFromInterfaceName failed %lu\n", ret);
-        return ret;
-    }
-
-    RtlInitUnicodeString(&UnicodeIfName, NULL);
-    Status = RtlStringFromGUID(&InterfaceGuid,
-                               &UnicodeIfName);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("RtlStringFromGUID failed 0x%08lx\n", Status);
-        ret = RtlNtStatusToDosError(Status);
-    }
-
-    if (*pdwIfName >= UnicodeIfName.MaximumLength)
-    {
-        CopyMemory(pszIfName, UnicodeIfName.Buffer, UnicodeIfName.MaximumLength);
-        *pdwIfName = UnicodeIfName.MaximumLength;
-    }
-
-    RtlFreeUnicodeString(&UnicodeIfName);
-
-    return ret;
 }
 
 DWORD
@@ -570,45 +397,84 @@ PreprocessCommand(
     _In_ DWORD dwMaxArgs,
     _Out_ DWORD *pdwTagType)
 {
-    DWORD i;
-    DWORD dwError = ERROR_SUCCESS;
+    DWORD Count, Index, Error;
 
-    DPRINT("PreprocessCommand()\n");
-
-    if ((ppwcArguments == NULL) || (pttTags == NULL) || (pdwTagType == NULL))
+    if (ppwcArguments == NULL || dwCurrentIndex > dwArgCount || (dwTagCount != 0 && pttTags == NULL))
+        return ERROR_INVALID_PARAMETER;
+    Count = dwArgCount - dwCurrentIndex;
+    if (Count != 0 && pdwTagType == NULL)
         return ERROR_INVALID_PARAMETER;
 
-    for (i = 0; i < dwTagCount; i++)
+    for (Index = 0; Index < dwTagCount; Index++)
+        pttTags[Index].bPresent = FALSE;
+    if (Count != 0)
     {
-        pttTags[i].bPresent = FALSE;
+        Error = MatchTagsInCmdLine(hModule, ppwcArguments, dwCurrentIndex, dwArgCount, pttTags, dwTagCount,
+                                   pdwTagType);
+        if (Error != ERROR_SUCCESS)
+            return Error;
     }
-
-    if ((dwArgCount - dwCurrentIndex) > 0)
-    {
-        dwError = MatchTagsInCmdLine(hModule,
-                                     ppwcArguments,
-                                     dwCurrentIndex,
-                                     dwArgCount,
-                                     pttTags,
-                                     dwTagCount,
-                                     pdwTagType);
-        if (dwError != ERROR_SUCCESS)
-        {
-            return dwError;
-        }
-    }
-
-    if (((dwArgCount - dwCurrentIndex) < dwMinArgs) || ((dwArgCount - dwCurrentIndex) > dwMaxArgs))
+    if (Count < dwMinArgs || Count > dwMaxArgs)
         return ERROR_INVALID_SYNTAX;
-
-    /* Fail, if a required tag is missing */
-    for (i = 0; i < dwTagCount; i++)
+    for (Index = 0; Index < dwTagCount; Index++)
     {
-        if ((pttTags[i].dwRequired & NS_REQ_PRESENT) && (pttTags[i].bPresent == FALSE))
+        if ((pttTags[Index].dwRequired & NS_REQ_PRESENT) && !pttTags[Index].bPresent)
             return ERROR_INVALID_SYNTAX;
     }
+    return ERROR_SUCCESS;
+}
 
-    return 0;
+DWORD
+WINAPI
+NsGetFriendlyNameFromIfName(
+    _In_ DWORD dwUnknown1,
+    _In_ PWSTR pszIfName,
+    _Inout_ PWSTR pszFriendlyName,
+    _Inout_ PDWORD pdwFriendlyName)
+{
+    UNICODE_STRING Name;
+    NTSTATUS Status;
+    GUID Guid;
+
+    RtlInitUnicodeString(&Name, pszIfName);
+    Status = RtlGUIDFromString(&Name, &Guid);
+    if (!NT_SUCCESS(Status))
+        return RtlNtStatusToDosError(Status);
+    return NhGetInterfaceNameFromDeviceGuid(&Guid, pszFriendlyName, pdwFriendlyName, FALSE, FALSE);
+}
+
+DWORD
+WINAPI
+NsGetIfNameFromFriendlyName(
+    _In_ DWORD dwUnknown1,
+    _In_ PWSTR pszFriendlyName,
+    _Inout_ PWSTR pszIfName,
+    _Inout_ PDWORD pdwIfName)
+{
+    UNICODE_STRING Name;
+    NTSTATUS Status;
+    DWORD Error;
+    GUID Guid;
+
+    Error = NhGetGuidFromInterfaceName(pszFriendlyName, &Guid, FALSE, FALSE);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    Status = RtlStringFromGUID(&Guid, &Name);
+    if (!NT_SUCCESS(Status))
+        return RtlNtStatusToDosError(Status);
+    ASSERT(Name.MaximumLength == Name.Length + sizeof(WCHAR));
+    if (*pdwIfName < Name.MaximumLength)
+    {
+        *pdwIfName = Name.MaximumLength;
+        Error = ERROR_INSUFFICIENT_BUFFER;
+    }
+    else
+    {
+        CopyMemory(pszIfName, Name.Buffer, Name.MaximumLength);
+        *pdwIfName = Name.MaximumLength;
+    }
+    RtlFreeUnicodeString(&Name);
+    return Error;
 }
 
 DWORD
@@ -618,33 +484,17 @@ PrintError(
     _In_ DWORD dwErrId,
     ...)
 {
+    va_list Arguments;
     INT Length;
-    va_list ap;
 
-    va_start(ap, dwErrId);
-
-    if (hModule)
-    {
-        Length = ConResMsgPrintfExV(StdErr, hModule, 0, dwErrId,
-                                    LANG_USER_DEFAULT, &ap);
-    }
+    va_start(Arguments, dwErrId);
+    if (hModule != NULL)
+        Length = ConResMsgPrintfExV(StdErr, hModule, 0, dwErrId, LANG_USER_DEFAULT, &Arguments);
+    else if (dwErrId > NETSH_ERROR_BASE && dwErrId < NETSH_ERROR_END)
+        Length = ConResMsgPrintfExV(StdErr, g_hModule, 0, dwErrId, LANG_USER_DEFAULT, &Arguments);
     else
-    {
-        if ((dwErrId > NETSH_ERROR_BASE) && (dwErrId < NETSH_ERROR_END))
-        {
-            Length = ConResMsgPrintfExV(StdErr, g_hModule, 0, dwErrId,
-                                        LANG_USER_DEFAULT, &ap);
-        }
-        else
-        {
-            Length = ConMsgPrintfV(StdErr, FORMAT_MESSAGE_FROM_SYSTEM,
-                                   NULL, dwErrId,
-                                   LANG_USER_DEFAULT, &ap);
-        }
-    }
-
-    va_end(ap);
-
+        Length = ConMsgPrintfV(StdErr, FORMAT_MESSAGE_FROM_SYSTEM, NULL, dwErrId, LANG_USER_DEFAULT, &Arguments);
+    va_end(Arguments);
     return (DWORD)Length;
 }
 
@@ -652,17 +502,15 @@ DWORD
 CDECL
 PrintMessageFromModule(
     _In_ HANDLE hModule,
-    _In_ DWORD  dwMsgId,
+    _In_ DWORD dwMsgId,
     ...)
 {
+    va_list Arguments;
     INT Length;
-    va_list ap;
 
-    va_start(ap, dwMsgId);
-    Length = ConResMsgPrintfExV(StdOut, hModule, 0, dwMsgId,
-                                LANG_USER_DEFAULT, &ap);
-    va_end(ap);
-
+    va_start(Arguments, dwMsgId);
+    Length = ConResMsgPrintfExV(StdOut, hModule, 0, dwMsgId, LANG_USER_DEFAULT, &Arguments);
+    va_end(Arguments);
     return (DWORD)Length;
 }
 
@@ -672,12 +520,11 @@ PrintMessage(
     _In_ LPCWSTR pwszFormat,
     ...)
 {
+    va_list Arguments;
     INT Length;
-    va_list ap;
 
-    va_start(ap, pwszFormat);
-    Length = ConPrintfV(StdOut, pwszFormat, ap);
-    va_end(ap);
-
+    va_start(Arguments, pwszFormat);
+    Length = ConPrintfV(StdOut, pwszFormat, Arguments);
+    va_end(Arguments);
     return (DWORD)Length;
 }

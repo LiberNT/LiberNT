@@ -2,31 +2,6 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 STRINGTABLE
 BEGIN
-    IDS_HLP_INTERFACE_SHOW "Displays information.\n"
-    IDS_HLP_INTERFACE_SHOW_INTERFACE "Displays interfaces.\n"
-    IDS_HLP_INTERFACE_SHOW_INTERFACE_EX "\nUsage: %1!s! [[name=]<string>]\n\n\
-Parameters:\n\n\
-      Tag            Value\n\
-      name         - The name of the interface to show.\n\n\
-Remarks: Shows every network interface, or the one named, with its type,\n\
-         administrative state and connection state.\n\n\
-Examples:\n\n\
-       %1!s!\n\
-       %1!s! name=""Ethernet""\n\n"
-    IDS_INTERFACE_HEADER "\nAdmin State    State          Type             Interface Name\n\
--------------------------------------------------------------------------\n"
-    IDS_INTERFACE_ROW "%1!-14s! %2!-14s! %3!-16s! %4!s!\n"
-    IDS_INTERFACE_DETAILS "\n%4!s!                                      \n\
-   Type:                 %3!s!             \n\
-   Administrative state: %1!s!             \n\
-   Connect state:        %2!s!             \n\n"
-    IDS_INTERFACE_NOT_REGISTERED "An interface with this name is not registered with the router.\n\n"
-    IDS_INTERFACE_ENABLED "Enabled"
-    IDS_INTERFACE_DISABLED "Disabled"
-    IDS_INTERFACE_CONNECTED "Connected"
-    IDS_INTERFACE_DISCONNECTED "Disconnected"
-    IDS_INTERFACE_DEDICATED "Dedicated"
-
     IDS_HLP_IP_ADD "Adds a configuration entry to a table.\n"
     IDS_HLP_IP_ADD_ADDRESS     "Adds an IP address to the specified interface.\n"
     IDS_HLP_IP_ADD_ADDRESS_EX  "\nUsage: %1!s! [name=]<string> [[addr=]IP address [mask=]IP subnet mask]\n\

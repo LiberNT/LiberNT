@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test netsh interface show interface
+ * PURPOSE:     Test the interface context of netsh
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -22,6 +22,8 @@
 #define NOT_REGISTERED "An interface with this name is not registered with the router.\r\n\r\n"
 #define SAME_TAG "Two or more arguments in the command have the same name.\r\n"
 #define SYNTAX "The syntax supplied for this command is not valid. Check help for the correct syntax.\r\n"
+#define DUMP "#========================\r\n# Interface configuration\r\n#========================\r\n" \
+             "pushd interface \r\n\r\n\r\npopd\r\n# End of interface configuration\r\n"
 
 DWORD RunNetsh(PCWSTR Arguments, PCSTR Input, PSTR Output, DWORD OutputSize);
 
@@ -144,6 +146,21 @@ TestSyntaxError(PCWSTR Arguments, PCSTR Message)
     ok(!strcmp(Output, Expected), "netsh %ls printed '%s', expected '%s'\n", Arguments, Output, Expected);
 }
 
+static VOID
+TestDump(VOID)
+{
+    static CHAR Dump[1024 * 1024];
+    PCSTR Block;
+    DWORD Result;
+
+    Result = RunNetsh(L"dump", "", Dump, sizeof(Dump));
+    ok(Result == 0, "netsh dump returned %lu\n", Result);
+    Block = strstr(Dump, "# Interface configuration");
+    ok(Block != NULL, "netsh dump has no interface configuration: '%.300s'\n", Dump);
+    ok(strstr(Dump, DUMP) != NULL, "netsh dump prints the interface configuration as '%.200s'\n",
+       Block && Block - Dump > 30 ? Block - 30 : Dump);
+}
+
 START_TEST(interface)
 {
     PMIB_IF_TABLE2 Table = NULL;
@@ -215,6 +232,9 @@ START_TEST(interface)
         Arguments[ARRAYSIZE(Arguments) - 1] = 0;
         _wcslwr(Arguments + wcslen(L"interface show interface NAME="));
         TestNamed(Arguments, Shown);
+        _snwprintf(Arguments, ARRAYSIZE(Arguments), L"interface show interface n=\"%ls\"", Shown->Alias);
+        Arguments[ARRAYSIZE(Arguments) - 1] = 0;
+        TestNamed(Arguments, Shown);
     }
     TestNotRegistered(L"lntnosuch");
 
@@ -226,6 +246,8 @@ START_TEST(interface)
     Result = RunNetsh(L"interface show interface name=a name=b", "", Output, sizeof(Output));
     ok(Result == 1, "netsh interface show interface name=a name=b returned %lu\n", Result);
     ok(!strcmp(Output, SAME_TAG SAME_TAG "\r\n"), "netsh interface show interface name=a name=b printed '%s'\n", Output);
+
+    TestDump();
 
     FreeMibTable(Table);
 }

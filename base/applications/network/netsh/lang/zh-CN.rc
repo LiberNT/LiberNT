@@ -88,7 +88,5 @@ STRINGTABLE
 BEGIN
     ERROR_INVALID_SYNTAX   "为此命令提供的语法无效。请查看帮助以获取正确的语法。\n"
     ERROR_CMD_NOT_FOUND    "找不到下列命令: %1!s!。\n"
-    ERROR_TAG_ALREADY_PRESENT "Two or more arguments in the command have the same name.\n"
-    ERROR_INVALID_OPTION_TAG "'%1!s!' is not a valid argument for this command.\n"
     ERROR_OKAY             "确定。\n"
 END
