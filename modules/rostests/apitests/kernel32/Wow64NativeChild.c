@@ -175,8 +175,8 @@ static DWORD RunChild(PCWSTR Program, PCWSTR Arguments, DWORD CreationFlags, BOO
     if (WaitForSingleObject(ProcessInfo.hProcess, 30000) != WAIT_OBJECT_0)
     {
         ok(FALSE, "%ls %ls did not end\n", Program, Arguments);
-        TerminateProcess(ProcessInfo.hProcess, 1);
-        WaitForSingleObject(ProcessInfo.hProcess, INFINITE);
+        ok(TerminateProcess(ProcessInfo.hProcess, 1), "TerminateProcess failed with %lu\n", GetLastError());
+        ok(WaitForSingleObject(ProcessInfo.hProcess, 30000) == WAIT_OBJECT_0, "the terminated child did not end\n");
         CloseHandle(ProcessInfo.hThread);
         CloseHandle(ProcessInfo.hProcess);
         return ExitCode;
