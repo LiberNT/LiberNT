@@ -3,6 +3,7 @@
 #include <math.h>
 #include <errno.h>
 #include <fenv.h>
+#include <xmmintrin.h>
 
 #ifdef UCRT_X87_MATH
 /* Raise floating-point exception flags by arithmetic: the CRT math library
@@ -88,11 +89,11 @@ exp2(
                raises; inexact comes from the computation and denormal from
                the subnormal return through st(0). Compute with SSE2 flags
                suppressed and reproduce the x87 flag pattern. */
-            fenv_t Env;
+            unsigned int Csr;
             double Result;
-            fegetenv(&Env);
+            Csr = _mm_getcsr();
             Result = pow(TWO, x);
-            fesetenv(&Env);
+            _mm_setcsr(Csr);
             raise_fp_flags(FE_DENORMAL | FE_INEXACT);
             return Result;
 #else

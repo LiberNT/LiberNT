@@ -2,6 +2,7 @@
 #include <math.h>
 #include <errno.h>
 #include <fenv.h>
+#include <xmmintrin.h>
 
 #ifdef UCRT_X87_MATH
 /* Raise floating-point exception flags by arithmetic: the CRT math library
@@ -91,11 +92,11 @@ exp2f(
             /* Non-integral exponents in the subnormal-result range: exact in
                extended precision, so no underflow; inexact from the
                computation, denormal from the subnormal st(0) return. */
-            fenv_t Env;
+            unsigned int Csr;
             float Result;
-            fegetenv(&Env);
+            Csr = _mm_getcsr();
             Result = powf(TWO, x);
-            fesetenv(&Env);
+            _mm_setcsr(Csr);
             raise_fp_flags(FE_DENORMAL | FE_INEXACT);
             return Result;
         }
