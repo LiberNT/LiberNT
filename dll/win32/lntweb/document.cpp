@@ -144,13 +144,10 @@ FetchResource(const std::wstring &Url, PSTR *Data, SIZE_T *Length)
     if (!Library)
         return FALSE;
     PCWSTR ResourceType = Type.empty() ? RT_HTML : ResourceIdentifier(Type);
-    Resource = FindResourceW(Library, Name.c_str(), ResourceType);
-    if (!Resource)
-    {
-        PCWSTR Id = ResourceIdentifier(Name);
-        if (IS_INTRESOURCE(Id))
-            Resource = FindResourceW(Library, Id, ResourceType);
-    }
+    PCWSTR ResourceName = ResourceIdentifier(Name);
+    Resource = FindResourceW(Library, ResourceName, ResourceType);
+    if (!Resource && IS_INTRESOURCE(ResourceName))
+        Resource = FindResourceW(Library, Name.c_str(), ResourceType);
     Loaded = Resource ? LoadResource(Library, Resource) : nullptr;
     Bytes = Loaded ? LockResource(Loaded) : nullptr;
     Size = Resource ? SizeofResource(Library, Resource) : 0;

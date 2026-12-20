@@ -2792,19 +2792,14 @@ Done:
     CoUninitialize();
 }
 
-static void CheckResourceScript(UINT Id, LPCWSTR Expected)
+static void CheckResourceScript(LPCWSTR Module, UINT Id, LPCWSTR Expected)
 {
-    WCHAR Module[MAX_PATH], Url[INTERNET_MAX_URL_LENGTH];
+    WCHAR Url[INTERNET_MAX_URL_LENGTH];
     IHTMLDocument2 *Document;
     IPersistMoniker *Persist = NULL;
     IMoniker *Moniker = NULL;
-    DWORD Length;
     HRESULT hr;
 
-    Length = GetModuleFileNameW(NULL, Module, ARRAYSIZE(Module));
-    ok(Length && Length < ARRAYSIZE(Module), "GetModuleFileNameW returned %lu\n", Length);
-    if (!Length || Length >= ARRAYSIZE(Module))
-        return;
     hr = StringCchPrintfW(Url, ARRAYSIZE(Url), L"res://%s/%u", Module, Id);
     ok(hr == S_OK, "StringCchPrintfW returned %08lx\n", hr);
     if (FAILED(hr))
@@ -2838,14 +2833,69 @@ Cleanup:
     CoUninitialize();
 }
 
+static BOOL ResourceScriptModule(_Out_writes_(MAX_PATH) PWSTR Module)
+{
+    DWORD Length = GetModuleFileNameW(NULL, Module, MAX_PATH);
+
+    ok(Length && Length < MAX_PATH, "GetModuleFileNameW returned %lu\n", Length);
+    return Length && Length < MAX_PATH;
+}
+
 START_TEST(DocumentResourceScript)
 {
-    CheckResourceScript(101, L"start-named-numbered-both");
+    static const char Literal[] = "document.title += '-literal';";
+    WCHAR Module[MAX_PATH], Temp[MAX_PATH], File[MAX_PATH];
+    HRSRC Number, Name;
+    HMODULE Copy;
+    DWORD Length;
+    HANDLE Update;
+    BOOL Added, Saved;
+
+    if (!ResourceScriptModule(Module))
+        return;
+    CheckResourceScript(Module, 101, L"start-named-numbered-both");
+
+    /* llvm-rc rejects a quoted decimal name, so add it to a private copy. */
+    Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
+    if (!Length || Length >= ARRAYSIZE(Temp) || !GetTempFileNameW(Temp, L"res", 0, File))
+    {
+        ok(0, "Cannot create a temporary resource file, error %lu\n", GetLastError());
+        return;
+    }
+    if (!CopyFileW(Module, File, FALSE))
+    {
+        ok(0, "Cannot copy the page resources, error %lu\n", GetLastError());
+        goto Cleanup;
+    }
+    Update = BeginUpdateResourceW(File, FALSE);
+    ok(Update != NULL, "BeginUpdateResourceW failed, error %lu\n", GetLastError());
+    if (!Update)
+        goto Cleanup;
+    Added = UpdateResourceW(Update, MAKEINTRESOURCEW(10), L"202", 0, (PVOID)Literal, sizeof(Literal) - 1);
+    ok(Added, "Cannot add the literal resource name, error %lu\n", GetLastError());
+    Saved = EndUpdateResourceW(Update, !Added);
+    ok(Saved, "EndUpdateResourceW failed, error %lu\n", GetLastError());
+    if (!Added || !Saved)
+        goto Cleanup;
+    Copy = LoadLibraryExW(File, NULL, LOAD_LIBRARY_AS_DATAFILE);
+    ok(Copy != NULL, "Cannot read the resource copy, error %lu\n", GetLastError());
+    if (!Copy)
+        goto Cleanup;
+    Number = FindResourceW(Copy, MAKEINTRESOURCEW(202), MAKEINTRESOURCEW(10));
+    Name = FindResourceW(Copy, L"202", MAKEINTRESOURCEW(10));
+    ok(Number && Name && Number != Name, "Expected distinct numeric and named script resources\n");
+    FreeLibrary(Copy);
+    CheckResourceScript(File, 101, L"start-named-numbered-both");
+Cleanup:
+    ok(DeleteFileW(File), "Cannot delete the resource copy, error %lu\n", GetLastError());
 }
 
 START_TEST(DocumentDeferredScript)
 {
-    CheckResourceScript(102, L"start-head-inline-body-first-second");
+    WCHAR Module[MAX_PATH];
+
+    if (ResourceScriptModule(Module))
+        CheckResourceScript(Module, 102, L"start-head-inline-body-first-second");
 }
 
 START_TEST(DocumentSelectorAlias)
