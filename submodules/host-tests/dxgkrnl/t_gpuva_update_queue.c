@@ -47,6 +47,11 @@ static PWORK_QUEUE_ITEM WorkItems[TEST_MAX_LOG];
 static ULONG WorkHead;
 static ULONG WorkTail;
 static D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION Ops[TEST_MAX_OPS];
+static ULONG64 ReachDuringApplyId;
+static ULONG ReachDuringApplyWait = MAXULONG;
+static UINT64 ReachDuringApplyValue;
+
+static VOID RunWorkItems(VOID);
 
 NTSTATUS
 DxgkGpuVaValidateUpdate(PDXGKRNL_ADAPTER Adapter, PDXGKRNL_PROCESS Process, CONST D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations, UINT NumOperations)
@@ -66,6 +71,15 @@ DxgkGpuVaApplyUpdate(PDXGKRNL_ADAPTER Adapter, PDXGKRNL_PROCESS Process, CONST D
     HOST_CHECK_MSG(Attached != 0, "the update runs outside the program's address space");
     if (AppliedCount < TEST_MAX_LOG)
         Applied[AppliedCount++] = Operations[0].Map.BaseAddress;
+    if (ReachDuringApplyWait != MAXULONG && Operations[0].Map.BaseAddress == ReachDuringApplyId)
+    {
+        ULONG Index = ReachDuringApplyWait;
+
+        ReachDuringApplyWait = MAXULONG;
+        FenceCurrent = ReachDuringApplyValue;
+        Armed[Index].Routine(&Armed[Index].Wait->CoreRequest, STATUS_SUCCESS, Armed[Index].Context);
+        RunWorkItems();
+    }
     return STATUS_SUCCESS;
 }
 
@@ -354,6 +368,31 @@ main(void)
     Status = Submit(&ContextA, TEST_FENCE, 0, FALSE, 0x9000000, 1);
     HOST_CHECK(Status == STATUS_SUCCESS);
     HOST_CHECK_MSG(AppliedCount == 5 && Applied[4] == 0x9000000, "an update on an empty queue behind a reached fence did not run at once");
+
+    Status = Submit(&ContextB, TEST_FENCE, 40, FALSE, 0xA000000, 1);
+    HOST_CHECK(Status == STATUS_SUCCESS);
+    TestDevice.ExecutionState = D3DKMT_DEVICEEXECUTION_RESET;
+    FireWait(ArmedCount - 1, 40, STATUS_SUCCESS);
+    HOST_CHECK_MSG(AppliedCount == 5 && SignalCount == 4, "an update ran on a device that stopped while it waited: %u applied, %u signals", AppliedCount, SignalCount);
+    Status = Submit(&ContextB, TEST_FENCE, 0, FALSE, 0xB000000, 1);
+    HOST_CHECK_MSG(Status == STATUS_DEVICE_REMOVED, "an update on a stopped device returns 0x%08X", Status);
+    HOST_CHECK_MSG(AppliedCount == 5 && FenceRefs == 0 && DeviceRefs == 0 && ProcessRefs == 0,
+                   "an update refused on a stopped device ran or kept references: %u applied, fence %d device %d process %d",
+                   AppliedCount, FenceRefs, DeviceRefs, ProcessRefs);
+    TestDevice.ExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
+
+    Status = Submit(&ContextA, TEST_FENCE, 50, FALSE, 0xC000000, 1);
+    HOST_CHECK(Status == STATUS_SUCCESS);
+    Status = Submit(&ContextB, TEST_FENCE, 60, FALSE, 0xD000000, 1);
+    HOST_CHECK(Status == STATUS_SUCCESS);
+    ReachDuringApplyId = 0xC000000;
+    ReachDuringApplyWait = ArmedCount - 1;
+    ReachDuringApplyValue = 60;
+    FireWait(ArmedCount - 2, 50, STATUS_SUCCESS);
+    HOST_CHECK_MSG(ReachDuringApplyWait == MAXULONG, "the second fence was not reached while the first update was applied");
+    HOST_CHECK_MSG(AppliedCount == 7 && Applied[5] == 0xC000000 && Applied[6] == 0xD000000,
+                   "an update whose fence was reached while another one was applied did not run after it: %u applied", AppliedCount);
+    HOST_CHECK_MSG(SignalCount == 6 && Signals[4] == 51 && Signals[5] == 61, "the updates applied back to back signalled %u values", SignalCount);
 
     HOST_CHECK_MSG(UnreferencedWaits == 0, "%u waits for room on a device the caller held no reference to", UnreferencedWaits);
     HOST_CHECK_MSG(IsListEmpty(&TestDevice.GpuVaUpdateQueue.Pending), "updates are left in the queue");
