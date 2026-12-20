@@ -318,6 +318,7 @@ extern void func_RtlPrefixUnicodeString(void);
 extern void func_RtlUnicodeStringToAnsiString(void);
 extern void func_RtlUnicodeStringToCountedOemString(void);
 extern void func_RtlUnicodeToOemN(void);
+extern void func_RtlIsTextUnicode(void);
 extern void func_RtlUTF8StringToUnicodeString(void);
 extern void func_RtlUnwind(void);
 extern void func_RtlUpcaseUnicodeStringToCountedOemString(void);
@@ -343,6 +344,7 @@ extern void func_ThreadStackRelease(void);
 extern void func_ScanfSecure(void);
 extern void func_StackProbe(void);
 extern void func_SystemProcessExtension(void);
+extern void func_SystemProcessNames(void);
 extern void func_SystemTimeAtBoot(void);
 extern void func_RtlSecondsSince1970ToTime(void);
 extern void func_TimerResolution(void);
@@ -690,6 +692,7 @@ const struct test winetest_testlist[] =
     { "RtlUnicodeStringToCountedOemString", func_RtlUnicodeStringToCountedOemString },
     { "RtlUnicodeStringToOemSize",      func_RtlxUnicodeStringToOemSize },
     { "RtlUnicodeToOemN",               func_RtlUnicodeToOemN },
+    { "RtlIsTextUnicode",               func_RtlIsTextUnicode },
     { "RtlUTF8StringToUnicodeString", func_RtlUTF8StringToUnicodeString },
     { "RtlUpcaseUnicodeStringToCountedOemString", func_RtlUpcaseUnicodeStringToCountedOemString },
     { "RtlValidateUnicodeString",       func_RtlValidateUnicodeString },
@@ -709,6 +712,7 @@ const struct test winetest_testlist[] =
     { "ScanfSecure",                    func_ScanfSecure },
     { "StackProbe",                     func_StackProbe },
     { "SystemProcessExtension",         func_SystemProcessExtension },
+    { "SystemProcessNames",             func_SystemProcessNames },
     { "SystemTimeAtBoot",               func_SystemTimeAtBoot },
     { "RtlSecondsSince1970ToTime", func_RtlSecondsSince1970ToTime },
     { "TimerResolution",                func_TimerResolution },

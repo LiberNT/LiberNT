@@ -326,6 +326,7 @@ list(APPEND SOURCE
     RtlUnicodeStringToAnsiString.c
     RtlUnicodeStringToCountedOemString.c
     RtlUnicodeToOemN.c
+    RtlIsTextUnicode.c
     RtlUpcaseUnicodeStringToCountedOemString.c
     RtlValidateUnicodeString.c
     RtlWaitOnAddress.c
@@ -341,6 +342,7 @@ list(APPEND SOURCE
     SystemInfo.c
     SystemProcessProtection.c
     SystemProcessExtension.c
+    SystemProcessNames.c
     SystemTimeAtBoot.c
     Timer.c
     UserHiveLinks.c

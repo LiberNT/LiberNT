@@ -3614,6 +3614,7 @@
 @ stdcall -arch=arm,arm64 HalpRegisterPciRouteQuery(ptr)
 @ stdcall -arch=arm,arm64 HalpSetPciRoutingMap(ptr long)
 @ stdcall -arch=arm,arm64 HalpRecordPciMaxGsi(ptr)
+@ stdcall -arch=arm,arm64 HalpSetAcpiInterruptShape(long long long)
 @ stdcall -arch=arm,arm64 HalpGetMessageRoutingInfo(ptr)
 @ stdcall -arch=arm,arm64 IoFlushAdapterBuffers(ptr ptr ptr ptr long long)
 @ stdcall -arch=arm,arm64 IoFreeAdapterChannel(ptr)

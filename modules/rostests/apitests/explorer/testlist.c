@@ -15,6 +15,9 @@ extern void func_FilesFirstOpen(void);
 extern void func_FilesNavigationScroll(void);
 extern void func_FilesNavLane(void);
 extern void func_FilesNavButtons(void);
+extern void func_FilesNavDriveRemoved(void);
+extern void func_FilesNavDriveReplaced(void);
+extern void func_FilesNavDriveExpanded(void);
 extern void func_FilesQuickAccessPane(void);
 extern void func_FilesSavedColumns(void);
 extern void func_FilesComputerLayout(void);
@@ -52,6 +55,7 @@ extern void func_DockRunningDots(void);
 extern void func_TaskPreview(void);
 extern void func_TaskIconScale(void);
 extern void func_TaskIconWait(void);
+extern void func_TaskbarAutoHide(void);
 extern void func_TaskbarGlomLevel(void);
 extern void func_TaskbarGrouping(void);
 extern void func_TaskbarPlaces(void);
@@ -79,6 +83,9 @@ const struct test winetest_testlist[] =
     { "FilesNavigationScroll", func_FilesNavigationScroll },
     { "FilesNavLane", func_FilesNavLane },
     { "FilesNavButtons", func_FilesNavButtons },
+    { "FilesNavDriveRemoved", func_FilesNavDriveRemoved },
+    { "FilesNavDriveReplaced", func_FilesNavDriveReplaced },
+    { "FilesNavDriveExpanded", func_FilesNavDriveExpanded },
     { "FilesQuickAccessPane", func_FilesQuickAccessPane },
     { "FilesSavedColumns", func_FilesSavedColumns },
     { "FilesComputerLayout", func_FilesComputerLayout },
@@ -116,6 +123,7 @@ const struct test winetest_testlist[] =
     { "TaskPreview", func_TaskPreview },
     { "TaskIconScale", func_TaskIconScale },
     { "TaskIconWait", func_TaskIconWait },
+    { "TaskbarAutoHide", func_TaskbarAutoHide },
     { "TaskbarGlomLevel", func_TaskbarGlomLevel },
     { "TaskbarGrouping", func_TaskbarGrouping },
     { "TaskbarPlaces", func_TaskbarPlaces },

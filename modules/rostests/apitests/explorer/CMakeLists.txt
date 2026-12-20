@@ -25,6 +25,7 @@ list(APPEND SOURCE
     TaskPreview.c
     TaskIconScale.c
     TaskIconWait.c
+    TaskbarAutoHide.c
     TaskbarGlomLevel.c
     TaskbarGrouping.c
     TaskbarPlaces.c
@@ -39,7 +40,7 @@ include_directories(${REACTOS_SOURCE_DIR}/subsystems/win/win32k ../gditools)
 add_executable(explorer_apitest ${SOURCE})
 target_link_libraries(explorer_apitest wine uuid gditools)
 set_module_type(explorer_apitest win32cui)
-add_importlibs(explorer_apitest advapi32 ole32 oleaut32 shlwapi shell32 uxtheme user32 gdi32 version msvcrt kernel32 ntdll)
+add_importlibs(explorer_apitest advapi32 cfgmgr32 ole32 oleaut32 shlwapi shell32 uxtheme user32 gdi32 version msvcrt kernel32 ntdll)
 add_rostests_file(TARGET explorer_apitest)
 
 add_executable(explorer_apitest_window explorer_apitest_window.c)

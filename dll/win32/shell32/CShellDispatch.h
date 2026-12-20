@@ -1,31 +1,29 @@
 /*
- * PROJECT:     shell32
- * LICENSE:     LGPL-2.1+ (https://spdx.org/licenses/LGPL-2.1+)
- * PURPOSE:     IShellDispatch implementation
- * COPYRIGHT:   Copyright 2015-2018 Mark Jansen (mark.jansen@reactos.org)
+ * PROJECT:     LiberNT Shell
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Shell automation object (Shell.Application)
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#ifndef _SHELLDISPATCH_H_
-#define _SHELLDISPATCH_H_
+#pragma once
 
 #undef ShellExecute
 
-class CShellDispatch:
+class CShellDispatch :
     public CComCoClass<CShellDispatch, &CLSID_Shell>,
     public CComObjectRootEx<CComMultiThreadModelNoCS>,
     public IDispatchImpl<IShellDispatch6, &IID_IShellDispatch6>,
     public IObjectSafety,
     public IObjectWithSite
 {
-private:
+    CComPtr<IUnknown> m_Site;
+    DWORD m_SafetyOptions;
 
 public:
     CShellDispatch();
-    ~CShellDispatch();
 
     HRESULT Initialize();
 
-    // *** IShellDispatch methods ***
     STDMETHOD(get_Application)(IDispatch **ppid) override;
     STDMETHOD(get_Parent)(IDispatch **ppid) override;
     STDMETHOD(NameSpace)(VARIANT vDir, Folder **ppsdf) override;
@@ -48,39 +46,34 @@ public:
     STDMETHOD(FindFiles)() override;
     STDMETHOD(FindComputer)() override;
     STDMETHOD(RefreshMenu)() override;
-    STDMETHOD(ControlPanelItem)(BSTR szDir) override;
+    STDMETHOD(ControlPanelItem)(BSTR bstrDir) override;
 
-    // *** IShellDispatch2 methods ***
-    STDMETHOD(IsRestricted)(BSTR group, BSTR restriction, LONG *value) override;
-    STDMETHOD(ShellExecute)(BSTR file, VARIANT args, VARIANT dir, VARIANT op, VARIANT show) override;
-    STDMETHOD(FindPrinter)(BSTR name, BSTR location, BSTR model) override;
-    STDMETHOD(GetSystemInformation)(BSTR name, VARIANT *ret) override;
-    STDMETHOD(ServiceStart)(BSTR service, VARIANT persistent, VARIANT *ret) override;
-    STDMETHOD(ServiceStop)(BSTR service, VARIANT persistent, VARIANT *ret) override;
-    STDMETHOD(IsServiceRunning)(BSTR service, VARIANT *running) override;
-    STDMETHOD(CanStartStopService)(BSTR service, VARIANT *ret) override;
-    STDMETHOD(ShowBrowserBar)(BSTR clsid, VARIANT show, VARIANT *ret) override;
+    STDMETHOD(IsRestricted)(BSTR Group, BSTR Restriction, LONG *plRestrictValue) override;
+    STDMETHOD(ShellExecute)(BSTR File, VARIANT vArgs, VARIANT vDir, VARIANT vOperation, VARIANT vShow) override;
+    STDMETHOD(FindPrinter)(BSTR Name, BSTR Location, BSTR Model) override;
+    STDMETHOD(GetSystemInformation)(BSTR Name, VARIANT *pv) override;
+    STDMETHOD(ServiceStart)(BSTR ServiceName, VARIANT Persistent, VARIANT *pSuccess) override;
+    STDMETHOD(ServiceStop)(BSTR ServiceName, VARIANT Persistent, VARIANT *pSuccess) override;
+    STDMETHOD(IsServiceRunning)(BSTR ServiceName, VARIANT *pRunning) override;
+    STDMETHOD(CanStartStopService)(BSTR ServiceName, VARIANT *pCanStartStop) override;
+    STDMETHOD(ShowBrowserBar)(BSTR bstrClsid, VARIANT bShow, VARIANT *pSuccess) override;
 
-    // *** IShellDispatch3 methods ***
-    STDMETHOD(AddToRecent)(VARIANT file, BSTR category) override;
+    STDMETHOD(AddToRecent)(VARIANT varFile, BSTR bstrCategory) override;
 
-    // *** IShellDispatch4 methods ***
     STDMETHOD(WindowsSecurity)() override;
     STDMETHOD(ToggleDesktop)() override;
-    STDMETHOD(ExplorerPolicy)(BSTR policy, VARIANT *value) override;
-    STDMETHOD(GetSetting)(LONG setting, VARIANT_BOOL *result) override;
+    STDMETHOD(ExplorerPolicy)(BSTR bstrPolicyName, VARIANT *pValue) override;
+    STDMETHOD(GetSetting)(LONG lSetting, VARIANT_BOOL *pResult) override;
 
     STDMETHOD(WindowSwitcher)() override;
 
     STDMETHOD(SearchCommand)() override;
 
-    // *** IObjectSafety methods ***
     STDMETHOD(GetInterfaceSafetyOptions)(REFIID riid, DWORD *pdwSupportedOptions, DWORD *pdwEnabledOptions) override;
     STDMETHOD(SetInterfaceSafetyOptions)(REFIID riid, DWORD dwOptionSetMask, DWORD dwEnabledOptions) override;
 
-    // *** IObjectWithSite methods ***
     STDMETHOD(SetSite)(IUnknown *pUnkSite) override;
-    STDMETHOD(GetSite)(REFIID riid, PVOID *ppvSite) override;
+    STDMETHOD(GetSite)(REFIID riid, void **ppvSite) override;
 
 DECLARE_REGISTRY_RESOURCEID(IDR_SHELL)
 DECLARE_NOT_AGGREGATABLE(CShellDispatch)
@@ -99,5 +92,3 @@ BEGIN_COM_MAP(CShellDispatch)
     COM_INTERFACE_ENTRY_IID(IID_IObjectWithSite, IObjectWithSite)
 END_COM_MAP()
 };
-
-#endif /* _SHELLDISPATCH_H_ */
