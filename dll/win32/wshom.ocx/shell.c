@@ -1862,6 +1862,20 @@ static HRESULT split_reg_path(const WCHAR *path, WCHAR **subkey, WCHAR **value)
         *value = NULL;
     }
     else {
+#ifdef __LIBERNT__
+        WCHAR *last = wcsrchr(*subkey, '\\');
+        unsigned int len = last > *subkey ? last - *subkey - 1 : 0;
+        WCHAR *ret;
+
+        ret = malloc((len + 1)*sizeof(WCHAR));
+        if (!ret)
+            return E_OUTOFMEMORY;
+
+        memcpy(ret, *subkey + 1, len*sizeof(WCHAR));
+        ret[len] = 0;
+        *subkey = ret;
+        *value = last + 1;
+#else
         *value = wcsrchr(*subkey, '\\');
         if (*value - *subkey > 1) {
             unsigned int len = *value - *subkey - 1;
@@ -1876,6 +1890,7 @@ static HRESULT split_reg_path(const WCHAR *path, WCHAR **subkey, WCHAR **value)
             *subkey = ret;
         }
         (*value)++;
+#endif
     }
 
     return S_OK;
