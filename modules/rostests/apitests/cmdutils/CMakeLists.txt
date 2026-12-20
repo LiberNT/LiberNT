@@ -7,7 +7,8 @@ list(APPEND SOURCE
     setx.c
     takeown.c
     testlist.c
-    tzutil.c)
+    tzutil.c
+    wmic.c)
 
 add_executable(cmdutils_apitest ${SOURCE})
 set_module_type(cmdutils_apitest win32cui)
