@@ -416,3 +416,99 @@ RunToolBoundedBytes(PCWSTR Tool, PCWSTR Arguments, const VOID *Input, DWORD Size
     }
     return RunToolBoundedOn(Tool, Arguments, In, Result);
 }
+
+/* Every write to standard output fails: the reader of its pipe is closed before the tool starts. */
+BOOL
+RunToolClosedOutput(PCWSTR Tool, PCWSTR Arguments, PDWORD Result)
+{
+    SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
+    PROCESS_INFORMATION Process;
+    HANDLE In, Error, Read, Write;
+    DWORD Wait;
+    BOOL Success = FALSE;
+
+    *Result = MAXDWORD;
+    Errors[0] = 0;
+    In = CreateStream(NULL);
+    if (In == INVALID_HANDLE_VALUE)
+    {
+        ok(0, "Cannot create the input of %ls: %lu\n", Tool, GetLastError());
+        return FALSE;
+    }
+    Error = CreateStream(NULL);
+    if (Error == INVALID_HANDLE_VALUE)
+    {
+        ok(0, "Cannot create the error stream of %ls: %lu\n", Tool, GetLastError());
+        CloseHandle(In);
+        return FALSE;
+    }
+    if (!CreatePipe(&Read, &Write, &Security, 0))
+    {
+        ok(0, "Cannot create the output pipe of %ls: %lu\n", Tool, GetLastError());
+        CloseHandle(Error);
+        CloseHandle(In);
+        return FALSE;
+    }
+    CloseHandle(Read);
+    if (StartTool(Tool, Arguments, In, Write, Error, CREATE_NO_WINDOW, &Process))
+    {
+        Wait = WaitForSingleObject(Process.hProcess, TOOL_BOUND_MS);
+        if (Wait == WAIT_OBJECT_0)
+        {
+            Success = GetExitCodeProcess(Process.hProcess, Result);
+        }
+        else
+        {
+            ok(0, "%ls %ls wait returned %lu\n", Tool, Arguments, Wait);
+            if (!TerminateProcess(Process.hProcess, MAXDWORD))
+                ok(0, "TerminateProcess failed: %lu\n", GetLastError());
+            else if (WaitForSingleObject(Process.hProcess, TOOL_BOUND_MS) != WAIT_OBJECT_0)
+                ok(0, "%ls %ls did not terminate\n", Tool, Arguments);
+        }
+        CloseHandle(Process.hThread);
+        CloseHandle(Process.hProcess);
+    }
+    else
+    {
+        ok(0, "Cannot start %ls: %lu\n", Tool, GetLastError());
+    }
+    CloseHandle(Write);
+    CloseHandle(In);
+    ReadStream(Error, Errors, sizeof(Errors));
+    return Success;
+}
+
+VOID
+CheckClosedOutput(PCWSTR Tool, const CLOSED_OUTPUT_TEST *Tests, ULONG Count)
+{
+    CHAR Shown[ARRAYSIZE(Errors) * 2];
+    ULONG Index;
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        DWORD Result;
+        size_t From, To = 0;
+
+        ok(RunToolClosedOutput(Tool, Tests[Index].Arguments, &Result), "closed %lu: %ls %ls did not end\n", Index, Tool,
+           Tests[Index].Arguments);
+        ok(Result == Tests[Index].Result, "closed %lu: %ls %ls returned %lu\n", Index, Tool, Tests[Index].Arguments,
+           Result);
+        if (!IsEnglish())
+            continue;
+        for (From = 0; Errors[From] && To + 3 < sizeof(Shown); ++From)
+        {
+            if (Errors[From] == '\r' || Errors[From] == '\n')
+            {
+                Shown[To++] = '\\';
+                Shown[To++] = Errors[From] == '\r' ? 'r' : 'n';
+            }
+            else
+            {
+                Shown[To++] = Errors[From];
+            }
+        }
+        Shown[To] = 0;
+        ok(!strcmp(Errors, Tests[Index].Errors), "closed %lu: %ls %ls reported '%s'\n", Index, Tool,
+           Tests[Index].Arguments, Shown);
+    }
+}
