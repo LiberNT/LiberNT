@@ -2098,7 +2098,7 @@ RETURN_CODE WCMD_move(void)
   WCHAR            src[MAX_PATH];
   WCHAR            dest[MAX_PATH];
   WCHAR           *filepart = NULL;
-  BOOL             wildcards, destisdir, sourceisdir = FALSE, skipped, force;
+  BOOL             wildcards, destisdir, sourceisdir = FALSE, skipped, force, failed = FALSE;
   DWORD            attribs, error, moved = 0;
 
   if (param1[0] == 0x00) {
@@ -2136,53 +2136,51 @@ RETURN_CODE WCMD_move(void)
       sourceisdir = TRUE;
     }
     if (head && !destisdir) {
-      FindClose(hff);
       WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_MOVEMULTIPLE));
-      errorlevel = ERROR_INVALID_FUNCTION;
-      goto cleanup;
+      failed = TRUE;
+      break;
     }
     bytes = (wcslen(fd.cFileName) + 1) * sizeof(WCHAR);
     entry = malloc(sizeof(*entry) + bytes);
     if (!entry) {
-      FindClose(hff);
       WCMD_print_system_message(ERROR_NOT_ENOUGH_MEMORY);
-      errorlevel = ERROR_INVALID_FUNCTION;
-      goto cleanup;
+      failed = TRUE;
+      break;
     }
     memcpy(entry->name, fd.cFileName, bytes);
     entry->next = NULL;
     *tail = entry;
     tail = &entry->next;
   } while (FindNextFileW(hff, &fd));
-  error = GetLastError();
+  error = failed ? NO_ERROR : GetLastError();
   FindClose(hff);
-  if (error != ERROR_NO_MORE_FILES || !head) {
+  if (!failed && (error != ERROR_NO_MORE_FILES || !head)) {
     WCMD_print_system_message(error == ERROR_NO_MORE_FILES ? ERROR_INVALID_NAME : error);
-    errorlevel = ERROR_INVALID_FUNCTION;
-    goto cleanup;
+    failed = TRUE;
   }
 
-  errorlevel = NO_ERROR;
-  force = WCMD_move_force();
-  *filepart = L'\0';
-  for (entry = head; entry; entry = entry->next) {
-    if (FAILED(StringCchPrintfW(src, ARRAY_SIZE(src), L"%s%s", input, entry->name)) ||
-        FAILED(destisdir ? StringCchPrintfW(dest, ARRAY_SIZE(dest), L"%s\\%s", output, entry->name)
-                         : StringCchCopyW(dest, ARRAY_SIZE(dest), output))) {
-      WCMD_print_system_message(ERROR_FILENAME_EXCED_RANGE);
-      errorlevel = ERROR_INVALID_FUNCTION;
-      continue;
+  errorlevel = failed ? ERROR_INVALID_FUNCTION : NO_ERROR;
+  if (!failed) {
+    force = WCMD_move_force();
+    *filepart = L'\0';
+    for (entry = head; entry; entry = entry->next) {
+      if (FAILED(StringCchPrintfW(src, ARRAY_SIZE(src), L"%s%s", input, entry->name)) ||
+          FAILED(destisdir ? StringCchPrintfW(dest, ARRAY_SIZE(dest), L"%s\\%s", output, entry->name)
+                           : StringCchCopyW(dest, ARRAY_SIZE(dest), output))) {
+        WCMD_print_system_message(ERROR_FILENAME_EXCED_RANGE);
+        errorlevel = ERROR_INVALID_FUNCTION;
+        continue;
+      }
+      if (!WCMD_move_one(src, dest, sourceisdir ? 0 : MOVEFILE_COPY_ALLOWED, wildcards, &force, &skipped)) {
+        WCMD_print_system_message(GetLastError());
+        errorlevel = ERROR_INVALID_FUNCTION;
+      } else if (!skipped) {
+        moved++;
+      }
     }
-    if (!WCMD_move_one(src, dest, sourceisdir ? 0 : MOVEFILE_COPY_ALLOWED, wildcards, &force, &skipped)) {
-      WCMD_print_system_message(GetLastError());
-      errorlevel = ERROR_INVALID_FUNCTION;
-    } else if (!skipped) {
-      moved++;
-    }
-  }
 
-  WCMD_output(WCMD_LoadMessage(sourceisdir ? WCMD_LNT_DIRSMOVED : WCMD_LNT_FILESMOVED), moved);
-cleanup:
+    WCMD_output(WCMD_LoadMessage(sourceisdir ? WCMD_LNT_DIRSMOVED : WCMD_LNT_FILESMOVED), moved);
+  }
   while (head) {
     entry = head;
     head = head->next;

@@ -186,7 +186,7 @@ RunCmd(PCSTR Command, PCSTR Input, PCMD_RESULT Result)
 }
 
 #define CheckCmd(c, i, o, e, x) \
-    do { if (!CheckCmd_(__LINE__, c, i, o, e, x)) goto cleanup; } while (0)
+    do { if (!CheckCmd_(__LINE__, c, i, o, e, x)) { CleanupDirs(); return; } } while (0)
 static BOOL
 CheckCmd_(INT Line, PCSTR Command, PCSTR Input, PCSTR Out, PCSTR Err, DWORD Exit)
 {
@@ -324,7 +324,6 @@ START_TEST(copy)
     CheckCmd("copy missing.txt+a.txt cat3.txt", NULL, "The system cannot find the file specified.\r\n", "", 1);
     ok(!Exists("cat3.txt"), "copy missing.txt+a.txt created cat3.txt\n");
 
-cleanup:
     CleanupDirs();
 }
 
@@ -445,7 +444,6 @@ START_TEST(move)
     StringCbCatA(Expected, sizeof(Expected), "       10 file(s) moved.\r\n");
     CheckCmd("move t*.dat ten", NULL, Expected, "", 0);
 
-cleanup:
     CleanupDirs();
 }
 
@@ -512,14 +510,16 @@ START_TEST(mklink)
     CheckCmd("mklink /h hl.txt a.txt", NULL, "", "Cannot create a file when that file already exists.\r\n", 1);
     CheckCmd("mklink /h h2.txt missing.txt", NULL, "", "The system cannot find the file specified.\r\n", 1);
     if (!CheckMklinkUsage("mklink", FALSE) || !CheckMklinkUsage("mklink one.txt", TRUE))
-        goto cleanup;
+    {
+        CleanupDirs();
+        return;
+    }
     CheckCmd("mklink \"s p.txt\" a.txt", NULL, "symbolic link created for s p.txt <<===>> a.txt\r\n", "", 0);
     CheckCmd("mklink /j jx nowhere", NULL, "Junction created for jx <<===>> nowhere\r\n", "", 0);
     CheckCmd("mklink /H /D hd.txt a.txt", NULL, "Hardlink created for hd.txt <<===>> a.txt\r\n", "", 0);
     CheckCmd("mklink one.txt two.txt three.txt", NULL, "", "The syntax of the command is incorrect.\r\n", 1);
     CheckCmd("mklink /z x.txt a.txt", NULL, "", "Invalid switch - \"z\".\r\n", 1);
 
-cleanup:
     CleanupDirs();
 }
 
@@ -562,12 +562,12 @@ START_TEST(movevolume)
     StringCbPrintfA(File, sizeof(File), "%s\\new.txt", Target);
     StringCbPrintfA(Command, sizeof(Command), "move old.txt %s", File);
     WriteText("old.txt", Contents);
-    CheckCmd(Command, NULL, "        1 file(s) moved.\r\n", "", 0);
-    ok(!Exists("old.txt"), "Source still exists\n");
-    ReadText(File, Buffer, sizeof(Buffer));
-    ok(!strcmp(Buffer, Contents), "Unexpected destination contents %s\n", wine_dbgstr_a(Buffer));
-
-cleanup:
+    if (CheckCmd_(__LINE__, Command, NULL, "        1 file(s) moved.\r\n", "", 0))
+    {
+        ok(!Exists("old.txt"), "Source still exists\n");
+        ReadText(File, Buffer, sizeof(Buffer));
+        ok(!strcmp(Buffer, Contents), "Unexpected destination contents %s\n", wine_dbgstr_a(Buffer));
+    }
     if (!ChildPending)
     {
         if (!DeleteFileA(File))
