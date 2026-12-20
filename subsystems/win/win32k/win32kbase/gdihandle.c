@@ -575,6 +575,31 @@ W32kDeleteGdiHandle(
     return TRUE;
 }
 
+ULONG
+NTAPI
+W32kCountGdiObjects(
+    _In_opt_ HANDLE ProcessId)
+{
+    PW32K_GDI_ENTRY Entry;
+    ULONG Count = 0;
+    ULONG Index;
+
+    PAGED_CODE();
+
+    W32kAcquireGdiShared();
+    for (Index = 1; Index < W32kGdiUsed; Index++)
+    {
+        Entry = &W32kGdiEntries[Index];
+        if (Entry->Type == W32kGdiTypeNone || (Entry->Flags & (W32K_GDI_ENTRY_DELETED | W32K_GDI_ENTRY_STOCK)))
+            continue;
+        if (ProcessId == NULL || Entry->OwnerProcessId == ProcessId)
+            Count++;
+    }
+    ASSERT(Count <= W32kGdiLive);
+    W32kReleaseGdiShared();
+    return Count;
+}
+
 VOID
 W32kDestroyProcessGdiObjects(
     _In_ HANDLE ProcessId)

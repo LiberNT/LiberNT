@@ -13,6 +13,7 @@ add_library(win32kfull MODULE
     nonclient.c
     cursor.c
     fgboost.c
+    guires.c
     focus.c
     attach.c
     hook.c

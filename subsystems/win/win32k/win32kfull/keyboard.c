@@ -14,6 +14,26 @@
 
 /* Set once Alt combined with another key into a system key: releasing Alt is then a plain key-up */
 static BOOLEAN W32kAltCombination;
+static PW32K_THREAD W32kInputBlocker;
+
+BOOLEAN
+W32kInputBlocked(
+    _In_ BOOLEAN Injected)
+{
+    ASSERT(W32kIsUserLocked());
+    if (W32kInputBlocker == NULL)
+        return FALSE;
+    return !Injected || W32kGetCurrentThread() != W32kInputBlocker;
+}
+
+VOID
+W32kBlockInputThreadExit(
+    _In_ PW32K_THREAD W32Thread)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    if (W32kInputBlocker == W32Thread)
+        W32kInputBlocker = NULL;
+}
 
 static
 UCHAR
@@ -77,6 +97,9 @@ W32kPostInputMessage(
     Entry->Translated = (WakeBit == QS_KEY || WakeBit == QS_RAWINPUT);
     if (Source != NULL)
         Entry->Source = *Source;
+    if (WakeBit == QS_KEY || WakeBit == QS_MOUSEBUTTON)
+        W32kForegroundInputEvent(Window->Thread,
+                                 (Message == WM_KEYDOWN || Message == WM_SYSKEYDOWN) && WParam == VK_MENU);
     InsertTailList(&Input->Messages, &Entry->Link);
     W32kWakeQueue(Queue, WakeBit);
     return Entry;
@@ -201,6 +224,9 @@ W32kKeyEvent(
 
     ASSERT(W32kIsUserLockedExclusive());
 
+    /* FIXME: Ctrl+Alt+Del does not lift a BlockInput block */
+    if (W32kInputBlocked(Device == NULL))
+        return;
     Target = W32kKeyTarget(&System);
 
     if (Unicode)
@@ -406,6 +432,7 @@ NtUserSendInput(
 {
     INPUT Input;
     NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Blocked;
     UINT Index;
 
     PAGED_CODE();
@@ -413,6 +440,15 @@ NtUserSendInput(
     if (Size != sizeof(INPUT) || Count == 0)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    W32kEnterUserShared();
+    Blocked = W32kInputBlocked(TRUE);
+    W32kLeaveUser();
+    if (Blocked)
+    {
+        /* FIXME: the last error of input blocked by another thread is not measured yet; ERROR_ACCESS_DENIED stands in */
+        W32kSetLastError(ERROR_ACCESS_DENIED);
         return 0;
     }
     /* TODO: refuse input to a desktop that is not the input desktop and to windows of a higher integrity level */
@@ -619,4 +655,42 @@ NtUserGetKeyboardLayoutName(
         return FALSE;
     }
     return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserBlockInput(
+    _In_ BOOL Block)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    BOOL Result = FALSE;
+
+    PAGED_CODE();
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    /* TODO: refuse a caller whose desktop is not the input desktop */
+    W32kEnterUserExclusive();
+    if (Block)
+    {
+        if (W32kInputBlocker == NULL)
+        {
+            W32kInputBlocker = W32Thread;
+            Result = TRUE;
+        }
+    }
+    else if (W32kInputBlocker == W32Thread)
+    {
+        W32kInputBlocker = NULL;
+        Result = TRUE;
+    }
+    W32kLeaveUser();
+    if (!Result)
+    {
+        /* FIXME: the last error of a refused block or unblock is not measured yet; ERROR_ACCESS_DENIED stands in */
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+    }
+    return Result;
 }

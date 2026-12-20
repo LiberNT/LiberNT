@@ -439,8 +439,10 @@ NtUserFlashWindowEx(
         W32kLeaveUser();
         return FALSE;
     }
-    /* TODO: FLASHW_TRAY, FLASHW_TIMER, FLASHW_TIMERNOFG, uCount and dwTimeout through the shell hook */
+    /* TODO: FLASHW_TIMER, FLASHW_TIMERNOFG, uCount and dwTimeout */
     W32kThreadLock(Window, &Lock);
+    if ((Info.dwFlags & FLASHW_TRAY) && W32kIsTaskWindow(Window))
+        W32kShellNotifyWindow(Window, HSHELL_REDRAW, TRUE, TRUE);
     if (Window->Style & WS_MINIMIZE)
     {
         W32kRedrawWindow(Window, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_FRAME);

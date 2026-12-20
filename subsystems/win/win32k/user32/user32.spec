@@ -3,7 +3,7 @@
 @ stdcall AdjustWindowRect(ptr long long)
 @ stdcall AdjustWindowRectEx(ptr long long long)
 @ stdcall AdjustWindowRectExForDpi(ptr long long long long)
-@ stdcall AllowSetForegroundWindow(long)
+@ stdcall AllowSetForegroundWindow(long) NtUserAllowSetForegroundWindow
 @ stdcall AnimateWindow(long long long)
 @ stdcall AnyPopup()
 @ stdcall AppendMenuA(long long long ptr)
@@ -14,7 +14,7 @@
 @ stdcall AttachThreadInput(long long long) NtUserAttachThreadInput
 @ stdcall BeginDeferWindowPos(long) NtUserBeginDeferWindowPos
 @ stdcall BeginPaint(long ptr) NtUserBeginPaint
-@ stdcall BlockInput(long)
+@ stdcall BlockInput(long) NtUserBlockInput
 @ stdcall BringWindowToTop(long)
 @ stdcall BroadcastSystemMessage(long ptr long long long) BroadcastSystemMessageA
 @ stdcall BroadcastSystemMessageA(long ptr long long long)
@@ -150,7 +150,7 @@
 @ stdcall DefWindowProcA(long long long long) NTDLL.NtdllDefWindowProc_A
 @ stdcall DefWindowProcW(long long long long) NTDLL.NtdllDefWindowProc_W
 @ stdcall DeleteMenu(long long long) NtUserDeleteMenu
-@ stdcall DeregisterShellHookWindow(long)
+@ stdcall DeregisterShellHookWindow(long) NtUserDeregisterShellHookWindow
 @ stdcall DestroyAcceleratorTable(long) NtUserDestroyAcceleratorTable
 @ stdcall DestroyCaret() NtUserDestroyCaret
 @ stdcall DestroyCursor(long)
@@ -301,7 +301,7 @@
 @ stdcall GetGestureConfig(long long long ptr ptr long)
 @ stdcall GetGestureExtraArgs(long long ptr)
 @ stdcall GetGestureInfo(long ptr)
-@ stdcall GetGuiResources(long long)
+@ stdcall GetGuiResources(long long) NtUserGetGuiResources
 @ stdcall GetGUIThreadInfo(long ptr) NtUserGetGUIThreadInfo
 @ stdcall GetIconInfo(long ptr)
 @ stdcall GetIconInfoExA(long ptr)
@@ -524,7 +524,7 @@
 @ stdcall LoadMenuW(long wstr)
 @ stdcall LoadStringA(long long ptr long)
 @ stdcall LoadStringW(long long ptr long)
-@ stdcall LockSetForegroundWindow(long)
+@ stdcall LockSetForegroundWindow(long) NtUserLockSetForegroundWindow
 @ stdcall LockWindowUpdate(long) NtUserLockWindowUpdate
 @ stdcall LockWorkStation()
 @ stdcall LogicalToPhysicalPoint(long ptr)
@@ -608,7 +608,7 @@
 @ stdcall RegisterPointerInputTargetEx(ptr ptr ptr)
 @ stdcall RegisterPowerSettingNotification(long ptr long)
 @ stdcall RegisterRawInputDevices(ptr long long) NtUserRegisterRawInputDevices
-@ stdcall RegisterShellHookWindow(long)
+@ stdcall RegisterShellHookWindow(long) NtUserRegisterShellHookWindow
 @ stdcall RegisterSuspendResumeNotification(long long)
 @ stdcall RegisterTouchHitTestingWindow(long long)
 @ stdcall RegisterTouchpadCapableThread(ptr)

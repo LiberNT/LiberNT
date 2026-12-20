@@ -20,6 +20,167 @@
 
 #include "userp.h"
 
+#define W32K_TAG_SHELL_HOOK 'hS3W'
+
+typedef struct _W32K_SHELL_HOOK_WINDOW
+{
+    LIST_ENTRY Link;
+    PW32K_WINDOW Window;
+} W32K_SHELL_HOOK_WINDOW, *PW32K_SHELL_HOOK_WINDOW;
+
+static LIST_ENTRY W32kShellHookWindows = { &W32kShellHookWindows, &W32kShellHookWindows };
+static RTL_ATOM W32kShellHookMessage;
+
+static
+PW32K_SHELL_HOOK_WINDOW
+W32kFindShellHookWindow(
+    _In_ PW32K_WINDOW Window)
+{
+    PLIST_ENTRY Entry;
+    PW32K_SHELL_HOOK_WINDOW Hook;
+
+    ASSERT(W32kIsUserLocked());
+    for (Entry = W32kShellHookWindows.Flink; Entry != &W32kShellHookWindows; Entry = Entry->Flink)
+    {
+        Hook = CONTAINING_RECORD(Entry, W32K_SHELL_HOOK_WINDOW, Link);
+        if (Hook->Window == Window)
+            return Hook;
+    }
+    return NULL;
+}
+
+BOOLEAN
+W32kIsTaskWindow(
+    _In_ PW32K_WINDOW Window)
+{
+    ASSERT(W32kIsUserLocked());
+    return Window->Owner == NULL && Window->Parent != NULL && Window->Parent == W32kGetDesktopWindow(Window->Desktop) &&
+           !(Window->Style & WS_CHILD);
+}
+
+VOID
+W32kShellNotify(
+    _In_ PW32K_WINDOW Window,
+    _In_ INT Code,
+    _In_ WPARAM HookWParam,
+    _In_ LPARAM HookLParam,
+    _In_ LPARAM WindowLParam,
+    _In_ BOOLEAN HighBit)
+{
+    PW32K_SHELL_HOOK_WINDOW Hook;
+    PLIST_ENTRY Entry;
+    W32K_THREAD_LOCK Lock;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Code > 0);
+
+    if (W32kShellHookMessage != 0)
+    {
+        for (Entry = W32kShellHookWindows.Flink; Entry != &W32kShellHookWindows; Entry = Entry->Flink)
+        {
+            Hook = CONTAINING_RECORD(Entry, W32K_SHELL_HOOK_WINDOW, Link);
+            if (Hook->Window->Desktop != Window->Desktop || Hook->Window->Thread == NULL)
+                continue;
+            W32kPostMessage(W32kThreadQueue(Hook->Window->Thread), W32kWindowHandle(Hook->Window),
+                            W32kShellHookMessage, (WPARAM)(Code | (HighBit ? HSHELL_HIGHBIT : 0)), WindowLParam);
+        }
+    }
+    W32kThreadLock(Window, &Lock);
+    W32kCallHooks(WH_SHELL, Code, HookWParam, HookLParam, NULL, 0, NULL, 0);
+    W32kThreadUnlock(&Lock);
+}
+
+static
+VOID
+W32kShellHookWindowGone(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_SHELL_HOOK_WINDOW Hook;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    Hook = W32kFindShellHookWindow(Window);
+    if (Hook == NULL)
+        return;
+    RemoveEntryList(&Hook->Link);
+    ExFreePoolWithTag(Hook, W32K_TAG_SHELL_HOOK);
+}
+
+BOOL
+APIENTRY
+NtUserRegisterShellHookWindow(
+    _In_ HWND Handle)
+{
+    PW32K_SHELL_HOOK_WINDOW Hook;
+    PW32K_WINDOW Window;
+    NTSTATUS Status;
+    RTL_ATOM Atom;
+
+    PAGED_CODE();
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (W32kShellHookMessage == 0)
+    {
+        Status = RtlAddAtomToAtomTable(W32kUserAtomTable, L"SHELLHOOK", &Atom);
+        if (!NT_SUCCESS(Status))
+        {
+            W32kLeaveUser();
+            W32kSetLastNtError(Status);
+            return FALSE;
+        }
+        W32kShellHookMessage = Atom;
+    }
+    if (W32kFindShellHookWindow(Window) == NULL)
+    {
+        Hook = ExAllocatePoolWithTag(PagedPool, sizeof(*Hook), W32K_TAG_SHELL_HOOK);
+        if (Hook == NULL)
+        {
+            W32kLeaveUser();
+            W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return FALSE;
+        }
+        Hook->Window = Window;
+        InsertTailList(&W32kShellHookWindows, &Hook->Link);
+    }
+    W32kLeaveUser();
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserDeregisterShellHookWindow(
+    _In_ HWND Handle)
+{
+    PW32K_SHELL_HOOK_WINDOW Hook;
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    Hook = W32kFindShellHookWindow(Window);
+    if (Hook == NULL)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    RemoveEntryList(&Hook->Link);
+    W32kLeaveUser();
+    ExFreePoolWithTag(Hook, W32K_TAG_SHELL_HOOK);
+    return TRUE;
+}
+
 static
 PW32K_DESKTOP_INFO
 W32kCurrentDesktopInfo(VOID)
@@ -51,6 +212,7 @@ W32kShellWindowGone(
 
     ASSERT(W32kIsUserLockedExclusive());
 
+    W32kShellHookWindowGone(Window);
     if (Window->Desktop == NULL || Window->Desktop->Info == NULL)
         return;
     Info = Window->Desktop->Info;

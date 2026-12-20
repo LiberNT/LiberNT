@@ -141,6 +141,8 @@ W32kDefSetText(
         return FALSE;
     Done = W32kSetWindowText(Window, Text.Buffer != NULL ? &Text : NULL);
     W32kFreeText(&Text);
+    if (Done && W32kIsTaskWindow(Window))
+        W32kShellNotifyWindow(Window, HSHELL_REDRAW, FALSE, FALSE);
     /* TODO: repaint the caption of a WS_CAPTION window */
     return Done;
 }
@@ -1777,6 +1779,13 @@ W32kDefWindowProc(
             return W32kDefNcButtonDblClick(Window, WParam, LParam);
 
         case WM_NCRBUTTONUP:
+            return 0;
+
+        case WM_APPCOMMAND:
+            if ((Window->Style & WS_CHILD) && Window->Parent != NULL)
+                W32kSendMessage(Window->Parent, WM_APPCOMMAND, WParam, LParam, FALSE);
+            else
+                W32kShellNotify(Window, HSHELL_APPCOMMAND, WParam, LParam, LParam, FALSE);
             return 0;
 
         case WM_XBUTTONUP:

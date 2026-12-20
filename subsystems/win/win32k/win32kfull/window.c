@@ -485,6 +485,8 @@ W32kDestroyWindow(
     if ((Window->Style & WS_CHILD) && !(Window->ExStyle & WS_EX_NOPARENTNOTIFY) && Window->Parent != NULL)
         W32kSendMessage(Window->Parent, WM_PARENTNOTIFY, MAKEWPARAM(WM_DESTROY, (WORD)Window->Id),
                         (LPARAM)W32kWindowHandle(Window), FALSE);
+    else if (W32kIsTaskWindow(Window))
+        W32kShellNotifyWindow(Window, HSHELL_WINDOWDESTROYED, 0, FALSE);
 
     if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) && (Window->Style & WS_VISIBLE))
     {
@@ -907,7 +909,8 @@ W32kCreateSequence(
             Context->ShowCommand = SW_SHOWMINIMIZED;
         W32kShowWindow(Window, Context->ShowCommand);
     }
-    /* TODO: the WH_SHELL HSHELL_WINDOWCREATED hook */
+    if (W32kWindowAlive(Window) && W32kIsTaskWindow(Window))
+        W32kShellNotifyWindow(Window, HSHELL_WINDOWCREATED, 0, FALSE);
     return TRUE;
 }
 

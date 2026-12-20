@@ -502,6 +502,42 @@ W32kDisownUserObject(
     W32kUserShared->Handles[Index].OwnerProcessId = 0;
 }
 
+ULONG
+NTAPI
+W32kCountUserObjects(
+    _In_opt_ PEPROCESS Process)
+{
+    PW32K_USER_ENTRY Entry;
+    PW32K_PROCESS W32Process;
+    PVOID Owner;
+    ULONG Count = 0;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    for (Index = 1; Index < W32kUserUsed; Index++)
+    {
+        Entry = &W32kUserEntries[Index];
+        if (Entry->Type == W32kUserFree || (Entry->Flags & W32K_USER_ENTRY_DESTROYED))
+            continue;
+        if (Process == NULL)
+        {
+            Count++;
+            continue;
+        }
+        Owner = Entry->Object->Owner;
+        if (Owner == NULL)
+            continue;
+        W32Process = W32kIsThreadOwnedType((W32K_USER_TYPE)Entry->Type) ? ((PW32K_THREAD)Owner)->Process
+                                                                         : (PW32K_PROCESS)Owner;
+        if (W32Process != NULL && W32Process->Process == Process)
+            Count++;
+    }
+    ASSERT(Count <= W32kUserLive);
+    return Count;
+}
+
 VOID
 W32kDestroyProcessUserObjects(
     _In_ PVOID Owner)

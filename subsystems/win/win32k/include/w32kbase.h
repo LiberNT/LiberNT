@@ -163,6 +163,7 @@ W32KBASEAPI VOID NTAPI W32kThreadLock(_In_ PVOID Object, _Out_ PW32K_THREAD_LOCK
 W32KBASEAPI VOID NTAPI W32kThreadUnlock(_Inout_ PW32K_THREAD_LOCK Lock);
 W32KBASEAPI VOID NTAPI W32kCleanupThreadLocks(_Inout_ PW32K_THREAD W32Thread);
 W32KBASEAPI VOID NTAPI W32kDestroyUserObject(_In_ PVOID Object);
+W32KBASEAPI ULONG NTAPI W32kCountUserObjects(_In_opt_ PEPROCESS Process);
 
 W32KBASEAPI VOID NTAPI W32kSetUserObjectView(_In_ PVOID Object, _In_opt_ PW32K_DESKTOP Desktop, _In_opt_ PVOID View);
 W32KBASEAPI VOID NTAPI W32kDisownUserObject(_In_ PVOID Object);
@@ -267,6 +268,7 @@ W32KBASEAPI VOID NTAPI W32kRegisterGdiCleanup(_In_ W32K_GDI_TYPE Type, _In_ PW32
 W32KBASEAPI PVOID NTAPI W32kReferenceGdiHandle(_In_opt_ HANDLE Handle, _In_ W32K_GDI_TYPE Type);
 W32KBASEAPI VOID NTAPI W32kDereferenceGdiObject(_In_ PVOID Object);
 W32KBASEAPI BOOLEAN NTAPI W32kDeleteGdiHandle(_In_ HANDLE Handle, _In_ W32K_GDI_TYPE Type);
+W32KBASEAPI ULONG NTAPI W32kCountGdiObjects(_In_opt_ HANDLE ProcessId);
 
 /* A region: banded rectangles, one inline when there is only one */
 typedef struct _W32K_RGN

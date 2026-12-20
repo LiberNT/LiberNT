@@ -323,6 +323,8 @@ W32kMouseEvent(
 
     ASSERT(W32kIsUserLockedExclusive());
 
+    if (W32kInputBlocked(Injected))
+        return;
     if (Raw == NULL)
     {
         W32kRawMouseFromInput(Mouse, &Converted);

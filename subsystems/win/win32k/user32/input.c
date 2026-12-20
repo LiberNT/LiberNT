@@ -419,18 +419,6 @@ INT WINAPI ToAsciiEx( UINT virtKey, UINT scanCode, const BYTE *lpKeyState,
     return ret;
 }
 
-/**********************************************************************
- *		BlockInput (USER32.@)
- */
-BOOL WINAPI BlockInput(BOOL fBlockIt)
-{
-    FIXME_(keyboard)("(%d): stub\n", fBlockIt);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-
-    return FALSE;
-}
-
-
 /***********************************************************************
  *		LoadKeyboardLayoutW (USER32.@)
  */

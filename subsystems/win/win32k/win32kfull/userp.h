@@ -654,7 +654,25 @@ HWND W32kDefaultImeWindow(_In_opt_ PW32K_THREAD W32Thread);
 VOID W32kSendImeInternal(_In_ PW32K_WINDOW Window, _In_ WPARAM Code);
 BOOLEAN W32kPostQueueImeDestroy(_In_ PW32K_THREAD W32Thread, _In_ HWND ImeWindow);
 VOID W32kShellWindowGone(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kIsTaskWindow(_In_ PW32K_WINDOW Window);
+VOID W32kShellNotify(_In_ PW32K_WINDOW Window, _In_ INT Code, _In_ WPARAM HookWParam, _In_ LPARAM HookLParam,
+                     _In_ LPARAM WindowLParam, _In_ BOOLEAN HighBit);
+
+FORCEINLINE
+VOID
+W32kShellNotifyWindow(
+    _In_ PW32K_WINDOW Window,
+    _In_ INT Code,
+    _In_ LPARAM HookLParam,
+    _In_ BOOLEAN HighBit)
+{
+    W32kShellNotify(Window, Code, (WPARAM)W32kWindowHandle(Window), HookLParam, (LPARAM)W32kWindowHandle(Window),
+                    HighBit);
+}
 VOID W32kUpdateForegroundBoost(VOID);
+VOID W32kForegroundInputEvent(_In_ PW32K_THREAD Target, _In_ BOOLEAN AltKey);
+BOOLEAN W32kInputBlocked(_In_ BOOLEAN Injected);
+VOID W32kBlockInputThreadExit(_In_ PW32K_THREAD W32Thread);
 VOID W32kForegroundBoostWindowGone(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kIsHooked(_In_ INT Id);
 LRESULT W32kCallHooks(_In_ INT Id, _In_ INT Code, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_reads_bytes_opt_(Size) PVOID Data, _In_ ULONG Size, _Out_writes_bytes_opt_(ReplySize) PVOID Reply, _In_ ULONG ReplySize);

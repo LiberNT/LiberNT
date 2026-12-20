@@ -238,26 +238,6 @@ void WINAPI RegisterSystemThread(DWORD flags, DWORD reserved)
 }
 
 /***********************************************************************
- *           RegisterShellHookWindow			[USER32.@]
- */
-BOOL WINAPI RegisterShellHookWindow(HWND hWnd)
-{
-    FIXME("(%p): stub\n", hWnd);
-    return FALSE;
-}
-
-
-/***********************************************************************
- *           DeregisterShellHookWindow			[USER32.@]
- */
-BOOL WINAPI DeregisterShellHookWindow(HWND hWnd)
-{
-    FIXME("(%p): stub\n", hWnd);
-    return FALSE;
-}
-
-
-/***********************************************************************
  *           RegisterTasklist   			[USER32.@]
  */
 DWORD WINAPI RegisterTasklist (DWORD x)

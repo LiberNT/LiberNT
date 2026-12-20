@@ -284,6 +284,7 @@ W32kFullThreadExit(
     W32kFreeThreadHooks(W32Thread);
     W32kFreeThreadWinEvents(W32Thread);
     W32kClipboardThreadExit(W32Thread);
+    W32kBlockInputThreadExit(W32Thread);
     if (W32Thread->FullState == NULL)
         return;
 

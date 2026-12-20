@@ -29,8 +29,60 @@ typedef struct _W32K_FOREGROUND_GRANT
 
 #define W32K_LAUNCH_DEPTH 8
 
+typedef struct _W32K_PROCESS_MARK
+{
+    HANDLE ProcessId;
+    LONGLONG CreateTime;
+} W32K_PROCESS_MARK, *PW32K_PROCESS_MARK;
+
 static LIST_ENTRY W32kConsoleForegroundGrants = { &W32kConsoleForegroundGrants, &W32kConsoleForegroundGrants };
 static LIST_ENTRY W32kLaunchForegroundGrants = { &W32kLaunchForegroundGrants, &W32kLaunchForegroundGrants };
+static W32K_PROCESS_MARK W32kAllowedForeground;
+static BOOLEAN W32kAllowAnyForeground;
+static W32K_PROCESS_MARK W32kLastInputProcess;
+static W32K_PROCESS_MARK W32kForegroundLock;
+
+BOOLEAN NTAPI PsIsProcessBeingDebugged(_In_ PEPROCESS Process);
+
+static
+VOID
+W32kMarkProcess(
+    _Out_ PW32K_PROCESS_MARK Mark,
+    _In_opt_ PEPROCESS Process)
+{
+    Mark->ProcessId = (Process != NULL) ? PsGetProcessId(Process) : NULL;
+    Mark->CreateTime = (Process != NULL) ? PsGetProcessCreateTimeQuadPart(Process) : 0;
+}
+
+static
+BOOLEAN
+W32kIsMarkedProcess(
+    _In_ const W32K_PROCESS_MARK *Mark,
+    _In_ PEPROCESS Process)
+{
+    return Mark->ProcessId != NULL && Mark->ProcessId == PsGetProcessId(Process) &&
+           Mark->CreateTime == PsGetProcessCreateTimeQuadPart(Process);
+}
+
+VOID
+W32kForegroundInputEvent(
+    _In_ PW32K_THREAD Target,
+    _In_ BOOLEAN AltKey)
+{
+    PEPROCESS Process;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Target != NULL);
+    ASSERT(Target->Process != NULL);
+
+    Process = Target->Process->Process;
+    W32kMarkProcess(&W32kLastInputProcess, Process);
+    if (!W32kIsMarkedProcess(&W32kAllowedForeground, Process))
+        W32kMarkProcess(&W32kAllowedForeground, NULL);
+    W32kAllowAnyForeground = FALSE;
+    if (AltKey)
+        W32kMarkProcess(&W32kForegroundLock, NULL);
+}
 
 PW32K_INPUT_QUEUE
 W32kThreadInput(
@@ -252,35 +304,57 @@ W32kGetLaunchGrant(
 
 static
 BOOLEAN
-W32kCanSetForeground(
-    _In_ PW32K_THREAD W32Thread)
+W32kMaySetForeground(
+    _In_ PW32K_THREAD W32Thread,
+    _In_ BOOLEAN Consume)
 {
     PW32K_INPUT_QUEUE Foreground = W32kGetForegroundInputQueue();
     PW32K_FOREGROUND_GRANT Grant;
     PW32K_WINDOW Window;
+    PEPROCESS Process;
+    PEPROCESS ForegroundProcess;
 
     ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32Thread->Process != NULL);
 
-    /* TODO: LockSetForegroundWindow, the foreground lock time-out and active menus refuse the change */
+    /* TODO: the foreground lock time-out and active menus refuse the change */
+    Process = W32Thread->Process->Process;
     if (Foreground == NULL || Foreground->Active == NULL)
         return TRUE;
     if (Foreground == W32kThreadInput(W32Thread))
         return TRUE;
-    if (W32kHasConsoleForeground(W32Thread->Process->Process))
+    if (W32kHasConsoleForeground(Process))
         return TRUE;
     Window = (PW32K_WINDOW)Foreground->Active;
     if (Window->Thread == NULL)
         return TRUE;
-    if (Window->Thread->Process == W32Thread->Process)
+    ForegroundProcess = Window->Thread->Process->Process;
+    if (W32kIsMarkedProcess(&W32kForegroundLock, ForegroundProcess))
+        return FALSE;
+    if (ForegroundProcess == Process)
         return TRUE;
-    Grant = W32kGetLaunchGrant(W32Thread->Process->Process, Window->Thread->Process->Process, 0);
+    if (W32kAllowAnyForeground || W32kIsMarkedProcess(&W32kAllowedForeground, Process))
+        return TRUE;
+    if (W32kIsMarkedProcess(&W32kLastInputProcess, Process))
+        return TRUE;
+    if (PsIsProcessBeingDebugged(Process) || PsIsProcessBeingDebugged(ForegroundProcess))
+        return TRUE;
+    Grant = W32kGetLaunchGrant(Process, ForegroundProcess, 0);
     if (Grant != NULL && Grant->Allowed)
     {
-        Grant->Allowed = FALSE;
+        if (Consume)
+            Grant->Allowed = FALSE;
         return TRUE;
     }
-    /* TODO: the process that received the last input event, AllowSetForegroundWindow grants and debugged processes */
     return FALSE;
+}
+
+static
+BOOLEAN
+W32kCanSetForeground(
+    _In_ PW32K_THREAD W32Thread)
+{
+    return W32kMaySetForeground(W32Thread, TRUE);
 }
 
 static
@@ -497,7 +571,12 @@ W32kActivateInputLocked(
     W32kUpdateForegroundBoost();
     Previous = NULL;
     if (W32kWindowAlive(Window) && Window == W32kGetForegroundWindow())
+    {
         W32kNotifyWinEvent(EVENT_SYSTEM_FOREGROUND, Window, OBJID_WINDOW, 0);
+        /* FIXME: a full-screen window is not reported as HSHELL_RUDEAPPACTIVATED */
+        if (W32kWindowAlive(Window) && W32kIsTaskWindow(Window))
+            W32kShellNotifyWindow(Window, HSHELL_WINDOWACTIVATED, FALSE, FALSE);
+    }
 
     /* TODO: bring the activated window to the top of the Z order */
     /* TODO: WM_QUERYNEWPALETTE to the activated window and WM_PALETTEISCHANGING to the others */
@@ -710,6 +789,8 @@ W32kSetForegroundLocked(
 
     if (Previous != Input && Previous != NULL && Previous->Active != NULL)
         PreviousThreadId = W32kThreadId(((PW32K_WINDOW)Previous->Active)->Thread);
+    if (Mouse)
+        W32kMarkProcess(&W32kForegroundLock, NULL);
     W32kSetForegroundInputQueue(Window != NULL ? Input : NULL);
     W32kUpdateForegroundBoost();
     if (Previous != Input && Previous != NULL)
@@ -1578,4 +1659,82 @@ NtUserConsoleControl(
     W32kLeaveUser();
     ObDereferenceObject(Process);
     return Status;
+}
+
+BOOL
+APIENTRY
+NtUserAllowSetForegroundWindow(
+    _In_ DWORD ProcessId)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PEPROCESS Process = NULL;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    if (ProcessId != ASFW_ANY)
+    {
+        Status = PsLookupProcessByProcessId(UlongToHandle(ProcessId), &Process);
+        if (!NT_SUCCESS(Status))
+        {
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+    }
+    W32kEnterUserExclusive();
+    if (!W32kMaySetForeground(W32Thread, FALSE))
+    {
+        W32kLeaveUser();
+        if (Process != NULL)
+            ObDereferenceObject(Process);
+        /* FIXME: the last error of a refused grant is not measured yet; ERROR_ACCESS_DENIED stands in */
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kAllowAnyForeground = (Process == NULL);
+    W32kMarkProcess(&W32kAllowedForeground, Process);
+    W32kLeaveUser();
+    if (Process != NULL)
+        ObDereferenceObject(Process);
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserLockSetForegroundWindow(
+    _In_ UINT LockCode)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_WINDOW Foreground;
+    BOOL Result = FALSE;
+
+    PAGED_CODE();
+    if (LockCode != LSFW_LOCK && LockCode != LSFW_UNLOCK)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    Foreground = W32kGetForegroundWindow();
+    if (Foreground != NULL && Foreground->Thread != NULL && Foreground->Thread->Process == W32Thread->Process)
+    {
+        W32kMarkProcess(&W32kForegroundLock, LockCode == LSFW_LOCK ? W32Thread->Process->Process : NULL);
+        Result = TRUE;
+    }
+    W32kLeaveUser();
+    if (!Result)
+    {
+        /* FIXME: the last error when the caller is not the foreground process is not measured yet; ERROR_ACCESS_DENIED stands in */
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+    }
+    return Result;
 }
