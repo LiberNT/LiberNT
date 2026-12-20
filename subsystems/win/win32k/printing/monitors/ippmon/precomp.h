@@ -186,6 +186,7 @@ DWORD IppMonAddUnconfiguredEndpoint(PIPPMON_HANDLE Monitor, PCWSTR PortName);
 DWORD IppMonRemoveEndpoint(PIPPMON_HANDLE Monitor, PCWSTR PortName);
 VOID IppMonFreeString(PWSTR String);
 
+BOOL IppMonGetJobStatus(HANDLE Printer, DWORD JobId, PDWORD Status);
 DWORD IppMonParseUri(PCWSTR Uri, PIPPMON_ENDPOINT_ADDRESS Address);
 DWORD IppMonProbeEndpoint(PIPPMON_HANDLE Monitor, PCWSTR PrinterUri, PIPPMON_RESPONSE Response);
 DWORD IppMonSubmitDocument(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address, PIPPMON_PORT Port, PCWSTR JobName, HANDLE DocumentFile, ULONGLONG DocumentSize, PIPPMON_RESPONSE Response);

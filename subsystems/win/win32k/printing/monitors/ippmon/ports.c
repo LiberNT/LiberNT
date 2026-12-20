@@ -7,6 +7,36 @@
 
 #include "precomp.h"
 
+BOOL
+IppMonGetJobStatus(HANDLE Printer, DWORD JobId, PDWORD Status)
+{
+    BYTE StackBuffer[1024];
+    PBYTE JobBuffer = StackBuffer;
+    DWORD BufferSize = sizeof(StackBuffer);
+    DWORD Needed = 0;
+    BOOL Success;
+
+    if (!Printer || !JobId || !Status)
+        return FALSE;
+
+    Success = GetJobW(Printer, JobId, 1, JobBuffer, BufferSize, &Needed);
+    if (!Success && GetLastError() == ERROR_INSUFFICIENT_BUFFER &&
+        Needed > BufferSize && Needed <= 65536)
+    {
+        JobBuffer = DllAllocSplMem(Needed);
+        if (!JobBuffer)
+            return FALSE;
+        BufferSize = Needed;
+        Success = GetJobW(Printer, JobId, 1, JobBuffer, BufferSize, &Needed);
+    }
+
+    if (Success)
+        *Status = ((PJOB_INFO_1W)JobBuffer)->Status;
+    if (JobBuffer != StackBuffer)
+        DllFreeSplMem(JobBuffer);
+    return Success;
+}
+
 static DWORD IppPortInfo1Offsets[] =
 {
     FIELD_OFFSET(PORT_INFO_1W, pName),
@@ -287,6 +317,18 @@ IppMonStartDocPort(HANDLE hPort, PWSTR pPrinterName, DWORD JobId, DWORD Level, P
     {
         SetLastError(GetLastError());
         return FALSE;
+    }
+
+    {
+        DWORD JobStatus;
+
+        if (!IppMonGetJobStatus(Printer, JobId, &JobStatus) ||
+            (JobStatus & JOB_STATUS_RESTART))
+        {
+            ClosePrinter(Printer);
+            SetLastError(ERROR_IO_INCOMPLETE);
+            return FALSE;
+        }
     }
 
     JobName = IppMonCopyString(DocInfo->pDocName && *DocInfo->pDocName ? DocInfo->pDocName : pPrinterName);

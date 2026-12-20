@@ -735,19 +735,14 @@ IppMonParseUri(PCWSTR Uri, PIPPMON_ENDPOINT_ADDRESS Address)
 static BOOL
 IppMonJobStopRequested(PIPPMON_PORT Port)
 {
-    BYTE JobBuffer[2048];
-    DWORD Needed = 0;
-    PJOB_INFO_1W JobInfo = (PJOB_INFO_1W)JobBuffer;
+    DWORD Status;
 
-    if (!Port || !Port->Printer || !Port->JobId)
+    if (!Port || !IppMonGetJobStatus(Port->Printer, Port->JobId, &Status))
         return FALSE;
 
     /* JOB_STATUS_PRINTED is the legacy JOB_CONTROL_CANCEL form in the local spooler. */
-    if (!GetJobW(Port->Printer, Port->JobId, 1, JobBuffer, sizeof(JobBuffer), &Needed))
-        return FALSE;
-
-    return (JobInfo->Status & (JOB_STATUS_DELETING | JOB_STATUS_DELETED |
-                               JOB_STATUS_PRINTED)) != 0;
+    return (Status & (JOB_STATUS_DELETING | JOB_STATUS_DELETED |
+                      JOB_STATUS_PRINTED)) != 0;
 }
 
 static BOOL

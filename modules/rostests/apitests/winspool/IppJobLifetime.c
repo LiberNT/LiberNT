@@ -313,6 +313,18 @@ Ipp4_WaitJobStatus(HANDLE hPrinter, DWORD dwJobId, DWORD dwStatusMask, DWORD dwT
     }
 }
 
+static BOOL
+Ipp4_GetJobStatus(HANDLE hPrinter, DWORD dwJobId, PDWORD pdwStatus)
+{
+    BYTE abJob[2048];
+    DWORD cbNeeded = 0;
+
+    if (!GetJobW(hPrinter, dwJobId, 1, abJob, sizeof(abJob), &cbNeeded))
+        return FALSE;
+    *pdwStatus = ((PJOB_INFO_1W)abJob)->Status;
+    return TRUE;
+}
+
 static PBYTE
 Ipp4_BuildLargePayload(DWORD cbData)
 {
@@ -711,6 +723,122 @@ Cleanup:
 }
 
 static VOID
+Ipp4_TestRestartDuringTransfer(PCWSTR pwszSlowUri, PCWSTR pwszGoodUri, DWORD dwNonce)
+{
+    HANDLE hPrinter = NULL;
+    PBYTE pbPayload = NULL;
+    DWORD dwJobId = 0;
+    DWORD dwRecoveryJob = 0;
+    DWORD dwLastStatus = 0;
+    DWORD dwStatus = 0;
+    DWORD dwStart;
+    BOOL bRestarted = FALSE;
+    BOOL bTerminalError = FALSE;
+    IPP4_WATCH_RESULT Watch;
+    WCHAR wszDocument[128];
+
+    ok(Ipp4_ConfigurePort(IPP4_PORT_B, pwszSlowUri) == ERROR_SUCCESS,
+       "restart-transfer configure slow endpoint failed with %lu\n", GetLastError());
+
+    pbPayload = Ipp4_BuildLargePayload(IPP4_LARGE_JOB_BYTES);
+    ok(pbPayload != NULL, "restart-transfer payload allocation failed\n");
+    if (!pbPayload)
+        return;
+
+    if (!OpenPrinterW((PWSTR)IPP4_QUEUE_B, &hPrinter, NULL))
+    {
+        ok(0, "restart-transfer OpenPrinterW failed with %lu\n", GetLastError());
+        goto Cleanup;
+    }
+
+    StringCchPrintfW(wszDocument, ARRAYSIZE(wszDocument), L"P4 restart transfer %06lx", (unsigned long)dwNonce);
+    trace("restart-transfer submit bytes=%lu name=%ls\n", (unsigned long)IPP4_LARGE_JOB_BYTES, wszDocument);
+    dwJobId = Ipp4_SubmitBufferJob(hPrinter, wszDocument, pbPayload, IPP4_LARGE_JOB_BYTES);
+    ok(dwJobId != 0, "restart-transfer large job submission failed\n");
+    if (!dwJobId)
+        goto Cleanup;
+
+    ok(Ipp4_WaitJobStatus(hPrinter, dwJobId, JOB_STATUS_PRINTING, 5000),
+       "restart-transfer job never entered PRINTING\n");
+    Sleep(1000);
+
+    ClosePrinter(hPrinter);
+    hPrinter = NULL;
+    ok(Ipp4_StopSpooler(), "restart-transfer stopping the spooler failed with %lu\n", GetLastError());
+    ok(Ipp4_StartSpooler(), "restart-transfer starting the spooler failed with %lu\n", GetLastError());
+    bRestarted = TRUE;
+
+    if (!OpenPrinterW((PWSTR)IPP4_QUEUE_B, &hPrinter, NULL))
+    {
+        ok(0, "restart-transfer reopening the queue failed with %lu\n", GetLastError());
+        goto Cleanup;
+    }
+
+    dwStart = GetTickCount();
+    for (;;)
+    {
+        if (!Ipp4_GetJobStatus(hPrinter, dwJobId, &dwStatus))
+            break;
+        if ((dwStatus & JOB_STATUS_ERROR) &&
+            !(dwStatus & (JOB_STATUS_PRINTING | JOB_STATUS_SPOOLING)))
+        {
+            bTerminalError = TRUE;
+            break;
+        }
+        if ((long)(GetTickCount() - dwStart) > 7000)
+            break;
+        Sleep(100);
+    }
+
+    ok(bTerminalError,
+       "restart-transfer ambiguous job was not retained as a terminal error; last status 0x%lx\n",
+       dwStatus);
+    if (bTerminalError)
+    {
+        ok(!(dwStatus & JOB_STATUS_PRINTING),
+           "restart-transfer error status 0x%lx still says PRINTING\n", dwStatus);
+    }
+
+    if (Ipp4_GetJobStatus(hPrinter, dwJobId, &dwStatus))
+    {
+        ok(SetJobW(hPrinter, dwJobId, 0, NULL, JOB_CONTROL_DELETE),
+           "restart-transfer deleting retained job failed with %lu\n", GetLastError());
+        ok(Ipp4_WaitJobGone(hPrinter, dwJobId, 7000),
+           "restart-transfer retained job was not reclaimed\n");
+    }
+    else
+    {
+        ok(0, "restart-transfer job vanished instead of remaining visibly uncertain\n");
+    }
+
+    ok(Ipp4_ConfigurePort(IPP4_PORT_B, pwszGoodUri) == ERROR_SUCCESS,
+       "restart-transfer restore good endpoint failed with %lu\n", GetLastError());
+    StringCchPrintfW(wszDocument, ARRAYSIZE(wszDocument), L"P4 restart recovery %06lx", (unsigned long)dwNonce);
+    dwRecoveryJob = Ipp4_SubmitPdfJob(hPrinter, wszDocument);
+    ok(dwRecoveryJob != 0, "restart-transfer recovery job submission failed\n");
+    if (dwRecoveryJob)
+    {
+        Watch = Ipp4_WatchJob(hPrinter, dwRecoveryJob, IPP4_JOB_WAIT_MS, &dwLastStatus);
+        ok(Watch == Ipp4WatchVanished,
+           "restart-transfer next valid job did not finish, watch %d status 0x%lx\n",
+           (int)Watch, dwLastStatus);
+        if (Watch != Ipp4WatchVanished)
+        {
+            SetJobW(hPrinter, dwRecoveryJob, 0, NULL, JOB_CONTROL_DELETE);
+            Ipp4_WaitJobGone(hPrinter, dwRecoveryJob, 3000);
+        }
+    }
+
+Cleanup:
+    if (hPrinter)
+        ClosePrinter(hPrinter);
+    if (!bRestarted)
+        Ipp4_StartSpooler();
+    if (pbPayload)
+        HeapFree(GetProcessHeap(), 0, pbPayload);
+}
+
+static VOID
 Ipp4_TestCancelAfterAcceptance(PCWSTR pwszAcceptDelayUri, DWORD dwNonce)
 {
     HANDLE hPrinter = NULL;
@@ -978,9 +1106,14 @@ START_TEST(IppJobLifetime)
     Ipp4_TestCancelBeforeTransfer(wszGoodUri, dwNonce);
     Ipp4_TestDisconnectedHandle(IPP4_QUEUE_A, dwNonce);
     if (wszSlowUri[0])
+    {
         Ipp4_TestCancelDuringTransfer(wszSlowUri, wszGoodUri, dwNonce);
+        Ipp4_TestRestartDuringTransfer(wszSlowUri, wszGoodUri, dwNonce);
+    }
     else
+    {
         skip("IPPTEST_SLOW_URI is not set\n");
+    }
     if (wszAcceptDelayUri[0])
         Ipp4_TestCancelAfterAcceptance(wszAcceptDelayUri, dwNonce);
     else
