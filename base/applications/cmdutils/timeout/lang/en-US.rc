@@ -10,28 +10,16 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 STRINGTABLE
 BEGIN
     IDS_HELP "\n\
-TIMEOUT [/T] timeout [/NOBREAK] \n\
+TIMEOUT [/T] seconds [/NOBREAK]\n\
 \n\
-Description:\n\
-    This utility accepts a timeout parameter to wait for the specified\n\
-    time period (in seconds) or until any key is pressed. It also \n\
-    accepts a parameter to ignore the key press. \n\
+Pause for a number of seconds, or until a key is pressed.\n\
 \n\
-Parameter List:\n\
-    /T        timeout       Specifies the number of seconds to wait.\n\
-                            Valid range is -1 to 99999 seconds.\n\
+  /T seconds  The number of seconds, from -1 to 99999. -1 waits for a\n\
+              key without a time limit. The /T itself may be left out.\n\
+  /NOBREAK    Ignore key presses; only CTRL+C ends the pause early.\n\
+  /?          Show this help.\n\
 \n\
-    /NOBREAK                Ignore key presses and wait specified time.\n\
-\n\
-    /?                      Displays this help message.\n\
-\n\
-NOTE: A timeout value of -1 means to wait indefinitely for a key press.\n\
-\n\
-Examples:\n\
-    TIMEOUT /?\n\
-    TIMEOUT /T 10\n\
-    TIMEOUT /T 300 /NOBREAK\n\
-    TIMEOUT /T -1\n"
+The standard input has to be the console.\n"
     IDS_BAD_VALUE        "ERROR: Invalid value for timeout (/T) specified. Valid range is -1 to 99999.\n"
     IDS_REDIRECTED       "ERROR: Input redirection is not supported, exiting the process immediately.\n"
     IDS_REPEATED         "ERROR: Invalid syntax. '%.*s' option is not allowed more than '1' time(s).\n"

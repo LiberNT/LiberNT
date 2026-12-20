@@ -14,31 +14,6 @@
 #define DEFAULT_TWICE "ERROR: Invalid syntax. Default option is not allowed more than '1' time(s).\r\n" USAGE_HINT
 #define T_TWICE "ERROR: Invalid syntax. '/t' option is not allowed more than '1' time(s).\r\n" USAGE_HINT
 #define NOBREAK_TWICE "ERROR: Invalid syntax. '/nobreak' option is not allowed more than '1' time(s).\r\n" USAGE_HINT
-#define HELP_TEXT \
-    "\r\n" \
-    "TIMEOUT [/T] timeout [/NOBREAK] \r\n" \
-    "\r\n" \
-    "Description:\r\n" \
-    "    This utility accepts a timeout parameter to wait for the specified\r\n" \
-    "    time period (in seconds) or until any key is pressed. It also \r\n" \
-    "    accepts a parameter to ignore the key press. \r\n" \
-    "\r\n" \
-    "Parameter List:\r\n" \
-    "    /T        timeout       Specifies the number of seconds to wait.\r\n" \
-    "                            Valid range is -1 to 99999 seconds.\r\n" \
-    "\r\n" \
-    "    /NOBREAK                Ignore key presses and wait specified time.\r\n" \
-    "\r\n" \
-    "    /?                      Displays this help message.\r\n" \
-    "\r\n" \
-    "NOTE: A timeout value of -1 means to wait indefinitely for a key press.\r\n" \
-    "\r\n" \
-    "Examples:\r\n" \
-    "    TIMEOUT /?\r\n" \
-    "    TIMEOUT /T 10\r\n" \
-    "    TIMEOUT /T 300 /NOBREAK\r\n" \
-    "    TIMEOUT /T -1\r\n"
-
 static CHAR Shown[2][8192];
 
 static PCSTR
@@ -62,6 +37,45 @@ Visible(ULONG Slot, PCSTR Text)
     }
     Target[Used] = 0;
     return Target;
+}
+
+static VOID
+CheckHelp(PCWSTR Arguments)
+{
+    static const PCSTR Switches[] = { "/T", "/NOBREAK", "/?" };
+    BOOL Found[ARRAYSIZE(Switches)] = { FALSE };
+    PSTR Line;
+    PCSTR Option;
+    SIZE_T Length;
+    ULONG Index;
+    DWORD Result;
+
+    Result = RunTool(L"timeout", Arguments, NULL);
+    ok(Result == 0, "%ls returned %lu\n", Arguments, Result);
+    ok(Output[0] != 0, "%ls wrote nothing\n", Arguments);
+    ok(!Errors[0], "%ls reported '%s'\n", Arguments, Visible(0, Errors));
+    if (!IsEnglish())
+        return;
+
+    /* An entry starts with its switch; the usage line and the examples start otherwise */
+    for (Line = strtok(Output, "\r\n"); Line; Line = strtok(NULL, "\r\n"))
+    {
+        Option = Line + strspn(Line, " ");
+        if (*Option != '/')
+            continue;
+        Length = strcspn(Option, " ");
+        for (Index = 0; Index < ARRAYSIZE(Switches); ++Index)
+        {
+            if (Length == strlen(Switches[Index]) && !_strnicmp(Option, Switches[Index], Length))
+            {
+                Found[Index] = TRUE;
+                break;
+            }
+        }
+        ok(Index < ARRAYSIZE(Switches), "%ls documents the unknown switch '%.*s'\n", Arguments, (int)Length, Option);
+    }
+    for (Index = 0; Index < ARRAYSIZE(Switches); ++Index)
+        ok(Found[Index], "%ls does not document %s\n", Arguments, Switches[Index]);
 }
 
 START_TEST(timeout)
@@ -117,8 +131,6 @@ START_TEST(timeout)
         { L"/nobreak /nobreak /t 5", 1, "", NOBREAK_TWICE },
         { L"/t 5 /nobreak /nobreak", 1, "", NOBREAK_TWICE },
         { L"/? /?", 1, "", "ERROR: Invalid syntax. '/?' option is not allowed more than '1' time(s).\r\n" USAGE_HINT },
-        { L"/?", 0, HELP_TEXT, "" },
-        { L"-?", 0, HELP_TEXT, "" },
         { L"-t", 1, "", "ERROR: Invalid syntax. Value expected for '-t'.\r\n" USAGE_HINT },
         { L"/t 5 /T 6", 1, "", "ERROR: Invalid syntax. '/T' option is not allowed more than '1' time(s).\r\n" USAGE_HINT },
         { L"5 /t 6", 1, "", T_TWICE },
@@ -159,6 +171,9 @@ START_TEST(timeout)
         ok(!strcmp(Errors, Tests[Index].Errors), "%lu: timeout %ls reported '%s', expected '%s'\n", Index,
            Tests[Index].Arguments, Visible(0, Errors), Visible(1, Tests[Index].Errors));
     }
+
+    CheckHelp(L"/?");
+    CheckHelp(L"-?");
 
     for (Index = 0; Index < ARRAYSIZE(Console); ++Index)
     {

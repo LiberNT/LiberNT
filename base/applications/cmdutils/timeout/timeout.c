@@ -209,6 +209,7 @@ Wait(_In_ LONG Seconds, _In_ BOOL NoBreak)
     CONSOLE_SCREEN_BUFFER_INFO Info;
     ULONGLONG Start, Next, Now;
     ULONG Left, Width;
+    COORD Where = { 0, 0 };
     BOOL Console;
 
     /* FIXME: the input typed after the key that ends the wait stays in the buffer */
@@ -229,6 +230,8 @@ Wait(_In_ LONG Seconds, _In_ BOOL NoBreak)
 
     WriteString(IDS_WAITING);
     Console = GetConsoleScreenBufferInfo(Output, &Info);
+    if (Console)
+        Where = Info.dwCursorPosition;
     Width = CountDigits((ULONG)Seconds);
     CmdPrint(STD_OUTPUT_HANDLE, L"%*lu", (int)Width, (ULONG)Seconds);
     WriteString(NoBreak ? IDS_SECONDS_CTRL_C : IDS_SECONDS_KEY);
@@ -242,7 +245,7 @@ Wait(_In_ LONG Seconds, _In_ BOOL NoBreak)
             Sleep(Next > Now ? (DWORD)(Next - Now) : 0);
         else if (WaitForKey(Input, Next > Now ? (DWORD)(Next - Now) : 0))
             break;
-        ShowSeconds(Output, Console, Info.dwCursorPosition, Width, Left - 1);
+        ShowSeconds(Output, Console, Where, Width, Left - 1);
     }
     CmdWrite(STD_OUTPUT_HANDLE, L"\n");
     return 0;
