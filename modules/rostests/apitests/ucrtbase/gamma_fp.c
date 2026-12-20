@@ -18,8 +18,9 @@
  *
  * Rows with Ulp = 1 are finite non-integer evaluations where the
  * implementation-family approximation differs from Windows by one to
- * four ULP on both architectures; only errno and the exception flags are
- * pinned there.
+ * four ULP on both architectures; the result is asserted within four
+ * ULP of the measured Windows bits there, plus errno and the exception
+ * flags.
  */
 
 #include <apitest.h>
@@ -238,6 +239,11 @@ START_TEST(gamma_fp)
 #endif
         if (!Row->Ulp)
             ok(Bits == Expected, "lgamma %s returned bits 0x%I64x, expected 0x%I64x\n", Row->Name, Bits, Expected);
+        else
+        {
+            long long Diff = (long long)Bits - (long long)Expected;
+            ok(Diff >= -4 && Diff <= 4, "lgamma %s returned bits 0x%I64x, expected within 4 ulp of 0x%I64x\n", Row->Name, Bits, Expected);
+        }
         ok(Error == Row->LgammaErrno, "lgamma %s errno %d, expected %d\n", Row->Name, Error, Row->LgammaErrno);
         ok(Fp == Row->LgammaFp, "lgamma %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->LgammaFp);
 
@@ -248,6 +254,11 @@ START_TEST(gamma_fp)
         Fp = _statusfp();
         if (!Row->Ulp)
             ok(FBits == Row->LgammafBits, "lgammaf %s returned bits 0x%x, expected 0x%x\n", Row->Name, FBits, Row->LgammafBits);
+        else
+        {
+            int FDiff = (int)FBits - (int)Row->LgammafBits;
+            ok(FDiff >= -4 && FDiff <= 4, "lgammaf %s returned bits 0x%x, expected within 4 ulp of 0x%x\n", Row->Name, FBits, Row->LgammafBits);
+        }
         ok(Error == Row->LgammafErrno, "lgammaf %s errno %d, expected %d\n", Row->Name, Error, Row->LgammafErrno);
         ok(Fp == Row->LgammafFp, "lgammaf %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->LgammafFp);
 
@@ -263,6 +274,11 @@ START_TEST(gamma_fp)
 #endif
         if (!Row->Ulp)
             ok(Bits == Expected, "tgamma %s returned bits 0x%I64x, expected 0x%I64x\n", Row->Name, Bits, Expected);
+        else
+        {
+            long long Diff = (long long)Bits - (long long)Expected;
+            ok(Diff >= -4 && Diff <= 4, "tgamma %s returned bits 0x%I64x, expected within 4 ulp of 0x%I64x\n", Row->Name, Bits, Expected);
+        }
         ok(Error == Row->TgammaErrno, "tgamma %s errno %d, expected %d\n", Row->Name, Error, Row->TgammaErrno);
         ok(Fp == Row->TgammaFp, "tgamma %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->TgammaFp);
 
@@ -273,6 +289,11 @@ START_TEST(gamma_fp)
         Fp = _statusfp();
         if (!Row->Ulp)
             ok(FBits == Row->TgammafBits, "tgammaf %s returned bits 0x%x, expected 0x%x\n", Row->Name, FBits, Row->TgammafBits);
+        else
+        {
+            int FDiff = (int)FBits - (int)Row->TgammafBits;
+            ok(FDiff >= -4 && FDiff <= 4, "tgammaf %s returned bits 0x%x, expected within 4 ulp of 0x%x\n", Row->Name, FBits, Row->TgammafBits);
+        }
         ok(Error == Row->TgammafErrno, "tgammaf %s errno %d, expected %d\n", Row->Name, Error, Row->TgammafErrno);
         ok(Fp == Row->TgammafFp, "tgammaf %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->TgammafFp);
     }
