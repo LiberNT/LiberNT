@@ -765,7 +765,7 @@ static NTSTATUS get_next_request( struct console *console, int signal, int read,
     params->Signal = signal;
     params->Read = read;
     params->Status = status;
-    params->Reserved = 0;
+    params->Reserved = CONDRV_NEXT_REQUEST_INPUT_ID;
     if (size1) memcpy( in + sizeof(*params), data1, size1 );
     if (size2) memcpy( in + sizeof(*params) + size1, data2, size2 );
 
@@ -777,7 +777,21 @@ static NTSTATUS get_next_request( struct console *console, int signal, int read,
         status = reply->Status;
         if (code) *code = reply->Code;
         if (output) *output = reply->Output;
-        if (input) *input = reply->Input;
+        if (input)
+        {
+            *input = 0;
+            switch (reply->Code)
+            {
+            case IOCTL_CONDRV_READ_INPUT:
+            case IOCTL_CONDRV_READ_CONSOLE:
+            case IOCTL_CONDRV_READ_CONSOLE_CONTROL:
+            case IOCTL_CONDRV_READ_FILE:
+            case IOCTL_CONDRV_CLOSE_INPUT:
+                *input = reply->Output;
+                if (output) *output = 0;
+                break;
+            }
+        }
         if (out_size) *out_size = reply->OutSize;
         if (in_size) *in_size = 0;
         if (!status && io.Information > sizeof(*reply))

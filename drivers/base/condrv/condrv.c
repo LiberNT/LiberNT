@@ -476,6 +476,7 @@ struct _CD_SERVER
     LIST_ENTRY ReadQueue;
     BOOLEAN Busy;
     ULONG PendingBytes;
+    ULONG LastInputId;
     LONG ScratchBusy;
     ULONG ScratchSize;
     PUCHAR Scratch;
@@ -492,6 +493,8 @@ struct _CD_SERVER
     LIST_ENTRY Pending;
 };
 
+typedef struct _CD_INPUT CD_INPUT, *PCD_INPUT;
+
 typedef struct _CD_FILE
 {
     CD_FILE_TYPE Type;
@@ -507,7 +510,7 @@ typedef struct _CD_FILE
     ULONG_PTR Cookie;
     ULONG_PTR ProcessCookie;
     PCONDRV_CONNECT_MESSAGE ConnectMessage;
-    ULONG InputId;
+    PCD_INPUT Input;
 } CD_FILE, *PCD_FILE;
 
 typedef struct _CD_REQUEST
@@ -515,7 +518,7 @@ typedef struct _CD_REQUEST
     LIST_ENTRY Entry;
     ULONG Code;
     ULONG Output;
-    ULONG Input;
+    PCD_INPUT Input;
     PIRP Irp;
     PVOID InData;
     ULONG InSize;
@@ -534,6 +537,16 @@ typedef struct _CD_REQUEST
     ULONG_PTR WinObject;
     PCD_WIN_STATE Win;
 } CD_REQUEST, *PCD_REQUEST;
+
+struct _CD_INPUT
+{
+    CD_REQUEST Close;
+    SIZE_T References;
+    ULONG Id;
+};
+
+C_ASSERT(FIELD_OFFSET(CD_INPUT, Close) == 0);
+C_ASSERT(sizeof(CONDRV_NEXT_REQUEST_REPLY) == 4 * sizeof(ULONG));
 
 typedef struct _CD_PROCESS
 {
@@ -579,7 +592,6 @@ typedef struct _CD_DEFERRED_PROCESS
 static EX_SPIN_LOCK CdLock;
 static LIST_ENTRY CdProcessList;
 static LIST_ENTRY CdProcessHash[CD_PROCESS_BUCKETS];
-static LONG CdLastInputId;
 
 static const UNICODE_STRING CdNameServer = RTL_CONSTANT_STRING(L"\\Server");
 static const UNICODE_STRING CdNameConnection = RTL_CONSTANT_STRING(L"\\Connection");
@@ -636,19 +648,6 @@ CdCurrentConsole(VOID)
 {
     PCD_PROCESS Attached = CdFindProcess(PsGetCurrentProcess());
     return Attached ? Attached->Console : NULL;
-}
-
-static
-ULONG
-CdNewInputId(VOID)
-{
-    ULONG Id;
-
-    do
-    {
-        Id = (ULONG)InterlockedIncrement(&CdLastInputId);
-    } while (!Id);
-    return Id;
 }
 
 static
@@ -721,11 +720,9 @@ CdUpdateFileEventShared(
 
 static
 VOID
-CdQueueNotify(
-    _In_ PCD_SERVER Server,
-    _In_ ULONG Code,
-    _In_ ULONG Output,
-    _In_ ULONG Input);
+CdReleaseInput(
+    _In_opt_ PCD_SERVER Server,
+    _In_ PCD_INPUT Input);
 
 static
 VOID
@@ -735,9 +732,13 @@ CdSetMirror(
 {
     if (File->Mirror == Console)
         return;
-    ASSERT(!File->InputId || File->Type == CdFileConsole || File->Type == CdFileInput);
-    if (File->Mirror && File->InputId && File->Mirror->Server)
-        CdQueueNotify(File->Mirror->Server, IOCTL_CONDRV_CLOSE_INPUT, 0, File->InputId);
+    if (File->Input)
+    {
+        ASSERT(File->Mirror);
+        ASSERT(File->Type == CdFileConsole || File->Type == CdFileInput);
+        CdReleaseInput(File->Mirror->Server, File->Input);
+        File->Input = NULL;
+    }
     if (File->Mirror)
         RemoveEntryList(&File->MirrorEntry);
     File->Mirror = Console;
@@ -1660,11 +1661,33 @@ CdIsBlockingRead(
 
 static
 VOID
+CdReleaseInput(
+    _In_opt_ PCD_SERVER Server,
+    _In_ PCD_INPUT Input)
+{
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Input->References != 0);
+    if (--Input->References)
+        return;
+
+    if (!Server || !Input->Close.Output)
+    {
+        ExFreePoolWithTag(Input, CD_TAG);
+        return;
+    }
+    ASSERT(!Server->Windows);
+    ASSERT(Input->Close.Output == Input->Id);
+    ASSERT(Input->Close.Code == IOCTL_CONDRV_CLOSE_INPUT);
+    InsertTailList(&Server->Queue, &Input->Close.Entry);
+    CdUpdateServerEvent(Server);
+}
+
+static
+VOID
 CdQueueNotify(
     _In_ PCD_SERVER Server,
     _In_ ULONG Code,
-    _In_ ULONG Output,
-    _In_ ULONG Input)
+    _In_ ULONG Output)
 {
     PCD_REQUEST Request;
 
@@ -1677,7 +1700,6 @@ CdQueueNotify(
     RtlZeroMemory(Request, sizeof(*Request));
     Request->Code = Code;
     Request->Output = Output;
-    Request->Input = Input;
     InsertTailList(&Server->Queue, &Request->Entry);
     CdUpdateServerEvent(Server);
 }
@@ -1743,6 +1765,8 @@ CdAbortRequest(
         return;
     }
     CdDetachIrp(Request, Status, 0, Deferred);
+    if (Request->Input)
+        CdReleaseInput(NULL, Request->Input);
     CdFreeRequest(Request);
 }
 
@@ -1835,7 +1859,7 @@ CdDereferenceScreen(
     {
         RemoveEntryList(&Screen->Entry);
         if (Screen->Console->Server)
-            CdQueueNotify(Screen->Console->Server, IOCTL_CONDRV_CLOSE_OUTPUT, Screen->Id, 0);
+            CdQueueNotify(Screen->Console->Server, IOCTL_CONDRV_CLOSE_OUTPUT, Screen->Id);
     }
     ExFreePoolWithTag(Screen, CD_TAG);
 }
@@ -1910,7 +1934,7 @@ CdSetActive(
     if (Old)
         CdDereferenceScreen(Old);
     if (Console->Server)
-        CdQueueNotify(Console->Server, IOCTL_CONDRV_ACTIVATE, Screen->Id, 0);
+        CdQueueNotify(Console->Server, IOCTL_CONDRV_ACTIVATE, Screen->Id);
 }
 
 static
@@ -1955,7 +1979,7 @@ CdCreateScreen(
     Screen->Console = Console;
     InsertHeadList(&Console->Screens, &Screen->Entry);
     if (Console->Server)
-        CdQueueNotify(Console->Server, IOCTL_CONDRV_INIT_OUTPUT, Screen->Id, 0);
+        CdQueueNotify(Console->Server, IOCTL_CONDRV_INIT_OUTPUT, Screen->Id);
     if (!Console->Active)
         CdSetActive(Console, Screen);
     return Screen;
@@ -2127,6 +2151,8 @@ CdCancelIrp(
             if (!Request->Delivered)
             {
                 RemoveEntryList(&Request->Entry);
+                if (Request->Input)
+                    CdReleaseInput(Console->Server, Request->Input);
                 CdFreeRequest(Request);
             }
             else
@@ -2175,6 +2201,8 @@ CdQueueIrp(
 {
     PCD_REQUEST Request;
 
+    if (Code == IOCTL_CONDRV_CLOSE_INPUT)
+        return STATUS_INVALID_DEVICE_REQUEST;
     if (Server->Windows && !CdWinSupported(Code))
         return STATUS_NOT_SUPPORTED;
     Request = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Request), CD_TAG);
@@ -2183,13 +2211,40 @@ CdQueueIrp(
     RtlZeroMemory(Request, sizeof(*Request));
     Request->Code = Code;
     Request->Output = Output;
-    Request->Input = File->InputId;
     Request->Irp = Irp;
     CdWinSetTarget(Request, File);
     Request->InData = InSize ? InData : NULL;
     Request->InSize = InSize;
     Request->OutSize = OutSize;
     Request->ProcessId = PsGetCurrentProcessId();
+    if (!Server->Windows && CdIsBlockingRead(Code))
+    {
+        ASSERT(!Output);
+        ASSERT(File->Mirror == Server->Console);
+        ASSERT(File->Type == CdFileConsole || File->Type == CdFileInput);
+        if (!File->Input)
+        {
+            PCD_INPUT Input;
+
+            if (Server->LastInputId == MAXULONG)
+            {
+                CdFreeRequest(Request);
+                return STATUS_INSUFFICIENT_RESOURCES;
+            }
+            Input = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Input), CD_TAG);
+            if (!Input)
+            {
+                CdFreeRequest(Request);
+                return STATUS_NO_MEMORY;
+            }
+            RtlZeroMemory(Input, sizeof(*Input));
+            Input->Id = ++Server->LastInputId;
+            Input->References = 1;
+            Input->Close.Code = IOCTL_CONDRV_CLOSE_INPUT;
+            File->Input = Input;
+        }
+        Request->Input = File->Input;
+    }
     if (Server->Windows && CdWinTranslated(Code))
     {
         NTSTATUS Status = CdWinPrepare(Request);
@@ -2221,6 +2276,12 @@ CdQueueIrp(
             KeClearEvent(&File->FileObject->Event);
             File->FileObject->Event.Header.Type = SynchronizationEvent;
         }
+    }
+    if (Request->Input)
+    {
+        ASSERT(Request->Input->References != 0);
+        ASSERT(Request->Input->References < MAXULONG_PTR);
+        Request->Input->References++;
     }
     IoMarkIrpPending(Irp);
     InsertTailList(&Server->Queue, &Request->Entry);
@@ -2568,6 +2629,12 @@ CdServerGetNext(
 
     if (Request)
     {
+        if (Request->Input)
+        {
+            ASSERT(Params.Read);
+            ASSERT(Request->Delivered);
+            CdReleaseInput(Server, Request->Input);
+        }
         CdReplyRequest(Request, (NTSTATUS)Params.Status, Buffer + sizeof(Params),
                        InLength - sizeof(Params), &Deferred);
         if (Params.Read)
@@ -2614,7 +2681,13 @@ CdServerGetNext(
             Reply.Status = STATUS_SUCCESS;
             Reply.Code = Request->Code;
             Reply.Output = Request->Output;
-            Reply.Input = Request->Input;
+            if (Request->Input && (Params.Reserved & CONDRV_NEXT_REQUEST_INPUT_ID))
+            {
+                ASSERT(!Reply.Output);
+                ASSERT(CdIsBlockingRead(Request->Code));
+                Reply.Output = Request->Input->Id;
+                Request->Input->Close.Output = Reply.Output;
+            }
             Reply.OutSize = Request->OutSize;
             if (Request->InSize)
                 RtlCopyMemory(Buffer + sizeof(Reply), Request->InData, Request->InSize);
@@ -3987,6 +4060,7 @@ VOID
 CdFreeFile(
     _In_ PCD_FILE File)
 {
+    ASSERT(!File->Input);
     if (File->ConnectMessage)
         ExFreePoolWithTag(File->ConnectMessage, CD_TAG);
     ExFreePoolWithTag(File, CD_TAG);
@@ -4256,9 +4330,6 @@ CdDispatchCreate(
 
     if (NT_SUCCESS(Status))
     {
-        ASSERT(!File->InputId);
-        if (File->Type == CdFileConsole || File->Type == CdFileInput)
-            File->InputId = CdNewInputId();
         switch (File->Type)
         {
             case CdFileConsole:
@@ -4832,7 +4903,7 @@ CdDispatchFlush(
     else
     {
         KeAcquireSpinLockAtDpcLevel(&Console->Lock);
-        CdQueueNotify(Console->Server, IOCTL_CONDRV_FLUSH, 0, 0);
+        CdQueueNotify(Console->Server, IOCTL_CONDRV_FLUSH, 0);
         KeReleaseSpinLockFromDpcLevel(&Console->Lock);
         Status = STATUS_SUCCESS;
     }
@@ -5109,7 +5180,8 @@ CdFastIoDeviceControl(
     }
     if (DEVICE_TYPE_FROM_CTL_CODE(IoControlCode) != FILE_DEVICE_CONSOLE ||
         METHOD_FROM_CTL_CODE(IoControlCode) != METHOD_BUFFERED ||
-        CdIsBlockingRead(IoControlCode) || IoControlCode == IOCTL_CONDRV_CTRL_EVENT)
+        CdIsBlockingRead(IoControlCode) || IoControlCode == IOCTL_CONDRV_CTRL_EVENT ||
+        IoControlCode == IOCTL_CONDRV_CLOSE_INPUT)
     {
         return FALSE;
     }
@@ -5212,7 +5284,6 @@ CdFastIoDeviceControl(
                 CdWinSetTarget(Request, File);
                 Request->Code = IoControlCode;
                 Request->Output = Output;
-                Request->Input = File->InputId;
                 Request->InSize = InputBufferLength;
                 Request->OutSize = OutputBufferLength;
                 if (Server->Windows && (Status = CdWinPrepare(Request)) != STATUS_PENDING)

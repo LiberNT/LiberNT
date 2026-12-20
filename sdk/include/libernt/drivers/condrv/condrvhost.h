@@ -33,6 +33,9 @@ typedef struct _CONDRV_CLIENT_REQUEST
     ULONG Code;
 } CONDRV_CLIENT_REQUEST, *PCONDRV_CLIENT_REQUEST;
 
+/* For input reads and their close notice, Output carries the input id when the host opts in. */
+#define CONDRV_NEXT_REQUEST_INPUT_ID 0x00000001
+
 typedef struct _CONDRV_NEXT_REQUEST_PARAMS
 {
     ULONG Signal;
@@ -47,7 +50,6 @@ typedef struct _CONDRV_NEXT_REQUEST_REPLY
     ULONG Code;
     ULONG Output;
     ULONG OutSize;
-    ULONG Input;
 } CONDRV_NEXT_REQUEST_REPLY, *PCONDRV_NEXT_REQUEST_REPLY;
 
 #define CONDRV_CONNECT_EA_NAME "CONDRVCONNECT"
