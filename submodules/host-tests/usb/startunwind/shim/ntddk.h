@@ -45,8 +45,7 @@ typedef uint16_t WORD;
 typedef uint8_t BYTE;
 typedef int32_t NTSTATUS;
 typedef void *HANDLE, **PHANDLE;
-typedef HANDLE USB_CHANGE_REGISTRATION_HANDLE;
-typedef PVOID USBD_HANDLE;
+#define DECLARE_HANDLE(name) typedef HANDLE name
 typedef ULONG ACCESS_MASK;
 typedef ULONG_PTR KAFFINITY;
 typedef UCHAR KIRQL, *PKIRQL;
