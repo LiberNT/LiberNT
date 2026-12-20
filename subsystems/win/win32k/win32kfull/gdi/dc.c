@@ -2648,8 +2648,7 @@ W32kDcGetDeviceCaps(
             Result = (INT)Info->ulVertRes;
             break;
         case BITSPIXEL:
-            Result = Dc->Kind == W32kDcMemory && Dc->Bitmap != NULL ? Dc->Bitmap->Info.bmBitsPixel
-                                                                     : (INT)Info->cBitsPixel;
+            Result = (INT)Info->cBitsPixel;
             break;
         case PLANES:
             Result = (INT)Info->cPlanes;
