@@ -9,6 +9,7 @@
 
 #include <windows.h>
 #include <tlhelp32.h>
+#include "../../../../base/shell/explorer/starttools.h"
 #include <libernt/lnttheme.h>
 
 typedef struct _FOUND { HWND Window; DWORD ProcessId; } FOUND;
@@ -152,65 +153,152 @@ START_TEST(StartSearchCommand)
     }
 }
 
-START_TEST(StartSearchPrefix)
+static void TestSystemTools(void)
 {
-    HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL), Menu, Edit;
-    PROCESSENTRY32W Entry = { sizeof(Entry) };
-    HANDLE Snapshot, Process = NULL;
-    FOUND Found = { NULL, 0 };
-    DWORD Shell;
+    static const char Data[] =
+        "[Version]\r\nSignature=\"$Windows NT$\"\r\n"
+        "[SystemToolsShortcuts]\r\n"
+        "%SystemRoot%\\system32\\taskmgr.exe,Task Manager,Task Manager,0\r\n"
+        "%SystemRoot%\\system32\\taskmgr.exe,Duplicate,Duplicate,0\r\n"
+        "%SystemRoot%\\system32\\notepad.exe,Editor,Editor,0,,/test\r\n";
+    WCHAR Temp[MAX_PATH], File[MAX_PATH], Path[MAX_PATH], Small[2];
+    DWORD Size, Written;
+    HANDLE Output;
+    HINF Inf;
+    BOOL Saved;
 
-    if (!Tray || !FindWindowW(L"StartMenu2", NULL))
+    Size = GetTempPathW(_countof(Temp), Temp);
+    if (!Size || Size >= _countof(Temp) || !GetTempFileNameW(Temp, L"sm2", 0, File))
     {
-        skip("Requires the LiberNT Start menu\n");
+        ok(0, "Cannot create a temporary shortcut list, error %lu\n", GetLastError());
         return;
     }
-    if (WinverShown(&Found))
+    Output = CreateFileW(File, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    Saved = Output != INVALID_HANDLE_VALUE &&
+            WriteFile(Output, Data, sizeof(Data) - 1, &Written, NULL) && Written == sizeof(Data) - 1;
+    if (Output != INVALID_HANDLE_VALUE)
+        CloseHandle(Output);
+    ok(Saved, "Cannot write shortcut definitions\n");
+    if (Saved)
     {
-        skip("winver is already running\n");
+        Inf = SetupOpenInfFileW(File, NULL, INF_STYLE_WIN4, NULL);
+        ok(Inf != INVALID_HANDLE_VALUE, "Cannot read shortcut definitions, error %lu\n", GetLastError());
+        if (Inf != INVALID_HANDLE_VALUE)
+        {
+            ok(!StartFindSystemTool(Inf, L"", Path, _countof(Path)), "An empty search selected a tool\n");
+            ok(!StartFindSystemTool(Inf, L"WinV", Path, _countof(Path)), "An unlisted program matched WinV\n");
+            ok(!StartFindSystemTool(Inf, L"notep", Path, _countof(Path)), "A command with arguments matched notep\n");
+            ok(!StartFindSystemTool(Inf, L"task", Small, _countof(Small)), "Accepted a truncated command path\n");
+            ok(StartFindSystemTool(Inf, L"TaSk", Path, _countof(Path)) &&
+               !lstrcmpiW(PathFindFileNameW(Path), L"taskmgr.exe"), "Missing Task Manager without a shortcut\n");
+            SetupCloseInfFile(Inf);
+        }
+    }
+    ok(DeleteFileW(File), "Cannot remove the temporary shortcut list, error %lu\n", GetLastError());
+}
+
+static BOOL CALLBACK CloseStartedWindow(HWND Window, LPARAM Param)
+{
+    DWORD ProcessId;
+
+    if (GetWindowThreadProcessId(Window, &ProcessId) && ProcessId == (DWORD)Param && IsWindowVisible(Window))
+        PostMessageW(Window, WM_CLOSE, 0, 0);
+    return TRUE;
+}
+
+static BOOL FindProgram(PCWSTR Name, DWORD Parent, DWORD *ProcessId)
+{
+    PROCESSENTRY32W Entry = { sizeof(Entry) };
+    HANDLE Snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    DWORD Error;
+
+    *ProcessId = 0;
+    if (Snapshot == INVALID_HANDLE_VALUE)
+        return FALSE;
+    if (Process32FirstW(Snapshot, &Entry))
+    {
+        do
+        {
+            if ((!Parent || Entry.th32ParentProcessID == Parent) && !lstrcmpiW(Entry.szExeFile, Name))
+            {
+                *ProcessId = Entry.th32ProcessID;
+                break;
+            }
+        } while (Process32NextW(Snapshot, &Entry));
+    }
+    Error = GetLastError();
+    CloseHandle(Snapshot);
+    return *ProcessId || Error == ERROR_NO_MORE_FILES;
+}
+
+static void TestSearchPrefix(HWND Tray, PCWSTR Prefix, PCWSTR Name, BOOL Launch)
+{
+    HWND Menu, Edit;
+    DWORD Shell, ProcessId;
+    BOOL Read;
+
+    Read = FindProgram(Name, 0, &ProcessId);
+    ok(Read, "Cannot check for an existing %ls\n", Name);
+    if (!Read)
+        return;
+    if (ProcessId)
+    {
+        skip("%ls is already running\n", Name);
         return;
     }
-    GetWindowThreadProcessId(Tray, &Shell);
+
+    if (!GetWindowThreadProcessId(Tray, &Shell))
+    {
+        ok(0, "Cannot identify the shell process\n");
+        return;
+    }
     SendMessageW(Tray, WM_USER + 260, 0, 0);
     Menu = VisibleStartMenu();
     if (!Menu)
         Menu = FindWindowW(L"PlasmaKickoff", NULL);
     Edit = Menu ? FindWindowExW(Menu, NULL, L"EDIT", NULL) : NULL;
-    ok(Edit && IsWindowVisible(Edit), "Start did not open its search box\n");
+    ok(Edit && IsWindowVisible(Edit), "Start did not open its search box for %ls\n", Prefix);
     if (!Edit || !IsWindowVisible(Edit))
         return;
 
-    SendMessageW(Edit, WM_SETTEXT, 0, (LPARAM)L"WinV");
-    SendMessageW(Edit, WM_KEYDOWN, VK_RETURN, 0);
-    Snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    ok(Snapshot != INVALID_HANDLE_VALUE, "cannot enumerate processes, error %lu\n", GetLastError());
-    if (Snapshot != INVALID_HANDLE_VALUE)
+    if (!SendMessageW(Edit, WM_SETTEXT, 0, (LPARAM)Prefix))
     {
-        if (Process32FirstW(Snapshot, &Entry))
-        {
-            do
-            {
-                if (Entry.th32ParentProcessID == Shell && !lstrcmpiW(Entry.szExeFile, L"winver.exe"))
-                {
-                    Process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, Entry.th32ProcessID);
-                    break;
-                }
-            } while (Process32NextW(Snapshot, &Entry));
-        }
-        CloseHandle(Snapshot);
-    }
-    ok(Process != NULL, "Enter on WinV did not start winver.exe\n");
-    if (Process)
-    {
-        WaitForInputIdle(Process, 5000);
-        if (WinverShown(&Found) && Found.ProcessId == Entry.th32ProcessID)
-            PostMessageW(Found.Window, WM_CLOSE, 0, 0);
-        CloseHandle(Process);
-    }
-    else
-    {
+        ok(0, "Cannot enter %ls\n", Prefix);
         SendMessageW(Tray, WM_USER + 260, 0, 0);
+        return;
     }
+    SendMessageW(Edit, WM_KEYDOWN, VK_RETURN, 0);
+    Read = FindProgram(Name, Shell, &ProcessId);
+    ok(Read, "Cannot enumerate processes after entering %ls\n", Prefix);
+    if (Read)
+        ok(!!ProcessId == Launch, "Enter on %ls %ls %ls\n", Prefix, ProcessId ? L"started" : L"did not start", Name);
+    if (ProcessId)
+    {
+        HANDLE Process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, ProcessId);
+        if (Process)
+        {
+            WaitForInputIdle(Process, 5000);
+            EnumWindows(CloseStartedWindow, ProcessId);
+            CloseHandle(Process);
+        }
+    }
+    else if (IsWindowVisible(Menu))
+        SendMessageW(Tray, WM_USER + 260, 0, 0);
+}
+
+START_TEST(StartSearchPrefix)
+{
+    HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL);
+
+    TestSystemTools();
+    if (!Tray || !FindWindowW(L"StartMenu2", NULL))
+    {
+        skip("Requires the LiberNT Start menu\n");
+        return;
+    }
+
+    TestSearchPrefix(Tray, L"WinV", L"winver.exe", FALSE);
+    TestSearchPrefix(Tray, L"TaSk", L"taskmgr.exe", TRUE);
 }
 
 static HWND OpenStartMenu(void)

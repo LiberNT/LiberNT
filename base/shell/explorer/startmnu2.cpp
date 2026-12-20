@@ -1,4 +1,5 @@
 #include "precomp.h"
+#include "starttools.h"
 #include <libernt/startpins.h>
 #include <commctrl.h>
 #include <menuglyphs.h>
@@ -1331,6 +1332,7 @@ public:
     SM2ITEM m_Root;
     CAtlArray<SM2ITEM*> m_Flat;
     CAtlArray<SM2ITEM*> m_RecentExecutables;
+    HINF m_hSystemTools;
     SM2ITEM *m_pCommand;
     SM2ITEM *m_pEzSettings;
     CAtlArray<SM2ITEM*> m_Recent;
@@ -1402,7 +1404,8 @@ public:
         m_Tray(NULL), m_hwndTray(NULL), m_hwndEdit(NULL), m_szRun(), m_RightW(0),
         m_hFont(NULL), m_hFontCue(NULL), m_hFontUser(NULL), m_hSearchIcon(NULL),
         m_hLiquidTheme(NULL), m_PlasmaStyle(NULL), m_iDpi(96),
-        m_pCommand(NULL), m_pEzSettings(NULL), m_nPinned(0), m_nView(SM2V_MAIN), m_nScroll(0), m_nContentH(0),
+        m_hSystemTools(NULL), m_pCommand(NULL), m_pEzSettings(NULL), m_nPinned(0),
+        m_nView(SM2V_MAIN), m_nScroll(0), m_nContentH(0),
         m_bScrollVis(FALSE), m_bDragScroll(FALSE), m_nDragOff(0),
         m_iHot(-1), m_iSel(-1), m_iPressed(-1),
         m_AnimPhase(SM2A_NONE), m_AnimT0(0), m_dxSlide(0), m_dySlide(0),
@@ -2008,49 +2011,6 @@ public:
         FindClose(hFind);
     }
 
-    BOOL ResolveSystemPrefix(LPCWSTR pszQuery, LPWSTR pszPath, DWORD cchPath)
-    {
-        WCHAR szDir[MAX_PATH], szFile[MAX_PATH];
-        WIN32_FIND_DATAW fd;
-        int cchQuery = lstrlenW(pszQuery);
-        UINT cch = GetSystemDirectoryW(szDir, _countof(szDir));
-        if (!cch || cch >= _countof(szDir) ||
-            FAILED(StringCchPrintfW(szFile, _countof(szFile), L"%s\\%s*.exe", szDir, pszQuery)))
-        {
-            return FALSE;
-        }
-
-        HANDLE hFind = FindFirstFileW(szFile, &fd);
-        if (hFind == INVALID_HANDLE_VALUE)
-            return FALSE;
-
-        BOOL Found = FALSE;
-        do
-        {
-            if ((fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_REPARSE_POINT)) ||
-                StrCmpNIW(fd.cFileName, pszQuery, cchQuery) ||
-                lstrcmpiW(PathFindExtensionW(fd.cFileName), L".exe") ||
-                FAILED(StringCchPrintfW(szFile, _countof(szFile), L"%s\\%s", szDir, fd.cFileName)))
-            {
-                continue;
-            }
-
-            DWORD_PTR Type = SHGetFileInfoW(szFile, 0, NULL, 0, SHGFI_EXETYPE);
-            if (LOWORD(Type) != IMAGE_NT_SIGNATURE || !HIWORD(Type))
-                continue;
-
-            if (Found || FAILED(StringCchCopyW(pszPath, cchPath, szFile)))
-            {
-                FindClose(hFind);
-                return FALSE;
-            }
-            Found = TRUE;
-        } while (FindNextFileW(hFind, &fd));
-        DWORD Error = GetLastError();
-        FindClose(hFind);
-        return Found && Error == ERROR_NO_MORE_FILES;
-    }
-
     BOOL ResolveCommand(LPCWSTR pszQuery, LPWSTR pszPath, DWORD cchPath)
     {
         WCHAR szFile[MAX_PATH], szKey[MAX_PATH + 64];
@@ -2077,7 +2037,12 @@ public:
         {
             DWORD cch = SearchPathW(NULL, szFile, NULL, cchPath, pszPath, NULL);
             if (!cch && !m_Results.GetCount() && !*PathFindExtensionW(pszQuery))
-                return ResolveSystemPrefix(pszQuery, pszPath, cchPath);
+            {
+                if (!m_hSystemTools)
+                    m_hSystemTools = SetupOpenInfFileW(L"shortcuts.inf", NULL, INF_STYLE_WIN4, NULL);
+                return m_hSystemTools != INVALID_HANDLE_VALUE &&
+                       StartFindSystemTool(m_hSystemTools, pszQuery, pszPath, cchPath);
+            }
             if (!cch || cch >= cchPath)
                 return FALSE;
         }
@@ -4381,6 +4346,9 @@ public:
         ClearRecentExecutables();
         ClearRecentFiles();
         FreeBuffers();
+        if (m_hSystemTools && m_hSystemTools != INVALID_HANDLE_VALUE)
+            SetupCloseInfFile(m_hSystemTools);
+        m_hSystemTools = NULL;
         delete m_pCommand;
         m_pCommand = NULL;
         ClearPinItems();
