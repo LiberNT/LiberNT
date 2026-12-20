@@ -184,3 +184,25 @@ W32K_DXG_SERVICE(WaitForSynchronizationObjectFromCpu)
 W32K_DXG_SERVICE(WaitForSynchronizationObjectFromGpu)
 W32K_DXG_SERVICE(WaitForVerticalBlankEvent)
 W32K_DXG_SERVICE(WaitForVerticalBlankEvent2)
+
+#define W32K_DXGK_SERVICE(Name) \
+    NTSTATUS NTAPI NtDxgk##Name(_Inout_opt_ PVOID Data) \
+    { \
+        PAGED_CODE(); \
+        return D3DKMT##Name(Data); \
+    }
+
+W32K_DXGK_SERVICE(CancelPresents)
+W32K_DXGK_SERVICE(ConnectDoorbell)
+W32K_DXGK_SERVICE(CreateDoorbell)
+W32K_DXGK_SERVICE(CreateNativeFence)
+W32K_DXGK_SERVICE(DestroyDoorbell)
+W32K_DXGK_SERVICE(EnumAdapters3)
+W32K_DXGK_SERVICE(GetNativeFenceLogDetail)
+W32K_DXGK_SERVICE(IsFeatureEnabled)
+W32K_DXGK_SERVICE(NotifyWorkSubmission)
+W32K_DXGK_SERVICE(OpenNativeFenceFromNtHandle)
+W32K_DXGK_SERVICE(OutputDuplPresentToHwQueue)
+W32K_DXGK_SERVICE(RegisterVailProcess)
+W32K_DXGK_SERVICE(SubmitPresentBltToHwQueue)
+W32K_DXGK_SERVICE(SubmitPresentToHwQueue)
