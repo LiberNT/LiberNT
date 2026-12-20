@@ -1588,6 +1588,9 @@ W32kSetMapMode(
     SIZE Size, Resolution;
     LONG HorzSize, VertSize, HorzRes, VertRes;
 
+    if (Mode == MM_ISOTROPIC && Attr->MapMode == MM_ISOTROPIC)
+        return;
+
     W32kDcMetrics(Dc, Attr, &Size, &Resolution);
     HorzSize = Size.cx;
     VertSize = Size.cy;
