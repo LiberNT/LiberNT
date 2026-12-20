@@ -2,6 +2,8 @@
 #include <math.h>
 #include <errno.h>
 #include <stdint.h>
+#include <float.h>
+
 
 static int IsIntegral(float x)
 {
@@ -38,7 +40,22 @@ exp2f(
             return FLOAT_MAX * TWO;
         }
         if (x <= -150.0f)
+        {
+#ifdef UCRT_X87_MATH
+            /* Measured on Windows 11 WoW64 probe x332: the 32-bit ucrtbase
+               reports the underflow with ERANGE where the amd64 build
+               returns zero without errno or flags. */
+            errno = ERANGE;
+            {
+                static volatile double tiny = 2.2250738585072014e-308;
+                volatile double sink;
+                /* tiny*tiny underflows to zero, raising underflow and inexact together */
+                sink = tiny * tiny;
+                (void)sink;
+            }
+#endif
             return 0.0f;
+        }
         if (IsIntegral(x))
         {
             union { float f; uint32_t i; } u;
@@ -49,5 +66,42 @@ exp2f(
         }
     }
 
+#ifdef UCRT_X87_MATH
+    {
+        /* Measured on Windows 11 WoW64 probe x332: the 32-bit ucrtbase
+           raises denormal and inexact for a rounded subnormal result but
+           never underflow inside the subnormal range. The powf narrowing
+           rounds the result through the floating-point chain and raises
+           underflow with the rest, so clear the flags the computation
+           raised, re-raise inexact by arithmetic and let the denormal
+           exception come from the result delivery itself. */
+        /* Exception flags accumulate across calls, so capture the state the
+           caller already had before clearing the computation's own raises. */
+        unsigned int pending = _statusfp();
+        volatile float result = powf(TWO, x);
+        union { float f; uint32_t i; } ru;
+
+        ru.f = result;
+        if ((ru.i & 0x7f800000) == 0 && (ru.i & 0x007fffff) != 0)
+        {
+            static volatile double zero = 0.0, one = 1.0, three = 3.0;
+            static volatile double tiny = 2.2250738585072014e-308;
+            static volatile double big = 1.7976931348623157e308;
+            volatile double sink;
+
+            _clearfp();
+            if (pending & _SW_INVALID) { sink = zero / zero; (void)sink; }
+            if (pending & _SW_ZERODIVIDE) { sink = one / zero; (void)sink; }
+            if (pending & _SW_OVERFLOW) { sink = big * big; (void)sink; }
+            if (pending & _SW_UNDERFLOW) { sink = tiny * tiny; (void)sink; }
+            /* the oracle combination: inexact by arithmetic, denormal from
+               the result delivery itself */
+            sink = one / three;
+            (void)sink;
+        }
+        return result;
+    }
+#else
     return powf(TWO, x);
+#endif
 }

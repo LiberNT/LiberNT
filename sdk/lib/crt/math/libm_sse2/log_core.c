@@ -98,6 +98,22 @@ static inline uint64_t double_to_bits(double Value)
 #define LOG_CA3                 0x3f62492307f1519fULL
 #define LOG_CA4                 0x3f3c8034c85dfff0ULL
 
+#ifdef UCRT_X87_MATH
+/* Measured on Windows 11 WoW64: the x87 evaluation sequence rounds even for
+   results that come out exact, so every log path returns with inexact
+   raised, where the amd64 build leaves the status word clear on exact
+   results. Reproduce the x87 inexact by arithmetic. */
+static inline void raise_x87_inexact(void)
+{
+    static volatile double one = 1.0, three = 3.0;
+    volatile double sink;
+    sink = one / three;
+    (void)sink;
+}
+#else
+#define raise_x87_inexact() ((void)0)
+#endif
+
 double __cdecl __libm_sse2_core_log(double x)
 {
     uint64_t ux = double_to_bits(x);
@@ -106,7 +122,10 @@ double __cdecl __libm_sse2_core_log(double x)
     if (abits >= LOG_POSITIVE_INFINITY)
     {
         if (ux == LOG_POSITIVE_INFINITY)
+        {
+            raise_x87_inexact();
             return x;
+        }
         if (ux == LOG_NEGATIVE_INFINITY)
         {
             double y = bits_to_double(LOG_NEGATIVE_QNAN);
@@ -193,7 +212,11 @@ double __cdecl __libm_sse2_core_log(double x)
                 lead = bits_to_double(__log_256_lead[index]);
                 lead = lead + bits_to_double(LOG_LOG2_LEAD) * m;
 
-                return lead + tail;
+                {
+                    double result = lead + tail;
+                    raise_x87_inexact();
+                    return result;
+                }
             }
         }
 
@@ -222,7 +245,11 @@ double __cdecl __libm_sse2_core_log(double x)
             p1 = p1 + p2;
             p1 = p1 - correction;
 
-            return r + p1;
+            {
+                double result = r + p1;
+                raise_x87_inexact();
+                return result;
+            }
         }
     }
 }

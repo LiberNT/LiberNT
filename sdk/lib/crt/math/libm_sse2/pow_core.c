@@ -49,6 +49,7 @@
 
 #include "libm_new.h"
 #include <fenv.h>
+#include <xmmintrin.h>
 
 #ifdef UCRT_X87_MATH
 /* Raise floating-point exception flags by arithmetic: the CRT math library
@@ -502,7 +503,8 @@ double __cdecl __libm_sse2_core_pow(double x, double y)
         /* Measured on Windows 11 WoW64: pow(qnan, 0) returns exactly 1 but
            the x87 sequence leaves inexact raised when the base-NaN payload
            carries low bits; amd64 raises nothing. */
-        if ((ux & EXP_MASK) == EXP_MASK && (ux & MANT_MASK) && (ux & 0x3fffULL))
+        if ((ux & EXP_MASK) == EXP_MASK && (ux & MANT_MASK) &&
+            (ux & QNAN_MASK_64) && (ux & 0x3fffULL))
             raise_fp_flags(FE_INEXACT);
 #endif
         return 1.0;                               /* y == ±0 → 1 */
@@ -592,7 +594,41 @@ normal_finite:
         int exitcode = 0;
         uint64_t exitval = 0;
         double ax = neg ? b2d(ux & EXP_MANT) : x;
-        double r = pow_finite(ax, y, negate, &exitcode, &exitval);
+        double r;
+#ifdef UCRT_X87_MATH
+        /* Measured on Windows 11 WoW64: exact powers of two computed through
+           the x87 sequence raise no flags at all, because log2(x) is an exact
+           small integer and the whole chain rounds nowhere — pow(±2, ±n)
+           returns with a clear status word while the SSE2 evaluation carries
+           the inexact bits of its intermediate polynomial arithmetic into the
+           result. When x is a power of two, y is integral and the result is
+           exact, the flags the evaluation raised do not belong to the
+           operation: evaluate under a saved environment and restore it. */
+        uint64_t mbits = ux & EXP_MANT;
+        int64_t yexp = (int64_t)((uy & EXP_MANT) >> 52) - 1023;
+        int x_is_pow2 = ((mbits & MANT_MASK) == 0) && (mbits & EXP_MASK) != 0
+                        && (mbits & EXP_MASK) != EXP_MASK;
+        int y_integral = (yexp >= 52) ||
+                         (yexp >= 0 && ((uy & EXP_MANT) & (0x000fffffffffffffULL >> yexp)) == 0);
+        if (x_is_pow2 && y_integral)
+        {
+            /* The composition evaluates in the SSE unit, so the exception
+               state is the MXCSR alone — save and restore it directly, the
+               same mechanism amd64/_set_statfp.c uses. This keeps the
+               freestanding composition free of any fenv dependency. */
+            unsigned int csr = _mm_getcsr();
+            r = pow_finite(ax, y, negate, &exitcode, &exitval);
+            if (!exitcode)
+            {
+                _mm_setcsr(csr);
+                return r;
+            }
+        }
+        else
+#endif
+        {
+            r = pow_finite(ax, y, negate, &exitcode, &exitval);
+        }
         if (exitcode)
         {
             if (exitcode == POW_Z_DENORMAL)
