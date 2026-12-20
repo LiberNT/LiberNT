@@ -2608,6 +2608,10 @@ MsqMatchesPostedWindow(PWND Window, const USER_MESSAGE *Message)
     if (Message->dwQEvent == POSTEVENT_NWE || UserHMGetHandle(Window) == Message->Msg.hwnd)
         return TRUE;
 
+    /* Internal events share the queue but retain their exact window filter. */
+    if (!(Message->QS_Flags & QS_POSTMESSAGE))
+        return FALSE;
+
     /* Check the current parent chain without following owners or disturbing the queue. */
     Target = ValidateHwndNoErr(Message->Msg.hwnd);
     return Target && IntIsChildWindow(Window, Target);
