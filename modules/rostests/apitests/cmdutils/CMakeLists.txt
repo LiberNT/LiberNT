@@ -5,6 +5,7 @@ list(APPEND SOURCE
     robocopy.c
     run.c
     setx.c
+    sort.c
     takeown.c
     testlist.c
     tzutil.c
