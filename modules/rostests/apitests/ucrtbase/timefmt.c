@@ -286,7 +286,19 @@ static void CheckWftime(void)
         ok(g_IphCount - IphBefore == Row->Iph, "wf[%d]: iph=%d expected %d\n",
            (int)i, g_IphCount - IphBefore, Row->Iph);
         if (Ret > 0 && Row->Out[0] != L'\0')
-            ok(wcscmp(Buf, Row->Out) == 0, "wf[%d]: out mismatch\n", (int)i);
+        {
+            /* the buffer starts with a nonzero fill: validate the terminating
+               zero at the returned length before measuring or comparing, so a
+               missing terminator is reported instead of overrunning the fill */
+            ok(Buf[Ret] == L'\0', "wf[%d]: missing terminator at ret length\n", (int)i);
+            if (Buf[Ret] == L'\0')
+            {
+                ok(wcslen(Buf) == Ret, "wf[%d]: length %u expected %u\n",
+                   (int)i, (unsigned)wcslen(Buf), (unsigned)Ret);
+                if (wcslen(Buf) == Ret)
+                    ok(wcscmp(Buf, Row->Out) == 0, "wf[%d]: out mismatch\n", (int)i);
+            }
+        }
     }
 
     /* trunc8: %Y-%m-%d %H:%M:%S into an 8-wide buffer */
@@ -308,6 +320,8 @@ static void CheckWftime(void)
            (unsigned)Ret, (unsigned)WfSpecialRows[0].Ret);
         ok(ErrorAfter == WfSpecialRows[0].Errno, "wf-trunc8: errno=%d expected %d\n",
            ErrorAfter, WfSpecialRows[0].Errno);
+        ok(g_IphCount - IphBefore == WfSpecialRows[0].Iph, "wf-trunc8: iph=%d expected %d\n",
+           g_IphCount - IphBefore, WfSpecialRows[0].Iph);
     }
 
     /* maxcount 0 */
