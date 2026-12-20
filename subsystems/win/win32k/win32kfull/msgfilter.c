@@ -22,9 +22,11 @@ ULONG
 W32kQueryProcessIntegrity(
     _In_ PEPROCESS Process)
 {
-    PTOKEN_MANDATORY_LABEL Label = NULL;
+    PTOKEN_GROUPS Groups = NULL;
     PACCESS_TOKEN Token;
     ULONG Integrity = SECURITY_MANDATORY_UNTRUSTED_RID;
+    ULONG Index;
+    PSID Sid;
     UCHAR Count;
     NTSTATUS Status;
 
@@ -33,18 +35,26 @@ W32kQueryProcessIntegrity(
     Token = PsReferencePrimaryToken(Process);
     if (Token == NULL)
         return Integrity;
-    Status = SeQueryInformationToken(Token, TokenIntegrityLevel, (PVOID *)&Label);
+    Status = SeQueryInformationToken(Token, TokenGroups, (PVOID *)&Groups);
     PsDereferencePrimaryToken(Token);
     if (!NT_SUCCESS(Status))
         return Integrity;
-    ASSERT(Label != NULL);
-    if (Label->Label.Sid != NULL && RtlValidSid(Label->Label.Sid))
+    ASSERT(Groups != NULL);
+    for (Index = 0; Index < Groups->GroupCount; Index++)
     {
-        Count = *RtlSubAuthorityCountSid(Label->Label.Sid);
-        if (Count != 0)
-            Integrity = *RtlSubAuthoritySid(Label->Label.Sid, Count - 1);
+        if ((Groups->Groups[Index].Attributes & SE_GROUP_INTEGRITY) == 0)
+            continue;
+        Sid = Groups->Groups[Index].Sid;
+        ASSERT(Sid != NULL);
+        if (RtlValidSid(Sid))
+        {
+            Count = *RtlSubAuthorityCountSid(Sid);
+            if (Count != 0)
+                Integrity = *RtlSubAuthoritySid(Sid, Count - 1);
+        }
+        break;
     }
-    ExFreePool(Label);
+    ExFreePool(Groups);
     return Integrity;
 }
 
