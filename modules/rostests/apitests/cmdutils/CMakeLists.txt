@@ -6,6 +6,7 @@ list(APPEND SOURCE
     run.c
     setx.c
     takeown.c
+    timeout.c
     testlist.c
     tzutil.c
     wmic.c)

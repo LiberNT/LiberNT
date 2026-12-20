@@ -30,6 +30,7 @@ extern CHAR Errors[16 * 1024];
 BOOL IsEnglish(VOID);
 DWORD RunTool(PCWSTR Tool, PCWSTR Arguments, PCSTR Input);
 BOOL RunToolWithKeys(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, PCWSTR Keys, PDWORD Result);
+BOOL RunToolWithKeysAfter(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, CHAR PromptEnd, PCWSTR Keys, PDWORD Result);
 VOID CheckTool(PCWSTR Tool, const TOOL_TEST *Tests, ULONG Count);
 BOOL CreateTestFolder(PWSTR Folder);
 VOID CreateTestFile(PCWSTR Folder, PCWSTR Name, PCSTR Text);
