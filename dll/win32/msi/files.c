@@ -470,14 +470,19 @@ static msi_file_state calculate_install_state( MSIPACKAGE *package, MSIFILE *fil
 #ifdef __LIBERNT__
 static BOOL is_resource_protected( MSIPACKAGE *package, MSIFILE *file )
 {
-    MSIRECORD *row;
     BOOL is_protected;
 
     msi_disable_fs_redirection( package );
     is_protected = SfcIsFileProtected( NULL, file->TargetPath );
     msi_revert_fs_redirection( package );
-    if (!is_protected) return FALSE;
+    return is_protected;
+}
 
+static BOOL skip_protected_install( MSIPACKAGE *package, MSIFILE *file )
+{
+    MSIRECORD *row;
+
+    if (!is_resource_protected( package, file )) return FALSE;
     WARN("not overwriting %s, protected by Windows Resource Protection\n", debugstr_w(file->TargetPath));
     if ((row = MSI_CreateRecord( 1 )))
     {
@@ -514,7 +519,7 @@ static void schedule_install_files(MSIPACKAGE *package)
         }
 #ifdef __LIBERNT__
         /* Windows Installer skips a file Windows Resource Protection owns, logs it and goes on */
-        if (file->state == msifs_overwrite && is_resource_protected( package, file ))
+        if (file->state == msifs_overwrite && skip_protected_install( package, file ))
             file->state = msifs_skipped;
 #endif
     }
@@ -1695,7 +1700,14 @@ UINT ACTION_RemoveFiles( MSIPACKAGE *package )
         if (file->Version)
         {
             ver = msi_get_disk_file_version( package, file->TargetPath );
+#ifdef __LIBERNT__
+            /* An update does not release a locally installed component's files.
+             * Keep the version guard for rollback and files we do not own. */
+            if (ver && msi_compare_file_versions( ver, file->Version ) > 0 &&
+                (package->need_rollback || comp->Installed != INSTALLSTATE_LOCAL || is_resource_protected( package, file )))
+#else
             if (ver && msi_compare_file_versions( ver, file->Version ) > 0)
+#endif
             {
                 TRACE("newer version detected, not removing file\n");
                 free( ver );

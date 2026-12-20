@@ -18,7 +18,8 @@
 
 static const CHAR Contents[] = "repair";
 static const CHAR Modified[] = "zzzzzz";
-static const CHAR Modes[] = "poeda";
+/* Finish with /fp so uninstall sees the newer file left by the last repair. */
+static const CHAR Modes[] = "oedap";
 
 typedef struct _FIXTURE
 {
