@@ -276,9 +276,33 @@ static VOID TestDeleteInvalidType(VOID)
     HOST_CHECK_MSG(Result && DeletedType == W32kGdiTypeBrush, "a brush handle is not deleted as a brush");
 }
 
+/* An edge that does not start at column 0 keeps its column through every row */
+static VOID TestPolygon(VOID)
+{
+    static const POINT Square[4] = { { 2, 0 }, { 12, 0 }, { 12, 10 }, { 2, 10 } };
+    static const POINT Slanted[4] = { { 0, 0 }, { 10, 5 }, { 10, 15 }, { 0, 10 } };
+    static const ULONG Counts[1] = { 4 };
+    static const RECT SquareBox = { 2, 0, 12, 10 };
+    static const RECT SlantedBox = { 0, 1, 10, 15 };
+    W32K_RGN Rgn;
+
+    W32kRgnInitialize(&Rgn);
+    HOST_CHECK(W32kRgnSetPolyPolygon(&Rgn, Counts, 1, Square, 4, WINDING));
+    HOST_CHECK_MSG(W32kRgnComplexity(&Rgn) == SIMPLEREGION && RtlEqualMemory(&Rgn.Extents, &SquareBox, sizeof(RECT)),
+                   "square polygon: %lu rectangles, box %ld,%ld,%ld,%ld", (unsigned long)Rgn.Count,
+                   (long)Rgn.Extents.left, (long)Rgn.Extents.top, (long)Rgn.Extents.right, (long)Rgn.Extents.bottom);
+    HOST_CHECK(W32kRgnSetPolyPolygon(&Rgn, Counts, 1, Slanted, 4, ALTERNATE));
+    HOST_CHECK_MSG(W32kRgnComplexity(&Rgn) == COMPLEXREGION && RtlEqualMemory(&Rgn.Extents, &SlantedBox, sizeof(RECT)),
+                   "slanted polygon: %lu rectangles, box %ld,%ld,%ld,%ld", (unsigned long)Rgn.Count,
+                   (long)Rgn.Extents.left, (long)Rgn.Extents.top, (long)Rgn.Extents.right, (long)Rgn.Extents.bottom);
+    CheckCanonical(&Rgn, "slanted polygon");
+    W32kRgnFree(&Rgn);
+}
+
 int main(void)
 {
     TestDeleteInvalidType();
+    TestPolygon();
     TestSetRect();
     TestCombine();
     TestLimits();

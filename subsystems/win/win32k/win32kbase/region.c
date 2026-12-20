@@ -722,7 +722,7 @@ W32kPolyEdgeColumn(
     Column = (LONGLONG)Edge->X + Step;
     if (Column > MAXLONG)
         return MAXLONG;
-    if (Column < MINLONG)
+    if (Column < -(LONGLONG)MAXLONG - 1)
         return MINLONG;
     return (LONG)Column;
 }
