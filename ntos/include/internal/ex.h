@@ -289,8 +289,6 @@ typedef BOOLEAN
 }
 #endif
 
-extern PKWIN32_GLOBALATOMTABLE_CALLOUT ExpGlobalAtomTableCallout;
-
 PEX_CALLBACK_ROUTINE_BLOCK
 NTAPI
 ExAllocateCallBack(

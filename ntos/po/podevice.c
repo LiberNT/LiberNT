@@ -6,12 +6,12 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/psw32.h>
 #define NDEBUG
 #include <debug.h>
 
 /* PRIVATE DATA ***************************************************************/
 
-extern PKWIN32_POWEREVENT_CALLOUT PopEventCallout;
 
 static WORK_QUEUE_ITEM PopSystemTimeChangeWorkItem;
 static volatile LONG PopSystemTimeChangeQueued;
@@ -667,9 +667,10 @@ NTAPI
 PopNotifySystemTimeWorker(
     _In_ PVOID Context)
 {
-    WIN32_POWEREVENT_PARAMETERS Parameters;
+    W32_POWER_EVENT_CALLOUT Parameters;
     KAPC_STATE ApcState;
     PVOID Session;
+    ULONG SessionId;
 
     UNREFERENCED_PARAMETER(Context);
 
@@ -678,16 +679,20 @@ PopNotifySystemTimeWorker(
     if (SetSystemTimeCallback != NULL)
         ExNotifyCallback(SetSystemTimeCallback, NULL, NULL);
 
-    if (PopEventCallout == NULL)
+    if (!PsWin32CalloutsEstablished())
         return;
-    Parameters.EventNumber = PsW32SystemTime;
-    Parameters.Code = 0;
     for (Session = MmGetNextSession(NULL); Session != NULL; Session = MmGetNextSession(Session))
     {
         if (!NT_SUCCESS(MmAttachSession(Session, &ApcState)))
             continue;
-        if (MmIsSessionImageAddress((PVOID)PopEventCallout))
-            (VOID)PopEventCallout(&Parameters);
+        SessionId = MmGetSessionIdEx(PsGetCurrentProcess());
+        RtlZeroMemory(&Parameters, sizeof(Parameters));
+        Parameters.Header.Flags = W32_CALLOUT_FOR_SESSION;
+        Parameters.Header.SessionId = &SessionId;
+        Parameters.Event = W32_POWER_EVENT_TIME_CHANGE;
+        Parameters.Code = 0;
+        Parameters.Argument = W32_POWER_EVENT_TIME_CHANGE_ARGUMENT;
+        (VOID)PsInvokeWin32Callout(W32CalloutPowerEvent, &Parameters);
         MmDetachSession(Session, &ApcState);
     }
 }

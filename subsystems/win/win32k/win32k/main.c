@@ -10,6 +10,7 @@
 #include <ndk/kefuncs.h>
 #include <ndk/pstypes.h>
 #include <ndk/psfuncs.h>
+#include <libernt/win32callout.h>
 #include <windef.h>
 #include <winerror.h>
 
@@ -89,7 +90,6 @@ DriverEntry(
     _In_ PDRIVER_OBJECT DriverObject,
     _In_ PUNICODE_STRING RegistryPath)
 {
-    WIN32_CALLOUTS_FPNS Callouts;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -114,7 +114,8 @@ DriverEntry(
     if (!KeAddSystemServiceTable(W32kServiceTable, NULL, W32kServiceCount, W32kArgumentTable, 1))
         return STATUS_UNSUCCESSFUL;
 
-    W32kBaseGetCallouts(&Callouts);
-    PsEstablishWin32Callouts(&Callouts);
+    if (!PsEstablishWin32Callouts(W32kBaseCalloutDispatch, NULL))
+        return STATUS_UNSUCCESSFUL;
+
     return STATUS_SUCCESS;
 }

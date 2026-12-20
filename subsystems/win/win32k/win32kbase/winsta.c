@@ -112,7 +112,7 @@ W32kFindDesktopLocked(
 NTSTATUS
 NTAPI
 W32kWindowStationOpen(
-    _In_ PWIN32_OPENMETHOD_PARAMETERS Parameters)
+    _In_ PW32_OBJECT_OPEN_CALLOUT Parameters)
 {
     UNREFERENCED_PARAMETER(Parameters);
     return STATUS_SUCCESS;
@@ -121,11 +121,11 @@ W32kWindowStationOpen(
 NTSTATUS
 NTAPI
 W32kWindowStationOkToClose(
-    _In_ PWIN32_OKAYTOCLOSEMETHOD_PARAMETERS Parameters)
+    _In_ PW32_OBJECT_OK_TO_CLOSE_CALLOUT Parameters)
 {
     PAGED_CODE();
 
-    if (Parameters->PreviousMode == UserMode &&
+    if (Parameters->Mode == UserMode &&
         Parameters->Process == PsGetCurrentProcess() &&
         Parameters->Handle == PsGetProcessWin32WindowStation(Parameters->Process))
     {
@@ -138,7 +138,7 @@ W32kWindowStationOkToClose(
 NTSTATUS
 NTAPI
 W32kWindowStationClose(
-    _In_ PWIN32_CLOSEMETHOD_PARAMETERS Parameters)
+    _In_ PW32_OBJECT_CLOSE_CALLOUT Parameters)
 {
     UNREFERENCED_PARAMETER(Parameters);
     return STATUS_SUCCESS;
@@ -147,7 +147,7 @@ W32kWindowStationClose(
 NTSTATUS
 NTAPI
 W32kWindowStationDelete(
-    _In_ PWIN32_DELETEMETHOD_PARAMETERS Parameters)
+    _In_ PW32_OBJECT_DELETE_CALLOUT Parameters)
 {
     PW32K_WINSTA WindowStation = Parameters->Object;
 
@@ -181,7 +181,7 @@ W32kWindowStationDelete(
 NTSTATUS
 NTAPI
 W32kWindowStationParse(
-    _In_ PWIN32_PARSEMETHOD_PARAMETERS Parameters)
+    _In_ PW32_OBJECT_PARSE_CALLOUT Parameters)
 {
     PW32K_WINSTA WindowStation = Parameters->ParseObject;
     PW32K_DESKTOP Desktop;
@@ -191,9 +191,9 @@ W32kWindowStationParse(
 
     PAGED_CODE();
     ASSERT(WindowStation != NULL);
-    ASSERT(Parameters->Object != NULL);
+    ASSERT(Parameters->Found != NULL);
 
-    *Parameters->Object = NULL;
+    *Parameters->Found = NULL;
     Name = *Parameters->RemainingName;
 
     if (Name.Length >= sizeof(WCHAR) && Name.Buffer[0] == OBJ_NAME_PATH_SEPARATOR)
@@ -208,7 +208,7 @@ W32kWindowStationParse(
         if (Parameters->ObjectType != NULL && Parameters->ObjectType != ExWindowStationObjectType)
             return STATUS_OBJECT_TYPE_MISMATCH;
 
-        *Parameters->Object = WindowStation;
+        *Parameters->Found = WindowStation;
         return STATUS_SUCCESS;
     }
 
@@ -240,14 +240,14 @@ W32kWindowStationParse(
         }
     }
 
-    *Parameters->Object = Desktop;
+    *Parameters->Found = Desktop;
     return STATUS_SUCCESS;
 }
 
 NTSTATUS
 NTAPI
 W32kDesktopOpen(
-    _In_ PWIN32_OPENMETHOD_PARAMETERS Parameters)
+    _In_ PW32_OBJECT_OPEN_CALLOUT Parameters)
 {
     UNREFERENCED_PARAMETER(Parameters);
     return STATUS_SUCCESS;
@@ -256,13 +256,13 @@ W32kDesktopOpen(
 NTSTATUS
 NTAPI
 W32kDesktopOkToClose(
-    _In_ PWIN32_OKAYTOCLOSEMETHOD_PARAMETERS Parameters)
+    _In_ PW32_OBJECT_OK_TO_CLOSE_CALLOUT Parameters)
 {
     PW32K_THREAD W32Thread;
 
     PAGED_CODE();
 
-    if (Parameters->PreviousMode != UserMode || Parameters->Process != PsGetCurrentProcess())
+    if (Parameters->Mode != UserMode || Parameters->Process != PsGetCurrentProcess())
         return STATUS_SUCCESS;
 
     /* FIXME: only the calling thread's desktop is checked; CloseDesktop also fails for the other threads of the process */
@@ -276,7 +276,7 @@ W32kDesktopOkToClose(
 NTSTATUS
 NTAPI
 W32kDesktopClose(
-    _In_ PWIN32_CLOSEMETHOD_PARAMETERS Parameters)
+    _In_ PW32_OBJECT_CLOSE_CALLOUT Parameters)
 {
     UNREFERENCED_PARAMETER(Parameters);
     return STATUS_SUCCESS;
@@ -285,7 +285,7 @@ W32kDesktopClose(
 NTSTATUS
 NTAPI
 W32kDesktopDelete(
-    _In_ PWIN32_DELETEMETHOD_PARAMETERS Parameters)
+    _In_ PW32_OBJECT_DELETE_CALLOUT Parameters)
 {
     PW32K_DESKTOP Desktop = Parameters->Object;
     PW32K_WINSTA WindowStation;

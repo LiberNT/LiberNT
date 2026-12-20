@@ -89,29 +89,81 @@ W32kBaseInitialize(VOID)
     return W32kEngInitialize();
 }
 
-VOID
+NTSTATUS
 NTAPI
-W32kBaseGetCallouts(
-    _Out_ PWIN32_CALLOUTS_FPNS Callouts)
+W32kBaseCalloutDispatch(
+    _In_opt_ PVOID Context,
+    _In_opt_ PVOID Operation,
+    _In_opt_ PVOID Parameters)
 {
-    PAGED_CODE();
-    ASSERT(Callouts != NULL);
+    PW32_PROCESS_CALLOUT Process;
+    PW32_THREAD_CALLOUT Thread;
+    PW32_ATOM_TABLE_CALLOUT AtomTable;
 
-    RtlZeroMemory(Callouts, sizeof(*Callouts));
-    Callouts->ProcessCallout = W32kProcessCallout;
-    Callouts->ThreadCallout = W32kThreadCallout;
-    Callouts->GlobalAtomTableCallout = W32kGlobalAtomTableCallout;
-    Callouts->DesktopOpenProcedure = (PKWIN32_SESSION_CALLOUT)W32kDesktopOpen;
-    Callouts->DesktopOkToCloseProcedure = (PKWIN32_SESSION_CALLOUT)W32kDesktopOkToClose;
-    Callouts->DesktopCloseProcedure = (PKWIN32_SESSION_CALLOUT)W32kDesktopClose;
-    Callouts->DesktopDeleteProcedure = (PKWIN32_SESSION_CALLOUT)W32kDesktopDelete;
-    Callouts->WindowStationOkToCloseProcedure = (PKWIN32_SESSION_CALLOUT)W32kWindowStationOkToClose;
-    Callouts->WindowStationCloseProcedure = (PKWIN32_SESSION_CALLOUT)W32kWindowStationClose;
-    Callouts->WindowStationDeleteProcedure = (PKWIN32_SESSION_CALLOUT)W32kWindowStationDelete;
-    Callouts->WindowStationParseProcedure = (PKWIN32_SESSION_CALLOUT)W32kWindowStationParse;
-    Callouts->WindowStationOpenProcedure = (PKWIN32_SESSION_CALLOUT)W32kWindowStationOpen;
-    Callouts->JobCallout = W32kJobCallout;
-    /* TODO: the power event, power state, batch flush and data collection callouts */
+    UNREFERENCED_PARAMETER(Context);
+    ASSERT(Parameters != NULL);
+
+    switch ((W32_CALLOUT_OPERATION)(ULONG_PTR)Operation)
+    {
+        case W32CalloutProcess:
+            Process = Parameters;
+            return W32kProcessCallout(Process->Process, (Process->Flags & W32_PROCESS_STARTING) != 0);
+
+        case W32CalloutThread:
+            Thread = Parameters;
+            return W32kThreadCallout(Thread->Thread, Thread->Event);
+
+        case W32CalloutGlobalAtomTable:
+            AtomTable = Parameters;
+            AtomTable->Table = W32kGlobalAtomTableCallout();
+            return STATUS_SUCCESS;
+
+        case W32CalloutJob:
+            return W32kJobCallout(Parameters);
+
+        case W32CalloutDesktopOpen:
+            return W32kDesktopOpen(Parameters);
+
+        case W32CalloutDesktopOkToClose:
+            return W32kDesktopOkToClose(Parameters);
+
+        case W32CalloutDesktopClose:
+            return W32kDesktopClose(Parameters);
+
+        case W32CalloutDesktopDelete:
+            return W32kDesktopDelete(Parameters);
+
+        case W32CalloutWindowStationOkToClose:
+            return W32kWindowStationOkToClose(Parameters);
+
+        case W32CalloutWindowStationClose:
+            return W32kWindowStationClose(Parameters);
+
+        case W32CalloutWindowStationDelete:
+            return W32kWindowStationDelete(Parameters);
+
+        case W32CalloutWindowStationParse:
+            return W32kWindowStationParse(Parameters);
+
+        case W32CalloutWindowStationOpen:
+            return W32kWindowStationOpen(Parameters);
+
+        case W32CalloutPowerEvent:
+            /* TODO: power events are not handled */
+            return STATUS_SUCCESS;
+
+        case W32CalloutBatchFlush:
+            return STATUS_SUCCESS;
+
+        case W32CalloutRawInputManagerOpen:
+        case W32CalloutRawInputManagerOkToClose:
+        case W32CalloutRawInputManagerClose:
+            /* TODO: the window manager keeps no raw input manager objects */
+            return STATUS_SUCCESS;
+
+        default:
+            return STATUS_NOT_IMPLEMENTED;
+    }
 }
 
 VOID

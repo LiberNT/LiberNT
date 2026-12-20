@@ -7,99 +7,152 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/psw32.h>
 #include "pspriv.h"
 #define NDEBUG
 #include <debug.h>
 
-/*
- * These live with the components that call them, and no header publishes
- * them, so they are named here the way their own components name them.
- */
-extern PKWIN32_GLOBALATOMTABLE_CALLOUT ExpGlobalAtomTableCallout;
-extern PKWIN32_POWEREVENT_CALLOUT PopEventCallout;
-extern PKWIN32_POWERSTATE_CALLOUT PopStateCallout;
-extern PKWIN32_SESSION_CALLOUT ExpWindowStationObjectParse;
-extern PKWIN32_SESSION_CALLOUT ExpWindowStationObjectDelete;
-extern PKWIN32_SESSION_CALLOUT ExpWindowStationObjectOkToClose;
-extern PKWIN32_SESSION_CALLOUT ExpWindowStationObjectOpen;
-extern PKWIN32_SESSION_CALLOUT ExpWindowStationObjectClose;
-extern PKWIN32_SESSION_CALLOUT ExpDesktopObjectOkToClose;
-extern PKWIN32_SESSION_CALLOUT ExpDesktopObjectDelete;
-extern PKWIN32_SESSION_CALLOUT ExpDesktopObjectOpen;
-extern PKWIN32_SESSION_CALLOUT ExpDesktopObjectClose;
-
 /* GLOBALS ********************************************************************/
 
-PKWIN32_PROCESS_CALLOUT PspW32ProcessCallout;
-PKWIN32_THREAD_CALLOUT PspW32ThreadCallout;
-PKWIN32_JOB_CALLOUT PspW32JobCallout;
+static EX_CALLBACK PspWin32Callout;
 PGDI_BATCHFLUSH_ROUTINE KeGdiFlushUserBatch;
+
+/* PRIVATE FUNCTIONS **********************************************************/
+
+static
+NTSTATUS
+NTAPI
+PspFlushGdiBatch(VOID)
+{
+    W32_CALLOUT_HEADER Parameters;
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    return PsInvokeWin32Callout(W32CalloutBatchFlush, &Parameters);
+}
+
+/*
+ * Calls the window manager with one operation. A block whose header names a
+ * session is about an object of that session, which may not be the caller's.
+ */
+NTSTATUS
+NTAPI
+PsInvokeWin32Callout(
+    _In_ W32_CALLOUT_OPERATION Operation,
+    _Inout_ PVOID Parameters)
+{
+    PW32_CALLOUT_HEADER Header = Parameters;
+    PEX_CALLBACK_ROUTINE_BLOCK Block;
+    PEX_CALLBACK_FUNCTION Routine;
+    KAPC_STATE ApcState;
+    PVOID Session = NULL;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(Header != NULL);
+    ASSERT((Header->Flags & ~W32_CALLOUT_FOR_SESSION) == 0);
+    ASSERT(((Header->Flags & W32_CALLOUT_FOR_SESSION) != 0) == (Header->SessionId != NULL));
+
+    Block = ExReferenceCallBackBlock(&PspWin32Callout);
+    if (Block == NULL) return STATUS_SUCCESS;
+
+    Routine = ExGetCallBackBlockRoutine(Block);
+    ASSERT(Routine != NULL);
+
+    /* FIXME: Windows calls in the caller's context and its window manager attaches; ours lives in session space */
+    if ((Header->Flags & W32_CALLOUT_FOR_SESSION) != 0)
+    {
+        if (*Header->SessionId != MmGetSessionIdEx(PsGetCurrentProcess()))
+        {
+            Session = MmGetSessionById(*Header->SessionId);
+            if (Session == NULL)
+            {
+                ExDereferenceCallBackBlock(&PspWin32Callout, Block);
+                return STATUS_SUCCESS;
+            }
+
+            Status = MmAttachSession(Session, &ApcState);
+            if (!NT_SUCCESS(Status))
+            {
+                MmQuitNextSession(Session);
+                ExDereferenceCallBackBlock(&PspWin32Callout, Block);
+                return STATUS_SUCCESS;
+            }
+        }
+
+        /* A session that has not loaded the window manager yet has nothing mapped to call */
+        if (MmIsSessionAddress((PVOID)Routine) && !MmIsSessionImageAddress((PVOID)Routine))
+        {
+            if (Session != NULL)
+            {
+                MmDetachSession(Session, &ApcState);
+                MmQuitNextSession(Session);
+            }
+            ExDereferenceCallBackBlock(&PspWin32Callout, Block);
+            return STATUS_SUCCESS;
+        }
+    }
+
+    Status = Routine(ExGetCallBackBlockContext(Block), (PVOID)(ULONG_PTR)Operation, Parameters);
+
+    if (Session != NULL)
+    {
+        MmDetachSession(Session, &ApcState);
+        MmQuitNextSession(Session);
+    }
+
+    ExDereferenceCallBackBlock(&PspWin32Callout, Block);
+    return Status;
+}
+
+BOOLEAN
+NTAPI
+PsWin32CalloutsEstablished(VOID)
+{
+    EX_FAST_REF Reference;
+
+    Reference.Object = ReadPointerAcquire(&PspWin32Callout.RoutineBlock.Object);
+    return ExGetObjectFastReference(Reference) != NULL;
+}
 
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 /*
- * The windowing kernel hands over every routine the rest of the kernel needs
- * to call into it. They are taken in one call so that no half-registered set
- * is ever visible: before it, nothing calls out; after it, everything may.
+ * The window manager registers one routine that every callout goes through.
+ * The first registration stays: a later one is accepted and left unused.
  */
-VOID
+BOOLEAN
 NTAPI
 PsEstablishWin32Callouts(
-    _In_ PWIN32_CALLOUTS_FPNS CalloutData)
+    _In_ PEX_CALLBACK_FUNCTION CalloutRoutine,
+    _In_opt_ PVOID CalloutContext)
 {
+    PEX_CALLBACK_ROUTINE_BLOCK Block;
+    PVOID Previous;
+
     PAGED_CODE();
+    ASSERT(CalloutRoutine != NULL);
 
-    PspW32ProcessCallout = CalloutData->ProcessCallout;
-    PspW32ThreadCallout = CalloutData->ThreadCallout;
-    PspW32JobCallout = CalloutData->JobCallout;
+    Block = ExAllocateCallBack(CalloutRoutine, CalloutContext);
+    if (Block == NULL) return FALSE;
 
-    ExpGlobalAtomTableCallout = CalloutData->GlobalAtomTableCallout;
-    PopEventCallout = CalloutData->PowerEventCallout;
-    PopStateCallout = CalloutData->PowerStateCallout;
-    KeGdiFlushUserBatch = CalloutData->BatchFlushRoutine;
+    if (!ExCompareExchangeCallBack(&PspWin32Callout, Block, NULL))
+    {
+        ExFreeCallBack(Block);
+        return TRUE;
+    }
 
-    ExpWindowStationObjectOpen = CalloutData->WindowStationOpenProcedure;
-    ExpWindowStationObjectClose = CalloutData->WindowStationCloseProcedure;
-    ExpWindowStationObjectDelete = CalloutData->WindowStationDeleteProcedure;
-    ExpWindowStationObjectParse = CalloutData->WindowStationParseProcedure;
-    ExpWindowStationObjectOkToClose =
-        CalloutData->WindowStationOkToCloseProcedure;
-
-    ExpDesktopObjectOpen = CalloutData->DesktopOpenProcedure;
-    ExpDesktopObjectClose = CalloutData->DesktopCloseProcedure;
-    ExpDesktopObjectDelete = CalloutData->DesktopDeleteProcedure;
-    ExpDesktopObjectOkToClose = CalloutData->DesktopOkToCloseProcedure;
+    Previous = InterlockedExchangePointer((PVOID *)&KeGdiFlushUserBatch, (PVOID)PspFlushGdiBatch);
+    ASSERT(Previous == NULL);
+    return TRUE;
 }
 
-/*
- * Takes them all away again, which is what unloading the windowing kernel
- * needs: nothing may still be reaching into an image that is going.
- */
+/* The callouts cannot be taken back once the window manager runs */
+DECLSPEC_NORETURN
 VOID
 NTAPI
 PsUnEstablishWin32Callouts(VOID)
 {
-    PAGED_CODE();
-
-    PspW32ProcessCallout = NULL;
-    PspW32ThreadCallout = NULL;
-    PspW32JobCallout = NULL;
-
-    ExpGlobalAtomTableCallout = NULL;
-    PopEventCallout = NULL;
-    PopStateCallout = NULL;
-    KeGdiFlushUserBatch = NULL;
-
-    ExpWindowStationObjectOpen = NULL;
-    ExpWindowStationObjectClose = NULL;
-    ExpWindowStationObjectDelete = NULL;
-    ExpWindowStationObjectParse = NULL;
-    ExpWindowStationObjectOkToClose = NULL;
-
-    ExpDesktopObjectOpen = NULL;
-    ExpDesktopObjectClose = NULL;
-    ExpDesktopObjectDelete = NULL;
-    ExpDesktopObjectOkToClose = NULL;
+    KeBugCheckEx(WIN32K_CALLOUT_UNREGISTER_FAILED, 0, 0, 0, 0);
 }
 
 /*
@@ -114,6 +167,8 @@ PsConvertToGuiThread(VOID)
 {
     PETHREAD Thread = PsGetCurrentThread();
     PEPROCESS Process = PsGetCurrentProcess();
+    W32_PROCESS_CALLOUT ProcessParameters;
+    W32_THREAD_CALLOUT ThreadParameters;
     PVOID OldStack;
     PVOID NewStack;
     NTSTATUS Status;
@@ -126,7 +181,7 @@ PsConvertToGuiThread(VOID)
     /* A thread with no user-mode side has nothing to show */
     if (Thread->Tcb.Teb == NULL) return STATUS_UNSUCCESSFUL;
 
-    if (PspW32ThreadCallout == NULL) return STATUS_ACCESS_DENIED;
+    if (!PsWin32CalloutsEstablished()) return STATUS_ACCESS_DENIED;
 
     if (Thread->Tcb.GuiThread) return STATUS_ALREADY_WIN32;
 
@@ -151,11 +206,18 @@ PsConvertToGuiThread(VOID)
      */
     if (Process->Win32Process == NULL)
     {
-        Status = PspW32ProcessCallout(Process, TRUE);
+        RtlZeroMemory(&ProcessParameters, sizeof(ProcessParameters));
+        ProcessParameters.Process = Process;
+        ProcessParameters.Flags = W32_PROCESS_STARTING;
+        if (Process->BreakOnTermination) ProcessParameters.Flags |= W32_PROCESS_CRITICAL;
+        Status = PsInvokeWin32Callout(W32CalloutProcess, &ProcessParameters);
         if (!NT_SUCCESS(Status)) return Status;
     }
 
-    Status = PspW32ThreadCallout(Thread, PsW32ThreadCalloutInitialize);
+    RtlZeroMemory(&ThreadParameters, sizeof(ThreadParameters));
+    ThreadParameters.Thread = Thread;
+    ThreadParameters.Event = W32_THREAD_STARTING;
+    Status = PsInvokeWin32Callout(W32CalloutThread, &ThreadParameters);
     if (!NT_SUCCESS(Status)) return Status;
 
     KiArchSetGuiServiceTable(Thread);

@@ -15,6 +15,7 @@
 #include <ndk/obfuncs.h>
 #include <ndk/psfuncs.h>
 #include <ndk/pstypes.h>
+#include <libernt/win32callout.h>
 #include <ndk/rtlfuncs.h>
 #include <windef.h>
 #include <winerror.h>
@@ -99,7 +100,7 @@ NTSTATUS W32kInitializeGdiHandles(VOID);
 NTSTATUS W32kEngInitialize(VOID);
 NTSTATUS W32kStartDisplayDevices(VOID);
 VOID W32kDestroyProcessUserObjects(_In_ PVOID Owner);
-NTSTATUS NTAPI W32kJobCallout(_In_ PWIN32_JOBCALLOUT_PARAMETERS Parameters);
+NTSTATUS NTAPI W32kJobCallout(_In_ PW32_JOB_CALLOUT Parameters);
 BOOLEAN W32kIsUserObjectAccessible(_In_ HANDLE Handle, _In_opt_ PEPROCESS OwnerProcess);
 VOID W32kDestroyProcessGdiObjects(_In_ HANDLE ProcessId);
 NTSTATUS W32kMapGdiSharedMemory(_In_ PEPROCESS Process);
@@ -122,18 +123,18 @@ VOID W32kPublishMonitorsLocked(_Inout_ PW32K_USER_SYSTEM_INFO System);
 NTKERNELAPI PPEB NTAPI PsGetProcessPeb(_In_ PEPROCESS Process);
 
 NTSTATUS NTAPI W32kProcessCallout(_In_ PEPROCESS Process, _In_ BOOLEAN Create);
-NTSTATUS NTAPI W32kThreadCallout(_In_ PETHREAD Thread, _In_ PSW32THREADCALLOUTTYPE Type);
+NTSTATUS NTAPI W32kThreadCallout(_In_ PETHREAD Thread, _In_ ULONG Event);
 PVOID NTAPI W32kGlobalAtomTableCallout(VOID);
 
-NTSTATUS NTAPI W32kWindowStationOkToClose(_In_ PWIN32_OKAYTOCLOSEMETHOD_PARAMETERS Parameters);
-NTSTATUS NTAPI W32kWindowStationClose(_In_ PWIN32_CLOSEMETHOD_PARAMETERS Parameters);
-NTSTATUS NTAPI W32kWindowStationDelete(_In_ PWIN32_DELETEMETHOD_PARAMETERS Parameters);
-NTSTATUS NTAPI W32kWindowStationParse(_In_ PWIN32_PARSEMETHOD_PARAMETERS Parameters);
-NTSTATUS NTAPI W32kWindowStationOpen(_In_ PWIN32_OPENMETHOD_PARAMETERS Parameters);
-NTSTATUS NTAPI W32kDesktopOpen(_In_ PWIN32_OPENMETHOD_PARAMETERS Parameters);
-NTSTATUS NTAPI W32kDesktopOkToClose(_In_ PWIN32_OKAYTOCLOSEMETHOD_PARAMETERS Parameters);
-NTSTATUS NTAPI W32kDesktopClose(_In_ PWIN32_CLOSEMETHOD_PARAMETERS Parameters);
-NTSTATUS NTAPI W32kDesktopDelete(_In_ PWIN32_DELETEMETHOD_PARAMETERS Parameters);
+NTSTATUS NTAPI W32kWindowStationOkToClose(_In_ PW32_OBJECT_OK_TO_CLOSE_CALLOUT Parameters);
+NTSTATUS NTAPI W32kWindowStationClose(_In_ PW32_OBJECT_CLOSE_CALLOUT Parameters);
+NTSTATUS NTAPI W32kWindowStationDelete(_In_ PW32_OBJECT_DELETE_CALLOUT Parameters);
+NTSTATUS NTAPI W32kWindowStationParse(_In_ PW32_OBJECT_PARSE_CALLOUT Parameters);
+NTSTATUS NTAPI W32kWindowStationOpen(_In_ PW32_OBJECT_OPEN_CALLOUT Parameters);
+NTSTATUS NTAPI W32kDesktopOpen(_In_ PW32_OBJECT_OPEN_CALLOUT Parameters);
+NTSTATUS NTAPI W32kDesktopOkToClose(_In_ PW32_OBJECT_OK_TO_CLOSE_CALLOUT Parameters);
+NTSTATUS NTAPI W32kDesktopClose(_In_ PW32_OBJECT_CLOSE_CALLOUT Parameters);
+NTSTATUS NTAPI W32kDesktopDelete(_In_ PW32_OBJECT_DELETE_CALLOUT Parameters);
 
 FORCEINLINE
 BOOLEAN

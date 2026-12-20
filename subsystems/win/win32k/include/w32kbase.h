@@ -58,8 +58,6 @@ typedef struct _W32K_GDI_OBJECT
 typedef VOID (NTAPI *PW32K_GDI_CLEANUP)(_Inout_ PW32K_GDI_OBJECT Object);
 typedef VOID (NTAPI *PW32K_USER_CLEANUP)(_Inout_ PW32K_USER_OBJECT Object);
 
-struct _WIN32_CALLOUTS_FPNS;
-
 typedef struct _W32K_WINSTA W32K_WINSTA, *PW32K_WINSTA;
 
 typedef struct _W32K_DESKTOP
@@ -140,7 +138,7 @@ W32KBASEAPI VOID NTAPI W32kRegisterUserCleanup(_In_ W32K_USER_TYPE Type, _In_ PW
 W32KBASEAPI PW32K_DESKTOP NTAPI W32kGetInputDesktop(VOID);
 W32KBASEAPI PVOID *NTAPI W32kWindowStationFullState(_In_ PW32K_WINSTA WindowStation);
 W32KBASEAPI NTSTATUS NTAPI W32kSetWindowStationUser(_In_ HANDLE Handle, _In_ const LUID *Luid, _In_reads_bytes_opt_(SidLength) PSID Sid, _In_ ULONG SidLength);
-W32KBASEAPI VOID NTAPI W32kBaseGetCallouts(_Out_ struct _WIN32_CALLOUTS_FPNS *Callouts);
+W32KBASEAPI NTSTATUS NTAPI W32kBaseCalloutDispatch(_In_opt_ PVOID Context, _In_opt_ PVOID Operation, _In_opt_ PVOID Parameters);
 W32KBASEAPI VOID NTAPI W32kBaseSetServiceTable(_In_reads_(Count) PULONG_PTR Services, _In_reads_(Count) PUCHAR Arguments, _In_reads_(Count) const PCSTR *Names, _In_ ULONG Count);
 
 W32KBASEAPI VOID NTAPI W32kEnterUserExclusive(VOID);

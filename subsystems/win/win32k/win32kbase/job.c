@@ -136,22 +136,22 @@ W32kSetJobRestrictions(
 NTSTATUS
 NTAPI
 W32kJobCallout(
-    _In_ PWIN32_JOBCALLOUT_PARAMETERS Parameters)
+    _In_ PW32_JOB_CALLOUT Parameters)
 {
     PAGED_CODE();
     ASSERT(Parameters != NULL);
     ASSERT(Parameters->Job != NULL);
 
-    switch (Parameters->CalloutType)
+    switch (Parameters->Event)
     {
-        case PsW32JobCalloutSetInformation:
+        case W32_JOB_SET_UI_RESTRICTIONS:
             return W32kSetJobRestrictions(Parameters->Job, (ULONG)(ULONG_PTR)Parameters->Data);
 
-        case PsW32JobCalloutAddProcess:
+        case W32_JOB_ADD_PROCESS:
             /* The restrictions of a process are read from its job each time it uses a handle */
             return STATUS_SUCCESS;
 
-        case PsW32JobCalloutTerminate:
+        case W32_JOB_TERMINATE:
             return W32kSetJobRestrictions(Parameters->Job, 0);
 
         default:

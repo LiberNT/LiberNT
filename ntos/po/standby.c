@@ -19,7 +19,6 @@ typedef struct _POP_STANDBY_PROCESS
     PEPROCESS Process;
 } POP_STANDBY_PROCESS, *PPOP_STANDBY_PROCESS;
 
-extern PKWIN32_POWEREVENT_CALLOUT PopEventCallout;
 
 BOOLEAN PopAoAc;
 static KMUTEX PopDisplayLock;
@@ -159,12 +158,9 @@ VOID
 PopPublishDisplayState(
     _In_ MONITOR_DISPLAY_STATE State)
 {
-    WIN32_POWEREVENT_PARAMETERS Parameters;
     ULONG MonitorOn = (State != PowerMonitorOff);
     ULONG Value = State;
     ULONG Condition;
-    KAPC_STATE ApcState;
-    PVOID Session;
 
     for (Condition = PoAc; Condition < PoConditionMaximum; Condition++)
     {
@@ -172,17 +168,7 @@ PopPublishDisplayState(
         PopSetPowerSettingValue(&GUID_MONITOR_POWER_ON, (SYSTEM_POWER_CONDITION)Condition, &MonitorOn, sizeof(MonitorOn));
     }
 
-    if (PopAoAc && State == PowerMonitorOff)
-    {
-        PopSleepCallWin32(PowerState_MonitorOff, PowerActionSleep, PowerSystemWorking, 0);
-    }
-    else if (PopEventCallout != NULL && PopEnterConsoleSession(&Session, &ApcState))
-    {
-        Parameters.EventNumber = PsW32DisplayState;
-        Parameters.Code = State;
-        (VOID)PopEventCallout(&Parameters);
-        PopLeaveConsoleSession(Session, &ApcState);
-    }
+    /* TODO: the window manager is not told about the display state; the event of that change is not measured */
 }
 
 /* A display timeout only turns the screen off; modern standby is entered by a sleep action and left when the display comes back on */
@@ -221,9 +207,7 @@ PopApplyDisplayState(
         ASSERT(PopAoAc);
         ASSERT(PopDisplayState == PowerMonitorOff);
 
-        if (PopLockConsoleOnWake())
-            PopSleepCallWin32(PowerState_NotifyWL, PowerActionSleep, PowerSystemWorking, POWER_ACTION_LOCK_CONSOLE);
-
+        /* TODO: the window manager is not asked to lock the console (PopLockConsoleOnWake); that power state operation is not measured */
         DPRINT1("Modern standby entered\n");
         PopStandbyActive = TRUE;
         PopStandbyPauseDesktopApplications();

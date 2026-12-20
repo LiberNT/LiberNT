@@ -7,6 +7,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/psw32.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -237,7 +238,7 @@ KiSystemService(
 #else
             (Thread->ServiceTable == KeServiceDescriptorTable) &&
 #endif
-            (PspW32ProcessCallout != NULL) && (PspW32ThreadCallout != NULL))
+            PsWin32CalloutsEstablished())
         {
             return TRUE;
         }

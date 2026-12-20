@@ -233,18 +233,18 @@ NTSTATUS
 NTAPI
 W32kThreadCallout(
     _In_ PETHREAD Thread,
-    _In_ PSW32THREADCALLOUTTYPE Type)
+    _In_ ULONG Event)
 {
     PAGED_CODE();
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(Thread != NULL);
 
-    switch (Type)
+    switch (Event)
     {
-        case PsW32ThreadCalloutInitialize:
+        case W32_THREAD_STARTING:
             return W32kCreateThreadState(Thread);
 
-        case PsW32ThreadCalloutExit:
+        case W32_THREAD_ENDING:
             W32kDestroyThreadState(Thread);
             return STATUS_SUCCESS;
 

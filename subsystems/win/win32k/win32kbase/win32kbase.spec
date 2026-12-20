@@ -1,5 +1,5 @@
 @ stdcall W32kBaseInitialize()
-@ stdcall W32kBaseGetCallouts(ptr)
+@ stdcall W32kBaseCalloutDispatch(ptr ptr ptr)
 @ stdcall W32kBaseSetServiceTable(ptr ptr ptr long)
 @ stdcall W32kEnterUserExclusive()
 @ stdcall W32kEnterUserShared()

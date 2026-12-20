@@ -17,7 +17,6 @@ SYSTEM_POWER_CAPABILITIES PopCapabilities;
 POP_POWER_ACTION PopAction;
 PDEVICE_NODE PopSystemPowerDeviceNode = NULL;
 ULONG PopFlushPolicy = 0;
-PKWIN32_POWEREVENT_CALLOUT PopEventCallout = NULL;
 
 /* PRIVATE DATA ***************************************************************/
 
@@ -910,36 +909,6 @@ PopPowerActionWorker(
     ExFreePoolWithTag(Work, 'aPoP');
 }
 
-/* A shutdown that may ask first goes through the console session, so that its applications are asked */
-static
-BOOLEAN
-PopRequestUserShutdown(
-    _In_ POWER_ACTION SystemAction,
-    _In_ ULONG Flags)
-{
-    WIN32_POWEREVENT_PARAMETERS Parameters;
-    KAPC_STATE ApcState;
-    PVOID Session;
-    NTSTATUS Status;
-
-    PAGED_CODE();
-
-    if (PopEventCallout == NULL || !PopEnterConsoleSession(&Session, &ApcState))
-        return FALSE;
-
-    Parameters.EventNumber = PsW32EventCode;
-    Parameters.Code = PSW32_EVENT_CODE_SHUTDOWN;
-    if (SystemAction == PowerActionShutdownReset)
-        Parameters.Code |= PSW32_EVENT_CODE_SHUTDOWN_RESTART;
-    if (Flags & POWER_ACTION_OVERRIDE_APPS)
-        Parameters.Code |= PSW32_EVENT_CODE_SHUTDOWN_FORCE;
-
-    Status = PopEventCallout(&Parameters);
-    PopLeaveConsoleSession(Session, &ApcState);
-
-    return NT_SUCCESS(Status);
-}
-
 /* The value the power source in use has for a setting, after a header: record size, a field left 0, data length */
 /* FIXME: Windows returns a 36-byte record for a 4-byte value; only the data length (offset 8) and the data (offset 12) match */
 static
@@ -1030,14 +999,7 @@ NtInitiatePowerAction(
     Status = PopCheckSystemPowerAction(SystemAction, MinSystemState, ExGetPreviousMode());
     if (!NT_SUCCESS(Status)) return Status;
 
-    if ((SystemAction == PowerActionShutdown ||
-         SystemAction == PowerActionShutdownReset ||
-         SystemAction == PowerActionShutdownOff) &&
-        (Flags & POWER_ACTION_QUERY_ALLOWED) &&
-        PopRequestUserShutdown(SystemAction, Flags))
-    {
-        return STATUS_SUCCESS;
-    }
+    /* TODO: a shutdown that may ask first is not handed to the console session's window manager; that event is not measured */
 
     if (!Asynchronous)
         return NtSetSystemPowerState(SystemAction, MinSystemState, Flags);

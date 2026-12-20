@@ -6,14 +6,13 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/psw32.h>
 #define NDEBUG
 #include <debug.h>
 
 /* GLOBALS ********************************************************************/
 
 PVOID GlobalAtomTable = NULL;
-
-PKWIN32_GLOBALATOMTABLE_CALLOUT ExpGlobalAtomTableCallout = NULL;
 
 /* PRIVATE DATA ***************************************************************/
 
@@ -372,21 +371,20 @@ NTAPI
 ExpGetGlobalAtomTable(
     _Out_ PBOOLEAN WindowManagerTable)
 {
+    W32_ATOM_TABLE_CALLOUT Parameters;
     PVOID Table;
 
     PAGED_CODE();
 
     *WindowManagerTable = FALSE;
 
-    if (ExpGlobalAtomTableCallout != NULL)
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    if (NT_SUCCESS(PsInvokeWin32Callout(W32CalloutGlobalAtomTable, &Parameters)) &&
+        (Parameters.Table != NULL))
     {
-        Table = ExpGlobalAtomTableCallout();
-        if (Table != NULL)
-        {
-            /* The window manager makes its tables with RtlCreateAtomTable */
-            *WindowManagerTable = TRUE;
-            return Table;
-        }
+        /* The window manager makes its tables with RtlCreateAtomTable */
+        *WindowManagerTable = TRUE;
+        return Parameters.Table;
     }
 
     if (GlobalAtomTable != NULL)

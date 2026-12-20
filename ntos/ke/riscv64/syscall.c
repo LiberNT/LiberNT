@@ -5,6 +5,7 @@
 
 /* ReactOS-private U-mode ecall convention: t0 service, a0-a7 arguments. */
 #include <ntoskrnl.h>
+#include <internal/psw32.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -57,7 +58,7 @@ KiRiscvNeedsGuiConversion(
 {
     return !Thread->Header.Minimal && ((Frame->Context.T0 >> TABLE_OFFSET_BITS) == WIN32K_SERVICE_INDEX) &&
            !Thread->GuiThread && KeServiceDescriptorTableShadow[WIN32K_SERVICE_INDEX].Base &&
-           PspW32ProcessCallout && PspW32ThreadCallout;
+           PsWin32CalloutsEstablished();
 }
 
 /*

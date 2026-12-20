@@ -56,7 +56,6 @@ static LIST_ENTRY PopSleepDisableList;
 static POP_SLEEP_DISABLE PopAoAcDisable;
 volatile LONG64 PopLastSleepTime;
 volatile LONG64 PopLastWakeTime;
-PKWIN32_POWERSTATE_CALLOUT PopStateCallout;
 
 static
 VOID
@@ -651,82 +650,6 @@ PopSleepSendDevices(
     return PopSleepSendToPowerDevice(&Traverse);
 }
 
-/* Win32k lives in session space, which a thread outside the console session reaches only through a process of that session */
-BOOLEAN
-NTAPI
-PopEnterConsoleSession(
-    _Out_ PVOID *Session,
-    _Out_ PKAPC_STATE ApcState)
-{
-    ULONG ConsoleId = RtlGetActiveConsoleId();
-
-    *Session = NULL;
-    if (ConsoleId == MAXULONG)
-        return FALSE;
-    if (PsGetProcessSessionIdEx(PsGetCurrentProcess()) == ConsoleId)
-        return TRUE;
-
-    *Session = MmGetSessionById(ConsoleId);
-    if (*Session == NULL)
-        return FALSE;
-
-    if (!NT_SUCCESS(MmAttachSession(*Session, ApcState)))
-    {
-        MmQuitNextSession(*Session);
-        *Session = NULL;
-        return FALSE;
-    }
-
-    return TRUE;
-}
-
-VOID
-NTAPI
-PopLeaveConsoleSession(
-    _In_opt_ PVOID Session,
-    _In_ PKAPC_STATE ApcState)
-{
-    if (Session == NULL)
-        return;
-
-    MmDetachSession(Session, ApcState);
-    MmQuitNextSession(Session);
-}
-
-VOID
-PopSleepCallWin32(
-    _In_ POWERSTATETASK Task,
-    _In_ POWER_ACTION SystemAction,
-    _In_ SYSTEM_POWER_STATE SystemState,
-    _In_ ULONG Flags)
-{
-    WIN32_POWERSTATE_PARAMETERS Parameters;
-    KAPC_STATE ApcState;
-    PVOID Session;
-    NTSTATUS Status;
-
-    if (PopStateCallout == NULL)
-        return;
-
-    RtlZeroMemory(&Parameters, sizeof(Parameters));
-    Parameters.SystemAction = SystemAction;
-    Parameters.MinSystemState = SystemState;
-    Parameters.Flags = Flags;
-    Parameters.PowerStateTask = Task;
-
-    if (!PopEnterConsoleSession(&Session, &ApcState))
-    {
-        DPRINT1("Win32 power state task %u skipped: no console session\n", Task);
-        return;
-    }
-
-    Status = PopStateCallout(&Parameters);
-    PopLeaveConsoleSession(Session, &ApcState);
-
-    if (!NT_SUCCESS(Status))
-        DPRINT1("Win32 power state task %u failed: 0x%08lx\n", Task, Status);
-}
-
 static
 VOID
 PopReadRealTimeClock(
@@ -846,12 +769,7 @@ PopSleepSystem(
 
     DPRINT1("Entering sleep state S%u\n", SystemState - PowerSystemWorking);
 
-    if (PopLockConsoleOnWake())
-        Flags |= POWER_ACTION_LOCK_CONSOLE;
-
-    PopSleepCallWin32(PowerState_NotifyWL, SystemAction, SystemState, Flags);
-    PopSleepCallWin32(PowerState_SuspendApps, SystemAction, SystemState, Flags);
-    PopSleepCallWin32(PowerState_SuspendServices, SystemAction, SystemState, Flags);
+    /* TODO: the window manager is neither told that the system sleeps nor asked to lock the console (PopLockConsoleOnWake); the block of that power state operation is not measured */
 
     if (NT_SUCCESS(IopGetSystemPowerDeviceObject(&PowerPdo)))
     {
@@ -925,8 +843,7 @@ Done:
         PopHiberRelease();
     }
 
-    PopSleepCallWin32(PowerState_ResumeApps, SystemAction, SystemState, Flags);
-    PopSleepCallWin32(PowerState_ResumeServices, SystemAction, SystemState, Flags);
+    /* TODO: the window manager is not told that the system woke up; the block of that power state operation is not measured */
 
     if (PowerDevice)
         ObDereferenceObject(PowerDevice);
