@@ -51,29 +51,6 @@ Visible(ULONG Slot, PCSTR Text)
 }
 
 static BOOL
-MakeFiles(const COMP_FILE *Files, ULONG Count)
-{
-    WIN32_FILE_ATTRIBUTE_DATA Data;
-    BOOL Exists;
-    ULONG Index;
-
-    for (Index = 0; Index < Count; ++Index)
-    {
-        CreateTestFile(Folder, Files[Index].Name, Files[Index].Text);
-        Exists = GetFileAttributesExW(Files[Index].Name, GetFileExInfoStandard, &Data);
-        if (Exists && Files[Index].Text)
-            Exists = !(Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !Data.nFileSizeHigh &&
-                     Data.nFileSizeLow == strlen(Files[Index].Text);
-        else if (Exists)
-            Exists = (Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-        ok(Exists, "%ls was not created as asked\n", Files[Index].Name);
-        if (!Exists)
-            return FALSE;
-    }
-    return TRUE;
-}
-
-static BOOL
 MakeData(PCWSTR Name, const VOID *Data, DWORD Size)
 {
     HANDLE File;
@@ -86,6 +63,29 @@ MakeData(PCWSTR Name, const VOID *Data, DWORD Size)
         Made = CloseHandle(File) && Made;
     ok(Made, "%ls was not written: %lu\n", Name, GetLastError());
     return Made;
+}
+
+static BOOL
+MakeFiles(const COMP_FILE *Files, ULONG Count)
+{
+    BOOL Made;
+    ULONG Index;
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        if (Files[Index].Text)
+        {
+            Made = MakeData(Files[Index].Name, Files[Index].Text, (DWORD)strlen(Files[Index].Text));
+        }
+        else
+        {
+            Made = CreateDirectoryW(Files[Index].Name, NULL);
+            ok(Made, "%ls was not created: %lu\n", Files[Index].Name, GetLastError());
+        }
+        if (!Made)
+            return FALSE;
+    }
+    return TRUE;
 }
 
 static BOOL
