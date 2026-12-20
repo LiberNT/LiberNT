@@ -5679,6 +5679,68 @@ TestAuroraeDecoration(VOID)
         }
         pClose(Style);
     }
+    {
+        typedef HRESULT(WINAPI * PFN_GLASS)(HLNTWIDGETSTYLE, BOOL, PLNT_FRAME_GLASS);
+        PFN_GLASS pGlass = (PFN_GLASS)GetProcAddress(Engine, "LntThemeGetWidgetFrameGlass");
+        static const char Mask[] = "<rect id=\"mask-center\" x=\"20\" y=\"0\" width=\"10\" height=\"10\" fill=\"#000000\"/>\n";
+        static const struct
+        {
+            const char *Name;
+            const char *Fill;
+            BOOL Masked;
+            const char *Text;
+            HRESULT Result;
+            COLORREF Tint;
+            BYTE Alpha;
+        } Frames[] = {
+            { "half transparent", "fill=\"#3060c0\" fill-opacity=\"0.5\"", TRUE, "10,20,30", S_OK, RGB(0x30, 0x60, 0xc0), 128 },
+            { "unfilled, dark title", "fill=\"#000000\" fill-opacity=\"0\"", TRUE, "10,20,30", S_OK, RGB(255, 255, 255), 0 },
+            { "unfilled, light title", "fill=\"#000000\" fill-opacity=\"0\"", TRUE, "235,235,235", S_OK, RGB(1, 1, 1), 0 },
+            { "opaque", "fill=\"#3060c0\"", TRUE, "10,20,30", S_FALSE, 0, 0 },
+            { "half transparent without a mask", "fill=\"#3060c0\" fill-opacity=\"0.5\"", FALSE, "10,20,30", S_FALSE, 0, 0 },
+        };
+
+        for (UINT i = 0; pGlass && i < _countof(Frames); i++)
+        {
+            LNT_FRAME_GLASS Glass = { 0 };
+            char Text[1024];
+
+            sprintf(Text,
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"10\">\n"
+                    "<rect id=\"decoration-center\" x=\"0\" y=\"0\" width=\"10\" height=\"10\" %s/>\n%s</svg>\n",
+                    Frames[i].Fill, Frames[i].Masked ? Mask : "");
+            wsprintfW(Path, L"%s\\aurorae\\themes\\lnttest\\decoration.svg", Root);
+            WriteFile2(Path, Text, strlen(Text));
+            sprintf(Text, "[General]\nActiveTextColor=%s\n\n[Layout]\nTitleHeight=28\n", Frames[i].Text);
+            wsprintfW(Path, L"%s\\aurorae\\themes\\lnttest\\lnttestrc", Root);
+            WriteFile2(Path, Text, strlen(Text));
+            ok(pApply(L"org.lnttest.aurorae") == S_OK, "The %s frame could not be applied\n", Frames[i].Name);
+            Style = NULL;
+            ok(pOpen(&Style) == S_OK && Style, "No widget style opened for the %s frame\n", Frames[i].Name);
+            if (!Style)
+                continue;
+            Result = pGlass(Style, TRUE, &Glass);
+            ok(Result == Frames[i].Result, "The glass of the %s frame returned 0x%lx instead of 0x%lx\n", Frames[i].Name,
+               Result, Frames[i].Result);
+            if (Result == S_OK && Frames[i].Result == S_OK)
+            {
+                ok(Glass.Blur96 > 0 && Glass.Saturation == 100, "The %s frame has blur %lu and saturation %lu\n",
+                   Frames[i].Name, Glass.Blur96, Glass.Saturation);
+                ok(abs((INT)Glass.Alpha - Frames[i].Alpha) <= 1 &&
+                       abs(GetRValue(Glass.Tint) - GetRValue(Frames[i].Tint)) <= 1 &&
+                       abs(GetGValue(Glass.Tint) - GetGValue(Frames[i].Tint)) <= 1 &&
+                       abs(GetBValue(Glass.Tint) - GetBValue(Frames[i].Tint)) <= 1,
+                   "The %s frame has the tint 0x%06lx at %u instead of 0x%06lx at %u\n", Frames[i].Name, Glass.Tint,
+                   Glass.Alpha, Frames[i].Tint, Frames[i].Alpha);
+            }
+            pClose(Style);
+        }
+        wsprintfW(Path, L"%s\\aurorae\\themes\\lnttest\\decoration.svg", Root);
+        WriteFile2(Path, AuroraeDecoration, sizeof(AuroraeDecoration) - 1);
+        wsprintfW(Path, L"%s\\aurorae\\themes\\lnttest\\lnttestrc", Root);
+        WriteFile2(Path, AuroraeConfig, sizeof(AuroraeConfig) - 1);
+        ok(pApply(L"org.lnttest.aurorae") == S_OK, "The Aurorae global theme could not be restored\n");
+    }
     if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) == ERROR_SUCCESS)
     {
         typedef HRESULT(WINAPI * PFN_GLASS)(HLNTWIDGETSTYLE, BOOL, PLNT_FRAME_GLASS);
