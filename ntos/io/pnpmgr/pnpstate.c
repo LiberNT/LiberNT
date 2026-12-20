@@ -9,6 +9,7 @@
 #include "../ioint.h"
 #include <umpnpmgr/sysguid.h>
 #include <wdmguid.h>
+#include <devpkey.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -1254,6 +1255,9 @@ PiDevNodeAddDrivers(
 
     PAGED_CODE();
 
+    if (PipDeviceAwaitsProviders(DeviceNode->PhysicalDeviceObject, PNP_DEPENDENCY_TYPE_INITIALIZATION))
+        return;
+
     if (!(DeviceNode->Flags & DNF_IDS_QUERIED))
     {
         Status = PiQueryAndSaveIds(DeviceNode, &InstanceKey);
@@ -1511,6 +1515,39 @@ PiProcessQueryDeviceState(
     }
 }
 
+/* DEVPKEY_Device_SafeRemovalRequired: a started device that is removable or has a removable ancestor and is not surprise-removal-OK */
+static
+VOID
+PiQueryStartedCapabilities(
+    _In_ PDEVICE_NODE DeviceNode)
+{
+    DEVICE_CAPABILITIES Capabilities;
+    DEVPROP_BOOLEAN Required;
+    HANDLE InstanceKey;
+    BOOLEAN Removable;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(DeviceNode->State == DeviceNodeStarted);
+    ASSERT(DeviceNode->PhysicalDeviceObject != NULL);
+
+    Status = IopQueryDeviceCapabilities(DeviceNode, &Capabilities);
+    if (!NT_SUCCESS(Status)) return;
+
+    Status = PnpDeviceObjectToDeviceInstance(DeviceNode->PhysicalDeviceObject, &InstanceKey, KEY_ALL_ACCESS);
+    if (!NT_SUCCESS(Status)) return;
+
+    PiSaveCapabilities(InstanceKey, &Capabilities);
+
+    Removable = (DeviceNode->HardwareRemovalPolicy != RemovalPolicyExpectNoRemoval);
+    ASSERT(!Capabilities.Removable || Removable);
+    /* TODO: DEVPKEY_Device_SafeRemovalRequiredOverride */
+    Required = (Removable && !Capabilities.SurpriseRemovalOK) ? DEVPROP_TRUE : DEVPROP_FALSE;
+
+    PiSetInstanceProperty(InstanceKey, &DEVPKEY_Device_SafeRemovalRequired, DEVPROP_TYPE_BOOLEAN, sizeof(Required), &Required);
+    ZwClose(InstanceKey);
+}
+
 static
 VOID
 PiCompleteStartDevice(
@@ -1540,11 +1577,16 @@ PiCompleteStartDevice(
 
     IopDoDeferredSetInterfaceState(DeviceNode);
 
+    /* The PnP manager asks for the capabilities again once the drivers started the device (IRP_MN_QUERY_CAPABILITIES documentation) */
+    PiQueryStartedCapabilities(DeviceNode);
+
     /* The PnP manager asks a device for its state right after starting it, before it asks for its children (PNP_DEVICE_STATE documentation) */
     PiProcessQueryDeviceState(DeviceNode);
     if (DeviceNode->State != DeviceNodeStarted) return;
 
     PopFxNotifyDeviceStarted(DeviceNode->PhysicalDeviceObject);
+
+    PipProviderStarted(DeviceNode->PhysicalDeviceObject);
 
     InbvIndicateProgress();
 
@@ -1567,6 +1609,10 @@ PiProcessStartDevice(
 
     PAGED_CODE();
     ASSERT(DeviceNode->State == DeviceNodeDriversAdded);
+
+    /* A device starts after the devices it declared it depends on; their start brings it back here */
+    if (PipDeviceAwaitsProviders(DeviceNode->PhysicalDeviceObject, PNP_DEPENDENCY_TYPE_START))
+        return;
 
     Status = IopAssignDeviceResources(DeviceNode);
     if (!NT_SUCCESS(Status))

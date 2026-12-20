@@ -158,7 +158,7 @@ static RpcServerInterface* RPCRT4_find_interface(UUID* object,
   return cif;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void RPCRT4_release_server_interface(RpcServerInterface *sif)
 {
   HANDLE event = NULL;
@@ -223,7 +223,7 @@ static RpcPktHdr *handle_bind_error(RpcConnection *conn, RPC_STATUS error)
                                       reject_reason);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define MGMT_IS_SERVER_LISTENING_OPNUM 2
 
 static const RPC_SYNTAX_IDENTIFIER mgmt_syntax =
@@ -318,7 +318,7 @@ static RPC_STATUS process_bind_packet_no_send(
       RpcServerInterface* sif = NULL;
       unsigned int j;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (is_mgmt_syntax(&ctxt_elem->abstract_syntax))
       {
           for (j = 0; j < ctxt_elem->num_syntaxes; j++)
@@ -554,7 +554,7 @@ static RPC_STATUS process_request_packet(RpcConnection *conn, RpcPktRequestHdr *
     return RPC_S_OK;
   }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (is_mgmt_syntax(&conn->ActiveInterface))
     return process_mgmt_request(conn, hdr);
 #endif
@@ -730,7 +730,7 @@ static DWORD CALLBACK RPCRT4_worker_thread(LPVOID the_arg)
   return 0;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static PTP_POOL server_pool;
 
 static void CALLBACK RPCRT4_pool_worker(PTP_CALLBACK_INSTANCE instance, void *context)
@@ -804,7 +804,7 @@ static DWORD CALLBACK RPCRT4_io_thread(LPVOID the_arg)
       packet->msg = msg;
       packet->auth_data = auth_data;
       packet->auth_length = auth_length;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (!RPCRT4_queue_worker(packet)) {
 #else
       if (!QueueUserWorkItem(RPCRT4_worker_thread, packet, WT_EXECUTELONGFUNCTION)) {
@@ -1141,7 +1141,7 @@ RPC_STATUS WINAPI RpcServerInqBindings( RPC_BINDING_VECTOR** BindingVector )
   if (count) {
     /* export bindings */
     *BindingVector = malloc(sizeof(RPC_BINDING_VECTOR) + sizeof(RPC_BINDING_HANDLE) * (count - 1));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!*BindingVector)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1434,7 +1434,7 @@ RPC_STATUS WINAPI RpcServerRegisterIf3( RPC_IF_HANDLE IfSpec, UUID* MgrTypeUuid,
   TRACE(" interpreter info: %p\n", If->InterpreterInfo);
 
   sif = calloc(1, sizeof(RpcServerInterface));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!sif)
       RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1464,7 +1464,7 @@ RPC_STATUS WINAPI RpcServerRegisterIf3( RPC_IF_HANDLE IfSpec, UUID* MgrTypeUuid,
 /***********************************************************************
  *             RpcServerUnregisterIf (RPCRT4.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 RPC_STATUS WINAPI RpcServerUnregisterIf( RPC_IF_HANDLE IfSpec, UUID* MgrTypeUuid, UINT WaitForCallsToComplete )
 {
   PRPC_SERVER_INTERFACE If = IfSpec;
@@ -2125,7 +2125,7 @@ RPC_STATUS WINAPI RpcObjectSetType( UUID* ObjUuid, UUID* TypeUuid )
       return RPC_S_ALREADY_REGISTERED;
     /* ... otherwise create a new one and add it in. */
     map = malloc(sizeof(RpcObjTypeMap));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!map)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2517,7 +2517,7 @@ RPC_STATUS WINAPI RpcMgmtEpEltInqBegin(RPC_BINDING_HANDLE Binding, ULONG Inquiry
   return RPC_S_INVALID_BINDING;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static RPC_STATUS mgmt_is_server_listening(RPC_BINDING_HANDLE Binding)
 {
   static const RPC_CLIENT_INTERFACE mgmt_client_if =
@@ -2569,7 +2569,7 @@ RPC_STATUS WINAPI RpcMgmtIsServerListening(RPC_BINDING_HANDLE Binding)
   if (Binding) {
     RpcBinding *rpc_binding = (RpcBinding*)Binding;
     status = RPCRT4_IsServerListening(rpc_binding->Protseq, rpc_binding->Endpoint);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (status == RPC_S_OK)
       status = mgmt_is_server_listening(Binding);
 #endif
@@ -2596,7 +2596,7 @@ RPC_STATUS WINAPI RpcMgmtSetAuthorizationFn(RPC_MGMT_AUTHORIZATION_FN fn)
  */
 RPC_STATUS WINAPI RpcMgmtSetServerStackSize(ULONG ThreadStackSize)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   TP_POOL_STACK_INFORMATION stack;
   RPC_STATUS status = RPC_S_OK;
 
@@ -2634,7 +2634,7 @@ RPC_BINDING_HANDLE WINAPI I_RpcGetCurrentCallHandle(void)
     return RPCRT4_GetThreadCurrentCallHandle();
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #ifndef RPC_PROTSEQ_TCP
 #define RPC_PROTSEQ_TCP  0x1
 #define RPC_PROTSEQ_NMP  0x2

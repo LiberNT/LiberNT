@@ -53,7 +53,7 @@
 
 #define ACPI_MACHINE_WIDTH      32
 
-#if defined(__REACTOS__) && defined(_M_ARM)
+#if defined(__LIBERNT__) && defined(_M_ARM)
 #define ACPI_MISALIGNMENT_NOT_SUPPORTED
 #endif
 #define ACPI_USE_NATIVE_DIVIDE
@@ -72,7 +72,7 @@ typedef unsigned int                    u32;
 typedef COMPILER_DEPENDENT_UINT64       u64;
 #endif
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /*
  * Map low I/O functions for MS. This allows us to disable MS language
  * extensions for maximum portability.
@@ -86,7 +86,7 @@ typedef COMPILER_DEPENDENT_UINT64       u64;
 #define mkdir           _mkdir
 #define fileno          _fileno
 #define isatty          _isatty
-#endif // __REACTOS__
+#endif // __LIBERNT__
 
 #if _MSC_VER <= 1200 /* Versions below VC++ 6 */
 #define vsnprintf       _vsnprintf
@@ -114,13 +114,13 @@ typedef COMPILER_DEPENDENT_UINT64       u64;
 
 /*! [Begin] no source code translation  */
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #ifdef ACPI_APPLICATION
 #define ACPI_FLUSH_CPU_CACHE()
 #else
 #define ACPI_FLUSH_CPU_CACHE()  __asm {WBINVD}
 #endif
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 
 #ifdef _DEBUG
 #define ACPI_SIMPLE_RETURN_MACROS
@@ -128,7 +128,7 @@ typedef COMPILER_DEPENDENT_UINT64       u64;
 
 /*! [End] no source code translation !*/
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /*
  * Global Lock acquire/release code
  *
@@ -179,6 +179,6 @@ typedef COMPILER_DEPENDENT_UINT64       u64;
         __asm exit_rel:                             \
         __asm mov           Pnd, al                 \
 }
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 
 #endif /* __ACWIN_H__ */
