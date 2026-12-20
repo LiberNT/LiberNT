@@ -14,13 +14,19 @@ static BOOL
 TakesSparseFile(PCWSTR Root)
 {
     WCHAR File[MAX_PATH];
+    HANDLE Handle = INVALID_HANDLE_VALUE;
     DWORD Returned;
-    HANDLE Handle;
+    UINT Try;
     BOOL Sparse;
 
-    StringCchPrintfW(File, ARRAYSIZE(File), L"%ssparseflag919.bin", Root);
-    Handle = CreateFileW(File, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
-                         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    for (Try = 0; Try < 100 && Handle == INVALID_HANDLE_VALUE; Try++)
+    {
+        StringCchPrintfW(File, ARRAYSIZE(File), L"%ssparseflag-%lu-%u.bin", Root, GetCurrentProcessId(), Try);
+        Handle = CreateFileW(File, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+        if (Handle == INVALID_HANDLE_VALUE && GetLastError() != ERROR_FILE_EXISTS)
+            return FALSE;
+    }
     if (Handle == INVALID_HANDLE_VALUE)
         return FALSE;
     Sparse = DeviceIoControl(Handle, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &Returned, NULL);
