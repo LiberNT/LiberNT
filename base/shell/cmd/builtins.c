@@ -224,13 +224,12 @@ static BOOL WCMD_ask_overwrite(const WCHAR *name, BOOL *all)
 {
   HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
   WCHAR answer[MAX_PATH];
-  WCHAR yes[8], no[8], every[8];
+  WCHAR keys[5];
   DWORD mode;
   BOOL echo = !GetConsoleMode(input, &mode);
 
-  LoadStringW(hinst, WCMD_YES, yes, ARRAY_SIZE(yes));
-  LoadStringW(hinst, WCMD_NO, no, ARRAY_SIZE(no));
-  LoadStringW(hinst, WCMD_ALL, every, ARRAY_SIZE(every));
+  if (LoadStringW(hinst, WCMD_LNT_OVERWRITE_KEYS, keys, ARRAY_SIZE(keys)) != 3)
+    return FALSE;
   for (;;)
   {
     WCHAR *question = WCMD_format_string(WCMD_LoadMessage(WCMD_LNT_OVERWRITE), name);
@@ -252,11 +251,11 @@ static BOOL WCMD_ask_overwrite(const WCHAR *name, BOOL *all)
     if (!answer[0])
       return FALSE;
     first = towupper(answer[0]);
-    if (first == towupper(yes[0]))
+    if (first == towupper(keys[0]))
       return TRUE;
-    if (first == towupper(no[0]))
+    if (first == towupper(keys[1]))
       return FALSE;
-    if (first == towupper(every[0]))
+    if (first == towupper(keys[2]))
     {
       *all = TRUE;
       return TRUE;
