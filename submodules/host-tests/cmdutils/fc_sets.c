@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,12 +14,14 @@
 
 typedef void VOID;
 typedef int BOOL;
+typedef uint8_t BYTE;
 typedef void *HANDLE;
 typedef uint32_t DWORD, ULONG;
 typedef int32_t LONG;
-typedef wchar_t WCHAR;
+typedef wchar_t WCHAR, *PWSTR;
 typedef const wchar_t *PCWSTR;
 
+#define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define TRUE 1
 #define FALSE 0
 #define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
@@ -145,7 +148,57 @@ ComparePair(struct _FC_OPTIONS *Options, const WIN32_FIND_DATAW *First, size_t P
     return Current->Pair;
 }
 
+static ULONG Moves, HandlesClosed[2];
+
+static void *
+MoveLines(void *Target, const void *Source, size_t Size)
+{
+    CHECK(Target && Source);
+    ++Moves;
+    return memmove(Target, Source, Size);
+}
+
+static BOOL
+CloseHandle(HANDLE File)
+{
+    CHECK(File == &HandlesClosed[0] || File == &HandlesClosed[1]);
+    ++*(ULONG *)File;
+    return TRUE;
+}
+
+#undef memmove
+#define memmove MoveLines
 #include "fc_sets.h"
+#undef memmove
+
+static VOID
+TestCleanup(VOID)
+{
+    PFC_FILE File = &Files[0];
+    PFC_LINE Last;
+
+    File->Handle = &HandlesClosed[0];
+    Files[1].Handle = &HandlesClosed[1];
+    CloseFiles();
+    CHECK(!Moves && HandlesClosed[0] == 1 && HandlesClosed[1] == 1);
+    CHECK(File->Handle == INVALID_HANDLE_VALUE && Files[1].Handle == INVALID_HANDLE_VALUE);
+    File->Handle = &HandlesClosed[0];
+    CloseFiles();
+    CHECK(!Moves && HandlesClosed[0] == 2 && HandlesClosed[1] == 1);
+
+    File->Lines = calloc(2, sizeof(*File->Lines));
+    CHECK(File->Lines);
+    File->Lines[0] = calloc(1, sizeof(FC_LINE));
+    File->Lines[1] = Last = calloc(1, sizeof(FC_LINE));
+    CHECK(File->Lines[0] && Last);
+    File->Count = 2;
+    DropLines(File, 0);
+    CHECK(!Moves && File->Count == 2 && File->Lines[1] == Last);
+    DropLines(File, 1);
+    CHECK(Moves == 1 && File->Count == 1 && File->Lines[0] == Last);
+    CloseFiles();
+    CHECK(!File->Count && !File->Lines && HandlesClosed[0] == 2 && HandlesClosed[1] == 1);
+}
 
 int
 main(void)
@@ -162,6 +215,7 @@ main(void)
     int Failures = 0;
     ULONG Index;
 
+    TestCleanup();
     memset(&Options, 0, sizeof(Options));
     Options.Names[0] = L"*.txt";
     Options.Names[1] = L"*.bak";

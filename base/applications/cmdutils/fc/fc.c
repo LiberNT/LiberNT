@@ -695,6 +695,9 @@ DropLines(PFC_FILE File, ULONG Count)
     ULONG Index;
 
     assert(Count <= File->Count);
+    if (!Count)
+        return;
+    assert(File->Lines);
     for (Index = 0; Index < Count; ++Index)
         FreeLine(File->Lines[Index]);
     File->Count -= Count;

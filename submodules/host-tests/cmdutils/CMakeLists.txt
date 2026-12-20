@@ -51,8 +51,9 @@ add_test(NAME cmdutils.fc_output COMMAND cmdutils_fc_output)
 
 set(fc_sets "${CMAKE_CURRENT_BINARY_DIR}/fc_sets.h")
 host_extract("${fc_sets}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/base/applications/cmdutils/fc/fc.c"
-    BLOCKS "#define FC_SAME" "#define FC_ERROR" "typedef struct _FC_OPTIONS" "} FC_OPTIONS"
-    FUNCTIONS CompareSets)
+    BLOCKS "#define FC_READ_SIZE" "#define FC_READ_SIZE" "#define FC_SAME" "#define FC_ERROR"
+           "typedef struct _FC_OPTIONS" "} FC_FILE" "static FC_FILE Files" "static FC_FILE Files"
+    FUNCTIONS FreeLine DropLines CloseFiles CompareSets)
 add_executable(cmdutils_fc_sets fc_sets.c "${fc_sets}")
 target_include_directories(cmdutils_fc_sets PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME cmdutils.fc_sets COMMAND cmdutils_fc_sets)
