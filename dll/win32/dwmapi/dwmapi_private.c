@@ -14,7 +14,7 @@
 
 #include <stdarg.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <ndk/exfuncs.h>
 #include <ndk/obfuncs.h>
 #include <ndk/rtlfuncs.h>
@@ -308,7 +308,7 @@ DwmPrivateValidRect(const RECT *Rect)
 static HRESULT
 DwmPrivateDuplicateHandle(HANDLE Source, HANDLE *Duplicate)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     NTSTATUS Status;
 
     *Duplicate = NULL;
@@ -525,7 +525,7 @@ HRESULT WINAPI
 DwmpAllocateSecurityDescriptor(PSECURITY_DESCRIPTOR *Descriptor,
                                ACCESS_MASK Access)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SID_IDENTIFIER_AUTHORITY Authority = {SECURITY_NT_AUTHORITY};
     PSECURITY_DESCRIPTOR NewDescriptor = NULL;
     PSID Sid = NULL;
@@ -582,7 +582,7 @@ DwmpAllocateSecurityDescriptor(PSECURITY_DESCRIPTOR *Descriptor,
 void WINAPI
 DwmpFreeSecurityDescriptor(PSECURITY_DESCRIPTOR Descriptor)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RtlFreeHeap(RtlGetProcessHeap(), 0, Descriptor);
 #else
     UNREFERENCED_PARAMETER(Descriptor);
@@ -1043,7 +1043,7 @@ DwmpCreateSessionShutdownEvent(DWORD SessionId, HANDLE *Event)
 {
     WCHAR Name[96];
     PSECURITY_DESCRIPTOR Descriptor = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UNICODE_STRING NativeName;
     OBJECT_ATTRIBUTES ObjectAttributes;
     NTSTATUS Status;
@@ -1060,7 +1060,7 @@ DwmpCreateSessionShutdownEvent(DWORD SessionId, HANDLE *Event)
     {
         return HRESULT_FROM_WIN32(GetLastError());
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RtlInitUnicodeString(&NativeName, Name);
     InitializeObjectAttributes(&ObjectAttributes, &NativeName, 0, NULL,
                                Descriptor);

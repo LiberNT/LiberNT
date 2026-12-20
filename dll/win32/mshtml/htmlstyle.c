@@ -737,7 +737,7 @@ static const style_tbl_entry_t style_tbl[] = {
 
 C_ASSERT(ARRAY_SIZE(style_tbl) == STYLEID_MAX_VALUE);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const WCHAR *gecko_column_names[] = {
     L"-moz-column-count",
     L"-moz-column-fill",
@@ -755,7 +755,7 @@ C_ASSERT(ARRAY_SIZE(gecko_column_names) == STYLEID_COLUMN_WIDTH - STYLEID_COLUMN
 
 static const WCHAR *get_style_nsname(const style_tbl_entry_t *style_entry)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(style_entry >= style_tbl + STYLEID_COLUMN_COUNT && style_entry <= style_tbl + STYLEID_COLUMN_WIDTH &&
        gecko_column_names[style_entry - (style_tbl + STYLEID_COLUMN_COUNT)])
         return gecko_column_names[style_entry - (style_tbl + STYLEID_COLUMN_COUNT)];
@@ -795,7 +795,7 @@ static const style_tbl_entry_t *lookup_style_tbl(CSSStyle *style, const WCHAR *n
     return NULL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT fix_px_value(nsAString *nsstr)
 #else
 static void fix_px_value(nsAString *nsstr)
@@ -817,18 +817,18 @@ static void fix_px_value(nsAString *nsstr)
 
         if(!*ptr || iswspace(*ptr)) {
             LPWSTR ret, p;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             SIZE_T len = (SIZE_T)lstrlenW(val)+1;
 #else
             int len = lstrlenW(val)+1;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (len > ~(SIZE_T)0 / sizeof(WCHAR) - 2)
                 return E_OUTOFMEMORY;
 #endif
             ret = malloc((len + 2) * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!ret)
                 return E_OUTOFMEMORY;
 #endif
@@ -848,12 +848,12 @@ static void fix_px_value(nsAString *nsstr)
         while(*ptr && !iswspace(*ptr))
             ptr++;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return S_OK;
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT fix_url_value(LPCWSTR val, WCHAR **result)
 #else
 static LPWSTR fix_url_value(LPCWSTR val)
@@ -863,18 +863,18 @@ static LPWSTR fix_url_value(LPCWSTR val)
 
     static const WCHAR urlW[] = {'u','r','l','('};
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *result = NULL;
 #endif
     if(wcsncmp(val, urlW, ARRAY_SIZE(urlW)) || !wcschr(val, '\\'))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return S_OK;
 #else
         return NULL;
 #endif
 
     ret = wcsdup(val);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret)
         return E_OUTOFMEMORY;
 #endif
@@ -884,7 +884,7 @@ static LPWSTR fix_url_value(LPCWSTR val)
             *ptr = '/';
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *result = ret;
     return S_OK;
 #else
@@ -1104,7 +1104,7 @@ static HRESULT var_to_styleval(CSSStyle *style, VARIANT *v, const style_tbl_entr
         ? entry->flags : 0;
 
     hres = variant_to_nsstr(v, !!(flags & ATTR_HEX_INT), nsstr);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(SUCCEEDED(hres) && (flags & ATTR_FIX_PX)) {
         hres = fix_px_value(nsstr);
         if(FAILED(hres))
@@ -1142,7 +1142,7 @@ static inline HRESULT set_style_property(CSSStyle *style, styleid_t sid, const W
             }
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(flags & ATTR_FIX_URL) {
             hres = fix_url_value(value, &val);
             if(FAILED(hres))
@@ -1160,7 +1160,7 @@ static inline HRESULT set_style_property(CSSStyle *style, styleid_t sid, const W
     }
 
     nsAString_InitDepend(&value_str, val ? val : value);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hres = flags & ATTR_FIX_PX ? fix_px_value(&value_str) : S_OK;
     if(SUCCEEDED(hres))
         hres = set_nsstyle_property(style->nsstyle, sid, &value_str);
@@ -2383,7 +2383,7 @@ static HRESULT WINAPI HTMLStyle_put_borderStyle(IHTMLStyle *iface, BSTR v)
 
     TRACE("(%p)->(%s)\n", This, debugstr_w(v));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(dispex_compat_mode(&This->css_style.dispex) >= COMPAT_MODE_IE9)
         return set_style_property(&This->css_style, STYLEID_BORDER_STYLE, v);
 #endif

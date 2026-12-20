@@ -20,6 +20,7 @@
  */
 
 #include "precomp.h"
+#include "trayiconalpha.h"
 #include <ime/indicml.h>
 
 #define BALLOON_MAXWIDTH 340
@@ -417,15 +418,17 @@ TrayIconRenderPad(VOID)
 static HICON
 TrayCentreIcon(_In_ HIMAGELIST himl, _In_ HICON hIcon)
 {
-    INT cxSlot, cySlot, cxIcon, cyIcon;
+    INT cxSlot, cySlot, cxIcon, cyIcon, ox, oy;
     ICONINFO Info;
     BITMAP bm;
     BITMAPINFO bi;
-    HBITMAP hbmColor, hbmMask;
-    HDC hdcScreen, hdc;
+    HBITMAP hbmColor, hbmMask = NULL, hbmMask32;
+    HDC hdc;
     HGDIOBJ hOld;
-    HICON hCentred;
-    PVOID pvBits;
+    HICON hCentred = NULL;
+    PULONG pColor = NULL, pMask = NULL;
+    SIZE_T PixelCount;
+    BOOL Drawn;
 
     if (!hIcon || !ImageList_GetIconSize(himl, &cxSlot, &cySlot))
         return NULL;
@@ -442,8 +445,12 @@ TrayCentreIcon(_In_ HIMAGELIST himl, _In_ HICON hIcon)
     if (Info.hbmMask)
         DeleteObject(Info.hbmMask);
 
-    if (cxIcon <= 0 || cyIcon <= 0 || cxIcon >= cxSlot || cyIcon >= cySlot)
+    if (cxIcon <= 0 || cyIcon <= 0 || cxIcon > cxSlot || cyIcon > cySlot)
         return NULL;
+
+    ox = (cxSlot - cxIcon) / 2;
+    oy = (cySlot - cyIcon) / 2;
+    PixelCount = (SIZE_T)cxSlot * (SIZE_T)cySlot;
 
     ZeroMemory(&bi, sizeof(bi));
     bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
@@ -453,12 +460,13 @@ TrayCentreIcon(_In_ HIMAGELIST himl, _In_ HICON hIcon)
     bi.bmiHeader.biBitCount = 32;
     bi.bmiHeader.biCompression = BI_RGB;
 
-    hdcScreen = GetDC(NULL);
-    hbmColor = CreateDIBSection(hdcScreen, &bi, DIB_RGB_COLORS, &pvBits, NULL, 0);
-    if (hdcScreen)
-        ReleaseDC(NULL, hdcScreen);
-    if (!hbmColor)
+    hbmColor = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (PVOID *)&pColor, NULL, 0);
+    if (!hbmColor || !pColor)
+    {
+        if (hbmColor)
+            DeleteObject(hbmColor);
         return NULL;
+    }
 
     hdc = CreateCompatibleDC(NULL);
     if (!hdc)
@@ -467,17 +475,39 @@ TrayCentreIcon(_In_ HIMAGELIST himl, _In_ HICON hIcon)
         return NULL;
     }
 
+    ZeroMemory(pColor, PixelCount * sizeof(*pColor));
     hOld = SelectObject(hdc, hbmColor);
-    DrawIconEx(hdc, (cxSlot - cxIcon) / 2, (cySlot - cyIcon) / 2, hIcon,
-               cxIcon, cyIcon, 0, NULL, DI_NORMAL);
+    if (!hOld)
+        goto cleanup;
+    Drawn = DrawIconEx(hdc, ox, oy, hIcon, cxIcon, cyIcon, 0, NULL, DI_IMAGE);
     SelectObject(hdc, hOld);
-    DeleteDC(hdc);
+    if (!Drawn)
+        goto cleanup;
 
     hbmMask = CreateBitmap(cxSlot, cySlot, 1, 1, NULL);
     if (!hbmMask)
+        goto cleanup;
+
+    hOld = SelectObject(hdc, hbmMask);
+    if (!hOld)
+        goto cleanup;
+    Drawn = PatBlt(hdc, 0, 0, cxSlot, cySlot, WHITENESS) &&
+            DrawIconEx(hdc, ox, oy, hIcon, cxIcon, cyIcon, 0, NULL, DI_MASK);
+    SelectObject(hdc, hOld);
+    if (!Drawn || !GdiFlush())
+        goto cleanup;
+
+    if (!TrayIconBufferHasAlpha(pColor, PixelCount))
     {
-        DeleteObject(hbmColor);
-        return NULL;
+        hbmMask32 = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (PVOID *)&pMask, NULL, 0);
+        Drawn = hbmMask32 && pMask &&
+                GetDIBits(hdc, hbmMask, 0, cySlot, pMask, &bi, DIB_RGB_COLORS) == cySlot;
+        if (Drawn)
+            Drawn = TrayIconApplyMaskToAlpha(pColor, pMask, PixelCount);
+        if (hbmMask32)
+            DeleteObject(hbmMask32);
+        if (!Drawn)
+            goto cleanup;
     }
 
     ZeroMemory(&Info, sizeof(Info));
@@ -485,8 +515,12 @@ TrayCentreIcon(_In_ HIMAGELIST himl, _In_ HICON hIcon)
     Info.hbmColor = hbmColor;
     Info.hbmMask = hbmMask;
     hCentred = CreateIconIndirect(&Info);
+
+cleanup:
+    DeleteDC(hdc);
     DeleteObject(hbmColor);
-    DeleteObject(hbmMask);
+    if (hbmMask)
+        DeleteObject(hbmMask);
     return hCentred;
 }
 
@@ -2151,6 +2185,14 @@ LRESULT CSysPagerWnd::OnEraseBackground(UINT uMsg, WPARAM wParam, LPARAM lParam,
 
 LRESULT CSysPagerWnd::OnCreate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
 {
+    HKEY Key;
+    LSTATUS Status = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\TrayNotify",
+                                     0, NULL, REG_OPTION_NON_VOLATILE, KEY_QUERY_VALUE, NULL, &Key, NULL);
+    if (Status == ERROR_SUCCESS)
+        RegCloseKey(Key);
+    else
+        WARN("Could not open the notification settings key: %ld\n", Status);
+
     Toolbar.Initialize(m_hWnd, &m_BalloonQueue);
     CIconWatcher::Initialize(m_hWnd);
 

@@ -23,6 +23,7 @@
 
 static unsigned Failures;
 static int HeadphonePresent = 1;
+static int Amplifiers = 1;
 static uint32_t Log[4096];
 static unsigned LogCount;
 
@@ -47,8 +48,8 @@ static uint32_t Parameter(unsigned Nid, unsigned Id)
     case 0x09:
         switch (Nid)
         {
-        case NID_DAC: return 0x0000001D;
-        case NID_ADC: return 0x0010011B;
+        case NID_DAC: return Amplifiers ? 0x0000001D : 0x00000011;
+        case NID_ADC: return Amplifiers ? 0x0010011B : 0x00100111;
         case NID_HP: return 0x00400181;
         case NID_MIC: return 0x00400081;
         default: return 0;
@@ -56,10 +57,10 @@ static uint32_t Parameter(unsigned Nid, unsigned Id)
     case 0x0A: return (Nid == 1 || Nid == NID_DAC || Nid == NID_ADC) ? 0x000E0560 : 0;
     case 0x0B: return (Nid == 1 || Nid == NID_DAC || Nid == NID_ADC) ? 1 : 0;
     case 0x0C: return Nid == NID_HP ? 0x0001001C : Nid == NID_MIC ? 0x00000024 : 0;
-    case 0x0D: return Nid == NID_ADC ? AMP_CAP : 0;
+    case 0x0D: return Amplifiers && Nid == NID_ADC ? AMP_CAP : 0;
     case 0x0E: return (Nid == NID_ADC || Nid == NID_HP) ? 1 : 0;
     case 0x0F: return 0x0000000F;
-    case 0x12: return Nid == NID_DAC ? AMP_CAP : 0;
+    case 0x12: return Amplifiers && Nid == NID_DAC ? AMP_CAP : 0;
     default: return 0;
     }
 }
@@ -115,6 +116,82 @@ static int LoggedAmp(unsigned Nid, unsigned Mask, unsigned Value)
     return 0;
 }
 
+/* The last command of a kind that a node got */
+static uint32_t Last(unsigned Nid, unsigned Verb)
+{
+    unsigned i;
+
+    for (i = LogCount; i != 0; i--)
+    {
+        if (((Log[i - 1] >> 20) & 0xff) == Nid && ((Log[i - 1] >> 8) & 0xfff) == Verb)
+            return Log[i - 1] & 0xff;
+    }
+    return ~0u;
+}
+
+/* A codec without amplifiers mutes by its pins, and the mute of one channel is the mute of both */
+static void TestNoAmplifier(const HDACODEC_HOST *Host, const HDACODEC_IDENTITY *Identity)
+{
+    static const int Level[2] = { 0, 0 }, Off[2] = { 1, 1 }, Left[2] = { 1, 0 }, On[2] = { 0, 0 };
+    HDACODEC_ENDPOINT Endpoint;
+    HDACODEC *Codec = NULL;
+    unsigned Index, Render, Capture;
+    uint32_t Out;
+
+    Amplifiers = 0;
+    CHECK(HdaCodecAttach(Host, Identity, &Codec) == 0);
+    if (Codec == NULL)
+        return;
+    CHECK(HdaCodecEndpointCount(Codec) == 2);
+    for (Index = Render = Capture = 0; Index < HdaCodecEndpointCount(Codec); Index++)
+    {
+        CHECK(HdaCodecGetEndpoint(Codec, Index, &Endpoint) == 0);
+        CHECK(Endpoint.MinimumQuarterDb == Endpoint.MaximumQuarterDb);
+        if (Endpoint.Render)
+            Render = Index;
+        else
+            Capture = Index;
+    }
+
+    CHECK(HdaCodecStreamStart(Codec, Render, 5, 48000, 16, 2, 0) == 0);
+    Out = Last(NID_HP, 0x707);
+    CHECK((Out & 0x40) != 0);
+    CHECK(HdaCodecSetQuarterDb(Codec, Render, Level, Left) == 0);
+    CHECK(Last(NID_HP, 0x707) == (Out & ~0x40u));
+    CHECK(HdaCodecSetQuarterDb(Codec, Render, Level, Off) == 0);
+    CHECK(Last(NID_HP, 0x707) == (Out & ~0x40u));
+    CHECK(Last(NID_DAC, 0x706) == 0x50);
+    CHECK(HdaCodecSetQuarterDb(Codec, Render, Level, On) == 0);
+    CHECK(Last(NID_HP, 0x707) == Out);
+    HdaCodecStreamStop(Codec, Render);
+
+    /* A stream that starts and a jack that changes do not end the mute */
+    CHECK(HdaCodecSetQuarterDb(Codec, Render, Level, Off) == 0);
+    CHECK(HdaCodecStreamStart(Codec, Render, 6, 48000, 16, 2, 0) == 0);
+    CHECK(Last(NID_DAC, 0x706) == 0x60);
+    CHECK((Last(NID_HP, 0x707) & 0x40) == 0);
+    HeadphonePresent = 0;
+    HdaCodecUnsolicited(Codec, 7u << 26);
+    CHECK((Last(NID_HP, 0x707) & 0x40) == 0);
+    HeadphonePresent = 1;
+    HdaCodecUnsolicited(Codec, 7u << 26);
+    CHECK((Last(NID_HP, 0x707) & 0x40) == 0);
+    HdaCodecStreamStop(Codec, Render);
+
+    CHECK(Last(NID_MIC, 0x707) == 0x20);
+    CHECK(HdaCodecSetQuarterDb(Codec, Capture, Level, Off) == 0);
+    CHECK(Last(NID_MIC, 0x707) == 0);
+    HdaCodecSuspend(Codec);
+    HdaCodecResume(Codec);
+    CHECK(Last(NID_MIC, 0x707) == 0);
+    CHECK((Last(NID_HP, 0x707) & 0x40) == 0);
+    CHECK(HdaCodecSetQuarterDb(Codec, Capture, Level, On) == 0);
+    CHECK(Last(NID_MIC, 0x707) == 0x20);
+    HdaCodecDetach(Codec);
+    Amplifiers = 1;
+    LogCount = 0;
+}
+
 int main(void)
 {
     HDACODEC_HOST Host = { NULL, Command, UnsolAlloc, UnsolFree, NULL, NULL };
@@ -123,6 +200,7 @@ int main(void)
     HDACODEC *Codec = NULL;
     unsigned Index, RenderIndex = 99, CaptureIndex = 99;
 
+    TestNoAmplifier(&Host, &Identity);
     CHECK(HdaCodecAttach(&Host, &Identity, &Codec) == 0);
     if (Codec == NULL)
         return 1;

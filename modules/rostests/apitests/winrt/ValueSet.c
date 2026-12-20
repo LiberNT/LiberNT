@@ -174,6 +174,149 @@ CheckKeys(
     ok(Count == ExpectedCount && Found == ExpectedCount, "iterated %u keys, %u expected ones\n", Count, Found);
 }
 
+static IPropertyValue *
+GetBoxedValue(HRESULT Result, IInspectable *Object)
+{
+    IPropertyValue *Property = NULL;
+    HRESULT hr;
+
+    ok(Result == S_OK && Object, "Creating the box returned %#lx, %p\n", Result, Object);
+    if (SUCCEEDED(Result) && Object)
+    {
+        hr = IInspectable_QueryInterface(Object, &IID_IPropertyValue, (void **)&Property);
+        ok(hr == S_OK && Property, "Querying IPropertyValue returned %#lx, %p\n", hr, Property);
+        IInspectable_Release(Object);
+    }
+    return Property;
+}
+
+static void
+CheckDoubleArray(IPropertyValueStatics *Statics, UINT32 Count)
+{
+    DOUBLE Input[] = { 0.8, -1.5 };
+    DOUBLE *First = NULL, *Second = NULL;
+    UINT32 Length = 42, SecondLength = 42;
+    IInspectable *Object = NULL;
+    IPropertyValue *Property;
+    HRESULT hr;
+
+    hr = IPropertyValueStatics_CreateDoubleArray(Statics, Count, Count ? Input : NULL, &Object);
+    Property = GetBoxedValue(hr, Object);
+    if (!Property)
+        return;
+    hr = IPropertyValue_GetDoubleArray(Property, &Length, &First);
+    ok(hr == S_OK && Length == Count && First, "First read returned %#lx, %u, %p\n", hr, Length, First);
+    if (First && Length == 2)
+    {
+        ok(First[0] == 0.8 && First[1] == -1.5, "Wrong initial values\n");
+        First[0] = 3.25;
+    }
+    hr = IPropertyValue_GetDoubleArray(Property, &SecondLength, &Second);
+    ok(hr == S_OK && SecondLength == Count && Second, "Second read returned %#lx, %u, %p\n", hr, SecondLength, Second);
+    ok(First != Second, "Both reads returned %p\n", First);
+    if (Second && SecondLength == 2)
+        ok(Second[0] == 0.8 && Second[1] == -1.5, "First read modified the stored values\n");
+    IPropertyValue_Release(Property);
+    if (First && Second && First != Second)
+    {
+        CoTaskMemFree(First);
+        if (SecondLength == 2)
+            ok(Second[0] == 0.8 && Second[1] == -1.5, "Second result did not survive release\n");
+        CoTaskMemFree(Second);
+    }
+}
+
+static void
+CheckArrayTypeMismatch(IPropertyValueStatics *Statics)
+{
+    IInspectable *Object = NULL;
+    IPropertyValue *Property;
+    DOUBLE Number = 0.8, *Numbers = &Number;
+    HSTRING String = NULL, *Strings = &String;
+    UINT32 Length = 42;
+    HRESULT hr;
+
+    hr = IPropertyValueStatics_CreateDouble(Statics, Number, &Object);
+    Property = GetBoxedValue(hr, Object);
+    if (!Property)
+        return;
+
+    hr = IPropertyValue_GetDoubleArray(Property, &Length, &Numbers);
+    ok_hr(hr, TYPE_E_TYPEMISMATCH);
+    ok(Length == 0, "GetDoubleArray returned length %u\n", Length);
+    ok(Numbers == NULL, "GetDoubleArray returned %p\n", Numbers);
+
+    Length = 42;
+    hr = IPropertyValue_GetStringArray(Property, &Length, &Strings);
+    ok_hr(hr, TYPE_E_TYPEMISMATCH);
+    ok(Length == 0, "GetStringArray returned length %u\n", Length);
+    ok(Strings == NULL, "GetStringArray returned %p\n", Strings);
+    IPropertyValue_Release(Property);
+}
+
+START_TEST(PropertyValueArray)
+{
+    IPropertyValueStatics *Statics;
+    IInspectable *Object = NULL;
+    IPropertyValue *Property;
+    HSTRING Input[2], *First = NULL, *Second = NULL;
+    UINT32 Length = 0, SecondLength = 0;
+    HRESULT hr;
+
+    hr = RoInitialize(RO_INIT_MULTITHREADED);
+    ok(SUCCEEDED(hr), "RoInitialize failed, hr %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = GetFactory(RuntimeClass_Windows_Foundation_PropertyValue, &IID_IPropertyValueStatics, (void **)&Statics);
+    ok(hr == S_OK, "PropertyValue statics returned hr %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        CheckArrayTypeMismatch(Statics);
+        CheckDoubleArray(Statics, 2);
+        CheckDoubleArray(Statics, 0);
+        Input[0] = CreateHString(L"Test");
+        Input[1] = NULL;
+        hr = IPropertyValueStatics_CreateStringArray(Statics, 2, Input, &Object);
+        WindowsDeleteString(Input[0]);
+        Property = GetBoxedValue(hr, Object);
+        if (Property)
+        {
+            hr = IPropertyValue_GetStringArray(Property, &Length, &First);
+            ok(hr == S_OK && Length == 2 && First, "First read returned %#lx, %u, %p\n", hr, Length, First);
+            hr = IPropertyValue_GetStringArray(Property, &SecondLength, &Second);
+            ok(hr == S_OK && SecondLength == 2 && Second, "Second read returned %#lx, %u, %p\n", hr, SecondLength, Second);
+            ok(First != Second, "Both string reads returned %p\n", First);
+            if (First && Length == 2)
+            {
+                WindowsDeleteString(First[0]);
+                WindowsDeleteString(First[1]);
+            }
+            if (First != Second)
+            {
+                CoTaskMemFree(First);
+                IPropertyValue_Release(Property);
+                if (Second && SecondLength == 2)
+                {
+                    ok_hstring(Second[0], L"Test");
+                    ok_hstring(Second[1], L"");
+                }
+                CoTaskMemFree(Second);
+            }
+            else
+            {
+                if (Second && SecondLength == 2)
+                {
+                    WindowsDeleteString(Second[0]);
+                    WindowsDeleteString(Second[1]);
+                }
+                IPropertyValue_Release(Property);
+            }
+        }
+        IPropertyValueStatics_Release(Statics);
+    }
+    RoUninitialize();
+}
+
 static void
 TestMap(
     _In_ const WCHAR *ClassName,

@@ -521,11 +521,6 @@ NtfsSetSparse(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     }
     if (NtfsVolumeIsReadOnly(VolCB->DiskVolume))
         return STATUS_MEDIA_WRITE_PROTECTED;
-    if (IrpSp->Parameters.FileSystemControl.
-            OutputBufferLength != 0)
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
 
     InputLength =
         IrpSp->Parameters.FileSystemControl.
@@ -759,8 +754,6 @@ NtfsSetZeroData(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     if (IrpSp->Parameters.FileSystemControl.
             InputBufferLength <
             sizeof(FILE_ZERO_DATA_INFORMATION) ||
-        IrpSp->Parameters.FileSystemControl.
-            OutputBufferLength != 0 ||
         !Irp->AssociatedIrp.SystemBuffer)
     {
         return STATUS_INVALID_PARAMETER;

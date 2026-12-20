@@ -12,11 +12,13 @@
 #include <ks.h>
 #include <ksmedia.h>
 #include <setupapi.h>
+#include <cfgmgr32.h>
 
 static const GUID TopologyCategory = { STATIC_KSCATEGORY_TOPOLOGY };
 static const GUID TopologySet = { STATIC_KSPROPSETID_Topology };
 static const GUID AudioSet = { STATIC_KSPROPSETID_Audio };
 static const GUID VolumeNode = { STATIC_KSNODETYPE_VOLUME };
+static const GUID MuteNode = { STATIC_KSNODETYPE_MUTE };
 
 #define DB(x) ((LONG)((x) * 65536))
 
@@ -221,17 +223,39 @@ static BOOL close_to(float value, float expected, float tolerance)
     return fabsf(value - expected) <= tolerance;
 }
 
-static void test_endpoint(IMMDeviceEnumerator *enumerator, EDataFlow flow)
+/* An amplifier of QEMU's codec, and the volume that the system applies itself when there is none */
+static const struct expected_volume
 {
-    static const struct { float scalar, db; } taper[] =
+    DWORD support;
+    float mindb, inc, default_db, default_scalar;
+    UINT default_step;
+    struct { float scalar, db; } taper[8];
+    struct { float db, scalar; } inverse[4];
+    float channel1_db, step_down_db;
+} hardware_volume =
+{
+    ENDPOINT_HARDWARE_SUPPORT_VOLUME | ENDPOINT_HARDWARE_SUPPORT_MUTE, -74.0f, 1.0f, -6.0f, 0.6713f, 34,
     {
         { 0.0f, -74.0f }, { 0.01f, -61.3990f }, { 0.1f, -33.9833f }, { 0.25f, -20.7256f }, { 0.5f, -10.4197f },
         { 0.75f, -4.3340f }, { 0.99f, -0.1516f }, { 1.0f, 0.0f }
-    };
-    static const struct { float db, scalar; } inverse[] =
+    },
+    { { -73.0f, 0.0005f }, { -24.0f, 0.2000f }, { -6.0f, 0.6713f }, { -1.0f, 0.9358f } },
+    -20.1197f, -0.3047f
+},
+software_volume =
+{
+    ENDPOINT_HARDWARE_SUPPORT_MUTE, -96.0f, 1.5f, 0.0f, 1.0f, 50,
     {
-        { -73.0f, 0.0005f }, { -24.0f, 0.2000f }, { -6.0f, 0.6713f }, { -1.0f, 0.9358f }
-    };
+        { 0.0f, -96.0f }, { 0.01f, -67.4974f }, { 0.1f, -34.7547f }, { 0.25f, -20.9899f }, { 0.5f, -10.5086f },
+        { 0.75f, -4.3637f }, { 0.99f, -0.1525f }, { 1.0f, 0.0f }
+    },
+    { { -73.0f, 0.0064f }, { -24.0f, 0.2048f }, { -6.0f, 0.6733f }, { -1.0f, 0.9362f } },
+    -20.2086f, -0.3065f
+};
+
+static void test_endpoint(IMMDeviceEnumerator *enumerator, EDataFlow flow)
+{
+    const struct expected_volume *expected;
     const struct volume_node *node = direction_node(flow);
     IAudioEndpointVolume *volume = NULL;
     float mindb = 0, maxdb = 0, inc = 0, db = 0, scalar = 0, saved[2] = { 0 }, ch0 = 0, ch1 = 0;
@@ -253,42 +277,48 @@ static void test_endpoint(IMMDeviceEnumerator *enumerator, EDataFlow flow)
 
     hr = IAudioEndpointVolume_GetChannelCount(volume, &channels);
     ok(hr == S_OK && channels == 2, "flow %u: channels %#lx %u\n", flow, hr, channels);
-    hr = IAudioEndpointVolume_GetVolumeRange(volume, &mindb, &maxdb, &inc);
-    ok(hr == S_OK && mindb == -74.0f && maxdb == 0.0f && inc == 1.0f, "flow %u: range %#lx %f..%f %f\n", flow, hr, mindb, maxdb, inc);
     hr = IAudioEndpointVolume_QueryHardwareSupport(volume, &mask);
-    ok(hr == S_OK && mask == (ENDPOINT_HARDWARE_SUPPORT_VOLUME | ENDPOINT_HARDWARE_SUPPORT_MUTE), "flow %u: hardware %#lx %#lx\n", flow, hr, mask);
+    if (!node && (mask & ENDPOINT_HARDWARE_SUPPORT_VOLUME))
+    {
+        skip("flow %u: the levels of this device are not known\n", flow);
+        goto done;
+    }
+    expected = node ? &hardware_volume : &software_volume;
+    ok(hr == S_OK && mask == expected->support, "flow %u: hardware %#lx %#lx\n", flow, hr, mask);
+    hr = IAudioEndpointVolume_GetVolumeRange(volume, &mindb, &maxdb, &inc);
+    ok(hr == S_OK && mindb == expected->mindb && maxdb == 0.0f && inc == expected->inc, "flow %u: range %#lx %f..%f %f\n", flow, hr, mindb, maxdb, inc);
     hr = IAudioEndpointVolume_GetMute(volume, &mute);
     ok(hr == S_OK && !mute, "flow %u: mute %#lx %d\n", flow, hr, mute);
     if (channels != 2) goto done;
 
     IAudioEndpointVolume_GetChannelVolumeLevel(volume, 0, &saved[0]);
     IAudioEndpointVolume_GetChannelVolumeLevel(volume, 1, &saved[1]);
-    ok(saved[0] == -6.0f && saved[1] == -6.0f, "flow %u: default channels %f %f\n", flow, saved[0], saved[1]);
+    ok(saved[0] == expected->default_db && saved[1] == expected->default_db, "flow %u: default channels %f %f\n", flow, saved[0], saved[1]);
     IAudioEndpointVolume_GetMasterVolumeLevel(volume, &db);
     IAudioEndpointVolume_GetMasterVolumeLevelScalar(volume, &scalar);
     IAudioEndpointVolume_GetVolumeStepInfo(volume, &step, &steps);
-    ok(db == -6.0f && close_to(scalar, 0.6713f, 0.0001f) && step == 34 && steps == 51,
+    ok(db == expected->default_db && close_to(scalar, expected->default_scalar, 0.0001f) && step == expected->default_step && steps == 51,
        "flow %u: default %f dB scalar %f step %u/%u\n", flow, db, scalar, step, steps);
 
-    for (i = 0; i < ARRAY_SIZE(taper); i++)
+    for (i = 0; i < ARRAY_SIZE(expected->taper); i++)
     {
-        hr = IAudioEndpointVolume_SetMasterVolumeLevelScalar(volume, taper[i].scalar, NULL);
-        ok(hr == S_OK, "flow %u scalar %f: %#lx\n", flow, taper[i].scalar, hr);
+        hr = IAudioEndpointVolume_SetMasterVolumeLevelScalar(volume, expected->taper[i].scalar, NULL);
+        ok(hr == S_OK, "flow %u scalar %f: %#lx\n", flow, expected->taper[i].scalar, hr);
         IAudioEndpointVolume_GetMasterVolumeLevel(volume, &db);
         IAudioEndpointVolume_GetMasterVolumeLevelScalar(volume, &scalar);
-        ok(close_to(db, taper[i].db, 0.0002f) && close_to(scalar, taper[i].scalar, 0.0001f),
-           "flow %u scalar %f: %f dB, reads %f\n", flow, taper[i].scalar, db, scalar);
+        ok(close_to(db, expected->taper[i].db, 0.0002f) && close_to(scalar, expected->taper[i].scalar, 0.0001f),
+           "flow %u scalar %f: %f dB, reads %f\n", flow, expected->taper[i].scalar, db, scalar);
     }
-    for (i = 0; i < ARRAY_SIZE(inverse); i++)
+    for (i = 0; i < ARRAY_SIZE(expected->inverse); i++)
     {
-        hr = IAudioEndpointVolume_SetMasterVolumeLevel(volume, inverse[i].db, NULL);
-        ok(hr == S_OK, "flow %u %f dB: %#lx\n", flow, inverse[i].db, hr);
+        hr = IAudioEndpointVolume_SetMasterVolumeLevel(volume, expected->inverse[i].db, NULL);
+        ok(hr == S_OK, "flow %u %f dB: %#lx\n", flow, expected->inverse[i].db, hr);
         IAudioEndpointVolume_GetMasterVolumeLevel(volume, &db);
         IAudioEndpointVolume_GetMasterVolumeLevelScalar(volume, &scalar);
-        ok(db == inverse[i].db && close_to(scalar, inverse[i].scalar, 0.0001f), "flow %u %f dB: %f dB scalar %f\n",
-           flow, inverse[i].db, db, scalar);
+        ok(db == expected->inverse[i].db && close_to(scalar, expected->inverse[i].scalar, 0.0001f), "flow %u %f dB: %f dB scalar %f\n",
+           flow, expected->inverse[i].db, db, scalar);
     }
-    ok(IAudioEndpointVolume_SetMasterVolumeLevel(volume, -75.0f, NULL) == E_INVALIDARG, "flow %u: -75 dB accepted\n", flow);
+    ok(IAudioEndpointVolume_SetMasterVolumeLevel(volume, mindb - 1.0f, NULL) == E_INVALIDARG, "flow %u: %f dB accepted\n", flow, mindb - 1.0f);
     ok(IAudioEndpointVolume_SetMasterVolumeLevel(volume, 1.0f, NULL) == E_INVALIDARG, "flow %u: +1 dB accepted\n", flow);
     ok(IAudioEndpointVolume_SetMasterVolumeLevelScalar(volume, 1.1f, NULL) == E_INVALIDARG, "flow %u: scalar 1.1 accepted\n", flow);
     ok(IAudioEndpointVolume_SetMasterVolumeLevelScalar(volume, -0.1f, NULL) == E_INVALIDARG, "flow %u: scalar -0.1 accepted\n", flow);
@@ -308,7 +338,7 @@ static void test_endpoint(IMMDeviceEnumerator *enumerator, EDataFlow flow)
     IAudioEndpointVolume_GetMasterVolumeLevel(volume, &db);
     IAudioEndpointVolume_GetChannelVolumeLevel(volume, 0, &ch0);
     IAudioEndpointVolume_GetChannelVolumeLevel(volume, 1, &ch1);
-    ok(close_to(db, -10.4197f, 0.0002f) && close_to(ch0, -10.4197f, 0.0002f) && close_to(ch1, -20.1197f, 0.0002f),
+    ok(close_to(db, expected->taper[4].db, 0.0002f) && close_to(ch0, expected->taper[4].db, 0.0002f) && close_to(ch1, expected->channel1_db, 0.0002f),
        "flow %u: master 0.5 gives %f, channels %f %f\n", flow, db, ch0, ch1);
 
     IAudioEndpointVolume_SetMasterVolumeLevel(volume, mindb, NULL);
@@ -320,7 +350,7 @@ static void test_endpoint(IMMDeviceEnumerator *enumerator, EDataFlow flow)
     hr = IAudioEndpointVolume_VolumeStepDown(volume, NULL);
     IAudioEndpointVolume_GetMasterVolumeLevel(volume, &db);
     IAudioEndpointVolume_GetVolumeStepInfo(volume, &step, &steps);
-    ok(hr == S_OK && close_to(db, -0.3047f, 0.0002f) && step == 49, "flow %u: step down %#lx %f %u\n", flow, hr, db, step);
+    ok(hr == S_OK && close_to(db, expected->step_down_db, 0.0002f) && step == 49, "flow %u: step down %#lx %f %u\n", flow, hr, db, step);
 
     IAudioEndpointVolume_SetMasterVolumeLevelScalar(volume, 0.25f, NULL);
     IAudioEndpointVolume_GetVolumeStepInfo(volume, &step, &steps);
@@ -330,9 +360,6 @@ static void test_endpoint(IMMDeviceEnumerator *enumerator, EDataFlow flow)
         LONG level = get_level(node, 0);
         ok(level == -1358271 && get_level(node, 1) == -1358271, "flow %u: %ls level %#lx\n", flow, node->name, level);
     }
-    else
-        skip("flow %u: no topology volume node\n", flow);
-
     IAudioEndpointVolume_SetChannelVolumeLevel(volume, 0, saved[0], NULL);
     IAudioEndpointVolume_SetChannelVolumeLevel(volume, 1, saved[1], NULL);
 done:
@@ -361,4 +388,333 @@ START_TEST(endpointvolume)
     CoUninitialize();
     for (i = 0; i < node_count; i++)
         if (!i || nodes[i].filter != nodes[i - 1].filter) CloseHandle(nodes[i].filter);
+}
+
+static BOOL node_mute(HANDLE filter, ULONG node, ULONG flags, LONG channel, BOOL *mute)
+{
+    KSNODEPROPERTY_AUDIO_CHANNEL prop;
+
+    ZeroMemory(&prop, sizeof(prop));
+    prop.NodeProperty.Property.Set = AudioSet;
+    prop.NodeProperty.Property.Id = KSPROPERTY_AUDIO_MUTE;
+    prop.NodeProperty.Property.Flags = flags | KSPROPERTY_TYPE_TOPOLOGY;
+    prop.NodeProperty.NodeId = node;
+    prop.Channel = channel;
+    return ks_property(filter, &prop, sizeof(prop), mute, sizeof(*mute), NULL);
+}
+
+static BOOL multiple_item_fits(const KSMULTIPLE_ITEM *item, ULONG returned, ULONG entry)
+{
+    return returned >= sizeof(*item) && item->Count <= (returned - sizeof(*item)) / entry;
+}
+
+/* The nodes of an analog codec's topology filter form one chain from pin to pin, and each of them works */
+static void test_analog_topology(HANDLE filter, const WCHAR *name)
+{
+    BYTE nodes_buffer[1024], links_buffer[1024];
+    KSMULTIPLE_ITEM *node_item = (KSMULTIPLE_ITEM *)nodes_buffer, *link_item = (KSMULTIPLE_ITEM *)links_buffer;
+    const GUID *types = (const GUID *)(node_item + 1);
+    const KSTOPOLOGY_CONNECTION *links = (const KSTOPOLOGY_CONNECTION *)(link_item + 1);
+    KSPROPERTY prop = { { 0 } };
+    ULONG i, j, from, to, entries = 0, exits = 0, mutes = 0, node_bytes, link_bytes;
+    BOOL saved, mute, ret;
+    LONG level;
+
+    prop.Set = TopologySet;
+    prop.Flags = KSPROPERTY_TYPE_GET;
+    prop.Id = KSPROPERTY_TOPOLOGY_NODES;
+    ret = ks_property(filter, &prop, sizeof(prop), nodes_buffer, sizeof(nodes_buffer), &node_bytes);
+    ok(ret, "%ls: nodes %lu\n", name, GetLastError());
+    if (!ret) return;
+    ret = multiple_item_fits(node_item, node_bytes, sizeof(*types));
+    ok(ret, "%ls: %lu bytes of nodes\n", name, node_bytes);
+    if (!ret) return;
+    prop.Id = KSPROPERTY_TOPOLOGY_CONNECTIONS;
+    ret = ks_property(filter, &prop, sizeof(prop), links_buffer, sizeof(links_buffer), &link_bytes);
+    ok(ret, "%ls: connections %lu\n", name, GetLastError());
+    if (!ret) return;
+    ret = multiple_item_fits(link_item, link_bytes, sizeof(*links));
+    ok(ret, "%ls: %lu bytes of connections\n", name, link_bytes);
+    if (!ret) return;
+    trace("%ls: %lu nodes, %lu connections\n", name, node_item->Count, link_item->Count);
+
+    for (j = 0; j < link_item->Count; j++)
+    {
+        ok(links[j].FromNode == KSFILTER_NODE || links[j].FromNode < node_item->Count, "%ls: connection %lu from node %lu\n", name, j, links[j].FromNode);
+        ok(links[j].ToNode == KSFILTER_NODE || links[j].ToNode < node_item->Count, "%ls: connection %lu to node %lu\n", name, j, links[j].ToNode);
+        entries += links[j].FromNode == KSFILTER_NODE;
+        exits += links[j].ToNode == KSFILTER_NODE;
+    }
+    ok(entries == 1 && exits == 1, "%ls: %lu entries, %lu exits\n", name, entries, exits);
+    for (i = 0; i < node_item->Count; i++)
+    {
+        for (j = from = to = 0; j < link_item->Count; j++)
+        {
+            from += links[j].FromNode == i;
+            to += links[j].ToNode == i;
+        }
+        ok(from == 1 && to == 1, "%ls node %lu: %lu connections from it, %lu to it\n", name, i, from, to);
+        if (IsEqualGUID(&types[i], &VolumeNode))
+        {
+            struct volume_node volume = { filter, i };
+
+            ret = node_level(&volume, KSPROPERTY_TYPE_GET, 0, &level);
+            ok(ret, "%ls node %lu: volume %lu\n", name, i, GetLastError());
+        }
+        if (!IsEqualGUID(&types[i], &MuteNode)) continue;
+        mutes++;
+        for (j = 0; j < 2; j++)
+        {
+            saved = 0x55;
+            ret = node_mute(filter, i, KSPROPERTY_TYPE_GET, j, &saved);
+            ok(ret && (saved == FALSE || saved == TRUE), "%ls node %lu channel %lu: get mute %lu, %d\n", name, i, j, GetLastError(), saved);
+            if (!ret) continue;
+            mute = !saved;
+            ret = node_mute(filter, i, KSPROPERTY_TYPE_SET, j, &mute);
+            ok(ret, "%ls node %lu channel %lu: set mute %d %lu\n", name, i, j, mute, GetLastError());
+            mute = 0x55;
+            ret = node_mute(filter, i, KSPROPERTY_TYPE_GET, j, &mute);
+            ok(ret && mute == !saved, "%ls node %lu channel %lu: mute reads %d, expected %d\n", name, i, j, mute, !saved);
+            ret = node_mute(filter, i, KSPROPERTY_TYPE_SET, j, &saved);
+            ok(ret, "%ls node %lu channel %lu: restore mute %lu\n", name, i, j, GetLastError());
+            mute = 0x55;
+            ret = node_mute(filter, i, KSPROPERTY_TYPE_GET, j, &mute);
+            ok(ret && mute == saved, "%ls node %lu channel %lu: mute reads %d, expected %d\n", name, i, j, mute, saved);
+        }
+        SetLastError(0xdeadbeef);
+        ret = node_mute(filter, i, KSPROPERTY_TYPE_GET, 2, &mute);
+        ok(!ret && GetLastError() == ERROR_INVALID_PARAMETER, "%ls node %lu: channel 2 %d %lu\n", name, i, ret, GetLastError());
+    }
+    ok(mutes == 1, "%ls: %lu mute nodes\n", name, mutes);
+}
+
+static const WCHAR *const analog[] = { L"\\elineouttopo", L"\\eheadphonetopo", L"\\espeakertopo", L"\\elineintopo", L"\\emicintopo" };
+
+START_TEST(topologynodes)
+{
+    SP_DEVICE_INTERFACE_DETAIL_DATA_W *detail;
+    SP_DEVICE_INTERFACE_DATA iface;
+    BYTE buffer[2048];
+    const WCHAR *name;
+    ULONG tested = 0, i, j;
+    HANDLE filter;
+    HDEVINFO set;
+
+    set = SetupDiGetClassDevsW(&TopologyCategory, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    ok(set != INVALID_HANDLE_VALUE, "SetupDiGetClassDevs %lu\n", GetLastError());
+    if (set == INVALID_HANDLE_VALUE) return;
+    detail = (SP_DEVICE_INTERFACE_DETAIL_DATA_W *)buffer;
+    iface.cbSize = sizeof(iface);
+    for (i = 0; SetupDiEnumDeviceInterfaces(set, NULL, &TopologyCategory, i, &iface); i++)
+    {
+        detail->cbSize = sizeof(*detail);
+        if (!SetupDiGetDeviceInterfaceDetailW(set, &iface, detail, sizeof(buffer), NULL, NULL)) continue;
+        name = wcsrchr(detail->DevicePath, '\\');
+        if (_wcsnicmp(detail->DevicePath, L"\\\\?\\hdaudio#", 12) || !name) continue;
+        for (j = 0; j < ARRAY_SIZE(analog) && _wcsicmp(name, analog[j]); j++);
+        if (j == ARRAY_SIZE(analog)) continue;
+        filter = CreateFileW(detail->DevicePath, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+        ok(filter != INVALID_HANDLE_VALUE, "open %ls: %lu\n", detail->DevicePath, GetLastError());
+        if (filter == INVALID_HANDLE_VALUE) continue;
+        test_analog_topology(filter, name + 1);
+        CloseHandle(filter);
+        tested++;
+    }
+    SetupDiDestroyDeviceInfoList(set);
+    if (!tested) skip("No analog HD Audio topology filter\n");
+}
+
+/* The path and the adapter of the first topology filter whose reference string is name, on any adapter when wanted is 0 */
+static BOOL find_analog_filter(const WCHAR *name, DEVINST wanted, WCHAR *path, ULONG length, DEVINST *adapter)
+{
+    BYTE buffer[2048];
+    SP_DEVICE_INTERFACE_DETAIL_DATA_W *detail = (SP_DEVICE_INTERFACE_DETAIL_DATA_W *)buffer;
+    SP_DEVICE_INTERFACE_DATA iface;
+    SP_DEVINFO_DATA info;
+    const WCHAR *reference;
+    BOOL found = FALSE;
+    HDEVINFO set;
+    ULONG i;
+
+    set = SetupDiGetClassDevsW(&TopologyCategory, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    if (set == INVALID_HANDLE_VALUE) return FALSE;
+    iface.cbSize = sizeof(iface);
+    for (i = 0; !found && SetupDiEnumDeviceInterfaces(set, NULL, &TopologyCategory, i, &iface); i++)
+    {
+        detail->cbSize = sizeof(*detail);
+        info.cbSize = sizeof(info);
+        if (!SetupDiGetDeviceInterfaceDetailW(set, &iface, detail, sizeof(buffer), NULL, &info)) continue;
+        reference = wcsrchr(detail->DevicePath, '\\');
+        found = !_wcsnicmp(detail->DevicePath, L"\\\\?\\hdaudio#", 12) && reference && !_wcsicmp(reference, name) &&
+                (!wanted || info.DevInst == wanted);
+        if (found)
+        {
+            lstrcpynW(path, detail->DevicePath, length);
+            *adapter = info.DevInst;
+        }
+    }
+    SetupDiDestroyDeviceInfoList(set);
+    return found;
+}
+
+/* Opens a topology filter and finds its first node of the given type */
+static HANDLE open_filter_node(const WCHAR *path, const GUID *type, ULONG *node)
+{
+    BYTE buffer[1024];
+    KSMULTIPLE_ITEM *item = (KSMULTIPLE_ITEM *)buffer;
+    const GUID *types = (const GUID *)(item + 1);
+    KSPROPERTY prop = { { 0 } };
+    ULONG returned;
+    HANDLE filter;
+    BOOL ret;
+
+    filter = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    ok(filter != INVALID_HANDLE_VALUE, "open %ls: %lu\n", path, GetLastError());
+    if (filter == INVALID_HANDLE_VALUE) return NULL;
+    prop.Set = TopologySet;
+    prop.Id = KSPROPERTY_TOPOLOGY_NODES;
+    prop.Flags = KSPROPERTY_TYPE_GET;
+    ret = ks_property(filter, &prop, sizeof(prop), buffer, sizeof(buffer), &returned);
+    ok(ret, "nodes %lu\n", GetLastError());
+    if (ret)
+    {
+        ret = multiple_item_fits(item, returned, sizeof(*types));
+        ok(ret, "%lu bytes of nodes\n", returned);
+    }
+    for (*node = 0; ret && *node < item->Count && !IsEqualGUID(&types[*node], type); (*node)++);
+    if (ret && *node < item->Count) return filter;
+    CloseHandle(filter);
+    return NULL;
+}
+
+static BOOL filter_mute(const WCHAR *path, ULONG flags, BOOL *mute)
+{
+    HANDLE filter;
+    ULONG node;
+    BOOL ret;
+
+    filter = open_filter_node(path, &MuteNode, &node);
+    ok(filter != NULL, "%ls: no mute node\n", path);
+    if (!filter) return FALSE;
+    ret = node_mute(filter, node, flags, 0, mute);
+    ok(ret, "%ls: mute request %#lx: %lu\n", path, flags, GetLastError());
+    CloseHandle(filter);
+    return ret;
+}
+
+/* The level of the first count channels; done gets the channels that succeeded, 0 without a message when the filter has no volume node */
+static void filter_levels(const WCHAR *path, ULONG flags, LONG *levels, ULONG count, ULONG *done)
+{
+    struct volume_node volume;
+    BOOL ret = TRUE;
+
+    *done = 0;
+    volume.filter = open_filter_node(path, &VolumeNode, &volume.node);
+    if (!volume.filter) return;
+    for (; *done < count; (*done)++)
+    {
+        ret = node_level(&volume, flags, *done, &levels[*done]);
+        ok(ret, "%ls: volume request %#lx channel %lu: %lu\n", path, flags, *done, GetLastError());
+        if (!ret) break;
+    }
+    CloseHandle(volume.filter);
+}
+
+/* The adapter MMDEVAPI_RESTART_ADAPTER names by its instance ID, which the test may stop and start */
+static DEVINST prepared_adapter(void)
+{
+    WCHAR id[MAX_DEVICE_ID_LEN], path[512];
+    DEVINST adapter = 0, owner;
+    CONFIGRET cr;
+    ULONG i;
+
+    if (!GetEnvironmentVariableW(L"MMDEVAPI_RESTART_ADAPTER", id, ARRAY_SIZE(id)))
+    {
+        for (i = 0; i < ARRAY_SIZE(analog); i++)
+            if (find_analog_filter(analog[i], 0, path, ARRAY_SIZE(path), &owner) &&
+                CM_Get_Device_IDW(owner, id, ARRAY_SIZE(id), 0) == CR_SUCCESS)
+                trace("%ls is on %ls\n", analog[i] + 1, id);
+        skip("MMDEVAPI_RESTART_ADAPTER names no HD Audio function that may be restarted\n");
+        return 0;
+    }
+    cr = CM_Locate_DevNodeW(&adapter, id, CM_LOCATE_DEVNODE_NORMAL);
+    ok(cr == CR_SUCCESS, "CM_Locate_DevNodeW %ls: %lu\n", id, cr);
+    return cr == CR_SUCCESS ? adapter : 0;
+}
+
+/* Each analog filter of the prepared adapter keeps its mute state and its levels when the adapter is stopped and started */
+START_TEST(muterestart)
+{
+    WCHAR path[ARRAY_SIZE(analog)][512], name[MAX_PATH] = L"";
+    BOOL saved[ARRAY_SIZE(analog)], found[ARRAY_SIZE(analog)], muted[ARRAY_SIZE(analog)], mute;
+    ULONG leveled[ARRAY_SIZE(analog)], done;
+    LONG saved_levels[ARRAY_SIZE(analog)][2], levels[2], expected[ARRAY_SIZE(analog)][2];
+    PNP_VETO_TYPE veto = PNP_VetoTypeUnknown;
+    BOOL removed = FALSE, any = FALSE;
+    DEVINST adapter, owner;
+    CONFIGRET cr;
+    ULONG i;
+
+    adapter = prepared_adapter();
+    if (!adapter) return;
+    for (i = 0; i < ARRAY_SIZE(analog); i++)
+    {
+        muted[i] = FALSE;
+        leveled[i] = 0;
+        found[i] = find_analog_filter(analog[i], adapter, path[i], ARRAY_SIZE(path[i]), &owner) &&
+                   filter_mute(path[i], KSPROPERTY_TYPE_GET, &saved[i]);
+        if (!found[i]) continue;
+        any = TRUE;
+        mute = !saved[i];
+        muted[i] = filter_mute(path[i], KSPROPERTY_TYPE_SET, &mute);
+        filter_levels(path[i], KSPROPERTY_TYPE_GET, saved_levels[i], 2, &done);
+        if (done != 2) continue;
+        expected[i][0] = (saved_levels[i][0] == -12 * 0x10000) ? -20 * 0x10000 : -12 * 0x10000;
+        expected[i][1] = expected[i][0] - 3 * 0x10000;
+        filter_levels(path[i], KSPROPERTY_TYPE_SET, expected[i], 2, &leveled[i]);
+    }
+    if (!any)
+    {
+        skip("The prepared adapter has no analog HD Audio topology filter\n");
+        return;
+    }
+
+    cr = CM_Query_And_Remove_SubTreeW(adapter, &veto, name, ARRAY_SIZE(name), CM_REMOVE_NO_RESTART);
+    if (cr == CR_ACCESS_DENIED)
+    {
+        skip("Removing a device needs administrator rights\n");
+    }
+    else
+    {
+        ok(cr == CR_SUCCESS, "CM_Query_And_Remove_SubTreeW %lu, veto %d %ls\n", cr, veto, name);
+        removed = cr == CR_SUCCESS;
+    }
+    if (removed)
+    {
+        cr = CM_Setup_DevNode(adapter, CM_SETUP_DEVNODE_READY);
+        ok(cr == CR_SUCCESS, "CM_Setup_DevNode %lu\n", cr);
+    }
+    for (i = 0; i < ARRAY_SIZE(analog); i++)
+    {
+        if (!found[i]) continue;
+        if (removed)
+        {
+            found[i] = find_analog_filter(analog[i], adapter, path[i], ARRAY_SIZE(path[i]), &owner);
+            ok(found[i], "%ls is not back after the restart\n", analog[i] + 1);
+            if (!found[i]) continue;
+            mute = 0x55;
+            if (muted[i] && filter_mute(path[i], KSPROPERTY_TYPE_GET, &mute))
+                ok(mute == !saved[i], "%ls: mute reads %d after the restart, expected %d\n", analog[i] + 1, mute, !saved[i]);
+            levels[0] = levels[1] = 0x55;
+            if (leveled[i] == 2)
+                filter_levels(path[i], KSPROPERTY_TYPE_GET, levels, 2, &done);
+            if (leveled[i] == 2 && done == 2)
+                ok(levels[0] == expected[i][0] && levels[1] == expected[i][1], "%ls: levels read %#lx %#lx after the restart, expected %#lx %#lx\n",
+                   analog[i] + 1, levels[0], levels[1], expected[i][0], expected[i][1]);
+        }
+        if (muted[i])
+            filter_mute(path[i], KSPROPERTY_TYPE_SET, &saved[i]);
+        if (leveled[i])
+            filter_levels(path[i], KSPROPERTY_TYPE_SET, saved_levels[i], leveled[i], &done);
+    }
 }

@@ -201,7 +201,6 @@ ExFatMountVolume(
     VolumeDevice->AlignmentRequirement = StorageDevice->AlignmentRequirement;
     VolumeDevice->SectorSize = (USHORT)Vcb->BytesPerSector;
     VolumeDevice->StackSize = StorageDevice->StackSize + 1;
-    VolumeDevice->Vpb = Vpb;
     StorageDevice->Vpb = Vpb;
 
     Vcb->StreamFileObject = IoCreateStreamFileObject(NULL, StorageDevice);
@@ -558,4 +557,314 @@ ExFatShutdown(
     ExReleaseResourceLite(&ExFatGlobalData->VolumeListResource);
     KeLeaveCriticalRegion();
     return STATUS_SUCCESS;
+}
+
+static VOID
+ExFatPinFcb(
+    PEXFAT_FCB Fcb)
+{
+    LONG ReferenceCount = InterlockedIncrement(&Fcb->ReferenceCount);
+
+    ASSERT(ReferenceCount > 0);
+    if (ReferenceCount == 1)
+    {
+        ASSERT(!Fcb->IsVolume);
+        ASSERT(Fcb->Vcb->CachedFcbCount > 0);
+        Fcb->Vcb->CachedFcbCount--;
+    }
+}
+
+static NTSTATUS
+ExFatFlushFcbForRemoval(
+    PEXFAT_FCB Fcb)
+{
+    PSECTION_OBJECT_POINTERS Section = &Fcb->SectionObjectPointers;
+    IO_STATUS_BLOCK IoStatus;
+    FRESULT Result = FR_OK;
+
+    ASSERT(!Fcb->IsVolume);
+    ASSERT(Fcb->ReferenceCount > 0);
+
+    IoStatus.Status = STATUS_SUCCESS;
+    ExAcquireResourceExclusiveLite(&Fcb->MainResource, TRUE);
+    if (Section->DataSectionObject)
+        CcFlushCache(Section, NULL, 0, &IoStatus);
+    if (NT_SUCCESS(IoStatus.Status))
+    {
+        if (Section->ImageSectionObject)
+            MmFlushImageSection(Section, MmFlushForWrite);
+        if (Section->DataSectionObject)
+            CcPurgeCacheSection(Section, NULL, 0, FALSE);
+        if (Fcb->FatFileOpen)
+        {
+            ExFatAcquireFatFs(Fcb->Vcb);
+            Result = f_sync(&Fcb->FatFile);
+            ExFatReleaseFatFs(Fcb->Vcb);
+        }
+    }
+    ExReleaseResourceLite(&Fcb->MainResource);
+
+    if (!NT_SUCCESS(IoStatus.Status))
+        return IoStatus.Status;
+    return ExFatMapResult(Result);
+}
+
+static NTSTATUS
+ExFatFlushVolumeFiles(
+    PEXFAT_VCB Vcb)
+{
+    PLIST_ENTRY Entry;
+    PEXFAT_FCB Fcb;
+    PEXFAT_FCB Next;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&Vcb->Resource));
+
+    Entry = Vcb->FcbListHead.Flink;
+    Fcb = (Entry != &Vcb->FcbListHead) ? CONTAINING_RECORD(Entry, EXFAT_FCB, ListEntry) : NULL;
+    if (Fcb)
+        ExFatPinFcb(Fcb);
+    while (Fcb)
+    {
+        if (NT_SUCCESS(Status) && !Fcb->IsVolume)
+            Status = ExFatFlushFcbForRemoval(Fcb);
+
+        Entry = Fcb->ListEntry.Flink;
+        Next = (Entry != &Vcb->FcbListHead) ? CONTAINING_RECORD(Entry, EXFAT_FCB, ListEntry) : NULL;
+        if (Next)
+            ExFatPinFcb(Next);
+        ExFatDereferenceFcb(Fcb);
+        Fcb = Next;
+    }
+    return Status;
+}
+
+/* irp-mn-query-remove-device: a volume with open files fails the query; otherwise its data is written out and the volume locked */
+static NTSTATUS
+ExFatPrepareRemoval(
+    PEXFAT_VCB Vcb)
+{
+    PLIST_ENTRY Entry;
+    PEXFAT_FCB Fcb;
+    NTSTATUS Status;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&ExFatGlobalData->VolumeListResource));
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&Vcb->Resource));
+    ASSERT(Vcb->Mounted);
+
+    if (Vcb->Locked || Vcb->OpenHandleCount != 0)
+        return STATUS_ACCESS_DENIED;
+    Vcb->Locked = TRUE;
+    Vcb->LockOwner = NULL;
+
+    Status = ExFatFlushVolumeFiles(Vcb);
+    if (NT_SUCCESS(Status))
+    {
+        ExReleaseResourceLite(&Vcb->Resource);
+        Status = CcWaitForCurrentLazyWriterActivity();
+        ExAcquireResourceExclusiveLite(&Vcb->Resource, TRUE);
+    }
+    ASSERT(Vcb->Mounted);
+    ASSERT(Vcb->Locked);
+    ASSERT(Vcb->LockOwner == NULL);
+    ASSERT(Vcb->OpenHandleCount == 0);
+
+    if (NT_SUCCESS(Status))
+    {
+        ExFatPurgeCachedFcbs(Vcb);
+        for (Entry = Vcb->FcbListHead.Flink; Entry != &Vcb->FcbListHead; Entry = Entry->Flink)
+        {
+            Fcb = CONTAINING_RECORD(Entry, EXFAT_FCB, ListEntry);
+            if (Fcb != Vcb->VolumeFcb || Fcb->ReferenceCount != 1)
+            {
+                Status = STATUS_ACCESS_DENIED;
+                break;
+            }
+        }
+    }
+
+    if (NT_SUCCESS(Status))
+    {
+        ASSERT(Vcb->CachedFcbCount == 0);
+        ExFatAcquireFatFs(Vcb);
+        Status = ExFatFlushSectorCache(Vcb);
+        ExFatReleaseFatFs(Vcb);
+    }
+    if (NT_SUCCESS(Status) && !Vcb->ReadOnly)
+    {
+        Status = ExFatFlushStorageDevice(Vcb);
+        if (Status == STATUS_INVALID_DEVICE_REQUEST)
+            Status = STATUS_SUCCESS;
+    }
+
+    if (!NT_SUCCESS(Status))
+        Vcb->Locked = FALSE;
+    return Status;
+}
+
+/* The volume stays locked: a create that was waiting for it fails instead of reaching a drive number another volume may reuse */
+static BOOLEAN
+ExFatDismountVolume(
+    PEXFAT_VCB Vcb)
+{
+    PFILE_OBJECT StreamFileObject;
+    TCHAR DrivePath[3];
+    BOOLEAN Unreferenced;
+    KIRQL OldIrql;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&ExFatGlobalData->VolumeListResource));
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&Vcb->Resource));
+    ASSERT(Vcb->Mounted);
+    ASSERT(Vcb->Locked);
+    ASSERT(Vcb->LockOwner == NULL);
+    ASSERT(Vcb->OpenHandleCount == 0);
+    ASSERT(Vcb->DriveNumber < FF_VOLUMES);
+    ASSERT(ExFatGlobalData->Volumes[Vcb->DriveNumber] == Vcb);
+    ASSERT(Vcb->StreamFileObject != NULL);
+
+    ExFatBuildDrivePath(Vcb, DrivePath);
+    ExFatAcquireFatFs(Vcb);
+    f_mount(NULL, DrivePath, 0);
+    Vcb->Mounted = FALSE;
+    ExFatReleaseFatFs(Vcb);
+    ExFatGlobalData->Volumes[Vcb->DriveNumber] = NULL;
+    ExFatDropDirIndexes(Vcb);
+
+    StreamFileObject = Vcb->StreamFileObject;
+    Vcb->StreamFileObject = NULL;
+    ObDereferenceObject(StreamFileObject);
+
+    IoAcquireVpbSpinLock(&OldIrql);
+    ASSERT(Vcb->Vpb->Flags & VPB_MOUNTED);
+    ASSERT(Vcb->Vpb->DeviceObject == Vcb->DeviceObject);
+    Unreferenced = (Vcb->Vpb->ReferenceCount == 0);
+    Vcb->Vpb->Flags &= ~VPB_MOUNTED;
+    Vcb->Vpb->DeviceObject = NULL;
+    IoReleaseVpbSpinLock(OldIrql);
+
+    ExFatAcquireFatFs(Vcb);
+    ExFatFreeSectorCache(Vcb);
+    ExFatReleaseFatFs(Vcb);
+    return Unreferenced;
+}
+
+static VOID
+ExFatDeleteVolume(
+    PEXFAT_VCB Vcb)
+{
+    ULONG Index;
+
+    ASSERT(!Vcb->Mounted);
+    ASSERT(!ExIsResourceAcquiredLite(&Vcb->Resource));
+    ASSERT(Vcb->VolumeFcb == NULL);
+    ASSERT(IsListEmpty(&Vcb->FcbListHead));
+    ASSERT(IsListEmpty(&Vcb->NotifyListHead));
+
+    for (Index = 0; Index < EXFAT_NEGATIVE_CACHE_SIZE; Index++)
+    {
+        if (Vcb->NegativeCache[Index].PathName.Buffer)
+            ExFreePoolWithTag(Vcb->NegativeCache[Index].PathName.Buffer, TAG_EXFAT_PATH);
+    }
+    if (Vcb->ZeroBuffer)
+        ExFreePoolWithTag(Vcb->ZeroBuffer, TAG_EXFAT_IO);
+    FsRtlNotifyUninitializeSync(&Vcb->NotifySync);
+    ExDeleteResourceLite(&Vcb->FatFsResource);
+    ExDeleteResourceLite(&Vcb->Resource);
+    ASSERT(Vcb->DeviceObject->Vpb == NULL);
+    IoDeleteDevice(Vcb->DeviceObject);
+}
+
+static NTSTATUS
+NTAPI
+ExFatPnpCompletion(
+    PDEVICE_OBJECT DeviceObject,
+    PIRP Irp,
+    PVOID Context)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Irp);
+
+    KeSetEvent(Context, IO_NO_INCREMENT, FALSE);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static NTSTATUS
+ExFatPnpQueryRemove(
+    PEXFAT_VCB Vcb,
+    PIRP Irp)
+{
+    KEVENT Event;
+    NTSTATUS Status;
+    BOOLEAN Delete = FALSE;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    ExAcquireResourceExclusiveLite(&ExFatGlobalData->VolumeListResource, TRUE);
+    ExAcquireResourceExclusiveLite(&Vcb->Resource, TRUE);
+    if (!Vcb->Mounted)
+    {
+        ExReleaseResourceLite(&Vcb->Resource);
+        ExReleaseResourceLite(&ExFatGlobalData->VolumeListResource);
+        IoSkipCurrentIrpStackLocation(Irp);
+        return IoCallDriver(Vcb->StorageDevice, Irp);
+    }
+
+    Status = ExFatPrepareRemoval(Vcb);
+    if (NT_SUCCESS(Status))
+    {
+        KeInitializeEvent(&Event, NotificationEvent, FALSE);
+        IoCopyCurrentIrpStackLocationToNext(Irp);
+        IoSetCompletionRoutine(Irp, ExFatPnpCompletion, &Event, TRUE, TRUE, TRUE);
+        if (IoCallDriver(Vcb->StorageDevice, Irp) == STATUS_PENDING)
+            KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = Irp->IoStatus.Status;
+
+        if (NT_SUCCESS(Status))
+        {
+            Delete = ExFatDismountVolume(Vcb);
+            /* FIXME: a volume whose VPB a racing create still references keeps its device and VCB until shutdown */
+            if (Delete)
+            {
+                ExFatDereferenceFcb(Vcb->VolumeFcb);
+                Vcb->VolumeFcb = NULL;
+            }
+        }
+        else
+        {
+            Vcb->Locked = FALSE;
+        }
+    }
+    ExReleaseResourceLite(&Vcb->Resource);
+    ExReleaseResourceLite(&ExFatGlobalData->VolumeListResource);
+
+    if (Delete)
+        ExFatDeleteVolume(Vcb);
+
+    Irp->IoStatus.Status = Status;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return Status;
+}
+
+NTSTATUS
+ExFatPnp(
+    PDEVICE_OBJECT DeviceObject,
+    PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PEXFAT_VCB Vcb;
+
+    if (DeviceObject == ExFatGlobalData->DeviceObject)
+    {
+        Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+
+    Vcb = DeviceObject->DeviceExtension;
+    if (Stack->MinorFunction == IRP_MN_QUERY_REMOVE_DEVICE)
+        return ExFatPnpQueryRemove(Vcb, Irp);
+
+    /* FIXME: a surprise-removed volume is not dismounted: its device, caches and drive number stay until shutdown */
+    IoSkipCurrentIrpStackLocation(Irp);
+    return IoCallDriver(Vcb->StorageDevice, Irp);
 }

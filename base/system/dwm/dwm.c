@@ -1239,6 +1239,7 @@ DwmComposeLoop(HANDLE hStopEvent)
         }
 
         DwmSettingsUpdateRemote(&Settings);
+        DwmSettingsUpdateBlurScale(&Settings);
         if (InterlockedExchange(&Settings.Changed, FALSE))
             forceFull = TRUE;
 

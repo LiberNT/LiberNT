@@ -66,11 +66,11 @@ static void CheckChild(LPCWSTR Path, SIZE_T Size, SIZE_T ProcessLimit, SIZE_T Jo
             ok(Record->NumberParameters == 5, "%lu parameters\n", Record->NumberParameters);
             if (Record->NumberParameters == 5)
             {
-                ok(Record->ExceptionInformation[0] == Size, "the size is %Ix, not %Ix\n", Record->ExceptionInformation[0], Size);
+                ok(Record->ExceptionInformation[0] == Size, "the size is %Ix, not %Ix\n", (UINT_PTR)Record->ExceptionInformation[0], (UINT_PTR)Size);
                 ok(Record->ExceptionInformation[1] != 0, "the process uses no private memory\n");
                 ok(Record->ExceptionInformation[3] == JobLimit, "the limit is %Ix, not %Ix\n",
-                   Record->ExceptionInformation[3], JobLimit);
-                ok(Record->ExceptionInformation[4] == 0, "the last parameter is %Ix\n", Record->ExceptionInformation[4]);
+                   (UINT_PTR)Record->ExceptionInformation[3], (UINT_PTR)JobLimit);
+                ok(Record->ExceptionInformation[4] == 0, "the last parameter is %Ix\n", (UINT_PTR)Record->ExceptionInformation[4]);
             }
         }
         ContinueDebugEvent(Event.dwProcessId, Event.dwThreadId, Answer);

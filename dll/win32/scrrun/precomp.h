@@ -24,7 +24,7 @@
 #include <wine/debug.h>
 #include <wine/port.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 #endif

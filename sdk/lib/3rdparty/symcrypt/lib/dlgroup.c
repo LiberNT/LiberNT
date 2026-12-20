@@ -868,7 +868,7 @@ SymCryptDlgroupGenerate(
     UINT32 ndDivTwoQ = 0;
 
     UINT32 nBitsOfP = 0;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     UINT32 nDigitsOfP = 0;
 #endif
     UINT32 nBitsOfQ = 0;
@@ -935,7 +935,7 @@ SymCryptDlgroupGenerate(
 
     // Helper variables
     nBitsOfP = pDlgroup->nBitsOfP;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     nDigitsOfP = pDlgroup->nDigitsOfP;
 #endif
     nBitsOfQ = pDlgroup->nBitsOfQ;
