@@ -60,6 +60,10 @@ struct connection
     WCHAR                    *provider;
     ConnectModeEnum           mode;
     CursorLocationEnum        location;
+#ifdef __LIBERNT__
+    IsolationLevelEnum        isolation;
+    LONG                      attributes;
+#endif
     IUnknown                 *session;
     BOOL                      dso_initialized;
     IDBInitialize            *dso;
@@ -457,6 +461,54 @@ static HRESULT WINAPI connection_put_DefaultDatabase( _Connection *iface, BSTR s
     return E_NOTIMPL;
 }
 
+#ifdef __LIBERNT__
+static HRESULT WINAPI connection_get_IsolationLevel( _Connection *iface, IsolationLevelEnum *level )
+{
+    struct connection *connection = impl_from_Connection( iface );
+
+    if (!level) return E_POINTER;
+    *level = connection->isolation;
+    return S_OK;
+}
+
+static HRESULT WINAPI connection_put_IsolationLevel( _Connection *iface, IsolationLevelEnum level )
+{
+    struct connection *connection = impl_from_Connection( iface );
+
+    switch (level)
+    {
+    case adXactUnspecified:
+    case adXactChaos:
+    case adXactReadUncommitted:
+    case adXactReadCommitted:
+    case adXactRepeatableRead:
+    case adXactSerializable:
+        connection->isolation = level;
+        return S_OK;
+    default:
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    }
+}
+
+static HRESULT WINAPI connection_get_Attributes( _Connection *iface, LONG *attr )
+{
+    struct connection *connection = impl_from_Connection( iface );
+
+    if (!attr) return E_POINTER;
+    *attr = connection->attributes;
+    return S_OK;
+}
+
+static HRESULT WINAPI connection_put_Attributes( _Connection *iface, LONG attr )
+{
+    /* XactAttributeEnum from the Windows SDK msado15_Backcompat.idl. */
+    enum { adXactCommitRetaining = 0x20000, adXactAbortRetaining = 0x40000 };
+    struct connection *connection = impl_from_Connection( iface );
+
+    connection->attributes = attr & (adXactCommitRetaining | adXactAbortRetaining);
+    return S_OK;
+}
+#else
 static HRESULT WINAPI connection_get_IsolationLevel( _Connection *iface, IsolationLevelEnum *level )
 {
     FIXME( "%p, %p\n", iface, level );
@@ -480,6 +532,7 @@ static HRESULT WINAPI connection_put_Attributes( _Connection *iface, LONG attr )
     FIXME( "%p, %ld\n", iface, attr );
     return E_NOTIMPL;
 }
+#endif
 
 static HRESULT WINAPI connection_get_CursorLocation( _Connection *iface, CursorLocationEnum *cursor_loc )
 {
@@ -1070,6 +1123,9 @@ HRESULT Connection_create( void **obj )
     }
     connection->mode = adModeUnknown;
     connection->location = adUseServer;
+#ifdef __LIBERNT__
+    connection->isolation = adXactReadCommitted;
+#endif
     connection->session = NULL;
     connection->dso = NULL;
 
