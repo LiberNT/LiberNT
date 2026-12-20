@@ -171,6 +171,21 @@ static NTSTATUS console_request( HANDLE handle, DWORD code, void *in_buff, DWORD
     }
     return status;
 }
+
+static NTSTATUS not_console_status( HANDLE handle, DWORD code )
+{
+    FILE_FS_DEVICE_INFORMATION info;
+    IO_STATUS_BLOCK io;
+
+    if (!NT_SUCCESS( NtQueryVolumeInformationFile( handle, &io, &info, sizeof(info), FileFsDeviceInformation ) ))
+        return STATUS_INVALID_HANDLE;
+    if (info.DeviceType == FILE_DEVICE_CONSOLE)
+        return STATUS_SUCCESS;
+    if (code == IOCTL_CONDRV_WRITE_CONSOLE &&
+        (info.DeviceType == FILE_DEVICE_NULL || info.DeviceType == FILE_DEVICE_NAMED_PIPE))
+        return STATUS_INVALID_DEVICE_REQUEST;
+    return STATUS_INVALID_HANDLE;
+}
 #endif
 
 static BOOL console_ioctl( HANDLE handle, DWORD code, void *in_buff, DWORD in_count,
@@ -211,6 +226,12 @@ static BOOL console_ioctl( HANDLE handle, DWORD code, void *in_buff, DWORD in_co
         status = STATUS_INVALID_HANDLE;
         break;
     }
+#ifdef __LIBERNT__
+    {
+        NTSTATUS device_status = not_console_status( handle, code );
+        if (device_status != STATUS_SUCCESS) status = device_status;
+    }
+#endif
     if (read) *read = 0;
     return set_ntstatus( status );
 }
