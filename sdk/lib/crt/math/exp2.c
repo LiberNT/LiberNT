@@ -116,7 +116,10 @@ exp2(
        WoW64 (x299/x300) the flags are denormal+underflow+inexact at
        +-3.21e-308; subnormal inputs raise denormal through the pow
        evaluation itself. */
-    if (x != 0.0 && x < 3.2101030212800104e-308 && x > -3.2101030212800104e-308)
+    /* NaN must never reach the comparisons: on the x87 they raise the
+       invalid status bit for quiet NaNs, while Windows leaves it clear
+       for exp2(qnan). _finite is bit inspection and short-circuits them. */
+    if (_finite(x) && x != 0.0 && x < 3.2101030212800104e-308 && x > -3.2101030212800104e-308)
         raise_fp_flags(FE_UNDERFLOW | FE_DENORMAL);
 #endif
     return pow(TWO, x);
