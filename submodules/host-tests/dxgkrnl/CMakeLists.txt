@@ -26,6 +26,7 @@ host_c_test(NAME dxgkrnl.detached_ownership SOURCE t_detached_ownership.c COMPON
 host_c_test(NAME dxgkrnl.desktop_settings SOURCE t_desktop_settings.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.color_capabilities SOURCE t_color_capabilities.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.win32k_callouts SOURCE t_win32k_callouts.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.gdi_requests SOURCE t_gdi_requests.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.segment_space SOURCE t_segment_space.c COMPONENT dxgmms2
             INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl
             SOURCES rtl_tree.c)

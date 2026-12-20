@@ -6086,6 +6086,63 @@ DxgkpRedirectionSurfaceControl(
  *
  * Handles IOCTL_VIDEO_* requests from cdd and win32k.
  * ====================================================================== */
+/* The window manager's graphics requests: internal, kernel mode, METHOD_NEITHER, one structure in and out */
+static
+BOOLEAN
+DxgkpDisplayResolveRequest(
+    _In_ PIRP Irp,
+    _Out_ PULONG IoControlCode,
+    _Outptr_result_maybenull_ PVOID *Buffer)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    ULONG Code = Stack->Parameters.DeviceIoControl.IoControlCode;
+
+    *IoControlCode = Code;
+    *Buffer = Irp->AssociatedIrp.SystemBuffer;
+    if (Code == IOCTL_DXGK_GDI_INIT_WIN32K_CALLBACKS)
+        *IoControlCode = IOCTL_VIDEO_INIT_WIN32K_CALLBACKS;
+    else if (Code == IOCTL_DXGK_GDI_USE_DEVICE_IN_SESSION)
+        *IoControlCode = IOCTL_VIDEO_USE_DEVICE_IN_SESSION;
+    else if (Code != IOCTL_DXGK_GDI_QUERY_ADAPTER)
+        return TRUE;
+
+    *Buffer = NULL;
+    if (Stack->MajorFunction != IRP_MJ_INTERNAL_DEVICE_CONTROL || Irp->RequestorMode != KernelMode)
+        return FALSE;
+    if (Stack->Parameters.DeviceIoControl.InputBufferLength != 0 &&
+        Stack->Parameters.DeviceIoControl.Type3InputBuffer != Irp->UserBuffer)
+    {
+        return FALSE;
+    }
+    *Buffer = Irp->UserBuffer;
+    return TRUE;
+}
+
+/* FIXME: Kind takes the value 2 measured for a display-only adapter and Adapter this graphics kernel's adapter object; what the engine does with either is unmeasured */
+static
+NTSTATUS
+DxgkpGdiQueryAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Out_writes_bytes_opt_(OutputLength) PVOID Buffer,
+    _In_ ULONG OutputLength,
+    _Out_ PULONG_PTR BytesReturned)
+{
+    PDXGKP_GDI_ADAPTER_ANSWER Answer = (PDXGKP_GDI_ADAPTER_ANSWER)Buffer;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+
+    *BytesReturned = 0;
+    if (Answer == NULL || OutputLength < sizeof(*Answer))
+        return STATUS_BUFFER_TOO_SMALL;
+    RtlZeroMemory(Answer, sizeof(*Answer));
+    Answer->Kind = 2;
+    Answer->Adapter = Adapter;
+    Answer->AdapterLuid = Adapter->AdapterLuid;
+    *BytesReturned = sizeof(*Answer);
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS
 NTAPI
 DxgkpDisplayDispatch(
@@ -6096,6 +6153,8 @@ DxgkpDisplayDispatch(
     NTSTATUS           Status = STATUS_NOT_SUPPORTED;
     ULONG              BytesReturned = 0;
     PDXGKRNL_ADAPTER   Adapter;
+    ULONG              IoControlCode;
+    PVOID              RequestBuffer;
 
     if (!ExAcquireRundownProtection(&Bridge->Rundown))
     {
@@ -6106,8 +6165,28 @@ DxgkpDisplayDispatch(
     }
     Adapter = Bridge->Adapter;
 
-    switch (Stack->Parameters.DeviceIoControl.IoControlCode)
+    if (!DxgkpDisplayResolveRequest(Irp, &IoControlCode, &RequestBuffer))
     {
+        ExReleaseRundownProtection(&Bridge->Rundown);
+        Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+
+    switch (IoControlCode)
+    {
+        case IOCTL_DXGK_GDI_QUERY_ADAPTER:
+        {
+            ULONG_PTR Returned = 0;
+
+            Status = Adapter != NULL ?
+                     DxgkpGdiQueryAdapter(Adapter, RequestBuffer, Stack->Parameters.DeviceIoControl.OutputBufferLength, &Returned) :
+                     STATUS_DEVICE_REMOVED;
+            BytesReturned = (ULONG)Returned;
+            break;
+        }
+
         case IOCTL_VIDEO_INIT_WIN32K_CALLBACKS:
         {
             /*
@@ -6115,8 +6194,7 @@ DxgkpDisplayDispatch(
              * and retrieve the physical device object.  We fill in the PDO
              * from the adapter so win32k can use it for PnP queries.
              */
-            PVIDEO_WIN32K_CALLBACKS Callbacks =
-                (PVIDEO_WIN32K_CALLBACKS)Irp->AssociatedIrp.SystemBuffer;
+            PVIDEO_WIN32K_CALLBACKS Callbacks = (PVIDEO_WIN32K_CALLBACKS)RequestBuffer;
 
             DXGKRNL_TRACE("DxgkpDisplayDispatch: IOCTL_VIDEO_INIT_WIN32K_CALLBACKS\n");
 
@@ -6147,8 +6225,7 @@ DxgkpDisplayDispatch(
 
         case IOCTL_VIDEO_USE_DEVICE_IN_SESSION:
         {
-            PVIDEO_DEVICE_SESSION_STATUS SessionStatus =
-                (PVIDEO_DEVICE_SESSION_STATUS)Irp->AssociatedIrp.SystemBuffer;
+            PVIDEO_DEVICE_SESSION_STATUS SessionStatus = (PVIDEO_DEVICE_SESSION_STATUS)RequestBuffer;
 
             if (Irp->RequestorMode != KernelMode)
             {
@@ -7339,6 +7416,9 @@ DxgkpSourceDisplayControl(
     Live = DxgkVidPnGetSourcePrimarySize(Adapter, Display->VidPnSourceId, &Width, &Height);
     switch (IoControlCode)
     {
+        case IOCTL_DXGK_GDI_QUERY_ADAPTER:
+            return DxgkpGdiQueryAdapter(Adapter, Buffer, OutputLength, BytesReturned);
+
         case IOCTL_VIDEO_INIT_WIN32K_CALLBACKS:
         {
             PVIDEO_WIN32K_CALLBACKS Callbacks = (PVIDEO_WIN32K_CALLBACKS)Buffer;
@@ -7538,9 +7618,18 @@ DxgkpSourceDisplayDispatch(
     ULONG_PTR BytesReturned = 0;
     PDXGKRNL_ADAPTER SurfaceAdapter = NULL;
     BOOLEAN Protected;
+    ULONG IoControlCode;
+    PVOID RequestBuffer;
     NTSTATUS Status;
 
     PAGED_CODE();
+    if (!DxgkpDisplayResolveRequest(Irp, &IoControlCode, &RequestBuffer))
+    {
+        Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
     (VOID)KeWaitForSingleObject(&Display->Mutex, Executive, KernelMode, FALSE, NULL);
     if (Display->Adapter == NULL &&
         Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_VIDEO_UNMAP_VIDEO_MEMORY)
@@ -7570,9 +7659,9 @@ DxgkpSourceDisplayDispatch(
     else
     {
         Status = DxgkpSourceDisplayControl(Display,
-                                           Stack->Parameters.DeviceIoControl.IoControlCode,
+                                           IoControlCode,
                                            Irp->RequestorMode,
-                                           Irp->AssociatedIrp.SystemBuffer,
+                                           RequestBuffer,
                                            Stack->Parameters.DeviceIoControl.InputBufferLength,
                                            Stack->Parameters.DeviceIoControl.OutputBufferLength,
                                            &BytesReturned);
