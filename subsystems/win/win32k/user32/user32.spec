@@ -857,7 +857,7 @@
 2538 stub LayoutCompleted
 2539 stub HidePointerContactVisualization
 2540 stub SetCancelRotationDelayHintWindow
-2541 stub GetQueueStatusReadonly
+2541 stdcall GetQueueStatusReadonly(long) NtUserGetQueueStatusReadonly
 2542 stub SetCoveredWindowStates
 2544 stub EnableTouchPad
 2545 stub GetPhysicalDeviceRect
@@ -1018,14 +1018,14 @@
 @ stdcall LoadKeyboardLayoutEx(long wstr long)
 @ stdcall LoadLocalFonts()
 @ stub LoadRemoteFonts
-@ stub LockWindowStation
+@ stdcall LockWindowStation(ptr) NtUserLockWindowStation
 @ stub MBToWCSEx
 @ stub MenuWindowProcA
 @ stub MenuWindowProcW
 @ stub PlaySoundEvent
 @ stdcall PrivateExtractIconExA(str long ptr ptr long)
 @ stdcall PrivateExtractIconExW(wstr long ptr ptr long)
-@ stub QuerySendMessage
+@ stdcall QuerySendMessage(ptr) NtUserQuerySendMessage
 @ stdcall RegisterLogonProcess(long long)
 @ stub RegisterNetworkCapabilities
 @ stdcall RegisterServicesProcess(long)
@@ -1049,7 +1049,7 @@
 @ stdcall SetWindowCompositionAttribute(ptr ptr)
 @ stdcall SetWindowStationUser(ptr ptr ptr long) NtUserSetWindowStationUser
 @ stub ShowStartGlass
-@ stub UnlockWindowStation
+@ stdcall UnlockWindowStation(ptr) NtUserUnlockWindowStation
 @ stdcall UnregisterUserApiHook()
 @ stdcall UpdatePerUserSystemParameters(long long)
 @ stdcall User32InitializeImmEntryTable(ptr)

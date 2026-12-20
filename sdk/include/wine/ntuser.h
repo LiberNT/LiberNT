@@ -1202,6 +1202,14 @@ W32KAPI BOOL     WINAPI NtUserSetWindowState( HWND hwnd, UINT state );
 W32KAPI BOOL     WINAPI NtUserClearWindowState( HWND hwnd, UINT state );
 W32KAPI BOOL     WINAPI NtUserGetWindowMinimizeRect( HWND hwnd, RECT * rect );
 W32KAPI BOOL     WINAPI NtUserCanCurrentThreadChangeForeground( void );
+W32KAPI DWORD    WINAPI NtUserGetQueueStatusReadonly( UINT flags );
+W32KAPI BOOL     WINAPI NtUserQuerySendMessage( MSG * msg );
+W32KAPI HDESK    WINAPI NtUserOpenThreadDesktop( DWORD tid, DWORD flags, BOOL inherit, ACCESS_MASK access );
+W32KAPI BOOL     WINAPI NtUserThreadMessageQueueAttached( DWORD tid );
+W32KAPI BOOL     WINAPI NtUserCheckProcessSession( DWORD pid );
+W32KAPI BOOL     WINAPI NtUserLockWindowStation( HWINSTA handle );
+W32KAPI BOOL     WINAPI NtUserUnlockWindowStation( HWINSTA handle );
+W32KAPI BOOL     WINAPI NtUserTestForInteractiveUser( LUID * luid );
 
 /* NtUserCallNoParam codes, not compatible with Windows */
 enum

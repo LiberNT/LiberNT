@@ -6425,3 +6425,66 @@ NTSTATUS WINAPI wow64_NtUserCanCurrentThreadChangeForeground( UINT *args )
 {
     return NtUserCanCurrentThreadChangeForeground();
 }
+
+NTSTATUS WINAPI wow64_NtUserGetQueueStatusReadonly( UINT *args )
+{
+    UINT flags = get_ulong( &args );
+
+    return NtUserGetQueueStatusReadonly( flags );
+}
+
+NTSTATUS WINAPI wow64_NtUserQuerySendMessage( UINT *args )
+{
+    MSG32 *msg32 = get_ptr( &args );
+    MSG msg;
+    BOOL ret;
+
+    ret = NtUserQuerySendMessage( msg32 ? &msg : NULL );
+    if (ret && msg32) msg_64to32( &msg, msg32 );
+    return ret;
+}
+
+NTSTATUS WINAPI wow64_NtUserOpenThreadDesktop( UINT *args )
+{
+    DWORD tid = get_ulong( &args );
+    DWORD flags = get_ulong( &args );
+    BOOL inherit = get_ulong( &args );
+    ACCESS_MASK access = get_ulong( &args );
+
+    return HandleToUlong( NtUserOpenThreadDesktop( tid, flags, inherit, access ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserThreadMessageQueueAttached( UINT *args )
+{
+    DWORD tid = get_ulong( &args );
+
+    return NtUserThreadMessageQueueAttached( tid );
+}
+
+NTSTATUS WINAPI wow64_NtUserCheckProcessSession( UINT *args )
+{
+    DWORD pid = get_ulong( &args );
+
+    return NtUserCheckProcessSession( pid );
+}
+
+NTSTATUS WINAPI wow64_NtUserLockWindowStation( UINT *args )
+{
+    HWINSTA handle = get_handle( &args );
+
+    return NtUserLockWindowStation( handle );
+}
+
+NTSTATUS WINAPI wow64_NtUserUnlockWindowStation( UINT *args )
+{
+    HWINSTA handle = get_handle( &args );
+
+    return NtUserUnlockWindowStation( handle );
+}
+
+NTSTATUS WINAPI wow64_NtUserTestForInteractiveUser( UINT *args )
+{
+    LUID * luid = get_ptr( &args );
+
+    return NtUserTestForInteractiveUser( luid );
+}

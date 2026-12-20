@@ -1110,7 +1110,9 @@ NtUserSwitchDesktop(
     }
 
     W32kEnterUserExclusive();
-    if (Desktop->WindowStation == NULL || !(Desktop->WindowStation->Flags & W32K_WINSTA_INTERACTIVE))
+    if (Desktop->WindowStation == NULL || !(Desktop->WindowStation->Flags & W32K_WINSTA_INTERACTIVE) ||
+        ((Desktop->WindowStation->Flags & W32K_WINSTA_LOCKED) &&
+         Desktop->WindowStation->LockProcessId != PsGetCurrentProcessId()))
     {
         W32kLeaveUser();
         ObDereferenceObject(Desktop);
@@ -1712,4 +1714,99 @@ NtUserSetObjectInformation(
         return FALSE;
     }
     return TRUE;
+}
+
+/* FIXME: the argument shapes, the locker's rights and the last errors stand in until measured */
+static
+BOOL
+W32kLockWindowStation(
+    _In_ HWINSTA Handle,
+    _In_ BOOLEAN Lock)
+{
+    PW32K_WINSTA WindowStation;
+    NTSTATUS Status;
+    BOOL Done = TRUE;
+
+    PAGED_CODE();
+
+    Status = ObReferenceObjectByHandle(Handle, WINSTA_ACCESSGLOBALATOMS | WINSTA_EXITWINDOWS, ExWindowStationObjectType,
+                                       ExGetPreviousMode(), (PVOID *)&WindowStation, NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    if (!(WindowStation->Flags & W32K_WINSTA_INTERACTIVE))
+    {
+        W32kSetLastError(ERROR_INVALID_FUNCTION);
+        Done = FALSE;
+    }
+    else if (Lock)
+    {
+        WindowStation->Flags |= W32K_WINSTA_LOCKED;
+        WindowStation->LockProcessId = PsGetCurrentProcessId();
+    }
+    else if (!(WindowStation->Flags & W32K_WINSTA_LOCKED) || WindowStation->LockProcessId == PsGetCurrentProcessId())
+    {
+        WindowStation->Flags &= ~W32K_WINSTA_LOCKED;
+        WindowStation->LockProcessId = NULL;
+    }
+    else
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        Done = FALSE;
+    }
+    W32kLeaveUser();
+    ObDereferenceObject(WindowStation);
+    return Done;
+}
+
+BOOL
+NTAPI
+NtUserLockWindowStation(
+    _In_ HWINSTA Handle)
+{
+    return W32kLockWindowStation(Handle, TRUE);
+}
+
+BOOL
+NTAPI
+NtUserUnlockWindowStation(
+    _In_ HWINSTA Handle)
+{
+    return W32kLockWindowStation(Handle, FALSE);
+}
+
+/* FIXME: the argument shape stands in until measured */
+BOOL
+NTAPI
+NtUserTestForInteractiveUser(
+    _In_ PLUID UserLuid)
+{
+    PW32K_WINSTA WindowStation = NULL;
+    PW32K_DESKTOP Desktop;
+    LUID Luid;
+    BOOL Interactive = FALSE;
+
+    PAGED_CODE();
+
+    _SEH2_TRY
+    {
+        ProbeForRead(UserLuid, sizeof(*UserLuid), sizeof(ULONG));
+        Luid = *UserLuid;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    W32kEnterUserShared();
+    Desktop = W32kSession.InputDesktop;
+    if (Desktop != NULL)
+        WindowStation = Desktop->WindowStation;
+    if (WindowStation != NULL)
+        Interactive = RtlEqualLuid(&WindowStation->UserLuid, &Luid);
+    W32kLeaveUser();
+    return Interactive;
 }

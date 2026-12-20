@@ -31,6 +31,7 @@ add_library(win32kfull MODULE
     restrict.c
     winaction.c
     wndquery.c
+    thrdquery.c
     focus.c
     attach.c
     hook.c

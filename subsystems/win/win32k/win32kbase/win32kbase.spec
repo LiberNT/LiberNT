@@ -409,3 +409,6 @@
 @ stdcall W32kGetVirtualScreenLocked(ptr)
 @ stdcall NtGdiGetEntry(long ptr)
 @ stdcall NtGdiGetDhpdev(ptr)
+@ stdcall NtUserLockWindowStation(ptr)
+@ stdcall NtUserUnlockWindowStation(ptr)
+@ stdcall NtUserTestForInteractiveUser(ptr)

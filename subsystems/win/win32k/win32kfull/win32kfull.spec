@@ -540,3 +540,8 @@
 @ stdcall NtUserClearWindowState(ptr long)
 @ stdcall NtUserGetWindowMinimizeRect(ptr ptr)
 @ stdcall NtUserCanCurrentThreadChangeForeground()
+@ stdcall NtUserGetQueueStatusReadonly(long)
+@ stdcall NtUserQuerySendMessage(ptr)
+@ stdcall NtUserOpenThreadDesktop(long long long long)
+@ stdcall NtUserThreadMessageQueueAttached(long)
+@ stdcall NtUserCheckProcessSession(long)

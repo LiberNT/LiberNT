@@ -3145,3 +3145,79 @@ NtUserGetUnpredictedMessagePos(VOID)
     W32kLeaveUser();
     return Position;
 }
+
+/* FIXME: the argument shape stands in until measured */
+DWORD
+APIENTRY
+NtUserGetQueueStatusReadonly(
+    _In_ UINT Flags)
+{
+    PW32K_THREAD W32Thread;
+    PW32K_QUEUE Queue;
+    DWORD Result;
+
+    PAGED_CODE();
+
+    if (Flags & ~(QS_ALLINPUT | QS_ALLPOSTMESSAGE | W32K_QS_SMRESULT))
+    {
+        W32kSetLastError(ERROR_INVALID_FLAGS);
+        return 0;
+    }
+    W32Thread = W32kGetCurrentThread();
+    if (W32Thread == NULL)
+        return 0;
+    W32kEnterUserExclusive();
+    if (!NT_SUCCESS(W32kEnsureThreadState(W32Thread)))
+    {
+        W32kLeaveUser();
+        return 0;
+    }
+    Queue = W32kThreadQueue(W32Thread);
+    W32kRefreshQueueBits(Queue);
+    Result = MAKELONG(Queue->ChangedBits & Flags, Queue->WakeBits & Flags);
+    W32kLeaveUser();
+    return Result;
+}
+
+/* FIXME: the argument shape stands in until measured */
+BOOL
+APIENTRY
+NtUserQuerySendMessage(
+    _Out_opt_ PMSG UserMessage)
+{
+    PW32K_SENT_MESSAGE Sent;
+    PW32K_QUEUE Queue;
+    MSG Message;
+    BOOL Found = FALSE;
+
+    PAGED_CODE();
+
+    RtlZeroMemory(&Message, sizeof(Message));
+    W32kEnterUserShared();
+    Queue = W32kCurrentQueue();
+    if (Queue != NULL && !IsListEmpty(&Queue->Receiving))
+    {
+        Sent = CONTAINING_RECORD(Queue->Receiving.Flink, W32K_SENT_MESSAGE, Link);
+        Message.hwnd = Sent->Window;
+        Message.message = Sent->Message;
+        Message.wParam = Sent->WParam;
+        Message.lParam = Sent->LParam;
+        Found = TRUE;
+    }
+    W32kLeaveUser();
+    if (!Found || UserMessage == NULL)
+        return Found;
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserMessage, sizeof(*UserMessage), sizeof(ULONG_PTR));
+        *UserMessage = Message;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Found = FALSE;
+    }
+    _SEH2_END;
+    if (!Found)
+        W32kSetLastError(ERROR_NOACCESS);
+    return Found;
+}
