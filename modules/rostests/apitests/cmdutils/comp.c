@@ -886,6 +886,20 @@ TestHelp(VOID)
     }
 }
 
+static VOID
+TestClosedOutput(VOID)
+{
+    static const CLOSED_OUTPUT_TEST Tests[] =
+    {
+        { L"same1.txt same2.txt /M", 0, "" },
+        { L"one.txt same1.txt /M", 1, "" },
+        { L"missing.txt same1.txt /M", 2, "" },
+        { L"/?", 2, "" },
+    };
+
+    CheckClosedOutput(L"comp", Tests, ARRAYSIZE(Tests));
+}
+
 START_TEST(comp)
 {
     WCHAR Current[MAX_PATH] = L"";
@@ -903,7 +917,10 @@ START_TEST(comp)
     {
         TestRepeatedSwitches();
         if (TestLineTotalsAndNames() && TestPromptOptions() && TestCodePages())
+        {
             TestHelp();
+            TestClosedOutput();
+        }
     }
     LeaveTestFolder();
     DeleteTestFolder(Folder);

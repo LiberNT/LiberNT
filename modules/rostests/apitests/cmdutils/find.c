@@ -553,6 +553,20 @@ TestHelp(VOID)
     }
 }
 
+static VOID
+TestClosedOutput(VOID)
+{
+    static const CLOSED_OUTPUT_TEST Tests[] =
+    {
+        { L"\"alpha\" a.txt", 0, "" },
+        { L"/C \"alpha\" a.txt", 0, "" },
+        { L"\"alpha\" missing.txt", 1, "File not found - MISSING.TXT\r\n" },
+        { L"/?", 0, "" },
+    };
+
+    CheckClosedOutput(L"find", Tests, ARRAYSIZE(Tests));
+}
+
 START_TEST(find)
 {
     WCHAR Current[MAX_PATH] = L"";
@@ -575,6 +589,7 @@ START_TEST(find)
         TestUnicodeInput();
         TestCodePages();
         TestHelp();
+        TestClosedOutput();
         MarkOffline(L"off.txt", FALSE);
     }
     LeaveTestFolder();
