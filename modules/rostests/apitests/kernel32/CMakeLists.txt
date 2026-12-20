@@ -77,6 +77,7 @@ list(APPEND SOURCE
     ConsoleInsertMode.c
     ConsoleProcessInheritance.c
     ConsoleReadSharedInput.c
+    ConsoleReadRemainder.c
     ConsoleScrollFill.c
     ConsoleVirtualTerminal.c
     CopyContext.c
