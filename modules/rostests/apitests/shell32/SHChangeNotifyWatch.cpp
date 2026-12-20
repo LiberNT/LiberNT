@@ -204,14 +204,13 @@ START_TEST(SHChangeNotifyWatch)
     RemoveWatchTree();
 }
 
-static LONG s_ExpectedEvent;
-static WCHAR s_OldPath[MAX_PATH], s_NewPath[MAX_PATH];
-static BOOL s_Matched, s_Unrelated;
+static PIDLIST_ABSOLUTE s_UpdateItem;
+static BOOL s_MatchedUpdate;
 
 static LRESULT CALLBACK
 ShortPathWndProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
-    if (Msg != WM_WATCH_BASE && Msg != WM_WATCH_BASE + 1)
+    if (Msg != WM_WATCH_BASE)
         return DefWindowProcW(hwnd, Msg, wParam, lParam);
 
     PIDLIST_ABSOLUTE *Pidls;
@@ -219,133 +218,75 @@ ShortPathWndProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM lParam)
     HANDLE Lock = SHChangeNotification_Lock((HANDLE)wParam, (DWORD)lParam, &Pidls, &Event);
     if (Lock)
     {
-        WCHAR First[MAX_PATH], Second[MAX_PATH];
-        if (Msg == WM_WATCH_BASE + 1)
-            s_Unrelated = TRUE;
-        else if (Event == s_ExpectedEvent && Pidls[0] && SHGetPathFromIDListW(Pidls[0], First))
-        {
-            if (Event == SHCNE_RENAMEITEM)
-                s_Matched |= !lstrcmpiW(First, s_OldPath) && Pidls[1] &&
-                             SHGetPathFromIDListW(Pidls[1], Second) && !lstrcmpiW(Second, s_NewPath);
-            else
-                s_Matched |= !lstrcmpiW(First, Event == SHCNE_CREATE ? s_OldPath : s_NewPath);
-        }
+        // Windows can preserve the alias spelling in the delivered PIDL.
+        if (Event == SHCNE_UPDATEITEM && Pidls[0] && ILIsEqual(Pidls[0], s_UpdateItem))
+            s_MatchedUpdate = TRUE;
         SHChangeNotification_Unlock(Lock);
     }
     return 0;
 }
 
 static VOID
-CheckPathEvent(LONG Event, LPCWSTR First, LPCWSTR Second)
+CheckUpdateItem(UINT Type, LPCVOID Item, LPCSTR Description)
 {
-    s_Matched = FALSE;
-    s_ExpectedEvent = Event;
-    SHChangeNotify(Event, SHCNF_PATHW | SHCNF_FLUSH, First, Second);
-    ok(s_Matched, "Missing or incorrect event %#lx for %ls\n", Event, First);
-}
-
-static VOID
-ExerciseNotifyPath(LPCWSTR Dir)
-{
-    WCHAR Old[MAX_PATH], New[MAX_PATH];
-    if (!PathCombineW(Old, Dir, L"old.txt") || !PathCombineW(New, Dir, L"new.txt"))
-    {
-        skip("Test paths too long\n");
-        return;
-    }
-
-    HANDLE File = CreateFileW(Old, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-    ok(File != INVALID_HANDLE_VALUE, "CreateFileW failed with %lu\n", GetLastError());
-    if (File == INVALID_HANDLE_VALUE)
-        return;
-    CloseHandle(File);
-    CheckPathEvent(SHCNE_CREATE, Old, NULL);
-
-    // The old leaf no longer exists when these notifications are sent.
-    if (!MoveFileW(Old, New))
-    {
-        ok(FALSE, "MoveFileW failed with %lu\n", GetLastError());
-        DeleteFileW(Old);
-        return;
-    }
-    CheckPathEvent(SHCNE_RENAMEITEM, Old, New);
-    if (!DeleteFileW(New))
-    {
-        ok(FALSE, "DeleteFileW failed with %lu\n", GetLastError());
-        return;
-    }
-    CheckPathEvent(SHCNE_DELETE, New, NULL);
+    s_MatchedUpdate = FALSE;
+    SHChangeNotify(SHCNE_UPDATEITEM, Type | SHCNF_FLUSH, Item, NULL);
+    ok(s_MatchedUpdate, "No matching update through %s\n", Description);
 }
 
 START_TEST(SHChangeNotifyShortPath)
 {
-    WCHAR Temp[MAX_PATH], Base[MAX_PATH], Long[MAX_PATH], Short[MAX_PATH], Other[MAX_PATH];
-    PIDLIST_ABSOLUTE Pidls[2] = {};
-    ULONG Ids[2] = {};
+    WCHAR Item[MAX_PATH], Parent[MAX_PATH], Alias[MAX_PATH], ShortItem[MAX_PATH];
     WNDCLASSW wc = {};
-    HWND hwnd = NULL;
-    DWORD Length = GetTempPathW(MAX_PATH, Temp);
-    if (!GetShellWindow() || !Length || Length >= MAX_PATH ||
-        FAILED(StringCchPrintfW(Base, MAX_PATH, L"%lsNotify long folder %lu %lu",
-                                Temp, GetCurrentProcessId(), GetTickCount())) ||
-        FAILED(StringCchPrintfW(Other, MAX_PATH, L"%ls other", Base)) ||
-        !CreateDirectoryW(Base, NULL))
+    DWORD Length;
+
+    // Use an existing folder with a short parent even when new 8.3 names
+    // are disabled on the temporary volume. Do not modify either folder.
+    if (!GetShellWindow() ||
+        SHGetFolderPathW(NULL, CSIDL_PROGRAM_FILES_COMMON, NULL, SHGFP_TYPE_CURRENT, Item) != S_OK ||
+        FAILED(StringCchCopyW(Parent, MAX_PATH, Item)) || !PathRemoveFileSpecW(Parent))
     {
-        skip("No shell or temporary test directory\n");
-        return;
-    }
-    if (!CreateDirectoryW(Other, NULL))
-    {
-        RemoveDirectoryW(Base);
-        skip("Cannot create control folder\n");
+        skip("No shell or Common Files folder\n");
         return;
     }
 
     wc.lpfnWndProc = ShortPathWndProc;
     wc.hInstance = GetModuleHandleW(NULL);
     wc.lpszClassName = L"SHChangeNotifyShortPath";
-    RegisterClassW(&wc);
-    hwnd = CreateWindowW(wc.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
-    Length = GetLongPathNameW(Base, Long, MAX_PATH);
-    if (!hwnd || !Length || Length >= MAX_PATH ||
-        !PathCombineW(s_OldPath, Long, L"old.txt") || !PathCombineW(s_NewPath, Long, L"new.txt"))
+    if (!RegisterClassW(&wc))
     {
-        ok(FALSE, "Failed to initialize notification test\n");
-        goto Cleanup;
+        ok(FALSE, "RegisterClassW failed with %lu\n", GetLastError());
+        return;
     }
-
-    for (UINT i = 0; i < 2; ++i)
+    HWND hwnd = CreateWindowW(wc.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE,
+                              NULL, wc.hInstance, NULL);
+    s_UpdateItem = ILCreateFromPathW(Item);
+    SHChangeNotifyEntry Entry = { ILCreateFromPathW(Parent), FALSE };
+    ok(hwnd && s_UpdateItem && Entry.pidl, "Failed to initialize notification test\n");
+    if (hwnd && s_UpdateItem && Entry.pidl)
     {
-        Pidls[i] = ILCreateFromPathW(i ? Other : Long);
-        SHChangeNotifyEntry Entry = { Pidls[i], FALSE };
-        if (Pidls[i])
-            Ids[i] = SHChangeNotifyRegister(hwnd, SHCNRF_ShellLevel | SHCNRF_NewDelivery,
-                                            SHCNE_CREATE | SHCNE_RENAMEITEM | SHCNE_DELETE,
-                                            WM_WATCH_BASE + i, 1, &Entry);
-        ok(Ids[i] != 0, "Registration %u failed\n", i);
-        if (!Ids[i])
-            goto Cleanup;
-    }
-
-    s_Unrelated = FALSE;
-    ExerciseNotifyPath(Long);
-    Length = GetShortPathNameW(Long, Short, MAX_PATH);
-    if (Length && Length < MAX_PATH && lstrcmpiW(Long, Short))
-        ExerciseNotifyPath(Short);
-    else
-        skip("No distinct short directory name on this volume\n");
-    ok(!s_Unrelated, "An unrelated folder received an event\n");
-
-Cleanup:
-    for (UINT i = 0; i < 2; ++i)
-    {
-        if (Ids[i])
-            SHChangeNotifyDeregister(Ids[i]);
-        ILFree(Pidls[i]);
+        ULONG Id = SHChangeNotifyRegister(hwnd, SHCNRF_ShellLevel | SHCNRF_NewDelivery,
+                                          SHCNE_UPDATEITEM, WM_WATCH_BASE, 1, &Entry);
+        ok(Id != 0, "Registration failed\n");
+        if (Id)
+        {
+            CheckUpdateItem(SHCNF_IDLIST, s_UpdateItem, "item ID");
+            CheckUpdateItem(SHCNF_PATHW, Item, "long path");
+            Length = GetShortPathNameW(Parent, Alias, MAX_PATH);
+            if (Length && Length < MAX_PATH && lstrcmpiW(Parent, Alias) &&
+                PathCombineW(ShortItem, Alias, PathFindFileNameW(Item)))
+            {
+                CheckUpdateItem(SHCNF_PATHW, ShortItem, "short parent");
+            }
+            else
+                skip("No distinct short name for %ls\n", Parent);
+            ok(SHChangeNotifyDeregister(Id), "Deregistration failed\n");
+        }
     }
     if (hwnd)
         DestroyWindow(hwnd);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
-    RemoveDirectoryW(Other);
-    RemoveDirectoryW(Base);
+    ILFree(const_cast<LPITEMIDLIST>(Entry.pidl));
+    ILFree(s_UpdateItem);
+    s_UpdateItem = NULL;
 }

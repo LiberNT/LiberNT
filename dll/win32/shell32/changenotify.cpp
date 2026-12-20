@@ -670,10 +670,10 @@ SHChangeNotifyTransmit(LONG lEvent, UINT uFlags, LPCITEMIDLIST pidl1, LPCITEMIDL
 }
 
 // A simple PIDL keeps the path spelling, but a registered folder can
-// contain the long names of the same directories. Resolve the parent
-// only: the leaf may already have been deleted or renamed.
+// contain the long names of the same directories. For item updates,
+// resolve the parent without changing the supplied leaf name.
 static LPITEMIDLIST
-CreateNotifyPidl(LPCWSTR path)
+CreateUpdateItemPidl(LPCWSTR path)
 {
     LPCWSTR tilde = wcschr(path, L'~');
     if (tilde)
@@ -788,9 +788,13 @@ Retry:
             }
 
             if (dwItem1)
-                pidl1 = CreateNotifyPidl((LPCWSTR)dwItem1);
+            {
+                pidl1 = wEventId == SHCNE_UPDATEITEM
+                      ? CreateUpdateItemPidl((LPCWSTR)dwItem1)
+                      : SHSimpleIDListFromPathW((LPCWSTR)dwItem1);
+            }
             if (dwItem2)
-                pidl2 = CreateNotifyPidl((LPCWSTR)dwItem2);
+                pidl2 = SHSimpleIDListFromPathW((LPCWSTR)dwItem2);
             break;
         }
         case SHCNF_PRINTERW:
