@@ -6091,6 +6091,22 @@ static WCHAR *build_pnp_device_id( const WCHAR *class, const WCHAR *product, con
     return ret;
 }
 
+#ifdef __LIBERNT__
+static void get_pnp_class( HKEY key, struct record_pnpentity *entity )
+{
+    WCHAR text[MAX_GUID_STRING_LEN], name[MAX_CLASS_NAME_LEN];
+    DWORD size = sizeof(text);
+    GUID guid;
+
+    entity->class_guid = NULL;
+    entity->pnp_class = NULL;
+    if (RegGetValueW( key, NULL, L"ClassGUID", RRF_RT_REG_SZ, NULL, text, &size )) return;
+    entity->class_guid = wcsdup( wcslwr( text ) );
+    if (SUCCEEDED(IIDFromString( text, &guid )) && SetupDiClassNameFromGuidW( &guid, name, ARRAY_SIZE(name), NULL ))
+        entity->pnp_class = wcsdup( name );
+}
+#endif
+
 static struct record_pnpentity *get_pnp_entities( UINT *count )
 {
     WCHAR class[MAX_PATH], product[MAX_PATH], instance[MAX_PATH];
@@ -6122,16 +6138,16 @@ static struct record_pnpentity *get_pnp_entities( UINT *count )
 #ifdef __LIBERNT__
                             if (!(ret[i].caption = get_reg_value( key_instance, L"FriendlyName" )))
                                 ret[i].caption = get_reg_value( key_instance, L"DeviceDesc" );
+                            get_pnp_class( key_instance, &ret[i] );
 #else
                             ret[i].caption = get_reg_value( key_instance, L"DeviceDesc" );
-#endif
                             ret[i].class_guid = wcslwr( get_reg_value( key_instance, L"ClassGUID" ) );
+#endif
                             ret[i].device_id = wcsupr( build_pnp_device_id( class, product, instance ) );
 #ifdef __LIBERNT__
                             ret[i].description = get_reg_value( key_instance, L"DeviceDesc" );
                             ret[i].manufacturer = get_reg_value( key_instance, L"Mfg" );
                             ret[i].name = ret[i].caption ? wcsdup( ret[i].caption ) : NULL;
-                            ret[i].pnp_class = get_reg_value( key_instance, L"Class" );
                             ret[i].pnp_device_id = ret[i].device_id ? wcsdup( ret[i].device_id ) : NULL;
 #else
                             ret[i].manufacturer = L"The Wine Project";
