@@ -5,14 +5,14 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "drivers/usb/usbxhci/usbxhci.c"
-#include "drivers/usb/usbxhci/tt.c"
-#include <hostrt.h>
+#pragma once
 
-static XHCI_EXTENSION Extension;
+#include "drivers/usb/usbxhci/tt.c"
+
+static XHCI_EXTENSION SpeedExtension;
 static XHCI_OPERATIONAL_REGISTERS OpRegs;
-static UCHAR InputCtxBuffer[4096];
-static UCHAR DeviceCtxBuffer[4096];
+static DECLSPEC_ALIGN(64) UCHAR InputCtxBuffer[4096];
+static DECLSPEC_ALIGN(64) UCHAR DeviceCtxBuffer[4096];
 
 static ULONG MakePortSc(ULONG Speed)
 {
@@ -25,7 +25,7 @@ static VOID CheckPortIsSuperSpeed(ULONG Speed, BOOLEAN Expected)
     BOOLEAN Actual;
 
     OpRegs.PortRegister[1].PortStatusAndControl = MakePortSc(Speed);
-    Actual = XHCI_PortIsSuperSpeed(&Extension, 2);
+    Actual = XHCI_PortIsSuperSpeed(&SpeedExtension, 2);
     HOST_CHECK_MSG(Actual == Expected,
                    "XHCI_PortIsSuperSpeed(speed=%u): got %u, expected %u",
                    Speed,
@@ -58,10 +58,10 @@ static VOID CheckDefaultControlContext(ULONG PortSpeed, ULONG ExpectedMps)
     Properties.MaxPacketSize = 8;
 
     OpRegs.PortRegister[1].PortStatusAndControl = MakePortSc(PortSpeed);
-    XHCI_PrepareDefaultControlContext(&Extension, &Slot, &Properties);
+    XHCI_PrepareDefaultControlContext(&SpeedExtension, &Slot, &Properties);
 
-    SlotCtx = XHCI_GetInputSlotContextVa(&Extension, InputCtxBuffer);
-    EpCtx = XHCI_GetInputEndpointContextVa(&Extension, InputCtxBuffer, 0);
+    SlotCtx = XHCI_GetInputSlotContextVa(&SpeedExtension, InputCtxBuffer);
+    EpCtx = XHCI_GetInputEndpointContextVa(&SpeedExtension, InputCtxBuffer, 0);
 
     ActualSpeed = (SlotCtx->DevInfo & XHCI_SLOT_SPEED_MASK) >> XHCI_SLOT_SPEED_SHIFT;
     ActualMps = (EpCtx->EpInfo2 & XHCI_EPCTX_MAX_PACKET_MASK) >> XHCI_EPCTX_MAX_PACKET_SHIFT;
@@ -84,7 +84,7 @@ static VOID CheckRootHubSpeed(ULONG PortSpeed, ULONG ExpectedNegotiated)
     ULONG Actual;
 
     RtlZeroMemory(&PortStatus, sizeof(PortStatus));
-    XHCI_RH_UpdatePortStatusFields(&Extension, 2, MakePortSc(PortSpeed), &PortStatus);
+    XHCI_RH_UpdatePortStatusFields(&SpeedExtension, 2, MakePortSc(PortSpeed), &PortStatus);
 
     Actual = PortStatus.PortStatus.Usb30PortStatus.NegotiatedDeviceSpeed;
     HOST_CHECK_MSG(Actual == ExpectedNegotiated,
@@ -94,17 +94,17 @@ static VOID CheckRootHubSpeed(ULONG PortSpeed, ULONG ExpectedNegotiated)
                    ExpectedNegotiated);
 }
 
-int main(void)
+static VOID TestSuperSpeedPlus(VOID)
 {
     static const ULONG ExtendedSpeedIds[] = { 5, 6, 7, 8, 15 };
     ULONG Index;
 
-    RtlZeroMemory(&Extension, sizeof(Extension));
+    RtlZeroMemory(&SpeedExtension, sizeof(SpeedExtension));
     RtlZeroMemory(&OpRegs, sizeof(OpRegs));
-    Extension.OperationalRegisters = &OpRegs;
-    Extension.NumberOfPorts = 4;
-    Extension.ContextSize = 64;
-    Extension.PortProtocol[2] = 3;
+    SpeedExtension.OperationalRegisters = &OpRegs;
+    SpeedExtension.NumberOfPorts = 4;
+    SpeedExtension.ContextSize = 64;
+    SpeedExtension.PortProtocol[2] = 3;
 
     CheckPortIsSuperSpeed(0, FALSE);
     CheckPortIsSuperSpeed(XHCI_PORTSC_SPEED_FULL, FALSE);
@@ -128,10 +128,8 @@ int main(void)
     for (Index = 0; Index < RTL_NUMBER_OF(ExtendedSpeedIds); Index++)
         CheckRootHubSpeed(ExtendedSpeedIds[Index], 4);
 
-    Extension.PortProtocol[2] = 2;
+    SpeedExtension.PortProtocol[2] = 2;
     CheckPortIsSuperSpeed(ExtendedSpeedIds[0], FALSE);
     CheckDefaultControlContext(ExtendedSpeedIds[0], 8);
     CheckRootHubSpeed(ExtendedSpeedIds[0], 0);
-
-    return HOST_CHECK_DONE();
 }
