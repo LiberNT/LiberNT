@@ -16533,3 +16533,63 @@ DxgkDispatchDeviceControl(
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
     return Status;
 }
+
+NTSTATUS
+DxgkW32kEnumAdapters2(
+    _Inout_ D3DKMT_ENUMADAPTERS2 *Enum,
+    _In_ KPROCESSOR_MODE BufferMode)
+{
+    PAGED_CODE();
+    ASSERT(Enum != NULL);
+    return DxgkpEnumAdapters2(Enum, BufferMode);
+}
+
+NTSTATUS
+DxgkW32kPollDisplayChildren(
+    _In_ CONST D3DKMT_POLLDISPLAYCHILDREN *Poll)
+{
+    PAGED_CODE();
+    ASSERT(Poll != NULL);
+    return DxgkPollDisplayChildren(Poll);
+}
+
+NTSTATUS
+DxgkW32kRegisterDwmProcess(VOID)
+{
+    PAGED_CODE();
+    return DxgkRegisterDwmProcess();
+}
+
+BOOLEAN
+DxgkW32kIsDwmProcess(
+    _In_ PEPROCESS Process)
+{
+    ASSERT(Process != NULL);
+    return DxgkpIsDwmProcess(Process);
+}
+
+NTSTATUS
+DxgkW32kGetSharedResourceAdapterLuid(
+    _Inout_ D3DKMT_GETSHAREDRESOURCEADAPTERLUID *Query)
+{
+#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+    RXGK_GETSHAREDRESOURCEADAPTERLUID_PACKET Packet;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Query != NULL);
+
+    RtlZeroMemory(&Packet, sizeof(Packet));
+    Packet.Size = RXGK_GETSHAREDRESOURCEADAPTERLUID_PACKET_V1_SIZE;
+    Packet.Version = RXGK_WDDM_PACKET_VERSION_1;
+    Packet.GlobalShareHandle = Query->hGlobalShare;
+    Packet.NtHandle = (ULONGLONG)(ULONG_PTR)Query->hNtHandle;
+    Status = DxgkpGetSharedResourceAdapterLuid(&Packet);
+    Query->AdapterLuid.LowPart = Packet.AdapterLuidLowPart;
+    Query->AdapterLuid.HighPart = Packet.AdapterLuidHighPart;
+    return Status;
+#else
+    UNREFERENCED_PARAMETER(Query);
+    return STATUS_NOT_SUPPORTED;
+#endif
+}

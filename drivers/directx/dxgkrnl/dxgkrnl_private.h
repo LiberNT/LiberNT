@@ -4377,6 +4377,45 @@ DxgkDisplayResolveVideoDevice(
     _Out_ PDXGKRNL_ADAPTER *Adapter,
     _Out_ D3DDDI_VIDEO_PRESENT_SOURCE_ID *SourceId);
 
+NTSTATUS
+DxgkDisplayResolveDeviceObject(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Outptr_ PDXGKRNL_ADAPTER *Adapter,
+    _Out_ D3DDDI_VIDEO_PRESENT_SOURCE_ID *SourceId);
+
+NTSTATUS
+DxgkDisplayCopyTargetEdid(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _Out_writes_bytes_opt_(BufferSize) PUCHAR Buffer,
+    _In_ ULONG BufferSize,
+    _Out_ PULONG EdidSize);
+
+NTSTATUS
+DxgkW32kEnumAdapters2(
+    _Inout_ D3DKMT_ENUMADAPTERS2 *Enum,
+    _In_ KPROCESSOR_MODE BufferMode);
+
+NTSTATUS
+NTAPI
+DxgkCloseAdapter(
+    _In_ CONST D3DKMT_CLOSEADAPTER *pCloseAdapter);
+
+NTSTATUS
+DxgkW32kPollDisplayChildren(
+    _In_ CONST D3DKMT_POLLDISPLAYCHILDREN *Poll);
+
+NTSTATUS
+DxgkW32kRegisterDwmProcess(VOID);
+
+BOOLEAN
+DxgkW32kIsDwmProcess(
+    _In_ PEPROCESS Process);
+
+NTSTATUS
+DxgkW32kGetSharedResourceAdapterLuid(
+    _Inout_ D3DKMT_GETSHAREDRESOURCEADAPTERLUID *Query);
+
 BOOLEAN
 DxgkDisplayBeginRemove(
     _In_ PDXGKRNL_ADAPTER Adapter);

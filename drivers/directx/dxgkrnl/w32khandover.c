@@ -6,6 +6,7 @@
  */
 
 #include "dxgkrnl_private.h"
+#include "w32kcallouts.h"
 
 NTKERNELAPI VOID FASTCALL
 ExfAcquirePushLockExclusive(_Inout_ PEX_PUSH_LOCK PushLock);
@@ -145,21 +146,6 @@ DxgkpHandOverUnsupported(
         DXGKRNL_WARN("win32k hand-over callout %lu %s is not implemented\n", Slot, Name);
 }
 
-/* FIXME: these callouts have no LiberNT implementation; the ones answering zero are void, count or predicate callouts */
-#define DXGKP_HANDOVER_STATUS(Slot, Name, WindowsName) \
-    static LONG __cdecl DxgkpHandOver##Name(VOID) \
-    { \
-        DxgkpHandOverUnsupported(Slot, WindowsName); \
-        return STATUS_NOT_SUPPORTED; \
-    }
-
-#define DXGKP_HANDOVER_ZERO(Slot, Name, WindowsName) \
-    static ULONG_PTR __cdecl DxgkpHandOver##Name(VOID) \
-    { \
-        DxgkpHandOverUnsupported(Slot, WindowsName); \
-        return 0; \
-    }
-
 typedef struct _DXGKP_WIN32K_INTERFACE_HEADER
 {
     USHORT Size;
@@ -243,11 +229,6 @@ DxgkpHandOverThreadCallout(
     return STATUS_SUCCESS;
 }
 
-DXGKP_HANDOVER_ZERO(3, NotifyProcessFreezeCallout, "DxgkNotifyProcessFreezeCallout")
-DXGKP_HANDOVER_ZERO(4, NotifyProcessThawCallout, "DxgkNotifyProcessThawCallout")
-DXGKP_HANDOVER_STATUS(5, OpenAdapter, "DxgkOpenAdapter")
-DXGKP_HANDOVER_STATUS(6, EnumAdapters2Impl, "DxgkEnumAdapters2Impl")
-
 /* Windows 11 26100 answers 34 in every session */
 #define DXGKP_SESSION_ADAPTER_LIMIT 34
 
@@ -258,95 +239,6 @@ DxgkpHandOverGetMaximumAdapterCountInSession(VOID)
 {
     return DXGKP_SESSION_ADAPTER_LIMIT;
 }
-DXGKP_HANDOVER_STATUS(8, CloseAdapterImpl, "DxgkCloseAdapterImpl")
-DXGKP_HANDOVER_STATUS(9, DestroyDevice, "DxgkDestroyDevice")
-DXGKP_HANDOVER_STATUS(10, Escape, "DxgkEscape")
-DXGKP_HANDOVER_STATUS(11, CleanupPresentHistoryInternal, "DxgkCleanupPresentHistoryInternal")
-DXGKP_HANDOVER_STATUS(12, ReleaseProcessVidPnSourceOwners, "DxgkReleaseProcessVidPnSourceOwners")
-DXGKP_HANDOVER_STATUS(13, PollDisplayChildrenInternal, "DxgkPollDisplayChildrenInternal")
-DXGKP_HANDOVER_STATUS(14, FlushPresentHistory, "DxgkFlushPresentHistory")
-DXGKP_HANDOVER_STATUS(15, GetPathsModality, "DxgkGetPathsModality")
-DXGKP_HANDOVER_STATUS(16, FunctionalizePathsModality, "DxgkFunctionalizePathsModality")
-DXGKP_HANDOVER_STATUS(17, ApplyPathsModality, "DxgkApplyPathsModality")
-DXGKP_HANDOVER_STATUS(18, FinalizePathsModality, "DxgkFinalizePathsModality")
-DXGKP_HANDOVER_STATUS(19, PersistPathsModality, "DxgkPersistPathsModality")
-DXGKP_HANDOVER_STATUS(20, FreePathsModality, "DxgkFreePathsModality")
-DXGKP_HANDOVER_STATUS(21, AugmentCdsj, "DxgkAugmentCdsj")
-DXGKP_HANDOVER_STATUS(22, GetPresentHistoryReadyEvent, "DxgkGetPresentHistoryReadyEvent")
-DXGKP_HANDOVER_STATUS(23, GetDisplayConfigBufferSizes, "DxgkGetDisplayConfigBufferSizes")
-DXGKP_HANDOVER_STATUS(24, QueryDisplayConfig, "DxgkQueryDisplayConfig")
-DXGKP_HANDOVER_STATUS(25, HandleForceProjectionMonitor, "DxgkHandleForceProjectionMonitor")
-DXGKP_HANDOVER_STATUS(26, UpdateCddDevmodeExtraData, "DxgkUpdateCddDevmodeExtraData")
-DXGKP_HANDOVER_STATUS(27, ProcessDisplayCalloutBatch, "DxgkProcessDisplayCalloutBatch")
-DXGKP_HANDOVER_STATUS(28, DisplayConfigDeviceInfo, "DxgkDisplayConfigDeviceInfo")
-DXGKP_HANDOVER_STATUS(29, GetAdapterDeviceDesc, "DxgkGetAdapterDeviceDesc")
-DXGKP_HANDOVER_STATUS(30, GetMonitorInternalInfo, "DxgkGetMonitorInternalInfo")
-DXGKP_HANDOVER_STATUS(31, BeginTopologyTransition, "DxgkBeginTopologyTransition")
-DXGKP_HANDOVER_STATUS(32, CompleteTopologyTransition, "DxgkCompleteTopologyTransition")
-DXGKP_HANDOVER_ZERO(33, NeedToEnableCddPrimary, "DxgkNeedToEnableCddPrimary")
-DXGKP_HANDOVER_STATUS(34, InvalidateMonitorConnections, "DxgkInvalidateMonitorConnections")
-DXGKP_HANDOVER_STATUS(35, WriteDiagEntry, "DxgkWriteDiagEntry")
-DXGKP_HANDOVER_STATUS(36, GetAdapterDefaultScaling, "DxgkGetAdapterDefaultScaling")
-DXGKP_HANDOVER_STATUS(37, ConvertDisplayConfigCScalingToDdiScaling, "DxgkConvertDisplayConfigCScalingToDdiScaling")
-DXGKP_HANDOVER_ZERO(38, GetGlobalRawmodeFlag, "DxgkGetGlobalRawmodeFlag")
-DXGKP_HANDOVER_STATUS(39, SetGlobalRawmodeFlag, "DxgkSetGlobalRawmodeFlag")
-DXGKP_HANDOVER_STATUS(40, QueryModeListCacheLuid, "DxgkQueryModeListCacheLuid")
-DXGKP_HANDOVER_STATUS(42, SessionConnected, "DxgkSessionConnected")
-DXGKP_HANDOVER_STATUS(43, PreSessionDisconnected, "DxgkPreSessionDisconnected")
-DXGKP_HANDOVER_STATUS(44, SessionDisconnected, "DxgkSessionDisconnected")
-DXGKP_HANDOVER_STATUS(45, SessionReconnected, "DxgkSessionReconnected")
-DXGKP_HANDOVER_STATUS(46, GetAdapter, "DxgkGetAdapter")
-DXGKP_HANDOVER_STATUS(47, ReleaseAdapter, "DxgkReleaseAdapter")
-DXGKP_HANDOVER_STATUS(48, DesktopSwitch, "DxgkDesktopSwitch")
-DXGKP_HANDOVER_STATUS(49, StatusChangeNotify, "DxgkStatusChangeNotify")
-DXGKP_HANDOVER_STATUS(50, EnableUnorderedWaitsForDevice, "DxgkEnableUnorderedWaitsForDevice")
-DXGKP_HANDOVER_STATUS(51, CddVerifyCddDevMode, "DxgkCddVerifyCddDevMode")
-DXGKP_HANDOVER_ZERO(52, IsVidPnSourceOwnerDwm, "DxgkIsVidPnSourceOwnerDwm")
-DXGKP_HANDOVER_ZERO(53, IsVidPnSourceOwnerExclusive, "DxgkIsVidPnSourceOwnerExclusive")
-DXGKP_HANDOVER_STATUS(54, GetMonitorDeviceObject, "DxgkGetMonitorDeviceObject")
-DXGKP_HANDOVER_STATUS(55, RegisterDwmProcess, "DxgkRegisterDwmProcess")
-DXGKP_HANDOVER_STATUS(56, GetSharedResourceAdapterLuid, "DxgkGetSharedResourceAdapterLuid")
-DXGKP_HANDOVER_STATUS(57, GetSharedAllocationObjectType, "DxgkGetSharedAllocationObjectType")
-DXGKP_HANDOVER_STATUS(58, GetSharedSyncObjectType, "DxgkGetSharedSyncObjectType")
-DXGKP_HANDOVER_STATUS(59, GetDisplayManagerObjectType, "DxgkGetDisplayManagerObjectType")
-DXGKP_HANDOVER_STATUS(60, GetProcessInterferenceCount, "DxgkGetProcessInterferenceCount")
-DXGKP_HANDOVER_STATUS(61, GetGpuUsageStatistics, "DxgkGetGpuUsageStatistics")
-DXGKP_HANDOVER_STATUS(62, UpdateGdiInfo, "DxgkUpdateGdiInfo")
-DXGKP_HANDOVER_STATUS(63, SetPresenterViewMode, "DxgkSetPresenterViewMode")
-DXGKP_HANDOVER_STATUS(64, GetPresenterViewMode, "DxgkGetPresenterViewMode")
-DXGKP_HANDOVER_ZERO(65, SetProcessStatus, "DxgkSetProcessStatus")
-DXGKP_HANDOVER_STATUS(66, ConvertLegacyQDCAdapterAndIdToActual, "DxgkConvertLegacyQDCAdapterAndIdToActual")
-DXGKP_HANDOVER_STATUS(67, DisplayOnOff, "DxgkDisplayOnOff")
-DXGKP_HANDOVER_ZERO(68, IsVirtualizationDisabledForTarget, "DxgkIsVirtualizationDisabledForTarget")
-DXGKP_HANDOVER_ZERO(69, IsSourceInHardwareClone, "DxgkIsSourceInHardwareClone")
-DXGKP_HANDOVER_STATUS(70, ProcessLockScreen, "DxgkProcessLockScreen")
-DXGKP_HANDOVER_STATUS(71, CopyPathsModality, "DxgkCopyPathsModality")
-DXGKP_HANDOVER_STATUS(72, ApplyCdsjToPathsModality, "DxgkApplyCdsjToPathsModality")
-DXGKP_HANDOVER_STATUS(73, UpdateDpiInfoForNewOverride, "DxgkUpdateDpiInfoForNewOverride")
-DXGKP_HANDOVER_STATUS(74, InitializeDpi, "DxgkInitializeDpi")
-DXGKP_HANDOVER_STATUS(75, GetDpiOverrideForSource, "DxgkGetDpiOverrideForSource")
-DXGKP_HANDOVER_STATUS(76, GetLegacyDpiInfo, "DxgkGetLegacyDpiInfo")
-DXGKP_HANDOVER_STATUS(77, Win32kSetPointerPosition, "DxgkWin32kSetPointerPosition")
-DXGKP_HANDOVER_STATUS(78, Win32kSetPointerShape, "DxgkWin32kSetPointerShape")
-DXGKP_HANDOVER_ZERO(79, GetUseHWGPUInRemoteSession, "DxgkGetUseHWGPUInRemoteSession")
-DXGKP_HANDOVER_STATUS(80, ChangeD3RequestsState, "DxgkChangeD3RequestsState")
-DXGKP_HANDOVER_STATUS(81, GetMonitorEdid, "DxgkGetMonitorEdid")
-DXGKP_HANDOVER_STATUS(82, ConvertPathsModalityToDisplayConfig, "DxgkConvertPathsModalityToDisplayConfig")
-DXGKP_HANDOVER_STATUS(83, ConvertDisplayConfigToDevMode, "DxgkConvertDisplayConfigToDevMode")
-DXGKP_HANDOVER_STATUS(84, DDisplayEnumInternal, "DxgkDDisplayEnumInternal")
-DXGKP_HANDOVER_STATUS(85, GetMonitorDisplayId, "DxgkGetMonitorDisplayId")
-DXGKP_HANDOVER_STATUS(86, EnumerateModesForPathsModality, "DxgkEnumerateModesForPathsModality")
-DXGKP_HANDOVER_STATUS(87, CreateLiveDumpWithWdLogs, "DxgCreateLiveDumpWithWdLogs")
-DXGKP_HANDOVER_STATUS(88, DispMgrReferenceObjectByHandle, "DxgkDispMgrReferenceObjectByHandle")
-DXGKP_HANDOVER_ZERO(89, DispMgrIsTargetOwned, "DxgkDispMgrIsTargetOwned")
-DXGKP_HANDOVER_STATUS(90, CheckDisplayState, "DxgkCheckDisplayState")
-DXGKP_HANDOVER_STATUS(91, SetKernelDisplayPolicy, "DxgkSetKernelDisplayPolicy")
-DXGKP_HANDOVER_STATUS(92, SendDisplayBrokerMessage, "DxgkSendDisplayBrokerMessage")
-DXGKP_HANDOVER_STATUS(93, GetWddmRemoteSessionGdiViewRange, "DxgkGetWddmRemoteSessionGdiViewRange")
-DXGKP_HANDOVER_STATUS(94, GetVirtualRefreshRateInfo, "DxgkGetVirtualRefreshRateInfo")
-DXGKP_HANDOVER_STATUS(95, GetMonitorHash, "DxgkGetMonitorHash")
-DXGKP_HANDOVER_STATUS(96, LogAndUpdateQDCCacheForDatabaseQuery, "DxgkLogAndUpdateQDCCacheForDatabaseQuery")
-DXGKP_HANDOVER_STATUS(97, QueryDatabaseFromQDCCache, "DxgkQueryDatabaseFromQDCCache")
 
 static
 VOID

@@ -383,6 +383,37 @@ DxgkVidPnTargetIndexFromId(
     _In_ PDXGKP_VIDPN VidPn,
     _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId);
 
+typedef struct _DXGKP_ACTIVE_PATH
+{
+    D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId;
+    D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId;
+    D3DKMDT_VIDPN_PRESENT_PATH_SCALING Scaling;
+    D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation;
+    BOOLEAN HaveSourceMode;
+    BOOLEAN HaveTiming;
+    UINT Width;
+    UINT Height;
+    UINT Stride;
+    D3DDDIFORMAT Format;
+    D3DKMDT_VIDEO_SIGNAL_INFO Timing;
+} DXGKP_ACTIVE_PATH, *PDXGKP_ACTIVE_PATH;
+
+ULONG
+DxgkVidPnSnapshotActivePaths(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Out_writes_opt_(Capacity) PDXGKP_ACTIVE_PATH Paths,
+    _In_ ULONG Capacity);
+
+D3DKMT_VIDPNSOURCEOWNER_TYPE
+DxgkVidPnQuerySourceOwnerType(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId);
+
+BOOLEAN
+DxgkVidPnSourceHasCompositorOwner(
+    _In_ CONST LUID *AdapterLuid,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId);
+
 /*
  * DxgkVidPnEnsurePinnedSourceMode
  *

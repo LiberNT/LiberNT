@@ -8916,3 +8916,94 @@ DxgkDisplayDispatchClose(
     *Status = DxgkpDisplayClose(DeviceObject, Irp);
     return TRUE;
 }
+
+/* The adapter and source a display device object stands for; the adapter comes back referenced */
+NTSTATUS
+DxgkDisplayResolveDeviceObject(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Outptr_ PDXGKRNL_ADAPTER *Adapter,
+    _Out_ D3DDDI_VIDEO_PRESENT_SOURCE_ID *SourceId)
+{
+    PDXGKRNL_ADAPTER Started[MAX_ENUM_ADAPTERS];
+    PDXGKP_SOURCE_DISPLAY Display;
+    PDXGKP_DISPLAY_BRIDGE Bridge;
+    ULONG Count;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(DeviceObject != NULL);
+    ASSERT(Adapter != NULL);
+    ASSERT(SourceId != NULL);
+
+    *Adapter = NULL;
+    *SourceId = D3DDDI_ID_UNINITIALIZED;
+
+    Display = DxgkpSourceDisplayFromDevice(DeviceObject);
+    if (Display != NULL)
+    {
+        KeWaitForSingleObject(&Display->Mutex, Executive, KernelMode, FALSE, NULL);
+        if (Display->Adapter != NULL && DxgkReferenceAdapter(Display->Adapter))
+        {
+            *Adapter = Display->Adapter;
+            *SourceId = Display->VidPnSourceId;
+        }
+        KeReleaseMutex(&Display->Mutex, FALSE);
+        return (*Adapter != NULL) ? STATUS_SUCCESS : STATUS_DEVICE_DOES_NOT_EXIST;
+    }
+
+    if (DxgkpDisplayBridgeFromDevice(DeviceObject) == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    Count = DxgkReferenceStartedAdapters(Started, RTL_NUMBER_OF(Started));
+    ASSERT(Count <= RTL_NUMBER_OF(Started));
+    for (Index = 0; Index < Count; Index++)
+    {
+        BOOLEAN Match = FALSE;
+
+        Bridge = DxgkpAcquireDisplayBridge(Started[Index]);
+        if (Bridge != NULL)
+        {
+            Match = (Bridge->DeviceObject == DeviceObject);
+            ExReleaseRundownProtection(&Bridge->Rundown);
+        }
+        if (Match && *Adapter == NULL)
+        {
+            *Adapter = Started[Index];
+            *SourceId = 0;
+            continue;
+        }
+        DxgkDereferenceAdapter(Started[Index]);
+    }
+    return (*Adapter != NULL) ? STATUS_SUCCESS : STATUS_DEVICE_DOES_NOT_EXIST;
+}
+
+/* The EDID of the monitor on a target, its extension blocks after the base block */
+NTSTATUS
+DxgkDisplayCopyTargetEdid(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _Out_writes_bytes_opt_(BufferSize) PUCHAR Buffer,
+    _In_ ULONG BufferSize,
+    _Out_ PULONG EdidSize)
+{
+    UCHAR Edid[128];
+    UCHAR Extensions[DXGKP_EDID_MAX_EXTENSIONS][128];
+    UCHAR ExtensionCount;
+    ULONG Size;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(EdidSize != NULL);
+
+    *EdidSize = 0;
+    if (!DxgkpCopyTargetEdid(Adapter, TargetId, Edid, Extensions, &ExtensionCount))
+        return STATUS_NOT_FOUND;
+    ASSERT(ExtensionCount <= DXGKP_EDID_MAX_EXTENSIONS);
+
+    Size = sizeof(Edid) + ExtensionCount * (ULONG)sizeof(Extensions[0]);
+    *EdidSize = Size;
+    if (Buffer == NULL || BufferSize < Size)
+        return STATUS_BUFFER_TOO_SMALL;
+    RtlCopyMemory(Buffer, Edid, sizeof(Edid));
+    RtlCopyMemory(Buffer + sizeof(Edid), Extensions, ExtensionCount * sizeof(Extensions[0]));
+    return STATUS_SUCCESS;
+}
