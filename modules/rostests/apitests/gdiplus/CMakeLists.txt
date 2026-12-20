@@ -1,7 +1,9 @@
 
 list(APPEND SOURCE
+    AntialiasPixelOffset.c
     EncoderParameters.c
     FontFamilyName.c
+    SourceCopyLines.c
     testlist.c)
 
 add_executable(gdiplus_apitest ${SOURCE})

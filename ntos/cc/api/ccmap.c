@@ -216,18 +216,20 @@ CcUninitializeCacheMap(
     return TRUE;
 }
 
-VOID
-NTAPI
-CcSetFileSizes(
+static
+NTSTATUS
+CcNtSetFileSizes(
     _In_ PFILE_OBJECT FileObject,
-    _In_ PCC_FILE_SIZES FileSizes)
+    _In_ PCC_FILE_SIZES FileSizes,
+    _Out_ PBOOLEAN Purged)
 {
     PCC_NT_MAP NtMap = CcNtReferenceFileMap(FileObject);
     ULONG64 NewFileSize = (ULONG64)FileSizes->FileSize.QuadPart;
     ULONG64 SectionSize;
 
+    *Purged = TRUE;
     if (NtMap == NULL)
-        return;
+        return STATUS_SUCCESS;
 
     SectionSize = CcNtSectionSize(FileSizes);
     if (SectionSize < NtMap->Map.SectionSize)
@@ -240,22 +242,58 @@ CcSetFileSizes(
         if (!NT_SUCCESS(Status))
         {
             CcNtDereferenceMap(NtMap);
-            ExRaiseStatus(Status);
+            return Status;
         }
     }
 
     if (NewFileSize < NtMap->Map.FileSize)
     {
-        ULONG64 Boundary = ROUND_TO_PAGES(NewFileSize);
+        ULONG64 Boundary = (NewFileSize + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1);
+        ULONG64 ViewStart = Boundary & ~(ULONG64)CC_VIEW_MASK;
+        BOOLEAN Detached;
+        BOOLEAN SegmentPurged;
 
-        CcDirtyDiscard(&NtMap->Map, Boundary, (ULONG64)-1);
-        CcMapDetachViews(&NtMap->Map, ROUND_UP(NewFileSize, CC_VIEW_SIZE), (ULONG64)-1);
-        MiSegmentPurge(NtMap->Control->Segment, Boundary, 0);
+        if (!CcBcbTruncateDetach(&NtMap->Map, ViewStart, Boundary))
+        {
+            *Purged = FALSE;
+        }
+        else
+        {
+            Detached = CcMapDetachViews(&NtMap->Map, Boundary, (ULONG64)-1);
+            if (!Detached)
+            {
+                *Purged = FALSE;
+            }
+            else
+            {
+                SegmentPurged = MiSegmentPurgeTruncation(NtMap->Control->Segment, Boundary, 0);
+                *Purged = SegmentPurged;
+            }
+        }
     }
 
-    NtMap->AllocationSize = FileSizes->AllocationSize;
-    CcMapSetSizes(&NtMap->Map, SectionSize, NewFileSize, (ULONG64)FileSizes->ValidDataLength.QuadPart);
+    if (*Purged)
+    {
+        NtMap->AllocationSize = FileSizes->AllocationSize;
+        CcMapSetSizes(&NtMap->Map, SectionSize, NewFileSize, (ULONG64)FileSizes->ValidDataLength.QuadPart);
+    }
     CcNtDereferenceMap(NtMap);
+    return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+CcSetFileSizes(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PCC_FILE_SIZES FileSizes)
+{
+    BOOLEAN Purged;
+    NTSTATUS Status = CcNtSetFileSizes(FileObject, FileSizes, &Purged);
+
+    if (!NT_SUCCESS(Status))
+        ExRaiseStatus(Status);
+    if (!Purged)
+        ExRaiseStatus(STATUS_PURGE_FAILED);
 }
 
 PFILE_OBJECT
@@ -550,19 +588,13 @@ CcSetFileSizesEx(
     _In_ PFILE_OBJECT FileObject,
     _In_ PCC_FILE_SIZES FileSizes)
 {
-    NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Purged;
+    NTSTATUS Status = CcNtSetFileSizes(FileObject, FileSizes, &Purged);
 
-    _SEH2_TRY
-    {
-        CcSetFileSizes(FileObject, FileSizes);
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        Status = _SEH2_GetExceptionCode();
-    }
-    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+        ExRaiseStatus(Status);
 
-    return Status;
+    return Purged ? STATUS_SUCCESS : STATUS_PURGE_FAILED;
 }
 
 BOOLEAN

@@ -209,7 +209,7 @@ static HRESULT initialize(struct stream_client *client, AUDCLNT_SHAREMODE share,
     request.duration = duration;
     request.period = period;
     request.format = format;
-    if (FAILED(hr = session_open(client->device, session, format->nChannels, &client->session)))
+    if (FAILED(hr = session_open(client->device, session, format->nChannels, flags, &client->session)))
         return hr;
     if (!(client->volumes = malloc(2 * format->nChannels * sizeof(*client->volumes))))
         hr = E_OUTOFMEMORY;

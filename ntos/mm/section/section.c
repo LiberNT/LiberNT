@@ -3928,11 +3928,13 @@ MiSegmentFlush(
     return Status;
 }
 
+static
 BOOLEAN
-MiSegmentPurge(
+MiSegmentPurgeInternal(
     _Inout_ PMI_SEGMENT Segment,
     _In_ ULONG64 Offset,
-    _In_ ULONG64 Length)
+    _In_ ULONG64 Length,
+    _In_ BOOLEAN PreserveModified)
 {
     BOOLEAN Complete = TRUE;
     ULONG64 First = MI_PAGE_ALIGN_UP(Offset) >> PAGE_SHIFT;
@@ -3949,6 +3951,7 @@ MiSegmentPurge(
     for (Page = First; Page < Last; Page++)
     {
         PMI_PTE Proto = MiSegmentProtoPresent(Segment, Page);
+        MI_PTE Pte;
         MI_SOFT_KIND Kind;
 
         if (Proto == NULL)
@@ -3957,7 +3960,8 @@ MiSegmentPurge(
             continue;
         }
 
-        Kind = MiSoftKind(MiArchPteRead(Proto));
+        Pte = MiArchPteRead(Proto);
+        Kind = MiSoftKind(Pte);
 
         if (Kind == MiSoftResident)
         {
@@ -3966,11 +3970,47 @@ MiSegmentPurge(
         }
 
         if (Kind == MiSoftTransition)
-            MiSegmentDiscardPage(Segment, Proto);
+        {
+            BOOLEAN Discard = TRUE;
+
+            if (PreserveModified)
+            {
+                ULONG Frame = (ULONG)MiSoftValue(Pte);
+                UCHAR Flags;
+                KIRQL PfnIrql;
+
+                PfnIrql = MiPfnLock(&Segment->System->Pfn, Frame);
+                Flags = MI_PFN_FLAGS(&Segment->System->Pfn.Pfn[Frame]);
+                MiPfnUnlock(&Segment->System->Pfn, Frame, PfnIrql);
+                if ((Flags & (MI_PFN_FLAG_MODIFIED | MI_PFN_FLAG_IN_FLIGHT)) != 0)
+                    Discard = FALSE;
+            }
+
+            if (Discard)
+                MiSegmentDiscardPage(Segment, Proto);
+        }
     }
 
     MI_MUTEX_RELEASE(&Segment->Lock);
     return Complete;
+}
+
+BOOLEAN
+MiSegmentPurge(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Offset,
+    _In_ ULONG64 Length)
+{
+    return MiSegmentPurgeInternal(Segment, Offset, Length, FALSE);
+}
+
+BOOLEAN
+MiSegmentPurgeTruncation(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Offset,
+    _In_ ULONG64 Length)
+{
+    return MiSegmentPurgeInternal(Segment, Offset, Length, TRUE);
 }
 
 BOOLEAN

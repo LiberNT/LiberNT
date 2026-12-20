@@ -2288,6 +2288,15 @@ ClasspRefreshFunctionSupportInfo(
     _In_ BOOLEAN ForceQuery
     );
 
+#ifdef __LIBERNT__
+ULONG
+ClasspDumpTransferLimit(
+    _In_ ULONG PortLimit,
+    _In_ ULONG BytesPerSector,
+    _In_ PCLASS_VPD_B0_DATA BlockLimits
+    );
+#endif
+
 NTSTATUS
 ClasspBlockLimitsDataSnapshot(
     _In_ PFUNCTIONAL_DEVICE_EXTENSION FdoExtension,
