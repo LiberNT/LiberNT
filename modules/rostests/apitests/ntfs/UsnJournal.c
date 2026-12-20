@@ -1241,17 +1241,122 @@ START_TEST(UsnJournalPage)
     CloseHandle(Volume);
 }
 
-START_TEST(UsnJournalWait)
+/* Returns TRUE once it has deleted the journal itself */
+static
+BOOL
+CheckWaitingReads(_In_ HANDLE Volume,
+                  _In_ HANDLE Query,
+                  _Inout_ PUSN_JOURNAL_DATA_V0 Data,
+                  _Out_writes_bytes_(READ_BUFFER_SIZE) PUCHAR Buffer,
+                  _Inout_ LPOVERLAPPED Overlapped)
 {
     WCHAR FilePath[MAX_PATH];
-    USN_JOURNAL_DATA_V0 Data;
     READ_USN_JOURNAL_DATA_V0 Read;
-    OVERLAPPED Overlapped;
-    PUCHAR Buffer;
     ULONGLONG FileRef;
     DWORD Returned, Wait;
-    HANDLE Volume, Query, File;
+    HANDLE File;
     BOOL Result, Pending;
+
+    ZeroMemory(&Read, sizeof(Read));
+    Read.StartUsn = Data->NextUsn;
+    Read.ReasonMask = MAXDWORD;
+    Read.BytesToWaitFor = 1;
+    Read.UsnJournalID = Data->UsnJournalID;
+    SetLastError(0xdeadbeef);
+    Result = DeviceIoControl(Volume, FSCTL_READ_USN_JOURNAL, &Read, sizeof(Read), Buffer, READ_BUFFER_SIZE,
+                             &Returned, Overlapped);
+    Pending = !Result && GetLastError() == ERROR_IO_PENDING;
+    ok(Pending, "Waiting read: %d, %lu\n", Result, GetLastError());
+    if (!Pending)
+        return FALSE;
+    SetLastError(0xdeadbeef);
+    Result = GetOverlappedResult(Volume, Overlapped, &Returned, FALSE);
+    ok(!Result && GetLastError() == ERROR_IO_INCOMPLETE, "Waiting read before a change: %d, %lu\n",
+       Result, GetLastError());
+
+    StringCchPrintfW(FilePath, ARRAYSIZE(FilePath), L"%lsusnwait-%lu.txt", VolumeRoot, GetCurrentProcessId());
+    File = CreateFileW(FilePath, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Creating %ls failed: %lu\n", FilePath, GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        CancelIoEx(Volume, Overlapped);
+        GetOverlappedResult(Volume, Overlapped, &Returned, TRUE);
+        return FALSE;
+    }
+    CloseHandle(File);
+    FileRef = GetPathReference(FilePath);
+    /* The bound only keeps a broken implementation from hanging the test */
+    Wait = WaitForSingleObject(Overlapped->hEvent, 30000);
+    ok(Wait == WAIT_OBJECT_0, "The waiting read did not complete: %lu\n", Wait);
+    if (Wait != WAIT_OBJECT_0)
+        CancelIoEx(Volume, Overlapped);
+    Returned = 0;
+    Result = GetOverlappedResult(Volume, Overlapped, &Returned, TRUE);
+    ok(Result, "Waiting read failed: %lu\n", GetLastError());
+    ok(Returned > sizeof(USN) + V2_NAME_OFFSET, "Waiting read returned %lu bytes\n", Returned);
+    if (Result && Returned > sizeof(USN) + V2_NAME_OFFSET)
+    {
+        const USN_RECORD_V2 *Record = (const USN_RECORD_V2 *)(Buffer + sizeof(USN));
+
+        ok(Record->FileReferenceNumber == FileRef && Record->Reason == USN_REASON_FILE_CREATE,
+           "Waiting read returned %I64x %08lx\n", Record->FileReferenceNumber, Record->Reason);
+        ok(Record->Usn == Data->NextUsn, "Waiting read returned usn %I64d for %I64d\n",
+           Record->Usn, Data->NextUsn);
+    }
+
+    ok(QueryJournal(Query, Data), "Query failed: %lu\n", GetLastError());
+    ResetEvent(Overlapped->hEvent);
+    Read.StartUsn = Data->NextUsn;
+    SetLastError(0xdeadbeef);
+    Result = DeviceIoControl(Volume, FSCTL_READ_USN_JOURNAL, &Read, sizeof(Read), Buffer, READ_BUFFER_SIZE,
+                             &Returned, Overlapped);
+    ok(!Result && GetLastError() == ERROR_IO_PENDING, "Second waiting read: %d, %lu\n", Result, GetLastError());
+    ok(CancelIoEx(Volume, Overlapped), "CancelIoEx failed: %lu\n", GetLastError());
+    SetLastError(0xdeadbeef);
+    Result = GetOverlappedResult(Volume, Overlapped, &Returned, TRUE);
+    ok(!Result && GetLastError() == ERROR_OPERATION_ABORTED, "Cancelled read: %d, %lu\n", Result, GetLastError());
+
+    Read.BytesToWaitFor = 0;
+    ResetEvent(Overlapped->hEvent);
+    Returned = 0;
+    Result = DeviceIoControl(Volume, FSCTL_READ_USN_JOURNAL, &Read, sizeof(Read), Buffer, READ_BUFFER_SIZE,
+                             &Returned, Overlapped);
+    if (!Result && GetLastError() == ERROR_IO_PENDING)
+        Result = GetOverlappedResult(Volume, Overlapped, &Returned, TRUE);
+    ok(Result && Returned == sizeof(USN) && *(USN *)Buffer == Read.StartUsn,
+       "Read without waiting: %d, %lu bytes, next %I64d\n", Result, Returned, Result ? *(USN *)Buffer : -1);
+
+    ok(DeleteFileW(FilePath), "DeleteFileW failed: %lu\n", GetLastError());
+    ok(QueryJournal(Query, Data), "Query failed: %lu\n", GetLastError());
+    ResetEvent(Overlapped->hEvent);
+    Read.StartUsn = Data->NextUsn;
+    Read.BytesToWaitFor = 1;
+    SetLastError(0xdeadbeef);
+    Result = DeviceIoControl(Volume, FSCTL_READ_USN_JOURNAL, &Read, sizeof(Read), Buffer, READ_BUFFER_SIZE,
+                             &Returned, Overlapped);
+    ok(!Result && GetLastError() == ERROR_IO_PENDING, "Waiting read before delete: %d, %lu\n", Result,
+       GetLastError());
+    StopJournal(Query, Data->UsnJournalID);
+    Wait = WaitForSingleObject(Overlapped->hEvent, 30000);
+    Returned = 0;
+    SetLastError(0xdeadbeef);
+    Result = GetOverlappedResult(Volume, Overlapped, &Returned, FALSE);
+    ok(Wait == WAIT_OBJECT_0 && !Result && GetLastError() == ERROR_JOURNAL_DELETE_IN_PROGRESS && Returned == 0,
+       "Waiting read after delete: wait %lu, %d, %lu, %lu bytes\n", Wait, Result, GetLastError(), Returned);
+    if (Wait != WAIT_OBJECT_0)
+    {
+        CancelIoEx(Volume, Overlapped);
+        GetOverlappedResult(Volume, Overlapped, &Returned, TRUE);
+    }
+    return TRUE;
+}
+
+START_TEST(UsnJournalWait)
+{
+    USN_JOURNAL_DATA_V0 Data;
+    OVERLAPPED Overlapped;
+    PUCHAR Buffer;
+    HANDLE Volume, Query;
 
     if (!FindTestVolume())
         return;
@@ -1272,103 +1377,8 @@ START_TEST(UsnJournalWait)
     ZeroMemory(&Overlapped, sizeof(Overlapped));
     Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     ok(Overlapped.hEvent != NULL, "CreateEventW failed: %lu\n", GetLastError());
-    if (!Overlapped.hEvent)
-        goto Stop;
-    ZeroMemory(&Read, sizeof(Read));
-    Read.StartUsn = Data.NextUsn;
-    Read.ReasonMask = MAXDWORD;
-    Read.BytesToWaitFor = 1;
-    Read.UsnJournalID = Data.UsnJournalID;
-    SetLastError(0xdeadbeef);
-    Result = DeviceIoControl(Volume, FSCTL_READ_USN_JOURNAL, &Read, sizeof(Read), Buffer, READ_BUFFER_SIZE,
-                             &Returned, &Overlapped);
-    Pending = !Result && GetLastError() == ERROR_IO_PENDING;
-    ok(Pending, "Waiting read: %d, %lu\n", Result, GetLastError());
-    if (!Pending)
-        goto Stop;
-    SetLastError(0xdeadbeef);
-    Result = GetOverlappedResult(Volume, &Overlapped, &Returned, FALSE);
-    ok(!Result && GetLastError() == ERROR_IO_INCOMPLETE, "Waiting read before a change: %d, %lu\n",
-       Result, GetLastError());
-
-    StringCchPrintfW(FilePath, ARRAYSIZE(FilePath), L"%lsusnwait-%lu.txt", VolumeRoot, GetCurrentProcessId());
-    File = CreateFileW(FilePath, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-    ok(File != INVALID_HANDLE_VALUE, "Creating %ls failed: %lu\n", FilePath, GetLastError());
-    if (File == INVALID_HANDLE_VALUE)
-    {
-        CancelIoEx(Volume, &Overlapped);
-        GetOverlappedResult(Volume, &Overlapped, &Returned, TRUE);
-        goto Stop;
-    }
-    CloseHandle(File);
-    FileRef = GetPathReference(FilePath);
-    /* The bound only keeps a broken implementation from hanging the test */
-    Wait = WaitForSingleObject(Overlapped.hEvent, 30000);
-    ok(Wait == WAIT_OBJECT_0, "The waiting read did not complete: %lu\n", Wait);
-    if (Wait != WAIT_OBJECT_0)
-        CancelIoEx(Volume, &Overlapped);
-    Returned = 0;
-    Result = GetOverlappedResult(Volume, &Overlapped, &Returned, TRUE);
-    ok(Result, "Waiting read failed: %lu\n", GetLastError());
-    ok(Returned > sizeof(USN) + V2_NAME_OFFSET, "Waiting read returned %lu bytes\n", Returned);
-    if (Result && Returned > sizeof(USN) + V2_NAME_OFFSET)
-    {
-        const USN_RECORD_V2 *Record = (const USN_RECORD_V2 *)(Buffer + sizeof(USN));
-
-        ok(Record->FileReferenceNumber == FileRef && Record->Reason == USN_REASON_FILE_CREATE,
-           "Waiting read returned %I64x %08lx\n", Record->FileReferenceNumber, Record->Reason);
-        ok(Record->Usn == Data.NextUsn, "Waiting read returned usn %I64d for %I64d\n", Record->Usn, Data.NextUsn);
-    }
-
-    ok(QueryJournal(Query, &Data), "Query failed: %lu\n", GetLastError());
-    ResetEvent(Overlapped.hEvent);
-    Read.StartUsn = Data.NextUsn;
-    SetLastError(0xdeadbeef);
-    Result = DeviceIoControl(Volume, FSCTL_READ_USN_JOURNAL, &Read, sizeof(Read), Buffer, READ_BUFFER_SIZE,
-                             &Returned, &Overlapped);
-    ok(!Result && GetLastError() == ERROR_IO_PENDING, "Second waiting read: %d, %lu\n", Result, GetLastError());
-    ok(CancelIoEx(Volume, &Overlapped), "CancelIoEx failed: %lu\n", GetLastError());
-    SetLastError(0xdeadbeef);
-    Result = GetOverlappedResult(Volume, &Overlapped, &Returned, TRUE);
-    ok(!Result && GetLastError() == ERROR_OPERATION_ABORTED, "Cancelled read: %d, %lu\n", Result, GetLastError());
-
-    Read.BytesToWaitFor = 0;
-    ResetEvent(Overlapped.hEvent);
-    Returned = 0;
-    Result = DeviceIoControl(Volume, FSCTL_READ_USN_JOURNAL, &Read, sizeof(Read), Buffer, READ_BUFFER_SIZE,
-                             &Returned, &Overlapped);
-    if (!Result && GetLastError() == ERROR_IO_PENDING)
-        Result = GetOverlappedResult(Volume, &Overlapped, &Returned, TRUE);
-    ok(Result && Returned == sizeof(USN) && *(USN *)Buffer == Read.StartUsn,
-       "Read without waiting: %d, %lu bytes, next %I64d\n", Result, Returned, Result ? *(USN *)Buffer : -1);
-
-    ok(DeleteFileW(FilePath), "DeleteFileW failed: %lu\n", GetLastError());
-    ok(QueryJournal(Query, &Data), "Query failed: %lu\n", GetLastError());
-    ResetEvent(Overlapped.hEvent);
-    Read.StartUsn = Data.NextUsn;
-    Read.BytesToWaitFor = 1;
-    SetLastError(0xdeadbeef);
-    Result = DeviceIoControl(Volume, FSCTL_READ_USN_JOURNAL, &Read, sizeof(Read), Buffer, READ_BUFFER_SIZE,
-                             &Returned, &Overlapped);
-    ok(!Result && GetLastError() == ERROR_IO_PENDING, "Waiting read before delete: %d, %lu\n", Result,
-       GetLastError());
-    StopJournal(Query, Data.UsnJournalID);
-    Wait = WaitForSingleObject(Overlapped.hEvent, 30000);
-    Returned = 0;
-    SetLastError(0xdeadbeef);
-    Result = GetOverlappedResult(Volume, &Overlapped, &Returned, FALSE);
-    ok(Wait == WAIT_OBJECT_0 && !Result && GetLastError() == ERROR_JOURNAL_DELETE_IN_PROGRESS && Returned == 0,
-       "Waiting read after delete: wait %lu, %d, %lu, %lu bytes\n", Wait, Result, GetLastError(), Returned);
-    if (Wait != WAIT_OBJECT_0)
-    {
-        CancelIoEx(Volume, &Overlapped);
-        GetOverlappedResult(Volume, &Overlapped, &Returned, TRUE);
-    }
-    goto Cleanup;
-
-Stop:
-    StopJournal(Query, Data.UsnJournalID);
-Cleanup:
+    if (!Overlapped.hEvent || !CheckWaitingReads(Volume, Query, &Data, Buffer, &Overlapped))
+        StopJournal(Query, Data.UsnJournalID);
     if (Overlapped.hEvent)
         CloseHandle(Overlapped.hEvent);
     HeapFree(GetProcessHeap(), 0, Buffer);
@@ -1600,6 +1610,79 @@ START_TEST(UsnJournalMetadata)
                    USN_REASON_CLOSE | USN_REASON_DATA_OVERWRITE | USN_REASON_FILE_DELETE);
 
     ok(RemoveDirectoryW(DirPath), "RemoveDirectoryW failed: %lu\n", GetLastError());
+    StopJournal(Volume, Data.UsnJournalID);
+    HeapFree(GetProcessHeap(), 0, Records);
+    CloseHandle(Volume);
+}
+
+/* Data changed through a mapped view and flushed is recorded as an overwrite */
+START_TEST(UsnJournalMapped)
+{
+    static const ULONG Expected[] = { USN_REASON_DATA_OVERWRITE, USN_REASON_DATA_OVERWRITE | USN_REASON_CLOSE };
+    WCHAR FilePath[MAX_PATH];
+    USN_JOURNAL_DATA_V0 Data;
+    UCHAR Block[4096];
+    PTEST_RECORD Records;
+    ULONGLONG FileRef;
+    HANDLE Volume, File, Mapping;
+    PUCHAR View;
+    DWORD Written;
+    ULONG Count;
+    USN Start;
+
+    if (!FindTestVolume())
+        return;
+    Volume = OpenVolume(FALSE);
+    if (Volume == INVALID_HANDLE_VALUE)
+        return;
+    Records = HeapAlloc(GetProcessHeap(), 0, MAX_TEST_RECORDS * sizeof(*Records));
+    if (!Records || !StartJournal(Volume, &Data))
+    {
+        HeapFree(GetProcessHeap(), 0, Records);
+        CloseHandle(Volume);
+        return;
+    }
+
+    StringCchPrintfW(FilePath, ARRAYSIZE(FilePath), L"%lsusnmap-%lu.bin", VolumeRoot, GetCurrentProcessId());
+    File = CreateFileW(FilePath, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Creating %ls failed: %lu\n", FilePath, GetLastError());
+    if (File != INVALID_HANDLE_VALUE)
+    {
+        FillMemory(Block, sizeof(Block), 'a');
+        ok(WriteFile(File, Block, sizeof(Block), &Written, NULL) && Written == sizeof(Block),
+           "WriteFile failed: %lu\n", GetLastError());
+        CloseHandle(File);
+        FileRef = GetPathReference(FilePath);
+        ok(QueryJournal(Volume, &Data), "Query failed: %lu\n", GetLastError());
+        Start = Data.NextUsn;
+
+        File = CreateFileW(FilePath, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        ok(File != INVALID_HANDLE_VALUE, "Opening %ls failed: %lu\n", FilePath, GetLastError());
+        Mapping = File != INVALID_HANDLE_VALUE ? CreateFileMappingW(File, NULL, PAGE_READWRITE, 0, 0, NULL) : NULL;
+        ok(Mapping != NULL, "CreateFileMappingW failed: %lu\n", GetLastError());
+        View = Mapping ? MapViewOfFile(Mapping, FILE_MAP_WRITE, 0, 0, 0) : NULL;
+        ok(View != NULL, "MapViewOfFile failed: %lu\n", GetLastError());
+        if (View)
+        {
+            View[0] = 'b';
+            ok(FlushViewOfFile(View, 0), "FlushViewOfFile failed: %lu\n", GetLastError());
+            if (ReadJournal(Volume, Data.UsnJournalID, Start, MAXDWORD, 0, Records, MAX_TEST_RECORDS, &Count, NULL,
+                            NULL))
+            {
+                ExpectReasons(Records, Count, FileRef, Expected, 1, "Flushed change through a mapped view");
+            }
+            ok(UnmapViewOfFile(View), "UnmapViewOfFile failed: %lu\n", GetLastError());
+        }
+        if (Mapping)
+            CloseHandle(Mapping);
+        if (File != INVALID_HANDLE_VALUE)
+            CloseHandle(File);
+
+        if (ReadJournal(Volume, Data.UsnJournalID, Start, MAXDWORD, 0, Records, MAX_TEST_RECORDS, &Count, NULL, NULL))
+            ExpectReasons(Records, Count, FileRef, Expected, ARRAYSIZE(Expected), "Change through a mapped view");
+        ok(DeleteFileW(FilePath), "DeleteFileW failed: %lu\n", GetLastError());
+    }
+
     StopJournal(Volume, Data.UsnJournalID);
     HeapFree(GetProcessHeap(), 0, Records);
     CloseHandle(Volume);

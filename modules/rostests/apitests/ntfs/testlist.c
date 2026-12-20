@@ -38,6 +38,7 @@ extern void func_ShortNameDelete(void);
 extern void func_ShortNameReplace(void);
 extern void func_ShortNameReuse(void);
 extern void func_UsnJournalLifecycle(void);
+extern void func_UsnJournalMapped(void);
 extern void func_UsnJournalRecords(void);
 extern void func_UsnJournalFileData(void);
 extern void func_UsnJournalPage(void);
@@ -77,6 +78,7 @@ const struct test winetest_testlist[] =
     { "ShortNameReplace", func_ShortNameReplace },
     { "ShortNameReuse", func_ShortNameReuse },
     { "UsnJournalLifecycle", func_UsnJournalLifecycle },
+    { "UsnJournalMapped", func_UsnJournalMapped },
     { "UsnJournalRecords", func_UsnJournalRecords },
     { "UsnJournalFileData", func_UsnJournalFileData },
     { "UsnJournalPage", func_UsnJournalPage },

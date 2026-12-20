@@ -848,6 +848,7 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     PEX_RUNDOWN_REF WriteRef = NULL;
     LONGLONG UsnOldSize = 0;
     ULONG UsnReason = 0;
+    BOOLEAN ViewFlush = FALSE;
 
     IrpSp = IoGetCurrentIrpStackLocation(Irp);
 
@@ -988,6 +989,10 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     /* Paging I/O is serviced while a caller may already hold MainResource,
      * so it synchronizes on PagingIoResource instead. */
     PagingIo = BooleanFlagOn(Irp->Flags, IRP_PAGING_IO);
+    /* A paging write outside the lazy and modified page writers, with the file not held, flushes a mapped view */
+    ViewFlush = PagingIo && IoGetTopLevelIrp() == NULL && !FileCB->PagingFileOpen &&
+                !ExIsResourceAcquiredSharedLite(NtfsGetMainResource(FileCB));
+    /* FIXME: pages of a mapped view written by the modified page writer post no change journal reason */
     KeEnterCriticalRegion();
     if (PagingIo)
         ExAcquireResourceSharedLite(NtfsGetPagingIoResource(FileCB), TRUE);
@@ -998,12 +1003,9 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     ASSERT(!PagingIo || ByteOffset.QuadPart >= 0);
     if (!PagingIo && ByteOffset.HighPart == -1 && ByteOffset.LowPart == FILE_WRITE_TO_END_OF_FILE)
         ByteOffset.QuadPart = NtfsGetCommonFcbHeader(FileCB)->FileSize.QuadPart;
-    /* TODO: data written through a mapped view arrives as paging I/O and posts no change journal reason */
     if (!PagingIo)
-    {
         ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
-        UsnOldSize = NtfsGetCommonFcbHeader(FileCB)->FileSize.QuadPart;
-    }
+    UsnOldSize = NtfsGetCommonFcbHeader(FileCB)->FileSize.QuadPart;
 
     if (PagingIo)
     {
@@ -1161,6 +1163,8 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             if (NT_SUCCESS(Status))
             {
                 InterlockedOr((volatile LONG *)&FileObj->Flags, FO_FILE_MODIFIED);
+                if (ViewFlush)
+                    UsnReason = NtfsUsnWriteReason(FileCB, ByteOffset.QuadPart, Length, UsnOldSize);
                 if (!PagingIo && BooleanFlagOn(FileObj->Flags, FO_SYNCHRONOUS_IO))
                     FileObj->CurrentByteOffset.QuadPart = ByteOffset.QuadPart + Length;
             }
@@ -1283,7 +1287,7 @@ WriteDone:
             if (!PagingIo && (FileObj->Flags & FO_SYNCHRONOUS_IO))
                 FileObj->CurrentByteOffset.QuadPart = ByteOffset.QuadPart + Length;
             Irp->IoStatus.Information = Length;
-            if (!PagingIo)
+            if (!PagingIo || ViewFlush)
                 UsnReason = NtfsUsnWriteReason(FileCB, ByteOffset.QuadPart, Length, UsnOldSize);
         }
     }
