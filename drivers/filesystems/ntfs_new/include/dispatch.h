@@ -296,7 +296,7 @@ NtfsApplyPendingArchive(_In_ struct _VolumeContextBlock* VolCB,
 
 NTSTATUS
 NtfsCommitFileRange(_In_ struct _VolumeContextBlock* VolCB,
-                    _In_ struct _FCB* FileCB,
+                    _Inout_ struct _FCB* FileCB,
                     _In_ ULONGLONG FileOffset,
                     _In_ ULONGLONG Length);
 

@@ -24,11 +24,12 @@ NtfsFlushStatus(_In_ PVolumeContextBlock VolCB, _In_ NTSTATUS Status)
     return Status;
 }
 
+static
 NTSTATUS
-NtfsCommitFileRange(_In_ PVolumeContextBlock VolCB,
-                    _In_ PFileContextBlock FileCB,
-                    _In_ ULONGLONG FileOffset,
-                    _In_ ULONGLONG Length)
+NtfsFlushDataRange(_In_ PVolumeContextBlock VolCB,
+                   _In_ PFileContextBlock FileCB,
+                   _In_ ULONGLONG FileOffset,
+                   _In_ ULONGLONG Length)
 {
     NtfsRetrievalExtent Extent;
     ULONGLONG ReturnedStartingVcn;
@@ -177,7 +178,7 @@ NtfsFlushFileMetadata(_In_ PVolumeContextBlock VolCB,
         if (Length)
         {
             Status = DataOffset >= StreamBytes ? STATUS_SUCCESS :
-                     NtfsCommitFileRange(VolCB, FileCB, DataOffset, min(DataLength, StreamBytes - DataOffset));
+                     NtfsFlushDataRange(VolCB, FileCB, DataOffset, min(DataLength, StreamBytes - DataOffset));
             Status = NtfsFlushStatus(VolCB, Status);
             if (NT_SUCCESS(Status))
                 Status = NtfsFlushStatus(VolCB, NtfsDiskFlushRangeKm(VolCB->StorageDevice, Offset, Length));
@@ -211,6 +212,85 @@ NtfsFlushFileMetadata(_In_ PVolumeContextBlock VolCB,
     }
 
     if (!Length && Allocation)
+    {
+        FileCB->RecordFlushArmed = TRUE;
+        FileCB->FlushedAllocation = Allocation;
+    }
+    return Status;
+}
+
+NTSTATUS
+NtfsCommitFileRange(_In_ PVolumeContextBlock VolCB,
+                    _Inout_ PFileContextBlock FileCB,
+                    _In_ ULONGLONG FileOffset,
+                    _In_ ULONGLONG Length)
+{
+    ULONGLONG Allocation, ClusterBytes, Generation, Offset;
+    ULONG RecordBytes = 0;
+    NTSTATUS Status;
+
+    if (!Length)
+        return STATUS_SUCCESS;
+    if (!VolCB->StorageDevice || !VolCB->DiskVolume || !FileCB->FileRec ||
+        FileOffset > ~(ULONGLONG)0 - Length)
+        return STATUS_INVALID_PARAMETER;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
+    NtfsAcquireMetadata(VolCB);
+    Generation = VolCB->MetadataMoveGeneration;
+    Allocation = NtfsFileRecordGetAllocationSignature(FileCB->FileRec);
+    ClusterBytes = (ULONGLONG)VolCB->BytesPerSector * NtfsVolumeGetSectorsPerCluster(VolCB->DiskVolume);
+    if (Allocation && FileCB->RecordFlushArmed && Allocation == FileCB->FlushedAllocation &&
+        NT_SUCCESS(NtfsFileRecordGetDiskRange(FileCB->FileRec, &Offset, &RecordBytes)) && RecordBytes &&
+        NtfsFileRecordGetNumber(FileCB->FileRec) >= max((ULONGLONG)4, ClusterBytes / RecordBytes))
+    {
+        PAttribute Attribute = NtfsFileRecordGetAttribute(FileCB->FileRec,
+                                                          FileCB->RequestedType,
+                                                          FileCB->RequestedStream);
+        /* Extending initialized data can also dirty the gap and parent indexes. */
+        if (!Attribute || !Attribute->IsNonResident || Attribute->Flags ||
+            FileOffset + Length >= Attribute->NonResident.InitalizedDataSize)
+            RecordBytes = 0;
+    }
+    else
+    {
+        RecordBytes = 0;
+    }
+    NtfsReleaseMetadata(VolCB);
+
+    for (;;)
+    {
+        ULONGLONG CurrentGeneration;
+
+        if (ReadBooleanAcquire(&VolCB->DeviceRemoved))
+            return STATUS_VOLUME_DISMOUNTED;
+        if (RecordBytes)
+        {
+            Status = NtfsFlushStatus(VolCB, NtfsFlushDataRange(VolCB, FileCB, FileOffset, Length));
+            if (NT_SUCCESS(Status))
+                Status = NtfsFlushStatus(VolCB, NtfsDiskFlushRangeKm(VolCB->StorageDevice, Offset, RecordBytes));
+        }
+        else
+        {
+            Status = NtfsFlushStatus(VolCB, NtfsDiskFlushVolumeKm(VolCB->StorageDevice));
+        }
+        if (NT_SUCCESS(Status))
+            Status = NtfsDiskFlushMediaKm(VolCB->StorageDevice);
+
+        NtfsAcquireMetadata(VolCB);
+        CurrentGeneration = VolCB->MetadataMoveGeneration;
+        NtfsReleaseMetadata(VolCB);
+        if (!RecordBytes || Generation != CurrentGeneration)
+            FileCB->RecordFlushArmed = FALSE;
+        if (!NT_SUCCESS(Status))
+            return Status;
+        if (Generation == CurrentGeneration)
+            break;
+        Generation = CurrentGeneration;
+        RecordBytes = 0;
+    }
+
+    if (!RecordBytes && Allocation)
     {
         FileCB->RecordFlushArmed = TRUE;
         FileCB->FlushedAllocation = Allocation;

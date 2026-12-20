@@ -62,6 +62,8 @@ static LONGLONG FlushedOffset;
 static ULONG FlushedLength;
 static Attribute Stream;
 static ULONGLONG Allocation = 1;
+static ULONG RecordNumber = 64;
+static UINT8 SectorsPerCluster = 8;
 static NtfsRetrievalExtent Mapping;
 static NTSTATUS MappingStatus;
 static bool SparsePrefix;
@@ -149,8 +151,10 @@ static NTSTATUS NtfsDiskFlushRangeKm(void *Device, ULONGLONG Offset, ULONG Lengt
         MoveMetadata(Device, Moves);
         return Record("mft");
     }
-    if (Offset == 200ULL * 4096 && Length == 4096)
+    if (Offset == 200ULL * SectorsPerCluster * 512 && Length == (ULONG)SectorsPerCluster * 512)
         return Record("data");
+    if (Offset == 202ULL * 4096 && Length == 4096)
+        return Record("tail");
     if (Offset == 201 * 4096 && Length == 4096)
         return Record("second");
     if (Offset == 200 * 4096 && Length == 2 * 4096)
@@ -158,8 +162,6 @@ static NTSTATUS NtfsDiskFlushRangeKm(void *Device, ULONGLONG Offset, ULONG Lengt
     return Record("unexpected-range");
 }
 
-static ULONG RecordNumber = 64;
-static UINT8 SectorsPerCluster = 8;
 #define NtfsFileRecordGetNumber TestFileRecordGetNumber
 static ULONG NtfsFileRecordGetNumber(PNtfsFileRecord) { return RecordNumber; }
 
@@ -226,6 +228,31 @@ static void Expect(File &F, const char *Label, const char *Expected, NTSTATUS Ex
     }
 }
 
+static void ExpectWriteThrough(File &F, ULONGLONG Offset, ULONG Length, const char *Expected,
+                               NTSTATUS ExpectedStatus = STATUS_SUCCESS, const char *Failure = "",
+                               const char *Removal = "")
+{
+    Volume V = {512, &Disk, &V, FALSE, FALSE, {}, 0};
+    Events.clear();
+    FailAt = Failure;
+    RemoveAt = Removal;
+    ActiveVolume = &V;
+    V.DeviceRemoved = RemoveAt == "before";
+    ExAcquireResourceExclusiveLite(&F, TRUE);
+    NTSTATUS Status = NtfsCommitFileRange(&V, &F, Offset, Length);
+    ExReleaseResourceLite(&F);
+    ActiveVolume = nullptr;
+    ASSERT(!MetadataOwner);
+    ++Checks;
+    if (Status != ExpectedStatus || Events != Expected)
+    {
+        std::fprintf(stderr, "write through at %llu, failure [%s]: got %08x [%s], expected %08x [%s]\n",
+                     (unsigned long long)Offset, Failure, (unsigned)Status, Events.c_str(),
+                     (unsigned)ExpectedStatus, Expected);
+        ++Failures;
+    }
+}
+
 static void ExpectRange(File &F, const char *Label, LONGLONG Offset, ULONG Length, const char *Expected,
                         NTSTATUS ExpectedStatus = STATUS_SUCCESS, const char *Failure = "")
 {
@@ -254,6 +281,8 @@ int main()
     File F = {&Record, FALSE, FALSE, FALSE, 0, 0, TypeData, nullptr};
     Stream.IsNonResident = TRUE;
     Stream.NonResident.AllocatedSize = 4096;
+    Stream.NonResident.DataSize = 4096;
+    Stream.NonResident.InitalizedDataSize = 4096;
     Mapping.NextVcn = 1;
     Count = 1;
     Mapping.Lcn = 200;
@@ -261,6 +290,34 @@ int main()
     Expect(F, "removal during initial flush", "pages size blocks", STATUS_VOLUME_DISMOUNTED, "", "blocks");
     Expect(F, "first file flush", "pages size blocks media");
     Expect(F, "stable allocation", "pages size map data mft media");
+    ExpectWriteThrough(F, 0, 0, "");
+    ExpectWriteThrough(F, ~0ULL, 1, "", STATUS_INVALID_PARAMETER);
+    ExpectWriteThrough(F, 0, 512, "map data mft media");
+    ExpectWriteThrough(F, 0, 512, "map data", IoError, "data");
+    ExpectWriteThrough(F, 0, 512, "map data mft", IoError, "mft");
+    ExpectWriteThrough(F, 0, 512, "map data mft media", IoError, "media");
+    ExpectWriteThrough(F, 0, 512, "map data mft media");
+    SectorsPerCluster = 128;
+    Stream.NonResident.AllocatedSize = 65536;
+    RecordNumber = 63;
+    ExpectWriteThrough(F, 0, 512, "blocks media");
+    RecordNumber = 64;
+    ExpectWriteThrough(F, 0, 512, "map data mft media");
+    SectorsPerCluster = 8;
+    Stream.NonResident.AllocatedSize = 4096;
+    Moves = 2;
+    ExpectWriteThrough(F, 0, 512, "map data mft media blocks media blocks media");
+    Moves = 1;
+    ExpectWriteThrough(F, 0, 512, "map data mft media blocks", IoError, "blocks");
+    Moves = 0;
+    ExpectWriteThrough(F, 0, 512, "blocks media");
+    ExpectWriteThrough(F, 0, 512, "", STATUS_VOLUME_DISMOUNTED, "", "before");
+    ExpectWriteThrough(F, 0, 512, "map data", STATUS_VOLUME_DISMOUNTED, "", "data");
+    ExpectWriteThrough(F, 0, 512, "map data mft", STATUS_VOLUME_DISMOUNTED, "", "mft");
+    Moves = 1;
+    ExpectWriteThrough(F, 0, 512, "map data mft media", STATUS_VOLUME_DISMOUNTED, "", "media");
+    Moves = 0;
+    ExpectWriteThrough(F, 0, 512, "blocks media");
     MediaMoves = 1;
     Expect(F, "record moved during media flush", "pages size map data mft media blocks media");
     MediaMoves = 2;
@@ -313,6 +370,7 @@ int main()
     Expect(F, "record writeback failure", "pages size map data mft", IoError, "mft");
     MappingStatus = STATUS_FILE_CORRUPT_ERROR;
     Expect(F, "mapping failure", "pages size map", MappingStatus);
+    ExpectWriteThrough(F, 0, 512, "map", MappingStatus);
     MappingStatus = STATUS_END_OF_FILE;
     Expect(F, "early end of nonresident mapping", "pages size map", STATUS_END_OF_FILE);
     MappingStatus = STATUS_BUFFER_OVERFLOW;
@@ -330,6 +388,20 @@ int main()
     Mapping.Lcn = -1;
     Expect(F, "sparse hole", "pages size map mft media");
     Mapping.Lcn = 200;
+    Mapping.NextVcn = 3;
+    Stream.NonResident.AllocatedSize = 12288;
+    Stream.NonResident.DataSize = 12288;
+    Allocation++;
+    ExpectWriteThrough(F, 0, 512, "blocks media", IoError, "media");
+    ExpectWriteThrough(F, 0, 512, "blocks media");
+    Stream.NonResident.InitalizedDataSize = 8704;
+    ExpectWriteThrough(F, 8192, 512, "blocks media");
+    ExpectWriteThrough(F, 8192, 512, "blocks", IoError, "blocks");
+    Stream.NonResident.InitalizedDataSize = 12288;
+    ExpectWriteThrough(F, 8192, 512, "blocks media");
+    ExpectWriteThrough(F, 8192, 512, "map tail mft media");
+    Stream.NonResident.InitalizedDataSize = 8192;
+    Stream.NonResident.DataSize = 8192;
     Stream.NonResident.AllocatedSize = 8192;
     Mapping.NextVcn = 2;
     ExpectRange(F, "first cluster", 0, 4096, "pages size map data mft media");
@@ -361,10 +433,18 @@ int main()
     Stream.Flags = ATTR_SPARSE;
     SparsePrefix = true;
     Expect(F, "allocated data beyond sparse prefix", "pages size map map data mft media");
+    ExpectWriteThrough(F, 4096, 512, "blocks media");
     SparsePrefix = false;
     Stream = {};
     Stream.IsNonResident = FALSE;
+    Stream.Resident.DataLength = 8;
+    MappingStatus = STATUS_END_OF_FILE;
     Expect(F, "resident stream", "pages size mft media");
+    ExpectWriteThrough(F, 0, 8, "blocks media");
+    Allocation++;
+    ExpectWriteThrough(F, 0, 8, "blocks", IoError, "blocks");
+    ExpectWriteThrough(F, 0, 8, "blocks media");
+    ExpectWriteThrough(F, 0, 8, "blocks media");
     ExpectRange(F, "range of a resident stream", 0, 1, "pages size mft media");
     RecordNumber = 3;
     Expect(F, "last of four mirrored records", "pages size blocks media");
