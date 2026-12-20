@@ -846,7 +846,7 @@
 2527 stub @
 2528 stub IsThreadMessageQueueAttached
 2529 stub DisableImmersiveOwner
-2530 stub WaitAvailableMessageEx
+2530 stdcall WaitAvailableMessageEx(long long) NtUserWaitAvailableMessageEx
 2531 stub SetCalibrationData
 2532 stub SetDisplayMapping
 2533 stub CanBrokerForceForeground

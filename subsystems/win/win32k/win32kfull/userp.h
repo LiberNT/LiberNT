@@ -411,6 +411,7 @@ struct _W32K_QUEUE
     PVOID CompletionObject;
     LIST_ENTRY CompletionWindows;
     LIST_ENTRY DispatchNotifications;
+    ULONG StateFlags;
 };
 
 #define W32K_QS_EVENT 0x2000UL

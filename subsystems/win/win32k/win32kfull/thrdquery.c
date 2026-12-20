@@ -110,3 +110,69 @@ NtUserCheckProcessSession(
     ObDereferenceObject(Process);
     return Same;
 }
+
+BOOL
+APIENTRY
+NtUserGetDesktopID(
+    _In_ HDESK DesktopHandle,
+    _Out_ PULONGLONG UserId)
+{
+    PW32K_DESKTOP Desktop;
+    ULONGLONG Id;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = ObReferenceObjectByHandle(DesktopHandle, DESKTOP_READOBJECTS, ExDesktopObjectType, ExGetPreviousMode(),
+                                       (PVOID *)&Desktop, NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    Id = Desktop->DesktopId;
+    ObDereferenceObject(Desktop);
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserId, sizeof(*UserId), sizeof(ULONG));
+        *UserId = Id;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    return TRUE;
+}
+
+HDESK
+APIENTRY
+NtUserGetInputDesktop(VOID)
+{
+    PW32K_DESKTOP Desktop;
+    HANDLE Handle;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Desktop = W32kGetInputDesktop();
+    if (Desktop != NULL)
+        ObReferenceObject(Desktop);
+    W32kLeaveUser();
+    if (Desktop == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_FUNCTION);
+        return NULL;
+    }
+    Status = ObOpenObjectByPointer(Desktop, 0, NULL, MAXIMUM_ALLOWED, ExDesktopObjectType, ExGetPreviousMode(),
+                                   &Handle);
+    ObDereferenceObject(Desktop);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return NULL;
+    }
+    return (HDESK)Handle;
+}

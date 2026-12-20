@@ -574,3 +574,24 @@ NtUserIsChildWindowDpiMessageEnabled(
     W32kLeaveUser();
     return Enabled;
 }
+
+/* FIXME: the argument shape stands in until measured */
+UINT
+NTAPI
+NtUserGetDpiForCurrentProcess(VOID)
+{
+    PW32K_PROCESS W32Process;
+    ULONG Context;
+    UINT Dpi;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    W32Process = W32kGetCurrentProcess();
+    Context = W32kProcessDpiContext(W32Process != NULL ? W32kFullProcess(W32Process) : NULL);
+    Dpi = W32K_DPI_VALUE(Context);
+    if (Dpi == 0)
+        Dpi = W32kGetMonitorDpiLocked(NULL);
+    W32kLeaveUser();
+    return Dpi;
+}

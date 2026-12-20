@@ -1229,6 +1229,17 @@ W32KAPI INT      WINAPI NtUserSetWindowRgnEx( HWND hwnd, HRGN hrgn, BOOL redraw 
 W32KAPI HANDLE   WINAPI NtUserGetClassIcoCur( HWND hwnd, INT index );
 W32KAPI BOOL     WINAPI NtUserMinMaximize( HWND hwnd, UINT cmd, BOOL keep_hidden );
 W32KAPI BOOL     WINAPI NtUserSetMsgBox( HWND hwnd );
+W32KAPI BOOL     WINAPI NtUserClearWakeMask( void );
+W32KAPI HWND     WINAPI NtUserGetSendMessageReceiver( DWORD tid );
+W32KAPI DWORD    WINAPI NtUserSetThreadState( DWORD flags, DWORD mask );
+W32KAPI BOOL     WINAPI NtUserRealWaitMessageEx( UINT mask, DWORD timeout );
+W32KAPI BOOL     WINAPI NtUserWaitAvailableMessageEx( UINT mask, DWORD timeout );
+W32KAPI BOOL     WINAPI NtUserRealInternalGetMessage( MSG * msg, HWND hwnd, UINT first, UINT last, UINT flags, BOOL get );
+W32KAPI UINT     WINAPI NtUserGetDpiForCurrentProcess( void );
+W32KAPI BOOL     WINAPI NtUserSetVisible( HWND hwnd, BOOL visible );
+W32KAPI BOOL     WINAPI NtUserValidateHandleSecure( HANDLE handle );
+W32KAPI BOOL     WINAPI NtUserGetDesktopID( HDESK desktop, ULONGLONG * id );
+W32KAPI HDESK    WINAPI NtUserGetInputDesktop( void );
 
 /* NtUserCallNoParam codes, not compatible with Windows */
 enum

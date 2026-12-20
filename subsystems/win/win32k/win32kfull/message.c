@@ -3221,3 +3221,126 @@ NtUserQuerySendMessage(
         W32kSetLastError(ERROR_NOACCESS);
     return Found;
 }
+
+/* FIXME: the argument shapes, results and last errors of the services below stand in until measured */
+BOOL
+APIENTRY
+NtUserClearWakeMask(VOID)
+{
+    PW32K_QUEUE Queue;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Queue = W32kCurrentQueue();
+    if (Queue != NULL)
+    {
+        Queue->WakeMask = 0;
+        Queue->ChangedMask = 0;
+    }
+    W32kLeaveUser();
+    return Queue != NULL;
+}
+
+HWND
+APIENTRY
+NtUserGetSendMessageReceiver(
+    _In_ DWORD ThreadId)
+{
+    PW32K_SENT_MESSAGE Sent;
+    PW32K_THREAD W32Thread;
+    PW32K_QUEUE Queue;
+    PLIST_ENTRY Entry;
+    PETHREAD Thread;
+    NTSTATUS Status;
+    HWND Receiver = NULL;
+
+    PAGED_CODE();
+
+    Status = W32kLookupSessionThread(ThreadId, &Thread);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    W32kEnterUserShared();
+    W32Thread = PsGetThreadWin32Thread(Thread);
+    Queue = (W32Thread != NULL && W32Thread->FullState != NULL) ? W32kThreadQueue(W32Thread) : NULL;
+    if (Queue != NULL)
+    {
+        for (Entry = Queue->Outstanding.Flink; Entry != &Queue->Outstanding; Entry = Entry->Flink)
+        {
+            Sent = CONTAINING_RECORD(Entry, W32K_SENT_MESSAGE, SenderLink);
+            if (Sent->Kind == W32kSentSync && !Sent->Replied)
+            {
+                Receiver = Sent->Window;
+                break;
+            }
+        }
+    }
+    W32kLeaveUser();
+    ObDereferenceObject(Thread);
+    return Receiver;
+}
+
+DWORD
+APIENTRY
+NtUserSetThreadState(
+    _In_ DWORD Flags,
+    _In_ DWORD Mask)
+{
+    PW32K_THREAD W32Thread;
+    PW32K_QUEUE Queue;
+    DWORD Previous;
+
+    PAGED_CODE();
+
+    W32Thread = W32kGetCurrentThread();
+    if (W32Thread == NULL)
+        return 0;
+    W32kEnterUserExclusive();
+    if (!NT_SUCCESS(W32kEnsureThreadState(W32Thread)))
+    {
+        W32kLeaveUser();
+        return 0;
+    }
+    Queue = W32kThreadQueue(W32Thread);
+    /* TODO: act on the state bits Windows gives meaning to, such as the active dialog */
+    Previous = Queue->StateFlags;
+    Queue->StateFlags = (Previous & ~Mask) | (Flags & Mask);
+    W32kLeaveUser();
+    return Previous;
+}
+
+BOOL
+APIENTRY
+NtUserRealWaitMessageEx(
+    _In_ UINT Mask,
+    _In_ DWORD Milliseconds)
+{
+    return NtUserMsgWaitForMultipleObjectsEx(0, NULL, Milliseconds, Mask, 0) == WAIT_OBJECT_0;
+}
+
+BOOL
+APIENTRY
+NtUserWaitAvailableMessageEx(
+    _In_ UINT Mask,
+    _In_ DWORD Milliseconds)
+{
+    return NtUserMsgWaitForMultipleObjectsEx(0, NULL, Milliseconds, Mask, MWMO_INPUTAVAILABLE) == WAIT_OBJECT_0;
+}
+
+BOOL
+APIENTRY
+NtUserRealInternalGetMessage(
+    _Out_ PMSG UserMessage,
+    _In_opt_ HWND Window,
+    _In_ UINT First,
+    _In_ UINT Last,
+    _In_ UINT Flags,
+    _In_ BOOL Get)
+{
+    if (Get)
+        return NtUserGetMessage(UserMessage, Window, First, Last);
+    return NtUserPeekMessage(UserMessage, Window, First, Last, Flags);
+}

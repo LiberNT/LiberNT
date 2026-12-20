@@ -412,3 +412,4 @@
 @ stdcall NtUserLockWindowStation(ptr)
 @ stdcall NtUserUnlockWindowStation(ptr)
 @ stdcall NtUserTestForInteractiveUser(ptr)
+@ stdcall NtUserValidateHandleSecure(ptr)

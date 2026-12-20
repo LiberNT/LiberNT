@@ -656,3 +656,27 @@ NtUserGetWindowThreadProcessId(
     }
     return ThreadId;
 }
+
+/* FIXME: the argument shape stands in until measured */
+BOOL
+NTAPI
+NtUserValidateHandleSecure(
+    _In_opt_ HANDLE Handle)
+{
+    W32K_USER_TYPE Type;
+    BOOL Valid = FALSE;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    for (Type = W32kUserWindow; Type < W32kUserTypeCount; Type++)
+    {
+        if (W32kValidateUserHandle(Handle, Type) != NULL)
+        {
+            Valid = TRUE;
+            break;
+        }
+    }
+    W32kLeaveUser();
+    return Valid;
+}

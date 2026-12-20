@@ -2064,3 +2064,34 @@ NtUserMinMaximize(
     W32kLeaveUser();
     return TRUE;
 }
+
+/* FIXME: the argument shape and the result stand in until measured */
+BOOL
+APIENTRY
+NtUserSetVisible(
+    _In_ HWND Handle,
+    _In_ BOOL Visible)
+{
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (Visible)
+        Window->Style |= WS_VISIBLE;
+    else
+        Window->Style &= ~WS_VISIBLE;
+    W32kUpdateWindowView(Window);
+    W32kInvalidateDces();
+    if (!Visible)
+        W32kValidateWindowTree(Window);
+    W32kLeaveUser();
+    return TRUE;
+}

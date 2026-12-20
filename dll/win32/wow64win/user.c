@@ -6642,3 +6642,88 @@ NTSTATUS WINAPI wow64_NtUserSetMsgBox( UINT *args )
 
     return NtUserSetMsgBox( hwnd );
 }
+
+NTSTATUS WINAPI wow64_NtUserClearWakeMask( UINT *args )
+{
+    return NtUserClearWakeMask();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetSendMessageReceiver( UINT *args )
+{
+    DWORD tid = get_ulong( &args );
+
+    return HandleToUlong( NtUserGetSendMessageReceiver( tid ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetThreadState( UINT *args )
+{
+    DWORD flags = get_ulong( &args );
+    DWORD mask = get_ulong( &args );
+
+    return NtUserSetThreadState( flags, mask );
+}
+
+NTSTATUS WINAPI wow64_NtUserRealWaitMessageEx( UINT *args )
+{
+    UINT mask = get_ulong( &args );
+    DWORD timeout = get_ulong( &args );
+
+    return NtUserRealWaitMessageEx( mask, timeout );
+}
+
+NTSTATUS WINAPI wow64_NtUserWaitAvailableMessageEx( UINT *args )
+{
+    UINT mask = get_ulong( &args );
+    DWORD timeout = get_ulong( &args );
+
+    return NtUserWaitAvailableMessageEx( mask, timeout );
+}
+
+NTSTATUS WINAPI wow64_NtUserRealInternalGetMessage( UINT *args )
+{
+    MSG32 *msg32 = get_ptr( &args );
+    HWND hwnd = get_handle( &args );
+    UINT first = get_ulong( &args );
+    UINT last = get_ulong( &args );
+    UINT flags = get_ulong( &args );
+    BOOL get = get_ulong( &args );
+    MSG msg;
+    int ret;
+
+    ret = NtUserRealInternalGetMessage( &msg, hwnd, first, last, flags, get );
+    if (get ? ret != -1 : ret != 0) msg_64to32( &msg, msg32 );
+    return ret;
+}
+
+NTSTATUS WINAPI wow64_NtUserGetDpiForCurrentProcess( UINT *args )
+{
+    return NtUserGetDpiForCurrentProcess();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetVisible( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL visible = get_ulong( &args );
+
+    return NtUserSetVisible( hwnd, visible );
+}
+
+NTSTATUS WINAPI wow64_NtUserValidateHandleSecure( UINT *args )
+{
+    HANDLE handle = get_handle( &args );
+
+    return NtUserValidateHandleSecure( handle );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetDesktopID( UINT *args )
+{
+    HDESK desktop = get_handle( &args );
+    ULONGLONG * id = get_ptr( &args );
+
+    return NtUserGetDesktopID( desktop, id );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetInputDesktop( UINT *args )
+{
+    return HandleToUlong( NtUserGetInputDesktop() );
+}
