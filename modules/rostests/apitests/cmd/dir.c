@@ -90,6 +90,22 @@ CheckTotal(int Caller, const char *Output, const char *Label, size_t Gap, const 
 }
 
 static BOOL
+CreateOwnDirectory(PCWSTR Parent, PWSTR Dir, size_t Size)
+{
+    UINT Try;
+
+    for (Try = 0; Try < 100; Try++)
+    {
+        StringCchPrintfW(Dir, Size, L"%sdirtest-%lu-%u", Parent, GetCurrentProcessId(), Try);
+        if (CreateDirectoryW(Dir, NULL))
+            return TRUE;
+        if (GetLastError() != ERROR_ALREADY_EXISTS)
+            return FALSE;
+    }
+    return FALSE;
+}
+
+static BOOL
 CreateSparseFile(PCWSTR File)
 {
     FILE_END_OF_FILE_INFO End;
@@ -97,7 +113,7 @@ CreateSparseFile(PCWSTR File)
     HANDLE Handle;
     BOOL Done;
 
-    Handle = CreateFileW(File, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    Handle = CreateFileW(File, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     if (Handle == INVALID_HANDLE_VALUE)
         return FALSE;
     Done = DeviceIoControl(Handle, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &Returned, NULL);
@@ -144,9 +160,9 @@ TestLargeTotals(PCWSTR Cmd)
     {
         if (!(Drives & (1 << (Root[0] - L'A'))) || GetDriveTypeW(Root) != DRIVE_FIXED)
             continue;
-        StringCchPrintfW(Dir, ARRAYSIZE(Dir), L"%sdirtest919", Root);
+        if (!CreateOwnDirectory(Root, Dir, ARRAYSIZE(Dir)))
+            continue;
         StringCchPrintfW(File, ARRAYSIZE(File), L"%s\\sparse.bin", Dir);
-        CreateDirectoryW(Dir, NULL);
         if (CreateSparseFile(File))
         {
             TestLargeTotal(Cmd, Dir);
@@ -161,14 +177,18 @@ TestLargeTotals(PCWSTR Cmd)
 
 START_TEST(dir)
 {
-    WCHAR Cmd[MAX_PATH], Dir[MAX_PATH], Arguments[MAX_PATH + 32];
+    WCHAR Cmd[MAX_PATH], Parent[MAX_PATH], Dir[MAX_PATH], Arguments[MAX_PATH + 32];
     char Expected[MAX_PATH + 32], *Output;
+    BOOL Created;
 
     GetSystemDirectoryW(Cmd, ARRAYSIZE(Cmd));
     StringCchCatW(Cmd, ARRAYSIZE(Cmd), L"\\cmd.exe");
-    GetWindowsDirectoryW(Dir, ARRAYSIZE(Dir));
-    StringCchPrintfW(Dir, ARRAYSIZE(Dir), L"%c:\\Users\\Public\\dirtest919", Dir[0]);
-    CreateDirectoryW(Dir, NULL);
+    GetWindowsDirectoryW(Parent, ARRAYSIZE(Parent));
+    StringCchPrintfW(Parent, ARRAYSIZE(Parent), L"%c:\\Users\\Public\\", Parent[0]);
+    Created = CreateOwnDirectory(Parent, Dir, ARRAYSIZE(Dir));
+    ok(Created, "Cannot create a directory of this run under %ls: %lu\n", Parent, GetLastError());
+    if (!Created)
+        return;
 
     StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"dir \"%s\"", Dir);
     Output = RunCmd(Cmd, Arguments, FALSE);
