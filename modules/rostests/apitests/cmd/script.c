@@ -722,6 +722,13 @@ static void test_nul_bytes(void)
     delete_file("nulbyte.txt");
 }
 
+static void test_choice_prompt(void)
+{
+    check_cmd(__LINE__, "cmd /d /c choice /cs /n /m:Q /c XY /t 0 /d Y", NULL, 2, "Q Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /m Q /c XY /t 0 /d Y", NULL, 2, "Q [X,Y]?Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /c XY /t 0 /d Y", NULL, 2, "Y\r\n", TRUE);
+}
+
 static void test_set_p_prompt(void)
 {
     write_file("sp.txt", "y\r\n");
@@ -769,6 +776,7 @@ START_TEST(script)
     test_dir_symlink_target();
     test_start_passes_arguments_verbatim();
     test_nul_bytes();
+    test_choice_prompt();
     test_set_p_prompt();
 
     RemoveDirectoryA(s_dir);
