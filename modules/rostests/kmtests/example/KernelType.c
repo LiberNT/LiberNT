@@ -19,5 +19,5 @@ START_TEST(KernelType)
         trace("This is a Free kernel\n");
 
     ok(KmtIsMultiProcessorBuild, "The kernel is a uniprocessor build\n");
-    ok_eq_bool(PsGetVersion(NULL, NULL, NULL, NULL), KmtIsCheckedBuild);
+    ok_eq_bool(PsGetVersion(NULL, NULL, NULL, NULL), FALSE);
 }

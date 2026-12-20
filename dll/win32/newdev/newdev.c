@@ -66,7 +66,8 @@ InstallDevicesFromBatchPipe(
 
 static BOOL
 IsSelectedDriverBetter(
-    IN PDEVINSTDATA DevInstData);
+    IN PDEVINSTDATA DevInstData,
+    IN BOOL AcceptEqual);
 
 static BOOL
 InstallNeedsReboot(
@@ -214,6 +215,7 @@ UpdateDriverForPlugAndPlayDevicesW(
     BOOL ret = FALSE, Wow64 = FALSE;
     BOOL Stopped, StopVetoed, Installed;
     ULONG Status, Problem;
+    DWORD InstallError = ERROR_SUCCESS;
 
     DevInstData.hDevInfo = INVALID_HANDLE_VALUE;
 
@@ -356,10 +358,11 @@ UpdateDriverForPlugAndPlayDevicesW(
         if (!SearchDriver(&DevInstData, NULL, FullInfPath))
         {
             TRACE("SearchDriver() failed with error 0x%x\n", GetLastError());
+            FoundCurrentDriver = TRUE;
             continue;
         }
 
-        if (!(InstallFlags & INSTALLFLAG_FORCE) && !IsSelectedDriverBetter(&DevInstData))
+        if (!(InstallFlags & INSTALLFLAG_FORCE) && !IsSelectedDriverBetter(&DevInstData, TRUE))
         {
             FoundCurrentDriver = TRUE;
             continue;
@@ -398,6 +401,9 @@ UpdateDriverForPlugAndPlayDevicesW(
         //if (!InstallCurrentDriver(&DevInstData))
         if (!Installed && GetLastError() != ERROR_PRIVILEGE_NOT_HELD)
         {
+            /* FIXME: the first failure should end the update and be its result, even after another device was updated */
+            if (InstallError == ERROR_SUCCESS)
+                InstallError = GetLastError();
             continue;
         }
 
@@ -411,6 +417,10 @@ UpdateDriverForPlugAndPlayDevicesW(
     {
         SetLastError(NO_ERROR);
         ret = TRUE;
+    }
+    else if (InstallError != ERROR_SUCCESS)
+    {
+        SetLastError(InstallError);
     }
     else if (FoundCurrentDriver)
     {
@@ -545,7 +555,8 @@ GetInstalledFeatureScore(
 
 static BOOL
 IsSelectedDriverBetter(
-    IN PDEVINSTDATA DevInstData)
+    IN PDEVINSTDATA DevInstData,
+    IN BOOL AcceptEqual)
 {
     SP_DRVINSTALL_PARAMS DriverParams;
     WCHAR MatchingId[MAX_DEVICE_ID_LEN + 1];
@@ -622,8 +633,10 @@ IsSelectedDriverBetter(
         Compare = CompareFileTime(&DevInstData->drvInfoData.DriverDate, &InstalledDate);
         if (Compare != 0)
             Better = Compare > 0;
-        else
+        else if (DevInstData->drvInfoData.DriverVersion != InstalledVersion.QuadPart)
             Better = DevInstData->drvInfoData.DriverVersion > InstalledVersion.QuadPart;
+        else
+            Better = AcceptEqual;
     }
 
 cleanup:
@@ -865,7 +878,7 @@ DiInstallDriverW(
         if (!SearchDriver(&DevInstData, NULL, FullInfPath))
             continue;
 
-        if (!(Flags & DIIRFLAG_FORCE_INF) && !IsSelectedDriverBetter(&DevInstData))
+        if (!(Flags & DIIRFLAG_FORCE_INF) && !IsSelectedDriverBetter(&DevInstData, FALSE))
             continue;
 
         if (!InstallCurrentDriver(&DevInstData))

@@ -32,6 +32,7 @@ list(APPEND SOURCE
     control.idl
     cor.idl
     cordebug.idl
+    corsym.idl
 #   crtrow.idl
     ctffunc.idl
     ctxtcall.idl
@@ -232,13 +233,16 @@ list(APPEND SOURCE
     windows.gaming.input.forcefeedback.idl
     windows.gaming.input.idl
     windows.gaming.ui.idl
+    windows.globalization.datetimeformatting.idl
     windows.globalization.idl
+    windows.globalization.numberformatting.idl
     windows.graphics.capture.idl
     windows.graphics.capture.interop.idl
     windows.graphics.directx.direct3d11.idl
     windows.graphics.directx.direct3d11.interop.idl
     windows.graphics.directx.idl
     windows.graphics.display.idl
+    windows.graphics.display.interop.idl
     windows.graphics.effects.idl
     windows.graphics.holographic.idl
     windows.graphics.idl
@@ -246,6 +250,7 @@ list(APPEND SOURCE
     windows.management.deployment.idl
     windows.media.capture.idl
     windows.media.closedcaptioning.idl
+    windows.media.control.idl
     windows.media.core.idl
     windows.media.devices.idl
     windows.media.effects.idl

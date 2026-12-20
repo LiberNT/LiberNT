@@ -15865,6 +15865,46 @@ done:
     ok(!refcount, "Device has %lu references left.\n", refcount);
 }
 
+static void check_swapchain_backbuffer(ID3D11Device *device, IDXGISwapChain *swapchain,
+        DXGI_FORMAT format, DWORD expected)
+{
+    static const float clear_color[] = {1.0f, 0.0f, 0.25f, 1.0f};
+    ID3D11DeviceContext *context;
+    ID3D11RenderTargetView *view;
+    D3D11_TEXTURE2D_DESC desc;
+    struct resource_readback rb;
+    ID3D11Texture2D *buffer;
+    DWORD color;
+    HRESULT hr;
+
+    hr = IDXGISwapChain_GetBuffer(swapchain, 0, &IID_ID3D11Texture2D, (void **)&buffer);
+    ok(hr == S_OK, "Failed to get back buffer for format %#x, hr %#lx.\n", format, hr);
+    if (FAILED(hr))
+        return;
+
+    ID3D11Texture2D_GetDesc(buffer, &desc);
+    ok(desc.Format == format, "Got back buffer format %#x, expected %#x.\n", desc.Format, format);
+    hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)buffer, NULL, &view);
+    ok(hr == S_OK, "Failed to create back buffer view for format %#x, hr %#lx.\n", format, hr);
+    if (SUCCEEDED(hr))
+    {
+        ID3D11Device_GetImmediateContext(device, &context);
+        ID3D11DeviceContext_ClearRenderTargetView(context, view, clear_color);
+        get_texture_readback(buffer, 0, &rb);
+        ok(!!rb.resource, "Failed to read back format %#x.\n", format);
+        if (rb.resource)
+        {
+            color = get_readback_color(&rb, 0, 0, 0);
+            ok(compare_color(color, expected, 1), "Got color %#lx, expected %#lx (format %#x).\n",
+                    color, expected, format);
+            release_resource_readback(&rb);
+        }
+        ID3D11DeviceContext_Release(context);
+        ID3D11RenderTargetView_Release(view);
+    }
+    ID3D11Texture2D_Release(buffer);
+}
+
 static void test_swapchain_formats(const D3D_FEATURE_LEVEL feature_level)
 {
     DXGI_SWAP_CHAIN_DESC swapchain_desc;
@@ -15947,6 +15987,17 @@ static void test_swapchain_formats(const D3D_FEATURE_LEVEL feature_level)
                     hr, expected_hr, format);
         if (FAILED(hr))
             continue;
+        if (feature_level == D3D_FEATURE_LEVEL_9_1)
+        {
+            if (format == DXGI_FORMAT_R8G8B8A8_UNORM)
+                check_swapchain_backbuffer(device, swapchain, format, 0xff4000ff);
+            else if (format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
+                check_swapchain_backbuffer(device, swapchain, format, 0xff8900ff);
+            else if (format == DXGI_FORMAT_B8G8R8A8_UNORM)
+                check_swapchain_backbuffer(device, swapchain, format, 0xffff0040);
+            else if (format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)
+                check_swapchain_backbuffer(device, swapchain, format, 0xffff0089);
+        }
         refcount = IDXGISwapChain_Release(swapchain);
         ok(!refcount, "Swapchain has %lu references left.\n", refcount);
     }
@@ -20791,6 +20842,14 @@ static void test_uint_shader_instructions(void)
         {&ps_f16tof32, {0xffff0000, 0xffff3c00, 0xffff5640, 0xffff5bd0}, {0, 1, 100, 250}},
 
         {&ps_f32tof16, {0, BITS_1_0, BITS_N1_0, 0x44268000}, {0, 0x3c00, 0xbc00, 0x6134}},
+#ifdef __LIBERNT__
+        {&ps_f32tof16, {0x33000000, 0x33000001, 0x33800000, 0x387fc000}, {0, 0, 0x0001, 0x03ff}},
+        {&ps_f32tof16, {0x387fe000, 0x38800000, 0x00000001, 0x80000001}, {0x03ff, 0x0400, 0, 0x8000}},
+        {&ps_f32tof16, {0x3f800fff, 0x3f801000, 0x3f801001, 0x3f803000}, {0x3c00, 0x3c00, 0x3c00, 0x3c01}},
+        {&ps_f32tof16, {0xbf800fff, 0xbf801000, 0xbf801001, 0xbf803000}, {0xbc00, 0xbc00, 0xbc00, 0xbc01}},
+        {&ps_f32tof16, {0x477fe000, 0x477fefff, 0x477ff000, 0xc77ff000}, {0x7bff, 0x7bff, 0x7bff, 0xfbff}},
+        {&ps_f32tof16, {0x7f7fffff, 0xff7fffff, 0x7f800000, 0xff800000}, {0x7bff, 0xfbff, 0x7c00, 0xfc00}},
+#endif
 
         {&ps_not, {0x00000000, 0xffffffff}, {0xffffffff, 0x00000000, 0x00000000, 0xffffffff}},
         {&ps_not, {0xf0f0f0f0, 0x0f0f0f0f}, {0x0f0f0f0f, 0xf0f0f0f0, 0xf0f0f0f0, 0x0f0f0f0f}},
@@ -37544,7 +37603,7 @@ START_TEST(d3d11)
         return;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((wined3d = GetModuleHandleA("d3dwine.dll")))
 #else
     if ((wined3d = GetModuleHandleA("wined3d.dll")))

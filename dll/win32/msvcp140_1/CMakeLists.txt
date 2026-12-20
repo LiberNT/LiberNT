@@ -15,7 +15,8 @@ list(APPEND SOURCE
 
 add_library(msvcp140_1 MODULE
     ${SOURCE}
-    ${CMAKE_CURRENT_BINARY_DIR}/msvcp140_1.def)
+    ${CMAKE_CURRENT_BINARY_DIR}/msvcp140_1.def
+    version.rc)
 
 set_module_type(msvcp140_1 win32dll ENTRYPOINT DllMain 12)
 target_link_libraries(msvcp140_1 wine)

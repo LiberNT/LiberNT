@@ -46,6 +46,9 @@
 
 #define VKD3D_SPIRV_HEADER_SIZE 5
 
+/* 1 entry for oDepth */
+#define MAX_OUTPUT_ELEMENTS (VKD3D_MAX_STREAM_COUNT * MAX_REG_OUTPUT * VKD3D_VEC4_SIZE + 1)
+
 #define VKD3D_SPIRV_VERSION_MAJOR_SHIFT             16u
 #define VKD3D_SPIRV_VERSION_MAJOR_MASK              (0xffu << VKD3D_SPIRV_VERSION_MAJOR_SHIFT)
 #define VKD3D_SPIRV_VERSION_MINOR_SHIFT             8u
@@ -2381,6 +2384,16 @@ static void vkd3d_spirv_build_op_end_primitive(struct vkd3d_spirv_builder *build
     return vkd3d_spirv_build_op(&builder->function_stream, SpvOpEndPrimitive);
 }
 
+static void vkd3d_spirv_build_op_emit_stream_vertex(struct vkd3d_spirv_builder *builder, uint32_t stream_id)
+{
+    vkd3d_spirv_build_op1(&builder->function_stream, SpvOpEmitStreamVertex, stream_id);
+}
+
+static void vkd3d_spirv_build_op_end_stream_primitive(struct vkd3d_spirv_builder *builder, uint32_t stream_id)
+{
+    vkd3d_spirv_build_op1(&builder->function_stream, SpvOpEndStreamPrimitive, stream_id);
+}
+
 static void vkd3d_spirv_build_op_control_barrier(struct vkd3d_spirv_builder *builder,
         uint32_t execution_id, uint32_t memory_id, uint32_t memory_semantics_id)
 {
@@ -2977,8 +2990,8 @@ struct spirv_compiler
         uint32_t id;
         enum vsir_data_type data_type;
     } *output_info;
-    uint32_t private_output_variable[MAX_REG_OUTPUT + 1]; /* 1 entry for oDepth */
-    uint32_t private_output_variable_write_mask[MAX_REG_OUTPUT + 1]; /* 1 entry for oDepth */
+    uint32_t private_output_variable[MAX_OUTPUT_ELEMENTS];
+    uint32_t private_output_variable_write_mask[MAX_OUTPUT_ELEMENTS];
     uint32_t epilogue_function_id;
     uint32_t discard_function_id;
 
@@ -3003,6 +3016,7 @@ struct spirv_compiler
     enum vkd3d_shader_compile_option_feature_flags features;
     enum vkd3d_shader_api_version api_version;
     bool write_tess_geom_point_size;
+    bool multiple_streams;
 
     struct vkd3d_string_buffer_cache string_buffers;
 
@@ -3162,6 +3176,8 @@ static struct spirv_compiler *spirv_compiler_create(struct vsir_program *program
             case VKD3D_SHADER_COMPILE_OPTION_DENORMAL_MODE_F16:
             case VKD3D_SHADER_COMPILE_OPTION_DENORMAL_MODE_F32:
             case VKD3D_SHADER_COMPILE_OPTION_DENORMAL_MODE_F64:
+            case VKD3D_SHADER_COMPILE_OPTION_RASTERISED_STREAM:
+            case VKD3D_SHADER_COMPILE_OPTION_ORDINARY_DISTANCE_INPUTS:
                 /* Explicitly ignored for this target. */
                 break;
 
@@ -5682,6 +5698,13 @@ static void spirv_compiler_emit_input(struct spirv_compiler *compiler,
         input_id = spirv_compiler_emit_builtin_variable_v(compiler, builtin, storage_class, array_sizes, 2);
         if (reg_type == VKD3DSPR_PATCHCONST)
             vkd3d_spirv_build_op_decorate(builder, input_id, SpvDecorationPatch, NULL, 0);
+        if (builtin->spirv_builtin == SpvBuiltInFragCoord
+                && (signature_element->interpolation_mode == VKD3DSIM_LINEAR_SAMPLE
+                || signature_element->interpolation_mode == VKD3DSIM_LINEAR_NOPERSPECTIVE_SAMPLE))
+        {
+            vkd3d_spirv_enable_capability(builder, SpvCapabilitySampleRateShading);
+            vkd3d_spirv_build_op_decorate(builder, input_id, SpvDecorationSample, NULL, 0);
+        }
     }
     else
     {
@@ -5911,6 +5934,8 @@ static void spirv_compiler_emit_output(struct spirv_compiler *compiler,
 
     if (is_patch_constant)
         vkd3d_spirv_build_op_decorate(builder, id, SpvDecorationPatch, NULL, 0);
+    else if (compiler->multiple_streams)
+        vkd3d_spirv_build_op_decorate1(builder, id, SpvDecorationStream, signature_element->stream_index);
 
     spirv_compiler_decorate_xfb_output(compiler, id, output_component_count, signature_element);
 
@@ -5940,6 +5965,7 @@ static void spirv_compiler_emit_output(struct spirv_compiler *compiler,
 
     if (use_private_variable)
     {
+        VKD3D_ASSERT(element_idx < ARRAY_SIZE(compiler->private_output_variable));
         compiler->private_output_variable[element_idx] = var_id;
         compiler->private_output_variable_write_mask[element_idx] |= write_mask;
         if (!compiler->epilogue_function_id)
@@ -5967,7 +5993,7 @@ static void spirv_compiler_emit_store_shader_output(struct spirv_compiler *compi
         for (i = 0; i < signature->element_count; ++i)
         {
             element = &signature->elements[i];
-            if (element->register_index != output->register_index)
+            if (element->register_index != output->register_index || element->stream_index != output->stream_index)
                 continue;
             if (element->sysval_semantic)
                 continue;
@@ -6018,7 +6044,7 @@ static void spirv_compiler_emit_store_shader_output(struct spirv_compiler *compi
 
 static void spirv_compiler_emit_shader_epilogue_function(struct spirv_compiler *compiler)
 {
-    uint32_t param_type_id[MAX_REG_OUTPUT + 1], param_id[MAX_REG_OUTPUT + 1] = {0};
+    uint32_t param_type_id[MAX_OUTPUT_ELEMENTS], param_id[MAX_OUTPUT_ELEMENTS] = {0};
     uint32_t void_id, type_id, ptr_type_id, function_type_id, function_id;
     struct vkd3d_spirv_builder *builder = &compiler->spirv_builder;
     const struct shader_signature *signature;
@@ -6179,7 +6205,8 @@ static void spirv_compiler_emit_global_flags(struct spirv_compiler *compiler, en
             | VKD3DSGF_ENABLE_STENCIL_REF
             | VKD3DSGF_ENABLE_UP_TO_64_UAVS
             | VKD3DSGF_ENABLE_UAVS_AT_EVERY_STAGE
-            | VKD3DSGF_ENABLE_RASTERIZER_ORDERED_VIEWS;
+            | VKD3DSGF_ENABLE_RASTERIZER_ORDERED_VIEWS
+            | VKD3DSGF_ENABLE_11_1_SHADER_EXTENSIONS;
 
     if (flags & VKD3DSGF_FORCE_EARLY_DEPTH_STENCIL)
     {
@@ -6941,15 +6968,6 @@ static void spirv_compiler_emit_dcl_tgsm_structured(struct spirv_compiler *compi
             tgsm_structured->structure_count * stride, stride, tgsm_structured->zero_init);
 }
 
-static void spirv_compiler_emit_dcl_stream(struct spirv_compiler *compiler,
-        const struct vkd3d_shader_instruction *instruction)
-{
-    unsigned int stream_idx = instruction->src[0].reg.idx[0].offset;
-
-    if (stream_idx)
-        FIXME("Multiple streams are not supported yet.\n");
-}
-
 static void spirv_compiler_emit_output_vertex_count(struct spirv_compiler *compiler,
         const struct vkd3d_shader_instruction *instruction)
 {
@@ -6961,6 +6979,20 @@ static void spirv_compiler_emit_input_primitive(struct spirv_compiler *compiler)
 {
     enum vkd3d_primitive_type primitive_type = compiler->program->input_primitive;
     SpvExecutionMode mode;
+
+    /* SPIR-V geometry shaders read no patches, only primitives with as many vertices. */
+    if (primitive_type == VKD3D_PT_PATCH)
+    {
+        switch (compiler->program->input_control_point_count)
+        {
+            case 1: primitive_type = VKD3D_PT_POINTLIST; break;
+            case 2: primitive_type = VKD3D_PT_LINELIST; break;
+            case 3: primitive_type = VKD3D_PT_TRIANGLELIST; break;
+            case 4: primitive_type = VKD3D_PT_LINELIST_ADJ; break;
+            /* FIXME: no primitive has as many vertices as the other patches, only the input arrays give their size */
+            default: primitive_type = VKD3D_PT_TRIANGLELIST_ADJ; break;
+        }
+    }
 
     switch (primitive_type)
     {
@@ -7238,7 +7270,7 @@ static void spirv_compiler_emit_hull_shader_barrier(struct spirv_compiler *compi
 static void spirv_compiler_emit_shader_epilogue_invocation(struct spirv_compiler *compiler)
 {
     struct vkd3d_spirv_builder *builder = &compiler->spirv_builder;
-    uint32_t arguments[MAX_REG_OUTPUT];
+    uint32_t arguments[MAX_OUTPUT_ELEMENTS];
     uint32_t void_id, function_id;
     unsigned int i, count;
 
@@ -7788,6 +7820,100 @@ static void spirv_compiler_emit_imad(struct spirv_compiler *compiler,
     spirv_compiler_emit_store_dst(compiler, dst, val_id);
 }
 
+static void spirv_compiler_emit_two_result_op(struct spirv_compiler *compiler,
+        const struct vkd3d_shader_instruction *instruction)
+{
+    uint32_t type_id, struct_id, result_id, val_id, src_ids[2], member_ids[2];
+    struct vkd3d_spirv_builder *builder = &compiler->spirv_builder;
+    const struct vsir_src_operand *src = instruction->src;
+    const struct vsir_dst_operand *dst = instruction->dst;
+    unsigned int i, member, component_count;
+    enum vsir_data_type data_type;
+    bool high_first = false;
+    uint32_t write_mask;
+    SpvOp op;
+
+    switch (instruction->opcode)
+    {
+        case VSIR_OP_IMUL:  op = SpvOpSMulExtended; high_first = true; break;
+        case VSIR_OP_UMUL:  op = SpvOpUMulExtended; high_first = true; break;
+        case VSIR_OP_UADDC: op = SpvOpIAddCarry; break;
+        case VSIR_OP_USUBB: op = SpvOpISubBorrow; break;
+        default:
+            spirv_compiler_error(compiler, VKD3D_SHADER_ERROR_SPV_NOT_IMPLEMENTED,
+                    "Unhandled instruction \"%s\" (%#x).",
+                    vsir_opcode_get_name(instruction->opcode, "<unknown>"), instruction->opcode);
+            return;
+    }
+
+    i = dst[0].reg.type == VKD3DSPR_NULL;
+    write_mask = dst[i].write_mask;
+    data_type = dst[i].reg.data_type;
+    component_count = vsir_write_mask_component_count(write_mask);
+    type_id = spirv_get_type_id(compiler, data_type, component_count);
+
+    for (i = 0; i < ARRAY_SIZE(src_ids); ++i)
+        src_ids[i] = spirv_compiler_emit_load_src_with_type(compiler, &src[i], write_mask, data_type);
+
+    member_ids[0] = member_ids[1] = type_id;
+    struct_id = vkd3d_spirv_build_op_type_struct(builder, member_ids, ARRAY_SIZE(member_ids));
+    result_id = vkd3d_spirv_build_op_tr2(builder, &builder->function_stream,
+            op, struct_id, src_ids[0], src_ids[1]);
+
+    for (i = 0; i < 2; ++i)
+    {
+        if (dst[i].reg.type == VKD3DSPR_NULL)
+            continue;
+        member = high_first ? !i : i;
+        val_id = vkd3d_spirv_build_op_composite_extract1(builder, type_id, result_id, member);
+        spirv_compiler_emit_store_dst(compiler, &dst[i], val_id);
+    }
+}
+
+static void spirv_compiler_emit_msad(struct spirv_compiler *compiler,
+        const struct vkd3d_shader_instruction *instruction)
+{
+    uint32_t type_id, bool_id, zero_id, byte_mask_id, shift_id, ref_id, val_id, diff_id, masked_id, sum_id;
+    struct vkd3d_spirv_builder *builder = &compiler->spirv_builder;
+    const struct vsir_src_operand *src = instruction->src;
+    const struct vsir_dst_operand *dst = instruction->dst;
+    unsigned int i, component_count;
+    uint32_t src_ids[3];
+
+    component_count = vsir_write_mask_component_count(dst->write_mask);
+    type_id = spirv_get_type_id(compiler, VSIR_DATA_U32, component_count);
+    bool_id = spirv_get_type_id(compiler, VSIR_DATA_BOOL, component_count);
+    zero_id = spirv_compiler_get_constant_uint_vector(compiler, 0, component_count);
+    byte_mask_id = spirv_compiler_get_constant_uint_vector(compiler, 0xff, component_count);
+
+    for (i = 0; i < ARRAY_SIZE(src_ids); ++i)
+        src_ids[i] = spirv_compiler_emit_load_src_with_type(compiler, &src[i], dst->write_mask, VSIR_DATA_U32);
+
+    sum_id = src_ids[2];
+    for (i = 0; i < 4; ++i)
+    {
+        shift_id = spirv_compiler_get_constant_uint_vector(compiler, i * 8, component_count);
+        ref_id = vkd3d_spirv_build_op_shift_right_logical(builder, type_id, src_ids[0], shift_id);
+        ref_id = vkd3d_spirv_build_op_and(builder, type_id, ref_id, byte_mask_id);
+        val_id = vkd3d_spirv_build_op_shift_right_logical(builder, type_id, src_ids[1], shift_id);
+        val_id = vkd3d_spirv_build_op_and(builder, type_id, val_id, byte_mask_id);
+
+        diff_id = vkd3d_spirv_build_op_isub(builder, type_id, ref_id, val_id);
+        diff_id = vkd3d_spirv_build_op_glsl_std450_umin(builder, type_id, diff_id,
+                vkd3d_spirv_build_op_isub(builder, type_id, val_id, ref_id));
+
+        masked_id = vkd3d_spirv_build_op_tr2(builder, &builder->function_stream,
+                SpvOpIEqual, bool_id, ref_id, zero_id);
+        diff_id = vkd3d_spirv_build_op_select(builder, type_id, masked_id, zero_id, diff_id);
+        sum_id = vkd3d_spirv_build_op_iadd(builder, type_id, sum_id, diff_id);
+    }
+
+    if (dst->reg.data_type != VSIR_DATA_U32)
+        sum_id = vkd3d_spirv_build_op_bitcast(builder,
+                spirv_get_type_id(compiler, dst->reg.data_type, component_count), sum_id);
+    spirv_compiler_emit_store_dst(compiler, dst, sum_id);
+}
+
 static void spirv_compiler_emit_ftoi(struct spirv_compiler *compiler,
         const struct vkd3d_shader_instruction *instruction)
 {
@@ -8011,6 +8137,59 @@ static void spirv_compiler_emit_f16tof32(struct spirv_compiler *compiler,
 static void spirv_compiler_emit_f32tof16(struct spirv_compiler *compiler,
         const struct vkd3d_shader_instruction *instruction)
 {
+#ifdef __LIBERNT__
+    struct vkd3d_spirv_builder *builder = &compiler->spirv_builder;
+    const struct vsir_dst_operand *dst = instruction->dst;
+    uint32_t type_id, bool_id, bits_id, sign_id, magnitude_id, exponent_id, mantissa_id;
+    uint32_t shift_id, denorm_id, normal_id, condition_id, inf_id, special_id, result_id;
+    unsigned int count = vsir_write_mask_component_count(dst->write_mask);
+
+    /* D3D11.3 sections 22.13.2 and 3.2.2 require truncation, which PackHalf2x16 cannot request. */
+    type_id = spirv_get_type_id(compiler, VSIR_DATA_U32, count);
+    bool_id = spirv_get_type_id(compiler, VSIR_DATA_BOOL, count);
+    bits_id = spirv_compiler_emit_load_src_with_type(compiler, instruction->src, dst->write_mask, VSIR_DATA_U32);
+    sign_id = vkd3d_spirv_build_op_shift_right_logical(builder, type_id, bits_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 16, count));
+    sign_id = vkd3d_spirv_build_op_and(builder, type_id, sign_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 0x8000, count));
+    magnitude_id = vkd3d_spirv_build_op_and(builder, type_id, bits_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 0x7fffffff, count));
+
+    normal_id = vkd3d_spirv_build_op_isub(builder, type_id, magnitude_id,
+            spirv_compiler_get_constant_uint_vector(compiler, (127 - 15) << 23, count));
+    normal_id = vkd3d_spirv_build_op_shift_right_logical(builder, type_id, normal_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 23 - 10, count));
+    normal_id = vkd3d_spirv_build_op_glsl_std450_umin(builder, type_id, normal_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 0x7bff, count));
+
+    /* Half subnormals are multiples of 2^-24. A shift of 24 discards the entire significand. */
+    exponent_id = vkd3d_spirv_build_op_shift_right_logical(builder, type_id, magnitude_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 23, count));
+    mantissa_id = vkd3d_spirv_build_op_and(builder, type_id, bits_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 0x7fffff, count));
+    mantissa_id = vkd3d_spirv_build_op_iadd(builder, type_id, mantissa_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 0x800000, count));
+    shift_id = vkd3d_spirv_build_op_isub(builder, type_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 127 + 23 - 24, count), exponent_id);
+    shift_id = vkd3d_spirv_build_op_glsl_std450_umin(builder, type_id, shift_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 24, count));
+    denorm_id = vkd3d_spirv_build_op_shift_right_logical(builder, type_id, mantissa_id, shift_id);
+    condition_id = vkd3d_spirv_build_op_uless_than(builder, bool_id, exponent_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 127 - 14, count));
+    result_id = vkd3d_spirv_build_op_select(builder, type_id, condition_id, denorm_id, normal_id);
+
+    inf_id = spirv_compiler_get_constant_uint_vector(compiler, 0x7f800000, count);
+    condition_id = vkd3d_spirv_build_op_uless_than(builder, bool_id, inf_id, magnitude_id);
+    special_id = vkd3d_spirv_build_op_select(builder, type_id, condition_id,
+            spirv_compiler_get_constant_uint_vector(compiler, 0x7fff, count),
+            spirv_compiler_get_constant_uint_vector(compiler, 0x7c00, count));
+    condition_id = vkd3d_spirv_build_op_uless_than(builder, bool_id, magnitude_id, inf_id);
+    result_id = vkd3d_spirv_build_op_select(builder, type_id, condition_id, result_id, special_id);
+    result_id = vkd3d_spirv_build_op_iadd(builder, type_id, sign_id, result_id);
+    if (dst->reg.data_type != VSIR_DATA_U32)
+        result_id = vkd3d_spirv_build_op_bitcast(builder, spirv_get_type_id(compiler, dst->reg.data_type, count), result_id);
+    spirv_compiler_emit_store_dst(compiler, dst, result_id);
+#else
     uint32_t instr_set_id, type_id, scalar_type_id, src_id, zero_id, constituents[2];
     struct vkd3d_spirv_builder *builder = &compiler->spirv_builder;
     const struct vsir_src_operand *src = instruction->src;
@@ -8041,6 +8220,7 @@ static void spirv_compiler_emit_f32tof16(struct spirv_compiler *compiler,
     }
 
     spirv_compiler_emit_store_dst_components(compiler, dst, dst->reg.data_type, components);
+#endif
 }
 
 static void spirv_compiler_emit_comparison_instruction(struct spirv_compiler *compiler,
@@ -9039,24 +9219,33 @@ static void spirv_compiler_emit_ld_tgsm(struct spirv_compiler *compiler,
     uint32_t base_coordinate_id, component_idx;
     const struct vsir_src_operand *resource;
     uint32_t constituents[VKD3D_VEC4_SIZE];
+    uint32_t write_mask = dst->write_mask;
+    uint32_t swizzle, val_id;
     unsigned int i, j;
 
     resource = &src[instruction->src_count - 1];
     if (!spirv_compiler_get_register_info(compiler, &resource->reg, &reg_info))
         return;
 
+    swizzle = resource->swizzle;
+    if (data_type_is_64_bit(dst->reg.data_type))
+    {
+        write_mask = vsir_write_mask_32_from_64(write_mask);
+        swizzle = vsir_swizzle_32_from_64(swizzle);
+    }
+
     type_id = spirv_get_type_id(compiler, VSIR_DATA_U32, 1);
     ptr_type_id = vkd3d_spirv_get_op_type_pointer(builder, reg_info.storage_class, type_id);
     base_coordinate_id = spirv_compiler_emit_raw_structured_addressing(compiler,
             type_id, reg_info.structure_stride, &src[0], VKD3DSP_WRITEMASK_0, &src[1], VKD3DSP_WRITEMASK_0);
 
-    VKD3D_ASSERT(dst->write_mask & VKD3DSP_WRITEMASK_ALL);
+    VKD3D_ASSERT(write_mask & VKD3DSP_WRITEMASK_ALL);
     for (i = 0, j = 0; i < VKD3D_VEC4_SIZE; ++i)
     {
-        if (!(dst->write_mask & (VKD3DSP_WRITEMASK_0 << i)))
+        if (!(write_mask & (VKD3DSP_WRITEMASK_0 << i)))
             continue;
 
-        component_idx = vsir_swizzle_get_component(resource->swizzle, i);
+        component_idx = vsir_swizzle_get_component(swizzle, i);
         coordinate_id = base_coordinate_id;
         if (component_idx)
             coordinate_id = vkd3d_spirv_build_op_iadd(builder, type_id,
@@ -9065,7 +9254,16 @@ static void spirv_compiler_emit_ld_tgsm(struct spirv_compiler *compiler,
         ptr_id = vkd3d_spirv_build_op_access_chain1(builder, ptr_type_id, reg_info.id, coordinate_id);
         constituents[j++] = vkd3d_spirv_build_op_load(builder, type_id, ptr_id, SpvMemoryAccessMaskNone);
     }
-    spirv_compiler_emit_store_dst_components(compiler, dst, VSIR_DATA_U32, constituents);
+    if (write_mask == dst->write_mask)
+    {
+        spirv_compiler_emit_store_dst_components(compiler, dst, VSIR_DATA_U32, constituents);
+        return;
+    }
+
+    val_id = vkd3d_spirv_build_op_composite_construct(builder,
+            spirv_get_type_id(compiler, VSIR_DATA_U32, j), constituents, j);
+    type_id = spirv_get_type_id(compiler, dst->reg.data_type, j / 2);
+    spirv_compiler_emit_store_dst(compiler, dst, vkd3d_spirv_build_op_bitcast(builder, type_id, val_id));
 }
 
 static void spirv_compiler_emit_ld_raw_structured(struct spirv_compiler *compiler,
@@ -9184,10 +9382,20 @@ static void spirv_compiler_emit_store_tgsm(struct spirv_compiler *compiler,
             type_id, reg_info.structure_stride, &src[0], VKD3DSP_WRITEMASK_0, &src[1], VKD3DSP_WRITEMASK_0);
 
     data = src[instruction->src_count - 1];
-    data.reg.data_type = VSIR_DATA_U32;
-    val_id = spirv_compiler_emit_load_src(compiler, &data, dst->write_mask);
-
     component_count = vsir_write_mask_component_count(dst->write_mask);
+    if (data_type_is_64_bit(data.reg.data_type))
+    {
+        component_count *= 2;
+        VKD3D_ASSERT(component_count <= VKD3D_VEC4_SIZE);
+        val_id = spirv_compiler_emit_load_src(compiler, &data, dst->write_mask);
+        val_id = vkd3d_spirv_build_op_bitcast(builder,
+                spirv_get_type_id(compiler, VSIR_DATA_U32, component_count), val_id);
+    }
+    else
+    {
+        data.reg.data_type = VSIR_DATA_U32;
+        val_id = spirv_compiler_emit_load_src(compiler, &data, dst->write_mask);
+    }
     for (component_idx = 0; component_idx < component_count; ++component_idx)
     {
         data_id = component_count > 1 ?
@@ -9853,6 +10061,24 @@ static void spirv_compiler_emit_eval_attrib(struct spirv_compiler *compiler,
     {
         op = GLSLstd450InterpolateAtCentroid;
     }
+    else if (instruction->opcode == VSIR_OP_EVAL_SNAPPED)
+    {
+        uint32_t int_type_id, float_type_id, offset_id, shift_id;
+
+        op = GLSLstd450InterpolateAtOffset;
+        int_type_id = spirv_get_type_id(compiler, VSIR_DATA_I32, 2);
+        float_type_id = spirv_get_type_id(compiler, VSIR_DATA_F32, 2);
+        offset_id = spirv_compiler_emit_load_src_with_type(compiler, &src[1],
+                VKD3DSP_WRITEMASK_0 | VKD3DSP_WRITEMASK_1, VSIR_DATA_I32);
+        shift_id = spirv_compiler_get_constant_uint_vector(compiler, 28, 2);
+        offset_id = vkd3d_spirv_build_op_shift_left_logical(builder, int_type_id, offset_id, shift_id);
+        offset_id = vkd3d_spirv_build_op_tr2(builder, &builder->function_stream,
+                SpvOpShiftRightArithmetic, int_type_id, offset_id, shift_id);
+        offset_id = vkd3d_spirv_build_op_tr1(builder, &builder->function_stream,
+                SpvOpConvertSToF, float_type_id, offset_id);
+        src_ids[src_count++] = vkd3d_spirv_build_op_fdiv(builder, float_type_id, offset_id,
+                spirv_compiler_get_constant_float_vector(compiler, 16.0f, 2));
+    }
     else
     {
         VKD3D_ASSERT(instruction->opcode == VSIR_OP_EVAL_SAMPLE_INDEX);
@@ -9939,14 +10165,11 @@ static void spirv_compiler_emit_emit_stream(struct spirv_compiler *compiler,
     else
         stream_idx = 0;
 
-    if (stream_idx)
-    {
-        FIXME("Multiple streams are not supported yet.\n");
-        return;
-    }
-
     spirv_compiler_emit_shader_epilogue_invocation(compiler);
-    vkd3d_spirv_build_op_emit_vertex(builder);
+    if (compiler->multiple_streams)
+        vkd3d_spirv_build_op_emit_stream_vertex(builder, spirv_compiler_get_constant_uint(compiler, stream_idx));
+    else
+        vkd3d_spirv_build_op_emit_vertex(builder);
 }
 
 static void spirv_compiler_emit_cut_stream(struct spirv_compiler *compiler,
@@ -9960,13 +10183,10 @@ static void spirv_compiler_emit_cut_stream(struct spirv_compiler *compiler,
     else
         stream_idx = 0;
 
-    if (stream_idx)
-    {
-        FIXME("Multiple streams are not supported yet.\n");
-        return;
-    }
-
-    vkd3d_spirv_build_op_end_primitive(builder);
+    if (compiler->multiple_streams)
+        vkd3d_spirv_build_op_end_stream_primitive(builder, spirv_compiler_get_constant_uint(compiler, stream_idx));
+    else
+        vkd3d_spirv_build_op_end_primitive(builder);
 }
 
 static uint32_t map_quad_read_across_direction(enum vkd3d_shader_opcode opcode)
@@ -10249,9 +10469,6 @@ static void spirv_compiler_handle_instruction(struct spirv_compiler *compiler,
         case VSIR_OP_DCL_TGSM_STRUCTURED:
             spirv_compiler_emit_dcl_tgsm_structured(compiler, instruction);
             break;
-        case VSIR_OP_DCL_STREAM:
-            spirv_compiler_emit_dcl_stream(compiler, instruction);
-            break;
         case VSIR_OP_DCL_VERTICES_OUT:
             spirv_compiler_emit_output_vertex_count(compiler, instruction);
             break;
@@ -10369,6 +10586,15 @@ static void spirv_compiler_handle_instruction(struct spirv_compiler *compiler,
             break;
         case VSIR_OP_IMAD:
             spirv_compiler_emit_imad(compiler, instruction);
+            break;
+        case VSIR_OP_IMUL:
+        case VSIR_OP_UADDC:
+        case VSIR_OP_UMUL:
+        case VSIR_OP_USUBB:
+            spirv_compiler_emit_two_result_op(compiler, instruction);
+            break;
+        case VSIR_OP_MSAD:
+            spirv_compiler_emit_msad(compiler, instruction);
             break;
         case VSIR_OP_DTOI:
         case VSIR_OP_FTOI:
@@ -10522,6 +10748,7 @@ static void spirv_compiler_handle_instruction(struct spirv_compiler *compiler,
             break;
         case VSIR_OP_EVAL_CENTROID:
         case VSIR_OP_EVAL_SAMPLE_INDEX:
+        case VSIR_OP_EVAL_SNAPPED:
             spirv_compiler_emit_eval_attrib(compiler, instruction);
             break;
         case VSIR_OP_SYNC:
@@ -10584,6 +10811,7 @@ static void spirv_compiler_handle_instruction(struct spirv_compiler *compiler,
         case VSIR_OP_DCL_UAV_RAW:
         case VSIR_OP_DCL_UAV_STRUCTURED:
         case VSIR_OP_HS_DECLS:
+        case VSIR_OP_DCL_STREAM:
         case VSIR_OP_NOP:
             /* nothing to do */
             break;
@@ -10725,6 +10953,11 @@ static int spirv_compiler_generate_spirv(struct spirv_compiler *compiler,
     struct vkd3d_shader_instruction *ins;
     unsigned int i, max_element_count;
     struct vsir_program_iterator it;
+
+    for (i = 0; i < program->output_signature.element_count; ++i)
+        compiler->multiple_streams |= !!program->output_signature.elements[i].stream_index;
+    if (compiler->multiple_streams)
+        vkd3d_spirv_enable_capability(builder, SpvCapabilityGeometryStreams);
 
     max_element_count = max(program->output_signature.element_count, program->patch_constant_signature.element_count);
     if (!(compiler->output_info = vkd3d_calloc(max_element_count, sizeof(*compiler->output_info))))

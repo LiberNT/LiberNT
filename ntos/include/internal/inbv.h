@@ -52,6 +52,11 @@ NTAPI
 InbvNotifyDisplayOwnershipChange(
     _In_ BOOLEAN DisplayOwned);
 
+VOID
+NTAPI
+InbvSetResetDisplayRoutine(
+    _In_ INBV_RESET_DISPLAY_PARAMETERS Callback);
+
 BOOLEAN
 NTAPI
 InbvGetGopFrameBufferInfo(

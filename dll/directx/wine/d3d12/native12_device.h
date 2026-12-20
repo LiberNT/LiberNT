@@ -60,7 +60,6 @@ public:
     HRESULT (WINAPI *register_resource)(HANDLE, HANDLE, D3DKMT_CREATEALLOCATIONFLAGS, const void *, UINT) = NULL;
     HRESULT (WINAPI *get_resource_handles)(HANDLE, HANDLE, D3DKMT_HANDLE *, D3DKMT_HANDLE *) = NULL;
     HRESULT (WINAPI *adopt_resource)(HANDLE, HANDLE, D3DKMT_HANDLE, D3DKMT_HANDLE, D3DKMT_HANDLE) = NULL;
-    HRESULT (WINAPI *enqueue_set_event)(HANDLE, HANDLE) = NULL;
     HRESULT (WINAPI *open_sync_from_nt_handle)(HANDLE, HANDLE, D3DKMT_HANDLE *, PVOID *, D3DGPU_VIRTUAL_ADDRESS *) = NULL;
     ROS_UMD_ADAPTER_CALLBACKS adapter_callbacks = {};
     D3D12DDI_ADAPTERFUNCS_0109 adapter_functions = {};
@@ -137,6 +136,18 @@ public:
     D3D12DDI_GPUVA_CAPS_0004 gpuva = {};
     UINT highest_shader_model = D3D_SHADER_MODEL_5_1;
     HRESULT removed_reason = S_OK;
+    struct CreationError
+    {
+        CreationError *next;
+        DWORD thread;
+        HRESULT error;
+    };
+    CreationError *creation_errors = NULL;
+    SRWLOCK creation_lock = SRWLOCK_INIT;
+    void BeginCreation(CreationError *creation);
+    HRESULT EndCreation(CreationError *creation);
+    void ReportError(HRESULT hr);
+    D3D12_COMMAND_LIST_SUPPORT_FLAGS ImmediateWriteLists() const;
     struct d3d12_runtime validation = {};
     D3D12_DRED_ENABLEMENT dred_auto_breadcrumbs = D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED;
     D3D12_DRED_ENABLEMENT dred_page_fault = D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED;
@@ -163,6 +174,8 @@ public:
     ~Native12Device();
     HRESULT Initialize(IDXGIAdapter *, D3D_FEATURE_LEVEL, BOOL *driver_found);
     HRESULT QueryCaps(D3D12DDICAPS_TYPE, void *, void *, UINT);
+    HRESULT GetFormatSupport(D3D12_FEATURE_DATA_FORMAT_SUPPORT *caps, UINT video);
+    void FillFormatSupport();
     HRESULT ValidateCreationLayout(const D3D12_RESOURCE_DESC *desc, D3D12_BARRIER_LAYOUT layout, UINT32 castable_count,
             const DXGI_FORMAT *castable_formats);
     bool ValidNodeMask(UINT mask)
@@ -303,6 +316,8 @@ public:
     HRESULT STDMETHODCALLTYPE EnumerateMetaCommandParameters(REFGUID, D3D12_META_COMMAND_PARAMETER_STAGE, UINT *,
             UINT *, D3D12_META_COMMAND_PARAMETER_DESC *) override;
     HRESULT STDMETHODCALLTYPE CreateMetaCommand(REFGUID, UINT, const void *, SIZE_T, REFIID, void **) override;
+    HRESULT CreateStateObjectFrom(const D3D12_STATE_OBJECT_DESC *desc, ID3D12StateObject *grown_from, REFIID iid,
+            void **out);
     HRESULT STDMETHODCALLTYPE CreateStateObject(const D3D12_STATE_OBJECT_DESC *, REFIID, void **) override;
     void STDMETHODCALLTYPE GetRaytracingAccelerationStructurePrebuildInfo(
             const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS *,

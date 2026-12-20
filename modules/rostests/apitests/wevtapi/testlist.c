@@ -1,0 +1,25 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Windows Event Log test list
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#define STANDALONE
+#include <apitest.h>
+
+extern void func_ChannelEnum(void);
+extern void func_ChannelConfig(void);
+extern void func_LogInfo(void);
+extern void func_ChannelQuery(void);
+extern void func_PublisherMessage(void);
+
+const struct test winetest_testlist[] =
+{
+    { "ChannelEnum", func_ChannelEnum },
+    { "ChannelConfig", func_ChannelConfig },
+    { "LogInfo", func_LogInfo },
+    { "ChannelQuery", func_ChannelQuery },
+    { "PublisherMessage", func_PublisherMessage },
+    { 0, 0 }
+};

@@ -254,6 +254,72 @@ KdChangeOption(
     return STATUS_SUCCESS;
 }
 
+typedef struct _KDP_POWER_HANDLER
+{
+    LIST_ENTRY Link;
+    PVOID Handler;
+    PVOID Context;
+} KDP_POWER_HANDLER, *PKDP_POWER_HANDLER;
+
+static LIST_ENTRY KdpPowerHandlers = { &KdpPowerHandlers, &KdpPowerHandlers };
+static KSPIN_LOCK KdpPowerHandlerLock;
+
+/* TODO: the registered handlers are not called on a power transition of the debug hardware */
+NTSTATUS
+NTAPI
+KdRegisterPowerHandler(
+    _In_ PVOID Handler,
+    _In_opt_ PVOID Context,
+    _Out_ PVOID *Registration)
+{
+    PKDP_POWER_HANDLER Entry;
+    KIRQL OldIrql;
+
+    Entry = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*Entry), 'oIdK');
+    if (Entry == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Entry->Handler = Handler;
+    Entry->Context = Context;
+
+    KeRaiseIrql(HIGH_LEVEL, &OldIrql);
+    KeAcquireSpinLockAtDpcLevel(&KdpPowerHandlerLock);
+    InsertTailList(&KdpPowerHandlers, &Entry->Link);
+    KeReleaseSpinLock(&KdpPowerHandlerLock, OldIrql);
+
+    *Registration = Entry;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+KdDeregisterPowerHandler(
+    _In_ PVOID Registration)
+{
+    PKDP_POWER_HANDLER Found = NULL;
+    PLIST_ENTRY Link;
+    KIRQL OldIrql;
+
+    KeRaiseIrql(HIGH_LEVEL, &OldIrql);
+    KeAcquireSpinLockAtDpcLevel(&KdpPowerHandlerLock);
+    for (Link = KdpPowerHandlers.Flink; Link != &KdpPowerHandlers; Link = Link->Flink)
+    {
+        if (Link == Registration)
+        {
+            Found = CONTAINING_RECORD(Link, KDP_POWER_HANDLER, Link);
+            RemoveEntryList(Link);
+            break;
+        }
+    }
+    KeReleaseSpinLock(&KdpPowerHandlerLock, OldIrql);
+
+    if (Found == NULL)
+        return STATUS_NOT_FOUND;
+
+    ExFreePoolWithTag(Found, 'oIdK');
+    return STATUS_SUCCESS;
+}
+
 /*
  * The debug hardware is going to sleep or has just woken up.
  */
@@ -269,6 +335,83 @@ KdPowerTransition(
         return KdpDebugLink->D3();
 
     return STATUS_INVALID_PARAMETER;
+}
+
+VOID
+NTAPI
+KdAcquireDebuggerLock(
+    _Out_ PKIRQL OldIrql)
+{
+    KeRaiseIrql(DISPATCH_LEVEL, OldIrql);
+    KeAcquireSpinLockAtDpcLevel(&KdpDebuggerLock);
+}
+
+VOID
+NTAPI
+KdReleaseDebuggerLock(
+    _In_ KIRQL OldIrql)
+{
+    KeReleaseSpinLockFromDpcLevel(&KdpDebuggerLock);
+    KeLowerIrql(OldIrql);
+}
+
+#define KDP_POWER_TRANSITION_FORCE 0x40000000
+#define KDP_POWER_TRANSITION_FLAGS 0xE0000000
+
+NTSTATUS
+NTAPI
+KdPowerTransitionEx(
+    _In_ DEVICE_POWER_STATE NewState,
+    _In_ BOOLEAN AcquireLock)
+{
+    ULONG State = (ULONG)NewState & ~KDP_POWER_TRANSITION_FLAGS;
+    KIRQL OldIrql = PASSIVE_LEVEL;
+    BOOLEAN Lowered = FALSE;
+    NTSTATUS Status;
+
+    if (KdPitchDebugger)
+        return STATUS_SUCCESS;
+
+    if (!KdDebuggerEnabled && !((ULONG)NewState & KDP_POWER_TRANSITION_FORCE))
+        return STATUS_SUCCESS;
+
+    if (AcquireLock)
+    {
+        if (KeGetCurrentIrql() < DISPATCH_LEVEL)
+        {
+            KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+            Lowered = TRUE;
+        }
+
+        KeAcquireSpinLockAtDpcLevel(&KdpDebuggerLock);
+    }
+
+    /* TODO: the flags above the state are not told to the debug link */
+    if (State == PowerDeviceD0)
+        Status = KdpDebugLink->D0();
+    else if (State >= PowerDeviceD1 && State <= PowerDeviceD3)
+        Status = KdpDebugLink->D3();
+    else
+        Status = STATUS_INVALID_PARAMETER;
+
+    if (AcquireLock)
+    {
+        KeReleaseSpinLockFromDpcLevel(&KdpDebuggerLock);
+        if (Lowered) KeLowerIrql(OldIrql);
+    }
+
+    return Status;
+}
+
+BOOLEAN KdEventLoggingPresent;
+
+VOID
+NTAPI
+KdSetEventLoggingPresent(
+    _In_ BOOLEAN Present)
+{
+    /* TODO: nothing reads whether event logging is present */
+    KdEventLoggingPresent = Present;
 }
 
 /*

@@ -635,6 +635,17 @@ ImmDisableIME(_In_ DWORD dwThreadId)
 }
 
 /***********************************************************************
+ *		ImmDisableLegacyIME (IMM32.@)
+ *
+ * Text goes through the Text Services Framework here, so no legacy IME has to be turned off.
+ */
+BOOL WINAPI
+ImmDisableLegacyIME(VOID)
+{
+    return TRUE;
+}
+
+/***********************************************************************
  *		ImmGetDescriptionA (IMM32.@)
  */
 UINT WINAPI

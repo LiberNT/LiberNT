@@ -15,7 +15,10 @@
 extern "C" {
 #endif
 
-BOOL DwmD3dInitialize(LONG Width, LONG Height);
+void DwmGpuLog(const char *Message);
+BOOL DwmD3dPrepare(void);
+BOOL DwmD3dPreparing(void);
+DWM_GPU_INITIALIZE_RESULT DwmD3dInitialize(LONG Width, LONG Height);
 BOOL DwmD3dIsActive(void);
 const char *DwmD3dRendererName(void);
 void DwmD3dShutdown(void);
@@ -25,9 +28,13 @@ void DwmD3dScene(const DWM_WIN *Windows, ULONG Count, const RECTL *BlurRects,
                  BOOL RefreshBackdrop, ULONG BlurRadius, const RECT *ShadowMargins);
 void DwmD3dPrepareWindow(const DWM_WIN *Window, ULONG Index);
 BOOL DwmD3dNeedsSurfacePixels(const DWM_WIN *Window);
+BOOL DwmD3dKeepClosedWindow(DWM_WIN *Window, ULONG KeptId);
+BOOL DwmD3dHasClosedWindow(const DWM_WIN *Window);
 BOOL DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels,
                  BOOL RefreshBackdrop, const RECT *Damage, ULONG DamageCount);
 BOOL DwmD3dWindow(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG OriginY);
+BOOL DwmD3dAnimatedWindow(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG OriginY);
+void DwmD3dCommitStableWindow(const DWM_WIN *Window);
 BOOL DwmD3dVisualTree(const DWM_WIN *Window, BOOL Topmost, LONG OriginX, LONG OriginY);
 BOOL DwmD3dBlurRect(const RECT *Rect, ULONG Radius);
 BOOL DwmD3dCaptureBackdrop(const DWM_WIN *Window, const RECTL *Rectangles,
@@ -37,8 +44,10 @@ BOOL DwmD3dBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles,
 BOOL DwmD3dWindowExtendedButtons(const DWM_WIN *Window, LONG OriginX, LONG OriginY);
 BOOL DwmD3dWindowChrome(const DWM_WIN *Window, LONG OriginX, LONG OriginY);
 BOOL DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width,
-                  LONG Height, LONG Offset, LONG WideExtent, LONG Radius, BOOL Active,
-                  ULONG WideOpacity, ULONG TightOpacity, ULONG WindowAlpha);
+                  LONG Height, FLOAT WideSigma, FLOAT TightSigma, LONG WideOffset, LONG TightOffset,
+                  LONG Radius, ULONG WideOpacity, ULONG TightOpacity, ULONG WindowAlpha);
+BOOL DwmD3dOutline(const DWM_WIN *Window, LONG OriginX, LONG OriginY, ULONG Rgb);
+ULONGLONG DwmD3dRedrawnPixels(void);
 void DwmD3dBlurStats(ULONGLONG *Filtered, ULONGLONG *Reused);
 BOOL DwmD3dClientCopiesRetired(void);
 BOOL DwmD3dHasPointerImage(void);
@@ -46,6 +55,7 @@ BOOL DwmD3dSetPointerImage(LONG Width, LONG Height, const ULONG *Image, const UL
 BOOL DwmD3dDrawPointer(const RECT *Rect);
 BOOL DwmD3dMirrorCanvas(HDC Screen, ULONG ReadRequest);
 DWM_GPU_RESULT DwmD3dEnd(void);
+BOOL DwmD3dPixelsPending(void);
 DWM_GPU_RESULT DwmD3dRetry(void);
 DWM_GPU_RESULT DwmD3dCheckOutput(void);
 BOOL DwmD3dOutputMoved(void);

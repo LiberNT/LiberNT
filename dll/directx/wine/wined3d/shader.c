@@ -666,7 +666,8 @@ static void shader_set_limits(struct wined3d_shader *shader)
             /* Fall-through. */
         case WINED3D_SHADER_TYPE_VERTEX:
             limits_array = vs_limits;
-            if (shader->device->create_parms.flags & WINED3DCREATE_SOFTWARE_VERTEXPROCESSING)
+            if (shader->device->create_parms.flags
+                    & (WINED3DCREATE_SOFTWARE_VERTEXPROCESSING | WINED3DCREATE_MIXED_VERTEXPROCESSING))
                 limits_array = vs_swvp_limits;
             break;
         case WINED3D_SHADER_TYPE_HULL:
@@ -774,6 +775,9 @@ static BOOL shader_record_register_usage(struct wined3d_shader *shader, struct w
                     WARN("Shader using float constant %u which is not supported.\n", reg->idx[0].offset);
                     return FALSE;
                 }
+                if (shader->reg_maps.shader_version.type == WINED3D_SHADER_TYPE_VERTEX
+                        && reg->idx[0].offset >= WINED3D_MAX_VS_CONSTS_F)
+                    shader->swvp_only = true;
                 if (reg->idx[0].offset < constf_size)
                 {
                     wined3d_insert_bits(reg_maps->constf, reg->idx[0].offset, 1, 0x1);

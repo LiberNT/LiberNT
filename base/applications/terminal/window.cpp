@@ -7,6 +7,7 @@
 
 #include "terminal.h"
 
+#include <userenv.h>
 #include <vssym32.h>
 
 #define WINDOW_CLASS L"LiberNT.Terminal"
@@ -589,6 +590,9 @@ TerminalWindow::ShowProfileMenu(POINT pt)
     AppendMenuW(menu, MF_STRING, IDM_SETTINGS, (LoadStr(IDS_SETTINGS) + L"\t" + g_Settings.KeysFor(Action::OpenSettings, 0)).c_str());
     AppendMenuW(menu, MF_STRING, IDM_SETTINGS_FILE, LoadStr(IDS_OPEN_SETTINGS_FILE).c_str());
     AppendMenuW(menu, MF_STRING, IDM_ABOUT, LoadStr(IDS_ABOUT).c_str());
+    ShellFrame::SetMenuGlyph(menu, IDM_SETTINGS, FALSE, L"settings_16_regular");
+    ShellFrame::SetMenuGlyph(menu, IDM_SETTINGS_FILE, FALSE, L"document_settings_16_regular");
+    ShellFrame::SetMenuGlyph(menu, IDM_ABOUT, FALSE, L"info_16_regular");
     command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, 0, m_hwnd, NULL);
     DestroyMenu(menu);
     for (HBITMAP bitmap : bitmaps)
@@ -617,6 +621,10 @@ TerminalWindow::ShowTabMenu(int index, POINT screen)
                 LoadStr(IDS_CLOSE_OTHER_TABS).c_str());
     AppendMenuW(menu, MF_STRING | (index + 1 < (int)m_Tabs.size() ? 0 : MF_GRAYED), IDM_TAB_CLOSE_RIGHT,
                 LoadStr(IDS_CLOSE_TABS_RIGHT).c_str());
+    ShellFrame::SetMenuGlyph(menu, IDM_TAB_RENAME, FALSE, L"rename_16_regular");
+    ShellFrame::SetMenuGlyph(menu, IDM_TAB_DUPLICATE, FALSE, L"tab_desktop_copy_20_regular");
+    ShellFrame::SetMenuGlyph(menu, IDM_TAB_CLOSE, FALSE, L"dismiss_16_regular");
+    ShellFrame::SetMenuGlyph(menu, IDM_TAB_CLOSE_OTHERS, FALSE, L"dismiss_square_multiple_16_regular");
     command = TrackPopupMenu(menu, TPM_RETURNCMD, screen.x, screen.y, 0, m_hwnd, NULL);
     DestroyMenu(menu);
     switch (command)
@@ -949,11 +957,43 @@ TerminalWindow::PreTranslate(MSG *msg)
     return false;
 }
 
+static void
+RefreshPath()
+{
+    HANDLE token;
+    LPVOID environment;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &token))
+        return;
+    BOOL created = CreateEnvironmentBlock(&environment, token, FALSE);
+    CloseHandle(token);
+    if (!created)
+        return;
+
+    for (PCWSTR entry = (PCWSTR)environment; *entry; entry += wcslen(entry) + 1)
+    {
+        if (!_wcsnicmp(entry, L"Path=", 5))
+        {
+            SetEnvironmentVariableW(L"Path", entry + 5);
+            break;
+        }
+    }
+    DestroyEnvironmentBlock(environment);
+}
+
 LRESULT
 TerminalWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
 {
     switch (msg)
     {
+        case WM_SETTINGCHANGE:
+            if (lParam && !lstrcmpiW((PCWSTR)lParam, L"Environment"))
+            {
+                RefreshPath();
+                return 0;
+            }
+            break;
+
         case WM_SESSION_OUTPUT:
             OnSessionOutput((UINT)wParam);
             return 0;

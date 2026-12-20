@@ -24,6 +24,64 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(wgl);
 
+static BOOL is_raster_font( HDC hdc )
+{
+    TEXTMETRICW metrics;
+
+    return GetTextMetricsW( hdc, &metrics ) && !(metrics.tmPitchAndFamily & (TMPF_VECTOR | TMPF_TRUETYPE));
+}
+
+/* GDI gives no glyph outlines or metrics for a raster font, so its letters are drawn and read back */
+static BOOL draw_raster_glyph( const GLDISPATCHTABLE *funcs, HDC hdc, unsigned int glyph, DWORD list, BOOL unicode )
+{
+    struct { BITMAPINFOHEADER header; RGBQUAD colors[2]; } info =
+        { { sizeof(info.header), 0, 0, 1, 1, BI_RGB }, { { 0 }, { 255, 255, 255, 0 } } };
+    HGDIOBJ old_font, old_bitmap;
+    HBITMAP bitmap = NULL;
+    void *bits = NULL;
+    TEXTMETRICW metrics;
+    WCHAR wide = glyph;
+    char narrow = glyph;
+    BOOL ret = FALSE;
+    SIZE extent;
+    HDC dc;
+
+    if (!(dc = CreateCompatibleDC( NULL ))) return FALSE;
+    old_font = SelectObject( dc, GetCurrentObject( hdc, OBJ_FONT ));
+    if (!GetTextMetricsW( dc, &metrics ) ||
+        !(unicode ? GetTextExtentPoint32W( dc, &wide, 1, &extent ) : GetTextExtentPoint32A( dc, &narrow, 1, &extent )))
+        goto done;
+
+    if (extent.cx > 0 && metrics.tmHeight > 0)
+    {
+        info.header.biWidth = extent.cx;
+        info.header.biHeight = metrics.tmHeight;
+        bitmap = CreateDIBSection( dc, (BITMAPINFO *)&info, DIB_RGB_COLORS, &bits, NULL, 0 );
+        if (!bitmap) goto done;
+        old_bitmap = SelectObject( dc, bitmap );
+        SetTextColor( dc, RGB(255, 255, 255) );
+        SetBkMode( dc, TRANSPARENT );
+        ret = unicode ? TextOutW( dc, 0, 0, &wide, 1 ) : TextOutA( dc, 0, 0, &narrow, 1 );
+        GdiFlush();
+        SelectObject( dc, old_bitmap );
+        if (!ret) goto done;
+    }
+
+    funcs->NewList( list, GL_COMPILE );
+    if (bits)
+        funcs->Bitmap( extent.cx, metrics.tmHeight, 0, metrics.tmDescent, extent.cx, 0, bits );
+    else
+        funcs->Bitmap( 0, 0, 0, 0, extent.cx, 0, NULL );
+    funcs->EndList();
+    ret = TRUE;
+
+done:
+    SelectObject( dc, old_font );
+    DeleteDC( dc );
+    if (bitmap) DeleteObject( bitmap );
+    return ret;
+}
+
 /***********************************************************************
  *		wglUseFontBitmaps_common
  */
@@ -35,6 +93,7 @@ static BOOL wglUseFontBitmaps_common( HDC hdc, DWORD first, DWORD count, DWORD l
     void *bitmap = NULL, *gl_bitmap = NULL;
     int org_alignment;
     BOOL ret = TRUE;
+    BOOL raster = is_raster_font(hdc);
 
     funcs->GetIntegerv(GL_UNPACK_ALIGNMENT, &org_alignment);
     funcs->PixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -42,6 +101,13 @@ static BOOL wglUseFontBitmaps_common( HDC hdc, DWORD first, DWORD count, DWORD l
     for (glyph = first; glyph < first + count; glyph++) {
         static const MAT2 identity = { {0,1},{0,0},{0,0},{0,1} };
         unsigned int needed_size, height, width, width_int;
+
+        if (raster)
+        {
+            ret = draw_raster_glyph(funcs, hdc, glyph, listBase++, unicode);
+            if (!ret) break;
+            continue;
+        }
 
         if (unicode)
             needed_size = GetGlyphOutlineW(hdc, glyph, GGO_BITMAP, &gm, 0, NULL, &identity);
@@ -258,7 +324,13 @@ static double bezier_deviation_squared(const bezier_vector *p)
     return deviation.x*deviation.x + deviation.y*deviation.y;
 }
 
-static int bezier_approximate(const bezier_vector *p, bezier_vector *points, FLOAT deviation)
+typedef struct _outline_point {
+    GLdouble pos[3];
+    bezier_vector in;   /* direction of the outline before the point */
+    bezier_vector out;  /* direction of the outline after the point */
+} outline_point;
+
+static int bezier_approximate(const bezier_vector *p, outline_point *points, FLOAT deviation)
 {
     bezier_vector first_curve[3];
     bezier_vector second_curve[3];
@@ -268,7 +340,14 @@ static int bezier_approximate(const bezier_vector *p, bezier_vector *points, FLO
     if(bezier_deviation_squared(p) <= deviation*deviation)
     {
         if(points)
-            *points = p[2];
+        {
+            points->pos[0] = p[2].x;
+            points->pos[1] = p[2].y;
+            points->pos[2] = 0.0;
+            points->in.x = p[2].x - p[1].x;
+            points->in.y = p[2].y - p[1].y;
+            points->out = points->in;
+        }
         return 1;
     }
 
@@ -292,6 +371,281 @@ static int bezier_approximate(const bezier_vector *p, bezier_vector *points, FLO
     return total_vertices;
 }
 
+static bezier_vector fixed_to_vector(POINTFX fixed, UINT em_size)
+{
+    GLdouble vertex[3];
+    bezier_vector vector;
+
+    fixed_to_double(fixed, em_size, vertex);
+    vector.x = vertex[0];
+    vector.y = vertex[1];
+    return vector;
+}
+
+static BOOL same_position(const outline_point *a, const outline_point *b)
+{
+    return a->pos[0] == b->pos[0] && a->pos[1] == b->pos[1];
+}
+
+/* Returns the number of points, or -1 when the contour has an unknown curve type.
+ * Without a buffer, points at the same position are still counted separately. */
+static int read_contour(const TTPOLYGONHEADER *pph, UINT em_size, FLOAT deviation, outline_point *points)
+{
+    const TTPOLYCURVE *ppc = (const TTPOLYCURVE *)(pph + 1);
+    const BYTE *end = (const BYTE *)pph + pph->cb;
+    bezier_vector previous = fixed_to_vector(pph->pfxStart, em_size);
+    int total = 1, kept, i, num;
+
+    if(points)
+    {
+        memset(points, 0, sizeof(*points));
+        points->pos[0] = previous.x;
+        points->pos[1] = previous.y;
+    }
+
+    for(; (const BYTE *)ppc < end;
+        ppc = (const TTPOLYCURVE *)((const BYTE *)ppc + sizeof(*ppc) + (ppc->cpfx - 1) * sizeof(POINTFX)))
+    {
+        if(ppc->wType != TT_PRIM_LINE && ppc->wType != TT_PRIM_QSPLINE)
+        {
+            ERR("\t\tcurve type = %d\n", ppc->wType);
+            return -1;
+        }
+        for(i = 0; i < (ppc->wType == TT_PRIM_LINE ? ppc->cpfx : ppc->cpfx - 1); i++)
+        {
+            bezier_vector curve[3];
+
+            curve[0] = previous;
+            curve[1] = fixed_to_vector(ppc->apfx[i], em_size);
+            if(ppc->wType == TT_PRIM_LINE)
+            {
+                curve[2] = curve[1];
+                curve[1] = curve[0];
+                num = 1;
+                if(points)
+                {
+                    points[total].pos[0] = curve[2].x;
+                    points[total].pos[1] = curve[2].y;
+                    points[total].pos[2] = 0.0;
+                    points[total].in.x = curve[2].x - curve[0].x;
+                    points[total].in.y = curve[2].y - curve[0].y;
+                    points[total - 1].out = points[total].in;
+                }
+            }
+            else
+            {
+                curve[2] = fixed_to_vector(ppc->apfx[i + 1], em_size);
+                if(i < ppc->cpfx - 2)
+                {
+                    curve[2].x = (curve[1].x + curve[2].x)/2;
+                    curve[2].y = (curve[1].y + curve[2].y)/2;
+                }
+                num = bezier_approximate(curve, points ? points + total : NULL, deviation);
+                if(points)
+                {
+                    points[total - 1].out.x = curve[1].x - curve[0].x;
+                    points[total - 1].out.y = curve[1].y - curve[0].y;
+                }
+            }
+            total += num;
+            previous = curve[2];
+        }
+    }
+    if(!points)
+        return total;
+
+    for(i = kept = 1; i < total; i++)
+    {
+        if(same_position(&points[i], &points[kept - 1]))
+            points[kept - 1].out = points[i].out;
+        else
+            points[kept++] = points[i];
+    }
+    if(kept > 1 && same_position(&points[0], &points[kept - 1]))
+    {
+        points[0].in = points[kept - 1].in;
+        kept--;
+    }
+    else
+    {
+        points[0].in.x = points[0].pos[0] - points[kept - 1].pos[0];
+        points[0].in.y = points[0].pos[1] - points[kept - 1].pos[1];
+        points[kept - 1].out = points[0].in;
+    }
+    return kept;
+}
+
+static void normalize(bezier_vector *vector)
+{
+    double length = sqrt(vector->x*vector->x + vector->y*vector->y);
+
+    if(length > 0.0)
+    {
+        vector->x /= length;
+        vector->y /= length;
+    }
+}
+
+/* Directions that differ by less than about 25 degrees belong to one smooth side. */
+static void smooth_contour(outline_point *points, int count)
+{
+    int i;
+
+    for(i = 0; i < count; i++)
+    {
+        normalize(&points[i].in);
+        normalize(&points[i].out);
+        if(points[i].in.x*points[i].out.x + points[i].in.y*points[i].out.y > 0.9)
+        {
+            points[i].in.x += points[i].out.x;
+            points[i].in.y += points[i].out.y;
+            normalize(&points[i].in);
+            points[i].out = points[i].in;
+        }
+    }
+}
+
+static void draw_side(const GLDISPATCHTABLE *funcs, const outline_point *points, int count, FLOAT extrusion)
+{
+    int i;
+
+    funcs->Begin(GL_QUADS);
+    for(i = 0; i < count; i++)
+    {
+        const outline_point *a = &points[i], *b = &points[(i + 1) % count];
+
+        funcs->Normal3d(-a->out.y, a->out.x, 0.0);
+        funcs->Vertex3d(a->pos[0], a->pos[1], 0.0);
+        funcs->Vertex3d(a->pos[0], a->pos[1], -extrusion);
+        funcs->Normal3d(-b->in.y, b->in.x, 0.0);
+        funcs->Vertex3d(b->pos[0], b->pos[1], -extrusion);
+        funcs->Vertex3d(b->pos[0], b->pos[1], 0.0);
+    }
+    funcs->End();
+}
+
+static void draw_loop(const GLDISPATCHTABLE *funcs, const outline_point *points, int count, FLOAT z)
+{
+    int i;
+
+    funcs->Begin(GL_LINE_LOOP);
+    for(i = 0; i < count; i++)
+        funcs->Vertex3d(points[i].pos[0], points[i].pos[1], z);
+    funcs->End();
+}
+
+static void draw_depth_lines(const GLDISPATCHTABLE *funcs, const outline_point *points, int count, FLOAT extrusion)
+{
+    int i;
+
+    funcs->Begin(GL_LINES);
+    for(i = 0; i < count; i++)
+    {
+        funcs->Vertex3d(points[i].pos[0], points[i].pos[1], 0.0);
+        funcs->Vertex3d(points[i].pos[0], points[i].pos[1], -extrusion);
+    }
+    funcs->End();
+}
+
+static void draw_face(GLUtesselator *tess, outline_point *points, const int *counts, int contours, GLdouble z)
+{
+    int i, j;
+
+    pgluTessNormal(tess, 0, 0, 1);
+    pgluTessBeginPolygon(tess, NULL);
+    for(i = 0; i < contours; points += counts[i++])
+    {
+        pgluTessBeginContour(tess);
+        for(j = 0; j < counts[i]; j++)
+        {
+            points[j].pos[2] = z;
+            pgluTessVertex(tess, points[j].pos, points[j].pos);
+        }
+        pgluTessEndContour(tess);
+    }
+    pgluTessEndPolygon(tess);
+}
+
+/* Draws the outline of one glyph into the open display list. */
+static BOOL draw_outline(const GLDISPATCHTABLE *funcs, GLUtesselator *tess, const BYTE *outline, DWORD size,
+                         UINT em_size, FLOAT deviation, FLOAT extrusion)
+{
+    const TTPOLYGONHEADER *pph;
+    const BYTE *end = outline + size;
+    outline_point *points, *contour;
+    int *counts, contours = 0, total = 0, num, i;
+
+    for(pph = (const TTPOLYGONHEADER *)outline; (const BYTE *)pph < end;
+        pph = (const TTPOLYGONHEADER *)((const BYTE *)pph + pph->cb))
+    {
+        num = read_contour(pph, em_size, deviation, NULL);
+        if(num < 0)
+            return FALSE;
+        total += num;
+        contours++;
+    }
+    if(!contours)
+    {
+        if(tess && extrusion > 0.0)
+            funcs->FrontFace(GL_CW);
+        return TRUE;
+    }
+
+    points = HeapAlloc(GetProcessHeap(), 0, total * sizeof(*points));
+    counts = HeapAlloc(GetProcessHeap(), 0, contours * sizeof(*counts));
+    if(!points || !counts)
+    {
+        HeapFree(GetProcessHeap(), 0, points);
+        HeapFree(GetProcessHeap(), 0, counts);
+        return FALSE;
+    }
+
+    contour = points;
+    pph = (const TTPOLYGONHEADER *)outline;
+    for(i = 0; i < contours; i++)
+    {
+        counts[i] = read_contour(pph, em_size, deviation, contour);
+        smooth_contour(contour, counts[i]);
+        contour += counts[i];
+        pph = (const TTPOLYGONHEADER *)((const BYTE *)pph + pph->cb);
+    }
+
+    if(tess)
+    {
+        if(extrusion > 0.0)
+        {
+            funcs->FrontFace(GL_CW);
+            for(i = 0, contour = points; i < contours; contour += counts[i++])
+                draw_side(funcs, contour, counts[i], extrusion);
+            funcs->FrontFace(GL_CCW);
+        }
+        funcs->Normal3d(0.0, 0.0, 1.0);
+        draw_face(tess, points, counts, contours, 0.0);
+        if(extrusion > 0.0)
+        {
+            funcs->FrontFace(GL_CW);
+            funcs->Normal3d(0.0, 0.0, -1.0);
+            draw_face(tess, points, counts, contours, -extrusion);
+        }
+    }
+    else
+    {
+        for(i = 0, contour = points; i < contours; contour += counts[i++])
+        {
+            draw_loop(funcs, contour, counts[i], 0.0);
+            if(extrusion > 0.0)
+            {
+                draw_loop(funcs, contour, counts[i], -extrusion);
+                draw_depth_lines(funcs, contour, counts[i], extrusion);
+            }
+        }
+    }
+
+    HeapFree(GetProcessHeap(), 0, points);
+    HeapFree(GetProcessHeap(), 0, counts);
+    return TRUE;
+}
+
 /***********************************************************************
  *		wglUseFontOutlines_common
  */
@@ -312,12 +666,25 @@ static BOOL wglUseFontOutlines_common(HDC hdc,
     LOGFONTW lf;
     HFONT old_font, unscaled_font;
     UINT em_size = 1024;
+    BOOL ret = TRUE;
     RECT rc;
 
     TRACE("(%p, %d, %d, %d, %f, %f, %d, %p, %s)\n", hdc, first, count,
           listBase, deviation, extrusion, format, lpgmf, unicode ? "W" : "A");
 
-    if(deviation <= 0.0)
+    if(!wglGetCurrentContext())
+    {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    if(deviation < 0.0 || extrusion < 0.0 || (format != WGL_FONT_POLYGONS && format != WGL_FONT_LINES) ||
+       is_raster_font(hdc))
+    {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+
+    if(deviation == 0.0)
         deviation = 1.0/em_size;
 
     if(format == WGL_FONT_POLYGONS)
@@ -344,33 +711,34 @@ static BOOL wglUseFontOutlines_common(HDC hdc,
     unscaled_font = CreateFontIndirectW(&lf);
     old_font = SelectObject(hdc, unscaled_font);
 
-    for (glyph = first; glyph < first + count; glyph++)
+    for (glyph = first; ret && glyph < first + count; glyph++)
     {
         DWORD needed;
         GLYPHMETRICS gm;
         BYTE *buf;
-        TTPOLYGONHEADER *pph;
-        TTPOLYCURVE *ppc;
-        GLdouble *vertices = NULL, *vertices_temp = NULL;
-        int vertex_total = -1;
 
         if(unicode)
             needed = GetGlyphOutlineW(hdc, glyph, GGO_NATIVE, &gm, 0, NULL, &identity);
         else
             needed = GetGlyphOutlineA(hdc, glyph, GGO_NATIVE, &gm, 0, NULL, &identity);
 
-        if(needed == GDI_ERROR)
-            goto error;
-
-        buf = HeapAlloc(GetProcessHeap(), 0, needed);
-
+        buf = needed == GDI_ERROR ? NULL : HeapAlloc(GetProcessHeap(), 0, needed);
         if(!buf)
-            goto error;
+        {
+            ret = FALSE;
+            break;
+        }
 
         if(unicode)
-            GetGlyphOutlineW(hdc, glyph, GGO_NATIVE, &gm, needed, buf, &identity);
+            needed = GetGlyphOutlineW(hdc, glyph, GGO_NATIVE, &gm, needed, buf, &identity);
         else
-            GetGlyphOutlineA(hdc, glyph, GGO_NATIVE, &gm, needed, buf, &identity);
+            needed = GetGlyphOutlineA(hdc, glyph, GGO_NATIVE, &gm, needed, buf, &identity);
+        if(needed == GDI_ERROR)
+        {
+            HeapFree(GetProcessHeap(), 0, buf);
+            ret = FALSE;
+            break;
+        }
 
         TRACE("glyph %d\n", glyph);
 
@@ -390,157 +758,19 @@ static BOOL wglUseFontOutlines_common(HDC hdc,
 
         funcs->NewList(listBase++, GL_COMPILE);
         funcs->FrontFace(GL_CCW);
-        if(format == WGL_FONT_POLYGONS)
-        {
-            funcs->Normal3d(0.0, 0.0, 1.0);
-            pgluTessNormal(tess, 0, 0, 1);
-            pgluTessBeginPolygon(tess, NULL);
-        }
-
-        while(!vertices)
-        {
-            if(vertex_total != -1)
-                vertices_temp = vertices = HeapAlloc(GetProcessHeap(), 0, vertex_total * 3 * sizeof(GLdouble));
-            vertex_total = 0;
-
-            pph = (TTPOLYGONHEADER*)buf;
-            while((BYTE*)pph < buf + needed)
-            {
-                GLdouble previous[3];
-                fixed_to_double(pph->pfxStart, em_size, previous);
-
-                if(vertices)
-                    TRACE("\tstart %d, %d\n", pph->pfxStart.x.value, pph->pfxStart.y.value);
-
-                if(format == WGL_FONT_POLYGONS)
-                    pgluTessBeginContour(tess);
-                else
-                    funcs->Begin(GL_LINE_LOOP);
-
-                if(vertices)
-                {
-                    fixed_to_double(pph->pfxStart, em_size, vertices);
-                    if(format == WGL_FONT_POLYGONS)
-                        pgluTessVertex(tess, vertices, vertices);
-                    else
-                        funcs->Vertex3d(vertices[0], vertices[1], vertices[2]);
-                    vertices += 3;
-                }
-                vertex_total++;
-
-                ppc = (TTPOLYCURVE*)((char*)pph + sizeof(*pph));
-                while((char*)ppc < (char*)pph + pph->cb)
-                {
-                    int i, j;
-                    int num;
-
-                    switch(ppc->wType) {
-                    case TT_PRIM_LINE:
-                        for(i = 0; i < ppc->cpfx; i++)
-                        {
-                            if(vertices)
-                            {
-                                TRACE("\t\tline to %d, %d\n",
-                                      ppc->apfx[i].x.value, ppc->apfx[i].y.value);
-                                fixed_to_double(ppc->apfx[i], em_size, vertices);
-                                if(format == WGL_FONT_POLYGONS)
-                                    pgluTessVertex(tess, vertices, vertices);
-                                else
-                                    funcs->Vertex3d(vertices[0], vertices[1], vertices[2]);
-                                vertices += 3;
-                            }
-                            fixed_to_double(ppc->apfx[i], em_size, previous);
-                            vertex_total++;
-                        }
-                        break;
-
-                    case TT_PRIM_QSPLINE:
-                        for(i = 0; i < ppc->cpfx-1; i++)
-                        {
-                            bezier_vector curve[3];
-                            bezier_vector *points;
-                            GLdouble curve_vertex[3];
-
-                            if(vertices)
-                                TRACE("\t\tcurve  %d,%d %d,%d\n",
-                                      ppc->apfx[i].x.value,     ppc->apfx[i].y.value,
-                                      ppc->apfx[i + 1].x.value, ppc->apfx[i + 1].y.value);
-
-                            curve[0].x = previous[0];
-                            curve[0].y = previous[1];
-                            fixed_to_double(ppc->apfx[i], em_size, curve_vertex);
-                            curve[1].x = curve_vertex[0];
-                            curve[1].y = curve_vertex[1];
-                            fixed_to_double(ppc->apfx[i + 1], em_size, curve_vertex);
-                            curve[2].x = curve_vertex[0];
-                            curve[2].y = curve_vertex[1];
-                            if(i < ppc->cpfx-2)
-                            {
-                                curve[2].x = (curve[1].x + curve[2].x)/2;
-                                curve[2].y = (curve[1].y + curve[2].y)/2;
-                            }
-                            num = bezier_approximate(curve, NULL, deviation);
-                            points = HeapAlloc(GetProcessHeap(), 0, num*sizeof(bezier_vector));
-                            num = bezier_approximate(curve, points, deviation);
-                            vertex_total += num;
-                            if(vertices)
-                            {
-                                for(j=0; j<num; j++)
-                                {
-                                    TRACE("\t\t\tvertex at %f,%f\n", points[j].x, points[j].y);
-                                    vertices[0] = points[j].x;
-                                    vertices[1] = points[j].y;
-                                    vertices[2] = 0.0;
-                                    if(format == WGL_FONT_POLYGONS)
-                                        pgluTessVertex(tess, vertices, vertices);
-                                    else
-                                        funcs->Vertex3d(vertices[0], vertices[1], vertices[2]);
-                                    vertices += 3;
-                                }
-                            }
-                            HeapFree(GetProcessHeap(), 0, points);
-                            previous[0] = curve[2].x;
-                            previous[1] = curve[2].y;
-                        }
-                        break;
-                    default:
-                        ERR("\t\tcurve type = %d\n", ppc->wType);
-                        if(format == WGL_FONT_POLYGONS)
-                            pgluTessEndContour(tess);
-                        else
-                            funcs->End();
-                        goto error_in_list;
-                    }
-
-                    ppc = (TTPOLYCURVE*)((char*)ppc + sizeof(*ppc) +
-                                         (ppc->cpfx - 1) * sizeof(POINTFX));
-                }
-                if(format == WGL_FONT_POLYGONS)
-                    pgluTessEndContour(tess);
-                else
-                    funcs->End();
-                pph = (TTPOLYGONHEADER*)((char*)pph + pph->cb);
-            }
-        }
-
-error_in_list:
-        if(format == WGL_FONT_POLYGONS)
-            pgluTessEndPolygon(tess);
+        ret = draw_outline(funcs, tess, buf, needed, em_size, deviation, extrusion);
         funcs->Translated((GLdouble)gm.gmCellIncX / em_size, (GLdouble)gm.gmCellIncY / em_size, 0.0);
         funcs->EndList();
 
         HeapFree(GetProcessHeap(), 0, buf);
-
-        if(vertices_temp)
-            HeapFree(GetProcessHeap(), 0, vertices_temp);
     }
 
- error:
     DeleteObject(SelectObject(hdc, old_font));
-    if(format == WGL_FONT_POLYGONS)
+    if(tess)
         pgluDeleteTess(tess);
-    return TRUE;
-
+    if(!ret)
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    return ret;
 }
 
 /***********************************************************************

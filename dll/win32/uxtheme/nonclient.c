@@ -16,12 +16,10 @@
 #define NC_PREVIEW_MSGBOX_OFFSET_Y 71
 
 /* Shared with DwmSetWindowAttribute in dwmapi.dll. */
-static const WCHAR immersive_dark_mode_propW[] = L"ReactOS.Dwm.ImmersiveDarkMode";
+static const WCHAR immersive_dark_mode_propW[] = L"LiberNT.Dwm.ImmersiveDarkMode";
 
 #define CAPTION_BUTTON_WIDTH_UNITS  46
 #define CAPTION_BUTTON_HEIGHT_UNITS 32
-#define CAPTION_BUTTON_HOT_LIFT     24
-#define CAPTION_BUTTON_PRESSED_LIFT 14
 #define CAPTION_BUTTON_EDGE_UNITS   4
 
 static BOOL
@@ -39,6 +37,16 @@ ThemeHasCompositedFrame(void)
     return composited;
 }
 
+static POINT
+ThemeWindowPoint(const WINDOWINFO *wi, POINT Point)
+{
+    POINT pt;
+
+    pt.x = (wi->dwExStyle & WS_EX_LAYOUTRTL) ? wi->rcWindow.right - 1 - Point.x : Point.x - wi->rcWindow.left;
+    pt.y = Point.y - wi->rcWindow.top;
+    return pt;
+}
+
 static LRESULT
 ThemeHitTestCaptionButtons(HWND hWnd, const WINDOWINFO *wi, POINT Point)
 {
@@ -50,8 +58,7 @@ ThemeHitTestCaptionButtons(HWND hWnd, const WINDOWINFO *wi, POINT Point)
     pwndData = ThemeGetWndData(hWnd);
     if (!pwndData)
         return HTNOWHERE;
-    pt.x = Point.x - wi->rcWindow.left;
-    pt.y = Point.y - wi->rcWindow.top;
+    pt = ThemeWindowPoint(wi, Point);
     if (PtInRect(&pwndData->rcCaptionButtons[CLOSEBUTTON], pt))
         return HTCLOSE;
     if (PtInRect(&pwndData->rcCaptionButtons[MAXBUTTON], pt))
@@ -182,6 +189,13 @@ HRESULT WINAPI ThemeDrawCaptionText(PDRAW_CONTEXT pcontext, RECT* pRect, int iPa
         textColor = GetThemeSysColor(pcontext->theme, pcontext->Active ? COLOR_CAPTIONTEXT : COLOR_INACTIVECAPTIONTEXT);
 
     GetThemeEnumValue(pcontext->theme, iPartId, iStateId, TMT_CONTENTALIGNMENT, &align);
+    {
+        LNT_CAPTION_METRICS Metrics;
+        UINT Dpi = MSSTYLES_GetThemeDPI((PTHEME_CLASS)pcontext->theme);
+
+        if (UXTHEME_WidgetStyleDrawsFrames() && UXTHEME_GetWidgetCaptionMetrics(Dpi ? Dpi : 96, &Metrics))
+            align = Metrics.TitleAlignment;
+    }
     rcText = *pRect;
     if (align == CA_CENTER)
     {
@@ -283,7 +297,9 @@ ThemeInitDrawContext(PDRAW_CONTEXT pcontext,
     pcontext->hDC = GetDCEx(hWnd, hRgn, DCX_WINDOW | DCX_INTERSECTRGN | DCX_USESTYLE | DCX_KEEPCLIPRGN);
     ClientRect = pcontext->wi.rcClient;
     OffsetRect(&ClientRect, -pcontext->wi.rcWindow.left, -pcontext->wi.rcWindow.top);
-    ExcludeClipRect(pcontext->hDC, ClientRect.left, ClientRect.top, ClientRect.right, ClientRect.bottom);
+    /* A scrollbar control is drawn in its client area */
+    if (!(pcontext->scrolltheme && !(pcontext->wi.dwStyle & (WS_HSCROLL | WS_VSCROLL))))
+        ExcludeClipRect(pcontext->hDC, ClientRect.left, ClientRect.top, ClientRect.right, ClientRect.bottom);
 }
 
 void
@@ -453,6 +469,18 @@ ThemeCaptionButtonIsLeft(INT OffsetType, const RECT *ButtonRect, const RECT *Win
     }
 }
 
+static VOID
+ThemeSetResizeOnlyFrame(HWND hWnd, PWND_DATA pwndData, BOOL ResizeOnly)
+{
+    if (pwndData->ResizeOnlyFrame == ResizeOnly)
+        return;
+    pwndData->ResizeOnlyFrame = ResizeOnly;
+    if (ResizeOnly)
+        SetPropW(hWnd, DWM_PROP_RESIZE_ONLY_FRAME, (HANDLE)1);
+    else
+        RemovePropW(hWnd, DWM_PROP_RESIZE_ONLY_FRAME);
+}
+
 static void ThemeCalculateCaptionButtonsPosEx(WINDOWINFO* wi, HWND hWnd, HTHEME htheme, INT buttonHeight)
 {
     PWND_DATA pwndData;
@@ -464,6 +492,8 @@ static void ThemeCalculateCaptionButtonsPosEx(WINDOWINFO* wi, HWND hWnd, HTHEME 
     BOOL lastButtonLeft = FALSE;
     BOOL composited;
     BOOL hasMinMax, hasHelp;
+    BOOL widgetCaption;
+    LNT_CAPTION_METRICS captionMetrics;
     UINT dpi;
 
     /* First of all check if we have something to do here */
@@ -505,6 +535,23 @@ static void ThemeCalculateCaptionButtonsPosEx(WINDOWINFO* wi, HWND hWnd, HTHEME 
     if (!dpi)
         dpi = 96;
     topOverhang = ThemeGetMaximizedTopOverhang(wi);
+    widgetCaption = UXTHEME_GetWidgetCaptionMetrics(dpi, &captionMetrics);
+    ThemeSetResizeOnlyFrame(hWnd, pwndData,
+                            composited && widgetCaption && captionMetrics.Border == 0 &&
+                                !(style & (WS_MAXIMIZE | WS_MINIMIZE)));
+    if (composited && widgetCaption && captionMetrics.Border == 0)
+    {
+        INT bar, button;
+
+        rcCurrent.top = min((LONG)wi->cyWindowBorders, max(0L, wi->rcClient.top - wi->rcWindow.top));
+        if (wi->rcClient.top - wi->rcWindow.top <= topOverhang && UXTHEME_GetWidgetChromeBarMetrics(dpi, &bar, &button) &&
+            (LONG_PTR)GetPropW(hWnd, DWM_PROP_BACKDROP_NC_EXTEND) - 1 >= bar)
+        {
+            rcCurrent.top = max(rcCurrent.top, (LONG)topOverhang);
+            captionMetrics.TopMargin = captionMetrics.SideMargin = (bar - button) / 2;
+            captionMetrics.ButtonSize = button;
+        }
+    }
     hasMinMax = (style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) && !(wi->dwExStyle & WS_EX_TOOLWINDOW);
     hasHelp = (wi->dwExStyle & WS_EX_CONTEXTHELP) && !hasMinMax && !(wi->dwExStyle & WS_EX_TOOLWINDOW);
 
@@ -552,7 +599,16 @@ static void ThemeCalculateCaptionButtonsPosEx(WINDOWINFO* wi, HWND hWnd, HTHEME 
             }
         }
 
-        if (!hasPlacement ||
+        if (widgetCaption)
+        {
+            INT right = hasLastButton ? rcLastButton.left - captionMetrics.ButtonSpacing
+                                      : rcCurrent.right - captionMetrics.SideMargin - captionMetrics.Border;
+
+            SetRect(&pwndData->rcCaptionButtons[i], right - captionMetrics.ButtonWidth,
+                    rcCurrent.top + captionMetrics.TopMargin, right,
+                    rcCurrent.top + captionMetrics.TopMargin + captionMetrics.ButtonSize);
+        }
+        else if (!hasPlacement ||
             !ThemePlaceCaptionButton(&pwndData->rcCaptionButtons[i], &rcWindow, &rcCurrent,
                                      &rcLastButton, hasLastButton, captionBtnWidth,
                                      captionBtnHeight, &offset, offsetType))
@@ -585,30 +641,22 @@ static void ThemeCalculateCaptionButtonsPosEx(WINDOWINFO* wi, HWND hWnd, HTHEME 
     }
 }
 
+static VOID ThemeDwmPublishCaptionButtons(HWND hWnd, const WINDOWINFO *wi, DWORD htHot, DWORD htDown);
+
 void ThemeCalculateCaptionButtonsPos(HWND hWnd, HTHEME htheme)
 {
     INT btnHeight;
     WINDOWINFO wi = {sizeof(wi)};
+    PWND_DATA pwndData;
 
     if (!GetWindowInfo(hWnd, &wi))
         return;
     btnHeight = GetSystemMetrics(wi.dwExStyle & WS_EX_TOOLWINDOW ? SM_CYSMCAPTION : SM_CYCAPTION);
 
     ThemeCalculateCaptionButtonsPosEx(&wi, hWnd, htheme, btnHeight);
-}
-
-static COLORREF
-ThemeDarkCaptionColor(BOOL active)
-{
-    return active ? RGB(28, 32, 40) : RGB(39, 43, 51);
-}
-
-static COLORREF
-ThemeLiftColor(COLORREF color, INT lift)
-{
-    return RGB(min(255, GetRValue(color) + lift),
-               min(255, GetGValue(color) + lift),
-               min(255, GetBValue(color) + lift));
+    pwndData = ThemeGetWndData(hWnd);
+    if (pwndData)
+        ThemeDwmPublishCaptionButtons(hWnd, &wi, HT_ISBUTTON(pwndData->lastHitTest) ? pwndData->lastHitTest : 0, 0);
 }
 
 static void
@@ -623,151 +671,6 @@ ThemeFillSolidRect(HDC hDC, const RECT *rect, COLORREF color)
     }
 }
 
-static BOOL
-ThemeDrawCaptionGlyph(HDC hDC, const RECT *rect, UINT baseId, INT shade, UINT dpi)
-{
-    static const struct
-    {
-        UINT MinDpi;
-        INT Size;
-    } glyphFrames[] = { { 192, 28 }, { 144, 24 }, { 120, 20 }, { 0, 16 }, { 0, 12 } };
-    INT height = rect->bottom - rect->top;
-    INT size, i;
-    HICON icon;
-
-    for (i = 0; i < ARRAYSIZE(glyphFrames) - 1; i++)
-    {
-        if (dpi >= glyphFrames[i].MinDpi && glyphFrames[i].Size <= height)
-            break;
-    }
-    size = glyphFrames[i].Size;
-
-    icon = LoadImageW(hDllInst, MAKEINTRESOURCEW(baseId + shade), IMAGE_ICON, size, size, LR_SHARED);
-    if (!icon)
-        return FALSE;
-
-    return DrawIconEx(hDC, (rect->left + rect->right - size) / 2, (rect->top + rect->bottom - size) / 2,
-                      icon, size, size, 0, NULL, DI_NORMAL);
-}
-
-static void
-ThemeDrawCaptionGlyphButton(PDRAW_CONTEXT pcontext,
-                            CAPTIONBUTTON buttonId,
-                            INT iStateId,
-                            const RECT *rect,
-                            COLORREF background,
-                            BOOL fillNormal,
-                            UINT dpi)
-{
-    static const COLORREF foregrounds[] = { RGB(255, 255, 255), RGB(160, 160, 160), RGB(105, 105, 105),
-                                            RGB(0, 0, 0), RGB(146, 146, 146), RGB(224, 224, 224) };
-    UINT glyphId = 0;
-    INT shade = 0;
-    COLORREF foreground;
-    HPEN pen, oldPen;
-    HBRUSH oldBrush;
-    INT centerX, centerY, radius;
-    BOOL fill = fillNormal;
-    BOOL light = (GetRValue(background) * 299 + GetGValue(background) * 587 +
-                  GetBValue(background) * 114) / 1000 >= 128;
-    BOOL closeHighlight = FALSE;
-
-    if (iStateId == BUTTON_HOT || iStateId == BUTTON_INACTIVE_HOT)
-    {
-        background = buttonId == CLOSEBUTTON ? RGB(196, 43, 28)
-                     : light ? RGB(233, 233, 233) : ThemeLiftColor(background, CAPTION_BUTTON_HOT_LIFT);
-        closeHighlight = buttonId == CLOSEBUTTON;
-        fill = TRUE;
-    }
-    else if (iStateId == BUTTON_PRESSED || iStateId == BUTTON_INACTIVE_PRESSED)
-    {
-        background = buttonId == CLOSEBUTTON ? (light ? RGB(200, 64, 49) : RGB(176, 39, 25))
-                     : light ? RGB(237, 237, 237) : ThemeLiftColor(background, CAPTION_BUTTON_PRESSED_LIFT);
-        closeHighlight = buttonId == CLOSEBUTTON;
-        fill = TRUE;
-    }
-
-    if (fill)
-        ThemeFillSolidRect(pcontext->hDC, rect, background);
-
-    if (iStateId == BUTTON_DISABLED || iStateId == BUTTON_INACTIVE_DISABLED)
-        shade = 2;
-    else if (!pcontext->Active && iStateId != BUTTON_INACTIVE_HOT &&
-             iStateId != BUTTON_INACTIVE_PRESSED)
-        shade = 1;
-    if (light && !closeHighlight)
-        shade += IDI_CAPTION_CLOSE_LIGHT - IDI_CAPTION_CLOSE;
-    foreground = foregrounds[shade];
-
-    switch (buttonId)
-    {
-    case CLOSEBUTTON:
-        glyphId = IDI_CAPTION_CLOSE;
-        break;
-    case MAXBUTTON:
-        glyphId = (pcontext->wi.dwStyle & WS_MAXIMIZE) ? IDI_CAPTION_RESTORE : IDI_CAPTION_MAX;
-        break;
-    case MINBUTTON:
-        glyphId = (pcontext->wi.dwStyle & WS_MINIMIZE) ? IDI_CAPTION_RESTORE : IDI_CAPTION_MIN;
-        break;
-    case HELPBUTTON:
-        glyphId = IDI_CAPTION_HELP;
-        break;
-    default:
-        break;
-    }
-    if (glyphId && ThemeDrawCaptionGlyph(pcontext->hDC, rect, glyphId, shade, dpi))
-        return;
-
-    centerX = (rect->left + rect->right) / 2;
-    centerY = (rect->top + rect->bottom) / 2;
-    radius = min(rect->right - rect->left, rect->bottom - rect->top) / 5;
-    if (radius < 3)
-        radius = 3;
-
-    pen = CreatePen(PS_SOLID, 1, foreground);
-    if (!pen)
-        return;
-    oldPen = SelectObject(pcontext->hDC, pen);
-    oldBrush = SelectObject(pcontext->hDC, GetStockObject(NULL_BRUSH));
-
-    switch (buttonId)
-    {
-    case CLOSEBUTTON:
-        MoveToEx(pcontext->hDC, centerX - radius, centerY - radius, NULL);
-        LineTo(pcontext->hDC, centerX + radius + 1, centerY + radius + 1);
-        MoveToEx(pcontext->hDC, centerX + radius, centerY - radius, NULL);
-        LineTo(pcontext->hDC, centerX - radius - 1, centerY + radius + 1);
-        break;
-
-    case MAXBUTTON:
-        if (pcontext->wi.dwStyle & WS_MAXIMIZE)
-        {
-            Rectangle(pcontext->hDC, centerX - radius + 2, centerY - radius - 1,
-                       centerX + radius + 2, centerY + radius - 1);
-            Rectangle(pcontext->hDC, centerX - radius - 2, centerY - radius + 2,
-                       centerX + radius - 2, centerY + radius + 2);
-        }
-        else
-        {
-            Rectangle(pcontext->hDC, centerX - radius, centerY - radius,
-                       centerX + radius + 1, centerY + radius + 1);
-        }
-        break;
-
-    case MINBUTTON:
-        MoveToEx(pcontext->hDC, centerX - radius, centerY + radius / 2, NULL);
-        LineTo(pcontext->hDC, centerX + radius + 1, centerY + radius / 2);
-        break;
-
-    default:
-        break;
-    }
-
-    SelectObject(pcontext->hDC, oldBrush);
-    SelectObject(pcontext->hDC, oldPen);
-    DeleteObject(pen);
-}
 
 static UINT
 ThemeCaptionDpi(PDRAW_CONTEXT pcontext)
@@ -777,35 +680,29 @@ ThemeCaptionDpi(PDRAW_CONTEXT pcontext)
     return dpi ? dpi : 96;
 }
 
-static BOOL
-ThemeUseCaptionGlyphs(HTHEME hTheme, INT iPartId, INT iStateId, COLORREF *background)
+static VOID
+ThemeDrawDarkPart(PDRAW_CONTEXT pcontext, BOOL active, INT iPartId, INT iStateId, const RECT *prc)
 {
-    static const INT minDpiIds[] = { TMT_MINDPI1, TMT_MINDPI2, TMT_MINDPI3, TMT_MINDPI4,
-                                     TMT_MINDPI5, TMT_MINDPI6, TMT_MINDPI7 };
-    UINT dpi = MSSTYLES_GetThemeDPI((PTHEME_CLASS)hTheme);
-    INT selectType = IST_NONE, minDpi, i;
-    COLORREF fill;
-
-    if (dpi <= 96)
-        return FALSE;
-    if (SUCCEEDED(GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_IMAGESELECTTYPE, &selectType)) &&
-        selectType == IST_DPI)
-    {
-        for (i = 0; i < ARRAYSIZE(minDpiIds); i++)
-        {
-            if (SUCCEEDED(GetThemeInt(hTheme, iPartId, iStateId, minDpiIds[i], &minDpi)) &&
-                minDpi > 96 && (UINT)minDpi <= dpi)
-                return FALSE;
-        }
-    }
-    if (FAILED(GetThemeColor(hTheme, WP_CAPTION, FS_ACTIVE, TMT_FILLCOLORHINT, &fill)))
-        return FALSE;
-    *background = fill;
-    return TRUE;
+    if (!UXTHEME_DrawCaptionDecoration(active ? L"dark-caption" : L"dark-caption-inactive", pcontext->hDC, iPartId,
+                                       iStateId, prc, ThemeCaptionDpi(pcontext)))
+        DrawThemeBackground(pcontext->theme, pcontext->hDC, iPartId, iStateId, prc, NULL);
 }
 
-static VOID
-ThemeDrawCaptionGroupStart(PDRAW_CONTEXT pcontext, INT iPartId, INT iStateId, const RECT *prc)
+static BOOL
+ThemeCaptionDecoration(HTHEME hTheme, INT iPartId, INT iStateId, LPWSTR name, UINT length)
+{
+    /* Preserve msstyles caption button artwork (scaled to the target button
+     * rect at all DPIs) rather than swapping >96 DPI to a different style. */
+    UNREFERENCED_PARAMETER(hTheme);
+    UNREFERENCED_PARAMETER(iPartId);
+    UNREFERENCED_PARAMETER(iStateId);
+    UNREFERENCED_PARAMETER(name);
+    UNREFERENCED_PARAMETER(length);
+    return FALSE;
+}
+
+static void
+ThemeDrawCaptionGroupStart(HTHEME hTheme, HDC hDC, INT iPartId, INT iStateId, const RECT *prc)
 {
     INT cx = prc->right - prc->left, cy = prc->bottom - prc->top, edge, i;
     RECT rc = { 0, 0, cx, cy };
@@ -814,14 +711,14 @@ ThemeDrawCaptionGroupStart(PDRAW_CONTEXT pcontext, INT iPartId, INT iStateId, co
     HDC hdcMem;
     SIZE size;
 
-    if (FAILED(GetThemePartSize(pcontext->theme, NULL, iPartId, 0, NULL, TS_MIN, &size)) || size.cx <= 0)
+    if (FAILED(GetThemePartSize(hTheme, NULL, iPartId, 0, NULL, TS_MIN, &size)) || size.cx <= 0)
         goto plain;
     edge = MulDiv(CAPTION_BUTTON_EDGE_UNITS, cx, size.cx);
     if (edge <= 0 || edge * 2 > cx)
         goto plain;
 
-    hdcMem = CreateCompatibleDC(pcontext->hDC);
-    hbmp = hdcMem ? CreateCompatibleBitmap(pcontext->hDC, cx, cy) : NULL;
+    hdcMem = CreateCompatibleDC(hDC);
+    hbmp = hdcMem ? CreateCompatibleBitmap(hDC, cx, cy) : NULL;
     if (!hbmp)
     {
         if (hdcMem)
@@ -830,18 +727,18 @@ ThemeDrawCaptionGroupStart(PDRAW_CONTEXT pcontext, INT iPartId, INT iStateId, co
     }
     old = SelectObject(hdcMem, hbmp);
     for (i = 0; i < cx; i++)
-        BitBlt(hdcMem, cx - 1 - i, 0, 1, cy, pcontext->hDC, prc->left + i, prc->top, SRCCOPY);
-    DrawThemeBackground(pcontext->theme, pcontext->hDC, iPartId, iStateId, prc, NULL);
-    DrawThemeBackground(pcontext->theme, hdcMem, iPartId, iStateId, &rc, NULL);
+        BitBlt(hdcMem, cx - 1 - i, 0, 1, cy, hDC, prc->left + i, prc->top, SRCCOPY);
+    DrawThemeBackground(hTheme, hDC, iPartId, iStateId, prc, NULL);
+    DrawThemeBackground(hTheme, hdcMem, iPartId, iStateId, &rc, NULL);
     for (i = 0; i < edge; i++)
-        BitBlt(pcontext->hDC, prc->left + i, prc->top, 1, cy, hdcMem, cx - 1 - i, 0, SRCCOPY);
+        BitBlt(hDC, prc->left + i, prc->top, 1, cy, hdcMem, cx - 1 - i, 0, SRCCOPY);
     SelectObject(hdcMem, old);
     DeleteObject(hbmp);
     DeleteDC(hdcMem);
     return;
 
 plain:
-    DrawThemeBackground(pcontext->theme, pcontext->hDC, iPartId, iStateId, prc, NULL);
+    DrawThemeBackground(hTheme, hDC, iPartId, iStateId, prc, NULL);
 }
 
 static void
@@ -853,9 +750,11 @@ ThemeDrawCaptionButton(PDRAW_CONTEXT pcontext,
     INT iPartId;
     HMENU SysMenu;
     UINT MenuState;
-    COLORREF background;
+    WCHAR decoration[64];
     PWND_DATA pwndData = ThemeGetWndData(pcontext->hWnd);
     if (!pwndData)
+        return;
+    if (buttonId > HELPBUTTON || IsRectEmpty(&pwndData->rcCaptionButtons[buttonId]))
         return;
 
     switch(buttonId)
@@ -896,8 +795,6 @@ ThemeDrawCaptionButton(PDRAW_CONTEXT pcontext,
         break;
 
     case HELPBUTTON:
-        if (IsRectEmpty(&pwndData->rcCaptionButtons[HELPBUTTON]))
-            return;
         iPartId = WP_HELPBUTTON;
         break;
 
@@ -916,25 +813,26 @@ ThemeDrawCaptionButton(PDRAW_CONTEXT pcontext,
     }
 
     if (pcontext->DarkMode)
-        ThemeDrawCaptionGlyphButton(pcontext, buttonId, iStateId,
-                                    &pwndData->rcCaptionButtons[buttonId],
-                                    ThemeDarkCaptionColor(pcontext->Active ||
-                                                          UXTHEME_HasStableDarkFrame(pcontext->hWnd)),
-                                    TRUE, ThemeCaptionDpi(pcontext));
-    else if (ThemeUseCaptionGlyphs(pcontext->theme, iPartId, iStateId, &background) ||
-             (iPartId == WP_CLOSEBUTTON &&
-              !IsRectEmpty(&pwndData->rcCaptionButtons[HELPBUTTON]) &&
-              ThemeHasCompositedFrame() &&
-              !ThemeCaptionIsLight(pcontext->theme) &&
-              SUCCEEDED(GetThemeColor(pcontext->theme, WP_CAPTION, FS_ACTIVE, TMT_FILLCOLORHINT, &background))))
-        ThemeDrawCaptionGlyphButton(pcontext, buttonId, iStateId,
-                                    &pwndData->rcCaptionButtons[buttonId], background, FALSE,
-                                    ThemeCaptionDpi(pcontext));
-    else if (iPartId == WP_CLOSEBUTTON && !(pcontext->wi.dwStyle & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)))
-        ThemeDrawCaptionGroupStart(pcontext, iPartId, iStateId, &pwndData->rcCaptionButtons[buttonId]);
+        lstrcpynW(decoration, pcontext->Active || UXTHEME_HasStableDarkFrame(pcontext->hWnd) ?
+                  L"dark-caption" : L"dark-caption-inactive", ARRAYSIZE(decoration));
+    else if (!ThemeCaptionDecoration(pcontext->theme, iPartId, iStateId, decoration, ARRAYSIZE(decoration)) &&
+             !(iPartId == WP_CLOSEBUTTON &&
+               !IsRectEmpty(&pwndData->rcCaptionButtons[HELPBUTTON]) &&
+               ThemeHasCompositedFrame() &&
+               !ThemeCaptionIsLight(pcontext->theme) &&
+               UXTHEME_NamedThemeValue((PTHEME_CLASS)pcontext->theme, 0, 0, L"LiberNTCaptionDecoration",
+                                       decoration, ARRAYSIZE(decoration))))
+        decoration[0] = 0;
+    if (decoration[0] &&
+        UXTHEME_DrawCaptionDecoration(decoration, pcontext->hDC, iPartId, iStateId,
+                                      &pwndData->rcCaptionButtons[buttonId], ThemeCaptionDpi(pcontext)))
+        return;
+    if (iPartId == WP_CLOSEBUTTON && !(pcontext->wi.dwStyle & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)))
+        ThemeDrawCaptionGroupStart(pcontext->theme, pcontext->hDC, iPartId, iStateId,
+                                   &pwndData->rcCaptionButtons[buttonId]);
     else
-        DrawThemeBackground(pcontext->theme, pcontext->hDC, iPartId, iStateId,
-                            &pwndData->rcCaptionButtons[buttonId], NULL);
+        DrawThemeBackground(pcontext->theme, pcontext->hDC, iPartId, iStateId, &pwndData->rcCaptionButtons[buttonId],
+                            NULL);
 }
 
 static DWORD
@@ -952,31 +850,23 @@ static BOOL
 ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
 {
     PWND_DATA pwndData;
-    ULONG_PTR ExtendTop = 0;
-    LONG ClientTop;
 
-    if (!g_bThemeHooksActive)
+    if (!g_bThemeHooksActive || !UXTHEME_IsAppThemed() ||
+        !(GetThemeAppProperties() & STAP_ALLOW_NONCLIENT) ||
+        !ThemeHasCompositedFrame())
         return FALSE;
-    if ((wi->dwStyle & (WS_CAPTION | WS_SYSMENU)) != (WS_CAPTION | WS_SYSMENU))
+    if ((wi->dwStyle & WS_CHILD) ||
+        (wi->dwStyle & (WS_CAPTION | WS_SYSMENU)) != (WS_CAPTION | WS_SYSMENU))
         return FALSE;
-    if (!(wi->dwExStyle & WS_EX_NOREDIRECTIONBITMAP))
-    {
-        ExtendTop = (ULONG_PTR)GetPropW(hWnd, DWM_PROP_BACKDROP_NC_EXTEND);
-        if (ExtendTop <= 1 || !GetPropW(hWnd, DWM_PROP_FRAME_ALPHA))
-            return FALSE;
-    }
     pwndData = ThemeGetWndData(hWnd);
     if (!pwndData)
         return FALSE;
     if (IsRectEmpty(&pwndData->rcCaptionButtons[CLOSEBUTTON]))
-        ThemeCalculateCaptionButtonsPos(hWnd, NULL);
-    if (wi->dwExStyle & WS_EX_NOREDIRECTIONBITMAP)
-        return TRUE;
-    ClientTop = wi->rcClient.top - wi->rcWindow.top;
-    if (ClientTop >= pwndData->rcCaptionButtons[CLOSEBUTTON].bottom)
-        return FALSE;
-    return (LONGLONG)ClientTop + (LONGLONG)(ExtendTop - 1) >=
-           (LONGLONG)pwndData->rcCaptionButtons[CLOSEBUTTON].bottom;
+    {
+        INT btnHeight = GetSystemMetrics(wi->dwExStyle & WS_EX_TOOLWINDOW ? SM_CYSMCAPTION : SM_CYCAPTION);
+        ThemeCalculateCaptionButtonsPosEx((WINDOWINFO *)wi, hWnd, NULL, btnHeight);
+    }
+    return !IsRectEmpty(&pwndData->rcCaptionButtons[CLOSEBUTTON]);
 }
 
 static BOOL
@@ -1045,8 +935,9 @@ ThemeDwmPublishCaptionButtons(HWND hWnd, const WINDOWINFO *wi, DWORD htHot, DWOR
                 LONG Width = wi->rcWindow.right - wi->rcWindow.left;
 
                 Spans[i] = DWM_CAPTION_PACK(Width - Rect->right, Width - Rect->left);
-                State |= DWM_CAPTION_STATE_RIGHT(i);
             }
+            if (!pwndData->CaptionButtonLeft[Buttons[i]] != !!(wi->dwExStyle & WS_EX_LAYOUTRTL))
+                State |= DWM_CAPTION_STATE_RIGHT(i);
             if (htHot == HitTest[i])
                 State |= DWM_CAPTION_STATE_HOT(i);
             if (htDown == HitTest[i])
@@ -1095,14 +986,15 @@ BOOL WINAPI
 ThemeDwmDrawCaptionButton(HDC hDC, const RECT *prc, UINT Button, ULONG State, BOOL Active, BOOL Dark)
 {
     static const CAPTIONBUTTON Buttons[DWM_CAPTION_BUTTONS] = { CLOSEBUTTON, MAXBUTTON, MINBUTTON };
-    DRAW_CONTEXT context;
     HTHEME hTheme;
     INT iPart, iState;
-    COLORREF Background;
+    WCHAR Decoration[64];
     DPI_AWARENESS_CONTEXT OldContext;
-    UINT Dpi;
+    UINT Dpi = 96;
 
     if (!hDC || !prc || Button >= DWM_CAPTION_BUTTONS)
+        return FALSE;
+    if (!Dark && UXTHEME_WidgetStyleIsDark())
         return FALSE;
 
     if (State & DWM_CAPTION_STATE_DISABLED(Button))
@@ -1118,25 +1010,6 @@ ThemeDwmDrawCaptionButton(HDC hDC, const RECT *prc, UINT Button, ULONG State, BO
     hTheme = UXTHEME_OpenNcThemeData(NULL, L"WINDOW", OTD_NONCLIENT);
     if (OldContext)
         SetThreadDpiAwarenessContext(OldContext);
-    if (Dark && ThemeCaptionIsLight(hTheme))
-    {
-        if (hTheme)
-            CloseThemeData(hTheme);
-        ZeroMemory(&context, sizeof(context));
-        context.hDC = hDC;
-        context.Active = Active;
-        context.DarkMode = TRUE;
-        context.wi.dwStyle = WS_CAPTION | WS_SYSMENU | ((State & DWM_CAPTION_STATE_RESTORE) ? WS_MAXIMIZE : 0);
-        context.wi.dwExStyle = (State & DWM_CAPTION_STATE_TOOLWINDOW) ? WS_EX_TOOLWINDOW : 0;
-        OldContext = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
-        Dpi = GetDpiForSystem();
-        if (OldContext)
-            SetThreadDpiAwarenessContext(OldContext);
-        ThemeDrawCaptionGlyphButton(&context, Buttons[Button], iState, prc,
-                                    ThemeDarkCaptionColor(context.Active), TRUE, Dpi);
-        return TRUE;
-    }
-
     switch (Buttons[Button])
     {
     case CLOSEBUTTON:
@@ -1152,28 +1025,32 @@ ThemeDwmDrawCaptionButton(HDC hDC, const RECT *prc, UINT Button, ULONG State, BO
 
     if (!hTheme)
         return FALSE;
-    if (ThemeUseCaptionGlyphs(hTheme, iPart, iState, &Background))
+    if (UXTHEME_WidgetStyleDrawsFrames())
+        Decoration[0] = 0;
+    else if (Dark && ThemeCaptionIsLight(hTheme))
     {
-        ZeroMemory(&context, sizeof(context));
-        context.hDC = hDC;
-        context.Active = Active;
-        context.wi.dwStyle = WS_CAPTION | WS_SYSMENU | ((State & DWM_CAPTION_STATE_RESTORE) ? WS_MAXIMIZE : 0);
-        context.wi.dwExStyle = (State & DWM_CAPTION_STATE_TOOLWINDOW) ? WS_EX_TOOLWINDOW : 0;
-        ThemeDrawCaptionGlyphButton(&context, Buttons[Button], iState, prc, Background, FALSE,
-                                    MSSTYLES_GetThemeDPI((PTHEME_CLASS)hTheme));
+        OldContext = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+        Dpi = GetDpiForSystem();
+        if (OldContext)
+            SetThreadDpiAwarenessContext(OldContext);
+        lstrcpynW(Decoration, Active ? L"dark-caption" : L"dark-caption-inactive", ARRAYSIZE(Decoration));
     }
-    else if (iPart == WP_CLOSEBUTTON &&
-        (State & DWM_CAPTION_STATE_DISABLED(DWM_CAPTION_BUTTON_MAXIMIZE)) &&
-        (State & DWM_CAPTION_STATE_DISABLED(DWM_CAPTION_BUTTON_MINIMIZE)))
+    else if (ThemeCaptionDecoration(hTheme, iPart, iState, Decoration, ARRAYSIZE(Decoration)))
     {
-        ZeroMemory(&context, sizeof(context));
-        context.hDC = hDC;
-        context.theme = hTheme;
-        ThemeDrawCaptionGroupStart(&context, iPart, iState, prc);
+        Dpi = MSSTYLES_GetThemeDPI((PTHEME_CLASS)hTheme);
     }
     else
     {
-        DrawThemeBackground(hTheme, hDC, iPart, iState, prc, NULL);
+        Decoration[0] = 0;
+    }
+    if (!Decoration[0] || !UXTHEME_DrawCaptionDecoration(Decoration, hDC, iPart, iState, prc, Dpi))
+    {
+        if (iPart == WP_CLOSEBUTTON && !UXTHEME_WidgetStyleDrawsFrames() &&
+            (State & DWM_CAPTION_STATE_DISABLED(DWM_CAPTION_BUTTON_MAXIMIZE)) &&
+            (State & DWM_CAPTION_STATE_DISABLED(DWM_CAPTION_BUTTON_MINIMIZE)))
+            ThemeDrawCaptionGroupStart(hTheme, hDC, iPart, iState, prc);
+        else
+            DrawThemeBackground(hTheme, hDC, iPart, iState, prc, NULL);
     }
     CloseThemeData(hTheme);
     return TRUE;
@@ -1236,6 +1113,20 @@ ThemeHasCustomTopCaption(const WINDOWINFO *wi)
 }
 
 static BOOL
+ThemeGetGlassKey(HWND hWnd, COLORREF *pcrKey)
+{
+    ULONG_PTR color;
+
+    if (!GetPropW(hWnd, DWM_PROP_BACKDROP_REGION))
+        return FALSE;
+    color = (ULONG_PTR)GetPropW(hWnd, DWM_PROP_BACKDROP_COLOR);
+    if (!color)
+        return FALSE;
+    *pcrKey = (COLORREF)(color - 1);
+    return TRUE;
+}
+
+static BOOL
 ThemeHasGlassFrame(PDRAW_CONTEXT pcontext)
 {
     return GetPropW(pcontext->hWnd, DWM_PROP_FRAME_ALPHA) != NULL &&
@@ -1251,7 +1142,8 @@ ThemeDrawCaptionButtons(PDRAW_CONTEXT pcontext, DWORD htHot, DWORD htDown)
     if (ThemeDwmHasCaptionButtons(pcontext->hWnd, &pcontext->wi))
     {
         ThemeDwmPublishCaptionButtons(pcontext->hWnd, &pcontext->wi, htHot, htDown);
-        return;
+        if (UXTHEME_IsDwmComposing())
+            return;
     }
 
     OffsetRect(&rcCurrent, -pcontext->wi.rcWindow.left, -pcontext->wi.rcWindow.top);
@@ -1264,10 +1156,12 @@ ThemeDrawCaptionButtons(PDRAW_CONTEXT pcontext, DWORD htHot, DWORD htDown)
 static void
 ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD htDown)
 {
+    LNT_CAPTION_METRICS Metrics;
     RECT rcPart, rcContent;
     int iPart, iState;
     HICON hIcon;
     BOOL frameActive = pcontext->Active || UXTHEME_HasStableDarkFrame(pcontext->hWnd);
+    COLORREF crKey;
 
     // See also win32ss/user/ntuser/nonclient.c!UserDrawCaptionBar
     // and win32ss/user/ntuser/nonclient.c!UserDrawCaption
@@ -1295,10 +1189,14 @@ ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD ht
         rcPart = *prcCurrent;
         rcPart.bottom = rcPart.top + pcontext->CaptionHeight;
         prcCurrent->top = rcPart.bottom;
-        if (ThemeHasGlassFrame(pcontext))
+        if (UXTHEME_WidgetStyleDrawsFrames() &&
+                 (ULONG_PTR)GetPropW(pcontext->hWnd, DWM_PROP_BACKDROP_REGION) == DWM_BACKDROP_REGION_NONCLIENT &&
+                 ThemeGetGlassKey(pcontext->hWnd, &crKey))
+            ThemeFillSolidRect(pcontext->hDC, &rcPart, crKey);
+        else if (ThemeHasGlassFrame(pcontext))
             FillRect(pcontext->hDC, &rcPart, GetStockObject(BLACK_BRUSH));
         else if (pcontext->DarkMode)
-            ThemeFillSolidRect(pcontext->hDC, &rcPart, ThemeDarkCaptionColor(frameActive));
+            ThemeDrawDarkPart(pcontext, frameActive, iPart, frameActive ? FS_ACTIVE : FS_INACTIVE, &rcPart);
         else
             DrawThemeBackground(pcontext->theme, pcontext->hDC, iPart,
                                 frameActive ? FS_ACTIVE : FS_INACTIVE, &rcPart, NULL);
@@ -1330,6 +1228,39 @@ ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD ht
     rcContent.left = rcPart.left;
     rcContent.right = rcPart.right;
 
+    if (ThemeHasCompositedFrame() &&
+        UXTHEME_GetWidgetCaptionMetrics(MSSTYLES_GetThemeDPI((PTHEME_CLASS)pcontext->theme) ?
+                                            MSSTYLES_GetThemeDPI((PTHEME_CLASS)pcontext->theme) : 96,
+                                        &Metrics) &&
+        Metrics.Border == 0)
+    {
+        PWND_DATA pwndData = ThemeGetWndData(pcontext->hWnd);
+        LONG VisibleLeft = pcontext->wi.cxWindowBorders, VisibleTop = pcontext->wi.cyWindowBorders;
+        LONG VisibleRight = pcontext->wi.rcWindow.right - pcontext->wi.rcWindow.left - pcontext->wi.cxWindowBorders;
+        LONG Right = VisibleRight - Metrics.SideMargin;
+        UINT Button;
+
+        for (Button = CLOSEBUTTON; pwndData && Button <= HELPBUTTON; Button++)
+        {
+            if (!IsRectEmpty(&pwndData->rcCaptionButtons[Button]) && !pwndData->CaptionButtonLeft[Button])
+                Right = min(Right, pwndData->rcCaptionButtons[Button].left - Metrics.SideMargin);
+        }
+        rcContent.left = VisibleLeft + Metrics.TitleMargin;
+        rcContent.top = VisibleTop + Metrics.TopMargin;
+        rcContent.bottom = pcontext->CaptionHeight - Metrics.BottomMargin;
+        rcContent.right = Right;
+        if (hIcon)
+        {
+            INT Size = min(Metrics.IconWidth, Metrics.ButtonSize);
+
+            DrawIconEx(pcontext->hDC, VisibleLeft + Metrics.IconLeft + (Metrics.IconWidth - Size) / 2,
+                       rcContent.top + (Metrics.ButtonSize - Size) / 2, hIcon, Size, Size, 0, NULL, DI_NORMAL);
+            rcContent.left = VisibleLeft + Metrics.IconLeft + Metrics.IconWidth + Metrics.IconGap;
+        }
+        ThemeDrawCaptionText(pcontext, &rcContent, iPart, iState);
+        return;
+    }
+
     /* Draw the icon */
     if (hIcon)
     {
@@ -1355,17 +1286,13 @@ ThemeDrawBorders(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
                    GetPropW(pcontext->hWnd, DWM_PROP_CONTENT_BACKDROP)) ||
                   UXTHEME_HasStableDarkFrame(pcontext->hWnd);
     int iState = active ? FS_ACTIVE : FS_INACTIVE;
-    COLORREF darkFrameColor = pcontext->DarkMode ? ThemeDarkCaptionColor(active) : 0;
-    BOOL transparentBorder = ThemeHasGlassFrame(pcontext);
 
     /* Draw the bottom border */
     rcPart = *prcCurrent;
     rcPart.top = rcPart.bottom - pcontext->wi.cyWindowBorders;
     prcCurrent->bottom = rcPart.top;
-    if (transparentBorder)
-        FillRect(pcontext->hDC, &rcPart, GetStockObject(BLACK_BRUSH));
-    else if (pcontext->DarkMode)
-        ThemeFillSolidRect(pcontext->hDC, &rcPart, darkFrameColor);
+    if (pcontext->DarkMode)
+        ThemeDrawDarkPart(pcontext, active, WP_FRAMEBOTTOM, iState, &rcPart);
     else
         DrawThemeBackground(pcontext->theme, pcontext->hDC, WP_FRAMEBOTTOM, iState, &rcPart, NULL);
 
@@ -1373,10 +1300,8 @@ ThemeDrawBorders(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
     rcPart = *prcCurrent;
     rcPart.right = rcPart.left + pcontext->wi.cxWindowBorders ;
     prcCurrent->left = rcPart.right;
-    if (transparentBorder)
-        FillRect(pcontext->hDC, &rcPart, GetStockObject(BLACK_BRUSH));
-    else if (pcontext->DarkMode)
-        ThemeFillSolidRect(pcontext->hDC, &rcPart, darkFrameColor);
+    if (pcontext->DarkMode)
+        ThemeDrawDarkPart(pcontext, active, WP_FRAMELEFT, iState, &rcPart);
     else
         DrawThemeBackground(pcontext->theme, pcontext->hDC, WP_FRAMELEFT, iState, &rcPart, NULL);
 
@@ -1384,10 +1309,8 @@ ThemeDrawBorders(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
     rcPart = *prcCurrent;
     rcPart.left = rcPart.right - pcontext->wi.cxWindowBorders;
     prcCurrent->right = rcPart.left;
-    if (transparentBorder)
-        FillRect(pcontext->hDC, &rcPart, GetStockObject(BLACK_BRUSH));
-    else if (pcontext->DarkMode)
-        ThemeFillSolidRect(pcontext->hDC, &rcPart, darkFrameColor);
+    if (pcontext->DarkMode)
+        ThemeDrawDarkPart(pcontext, active, WP_FRAMERIGHT, iState, &rcPart);
     else
         DrawThemeBackground(pcontext->theme, pcontext->hDC, WP_FRAMERIGHT, iState, &rcPart, NULL);
 }
@@ -1404,7 +1327,6 @@ DrawClassicFrame(PDRAW_CONTEXT context, RECT* prcCurrent)
         *prcCurrent = rcClient;
         return;
     }
-
     /* Draw outer edge */
     if (UserHasWindowEdge(context->wi.dwStyle, context->wi.dwExStyle))
     {
@@ -1518,7 +1440,7 @@ static void ThemeDrawScrollBarsGrip(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
 
     rcPart.top = rcPart.bottom - GetSystemMetrics(SM_CYHSCROLL);
 
-    FillRect(pcontext->hDC, &rcPart, GetSysColorBrush(COLOR_BTNFACE));
+    ThemeDrawScrollBarCorner(pcontext, &rcPart);
 
     hwndParent = GetParent(pcontext->hWnd);
     GetClientRect(hwndParent, &ParentClientRect);
@@ -1543,12 +1465,27 @@ ThemePaintWindow(PDRAW_CONTEXT pcontext, RECT* prcCurrent, BOOL bDoDoubleBufferi
 
     if ((pcontext->wi.dwStyle & WS_CAPTION)==WS_CAPTION)
     {
-        if (bDoDoubleBuffering)
-            ThemeStartBufferedPaint(pcontext, prcCurrent->right, pcontext->CaptionHeight);
-        ThemeDrawCaption(pcontext, prcCurrent, 0, 0);
-        if (bDoDoubleBuffering)
-            ThemeEndBufferedPaint(pcontext, 0, 0, prcCurrent->right, pcontext->CaptionHeight);
-        ThemeDrawBorders(pcontext, prcCurrent);
+        if (!(pcontext->wi.dwStyle & WS_CHILD) &&
+            (ThemeDwmHasCaptionButtons(pcontext->hWnd, &pcontext->wi) ||
+             GetPropW(pcontext->hWnd, DWM_PROP_THEMED_FRAME) != NULL) &&
+            UXTHEME_IsDwmComposing())
+        {
+            /* DWM GPU is the sole renderer of top-level window frames and captions.
+             * Only advance prcCurrent so menu bar and scrollbars paint accurately. */
+            prcCurrent->left += pcontext->wi.cxWindowBorders;
+            prcCurrent->right -= pcontext->wi.cxWindowBorders;
+            prcCurrent->bottom -= pcontext->wi.cyWindowBorders;
+            prcCurrent->top += pcontext->CaptionHeight;
+        }
+        else
+        {
+            if (bDoDoubleBuffering)
+                ThemeStartBufferedPaint(pcontext, prcCurrent->right, pcontext->CaptionHeight);
+            ThemeDrawCaption(pcontext, prcCurrent, 0, 0);
+            if (bDoDoubleBuffering)
+                ThemeEndBufferedPaint(pcontext, 0, 0, prcCurrent->right, pcontext->CaptionHeight);
+            ThemeDrawBorders(pcontext, prcCurrent);
+        }
     }
     else
     {
@@ -1910,7 +1847,7 @@ DefWndNCHitTest(HWND hWnd, POINT Point)
 
                 if (pwndData)
                 {
-                    POINT pt = {Point.x - wi.rcWindow.left, Point.y - wi.rcWindow.top};
+                    POINT pt = ThemeWindowPoint(&wi, Point);
                     if (PtInRect(&pwndData->rcCaptionButtons[CLOSEBUTTON], pt))
                         return HTCLOSE;
                     if (PtInRect(&pwndData->rcCaptionButtons[MAXBUTTON], pt))
@@ -1921,7 +1858,7 @@ DefWndNCHitTest(HWND hWnd, POINT Point)
                         return HTHELP;
                 }
             }
-            if (Point.x < WindowRect.left)
+            if (ThemeWindowPoint(&wi, Point).x < WindowRect.left - wi.rcWindow.left)
                 return HTSYSMENU;
             return HTCAPTION;
         }
@@ -2013,9 +1950,44 @@ DefWndNCHitTest(HWND hWnd, POINT Point)
     return HTNOWHERE;
 }
 
+static BOOL
+ThemeFrameIsUnthemed(HWND hWnd, UINT Msg)
+{
+    DWORD Error = GetLastError();
+    DWORD Style;
+    BOOL Unthemed;
+
+    switch (Msg)
+    {
+    case WM_NCPAINT:
+    case WM_NCUAHDRAWCAPTION:
+    case WM_NCUAHDRAWFRAME:
+    case WM_NCACTIVATE:
+    case WM_NCMOUSEMOVE:
+    case WM_NCMOUSELEAVE:
+    case WM_NCLBUTTONDOWN:
+    case WM_NCHITTEST:
+    case WM_GETTITLEBARINFOEX:
+    case WM_SYSCOMMAND:
+        break;
+    default:
+        return FALSE;
+    }
+
+    Style = GetWindowLongW(hWnd, GWL_STYLE);
+    if ((Style & WS_CAPTION) != WS_CAPTION)
+        return FALSE;
+    Unthemed = GetNCCaptionTheme(hWnd, Style) == NULL;
+    SetLastError(Error);
+    return Unthemed;
+}
+
 LRESULT CALLBACK
 ThemeWndProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, WNDPROC DefWndProc)
 {
+    if (ThemeFrameIsUnthemed(hWnd, Msg))
+        return DefWndProc(hWnd, Msg, wParam, lParam);
+
     switch(Msg)
     {
     case WM_NCPAINT:
@@ -2085,6 +2057,7 @@ ThemeWndProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, WNDPROC DefWndPr
         static const INT Child[] = { 5, 3, 2, 4 };
         PTITLEBARINFOEX Info = (PTITLEBARINFOEX)lParam;
         LRESULT Result = DefWndProc(hWnd, Msg, wParam, lParam);
+        BOOL Mirrored = (GetWindowLongW(hWnd, GWL_EXSTYLE) & WS_EX_LAYOUTRTL) != 0;
         PWND_DATA pwndData;
         RECT rcWindow;
         INT i;
@@ -2098,11 +2071,15 @@ ThemeWndProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, WNDPROC DefWndPr
             ThemeCalculateCaptionButtonsPos(hWnd, NULL);
         for (i = CLOSEBUTTON; i <= HELPBUTTON; i++)
         {
-            if (IsRectEmpty(&Info->rgrect[Child[i - CLOSEBUTTON]]) ||
-                IsRectEmpty(&pwndData->rcCaptionButtons[i]))
+            RECT *Rect = &Info->rgrect[Child[i - CLOSEBUTTON]];
+
+            if (IsRectEmpty(Rect) || IsRectEmpty(&pwndData->rcCaptionButtons[i]))
                 continue;
-            Info->rgrect[Child[i - CLOSEBUTTON]] = pwndData->rcCaptionButtons[i];
-            OffsetRect(&Info->rgrect[Child[i - CLOSEBUTTON]], rcWindow.left, rcWindow.top);
+            *Rect = pwndData->rcCaptionButtons[i];
+            if (Mirrored)
+                SetRect(Rect, rcWindow.right - rcWindow.left - Rect->right, Rect->top,
+                        rcWindow.right - rcWindow.left - Rect->left, Rect->bottom);
+            OffsetRect(Rect, rcWindow.left, rcWindow.top);
         }
         return Result;
     }

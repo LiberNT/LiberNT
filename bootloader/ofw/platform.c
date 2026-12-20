@@ -73,7 +73,7 @@ static POFW_SHARED_STATE OfwShared;
 static OFW_DISK OfwDisks[OFW_MAX_DISKS];
 static ULONG OfwDiskCount;
 static BOOLEAN OfwDisksScanned;
-static FREELDR_MEMORY_DESCRIPTOR OfwMap[OFW_MAX_DESCRIPTORS + 1];
+static FW_MEMORY_DESCRIPTOR OfwMap[OFW_MAX_DESCRIPTORS + 1];
 static ULONG OfwMapCount;
 
 static const PCWSTR OfwStorePaths[] =
@@ -403,7 +403,7 @@ OfwPaint(
     _In_ ULONG PageCount,
     _In_ TYPE_OF_MEMORY Type)
 {
-    FREELDR_MEMORY_DESCRIPTOR Pieces[OFW_MAX_DESCRIPTORS + 1];
+    FW_MEMORY_DESCRIPTOR Pieces[OFW_MAX_DESCRIPTORS + 1];
     ULONG Count = 0, i, Start, End, CutStart, CutEnd;
 
     if (PageCount == 0)
@@ -447,7 +447,7 @@ OfwPaint(
 
     for (i = 1; i < Count; i++)
     {
-        FREELDR_MEMORY_DESCRIPTOR Entry = Pieces[i];
+        FW_MEMORY_DESCRIPTOR Entry = Pieces[i];
         ULONG j = i;
 
         while (j > 0 && Pieces[j - 1].BasePage > Entry.BasePage)
@@ -492,7 +492,7 @@ OfwPaintBytes(
         OfwPaint(First, Last - First, Type);
 }
 
-PFREELDR_MEMORY_DESCRIPTOR
+PFW_MEMORY_DESCRIPTOR
 FwGetMemoryMap(
     _Out_ PULONG Count)
 {
@@ -899,6 +899,16 @@ FwIsUsbVolume(
 }
 
 BOOLEAN
+FwIsUsbDisk(
+    _In_ PDK_DEVICE Device,
+    _Out_ PBOOLEAN Xhci)
+{
+    UNREFERENCED_PARAMETER(Device);
+    *Xhci = FALSE;
+    return FALSE;
+}
+
+BOOLEAN
 FwIsBootVolume(
     _In_ PVOID Device)
 {
@@ -993,11 +1003,15 @@ FwDownloadFile(
     _In_ PCSTR Url,
     _In_opt_ PCSTR Address,
     _In_ BOOLEAN Wait,
+    _In_opt_ PFW_DOWNLOAD_WANTED Wanted,
+    _In_opt_ PVOID Context,
     _Out_ PULONG Size)
 {
     UNREFERENCED_PARAMETER(Url);
     UNREFERENCED_PARAMETER(Address);
     UNREFERENCED_PARAMETER(Wait);
+    UNREFERENCED_PARAMETER(Wanted);
+    UNREFERENCED_PARAMETER(Context);
     *Size = 0;
     return NULL;
 }
@@ -1006,6 +1020,11 @@ PVOID
 FwGetAcpiRootPointer(VOID)
 {
     return NULL;
+}
+
+VOID
+FwPrepareNetworkAdapters(VOID)
+{
 }
 
 PVOID

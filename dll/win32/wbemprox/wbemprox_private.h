@@ -46,10 +46,12 @@ enum param_direction
 #define COL_FLAG_DYNAMIC 0x00010000
 #define COL_FLAG_KEY     0x00020000
 #define COL_FLAG_METHOD  0x00040000
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define COL_FLAG_NULLABLE 0x00080000
 #define WBEMPROX_NULL_BOOLEAN 0x7fffffff
 #define WBEMPROX_NULL_UINT32  0xffffffff
+#define WBEMPROX_NULL_UINT16  0xffff
+#define WBEMPROX_NULL_UINT8   0xff
 #endif
 
 typedef HRESULT (class_method)(IWbemClassObject *object, IWbemContext *context, IWbemClassObject *in_params,
@@ -147,7 +149,7 @@ struct array
 struct field
 {
     UINT type;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL assigned;
 #endif
     union
@@ -255,7 +257,7 @@ WCHAR *get_first_key_property( enum wbm_namespace, const WCHAR * );
 void set_variant( VARTYPE, LONGLONG, void *, VARIANT * );
 HRESULT create_signature( enum wbm_namespace ns, const WCHAR *, const WCHAR *, enum param_direction,
                           IWbemClassObject ** );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define DISKIMAGE_STORAGE_UNKNOWN 0
 #define DISKIMAGE_STORAGE_ISO 1
 #define DISKIMAGE_STORAGE_VHD 2
@@ -283,6 +285,9 @@ HRESULT WbemServices_create(const WCHAR *, IWbemContext *, LPVOID *);
 HRESULT WbemContext_create(void **, REFIID);
 HRESULT create_class_object(enum wbm_namespace ns, const WCHAR *, IEnumWbemClassObject *, UINT,
                             struct record *, IWbemClassObject **);
+#ifdef __LIBERNT__
+HRESULT create_class_definition( enum wbm_namespace, const WCHAR *, IEnumWbemClassObject *, IWbemClassObject ** );
+#endif
 HRESULT EnumWbemClassObject_create(struct query *, LPVOID *);
 HRESULT WbemQualifierSet_create(enum wbm_namespace, const WCHAR *, const WCHAR *, LPVOID *);
 

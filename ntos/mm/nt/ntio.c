@@ -134,6 +134,7 @@ MmAllocateContiguousNodeMemory(
                                                                                          : MiCacheFull);
     ULONG Attempts = 0;
     ULONG WaitAttempts = 0;
+    ULONG FragmentationPass = 0;
     ULONG Protection;
     NTSTATUS Status;
     ULONG64 Va;
@@ -161,7 +162,10 @@ MmAllocateContiguousNodeMemory(
                                             (ULONG64)BoundaryAddressMultiple.QuadPart, CacheType, Protection, &Va);
     } while ((Status == STATUS_NO_MEMORY && NT_SUCCESS(MiWaitForMemory(Status, &WaitAttempts))) ||
              (Status == STATUS_INSUFFICIENT_RESOURCES && Attempts++ < 2 &&
-              MiBalanceMemory(&MiSystem, &MiProcessManager) != 0));
+              MiBalanceMemory(&MiSystem, &MiProcessManager) != 0) ||
+             (Status == STATUS_INSUFFICIENT_RESOURCES && KeGetCurrentIrql() <= APC_LEVEL &&
+              !PsGetCurrentThread()->MemoryMaker &&
+              MiRelieveFragmentation(&MiSystem, &MiProcessManager, &FragmentationPass)));
 
     return NT_SUCCESS(Status) ? (PVOID)(ULONG_PTR)Va : NULL;
 }

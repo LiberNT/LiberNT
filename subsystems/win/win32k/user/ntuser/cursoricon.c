@@ -227,6 +227,28 @@ IntResumeCursorAnimation(VOID)
         IntStartCursorAnimation(pcur);
 }
 
+/* A display that was just set up has no pointer shape yet, whoever the cursor belongs to */
+VOID
+FASTCALL
+IntRestorePointerShape(VOID)
+{
+    PSYSTEM_CURSORINFO CurInfo = IntGetSysCursorInfo();
+    HDC hdcScreen;
+
+    ASSERT(UserIsEnteredExclusive());
+
+    if (!CurInfo->CurrentCursorObject)
+        return;
+
+    hdcScreen = IntGetScreenDC();
+    if (!hdcScreen)
+        return;
+
+    IntDrawCursorFrame(hdcScreen, CurInfo->CurrentCursorObject);
+    if (CurInfo->ShowingCursor < 0)
+        GreMovePointer(hdcScreen, -1, -1);
+}
+
 DWORD gtimeStartCursorHide = 0;
 static UINT_PTR gtmridStartGlass = 0;
 
@@ -526,9 +548,10 @@ BOOL UserSetCursorPos( INT x, INT y, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Ho
 {
     PWND DesktopWindow;
     PSYSTEM_CURSORINFO CurInfo;
+    PMONITOR pMonitor;
     MSG Msg;
-    RECTL rcClip;
-    POINT pt;
+    RECTL rcClip, rcScreen;
+    POINT pt, ptHook;
 
     if (!(DesktopWindow = UserGetInputDesktopWindow()))
     {
@@ -543,10 +566,28 @@ BOOL UserSetCursorPos( INT x, INT y, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Ho
     else
         rcClip = CurInfo->rcClip;
 
+    ptHook.x = x;
+    ptHook.y = y;
+
     if (x < rcClip.left)            x = rcClip.left;
     else if (x >= rcClip.right)     x = rcClip.right - 1;
     if (y < rcClip.top)             y = rcClip.top;
     else if (y >= rcClip.bottom)    y = rcClip.bottom - 1;
+
+    /* A point on no display keeps the pointer on the display it is on */
+    pt.x = x;
+    pt.y = y;
+    if (UserMonitorFromPoint(pt, MONITOR_DEFAULTTONULL) == NULL &&
+        ((pMonitor = UserMonitorFromPoint(gpsi->ptCursor, MONITOR_DEFAULTTONULL)) != NULL ||
+         (pMonitor = UserMonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)) != NULL) &&
+        RECTL_bIntersectRect(&rcScreen, (PRECTL)&pMonitor->rcMonitor, &rcClip))
+    {
+        x = min(max(x, rcScreen.left), rcScreen.right - 1);
+        y = min(max(y, rcScreen.top), rcScreen.bottom - 1);
+        pt.x = x;
+        pt.y = y;
+        ASSERT(UserMonitorFromPoint(pt, MONITOR_DEFAULTTONULL) != NULL);
+    }
 
     if (!Hook)
         IntAddMouseMoveHistory(x, y, EngGetTickCount32(), dwExtraInfo);
@@ -560,7 +601,8 @@ BOOL UserSetCursorPos( INT x, INT y, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Ho
     /* 1. Generate a mouse move message, this sets the htEx and Track Window too */
     Msg.message = WM_MOUSEMOVE;
     Msg.wParam = UserGetMouseButtonsState();
-    Msg.lParam = MAKELPARAM(x, y);
+    /* the low-level hook reads its point from lParam: give it the unclipped one */
+    Msg.lParam = Hook ? MAKELPARAM(ptHook.x, ptHook.y) : MAKELPARAM(x, y);
     Msg.pt = pt;
     if (!co_MsqInsertMouseMessage(&Msg, flags, dwExtraInfo, Hook))
         return TRUE;
@@ -1314,7 +1356,8 @@ NtUserFindExistingCursorIcon(
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        Status = _SEH2_GetExceptionCode();
+        SetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return NULL);
     }
     _SEH2_END
 
@@ -1418,6 +1461,8 @@ done:
     if (!IS_INTRESOURCE(ustrRsrcSafe.Buffer))
         ExFreePoolWithTag(ustrRsrcSafe.Buffer, TAG_STRING);
 
+    if (!Ret)
+        EngSetLastError(ERROR_INVALID_CURSOR_HANDLE);
     return Ret;
 }
 
@@ -1453,10 +1498,10 @@ NtUserGetClipCursor(
     }
     else
     {
-        Rect.left = 0;
-        Rect.top = 0;
-        Rect.right = UserGetSystemMetrics(SM_CXSCREEN);
-        Rect.bottom = UserGetSystemMetrics(SM_CYSCREEN);
+        Rect.left = gpsi->aiSysMet[SM_XVIRTUALSCREEN];
+        Rect.top = gpsi->aiSysMet[SM_YVIRTUALSCREEN];
+        Rect.right = Rect.left + gpsi->aiSysMet[SM_CXVIRTUALSCREEN];
+        Rect.bottom = Rect.top + gpsi->aiSysMet[SM_CYVIRTUALSCREEN];
     }
     if (UserDpiIsVirtualCaller())
         UserDpiRectToLogical((PRECT)&Rect);

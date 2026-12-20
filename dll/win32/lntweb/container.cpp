@@ -9,8 +9,10 @@
 
 #include <objbase.h>
 #include <shlwapi.h>
+#include <wininet.h>
 #include <wincodec.h>
 #include <lunasvg.h>
+#include <litehtml/el_body.h>
 #include <litehtml/url.h>
 #include <woff2/decode.h>
 #include <woff2/output.h>
@@ -119,11 +121,43 @@ Container::~Container()
 }
 
 std::string
-Container::Resolve(const std::string &Reference, const std::string &Base) const
+ResolveUrl(const std::string &Reference, const std::string &Base)
 {
-    litehtml::url BaseUrl(Base.empty() ? m_BaseUrl : Base);
+    if (!_strnicmp(Base.c_str(), "file:", 5))
+    {
+        WCHAR Combined[INTERNET_MAX_URL_LENGTH];
+        DWORD Length = ARRAYSIZE(Combined);
+
+        if (FAILED(UrlCombineW(Utf8ToWide(Base).c_str(), Utf8ToWide(Reference).c_str(), Combined, &Length, 0)))
+            return {};
+        return WideToUtf8(Combined);
+    }
+    litehtml::url BaseUrl(Base);
     litehtml::url Relative(Reference);
     return litehtml::resolve(BaseUrl, Relative).str();
+}
+
+std::string
+Container::Resolve(const std::string &Reference, const std::string &Base) const
+{
+    return ResolveUrl(Reference, Base.empty() ? m_BaseUrl : Base);
+}
+
+static std::wstring
+FileDirectory(const std::string &Url)
+{
+    WCHAR Path[MAX_PATH];
+    DWORD Length = ARRAYSIZE(Path);
+
+    if (_strnicmp(Url.c_str(), "file:", 5) != 0 || PathCreateFromUrlW(Utf8ToWide(Url).c_str(), Path, &Length, 0) != S_OK ||
+        PathGetDriveNumberW(Path) < 0 || Path[2] != L'\\' || !PathRemoveFileSpecW(Path))
+        return {};
+    return Path;
+}
+
+Resources::Resources(const LNTWEB_HOST &Host, const std::string &DocumentUrl)
+    : m_Host(Host), m_FileDirectory(FileDirectory(DocumentUrl))
+{
 }
 
 Resources::~Resources()
@@ -320,7 +354,11 @@ Resources::Fetch(const std::string &Url, std::string &Data)
     SIZE_T Length = 0;
     bool Fetched;
 
-    if (!m_Host.Fetch || (Url.compare(0, 7, "http://") != 0 && Url.compare(0, 8, "https://") != 0))
+    if (!m_Host.Fetch || Url.find(':') == std::string::npos ||
+        Url.compare(0, 6, "about:") == 0 || Url.compare(0, 5, "data:") == 0 || Url.compare(0, 11, "javascript:") == 0)
+        return false;
+    if (!_strnicmp(Url.c_str(), "file:", 5) &&
+        (m_FileDirectory.empty() || CompareStringOrdinal(m_FileDirectory.c_str(), -1, FileDirectory(Url).c_str(), -1, TRUE) != CSTR_EQUAL))
         return false;
     AcquireSRWLockShared(&m_Lock);
     auto Cached = m_Data.find(Url);
@@ -950,7 +988,7 @@ LooksLikeSvg(const std::string &Data, const std::string &Url)
 }
 
 static Image
-DecodeSvg(const std::string &Data, int Dpi)
+DecodeSvg(const std::string &Data)
 {
     Image Result;
     auto Document = lunasvg::Document::loadFromData(Data.data(), Data.size());
@@ -966,7 +1004,6 @@ DecodeSvg(const std::string &Data, int Dpi)
     Result.Width = (int)std::ceil(Width);
     Result.Height = (int)std::ceil(Height);
 
-    (void)Dpi;
     lunasvg::Bitmap Bitmap = Document->renderToBitmap(Result.Width * 2, Result.Height * 2);
     if (Bitmap.isNull())
         return Image();
@@ -1031,24 +1068,28 @@ DecodeRaster(const std::string &Data)
     return Result;
 }
 
+/* The caller owns a reference to the surface */
+Image
+Resources::LoadImageData(const std::string &Url)
+{
+    std::string Data;
+    Image Result;
+
+    if (FindImage(Url, Result))
+        return Result;
+    if (Url.compare(0, 5, "data:") != 0 && Fetch(Url, Data) && !Data.empty())
+        Result = LooksLikeSvg(Data, Url) ? DecodeSvg(Data) : DecodeRaster(Data);
+    AddImage(Url, Result);
+    return Result;
+}
+
 void
 Container::load_image(const char *Source, const char *BaseUrl, bool)
 {
     std::string Url = Resolve(Source ? Source : "", BaseUrl ? BaseUrl : "");
-    std::string Data;
 
-    if (m_Images.count(Url))
-        return;
-    Image Result;
-    if (m_Cache->FindImage(Url, Result))
-    {
-        m_Images[Url] = Result;
-        return;
-    }
-    if (Url.compare(0, 5, "data:") != 0 && Fetch(Url, Data) && !Data.empty())
-        Result = LooksLikeSvg(Data, Url) ? DecodeSvg(Data, m_Dpi) : DecodeRaster(Data);
-    m_Cache->AddImage(Url, Result);
-    m_Images[Url] = Result;
+    if (!m_Images.count(Url))
+        m_Images[Url] = m_Cache->LoadImageData(Url);
 }
 
 const Image *
@@ -1379,6 +1420,29 @@ Container::get_viewport(litehtml::position &Viewport) const
     Viewport = litehtml::position(0, 0, (litehtml::pixel_t)m_ViewportWidth, (litehtml::pixel_t)m_ViewportHeight);
 }
 
+class Body : public litehtml::el_body
+{
+public:
+    explicit Body(const std::shared_ptr<litehtml::document> &Document) : el_body(Document)
+    {
+    }
+
+    void parse_attributes() override
+    {
+        const char *Value = get_attr("bgcolor");
+
+        if (Value)
+            m_style.add_property(litehtml::_background_color_, Value, "", false, get_document()->container());
+        Value = get_attr("background");
+        if (Value)
+            m_style.add_property(litehtml::_background_image_, std::string("url('") + Value + "')");
+        Value = get_attr("text");
+        if (Value)
+            m_style.add_property(litehtml::_color_, Value, "", false, get_document()->container());
+        el_body::parse_attributes();
+    }
+};
+
 litehtml::element::ptr
 Container::create_element(const char *TagName, const litehtml::string_map &Attributes,
                           const std::shared_ptr<litehtml::document> &Document)
@@ -1387,6 +1451,10 @@ Container::create_element(const char *TagName, const litehtml::string_map &Attri
 
     if (TagName && (strcmp(TagName, "input") == 0 || strcmp(TagName, "select") == 0 || strcmp(TagName, "textarea") == 0))
         Element = std::make_shared<Control>(Document);
+    else if (TagName && strcmp(TagName, "iframe") == 0)
+        Element = std::make_shared<FrameBox>(Document);
+    else if (TagName && strcmp(TagName, "body") == 0)
+        Element = std::make_shared<Body>(Document);
     if (m_InDefaultElement || !Attributes.count("data-lnt-target"))
         return Element;
     if (!Element)

@@ -128,7 +128,7 @@ static IndexItem *parse_index_sitemap_object(HHInfo *info, stream_t *stream)
     strbuf_init(&node_name);
 
     item = calloc(1, sizeof(IndexItem));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!item)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -271,7 +271,7 @@ void InitIndex(HHInfo *info)
     IStream *stream;
 
     info->index = calloc(1, sizeof(IndexItem));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!info->index)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

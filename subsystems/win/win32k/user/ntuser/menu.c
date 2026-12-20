@@ -1,5 +1,6 @@
 /*
  * COPYRIGHT:        See COPYING in the top level directory
+ * COPYRIGHT:        Copyright 2026 Earzu Chan
  * PROJECT:          ReactOS kernel
  * PURPOSE:          Menus
  * FILE:             win32ss/user/ntuser/menu.c
@@ -638,6 +639,15 @@ static UINT FASTCALL MENU_FindSubMenu(PMENU *menu, PMENU SubTarget )
     return NO_SELECTED_ITEM;
 }
 
+static VOID
+IntReleaseSubMenu(PMENU SubMenu, BOOL bDestroy)
+{
+    bDestroy = bDestroy || UserObjectMarkedDestroy(UserHMGetHandle(SubMenu));
+    IntReleaseMenuObject(SubMenu);
+    if (bDestroy)
+        IntDestroyMenuObject(SubMenu, TRUE);
+}
+
 BOOL FASTCALL
 IntRemoveMenuItem( PMENU pMenu, UINT nPos, UINT wFlags, BOOL bRecurse )
 {
@@ -650,10 +660,8 @@ IntRemoveMenuItem( PMENU pMenu, UINT nPos, UINT wFlags, BOOL bRecurse )
     /* Remove item */
 
     FreeMenuText(pMenu,item);
-    if (bRecurse && item->spSubMenu)
-    {
-       IntDestroyMenuObject(item->spSubMenu, bRecurse);
-    }
+    if (item->spSubMenu)
+       IntReleaseSubMenu(item->spSubMenu, bRecurse);
     ////// Use cAlloced with inc's of 8's....
     if (--pMenu->cItems == 0)
     {
@@ -1185,9 +1193,9 @@ IntSetMenuItemInfo(PMENU MenuObject, PITEM MenuItem, PROSMENUITEMINFO lpmii, PUN
             /* Make sure the submenu is marked as a popup menu */
             SubMenuObject->fFlags |= MNF_POPUP;
             // Now fix the test_subpopup_locked_by_menu tests....
-            if (MenuItem->spSubMenu) IntReleaseMenuObject(MenuItem->spSubMenu);
-            MenuItem->spSubMenu = SubMenuObject;
             UserReferenceObject(SubMenuObject);
+            if (MenuItem->spSubMenu) IntReleaseSubMenu(MenuItem->spSubMenu, FALSE);
+            MenuItem->spSubMenu = SubMenuObject;
          }
          else
          {
@@ -1197,7 +1205,7 @@ IntSetMenuItemInfo(PMENU MenuObject, PITEM MenuItem, PROSMENUITEMINFO lpmii, PUN
       }
       else
       {  // If submenu just dereference it.
-         if (MenuItem->spSubMenu) IntReleaseMenuObject(MenuItem->spSubMenu);
+         if (MenuItem->spSubMenu) IntReleaseSubMenu(MenuItem->spSubMenu, FALSE);
          MenuItem->spSubMenu = NULL;
       }
    }
@@ -1494,6 +1502,12 @@ MENU_DrawPopupGlyph(HDC dc, LPRECT r, INT_PTR popupMagic, BOOL inactive, BOOL hi
   GreDeleteObject(hFont);
 }
 
+static UINT
+MENU_GetScrollArrowHeight(VOID)
+{
+    return UserGetSystemMetrics(SM_CYVSCROLL);
+}
+
 /***********************************************************************
  *           MENU_AdjustMenuItemRect
  *
@@ -1505,7 +1519,7 @@ MENU_AdjustMenuItemRect(PMENU menu, PRECTL rect)
     if (menu->dwArrowsOn)
     {
         UINT arrow_bitmap_height;
-        arrow_bitmap_height = gpsi->oembmi[OBI_UPARROW].cy; ///// Menu up arrow! OBM_UPARROW
+        arrow_bitmap_height = MENU_GetScrollArrowHeight();
         rect->top += arrow_bitmap_height - menu->iTop;
         rect->bottom += arrow_bitmap_height - menu->iTop;
     }
@@ -1681,11 +1695,12 @@ static void FASTCALL MENU_GetBitmapItemSize(PITEM lpitem, SIZE *size, PWND WndOw
           case (INT_PTR) HBMMENU_POPUP_RESTORE:
           case (INT_PTR) HBMMENU_POPUP_MAXIMIZE:
           case (INT_PTR) HBMMENU_POPUP_MINIMIZE:
-            /* FIXME: Why we need to subtract these magic values? */
-            /* to make them smaller than the menu bar? */
-            size->cx = UserGetSystemMetrics(SM_CXSIZE) - 2;
-            size->cy = UserGetSystemMetrics(SM_CYSIZE) - 4;
+          {
+            LONG BorderX = IS_CLASSIC_MODE() ? max(1L, UserGetWindowSystemMetrics(WndOwner, SM_CXBORDER)) : 1;
+            size->cx = UserGetWindowSystemMetrics(WndOwner, SM_CXSIZE) - 2 * BorderX;
+            size->cy = UserGetWindowSystemMetrics(WndOwner, SM_CYSIZE) - 4 * BorderX;
             return;
+          }
         }
     }
 
@@ -1721,16 +1736,130 @@ static BOOL FASTCALL MENU_Themed(PMENU Menu)
     return TRUE;
 }
 
+static UINT FASTCALL MENU_PrefixFormat(PMENU Menu)
+{
+    return (Menu->fFlags & MNF_UNDERLINE) || (gspv.dwUserPrefMask & UPM_KEYBOARDCUES) ? 0 : DT_HIDEPREFIX;
+}
+
+static VOID FASTCALL MENU_SetCues(PMENU Menu)
+{
+    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+
+    if (pti->pDeskInfo && !pti->pDeskInfo->LastInputWasMouse)
+        Menu->fFlags |= MNF_UNDERLINE;
+    else
+        Menu->fFlags &= ~MNF_UNDERLINE;
+}
+
+static const LNTMENUMETRICS * FASTCALL MENU_LntMetrics(VOID)
+{
+    return gspv.lntmenu.iItemHeight > 0 ? &gspv.lntmenu : NULL;
+}
+
+static BOOL FASTCALL MENU_GlassKey(PMENU Menu, COLORREF *Key)
+{
+    PWND Wnd = Menu ? ValidateHwndNoErr(Menu->hWnd) : NULL;
+    ULONG_PTR Value = Wnd && AtomDwmBackdropColor != 0 ? (ULONG_PTR)UserGetProp(Wnd, AtomDwmBackdropColor, FALSE) : 0;
+
+    if (!Value)
+        return FALSE;
+    *Key = (COLORREF)(Value - 1);
+    return TRUE;
+}
+
+static ULONG FASTCALL MENU_GlassSample(PWND pWnd, LONG X, LONG Y)
+{
+    const LNTMENUGLASS *Glass = &gspv.lntmenuglass;
+    PDESKTOPINFO DeskInfo = pWnd->head.rpdesk ? pWnd->head.rpdesk->pDeskInfo : NULL;
+    PWND Desktop = UserGetDesktopWindow(), Child;
+    LONG Column, Row;
+
+    for (Child = Desktop ? Desktop->spwndChild : NULL; Child; Child = Child->spwndNext)
+    {
+        if (Child == pWnd || Child->fnid == FNID_MENU || !(Child->style & WS_VISIBLE) || (Child->style & WS_MINIMIZE) ||
+            (Child->ExStyle & WS_EX_TOOLWINDOW) ||
+            (DeskInfo && (Child == DeskInfo->spwndShell || Child == DeskInfo->spwndBkGnd)))
+            continue;
+        if (X >= Child->rcWindow.left && X <= Child->rcWindow.right && Y >= Child->rcWindow.top && Y <= Child->rcWindow.bottom)
+            return AtomDwmDarkMode != 0 && UserGetProp(Child, AtomDwmDarkMode, FALSE) ? 170 : Glass->ulWindowLuma;
+    }
+    Column = (X - Glass->rcGrid.left) * LNT_GLASS_GRID_COLUMNS / (Glass->rcGrid.right - Glass->rcGrid.left);
+    Row = (Y - Glass->rcGrid.top) * LNT_GLASS_GRID_ROWS / (Glass->rcGrid.bottom - Glass->rcGrid.top);
+    Column = min(max(Column, 0), LNT_GLASS_GRID_COLUMNS - 1);
+    Row = min(max(Row, 0), LNT_GLASS_GRID_ROWS - 1);
+    return Glass->bLuma[Row][Column] * 4;
+}
+
+static VOID FASTCALL MENU_ApplyGlass(PWND pWnd, INT x, INT y, INT width, INT height)
+{
+    const LNTMENUGLASS *Glass = &gspv.lntmenuglass;
+    LONG Columns = min(10, max(2, (width + 24) / 48)), Rows = min(10, max(2, (height + 24) / 48)), Column, Row;
+    ULONG Sum = 0, Level;
+
+    ASSERT(Glass->ulGlass != 0);
+    ASSERT(Glass->rcGrid.right > Glass->rcGrid.left && Glass->rcGrid.bottom > Glass->rcGrid.top);
+    for (Row = 0; Row < Rows; Row++)
+    {
+        for (Column = 0; Column < Columns; Column++)
+            Sum += MENU_GlassSample(pWnd, x + (2 * Column + 1) * width / (2 * Columns),
+                                    y + (2 * Row + 1) * height / (2 * Rows));
+    }
+    Level = (Sum / (ULONG)(Columns * Rows) + LNT_GLASS_LUMA_MAX / (LNT_GLASS_LEVELS - 1) / 2) /
+            (LNT_GLASS_LUMA_MAX / (LNT_GLASS_LEVELS - 1));
+    ASSERT(Level < LNT_GLASS_LEVELS);
+    UserSetProp(pWnd, AtomDwmSystemBackdropType, (HANDLE)(ULONG_PTR)DWM_BACKDROP_TRANSIENT, FALSE);
+    UserSetProp(pWnd, AtomDwmBackdropRegion, (HANDLE)(ULONG_PTR)DWM_BACKDROP_REGION_WINDOW, FALSE);
+    UserSetProp(pWnd, AtomDwmBackdropColor, (HANDLE)(ULONG_PTR)(Glass->crKey + 1), FALSE);
+    UserSetProp(pWnd, AtomDwmBackdropColorization, (HANDLE)(ULONG_PTR)(Glass->crTint[Level] + 1), FALSE);
+    UserSetProp(pWnd, AtomDwmBackdropOpacity, (HANDLE)(ULONG_PTR)(Glass->bAlpha[Level] + 1), FALSE);
+    UserSetProp(pWnd, AtomDwmBackdropGlass, (HANDLE)(ULONG_PTR)Glass->ulGlass, FALSE);
+}
+
+static INT FASTCALL MENU_ThemeCheckMargin(VOID)
+{
+    return MENU_LntMetrics() ? 0 : MENU_Scale(MENU_THEME_CHECK_MARGIN);
+}
+
 static INT FASTCALL MENU_ThemeCheckWidth(PMENU Menu)
 {
-    return max(MENU_Scale(MENU_THEME_CHECK_SIZE), (INT)Menu->cxTextAlign) + 2 * MENU_Scale(MENU_THEME_CHECK_MARGIN);
+    return max(MENU_Scale(MENU_THEME_CHECK_SIZE), (INT)Menu->cxTextAlign) + 2 * MENU_ThemeCheckMargin();
+}
+
+static INT FASTCALL MENU_ThemeCheckLeft(VOID)
+{
+    const LNTMENUMETRICS *Metrics = MENU_LntMetrics();
+
+    return Metrics ? MENU_Scale(Metrics->iItemPadding) : 0;
 }
 
 static INT FASTCALL MENU_ThemeGutter(PMENU Menu)
 {
+    const LNTMENUMETRICS *Metrics = MENU_LntMetrics();
+
     if (((Menu->fFlags & MNS_STYLE_MASK) & MNS_NOCHECK) && !Menu->cxTextAlign)
-        return 0;
+        return Metrics ? MENU_Scale(Metrics->iItemPadding) : 0;
+    if (Metrics)
+        return MENU_ThemeCheckLeft() + MENU_ThemeCheckWidth(Menu) + MENU_Scale(Metrics->iIconGap);
     return MENU_ThemeCheckWidth(Menu) + MENU_Scale(MENU_THEME_CHECKBG_RIGHT);
+}
+
+static INT FASTCALL MENU_ThemeTextLeft(VOID)
+{
+    return MENU_LntMetrics() ? 0 : MENU_Scale(MENU_THEME_TEXT_LEFT);
+}
+
+static INT FASTCALL MENU_PopupPadX(VOID)
+{
+    const LNTMENUMETRICS *Metrics = MENU_LntMetrics();
+
+    return Metrics ? max(0, MENU_Scale(Metrics->iPadding) - UserGetSystemMetrics(SM_CXDLGFRAME)) : 0;
+}
+
+static INT FASTCALL MENU_PopupPadY(VOID)
+{
+    const LNTMENUMETRICS *Metrics = MENU_LntMetrics();
+
+    return Metrics ? max(0, MENU_Scale(Metrics->iPadding) - UserGetSystemMetrics(SM_CYDLGFRAME)) : 0;
 }
 
 /***********************************************************************
@@ -1943,12 +2072,13 @@ static void FASTCALL MENU_CalcItemSize( HDC hdc, PITEM lpitem, PMENU Menu, PWND 
     WCHAR *p;
     UINT check_bitmap_width = UserGetSystemMetrics( SM_CXMENUCHECK );
     UINT arrow_bitmap_width;
+    LONG BorderX = IS_CLASSIC_MODE() ? max(1L, UserGetSystemMetrics(SM_CXBORDER)) : 1;
     RECT Rect;
     INT itemheight = 0;
 
     TRACE("dc=%x owner=%x (%d,%d)\n", hdc, pwndOwner, orgX, orgY);
 
-    arrow_bitmap_width = gpsi->oembmi[OBI_MNARROW].cx;
+    arrow_bitmap_width = max((UINT)gpsi->oembmi[OBI_MNARROW].cx, check_bitmap_width);
 
     MenuCharSize.cx = IntGetCharDimensions( hdc, NULL, (PDWORD)&MenuCharSize.cy );
 
@@ -2004,12 +2134,14 @@ static void FASTCALL MENU_CalcItemSize( HDC hdc, PITEM lpitem, PMENU Menu, PWND 
 
     if (!menuBar && MENU_Themed(Menu))
     {
+        const LNTMENUMETRICS *Metrics = MENU_LntMetrics();
         INT gutter = MENU_ThemeGutter(Menu);
 
         if (lpitem->fType & MF_SEPARATOR)
         {
             lpitem->cxItem += gutter;
-            lpitem->cyItem += MENU_Scale(MENU_THEME_SEPARATOR_HEIGHT + 2 * MENU_THEME_ITEM_MARGIN);
+            lpitem->cyItem += Metrics ? MENU_Scale(Metrics->iSeparatorHeight) :
+                                        MENU_Scale(MENU_THEME_SEPARATOR_HEIGHT + 2 * MENU_THEME_ITEM_MARGIN);
             return;
         }
 
@@ -2023,8 +2155,10 @@ static void FASTCALL MENU_CalcItemSize( HDC hdc, PITEM lpitem, PMENU Menu, PWND 
             lpitem->cyBmp = size.cy;
             itemheight = max(itemheight, size.cy);
         }
-        itemheight += 2 * MENU_Scale(MENU_THEME_CHECK_MARGIN);
-        lpitem->cxItem += gutter + MENU_Scale(MENU_THEME_TEXT_LEFT);
+        itemheight += 2 * MENU_ThemeCheckMargin();
+        if (Metrics)
+            itemheight = max(itemheight, MENU_Scale(Metrics->iItemHeight));
+        lpitem->cxItem += gutter + MENU_ThemeTextLeft();
         lpitem->dxTab = 0;
         if (!(lpitem->fType & MF_SYSMENU) && lpitem->Xlpstr)
         {
@@ -2046,7 +2180,7 @@ static void FASTCALL MENU_CalcItemSize( HDC hdc, PITEM lpitem, PMENU Menu, PWND 
                 txtheight = max(txtheight, DrawTextW(hdc, p + 1, -1, &tmprc, DT_SINGLELINE | DT_CALCRECT));
                 lpitem->cxItem += tmprc.right - tmprc.left + MENU_Scale(MENU_THEME_TEXT_RIGHT);
             }
-            itemheight = max(itemheight, txtheight + 2 * MENU_Scale(MENU_THEME_ITEM_MARGIN));
+            itemheight = max(itemheight, txtheight + (Metrics ? 0 : 2 * MENU_Scale(MENU_THEME_ITEM_MARGIN)));
             if (hfontOld)
                 NtGdiSelectFont(hdc, hfontOld);
         }
@@ -2079,30 +2213,30 @@ static void FASTCALL MENU_CalcItemSize( HDC hdc, PITEM lpitem, PMENU Menu, PWND 
             lpitem->cxBmp = size.cx;
             lpitem->cyBmp = size.cy;
             Menu->cxTextAlign = max(Menu->cxTextAlign, size.cx);
-            lpitem->cxItem += size.cx + 2;
-            itemheight = size.cy + 2;
+            lpitem->cxItem += size.cx + 2 * BorderX;
+            itemheight = size.cy + 2 * BorderX;
 
             if( !((Menu->fFlags & MNS_STYLE_MASK) & MNS_NOCHECK))
                 lpitem->cxItem += 2 * check_bitmap_width;
-            lpitem->cxItem += 4 + MenuCharSize.cx;
+            lpitem->cxItem += 4 * BorderX + MenuCharSize.cx;
             lpitem->dxTab = lpitem->cxItem;
             lpitem->cxItem += arrow_bitmap_width;
         } else /* hbmpItem & MenuBar */ {
             MENU_GetBitmapItemSize(lpitem, &size, pwndOwner );
             lpitem->cxItem  += size.cx;
-            if( lpitem->Xlpstr) lpitem->cxItem  += 2;
+            if( lpitem->Xlpstr) lpitem->cxItem  += 2 * BorderX;
             itemheight = size.cy;
 
             /* Special case: Minimize button doesn't have a space behind it. */
             if (lpitem->hbmp == (HBITMAP)HBMMENU_MBAR_MINIMIZE ||
                 lpitem->hbmp == (HBITMAP)HBMMENU_MBAR_MINIMIZE_D)
-            lpitem->cxItem -= 1;
+            lpitem->cxItem -= BorderX;
         }
     }
     else if (!menuBar) {
         if( !((Menu->fFlags & MNS_STYLE_MASK) & MNS_NOCHECK))
              lpitem->cxItem += check_bitmap_width;
-        lpitem->cxItem += 4 + MenuCharSize.cx;
+        lpitem->cxItem += 4 * BorderX + MenuCharSize.cx;
         lpitem->dxTab = lpitem->cxItem;
         lpitem->cxItem += arrow_bitmap_width;
     }
@@ -2178,8 +2312,7 @@ MENU_GetMaxPopupHeight(PMENU lppop)
        //ERR("MGMaxPH cyMax %d\n",lppop->cyMax);
        return lppop->cyMax;
     }
-    //ERR("MGMaxPH SyMax %d\n",UserGetSystemMetrics(SM_CYSCREEN) - UserGetSystemMetrics(SM_CYBORDER));
-    return UserGetSystemMetrics(SM_CYSCREEN) - UserGetSystemMetrics(SM_CYBORDER);
+    return UserGetSystemMetrics(SM_CYSCREEN) - 2 * UserGetSystemMetrics(SM_CYDLGFRAME);
 }
 
 /***********************************************************************
@@ -2221,13 +2354,16 @@ static void FASTCALL MENU_PopupMenuCalcSize(PMENU Menu, PWND WndOwner)
         }
     }
 
+    if (themed)
+        maxX = MENU_PopupPadX();
+
     while (start < Menu->cItems)
     {
       lpitem = &Menu->rgItems[start];
       orgX = maxX;
       if( lpitem->fType & (MF_MENUBREAK | MF_MENUBARBREAK))
           orgX += MENU_COL_SPACE;
-      orgY = 0;
+      orgY = themed ? MENU_PopupPadY() : 0;
 
       maxTab = maxTabWidth = 0;
       /* Parse items until column break or end of menu */
@@ -2249,16 +2385,18 @@ static void FASTCALL MENU_PopupMenuCalcSize(PMENU Menu, PWND WndOwner)
 
         /* Finish the column (set all items to the largest width found) */
       maxX = max( maxX, maxTab + maxTabWidth );
+      if (themed && MENU_LntMetrics())
+          maxX = max(maxX, orgX + MENU_Scale(MENU_LntMetrics()->iMinWidth));
       for (lpitem = &Menu->rgItems[start]; start < i; start++, lpitem++)
       {
           lpitem->cxItem = maxX;
            if (IS_STRING_ITEM(lpitem->fType) && lpitem->dxTab)
                lpitem->dxTab = maxTab;
       }
-      Menu->cyMenu = max(Menu->cyMenu, orgY);
+      Menu->cyMenu = max(Menu->cyMenu, orgY + (themed ? MENU_PopupPadY() : 0));
     }
 
-    Menu->cxMenu  = maxX;
+    Menu->cxMenu  = maxX + (themed ? MENU_PopupPadX() : 0);
     /* if none of the items have both text and bitmap then
      * the text and bitmaps are all aligned on the left. If there is at
      * least one item with both text and bitmap then bitmaps are
@@ -2269,10 +2407,19 @@ static void FASTCALL MENU_PopupMenuCalcSize(PMENU Menu, PWND WndOwner)
     /* Adjust popup height if it exceeds maximum */
     maxHeight = MENU_GetMaxPopupHeight(Menu);
     Menu->iMaxTop = Menu->cyMenu;
-    if (Menu->cyMenu >= maxHeight)
+    if (Menu->cyMenu > maxHeight)
     {
-       Menu->cyMenu = maxHeight;
+       INT cyArrows = 2 * MENU_GetScrollArrowHeight();
+       INT cyVisible = 0;
+
+       for (i = 0; !Menu->cyMax && i < Menu->cItems; i++)
+       {
+           if (Menu->rgItems[i].cyItem <= maxHeight - cyArrows)
+               cyVisible = max(cyVisible, (INT)Menu->rgItems[i].cyItem);
+       }
+       Menu->cyMenu = cyVisible ? cyVisible + cyArrows : maxHeight;
        Menu->dwArrowsOn = 1;
+       ASSERT(Menu->cyMenu <= maxHeight);
     }
     else
     {   
@@ -2371,7 +2518,7 @@ static void MENU_DrawScrollArrows(PMENU lppop, HDC hdc)
     RECT rect;
     UINT Flags = 0;
 
-    arrow_bitmap_height = gpsi->oembmi[OBI_DNARROW].cy;
+    arrow_bitmap_height = MENU_GetScrollArrowHeight();
 
     rect.left = 0;
     rect.top = 0;
@@ -2383,7 +2530,7 @@ static void MENU_DrawScrollArrows(PMENU lppop, HDC hdc)
     rect.top = lppop->cyMenu - arrow_bitmap_height;
     rect.bottom = lppop->cyMenu;
     FillRect(hdc, &rect, IntGetSysColorBrush(COLOR_MENU));
-    if (!(lppop->iTop < lppop->iMaxTop - (MENU_GetMaxPopupHeight(lppop) - 2 * arrow_bitmap_height)))
+    if (!(lppop->iTop < lppop->iMaxTop - (lppop->cyMenu - 2 * (INT)arrow_bitmap_height)))
        Flags = DFCS_INACTIVE;
     UITOOLS95_DrawFrameMenu(hdc, &rect, Flags | DFCS_MENUARROWDOWN);
 }
@@ -2444,24 +2591,43 @@ static VOID FASTCALL MENU_DrawThemeBox(HDC hdc, const RECT *prc, COLORREF Back, 
 static VOID FASTCALL MENU_DrawThemedPopupItem(PMENU Menu, PWND WndOwner, HDC hdc, PITEM lpitem,
                                               const RECT *prcItem, UINT odaction)
 {
-    COLORREF back = IntGetSysColor(COLOR_MENU);
+    COLORREF back = IntGetSysColor(COLOR_MENU), key;
+    BOOL glass = MENU_GlassKey(Menu, &key);
     COLORREF text = IntGetSysColor(COLOR_MENUTEXT);
     BOOL grayed = (lpitem->fState & MF_GRAYED) != 0;
     BOOL checked = (lpitem->fState & MF_CHECKED) != 0;
     BOOL noCheck = ((Menu->fFlags & MNS_STYLE_MASK) & MNS_NOCHECK) != 0;
     HBITMAP bm = checked ? lpitem->hbmpChecked : lpitem->hbmpUnchecked;
     BOOL drawBmp;
+    const LNTMENUMETRICS *Metrics = MENU_LntMetrics();
     INT gutter = MENU_ThemeGutter(Menu);
     INT cyItem = prcItem->bottom - prcItem->top;
-    INT margin = MENU_Scale(MENU_THEME_CHECK_MARGIN);
+    INT margin = MENU_ThemeCheckMargin();
     INT checkH;
     RECT rc, rcCheck;
 
-    FillRect(hdc, prcItem, Menu->hbrBack ? Menu->hbrBack : IntGetSysColorBrush(COLOR_MENU));
-    if (gutter)
+    if (glass)
+    {
+        back = key;
+        MENU_FillColor(hdc, prcItem, key);
+    }
+    else
+    {
+        FillRect(hdc, prcItem, Menu->hbrBack ? Menu->hbrBack : IntGetSysColorBrush(COLOR_MENU));
+    }
+    if (gutter && !Metrics)
     {
         RECTL_vSetRect(&rc, prcItem->left + gutter - 1, prcItem->top, prcItem->left + gutter, prcItem->bottom);
         MENU_FillColor(hdc, &rc, MENU_MixColor(back, text, 27));
+    }
+
+    if ((lpitem->fType & MF_SEPARATOR) && Metrics)
+    {
+        INT y = prcItem->top + cyItem / 2;
+
+        RECTL_vSetRect(&rc, prcItem->left - MENU_PopupPadX(), y, prcItem->right + MENU_PopupPadX(), y + 1);
+        MENU_FillColor(hdc, &rc, MENU_MixColor(back, text, 0x14));
+        return;
     }
 
     if (lpitem->fType & MF_SEPARATOR)
@@ -2474,7 +2640,18 @@ static VOID FASTCALL MENU_DrawThemedPopupItem(PMENU Menu, PWND WndOwner, HDC hdc
         return;
     }
 
-    if (lpitem->fState & MF_HILITE)
+    if ((lpitem->fState & MF_HILITE) && Metrics)
+    {
+        INT Diameter = 2 * MENU_Scale(Metrics->iItemRadius);
+        HGDIOBJ OldPen = NtGdiSelectPen(hdc, NtGdiGetStockObject(NULL_PEN));
+        HGDIOBJ OldBrush = NtGdiSelectBrush(hdc, NtGdiGetStockObject(DC_BRUSH));
+
+        IntSetDCBrushColor(hdc, MENU_MixColor(back, text, 0x0B));
+        NtGdiRoundRect(hdc, prcItem->left, prcItem->top, prcItem->right + 1, prcItem->bottom + 1, Diameter, Diameter);
+        NtGdiSelectBrush(hdc, OldBrush);
+        NtGdiSelectPen(hdc, OldPen);
+    }
+    else if (lpitem->fState & MF_HILITE)
     {
         UINT box = grayed ? MENU_BOX_DISABLEDHOT : MENU_BOX_HOT;
 
@@ -2493,8 +2670,9 @@ static VOID FASTCALL MENU_DrawThemedPopupItem(PMENU Menu, PWND WndOwner, HDC hdc
     if (lpitem->hbmp)
         checkH = max(checkH, (INT)lpitem->cyBmp);
     checkH += 2 * margin;
-    RECTL_vSetRect(&rcCheck, prcItem->left, prcItem->top + (cyItem - checkH) / 2,
-                   prcItem->left + MENU_ThemeCheckWidth(Menu), prcItem->top + (cyItem - checkH) / 2 + checkH);
+    RECTL_vSetRect(&rcCheck, prcItem->left + MENU_ThemeCheckLeft(), prcItem->top + (cyItem - checkH) / 2,
+                   prcItem->left + MENU_ThemeCheckLeft() + MENU_ThemeCheckWidth(Menu),
+                   prcItem->top + (cyItem - checkH) / 2 + checkH);
     drawBmp = lpitem->hbmp && !(checked && !noCheck && ((Menu->fFlags & MNS_STYLE_MASK) & MNS_CHECKORBMP));
 
     if (!noCheck && checked && !bm)
@@ -2537,7 +2715,27 @@ static VOID FASTCALL MENU_DrawThemedPopupItem(PMENU Menu, PWND WndOwner, HDC hdc
         MENU_DrawBitmapItem(hdc, lpitem, &rc, Menu, WndOwner, odaction, FALSE);
     }
 
-    if (lpitem->spSubMenu)
+    if (lpitem->spSubMenu && gspv.lntmenuarrow.iSize > 0)
+    {
+        INT size = gspv.lntmenuarrow.iSize;
+        INT x = prcItem->right - MENU_Scale(Metrics ? Metrics->iItemPadding : MENU_THEME_SUBMENU_RIGHT) - size;
+        HBITMAP hbmArrow = GreCreateBitmapEx(size, size, size * sizeof(ULONG), BMF_32BPP, BMF_TOPDOWN, size * size * sizeof(ULONG),
+                                             grayed ? gspv.lntmenuarrow.ulDisabled : gspv.lntmenuarrow.ulNormal, 0);
+        HDC hdcArrow = hbmArrow ? NtGdiCreateCompatibleDC(hdc) : NULL;
+
+        ASSERT(size <= LNT_MENU_ARROW_MAX);
+        if (hdcArrow)
+        {
+            BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+
+            NtGdiSelectBitmap(hdcArrow, hbmArrow);
+            NtGdiAlphaBlend(hdc, x, prcItem->top + (cyItem - size) / 2, size, size, hdcArrow, 0, 0, size, size, bf, NULL);
+            IntGdiDeleteDC(hdcArrow, FALSE);
+        }
+        if (hbmArrow)
+            GreDeleteObject(hbmArrow);
+    }
+    else if (lpitem->spSubMenu)
     {
         INT half = MENU_Scale(3);
         INT x = prcItem->right - MENU_Scale(MENU_THEME_SUBMENU_RIGHT + MENU_THEME_SUBMENU_SIZE) + half;
@@ -2556,7 +2754,7 @@ static VOID FASTCALL MENU_DrawThemedPopupItem(PMENU Menu, PWND WndOwner, HDC hdc
     {
         PWCHAR Text = lpitem->Xlpstr;
         HFONT hfontOld = NULL;
-        UINT uFormat = DT_LEFT | DT_VCENTER | DT_SINGLELINE;
+        UINT uFormat = DT_LEFT | DT_VCENTER | DT_SINGLELINE | MENU_PrefixFormat(Menu);
         INT i;
 
         for (i = 0; Text[i]; i++)
@@ -2570,9 +2768,12 @@ static VOID FASTCALL MENU_DrawThemedPopupItem(PMENU Menu, PWND WndOwner, HDC hdc
 
         IntGdiSetTextColor(hdc, IntGetSysColor(grayed ? COLOR_GRAYTEXT : COLOR_MENUTEXT));
         rc = *prcItem;
-        rc.left += gutter + MENU_Scale(MENU_THEME_TEXT_LEFT);
-        rc.top += MENU_Scale(MENU_THEME_ITEM_MARGIN);
-        rc.bottom -= MENU_Scale(MENU_THEME_ITEM_MARGIN);
+        rc.left += gutter + MENU_ThemeTextLeft();
+        if (!Metrics)
+        {
+            rc.top += MENU_Scale(MENU_THEME_ITEM_MARGIN);
+            rc.bottom -= MENU_Scale(MENU_THEME_ITEM_MARGIN);
+        }
         DrawTextW(hdc, Text, i, &rc, uFormat);
 
         if (Text[i])
@@ -2584,7 +2785,7 @@ static VOID FASTCALL MENU_DrawThemedPopupItem(PMENU Menu, PWND WndOwner, HDC hdc
             else
             {
                 rc.right = lpitem->dxTab;
-                uFormat = DT_RIGHT | DT_VCENTER | DT_SINGLELINE;
+                uFormat = DT_RIGHT | DT_VCENTER | DT_SINGLELINE | MENU_PrefixFormat(Menu);
             }
             DrawTextW(hdc, Text + i + 1, -1, &rc, uFormat);
         }
@@ -2608,10 +2809,12 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
     BOOL themed;
     int bkgnd;
     UINT arrow_bitmap_width = 0;
+    LONG BorderX = IS_CLASSIC_MODE() ? max(1L, UserGetSystemMetrics(SM_CXBORDER)) : 1;
+    LONG BorderY = IS_CLASSIC_MODE() ? max(1L, UserGetSystemMetrics(SM_CYBORDER)) : 1;
     //RECT bmprc;
 
     if (!menuBar) {
-        arrow_bitmap_width  = gpsi->oembmi[OBI_MNARROW].cx; 
+        arrow_bitmap_width  = max((UINT)gpsi->oembmi[OBI_MNARROW].cx, UserGetSystemMetrics(SM_CXMENUCHECK));
     }
 
     if (lpitem->fType & MF_SYSMENU)
@@ -2748,10 +2951,18 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
         }
         else if (flat_menu)
         {
-            RECTL_vInflateRect (&rect, -1, -1);
-            FillRect(hdc, &rect, IntGetSysColorBrush(COLOR_MENUHILIGHT));
-            RECTL_vInflateRect (&rect, 1, 1);
-            FrameRect(hdc, &rect, IntGetSysColorBrush(COLOR_HIGHLIGHT));
+            HBRUSH hbrBorder = IntGetSysColorBrush(COLOR_HIGHLIGHT);
+            HBRUSH hbrOld;
+            RECT rcFill = rect;
+
+            RECTL_vInflateRect(&rcFill, -BorderX, -BorderY);
+            FillRect(hdc, &rcFill, IntGetSysColorBrush(COLOR_MENUHILIGHT));
+            hbrOld = NtGdiSelectBrush(hdc, hbrBorder);
+            NtGdiPatBlt(hdc, rect.left, rect.top, rect.right - rect.left, BorderY, PATCOPY);
+            NtGdiPatBlt(hdc, rect.left, rect.bottom - BorderY, rect.right - rect.left, BorderY, PATCOPY);
+            NtGdiPatBlt(hdc, rect.left, rect.top, BorderX, rect.bottom - rect.top, PATCOPY);
+            NtGdiPatBlt(hdc, rect.right - BorderX, rect.top, BorderX, rect.bottom - rect.top, PATCOPY);
+            NtGdiSelectBrush(hdc, hbrOld);
         }
         else
         {
@@ -2774,19 +2985,16 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
     /* vertical separator */
     if (!menuBar && (lpitem->fType & MF_MENUBARBREAK))
     {
-        HPEN oldPen;
         RECT rc = rect;
 
-        rc.left -= 3;//MENU_COL_SPACE / 2 + 1; == 3!!
-        rc.top = 3;
-        rc.bottom = Height - 3;
+        rc.left -= 3 * BorderX;
+        rc.top = 3 * BorderY;
+        rc.bottom = Height - 3 * BorderY;
         if (flat_menu)
         {
-            oldPen = NtGdiSelectPen( hdc, NtGdiGetStockObject(DC_PEN) );
-            IntSetDCPenColor(hdc, IntGetSysColor(COLOR_BTNSHADOW));
-            GreMoveTo( hdc, rc.left, rc.top, NULL );
-            NtGdiLineTo( hdc, rc.left, rc.bottom );
-            NtGdiSelectPen( hdc, oldPen );
+            HBRUSH hbrOld = NtGdiSelectBrush(hdc, IntGetSysColorBrush(COLOR_BTNSHADOW));
+            NtGdiPatBlt(hdc, rc.left, rc.top, BorderX, rc.bottom - rc.top, PATCOPY);
+            NtGdiSelectBrush(hdc, hbrOld);
         }
         else
             DrawEdge (hdc, &rc, EDGE_ETCHED, BF_LEFT);
@@ -2795,19 +3003,16 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
     /* horizontal separator */
     if (lpitem->fType & MF_SEPARATOR)
     {
-        HPEN oldPen;
         RECT rc = rect;
 
-        rc.left++;
-        rc.right--;
-        rc.top = (rc.top + rc.bottom) / 2 - 1;
+        rc.left += BorderX;
+        rc.right -= BorderX;
+        rc.top = (rc.top + rc.bottom) / 2 - BorderY;
         if (flat_menu)
         {
-            oldPen = NtGdiSelectPen( hdc, NtGdiGetStockObject(DC_PEN) );
-            IntSetDCPenColor( hdc, IntGetSysColor(COLOR_BTNSHADOW));
-            GreMoveTo( hdc, rc.left, rc.top, NULL );
-            NtGdiLineTo( hdc, rc.right, rc.top );
-            NtGdiSelectPen( hdc, oldPen );
+            HBRUSH hbrOld = NtGdiSelectBrush(hdc, IntGetSysColorBrush(COLOR_BTNSHADOW));
+            NtGdiPatBlt(hdc, rc.left, rc.top, rc.right - rc.left, BorderY, PATCOPY);
+            NtGdiSelectBrush(hdc, hbrOld);
         }
         else
             DrawEdge (hdc, &rc, EDGE_ETCHED, BF_TOP);
@@ -2867,12 +3072,24 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
                 lpitem->hbmpUnchecked;
             if (bm)  /* we have a custom bitmap */
             {
+                BITMAP bmp;
                 HDC hdcMem = NtGdiCreateCompatibleDC( hdc );
 
                 NtGdiSelectBitmap( hdcMem, bm );
-                NtGdiBitBlt( hdc, rc.left, (y - check_bitmap_height) / 2,
-                        check_bitmap_width, check_bitmap_height,
-                        hdcMem, 0, 0, SRCCOPY, CLR_INVALID,0);
+                if (GreGetObject(bm, sizeof(BITMAP), &bmp) &&
+                    bmp.bmWidth > 0 && bmp.bmHeight > 0 &&
+                    ((UINT)bmp.bmWidth != check_bitmap_width || (UINT)bmp.bmHeight != check_bitmap_height))
+                {
+                    NtGdiStretchBlt(hdc, rc.left, (y - (INT)check_bitmap_height) / 2,
+                                    check_bitmap_width, check_bitmap_height,
+                                    hdcMem, 0, 0, bmp.bmWidth, bmp.bmHeight, SRCCOPY, CLR_INVALID);
+                }
+                else
+                {
+                    NtGdiBitBlt( hdc, rc.left, (y - (INT)check_bitmap_height) / 2,
+                            check_bitmap_width, check_bitmap_height,
+                            hdcMem, 0, 0, SRCCOPY, CLR_INVALID,0);
+                }
                 IntGdiDeleteDC( hdcMem, FALSE );
                 checked = TRUE;
             }
@@ -2891,7 +3108,7 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
         {
             RECT bmpRect = rect;
             if (!((Menu->fFlags & MNS_STYLE_MASK) & MNS_CHECKORBMP) && !((Menu->fFlags & MNS_STYLE_MASK) & MNS_NOCHECK))
-                bmpRect.left += check_bitmap_width + 2;
+                bmpRect.left += check_bitmap_width + 2 * BorderX;
             if (!(checked && ((Menu->fFlags & MNS_STYLE_MASK) & MNS_CHECKORBMP)))
             {
                 bmpRect.right = bmpRect.left + lpitem->cxBmp;
@@ -2906,7 +3123,7 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
             rectTemp.left = rectTemp.right - check_bitmap_width;
             UITOOLS95_DrawFrameMenu(hdc, &rectTemp, DFCS_MENUARROW);
         }
-        rect.left += 4;
+        rect.left += 4 * BorderX;
         if( !((Menu->fFlags & MNS_STYLE_MASK) & MNS_NOCHECK))
             rect.left += check_bitmap_width;
         rect.right -= arrow_bitmap_width;
@@ -2924,7 +3141,7 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
 
         UINT uFormat = menuBar ?
                        DT_CENTER | DT_VCENTER | DT_SINGLELINE :
-                       DT_LEFT | DT_VCENTER | DT_SINGLELINE;
+                       DT_LEFT | DT_VCENTER | DT_SINGLELINE | MENU_PrefixFormat(Menu);
 
         if (((Menu->fFlags & MNS_STYLE_MASK) & MNS_CHECKORBMP))
              rect.left += max(0, (int)(Menu->cxTextAlign - UserGetSystemMetrics(SM_CXMENUCHECK)));
@@ -2981,12 +3198,12 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
             if (L'\t' == Text[i])
             {
                 rect.left = lpitem->dxTab;
-                uFormat = DT_LEFT | DT_VCENTER | DT_SINGLELINE;
+                uFormat = DT_LEFT | DT_VCENTER | DT_SINGLELINE | MENU_PrefixFormat(Menu);
             }
             else
             {
                 rect.right = lpitem->dxTab;
-                uFormat = DT_RIGHT | DT_VCENTER | DT_SINGLELINE;
+                uFormat = DT_RIGHT | DT_VCENTER | DT_SINGLELINE | MENU_PrefixFormat(Menu);
             }
 
             if (lpitem->fState & MF_GRAYED)
@@ -3028,6 +3245,7 @@ static void FASTCALL MENU_DrawMenuItem(PWND Wnd, PMENU Menu, PWND WndOwner, HDC 
 static void FASTCALL MENU_DrawPopupMenu(PWND wnd, HDC hdc, PMENU menu )
 {
     HBRUSH hPrevBrush = 0, brush = IntGetSysColorBrush(COLOR_MENU);
+    COLORREF key;
     RECT rect;
 
     TRACE("DPM wnd=%p dc=%p menu=%p\n", wnd, hdc, menu);
@@ -3035,6 +3253,11 @@ static void FASTCALL MENU_DrawPopupMenu(PWND wnd, HDC hdc, PMENU menu )
     IntGetClientRect( wnd, &rect );
 
     if (menu && menu->hbrBack) brush = menu->hbrBack;
+    if (MENU_GlassKey(menu, &key))
+    {
+        IntSetDCBrushColor(hdc, key);
+        brush = NtGdiGetStockObject(DC_BRUSH);
+    }
     if((hPrevBrush = NtGdiSelectBrush( hdc, brush ))
         && (NtGdiSelectFont( hdc, ghMenuFont)))
     {
@@ -3165,14 +3388,25 @@ IntDrawMenuBarTemp(PWND pWnd, HDC hDC, LPRECT Rect, PMENU pMenu, HFONT Font)
   }
   else
   {
+      LONG BorderY = IS_CLASSIC_MODE() ? max(1L, UserGetWindowSystemMetrics(pWnd, SM_CYBORDER)) : 1;
+      RECT rcLine = { Rect->left, Rect->bottom - BorderY, Rect->right, Rect->bottom };
+      HBRUSH hbrLine;
+
       FillRect(hDC, Rect, IntGetSysColorBrush(flat_menu ? COLOR_MENUBAR : COLOR_MENU));
 
-      NtGdiSelectPen(hDC, NtGdiGetStockObject(DC_PEN));
-      IntSetDCPenColor(hDC, MENU_Themed(pMenu) ?
-                            MENU_MixColor(IntGetSysColor(COLOR_MENUBAR), IntGetSysColor(COLOR_MENUTEXT), 14) :
-                            IntGetSysColor(COLOR_3DFACE));
-      GreMoveTo(hDC, Rect->left, Rect->bottom - 1, NULL);
-      NtGdiLineTo(hDC, Rect->right, Rect->bottom - 1);
+      if (MENU_Themed(pMenu))
+      {
+          hbrLine = IntGdiCreateSolidBrush(MENU_MixColor(IntGetSysColor(COLOR_MENUBAR), IntGetSysColor(COLOR_MENUTEXT), 14));
+          if (hbrLine)
+          {
+              FillRect(hDC, &rcLine, hbrLine);
+              NtGdiDeleteObjectApp(hbrLine);
+          }
+      }
+      else
+      {
+          FillRect(hDC, &rcLine, IntGetSysColorBrush(COLOR_3DFACE));
+      }
   }
 
   if (pMenu->cItems == 0)
@@ -3389,10 +3623,10 @@ static BOOL MENU_MoveRect(UINT flags, INT* x, INT* y, INT width, INT height, con
  * Display a popup menu.
  */
 static BOOL FASTCALL MENU_ShowPopup(PWND pwndOwner, PMENU menu, UINT id, UINT flags,
-                              INT x, INT y, const RECT* pExclude)
+                              INT x, INT y, const RECT* pExclude, BOOL bTrack)
 {
     INT width, height;
-    POINT ptx;
+    POINT ptx, ptIn = { x, y };
     PMONITOR monitor;
     PWND pWnd;
     USER_REFERENCE_ENTRY Ref;
@@ -3441,15 +3675,32 @@ static BOOL FASTCALL MENU_ShowPopup(PWND pwndOwner, PMENU menu, UINT id, UINT fl
 #endif
     monitor = UserMonitorFromPoint( ptx, MONITOR_DEFAULTTONEAREST );
 
+    if (bTrack)
+    {
+        RECTL rcArea = monitor->rcMonitor;
+
+        if (RECTL_bPointInRect(&monitor->rcWork, ptIn.x, ptIn.y))
+            rcArea = monitor->rcWork;
+        if (x + width > rcArea.right)
+            x = rcArea.right - width;
+        if (x < rcArea.left)
+            x = rcArea.left;
+        if (y + height > rcArea.bottom)
+            y = (y - height >= rcArea.top) ? y - height : rcArea.bottom - height;
+        if (y < rcArea.top)
+            y = rcArea.top;
+        ASSERT(y >= rcArea.top && x >= rcArea.left);
+    }
+
     /* We are off the right side of the screen */
-    if (x + width > monitor->rcMonitor.right)
+    if (!bTrack && x + width > monitor->rcMonitor.right)
     {
         /* Position menu at right edge of the screen */
         x = monitor->rcMonitor.right - width;
     }
 
     /* We are off the left side of the screen */
-    if (x < monitor->rcMonitor.left)
+    if (!bTrack && x < monitor->rcMonitor.left)
     {
         /* Position menu at left edge of the screen */
         x = 0;
@@ -3459,7 +3710,7 @@ static BOOL FASTCALL MENU_ShowPopup(PWND pwndOwner, PMENU menu, UINT id, UINT fl
     }
 
     /* Same here, but then the top */
-    if (y < monitor->rcMonitor.top)
+    if (!bTrack && y < monitor->rcMonitor.top)
     {
         y += height;
 
@@ -3468,7 +3719,7 @@ static BOOL FASTCALL MENU_ShowPopup(PWND pwndOwner, PMENU menu, UINT id, UINT fl
     }
 
     /* And the bottom */
-    if (y + height > monitor->rcMonitor.bottom)
+    if (!bTrack && y + height > monitor->rcMonitor.bottom)
     {
         if ((y - height) < monitor->rcMonitor.top || y >= monitor->rcMonitor.bottom)
             y = monitor->rcMonitor.bottom - height;
@@ -3538,31 +3789,64 @@ static BOOL FASTCALL MENU_ShowPopup(PWND pwndOwner, PMENU menu, UINT id, UINT fl
 
     /* Display the window */
     UserRefObjectCo(pWnd, &Ref);
+    if (MENU_LntMetrics() && MENU_LntMetrics()->iRadius > 0 && MENU_Themed(menu) && AtomDwmCornerRadius != 0)
+        UserSetProp(pWnd, AtomDwmCornerRadius, (HANDLE)(ULONG_PTR)MENU_Scale(MENU_LntMetrics()->iRadius), FALSE);
+    if (MENU_LntMetrics() && MENU_Themed(menu) && !menu->hbrBack && gspv.lntmenuglass.ulGlass != 0 &&
+        AtomDwmSystemBackdropType != 0 && AtomDwmBackdropRegion != 0 && AtomDwmBackdropColor != 0 &&
+        AtomDwmBackdropColorization != 0 && AtomDwmBackdropOpacity != 0 && AtomDwmBackdropGlass != 0)
+        MENU_ApplyGlass(pWnd, x, y, width, height);
     if (!(flags & TPM_NOANIMATION) && (gspv.dwUserPrefMask & UPM_MENUANIMATION) &&
         AtomDwmTransition != 0 && AtomDwmTransitionFromLT != 0 && AtomDwmTransitionFromRB != 0)
     {
         static UCHAR MenuTransitionSeq;
+        PWND pwndDesktop = UserGetDesktopWindow();
+        ULONG_PTR Theme = pwndDesktop && AtomDwmMenuTransition != 0 ?
+                          (ULONG_PTR)UserGetProp(pwndDesktop, AtomDwmMenuTransition, FALSE) : 0;
+        ULONG Scale = (ULONG)Theme & 0x3FFu, Units = ((ULONG)Theme >> 10) & 0xFFu;
         LONG dx = 0, dy = 0, Distance = min(height, 12);
 
         if (++MenuTransitionSeq == 0)
             MenuTransitionSeq = 1;
-        if (!(gspv.dwUserPrefMask & UPM_MENUFADE))
+        if (Scale != 0 && Scale <= 1000 && Units != 0 && AtomDwmTransitionCurve != 0)
         {
-            if (flags & TPM_HORPOSANIMATION)
-                dx = -Distance;
-            else if (flags & TPM_HORNEGANIMATION)
-                dx = Distance;
-            else if (flags & TPM_VERNEGANIMATION)
-                dy = Distance;
-            else
-                dy = -Distance;
+            LONG OriginX = min(max(ptIn.x, x), x + width), OriginY = min(max(ptIn.y, y), y + height);
+            LONG OffsetY = (LONG)(CHAR)(((ULONG)Theme >> 18) & 0xFFu);
+
+            UserSetProp(pWnd, AtomDwmTransitionCurve,
+                        UserGetProp(pwndDesktop, AtomDwmMenuTransitionCurve, FALSE), FALSE);
+            UserSetProp(pWnd, AtomDwmTransitionFromLT,
+                        (HANDLE)(ULONG_PTR)DWM_TRANSITION_POINT(OriginX + (x - OriginX) * (LONG)Scale / 1000,
+                                                                OriginY + (y - OriginY) * (LONG)Scale / 1000 + OffsetY),
+                        FALSE);
+            UserSetProp(pWnd, AtomDwmTransitionFromRB,
+                        (HANDLE)(ULONG_PTR)DWM_TRANSITION_POINT(
+                            OriginX + (x + width - OriginX) * (LONG)Scale / 1000,
+                            OriginY + (y + height - OriginY) * (LONG)Scale / 1000 + OffsetY),
+                        FALSE);
+            UserSetProp(pWnd, AtomDwmTransition,
+                        (HANDLE)(ULONG_PTR)DWM_TRANSITION_PACK(MenuTransitionSeq, 0, 255,
+                                                               Units * DWM_TRANSITION_UNIT_MS), FALSE);
         }
-        UserSetProp(pWnd, AtomDwmTransitionFromLT,
-                    (HANDLE)(ULONG_PTR)DWM_TRANSITION_POINT(x + dx, y + dy), FALSE);
-        UserSetProp(pWnd, AtomDwmTransitionFromRB,
-                    (HANDLE)(ULONG_PTR)DWM_TRANSITION_POINT(x + dx + width, y + dy + height), FALSE);
-        UserSetProp(pWnd, AtomDwmTransition,
-                    (HANDLE)(ULONG_PTR)DWM_TRANSITION_PACK(MenuTransitionSeq, 0, 255, 150), FALSE);
+        else
+        {
+            if (!(gspv.dwUserPrefMask & UPM_MENUFADE))
+            {
+                if (flags & TPM_HORPOSANIMATION)
+                    dx = -Distance;
+                else if (flags & TPM_HORNEGANIMATION)
+                    dx = Distance;
+                else if (flags & TPM_VERNEGANIMATION)
+                    dy = Distance;
+                else
+                    dy = -Distance;
+            }
+            UserSetProp(pWnd, AtomDwmTransitionFromLT,
+                        (HANDLE)(ULONG_PTR)DWM_TRANSITION_POINT(x + dx, y + dy), FALSE);
+            UserSetProp(pWnd, AtomDwmTransitionFromRB,
+                        (HANDLE)(ULONG_PTR)DWM_TRANSITION_POINT(x + dx + width, y + dy + height), FALSE);
+            UserSetProp(pWnd, AtomDwmTransition,
+                        (HANDLE)(ULONG_PTR)DWM_TRANSITION_PACK(MenuTransitionSeq, 0, 255, 150), FALSE);
+        }
     }
     co_WinPosSetWindowPos( pWnd, 0, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     if (!menu->cItems)
@@ -3589,7 +3873,7 @@ void MENU_EnsureMenuItemVisible(PMENU lppop, UINT wIndex, HDC hdc)
     if (lppop->dwArrowsOn)
     {
         ITEM *item = &lppop->rgItems[wIndex];
-        UINT nMaxHeight = MENU_GetMaxPopupHeight(lppop);
+        UINT nMaxHeight;
         UINT nOldPos = lppop->iTop;
         RECT rc;
         UINT arrow_bitmap_height;
@@ -3597,12 +3881,12 @@ void MENU_EnsureMenuItemVisible(PMENU lppop, UINT wIndex, HDC hdc)
 
         IntGetClientRect(pWnd, &rc);
 
-        arrow_bitmap_height = gpsi->oembmi[OBI_DNARROW].cy;
+        arrow_bitmap_height = MENU_GetScrollArrowHeight();
 
         rc.top += arrow_bitmap_height;
         rc.bottom -= arrow_bitmap_height;
 
-        nMaxHeight -= UserGetSystemMetrics(SM_CYBORDER) + 2 * arrow_bitmap_height;
+        nMaxHeight = lppop->cyMenu - 2 * arrow_bitmap_height;
         UserRefObjectCo(pWnd, &Ref);
         if (item->cyItem > lppop->iTop + nMaxHeight)
         {
@@ -3837,6 +4121,8 @@ static PMENU FASTCALL MENU_ShowSubPopup(PWND WndOwner, PMENU Menu, BOOL SelectFi
   ITEM *Item;
   HDC Dc;
   PWND pWnd;
+  USER_REFERENCE_ENTRY MenuRef, OwnerRef;
+  BOOLEAN MenuValid, OwnerValid;
 
   TRACE("owner=%x menu=%p 0x%04x\n", WndOwner, Menu, SelectFirst);
 
@@ -3854,12 +4140,28 @@ static PMENU FASTCALL MENU_ShowSubPopup(PWND WndOwner, PMENU Menu, BOOL SelectFi
   /* Send WM_INITMENUPOPUP message only if TPM_NONOTIFY flag is not specified */
   if (!(Flags & TPM_NONOTIFY))
   {
+      UserRefObjectCo(Menu, &MenuRef);
+      UserRefObjectCo(WndOwner, &OwnerRef);
       co_IntSendMessage(UserHMGetHandle(WndOwner), WM_INITMENUPOPUP,
                         (WPARAM) UserHMGetHandle(Item->spSubMenu),
                          MAKELPARAM(Menu->iItem, IS_SYSTEM_MENU(Menu)));
+      MenuValid = VerifyMenu(Menu) != NULL;
+      OwnerValid = VerifyWnd(WndOwner) != NULL;
+      UserDerefObjectCo(WndOwner);
+      UserDerefObjectCo(Menu);
+      if (!MenuValid)
+          return NULL;
+      if (!OwnerValid)
+          return Menu;
   }
 
+  if (Menu->iItem == NO_SELECTED_ITEM || Menu->iItem >= Menu->cItems)
+      return Menu;
+
   Item = &Menu->rgItems[Menu->iItem];
+  if (!(Item->spSubMenu) || (Item->fState & (MF_GRAYED | MF_DISABLED)))
+      return Menu;
+
   //Rect = ItemInfo.Rect;
   Rect.left   = Item->xItem;
   Rect.top    = Item->yItem;
@@ -3867,6 +4169,8 @@ static PMENU FASTCALL MENU_ShowSubPopup(PWND WndOwner, PMENU Menu, BOOL SelectFi
   Rect.bottom = Item->cyItem;
 
   pWnd = ValidateHwndNoErr(Menu->hWnd);
+  if (!pWnd)
+      return Menu;
 
   /* Grab the rect of our (entire) parent menu, so we can try to not overlap it */
   if (Menu->fFlags & MNF_POPUP)
@@ -3972,9 +4276,10 @@ static PMENU FASTCALL MENU_ShowSubPopup(PWND WndOwner, PMENU Menu, BOOL SelectFi
   Flags &= ~(TPM_CENTERALIGN | TPM_RIGHTALIGN | TPM_VCENTERALIGN | TPM_BOTTOMALIGN);
 
   MENU_InitPopup( WndOwner, Item->spSubMenu, Flags );
+  Item->spSubMenu->fFlags = (Item->spSubMenu->fFlags & ~MNF_UNDERLINE) | (Menu->fFlags & MNF_UNDERLINE);
 
   MENU_ShowPopup( WndOwner, Item->spSubMenu, Menu->iItem, Flags,
-                Rect.left, Rect.top, &ParentRect);
+                Rect.left, Rect.top, &ParentRect, FALSE);
   if (SelectFirst)
   {
       MENU_MoveSelection(WndOwner, Item->spSubMenu, ITEM_NEXT);
@@ -4984,6 +5289,7 @@ static BOOL FASTCALL MENU_InitTracking(PWND pWnd, PMENU Menu, BOOL bPopup, UINT 
     fInsideMenuLoop = TRUE;
     fInEndMenu = FALSE;
     fTrackingExited = FALSE;
+    MENU_SetCues(Menu);
 
     /* Send WM_ENTERMENULOOP and WM_INITMENU message only if TPM_NONOTIFY flag is not specified */
     if (!(wFlags & TPM_NONOTIFY))
@@ -5186,7 +5492,7 @@ IntTrackPopupMenuEx(
        if (menu->fFlags & MNF_SYSMENU)
           MENU_InitSysMenuPopup( menu, pWnd->style, pWnd->pcls->style, HTSYSMENU);
 
-       if (MENU_ShowPopup(pWnd, menu, 0, wFlags | TPM_POPUPMENU, x, y, lpTpm ? &lpTpm->rcExclude : NULL))
+       if (MENU_ShowPopup(pWnd, menu, 0, wFlags | TPM_POPUPMENU, x, y, lpTpm ? &lpTpm->rcExclude : NULL, TRUE))
        {
           ret = MENU_TrackMenu( menu, wFlags | TPM_POPUPMENU, 0, 0, pWnd);
           MENU_ExitTracking(pWnd, menu, TRUE, wFlags);
@@ -5279,6 +5585,8 @@ PopupMenuWndProc(
     case WM_CREATE:
       {
         CREATESTRUCTW *cs = (CREATESTRUCTW *) lParam;
+        if (!cs)
+           break;
         pPopupMenu->spmenu = UserGetMenuObject(cs->lpCreateParams);
         if (pPopupMenu->spmenu)
         {
@@ -5872,6 +6180,7 @@ IntGetMenuItemRect(
 
    if (Menu->fFlags & MNF_POPUP)
    {
+     MENU_AdjustMenuItemRect(Menu, Rect);
      XMove = pWnd->rcClient.left;
      YMove = pWnd->rcClient.top;
    }
@@ -6604,8 +6913,8 @@ NtUserGetMenuBarInfo(
     case OBJID_SYSMENU:
         if (!(pWnd->style & WS_SYSMENU))
             goto Cleanup; // Return FALSE
-        Menu = IntGetSystemMenu(pWnd, FALSE);
-        hMenu = UserHMGetHandle(Menu);
+        IntGetSystemMenu(pWnd, FALSE);
+        hMenu = pWnd->SystemMenu;
         break;
     default:
         goto Cleanup; // Return FALSE
@@ -6641,7 +6950,11 @@ NtUserGetMenuBarInfo(
    if ((idItem < 0) || ((ULONG)idItem > Menu->cItems))
        goto Cleanup; // Return FALSE
 
-   if (idItem == 0)
+   if (idObject == OBJID_SYSMENU)
+   {
+      NC_GetSysMenuButtonRect(pWnd, &kmbi.rcBar);
+   }
+   else if (idItem == 0)
    {
       Ret = IntGetMenuItemRect(pWnd, Menu, 0, &kmbi.rcBar);
       kmbi.rcBar.right = kmbi.rcBar.left + Menu->cxMenu;
@@ -6784,6 +7097,7 @@ NtUserGetMenuItemRect(
 
    if (Menu->fFlags & MNF_POPUP)
    {
+     MENU_AdjustMenuItemRect(Menu, &Rect);
      XMove = ReferenceWnd->rcClient.left;
      YMove = ReferenceWnd->rcClient.top;
    }

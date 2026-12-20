@@ -1658,8 +1658,7 @@ CmpRemoveSubKey(IN PHHIVE Hive,
     {
         /* Find the child inside the root */
         RootIndex = CmpFindSubKeyInRoot(Hive, Leaf, &SearchName, &ChildCell);
-        if (RootIndex & INVALID_INDEX) goto Exit;
-        ASSERT(ChildCell != FALSE);
+        if ((RootIndex & INVALID_INDEX) || ChildCell == HCELL_NIL) goto Exit;
 
         /* The root cell is now this leaf */
         Root = Leaf;
@@ -1681,8 +1680,7 @@ CmpRemoveSubKey(IN PHHIVE Hive,
 
     /* Now get the child in the leaf */
     LeafIndex = CmpFindSubKeyInLeaf(Hive, Leaf, &SearchName, &ChildCell);
-    if (LeafIndex & INVALID_INDEX) goto Exit;
-    ASSERT(ChildCell != HCELL_NIL);
+    if ((LeafIndex & INVALID_INDEX) || ChildCell != TargetKey) goto Exit;
 
     /* Decrement key counts and check if this was the last leaf entry */
     Node->SubKeyCounts[Storage]--;

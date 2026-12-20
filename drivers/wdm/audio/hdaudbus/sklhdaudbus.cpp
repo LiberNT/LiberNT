@@ -40,7 +40,7 @@ __in PUNICODE_STRING RegistryPath
 	//  Default to NonPagedPoolNx for non paged pool allocations where supported.
 	//
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	// FIXME: disabled for now, since it's unimplemented in ReactOS
 	ExInitializeDriverRuntime(DrvRtPoolNxOptIn);
 #endif

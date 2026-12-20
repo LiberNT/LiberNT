@@ -543,6 +543,8 @@ NtfsPostAsyncRead(
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
     PFileContextBlock FileCB;
     PIO_WORKITEM WorkItem;
+    PERESOURCE Resource;
+    NTSTATUS Status;
 
     if (VolumeDeviceObject == NtfsDiskFileSystemDeviceObject ||
         Irp->Tail.Overlay.DriverContext[0] == NTFS_POSTED_READ ||
@@ -560,6 +562,21 @@ NtfsPostAsyncRead(
     FileCB = NtfsGetFileContext(IrpSp->FileObject);
     if (!FileCB || FileCB->IsVolumeOpen || !FileCB->FileRec)
         return FALSE;
+
+    /* Do not post a poisoned read that can never consume the stream. */
+    Resource = NtfsGetMainResource(FileCB);
+    KeEnterCriticalRegion();
+    if (!ExAcquireResourceSharedLite(Resource, FALSE))
+    {
+        KeLeaveCriticalRegion();
+        return FALSE;
+    }
+    Status = NtfsFileRecordCheckDurableState(FileCB->FileRec);
+    ExReleaseResourceLite(Resource);
+    KeLeaveCriticalRegion();
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+
     if (!NT_SUCCESS(NtfsLockTransferBuffer(Irp, IrpSp->Parameters.Read.Length, IoWriteAccess)))
         return FALSE;
 
@@ -645,6 +662,7 @@ NtfsAsyncDirectRead(
     VolCB = (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
     FileCB = NtfsGetFileContext(FileObject);
     if (!VolCB || !VolCB->DiskVolume || !VolCB->StorageDevice ||
+        ReadBooleanAcquire(&VolCB->Dismounted) ||
         !FileCB || FileCB->IsVolumeOpen || !FileCB->FileRec ||
         FileCB->RequestedType != TypeData ||
         FileCB->LastAccessStampPending ||
@@ -661,6 +679,14 @@ NtfsAsyncDirectRead(
     KeEnterCriticalRegion();
     if (!ExAcquireResourceSharedLite(Resource, FALSE))
     {
+        KeLeaveCriticalRegion();
+        return FALSE;
+    }
+
+    Status = NtfsFileRecordCheckDurableState(FileCB->FileRec);
+    if (!NT_SUCCESS(Status))
+    {
+        ExReleaseResourceLite(Resource);
         KeLeaveCriticalRegion();
         return FALSE;
     }
@@ -773,6 +799,12 @@ NtfsFsdRead(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     if (FileCB && FileCB->IsVolumeOpen)
         return NtfsForwardVolumeIo(VolCB, FileCB, Irp, FALSE);
 
+    if (VolCB && ReadBooleanAcquire(&VolCB->Dismounted))
+    {
+        Status = STATUS_VOLUME_DISMOUNTED;
+        goto Complete;
+    }
+
     if (FileCB && BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) && NtfsPagingFileIo(VolCB, FileCB, Irp, FALSE, &Status))
         return Status;
 
@@ -814,6 +846,10 @@ NtfsFsdRead(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         Status = STATUS_INVALID_DEVICE_REQUEST;
         goto Complete;
     }
+
+    Status = NtfsFileRecordCheckDurableState(FileCB->FileRec);
+    if (!NT_SUCCESS(Status))
+        goto Complete;
 
     /*
      * A direct or uncached read bypasses the VACB that normally shares the

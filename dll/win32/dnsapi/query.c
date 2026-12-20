@@ -80,7 +80,7 @@ CreateRecordForIpAddress(
             pRecord->pName = RtlAllocateHeap(RtlGetProcessHeap(),
                                              0,
                                              (wcslen(Name) + 1) * sizeof(WCHAR));
-            if (pRecord == NULL)
+            if (pRecord->pName == NULL)
             {
                 RtlFreeHeap(RtlGetProcessHeap(), 0, pRecord);
                 return NULL;
@@ -111,7 +111,7 @@ CreateRecordForIpAddress(
             pRecord->pName = RtlAllocateHeap(RtlGetProcessHeap(),
                                              0,
                                              (wcslen(Name) + 1) * sizeof(WCHAR));
-            if (pRecord == NULL)
+            if (pRecord->pName == NULL)
             {
                 RtlFreeHeap(RtlGetProcessHeap(), 0, pRecord);
                 return NULL;

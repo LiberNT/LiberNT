@@ -383,4 +383,25 @@ START_TEST(secure_printf)
     ok(r == -1, "wn-countgtfull ret=%d\n", r);
     ok(e == ERANGE, "wn-countgtfull errno=%d\n", e);
     ok(!memcmp(w, L"\0b1\0Z", 5 * sizeof(*w)), "wn-countgtfull destination differs\n");
+    fill8(d);
+    errno = 0;
+    r = psnprintf_s(d, 16, 9, "ab%d", 12);
+    e = errno;
+    ok(r == 4, "8n-countgtout ret=%d\n", r);
+    ok(e == 0, "8n-countgtout errno=%d\n", e);
+    ok(!memcmp(d, "ab12\0ZZZZ\0ZZZZZZ", 16), "8n-countgtout destination differs\n");
+    fill8(d);
+    errno = 0;
+    r = psnprintf_s(d, (size_t)-1, 9, "%02X%02X%02X%02X", 0, 0, 0, 255);
+    e = errno;
+    ok(r == 8, "8n-unbounded ret=%d\n", r);
+    ok(e == 0, "8n-unbounded errno=%d\n", e);
+    ok(!memcmp(d, "000000FF\0\0ZZZZZZ", 16), "8n-unbounded destination differs\n");
+    fillw(w);
+    errno = 0;
+    r = psnwprintf_s(w, 16, 9, L"ab%d", 12);
+    e = errno;
+    ok(r == 4, "wn-countgtout ret=%d\n", r);
+    ok(e == 0, "wn-countgtout errno=%d\n", e);
+    ok(!memcmp(w, L"ab12\0ZZZZ\0ZZZZZZ", 16 * sizeof(*w)), "wn-countgtout destination differs\n");
 }
