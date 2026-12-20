@@ -34,7 +34,9 @@ double _logb(double x)
         return (double)e;
     }
     if (e == 0x7ff)                 /* inf or NaN */
-        return x * x;               /* +inf for +-inf, NaN for NaN */
+        /* Windows 11 returns the input unchanged: measured _logb(-inf) = -inf
+           and _logb(nan) preserves the payload, with errno untouched. */
+        return x;
     return (double)(e - 0x3ff);
 }
 
@@ -54,9 +56,10 @@ float _logbf(float x)
     }
     if (e == 0xff)                  /* inf or NaN */
     {
+        /* Windows 11 returns the input unchanged; a NaN input sets EDOM. */
         if ((m & 0x007fffffU) != 0)
             errno = EDOM;
-        return x * x;               /* +inf for +-inf, NaN for NaN */
+        return x;
     }
     return (float)(e - 0x7f);
 }
