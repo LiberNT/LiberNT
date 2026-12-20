@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT NTFS tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Snapshot mutable set-EA input before validating and applying it
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
  */
 
 #include <cstdio>
