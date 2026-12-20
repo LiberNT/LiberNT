@@ -2,7 +2,8 @@
  * PROJECT:     LiberNT Network Shell
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Command interpreter of netsh.exe
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:   Copyright 2023 Eric Kohl <eric.kohl@reactos.org>
+ *              Copyright 2026 LiberNT
  */
 
 #include "precomp.h"
