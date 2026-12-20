@@ -25,6 +25,7 @@ list(APPEND SOURCE
     CreateHalftonePalette.c
     CreateIconIndirect.c
     CreatePen.c
+    CreatePolygonRgn.c
     CreateRectRgn.c
     DPtoLP.c
     EngAcquireSemaphore.c

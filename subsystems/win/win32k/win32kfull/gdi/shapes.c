@@ -702,10 +702,19 @@ W32kCaptureArray(
     return Copy;
 }
 
+/* Polygon region points are 28.4 fixed-point device coordinates: the bits past the 28th are lost */
+static
+LONG
+W32kFixRegionCoordinate(
+    _In_ LONG Coordinate)
+{
+    return (LONG)(((ULONG)Coordinate & 0x0FFFFFFF) ^ 0x08000000) - 0x08000000;
+}
+
 static
 HRGN
 W32kCreatePolyPolygonRegion(
-    _In_ const POINT *Points,
+    _Inout_updates_(PointCount) PPOINT Points,
     _In_ ULONG PointCount,
     _In_reads_(Polygons) const ULONG *Counts,
     _In_ ULONG Polygons,
@@ -714,7 +723,15 @@ W32kCreatePolyPolygonRegion(
     PW32K_REGION Region;
     W32K_RGN Rgn;
     HRGN Handle;
+    ULONG Index;
 
+    for (Index = 0; Index < PointCount; Index++)
+    {
+        Points[Index].x = W32kFixRegionCoordinate(Points[Index].x);
+        Points[Index].y = W32kFixRegionCoordinate(Points[Index].y);
+        ASSERT(Points[Index].x >= -0x8000000 && Points[Index].x <= 0x7FFFFFF);
+        ASSERT(Points[Index].y >= -0x8000000 && Points[Index].y <= 0x7FFFFFF);
+    }
     W32kRgnInitialize(&Rgn);
     if (!W32kRgnSetPolyPolygon(&Rgn, Counts, Polygons, Points, PointCount, Mode == WINDING ? WINDING : ALTERNATE))
     {
