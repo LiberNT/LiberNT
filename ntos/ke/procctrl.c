@@ -948,7 +948,7 @@ KeAddSystemServiceTable(
     if (Table == NULL)
         return FALSE;
 
-    /* Every session's window manager names the same table at the same session address */
+    /* A table registered again must be the one already in the slot */
     if ((Table->Limit != 0) || (Table->Base != NULL))
     {
         return (BOOLEAN)((Table->Base == Base) &&
