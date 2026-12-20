@@ -59,9 +59,13 @@ HalpQueryMadtRteHints(
 }
 
 #define HALP_GSI_DEVICE_ACTIVE_LOW 0x01
-#define HALP_GSI_DEVICE_LEVEL 0x02
+#define HALP_GSI_DEVICE_ACTIVE_HIGH 0x02
+#define HALP_GSI_DEVICE_LEVEL 0x04
+#define HALP_GSI_DEVICE_EDGE 0x08
+#define HALP_GSI_DEVICE_POLARITY (HALP_GSI_DEVICE_ACTIVE_LOW | HALP_GSI_DEVICE_ACTIVE_HIGH)
+#define HALP_GSI_DEVICE_TRIGGER (HALP_GSI_DEVICE_LEVEL | HALP_GSI_DEVICE_EDGE)
 
-static UCHAR HalpGsiDeviceFlags[HALP_GSI_HINT_SLOTS];
+static CHAR HalpGsiDeviceFlags[HALP_GSI_HINT_SLOTS];
 
 VOID
 NTAPI
@@ -70,7 +74,7 @@ HalpSetAcpiInterruptShape(
     _In_ UCHAR Polarity,
     _In_ UCHAR TriggerMode)
 {
-    UCHAR Flags = HALP_GSI_HINT_VALID;
+    CHAR Flags, Previous;
 
     ASSERT(Polarity == HAL_ACPI_POLARITY_HIGH || Polarity == HAL_ACPI_POLARITY_LOW || Polarity == HAL_ACPI_POLARITY_BOTH);
     ASSERT(TriggerMode == HAL_ACPI_TRIGGER_EDGE || TriggerMode == HAL_ACPI_TRIGGER_LEVEL);
@@ -81,15 +85,19 @@ HalpSetAcpiInterruptShape(
         return;
     }
 
-    /* TODO: an ActiveBoth interrupt has no IOAPIC polarity; its line keeps the trigger-mode convention */
-    if (Polarity == HAL_ACPI_POLARITY_BOTH)
-        return;
-
+    Flags = TriggerMode == HAL_ACPI_TRIGGER_LEVEL ? HALP_GSI_DEVICE_LEVEL : HALP_GSI_DEVICE_EDGE;
     if (Polarity == HAL_ACPI_POLARITY_LOW)
         Flags |= HALP_GSI_DEVICE_ACTIVE_LOW;
-    if (TriggerMode == HAL_ACPI_TRIGGER_LEVEL)
-        Flags |= HALP_GSI_DEVICE_LEVEL;
-    WriteUCharRelease(&HalpGsiDeviceFlags[Gsi], Flags);
+    else if (Polarity == HAL_ACPI_POLARITY_HIGH)
+        Flags |= HALP_GSI_DEVICE_ACTIVE_HIGH;
+    else
+        Flags |= HALP_GSI_DEVICE_POLARITY;
+
+    /* Requirements include unselected alternatives, so a conflict rules out a device hint for this boot. */
+    Previous = InterlockedOr8(&HalpGsiDeviceFlags[Gsi], Flags);
+    ASSERT(!Previous || (Previous & HALP_GSI_DEVICE_POLARITY));
+    ASSERT(!Previous || (Previous & HALP_GSI_DEVICE_TRIGGER));
+    DBG_UNREFERENCED_LOCAL_VARIABLE(Previous);
 }
 
 BOOLEAN
@@ -99,14 +107,20 @@ HalpQueryAcpiDeviceRteHints(
     _Out_ PBOOLEAN ActiveLow,
     _Out_ PBOOLEAN LevelTriggered)
 {
-    UCHAR Flags;
+    CHAR Flags;
 
     if (Gsi >= HALP_GSI_HINT_SLOTS)
         return FALSE;
 
-    Flags = ReadUCharAcquire(&HalpGsiDeviceFlags[Gsi]);
-    if (!(Flags & HALP_GSI_HINT_VALID))
+    Flags = ReadAcquire8(&HalpGsiDeviceFlags[Gsi]);
+    if (!Flags || (Flags & HALP_GSI_DEVICE_POLARITY) == HALP_GSI_DEVICE_POLARITY ||
+        (Flags & HALP_GSI_DEVICE_TRIGGER) == HALP_GSI_DEVICE_TRIGGER)
+    {
         return FALSE;
+    }
+
+    ASSERT(Flags & HALP_GSI_DEVICE_POLARITY);
+    ASSERT(Flags & HALP_GSI_DEVICE_TRIGGER);
 
     *ActiveLow = (Flags & HALP_GSI_DEVICE_ACTIVE_LOW) != 0;
     *LevelTriggered = (Flags & HALP_GSI_DEVICE_LEVEL) != 0;
