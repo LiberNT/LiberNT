@@ -225,3 +225,15 @@ HalpRecordPciMaxGsi(
 {
     UNREFERENCED_PARAMETER(Entry);
 }
+
+VOID
+NTAPI
+HalpSetAcpiInterruptShape(
+    _In_ ULONG Gsi,
+    _In_ UCHAR Polarity,
+    _In_ UCHAR TriggerMode)
+{
+    UNREFERENCED_PARAMETER(Gsi);
+    UNREFERENCED_PARAMETER(Polarity);
+    UNREFERENCED_PARAMETER(TriggerMode);
+}
