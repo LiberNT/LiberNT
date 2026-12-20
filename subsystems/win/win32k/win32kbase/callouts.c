@@ -153,13 +153,15 @@ W32kCreateThreadState(
 {
     PW32K_PROCESS W32Process;
     PW32K_THREAD W32Thread;
-    PVOID Previous;
 
     PAGED_CODE();
 
     W32Process = PsGetProcessWin32Process(PsGetThreadProcess(Thread));
     if (W32Process == NULL)
         return STATUS_INVALID_PARAMETER;
+
+    if (PsGetThreadWin32Thread(Thread) != NULL)
+        return STATUS_UNSUCCESSFUL;
 
     W32Thread = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*W32Thread), W32K_TAG_THREAD);
     if (W32Thread == NULL)
@@ -168,12 +170,7 @@ W32kCreateThreadState(
     W32Thread->Thread = Thread;
     W32Thread->Process = W32Process;
 
-    Previous = PsSetThreadWin32Thread(Thread, W32Thread, NULL);
-    if (Previous != NULL)
-    {
-        ExFreePoolWithTag(W32Thread, W32K_TAG_THREAD);
-        return STATUS_UNSUCCESSFUL;
-    }
+    PsSetThreadWin32Thread(Thread, W32Thread, NULL);
 
     W32kEnterUserExclusive();
     InsertTailList(&W32Process->Threads, &W32Thread->ProcessLink);

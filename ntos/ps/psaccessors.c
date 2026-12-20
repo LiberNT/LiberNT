@@ -389,8 +389,13 @@ PsSetThreadWin32Thread(
     _In_opt_ PVOID Win32Thread,
     _In_opt_ PVOID OldWin32Thread)
 {
+    ASSERT(Thread != NULL);
+
+    if (Win32Thread != NULL)
+        return InterlockedExchangePointer(&Thread->Tcb.Win32Thread, Win32Thread);
+
     return InterlockedCompareExchangePointer(&Thread->Tcb.Win32Thread,
-                                             Win32Thread,
+                                             NULL,
                                              OldWin32Thread);
 }
 

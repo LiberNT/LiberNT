@@ -196,6 +196,7 @@ KMT_TESTFUNC Test_PsUnEstablishWin32Callouts;
 KMT_TESTFUNC Test_PsWddmFault;
 KMT_TESTFUNC Test_PsWddmWindow;
 KMT_TESTFUNC Test_PsWin32Callouts;
+KMT_TESTFUNC Test_PsWin32Thread;
 KMT_TESTFUNC Test_RtlStringSupportKM;
 #ifdef KMT_SMP_TESTS
 KMT_TESTFUNC Test_KeArm64Apc;
@@ -1292,6 +1293,7 @@ const KMT_TEST TestList[] =
     { "PsWddmWindow",                       Test_PsWddmWindow },
     { "PsWin32Callouts",                    Test_PsWin32Callouts },
     { "PsQuota",                            Test_PsQuota },
+    { "PsWin32Thread",                      Test_PsWin32Thread },
     { "SeAccessCheckKM",                    Test_SeAccessCheckKM },
     { "RtlAvlTreeKM",                       Test_RtlAvlTree },
     { "RtlAtomEx",                          Test_RtlAtomEx },
