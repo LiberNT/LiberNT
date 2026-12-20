@@ -1720,6 +1720,7 @@ LdrpFinalizeAndDeallocateDataTableEntry(IN PLDR_DATA_TABLE_ENTRY Entry)
     /* Release the full dll name string */
     if (Entry->FullDllName.Buffer) LdrpFreeUnicodeString(&Entry->FullDllName);
 
+    LdrpFreePendingImports(Entry);
     LdrpDestroyNode(Entry);
 
     /* Finally free the entry's memory */
