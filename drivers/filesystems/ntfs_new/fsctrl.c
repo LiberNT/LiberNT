@@ -204,7 +204,7 @@ NtfsUpdateReparsePoint(
                 UserMode) &&
             !NtfsIsDeveloperModeEnabled())
         {
-            return STATUS_ACCESS_DENIED;
+            return STATUS_PRIVILEGE_NOT_HELD;
         }
     }
 
