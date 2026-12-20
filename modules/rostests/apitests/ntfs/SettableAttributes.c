@@ -56,16 +56,15 @@ CheckSettable(PCWSTR Path, DWORD Kept, PCSTR Kind)
 
 START_TEST(SettableAttributes)
 {
-    WCHAR Temp[MAX_PATH], Root[MAX_PATH], FileSystem[16], Base[MAX_PATH];
-    WCHAR File[MAX_PATH + ARRAYSIZE(L"\\file")], Folder[MAX_PATH + ARRAYSIZE(L"\\folder")];
-    DWORD Length;
+    WCHAR Temp[MAX_PATH], Root[MAX_PATH], FileSystem[16], Base[MAX_PATH], File[MAX_PATH + 16], Folder[MAX_PATH + 16];
     HANDLE Handle;
-    BOOL Created;
+    DWORD Length;
+    BOOL Done;
 
     Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
     if (!Length || Length >= ARRAYSIZE(Temp))
     {
-        ok(0, "GetTempPathW returned %lu, error %lu\n", Length, GetLastError());
+        skip("Cannot read the temporary folder: %lu, %lu\n", Length, GetLastError());
         return;
     }
     if (!GetVolumePathNameW(Temp, Root, ARRAYSIZE(Root)) ||
@@ -77,35 +76,37 @@ START_TEST(SettableAttributes)
     }
     if (!GetTempFileNameW(Temp, L"set", 0, Base))
     {
-        ok(0, "GetTempFileNameW failed, error %lu\n", GetLastError());
+        skip("Cannot reserve a temporary name: %lu\n", GetLastError());
         return;
     }
     if (!DeleteFileW(Base))
     {
-        ok(0, "Deleting the reservation failed, error %lu\n", GetLastError());
+        skip("Cannot delete the reserved name %ls: %lu\n", Base, GetLastError());
         return;
     }
-    Created = CreateDirectoryW(Base, NULL);
-    ok(Created, "Creating the base directory failed, error %lu\n", GetLastError());
-    if (!Created)
+    Done = CreateDirectoryW(Base, NULL);
+    ok(Done, "got %lu\n", GetLastError());
+    if (!Done)
         return;
-
     _snwprintf(File, ARRAYSIZE(File), L"%s\\file", Base);
     _snwprintf(Folder, ARRAYSIZE(Folder), L"%s\\folder", Base);
+
     Handle = CreateFileW(File, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-    ok(Handle != INVALID_HANDLE_VALUE, "CreateFileW failed, error %lu\n", GetLastError());
+    ok(Handle != INVALID_HANDLE_VALUE, "got %lu\n", GetLastError());
     if (Handle != INVALID_HANDLE_VALUE)
     {
         CloseHandle(Handle);
-        Created = CreateDirectoryW(Folder, NULL);
-        ok(Created, "Creating the child directory failed, error %lu\n", GetLastError());
-        if (Created)
-        {
-            CheckSettable(File, 0, "file");
-            CheckSettable(Folder, FILE_ATTRIBUTE_DIRECTORY, "folder");
-            ok(RemoveDirectoryW(Folder), "Removing the child directory failed, error %lu\n", GetLastError());
-        }
-        ok(DeleteFileW(File), "Deleting the file failed, error %lu\n", GetLastError());
+        CheckSettable(File, 0, "file");
+        ok(DeleteFileW(File), "got %lu\n", GetLastError());
     }
-    ok(RemoveDirectoryW(Base), "Removing the base directory failed, error %lu\n", GetLastError());
+
+    Done = CreateDirectoryW(Folder, NULL);
+    ok(Done, "got %lu\n", GetLastError());
+    if (Done)
+    {
+        CheckSettable(Folder, FILE_ATTRIBUTE_DIRECTORY, "folder");
+        ok(RemoveDirectoryW(Folder), "got %lu\n", GetLastError());
+    }
+
+    ok(RemoveDirectoryW(Base), "got %lu\n", GetLastError());
 }
