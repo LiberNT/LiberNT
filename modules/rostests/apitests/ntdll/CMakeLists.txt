@@ -341,6 +341,7 @@ list(APPEND SOURCE
     SystemInfo.c
     SystemProcessProtection.c
     SystemProcessExtension.c
+    SystemProcessNames.c
     SystemTimeAtBoot.c
     Timer.c
     UserHiveLinks.c
