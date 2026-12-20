@@ -1029,3 +1029,82 @@ NtGdiExtGetObjectW(
         return 0;
     return W32kGetObject((HANDLE)((ULONG_PTR)Handle & ~(ULONG_PTR)W32K_GDI_HANDLE_STOCK), Count, Buffer);
 }
+
+HANDLE
+APIENTRY
+NtGdiCreateClientObj(
+    _In_ ULONG Type)
+{
+    PW32K_GDI_OBJECT Object;
+    HANDLE Handle;
+
+    if ((Type & 0xFFFF) != 0)
+        return NULL;
+    switch ((Type >> 16) & 0x7F)
+    {
+        case W32kGdiTypeMetafile:
+        case W32kGdiTypeEnhMetafile:
+        case W32kGdiTypeMetaDc:
+            break;
+        default:
+            return NULL;
+    }
+    Object = W32kCreateGdiObject((W32K_GDI_TYPE)((Type >> 16) & 0x7F), sizeof(*Object), 0, &Handle);
+    if (Object == NULL)
+        return NULL;
+    W32kDereferenceGdiObject(Object);
+    return Handle;
+}
+
+BOOL
+APIENTRY
+NtGdiDeleteClientObj(
+    _In_ HANDLE Handle)
+{
+    switch (W32K_GDI_HANDLE_TYPE(Handle))
+    {
+        case W32kGdiTypeMetafile:
+        case W32kGdiTypeEnhMetafile:
+        case W32kGdiTypeMetaDc:
+            return W32kDeleteGdiHandle(Handle, (W32K_GDI_TYPE)W32K_GDI_HANDLE_TYPE(Handle));
+        default:
+            return FALSE;
+    }
+}
+
+BOOL
+APIENTRY
+NtGdiUnrealizeObject(
+    _In_ HANDLE Handle)
+{
+    PW32K_GDI_OBJECT Object;
+    ULONG Type;
+
+    Handle = (HANDLE)((ULONG_PTR)Handle & ~(ULONG_PTR)W32K_GDI_HANDLE_STOCK);
+    Type = W32K_GDI_HANDLE_TYPE(Handle);
+    switch (Type)
+    {
+        case W32kGdiTypeDc:
+        case W32kGdiTypeRegion:
+        case W32kGdiTypePalette:
+        case W32kGdiTypeBitmap:
+        case W32kGdiTypeFont:
+        case W32kGdiTypeBrush:
+        case W32kGdiTypeEnhMetaDc:
+        case W32kGdiTypeMetafile:
+        case W32kGdiTypePen:
+        case W32kGdiTypeMemoryDc:
+        case W32kGdiTypeEnhMetafile:
+        case W32kGdiTypeExtPen:
+        case W32kGdiTypeMetaDc:
+            break;
+        default:
+            return FALSE;
+    }
+    Object = W32kReferenceGdiHandle(Handle, (W32K_GDI_TYPE)Type);
+    if (Object == NULL)
+        return FALSE;
+    /* TODO: map a palette again on its next realization once palette-managed devices exist */
+    W32kDereferenceGdiObject(Object);
+    return TRUE;
+}

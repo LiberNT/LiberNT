@@ -641,3 +641,22 @@ NtUserRealizePalette(
     /* TODO: realize into the system palette and send WM_PALETTECHANGED on a palette-managed (8 bpp) device */
     return 0;
 }
+
+BOOL
+APIENTRY
+NtGdiUpdateColors(
+    _In_ HDC Handle)
+{
+    PW32K_DC Dc;
+    INT Size;
+
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    Size = W32kDcGetDeviceCaps(Dc, SIZEPALETTE);
+    W32kUnlockDc(Dc);
+    if (Size == 0)
+        return FALSE;
+    /* TODO: remap the pixels of the DC's window to the realized palette on a palette-managed (8 bpp) device */
+    return TRUE;
+}

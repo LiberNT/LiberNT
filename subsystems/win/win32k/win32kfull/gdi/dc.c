@@ -263,6 +263,43 @@ W32kDcWriteAttr(
     _SEH2_END;
 }
 
+/* The documented identity values: no gamma correction, the full reference range and no adjustment */
+static
+VOID
+W32kDefaultColorAdjustment(
+    _Out_ PCOLORADJUSTMENT Adjustment)
+{
+    RtlZeroMemory(Adjustment, sizeof(*Adjustment));
+    Adjustment->caSize = sizeof(*Adjustment);
+    Adjustment->caIlluminantIndex = ILLUMINANT_DEVICE_DEFAULT;
+    Adjustment->caRedGamma = 10000;
+    Adjustment->caGreenGamma = 10000;
+    Adjustment->caBlueGamma = 10000;
+    Adjustment->caReferenceBlack = REFERENCE_BLACK_MIN;
+    Adjustment->caReferenceWhite = REFERENCE_WHITE_MAX;
+}
+
+static
+BOOLEAN
+W32kValidColorAdjustment(
+    _In_ const COLORADJUSTMENT *Adjustment)
+{
+    if (Adjustment->caSize != sizeof(*Adjustment) || (Adjustment->caFlags & ~(CA_NEGATIVE | CA_LOG_FILTER)) ||
+        Adjustment->caIlluminantIndex > ILLUMINANT_MAX_INDEX)
+        return FALSE;
+    if (Adjustment->caRedGamma < RGB_GAMMA_MIN || Adjustment->caRedGamma > RGB_GAMMA_MAX ||
+        Adjustment->caGreenGamma < RGB_GAMMA_MIN || Adjustment->caGreenGamma > RGB_GAMMA_MAX ||
+        Adjustment->caBlueGamma < RGB_GAMMA_MIN || Adjustment->caBlueGamma > RGB_GAMMA_MAX)
+        return FALSE;
+    if (Adjustment->caReferenceBlack > REFERENCE_BLACK_MAX ||
+        Adjustment->caReferenceWhite < REFERENCE_WHITE_MIN || Adjustment->caReferenceWhite > REFERENCE_WHITE_MAX)
+        return FALSE;
+    return Adjustment->caContrast >= COLOR_ADJ_MIN && Adjustment->caContrast <= COLOR_ADJ_MAX &&
+           Adjustment->caBrightness >= COLOR_ADJ_MIN && Adjustment->caBrightness <= COLOR_ADJ_MAX &&
+           Adjustment->caColorfulness >= COLOR_ADJ_MIN && Adjustment->caColorfulness <= COLOR_ADJ_MAX &&
+           Adjustment->caRedGreenTint >= COLOR_ADJ_MIN && Adjustment->caRedGreenTint <= COLOR_ADJ_MAX;
+}
+
 static
 VOID
 NTAPI
@@ -342,9 +379,11 @@ W32kDcResetVisible(
     Dc->RaoDirty = TRUE;
 }
 
+static
 PW32K_DC
-W32kCreateDc(
+W32kCreateDcOfType(
     _In_ W32K_DC_KIND Kind,
+    _In_ W32K_GDI_TYPE Type,
     _In_opt_ PW32K_PDEV Pdev,
     _In_ BOOLEAN Public,
     _Out_ HDC *Handle)
@@ -369,8 +408,10 @@ W32kCreateDc(
             return NULL;
     }
 
-    Dc = W32kCreateGdiObject(Kind == W32kDcMemory ? W32kGdiTypeMemoryDc : W32kGdiTypeDc, sizeof(*Dc),
-                             Public ? W32K_GDI_CREATE_PUBLIC : 0, &Object);
+    ASSERT(Type == W32kGdiTypeDc || Type == W32kGdiTypeMemoryDc || Type == W32kGdiTypeEnhMetaDc);
+    ASSERT((Type == W32kGdiTypeMemoryDc) == (Kind == W32kDcMemory));
+    ASSERT(Type != W32kGdiTypeEnhMetaDc || Kind == W32kDcInfo);
+    Dc = W32kCreateGdiObject(Type, sizeof(*Dc), Public ? W32K_GDI_CREATE_PUBLIC : 0, &Object);
     if (Dc == NULL)
     {
         if (UserAttr != NULL)
@@ -405,6 +446,7 @@ W32kCreateDc(
     }
     W32kDcResetVisible(Dc);
 
+    W32kDefaultColorAdjustment(&Dc->ColorAdjustment);
     W32kDefaultDcAttr(&Attr, (HDC)Object);
     Attr.VisRect = Dc->Vis.Extents;
     if (UserAttr != NULL)
@@ -426,13 +468,23 @@ W32kCreateDc(
 }
 
 PW32K_DC
+W32kCreateDc(
+    _In_ W32K_DC_KIND Kind,
+    _In_opt_ PW32K_PDEV Pdev,
+    _In_ BOOLEAN Public,
+    _Out_ HDC *Handle)
+{
+    return W32kCreateDcOfType(Kind, Kind == W32kDcMemory ? W32kGdiTypeMemoryDc : W32kGdiTypeDc, Pdev, Public, Handle);
+}
+
+PW32K_DC
 W32kReferenceDc(
     _In_opt_ HDC Handle)
 {
     PW32K_GDI_OBJECT Object;
     ULONG Type = W32K_GDI_HANDLE_TYPE(Handle);
 
-    if (Type != W32kGdiTypeDc && Type != W32kGdiTypeMemoryDc)
+    if (Type != W32kGdiTypeDc && Type != W32kGdiTypeMemoryDc && Type != W32kGdiTypeEnhMetaDc)
         return NULL;
     Object = W32kReferenceGdiHandle(Handle, (W32K_GDI_TYPE)Type);
     return Object != NULL ? CONTAINING_RECORD(Object, W32K_DC, Header) : NULL;
@@ -983,6 +1035,43 @@ NtGdiOpenDCW(
     else
         Kind = W32kDcInfo;
     Dc = W32kCreateDc(Kind, Pdev, FALSE, &Result);
+    if (Dc == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    W32kDereferenceGdiObject(Dc);
+    return Result;
+}
+
+HDC
+APIENTRY
+NtGdiCreateMetafileDC(
+    _In_opt_ HDC Reference)
+{
+    PW32K_PDEV Pdev;
+    PW32K_DC Dc;
+    HDC Result;
+
+    if (Reference != NULL)
+    {
+        Dc = W32kLockDc(Reference);
+        if (Dc == NULL)
+            return NULL;
+        /* FIXME: the device capabilities come from the device of the reference DC, not from its selected bitmap */
+        Pdev = Dc->Pdev;
+        W32kUnlockDc(Dc);
+    }
+    else
+    {
+        Pdev = W32kGetDisplayPdev(NULL);
+    }
+    if (Pdev == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    Dc = W32kCreateDcOfType(W32kDcInfo, W32kGdiTypeEnhMetaDc, Pdev, FALSE, &Result);
     if (Dc == NULL)
     {
         W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -1591,6 +1680,200 @@ NtGdiComputeXformCoefficients(
     return TRUE;
 }
 
+static
+BOOL
+W32kScaleExtent(
+    _In_ HDC Handle,
+    _In_ BOOLEAN Viewport,
+    _In_ INT XNum,
+    _In_ INT XDenom,
+    _In_ INT YNum,
+    _In_ INT YDenom,
+    _Out_opt_ LPSIZE UserSize)
+{
+    W32K_DC_ATTR Attr;
+    PSIZE Extent;
+    SIZE Previous;
+    BOOL Result = TRUE;
+    PW32K_DC Dc;
+
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    W32kDcReadAttr(Dc, &Attr);
+    Extent = Viewport ? &Attr.ViewportExtent : &Attr.WindowExtent;
+    Previous = *Extent;
+    if (Attr.MapMode == MM_ISOTROPIC || Attr.MapMode == MM_ANISOTROPIC)
+    {
+        if (XNum == 0 || XDenom == 0 || YNum == 0 || YDenom == 0)
+        {
+            Result = FALSE;
+        }
+        else
+        {
+            Extent->cx = (LONG)(((LONGLONG)Extent->cx * XNum) / XDenom);
+            Extent->cy = (LONG)(((LONGLONG)Extent->cy * YNum) / YDenom);
+            if (Extent->cx == 0)
+                Extent->cx = 1;
+            if (Extent->cy == 0)
+                Extent->cy = 1;
+            if (Attr.MapMode == MM_ISOTROPIC)
+                W32kFixIsotropic(Dc, &Attr);
+            W32kDcWriteAttr(Dc, &Attr);
+        }
+    }
+    W32kUnlockDc(Dc);
+
+    if (UserSize != NULL)
+    {
+        _SEH2_TRY
+        {
+            ProbeForWrite(UserSize, sizeof(*UserSize), sizeof(ULONG));
+            *UserSize = Previous;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Result = FALSE;
+        }
+        _SEH2_END;
+    }
+    return Result;
+}
+
+BOOL
+APIENTRY
+NtGdiScaleViewportExtEx(
+    _In_ HDC Handle,
+    _In_ INT XNum,
+    _In_ INT XDenom,
+    _In_ INT YNum,
+    _In_ INT YDenom,
+    _Out_opt_ LPSIZE Size)
+{
+    return W32kScaleExtent(Handle, TRUE, XNum, XDenom, YNum, YDenom, Size);
+}
+
+BOOL
+APIENTRY
+NtGdiScaleWindowExtEx(
+    _In_ HDC Handle,
+    _In_ INT XNum,
+    _In_ INT XDenom,
+    _In_ INT YNum,
+    _In_ INT YDenom,
+    _Out_opt_ LPSIZE Size)
+{
+    return W32kScaleExtent(Handle, FALSE, XNum, XDenom, YNum, YDenom, Size);
+}
+
+BOOL
+APIENTRY
+NtGdiSetVirtualResolution(
+    _In_ HDC Handle,
+    _In_ INT HorzResolution,
+    _In_ INT VertResolution,
+    _In_ INT HorzSize,
+    _In_ INT VertSize)
+{
+    W32K_DC_ATTR Attr;
+    PW32K_DC Dc;
+
+    if ((HorzResolution == 0 || VertResolution == 0 || HorzSize == 0 || VertSize == 0) &&
+        (HorzResolution != 0 || VertResolution != 0 || HorzSize != 0 || VertSize != 0))
+        return FALSE;
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    W32kDcReadAttr(Dc, &Attr);
+    Attr.VirtualResolution.cx = HorzResolution;
+    Attr.VirtualResolution.cy = VertResolution;
+    Attr.VirtualSize.cx = HorzSize;
+    Attr.VirtualSize.cy = VertSize;
+    W32kDcWriteAttr(Dc, &Attr);
+    W32kUnlockDc(Dc);
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtGdiCancelDC(
+    _In_ HDC Handle)
+{
+    PW32K_DC Dc = W32kReferenceDc(Handle);
+
+    if (Dc == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    /* TODO: abort the drawing or print job another thread runs on the DC */
+    W32kDereferenceGdiObject(Dc);
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtGdiGetColorAdjustment(
+    _In_ HDC Handle,
+    _Out_ PCOLORADJUSTMENT UserAdjustment)
+{
+    COLORADJUSTMENT Adjustment;
+    BOOL Result = TRUE;
+    PW32K_DC Dc;
+
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    Adjustment = Dc->ColorAdjustment;
+    W32kUnlockDc(Dc);
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserAdjustment, sizeof(*UserAdjustment), sizeof(USHORT));
+        *UserAdjustment = Adjustment;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Result = FALSE;
+    }
+    _SEH2_END;
+    return Result;
+}
+
+BOOL
+APIENTRY
+NtGdiSetColorAdjustment(
+    _In_ HDC Handle,
+    _In_ PCOLORADJUSTMENT UserAdjustment)
+{
+    COLORADJUSTMENT Adjustment;
+    BOOL Captured = TRUE;
+    PW32K_DC Dc;
+
+    _SEH2_TRY
+    {
+        ProbeForRead(UserAdjustment, sizeof(*UserAdjustment), sizeof(USHORT));
+        Adjustment = *UserAdjustment;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Captured = FALSE;
+    }
+    _SEH2_END;
+    if (!Captured || !W32kValidColorAdjustment(&Adjustment))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    /* TODO: apply the adjustment to HALFTONE stretches */
+    Dc->ColorAdjustment = Adjustment;
+    W32kUnlockDc(Dc);
+    return TRUE;
+}
+
 INT
 APIENTRY
 NtGdiSaveDC(
@@ -1705,6 +1988,7 @@ W32kResetDc(
     ExAcquirePushLockExclusiveEx(&Dc->Lock, 0);
     W32kDcReadAttr(Dc, &Attr);
     W32kDefaultDcAttr(&Reset, Dc->Header.Handle);
+    W32kDefaultColorAdjustment(&Dc->ColorAdjustment);
     Reset.VisRect = Attr.VisRect;
     Reset.Disabled = Attr.Disabled;
     OldBrush = Dc->Brush;
@@ -2379,5 +2663,6 @@ W32kInitializeDcs(VOID)
     W32kDcAttrLock = 0;
     W32kRegisterGdiCleanup(W32kGdiTypeDc, W32kCleanupDc);
     W32kRegisterGdiCleanup(W32kGdiTypeMemoryDc, W32kCleanupDc);
+    W32kRegisterGdiCleanup(W32kGdiTypeEnhMetaDc, W32kCleanupDc);
     return STATUS_SUCCESS;
 }

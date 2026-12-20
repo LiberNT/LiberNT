@@ -153,6 +153,7 @@ typedef struct _W32K_DC
     BOOLEAN PathOpen;
     BOOLEAN BoundsEnabled;
     RECT Bounds;
+    COLORADJUSTMENT ColorAdjustment;
 } W32K_DC, *PW32K_DC;
 
 #define W32K_RANDOM_RGN_CLIP 1
