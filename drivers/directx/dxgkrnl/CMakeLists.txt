@@ -49,6 +49,8 @@ list(APPEND SOURCE
     outputdupl.c
     swapchain.c
     compsurf.c
+    w32khandover.c
+    w32kimports.c
     sync.c
     keyedmutex.c
     overlay.c

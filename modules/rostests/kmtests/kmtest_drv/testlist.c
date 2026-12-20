@@ -24,6 +24,7 @@ KMT_TESTFUNC Test_UsbAudioMidi;
 KMT_TESTFUNC Test_UsbAudioPace;
 KMT_TESTFUNC Test_UsbAudioTopology;
 KMT_TESTFUNC Test_WdSessionManager;
+KMT_TESTFUNC Test_DxgkWin32kImports;
 KMT_TESTFUNC Test_DxgkPresentMoves;
 KMT_TESTFUNC Test_DxgkPresentUserSource;
 KMT_TESTFUNC Test_MonitorBrightnessKey;
@@ -706,6 +707,7 @@ const KMT_TEST TestList[] =
     { "DxgkPresentMoves",                  Test_DxgkPresentMoves },
     { "DxgkPresentUserSource",             Test_DxgkPresentUserSource },
     { "DxgkGpuVaAddress",                   Test_DxgkGpuVaAddress },
+    { "DxgkWin32kImports",                  Test_DxgkWin32kImports },
     { "DxgkGpuVaPageTable",                 Test_DxgkGpuVaPageTable },
     { "DxgkGpuVaPte",                       Test_DxgkGpuVaPte },
     { "DxgkFenceOrdering",                  Test_DxgkFenceOrdering },

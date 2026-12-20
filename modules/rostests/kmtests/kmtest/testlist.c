@@ -44,6 +44,7 @@ KMT_TESTFUNC Test_DxgkAsyncStart;
 KMT_TESTFUNC Test_DxgkBootDisplayOwner;
 KMT_TESTFUNC Test_DxgkEnumHeldRelations;
 KMT_TESTFUNC Test_DxgkPowerStart;
+KMT_TESTFUNC Test_DxgkWin32kHandOver;
 KMT_TESTFUNC Test_DisplayClassInstall;
 KMT_TESTFUNC Test_IoAsyncStart;
 KMT_TESTFUNC Test_IoAsyncEnum;
@@ -191,6 +192,7 @@ const KMT_TEST TestList[] =
     { "DxgkPowerStart",               Test_DxgkPowerStart },
     { "DisplayClassInstall",          Test_DisplayClassInstall },
     { "IoAsyncStart",                 Test_IoAsyncStart },
+    { "DxgkWin32kHandOver",           Test_DxgkWin32kHandOver },
     { "IoAsyncEnum",                  Test_IoAsyncEnum },
     { "IoFilterMessages",             Test_IoFilterMessages },
     { "IoFilterRequirements",         Test_IoFilterRequirements },

@@ -39,3 +39,17 @@ add_library(dxgkasyncstart_filter MODULE DxgkAsyncStart_filter.c)
 set_module_type(dxgkasyncstart_filter kernelmodedriver)
 add_importlibs(dxgkasyncstart_filter ntoskrnl hal)
 add_rostests_file(TARGET dxgkasyncstart_filter)
+
+#
+# DxgkWin32kHandOver
+#
+spec2def(dxgkwin32khandover_drv.sys dxgkwin32khandover_drv.spec)
+add_library(dxgkwin32khandover_drv MODULE
+    ../kmtest_drv/kmtest_standalone.c
+    DxgkWin32kHandOver_drv.c
+    ${CMAKE_CURRENT_BINARY_DIR}/dxgkwin32khandover_drv.def)
+set_module_type(dxgkwin32khandover_drv kernelmodedriver)
+target_link_libraries(dxgkwin32khandover_drv kmtest_printf ${PSEH_LIB})
+add_importlibs(dxgkwin32khandover_drv ntoskrnl hal)
+target_compile_definitions(dxgkwin32khandover_drv PRIVATE KMT_STANDALONE_DRIVER)
+add_rostests_file(TARGET dxgkwin32khandover_drv)

@@ -97,3 +97,65 @@ DxgkCompositionSurfaceCreate(
     }
     return STATUS_SUCCESS;
 }
+
+NTSTATUS
+DxgkReferenceCompositionObject(
+    _In_ HANDLE Handle,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ ULONG ObjectType,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _Out_ PVOID *Object)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Object != NULL);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(AccessMode == KernelMode || AccessMode == UserMode);
+
+    *Object = NULL;
+    if (DxgkCompositionObjectType == NULL)
+        return STATUS_NOT_SUPPORTED;
+    /* FIXME: the composition object kind in ObjectType is not checked; composition surfaces are the only kind */
+    UNREFERENCED_PARAMETER(ObjectType);
+    Status = ObReferenceObjectByHandle(Handle, DesiredAccess, DxgkCompositionObjectType, AccessMode, Object, NULL);
+    ASSERT(NT_SUCCESS(Status) == (*Object != NULL));
+    return Status;
+}
+
+VOID
+DxgkReleaseCompositionObjectReference(
+    _In_ PVOID Object)
+{
+    ASSERT(Object != NULL);
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+
+    ObDereferenceObject(Object);
+}
+
+NTSTATUS
+DxgkOpenDwmHandleForCompositionObjectReference(
+    _In_ PVOID Object,
+    _Out_ PHANDLE Handle)
+{
+    PAGED_CODE();
+    ASSERT(Object != NULL);
+    ASSERT(Handle != NULL);
+
+    *Handle = NULL;
+    /* TODO: open a handle to the composition object for the desktop window manager */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+DxgkSetCompositionSurfaceInkCookie(
+    _In_ PVOID Object,
+    _In_ UINT InkCookie)
+{
+    PAGED_CODE();
+    ASSERT(Object != NULL);
+
+    UNREFERENCED_PARAMETER(InkCookie);
+    /* TODO: keep the ink cookie of a composition surface */
+    return STATUS_NOT_SUPPORTED;
+}

@@ -16418,6 +16418,12 @@ DxgkDispatchDeviceControl(
         return Status;
     }
 
+    if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_DXGK_WIN32K_HANDOVER &&
+        !DxgkpIsAdapterFdo(DeviceObject))
+    {
+        return DxgkpDispatchWin32kHandOver(Irp, Stack);
+    }
+
     if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_ACPI_EVAL_METHOD &&
         DeviceObject->DeviceExtension != NULL &&
         *(PULONG)DeviceObject->DeviceExtension == DXGK_CHILD_PDO_SIGNATURE)

@@ -4193,6 +4193,13 @@ DxgkDestroyRedirectionSurface(
 VOID
 DxgkRedirectionInitialize(VOID);
 
+#define IOCTL_DXGK_WIN32K_HANDOVER CTL_CODE(FILE_DEVICE_VIDEO, 0x815, METHOD_NEITHER, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
+
+NTSTATUS
+DxgkpDispatchWin32kHandOver(
+    _In_ PIRP Irp,
+    _In_ PIO_STACK_LOCATION Stack);
+
 NTSTATUS
 DxgkRegisterWin32kCddInterface(
     _In_ const DXGKRNL_WIN32K_CDD_INTERFACE *Interface);

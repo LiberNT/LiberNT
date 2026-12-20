@@ -90,6 +90,7 @@ list(APPEND KMTEST_DRV_SOURCE
     directx/DxgkPostDisplayHandoff.c
     directx/DxgkStopScreen.c
     directx/WdSessionManager.c
+    directx/DxgkWin32kImports.c
     directx/DxgkPresentMoves.c
     directx/DxgkPresentUserSource.c
     directx/MonitorBrightnessKey.c
@@ -800,6 +801,7 @@ list(APPEND KMTEST_SOURCE
     directx/DxgkPowerStart_user.c
     directx/DisplayClassInstall_user.c
     ntos_io/IoAsyncStart_user.c
+    directx/DxgkWin32kHandOver_user.c
     ntos_io/IoAsyncEnum_user.c
     ntos_ke/KeWaitTerminate_user.c
     ntos_io/IoFilterRequirements_user.c
@@ -937,6 +939,7 @@ add_dependencies(kmtest_drivers
     iofilterrequirements_drv
     iocreatefile_drv
     iodeviceobject_drv
+    dxgkwin32khandover_drv
     iohelper_drv
     ioi8042startinformation_drv
     ioreadwrite_drv
