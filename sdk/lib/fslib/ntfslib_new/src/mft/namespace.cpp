@@ -921,10 +921,18 @@ MasterFileTable::CollectDistinctExtentReferences(
     PULONGLONG References = NULL;
     NTSTATUS Status;
 
+    ASSERT(File != NULL);
+    ASSERT(ExtentReferences != NULL);
+    ASSERT(ExtentCount != NULL);
+
     *ExtentReferences = NULL;
     *ExtentCount = 0;
     if (!File->GetAttribute(TypeAttributeList, NULL))
+    {
+        ASSERT(*ExtentReferences == NULL);
+        ASSERT(*ExtentCount == 0);
         return STATUS_SUCCESS;
+    }
     Status = File->LoadAttributeList();
     if (!NT_SUCCESS(Status))
         return Status;
@@ -966,6 +974,7 @@ MasterFileTable::CollectDistinctExtentReferences(
         }
         if (Known)
             continue;
+        ASSERT(*ExtentCount <= Capacity);
         if (*ExtentCount == Capacity)
         {
             ULONG NewCapacity;
@@ -979,6 +988,7 @@ MasterFileTable::CollectDistinctExtentReferences(
                 goto Fail;
             }
             NewCapacity = Capacity ? Capacity * 2 : 8;
+            ASSERT(NewCapacity > Capacity);
             PULONGLONG Grown =
                 new(PagedPool, TAG_MFT) ULONGLONG[NewCapacity];
 
@@ -997,9 +1007,12 @@ MasterFileTable::CollectDistinctExtentReferences(
             References = Grown;
             Capacity = NewCapacity;
         }
+        ASSERT(*ExtentCount < Capacity);
         References[(*ExtentCount)++] =
             Entry->BaseFileRef;
     }
+    ASSERT(*ExtentCount == 0 || References != NULL);
+    ASSERT(*ExtentCount != 0 || References == NULL);
     *ExtentReferences = References;
     return STATUS_SUCCESS;
 
@@ -1321,6 +1334,7 @@ MasterFileTable::DeleteChild(
                 NTSTATUS RestoreStatus;
 
                 /* The primary index entry is already gone; restore it before failing. */
+                ASSERT(NameValue != NULL);
                 RestoreStatus =
                     ParentIndex.AddFileToDirectory(
                         Parent,
@@ -1391,6 +1405,9 @@ MasterFileTable::ReleaseFileRecordSet(
     PAttribute ReparseAttribute;
     ObjectIdEx ObjectId;
     NTSTATUS Status;
+
+    ASSERT(File != NULL);
+    ASSERT(ExtentCount == 0 || ExtentReferences != NULL);
 
     HasObjectId = NT_SUCCESS(File->ReadObjectId(&ObjectId));
 
@@ -2204,6 +2221,7 @@ MasterFileTable::RenameFile(
     }
     if (!NT_SUCCESS(Status))
         goto Done;
+    ASSERT(!OldEntryRemoved);
     Status = WriteFileRecordToMFT(Child);
     if (!NT_SUCCESS(Status))
         goto Done;
@@ -2390,6 +2408,7 @@ Rollback:
     {
         NTSTATUS RollbackStatus = Status;
 
+        ASSERT(!NT_SUCCESS(RollbackStatus));
         if (NewEntryAdded)
         {
             (void)NewParentIndex.
