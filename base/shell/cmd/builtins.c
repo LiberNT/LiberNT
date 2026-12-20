@@ -3771,6 +3771,7 @@ RETURN_CODE WCMD_setshow_env(WCHAR *s)
     else if (!WCMD_is_in_context(NULL)) {
       swprintf(string, ARRAY_SIZE(string), L"%d", result);
       WCMD_output_asis(string);
+      WCMD_output_flush();
     }
 
   } else {
