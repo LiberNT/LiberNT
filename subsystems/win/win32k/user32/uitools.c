@@ -1508,17 +1508,6 @@ BOOL WINAPI DrawFocusRect( HDC hdc, const RECT* rc )
     return TRUE;
 }
 
-
-/**********************************************************************
- *		DrawAnimatedRects (USER32.@)
- */
-BOOL WINAPI DrawAnimatedRects( HWND hwnd, INT idAni, const RECT* lprcFrom, const RECT* lprcTo )
-{
-    FIXME("(%p,%d,%p,%p): stub\n",hwnd,idAni,lprcFrom,lprcTo);
-    return TRUE;
-}
-
-
 /**********************************************************************
  *          UITOOLS_DrawStateJam
  *

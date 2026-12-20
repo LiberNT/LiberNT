@@ -168,6 +168,12 @@ W32kWindowStationDelete(
         RtlDestroyAtomTable(WindowStation->AtomTable);
         WindowStation->AtomTable = NULL;
     }
+    if (WindowStation->UserSid != NULL)
+    {
+        ExFreePoolWithTag(WindowStation->UserSid, W32K_TAG_WINSTA_USER);
+        WindowStation->UserSid = NULL;
+        WindowStation->UserSidLength = 0;
+    }
 
     return STATUS_SUCCESS;
 }
@@ -1453,6 +1459,54 @@ W32kQueryWindowStationName(
     return Status;
 }
 
+NTSTATUS
+NTAPI
+W32kSetWindowStationUser(
+    _In_ HANDLE Handle,
+    _In_ const LUID *Luid,
+    _In_reads_bytes_opt_(SidLength) PSID Sid,
+    _In_ ULONG SidLength)
+{
+    PW32K_WINSTA WindowStation;
+    PSID Copy = NULL;
+    PSID Previous;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Luid != NULL);
+    ASSERT((Sid == NULL) == (SidLength == 0));
+    ASSERT(SidLength <= SECURITY_MAX_SID_SIZE);
+    ASSERT(Sid == NULL || RtlLengthSid(Sid) == SidLength);
+
+    if (Sid != NULL)
+    {
+        Copy = ExAllocatePoolWithTag(PagedPool, SidLength, W32K_TAG_WINSTA_USER);
+        if (Copy == NULL)
+            return STATUS_NO_MEMORY;
+        RtlCopyMemory(Copy, Sid, SidLength);
+    }
+    Status = ObReferenceObjectByHandle(Handle, 0, ExWindowStationObjectType, ExGetPreviousMode(),
+                                       (PVOID *)&WindowStation, NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        if (Copy != NULL)
+            ExFreePoolWithTag(Copy, W32K_TAG_WINSTA_USER);
+        return Status;
+    }
+
+    W32kEnterUserExclusive();
+    Previous = WindowStation->UserSid;
+    WindowStation->UserLuid = *Luid;
+    WindowStation->UserSid = Copy;
+    WindowStation->UserSidLength = SidLength;
+    W32kLeaveUser();
+
+    ObDereferenceObject(WindowStation);
+    if (Previous != NULL)
+        ExFreePoolWithTag(Previous, W32K_TAG_WINSTA_USER);
+    return STATUS_SUCCESS;
+}
+
 BOOL
 NTAPI
 NtUserGetObjectInformation(
@@ -1466,6 +1520,8 @@ NtUserGetObjectInformation(
     static const WCHAR WindowStationType[] = L"WindowStation";
     OBJECT_HANDLE_INFORMATION HandleInfo;
     WCHAR Name[MAX_PATH + 1];
+    UCHAR Sid[SECURITY_MAX_SID_SIZE];
+    PW32K_WINSTA WindowStation;
     USEROBJECTFLAGS Flags;
     const VOID *Data = NULL;
     ULONG DataLength = 0;
@@ -1525,8 +1581,16 @@ NtUserGetObjectInformation(
             break;
 
         case UOI_USER_SID:
-            /* TODO: the logon SID of the user a window station or desktop is associated with; none is kept, so none is returned */
-            DataLength = 0;
+            W32kEnterUserShared();
+            WindowStation = (Desktop != NULL) ? Desktop->WindowStation : Object;
+            if (WindowStation != NULL && WindowStation->UserSid != NULL)
+            {
+                ASSERT(WindowStation->UserSidLength <= sizeof(Sid));
+                RtlCopyMemory(Sid, WindowStation->UserSid, WindowStation->UserSidLength);
+                DataLength = WindowStation->UserSidLength;
+                Data = Sid;
+            }
+            W32kLeaveUser();
             break;
 
         case UOI_HEAPSIZE:

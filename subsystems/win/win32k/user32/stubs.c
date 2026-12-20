@@ -615,12 +615,6 @@ ULONG_PTR WINAPI SkipPointerFrameMessages(ULONG_PTR A1)
     return 0;
 }
 
-ULONG_PTR WINAPI SoundSentry(VOID)
-{
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
 ULONG_PTR WINAPI UnregisterPointerInputTarget(ULONG_PTR A1, ULONG_PTR A2)
 {
     UNREFERENCED_PARAMETER(A1);

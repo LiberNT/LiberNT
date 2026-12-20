@@ -1772,3 +1772,51 @@ NtUserSwitchToThisWindow(
     W32kThreadUnlock(&Lock);
     W32kLeaveUser();
 }
+
+BOOL
+NTAPI
+NtUserGetAltTabInfo(
+    _In_opt_ HWND Handle,
+    _In_ INT Item,
+    _Inout_ PALTTABINFO UserInfo,
+    _Out_writes_opt_(TextLength) LPWSTR UserText,
+    _In_ UINT TextLength,
+    _In_ BOOL Ansi)
+{
+    UINT Size;
+
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Item);
+    UNREFERENCED_PARAMETER(UserText);
+    UNREFERENCED_PARAMETER(TextLength);
+    UNREFERENCED_PARAMETER(Ansi);
+
+    if (UserInfo == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    _SEH2_TRY
+    {
+        ProbeForRead(UserInfo, sizeof(*UserInfo), sizeof(ULONG));
+        Size = UserInfo->cbSize;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    if (Size != sizeof(ALTTABINFO))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    /* TODO: the legacy application-switching window of win32k; until it exists no window is one, so every call fails */
+    /* FIXME: the last error of a window that is not the switching window stands in until measured */
+    W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    return FALSE;
+}

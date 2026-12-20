@@ -169,13 +169,14 @@ void WINAPI SetLastErrorEx(
     SetLastError( error );
 }
 
+BOOL WINAPI NtUserGetAltTabInfo(HWND hwnd, INT item, PALTTABINFO info, LPWSTR text, UINT count, BOOL ansi);
+
 /******************************************************************************
  * GetAltTabInfoA [USER32.@]
  */
 BOOL WINAPI GetAltTabInfoA(HWND hwnd, int iItem, PALTTABINFO pati, LPSTR pszItemText, UINT cchItemText)
 {
-    FIXME("(%p, 0x%08x, %p, %p, 0x%08x)\n", hwnd, iItem, pati, pszItemText, cchItemText);
-    return FALSE;
+    return NtUserGetAltTabInfo(hwnd, iItem, pati, (LPWSTR)pszItemText, cchItemText, TRUE);
 }
 
 /******************************************************************************
@@ -183,8 +184,7 @@ BOOL WINAPI GetAltTabInfoA(HWND hwnd, int iItem, PALTTABINFO pati, LPSTR pszItem
  */
 BOOL WINAPI GetAltTabInfoW(HWND hwnd, int iItem, PALTTABINFO pati, LPWSTR pszItemText, UINT cchItemText)
 {
-    FIXME("(%p, 0x%08x, %p, %p, 0x%08x)\n", hwnd, iItem, pati, pszItemText, cchItemText);
-    return FALSE;
+    return NtUserGetAltTabInfo(hwnd, iItem, pati, pszItemText, cchItemText, FALSE);
 }
 
 /******************************************************************************
@@ -200,16 +200,6 @@ BOOL WINAPI GetAltTabInfoW(HWND hwnd, int iItem, PALTTABINFO pati, LPWSTR pszIte
 VOID WINAPI SetDebugErrorLevel( DWORD dwLevel )
 {
     FIXME("(%ld): stub\n", dwLevel);
-}
-
-
-/***********************************************************************
- *		SetWindowStationUser (USER32.@)
- */
-DWORD WINAPI SetWindowStationUser(DWORD x1,DWORD x2)
-{
-    FIXME("(0x%08lx,0x%08lx),stub!\n",x1,x2);
-    return 1;
 }
 
 /***********************************************************************

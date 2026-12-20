@@ -1769,3 +1769,50 @@ NtUserDrawCaption(
                                  Flags & (DC_ACTIVE | DC_SMALLCAP | DC_ICON | DC_TEXT | DC_INBUTTON | DC_GRADIENT |
                                           DC_BUTTONS));
 }
+
+BOOL
+APIENTRY
+NtUserDrawAnimatedRects(
+    _In_opt_ HWND Handle,
+    _In_ INT Animation,
+    _In_ const RECT *From,
+    _In_ const RECT *To)
+{
+    RECT Rects[2];
+
+    PAGED_CODE();
+
+    if (Animation != IDANI_CAPTION || From == NULL || To == NULL)
+    {
+        /* FIXME: the last error of a refused call stands in until measured */
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    _SEH2_TRY
+    {
+        ProbeForRead(From, sizeof(*From), sizeof(ULONG));
+        Rects[0] = *From;
+        ProbeForRead(To, sizeof(*To), sizeof(ULONG));
+        Rects[1] = *To;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+
+    if (Handle != NULL)
+    {
+        W32kEnterUserShared();
+        if (W32kValidateWindow(Handle) == NULL)
+        {
+            W32kLeaveUser();
+            W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+            return FALSE;
+        }
+        W32kLeaveUser();
+    }
+    /* TODO: the wireframe caption animation from Rects[0] to Rects[1] on a desktop drawn without the compositor */
+    return TRUE;
+}

@@ -34,6 +34,7 @@ VOID W32kReleaseThreadLayout(_Inout_ PW32K_THREAD W32Thread);
 #define W32K_TAG_USER 'uK3W'
 #define W32K_TAG_GDI 'gK3W'
 #define W32K_TAG_NAME 'nK3W'
+#define W32K_TAG_WINSTA_USER 'sK3W'
 
 #define W32K_USER_HANDLE_LIMIT 0x10000UL
 #define W32K_GDI_HANDLE_LIMIT 0x10000UL
@@ -48,6 +49,9 @@ struct _W32K_WINSTA
     PVOID AtomTable;
     UNICODE_STRING Name;
     PVOID FullState;
+    LUID UserLuid;
+    PSID UserSid;
+    ULONG UserSidLength;
 };
 
 #define W32K_WINSTA_INTERACTIVE 0x00000001UL

@@ -363,6 +363,7 @@
 @ stdcall NtUserGetKeyboardLayoutList(long ptr)
 @ stdcall NtUserGetKeyboardType(long)
 @ stdcall W32kWindowStationFullState(ptr)
+@ stdcall W32kSetWindowStationUser(ptr ptr ptr long)
 @ stdcall W32kGetCaretBlinkTime()
 @ stdcall W32kSetCaretBlinkTime(long)
 @ stdcall W32kGetNonClientMetricsLocked(ptr long)

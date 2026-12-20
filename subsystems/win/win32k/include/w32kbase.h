@@ -136,6 +136,7 @@ W32KBASEAPI VOID NTAPI W32kRegisterFullCallbacks(_In_ const W32K_FULL_CALLBACKS 
 W32KBASEAPI VOID NTAPI W32kRegisterUserCleanup(_In_ W32K_USER_TYPE Type, _In_ PW32K_USER_CLEANUP Cleanup);
 W32KBASEAPI PW32K_DESKTOP NTAPI W32kGetInputDesktop(VOID);
 W32KBASEAPI PVOID *NTAPI W32kWindowStationFullState(_In_ PW32K_WINSTA WindowStation);
+W32KBASEAPI NTSTATUS NTAPI W32kSetWindowStationUser(_In_ HANDLE Handle, _In_ const LUID *Luid, _In_reads_bytes_opt_(SidLength) PSID Sid, _In_ ULONG SidLength);
 W32KBASEAPI VOID NTAPI W32kBaseGetCallouts(_Out_ struct _WIN32_CALLOUTS_FPNS *Callouts);
 W32KBASEAPI VOID NTAPI W32kBaseSetServiceTable(_In_reads_(Count) PULONG_PTR Services, _In_reads_(Count) PUCHAR Arguments, _In_reads_(Count) const PCSTR *Names, _In_ ULONG Count);
 

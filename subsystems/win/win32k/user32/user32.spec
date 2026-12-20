@@ -177,7 +177,7 @@
 @ stdcall DlgDirSelectExW(long ptr long long)
 @ stdcall DragDetect(long int64)
 @ stdcall DragObject(long long long long long) NtUserDragObject
-@ stdcall DrawAnimatedRects(long long ptr ptr)
+@ stdcall DrawAnimatedRects(ptr long ptr ptr) NtUserDrawAnimatedRects
 @ stdcall DrawCaption(long long ptr long) NtUserDrawCaption
 @ stdcall DrawEdge(long ptr long long)
 @ stdcall DrawFocusRect(long ptr)
@@ -747,7 +747,7 @@
 @ stdcall ShutdownBlockReasonDestroy(long)
 @ stdcall ShutdownBlockReasonQuery(ptr ptr ptr) NtUserShutdownBlockReasonQuery
 @ stdcall SkipPointerFrameMessages(ptr)
-@ stdcall SoundSentry()
+@ stdcall SoundSentry() NtUserSoundSentry
 @ stdcall SubtractRect(ptr ptr ptr)
 @ stdcall SwapMouseButton(long) NtUserSwapMouseButton
 @ stdcall SwitchDesktop(long) NtUserSwitchDesktop
@@ -1045,7 +1045,7 @@
 @ stdcall SetSystemTimer(long long long ptr)
 @ stdcall SetTaskmanWindow(long) NtUserSetTaskmanWindow
 @ stdcall SetWindowCompositionAttribute(ptr ptr)
-@ stdcall SetWindowStationUser(long long)
+@ stdcall SetWindowStationUser(ptr ptr ptr long) NtUserSetWindowStationUser
 @ stub ShowStartGlass
 @ stub UnlockWindowStation
 @ stdcall UnregisterUserApiHook()

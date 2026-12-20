@@ -50,6 +50,22 @@ NtUserUpdatePerUserSystemParameters(
 
 BOOL
 APIENTRY
+NtUserSoundSentry(VOID)
+{
+    SOUNDSENTRYW Sentry;
+
+    PAGED_CODE();
+
+    RtlZeroMemory(&Sentry, sizeof(Sentry));
+    Sentry.cbSize = sizeof(Sentry);
+    if (!W32kSystemParametersInfo(SPI_GETSOUNDSENTRY, sizeof(Sentry), &Sentry, 0, USER_DEFAULT_SCREEN_DPI))
+        return FALSE;
+    /* TODO: the visual signal of SSF_SOUNDSENTRYON; the SOUNDSENTRY effects (iWindowsEffect, iFSTextEffect, iFSGrafEffect) are not kept, so none is drawn */
+    return TRUE;
+}
+
+BOOL
+APIENTRY
 NtUserSwapMouseButton(
     _In_ BOOL Swap)
 {
