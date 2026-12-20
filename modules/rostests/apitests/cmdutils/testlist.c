@@ -4,6 +4,7 @@
 extern void func_attrib(void);
 extern void func_choice(void);
 extern void func_comp(void);
+extern void func_fc(void);
 extern void func_find(void);
 extern void func_forfiles(void);
 extern void func_reg(void);
@@ -21,6 +22,7 @@ const struct test winetest_testlist[] =
     { "attrib", func_attrib },
     { "choice", func_choice },
     { "comp", func_comp },
+    { "fc", func_fc },
     { "find", func_find },
     { "forfiles", func_forfiles },
     { "reg", func_reg },
