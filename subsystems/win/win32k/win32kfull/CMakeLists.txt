@@ -21,6 +21,7 @@ add_library(win32kfull MODULE
     autorot.c
     tooltip.c
     feedback.c
+    pointer.c
     focus.c
     attach.c
     hook.c

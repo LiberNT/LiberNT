@@ -115,6 +115,9 @@ typedef struct _W32K_CLASS_DESKTOP_VIEW
     PW32K_CLASS_VIEW View;
 } W32K_CLASS_DESKTOP_VIEW, *PW32K_CLASS_DESKTOP_VIEW;
 
+#define W32K_POINTER_NOTIFY_CHANGE 1
+#define W32K_POINTER_NOTIFY_RANGE 2
+
 typedef struct _W32K_WINDOW W32K_WINDOW, *PW32K_WINDOW;
 typedef struct _W32K_UIPI_FILTER W32K_UIPI_FILTER, *PW32K_UIPI_FILTER;
 typedef struct _W32K_QUEUE W32K_QUEUE, *PW32K_QUEUE;
@@ -172,6 +175,7 @@ struct _W32K_WINDOW
     BOOLEAN TooltipDismiss;
     BOOLEAN NonClientDpiScaling;
     UCHAR TouchHitTesting;
+    UCHAR PointerDeviceNotify;
     LONG PixelFormat;
     USHORT FeedbackConfigured;
     USHORT FeedbackEnabled;

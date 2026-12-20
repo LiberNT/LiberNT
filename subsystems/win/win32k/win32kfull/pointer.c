@@ -1,0 +1,215 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Pointer devices and the queries of pointer input
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "userp.h"
+
+/* TODO: touch, pen and touchpad digitizers found by the raw input thread; until then the session has no pointer device */
+/* FIXME: the last errors of a device handle or pointer id that does not exist stand in until measured */
+
+static
+BOOL
+W32kNoPointerDevice(
+    _In_opt_ HANDLE Device)
+{
+    UNREFERENCED_PARAMETER(Device);
+    W32kSetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
+
+static
+BOOL
+W32kNoPointer(
+    _In_ UINT32 PointerId)
+{
+    UNREFERENCED_PARAMETER(PointerId);
+    W32kSetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
+
+BOOL
+NTAPI
+NtUserGetPointerDevices(
+    _Inout_ UINT32 *UserCount,
+    _Out_writes_opt_(*UserCount) POINTER_DEVICE_INFO *UserDevices)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(UserDevices);
+
+    if (UserCount == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserCount, sizeof(*UserCount), sizeof(UINT32));
+        *UserCount = 0;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    return TRUE;
+}
+
+BOOL
+NTAPI
+NtUserGetPointerDevice(
+    _In_ HANDLE Device,
+    _Out_ POINTER_DEVICE_INFO *UserDevice)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(UserDevice);
+    return W32kNoPointerDevice(Device);
+}
+
+BOOL
+NTAPI
+NtUserGetPointerDeviceProperties(
+    _In_ HANDLE Device,
+    _Inout_ UINT32 *UserCount,
+    _Out_writes_opt_(*UserCount) POINTER_DEVICE_PROPERTY *UserProperties)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(UserCount);
+    UNREFERENCED_PARAMETER(UserProperties);
+    return W32kNoPointerDevice(Device);
+}
+
+BOOL
+NTAPI
+NtUserGetPointerDeviceRects(
+    _In_ HANDLE Device,
+    _Out_ RECT *UserDeviceRect,
+    _Out_ RECT *UserDisplayRect)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(UserDeviceRect);
+    UNREFERENCED_PARAMETER(UserDisplayRect);
+    return W32kNoPointerDevice(Device);
+}
+
+BOOL
+NTAPI
+NtUserGetPointerDeviceCursors(
+    _In_ HANDLE Device,
+    _Inout_ UINT32 *UserCount,
+    _Out_writes_opt_(*UserCount) POINTER_DEVICE_CURSOR_INFO *UserCursors)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(UserCount);
+    UNREFERENCED_PARAMETER(UserCursors);
+    return W32kNoPointerDevice(Device);
+}
+
+BOOL
+NTAPI
+NtUserGetRawPointerDeviceData(
+    _In_ UINT32 PointerId,
+    _In_ UINT32 HistoryCount,
+    _In_ UINT32 PropertyCount,
+    _In_reads_(PropertyCount) POINTER_DEVICE_PROPERTY *UserProperties,
+    _Out_writes_(HistoryCount * PropertyCount) LONG *UserValues)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(HistoryCount);
+    UNREFERENCED_PARAMETER(PropertyCount);
+    UNREFERENCED_PARAMETER(UserProperties);
+    UNREFERENCED_PARAMETER(UserValues);
+    return W32kNoPointer(PointerId);
+}
+
+/* FIXME: every pointer id other than 0 reads as the mouse, as Wine answers, until pointer input exists */
+BOOL
+NTAPI
+NtUserGetPointerType(
+    _In_ UINT32 PointerId,
+    _Out_ POINTER_INPUT_TYPE *UserType)
+{
+    PAGED_CODE();
+
+    if (PointerId == 0 || UserType == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserType, sizeof(*UserType), sizeof(ULONG));
+        *UserType = PT_MOUSE;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    return TRUE;
+}
+
+BOOL
+NTAPI
+NtUserGetPointerCursorId(
+    _In_ UINT32 PointerId,
+    _Out_ UINT32 *UserCursorId)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(UserCursorId);
+    return W32kNoPointer(PointerId);
+}
+
+BOOL
+NTAPI
+NtUserGetPointerInputTransform(
+    _In_ UINT32 PointerId,
+    _In_ UINT32 HistoryCount,
+    _Out_writes_(HistoryCount) INPUT_TRANSFORM *UserTransforms)
+{
+    PAGED_CODE();
+
+    if (HistoryCount == 0 || UserTransforms == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    /* TODO: the transform of the consumer at the time of the last pointer message the thread retrieved, or ERROR_NO_DATA without one */
+    return W32kNoPointer(PointerId);
+}
+
+/* FIXME: whether a window of another thread or process is refused stands in until measured */
+BOOL
+NTAPI
+NtUserRegisterPointerDeviceNotifications(
+    _In_ HWND Handle,
+    _In_ BOOL NotifyRange)
+{
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    /* TODO: WM_POINTERDEVICECHANGE, and with the range WM_POINTERDEVICEINRANGE and WM_POINTERDEVICEOUTOFRANGE, once pointer devices exist */
+    Window->PointerDeviceNotify = NotifyRange ? W32K_POINTER_NOTIFY_RANGE : W32K_POINTER_NOTIFY_CHANGE;
+    W32kLeaveUser();
+    return TRUE;
+}

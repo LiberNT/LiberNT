@@ -350,12 +350,12 @@
 @ stdcall GetOpenClipboardWindow() NtUserGetOpenClipboardWindow
 @ stdcall GetParent(long)
 @ stdcall GetPhysicalCursorPos(ptr)
-@ stdcall GetPointerCursorId(ptr ptr)
-@ stdcall GetPointerDevice(ptr ptr)
-@ stdcall GetPointerDeviceCursors(ptr ptr ptr)
-@ stdcall GetPointerDeviceProperties(ptr ptr ptr)
-@ stdcall GetPointerDeviceRects(ptr ptr ptr)
-@ stdcall GetPointerDevices(ptr ptr)
+@ stdcall GetPointerCursorId(long ptr) NtUserGetPointerCursorId
+@ stdcall GetPointerDevice(ptr ptr) NtUserGetPointerDevice
+@ stdcall GetPointerDeviceCursors(ptr ptr ptr) NtUserGetPointerDeviceCursors
+@ stdcall GetPointerDeviceProperties(ptr ptr ptr) NtUserGetPointerDeviceProperties
+@ stdcall GetPointerDeviceRects(ptr ptr ptr) NtUserGetPointerDeviceRects
+@ stdcall GetPointerDevices(ptr ptr) NtUserGetPointerDevices
 @ stdcall GetPointerFrameInfo(ptr ptr ptr)
 @ stdcall GetPointerFrameInfoHistory(ptr ptr ptr ptr)
 @ stdcall GetPointerFramePenInfo(ptr ptr ptr)
@@ -366,14 +366,14 @@
 @ stdcall GetPointerFrameTouchpadInfoHistory(ptr ptr ptr ptr)
 @ stdcall GetPointerInfo(long ptr)
 @ stdcall GetPointerInfoHistory(ptr ptr ptr)
-@ stdcall GetPointerInputTransform(ptr ptr ptr)
+@ stdcall GetPointerInputTransform(long long ptr) NtUserGetPointerInputTransform
 @ stdcall GetPointerPenInfo(long ptr)
 @ stdcall GetPointerPenInfoHistory(ptr ptr ptr)
 @ stdcall GetPointerTouchInfo(long ptr)
 @ stdcall GetPointerTouchInfoHistory(long ptr ptr)
 @ stdcall GetPointerTouchpadInfo(ptr ptr)
 @ stdcall GetPointerTouchpadInfoHistory(ptr ptr ptr)
-@ stdcall GetPointerType(long ptr)
+@ stdcall GetPointerType(long ptr) NtUserGetPointerType
 @ stdcall GetPriorityClipboardFormat(ptr long) NtUserGetPriorityClipboardFormat
 @ stdcall GetProcessDefaultLayout(ptr)
 @ stdcall GetProcessWindowStation() NtUserGetProcessWindowStation
@@ -385,7 +385,7 @@
 @ stdcall GetRawInputDeviceInfoA(ptr long ptr ptr)
 @ stdcall GetRawInputDeviceInfoW(ptr long ptr ptr) NtUserGetRawInputDeviceInfo
 @ stdcall GetRawInputDeviceList(ptr ptr long) NtUserGetRawInputDeviceList
-@ stdcall GetRawPointerDeviceData(long long long ptr ptr)
+@ stdcall GetRawPointerDeviceData(long long long ptr ptr) NtUserGetRawPointerDeviceData
 @ stdcall GetRegisteredRawInputDevices(ptr ptr long) NtUserGetRegisteredRawInputDevices
 @ stdcall GetScrollBarInfo(long long ptr) NtUserGetScrollBarInfo
 @ stdcall GetScrollInfo(long long ptr)
@@ -603,7 +603,7 @@
 @ stdcall RegisterDeviceNotificationW(long ptr long)
 @ stdcall RegisterForTooltipDismissNotification(ptr long) NtUserRegisterForTooltipDismissNotification
 @ stdcall RegisterHotKey(long long long long) NtUserRegisterHotKey
-@ stdcall RegisterPointerDeviceNotifications(long long)
+@ stdcall RegisterPointerDeviceNotifications(ptr long) NtUserRegisterPointerDeviceNotifications
 @ stdcall RegisterPointerInputTarget(ptr ptr)
 @ stdcall RegisterPointerInputTargetEx(ptr ptr ptr)
 @ stdcall RegisterPowerSettingNotification(long ptr long)
