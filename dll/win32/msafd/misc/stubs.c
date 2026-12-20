@@ -319,7 +319,10 @@ WSPTransmitFile(
         Status = STATUS_PENDING;
     }
 
-    SetLastError(TranslateNtStatusError(Status));
+    if (Status == STATUS_ACCESS_DENIED || Status == STATUS_END_OF_FILE || Status == STATUS_INVALID_PARAMETER)
+        SetLastError(RtlNtStatusToDosError(Status));
+    else
+        SetLastError(TranslateNtStatusError(Status));
     return Status == STATUS_SUCCESS;
 }
 
