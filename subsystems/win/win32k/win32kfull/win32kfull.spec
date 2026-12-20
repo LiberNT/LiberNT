@@ -581,3 +581,7 @@
 @ stdcall NtUserRegisterTasklist(ptr)
 @ stdcall NtUserSetProcessLaunchForegroundPolicy(long long)
 @ stdcall NtUserEnableShellWindowManagementBehavior(ptr long)
+@ stdcall NtUserGetQueueIocp()
+@ stdcall NtUserInitThreadCoreMessagingIocp(ptr ptr)
+@ stdcall NtUserDrainThreadCoreMessagingCompletions(ptr)
+@ stdcall NtUserRemoveQueueCompletion(ptr)

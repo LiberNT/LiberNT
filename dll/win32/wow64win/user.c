@@ -6782,3 +6782,30 @@ NTSTATUS WINAPI wow64_NtUserEnableShellWindowManagementBehavior( UINT *args )
 
     return NtUserEnableShellWindowManagementBehavior( hwnd, enable );
 }
+
+NTSTATUS WINAPI wow64_NtUserGetQueueIocp( UINT *args )
+{
+    return HandleToUlong( NtUserGetQueueIocp() );
+}
+
+NTSTATUS WINAPI wow64_NtUserInitThreadCoreMessagingIocp( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    DWORD * flags = get_ptr( &args );
+
+    return HandleToUlong( NtUserInitThreadCoreMessagingIocp( hwnd, flags ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserDrainThreadCoreMessagingCompletions( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserDrainThreadCoreMessagingCompletions( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoveQueueCompletion( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserRemoveQueueCompletion( hwnd );
+}

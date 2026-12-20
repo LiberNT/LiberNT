@@ -1247,6 +1247,10 @@ W32KAPI void     WINAPI NtUserRegisterSystemThread( DWORD flags, DWORD reserved 
 W32KAPI BOOL     WINAPI NtUserRegisterTasklist( HWND hwnd );
 W32KAPI BOOL     WINAPI NtUserSetProcessLaunchForegroundPolicy( DWORD pid, DWORD policy );
 W32KAPI BOOL     WINAPI NtUserEnableShellWindowManagementBehavior( HWND hwnd, BOOL enable );
+W32KAPI HANDLE   WINAPI NtUserGetQueueIocp( void );
+W32KAPI HANDLE   WINAPI NtUserInitThreadCoreMessagingIocp( HWND hwnd, DWORD * flags );
+W32KAPI BOOL     WINAPI NtUserDrainThreadCoreMessagingCompletions( HWND hwnd );
+W32KAPI BOOL     WINAPI NtUserRemoveQueueCompletion( HWND hwnd );
 
 /* NtUserCallNoParam codes, not compatible with Windows */
 enum

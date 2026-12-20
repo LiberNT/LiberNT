@@ -595,3 +595,86 @@ NtUserScheduleDispatchNotification(
     W32kLeaveUser();
     return W32K_DISPATCH_SCHEDULED;
 }
+
+/* FIXME: the argument shapes, results and last errors of the services below stand in until measured */
+HANDLE
+NTAPI
+NtUserGetQueueIocp(VOID)
+{
+    PW32K_THREAD W32Thread;
+    PW32K_QUEUE Queue;
+    HANDLE Result = NULL;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    W32Thread = W32kGetCurrentThread();
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
+    W32kEnterUserExclusive();
+    Status = W32kEnsureThreadState(W32Thread);
+    if (NT_SUCCESS(Status))
+    {
+        Queue = W32kThreadQueue(W32Thread);
+        if (Queue->CompletionObject == NULL)
+            Status = W32kCreateCompletionPort(Queue);
+        if (NT_SUCCESS(Status))
+            Result = Queue->CompletionPortClient;
+    }
+    W32kLeaveUser();
+    if (!NT_SUCCESS(Status))
+        W32kSetLastNtError(Status);
+    return Result;
+}
+
+HANDLE
+NTAPI
+NtUserInitThreadCoreMessagingIocp(
+    _In_ HWND Handle,
+    _Out_ DWORD *UserFlags)
+{
+    return NtUserInitThreadCoreMessagingIocp2(Handle, UserFlags);
+}
+
+BOOL
+NTAPI
+NtUserDrainThreadCoreMessagingCompletions(
+    _In_ HWND Handle)
+{
+    return NtUserDrainThreadCoreMessagingCompletions2(Handle, NULL, 0);
+}
+
+BOOL
+NTAPI
+NtUserRemoveQueueCompletion(
+    _In_ HWND Handle)
+{
+    PW32K_COMPLETION_WINDOW Item;
+    PW32K_THREAD W32Thread;
+    PW32K_QUEUE Queue;
+
+    PAGED_CODE();
+
+    W32Thread = W32kGetCurrentThread();
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    Queue = W32kThreadQueue(W32Thread);
+    Item = (Queue != NULL) ? W32kFindCompletionWindow(Queue, Handle) : NULL;
+    if (Item == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    RemoveEntryList(&Item->Link);
+    ExFreePoolWithTag(Item, W32K_TAG_FULL);
+    W32kLeaveUser();
+    return TRUE;
+}
