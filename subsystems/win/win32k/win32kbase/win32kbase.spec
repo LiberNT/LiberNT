@@ -335,6 +335,8 @@
 @ stdcall NtUserSystemParametersInfo(long long ptr long)
 @ stdcall NtUserSetSysColors(long ptr ptr)
 @ stdcall NtUserEnumDisplayMonitors(ptr ptr ptr long)
+@ stdcall NtUserEnumDisplayDevices(ptr long ptr long)
+@ stdcall NtUserEnumDisplaySettings(ptr long ptr long)
 @ stdcall W32kSystemParametersInfo(long long ptr long long)
 @ stdcall W32kReloadSystemParameters(long)
 @ stdcall W32kSetSystemColorObjects(ptr ptr long)
