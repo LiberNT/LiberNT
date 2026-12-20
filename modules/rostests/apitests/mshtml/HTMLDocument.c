@@ -2831,7 +2831,25 @@ START_TEST(DocumentSelectorAlias)
     CoUninitialize();
 }
 
-static void CheckUrlObject(const CHAR *Page, LPCWSTR Expected)
+static void CheckPageScriptTitle(const CHAR *Page, LPCWSTR Script, LPCWSTR Expected, const char *Label)
+{
+    IHTMLDocument2 *Document = CreateDocument();
+    HRESULT hr;
+
+    if (!Document)
+        return;
+    LoadFromStreamText(Document, Page);
+    if (WaitReadyState(Document, READYSTATE_COMPLETE, Label))
+    {
+        hr = ExecScriptDocument(Document, Script, L"javascript");
+        ok(hr == S_OK, "execScript returned %08lx\n", hr);
+        CheckTitle(Document, Expected, Label);
+    }
+    IHTMLDocument2_Release(Document);
+    PumpMessages();
+}
+
+START_TEST(DocumentUrlObject)
 {
     static const WCHAR Script[] =
         L"(function () {"
@@ -2843,30 +2861,42 @@ static void CheckUrlObject(const CHAR *Page, LPCWSTR Expected)
         L"}"
         L"document.title = result.join('|');"
         L"})();";
-    IHTMLDocument2 *Document = CreateDocument();
-    HRESULT hr;
 
-    if (!Document)
-        return;
-    LoadFromStreamText(Document, Page);
-    if (WaitReadyState(Document, READYSTATE_COMPLETE, "URL object page"))
-    {
-        hr = ExecScriptDocument(Document, Script, L"javascript");
-        ok(hr == S_OK, "execScript returned %08lx\n", hr);
-        CheckTitle(Document, Expected, "window.URL");
-    }
-    IHTMLDocument2_Release(Document);
-    PumpMessages();
+    CoInitialize(NULL);
+    CheckPageScriptTitle("<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=9'></head><body></body></html>",
+                         Script, L"9|undefined|undefined", "window.URL");
+    CheckPageScriptTitle("<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=10'></head><body></body></html>",
+                         Script, L"10|object|undefined|undefined|[object URL]|TypeError", "window.URL");
+    CheckPageScriptTitle("<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=11'></head><body></body></html>",
+                         Script, L"11|object|undefined|undefined|[object URL]|TypeError", "window.URL");
+    CoUninitialize();
 }
 
-START_TEST(DocumentUrlObject)
+START_TEST(DocumentTokenList)
 {
+    static const WCHAR Script[] =
+        L"(function () {"
+        L"var proto = DOMTokenList.prototype, el = document.createElement('span'), list = el.classList;"
+        L"var result = [document.documentMode], replacement = function () {};"
+        L"function check() {"
+        L"  var div = document.createElement('div');"
+        L"  try {"
+        L"    var tokens = div.classList;"
+        L"    result.push(Object.getPrototypeOf(tokens) === proto, tokens.toggle('x'), div.className);"
+        L"  } catch (e) { result.push(e.name); }"
+        L"}"
+        L"window.DOMTokenList = replacement;"
+        L"result.push(window.DOMTokenList === replacement, el.classList === list);"
+        L"check();"
+        L"window.DOMTokenList = undefined;"
+        L"check();"
+        L"document.title = result.join('|');"
+        L"})();";
+
     CoInitialize(NULL);
-    CheckUrlObject("<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=9'></head><body></body></html>",
-                   L"9|undefined|undefined");
-    CheckUrlObject("<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=10'></head><body></body></html>",
-                   L"10|object|undefined|undefined|[object URL]|TypeError");
-    CheckUrlObject("<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=11'></head><body></body></html>",
-                   L"11|object|undefined|undefined|[object URL]|TypeError");
+    CheckPageScriptTitle("<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=10'></head><body></body></html>",
+                         Script, L"10|true|true|true|true|x|true|true|x", "DOMTokenList in mode 10");
+    CheckPageScriptTitle("<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=11'></head><body></body></html>",
+                         Script, L"11|true|true|true|true|x|true|true|x", "DOMTokenList in mode 11");
     CoUninitialize();
 }

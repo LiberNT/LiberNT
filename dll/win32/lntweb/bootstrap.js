@@ -10874,7 +10874,7 @@
     const tokenList = el => {
         if (tokenLists.has(el))
             return tokenLists.get(el);
-        const proto = g.DOMTokenList.prototype, index = k => typeof k === "string" && /^(0|-?[1-9]\d*)$/.test(k);
+        const proto = engineClass("DOMTokenList").prototype, index = k => typeof k === "string" && /^(0|-?[1-9]\d*)$/.test(k);
         const list = new Proxy(Object.create(proto), {
             /* the DOM looks elements up by class through has */
             get: (t, k, r) => k === "has" && !("has" in t) ? names => String(names).split(/\s+/).filter(Boolean).every(n => tokensOf(el).includes(n))
@@ -11056,7 +11056,7 @@
                 return d.value.apply(this, args);
             } }[name] }));
         if (mode >= 10 && typeof engineClass("DOMTokenList") === "function") {
-            const proto = g.DOMTokenList.prototype;
+            const proto = engineClass("DOMTokenList").prototype;
             for (const name of Object.keys(TOKEN_MEMBERS))
                 Object.defineProperty(proto, name, { configurable: true, writable: true, enumerable: true, value: TOKEN_MEMBERS[name] });
             Object.defineProperty(proto, "length", Object.assign({ configurable: true, enumerable: true }, accessor("length", list => tokensOf(tokenOwner(list)).length)));
