@@ -21,6 +21,8 @@
 @ stdcall W32kCleanupThreadLocks(ptr)
 @ stdcall W32kDestroyUserObject(ptr)
 @ stdcall W32kCountUserObjects(ptr)
+@ stdcall W32kQueryUserHandleOwner(ptr ptr ptr)
+@ stdcall W32kGrantJobUserHandle(ptr ptr long)
 @ stdcall W32kCreateGdiObject(long ptr long ptr)
 @ stdcall W32kCreateStockGdiObject(long ptr long ptr)
 @ stdcall W32kGetStockGdiObject(long)

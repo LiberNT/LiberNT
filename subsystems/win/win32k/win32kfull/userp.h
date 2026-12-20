@@ -454,6 +454,7 @@ typedef struct _W32K_FULL_PROCESS
     ULONG IntegrityLevel;
     PW32K_UIPI_FILTER MessageFilter;
     ORIENTATION_PREFERENCE OrientationPreference;
+    BOOLEAN RestrictionExempt;
 } W32K_FULL_PROCESS, *PW32K_FULL_PROCESS;
 
 /* An entry of the property list user32 reads through NtUserBuildPropList */

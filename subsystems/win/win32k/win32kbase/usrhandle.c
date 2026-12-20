@@ -343,6 +343,23 @@ W32kMapUserSharedMemory(
 }
 
 static
+PEPROCESS
+W32kUserEntryOwnerProcess(
+    _In_ PW32K_USER_ENTRY Entry)
+{
+    PVOID Owner = Entry->Object->Owner;
+
+    if (Owner == NULL)
+        return NULL;
+    if (W32kIsThreadOwnedType(Entry->Type))
+    {
+        ASSERT(((PW32K_THREAD)Owner)->Process != NULL);
+        return ((PW32K_THREAD)Owner)->Process->Process;
+    }
+    return ((PW32K_PROCESS)Owner)->Process;
+}
+
+static
 PW32K_USER_ENTRY
 W32kLookupUserEntry(
     _In_opt_ HANDLE Handle)
@@ -386,10 +403,41 @@ W32kValidateUserHandle(
     Entry = W32kLookupUserEntry(Handle);
     if (Entry == NULL || Entry->Type != (UCHAR)Type)
         return NULL;
+    if (!W32kIsUserObjectAccessible(Entry->Object->Handle, W32kUserEntryOwnerProcess(Entry)))
+        return NULL;
 
     ASSERT(Entry->Object->References > 0);
     ASSERT(!(Entry->Object->Flags & W32K_USER_OBJECT_DESTROYED));
     return Entry->Object;
+}
+
+NTSTATUS
+NTAPI
+W32kQueryUserHandleOwner(
+    _In_opt_ HANDLE Handle,
+    _Out_ PHANDLE FullHandle,
+    _Out_ PEPROCESS *OwnerProcess)
+{
+    PW32K_USER_ENTRY Entry;
+    PEPROCESS Process;
+
+    PAGED_CODE();
+    ASSERT(FullHandle != NULL);
+    ASSERT(OwnerProcess != NULL);
+
+    *FullHandle = NULL;
+    *OwnerProcess = NULL;
+
+    Entry = W32kLookupUserEntry(Handle);
+    if (Entry == NULL)
+        return STATUS_INVALID_HANDLE;
+    Process = W32kUserEntryOwnerProcess(Entry);
+    if (!W32kIsUserObjectAccessible(Entry->Object->Handle, Process))
+        return STATUS_INVALID_HANDLE;
+
+    *FullHandle = Entry->Object->Handle;
+    *OwnerProcess = Process;
+    return STATUS_SUCCESS;
 }
 
 VOID

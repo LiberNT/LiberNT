@@ -176,6 +176,8 @@ W32KBASEAPI VOID NTAPI W32kThreadUnlock(_Inout_ PW32K_THREAD_LOCK Lock);
 W32KBASEAPI VOID NTAPI W32kCleanupThreadLocks(_Inout_ PW32K_THREAD W32Thread);
 W32KBASEAPI VOID NTAPI W32kDestroyUserObject(_In_ PVOID Object);
 W32KBASEAPI ULONG NTAPI W32kCountUserObjects(_In_opt_ PEPROCESS Process);
+W32KBASEAPI NTSTATUS NTAPI W32kQueryUserHandleOwner(_In_opt_ HANDLE Handle, _Out_ PHANDLE FullHandle, _Out_ PEPROCESS *OwnerProcess);
+W32KBASEAPI NTSTATUS NTAPI W32kGrantJobUserHandle(_In_ struct _EJOB *Job, _In_ HANDLE Handle, _In_ BOOLEAN Grant);
 
 W32KBASEAPI VOID NTAPI W32kSetUserObjectView(_In_ PVOID Object, _In_opt_ PW32K_DESKTOP Desktop, _In_opt_ PVOID View);
 W32KBASEAPI VOID NTAPI W32kDisownUserObject(_In_ PVOID Object);

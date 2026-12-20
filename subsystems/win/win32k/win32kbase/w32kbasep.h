@@ -97,6 +97,8 @@ NTSTATUS W32kInitializeGdiHandles(VOID);
 NTSTATUS W32kEngInitialize(VOID);
 NTSTATUS W32kStartDisplayDevices(VOID);
 VOID W32kDestroyProcessUserObjects(_In_ PVOID Owner);
+NTSTATUS NTAPI W32kJobCallout(_In_ PWIN32_JOBCALLOUT_PARAMETERS Parameters);
+BOOLEAN W32kIsUserObjectAccessible(_In_ HANDLE Handle, _In_opt_ PEPROCESS OwnerProcess);
 VOID W32kDestroyProcessGdiObjects(_In_ HANDLE ProcessId);
 NTSTATUS W32kMapGdiSharedMemory(_In_ PEPROCESS Process);
 NTSTATUS W32kMapUserSharedMemory(_In_ PEPROCESS Process, _Out_ PVOID *ClientView);

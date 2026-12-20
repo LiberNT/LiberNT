@@ -469,3 +469,5 @@
 @ stdcall NtUserIsNonClientDpiScalingEnabled(ptr)
 @ stdcall NtUserResetDblClk()
 @ stdcall NtUserSetWindowsHookAW(long ptr long)
+@ stdcall NtUserUserHandleGrantAccess(ptr ptr long)
+@ stdcall NtUserSetProcessRestrictionExemption(long)

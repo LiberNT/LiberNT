@@ -24,6 +24,7 @@ add_library(win32kfull MODULE
     pointer.c
     touch.c
     coremsg.c
+    restrict.c
     focus.c
     attach.c
     hook.c

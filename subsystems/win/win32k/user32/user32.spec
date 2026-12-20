@@ -697,7 +697,7 @@
 @ stdcall SetProcessDPIAware()
 @ stdcall SetProcessDpiAwarenessContext(long)
 @ stdcall SetProcessLaunchForegroundPolicy(long long)
-@ stdcall SetProcessRestrictionExemption(ptr)
+@ stdcall SetProcessRestrictionExemption(long) NtUserSetProcessRestrictionExemption
 @ stdcall SetProcessWindowStation(long) NtUserSetProcessWindowStation
 @ stdcall SetPropA(long str long)
 @ stdcall SetPropW(long wstr long)
@@ -789,7 +789,7 @@
 @ stdcall UpdateLayeredWindow(long long ptr ptr long ptr long ptr long)
 @ stdcall UpdateLayeredWindowIndirect(long ptr)
 @ stdcall UpdateWindow(long)
-@ stdcall UserHandleGrantAccess(ptr ptr long)
+@ stdcall UserHandleGrantAccess(ptr ptr long) NtUserUserHandleGrantAccess
 @ stdcall ValidateRect(long ptr) NtUserValidateRect
 @ stdcall ValidateRgn(long long) NtUserValidateRgn
 @ stdcall VkKeyScanA(long)

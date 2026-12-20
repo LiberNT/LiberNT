@@ -110,7 +110,8 @@ W32kBaseGetCallouts(
     Callouts->WindowStationDeleteProcedure = (PKWIN32_SESSION_CALLOUT)W32kWindowStationDelete;
     Callouts->WindowStationParseProcedure = (PKWIN32_SESSION_CALLOUT)W32kWindowStationParse;
     Callouts->WindowStationOpenProcedure = (PKWIN32_SESSION_CALLOUT)W32kWindowStationOpen;
-    /* TODO: the power event, power state, job, batch flush and data collection callouts */
+    Callouts->JobCallout = W32kJobCallout;
+    /* TODO: the power event, power state, batch flush and data collection callouts */
 }
 
 VOID

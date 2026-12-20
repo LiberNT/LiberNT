@@ -523,13 +523,6 @@ ULONG_PTR WINAPI SetMaxTouchpadSensitivity(ULONG_PTR A1)
     return 0;
 }
 
-ULONG_PTR WINAPI SetProcessRestrictionExemption(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
 ULONG_PTR WINAPI ShellMigrateWindow(ULONG_PTR A1, ULONG_PTR A2, ULONG_PTR A3)
 {
     UNREFERENCED_PARAMETER(A1);
