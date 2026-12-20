@@ -3442,6 +3442,35 @@ LookupName:
         }
     }
 
+    if (FileExisted &&
+        !OpenTargetDirectory &&
+        !NamedDataStream &&
+        FileCB->RequestedType == TypeData &&
+        !(NtfsFileRecordGetHeader(CurrentFile)->Flags & FR_IS_DIRECTORY) &&
+        (Disposition == FILE_SUPERSEDE ||
+         Disposition == FILE_OVERWRITE ||
+         Disposition == FILE_OVERWRITE_IF))
+    {
+        NtfsFileBasicInformation BasicInformation;
+        ULONG Kept;
+
+        Status = NtfsFileRecordGetBasicInformation(CurrentFile, &BasicInformation);
+        if (NT_SUCCESS(Status))
+        {
+            Kept = BasicInformation.FileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
+            if (Kept & ~(ULONG)IrpSp->Parameters.Create.FileAttributes)
+                Status = STATUS_ACCESS_DENIED;
+        }
+        if (!NT_SUCCESS(Status))
+        {
+            NtfsReleaseMetadata(VolCB);
+            KeLeaveCriticalRegion();
+            return NtfsCompleteFailedCreate(VolumeDeviceObject, Irp, FileCB, CurrentFile, CachedRecord, Status);
+        }
+        ASSERT((Kept & ~(ULONG)IrpSp->Parameters.Create.FileAttributes) == 0);
+        ASSERT((FileAttributes & Kept) == Kept);
+    }
+
     /*
      * WOF FILE-provider files become ordinary files as soon as their unnamed
      * data stream is opened for content writes.  Do this before cache sizes
