@@ -6,6 +6,7 @@ extern void func_choice(void);
 extern void func_comp(void);
 extern void func_find(void);
 extern void func_forfiles(void);
+extern void func_more(void);
 extern void func_reg(void);
 extern void func_robocopy(void);
 extern void func_setx(void);
@@ -23,6 +24,7 @@ const struct test winetest_testlist[] =
     { "comp", func_comp },
     { "find", func_find },
     { "forfiles", func_forfiles },
+    { "more", func_more },
     { "reg", func_reg },
     { "robocopy", func_robocopy },
     { "setx", func_setx },

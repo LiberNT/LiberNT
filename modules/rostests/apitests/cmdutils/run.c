@@ -65,7 +65,9 @@ StartTool(PCWSTR Tool, PCWSTR Arguments, HANDLE Input, HANDLE Out, HANDLE Error,
     WCHAR System[MAX_PATH], Command[4096];
 
     GetSystemDirectoryW(System, ARRAYSIZE(System));
-    _snwprintf(Command, ARRAYSIZE(Command), L"\"%ls\\%ls.exe\" %ls", System, Tool, Arguments);
+    /* A tool named with its extension, such as more.com, is started as named; the others are .exe files. */
+    _snwprintf(Command, ARRAYSIZE(Command), L"\"%ls\\%ls%ls\" %ls", System, Tool, wcschr(Tool, L'.') ? L"" : L".exe",
+               Arguments);
     Command[ARRAYSIZE(Command) - 1] = 0;
     Startup.dwFlags = STARTF_USESTDHANDLES;
     Startup.hStdInput = Input;
@@ -290,7 +292,7 @@ LeaveTestFolder(VOID)
 
 /* Capture the direct child's output without waiting for descendants to close inherited writers. */
 static BOOL
-RunToolBoundedOn(PCWSTR Tool, PCWSTR Arguments, HANDLE In, PDWORD Result)
+RunToolBoundedOn(PCWSTR Tool, PCWSTR Arguments, HANDLE In, DWORD Flags, PDWORD Result)
 {
     SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
     PROCESS_INFORMATION Process;
@@ -313,7 +315,7 @@ RunToolBoundedOn(PCWSTR Tool, PCWSTR Arguments, HANDLE In, PDWORD Result)
         return FALSE;
     }
     Started = SetHandleInformation(Read, HANDLE_FLAG_INHERIT, 0) &&
-              StartTool(Tool, Arguments, In, Write, Error, CREATE_NO_WINDOW, &Process);
+              StartTool(Tool, Arguments, In, Write, Error, Flags, &Process);
     CloseHandle(Write);
     CloseHandle(In);
     if (Started)
@@ -339,6 +341,11 @@ RunToolBoundedOn(PCWSTR Tool, PCWSTR Arguments, HANDLE In, PDWORD Result)
         else
         {
             ok(0, "%ls %ls wait returned %lu\n", Tool, Arguments, Wait);
+            if (PeekNamedPipe(Read, Output, sizeof(Output) - 1, &Length, &Available, NULL))
+            {
+                Output[Length] = 0;
+                OutputLength = Length;
+            }
             if (!TerminateProcess(Process.hProcess, MAXDWORD))
                 ok(0, "TerminateProcess failed: %lu\n", GetLastError());
             else if (WaitForSingleObject(Process.hProcess, TOOL_BOUND_MS) != WAIT_OBJECT_0)
@@ -396,7 +403,96 @@ RunToolBounded(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, BOOL InputPipe, PDWOR
         }
     }
 
-    return RunToolBoundedOn(Tool, Arguments, In, Result);
+    return RunToolBoundedOn(Tool, Arguments, In, CREATE_NO_WINDOW, Result);
+}
+
+BOOL
+RunToolBoundedKeys(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, PCWSTR Keys, PDWORD Result)
+{
+    SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
+    HANDLE Console, In;
+    BOOL Success;
+
+    *Result = MAXDWORD;
+    Output[0] = 0;
+    Errors[0] = 0;
+    OutputLength = 0;
+    Console = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &Security,
+                          OPEN_EXISTING, 0, NULL);
+    if (Console == INVALID_HANDLE_VALUE)
+    {
+        ok(0, "Cannot open the console input for %ls: %lu\n", Tool, GetLastError());
+        return FALSE;
+    }
+    In = CreateStream(Input);
+    if (In == INVALID_HANDLE_VALUE)
+    {
+        ok(0, "Cannot create the input of %ls: %lu\n", Tool, GetLastError());
+        CloseHandle(Console);
+        return FALSE;
+    }
+    FlushConsoleInputBuffer(Console);
+    TypeKeys(Console, Keys);
+    Success = RunToolBoundedOn(Tool, Arguments, In, 0, Result);
+    FlushConsoleInputBuffer(Console);
+    CloseHandle(Console);
+    return Success;
+}
+
+BOOL
+RunToolBoundedScreen(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, PCWSTR Keys, HANDLE Screen, PDWORD Result)
+{
+    SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
+    PROCESS_INFORMATION Process;
+    HANDLE Console, In, Error;
+    BOOL Started, Success = FALSE;
+
+    *Result = MAXDWORD;
+    Errors[0] = 0;
+    Console = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &Security,
+                          OPEN_EXISTING, 0, NULL);
+    if (Console == INVALID_HANDLE_VALUE)
+    {
+        ok(0, "Cannot open the console input for %ls: %lu\n", Tool, GetLastError());
+        return FALSE;
+    }
+    In = CreateStream(Input);
+    Error = CreateStream(NULL);
+    if (In == INVALID_HANDLE_VALUE || Error == INVALID_HANDLE_VALUE)
+    {
+        ok(0, "Cannot create the streams of %ls: %lu\n", Tool, GetLastError());
+        if (In != INVALID_HANDLE_VALUE)
+            CloseHandle(In);
+        if (Error != INVALID_HANDLE_VALUE)
+            CloseHandle(Error);
+        CloseHandle(Console);
+        return FALSE;
+    }
+    FlushConsoleInputBuffer(Console);
+    TypeKeys(Console, Keys);
+    Started = StartTool(Tool, Arguments, In, Screen, Error, 0, &Process);
+    CloseHandle(In);
+    if (Started)
+    {
+        if (WaitForSingleObject(Process.hProcess, TOOL_BOUND_MS) == WAIT_OBJECT_0)
+        {
+            Success = GetExitCodeProcess(Process.hProcess, Result);
+        }
+        else
+        {
+            ok(0, "%ls %ls did not end on the console\n", Tool, Arguments);
+            if (!TerminateProcess(Process.hProcess, MAXDWORD))
+                ok(0, "TerminateProcess failed: %lu\n", GetLastError());
+            else if (WaitForSingleObject(Process.hProcess, TOOL_BOUND_MS) != WAIT_OBJECT_0)
+                ok(0, "%ls %ls did not terminate\n", Tool, Arguments);
+        }
+        CloseHandle(Process.hThread);
+        CloseHandle(Process.hProcess);
+    }
+    ReadStream(Error, Errors, sizeof(Errors));
+    FlushConsoleInputBuffer(Console);
+    CloseHandle(Console);
+    return Success;
 }
 
 BOOL
@@ -414,5 +510,5 @@ RunToolBoundedBytes(PCWSTR Tool, PCWSTR Arguments, const VOID *Input, DWORD Size
         ok(0, "Cannot create the input of %ls: %lu\n", Tool, GetLastError());
         return FALSE;
     }
-    return RunToolBoundedOn(Tool, Arguments, In, Result);
+    return RunToolBoundedOn(Tool, Arguments, In, CREATE_NO_WINDOW, Result);
 }
