@@ -2103,8 +2103,57 @@ fail:
 
 static HRESULT WINAPI WshShell3_RegDelete(IWshShell3 *iface, BSTR Name)
 {
+#ifdef __LIBERNT__
+    const WCHAR *path, *value = NULL;
+    WCHAR *subkey = NULL;
+    size_t len;
+    HKEY root;
+    LONG ret;
+
+    TRACE("(%s)\n", debugstr_w(Name));
+
+    if (!Name)
+        return E_POINTER;
+
+    root = get_root_key(Name);
+    if (!root)
+        return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+
+    path = wcschr(Name, '\\');
+    if (!path)
+        return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+    path++;
+
+    len = lstrlenW(path);
+    if (Name[lstrlenW(Name) - 1] == '\\')
+    {
+        if (len)
+            len--;
+    }
+    else
+    {
+        value = wcsrchr(path, '\\');
+        len = value ? value - path : 0;
+        value = value ? value + 1 : path;
+    }
+
+    subkey = malloc((len + 1) * sizeof(WCHAR));
+    if (!subkey)
+        return E_OUTOFMEMORY;
+    memcpy(subkey, path, len * sizeof(WCHAR));
+    subkey[len] = 0;
+
+    if (value)
+        ret = RegDeleteKeyValueW(root, len ? subkey : NULL, value);
+    else
+        ret = RegDeleteKeyW(root, subkey);
+
+    free(subkey);
+    return HRESULT_FROM_WIN32(ret);
+#else
     FIXME("(%s): stub\n", debugstr_w(Name));
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI WshShell3_LogEvent(IWshShell3 *iface, VARIANT *Type, BSTR Message, BSTR Target, VARIANT_BOOL *out_Success)
