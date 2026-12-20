@@ -201,10 +201,17 @@ static void check_file_menu(PCWSTR path, PCWSTR expected, UINT flags)
     PCUITEMID_CHILD child;
     WCHAR command[MAX_PATH * 2] = {}, label[64] = {};
     DWORD size = _countof(command);
-    HRESULT hr = AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_COMMAND, MENU_EXT, L"open", command, &size);
+    PCWSTR extension = PathFindExtensionW(path);
+    bool zip = !lstrcmpiW(extension, L".zip");
+    HRESULT hr = AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_COMMAND, extension, L"open", command, &size);
     ok_hr(hr, S_OK);
     if (FAILED(hr))
         return;
+    if (zip && !wcsstr(command, L"ChoiceHandler"))
+    {
+        skip("Private ZIP opener not selected, command '%ls'\n", command);
+        return;
+    }
     if (!expected)
         expected = wcsstr(command, L"ChoiceHandler") ? L"ChoiceHandler" : L"ClassHandler";
     ok(wcsstr(command, expected) != NULL, "Unexpected command '%ls'\n", command);
@@ -238,15 +245,68 @@ static void check_file_menu(PCWSTR path, PCWSTR expected, UINT flags)
     if (flags == CMF_NORMAL)
     {
         bool foundPrint = false;
+        UINT extracts = 0;
         for (int i = 0; i < GetMenuItemCount(popup); ++i)
         {
+            if (zip)
+            {
+                UINT item = GetMenuItemID(popup, i);
+                char verb[64] = {};
+                if (item && item != (UINT)-1 && menu->GetCommandString(item - 1, GCS_VERBA, NULL, verb, _countof(verb)) == S_OK && !lstrcmpiA(verb, "extract"))
+                    ++extracts;
+            }
             if (GetMenuStringW(popup, i, label, _countof(label), MF_BYPOSITION) && !lstrcmpW(label, L"ClassPrint"))
                 foundPrint = true;
         }
+        if (zip)
+            ok(extracts == 1, "Found %u Extract All commands with the selected ZIP opener\n", extracts);
         ok(foundPrint == !lstrcmpW(expected, L"ClassHandler"),
            "ClassPrint is %s with default '%ls'\n", foundPrint ? "present" : "absent", expected);
     }
     DestroyMenu(popup);
+}
+
+static void check_zip_menu(PCWSTR path)
+{
+    WCHAR zip[MAX_PATH];
+    HKEY profile;
+    LSTATUS err;
+
+    if (FAILED(StringCchCopyW(zip, _countof(zip), path)) || !PathRenameExtensionW(zip, L".zip"))
+    {
+        ok(FALSE, "Could not form the ZIP path\n");
+        return;
+    }
+    HANDLE file = CreateFileW(zip, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(file != INVALID_HANDLE_VALUE, "Creating the ZIP failed with %lu\n", GetLastError());
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+
+    static const BYTE empty_zip[22] = { 'P', 'K', 5, 6 };
+    DWORD written = 0;
+    BOOL saved = WriteFile(file, empty_zip, sizeof(empty_zip), &written, NULL);
+    CloseHandle(file);
+    if (!saved || written != sizeof(empty_zip))
+    {
+        ok(FALSE, "Could not write an empty ZIP\n");
+        DeleteFileW(zip);
+        return;
+    }
+    err = RegOpenKeyExW(HKEY_CURRENT_USER, MENU_FILEEXT, 0, KEY_READ | KEY_WRITE, &profile);
+    ok_long(err, ERROR_SUCCESS);
+    if (err == ERROR_SUCCESS)
+    {
+        set_string(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.zip\\UserChoice", L"ProgId", MENU_APP, profile);
+        err = RegOverridePredefKey(HKEY_CURRENT_USER, profile);
+        ok_long(err, ERROR_SUCCESS);
+        if (err == ERROR_SUCCESS)
+        {
+            check_file_menu(zip, L"ChoiceHandler", CMF_NORMAL);
+            ok_long(RegOverridePredefKey(HKEY_CURRENT_USER, NULL), ERROR_SUCCESS);
+        }
+        RegCloseKey(profile);
+    }
+    ok(DeleteFileW(zip), "Deleting the ZIP failed with %lu\n", GetLastError());
 }
 
 static void check_file_menus(PCWSTR path, PCWSTR expected)
@@ -305,6 +365,7 @@ START_TEST(AssocFileMenu)
         check_file_menus(path, L"ClassHandler");
         set_string(MENU_FILEEXT L"\\UserChoice", L"ProgId", MENU_APP);
         check_file_menus(path, NULL);
+        check_zip_menu(path);
         set_string(MENU_FILEEXT L"\\UserChoice", L"ProgId", L"LiberNT.MenuTest.Missing");
         check_file_menus(path, L"ClassHandler");
     }
