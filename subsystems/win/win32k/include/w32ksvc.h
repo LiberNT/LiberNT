@@ -351,7 +351,7 @@
     W32KSVC(GdiDdDDISetProcessSchedulingPriorityClass, 2, DXG, INVALID, STATUS)
     W32KSVC(GdiDdDDISetQueuedLimit, 1, DXG, INVALID, STATUS)
     W32KSVC(GdiDdDDISetStablePowerState, 1, DXG, INVALID, STATUS)
-    W32KSVC(GdiDdDDISetStereoEnabled, 0, STUB, INVALID, STATUS)
+    W32KSVC(GdiDdDDISetStereoEnabled, 1, STUB, INVALID, STATUS)
     W32KSVC(GdiDdDDISetSyncRefreshCountWaitTarget, 1, DXG, INVALID, STATUS)
     W32KSVC(GdiDdDDISetVidPnSourceHwProtection, 1, DXG, INVALID, STATUS)
     W32KSVC(GdiDdDDISetVidPnSourceOwner, 1, DXG, INVALID, STATUS)

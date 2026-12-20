@@ -90,19 +90,20 @@ processes call the first two, and the other two carry layouts (the 20-byte
 handle entry, the WoW64 dispatcher record) that are not written for 32-bit
 threads yet.
 
-Of the 1482 services, 740 are still `STUB` rows. None of them has a
-published prototype or contract: the SDK and WDK headers, Wine, and the
-Windows 11 public symbol names give their names only. They are 349 `NtUser*`
-calls (the immersive shell, the input stack, the interactive control, DPI
-scaling, the DWM hit test and the private calls of Windows components), 68
-`NtGdi*` calls of the user-mode printer driver bridge (`Eng*` and the `*OBJ_*`
-callbacks, which need the printer driver thunk), 64 other `NtGdi*` calls
-(spooler font embedding, EUDC, colour transforms, the DirectX surface
-interop, DPI scale values), 27 DirectDraw and `D3DKMT` calls without a
-`d3dkmthk.h` prototype, 24 OPM and DDC/CI calls, 22 `NtDxgk*`, 42
-`NtDComposition*`, 21 `NtFlipObject*`, 16 `NtModerncore*`, 8 token manager
-calls and the `NtMIT*`, `NtRIM*` and composition surface families. Each one
-is written once a Windows 11 fact gives its argument shape and behaviour.
+Of the 1482 services, 739 are still `STUB` rows, each waiting for a Windows
+11 fact that the headers, the documentation, Wine and the public symbol names
+do not give. 349 are `NtUser*` calls known by name only (the immersive shell,
+the input stack, the interactive control, DPI scaling, the DWM hit test and
+the private calls of Windows components). 183 are `NtGdi*` calls: the WDK
+`ntgdi.h` gives the prototype of 132 of them, but no document says what they
+do, and Wine leaves every one a stub. They are the user-mode printer driver
+bridge (`Eng*` and the `*OBJ_*` callbacks, which also need the printer driver
+thunk), spooler font embedding and UFIs, EUDC, colour transforms, server
+metafiles, the DirectX surface interop and DPI scale values. 27 more are
+DirectDraw and `D3DKMT` calls, all but three without a `d3dkmthk.h`
+prototype, and 24 are OPM and DDC/CI calls. The rest are 22 `NtDxgk*`, 42
+`NtDComposition*`, 21 `NtFlipObject*`, 16 `NtModerncore*` and 8 token manager
+calls, and the `NtMIT*`, `NtRIM*` and composition surface families.
 
 ### User-mode export surfaces
 
