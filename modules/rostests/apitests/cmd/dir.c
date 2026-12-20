@@ -70,11 +70,99 @@ LineLength(const char *Line)
     return strcspn(Line, "\r\n");
 }
 
+static void
+CheckTotal(int Caller, const char *Output, const char *Label, size_t Gap, const char *Unit)
+{
+    const char *Line = FindLine(Output, Label), *Number;
+    size_t Spaces, Digits, Expected;
+
+    ok(Line != NULL, "Line %d: no \"%s\" line in:\n%s\n", Caller, Label, Output);
+    if (Line == NULL)
+        return;
+    Spaces = strspn(Line + strlen(Label), " ");
+    Number = Line + strlen(Label) + Spaces;
+    Digits = strspn(Number, "0123456789,");
+    Expected = Gap + (Digits < 14 ? 14 - Digits : 0);
+    ok(Digits > 0 && Spaces == Expected && !strncmp(Number + Digits, Unit, strlen(Unit)) &&
+       Number + Digits + strlen(Unit) == Line + LineLength(Line),
+       "Line %d: \"%.*s\" has %lu spaces before a %lu-character number, expected %lu\n", Caller,
+       (int)LineLength(Line), Line, (unsigned long)Spaces, (unsigned long)Digits, (unsigned long)Expected);
+}
+
+static BOOL
+CreateSparseFile(PCWSTR File)
+{
+    FILE_END_OF_FILE_INFO End;
+    DWORD Returned;
+    HANDLE Handle;
+    BOOL Done;
+
+    Handle = CreateFileW(File, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (Handle == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Done = DeviceIoControl(Handle, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &Returned, NULL);
+    End.EndOfFile.QuadPart = 200000000000LL;
+    if (Done)
+        Done = SetFileInformationByHandle(Handle, FileEndOfFileInfo, &End, sizeof(End));
+    CloseHandle(Handle);
+    if (!Done)
+        DeleteFileW(File);
+    return Done;
+}
+
+static void
+TestLargeTotal(PCWSTR Cmd, PCWSTR Dir)
+{
+    WCHAR Arguments[MAX_PATH + 32];
+    const char *Word, *Line;
+    char *Output, Label[64];
+
+    StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"dir \"%s\"", Dir);
+    Output = RunCmd(Cmd, Arguments, FALSE);
+    CheckTotal(__LINE__, Output, "               1 File(s)", 1, " bytes");
+    ok(strstr(Output, " 200,000,000,000 bytes\r\n") != NULL, "no 200 GB total in:\n%s\n", Output);
+    Word = strstr(Output, " Dir(s)");
+    ok(Word != NULL, "no directory total in:\n%s\n", Output);
+    if (Word == NULL)
+        return;
+    Line = Word;
+    while (Line > Output && Line[-1] != '\n')
+        Line--;
+    StringCchPrintfA(Label, ARRAYSIZE(Label), "%.*s", (int)(Word - Line + 7), Line);
+    trace("%ls: %.*s\n", Dir, (int)LineLength(Line), Line);
+    CheckTotal(__LINE__, Output, Label, 2, " bytes free");
+}
+
+static void
+TestLargeTotals(PCWSTR Cmd)
+{
+    WCHAR Root[] = L"A:\\", Dir[MAX_PATH], File[MAX_PATH];
+    DWORD Drives = GetLogicalDrives();
+    int Volumes = 0;
+
+    for (; Root[0] <= L'Z'; Root[0]++)
+    {
+        if (!(Drives & (1 << (Root[0] - L'A'))) || GetDriveTypeW(Root) != DRIVE_FIXED)
+            continue;
+        StringCchPrintfW(Dir, ARRAYSIZE(Dir), L"%sdirtest919", Root);
+        StringCchPrintfW(File, ARRAYSIZE(File), L"%s\\sparse.bin", Dir);
+        CreateDirectoryW(Dir, NULL);
+        if (CreateSparseFile(File))
+        {
+            TestLargeTotal(Cmd, Dir);
+            DeleteFileW(File);
+            Volumes++;
+        }
+        RemoveDirectoryW(Dir);
+    }
+    if (Volumes == 0)
+        skip("No volume takes a 200 GB sparse file\n");
+}
+
 START_TEST(dir)
 {
     WCHAR Cmd[MAX_PATH], Dir[MAX_PATH], Arguments[MAX_PATH + 32];
     char Expected[MAX_PATH + 32], *Output;
-    const char *Line;
 
     GetSystemDirectoryW(Cmd, ARRAYSIZE(Cmd));
     StringCchCatW(Cmd, ARRAYSIZE(Cmd), L"\\cmd.exe");
@@ -88,12 +176,8 @@ START_TEST(dir)
     ok(FindLine(Output, " Volume Serial Number is ") != NULL, "no \" Volume Serial Number is\" line\n");
     StringCchPrintfA(Expected, ARRAYSIZE(Expected), " Directory of %ls", Dir);
     ok(FindLine(Output, Expected) != NULL, "no \"%s\" line\n", Expected);
-    Line = FindLine(Output, "               0 File(s)");
-    ok(Line && LineLength(Line) == 45 && !strncmp(Line + 24, "              0 bytes", 21),
-       "file total: \"%.*s\"\n", Line ? (int)LineLength(Line) : 0, Line ? Line : "");
-    Line = FindLine(Output, "               2 Dir(s)");
-    ok(Line && LineLength(Line) == 50 && !strncmp(Line + LineLength(Line) - 11, " bytes free", 11),
-       "directory total: \"%.*s\"\n", Line ? (int)LineLength(Line) : 0, Line ? Line : "");
+    CheckTotal(__LINE__, Output, "               0 File(s)", 1, " bytes");
+    CheckTotal(__LINE__, Output, "               2 Dir(s)", 2, " bytes free");
 
     StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"dir \"%s\\*.xyz\"", Dir);
     Output = RunCmd(Cmd, Arguments, TRUE);
@@ -101,6 +185,8 @@ START_TEST(dir)
     Output = RunCmd(Cmd, Arguments, FALSE);
     ok(FindLine(Output, Expected) != NULL, "no match, stdout has no \"%s\" line:\n%s\n", Expected, Output);
     ok(strstr(Output, "File(s)") == NULL, "no match, stdout has totals:\n%s\n", Output);
+
+    TestLargeTotals(Cmd);
 
     RemoveDirectoryW(Dir);
 }
