@@ -46,6 +46,28 @@ static BOOL PostRead(PTEST_DEVICE Device, PQUEUED_READ Read, ULONG Length)
     return GetLastError() == ERROR_IO_PENDING;
 }
 
+static DWORD CancelRead(PTEST_DEVICE Device, PQUEUED_READ Read, PULONG Transferred)
+{
+    DWORD Error;
+
+    *Transferred = 0;
+    CancelIoEx(Device->File, &Read->Overlapped);
+    Error = WinUsb_GetOverlappedResult(Device->Interface, &Read->Overlapped, Transferred, TRUE) ? ERROR_SUCCESS
+                                                                                                : GetLastError();
+    CloseHandle(Read->Overlapped.hEvent);
+    return Error;
+}
+
+static VOID DropRead(PTEST_DEVICE Device, PQUEUED_READ Read, BOOL Posted)
+{
+    ULONG Transferred;
+
+    if (Posted)
+        CancelRead(Device, Read, &Transferred);
+    else if (Read->Overlapped.hEvent != NULL)
+        CloseHandle(Read->Overlapped.hEvent);
+}
+
 static DWORD FinishRead(PTEST_DEVICE Device, PQUEUED_READ Read, PULONG Transferred)
 {
     DWORD Error;
@@ -53,9 +75,7 @@ static DWORD FinishRead(PTEST_DEVICE Device, PQUEUED_READ Read, PULONG Transferr
     *Transferred = 0;
     if (WaitForSingleObject(Read->Overlapped.hEvent, 10000) != WAIT_OBJECT_0)
     {
-        CancelIoEx(Device->File, &Read->Overlapped);
-        WinUsb_GetOverlappedResult(Device->Interface, &Read->Overlapped, Transferred, TRUE);
-        CloseHandle(Read->Overlapped.hEvent);
+        CancelRead(Device, Read, Transferred);
         return TEST_TIMEOUT_ERROR;
     }
     Error = WinUsb_GetOverlappedResult(Device->Interface, &Read->Overlapped, Transferred, FALSE) ? ERROR_SUCCESS
@@ -64,7 +84,7 @@ static DWORD FinishRead(PTEST_DEVICE Device, PQUEUED_READ Read, PULONG Transferr
     return Error;
 }
 
-static VOID TestQueuedReads(PTEST_DEVICE Device, ULONG Length)
+static VOID TestCancelledReads(PTEST_DEVICE Device, ULONG Length)
 {
     QUEUED_READ First, Second;
     ULONG FirstLength, SecondLength;
@@ -82,16 +102,41 @@ static VOID TestQueuedReads(PTEST_DEVICE Device, ULONG Length)
     ok(SecondPosted, "Second read of %lu did not pend: %lu\n", Length, GetLastError());
     if (!FirstPosted || !SecondPosted)
     {
-        SetIdle(Device->Interface, 1);
-        if (FirstPosted)
-            FinishRead(Device, &First, &FirstLength);
-        else if (First.Overlapped.hEvent != NULL)
-            CloseHandle(First.Overlapped.hEvent);
-        if (SecondPosted)
-            FinishRead(Device, &Second, &SecondLength);
-        else if (Second.Overlapped.hEvent != NULL)
-            CloseHandle(Second.Overlapped.hEvent);
-        SetIdle(Device->Interface, 0);
+        DropRead(Device, &First, FirstPosted);
+        DropRead(Device, &Second, SecondPosted);
+        return;
+    }
+
+    FirstError = CancelRead(Device, &First, &FirstLength);
+    SecondError = CancelRead(Device, &Second, &SecondLength);
+    ok(FirstError == ERROR_OPERATION_ABORTED && FirstLength == 0, "Cancelled first read of %lu: error %lu, %lu bytes\n",
+       Length, FirstError, FirstLength);
+    ok(First.Buffer[0] == 0xCC, "Cancelled first read of %lu wrote data\n", Length);
+    ok(SecondError == ERROR_OPERATION_ABORTED && SecondLength == 0,
+       "Cancelled second read of %lu: error %lu, %lu bytes\n", Length, SecondError, SecondLength);
+    ok(Second.Buffer[0] == 0xCC, "Cancelled second read of %lu wrote data\n", Length);
+}
+
+static VOID TestQueuedReads(PTEST_DEVICE Device, ULONG Length)
+{
+    QUEUED_READ First, Second;
+    ULONG FirstLength, SecondLength;
+    DWORD FirstError, SecondError;
+    BOOL FirstPosted, SecondPosted, Reporting;
+
+    if (!SetIdle(Device->Interface, 0))
+    {
+        ok(0, "SET_IDLE(0) failed: %lu\n", GetLastError());
+        return;
+    }
+    FirstPosted = PostRead(Device, &First, Length);
+    ok(FirstPosted, "First read of %lu did not pend: %lu\n", Length, GetLastError());
+    SecondPosted = PostRead(Device, &Second, Length);
+    ok(SecondPosted, "Second read of %lu did not pend: %lu\n", Length, GetLastError());
+    if (!FirstPosted || !SecondPosted)
+    {
+        DropRead(Device, &First, FirstPosted);
+        DropRead(Device, &Second, SecondPosted);
         return;
     }
     ok(WaitForSingleObject(First.Overlapped.hEvent, 0) == WAIT_TIMEOUT, "First read of %lu ended before any report\n",
@@ -99,7 +144,14 @@ static VOID TestQueuedReads(PTEST_DEVICE Device, ULONG Length)
     ok(WaitForSingleObject(Second.Overlapped.hEvent, 0) == WAIT_TIMEOUT, "Second read of %lu ended before any report\n",
        Length);
 
-    ok(SetIdle(Device->Interface, 1), "SET_IDLE(1) failed: %lu\n", GetLastError());
+    Reporting = SetIdle(Device->Interface, 1);
+    ok(Reporting, "SET_IDLE(1) failed: %lu\n", GetLastError());
+    if (!Reporting)
+    {
+        DropRead(Device, &First, TRUE);
+        DropRead(Device, &Second, TRUE);
+        return;
+    }
     FirstError = FinishRead(Device, &First, &FirstLength);
     SecondError = FinishRead(Device, &Second, &SecondLength);
     ok(SetIdle(Device->Interface, 0), "SET_IDLE(0) failed: %lu\n", GetLastError());
@@ -129,6 +181,7 @@ static VOID RunQueuedReads(ULONG Length)
         CloseTestDevice(&Device);
         return;
     }
+    TestCancelledReads(&Device, Length);
     TestQueuedReads(&Device, Length);
     CloseTestDevice(&Device);
 }
