@@ -1948,6 +1948,10 @@ static BOOL WCMD_move_one(const WCHAR *src, const WCHAR *dest, BOOL *skipped)
 
 RETURN_CODE WCMD_move(void)
 {
+  struct move_entry {
+    struct move_entry *next;
+    WCHAR name[];
+  } *head = NULL, **tail = &head, *entry;
   WIN32_FIND_DATAW fd;
   HANDLE           hff;
   WCHAR            input[MAX_PATH];
@@ -1956,7 +1960,7 @@ RETURN_CODE WCMD_move(void)
   WCHAR            dest[MAX_PATH];
   WCHAR           *filepart = NULL;
   BOOL             wildcards, destisdir, sourceisdir = FALSE, skipped;
-  DWORD            attribs, files = 0, entries = 0, moved = 0;
+  DWORD            attribs, error, moved = 0;
 
   if (param1[0] == 0x00) {
     WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_SYNTAXERR));
@@ -1977,42 +1981,53 @@ RETURN_CODE WCMD_move(void)
 
   hff = FindFirstFileW(input, &fd);
   if (hff == INVALID_HANDLE_VALUE) {
-    if (wildcards)
+    error = GetLastError();
+    if (wildcards && error == ERROR_FILE_NOT_FOUND)
       WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_NOFILEFOUND));
     else
-      WCMD_print_system_message(GetLastError());
+      WCMD_print_system_message(error);
     return errorlevel = ERROR_INVALID_FUNCTION;
   }
   do {
-    entries++;
-    if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-      files++;
-    else if (!wildcards)
-      sourceisdir = TRUE;
-  } while (FindNextFileW(hff, &fd));
-  FindClose(hff);
+    size_t bytes;
 
-  if (wildcards && files == 0) {
-    WCMD_print_system_message(entries ? ERROR_INVALID_NAME : ERROR_FILE_NOT_FOUND);
-    return errorlevel = ERROR_INVALID_FUNCTION;
-  }
-  if (files > 1 && !destisdir) {
-    WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_MOVEMULTIPLE));
-    return errorlevel = ERROR_INVALID_FUNCTION;
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+      if (wildcards)
+        continue;
+      sourceisdir = TRUE;
+    }
+    if (head && !destisdir) {
+      FindClose(hff);
+      WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_MOVEMULTIPLE));
+      errorlevel = ERROR_INVALID_FUNCTION;
+      goto cleanup;
+    }
+    bytes = (wcslen(fd.cFileName) + 1) * sizeof(WCHAR);
+    entry = malloc(sizeof(*entry) + bytes);
+    if (!entry) {
+      FindClose(hff);
+      WCMD_print_system_message(ERROR_NOT_ENOUGH_MEMORY);
+      errorlevel = ERROR_INVALID_FUNCTION;
+      goto cleanup;
+    }
+    memcpy(entry->name, fd.cFileName, bytes);
+    entry->next = NULL;
+    *tail = entry;
+    tail = &entry->next;
+  } while (FindNextFileW(hff, &fd));
+  error = GetLastError();
+  FindClose(hff);
+  if (error != ERROR_NO_MORE_FILES || !head) {
+    WCMD_print_system_message(error == ERROR_NO_MORE_FILES ? ERROR_INVALID_NAME : error);
+    errorlevel = ERROR_INVALID_FUNCTION;
+    goto cleanup;
   }
 
   errorlevel = NO_ERROR;
-  hff = FindFirstFileW(input, &fd);
-  if (hff == INVALID_HANDLE_VALUE) {
-    WCMD_print_system_message(GetLastError());
-    return errorlevel = ERROR_INVALID_FUNCTION;
-  }
-  do {
-    if (wildcards && (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-      continue;
-    *filepart = L'\0';
-    if (FAILED(StringCchPrintfW(src, ARRAY_SIZE(src), L"%s%s", input, fd.cFileName)) ||
-        FAILED(destisdir ? StringCchPrintfW(dest, ARRAY_SIZE(dest), L"%s\\%s", output, fd.cFileName)
+  *filepart = L'\0';
+  for (entry = head; entry; entry = entry->next) {
+    if (FAILED(StringCchPrintfW(src, ARRAY_SIZE(src), L"%s%s", input, entry->name)) ||
+        FAILED(destisdir ? StringCchPrintfW(dest, ARRAY_SIZE(dest), L"%s\\%s", output, entry->name)
                          : StringCchCopyW(dest, ARRAY_SIZE(dest), output))) {
       WCMD_print_system_message(ERROR_FILENAME_EXCED_RANGE);
       errorlevel = ERROR_INVALID_FUNCTION;
@@ -2028,10 +2043,15 @@ RETURN_CODE WCMD_move(void)
     } else if (!skipped) {
       moved++;
     }
-  } while (FindNextFileW(hff, &fd));
-  FindClose(hff);
+  }
 
   WCMD_output(WCMD_LoadMessage(sourceisdir ? WCMD_LNT_DIRSMOVED : WCMD_LNT_FILESMOVED), moved);
+cleanup:
+  while (head) {
+    entry = head;
+    head = head->next;
+    free(entry);
+  }
   return errorlevel;
 }
 #else

@@ -10,3 +10,10 @@ host_extract("${fixture}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/a
 add_executable(cmd_fixture fixture.c "${fixture}")
 target_include_directories(cmd_fixture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME cmd.fixture COMMAND cmd_fixture)
+
+set(move "${CMAKE_CURRENT_BINARY_DIR}/move.h")
+host_extract("${move}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/base/shell/cmd/builtins.c"
+    BLOCKS "RETURN_CODE WCMD_move(void)" "}")
+add_executable(cmd_move move.c "${move}")
+target_include_directories(cmd_move PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME cmd.move COMMAND cmd_move)
