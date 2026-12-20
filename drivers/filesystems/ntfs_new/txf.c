@@ -843,7 +843,7 @@ NtfsTxfDeleteTree(_In_ PVolumeContextBlock VolCB,
     UNICODE_STRING Child;
     HANDLE Handle;
     PUCHAR Buffer;
-    NTSTATUS Status;
+    NTSTATUS Status, ScanStatus;
     BOOLEAN Restart = TRUE;
 
     Status = NtfsTxfOpen(VolCB, Path, FILE_LIST_DIRECTORY, 0, FILE_OPEN,
@@ -874,12 +874,20 @@ NtfsTxfDeleteTree(_In_ PVolumeContextBlock VolCB,
         }
         if (!NT_SUCCESS(NtfsTxfChild(&Child, Path, Entry->FileName, (USHORT)Entry->FileNameLength)))
             break;
-        NtfsTxfDeleteTree(VolCB, &Child, FALSE);
+        ScanStatus = NtfsTxfDeleteTree(VolCB, &Child, FALSE);
         NtfsTxfFreeString(&Child);
+        if (!NT_SUCCESS(ScanStatus))
+        {
+            ExFreePoolWithTag(Buffer, TAG_NTFS_TXF);
+            ZwClose(Handle);
+            return ScanStatus;
+        }
         Restart = TRUE;
     }
     ExFreePoolWithTag(Buffer, TAG_NTFS_TXF);
     ZwClose(Handle);
+    if (!NT_SUCCESS(Status) && Status != STATUS_NO_MORE_FILES)
+        return Status;
     return ChildrenOnly ? STATUS_SUCCESS : NtfsTxfDeleteOne(VolCB, Path);
 }
 
@@ -1958,21 +1966,25 @@ NtfsTxfApply(_In_ PNTFS_TXF_TRANSACTION Txf)
 }
 
 static
-VOID
+BOOLEAN
 NtfsTxfDiscard(_In_ PNTFS_TXF_TRANSACTION Txf)
 {
     PLIST_ENTRY Entry;
+    BOOLEAN Complete = TRUE;
 
     for (Entry = Txf->Changes.Flink; Entry != &Txf->Changes; Entry = Entry->Flink)
     {
         PNTFS_TXF_CHANGE Change = CONTAINING_RECORD(Entry, NTFS_TXF_CHANGE, Link);
 
         if ((Change->Kind == NtfsTxfCreated || Change->Kind == NtfsTxfShadow) &&
-            Change->Physical.Buffer && NtfsTxfExists(Txf->VolCB, &Change->Physical))
+            Change->Physical.Buffer && NtfsTxfExists(Txf->VolCB, &Change->Physical) &&
+            !NT_SUCCESS(NtfsTxfDeleteTree(Txf->VolCB, &Change->Physical, FALSE)))
         {
-            NtfsTxfDeleteTree(Txf->VolCB, &Change->Physical, FALSE);
+            DPRINT1("TxF: discard of %wZ left residue, left to recovery\n", &Change->Physical);
+            Complete = FALSE;
         }
     }
+    return Complete;
 }
 
 static
@@ -1989,7 +2001,7 @@ NtfsTxfEnd(_In_ PNTFS_TXF_TRANSACTION Txf,
     if (Complete)
     {
         NtfsTxfDeleteLog(Txf);
-        NtfsTxfDiscard(Txf);
+        Complete = NtfsTxfDiscard(Txf);
     }
     else if (Txf->LogHandle)
     {
