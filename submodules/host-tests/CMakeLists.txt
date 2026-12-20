@@ -26,6 +26,7 @@ option(HOST_TEST_NTDLL "Build native NT loader and runtime tests" ON)
 option(HOST_TEST_RTL "Build native kernel runtime library tests" ON)
 option(HOST_TEST_FSRTL "Build native file system runtime library tests" ON)
 option(HOST_TEST_GETMAC "Build native getmac tests" ON)
+option(HOST_TEST_POWERSHELL "Build native Windows PowerShell launcher tests" ON)
 option(HOST_TEST_LNTEXPAND "Build native storage expander tests" ON)
 option(HOST_TEST_DEFRAG "Build native drive optimization tests" ON)
 option(HOST_TEST_MKDISKIMG "Build native disk image creator tests" ON)
@@ -397,6 +398,10 @@ endif()
 
 if(BUILD_TESTING)
     add_subdirectory(ifmon)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_POWERSHELL)
+    add_subdirectory(powershell)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_LNTEXPAND)
