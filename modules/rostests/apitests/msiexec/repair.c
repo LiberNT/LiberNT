@@ -185,11 +185,15 @@ static BOOL overwrite_file(PCWSTR path, PCSTR data, BOOL modified)
     {
         time.LowPart = created.dwLowDateTime;
         time.HighPart = created.dwHighDateTime;
+        /* FAT stores the last write time in two-second units. */
+        time.QuadPart -= time.QuadPart % 20000000ULL;
+        created.dwLowDateTime = time.LowPart;
+        created.dwHighDateTime = time.HighPart;
         if (modified)
             time.QuadPart += 36000000000ULL;
         written_at.dwLowDateTime = time.LowPart;
         written_at.dwHighDateTime = time.HighPart;
-        res = SetFileTime(file, NULL, NULL, &written_at);
+        res = SetFileTime(file, &created, NULL, &written_at);
     }
     CloseHandle(file);
     return res;
@@ -380,10 +384,26 @@ static void test_reinstall_modes(const FIXTURE *fixture, PCSTR replacement, BOOL
 
     for (i = 0; Modes[i]; i++)
     {
+        WIN32_FILE_ATTRIBUTE_DATA data;
+        LONG order;
+        BOOL valid;
         BOOL written = overwrite_file(fixture->TargetFile, replacement, modified);
 
         ok(written, "Cannot change %ls: %lu\n", fixture->TargetFile, GetLastError());
         if (!written)
+            return;
+        if (!GetFileAttributesExW(fixture->TargetFile, GetFileExInfoStandard, &data))
+        {
+            ok(0, "Cannot read file times before /f%c: %lu\n", Modes[i], GetLastError());
+            return;
+        }
+        order = CompareFileTime(&data.ftLastWriteTime, &data.ftCreationTime);
+        valid = modified ? order > 0 : order == 0;
+        ok(valid,
+           "Before /f%c, modified %d: created %08lx%08lx, written %08lx%08lx\n", Modes[i], modified,
+           data.ftCreationTime.dwHighDateTime, data.ftCreationTime.dwLowDateTime,
+           data.ftLastWriteTime.dwHighDateTime, data.ftLastWriteTime.dwLowDateTime);
+        if (!valid)
             return;
         StringCbPrintfW(arguments, sizeof(arguments), L"/qn /f%hc \"%ls\"", Modes[i], fixture->Package);
         code = run_msiexec(arguments);
