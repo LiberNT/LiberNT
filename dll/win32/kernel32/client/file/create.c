@@ -10,30 +10,43 @@
 #define NDEBUG
 #include <debug.h>
 
+typedef struct _FILE_FLAG_OPTION
+{
+    DWORD Flag;
+    ULONG Option;
+} FILE_FLAG_OPTION;
+
+static const FILE_FLAG_OPTION FileFlagOptions[] =
+{
+    { FILE_FLAG_WRITE_THROUGH, FILE_WRITE_THROUGH },
+    { FILE_FLAG_NO_BUFFERING, FILE_NO_INTERMEDIATE_BUFFERING },
+    { FILE_FLAG_RANDOM_ACCESS, FILE_RANDOM_ACCESS },
+    { FILE_FLAG_SEQUENTIAL_SCAN, FILE_SEQUENTIAL_ONLY },
+    { FILE_FLAG_DELETE_ON_CLOSE, FILE_DELETE_ON_CLOSE },
+    { FILE_FLAG_BACKUP_SEMANTICS, FILE_OPEN_FOR_BACKUP_INTENT },
+    { FILE_FLAG_OPEN_REPARSE_POINT, FILE_OPEN_REPARSE_POINT },
+    { FILE_FLAG_OPEN_NO_RECALL, FILE_OPEN_NO_RECALL },
+};
+
+C_ASSERT(CREATE_NEW == 1 && CREATE_ALWAYS == 2 && OPEN_EXISTING == 3 && OPEN_ALWAYS == 4 && TRUNCATE_EXISTING == 5);
+
+static const ULONG FileDispositions[TRUNCATE_EXISTING + 1] =
+{
+    0, FILE_CREATE, FILE_OVERWRITE_IF, FILE_OPEN, FILE_OPEN_IF, FILE_OPEN
+};
+
 static ULONG
 FileOpenOptions(
     _In_ DWORD Flags)
 {
-    ULONG Options = 0;
+    ULONG Options = (Flags & FILE_FLAG_OVERLAPPED) ? 0 : FILE_SYNCHRONOUS_IO_NONALERT;
+    SIZE_T Index;
 
-    if (!(Flags & FILE_FLAG_OVERLAPPED))
-        Options |= FILE_SYNCHRONOUS_IO_NONALERT;
-    if (Flags & FILE_FLAG_WRITE_THROUGH)
-        Options |= FILE_WRITE_THROUGH;
-    if (Flags & FILE_FLAG_NO_BUFFERING)
-        Options |= FILE_NO_INTERMEDIATE_BUFFERING;
-    if (Flags & FILE_FLAG_RANDOM_ACCESS)
-        Options |= FILE_RANDOM_ACCESS;
-    if (Flags & FILE_FLAG_SEQUENTIAL_SCAN)
-        Options |= FILE_SEQUENTIAL_ONLY;
-    if (Flags & FILE_FLAG_DELETE_ON_CLOSE)
-        Options |= FILE_DELETE_ON_CLOSE;
-    if (Flags & FILE_FLAG_BACKUP_SEMANTICS)
-        Options |= FILE_OPEN_FOR_BACKUP_INTENT;
-    if (Flags & FILE_FLAG_OPEN_REPARSE_POINT)
-        Options |= FILE_OPEN_REPARSE_POINT;
-    if (Flags & FILE_FLAG_OPEN_NO_RECALL)
-        Options |= FILE_OPEN_NO_RECALL;
+    for (Index = 0; Index < ARRAYSIZE(FileFlagOptions); Index++)
+    {
+        if (Flags & FileFlagOptions[Index].Flag)
+            Options |= FileFlagOptions[Index].Option;
+    }
     /* TODO: FILE_FLAG_SESSION_AWARE is not passed on as FILE_SESSION_AWARE */
     return Options;
 }
@@ -46,11 +59,26 @@ SetQualityOfService(
 {
     if (!(Flags & SECURITY_SQOS_PRESENT))
         return;
+    switch (Flags & SECURITY_DELEGATION)
+    {
+        case SECURITY_ANONYMOUS:
+            Qos->ImpersonationLevel = SecurityAnonymous;
+            break;
+        case SECURITY_IDENTIFICATION:
+            Qos->ImpersonationLevel = SecurityIdentification;
+            break;
+        case SECURITY_IMPERSONATION:
+            Qos->ImpersonationLevel = SecurityImpersonation;
+            break;
+        default:
+            Qos->ImpersonationLevel = SecurityDelegation;
+            break;
+    }
     Qos->Length = sizeof(*Qos);
-    Qos->ImpersonationLevel = (SECURITY_IMPERSONATION_LEVEL)((Flags >> 16) & 3);
-    Qos->ContextTrackingMode = (Flags & SECURITY_CONTEXT_TRACKING) ? SECURITY_DYNAMIC_TRACKING
-                                                                  : SECURITY_STATIC_TRACKING;
-    Qos->EffectiveOnly = (Flags & SECURITY_EFFECTIVE_ONLY) != 0;
+    Qos->ContextTrackingMode = SECURITY_STATIC_TRACKING;
+    if (Flags & SECURITY_CONTEXT_TRACKING)
+        Qos->ContextTrackingMode = SECURITY_DYNAMIC_TRACKING;
+    Qos->EffectiveOnly = (Flags & SECURITY_EFFECTIVE_ONLY) ? TRUE : FALSE;
     Attributes->SecurityQualityOfService = Qos;
 }
 
@@ -136,30 +164,13 @@ CreateFileW(
         SetLastError(ERROR_PATH_NOT_FOUND);
         return INVALID_HANDLE_VALUE;
     }
-    switch (dwCreationDisposition)
-    {
-        case CREATE_NEW:
-            Disposition = FILE_CREATE;
-            break;
-        case CREATE_ALWAYS:
-            Disposition = FILE_OVERWRITE_IF;
-            break;
-        case OPEN_EXISTING:
-        case TRUNCATE_EXISTING:
-            Disposition = FILE_OPEN;
-            break;
-        case OPEN_ALWAYS:
-            Disposition = FILE_OPEN_IF;
-            break;
-        default:
-            SetLastError(ERROR_INVALID_PARAMETER);
-            return INVALID_HANDLE_VALUE;
-    }
-    if (dwCreationDisposition == TRUNCATE_EXISTING && !(dwDesiredAccess & GENERIC_WRITE))
+    if (dwCreationDisposition < CREATE_NEW || dwCreationDisposition > TRUNCATE_EXISTING ||
+        (dwCreationDisposition == TRUNCATE_EXISTING && !(dwDesiredAccess & GENERIC_WRITE)))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return INVALID_HANDLE_VALUE;
     }
+    Disposition = FileDispositions[dwCreationDisposition];
 
     Options = FileOpenOptions(dwFlagsAndAttributes);
     if (!(dwFlagsAndAttributes & FILE_FLAG_BACKUP_SEMANTICS))
@@ -479,8 +490,10 @@ ReOpenFile(
 
     InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE, hOriginalFile, NULL);
     SetQualityOfService(&Attributes, &Qos, dwFlagsAndAttributes);
+    /* TODO: FILE_FLAG_OPEN_NO_RECALL is not passed on as FILE_OPEN_NO_RECALL */
     Status = NtCreateFile(&Handle, dwDesiredAccess | SYNCHRONIZE | FILE_READ_ATTRIBUTES, &Attributes, &Io, NULL, 0,
-                          dwShareMode, FILE_OPEN, FILE_NON_DIRECTORY_FILE | FileOpenOptions(dwFlagsAndAttributes),
+                          dwShareMode, FILE_OPEN,
+                          FILE_NON_DIRECTORY_FILE | FileOpenOptions(dwFlagsAndAttributes & ~FILE_FLAG_OPEN_NO_RECALL),
                           NULL, 0);
     if (!NT_SUCCESS(Status))
     {
