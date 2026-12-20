@@ -128,6 +128,7 @@ static VOID
 WriteText(DWORD StdHandle, PCWSTR Text, size_t Length)
 {
     HANDLE Handle = GetStdHandle(StdHandle);
+    const CHAR *Next = Bytes;
     DWORD Mode, Written;
     int Size;
 
@@ -140,8 +141,14 @@ WriteText(DWORD StdHandle, PCWSTR Text, size_t Length)
         return;
     }
     Size = WideCharToMultiByte(CP_ACP, 0, Text, (int)Length, Bytes, sizeof(Bytes), NULL, NULL);
-    if (Size > 0)
-        WriteFile(Handle, Bytes, (DWORD)Size, &Written, NULL);
+    while (Size > 0)
+    {
+        if (!WriteFile(Handle, Next, (DWORD)Size, &Written, NULL) || !Written)
+            return;
+        assert(Written <= (DWORD)Size);
+        Next += Written;
+        Size -= (int)Written;
+    }
 }
 
 static PCWSTR
