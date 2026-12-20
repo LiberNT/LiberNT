@@ -534,7 +534,7 @@ static
 NTSTATUS
 W32kWaitQueue(
     _Inout_ PW32K_QUEUE Queue,
-    _In_opt_ PKEVENT Extra,
+    _In_opt_ PVOID Extra,
     _In_opt_ PLARGE_INTEGER Timeout)
 {
     PVOID Objects[2];
@@ -719,13 +719,30 @@ W32kSendToOtherThread(
     _In_ LPARAM LParam,
     _Inout_ PW32K_SEND_REQUEST Request)
 {
-    PW32K_QUEUE Receiver = W32kWindowQueue(Window);
+    PW32K_QUEUE Receiver;
     PW32K_QUEUE Sender = W32kCurrentQueue();
     PW32K_SENT_MESSAGE Sent;
+    W32K_THREAD_LOCK WindowLock;
+    BOOLEAN Gone;
     LRESULT Result;
     NTSTATUS Status;
 
     ASSERT(W32kIsUserLockedExclusive());
+
+    if (Request->Kind == W32kSentSync && Sender != NULL && W32kCompletionsActive(Sender))
+    {
+        W32kThreadLock(Window, &WindowLock);
+        W32kDrainCompletions(Sender);
+        Gone = (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) != 0;
+        W32kThreadUnlock(&WindowLock);
+        if (Gone)
+        {
+            W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+            return 0;
+        }
+    }
+
+    Receiver = W32kWindowQueue(Window);
     ASSERT(Receiver != NULL);
 
     if (Receiver->Exiting || (Request->Kind != W32kSentNotify && Sender == NULL))
@@ -1189,6 +1206,7 @@ W32kCreateQueue(
     InitializeListHead(&Queue->Windows);
     InitializeListHead(&Queue->Events);
     InitializeListHead(&Queue->InputContexts);
+    W32kInitializeCompletions(Queue);
     Queue->NextTimerId = W32K_FIRST_THREAD_TIMER;
     W32Thread->FullState = Queue;
     return STATUS_SUCCESS;
@@ -1260,6 +1278,7 @@ W32kDestroyQueue(
         ExFreePoolWithTag(Timer, W32K_TAG_TIMER);
     }
 
+    W32kCloseCompletions(Queue);
     ObDereferenceObject(Queue->Event);
     ZwClose(Queue->EventHandle);
     W32kDetachExitingThread(W32Thread);
@@ -1549,6 +1568,7 @@ BOOLEAN
 W32kPeekMessageLocked(
     _Inout_ PW32K_QUEUE Queue,
     _In_ PW32K_MESSAGE_FILTER Filter,
+    _In_ BOOLEAN Get,
     _Out_ PMSG Message)
 {
     ULONG Types = HIWORD(Filter->Flags);
@@ -1560,10 +1580,19 @@ W32kPeekMessageLocked(
 
     W32kDispatchSentMessages(Queue);
     W32kProcessQueueEvents(Queue);
+    if (W32kCompletionsActive(Queue))
+    {
+        W32kRefreshQueueBits(Queue);
+        if (Get ? (Filter->Flags & PM_REMOVE) != 0 :
+                  (Filter->Window != NULL || Queue->WakeBits != 0 || W32kHasDispatcherRecord()))
+            W32kDrainCompletions(Queue);
+    }
     Queue->ChangedBits = 0;
 
     if ((Types & QS_POSTMESSAGE) && W32kPeekPosted(Queue, Filter, Message))
     {
+        if (Filter->Flags & PM_REMOVE)
+            W32kDispatchNotificationRetrieved(Queue, Message);
         Queue->MessageTime = Message->time;
         Queue->MessagePos = MAKELONG(Message->pt.x, Message->pt.y);
         W32kRefreshQueueBits(Queue);
@@ -1590,6 +1619,9 @@ W32kPeekMessageLocked(
         W32kRefreshQueueBits(Queue);
         return TRUE;
     }
+
+    if (W32kNotificationsPending(Queue) && (Get || HIWORD(Filter->Flags) == 0) && Filter->Window != W32K_HWND_TOPMOST)
+        W32kDispatchNotifications(Queue);
 
     if ((Types & QS_PAINT) && W32kPeekPaint(Queue, Filter, Message))
     {
@@ -1647,7 +1679,7 @@ W32kGetMessageLocked(
     for (;;)
     {
         KeClearEvent(Queue->Event);
-        if (W32kPeekMessageLocked(Queue, Filter, Message))
+        if (W32kPeekMessageLocked(Queue, Filter, Wait, Message))
             break;
         if (!Wait)
         {
@@ -1662,11 +1694,11 @@ W32kGetMessageLocked(
         if (Delay >= 0)
         {
             Timeout.QuadPart = -Delay * 10000;
-            Status = W32kWaitQueue(Queue, NULL, &Timeout);
+            Status = W32kWaitQueue(Queue, W32kCompletionWaitObject(Queue), &Timeout);
         }
         else
         {
-            Status = W32kWaitQueue(Queue, NULL, NULL);
+            Status = W32kWaitQueue(Queue, W32kCompletionWaitObject(Queue), NULL);
         }
         Queue->WakeMask = 0;
         if (!NT_SUCCESS(Status))
@@ -1843,6 +1875,8 @@ NtUserWaitMessage(VOID)
     {
         KeClearEvent(Queue->Event);
         W32kDispatchSentMessages(Queue);
+        if (W32kDrainCompletions(Queue))
+            break;
         W32kRefreshQueueBits(Queue);
         if (Queue->ChangedBits & (QS_ALLINPUT | QS_ALLPOSTMESSAGE | W32K_QS_EVENT))
             break;
@@ -1851,7 +1885,7 @@ NtUserWaitMessage(VOID)
         Queue->ChangedMask = QS_ALLINPUT | QS_ALLPOSTMESSAGE | W32K_QS_EVENT;
         Delay = W32kNextTimerDelay(Queue);
         Timeout.QuadPart = -Delay * 10000;
-        Status = W32kWaitQueue(Queue, NULL, Delay >= 0 ? &Timeout : NULL);
+        Status = W32kWaitQueue(Queue, W32kCompletionWaitObject(Queue), Delay >= 0 ? &Timeout : NULL);
         Queue->ChangedMask = 0;
         if (!NT_SUCCESS(Status))
             break;
@@ -1887,10 +1921,12 @@ NtUserMsgWaitForMultipleObjectsEx(
     PW32K_THREAD W32Thread;
     PW32K_QUEUE Queue;
     LARGE_INTEGER Timeout;
+    LARGE_INTEGER NoWait;
     LONGLONG Delay;
     ULONGLONG Deadline = 0;
     ULONG Index;
     ULONG Depth;
+    ULONG WaitCount;
     PVOID Object;
     NTSTATUS Status = STATUS_SUCCESS;
 
@@ -1956,6 +1992,22 @@ NtUserMsgWaitForMultipleObjectsEx(
             break;
         }
 
+        WaitCount = Count + 1;
+        if (!(Flags & MWMO_WAITALL) && W32kCompletionsActive(Queue))
+        {
+            if (Count != 0)
+            {
+                NoWait.QuadPart = 0;
+                Status = ZwWaitForMultipleObjects(Count, Handles, WaitAny, FALSE, &NoWait);
+                if (Status != STATUS_TIMEOUT)
+                    break;
+            }
+            if (W32kDrainCompletions(Queue))
+                continue;
+            if (Count + 2 <= MAXIMUM_WAIT_OBJECTS)
+                Handles[WaitCount++] = W32kCompletionWaitHandle(Queue);
+        }
+
         if (Flags & MWMO_INPUTAVAILABLE)
             Queue->WakeMask = Mask;
         else
@@ -1975,13 +2027,15 @@ NtUserMsgWaitForMultipleObjectsEx(
         W32kSetThreadIdle(Queue->Thread);
         /* FIXME: MWMO_ALERTABLE waits in kernel mode, so user APCs are not delivered during it */
         Depth = W32kLeaveUserForCallout();
-        Status = ZwWaitForMultipleObjects(Count + 1, Handles, (Flags & MWMO_WAITALL) ? WaitAll : WaitAny,
+        Status = ZwWaitForMultipleObjects(WaitCount, Handles, (Flags & MWMO_WAITALL) ? WaitAll : WaitAny,
                                           (Flags & MWMO_ALERTABLE) != 0, Delay >= 0 ? &Timeout : NULL);
         W32kEnterUserAfterCallout(Depth);
         Queue->WakeMask = 0;
         Queue->ChangedMask = 0;
 
         if (Status == (NTSTATUS)(STATUS_WAIT_0 + Count))
+            continue;
+        if (WaitCount > Count + 1 && Status == (NTSTATUS)(STATUS_WAIT_0 + Count + 1))
             continue;
         if (Status == STATUS_TIMEOUT && (Milliseconds == INFINITE || W32kGetTickCount64() < Deadline))
             continue;
@@ -2030,6 +2084,8 @@ NtUserGetQueueStatus(
         return 0;
     }
     Queue = W32kThreadQueue(W32Thread);
+    if (Flags & QS_POSTMESSAGE)
+        W32kDrainCompletions(Queue);
     W32kRefreshQueueBits(Queue);
     Result = MAKELONG(Queue->ChangedBits & Flags, Queue->WakeBits & Flags);
     Queue->ChangedBits &= ~Flags;

@@ -381,6 +381,11 @@ struct _W32K_QUEUE
     HWND ImeWindow;
     ULONG ImeWindowCount;
     BOOLEAN ImeDisabled;
+    HANDLE CompletionPort;
+    HANDLE CompletionPortClient;
+    PVOID CompletionObject;
+    LIST_ENTRY CompletionWindows;
+    LIST_ENTRY DispatchNotifications;
 };
 
 #define W32K_QS_EVENT 0x2000UL
@@ -640,6 +645,17 @@ BOOL W32kKillSystemTimer(_In_ HWND Window, _In_ UINT_PTR Id);
 BOOLEAN W32kSendNotifyMessage(_In_ HWND Handle, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
 LRESULT W32kSendMessageTimeout(_In_ HWND Handle, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ UINT Flags, _In_ UINT Timeout, _Out_opt_ PBOOLEAN Success);
 VOID W32kWakeQueue(_Inout_ PW32K_QUEUE Queue, _In_ ULONG Bits);
+VOID W32kInitializeCompletions(_Out_ PW32K_QUEUE Queue);
+VOID W32kCloseCompletions(_Inout_ PW32K_QUEUE Queue);
+VOID W32kCompletionWindowDestroyed(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kCompletionsActive(_In_ PW32K_QUEUE Queue);
+PVOID W32kCompletionWaitObject(_In_ PW32K_QUEUE Queue);
+HANDLE W32kCompletionWaitHandle(_In_ PW32K_QUEUE Queue);
+BOOLEAN W32kHasDispatcherRecord(VOID);
+BOOLEAN W32kDrainCompletions(_Inout_ PW32K_QUEUE Queue);
+BOOLEAN W32kNotificationsPending(_In_ PW32K_QUEUE Queue);
+VOID W32kDispatchNotifications(_Inout_ PW32K_QUEUE Queue);
+VOID W32kDispatchNotificationRetrieved(_In_ PW32K_QUEUE Queue, _Inout_ PMSG Message);
 VOID W32kClearQueueBits(_Inout_ PW32K_QUEUE Queue, _In_ ULONG Bits);
 VOID W32kRemoveWindowMessages(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kHasInputMessages(_In_ PW32K_QUEUE Queue);

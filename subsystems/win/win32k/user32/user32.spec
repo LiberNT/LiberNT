@@ -953,8 +953,8 @@
 2661 stub SetDpiForWindow
 2667 stub RegisterForCustomDockTargets
 2668 stub GetClipboardMetadata
-2669 stub InitThreadCoreMessagingIocp2
-2670 stub DrainThreadCoreMessagingCompletions2
+2669 stdcall -noname InitThreadCoreMessagingIocp2(ptr ptr) NtUserInitThreadCoreMessagingIocp2
+2670 stdcall -noname DrainThreadCoreMessagingCompletions2(ptr ptr long) NtUserDrainThreadCoreMessagingCompletions2
 2671 stub ShellRegisterHotKey
 2672 stub SetUserObjectCapability
 2673 stub SetWindowMessageCapability
