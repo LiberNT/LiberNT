@@ -24,7 +24,10 @@ typedef struct _MI_EXPORT_TABLE
 static const PCSTR MiUncountedImports[] = { "ntoskrnl", "hal", "win32k" };
 #define MI_LOAD_IMAGE_IN_SESSION 1
 
-static const PCSTR MiSessionImports[] = { "win32k", "ntoskrnl", "hal", "watchdog", "dxapi", "coverage", "irt" };
+/* FIXME: approximates which global drivers an image that imports win32k may also import */
+static const PCSTR MiSessionImports[] = { "win32k", "ntoskrnl", "hal", "watchdog", "dxapi", "coverage", "irt",
+                                          "dxgkrnl", "cng", "ksecdd", "msrpc", "wpprecorder", "hidparse",
+                                          "ext-ms-win-core-win32k-", "ext-ms-win-ntos-werkernel-" };
 static const PCSTR MiUserModeImports[] = { "ntdll", "winsrv", "advapi32", "kernel32", "user32", "gdi32" };
 
 static const UNICODE_STRING MiKernelApiSets[] =
