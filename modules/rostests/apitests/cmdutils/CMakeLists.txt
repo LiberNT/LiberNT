@@ -7,6 +7,7 @@ list(APPEND SOURCE
     find.c
     forfiles.c
     hostname.c
+    more.c
     reg.c
     robocopy.c
     run.c
