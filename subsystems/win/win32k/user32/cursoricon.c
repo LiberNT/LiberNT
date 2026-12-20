@@ -1611,16 +1611,6 @@ BOOL WINAPI DrawIcon( HDC hdc, INT x, INT y, HICON hIcon )
     return NtUserDrawIconEx( hdc, x, y, hIcon, 0, 0, 0, 0, DI_NORMAL | DI_COMPAT | DI_DEFAULTSIZE );
 }
 
-/***********************************************************************
- *		SetSystemCursor (USER32.@)
- */
-BOOL WINAPI SetSystemCursor(HCURSOR hcur, DWORD id)
-{
-    FIXME("(%p,%08lx),stub!\n", hcur, id);
-    return TRUE;
-}
-
-
 /**********************************************************************
  *		LookupIconIdFromDirectoryEx (USER32.@)
  */

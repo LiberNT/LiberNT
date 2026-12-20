@@ -708,7 +708,7 @@
 @ stdcall SetScrollRange(long long long long long)
 @ stdcall SetShellWindow(long)
 @ stdcall SetSysColors(long ptr ptr) NtUserSetSysColors
-@ stdcall SetSystemCursor(long long)
+@ stdcall SetSystemCursor(long long) NtUserSetSystemCursor
 @ stdcall SetThreadDesktop(long) NtUserSetThreadDesktop
 @ stdcall SetThreadDpiAwarenessContext(ptr)
 @ stdcall SetThreadDpiHostingBehavior(long)

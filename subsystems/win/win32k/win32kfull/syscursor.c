@@ -58,6 +58,44 @@ W32kLoadSystemCursors(VOID)
     }
 }
 
+BOOL
+APIENTRY
+NtUserSetSystemCursor(
+    _In_ HCURSOR Handle,
+    _In_ DWORD Id)
+{
+    PVOID System;
+    ULONG Index;
+    BOOL Result;
+
+    PAGED_CODE();
+
+    for (Index = 0; Index < W32kSystemCursorCount; Index++)
+    {
+        if (W32kSystemCursorIds[Index] == Id)
+            break;
+    }
+    if (Index == W32kSystemCursorCount)
+    {
+        /* FIXME: the last error of an unknown cursor identifier stands in until measured */
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    W32kEnterUserExclusive();
+    System = W32kGetSystemCursor((W32K_SYSTEM_CURSOR)Index);
+    if (System == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_CURSOR_HANDLE);
+        return FALSE;
+    }
+    /* TODO: a change the screen shows at once, once the pointer is drawn */
+    Result = W32kReplaceSystemCursor(System, Handle);
+    W32kLeaveUser();
+    return Result;
+}
+
 static
 PW32K_INPUT_QUEUE
 W32kEnterInputQueue(

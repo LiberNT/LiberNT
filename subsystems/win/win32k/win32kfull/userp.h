@@ -553,6 +553,7 @@ NTSTATUS W32kRegisterSystemClass(_In_ PCWSTR Name, _In_ ULONG Style, _In_ LONG P
 struct _W32K_CURSOR;
 NTSTATUS W32kInitializeCursors(VOID);
 BOOLEAN W32kAdoptSystemCursor(_Inout_ struct _W32K_CURSOR *Cursor);
+BOOL W32kReplaceSystemCursor(_Inout_ struct _W32K_CURSOR *System, _In_ HCURSOR SourceHandle);
 
 /* syscursor.c */
 VOID W32kLoadSystemCursors(VOID);

@@ -412,3 +412,4 @@
 @ stdcall NtUserPaintDesktop(ptr)
 @ stdcall NtUserSwitchToThisWindow(ptr long)
 @ stdcall NtUserUpdateWindow(ptr)
+@ stdcall NtUserSetSystemCursor(ptr long)

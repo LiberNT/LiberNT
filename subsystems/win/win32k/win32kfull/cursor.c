@@ -225,6 +225,68 @@ W32kAdoptSystemCursor(
     return TRUE;
 }
 
+BOOL
+W32kReplaceSystemCursor(
+    _Inout_ PW32K_CURSOR System,
+    _In_ HCURSOR SourceHandle)
+{
+    W32K_CURSOR_FRAME Frame;
+    PW32K_CURSOR Source, Step;
+    HICON *Frames;
+    ULONG NumFrames, NumSteps, Delay, Index;
+    BOOLEAN IsAni;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(System->Header.Owner == NULL);
+    ASSERT(!(System->Header.Flags & W32K_USER_OBJECT_DESTROYED));
+    ASSERT(System->Shared);
+    ASSERT(System->Initialized);
+
+    Source = W32kValidateCursor(SourceHandle);
+    /* FIXME: the last error of a refused source cursor stands in until measured */
+    if (Source == NULL || Source == System || Source->Shared || !Source->Initialized ||
+        Source->Header.Owner != W32kGetCurrentProcess())
+    {
+        W32kSetLastError(ERROR_INVALID_CURSOR_HANDLE);
+        return FALSE;
+    }
+    if (Source->IsAni)
+    {
+        ASSERT(Source->Frames != NULL);
+        for (Index = 0; Index < Source->NumSteps; Index++)
+        {
+            Step = W32kValidateCursor(Source->Frames[Index]);
+            if (Step != NULL && Step->Header.Owner != NULL)
+                W32kDisownUserObject(Step);
+        }
+    }
+
+    Frame = System->Frame;
+    Frames = System->Frames;
+    NumFrames = System->NumFrames;
+    NumSteps = System->NumSteps;
+    Delay = System->Delay;
+    IsAni = System->IsAni;
+    System->Frame = Source->Frame;
+    System->Frames = Source->Frames;
+    System->NumFrames = Source->NumFrames;
+    System->NumSteps = Source->NumSteps;
+    System->Delay = Source->Delay;
+    System->IsAni = Source->IsAni;
+    Source->Frame = Frame;
+    Source->Frames = Frames;
+    Source->NumFrames = NumFrames;
+    Source->NumSteps = NumSteps;
+    Source->Delay = Delay;
+    Source->IsAni = IsAni;
+    ASSERT(!System->IsAni || System->Frames != NULL);
+    ASSERT(!Source->IsAni || Source->Frames != NULL);
+
+    W32kDestroyUserObject(Source);
+    return TRUE;
+}
+
 static
 PW32K_CURSOR
 W32kCursorFrame(
