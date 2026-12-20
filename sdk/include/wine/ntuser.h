@@ -1240,6 +1240,13 @@ W32KAPI BOOL     WINAPI NtUserSetVisible( HWND hwnd, BOOL visible );
 W32KAPI BOOL     WINAPI NtUserValidateHandleSecure( HANDLE handle );
 W32KAPI BOOL     WINAPI NtUserGetDesktopID( HDESK desktop, ULONGLONG * id );
 W32KAPI HDESK    WINAPI NtUserGetInputDesktop( void );
+W32KAPI BOOL     WINAPI NtUserSetProcessMousewheelRoutingMode( DWORD mode );
+W32KAPI DWORD    WINAPI NtUserSetProcessInteractionFlags( DWORD flags, DWORD mask );
+W32KAPI BOOL     WINAPI NtUserInheritWindowMonitor( HWND hwnd, HWND inherit );
+W32KAPI void     WINAPI NtUserRegisterSystemThread( DWORD flags, DWORD reserved );
+W32KAPI BOOL     WINAPI NtUserRegisterTasklist( HWND hwnd );
+W32KAPI BOOL     WINAPI NtUserSetProcessLaunchForegroundPolicy( DWORD pid, DWORD policy );
+W32KAPI BOOL     WINAPI NtUserEnableShellWindowManagementBehavior( HWND hwnd, BOOL enable );
 
 /* NtUserCallNoParam codes, not compatible with Windows */
 enum

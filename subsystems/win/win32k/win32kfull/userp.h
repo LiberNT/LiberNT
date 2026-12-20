@@ -189,6 +189,7 @@ struct _W32K_WINDOW
     ULONG BehaviorFlags;
     ULONG Band;
     ULONG ClientState;
+    HWND InheritMonitor;
 };
 
 #define W32K_BEHAVIOR_CHILD_NOACTIVATE 0x00000001UL
@@ -412,6 +413,7 @@ struct _W32K_QUEUE
     LIST_ENTRY CompletionWindows;
     LIST_ENTRY DispatchNotifications;
     ULONG StateFlags;
+    ULONG SystemThreadFlags;
 };
 
 #define W32K_QS_EVENT 0x2000UL
@@ -483,6 +485,8 @@ typedef struct _W32K_FULL_PROCESS
     ORIENTATION_PREFERENCE OrientationPreference;
     BOOLEAN RestrictionExempt;
     struct _W32K_TOUCH_INJECTION *TouchInjection;
+    ULONG WheelRouting;
+    ULONG InteractionFlags;
 } W32K_FULL_PROCESS, *PW32K_FULL_PROCESS;
 
 /* An entry of the property list user32 reads through NtUserBuildPropList */

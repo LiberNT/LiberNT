@@ -492,3 +492,13 @@ NtUserSetMsgBox(
     /* TODO: what Windows does differently for a window marked as a message box */
     return W32kSetBehaviorFlag(Handle, W32K_BEHAVIOR_MESSAGE_BOX, TRUE, FALSE);
 }
+
+/* FIXME: whether this switch is per process rather than per window stands in until measured */
+BOOL
+APIENTRY
+NtUserEnableShellWindowManagementBehavior(
+    _In_ HWND Handle,
+    _In_ BOOL Enable)
+{
+    return W32kSetBehaviorFlag(Handle, W32K_BEHAVIOR_SHELL_MANAGEMENT, Enable, FALSE);
+}

@@ -451,7 +451,7 @@
 @ stdcall IMPSetIMEA(ptr ptr)
 @ stdcall IMPSetIMEW(ptr ptr)
 @ stdcall InflateRect(ptr long long)
-@ stdcall InheritWindowMonitor(ptr ptr)
+@ stdcall InheritWindowMonitor(ptr ptr) NtUserInheritWindowMonitor
 @ stdcall InitializeTouchInjection(long long) NtUserInitializeTouchInjection
 @ stdcall InjectSyntheticPointerInput(ptr ptr ptr)
 @ stdcall InjectTouchInput(long ptr) NtUserInjectTouchInput
@@ -696,7 +696,7 @@
 @ stdcall SetProcessDefaultLayout(long) NtUserSetProcessDefaultLayout
 @ stdcall SetProcessDPIAware()
 @ stdcall SetProcessDpiAwarenessContext(long)
-@ stdcall SetProcessLaunchForegroundPolicy(long long)
+@ stdcall SetProcessLaunchForegroundPolicy(long long) NtUserSetProcessLaunchForegroundPolicy
 @ stdcall SetProcessRestrictionExemption(long) NtUserSetProcessRestrictionExemption
 @ stdcall SetProcessWindowStation(long) NtUserSetProcessWindowStation
 @ stdcall SetPropA(long str long)
@@ -879,7 +879,7 @@
 2564 stub RegisterWindowArrangementCallout
 2565 stub @
 2566 stub @
-2567 stub EnableShellWindowManagementBehavior
+2567 stdcall EnableShellWindowManagementBehavior(ptr long) NtUserEnableShellWindowManagementBehavior
 2568 stub SetModernAppWindow
 2569 stub GetModernAppWindow
 2570 stub @
@@ -904,7 +904,7 @@
 2592 stub SetInteractiveControlFocus
 2593 stub InteractiveControlQueryUsage
 2594 stub SetInteractiveCtrlRotationAngle
-2595 stub SetProcessInteractionFlags
+2595 stdcall SetProcessInteractionFlags(long long) NtUserSetProcessInteractionFlags
 2597 stub CitSetInfo
 2598 stub @
 2599 stub @
@@ -947,7 +947,7 @@
 2652 stub GetUniformSpaceMapping
 2653 stub GetPointerProprietaryId
 2656 stdcall EnableMouseInPointerForWindow(ptr long) NtUserEnableMouseInPointerForWindow
-2657 stub SetProcessMousewheelRoutingMode
+2657 stdcall SetProcessMousewheelRoutingMode(long) NtUserSetProcessMousewheelRoutingMode
 2658 stub SetDesktopVisualInputSink
 2659 stub @
 2661 stub SetDpiForWindow

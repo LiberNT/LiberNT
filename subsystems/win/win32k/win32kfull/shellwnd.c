@@ -360,3 +360,12 @@ NtUserSetShellChangeNotifyHWND(
     W32kLeaveUser();
     return TRUE;
 }
+
+/* FIXME: the argument shape and the result stand in until measured */
+BOOL
+NTAPI
+NtUserRegisterTasklist(
+    _In_opt_ HWND Handle)
+{
+    return W32kSetDesktopShellField(Handle, TRUE) != NULL || Handle == NULL;
+}

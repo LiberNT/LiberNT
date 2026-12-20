@@ -1590,16 +1590,6 @@ BOOL WINAPI SetWindowCompositionAttribute(HWND hwnd, void *data)
     return FALSE;
 }
 
-/**********************************************************************
- *              SetProcessLaunchForegroundPolicy (USER32.@)
- */
-BOOL WINAPI SetProcessLaunchForegroundPolicy(DWORD pid, DWORD flags)
-{
-    FIXME("(%lu %lu): stub\n", pid, flags);
-    SetLastError(ERROR_ACCESS_DENIED);
-    return FALSE;
-}
-
 static BOOL should_move_window( HWND window, HWND parent, DWORD flags )
 {
     DWORD style = GetWindowLongW( window, GWL_STYLE );

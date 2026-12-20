@@ -6727,3 +6727,58 @@ NTSTATUS WINAPI wow64_NtUserGetInputDesktop( UINT *args )
 {
     return HandleToUlong( NtUserGetInputDesktop() );
 }
+
+NTSTATUS WINAPI wow64_NtUserSetProcessMousewheelRoutingMode( UINT *args )
+{
+    DWORD mode = get_ulong( &args );
+
+    return NtUserSetProcessMousewheelRoutingMode( mode );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetProcessInteractionFlags( UINT *args )
+{
+    DWORD flags = get_ulong( &args );
+    DWORD mask = get_ulong( &args );
+
+    return NtUserSetProcessInteractionFlags( flags, mask );
+}
+
+NTSTATUS WINAPI wow64_NtUserInheritWindowMonitor( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    HWND inherit = get_handle( &args );
+
+    return NtUserInheritWindowMonitor( hwnd, inherit );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterSystemThread( UINT *args )
+{
+    DWORD flags = get_ulong( &args );
+    DWORD reserved = get_ulong( &args );
+
+    NtUserRegisterSystemThread( flags, reserved );
+    return 0;
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterTasklist( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserRegisterTasklist( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetProcessLaunchForegroundPolicy( UINT *args )
+{
+    DWORD pid = get_ulong( &args );
+    DWORD policy = get_ulong( &args );
+
+    return NtUserSetProcessLaunchForegroundPolicy( pid, policy );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableShellWindowManagementBehavior( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL enable = get_ulong( &args );
+
+    return NtUserEnableShellWindowManagementBehavior( hwnd, enable );
+}

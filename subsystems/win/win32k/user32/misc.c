@@ -224,7 +224,7 @@ DWORD WINAPI SetLogonNotifyWindow(HWINSTA hwinsta,HWND hwnd)
  */
 void WINAPI RegisterSystemThread(DWORD flags, DWORD reserved)
 {
-    FIXME("(%08lx, %08lx)\n", flags, reserved);
+    NtUserRegisterSystemThread( flags, reserved );
 }
 
 /***********************************************************************
@@ -232,8 +232,7 @@ void WINAPI RegisterSystemThread(DWORD flags, DWORD reserved)
  */
 DWORD WINAPI RegisterTasklist (DWORD x)
 {
-    FIXME("0x%08lx\n",x);
-    return TRUE;
+    return NtUserRegisterTasklist( ULongToHandle( x ) );
 }
 
 /***********************************************************************

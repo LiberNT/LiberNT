@@ -1882,3 +1882,15 @@ NtUserClearForeground(VOID)
     W32kLeaveUser();
     return Cleared;
 }
+
+/* FIXME: the argument shape and the policies stand in until measured; a nonzero policy grants the launched process the foreground */
+BOOL
+APIENTRY
+NtUserSetProcessLaunchForegroundPolicy(
+    _In_ DWORD ProcessId,
+    _In_ DWORD Policy)
+{
+    if (Policy == 0)
+        return TRUE;
+    return NtUserAllowSetForegroundWindow(ProcessId);
+}

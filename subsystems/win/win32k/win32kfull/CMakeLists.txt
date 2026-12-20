@@ -24,6 +24,7 @@ add_library(win32kfull MODULE
     tooltip.c
     feedback.c
     pointer.c
+    procset.c
     ptrtarget.c
     touch.c
     touchinj.c
