@@ -7403,23 +7403,6 @@ typedef enum _WINDOW_PLACEMENT_STATE {
     WPS_ARRANGED = 3
 } WINDOW_PLACEMENT_STATE;
 
-typedef struct _WINDOW_ACTION {
-    WINDOW_ACTION_KINDS kinds;
-    WINDOW_ACTION_MODIFIERS modifiers;
-    BOOL visible;
-    POINT position;
-    SIZE size;
-    HWND insertAfter;
-    WINDOW_PLACEMENT_STATE placementState;
-    RECT normalRect;
-    RECT workArea;
-    UINT dpi;
-    POINT pointOnMonitor;
-    UINT monitorTopologyId;
-} WINDOW_ACTION, *PWINDOW_ACTION;
-
-typedef WINDOW_ACTION const *PCWINDOW_ACTION;
-
 typedef enum EDIT_CONTROL_FEATURE {
     EDIT_CONTROL_FEATURE_ENTERPRISE_DATA_PROTECTION_PASTE_SUPPORT = 0,
     EDIT_CONTROL_FEATURE_PASTE_NOTIFICATIONS = 1
