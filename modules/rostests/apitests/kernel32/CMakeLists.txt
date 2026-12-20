@@ -236,6 +236,7 @@ list(APPEND SOURCE
     PseudoConsoleNamedPipe.c
     PseudoConsoleVtInput.c
     PseudoConsoleVtOutput.c
+    PseudoConsoleWin32Input.c
     PssSnapshot.c
     PssWalk.c
     PrivMoveFileIdentityW.c
