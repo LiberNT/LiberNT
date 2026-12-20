@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT host-native tests
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
  * PURPOSE:     Verify PrintScreen (SnapWindow) captures the composed screen DC with CAPTUREBLT and DWM sync (LNT-20)
  * COPYRIGHT:   Copyright 2026 Numan Bashir <kemnem56@gmail.com>
  */
@@ -24,6 +24,13 @@ static DWORD LastBitBltRop;
 static INT LastBitBltXSrc, LastBitBltYSrc, LastBitBltW, LastBitBltH;
 static HDC LastBitBltSrcDc;
 static HBITMAP ClipboardBitmap;
+
+PVOID
+NTAPI
+PsGetCurrentProcessWin32Process(VOID)
+{
+    return NULL;
+}
 
 PWND FASTCALL
 UserGetWindowObject(HWND hWnd)
