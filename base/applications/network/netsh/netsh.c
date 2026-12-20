@@ -416,6 +416,11 @@ MatchTagsInCmdLine(
                 (_wcsnicmp(ppwcArguments[i], pttTags[j].pwszTag, dwTagLength) == 0))
             {
                 DPRINT("Found tag %S\n", pttTags[j].pwszTag);
+                if (pttTags[j].bPresent)
+                {
+                    PrintError(NULL, ERROR_TAG_ALREADY_PRESENT);
+                    return ERROR_TAG_ALREADY_PRESENT;
+                }
                 pttTags[j].bPresent = TRUE;
                 pdwTagType[i - dwCurrentIndex] = j;
 
@@ -423,6 +428,14 @@ MatchTagsInCmdLine(
                 wcscpy(ppwcArguments[i], pszEqual + 1);
                 break;
             }
+        }
+
+        if (pdwTagType[i - dwCurrentIndex] == (DWORD)-1)
+        {
+            *pszEqual = UNICODE_NULL;
+            PrintError(NULL, ERROR_INVALID_OPTION_TAG, ppwcArguments[i]);
+            *pszEqual = L'=';
+            return ERROR_INVALID_SYNTAX;
         }
     }
 
@@ -565,9 +578,6 @@ PreprocessCommand(
     if ((ppwcArguments == NULL) || (pttTags == NULL) || (pdwTagType == NULL))
         return ERROR_INVALID_PARAMETER;
 
-    if (((dwArgCount - dwCurrentIndex) < dwMinArgs) || ((dwArgCount - dwCurrentIndex) > dwMaxArgs))
-        return ERROR_INVALID_SYNTAX;
-
     for (i = 0; i < dwTagCount; i++)
     {
         pttTags[i].bPresent = FALSE;
@@ -587,6 +597,9 @@ PreprocessCommand(
             return dwError;
         }
     }
+
+    if (((dwArgCount - dwCurrentIndex) < dwMinArgs) || ((dwArgCount - dwCurrentIndex) > dwMaxArgs))
+        return ERROR_INVALID_SYNTAX;
 
     /* Fail, if a required tag is missing */
     for (i = 0; i < dwTagCount; i++)

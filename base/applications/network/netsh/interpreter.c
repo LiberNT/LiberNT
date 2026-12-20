@@ -232,6 +232,12 @@ InterpretCommand(
                             PrintCommandHelp(pTempContext, pGroup, pCommand);
                             dwError = ERROR_SUPPRESS_OUTPUT;
                         }
+                        else if (dwError == ERROR_INVALID_SYNTAX)
+                        {
+                            PrintError(NULL, ERROR_INVALID_SYNTAX);
+                            PrintCommandHelp(pTempContext, pGroup, pCommand);
+                            dwError = ERROR_SUCCESS;
+                        }
                     }
                     else
                     {
@@ -395,6 +401,8 @@ InterpretArguments(
         {
             PrintError(NULL, ERROR_NOT_ENOUGH_MEMORY);
         }
+        if (Error != ERROR_CMD_NOT_FOUND)
+            ConPuts(StdOut, L"\n");
     }
     return Error;
 }

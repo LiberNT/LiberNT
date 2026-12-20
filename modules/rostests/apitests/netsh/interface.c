@@ -20,6 +20,8 @@
 #define HEADER "\r\nAdmin State    State          Type             Interface Name\r\n" \
                "-------------------------------------------------------------------------\r\n"
 #define NOT_REGISTERED "An interface with this name is not registered with the router.\r\n\r\n"
+#define SAME_TAG "Two or more arguments in the command have the same name.\r\n"
+#define SYNTAX "The syntax supplied for this command is not valid. Check help for the correct syntax.\r\n"
 
 DWORD RunNetsh(PCWSTR Arguments, PCSTR Input, PSTR Output, DWORD OutputSize);
 
@@ -31,6 +33,8 @@ typedef struct _ADAPTER
 
 static CHAR Output[32 * 1024];
 static CHAR List[32 * 1024];
+static CHAR Help[8 * 1024];
+static CHAR Expected[16 * 1024];
 static ADAPTER Adapters[32];
 
 static ULONG
@@ -128,6 +132,18 @@ TestNotRegistered(PCWSTR Name)
     ok(!strcmp(Output, NOT_REGISTERED), "netsh %ls printed '%s'\n", Arguments, Output);
 }
 
+static VOID
+TestSyntaxError(PCWSTR Arguments, PCSTR Message)
+{
+    DWORD Result;
+
+    _snprintf(Expected, sizeof(Expected), "%s" SYNTAX "%s", Message, Help);
+    Expected[sizeof(Expected) - 1] = 0;
+    Result = RunNetsh(Arguments, "", Output, sizeof(Output));
+    ok(Result == 0, "netsh %ls returned %lu\n", Arguments, Result);
+    ok(!strcmp(Output, Expected), "netsh %ls printed '%s', expected '%s'\n", Arguments, Output, Expected);
+}
+
 START_TEST(interface)
 {
     PMIB_IF_TABLE2 Table = NULL;
@@ -202,9 +218,14 @@ START_TEST(interface)
     }
     TestNotRegistered(L"lntnosuch");
 
-    Result = RunNetsh(L"interface show interface ?", "", Output, sizeof(Output));
+    Result = RunNetsh(L"interface show interface ?", "", Help, sizeof(Help));
     ok(Result == 0, "netsh interface show interface ? returned %lu\n", Result);
-    ok(!strncmp(Output, "\r\nUsage: show interface [[name=]", 32), "netsh interface show interface ? printed '%s'\n", Output);
+    ok(!strncmp(Help, "\r\nUsage: show interface [[name=]", 32), "netsh interface show interface ? printed '%s'\n", Help);
+    TestSyntaxError(L"interface show interface lntnosuch extra", "");
+    TestSyntaxError(L"interface show interface bogus=x", "'bogus' is not a valid argument for this command.\r\n");
+    Result = RunNetsh(L"interface show interface name=a name=b", "", Output, sizeof(Output));
+    ok(Result == 1, "netsh interface show interface name=a name=b returned %lu\n", Result);
+    ok(!strcmp(Output, SAME_TAG SAME_TAG "\r\n"), "netsh interface show interface name=a name=b printed '%s'\n", Output);
 
     FreeMibTable(Table);
 }
