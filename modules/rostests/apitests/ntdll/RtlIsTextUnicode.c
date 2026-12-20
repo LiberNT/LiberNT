@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <winnls.h>
 
 typedef struct _ITU_CASE
 {
@@ -624,10 +625,76 @@ TestBank(VOID)
     ok(Hash == BankHash, "bank hash 0x%08lx, expected 0x%08lx\n", Hash, BankHash);
 }
 
+static VOID
+TestDbcs(VOID)
+{
+    enum
+    {
+        Lead = IS_TEXT_UNICODE_DBCS_LEADBYTE,
+        Forward = IS_TEXT_UNICODE_STATISTICS,
+        Reverse = IS_TEXT_UNICODE_REVERSE_STATISTICS
+    };
+    static const INT Masks[] = { Lead, Forward | Reverse, Lead | Forward, Lead | Reverse, Lead | Forward | Reverse };
+    static const struct
+    {
+        PCSTR Input;
+        INT Statistics;
+        INT WithLead;
+    } Tests[] =
+    {
+        { "41414141", 0, 0 },
+        { "8140", 0, Lead },
+        { "4181", 0, Lead },
+        { "414181", 0, Lead },
+        { "41414181", 0, Lead | Reverse },
+        { "81408140", 0, Lead | Forward },
+        { "82a082a2", 0, Lead | Reverse },
+        { "81404140", Forward, Lead | Forward },
+        { "4141414141414141414141418141", 0, Lead | Forward },
+        { "41414141414141414141414141418141", 0, Lead },
+        { "4141414141414141414141414141819f", 0, Lead },
+        { "41414141414141414141414181418141", 0, Lead | Forward },
+        { "4137413741374137413741374137413741374137413741378137", 0, Lead | Forward },
+        { "41374137413741374137413741374137413741374137413741378137", 0, Lead }
+    };
+    BYTE Bytes[514];
+    ULONG Index, Mask;
+    INT Length, Flags, Expected;
+    BOOLEAN Verdict;
+
+    for (Index = 0; Index < ARRAYSIZE(Tests); ++Index)
+    {
+        Length = ParseHex(Tests[Index].Input, Bytes, sizeof(Bytes));
+        for (Mask = 0; Mask < ARRAYSIZE(Masks); ++Mask)
+        {
+            Flags = Masks[Mask];
+            Expected = (Flags & Lead ? Tests[Index].WithLead : Tests[Index].Statistics) & Flags;
+            Verdict = RtlIsTextUnicode(Bytes, Length, &Flags);
+            ok(Flags == Expected && Verdict == (Expected == Forward),
+               "CP932 %s mask %#x returned %u:%#x, expected %u:%#x\n",
+               Tests[Index].Input, Masks[Mask], Verdict, Flags, Expected == Forward, Expected);
+        }
+    }
+
+    memset(Bytes, 'A', sizeof(Bytes));
+    Bytes[511] = 0x81;
+    ok_int(OutFlags(Bytes, sizeof(Bytes), Lead), Lead);
+    Bytes[511] = 'A';
+    Bytes[512] = 0x81;
+    ok_int(OutFlags(Bytes, sizeof(Bytes), Lead), 0);
+}
+
 START_TEST(RtlIsTextUnicode)
 {
-    TestCases();
+    /* The fixed descriptions and bank hash include single-byte code page results. */
+    BOOL Japanese = GetACP() == 932;
+
+    if (Japanese)
+        TestDbcs();
+    else
+        TestCases();
     TestSweeps();
     TestScans();
-    TestBank();
+    if (!Japanese)
+        TestBank();
 }

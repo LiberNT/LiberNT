@@ -77,13 +77,15 @@ RtlpTestIllegalChars(
 static INT
 RtlpTestStatistics(
     _In_reads_(Count) const WCHAR *Text,
-    _In_ ULONG Count)
+    _In_ ULONG Count,
+    _In_ ULONG Weight)
 {
     ULONG Index, LowSpread = 0, HighSpread = 0;
     UCHAR LastLow = 0, LastHigh = 0;
     INT Flags = 0;
 
     ASSERT(Count <= ITU_ANALYSED_CHARS);
+    ASSERT(Weight >= 1 && Weight <= ITU_STATISTICS_WEIGHT);
 
     for (Index = 0; Index < Count; ++Index)
     {
@@ -103,9 +105,9 @@ RtlpTestStatistics(
         Flags |= IS_TEXT_UNICODE_ASCII16;
     if (!LowSpread && HighSpread)
         Flags |= IS_TEXT_UNICODE_REVERSE_ASCII16;
-    if (ITU_STATISTICS_WEIGHT * HighSpread < LowSpread)
+    if (Weight * HighSpread < LowSpread)
         Flags |= IS_TEXT_UNICODE_STATISTICS;
-    if (ITU_STATISTICS_WEIGHT * LowSpread < HighSpread)
+    if (Weight * LowSpread < HighSpread)
         Flags |= IS_TEXT_UNICODE_REVERSE_STATISTICS;
     return Flags;
 }
@@ -149,19 +151,36 @@ RtlpTestNullBytes(
 static INT
 RtlpTestLeadBytes(
     _In_reads_bytes_(Size) const UCHAR *Bytes,
-    _In_ ULONG Size)
+    _In_ ULONG Size,
+    _Inout_ PULONG Weight)
 {
-    ULONG Index;
+    ULONG Index, Leads = 0, Groups;
 
-    /* FIXME: the lead-byte test and its effect on the statistics are not measured on a DBCS code page; this only reports lead bytes */
+    ASSERT(Size <= ITU_ANALYSED_CHARS * sizeof(WCHAR));
     if (!NlsMbCodePageTag || !NlsLeadByteInfo)
         return 0;
     for (Index = 0; Index < Size; ++Index)
     {
         if (NlsLeadByteInfo[Bytes[Index]])
-            return IS_TEXT_UNICODE_DBCS_LEADBYTE;
+        {
+            ++Leads;
+            ++Index;
+        }
     }
-    return 0;
+    if (!Leads)
+        return 0;
+
+    /* Windows 11 CP932 changes the weight at thirds of the four-byte groups after the first. */
+    Groups = Size / 4;
+    if (Groups)
+    {
+        --Groups;
+        if (Leads >= (2 * Groups) / 3)
+            *Weight = 1;
+        else if (Leads >= Groups / 3)
+            *Weight = 2;
+    }
+    return IS_TEXT_UNICODE_DBCS_LEADBYTE;
 }
 
 static BOOLEAN
@@ -189,6 +208,7 @@ RtlIsTextUnicode(
     const WCHAR *Text = Buffer;
     INT Tests = Flags ? *Flags : ~0;
     INT Result = 0;
+    ULONG Weight = ITU_STATISTICS_WEIGHT;
     ULONG Length, Count;
 
     ASSERT(Size < 1 || Buffer != NULL);
@@ -216,10 +236,12 @@ RtlIsTextUnicode(
     else if (Text[0] == 0xFFFE)
         Result |= IS_TEXT_UNICODE_REVERSE_SIGNATURE;
 
+    if (Tests & IS_TEXT_UNICODE_DBCS_LEADBYTE)
+        Result |= RtlpTestLeadBytes(Bytes, min((ULONG)Size, ITU_ANALYSED_CHARS * sizeof(WCHAR)), &Weight);
     if (Tests & (IS_TEXT_UNICODE_ASCII16 | IS_TEXT_UNICODE_REVERSE_ASCII16 | IS_TEXT_UNICODE_STATISTICS |
                  IS_TEXT_UNICODE_REVERSE_STATISTICS))
     {
-        Result |= RtlpTestStatistics(Text, Count);
+        Result |= RtlpTestStatistics(Text, Count, Weight);
     }
     if (Tests & (IS_TEXT_UNICODE_CONTROLS | IS_TEXT_UNICODE_REVERSE_CONTROLS))
         Result |= RtlpTestControls(Text, Count);
@@ -227,8 +249,6 @@ RtlIsTextUnicode(
         Result |= RtlpTestIllegalChars(Text, Count, (ULONG)Size / sizeof(WCHAR) < ITU_SHORT_TEXT_CHARS);
     if (Tests & IS_TEXT_UNICODE_NULL_BYTES)
         Result |= RtlpTestNullBytes(Bytes, Count * sizeof(WCHAR));
-    if (Tests & IS_TEXT_UNICODE_DBCS_LEADBYTE)
-        Result |= RtlpTestLeadBytes(Bytes, Count * sizeof(WCHAR));
 
     Result &= Tests;
     if (Flags)
