@@ -8,7 +8,8 @@ list(APPEND SOURCE
     takeown.c
     testlist.c
     tzutil.c
-    wmic.c)
+    wmic.c
+    xcopy.c)
 
 add_executable(cmdutils_apitest ${SOURCE})
 set_module_type(cmdutils_apitest win32cui)

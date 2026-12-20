@@ -1,58 +1,93 @@
+/*
+ * PROJECT:     LiberNT xcopy command
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
 
 STRINGTABLE
 {
-    STRING_INVPARMS, "Invalid number of parameters - Use xcopy /? for help\n"
-    STRING_INVPARM,  "Invalid parameter '%1' - Use xcopy /? for help\n"
-    STRING_PAUSE,    "Press <Enter> to begin copying\n"
-    STRING_SIMCOPY,  "%1!d! file(s) would be copied\n"
-    STRING_COPY,     "%1!d! file(s) copied\n"
-    STRING_QISDIR,   "Is '%1' a filename or directory\n\
-                     on the target?\n\
-                     (F - File, D - Directory)\n"
-    STRING_SRCPROMPT,"%1? (Yes|No)\n"
-    STRING_OVERWRITE,"Overwrite %1? (Yes|No|All)\n"
-    STRING_COPYFAIL, "Copying of '%1' to '%2' failed with r/c %3!d!\n"
-    STRING_OPENFAIL, "Failed to open '%1'\n"
-    STRING_READFAIL, "Failed during reading of '%1'\n"
+    STRING_INVPARMS, "Invalid number of parameters\n"
+    STRING_INVPARM,  "Invalid switch - %1\n"
+    STRING_PAUSE,    "Press any key when ready to begin copying file(s)"
+    STRING_SIMCOPY,  "%1!d! File(s)\n"
+    STRING_COPY,     "%1!d! File(s) copied\n"
+    STRING_QISDIR,   "Does %1 specify a file name\nor directory name on the target\n(F = file, D = directory)? "
+    STRING_SRCPROMPT,"%1 (Y/N)? "
+    STRING_OVERWRITE,"Overwrite %1 (Yes/No/All)? "
+    STRING_OPENFAIL, "Can't read file: %1\n\n"
+    STRING_READFAIL, "Can't read file: %1\n\n"
     STRING_YES_CHAR, "Y"
     STRING_NO_CHAR,  "N"
     STRING_ALL_CHAR, "A"
     STRING_FILE_CHAR,"F"
     STRING_DIR_CHAR, "D"
-
-    STRING_HELP,
-"XCOPY - Copies source files or directory trees to a destination.\n\
+    STRING_HELP,     "Copies files and directory trees.\n\
 \n\
-Syntax:\n\
-XCOPY source [destination] [/I] [/S] [/Q] [/F] [/L] [/W] [/T] [/N] [/U]\n\
-\t     [/R] [/H] [/C] [/P] [/A] [/M] [/E] [/D] [/Y] [/-Y] [/K]\n\
+XCOPY source [destination] [/A | /M] [/D[:date]] [/P] [/S [/E]] [/V] [/W]\n\
+                           [/C] [/I] [/-I] [/Q] [/F] [/L] [/G] [/H] [/R] [/T]\n\
+                           [/U] [/K] [/N] [/O] [/X] [/Y] [/-Y] [/Z] [/B] [/J]\n\
+                           [/EXCLUDE:file1[+file2][+file3]...] [/COMPRESS]\n\
+                           [/[-]SPARSE] [/NOCLONE]\n\
 \n\
-Where:\n\
+  source       Specifies the file(s) to copy.\n\
+  destination  Specifies the location and/or name of new files.\n\
+  /A           Copies only files with the archive attribute set,\n\
+               doesn't change the attribute.\n\
+  /M           Copies only files with the archive attribute set,\n\
+               turns off the archive attribute.\n\
+  /D:m-d-y     Copies files changed on or after the specified date.\n\
+               If no date is given, copies only those files whose\n\
+               source time is newer than the destination time.\n\
+  /EXCLUDE:file1[+file2][+file3]...\n\
+               Specifies a list of files containing strings.  Each string\n\
+               should be in a separate line in the files.  When any of the\n\
+               strings match any part of the absolute path of the file to be\n\
+               copied, that file will be excluded from being copied.  For\n\
+               example, specifying a string like \\obj\\ or .obj will exclude\n\
+               all files underneath the directory obj or all files with the\n\
+               .obj extension respectively.\n\
+  /P           Prompts you before creating each destination file.\n\
+  /S           Copies directories and subdirectories except empty ones.\n\
+  /E           Copies directories and subdirectories, including empty ones.\n\
+               Same as /S /E. May be used to modify /T.\n\
+  /V           Verifies the size of each new file.\n\
+  /W           Prompts you to press a key before copying.\n\
+  /C           Continues copying even if errors occur.\n\
+  /I           If destination does not exist and copying more than one file,\n\
+               assumes that destination must be a directory.\n\
+  /-I          If destination does not exist and copying a single specified file,\n\
+               assumes that destination must be a file.\n\
+  /Q           Does not display file names while copying.\n\
+  /F           Displays full source and destination file names while copying.\n\
+  /L           Displays files that would be copied.\n\
+  /G           Allows the copying of encrypted files to destination that does\n\
+               not support encryption.\n\
+  /H           Copies hidden and system files also.\n\
+  /R           Overwrites read-only files.\n\
+  /T           Creates directory structure, but does not copy files. Does not\n\
+               include empty directories or subdirectories. /T /E includes\n\
+               empty directories and subdirectories.\n\
+  /U           Copies only files that already exist in destination.\n\
+  /K           Copies attributes. Normal Xcopy will reset read-only attributes.\n\
+  /N           Copies using the generated short names.\n\
+  /O           Copies file ownership and ACL information.\n\
+  /X           Copies file audit settings (implies /O).\n\
+  /Y           Suppresses prompting to confirm you want to overwrite an\n\
+               existing destination file.\n\
+  /-Y          Causes prompting to confirm you want to overwrite an\n\
+               existing destination file.\n\
+  /Z           Copies networked files in restartable mode.\n\
+  /B           Copies the Symbolic Link itself versus the target of the link.\n\
+  /J           Copies using unbuffered I/O. Recommended for very large files.\n\
+  /COMPRESS    Request network compression during file transfer where\n\
+               applicable.\n\
+  /[-]SPARSE   Enable or disable retaining the sparse state of files during \n\
+               copy. /-SPARSE overrides /SPARSE if both are provided.\n\
+  /NOCLONE     Do not attempt block cloning as an optimization.\n\
 \n\
-[/I]  Assume directory if destination does not exist and copying two or\n\
-\tmore files.\n\
-[/S]  Copy directories and subdirectories.\n\
-[/E]  Copy directories and subdirectories, including any empty ones.\n\
-[/Q]  Do not list names during copy, that is be quiet.\n\
-[/F]  Show full source and destination names during copy.\n\
-[/L]  Simulate operation, showing names which would be copied.\n\
-[/W]  Prompts before beginning the copy operation.\n\
-[/T]  Creates empty directory structure but does not copy files.\n\
-[/Y]  Suppress prompting when overwriting files.\n\
-[/-Y] Enable prompting when overwriting files.\n\
-[/P]  Prompts on each source file before copying.\n\
-[/N]  Copy using short names.\n\
-[/U]  Copy only files which already exist in destination.\n\
-[/R]  Overwrite any read only files.\n\
-[/H]  Include hidden and system files in the copy.\n\
-[/C]  Continue even if an error occurs during the copy.\n\
-[/A]  Only copy files with archive attribute set.\n\
-[/M]  Only copy files with archive attribute set, removes the\n\
-\tarchive attribute.\n\
-[/K]  Copy file attributes, without this attributes are not preserved.\n\
-[/D | /D:m-d-y] Copy new files or those modified after the supplied date.\n\
-\t\tIf no date is supplied, only copy if destination is older\n\
-\t\tthan source.\n\n"
-
+The switch /Y may be preset in the COPYCMD environment variable.\n\
+This may be overridden with /-Y on the command line.\n"
 }

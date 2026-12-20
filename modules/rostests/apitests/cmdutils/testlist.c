@@ -8,6 +8,7 @@ extern void func_setx(void);
 extern void func_takeown(void);
 extern void func_tzutil(void);
 extern void func_wmic(void);
+extern void func_xcopy(void);
 
 const struct test winetest_testlist[] =
 {
@@ -18,5 +19,6 @@ const struct test winetest_testlist[] =
     { "takeown", func_takeown },
     { "tzutil", func_tzutil },
     { "wmic", func_wmic },
+    { "xcopy", func_xcopy },
     { 0, 0 }
 };
