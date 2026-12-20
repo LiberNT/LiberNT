@@ -363,6 +363,8 @@
 @ stdcall NtUserGetDpiForMonitor(ptr long ptr ptr)
 @ stdcall NtUserLogicalToPerMonitorDPIPhysicalPoint(ptr ptr)
 @ stdcall NtUserPerMonitorDPIPhysicalToLogicalPoint(ptr ptr)
+@ stdcall NtUserLogicalToPhysicalDpiPointForWindow(ptr ptr)
+@ stdcall NtUserPhysicalToLogicalDpiPointForWindow(ptr ptr)
 @ stdcall NtUserCreateInputContext(ptr)
 @ stdcall NtUserDestroyInputContext(ptr)
 @ stdcall NtUserUpdateInputContext(ptr long ptr)

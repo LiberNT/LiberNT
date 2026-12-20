@@ -980,8 +980,8 @@
 2712 stub @
 2713 stub @
 2714 stub @
-2715 stub LogicalToPhysicalDpiPointForWindow
-2716 stub PhysicalToLogicalDpiPointForWindow
+2715 stdcall -noname LogicalToPhysicalDpiPointForWindow(long ptr) NtUserLogicalToPhysicalDpiPointForWindow
+2716 stdcall -noname PhysicalToLogicalDpiPointForWindow(long ptr) NtUserPhysicalToLogicalDpiPointForWindow
 2800 stub ShellHandwritingDelegateInput
 2801 stub ShellHandwritingUndelegateInput
 2802 stub ShellHandwritingHandleDelegatedInput

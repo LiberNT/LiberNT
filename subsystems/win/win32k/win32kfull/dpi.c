@@ -346,6 +346,26 @@ NtUserPerMonitorDPIPhysicalToLogicalPoint(
     return W32kMapDpiPoint(Window, Point);
 }
 
+/* FIXME: the arguments stand in until measured: the window and the point, as the per-monitor conversions take them */
+BOOL
+NTAPI
+NtUserLogicalToPhysicalDpiPointForWindow(
+    _In_ HWND Window,
+    _Inout_ POINT *Point)
+{
+    return W32kMapDpiPoint(Window, Point);
+}
+
+/* FIXME: the arguments stand in until measured: the window and the point, as the per-monitor conversions take them */
+BOOL
+NTAPI
+NtUserPhysicalToLogicalDpiPointForWindow(
+    _In_ HWND Window,
+    _Inout_ POINT *Point)
+{
+    return W32kMapDpiPoint(Window, Point);
+}
+
 /* Since Windows 8.1 the point keeps the caller's own coordinates; a window with no width or height still fails */
 static
 BOOL
