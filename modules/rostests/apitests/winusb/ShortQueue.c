@@ -164,7 +164,7 @@ static VOID TestQueuedReads(PTEST_DEVICE Device, ULONG Length)
     ok(Second.Buffer[TABLET_REPORT] == 0xCC, "Second read of %lu wrote past the report\n", Length);
 }
 
-static VOID RunQueuedReads(ULONG Length)
+static VOID RunQueuedReads(VOID (*Test)(PTEST_DEVICE, ULONG), ULONG Length)
 {
     TEST_DEVICE Device;
     UCHAR RawIo = TRUE;
@@ -181,12 +181,16 @@ static VOID RunQueuedReads(ULONG Length)
         CloseTestDevice(&Device);
         return;
     }
-    TestCancelledReads(&Device, Length);
-    TestQueuedReads(&Device, Length);
+    Test(&Device, Length);
     CloseTestDevice(&Device);
+}
+
+START_TEST(ShortQueueCancel)
+{
+    RunQueuedReads(TestCancelledReads, 9 * TABLET_PACKET);
 }
 
 START_TEST(ShortQueueSplit)
 {
-    RunQueuedReads(9 * TABLET_PACKET);
+    RunQueuedReads(TestQueuedReads, 9 * TABLET_PACKET);
 }
