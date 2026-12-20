@@ -2008,6 +2008,49 @@ public:
         FindClose(hFind);
     }
 
+    BOOL ResolveSystemPrefix(LPCWSTR pszQuery, LPWSTR pszPath, DWORD cchPath)
+    {
+        WCHAR szDir[MAX_PATH], szFile[MAX_PATH];
+        WIN32_FIND_DATAW fd;
+        int cchQuery = lstrlenW(pszQuery);
+        UINT cch = GetSystemDirectoryW(szDir, _countof(szDir));
+        if (!cch || cch >= _countof(szDir) ||
+            FAILED(StringCchPrintfW(szFile, _countof(szFile), L"%s\\%s*.exe", szDir, pszQuery)))
+        {
+            return FALSE;
+        }
+
+        HANDLE hFind = FindFirstFileW(szFile, &fd);
+        if (hFind == INVALID_HANDLE_VALUE)
+            return FALSE;
+
+        BOOL Found = FALSE;
+        do
+        {
+            if ((fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+                StrCmpNIW(fd.cFileName, pszQuery, cchQuery) ||
+                lstrcmpiW(PathFindExtensionW(fd.cFileName), L".exe") ||
+                FAILED(StringCchPrintfW(szFile, _countof(szFile), L"%s\\%s", szDir, fd.cFileName)))
+            {
+                continue;
+            }
+
+            DWORD_PTR Type = SHGetFileInfoW(szFile, 0, NULL, 0, SHGFI_EXETYPE);
+            if (LOWORD(Type) != IMAGE_NT_SIGNATURE || !HIWORD(Type))
+                continue;
+
+            if (Found || FAILED(StringCchCopyW(pszPath, cchPath, szFile)))
+            {
+                FindClose(hFind);
+                return FALSE;
+            }
+            Found = TRUE;
+        } while (FindNextFileW(hFind, &fd));
+        DWORD Error = GetLastError();
+        FindClose(hFind);
+        return Found && Error == ERROR_NO_MORE_FILES;
+    }
+
     BOOL ResolveCommand(LPCWSTR pszQuery, LPWSTR pszPath, DWORD cchPath)
     {
         WCHAR szFile[MAX_PATH], szKey[MAX_PATH + 64];
@@ -2033,6 +2076,8 @@ public:
         else
         {
             DWORD cch = SearchPathW(NULL, szFile, NULL, cchPath, pszPath, NULL);
+            if (!cch && !m_Results.GetCount() && !*PathFindExtensionW(pszQuery))
+                return ResolveSystemPrefix(pszQuery, pszPath, cchPath);
             if (!cch || cch >= cchPath)
                 return FALSE;
         }

@@ -8,6 +8,7 @@
 #include <apitest.h>
 
 #include <windows.h>
+#include <tlhelp32.h>
 #include <libernt/lnttheme.h>
 
 typedef struct _FOUND { HWND Window; DWORD ProcessId; } FOUND;
@@ -148,6 +149,67 @@ START_TEST(StartSearchCommand)
                 TerminateProcess(Process, 0);
             CloseHandle(Process);
         }
+    }
+}
+
+START_TEST(StartSearchPrefix)
+{
+    HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL), Menu, Edit;
+    PROCESSENTRY32W Entry = { sizeof(Entry) };
+    HANDLE Snapshot, Process = NULL;
+    FOUND Found = { NULL, 0 };
+    DWORD Shell;
+
+    if (!Tray || !FindWindowW(L"StartMenu2", NULL))
+    {
+        skip("Requires the LiberNT Start menu\n");
+        return;
+    }
+    if (WinverShown(&Found))
+    {
+        skip("winver is already running\n");
+        return;
+    }
+    GetWindowThreadProcessId(Tray, &Shell);
+    SendMessageW(Tray, WM_USER + 260, 0, 0);
+    Menu = VisibleStartMenu();
+    if (!Menu)
+        Menu = FindWindowW(L"PlasmaKickoff", NULL);
+    Edit = Menu ? FindWindowExW(Menu, NULL, L"EDIT", NULL) : NULL;
+    ok(Edit && IsWindowVisible(Edit), "Start did not open its search box\n");
+    if (!Edit || !IsWindowVisible(Edit))
+        return;
+
+    SendMessageW(Edit, WM_SETTEXT, 0, (LPARAM)L"WinV");
+    SendMessageW(Edit, WM_KEYDOWN, VK_RETURN, 0);
+    Snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    ok(Snapshot != INVALID_HANDLE_VALUE, "cannot enumerate processes, error %lu\n", GetLastError());
+    if (Snapshot != INVALID_HANDLE_VALUE)
+    {
+        if (Process32FirstW(Snapshot, &Entry))
+        {
+            do
+            {
+                if (Entry.th32ParentProcessID == Shell && !lstrcmpiW(Entry.szExeFile, L"winver.exe"))
+                {
+                    Process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, Entry.th32ProcessID);
+                    break;
+                }
+            } while (Process32NextW(Snapshot, &Entry));
+        }
+        CloseHandle(Snapshot);
+    }
+    ok(Process != NULL, "Enter on WinV did not start winver.exe\n");
+    if (Process)
+    {
+        WaitForInputIdle(Process, 5000);
+        if (WinverShown(&Found) && Found.ProcessId == Entry.th32ProcessID)
+            PostMessageW(Found.Window, WM_CLOSE, 0, 0);
+        CloseHandle(Process);
+    }
+    else
+    {
+        SendMessageW(Tray, WM_USER + 260, 0, 0);
     }
 }
 
