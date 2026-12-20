@@ -331,15 +331,15 @@ STRINGTABLE
     WCMD_LNT_HARDLINKED, "Hardlink created for %1 <<===>> %2\n"
     WCMD_LNT_SYMLINKED, "symbolic link created for %1 <<===>> %2\n"
     WCMD_LNT_JUNCTIONED, "Junction created for %1 <<===>> %2\n"
-    WCMD_LNT_MKLINKUSAGE, "Creates a symbolic link.\n\
+    WCMD_LNT_MKLINKUSAGE, "Use a new name to refer to a file or directory.\n\
 \n\
 MKLINK [[/D] | [/H] | [/J]] Link Target\n\
 \n\
-        /D      Creates a directory symbolic link.  Default is a file\n\
-                symbolic link.\n\
-        /H      Creates a hard link instead of a symbolic link.\n\
-        /J      Creates a Directory Junction.\n\
-        Link    Specifies the new symbolic link name.\n\
-        Target  Specifies the path (relative or absolute) that the new link\n\
-                refers to.\n"
+  Link    Choose a name that is not already in use.\n\
+  Target  Give the relative or absolute path to the file or directory.\n\
+\n\
+With no switch, MKLINK creates a symbolic link to a file.\n\
+  /D      Use a directory symbolic link for a folder.\n\
+  /H      Add a hard link to an existing file on the same volume.\n\
+  /J      Point a directory junction at a local folder.\n"
 }

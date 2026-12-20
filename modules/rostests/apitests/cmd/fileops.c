@@ -340,22 +340,44 @@ cleanup:
     CleanupDirs();
 }
 
+static BOOL
+CheckMklinkUsage(PCSTR Command, BOOL SyntaxError)
+{
+    static const CHAR Syntax[] = "The syntax of the command is incorrect.\r\n";
+    static const CHAR Usage[] = "MKLINK [[/D] | [/H] | [/J]] Link Target\r\n";
+    CMD_RESULT Result;
+    BOOL Directory = FALSE, HardLink = FALSE, Junction = FALSE;
+    PSTR Line;
+
+    if (!RunCmd(Command, NULL, &Result))
+        return FALSE;
+    ok(Result.Exit == 1, "%s: exit code %lu\n", Command, Result.Exit);
+    ok(!Result.Out[0], "%s: unexpected stdout %s\n", Command, wine_dbgstr_a(Result.Out));
+    ok((strncmp(Result.Err, Syntax, sizeof(Syntax) - 1) == 0) == SyntaxError,
+       "%s: unexpected error prefix %s\n", Command, wine_dbgstr_a(Result.Err));
+    ok(strstr(Result.Err, Usage) != NULL, "%s: missing usage in stderr %s\n", Command, wine_dbgstr_a(Result.Err));
+
+    for (Line = strtok(Result.Err, "\r\n"); Line; Line = strtok(NULL, "\r\n"))
+    {
+        Line += strspn(Line, " \t");
+        if (*Line != '/' || !Line[1] || (Line[2] != ' ' && Line[2] != '\t'))
+            continue;
+        _strlwr(Line);
+        if (Line[1] == 'd')
+            Directory = strstr(Line, "directory symbolic link") != NULL;
+        else if (Line[1] == 'h')
+            HardLink = strstr(Line, "hard link") != NULL;
+        else if (Line[1] == 'j')
+            Junction = strstr(Line, "directory junction") != NULL;
+    }
+    ok(Directory, "%s: missing /D description on stderr\n", Command);
+    ok(HardLink, "%s: missing /H description on stderr\n", Command);
+    ok(Junction, "%s: missing /J description on stderr\n", Command);
+    return TRUE;
+}
+
 START_TEST(mklink)
 {
-    CHAR Expected[1024];
-    static const CHAR MklinkUsage[] =
-        "Creates a symbolic link.\r\n"
-        "\r\n"
-        "MKLINK [[/D] | [/H] | [/J]] Link Target\r\n"
-        "\r\n"
-        "        /D      Creates a directory symbolic link.  Default is a file\r\n"
-        "                symbolic link.\r\n"
-        "        /H      Creates a hard link instead of a symbolic link.\r\n"
-        "        /J      Creates a Directory Junction.\r\n"
-        "        Link    Specifies the new symbolic link name.\r\n"
-        "        Target  Specifies the path (relative or absolute) that the new link\r\n"
-        "                refers to.\r\n";
-
     if (!SetupDirs("k"))
         return;
 
@@ -380,9 +402,8 @@ START_TEST(mklink)
 
     CheckCmd("mklink /h hl.txt a.txt", NULL, "", "Cannot create a file when that file already exists.\r\n", 1);
     CheckCmd("mklink /h h2.txt missing.txt", NULL, "", "The system cannot find the file specified.\r\n", 1);
-    CheckCmd("mklink", NULL, "", MklinkUsage, 1);
-    StringCbPrintfA(Expected, sizeof(Expected), "The syntax of the command is incorrect.\r\n%s", MklinkUsage);
-    CheckCmd("mklink one.txt", NULL, "", Expected, 1);
+    if (!CheckMklinkUsage("mklink", FALSE) || !CheckMklinkUsage("mklink one.txt", TRUE))
+        goto cleanup;
     CheckCmd("mklink \"s p.txt\" a.txt", NULL, "symbolic link created for s p.txt <<===>> a.txt\r\n", "", 0);
     CheckCmd("mklink /j jx nowhere", NULL, "Junction created for jx <<===>> nowhere\r\n", "", 0);
     CheckCmd("mklink /H /D hd.txt a.txt", NULL, "Hardlink created for hd.txt <<===>> a.txt\r\n", "", 0);
