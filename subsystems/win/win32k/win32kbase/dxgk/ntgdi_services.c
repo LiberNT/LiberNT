@@ -425,3 +425,60 @@ NtGdiDdDDISetStereoEnabled(
     UNREFERENCED_PARAMETER(Enabled);
     return STATUS_SUCCESS;
 }
+
+W32K_DXG_SERVICE(OutputDuplGetFrameInfo)
+W32K_DXG_SERVICE(OutputDuplGetMetaData)
+W32K_DXG_SERVICE(OutputDuplGetPointerShapeData)
+W32K_DXG_SERVICE(OutputDuplReleaseFrame)
+
+#define W32K_DXG_SERVICE_ABSENT(Name) \
+    NTSTATUS NTAPI NtGdiDdDDI##Name(_Inout_opt_ PVOID Data) \
+    { \
+        PAGED_CODE(); \
+        UNREFERENCED_PARAMETER(Data); \
+        return STATUS_NOT_SUPPORTED; \
+    }
+
+/* TODO: the bridge requests of the multiplane overlay services */
+W32K_DXG_SERVICE_ABSENT(CheckMultiPlaneOverlaySupport)
+W32K_DXG_SERVICE_ABSENT(CheckMultiPlaneOverlaySupport2)
+W32K_DXG_SERVICE_ABSENT(CheckMultiPlaneOverlaySupport3)
+W32K_DXG_SERVICE_ABSENT(GetMultiPlaneOverlayCaps)
+W32K_DXG_SERVICE_ABSENT(PresentMultiPlaneOverlay)
+W32K_DXG_SERVICE_ABSENT(PresentMultiPlaneOverlay2)
+W32K_DXG_SERVICE_ABSENT(PresentMultiPlaneOverlay3)
+/* TODO: the bridge request of the output duplication present */
+W32K_DXG_SERVICE_ABSENT(OutputDuplPresent)
+/* TODO: the bridge requests that resolve shared resource NT handles for OpenResourceFromNtHandle and QueryResourceInfoFromNtHandle */
+W32K_DXG_SERVICE_ABSENT(OpenResourceFromNtHandle)
+W32K_DXG_SERVICE_ABSENT(QueryResourceInfoFromNtHandle)
+/* TODO: the IOCTL_D3DKMT_QUERYVIDPNEXCLUSIVEOWNERSHIP request with the referenced process and the source under the window */
+W32K_DXG_SERVICE_ABSENT(QueryVidPnExclusiveOwnership)
+
+BOOLEAN
+NTAPI
+NtGdiDdDDICheckExclusiveOwnership(VOID)
+{
+    PAGED_CODE();
+    /* FIXME: dxgkrnl is not asked for the exclusive owners; no owner is reported */
+    return FALSE;
+}
+
+NTSTATUS
+NTAPI
+NtGdiDdDDIShareObjects(
+    _In_ UINT ObjectCount,
+    _In_reads_(ObjectCount) const D3DKMT_HANDLE *Objects,
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_ DWORD DesiredAccess,
+    _Out_ HANDLE *SharedNtHandle)
+{
+    PAGED_CODE();
+    /* TODO: the IOCTL_D3DKMT_SHAREOBJECTS request with the captured object attributes */
+    UNREFERENCED_PARAMETER(ObjectCount);
+    UNREFERENCED_PARAMETER(Objects);
+    UNREFERENCED_PARAMETER(ObjectAttributes);
+    UNREFERENCED_PARAMETER(DesiredAccess);
+    UNREFERENCED_PARAMETER(SharedNtHandle);
+    return STATUS_NOT_SUPPORTED;
+}
