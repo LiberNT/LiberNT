@@ -23,6 +23,7 @@ extern void func_GetPrintProcessorDirectoryW(void);
 extern void func_IsValidDevmodeA(void);
 extern void func_IsValidDevmodeW(void);
 extern void func_IppJobLifetime(void);
+extern void func_JobSecurity(void);
 extern void func_IppPortMonitor(void);
 extern void func_IppSubmitDocument(void);
 extern void func_OpenPrinter(void);
@@ -52,6 +53,7 @@ const struct test winetest_testlist[] =
     { "IsValidDevmodeA", func_IsValidDevmodeA },
     { "IsValidDevmodeW", func_IsValidDevmodeW },
     { "IppJobLifetime", func_IppJobLifetime },
+    { "JobSecurity", func_JobSecurity },
     { "IppPortMonitor", func_IppPortMonitor },
     { "IppSubmitDocument", func_IppSubmitDocument },
     { "OpenPrinter", func_OpenPrinter },

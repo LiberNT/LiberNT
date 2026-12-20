@@ -179,6 +179,8 @@ struct _LOCAL_JOB
     DWORD dwStatus;                             /** JOB_STATUS_* flags of the Job */
     PWSTR pwszMachineName;                      /** Name of the machine that submitted the Job (prepended with two backslashes) */
     PDEVMODEW pDevMode;                         /** Associated Device Mode to this Job */
+    PSECURITY_DESCRIPTOR pSecurityDescriptor;
+    DWORD cbSecurityDescriptor;
 };
 
 /**

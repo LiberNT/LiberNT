@@ -41,6 +41,330 @@ static DWORD dwJobInfo2Offsets[] = {
     MAXDWORD
 };
 
+static BOOL
+_IsValidJobSecurityDescriptor(PSECURITY_DESCRIPTOR pSecurityDescriptor, DWORD cbSecurityDescriptor)
+{
+    BOOL bDaclPresent = FALSE;
+    BOOL bDaclDefaulted = FALSE;
+    PACL pDacl = NULL;
+
+    if (!pSecurityDescriptor)
+        return FALSE;
+
+    if (!RtlValidRelativeSecurityDescriptor(pSecurityDescriptor,
+                                            cbSecurityDescriptor,
+                                            OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION) ||
+        RtlLengthSecurityDescriptor(pSecurityDescriptor) != cbSecurityDescriptor)
+    {
+        return FALSE;
+    }
+
+    return GetSecurityDescriptorDacl(pSecurityDescriptor, &bDaclPresent, &pDacl, &bDaclDefaulted) &&
+           bDaclPresent && pDacl;
+}
+
+static BOOL
+_ShdStringIsValid(const SHD_HEADER* pShadowFile, DWORD cbFileSize, DWORD offString)
+{
+    DWORD i;
+    DWORD cchAvailable;
+    PCWSTR pwszString;
+
+    if (!offString || (offString & (sizeof(WCHAR) - 1)) || offString > cbFileSize ||
+        cbFileSize - offString < sizeof(WCHAR))
+    {
+        return FALSE;
+    }
+
+    pwszString = (PCWSTR)((const BYTE *)pShadowFile + offString);
+    cchAvailable = (cbFileSize - offString) / sizeof(WCHAR);
+    for (i = 0; i < cchAvailable; i++)
+    {
+        if (!pwszString[i])
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL
+_ShdStringSize(PCWSTR pwszString, PDWORD pcbString)
+{
+    SIZE_T cchString = wcslen(pwszString) + 1;
+
+    if (cchString > MAXDWORD / sizeof(WCHAR))
+        return FALSE;
+    *pcbString = (DWORD)cchString * sizeof(WCHAR);
+    return TRUE;
+}
+
+static BOOL
+_ShdAddSize(PDWORD pcbTotal, DWORD cbAdd)
+{
+    if (*pcbTotal > MAXDWORD - cbAdd)
+        return FALSE;
+    *pcbTotal += cbAdd;
+    return TRUE;
+}
+
+static PDEVMODEW
+_ShdCopyDevMode(const SHD_HEADER* pShadowFile, DWORD cbFileSize, DWORD offDevMode)
+{
+    const DWORD cbMinimum = FIELD_OFFSET(DEVMODEW, dmDriverExtra) + sizeof(WORD);
+    SIZE_T cbDevMode;
+    WORD dmDriverExtra;
+    WORD dmSize;
+    PDEVMODEW pDevMode;
+    const BYTE * pbFile = (const BYTE *)pShadowFile;
+
+    if (!offDevMode || offDevMode > cbFileSize || cbFileSize - offDevMode < cbMinimum)
+        return NULL;
+
+    CopyMemory(&dmSize, pbFile + offDevMode + FIELD_OFFSET(DEVMODEW, dmSize), sizeof(dmSize));
+    CopyMemory(&dmDriverExtra, pbFile + offDevMode + FIELD_OFFSET(DEVMODEW, dmDriverExtra), sizeof(dmDriverExtra));
+    cbDevMode = (SIZE_T)dmSize + dmDriverExtra;
+    if (dmSize < sizeof(DEVMODEW) || cbDevMode > cbFileSize - offDevMode)
+        return NULL;
+
+    pDevMode = DllAllocSplMem((DWORD)cbDevMode);
+    if (pDevMode)
+        CopyMemory(pDevMode, pbFile + offDevMode, cbDevMode);
+    return pDevMode;
+}
+
+static DWORD
+_CreateDefaultJobSecurityDescriptor(PSID pCreatorSid,
+                                    PSECURITY_DESCRIPTOR* ppSecurityDescriptor,
+                                    PDWORD pcbSecurityDescriptor)
+{
+    BYTE AdministratorsSid[SECURITY_MAX_SID_SIZE];
+    BYTE SystemSid[SECURITY_MAX_SID_SIZE];
+    DWORD cbAcl;
+    DWORD cbAdministratorsSid = sizeof(AdministratorsSid);
+    DWORD cbSecurityDescriptor = 0;
+    DWORD cbSystemSid = sizeof(SystemSid);
+    DWORD dwErrorCode = ERROR_SUCCESS;
+    PACL pAcl = NULL;
+    PSECURITY_DESCRIPTOR pSecurityDescriptor = NULL;
+    SECURITY_DESCRIPTOR AbsoluteDescriptor;
+
+    *ppSecurityDescriptor = NULL;
+    *pcbSecurityDescriptor = 0;
+
+    if (!pCreatorSid || !IsValidSid(pCreatorSid))
+        return ERROR_INVALID_PARAMETER;
+
+    if (!CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, AdministratorsSid, &cbAdministratorsSid) ||
+        !CreateWellKnownSid(WinLocalSystemSid, NULL, SystemSid, &cbSystemSid))
+    {
+        dwErrorCode = GetLastError();
+        ERR("CreateWellKnownSid failed with error %lu!\n", dwErrorCode);
+        goto Cleanup;
+    }
+
+    cbAcl = sizeof(ACL) +
+            3 * FIELD_OFFSET(ACCESS_ALLOWED_ACE, SidStart) +
+            GetLengthSid(AdministratorsSid) + GetLengthSid(SystemSid) + GetLengthSid(pCreatorSid);
+    pAcl = DllAllocSplMem(cbAcl);
+    if (!pAcl)
+    {
+        dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
+        goto Cleanup;
+    }
+
+    if (!InitializeAcl(pAcl, cbAcl, ACL_REVISION))
+    {
+        dwErrorCode = GetLastError();
+        ERR("InitializeAcl failed with error %lu!\n", dwErrorCode);
+        goto Cleanup;
+    }
+
+    if (!AddAccessAllowedAce(pAcl, ACL_REVISION, JOB_ALL_ACCESS, AdministratorsSid) ||
+        !AddAccessAllowedAce(pAcl, ACL_REVISION, JOB_ALL_ACCESS, SystemSid) ||
+        !AddAccessAllowedAce(pAcl, ACL_REVISION, JOB_ALL_ACCESS, pCreatorSid))
+    {
+        dwErrorCode = GetLastError();
+        ERR("AddAccessAllowedAce failed with error %lu!\n", dwErrorCode);
+        goto Cleanup;
+    }
+
+    if (!InitializeSecurityDescriptor(&AbsoluteDescriptor, SECURITY_DESCRIPTOR_REVISION) ||
+        !SetSecurityDescriptorOwner(&AbsoluteDescriptor, pCreatorSid, FALSE) ||
+        !SetSecurityDescriptorGroup(&AbsoluteDescriptor, SystemSid, FALSE) ||
+        !SetSecurityDescriptorDacl(&AbsoluteDescriptor, TRUE, pAcl, FALSE))
+    {
+        dwErrorCode = GetLastError();
+        ERR("Initializing the job security descriptor failed with error %lu!\n", dwErrorCode);
+        goto Cleanup;
+    }
+
+    MakeSelfRelativeSD(&AbsoluteDescriptor, NULL, &cbSecurityDescriptor);
+    if (!cbSecurityDescriptor)
+    {
+        dwErrorCode = GetLastError();
+        ERR("MakeSelfRelativeSD did not return a size, error %lu!\n", dwErrorCode);
+        goto Cleanup;
+    }
+
+    pSecurityDescriptor = DllAllocSplMem(cbSecurityDescriptor);
+    if (!pSecurityDescriptor)
+    {
+        dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
+        goto Cleanup;
+    }
+
+    if (!MakeSelfRelativeSD(&AbsoluteDescriptor, pSecurityDescriptor, &cbSecurityDescriptor))
+    {
+        dwErrorCode = GetLastError();
+        ERR("MakeSelfRelativeSD failed with error %lu!\n", dwErrorCode);
+        goto Cleanup;
+    }
+
+    *ppSecurityDescriptor = pSecurityDescriptor;
+    *pcbSecurityDescriptor = cbSecurityDescriptor;
+    pSecurityDescriptor = NULL;
+    dwErrorCode = ERROR_SUCCESS;
+
+Cleanup:
+    if (pSecurityDescriptor)
+        DllFreeSplMem(pSecurityDescriptor);
+    if (pAcl)
+        DllFreeSplMem(pAcl);
+    return dwErrorCode;
+}
+
+static DWORD
+_CreateCallerJobSecurityDescriptor(PSECURITY_DESCRIPTOR* ppSecurityDescriptor,
+                                   PDWORD pcbSecurityDescriptor)
+{
+    BYTE TokenUserBuffer[256];
+    DWORD cbReturned = 0;
+    DWORD dwErrorCode;
+    HANDLE hProcessToken = NULL;
+    HANDLE hToken = NULL;
+    PTOKEN_USER pTokenUser = (PTOKEN_USER)TokenUserBuffer;
+
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &hToken))
+    {
+        dwErrorCode = GetLastError();
+        if (dwErrorCode != ERROR_NO_TOKEN)
+        {
+            ERR("OpenThreadToken failed with error %lu!\n", dwErrorCode);
+            return dwErrorCode;
+        }
+
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &hProcessToken))
+        {
+            dwErrorCode = GetLastError();
+            ERR("OpenProcessToken failed with error %lu!\n", dwErrorCode);
+            return dwErrorCode;
+        }
+        hToken = hProcessToken;
+    }
+
+    if (!GetTokenInformation(hToken, TokenUser, TokenUserBuffer, sizeof(TokenUserBuffer), &cbReturned))
+    {
+        dwErrorCode = GetLastError();
+        ERR("GetTokenInformation(TokenUser) failed with error %lu!\n", dwErrorCode);
+        goto Cleanup;
+    }
+
+    dwErrorCode = _CreateDefaultJobSecurityDescriptor(pTokenUser->User.Sid,
+                                                       ppSecurityDescriptor,
+                                                       pcbSecurityDescriptor);
+
+Cleanup:
+    if (hProcessToken)
+        CloseHandle(hProcessToken);
+    else if (hToken)
+        CloseHandle(hToken);
+    return dwErrorCode;
+}
+
+static BOOL
+_CreateSystemOnlyJobSecurityDescriptor(PSECURITY_DESCRIPTOR* ppSecurityDescriptor,
+                                       PDWORD pcbSecurityDescriptor)
+{
+    BYTE SystemSid[SECURITY_MAX_SID_SIZE];
+    DWORD cbSystemSid = sizeof(SystemSid);
+
+    if (!CreateWellKnownSid(WinLocalSystemSid, NULL, SystemSid, &cbSystemSid))
+        return FALSE;
+
+    return _CreateDefaultJobSecurityDescriptor(SystemSid, ppSecurityDescriptor, pcbSecurityDescriptor) == ERROR_SUCCESS;
+}
+
+static BOOL
+_OpenCallerTokenForAccessCheck(PHANDLE phToken)
+{
+    DWORD dwErrorCode;
+    HANDLE hProcessToken;
+
+    *phToken = NULL;
+    if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, phToken))
+        return TRUE;
+
+    dwErrorCode = GetLastError();
+    if (dwErrorCode != ERROR_NO_TOKEN)
+    {
+        ERR("OpenThreadToken for access check failed with error %lu!\n", dwErrorCode);
+        return FALSE;
+    }
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE, &hProcessToken))
+    {
+        ERR("OpenProcessToken for access check failed with error %lu!\n", GetLastError());
+        return FALSE;
+    }
+
+    if (!DuplicateToken(hProcessToken, SecurityImpersonation, phToken))
+        ERR("DuplicateToken for access check failed with error %lu!\n", GetLastError());
+    CloseHandle(hProcessToken);
+    return *phToken != NULL;
+}
+
+static BOOL
+_CheckJobAccess(PLOCAL_JOB pJob, ACCESS_MASK DesiredAccess)
+{
+    BYTE PrivilegeBuffer[256];
+    ACCESS_MASK GrantedAccess = 0;
+    BOOL AccessStatus = FALSE;
+    BOOL bReturnValue = FALSE;
+    DWORD cbPrivileges = sizeof(PrivilegeBuffer);
+    GENERIC_MAPPING JobGenericMapping =
+    {
+        JOB_READ,
+        JOB_WRITE,
+        JOB_EXECUTE,
+        JOB_ALL_ACCESS
+    };
+    HANDLE hToken = NULL;
+
+    if (!pJob->pSecurityDescriptor ||
+        !pJob->cbSecurityDescriptor ||
+        !_IsValidJobSecurityDescriptor(pJob->pSecurityDescriptor, pJob->cbSecurityDescriptor))
+    {
+        ERR("Job %lu has no valid security descriptor!\n", pJob->dwJobID);
+        return FALSE;
+    }
+
+    if (!_OpenCallerTokenForAccessCheck(&hToken))
+        return FALSE;
+
+    MapGenericMask(&DesiredAccess, &JobGenericMapping);
+    if (AccessCheck(pJob->pSecurityDescriptor, hToken, DesiredAccess, &JobGenericMapping,
+                    (PPRIVILEGE_SET)PrivilegeBuffer, &cbPrivileges, &GrantedAccess, &AccessStatus))
+    {
+        bReturnValue = AccessStatus;
+    }
+    else
+    {
+        ERR("AccessCheck for job %lu failed with error %lu!\n", pJob->dwJobID, GetLastError());
+    }
+
+    CloseHandle(hToken);
+    return bReturnValue;
+}
+
 
 /**
  * @name _EqualStrings
@@ -456,6 +780,14 @@ CreateJob(PLOCAL_PRINTER_HANDLE pPrinterHandle)
     {
         dwErrorCode = GetLastError();
         ERR("GetUserNameW failed with error %lu!\n", dwErrorCode);
+        goto Cleanup;
+    }
+
+    dwErrorCode = _CreateCallerJobSecurityDescriptor(&pJob->pSecurityDescriptor,
+                                                      &pJob->cbSecurityDescriptor);
+    if (dwErrorCode != ERROR_SUCCESS)
+    {
+        ERR("Creating the job security descriptor failed with error %lu!\n", dwErrorCode);
         goto Cleanup;
     }
 
@@ -1197,6 +1529,14 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
     ReferenceJob(pJob);
     bJobReferenced = TRUE;
 
+    if (!_CheckJobAccess(pJob,
+                         (Command == JOB_CONTROL_CANCEL || Command == JOB_CONTROL_DELETE) ?
+                         DELETE : JOB_ACCESS_ADMINISTER))
+    {
+        dwErrorCode = ERROR_ACCESS_DENIED;
+        goto Cleanup;
+    }
+
     // Set new job information if a valid level was given.
     if (Level == 1)
         dwErrorCode = _LocalSetJobLevel1(pPrinterHandle, pJob, (PJOB_INFO_1W)pJobInfo, &dwFields);
@@ -1594,6 +1934,12 @@ ReadJobShadowFile(PCWSTR pwszFilePath)
 
     // Get its file size (small enough for a single DWORD) and allocate memory for all of it.
     cbFileSize = GetFileSize(hFile, NULL);
+    if (cbFileSize == INVALID_FILE_SIZE || cbFileSize < sizeof(SHD_HEADER))
+    {
+        ERR("Invalid file size %lu for file \"%S\"!\n", cbFileSize, pwszFilePath);
+        goto Cleanup;
+    }
+
     pShadowFile = DllAllocSplMem(cbFileSize);
     if (!pShadowFile)
     {
@@ -1602,7 +1948,7 @@ ReadJobShadowFile(PCWSTR pwszFilePath)
     }
 
     // Read the entire file.
-    if (!ReadFile(hFile, pShadowFile, cbFileSize, &cbRead, NULL))
+    if (!ReadFile(hFile, pShadowFile, cbFileSize, &cbRead, NULL) || cbRead != cbFileSize)
     {
         ERR("ReadFile failed with error %lu for file \"%S\"!\n", GetLastError(), pwszFilePath);
         goto Cleanup;
@@ -1612,6 +1958,21 @@ ReadJobShadowFile(PCWSTR pwszFilePath)
     if (pShadowFile->dwSignature != SHD_WIN2003_SIGNATURE || pShadowFile->cbHeader != sizeof(SHD_HEADER))
     {
         ERR("Signature or Header Size mismatch for file \"%S\"!\n", pwszFilePath);
+        goto Cleanup;
+    }
+
+    if (!IS_VALID_JOB_ID(pShadowFile->dwJobID) ||
+        !IS_VALID_PRIORITY(pShadowFile->dwPriority) ||
+        !_ShdStringIsValid(pShadowFile, cbFileSize, pShadowFile->offPrinterName) ||
+        !_ShdStringIsValid(pShadowFile, cbFileSize, pShadowFile->offPrintProcessor) ||
+        !_ShdStringIsValid(pShadowFile, cbFileSize, pShadowFile->offDatatype) ||
+        !_ShdStringIsValid(pShadowFile, cbFileSize, pShadowFile->offMachineName) ||
+        (pShadowFile->offDocumentName && !_ShdStringIsValid(pShadowFile, cbFileSize, pShadowFile->offDocumentName)) ||
+        (pShadowFile->offNotifyName && !_ShdStringIsValid(pShadowFile, cbFileSize, pShadowFile->offNotifyName)) ||
+        (pShadowFile->offPrintProcessorParameters && !_ShdStringIsValid(pShadowFile, cbFileSize, pShadowFile->offPrintProcessorParameters)) ||
+        (pShadowFile->offUserName && !_ShdStringIsValid(pShadowFile, cbFileSize, pShadowFile->offUserName)))
+    {
+        ERR("Malformed shadow file \"%S\"!\n", pwszFilePath);
         goto Cleanup;
     }
 
@@ -1651,7 +2012,7 @@ ReadJobShadowFile(PCWSTR pwszFilePath)
     pJob->pPrinter = pPrinter;
     ReferencePrinter(pPrinter);
     pJob->pPrintProcessor = pPrintProcessor;
-    pJob->pDevMode = DuplicateDevMode((PDEVMODEW)((ULONG_PTR)pShadowFile + pShadowFile->offDevMode));
+    pJob->pDevMode = _ShdCopyDevMode(pShadowFile, cbFileSize, pShadowFile->offDevMode);
     pJob->pwszDatatype = AllocSplStr((PCWSTR)((ULONG_PTR)pShadowFile + pShadowFile->offDatatype));
     pJob->pwszMachineName = AllocSplStr((PCWSTR)((ULONG_PTR)pShadowFile + pShadowFile->offMachineName));
     CopyMemory(&pJob->stSubmitted, &pShadowFile->stSubmitted, sizeof(SYSTEMTIME));
@@ -1671,6 +2032,40 @@ ReadJobShadowFile(PCWSTR pwszFilePath)
 
     if (pShadowFile->offUserName)
         pJob->pwszUserName = AllocSplStr((PCWSTR)((ULONG_PTR)pShadowFile + pShadowFile->offUserName));
+
+    if (pShadowFile->cbSecurityDescriptor)
+    {
+        DWORD cbSecurityDescriptor = pShadowFile->cbSecurityDescriptor;
+        DWORD offSecurityDescriptor = pShadowFile->offSecurityDescriptor;
+        PSECURITY_DESCRIPTOR pSecurityDescriptor;
+
+        if (cbSecurityDescriptor > cbFileSize ||
+            offSecurityDescriptor > cbFileSize - cbSecurityDescriptor)
+        {
+            ERR("Security descriptor bounds mismatch for file \"%S\"!\n", pwszFilePath);
+            goto Cleanup;
+        }
+
+        pSecurityDescriptor = (PSECURITY_DESCRIPTOR)((ULONG_PTR)pShadowFile + offSecurityDescriptor);
+        if (!_IsValidJobSecurityDescriptor(pSecurityDescriptor, cbSecurityDescriptor))
+        {
+            ERR("Invalid security descriptor in file \"%S\"!\n", pwszFilePath);
+            goto Cleanup;
+        }
+
+        pJob->pSecurityDescriptor = DllAllocSplMem(cbSecurityDescriptor);
+        if (!pJob->pSecurityDescriptor)
+            goto Cleanup;
+
+        CopyMemory(pJob->pSecurityDescriptor, pSecurityDescriptor, cbSecurityDescriptor);
+        pJob->cbSecurityDescriptor = cbSecurityDescriptor;
+    }
+    else if (!_CreateSystemOnlyJobSecurityDescriptor(&pJob->pSecurityDescriptor,
+                                                     &pJob->cbSecurityDescriptor))
+    {
+        ERR("Could not create a fail-closed security descriptor for file \"%S\"!\n", pwszFilePath);
+        goto Cleanup;
+    }
 
     // Jobs read from shadow files were always added using AddJob.
     pJob->bAddedJob = TRUE;
@@ -1695,16 +2090,18 @@ BOOL
 WriteJobShadowFile(PWSTR pwszFilePath, const PLOCAL_JOB pJob)
 {
     BOOL bReturnValue = FALSE;
-    DWORD cbDatatype = (wcslen(pJob->pwszDatatype) + 1) * sizeof(WCHAR);
-    DWORD cbDevMode = pJob->pDevMode->dmSize + pJob->pDevMode->dmDriverExtra;
+    DWORD cbDatatype = 0;
+    DWORD cbDevMode;
+    DWORD cbDevModeStorage;
     DWORD cbDocumentName = 0;
     DWORD cbFileSize;
-    DWORD cbMachineName = (wcslen(pJob->pwszMachineName) + 1) * sizeof(WCHAR);
+    DWORD cbMachineName = 0;
     DWORD cbNotifyName = 0;
-    DWORD cbPrinterDriver = (wcslen(pJob->pPrinter->pwszPrinterDriver) + 1) * sizeof(WCHAR);
-    DWORD cbPrinterName = (wcslen(pJob->pPrinter->pwszPrinterName) + 1) * sizeof(WCHAR);
-    DWORD cbPrintProcessor = (wcslen(pJob->pPrintProcessor->pwszName) + 1) * sizeof(WCHAR);
+    DWORD cbPrinterDriver = 0;
+    DWORD cbPrinterName = 0;
+    DWORD cbPrintProcessor = 0;
     DWORD cbPrintProcessorParameters = 0;
+    DWORD cbSecurityDescriptor = pJob->cbSecurityDescriptor;
     DWORD cbUserName = 0;
     DWORD cbWritten;
     DWORD dwCurrentOffset;
@@ -1714,6 +2111,46 @@ WriteJobShadowFile(PWSTR pwszFilePath, const PLOCAL_JOB pJob)
 
     TRACE("WriteJobShadowFile(%S, %p)\n", pwszFilePath, pJob);
 
+    if (!_ShdStringSize(pJob->pwszDatatype, &cbDatatype) ||
+        !_ShdStringSize(pJob->pwszMachineName, &cbMachineName) ||
+        !_ShdStringSize(pJob->pPrinter->pwszPrinterDriver, &cbPrinterDriver) ||
+        !_ShdStringSize(pJob->pPrinter->pwszPrinterName, &cbPrinterName) ||
+        !_ShdStringSize(pJob->pPrintProcessor->pwszName, &cbPrintProcessor) ||
+        (pJob->pwszDocumentName && !_ShdStringSize(pJob->pwszDocumentName, &cbDocumentName)) ||
+        (pJob->pwszNotifyName && !_ShdStringSize(pJob->pwszNotifyName, &cbNotifyName)) ||
+        (pJob->pwszPrintProcessorParameters && !_ShdStringSize(pJob->pwszPrintProcessorParameters, &cbPrintProcessorParameters)) ||
+        (pJob->pwszUserName && !_ShdStringSize(pJob->pwszUserName, &cbUserName)))
+    {
+        ERR("A shadow-file string is too long for file \"%S\"!\n", pwszFilePath);
+        goto Cleanup;
+    }
+
+    if (pJob->pDevMode->dmSize < sizeof(DEVMODEW) ||
+        !_IsValidJobSecurityDescriptor(pJob->pSecurityDescriptor, cbSecurityDescriptor))
+    {
+        ERR("Job %lu has an invalid devmode or security descriptor!\n", pJob->dwJobID);
+        goto Cleanup;
+    }
+
+    cbDevMode = pJob->pDevMode->dmSize + pJob->pDevMode->dmDriverExtra;
+    cbDevModeStorage = (cbDevMode + 1) & ~1;
+    cbFileSize = sizeof(SHD_HEADER);
+    if (!_ShdAddSize(&cbFileSize, cbDatatype) ||
+        !_ShdAddSize(&cbFileSize, cbDocumentName) ||
+        !_ShdAddSize(&cbFileSize, cbDevModeStorage) ||
+        !_ShdAddSize(&cbFileSize, cbMachineName) ||
+        !_ShdAddSize(&cbFileSize, cbNotifyName) ||
+        !_ShdAddSize(&cbFileSize, cbPrinterDriver) ||
+        !_ShdAddSize(&cbFileSize, cbPrinterName) ||
+        !_ShdAddSize(&cbFileSize, cbPrintProcessor) ||
+        !_ShdAddSize(&cbFileSize, cbPrintProcessorParameters) ||
+        !_ShdAddSize(&cbFileSize, cbSecurityDescriptor) ||
+        !_ShdAddSize(&cbFileSize, cbUserName))
+    {
+        ERR("Shadow file \"%S\" is too large!\n", pwszFilePath);
+        goto Cleanup;
+    }
+
     // Try to open the SHD file.
     hSHDFile = CreateFileW(pwszFilePath, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
     if (hSHDFile == INVALID_HANDLE_VALUE)
@@ -1721,21 +2158,6 @@ WriteJobShadowFile(PWSTR pwszFilePath, const PLOCAL_JOB pJob)
         ERR("CreateFileW failed with error %lu for file \"%S\"!\n", GetLastError(), pwszFilePath);
         goto Cleanup;
     }
-
-    // Calculate the lengths of the optional values and the total size of the shadow file.
-    if (pJob->pwszDocumentName)
-        cbDocumentName = (wcslen(pJob->pwszDocumentName) + 1) * sizeof(WCHAR);
-
-    if (pJob->pwszNotifyName)
-        cbNotifyName = (wcslen(pJob->pwszNotifyName) + 1) * sizeof(WCHAR);
-
-    if (pJob->pwszPrintProcessorParameters)
-        cbPrintProcessorParameters = (wcslen(pJob->pwszPrintProcessorParameters) + 1) * sizeof(WCHAR);
-
-    if (pJob->pwszUserName)
-        cbUserName = (wcslen(pJob->pwszUserName) + 1) * sizeof(WCHAR);
-
-    cbFileSize = sizeof(SHD_HEADER) + cbDatatype + cbDocumentName + cbDevMode + cbMachineName + cbNotifyName + cbPrinterDriver + cbPrinterName + cbPrintProcessor + cbPrintProcessorParameters + cbUserName;
 
     // Allocate memory for it.
     pShadowFile = DllAllocSplMem(cbFileSize);
@@ -1774,7 +2196,7 @@ WriteJobShadowFile(PWSTR pwszFilePath, const PLOCAL_JOB pJob)
 
     CopyMemory((PBYTE)pShadowFile + dwCurrentOffset, pJob->pDevMode, cbDevMode);
     pShadowFile->offDevMode = dwCurrentOffset;
-    dwCurrentOffset += cbDevMode;
+    dwCurrentOffset += cbDevModeStorage;
 
     // offDriverName is only written, but automatically determined through offPrinterName when reading.
     CopyMemory((PBYTE)pShadowFile + dwCurrentOffset, pJob->pPrinter->pwszPrinterDriver, cbPrinterDriver);
@@ -1822,8 +2244,23 @@ WriteJobShadowFile(PWSTR pwszFilePath, const PLOCAL_JOB pJob)
         dwCurrentOffset += cbUserName;
     }
 
+    if (cbSecurityDescriptor)
+    {
+        CopyMemory((PBYTE)pShadowFile + dwCurrentOffset, pJob->pSecurityDescriptor, cbSecurityDescriptor);
+        pShadowFile->offSecurityDescriptor = dwCurrentOffset;
+        pShadowFile->cbSecurityDescriptor = cbSecurityDescriptor;
+        dwCurrentOffset += cbSecurityDescriptor;
+    }
+
+    ASSERT(dwCurrentOffset == cbFileSize);
+    if (dwCurrentOffset != cbFileSize)
+    {
+        ERR("Shadow-file size mismatch for file \"%S\"!\n", pwszFilePath);
+        goto Cleanup;
+    }
+
     // Write the file.
-    if (!WriteFile(hSHDFile, pShadowFile, cbFileSize, &cbWritten, NULL))
+    if (!WriteFile(hSHDFile, pShadowFile, cbFileSize, &cbWritten, NULL) || cbWritten != cbFileSize)
     {
         ERR("WriteFile failed with error %lu for file \"%S\"!\n", GetLastError(), pwszFilePath);
         goto Cleanup;
@@ -1862,6 +2299,7 @@ _FreeJobObject(PLOCAL_JOB pJob)
     PLOCAL_PRINTER pPrinter = pJob->pPrinter;
 
     DllFreeSplMem(pJob->pDevMode);
+    DllFreeSplMem(pJob->pSecurityDescriptor);
     DllFreeSplStr(pJob->pwszDatatype);
     DllFreeSplStr(pJob->pwszDocumentName);
     DllFreeSplStr(pJob->pwszMachineName);
