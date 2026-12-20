@@ -217,7 +217,8 @@ ProcessFolder(_Inout_ PATTRIB_STATE State, _In_ SIZE_T Length)
     HANDLE Find;
     SIZE_T Next;
 
-    if (State->Recurse && AppendName(State, Length, L"*"))
+    /* Linked folders are entered too: as on Windows, only MAX_PATH bounds a cycle */
+    if (State->Recurse && Length + 1 < MAX_PATH && AppendName(State, Length, L"*"))
     {
         Find = FindFirstFileW(State->Path, &Data);
         if (Find != INVALID_HANDLE_VALUE)
@@ -226,23 +227,23 @@ ProcessFolder(_Inout_ PATTRIB_STATE State, _In_ SIZE_T Length)
             {
                 if (!(Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || IsDotName(Data.cFileName))
                     continue;
-                /* TODO: whether /S enters linked folders and junctions is not checked against Windows */
                 Next = AppendName(State, Length, Data.cFileName);
-                if (Next && AppendName(State, Next, L"\\"))
+                if (Next && Next < MAX_PATH && AppendName(State, Next, L"\\"))
                     ProcessFolder(State, Next + 1);
             } while (FindNextFileW(Find, &Data));
             FindClose(Find);
         }
     }
 
-    if (!AppendName(State, Length, State->Pattern))
+    if (Length + wcslen(State->Pattern) >= MAX_PATH || !AppendName(State, Length, State->Pattern))
         return;
     Find = FindFirstFileW(State->Path, &Data);
     if (Find == INVALID_HANDLE_VALUE)
         return;
     do
     {
-        if (!IsWanted(State, &Data) || !AppendName(State, Length, Data.cFileName))
+        if (!IsWanted(State, &Data) || Length + wcslen(Data.cFileName) >= MAX_PATH ||
+            !AppendName(State, Length, Data.cFileName))
             continue;
         State->Matches++;
         HandleEntry(State, &Data);
@@ -302,7 +303,7 @@ ParseArguments(_Inout_ PATTRIB_STATE State, _In_ int Count, _In_reads_(Count) PW
                 return FALSE;
             }
         }
-        else if (*Typed)
+        else if (*Typed || wcslen(Argument) >= MAX_PATH)
         {
             CmdPrintResource(STD_OUTPUT_HANDLE, IDS_PARAMETER_FORMAT);
             return FALSE;
@@ -315,6 +316,30 @@ ParseArguments(_Inout_ PATTRIB_STATE State, _In_ int Count, _In_reads_(Count) PW
     return TRUE;
 }
 
+static BOOL
+IsRelativePath(_In_ PCWSTR Path)
+{
+    if (Path[0] == L'\\' || Path[0] == L'/')
+        return FALSE;
+    return !(Path[0] && Path[1] == L':');
+}
+
+static BOOL
+FitsSearchPath(_In_ PATTRIB_STATE State, _In_ PCWSTR Typed)
+{
+    DWORD Length;
+
+    /* TODO: drive-relative and root-relative paths are not checked against Windows; only their own length counts */
+    if (!IsRelativePath(Typed))
+        return wcslen(Typed) < MAX_PATH;
+    Length = GetCurrentDirectoryW(ATTRIB_PATH_LENGTH, State->Path);
+    if (!Length || Length >= ATTRIB_PATH_LENGTH)
+        return FALSE;
+    if (State->Path[Length - 1] != L'\\')
+        Length++;
+    return Length + wcslen(Typed) < MAX_PATH;
+}
+
 static VOID
 RunAttrib(_Inout_ PATTRIB_STATE State, _In_ PCWSTR Typed)
 {
@@ -323,6 +348,8 @@ RunAttrib(_Inout_ PATTRIB_STATE State, _In_ PCWSTR Typed)
     SIZE_T Folder;
     DWORD Attributes;
 
+    if (!FitsSearchPath(State, Typed))
+        return;
     Length = GetFullPathNameW(Typed, ATTRIB_PATH_LENGTH, State->Path, &FilePart);
     if (!Length || Length >= ATTRIB_PATH_LENGTH)
     {

@@ -5,7 +5,11 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#define WIN32_NO_STATUS
 #include "run.h"
+#include <winioctl.h>
+#include <ndk/umtypes.h>
+#include <ndk/iotypes.h>
 
 #define ATTR_NONE MAXDWORD
 
@@ -19,6 +23,7 @@ typedef struct _ATTRIB_TEST
     DWORD Attributes;
 } ATTRIB_TEST;
 
+static WCHAR Folder[MAX_PATH];
 static CHAR Folder8[MAX_PATH];
 static CHAR Expected[2][8192];
 static CHAR Shown[2][8192];
@@ -200,6 +205,274 @@ TestLink(VOID)
     ok(DeleteFileW(L"lnk.txt"), "Cannot delete lnk.txt: %lu\n", GetLastError());
 }
 
+static BOOL
+CreateJunction(PCWSTR Name, PCWSTR Target)
+{
+    BYTE Buffer[1024];
+    PREPARSE_DATA_BUFFER Reparse = (PREPARSE_DATA_BUFFER)Buffer;
+    WCHAR Substitute[MAX_PATH];
+    USHORT SubstituteSize, PrintSize;
+    HANDLE Handle;
+    DWORD Returned;
+    BOOL Done;
+
+    _snwprintf(Substitute, ARRAYSIZE(Substitute), L"\\??\\%ls", Target);
+    SubstituteSize = (USHORT)(wcslen(Substitute) * sizeof(WCHAR));
+    PrintSize = (USHORT)(wcslen(Target) * sizeof(WCHAR));
+    if (!CreateDirectoryW(Name, NULL))
+        return FALSE;
+    ZeroMemory(Buffer, sizeof(Buffer));
+    Reparse->ReparseTag = IO_REPARSE_TAG_MOUNT_POINT;
+    Reparse->MountPointReparseBuffer.SubstituteNameOffset = 0;
+    Reparse->MountPointReparseBuffer.SubstituteNameLength = SubstituteSize;
+    Reparse->MountPointReparseBuffer.PrintNameOffset = SubstituteSize + sizeof(WCHAR);
+    Reparse->MountPointReparseBuffer.PrintNameLength = PrintSize;
+    memcpy(Reparse->MountPointReparseBuffer.PathBuffer, Substitute, SubstituteSize + sizeof(WCHAR));
+    memcpy((PBYTE)Reparse->MountPointReparseBuffer.PathBuffer + SubstituteSize + sizeof(WCHAR), Target, PrintSize + sizeof(WCHAR));
+    Reparse->ReparseDataLength = (USHORT)(FIELD_OFFSET(REPARSE_DATA_BUFFER, MountPointReparseBuffer.PathBuffer) -
+                                          FIELD_OFFSET(REPARSE_DATA_BUFFER, MountPointReparseBuffer) +
+                                          SubstituteSize + PrintSize + 2 * sizeof(WCHAR));
+    Handle = CreateFileW(Name, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (Handle == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Done = DeviceIoControl(Handle, FSCTL_SET_REPARSE_POINT, Reparse,
+                           FIELD_OFFSET(REPARSE_DATA_BUFFER, MountPointReparseBuffer) + Reparse->ReparseDataLength,
+                           NULL, 0, &Returned, NULL);
+    CloseHandle(Handle);
+    return Done;
+}
+
+#define LOOP_NAME L"loop-through-the-parent-folder-of-the-linked-folder-test-tree"
+#define FIELD_ARCHIVE "A                    "
+#define FIELD_READONLY "A    R               "
+#define FIELD_FOLDER "                     "
+
+typedef enum _LINK_NODE
+{
+    NodeNet,
+    NodeLk,
+    NodeIn,
+    NodeSide,
+    NodeCount
+} LINK_NODE;
+
+typedef struct _LINK_ENTRY
+{
+    PCWSTR Name;
+    BOOL Folder;
+    LINK_NODE Target;
+} LINK_ENTRY;
+
+static const LINK_ENTRY NetEntries[] = { { L"a.log", FALSE, NodeNet }, { L"lk", TRUE, NodeLk }, { L"side", TRUE, NodeSide } };
+static const LINK_ENTRY LkEntries[] = { { L"in", TRUE, NodeIn }, { L"jn", TRUE, NodeSide }, { LOOP_NAME, TRUE, NodeNet } };
+static const LINK_ENTRY InEntries[] = { { L"f.log", FALSE, NodeIn } };
+static const LINK_ENTRY SideEntries[] = { { L"g.log", FALSE, NodeSide } };
+
+static const struct
+{
+    const LINK_ENTRY *Entries;
+    ULONG Count;
+} LinkTree[NodeCount] =
+{
+    { NetEntries, ARRAYSIZE(NetEntries) },
+    { LkEntries, ARRAYSIZE(LkEntries) },
+    { InEntries, ARRAYSIZE(InEntries) },
+    { SideEntries, ARRAYSIZE(SideEntries) },
+};
+
+static CHAR Generated[32768];
+static SIZE_T GeneratedLength;
+static BOOL GeneratedOverflow;
+
+static VOID
+AppendGenerated(PCSTR Field, PCWSTR Path)
+{
+    int Written = _snprintf(Generated + GeneratedLength, sizeof(Generated) - GeneratedLength, "%s%ls\r\n", Field, Path);
+
+    if (Written > 0 && (SIZE_T)Written < sizeof(Generated) - GeneratedLength)
+        GeneratedLength += Written;
+    else
+        GeneratedOverflow = TRUE;
+}
+
+static BOOL
+EndsWith(PCWSTR Name, PCWSTR Suffix)
+{
+    SIZE_T NameLength = wcslen(Name), SuffixLength = wcslen(Suffix);
+
+    return NameLength >= SuffixLength && !_wcsicmp(Name + NameLength - SuffixLength, Suffix);
+}
+
+static VOID
+WalkLinkTree(PWSTR Path, SIZE_T Length, LINK_NODE Node, PCWSTR Suffix, BOOL Folders, PCSTR FileField)
+{
+    ULONG Index;
+
+    if (Length + 1 < MAX_PATH)
+    {
+        for (Index = 0; Index < LinkTree[Node].Count; ++Index)
+        {
+            const LINK_ENTRY *Entry = &LinkTree[Node].Entries[Index];
+            SIZE_T Next = Length + wcslen(Entry->Name);
+
+            if (!Entry->Folder || Next >= MAX_PATH)
+                continue;
+            wcscpy(Path + Length, Entry->Name);
+            wcscpy(Path + Next, L"\\");
+            WalkLinkTree(Path, Next + 1, Entry->Target, Suffix, Folders, FileField);
+        }
+    }
+    if (Length + 1 + wcslen(Suffix) >= MAX_PATH)
+        return;
+    for (Index = 0; Index < LinkTree[Node].Count; ++Index)
+    {
+        const LINK_ENTRY *Entry = &LinkTree[Node].Entries[Index];
+
+        if ((Entry->Folder && !Folders) || !EndsWith(Entry->Name, Suffix) || Length + wcslen(Entry->Name) >= MAX_PATH)
+            continue;
+        wcscpy(Path + Length, Entry->Name);
+        AppendGenerated(Entry->Folder ? FIELD_FOLDER : FileField, Path);
+    }
+    Path[Length] = UNICODE_NULL;
+}
+
+static VOID
+GenerateListing(PCWSTR Start, LINK_NODE Node, PCWSTR Suffix, BOOL Folders, PCSTR FileField)
+{
+    WCHAR Path[MAX_PATH + 64];
+    SIZE_T Length;
+
+    GeneratedLength = 0;
+    GeneratedOverflow = FALSE;
+    Generated[0] = 0;
+    _snwprintf(Path, ARRAYSIZE(Path), L"%ls\\%ls\\", Folder, Start);
+    Length = wcslen(Path);
+    WalkLinkTree(Path, Length, Node, Suffix, Folders, FileField);
+}
+
+static VOID
+RunGenerated(PCWSTR Arguments, PCSTR Text, PCWSTR Name, DWORD Attributes)
+{
+    DWORD Result;
+
+    Result = RunTool(L"attrib", Arguments, NULL);
+    ok(Result == 0, "attrib %ls returned %lu\n", Arguments, Result);
+    if (IsEnglish())
+    {
+        ok(!strcmp(Output, Text), "attrib %ls wrote %lu bytes, expected %Iu: '%s'\n",
+           Arguments, OutputLength, strlen(Text), Visible(0, Output));
+        ok(!strcmp(Errors, ""), "attrib %ls reported '%s'\n", Arguments, Visible(1, Errors));
+    }
+    if (Name)
+    {
+        DWORD Found = GetFileAttributesW(Name);
+
+        ok(Found == Attributes, "attrib %ls left %ls at 0x%lx, expected 0x%lx\n", Arguments, Name, Found, Attributes);
+    }
+}
+
+static VOID
+TestLinkedFolders(VOID)
+{
+    static const struct
+    {
+        PCWSTR Arguments;
+        PCWSTR Start;
+        LINK_NODE Node;
+        PCWSTR Suffix;
+        BOOL Folders;
+        PCSTR FileField;
+        PCWSTR Name;
+        DWORD Attributes;
+    } Tests[] =
+    {
+        { L"/s net\\lk\\*.log", L"net\\lk", NodeLk, L".log", FALSE, FIELD_ARCHIVE, NULL, 0 },
+        { L"/s /l net\\lk\\*.log", L"net\\lk", NodeLk, L".log", FALSE, FIELD_ARCHIVE, NULL, 0 },
+        { L"/s /d net\\lk\\*", L"net\\lk", NodeLk, L"", TRUE, FIELD_ARCHIVE, NULL, 0 },
+        { L"/s /d /l net\\lk\\*", L"net\\lk", NodeLk, L"", TRUE, FIELD_ARCHIVE, NULL, 0 },
+        { L"+r /s net\\lk\\*.log", NULL, NodeLk, NULL, FALSE, NULL, L"net\\side\\g.log", FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_READONLY },
+        { L"/s net\\*.log", L"net", NodeNet, L".log", FALSE, FIELD_READONLY, NULL, 0 },
+        { L"-r /s /l net\\lk\\*.log", NULL, NodeLk, NULL, FALSE, NULL, L"net\\a.log", FILE_ATTRIBUTE_ARCHIVE },
+        { L"/s net\\*.log", L"net", NodeNet, L".log", FALSE, FIELD_ARCHIVE, NULL, 0 },
+    };
+    WCHAR Target[MAX_PATH];
+    BOOL Loop, Junction;
+    ULONG Index;
+
+    CreateTestFile(Folder, L"net", NULL);
+    CreateTestFile(Folder, L"net\\a.log", "a\r\n");
+    CreateTestFile(Folder, L"net\\lk", NULL);
+    CreateTestFile(Folder, L"net\\lk\\in", NULL);
+    CreateTestFile(Folder, L"net\\lk\\in\\f.log", "f\r\n");
+    CreateTestFile(Folder, L"net\\side", NULL);
+    CreateTestFile(Folder, L"net\\side\\g.log", "g\r\n");
+    SetAttributes(L"net\\a.log", FILE_ATTRIBUTE_ARCHIVE);
+    SetAttributes(L"net\\lk\\in\\f.log", FILE_ATTRIBUTE_ARCHIVE);
+    SetAttributes(L"net\\side\\g.log", FILE_ATTRIBUTE_ARCHIVE);
+    _snwprintf(Target, ARRAYSIZE(Target), L"%ls\\net\\side", Folder);
+    Loop = CreateSymbolicLinkW(L"net\\lk\\" LOOP_NAME, L"..", SYMBOLIC_LINK_FLAG_DIRECTORY);
+    Junction = CreateJunction(L"net\\lk\\jn", Target);
+    if (Loop && Junction)
+    {
+        for (Index = 0; Index < ARRAYSIZE(Tests); ++Index)
+        {
+            if (Tests[Index].Start)
+                GenerateListing(Tests[Index].Start, Tests[Index].Node, Tests[Index].Suffix, Tests[Index].Folders,
+                                Tests[Index].FileField);
+            else
+                Generated[0] = 0;
+            ok(!GeneratedOverflow, "%lu: the expected listing does not fit\n", Index);
+            RunGenerated(Tests[Index].Arguments, Generated, Tests[Index].Name, Tests[Index].Attributes);
+        }
+    }
+    else
+    {
+        skip("Cannot create the linked folders: %lu\n", GetLastError());
+    }
+    if (Loop)
+        ok(RemoveDirectoryW(L"net\\lk\\" LOOP_NAME), "Cannot remove the loop: %lu\n", GetLastError());
+    if (GetFileAttributesW(L"net\\lk\\jn") != INVALID_FILE_ATTRIBUTES)
+        ok(RemoveDirectoryW(L"net\\lk\\jn"), "Cannot remove the junction: %lu\n", GetLastError());
+}
+
+static VOID
+TestLongPaths(VOID)
+{
+    WCHAR Arguments[512];
+    CHAR Line[MAX_PATH + 64];
+    SIZE_T Joined, Typed, Dots, Index;
+    PCWSTR File;
+    PCSTR Shown;
+
+    SetAttributes(L"net\\a.log", FILE_ATTRIBUTE_ARCHIVE);
+    SetAttributes(L"net\\side\\g.log", FILE_ATTRIBUTE_ARCHIVE);
+    for (Joined = MAX_PATH - 1; Joined <= MAX_PATH; ++Joined)
+    {
+        Typed = Joined - wcslen(Folder) - 1;
+        File = (Typed - wcslen(L"net\\a.log")) % 2 ? L"net\\side\\g.log" : L"net\\a.log";
+        Dots = (Typed - wcslen(File)) / 2;
+        Arguments[0] = UNICODE_NULL;
+        for (Index = 0; Index < Dots; ++Index)
+            wcscat(Arguments, L".\\");
+        wcscat(Arguments, File);
+        ok(wcslen(Arguments) == Typed, "Typed %Iu characters, wanted %Iu\n", wcslen(Arguments), Typed);
+        _snprintf(Line, sizeof(Line), "%s%s\\%ls\r\n", FIELD_ARCHIVE, Folder8, File);
+        Shown = Joined < MAX_PATH ? Line : "";
+        RunGenerated(Arguments, Shown, NULL, 0);
+    }
+    for (Typed = MAX_PATH - 1; Typed <= MAX_PATH; ++Typed)
+    {
+        File = (Typed - wcslen(L"net\\a.log")) % 2 ? L"net\\side\\g.log" : L"net\\a.log";
+        Dots = (Typed - wcslen(File)) / 2;
+        Arguments[0] = UNICODE_NULL;
+        for (Index = 0; Index < Dots; ++Index)
+            wcscat(Arguments, L".\\");
+        wcscat(Arguments, File);
+        RunGenerated(Arguments, Typed < MAX_PATH ? "" : "Parameter format not correct -\r\n", NULL, 0);
+    }
+}
+
 static VOID
 TestHelp(VOID)
 {
@@ -226,8 +499,6 @@ TestHelp(VOID)
 
 START_TEST(attrib)
 {
-    WCHAR Folder[MAX_PATH];
-
     if (!CreateTestFolder(Folder))
         return;
     WideCharToMultiByte(CP_ACP, 0, Folder, -1, Folder8, sizeof(Folder8), NULL, NULL);
@@ -248,6 +519,8 @@ START_TEST(attrib)
 
     TestListing();
     TestLink();
+    TestLinkedFolders();
+    TestLongPaths();
     TestHelp();
 
     SetAttributes(L"a.txt", FILE_ATTRIBUTE_NORMAL);

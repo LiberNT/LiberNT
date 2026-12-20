@@ -19,7 +19,6 @@
 
 #pragma code_page(65001)
 
-#ifdef LANGUAGE_EN_US
-    #include "lang/en-US.rc"
-#endif
+/* Compiled into every build: a language with no translation falls back to it */
+#include "lang/en-US.rc"
 /* TODO: translations of these strings */
