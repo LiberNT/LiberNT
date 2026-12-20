@@ -669,6 +669,35 @@ SHChangeNotifyTransmit(LONG lEvent, UINT uFlags, LPCITEMIDLIST pidl1, LPCITEMIDL
     SHChangeNotifyReceiveEx(lEvent, uFlags, pidl1, pidl2, dwTick);
 }
 
+// A simple PIDL keeps the path spelling, but a registered folder can
+// contain the long names of the same directories. Resolve the parent
+// only: the leaf may already have been deleted or renamed.
+static LPITEMIDLIST
+CreateNotifyPidl(LPCWSTR path)
+{
+    LPCWSTR tilde = wcschr(path, L'~');
+    if (tilde)
+    {
+        LPCWSTR slash = wcsrchr(path, L'\\');
+        if (slash && tilde < slash && slash - path < MAX_PATH)
+        {
+            WCHAR parent[MAX_PATH], expanded[MAX_PATH];
+            SIZE_T length = slash - path;
+            CopyMemory(parent, path, length * sizeof(WCHAR));
+            parent[length] = UNICODE_NULL;
+
+            DWORD count = GetLongPathNameW(parent, expanded, _countof(expanded));
+            if (count && count < _countof(expanded) &&
+                SUCCEEDED(StringCchCopyW(expanded + count, _countof(expanded) - count, slash)))
+            {
+                return SHSimpleIDListFromPathW(expanded);
+            }
+        }
+    }
+
+    return SHSimpleIDListFromPathW(path);
+}
+
 /*************************************************************************
  * SHChangeNotify               [SHELL32.@]
  */
@@ -759,9 +788,9 @@ Retry:
             }
 
             if (dwItem1)
-                pidl1 = SHSimpleIDListFromPathW((LPCWSTR)dwItem1);
+                pidl1 = CreateNotifyPidl((LPCWSTR)dwItem1);
             if (dwItem2)
-                pidl2 = SHSimpleIDListFromPathW((LPCWSTR)dwItem2);
+                pidl2 = CreateNotifyPidl((LPCWSTR)dwItem2);
             break;
         }
         case SHCNF_PRINTERW:
