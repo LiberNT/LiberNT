@@ -160,12 +160,104 @@ DxgkpHandOverUnsupported(
         return 0; \
     }
 
-DXGKP_HANDOVER_STATUS(2, ProcessCallout, "DxgkProcessCallout")
+typedef struct _DXGKP_WIN32K_INTERFACE_HEADER
+{
+    USHORT Size;
+    USHORT Version;
+    ULONG Reserved;
+} DXGKP_WIN32K_INTERFACE_HEADER, *PDXGKP_WIN32K_INTERFACE_HEADER;
+
+typedef struct _DXGKP_WIN32K_PROCESS
+{
+    PEPROCESS Process;
+} DXGKP_WIN32K_PROCESS, *PDXGKP_WIN32K_PROCESS;
+
+typedef struct _DXGKP_WIN32K_THREAD
+{
+    PETHREAD Thread;
+} DXGKP_WIN32K_THREAD, *PDXGKP_WIN32K_THREAD;
+
+/* TODO: the win32k engine interface is not kept; no graphics kernel path calls the engine through it yet */
+static
+LONG
+__cdecl
+DxgkpHandOverProcessCallout(
+    _Inout_ PVOID *ProcessSlot,
+    _In_ const DXGKP_WIN32K_INTERFACE_HEADER *const Interface,
+    _In_ UCHAR Initialize)
+{
+    PDXGKP_WIN32K_PROCESS Record;
+
+    PAGED_CODE();
+    ASSERT(ProcessSlot != NULL);
+    ASSERT(Interface != NULL);
+    ASSERT(Interface->Size >= sizeof(*Interface));
+
+    if (Initialize)
+    {
+        ASSERT(*ProcessSlot == NULL);
+        Record = ExAllocatePoolZero(PagedPool, sizeof(*Record), TAG_DXGK_PROCESS);
+        if (Record == NULL)
+            return STATUS_NO_MEMORY;
+        Record->Process = PsGetCurrentProcess();
+        *ProcessSlot = Record;
+        return STATUS_SUCCESS;
+    }
+
+    Record = *ProcessSlot;
+    ASSERT(Record != NULL);
+    ASSERT(Record->Process != NULL);
+    *ProcessSlot = NULL;
+    ExFreePoolWithTag(Record, TAG_DXGK_PROCESS);
+    return STATUS_SUCCESS;
+}
+
+static
+LONG
+__cdecl
+DxgkpHandOverThreadCallout(
+    _Inout_ PVOID *ThreadSlot,
+    _In_ UCHAR Initialize)
+{
+    PDXGKP_WIN32K_THREAD Record;
+
+    PAGED_CODE();
+    ASSERT(ThreadSlot != NULL);
+
+    if (Initialize)
+    {
+        ASSERT(*ThreadSlot == NULL);
+        Record = ExAllocatePoolZero(PagedPool, sizeof(*Record), TAG_DXGK_THREAD);
+        if (Record == NULL)
+            return STATUS_NO_MEMORY;
+        Record->Thread = PsGetCurrentThread();
+        *ThreadSlot = Record;
+        return STATUS_SUCCESS;
+    }
+
+    Record = *ThreadSlot;
+    ASSERT(Record != NULL);
+    ASSERT(Record->Thread != NULL);
+    *ThreadSlot = NULL;
+    ExFreePoolWithTag(Record, TAG_DXGK_THREAD);
+    return STATUS_SUCCESS;
+}
+
 DXGKP_HANDOVER_ZERO(3, NotifyProcessFreezeCallout, "DxgkNotifyProcessFreezeCallout")
 DXGKP_HANDOVER_ZERO(4, NotifyProcessThawCallout, "DxgkNotifyProcessThawCallout")
 DXGKP_HANDOVER_STATUS(5, OpenAdapter, "DxgkOpenAdapter")
 DXGKP_HANDOVER_STATUS(6, EnumAdapters2Impl, "DxgkEnumAdapters2Impl")
-DXGKP_HANDOVER_ZERO(7, GetMaximumAdapterCountInSession, "DxgkGetMaximumAdapterCountInSession")
+
+/* Windows 11 26100 answers 34 in every session */
+#define DXGKP_SESSION_ADAPTER_LIMIT 34
+
+static
+ULONG
+__cdecl
+DxgkpHandOverGetMaximumAdapterCountInSession(VOID)
+{
+    return DXGKP_SESSION_ADAPTER_LIMIT;
+}
 DXGKP_HANDOVER_STATUS(8, CloseAdapterImpl, "DxgkCloseAdapterImpl")
 DXGKP_HANDOVER_STATUS(9, DestroyDevice, "DxgkDestroyDevice")
 DXGKP_HANDOVER_STATUS(10, Escape, "DxgkEscape")
@@ -199,7 +291,6 @@ DXGKP_HANDOVER_STATUS(37, ConvertDisplayConfigCScalingToDdiScaling, "DxgkConvert
 DXGKP_HANDOVER_ZERO(38, GetGlobalRawmodeFlag, "DxgkGetGlobalRawmodeFlag")
 DXGKP_HANDOVER_STATUS(39, SetGlobalRawmodeFlag, "DxgkSetGlobalRawmodeFlag")
 DXGKP_HANDOVER_STATUS(40, QueryModeListCacheLuid, "DxgkQueryModeListCacheLuid")
-DXGKP_HANDOVER_STATUS(41, ThreadCallout, "DxgkThreadCallout")
 DXGKP_HANDOVER_STATUS(42, SessionConnected, "DxgkSessionConnected")
 DXGKP_HANDOVER_STATUS(43, PreSessionDisconnected, "DxgkPreSessionDisconnected")
 DXGKP_HANDOVER_STATUS(44, SessionDisconnected, "DxgkSessionDisconnected")

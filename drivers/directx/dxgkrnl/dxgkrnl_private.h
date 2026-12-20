@@ -177,6 +177,7 @@ typedef struct _DXGKVMM_RESOURCE DXGKVMM_RESOURCE, *PDXGKVMM_RESOURCE;
 #define TAG_DXGK_CONTEXT    'CxgD'   /* DXGC - per-context                */
 #define TAG_DXGK_ALLOC      'LxgD'   /* DXGL - per-allocation             */
 #define TAG_DXGK_PROCESS    'PxgD'   /* DXGP - per-process state          */
+#define TAG_DXGK_THREAD     'ExgD'
 #define TAG_DXGK_SYNC       'YxgD'   /* DXGY - sync objects               */
 #define TAG_DXGK_REGISTRY   'RxgD'   /* DXGR - registry path buffer       */
 #define TAG_DXGK_RESOURCES  'SxgD'   /* DXGS - segment/child descriptors  */
