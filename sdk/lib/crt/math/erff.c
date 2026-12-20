@@ -21,7 +21,6 @@ erx  =  8.4506291151e-01, /* 0x3f58560b */
 /*
  * Coefficients for approximation to  erf on [0,0.84375]
  */
-efx8 =  1.0270333290e+00, /* 0x3f8375d4 */
 pp0  =  1.2837916613e-01, /* 0x3e0375d4 */
 pp1  = -3.2504209876e-01, /* 0xbea66beb */
 pp2  = -2.8481749818e-02, /* 0xbce9528f */
@@ -146,8 +145,13 @@ float __cdecl erff(float x)
 				volatile float sink = tiny * tiny;
 				(void)sink;
 			}
-			/*avoid underflow */
-			return 0.125f*(8*x + efx8*x);
+			/* Windows 11 evaluates the tiny-input path as a straight
+			   multiplication by 2/sqrt(pi): measured on Windows 11
+			   (frontierprobe x303, both architectures) the result bits
+			   match x*(float)(2/sqrt(pi)) exactly at every input in
+			   1e-31..1e-17, one ulp above the rearranged musl form on
+			   scattered inputs. */
+			return x*1.1283791671f;
 		}
 		z = x*x;
 		r = pp0+z*(pp1+z*(pp2+z*(pp3+z*pp4)));

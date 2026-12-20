@@ -479,6 +479,10 @@ static const struct { int fn; uint64_t x, r32, r64; int fp32, fp64, en32, en64; 
     { 4, 0xc018000000000000ULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfc(-6) */
     { 4, 0xc0180a3d70a3d70aULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfc(-6.01) */
     /* erfc: kept 20 of 23 */
+    /* erf double tiny zone multiplication-form pins, win oracle x303 */
+    { 11, 0x0133339131c46f8bULL, 0x0135aa9fa3363f0dULL, 0x0135aa9fa3363f0dULL, 3, 3, 0, 0 },  /* erf(7e-303) */
+    { 11, 0x20b4f31f8832dd2aULL, 0x20b7a3a2eee66c5bULL, 0x20b7a3a2eee66c5bULL, 3, 3, 0, 0 },  /* erf(4e-151) */
+    { 11, 0x3b5e392010175ee6ULL, 0x3b610d3499b0d3c3ULL, 0x3b610d3499b0d3c3ULL, 1, 1, 0, 0 },  /* erf(1e-22) */
 };
 
 START_TEST(fpflags)
