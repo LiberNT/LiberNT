@@ -18,6 +18,9 @@
 typedef HRESULT (WINAPI *DWM_FLUSH)(void);
 
 static const COLORREF Magenta = RGB(255, 0, 255);
+static const COLORREF Green = RGB(0, 255, 0);
+static const float MagentaColor[4] = { 1.0f, 0.0f, 1.0f, 1.0f };
+static const float GreenColor[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
 
 struct Presenter
 {
@@ -49,18 +52,12 @@ struct Presenter
         if (Device) Device->Release();
     }
 
-    IDXGISwapChain1 *Present(HWND Window, DXGI_SWAP_EFFECT Effect, HRESULT *Result)
+    void Draw(IDXGISwapChain1 *Chain, const float *Color, HRESULT *Result)
     {
-        static const float Color[4] = { 1.0f, 0.0f, 1.0f, 1.0f };
-        DXGI_SWAP_CHAIN_DESC1 Desc = { WIDTH, HEIGHT, DXGI_FORMAT_B8G8R8A8_UNORM, FALSE, { 1, 0 }, DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                                       2, DXGI_SCALING_STRETCH, Effect, DXGI_ALPHA_MODE_UNSPECIFIED, 0 };
         ID3D11RenderTargetView *View = NULL;
         ID3D11Texture2D *Buffer = NULL;
-        IDXGISwapChain1 *Chain = NULL;
 
-        *Result = Factory->CreateSwapChainForHwnd(Device, Window, &Desc, NULL, NULL, &Chain);
-        if (Chain)
-            *Result = Chain->GetBuffer(0, IID_PPV_ARGS(&Buffer));
+        *Result = Chain->GetBuffer(0, IID_PPV_ARGS(&Buffer));
         if (Buffer)
             *Result = Device->CreateRenderTargetView(Buffer, NULL, &View);
         if (View)
@@ -71,6 +68,17 @@ struct Presenter
         }
         if (Buffer)
             Buffer->Release();
+    }
+
+    IDXGISwapChain1 *Present(HWND Window, DXGI_SWAP_EFFECT Effect, HRESULT *Result, const float *Color = MagentaColor)
+    {
+        DXGI_SWAP_CHAIN_DESC1 Desc = { WIDTH, HEIGHT, DXGI_FORMAT_B8G8R8A8_UNORM, FALSE, { 1, 0 }, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                                       2, DXGI_SCALING_STRETCH, Effect, DXGI_ALPHA_MODE_UNSPECIFIED, 0 };
+        IDXGISwapChain1 *Chain = NULL;
+
+        *Result = Factory->CreateSwapChainForHwnd(Device, Window, &Desc, NULL, NULL, &Chain);
+        if (Chain)
+            Draw(Chain, Color, Result);
         return Chain;
     }
 };
@@ -122,6 +130,82 @@ static void TestHidden(Presenter &Source, DWM_FLUSH Flush, DXGI_SWAP_EFFECT Effe
     DestroyWindow(Window);
 }
 
+static void TestHiddenDestroyed(Presenter &Source, DWM_FLUSH Flush, DXGI_SWAP_EFFECT Effect)
+{
+    HWND Window = CreateTarget(FALSE);
+    IDXGISwapChain1 *Chain;
+    HRESULT Hr;
+
+    Chain = Source.Present(Window, Effect, &Hr);
+    ok(Hr == S_OK, "effect %d: present to a hidden window that is destroyed %#lx\n", Effect, Hr);
+    if (Chain)
+        Chain->Release();
+    Source.Context->Flush();
+    DestroyWindow(Window);
+    Window = CreateTarget(TRUE);
+    ok(!Reaches(Flush, Magenta), "effect %d: the frame of a destroyed hidden window is shown in a new window\n", Effect);
+    DestroyWindow(Window);
+}
+
+static void TestHiddenLatest(Presenter &Source, DWM_FLUSH Flush, DXGI_SWAP_EFFECT Effect)
+{
+    HWND Window = CreateTarget(FALSE);
+    IDXGISwapChain1 *Chain;
+    HRESULT Hr;
+
+    Chain = Source.Present(Window, Effect, &Hr);
+    ok(Hr == S_OK, "effect %d: first present to a hidden window %#lx\n", Effect, Hr);
+    if (Chain)
+    {
+        Source.Draw(Chain, GreenColor, &Hr);
+        ok(Hr == S_OK, "effect %d: second present to a hidden window %#lx\n", Effect, Hr);
+    }
+    ShowWindow(Window, SW_SHOWNOACTIVATE);
+    ok(Reaches(Flush, Green), "effect %d: the last frame of the hidden window is not on the screen\n", Effect);
+    if (Chain)
+        Chain->Release();
+    Source.Context->Flush();
+    DestroyWindow(Window);
+}
+
+static void TestHiddenMinimized(Presenter &Source, DWM_FLUSH Flush, DXGI_SWAP_EFFECT Effect)
+{
+    HWND Window = CreateTarget(FALSE);
+    IDXGISwapChain1 *Chain;
+    HRESULT Hr;
+
+    Chain = Source.Present(Window, Effect, &Hr);
+    ok(Hr == S_OK, "effect %d: present to a hidden window shown minimized %#lx\n", Effect, Hr);
+    ShowWindow(Window, SW_SHOWMINNOACTIVE);
+    DispatchAll();
+    ShowWindow(Window, SW_SHOWNOACTIVATE);
+    ok(Reaches(Flush, Magenta), "effect %d: the frame of a hidden window shown minimized is lost after restoring it\n", Effect);
+    if (Chain)
+        Chain->Release();
+    Source.Context->Flush();
+    DestroyWindow(Window);
+}
+
+static void TestHiddenAgain(Presenter &Source, DWM_FLUSH Flush, DXGI_SWAP_EFFECT Effect)
+{
+    HWND Window = CreateTarget(TRUE);
+    IDXGISwapChain1 *Chain;
+    HRESULT Hr;
+
+    Chain = Source.Present(Window, Effect, &Hr);
+    ok(Hr == S_OK, "effect %d: present to a shown window %#lx\n", Effect, Hr);
+    ok(Reaches(Flush, Magenta), "effect %d: the frame of a shown window is not on the screen\n", Effect);
+    ShowWindow(Window, SW_HIDE);
+    DispatchAll();
+    ok(SUCCEEDED(Flush()), "effect %d: DwmFlush with the window hidden failed\n", Effect);
+    ShowWindow(Window, SW_SHOWNOACTIVATE);
+    ok(Reaches(Flush, Magenta), "effect %d: the frame is lost after hiding and showing the window\n", Effect);
+    if (Chain)
+        Chain->Release();
+    Source.Context->Flush();
+    DestroyWindow(Window);
+}
+
 static int RunChild(char **Argv)
 {
     HWND Window = reinterpret_cast<HWND>(static_cast<ULONG_PTR>(_strtoui64(Argv[3], NULL, 16)));
@@ -166,11 +250,11 @@ static BOOL StartChild(char *Command, BOOL Low, PROCESS_INFORMATION *Info)
     return Ret;
 }
 
-static void TestForeign(DWM_FLUSH Flush, DXGI_SWAP_EFFECT Effect, BOOL Low, BOOL Allowed)
+static void TestForeign(DWM_FLUSH Flush, DXGI_SWAP_EFFECT Effect, BOOL Low, BOOL Allowed, BOOL Hidden = FALSE)
 {
     SECURITY_ATTRIBUTES Inherit = { sizeof(Inherit), NULL, TRUE };
     HANDLE Ready = CreateEventW(&Inherit, TRUE, FALSE, NULL), Done = CreateEventW(&Inherit, TRUE, FALSE, NULL), Objects[2];
-    HWND Window = CreateTarget(TRUE);
+    HWND Window = CreateTarget(!Hidden);
     PROCESS_INFORMATION Info = {};
     char Command[MAX_PATH + 96];
     DWORD Wait, Code = ~0u;
@@ -187,8 +271,10 @@ static void TestForeign(DWM_FLUSH Flush, DXGI_SWAP_EFFECT Effect, BOOL Low, BOOL
         while ((Wait = MsgWaitForMultipleObjects(2, Objects, FALSE, INFINITE, QS_ALLINPUT)) == WAIT_OBJECT_0 + 2)
             DispatchAll();
         ok(Wait == WAIT_OBJECT_0, "low %d effect %d: the other process ended early\n", Low, Effect);
-        ok(Reaches(Flush, Magenta) == Allowed, "low %d effect %d: the frame of the other process is%s on the screen\n", Low, Effect,
-           Allowed ? " not" : "");
+        if (Hidden)
+            ShowWindow(Window, SW_SHOWNOACTIVATE);
+        ok(Reaches(Flush, Magenta) == Allowed, "low %d effect %d hidden %d: the frame of the other process is%s on the screen\n", Low, Effect,
+           Hidden, Allowed ? " not" : "");
         SetEvent(Done);
         while (MsgWaitForMultipleObjects(1, &Info.hProcess, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0)
             DispatchAll();
@@ -224,9 +310,15 @@ START_TEST(window_frames)
         TestHidden(Source, Flush, DXGI_SWAP_EFFECT_FLIP_DISCARD, TRUE);
         TestHidden(Source, Flush, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, TRUE);
         TestHidden(Source, Flush, DXGI_SWAP_EFFECT_DISCARD, FALSE);
+        TestHiddenDestroyed(Source, Flush, DXGI_SWAP_EFFECT_FLIP_DISCARD);
+        TestHiddenLatest(Source, Flush, DXGI_SWAP_EFFECT_FLIP_DISCARD);
+        TestHiddenLatest(Source, Flush, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL);
+        TestHiddenMinimized(Source, Flush, DXGI_SWAP_EFFECT_FLIP_DISCARD);
+        TestHiddenAgain(Source, Flush, DXGI_SWAP_EFFECT_FLIP_DISCARD);
     }
     TestForeign(Flush, DXGI_SWAP_EFFECT_FLIP_DISCARD, FALSE, TRUE);
     TestForeign(Flush, DXGI_SWAP_EFFECT_DISCARD, FALSE, TRUE);
     TestForeign(Flush, DXGI_SWAP_EFFECT_FLIP_DISCARD, TRUE, FALSE);
     TestForeign(Flush, DXGI_SWAP_EFFECT_DISCARD, TRUE, TRUE);
+    TestForeign(Flush, DXGI_SWAP_EFFECT_FLIP_DISCARD, FALSE, TRUE, TRUE);
 }
