@@ -53,9 +53,6 @@ struct ifproxy
     IRpcProxyBuffer *proxy;  /* interface proxy (RO) */
     ULONG refs;              /* imported (public) references (LOCK) */
     IRpcChannelBuffer *chan; /* channel to object (CS parent->cs) */
-#ifdef __LIBERNT__
-    DWORD imp_level;
-#endif
 };
 
 /* imported object / proxy manager */
@@ -1609,14 +1606,24 @@ static struct ifproxy *proxy_manager_find_ifproxy_by_iface(struct proxy_manager 
     return ret;
 }
 
-static DWORD *proxy_manager_get_imp_level(struct proxy_manager *This, IUnknown *proxy)
+static BOOL proxy_manager_imp_level(struct proxy_manager *This, IUnknown *proxy, DWORD *level, BOOL set)
 {
     struct ifproxy *ifproxy;
+    DWORD *value = NULL;
 
-    if (!proxy) return NULL;
-    if (proxy == (IUnknown *)&This->IMultiQI_iface) return &This->imp_level;
-    if (!(ifproxy = proxy_manager_find_ifproxy_by_iface(This, proxy))) return NULL;
-    return &ifproxy->imp_level;
+    if (!proxy) return FALSE;
+    EnterCriticalSection(&This->cs);
+    if (proxy == (IUnknown *)&This->IMultiQI_iface)
+        value = &This->imp_level;
+    else if ((ifproxy = proxy_manager_find_ifproxy_by_iface(This, proxy)) && ifproxy->chan)
+        value = rpc_client_imp_level(ifproxy->chan);
+    if (value)
+    {
+        if (set) InterlockedExchange((LONG *)value, *level);
+        else *level = InterlockedCompareExchange((LONG *)value, 0, 0);
+    }
+    LeaveCriticalSection(&This->cs);
+    return value != NULL;
 }
 #endif
 
@@ -1632,13 +1639,13 @@ static HRESULT WINAPI ProxyCliSec_QueryBlanket(IClientSecurity *iface,
 {
 #ifdef __LIBERNT__
     struct proxy_manager *This = impl_from_IClientSecurity(iface);
-    DWORD *imp_level;
+    DWORD imp_level;
 
     TRACE("(%p, %p, %p, %p, %p, %p, %p, %p)\n", pProxy, pAuthnSvc,
           pAuthzSvc, ppServerPrincName, pAuthnLevel, pImpLevel, pAuthInfo,
           pCapabilities);
 
-    if (!(imp_level = proxy_manager_get_imp_level(This, pProxy)))
+    if (!proxy_manager_imp_level(This, pProxy, &imp_level, FALSE))
         return E_NOINTERFACE;
 
     if (pAuthnSvc)
@@ -1650,7 +1657,7 @@ static HRESULT WINAPI ProxyCliSec_QueryBlanket(IClientSecurity *iface,
     if (pAuthnLevel)
         *pAuthnLevel = RPC_C_AUTHN_LEVEL_PKT_PRIVACY;
     if (pImpLevel)
-        *pImpLevel = *imp_level != RPC_C_IMP_LEVEL_DEFAULT ? *imp_level : com_default_imp_level;
+        *pImpLevel = imp_level != RPC_C_IMP_LEVEL_DEFAULT ? imp_level : com_default_imp_level;
     if (pAuthInfo)
         *pAuthInfo = NULL;
     if (pCapabilities)
@@ -1691,21 +1698,16 @@ static HRESULT WINAPI ProxyCliSec_SetBlanket(IClientSecurity *iface,
 {
 #ifdef __LIBERNT__
     struct proxy_manager *This = impl_from_IClientSecurity(iface);
-    DWORD *imp_level;
 
     TRACE("%p, %ld, %ld, %s, %ld, %ld, %p, %#lx\n", pProxy, AuthnSvc, AuthzSvc,
           pServerPrincName == COLE_DEFAULT_PRINCIPAL ? "<default principal>" : debugstr_w(pServerPrincName),
           AuthnLevel, ImpLevel, pAuthInfo, Capabilities);
 
-    if (!(imp_level = proxy_manager_get_imp_level(This, pProxy)))
-        return E_NOINTERFACE;
-
     if ((AuthnSvc > RPC_C_AUTHN_MQ && AuthnSvc != RPC_C_AUTHN_DEFAULT) ||
         AuthnLevel > RPC_C_AUTHN_LEVEL_PKT_PRIVACY || ImpLevel > RPC_C_IMP_LEVEL_DELEGATE)
         return E_INVALIDARG;
 
-    *imp_level = ImpLevel;
-    return S_OK;
+    return proxy_manager_imp_level(This, pProxy, &ImpLevel, TRUE) ? S_OK : E_NOINTERFACE;
 #else
     FIXME("%p, %ld, %ld, %s, %ld, %ld, %p, %#lx: stub\n", pProxy, AuthnSvc, AuthzSvc,
           pServerPrincName == COLE_DEFAULT_PRINCIPAL ? "<default principal>" : debugstr_w(pServerPrincName),
@@ -2272,9 +2274,6 @@ static HRESULT proxy_manager_create_ifproxy(
     ifproxy->iid = *riid;
     ifproxy->refs = 0;
     ifproxy->proxy = NULL;
-#ifdef __LIBERNT__
-    ifproxy->imp_level = RPC_C_IMP_LEVEL_DEFAULT;
-#endif
 
     assert(channel);
     ifproxy->chan = channel; /* FIXME: we should take the binding strings and construct the channel in this function */
