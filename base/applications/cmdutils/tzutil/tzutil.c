@@ -232,8 +232,8 @@ SetZone(_In_ PCWSTR Argument)
     Zone.DaylightBias = Tzi.DaylightBias;
     Zone.StandardDate = Tzi.StandardDate;
     Zone.DaylightDate = Tzi.DaylightDate;
-    Zone.DynamicDaylightTimeDisabled = DstOff;
-    if (DstOff)
+    Zone.DynamicDaylightTimeDisabled = DstOff && Tzi.StandardDate.wMonth && Tzi.DaylightDate.wMonth;
+    if (Zone.DynamicDaylightTimeDisabled)
     {
         ZeroMemory(&Zone.StandardDate, sizeof(Zone.StandardDate));
         ZeroMemory(&Zone.DaylightDate, sizeof(Zone.DaylightDate));

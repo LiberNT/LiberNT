@@ -226,8 +226,10 @@ START_TEST(tzutil)
 
     TestSet(L"UTC", L"UTC", FALSE, 0, 0);
     CheckTool(L"tzutil", Retired, ARRAYSIZE(Retired));
+    TestSet(L"UTC_dstoff", L"UTC", FALSE, 0, 0);
     TestSet(L"Pacific Standard Time", L"Pacific Standard Time", FALSE, 11, 3);
     TestSet(L"Pacific Standard Time_dstoff", L"Pacific Standard Time", TRUE, 0, 0);
+    TestSet(L"India Standard Time_dstoff", L"India Standard Time", FALSE, 0, 0);
     TestSet(L"pacific standard time", L"Pacific Standard Time", FALSE, 11, 3);
 
     ok(EnableTimeZonePrivilege(), "Cannot enable the time zone privilege: %lu\n", GetLastError());
