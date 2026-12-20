@@ -223,7 +223,11 @@ W32kStrokeGdiPath(
     Attributes.iJoin = JOIN_ROUND;
     Attributes.iEndCap = ENDCAP_ROUND;
     Attributes.elWidth.l = 1;
-    if ((Pen->Style & PS_STYLE_MASK) != PS_SOLID && (Pen->Style & PS_STYLE_MASK) != PS_INSIDEFRAME)
+    if ((Pen->Style & PS_STYLE_MASK) == PS_ALTERNATE)
+    {
+        Attributes.fl |= LA_ALTERNATE;
+    }
+    else if ((Pen->Style & PS_STYLE_MASK) != PS_SOLID && (Pen->Style & PS_STYLE_MASK) != PS_INSIDEFRAME)
     {
         /* FIXME: dashed, dotted and user-styled cosmetic pens are drawn solid */
     }

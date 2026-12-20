@@ -58,7 +58,8 @@ W32kDrawLine(
     _In_ LONG Y1,
     _In_ LONG X2,
     _In_ LONG Y2,
-    _In_ ULONG Rop2)
+    _In_ ULONG Rop2,
+    _Inout_opt_ PULONG AlternatePosition)
 {
     LONGLONG Dx = (LONGLONG)X2 - X1, Dy = (LONGLONG)Y2 - Y1;
     LONGLONG Ax = Dx < 0 ? -Dx : Dx, Ay = Dy < 0 ? -Dy : Dy;
@@ -75,7 +76,16 @@ W32kDrawLine(
     {
         LONGLONG Previous = Error;
 
-        W32kPlotRop2(Surface, Clip, X, Y, Color, Rop2);
+        if (AlternatePosition == NULL)
+        {
+            W32kPlotRop2(Surface, Clip, X, Y, Color, Rop2);
+        }
+        else
+        {
+            if ((*AlternatePosition & 1) == 0)
+                W32kPlotRop2(Surface, Clip, X, Y, Color, Rop2);
+            (*AlternatePosition)++;
+        }
         if (Previous > -Ax)
         {
             Error -= Ay;
@@ -109,7 +119,7 @@ EngLineTo(
 
     if (Brush == NULL)
         return FALSE;
-    return W32kDrawLine(Surface, Clip, W32kEngBrushColor(Brush, NULL, X1, Y1), X1, Y1, X2, Y2, Mix & 0xFF);
+    return W32kDrawLine(Surface, Clip, W32kEngBrushColor(Brush, NULL, X1, Y1), X1, Y1, X2, Y2, Mix & 0xFF, NULL);
 }
 
 ENGAPI
@@ -154,6 +164,7 @@ typedef struct _W32K_EDGE
     LONG Y1;
     LONG X2;
     LONG Y2;
+    BOOLEAN FigureStart;
 } W32K_EDGE, *PW32K_EDGE;
 
 typedef struct _W32K_FLAT_PATH
@@ -161,6 +172,7 @@ typedef struct _W32K_FLAT_PATH
     PW32K_EDGE Edges;
     ULONG Count;
     ULONG Capacity;
+    BOOLEAN FigurePending;
 } W32K_FLAT_PATH, *PW32K_FLAT_PATH;
 
 static
@@ -193,6 +205,8 @@ W32kAddEdge(
     Flat->Edges[Flat->Count].Y1 = From->y;
     Flat->Edges[Flat->Count].X2 = To->x;
     Flat->Edges[Flat->Count].Y2 = To->y;
+    Flat->Edges[Flat->Count].FigureStart = Flat->FigurePending;
+    Flat->FigurePending = FALSE;
     Flat->Count++;
     return TRUE;
 }
@@ -240,6 +254,7 @@ W32kFlattenPath(
             First = Data.pptfx[0];
             Current = First;
             Open = TRUE;
+            Flat->FigurePending = TRUE;
             Index = 1;
         }
 
@@ -454,16 +469,18 @@ EngStrokePath(
     _In_ MIX Mix)
 {
     W32K_FLAT_PATH Flat;
-    ULONG Index, Color;
+    ULONG Index, Color, Position = 0;
+    BOOLEAN Alternate;
 
     UNREFERENCED_PARAMETER(Transform);
     UNREFERENCED_PARAMETER(BrushOrigin);
 
     if (Surface == NULL || PathObj == NULL || Brush == NULL)
         return FALSE;
-    if (LineAttributes != NULL && (LineAttributes->fl & (LA_GEOMETRIC | LA_STYLED | LA_ALTERNATE)))
+    Alternate = LineAttributes != NULL && (LineAttributes->fl & LA_ALTERNATE) != 0;
+    if (LineAttributes != NULL && (LineAttributes->fl & (LA_GEOMETRIC | LA_STYLED)))
     {
-        /* FIXME: geometric, styled and alternate lines are drawn as solid one-pixel lines */
+        /* FIXME: geometric and styled lines are drawn as solid one-pixel lines */
     }
 
     if (!W32kFlattenPath(PathObj, FALSE, &Flat))
@@ -477,8 +494,10 @@ EngStrokePath(
     {
         const W32K_EDGE *Edge = &Flat.Edges[Index];
 
+        if (Edge->FigureStart)
+            Position = 0;
         W32kDrawLine(Surface, Clip, Color, W32kFixToPixel(Edge->X1), W32kFixToPixel(Edge->Y1),
-                     W32kFixToPixel(Edge->X2), W32kFixToPixel(Edge->Y2), Mix & 0xFF);
+                     W32kFixToPixel(Edge->X2), W32kFixToPixel(Edge->Y2), Mix & 0xFF, Alternate ? &Position : NULL);
     }
     W32kFreeFlatPath(&Flat);
     return TRUE;
