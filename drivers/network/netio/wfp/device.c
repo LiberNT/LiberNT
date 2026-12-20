@@ -303,8 +303,9 @@ WfpReturnFilter(
 
 static
 NTSTATUS
-WfpQueryGeneralContext(
+WfpQueryProviderObject(
     _In_ HANDLE Session,
+    _In_ BOOLEAN IsContext,
     _Inout_ PVOID Buffer,
     _In_ ULONG InputLength,
     _In_ ULONG OutputLength,
@@ -322,10 +323,10 @@ WfpQueryGeneralContext(
         return STATUS_BUFFER_TOO_SMALL;
 
     Key = *(GUID *)Buffer;
-    Status = WfpGetGeneralContext(Session, &Key, Block->Data, OutputLength - Header, &Length);
+    Status = WfpGetProviderObject(Session, IsContext, &Key, Block->Data, OutputLength - Header, &Length);
     if (!NT_SUCCESS(Status) && Status != STATUS_BUFFER_TOO_SMALL)
         return Status;
-    ASSERT(Length >= sizeof(WFP_IOCTL_GENERAL_CONTEXT));
+    ASSERT(Length >= (IsContext ? sizeof(WFP_IOCTL_GENERAL_CONTEXT) : sizeof(WFP_IOCTL_PROVIDER)));
     ASSERT(Length <= MAXULONG - Header);
     Block->Size = Header + Length;
     Block->Count = NT_SUCCESS(Status) ? 1 : 0;
@@ -402,8 +403,14 @@ WfpDeviceControl(
             return Status;
         }
 
+        case IOCTL_WFP_PROVIDER_ADD:
+            if (!WfpUnpackProvider(Buffer, InputLength, &Provider))
+                return STATUS_INVALID_PARAMETER;
+            return FwpmProviderAdd0(File->Session, &Provider, NULL);
+
+        case IOCTL_WFP_PROVIDER_GET:
         case IOCTL_WFP_CONTEXT_GET:
-            return WfpQueryGeneralContext(File->Session, Buffer, InputLength, OutputLength, Information);
+            return WfpQueryProviderObject(File->Session, ControlCode == IOCTL_WFP_CONTEXT_GET, Buffer, InputLength, OutputLength, Information);
 
         case IOCTL_WFP_CONTEXT_DELETE:
             if (InputLength < sizeof(GUID))
@@ -462,12 +469,6 @@ WfpDeviceControl(
 
     switch (ControlCode)
     {
-        case IOCTL_WFP_PROVIDER_ADD:
-            RtlZeroMemory(&Provider, sizeof(Provider));
-            Provider.providerKey = Object->Key;
-            Provider.flags = Object->Flags;
-            return FwpmProviderAdd0(File->Session, &Provider, NULL);
-
         case IOCTL_WFP_PROVIDER_DELETE:
             return FwpmProviderDeleteByKey0(File->Session, &Object->Key);
 

@@ -69,7 +69,7 @@
 @ stdcall FwpmProviderDeleteByKey0(ptr ptr)
 @ stub FwpmProviderDestroyEnumHandle0
 @ stub FwpmProviderEnum0
-@ stub FwpmProviderGetByKey0
+@ stdcall FwpmProviderGetByKey0(ptr ptr ptr)
 @ stub FwpmProviderGetSecurityInfoByKey0
 @ stub FwpmProviderSetSecurityInfoByKey0
 @ stub FwpmProviderSubscribeChanges0

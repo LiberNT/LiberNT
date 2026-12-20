@@ -81,6 +81,13 @@ FwpmProviderDeleteByKey0(
     _In_ HANDLE engineHandle,
     _In_ const GUID *key);
 
+DWORD
+WINAPI
+FwpmProviderGetByKey0(
+    _In_ HANDLE engineHandle,
+    _In_ const GUID *key,
+    _Outptr_ FWPM_PROVIDER0 **provider);
+
 #if (NTDDI_VERSION >= NTDDI_WIN8)
 DWORD
 WINAPI

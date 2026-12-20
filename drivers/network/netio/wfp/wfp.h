@@ -42,9 +42,10 @@ typedef struct _WFP_SESSION
 typedef struct _WFP_PROVIDER
 {
     LIST_ENTRY Link;
-    GUID Key;
     PWFP_SESSION Owner;
     UCHAR State;
+    ULONG Length;
+    WFP_IOCTL_PROVIDER Data;
 } WFP_PROVIDER, *PWFP_PROVIDER;
 
 typedef struct _WFP_MANAGEMENT
@@ -255,8 +256,9 @@ WfpAddGeneralContext(
     _Out_ PUINT64 Id);
 
 NTSTATUS
-WfpGetGeneralContext(
+WfpGetProviderObject(
     _In_ HANDLE EngineHandle,
+    _In_ BOOLEAN IsContext,
     _In_ const GUID *Key,
     _Out_writes_bytes_(Capacity) PVOID Buffer,
     _In_ ULONG Capacity,

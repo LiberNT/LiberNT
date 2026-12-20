@@ -45,6 +45,9 @@ typedef struct _WFP_GENERAL_CONTEXT
 
 C_ASSERT(FIELD_OFFSET(WFP_GENERAL_CONTEXT, Link) == 0);
 C_ASSERT(FIELD_OFFSET(WFP_GENERAL_CONTEXT, Data) >= FIELD_OFFSET(WFP_IOCTL_BLOCK, Data));
+C_ASSERT(FIELD_OFFSET(WFP_PROVIDER, Link) == 0);
+C_ASSERT(FIELD_OFFSET(WFP_PROVIDER, Data) >= FIELD_OFFSET(WFP_IOCTL_BLOCK, Data));
+C_ASSERT(sizeof(WFP_IOCTL_PROVIDER) == sizeof(GUID) + 5 * sizeof(ULONG));
 C_ASSERT(sizeof(WFP_IOCTL_GENERAL_CONTEXT) == 64);
 
 static const GUID WfpUniversalSubLayerKey =
@@ -214,7 +217,7 @@ WfpFindProviderLocked(
     for (Entry = WfpProviders.Flink; Entry != &WfpProviders; Entry = Entry->Flink)
     {
         Provider = CONTAINING_RECORD(Entry, WFP_PROVIDER, Link);
-        if (IsEqualGUID(&Provider->Key, Key) && !(Provider->State & WFP_STATE_DELETE_PENDING))
+        if (IsEqualGUID(&Provider->Data.Key, Key) && !(Provider->State & WFP_STATE_DELETE_PENDING))
         {
             return Provider;
         }
@@ -1029,6 +1032,9 @@ FwpmProviderAdd0(
     _In_ const FWPM_PROVIDER0 *provider,
     _In_opt_ PSECURITY_DESCRIPTOR sd)
 {
+    FWPM_PROVIDER0 Input;
+    WFP_IOCTL_PROVIDER Header;
+    ULONG Length;
     PWFP_PROVIDER Provider;
     PWFP_SESSION Session;
     BOOLEAN Implicit;
@@ -1037,10 +1043,17 @@ FwpmProviderAdd0(
 
     UNREFERENCED_PARAMETER(sd);
 
-    if (provider == NULL)
-    {
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!provider)
         return STATUS_INVALID_PARAMETER;
-    }
+    Input = *provider;
+    if (!Input.displayData.name)
+        return STATUS_FWP_NULL_DISPLAY_NAME;
+    if (Input.providerData.size && !Input.providerData.data)
+        return STATUS_FWP_NULL_POINTER;
+    Length = WfpMeasureProvider(&Input, &Header);
+    if (!Length || Length > MAXULONG - FIELD_OFFSET(WFP_PROVIDER, Data))
+        return STATUS_INTEGER_OVERFLOW;
 
     Status = WfpBeginOperation(engineHandle, &Session, &Implicit);
     if (!NT_SUCCESS(Status))
@@ -1048,19 +1061,22 @@ FwpmProviderAdd0(
         return Status;
     }
 
-    Provider = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Provider), WFP_TAG);
+    if (!Implicit && Session->ReadOnly)
+        return STATUS_FWP_INCOMPATIBLE_TXN;
+    Provider = ExAllocatePoolWithTag(NonPagedPoolNx, FIELD_OFFSET(WFP_PROVIDER, Data) + Length, WFP_TAG);
     if (Provider == NULL)
     {
         return WfpEndOperation(Implicit, STATUS_INSUFFICIENT_RESOURCES);
     }
 
-    RtlZeroMemory(Provider, sizeof(*Provider));
-    Provider->Key = provider->providerKey;
+    ASSERT(Length >= sizeof(Provider->Data) + sizeof(WCHAR));
+    Provider->Length = Length;
+    WfpPackProvider(&Input, &Header, &Provider->Data);
     Provider->State = WFP_STATE_UNCOMMITTED;
     Provider->Owner = (Session->Flags & FWPM_SESSION_FLAG_DYNAMIC) ? Session : NULL;
 
     KeAcquireSpinLock(&WfpLock, &OldIrql);
-    if (WfpFindProviderLocked(&Provider->Key) != NULL)
+    if (WfpFindProviderLocked(&Provider->Data.Key) != NULL)
     {
         Status = STATUS_FWP_ALREADY_EXISTS;
     }
@@ -1089,6 +1105,7 @@ FwpmProviderDeleteByKey0(
     NTSTATUS Status;
     KIRQL OldIrql;
 
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     if (key == NULL)
     {
         return STATUS_INVALID_PARAMETER;
@@ -1100,6 +1117,8 @@ FwpmProviderDeleteByKey0(
         return Status;
     }
 
+    if (!Implicit && Session->ReadOnly)
+        return STATUS_FWP_INCOMPATIBLE_TXN;
     KeAcquireSpinLock(&WfpLock, &OldIrql);
     Provider = WfpFindProviderLocked(key);
     if (Provider == NULL)
@@ -1187,14 +1206,15 @@ WfpAddGeneralContext(
 }
 
 NTSTATUS
-WfpGetGeneralContext(
+WfpGetProviderObject(
     _In_ HANDLE EngineHandle,
+    _In_ BOOLEAN IsContext,
     _In_ const GUID *Key,
     _Out_writes_bytes_(Capacity) PVOID Buffer,
     _In_ ULONG Capacity,
     _Out_ PULONG Length)
 {
-    PWFP_GENERAL_CONTEXT Context;
+    const VOID *Data = NULL;
     PWFP_SESSION Session;
     BOOLEAN Implicit;
     NTSTATUS Status;
@@ -1205,22 +1225,41 @@ WfpGetGeneralContext(
     if (!NT_SUCCESS(Status))
         return Status;
     KeAcquireSpinLock(&WfpLock, &OldIrql);
-    Context = WfpFindGeneralContextLocked(Key);
-    KeReleaseSpinLock(&WfpLock, OldIrql);
-    if (Context)
+    if (IsContext)
     {
-        /* The engine transaction excludes deletion while the file lock serializes this session. */
-        ASSERT(Implicit || Session->InTransaction);
-        ASSERT(Context->Length >= sizeof(Context->Data));
-        *Length = Context->Length;
-        if (Capacity < Context->Length)
-            Status = STATUS_BUFFER_TOO_SMALL;
-        else
-            RtlCopyMemory(Buffer, &Context->Data, Context->Length);
+        PWFP_GENERAL_CONTEXT Context = WfpFindGeneralContextLocked(Key);
+
+        if (Context)
+        {
+            ASSERT(Context->Length >= sizeof(Context->Data));
+            Data = &Context->Data;
+            *Length = Context->Length;
+        }
     }
     else
     {
-        Status = STATUS_FWP_PROVIDER_CONTEXT_NOT_FOUND;
+        PWFP_PROVIDER Provider = WfpFindProviderLocked(Key);
+
+        if (Provider)
+        {
+            ASSERT(Provider->Length >= sizeof(Provider->Data));
+            Data = &Provider->Data;
+            *Length = Provider->Length;
+        }
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+    if (Data)
+    {
+        /* The engine transaction excludes deletion while the file lock serializes this session. */
+        ASSERT(Implicit || Session->InTransaction);
+        if (Capacity < *Length)
+            Status = STATUS_BUFFER_TOO_SMALL;
+        else
+            RtlCopyMemory(Buffer, Data, *Length);
+    }
+    else
+    {
+        Status = IsContext ? STATUS_FWP_PROVIDER_CONTEXT_NOT_FOUND : STATUS_FWP_PROVIDER_NOT_FOUND;
     }
     if (Implicit)
         KeReleaseSemaphore(&WfpTransactionLock, IO_NO_INCREMENT, 1, FALSE);

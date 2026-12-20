@@ -196,16 +196,30 @@ FwpmProviderAdd0(
     _In_ const FWPM_PROVIDER0 *provider,
     _In_opt_ PSECURITY_DESCRIPTOR sd)
 {
-    WFP_IOCTL_OBJECT Object;
+    FWPM_PROVIDER0 Input;
+    WFP_IOCTL_PROVIDER Header, *Record;
+    ULONG Length;
+    DWORD Error;
 
     UNREFERENCED_PARAMETER(sd);
 
-    if (provider == NULL)
-    {
+    if (!provider)
         return ERROR_INVALID_PARAMETER;
-    }
-    WfpEncodeObject(&Object, &provider->providerKey, NULL, NULL, provider->flags, 0);
-    return WfpControl(engineHandle, IOCTL_WFP_PROVIDER_ADD, &Object, sizeof(Object), NULL, 0);
+    Input = *provider;
+    if (!Input.displayData.name)
+        return FWP_E_NULL_DISPLAY_NAME;
+    if (Input.providerData.size && !Input.providerData.data)
+        return FWP_E_NULL_POINTER;
+    Length = WfpMeasureProvider(&Input, &Header);
+    if (!Length)
+        return ERROR_ARITHMETIC_OVERFLOW;
+    Record = HeapAlloc(GetProcessHeap(), 0, Length);
+    if (!Record)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    WfpPackProvider(&Input, &Header, Record);
+    Error = WfpControl(engineHandle, IOCTL_WFP_PROVIDER_ADD, Record, Length, NULL, 0);
+    HeapFree(GetProcessHeap(), 0, Record);
+    return Error;
 }
 
 DWORD
@@ -634,6 +648,53 @@ WfpQueryBlock(
         Size = Block->Size;
         HeapFree(GetProcessHeap(), 0, Block);
     }
+}
+
+DWORD
+WINAPI
+FwpmProviderGetByKey0(
+    _In_ HANDLE engineHandle,
+    _In_ const GUID *key,
+    _Outptr_ FWPM_PROVIDER0 **provider)
+{
+    const ULONG Header = FIELD_OFFSET(WFP_IOCTL_BLOCK, Data);
+    PWFP_IOCTL_BLOCK Block;
+    FWPM_PROVIDER0 *Copy;
+    ULONG Length;
+    DWORD Error;
+
+    if (!key || !provider)
+        return ERROR_INVALID_PARAMETER;
+    *provider = NULL;
+    Error = WfpQueryBlock(engineHandle, IOCTL_WFP_PROVIDER_GET, (PVOID)key, sizeof(*key), &Block);
+    if (Error)
+        return Error;
+    if (Block->Count != 1 || Block->Size < Header + sizeof(WFP_IOCTL_PROVIDER))
+    {
+        HeapFree(GetProcessHeap(), 0, Block);
+        return ERROR_INVALID_DATA;
+    }
+    Length = Block->Size - Header;
+    if (Length > MAXULONG - sizeof(*Copy))
+    {
+        HeapFree(GetProcessHeap(), 0, Block);
+        return ERROR_ARITHMETIC_OVERFLOW;
+    }
+    Copy = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Copy) + Length);
+    if (!Copy)
+    {
+        HeapFree(GetProcessHeap(), 0, Block);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    CopyMemory(Copy + 1, Block->Data, Length);
+    HeapFree(GetProcessHeap(), 0, Block);
+    if (!WfpUnpackProvider((PWFP_IOCTL_PROVIDER)(Copy + 1), Length, Copy))
+    {
+        HeapFree(GetProcessHeap(), 0, Copy);
+        return ERROR_INVALID_DATA;
+    }
+    *provider = Copy;
+    return ERROR_SUCCESS;
 }
 
 static
