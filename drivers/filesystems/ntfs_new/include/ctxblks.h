@@ -215,9 +215,7 @@ NtfsEvictCachedRecord(_In_ PVolumeContextBlock VolCB,
                       _In_ BOOLEAN RecordAlreadyFreed);
 
 VOID
-NtfsEvictCachedRecordsUnder(_In_ PVolumeContextBlock VolCB,
-                            _In_reads_(Length) PCWSTR Directory,
-                            _In_ USHORT Length);
+NtfsEvictAllCachedRecords(_In_ PVolumeContextBlock VolCB);
 
 PWCHAR
 NtfsCopyCachedRecordName(_In_ PVolumeContextBlock VolCB,
