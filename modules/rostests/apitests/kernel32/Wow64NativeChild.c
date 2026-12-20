@@ -172,7 +172,15 @@ static DWORD RunChild(PCWSTR Program, PCWSTR Arguments, DWORD CreationFlags, BOO
         ok(FALSE, "CreateProcessW(%ls) failed with %lu\n", Program, GetLastError());
         return ExitCode;
     }
-    ok(WaitForSingleObject(ProcessInfo.hProcess, INFINITE) == WAIT_OBJECT_0, "WaitForSingleObject failed with %lu\n", GetLastError());
+    if (WaitForSingleObject(ProcessInfo.hProcess, 30000) != WAIT_OBJECT_0)
+    {
+        ok(FALSE, "%ls %ls did not end\n", Program, Arguments);
+        TerminateProcess(ProcessInfo.hProcess, 1);
+        WaitForSingleObject(ProcessInfo.hProcess, INFINITE);
+        CloseHandle(ProcessInfo.hThread);
+        CloseHandle(ProcessInfo.hProcess);
+        return ExitCode;
+    }
     ok(GetExitCodeProcess(ProcessInfo.hProcess, &ExitCode), "GetExitCodeProcess failed with %lu\n", GetLastError());
     CloseHandle(ProcessInfo.hThread);
     CloseHandle(ProcessInfo.hProcess);
