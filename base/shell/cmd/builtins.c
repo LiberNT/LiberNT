@@ -460,12 +460,14 @@ RETURN_CODE WCMD_choice(WCHAR *args)
 
     /* print the question, when needed */
     if (opt_m)
+    {
         WCMD_output_asis(opt_m);
+        WCMD_output_asis(L" ");
+    }
 
     if (!opt_n)
     {
         /* print a list of all allowed answers inside brackets */
-        if (opt_m) WCMD_output_asis(L" ");
         WCMD_output_asis(L"[");
         answer[1] = L'\0';
         for (ptr = opt_c; *ptr; ptr++)
