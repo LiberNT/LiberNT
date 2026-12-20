@@ -1795,6 +1795,15 @@ W32kDefWindowProc(
                                 MAKELPARAM(LOWORD(WParam), FAPPCOMMAND_MOUSE | HIWORD(WParam)), FALSE);
             return 0;
 
+        case WM_CTLCOLORMSGBOX:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX:
+        case WM_CTLCOLORBTN:
+        case WM_CTLCOLORDLG:
+        case WM_CTLCOLORSCROLLBAR:
+        case WM_CTLCOLORSTATIC:
+            return (LRESULT)W32kDefControlColor((HDC)WParam, Message - WM_CTLCOLORMSGBOX);
+
         case WM_NCDESTROY:
         case WM_DESTROY:
         case WM_CREATE:
@@ -1802,7 +1811,7 @@ W32kDefWindowProc(
         case WM_STYLECHANGING:
         case WM_STYLECHANGED:
         default:
-            /* TODO: keyboard and mouse defaults, the system menu, icons, colors and IME messages */
+            /* TODO: keyboard and mouse defaults, the system menu, icons and IME messages */
             return 0;
     }
 }

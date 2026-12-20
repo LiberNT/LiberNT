@@ -333,6 +333,53 @@ W32kInitializeGdiObjects(VOID)
 
 static PW32K_GDI_BRUSH W32kSystemBrushes[W32K_SYSTEM_COLOR_COUNT];
 static PW32K_GDI_PEN W32kSystemPens[W32K_SYSTEM_COLOR_COUNT];
+static HBRUSH W32kGrayBrush;
+
+static
+NTSTATUS
+W32kCreateGrayBrush(VOID)
+{
+    PW32K_GDI_BRUSH Brush;
+    PW32K_BITMAP Pattern;
+    HBITMAP PatternHandle;
+    HANDLE Handle;
+    PUCHAR Scan;
+    LONG Row;
+
+    PAGED_CODE();
+    ASSERT(W32kGrayBrush == NULL);
+
+    Pattern = W32kCreateBitmapObject(8, 8, 1, W32K_GDI_CREATE_PUBLIC | W32K_GDI_CREATE_SYSTEM, &PatternHandle);
+    if (Pattern == NULL)
+        return STATUS_NO_MEMORY;
+    ASSERT(Pattern->Surface.SurfObj.pvScan0 != NULL);
+    for (Row = 0; Row < 8; Row++)
+    {
+        Scan = (PUCHAR)Pattern->Surface.SurfObj.pvScan0 + (LONG_PTR)Row * Pattern->Surface.SurfObj.lDelta;
+        Scan[0] = (Row & 1) ? 0xAA : 0x55;
+    }
+
+    Brush = W32kCreateGdiObject(W32kGdiTypeBrush, sizeof(*Brush), W32K_GDI_CREATE_PUBLIC | W32K_GDI_CREATE_SYSTEM,
+                                &Handle);
+    if (Brush == NULL)
+    {
+        W32kDereferenceGdiObject(Pattern);
+        return STATUS_NO_MEMORY;
+    }
+    Brush->Style = BS_PATTERN;
+    Brush->Hatch = (ULONG_PTR)PatternHandle;
+    Brush->Pattern = Pattern;
+    W32kGrayBrush = (HBRUSH)Handle;
+    W32kDereferenceGdiObject(Brush);
+    return STATUS_SUCCESS;
+}
+
+HBRUSH
+W32kGetGrayBrush(VOID)
+{
+    ASSERT(W32kGrayBrush != NULL);
+    return W32kGrayBrush;
+}
 
 NTSTATUS
 W32kCreateSystemColorObjects(VOID)
@@ -341,6 +388,7 @@ W32kCreateSystemColorObjects(VOID)
     HPEN Pens[W32K_SYSTEM_COLOR_COUNT];
     HANDLE Handle;
     ULONG Index;
+    NTSTATUS Status;
 
     PAGED_CODE();
 
@@ -364,6 +412,10 @@ W32kCreateSystemColorObjects(VOID)
         W32kSystemPens[Index]->Brush.lbStyle = BS_SOLID;
         Pens[Index] = (HPEN)Handle;
     }
+
+    Status = W32kCreateGrayBrush();
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     W32kSetSystemColorObjects(Brushes, Pens, W32K_SYSTEM_COLOR_COUNT);
     return STATUS_SUCCESS;

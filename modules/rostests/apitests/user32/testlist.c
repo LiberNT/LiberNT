@@ -265,6 +265,7 @@ extern void func_ShellWindowQueries(void);
 extern void func_ShellWindowZOrder(void);
 extern void func_ShortIconFile(void);
 extern void func_ShowWindow(void);
+extern void func_StaticBackground(void);
 extern void func_SwitchDesktopActivate(void);
 extern void func_SwitchToThisWindow(void);
 extern void func_SwissCapsLock(void);
@@ -562,6 +563,7 @@ const struct test winetest_testlist[] =
     { "ShellWindowZOrder", func_ShellWindowZOrder },
     { "ShortIconFile", func_ShortIconFile },
     { "ShowWindow", func_ShowWindow },
+    { "StaticBackground", func_StaticBackground },
     { "SwitchDesktopActivate", func_SwitchDesktopActivate },
     { "SwitchToThisWindow", func_SwitchToThisWindow },
     { "SystemMenu", func_SystemMenu },

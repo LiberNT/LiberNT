@@ -261,6 +261,7 @@ list(APPEND SOURCE
     ShellWindowZOrder.c
     ShortIconFile.c
     ShowWindow.c
+    StaticBackground.c
     SwitchDesktopActivate.c
     SwitchToThisWindow.c
     SystemMenu.c

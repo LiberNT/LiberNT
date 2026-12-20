@@ -548,6 +548,7 @@ BOOL W32kFillDcBackground(_In_ HDC Handle, _In_opt_ const RECT *Device, _In_ ULO
 VOID W32kUmfdThreadExit(_In_ PETHREAD Thread);
 NTSTATUS W32kCreateSystemColorObjects(VOID);
 VOID NTAPI W32kUpdateSystemColorObjects(_In_reads_(Count) const COLORREF *Colors, _In_ ULONG Count);
+HBRUSH W32kGetGrayBrush(VOID);
 VOID W32kGdiProcessExit(_In_ PW32K_PROCESS W32Process);
 VOID W32kFreeThreadHotKeys(_In_ PW32K_THREAD W32Thread);
 
@@ -898,6 +899,7 @@ HICON W32kDefaultWindowIcon(VOID);
 HICON W32kNcIcon(_In_ PW32K_WINDOW Window, _In_ BOOLEAN LoadDefault);
 BOOLEAN W32kDrawNcSysButton(_In_ PW32K_WINDOW Window, _In_ HDC Dc, _In_ BOOLEAN Down);
 HBRUSH W32kCreate55AABrush(VOID);
+HBRUSH W32kDefControlColor(_In_ HDC Dc, _In_ UINT Type);
 VOID W32kDrawMarlettGlyph(_In_ HDC Dc, _In_ const RECT *Rect, _In_ WCHAR Glyph, _In_ LONG Height, _In_ COLORREF Color, _In_ BOOLEAN Embossed);
 VOID W32kDrawMenuButton(_In_ PW32K_WINDOW Window, _In_ HDC Dc, _In_ const RECT *Rect, _In_ INT Type, _In_ BOOLEAN Down, _In_ BOOLEAN Grayed);
 BOOL W32kDrawFrameMenu(_In_ HDC Dc, _In_ const RECT *Rect, _In_ UINT Flags);

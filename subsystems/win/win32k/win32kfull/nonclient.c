@@ -1833,19 +1833,20 @@ W32kNcServiceWindow(
     return Window;
 }
 
-static
 HBRUSH
 W32kDefControlColor(
     _In_ HDC Dc,
     _In_ UINT Type)
 {
     ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Type <= CTLCOLOR_STATIC);
 
     if (Type == CTLCOLOR_SCROLLBAR)
     {
         W32kKSetTextColor(Dc, W32kGetSysColor(COLOR_3DFACE));
         W32kKSetBkColor(Dc, W32kGetSysColor(COLOR_3DHILIGHT));
-        /* FIXME: the scroll bar brush is the 0x55AA pattern when COLOR_3DHILIGHT matches COLOR_WINDOW */
+        if (W32kGetSysColor(COLOR_3DHILIGHT) == W32kGetSysColor(COLOR_WINDOW))
+            return W32kGetGrayBrush();
         return W32kGetSysColorBrush(COLOR_SCROLLBAR);
     }
     W32kKSetTextColor(Dc, W32kGetSysColor(COLOR_WINDOWTEXT));
