@@ -47,7 +47,7 @@ enum parse_state
     STATE_PROBING,
     STATE_RUNTIME,
     STATE_STARTUP,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     STATE_DEPENDENT_ASSEMBLY,
 #endif
     STATE_UNKNOWN
@@ -61,14 +61,14 @@ typedef struct ConfigFileHandler
     enum parse_state states[16];
     int statenum;
     parsed_config_file *result;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LPWSTR identity_name;
     LPWSTR identity_token;
     LPWSTR identity_culture;
 #endif
 } ConfigFileHandler;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void free_assembly_identity(ConfigFileHandler *This);
 #endif
 
@@ -301,7 +301,7 @@ static ULONG WINAPI ConfigFileHandler_Release(ISAXContentHandler *iface)
 
     if (ref == 0)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         free_assembly_identity(This);
 #endif
         free(This);
@@ -376,7 +376,7 @@ static HRESULT parse_probing(ConfigFileHandler *This, ISAXAttributes *pAttr)
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static LPWSTR get_attribute(ISAXAttributes *pAttr, const WCHAR *name)
 {
     LPCWSTR value;
@@ -638,7 +638,7 @@ static HRESULT WINAPI ConfigFileHandler_startElement(ISAXContentHandler *iface,
             This->states[++This->statenum] = STATE_PROBING;
             break;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else if (nLocalName == 17 && wcsncmp(pLocalName, L"dependentAssembly", 17) == 0)
         {
             free_assembly_identity(This);
@@ -648,7 +648,7 @@ static HRESULT WINAPI ConfigFileHandler_startElement(ISAXContentHandler *iface,
 #endif
         else
             goto unknown;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case STATE_DEPENDENT_ASSEMBLY:
         if (nLocalName == 16 && wcsncmp(pLocalName, L"assemblyIdentity", 16) == 0)
             hr = parse_assembly_identity(This, pAttr);
@@ -807,7 +807,7 @@ static void init_config(parsed_config_file *config)
 {
     list_init(&config->supported_runtimes);
     config->private_path = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     config->parse_result = S_OK;
     list_init(&config->assembly_bindings);
 #endif
@@ -829,7 +829,7 @@ static HRESULT parse_config(VARIANT input, parsed_config_file *result)
     handler->states[0] = STATE_ROOT;
     handler->statenum = 0;
     handler->result = result;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     handler->identity_name = handler->identity_token = handler->identity_culture = NULL;
 #endif
 
@@ -851,7 +851,7 @@ static HRESULT parse_config(VARIANT input, parsed_config_file *result)
 
     ISAXContentHandler_Release(&handler->ISAXContentHandler_iface);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     result->parse_result = hr;
 #endif
     return S_OK;
@@ -895,7 +895,7 @@ HRESULT parse_config_file(LPCWSTR filename, parsed_config_file *result)
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT check_host_config_file(LPCWSTR filename)
 {
     parsed_config_file config;
@@ -934,7 +934,7 @@ void free_parsed_config_file(parsed_config_file *file)
         free(cursor);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         assembly_binding *binding, *binding2;
 

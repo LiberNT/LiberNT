@@ -11711,6 +11711,7 @@ enum
 #define TFY_PANE_LINKS 4
 
 #define TFY_TIMER_QSTHEME   0x51
+#define TFY_TIMER_EZMEDIA   0x59
 
 struct TFYQSTILE
 {
@@ -12493,6 +12494,22 @@ public:
         InvalidateRect(NULL, FALSE);
     }
 
+    VOID RefreshEzMedia()
+    {
+        BOOL bHad = m_bEzMedia;
+
+        m_bEzMedia = TfyMediaQuery(&m_EzMedia);
+        if (m_bEzMedia != bHad)
+        {
+            Layout();
+            SetWindowPos(NULL, 0, 0, m_size.cx, m_size.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            Reposition();
+            if (m_PlasmaStyle)
+                ShellPlasmaShadow(m_hWnd, m_PlasmaStyle, m_size.cx, m_size.cy, ShellScaleForDpi(96), LNT_FRAME_BORDER_ALL);
+        }
+        InvalidateRect(NULL, FALSE);
+    }
+
     VOID Reposition()
     {
         POINT pt;
@@ -12574,6 +12591,8 @@ public:
             RedrawWindow(NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
         }
         SetTimer(TFY_TIMER_AUDIOLOAD, (m_bEarzu ? TFY_EZ_OPEN_MS : TFY_ANIM_OPEN_MS) + TFY_ANIM_INTERVAL, NULL);
+        if (m_bEarzu)
+            SetTimer(TFY_TIMER_EZMEDIA, 1000, NULL);
         ::InvalidateRect(m_hwndOwner, NULL, FALSE);
         if (!m_bPane && !m_bEarzu)
         {
@@ -13515,6 +13534,7 @@ public:
 
             ::PostMessageW(m_EzMedia.hwndSession, WM_APPCOMMAND, (WPARAM)m_hWnd,
                            MAKELPARAM(0, FAPPCOMMAND_MOUSE | s_Commands[iHit - TFY_QSHIT_EZMEDIA]));
+            SetTimer(TFY_TIMER_EZMEDIA, 300, NULL);
             return 0;
         }
         if (iHit >= 0 && iHit < (int)m_cTiles)
@@ -13591,6 +13611,15 @@ public:
                 LoadState();
             return 0;
         }
+        if (wParam == TFY_TIMER_EZMEDIA)
+        {
+            if (m_bEarzu && m_AnimPhase != TFY_CLOSE)
+            {
+                SetTimer(TFY_TIMER_EZMEDIA, 1000, NULL);
+                RefreshEzMedia();
+            }
+            return 0;
+        }
         HandleFlyoutAnimation(m_hWnd, wParam);
         return 0;
     }
@@ -13614,6 +13643,7 @@ public:
         KillTimer(TFY_TIMER_ANIM);
         KillTimer(TFY_TIMER_AUDIOLOAD);
         KillTimer(TFY_TIMER_QSTHEME);
+        KillTimer(TFY_TIMER_EZMEDIA);
         TrayMediaCard_Close();
         if (m_hFont)
         {

@@ -1670,7 +1670,7 @@ FatZeroData (
 
 --*/
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     LARGE_INTEGER ZeroStart = {0,0};
     LARGE_INTEGER BeyondZeroEnd = {0,0};
 #else

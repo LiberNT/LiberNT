@@ -4514,7 +4514,7 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
             VisArgs.VidPnSourceId = TopologyEmpty ? ActiveSourceId : VidPn->Paths[PathIndex].VidPnSourceId;
             VisArgs.Visible = TopologyEmpty ? FALSE : TRUE;
             if (VisArgs.VidPnSourceId < 32 && !VisArgs.Visible)
-                InterlockedAnd(&Adapter->DeferredVisibleSourceMask, ~(LONG)(1UL << VisArgs.VidPnSourceId));
+                DxgkPresentHideSource(Adapter, VisArgs.VidPnSourceId);
             /* TODO: defer every SetTimingsFromVidPn activation and present the CDD primary of unowned sources (Win11 SetVidPnSourceActive) */
             if (VisArgs.Visible && UseSetTimings && VisArgs.VidPnSourceId < 32 &&
                 DxgkPresentDeferVisibility(Adapter, VisArgs.VidPnSourceId))
@@ -4701,6 +4701,7 @@ DxgkpBlitShadowToGop(
     LONG DstPitch;
     SIZE_T GopSize;
     LONG   Left, Top, Right, Bottom, y, BytesPerRow, GopRows;
+    LONG   Epoch;
 
     if (SharedSurface == NULL)
         return STATUS_INVALID_PARAMETER;
@@ -4726,6 +4727,7 @@ DxgkpBlitShadowToGop(
     if (SharedSurface->ShadowFbSize < ((SIZE_T)(Bottom - 1) * (ULONG)SrcPitch) + ((SIZE_T)Right * 4))
         return STATUS_INVALID_BUFFER_SIZE;
 
+    Epoch = DxgkPresentGetSourceEpoch(Adapter, 0);
     BytesPerRow = (Right - Left) * 4;
     if ((Left * 4 + BytesPerRow) > DstPitch)
         BytesPerRow = DstPitch - Left * 4;
@@ -4738,7 +4740,7 @@ DxgkpBlitShadowToGop(
     }
 
     InterlockedIncrement(&g_ScanoutCopyCount);
-    DxgkPresentAccountFrame(Adapter, 0);
+    DxgkPresentAccountFrame(Adapter, 0, Epoch);
     return STATUS_SUCCESS;
 }
 
@@ -4928,12 +4930,14 @@ DxgkpPresentSourceRects(
     LONG TraceSeq;
     BOOLEAN Handled;
     PCSTR PresentPath;
+    LONG Epoch;
     NTSTATUS Status;
 
     if (Adapter == NULL)
         return STATUS_INVALID_PARAMETER;
     if (DxgkpBootLogHoldsDisplay())
         return STATUS_SUCCESS;
+    Epoch = DxgkPresentGetSourceEpoch(Adapter, VidPnSourceId);
     if (CompositorGeneration == 0)
     {
         if (DxgkVidPnGetCompositorGeneration(Adapter, VidPnSourceId) != 0)
@@ -5115,7 +5119,7 @@ DxgkpPresentSourceRects(
     if (Handled)
     {
         InterlockedIncrement(&g_ScanoutCopyCount);
-        DxgkPresentAccountFrame(Adapter, PresentArgs.VidPnSourceId);
+        DxgkPresentAccountFrame(Adapter, PresentArgs.VidPnSourceId, Epoch);
         TraceSeq = InterlockedIncrement(&g_PresentShadowTraceCount);
         if (TraceSeq <= DXGK_PRESENT_TRACE_LOG_LIMIT ||
             ElapsedUs >= DXGK_PRESENT_TRACE_SLOW_US)
@@ -5459,10 +5463,7 @@ DxgkpPointerBridgeSupported(
         return FALSE;
     }
 
-    if (!DxgkAcquireMiniportCallback(Adapter))
-        return FALSE;
-    Status = DxgkpQueryDriverCaps(Adapter, Caps);
-    DxgkReleaseMiniportCallback(Adapter);
+    Status = DxgkpGetDriverCaps(Adapter, Caps);
 
     if (!NT_SUCCESS(Status) ||
         !Caps->PointerCaps.Color ||

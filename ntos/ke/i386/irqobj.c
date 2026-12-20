@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/etw.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -78,7 +79,7 @@ KiInterruptDispatch(
         KiExitInterrupt(TrapFrame, OldIrql, TRUE);
 
     KxAcquireSpinLock(Interrupt->ActualLock);
-    Interrupt->ServiceRoutine(Interrupt, Interrupt->ServiceContext);
+    KiCallInterruptServiceRoutine(Interrupt);
     KxReleaseSpinLock(Interrupt->ActualLock);
 
     KiExitInterrupt(TrapFrame, OldIrql, FALSE);
@@ -98,7 +99,7 @@ KiServiceChainedInterrupt(
         OldIrql = KfRaiseIrql(Interrupt->SynchronizeIrql);
 
     KxAcquireSpinLock(Interrupt->ActualLock);
-    Handled = Interrupt->ServiceRoutine(Interrupt, Interrupt->ServiceContext);
+    Handled = KiCallInterruptServiceRoutine(Interrupt);
     KxReleaseSpinLock(Interrupt->ActualLock);
 
     if (Raise)

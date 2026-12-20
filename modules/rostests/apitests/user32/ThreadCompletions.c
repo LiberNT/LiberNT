@@ -87,7 +87,7 @@ static void Drain(void)
 
     SetLastError(0xbeef);
     Result = pDrainThreadCompletions(Window, NULL, 0);
-    ok(Result == 1, "the drain returned %Ix\n", Result);
+    ok(Result == 1, "the drain returned %Ix\n", (UINT_PTR)Result);
     ok(GetLastError() == 0xbeef, "error %lu\n", GetLastError());
 }
 
@@ -352,8 +352,8 @@ static void Test_PostedNotification(void)
     {
         PostMessageW(Window, WM_DISPATCHNOTIFICATION, Tests[i].wParam, 4);
         Peek();
-        sprintf(Expected, "proc60(%Ix,4) got60(%Ix) proc60(%Ix,4) ", (ULONG_PTR)Tests[i].wParam, (ULONG_PTR)Tests[i].Retrieved,
-                (ULONG_PTR)Tests[i].Retrieved);
+        sprintf(Expected, "proc60(%Ix,4) got60(%Ix) proc60(%Ix,4) ", (UINT_PTR)Tests[i].wParam, (UINT_PTR)Tests[i].Retrieved,
+                (UINT_PTR)Tests[i].Retrieved);
         CheckEvents(Expected);
     }
     PostMessageW(Other, WM_DISPATCHNOTIFICATION, 5, 4);
@@ -361,13 +361,13 @@ static void Test_PostedNotification(void)
     CheckEvents("other60(5,4) got60(80000005) other60(80000005,4) ");
 
     PostMessageW(Window, WM_DISPATCHNOTIFICATION, 5, 4);
-    ok(PeekMessageW(&Msg, NULL, 0, 0, PM_NOREMOVE) && Msg.wParam == 5, "wParam is %Ix\n", (ULONG_PTR)Msg.wParam);
+    ok(PeekMessageW(&Msg, NULL, 0, 0, PM_NOREMOVE) && Msg.wParam == 5, "wParam is %Ix\n", (UINT_PTR)Msg.wParam);
     CheckEvents("");
     ok(PeekMessageW(&Msg, Window, WM_DISPATCHNOTIFICATION, WM_DISPATCHNOTIFICATION, PM_REMOVE) && Msg.wParam == 0x80000005,
-       "wParam is %Ix\n", (ULONG_PTR)Msg.wParam);
+       "wParam is %Ix\n", (UINT_PTR)Msg.wParam);
     CheckEvents("proc60(5,4) ");
     PostThreadMessageW(GetCurrentThreadId(), WM_DISPATCHNOTIFICATION, 5, 4);
-    ok(PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE) && Msg.wParam == 5, "wParam is %Ix\n", (ULONG_PTR)Msg.wParam);
+    ok(PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE) && Msg.wParam == 5, "wParam is %Ix\n", (UINT_PTR)Msg.wParam);
     CheckEvents("");
 
     SendMessageW(Window, WM_DISPATCHNOTIFICATION, 5, 5);
@@ -387,7 +387,7 @@ static void Test_ScheduledNotification(void)
     UINT i;
 
     Result = pScheduleDispatchNotification(Window);
-    ok(Result != 0, "got %Ix\n", Result);
+    ok(Result != 0, "got %Ix\n", (UINT_PTR)Result);
     Peek();
     CheckEvents("proc60(0,0) ");
 
@@ -596,13 +596,13 @@ static void Test_Arguments(void)
     ok(Handle == NULL && GetLastError() == ERROR_ACCESS_DENIED, "got %p, error %lu\n", Handle, GetLastError());
     SetLastError(0xbeef);
     Result = pDrainThreadCompletions(NULL, NULL, 0);
-    ok(Result == 0 && GetLastError() == ERROR_INVALID_WINDOW_HANDLE, "got %Ix, error %lu\n", Result, GetLastError());
+    ok(Result == 0 && GetLastError() == ERROR_INVALID_WINDOW_HANDLE, "got %Ix, error %lu\n", (UINT_PTR)Result, GetLastError());
     SetLastError(0xbeef);
     Result = pDrainThreadCompletions(GetDesktopWindow(), NULL, 0);
-    ok(Result == 0 && GetLastError() == ERROR_INVALID_PARAMETER, "got %Ix, error %lu\n", Result, GetLastError());
+    ok(Result == 0 && GetLastError() == ERROR_INVALID_PARAMETER, "got %Ix, error %lu\n", (UINT_PTR)Result, GetLastError());
     SetLastError(0xbeef);
     Result = pScheduleDispatchNotification(GetDesktopWindow());
-    ok(Result == 0 && GetLastError() == ERROR_ACCESS_DENIED, "got %Ix, error %lu\n", Result, GetLastError());
+    ok(Result == 0 && GetLastError() == ERROR_ACCESS_DENIED, "got %Ix, error %lu\n", (UINT_PTR)Result, GetLastError());
 
     ok(GetHandleInformation(Port, &Flags), "error %lu\n", GetLastError());
     ok(Flags == HANDLE_FLAG_PROTECT_FROM_CLOSE, "flags %lx\n", Flags);
@@ -621,7 +621,7 @@ static void Test_Arguments(void)
     Handle = pInitThreadCompletions(Second, &Flags);
     ok(Handle == Port, "got %p, expected %p\n", Handle, Port);
     Result = pDrainThreadCompletions(Second, NULL, 0);
-    ok(Result == 1, "got %Ix\n", Result);
+    ok(Result == 1, "got %Ix\n", (UINT_PTR)Result);
     DestroyWindow(Second);
     Events[0] = 0;
     Set(3, 0);

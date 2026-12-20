@@ -8,6 +8,7 @@
 
 KMT_TESTFUNC Test_CcCopyRead;
 KMT_TESTFUNC Test_CcCopyWrite;
+KMT_TESTFUNC Test_CcLogHandle;
 KMT_TESTFUNC Test_CcMapData;
 KMT_TESTFUNC Test_CcPinMappedData;
 KMT_TESTFUNC Test_CcPinRead;
@@ -42,6 +43,7 @@ KMT_TESTFUNC Test_IoAddDeviceUnload;
 KMT_TESTFUNC Test_IoStartStateOrder;
 KMT_TESTFUNC Test_DxgkAsyncStart;
 KMT_TESTFUNC Test_DxgkBootDisplayOwner;
+KMT_TESTFUNC Test_DxgkDriverCapsOnce;
 KMT_TESTFUNC Test_DxgkEnumHeldRelations;
 KMT_TESTFUNC Test_DxgkPowerStart;
 KMT_TESTFUNC Test_DisplayClassInstall;
@@ -73,6 +75,7 @@ KMT_TESTFUNC Test_IoAffinityPolicy;
 KMT_TESTFUNC Test_IoAffinityPolicyXhci;
 KMT_TESTFUNC Test_IoRemoveChildren;
 KMT_TESTFUNC Test_IoReadWrite;
+KMT_TESTFUNC Test_IoSecureOpen;
 KMT_TESTFUNC Test_ExCpuSetInformation;
 KMT_TESTFUNC Test_ExHandleInformation;
 KMT_TESTFUNC Test_ExHandleListChurn;
@@ -81,6 +84,7 @@ KMT_TESTFUNC Test_KdBreakRequest;
 KMT_TESTFUNC Test_KdDebugService;
 KMT_TESTFUNC Test_KdLiveDump;
 KMT_TESTFUNC Test_KdPullRemoteFile;
+KMT_TESTFUNC Test_KsBusNotify;
 KMT_TESTFUNC Test_KeContextSegments;
 KMT_TESTFUNC Test_KeNonCanonicalReturn;
 KMT_TESTFUNC Test_KeSystemCallInt2E;
@@ -104,6 +108,7 @@ KMT_TESTFUNC Test_PoShutdownPersist;
 KMT_TESTFUNC Test_PoShutdownTime;
 KMT_TESTFUNC Test_PoInitiatePowerAction;
 KMT_TESTFUNC Test_BatteryClassNotify;
+KMT_TESTFUNC Test_KsBda;
 KMT_TESTFUNC Test_KsPinInstances;
 KMT_TESTFUNC Test_KsPinKeepsFilter;
 KMT_TESTFUNC Test_XpdmVersion;
@@ -119,6 +124,7 @@ KMT_TESTFUNC Test_NdisMessageBlock;
 KMT_TESTFUNC Test_NdisMessageFallback;
 KMT_TESTFUNC Test_NdisMessageHold;
 KMT_TESTFUNC Test_IoDeviceNumaNode;
+KMT_TESTFUNC Test_IoStartDependency;
 KMT_TESTFUNC Test_ExWddmPoFx;
 KMT_TESTFUNC Test_RtlAvlTree;
 KMT_TESTFUNC Test_RtlCaptureContext;
@@ -137,6 +143,7 @@ KMT_TESTFUNC Test_TcpIpTdi;
 KMT_TESTFUNC Test_TcpIpConnect;
 KMT_TESTFUNC Test_TcpIpCancelReceive;
 KMT_TESTFUNC Test_WfpListen;
+KMT_TESTFUNC Test_WskDatagram;
 KMT_TESTFUNC Test_WskName;
 KMT_TESTFUNC Test_WfpTcp;
 KMT_TESTFUNC Test_WfpUdp;
@@ -148,6 +155,7 @@ const KMT_TEST TestList[] =
 {
     { "CcCopyRead",                    Test_CcCopyRead },
     { "CcCopyWrite",                   Test_CcCopyWrite },
+    { "CcLogHandle",                   Test_CcLogHandle },
     { "CcMapData",                     Test_CcMapData },
     { "CcPinMappedData",               Test_CcPinMappedData },
     { "CcPinRead",                     Test_CcPinRead },
@@ -182,6 +190,7 @@ const KMT_TEST TestList[] =
     { "IoStartStateOrder",            Test_IoStartStateOrder },
     { "DxgkAsyncStart",               Test_DxgkAsyncStart },
     { "DxgkBootDisplayOwner",         Test_DxgkBootDisplayOwner },
+    { "DxgkDriverCapsOnce",           Test_DxgkDriverCapsOnce },
     { "DxgkEnumHeldRelations",        Test_DxgkEnumHeldRelations },
     { "DxgkPowerStart",               Test_DxgkPowerStart },
     { "DisplayClassInstall",          Test_DisplayClassInstall },
@@ -213,6 +222,7 @@ const KMT_TEST TestList[] =
     { "-IoAffinityPolicyXhci",        Test_IoAffinityPolicyXhci },
     { "-IoRemoveChildren",            Test_IoRemoveChildren },
     { "IoReadWrite",                  Test_IoReadWrite },
+    { "IoSecureOpen",                 Test_IoSecureOpen },
     { "ExCpuSetInformation",          Test_ExCpuSetInformation },
     { "ExHandleInformation",          Test_ExHandleInformation },
     { "ExHandleListChurn",            Test_ExHandleListChurn },
@@ -221,6 +231,7 @@ const KMT_TEST TestList[] =
     { "KdDebugService",               Test_KdDebugService },
     { "KdLiveDump",                   Test_KdLiveDump },
     { "KdPullRemoteFile",             Test_KdPullRemoteFile },
+    { "KsBusNotify",                  Test_KsBusNotify },
     { "IoRemoveChild",                Test_IoRemoveChild },
     { "IoClassRemove",                Test_IoClassRemove },
     { "IoRemoveUnload",               Test_IoRemoveUnload },
@@ -251,7 +262,9 @@ const KMT_TEST TestList[] =
     { "PoFxState",                     Test_PoFxState },
     { "PoRequestPowerIrpIrql",         Test_PoRequestPowerIrpIrql },
     { "IoDeviceNumaNode",              Test_IoDeviceNumaNode },
+    { "IoStartDependency",             Test_IoStartDependency },
     { "BatteryClassNotify",           Test_BatteryClassNotify },
+    { "KsBda",                        Test_KsBda },
     { "KsPinInstances",               Test_KsPinInstances },
     { "KsPinKeepsFilter",             Test_KsPinKeepsFilter },
     { "XpdmVersion",                  Test_XpdmVersion },
@@ -272,6 +285,7 @@ const KMT_TEST TestList[] =
     { "TcpIpConnect",                 Test_TcpIpConnect },
     { "TcpIpCancelReceive",           Test_TcpIpCancelReceive },
     { "WfpListen",                    Test_WfpListen },
+    { "WskDatagram",                  Test_WskDatagram },
     { "WskName",                      Test_WskName },
     { "WfpTcp",                       Test_WfpTcp },
     { "WfpUdp",                       Test_WfpUdp },

@@ -1828,7 +1828,7 @@ USBH_DeviceControl(IN PUSBHUB_FDO_EXTENSION HubExtension,
                 {
                     Port = (USHORT)(*(PULONG)Irp->AssociatedIrp.SystemBuffer);
                     DPRINT("USBH_DeviceControl: cycle port %u\n", Port);
-                    Status = USBH_ResetDevice(HubExtension, Port, FALSE, TRUE);
+                    Status = USBH_CyclePort(HubExtension, Port);
                 }
             }
 

@@ -1,0 +1,394 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Test the navigation pane rows and the navigation buttons of a folder window
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <apitest.h>
+#include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <commctrl.h>
+#include <uxtheme.h>
+#include <libernt/lnttheme.h>
+
+#define IDC_CABINET_NAVBAR 103
+#define QUICK_ACCESS L"shell:::{679F85CB-0220-4080-B29B-5540CC05AAB6}"
+
+typedef HRESULT(WINAPI *PFN_APPLY)(PCWSTR);
+typedef HRESULT(WINAPI *PFN_CLEAR)(VOID);
+
+typedef struct _PANE_ROOT
+{
+    WCHAR Text[MAX_PATH];
+    int Children;
+} PANE_ROOT;
+
+static HWND PaneRoot;
+static WCHAR PaneTitle[MAX_PATH];
+
+static BOOL CALLBACK
+FindTreeChild(HWND Window, LPARAM Param)
+{
+    WCHAR Class[32];
+
+    if (IsWindowVisible(Window) && GetClassNameW(Window, Class, _countof(Class)) && !lstrcmpW(Class, WC_TREEVIEWW))
+    {
+        *(HWND *)Param = Window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static HWND
+PaneTree(HWND Root)
+{
+    HWND Tree = NULL;
+
+    if (Root)
+        EnumChildWindows(Root, FindTreeChild, (LPARAM)&Tree);
+    return Tree;
+}
+
+static VOID CALLBACK
+PaneEvent(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    WCHAR Class[32], Title[MAX_PATH];
+    INT Length = lstrlenW(PaneTitle);
+
+    UNREFERENCED_PARAMETER(Hook);
+    UNREFERENCED_PARAMETER(Child);
+    UNREFERENCED_PARAMETER(Thread);
+    UNREFERENCED_PARAMETER(Time);
+    if (!Window)
+        return;
+    if (PaneRoot)
+    {
+        if (GetAncestor(Window, GA_ROOT) == PaneRoot)
+            PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+        return;
+    }
+    if (Event != EVENT_OBJECT_NAMECHANGE || Object != OBJID_WINDOW || !Length || !GetClassNameW(Window, Class, _countof(Class)) ||
+        lstrcmpW(Class, L"CabinetWClass") || !GetWindowTextW(Window, Title, _countof(Title)) ||
+        CompareStringW(LOCALE_INVARIANT, 0, Title, min(Length, lstrlenW(Title)), PaneTitle, Length) != CSTR_EQUAL)
+        return;
+    PaneRoot = Window;
+    PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+}
+
+static BOOL
+PaneName(PCWSTR Parsing, PWSTR Name, UINT Length)
+{
+    PIDLIST_ABSOLUTE Pidl = NULL;
+    PWSTR Text = NULL;
+    BOOL Found = FALSE;
+
+    Name[0] = UNICODE_NULL;
+    if (SUCCEEDED(SHParseDisplayName(Parsing, NULL, &Pidl, 0, NULL)) &&
+        SUCCEEDED(SHGetNameFromIDList(Pidl, SIGDN_NORMALDISPLAY, &Text)))
+    {
+        lstrcpynW(Name, Text, Length);
+        Found = Name[0] != UNICODE_NULL;
+    }
+    CoTaskMemFree(Text);
+    CoTaskMemFree(Pidl);
+    return Found;
+}
+
+static BOOL
+KnownName(REFKNOWNFOLDERID Id, PWSTR Name, UINT Length)
+{
+    PIDLIST_ABSOLUTE Pidl = NULL;
+    PWSTR Text = NULL;
+    BOOL Found = FALSE;
+
+    Name[0] = UNICODE_NULL;
+    if (SUCCEEDED(SHGetKnownFolderIDList(Id, 0, NULL, &Pidl)) &&
+        SUCCEEDED(SHGetNameFromIDList(Pidl, SIGDN_NORMALDISPLAY, &Text)))
+    {
+        lstrcpynW(Name, Text, Length);
+        Found = Name[0] != UNICODE_NULL;
+    }
+    CoTaskMemFree(Text);
+    CoTaskMemFree(Pidl);
+    return Found;
+}
+
+static UINT
+ReadRoots(HWND Tree, PANE_ROOT *Roots, UINT Limit)
+{
+    struct
+    {
+        TVITEMW Item;
+        WCHAR Text[MAX_PATH];
+    } Local, *Remote;
+    DWORD Process = 0;
+    HANDLE Handle;
+    HTREEITEM Item, Parent;
+    SIZE_T Done;
+    UINT Count = 0;
+
+    if (!GetWindowThreadProcessId(Tree, &Process))
+        return 0;
+    Handle = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, FALSE, Process);
+    if (!Handle)
+        return 0;
+    Remote = VirtualAllocEx(Handle, NULL, sizeof(*Remote), MEM_COMMIT, PAGE_READWRITE);
+    Item = TreeView_GetFirstVisible(Tree);
+    Parent = Item ? TreeView_GetParent(Tree, Item) : NULL;
+    Item = Parent ? TreeView_GetChild(Tree, Parent) : TreeView_GetRoot(Tree);
+    for (; Remote && Item && Count < Limit; Item = TreeView_GetNextSibling(Tree, Item))
+    {
+        ZeroMemory(&Local, sizeof(Local));
+        Local.Item.mask = TVIF_TEXT | TVIF_CHILDREN;
+        Local.Item.hItem = Item;
+        Local.Item.pszText = Remote->Text;
+        Local.Item.cchTextMax = _countof(Local.Text);
+        if (!WriteProcessMemory(Handle, Remote, &Local, sizeof(Local), &Done) || Done != sizeof(Local) ||
+            !SendMessageW(Tree, TVM_GETITEMW, 0, (LPARAM)&Remote->Item) ||
+            !ReadProcessMemory(Handle, Remote, &Local, sizeof(Local), &Done) || Done != sizeof(Local))
+            break;
+        Local.Text[_countof(Local.Text) - 1] = UNICODE_NULL;
+        lstrcpynW(Roots[Count].Text, Local.Text, _countof(Roots[Count].Text));
+        Roots[Count].Children = Local.Item.cChildren;
+        Count++;
+    }
+    if (Remote)
+        VirtualFreeEx(Handle, Remote, 0, MEM_RELEASE);
+    CloseHandle(Handle);
+    return Count;
+}
+
+static int
+FindRoot(const PANE_ROOT *Roots, UINT Count, PCWSTR Name, UINT Start)
+{
+    for (UINT i = Start; Name[0] && i < Count; i++)
+    {
+        if (!lstrcmpW(Roots[i].Text, Name))
+            return (int)i;
+    }
+    return -1;
+}
+
+static BOOL
+PaneComplete(HWND Root, PCWSTR Home, PCWSTR Network)
+{
+    static PANE_ROOT Rows[48];
+    HWND Tree = PaneTree(Root);
+    UINT Count = Tree ? ReadRoots(Tree, Rows, _countof(Rows)) : 0;
+
+    return Count && (!Network[0] || FindRoot(Rows, Count, Network, 0) >= 0) &&
+           (!Home[0] || FindRoot(Rows, Count, Home, 0) >= 0);
+}
+
+static HWND
+OpenPaneWindow(PCWSTR Folder)
+{
+    WCHAR Home[MAX_PATH], Network[MAX_PATH];
+    HWINEVENTHOOK Hook;
+    MSG Message;
+
+    PaneRoot = NULL;
+    if (!PaneName(Folder, PaneTitle, _countof(PaneTitle)))
+        return NULL;
+    PaneName(QUICK_ACCESS, Home, _countof(Home));
+    KnownName(&FOLDERID_NetworkFolder, Network, _countof(Network));
+    Hook = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_NAMECHANGE, NULL, PaneEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL, "The folder window could not be watched\n");
+    if (!Hook)
+        return NULL;
+    ShellExecuteW(NULL, L"open", L"explorer.exe", Folder, NULL, SW_SHOWNORMAL);
+    while (!(PaneRoot && PaneComplete(PaneRoot, Home, Network)) && GetMessageW(&Message, NULL, 0, 0))
+        DispatchMessageW(&Message);
+    UnhookWinEvent(Hook);
+    if (PaneRoot)
+        SendMessageW(PaneRoot, WM_NULL, 0, 0);
+    return PaneRoot;
+}
+
+static BOOL
+RemoteToolbarRect(HWND Toolbar, UINT Index, RECT *Rect)
+{
+    DWORD Process = 0;
+    HANDLE Handle;
+    RECT *Remote;
+    SIZE_T Done = 0;
+    BOOL Found = FALSE;
+
+    if (!GetWindowThreadProcessId(Toolbar, &Process))
+        return FALSE;
+    Handle = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ, FALSE, Process);
+    if (!Handle)
+        return FALSE;
+    Remote = VirtualAllocEx(Handle, NULL, sizeof(*Rect), MEM_COMMIT, PAGE_READWRITE);
+    if (Remote)
+    {
+        Found = SendMessageW(Toolbar, TB_GETITEMRECT, Index, (LPARAM)Remote) &&
+                ReadProcessMemory(Handle, Remote, Rect, sizeof(*Rect), &Done) && Done == sizeof(*Rect);
+        VirtualFreeEx(Handle, Remote, 0, MEM_RELEASE);
+    }
+    CloseHandle(Handle);
+    if (Found)
+        MapWindowPoints(Toolbar, GetAncestor(Toolbar, GA_ROOT), (POINT *)Rect, 2);
+    return Found;
+}
+
+static HWND
+OpenDefaultWindow(PWSTR Folder, PWSTR Previous, UINT PreviousLength, PFN_APPLY *pApply, PFN_CLEAR *pClear)
+{
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    DWORD Size = PreviousLength * sizeof(WCHAR);
+    WCHAR Temp[MAX_PATH];
+
+    *pApply = Engine ? (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
+    *pClear = Engine ? (PFN_CLEAR)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;
+    Previous[0] = UNICODE_NULL;
+    if (*pApply && *pClear)
+    {
+        if (RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_GLOBAL, RRF_RT_REG_SZ, NULL, Previous,
+                         &Size) != ERROR_SUCCESS)
+            Previous[0] = UNICODE_NULL;
+        ok((*pClear)() == S_OK, "The theme selection could not be cleared\n");
+    }
+    GetTempPathW(_countof(Temp), Temp);
+    wsprintfW(Folder, L"%slntquickpane", Temp);
+    CreateDirectoryW(Folder, NULL);
+    return OpenPaneWindow(Folder);
+}
+
+static VOID
+CloseDefaultWindow(HWND Window, PCWSTR Folder, PCWSTR Previous, PFN_APPLY pApply, PFN_CLEAR pClear)
+{
+    if (Window)
+        PostMessageW(Window, WM_CLOSE, 0, 0);
+    if (pApply && pClear)
+    {
+        if (Previous[0])
+            pApply(Previous);
+        else
+            pClear();
+    }
+    RemoveDirectoryW(Folder);
+}
+
+START_TEST(FilesQuickAccessPane)
+{
+    static const KNOWNFOLDERID *const Pins[] =
+    {
+        &FOLDERID_Desktop, &FOLDERID_Downloads, &FOLDERID_Documents, &FOLDERID_Pictures, &FOLDERID_Music,
+        &FOLDERID_Videos
+    };
+    WCHAR Folder[MAX_PATH], Previous[MAX_PATH], Name[MAX_PATH], Drive[MAX_PATH];
+    PANE_ROOT Roots[48];
+    PFN_APPLY pApply;
+    PFN_CLEAR pClear;
+    HWND Window, Tree = NULL;
+    UINT Count, Height;
+    int Index, Last = 0;
+    HRESULT hr;
+
+    hr = CoInitialize(NULL);
+    ok(hr == S_OK, "CoInitialize failed (0x%lx)\n", hr);
+    Window = OpenDefaultWindow(Folder, Previous, _countof(Previous), &pApply, &pClear);
+    ok(Window != NULL, "The folder window did not open\n");
+    Tree = PaneTree(Window);
+    ok(Tree != NULL, "The navigation pane has no tree\n");
+    if (!Tree)
+        goto Done;
+    Height = (UINT)SendMessageW(Tree, TVM_GETITEMHEIGHT, 0, 0);
+    ok(Height == (UINT)MulDiv(32, GetDpiForWindow(Tree), 96), "Navigation rows are %u pixels tall instead of 32\n",
+       Height);
+    Count = ReadRoots(Tree, Roots, _countof(Roots));
+    ok(Count > 0, "The navigation pane lists no rows\n");
+    ok(PaneName(QUICK_ACCESS, Name, _countof(Name)), "Quick access has no name\n");
+    ok(Count > 0 && !lstrcmpW(Roots[0].Text, Name), "The first navigation row is '%S' instead of '%S'\n",
+       Count ? Roots[0].Text : L"(none)", Name);
+    for (UINT i = 0; i < _countof(Pins); i++)
+    {
+        KnownName(Pins[i], Name, _countof(Name));
+        Index = FindRoot(Roots, Count, Name, Last + 1);
+        ok(Index > Last, "The pinned folder '%S' is not a navigation row after row %d\n", Name, Last);
+        if (Index > Last)
+            Last = Index;
+    }
+    KnownName(&FOLDERID_ComputerFolder, Name, _countof(Name));
+    Index = FindRoot(Roots, Count, Name, Last + 1);
+    ok(Index > Last, "'%S' does not follow the pinned folders\n", Name);
+    ok(Index < 0 || Roots[Index].Children, "'%S' cannot be expanded\n", Name);
+    KnownName(&FOLDERID_RecycleBinFolder, Name, _countof(Name));
+    ok(FindRoot(Roots, Count, Name, 0) < 0, "'%S' is a navigation row\n", Name);
+    ok(GetSystemWindowsDirectoryW(Drive, _countof(Drive)) >= 3, "The system drive is unknown\n");
+    Drive[3] = UNICODE_NULL;
+    ok(PaneName(Drive, Name, _countof(Name)), "The system drive '%S' has no name\n", Drive);
+    ok(FindRoot(Roots, Count, Name, 0) < 0, "The system drive '%S' is a navigation row\n", Name);
+    for (UINT i = 0; i < Count; i++)
+        trace("Navigation row %u: '%S' children %d\n", i, Roots[i].Text, Roots[i].Children);
+
+Done:
+    CloseDefaultWindow(Window, Folder, Previous, pApply, pClear);
+    CoUninitialize();
+}
+
+START_TEST(FilesNavButtons)
+{
+    WCHAR Folder[MAX_PATH], Previous[MAX_PATH];
+    PFN_APPLY pApply;
+    PFN_CLEAR pClear;
+    HWND Window, Bar, Address = NULL;
+    RECT Button[4], Box;
+    BOOL Found = TRUE;
+    HRESULT hr;
+
+    hr = CoInitialize(NULL);
+    ok(hr == S_OK, "CoInitialize failed (0x%lx)\n", hr);
+    if (!IsThemeActive())
+    {
+        skip("No visual style is active\n");
+        CoUninitialize();
+        return;
+    }
+    Window = OpenDefaultWindow(Folder, Previous, _countof(Previous), &pApply, &pClear);
+    ok(Window != NULL, "The folder window did not open\n");
+    Bar = Window ? GetDlgItem(Window, IDC_CABINET_NAVBAR) : NULL;
+    if (!Bar || !pApply)
+    {
+        skip("The navigation buttons are not a toolbar of this folder window\n");
+        goto Done;
+    }
+    SetWindowPos(Window, NULL, 8, 8, 800, 600, SWP_NOZORDER | SWP_NOACTIVATE);
+    for (UINT i = 0; i < _countof(Button); i++)
+        Found = Found && RemoteToolbarRect(Bar, i, &Button[i]);
+    ok(Found, "The navigation buttons could not be measured\n");
+    if (Found)
+    {
+        for (UINT i = 0; i < _countof(Button); i++)
+            ok(Button[i].right - Button[i].left == 32, "Navigation button %u is %ld pixels wide instead of 32\n", i,
+               Button[i].right - Button[i].left);
+        for (UINT i = 1; i < _countof(Button); i++)
+            ok(Button[i].left - Button[i - 1].left == 48,
+               "Navigation button %u starts %ld pixels after the previous one instead of 48\n", i,
+               Button[i].left - Button[i - 1].left);
+        ok(Button[0].left == 11, "The back button starts at %ld instead of 11\n", Button[0].left);
+    }
+    Address = FindWindowExW(Window, NULL, L"LiberNTExplorerAddressBand", NULL);
+    ok(Address != NULL, "The address box is missing\n");
+    if (Address && Found)
+    {
+        GetWindowRect(Address, &Box);
+        MapWindowPoints(NULL, Window, (POINT *)&Box, 2);
+        ok(Box.left == Button[3].right + 14,
+           "The address box starts at %ld instead of 14 after the refresh button at %ld\n", Box.left,
+           Button[3].right);
+        for (UINT i = 0; i < _countof(Button); i++)
+        {
+            ok(Button[i].top == Box.top && Button[i].bottom == Box.bottom,
+               "Navigation button %u spans %ld-%ld instead of the address box %ld-%ld\n", i, Button[i].top,
+               Button[i].bottom, Box.top, Box.bottom);
+        }
+    }
+
+Done:
+    CloseDefaultWindow(Window, Folder, Previous, pApply, pClear);
+    CoUninitialize();
+}

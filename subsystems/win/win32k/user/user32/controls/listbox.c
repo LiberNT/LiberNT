@@ -947,7 +947,7 @@ static inline INT LISTBOX_lstrcmpiW( LCID lcid, LPCWSTR str1, LPCWSTR str2, int 
     return -1;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Windows 11 sorts an entry that starts with '[' after any entry that starts with a letter or a digit */
 static INT LISTBOX_CompareSortedW( LCID lcid, LPCWSTR item, LPCWSTR str )
 {
@@ -978,7 +978,7 @@ static INT LISTBOX_FindStringPos( LB_DESCR *descr, LPCWSTR str, BOOL exact )
     {
         index = (min + max) / 2;
         if (HAS_STRINGS(descr))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             res = LISTBOX_CompareSortedW( descr->locale, get_item_string(descr, index), str );
 #else
             res = LISTBOX_lstrcmpiW( descr->locale, get_item_string(descr, index), str, -1 );
@@ -3191,7 +3191,7 @@ LRESULT WINAPI ListBoxWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     case WM_DESTROY:
         return LISTBOX_Destroy( descr );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case WM_STYLECHANGED:
         if (wParam == GWL_STYLE)
             InvalidateRect( descr->self, NULL, TRUE );
