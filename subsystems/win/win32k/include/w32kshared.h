@@ -253,6 +253,14 @@ typedef struct _W32K_LOAD_IMAGE_PARAMS
     UINT Flags;
 } W32K_LOAD_IMAGE_PARAMS, *PW32K_LOAD_IMAGE_PARAMS;
 
+/* Wine's struct ntuser_name_list: the names NtUserBuildNameList returns, each terminated, the list by an empty one */
+typedef struct _W32K_NAME_LIST
+{
+    ULONG Size;
+    ULONG Count;
+    WCHAR Strings[1];
+} W32K_NAME_LIST, *PW32K_NAME_LIST;
+
 /* Wine's struct copy_image_params: the CopyImage callback block */
 typedef struct _W32K_COPY_IMAGE_PARAMS
 {

@@ -1155,3 +1155,497 @@ W32kWindowStationFullState(
 
     return &WindowStation->FullState;
 }
+
+static GENERIC_MAPPING W32kWindowStationMapping =
+{
+    WINSTA_ENUMDESKTOPS | WINSTA_ENUMERATE | WINSTA_READATTRIBUTES | WINSTA_READSCREEN | STANDARD_RIGHTS_READ,
+    WINSTA_ACCESSCLIPBOARD | WINSTA_CREATEDESKTOP | WINSTA_WRITEATTRIBUTES | STANDARD_RIGHTS_WRITE,
+    WINSTA_ACCESSGLOBALATOMS | WINSTA_EXITWINDOWS | STANDARD_RIGHTS_EXECUTE,
+    WINSTA_ALL_ACCESS | STANDARD_RIGHTS_REQUIRED
+};
+
+typedef struct _W32K_NAME_BUILDER
+{
+    PWCHAR Buffer;
+    ULONG Length;
+    ULONG Capacity;
+    ULONG Count;
+} W32K_NAME_BUILDER, *PW32K_NAME_BUILDER;
+
+static
+NTSTATUS
+W32kAddName(
+    _Inout_ PW32K_NAME_BUILDER Builder,
+    _In_ PCUNICODE_STRING Name)
+{
+    ULONG Needed = Name->Length + sizeof(WCHAR);
+    ULONG Capacity;
+    PWCHAR Buffer;
+
+    ASSERT(Name->Length % sizeof(WCHAR) == 0);
+    ASSERT(Builder->Length <= Builder->Capacity);
+
+    if (Builder->Capacity - Builder->Length < Needed)
+    {
+        Capacity = max(Builder->Capacity, 256 * sizeof(WCHAR));
+        while (Capacity - Builder->Length < Needed)
+        {
+            if (Capacity > MAXULONG / 2)
+                return STATUS_NO_MEMORY;
+            Capacity *= 2;
+        }
+        Buffer = ExAllocatePoolWithTag(PagedPool, Capacity, W32K_TAG_NAME);
+        if (Buffer == NULL)
+            return STATUS_NO_MEMORY;
+        if (Builder->Buffer != NULL)
+        {
+            RtlCopyMemory(Buffer, Builder->Buffer, Builder->Length);
+            ExFreePoolWithTag(Builder->Buffer, W32K_TAG_NAME);
+        }
+        Builder->Buffer = Buffer;
+        Builder->Capacity = Capacity;
+    }
+
+    RtlCopyMemory((PUCHAR)Builder->Buffer + Builder->Length, Name->Buffer, Name->Length);
+    Builder->Length += Name->Length;
+    Builder->Buffer[Builder->Length / sizeof(WCHAR)] = UNICODE_NULL;
+    Builder->Length += sizeof(WCHAR);
+    Builder->Count++;
+    return STATUS_SUCCESS;
+}
+
+static
+BOOLEAN
+W32kObjectAllows(
+    _In_ PVOID Object,
+    _In_ ACCESS_MASK Access,
+    _In_ PGENERIC_MAPPING Mapping,
+    _In_ PSECURITY_SUBJECT_CONTEXT Subject)
+{
+    PSECURITY_DESCRIPTOR Descriptor;
+    BOOLEAN MemoryAllocated;
+    ACCESS_MASK Granted = 0;
+    NTSTATUS AccessStatus = STATUS_ACCESS_DENIED;
+    BOOLEAN Allowed;
+
+    PAGED_CODE();
+
+    if (!NT_SUCCESS(ObGetObjectSecurity(Object, &Descriptor, &MemoryAllocated)))
+        return FALSE;
+    if (Descriptor == NULL)
+        return TRUE;
+    SeLockSubjectContext(Subject);
+    Allowed = SeAccessCheck(Descriptor, Subject, TRUE, Access, 0, NULL, Mapping, ExGetPreviousMode(), &Granted,
+                            &AccessStatus);
+    SeUnlockSubjectContext(Subject);
+    ObReleaseObjectSecurity(Descriptor, MemoryAllocated);
+    return Allowed;
+}
+
+static
+NTSTATUS
+W32kAddDesktopNames(
+    _In_ HWINSTA Handle,
+    _Inout_ PW32K_NAME_BUILDER Builder,
+    _In_ PSECURITY_SUBJECT_CONTEXT Subject)
+{
+    PW32K_WINSTA WindowStation;
+    PW32K_DESKTOP Desktop;
+    PLIST_ENTRY Entry;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = ObReferenceObjectByHandle(Handle, WINSTA_ENUMDESKTOPS, ExWindowStationObjectType, ExGetPreviousMode(),
+                                       (PVOID *)&WindowStation, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    W32kEnterUserShared();
+    for (Entry = WindowStation->Desktops.Flink; Entry != &WindowStation->Desktops && NT_SUCCESS(Status);
+         Entry = Entry->Flink)
+    {
+        Desktop = CONTAINING_RECORD(Entry, W32K_DESKTOP, WindowStationLink);
+        ASSERT(Desktop->WindowStation == WindowStation);
+        if (Desktop->Name.Length == 0 || !W32kObjectAllows(Desktop, DESKTOP_ENUMERATE, &W32kDesktopMapping, Subject))
+            continue;
+        Status = W32kAddName(Builder, &Desktop->Name);
+    }
+    W32kLeaveUser();
+    ObDereferenceObject(WindowStation);
+    return Status;
+}
+
+static
+NTSTATUS
+W32kAddWindowStationNames(
+    _Inout_ PW32K_NAME_BUILDER Builder,
+    _In_ PSECURITY_SUBJECT_CONTEXT Subject)
+{
+    static const UNICODE_STRING TypeName = RTL_CONSTANT_STRING(L"WindowStation");
+    POBJECT_DIRECTORY_INFORMATION Info;
+    PVOID WindowStation;
+    HANDLE Handle;
+    ULONG Context = 0;
+    ULONG Returned;
+    BOOLEAN Restart = TRUE;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (W32kSession.WindowStationsDirectory == NULL)
+        return STATUS_SUCCESS;
+
+    Info = ExAllocatePoolWithTag(PagedPool, PAGE_SIZE, W32K_TAG_NAME);
+    if (Info == NULL)
+        return STATUS_NO_MEMORY;
+
+    for (;;)
+    {
+        Status = ZwQueryDirectoryObject(W32kSession.WindowStationsDirectory, Info, PAGE_SIZE, TRUE, Restart, &Context,
+                                        &Returned);
+        Restart = FALSE;
+        if (Status == STATUS_NO_MORE_ENTRIES)
+        {
+            Status = STATUS_SUCCESS;
+            break;
+        }
+        if (!NT_SUCCESS(Status))
+            break;
+        if (!RtlEqualUnicodeString(&Info->TypeName, &TypeName, FALSE))
+            continue;
+        if (!NT_SUCCESS(W32kOpenUserObjectByName(W32kSession.WindowStationsDirectory, &Info->Name,
+                                                 ExWindowStationObjectType, &WindowStation, &Handle)))
+            continue;
+        ObCloseHandle(Handle, UserMode);
+        if (W32kObjectAllows(WindowStation, WINSTA_ENUMERATE, &W32kWindowStationMapping, Subject))
+            Status = W32kAddName(Builder, &Info->Name);
+        ObDereferenceObject(WindowStation);
+        if (!NT_SUCCESS(Status))
+            break;
+    }
+
+    ExFreePoolWithTag(Info, W32K_TAG_NAME);
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+NtUserBuildNameList(
+    _In_opt_ HWINSTA WindowStation,
+    _In_ ULONG Size,
+    _Out_writes_bytes_(Size) PW32K_NAME_LIST UserList,
+    _Out_ PULONG UserRequired)
+{
+    const ULONG Header = FIELD_OFFSET(W32K_NAME_LIST, Strings[1]);
+    SECURITY_SUBJECT_CONTEXT Subject;
+    W32K_NAME_BUILDER Builder = {0};
+    ULONG Fit = 0;
+    ULONG Name;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Size <= Header)
+        return STATUS_INVALID_HANDLE;
+
+    SeCaptureSubjectContext(&Subject);
+    if (WindowStation != NULL)
+        Status = W32kAddDesktopNames(WindowStation, &Builder, &Subject);
+    else
+        Status = W32kAddWindowStationNames(&Builder, &Subject);
+    SeReleaseSubjectContext(&Subject);
+
+    if (NT_SUCCESS(Status))
+    {
+        while (Fit < Builder.Length)
+        {
+            for (Name = Fit; Builder.Buffer[Name / sizeof(WCHAR)] != UNICODE_NULL; Name += sizeof(WCHAR))
+                NOTHING;
+            Name += sizeof(WCHAR);
+            if (Name > Size - Header)
+                break;
+            Fit = Name;
+        }
+        if (Fit < Builder.Length)
+            Status = STATUS_BUFFER_TOO_SMALL;
+
+        _SEH2_TRY
+        {
+            ProbeForWrite(UserList, Size, sizeof(ULONG));
+            ProbeForWrite(UserRequired, sizeof(*UserRequired), sizeof(ULONG));
+            UserList->Size = Header + Fit;
+            UserList->Count = Builder.Count;
+            if (Fit != 0)
+                RtlCopyMemory(UserList->Strings, Builder.Buffer, Fit);
+            UserList->Strings[Fit / sizeof(WCHAR)] = UNICODE_NULL;
+            *UserRequired = Header + Builder.Length;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+    }
+
+    if (Builder.Buffer != NULL)
+        ExFreePoolWithTag(Builder.Buffer, W32K_TAG_NAME);
+    return Status;
+}
+
+static
+NTSTATUS
+W32kReferenceWindowStationOrDesktop(
+    _In_ HANDLE Handle,
+    _Out_ PVOID *Object,
+    _Out_ PBOOLEAN IsDesktop,
+    _Out_opt_ POBJECT_HANDLE_INFORMATION HandleInfo)
+{
+    POBJECT_TYPE Type;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = ObReferenceObjectByHandle(Handle, 0, NULL, ExGetPreviousMode(), Object, HandleInfo);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Type = ObGetObjectType(*Object);
+    if (Type != ExWindowStationObjectType && Type != ExDesktopObjectType)
+    {
+        ObDereferenceObject(*Object);
+        *Object = NULL;
+        return STATUS_OBJECT_TYPE_MISMATCH;
+    }
+    *IsDesktop = (Type == ExDesktopObjectType);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+W32kQueryWindowStationName(
+    _In_ PVOID WindowStation,
+    _Out_writes_bytes_to_(Capacity, *Length) PWCHAR Buffer,
+    _In_ ULONG Capacity,
+    _Out_ PULONG Length)
+{
+    POBJECT_NAME_INFORMATION NameInfo;
+    UNICODE_STRING Component;
+    ULONG Size = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *Length = 0;
+    ObQueryNameString(WindowStation, NULL, 0, &Size);
+    if (Size == 0)
+        return STATUS_SUCCESS;
+    NameInfo = ExAllocatePoolWithTag(PagedPool, Size, W32K_TAG_NAME);
+    if (NameInfo == NULL)
+        return STATUS_NO_MEMORY;
+    Status = ObQueryNameString(WindowStation, NameInfo, Size, &Size);
+    if (NT_SUCCESS(Status))
+    {
+        W32kLastNameComponent(&NameInfo->Name, &Component);
+        *Length = min((ULONG)Component.Length, Capacity);
+        RtlCopyMemory(Buffer, Component.Buffer, *Length);
+    }
+    ExFreePoolWithTag(NameInfo, W32K_TAG_NAME);
+    return Status;
+}
+
+BOOL
+NTAPI
+NtUserGetObjectInformation(
+    _In_ HANDLE Handle,
+    _In_ INT Index,
+    _Out_writes_bytes_opt_(Length) PVOID UserInfo,
+    _In_ DWORD Length,
+    _Out_opt_ PDWORD UserNeeded)
+{
+    static const WCHAR DesktopType[] = L"Desktop";
+    static const WCHAR WindowStationType[] = L"WindowStation";
+    OBJECT_HANDLE_INFORMATION HandleInfo;
+    WCHAR Name[MAX_PATH + 1];
+    USEROBJECTFLAGS Flags;
+    const VOID *Data = NULL;
+    ULONG DataLength = 0;
+    ULONG NameLength;
+    ULONG Value;
+    BOOLEAN IsDesktop;
+    PW32K_DESKTOP Desktop;
+    PVOID Object;
+    NTSTATUS Status;
+    BOOL Result = TRUE;
+
+    PAGED_CODE();
+
+    Status = W32kReferenceWindowStationOrDesktop(Handle, &Object, &IsDesktop, &HandleInfo);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    Desktop = IsDesktop ? Object : NULL;
+
+    switch (Index)
+    {
+        case UOI_FLAGS:
+            RtlZeroMemory(&Flags, sizeof(Flags));
+            Flags.fInherit = (HandleInfo.HandleAttributes & OBJ_INHERIT) != 0;
+            W32kEnterUserShared();
+            if (Desktop != NULL)
+                Flags.dwFlags = Desktop->Flags & DF_ALLOWOTHERACCOUNTHOOK;
+            else if (((PW32K_WINSTA)Object)->Flags & W32K_WINSTA_INTERACTIVE)
+                Flags.dwFlags = WSF_VISIBLE;
+            W32kLeaveUser();
+            Data = &Flags;
+            DataLength = sizeof(Flags);
+            break;
+
+        case UOI_NAME:
+            if (Desktop != NULL)
+            {
+                W32kEnterUserShared();
+                NameLength = min((ULONG)Desktop->Name.Length, MAX_PATH * sizeof(WCHAR));
+                RtlCopyMemory(Name, Desktop->Name.Buffer, NameLength);
+                W32kLeaveUser();
+            }
+            else
+            {
+                Status = W32kQueryWindowStationName(Object, Name, MAX_PATH * sizeof(WCHAR), &NameLength);
+            }
+            Name[NameLength / sizeof(WCHAR)] = UNICODE_NULL;
+            Data = Name;
+            DataLength = NameLength + sizeof(WCHAR);
+            break;
+
+        case UOI_TYPE:
+            Data = IsDesktop ? DesktopType : WindowStationType;
+            DataLength = IsDesktop ? sizeof(DesktopType) : sizeof(WindowStationType);
+            break;
+
+        case UOI_USER_SID:
+            /* TODO: the logon SID of the user a window station or desktop is associated with; none is kept, so none is returned */
+            DataLength = 0;
+            break;
+
+        case UOI_HEAPSIZE:
+            if (Desktop == NULL)
+            {
+                Status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+            Value = Desktop->HeapSize / 1024;
+            Data = &Value;
+            DataLength = sizeof(Value);
+            break;
+
+        case UOI_IO:
+            W32kEnterUserShared();
+            Value = (Desktop != NULL && W32kSession.InputDesktop == Desktop);
+            W32kLeaveUser();
+            Data = &Value;
+            DataLength = sizeof(BOOL);
+            break;
+
+        default:
+            /* TODO: UOI_TIMERPROC_EXCEPTION_SUPPRESSION */
+            Status = STATUS_INVALID_PARAMETER;
+            break;
+    }
+    ObDereferenceObject(Object);
+
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+
+    _SEH2_TRY
+    {
+        if (UserNeeded != NULL)
+        {
+            ProbeForWrite(UserNeeded, sizeof(*UserNeeded), sizeof(ULONG));
+            *UserNeeded = DataLength;
+        }
+        if (Length < DataLength)
+        {
+            W32kSetLastError((Index == UOI_FLAGS) ? ERROR_BUFFER_OVERFLOW : ERROR_INSUFFICIENT_BUFFER);
+            Result = FALSE;
+        }
+        else if (DataLength != 0)
+        {
+            ProbeForWrite(UserInfo, DataLength, sizeof(UCHAR));
+            RtlCopyMemory(UserInfo, Data, DataLength);
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastNtError(_SEH2_GetExceptionCode());
+        Result = FALSE;
+    }
+    _SEH2_END;
+    return Result;
+}
+
+BOOL
+NTAPI
+NtUserSetObjectInformation(
+    _In_ HANDLE Handle,
+    _In_ INT Index,
+    _In_reads_bytes_opt_(Length) PVOID UserInfo,
+    _In_ DWORD Length)
+{
+    OBJECT_HANDLE_ATTRIBUTE_INFORMATION Attributes;
+    USEROBJECTFLAGS Flags;
+    BOOLEAN IsDesktop;
+    PVOID Object;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Index != UOI_FLAGS || UserInfo == NULL || Length < sizeof(Flags))
+    {
+        /* TODO: UOI_TIMERPROC_EXCEPTION_SUPPRESSION on the current process */
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    _SEH2_TRY
+    {
+        ProbeForRead(UserInfo, sizeof(Flags), sizeof(UCHAR));
+        RtlCopyMemory(&Flags, UserInfo, sizeof(Flags));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+
+    Status = W32kReferenceWindowStationOrDesktop(Handle, &Object, &IsDesktop, NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+
+    Attributes.Inherit = Flags.fInherit != FALSE;
+    Attributes.ProtectFromClose = FALSE;
+    Status = ObSetHandleAttributes(Handle, &Attributes, ExGetPreviousMode());
+    if (NT_SUCCESS(Status) && IsDesktop)
+    {
+        W32kEnterUserExclusive();
+        ((PW32K_DESKTOP)Object)->Flags = (((PW32K_DESKTOP)Object)->Flags & ~DF_ALLOWOTHERACCOUNTHOOK) |
+                                         (Flags.dwFlags & DF_ALLOWOTHERACCOUNTHOOK);
+        W32kLeaveUser();
+    }
+    /* TODO: WSF_VISIBLE of a window station */
+    ObDereferenceObject(Object);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    return TRUE;
+}

@@ -238,7 +238,7 @@ The split is the Windows 11 one:
 | `D3DKMT*` / `NtGdiDdDDI*` | Bound to `dxgkrnl.sys` for the 165 it exports; the other 66 are `STUB`. |
 | Session, process and thread callouts | Written. |
 | USER and GDI handle managers | Written; no host tests yet. |
-| Window stations, desktops | Written; both sessions boot to `WinSta0` and its desktops (phase 1). |
+| Window stations, desktops | Written; both sessions boot to `WinSta0` and its desktops (phase 1). `BuildNameList` lists the window stations of the session directory and the desktops of a window station the caller may enumerate (`WINSTA_ENUMERATE`, `DESKTOP_ENUMERATE`), as Wine's name list; `GetUserObjectInformation` answers `UOI_FLAGS` (handle inheritance, `WSF_VISIBLE` for the interactive window station, `DF_ALLOWOTHERACCOUNTHOOK`), `UOI_NAME`, `UOI_TYPE`, `UOI_HEAPSIZE` and `UOI_IO`, and `SetUserObjectInformation` sets the inheritance and desktop flags. Not written yet: `UOI_USER_SID`, `UOI_TIMERPROC_EXCEPTION_SUPPRESSION` and setting `WSF_VISIBLE`. |
 | GDI handle table in user mode | Mapped read-only into every GUI process as `PEB.GdiSharedHandleTable`. |
 | Display | `cdd.dll` enabled on the BasicDisplay adapter at boot; drawing reaches the screen (phase 2). |
 | GDI engine | Engine core in `win32kbase`, drawing calls in `win32kfull`. |
