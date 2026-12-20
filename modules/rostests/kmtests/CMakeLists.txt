@@ -360,6 +360,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ke/KeDpcWatchdog.c
     ntos_ke/KeRcu.c
     ntos_ke/KeWddmExports.c
+    ntos_ke/KeWin32kImports.c
     ntos_ke/KeAffinityKM.c
     ntos_ke/KeApc.c
     ntos_ke/KeApcInject.c
