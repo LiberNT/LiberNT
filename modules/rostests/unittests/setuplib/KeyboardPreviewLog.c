@@ -94,43 +94,42 @@ START_TEST(KeyboardPreviewLog)
     Languages = CreateChoiceBox(Page, IDC_LANGUAGELIST);
     Keyboards = CreateChoiceBox(Page, IDC_LAYOUTLIST);
     ok(Languages && Keyboards, "Could not create the setup selectors: %lu\n", GetLastError());
-    if (!Languages || !Keyboards)
-        goto Cleanup;
+    if (Languages && Keyboards)
+    {
+        Data.Locales = Locales;
+        Data.LocaleCount = ARRAYSIZE(Locales);
+        Data.Layouts = Layouts;
+        Data.LayoutCount = ARRAYSIZE(Layouts);
+        SetWindowLongPtrW(Page, GWLP_USERDATA, (LONG_PTR)&Data);
+        FillChoiceList(Languages, Locales, ARRAYSIZE(Locales), Locales[0].Id);
+        FillChoiceList(Keyboards, Layouts, ARRAYSIZE(Layouts), Layouts[1].Id);
 
-    Data.Locales = Locales;
-    Data.LocaleCount = ARRAYSIZE(Locales);
-    Data.Layouts = Layouts;
-    Data.LayoutCount = ARRAYSIZE(Layouts);
-    SetWindowLongPtrW(Page, GWLP_USERDATA, (LONG_PTR)&Data);
-    FillChoiceList(Languages, Locales, ARRAYSIZE(Locales), Locales[0].Id);
-    FillChoiceList(Keyboards, Layouts, ARRAYSIZE(Layouts), Layouts[1].Id);
+        LoadSucceeds = TRUE;
+        LanguagePageProc(Page, WM_COMMAND, MAKEWPARAM(IDC_LAYOUTLIST, CBN_SELCHANGE), (LPARAM)Keyboards);
+        ok(LoadCount == 1 && !wcscmp(LoadedId, Layouts[1].Id), "Dvorak preview did not load\n");
+        ok(LogCount == 1 && strstr(LastLog, "Setup preview language 00000409, keyboard 00010409\n"),
+           "Expected the Dvorak preview log, got %lu lines, last: %s\n", LogCount, LastLog);
 
-    LoadSucceeds = TRUE;
-    LanguagePageProc(Page, WM_COMMAND, MAKEWPARAM(IDC_LAYOUTLIST, CBN_SELCHANGE), (LPARAM)Keyboards);
-    ok(LoadCount == 1 && !wcscmp(LoadedId, Layouts[1].Id), "Dvorak preview did not load\n");
-    ok(LogCount == 1 && strstr(LastLog, "Setup preview language 00000409, keyboard 00010409\n"),
-       "Expected the Dvorak preview log, got %lu lines, last: %s\n", LogCount, LastLog);
+        LogCount = 0;
+        LastLog[0] = '\0';
+        LanguagePageProc(Page, WM_COMMAND, MAKEWPARAM(IDC_LANGUAGELIST, CBN_SELCHANGE), (LPARAM)Languages);
+        ok(LoadCount == 2 && !wcscmp(LoadedId, Layouts[0].Id), "Language preview did not load US layout\n");
+        ok(LogCount == 1 && strstr(LastLog, "Setup preview language 00000409, keyboard 00000409\n"),
+           "Expected the automatic layout preview log, got %lu lines, last: %s\n", LogCount, LastLog);
 
-    LogCount = 0;
-    LastLog[0] = '\0';
-    LanguagePageProc(Page, WM_COMMAND, MAKEWPARAM(IDC_LANGUAGELIST, CBN_SELCHANGE), (LPARAM)Languages);
-    ok(LoadCount == 2 && !wcscmp(LoadedId, Layouts[0].Id), "Language preview did not load US layout\n");
-    ok(LogCount == 1 && strstr(LastLog, "Setup preview language 00000409, keyboard 00000409\n"),
-       "Expected the automatic layout preview log, got %lu lines, last: %s\n", LogCount, LastLog);
+        LoadSucceeds = FALSE;
+        LogCount = 0;
+        LastLog[0] = '\0';
+        LanguagePageProc(Page, WM_COMMAND, MAKEWPARAM(IDC_LAYOUTLIST, CBN_SELCHANGE), (LPARAM)Keyboards);
+        ok(LoadCount == 3, "Expected one failed layout activation, got %lu total calls\n", LoadCount);
+        ok(LogCount == 1 && strstr(LastLog, "LoadKeyboardLayoutW(00000409) failed") &&
+           !strstr(LastLog, "Setup preview language"), "Expected only a load error, got: %s\n", LastLog);
 
-    LoadSucceeds = FALSE;
-    LogCount = 0;
-    LastLog[0] = '\0';
-    LanguagePageProc(Page, WM_COMMAND, MAKEWPARAM(IDC_LAYOUTLIST, CBN_SELCHANGE), (LPARAM)Keyboards);
-    ok(LoadCount == 3, "Expected one failed layout activation, got %lu total calls\n", LoadCount);
-    ok(LogCount == 1 && strstr(LastLog, "LoadKeyboardLayoutW(00000409) failed") &&
-       !strstr(LastLog, "Setup preview language"), "Expected only a load error, got: %s\n", LastLog);
+        SendMessageW(Keyboards, CB_SETCURSEL, (WPARAM)-1, 0);
+        LogCount = 0;
+        LanguagePageProc(Page, WM_COMMAND, MAKEWPARAM(IDC_LAYOUTLIST, CBN_SELCHANGE), (LPARAM)Keyboards);
+        ok(LoadCount == 3 && LogCount == 0, "No layout was selected, got %lu calls and %lu lines\n", LoadCount, LogCount);
+    }
 
-    SendMessageW(Keyboards, CB_SETCURSEL, (WPARAM)-1, 0);
-    LogCount = 0;
-    LanguagePageProc(Page, WM_COMMAND, MAKEWPARAM(IDC_LAYOUTLIST, CBN_SELCHANGE), (LPARAM)Keyboards);
-    ok(LoadCount == 3 && LogCount == 0, "No layout was selected, got %lu calls and %lu lines\n", LoadCount, LogCount);
-
-Cleanup:
     DestroyWindow(Page);
 }
