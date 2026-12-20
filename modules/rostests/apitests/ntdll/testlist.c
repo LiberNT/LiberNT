@@ -318,6 +318,7 @@ extern void func_RtlPrefixUnicodeString(void);
 extern void func_RtlUnicodeStringToAnsiString(void);
 extern void func_RtlUnicodeStringToCountedOemString(void);
 extern void func_RtlUnicodeToOemN(void);
+extern void func_RtlIsTextUnicode(void);
 extern void func_RtlUTF8StringToUnicodeString(void);
 extern void func_RtlUnwind(void);
 extern void func_RtlUpcaseUnicodeStringToCountedOemString(void);
@@ -690,6 +691,7 @@ const struct test winetest_testlist[] =
     { "RtlUnicodeStringToCountedOemString", func_RtlUnicodeStringToCountedOemString },
     { "RtlUnicodeStringToOemSize",      func_RtlxUnicodeStringToOemSize },
     { "RtlUnicodeToOemN",               func_RtlUnicodeToOemN },
+    { "RtlIsTextUnicode",               func_RtlIsTextUnicode },
     { "RtlUTF8StringToUnicodeString", func_RtlUTF8StringToUnicodeString },
     { "RtlUpcaseUnicodeStringToCountedOemString", func_RtlUpcaseUnicodeStringToCountedOemString },
     { "RtlValidateUnicodeString",       func_RtlValidateUnicodeString },

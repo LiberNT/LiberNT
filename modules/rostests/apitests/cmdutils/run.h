@@ -24,10 +24,12 @@ typedef struct _TOOL_TEST
 } TOOL_TEST, *PTOOL_TEST;
 
 extern CHAR Output[64 * 1024];
+extern DWORD OutputLength;
 extern CHAR Errors[16 * 1024];
 
 BOOL IsEnglish(VOID);
 DWORD RunTool(PCWSTR Tool, PCWSTR Arguments, PCSTR Input);
+DWORD RunToolWithStdin(PCWSTR Tool, PCWSTR Arguments, HANDLE Input);
 BOOL RunToolWithKeys(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, PCWSTR Keys, PDWORD Result);
 VOID CheckTool(PCWSTR Tool, const TOOL_TEST *Tests, ULONG Count);
 BOOL CreateTestFolder(PWSTR Folder);

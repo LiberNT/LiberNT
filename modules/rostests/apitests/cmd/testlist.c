@@ -14,6 +14,7 @@ extern void func_fc(void);
 extern void func_mode(void);
 extern void func_more(void);
 extern void func_pushd(void);
+extern void func_redirect(void);
 extern void func_script(void);
 extern void func_time(void);
 extern void func_title(void);
@@ -36,6 +37,7 @@ const struct test winetest_testlist[] =
     { "mode", func_mode },
     { "more", func_more },
     { "pushd", func_pushd },
+    { "redirect", func_redirect },
     { "script", func_script },
     { "time", func_time },
     { "title", func_title },

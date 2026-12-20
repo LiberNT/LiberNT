@@ -8,6 +8,7 @@
 #include "run.h"
 
 CHAR Output[64 * 1024];
+DWORD OutputLength;
 CHAR Errors[16 * 1024];
 
 static WCHAR Previous[MAX_PATH];
@@ -38,7 +39,7 @@ CreateStream(PCSTR Text)
     return File;
 }
 
-static VOID
+static DWORD
 ReadStream(HANDLE File, PSTR Text, DWORD Size)
 {
     DWORD Length = 0;
@@ -48,6 +49,7 @@ ReadStream(HANDLE File, PSTR Text, DWORD Size)
         Length = 0;
     Text[Length] = 0;
     CloseHandle(File);
+    return Length;
 }
 
 static BOOL
@@ -79,17 +81,26 @@ FinishTool(PPROCESS_INFORMATION Process)
 }
 
 DWORD
-RunTool(PCWSTR Tool, PCWSTR Arguments, PCSTR Input)
+RunToolWithStdin(PCWSTR Tool, PCWSTR Arguments, HANDLE Input)
 {
-    HANDLE In = CreateStream(Input), Out = CreateStream(NULL), Error = CreateStream(NULL);
+    HANDLE Out = CreateStream(NULL), Error = CreateStream(NULL);
     PROCESS_INFORMATION Process;
     DWORD Result = MAXDWORD;
 
-    if (StartTool(Tool, Arguments, In, Out, Error, CREATE_NO_WINDOW, &Process))
+    if (StartTool(Tool, Arguments, Input, Out, Error, CREATE_NO_WINDOW, &Process))
         Result = FinishTool(&Process);
-    CloseHandle(In);
-    ReadStream(Out, Output, sizeof(Output));
+    OutputLength = ReadStream(Out, Output, sizeof(Output));
     ReadStream(Error, Errors, sizeof(Errors));
+    return Result;
+}
+
+DWORD
+RunTool(PCWSTR Tool, PCWSTR Arguments, PCSTR Input)
+{
+    HANDLE In = CreateStream(Input);
+    DWORD Result = RunToolWithStdin(Tool, Arguments, In);
+
+    CloseHandle(In);
     return Result;
 }
 
