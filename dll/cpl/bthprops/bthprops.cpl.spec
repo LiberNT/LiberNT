@@ -1,6 +1,8 @@
 @ stub BluetoothAddressToString
 @ stub BluetoothAuthenticateDevice
-@ stdcall -import BluetoothAuthenticateDeviceEx(ptr ptr ptr ptr long)
+# Forwarded, not import-linked: bluetoothapis.dll keeps the implementation as a private export
+# that its import library no longer carries, and only a forwarder resolves it at run time.
+@ stdcall BluetoothAuthenticateDeviceEx(ptr ptr ptr ptr long) bluetoothapis.BluetoothAuthenticateDeviceEx
 @ stub BluetoothAuthenticateMultipleDevices
 @ stub BluetoothAuthenticationAgent
 @ stub BluetoothDisconnectDevice

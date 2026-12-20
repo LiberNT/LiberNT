@@ -1,0 +1,10 @@
+
+add_subdirectory(btoldimport)
+add_subdirectory(btnewimport)
+
+add_executable(bluetoothapis_apitest BluetoothAuthenticateDeviceEx.c testlist.c)
+target_link_libraries(bluetoothapis_apitest ${PSEH_LIB})
+set_module_type(bluetoothapis_apitest win32cui)
+add_importlibs(bluetoothapis_apitest msvcrt kernel32 ntdll)
+add_dependencies(bluetoothapis_apitest bluetoothapis_btoldimport bluetoothapis_btnewimport)
+add_rostests_file(TARGET bluetoothapis_apitest)

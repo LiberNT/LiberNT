@@ -1,5 +1,8 @@
 @ stub BluetoothAddressToString
-@ stdcall BluetoothAuthenticateDeviceEx(ptr ptr ptr ptr long)
+# Windows 11 exports BluetoothAuthenticateDeviceEx only from bthprops.cpl, so the import
+# library must not satisfy it: fresh binaries have to bind bthprops.cpl the way Windows-built
+# ones do. The export stays in the binary because bthprops.cpl forwards to the implementation here.
+@ stdcall -private BluetoothAuthenticateDeviceEx(ptr ptr ptr ptr long)
 @ stub BluetoothDisconnectDevice
 @ stdcall BluetoothEnableDiscovery(ptr long)
 @ stdcall BluetoothEnableIncomingConnections(ptr long)
