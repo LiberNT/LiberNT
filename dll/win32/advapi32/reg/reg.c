@@ -3733,6 +3733,85 @@ RegOpenKeyTransactedA(
 }
 
 
+LONG WINAPI
+RegDeleteKeyTransactedW(
+    _In_ HKEY hKey,
+    _In_ LPCWSTR lpSubKey,
+    _In_ REGSAM samDesired,
+    _Reserved_ DWORD Reserved,
+    _In_ HANDLE hTransaction,
+    _Reserved_ PVOID pExtendedParameter)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    UNICODE_STRING SubKeyString;
+    HANDLE ParentKey;
+    HANDLE TargetKey;
+    NTSTATUS Status;
+
+    UNREFERENCED_PARAMETER(samDesired);
+    UNREFERENCED_PARAMETER(Reserved);
+
+    if (!lpSubKey || pExtendedParameter)
+        return ERROR_INVALID_PARAMETER;
+
+    if (!hTransaction || hTransaction == INVALID_HANDLE_VALUE)
+        return ERROR_INVALID_TRANSACTION;
+
+    Status = MapDefaultKey(&ParentKey, hKey);
+    if (!NT_SUCCESS(Status))
+        return RtlNtStatusToDosError(Status);
+
+    RtlInitUnicodeString(&SubKeyString, lpSubKey);
+    InitializeObjectAttributes(&ObjectAttributes,
+                               &SubKeyString,
+                               OBJ_CASE_INSENSITIVE,
+                               (HANDLE)((ULONG_PTR)ParentKey & ~0x2),
+                               NULL);
+
+    Status = NtOpenKeyTransactedEx(&TargetKey, DELETE, &ObjectAttributes, 0, hTransaction);
+    if (NT_SUCCESS(Status))
+    {
+        Status = NtDeleteKey(TargetKey);
+        NtClose(TargetKey);
+    }
+
+    ClosePredefKey(ParentKey);
+
+    return NT_SUCCESS(Status) ? ERROR_SUCCESS : RtlNtStatusToDosError(Status);
+}
+
+
+LONG WINAPI
+RegDeleteKeyTransactedA(
+    _In_ HKEY hKey,
+    _In_ LPCSTR lpSubKey,
+    _In_ REGSAM samDesired,
+    _Reserved_ DWORD Reserved,
+    _In_ HANDLE hTransaction,
+    _Reserved_ PVOID pExtendedParameter)
+{
+    UNICODE_STRING SubKeyString;
+    LONG ErrorCode;
+
+    if (!lpSubKey)
+        return ERROR_INVALID_PARAMETER;
+
+    if (!RtlCreateUnicodeStringFromAsciiz(&SubKeyString, lpSubKey))
+        return ERROR_NOT_ENOUGH_MEMORY;
+
+    ErrorCode = RegDeleteKeyTransactedW(hKey,
+                                        SubKeyString.Buffer,
+                                        samDesired,
+                                        Reserved,
+                                        hTransaction,
+                                        pExtendedParameter);
+
+    RtlFreeUnicodeString(&SubKeyString);
+
+    return ErrorCode;
+}
+
+
 /************************************************************************
  *  RegOpenUserClassesRoot
  *
