@@ -30,6 +30,7 @@ typedef enum _W32K_USER_TYPE
     W32kUserRawInput,
     W32kUserRawDevice,
     W32kUserWinEventHook,
+    W32kUserInputContext,
     W32kUserTypeCount
 } W32K_USER_TYPE;
 

@@ -164,6 +164,7 @@ struct _W32K_WINDOW
     ULONG ContextHelpId;
     ULONG DisplayAffinity;
     PW32K_SCROLL_VIEW Scroll;
+    HANDLE InputContext;
 };
 
 #define W32K_WINDOW_KERNEL_DESTROYED 0x00010000UL
@@ -174,12 +175,18 @@ struct _W32K_WINDOW
 #define W32K_WINDOW_RESTORE_MAX 0x00200000UL
 #define W32K_WINDOW_HIDDEN_OWNED_POPUP 0x00400000UL
 #define W32K_WINDOW_LAYERED_INFO 0x00800000UL
+#define W32K_WINDOW_HAS_IME_WINDOW 0x01000000UL
 
 /* Not in the SDK: sent at the end of a move or size loop, wParam TRUE unless the window is minimized */
 #define W32K_WM_SETVISIBLE 0x0009
 
 /* Not in the SDK: the taskbar sends it to show the system menu of a window of another process */
 #define W32K_WM_POPUPSYSTEMMENU 0x0313
+
+/* Wine's WM_IME_INTERNAL, which its imm32 handles in the default IME window */
+#define W32K_WM_IME_INTERNAL 0x0287
+#define W32K_IME_INTERNAL_ACTIVATE 0x17
+#define W32K_IME_INTERNAL_DEACTIVATE 0x18
 
 /* DCX_USESTYLE is not in the SDK: GetDC and GetWindowDC take the clipping flags from the window style */
 #define W32K_DCX_USESTYLE 0x00010000UL
@@ -347,6 +354,11 @@ struct _W32K_QUEUE
     LONG LastMouseHitTest;
     POINT LastMousePosition;
     W32K_SCROLL_TRACK ScrollTrack;
+    LIST_ENTRY InputContexts;
+    HANDLE DefaultInputContext;
+    HWND ImeWindow;
+    ULONG ImeWindowCount;
+    BOOLEAN ImeDisabled;
 };
 
 #define W32K_QS_EVENT 0x2000UL
@@ -355,7 +367,8 @@ typedef enum _W32K_QUEUE_EVENT_TYPE
 {
     W32kQueueEventDeactivate,
     W32kQueueEventActivate,
-    W32kQueueEventShowWindow
+    W32kQueueEventShowWindow,
+    W32kQueueEventDestroyImeWindow
 } W32K_QUEUE_EVENT_TYPE;
 
 typedef struct _W32K_QUEUE_EVENT
@@ -406,6 +419,7 @@ typedef struct _W32K_FULL_PROCESS
     ULONG StartupFlags;
     USHORT StartupShow;
     ULONG DpiContext;
+    BOOLEAN ImeDisabled;
 } W32K_FULL_PROCESS, *PW32K_FULL_PROCESS;
 
 /* An entry of the property list user32 reads through NtUserBuildPropList */
@@ -625,6 +639,16 @@ PW32K_FULL_PROCESS W32kLookupFullProcess(_In_ PEPROCESS Process);
 VOID W32kSetThreadIdle(_In_ PW32K_THREAD W32Thread);
 ULONG W32kModifyStartupFlags(_Inout_ PW32K_FULL_PROCESS FullProcess, _In_ ULONG Mask, _In_ ULONG Flags);
 BOOLEAN W32kIsShellWindow(_In_ PW32K_WINDOW Window);
+VOID W32kInitializeInputContexts(VOID);
+VOID W32kFreeThreadInputContexts(_Inout_ PW32K_THREAD W32Thread);
+HANDLE W32kDefaultInputContext(_In_ PW32K_THREAD W32Thread);
+VOID W32kRegisterImeWindow(_Inout_ PW32K_WINDOW Window);
+VOID W32kUnregisterImeWindow(_Inout_ PW32K_WINDOW Window);
+VOID W32kImeWindowGone(_In_ PW32K_WINDOW Window);
+VOID W32kDestroyQueueImeWindow(_Inout_ PW32K_QUEUE Queue, _In_ HWND Handle);
+HWND W32kDefaultImeWindow(_In_opt_ PW32K_THREAD W32Thread);
+VOID W32kSendImeInternal(_In_ PW32K_WINDOW Window, _In_ WPARAM Code);
+BOOLEAN W32kPostQueueImeDestroy(_In_ PW32K_THREAD W32Thread, _In_ HWND ImeWindow);
 VOID W32kShellWindowGone(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kIsHooked(_In_ INT Id);
 LRESULT W32kCallHooks(_In_ INT Id, _In_ INT Code, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_reads_bytes_opt_(Size) PVOID Data, _In_ ULONG Size, _Out_writes_bytes_opt_(ReplySize) PVOID Reply, _In_ ULONG ReplySize);
@@ -791,6 +815,7 @@ INT W32kTrackPopupMenu(_In_ HMENU Handle, _In_ UINT Flags, _In_ INT X, _In_ INT 
 VOID W32kEndMenuForWindow(_In_ PW32K_WINDOW Window);
 VOID W32kEndMenuIfActive(_In_ HWND Handle);
 HMENU W32kActiveMenu(VOID);
+HWND W32kCreateNamedClassWindow(_In_ PUNICODE_STRING ClassName, _In_opt_ PCWSTR WindowName, _In_ DWORD Style, _In_ INT Width, _In_ INT Height);
 HWND W32kCreateSystemClassWindow(_In_ RTL_ATOM Atom, _In_ DWORD ExStyle, _In_ DWORD Style, _In_opt_ HWND Parent, _In_opt_ HINSTANCE Instance, _In_opt_ PVOID Parameters);
 BOOLEAN W32kShowCaretLocked(_In_opt_ HWND Handle, _In_ BOOLEAN Show);
 

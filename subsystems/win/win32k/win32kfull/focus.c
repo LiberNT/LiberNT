@@ -338,13 +338,15 @@ W32kSetFocusWindowLocked(
 
     if (W32kWindowAlive(Previous))
     {
-        /* TODO: deactivate the input context of the default IME window */
         W32kSendMessage(Previous, WM_KILLFOCUS, (WPARAM)W32kWindowHandle(Window), 0, FALSE);
+        if (W32kWindowAlive(Previous))
+            W32kSendImeInternal(Previous, W32K_IME_INTERNAL_DEACTIVATE);
     }
     if (W32kWindowAlive(Window) && (PW32K_WINDOW)Input->Focus == Window)
     {
-        /* TODO: activate the input context of the default IME window */
-        W32kNotifyWinEvent(EVENT_OBJECT_FOCUS, Window, OBJID_CLIENT, 0);
+        W32kSendImeInternal(Window, W32K_IME_INTERNAL_ACTIVATE);
+        if (W32kWindowAlive(Window) && (PW32K_WINDOW)Input->Focus == Window)
+            W32kNotifyWinEvent(EVENT_OBJECT_FOCUS, Window, OBJID_CLIENT, 0);
         if (W32kWindowAlive(Window) && (PW32K_WINDOW)Input->Focus == Window)
             W32kSendMessage(Window, WM_SETFOCUS, (WPARAM)PreviousHandle, 0, FALSE);
     }
@@ -595,6 +597,14 @@ W32kDeactivateQueue(
         W32kPostQueueEvent(Active->Thread, W32kQueueEventDeactivate, NULL, OtherThreadId);
 }
 
+BOOLEAN
+W32kPostQueueImeDestroy(
+    _In_ PW32K_THREAD W32Thread,
+    _In_ HWND ImeWindow)
+{
+    return W32kPostQueueEvent(W32Thread, W32kQueueEventDestroyImeWindow, ImeWindow, 0);
+}
+
 VOID
 W32kProcessQueueEvents(
     _Inout_ PW32K_QUEUE Queue)
@@ -616,6 +626,10 @@ W32kProcessQueueEvents(
         {
             if (Input != W32kGetForegroundInputQueue() && Input->Active != NULL)
                 W32kActivateLocked(Input, NULL, FALSE, TRUE, Event->OtherThreadId, NULL);
+        }
+        else if (Event->Type == W32kQueueEventDestroyImeWindow)
+        {
+            W32kDestroyQueueImeWindow(Queue, Event->Window);
         }
         else if (Event->Type == W32kQueueEventShowWindow)
         {
@@ -1373,6 +1387,14 @@ NtUserGetThreadState(
         return W32kReadReceiveFlags();
     if (W32Thread == NULL)
         return 0;
+    if (Class == W32kThreadStateDefaultInputContext)
+    {
+        W32kEnterUserExclusive();
+        if (NT_SUCCESS(W32kEnsureThreadState(W32Thread)))
+            Result = (ULONG_PTR)W32kDefaultInputContext(W32Thread);
+        W32kLeaveUser();
+        return Result;
+    }
 
     W32kEnterUserShared();
     Queue = W32kThreadQueue(W32Thread);
@@ -1389,8 +1411,7 @@ NtUserGetThreadState(
             Result = (ULONG_PTR)W32kWindowHandle(Input != NULL ? (PW32K_WINDOW)Input->Capture : NULL);
             break;
         case W32kThreadStateDefaultImeWindow:
-        case W32kThreadStateDefaultInputContext:
-            /* TODO: the default IME window and input context of the thread */
+            Result = (ULONG_PTR)W32kDefaultImeWindow(W32Thread);
             break;
         case W32kThreadStateInputState:
             Result = (Queue != NULL) && (Queue->WakeBits & (QS_KEY | QS_MOUSEBUTTON)) != 0;

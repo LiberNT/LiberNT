@@ -139,6 +139,7 @@ W32kUpdateWindowView(
     View->SystemSubMenu = HandleToULong(W32kWindowSystemSubMenu(Window));
     View->Parent = HandleToULong(W32kWindowHandle(Window->Parent));
     View->Owner = HandleToULong(W32kWindowHandle(Window->Owner));
+    View->InputContext = HandleToULong(Window->InputContext);
     View->FirstChild = HandleToULong(W32kViewHandle(Window->Children.Flink, &Window->Children));
     View->LastChild = HandleToULong(W32kViewHandle(Window->Children.Blink, &Window->Children));
     View->ScreenWindowRect = Window->WindowRect;
@@ -343,6 +344,7 @@ W32kFreeWindowObject(
     W32kClipboardWindowGone(Window);
     W32kFreeWindowMenus(Window);
     W32kShellWindowGone(Window);
+    W32kImeWindowGone(Window);
 
     if (Parent != NULL)
     {
@@ -433,6 +435,7 @@ W32kFreeWindowTree(
         Child = CONTAINING_RECORD(Window->Children.Flink, W32K_WINDOW, SiblingLink);
         W32kThreadLock(Child, &ChildLock);
         Child->Flags |= W32K_WINDOW_DESTROYING;
+        W32kUnregisterImeWindow(Child);
         W32kFreeWindowTree(Child);
         if (!(Child->Flags & W32K_WINDOW_KERNEL_DESTROYED))
             W32kFreeWindowObject(Child);
@@ -476,6 +479,7 @@ W32kDestroyWindow(
     W32kThreadLock(Window, &WindowLock);
     Window->Flags |= W32K_WINDOW_DESTROYING;
     W32kUpdateWindowView(Window);
+    W32kUnregisterImeWindow(Window);
 
     if ((Window->Style & WS_CHILD) && !(Window->ExStyle & WS_EX_NOPARENTNOTIFY) && Window->Parent != NULL)
         W32kSendMessage(Window->Parent, WM_PARENTNOTIFY, MAKEWPARAM(WM_DESTROY, (WORD)Window->Id),
@@ -839,6 +843,11 @@ W32kCreateSequence(
         return FALSE;
     Window->Flags |= W32K_WINDOW_NCCREATED;
 
+    if (!(Parent->Flags & W32K_WINDOW_MESSAGE))
+        W32kRegisterImeWindow(Window);
+    if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+        return FALSE;
+
     Rect = Window->WindowRect;
     W32kSendMessage(Window, WM_NCCALCSIZE, FALSE, (LPARAM)&Rect, TRUE);
     if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
@@ -1045,7 +1054,8 @@ W32kCreateWindowLocked(
         Window->Id = (ULONG_PTR)Create->hMenu;
     else if (Create->hMenu != NULL)
         W32kAttachCreateMenu(Window, Create->hMenu);
-    /* TODO: the class menu of a top-level window and the default IME window */
+    /* TODO: the class menu of a top-level window */
+    Window->InputContext = W32kDefaultInputContext(W32Thread);
 
     if (ClientClass != NULL && IS_INTRESOURCE(ClientClass))
     {
@@ -1198,6 +1208,43 @@ W32kCreateSystemClassWindow(
     Context->Create.style = Style;
     Context->Create.dwExStyle = ExStyle;
     Handle = W32kCreateWindowLocked(W32Thread, &ClassName, NULL, (LPCWSTR)(ULONG_PTR)Atom, FALSE, Context);
+    ExFreePoolWithTag(Context, W32K_TAG_TEXT);
+    return Handle;
+}
+
+/* A window of a built-in class named by its class name, with a title, for the thread's own use, such as its default IME window */
+HWND
+W32kCreateNamedClassWindow(
+    _In_ PUNICODE_STRING ClassName,
+    _In_opt_ PCWSTR WindowName,
+    _In_ DWORD Style,
+    _In_ INT Width,
+    _In_ INT Height)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_CREATE_CONTEXT Context;
+    HWND Handle;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
+    Context = ExAllocatePoolZero(PagedPool, sizeof(*Context), W32K_TAG_TEXT);
+    if (Context == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    Context->ShowCommand = SW_SHOW;
+    Context->Create.style = Style;
+    Context->Create.lpszName = WindowName;
+    Context->Create.cx = Width;
+    Context->Create.cy = Height;
+    Handle = W32kCreateWindowLocked(W32Thread, ClassName, NULL, NULL, FALSE, Context);
     ExFreePoolWithTag(Context, W32K_TAG_TEXT);
     return Handle;
 }
@@ -2464,8 +2511,12 @@ NtUserQueryWindow(
             break;
 
         case W32K_WINDOW_DEFAULT_IME_WINDOW:
+            Result = W32kDefaultImeWindow(Window->Thread);
+            break;
+
         case W32K_WINDOW_DEFAULT_INPUT_CONTEXT:
-            /* TODO: the default IME window and input context of the window's thread */
+            Result = (Window->Thread != NULL && W32kThreadQueue(Window->Thread) != NULL) ?
+                     W32kThreadQueue(Window->Thread)->DefaultInputContext : NULL;
             break;
 
         case W32K_WINDOW_CLIENT_BASE:

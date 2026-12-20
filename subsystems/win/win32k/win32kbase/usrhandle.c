@@ -42,7 +42,7 @@ W32kIsThreadOwnedType(
     _In_ W32K_USER_TYPE Type)
 {
     return Type == W32kUserWindow || Type == W32kUserHook || Type == W32kUserWindowPos || Type == W32kUserRawInput ||
-           Type == W32kUserWinEventHook;
+           Type == W32kUserWinEventHook || Type == W32kUserInputContext;
 }
 
 static

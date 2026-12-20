@@ -1122,6 +1122,7 @@ W32kCreateQueue(
     InitializeListHead(&Queue->Timers);
     InitializeListHead(&Queue->Windows);
     InitializeListHead(&Queue->Events);
+    InitializeListHead(&Queue->InputContexts);
     Queue->NextTimerId = W32K_FIRST_THREAD_TIMER;
     W32Thread->FullState = Queue;
     return STATUS_SUCCESS;

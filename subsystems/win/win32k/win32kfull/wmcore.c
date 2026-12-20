@@ -288,6 +288,7 @@ W32kFullThreadExit(
         return;
 
     W32kDestroyThreadWindows(W32Thread);
+    W32kFreeThreadInputContexts(W32Thread);
     W32kReleaseThreadDces(W32Thread);
     W32kFreeThreadHotKeys(W32Thread);
     W32kDestroyQueue(W32Thread);
@@ -407,6 +408,7 @@ W32kFullInitialize(
     {
         W32kInitializeHooks();
         W32kInitializeWinEvents();
+        W32kInitializeInputContexts();
         W32kInitializeRawInput();
         W32kInitializeRawDevices(DriverObject);
     }
