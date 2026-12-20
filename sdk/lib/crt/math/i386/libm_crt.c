@@ -31,17 +31,13 @@ double __cdecl __libm_sse2_core_tan(double x);
    CRT-initialized extended precision. */
 #define X87_TRIG_BOUNDARY 9223372036854775808.0 /* 2^63 */
 
-static double x87_eval_trig(double x, int op)
-{
-    double out;
-    if (op == 0)
-        __asm__ volatile("fldl %1; fsin; fstpl %0" : "=m"(out) : "m"(x));
-    else if (op == 1)
-        __asm__ volatile("fldl %1; fcos; fstpl %0" : "=m"(out) : "m"(x));
-    else
-        __asm__ volatile("fldl %1; fptan; fstp %%st(0); fstpl %0" : "=m"(out) : "m"(x));
-    return out;
-}
+/* The x87 hardware evaluation lives in the i386 assembler layer
+   (trigx87_asm.s) so the MSVC WoW64 build assembles it through the
+   asm.inc macro layer; the precision-control and rounding behavior is
+   identical to the inline form measured in x276. */
+double __cdecl x87_hw_sin(double x);
+double __cdecl x87_hw_cos(double x);
+double __cdecl x87_hw_tan(double x);
 
 double __cdecl acos(double x)
 {
@@ -51,7 +47,7 @@ double __cdecl acos(double x)
 double __cdecl cos(double x)
 {
     if (!(x >= X87_TRIG_BOUNDARY) && !(x <= -X87_TRIG_BOUNDARY))
-        return x87_eval_trig(x, 1);
+        return x87_hw_cos(x);
     return __libm_sse2_core_cos(x);
 }
 
@@ -78,7 +74,7 @@ double __cdecl pow(double x, double y)
 double __cdecl sin(double x)
 {
     if (!(x >= X87_TRIG_BOUNDARY) && !(x <= -X87_TRIG_BOUNDARY))
-        return x87_eval_trig(x, 0);
+        return x87_hw_sin(x);
     return __libm_sse2_core_sin(x);
 }
 
@@ -95,6 +91,6 @@ double __cdecl sqrt(double x)
 double __cdecl tan(double x)
 {
     if (!(x >= X87_TRIG_BOUNDARY) && !(x <= -X87_TRIG_BOUNDARY))
-        return x87_eval_trig(x, 2);
+        return x87_hw_tan(x);
     return __libm_sse2_core_tan(x);
 }
