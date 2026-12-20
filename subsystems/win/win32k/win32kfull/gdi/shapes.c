@@ -946,32 +946,56 @@ W32kPaintRegionRects(
 {
     W32K_BRUSH Realized;
     W32K_DRAW Draw;
+    W32K_RGN Device;
+    XFORM Page, Full;
     const RECT *Rects;
     RECTL Target;
     PW32K_DC Dc;
     ULONG Rop3;
     ULONG Index;
+    BOOLEAN Rotated;
     BOOL Result = TRUE;
 
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
         return FALSE;
+    W32kRgnInitialize(&Device);
     if (W32kDrawBegin(Dc, &Draw, NULL))
     {
         Rop3 = W32kEngRop2ToRop3(UseDcRop2 ? Draw.Attr.Rop2 : Rop2);
-        if (W32kDrawRealizeBrush(&Draw, Brush, &Realized))
+        W32kXformPageToDevice(&Draw.Attr, &Page);
+        W32kXformCombine(&Full, &Dc->World, &Page);
+        Rotated = Full.eM12 != 0.0f || Full.eM21 != 0.0f;
+        if (Rotated)
         {
-            Rects = W32kRgnRects(Rgn);
-            for (Index = 0; Index < Rgn->Count; Index++)
+            Full.eDx += (FLOAT)Dc->Origin.x;
+            Full.eDy += (FLOAT)Dc->Origin.y;
+            if (!W32kRgnTransform(&Device, Rgn, &Full))
+                Result = FALSE;
+        }
+        if (Result && W32kDrawRealizeBrush(&Draw, Brush, &Realized))
+        {
+            Rects = W32kRgnRects(Rotated ? &Device : Rgn);
+            for (Index = 0; Index < (Rotated ? Device.Count : Rgn->Count); Index++)
             {
-                /* FIXME: a rotated or sheared world transform paints the bounding box of each rectangle */
-                W32kDrawLogicalRect(&Draw, &Rects[Index], &Target);
+                if (Rotated)
+                {
+                    Target.left = Rects[Index].left;
+                    Target.top = Rects[Index].top;
+                    Target.right = Rects[Index].right;
+                    Target.bottom = Rects[Index].bottom;
+                }
+                else
+                {
+                    W32kDrawLogicalRect(&Draw, &Rects[Index], &Target);
+                }
                 if (!W32kDrawBlt(&Draw, &Target, NULL, NULL, NULL, &Realized, (ROP4)((Rop3 << 8) | Rop3)))
                     Result = FALSE;
             }
         }
         W32kDrawEnd(&Draw);
     }
+    W32kRgnFree(&Device);
     W32kUnlockDc(Dc);
     return Result;
 }

@@ -299,10 +299,49 @@ static VOID TestPolygon(VOID)
     W32kRgnFree(&Rgn);
 }
 
+static VOID CheckTransformed(const XFORM *Xform, const RECT *Expected, INT Complexity, const char *What)
+{
+    static const RECT Source = { 0, 0, 10, 10 };
+    W32K_RGN Rgn;
+    NTSTATUS Status;
+
+    W32kRgnInitialize(&Rgn);
+    Status = W32kRgnSetTransformedRects(&Rgn, Xform, &Source, 1);
+    HOST_CHECK_MSG(NT_SUCCESS(Status), "%s: status 0x%lx", What, (unsigned long)Status);
+    HOST_CHECK_MSG(W32kRgnComplexity(&Rgn) == Complexity, "%s: complexity %d, %lu rectangles", What,
+                   W32kRgnComplexity(&Rgn), (unsigned long)Rgn.Count);
+    HOST_CHECK_MSG(RtlEqualMemory(&Rgn.Extents, Expected, sizeof(RECT)), "%s: box %ld,%ld,%ld,%ld", What,
+                   (long)Rgn.Extents.left, (long)Rgn.Extents.top, (long)Rgn.Extents.right, (long)Rgn.Extents.bottom);
+    CheckCanonical(&Rgn, What);
+    W32kRgnFree(&Rgn);
+}
+
+/* The region data of ExtCreateRegion goes through its transform corner by corner */
+static VOID TestTransformedRects(VOID)
+{
+    static const XFORM Identity = { 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f };
+    static const XFORM Offset = { 1.0f, 0.0f, 0.0f, 1.0f, 10.0f, 10.0f };
+    static const XFORM Scale = { 2.5f, 0.0f, 0.0f, 1.5f, 20.0f, 40.0f };
+    static const XFORM Shear = { 1.0f, 10.0f, 0.0f, 1.0f, 0.0f, 0.0f };
+    static const XFORM Rotate = { 0.0380f, 0.99928f, -0.99928f, 0.0380f, 10.0f, 10.0f };
+    static const RECT IdentityBox = { 0, 0, 10, 10 };
+    static const RECT OffsetBox = { 10, 10, 20, 20 };
+    static const RECT ScaleBox = { 20, 40, 45, 55 };
+    static const RECT ShearBox = { 0, 1, 10, 101 };
+    static const RECT RotateBox = { 0, 10, 10, 20 };
+
+    CheckTransformed(&Identity, &IdentityBox, SIMPLEREGION, "identity");
+    CheckTransformed(&Offset, &OffsetBox, SIMPLEREGION, "offset");
+    CheckTransformed(&Scale, &ScaleBox, SIMPLEREGION, "scale and offset");
+    CheckTransformed(&Shear, &ShearBox, COMPLEXREGION, "shear");
+    CheckTransformed(&Rotate, &RotateBox, SIMPLEREGION, "rotation");
+}
+
 int main(void)
 {
     TestDeleteInvalidType();
     TestPolygon();
+    TestTransformedRects();
     TestSetRect();
     TestCombine();
     TestLimits();

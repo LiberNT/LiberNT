@@ -1309,6 +1309,117 @@ NtGdiGetRegionData(
     return Size;
 }
 
+#define W32K_RGN_XFORM_LIMIT 134217728.0
+
+static
+LONGLONG
+W32kRgnFloor(
+    _In_ double Value)
+{
+    LONGLONG Result = (LONGLONG)Value;
+
+    if ((double)Result > Value)
+        Result--;
+    return Result;
+}
+
+/* A transformed coordinate is rounded to a sixteenth of a pixel and then to the pixel, as a world transform rounds */
+static
+BOOLEAN
+W32kRgnXformCoordinate(
+    _In_ double Value,
+    _Out_ PLONG Coordinate)
+{
+    LONGLONG Fix;
+
+    if (!(Value > -W32K_RGN_XFORM_LIMIT && Value < W32K_RGN_XFORM_LIMIT))
+        return FALSE;
+    Fix = W32kRgnFloor(Value * 16.0 + 0.5);
+    *Coordinate = (LONG)W32kRgnFloor(((double)Fix + 8.0) / 16.0);
+    return W32kRgnCoordinateValid(*Coordinate);
+}
+
+static
+BOOLEAN
+W32kRgnXformPoint(
+    _In_ const XFORM *Xform,
+    _In_ LONG X,
+    _In_ LONG Y,
+    _Out_ PPOINT Point)
+{
+    return W32kRgnXformCoordinate((double)X * Xform->eM11 + (double)Y * Xform->eM21 + Xform->eDx, &Point->x) &&
+           W32kRgnXformCoordinate((double)X * Xform->eM12 + (double)Y * Xform->eM22 + Xform->eDy, &Point->y);
+}
+
+/* Each rectangle becomes the polygon of its transformed corners; the polygons of disjoint rectangles never overlap */
+static
+NTSTATUS
+W32kRgnSetTransformedRects(
+    _Inout_ PW32K_RGN Rgn,
+    _In_ const XFORM *Xform,
+    _In_reads_(Count) const RECT *Rects,
+    _In_ ULONG Count)
+{
+    PPOINT Points;
+    PULONG Counts;
+    ULONG Polygons = 0;
+    ULONG Index;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (Count > W32K_RGN_MAX_RECTS)
+        return STATUS_NO_MEMORY;
+    Points = ExAllocatePoolUninitialized(PagedPool, (SIZE_T)max(Count, 1) * 4 * sizeof(POINT), W32K_TAG_REGION);
+    Counts = ExAllocatePoolUninitialized(PagedPool, (SIZE_T)max(Count, 1) * sizeof(ULONG), W32K_TAG_REGION);
+    if (Points == NULL || Counts == NULL)
+        Status = STATUS_NO_MEMORY;
+    for (Index = 0; NT_SUCCESS(Status) && Index < Count; Index++)
+    {
+        const RECT *Rect = &Rects[Index];
+        PPOINT Corners = &Points[(SIZE_T)Polygons * 4];
+
+        if (Rect->left >= Rect->right || Rect->top >= Rect->bottom)
+            continue;
+        if (!W32kRgnXformPoint(Xform, Rect->left, Rect->top, &Corners[0]) ||
+            !W32kRgnXformPoint(Xform, Rect->right, Rect->top, &Corners[1]) ||
+            !W32kRgnXformPoint(Xform, Rect->right, Rect->bottom, &Corners[2]) ||
+            !W32kRgnXformPoint(Xform, Rect->left, Rect->bottom, &Corners[3]))
+        {
+            Status = STATUS_INVALID_PARAMETER;
+            break;
+        }
+        Counts[Polygons++] = 4;
+    }
+    ASSERT(Polygons <= Count);
+    if (NT_SUCCESS(Status) && !W32kRgnSetPolyPolygon(Rgn, Counts, Polygons, Points, Polygons * 4, WINDING))
+        Status = STATUS_NO_MEMORY;
+    if (Counts != NULL)
+        ExFreePoolWithTag(Counts, W32K_TAG_REGION);
+    if (Points != NULL)
+        ExFreePoolWithTag(Points, W32K_TAG_REGION);
+    return Status;
+}
+
+BOOLEAN
+NTAPI
+W32kRgnTransform(
+    _Inout_ PW32K_RGN Rgn,
+    _In_ const W32K_RGN *Source,
+    _In_ const XFORM *Xform)
+{
+    W32K_RGN Result;
+
+    ASSERT(Rgn != Source);
+    W32kRgnInitialize(&Result);
+    if (!NT_SUCCESS(W32kRgnSetTransformedRects(&Result, Xform, W32kRgnRects(Source), Source->Count)))
+    {
+        W32kRgnFree(&Result);
+        return FALSE;
+    }
+    W32kRgnFree(Rgn);
+    *Rgn = Result;
+    return TRUE;
+}
+
 HRGN
 NTAPI
 NtGdiExtCreateRegion(
@@ -1320,8 +1431,10 @@ NtGdiExtCreateRegion(
     PW32K_REGION Region;
     PRECT Rects = NULL;
     ULONG RectBytes = 0;
+    XFORM Xform;
+    W32K_RGN Rgn;
     HRGN Handle;
-    BOOLEAN Built;
+    NTSTATUS Status;
 
     PAGED_CODE();
 
@@ -1330,15 +1443,14 @@ NtGdiExtCreateRegion(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    if (Transform != NULL)
-    {
-        /* TODO: transformed regions; the rectangles become polygons through the XFORM */
-        W32kSetLastError(ERROR_INVALID_PARAMETER);
-        return NULL;
-    }
 
     _SEH2_TRY
     {
+        if (Transform != NULL)
+        {
+            ProbeForRead(Transform, sizeof(XFORM), sizeof(ULONG));
+            Xform = *Transform;
+        }
         ProbeForRead(Data, Count, sizeof(ULONG));
         Header = Data->rdh;
         if (Header.dwSize >= sizeof(RGNDATAHEADER) && Header.nCount != 0 &&
@@ -1368,26 +1480,33 @@ NtGdiExtCreateRegion(
         return NULL;
     }
 
+    W32kRgnInitialize(&Rgn);
+    if (Transform != NULL)
+        Status = W32kRgnSetTransformedRects(&Rgn, &Xform, Rects, Header.nCount);
+    else
+        Status = W32kRgnSetRects(&Rgn, Rects, Header.nCount) ? STATUS_SUCCESS : STATUS_NO_MEMORY;
+    if (Rects != NULL)
+        ExFreePoolWithTag(Rects, W32K_TAG_REGION);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kRgnFree(&Rgn);
+        /* FIXME: the error of a transform that leaves the coordinate range is not measured */
+        W32kSetLastError(Status == STATUS_NO_MEMORY ? ERROR_NOT_ENOUGH_MEMORY : ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+
     Region = W32kCreateRegion(&Handle);
     if (Region == NULL)
     {
-        if (Rects != NULL)
-            ExFreePoolWithTag(Rects, W32K_TAG_REGION);
+        W32kRgnFree(&Rgn);
         W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
     W32kLockRegions();
-    Built = W32kRgnSetRects(&Region->Rgn, Rects, Header.nCount);
+    W32kRgnFree(&Region->Rgn);
+    Region->Rgn = Rgn;
     W32kUnlockRegions();
     W32kDereferenceGdiObject(Region);
-    if (Rects != NULL)
-        ExFreePoolWithTag(Rects, W32K_TAG_REGION);
-    if (!Built)
-    {
-        W32kDeleteGdiHandle(Handle, W32kGdiTypeRegion);
-        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
     return Handle;
 }
 

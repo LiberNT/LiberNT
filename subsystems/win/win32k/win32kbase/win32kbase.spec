@@ -345,6 +345,7 @@
 @ stdcall W32kRgnSetRect(ptr long long long long)
 @ stdcall W32kRgnSetRects(ptr ptr long)
 @ stdcall W32kRgnSetPolyPolygon(ptr ptr long ptr long long)
+@ stdcall W32kRgnTransform(ptr ptr ptr)
 @ stdcall W32kRgnCopy(ptr ptr)
 @ stdcall W32kRgnCombine(ptr ptr ptr long)
 @ stdcall W32kRgnCombineRect(ptr ptr ptr long)
