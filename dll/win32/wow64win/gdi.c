@@ -4146,3 +4146,633 @@ NTSTATUS WINAPI wow64_NtGdiUMPDEngFreeUserMem( UINT *args )
 
     return NtGdiUMPDEngFreeUserMem( mem );
 }
+
+NTSTATUS WINAPI wow64_NtGdiBRUSHOBJ_DeleteRbrush( UINT *args )
+{
+    void * pbo = get_ptr( &args );
+    void * pboB = get_ptr( &args );
+
+    return NtGdiBRUSHOBJ_DeleteRbrush( pbo, pboB );
+}
+
+NTSTATUS WINAPI wow64_NtGdiBRUSHOBJ_hGetColorTransform( UINT *args )
+{
+    void * pbo = get_ptr( &args );
+
+    return HandleToUlong( NtGdiBRUSHOBJ_hGetColorTransform( pbo ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiBRUSHOBJ_pvAllocRbrush( UINT *args )
+{
+    void * pbo = get_ptr( &args );
+    ULONG cj = get_ulong( &args );
+
+    return PtrToUlong( NtGdiBRUSHOBJ_pvAllocRbrush( pbo, cj ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiBRUSHOBJ_pvGetRbrush( UINT *args )
+{
+    void * pbo = get_ptr( &args );
+
+    return PtrToUlong( NtGdiBRUSHOBJ_pvGetRbrush( pbo ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiBRUSHOBJ_ulGetBrushColor( UINT *args )
+{
+    void * pbo = get_ptr( &args );
+
+    return NtGdiBRUSHOBJ_ulGetBrushColor( pbo );
+}
+
+NTSTATUS WINAPI wow64_NtGdiCLIPOBJ_bEnum( UINT *args )
+{
+    void * pco = get_ptr( &args );
+    ULONG cj = get_ulong( &args );
+    void * pul = get_ptr( &args );
+
+    return NtGdiCLIPOBJ_bEnum( pco, cj, pul );
+}
+
+NTSTATUS WINAPI wow64_NtGdiCLIPOBJ_cEnumStart( UINT *args )
+{
+    void * pco = get_ptr( &args );
+    BOOL bAll = get_ulong( &args );
+    ULONG iType = get_ulong( &args );
+    ULONG iDirection = get_ulong( &args );
+    ULONG cLimit = get_ulong( &args );
+
+    return NtGdiCLIPOBJ_cEnumStart( pco, bAll, iType, iDirection, cLimit );
+}
+
+NTSTATUS WINAPI wow64_NtGdiCLIPOBJ_ppoGetPath( UINT *args )
+{
+    void * pco = get_ptr( &args );
+
+    return PtrToUlong( NtGdiCLIPOBJ_ppoGetPath( pco ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngAlphaBlend( UINT *args )
+{
+    void * psoDest = get_ptr( &args );
+    void * psoSrc = get_ptr( &args );
+    void * pco = get_ptr( &args );
+    void * pxlo = get_ptr( &args );
+    void * prclDest = get_ptr( &args );
+    void * prclSrc = get_ptr( &args );
+    void * pBlendObj = get_ptr( &args );
+
+    return NtGdiEngAlphaBlend( psoDest, psoSrc, pco, pxlo, prclDest, prclSrc, pBlendObj );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngAssociateSurface( UINT *args )
+{
+    HANDLE hsurf = get_handle( &args );
+    HANDLE hdev = get_handle( &args );
+    ULONG flHooks = get_ulong( &args );
+
+    return NtGdiEngAssociateSurface( hsurf, hdev, flHooks );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngBitBlt( UINT *args )
+{
+    void * psoDst = get_ptr( &args );
+    void * psoSrc = get_ptr( &args );
+    void * psoMask = get_ptr( &args );
+    void * pco = get_ptr( &args );
+    void * pxlo = get_ptr( &args );
+    void * prclDst = get_ptr( &args );
+    void * pptlSrc = get_ptr( &args );
+    void * pptlMask = get_ptr( &args );
+    void * pbo = get_ptr( &args );
+    void * pptlBrush = get_ptr( &args );
+    ULONG rop4 = get_ulong( &args );
+
+    return NtGdiEngBitBlt( psoDst, psoSrc, psoMask, pco, pxlo, prclDst, pptlSrc, pptlMask, pbo, pptlBrush, rop4 );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngCheckAbort( UINT *args )
+{
+    void * pso = get_ptr( &args );
+
+    return NtGdiEngCheckAbort( pso );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngComputeGlyphSet( UINT *args )
+{
+    INT nCodePage = get_ulong( &args );
+    INT nFirstChar = get_ulong( &args );
+    INT cChars = get_ulong( &args );
+
+    return PtrToUlong( NtGdiEngComputeGlyphSet( nCodePage, nFirstChar, cChars ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngCopyBits( UINT *args )
+{
+    void * psoDst = get_ptr( &args );
+    void * psoSrc = get_ptr( &args );
+    void * pco = get_ptr( &args );
+    void * pxlo = get_ptr( &args );
+    void * prclDst = get_ptr( &args );
+    void * pptlSrc = get_ptr( &args );
+
+    return NtGdiEngCopyBits( psoDst, psoSrc, pco, pxlo, prclDst, pptlSrc );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngCreateBitmap( UINT *args )
+{
+    LONG cx = get_ulong( &args );
+    LONG cy = get_ulong( &args );
+    LONG lWidth = get_ulong( &args );
+    ULONG iFormat = get_ulong( &args );
+    ULONG fl = get_ulong( &args );
+    void * pvBits = get_ptr( &args );
+    SIZEL sizl;
+
+    sizl.cx = cx;
+    sizl.cy = cy;
+    return HandleToUlong( NtGdiEngCreateBitmap( sizl, lWidth, iFormat, fl, pvBits ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngCreateClip( UINT *args )
+{
+    return PtrToUlong( NtGdiEngCreateClip() );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngCreateDeviceBitmap( UINT *args )
+{
+    HANDLE dhsurf = get_handle( &args );
+    LONG cx = get_ulong( &args );
+    LONG cy = get_ulong( &args );
+    ULONG iFormatCompat = get_ulong( &args );
+    SIZEL sizl;
+
+    sizl.cx = cx;
+    sizl.cy = cy;
+    return HandleToUlong( NtGdiEngCreateDeviceBitmap( dhsurf, sizl, iFormatCompat ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngCreateDeviceSurface( UINT *args )
+{
+    HANDLE dhsurf = get_handle( &args );
+    LONG cx = get_ulong( &args );
+    LONG cy = get_ulong( &args );
+    ULONG iFormatCompat = get_ulong( &args );
+    SIZEL sizl;
+
+    sizl.cx = cx;
+    sizl.cy = cy;
+    return HandleToUlong( NtGdiEngCreateDeviceSurface( dhsurf, sizl, iFormatCompat ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngCreatePalette( UINT *args )
+{
+    ULONG iMode = get_ulong( &args );
+    ULONG cColors = get_ulong( &args );
+    void * pulColors = get_ptr( &args );
+    ULONG flRed = get_ulong( &args );
+    ULONG flGreen = get_ulong( &args );
+    ULONG flBlue = get_ulong( &args );
+
+    return HandleToUlong( NtGdiEngCreatePalette( iMode, cColors, pulColors, flRed, flGreen, flBlue ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngDeleteClip( UINT *args )
+{
+    void * pco = get_ptr( &args );
+
+    return NtGdiEngDeleteClip( pco );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngDeletePalette( UINT *args )
+{
+    HANDLE hPal = get_handle( &args );
+
+    return NtGdiEngDeletePalette( hPal );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngDeletePath( UINT *args )
+{
+    void * ppo = get_ptr( &args );
+
+    return NtGdiEngDeletePath( ppo );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngDeleteSurface( UINT *args )
+{
+    HANDLE hsurf = get_handle( &args );
+
+    return NtGdiEngDeleteSurface( hsurf );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngEraseSurface( UINT *args )
+{
+    void * pso = get_ptr( &args );
+    void * prcl = get_ptr( &args );
+    ULONG iColor = get_ulong( &args );
+
+    return NtGdiEngEraseSurface( pso, prcl, iColor );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngFillPath( UINT *args )
+{
+    void * pso = get_ptr( &args );
+    void * ppo = get_ptr( &args );
+    void * pco = get_ptr( &args );
+    void * pbo = get_ptr( &args );
+    void * pptlBrushOrg = get_ptr( &args );
+    ULONG mix = get_ulong( &args );
+    ULONG flOptions = get_ulong( &args );
+
+    return NtGdiEngFillPath( pso, ppo, pco, pbo, pptlBrushOrg, mix, flOptions );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngGradientFill( UINT *args )
+{
+    void * psoDest = get_ptr( &args );
+    void * pco = get_ptr( &args );
+    void * pxlo = get_ptr( &args );
+    void * pVertex = get_ptr( &args );
+    ULONG nVertex = get_ulong( &args );
+    void * pMesh = get_ptr( &args );
+    ULONG nMesh = get_ulong( &args );
+    void * prclExtents = get_ptr( &args );
+    void * pptlDitherOrg = get_ptr( &args );
+    ULONG ulMode = get_ulong( &args );
+
+    return NtGdiEngGradientFill( psoDest, pco, pxlo, pVertex, nVertex, pMesh, nMesh, prclExtents, pptlDitherOrg, ulMode );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngLineTo( UINT *args )
+{
+    void * pso = get_ptr( &args );
+    void * pco = get_ptr( &args );
+    void * pbo = get_ptr( &args );
+    LONG x1 = get_ulong( &args );
+    LONG y1 = get_ulong( &args );
+    LONG x2 = get_ulong( &args );
+    LONG y2 = get_ulong( &args );
+    void * prclBounds = get_ptr( &args );
+    ULONG mix = get_ulong( &args );
+
+    return NtGdiEngLineTo( pso, pco, pbo, x1, y1, x2, y2, prclBounds, mix );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngLockSurface( UINT *args )
+{
+    HANDLE hsurf = get_handle( &args );
+
+    return PtrToUlong( NtGdiEngLockSurface( hsurf ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngMarkBandingSurface( UINT *args )
+{
+    HANDLE hsurf = get_handle( &args );
+
+    return NtGdiEngMarkBandingSurface( hsurf );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngPaint( UINT *args )
+{
+    void * pso = get_ptr( &args );
+    void * pco = get_ptr( &args );
+    void * pbo = get_ptr( &args );
+    void * pptlBrushOrg = get_ptr( &args );
+    ULONG mix = get_ulong( &args );
+
+    return NtGdiEngPaint( pso, pco, pbo, pptlBrushOrg, mix );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngPlgBlt( UINT *args )
+{
+    void * psoTrg = get_ptr( &args );
+    void * psoSrc = get_ptr( &args );
+    void * psoMsk = get_ptr( &args );
+    void * pco = get_ptr( &args );
+    void * pxlo = get_ptr( &args );
+    void * pca = get_ptr( &args );
+    void * pptlBrushOrg = get_ptr( &args );
+    void * pptfxDest = get_ptr( &args );
+    void * prclSrc = get_ptr( &args );
+    void * pptlMask = get_ptr( &args );
+    ULONG iMode = get_ulong( &args );
+
+    return NtGdiEngPlgBlt( psoTrg, psoSrc, psoMsk, pco, pxlo, pca, pptlBrushOrg, pptfxDest, prclSrc, pptlMask, iMode );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngStretchBlt( UINT *args )
+{
+    void * psoDest = get_ptr( &args );
+    void * psoSrc = get_ptr( &args );
+    void * psoMask = get_ptr( &args );
+    void * pco = get_ptr( &args );
+    void * pxlo = get_ptr( &args );
+    void * pca = get_ptr( &args );
+    void * pptlHTOrg = get_ptr( &args );
+    void * prclDest = get_ptr( &args );
+    void * prclSrc = get_ptr( &args );
+    void * pptlMask = get_ptr( &args );
+    ULONG iMode = get_ulong( &args );
+
+    return NtGdiEngStretchBlt( psoDest, psoSrc, psoMask, pco, pxlo, pca, pptlHTOrg, prclDest, prclSrc, pptlMask, iMode );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngStretchBltROP( UINT *args )
+{
+    void * psoTrg = get_ptr( &args );
+    void * psoSrc = get_ptr( &args );
+    void * psoMask = get_ptr( &args );
+    void * pco = get_ptr( &args );
+    void * pxlo = get_ptr( &args );
+    void * pca = get_ptr( &args );
+    void * pptlBrushOrg = get_ptr( &args );
+    void * prclTrg = get_ptr( &args );
+    void * prclSrc = get_ptr( &args );
+    void * pptlMask = get_ptr( &args );
+    ULONG iMode = get_ulong( &args );
+    void * pbo = get_ptr( &args );
+    ULONG rop4 = get_ulong( &args );
+
+    return NtGdiEngStretchBltROP( psoTrg, psoSrc, psoMask, pco, pxlo, pca, pptlBrushOrg, prclTrg, prclSrc, pptlMask, iMode, pbo, rop4 );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngStrokeAndFillPath( UINT *args )
+{
+    void * pso = get_ptr( &args );
+    void * ppo = get_ptr( &args );
+    void * pco = get_ptr( &args );
+    void * pxo = get_ptr( &args );
+    void * pboStroke = get_ptr( &args );
+    void * plineattrs = get_ptr( &args );
+    void * pboFill = get_ptr( &args );
+    void * pptlBrushOrg = get_ptr( &args );
+    ULONG mix = get_ulong( &args );
+    ULONG flOptions = get_ulong( &args );
+
+    return NtGdiEngStrokeAndFillPath( pso, ppo, pco, pxo, pboStroke, plineattrs, pboFill, pptlBrushOrg, mix, flOptions );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngStrokePath( UINT *args )
+{
+    void * pso = get_ptr( &args );
+    void * ppo = get_ptr( &args );
+    void * pco = get_ptr( &args );
+    void * pxo = get_ptr( &args );
+    void * pbo = get_ptr( &args );
+    void * pptlBrushOrg = get_ptr( &args );
+    void * plineattrs = get_ptr( &args );
+    ULONG mix = get_ulong( &args );
+
+    return NtGdiEngStrokePath( pso, ppo, pco, pxo, pbo, pptlBrushOrg, plineattrs, mix );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngTextOut( UINT *args )
+{
+    void * pso = get_ptr( &args );
+    void * pstro = get_ptr( &args );
+    void * pfo = get_ptr( &args );
+    void * pco = get_ptr( &args );
+    void * prclExtra = get_ptr( &args );
+    void * prclOpaque = get_ptr( &args );
+    void * pboFore = get_ptr( &args );
+    void * pboOpaque = get_ptr( &args );
+    void * pptlOrg = get_ptr( &args );
+    ULONG mix = get_ulong( &args );
+
+    return NtGdiEngTextOut( pso, pstro, pfo, pco, prclExtra, prclOpaque, pboFore, pboOpaque, pptlOrg, mix );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngTransparentBlt( UINT *args )
+{
+    void * psoDst = get_ptr( &args );
+    void * psoSrc = get_ptr( &args );
+    void * pco = get_ptr( &args );
+    void * pxlo = get_ptr( &args );
+    void * prclDst = get_ptr( &args );
+    void * prclSrc = get_ptr( &args );
+    ULONG iTransColor = get_ulong( &args );
+    ULONG ulReserved = get_ulong( &args );
+
+    return NtGdiEngTransparentBlt( psoDst, psoSrc, pco, pxlo, prclDst, prclSrc, iTransColor, ulReserved );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEngUnlockSurface( UINT *args )
+{
+    void * pso = get_ptr( &args );
+
+    return NtGdiEngUnlockSurface( pso );
+}
+
+NTSTATUS WINAPI wow64_NtGdiFONTOBJ_cGetAllGlyphHandles( UINT *args )
+{
+    void * pfo = get_ptr( &args );
+    void * phg = get_ptr( &args );
+
+    return NtGdiFONTOBJ_cGetAllGlyphHandles( pfo, phg );
+}
+
+NTSTATUS WINAPI wow64_NtGdiFONTOBJ_cGetGlyphs( UINT *args )
+{
+    void * pfo = get_ptr( &args );
+    ULONG iMode = get_ulong( &args );
+    ULONG cGlyph = get_ulong( &args );
+    void * phg = get_ptr( &args );
+    void * ppvGlyph = get_ptr( &args );
+
+    return NtGdiFONTOBJ_cGetGlyphs( pfo, iMode, cGlyph, phg, ppvGlyph );
+}
+
+NTSTATUS WINAPI wow64_NtGdiFONTOBJ_pQueryGlyphAttrs( UINT *args )
+{
+    void * pfo = get_ptr( &args );
+    ULONG iMode = get_ulong( &args );
+
+    return PtrToUlong( NtGdiFONTOBJ_pQueryGlyphAttrs( pfo, iMode ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiFONTOBJ_pfdg( UINT *args )
+{
+    void * pfo = get_ptr( &args );
+
+    return PtrToUlong( NtGdiFONTOBJ_pfdg( pfo ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiFONTOBJ_pifi( UINT *args )
+{
+    void * pfo = get_ptr( &args );
+
+    return PtrToUlong( NtGdiFONTOBJ_pifi( pfo ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiFONTOBJ_pvTrueTypeFontFile( UINT *args )
+{
+    void * pfo = get_ptr( &args );
+    void * pcjFile = get_ptr( &args );
+
+    return PtrToUlong( NtGdiFONTOBJ_pvTrueTypeFontFile( pfo, pcjFile ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiFONTOBJ_pxoGetXform( UINT *args )
+{
+    void * pfo = get_ptr( &args );
+
+    return PtrToUlong( NtGdiFONTOBJ_pxoGetXform( pfo ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiFONTOBJ_vGetInfo( UINT *args )
+{
+    void * pfo = get_ptr( &args );
+    ULONG cjSize = get_ulong( &args );
+    void * pfi = get_ptr( &args );
+
+    return NtGdiFONTOBJ_vGetInfo( pfo, cjSize, pfi );
+}
+
+NTSTATUS WINAPI wow64_NtGdiHT_Get8BPPFormatPalette( UINT *args )
+{
+    void * pPaletteEntry = get_ptr( &args );
+    USHORT RedGamma = get_ulong( &args );
+    USHORT GreenGamma = get_ulong( &args );
+    USHORT BlueGamma = get_ulong( &args );
+
+    return NtGdiHT_Get8BPPFormatPalette( pPaletteEntry, RedGamma, GreenGamma, BlueGamma );
+}
+
+NTSTATUS WINAPI wow64_NtGdiHT_Get8BPPMaskPalette( UINT *args )
+{
+    void * pPaletteEntry = get_ptr( &args );
+    BOOL Use8BPPMaskPal = get_ulong( &args );
+    BYTE CMYMask = get_ulong( &args );
+    USHORT RedGamma = get_ulong( &args );
+    USHORT GreenGamma = get_ulong( &args );
+    USHORT BlueGamma = get_ulong( &args );
+
+    return NtGdiHT_Get8BPPMaskPalette( pPaletteEntry, Use8BPPMaskPal, CMYMask, RedGamma, GreenGamma, BlueGamma );
+}
+
+NTSTATUS WINAPI wow64_NtGdiPATHOBJ_bEnum( UINT *args )
+{
+    void * ppo = get_ptr( &args );
+    void * ppd = get_ptr( &args );
+
+    return NtGdiPATHOBJ_bEnum( ppo, ppd );
+}
+
+NTSTATUS WINAPI wow64_NtGdiPATHOBJ_bEnumClipLines( UINT *args )
+{
+    void * ppo = get_ptr( &args );
+    ULONG cb = get_ulong( &args );
+    void * pcl = get_ptr( &args );
+
+    return NtGdiPATHOBJ_bEnumClipLines( ppo, cb, pcl );
+}
+
+NTSTATUS WINAPI wow64_NtGdiPATHOBJ_vEnumStart( UINT *args )
+{
+    void * ppo = get_ptr( &args );
+
+    return NtGdiPATHOBJ_vEnumStart( ppo );
+}
+
+NTSTATUS WINAPI wow64_NtGdiPATHOBJ_vEnumStartClipLines( UINT *args )
+{
+    void * ppo = get_ptr( &args );
+    void * pco = get_ptr( &args );
+    void * pso = get_ptr( &args );
+    void * pla = get_ptr( &args );
+
+    return NtGdiPATHOBJ_vEnumStartClipLines( ppo, pco, pso, pla );
+}
+
+NTSTATUS WINAPI wow64_NtGdiPATHOBJ_vGetBounds( UINT *args )
+{
+    void * ppo = get_ptr( &args );
+    void * prectfx = get_ptr( &args );
+
+    return NtGdiPATHOBJ_vGetBounds( ppo, prectfx );
+}
+
+NTSTATUS WINAPI wow64_NtGdiSTROBJ_bEnum( UINT *args )
+{
+    void * pstro = get_ptr( &args );
+    void * pc = get_ptr( &args );
+    void * ppgpos = get_ptr( &args );
+
+    return NtGdiSTROBJ_bEnum( pstro, pc, ppgpos );
+}
+
+NTSTATUS WINAPI wow64_NtGdiSTROBJ_bEnumPositionsOnly( UINT *args )
+{
+    void * pstro = get_ptr( &args );
+    void * pc = get_ptr( &args );
+    void * ppgpos = get_ptr( &args );
+
+    return NtGdiSTROBJ_bEnumPositionsOnly( pstro, pc, ppgpos );
+}
+
+NTSTATUS WINAPI wow64_NtGdiSTROBJ_bGetAdvanceWidths( UINT *args )
+{
+    void * pstro = get_ptr( &args );
+    ULONG iFirst = get_ulong( &args );
+    ULONG c = get_ulong( &args );
+    void * pptqD = get_ptr( &args );
+
+    return NtGdiSTROBJ_bGetAdvanceWidths( pstro, iFirst, c, pptqD );
+}
+
+NTSTATUS WINAPI wow64_NtGdiSTROBJ_dwGetCodePage( UINT *args )
+{
+    void * pstro = get_ptr( &args );
+
+    return NtGdiSTROBJ_dwGetCodePage( pstro );
+}
+
+NTSTATUS WINAPI wow64_NtGdiSTROBJ_vEnumStart( UINT *args )
+{
+    void * pstro = get_ptr( &args );
+
+    return NtGdiSTROBJ_vEnumStart( pstro );
+}
+
+NTSTATUS WINAPI wow64_NtGdiXFORMOBJ_bApplyXform( UINT *args )
+{
+    void * pxo = get_ptr( &args );
+    ULONG iMode = get_ulong( &args );
+    ULONG cPoints = get_ulong( &args );
+    void * pvIn = get_ptr( &args );
+    void * pvOut = get_ptr( &args );
+
+    return NtGdiXFORMOBJ_bApplyXform( pxo, iMode, cPoints, pvIn, pvOut );
+}
+
+NTSTATUS WINAPI wow64_NtGdiXFORMOBJ_iGetXform( UINT *args )
+{
+    void * pxo = get_ptr( &args );
+    void * pxform = get_ptr( &args );
+
+    return NtGdiXFORMOBJ_iGetXform( pxo, pxform );
+}
+
+NTSTATUS WINAPI wow64_NtGdiXLATEOBJ_cGetPalette( UINT *args )
+{
+    void * pxlo = get_ptr( &args );
+    ULONG iPal = get_ulong( &args );
+    ULONG cPal = get_ulong( &args );
+    void * pPal = get_ptr( &args );
+
+    return NtGdiXLATEOBJ_cGetPalette( pxlo, iPal, cPal, pPal );
+}
+
+NTSTATUS WINAPI wow64_NtGdiXLATEOBJ_hGetColorTransform( UINT *args )
+{
+    void * pxlo = get_ptr( &args );
+
+    return HandleToUlong( NtGdiXLATEOBJ_hGetColorTransform( pxlo ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiXLATEOBJ_iXlate( UINT *args )
+{
+    void * pxlo = get_ptr( &args );
+    ULONG iColor = get_ulong( &args );
+
+    return NtGdiXLATEOBJ_iXlate( pxlo, iColor );
+}

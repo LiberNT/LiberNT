@@ -79,6 +79,7 @@ add_library(win32kfull MODULE
     eng/engpointer.c
     eng/engstretch.c
     eng/engtext.c
+    eng/umpdsvc.c
     font/font.c
     font/fontdc.c
     font/fontnls.c
