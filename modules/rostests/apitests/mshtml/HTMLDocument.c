@@ -2798,3 +2798,35 @@ Cleanup:
     PumpMessages();
     CoUninitialize();
 }
+
+START_TEST(DocumentSelectorAlias)
+{
+    static const CHAR Page[] =
+        "<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=11'>"
+        "<title>start</title></head><body><p></p></body></html>";
+    static const WCHAR Script[] =
+        L"Element.prototype.matches = Element.prototype.msMatchesSelector;"
+        L"var p = document.getElementsByTagName('p')[0];"
+        L"var result = String(p.matches('p')) + ':' + p.matches('div');"
+        L"Element.prototype.matches = function () { throw new Error('page matches called'); };"
+        L"document.title = result + ':' + p.msMatchesSelector('p') + ':' + "
+        L"document.querySelectorAll('p,div').length;";
+    IHTMLDocument2 *Document;
+    HRESULT hr;
+
+    CoInitialize(NULL);
+    Document = CreateDocument();
+    if (Document)
+    {
+        LoadFromStreamText(Document, Page);
+        if (WaitReadyState(Document, READYSTATE_COMPLETE, "selector page"))
+        {
+            hr = ExecScriptDocument(Document, Script, L"javascript");
+            ok(hr == S_OK, "execScript returned %08lx\n", hr);
+            CheckTitle(Document, L"true:false:true:1", "alias for msMatchesSelector");
+        }
+        IHTMLDocument2_Release(Document);
+        PumpMessages();
+    }
+    CoUninitialize();
+}

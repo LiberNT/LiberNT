@@ -8,7 +8,7 @@
 
 (function () {
     "use strict";
-    let URL, URLSearchParams;
+    let URL, URLSearchParams, elementMatches;
     const N = globalThis.__lnt;
     const g = globalThis;
     const ieLayoutSource = g.__lntIeLayout || {};
@@ -1890,6 +1890,8 @@
                     catch (e) { if (globalThis.__lntSelectorError) globalThis.__lntSelectorError(this, e); throw e; }
                 };
             }
+            if (!elementMatches)
+                elementMatches = E.matches;
         }
         for (const name of ["querySelector", "querySelectorAll"]) {
             const original = document[name];
@@ -9571,9 +9573,9 @@
             if (parts.length > 1) {
                 const owner = node.nodeType === 9 ? node : node.ownerDocument;
                 const probe = owner && pageFunction(owner.createElement) ? owner.createElement("div") : null;
-                if (probe && pageFunction(probe.matches))
+                if (probe && elementMatches)
                     for (const part of parts)
-                        probe.matches(part);
+                        elementMatches.call(probe, part);
             }
             return;
         }
@@ -11311,7 +11313,7 @@
     };
     const ieTag = el => el.nodeType === 8 || el.nodeType === 10 ? "!" : String(el.namespaceURI === "http://www.w3.org/2000/svg" ? el.localName : el.tagName.toUpperCase());
     Object.assign(compat, {
-        "IHTMLElement6.msMatchesSelector": method(function (s) { return selectorCall(this, () => this.matches(String(s)), String(s)); }),
+        "IHTMLElement6.msMatchesSelector": method(function (s) { return selectorCall(this, () => elementMatches.call(this, String(s)), String(s)); }),
         "IElementSelector.querySelector": method(function (s) { return selectorCall(this, () => this.querySelector(String(s)), String(s)); }),
         "IElementSelector.querySelectorAll": method(function (s) { return selectorCall(this, () => this.querySelectorAll(String(s)), String(s)); }),
         "IDocumentSelector.querySelector": method(function (s) { return selectorCall(this, () => this.querySelector(String(s)), String(s)); }),
