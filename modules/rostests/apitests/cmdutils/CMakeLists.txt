@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    attrib.c
     choice.c
     forfiles.c
     reg.c
