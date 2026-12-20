@@ -56,6 +56,12 @@ typedef struct _VolumeContextBlock
     volatile LONG LinklessOpenCount;
     PNOTIFY_SYNC NotifySync;
     LIST_ENTRY NotifyList;
+    FAST_MUTEX UsnMutex;
+    struct _NTFS_USN_JOURNAL* UsnJournal;
+    ULONGLONG UsnLastJournalId;
+    IO_CSQ UsnWaitQueue;
+    KSPIN_LOCK UsnWaitLock;
+    LIST_ENTRY UsnWaiters;
     TUNNEL Tunnel;
     ULONG BytesPerSector;
 

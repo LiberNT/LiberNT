@@ -831,7 +831,6 @@ Ndis6FilterTerminalReturn(
         return;
     }
 
-    NET_BUFFER_LIST_NEXT_NBL(NetBufferList) = NULL;
     Ext->DriverBlock->Characteristics.ReturnNetBufferListsHandler(
         Ext->MiniportAdapterContext, NetBufferList, ReturnFlags);
 }

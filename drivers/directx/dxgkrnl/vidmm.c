@@ -497,12 +497,12 @@ DxgkpVidMmAllocateBacking(
         Bytes <= MAXULONG - DXGKP_GPU_PAGE_64K)
     {
         PHYSICAL_ADDRESS ChunkBytes;
+        SIZE_T RoundedBytes = (Bytes + DXGKP_GPU_PAGE_64K - 1) & ~(SIZE_T)(DXGKP_GPU_PAGE_64K - 1);
 
         ChunkBytes.QuadPart = DXGKP_GPU_PAGE_64K;
-        Mdl = MmAllocatePagesForMdlEx(Low, High, ChunkBytes,
-                                      (Bytes + DXGKP_GPU_PAGE_64K - 1) & ~(SIZE_T)(DXGKP_GPU_PAGE_64K - 1),
-                                      CacheType,
-                                      MM_ALLOCATE_REQUIRE_CONTIGUOUS_CHUNKS | MM_ALLOCATE_FULLY_REQUIRED);
+        Mdl = MmAllocatePagesForMdlEx(Low, High, ChunkBytes, RoundedBytes, CacheType,
+                                      MM_ALLOCATE_REQUIRE_CONTIGUOUS_CHUNKS | MM_ALLOCATE_FULLY_REQUIRED | MM_ALLOCATE_NO_WAIT);
+        ASSERT(Mdl == NULL || MmGetMdlByteCount(Mdl) == RoundedBytes);
         Chunked = Mdl != NULL;
     }
     if (Mdl == NULL)
@@ -2313,49 +2313,6 @@ DxgkVidMmCreateContextAllocation(
                                                  &ContextHandle->AllocationClass,
                                                  &ContextHandle->ContextResource);
     ContextAllocationHandle = ContextHandle;
-    /*
-     * The miniport keeps the CPU address of a CpuVisible context allocation
-     * for its lifetime and writes the context image, ring and status page
-     * through it while the GPU reads them through the GTT.  Windows hands
-     * out the write-combined aperture window; give it write-combined memory
-     * so nothing it writes can linger in the CPU cache.
-     */
-    if (Flags.CpuVisible && !Flags.Cached && Allocation->SystemMemory != NULL &&
-        Allocation->SysMemMdl == NULL && !Allocation->SysMemContiguousWc &&
-        !Allocation->Resident)
-    {
-        PHYSICAL_ADDRESS Low, High, Boundary;
-        PVOID Wc;
-
-        Low.QuadPart = 0;
-        High.QuadPart = 0xFFFFFFFFLL;
-        Boundary.QuadPart = 0;
-        Wc = MmAllocateContiguousMemorySpecifyCache(Allocation->Size, Low, High, Boundary, MmWriteCombined);
-        if (Wc != NULL)
-        {
-            RtlZeroMemory(Wc, Allocation->Size);
-            if (Allocation->SysMemPagesMdl != NULL)
-            {
-                MmUnmapLockedPages(Allocation->SystemMemory, Allocation->SysMemPagesMdl);
-                MmFreePagesFromMdl(Allocation->SysMemPagesMdl);
-                ExFreePool(Allocation->SysMemPagesMdl);
-                Allocation->SysMemPagesMdl = NULL;
-            }
-            else
-            {
-                ExFreePoolWithTag(Allocation->SystemMemory, TAG_VIDMM_ALLOC);
-            }
-            Allocation->SystemMemory = Wc;
-            Allocation->CpuAddress = Wc;
-            Allocation->PhysicalAddress = MmGetPhysicalAddress(Wc);
-            Allocation->SysMemContiguousWc = TRUE;
-            Allocation->SysMem64KBacking = FALSE;
-        }
-        else
-        {
-            DPRINT1("DxgkVidMmCreateContextAllocation: no contiguous WC memory for %Iu bytes, keeping cached backing\n", Allocation->Size);
-        }
-    }
     Status = DxgkVidMmMakeResident(Allocation, Adapter);
     if (NT_SUCCESS(Status))
     {

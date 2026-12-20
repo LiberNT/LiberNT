@@ -116,12 +116,14 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateDeviceContextState(UINT state_flag
 {
     if (chosen) *chosen = static_cast<D3D_FEATURE_LEVEL>(0);
     if (out) *out = NULL;
+    const bool d3d10 = IsEqualGUID(emulated, IID_ID3D10Device) || IsEqualGUID(emulated, IID_ID3D10Device1);
+    const bool d3d11 = IsEqualGUID(emulated, IID_ID3D11Device) || IsEqualGUID(emulated, IID_ID3D11Device1)
+            || IsEqualGUID(emulated, IID_ID3D11Device2) || IsEqualGUID(emulated, IID_ID3D11Device3)
+            || IsEqualGUID(emulated, IID_ID3D11Device4) || IsEqualGUID(emulated, IID_ID3D11Device5);
     if (!levels || !count || state_flags & ~D3D11_1_CREATE_DEVICE_CONTEXT_STATE_SINGLETHREADED
             || ((flags & D3D11_CREATE_DEVICE_SINGLETHREADED)
                 && !(state_flags & D3D11_1_CREATE_DEVICE_CONTEXT_STATE_SINGLETHREADED))
-            || sdk_version != D3D11_SDK_VERSION
-            || (!IsEqualGUID(emulated, IID_ID3D11Device) && !IsEqualGUID(emulated, IID_ID3D11Device1)
-                && !IsEqualGUID(emulated, IID_ID3D10Device) && !IsEqualGUID(emulated, IID_ID3D10Device1)))
+            || sdk_version != D3D11_SDK_VERSION || (!d3d10 && !d3d11))
         return E_INVALIDARG;
 
     D3D_FEATURE_LEVEL selected = static_cast<D3D_FEATURE_LEVEL>(0);
@@ -132,6 +134,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateDeviceContextState(UINT state_flag
                 && levels[i] != D3D_FEATURE_LEVEL_10_1
                 && levels[i] != D3D_FEATURE_LEVEL_11_0 && levels[i] != D3D_FEATURE_LEVEL_11_1
                 && levels[i] != D3D_FEATURE_LEVEL_12_0 && levels[i] != D3D_FEATURE_LEVEL_12_1) continue;
+        if (d3d10 && levels[i] > D3D_FEATURE_LEVEL_10_1) continue;
         if (levels[i] <= feature_level) { selected = levels[i]; break; }
     }
     if (!selected) return E_INVALIDARG;
@@ -142,10 +145,10 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateDeviceContextState(UINT state_flag
         state->AddRef();
         state->Drop();
         *out = state;
-        if (IsEqualGUID(emulated, IID_ID3D10Device) || IsEqualGUID(emulated, IID_ID3D10Device1))
+        if (d3d10)
         {
             state->emulates_d3d10 = true;
-            d3d10_feature_level = selected > D3D_FEATURE_LEVEL_10_1 ? D3D_FEATURE_LEVEL_10_1 : selected;
+            d3d10_feature_level = selected;
         }
         d3d10_exposed = true;
     }

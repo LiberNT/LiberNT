@@ -9,6 +9,7 @@
 #include "settings.h"
 #include "networkview.h"
 #include "arrangectl.h"
+#include "refreshgate.h"
 #include "shadow.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -43,6 +44,7 @@ using namespace ShellFrame;
 #define TIMER_SCROLL 3
 #define WM_SETTINGS_CONTROL (WM_APP + 16)
 #define WM_SETTINGS_NAVIGATE (WM_APP + 17)
+#define WM_SETTINGS_DEFERRED_REFRESH (WM_APP + 18)
 
 HINSTANCE Instance;
 
@@ -354,6 +356,8 @@ public:
 
     void Refresh() override
     {
+        if (!SettingsShouldRebuildNow(m_Menu != NULL, &m_DeferredRefresh))
+            return;
         Rebuild(FALSE);
     }
 
@@ -869,6 +873,10 @@ protected:
             case WM_SETTINGS_CONTROL:
                 ActivateControl((int)wParam, (int)lParam);
                 return 0;
+            case WM_SETTINGS_DEFERRED_REFRESH:
+                if (SettingsTakeDeferredRefresh(m_Menu != NULL, &m_DeferredRefresh))
+                    Rebuild(FALSE);
+                return 0;
             case WM_TIMER:
                 if (wParam == TIMER_SCROLL)
                 {
@@ -879,7 +887,7 @@ protected:
                 {
                     KillTimer(m_hwnd, wParam);
                     if (!NetworkEditor())
-                        Rebuild(FALSE);
+                        Refresh();
                     return 0;
                 }
                 break;
@@ -1223,6 +1231,9 @@ private:
         const PageInfo *info = FindPage(m_Page);
         PageBuilder page(this, m_Param, false);
         int focusPlace = -1, focusAction = -1, focus = ControlIndex(GetFocus());
+
+        m_DeferredRefresh = 0;
+        CloseMenu(-1);
 
         if (focus >= 0)
         {
@@ -3729,7 +3740,10 @@ private:
         else
             NotifySelect(owner, CBN_SELENDCANCEL);
         NotifySelect(owner, CBN_CLOSEUP);
-        RedrawWindow(owner, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        if (IsWindow(owner))
+            RedrawWindow(owner, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        if (m_DeferredRefresh)
+            PostMessageW(m_hwnd, WM_SETTINGS_DEFERRED_REFRESH, 0, 0);
     }
 
     static void NotifySelect(HWND select, WORD code)
@@ -5273,6 +5287,7 @@ private:
     HICON m_BigIcon;
     WCHAR m_User[UNLEN + 1];
     bool m_IndexReady;
+    int m_DeferredRefresh = 0;
 };
 
 static void
