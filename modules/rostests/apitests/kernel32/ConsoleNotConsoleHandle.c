@@ -264,6 +264,38 @@ static void TestLargeWrite(HANDLE Input)
     HeapFree(GetProcessHeap(), 0, Buffer);
 }
 
+static void TestConsoleHandles(HANDLE Input, HANDLE Output)
+{
+    INPUT_RECORD Record;
+    CONSOLE_SCREEN_BUFFER_INFO Info;
+    DWORD Written, Events;
+    BOOL Result;
+
+    ok(FlushConsoleInputBuffer(Input), "FlushConsoleInputBuffer on console input failed with %lu\n", GetLastError());
+    ZeroMemory(&Record, sizeof(Record));
+    Record.EventType = KEY_EVENT;
+    Record.Event.KeyEvent.bKeyDown = TRUE;
+    Record.Event.KeyEvent.wRepeatCount = 1;
+    Record.Event.KeyEvent.wVirtualKeyCode = 'A';
+    Record.Event.KeyEvent.uChar.UnicodeChar = L'a';
+    Written = 0xdeadbeef;
+    SetLastError(0xdeadbeef);
+    Result = WriteConsoleInputW(Input, &Record, 1, &Written);
+    ok(Result, "WriteConsoleInputW on console input failed with %lu\n", GetLastError());
+    ok(Written == 1, "WriteConsoleInputW on console input wrote %lu records\n", Written);
+    Events = 0;
+    ok(GetNumberOfConsoleInputEvents(Input, &Events), "GetNumberOfConsoleInputEvents failed with %lu\n", GetLastError());
+    ok(Events == 1, "console input holds %lu events after one was written\n", Events);
+    ok(FlushConsoleInputBuffer(Input), "FlushConsoleInputBuffer on console input failed with %lu\n", GetLastError());
+
+    Written = 0xdeadbeef;
+    SetLastError(0xdeadbeef);
+    Result = WriteConsoleW(Output, L".", 1, &Written, NULL);
+    ok(Result, "WriteConsoleW on console output failed with %lu\n", GetLastError());
+    ok(Written == 1, "WriteConsoleW on console output wrote %lu characters\n", Written);
+    ok(GetConsoleScreenBufferInfo(Output, &Info), "GetConsoleScreenBufferInfo on console output failed with %lu\n", GetLastError());
+}
+
 static void TestHandle(PCSTR Kind, HANDLE Handle, DWORD WriteError)
 {
     ok(Handle != NULL && Handle != INVALID_HANDLE_VALUE, "No %s handle to test\n", Kind);
@@ -278,12 +310,22 @@ START_TEST(ConsoleNotConsoleHandle)
     HANDLE File, Null, PipeRead, PipeWrite, Event, Folder, Mailslot, Input, Output;
     DWORD Mode;
 
-    ok(GetTempPathW(RTL_NUMBER_OF(Directory), Directory) != 0, "GetTempPathW failed with %lu\n", GetLastError());
-    ok(GetTempFileNameW(Directory, L"cnc", 0, Path) != 0, "GetTempFileNameW failed with %lu\n", GetLastError());
+    if (!GetTempPathW(RTL_NUMBER_OF(Directory), Directory))
+    {
+        ok(0, "GetTempPathW failed with %lu\n", GetLastError());
+        return;
+    }
+    if (!GetTempFileNameW(Directory, L"cnc", 0, Path))
+    {
+        ok(0, "GetTempFileNameW failed with %lu\n", GetLastError());
+        return;
+    }
     File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
     TestHandle("disk file", File, ERROR_INVALID_HANDLE);
     if (File != INVALID_HANDLE_VALUE)
         CloseHandle(File);
+    else
+        DeleteFileW(Path);
 
     Folder = CreateFileW(Directory, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                          OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
@@ -296,11 +338,17 @@ START_TEST(ConsoleNotConsoleHandle)
     if (Null != INVALID_HANDLE_VALUE)
         CloseHandle(Null);
 
-    ok(CreatePipe(&PipeRead, &PipeWrite, NULL, 0), "CreatePipe failed with %lu\n", GetLastError());
-    TestHandle("pipe read", PipeRead, ERROR_INVALID_FUNCTION);
-    TestHandle("pipe write", PipeWrite, ERROR_INVALID_FUNCTION);
-    CloseHandle(PipeRead);
-    CloseHandle(PipeWrite);
+    if (CreatePipe(&PipeRead, &PipeWrite, NULL, 0))
+    {
+        TestHandle("pipe read", PipeRead, ERROR_INVALID_FUNCTION);
+        TestHandle("pipe write", PipeWrite, ERROR_INVALID_FUNCTION);
+        CloseHandle(PipeRead);
+        CloseHandle(PipeWrite);
+    }
+    else
+    {
+        ok(0, "CreatePipe failed with %lu\n", GetLastError());
+    }
 
     StringCchPrintfW(Name, RTL_NUMBER_OF(Name), L"\\\\.\\mailslot\\ConsoleNotConsoleHandle%lu", GetCurrentProcessId());
     Mailslot = CreateMailslotW(Name, 0, 0, NULL);
@@ -327,6 +375,7 @@ START_TEST(ConsoleNotConsoleHandle)
         TestCalls("console input", Input, CALL_OUTPUT, ERROR_INVALID_HANDLE);
         TestLargeWrite(Input);
         TestCalls("console output", Output, CALL_INPUT, ERROR_INVALID_HANDLE);
+        TestConsoleHandles(Input, Output);
     }
     if (Input != INVALID_HANDLE_VALUE)
         CloseHandle(Input);
