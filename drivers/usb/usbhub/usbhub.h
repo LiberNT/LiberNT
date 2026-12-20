@@ -873,6 +873,12 @@ USBH_ResetDevice(
 
 NTSTATUS
 NTAPI
+USBH_CyclePort(
+  _In_ PUSBHUB_FDO_EXTENSION HubExtension,
+  _In_ USHORT Port);
+
+NTSTATUS
+NTAPI
 DriverEntry(
   IN PDRIVER_OBJECT DriverObject,
   IN PUNICODE_STRING RegistryPath);

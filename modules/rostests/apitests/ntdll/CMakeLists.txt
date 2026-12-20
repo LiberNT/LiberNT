@@ -191,6 +191,7 @@ list(APPEND SOURCE
     NtQuerySection.c
     NtQuerySectionImageNoExecute.c
     NtQuerySecurityAttributesToken.c
+    NtSectionAndSigningServices.c
     NtQuerySecurityObject.c
     NtSetSecurityObjectOwner.c
     NtSetSecurityObjectStatus.c
@@ -232,6 +233,7 @@ list(APPEND SOURCE
     PsAttributeProbe.c
     probelib.c
     QueryPadding.c
+    RtlAceHelpers.c
     RtlAllocateHeap.c
     RtlCreateTagHeap.c
     RtlBitmap.c
@@ -324,6 +326,7 @@ list(APPEND SOURCE
     RtlUnicodeStringToAnsiString.c
     RtlUnicodeStringToCountedOemString.c
     RtlUnicodeToOemN.c
+    RtlIsTextUnicode.c
     RtlUpcaseUnicodeStringToCountedOemString.c
     RtlValidateUnicodeString.c
     RtlWaitOnAddress.c
@@ -339,6 +342,7 @@ list(APPEND SOURCE
     SystemInfo.c
     SystemProcessProtection.c
     SystemProcessExtension.c
+    SystemProcessNames.c
     SystemTimeAtBoot.c
     Timer.c
     UserHiveLinks.c

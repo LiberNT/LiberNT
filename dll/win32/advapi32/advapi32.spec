@@ -647,7 +647,7 @@
 @ stdcall RegisterTraceGuidsA(ptr ptr ptr long ptr str str ptr) ntdll.EtwRegisterTraceGuidsA
 @ stdcall RegisterTraceGuidsW(ptr ptr ptr long ptr wstr wstr ptr) ntdll.EtwRegisterTraceGuidsW
 @ stdcall RegisterWaitChainCOMCallback(ptr ptr)
-@ stdcall RemoveTraceCallback(ptr) sechost.RemoveTraceCallback
+@ stdcall RemoveTraceCallback(ptr)
 @ stdcall RemoveUsersFromEncryptedFile(wstr ptr)
 @ stdcall ReportEventA(long long long long ptr long long str ptr)
 @ stdcall ReportEventW(long long long long ptr long long wstr ptr)
@@ -701,7 +701,7 @@
 @ stdcall SetServiceStatus(long long)
 @ stdcall -thunk SetThreadToken(ptr ptr) kernelbase.SetThreadToken
 @ stdcall -thunk SetTokenInformation(long long ptr long) kernelbase.SetTokenInformation
-@ stdcall SetTraceCallback(ptr ptr) sechost.SetTraceCallback
+@ stdcall SetTraceCallback(ptr ptr)
 @ stub SetUserFileEncryptionKey
 @ stdcall StartServiceA(long long ptr)
 @ stdcall StartServiceCtrlDispatcherA(ptr)

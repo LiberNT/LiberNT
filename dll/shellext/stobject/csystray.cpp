@@ -421,8 +421,3 @@ void CSysTray::RunDll(PCSTR Dll, PCSTR Parameters)
     wsprintfW(buf, L"%hs %hs%hs", "shell32.dll,Control_RunDLL", Dll, Parameters);
     ShellExecuteW(NULL, NULL, rundll, buf, NULL, SW_SHOW);
 }
-
-void CSysTray::RunAccessCpl(PCSTR Parameters)
-{
-    RunDll("access.cpl", Parameters);
-}

@@ -1,363 +1,292 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS Timeout utility
- * FILE:            base/applications/cmdutils/timeout/timeout.c
- * PURPOSE:         An enhanced alternative to the Pause command.
- * PROGRAMMERS:     Lee Schroeder (spaceseel at gmail dot com)
- *                  Hermes Belusca-Maito (hermes.belusca@sfr.fr)
+ * PROJECT:     LiberNT Timeout Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Wait a number of seconds or until a key is pressed
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
+#include <errno.h>
 #include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
 
-#include <windef.h>
-#include <winbase.h>
+#include <libernt/lntcmd.h>
 #include <wincon.h>
-#include <winuser.rh>
-
-#include <conutils.h>
 
 #include "resource.h"
 
-VOID PrintError(DWORD dwError)
-{
-    if (dwError == ERROR_SUCCESS)
-        return;
+#define TIMEOUT_FAILED 1
+#define TIMEOUT_LONGEST 99999
+#define TIMEOUT_FOREVER (-1)
 
-    ConMsgPuts(StdErr, FORMAT_MESSAGE_FROM_SYSTEM,
-               NULL, dwError, LANG_USER_DEFAULT);
-    ConPuts(StdErr, L"\n");
+typedef struct _TIMEOUT_ARGUMENTS
+{
+    PCWSTR Value;
+    BOOL NoBreak;
+    BOOL Help;
+    ULONG Others;
+} TIMEOUT_ARGUMENTS, *PTIMEOUT_ARGUMENTS;
+
+static BOOL
+Fail(_In_ UINT Id, _In_opt_ PCWSTR Option)
+{
+    PCWSTR Format = CmdLoadString(Id);
+    size_t Length = Option ? wcscspn(Option, L":") : 0;
+
+    CmdPrint(STD_ERROR_HANDLE, Format, (int)Length, Option ? Option : L"");
+    free((PVOID)Format);
+    if (Id != IDS_BAD_VALUE && Id != IDS_REDIRECTED)
+        CmdPrintUsageHint(L"TIMEOUT");
+    return FALSE;
 }
 
-BOOL
-WINAPI
-CtrlCIntercept(DWORD dwCtrlType)
+/* An option is its name after / or -, in any case, alone or followed by a colon and its value */
+static BOOL
+IsOption(_In_ PCWSTR Argument, _In_ PCWSTR Name, _Out_ PCWSTR *Value)
 {
-    switch (dwCtrlType)
+    size_t Length = wcslen(Name);
+
+    *Value = NULL;
+    if ((Argument[0] != L'/' && Argument[0] != L'-') || _wcsnicmp(Argument + 1, Name, Length) != 0)
+        return FALSE;
+    if (Argument[1 + Length] == UNICODE_NULL)
+        return TRUE;
+    if (Argument[1 + Length] != L':')
+        return FALSE;
+    *Value = Argument + 2 + Length;
+    return TRUE;
+}
+
+static BOOL
+ParseArguments(_In_ int Count, _In_reads_(Count) PWSTR *Arguments, _Out_ PTIMEOUT_ARGUMENTS Parsed)
+{
+    PCWSTR Argument, Value;
+    int Index;
+
+    memset(Parsed, 0, sizeof(*Parsed));
+    for (Index = 1; Index < Count; ++Index)
     {
-        case CTRL_C_EVENT:
-            ConPuts(StdOut, L"\n");
-            SetConsoleCtrlHandler(NULL, FALSE);
-            ExitProcess(EXIT_FAILURE);
+        Argument = Arguments[Index];
+        if (IsOption(Argument, L"?", &Value))
+        {
+            if (Parsed->Help)
+                return Fail(IDS_REPEATED, Argument);
+            Parsed->Help = TRUE;
+        }
+        else if (IsOption(Argument, L"nobreak", &Value))
+        {
+            if (Value)
+                return Fail(IDS_VALUE_UNEXPECTED, Argument);
+            if (Parsed->NoBreak)
+                return Fail(IDS_REPEATED, Argument);
+            Parsed->NoBreak = TRUE;
+            ++Parsed->Others;
+        }
+        else if (IsOption(Argument, L"t", &Value))
+        {
+            if (!Value)
+            {
+                if (Index + 1 >= Count)
+                    return Fail(IDS_VALUE_EXPECTED, Argument);
+                Value = Arguments[++Index];
+            }
+            if (Parsed->Value)
+                return Fail(IDS_REPEATED, Argument);
+            if (!*Value)
+                return Fail(IDS_VALUE_EMPTY, Argument);
+            Parsed->Value = Value;
+            ++Parsed->Others;
+        }
+        else
+        {
+            /* Anything else is the timeout itself, which /T also gives */
+            if (Parsed->Value)
+                return Fail(IDS_DEFAULT_REPEATED, NULL);
+            if (!*Argument)
+                return Fail(IDS_DEFAULT_EMPTY, NULL);
+            Parsed->Value = Argument;
+            ++Parsed->Others;
+        }
+    }
+    return TRUE;
+}
+
+static BOOL
+ParseSeconds(_In_ PCWSTR Text, _Out_ PLONG Seconds)
+{
+    PWSTR End;
+    long Value;
+
+    errno = 0;
+    Value = wcstol(Text, &End, 10);
+    if (End == Text || *End || errno == ERANGE || Value < TIMEOUT_FOREVER || Value > TIMEOUT_LONGEST)
+        return FALSE;
+    *Seconds = Value;
+    return TRUE;
+}
+
+static VOID
+WriteString(_In_ UINT Id)
+{
+    PCWSTR Text = CmdLoadString(Id);
+
+    CmdWrite(STD_OUTPUT_HANDLE, Text);
+    free((PVOID)Text);
+}
+
+/* Reads the pending input; a key going down ends the wait */
+static BOOL
+KeyPressed(_In_ HANDLE Input)
+{
+    INPUT_RECORD Record;
+    DWORD Count;
+
+    while (GetNumberOfConsoleInputEvents(Input, &Count) && Count)
+    {
+        if (!ReadConsoleInputW(Input, &Record, 1, &Count) || !Count)
+            return FALSE;
+        if (Record.EventType == KEY_EVENT && Record.Event.KeyEvent.bKeyDown)
             return TRUE;
     }
     return FALSE;
 }
 
-INT InputWait(BOOL bNoBreak, INT timerValue)
+static BOOL
+WaitForKey(_In_ HANDLE Input, _In_ DWORD Milliseconds)
 {
-    INT Status = EXIT_SUCCESS;
-    HANDLE hInput;
-    BOOL bUseTimer = (timerValue != -1);
-    HANDLE hTimer = NULL;
-    DWORD dwStartTime = 0;
-    LONG timeElapsed;
-    DWORD dwWaitState;
-    INPUT_RECORD InputRecords[5];
-    ULONG NumRecords, i;
-    BOOL DisplayMsg = TRUE;
-    UINT WaitMsgId = (bNoBreak ? IDS_NOBREAK_INPUT : IDS_USER_INPUT);
-    UINT WaitCountMsgId = (bNoBreak ? IDS_NOBREAK_INPUT_COUNT : IDS_USER_INPUT_COUNT);
+    ULONGLONG Deadline = GetTickCount64() + Milliseconds, Now;
 
-    /* Retrieve the current input handle */
-    hInput = ConStreamGetOSHandle(StdIn);
-    if (hInput == INVALID_HANDLE_VALUE)
+    for (;;)
     {
-        ConResPrintf(StdErr, IDS_ERROR_INVALID_HANDLE_VALUE, GetLastError());
-        return EXIT_FAILURE;
+        if (KeyPressed(Input))
+            return TRUE;
+        Now = GetTickCount64();
+        if (Milliseconds != INFINITE && Now >= Deadline)
+            return FALSE;
+        if (WaitForSingleObject(Input, Milliseconds == INFINITE ? INFINITE : (DWORD)(Deadline - Now)) == WAIT_FAILED)
+            return FALSE;
     }
-
-    /* Start a new wait if we use the timer */
-    if (bNoBreak && bUseTimer)
-    {
-        hTimer = CreateWaitableTimer(NULL, TRUE, NULL);
-        if (hTimer == NULL)
-        {
-            /* A problem happened, bail out */
-            PrintError(GetLastError());
-            return EXIT_FAILURE;
-        }
-    }
-    if (bUseTimer)
-        dwStartTime = GetTickCount();
-
-    /* If /NOBREAK is used, monitor for Ctrl-C input */
-    if (bNoBreak)
-        SetConsoleCtrlHandler(CtrlCIntercept, TRUE);
-
-    /* Initially flush the console input queue to remove any pending events */
-    if (!GetNumberOfConsoleInputEvents(hInput, &NumRecords) ||
-        !FlushConsoleInputBuffer(hInput))
-    {
-        /* A problem happened, bail out */
-        PrintError(GetLastError());
-        Status = EXIT_FAILURE;
-        goto Quit;
-    }
-
-    ConPuts(StdOut, L"\n");
-
-    /* If the timer is not used, just show the message */
-    if (!bUseTimer)
-    {
-        ConPuts(StdOut, L"\r");
-        ConResPuts(StdOut, WaitMsgId);
-    }
-
-    while (TRUE)
-    {
-        /* Decrease the timer if we use it */
-        if (bUseTimer)
-        {
-            /*
-             * Compute how much time the previous operations took.
-             * This allows us in particular to take account for any time
-             * elapsed if something slowed down, or if the console has been
-             * paused in the meantime.
-             */
-            timeElapsed = GetTickCount() - dwStartTime;
-            if (timeElapsed >= 1000)
-            {
-                /* Increase dwStartTime by steps of 1 second */
-                timeElapsed /= 1000;
-                dwStartTime += (1000 * timeElapsed);
-
-                if (timeElapsed <= timerValue)
-                    timerValue -= timeElapsed;
-                else
-                    timerValue = 0;
-
-                DisplayMsg = TRUE;
-            }
-
-            if (DisplayMsg)
-            {
-                ConPuts(StdOut, L"\r");
-                ConResPrintf(StdOut, WaitCountMsgId, timerValue);
-                ConPuts(StdOut, L" \b");
-
-                DisplayMsg = FALSE;
-            }
-
-            /* Stop when the timer reaches zero */
-            if (timerValue <= 0)
-                break;
-        }
-
-        /* If /NOBREAK is used, only allow Ctrl-C input which is handled by the console handler */
-        if (bNoBreak)
-        {
-            if (bUseTimer)
-            {
-                LARGE_INTEGER DueTime;
-
-                /* We use the timer: use a passive wait of maximum 1 second */
-                timeElapsed = GetTickCount() - dwStartTime;
-                if (timeElapsed < 1000)
-                {
-                    DueTime.QuadPart = Int32x32To64(1000 - timeElapsed, -10000);
-                    SetWaitableTimer(hTimer, &DueTime, 0, NULL, NULL, FALSE);
-                    dwWaitState = WaitForSingleObject(hTimer, INFINITE);
-
-                    /* Check whether the timer has been signaled */
-                    if (dwWaitState != WAIT_OBJECT_0)
-                    {
-                        /* An error happened, bail out */
-                        PrintError(GetLastError());
-                        Status = EXIT_FAILURE;
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                /* No timer is used: wait indefinitely */
-                Sleep(INFINITE);
-            }
-
-            continue;
-        }
-
-        /* /NOBREAK is not used, check for user key presses */
-
-        /*
-         * If the timer is used, use a passive wait of maximum 1 second
-         * while monitoring for incoming console input events, so that
-         * we are still able to display the timing count.
-         * Indeed, ReadConsoleInputW() indefinitely waits until an input
-         * event appears. ReadConsoleInputW() is however used to retrieve
-         * the input events where there are some, as well as for waiting
-         * indefinitely in case we do not use the timer.
-         */
-        if (bUseTimer)
-        {
-            /* Wait a maximum of 1 second for input events */
-            timeElapsed = GetTickCount() - dwStartTime;
-            if (timeElapsed < 1000)
-                dwWaitState = WaitForSingleObject(hInput, 1000 - timeElapsed);
-            else
-                dwWaitState = WAIT_TIMEOUT;
-
-            /* Check whether the input event has been signaled, or a timeout happened */
-            if (dwWaitState == WAIT_TIMEOUT)
-                continue;
-            if (dwWaitState != WAIT_OBJECT_0)
-            {
-                /* An error happened, bail out */
-                PrintError(GetLastError());
-                Status = EXIT_FAILURE;
-                break;
-            }
-
-            /* Be sure there is something in the console input queue */
-            if (!PeekConsoleInputW(hInput, InputRecords, ARRAYSIZE(InputRecords), &NumRecords))
-            {
-                /* An error happened, bail out */
-                ConResPrintf(StdErr, IDS_ERROR_READ_INPUT, GetLastError());
-                Status = EXIT_FAILURE;
-                break;
-            }
-
-            if (NumRecords == 0)
-                continue;
-        }
-
-        /*
-         * Some events have been detected, pop them out from the input queue.
-         * In case we do not use the timer, wait indefinitely until an input
-         * event appears.
-         */
-        if (!ReadConsoleInputW(hInput, InputRecords, ARRAYSIZE(InputRecords), &NumRecords))
-        {
-            /* An error happened, bail out */
-            ConResPrintf(StdErr, IDS_ERROR_READ_INPUT, GetLastError());
-            Status = EXIT_FAILURE;
-            break;
-        }
-
-        /* Check the input events for a key press */
-        for (i = 0; i < NumRecords; ++i)
-        {
-            /* Ignore any non-key event */
-            if (InputRecords[i].EventType != KEY_EVENT)
-                continue;
-
-            /* Ignore any system key event */
-            if ((InputRecords[i].Event.KeyEvent.wVirtualKeyCode == VK_CONTROL) ||
-             // (InputRecords[i].Event.KeyEvent.dwControlKeyState & (LEFT_ALT_PRESSED  | RIGHT_ALT_PRESSED )) ||
-             // (InputRecords[i].Event.KeyEvent.dwControlKeyState & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)) ||
-                (InputRecords[i].Event.KeyEvent.wVirtualKeyCode == VK_MENU))
-            {
-                continue;
-            }
-
-            /* This is a non-system key event, stop waiting */
-            goto Stop;
-        }
-    }
-
-Stop:
-    ConPuts(StdOut, L"\n");
-
-Quit:
-    if (bNoBreak)
-        SetConsoleCtrlHandler(NULL, FALSE);
-
-    if (bNoBreak && bUseTimer)
-        CloseHandle(hTimer);
-
-    return Status;
 }
 
-int wmain(int argc, WCHAR* argv[])
+static ULONG
+CountDigits(_In_ ULONG Value)
 {
-    INT timerValue = -1;
-    PWCHAR pszNext;
-    BOOL bDisableInput = FALSE, fTimerFlags = 0;
-    int index = 0;
+    ULONG Digits = 1;
 
-    /* Initialize the Console Standard Streams */
-    ConInitStdStreams();
-
-    if (argc == 1)
+    while (Value >= 10)
     {
-        ConResPrintf(StdOut, IDS_USAGE);
-        return EXIT_SUCCESS;
+        Value /= 10;
+        ++Digits;
     }
+    return Digits;
+}
 
-    /* Parse the command line for options */
-    for (index = 1; index < argc; index++)
+/* Each second backs over the count and writes the next one; a console first moves the cursor behind the count */
+static VOID
+ShowSeconds(_In_ HANDLE Output, _In_ BOOL Console, _In_ COORD Where, _In_ ULONG Width, _In_ ULONG Seconds)
+{
+    CONSOLE_SCREEN_BUFFER_INFO Info;
+    BOOL Moved = FALSE;
+    COORD End = Where;
+    ULONG Index;
+
+    if (Console && GetConsoleScreenBufferInfo(Output, &Info))
     {
-        if (argv[index][0] == L'-' || argv[index][0] == L'/')
+        End.X += (SHORT)Width;
+        Moved = SetConsoleCursorPosition(Output, End);
+    }
+    for (Index = 0; Index < Width; ++Index)
+        CmdWrite(STD_OUTPUT_HANDLE, L"\b");
+    CmdPrint(STD_OUTPUT_HANDLE, L"%*lu", (int)Width, Seconds);
+    if (Moved)
+        SetConsoleCursorPosition(Output, Info.dwCursorPosition);
+}
+
+static int
+Wait(_In_ LONG Seconds, _In_ BOOL NoBreak)
+{
+    HANDLE Input = GetStdHandle(STD_INPUT_HANDLE), Output = GetStdHandle(STD_OUTPUT_HANDLE);
+    CONSOLE_SCREEN_BUFFER_INFO Info;
+    ULONGLONG Start, Next, Now;
+    ULONG Left, Width;
+    COORD Where = { 0, 0 };
+    BOOL Console;
+
+    /* FIXME: the input typed after the key that ends the wait stays in the buffer */
+    FlushConsoleInputBuffer(Input);
+    CmdWrite(STD_OUTPUT_HANDLE, L"\n");
+    if (Seconds == TIMEOUT_FOREVER)
+    {
+        WriteString(NoBreak ? IDS_PRESS_CTRL_C : IDS_PRESS_KEY);
+        if (NoBreak)
         {
-            switch (towupper(argv[index][1]))
-            {
-                case L'?': /* Help */
-                {
-                    ConResPrintf(StdOut, IDS_USAGE);
-                    return EXIT_SUCCESS;
-                }
-
-                case L'T': /* Timer */
-                {
-                    /* Consecutive /T switches are invalid */
-                    if (fTimerFlags & 2)
-                    {
-                        ConResPrintf(StdErr, IDS_ERROR_ONE_TIME);
-                        return EXIT_FAILURE;
-                    }
-
-                    /* Remember that a /T switch has been encountered */
-                    fTimerFlags |= 2;
-
-                    /* Go to the next (timer) value */
-                    continue;
-                }
-            }
-
-            /* This flag is used to ignore any keyboard keys but Ctrl-C */
-            if (_wcsicmp(&argv[index][1], L"NOBREAK") == 0)
-            {
-                bDisableInput = TRUE;
-
-                /* Go to next value */
-                continue;
-            }
+            for (;;)
+                Sleep(INFINITE);
         }
-
-        /* The timer value can also be specified without the /T switch */
-
-        /* Only one timer value is supported */
-        if (fTimerFlags & 1)
-        {
-            ConResPrintf(StdErr, IDS_ERROR_ONE_TIME);
-            return EXIT_FAILURE;
-        }
-
-        timerValue = wcstol(argv[index], &pszNext, 10);
-        if (*pszNext)
-        {
-            ConResPrintf(StdErr, IDS_ERROR_OUT_OF_RANGE);
-            return EXIT_FAILURE;
-        }
-
-        /* Remember that the timer value has been set */
-        fTimerFlags |= 1;
+        WaitForKey(Input, INFINITE);
+        CmdWrite(STD_OUTPUT_HANDLE, L"\n");
+        return 0;
     }
 
-    /* A timer value is mandatory in order to continue */
-    if (!(fTimerFlags & 1))
+    WriteString(IDS_WAITING);
+    Console = GetConsoleScreenBufferInfo(Output, &Info);
+    if (Console)
+        Where = Info.dwCursorPosition;
+    Width = CountDigits((ULONG)Seconds);
+    CmdPrint(STD_OUTPUT_HANDLE, L"%*lu", (int)Width, (ULONG)Seconds);
+    WriteString(NoBreak ? IDS_SECONDS_CTRL_C : IDS_SECONDS_KEY);
+
+    Start = GetTickCount64();
+    for (Left = (ULONG)Seconds; Left; --Left)
     {
-        ConResPrintf(StdErr, IDS_ERROR_NO_TIMER_VALUE);
-        return EXIT_FAILURE;
+        Next = Start + (ULONGLONG)((ULONG)Seconds - Left + 1) * 1000;
+        Now = GetTickCount64();
+        if (NoBreak)
+            Sleep(Next > Now ? (DWORD)(Next - Now) : 0);
+        else if (WaitForKey(Input, Next > Now ? (DWORD)(Next - Now) : 0))
+            break;
+        ShowSeconds(Output, Console, Where, Width, Left - 1);
     }
+    CmdWrite(STD_OUTPUT_HANDLE, L"\n");
+    return 0;
+}
 
-    /* Make sure the timer value is within range */
-    if ((timerValue < -1) || (timerValue > 99999))
+int
+wmain(int argc, WCHAR **argv)
+{
+    TIMEOUT_ARGUMENTS Arguments;
+    PCWSTR Help;
+    LONG Seconds;
+    DWORD Mode;
+
+    if (!ParseArguments(argc, argv, &Arguments))
+        return TIMEOUT_FAILED;
+    if (Arguments.Help)
     {
-        ConResPrintf(StdErr, IDS_ERROR_OUT_OF_RANGE);
-        return EXIT_FAILURE;
+        if (Arguments.Others)
+        {
+            CmdFailSyntax(L"TIMEOUT");
+            return TIMEOUT_FAILED;
+        }
+        Help = CmdLoadString(IDS_HELP);
+        CmdWrite(STD_OUTPUT_HANDLE, Help);
+        free((PVOID)Help);
+        return 0;
     }
-
-    return InputWait(bDisableInput, timerValue);
+    if (!Arguments.Value)
+    {
+        CmdFailSyntax(L"TIMEOUT");
+        return TIMEOUT_FAILED;
+    }
+    if (!ParseSeconds(Arguments.Value, &Seconds))
+    {
+        Fail(IDS_BAD_VALUE, NULL);
+        return TIMEOUT_FAILED;
+    }
+    if (!GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &Mode))
+    {
+        Fail(IDS_REDIRECTED, NULL);
+        return TIMEOUT_FAILED;
+    }
+    return Wait(Seconds, Arguments.NoBreak);
 }

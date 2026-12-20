@@ -132,16 +132,21 @@ VOID
 ExpWriteProcessName(
     _In_ PEPROCESS Process,
     _Out_ PUNICODE_STRING Name,
-    _Out_writes_bytes_(Length) PWCHAR Buffer,
-    _In_ ULONG Length)
+    _Out_writes_bytes_(MaximumLength) PWCHAR Buffer,
+    _In_ ULONG Length,
+    _In_ ULONG MaximumLength)
 {
     ULONG Count = Length / sizeof(WCHAR);
     ULONG Index;
     UNICODE_STRING BaseName;
 
+    ASSERT((Length % sizeof(WCHAR)) == 0);
+    ASSERT(MaximumLength >= Length + sizeof(WCHAR));
+
     Name->Length = (USHORT)Length;
-    Name->MaximumLength = (USHORT)Length;
+    Name->MaximumLength = (Length != 0) ? (USHORT)min(MaximumLength, MAXUSHORT - 1) : 0;
     Name->Buffer = (Length != 0) ? Buffer : NULL;
+    Buffer[Count] = UNICODE_NULL;
 
     if (Process == PsIdleProcess)
     {
@@ -239,7 +244,8 @@ ExpWriteProcessInformation(
     _In_ PEPROCESS Process,
     _Out_ PSYSTEM_PROCESS_INFORMATION Info,
     _In_ ULONG NameLength,
-    _Out_writes_bytes_(NameLength) PWCHAR NameBuffer,
+    _In_ ULONG NameMaximumLength,
+    _Out_writes_bytes_(NameMaximumLength) PWCHAR NameBuffer,
     _In_ ULONG ThreadCount)
 {
     PMMSUPPORT_INSTANCE Vm = &Process->Vm.Instance;
@@ -290,7 +296,7 @@ ExpWriteProcessInformation(
     Info->UserTime.QuadPart =
         (LONGLONG)Process->Pcb.UserTime * KeMaximumIncrement;
 
-    ExpWriteProcessName(Process, &Info->ImageName, NameBuffer, NameLength);
+    ExpWriteProcessName(Process, &Info->ImageName, NameBuffer, NameLength, NameMaximumLength);
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/
@@ -337,6 +343,7 @@ ExpQueryProcessInformation(
         BOOLEAN Idle = (Process == PsIdleProcess);
         ULONG ThreadCount;
         ULONG NameLength;
+        ULONG NameOffset;
         ULONG Needed;
 
         if (OneSessionOnly && (PsGetProcessSessionId(Process) != SessionId))
@@ -351,10 +358,10 @@ ExpQueryProcessInformation(
          * A record is followed by its threads and then by its name, and the
          * next record starts on a pointer boundary.
          */
-        Needed = (ULONG)sizeof(SYSTEM_PROCESS_INFORMATION) +
-                 ThreadCount * ThreadSize + ExtensionSize +
-                 NameLength + (ULONG)sizeof(WCHAR);
-        Needed = ALIGN_UP_BY(Needed, sizeof(ULONG_PTR));
+        NameOffset = (ULONG)sizeof(SYSTEM_PROCESS_INFORMATION) +
+                     ThreadCount * ThreadSize + ExtensionSize;
+        Needed = ALIGN_UP_BY(NameOffset + NameLength + (ULONG)sizeof(WCHAR),
+                             sizeof(ULONG_PTR));
 
         if ((Buffer == NULL) || (Used + Needed > Length))
         {
@@ -368,10 +375,8 @@ ExpQueryProcessInformation(
         ExpWriteProcessInformation(Process,
                                    Info,
                                    NameLength,
-                                   (PWCHAR)(Current +
-                                            sizeof(SYSTEM_PROCESS_INFORMATION) +
-                                            ThreadCount * ThreadSize +
-                                            ExtensionSize),
+                                   Needed - NameOffset,
+                                   (PWCHAR)(Current + NameOffset),
                                    ThreadCount);
 
         if (Idle)

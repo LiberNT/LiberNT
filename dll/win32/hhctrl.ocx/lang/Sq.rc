@@ -26,7 +26,7 @@ LANGUAGE LANG_ALBANIAN, SUBLANG_NEUTRAL
 
 STRINGTABLE
 BEGIN
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IDS_DEFTITLE     "HTML Help"
 #endif
     IDS_CONTENTS     "Përmbajtja"

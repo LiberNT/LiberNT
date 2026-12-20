@@ -147,7 +147,7 @@ AppendDataStream(
     }
     else
     {
-        if (Attribute->Flags != 0 ||
+        if ((Attribute->Flags & ~ATTR_COMPRESSED) != 0 ||
             Attribute->Resident.DataOffset < 0x18 ||
             Attribute->Resident.DataOffset >
                 Attribute->Length ||
