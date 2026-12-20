@@ -4,8 +4,8 @@
  * PURPOSE:     The HD Audio bus reports striping only for a controller with two SDO lines
  * COPYRIGHT:   Copyright 2026 LiberNT
  *
- * hdaudio.h gives IsStripingSupported as "TRUE if striping (2 SDO lines) is supported", and a render DMA engine
- * allocated with Stripe set drives two SDO lines. The controller states its SDO lines in GCAP.NSDO, bits 2:1.
+ * The bus interface reports IsStripingSupported for a controller with at least two SDO lines. The controller states
+ * them in GCAP.NSDO, bits 2:1: 00 one line, 01 two lines, 10 four lines, 11 reserved.
  */
 
 #include "drivers/wdm/audio/hdaudbus/hdac_controller.cpp"
@@ -46,7 +46,8 @@ int main()
     HOST_CHECK_MSG(!Striping(0x4001), "one SDO line, 4 output streams: striping reported");
     HOST_CHECK_MSG(!Striping(0x4401), "one SDO line, 4 input and 4 output streams: striping reported");
     HOST_CHECK_MSG(Striping(0x4403), "two SDO lines: striping not reported");
-    HOST_CHECK_MSG(!Striping(0x4405), "four SDO lines: striping over two lines reported");
+    HOST_CHECK_MSG(Striping(0x4405), "four SDO lines: striping not reported");
+    HOST_CHECK_MSG(!Striping(0x4407), "reserved SDO line count: striping reported");
     HOST_CHECK_MSG(Striping(0x9703), "two SDO lines, 64-bit, 7 input and 9 output streams: striping not reported");
     return HOST_CHECK_DONE();
 }
