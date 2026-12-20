@@ -862,34 +862,6 @@ NtGdiPolyPolyDraw(
     return Result;
 }
 
-static
-BOOLEAN
-W32kValidPolyDrawTypes(
-    _In_reads_(Count) const BYTE *Types,
-    _In_ ULONG Count)
-{
-    ULONG Index;
-
-    for (Index = 0; Index < Count; Index++)
-    {
-        switch (Types[Index])
-        {
-            case PT_MOVETO:
-            case PT_LINETO | PT_CLOSEFIGURE:
-            case PT_LINETO:
-                break;
-            case PT_BEZIERTO:
-                if (Index + 2 >= Count || Types[Index + 1] != PT_BEZIERTO || (Types[Index + 2] & ~PT_CLOSEFIGURE) != PT_BEZIERTO)
-                    return FALSE;
-                Index += 2;
-                break;
-            default:
-                return FALSE;
-        }
-    }
-    return TRUE;
-}
-
 BOOL
 APIENTRY
 NtGdiPolyDraw(
@@ -913,12 +885,6 @@ NtGdiPolyDraw(
     Types = W32kCaptureArray(UserTypes, Count, sizeof(BYTE));
     if (Types == NULL)
     {
-        ExFreePoolWithTag(Points, W32K_TAG_PAINT);
-        return FALSE;
-    }
-    if (!W32kValidPolyDrawTypes(Types, Count))
-    {
-        ExFreePoolWithTag(Types, W32K_TAG_PAINT);
         ExFreePoolWithTag(Points, W32K_TAG_PAINT);
         return FALSE;
     }
