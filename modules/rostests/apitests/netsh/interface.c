@@ -167,7 +167,7 @@ START_TEST(interface)
     PMIB_IF_ROW2 Shown = NULL;
     ULONG Count, Index, Rows = 0, Hidden = 0;
     WCHAR Arguments[300];
-    SIZE_T Used;
+    size_t Used;
     DWORD Result;
 
     if (PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_ENGLISH)
