@@ -54,6 +54,7 @@ extern void func_DocumentHandlers(void);
 extern void func_DocumentIndirectEval(void);
 extern void func_DocumentFileStyle(void);
 extern void func_DocumentResourceScript(void);
+extern void func_DocumentDeferredScript(void);
 extern void func_DocumentImageLoad(void);
 extern void func_DocumentLoad(void);
 extern void func_DocumentMembers(void);
@@ -141,6 +142,7 @@ const struct test winetest_testlist[] =
     { "DocumentIndirectEval", func_DocumentIndirectEval },
     { "DocumentFileStyle", func_DocumentFileStyle },
     { "DocumentResourceScript", func_DocumentResourceScript },
+    { "DocumentDeferredScript", func_DocumentDeferredScript },
     { "DocumentImageLoad", func_DocumentImageLoad },
     { "DocumentLoad", func_DocumentLoad },
     { "DocumentMembers", func_DocumentMembers },

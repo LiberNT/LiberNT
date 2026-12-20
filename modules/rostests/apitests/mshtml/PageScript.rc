@@ -30,3 +30,24 @@ END
 BEGIN
     "document.title += '-both';"
 END
+
+102 23
+BEGIN
+    "<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=11'><title>start</title>"
+    "<script defer src='../SC/203'></script>"
+    "<script>document.title += document.getElementById('target') ? '-early' : '-head';</script>"
+    "<script defer='defer' src='../SC/204'></script>"
+    "<script defer>document.title += '-inline';</script>"
+    "</head><body><div id='target'></div>"
+    "<script>document.title += '-body';</script></body></html>"
+END
+
+203 SC
+BEGIN
+    "document.title += document.getElementById('target') ? '-first' : '-missing';"
+END
+
+204 SC
+BEGIN
+    "document.title += '-second';"
+END

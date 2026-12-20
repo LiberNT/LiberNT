@@ -2441,7 +2441,7 @@
         const boundScripts = [];
         const JS_LANGUAGE = /^(javascript|jscript|ecmascript|livescript)[\d.]*$/i;
         let defaultLanguage = null;
-        const runScriptBody = script => {
+        const runScriptBody = (script, afterParse) => {
             ranScripts.add(script);
             if (script.hasAttribute("for") && script.hasAttribute("event")) {
                 boundScripts.push(script);
@@ -2474,24 +2474,34 @@
                 N.report("script not loaded: " + src);
                 return;
             }
+            if (afterParse && src && script.hasAttribute("defer") && !script.hasAttribute("async")) {
+                scriptStates.set(script, "loaded");
+                afterParse.push({ script, code, name });
+                return true;
+            }
             current = script;
             pageScripts++;
             try { N.evalScript(code, name); }
             finally { pageScripts--; }
         };
-        const runScript = script => {
+        const completeScript = (script, later) => {
+            if (!scriptStates.has(script))
+                return;
+            scriptStates.set(script, "complete");
+            if (documentMode(document) < 11) {
+                if (later)
+                    addTimer(() => fire(script, "readystatechange"), 0, [], false);
+                else
+                    fire(script, "readystatechange");
+            }
+        };
+        const runScript = (script, afterParse) => {
             const later = scriptsStarted && !parsing;
-            try { runScriptBody(script); }
+            let queued = false;
+            try { queued = runScriptBody(script, afterParse); }
             finally {
-                if (scriptStates.has(script)) {
-                    scriptStates.set(script, "complete");
-                    if (documentMode(document) < 11) {
-                        if (later)
-                            addTimer(() => fire(script, "readystatechange"), 0, [], false);
-                        else
-                            fire(script, "readystatechange");
-                    }
-                }
+                if (!queued)
+                    completeScript(script, later);
             }
         };
         const bindScripts = () => {
@@ -5510,7 +5520,7 @@
                 interfaceObjects();
             }
             N.limitScripts();
-            const parserList = [...document.querySelectorAll("script")];
+            const parserList = [...document.querySelectorAll("script")], afterParse = [];
             for (const script of parserList)
                 parserScripts.add(script);
             for (const script of parserList) {
@@ -5525,7 +5535,7 @@
                         node.parentNode.removeChild(next);
                     hidden.push([node.parentNode, rest]);
                 }
-                try { runScript(script); }
+                try { runScript(script, afterParse); }
                 finally {
                     for (const [parent, rest] of hidden)
                         for (const next of rest)
@@ -5540,6 +5550,11 @@
             current = null;
             parsing = false;
             scriptsStarted = true;
+            for (const { script, code, name } of afterParse) {
+                scriptStates.set(script, "interactive");
+                try { executeText(script, code, name); }
+                finally { completeScript(script, false); }
+            }
             bindScripts();
         };
         return true;

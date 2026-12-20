@@ -2753,7 +2753,7 @@ Done:
     CoUninitialize();
 }
 
-START_TEST(DocumentResourceScript)
+static void CheckResourceScript(UINT Id, LPCWSTR Expected)
 {
     WCHAR Module[MAX_PATH], Url[INTERNET_MAX_URL_LENGTH];
     IHTMLDocument2 *Document;
@@ -2766,7 +2766,7 @@ START_TEST(DocumentResourceScript)
     ok(Length && Length < ARRAYSIZE(Module), "GetModuleFileNameW returned %lu\n", Length);
     if (!Length || Length >= ARRAYSIZE(Module))
         return;
-    hr = StringCchPrintfW(Url, ARRAYSIZE(Url), L"res://%s/101", Module);
+    hr = StringCchPrintfW(Url, ARRAYSIZE(Url), L"res://%s/%u", Module, Id);
     ok(hr == S_OK, "StringCchPrintfW returned %08lx\n", hr);
     if (FAILED(hr))
         return;
@@ -2787,7 +2787,7 @@ START_TEST(DocumentResourceScript)
     ok(hr == S_OK, "IPersistMoniker::Load returned %08lx\n", hr);
     if (FAILED(hr) || !WaitReadyState(Document, READYSTATE_COMPLETE, "resource script"))
         goto Cleanup;
-    CheckTitle(Document, L"start-named-numbered-both", "relative scripts in a res page");
+    CheckTitle(Document, Expected, "scripts in a res page");
 Cleanup:
     if (Persist)
         IPersistMoniker_Release(Persist);
@@ -2797,6 +2797,16 @@ Cleanup:
         IHTMLDocument2_Release(Document);
     PumpMessages();
     CoUninitialize();
+}
+
+START_TEST(DocumentResourceScript)
+{
+    CheckResourceScript(101, L"start-named-numbered-both");
+}
+
+START_TEST(DocumentDeferredScript)
+{
+    CheckResourceScript(102, L"start-head-inline-body-first-second");
 }
 
 START_TEST(DocumentSelectorAlias)
