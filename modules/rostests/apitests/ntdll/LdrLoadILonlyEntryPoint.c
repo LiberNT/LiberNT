@@ -157,7 +157,7 @@ WriteImage(
     Relocation->VirtualAddress = TEXT_RVA;
     Relocation->SizeOfBlock = RELOC_BYTES;
 
-    File = CreateFileW(FileName, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    File = CreateFileW(FileName, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     ok(File != INVALID_HANDLE_VALUE, "CreateFileW(%ls) failed: %lu\n", FileName, GetLastError());
     if (File == INVALID_HANDLE_VALUE)
         return FALSE;
@@ -165,7 +165,10 @@ WriteImage(
     ok(WrittenOk && Written == sizeof(Storage), "WriteFile(%ls) wrote %lu of %lu bytes, error %lu\n",
        FileName, Written, (ULONG)sizeof(Storage), GetLastError());
     CloseHandle(File);
-    return WrittenOk && Written == sizeof(Storage);
+    if (WrittenOk && Written == sizeof(Storage))
+        return TRUE;
+    ok(DeleteFileW(FileName), "DeleteFileW(%ls) failed: %lu\n", FileName, GetLastError());
+    return FALSE;
 }
 
 START_TEST(LdrLoadILonlyEntryPoint)
@@ -173,14 +176,36 @@ START_TEST(LdrLoadILonlyEntryPoint)
     WCHAR Directory[MAX_PATH], Path[MAX_PATH];
     HMODULE Module, Mscoree;
     DWORD Error, Expected, Length;
-    ULONG i;
+    ULONG i, Attempt;
 
     Length = GetTempPathW(ARRAYSIZE(Directory), Directory);
     ok(Length && Length < ARRAYSIZE(Directory), "GetTempPathW failed: %lu\n", GetLastError());
     if (!Length || Length >= ARRAYSIZE(Directory))
         return;
+    for (Attempt = 0; Attempt < 100; Attempt++)
+    {
+        if (StringCchPrintfW(Directory + Length, ARRAYSIZE(Directory) - Length, L"ilentry_%lu_%lu\\",
+                             GetCurrentProcessId(), Attempt) != S_OK)
+        {
+            ok(0, "The test folder path is too long\n");
+            return;
+        }
+        if (CreateDirectoryW(Directory, NULL))
+            break;
+        if (GetLastError() != ERROR_ALREADY_EXISTS)
+        {
+            ok(0, "CreateDirectoryW(%ls) failed: %lu\n", Directory, GetLastError());
+            return;
+        }
+    }
+    if (Attempt == 100)
+    {
+        ok(0, "No free test folder under the temp path\n");
+        return;
+    }
 
     Mscoree = GetModuleHandleW(L"mscoree.dll");
+    ok(Mscoree == NULL, "mscoree.dll is already loaded at %p\n", Mscoree);
 
     for (i = 0; i < ARRAYSIZE(Cases); i++)
     {
@@ -200,10 +225,14 @@ START_TEST(LdrLoadILonlyEntryPoint)
         ok(Error == Expected, "%ls: LoadLibraryExW gave %p with error %lu, expected error %lu\n",
            Cases[i].Name, Module, Error, Expected);
         ok((Module != NULL) == (Expected == ERROR_SUCCESS), "%ls: LoadLibraryExW gave %p\n", Cases[i].Name, Module);
-        ok(GetModuleHandleW(L"mscoree.dll") == Mscoree, "%ls: mscoree.dll went from %p to %p\n",
-           Cases[i].Name, Mscoree, GetModuleHandleW(L"mscoree.dll"));
+        if (Mscoree == NULL)
+            ok(GetModuleHandleW(L"mscoree.dll") == NULL, "%ls: mscoree.dll was loaded\n", Cases[i].Name);
+        else
+            skip("%ls: mscoree.dll was loaded before the test\n", Cases[i].Name);
         if (Module)
             FreeLibrary(Module);
-        DeleteFileW(Path);
+        ok(DeleteFileW(Path), "DeleteFileW(%ls) failed: %lu\n", Path, GetLastError());
     }
+
+    ok(RemoveDirectoryW(Directory), "RemoveDirectoryW(%ls) failed: %lu\n", Directory, GetLastError());
 }
