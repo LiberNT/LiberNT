@@ -103,5 +103,20 @@ exp2(
 #endif
         }
     }
+#ifdef UCRT_X87_MATH
+    /* The 32-bit Windows ucrtbase raises underflow for tiny inputs: the
+       x87 evaluation rounds the x*ln2 term through double precision,
+       producing a subnormal inexact intermediate whenever |x| is below
+       DBL_MIN/ln2 = 3.2101e-308. Measured on Windows 11 (x290): fp=3 for
+       both signs through +-3.21e-308, fp=1 from 3.22e-308 upward; the
+       amd64 ucrtbase never raises underflow here. Inexact is already
+       raised by the pow evaluation below, and loading the subnormal
+       intermediate raises denormal as well: measured on Windows 11
+       WoW64 (x299/x300) the flags are denormal+underflow+inexact at
+       +-3.21e-308; subnormal inputs raise denormal through the pow
+       evaluation itself. */
+    if (x != 0.0 && x < 3.2101030212800104e-308 && x > -3.2101030212800104e-308)
+        raise_fp_flags(FE_UNDERFLOW | FE_DENORMAL);
+#endif
     return pow(TWO, x);
 }
