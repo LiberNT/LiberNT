@@ -28,6 +28,7 @@ list(APPEND SOURCE
     ThemeAnimations.c
     ThemeChangeRedraw.c
     ThemeDpi.c
+    IsThemeBackgroundPartiallyTransparent.c
     ThemeParts.c
     SetThemeAppProperties.c
     ThemeReload.c

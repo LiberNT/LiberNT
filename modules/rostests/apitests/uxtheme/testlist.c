@@ -42,6 +42,7 @@ extern void func_TabPageParts(void);
 extern void func_TextScaling(void);
 extern void func_ThemeChangeRedraw(void);
 extern void func_ThemeDpi(void);
+extern void func_IsThemeBackgroundPartiallyTransparent(void);
 extern void func_ThemeParts(void);
 extern void func_ThemeReload(void);
 extern void func_ThemeRendering(void);
@@ -91,6 +92,7 @@ const struct test winetest_testlist[] =
     { "ThemeChangeRedraw", func_ThemeChangeRedraw },
     { "SetThemeAppProperties", func_SetThemeAppProperties },
     { "ThemeDpi", func_ThemeDpi },
+    { "IsThemeBackgroundPartiallyTransparent", func_IsThemeBackgroundPartiallyTransparent },
     { "ThemeParts", func_ThemeParts },
     { "ThemeReload", func_ThemeReload },
     { "ThemeRendering", func_ThemeRendering },
