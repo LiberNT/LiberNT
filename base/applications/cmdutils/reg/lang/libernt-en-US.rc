@@ -59,4 +59,6 @@ on failure.\n"
     STRING_LNT_COMPARE_KEY, "%c Key: %s\\%s\n"
     STRING_LNT_COMPARE_DIFFERENT, "\nResult Compared:  Different\n"
     STRING_LNT_COMPARE_IDENTICAL, "\nResult Compared:  Identical\n"
+    STRING_LNT_COMPARE_FAILED, "ERROR: %s"
+    STRING_LNT_COMPARE_INCOMPLETE, "\nNot all keys were successfully accessed. You may have insufficient privileges to perform this operation.\n"
 }

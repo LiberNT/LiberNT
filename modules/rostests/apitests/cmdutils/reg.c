@@ -8,6 +8,7 @@
 #include "run.h"
 #include <winreg.h>
 #include <ntsecapi.h>
+#include <sddl.h>
 
 #define KEY_ITSELF L"\\"
 
@@ -304,6 +305,34 @@ TestMessages(VOID)
                    "< Value: {F}  Ex REG_EXPAND_SZ x\r\n< Value: {F}  Empty REG_SZ \r\n< Value: {F}  Bin REG_BINARY \r\n"
 
 static VOID
+CheckCompare(const MESSAGE_TEST *Tests, ULONG Count)
+{
+    WCHAR Arguments[256];
+    CHAR Expected[4096];
+    ULONG Index;
+    DWORD Result;
+    BOOL Finished;
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        if (Tests[Index].Input && !IsEnglish())
+            continue;
+        ExpandArguments(Tests[Index].Arguments, Arguments, ARRAYSIZE(Arguments));
+        Finished = RunToolBounded(L"reg", Arguments, Tests[Index].Input, FALSE, &Result);
+        ok(Finished, "%lu: reg %ls was stopped after %lu bytes\n", Index, Tests[Index].Arguments, OutputLength);
+        ok(Result == Tests[Index].Result, "%lu: reg %ls returned %lu\n", Index, Tests[Index].Arguments, Result);
+        if (!IsEnglish())
+            continue;
+        ExpandText(Tests[Index].Output, Expected, sizeof(Expected));
+        ok(!strcmp(Output, Expected), "%lu: reg %ls wrote '%s', expected '%s'\n", Index, Tests[Index].Arguments,
+           Visible(0, Output), Visible(1, Expected));
+        ExpandText(Tests[Index].Errors, Expected, sizeof(Expected));
+        ok(!strcmp(Errors, Expected), "%lu: reg %ls reported '%s', expected '%s'\n", Index, Tests[Index].Arguments,
+           Visible(0, Errors), Visible(1, Expected));
+    }
+}
+
+static VOID
 TestCompare(VOID)
 {
     static const MESSAGE_TEST Tests[] =
@@ -420,29 +449,7 @@ TestCompare(VOID)
         { L"compare hkcu\\Software\\LiberNTNoSuchKey1 hkcu\\Software\\LiberNTNoSuchKey2", NULL, 1, "", NOT_FOUND },
         { L"compare {K} HKLM\\Software\\LiberNTNoSuchKey", NULL, 1, "", NOT_FOUND },
     };
-    WCHAR Arguments[256];
-    CHAR Expected[4096];
-    ULONG Index;
-    DWORD Result;
-    BOOL Finished;
-
-    for (Index = 0; Index < ARRAYSIZE(Tests); ++Index)
-    {
-        if (Tests[Index].Input && !IsEnglish())
-            continue;
-        ExpandArguments(Tests[Index].Arguments, Arguments, ARRAYSIZE(Arguments));
-        Finished = RunToolBounded(L"reg", Arguments, Tests[Index].Input, FALSE, &Result);
-        ok(Finished, "%lu: reg %ls was stopped after %lu bytes\n", Index, Tests[Index].Arguments, OutputLength);
-        ok(Result == Tests[Index].Result, "%lu: reg %ls returned %lu\n", Index, Tests[Index].Arguments, Result);
-        if (!IsEnglish())
-            continue;
-        ExpandText(Tests[Index].Output, Expected, sizeof(Expected));
-        ok(!strcmp(Output, Expected), "%lu: reg %ls wrote '%s', expected '%s'\n", Index, Tests[Index].Arguments,
-           Visible(0, Output), Visible(1, Expected));
-        ExpandText(Tests[Index].Errors, Expected, sizeof(Expected));
-        ok(!strcmp(Errors, Expected), "%lu: reg %ls reported '%s', expected '%s'\n", Index, Tests[Index].Arguments,
-           Visible(0, Errors), Visible(1, Expected));
-    }
+    CheckCompare(Tests, ARRAYSIZE(Tests));
 }
 
 /* reg add keeps REG_DWORD_BIG_ENDIAN data in the order of a REG_DWORD */
@@ -467,6 +474,117 @@ TestBigEndian(VOID)
     ExpandArguments(L"delete {K} /f", Arguments, ARRAYSIZE(Arguments));
     RunToolBounded(L"reg", Arguments, NULL, FALSE, &Result);
     ok(Result == 0, "reg delete returned %lu\n", Result);
+}
+
+#define INCOMPLETE "\r\nNot all keys were successfully accessed. You may have insufficient privileges to perform this operation.\r\n"
+#define UNREADABLE "ERROR: The operation completed successfully.\r\r\n"
+
+/* Creates the key with the value X; with Deny, the key is left unreadable and its handle kept to undo that */
+static HKEY
+CreateCompareKey(PCWSTR Parent, PCWSTR Name, PSECURITY_DESCRIPTOR Deny)
+{
+    WCHAR Path[128];
+    LSTATUS Error;
+    HKEY Handle;
+
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\%ls", Parent, Name);
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, Path, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Handle, NULL);
+    ok(Error == ERROR_SUCCESS, "Creating %ls returned %ld\n", Path, Error);
+    if (Error != ERROR_SUCCESS)
+        return NULL;
+    Error = RegSetValueExW(Handle, L"X", 0, REG_SZ, (const BYTE *)L"1", 2 * sizeof(WCHAR));
+    ok(Error == ERROR_SUCCESS, "Setting X in %ls returned %ld\n", Path, Error);
+    if (!Deny)
+    {
+        RegCloseKey(Handle);
+        return NULL;
+    }
+    Error = RegSetKeySecurity(Handle, DACL_SECURITY_INFORMATION, Deny);
+    ok(Error == ERROR_SUCCESS, "Denying read access to %ls returned %ld\n", Path, Error);
+    ok(!KeyExists(Path), "%ls still opens for reading\n", Path);
+    return Handle;
+}
+
+static VOID
+UnlockCompareKey(HKEY Handle, PSECURITY_DESCRIPTOR Allow)
+{
+    LSTATUS Error;
+
+    if (!Handle)
+        return;
+    Error = RegSetKeySecurity(Handle, DACL_SECURITY_INFORMATION, Allow);
+    ok(Error == ERROR_SUCCESS, "Allowing read access returned %ld\n", Error);
+    RegCloseKey(Handle);
+}
+
+/* A subkey reg compare cannot read is reported on its own, apart from the result */
+static VOID
+TestCompareDenied(VOID)
+{
+    static const MESSAGE_TEST One[] =
+    {
+        { L"compare {K} {C}", NULL, 0, IDENTICAL, "" },
+        { L"compare {K} {C} /s", NULL, 0, IDENTICAL, INCOMPLETE },
+        { L"compare {K} {C} /s /oa", NULL, 0, "= Key: {F}\\Locked\r\n" IDENTICAL, INCOMPLETE },
+        { L"compare {K} {C} /s /on", NULL, 0, IDENTICAL, INCOMPLETE },
+        { L"compare {C} {K} /s", NULL, 0, IDENTICAL, INCOMPLETE },
+        { L"compare {C} {K} /s /oa", NULL, 0, "= Key: {G}\\Locked\r\n" IDENTICAL, INCOMPLETE },
+        { L"compare {K}\\Locked {C}\\Locked", NULL, 1, "", UNREADABLE },
+        { L"compare {C}\\Locked {K}\\Locked /v X", NULL, 1, "", UNREADABLE },
+    };
+    static const MESSAGE_TEST More[] =
+    {
+        { L"compare {K} {C} /s", NULL, 2, "< Key: {F}\\Alone\r\n" DIFFERENT, INCOMPLETE },
+        { L"compare {K} {C} /s /oa", NULL, 2, "= Key: {F}\\Locked\r\n= Key: {F}\\Locked2\r\n< Key: {F}\\Alone\r\n" DIFFERENT,
+          INCOMPLETE },
+        { L"compare {C} {K} /s /oa", NULL, 2, "= Key: {G}\\Locked\r\n= Key: {G}\\Locked2\r\n> Key: {F}\\Alone\r\n" DIFFERENT,
+          INCOMPLETE },
+    };
+    PSECURITY_DESCRIPTOR Deny = NULL, Allow = NULL;
+    HKEY Locked, Second = NULL, Alone = NULL;
+    WCHAR Arguments[256];
+    CHAR Expected[512];
+    LSTATUS Error;
+    DWORD Result;
+
+    RegDeleteTreeW(HKEY_CURRENT_USER, Key);
+    RegDeleteTreeW(HKEY_CURRENT_USER, CopyKey);
+    ok(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(D;;KR;;;WD)(A;;KA;;;WD)", SDDL_REVISION_1, &Deny, NULL),
+       "Converting the denying descriptor failed: %lu\n", GetLastError());
+    ok(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;KA;;;WD)", SDDL_REVISION_1, &Allow, NULL),
+       "Converting the allowing descriptor failed: %lu\n", GetLastError());
+    if (!Deny || !Allow)
+    {
+        LocalFree(Deny);
+        LocalFree(Allow);
+        return;
+    }
+    CreateCompareKey(CopyKey, L"Locked", NULL);
+    Locked = CreateCompareKey(Key, L"Locked", Deny);
+    if (Locked)
+    {
+        CheckCompare(One, ARRAYSIZE(One));
+        ExpandArguments(L"/c reg compare {K} {C} /s /oa 2>&1", Arguments, ARRAYSIZE(Arguments));
+        ok(RunToolBounded(L"cmd", Arguments, NULL, FALSE, &Result), "cmd was stopped after %lu bytes\n", OutputLength);
+        ok(Result == 0, "reg compare in one stream returned %lu\n", Result);
+        ExpandText("= Key: {F}\\Locked\r\n" IDENTICAL INCOMPLETE, Expected, sizeof(Expected));
+        ok(!IsEnglish() || !strcmp(Output, Expected), "reg compare in one stream wrote '%s', expected '%s'\n",
+           Visible(0, Output), Visible(1, Expected));
+        CreateCompareKey(CopyKey, L"Locked2", NULL);
+        Second = CreateCompareKey(Key, L"Locked2", Deny);
+        Alone = CreateCompareKey(Key, L"Alone", Deny);
+        if (Second && Alone)
+            CheckCompare(More, ARRAYSIZE(More));
+    }
+    UnlockCompareKey(Alone, Allow);
+    UnlockCompareKey(Second, Allow);
+    UnlockCompareKey(Locked, Allow);
+    LocalFree(Deny);
+    LocalFree(Allow);
+    Error = RegDeleteTreeW(HKEY_CURRENT_USER, Key);
+    ok(Error == ERROR_SUCCESS, "Removing %ls returned %ld\n", Key, Error);
+    Error = RegDeleteTreeW(HKEY_CURRENT_USER, CopyKey);
+    ok(Error == ERROR_SUCCESS, "Removing %ls returned %ld\n", CopyKey, Error);
 }
 
 START_TEST(reg)
@@ -499,6 +617,7 @@ START_TEST(reg)
         TestMessages();
         TestCompare();
         TestBigEndian();
+        TestCompareDenied();
         LeaveTestFolder();
         DeleteTestFolder(Folder);
     }

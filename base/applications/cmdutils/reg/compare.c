@@ -26,6 +26,7 @@ typedef struct _COMPARE_CONTEXT
     COMPARE_OUTPUT Output;
     REGSAM Sam;
     BOOL Different;
+    BOOL Incomplete;
     PWSTR DefaultName;
     PWSTR ValueFormat;
     PWSTR KeyFormat;
@@ -232,107 +233,167 @@ CompareValues(_Inout_ PCOMPARE_CONTEXT Context, _In_ HKEY First, _In_ PCWSTR Fir
 {
     COMPARE_VALUE FirstValue, SecondValue;
     DWORD Index, Size;
+    LSTATUS Error = ERROR_NO_MORE_ITEMS;
     PWSTR Name;
 
     Name = AllocateName(First, FALSE, &Size);
-    for (Index = 0; Name && EnumerateName(First, FALSE, Index, Name, Size) == ERROR_SUCCESS; ++Index)
+    for (Index = 0; Name; ++Index)
     {
-        if (ReadValue(First, Name, &FirstValue) != ERROR_SUCCESS)
+        Error = EnumerateName(First, FALSE, Index, Name, Size);
+        if (Error != ERROR_SUCCESS)
+            break;
+        Error = ReadValue(First, Name, &FirstValue);
+        if (Error != ERROR_SUCCESS)
+        {
+            Context->Incomplete |= Error != ERROR_FILE_NOT_FOUND;
             continue;
-        if (ReadValue(Second, Name, &SecondValue) == ERROR_SUCCESS)
+        }
+        Error = ReadValue(Second, Name, &SecondValue);
+        if (Error == ERROR_SUCCESS)
         {
             CompareValue(Context, Name, FirstName, &FirstValue, SecondName, &SecondValue);
             free(SecondValue.Data);
         }
-        else
+        else if (Error == ERROR_FILE_NOT_FOUND)
         {
             Context->Different = TRUE;
             if (ShowDifferent(Context))
                 PrintValue(Context, L'<', FirstName, Name, &FirstValue);
         }
+        else
+        {
+            Context->Incomplete = TRUE;
+        }
         free(FirstValue.Data);
     }
+    Context->Incomplete |= !Name || Error != ERROR_NO_MORE_ITEMS;
     free(Name);
 
+    Error = ERROR_NO_MORE_ITEMS;
     Name = AllocateName(Second, FALSE, &Size);
-    for (Index = 0; Name && EnumerateName(Second, FALSE, Index, Name, Size) == ERROR_SUCCESS; ++Index)
+    for (Index = 0; Name; ++Index)
     {
-        if (RegQueryValueExW(First, Name, NULL, NULL, NULL, NULL) == ERROR_SUCCESS)
+        Error = EnumerateName(Second, FALSE, Index, Name, Size);
+        if (Error != ERROR_SUCCESS)
+            break;
+        Error = RegQueryValueExW(First, Name, NULL, NULL, NULL, NULL);
+        if (Error != ERROR_FILE_NOT_FOUND)
+        {
+            Context->Incomplete |= Error != ERROR_SUCCESS;
             continue;
-        if (ReadValue(Second, Name, &SecondValue) != ERROR_SUCCESS)
+        }
+        Error = ReadValue(Second, Name, &SecondValue);
+        if (Error != ERROR_SUCCESS)
+        {
+            Context->Incomplete |= Error != ERROR_FILE_NOT_FOUND;
             continue;
+        }
         Context->Different = TRUE;
         if (ShowDifferent(Context))
             PrintValue(Context, L'>', SecondName, Name, &SecondValue);
         free(SecondValue.Data);
     }
+    Context->Incomplete |= !Name || Error != ERROR_NO_MORE_ITEMS;
     free(Name);
 }
 
+/* A subkey that exists but cannot be opened still counts as present */
 static BOOL
 HasSubkey(_In_ const COMPARE_CONTEXT *Context, _In_ HKEY Key, _In_ PCWSTR Name)
 {
+    LSTATUS Error;
     HKEY Subkey;
 
-    if (RegOpenKeyExW(Key, Name, 0, KEY_READ | Context->Sam, &Subkey) != ERROR_SUCCESS)
-        return FALSE;
-    RegCloseKey(Subkey);
-    return TRUE;
+    Error = RegOpenKeyExW(Key, Name, 0, KEY_READ | Context->Sam, &Subkey);
+    if (Error == ERROR_SUCCESS)
+        RegCloseKey(Subkey);
+    return Error != ERROR_FILE_NOT_FOUND;
 }
 
 static VOID CompareKeys(_Inout_ PCOMPARE_CONTEXT Context, _In_ HKEY First, _In_ PCWSTR FirstName, _In_ HKEY Second,
                         _In_ PCWSTR SecondName, _In_ BOOL Recurse);
+
+static VOID
+CompareSubkey(_Inout_ PCOMPARE_CONTEXT Context, _In_ HKEY First, _In_ PCWSTR FirstName, _In_ HKEY Second,
+              _In_ PCWSTR SecondName, _In_ PCWSTR Name)
+{
+    HKEY FirstSubkey, SecondSubkey;
+    PWSTR FirstPath, SecondPath;
+    LSTATUS Error;
+
+    Error = RegOpenKeyExW(Second, Name, 0, KEY_READ | Context->Sam, &SecondSubkey);
+    if (Error == ERROR_FILE_NOT_FOUND)
+        return;
+    if (ShowSame(Context))
+        PrintKey(Context, L'=', FirstName, Name);
+    if (Error != ERROR_SUCCESS)
+    {
+        Context->Incomplete = TRUE;
+        return;
+    }
+    if (RegOpenKeyExW(First, Name, 0, KEY_READ | Context->Sam, &FirstSubkey) != ERROR_SUCCESS)
+    {
+        Context->Incomplete = TRUE;
+        RegCloseKey(SecondSubkey);
+        return;
+    }
+    FirstPath = build_subkey_path((PWSTR)FirstName, lstrlenW(FirstName), (PWSTR)Name, lstrlenW(Name));
+    SecondPath = build_subkey_path((PWSTR)SecondName, lstrlenW(SecondName), (PWSTR)Name, lstrlenW(Name));
+    if (FirstPath && SecondPath)
+        CompareKeys(Context, FirstSubkey, FirstPath, SecondSubkey, SecondPath, TRUE);
+    else
+        Context->Incomplete = TRUE;
+    free(FirstPath);
+    free(SecondPath);
+    RegCloseKey(SecondSubkey);
+    RegCloseKey(FirstSubkey);
+}
+
+/* Each subkey of Key that Other lacks is named with Mark */
+static VOID
+ListOwnSubkeys(_Inout_ PCOMPARE_CONTEXT Context, _In_ HKEY Key, _In_ PCWSTR KeyName, _In_ HKEY Other, _In_ WCHAR Mark)
+{
+    LSTATUS Error = ERROR_NO_MORE_ITEMS;
+    DWORD Index, Size;
+    PWSTR Name;
+
+    Name = AllocateName(Key, TRUE, &Size);
+    for (Index = 0; Name; ++Index)
+    {
+        Error = EnumerateName(Key, TRUE, Index, Name, Size);
+        if (Error != ERROR_SUCCESS)
+            break;
+        if (HasSubkey(Context, Other, Name))
+            continue;
+        Context->Different = TRUE;
+        if (ShowDifferent(Context))
+            PrintKey(Context, Mark, KeyName, Name);
+    }
+    Context->Incomplete |= !Name || Error != ERROR_NO_MORE_ITEMS;
+    free(Name);
+}
 
 /* Subkeys both keys have are compared first, in the first key's order; then each key's own subkeys are named */
 static VOID
 CompareSubkeys(_Inout_ PCOMPARE_CONTEXT Context, _In_ HKEY First, _In_ PCWSTR FirstName, _In_ HKEY Second,
                _In_ PCWSTR SecondName)
 {
-    HKEY FirstSubkey, SecondSubkey;
-    PWSTR Name, FirstPath, SecondPath;
+    LSTATUS Error = ERROR_NO_MORE_ITEMS;
     DWORD Index, Size;
+    PWSTR Name;
 
     Name = AllocateName(First, TRUE, &Size);
-    for (Index = 0; Name && EnumerateName(First, TRUE, Index, Name, Size) == ERROR_SUCCESS; ++Index)
+    for (Index = 0; Name; ++Index)
     {
-        if (RegOpenKeyExW(First, Name, 0, KEY_READ | Context->Sam, &FirstSubkey) != ERROR_SUCCESS)
-            continue;
-        if (RegOpenKeyExW(Second, Name, 0, KEY_READ | Context->Sam, &SecondSubkey) != ERROR_SUCCESS)
-        {
-            RegCloseKey(FirstSubkey);
-            continue;
-        }
-        if (ShowSame(Context))
-            PrintKey(Context, L'=', FirstName, Name);
-        FirstPath = build_subkey_path((PWSTR)FirstName, lstrlenW(FirstName), Name, lstrlenW(Name));
-        SecondPath = build_subkey_path((PWSTR)SecondName, lstrlenW(SecondName), Name, lstrlenW(Name));
-        if (FirstPath && SecondPath)
-            CompareKeys(Context, FirstSubkey, FirstPath, SecondSubkey, SecondPath, TRUE);
-        free(FirstPath);
-        free(SecondPath);
-        RegCloseKey(SecondSubkey);
-        RegCloseKey(FirstSubkey);
+        Error = EnumerateName(First, TRUE, Index, Name, Size);
+        if (Error != ERROR_SUCCESS)
+            break;
+        CompareSubkey(Context, First, FirstName, Second, SecondName, Name);
     }
-    for (Index = 0; Name && EnumerateName(First, TRUE, Index, Name, Size) == ERROR_SUCCESS; ++Index)
-    {
-        if (HasSubkey(Context, Second, Name))
-            continue;
-        Context->Different = TRUE;
-        if (ShowDifferent(Context))
-            PrintKey(Context, L'<', FirstName, Name);
-    }
+    Context->Incomplete |= !Name || Error != ERROR_NO_MORE_ITEMS;
     free(Name);
-
-    Name = AllocateName(Second, TRUE, &Size);
-    for (Index = 0; Name && EnumerateName(Second, TRUE, Index, Name, Size) == ERROR_SUCCESS; ++Index)
-    {
-        if (HasSubkey(Context, First, Name))
-            continue;
-        Context->Different = TRUE;
-        if (ShowDifferent(Context))
-            PrintKey(Context, L'>', SecondName, Name);
-    }
-    free(Name);
+    ListOwnSubkeys(Context, First, FirstName, Second, L'<');
+    ListOwnSubkeys(Context, Second, SecondName, First, L'>');
 }
 
 static VOID
@@ -379,25 +440,49 @@ SameKey(_In_ HKEY FirstRoot, _In_opt_ PCWSTR FirstPath, _In_ HKEY SecondRoot, _I
     return !lstrcmpiW(FirstPath ? FirstPath : L"", SecondPath ? SecondPath : L"");
 }
 
+static VOID
+PrintFailure(_In_ DWORD Code)
+{
+    PWSTR Text;
+
+    if (!FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
+                        Code, 0, (PWSTR)&Text, 0, NULL))
+    {
+        CmdPrintResource(STD_ERROR_HANDLE, STRING_LNT_COMPARE_FAILED, L"\n");
+        return;
+    }
+    CmdPrintResource(STD_ERROR_HANDLE, STRING_LNT_COMPARE_FAILED, Text);
+    LocalFree(Text);
+}
+
+static int
+OpenFailed(_In_ LSTATUS Error)
+{
+    /* A key that exists but cannot be read is reported with the text of ERROR_SUCCESS */
+    if (Error != ERROR_FILE_NOT_FOUND)
+        PrintFailure(ERROR_SUCCESS);
+    else
+        output_message(STRING_KEY_NONEXIST);
+    return COMPARE_FAILED;
+}
+
 static int
 RunCompare(_Inout_ PCOMPARE_CONTEXT Context, _In_ HKEY FirstRoot, _In_opt_ PCWSTR FirstPath, _In_ HKEY SecondRoot,
            _In_opt_ PCWSTR SecondPath, _In_opt_ PCWSTR ValueName, _In_ BOOL Recurse)
 {
     COMPARE_VALUE FirstValue, SecondValue;
     PWSTR FirstName, SecondName;
-    BOOL Missing = FALSE;
+    LSTATUS Error, ValueError = ERROR_SUCCESS;
     HKEY First, Second;
 
-    if (RegOpenKeyExW(FirstRoot, FirstPath, 0, KEY_READ | Context->Sam, &First) != ERROR_SUCCESS)
-    {
-        output_message(STRING_KEY_NONEXIST);
-        return COMPARE_FAILED;
-    }
-    if (RegOpenKeyExW(SecondRoot, SecondPath, 0, KEY_READ | Context->Sam, &Second) != ERROR_SUCCESS)
+    Error = RegOpenKeyExW(FirstRoot, FirstPath, 0, KEY_READ | Context->Sam, &First);
+    if (Error != ERROR_SUCCESS)
+        return OpenFailed(Error);
+    Error = RegOpenKeyExW(SecondRoot, SecondPath, 0, KEY_READ | Context->Sam, &Second);
+    if (Error != ERROR_SUCCESS)
     {
         RegCloseKey(First);
-        output_message(STRING_KEY_NONEXIST);
-        return COMPARE_FAILED;
+        return OpenFailed(Error);
     }
     FirstName = get_long_key(FirstRoot, (PWSTR)FirstPath);
     SecondName = get_long_key(SecondRoot, (PWSTR)SecondPath);
@@ -406,22 +491,19 @@ RunCompare(_Inout_ PCOMPARE_CONTEXT Context, _In_ HKEY FirstRoot, _In_opt_ PCWST
     {
         CompareKeys(Context, First, FirstName, Second, SecondName, Recurse);
     }
-    else if (ReadValue(First, ValueName, &FirstValue) != ERROR_SUCCESS)
-    {
-        Missing = TRUE;
-    }
     else
     {
-        if (ReadValue(Second, ValueName, &SecondValue) == ERROR_SUCCESS)
+        ValueError = ReadValue(First, ValueName, &FirstValue);
+        if (ValueError == ERROR_SUCCESS)
         {
-            CompareValue(Context, ValueName, FirstName, &FirstValue, SecondName, &SecondValue);
-            free(SecondValue.Data);
+            ValueError = ReadValue(Second, ValueName, &SecondValue);
+            if (ValueError == ERROR_SUCCESS)
+            {
+                CompareValue(Context, ValueName, FirstName, &FirstValue, SecondName, &SecondValue);
+                free(SecondValue.Data);
+            }
+            free(FirstValue.Data);
         }
-        else
-        {
-            Missing = TRUE;
-        }
-        free(FirstValue.Data);
     }
 
     free(FirstName);
@@ -429,13 +511,20 @@ RunCompare(_Inout_ PCOMPARE_CONTEXT Context, _In_ HKEY FirstRoot, _In_opt_ PCWST
     RegCloseKey(Second);
     RegCloseKey(First);
 
-    if (Missing)
+    if (ValueError == ERROR_FILE_NOT_FOUND)
     {
         output_message(STRING_VALUE_NONEXIST);
         return COMPARE_FAILED;
     }
+    if (ValueError != ERROR_SUCCESS)
+    {
+        PrintFailure(ValueError);
+        return COMPARE_FAILED;
+    }
     CmdPrintResource(STD_OUTPUT_HANDLE, Context->Different ? STRING_LNT_COMPARE_DIFFERENT : STRING_LNT_COMPARE_IDENTICAL);
     output_message(STRING_SUCCESS);
+    if (Context->Incomplete)
+        CmdPrintResource(STD_ERROR_HANDLE, STRING_LNT_COMPARE_INCOMPLETE);
     return Context->Different ? COMPARE_DIFFERENT : COMPARE_IDENTICAL;
 }
 
