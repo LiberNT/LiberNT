@@ -1727,6 +1727,10 @@ W32KAPI NTSTATUS WINAPI NtUnBindCompositionSurface( void );
 W32KAPI NTSTATUS WINAPI NtUpdateInputSinkTransforms( void );
 W32KAPI NTSTATUS WINAPI NtValidateCompositionSurfaceHandle( void );
 W32KAPI NTSTATUS WINAPI NtVisualCaptureBits( void );
+W32KAPI BOOL     WINAPI NtUserPlayEventSound( void );
+W32KAPI BOOL     WINAPI NtUserDoSoundConnect( void );
+W32KAPI BOOL     WINAPI NtUserDoSoundDisconnect( void );
+W32KAPI BOOL     WINAPI NtUserTraceLoggingSendMixedModeTelemetry( void );
 
 /* NtUserCallNoParam codes, not compatible with Windows */
 enum

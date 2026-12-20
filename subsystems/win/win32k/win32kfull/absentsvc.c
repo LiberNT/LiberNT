@@ -2438,3 +2438,42 @@ NtUserDragObject(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
     return 0;
 }
+
+/* TODO: event sounds and beeps are not played; each request succeeds silently */
+BOOL
+APIENTRY
+NtUserMessageBeep(
+    _In_ UINT Type)
+{
+    UNREFERENCED_PARAMETER(Type);
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserPlayEventSound(VOID)
+{
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserDoSoundConnect(VOID)
+{
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserDoSoundDisconnect(VOID)
+{
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserTraceLoggingSendMixedModeTelemetry(VOID)
+{
+    /* TODO: telemetry is not collected */
+    return TRUE;
+}

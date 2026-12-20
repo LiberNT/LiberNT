@@ -9178,3 +9178,23 @@ NTSTATUS WINAPI wow64_NtVisualCaptureBits( UINT *args )
 {
     return NtVisualCaptureBits();
 }
+
+NTSTATUS WINAPI wow64_NtUserPlayEventSound( UINT *args )
+{
+    return NtUserPlayEventSound();
+}
+
+NTSTATUS WINAPI wow64_NtUserDoSoundConnect( UINT *args )
+{
+    return NtUserDoSoundConnect();
+}
+
+NTSTATUS WINAPI wow64_NtUserDoSoundDisconnect( UINT *args )
+{
+    return NtUserDoSoundDisconnect();
+}
+
+NTSTATUS WINAPI wow64_NtUserTraceLoggingSendMixedModeTelemetry( UINT *args )
+{
+    return NtUserTraceLoggingSendMixedModeTelemetry();
+}

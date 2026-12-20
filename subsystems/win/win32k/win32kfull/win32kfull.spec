@@ -1191,3 +1191,8 @@
 @ stdcall NtUpdateInputSinkTransforms()
 @ stdcall NtValidateCompositionSurfaceHandle()
 @ stdcall NtVisualCaptureBits()
+@ stdcall NtUserMessageBeep(long)
+@ stdcall NtUserPlayEventSound()
+@ stdcall NtUserDoSoundConnect()
+@ stdcall NtUserDoSoundDisconnect()
+@ stdcall NtUserTraceLoggingSendMixedModeTelemetry()
