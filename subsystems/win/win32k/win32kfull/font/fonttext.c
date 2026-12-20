@@ -238,6 +238,143 @@ W32kTextDraw(
     return Result;
 }
 
+static
+VOID
+W32kTextAdvance(
+    _Inout_ INT *X,
+    _Inout_ INT *Y,
+    _In_ UINT Flags,
+    _In_opt_ const INT *Dx,
+    _In_ UINT Index,
+    _In_ const GLYPHMETRICS *Metrics)
+{
+    if (Dx == NULL)
+    {
+        *X += Metrics->gmCellIncX;
+        *Y += Metrics->gmCellIncY;
+    }
+    else if (Flags & ETO_PDY)
+    {
+        *X += Dx[Index * 2];
+        *Y += Dx[Index * 2 + 1];
+    }
+    else
+    {
+        *X += Dx[Index];
+    }
+}
+
+static
+BOOLEAN
+W32kTextTakesSubpixel(
+    _In_ DC *dc)
+{
+    PW32K_DC Object = dc->Dc;
+
+    if (dc->aa_flags != WINE_GGO_HRGB_BITMAP && dc->aa_flags != WINE_GGO_HBGR_BITMAP &&
+        dc->aa_flags != WINE_GGO_VRGB_BITMAP && dc->aa_flags != WINE_GGO_VBGR_BITMAP)
+    {
+        return FALSE;
+    }
+    return Object->Surface != NULL && W32kEngBitsPerPixel(Object->Surface->SurfObj.iBitmapFormat) > 8;
+}
+
+static
+BOOL
+W32kTextSubpixelGlyphs(
+    _In_ DC *dc,
+    _In_ INT x,
+    _In_ INT y,
+    _In_ UINT flags,
+    _In_opt_ const RECT *rect,
+    _In_reads_(count) const WCHAR *str,
+    _In_ UINT count,
+    _In_opt_ const INT *dx)
+{
+    PHYSDEV Dev = GET_DC_PHYSDEV(dc, pGetGlyphOutline);
+    PW32K_DC Object = dc->Dc;
+    PW32K_SUBPIXEL_GLYPH Glyphs;
+    GLYPHMETRICS Metrics;
+    PUCHAR Scratch, Source;
+    RECTL Box = { MAXLONG, MAXLONG, MINLONG, MINLONG }, Limit;
+    W32K_DRAW Draw;
+    UINT Format, Index;
+    ULONG Drawn = 0, Width, Height;
+    PULONG Coverage;
+    DWORD Size;
+    BOOL Result = TRUE;
+
+    ASSERT(Object->FontState.Owner == KeGetCurrentThread());
+    ASSERT(count != 0);
+    if (count > MAXULONG / sizeof(*Glyphs))
+        return FALSE;
+    Format = dc->aa_flags | ((flags & ETO_GLYPH_INDEX) ? GGO_GLYPH_INDEX : 0);
+    Glyphs = W32kFontAlloc((SIZE_T)count * sizeof(*Glyphs), TRUE);
+    Scratch = W32kFontAlloc(W32K_TEXT_SCRATCH, FALSE);
+    if (Glyphs == NULL || Scratch == NULL)
+    {
+        W32kFontFree(Scratch);
+        W32kFontFree(Glyphs);
+        return FALSE;
+    }
+
+    for (Index = 0; Index < count; Index++)
+    {
+        if (!W32kTextFetchGlyph(Dev, str[Index], Format, Scratch, &Metrics, &Size, &Source))
+            continue;
+        Width = Metrics.gmBlackBoxX;
+        Height = Metrics.gmBlackBoxY;
+        Coverage = NULL;
+        if (Source != NULL && Width != 0 && Height != 0 && Width <= 0x8000 && Height <= 0x8000 &&
+            (ULONGLONG)Width * Height * sizeof(ULONG) <= Size)
+        {
+            if (Source == Scratch)
+            {
+                Coverage = W32kFontAlloc((SIZE_T)Width * Height * sizeof(ULONG), FALSE);
+                if (Coverage != NULL)
+                    RtlCopyMemory(Coverage, Scratch, (SIZE_T)Width * Height * sizeof(ULONG));
+            }
+            else
+            {
+                Coverage = (PULONG)Source;
+                Source = NULL;
+            }
+        }
+        if (Source != NULL && Source != Scratch)
+            W32kFontFree(Source);
+        if (Coverage != NULL)
+        {
+            Glyphs[Drawn].Origin.x = x + Object->Origin.x + Metrics.gmptGlyphOrigin.x;
+            Glyphs[Drawn].Origin.y = y + Object->Origin.y - Metrics.gmptGlyphOrigin.y;
+            Glyphs[Drawn].Size.cx = (LONG)Width;
+            Glyphs[Drawn].Size.cy = (LONG)Height;
+            Glyphs[Drawn].Coverage = Coverage;
+            Box.left = min(Box.left, Glyphs[Drawn].Origin.x);
+            Box.top = min(Box.top, Glyphs[Drawn].Origin.y);
+            Box.right = max(Box.right, Glyphs[Drawn].Origin.x + (LONG)Width);
+            Box.bottom = max(Box.bottom, Glyphs[Drawn].Origin.y + (LONG)Height);
+            Drawn++;
+        }
+        W32kTextAdvance(&x, &y, flags, dx, Index, &Metrics);
+    }
+
+    if (Drawn != 0)
+    {
+        if (flags & ETO_CLIPPED)
+            W32kTextDeviceToSurface(Object, rect, &Limit);
+        if (W32kDrawBegin(Object, &Draw, (flags & ETO_CLIPPED) ? &Limit : NULL))
+        {
+            Result = W32kDrawSubpixelText(&Draw, &Box, Glyphs, Drawn, dc->attr->text_color);
+            W32kDrawEnd(&Draw);
+        }
+    }
+    for (Index = 0; Index < Drawn; Index++)
+        W32kFontFree((PVOID)Glyphs[Index].Coverage);
+    W32kFontFree(Scratch);
+    W32kFontFree(Glyphs);
+    return Result;
+}
+
 BOOL
 W32kFontTextGlyphs(
     DC *dc,
@@ -267,7 +404,8 @@ W32kFontTextGlyphs(
         return TRUE;
     if (count > MAXULONG / sizeof(GLYPHPOS))
         return FALSE;
-    /* FIXME: ClearType (subpixel) font smoothing is rendered as gray antialiasing */
+    if (W32kTextTakesSubpixel(dc))
+        return W32kTextSubpixelGlyphs(dc, x, y, flags, rect, str, count, dx);
     Gray = dc->aa_flags != GGO_BITMAP;
     Format = (Gray ? GGO_GRAY4_BITMAP : GGO_BITMAP) | ((flags & ETO_GLYPH_INDEX) ? GGO_GLYPH_INDEX : 0);
     Glyphs = W32kFontAlloc((SIZE_T)count * sizeof(GLYPHPOS), TRUE);
@@ -301,23 +439,7 @@ W32kFontTextGlyphs(
                 Drawn++;
             }
         }
-        if (dx != NULL)
-        {
-            if (flags & ETO_PDY)
-            {
-                x += dx[Index * 2];
-                y += dx[Index * 2 + 1];
-            }
-            else
-            {
-                x += dx[Index];
-            }
-        }
-        else
-        {
-            x += Metrics.gmCellIncX;
-            y += Metrics.gmCellIncY;
-        }
+        W32kTextAdvance(&x, &y, flags, dx, Index, &Metrics);
     }
 
     if (Drawn != 0)

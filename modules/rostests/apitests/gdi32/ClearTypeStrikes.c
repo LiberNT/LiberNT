@@ -81,6 +81,7 @@ static VOID TestSessionSmoothing(VOID)
     ok(SystemParametersInfoW(SPI_SETFONTSMOOTHINGTYPE, 0, (PVOID)FE_FONTSMOOTHINGCLEARTYPE, 0), "Setting ClearType failed\n");
     Colours = SessionSmoothedColours(-28, &Fringed);
     ok(Colours > 8, "ClearType draws %d colours instead of smoothed text\n", Colours);
+    ok(Fringed, "ClearType draws no coloured fringes\n");
 }
 
 START_TEST(ClearTypeStrikes)

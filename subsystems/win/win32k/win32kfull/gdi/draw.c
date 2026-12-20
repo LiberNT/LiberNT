@@ -641,6 +641,136 @@ W32kDrawText(
     return Result != FALSE;
 }
 
+typedef struct _W32K_SUBPIXEL_XLATES
+{
+    W32K_XLATE Read;
+    W32K_XLATE Write;
+} W32K_SUBPIXEL_XLATES, *PW32K_SUBPIXEL_XLATES;
+
+static
+ULONG
+W32kDrawBlendChannel(
+    _In_ ULONG Back,
+    _In_ ULONG Fore,
+    _In_ ULONG Coverage)
+{
+    ASSERT(Back <= 0xFF);
+    ASSERT(Fore <= 0xFF);
+    ASSERT(Coverage <= 0xFF);
+    return (Back * (0xFF - Coverage) + Fore * Coverage + 0x7F) / 0xFF;
+}
+
+static
+VOID
+W32kDrawBlendSubpixelGlyph(
+    _Inout_ SURFOBJ *Target,
+    _In_ const RECTL *Box,
+    _In_ const W32K_SUBPIXEL_GLYPH *Glyph,
+    _In_ ULONG Fore)
+{
+    LONG X, Y;
+
+    ASSERT(Target->iBitmapFormat == BMF_32BPP);
+    ASSERT(Target->sizlBitmap.cx == Box->right - Box->left);
+    ASSERT(Target->sizlBitmap.cy == Box->bottom - Box->top);
+    for (Y = 0; Y < Glyph->Size.cy; Y++)
+    {
+        LONG TargetY = Glyph->Origin.y + Y - Box->top;
+        const ULONG *Source = Glyph->Coverage + (SIZE_T)Y * (SIZE_T)Glyph->Size.cx;
+        PULONG Row;
+
+        if (TargetY < 0 || TargetY >= Target->sizlBitmap.cy)
+            continue;
+        Row = (PULONG)((PUCHAR)Target->pvScan0 + (LONG_PTR)TargetY * Target->lDelta);
+        for (X = 0; X < Glyph->Size.cx; X++)
+        {
+            LONG TargetX = Glyph->Origin.x + X - Box->left;
+            ULONG Coverage = Source[X];
+            ULONG Back;
+
+            if (Coverage == 0 || TargetX < 0 || TargetX >= Target->sizlBitmap.cx)
+                continue;
+            Back = Row[TargetX];
+            Row[TargetX] = W32kDrawBlendChannel(Back & 0xFF, Fore & 0xFF, (Coverage >> 16) & 0xFF) |
+                           (W32kDrawBlendChannel((Back >> 8) & 0xFF, (Fore >> 8) & 0xFF, (Coverage >> 8) & 0xFF) << 8) |
+                           (W32kDrawBlendChannel((Back >> 16) & 0xFF, (Fore >> 16) & 0xFF, Coverage & 0xFF) << 16);
+        }
+    }
+}
+
+BOOLEAN
+W32kDrawSubpixelText(
+    _Inout_ PW32K_DRAW Draw,
+    _In_ const RECTL *Bounds,
+    _In_reads_(Count) const W32K_SUBPIXEL_GLYPH *Glyphs,
+    _In_ ULONG Count,
+    _In_ COLORREF Color)
+{
+    PW32K_SUBPIXEL_XLATES Xlates;
+    PW32K_PALETTE Palette = NULL;
+    HPALETTE PaletteHandle;
+    SURFOBJ *Temp = NULL;
+    HSURF Handle = NULL;
+    POINTL Corner, Zero = { 0, 0 };
+    RECTL Box, Local;
+    SIZEL Extent;
+    ULONG Fore, Index;
+    BOOLEAN Result = FALSE;
+
+    ASSERT(Draw->Active);
+    ASSERT(Count == 0 || Glyphs != NULL);
+    Box.left = max(Bounds->left, max(Draw->Clip.ClipObj.rclBounds.left, 0));
+    Box.top = max(Bounds->top, max(Draw->Clip.ClipObj.rclBounds.top, 0));
+    Box.right = min(Bounds->right, min(Draw->Clip.ClipObj.rclBounds.right, Draw->Surface->sizlBitmap.cx));
+    Box.bottom = min(Bounds->bottom, min(Draw->Clip.ClipObj.rclBounds.bottom, Draw->Surface->sizlBitmap.cy));
+    if (Count == 0 || Box.left >= Box.right || Box.top >= Box.bottom)
+        return TRUE;
+
+    Xlates = ExAllocatePoolZero(PagedPool, sizeof(*Xlates), W32K_TAG_GDIFULL);
+    if (Xlates == NULL)
+        return FALSE;
+    Extent.cx = Box.right - Box.left;
+    Extent.cy = Box.bottom - Box.top;
+    PaletteHandle = EngCreatePalette(PAL_RGB, 0, NULL, 0, 0, 0);
+    if (PaletteHandle != NULL)
+        Palette = W32kEngReferencePalette(PaletteHandle);
+    if (Palette != NULL)
+        Handle = (HSURF)EngCreateBitmap(Extent, Extent.cx * (LONG)sizeof(ULONG), BMF_32BPP, BMF_TOPDOWN, NULL);
+    if (Handle != NULL)
+        Temp = EngLockSurface(Handle);
+    if (Temp != NULL)
+    {
+        W32kEngInitXlate(&Xlates->Read, Draw->Palette, Palette);
+        W32kEngInitXlate(&Xlates->Write, Palette, Draw->Palette);
+        Local.left = 0;
+        Local.top = 0;
+        Local.right = Extent.cx;
+        Local.bottom = Extent.cy;
+        Corner.x = Box.left;
+        Corner.y = Box.top;
+        if (W32kEngSurfaceBitBlt(Temp, Draw->Surface, NULL, NULL, &Xlates->Read.XlateObj, &Local, &Corner, NULL, NULL,
+                                 NULL, 0xCCCC))
+        {
+            Fore = W32kEngTranslate(&Xlates->Read.XlateObj, W32kDrawColor(Draw, Color)) & 0x00FFFFFF;
+            /* FIXME: ClearType coverage is blended linearly, without the gamma ramp of the font smoothing settings */
+            for (Index = 0; Index < Count; Index++)
+                W32kDrawBlendSubpixelGlyph(Temp, &Box, &Glyphs[Index], Fore);
+            Result = W32kDrawBlt(Draw, &Box, Temp, &Zero, &Xlates->Write.XlateObj, NULL, 0xCCCC);
+        }
+    }
+
+    if (Temp != NULL)
+        EngUnlockSurface(Temp);
+    if (Handle != NULL)
+        EngDeleteSurface(Handle);
+    if (Palette != NULL)
+        W32kDereferenceGdiObject(Palette);
+    if (PaletteHandle != NULL)
+        EngDeletePalette(PaletteHandle);
+    ExFreePoolWithTag(Xlates, W32K_TAG_GDIFULL);
+    return Result;
+}
+
 static
 VOID
 W32kDrawBrushOrigin(
