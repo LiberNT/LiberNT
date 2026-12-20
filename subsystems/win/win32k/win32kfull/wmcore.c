@@ -383,7 +383,8 @@ static const W32K_FULL_CALLBACKS W32kCallbacks =
     W32kUpdateSystemColorObjects,
     W32kGetDcEnumClip,
     W32kDeleteDce,
-    W32kClipboardWindowStationDelete
+    W32kClipboardWindowStationDelete,
+    W32kTopLevelWindow
 };
 
 NTSTATUS

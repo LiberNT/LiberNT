@@ -107,7 +107,7 @@ NTAPI
 DwmKmDComposition(
     _In_ ULONG_PTR Param)
 {
-    /* TODO: carry the request to win32kfull once its composition is ported; there is no compositor until then */
+    /* TODO: carry the request to W32kDCompositionCall in win32kbase once the compositor attach is ported; there is no compositor until then */
     UNREFERENCED_PARAMETER(Param);
     return STATUS_NOT_IMPLEMENTED;
 }

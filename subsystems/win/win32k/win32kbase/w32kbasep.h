@@ -27,6 +27,9 @@
 #include "../include/w32kbase.h"
 
 VOID W32kReleaseThreadLayout(_Inout_ PW32K_THREAD W32Thread);
+VOID W32kDCompositionProcessExit(_Inout_ PW32K_PROCESS ProcessInfo);
+NTSTATUS W32kReferenceInputSink(_In_ HANDLE SinkHandle, _Outptr_ PVOID *Sink);
+HWND W32kInputSinkMouseWindow(_In_ PVOID Object);
 
 #define W32K_TAG_PROCESS 'pK3W'
 #define W32K_TAG_THREAD 'tK3W'

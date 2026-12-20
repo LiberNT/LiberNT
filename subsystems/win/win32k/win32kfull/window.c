@@ -88,6 +88,25 @@ W32kGetDesktopWindow(
     return FullDesktop != NULL ? FullDesktop->DesktopWindow : NULL;
 }
 
+HWND
+NTAPI
+W32kTopLevelWindow(
+    _In_ HWND Handle)
+{
+    PW32K_WINDOW Window;
+    PW32K_WINDOW Desktop;
+
+    ASSERT(W32kIsUserLocked());
+
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+        return NULL;
+    Desktop = W32kGetDesktopWindow(Window->Desktop);
+    while (Window->Parent != NULL && Window->Parent != Desktop)
+        Window = Window->Parent;
+    return W32kWindowHandle(Window);
+}
+
 static
 HWND
 W32kViewHandle(
@@ -376,6 +395,7 @@ W32kFreeWindowObject(
     W32kFreeUipiFilter(&Window->MessageFilter);
     W32kShutdownBlockWindowGone(Window);
     W32kTooltipDismissWindowGone(Window);
+    W32kDCompositionWindowDestroyed(W32kWindowHandle(Window));
     Window->Flags |= W32K_WINDOW_KERNEL_DESTROYED;
     W32kDestroyUserObject(Window);
 }

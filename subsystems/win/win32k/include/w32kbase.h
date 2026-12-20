@@ -92,6 +92,7 @@ typedef struct _W32K_PROCESS
     PVOID GdiState;
     PW32K_DESKTOP StartupDesktop;
     HANDLE StartupDesktopHandle;
+    PVOID CompositionState;
 } W32K_PROCESS, *PW32K_PROCESS;
 
 #define W32K_PROCESS_CONNECTED 0x00000001UL
@@ -129,6 +130,7 @@ typedef struct _W32K_FULL_CALLBACKS
     BOOLEAN (NTAPI *GetDcEnumClip)(_In_ HDC Dc, _Out_ PPOINT Origin, _Out_ PRECT Clip);
     BOOLEAN (NTAPI *DeleteDc)(_In_ HDC Dc);
     VOID (NTAPI *WindowStationDelete)(_Inout_ PW32K_WINSTA WindowStation);
+    HWND (NTAPI *TopLevelWindow)(_In_ HWND Window);
 } W32K_FULL_CALLBACKS, *PW32K_FULL_CALLBACKS;
 
 W32KBASEAPI NTSTATUS NTAPI W32kBaseInitialize(VOID);
@@ -148,6 +150,15 @@ W32KBASEAPI ULONG NTAPI W32kLeaveUserForCallout(VOID);
 W32KBASEAPI VOID NTAPI W32kEnterUserAfterCallout(_In_ ULONG Depth);
 W32KBASEAPI BOOLEAN NTAPI W32kIsUserLocked(VOID);
 W32KBASEAPI LONG NTAPI W32kGetSystemMetric(_In_ INT Index);
+
+W32KBASEAPI VOID NTAPI W32kSetCompositor(_In_opt_ PEPROCESS Process);
+W32KBASEAPI NTSTATUS NTAPI W32kDCompositionCall(_In_ PVOID Request);
+W32KBASEAPI VOID NTAPI W32kDCompositionDisconnectProcess(_In_ PEPROCESS Process);
+W32KBASEAPI VOID NTAPI W32kDCompositionWindowDestroyed(_In_ HWND Window);
+W32KBASEAPI ULONG NTAPI W32kDCompositionQueryWindowTargets(_In_ HWND TopLevel);
+W32KBASEAPI BOOLEAN NTAPI W32kDCompositionHasPending(VOID);
+W32KBASEAPI BOOLEAN NTAPI W32kDCompositionHasInputRegions(VOID);
+W32KBASEAPI BOOLEAN NTAPI W32kDCompositionInputFromPoint(_In_ HWND Window, _In_ BOOLEAN Topmost, _In_ LONG X, _In_ LONG Y, _Out_ HWND *SinkWindow, _Out_writes_(16) ULONG *Transform);
 
 W32KBASEAPI VOID NTAPI W32kSetLastError(_In_ ULONG Error);
 W32KBASEAPI VOID NTAPI W32kSetLastNtError(_In_ NTSTATUS Status);

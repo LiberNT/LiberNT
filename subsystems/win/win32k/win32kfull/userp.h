@@ -584,6 +584,7 @@ BOOLEAN W32kDestroyWindow(_Inout_ PW32K_WINDOW Window);
 VOID W32kUpdateWindowView(_In_ PW32K_WINDOW Window);
 VOID W32kLinkWindow(_Inout_ PW32K_WINDOW Window, _In_ PW32K_WINDOW Parent, _In_opt_ HWND InsertAfter);
 PW32K_WINDOW W32kGetDesktopWindow(_In_ PW32K_DESKTOP Desktop);
+HWND NTAPI W32kTopLevelWindow(_In_ HWND Handle);
 BOOLEAN W32kIsChildOf(_In_ PW32K_WINDOW Window, _In_ PW32K_WINDOW Parent);
 LRESULT NTAPI W32kDesktopServerProc(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam);
 LRESULT NTAPI W32kMessageServerProc(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam);

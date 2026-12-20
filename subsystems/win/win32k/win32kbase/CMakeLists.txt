@@ -16,6 +16,8 @@ list(APPEND SOURCE
     usrhandle.c
     threadlock.c
     winsta.c
+    dcomp/dcomposition.c
+    dcomp/inputsink.c
     eng/engblt.c
     eng/engclip.c
     eng/engmem.c

@@ -72,6 +72,7 @@ W32kDestroyProcessState(
     ASSERT(IsListEmpty(&W32Process->Threads));
 
     W32kEnterUserExclusive();
+    W32kDCompositionProcessExit(W32Process);
     if (W32kFullCallbacks.ProcessExit != NULL)
         W32kFullCallbacks.ProcessExit(W32Process);
     W32kDestroyProcessUserObjects(W32Process);

@@ -41,6 +41,7 @@ W32kRegisterFullCallbacks(
     ASSERT(Callbacks->DesktopCreate != NULL);
     ASSERT(Callbacks->DesktopDelete != NULL);
     ASSERT(Callbacks->WindowStationDelete != NULL);
+    ASSERT(Callbacks->TopLevelWindow != NULL);
 
     W32kFullCallbacks = *Callbacks;
 }
