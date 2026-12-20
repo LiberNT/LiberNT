@@ -4,7 +4,6 @@ spec2def(imm32.dll imm32.spec ADD_IMPORTLIB)
 add_library(imm32 MODULE
     ime.c
     imm.c
-    stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/imm32_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/imm32.def)
 
