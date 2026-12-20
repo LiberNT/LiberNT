@@ -319,7 +319,7 @@ Enter HELP <command> for further information on any of the above commands.\n"
 }
 
 /* Compiled into every language set: a block with no translation falls back to it */
-/* TODO: translations of the move and mklink messages */
+/* TODO: translations of the move, mklink and copy messages */
 STRINGTABLE
 {
     WCMD_LNT_SYNTAXERR, "The syntax of the command is incorrect.\n"
@@ -331,6 +331,10 @@ STRINGTABLE
     WCMD_LNT_HARDLINKED, "Hardlink created for %1 <<===>> %2\n"
     WCMD_LNT_SYMLINKED, "symbolic link created for %1 <<===>> %2\n"
     WCMD_LNT_JUNCTIONED, "Junction created for %1 <<===>> %2\n"
+    WCMD_LNT_OVERWRITE_KEYS, "YNA"
+    WCMD_LNT_OVERWRITE, "Overwrite %1? (Yes/No/All): "
+    WCMD_LNT_FILESCOPIED, "%1!9u! file(s) copied.\n"
+    WCMD_LNT_NOCOPYTOSELF, "The file cannot be copied onto itself.\n"
     WCMD_LNT_MKLINKUSAGE, "Use a new name to refer to a file or directory.\n\
 \n\
 MKLINK [[/D] | [/H] | [/J]] Link Target\n\
