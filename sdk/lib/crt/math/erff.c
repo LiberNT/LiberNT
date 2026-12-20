@@ -14,6 +14,7 @@
  */
 
 #include "libm.h"
+#include <fenv.h>
 
 static const float
 erx  =  8.4506291151e-01, /* 0x3f58560b */
@@ -177,10 +178,43 @@ float __cdecl erfcf(float x)
 		return 0.5f - (x - 0.5f + x*y);
 	}
 	if (ix < 0x41e00000) {  /* |x| < 28 */
-		return sign ? 2 - erfc2(ix,x) : erfc2(ix,x);
+		if (!sign) {
+			/* Windows 11 reports ERANGE exactly when the positive result
+			   rounds to zero: measured on Windows 11 (x290) errno=0 at
+			   x=10 where the subnormal result is nonzero, errno=ERANGE
+			   from x=11 where it is exactly 0. */
+			float z = erfc2(ix,x);
+			if (z == 0.0f)
+				errno = ERANGE;
+			return z;
+		}
+		{
+			/* Windows 11 raises no exception when the result rounds to
+			   exactly 2.0, wherever inside the region the saturation
+			   boundary lies: measured on Windows 11 (frontierprobe x289,
+			   both architectures) the sticky flags flip off exactly at
+			   the saturation point, not at a fixed input threshold.
+			   Capture the incoming flags and restore them when the
+			   computation saturates, so the rounding leaves no trace. */
+			int raised = fetestexcept(FE_ALL_EXCEPT);
+			float z = 2.0f - erfc2(ix,x);
+			if (z == 2.0f) {
+				feclearexcept(FE_ALL_EXCEPT);
+				feraiseexcept(raised);
+			}
+			return z;
+		}
 	}
 	if (sign)
-		return 2 - FLT_MIN;
+		/* x <= -28: the saturated result is a plain constant on
+		   Windows 11, without the subtraction that would raise
+		   inexact and underflow. */
+		return 2.0f;
+	/* Windows 11 raises underflow and inexact for the saturated positive
+	   result: measured on Windows 11 (frontierprobe x289, x in [50,1000],
+	   both architectures). fp_barrierf forces the multiplication at
+	   runtime so the underflowing product raises the exceptions; the
+	   compile-time-folded constant leaves no trace. */
 	errno = ERANGE;
-	return FLT_MIN * FLT_MIN;
+	return fp_barrierf(FLT_MIN) * FLT_MIN;
 }

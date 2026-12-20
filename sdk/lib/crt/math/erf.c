@@ -104,6 +104,7 @@
  */
 
 #include "libm.h"
+#include <fenv.h>
 
 static const double
 erx  = 8.45062911510467529297e-01, /* 0x3FEB0AC1, 0x60000000 */
@@ -225,6 +226,16 @@ double __cdecl erf(double x)
 	}
 	if (ix < 0x3feb0000) {  /* |x| < 0.84375 */
 		if (ix < 0x3e300000) {  /* |x| < 2**-28 */
+			/* Windows 11 reports underflow as well as inexact for tiny
+			   inputs: the evaluation produces a subnormal inexact
+			   intermediate. Measured on Windows 11 (x291/x292): contiguous
+			   fp=3 for both signs from the least subnormal through
+			   4e-151, fp=1 from 4.5e-151 upward, both architectures. */
+			if (x != 0 && fabs(x) < 4.25e-151) {
+				static volatile double tiny = 2.2250738585072014e-308;
+				volatile double sink = tiny * tiny;
+				(void)sink;
+			}
 			/* avoid underflow */
 			return 0.125*(8*x + efx8*x);
 		}
@@ -255,8 +266,19 @@ double __cdecl erfc(double x)
 		return 2*sign + 1/x;
 	}
 	if (ix < 0x3feb0000) {  /* |x| < 0.84375 */
-		if (ix < 0x3c700000)  /* |x| < 2**-56 */
+		if (ix < 0x3c700000) {  /* |x| < 2**-56 */
+			/* Windows 11 reports underflow as well as inexact for tiny
+			   inputs: the evaluation produces a subnormal inexact
+			   intermediate. Measured on Windows 11 (x291/x292): contiguous
+			   fp=3 for both signs from the least subnormal through
+			   4e-151, fp=1 from 4.5e-151 upward, both architectures. */
+			if (x != 0 && fabs(x) < 4.25e-151) {
+				static volatile double tiny = 2.2250738585072014e-308;
+				volatile double sink = tiny * tiny;
+				(void)sink;
+			}
 			return 1.0 - x;
+		}
 		z = x*x;
 		r = pp0+z*(pp1+z*(pp2+z*(pp3+z*pp4)));
 		s = 1.0+z*(qq1+z*(qq2+z*(qq3+z*(qq4+z*qq5))));
@@ -267,10 +289,30 @@ double __cdecl erfc(double x)
 		return 0.5 - (x - 0.5 + x*y);
 	}
 	if (ix < 0x403c0000) {  /* 0.84375 <= |x| < 28 */
-		return sign ? 2 - erfc2(ix,x) : erfc2(ix,x);
+		if (!sign)
+			return erfc2(ix,x);
+		{
+			/* Windows 11 raises no exception when the result rounds to
+			   exactly 2.0, wherever inside the region the saturation
+			   boundary lies: measured on Windows 11 (frontierprobe x284,
+			   both architectures) the sticky flags flip off exactly at
+			   the saturation point, not at a fixed input threshold.
+			   Capture the incoming flags and restore them when the
+			   computation saturates, so the rounding leaves no trace. */
+			int raised = fetestexcept(FE_ALL_EXCEPT);
+			double z = 2 - erfc2(ix,x);
+			if (z == 2.0) {
+				feclearexcept(FE_ALL_EXCEPT);
+				feraiseexcept(raised);
+			}
+			return z;
+		}
 	}
 	if (sign)
-		return 2 - DBL_MIN;
+		/* x <= -28: the saturated result is a plain constant on
+		   Windows 11, without the subtraction that would raise
+		   inexact and underflow. */
+		return 2.0;
 	errno = ERANGE;
 	return fp_barrier(DBL_MIN) * DBL_MIN;
 }

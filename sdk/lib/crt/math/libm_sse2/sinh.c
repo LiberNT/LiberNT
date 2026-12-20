@@ -265,12 +265,20 @@ double sinh(double x)
 
   if (y >= max_sinh_arg)
     {
+#ifdef _M_IX86
+      /* The 32-bit Windows ucrtbase reports the inexact exception together
+         with overflow for sinh, matching the cosh behavior, while the amd64
+         build reports overflow alone. Measured on Windows 11 WoW64. */
+      const int ovf_flags = AMD_F_INEXACT|AMD_F_OVERFLOW;
+#else
+      const int ovf_flags = AMD_F_OVERFLOW;
+#endif
       if (xneg)
         return _handle_error("sinh", OP_SINH, NINFBITPATT_DP64, _OVERFLOW,
-                            AMD_F_OVERFLOW, ERANGE, x, 0.0, 1);
+                            ovf_flags, ERANGE, x, 0.0, 1);
       else
         return _handle_error("sinh", OP_SINH, PINFBITPATT_DP64, _OVERFLOW,
-                            AMD_F_OVERFLOW, ERANGE, x, 0.0, 1);
+                            ovf_flags, ERANGE, x, 0.0, 1);
     }
   else if (y >= small_threshold)
     {

@@ -88,9 +88,11 @@ double __cdecl log1p(double x)
 		}
 		if (hx<<1 < 0x3ca00000<<1) {  /* |x| < 2**-53 */
 			fp_barrier(x + 0x1p120f);
-			/* underflow if subnormal */
-			if ((hx&0x7ff00000) == 0)
-				FORCE_EVAL((float)x);
+			/* Windows 11 reports only the inexact exception for tiny
+			   inputs, subnormal ones included — it does not raise
+			   underflow for the subnormal input the way the strict
+			   tininess reading would. Measured on Windows 11
+			   (frontierprobe x284, both architectures). */
 			return x;
 		}
 		if (hx <= 0xbfd2bec4) {  /* sqrt(2)/2- <= 1+x < sqrt(2)+ */

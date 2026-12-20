@@ -23,6 +23,18 @@ double __cdecl asinh(double x)
 	} else {
 		/* |x| < 0x1p-26, raise inexact if x != 0 */
 		FORCE_EVAL(x + 0x1p120f);
+		if (x != 0 && x < 1.4916681462400413e-154) {
+			/* Windows 11 reports underflow as well across the whole
+			   tiny-input range: the evaluation produces a subnormal
+			   inexact intermediate (the x*x term region) whenever |x|
+			   is below the sqrt(DBL_MIN) magnitude. Measured on
+			   Windows 11 (x290): contiguous fp=3 for both signs from
+			   the least subnormal through 1.492e-154, fp=1 from
+			   1.5e-154 upward, both architectures. */
+			static volatile double tiny = 2.2250738585072014e-308;
+			volatile double sink = tiny * tiny;
+			(void)sink;
+		}
 	}
 	return s ? -x : x;
 }

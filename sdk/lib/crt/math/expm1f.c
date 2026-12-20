@@ -15,6 +15,25 @@
 
 #include "libm.h"
 
+/* Raise the inexact exception by arithmetic: the CRT math library does not
+   link the header-inline exception raiser. The volatile operands force the
+   computation at runtime. */
+static void raise_fp_inexactf(void)
+{
+    static volatile float one = 1.0f, three = 3.0f;
+    volatile float sink = one / three;
+    (void)sink;
+}
+
+/* Raise the underflow exception by arithmetic: the float multiplication
+   underflows to a subnormal inexact result. */
+static void raise_fp_underflowf(void)
+{
+    static volatile float tiny = 1.17549435e-38f;
+    volatile float sink = tiny * tiny;
+    (void)sink;
+}
+
 static const float
 ln2_hi      = 6.9313812256e-01, /* 0x3f317180 */
 ln2_lo      = 9.0580006145e-06, /* 0x3717f7d1 */
@@ -38,8 +57,20 @@ float __cdecl expm1f(float x)
 	if (hx >= 0x4195b844) {  /* if |x|>=27*ln2 */
 		if (hx > 0x7f800000)  /* NaN */
 			return u.i == 0xff800000 ? -1 : x;
-		if (sign)
+		if (sign) {
+			/* Windows 11 raises the inexact exception for the saturated
+			   result: expm1f(x) is never exactly -1 for finite x.
+			   Measured row by row on Windows 11 (x289, x in [-56,-20.5]).
+			   For x below ln(FLT_MIN) = -87.3365 the internal exp
+			   evaluation itself underflows to a subnormal inexact
+			   intermediate, and Windows reports underflow as well:
+			   measured contiguous fp=3 for all x <= -87.34 through
+			   -746 on both architectures (x290). */
+			if (x < -87.3365447505531f)
+				raise_fp_underflowf();
+			raise_fp_inexactf();
 			return math_error(_UNDERFLOW, "exp", x, 0, -1);
+		}
 		if (hx > 0x42b17217) { /* x > log(FLT_MAX) */
 			return math_error(_OVERFLOW, "exp", x, 0, fp_barrierf(x * FLT_MAX));
 		}

@@ -89,6 +89,13 @@ double tanh(double x)
       /* If x is large then exp(-x) is negligible and
          formula 1 reduces to plus or minus 1.0 */
       z = 1.0;
+#ifdef _M_IX86
+      /* The 32-bit Windows ucrtbase evaluates tanh through the x87
+         hardware: the saturated result still carries the inexact
+         exception. Measured on Windows 11 WoW64: every nonzero input
+         reports inexact, while the amd64 build does not. */
+      z = val_with_flags(z, AMD_F_INEXACT);
+#endif
     }
   else if (y <= 1.0)
     {

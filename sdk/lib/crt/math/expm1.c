@@ -108,6 +108,16 @@
 
 double __cdecl __acrt_report_math_error(int type, char const* name, double arg1, double arg2, double retval, int error);
 
+/* Raise the inexact exception by arithmetic: the CRT math library does not
+   link the header-inline exception raiser. The volatile operands force the
+   computation at runtime. */
+static void raise_fp_inexact(void)
+{
+    static volatile double one = 1.0, three = 3.0;
+    volatile double sink = one / three;
+    (void)sink;
+}
+
 static const double
 o_threshold = 7.09782712893383973096e+02, /* 0x40862E42, 0xFEFA39EF */
 u_threshold = -7.45133219101941108420e+02,
@@ -137,6 +147,20 @@ double __cdecl expm1(double x)
 		if (sign) {
 			if (x < u_threshold)
 				__acrt_report_math_error(_UNDERFLOW, "exp", x, 0, 0, 0);
+			/* Windows 11 raises the inexact exception for the saturated
+			   result on both architectures: expm1(x) is never exactly -1
+			   for finite x. Measured row by row on Windows 11. Below
+			   ln(DBL_MIN) = -708.3964 the internal exp evaluation itself
+			   underflows to a subnormal inexact intermediate and Windows
+			   reports underflow as well: contiguous fp=3 measured on
+			   Windows 11 (x295) from -708.4 through -746, both
+			   architectures. */
+			if (x < -708.3964185322641) {
+				static volatile double tiny = 2.2250738585072014e-308;
+				volatile double sink = tiny * tiny;
+				(void)sink;
+			}
+			raise_fp_inexact();
 			return -1;
 		}
 		if (x > o_threshold) {
@@ -169,6 +193,29 @@ double __cdecl expm1(double x)
 	} else if (hx < 0x3c900000) {  /* |x| < 2**-54, return x */
 		if (hx < 0x00100000)
 			FORCE_EVAL((float)x);
+		/* Windows 11 raises the inexact exception for tiny nonzero inputs
+		   on both architectures even though the rounded result equals the
+		   input: the exact sum x + x^2/2 + ... is not representable.
+		   Measured row by row on Windows 11. Zero input stays exact. */
+		if (hx != 0) {
+			raise_fp_inexact();
+			/* Windows 11 additionally reports underflow while the input
+			   itself is normal but tiny: contiguous fp=3 measured on
+			   Windows 11 (x293/x295) for both signs from DBL_MIN through
+			   8e-303, fp=1 resuming at 9e-303, both architectures.
+			   Subnormal inputs already produce the underflow through
+			   the FORCE_EVAL above. The exact upper boundary is
+			   unpinned in (8e-303, 9e-303); the gate uses the measured
+			   midpoint. */
+			if (hx >= 0x00100000) {
+				double ax = sign ? -x : x;
+				if (ax < 8.5e-303) {
+					static volatile double tiny = 2.2250738585072014e-308;
+					volatile double sink = tiny * tiny;
+					(void)sink;
+				}
+			}
+		}
 		return x;
 	} else
 		k = 0;
