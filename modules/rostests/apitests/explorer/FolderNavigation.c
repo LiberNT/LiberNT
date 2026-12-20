@@ -268,17 +268,28 @@ IsLiveIcon(HICON Icon)
     return TRUE;
 }
 
+static HICON
+GetFolderIcon(HWND Window, WPARAM Kind)
+{
+    DWORD_PTR Result;
+    if (!SendMessageTimeoutW(Window, WM_GETICON, Kind, 0, SMTO_ABORTIFHUNG, 3000, &Result))
+        return NULL;
+    return (HICON)Result;
+}
+
 START_TEST(FolderIcons)
 {
     WCHAR Temp[MAX_PATH], Folder[MAX_PATH], Name[64], Title[MAX_PATH];
     HWND Window = NULL;
-    HICON Small, Large;
+    HICON Small = NULL, Large = NULL, Caller = NULL;
+    DWORD_PTR Result;
     HANDLE Thread;
-    DWORD Wait;
+    DWORD Wait, Length;
     INT Try;
 
     StringCchPrintfW(Name, ARRAYSIZE(Name), L"FolderIcons-%lu-%lu", GetCurrentProcessId(), GetTickCount());
-    if (!GetTempPathW(ARRAYSIZE(Temp), Temp) ||
+    Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
+    if (!Length || Length >= ARRAYSIZE(Temp) ||
         FAILED(StringCchPrintfW(Folder, ARRAYSIZE(Folder), L"%s%s", Temp, Name)) ||
         !CreateDirectoryW(Folder, NULL))
     {
@@ -301,10 +312,31 @@ START_TEST(FolderIcons)
     if (Window)
     {
         Thread = OpenThread(SYNCHRONIZE, FALSE, GetWindowThreadProcessId(Window, NULL));
-        Small = (HICON)SendMessageW(Window, WM_GETICON, ICON_SMALL, 0);
-        Large = (HICON)SendMessageW(Window, WM_GETICON, ICON_BIG, 0);
+        Small = GetFolderIcon(Window, ICON_SMALL);
+        Large = GetFolderIcon(Window, ICON_BIG);
         ok(IsLiveIcon(Small), "Missing small folder icon\n");
         ok(IsLiveIcon(Large), "Missing large folder icon\n");
+
+        Caller = CopyIcon(LoadIcon(NULL, IDI_INFORMATION));
+        ok(Caller != NULL, "Cannot copy the caller icon\n");
+        if (Caller && Small)
+        {
+            BOOL Installed = SendMessageTimeoutW(Window, WM_SETICON, ICON_SMALL, (LPARAM)Caller,
+                                                 SMTO_ABORTIFHUNG, 3000, &Result) != 0;
+            ok(Installed && GetFolderIcon(Window, ICON_SMALL) == Caller,
+               "Could not install the caller icon\n");
+            if (Installed)
+            {
+                BOOL Refreshed = SendMessageTimeoutW(Window, WM_THEMECHANGED, 0, 0,
+                                                     SMTO_ABORTIFHUNG, 3000, &Result) != 0;
+                ok(Refreshed, "Folder icon refresh timed out\n");
+                Small = GetFolderIcon(Window, ICON_SMALL);
+                Large = GetFolderIcon(Window, ICON_BIG);
+                ok(Small != Caller && IsLiveIcon(Small), "Folder did not replace the caller icon\n");
+                ok(IsLiveIcon(Large), "Missing large icon after refresh\n");
+                ok(IsLiveIcon(Caller), "Folder destroyed the caller icon during refresh\n");
+            }
+        }
 
         /* The folder object is released after the window's message loop exits. */
         PostMessageW(Window, WM_CLOSE, 0, 0);
@@ -312,6 +344,11 @@ START_TEST(FolderIcons)
         if (Thread)
             CloseHandle(Thread);
         ok(Wait == WAIT_OBJECT_0, "Folder thread wait returned %#lx\n", Wait);
+        if (Caller)
+        {
+            ok(IsLiveIcon(Caller), "Folder destroyed the caller icon on close\n");
+            DestroyIcon(Caller);
+        }
         ok(!IsLiveIcon(Small), "Small folder icon %p survived close\n", Small);
         ok(!IsLiveIcon(Large), "Large folder icon %p survived close\n", Large);
     }
