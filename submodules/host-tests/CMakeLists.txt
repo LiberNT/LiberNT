@@ -400,6 +400,10 @@ if(BUILD_TESTING)
     add_subdirectory(ifmon)
 endif()
 
+if(BUILD_TESTING)
+    add_subdirectory(conhost)
+endif()
+
 if(BUILD_TESTING AND HOST_TEST_POWERSHELL)
     add_subdirectory(powershell)
 endif()
