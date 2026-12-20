@@ -476,7 +476,7 @@
     W32KSVC(GdiGetCharSet, 1, FULL, ZERO, LASTERROR)
     W32KSVC(GdiGetCharWidthInfo, 2, FULL, ZERO, LASTERROR)
     W32KSVC(GdiGetCharWidthW, 6, FULL, ZERO, LASTERROR)
-    W32KSVC(GdiGetCharacterPlacementW, 6, STUB, ZERO, LASTERROR)
+    W32KSVC(GdiGetCharacterPlacementW, 6, FULL, ZERO, LASTERROR)
     W32KSVC(GdiGetColorAdjustment, 2, FULL, INVALID, LASTERROR)
     W32KSVC(GdiGetColorSpaceforBitmap, 1, FULL, INVALID, LASTERROR)
     W32KSVC(GdiGetCurrentDpiInfo, 2, STUB, INVALID, STATUS)

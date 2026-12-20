@@ -3604,3 +3604,43 @@ NTSTATUS WINAPI wow64_NtGdiWaitForTextReady( UINT *args )
 {
     return NtGdiWaitForTextReady();
 }
+
+typedef struct
+{
+    DWORD lStructSize;
+    ULONG lpOutString;
+    ULONG lpOrder;
+    ULONG lpDx;
+    ULONG lpCaretPos;
+    ULONG lpClass;
+    ULONG lpGlyphs;
+    UINT nGlyphs;
+    INT nMaxFit;
+} GCP_RESULTSW32;
+
+NTSTATUS WINAPI wow64_NtGdiGetCharacterPlacementW( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    WCHAR *str = get_ptr( &args );
+    INT count = get_ulong( &args );
+    INT max_extent = get_ulong( &args );
+    GCP_RESULTSW32 *results32 = get_ptr( &args );
+    DWORD flags = get_ulong( &args );
+    GCP_RESULTSW results;
+    DWORD ret;
+
+    if (!results32) return NtGdiGetCharacterPlacementW( hdc, str, count, max_extent, NULL, flags );
+    results.lStructSize = sizeof(results);
+    results.lpOutString = ULongToPtr( results32->lpOutString );
+    results.lpOrder = ULongToPtr( results32->lpOrder );
+    results.lpDx = ULongToPtr( results32->lpDx );
+    results.lpCaretPos = ULongToPtr( results32->lpCaretPos );
+    results.lpClass = ULongToPtr( results32->lpClass );
+    results.lpGlyphs = ULongToPtr( results32->lpGlyphs );
+    results.nGlyphs = results32->nGlyphs;
+    results.nMaxFit = results32->nMaxFit;
+    ret = NtGdiGetCharacterPlacementW( hdc, str, count, max_extent, &results, flags );
+    results32->nGlyphs = results.nGlyphs;
+    results32->nMaxFit = results.nMaxFit;
+    return ret;
+}

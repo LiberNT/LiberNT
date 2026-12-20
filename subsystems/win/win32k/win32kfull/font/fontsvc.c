@@ -1056,3 +1056,208 @@ NtGdiWaitForTextReady(VOID)
     /* The fonts of the session load synchronously at logon, so text is ready once a caller runs */
     return TRUE;
 }
+
+static
+INT *
+W32kKerningForString(
+    _In_ HDC Handle,
+    _In_reads_(Count) const WCHAR *String,
+    _In_ INT Count,
+    _Out_ INT *Total)
+{
+    KERNINGPAIR *Pairs = NULL;
+    SIZE_T Bytes;
+    DWORD PairCount;
+    DWORD Pair;
+    INT *Kerning;
+    INT Index;
+
+    *Total = 0;
+    if (!W32kFontArraySize((SIZE_T)Count, sizeof(INT), &Bytes))
+        return NULL;
+    Kerning = W32kFontAlloc(Bytes, TRUE);
+    if (Kerning == NULL)
+        return NULL;
+    PairCount = GreGetKerningPairs(Handle, 0, NULL);
+    if (PairCount == 0)
+        return Kerning;
+    if (!W32kFontArraySize(PairCount, sizeof(*Pairs), &Bytes))
+        return Kerning;
+    Pairs = W32kFontAlloc(Bytes, TRUE);
+    if (Pairs == NULL)
+    {
+        W32kFontFree(Kerning);
+        return NULL;
+    }
+    PairCount = GreGetKerningPairs(Handle, PairCount, Pairs);
+    for (Index = 0; Index + 1 < Count; Index++)
+    {
+        for (Pair = 0; Pair < PairCount; Pair++)
+        {
+            if (Pairs[Pair].wFirst == String[Index] && Pairs[Pair].wSecond == String[Index + 1])
+            {
+                Kerning[Index] = Pairs[Pair].iKernAmount;
+                *Total += Pairs[Pair].iKernAmount;
+                break;
+            }
+        }
+    }
+    W32kFontFree(Pairs);
+    return Kerning;
+}
+
+/* TODO: GCP_REORDER, GCP_LIGATE, GCP_GLYPHSHAPE, GCP_DIACRITIC, GCP_KASHIDA, GCP_JUSTIFY and lpClass, which the language pack does in user mode for complex scripts; the output stays in logical order */
+/* FIXME: the extent returned with GCP_MAXEXTENT is that of the whole string, and nMaxFit is written only with GCP_MAXEXTENT */
+DWORD
+APIENTRY
+NtGdiGetCharacterPlacementW(
+    _In_ HDC Handle,
+    _In_reads_(Count) LPWSTR String,
+    _In_ INT Count,
+    _In_ INT MaxExtent,
+    _Inout_opt_ LPGCP_RESULTSW UserResults,
+    _In_ DWORD Flags)
+{
+    GCP_RESULTSW Results;
+    WCHAR *Captured;
+    WORD *Glyphs = NULL;
+    INT *Kerning = NULL;
+    INT *Dx;
+    INT KernTotal = 0;
+    INT Fit = 0;
+    INT Index;
+    SIZE Size;
+    SIZE_T Bytes;
+    INT KernSum;
+    UINT SetCount;
+    DWORD Extent;
+    BOOLEAN Faulted = FALSE;
+
+    if (Count <= 0 || String == NULL || !W32kFontArraySize((SIZE_T)Count, sizeof(INT), &Bytes))
+        return 0;
+    Captured = W32kFontCaptureIn(String, (SIZE_T)Count * sizeof(WCHAR), sizeof(WCHAR));
+    if (Captured == NULL)
+        return 0;
+    Dx = W32kFontAlloc(Bytes, TRUE);
+    if (Dx == NULL || !GreGetTextExtentExW(Handle, Captured, Count, 0, NULL, Dx, &Size, 0))
+    {
+        W32kFontFree(Dx);
+        W32kFontFree(Captured);
+        return 0;
+    }
+    if (Flags & GCP_USEKERNING)
+    {
+        Kerning = W32kKerningForString(Handle, Captured, Count, &KernTotal);
+        if (Kerning == NULL)
+        {
+            W32kFontFree(Dx);
+            W32kFontFree(Captured);
+            W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return 0;
+        }
+    }
+    Extent = MAKELONG(Size.cx + KernTotal, Size.cy);
+    if (UserResults == NULL)
+    {
+        W32kFontFree(Kerning);
+        W32kFontFree(Dx);
+        W32kFontFree(Captured);
+        return Extent;
+    }
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserResults, sizeof(*UserResults), sizeof(ULONG));
+        Results = *UserResults;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Faulted = TRUE;
+    }
+    _SEH2_END;
+    if (Faulted)
+    {
+        W32kFontFree(Kerning);
+        W32kFontFree(Dx);
+        W32kFontFree(Captured);
+        return 0;
+    }
+
+    SetCount = min((UINT)Count, Results.nGlyphs);
+    if (Results.lpGlyphs != NULL && SetCount != 0)
+    {
+        Glyphs = W32kFontAlloc((SIZE_T)SetCount * sizeof(WORD), TRUE);
+        if (Glyphs == NULL || GreGetGlyphIndicesW(Handle, Captured, (INT)SetCount, Glyphs, 0) == GDI_ERROR)
+        {
+            W32kFontFree(Glyphs);
+            Glyphs = NULL;
+        }
+    }
+    if (Flags & GCP_MAXEXTENT)
+    {
+        KernSum = 0;
+        for (Fit = 0; Fit < Count; Fit++)
+        {
+            if (Dx[Fit] + KernSum > MaxExtent)
+                break;
+            if (Kerning != NULL)
+                KernSum += Kerning[Fit];
+        }
+    }
+
+    _SEH2_TRY
+    {
+        if (Results.lpOutString != NULL)
+        {
+            ProbeForWrite(Results.lpOutString, (SIZE_T)SetCount * sizeof(WCHAR), sizeof(WCHAR));
+            RtlCopyMemory(Results.lpOutString, Captured, (SIZE_T)SetCount * sizeof(WCHAR));
+        }
+        if (Results.lpOrder != NULL)
+        {
+            ProbeForWrite(Results.lpOrder, (SIZE_T)SetCount * sizeof(UINT), sizeof(UINT));
+            for (Index = 0; Index < (INT)SetCount; Index++)
+                Results.lpOrder[Index] = (UINT)Index;
+        }
+        if (Results.lpDx != NULL)
+        {
+            ProbeForWrite(Results.lpDx, (SIZE_T)SetCount * sizeof(INT), sizeof(INT));
+            for (Index = 0; Index < (INT)SetCount; Index++)
+            {
+                Results.lpDx[Index] = Dx[Index] - (Index > 0 ? Dx[Index - 1] : 0) +
+                                      (Kerning != NULL ? Kerning[Index] : 0);
+            }
+        }
+        if (Results.lpCaretPos != NULL && SetCount != 0)
+        {
+            ProbeForWrite(Results.lpCaretPos, (SIZE_T)SetCount * sizeof(INT), sizeof(INT));
+            KernSum = 0;
+            Results.lpCaretPos[0] = 0;
+            for (Index = 1; Index < (INT)SetCount; Index++)
+            {
+                if (Kerning != NULL)
+                    KernSum += Kerning[Index - 1];
+                Results.lpCaretPos[Index] = Dx[Index - 1] + KernSum;
+            }
+        }
+        if (Glyphs != NULL)
+        {
+            ProbeForWrite(Results.lpGlyphs, (SIZE_T)SetCount * sizeof(WCHAR), sizeof(WCHAR));
+            for (Index = 0; Index < (INT)SetCount; Index++)
+                Results.lpGlyphs[Index] = Glyphs[Index];
+        }
+        UserResults->nGlyphs = SetCount;
+        if (Flags & GCP_MAXEXTENT)
+            UserResults->nMaxFit = Fit;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Faulted = TRUE;
+    }
+    _SEH2_END;
+
+    W32kFontFree(Glyphs);
+    W32kFontFree(Kerning);
+    W32kFontFree(Dx);
+    W32kFontFree(Captured);
+    return Faulted ? 0 : Extent;
+}

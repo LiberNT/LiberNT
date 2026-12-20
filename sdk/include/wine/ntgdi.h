@@ -511,6 +511,7 @@ W32KAPI UINT     WINAPI NtGdiGetPublicFontTableChangeCookie( void );
 W32KAPI BOOL     WINAPI NtGdiGetTextExtent( HDC handle, LPWSTR string, INT count, LPSIZE size, UINT flags );
 W32KAPI BOOL     WINAPI NtGdiMakeInfoDC( HDC hdc, BOOL bSet );
 W32KAPI BOOL     WINAPI NtGdiMonoBitmap( HBITMAP handle );
+W32KAPI DWORD    WINAPI NtGdiGetCharacterPlacementW( HDC hdc, WCHAR *str, INT count, INT max_extent, GCP_RESULTSW *results, DWORD flags );
 W32KAPI BOOL     WINAPI NtGdiPolyTextOutW( HDC hdc, POLYTEXTW *texts, UINT count, DWORD codepage );
 W32KAPI BOOL     WINAPI NtGdiUpdateTransform( HDC handle );
 W32KAPI BOOL     WINAPI NtGdiWaitForTextReady( void );
