@@ -629,21 +629,30 @@ PsSetThreadHardErrorsAreDisabled(
 
 /*
  * A region a caller runs in while it holds something the scheduler must not
- * take it off for. It holds off ordinary APCs, so nothing runs on the thread
- * in between, and leaves the special ones alone.
+ * take it off for. It is counted in the thread's I/O boost count and leaves
+ * the thread's APCs alone.
  */
 VOID
 NTAPI
 PsEnterPriorityRegion(VOID)
 {
-    KeEnterCriticalRegion();
+    PETHREAD Thread = PsGetCurrentThread();
+    LONG Count;
+
+    /* TODO: nothing boosts a thread for the regions it is in */
+    Count = InterlockedIncrement((PLONG)&Thread->IoBoostCount);
+    ASSERT(Count > 0);
 }
 
 VOID
 NTAPI
 PsLeavePriorityRegion(VOID)
 {
-    KeLeaveCriticalRegion();
+    PETHREAD Thread = PsGetCurrentThread();
+    LONG Count;
+
+    Count = InterlockedDecrement((PLONG)&Thread->IoBoostCount);
+    ASSERT(Count >= 0);
 }
 
 /*

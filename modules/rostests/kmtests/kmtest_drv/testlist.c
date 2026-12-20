@@ -114,6 +114,7 @@ KMT_TESTFUNC Test_ExPoolExtra;
 KMT_TESTFUNC Test_ExProbeForWrite;
 KMT_TESTFUNC Test_ExPushLock;
 KMT_TESTFUNC Test_ExResourceExtra;
+KMT_TESTFUNC Test_ExPriorityRegionShared;
 KMT_TESTFUNC Test_ExResourceStress;
 KMT_TESTFUNC Test_ExTimerExtra;
 KMT_TESTFUNC Test_ExTimerInvalidAttributes;
@@ -795,6 +796,7 @@ const KMT_TEST TestList[] =
     { "ExTimerExtra",                       Test_ExTimerExtra },
     { "-ExTimerInvalidAttributes",           Test_ExTimerInvalidAttributes },
     { "-ExTimerCombinedAttributes",          Test_ExTimerCombinedAttributes },
+    { "ExPriorityRegionShared",             Test_ExPriorityRegionShared },
     { "ExTimeZone",                         Test_ExTimeZone },
     { "ExHeadless",                         Test_ExHeadless },
     { "ExLicenseDif",                       Test_ExLicenseDif },
