@@ -6027,6 +6027,23 @@ IntCompositionUpdateDxPlacement(
     return TRUE;
 }
 
+static BOOLEAN
+IntCompositionGdiSurfaceInSystemMemory(
+    _In_ PWND TopWnd,
+    _Inout_ PWND_REDIRECT Redirect)
+{
+    PSURFACE psurf;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (IntCompositionHasNoRedirectionBitmap(TopWnd))
+        return FALSE;
+    psurf = IntCompositionEnsureSurface(TopWnd, Redirect);
+    if (psurf == NULL || Redirect->BackGlobalShare == 0)
+        return FALSE;
+    ASSERT(psurf == Redirect->psurf);
+    return (psurf->SurfObj.fjBitmap & BMF_NOTSYSMEM) == 0;
+}
+
 static NTSTATUS
 IntCompositionIssueGdiUpdate(
     _Inout_ REDIRECT_ENTRY *Entry,
@@ -6588,10 +6605,18 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
             break;
 
         case DWM_DX_SURFACE_ISSUE_GDI:
+            if (IntCompositionGdiSurfaceInSystemMemory(TopWnd, &Entry->Redirect))
+            {
+                Request.Flags = DWM_DX_ISSUE_GDI_SYSTEM_MEMORY;
+                Request.GlobalShare = 0;
+                Request.UpdateId = 0;
+                break;
+            }
             Status = IntCompositionIssueGdiUpdate(Entry, TopWnd, FALSE, &Request.UpdateId);
             if (!NT_SUCCESS(Status))
                 return Status;
 
+            Request.Flags = 0;
             Request.GlobalShare = Entry->Redirect.BackGlobalShare;
             Request.SurfaceId = (ULONG)(Entry - g_Redirects);
             Request.Generation = Entry->Redirect.BackGeneration;
