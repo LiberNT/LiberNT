@@ -1682,8 +1682,8 @@ W32kSetMapMode(
         default:
             return;
     }
-    Attr->MapMode = (LONG)Mode;
-    Dc->IsotropicFitPending = (Mode == MM_ISOTROPIC);
+    Attr->MapMode = (Attr->Layout & LAYOUT_RTL) ? MM_ANISOTROPIC : (LONG)Mode;
+    Dc->IsotropicFitPending = (Attr->MapMode == MM_ISOTROPIC);
 }
 
 BOOL
