@@ -11,6 +11,7 @@ extern void func_BeginPath(void);
 extern void func_BrushOrgState(void);
 extern void func_CjkFaceNames(void);
 extern void func_ClearTypeStrikes(void);
+extern void func_ColorSpaceObject(void);
 extern void func_CombineRgn(void);
 extern void func_CombineTransform(void);
 extern void func_CreateDC(void);
@@ -126,6 +127,7 @@ const struct test winetest_testlist[] =
     { "BrushOrgState", func_BrushOrgState },
     { "CjkFaceNames", func_CjkFaceNames },
     { "ClearTypeStrikes", func_ClearTypeStrikes },
+    { "ColorSpaceObject", func_ColorSpaceObject },
     { "CombineRgn", func_CombineRgn },
     { "CombineTransform", func_CombineTransform },
     { "CreateDC", func_CreateDC },

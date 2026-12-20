@@ -10,6 +10,7 @@ list(APPEND SOURCE
     BrushOrgState.c
     CjkFaceNames.c
     ClearTypeStrikes.c
+    ColorSpaceObject.c
     CombineRgn.c
     CombineTransform.c
     CreateDC.c
