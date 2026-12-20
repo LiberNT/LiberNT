@@ -408,7 +408,7 @@ AuroraeFrameGlass(AuroraeDecoration *Decoration, BOOL Active, PLNT_FRAME_GLASS G
     Glass->Saturation = (ULONG)std::lround(Decoration->GlassSaturation * 100.0);
     if (Alpha == 0)
     {
-        COLORREF Text = Decoration->Text[0];
+        COLORREF Text = Decoration->Text[Active ? 0 : 1];
         ULONG Luma = GetRValue(Text) * 299u + GetGValue(Text) * 587u + GetBValue(Text) * 114u;
 
         /* The tint is only the colour key the frame is painted on; the compositor takes black as no colour */

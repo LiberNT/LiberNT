@@ -5688,16 +5688,19 @@ TestAuroraeDecoration(VOID)
             const char *Name;
             const char *Fill;
             BOOL Masked;
+            BOOL Active;
             const char *Text;
+            const char *InactiveText;
             HRESULT Result;
             COLORREF Tint;
             BYTE Alpha;
         } Frames[] = {
-            { "half transparent", "fill=\"#3060c0\" fill-opacity=\"0.5\"", TRUE, "10,20,30", S_OK, RGB(0x30, 0x60, 0xc0), 128 },
-            { "unfilled, dark title", "fill=\"#000000\" fill-opacity=\"0\"", TRUE, "10,20,30", S_OK, RGB(255, 255, 255), 0 },
-            { "unfilled, light title", "fill=\"#000000\" fill-opacity=\"0\"", TRUE, "235,235,235", S_OK, RGB(1, 1, 1), 0 },
-            { "opaque", "fill=\"#3060c0\"", TRUE, "10,20,30", S_FALSE, 0, 0 },
-            { "half transparent without a mask", "fill=\"#3060c0\" fill-opacity=\"0.5\"", FALSE, "10,20,30", S_FALSE, 0, 0 },
+            { "half transparent", "fill=\"#3060c0\" fill-opacity=\"0.5\"", TRUE, TRUE, "10,20,30", "10,20,30", S_OK, RGB(0x30, 0x60, 0xc0), 128 },
+            { "unfilled, dark title", "fill=\"#000000\" fill-opacity=\"0\"", TRUE, TRUE, "10,20,30", "10,20,30", S_OK, RGB(255, 255, 255), 0 },
+            { "unfilled, light title", "fill=\"#000000\" fill-opacity=\"0\"", TRUE, TRUE, "235,235,235", "10,20,30", S_OK, RGB(1, 1, 1), 0 },
+            { "unfilled, inactive, light title", "fill=\"#000000\" fill-opacity=\"0\"", TRUE, FALSE, "10,20,30", "235,235,235", S_OK, RGB(1, 1, 1), 0 },
+            { "opaque", "fill=\"#3060c0\"", TRUE, TRUE, "10,20,30", "10,20,30", S_FALSE, 0, 0 },
+            { "half transparent without a mask", "fill=\"#3060c0\" fill-opacity=\"0.5\"", FALSE, TRUE, "10,20,30", "10,20,30", S_FALSE, 0, 0 },
         };
 
         for (UINT i = 0; pGlass && i < _countof(Frames); i++)
@@ -5711,7 +5714,8 @@ TestAuroraeDecoration(VOID)
                     Frames[i].Fill, Frames[i].Masked ? Mask : "");
             wsprintfW(Path, L"%s\\aurorae\\themes\\lnttest\\decoration.svg", Root);
             WriteFile2(Path, Text, strlen(Text));
-            sprintf(Text, "[General]\nActiveTextColor=%s\n\n[Layout]\nTitleHeight=28\n", Frames[i].Text);
+            sprintf(Text, "[General]\nActiveTextColor=%s\nInactiveTextColor=%s\n\n[Layout]\nTitleHeight=28\n",
+                    Frames[i].Text, Frames[i].InactiveText);
             wsprintfW(Path, L"%s\\aurorae\\themes\\lnttest\\lnttestrc", Root);
             WriteFile2(Path, Text, strlen(Text));
             ok(pApply(L"org.lnttest.aurorae") == S_OK, "The %s frame could not be applied\n", Frames[i].Name);
@@ -5719,12 +5723,12 @@ TestAuroraeDecoration(VOID)
             ok(pOpen(&Style) == S_OK && Style, "No widget style opened for the %s frame\n", Frames[i].Name);
             if (!Style)
                 continue;
-            Result = pGlass(Style, TRUE, &Glass);
+            Result = pGlass(Style, Frames[i].Active, &Glass);
             ok(Result == Frames[i].Result, "The glass of the %s frame returned 0x%lx instead of 0x%lx\n", Frames[i].Name,
                Result, Frames[i].Result);
             if (Result == S_OK && Frames[i].Result == S_OK)
             {
-                ok(Glass.Blur96 > 0 && Glass.Saturation == 100, "The %s frame has blur %lu and saturation %lu\n",
+                ok(Glass.Blur96 == 20 && Glass.Saturation == 100, "The %s frame has blur %lu and saturation %lu\n",
                    Frames[i].Name, Glass.Blur96, Glass.Saturation);
                 ok(abs((INT)Glass.Alpha - Frames[i].Alpha) <= 1 &&
                        abs(GetRValue(Glass.Tint) - GetRValue(Frames[i].Tint)) <= 1 &&
