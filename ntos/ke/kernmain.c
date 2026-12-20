@@ -511,6 +511,7 @@ KiInitSystem(VOID)
     KeServiceDescriptorTable[0].Limit = KiServiceLimit;
     KeServiceDescriptorTable[0].Number = MainSSPT;
     KeServiceDescriptorTableShadow[0] = KeServiceDescriptorTable[0];
+    KeServiceDescriptorTableFilter[0] = KeServiceDescriptorTable[0];
 }
 
 /*

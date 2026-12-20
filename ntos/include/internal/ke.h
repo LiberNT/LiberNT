@@ -413,6 +413,7 @@ extern UCHAR KiTimeIncrementShiftCount;
 extern ULONG KiTimeLimitIsrMicroseconds;
 
 extern ULONG KiServiceLimit;
+extern KSERVICE_TABLE_DESCRIPTOR KeServiceDescriptorTableFilter[SSDT_MAX_ENTRIES];
 
 extern LIST_ENTRY KeBugcheckCallbackListHead, KeBugcheckReasonCallbackListHead;
 

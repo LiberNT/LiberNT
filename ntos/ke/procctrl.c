@@ -37,6 +37,8 @@ KEVENT KiSwapEvent;
    has ever made a window manager call. */
 KSERVICE_TABLE_DESCRIPTOR KeServiceDescriptorTable[SSDT_MAX_ENTRIES];
 KSERVICE_TABLE_DESCRIPTOR KeServiceDescriptorTableShadow[SSDT_MAX_ENTRIES];
+/* TODO: no thread is dispatched through the filtered table */
+KSERVICE_TABLE_DESCRIPTOR KeServiceDescriptorTableFilter[SSDT_MAX_ENTRIES];
 
 /* The user-mode routines the kernel returns to for the things it cannot do
    from kernel mode. ntdll publishes their addresses during its own startup. */
@@ -849,10 +851,26 @@ KeDetachProcess(VOID)
 
 /* PUBLIC FUNCTIONS: SYSTEM SERVICE TABLES ************************************/
 
+static
+PKSERVICE_TABLE_DESCRIPTOR
+KiServiceTableSlot(
+    _In_ ULONG Index)
+{
+    /* The index past the window manager's names its filtered table */
+    if (Index == WIN32K_SERVICE_INDEX + 1)
+        return &KeServiceDescriptorTableFilter[WIN32K_SERVICE_INDEX];
+
+    if (Index >= SSDT_MAX_ENTRIES)
+        return NULL;
+
+    return &KeServiceDescriptorTableShadow[Index];
+}
+
 /*
- * Publishes a system service table. Only the window manager's table is ever
- * added this way, and only into the shadow descriptor: a thread that has never
- * made such a call keeps the smaller table and cannot reach them at all.
+ * Publishes a system service table. Only the window manager's tables are ever
+ * added this way, into the shadow descriptor and, one index further, into the
+ * filtered one: a thread that has never made such a call keeps the smaller
+ * table and cannot reach them at all.
  *
  * Answers FALSE where the slot is taken, which keeps a second caller from
  * replacing a live table under the threads using it.
@@ -866,23 +884,24 @@ KeAddSystemServiceTable(
     _In_ PUCHAR Number,
     _In_ ULONG Index)
 {
-    if (Index >= SSDT_MAX_ENTRIES)
+    PKSERVICE_TABLE_DESCRIPTOR Table = KiServiceTableSlot(Index);
+
+    if (Table == NULL)
         return FALSE;
 
     /* Every session's window manager names the same table at the same session address */
-    if ((KeServiceDescriptorTableShadow[Index].Limit != 0) ||
-        (KeServiceDescriptorTableShadow[Index].Base != NULL))
+    if ((Table->Limit != 0) || (Table->Base != NULL))
     {
-        return (BOOLEAN)((KeServiceDescriptorTableShadow[Index].Base == Base) &&
-                         (KeServiceDescriptorTableShadow[Index].Count == Count) &&
-                         (KeServiceDescriptorTableShadow[Index].Limit == Limit) &&
-                         (KeServiceDescriptorTableShadow[Index].Number == Number));
+        return (BOOLEAN)((Table->Base == Base) &&
+                         (Table->Count == Count) &&
+                         (Table->Limit == Limit) &&
+                         (Table->Number == Number));
     }
 
-    KeServiceDescriptorTableShadow[Index].Base = Base;
-    KeServiceDescriptorTableShadow[Index].Count = Count;
-    KeServiceDescriptorTableShadow[Index].Limit = Limit;
-    KeServiceDescriptorTableShadow[Index].Number = Number;
+    Table->Base = Base;
+    Table->Count = Count;
+    Table->Limit = Limit;
+    Table->Number = Number;
 
     return TRUE;
 }
@@ -896,8 +915,16 @@ NTAPI
 KeRemoveSystemServiceTable(
     _In_ ULONG Index)
 {
-    if (Index >= SSDT_MAX_ENTRIES)
+    PKSERVICE_TABLE_DESCRIPTOR Table = KiServiceTableSlot(Index);
+
+    if (Table == NULL)
         return FALSE;
+
+    if (Table == &KeServiceDescriptorTableFilter[WIN32K_SERVICE_INDEX])
+    {
+        RtlZeroMemory(Table, sizeof(*Table));
+        return TRUE;
+    }
 
     KeServiceDescriptorTable[Index].Base = NULL;
     KeServiceDescriptorTable[Index].Count = NULL;
