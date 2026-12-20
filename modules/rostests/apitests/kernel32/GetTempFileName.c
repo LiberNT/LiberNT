@@ -26,6 +26,25 @@ static UINT ParseTempName(PCWSTR Dir, PCWSTR Name, PCWSTR Prefix, BOOL *Valid)
     return wcstoul(p, NULL, 16);
 }
 
+static void TestUniqueWord(PCWSTR Dir)
+{
+    WCHAR Name[MAX_PATH];
+    UINT Id, Parsed;
+    BOOL Valid;
+
+    Id = GetTempFileNameW(Dir, L"abc", 0x11234, Name);
+    ok(Id == 0x1234, "Expected the low word, got %x\n", Id);
+    Parsed = ParseTempName(Dir, Name, L"abc", &Valid);
+    ok(Valid && Parsed == 0x1234, "unexpected name '%S'\n", Name);
+    ok(GetFileAttributesW(Name) == INVALID_FILE_ATTRIBUTES, "file '%S' was created\n", Name);
+
+    Id = GetTempFileNameW(Dir, L"abc", 0x10000, Name);
+    ok(Id && Id <= 0xffff, "Expected a generated identifier, got %x\n", Id);
+    Parsed = ParseTempName(Dir, Name, L"abc", &Valid);
+    ok(Valid && Parsed == Id, "unexpected name '%S' for id %x\n", Name, Id);
+    ok(GetFileAttributesW(Name) != INVALID_FILE_ATTRIBUTES, "file '%S' was not created\n", Name);
+}
+
 static void CleanupDir(PCWSTR Dir)
 {
     WCHAR Pattern[MAX_PATH], Path[MAX_PATH];
@@ -68,6 +87,7 @@ START_TEST(GetTempFileName)
     ok(Valid && Parsed == 0x1234, "unexpected name '%S'\n", Name);
     ok(GetFileAttributesW(Name) == INVALID_FILE_ATTRIBUTES, "file '%S' was created\n", Name);
 
+    TestUniqueWord(Dir);
     First = GetTempFileNameW(Dir, L"abc", 0, Name);
     ok(First != 0, "GetTempFileNameW failed, error %lu\n", GetLastError());
     Parsed = ParseTempName(Dir, Name, L"abc", &Valid);
