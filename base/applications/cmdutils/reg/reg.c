@@ -108,6 +108,7 @@ static const struct
     DWORD stream;
 } message_map[] =
 {
+    { STRING_USAGE, MESSAGE_TEXT, STRING_LNT_USAGE, STD_OUTPUT_HANDLE },
     { STRING_SUCCESS, MESSAGE_SYSTEM, ERROR_SUCCESS, STD_OUTPUT_HANDLE },
     { STRING_CANCELLED, MESSAGE_SYSTEM, ERROR_CANCELLED, STD_OUTPUT_HANDLE },
     { STRING_LNT_IMPORTED, MESSAGE_SYSTEM, ERROR_SUCCESS, STD_ERROR_HANDLE },
@@ -494,6 +495,9 @@ enum operations {
     REG_LOAD,
     REG_QUERY,
     REG_UNLOAD,
+#ifdef __LIBERNT__
+    REG_COMPARE,
+#endif
     REG_INVALID
 };
 
@@ -504,6 +508,9 @@ static enum operations get_operation(const WCHAR *str, int *op_help)
     static const struct op_info op_array[] =
     {
         { L"add",     REG_ADD,     STRING_ADD_USAGE },
+#ifdef __LIBERNT__
+        { L"compare", REG_COMPARE, STRING_LNT_COMPARE_USAGE },
+#endif
         { L"copy",    REG_COPY,    STRING_COPY_USAGE },
         { L"delete",  REG_DELETE,  STRING_DELETE_USAGE },
         { L"export",  REG_EXPORT,  STRING_EXPORT_USAGE },
@@ -573,6 +580,11 @@ int __cdecl wmain(int argc, WCHAR *argvW[])
     if (op == REG_ADD)
         return reg_add(argc, argvW);
 
+#ifdef __LIBERNT__
+    if (op == REG_COMPARE)
+        return reg_compare(argc, argvW);
+
+#endif
     if (op == REG_COPY)
         return reg_copy(argc, argvW);
 

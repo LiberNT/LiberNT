@@ -8,6 +8,7 @@
 #include "run.h"
 #include <winreg.h>
 #include <ntsecapi.h>
+#include <sddl.h>
 
 #define KEY_ITSELF L"\\"
 
@@ -37,7 +38,7 @@ typedef struct _PROMPT_TEST
 } PROMPT_TEST, *PPROMPT_TEST;
 
 static WCHAR Root[64], Key[96], CopyKey[96];
-static CHAR FullKey[128];
+static CHAR FullKey[128], FullCopyKey[128];
 static CHAR Shown[2][8192];
 
 static PCSTR
@@ -202,12 +203,12 @@ ExpandText(PCSTR Text, PSTR Target, SIZE_T Size)
 
     for (; *Text && Used + 1 < Size; ++Text)
     {
-        if (Text[0] != '{' || Text[1] != 'F' || Text[2] != '}')
+        if (Text[0] != '{' || (Text[1] != 'F' && Text[1] != 'G') || Text[2] != '}')
         {
             Target[Used++] = *Text;
             continue;
         }
-        for (Name = FullKey; *Name && Used + 1 < Size; ++Name)
+        for (Name = Text[1] == 'F' ? FullKey : FullCopyKey; *Name && Used + 1 < Size; ++Name)
             Target[Used++] = *Name;
         Text += 2;
     }
@@ -260,7 +261,7 @@ TestMessages(VOID)
         { L"query {K}", NULL, 1, "", NOT_FOUND },
     };
     WCHAR Arguments[256];
-    CHAR Expected[1024];
+    CHAR Expected[4096];
     ULONG Index;
     DWORD Result;
     BOOL Finished;
@@ -284,6 +285,308 @@ TestMessages(VOID)
     }
 }
 
+#define IDENTICAL "\r\nResult Compared:  Identical\r\n" SUCCESS
+#define DIFFERENT "\r\nResult Compared:  Different\r\n" SUCCESS
+#define COMPARE_SYNTAX "ERROR: Invalid syntax.\r\nType \"REG COMPARE /?\" for usage.\r\n"
+#define ITSELF "ERROR: The registry entry is being compared with itself.\r\n"
+#define SAME_S "= Value: {F}  S REG_SZ hello\r\n"
+#define DIFF_S "< Value: {F}  S REG_SZ hello\r\n> Value: {G}  S REG_SZ changed\r\n"
+#define SAME_REST "= Value: {F}  D REG_DWORD 0x2a\r\n= Value: {F}  B REG_BINARY 0102FF\r\n" \
+                  "= Value: {F}  M REG_MULTI_SZ a\\0b\r\n= Value: {F}  (Default) REG_SZ def\r\n"
+#define DIFF_SUB "< Value: {F}\\Sub  X REG_SZ one\r\n> Value: {G}\\Sub  X REG_SZ two\r\n"
+#define OWN_KEYS "< Key: {F}\\Only\r\n> Key: {G}\\Extra\r\n"
+#define DIFF_ON "< Value: {F}  O REG_QWORD 0x9\r\n> Value: {G}  N REG_DWORD 0x7\r\n"
+#define DIFF_B "< Value: {F}  B REG_BINARY 0102FF\r\n> Value: {G}  B REG_BINARY 0102FE\r\n"
+#define DIFF_M "< Value: {F}  M REG_MULTI_SZ a\\0b\r\n> Value: {G}  M REG_MULTI_SZ a\\0c\r\n"
+#define DIFF_A "< Value: {F}\\A  X REG_SZ 1\r\n> Value: {G}\\A  X REG_SZ 2\r\n"
+#define DIFF_C "< Value: {F}\\C  X REG_SZ 1\r\n> Value: {G}\\C  X REG_SZ 2\r\n"
+#define DIFF_TYPES "< Value: {F}  T REG_SZ 1\r\n> Value: {G}  T REG_DWORD 0x1\r\n"
+#define OWN_VALUES "< Value: {F}  (Default) REG_SZ def\r\n< Value: {F}  Big REG_DWORD_BIG_ENDIAN 0x1\r\n" \
+                   "< Value: {F}  Ex REG_EXPAND_SZ x\r\n< Value: {F}  Empty REG_SZ \r\n< Value: {F}  Bin REG_BINARY \r\n"
+
+static VOID
+CheckCompare(const MESSAGE_TEST *Tests, ULONG Count)
+{
+    WCHAR Arguments[256];
+    CHAR Expected[4096];
+    ULONG Index;
+    DWORD Result;
+    BOOL Finished;
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        if (Tests[Index].Input && !IsEnglish())
+            continue;
+        ExpandArguments(Tests[Index].Arguments, Arguments, ARRAYSIZE(Arguments));
+        Finished = RunToolBounded(L"reg", Arguments, Tests[Index].Input, FALSE, &Result);
+        ok(Finished, "%lu: reg %ls was stopped after %lu bytes\n", Index, Tests[Index].Arguments, OutputLength);
+        ok(Result == Tests[Index].Result, "%lu: reg %ls returned %lu\n", Index, Tests[Index].Arguments, Result);
+        if (!IsEnglish())
+            continue;
+        ExpandText(Tests[Index].Output, Expected, sizeof(Expected));
+        ok(!strcmp(Output, Expected), "%lu: reg %ls wrote '%s', expected '%s'\n", Index, Tests[Index].Arguments,
+           Visible(0, Output), Visible(1, Expected));
+        ExpandText(Tests[Index].Errors, Expected, sizeof(Expected));
+        ok(!strcmp(Errors, Expected), "%lu: reg %ls reported '%s', expected '%s'\n", Index, Tests[Index].Arguments,
+           Visible(0, Errors), Visible(1, Expected));
+    }
+}
+
+static VOID
+TestCompare(VOID)
+{
+    static const MESSAGE_TEST Tests[] =
+    {
+        { L"add {K} /v S /d hello /f", NULL, 0, SUCCESS, "" },
+        { L"add {K} /v D /t REG_DWORD /d 42 /f", NULL, 0, SUCCESS, "" },
+        { L"add {K} /v B /t REG_BINARY /d 0102ff /f", NULL, 0, SUCCESS, "" },
+        { L"add {K} /v M /t REG_MULTI_SZ /d a\\0b /f", NULL, 0, SUCCESS, "" },
+        { L"add {K} /ve /d def /f", NULL, 0, SUCCESS, "" },
+        { L"add {K}\\Sub /v X /d one /f", NULL, 0, SUCCESS, "" },
+        { L"copy {K} {C} /s /f", NULL, 0, SUCCESS, "" },
+        { L"compare {K} {C}", NULL, 0, IDENTICAL, "" },
+        { L"compare {K} {C} /s", NULL, 0, IDENTICAL, "" },
+        { L"compare {K} {C} /oa", NULL, 0, SAME_S SAME_REST IDENTICAL, "" },
+        { L"compare {K} {C} /os", NULL, 0, SAME_S SAME_REST IDENTICAL, "" },
+        { L"compare {K} {C} /on", NULL, 0, IDENTICAL, "" },
+        { L"compare {K} {C} /oa /s", NULL, 0, SAME_S SAME_REST "= Key: {F}\\Sub\r\n= Value: {F}\\Sub  X REG_SZ one\r\n" IDENTICAL, "" },
+        { L"add {C} /v S /d changed /f", NULL, 0, SUCCESS, "" },
+        { L"compare {K} {C}", NULL, 2, DIFF_S DIFFERENT, "" },
+        { L"compare {K} {C} /oa", NULL, 2, DIFF_S SAME_REST DIFFERENT, "" },
+        { L"compare {K} {C} /os", NULL, 2, SAME_REST DIFFERENT, "" },
+        { L"compare {K} {C} /on", NULL, 2, DIFFERENT, "" },
+        { L"compare {K} {C} /od", NULL, 2, DIFF_S DIFFERENT, "" },
+        { L"compare {K} {C} /v S", NULL, 2, DIFF_S DIFFERENT, "" },
+        { L"compare {K} {C} /v D", NULL, 0, IDENTICAL, "" },
+        { L"compare {K} {C} /ve", NULL, 0, IDENTICAL, "" },
+        { L"compare {K} {C} /v Missing", NULL, 1, "", NOT_FOUND },
+        { L"compare {K} {C} /oa /v S", NULL, 2, DIFF_S DIFFERENT, "" },
+        { L"compare {K} {C} /oa /ve", NULL, 0, "= Value: {F}  (Default) REG_SZ def\r\n" IDENTICAL, "" },
+        { L"compare {K} {C} -os /v D", NULL, 0, "= Value: {F}  D REG_DWORD 0x2a\r\n" IDENTICAL, "" },
+        { L"COMPARE {K} {C} /OA /V S", NULL, 2, DIFF_S DIFFERENT, "" },
+        { L"add {C}\\Sub /v X /d two /f", NULL, 0, SUCCESS, "" },
+        { L"compare {K} {C} /s", NULL, 2, DIFF_S DIFF_SUB DIFFERENT, "" },
+        { L"compare {K}\\Sub {C}\\Sub", NULL, 2, DIFF_SUB DIFFERENT, "" },
+        { L"add {C}\\Extra /f", NULL, 0, SUCCESS, "" },
+        { L"add {K}\\Only /f", NULL, 0, SUCCESS, "" },
+        { L"compare {K} {C}", NULL, 2, DIFF_S DIFFERENT, "" },
+        { L"compare {K} {C} /s", NULL, 2, DIFF_S DIFF_SUB OWN_KEYS DIFFERENT, "" },
+        { L"compare {K} {C} /oa /s", NULL, 2, DIFF_S SAME_REST "= Key: {F}\\Sub\r\n" DIFF_SUB OWN_KEYS DIFFERENT, "" },
+        { L"add {C} /v N /t REG_DWORD /d 7 /f", NULL, 0, SUCCESS, "" },
+        { L"add {K} /v O /t REG_QWORD /d 9 /f", NULL, 0, SUCCESS, "" },
+        { L"compare {K} {C}", NULL, 2, DIFF_S DIFF_ON DIFFERENT, "" },
+        { L"add {C} /v B /t REG_BINARY /d 0102fe /f", NULL, 0, SUCCESS, "" },
+        { L"add {C} /v M /t REG_MULTI_SZ /d a\\0c /f", NULL, 0, SUCCESS, "" },
+        { L"add {C} /v E /t REG_EXPAND_SZ /d e /f", NULL, 0, SUCCESS, "" },
+        { L"add {C} /v Z /t REG_NONE /d 00 /f", NULL, 0, SUCCESS, "" },
+        { L"compare {K} {C} /v B", NULL, 2, DIFF_B DIFFERENT, "" },
+        { L"compare {K} {C} /v M", NULL, 2, DIFF_M DIFFERENT, "" },
+        { L"compare {K} {C} /v E", NULL, 1, "", NOT_FOUND },
+        { L"compare {K} {C} /reg:64", NULL, 2, DIFF_S DIFF_B DIFF_M DIFF_ON
+          "> Value: {G}  E REG_EXPAND_SZ e\r\n> Value: {G}  Z REG_NONE 300030000000\r\n" DIFFERENT, "" },
+        { L"compare {K} {K}", NULL, 1, "", ITSELF },
+        { L"compare {K} {K} /v S", NULL, 1, "", ITSELF },
+        { L"compare {K} \\\\. /s", NULL, 1, "", ITSELF },
+        { L"compare {K}", NULL, 1, "", COMPARE_SYNTAX },
+        { L"compare {K}\\Missing {C}", NULL, 1, "", NOT_FOUND },
+        { L"compare {K} {C}\\Missing", NULL, 1, "", NOT_FOUND },
+        { L"compare {K} {C} /v S /ve", NULL, 1, "", COMPARE_SYNTAX },
+        { L"compare {K} {C} /v S /oa", NULL, 1, "", COMPARE_SYNTAX },
+        { L"compare {K} {C} /v S /od", NULL, 1, "", COMPARE_SYNTAX },
+        { L"compare {K} {C} /v S /on", NULL, 1, "", COMPARE_SYNTAX },
+        { L"compare {K} {C} /ve /oa", NULL, 1, "", COMPARE_SYNTAX },
+        { L"compare {K} {C} /oa /od", NULL, 1, "", COMPARE_SYNTAX },
+        { L"compare {K} {C} /bogus", NULL, 1, "", COMPARE_SYNTAX },
+        { L"compare {K} {C} /v", NULL, 1, "", COMPARE_SYNTAX },
+        { L"compare {K} {C} /s /s", NULL, 1, "", COMPARE_SYNTAX },
+        { L"compare {K} {C} /s /v S", NULL, 1, "", COMPARE_SYNTAX },
+        { L"compare {K} {C} /v S /s", NULL, 1, "", COMPARE_SYNTAX },
+        { L"compare {K} {C} /ve /s", NULL, 1, "", COMPARE_SYNTAX },
+        { L"compare {K} {C} /reg:32 /reg:64", NULL, 1, "", COMPARE_SYNTAX },
+        { L"compare {K} {C} /v S /v S", NULL, 1, "", COMPARE_SYNTAX },
+        { L"compare {K} {C} /v S S", NULL, 1, "", COMPARE_SYNTAX },
+        { L"compare {K} {C} extra", NULL, 1, "", COMPARE_SYNTAX },
+        { L"compare {K} {C} /oa:x", NULL, 1, "", COMPARE_SYNTAX },
+        { L"compare HKXX\\A {C}", NULL, 1, "", "ERROR: Invalid key name.\r\nType \"REG COMPARE /?\" for usage.\r\n" },
+        { L"delete {K} /f", NULL, 0, SUCCESS, "" },
+        { L"delete {C} /f", NULL, 0, SUCCESS, "" },
+        { L"add {K} /v S /d hello /f", NULL, 0, SUCCESS, "" },
+        { L"add {K}\\A /v X /d 1 /f", NULL, 0, SUCCESS, "" },
+        { L"add {K}\\A\\Deep /f", NULL, 0, SUCCESS, "" },
+        { L"add {K}\\B\\Inner /v I /d i /f", NULL, 0, SUCCESS, "" },
+        { L"add {K}\\C /v X /d 1 /f", NULL, 0, SUCCESS, "" },
+        { L"add {C} /v S /d hello /f", NULL, 0, SUCCESS, "" },
+        { L"add {C}\\A /v X /d 2 /f", NULL, 0, SUCCESS, "" },
+        { L"add {C}\\C /v X /d 2 /f", NULL, 0, SUCCESS, "" },
+        { L"add {C}\\D /f", NULL, 0, SUCCESS, "" },
+        { L"compare {K} {C} /s", NULL, 2, DIFF_A "< Key: {F}\\A\\Deep\r\n" DIFF_C "< Key: {F}\\B\r\n> Key: {G}\\D\r\n" DIFFERENT, "" },
+        { L"compare {K} {C} /s /oa", NULL, 2, SAME_S "= Key: {F}\\A\r\n" DIFF_A "< Key: {F}\\A\\Deep\r\n= Key: {F}\\C\r\n" DIFF_C
+          "< Key: {F}\\B\r\n> Key: {G}\\D\r\n" DIFFERENT, "" },
+        { L"compare {K} {C} /s /os", NULL, 2, SAME_S "= Key: {F}\\A\r\n= Key: {F}\\C\r\n" DIFFERENT, "" },
+        { L"compare {K} {C} /oa /v S", NULL, 0, SAME_S IDENTICAL, "" },
+        { L"compare {K} {C} /v S /reg:64", NULL, 0, IDENTICAL, "" },
+        { L"compare {K} {C} /reg:64 /v S", NULL, 0, IDENTICAL, "" },
+        { L"compare {K} {C} /oa /ve", NULL, 1, "", NOT_FOUND },
+        { L"add {K} /v T /d 1 /f", NULL, 0, SUCCESS, "" },
+        { L"add {C} /v T /t REG_DWORD /d 1 /f", NULL, 0, SUCCESS, "" },
+        { L"add {K} /v Case /d same /f", NULL, 0, SUCCESS, "" },
+        { L"add {C} /v CASE /d same /f", NULL, 0, SUCCESS, "" },
+        { L"add {K} /ve /d def /f", NULL, 0, SUCCESS, "" },
+        { L"add {K} /v Big /t REG_DWORD_BIG_ENDIAN /d 1 /f", NULL, 0, SUCCESS, "" },
+        { L"add {K} /v Ex /t REG_EXPAND_SZ /d x /f", NULL, 0, SUCCESS, "" },
+        { L"add {K} /v Empty /d \"\" /f", NULL, 0, SUCCESS, "" },
+        { L"add {K} /v Bin /t REG_BINARY /f", NULL, 0, SUCCESS, "" },
+        { L"compare {K} {C}", NULL, 2, DIFF_TYPES OWN_VALUES DIFFERENT, "" },
+        { L"compare {K} {C} /oa", NULL, 2, SAME_S DIFF_TYPES "= Value: {F}  Case REG_SZ same\r\n" OWN_VALUES DIFFERENT, "" },
+        { L"compare {K} {C} /ve", NULL, 1, "", NOT_FOUND },
+        { L"compare {C} {K} /ve", NULL, 1, "", NOT_FOUND },
+        { L"compare {K} {C} /v Case", NULL, 0, IDENTICAL, "" },
+        { L"compare {K}\\B {C}\\D /s", NULL, 2, "> Value: {G}\\D  (Default) REG_SZ \r\n< Key: {F}\\B\\Inner\r\n" DIFFERENT, "" },
+        { L"compare {K}\\A\\Deep {C}\\D", NULL, 0, IDENTICAL, "" },
+        { L"compare {K}\\A\\Deep {C}\\D /oa", NULL, 0, "= Value: {F}\\A\\Deep  (Default) REG_SZ \r\n" IDENTICAL, "" },
+        { L"compare {K}\\A {C}\\A /oa", NULL, 2, DIFF_A DIFFERENT, "" },
+        { L"compare {K}\\A {C}\\A /oa /s", NULL, 2, DIFF_A "< Key: {F}\\A\\Deep\r\n" DIFFERENT, "" },
+        { L"compare hkcu\\Software\\LiberNTNoSuchKey1 hkcu\\Software\\LiberNTNoSuchKey2", NULL, 1, "", NOT_FOUND },
+        { L"compare {K} HKLM\\Software\\LiberNTNoSuchKey", NULL, 1, "", NOT_FOUND },
+    };
+    CheckCompare(Tests, ARRAYSIZE(Tests));
+}
+
+/* reg add keeps REG_DWORD_BIG_ENDIAN data in the order of a REG_DWORD */
+static VOID
+TestBigEndian(VOID)
+{
+    static const BYTE Expected[] = { 0x04, 0x03, 0x02, 0x01 };
+    WCHAR Arguments[256];
+    BYTE Data[8] = { 0 };
+    DWORD Size = sizeof(Data), Type = 0, Result;
+    LSTATUS Error;
+    BOOL Finished;
+
+    ExpandArguments(L"add {K} /v Big /t REG_DWORD_BIG_ENDIAN /d 0x01020304 /f", Arguments, ARRAYSIZE(Arguments));
+    Finished = RunToolBounded(L"reg", Arguments, NULL, FALSE, &Result);
+    ok(Finished && Result == 0, "reg add returned %lu\n", Result);
+    Error = RegGetValueW(HKEY_CURRENT_USER, Key, L"Big", RRF_RT_ANY, &Type, Data, &Size);
+    ok(Error == ERROR_SUCCESS, "Reading Big returned %ld\n", Error);
+    ok(Type == REG_DWORD_BIG_ENDIAN, "Big has type %lu\n", Type);
+    ok(Size == sizeof(Expected) && !memcmp(Data, Expected, sizeof(Expected)), "Big holds %lu bytes %02x %02x %02x %02x\n",
+       Size, Data[0], Data[1], Data[2], Data[3]);
+    ExpandArguments(L"delete {K} /f", Arguments, ARRAYSIZE(Arguments));
+    RunToolBounded(L"reg", Arguments, NULL, FALSE, &Result);
+    ok(Result == 0, "reg delete returned %lu\n", Result);
+}
+
+#define INCOMPLETE "\r\nNot all keys were successfully accessed. You may have insufficient privileges to perform this operation.\r\n"
+#define UNREADABLE "ERROR: The operation completed successfully.\r\r\n"
+
+/* Creates the key with the value X; with Deny, the key is left unreadable and its handle kept to undo that */
+static HKEY
+CreateCompareKey(PCWSTR Parent, PCWSTR Name, PSECURITY_DESCRIPTOR Deny)
+{
+    WCHAR Path[128];
+    LSTATUS Error;
+    HKEY Handle;
+
+    swprintf(Path, ARRAYSIZE(Path), L"%ls\\%ls", Parent, Name);
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, Path, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Handle, NULL);
+    ok(Error == ERROR_SUCCESS, "Creating %ls returned %ld\n", Path, Error);
+    if (Error != ERROR_SUCCESS)
+        return NULL;
+    Error = RegSetValueExW(Handle, L"X", 0, REG_SZ, (const BYTE *)L"1", 2 * sizeof(WCHAR));
+    ok(Error == ERROR_SUCCESS, "Setting X in %ls returned %ld\n", Path, Error);
+    if (!Deny)
+    {
+        RegCloseKey(Handle);
+        return NULL;
+    }
+    Error = RegSetKeySecurity(Handle, DACL_SECURITY_INFORMATION, Deny);
+    ok(Error == ERROR_SUCCESS, "Denying read access to %ls returned %ld\n", Path, Error);
+    ok(!KeyExists(Path), "%ls still opens for reading\n", Path);
+    return Handle;
+}
+
+static VOID
+UnlockCompareKey(HKEY Handle, PSECURITY_DESCRIPTOR Allow)
+{
+    LSTATUS Error;
+
+    if (!Handle)
+        return;
+    Error = RegSetKeySecurity(Handle, DACL_SECURITY_INFORMATION, Allow);
+    ok(Error == ERROR_SUCCESS, "Allowing read access returned %ld\n", Error);
+    RegCloseKey(Handle);
+}
+
+/* A subkey reg compare cannot read is reported on its own, apart from the result */
+static VOID
+TestCompareDenied(VOID)
+{
+    static const MESSAGE_TEST One[] =
+    {
+        { L"compare {K} {C}", NULL, 0, IDENTICAL, "" },
+        { L"compare {K} {C} /s", NULL, 0, IDENTICAL, INCOMPLETE },
+        { L"compare {K} {C} /s /oa", NULL, 0, "= Key: {F}\\Locked\r\n" IDENTICAL, INCOMPLETE },
+        { L"compare {K} {C} /s /on", NULL, 0, IDENTICAL, INCOMPLETE },
+        { L"compare {C} {K} /s", NULL, 0, IDENTICAL, INCOMPLETE },
+        { L"compare {C} {K} /s /oa", NULL, 0, "= Key: {G}\\Locked\r\n" IDENTICAL, INCOMPLETE },
+        { L"compare {K}\\Locked {C}\\Locked", NULL, 1, "", UNREADABLE },
+        { L"compare {C}\\Locked {K}\\Locked /v X", NULL, 1, "", UNREADABLE },
+    };
+    static const MESSAGE_TEST More[] =
+    {
+        { L"compare {K} {C} /s", NULL, 2, "< Key: {F}\\Alone\r\n" DIFFERENT, INCOMPLETE },
+        { L"compare {K} {C} /s /oa", NULL, 2, "= Key: {F}\\Locked\r\n= Key: {F}\\Locked2\r\n< Key: {F}\\Alone\r\n" DIFFERENT,
+          INCOMPLETE },
+        { L"compare {C} {K} /s /oa", NULL, 2, "= Key: {G}\\Locked\r\n= Key: {G}\\Locked2\r\n> Key: {F}\\Alone\r\n" DIFFERENT,
+          INCOMPLETE },
+    };
+    PSECURITY_DESCRIPTOR Deny = NULL, Allow = NULL;
+    HKEY Locked, Second = NULL, Alone = NULL;
+    WCHAR Arguments[256];
+    CHAR Expected[512];
+    LSTATUS Error;
+    DWORD Result;
+
+    RegDeleteTreeW(HKEY_CURRENT_USER, Key);
+    RegDeleteTreeW(HKEY_CURRENT_USER, CopyKey);
+    ok(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(D;;KR;;;WD)(A;;KA;;;WD)", SDDL_REVISION_1, &Deny, NULL),
+       "Converting the denying descriptor failed: %lu\n", GetLastError());
+    ok(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;KA;;;WD)", SDDL_REVISION_1, &Allow, NULL),
+       "Converting the allowing descriptor failed: %lu\n", GetLastError());
+    if (!Deny || !Allow)
+    {
+        LocalFree(Deny);
+        LocalFree(Allow);
+        return;
+    }
+    CreateCompareKey(CopyKey, L"Locked", NULL);
+    Locked = CreateCompareKey(Key, L"Locked", Deny);
+    if (Locked)
+    {
+        CheckCompare(One, ARRAYSIZE(One));
+        ExpandArguments(L"/c reg compare {K} {C} /s /oa 2>&1", Arguments, ARRAYSIZE(Arguments));
+        ok(RunToolBounded(L"cmd", Arguments, NULL, FALSE, &Result), "cmd was stopped after %lu bytes\n", OutputLength);
+        ok(Result == 0, "reg compare in one stream returned %lu\n", Result);
+        ExpandText("= Key: {F}\\Locked\r\n" IDENTICAL INCOMPLETE, Expected, sizeof(Expected));
+        ok(!IsEnglish() || !strcmp(Output, Expected), "reg compare in one stream wrote '%s', expected '%s'\n",
+           Visible(0, Output), Visible(1, Expected));
+        CreateCompareKey(CopyKey, L"Locked2", NULL);
+        Second = CreateCompareKey(Key, L"Locked2", Deny);
+        Alone = CreateCompareKey(Key, L"Alone", Deny);
+        if (Second && Alone)
+            CheckCompare(More, ARRAYSIZE(More));
+    }
+    UnlockCompareKey(Alone, Allow);
+    UnlockCompareKey(Second, Allow);
+    UnlockCompareKey(Locked, Allow);
+    LocalFree(Deny);
+    LocalFree(Allow);
+    Error = RegDeleteTreeW(HKEY_CURRENT_USER, Key);
+    ok(Error == ERROR_SUCCESS, "Removing %ls returned %ld\n", Key, Error);
+    Error = RegDeleteTreeW(HKEY_CURRENT_USER, CopyKey);
+    ok(Error == ERROR_SUCCESS, "Removing %ls returned %ld\n", CopyKey, Error);
+}
+
 START_TEST(reg)
 {
     WCHAR Folder[MAX_PATH];
@@ -297,6 +600,7 @@ START_TEST(reg)
     swprintf(Key, ARRAYSIZE(Key), L"%ls\\Key", Root);
     swprintf(CopyKey, ARRAYSIZE(CopyKey), L"%ls\\Copy", Root);
     sprintf(FullKey, "HKEY_CURRENT_USER\\%ls", Key);
+    sprintf(FullCopyKey, "HKEY_CURRENT_USER\\%ls", CopyKey);
     Error = RegCreateKeyExW(HKEY_CURRENT_USER, Root, 0, NULL, REG_OPTION_NON_VOLATILE, KEY_READ, NULL, &Handle, &Disposition);
     ok(Error == ERROR_SUCCESS, "Creating %ls returned %ld\n", Root, Error);
     if (Error != ERROR_SUCCESS)
@@ -311,6 +615,9 @@ START_TEST(reg)
         EnterTestFolder(Folder);
         TestPrompts();
         TestMessages();
+        TestCompare();
+        TestBigEndian();
+        TestCompareDenied();
         LeaveTestFolder();
         DeleteTestFolder(Folder);
     }
