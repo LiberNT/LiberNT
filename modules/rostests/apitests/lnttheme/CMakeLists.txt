@@ -6,7 +6,7 @@ if(ARCH STREQUAL "i386")
     # %Iu is right for SIZE_T, which is an unsigned long of the same size there
     target_compile_options(lnttheme_apitest PRIVATE -Wno-format)
 endif()
-add_importlibs(lnttheme_apitest uxtheme advapi32 shell32 dwmapi user32 gdi32 msvcrt kernel32)
+add_importlibs(lnttheme_apitest uxtheme advapi32 ole32 shell32 dwmapi user32 gdi32 msvcrt kernel32)
 add_rostests_file(TARGET lnttheme_apitest)
 
 spec2def(lnttheme_hold.dll hold.spec)
