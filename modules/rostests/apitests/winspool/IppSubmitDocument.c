@@ -662,15 +662,10 @@ START_TEST(IppSubmitDocument)
     else
         skip("IPPTEST_CLOSE_URI is not set\n");
 
-    /* The silent surface (an endpoint that accepts and never answers) is the
-     * network-timeout surface. It is deliberately not exercised: the timeout
-     * depends on SO_RCVTIMEO/SO_SNDTIMEO, which winhttp sets but the socket
-     * layer (msafd) stores without ever consuming, so a blocking receive never
-     * times out and the submission thread hangs forever. That is a network
-     * stack defect outside the printing subsystem; the close surface above
-     * covers the transport-failure handling that IS in scope here. */
+    /* The fixture consumes the upload but withholds its response beyond the
+     * monitor's receive timeout. Check error retention, deletion and recovery. */
     if (wszSilentUri[0])
-        skip("silent surface disabled: msafd never consumes SO_RCVTIMEO, receive cannot time out\n");
+        IppSub_TestFailureSurface(IPP3_QUEUE, IPP3_PORT, wszSilentUri, wszUri1, L"silent", IPP3_SILENT_WAIT_MS, dwNonce);
     else
         skip("IPPTEST_SILENT_URI is not set\n");
 
