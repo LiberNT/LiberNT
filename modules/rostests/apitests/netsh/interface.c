@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test netsh interface show interface
+ * PURPOSE:     Test the interface context of netsh
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -20,6 +20,8 @@
 #define HEADER "\r\nAdmin State    State          Type             Interface Name\r\n" \
                "-------------------------------------------------------------------------\r\n"
 #define NOT_REGISTERED "An interface with this name is not registered with the router.\r\n\r\n"
+#define DUMP "#========================\r\n# Interface configuration\r\n#========================\r\n" \
+             "pushd interface \r\n\r\n\r\npopd\r\n# End of interface configuration\r\n"
 
 DWORD RunNetsh(PCWSTR Arguments, PCSTR Input, PSTR Output, DWORD OutputSize);
 
@@ -128,6 +130,21 @@ TestNotRegistered(PCWSTR Name)
     ok(!strcmp(Output, NOT_REGISTERED), "netsh %ls printed '%s'\n", Arguments, Output);
 }
 
+static VOID
+TestDump(VOID)
+{
+    static CHAR Dump[1024 * 1024];
+    PCSTR Block;
+    DWORD Result;
+
+    Result = RunNetsh(L"dump", "", Dump, sizeof(Dump));
+    ok(Result == 0, "netsh dump returned %lu\n", Result);
+    Block = strstr(Dump, "# Interface configuration");
+    ok(Block != NULL, "netsh dump has no interface configuration: '%.300s'\n", Dump);
+    ok(strstr(Dump, DUMP) != NULL, "netsh dump prints the interface configuration as '%.200s'\n",
+       Block && Block - Dump > 30 ? Block - 30 : Dump);
+}
+
 START_TEST(interface)
 {
     PMIB_IF_TABLE2 Table = NULL;
@@ -205,6 +222,8 @@ START_TEST(interface)
     Result = RunNetsh(L"interface show interface ?", "", Output, sizeof(Output));
     ok(Result == 0, "netsh interface show interface ? returned %lu\n", Result);
     ok(!strncmp(Output, "\r\nUsage: show interface [[name=]", 32), "netsh interface show interface ? printed '%s'\n", Output);
+
+    TestDump();
 
     FreeMibTable(Table);
 }
