@@ -1273,7 +1273,16 @@ BOOL WINAPI OffsetWindowOrgEx( HDC hdc, INT x, INT y, POINT *point )
 BOOL WINAPI GetViewportExtEx( HDC hdc, SIZE *size )
 {
     DC_ATTR *dc_attr;
+    POINT ext;
+
     if (!(dc_attr = get_dc_attr( hdc ))) return FALSE;
+    if (dc_attr->map_mode == MM_ISOTROPIC)
+    {
+        if (!NtGdiGetDCPoint( hdc, NtGdiGetViewportExt, &ext )) return FALSE;
+        size->cx = ext.x;
+        size->cy = ext.y;
+        return TRUE;
+    }
     *size = dc_attr->vport_ext;
     return TRUE;
 }

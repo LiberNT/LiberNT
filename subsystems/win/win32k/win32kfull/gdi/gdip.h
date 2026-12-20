@@ -166,6 +166,7 @@ typedef struct _W32K_DC
     struct _W32K_GDI_PATH *Path;
     BOOLEAN PathOpen;
     BOOLEAN BoundsEnabled;
+    BOOLEAN IsotropicFitPending;
     RECT Bounds;
     COLORADJUSTMENT ColorAdjustment;
     volatile LONG PixelFormat;

@@ -157,6 +157,7 @@ enum
     NtGdiGetBrushOrgEx,
     NtGdiGetCurrentPosition,
     NtGdiGetDCOrg,
+    NtGdiGetViewportExt,
 };
 
 enum

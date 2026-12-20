@@ -213,8 +213,15 @@ W32kDcAttrIsUser(
     return Dc->Attr != &Dc->KernelAttr;
 }
 
+static
+VOID
+W32kFixIsotropic(
+    _In_ PW32K_DC Dc,
+    _Inout_ PW32K_DC_ATTR Attr);
+
+static
 BOOLEAN
-W32kDcReadAttr(
+W32kDcCopyAttr(
     _In_ PW32K_DC Dc,
     _Out_ PW32K_DC_ATTR Attr)
 {
@@ -242,6 +249,28 @@ W32kDcReadAttr(
         Read = FALSE;
     }
     _SEH2_END;
+    return Read;
+}
+
+BOOLEAN
+W32kDcReadAttr(
+    _In_ PW32K_DC Dc,
+    _Out_ PW32K_DC_ATTR Attr)
+{
+    BOOLEAN Read;
+
+    ASSERT(Dc->Lock != 0);
+    Read = W32kDcCopyAttr(Dc, Attr);
+    if (!Dc->IsotropicFitPending)
+        return Read;
+    Dc->IsotropicFitPending = FALSE;
+    if (Attr->MapMode == MM_ISOTROPIC)
+    {
+        /* FIXME: the pending fit runs on any attribute read, not only where the page transform or the viewport extent is used */
+        W32kFixIsotropic(Dc, Attr);
+        W32kDcWriteAttr(Dc, Attr);
+    }
+    ASSERT(!Dc->IsotropicFitPending);
     return Read;
 }
 
@@ -1475,6 +1504,10 @@ NtGdiGetDCPoint(
         case 2:
             Value = Dc->Origin;
             break;
+        case 3:
+            Value.x = Attr.ViewportExtent.cx;
+            Value.y = Attr.ViewportExtent.cy;
+            break;
         default:
             Value.x = Value.y = 0;
             Known = FALSE;
@@ -1604,6 +1637,7 @@ W32kSetMapMode(
             return;
     }
     Attr->MapMode = (LONG)Mode;
+    Dc->IsotropicFitPending = (Mode == MM_ISOTROPIC);
 }
 
 BOOL
@@ -1702,16 +1736,10 @@ NtGdiComputeXformCoefficients(
     _In_ HDC Handle)
 {
     PW32K_DC Dc = W32kLockDc(Handle);
-    W32K_DC_ATTR Attr;
 
     if (Dc == NULL)
         return FALSE;
-    W32kDcReadAttr(Dc, &Attr);
-    if (Attr.MapMode == MM_ISOTROPIC)
-    {
-        W32kFixIsotropic(Dc, &Attr);
-        W32kDcWriteAttr(Dc, &Attr);
-    }
+    Dc->IsotropicFitPending = TRUE;
     /* TODO: cache the transform; it is derived from the attributes on every use */
     W32kUnlockDc(Dc);
     return TRUE;
