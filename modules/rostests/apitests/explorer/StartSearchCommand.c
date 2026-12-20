@@ -275,11 +275,17 @@ static void TestSearchPrefix(HWND Tray, PCWSTR Prefix, PCWSTR Name, BOOL Launch)
         ok(!!ProcessId == Launch, "Enter on %ls %ls %ls\n", Prefix, ProcessId ? L"started" : L"did not start", Name);
     if (ProcessId)
     {
-        HANDLE Process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, ProcessId);
+        HANDLE Process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_INFORMATION, FALSE, ProcessId);
+        ok(Process != NULL, "Cannot open %ls process %lu, error %lu\n", Name, ProcessId, GetLastError());
         if (Process)
         {
-            WaitForInputIdle(Process, 5000);
+            DWORD Result = WaitForInputIdle(Process, 5000);
+
+            ok(Result == 0, "WaitForInputIdle for %ls returned %lu, error %lu\n", Name, Result,
+               Result == WAIT_FAILED ? GetLastError() : 0);
             EnumWindows(CloseStartedWindow, ProcessId);
+            Result = WaitForSingleObject(Process, 5000);
+            ok(Result == WAIT_OBJECT_0, "%ls did not exit after %ls, wait returned %lu\n", Name, Prefix, Result);
             CloseHandle(Process);
         }
     }
