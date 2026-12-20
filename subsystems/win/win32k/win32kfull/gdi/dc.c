@@ -2536,7 +2536,11 @@ NtGdiGetRandomRgn(
     W32kRgnInitialize(&Source);
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
+    {
+        if (W32K_GDI_HANDLE_TYPE(Handle) == W32kGdiTypeDc)
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
         return -1;
+    }
     switch (Code)
     {
         case W32K_RANDOM_RGN_CLIP:
@@ -2559,13 +2563,10 @@ NtGdiGetRandomRgn(
             Present = W32kRgnCopy(&Source, &Dc->Vis);
             break;
         default:
-            Result = -1;
             Present = FALSE;
             break;
     }
     W32kUnlockDc(Dc);
-    if (Result < 0)
-        return -1;
     if (!Present)
     {
         W32kRgnFree(&Source);
