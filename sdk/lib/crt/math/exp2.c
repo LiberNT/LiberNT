@@ -3,7 +3,6 @@
 #include <math.h>
 #include <errno.h>
 #include <fenv.h>
-#include <xmmintrin.h>
 
 #ifdef UCRT_X87_MATH
 /* Raise floating-point exception flags by arithmetic: the CRT math library
@@ -91,9 +90,9 @@ exp2(
                suppressed and reproduce the x87 flag pattern. */
             unsigned int Csr;
             double Result;
-            Csr = _mm_getcsr();
+            __asm__ __volatile__ ("stmxcsr %0" : "=m" (Csr));
             Result = pow(TWO, x);
-            _mm_setcsr(Csr);
+            __asm__ __volatile__ ("ldmxcsr %0" : : "m" (Csr));
             raise_fp_flags(FE_DENORMAL | FE_INEXACT);
             return Result;
 #else

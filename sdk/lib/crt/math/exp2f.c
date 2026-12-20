@@ -2,7 +2,6 @@
 #include <math.h>
 #include <errno.h>
 #include <fenv.h>
-#include <xmmintrin.h>
 
 #ifdef UCRT_X87_MATH
 /* Raise floating-point exception flags by arithmetic: the CRT math library
@@ -94,9 +93,9 @@ exp2f(
                computation, denormal from the subnormal st(0) return. */
             unsigned int Csr;
             float Result;
-            Csr = _mm_getcsr();
+            __asm__ __volatile__ ("stmxcsr %0" : "=m" (Csr));
             Result = powf(TWO, x);
-            _mm_setcsr(Csr);
+            __asm__ __volatile__ ("ldmxcsr %0" : : "m" (Csr));
             raise_fp_flags(FE_DENORMAL | FE_INEXACT);
             return Result;
         }
