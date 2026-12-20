@@ -2199,10 +2199,13 @@ static RETURN_CODE run_external_full_path(const WCHAR *file, WCHAR *full_cmdline
 
     if (spawn_external_full_path(file, full_cmdline, &handle, &waitable) == NO_ERROR)
     {
-        if (context || waitable)
-            WaitForSingleObject(handle, INFINITE);
-        GetExitCodeProcess(handle, &exit_code);
-        errorlevel = (exit_code == STILL_ACTIVE) ? NO_ERROR : exit_code;
+        BOOL wait = context || waitable;
+
+        if ((wait && WaitForSingleObject(handle, INFINITE) != WAIT_OBJECT_0) ||
+            !GetExitCodeProcess(handle, &exit_code))
+            errorlevel = GetLastError();
+        else
+            errorlevel = !wait && exit_code == STILL_ACTIVE ? NO_ERROR : exit_code;
 
         CloseHandle(handle);
     }
