@@ -717,6 +717,7 @@ typedef struct _W32K_WINDOW_VIEW
     ULONG Fnid;
     ULONG SystemSubMenu;
     ULONG ScrollOffset;
+    ULONG DialogControlDpiBehavior;
 } W32K_WINDOW_VIEW, *PW32K_WINDOW_VIEW;
 
 #define W32K_WINDOW_UNICODE 0x00000001UL

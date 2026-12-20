@@ -171,6 +171,7 @@ W32kUpdateWindowView(
     View->Dpi = USER_DEFAULT_SCREEN_DPI;
     View->DpiContext = W32K_DPI_CONTEXT_UNAWARE;
     View->WindowExtra = Window->Class != NULL ? Window->Class->WindowExtra : 0;
+    View->DialogControlDpiBehavior = Window->DialogControlDpiBehavior;
 }
 
 static

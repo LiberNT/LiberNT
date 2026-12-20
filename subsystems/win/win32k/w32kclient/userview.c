@@ -708,3 +708,18 @@ W32kClientCallHwndParam(
         return 0;
     }
 }
+
+DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS
+WINAPI
+GetDialogControlDpiChangeBehavior(
+    HWND Window)
+{
+    const W32K_WINDOW_VIEW *View = W32kClientWindowView(Window);
+
+    if (View == NULL)
+    {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return DCDC_DEFAULT;
+    }
+    return (DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS)View->DialogControlDpiBehavior;
+}

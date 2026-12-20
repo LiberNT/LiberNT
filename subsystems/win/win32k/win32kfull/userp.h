@@ -181,6 +181,7 @@ struct _W32K_WINDOW
     USHORT FeedbackConfigured;
     USHORT FeedbackEnabled;
     ULONG TouchFlags;
+    ULONG DialogControlDpiBehavior;
     UCHAR GestureConfigured;
     UCHAR GestureFlags[W32K_GESTURE_COUNT];
 };

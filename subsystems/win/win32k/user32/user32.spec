@@ -667,7 +667,7 @@
 @ stdcall SetCursorPos(long long) NtUserSetCursorPos
 @ stdcall SetDebugErrorLevel(long)
 @ stdcall SetDeskWallpaper(str)
-@ stdcall SetDialogControlDpiChangeBehavior(ptr ptr ptr)
+@ stdcall SetDialogControlDpiChangeBehavior(ptr long long) NtUserSetDialogControlDpiChangeBehavior
 @ stdcall SetDialogDpiChangeBehavior(ptr ptr ptr)
 @ stdcall SetDisplayAutoRotationPreferences(long) NtUserSetDisplayAutoRotationPreferences
 @ stdcall SetDisplayConfig(long ptr long ptr long) NtUserSetDisplayConfig
@@ -828,7 +828,7 @@
 2509 stub AcquireIAMKey
 2510 stub @
 2511 stub SetFallbackForeground
-2512 stub GetDisplayAutoRotationPreferencesByProcessId
+2512 stdcall GetDisplayAutoRotationPreferencesByProcessId(long ptr ptr) NtUserGetDisplayAutoRotationPreferencesByProcessId
 2513 stub SetActiveProcessForMonitor
 2514 stub @
 2515 stub @

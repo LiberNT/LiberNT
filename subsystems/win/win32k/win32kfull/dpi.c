@@ -478,3 +478,42 @@ NtUserIsNonClientDpiScalingEnabled(
     W32kLeaveUser();
     return Result;
 }
+
+BOOL
+NTAPI
+NtUserSetDialogControlDpiChangeBehavior(
+    _In_ HWND Handle,
+    _In_ DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS Mask,
+    _In_ DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS Values)
+{
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+
+    if (((ULONG)Mask | (ULONG)Values) & ~(ULONG)(DCDC_DISABLE_FONT_UPDATE | DCDC_DISABLE_RELAYOUT))
+    {
+        /* FIXME: the last error of an unknown behaviour stands in until measured */
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    if (Window->Thread == NULL || Window->Thread->Process != W32kGetCurrentProcess())
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    Window->DialogControlDpiBehavior = (Window->DialogControlDpiBehavior & ~(ULONG)Mask) | ((ULONG)Values & (ULONG)Mask);
+    /* TODO: the behaviour takes effect once a per-monitor DPI dialog rescales its controls */
+    W32kUpdateWindowView(Window);
+    W32kLeaveUser();
+    return TRUE;
+}

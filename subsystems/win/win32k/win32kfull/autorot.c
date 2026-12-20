@@ -109,3 +109,60 @@ NtUserSetDisplayAutoRotationPreferences(
     W32kLeaveUser();
     return TRUE;
 }
+
+BOOL
+NTAPI
+NtUserGetDisplayAutoRotationPreferencesByProcessId(
+    _In_ DWORD ProcessId,
+    _Out_ ORIENTATION_PREFERENCE *UserOrientation,
+    _Out_ BOOL *UserRotated)
+{
+    ORIENTATION_PREFERENCE Orientation = ORIENTATION_PREFERENCE_NONE;
+    PW32K_FULL_PROCESS FullProcess;
+    PW32K_PROCESS W32Process;
+    PEPROCESS Process;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (UserOrientation == NULL || UserRotated == NULL)
+    {
+        /* FIXME: the last error of a NULL pointer stands in until measured */
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    Status = PsLookupProcessByProcessId(UlongToHandle(ProcessId), &Process);
+    if (!NT_SUCCESS(Status))
+    {
+        /* FIXME: the last error of an unknown process stands in until measured */
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    if (PsGetProcessSessionId(Process) == PsGetCurrentProcessSessionId())
+    {
+        W32kEnterUserShared();
+        W32Process = PsGetProcessWin32Process(Process);
+        FullProcess = (W32Process != NULL) ? W32kFullProcess(W32Process) : NULL;
+        if (FullProcess != NULL)
+            Orientation = FullProcess->OrientationPreference;
+        W32kLeaveUser();
+    }
+    ObDereferenceObject(Process);
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserOrientation, sizeof(*UserOrientation), sizeof(ULONG));
+        ProbeForWrite(UserRotated, sizeof(*UserRotated), sizeof(ULONG));
+        *UserOrientation = Orientation;
+        /* TODO: the screen follows the preference of the foreground process once the display can rotate */
+        *UserRotated = FALSE;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    return TRUE;
+}
