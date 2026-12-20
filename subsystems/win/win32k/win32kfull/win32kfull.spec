@@ -178,7 +178,7 @@
 @ stdcall NtGdiMaskBlt(ptr long long long long ptr long long ptr long long long long)
 @ stdcall NtGdiPlgBlt(ptr ptr ptr long long long long ptr long long long)
 @ stdcall NtGdiTransparentBlt(ptr long long long long ptr long long long long long)
-@ stdcall NtGdiOpenDCW(ptr ptr ptr long long ptr ptr ptr)
+@ stdcall NtGdiOpenDCW(ptr ptr ptr long long long ptr ptr ptr)
 @ stdcall NtGdiCreatePaletteInternal(ptr long)
 @ stdcall NtGdiCreateHalftonePalette(ptr)
 @ stdcall NtGdiResizePalette(ptr long)

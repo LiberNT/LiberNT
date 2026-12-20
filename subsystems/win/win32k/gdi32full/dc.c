@@ -394,7 +394,7 @@ static HDC create_dc( LPCWSTR driver, LPCWSTR device, LPCWSTR output,
     else
         ret = NtGdiOpenDCW( device || display ? &device_str : NULL, devmode,
                             output ? &output_str : NULL,
-                            type, is_display, entry_point, NULL, NULL );
+                            type, is_display, FALSE, entry_point, NULL, NULL );
 
     if (ret && hspool && (dc_attr = get_dc_attr( ret )))
     {

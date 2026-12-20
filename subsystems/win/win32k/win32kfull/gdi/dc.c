@@ -972,6 +972,7 @@ NtGdiOpenDCW(
     _In_opt_ PUNICODE_STRING LogicalAddress,
     _In_ ULONG Type,
     _In_ BOOL Display,
+    _In_ BOOL SkipRedirection,
     _In_opt_ HANDLE Spool,
     _In_opt_ PVOID DriverInfo,
     _Out_opt_ PVOID UserModePdev)
@@ -990,6 +991,8 @@ NtGdiOpenDCW(
     UNREFERENCED_PARAMETER(DriverInfo);
     UNREFERENCED_PARAMETER(UserModePdev);
     UNREFERENCED_PARAMETER(Display);
+    /* TODO: a DC that skips the redirection of its window once redirection surfaces exist */
+    UNREFERENCED_PARAMETER(SkipRedirection);
     /* TODO: printer DCs; a named device that is not a display fails below */
     if (Device == NULL && Type > W32K_OPEN_DC_INFO)
         return NULL;

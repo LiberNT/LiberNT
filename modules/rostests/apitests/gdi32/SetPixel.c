@@ -187,7 +187,7 @@ typedef struct
 } SETPIXEL_UNICODE_STRING;
 
 typedef HDC (WINAPI *PFN_NTGDIOPENDCW)(SETPIXEL_UNICODE_STRING *, DEVMODEW *, SETPIXEL_UNICODE_STRING *, ULONG, BOOL,
-                                       HANDLE, PVOID, PVOID);
+                                       BOOL, HANDLE, PVOID, PVOID);
 
 typedef BOOL (WINAPI *PFN_NTGDIMAKEINFODC)(HDC, BOOL);
 typedef COLORREF (WINAPI *PFN_NTGDISETPIXEL)(HDC, INT, INT, COLORREF);
@@ -214,7 +214,7 @@ static void Test_SetPixel_DisplayDC(void)
     Name.Buffer = Device;
     Name.Length = Name.MaximumLength = (USHORT)(lstrlenW(Device) * sizeof(WCHAR));
 
-    hdc = pNtGdiOpenDCW(&Name, NULL, NULL, 0, TRUE, NULL, NULL, NULL);
+    hdc = pNtGdiOpenDCW(&Name, NULL, NULL, 0, TRUE, FALSE, NULL, NULL, NULL);
     ok(hdc != NULL, "type 0 DC failed\n");
     if (hdc != NULL)
     {
@@ -235,7 +235,7 @@ static void Test_SetPixel_DisplayDC(void)
     }
     for (Type = 0; Type < 8; Type++)
     {
-        hdc = pNtGdiOpenDCW((Type & 4) ? NULL : &Name, NULL, NULL, Type & 3, (Type & 3) != 2, NULL, NULL, NULL);
+        hdc = pNtGdiOpenDCW((Type & 4) ? NULL : &Name, NULL, NULL, Type & 3, (Type & 3) != 2, FALSE, NULL, NULL, NULL);
         if (Type == 7)
         {
             ok(hdc == NULL, "open %lu: a DC was created\n", Type);
@@ -280,7 +280,7 @@ static void Test_SetPixel_DisplayDC(void)
 
     pNtGdiMakeInfoDC = (PFN_NTGDIMAKEINFODC)GetProcAddress(hWin32u, "NtGdiMakeInfoDC");
     ok(pNtGdiMakeInfoDC != NULL, "win32u!NtGdiMakeInfoDC is not available\n");
-    hdc = pNtGdiOpenDCW(&Name, NULL, NULL, 0, TRUE, NULL, NULL, NULL);
+    hdc = pNtGdiOpenDCW(&Name, NULL, NULL, 0, TRUE, FALSE, NULL, NULL, NULL);
     ok(hdc != NULL, "type 0 DC failed\n");
     if (hdc != NULL && pNtGdiMakeInfoDC != NULL)
     {
