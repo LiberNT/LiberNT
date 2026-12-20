@@ -3,6 +3,7 @@ add_idl_headers(wshom_apitest_idlheaders ../../../../dll/win32/wshom.ocx/wshom.i
 
 list(APPEND SOURCE
     WshShellExec.c
+    WshShellRegDelete.c
     testlist.c)
 
 add_executable(wshom_apitest ${SOURCE})

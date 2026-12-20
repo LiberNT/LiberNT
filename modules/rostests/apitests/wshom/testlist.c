@@ -9,9 +9,11 @@
 #include <apitest.h>
 
 extern void func_WshShellExec(void);
+extern void func_WshShellRegDelete(void);
 
 const struct test winetest_testlist[] =
 {
     { "WshShellExec", func_WshShellExec },
+    { "WshShellRegDelete", func_WshShellRegDelete },
     { 0, 0 }
 };
