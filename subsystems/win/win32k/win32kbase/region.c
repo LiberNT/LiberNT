@@ -962,6 +962,26 @@ W32kReferenceRegion(
     return Object != NULL ? CONTAINING_RECORD(Object, W32K_REGION, Header) : NULL;
 }
 
+#define W32K_RGN_MIN_COORDINATE (-0x8000000)
+#define W32K_RGN_MAX_COORDINATE 0x7FFFFFF
+
+/* Region coordinates are 28-bit device coordinates */
+static
+BOOLEAN
+W32kRgnCoordinateValid64(
+    _In_ LONGLONG Coordinate)
+{
+    return Coordinate >= W32K_RGN_MIN_COORDINATE && Coordinate <= W32K_RGN_MAX_COORDINATE;
+}
+
+static
+BOOLEAN
+W32kRgnCoordinateValid(
+    _In_ LONG Coordinate)
+{
+    return W32kRgnCoordinateValid64(Coordinate);
+}
+
 static
 HRGN
 W32kCreateRectRegionHandle(
@@ -993,6 +1013,13 @@ NtGdiCreateRectRgn(
     _In_ INT Bottom)
 {
     PAGED_CODE();
+
+    if (!W32kRgnCoordinateValid(Left) || !W32kRgnCoordinateValid(Top) ||
+        !W32kRgnCoordinateValid(Right) || !W32kRgnCoordinateValid(Bottom))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
     return W32kCreateRectRegionHandle(Left, Top, Right, Bottom);
 }
 
@@ -1073,8 +1100,23 @@ NtGdiOffsetRgn(
     if (Region == NULL)
         return ERROR;
     W32kLockRegions();
-    W32kRgnOffset(&Region->Rgn, X, Y);
     Result = W32kRgnComplexity(&Region->Rgn);
+    if (Result != NULLREGION)
+    {
+        const RECT *Extents = &Region->Rgn.Extents;
+
+        if (W32kRgnCoordinateValid64((LONGLONG)Extents->left + X) &&
+            W32kRgnCoordinateValid64((LONGLONG)Extents->right + X) &&
+            W32kRgnCoordinateValid64((LONGLONG)Extents->top + Y) &&
+            W32kRgnCoordinateValid64((LONGLONG)Extents->bottom + Y))
+        {
+            W32kRgnOffset(&Region->Rgn, X, Y);
+        }
+        else
+        {
+            Result = ERROR;
+        }
+    }
     W32kUnlockRegions();
     W32kDereferenceGdiObject(Region);
     return Result;
