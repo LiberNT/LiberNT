@@ -36,6 +36,7 @@ typedef struct _VolumeContextBlock
     ULONGLONG MetadataMoveGeneration;
     EX_RUNDOWN_REF FileWrites;
     EX_RUNDOWN_REF PagingWrites;
+    EX_RUNDOWN_REF ShutdownFlushes;
     FAST_MUTEX VolumeStateMutex;
     SHARE_ACCESS VolumeShareAccess;
     LONG OpenHandleCount;

@@ -79,6 +79,7 @@ NtfsMarkVolumeRemoved(
     WriteBooleanRelease(&VolCB->Dismounted, TRUE);
     ExReleaseFastMutex(&VolCB->VolumeStateMutex);
 
+    ExWaitForRundownProtectionRelease(&VolCB->ShutdownFlushes);
     KeEnterCriticalRegion();
     NtfsAcquireMetadata(VolCB);
     NtfsReleaseMetadata(VolCB);

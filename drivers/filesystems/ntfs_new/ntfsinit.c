@@ -316,6 +316,89 @@ NtfsFsdDeviceControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     return IoCallDriver(DeviceExt->StorageDevice, Irp);
 }
 
+static
+NTSTATUS
+NtfsShutdownVolume(_In_ PDEVICE_OBJECT Device)
+{
+    PVolumeContextBlock VolCB;
+    NTSTATUS Status, MediaStatus;
+
+    ASSERT(Device != NtfsDiskFileSystemDeviceObject);
+    if (FlagOn(ReadULongAcquire(&Device->Flags), DO_DEVICE_INITIALIZING))
+        return STATUS_SUCCESS;
+
+    VolCB = Device->DeviceExtension;
+    ASSERT(VolCB != NULL);
+    if (ReadBooleanAcquire(&VolCB->Dismounted) ||
+        !ExAcquireRundownProtection(&VolCB->ShutdownFlushes))
+        return STATUS_SUCCESS;
+    if (!ExAcquireRundownProtection(&VolCB->FileWrites))
+    {
+        ExReleaseRundownProtection(&VolCB->ShutdownFlushes);
+        return STATUS_DEVICE_BUSY;
+    }
+
+    ASSERT(VolCB->StorageDevice != NULL);
+    Status = NtfsFlushVolume(VolCB, FALSE);
+    if (!NT_SUCCESS(Status))
+        NtfsDiskFlushVolumeKm(VolCB->StorageDevice);
+    MediaStatus = NtfsDiskFlushMediaKm(VolCB->StorageDevice);
+    ExReleaseRundownProtection(&VolCB->FileWrites);
+    ExReleaseRundownProtection(&VolCB->ShutdownFlushes);
+    return NT_SUCCESS(Status) ? MediaStatus : Status;
+}
+
+static
+NTSTATUS
+NtfsShutdownVolumes(VOID)
+{
+    PDEVICE_OBJECT *Devices = NULL;
+    ULONG Count, Index, Bytes = 0;
+    NTSTATUS Status;
+
+    for (;;)
+    {
+        Status = IoEnumerateDeviceObjectList(NtfsDriverObject, Devices, Bytes, &Count);
+        if (NT_SUCCESS(Status))
+            break;
+        if (Devices)
+            ExFreePoolWithTag((PVOID)Devices, TAG_NTFS);
+        if (Status != STATUS_BUFFER_TOO_SMALL || Count > MAXULONG / sizeof(*Devices))
+            goto Failed;
+        Bytes = Count * sizeof(*Devices);
+        Devices = (PDEVICE_OBJECT *)ExAllocatePoolWithTag(NonPagedPoolNx, Bytes, TAG_NTFS);
+        if (!Devices)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto Failed;
+        }
+    }
+
+    if (!Devices)
+    {
+        ASSERT(Count == 0);
+        return STATUS_SUCCESS;
+    }
+    ASSERT(Count <= Bytes / sizeof(*Devices));
+    for (Index = 0; Index < Count; Index++)
+    {
+        PDEVICE_OBJECT Device = Devices[Index];
+        if (Device != NtfsDiskFileSystemDeviceObject)
+        {
+            NTSTATUS One = NtfsShutdownVolume(Device);
+            if (!NT_SUCCESS(One) && NT_SUCCESS(Status))
+                Status = One;
+        }
+        ObDereferenceObject(Device);
+    }
+    ExFreePoolWithTag((PVOID)Devices, TAG_NTFS);
+    return Status;
+
+Failed:
+    NtfsDiskFlushKm();
+    return Status;
+}
+
 _Function_class_(IRP_MJ_SHUTDOWN)
 _Function_class_(DRIVER_DISPATCH)
 NTSTATUS
@@ -325,8 +408,8 @@ NtfsFsdShutdown (_In_ PDEVICE_OBJECT VolumeDeviceObject,
 {
     /* Files still open keep their size in memory until cleanup; shutdown is the last chance to record it */
     NTSTATUS Status = (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        ? NtfsFlushVolume((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension, FALSE)
-        : NtfsDiskFlushKm();
+        ? NtfsShutdownVolume(VolumeDeviceObject)
+        : NtfsShutdownVolumes();
 
     /* Overview:
      * Occurs when the system is being shutdown.
