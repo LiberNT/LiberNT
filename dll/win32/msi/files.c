@@ -493,6 +493,31 @@ static BOOL skip_protected_install( MSIPACKAGE *package, MSIFILE *file )
     }
     return TRUE;
 }
+
+/* Windows 11 24H2 limits repairs of these runtime components on ARM64.
+ * The key file identifies the component, including its companion files.
+ * Names verified with private versioned files on build 26100. */
+static BOOL is_redist_component( const MSICOMPONENT *comp, const WCHAR *windows, UINT len )
+{
+    static const WCHAR *const names[] =
+    {
+        L"concrt140.dll", L"vcamp140.dll", L"vccorlib140.dll", L"vcomp140.dll",
+        L"vcruntime140.dll", L"vcruntime140_1.dll", L"vcruntime140_threads.dll",
+        L"msvcp140.dll", L"msvcp140_1.dll", L"msvcp140_2.dll", L"msvcp140_atomic_wait.dll",
+        L"msvcp140_codecvt_ids.dll", L"mfc140.dll", L"mfc140u.dll", L"mfcm140.dll", L"mfcm140u.dll",
+        L"mfc140chs.dll", L"mfc140cht.dll", L"mfc140deu.dll", L"mfc140enu.dll", L"mfc140esn.dll",
+        L"mfc140fra.dll", L"mfc140ita.dll", L"mfc140jpn.dll", L"mfc140kor.dll", L"mfc140rus.dll"
+    };
+    const WCHAR *key = comp->FullKeypath;
+    UINT i;
+
+    /* Build 26100 also matches a sibling whose name starts with this prefix. */
+    if (!key || wcsnicmp( key, windows, len ) != 0) return FALSE;
+    key = PathFindFileNameW( key );
+    for (i = 0; i < ARRAY_SIZE(names); i++)
+        if (!wcsicmp( key, names[i] )) return TRUE;
+    return FALSE;
+}
 #endif
 
 static void schedule_install_files(MSIPACKAGE *package)
@@ -501,6 +526,20 @@ static void schedule_install_files(MSIPACKAGE *package)
 #ifdef __LIBERNT__
     WCHAR *mode = msi_dup_property( package->db, L"REINSTALLMODE" );
     const WCHAR *rules = mode && mode[0] ? mode : L"omus";
+    WCHAR windows[MAX_PATH];
+    UINT len = 0;
+
+    if (has_reinstall_mode( rules, L"ade" ))
+    {
+        SYSTEM_INFO info;
+
+        GetNativeSystemInfo( &info );
+        if (info.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_ARM64)
+        {
+            len = GetWindowsDirectoryW( windows, ARRAY_SIZE(windows) );
+            if (len >= ARRAY_SIZE(windows)) len = 0;
+        }
+    }
 #endif
 
     LIST_FOR_EACH_ENTRY(file, &package->files, MSIFILE, entry)
@@ -508,7 +547,9 @@ static void schedule_install_files(MSIPACKAGE *package)
         MSICOMPONENT *comp = file->Component;
 
 #ifdef __LIBERNT__
-        file->state = calculate_install_state( package, file, rules );
+        const WCHAR *file_mode = len && is_redist_component( comp, windows, len ) ? L"o" : rules;
+
+        file->state = calculate_install_state( package, file, file_mode );
 #else
         file->state = calculate_install_state( package, file );
 #endif

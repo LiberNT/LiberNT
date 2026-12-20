@@ -21,9 +21,18 @@ static const CHAR Modified[] = "zzzzzz";
 /* Finish with /fp so uninstall sees the newer file left by the last repair. */
 static const CHAR Modes[] = "oedap";
 
+typedef enum
+{
+    InTemp,
+    InWindows,
+    BesideWindows,
+    OnSystemDrive
+} FIXTURE_LOCATION;
+
 typedef struct _FIXTURE
 {
     PCWSTR Version;
+    PCWSTR FileName;
     DWORD FileSize;
     WCHAR Product[GUID_CHARS];
     WCHAR Revision[GUID_CHARS];
@@ -121,8 +130,8 @@ static BOOL create_package(const FIXTURE *fixture)
           run_queryf(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductCode', '%ls')", fixture->Product) &&
           run_queryf(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('TARGETDIR', '%ls')", target) &&
           SUCCEEDED(StringCbPrintfW(file_row, sizeof(file_row),
-                                    L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Version`, `Language`, `Attributes`, `Sequence`) VALUES ('repair_txt', 'repair', 'repair.txt', %lu, '%ls', '', 0, 1)",
-                                    fixture->FileSize, fixture->Version)) &&
+                                    L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Version`, `Language`, `Attributes`, `Sequence`) VALUES ('repair_txt', 'repair', '%ls', %lu, '%ls', '', 0, 1)",
+                                    fixture->FileName, fixture->FileSize, fixture->Version)) &&
           run_query(db, file_row) &&
           run_queryf(db, L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('repair', '%ls', 'REPAIRDIR', 0, '', 'repair_txt')",
                      fixture->Component);
@@ -242,25 +251,41 @@ static BOOL write_versioned_file(PCWSTR path, WORD major, BOOL installed)
     return ret;
 }
 
-static BOOL setup_fixture(FIXTURE *fixture, PCWSTR version, BOOL binary)
+static BOOL setup_fixture(FIXTURE *fixture, PCWSTR version, PCWSTR binary, FIXTURE_LOCATION location)
 {
     WIN32_FILE_ATTRIBUTE_DATA data;
     WCHAR temp[MAX_PATH], run[GUID_CHARS];
+    DWORD length;
 
     ZeroMemory(fixture, sizeof(*fixture));
     fixture->Version = version;
+    fixture->FileName = binary ? binary : L"repair.txt";
+    length = location == InTemp ? GetTempPathW(ARRAYSIZE(temp), temp) : GetWindowsDirectoryW(temp, ARRAYSIZE(temp));
+    if (!length || length >= ARRAYSIZE(temp))
+        return FALSE;
+    if (location == OnSystemDrive)
+    {
+        WCHAR *separator = wcsrchr(temp, L'\\');
+
+        if (!separator)
+            return FALSE;
+        separator[1] = UNICODE_NULL;
+    }
+    /* BesideWindows shares the prefix without being inside the Windows directory. */
+    if (location == InWindows && FAILED(StringCbCatW(temp, sizeof(temp), L"\\")))
+        return FALSE;
     if (!new_guid(fixture->Product) || !new_guid(fixture->Revision) || !new_guid(fixture->Component) ||
-        !new_guid(run) || !GetTempPathW(ARRAYSIZE(temp), temp))
+        !new_guid(run))
         return FALSE;
     run[GUID_CHARS - 2] = UNICODE_NULL;
     if (FAILED(StringCbPrintfW(fixture->Root, sizeof(fixture->Root), L"%lsmsiexec_repair_%ls", temp, run + 1)) ||
         FAILED(StringCbPrintfW(fixture->PackageDir, sizeof(fixture->PackageDir), L"%ls\\package", fixture->Root)) ||
         FAILED(StringCbPrintfW(fixture->SourceDir, sizeof(fixture->SourceDir), L"%ls\\msitest", fixture->PackageDir)) ||
-        FAILED(StringCbPrintfW(fixture->SourceFile, sizeof(fixture->SourceFile), L"%ls\\repair.txt", fixture->SourceDir)) ||
+        FAILED(StringCbPrintfW(fixture->SourceFile, sizeof(fixture->SourceFile), L"%ls\\%ls", fixture->SourceDir, fixture->FileName)) ||
         FAILED(StringCbPrintfW(fixture->Package, sizeof(fixture->Package), L"%ls\\repair.msi", fixture->PackageDir)) ||
         FAILED(StringCbPrintfW(fixture->Missing, sizeof(fixture->Missing), L"%ls\\missing.msi", fixture->PackageDir)) ||
         FAILED(StringCbPrintfW(fixture->TargetDir, sizeof(fixture->TargetDir), L"%ls\\installed", fixture->Root)) ||
-        FAILED(StringCbPrintfW(fixture->TargetFile, sizeof(fixture->TargetFile), L"%ls\\repair.txt", fixture->TargetDir)))
+        FAILED(StringCbPrintfW(fixture->TargetFile, sizeof(fixture->TargetFile), L"%ls\\%ls", fixture->TargetDir, fixture->FileName)))
         return FALSE;
     fixture->RootMade = CreateDirectoryW(fixture->Root, NULL);
     fixture->PackageDirMade = fixture->RootMade && CreateDirectoryW(fixture->PackageDir, NULL);
@@ -383,7 +408,7 @@ static void test_versioned_row(void)
 {
     FIXTURE fixture;
 
-    if (!setup_fixture(&fixture, L"1.0.0.0", FALSE))
+    if (!setup_fixture(&fixture, L"1.0.0.0", NULL, InTemp))
     {
         skip("Cannot create the versioned test package\n");
         cleanup_fixture(&fixture);
@@ -412,7 +437,7 @@ static BOOL read_versioned_file(PCWSTR path, PCWSTR expected, MSIFILEHASHINFO *h
            !lstrcmpW(version, expected) && MsiGetFileHashW(path, 0, hash) == ERROR_SUCCESS;
 }
 
-START_TEST(repair_versions)
+static void test_file_versions(PCWSTR name, FIXTURE_LOCATION location, PCSTR modes, BOOL older_only)
 {
     static const struct
     {
@@ -432,8 +457,7 @@ START_TEST(repair_versions)
     BOOL replace;
     DWORD code;
 
-    MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
-    if (!setup_fixture(&fixture, L"2.0.0.0", TRUE) ||
+    if (!setup_fixture(&fixture, L"2.0.0.0", name, location) ||
         !read_versioned_file(fixture.SourceFile, fixture.Version, &source))
     {
         ok(0, "Cannot create a package with a readable file version\n");
@@ -442,7 +466,7 @@ START_TEST(repair_versions)
     }
     test_msiexec(L"/qn /i \"%ls\"", fixture.Package, ERROR_SUCCESS);
     if (!read_versioned_file(fixture.TargetFile, fixture.Version, &result) ||
-        memcmp(&source, &result, sizeof(source)))
+        memcmp(&source, &result, sizeof(source)) != 0)
     {
         ok(0, "The installed versioned file does not match the source\n");
         goto uninstall;
@@ -450,7 +474,7 @@ START_TEST(repair_versions)
 
     for (i = 0; i < ARRAYSIZE(cases); ++i)
     {
-        for (j = 0; Modes[j]; ++j)
+        for (j = 0; modes[j]; ++j)
         {
             if (!write_versioned_file(fixture.TargetFile, cases[i].Major, TRUE) ||
                 !read_versioned_file(fixture.TargetFile, cases[i].Version, &disk) ||
@@ -459,13 +483,16 @@ START_TEST(repair_versions)
                 ok(0, "Cannot prepare distinct disk version %ls\n", cases[i].Version);
                 goto uninstall;
             }
-            StringCbPrintfW(arguments, sizeof(arguments), L"/qn /f%hc \"%ls\"", Modes[j], fixture.Package);
+            StringCbPrintfW(arguments, sizeof(arguments), L"/qn /f%hc \"%ls\"", modes[j], fixture.Package);
             code = run_msiexec(arguments);
-            ok(code == ERROR_SUCCESS, "msiexec /f%c, disk version %ls returned %lu\n", Modes[j], cases[i].Version, code);
-            replace = strchr(cases[i].RestoredBy, Modes[j]) != NULL;
+            ok(code == ERROR_SUCCESS, "msiexec /f%c, disk version %ls returned %lu\n", modes[j], cases[i].Version, code);
+            replace = strchr(cases[i].RestoredBy, modes[j]) != NULL;
+            if (older_only && cases[i].Major >= 2)
+                replace = FALSE;
             ok(read_versioned_file(fixture.TargetFile, replace ? fixture.Version : cases[i].Version, &result) &&
                !memcmp(&result, replace ? &source : &disk, sizeof(result)),
-               "msiexec /f%c should %s disk version %ls\n", Modes[j], replace ? "replace" : "keep", cases[i].Version);
+               "msiexec /f%c should %s %ls version %ls in location %d\n",
+               modes[j], replace ? "replace" : "keep", name, cases[i].Version, location);
         }
     }
 
@@ -475,13 +502,47 @@ uninstall:
     cleanup_fixture(&fixture);
 }
 
+START_TEST(repair_versions)
+{
+    MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+    test_file_versions(L"repair.txt", InTemp, Modes, FALSE);
+}
+
+static BOOL is_native_arm64(void)
+{
+    SYSTEM_INFO info;
+
+    GetNativeSystemInfo(&info);
+    return info.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_ARM64;
+}
+
+/* Build 26100 matches a sibling even without a trailing separator. */
+START_TEST(repair_redist_prefix)
+{
+    MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+    test_file_versions(L"vcruntime140.dll", BesideWindows, "a", is_native_arm64());
+}
+
+START_TEST(repair_redist_paths)
+{
+    MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+    test_file_versions(L"vcruntime140.dll", OnSystemDrive, "a", FALSE);
+    test_file_versions(L"ordinary.dll", InWindows, "a", FALSE);
+}
+
+START_TEST(repair_redist)
+{
+    MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+    test_file_versions(L"vcruntime140.dll", InWindows, Modes, is_native_arm64());
+}
+
 START_TEST(repair)
 {
     FIXTURE fixture;
     BOOL ready;
 
     MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
-    ready = setup_fixture(&fixture, L"", FALSE);
+    ready = setup_fixture(&fixture, L"", NULL, InTemp);
     if (!ready)
     {
         skip("Cannot create the test package\n");
