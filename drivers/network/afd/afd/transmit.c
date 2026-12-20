@@ -460,6 +460,18 @@ AfdTransmitFile(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
         Status = ObReferenceObjectByHandle((HANDLE)(ULONG_PTR)Info->FileHandle, FILE_READ_DATA, *IoFileObjectType,
                                            Irp->RequestorMode, (PVOID *)&Context->FileObject, NULL);
     }
+    if (NT_SUCCESS(Status) && Context->FileObject)
+    {
+        LARGE_INTEGER FileSize;
+
+        if (NT_SUCCESS(FsRtlGetFileSize(Context->FileObject, &FileSize)))
+        {
+            if (Context->Offset.QuadPart < 0 || Context->Offset.QuadPart > FileSize.QuadPart)
+                Status = STATUS_INVALID_PARAMETER;
+            else if (Context->WriteLength && FileSize.QuadPart - Context->Offset.QuadPart < Context->WriteLength)
+                Status = STATUS_END_OF_FILE;
+        }
+    }
     if (!NT_SUCCESS(Status))
     {
         AfdReleaseTransmitCapture(Context);
