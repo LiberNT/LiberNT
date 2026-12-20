@@ -405,6 +405,7 @@ typedef struct _W32K_FULL_PROCESS
     PW32K_PROCESS_IDLE Idle;
     ULONG StartupFlags;
     USHORT StartupShow;
+    ULONG DpiContext;
 } W32K_FULL_PROCESS, *PW32K_FULL_PROCESS;
 
 /* An entry of the property list user32 reads through NtUserBuildPropList */

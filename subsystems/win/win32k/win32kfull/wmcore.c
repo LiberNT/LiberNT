@@ -128,8 +128,6 @@ W32kPublishThreadWindows(
     {
         Info->TopWindow = HandleToULong(W32kWindowHandle(FullDesktop->DesktopWindow));
         Info->MessageWindow = HandleToULong(W32kWindowHandle(FullDesktop->MessageWindow));
-        if (Info->DpiContext == 0)
-            Info->DpiContext = W32K_DPI_CONTEXT_UNAWARE;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {

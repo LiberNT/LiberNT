@@ -30,6 +30,7 @@ add_library(win32kfull MODULE
     winpos.c
     winevent.c
     shellwnd.c
+    dpi.c
     winattr.c
     hittest.c
     scroll.c

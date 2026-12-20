@@ -204,6 +204,27 @@ W32kGetMonitorRectsLocked(
     return TRUE;
 }
 
+/* The DPI of a monitor, or the system DPI for NULL or a handle that names no monitor */
+ULONG
+NTAPI
+W32kGetMonitorDpiLocked(
+    _In_opt_ HMONITOR Monitor)
+{
+    ULONG Index;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (Monitor != NULL)
+    {
+        for (Index = 0; Index < W32kMonitorCount; Index++)
+        {
+            if (W32kMonitorViews[Index].Handle == HandleToULong(Monitor))
+                return W32kMonitorViews[Index].Dpi;
+        }
+    }
+    return W32kGetSystemDpi();
+}
+
 VOID
 NTAPI
 W32kGetVirtualScreenLocked(
