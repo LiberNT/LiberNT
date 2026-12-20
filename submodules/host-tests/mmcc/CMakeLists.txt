@@ -10,6 +10,7 @@ include_directories(${MMCC_KERNEL_ROOT} ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 add_subdirectory(nvs/core)
 add_subdirectory(mm/bootstrap)
+add_subdirectory(mm/copymemory)
 add_subdirectory(mm/mdlcache)
 add_subdirectory(mm/directcache)
 add_subdirectory(mm/mdlmapuser)
