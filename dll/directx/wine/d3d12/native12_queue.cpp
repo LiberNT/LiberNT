@@ -649,6 +649,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateFence(UINT64 initial_value, D3D1
         return E_INVALIDARG;
     if (!out) return S_FALSE;
     *out = NULL;
+    if (FAILED(removed_reason)) return DXGI_ERROR_DEVICE_REMOVED;
     Native12Fence *fence = new Native12Fence(this);
     if (!fence) return E_OUTOFMEMORY;
     HRESULT hr = fence->Initialize(initial_value, flags);
