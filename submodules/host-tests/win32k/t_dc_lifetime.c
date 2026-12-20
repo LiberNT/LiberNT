@@ -186,13 +186,17 @@ static VOID TestDisabledDc(VOID)
     HOST_CHECK_MSG(Origin.x == 100 && Origin.y == 50, "the DC origin %ld,%ld is not the device rect", (long)Origin.x,
                    (long)Origin.y);
     W32kEnableDc(Dc, FALSE);
+    ExAcquirePushLockExclusiveEx(&Dc->Lock, 0);
     W32kDcReadAttr(Dc, &Attr);
+    ExReleasePushLockExclusiveEx(&Dc->Lock, 0);
     HOST_CHECK(Attr.Disabled == 1);
     HOST_CHECK_MSG(NtGdiGetAppClipBox(Handle, &Box) == ERROR, "a disabled DC answers GetClipBox");
     HOST_CHECK_MSG(NtGdiGetDeviceCaps(Handle, HORZRES) == 0, "a disabled DC answers GetDeviceCaps");
     HOST_CHECK(FakeObject->References == 1);
     W32kEnableDc(Dc, TRUE);
+    ExAcquirePushLockExclusiveEx(&Dc->Lock, 0);
     W32kDcReadAttr(Dc, &Attr);
+    ExReleasePushLockExclusiveEx(&Dc->Lock, 0);
     HOST_CHECK(Attr.Disabled == 0);
     HOST_CHECK(NtGdiGetAppClipBox(Handle, &Box) == SIMPLEREGION);
 }
