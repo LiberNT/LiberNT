@@ -62,6 +62,8 @@ NtfsLockVolumeForPnp(
         return Status;
 
     Status = NtfsFlushVolume(VolCB, TRUE);
+    if (NT_SUCCESS(Status))
+        Status = NtfsDiskFlushMediaKm(VolCB->StorageDevice);
     if (!NT_SUCCESS(Status))
         NtfsUnlockVolumeForPnp(VolumeDeviceObject, VolCB);
     return Status;
