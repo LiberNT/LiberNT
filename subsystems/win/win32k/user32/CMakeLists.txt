@@ -43,6 +43,7 @@ list(APPEND SOURCE
     winstation.c
     wsprintf.c
     console.c
+    lntexports.c
     stubs.c)
 
 add_library(user32 MODULE

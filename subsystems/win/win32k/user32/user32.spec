@@ -452,6 +452,7 @@
 @ stdcall IMPSetIMEW(ptr ptr)
 @ stdcall InflateRect(ptr long long)
 @ stdcall InheritWindowMonitor(ptr ptr) NtUserInheritWindowMonitor
+@ stdcall InitializeLpkHooks(ptr)
 @ stdcall InitializeTouchInjection(long long) NtUserInitializeTouchInjection
 @ stdcall InjectSyntheticPointerInput(ptr ptr ptr)
 @ stdcall InjectTouchInput(long ptr) NtUserInjectTouchInput
@@ -492,6 +493,7 @@
 @ stdcall IsProcessDPIAware()
 @ stdcall IsShellManagedWindow(ptr)
 @ stdcall IsRectEmpty(ptr)
+@ stdcall IsServerSideWindow(long)
 @ stdcall IsTouchWindow(long ptr) NtUserIsTouchWindow
 @ stdcall IsValidDpiAwarenessContext(long)
 @ stdcall IsWindow(long)
