@@ -7,14 +7,6 @@ host_c_test(NAME setup.efi_drivers SOURCE t_efi_drivers.c COMPONENT setuplib_sta
 host_c_test(NAME setup.component_list SOURCE t_component_list.c COMPONENT oobe INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include)
 host_c_test(NAME setup.dotnet_choice SOURCE t_dotnet_choice.c COMPONENT oobe INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include)
 host_c_test(NAME setup.live_boot_ok SOURCE t_live_boot_ok.c COMPONENT winlogon)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/live_setup_head.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/syssetup/install.c
-    BLOCKS "#include \"precomp.h\"" "#include \"precomp.h\"")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/live_setup_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/syssetup/install.c
-    FUNCTIONS InstallLiveCD)
-host_c_test(NAME setup.live_setup_result SOURCE t_live_setup_result.c COMPONENT syssetup INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
-    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/live_setup_head.h ${CMAKE_CURRENT_BINARY_DIR}/live_setup_code.h)
-host_c_test(NAME setup.system_profile_owner SOURCE t_system_profile_owner.c COMPONENT userenv)
-
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/install_format.h
     SOURCE ${REACTOS_HOST_SOURCE_ROOT}/base/setup/libernt/diskpage.c
     FUNCTIONS IsSystemPartitionEntry PlanSystemVolumeFormat DoFormatPartition ApplyInstallSelection)
@@ -31,3 +23,11 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/f2fs_provider.h
 add_executable(setup_f2fs_provider t_f2fs_provider.c ${CMAKE_CURRENT_BINARY_DIR}/f2fs_provider.h)
 target_include_directories(setup_f2fs_provider PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME setup.f2fs_provider COMMAND setup_f2fs_provider)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/live_setup_head.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/syssetup/install.c
+    BLOCKS "#include \"precomp.h\"" "#include \"precomp.h\"")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/live_setup_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/syssetup/install.c
+    FUNCTIONS InstallLiveCD)
+host_c_test(NAME setup.live_setup_result SOURCE t_live_setup_result.c COMPONENT syssetup INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/live_setup_head.h ${CMAKE_CURRENT_BINARY_DIR}/live_setup_code.h)
+host_c_test(NAME setup.system_profile_owner SOURCE t_system_profile_owner.c COMPONENT userenv)
