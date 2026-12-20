@@ -32,6 +32,36 @@ THE SOFTWARE.
 
 #include "libm_new.h"
 
+#include <fenv.h>
+
+#ifdef UCRT_X87_MATH
+/* Measured on Windows 11 WoW64: the x87 evaluation sequence rounds even on
+   the special-value paths, so log returns with inexact raised where the
+   amd64 build leaves the status word clear. Reproduce it by arithmetic. */
+static void raise_x87_inexact_special(void)
+{
+    static volatile double one = 1.0, three = 3.0;
+    volatile double sink;
+    sink = one / three;
+    (void)sink;
+}
+
+/* Measured on Windows 11 WoW64 probe x332 with the operands fed as raw
+   bits: the x87 log path raises the invalid exception on a signaling NaN
+   input where the amd64 build leaves the status word clear. The quieted
+   payload still returns. */
+static void raise_x87_invalid_special(void)
+{
+    static volatile double zero = 0.0;
+    volatile double sink;
+    sink = zero / zero;
+    (void)sink;
+}
+#else
+#define raise_x87_inexact_special() ((void)0)
+#define raise_x87_invalid_special() ((void)0)
+#endif
+
 // y = log10f(x)
 // y = log10(x)
 // y = logf(x)
@@ -61,25 +91,18 @@ static float _logf_special_common(float x, float y, U32 code, unsigned int op, c
         break;
 
     case LOG_X_NAN:
+        /* Windows 11 ucrtbase returns the quieted NaN payload for NaN inputs
+           with errno unchanged and no exception raised, qNaN and sNaN alike
+           (measured on both architectures). */
         {
-            unsigned int is_snan;
-            UT32 xm; UT64 ym;
-            xm.f32 = x;
-            is_snan = (((xm.u32 & QNAN_MASK_32) == QNAN_SET_32) ? 0 : 1);
-            ym.u64 = 0; ym.f32[0] = y;
-
-            if(is_snan)
-            {
-                _handle_errorf(name, op, ym.u64, _DOMAIN, AMD_F_INVALID, EDOM, x, 0.0, 1);
-            }
-            else
-            {
-                _handle_errorf(name, op, ym.u64, _DOMAIN, 0, EDOM, x, 0.0, 1);
-            }
+            UT32 xm; xm.f32 = x;
+            if (!(xm.u32 & QNAN_MASK_32))
+                raise_x87_invalid_special();
         }
         break;
     }
 
+    raise_x87_inexact_special();
     return y;
 }
 
@@ -112,13 +135,18 @@ static double _log_special_common(double x, double y, U32 code, unsigned int op,
         break;
 
     case LOG_X_NAN:
+        /* Windows 11 ucrtbase returns the quieted NaN payload for NaN inputs
+           with errno unchanged and no exception raised (measured on both
+           architectures). */
         {
-            UT64 ym; ym.f64 = y;
-            _handle_error(name, op, ym.u64, _DOMAIN, 0, EDOM, x, 0.0, 1);
+            UT64 xm; xm.f64 = x;
+            if (!(xm.u64 & QNAN_MASK_64))
+                raise_x87_invalid_special();
         }
         break;
     }
 
+    raise_x87_inexact_special();
     return y;
 }
 

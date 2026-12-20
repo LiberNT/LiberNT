@@ -53,6 +53,7 @@ if(ARCH STREQUAL "i386")
         math/libm_sse2/remainder_piby2.c
         math/libm_sse2/exp_core.c
         math/libm_sse2/exp_special.c
+        math/libm_sse2/exp2.c
         math/libm_sse2/log_core.c
         math/libm_sse2/log_special.c
         math/libm_sse2/log_256_lead_tail_table.c
@@ -76,12 +77,15 @@ if(ARCH STREQUAL "i386")
         set_source_files_properties(
             math/i386/set_statfp.c math/libm_sse2/_handle_error.c math/libm_sse2/acos.c
             math/libm_sse2/asin.c math/libm_sse2/atan.c math/libm_sse2/remainder_piby2.c
-            math/libm_sse2/exp_core.c math/libm_sse2/log_core.c math/libm_sse2/pow_core.c math/libm_sse2/pow_special.c math/log10.c math/trig.c
+            math/libm_sse2/exp_core.c math/libm_sse2/exp_special.c math/libm_sse2/exp2.c math/libm_sse2/log_core.c math/libm_sse2/log_special.c math/libm_sse2/pow_core.c math/libm_sse2/pow_special.c math/log10.c math/trig.c
             PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")
         # The 32-bit Windows ucrtbase computes pow through x87-flavored
         # semantics; the amd64 build keeps exact SSE2 behavior.
         set_source_files_properties(
             math/libm_sse2/pow_special.c math/libm_sse2/pow_core.c
+            math/libm_sse2/exp_core.c math/libm_sse2/exp_special.c math/libm_sse2/exp2.c
+            math/libm_sse2/log_core.c math/libm_sse2/log_special.c
+            math/exp2f.c
             PROPERTIES COMPILE_DEFINITIONS UCRT_X87_MATH=1)
     endif()
     list(APPEND LIBCNTPR_MATH_ASM_SOURCE
@@ -346,6 +350,7 @@ list(APPEND CRT_MATH_ASM_SOURCE
 if(ARCH STREQUAL "i386")
     list(REMOVE_ITEM CRT_MATH_SOURCE
         math/acos.c
+        math/exp2.c
         math/i386/ldexp.c
     )
     list(REMOVE_ITEM CRT_MATH_ASM_SOURCE

@@ -123,7 +123,15 @@ double FN_PROTOTYPE(exp2)(double x)
       else if (x < min_exp2_arg)
         /* x is negative. Return +zero with underflow and inexact flags */
 #ifdef __LIBERNT__
+#ifdef UCRT_X87_MATH
+        /* Measured on Windows 11 WoW64 probe x332: the 32-bit ucrtbase
+           reports the underflow through the error path with ERANGE, where
+           the amd64 build returns zero without errno or flags. */
+        return _handle_error("exp2", OP_EXP, 0, 0,
+                            AMD_F_UNDERFLOW | AMD_F_INEXACT, ERANGE, x, 0.0, 1);
+#else
         return 0.0;
+#endif
 #else
         return _handle_error("exp2", OP_EXP, 0, _UNDERFLOW,
                             AMD_F_UNDERFLOW | AMD_F_INEXACT, ERANGE, x, 0.0, 1);
@@ -134,10 +142,26 @@ double FN_PROTOTYPE(exp2)(double x)
   {
     int e = (int)((ux & EXPBITS_DP64) >> EXPSHIFTBITS_DP64) - EXPBIAS_DP64;
 
-    if (x >= -1022.0 && e >= 0 && (e >= 52 || !(ux & (MANTBITS_DP64 >> e))))
+    if (e >= 0 && (e >= 52 || !(ux & (MANTBITS_DP64 >> e))))
       {
-        PUT_BITS_DP64((unsigned long long)((int)x + EXPBIAS_DP64) << EXPSHIFTBITS_DP64, z);
-        return z;
+        if (x >= -1022.0)
+          {
+            PUT_BITS_DP64((unsigned long long)((int)x + EXPBIAS_DP64) << EXPSHIFTBITS_DP64, z);
+            return z;
+          }
+#ifdef UCRT_X87_MATH
+        if (x >= -1074.0)
+          {
+            /* Measured on Windows 11 WoW64 probe x332: the 32-bit ucrtbase
+               bit-constructs the exact power-of-two subnormal, so only the
+               denormal exception of the result delivery is raised, with no
+               underflow and no inexact where the arithmetic sequence below
+               rounds its intermediates. Build the single mantissa bit the
+               same way and let the status tail below report the denormal. */
+            PUT_BITS_DP64(1ULL << ((int)x + 1074), z);
+            goto report_subnormal;
+          }
+#endif
       }
   }
 
@@ -189,11 +213,30 @@ double FN_PROTOTYPE(exp2)(double x)
 
   /* Windows reports subnormal exp2 results as denormal, underflow and
      inexact, including the exact 2^-1074 boundary result. */
+#ifdef UCRT_X87_MATH
+report_subnormal:
+#endif
   {
     unsigned long long uz;
     GET_BITS_DP64(z, uz);
     if ((uz & 0x7ff0000000000000ULL) == 0 && (uz & MANTBITS_DP64) != 0)
-      _set_statfp(AMD_ISW_DENORMAL | AMD_ISW_UNDERFLOW | AMD_ISW_INEXACT);
+      {
+#ifdef UCRT_X87_MATH
+        /* Measured on Windows 11 WoW64 probe x332: the 32-bit ucrtbase
+           reports only the denormal exception for the exact power-of-two
+           results and denormal with inexact for the rounded ones; it never
+           raises underflow inside the subnormal range. The exact inputs
+           arrive here from the bit-constructed fast path above, so the
+           integrality of x decides the inexact raise. */
+        int e = (int)((ux & EXPBITS_DP64) >> EXPSHIFTBITS_DP64) - EXPBIAS_DP64;
+        if (e >= 0 && (e >= 52 || !(ux & (MANTBITS_DP64 >> e))))
+          _set_statfp(AMD_ISW_DENORMAL);
+        else
+          _set_statfp(AMD_ISW_DENORMAL | AMD_ISW_INEXACT);
+#else
+        _set_statfp(AMD_ISW_DENORMAL | AMD_ISW_UNDERFLOW | AMD_ISW_INEXACT);
+#endif
+      }
   }
   return z;
 }
