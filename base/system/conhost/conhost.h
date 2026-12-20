@@ -71,7 +71,7 @@ struct edit_line
     unsigned int           ctrl_mask;           /* mask for ctrl characters for completion */
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct console_alias
 {
     struct console_alias *next;
@@ -126,7 +126,7 @@ struct console
     unsigned int           history_index;       /* number of used entries in history array */
     unsigned int           history_mode;        /* mode of history (non zero means remove doubled strings */
     unsigned int           edition_mode;        /* index to edition mode flavors */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL                   insert_mode;         /* insert mode, kept apart from the reported mode */
 #endif
     unsigned int           input_cp;            /* console input codepage */
@@ -140,8 +140,12 @@ struct console
     unsigned int           tty_cursor_x;        /* tty cursor position */
     unsigned int           tty_cursor_y;
     unsigned int           tty_attr;            /* current tty char attributes */
+#ifdef __LIBERNT__
+    COLORREF               tty_fg, tty_bg;
+    unsigned int           tty_defaults;
+#endif
     int                    tty_cursor_visible;  /* tty cursor visibility flag */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct console_alias_exe *alias_exes;
     struct history_buffer *history_buffers;
     /* the lines of the active history live in history, history_size and history_index */
@@ -152,12 +156,16 @@ struct console
 #endif
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+#define CELL_DEFAULT_FG 0x01
+#define CELL_DEFAULT_BG 0x02
+
 struct cell_color
 {
     COLORREF fg;
     COLORREF bg;
     COLORREF underline;
+    unsigned char defaults;
 };
 #endif
 
@@ -181,7 +189,7 @@ struct screen_buffer
     RECT                   win;                 /* current visible window on the screen buffer */
     struct font_info       font;                /* console font information */
     struct wine_rb_entry   entry;               /* map entry */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct vt_state       *vt;
     struct cell_color     *colors;
     unsigned int           vt_cursor_size;
@@ -196,7 +204,7 @@ NTSTATUS write_console_input( struct console *console, const INPUT_RECORD *recor
 
 void notify_screen_buffer_size( struct screen_buffer *screen_buffer );
 NTSTATUS change_screen_buffer_size( struct screen_buffer *screen_buffer, int new_width, int new_height );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void tty_forward_vt_input_mode( struct screen_buffer *screen_buffer, unsigned int mode, BOOL enable, RECT *rect );
 void tty_forward_vt_reset( struct screen_buffer *screen_buffer, BOOL hard, RECT *rect );
 void tty_forward_vt_alternate( struct screen_buffer *screen_buffer, unsigned int mode, BOOL enable, RECT *rect );
@@ -238,7 +246,7 @@ void init_message_window( struct console *console );
 void update_window_region( struct console *console, const RECT *update );
 void update_window_config( struct console *console, BOOL delay );
 void teardown_window( struct console *console );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void set_window_quick_edit( struct console *console, BOOL enable );
 void update_window_title( struct console *console );
 #endif
@@ -253,7 +261,7 @@ static inline unsigned int get_bounded_cursor_x( struct screen_buffer *screen_bu
     return min( screen_buffer->cursor_x, screen_buffer->width - 1 );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline void reset_cell_colors( struct screen_buffer *screen_buffer, unsigned int first, unsigned int count )
 {
     if (screen_buffer->colors)

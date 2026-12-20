@@ -212,7 +212,7 @@ HRESULT WINAPI CorBindToRuntimeHost(LPCWSTR pwszVersion, LPCWSTR pwszBuildFlavor
 
     if (SUCCEEDED(ret))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ret = set_startup_flags(info, startupFlags, TRUE, pwszHostConfigFile);
         if (SUCCEEDED(ret))
             ret = ICLRRuntimeInfo_GetInterface(info, rclsid, riid, ppv);
@@ -233,7 +233,7 @@ void CDECL mono_print_handler_fn(const char *string, INT is_stdout)
     if (!tls)
     {
         tls = malloc(sizeof(*tls));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!tls)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -284,7 +284,7 @@ void CDECL mono_log_handler_fn(const char *log_domain, const char *log_level, co
     free(msg);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI MonoHostIsInstalled(void)
 {
     WCHAR path[MAX_PATH];
@@ -503,7 +503,7 @@ HRESULT WINAPI LoadLibraryShim( LPCWSTR szDllName, LPCWSTR szVersion, LPVOID pvR
     lstrcatW(dll_filename, szDllName);
 
     *phModDll = LoadLibraryW(dll_filename);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* FIXME: the module is not in the folder of the version it was asked for */
     dll_filename[lstrlenW(dll_filename) - lstrlenW(szDllName)] = 0;
     if (!*phModDll && (!lstrcmpiW(szDllName, L"fusion.dll") || !lstrcmpiW(szDllName, L"fusion")) &&
@@ -575,7 +575,7 @@ HRESULT WINAPI CorBindToRuntimeEx(LPWSTR szVersion, LPWSTR szBuildFlavor, DWORD 
 
     if (SUCCEEDED(ret))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ret = set_startup_flags(info, nflags, FALSE, NULL);
         if (SUCCEEDED(ret))
             ret = ICLRRuntimeInfo_GetInterface(info, rslsid, riid, ppv);
@@ -730,7 +730,7 @@ HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID* ppv)
     if(!ppv)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = check_monodata_assembly(rclsid);
     if (FAILED(hr))
     {
@@ -740,7 +740,7 @@ HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID* ppv)
 #endif
 
     This = malloc(sizeof(mscorecf));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!This)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

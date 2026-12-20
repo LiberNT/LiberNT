@@ -99,6 +99,8 @@ public:
     NTSTATUS Init(const WAVEFORMATEX *Format);
 
 private:
+    NTSTATUS SetEngineState(HDAUDIO_STREAM_STATE State);
+    NTSTATUS ResetEngine();
     VOID ReleaseBuffer();
     ULONG WriteOffset(ULONG PlayOffset);
 
@@ -114,6 +116,7 @@ private:
     ULONG m_FifoSize;
     PULONG m_Position;
     KSSTATE m_State;
+    HDAUDIO_STREAM_STATE m_EngineState;
     BOOLEAN m_CodecRunning;
     BOOLEAN m_Captured;
     union
@@ -126,7 +129,7 @@ private:
 CHdaWaveRTStream::CHdaWaveRTStream(CHdaAdapter *Adapter, ULONG Index, BOOLEAN Capture, PPORTWAVERTSTREAM PortStream)
     : m_Adapter(Adapter), m_Index(Index), m_Capture(Capture), m_PortStream(PortStream), m_Engine(NULL), m_Mdl(NULL),
       m_BufferSize(0), m_Notifying(FALSE), m_StreamId(0), m_FifoSize(0), m_Position(NULL), m_State(KSSTATE_STOP),
-      m_CodecRunning(FALSE), m_Captured(FALSE)
+      m_EngineState(ResetState), m_CodecRunning(FALSE), m_Captured(FALSE)
 {
     m_Adapter->AddRef();
     m_PortStream->AddRef();
@@ -192,6 +195,31 @@ NTSTATUS CHdaWaveRTStream::Init(const WAVEFORMATEX *Format)
     return STATUS_SUCCESS;
 }
 
+NTSTATUS CHdaWaveRTStream::SetEngineState(HDAUDIO_STREAM_STATE State)
+{
+    PHDAUDIO_BUS_INTERFACE_V2 Bus = m_Adapter->Bus();
+    NTSTATUS Status;
+
+    if (m_EngineState == State)
+        return STATUS_SUCCESS;
+    ASSERT(m_EngineState == PauseState || State == PauseState);
+    Status = Bus->SetDmaEngineState(Bus->Context, State, 1, &m_Engine);
+    if (NT_SUCCESS(Status))
+        m_EngineState = State;
+    return Status;
+}
+
+NTSTATUS CHdaWaveRTStream::ResetEngine()
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (m_EngineState == RunState)
+        Status = SetEngineState(PauseState);
+    if (NT_SUCCESS(Status))
+        Status = SetEngineState(ResetState);
+    return Status;
+}
+
 VOID CHdaWaveRTStream::ReleaseBuffer()
 {
     PHDAUDIO_BUS_INTERFACE_V2 Bus = m_Adapter->Bus();
@@ -199,6 +227,9 @@ VOID CHdaWaveRTStream::ReleaseBuffer()
 
     if (m_Mdl == NULL)
         return;
+    Status = ResetEngine();
+    if (!NT_SUCCESS(Status))
+        DPRINT1("hdaudio: DMA engine of endpoint %lu not reset (0x%08lx)\n", m_Index, Status);
     if (m_Notifying)
         Status = Bus->FreeDmaBufferWithNotification(Bus->Context, m_Engine, m_Mdl, m_BufferSize);
     else
@@ -305,7 +336,6 @@ STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::SetFormat(PKSDATAFORMAT DataFormat)
 
 STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::SetState(KSSTATE State)
 {
-    PHDAUDIO_BUS_INTERFACE_V2 Bus = m_Adapter->Bus();
     NTSTATUS Status = STATUS_SUCCESS;
 
     if (State == m_State)
@@ -314,50 +344,56 @@ STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::SetState(KSSTATE State)
     switch (State)
     {
     case KSSTATE_STOP:
-        m_Captured = FALSE;
-        if (m_CodecRunning)
+        Status = ResetEngine();
+        if (NT_SUCCESS(Status) && m_CodecRunning)
         {
-            Status = Bus->SetDmaEngineState(Bus->Context, ResetState, 1, &m_Engine);
             m_Adapter->StopStream(m_Index);
             m_CodecRunning = FALSE;
         }
         break;
 
     case KSSTATE_ACQUIRE:
+    case KSSTATE_PAUSE:
         if (m_State == KSSTATE_STOP && m_Mdl == NULL)
             return STATUS_INVALID_DEVICE_STATE;
-        m_Captured = FALSE;
-        break;
-
-    case KSSTATE_PAUSE:
         if (m_State == KSSTATE_RUN)
-            Status = Bus->SetDmaEngineState(Bus->Context, PauseState, 1, &m_Engine);
+            Status = SetEngineState(PauseState);
         break;
 
     case KSSTATE_RUN:
         if (m_Mdl == NULL || m_StreamId == 0)
             return STATUS_INVALID_DEVICE_STATE;
-        if (!m_CodecRunning)
+        Status = SetEngineState(PauseState);
+        if (NT_SUCCESS(Status) && !m_CodecRunning)
         {
             Status = m_Adapter->StartStream(m_Index, m_StreamId, &m_Format.Ex);
-            if (!NT_SUCCESS(Status))
-                return Status;
-            m_CodecRunning = TRUE;
+            m_CodecRunning = NT_SUCCESS(Status);
         }
-        Status = Bus->SetDmaEngineState(Bus->Context, RunState, 1, &m_Engine);
+        if (NT_SUCCESS(Status))
+            Status = SetEngineState(RunState);
         break;
 
     default:
         return STATUS_INVALID_PARAMETER;
     }
 
-    if (!NT_SUCCESS(Status))
+    if (NT_SUCCESS(Status))
+    {
+        m_State = State;
+        if (State == KSSTATE_STOP || State == KSSTATE_ACQUIRE)
+            m_Captured = FALSE;
+    }
+    else
     {
         DPRINT1("hdaudio: endpoint %lu did not go from state %d to %d (0x%08lx)\n", m_Index, m_State, State, Status);
-        return Status;
+        if (m_EngineState == PauseState)
+            m_State = KSSTATE_PAUSE;
     }
-    m_State = State;
-    return STATUS_SUCCESS;
+    ASSERT((m_State == KSSTATE_RUN) == (m_EngineState == RunState));
+    ASSERT(m_State != KSSTATE_RUN || m_CodecRunning);
+    ASSERT(m_State != KSSTATE_STOP || m_EngineState == ResetState);
+    ASSERT(m_State != KSSTATE_STOP || !m_CodecRunning);
+    return Status;
 }
 
 /* What the FIFO holds lies ahead of the link on render and behind it on capture */
@@ -470,8 +506,8 @@ VOID CHdaWaveRT::BuildDescriptor()
 {
     const HDACODEC_ENDPOINT *Info = &m_Adapter->Endpoint(m_Index)->Info;
     ULONG Rate, Container;
-    PCPIN_DESCRIPTOR *Stream = &m_Pins[HDA_WAVE_PIN_STREAM(m_Render)];
-    PCPIN_DESCRIPTOR *Bridge = &m_Pins[HDA_WAVE_PIN_BRIDGE(m_Render)];
+    PCPIN_DESCRIPTOR *Stream = &m_Pins[HDA_WAVE_PIN_STREAM];
+    PCPIN_DESCRIPTOR *Bridge = &m_Pins[HDA_WAVE_PIN_BRIDGE];
 
     for (Rate = 0; Rate < Info->RateCount; Rate++)
     {
@@ -513,8 +549,8 @@ VOID CHdaWaveRT::BuildDescriptor()
     Bridge->KsPinDescriptor.Category = &KSCATEGORY_AUDIO;
 
     m_Nodes[0].Type = m_Render ? &KSNODETYPE_DAC : &KSNODETYPE_ADC;
-    m_Connections[0] = { PCFILTER_NODE, static_cast<ULONG>(m_Render ? HDA_WAVE_PIN_STREAM(TRUE) : HDA_WAVE_PIN_BRIDGE(FALSE)), 0, 1 };
-    m_Connections[1] = { 0, 0, PCFILTER_NODE, static_cast<ULONG>(m_Render ? HDA_WAVE_PIN_BRIDGE(TRUE) : HDA_WAVE_PIN_STREAM(FALSE)) };
+    m_Connections[0] = { PCFILTER_NODE, static_cast<ULONG>(m_Render ? HDA_WAVE_PIN_STREAM : HDA_WAVE_PIN_BRIDGE), 0, 1 };
+    m_Connections[1] = { 0, 0, PCFILTER_NODE, static_cast<ULONG>(m_Render ? HDA_WAVE_PIN_BRIDGE : HDA_WAVE_PIN_STREAM) };
 
     m_Filter.Version = 0;
     m_Filter.AutomationTable = NULL;
@@ -545,7 +581,7 @@ STDMETHODIMP_(NTSTATUS) CHdaWaveRT::DataRangeIntersection(ULONG PinId, PKSDATARA
     PKSDATAFORMAT_WAVEFORMATEXTENSIBLE Result = (PKSDATAFORMAT_WAVEFORMATEXTENSIBLE)ResultantFormat;
     ULONG Channels, Bits, Container, Rate;
 
-    if (PinId != HDA_WAVE_PIN_STREAM(m_Render))
+    if (PinId != HDA_WAVE_PIN_STREAM)
         return STATUS_NO_MATCH;
     if (!IsEqualGUIDAligned(DataRange->MajorFormat, KSDATAFORMAT_TYPE_AUDIO) &&
         !IsEqualGUIDAligned(DataRange->MajorFormat, KSDATAFORMAT_TYPE_WILDCARD))
@@ -622,7 +658,7 @@ STDMETHODIMP_(NTSTATUS) CHdaWaveRT::NewStream(PMINIPORTWAVERTSTREAM *Stream, PPO
     NTSTATUS Status;
 
     *Stream = NULL;
-    if (Pin != HDA_WAVE_PIN_STREAM(m_Render) || Capture != (BOOLEAN)!m_Render)
+    if (Pin != HDA_WAVE_PIN_STREAM || Capture != (BOOLEAN)!m_Render)
         return STATUS_INVALID_PARAMETER;
     if (Format == NULL || !HdaFormatSupported(&m_Adapter->Endpoint(m_Index)->Info, Format))
         return STATUS_NO_MATCH;

@@ -168,7 +168,7 @@ getnetpath(handlep)
 	if ((ncp = getnetconfigent(npp)) != NULL) {
 	    chainp = (struct netpath_chain *)	/* cobble alloc chain entry */
 		    malloc(sizeof (struct netpath_chain));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	    if (!chainp)
 	    	abort();
 #endif

@@ -30,7 +30,7 @@
 #include "mshtml.h"
 #include "mshtmdid.h"
 #include "mshtmhst.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "httpserver.h"
 #endif
 #include "docobj.h"
@@ -7843,7 +7843,7 @@ START_TEST(events)
 {
     CoInitialize(NULL);
     main_thread_id = GetCurrentThreadId();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* The http checks load their pages from a loopback server, with their URLs unchanged */
     ok(start_local_http_server(NULL), "the local http server did not start\n");
 #endif
@@ -7903,7 +7903,7 @@ START_TEST(events)
         win_skip("Too old IE\n");
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     stop_local_http_server();
 #endif
     CoUninitialize();

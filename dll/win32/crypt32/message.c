@@ -88,7 +88,7 @@ static CERT_INFO *CRYPT_GetSignerCertInfoFromMsg(HCRYPTMSG msg,
 static PCCERT_CONTEXT WINAPI CRYPT_DefaultGetSignerCertificate(void *pvGetArg,
  DWORD dwCertEncodingType, PCERT_INFO pSignerId, HCERTSTORE hMsgCertStore)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (GET_CERT_ENCODING_TYPE(dwCertEncodingType) != X509_ASN_ENCODING)
     {
         SetLastError(CRYPT_E_NOT_FOUND);
@@ -220,7 +220,7 @@ BOOL WINAPI CryptVerifyMessageSignature(PCRYPT_VERIFY_MESSAGE_PARA pVerifyPara,
         if (ret && pcbDecoded)
             ret = CryptMsgGetParam(msg, CMSG_CONTENT_PARAM, 0, pbDecoded,
              pcbDecoded);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (ret && pcbDecoded && !pbDecoded && !ppSignerCert)
         {
             DWORD type = 0, size = sizeof(type);
@@ -309,7 +309,7 @@ BOOL WINAPI CryptHashMessage(PCRYPT_HASH_MESSAGE_PARA pHashPara,
     info.pvHashAuxInfo = pHashPara->pvHashAuxInfo;
     msg = CryptMsgOpenToEncode(pHashPara->dwMsgEncodingType, flags, CMSG_HASHED,
      &info, NULL, NULL);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (msg && !pbHashedBlob && !pcbComputedHash)
     {
         DWORD size = 0;
@@ -327,7 +327,7 @@ BOOL WINAPI CryptHashMessage(PCRYPT_HASH_MESSAGE_PARA pHashPara,
     {
         for (i = 0, ret = TRUE; ret && i < cToBeHashed; i++)
             ret = CryptMsgUpdate(msg, rgpbToBeHashed[i], rgcbToBeHashed[i], i == cToBeHashed - 1);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!cToBeHashed)
             ret = CryptMsgUpdate(msg, NULL, 0, TRUE);
 #endif
@@ -341,7 +341,7 @@ BOOL WINAPI CryptHashMessage(PCRYPT_HASH_MESSAGE_PARA pHashPara,
         }
         CryptMsgClose(msg);
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret && GetLastError() != ERROR_MORE_DATA)
         *pcbHashedBlob = 0;
 #endif
@@ -393,7 +393,7 @@ BOOL WINAPI CryptVerifyDetachedMessageHash(PCRYPT_HASH_MESSAGE_PARA pHashPara,
         }
         if (ret)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (cToBeHashed || pcbComputedHash)
                 ret = CryptMsgControl(msg, 0, CMSG_CTRL_VERIFY_HASH, NULL);
 #else
@@ -405,7 +405,7 @@ BOOL WINAPI CryptVerifyDetachedMessageHash(PCRYPT_HASH_MESSAGE_PARA pHashPara,
         }
         CryptMsgClose(msg);
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret && pcbComputedHash && GetLastError() != ERROR_MORE_DATA)
         *pcbComputedHash = 0;
 #endif
@@ -441,7 +441,7 @@ BOOL WINAPI CryptVerifyMessageHash(PCRYPT_HASH_MESSAGE_PARA pHashPara,
         ret = CryptMsgUpdate(msg, pbHashedBlob, cbHashedBlob, TRUE);
         if (ret)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (pcbToBeHashed)
                 ret = CryptMsgGetParam(msg, CMSG_CONTENT_PARAM, 0,
                  pbToBeHashed, pcbToBeHashed);
@@ -459,7 +459,7 @@ BOOL WINAPI CryptVerifyMessageHash(PCRYPT_HASH_MESSAGE_PARA pHashPara,
         }
         CryptMsgClose(msg);
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret && GetLastError() != ERROR_MORE_DATA)
     {
         if (pcbToBeHashed)
@@ -495,7 +495,7 @@ BOOL WINAPI CryptSignMessage(PCRYPT_SIGN_MESSAGE_PARA pSignPara,
         SetLastError(E_INVALIDARG);
         return FALSE;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ret = TRUE;
     hCryptProv = 0;
     keySpec = 0;
@@ -532,7 +532,7 @@ BOOL WINAPI CryptSignMessage(PCRYPT_SIGN_MESSAGE_PARA pSignPara,
 
     memset(&signInfo, 0, sizeof(signInfo));
     signInfo.cbSize = sizeof(signInfo);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     signInfo.cSigners = pSignPara->pSigningCert ? 1 : 0;
 #else
     signInfo.cSigners = 1;
@@ -669,7 +669,7 @@ BOOL WINAPI CryptEncryptMessage(PCRYPT_ENCRYPT_MESSAGE_PARA pEncryptPara,
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL CRYPT_DecryptMsg(HCRYPTMSG msg, PCRYPT_DECRYPT_MESSAGE_PARA para, PCCERT_CONTEXT *xchg)
 {
     DWORD count = 0, size = sizeof(count), i, j;
@@ -1063,7 +1063,7 @@ done:
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef struct
 {
     DWORD                      cbSize;

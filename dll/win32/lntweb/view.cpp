@@ -1890,7 +1890,7 @@ LoadView(HWND Window, const std::string &Html, const std::string &Url, bool Scri
     LONG Sequence = InterlockedIncrement(&Self->Sequence);
     int Width = std::max<int>(Client.right - GetSystemMetrics(SM_CXVSCROLL), 1), Height = std::max<int>(Client.bottom, 1);
     std::string Page = Html;
-    Self->Cache = std::make_shared<Resources>(Self->Host);
+    Self->Cache = std::make_shared<Resources>(Self->Host, Url);
     Self->Snapshot = std::make_shared<LayoutSnapshot>();
 
     if (Scripted || HasScripts(Page))

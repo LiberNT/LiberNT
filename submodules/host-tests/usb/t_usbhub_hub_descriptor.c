@@ -21,7 +21,7 @@ PIRP NTAPI IoBuildDeviceIoControlRequest(ULONG IoControlCode, PDEVICE_OBJECT Dev
     static UCHAR Buffer[sizeof(IRP) + sizeof(IO_STACK_LOCATION)];
     PIRP Irp = (PIRP)Buffer;
 
-    HostInitializeIrp(Irp, sizeof(Buffer), 1);
+    IoInitializeIrp(Irp, sizeof(Buffer), 1);
     Irp->UserEvent = Event;
     Irp->UserIosb = IoStatusBlock;
     return Irp;

@@ -210,12 +210,14 @@ static VOID KdpDisplayCrashDumpProgress(_In_ ULONG Percent)
 #define KDP_DUMP_BREAKIN_POLL_PAGES 256
 
 /* A host that asks for the debugger while the dump is written gets it then; the dump resumes when it continues */
-static VOID KdpPollBreakInDuringDump(_In_ ULONG64 PagesWritten)
+static VOID KdpPollBreakInDuringDump(_In_ ULONG64 PagesBefore, _In_ ULONG64 PagesWritten)
 {
+    ASSERT(PagesBefore < PagesWritten);
 #ifndef _WINKD_
-    if (((PagesWritten % KDP_DUMP_BREAKIN_POLL_PAGES) == 0) && !KdpExternalDebugger() && KdBugCheckBreakInPending())
+    if (((PagesBefore / KDP_DUMP_BREAKIN_POLL_PAGES) != (PagesWritten / KDP_DUMP_BREAKIN_POLL_PAGES)) && !KdpExternalDebugger() && KdBugCheckBreakInPending())
         DbgBreakPointWithStatus(DBG_STATUS_BUGCHECK_FIRST);
 #else
+    UNREFERENCED_PARAMETER(PagesBefore);
     UNREFERENCED_PARAMETER(PagesWritten);
 #endif
 }
@@ -1574,6 +1576,7 @@ NTSTATUS NTAPI KdpWriteCrashDump(VOID)
     ULONG RunIndex;
     ULONG Length;
     ULONG Step = 1;
+    ULONG TransferPages;
     ULONG ProgressIndex;
     ULONG64 ProgressPages[KDP_DUMP_DATA_PROGRESS_STEPS];
     ULONG64 PagesWritten = 0;
@@ -1701,6 +1704,8 @@ NTSTATUS NTAPI KdpWriteCrashDump(VOID)
     if (!NT_SUCCESS(Status))
         goto Exit;
 
+    TransferPages = max(KdpCrashDumpState.Storage.MaximumTransferLength >> PAGE_SHIFT, 1UL);
+
     /* Precompute the 5%-through-95% page thresholds before writing pages. */
     for (ProgressIndex = 0; ProgressIndex < RTL_NUMBER_OF(ProgressPages); ProgressIndex++)
         ProgressPages[ProgressIndex] = (TotalPages * (ProgressIndex + 1) + KDP_DUMP_DATA_PROGRESS_STEPS - 1) / KDP_DUMP_DATA_PROGRESS_STEPS;
@@ -1708,19 +1713,24 @@ NTSTATUS NTAPI KdpWriteCrashDump(VOID)
     if (KdpCrashDumpState.DumpType != DUMP_TYPE_FULL)
     {
         ULONG Bit;
+        ULONG Run;
 
-        for (Bit = 0; Bit < KdpCrashDumpState.PageBitmap.SizeOfBitMap; Bit++)
+        for (Bit = 0; Bit < KdpCrashDumpState.PageBitmap.SizeOfBitMap; Bit += Run)
         {
+            Run = 1;
             if (!RtlCheckBit(&KdpCrashDumpState.PageBitmap, Bit))
                 continue;
+            while ((Run < TransferPages) && (Run < KdpCrashDumpState.PageBitmap.SizeOfBitMap - Bit) && RtlCheckBit(&KdpCrashDumpState.PageBitmap, Bit + Run))
+                Run++;
+            ASSERT(Run <= TransferPages);
 
             PhysicalAddress.QuadPart = (ULONG64)Bit << PAGE_SHIFT;
-            Status = KdpWriteStoragePhysical(PhysicalAddress, PAGE_SIZE, &FileOffset);
+            Status = KdpWriteStoragePhysical(PhysicalAddress, Run << PAGE_SHIFT, &FileOffset);
             if (!NT_SUCCESS(Status))
                 goto Exit;
 
-            PagesWritten++;
-            KdpPollBreakInDuringDump(PagesWritten);
+            PagesWritten += Run;
+            KdpPollBreakInDuringDump(PagesWritten - Run, PagesWritten);
             while ((Step <= KDP_DUMP_DATA_PROGRESS_STEPS) && (PagesWritten >= ProgressPages[Step - 1]))
             {
                 ULONG Percent = Step * (100 / KDP_DUMP_PROGRESS_STEPS);
@@ -1738,7 +1748,9 @@ NTSTATUS NTAPI KdpWriteCrashDump(VOID)
 
         while (Remaining)
         {
-            Length = (ULONG)min(Remaining, PAGE_SIZE);
+            Length = (ULONG)min(Remaining, (ULONG64)TransferPages << PAGE_SHIFT);
+            ASSERT(Length != 0);
+            ASSERT((Length % PAGE_SIZE) == 0);
             Status = KdpWriteStoragePhysical(PhysicalAddress, Length, &FileOffset);
             if (!NT_SUCCESS(Status))
                 goto Exit;
@@ -1746,7 +1758,7 @@ NTSTATUS NTAPI KdpWriteCrashDump(VOID)
             PhysicalAddress.QuadPart += Length;
             Remaining -= Length;
             PagesWritten += Length >> PAGE_SHIFT;
-            KdpPollBreakInDuringDump(PagesWritten);
+            KdpPollBreakInDuringDump(PagesWritten - (Length >> PAGE_SHIFT), PagesWritten);
             while ((Step <= KDP_DUMP_DATA_PROGRESS_STEPS) && (PagesWritten >= ProgressPages[Step - 1]))
             {
                 ULONG Percent = Step * (100 / KDP_DUMP_PROGRESS_STEPS);

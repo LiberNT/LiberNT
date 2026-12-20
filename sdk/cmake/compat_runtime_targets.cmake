@@ -10,6 +10,7 @@
 set(COMPAT_RUNTIME_MODULES
     aclui
     activeds
+    adsnt
     actxprxy
     advapi32
     advpack
@@ -17,6 +18,7 @@ set(COMPAT_RUNTIME_MODULES
     apphelp
     appxalluserstore
     atl
+    audioses
     authz
     avicap32
     avifil32
@@ -185,6 +187,7 @@ set(COMPAT_RUNTIME_MODULES
     libpng
     libtiff
     libxslt
+    lntcmd
     lnttheme
     loadperf
     logoncli
@@ -200,6 +203,7 @@ set(COMPAT_RUNTIME_MODULES
     mciwave
     mf
     mf3216
+    mfaacenc
     mfasfsrcsnk
     mferror
     mfh264enc
@@ -222,6 +226,7 @@ set(COMPAT_RUNTIME_MODULES
     msacm32
     msacm32.drv
     msadp32.acm
+    msado15
     msafd
     msasn1
     msauddecmft
@@ -294,7 +299,6 @@ set(COMPAT_RUNTIME_MODULES
     ntdsapi
     ntlanman
     ntmarta
-    ntobjshex
     objsel
     odbc32
     odbccp32
@@ -498,6 +502,7 @@ endif()
 # Modules that another module loads at run time, where the import checks of the
 # runtimes cannot see them, as "<loading module>=<loaded module>".
 set(COMPAT_RUNTIME_DYNAMIC_MODULES
+    "activeds=adsnt"
     "uxtheme=lnttheme")
 
 if(MSVC)
