@@ -67,6 +67,7 @@ list(APPEND SOURCE
     ConsoleHostStart.c
     ConsoleInputSignal.c
     ConsoleManifestVersion.c
+    ConsoleNotConsoleHandle.c
     ConsoleRepaintRate.c
     ConsoleRequestStress.c
     ConsoleServerProtocol.c

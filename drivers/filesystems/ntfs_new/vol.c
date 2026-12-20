@@ -632,6 +632,7 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
         InitializeListHead(&VolCB->LinkHash[Index]);
     InitializeListHead(&VolCB->NotifyList);
     FsRtlNotifyInitializeSync(&VolCB->NotifySync);
+    NtfsUsnInitializeVolume(VolCB);
     FsRtlInitializeTunnelCache(&VolCB->Tunnel);
     FSDeviceObject->Vpb = Vpb;
 

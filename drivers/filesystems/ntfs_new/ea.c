@@ -863,6 +863,8 @@ Done:
         ExFreePoolWithTag(Updates, TAG_NTFS);
     if (CapturedInput)
         ExFreePoolWithTag(CapturedInput, TAG_NTFS);
+    if (NT_SUCCESS(Status) && UpdateCount != 0)
+        NtfsUsnPostChange(VolCB, FileCB, USN_REASON_EA_CHANGE, NULL);
     Irp->IoStatus.Status = Status;
     if (NT_SUCCESS(Status))
         Irp->IoStatus.Information = 0;
