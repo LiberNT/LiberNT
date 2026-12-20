@@ -1600,6 +1600,22 @@ TestHelp(VOID)
     }
 }
 
+static VOID
+TestClosedOutput(VOID)
+{
+    static const CLOSED_OUTPUT_TEST Tests[] =
+    {
+        { L"a.txt a2.txt", 0, "" },
+        { L"a.txt c.txt", 1, "" },
+        { L"x.exe y.exe", 1, "" },
+        { L"missing.txt a.txt", 2, "FC: cannot open MISSING.TXT - No such file or folder\r\n\r\n" },
+        { L"a.txt missing.txt", 2, "FC: cannot open MISSING.TXT - No such file or folder\r\n\r\n" },
+        { L"/?", (DWORD)-1, "" },
+    };
+
+    CheckClosedOutput(L"fc", Tests, ARRAYSIZE(Tests));
+}
+
 START_TEST(fc)
 {
     WCHAR Current[MAX_PATH] = L"";
@@ -1621,6 +1637,7 @@ START_TEST(fc)
         TestOpenFailures();
         TestCodePages();
         TestHelp();
+        TestClosedOutput();
         MarkOffline(L"w4\\o.txt", FALSE);
         MarkOffline(L"off.txt", FALSE);
     }
