@@ -179,8 +179,7 @@ BOOL CChangeNotifyServer::AddItem(CWatchItem *pItem)
     }
 
     // no empty room found
-    m_items.Add(pItem);
-    return TRUE;
+    return m_items.Add(pItem);
 }
 
 void CChangeNotifyServer::DestroyItem(CWatchItem *pItem)
@@ -331,12 +330,22 @@ LRESULT CChangeNotifyServer::OnRegister(UINT uMsg, WPARAM wParam, LPARAM lParam,
         }
     }
 
-    // unlock the registry entry
-    SHUnlockShared(pRegEntry);
+    // Transfer broker ownership only once the first item is stored.
+    CWatchItem *pItem = new CWatchItem { pNewEntry->nRegID, dwUserPID, pNewEntry, NULL, pDirWatch };
+    if (!pItem || !AddItem(pItem))
+    {
+        pRegEntry->nRegID = INVALID_REG_ID;
+        SHUnlockShared(pRegEntry);
+        if (pDirWatch)
+            pDirWatch->RequestTermination();
+        SHFree(pNewEntry);
+        delete pItem;
+        return FALSE;
+    }
 
-    // add an item
-    CWatchItem *pItem = new CWatchItem { pNewEntry->nRegID, dwUserPID, pNewEntry, hwndBroker, pDirWatch };
-    return AddItem(pItem);
+    pItem->hwndBroker = hwndBroker;
+    SHUnlockShared(pRegEntry);
+    return TRUE;
 }
 
 // Message CN_UNREGISTER: Unregister registration entries.

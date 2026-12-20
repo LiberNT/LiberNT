@@ -174,7 +174,12 @@ CreateNotificationBroker(HWND hwnd, UINT wMsg)
         return NULL;
     }
 
-    pBroker->SubclassWindow(hwndBroker);
+    if (!pBroker->SubclassWindow(hwndBroker))
+    {
+        DestroyWindow(hwndBroker);
+        delete pBroker;
+        return NULL;
+    }
     return hwndBroker;
 }
 
@@ -454,7 +459,6 @@ SHChangeNotifyRegister(HWND hwnd, INT fSources, LONG wEventMask, UINT uMsg,
     INT iItem;
     ULONG nRegID = INVALID_REG_ID;
     DWORD dwOwnerPID;
-    LPREGENTRY pRegEntry;
 
     TRACE("(%p,0x%08x,0x%08x,0x%08x,%d,%p)\n",
           hwnd, fSources, wEventMask, uMsg, cItems, lpItems);
@@ -481,6 +485,8 @@ SHChangeNotifyRegister(HWND hwnd, INT fSources, LONG wEventMask, UINT uMsg,
     if ((fSources & SHCNRF_NewDelivery) == 0)
     {
         hwndBroker = hwnd = CreateNotificationBroker(hwnd, uMsg);
+        if (!hwndBroker)
+            return INVALID_REG_ID;
         uMsg = WM_BROKER_NOTIFICATION;
     }
 
@@ -494,35 +500,26 @@ SHChangeNotifyRegister(HWND hwnd, INT fSources, LONG wEventMask, UINT uMsg,
         hRegEntry = CreateRegistrationParam(nRegID, hwnd, uMsg, fSources, wEventMask,
                                             lpItems[iItem].fRecursive, lpItems[iItem].pidl,
                                             dwOwnerPID, hwndBroker);
-        if (hRegEntry)
+        // Map the reply before submitting the watch. Once accepted, the
+        // server owns the broker and we need the ID even if a later watch fails.
+        LPREGENTRY entry = hRegEntry ? (LPREGENTRY)SHLockSharedEx(hRegEntry, dwOwnerPID, FALSE) : NULL;
+        BOOL accepted = entry && SendMessageW(hwndServer, CN_REGISTER, (WPARAM)hRegEntry, dwOwnerPID);
+        if (entry)
         {
-            TRACE("CN_REGISTER: hwnd:%p, hRegEntry:%p, pid:0x%lx\n",
-                  hwndServer, hRegEntry, dwOwnerPID);
-
-            // send CN_REGISTER to the server
-            SendMessageW(hwndServer, CN_REGISTER, (WPARAM)hRegEntry, dwOwnerPID);
-
-            // update nRegID
-            pRegEntry = (LPREGENTRY)SHLockSharedEx(hRegEntry, dwOwnerPID, FALSE);
-            if (pRegEntry)
-            {
-                nRegID = pRegEntry->nRegID;
-                SHUnlockShared(pRegEntry);
-            }
-
-            // free registration entry
-            SHFreeShared(hRegEntry, dwOwnerPID);
+            if (accepted)
+                nRegID = entry->nRegID;
+            SHUnlockShared(entry);
         }
+        if (hRegEntry)
+            SHFreeShared(hRegEntry, dwOwnerPID);
 
-        if (nRegID == INVALID_REG_ID)
+        if (!accepted)
         {
-            ERR("Delivery failed\n");
-
-            if (hwndBroker)
-            {
-                // destroy the broker
+            if (nRegID != INVALID_REG_ID)
+                SendMessageW(hwndServer, CN_UNREGISTER, nRegID, 0);
+            else if (hwndBroker)
                 DestroyWindow(hwndBroker);
-            }
+            nRegID = INVALID_REG_ID;
             break;
         }
 

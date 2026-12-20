@@ -230,8 +230,16 @@ START_TEST(SHChangeNotifyBroker)
         skip("No shell window\n");
         return;
     }
-    GetWindowsDirectoryW(Paths[0], MAX_PATH);
-    GetSystemDirectoryW(Paths[1], MAX_PATH);
+    UINT WindowsLength = GetWindowsDirectoryW(Paths[0], _countof(Paths[0]));
+    UINT SystemLength = GetSystemDirectoryW(Paths[1], _countof(Paths[1]));
+    ok(WindowsLength && WindowsLength < _countof(Paths[0]),
+       "Invalid Windows directory length %u\n", WindowsLength);
+    ok(SystemLength && SystemLength < _countof(Paths[1]),
+       "Invalid system directory length %u\n", SystemLength);
+    if (!WindowsLength || WindowsLength >= _countof(Paths[0]) ||
+        !SystemLength || SystemLength >= _countof(Paths[1]))
+        return;
+
     HWND hwnd = CreateWindowW(L"STATIC", L"", WS_POPUP, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
     Entries[0].pidl = ILCreateFromPathW(Paths[0]);
     Entries[1].pidl = ILCreateFromPathW(Paths[1]);
@@ -247,17 +255,17 @@ START_TEST(SHChangeNotifyBroker)
             if (!Id)
                 break;
             ok(SHChangeNotifyDeregister(Id), "Deregistration %u failed\n", i);
-            // Give the registering thread a chance to dispatch asynchronous cleanup.
-            DWORD Start = GetTickCount();
+            // The server sends teardown before replying to deregistration.
+            // PeekMessage dispatches pending sent messages before retrieving
+            // this marker. Leave unrelated posted messages alone.
+            const UINT Marker = WM_APP + 2;
             MSG Msg;
-            do
-            {
-                while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
-                    DispatchMessageW(&Msg);
-                if (BrokerWindowCount() == Baseline)
-                    break;
-                Sleep(10);
-            } while (GetTickCount() - Start < 500);
+            BOOL Synced = PostMessageW(hwnd, Marker, 0, 0) &&
+                          PeekMessageW(&Msg, hwnd, Marker, Marker, PM_REMOVE);
+            ok(Synced, "Could not synchronize registration %u\n", i);
+            if (!Synced)
+                break;
+
             UINT Count = BrokerWindowCount();
             // Windows can retain one reusable WorkerW for multiple folders.
             // Measure growth after the first two-folder registration.
