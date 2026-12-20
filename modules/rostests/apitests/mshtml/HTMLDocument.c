@@ -48,6 +48,11 @@ typedef struct
     DISPID Events[16];
     INT EventCount;
     LONG IncompleteInvokes;
+    IHTMLDocument2 *ReadyDocument;
+    DWORD ReadyCookie;
+    LONG ReadySources;
+    LONG ReadyElements;
+    HRESULT ReadySourceStatus;
     volatile LONG ReadyStateChanged;
     BSTR ErrorMessage;
     BSTR ErrorUrl;
@@ -247,13 +252,25 @@ SINK_MEMBER(IUnknown, IUnknown)
 SINK_MEMBER(IPropertyNotifySink, IPropertyNotifySink)
 SINK_MEMBER(IDispatch, IDispatch)
 
+static DWORD Advise(IUnknown *Object, REFIID EventInterface, IUnknown *Sink, PCSTR What);
+
 static HRESULT WINAPI SinkOnChanged(IPropertyNotifySink *iface, DISPID Dispid)
 {
     SINK *This = (SINK *)((CHAR *)iface - offsetof(SINK, IPropertyNotifySink));
     if (This->NotifiedCount < (INT)ARRAYSIZE(This->Notified))
         This->Notified[This->NotifiedCount++] = Dispid;
     if (Dispid == DISPID_READYSTATE)
+    {
+        LONG State;
+        IHTMLDocument2 *Document = This->ReadyDocument;
+
         InterlockedExchange(&This->ReadyStateChanged, 1);
+        if (Document && GetReadyState(Document, &State) == S_OK && State == READYSTATE_INTERACTIVE)
+        {
+            This->ReadyDocument = NULL;
+            This->ReadyCookie = Advise((IUnknown *)Document, &DIID_HTMLDocumentEvents2, &This->IUnknown, "HTMLDocumentEvents2");
+        }
+    }
     return S_OK;
 }
 
@@ -276,6 +293,28 @@ static HRESULT WINAPI SinkInvoke(IDispatch *iface, DISPID Dispid, REFIID Riid, L
         VariantInit(Result);
     if (This->EventCount < (INT)ARRAYSIZE(This->Events))
         This->Events[This->EventCount++] = Dispid;
+    if (This->ReadyCookie && Dispid == DISPID_HTMLDOCUMENTEVENTS2_ONREADYSTATECHANGE)
+    {
+        IHTMLEventObj *Event = NULL;
+        IHTMLElement *Element = NULL;
+        HRESULT hr = DISP_E_TYPEMISMATCH;
+
+        if (Parameters && Parameters->cArgs == 1 && V_VT(Parameters->rgvarg) == VT_DISPATCH && V_DISPATCH(Parameters->rgvarg))
+            hr = IDispatch_QueryInterface(V_DISPATCH(Parameters->rgvarg), &IID_IHTMLEventObj, (VOID **)&Event);
+        if (Event)
+        {
+            hr = IHTMLEventObj_get_srcElement(Event, &Element);
+            if (Element)
+            {
+                This->ReadyElements++;
+                IHTMLElement_Release(Element);
+            }
+            IHTMLEventObj_Release(Event);
+            This->ReadySources++;
+        }
+        if (hr != S_OK)
+            This->ReadySourceStatus = hr;
+    }
     if (Dispid == DISPID_HTMLWINDOWEVENTS2_ONERROR && Parameters)
     {
         SysFreeString(This->ErrorMessage);
@@ -2978,5 +3017,40 @@ START_TEST(DocumentParserBody)
 
     CoInitialize(NULL);
     CheckPageScriptTitle(Page, Script, L"true|0|1|main|true", "document.body before and after the body start tag");
+    CoUninitialize();
+}
+
+START_TEST(DocumentReadySource)
+{
+    static const CHAR Page[] =
+        "<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=11'>"
+        "</head><body><div></div></body></html>";
+    IHTMLDocument2 *Document;
+    SINK *Sink;
+    DWORD Cookie;
+
+    CoInitialize(NULL);
+    Document = CreateDocument();
+    if (Document)
+    {
+        Sink = CreateSink();
+        ok(Sink != NULL, "could not allocate the document sink\n");
+        if (Sink)
+        {
+            Sink->ReadyDocument = Document;
+            Cookie = Advise((IUnknown *)Document, &IID_IPropertyNotifySink, &Sink->IUnknown, "IPropertyNotifySink");
+            LoadFromStreamText(Document, Page);
+            ok(WaitForComplete(Document, Sink), "document did not reach READYSTATE_COMPLETE\n");
+            ok(Sink->ReadySources > 0, "no readystatechange event object\n");
+            ok(Sink->ReadySourceStatus == S_OK, "get_srcElement returned %08lx\n", Sink->ReadySourceStatus);
+            ok(!Sink->ReadyElements, "%ld document events returned an element\n", Sink->ReadyElements);
+            if (Sink->ReadyCookie)
+                Unadvise((IUnknown *)Document, &DIID_HTMLDocumentEvents2, Sink->ReadyCookie);
+            Unadvise((IUnknown *)Document, &IID_IPropertyNotifySink, Cookie);
+            IUnknown_Release(&Sink->IUnknown);
+        }
+        IHTMLDocument2_Release(Document);
+        PumpMessages();
+    }
     CoUninitialize();
 }

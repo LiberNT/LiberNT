@@ -9451,14 +9451,10 @@
         "IHTMLDOMImplementation.hasFeature": method(() => false),
         "IHTMLWindow7.styleMedia": value(() => tagged({ type: "screen", matchMedium: () => false }, "IHTMLStyleMedia")),
         "IHTMLEventObj.srcElement": value(function () {
-            if (Object.prototype.hasOwnProperty.call(this, "srcElement"))
-                return this.srcElement;
             const raw = this.__lntTarget || this;
-            const source = sources.get(raw);
-            if (source)
-                return source;
-            const target = this.target || raw.target;
-            return target && target.nodeType ? target : null;
+            const source = Object.prototype.hasOwnProperty.call(this, "srcElement") ? this.srcElement :
+                           sources.get(raw) || this.target || raw.target;
+            return source && source.nodeType === 1 ? source : null;
         }),
         "IHTMLEventObj.returnValue": value(function () { return "__lntReturnValue" in this ? this.__lntReturnValue : this.defaultPrevented ? false : quirks() ? undefined : true; },
                                            function (v) { this.__lntReturnValue = v; if (v === false) this.preventDefault(); }),
