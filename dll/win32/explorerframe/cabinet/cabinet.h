@@ -190,7 +190,7 @@ private:
     UINT QueryNavigationPins(IShellItem **pins, UINT limit);
     void WatchPins();
     UINT QueryNavigationDrives(IShellItem **drives, UINT limit);
-    void ReloadNavigationDrives();
+    void ReloadNavigationDrives(IShellItem *changed);
     void WatchDrives();
     void SetNavigationBackground(COLORREF color);
     void SyncNavigationPane();

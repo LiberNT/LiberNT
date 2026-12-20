@@ -26,6 +26,8 @@ typedef struct _PANE_ROOT
 {
     WCHAR Text[MAX_PATH];
     int Children;
+    HTREEITEM Item;
+    BOOL Expanded;
 } PANE_ROOT;
 
 static HWND PaneRoot;
@@ -145,7 +147,8 @@ ReadRoots(HWND Tree, PANE_ROOT *Roots, UINT Limit, BOOL RequireComplete)
     for (; Remote && Item && Count < Limit; Item = TreeView_GetNextSibling(Tree, Item))
     {
         ZeroMemory(&Local, sizeof(Local));
-        Local.Item.mask = TVIF_TEXT | TVIF_CHILDREN;
+        Local.Item.mask = TVIF_TEXT | TVIF_CHILDREN | TVIF_STATE;
+        Local.Item.stateMask = TVIS_EXPANDED;
         Local.Item.hItem = Item;
         Local.Item.pszText = Remote->Text;
         Local.Item.cchTextMax = _countof(Local.Text);
@@ -156,6 +159,8 @@ ReadRoots(HWND Tree, PANE_ROOT *Roots, UINT Limit, BOOL RequireComplete)
         Local.Text[_countof(Local.Text) - 1] = UNICODE_NULL;
         lstrcpynW(Roots[Count].Text, Local.Text, _countof(Roots[Count].Text));
         Roots[Count].Children = Local.Item.cChildren;
+        Roots[Count].Item = Item;
+        Roots[Count].Expanded = (Local.Item.state & TVIS_EXPANDED) != 0;
         Count++;
     }
     if (Remote)
@@ -695,11 +700,14 @@ NotifyReplacement(PCWSTR Root)
     SHChangeNotify(SHCNE_DRIVEADD, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, Root, NULL);
 }
 
-START_TEST(FilesNavDriveReplaced)
+static void
+TestDriveReplacement(BOOL CheckExpanded)
 {
     NAV_STICK Stick[2] = { { L"D:\\" }, { L"D:\\" } };
     WCHAR Folder[MAX_PATH], Previous[MAX_PATH], Computer[MAX_PATH];
-    WCHAR Label[2][MAX_PATH];
+    WCHAR Label[2][MAX_PATH], OtherRoot[] = L"D:\\", OtherName[MAX_PATH];
+    DWORD OtherDisk;
+    INT OtherIndex;
     BOOL Removed[2] = { FALSE, FALSE }, Swapped[2] = { FALSE, FALSE };
     PANE_ROOT Rows[48];
     PFN_APPLY pApply;
@@ -726,6 +734,14 @@ START_TEST(FilesNavDriveReplaced)
         return;
     }
 
+    if (CheckExpanded && !FindStick(OtherRoot, &OtherDisk, L'3'))
+        return;
+    if (CheckExpanded && (OtherDisk == Stick[0].Disk || OtherDisk == Stick[1].Disk))
+    {
+        skip("STICK03 needs its own disk\n");
+        return;
+    }
+
     hr = CoInitialize(NULL);
     ok(SUCCEEDED(hr), "CoInitialize failed (0x%lx)\n", hr);
     if (FAILED(hr))
@@ -749,6 +765,31 @@ START_TEST(FilesNavDriveReplaced)
             ok(0, "Missing initial row for %S\n", Stick[i].Root);
             goto Done;
         }
+    }
+
+    if (CheckExpanded)
+    {
+        DWORD_PTR Result;
+
+        OtherIndex = PaneName(OtherRoot, OtherName, _countof(OtherName))
+                         ? FindRoot(Rows, Count, OtherName, 0) : -1;
+        if (OtherIndex < 0)
+        {
+            ok(0, "Missing control row for %S\n", OtherRoot);
+            goto Done;
+        }
+        if (!Rows[OtherIndex].Expanded &&
+            !SendMessageTimeoutW(Tree, TVM_EXPAND, TVE_EXPAND, (LPARAM)Rows[OtherIndex].Item,
+                                 SMTO_ABORTIFHUNG, 5000, &Result))
+        {
+            ok(0, "Cannot expand %S\n", OtherName);
+            goto Done;
+        }
+        Count = ReadRootsBounded(Tree, Rows, _countof(Rows), 5000);
+        OtherIndex = FindRoot(Rows, Count, OtherName, 0);
+        ok(OtherIndex >= 0 && Rows[OtherIndex].Expanded, "Control row '%S' did not expand\n", OtherName);
+        if (OtherIndex < 0 || !Rows[OtherIndex].Expanded)
+            goto Done;
     }
 
     /* The Shell can still return the old display name just after the exchange. */
@@ -810,6 +851,11 @@ START_TEST(FilesNavDriveReplaced)
         ok(FindRoot(Rows, Count, Name, 0) >= 0 && FindRoot(Rows, Count, Stick[i].Name, 0) < 0,
            "Expected '%S' instead of '%S'\n", Name, Stick[i].Name);
     }
+    if (CheckExpanded)
+    {
+        OtherIndex = FindRoot(Rows, Count, OtherName, 0);
+        ok(OtherIndex >= 0 && Rows[OtherIndex].Expanded, "Unchanged row '%S' lost its expansion\n", OtherName);
+    }
 
 Done:
     for (i = 0; i < 2; ++i)
@@ -829,4 +875,14 @@ Done:
     }
     CloseDefaultWindow(Window, Folder, Previous, pApply, pClear);
     CoUninitialize();
+}
+
+START_TEST(FilesNavDriveReplaced)
+{
+    TestDriveReplacement(FALSE);
+}
+
+START_TEST(FilesNavDriveExpanded)
+{
+    TestDriveReplacement(TRUE);
 }

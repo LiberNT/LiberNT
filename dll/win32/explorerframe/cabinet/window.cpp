@@ -2605,7 +2605,7 @@ CCabinetWindow::ReloadNavigationPins()
 }
 
 void
-CCabinetWindow::ReloadNavigationDrives()
+CCabinetWindow::ReloadNavigationDrives(IShellItem *changed)
 {
     IShellItem *drives[_countof(m_NavigationRoots)];
     SHCONTF expand = m_NavigationSpec ? 0 : SHCONTF_FOLDERS;
@@ -2614,20 +2614,46 @@ CCabinetWindow::ReloadNavigationDrives()
     if (!m_Navigation || start + m_DriveCount > m_NavigationRootCount)
         return;
     count = QueryNavigationDrives(drives, _countof(m_NavigationRoots) - (m_NavigationRootCount - m_DriveCount));
+
+    /* Both lists are in letter order. The notified letter may now point to a different volume. */
+    UINT index = start;
     for (UINT i = start; i < start + m_DriveCount; i++)
     {
-        m_Navigation->RemoveRoot(m_NavigationRoots[i]);
-        m_NavigationRoots[i]->Release();
+        IShellItem *old = m_NavigationRoots[i];
+        int order;
+        UINT j = 0;
+
+        if (changed && SUCCEEDED(old->Compare(changed, SICHINT_CANONICAL, &order)) && order)
+        {
+            for (; j < count; j++)
+            {
+                if (drives[j] && SUCCEEDED(old->Compare(drives[j], SICHINT_CANONICAL, &order)) && !order)
+                {
+                    drives[j]->Release();
+                    drives[j] = NULL;
+                    m_NavigationRoots[index++] = old;
+                    break;
+                }
+            }
+            if (j < count)
+                continue;
+        }
+        m_Navigation->RemoveRoot(old);
+        old->Release();
     }
-    MoveMemory(&m_NavigationRoots[start], &m_NavigationRoots[start + m_DriveCount],
+    MoveMemory(&m_NavigationRoots[index], &m_NavigationRoots[start + m_DriveCount],
                (m_NavigationRootCount - start - m_DriveCount) * sizeof(m_NavigationRoots[0]));
-    m_NavigationRootCount -= m_DriveCount;
-    m_DriveCount = 0;
+    m_NavigationRootCount -= start + m_DriveCount - index;
+    m_DriveCount = index - start;
     m_NavigationHot = NULL;
+    index = start;
     for (UINT i = 0; i < count; i++)
     {
-        UINT index = start + m_DriveCount;
-
+        if (!drives[i])
+        {
+            index++;
+            continue;
+        }
         if (FAILED(m_Navigation->InsertRoot((int)index, drives[i], expand, NSTCRS_VISIBLE, NULL)))
         {
             drives[i]->Release();
@@ -2635,7 +2661,7 @@ CCabinetWindow::ReloadNavigationDrives()
         }
         MoveMemory(&m_NavigationRoots[index + 1], &m_NavigationRoots[index],
                    (m_NavigationRootCount - index) * sizeof(m_NavigationRoots[0]));
-        m_NavigationRoots[index] = drives[i];
+        m_NavigationRoots[index++] = drives[i];
         m_NavigationRootCount++;
         m_DriveCount++;
     }
@@ -2654,7 +2680,7 @@ CCabinetWindow::WatchDrives()
         return;
     entry.pidl = pidl;
     entry.fRecursive = TRUE;
-    m_DriveNotify = SHChangeNotifyRegister(m_hwnd, SHCNRF_ShellLevel | SHCNRF_InterruptLevel,
+    m_DriveNotify = SHChangeNotifyRegister(m_hwnd, SHCNRF_ShellLevel | SHCNRF_InterruptLevel | SHCNRF_NewDelivery,
                                            SHCNE_DRIVEADD | SHCNE_DRIVEREMOVED, WM_CABINET_DRIVES, 1, &entry);
     ILFree(pidl);
 }
@@ -5743,8 +5769,22 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             ReloadNavigationPins();
             return 0;
         case WM_CABINET_DRIVES:
-            ReloadNavigationDrives();
+        {
+            PIDLIST_ABSOLUTE *pidls;
+            IShellItem *changed = NULL;
+            HANDLE lock = SHChangeNotification_Lock((HANDLE)wParam, (DWORD)lParam, &pidls, NULL);
+
+            if (lock)
+            {
+                if (pidls && pidls[0])
+                    SHCreateItemFromIDList(pidls[0], IID_PPV_ARG(IShellItem, &changed));
+                SHChangeNotification_Unlock(lock);
+            }
+            ReloadNavigationDrives(changed);
+            if (changed)
+                changed->Release();
             return 0;
+        }
         case WM_TIMER:
             if (wParam == IDT_CABINET_SELECTION_SIZE)
             {
