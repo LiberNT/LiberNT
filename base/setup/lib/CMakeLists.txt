@@ -51,8 +51,8 @@ add_dependencies(setuplib xdk) # psdk
 set_module_type(setuplib nativedll)
 target_link_libraries(setuplib vfatlib ntfslib ${PSEH_LIB})
 # fsutil.c formats F2FS through its provider DLL (usit.dll), so the library
-# needs the loader and environment APIs: LoadLibraryW/GetProcAddress/GetLastError
-# and SetEnvironmentVariableW.  Every consumer of setuplib is a win32 module
+# needs LoadLibraryW, GetProcAddress, GetLastError and FreeLibrary.
+# Every consumer of setuplib is a win32 module
 # (setup.exe and the libernt wizard both import kernel32), so this is not a
 # native-only dependency.
 add_importlibs(setuplib ntdll kernel32)

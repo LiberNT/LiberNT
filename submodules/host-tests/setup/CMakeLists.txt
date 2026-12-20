@@ -24,3 +24,10 @@ foreach(profile IN ITEMS standard f2fs)
     add_test(NAME setup.install_format_${profile} COMMAND install_format_${profile})
 endforeach()
 target_compile_definitions(install_format_f2fs PRIVATE LIBERNT_DEFAULT_SYSTEM_FS="F2FS")
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/f2fs_provider.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/base/setup/lib/fsutil.c
+    FUNCTIONS FormatF2fsProvider)
+add_executable(setup_f2fs_provider t_f2fs_provider.c ${CMAKE_CURRENT_BINARY_DIR}/f2fs_provider.h)
+target_include_directories(setup_f2fs_provider PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME setup.f2fs_provider COMMAND setup_f2fs_provider)

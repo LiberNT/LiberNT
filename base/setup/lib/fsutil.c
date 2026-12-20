@@ -334,6 +334,8 @@ FormatF2fsProvider(
     if (!ProviderFormat)
     {
         DPRINT1("F2FS formatter: usit.dll!FormatEx not available (error %lu)\n", GetLastError());
+        if (ModuleHandle)
+            FreeLibrary(ModuleHandle);
         if (Callback)
             Callback(DONE, 0, &Done);
         return STATUS_NOT_SUPPORTED;
@@ -348,6 +350,7 @@ FormatF2fsProvider(
 
     Done = ProviderFormat(DriveRoot, Callback, QuickFormat, FALSE, MediaType, Label, ClusterSize,
                           VolumeSectors);
+    FreeLibrary(ModuleHandle);
     if (Callback)
         Callback(DONE, 0, &Done);
     DPRINT1("F2FS formatter returned %s\n", Done ? "success" : "failure");
@@ -370,13 +373,7 @@ FormatFileSystem_UStr(
     BOOLEAN BackwardCompatible = FALSE; // Default to latest FS versions.
     MEDIA_TYPE MediaType;
 
-    /*
-     * F2FS is formatted by its own provider DLL rather than through fmifs: fmifs builds its list from
-     * HKLM\SOFTWARE\ReactOS\ReactOS\CurrentVersion\IFS, and on the target image fmifs.dll cannot even load
-     * (its WaitOnAddress import is missing from the apiset), so asking it for a provider is not an option.
-     * usit.dll exports the same PULIB_FORMAT shape fmifs would call (fmifs.h:232-240), so this calls it
-     * directly and emits the DONE the caller expects.  F2FS_FORMAT_DIRECT
-     */
+    /* Without a partition entry, let FormatEx query the device size. */
     if (IsF2fsName(FileSystemName))
         return FormatF2fsProvider(DriveRoot, 0, MediaFlag, Label, QuickFormat, ClusterSize, Callback);
 
@@ -898,18 +895,16 @@ FormatPartition(
      */
     if (IsF2fsName(FileSystemName))
     {
-        WCHAR PartitionPath[64];
-        UNICODE_STRING PartitionPathU;
+        UNICODE_STRING VolumePath;
         UNICODE_STRING LabelU;
 
-        RtlStringCchCopyW(PartitionPath, ARRAYSIZE(PartitionPath), PartEntry->Volume->Info.DeviceName);
-        RtlInitUnicodeString(&PartitionPathU, PartitionPath);
+        RtlInitUnicodeString(&VolumePath, PartEntry->Volume->Info.DeviceName);
         if (Label)
             RtlInitUnicodeString(&LabelU, Label);
         else
             RtlInitUnicodeString(&LabelU, L"");
 
-        Status = FormatF2fsProvider(&PartitionPathU, PartEntry->SectorCount.QuadPart, MediaFlag,
+        Status = FormatF2fsProvider(&VolumePath, PartEntry->SectorCount.QuadPart, MediaFlag,
                                     &LabelU, QuickFormat, ClusterSize, Callback);
         if (!NT_SUCCESS(Status))
             return Status;
