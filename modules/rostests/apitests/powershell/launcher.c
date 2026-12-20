@@ -11,6 +11,14 @@
 
 static WCHAR s_dir[MAX_PATH];
 static WCHAR s_powershell[MAX_PATH];
+static BOOL s_reader_stuck;
+
+typedef struct _READER
+{
+    HANDLE File;
+    char *Output;
+    DWORD Size;
+} READER;
 
 static void write_file(PCWSTR name, PCSTR content)
 {
@@ -50,18 +58,35 @@ static void read_all(HANDLE file, char *output, DWORD size)
     output[total] = 0;
 }
 
+static DWORD WINAPI reader_thread(PVOID context)
+{
+    READER *reader = context;
+
+    read_all(reader->File, reader->Output, reader->Size);
+    return 0;
+}
+
 static BOOL run_program(PCWSTR program, PCWSTR arguments, PCSTR input, DWORD *exit_code,
                         char *output, DWORD size, char *error, DWORD error_size)
 {
     SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
     STARTUPINFOW si = { sizeof(si) };
     PROCESS_INFORMATION pi;
-    HANDLE read_pipe, write_pipe, in, err;
+    HANDLE read_pipe, write_pipe, in, err, thread;
     WCHAR path[MAX_PATH], error_path[MAX_PATH];
     PWSTR command_line;
     SIZE_T length;
-    BOOL ret;
+    static READER reader;
+    BOOL ret, ended;
 
+    output[0] = 0;
+    if (error)
+        error[0] = 0;
+    if (s_reader_stuck)
+    {
+        SetLastError(ERROR_BUSY);
+        return FALSE;
+    }
     if (input)
     {
         write_file(L"input.txt", input);
@@ -72,16 +97,46 @@ static BOOL run_program(PCWSTR program, PCWSTR arguments, PCSTR input, DWORD *ex
     {
         in = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
     }
+    if (in == INVALID_HANDLE_VALUE)
+    {
+        if (input)
+            delete_file(L"input.txt");
+        return FALSE;
+    }
     StringCchPrintfW(error_path, ARRAYSIZE(error_path), L"%s\\stderr.txt", s_dir);
     err = CreateFileW(error_path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_ALWAYS, 0, NULL);
-    if (!CreatePipe(&read_pipe, &write_pipe, &sa, 0))
+    if (err == INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(in);
+        if (input)
+            delete_file(L"input.txt");
         return FALSE;
+    }
+    if (!CreatePipe(&read_pipe, &write_pipe, &sa, 0))
+    {
+        CloseHandle(in);
+        CloseHandle(err);
+        DeleteFileW(error_path);
+        if (input)
+            delete_file(L"input.txt");
+        return FALSE;
+    }
     SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0);
 
     length = wcslen(program) + wcslen(arguments) + 4;
     command_line = HeapAlloc(GetProcessHeap(), 0, length * sizeof(WCHAR));
     if (!command_line)
+    {
+        CloseHandle(read_pipe);
+        CloseHandle(write_pipe);
+        CloseHandle(in);
+        CloseHandle(err);
+        DeleteFileW(error_path);
+        if (input)
+            delete_file(L"input.txt");
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return FALSE;
+    }
     StringCchPrintfW(command_line, length, L"\"%s\" %s", program, arguments);
 
     si.dwFlags = STARTF_USESTDHANDLES;
@@ -96,30 +151,57 @@ static BOOL run_program(PCWSTR program, PCWSTR arguments, PCSTR input, DWORD *ex
     if (!ret)
     {
         CloseHandle(read_pipe);
+        DeleteFileW(error_path);
+        if (input)
+            delete_file(L"input.txt");
         return FALSE;
     }
 
-    read_all(read_pipe, output, size);
-    CloseHandle(read_pipe);
+    reader.File = read_pipe;
+    reader.Output = output;
+    reader.Size = size;
+    thread = CreateThread(NULL, 0, reader_thread, &reader, 0, NULL);
+    ok(thread != NULL, "CreateThread failed with %lu\n", GetLastError());
 
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    GetExitCodeProcess(pi.hProcess, exit_code);
+    ended = WaitForSingleObject(pi.hProcess, 60000) == WAIT_OBJECT_0;
+    if (!ended)
+    {
+        ok(FALSE, "%ls %.200ls did not end\n", program, arguments);
+        ok(TerminateProcess(pi.hProcess, 1), "TerminateProcess failed with %lu\n", GetLastError());
+        ok(WaitForSingleObject(pi.hProcess, 30000) == WAIT_OBJECT_0, "the terminated child did not end\n");
+    }
+    if (thread)
+    {
+        if (WaitForSingleObject(thread, 30000) != WAIT_OBJECT_0)
+        {
+            ok(FALSE, "%ls %.200ls kept its output open\n", program, arguments);
+            CancelSynchronousIo(thread);
+            if (WaitForSingleObject(thread, 30000) != WAIT_OBJECT_0)
+                s_reader_stuck = TRUE;
+        }
+        CloseHandle(thread);
+    }
+    if (!s_reader_stuck)
+        CloseHandle(read_pipe);
+    if (ended)
+        GetExitCodeProcess(pi.hProcess, exit_code);
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
 
     err = CreateFileW(error_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
-    if (error)
-    {
-        error[0] = 0;
-        if (err != INVALID_HANDLE_VALUE)
-            read_all(err, error, error_size);
-    }
+    if (error && err != INVALID_HANDLE_VALUE)
+        read_all(err, error, error_size);
     if (err != INVALID_HANDLE_VALUE)
         CloseHandle(err);
     DeleteFileW(error_path);
     if (input)
         delete_file(L"input.txt");
-    return TRUE;
+    if (!thread || s_reader_stuck)
+    {
+        SetLastError(ERROR_BUSY);
+        return FALSE;
+    }
+    return ended;
 }
 
 static BOOL run_powershell(PCWSTR arguments, PCSTR input, DWORD *exit_code, char *output, DWORD size)
@@ -291,9 +373,15 @@ static void test_arguments(void)
     ok(length != 0 && length < ARRAYSIZE(long_dir), "GetLongPathNameW returned %lu, error %lu\n", length, GetLastError());
     if (length == 0 || length >= ARRAYSIZE(long_dir))
         StringCchCopyW(long_dir, ARRAYSIZE(long_dir), s_dir);
-    WideCharToMultiByte(CP_ACP, 0, long_dir, -1, expected, MAX_PATH, NULL, NULL);
-    StringCchCatA(expected, ARRAYSIZE(expected), "\r\n");
-    check_streams(L"-NoProfile -NonInteractive -Command \"(Get-Location).Path\"", NULL, 0, expected, STDERR_EMPTY);
+    if (WideCharToMultiByte(CP_ACP, 0, long_dir, -1, expected, MAX_PATH, NULL, NULL))
+    {
+        StringCchCatA(expected, ARRAYSIZE(expected), "\r\n");
+        check_streams(L"-NoProfile -NonInteractive -Command \"(Get-Location).Path\"", NULL, 0, expected, STDERR_EMPTY);
+    }
+    else
+    {
+        ok(FALSE, "WideCharToMultiByte(%ls) failed with %lu\n", long_dir, GetLastError());
+    }
 
     SetEnvironmentVariableW(L"POWERSHELL_APITEST", L"abc");
     check_streams(L"-NoProfile -NonInteractive -Command \"$env:POWERSHELL_APITEST\"", NULL, 0, "abc\r\n", STDERR_EMPTY);
@@ -507,12 +595,32 @@ static BOOL engine_runs(void)
 START_TEST(launcher)
 {
     WCHAR system_dir[MAX_PATH];
+    DWORD length, index;
 
     GetSystemDirectoryW(system_dir, ARRAYSIZE(system_dir));
     StringCchPrintfW(s_powershell, ARRAYSIZE(s_powershell), L"%s\\WindowsPowerShell\\v1.0\\powershell.exe", system_dir);
-    GetTempPathW(ARRAYSIZE(s_dir), s_dir);
-    StringCchCatW(s_dir, ARRAYSIZE(s_dir), L"powershell_apitest");
-    CreateDirectoryW(s_dir, NULL);
+    length = GetTempPathW(ARRAYSIZE(s_dir), s_dir);
+    if (length == 0 || length >= ARRAYSIZE(s_dir))
+    {
+        ok(FALSE, "GetTempPathW returned %lu, error %lu\n", length, GetLastError());
+        return;
+    }
+    for (index = 0; index < 100; index++)
+    {
+        StringCchPrintfW(s_dir + length, ARRAYSIZE(s_dir) - length, L"powershell_apitest_%lu_%lu", GetCurrentProcessId(), index);
+        if (CreateDirectoryW(s_dir, NULL))
+            break;
+        if (GetLastError() != ERROR_ALREADY_EXISTS)
+        {
+            ok(FALSE, "CreateDirectoryW(%ls) failed with %lu\n", s_dir, GetLastError());
+            return;
+        }
+    }
+    if (index == 100)
+    {
+        ok(FALSE, "No free test folder under the temp path\n");
+        return;
+    }
 
     test_registration();
     test_search_path();
@@ -535,5 +643,5 @@ START_TEST(launcher)
         test_other_view();
     }
 
-    RemoveDirectoryW(s_dir);
+    ok(RemoveDirectoryW(s_dir), "RemoveDirectoryW(%ls) failed with %lu\n", s_dir, GetLastError());
 }
