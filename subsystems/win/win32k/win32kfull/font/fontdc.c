@@ -388,6 +388,7 @@ W32kFontInitDc(
     Dc->font_dev.dev.hdc = Dc->hSelf;
     Dc->font_dev.dev.dc = Dc;
     Dc->font_dev.font = State->Realized;
+    ASSERT(State->RealizedFor == NULL || State->RealizedFor == Object->Font);
     if (Object->Font == NULL)
         return;
     if (State->RealizedFor == Object->Font && RtlEqualMemory(&State->Xform, &Dc->xformWorld2Vport, sizeof(XFORM)))

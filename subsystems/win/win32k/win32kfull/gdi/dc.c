@@ -496,6 +496,19 @@ W32kReferenceDc(
     return Object != NULL ? CONTAINING_RECORD(Object, W32K_DC, Header) : NULL;
 }
 
+static
+VOID
+W32kSetDcFont(
+    _Inout_ PW32K_DC Dc,
+    _In_ PW32K_GDI_FONT Font)
+{
+    ASSERT(Font != NULL);
+
+    Dc->Font = Font;
+    if (Dc->FontState.RealizedFor != Font)
+        Dc->FontState.RealizedFor = NULL;
+}
+
 PW32K_DC
 W32kLockDcQuiet(
     _In_opt_ HDC Handle)
@@ -1208,7 +1221,7 @@ NtGdiSelectFont(
         return NULL;
     }
     Previous = Dc->Font;
-    Dc->Font = Font;
+    W32kSetDcFont(Dc, Font);
     Result = W32kStockAwareHandle(&Previous->Header);
     W32kUnlockDc(Dc);
     W32kDereferenceGdiObject(Previous);
@@ -2074,7 +2087,7 @@ W32kResetDc(
     Dc->ColorSpace = NULL;
     Dc->Brush = Brush;
     Dc->Pen = Pen;
-    Dc->Font = Font;
+    W32kSetDcFont(Dc, Font);
     Dc->Palette = Palette;
     W32kXformIdentity(&Dc->World);
     if (!IsListEmpty(&Dc->Saves))
@@ -2153,7 +2166,7 @@ NtGdiRestoreDC(
     Dc->Pen = Save->Pen;
     Save->Pen = Previous;
     Previous = Dc->Font;
-    Dc->Font = Save->Font;
+    W32kSetDcFont(Dc, Save->Font);
     Save->Font = Previous;
     Previous = Dc->Palette;
     Dc->Palette = Save->Palette;
