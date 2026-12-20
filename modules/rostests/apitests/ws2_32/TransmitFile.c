@@ -301,6 +301,7 @@ TransmitAndReceive(LPFN_TRANSMITFILE TransmitFile, HANDLE File, DWORD WriteLengt
     DWORD Done = 0;
 
     *Bytes = 0;
+    ZeroMemory(Receiver, sizeof(*Receiver));
     if (!ConnectedPair(&Client, &Server))
         return FALSE;
 
