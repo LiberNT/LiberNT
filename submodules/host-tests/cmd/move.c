@@ -18,6 +18,7 @@
 #define INVALID_HANDLE_VALUE (-1)
 #define INVALID_FILE_ATTRIBUTES 0xffffffffu
 #define FILE_ATTRIBUTE_DIRECTORY 16
+#define MOVEFILE_COPY_ALLOWED 2
 #define NO_ERROR 0
 #define ERROR_INVALID_FUNCTION 1
 #define ERROR_FILE_NOT_FOUND 2
@@ -97,8 +98,9 @@ FindNextFileW(HANDLE Search, WIN32_FIND_DATAW *Data)
 }
 
 static BOOL
-WCMD_move_one(const WCHAR *Source, const WCHAR *Dest, BOOL *Skipped)
+WCMD_move_one(const WCHAR *Source, const WCHAR *Dest, DWORD Flags, BOOL *Skipped)
 {
+    CHECK(Flags == MOVEFILE_COPY_ALLOWED);
     CHECK(!wcscmp(Source, Moves ? L"b.log" : L"a.log"));
     if (Case >= Directory)
         CHECK(!wcscmp(Dest, Moves ? L"out\\b.log" : L"out\\a.log"));

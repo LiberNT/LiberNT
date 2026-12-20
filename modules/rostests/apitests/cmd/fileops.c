@@ -413,3 +413,57 @@ START_TEST(mklink)
 cleanup:
     CleanupDirs();
 }
+
+START_TEST(movevolume)
+{
+    static const CHAR Contents[] = "moved across volumes\r\n";
+    CHAR Root[4], SourceRoot[4], Target[MAX_PATH], File[MAX_PATH], Command[MAX_PATH], Buffer[64];
+    DWORD SourceSerial, TargetSerial, Length;
+
+    Length = GetEnvironmentVariableA("CMD_APITEST_MOVE_DRIVE", Root, sizeof(Root));
+    if (!Length)
+    {
+        skip("Set CMD_APITEST_MOVE_DRIVE to a disposable second drive such as X:\\\n");
+        return;
+    }
+    if (Length != 3 || Root[0] < 'A' || Root[0] > 'Z' || Root[1] != ':' || Root[2] != '\\')
+    {
+        ok(FALSE, "Expected an absolute drive root\n");
+        return;
+    }
+    if (!SetupDirs("v"))
+        return;
+
+    StringCbCopyNA(SourceRoot, sizeof(SourceRoot), WorkDir, 3);
+    if (!GetVolumeInformationA(SourceRoot, NULL, 0, &SourceSerial, NULL, NULL, NULL, 0) ||
+        !GetVolumeInformationA(Root, NULL, 0, &TargetSerial, NULL, NULL, NULL, 0) ||
+        SourceSerial == TargetSerial)
+    {
+        ok(FALSE, "The fixture needs two distinct volumes\n");
+        CleanupDirs();
+        return;
+    }
+    StringCbPrintfA(Target, sizeof(Target), "%scmdmv%lx", Root, GetCurrentProcessId());
+    if (!CreateDirectoryA(Target, NULL))
+    {
+        ok(FALSE, "Cannot reserve %s: %lu\n", Target, GetLastError());
+        CleanupDirs();
+        return;
+    }
+    StringCbPrintfA(File, sizeof(File), "%s\\new.txt", Target);
+    StringCbPrintfA(Command, sizeof(Command), "move old.txt %s", File);
+    WriteText("old.txt", Contents);
+    CheckCmd(Command, NULL, "        1 file(s) moved.\r\n", "", 0);
+    ok(!Exists("old.txt"), "Source still exists\n");
+    ReadText(File, Buffer, sizeof(Buffer));
+    ok(!strcmp(Buffer, Contents), "Unexpected destination contents %s\n", wine_dbgstr_a(Buffer));
+
+cleanup:
+    if (!ChildPending)
+    {
+        if (!DeleteFileA(File))
+            ok(GetLastError() == ERROR_FILE_NOT_FOUND, "Cannot remove %s: %lu\n", File, GetLastError());
+        ok(RemoveDirectoryA(Target), "Cannot remove %s: %lu\n", Target, GetLastError());
+    }
+    CleanupDirs();
+}

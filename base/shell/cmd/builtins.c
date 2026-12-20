@@ -1924,10 +1924,8 @@ static BOOL WCMD_move_force(void)
   return force;
 }
 
-static BOOL WCMD_move_one(const WCHAR *src, const WCHAR *dest, BOOL *skipped)
+static BOOL WCMD_move_one(const WCHAR *src, const WCHAR *dest, DWORD flags, BOOL *skipped)
 {
-  DWORD flags = 0;
-
   *skipped = FALSE;
   if (GetFileAttributesW(dest) != INVALID_FILE_ATTRIBUTES && !WCMD_IsSameFile(src, dest)) {
     if (!WCMD_move_force()) {
@@ -2037,7 +2035,7 @@ RETURN_CODE WCMD_move(void)
       WCMD_output_asis(src);
       WCMD_output_asis(L"\r\n");
     }
-    if (!WCMD_move_one(src, dest, &skipped)) {
+    if (!WCMD_move_one(src, dest, sourceisdir ? 0 : MOVEFILE_COPY_ALLOWED, &skipped)) {
       WCMD_print_system_message(GetLastError());
       errorlevel = ERROR_INVALID_FUNCTION;
     } else if (!skipped) {
