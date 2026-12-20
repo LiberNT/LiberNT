@@ -312,6 +312,7 @@ NtfsGetAttributeInfo(PNtfsVolume DiskVolume,
                                    | FILE_UNICODE_ON_DISK
                                    | FILE_PERSISTENT_ACLS
                                    | FILE_NAMED_STREAMS
+                                   | FILE_SUPPORTS_SPARSE_FILES
                                    | FILE_SUPPORTS_REPARSE_POINTS
                                    | FILE_SUPPORTS_EXTENDED_ATTRIBUTES
                                    | FILE_SUPPORTS_POSIX_UNLINK_RENAME
