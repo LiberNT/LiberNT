@@ -10,7 +10,9 @@
 #include <ole2.h>
 #include "wshom.h"
 
-#define TEST_KEY L"Software\\LiberNTWshRegDelete"
+static WCHAR TestKey[96];
+static WCHAR TestSubKey[128];
+static WCHAR RootValue[96];
 
 static HRESULT RegDeleteName(IWshShell3 *pShell, PCWSTR Name)
 {
@@ -21,6 +23,15 @@ static HRESULT RegDeleteName(IWshShell3 *pShell, PCWSTR Name)
     hr = IWshShell3_RegDelete(pShell, Text);
     SysFreeString(Text);
     return hr;
+}
+
+static HRESULT RegDeletePath(IWshShell3 *pShell, PCWSTR Root, PCWSTR SubKey, PCWSTR Rest)
+{
+    WCHAR Name[256];
+
+    _snwprintf(Name, ARRAYSIZE(Name), L"%ls\\%ls%ls", Root, SubKey, Rest);
+    Name[ARRAYSIZE(Name) - 1] = 0;
+    return RegDeleteName(pShell, Name);
 }
 
 static BOOL KeyExists(PCWSTR SubKey)
@@ -38,28 +49,51 @@ static BOOL ValueExists(PCWSTR SubKey, PCWSTR Value)
     return RegGetValueW(HKEY_CURRENT_USER, SubKey, Value, RRF_RT_ANY, NULL, NULL, NULL) == ERROR_SUCCESS;
 }
 
-static void CreateTestKey(PCWSTR SubKey)
+static BOOL MakeTestNames(void)
 {
-    DWORD Data = 1;
+    WCHAR Guid[40];
+    GUID Id;
+
+    if (FAILED(CoCreateGuid(&Id)) || !StringFromGUID2(&Id, Guid, ARRAYSIZE(Guid)))
+        return FALSE;
+    _snwprintf(TestKey, ARRAYSIZE(TestKey), L"Software\\LiberNTWshRegDelete%ls", Guid);
+    _snwprintf(TestSubKey, ARRAYSIZE(TestSubKey), L"%ls\\Sub", TestKey);
+    _snwprintf(RootValue, ARRAYSIZE(RootValue), L"LiberNTWshRegDelete%ls", Guid);
+    TestKey[ARRAYSIZE(TestKey) - 1] = 0;
+    TestSubKey[ARRAYSIZE(TestSubKey) - 1] = 0;
+    RootValue[ARRAYSIZE(RootValue) - 1] = 0;
+    return TRUE;
+}
+
+static BOOL CreateTestKey(PCWSTR SubKey)
+{
+    DWORD Data = 1, Disposition = 0;
     HKEY hKey;
     LSTATUS Error;
 
-    Error = RegCreateKeyExW(HKEY_CURRENT_USER, SubKey, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hKey, NULL);
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, SubKey, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hKey, &Disposition);
     ok(Error == ERROR_SUCCESS, "RegCreateKeyExW(%ls) failed with %ld\n", SubKey, Error);
     if (Error != ERROR_SUCCESS)
-        return;
-    RegSetValueExW(hKey, L"Val", 0, REG_DWORD, (const BYTE *)&Data, sizeof(Data));
-    RegSetValueExW(hKey, L"Other", 0, REG_DWORD, (const BYTE *)&Data, sizeof(Data));
-    RegSetValueExW(hKey, NULL, 0, REG_DWORD, (const BYTE *)&Data, sizeof(Data));
+        return FALSE;
+    ok(Disposition == REG_CREATED_NEW_KEY, "%ls already existed\n", SubKey);
+    if (Disposition != REG_CREATED_NEW_KEY)
+    {
+        RegCloseKey(hKey);
+        return FALSE;
+    }
+    ok(RegSetValueExW(hKey, L"Val", 0, REG_DWORD, (const BYTE *)&Data, sizeof(Data)) == ERROR_SUCCESS, "Cannot write Val\n");
+    ok(RegSetValueExW(hKey, L"Other", 0, REG_DWORD, (const BYTE *)&Data, sizeof(Data)) == ERROR_SUCCESS, "Cannot write Other\n");
+    ok(RegSetValueExW(hKey, NULL, 0, REG_DWORD, (const BYTE *)&Data, sizeof(Data)) == ERROR_SUCCESS, "Cannot write the default value\n");
     RegCloseKey(hKey);
+    return TRUE;
 }
 
-static void CheckDelete(IWshShell3 *pShell, PCWSTR Name, HRESULT Expected, int Line)
+static void CheckDelete(IWshShell3 *pShell, PCWSTR SubKey, PCWSTR Rest, HRESULT Expected, int Line)
 {
     HRESULT hr;
 
-    hr = RegDeleteName(pShell, Name);
-    ok_(__FILE__, Line)(hr == Expected, "RegDelete(%ls) returned 0x%08lx instead of 0x%08lx\n", Name, hr, Expected);
+    hr = RegDeletePath(pShell, L"HKCU", SubKey, Rest);
+    ok_(__FILE__, Line)(hr == Expected, "RegDelete(HKCU\\%ls%ls) returned 0x%08lx instead of 0x%08lx\n", SubKey, Rest, hr, Expected);
 }
 
 static void TestRootValue(IWshShell3 *pShell)
@@ -67,17 +101,56 @@ static void TestRootValue(IWshShell3 *pShell)
     DWORD Data = 1;
     LSTATUS Error;
 
-    Error = RegSetKeyValueW(HKEY_CURRENT_USER, NULL, L"LiberNTWshRegDeleteValue", REG_DWORD, &Data, sizeof(Data));
+    ok(!ValueExists(NULL, RootValue), "%ls already exists\n", RootValue);
+    if (ValueExists(NULL, RootValue))
+        return;
+    Error = RegSetKeyValueW(HKEY_CURRENT_USER, NULL, RootValue, REG_DWORD, &Data, sizeof(Data));
     ok(Error == ERROR_SUCCESS, "RegSetKeyValueW failed with %ld\n", Error);
-    CheckDelete(pShell, L"HKCU\\LiberNTWshRegDeleteValue", S_OK, __LINE__);
-    ok(!ValueExists(NULL, L"LiberNTWshRegDeleteValue"), "The value of the root key is still there\n");
-    RegDeleteKeyValueW(HKEY_CURRENT_USER, NULL, L"LiberNTWshRegDeleteValue");
+    if (Error != ERROR_SUCCESS)
+        return;
+    CheckDelete(pShell, RootValue, L"", S_OK, __LINE__);
+    ok(!ValueExists(NULL, RootValue), "The value of the root key is still there\n");
+    if (ValueExists(NULL, RootValue))
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, NULL, RootValue);
+}
+
+static void TestKeys(IWshShell3 *pShell)
+{
+    HRESULT hr;
+
+    hr = RegDeletePath(pShell, L"HKCU", TestKey, L"\\Val");
+    ok(hr == S_OK, "Deleting a value returned 0x%08lx\n", hr);
+    ok(!ValueExists(TestKey, L"Val"), "The value is still there\n");
+    ok(ValueExists(TestKey, L"Other"), "Another value of the key was deleted\n");
+
+    CheckDelete(pShell, TestKey, L"\\Val", HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), __LINE__);
+    CheckDelete(pShell, TestKey, L"\\Missing\\", HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), __LINE__);
+    CheckDelete(pShell, TestKey, L"\\", E_ACCESSDENIED, __LINE__);
+    ok(KeyExists(TestKey), "The key with a subkey was deleted\n");
+    ok(KeyExists(TestSubKey), "The subkey was deleted\n");
+    ok(ValueExists(TestKey, L"Other"), "A value of the key with a subkey was deleted\n");
+    CheckDelete(pShell, TestKey, L"\\Sub", HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), __LINE__);
+    ok(KeyExists(TestSubKey), "A name without a trailing backslash deleted the subkey\n");
+
+    hr = RegDeletePath(pShell, L"HKEY_CURRENT_USER", TestSubKey, L"\\");
+    ok(hr == S_OK, "Deleting a key without subkeys returned 0x%08lx\n", hr);
+    ok(!KeyExists(TestSubKey), "The subkey is still there\n");
+    ok(KeyExists(TestKey), "The parent key was deleted\n");
+
+    hr = RegDeletePath(pShell, L"HKCU", TestKey, L"\\");
+    ok(hr == S_OK, "Deleting the key returned 0x%08lx\n", hr);
+    ok(!KeyExists(TestKey), "The key is still there\n");
+
+    CheckDelete(pShell, TestKey, L"\\", HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), __LINE__);
+    hr = RegDeletePath(pShell, L"BOGUS", TestKey, L"\\Val");
+    ok(hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND), "RegDelete(BOGUS\\%ls\\Val) returned 0x%08lx\n", TestKey, hr);
 }
 
 START_TEST(WshShellRegDelete)
 {
     IWshShell3 *pShell;
     HRESULT hr;
+    BOOL Created;
 
     hr = CoInitialize(NULL);
     ok(hr == S_OK, "CoInitialize returned 0x%08lx\n", hr);
@@ -89,39 +162,22 @@ START_TEST(WshShellRegDelete)
         CoUninitialize();
         return;
     }
+    if (!MakeTestNames())
+    {
+        skip("Cannot make the test names\n");
+        IWshShell3_Release(pShell);
+        CoUninitialize();
+        return;
+    }
 
-    RegDeleteTreeW(HKEY_CURRENT_USER, TEST_KEY);
-    CreateTestKey(TEST_KEY);
-    CreateTestKey(TEST_KEY L"\\Sub");
-
-    hr = RegDeleteName(pShell, L"HKCU\\" TEST_KEY L"\\Val");
-    ok(hr == S_OK, "Deleting a value returned 0x%08lx\n", hr);
-    ok(!ValueExists(TEST_KEY, L"Val"), "The value is still there\n");
-    ok(ValueExists(TEST_KEY, L"Other"), "Another value of the key was deleted\n");
-
-    CheckDelete(pShell, L"HKCU\\" TEST_KEY L"\\Val", HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), __LINE__);
-    CheckDelete(pShell, L"HKCU\\" TEST_KEY L"\\Missing\\", HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), __LINE__);
-    CheckDelete(pShell, L"HKCU\\" TEST_KEY L"\\", E_ACCESSDENIED, __LINE__);
-    ok(KeyExists(TEST_KEY), "The key with a subkey was deleted\n");
-    ok(KeyExists(TEST_KEY L"\\Sub"), "The subkey was deleted\n");
-    ok(ValueExists(TEST_KEY, L"Other"), "A value of the key with a subkey was deleted\n");
-    CheckDelete(pShell, L"HKCU\\" TEST_KEY L"\\Sub", HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), __LINE__);
-    ok(KeyExists(TEST_KEY L"\\Sub"), "A name without a trailing backslash deleted the subkey\n");
-
-    hr = RegDeleteName(pShell, L"HKEY_CURRENT_USER\\" TEST_KEY L"\\Sub\\");
-    ok(hr == S_OK, "Deleting a key without subkeys returned 0x%08lx\n", hr);
-    ok(!KeyExists(TEST_KEY L"\\Sub"), "The subkey is still there\n");
-    ok(KeyExists(TEST_KEY), "The parent key was deleted\n");
-
-    hr = RegDeleteName(pShell, L"HKCU\\" TEST_KEY L"\\");
-    ok(hr == S_OK, "Deleting the key returned 0x%08lx\n", hr);
-    ok(!KeyExists(TEST_KEY), "The key is still there\n");
-
-    CheckDelete(pShell, L"HKCU\\" TEST_KEY L"\\", HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), __LINE__);
-    CheckDelete(pShell, L"BOGUS\\" TEST_KEY L"\\Val", HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND), __LINE__);
+    ok(!KeyExists(TestKey), "%ls already exists\n", TestKey);
+    Created = !KeyExists(TestKey) && CreateTestKey(TestKey);
+    if (Created && CreateTestKey(TestSubKey))
+        TestKeys(pShell);
+    if (Created && KeyExists(TestKey))
+        RegDeleteTreeW(HKEY_CURRENT_USER, TestKey);
     TestRootValue(pShell);
 
-    RegDeleteTreeW(HKEY_CURRENT_USER, TEST_KEY);
     IWshShell3_Release(pShell);
     CoUninitialize();
 }
