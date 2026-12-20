@@ -29,9 +29,9 @@ typedef const wchar_t *PCWSTR;
 typedef struct { DWORD Size; void *Descriptor; BOOL Inherit; } SECURITY_ATTRIBUTES;
 typedef struct { HANDLE hProcess, hThread; } PROCESS_INFORMATION;
 
-enum { InputFile = 1, PipeRead, PipeWrite, ErrorFile, Child, Thread };
-enum { Exited, NoErrorFile, StopFailed, StopPending, Stopped, WaitFailed, Full, Empty, WriterOpen, PeekFailed };
-static int Case, Starts, Waits, Stops;
+enum { InputFile = 1, Feed, PipeRead, PipeWrite, ErrorFile, Child, Thread };
+enum { Exited, NoErrorFile, StopFailed, StopPending, Stopped, WaitFailed, Full, Empty, WriterOpen, PeekFailed, ShortWrite, WriteFailed };
+static int Case, Starts, Waits, Stops, Feeds, Writes;
 static unsigned Open;
 static char Output[16], Errors[16];
 static DWORD OutputLength;
@@ -62,7 +62,15 @@ CreateStream(PCSTR Text)
 static BOOL
 CreatePipe(HANDLE *Read, HANDLE *Write, SECURITY_ATTRIBUTES *Security, DWORD Size)
 {
-    CHECK(Security->Inherit && Size == sizeof(Output));
+    CHECK(Security->Inherit);
+    if (!Open)
+    {
+        ++Feeds;
+        *Read = Acquire(InputFile);
+        *Write = Acquire(Feed);
+        return TRUE;
+    }
+    CHECK(Size == sizeof(Output));
     *Read = Acquire(PipeRead);
     *Write = Acquire(PipeWrite);
     return TRUE;
@@ -71,6 +79,7 @@ CreatePipe(HANDLE *Read, HANDLE *Write, SECURITY_ATTRIBUTES *Security, DWORD Siz
 static BOOL
 StartTool(PCWSTR Tool, PCWSTR Arguments, HANDLE In, HANDLE Out, HANDLE Error, DWORD Flags, PROCESS_INFORMATION *Process)
 {
+    CHECK(!(Open & (1u << Feed)));
     ++Starts;
     CHECK(Case != NoErrorFile && In == InputFile && Out == PipeWrite && Error == ErrorFile);
     Process->hProcess = Acquire(Child);
@@ -116,7 +125,16 @@ PeekNamedPipe(HANDLE Handle, char *Buffer, DWORD Size, PDWORD Read, PDWORD Avail
 #define ok(...) ((void)0)
 #define GetLastError() (Case == Empty ? ERROR_BROKEN_PIPE : 5)
 #define SetHandleInformation(h, mask, flags) TRUE
-#define WriteFile(h, buf, size, written, ov) FALSE
+
+static BOOL
+WriteFile(HANDLE Handle, PCSTR Text, DWORD Size, PDWORD Written, void *Overlapped)
+{
+    CHECK(Handle == Feed && !Starts && Size <= 6 && Size == strlen(Text));
+    ++Writes;
+    *Written = Case == ShortWrite ? Size - 1 : Size;
+    return Case != WriteFailed;
+}
+
 #define GetExitCodeProcess(h, result) (*(result) = 7, TRUE)
 #define ReadStream(h, buf, size) CloseHandle(h)
 
@@ -148,5 +166,25 @@ main(void)
     CHECK(RunToolBounded(L"reg", L"", "", FALSE, &Result));
     CHECK(!Open && Starts == 1 && Waits == 1 && !Stops && Result == 7);
     CHECK(OutputLength == 2 && !strcmp(Output, "xx"));
+
+    Starts = Waits = 0;
+    CHECK(!RunToolBounded(L"reg", L"", "1234567", TRUE, &Result));
+    CHECK(!Open && !Feeds && !Writes && !Starts && !Waits && Result == MAXDWORD);
+
+    for (Case = ShortWrite; Case <= WriteFailed; ++Case)
+    {
+        Feeds = Writes = 0;
+        CHECK(!RunToolBounded(L"reg", L"", "y\r\n", TRUE, &Result));
+        CHECK(!Open && Feeds == 1 && Writes == 1 && !Starts && !Waits && Result == MAXDWORD);
+    }
+
+    Case = Exited;
+    Feeds = Writes = 0;
+    CHECK(RunToolBounded(L"reg", L"", "x\r\ny\r\n", TRUE, &Result));
+    CHECK(!Open && Feeds == 1 && Writes == 1 && Starts == 1 && Waits == 1 && Result == 7);
+
+    Starts = Waits = Feeds = Writes = 0;
+    CHECK(RunToolBounded(L"reg", L"", "", TRUE, &Result));
+    CHECK(!Open && Feeds == 1 && !Writes && Starts == 1 && Waits == 1 && Result == 7);
     return 0;
 }

@@ -268,7 +268,7 @@ RunToolBounded(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, BOOL InputPipe, PDWOR
     SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
     PROCESS_INFORMATION Process;
     HANDLE In, Feed, Read, Write, Error;
-    DWORD Wait, Length, Available, Written, Size = Input ? (DWORD)strlen(Input) : 0;
+    DWORD Wait, Length, Available, Written;
     BOOL Started, Sent, Success = FALSE;
 
     *Result = MAXDWORD;
@@ -277,9 +277,17 @@ RunToolBounded(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, BOOL InputPipe, PDWOR
     OutputLength = 0;
     if (InputPipe)
     {
-        if (!CreatePipe(&In, &Feed, &Security, Size))
+        size_t Size = Input ? strlen(Input) : 0;
+
+        /* Only the tested REG prompt replies may be queued before the reader starts. */
+        if (Size > sizeof("x\r\ny\r\n") - 1)
+        {
+            ok(FALSE, "Pipe input exceeds the longest REG prompt reply\n");
             return FALSE;
-        Sent = !Size || (WriteFile(Feed, Input, Size, &Written, NULL) && Written == Size);
+        }
+        if (!CreatePipe(&In, &Feed, &Security, 0))
+            return FALSE;
+        Sent = !Size || (WriteFile(Feed, Input, (DWORD)Size, &Written, NULL) && Written == Size);
         ok(Sent, "Cannot write input for %ls %ls: %lu\n", Tool, Arguments, GetLastError());
         CloseHandle(Feed);
         if (!Sent)
