@@ -11,6 +11,7 @@ extern void func_GetExtendedTcpTable(void);
 extern void func_GetExtendedUdpTable(void);
 extern void func_GetIfEntry(void);
 extern void func_GetIfStackTable(void);
+extern void func_GetInterfaceDnsSettings(void);
 extern void func_IfPacketCounters(void);
 extern void func_GetInterfaceName(void);
 extern void func_GetIpForwardTable(void);
@@ -49,6 +50,7 @@ const struct test winetest_testlist[] =
     { "GetExtendedUdpTable",        func_GetExtendedUdpTable },
     { "GetIfEntry",                 func_GetIfEntry },
     { "GetIfStackTable",            func_GetIfStackTable },
+    { "GetInterfaceDnsSettings",    func_GetInterfaceDnsSettings },
     { "IfPacketCounters",           func_IfPacketCounters },
     { "GetInterfaceName",           func_GetInterfaceName },
     { "GetIpForwardTable",          func_GetIpForwardTable },

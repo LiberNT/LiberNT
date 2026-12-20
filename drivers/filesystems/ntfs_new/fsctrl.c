@@ -373,6 +373,7 @@ NtfsGetObjectId(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     ObjectIdEx VolumeObjectId;
     GUID Empty = { 0 };
     NTSTATUS Status;
+    BOOLEAN Changed = FALSE;
 
     Status = NtfsReferenceObjectIdFile(VolumeDeviceObject, IrpSp, &FileCB, &VolCB);
     if (!NT_SUCCESS(Status))
@@ -396,6 +397,7 @@ NtfsGetObjectId(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         Status = NtfsVolumeIsReadOnly(VolCB->DiskVolume)
             ? STATUS_MEDIA_WRITE_PROTECTED
             : NtfsCreateObjectId(VolCB, FileCB, &ObjectId);
+        Changed = NT_SUCCESS(Status);
     }
     else if (Create && NT_SUCCESS(Status) &&
              RtlEqualMemory(&ObjectId.BirthVolId, &Empty, sizeof(Empty)) &&
@@ -413,6 +415,7 @@ NtfsGetObjectId(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             ObjectId.BirthObjId = ObjectId.ObjectId;
             ObjectId.DomainId = Empty;
             Status = NtfsFileRecordSetObjectIdExtended(FileCB->FileRec, (const UCHAR*)&ObjectId.BirthVolId);
+            Changed = NT_SUCCESS(Status);
         }
     }
     NtfsReleaseMetadata(VolCB);
@@ -420,8 +423,10 @@ NtfsGetObjectId(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     KeLeaveCriticalRegion();
     if (!NT_SUCCESS(Status))
         return Status;
+    if (Changed)
+        NtfsUsnPostChange(VolCB, FileCB, USN_REASON_OBJECT_ID_CHANGE, NULL);
 
-    /* TODO: no USN record or \$Extend\$ObjId change notification is posted for a new object identifier */
+    /* TODO: no \$Extend\$ObjId change notification is posted for a new object identifier */
     RtlCopyMemory(Irp->AssociatedIrp.SystemBuffer, &ObjectId, sizeof(FILE_OBJECTID_BUFFER));
     Irp->IoStatus.Information = sizeof(FILE_OBJECTID_BUFFER);
     return STATUS_SUCCESS;
@@ -1861,6 +1866,8 @@ NtfsDismountVolume(
     WriteBooleanRelease(&VolCB->Dismounting, FALSE);
     ExReleaseFastMutex(&VolCB->VolumeStateMutex);
 
+    if (NT_SUCCESS(Status))
+        NtfsUsnDismountVolume(VolCB);
     if (!NT_SUCCESS(Status))
     {
         FsRtlNotifyVolumeEvent(
@@ -2487,6 +2494,38 @@ NtfsOplockRequest(
     return Status;
 }
 
+static
+VOID
+NtfsPostFsctlUsnChange(_In_ PDEVICE_OBJECT VolumeDeviceObject,
+                       _In_ PIO_STACK_LOCATION IrpSp)
+{
+    PFileContextBlock FileCB = NtfsGetFileContext(IrpSp->FileObject);
+    ULONG Reason;
+
+    switch (IrpSp->Parameters.FileSystemControl.FsControlCode)
+    {
+        case FSCTL_SET_REPARSE_POINT:
+        case FSCTL_DELETE_REPARSE_POINT:
+            Reason = USN_REASON_REPARSE_POINT_CHANGE;
+            break;
+        case FSCTL_SET_OBJECT_ID:
+        case FSCTL_SET_OBJECT_ID_EXTENDED:
+        case FSCTL_DELETE_OBJECT_ID:
+            Reason = USN_REASON_OBJECT_ID_CHANGE;
+            break;
+        case FSCTL_SET_COMPRESSION:
+            Reason = USN_REASON_COMPRESSION_CHANGE;
+            break;
+        case FSCTL_SET_SPARSE:
+            Reason = USN_REASON_BASIC_INFO_CHANGE;
+            break;
+        default:
+            return;
+    }
+    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject && FileCB)
+        NtfsUsnPostChange((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension, FileCB, Reason, NULL);
+}
+
 /* INCOMPLETE */
 _Function_class_(IRP_MJ_FILE_SYSTEM_CONTROL)
 _Function_class_(DRIVER_DISPATCH)
@@ -2720,6 +2759,18 @@ NtfsFsdFileSystemControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                                 IrpSp);
                         break;
 
+                    case FSCTL_QUERY_USN_JOURNAL:
+                    case FSCTL_CREATE_USN_JOURNAL:
+                    case FSCTL_DELETE_USN_JOURNAL:
+                    case FSCTL_READ_USN_JOURNAL:
+                    case FSCTL_ENUM_USN_DATA:
+                    case FSCTL_READ_FILE_USN_DATA:
+                    case FSCTL_WRITE_USN_CLOSE_RECORD:
+                        Status = NtfsUsnFileSystemControl(VolumeDeviceObject, Irp);
+                        if (TopLevel) { IoSetTopLevelIrp(NULL); }
+                        FsRtlExitFileSystem();
+                        return Status;
+
                     case FSCTL_REQUEST_OPLOCK_LEVEL_1:
                     case FSCTL_REQUEST_OPLOCK_LEVEL_2:
                     case FSCTL_REQUEST_BATCH_OPLOCK:
@@ -2739,6 +2790,8 @@ NtfsFsdFileSystemControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                         break;
                 }
                 Status = Irp->IoStatus.Status;
+                if (NT_SUCCESS(Status))
+                    NtfsPostFsctlUsnChange(VolumeDeviceObject, IrpSp);
                 break;
 
             case IRP_MN_MOUNT_VOLUME:

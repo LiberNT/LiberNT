@@ -1889,6 +1889,168 @@ RETURN_CODE WCMD_popd(void)
  * Move a file, directory tree or wildcarded set of files.
  */
 
+#ifdef __LIBERNT__
+static void WCMD_print_system_message(DWORD code)
+{
+  WCHAR *text = NULL;
+
+  WCMD_output_flush();
+  if (FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                     NULL, code, 0, (WCHAR *)&text, 0, NULL))
+  {
+    WCMD_output_asis_stderr(text);
+    LocalFree(text);
+  }
+}
+
+static BOOL WCMD_move_force(void)
+{
+  WCHAR copycmd[MAXSTRING];
+  DWORD len;
+  BOOL force;
+
+  if (wcsstr(quals, L"/-Y"))
+    return FALSE;
+  if (wcsstr(quals, L"/Y"))
+    return TRUE;
+  force = !!context;
+  len = GetEnvironmentVariableW(L"COPYCMD", copycmd, ARRAY_SIZE(copycmd));
+  if (len && len < ARRAY_SIZE(copycmd)) {
+    if (!lstrcmpiW(copycmd, L"/Y"))
+      force = TRUE;
+    else if (!lstrcmpiW(copycmd, L"/-Y"))
+      force = FALSE;
+  }
+  return force;
+}
+
+static BOOL WCMD_move_one(const WCHAR *src, const WCHAR *dest, DWORD flags, BOOL *skipped)
+{
+  *skipped = FALSE;
+  if (GetFileAttributesW(dest) != INVALID_FILE_ATTRIBUTES && !WCMD_IsSameFile(src, dest)) {
+    if (!WCMD_move_force()) {
+      /* TODO: the Windows overwrite prompt "Overwrite %1? (Yes/No/All): " and its All answer */
+      WCHAR *question = WCMD_format_string(WCMD_LoadMessage(WCMD_OVERWRITE), dest);
+      BOOL ok = WCMD_ask_confirm(question, FALSE, NULL);
+
+      LocalFree(question);
+      if (!ok) {
+        *skipped = TRUE;
+        return TRUE;
+      }
+    }
+    flags |= MOVEFILE_REPLACE_EXISTING;
+  }
+  return MoveFileExW(src, dest, flags);
+}
+
+RETURN_CODE WCMD_move(void)
+{
+  struct move_entry {
+    struct move_entry *next;
+    WCHAR name[];
+  } *head = NULL, **tail = &head, *entry;
+  WIN32_FIND_DATAW fd;
+  HANDLE           hff;
+  WCHAR            input[MAX_PATH];
+  WCHAR            output[MAX_PATH];
+  WCHAR            src[MAX_PATH];
+  WCHAR            dest[MAX_PATH];
+  WCHAR           *filepart = NULL;
+  BOOL             wildcards, destisdir, sourceisdir = FALSE, skipped, failed = FALSE;
+  DWORD            attribs, error, moved = 0;
+
+  if (param1[0] == 0x00) {
+    WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_SYNTAXERR));
+    return errorlevel = ERROR_INVALID_FUNCTION;
+  }
+
+  if (param2[0] == 0x00)
+    lstrcpyW(param2, L".");
+
+  if (!WCMD_get_fullpath(param1, ARRAY_SIZE(input), input, &filepart) ||
+      !WCMD_get_fullpath(param2, ARRAY_SIZE(output), output, NULL))
+    return errorlevel = ERROR_INVALID_FUNCTION;
+  if (!filepart)
+    filepart = input + lstrlenW(input);
+  wildcards = wcspbrk(filepart, L"*?") != NULL;
+  attribs = GetFileAttributesW(output);
+  destisdir = attribs != INVALID_FILE_ATTRIBUTES && (attribs & FILE_ATTRIBUTE_DIRECTORY);
+
+  hff = FindFirstFileW(input, &fd);
+  if (hff == INVALID_HANDLE_VALUE) {
+    error = GetLastError();
+    if (wildcards && error == ERROR_FILE_NOT_FOUND)
+      WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_NOFILEFOUND));
+    else
+      WCMD_print_system_message(error);
+    return errorlevel = ERROR_INVALID_FUNCTION;
+  }
+  do {
+    size_t bytes;
+
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+      if (wildcards)
+        continue;
+      sourceisdir = TRUE;
+    }
+    if (head && !destisdir) {
+      WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_MOVEMULTIPLE));
+      failed = TRUE;
+      break;
+    }
+    bytes = (wcslen(fd.cFileName) + 1) * sizeof(WCHAR);
+    entry = malloc(sizeof(*entry) + bytes);
+    if (!entry) {
+      WCMD_print_system_message(ERROR_NOT_ENOUGH_MEMORY);
+      failed = TRUE;
+      break;
+    }
+    memcpy(entry->name, fd.cFileName, bytes);
+    entry->next = NULL;
+    *tail = entry;
+    tail = &entry->next;
+  } while (FindNextFileW(hff, &fd));
+  error = failed ? NO_ERROR : GetLastError();
+  FindClose(hff);
+  if (!failed && (error != ERROR_NO_MORE_FILES || !head)) {
+    WCMD_print_system_message(error == ERROR_NO_MORE_FILES ? ERROR_INVALID_NAME : error);
+    failed = TRUE;
+  }
+
+  errorlevel = failed ? ERROR_INVALID_FUNCTION : NO_ERROR;
+  if (!failed) {
+    *filepart = L'\0';
+    for (entry = head; entry; entry = entry->next) {
+      if (FAILED(StringCchPrintfW(src, ARRAY_SIZE(src), L"%s%s", input, entry->name)) ||
+          FAILED(destisdir ? StringCchPrintfW(dest, ARRAY_SIZE(dest), L"%s\\%s", output, entry->name)
+                           : StringCchCopyW(dest, ARRAY_SIZE(dest), output))) {
+        WCMD_print_system_message(ERROR_FILENAME_EXCED_RANGE);
+        errorlevel = ERROR_INVALID_FUNCTION;
+        continue;
+      }
+      if (wildcards) {
+        WCMD_output_asis(src);
+        WCMD_output_asis(L"\r\n");
+      }
+      if (!WCMD_move_one(src, dest, sourceisdir ? 0 : MOVEFILE_COPY_ALLOWED, &skipped)) {
+        WCMD_print_system_message(GetLastError());
+        errorlevel = ERROR_INVALID_FUNCTION;
+      } else if (!skipped) {
+        moved++;
+      }
+    }
+
+    WCMD_output(WCMD_LoadMessage(sourceisdir ? WCMD_LNT_DIRSMOVED : WCMD_LNT_FILESMOVED), moved);
+  }
+  while (head) {
+    entry = head;
+    head = head->next;
+    free(entry);
+  }
+  return errorlevel;
+}
+#else
 RETURN_CODE WCMD_move(void)
 {
   WIN32_FIND_DATAW fd;
@@ -2008,6 +2170,8 @@ RETURN_CODE WCMD_move(void)
   FindClose(hff);
   return errorlevel;
 }
+
+#endif
 
 /****************************************************************************
  * WCMD_pause
@@ -4695,6 +4859,9 @@ BOOL create_mount_point(const WCHAR *full_link, const WCHAR *target) {
     if (status)
     {
         free(full_target);
+#ifdef __LIBERNT__
+        SetLastError(RtlNtStatusToDosError(status));
+#endif
         return FALSE;
     }
 
@@ -4703,6 +4870,9 @@ BOOL create_mount_point(const WCHAR *full_link, const WCHAR *target) {
     {
         free(full_target);
         RtlFreeUnicodeString(&nt_link);
+#ifdef __LIBERNT__
+        SetLastError(RtlNtStatusToDosError(status));
+#endif
         return FALSE;
     }
 
@@ -4735,9 +4905,24 @@ BOOL create_mount_point(const WCHAR *full_link, const WCHAR *target) {
                           FILE_OPEN_REPARSE_POINT | FILE_DIRECTORY_FILE, NULL, 0);
     RtlFreeUnicodeString(&nt_link);
     if (status)
+    {
+#ifdef __LIBERNT__
+        SetLastError(RtlNtStatusToDosError(status));
+#endif
         return FALSE;
+    }
 
     ret = DeviceIoControl(file, FSCTL_SET_REPARSE_POINT, data, size, NULL, 0, &size, NULL);
+#ifdef __LIBERNT__
+    if (!ret)
+    {
+        DWORD error = GetLastError();
+
+        CloseHandle(file);
+        SetLastError(error);
+        return FALSE;
+    }
+#endif
     CloseHandle(file);
     return ret;
 }
@@ -4746,6 +4931,90 @@ BOOL create_mount_point(const WCHAR *full_link, const WCHAR *target) {
  * WCMD_mklink
  */
 
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_mklink(WCHAR *args)
+{
+    int   argno = 0;
+    int   names = 0;
+    WCHAR *argN = args;
+    BOOL isdir = FALSE;
+    BOOL junction = FALSE;
+    BOOL hard = FALSE;
+    BOOL ret;
+    UINT created;
+    WCHAR link[MAX_PATH];
+    WCHAR fulllink[MAX_PATH];
+    WCHAR target[MAXSTRING];
+
+    link[0] = target[0] = L'\0';
+
+    while (argN) {
+        WCHAR *thisArg = WCMD_parameter (args, argno++, &argN, FALSE, FALSE);
+
+        if (!argN) break;
+
+        if (lstrcmpiW(thisArg, L"/D") == 0)
+            isdir = TRUE;
+        else if (lstrcmpiW(thisArg, L"/H") == 0)
+            hard = TRUE;
+        else if (lstrcmpiW(thisArg, L"/J") == 0)
+            junction = TRUE;
+        else if (*thisArg == L'/')
+        {
+            WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_BADSWITCH), thisArg + 1);
+            return errorlevel = ERROR_INVALID_FUNCTION;
+        }
+        else
+        {
+            if (names == 0)
+                lstrcpynW(link, thisArg, ARRAY_SIZE(link));
+            else if (names == 1)
+                lstrcpynW(target, thisArg, ARRAY_SIZE(target));
+            names++;
+        }
+    }
+
+    if (names != 2)
+    {
+        if (names != 0)
+            WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_SYNTAXERR));
+        if (names < 2)
+            WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_MKLINKUSAGE));
+        return errorlevel = ERROR_INVALID_FUNCTION;
+    }
+
+    if (!WCMD_get_fullpath(link, ARRAY_SIZE(fulllink), fulllink, NULL))
+    {
+        WCMD_print_system_message(GetLastError());
+        return errorlevel = ERROR_INVALID_FUNCTION;
+    }
+
+    if (hard)
+    {
+        ret = CreateHardLinkW(fulllink, target, NULL);
+        created = WCMD_LNT_HARDLINKED;
+    }
+    else if (!junction)
+    {
+        ret = CreateSymbolicLinkW(fulllink, target, isdir ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0);
+        created = WCMD_LNT_SYMLINKED;
+    }
+    else
+    {
+        ret = create_mount_point(fulllink, target);
+        created = WCMD_LNT_JUNCTIONED;
+    }
+
+    if (!ret)
+    {
+        WCMD_print_system_message(GetLastError());
+        return errorlevel = ERROR_INVALID_FUNCTION;
+    }
+
+    WCMD_output(WCMD_LoadMessage(created), link, target);
+    return errorlevel = NO_ERROR;
+}
+#else
 RETURN_CODE WCMD_mklink(WCHAR *args)
 {
     int   argno = 0;
@@ -4803,6 +5072,8 @@ RETURN_CODE WCMD_mklink(WCHAR *args)
     WCMD_output_stderr(WCMD_LoadMessage(WCMD_READFAIL), file1);
     return errorlevel = ERROR_INVALID_FUNCTION;
 }
+
+#endif
 
 RETURN_CODE WCMD_change_drive(WCHAR drive)
 {

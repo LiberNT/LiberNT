@@ -7,6 +7,7 @@ list(APPEND SOURCE
     date.c
     dir.c
     fc.c
+    fileops.c
     mode.c
     more.c
     redirect.c
