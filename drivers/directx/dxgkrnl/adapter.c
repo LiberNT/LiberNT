@@ -76,7 +76,6 @@
 #include <drivers/acpi/acpisystem.h>
 #include <libernt/arc/arc.h>
 #include <libernt/drivers/acpi/acpipci.h>
-#include <libernt/drivers/cmreslist.h>
 #define DXGKP_BUGCHECK_VIDEO_DXGKRNL_FATAL_ERROR 0x113
 #define DXGKP_FATAL_SURPRISE_REMOVAL_SUBTYPE 0x19
 #define DXGKP_FATAL_MMS2_LIFECYCLE_SUBTYPE 0x1A
@@ -302,12 +301,12 @@ DxgkpResourceListSize(
             if (FullSize > MAXULONG_PTR - DescriptorSize)
                 return 0;
             FullSize += DescriptorSize;
-            PartialDescriptor = CmiGetNextPartialDescriptor(PartialDescriptor);
+            PartialDescriptor = DxgkNextPartialResource(PartialDescriptor);
         }
         if (TotalSize > MAXULONG_PTR - FullSize)
             return 0;
         TotalSize += FullSize;
-        FullDescriptor = CmiGetNextResourceDescriptor(FullDescriptor);
+        FullDescriptor = DxgkNextFullResource(FullDescriptor);
     }
     return TotalSize;
 }
@@ -12672,9 +12671,9 @@ DxgkpSpbConnectionAssigned(
             {
                 return TRUE;
             }
-            PartialDescriptor = CmiGetNextPartialDescriptor(PartialDescriptor);
+            PartialDescriptor = DxgkNextPartialResource(PartialDescriptor);
         }
-        FullDescriptor = CmiGetNextResourceDescriptor(FullDescriptor);
+        FullDescriptor = DxgkNextFullResource(FullDescriptor);
     }
 
     return FALSE;

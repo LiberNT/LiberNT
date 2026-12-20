@@ -9,6 +9,33 @@
 
 #include <ntddk.h>
 
+/* A device-specific partial descriptor carries DataSize bytes of data after it */
+FORCEINLINE
+PCM_PARTIAL_RESOURCE_DESCRIPTOR
+DxgkNextPartialResource(
+    _In_ const CM_PARTIAL_RESOURCE_DESCRIPTOR *Partial)
+{
+    const UCHAR *Next = (const UCHAR *)(Partial + 1);
+
+    if (Partial->Type == CmResourceTypeDeviceSpecific)
+        Next += Partial->u.DeviceSpecificData.DataSize;
+    return (PCM_PARTIAL_RESOURCE_DESCRIPTOR)Next;
+}
+
+/* The next full descriptor of a resource list follows the last partial descriptor of this one */
+FORCEINLINE
+PCM_FULL_RESOURCE_DESCRIPTOR
+DxgkNextFullResource(
+    _In_ const CM_FULL_RESOURCE_DESCRIPTOR *Full)
+{
+    const CM_PARTIAL_RESOURCE_DESCRIPTOR *Partial = Full->PartialResourceList.PartialDescriptors;
+    ULONG Index;
+
+    for (Index = 0; Index < Full->PartialResourceList.Count; Index++)
+        Partial = DxgkNextPartialResource(Partial);
+    return (PCM_FULL_RESOURCE_DESCRIPTOR)Partial;
+}
+
 BOOLEAN
 DxgkAdapterMapRangeAssigned(
     _In_opt_ PCM_RESOURCE_LIST TranslatedResources,

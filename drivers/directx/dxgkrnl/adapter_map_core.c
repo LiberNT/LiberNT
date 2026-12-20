@@ -5,7 +5,6 @@
  */
 
 #include "adapter_map_core.h"
-#include <libernt/drivers/cmreslist.h>
 
 BOOLEAN
 DxgkAdapterMapRangeAssigned(
@@ -80,10 +79,10 @@ DxgkAdapterMapRangeAssigned(
                     return TRUE;
             }
 
-            PartialDescriptor = CmiGetNextPartialDescriptor(PartialDescriptor);
+            PartialDescriptor = DxgkNextPartialResource(PartialDescriptor);
         }
 
-        FullDescriptor = CmiGetNextResourceDescriptor(FullDescriptor);
+        FullDescriptor = DxgkNextFullResource(FullDescriptor);
     }
 
     return FALSE;
@@ -113,10 +112,10 @@ DxgkAdapterHasMemoryResources(
             {
                 return TRUE;
             }
-            PartialDescriptor = CmiGetNextPartialDescriptor(PartialDescriptor);
+            PartialDescriptor = DxgkNextPartialResource(PartialDescriptor);
         }
 
-        FullDescriptor = CmiGetNextResourceDescriptor(FullDescriptor);
+        FullDescriptor = DxgkNextFullResource(FullDescriptor);
     }
 
     return FALSE;
