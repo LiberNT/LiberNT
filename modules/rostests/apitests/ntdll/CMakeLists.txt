@@ -255,6 +255,7 @@ list(APPEND SOURCE
     ObjectQuotaLimit.c
     ObjectAceInheritance.c
     ObjectTypeIndex.c
+    Win32kObjectTypes.c
     ObjectHandleTotal.c
     ObHandleRace.c
     LinkReparseLimit.c

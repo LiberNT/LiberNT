@@ -167,6 +167,7 @@ extern void func_QueryInformationBufferProtect(void);
 extern void func_NtQueryInformationToken(void);
 extern void func_NtQueryKey(void);
 extern void func_ObjectTypeIndex(void);
+extern void func_Win32kObjectTypes(void);
 extern void func_ObjectHandleTotal(void);
 extern void func_MemoryImageInformation(void);
 extern void func_PartialImageMap(void);
@@ -534,6 +535,7 @@ const struct test winetest_testlist[] =
     { "NtQueryInformationToken",        func_NtQueryInformationToken },
     { "NtQueryKey",                     func_NtQueryKey },
     { "ObjectTypeIndex",                func_ObjectTypeIndex },
+    { "Win32kObjectTypes",              func_Win32kObjectTypes },
     { "ObjectHandleTotal",              func_ObjectHandleTotal },
     { "NtQueryObject",                  func_NtQueryObject },
     { "NtQueryObjectName",              func_NtQueryObjectName },

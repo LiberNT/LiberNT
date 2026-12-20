@@ -14,6 +14,9 @@
 POBJECT_TYPE ExWindowStationObjectType = NULL;
 POBJECT_TYPE ExDesktopObjectType = NULL;
 POBJECT_TYPE ExCompositionObjectType = NULL;
+POBJECT_TYPE ExRawInputManagerObjectType = NULL;
+POBJECT_TYPE ExCoreMessagingObjectType = NULL;
+POBJECT_TYPE ExActivationObjectType = NULL;
 
 /*
  * The kernel owns these two object types, but everything they mean lives in the
@@ -75,6 +78,14 @@ static GENERIC_MAPPING ExpCompositionMapping =
     STANDARD_RIGHTS_WRITE | 0x2,
     STANDARD_RIGHTS_EXECUTE,
     STANDARD_RIGHTS_REQUIRED | 0x3
+};
+
+static GENERIC_MAPPING ExpStandardMapping =
+{
+    STANDARD_RIGHTS_READ,
+    STANDARD_RIGHTS_WRITE,
+    STANDARD_RIGHTS_EXECUTE,
+    STANDARD_RIGHTS_REQUIRED
 };
 
 GENERIC_MAPPING ExpDesktopMapping =
@@ -317,6 +328,67 @@ ExpDesktopDelete(
     ExpWin32SessionCallout(Object, ExpDesktopObjectDelete, &Parameters);
 }
 
+/* TODO: composition, raw input, core messaging and activation objects are not handed to the window manager */
+static
+NTSTATUS
+NTAPI
+ExpWin32ObjectOpen(
+    _In_ OB_OPEN_REASON OpenReason,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _In_opt_ PEPROCESS Process,
+    _In_ PVOID Object,
+    _Inout_ PACCESS_MASK GrantedAccess,
+    _In_ ULONG HandleCount)
+{
+    UNREFERENCED_PARAMETER(OpenReason);
+    UNREFERENCED_PARAMETER(AccessMode);
+    UNREFERENCED_PARAMETER(Process);
+    UNREFERENCED_PARAMETER(Object);
+    UNREFERENCED_PARAMETER(GrantedAccess);
+    UNREFERENCED_PARAMETER(HandleCount);
+    return STATUS_SUCCESS;
+}
+
+static
+BOOLEAN
+NTAPI
+ExpWin32ObjectOkToClose(
+    _In_opt_ PEPROCESS Process,
+    _In_ PVOID Object,
+    _In_ HANDLE Handle,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    UNREFERENCED_PARAMETER(Process);
+    UNREFERENCED_PARAMETER(Object);
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(PreviousMode);
+    return TRUE;
+}
+
+static
+VOID
+NTAPI
+ExpWin32ObjectClose(
+    _In_opt_ PEPROCESS Process,
+    _In_ PVOID Object,
+    _In_ ULONG_PTR ProcessHandleCount,
+    _In_ ULONG_PTR SystemHandleCount)
+{
+    UNREFERENCED_PARAMETER(Process);
+    UNREFERENCED_PARAMETER(Object);
+    UNREFERENCED_PARAMETER(ProcessHandleCount);
+    UNREFERENCED_PARAMETER(SystemHandleCount);
+}
+
+static
+VOID
+NTAPI
+ExpWin32ObjectDelete(
+    _In_ PVOID Object)
+{
+    UNREFERENCED_PARAMETER(Object);
+}
+
 CODE_SEG("INIT")
 BOOLEAN
 NTAPI
@@ -382,7 +454,15 @@ ExpWin32kInit(VOID)
     Initializer.ValidAccessMask = ExpCompositionMapping.GenericAll;
     Initializer.GenericMapping = ExpCompositionMapping;
     Initializer.PoolType = NonPagedPoolNx;
+    /* TODO: the object manager does not refuse a name for a type that only takes unnamed objects */
+    Initializer.UnnamedObjectsOnly = TRUE;
     Initializer.SecurityRequired = TRUE;
+    Initializer.MaintainHandleCount = TRUE;
+    Initializer.ObjectTypeCode = 1024;
+    Initializer.OpenProcedure = ExpWin32ObjectOpen;
+    Initializer.OkayToCloseProcedure = ExpWin32ObjectOkToClose;
+    Initializer.CloseProcedure = ExpWin32ObjectClose;
+    Initializer.DeleteProcedure = ExpWin32ObjectDelete;
 
     RtlInitUnicodeString(&Name, L"Composition");
 
@@ -393,6 +473,49 @@ ExpWin32kInit(VOID)
     {
         return FALSE;
     }
+
+    Initializer.ObjectTypeCode = 0;
+
+    RtlInitUnicodeString(&Name, L"RawInputManager");
+
+    if (!NT_SUCCESS(ObCreateObjectType(&Name,
+                                       &Initializer,
+                                       NULL,
+                                       &ExRawInputManagerObjectType)))
+    {
+        return FALSE;
+    }
+
+    Initializer.ValidAccessMask = ExpStandardMapping.GenericAll;
+    Initializer.GenericMapping = ExpStandardMapping;
+
+    RtlInitUnicodeString(&Name, L"CoreMessaging");
+
+    if (!NT_SUCCESS(ObCreateObjectType(&Name,
+                                       &Initializer,
+                                       NULL,
+                                       &ExCoreMessagingObjectType)))
+    {
+        return FALSE;
+    }
+
+    Initializer.ValidAccessMask = ExpCompositionMapping.GenericAll;
+    Initializer.GenericMapping = ExpCompositionMapping;
+    Initializer.PoolType = PagedPool;
+    Initializer.UseDefaultObject = TRUE;
+
+    RtlInitUnicodeString(&Name, L"ActivationObject");
+
+    if (!NT_SUCCESS(ObCreateObjectType(&Name,
+                                       &Initializer,
+                                       NULL,
+                                       &ExActivationObjectType)))
+    {
+        return FALSE;
+    }
+
+    /* FIXME: the window manager fills in the access its types grant; the kernel fills it in for it */
+    ExActivationObjectType->TypeInfo.ValidAccessMask = ExpCompositionMapping.GenericAll;
 
     return TRUE;
 }
