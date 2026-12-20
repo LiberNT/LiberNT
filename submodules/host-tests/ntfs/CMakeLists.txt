@@ -7,6 +7,7 @@ find_program(NTFS_TEST_CXX NAMES c++ clang++ g++)
 
 set(journal "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/usn.c")
 host_c_test(NAME ntfs.write_stamp SOURCE t_write_stamp.c COMPONENT ntfs SOURCES "${journal}")
+host_c_test(NAME ntfs.device_control SOURCE t_device_control.c COMPONENT ntfs)
 host_c_test(NAME ntfs.basic_archive SOURCE t_basic_archive.c COMPONENT ntfs SOURCES "${journal}")
 
 set(fixture "${CMAKE_CURRENT_BINARY_DIR}/settable.h")

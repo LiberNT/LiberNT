@@ -88,6 +88,7 @@ extern void func_CreateAfterMissingName(void);
 extern void func_CreateDirectoryReparse(void);
 extern void func_CreateDirectoryRoot(void);
 extern void func_CreateFileDirectory(void);
+extern void func_CreateFileTruncate(void);
 extern void func_CreateProcess(void);
 extern void func_CreateProcessProtection(void);
 extern void func_FatFileSecurity(void);
@@ -225,10 +226,12 @@ extern void func_PseudoConsoleLifetime(void);
 extern void func_PseudoConsoleNamedPipe(void);
 extern void func_PseudoConsoleVtInput(void);
 extern void func_PseudoConsoleVtOutput(void);
+extern void func_PseudoConsoleWin32Input(void);
 extern void func_PssSnapshot(void);
 extern void func_PssWalk(void);
 extern void func_ResourceUILanguage(void);
 extern void func_OpenFileByIdRename(void);
+extern void func_OpenFileModes(void);
 extern void func_LoaderLock(void);
 extern void func_PagingFileOpen(void);
 extern void func_PrivMoveFileIdentityW(void);
@@ -424,6 +427,7 @@ const struct test winetest_testlist[] =
     { "CreateDirectoryReparse",      func_CreateDirectoryReparse },
     { "CreateDirectoryRoot",         func_CreateDirectoryRoot },
     { "CreateFileDirectory",         func_CreateFileDirectory },
+    { "CreateFileTruncate",          func_CreateFileTruncate },
     { "CreateProcess",               func_CreateProcess },
     { "CreateProcessProtection",     func_CreateProcessProtection },
     { "FatFileSecurity",             func_FatFileSecurity },
@@ -561,10 +565,12 @@ const struct test winetest_testlist[] =
     { "PseudoConsoleNamedPipe",      func_PseudoConsoleNamedPipe },
     { "PseudoConsoleVtInput",        func_PseudoConsoleVtInput },
     { "PseudoConsoleVtOutput",        func_PseudoConsoleVtOutput },
+    { "PseudoConsoleWin32Input",     func_PseudoConsoleWin32Input },
     { "PssSnapshot",                 func_PssSnapshot },
     { "PssWalk", func_PssWalk },
     { "ResourceUILanguage",          func_ResourceUILanguage },
     { "OpenFileByIdRename",          func_OpenFileByIdRename },
+    { "OpenFileModes",               func_OpenFileModes },
     { "LoaderLock",                  func_LoaderLock },
     { "PagingFileOpen",              func_PagingFileOpen },
     { "PrivMoveFileIdentityW",       func_PrivMoveFileIdentityW },

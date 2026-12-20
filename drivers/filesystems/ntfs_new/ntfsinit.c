@@ -272,6 +272,15 @@ NtfsFsdDeviceControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     PFILE_OBJECT FileObject;
     PFileContextBlock FileCB;
 
+    /* The control device has no storage device to forward to */
+    if (VolumeDeviceObject == NtfsDiskFileSystemDeviceObject)
+    {
+        Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+
     FileObject = IoGetCurrentIrpStackLocation(Irp)->FileObject;
     if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject && FileObject)
     {

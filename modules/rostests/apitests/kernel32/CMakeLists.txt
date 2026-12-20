@@ -92,6 +92,7 @@ list(APPEND SOURCE
     CreateDirectoryReparse.c
     CreateDirectoryRoot.c
     CreateFileDirectory.c
+    CreateFileTruncate.c
     CreateProcess.c
     CreateProcessProtection.c
     FatFileSecurity.c
@@ -182,6 +183,7 @@ list(APPEND SOURCE
     LockFileClose.c
     LockFileEx.c
     OpenFileByIdRename.c
+    OpenFileModes.c
     LoaderLock.c
     PagingFileOpen.c
     ProcessMitigationPolicy.c
@@ -237,6 +239,7 @@ list(APPEND SOURCE
     PseudoConsoleNamedPipe.c
     PseudoConsoleVtInput.c
     PseudoConsoleVtOutput.c
+    PseudoConsoleWin32Input.c
     PssSnapshot.c
     PssWalk.c
     PrivMoveFileIdentityW.c
