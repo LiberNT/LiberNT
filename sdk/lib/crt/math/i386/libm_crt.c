@@ -20,6 +20,29 @@ double __cdecl __libm_sse2_core_pow(double x, double y);
 double __cdecl __libm_sse2_core_sin(double x);
 double __cdecl __libm_sse2_core_tan(double x);
 
+/* Measured on Windows 11 WoW64 (trigx87probe x276): the 32-bit ucrtbase
+   evaluates sin, cos and tan through the x87 hardware instructions for
+   every input whose magnitude stays inside the x87 reduction range —
+   the results are bit-identical to raw fsin/fcos/fptan output at
+   extended precision. Inputs at or beyond the range edge go through a
+   software reduction instead; the reduction path is not replicated yet,
+   so those keep the libm_sse2 composition. The x87 instructions evaluate
+   in the precision selected by the ambient control word, matching the
+   CRT-initialized extended precision. */
+#define X87_TRIG_BOUNDARY 9223372036854775808.0 /* 2^63 */
+
+static double x87_eval_trig(double x, int op)
+{
+    double out;
+    if (op == 0)
+        __asm__ volatile("fldl %1; fsin; fstpl %0" : "=m"(out) : "m"(x));
+    else if (op == 1)
+        __asm__ volatile("fldl %1; fcos; fstpl %0" : "=m"(out) : "m"(x));
+    else
+        __asm__ volatile("fldl %1; fptan; fstp %%st(0); fstpl %0" : "=m"(out) : "m"(x));
+    return out;
+}
+
 double __cdecl acos(double x)
 {
     return __libm_sse2_core_acos(x);
@@ -27,6 +50,8 @@ double __cdecl acos(double x)
 
 double __cdecl cos(double x)
 {
+    if (!(x >= X87_TRIG_BOUNDARY) && !(x <= -X87_TRIG_BOUNDARY))
+        return x87_eval_trig(x, 1);
     return __libm_sse2_core_cos(x);
 }
 
@@ -52,6 +77,8 @@ double __cdecl pow(double x, double y)
 
 double __cdecl sin(double x)
 {
+    if (!(x >= X87_TRIG_BOUNDARY) && !(x <= -X87_TRIG_BOUNDARY))
+        return x87_eval_trig(x, 0);
     return __libm_sse2_core_sin(x);
 }
 
@@ -67,5 +94,7 @@ double __cdecl sqrt(double x)
 
 double __cdecl tan(double x)
 {
+    if (!(x >= X87_TRIG_BOUNDARY) && !(x <= -X87_TRIG_BOUNDARY))
+        return x87_eval_trig(x, 2);
     return __libm_sse2_core_tan(x);
 }
