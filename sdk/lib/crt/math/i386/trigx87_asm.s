@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT CRT
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     x87 hardware evaluation of sin, cos and tan for the 32-bit CRT
  * COPYRIGHT:   Copyright 2026 LiberNT Contributors
  *
