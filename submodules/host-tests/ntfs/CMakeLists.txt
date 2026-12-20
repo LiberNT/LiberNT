@@ -17,6 +17,12 @@ add_executable(ntfs_settable_fixture t_settable_fixture.c "${fixture}")
 target_include_directories(ntfs_settable_fixture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME ntfs.settable_fixture COMMAND ntfs_settable_fixture)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/purge.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/fileinfo.c FUNCTIONS NtfsPurgeStreamCache)
+add_executable(ntfs_purge t_purge.c ${CMAKE_CURRENT_BINARY_DIR}/purge.h)
+target_include_directories(ntfs_purge PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ntfs.purge COMMAND ntfs_purge)
+
 set(backing "${CMAKE_CURRENT_BINARY_DIR}/backing.h")
 host_extract("${backing}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/create.c"
     BLOCKS "    if (!(NtfsFileRecordGetHeader(CurrentFile)->Flags & FR_IS_DIRECTORY) &&" "    }")
