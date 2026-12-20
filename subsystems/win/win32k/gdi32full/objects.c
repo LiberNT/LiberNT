@@ -438,28 +438,11 @@ HGDIOBJ WINAPI SelectObject( HDC hdc, HGDIOBJ obj )
  */
 INT WINAPI GetObjectW( HGDIOBJ handle, INT count, void *buffer )
 {
-    int result;
+    HGDIOBJ full = get_full_gdi_handle( handle );
 
     TRACE( "%p %d %p\n", handle, count, buffer );
 
-    result = NtGdiExtGetObjectW( handle, count, buffer );
-    if (!result && count)
-    {
-        switch(get_object_type( handle ))
-        {
-        case 0:
-        case NTGDI_OBJ_BITMAP:
-        case NTGDI_OBJ_BRUSH:
-        case NTGDI_OBJ_FONT:
-        case NTGDI_OBJ_PAL:
-        case NTGDI_OBJ_PEN:
-        case NTGDI_OBJ_EXTPEN:
-            break;
-        default:
-            SetLastError( ERROR_INVALID_HANDLE );
-        }
-    }
-    return result;
+    return NtGdiExtGetObjectW( full ? full : handle, count, buffer );
 }
 
 /***********************************************************************
@@ -515,32 +498,82 @@ HGDIOBJ WINAPI DECLSPEC_HOTPATCH GetStockObject( INT obj )
     return entry_to_handle( handle_entry( ULongToHandle( obj + FIRST_GDI_HANDLE )));
 }
 
+static void font_name_to_a( const WCHAR *src, UINT src_len, char *dst, UINT dst_len, BOOL terminate )
+{
+    char converted[MAX_PATH * 2];
+    UINT len = 0;
+    int ret;
+
+    while (len < src_len && src[len]) len++;
+    ret = len ? WideCharToMultiByte( CP_ACP, 0, src, len, converted, sizeof(converted), NULL, NULL ) : 0;
+    memcpy( dst, converted, min( (UINT)max( ret, 0 ), dst_len ));
+    if (terminate) dst[dst_len - 1] = 0;
+}
+
+static INT get_font_object_a( HGDIOBJ handle, INT count, void *buffer )
+{
+    ENUMLOGFONTEXDVW elfW;
+    ENUMLOGFONTEXDVA elfA;
+
+    if (!buffer) return sizeof(LOGFONTA);
+    if (!count) return 0;
+    if (count < 0 || count > sizeof(elfA)) count = sizeof(elfA);
+    else if (count == sizeof(LOGFONTW)) count = sizeof(LOGFONTA);
+
+    memset( &elfW, 0, sizeof(elfW) );
+    if (!NtGdiExtGetObjectW( handle, sizeof(elfW), &elfW )) return 0;
+    memset( &elfA, 0, sizeof(elfA) );
+    memcpy( &elfA.elfEnumLogfontEx.elfLogFont, &elfW.elfEnumLogfontEx.elfLogFont,
+            FIELD_OFFSET(LOGFONTA, lfFaceName) );
+    font_name_to_a( elfW.elfEnumLogfontEx.elfLogFont.lfFaceName, LF_FACESIZE,
+                    elfA.elfEnumLogfontEx.elfLogFont.lfFaceName, LF_FACESIZE, FALSE );
+    font_name_to_a( elfW.elfEnumLogfontEx.elfFullName, LF_FULLFACESIZE,
+                    (char *)elfA.elfEnumLogfontEx.elfFullName, LF_FULLFACESIZE, TRUE );
+    font_name_to_a( elfW.elfEnumLogfontEx.elfStyle, LF_FACESIZE,
+                    (char *)elfA.elfEnumLogfontEx.elfStyle, LF_FACESIZE, TRUE );
+    font_name_to_a( elfW.elfEnumLogfontEx.elfScript, LF_FACESIZE,
+                    (char *)elfA.elfEnumLogfontEx.elfScript, LF_FACESIZE, TRUE );
+    elfA.elfDesignVector = elfW.elfDesignVector;
+    memcpy( buffer, &elfA, count );
+    return count;
+}
+
+static INT get_color_space_object_a( HGDIOBJ handle, INT count, void *buffer )
+{
+    LOGCOLORSPACEW csW;
+    LOGCOLORSPACEA *csA = buffer;
+
+    if (!buffer || (count >= 0 && count < sizeof(*csA)))
+    {
+        SetLastError( ERROR_INSUFFICIENT_BUFFER );
+        return 0;
+    }
+    if (!NtGdiExtGetObjectW( handle, sizeof(csW), &csW )) return 0;
+    memcpy( csA, &csW, FIELD_OFFSET(LOGCOLORSPACEA, lcsFilename) );
+    csA->lcsSize = sizeof(*csA);
+    font_name_to_a( csW.lcsFilename, MAX_PATH, csA->lcsFilename, MAX_PATH, TRUE );
+    return sizeof(*csA);
+}
+
 /***********************************************************************
  *           GetObjectA    (GDI32.@)
  */
 INT WINAPI GetObjectA( HGDIOBJ handle, INT count, void *buffer )
 {
+    HGDIOBJ full = get_full_gdi_handle( handle );
+
     TRACE("%p %d %p\n", handle, count, buffer );
 
-    if (get_object_type( handle ) == NTGDI_OBJ_FONT)
+    if (!full) full = handle;
+    switch (gdi_handle_type( full ))
     {
-        LOGFONTA *lfA = buffer;
-        LOGFONTW lf;
-
-        if (!buffer) return sizeof(*lfA);
-        if (!GetObjectW( handle, sizeof(lf), &lf )) return 0;
-        if (count > sizeof(*lfA)) count = sizeof(*lfA);
-        memcpy( lfA, &lf, min( count, FIELD_OFFSET(LOGFONTA, lfFaceName) ));
-        if (count > FIELD_OFFSET(LOGFONTA, lfFaceName))
-        {
-            WideCharToMultiByte( CP_ACP, 0, lf.lfFaceName, -1, lfA->lfFaceName,
-                                 count - FIELD_OFFSET(LOGFONTA, lfFaceName), NULL, NULL );
-            if (count == sizeof(*lfA)) lfA->lfFaceName[LF_FACESIZE - 1] = 0;
-        }
-        return count;
+    case NTGDI_OBJ_FONT:
+        return get_font_object_a( full, count, buffer );
+    case NTGDI_OBJ_COLORSPACE:
+        return get_color_space_object_a( full, count, buffer );
+    default:
+        return GetObjectW( full, count, buffer );
     }
-
-    return GetObjectW( handle, count, buffer );
 }
 
 /***********************************************************************

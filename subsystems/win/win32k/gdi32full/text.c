@@ -879,10 +879,8 @@ HFONT WINAPI CreateFontIndirectW( const LOGFONTW *lf )
 
     if (!lf) return 0;
 
+    memset( &exdv, 0, sizeof(exdv) );
     exdv.elfEnumLogfontEx.elfLogFont = *lf;
-    exdv.elfEnumLogfontEx.elfFullName[0] = 0;
-    exdv.elfEnumLogfontEx.elfStyle[0] = 0;
-    exdv.elfEnumLogfontEx.elfScript[0] = 0;
     return CreateFontIndirectExW( &exdv );
 }
 

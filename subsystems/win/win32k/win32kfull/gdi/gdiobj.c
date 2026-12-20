@@ -789,7 +789,7 @@ NtGdiHfontCreate(
     _In_opt_ PVOID Data)
 {
     PW32K_GDI_FONT Font;
-    LOGFONTW Local;
+    ENUMLOGFONTEXDVW Local;
     HANDLE Handle;
 
     UNREFERENCED_PARAMETER(Type);
@@ -804,22 +804,35 @@ NtGdiHfontCreate(
         return NULL;
     }
 
+    RtlZeroMemory(&Local, sizeof(Local));
     _SEH2_TRY
     {
-        ProbeForRead((PVOID)Logical, sizeof(LOGFONTW), sizeof(ULONG));
-        Local = *(const LOGFONTW *)Logical;
+        ProbeForRead((PVOID)Logical, Size, sizeof(ULONG));
+        if (Size == sizeof(LOGFONTW))
+            Local.elfEnumLogfontEx.elfLogFont = *(const LOGFONTW *)Logical;
+        else if (Size == sizeof(ENUMLOGFONTEXW))
+            Local.elfEnumLogfontEx = *(const ENUMLOGFONTEXW *)Logical;
+        else
+            Local = *(const ENUMLOGFONTEXDVW *)Logical;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
         _SEH2_YIELD(return NULL);
     }
     _SEH2_END;
+    if (Local.elfDesignVector.dvNumAxes > MM_MAX_NUMAXES)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    RtlZeroMemory(&Local.elfDesignVector.dvValues[Local.elfDesignVector.dvNumAxes],
+                  (MM_MAX_NUMAXES - Local.elfDesignVector.dvNumAxes) * sizeof(LONG));
 
-    /* TODO: the full name, style and script of an ENUMLOGFONTEXW, and the design vector */
+    /* TODO: the design vector axes are kept but not applied when the font is realized */
     Font = W32kCreateGdiObject(W32kGdiTypeFont, sizeof(*Font), 0, &Handle);
     if (Font == NULL)
         return NULL;
-    Font->Logical.elfEnumLogfontEx.elfLogFont = Local;
+    Font->Logical = Local;
     W32kDereferenceGdiObject(Font);
     return (HFONT)Handle;
 }
@@ -904,6 +917,44 @@ NtGdiCreateBitmap(
 
 static
 INT
+W32kGetObjectSize(
+    _In_ HANDLE Handle)
+{
+    PW32K_GDI_PEN Pen;
+    INT Size;
+
+    switch (W32K_GDI_HANDLE_TYPE(Handle))
+    {
+        case W32kGdiTypeBrush:
+            return sizeof(LOGBRUSH);
+        case W32kGdiTypePen:
+            return sizeof(LOGPEN);
+        case W32kGdiTypeFont:
+            return sizeof(LOGFONTW);
+        case W32kGdiTypeBitmap:
+            return sizeof(BITMAP);
+        case W32kGdiTypePalette:
+            return sizeof(WORD);
+        case W32kGdiTypeExtPen:
+            Pen = W32kReferencePen(Handle);
+            if (Pen == NULL)
+            {
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
+                return 0;
+            }
+            Size = (INT)(FIELD_OFFSET(EXTLOGPEN, elpStyleEntry) + Pen->StyleCount * sizeof(ULONG));
+            W32kDereferenceGdiObject(Pen);
+            return Size;
+        case W32kGdiTypeColorSpace:
+            W32kSetLastError(ERROR_INSUFFICIENT_BUFFER);
+            return 0;
+        default:
+            return 0;
+    }
+}
+
+static
+INT
 W32kGetObject(
     _In_ HANDLE Handle,
     _In_ INT Count,
@@ -915,7 +966,7 @@ W32kGetObject(
         LOGPEN Pen;
         EXTLOGPEN ExtPen;
         ULONG ExtPenBuffer[(sizeof(EXTLOGPEN) + 16 * sizeof(ULONG)) / sizeof(ULONG)];
-        LOGFONTW Font;
+        ENUMLOGFONTEXDVW Font;
         DIBSECTION Section;
         WORD PaletteCount;
         LOGCOLORSPACEW ColorSpace;
@@ -925,7 +976,26 @@ W32kGetObject(
     PW32K_GDI_FONT Font;
     PW32K_BITMAP Bitmap;
     PW32K_GDI_OBJECT Object;
+    INT Result;
     INT Size;
+
+    switch (W32K_GDI_HANDLE_TYPE(Handle))
+    {
+        case W32kGdiTypeDc:
+        case W32kGdiTypeMemoryDc:
+        case W32kGdiTypeRegion:
+        case W32kGdiTypeEnhMetaDc:
+        case W32kGdiTypeMetafile:
+        case W32kGdiTypeEnhMetafile:
+            W32kSetLastError(ERROR_INVALID_HANDLE);
+            return 0;
+        default:
+            break;
+    }
+    if (Buffer == NULL)
+        return W32kGetObjectSize(Handle);
+    if (Count < 0)
+        Count = MAXLONG;
 
     RtlZeroMemory(&Local, sizeof(Local));
     switch (W32K_GDI_HANDLE_TYPE(Handle))
@@ -933,22 +1003,25 @@ W32kGetObject(
         case W32kGdiTypeBrush:
             Brush = W32kReferenceBrush(Handle);
             if (Brush == NULL)
+            {
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
                 return 0;
+            }
             Local.Brush.lbStyle = Brush->Style;
             Local.Brush.lbColor = Brush->Color;
             Local.Brush.lbHatch = Brush->Hatch;
             W32kDereferenceGdiObject(Brush);
-            if (Buffer == NULL)
-                return sizeof(LOGBRUSH);
+            Result = sizeof(LOGBRUSH);
             Size = min(Count, (INT)sizeof(LOGBRUSH));
             break;
         case W32kGdiTypePen:
             Pen = W32kReferencePen(Handle);
             if (Pen == NULL)
+            {
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
                 return 0;
-            if (Buffer == NULL)
-                Size = sizeof(LOGPEN);
-            else if (Count < (INT)sizeof(LOGPEN))
+            }
+            if (Count < (INT)sizeof(LOGPEN))
                 Size = 0;
             else if ((Pen->Style & PS_STYLE_MASK) == PS_NULL && Count == (INT)sizeof(EXTLOGPEN))
             {
@@ -966,14 +1039,17 @@ W32kGetObject(
                 Size = sizeof(LOGPEN);
             }
             W32kDereferenceGdiObject(Pen);
-            if (Buffer == NULL || Size == 0)
-                return Size;
+            Result = Size;
             break;
         case W32kGdiTypeExtPen:
             Pen = W32kReferencePen(Handle);
             if (Pen == NULL)
+            {
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
                 return 0;
-            Size = (INT)(FIELD_OFFSET(EXTLOGPEN, elpStyleEntry) + max(Pen->StyleCount, 1) * sizeof(ULONG));
+            }
+            ASSERT(Pen->StyleCount <= 16);
+            Size = (INT)(FIELD_OFFSET(EXTLOGPEN, elpStyleEntry) + Pen->StyleCount * sizeof(ULONG));
             Local.ExtPen.elpPenStyle = Pen->Style;
             Local.ExtPen.elpWidth = Pen->Width;
             Local.ExtPen.elpBrushStyle = Pen->Brush.lbStyle;
@@ -982,27 +1058,28 @@ W32kGetObject(
             Local.ExtPen.elpNumEntries = Pen->StyleCount;
             RtlCopyMemory(Local.ExtPen.elpStyleEntry, Pen->StyleEntries, Pen->StyleCount * sizeof(ULONG));
             W32kDereferenceGdiObject(Pen);
-            if (Buffer == NULL)
-                return Size;
             if (Count < Size)
                 return 0;
+            Result = Size;
             break;
         case W32kGdiTypeFont:
             Font = W32kReferenceFont(Handle);
             if (Font == NULL)
                 return 0;
-            Local.Font = Font->Logical.elfEnumLogfontEx.elfLogFont;
+            Local.Font = Font->Logical;
             W32kDereferenceGdiObject(Font);
-            if (Buffer == NULL)
-                return sizeof(LOGFONTW);
-            Size = min(Count, (INT)sizeof(LOGFONTW));
+            ASSERT(Local.Font.elfDesignVector.dvNumAxes <= MM_MAX_NUMAXES);
+            Size = (INT)(FIELD_OFFSET(ENUMLOGFONTEXDVW, elfDesignVector.dvValues) +
+                         Local.Font.elfDesignVector.dvNumAxes * sizeof(LONG));
+            Size = min(Count, Size);
+            Result = Size;
             break;
         case W32kGdiTypeBitmap:
             Bitmap = W32kReferenceBitmap(Handle);
             if (Bitmap == NULL)
                 return 0;
             Local.Section.dsBm = Bitmap->Info;
-            if (Bitmap->Dib.Present && Buffer != NULL && Count >= (INT)sizeof(DIBSECTION))
+            if (Bitmap->Dib.Present && Count >= (INT)sizeof(DIBSECTION))
             {
                 Local.Section.dsBmih = Bitmap->Dib.Header;
                 Local.Section.dsBmih.biHeight = abs(Local.Section.dsBmih.biHeight);
@@ -1016,10 +1093,9 @@ W32kGetObject(
                 Size = sizeof(BITMAP);
             }
             W32kDereferenceGdiObject(Bitmap);
-            if (Buffer == NULL)
-                return sizeof(BITMAP);
             if (Count < (INT)sizeof(BITMAP))
                 return 0;
+            Result = Size;
             break;
         case W32kGdiTypePalette:
             Object = W32kReferenceGdiHandle(Handle, W32kGdiTypePalette);
@@ -1027,21 +1103,27 @@ W32kGetObject(
                 return 0;
             Local.PaletteCount = (WORD)CONTAINING_RECORD(Object, W32K_PALETTE, Header)->Count;
             W32kDereferenceGdiObject(Object);
-            if (Buffer == NULL)
-                return sizeof(WORD);
-            Size = min(Count, (INT)sizeof(WORD));
+            if (Count < (INT)sizeof(WORD))
+                return 0;
+            Size = sizeof(WORD);
+            Result = Size;
             break;
         case W32kGdiTypeColorSpace:
+            if (Count < (INT)sizeof(LOGCOLORSPACEW))
+            {
+                W32kSetLastError(ERROR_INSUFFICIENT_BUFFER);
+                return 0;
+            }
             Object = W32kReferenceGdiHandle(Handle, W32kGdiTypeColorSpace);
             if (Object == NULL)
+            {
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
                 return 0;
+            }
             Local.ColorSpace = CONTAINING_RECORD(Object, W32K_COLORSPACE, Header)->Logical.lcsColorSpace;
             W32kDereferenceGdiObject(Object);
-            if (Buffer == NULL)
-                return sizeof(LOGCOLORSPACEW);
-            if (Count < (INT)sizeof(LOGCOLORSPACEW))
-                return 0;
             Size = sizeof(LOGCOLORSPACEW);
+            Result = Size;
             break;
         default:
             return 0;
@@ -1049,6 +1131,8 @@ W32kGetObject(
 
     if (Size <= 0)
         return 0;
+    ASSERT(Size <= (INT)sizeof(Local));
+    ASSERT(Size <= Count);
     _SEH2_TRY
     {
         ProbeForWrite(Buffer, (SIZE_T)Size, 1);
@@ -1059,7 +1143,7 @@ W32kGetObject(
         _SEH2_YIELD(return 0);
     }
     _SEH2_END;
-    return Size;
+    return Result;
 }
 
 INT
@@ -1069,8 +1153,6 @@ NtGdiExtGetObjectW(
     _In_ INT Count,
     _Out_writes_bytes_opt_(Count) PVOID Buffer)
 {
-    if (Count < 0)
-        return 0;
     return W32kGetObject((HANDLE)((ULONG_PTR)Handle & ~(ULONG_PTR)W32K_GDI_HANDLE_STOCK), Count, Buffer);
 }
 
