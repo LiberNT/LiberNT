@@ -144,6 +144,37 @@ static void TestNativeChild(PCWSTR Directory, PCWSTR Program, PCWSTR Expected)
     CloseHandle(ProcessInfo.hProcess);
 }
 
+static void TestConsoleChild(PCWSTR Program)
+{
+    STARTUPINFOW StartupInfo = { sizeof(StartupInfo) };
+    PROCESS_INFORMATION ProcessInfo;
+    WCHAR CommandLine[MAX_PATH + 32];
+    DWORD Mode, ExitCode = 0;
+    HANDLE Output;
+
+    Output = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (Output == INVALID_HANDLE_VALUE || !GetConsoleMode(Output, &Mode))
+    {
+        skip("The test process has no console\n");
+        if (Output != INVALID_HANDLE_VALUE)
+            CloseHandle(Output);
+        return;
+    }
+    CloseHandle(Output);
+
+    StringCchPrintfW(CommandLine, RTL_NUMBER_OF(CommandLine), L"\"%s\" /c \"type nul > CONOUT$\"", Program);
+    if (!CreateProcessW(Program, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &StartupInfo, &ProcessInfo))
+    {
+        ok(FALSE, "CreateProcessW(%ls) failed with %lu\n", Program, GetLastError());
+        return;
+    }
+    ok(WaitForSingleObject(ProcessInfo.hProcess, INFINITE) == WAIT_OBJECT_0, "WaitForSingleObject failed with %lu\n", GetLastError());
+    ok(GetExitCodeProcess(ProcessInfo.hProcess, &ExitCode), "GetExitCodeProcess failed with %lu\n", GetLastError());
+    ok(ExitCode == 0, "The 64-bit child could not open its console output, exit code %lu\n", ExitCode);
+    CloseHandle(ProcessInfo.hThread);
+    CloseHandle(ProcessInfo.hProcess);
+}
+
 #endif
 
 START_TEST(Wow64NativeChild)
@@ -179,6 +210,8 @@ START_TEST(Wow64NativeChild)
     StringCchPrintfW(Directory, RTL_NUMBER_OF(Directory), L"%s\\Wow64NativeChild", System);
     StringCchPrintfW(Program, RTL_NUMBER_OF(Program), L"%s\\Wow64NativeChild\\cmd.exe", System);
     StringCchPrintfW(Expected, RTL_NUMBER_OF(Expected), L"%s\\Wow64NativeChild\\cmd.exe", Wow64Dir);
+
+    TestConsoleChild(Native);
 
     /* The directory and the copy of the native cmd.exe exist only under SysWOW64 */
     CreateDirectoryW(Directory, NULL);
