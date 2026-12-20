@@ -90,12 +90,15 @@ exp2f(
         {
             /* Non-integral exponents in the subnormal-result range: exact in
                extended precision, so no underflow; inexact from the
-               computation, denormal from the subnormal st(0) return. */
-            unsigned int Csr;
+               computation, denormal from the subnormal st(0) return. Save the
+               x87 environment around the computation to discard its
+               status-flag pollution; fnstenv/fldenv are x87 instructions, so
+               this path runs on the Pentium Pro target. */
+            unsigned short Env[14];
             float Result;
-            __asm__ __volatile__ ("stmxcsr %0" : "=m" (Csr));
+            __asm__ __volatile__ ("fnstenv %0" : "=m" (Env));
             Result = powf(TWO, x);
-            __asm__ __volatile__ ("ldmxcsr %0" : : "m" (Csr));
+            __asm__ __volatile__ ("fldenv %0" : : "m" (Env));
             raise_fp_flags(FE_DENORMAL | FE_INEXACT);
             return Result;
         }
