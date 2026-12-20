@@ -2,7 +2,8 @@
  * PROJECT:     LiberNT IF Monitor DLL
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     The interface context of NetSh
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:   Copyright 2025 Eric Kohl <eric.kohl@reactos.org>
+ *              Copyright 2026 LiberNT
  */
 
 #include "precomp.h"
@@ -16,10 +17,12 @@
 
 typedef struct _LAN_INTERFACE
 {
-    WCHAR Name[256];
+    WCHAR Name[IF_MAX_STRING_SIZE + 1];
     UINT AdminState;
     UINT ConnectState;
 } LAN_INTERFACE, *PLAN_INTERFACE;
+
+C_ASSERT(RTL_FIELD_SIZE(LAN_INTERFACE, Name) == RTL_FIELD_SIZE(MIB_IF_ROW2, Alias));
 
 static FN_HANDLE_CMD ShowInterface;
 
