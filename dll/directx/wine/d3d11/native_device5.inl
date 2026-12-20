@@ -18,49 +18,16 @@ HRESULT STDMETHODCALLTYPE NativeAnnotation::QueryInterface(REFIID iid, void **ou
 ULONG STDMETHODCALLTYPE NativeAnnotation::AddRef() { return context->AddRef(); }
 ULONG STDMETHODCALLTYPE NativeAnnotation::Release() { return context->Release(); }
 
-void NativeDevice::SetRemovedReason(HRESULT reason)
-{
-    NativeLock guard(this);
-    if (SUCCEEDED(removed_reason)) removed_reason = reason;
-    if (FAILED(removed_reason))
-        for (NativeRemovedEvent *entry = removed_events; entry; entry = entry->next) SetEvent(entry->event);
-}
-
 HRESULT STDMETHODCALLTYPE NativeDevice::RegisterDeviceRemovedEvent(HANDLE event, DWORD *cookie)
 {
     if (!event || !cookie) return E_INVALIDARG;
     *cookie = 0;
-    HANDLE copy = NULL;
-    if (!DuplicateHandle(GetCurrentProcess(), event, GetCurrentProcess(), &copy, 0, FALSE, DUPLICATE_SAME_ACCESS))
-        return HRESULT_FROM_WIN32(GetLastError());
-    NativeRemovedEvent *entry = static_cast<NativeRemovedEvent *>(HeapAlloc(GetProcessHeap(), 0, sizeof(*entry)));
-    if (!entry)
-    {
-        CloseHandle(copy);
-        return E_OUTOFMEMORY;
-    }
-    NativeLock guard(this);
-    entry->event = copy;
-    entry->cookie = ++removed_cookie;
-    entry->next = removed_events;
-    removed_events = entry;
-    *cookie = entry->cookie;
-    if (FAILED(removed_reason)) SetEvent(copy);
-    return S_OK;
+    return removed.Register(event, cookie);
 }
 
 void STDMETHODCALLTYPE NativeDevice::UnregisterDeviceRemoved(DWORD cookie)
 {
-    NativeLock guard(this);
-    for (NativeRemovedEvent **link = &removed_events; *link; link = &(*link)->next)
-    {
-        NativeRemovedEvent *entry = *link;
-        if (entry->cookie != cookie) continue;
-        *link = entry->next;
-        CloseHandle(entry->event);
-        HeapFree(GetProcessHeap(), 0, entry);
-        return;
-    }
+    removed.Unregister(cookie);
 }
 
 void STDMETHODCALLTYPE NativeDevice::GetImmediateContext2(ID3D11DeviceContext2 **out)
@@ -100,7 +67,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateDeferredContext3(UINT flags, ID3D1
 HRESULT STDMETHODCALLTYPE NativeDevice::CheckMultisampleQualityLevels1(DXGI_FORMAT format, UINT samples,
         UINT flags, UINT *quality)
 {
-    if (!quality) return E_INVALIDARG;
+    if (!quality || !NativeKnownFormat(format)) return E_INVALIDARG;
     *quality = 0;
     if (flags & ~D3D11_CHECK_MULTISAMPLE_QUALITY_LEVELS_TILED_RESOURCE) return E_INVALIDARG;
     if (!flags) return CheckMultisampleQualityLevels(format, samples, quality);
@@ -143,7 +110,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateRenderTargetView1(ID3D11Resource *
 {
     if (out) *out = NULL;
     D3D11_RENDER_TARGET_VIEW_DESC desc = {};
-    UINT plane = 0;
+    UINT plane = NATIVE_PLANE_OF_FORMAT;
     if (input)
     {
         desc.Format = input->Format;
@@ -165,16 +132,9 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateRenderTargetView1(ID3D11Resource *
                 break;
         }
     }
-    if (plane && (!wddm20 || ddi11_1)) return E_INVALIDARG;
-    NativeLock guard(this);
     ID3D11RenderTargetView *view = NULL;
-    plane_slice = plane;
-    HRESULT hr = CreateRenderTargetView(resource, input ? &desc : NULL, out ? &view : NULL);
-    plane_slice = 0;
-    if (FAILED(hr) || !out) return hr;
-    NativeRenderTargetView *object = static_cast<NativeRenderTargetView *>(view);
-    object->plane_slice = plane;
-    *out = object;
+    HRESULT hr = CreateTargetView(resource, input ? &desc : NULL, plane, out ? &view : NULL);
+    if (SUCCEEDED(hr) && out) *out = static_cast<NativeRenderTargetView *>(view);
     return hr;
 }
 
@@ -183,7 +143,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateShaderResourceView1(ID3D11Resource
 {
     if (out) *out = NULL;
     D3D11_SHADER_RESOURCE_VIEW_DESC desc = {};
-    UINT plane = 0;
+    UINT plane = NATIVE_PLANE_OF_FORMAT;
     if (input)
     {
         desc.Format = input->Format;
@@ -207,16 +167,9 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateShaderResourceView1(ID3D11Resource
                 break;
         }
     }
-    if (plane && (!wddm20 || ddi11_1)) return E_INVALIDARG;
-    NativeLock guard(this);
     ID3D11ShaderResourceView *view = NULL;
-    plane_slice = plane;
-    HRESULT hr = CreateShaderResourceView(resource, input ? &desc : NULL, out ? &view : NULL);
-    plane_slice = 0;
-    if (FAILED(hr) || !out) return hr;
-    NativeShaderResourceView *object = static_cast<NativeShaderResourceView *>(view);
-    object->plane_slice = plane;
-    *out = object;
+    HRESULT hr = CreateShaderView(resource, input ? &desc : NULL, plane, out ? &view : NULL);
+    if (SUCCEEDED(hr) && out) *out = static_cast<NativeShaderResourceView *>(view);
     return hr;
 }
 
@@ -225,7 +178,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateUnorderedAccessView1(ID3D11Resourc
 {
     if (out) *out = NULL;
     D3D11_UNORDERED_ACCESS_VIEW_DESC desc = {};
-    UINT plane = 0;
+    UINT plane = NATIVE_PLANE_OF_FORMAT;
     if (input)
     {
         desc.Format = input->Format;
@@ -247,16 +200,9 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateUnorderedAccessView1(ID3D11Resourc
                 break;
         }
     }
-    if (plane && (!wddm20 || ddi11_1)) return E_INVALIDARG;
-    NativeLock guard(this);
     ID3D11UnorderedAccessView *view = NULL;
-    plane_slice = plane;
-    HRESULT hr = CreateUnorderedAccessView(resource, input ? &desc : NULL, out ? &view : NULL);
-    plane_slice = 0;
-    if (FAILED(hr) || !out) return hr;
-    NativeUnorderedAccessView *object = static_cast<NativeUnorderedAccessView *>(view);
-    object->plane_slice = plane;
-    *out = object;
+    HRESULT hr = CreateAccessView(resource, input ? &desc : NULL, plane, out ? &view : NULL);
+    if (SUCCEEDED(hr) && out) *out = static_cast<NativeUnorderedAccessView *>(view);
     return hr;
 }
 
@@ -722,6 +668,49 @@ static bool NativeBarrierHandle(NativeDevice *device, ID3D11DeviceChild *object,
     return false;
 }
 
+void NativeContext::Discard(ID3D11DeviceChild *object, const D3D11_RECT *rects, UINT count)
+{
+    D3D11DDI_HANDLETYPE type;
+    void *handle;
+    if (!object || (count && !rects) || !NativeBarrierHandle(device, object, &type, &handle)) return;
+    if (count && type != D3D10DDI_HT_RENDERTARGETVIEW && type != D3D10DDI_HT_DEPTHSTENCILVIEW) return;
+    if (!device->wddm20 || !device->wddm20_functions.pfnDiscard) return;
+    ID3D11Resource *resource = NULL;
+    if (type == D3D10DDI_HT_RESOURCE) object->QueryInterface(IID_ID3D11Resource, reinterpret_cast<void **>(&resource));
+    else static_cast<ID3D11View *>(object)->GetResource(&resource);
+    if (!resource) return;
+    NativeBuffer *buffer = GetNativeBuffer(resource, device);
+    NativeTextureInfo info;
+    D3D11_USAGE usage = buffer ? buffer->desc.Usage
+            : GetNativeTexture(resource, device, &info) ? info.desc.Usage : D3D11_USAGE_STAGING;
+    resource->Release();
+    if (usage == D3D11_USAGE_STAGING || usage == D3D11_USAGE_IMMUTABLE) return;
+    NativeLock guard(device);
+    if (deferred)
+    {
+        NativeCommandRef<ID3D11DeviceChild> retained(object);
+        NativeCommandArray<D3D11_RECT> regions(count, rects);
+        if (Captured(regions)) Record([=](NativeContext *context) { context->Discard(retained.Get(), regions.Data(), count); });
+        return;
+    }
+    device->wddm20_functions.pfnDiscard(device->driver_device, type, handle, reinterpret_cast<const D3D10_DDI_RECT *>(rects), count);
+}
+
+void STDMETHODCALLTYPE NativeContext::DiscardResource(ID3D11Resource *resource)
+{
+    Discard(resource, NULL, 0);
+}
+
+void STDMETHODCALLTYPE NativeContext::DiscardView(ID3D11View *view)
+{
+    Discard(view, NULL, 0);
+}
+
+void STDMETHODCALLTYPE NativeContext::DiscardView1(ID3D11View *view, const D3D11_RECT *rects, UINT count)
+{
+    Discard(view, rects, count);
+}
+
 void STDMETHODCALLTYPE NativeContext::TiledResourceBarrier(ID3D11DeviceChild *before, ID3D11DeviceChild *after)
 {
     D3D11DDI_HANDLETYPE before_type, after_type;
@@ -808,10 +797,12 @@ public:
 HRESULT STDMETHODCALLTYPE NativeDevice::CreateFence(UINT64 initial_value, D3D11_FENCE_FLAG flags, REFIID iid,
         void **out)
 {
-    if (!out) return E_INVALIDARG;
-    *out = NULL;
-    if (flags & D3D11_FENCE_FLAG_NON_MONITORED)
-        return E_NOTIMPL;
+    if (out) *out = NULL;
+    /* TODO: D3D11_FENCE_FLAG_NON_MONITORED; refused the way an adapter without it does */
+    if ((flags & ~0xfu) || (flags & D3D11_FENCE_FLAG_NON_MONITORED)
+            || ((flags & D3D11_FENCE_FLAG_SHARED_CROSS_ADAPTER) && !(flags & D3D11_FENCE_FLAG_SHARED)))
+        return E_INVALIDARG;
+    if (!out) return S_FALSE;
     if (!kernel_callbacks.pfnCreateSynchronizationObject2Cb || !signal_fence || !wait_fence) return E_NOTIMPL;
     NativeLock guard(this);
     NativeFence *fence = new NativeFence(this);
@@ -871,6 +862,37 @@ static NativeFence *NativeOwnedFence(NativeDevice *device, ID3D11Fence *fence)
     return same ? static_cast<NativeFence *>(fence) : NULL;
 }
 
+void NativeDevice::HoldWork(NativeFence *fence, UINT64 value)
+{
+    if (*fence->value >= value) return;
+    NativeHold *hold = static_cast<NativeHold *>(HeapAlloc(GetProcessHeap(), 0, sizeof(*hold)));
+    if (!hold) return;
+    fence->Retain();
+    hold->fence = fence;
+    hold->value = value;
+    hold->next = holds;
+    holds = hold;
+}
+
+void NativeDevice::DropReachedHolds(bool all)
+{
+    NativeHold **link = &holds, *reached = NULL;
+    while (NativeHold *hold = *link)
+    {
+        if (!all && *hold->fence->value < hold->value) { link = &hold->next; continue; }
+        *link = hold->next;
+        hold->next = reached;
+        reached = hold;
+    }
+    while (NativeHold *hold = reached)
+    {
+        NativeFence *fence = hold->fence;
+        reached = hold->next;
+        HeapFree(GetProcessHeap(), 0, hold);
+        fence->Drop();
+    }
+}
+
 HRESULT STDMETHODCALLTYPE NativeContext::Signal(ID3D11Fence *fence, UINT64 value)
 {
     NativeFence *object = NativeOwnedFence(device, fence);
@@ -888,5 +910,8 @@ HRESULT STDMETHODCALLTYPE NativeContext::Wait(ID3D11Fence *fence, UINT64 value)
     if (deferred) return DXGI_ERROR_INVALID_CALL;
     NativeLock guard(device);
     Flush();
-    return device->wait_fence(device->runtime_device, object->sync, value);
+    HRESULT hr = device->wait_fence(device->runtime_device, object->sync, value);
+    /* TODO: keep released objects during the wait of a keyed mutex as well */
+    if (SUCCEEDED(hr)) device->HoldWork(object, value);
+    return hr;
 }

@@ -22,6 +22,7 @@
  */
 
 #include "precomp.h"
+#include <menuglyphs.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(shell);
 
@@ -268,81 +269,14 @@ CNewMenu::CacheItems()
 }
 
 BOOL
-CNewMenu::LoadCachedItems()
-{
-    LPWSTR wszName;
-    LPWSTR lpValues;
-    DWORD dwSize;
-    HKEY hKey;
-    SHELLNEW_ITEM *pNewItem;
-    SHELLNEW_ITEM *pCurItem = NULL;
-
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, ShellNewKey, 0, KEY_READ, &hKey) != ERROR_SUCCESS)
-        return FALSE;
-
-    if (RegQueryValueExW(hKey, L"Classes", NULL, NULL, NULL, &dwSize) != ERROR_SUCCESS)
-        return FALSE;
-
-    lpValues = (LPWSTR) HeapAlloc(GetProcessHeap(), 0, dwSize);
-    if (!lpValues)
-        return FALSE;
-
-    if (RegQueryValueExW(hKey, L"Classes", NULL, NULL, (LPBYTE)lpValues, &dwSize) != ERROR_SUCCESS)
-    {
-        HeapFree(GetProcessHeap(), 0, lpValues);
-        return FALSE;
-    }
-
-    wszName = lpValues;
-
-    for (; *wszName != '\0'; wszName += wcslen(wszName) + 1)
-    {
-        pNewItem = LoadItem(wszName);
-        if (pNewItem)
-        {
-            if (!m_pLinkItem && _wcsicmp(pNewItem->pwszExt, L".lnk") == 0)
-            {
-                /* The unique link handler */
-                m_pLinkItem = pNewItem;
-            }
-
-            /* Add at the end of the list */
-            if (pCurItem)
-            {
-                pCurItem->pNext = pNewItem;
-                pCurItem = pNewItem;
-            }
-            else
-            {
-                pCurItem = m_pItems = pNewItem;
-            }
-        }
-    }
-
-    HeapFree(GetProcessHeap(), 0, lpValues);
-    RegCloseKey(hKey);
-
-    return TRUE;
-}
-
-BOOL
 CNewMenu::LoadAllItems()
 {
-    // TODO: We need to find a way to refresh the cache from time to time, when
-    // e.g. new extensions with ShellNew handlers have been added or removed.
-
-    /* If there are any unload them */
     UnloadAllItems();
-
-    if (!LoadCachedItems())
-    {
-        CacheItems();
-    }
-
+    CacheItems();
     return (m_pItems != NULL);
 }
 
-static HBITMAP
+HBITMAP
 CreateMenuItemBitmap(HICON hIcon)
 {
     const INT cx = GetSystemMetrics(SM_CXSMICON), cy = GetSystemMetrics(SM_CYSMICON);
@@ -768,6 +702,7 @@ CNewMenu::QueryContextMenu(HMENU hMenu,
 
     if (!InsertMenuItemW(hMenu, indexMenu, TRUE, &mii))
         return E_FAIL;
+    ShellFrame::SetMenuGlyph(hMenu, min(indexMenu, (UINT)GetMenuItemCount(hMenu) - 1), TRUE, L"add_circle_16_regular");
 
     return MAKE_HRESULT(SEVERITY_SUCCESS, 0, m_idCmdLast - idCmdFirst + 1);
 }
@@ -778,6 +713,8 @@ CNewMenu::InvokeCommand(LPCMINVOKECOMMANDINFO lpici)
 {
     HRESULT hr = E_FAIL;
 
+    if (!IS_INTRESOURCE(lpici->lpVerb))
+        return lstrcmpiA(lpici->lpVerb, CMDSTR_NEWFOLDERA) ? E_INVALIDARG : CreateNewFolder(lpici);
     if (m_idCmdFirst + LOWORD(lpici->lpVerb) == m_idCmdFolder)
     {
         hr = CreateNewFolder(lpici);
@@ -801,10 +738,20 @@ CNewMenu::GetCommandString(UINT_PTR idCmd,
                            LPSTR pszName,
                            UINT cchMax)
 {
-    FIXME("%p %lu %u %p %p %u\n", this,
-          idCmd, uType, pwReserved, pszName, cchMax );
-
-    return E_NOTIMPL;
+    if (idCmd != 0 || !m_hSubMenu)
+        return E_NOTIMPL;
+    switch (uType)
+    {
+    case GCS_VALIDATEA:
+    case GCS_VALIDATEW:
+        return S_OK;
+    case GCS_VERBA:
+        return StringCchCopyA(pszName, cchMax, "New");
+    case GCS_VERBW:
+        return StringCchCopyW((LPWSTR)pszName, cchMax, L"New");
+    default:
+        return E_NOTIMPL;
+    }
 }
 
 HRESULT

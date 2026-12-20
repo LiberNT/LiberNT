@@ -26,7 +26,7 @@
 
 #include "wine/debug.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <wchar.h>
 #include <winnls.h>
 #endif
@@ -95,7 +95,7 @@ HRESULT WINAPI CreateStdAccessibleObject( HWND hwnd, LONG idObject,
     TRACE("%p %ld %s %p\n", hwnd, idObject,
           debugstr_guid( riidInterface ), ppvObject );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!ppvObject)
         return E_INVALIDARG;
     *ppvObject = NULL;
@@ -286,7 +286,7 @@ LRESULT WINAPI LresultFromObject( REFIID riid, WPARAM wParam, LPUNKNOWN pAcc )
     return atom;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT acc_load_string(UINT id, BSTR *out)
 {
     WCHAR buf[256];
@@ -442,7 +442,7 @@ HRESULT WINAPI AccessibleObjectFromWindow( HWND hwnd, DWORD dwObjectID,
         return E_INVALIDARG;
     *ppvObject = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         HRESULT hr;
 
@@ -615,7 +615,7 @@ HANDLE WINAPI GetProcessHandleFromHwnd(HWND hwnd)
             PROCESS_VM_READ | PROCESS_VM_WRITE | SYNCHRONIZE, TRUE, proc_id);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static UINT load_accessibility_text(UINT id, const WCHAR **text)
 {
     DWORD error = GetLastError();

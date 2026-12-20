@@ -46,13 +46,24 @@ typedef struct {
     bool extended;
 } radial_gradient_values_t;
 
+static inline uint32_t channel_level16(float value)
+{
+    return (uint32_t)(plutovg_clamp(value, 0.f, 1.f) * 65535.f + 0.5f);
+}
+
+static inline uint32_t level16_to_8(uint32_t value)
+{
+    return (value + 128) / 257;
+}
+
 static inline uint32_t premultiply_color_with_opacity(const plutovg_color_t* color, float opacity)
 {
-    uint32_t alpha = lroundf(color->a * opacity * 255);
-    uint32_t pr = lroundf(color->r * alpha);
-    uint32_t pg = lroundf(color->g * alpha);
-    uint32_t pb = lroundf(color->b * alpha);
-    return (alpha << 24) | (pr << 16) | (pg << 8) | (pb);
+    uint32_t level = opacity >= 1.f ? 256 : (uint32_t)(plutovg_max(opacity, 0.f) * 256.f);
+    uint32_t alpha = (channel_level16(color->a) * level * 256) >> 16;
+    uint32_t pr = (channel_level16(color->r) * alpha + 32767) / 65535;
+    uint32_t pg = (channel_level16(color->g) * alpha + 32767) / 65535;
+    uint32_t pb = (channel_level16(color->b) * alpha + 32767) / 65535;
+    return (level16_to_8(alpha) << 24) | (level16_to_8(pr) << 16) | (level16_to_8(pg) << 8) | level16_to_8(pb);
 }
 
 static inline uint32_t INTERPOLATE_PIXEL_255(uint32_t x, uint32_t a, uint32_t y, uint32_t b)
@@ -766,6 +777,16 @@ static void blend_untransformed_argb(plutovg_surface_t* surface, plutovg_operato
 }
 
 #define FIXED_SCALE (1 << 16)
+static inline uint32_t interpolate_4_pixels(uint32_t tl, uint32_t tr, uint32_t bl, uint32_t br, uint32_t distx, uint32_t disty)
+{
+    uint32_t idistx = 256 - distx;
+    uint32_t idisty = 256 - disty;
+    uint32_t xtop = INTERPOLATE_PIXEL_256(tl, idistx, tr, distx);
+    uint32_t xbot = INTERPOLATE_PIXEL_256(bl, idistx, br, distx);
+    return INTERPOLATE_PIXEL_256(xtop, idisty, xbot, disty);
+}
+
+#define HALF_POINT (1 << 15)
 static void blend_transformed_argb(plutovg_surface_t* surface, plutovg_operator_t op, const texture_data_t* texture, const plutovg_span_buffer_t* span_buffer)
 {
     composition_function_t func = composition_table[op];
@@ -795,13 +816,15 @@ static void blend_transformed_argb(plutovg_surface_t* surface, plutovg_operator_
             const uint32_t* end = buffer + l;
             uint32_t* b = buffer;
             while(b < end) {
-                int px = x >> 16;
-                int py = y >> 16;
-                if((px < 0) || (px >= image_width) || (py < 0) || (py >= image_height)) {
-                    *b = 0x00000000;
-                } else {
-                    *b = ((const uint32_t*)(texture->data + py * texture->stride))[px];
-                }
+                int sx = x - HALF_POINT;
+                int sy = y - HALF_POINT;
+                int x1 = plutovg_clamp(sx >> 16, 0, image_width - 1);
+                int y1 = plutovg_clamp(sy >> 16, 0, image_height - 1);
+                int x2 = plutovg_clamp((sx >> 16) + 1, 0, image_width - 1);
+                int y2 = plutovg_clamp((sy >> 16) + 1, 0, image_height - 1);
+                const uint32_t* s1 = (const uint32_t*)(texture->data + y1 * texture->stride);
+                const uint32_t* s2 = (const uint32_t*)(texture->data + y2 * texture->stride);
+                *b = interpolate_4_pixels(s1[x1], s1[x2], s2[x1], s2[x2], (sx & 0x0000ffff) >> 8, (sy & 0x0000ffff) >> 8);
 
                 x += fdx;
                 y += fdy;
@@ -923,16 +946,6 @@ static void blend_transformed_tiled_argb(plutovg_surface_t* surface, plutovg_ope
     }
 }
 
-static inline uint32_t interpolate_4_pixels(uint32_t tl, uint32_t tr, uint32_t bl, uint32_t br, uint32_t distx, uint32_t disty)
-{
-    uint32_t idistx = 256 - distx;
-    uint32_t idisty = 256 - disty;
-    uint32_t xtop = INTERPOLATE_PIXEL_256(tl, idistx, tr, distx);
-    uint32_t xbot = INTERPOLATE_PIXEL_256(bl, idistx, br, distx);
-    return INTERPOLATE_PIXEL_256(xtop, idisty, xbot, disty);
-}
-
-#define HALF_POINT (1 << 15)
 static void blend_transformed_bilinear_tiled_argb(plutovg_surface_t* surface, plutovg_operator_t op, const texture_data_t* texture, const plutovg_span_buffer_t* span_buffer)
 {
     composition_function_t func = composition_table[op];
@@ -1026,8 +1039,7 @@ static void plutovg_blend_gradient(plutovg_canvas_t* canvas, const plutovg_gradi
         return;
     int i, pos = 0, nstops = gradient->nstops;
     const plutovg_gradient_stop_t *curr, *next, *start, *last;
-    uint32_t curr_color, next_color, last_color;
-    uint32_t dist, idist;
+    uint32_t curr_color, last_color;
     float delta, t, incr, fpos;
     float opacity = state->opacity;
 
@@ -1051,17 +1063,17 @@ static void plutovg_blend_gradient(plutovg_canvas_t* canvas, const plutovg_gradi
         if(curr->offset == next->offset)
             continue;
         delta = 1.f / (next->offset - curr->offset);
-        next_color = premultiply_color_with_opacity(&next->color, opacity);
         while(fpos < next->offset && pos < COLOR_TABLE_SIZE) {
+            plutovg_color_t mixed;
             t = (fpos - curr->offset) * delta;
-            dist = (uint32_t)(255 * t);
-            idist = 255 - dist;
-            data.colortable[pos] = INTERPOLATE_PIXEL_255(curr_color, idist, next_color, dist);
+            mixed.r = curr->color.r + (next->color.r - curr->color.r) * t;
+            mixed.g = curr->color.g + (next->color.g - curr->color.g) * t;
+            mixed.b = curr->color.b + (next->color.b - curr->color.b) * t;
+            mixed.a = curr->color.a + (next->color.a - curr->color.a) * t;
+            data.colortable[pos] = premultiply_color_with_opacity(&mixed, opacity);
             ++pos;
             fpos += incr;
         }
-
-        curr_color = next_color;
     }
 
     last = start + nstops - 1;

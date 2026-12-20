@@ -298,6 +298,8 @@ struct _BTreeKey
 
 /* Private macros */
 #define NTFS_METADATA_BLOCK_SIZE 4096u
+#define NTFS_MAX_ATTRIBUTE_LIST_LENGTH (256u * 1024u)
+#define NTFS_UPCASE_CHARACTERS 65536u
 #define BytesPerCluster(Volume) (Volume->BytesPerSector * Volume->SectorsPerCluster)
 
 #define FileRef(Key) ((Key)->Entry->Data.Directory.IndexedFile)
@@ -1097,6 +1099,12 @@ public:
 
     NTSTATUS RefreshFrom(_In_ const FileRecord& Record);
 
+    NTSTATUS
+    CheckDurableState() const
+    {
+        return DurableStateUnknown ? STATUS_FILE_CORRUPT_ERROR : STATUS_SUCCESS;
+    }
+
     // ./find.cpp
     ULONGLONG SecurityAttributeStamp();
 
@@ -1220,8 +1228,18 @@ public:
     NTSTATUS
     TouchDirectory();
 
+    BOOLEAN
+    NamesAreOutdated();
+
     NTSTATUS
-    StampChangeTime();
+    RefreshNames();
+
+    NTSTATUS
+    StampChangeTime(
+        _In_ BOOLEAN MarkChanged);
+
+    UINT32
+    SecurityChangeFields() const;
 
     // ./write.cpp
     NTSTATUS
@@ -1346,6 +1364,7 @@ private:
     ULONG PendingEaInformation = 0;
     ULONG PendingReparseTag = 0;
     ULONG PendingStorageFlags = 0;
+    BOOLEAN DurableStateUnknown = FALSE;
     UCHAR WofProbeState = 0; /* 0 unknown, 1 absent/non-file, 2 present, 3 backed by a WIM and parsed on each read */
     ULONG WofAlgorithm = 0;
     ULONG WofChunkSize = 0;
@@ -1713,6 +1732,16 @@ private:
                                   _In_ ULONGLONG NewDataSize);
 } *PFileRecord;
 
+#define NTFS_FILE_RECORD_OPERATION(Fr) \
+    do { \
+        PFileRecord OperationRecord_ = reinterpret_cast<PFileRecord>(Fr); \
+        NTSTATUS OperationStatus_ = OperationRecord_ \
+            ? OperationRecord_->CheckDurableState() \
+            : STATUS_INVALID_PARAMETER; \
+        if (!NT_SUCCESS(OperationStatus_)) \
+            return OperationStatus_; \
+    } while (0)
+
 struct FileRecordExtentCacheEntry
 {
     PFileRecordExtentCacheEntry Next;
@@ -1821,7 +1850,8 @@ public:
     NTSTATUS
     FindNextFile(_In_  PFileRecord File,
                  _In_  PWCHAR FileName,
-                 _Out_ PULONGLONG FileRecordNumber);
+                 _Out_ PULONGLONG FileRecordNumber,
+                 _In_  BOOLEAN CanonicalizeName = FALSE);
 
     // ./get.cpp
     NTSTATUS
@@ -2093,7 +2123,8 @@ public:
     NTSTATUS
     GetFileRecordInDirectory(_In_  PFileRecord ParentDirectory,
                              _In_  PWCHAR Name,
-                             _Out_ PFileRecord* File);
+                             _Out_ PFileRecord* File,
+                             _In_  BOOLEAN CanonicalizeName = FALSE);
 
     NTSTATUS
     GetFileRecordFromMFTMirr(_In_  ULONG FileRecordNumber,
@@ -2104,7 +2135,8 @@ public:
                            _Out_ PFileRecord* File,
                            _In_ BOOLEAN ReturnReparse = FALSE,
                            _In_ BOOLEAN OpenFinalReparsePoint = TRUE,
-                           _Out_opt_ PULONG RemainingNameLength = NULL);
+                           _Out_opt_ PULONG RemainingNameLength = NULL,
+                           _In_ BOOLEAN CanonicalizeName = FALSE);
 
     NTSTATUS
     ReadFileRecord(

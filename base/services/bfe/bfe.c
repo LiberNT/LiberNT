@@ -17,13 +17,44 @@
 
 #include <windows.h>
 #include <winsvc.h>
+#include <winioctl.h>
 #include <stdio.h>
+#include <fwpmtypes.h>
+#include <drivers/wfp/wfpioctl.h>
 
 #define BFE_SERVICE_NAMEW L"BFE"
 
 static SERVICE_STATUS_HANDLE g_BfeStatusHandle = NULL;
 static SERVICE_STATUS        g_BfeStatus;
 static HANDLE                g_BfeStopEvent = NULL;
+
+static DWORD
+BfeReportEngineState(HANDLE Engine, FWPM_SERVICE_STATE State)
+{
+    ULONG Value = State;
+    DWORD Returned;
+
+    if (!DeviceIoControl(Engine, IOCTL_WFP_SERVICE_STATE, &Value, sizeof(Value), NULL, 0, &Returned, NULL))
+        return GetLastError();
+    return ERROR_SUCCESS;
+}
+
+static DWORD
+BfeOpenEngine(HANDLE *Engine)
+{
+    DWORD Error;
+
+    *Engine = CreateFileW(WFP_ENGINE_WIN32_NAME, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (*Engine == INVALID_HANDLE_VALUE)
+        return GetLastError();
+
+    Error = BfeReportEngineState(*Engine, FWPM_SERVICE_START_PENDING);
+    if (Error == ERROR_SUCCESS)
+        Error = BfeReportEngineState(*Engine, FWPM_SERVICE_RUNNING);
+    if (Error != ERROR_SUCCESS)
+        CloseHandle(*Engine);
+    return Error;
+}
 
 static VOID
 BfeReportStatus(DWORD State, DWORD ExitCode, DWORD WaitHint)
@@ -70,6 +101,9 @@ BfeControlHandler(DWORD Control, DWORD EventType, LPVOID EventData, LPVOID Ctx)
 static VOID WINAPI
 BfeServiceMain(DWORD Argc, LPWSTR* Argv)
 {
+    HANDLE Engine;
+    DWORD Error;
+
     (void)Argc; (void)Argv;
 
     g_BfeStatusHandle = RegisterServiceCtrlHandlerExW(
@@ -89,11 +123,22 @@ BfeServiceMain(DWORD Argc, LPWSTR* Argv)
         return;
     }
 
-    /* Real BFE would bring up its RPC endpoint and start the WFP filter
-     * engine here. This stub just reports RUNNING and waits for stop. */
+    Error = BfeOpenEngine(&Engine);
+    if (Error != ERROR_SUCCESS)
+    {
+        CloseHandle(g_BfeStopEvent);
+        g_BfeStopEvent = NULL;
+        BfeReportStatus(SERVICE_STOPPED, Error, 0);
+        return;
+    }
+
+    /* TODO: the RPC interface of the filtering engine is not served */
     BfeReportStatus(SERVICE_RUNNING, NO_ERROR, 0);
 
     WaitForSingleObject(g_BfeStopEvent, INFINITE);
+    BfeReportEngineState(Engine, FWPM_SERVICE_STOP_PENDING);
+    BfeReportEngineState(Engine, FWPM_SERVICE_STOPPED);
+    CloseHandle(Engine);
     CloseHandle(g_BfeStopEvent);
     g_BfeStopEvent = NULL;
 

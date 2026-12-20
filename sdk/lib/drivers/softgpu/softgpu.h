@@ -153,11 +153,14 @@ InbvGetGopFrameBufferInfo(
 #define SOFTGPU_PRESENT_CHUNK_ROWS      SOFTGPU_POINTER_MAX_HEIGHT
 #define SOFTGPU_MAX_DISPLAY_MODES       32UL
 #define SOFTGPU_EDID_SIZE               128UL
+#define SOFTGPU_DESKTOP_WORKING_SURFACE_COUNT 12UL
 #define SOFTGPU_ACPI_OUTPUT_SIZE        512UL
+#define SOFTGPU_ACPI_BCL_OUTPUT_SIZE    1024UL
 #define SOFTGPU_ACPI_DOD_ID_SCHEME      0x80000000UL
 #define SOFTGPU_ACPI_DOD_TYPE_MASK      0x00000F00UL
 #define SOFTGPU_ACPI_DOD_TYPE_INTERNAL  0x00000400UL
 #define SOFTGPU_ACPI_DOD_ADR_MASK       0x0000FFFFUL
+#define SOFTGPU_ACPI_MAX_LEGACY_OUTPUTS 16
 
 typedef struct _SOFTGPU_DISPLAY_MODE
 {
@@ -194,6 +197,26 @@ typedef enum _SOFTGPU_GPUVA_ACCESS
 } SOFTGPU_GPUVA_ACCESS;
 
 #define SOFTGPU_SUBMIT_RING_SIZE 1024
+
+#define SOFTGPU_APERTURE_BASE    0xC0000000UL
+
+typedef struct _SOFTGPU_APERTURE_RANGE
+{
+    LIST_ENTRY Link;
+    ULONGLONG  Address;
+    SIZE_T     Size;
+    PUCHAR     SystemVa;
+    LONG       References;
+    KEVENT     ZeroEvent;
+} SOFTGPU_APERTURE_RANGE, *PSOFTGPU_APERTURE_RANGE;
+
+/* CPU access to a run of segment addresses, held from acquire to release. */
+typedef struct _SOFTGPU_SEGMENT_VIEW
+{
+    PUCHAR                  Base;
+    SIZE_T                  Size;
+    PSOFTGPU_APERTURE_RANGE Range;
+} SOFTGPU_SEGMENT_VIEW, *PSOFTGPU_SEGMENT_VIEW;
 
 typedef struct _SOFTGPU_SUBMIT
 {
@@ -274,6 +297,10 @@ typedef struct _SOFTGPU_DEVICE
     PHYSICAL_ADDRESS    FrameBufferPhys;
     SIZE_T              FrameBufferSize;
     MEMORY_CACHING_TYPE FrameBufferCacheType;
+    /* Render-only adapters: the aperture segment and the system pages mapped into it. */
+    SIZE_T              ApertureSize;
+    KSPIN_LOCK          ApertureLock;
+    LIST_ENTRY          ApertureRanges;
     /* Optional platform-owned segment for constrained DMA workspaces. */
     PHYSICAL_ADDRESS    DmaWorkspacePhysical;
     SIZE_T              DmaWorkspaceSize;
@@ -285,6 +312,8 @@ typedef struct _SOFTGPU_DEVICE
      * display-engine register capable of flipping the firmware GOP base.
      */
     PVOID               Scanout;
+    /* The real scanout while the display is off and Scanout is a copy in memory */
+    PVOID               BlankedScanout;
     PHYSICAL_ADDRESS    ScanoutPhys;
     SIZE_T              ScanoutSize;
     ULONG               ScanoutPitch;
@@ -517,6 +546,11 @@ SoftGpuPlatformSetDisplayPower(
     _Inout_ PSOFTGPU_DEVICE Device,
     _In_ BOOLEAN On);
 
+NTSTATUS
+SoftGpuScanoutSetBlank(
+    _Inout_ PSOFTGPU_DEVICE Device,
+    _In_ BOOLEAN Blank);
+
 #if defined(SOFTGPU_PLATFORM_DRIVER_ENTRY)
 VOID
 SoftGpuPlatformDriverEntry(
@@ -609,6 +643,11 @@ BOOLEAN
 SoftGpuValidatePostDisplayInfo(
     _In_ const DXGK_DISPLAY_INFORMATION *DisplayInfo,
     _Out_ PULONGLONG VisibleLength);
+
+ULONG
+SoftGpuWorkingSurfaceCount(
+    _In_ ULONG Width,
+    _In_ ULONG Height);
 
 NTSTATUS
 SoftGpuAcquirePostDisplay(
@@ -1071,6 +1110,14 @@ SoftGpuValidateGpuVaRange(
     _In_ ULONGLONG Va,
     _In_ ULONGLONG SizeInBytes,
     _In_ SOFTGPU_GPUVA_ACCESS Access);
+
+SIZE_T
+SoftGpuSegmentSize(
+    _In_ PSOFTGPU_DEVICE Device);
+
+VOID
+SoftGpuReleaseApertureRanges(
+    _Inout_ PSOFTGPU_DEVICE Device);
 
 NTSTATUS
 APIENTRY

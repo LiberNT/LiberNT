@@ -271,6 +271,55 @@ START_TEST(ToolWindowCaption)
     DestroyWindow(Window);
 }
 
+START_TEST(ScreenCaption)
+{
+    HWND Window;
+    RECT WindowRect;
+    POINT ClientOrigin = { 0, 0 };
+    DWORD *Pixels;
+    int Height, Top, Bottom;
+
+    if (!IsThemeActive())
+    {
+        skip("Visual styles are not active\n");
+        return;
+    }
+
+    Window = CreateWindowExW(WS_EX_TOPMOST, L"STATIC", L"", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                             60, 60, 360, 160, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (!Window)
+        return;
+    SetForegroundWindow(Window);
+
+    GetWindowRect(Window, &WindowRect);
+    ClientToScreen(Window, &ClientOrigin);
+    Height = ClientOrigin.y - WindowRect.top;
+    ok(Height > 0 && Height < 100, "unexpected caption band height %d\n", Height);
+    if (Height <= 0 || Height >= 100)
+    {
+        DestroyWindow(Window);
+        return;
+    }
+
+    Pixels = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 4 * CAPTURE_WIDTH * Height * sizeof(DWORD));
+    ok(Pixels != NULL, "HeapAlloc failed\n");
+    if (Pixels)
+    {
+        DWORD *EmptySurface = Pixels, *EmptyScreen = Pixels + CAPTURE_WIDTH * Height;
+        DWORD *TextSurface = EmptyScreen + CAPTURE_WIDTH * Height, *TextScreen = TextSurface + CAPTURE_WIDTH * Height;
+        BOOL Composited = FALSE;
+
+        DwmIsCompositionEnabled(&Composited);
+        compose_title(Window, L"", EmptySurface, EmptyScreen, Height);
+        compose_title(Window, L"oooo", TextSurface, TextScreen, Height);
+        text_rows(EmptyScreen, TextScreen, Height, &Top, &Bottom);
+        ok(Top >= 0, "caption text is not on the screen, composition %d\n", Composited);
+        HeapFree(GetProcessHeap(), 0, Pixels);
+    }
+    DestroyWindow(Window);
+}
+
 static COLORREF
 paint_and_activate(HWND Window, LPARAM Parameter, COLORREF *Before)
 {
@@ -401,10 +450,8 @@ START_TEST(CustomCaptionInset)
 }
 
 static BOOL
-render_caption_button(PFN_THEME_DWM_DRAW_CAPTION_BUTTON Draw, HTHEME Theme, UINT Button, ULONG State,
-                      DWORD *Pixels)
+render_caption_button(PFN_THEME_DWM_DRAW_CAPTION_BUTTON Draw, UINT Button, ULONG State, BOOL Dark, DWORD *Pixels)
 {
-    static const int Parts[DWM_CAPTION_BUTTONS] = { WP_CLOSEBUTTON, WP_MAXBUTTON, WP_MINBUTTON };
     RECT Rect = { 0, 0, BUTTON_WIDTH, BUTTON_HEIGHT };
     BITMAPINFO Info;
     HBITMAP Bitmap, Old;
@@ -433,12 +480,7 @@ render_caption_button(PFN_THEME_DWM_DRAW_CAPTION_BUTTON Draw, HTHEME Theme, UINT
     for (i = 0; i < BUTTON_WIDTH * BUTTON_HEIGHT; i++)
         Bits[i] = BUTTON_KEY;
     Old = SelectObject(Dc, Bitmap);
-    if (Draw)
-        Drawn = Draw(Dc, &Rect, Button, State, TRUE, TRUE);
-    else
-        Drawn = SUCCEEDED(DrawThemeBackground(Theme, Dc, Parts[Button],
-                                              (State & DWM_CAPTION_STATE_HOT(Button)) ? CBS_HOT : CBS_NORMAL,
-                                              &Rect, NULL));
+    Drawn = Draw(Dc, &Rect, Button, State, TRUE, Dark);
     GdiFlush();
     for (i = 0; i < BUTTON_WIDTH * BUTTON_HEIGHT; i++)
         Pixels[i] = Bits[i] & 0x00FFFFFFu;
@@ -452,7 +494,7 @@ START_TEST(DwmCaptionButton)
 {
     static const char *Names[DWM_CAPTION_BUTTONS] = { "close", "maximize", "minimize" };
     PFN_THEME_DWM_DRAW_CAPTION_BUTTON Draw;
-    DWORD Dwm[BUTTON_WIDTH * BUTTON_HEIGHT], Theme[BUTTON_WIDTH * BUTTON_HEIGHT];
+    DWORD Dwm[BUTTON_WIDTH * BUTTON_HEIGHT], Light[BUTTON_WIDTH * BUTTON_HEIGHT];
     COLORREF Fill;
     HTHEME Window;
     BOOL DarkCaption;
@@ -484,13 +526,13 @@ START_TEST(DwmCaptionButton)
             ULONG State = Hot ? DWM_CAPTION_STATE_HOT(Button) : 0;
             BOOL Same;
 
-            ok(render_caption_button(Draw, NULL, Button, State, Dwm),
+            ok(render_caption_button(Draw, Button, State, TRUE, Dwm),
                "the DWM %s button (hot %u) was not drawn\n", Names[Button], Hot);
-            ok(render_caption_button(NULL, Window, Button, State, Theme),
-               "the theme %s button (hot %u) was not drawn\n", Names[Button], Hot);
-            Same = !memcmp(Dwm, Theme, sizeof(Dwm));
+            ok(render_caption_button(Draw, Button, State, FALSE, Light),
+               "the DWM %s button of a light window (hot %u) was not drawn\n", Names[Button], Hot);
+            Same = !memcmp(Dwm, Light, sizeof(Dwm));
             if (DarkCaption)
-                ok(Same, "a dark window's DWM %s button (hot %u) differs from the dark theme's\n",
+                ok(Same, "a dark window's DWM %s button (hot %u) does not follow the dark theme's caption rule\n",
                    Names[Button], Hot);
             else
                 ok(!Same, "a dark window's DWM %s button (hot %u) kept the light theme's\n",
@@ -524,7 +566,7 @@ static BOOL is_task_manager(HWND window)
 
     name = wcsrchr(image, L'\\');
     name = name ? name + 1 : image;
-    return !lstrcmpiW(name, L"taskmgr.exe") || !lstrcmpiW(name, L"taskmgr11.exe");
+    return !lstrcmpiW(name, L"taskmgr.exe");
 }
 
 static HWND foreground_root(void)

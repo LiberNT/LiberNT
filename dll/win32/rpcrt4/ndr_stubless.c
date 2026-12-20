@@ -42,6 +42,7 @@
 #include "cpsf.h"
 #include "ndr_misc.h"
 #include "ndr_stubless.h"
+#include "rpc_server.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(rpc);
 
@@ -216,7 +217,7 @@ static DWORD calc_arg_size(MIDL_STUB_MESSAGE *pStubMsg, PFORMAT_STRING pFormat)
         size = *(const WORD *)(pFormat + 8 + pStubMsg->CorrDespIncrement + offset);
         break;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case FC_SYSTEM_HANDLE:
         size = sizeof(HANDLE);
         break;
@@ -236,7 +237,7 @@ static DWORD calc_arg_size(MIDL_STUB_MESSAGE *pStubMsg, PFORMAT_STRING pFormat)
 
 void WINAPI NdrRpcSmSetClientToOsf(PMIDL_STUB_MESSAGE pMessage)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     pMessage->pfnAllocate = NdrRpcSmClientAllocate;
     pMessage->pfnFree = NdrRpcSmClientFree;
 #endif
@@ -413,7 +414,7 @@ static void client_free_handle(
                     pArg = ARG_FROM_OFFSET(pStubMsg->StackTop, pDesc->offset);
                 memcpy(&pObject, pArg, pDesc->flag_and_size & 0xf);
                 pGenPair = &pStubMsg->StubDesc->aGenericBindingRoutinePairs[pDesc->binding_routine_pair_index];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (hBinding) pGenPair->pfnUnbind(pObject, hBinding);
 #else
                 pGenPair->pfnUnbind(pObject, hBinding);
@@ -486,7 +487,7 @@ static size_t basetype_arg_size( unsigned char fc )
     }
 }
 
-#if defined(__REACTOS__) && defined(__riscv) && (__riscv_xlen == 64)
+#if defined(__LIBERNT__) && defined(__riscv) && (__riscv_xlen == 64)
 static void riscv64_widen_basetype( unsigned char fc, LONG_PTR *slot )
 {
     switch (fc)
@@ -566,7 +567,7 @@ void client_do_args( PMIDL_STUB_MESSAGE pStubMsg, PFORMAT_STRING pFormat, enum s
             {
                 if (params[i].attr.IsReturn && pRetVal) pArg = pRetVal;
                 call_unmarshaller(pStubMsg, &pArg, &params[i], 0);
-#if defined(__REACTOS__) && defined(__riscv) && (__riscv_xlen == 64)
+#if defined(__LIBERNT__) && defined(__riscv) && (__riscv_xlen == 64)
                 if (params[i].attr.IsReturn && pRetVal && params[i].attr.IsBasetype)
                     riscv64_widen_basetype( params[i].u.type_format_char, (LONG_PTR *)pRetVal );
 #endif
@@ -958,7 +959,7 @@ LONG_PTR WINAPI NdrpClientCall2( PMIDL_STUB_DESC pStubDesc, PFORMAT_STRING pForm
     }
     else
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         stubMsg.StubDesc = pStubDesc;
 #endif
         pFormat = convert_old_args( &stubMsg, pFormat, stack_size,
@@ -1341,7 +1342,7 @@ static LONG_PTR *stub_do_args(MIDL_STUB_MESSAGE *pStubMsg,
 
             if (params[i].attr.IsIn)
                 call_unmarshaller(pStubMsg, &pArg, &params[i], 0);
-#if defined(__REACTOS__) && defined(__riscv) && (__riscv_xlen == 64)
+#if defined(__LIBERNT__) && defined(__riscv) && (__riscv_xlen == 64)
             if (params[i].attr.IsIn && params[i].attr.IsBasetype && !params[i].attr.IsSimpleRef)
                 riscv64_widen_basetype( params[i].u.type_format_char,
                                         (LONG_PTR *)(pStubMsg->StackTop + params[i].stack_offset) );
@@ -1368,13 +1369,9 @@ static LONG_PTR *stub_do_args(MIDL_STUB_MESSAGE *pStubMsg,
  * NOTES
  *  Used by stubless MIDL-generated code.
  */
-LONG WINAPI NdrStubCall2(
-    struct IRpcStubBuffer * pThis,
-    struct IRpcChannelBuffer * pChannel,
-    PRPC_MESSAGE pRpcMsg,
-    DWORD * pdwStubPhase)
+static LONG ndr_stub_call( IRpcStubBuffer *pThis, IRpcChannelBuffer *pChannel, PRPC_MESSAGE pRpcMsg,
+                           DWORD *pdwStubPhase, const MIDL_SERVER_INFO *pServerInfo )
 {
-    const MIDL_SERVER_INFO *pServerInfo;
     const MIDL_STUB_DESC *pStubDesc;
     PFORMAT_STRING pFormat;
     MIDL_STUB_MESSAGE stubMsg;
@@ -1400,11 +1397,6 @@ LONG WINAPI NdrStubCall2(
     unsigned short BindingHandleOffset = (USHORT)-1;
 
     TRACE("pThis %p, pChannel %p, pRpcMsg %p, pdwStubPhase %p\n", pThis, pChannel, pRpcMsg, pdwStubPhase);
-
-    if (pThis)
-        pServerInfo = CStdStubBuffer_GetServerInfo(pThis);
-    else
-        pServerInfo = ((RPC_SERVER_INTERFACE *)pRpcMsg->RpcInterfaceInformation)->InterpreterInfo;
 
     pStubDesc = pServerInfo->pStubDesc;
     pFormat = pServerInfo->ProcString + pServerInfo->FmtStringOffset[pRpcMsg->ProcNum];
@@ -1434,7 +1426,7 @@ LONG WINAPI NdrStubCall2(
 
     /* use alternate memory allocation routines */
     if (pProcHeader->Oi_flags & Oi_RPCSS_ALLOC_USED)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           NdrRpcSsEnableAllocate(&stubMsg);
 #else
           FIXME("Set RPCSS memory allocation routines\n");
@@ -1623,7 +1615,7 @@ LONG WINAPI NdrStubCall2(
     if (pProcHeader->Oi_flags & Oi_FULL_PTR_USED)
         NdrFullPointerXlatFree(stubMsg.FullPtrXlatTables);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (pProcHeader->Oi_flags & Oi_RPCSS_ALLOC_USED)
         NdrRpcSsDisableAllocate(&stubMsg);
 #endif
@@ -1631,6 +1623,17 @@ LONG WINAPI NdrStubCall2(
     free(args);
 
     return S_OK;
+}
+
+static const MIDL_SERVER_INFO *get_server_info( IRpcStubBuffer *stub, PRPC_MESSAGE msg )
+{
+    if (stub) return CStdStubBuffer_GetServerInfo( stub );
+    return ((RPC_SERVER_INTERFACE *)msg->RpcInterfaceInformation)->InterpreterInfo;
+}
+
+LONG WINAPI NdrStubCall2( IRpcStubBuffer *stub, IRpcChannelBuffer *channel, PRPC_MESSAGE msg, DWORD *phase )
+{
+    return ndr_stub_call( stub, channel, msg, phase, get_server_info( stub, msg ) );
 }
 
 /***********************************************************************
@@ -1697,6 +1700,7 @@ static void do_ndr_async_client_call( const MIDL_STUB_DESC *pStubDesc, PFORMAT_S
     async_call_data = I_RpcAllocate(sizeof(*async_call_data) + sizeof(MIDL_STUB_MESSAGE) + sizeof(RPC_MESSAGE));
     if (!async_call_data) RpcRaiseException(RPC_X_NO_MEMORY);
     async_call_data->pProcHeader = pProcHeader;
+    async_call_data->cancelled = FALSE;
 
     async_call_data->pStubMsg = pStubMsg = (PMIDL_STUB_MESSAGE)(async_call_data + 1);
     pRpcMsg = (PRPC_MESSAGE)(pStubMsg + 1);
@@ -1910,6 +1914,15 @@ RPC_STATUS NdrpCompleteAsyncClientCall(RPC_ASYNC_STATE *pAsync, void *Reply)
     pStubMsg = async_call_data->pStubMsg;
     pProcHeader = async_call_data->pProcHeader;
 
+    if (RPCRT4_GetAsyncCallStatus(async_call_data) == RPC_S_ASYNC_CALL_PENDING)
+        return RPC_S_ASYNC_CALL_PENDING;
+    pAsync->StubInfo = NULL;
+    if (async_call_data->cancelled)
+    {
+        status = RPC_S_CALL_CANCELLED;
+        goto cleanup;
+    }
+
     /* order of phases:
      * 1. CALCSIZE - calculate the buffer size
      * 2. GETBUFFER - allocate the buffer
@@ -1966,6 +1979,8 @@ cleanup:
 
     /* free marshalling buffer */
     NdrFreeBuffer(pStubMsg);
+    if (async_call_data->cancelled)
+        RPCRT4_ReleaseBinding(pStubMsg->RpcMsg->Handle);
     client_free_handle(pStubMsg, pProcHeader, async_call_data->pHandleFormat, async_call_data->hBinding);
 
     I_RpcFree(pStubMsg->StackTop);
@@ -2117,6 +2132,7 @@ void RPC_ENTRY NdrAsyncServerCall(PRPC_MESSAGE pRpcMsg)
     const NDR_PROC_PARTIAL_OIF_HEADER *pOIFHeader = NULL;
     struct async_call_data *async_call_data;
     PRPC_ASYNC_STATE pAsync;
+    PRPC_MESSAGE pCallMsg;
     RPC_STATUS status;
 
     TRACE("%p\n", pRpcMsg);
@@ -2134,7 +2150,9 @@ void RPC_ENTRY NdrAsyncServerCall(PRPC_MESSAGE pRpcMsg)
     async_call_data->pProcHeader = pProcHeader;
 
     async_call_data->pStubMsg = (PMIDL_STUB_MESSAGE)(async_call_data + 1);
-    *(PRPC_MESSAGE)(async_call_data->pStubMsg + 1) = *pRpcMsg;
+    pCallMsg = (PRPC_MESSAGE)(async_call_data->pStubMsg + 1);
+    *pCallMsg = *pRpcMsg;
+    pCallMsg->ReservedForRuntime = NULL;
 
     if (pProcHeader->Oi_flags & Oi_HAS_RPCFLAGS)
     {
@@ -2188,7 +2206,7 @@ void RPC_ENTRY NdrAsyncServerCall(PRPC_MESSAGE pRpcMsg)
         RpcRaiseException(RPC_X_BAD_STUB_DATA);
     }
 
-    NdrServerInitializeNew(pRpcMsg, async_call_data->pStubMsg, pStubDesc);
+    NdrServerInitializeNew(pCallMsg, async_call_data->pStubMsg, pStubDesc);
 
     /* create the full pointer translation tables, if requested */
     if (pProcHeader->Oi_flags & Oi_FULL_PTR_USED)
@@ -2196,7 +2214,7 @@ void RPC_ENTRY NdrAsyncServerCall(PRPC_MESSAGE pRpcMsg)
 
     /* use alternate memory allocation routines */
     if (pProcHeader->Oi_flags & Oi_RPCSS_ALLOC_USED)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           NdrRpcSsEnableAllocate(async_call_data->pStubMsg);
 #else
           FIXME("Set RPCSS memory allocation routines\n");
@@ -2215,6 +2233,7 @@ void RPC_ENTRY NdrAsyncServerCall(PRPC_MESSAGE pRpcMsg)
         RpcRaiseException(status);
 
     pAsync->StubInfo = async_call_data;
+    pAsync->RuntimeInfo = pRpcMsg->Handle;
     TRACE("pAsync %p, pAsync->StubInfo %p, pFormat %p\n", pAsync, pAsync->StubInfo, async_call_data->pHandleFormat);
 
     /* add the implicit pAsync pointer as the first arg to the function */
@@ -2276,7 +2295,10 @@ void RPC_ENTRY NdrAsyncServerCall(PRPC_MESSAGE pRpcMsg)
     TRACE("INITOUT\n");
     async_call_data->retval_ptr = stub_do_args(async_call_data->pStubMsg, pFormat, STUBLESS_INITOUT, async_call_data->number_of_params);
 
-    /* 3. CALLSERVER */
+    async_call_data->deferred_call = RPCRT4_DeferCall(pRpcMsg, pAsync);
+    if (!async_call_data->deferred_call) RpcRaiseException(RPC_X_NO_MEMORY);
+
+    /* 3. CALLSERVER: the call can be answered, and freed, before this returns */
     TRACE("CALLSERVER\n");
     if (pServerInfo->ThunkTable && pServerInfo->ThunkTable[pRpcMsg->ProcNum])
         pServerInfo->ThunkTable[pRpcMsg->ProcNum](async_call_data->pStubMsg);
@@ -2285,99 +2307,120 @@ void RPC_ENTRY NdrAsyncServerCall(PRPC_MESSAGE pRpcMsg)
                          pOIFHeader);
 }
 
+static void marshal_async_server_call(struct async_call_data *data)
+{
+    MIDL_STUB_MESSAGE *pStubMsg = data->pStubMsg;
+    RPC_STATUS status;
+
+    stub_do_args(pStubMsg, data->pHandleFormat, STUBLESS_CALCSIZE, data->number_of_params);
+
+    pStubMsg->RpcMsg->BufferLength = pStubMsg->BufferLength;
+    status = I_RpcGetBuffer(pStubMsg->RpcMsg);
+    if (status != RPC_S_OK)
+    {
+        pStubMsg->RpcMsg->Buffer = NULL;
+        RpcRaiseException(status);
+    }
+    pStubMsg->Buffer = pStubMsg->RpcMsg->Buffer;
+
+    stub_do_args(pStubMsg, data->pHandleFormat, STUBLESS_MARSHAL, data->number_of_params);
+    pStubMsg->RpcMsg->BufferLength = pStubMsg->Buffer - (unsigned char *)pStubMsg->RpcMsg->Buffer;
+}
+
+static RPC_STATUS finish_async_server_call(RPC_ASYNC_STATE *pAsync, RPC_STATUS fault)
+{
+    struct async_call_data *data = pAsync->StubInfo;
+    MIDL_STUB_MESSAGE *pStubMsg = data->pStubMsg;
+    struct context_handle_list *previous;
+    RPC_STATUS status;
+
+    pStubMsg->RpcMsg->Buffer = NULL;
+    previous = RPCRT4_EnterDeferredCall(data->deferred_call);
+    if (!fault)
+    {
+        __TRY
+        {
+            marshal_async_server_call(data);
+        }
+        __EXCEPT_ALL
+        {
+            fault = GetExceptionCode();
+        }
+        __ENDTRY
+    }
+    stub_do_args(pStubMsg, data->pHandleFormat, STUBLESS_MUSTFREE, data->number_of_params);
+    stub_do_args(pStubMsg, data->pHandleFormat, STUBLESS_FREE, data->number_of_params);
+    RPCRT4_LeaveDeferredCall(data->deferred_call, previous);
+
+    status = RPCRT4_AnswerDeferredCall(data->deferred_call, pStubMsg->RpcMsg, fault);
+
+    /* FIXME: the correlation package and the full pointer tables are not freed */
+#ifdef __LIBERNT__
+    if (data->pProcHeader->Oi_flags & Oi_RPCSS_ALLOC_USED)
+        NdrRpcSsDisableAllocate(pStubMsg);
+#endif
+    I_RpcFree(pStubMsg->RpcMsg->Buffer);
+    free(pStubMsg->StackTop);
+    I_RpcFree(data);
+    I_RpcFree(pAsync);
+    return status;
+}
+
 RPC_STATUS NdrpCompleteAsyncServerCall(RPC_ASYNC_STATE *pAsync, void *Reply)
 {
-    /* pointer to start of stack where arguments start */
-    PMIDL_STUB_MESSAGE pStubMsg;
-    struct async_call_data *async_call_data;
-    /* the type of pass we are currently doing */
-    enum stubless_phase phase;
-    RPC_STATUS status = RPC_S_OK;
+    struct async_call_data *data = pAsync->StubInfo;
+
+    TRACE("pAsync %p, pAsync->StubInfo %p\n", pAsync, data);
+
+    if (!data)
+        return RPC_S_INVALID_ASYNC_HANDLE;
+
+    if (data->retval_ptr)
+        *data->retval_ptr = *(LONG_PTR *)Reply;
+    return finish_async_server_call(pAsync, RPC_S_OK);
+}
+
+RPC_STATUS NdrpAbortAsyncServerCall(RPC_ASYNC_STATE *pAsync, RPC_STATUS fault)
+{
+    TRACE("pAsync %p, fault 0x%lx\n", pAsync, fault);
 
     if (!pAsync->StubInfo)
         return RPC_S_INVALID_ASYNC_HANDLE;
-
-    async_call_data = pAsync->StubInfo;
-    pStubMsg = async_call_data->pStubMsg;
-
-    TRACE("pAsync %p, pAsync->StubInfo %p, pFormat %p\n", pAsync, pAsync->StubInfo, async_call_data->pHandleFormat);
-
-    if (async_call_data->retval_ptr)
-    {
-        TRACE("stub implementation returned 0x%Ix\n", *(LONG_PTR *)Reply);
-        *async_call_data->retval_ptr = *(LONG_PTR *)Reply;
-    }
-    else
-        TRACE("void stub implementation\n");
-
-    for (phase = STUBLESS_CALCSIZE; phase <= STUBLESS_FREE; phase++)
-    {
-        TRACE("phase = %d\n", phase);
-        switch (phase)
-        {
-        case STUBLESS_GETBUFFER:
-            if (async_call_data->pProcHeader->Oi_flags & Oi_OBJECT_PROC)
-            {
-                ERR("objects not supported\n");
-                free(async_call_data->pStubMsg->StackTop);
-                I_RpcFree(async_call_data);
-                I_RpcFree(pAsync);
-                RpcRaiseException(RPC_X_BAD_STUB_DATA);
-            }
-            else
-            {
-                pStubMsg->RpcMsg->BufferLength = pStubMsg->BufferLength;
-                /* allocate buffer for [out] and [ret] params */
-                status = I_RpcGetBuffer(pStubMsg->RpcMsg);
-                if (status)
-                    RpcRaiseException(status);
-                pStubMsg->Buffer = pStubMsg->RpcMsg->Buffer;
-            }
-            break;
-
-        case STUBLESS_CALCSIZE:
-        case STUBLESS_MARSHAL:
-        case STUBLESS_MUSTFREE:
-        case STUBLESS_FREE:
-            stub_do_args(pStubMsg, async_call_data->pHandleFormat, phase, async_call_data->number_of_params);
-            break;
-        default:
-            ERR("shouldn't reach here. phase %d\n", phase);
-            break;
-        }
-    }
-
-#if 0 /* FIXME */
-    if (ext_flags.HasNewCorrDesc)
-    {
-        /* free extra correlation package */
-        NdrCorrelationFree(pStubMsg);
-    }
-
-    if (Oif_flags.HasPipes)
-    {
-        /* NdrPipesDone(...) */
-    }
-
-    /* free the full pointer translation tables */
-    if (async_call_data->pProcHeader->Oi_flags & Oi_FULL_PTR_USED)
-        NdrFullPointerXlatFree(pStubMsg->FullPtrXlatTables);
-#endif
-
-#ifdef __REACTOS__
-    if (async_call_data->pProcHeader->Oi_flags & Oi_RPCSS_ALLOC_USED)
-        NdrRpcSsDisableAllocate(async_call_data->pStubMsg);
-#endif
-    /* free server function stack */
-    free(async_call_data->pStubMsg->StackTop);
-    I_RpcFree(async_call_data);
-    I_RpcFree(pAsync);
-
-    return S_OK;
+    return finish_async_server_call(pAsync, fault);
 }
 
 static const RPC_SYNTAX_IDENTIFIER ndr_syntax_id =
     {{0x8a885d04, 0x1ceb, 0x11c9, {0x9f, 0xe8, 0x08, 0x00, 0x2b, 0x10, 0x48, 0x60}}, {2, 0}};
+
+LONG WINAPI NdrStubCall3( void *stub, void *channel, PRPC_MESSAGE msg, DWORD *phase )
+{
+    const MIDL_SERVER_INFO *info = get_server_info( stub, msg );
+    ULONG_PTR i;
+
+    if (!stub && msg->TransferSyntax && memcmp( msg->TransferSyntax, &ndr_syntax_id, sizeof(ndr_syntax_id) ))
+        RpcRaiseException( RPC_S_UNSUPPORTED_TRANS_SYN );
+
+    if (!info->nCount) return ndr_stub_call( stub, channel, msg, phase, info );
+
+    for (i = 0; i < info->nCount; ++i)
+    {
+        const MIDL_SYNTAX_INFO *syntax = &info->pSyntaxInfo[i];
+        MIDL_SERVER_INFO server;
+        MIDL_STUB_DESC desc;
+
+        if (memcmp( &syntax->TransferSyntax, &ndr_syntax_id, sizeof(ndr_syntax_id) )) continue;
+        server = *info;
+        desc = *info->pStubDesc;
+        desc.pFormatTypes = syntax->TypeString;
+        desc.aUserMarshalQuadruple = syntax->aUserMarshalQuadruple;
+        server.pStubDesc = &desc;
+        server.ProcString = syntax->ProcString;
+        server.FmtStringOffset = syntax->FmtStringOffset;
+        return ndr_stub_call( stub, channel, msg, phase, &server );
+    }
+    RpcRaiseException( RPC_S_UNSUPPORTED_TRANS_SYN );
+    return RPC_S_UNSUPPORTED_TRANS_SYN;
+}
 
 LONG_PTR CDECL ndr64_client_call( MIDL_STUBLESS_PROXY_INFO *info,
         ULONG proc, void *retval, void **stack_top )

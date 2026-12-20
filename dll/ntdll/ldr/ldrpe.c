@@ -331,267 +331,6 @@ IatReady:
 
 NTSTATUS
 NTAPI
-LdrpHandleOneNewFormatImportDescriptor(IN LPWSTR DllPath OPTIONAL,
-                                       IN PLDR_DATA_TABLE_ENTRY LdrEntry,
-                                       IN PIMAGE_BOUND_IMPORT_DESCRIPTOR *BoundEntryPtr,
-                                       IN PIMAGE_BOUND_IMPORT_DESCRIPTOR FirstEntry)
-{
-    LPSTR ImportName = NULL, BoundImportName, ForwarderName;
-    NTSTATUS Status;
-    BOOLEAN AlreadyLoaded = FALSE, Stale;
-    PIMAGE_IMPORT_DESCRIPTOR ImportEntry;
-    PLDR_DATA_TABLE_ENTRY DllLdrEntry, ForwarderLdrEntry;
-    PIMAGE_BOUND_FORWARDER_REF ForwarderEntry;
-    PIMAGE_BOUND_IMPORT_DESCRIPTOR BoundEntry;
-    PPEB Peb = NtCurrentPeb();
-    ULONG i, IatSize;
-
-    /* Get the pointer to the bound entry */
-    BoundEntry = *BoundEntryPtr;
-
-    /* Get the name's VA */
-    BoundImportName = (LPSTR)FirstEntry + BoundEntry->OffsetModuleName;
-
-    /* Show debug message */
-    if (ShowSnaps)
-    {
-        DPRINT1("LDR: %wZ bound to %s\n", &LdrEntry->BaseDllName, BoundImportName);
-    }
-
-    /* Load the module for this entry */
-    Status = LdrpLoadImportModule(DllPath,
-                                  LdrEntry,
-                                  BoundImportName,
-                                  &DllLdrEntry,
-                                  &AlreadyLoaded);
-    if (!NT_SUCCESS(Status))
-    {
-        /* Show debug message */
-        if (ShowSnaps)
-        {
-            DPRINT1("LDR: %wZ failed to load import module %s; status = %x\n",
-                    &LdrEntry->BaseDllName,
-                    BoundImportName,
-                    Status);
-        }
-        goto Quickie;
-    }
-
-    /* Check if it wasn't already loaded */
-    if (!AlreadyLoaded)
-    {
-        /* Add it to our list */
-        InsertTailList(&Peb->Ldr->InInitializationOrderModuleList,
-                       &DllLdrEntry->InInitializationOrderLinks);
-    }
-
-    /* Check if the Bound Entry is now invalid */
-    if ((BoundEntry->TimeDateStamp != DllLdrEntry->TimeDateStamp) ||
-        ((ULONG_PTR)DllLdrEntry->DllBase != DllLdrEntry->OriginalBase))
-    {
-        /* Show debug message */
-        if (ShowSnaps)
-        {
-            DPRINT1("LDR: %wZ has stale binding to %s\n",
-                    &LdrEntry->BaseDllName,
-                    BoundImportName);
-        }
-
-        /* Remember it's become stale */
-        Stale = TRUE;
-    }
-    else
-    {
-        /* Show debug message */
-        if (ShowSnaps)
-        {
-            DPRINT1("LDR: %wZ has correct binding to %s\n",
-                    &LdrEntry->BaseDllName,
-                    BoundImportName);
-        }
-
-        /* Remember it's valid */
-        Stale = FALSE;
-    }
-
-    /* Get the forwarders */
-    ForwarderEntry = (PIMAGE_BOUND_FORWARDER_REF)(BoundEntry + 1);
-
-    /* Loop them */
-    for (i = 0; i < BoundEntry->NumberOfModuleForwarderRefs; i++)
-    {
-        /* Get the name */
-        ForwarderName = (LPSTR)FirstEntry + ForwarderEntry->OffsetModuleName;
-
-        /* Show debug message */
-        if (ShowSnaps)
-        {
-            DPRINT1("LDR: %wZ bound to %s via forwarder(s) from %wZ\n",
-                    &LdrEntry->BaseDllName,
-                    ForwarderName,
-                    &DllLdrEntry->BaseDllName);
-        }
-
-        /* Load the module */
-        Status = LdrpLoadImportModule(DllPath,
-                                      LdrEntry,
-                                      ForwarderName,
-                                      &ForwarderLdrEntry,
-                                      &AlreadyLoaded);
-        if (NT_SUCCESS(Status))
-        {
-            /* Loaded it, was it already loaded? */
-            if (!AlreadyLoaded)
-            {
-                /* Add it to our list */
-                InsertTailList(&Peb->Ldr->InInitializationOrderModuleList,
-                               &ForwarderLdrEntry->InInitializationOrderLinks);
-            }
-        }
-
-        /* Check if the Bound Entry is now invalid */
-        if (!(NT_SUCCESS(Status)) ||
-            (ForwarderEntry->TimeDateStamp != ForwarderLdrEntry->TimeDateStamp) ||
-            ((ULONG_PTR)ForwarderLdrEntry->DllBase != ForwarderLdrEntry->OriginalBase))
-        {
-            /* Show debug message */
-            if (ShowSnaps)
-            {
-                DPRINT1("LDR: %wZ has stale binding to %s\n",
-                        &LdrEntry->BaseDllName,
-                        ForwarderName);
-            }
-
-            /* Remember it's become stale */
-            Stale = TRUE;
-        }
-        else
-        {
-            /* Show debug message */
-            if (ShowSnaps)
-            {
-                DPRINT1("LDR: %wZ has correct binding to %s\n",
-                        &LdrEntry->BaseDllName,
-                        ForwarderName);
-            }
-
-            /* Remember it's valid */
-            Stale = FALSE;
-        }
-
-        /* Move to the next one */
-        ForwarderEntry++;
-    }
-
-    /* Set the next bound entry to the forwarder */
-    FirstEntry = (PIMAGE_BOUND_IMPORT_DESCRIPTOR)ForwarderEntry;
-
-    /* Check if the binding was stale */
-    if (Stale)
-    {
-        /* It was, so find the IAT entry for it */
-        ++LdrpNormalSnap;
-        ImportEntry = RtlImageDirectoryEntryToData(LdrEntry->DllBase,
-                                                   TRUE,
-                                                   IMAGE_DIRECTORY_ENTRY_IMPORT,
-                                                   &IatSize);
-
-        /* Make sure it has a name */
-        while (ImportEntry->Name)
-        {
-            /* Get the name */
-            ImportName = (LPSTR)((ULONG_PTR)LdrEntry->DllBase + ImportEntry->Name);
-
-            /* Compare it */
-            if (!_stricmp(ImportName, BoundImportName)) break;
-
-            /* Move to next entry */
-            ImportEntry++;
-        }
-
-        /* If we didn't find a name, fail */
-        if (!ImportEntry->Name)
-        {
-            /* Show debug message */
-            if (ShowSnaps)
-            {
-                DPRINT1("LDR: LdrpWalkImportTable - failing with"
-                        "STATUS_OBJECT_NAME_INVALID due to no import descriptor name\n");
-            }
-
-            /* Return error */
-            Status = STATUS_OBJECT_NAME_INVALID;
-            goto Quickie;
-        }
-
-        /* Show debug message */
-        if (ShowSnaps)
-        {
-            DPRINT1("LDR: Stale Bind %s from %wZ\n",
-                    ImportName,
-                    &LdrEntry->BaseDllName);
-        }
-
-        /* Snap the IAT Entry*/
-        Status = LdrpSnapIAT(DllLdrEntry,
-                             LdrEntry,
-                             ImportEntry,
-                             FALSE,
-                             NULL,
-                             DllPath);
-
-        /* Make sure we didn't fail */
-        if (!NT_SUCCESS(Status))
-        {
-            /* Show debug message */
-            if (ShowSnaps)
-            {
-                DPRINT1("LDR: %wZ failed to load import module %s; status = %x\n",
-                        &LdrEntry->BaseDllName,
-                        BoundImportName,
-                        Status);
-            }
-
-            /* Return */
-            goto Quickie;
-        }
-    }
-
-    /* All done */
-    Status = STATUS_SUCCESS;
-
-Quickie:
-    /* Write where we are now and return */
-    *BoundEntryPtr = FirstEntry;
-    return Status;
-}
-
-NTSTATUS
-NTAPI
-LdrpHandleNewFormatImportDescriptors(IN LPWSTR DllPath OPTIONAL,
-                                    IN PLDR_DATA_TABLE_ENTRY LdrEntry,
-                                    IN PIMAGE_BOUND_IMPORT_DESCRIPTOR BoundEntry)
-{
-    PIMAGE_BOUND_IMPORT_DESCRIPTOR FirstEntry = BoundEntry;
-    NTSTATUS Status;
-
-    /* Make sure we have a name */
-    while (BoundEntry->OffsetModuleName)
-    {
-        /* Parse this descriptor */
-        Status = LdrpHandleOneNewFormatImportDescriptor(DllPath,
-                                                        LdrEntry,
-                                                        &BoundEntry,
-                                                        FirstEntry);
-        if (!NT_SUCCESS(Status)) return Status;
-    }
-
-    /* Done */
-    return STATUS_SUCCESS;
-}
-
-NTSTATUS
-NTAPI
 LdrpHandleOneOldFormatImportDescriptor(IN LPWSTR DllPath OPTIONAL,
                                        IN PLDR_DATA_TABLE_ENTRY LdrEntry,
                                        IN PIMAGE_IMPORT_DESCRIPTOR *ImportEntry,
@@ -775,9 +514,8 @@ LdrpWalkImports(IN LPWSTR DllPath OPTIONAL,
     RTL_CALLER_ALLOCATED_ACTIVATION_CONTEXT_STACK_FRAME_EXTENDED ActCtx;
     PPEB Peb = NtCurrentPeb();
     NTSTATUS Status = STATUS_SUCCESS, Status2;
-    PIMAGE_BOUND_IMPORT_DESCRIPTOR BoundEntry = NULL;
     PIMAGE_IMPORT_DESCRIPTOR ImportEntry;
-    ULONG BoundSize, IatSize;
+    ULONG IatSize;
 
     DPRINT("LdrpWalkImportDescriptor - BEGIN (%wZ %p '%S')\n", &LdrEntry->BaseDllName, LdrEntry, DllPath);
 
@@ -833,40 +571,16 @@ LdrpWalkImports(IN LPWSTR DllPath OPTIONAL,
     RtlActivateActivationContextUnsafeFast(&ActCtx,
                                            LdrEntry->EntryPointActivationContext);
 
-    /* Check if we were redirected */
-    if (!(LdrEntry->Flags & LDRP_REDIRECTED))
-    {
-        /* Get the Bound IAT */
-        BoundEntry = RtlImageDirectoryEntryToData(LdrEntry->DllBase,
-                                                  TRUE,
-                                                  IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT,
-                                                  &BoundSize);
-    }
-
-    /* Get the regular IAT, for fallback */
     ImportEntry = RtlImageDirectoryEntryToData(LdrEntry->DllBase,
                                                TRUE,
                                                IMAGE_DIRECTORY_ENTRY_IMPORT,
                                                &IatSize);
 
-    /* Check if we got at least one */
-    if ((BoundEntry) || (ImportEntry))
+    if (ImportEntry)
     {
-        /* Do we have a Bound IAT */
-        if (BoundEntry)
-        {
-            /* Handle the descriptor */
-            Status = LdrpHandleNewFormatImportDescriptors(DllPath,
-                                                          LdrEntry,
-                                                          BoundEntry);
-        }
-        else
-        {
-            /* Handle the descriptor */
-            Status = LdrpHandleOldFormatImportDescriptors(DllPath,
-                                                          LdrEntry,
-                                                          ImportEntry);
-        }
+        Status = LdrpHandleOldFormatImportDescriptors(DllPath,
+                                                      LdrEntry,
+                                                      ImportEntry);
 
         /* Check the status of the handlers */
         if (NT_SUCCESS(Status))

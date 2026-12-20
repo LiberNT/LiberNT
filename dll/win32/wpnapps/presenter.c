@@ -10,6 +10,9 @@
 #include <shlwapi.h>
 #include <mmsystem.h>
 #include <wincodec.h>
+#include <libernt/shelltoast.h>
+
+C_ASSERT(SHELL_TOAST_KEY_LENGTH == STORE_NAME_LENGTH);
 
 #define TIMER_DISMISS 1
 #define TIMER_SCHEDULE 2
@@ -80,6 +83,7 @@ struct popup
     UINT duration;
     BOOL persistent;
     BOOL hover;
+    BOOL shell;
     DWORD data_revision;
     UINT dpi;
     BOOL dark;
@@ -701,6 +705,8 @@ static void layout_stack(void)
     y = work.bottom;
     LIST_FOR_EACH_ENTRY_REV(popup, &visible_popups, struct popup, entry)
     {
+        if (!popup->hwnd)
+            continue;
         y -= scale(popup, TOAST_MARGIN) + popup->height;
         SetWindowPos(popup->hwnd, HWND_TOPMOST, work.right - scale(popup, TOAST_MARGIN) - popup->width, y,
                      popup->width, popup->height, SWP_NOACTIVATE);
@@ -889,10 +895,57 @@ static struct popup *find_popup(struct list *list, const WCHAR *key)
 
 static void show_next_pending(void);
 
+static BOOL shell_send(ULONG_PTR kind, void *payload, DWORD size)
+{
+    COPYDATASTRUCT data = {kind, size, payload};
+    DWORD_PTR result = 0;
+    HWND tray = FindWindowW(L"Shell_TrayWnd", NULL);
+
+    if (!tray || !SendMessageTimeoutW(tray, WM_COPYDATA, (WPARAM)presenter_window, (LPARAM)&data,
+                                      SMTO_ABORTIFHUNG | SMTO_BLOCK, 5000, &result))
+        return FALSE;
+    return result != 0;
+}
+
+static BOOL shell_show(struct popup *popup)
+{
+    SHELL_TOAST_SHOW_DATA *show;
+    BOOL shown;
+
+    /* TODO: toasts with buttons, inputs, progress or no timeout keep the platform pop-up until the shell draws them */
+    if (popup->button_count || popup->field_count || popup->progress.present || popup->persistent)
+        return FALSE;
+    if (!(show = calloc(1, sizeof(*show))))
+        return FALSE;
+    show->Reply = (ULONG_PTR)presenter_window;
+    lstrcpynW(show->Key, popup->key, ARRAYSIZE(show->Key));
+    lstrcpynW(show->IconPath, popup->identity.icon_path, ARRAYSIZE(show->IconPath));
+    show->IconIndex = popup->identity.icon_index;
+    lstrcpynW(show->App, popup->identity.display_name, ARRAYSIZE(show->App));
+    if (popup->title)
+        lstrcpynW(show->Title, popup->title, ARRAYSIZE(show->Title));
+    if (popup->body)
+        lstrcpynW(show->Text, popup->body, ARRAYSIZE(show->Text));
+    shown = shell_send(SHELL_TOAST_SHOW, show, sizeof(*show));
+    free(show);
+    return shown;
+}
+
+static void shell_close(struct popup *popup)
+{
+    SHELL_TOAST_KEY_DATA close = {{0}};
+
+    popup->shell = FALSE;
+    lstrcpynW(close.Key, popup->key, ARRAYSIZE(close.Key));
+    shell_send(SHELL_TOAST_CLOSE, &close, sizeof(close));
+}
+
 static void close_popup(struct popup *popup)
 {
-    BOOL visible = popup->hwnd != NULL;
+    BOOL visible = popup->hwnd != NULL || popup->shell;
 
+    if (popup->shell)
+        shell_close(popup);
     list_remove(&popup->entry);
     if (popup->hwnd)
     {
@@ -1118,6 +1171,12 @@ static void play_audio(struct popup *popup)
 
 static void display_popup(struct popup *popup)
 {
+    if (shell_show(popup))
+    {
+        popup->shell = TRUE;
+        play_audio(popup);
+        return;
+    }
     popup->hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, popup_class, popup->title,
                                   WS_POPUP | WS_CLIPCHILDREN, 0, 0, 0, 0, NULL, NULL, wpnapps_instance, popup);
     if (!popup->hwnd)
@@ -1155,6 +1214,12 @@ static void refresh_popup(struct popup *popup)
 {
     free_content(popup);
     parse_content(popup);
+    if (popup->shell && !shell_show(popup))
+    {
+        shell_close(popup);
+        display_popup(popup);
+        return;
+    }
     if (popup->hwnd)
     {
         create_fields(popup);
@@ -1244,10 +1309,69 @@ static void host_sync(void)
     schedule_host_scan(presenter_window, TIMER_SCHEDULE);
 }
 
+static void shell_result(const SHELL_TOAST_KEY_DATA *result)
+{
+    WCHAR key[STORE_NAME_LENGTH], *arguments, *type;
+    struct popup *popup;
+
+    lstrcpynW(key, result->Key, ARRAYSIZE(key));
+    if (!(popup = find_popup(&visible_popups, key)) || !popup->shell)
+        return;
+    popup->shell = FALSE;
+    switch (result->Outcome)
+    {
+    case ShellToastActivated:
+        arguments = popup->launch ? wcsdup(popup->launch) : NULL;
+        type = popup->activation_type ? wcsdup(popup->activation_type) : NULL;
+        activate_popup(popup, arguments, type);
+        free(arguments);
+        free(type);
+        break;
+    case ShellToastClosed:
+        finish_popup(popup, ToastDismissalReason_UserCanceled, TRUE);
+        break;
+    default:
+        finish_popup(popup, ToastDismissalReason_TimedOut, FALSE);
+        break;
+    }
+}
+
+static void shell_restart(void)
+{
+    struct popup *popup;
+
+    LIST_FOR_EACH_ENTRY(popup, &visible_popups, struct popup, entry)
+    {
+        if (popup->shell && !shell_show(popup))
+        {
+            popup->shell = FALSE;
+            display_popup(popup);
+        }
+    }
+}
+
 static LRESULT CALLBACK host_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
+    static UINT taskbar_created;
+    const COPYDATASTRUCT *data;
+
+    if (!taskbar_created)
+        taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
+    if (message == taskbar_created)
+    {
+        shell_restart();
+        return 0;
+    }
     switch (message)
     {
+    case WM_COPYDATA:
+        data = (const COPYDATASTRUCT *)lparam;
+        if (!data || data->dwData != SHELL_TOAST_RESULT || data->cbData != sizeof(SHELL_TOAST_KEY_DATA) ||
+            !data->lpData || (HWND)wparam != FindWindowW(L"Shell_TrayWnd", NULL))
+            return FALSE;
+        shell_result((const SHELL_TOAST_KEY_DATA *)data->lpData);
+        return TRUE;
+
     case WM_TIMER:
         if (wparam == TIMER_SCHEDULE)
             schedule_host_scan(hwnd, TIMER_SCHEDULE);

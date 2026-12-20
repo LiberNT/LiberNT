@@ -1259,6 +1259,25 @@ USBH_FdoStartDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
 }
 
 
+/* An unplugged device leaves the port under this lock, at any time during the enumeration */
+static
+PDEVICE_OBJECT
+USBH_ReferencePortDevice(
+    _In_ PUSBHUB_FDO_EXTENSION HubExtension,
+    _In_ PUSBHUB_PORT_DATA PortData)
+{
+    PDEVICE_OBJECT PortDevice;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&HubExtension->RelationsWorkerSpinLock, &OldIrql);
+    PortDevice = PortData->DeviceObject;
+    if (PortDevice)
+        ObReferenceObject(PortDevice);
+    KeReleaseSpinLock(&HubExtension->RelationsWorkerSpinLock, OldIrql);
+
+    return PortDevice;
+}
+
 /*
  * Perform the actual port enumeration for a hub: debounce, reset and
  * create a PDO for every port with a (possibly latched) connect change.
@@ -1288,6 +1307,7 @@ USBH_EnumerateHubPorts(
     PUSBHUB_DEBOUNCE_ENTRY DebounceEntries = NULL;
     ULONG DebounceCount;
     UCHAR DebounceMap[256];
+    KIRQL OldIrql;
 
     InterlockedIncrement(&HubExtension->PendingRequestCount);
 
@@ -1492,7 +1512,7 @@ EnumStart:
                Port,
                USBH_PortStatusIsConnected(&PortData->PortStatus));
 
-        PdoDevice = PortData->DeviceObject;
+        PdoDevice = USBH_ReferencePortDevice(HubExtension, PortData);
 
         /* If we believe a device is present but no PDO exists, force the
          * connect bits so the enumeration path below will create one. */
@@ -1516,7 +1536,7 @@ EnumStart:
                         Port);
         }
 
-        if (PortData->DeviceObject)
+        if (PdoDevice)
         {
             PdoExtension = PdoDevice->DeviceExtension;
 
@@ -1570,6 +1590,8 @@ EnumStart:
                         USBD_RemoveDeviceEx(HubExtension, DeviceHandle, 0);
                         USBH_SyncDisablePort(HubExtension, Port);
                     }
+
+                    ObDereferenceObject(PdoDevice);
                 }
 
                 PortData->DeviceObject = NULL;
@@ -1580,8 +1602,6 @@ EnumStart:
 
         if (PdoDevice)
         {
-            ObReferenceObject(PdoDevice);
-
             PdoDevice->Flags |= DO_POWER_PAGABLE;
             PdoDevice->Flags &= ~DO_DEVICE_INITIALIZING;
 
@@ -1648,10 +1668,14 @@ EnumStart:
                 {
                     USBH_Wait(500);
 
-                    if (PortData->DeviceObject)
+                    KeAcquireSpinLock(&HubExtension->RelationsWorkerSpinLock, &OldIrql);
+                    PdoDevice = PortData->DeviceObject;
+                    PortData->DeviceObject = NULL;
+                    KeReleaseSpinLock(&HubExtension->RelationsWorkerSpinLock, OldIrql);
+
+                    if (PdoDevice)
                     {
-                        IoDeleteDevice(PortData->DeviceObject);
-                        PortData->DeviceObject = NULL;
+                        IoDeleteDevice(PdoDevice);
                         PortData->ConnectionStatus = NoDeviceConnected;
                     }
 
@@ -1680,7 +1704,11 @@ EnumStart:
 
             if (NT_SUCCESS(NtStatus))
             {
-                PdoExtension = PortData->DeviceObject->DeviceExtension;
+                PdoDevice = USBH_ReferencePortDevice(HubExtension, PortData);
+                if (!PdoDevice)
+                    continue;
+
+                PdoExtension = PdoDevice->DeviceExtension;
 
                 if (!(PdoExtension->PortPdoFlags & USBHUB_PDO_FLAG_PORT_LOW_SPEED) &&
                     !(PdoExtension->PortPdoFlags & USBHUB_PDO_FLAG_PORT_HIGH_SPEED) &&
@@ -1692,12 +1720,10 @@ EnumStart:
                     }
                 }
 
-                ObReferenceObject(PortData->DeviceObject);
+                DeviceRelations->Objects[DeviceRelations->Count] = PdoDevice;
 
-                DeviceRelations->Objects[DeviceRelations->Count] = PortData->DeviceObject;
-
-                PortData->DeviceObject->Flags |= DO_POWER_PAGABLE;
-                PortData->DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
+                PdoDevice->Flags |= DO_POWER_PAGABLE;
+                PdoDevice->Flags &= ~DO_DEVICE_INITIALIZING;
 
                 DeviceRelations->Count++;
 
@@ -1725,11 +1751,11 @@ PortEnumerationFailure:
             HubExtension->HubFlags |= USBHUB_FDO_FLAG_DEVICE_FAILED;
         }
 
-        if (PortData->DeviceObject)
+        PdoDevice = USBH_ReferencePortDevice(HubExtension, PortData);
+        if (PdoDevice)
         {
-            ObReferenceObject(PortData->DeviceObject);
-            PortData->DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
-            DeviceRelations->Objects[DeviceRelations->Count++] = PortData->DeviceObject;
+            PdoDevice->Flags &= ~DO_DEVICE_INITIALIZING;
+            DeviceRelations->Objects[DeviceRelations->Count++] = PdoDevice;
         }
     }
 
@@ -2813,15 +2839,16 @@ USBH_PdoQueryDeviceText(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
             }
 
             if (!NT_SUCCESS(Status) ||
-                Descriptor->bLength <= sizeof(USB_COMMON_DESCRIPTOR))
+                Descriptor->bLength < sizeof(USB_STRING_DESCRIPTOR))
             {
                 Status = STATUS_UNSUCCESSFUL;
             }
 
             if (NT_SUCCESS(Status))
             {
-                Length = Descriptor->bLength -
-                         FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString);
+                /* An odd length ends with half a character, which is left out */
+                Length = (Descriptor->bLength -
+                          FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString)) & ~(sizeof(WCHAR) - 1);
 
                 DeviceText = ExAllocatePoolWithTag(PagedPool,
                                                    Length + sizeof(UNICODE_NULL),
@@ -3199,6 +3226,8 @@ USBH_PdoRemoveDevice(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
 
             if (PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_DELETE_PENDING)
             {
+                KeAcquireSpinLock(&HubExtension->RelationsWorkerSpinLock, &Irql);
+
                 Pdo = PortData->DeviceObject;
 
                 if (Pdo)
@@ -3214,6 +3243,8 @@ USBH_PdoRemoveDevice(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
                                        &PortExt->PortLink);
                     }
                 }
+
+                KeReleaseSpinLock(&HubExtension->RelationsWorkerSpinLock, Irql);
             }
         }
 

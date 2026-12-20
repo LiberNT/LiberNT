@@ -113,7 +113,7 @@ PspUnlinkProcess(
         RemoveEntryList(&Process->ActiveProcessLinks);
         ExReleasePushLockExclusive(&PspActiveProcessLock);
         KeLeaveCriticalRegion();
-        Process->ProcessInserted = FALSE;
+        PspClearProcessFlag(Process, PSF_PROCESS_INSERTED_BIT);
     }
 
     if (Process->UniqueProcessId != NULL)
@@ -347,7 +347,7 @@ PspInsertProcess(
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&PspActiveProcessLock);
     InsertTailList(&PsActiveProcessHead, &Process->ActiveProcessLinks);
-    Process->ProcessInserted = TRUE;
+    PspSetProcessFlag(Process, PSF_PROCESS_INSERTED_BIT);
     ExReleasePushLockExclusive(&PspActiveProcessLock);
     KeLeaveCriticalRegion();
 

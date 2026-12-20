@@ -9,6 +9,12 @@
 
 #include <mm/include/mm.h>
 
+typedef struct _MI_AGED_RANGE
+{
+    ULONG64 Start;
+    ULONG64 End;
+} MI_AGED_RANGE, *PMI_AGED_RANGE;
+
 static
 BOOLEAN
 MiTrimPage(
@@ -17,7 +23,7 @@ MiTrimPage(
     _In_ ULONG64 VirtualAddress,
     _Inout_ PMI_PTE Slot,
     _In_ ULONG TableFrame,
-    _In_ BOOLEAN Aggressive)
+    _Inout_opt_ PMI_AGED_RANGE Aged)
 {
     PMI_SYSTEM System = Space->System;
     MI_PTE Pte = MiArchPteRead(Slot);
@@ -39,14 +45,18 @@ MiTrimPage(
     if (MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_PAGE_TABLE)
         return FALSE;
 
-    if (!Aggressive && MiArchPteIsAccessed(Pte))
+    if (Aged != NULL && MiArchPteIsAccessed(Pte))
     {
         while (!MiArchPteCompareExchange(Slot, Pte, MiArchPteSetAccessed(Pte, FALSE)))
         {
             Pte = MiArchPteRead(Slot);
             MI_ASSERT(MiArchPteIsValid(Pte) && MiArchPteFrame(Pte) == Frame);
         }
-        MiArchTlbInvalidate(VirtualAddress, 1, TRUE);
+        if (VirtualAddress < Aged->Start)
+            Aged->Start = VirtualAddress;
+        if (VirtualAddress + PAGE_SIZE > Aged->End)
+            Aged->End = VirtualAddress + PAGE_SIZE;
+        MI_ASSERT(Aged->Start < Aged->End);
         return FALSE;
     }
 
@@ -90,6 +100,7 @@ MiTrimAddressSpace(
     _In_ ULONG PageTarget,
     _In_ BOOLEAN Aggressive)
 {
+    MI_AGED_RANGE Aged = {~0ULL, 0};
     ULONG Trimmed = 0;
     ULONG64 Origin;
     ULONG Pass;
@@ -140,7 +151,7 @@ MiTrimAddressSpace(
                     continue;
                 }
 
-                if (MiTrimPage(Space, Vad, Va, Slot, TableFrame, Aggressive))
+                if (MiTrimPage(Space, Vad, Va, Slot, TableFrame, Aggressive ? NULL : &Aged))
                     Trimmed++;
 
                 Va += PAGE_SIZE;
@@ -157,6 +168,9 @@ MiTrimAddressSpace(
                 Space->TrimCursor = Origin;
         }
     }
+
+    if (Aged.End != 0)
+        MiArchTlbInvalidate(Aged.Start, (Aged.End - Aged.Start) >> PAGE_SHIFT, TRUE);
 
     MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
     return Trimmed;
@@ -212,7 +226,7 @@ MiTrimRange(
                 continue;
             }
 
-            if (MiTrimPage(Space, Vad, Va, Slot, TableFrame, TRUE))
+            if (MiTrimPage(Space, Vad, Va, Slot, TableFrame, NULL))
                 Trimmed++;
 
             Va += PAGE_SIZE;
@@ -619,7 +633,46 @@ MiTakeModifiedNeighbor(
 }
 
 ULONG
-MiWriteModifiedPages(
+MiWriteModifiedFilePages(
+    _Inout_ PMI_SYSTEM System,
+    _In_ ULONG MaximumPages)
+{
+    ULONG64 Listed = 0;
+    ULONG Written = 0;
+    ULONG Attempts;
+    ULONG Shard;
+
+    for (Shard = 0; Shard < RTL_NUMBER_OF(System->Pfn.Shard) && Listed < MaximumPages; Shard++)
+        Listed += MI_ATOMIC_READ64(&System->Pfn.Shard[Shard].List[MI_PFN_LIST_MODIFIED_FILE].Count);
+
+    for (Attempts = 0; Attempts < Listed && Attempts < MaximumPages; Attempts++)
+    {
+        ULONG Frame = MiPfnTakeModified(&System->Pfn, TRUE);
+        NTSTATUS Status;
+
+        if (Frame == MI_FRAME_INVALID)
+            break;
+
+        MI_ASSERT(MiPfnTracked(&System->Pfn, Frame));
+        MI_ASSERT(MI_PFN_FLAGS(&System->Pfn.Pfn[Frame]) & MI_PFN_FLAG_IN_FLIGHT);
+        MI_ASSERT(MI_PFN_FLAGS(&System->Pfn.Pfn[Frame]) & MI_PFN_FLAG_PROTOTYPE);
+        Status = MiWritePrototypePage(System, Frame);
+
+        /* The page of a busy file went back to the modified list. */
+        if (Status == STATUS_CANT_WAIT)
+            continue;
+        if (!NT_SUCCESS(Status))
+            break;
+        Written++;
+    }
+
+    MI_ASSERT(Written <= MaximumPages);
+    return Written;
+}
+
+static
+ULONG
+MiWriteModifiedPageFilePages(
     _Inout_ PMI_SYSTEM System,
     _In_ ULONG MaximumPages)
 {
@@ -627,10 +680,14 @@ MiWriteModifiedPages(
     ULONG Frames[MI_MAX_FILE_WRITE_PAGES];
     ULONG64 Slots[MI_MAX_FILE_WRITE_PAGES];
     BOOLEAN ClusterReused[MI_MAX_FILE_WRITE_PAGES];
-    ULONG Limit = (PageFile != NULL && PageFile->Ops.WriteFrames != NULL) ? MI_MAX_FILE_WRITE_PAGES : 1;
+    ULONG Limit;
     ULONG Count = 0;
     ULONG Written = 0;
     ULONG Attempts = 0;
+
+    if (PageFile == NULL)
+        return 0;
+    Limit = (PageFile->Ops.WriteFrames != NULL) ? MI_MAX_FILE_WRITE_PAGES : 1;
 
     while (Written + Count < MaximumPages && Attempts++ < MaximumPages)
     {
@@ -643,7 +700,7 @@ MiWriteModifiedPages(
         KIRQL OldIrql;
 
         if (Frame == MI_FRAME_INVALID)
-            Frame = MiPfnTakeModified(&System->Pfn);
+            Frame = MiPfnTakeModified(&System->Pfn, FALSE);
         if (Frame == MI_FRAME_INVALID)
             break;
 
@@ -655,38 +712,7 @@ MiWriteModifiedPages(
         Original = Entry->OriginalPte;
         MiPfnUnlock(&System->Pfn, Frame, OldIrql);
 
-        if ((MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_PROTOTYPE) && MiSoftKind(Original) == MiSoftSubsection)
-        {
-            if (Count != 0)
-            {
-                Status = MiWritePageFileCluster(System, Frames, Slots, ClusterReused, Count);
-                if (!NT_SUCCESS(Status))
-                {
-                    MiPfnWriteComplete(&System->Pfn, Frame, 0, FALSE);
-                    return Written;
-                }
-
-                Written += Count;
-                Count = 0;
-            }
-
-            Status = MiWritePrototypePage(System, Frame);
-
-            /* The page of a busy file went back to the modified list. */
-            if (Status == STATUS_CANT_WAIT)
-                continue;
-            if (!NT_SUCCESS(Status))
-                break;
-            Written++;
-            continue;
-        }
-
-        if (PageFile == NULL)
-        {
-            MiPfnWriteComplete(&System->Pfn, Frame, 0, FALSE);
-            continue;
-        }
-
+        MI_ASSERT(!(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_PROTOTYPE) || MiSoftKind(Original) != MiSoftSubsection);
         Reused = (BOOLEAN)(MiSoftKind(Original) == MiSoftPageFile);
         Slot = Reused ? MiSoftValue(Original) : MiPageFileReserveSlot(PageFile);
         MI_ASSERT(!Reused || Slot != 0);
@@ -733,4 +759,14 @@ MiWriteModifiedPages(
         Written += Count;
 
     return Written;
+}
+
+ULONG
+MiWriteModifiedPages(
+    _Inout_ PMI_SYSTEM System,
+    _In_ ULONG MaximumPages)
+{
+    ULONG Written = MiWriteModifiedFilePages(System, MaximumPages);
+
+    return Written + MiWriteModifiedPageFilePages(System, MaximumPages - Written);
 }

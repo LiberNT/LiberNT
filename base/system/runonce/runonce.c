@@ -1,181 +1,270 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS runonce.exe
- * FILE:            base/system/runonce/runonce.c
- * PROGRAMMER:      Dmitry Chapyshev (dmitry@reactos.org)
+ * PROJECT:     LiberNT one-time startup programs
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Run the programs registered to start once
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
 #include "runonce.h"
 
-static
-DWORD
-WINAPI
-StartApplication(LPVOID lpDlg)
+#define RUNONCE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce"
+#define RUNONCEEX_KEY RUNONCE_KEY L"Ex"
+#define SETUP_KEY RUNONCE_KEY L"\\Setup"
+
+typedef struct _RUN_ENTRY
 {
-    HWND hList = GetDlgItem((HWND)lpDlg, IDC_COMP_LIST);
-    INT Index, Count = SendMessage(hList, LB_GETCOUNT, 0, 0);
-    PROCESS_INFORMATION pi;
-    STARTUPINFOW si;
-    TCHAR szData[MAX_PATH];
+    PWSTR Name;
+    PWSTR Command;
+} RUN_ENTRY, *PRUN_ENTRY;
+
+static VOID
+RunProgram(PWSTR Command, WORD Show)
+{
+    PROCESS_INFORMATION Process;
+    STARTUPINFOW Startup = { sizeof(Startup) };
+
+    Startup.dwFlags = STARTF_USESHOWWINDOW;
+    Startup.wShowWindow = Show;
+    if (!CreateProcessW(NULL, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process))
+        return;
+
+    WaitForSingleObject(Process.hProcess, INFINITE);
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+}
+
+static PWSTR
+ExpandCommand(PCWSTR Command)
+{
+    DWORD Size = ExpandEnvironmentStringsW(Command, NULL, 0);
+    PWSTR Expanded = Size ? HeapAlloc(GetProcessHeap(), 0, Size * sizeof(WCHAR)) : NULL;
+    DWORD Length;
+
+    if (!Expanded)
+        return NULL;
+
+    Length = ExpandEnvironmentStringsW(Command, Expanded, Size);
+    if (!Length || Length > Size)
+    {
+        HeapFree(GetProcessHeap(), 0, Expanded);
+        return NULL;
+    }
+    return Expanded;
+}
+
+static BOOL
+ReadEntry(HKEY Key, DWORD Index, DWORD NameSize, DWORD DataSize, PRUN_ENTRY Entry)
+{
+    DWORD Type = REG_NONE;
+    PWSTR Expanded;
+
+    Entry->Name = HeapAlloc(GetProcessHeap(), 0, NameSize * sizeof(WCHAR));
+    Entry->Command = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, DataSize + sizeof(WCHAR));
+    if (Entry->Name && Entry->Command &&
+        RegEnumValueW(Key, Index, Entry->Name, &NameSize, NULL, &Type, (PBYTE)Entry->Command, &DataSize) ==
+            ERROR_SUCCESS &&
+        (Type == REG_SZ || Type == REG_EXPAND_SZ) && (!GetSystemMetrics(SM_CLEANBOOT) || Entry->Name[0] == L'*'))
+    {
+        if (Type == REG_SZ)
+            return TRUE;
+
+        Expanded = ExpandCommand(Entry->Command);
+        if (Expanded)
+        {
+            HeapFree(GetProcessHeap(), 0, Entry->Command);
+            Entry->Command = Expanded;
+            return TRUE;
+        }
+    }
+
+    if (Entry->Name)
+        HeapFree(GetProcessHeap(), 0, Entry->Name);
+    if (Entry->Command)
+        HeapFree(GetProcessHeap(), 0, Entry->Command);
+    return FALSE;
+}
+
+static DWORD
+ReadEntries(HKEY Key, PRUN_ENTRY *Entries)
+{
+    DWORD Values, NameLength, DataSize, Index, Count = 0;
+
+    *Entries = NULL;
+    if (RegQueryInfoKeyW(Key, NULL, NULL, NULL, NULL, NULL, NULL, &Values, &NameLength, &DataSize, NULL, NULL) !=
+            ERROR_SUCCESS ||
+        !Values)
+    {
+        return 0;
+    }
+
+    *Entries = HeapAlloc(GetProcessHeap(), 0, Values * sizeof(**Entries));
+    if (!*Entries)
+        return 0;
+
+    for (Index = 0; Index < Values; Index++)
+    {
+        if (ReadEntry(Key, Index, NameLength + 1, DataSize, &(*Entries)[Count]))
+            Count++;
+    }
+    return Count;
+}
+
+/* An entry is deleted before it runs, so that it cannot run twice. One marked with ! stays until it has ended. */
+static VOID
+RunEntries(HKEY Key, PRUN_ENTRY Entries, DWORD Count)
+{
+    DWORD Index;
 
     for (Index = 0; Index < Count; Index++)
     {
-        SendMessage(hList, LB_GETTEXT, Index, (LPARAM)szData);
+        PRUN_ENTRY Entry = &Entries[Index];
+        BOOL DeleteLast = Entry->Name[0] == L'!';
 
-        ZeroMemory(&si, sizeof(si));
-        si.cb = sizeof(si);
-        si.dwFlags = STARTF_USESHOWWINDOW;
-        si.wShowWindow = SW_SHOW;
+        if (DeleteLast || RegDeleteValueW(Key, Entry->Name) == ERROR_SUCCESS)
+            RunProgram(Entry->Command, SW_SHOW);
+        if (DeleteLast)
+            RegDeleteValueW(Key, Entry->Name);
 
-        if (!CreateProcess(NULL, szData, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
-            continue;
+        HeapFree(GetProcessHeap(), 0, Entry->Name);
+        HeapFree(GetProcessHeap(), 0, Entry->Command);
+    }
+    if (Entries)
+        HeapFree(GetProcessHeap(), 0, Entries);
+}
 
-        WaitForSingleObjectEx(pi.hProcess, INFINITE, TRUE);
+static VOID
+RunMachineEntries(VOID)
+{
+    PRUN_ENTRY Entries;
+    DWORD Count;
+    HKEY Key;
 
-        CloseHandle(pi.hProcess);
-        CloseHandle(pi.hThread);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, RUNONCE_KEY, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Key) != ERROR_SUCCESS)
+        return;
+
+    Count = ReadEntries(Key, &Entries);
+    RunEntries(Key, Entries, Count);
+    RegCloseKey(Key);
+}
+
+static VOID
+RunMachineEntries32(VOID)
+{
+    WCHAR Directory[MAX_PATH], Command[MAX_PATH + 32];
+    DWORD Values = 0;
+    UINT Length;
+    HKEY Key;
+
+    Length = GetSystemWow64DirectoryW(Directory, _countof(Directory));
+    if (!Length || Length >= _countof(Directory) ||
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, RUNONCE_KEY, 0, KEY_QUERY_VALUE | KEY_WOW64_32KEY, &Key) != ERROR_SUCCESS)
+    {
+        return;
     }
 
-    RegDeleteKey(HKEY_LOCAL_MACHINE,
-                 _T("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce\\Setup"));
+    RegQueryInfoKeyW(Key, NULL, NULL, NULL, NULL, NULL, NULL, &Values, NULL, NULL, NULL, NULL);
+    RegCloseKey(Key);
+    if (Values && SUCCEEDED(StringCchPrintfW(Command, _countof(Command), L"\"%s\\runonce.exe\" /RunOnce6432", Directory)))
+        RunProgram(Command, SW_SHOW);
+}
 
-    PostMessage((HWND)lpDlg, WM_CLOSE, 0, 0);
+/* TODO: The 32-bit RunOnceEx entries are not run */
+static VOID
+RunMachineSections(VOID)
+{
+    WCHAR Command[] = L"rundll32.exe iernonce.dll RunOnceExProcess";
+    DWORD Sections = 0;
+    HKEY Key;
 
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, RUNONCEEX_KEY, 0, KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
+        return;
+
+    RegQueryInfoKeyW(Key, NULL, NULL, NULL, &Sections, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    RegCloseKey(Key);
+    if (Sections)
+        RunProgram(Command, SW_MINIMIZE);
+}
+
+static VOID
+RunAtLogon(VOID)
+{
+    if (!GetSystemMetrics(SM_CLEANBOOT))
+        RunMachineSections();
+
+    if (!SHRestricted(REST_NOLOCALMACHINERUNONCE))
+    {
+        RunMachineEntries();
+        RunMachineEntries32();
+    }
+}
+
+static DWORD WINAPI
+SetupThread(PVOID Parameter)
+{
+    HWND Dialog = Parameter;
+    PRUN_ENTRY Entries;
+    DWORD Index, Count;
+    HKEY Key;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SETUP_KEY, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Key) == ERROR_SUCCESS)
+    {
+        Count = ReadEntries(Key, &Entries);
+        for (Index = 0; Index < Count; Index++)
+            SendDlgItemMessageW(Dialog, IDC_COMP_LIST, LB_ADDSTRING, 0, (LPARAM)Entries[Index].Command);
+        RunEntries(Key, Entries, Count);
+        RegCloseKey(Key);
+        RegDeleteKeyW(HKEY_LOCAL_MACHINE, SETUP_KEY);
+    }
+    PostMessageW(Dialog, WM_CLOSE, 0, 0);
     return 0;
 }
 
-static
-VOID
-InitDialog(HWND hDlg)
+static INT_PTR CALLBACK
+SetupDialogProc(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
 {
-    TCHAR szAppPath[MAX_PATH], szData[MAX_PATH];
-    DWORD dwIndex, dwSize, dwType, dwData, dwThreadId;
-    HKEY hKey;
+    HANDLE Thread;
 
-    if (RegOpenKeyEx(HKEY_LOCAL_MACHINE,
-                     _T("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce\\Setup"),
-                     0,
-                     KEY_QUERY_VALUE,
-                     &hKey) == ERROR_SUCCESS)
-    {
-        for (dwIndex = 0; ; dwIndex++)
-        {
-            dwSize = sizeof(szAppPath);
-            dwData = sizeof(szData) / sizeof(TCHAR);
-
-            if (RegEnumValue(hKey,
-                             dwIndex,
-                             szAppPath,
-                             &dwSize,
-                             NULL,
-                             &dwType,
-                             (LPBYTE)szData,
-                             &dwData) == ERROR_SUCCESS)
-            {
-                if (dwType != REG_SZ) continue;
-
-                SendMessage(GetDlgItem(hDlg, IDC_COMP_LIST), LB_ADDSTRING, 0, (LPARAM)szData);
-            }
-        }
-
-        RegCloseKey(hKey);
-    }
-
-    CloseHandle(CreateThread(NULL,
-                             0,
-                             StartApplication,
-                             (LPVOID)hDlg,
-                             0,
-                             &dwThreadId));
-}
-
-static
-INT_PTR
-CALLBACK
-RunOnceDlgProc(HWND hDlg, UINT Msg, WPARAM wParam, LPARAM lParam)
-{
-    switch (Msg)
+    switch (Message)
     {
         case WM_INITDIALOG:
-            InitDialog(hDlg);
-            break;
+            Thread = CreateThread(NULL, 0, SetupThread, Dialog, 0, NULL);
+            if (Thread)
+                CloseHandle(Thread);
+            else
+                EndDialog(Dialog, 0);
+            return TRUE;
 
         case WM_CLOSE:
-            EndDialog(hDlg, 0);
-            break;
+            EndDialog(Dialog, 0);
+            return TRUE;
     }
-
-    return 0;
+    return FALSE;
 }
 
-INT
-WINAPI
-_tWinMain(HINSTANCE hInst, HINSTANCE hPrevInst, LPTSTR lpCmdLine, INT nCmdShow)
+INT WINAPI
+wWinMain(HINSTANCE Instance, HINSTANCE Previous, PWSTR CommandLine, INT Show)
 {
-    LPCTSTR lpCmd = GetCommandLine();
-    TCHAR szAppPath[MAX_PATH], szData[MAX_PATH];
-    DWORD dwIndex, dwSize, dwType, dwData;
-    PROCESS_INFORMATION pi;
-    STARTUPINFOW si;
-    BOOL bRunApps = FALSE;
-    HKEY hKey;
+    PCWSTR Switch = CommandLine;
+    BOOL RunNow = FALSE;
 
-    while (*lpCmd)
+    while ((Switch = wcspbrk(Switch, L"-/")))
     {
-        while (*lpCmd && *lpCmd != _T('/') && *lpCmd != _T('-')) lpCmd++;
-        if (!*lpCmd) break;
-        if (*++lpCmd == _T('r')) bRunApps = TRUE;
-        lpCmd++;
+        Switch++;
+        if (!lstrcmpiW(Switch, L"Explorer"))
+        {
+            RunAtLogon();
+            return 1;
+        }
+        if (!lstrcmpiW(Switch, L"RunOnce6432") || *Switch == L'r')
+            RunNow = TRUE;
     }
 
-    if (bRunApps)
+    if (RunNow)
     {
-        if (RegOpenKeyEx(HKEY_LOCAL_MACHINE,
-                         _T("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce"),
-                         0,
-                         KEY_QUERY_VALUE,
-                         &hKey) == ERROR_SUCCESS)
-        {
-            for (dwIndex = 0; ; dwIndex++)
-            {
-                dwSize = sizeof(szAppPath);
-                dwData = sizeof(szData) / sizeof(TCHAR);
-
-                if (RegEnumValue(hKey,
-                                 dwIndex,
-                                 szAppPath,
-                                 &dwSize,
-                                 NULL,
-                                 &dwType,
-                                 (LPBYTE)szData,
-                                 &dwData) == ERROR_SUCCESS)
-                {
-                    RegDeleteValue(hKey, szAppPath);
-
-                    if (dwType != REG_SZ) continue;
-
-                    ZeroMemory(&si, sizeof(si));
-                    si.cb = sizeof(si);
-                    si.dwFlags = STARTF_USESHOWWINDOW;
-                    si.wShowWindow = SW_SHOW;
-
-                    if (!CreateProcess(NULL, szData, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
-                        continue;
-
-                    WaitForSingleObjectEx(pi.hProcess, INFINITE, TRUE);
-
-                    CloseHandle(pi.hProcess);
-                    CloseHandle(pi.hThread);
-                }
-            }
-
-            RegCloseKey(hKey);
-        }
-
+        RunMachineEntries();
         return 1;
     }
 
-    DialogBox(hInst, MAKEINTRESOURCE(IDD_RUNONCE_DLG), NULL, RunOnceDlgProc);
-
+    DialogBoxW(Instance, MAKEINTRESOURCEW(IDD_RUNONCE_DLG), NULL, SetupDialogProc);
     return 0;
 }

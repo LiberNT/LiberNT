@@ -125,6 +125,9 @@ HRESULT SHELL_GetExplorerCommandTitle(HKEY hkVerb, IDataObject *pDataObj, PCIDLI
 #include <wine/debug.h>
 #include <wine/unicode.h>
 
+/* How often a view fits its control to itself when it is resized again meanwhile */
+#define MAX_RESIZE_PASSES 4
+
 extern const GUID CLSID_AdminFolderShortcut;
 extern const GUID CLSID_FontsFolderShortcut;
 extern const GUID CLSID_StartMenu;
@@ -143,6 +146,7 @@ extern const GUID SHELL32_AdvtShortcutComponent;
 #define SHV_UPDATESTATUSBAR (WM_USER + 0x1112)
 #define SHV_FILL_LIST       (WM_USER + 0x1113)
 #define SHV_ARRANGE_COMPUTER (WM_USER + 0x1114)
+#define SHV_FILL_BACKGROUND_MENU (WM_USER + 0x1115)
 
 extern inline
 BOOL
@@ -377,5 +381,6 @@ HRESULT SHELL32_CountFileOperation(PCWSTR Path, ULONGLONG *Bytes, ULONGLONG *Ite
 EXTERN_C HRESULT SHELL_SingleFileOperation(HWND hWnd, UINT Op, PCWSTR Src, PCWSTR Dest, UINT Flags, PWSTR *ppNewName);
 
 #include "CFileOperation.h"
+#include "CDesktopWallpaper.h"
 
 #endif /* _PRECOMP_H__ */

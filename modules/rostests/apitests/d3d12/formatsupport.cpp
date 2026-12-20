@@ -63,6 +63,7 @@ static const DXGI_FORMAT logic_op_formats[] =
     DXGI_FORMAT_R32G32B32A32_UINT, DXGI_FORMAT_R16G16B16A16_UINT, DXGI_FORMAT_R32G32_UINT,
     DXGI_FORMAT_R10G10B10A2_UINT, DXGI_FORMAT_R8G8B8A8_UINT, DXGI_FORMAT_R16G16_UINT,
     DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R8G8_UINT, DXGI_FORMAT_R16_UINT, DXGI_FORMAT_R8_UINT,
+    DXGI_FORMAT_R32G32B32_UINT,
 };
 
 /* Formats no feature level requires: a device without them fails the query and reports no support. */
@@ -174,23 +175,20 @@ static void RunFormatSupport(void *)
                 | D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_INPUT | D3D12_FORMAT_SUPPORT1_VIDEO_ENCODER;
         const BOOL tiled = options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED;
         D3D12_FEATURE_DATA_FORMAT_SUPPORT any = QuerySupport(device, DXGI_FORMAT_UNKNOWN);
-        ID3D12VideoDevice *video = NULL;
 
         ok(any.Support1 == D3D12_FORMAT_SUPPORT1_BUFFER && any.Support2 == (tiled ? D3D12_FORMAT_SUPPORT2_TILED : 0),
            "UNKNOWN: %#x %#x for tier %u\n", any.Support1, any.Support2, options.TiledResourcesTier);
         ok(!(QuerySupport(device, DXGI_FORMAT_AYUV).Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD),
            "AYUV reports typed UAV loads\n");
-        if (FAILED(device->QueryInterface(__uuidof(ID3D12VideoDevice), reinterpret_cast<void **>(&video))))
+        if (d3d12_test_is_software(device))
         {
             ok(!(QuerySupport(device, DXGI_FORMAT_R8G8B8A8_UNORM).Support1 & video_bits),
-               "R8G8B8A8_UNORM reports video support without a video device\n");
+               "R8G8B8A8_UNORM reports video support on the software adapter\n");
             D3D12_FEATURE_DATA_FORMAT_SUPPORT nv12 = {DXGI_FORMAT_NV12};
 
             device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &nv12, sizeof(nv12));
-            ok(!(nv12.Support1 & video_bits), "NV12 reports video support without a video device\n");
+            ok(!(nv12.Support1 & video_bits), "NV12 reports video support on the software adapter\n");
         }
-        else
-            video->Release();
 
         memset(&quality, 0, sizeof(quality));
         quality.Format = static_cast<DXGI_FORMAT>(116);
@@ -221,7 +219,146 @@ static void RunFormatSupport(void *)
     device->Release();
 }
 
+static BOOL KnownFormat(UINT format)
+{
+    return (format <= LAST_LISTED_FORMAT && format != DXGI_FORMAT_R1_UNORM)
+            || format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE
+            || format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIP_REGION_USED_OPAQUE;
+}
+
+static BOOL PartialDepthFormat(UINT format)
+{
+    return format == DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS || format == DXGI_FORMAT_X32_TYPELESS_G8X24_UINT
+            || format == DXGI_FORMAT_R24_UNORM_X8_TYPELESS || format == DXGI_FORMAT_X24_TYPELESS_G8_UINT;
+}
+
+static BOOL LogicOpFormat(UINT format)
+{
+    for (DXGI_FORMAT entry : logic_op_formats)
+        if (entry == format) return TRUE;
+    return FALSE;
+}
+
+static void CheckDerivedSupport(ID3D12Device *device, UINT format)
+{
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {static_cast<DXGI_FORMAT>(format)};
+    D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
+    D3D12_FEATURE_DATA_D3D12_OPTIONS7 options7 = {};
+    const HRESULT hr = device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support));
+
+    device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options));
+    device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &options7, sizeof(options7));
+    ok(!(support.Support2 & D3D12_FORMAT_SUPPORT2_MULTIPLANE_OVERLAY), "format %u: overlay in %#x\n", format,
+       support.Support2);
+    ok(!(support.Support1 & D3D12_FORMAT_SUPPORT1_BLENDABLE)
+            || (support.Support1 & D3D12_FORMAT_SUPPORT1_RENDER_TARGET), "format %u: blendable, no target in %#x\n",
+       format, support.Support1);
+    if (SUCCEEDED(hr))
+        ok(!!(support.Support2 & D3D12_FORMAT_SUPPORT2_OUTPUT_MERGER_LOGIC_OP)
+                == (options.OutputMergerLogicOp && LogicOpFormat(format)), "format %u: logic op in %#x\n", format,
+           support.Support2);
+    if (format > LAST_LISTED_FORMAT)
+    {
+        if (options7.SamplerFeedbackTier == D3D12_SAMPLER_FEEDBACK_TIER_NOT_SUPPORTED)
+            ok(hr == E_FAIL && !support.Support1 && !support.Support2, "format %u: %#lx, %#x %#x\n", format, hr,
+               support.Support1, support.Support2);
+        else
+            ok(hr == S_OK && support.Support1 == (D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_MIP)
+                    && support.Support2 == D3D12_FORMAT_SUPPORT2_SAMPLER_FEEDBACK, "format %u: %#lx, %#x %#x\n", format,
+               hr, support.Support1, support.Support2);
+    }
+}
+
+static void CheckVideoSupport(ID3D12Device *device)
+{
+    const struct
+    {
+        DXGI_FORMAT format;
+        UINT support;
+    }
+    required[] =
+    {
+        {DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_OUTPUT},
+        {DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_OUTPUT},
+        {DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM, D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_OUTPUT},
+        {DXGI_FORMAT_420_OPAQUE, D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_INPUT
+                | D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_OUTPUT},
+    };
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT nv12 = {DXGI_FORMAT_NV12};
+
+    device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &nv12, sizeof(nv12));
+    if (!(nv12.Support1 & D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_INPUT))
+    {
+        skip("no video processing\n");
+        return;
+    }
+    for (const auto &entry : required)
+    {
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {entry.format};
+        const HRESULT hr = device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support));
+
+        ok(hr == S_OK && (support.Support1 & entry.support) == entry.support, "format %u: %#lx, %#x without %#x\n",
+           entry.format, hr, support.Support1, entry.support);
+    }
+}
+
+static void CheckFormatNumber(ID3D12Device *device, UINT number)
+{
+    static const UINT sample_counts[] = {1, 2, 4, 8, 16, 32};
+    const DXGI_FORMAT format = static_cast<DXGI_FORMAT>(number);
+    const BOOL known = KnownFormat(number);
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {format};
+    D3D12_FEATURE_DATA_FORMAT_INFO info = {format};
+    HRESULT hr;
+
+    hr = device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_INFO, &info, sizeof(info));
+    ok(hr == (known ? S_OK : E_INVALIDARG), "format %#x info: %#lx\n", number, hr);
+
+    if (known && number) CheckDerivedSupport(device, number);
+    if (!known)
+    {
+        support.Support1 = static_cast<D3D12_FORMAT_SUPPORT1>(~0u);
+        support.Support2 = static_cast<D3D12_FORMAT_SUPPORT2>(~0u);
+        hr = device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support));
+        ok(hr == E_FAIL && !support.Support1 && !support.Support2, "format %#x support: %#lx, %#x %#x\n", number, hr,
+           support.Support1, support.Support2);
+    }
+
+    for (UINT count : sample_counts)
+    {
+        D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS quality = {format, count,
+                D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_NONE, 0xcdcdcdcd};
+
+        hr = device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &quality, sizeof(quality));
+        if (!known)
+            ok(hr == E_FAIL && quality.NumQualityLevels == 0xcdcdcdcd, "format %#x, %u samples: %#lx, %#x levels\n",
+               number, count, hr, quality.NumQualityLevels);
+        else if (count == 1)
+            ok(hr == S_OK && quality.NumQualityLevels == 1, "format %#x, 1 sample: %#lx, %#x levels\n", number, hr,
+               quality.NumQualityLevels);
+        else if (PartialDepthFormat(number))
+            ok(hr == S_OK && !quality.NumQualityLevels, "format %#x, %u samples: %#lx, %#x levels\n", number, count,
+               hr, quality.NumQualityLevels);
+        else
+            ok(hr == S_OK && quality.NumQualityLevels != 0xcdcdcdcd, "format %#x, %u samples: %#lx, %#x levels\n",
+               number, count, hr, quality.NumQualityLevels);
+    }
+}
+
+static void RunFormatNumbers(void *)
+{
+    ID3D12Device *device;
+
+    if (!(device = d3d12_test_create_device())) return;
+    for (UINT format = 0; format <= DXGI_FORMAT_A4B4G4R4_UNORM + 1; ++format)
+        CheckFormatNumber(device, format);
+    CheckFormatNumber(device, 0x7fffffff);
+    CheckVideoSupport(device);
+    device->Release();
+}
+
 START_TEST(formatsupport)
 {
+    d3d12_test_bounded("format numbers", RunFormatNumbers, NULL, D3D12_TEST_BUDGET);
     d3d12_test_bounded("formatsupport", RunFormatSupport, NULL, D3D12_TEST_BUDGET);
 }

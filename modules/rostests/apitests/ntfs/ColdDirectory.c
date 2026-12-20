@@ -241,3 +241,85 @@ START_TEST(ColdDirectory)
         ok(DeleteEntry(L"cold", Index), "Delete %lu failed: %lu\n", Index, GetLastError());
     ok(RemoveDirectoryW(Directory), "RemoveDirectoryW failed: %lu\n", GetLastError());
 }
+
+static void
+CheckOpenedName(HANDLE File, PCWSTR Expected, ULONG Attempt)
+{
+    WCHAR Path[MAX_PATH];
+    union
+    {
+        FILE_NAME_INFO Info;
+        BYTE Buffer[sizeof(FILE_NAME_INFO) + MAX_PATH * sizeof(WCHAR)];
+    } Name;
+    DWORD Length;
+    BOOL Result;
+
+    Length = GetFinalPathNameByHandleW(File, Path, ARRAYSIZE(Path), VOLUME_NAME_NONE | FILE_NAME_OPENED);
+    ok(Length == wcslen(Expected) && !memcmp(Path, Expected, Length * sizeof(WCHAR)),
+       "Open %lu: opened name %ls, expected %ls\n", Attempt,
+       Length && Length < ARRAYSIZE(Path) ? Path : L"<error>", Expected);
+
+    Result = GetFileInformationByHandleEx(File, FileNameInfo, &Name, sizeof(Name));
+    ok(Result && Name.Info.FileNameLength == wcslen(Expected) * sizeof(WCHAR) &&
+       !memcmp(Name.Info.FileName, Expected, Name.Info.FileNameLength),
+       "Open %lu: FileNameInfo did not match %ls\n", Attempt, Expected);
+}
+
+START_TEST(CachedParentName)
+{
+    WCHAR Root[] = L"?:\\NtfsCaseProbe";
+    WCHAR Parent[] = L"?:\\NtfsCaseProbe\\MiXeD";
+    WCHAR Exact[] = L"?:\\NtfsCaseProbe\\MiXeD\\FoObAr.txt";
+    WCHAR Missing[] = L"?:\\ntfscaseprobe\\mixed\\absent.txt";
+    WCHAR Lower[] = L"?:\\ntfscaseprobe\\mixed\\foobar.txt";
+    DWORD Share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    HANDLE File;
+    ULONG Attempt;
+
+    if (!FindTestVolume())
+    {
+        skip("Requires a disposable NTFS volume labelled NTFSTEST\n");
+        return;
+    }
+
+    Root[0] = Parent[0] = Exact[0] = Missing[0] = Lower[0] = VolumeRoot[0];
+    if (!CreateDirectoryW(Root, NULL))
+    {
+        ok(FALSE, "Cannot create test directory: %lu\n", GetLastError());
+        return;
+    }
+    if (!CreateDirectoryW(Parent, NULL))
+    {
+        ok(FALSE, "Cannot create mixed-case parent: %lu\n", GetLastError());
+        goto RemoveRoot;
+    }
+    File = CreateFileW(Exact, GENERIC_WRITE, Share, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        ok(FALSE, "Cannot create test file: %lu\n", GetLastError());
+        goto RemoveParent;
+    }
+    CloseHandle(File);
+
+    File = CreateFileW(Missing, DELETE, Share, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(File == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_NOT_FOUND,
+       "Missing sibling returned %p, error %lu\n", File, GetLastError());
+    if (File != INVALID_HANDLE_VALUE)
+        CloseHandle(File);
+
+    for (Attempt = 1; Attempt <= 2; ++Attempt)
+    {
+        File = CreateFileW(Lower, GENERIC_READ, Share, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        ok(File != INVALID_HANDLE_VALUE, "Open %lu failed: %lu\n", Attempt, GetLastError());
+        if (File != INVALID_HANDLE_VALUE)
+        {
+            CheckOpenedName(File, Exact + 2, Attempt);
+            CloseHandle(File);
+        }
+    }
+    DeleteFileW(Exact);
+RemoveParent:
+    RemoveDirectoryW(Parent);
+RemoveRoot:
+    RemoveDirectoryW(Root);
+}

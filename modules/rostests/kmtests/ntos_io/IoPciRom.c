@@ -95,7 +95,7 @@ START_TEST(IoPciRom)
     PDEVICE_OBJECT Target;
     UCHAR Rom[16];
     USHORT CommandBefore = 0, CommandAfter = 0;
-    ULONG RomBarBefore = 0, RomBarAfter = 0;
+    ULONG RomBarBefore = 0, RomBarAfter = 0, RomBarSize = 0;
     ULONG Read;
     NTSTATUS Status;
 
@@ -118,10 +118,25 @@ START_TEST(IoPciRom)
                                FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.ROMBaseAddress), sizeof(RomBarBefore)),
                 (ULONG)sizeof(RomBarBefore));
 
+    RomBarSize = PCI_ADDRESS_ROM_ADDRESS_MASK;
+    Bus.SetBusData(Bus.Context, PCI_WHICHSPACE_CONFIG, &RomBarSize,
+                   FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.ROMBaseAddress), sizeof(RomBarSize));
+    Bus.GetBusData(Bus.Context, PCI_WHICHSPACE_CONFIG, &RomBarSize,
+                   FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.ROMBaseAddress), sizeof(RomBarSize));
+    Bus.SetBusData(Bus.Context, PCI_WHICHSPACE_CONFIG, &RomBarBefore,
+                   FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.ROMBaseAddress), sizeof(RomBarBefore));
+
     RtlFillMemory(Rom, sizeof(Rom), 0xCC);
     Read = Bus.GetBusData(Bus.Context, PCI_WHICHSPACE_ROM, Rom, 0, sizeof(Rom));
-    ok_eq_ulong(Read, (ULONG)sizeof(Rom));
-    ok(Rom[0] == 0x55 && Rom[1] == 0xAA, "ROM signature %02x %02x\n", Rom[0], Rom[1]);
+    if ((RomBarSize & PCI_ADDRESS_ROM_ADDRESS_MASK) != 0)
+    {
+        ok_eq_ulong(Read, (ULONG)sizeof(Rom));
+        ok(Rom[0] == 0x55 && Rom[1] == 0xAA, "ROM signature %02x %02x\n", Rom[0], Rom[1]);
+    }
+    else
+    {
+        ok_eq_ulong(Read, 0UL);
+    }
 
     ok_eq_ulong(Bus.GetBusData(Bus.Context, PCI_WHICHSPACE_ROM, Rom, 0x7FFFFFF0, sizeof(Rom)), 0UL);
     ok_eq_ulong(Bus.SetBusData(Bus.Context, PCI_WHICHSPACE_ROM, Rom, 0, sizeof(Rom)), 0UL);

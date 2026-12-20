@@ -87,6 +87,8 @@
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x1DB, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_RXGK_COMPOSITIONSURFACE \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x1DC, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_RXGK_OPENSHAREDBUNDLE \
+    CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x1DD, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
 #define RXGK_WDDM_PACKET_VERSION_1            1U
 #define RXGK_PUBLIC_OPERATION_PACKET_V1_SIZE  48U
@@ -114,6 +116,7 @@
 #define RXGK_OUTPUTDUPL_PACKET_V1_SIZE         56U
 #define RXGK_SHAREOBJECTS_PACKET_VERSION_3     3U
 #define RXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET_V1_SIZE 24U
+#define RXGK_OPENSHAREDBUNDLE_PACKET_V1_SIZE 40U
 #define RXGK_VALIDATESHAREDRESOURCEOWNER_PACKET_V1_SIZE 24U
 #define RXGK_SETCOMPOSITORSOURCEOWNER_PACKET_V1_SIZE 56U
 #define RXGK_COMPOSITOR_SOURCE_CLAIM             1U
@@ -523,11 +526,8 @@ typedef struct _RXGK_GETSHAREDRESOURCEADAPTERLUID_PACKET
  *PRXGK_GETSHAREDRESOURCEADAPTERLUID_PACKET;
 
 /*
- * Pointer-free Windows 8 NT-security sharing request.  The v1 bridge admits
- * one unnamed resource object, which is the contract used by render UMDs for
- * private resource sharing.  Named objects and multi-object resource bundles
- * need an extended packet carrying a captured name and the other object
- * classes; they are rejected rather than silently losing security metadata.
+ * NT-security sharing request: one object, or a resource followed by its
+ * keyed mutex and its synchronization object.
  */
 typedef struct _RXGK_SHAREOBJECTS_PACKET
 {
@@ -561,6 +561,19 @@ typedef struct _RXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET
     ULONG       Reserved;
 } RXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET,
  *PRXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET;
+
+/* Opens the keyed mutex and synchronization object shared next to a resource; both stay zero when there are none. */
+typedef struct _RXGK_OPENSHAREDBUNDLE_PACKET
+{
+    ULONG       Size;
+    ULONG       Version;
+    ULONGLONG   NtHandle;
+    ULONGLONG   PrivateRuntimeData;
+    ULONG       PrivateRuntimeDataSize;
+    ULONG       hDevice;
+    ULONG       hKeyedMutex;
+    ULONG       hSyncObject;
+} RXGK_OPENSHAREDBUNDLE_PACKET, *PRXGK_OPENSHAREDBUNDLE_PACKET;
 
 /* Native DWM publication validates the share against the current process.
  * Ownership never comes from a caller-supplied process identifier. */

@@ -30,7 +30,7 @@ typedef struct _RTL_CONTEXT_EX
 #define NATIVE_XSTATE_CONFIGURATION (&SharedUserData->XState)
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 ULONG64
 NTAPI
 RtlGetEnabledExtendedFeatures(ULONG64 FeatureMask)

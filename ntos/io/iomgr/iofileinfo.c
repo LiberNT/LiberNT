@@ -1213,6 +1213,31 @@ NtQueryInformationFile(
     return Status;
 }
 
+static
+BOOLEAN
+IopIsTargetNameValid(
+    _In_ FILE_INFORMATION_CLASS FileInformationClass,
+    _In_reads_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length)
+{
+    PFILE_RENAME_INFORMATION Information = Buffer;
+
+    switch (FileInformationClass)
+    {
+        case FileRenameInformation:
+        case FileLinkInformation:
+        case FileMoveClusterInformation:
+        case FileRenameInformationEx:
+        case FileLinkInformationEx:
+            return Information->FileNameLength != 0 &&
+                   Information->FileNameLength % sizeof(WCHAR) == 0 &&
+                   Information->FileNameLength <= Length - FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName);
+
+        default:
+            return TRUE;
+    }
+}
+
 NTSTATUS
 NTAPI
 NtSetInformationFile(
@@ -1311,6 +1336,13 @@ NtSetInformationFile(
         ExFreePoolWithTag(Buffer, TAG_IOBUF);
         ObDereferenceObject(FileObject);
         return Status;
+    }
+
+    if (!IopIsTargetNameValid(FileInformationClass, Buffer, Length))
+    {
+        ExFreePoolWithTag(Buffer, TAG_IOBUF);
+        ObDereferenceObject(FileObject);
+        return STATUS_INVALID_PARAMETER;
     }
 
     if (FileInformationClass == FileCompletionInformation)
@@ -1757,6 +1789,7 @@ NtQueryVolumeInformationFile(
 
     PAGED_CODE();
 
+    /* FIXME: kernel-mode callers still get the class checks; only user-mode callers should */
     if (FsInformationClass >= FileFsMaximumInformation)
     {
         return STATUS_INVALID_INFO_CLASS;
@@ -1767,14 +1800,14 @@ NtQueryVolumeInformationFile(
         return STATUS_INVALID_INFO_CLASS;
     }
 
-    if (Length < IopQueryFsOperationLength[FsInformationClass] &&
-        IopQueryFsOperationLength[FsInformationClass] != 0xFF)
-    {
-        return STATUS_INFO_LENGTH_MISMATCH;
-    }
-
     if (PreviousMode != KernelMode)
     {
+        if (Length < IopQueryFsOperationLength[FsInformationClass] &&
+            IopQueryFsOperationLength[FsInformationClass] != 0xFF)
+        {
+            return STATUS_INFO_LENGTH_MISMATCH;
+        }
+
         _SEH2_TRY
         {
             ProbeForWrite(FsInformation, Length, sizeof(ULONG));
@@ -1805,7 +1838,10 @@ NtQueryVolumeInformationFile(
 
     if (FsInformationClass == FileFsDeviceInformation)
     {
-        Status = IopQueryFsDeviceInformation(FileObject, IoStatusBlock, FsInformation, PreviousMode);
+        if (Length < sizeof(FILE_FS_DEVICE_INFORMATION))
+            Status = STATUS_INFO_LENGTH_MISMATCH;
+        else
+            Status = IopQueryFsDeviceInformation(FileObject, IoStatusBlock, FsInformation, PreviousMode);
         ObDereferenceObject(FileObject);
         return Status;
     }

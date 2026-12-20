@@ -300,6 +300,10 @@ typedef struct _XHCI_EXTENSION {
   UCHAR DebugNextSpeed[KD_USB_SHARE_MAX_SLOTS];
   ULONG DebugHubRoute[KD_USB_SHARE_MAX_SLOTS];
   volatile LONG DebugPortChange[KD_USB_SHARE_MAX_SLOTS];
+  PCALLBACK_OBJECT DebugOffer;
+  volatile LONG DebugOfferPort;
+  BOOLEAN DebugPortEmptied[XHCI_MAX_PORTS + 1];
+  WORK_QUEUE_ITEM DebugOfferItem;
   XHCI_COMMAND_CONTEXT FrozenCommand;
 } XHCI_EXTENSION, *PXHCI_EXTENSION;
 
@@ -381,6 +385,7 @@ typedef struct _XHCI_TRANSFER {
     BOOLEAN BounceDataIn;
     UCHAR BounceSlotCount;
     UCHAR BounceReserved[2];
+    struct _XHCI_SWENUM_WORK *SwEnumWork;
 } XHCI_TRANSFER, *PXHCI_TRANSFER;
 
 #define XHCI_TRANSFER_FLAG_SET_ADDRESS   0x00000001
@@ -388,7 +393,6 @@ typedef struct _XHCI_TRANSFER {
 #define XHCI_TRANSFER_FLAG_NEEDS_POLL    0x00000004
 #define XHCI_TRANSFER_FLAG_SWENUM_PENDING 0x00000008
 #define XHCI_TRANSFER_FLAG_SWENUM_CANCELED 0x00000010
-#define XHCI_TRANSFER_FLAG_SWENUM_DONE    0x00000020
 #define XHCI_TRANSFER_FLAG_DATA_STAGE_DONE 0x00000040  /* BytesTransferred saved from Data Stage SHORT_PACKET */
 #define XHCI_TRANSFER_FLAG_COMPLETED      0x00000080  /* Transfer already completed to USBPORT; prevents double-completion */
 #define XHCI_TRANSFER_FLAG_NEEDS_POLL_BIT 2           /* Bit position for InterlockedBitTestAndReset */

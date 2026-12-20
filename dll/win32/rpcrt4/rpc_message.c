@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <assert.h>
 
 #include "windef.h"
 #include "winbase.h"
@@ -40,6 +41,7 @@
 #include "rpc_defs.h"
 #include "rpc_message.h"
 #include "rpc_assoc.h"
+#include "ndr_stubless.h"
 #include "ncastatus.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(rpc);
@@ -803,7 +805,7 @@ RPC_STATUS RPCRT4_SendWithAuth(RpcConnection *Connection, RpcPktHdr *Header,
     }
 
     pkt = calloc(1, Header->common.frag_len);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!pkt)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1705,7 +1707,7 @@ RPC_STATUS WINAPI I_RpcFreeBuffer(PRPC_MESSAGE pMsg)
     return RPC_S_INVALID_BINDING;
   }
 
-  if (pMsg->ReservedForRuntime)
+  if (!bind->server && pMsg->ReservedForRuntime)
   {
     RpcConnection *conn = pMsg->ReservedForRuntime;
     RPCRT4_CloseBinding(bind, conn);
@@ -1716,58 +1718,203 @@ RPC_STATUS WINAPI I_RpcFreeBuffer(PRPC_MESSAGE pMsg)
   return RPC_S_OK;
 }
 
+/* is this status something that the server can't recover from? */
+static inline BOOL is_hard_error(RPC_STATUS status)
+{
+    switch (status)
+    {
+    case 0: /* user-defined fault */
+    case ERROR_ACCESS_DENIED:
+    case ERROR_INVALID_PARAMETER:
+    case RPC_S_PROTOCOL_ERROR:
+    case RPC_S_CALL_FAILED:
+    case RPC_S_CALL_FAILED_DNE:
+    case RPC_S_SEC_PKG_ERROR:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+static RPC_STATUS receive_reply(RpcConnection *conn, RPC_MESSAGE *msg, BOOL *reusable)
+{
+  RpcPktHdr *hdr = NULL;
+  RPC_STATUS status;
+
+  *reusable = FALSE;
+  status = RPCRT4_Receive(conn, &hdr, msg);
+  if (status != RPC_S_OK) {
+    WARN("receive failed with error %lx\n", status);
+    return status;
+  }
+
+  switch (hdr->common.ptype) {
+  case PKT_RESPONSE:
+    *reusable = TRUE;
+    break;
+  case PKT_FAULT:
+    ERR ("we got fault packet with status 0x%x\n", hdr->fault.status);
+    status = NCA2RPC_STATUS(hdr->fault.status);
+    *reusable = !is_hard_error(status);
+    break;
+  default:
+    WARN("bad packet type %d\n", hdr->common.ptype);
+    status = RPC_S_PROTOCOL_ERROR;
+    break;
+  }
+
+  free(hdr);
+  return status;
+}
+
+static CRITICAL_SECTION async_cs;
+static CRITICAL_SECTION_DEBUG async_cs_debug =
+{
+    0, 0, &async_cs,
+    { &async_cs_debug.ProcessLocksList, &async_cs_debug.ProcessLocksList },
+      0, 0, { (DWORD_PTR)(__FILE__ ": async_cs") }
+};
+static CRITICAL_SECTION async_cs = { &async_cs_debug, -1, 0, 0, 0, 0 };
+
 static void CALLBACK async_apc_notifier_proc(ULONG_PTR ulParam)
 {
     RPC_ASYNC_STATE *state = (RPC_ASYNC_STATE *)ulParam;
     state->u.APC.NotificationRoutine(state, NULL, state->Event);
 }
 
-static DWORD WINAPI async_notifier_proc(LPVOID p)
+static void async_notify(RPC_ASYNC_STATE *state, RPC_NOTIFICATION_TYPES type, const RPC_ASYNC_NOTIFICATION_INFO *info)
+{
+    TRACE("%p, type %d\n", state, type);
+
+    switch (type)
+    {
+    case RpcNotificationTypeEvent:
+        SetEvent(info->hEvent);
+        break;
+    case RpcNotificationTypeApc:
+        QueueUserAPC(async_apc_notifier_proc, info->APC.hThread, (ULONG_PTR)state);
+        break;
+    case RpcNotificationTypeIoc:
+        PostQueuedCompletionStatus(info->IOC.hIOPort, info->IOC.dwNumberOfBytesTransferred,
+                                   info->IOC.dwCompletionKey, info->IOC.lpOverlapped);
+        break;
+    case RpcNotificationTypeHwnd:
+        PostMessageW(info->HWND.hWnd, info->HWND.Msg, 0, 0);
+        break;
+    case RpcNotificationTypeCallback:
+        info->NotificationRoutine(state, NULL, RpcCallComplete);
+        break;
+    case RpcNotificationTypeNone:
+        break;
+    default:
+        FIXME("unknown NotificationType: %d/0x%x\n", type, type);
+        break;
+    }
+}
+
+static DWORD WINAPI async_receive_proc(LPVOID p)
 {
     RpcConnection *conn = p;
     RPC_ASYNC_STATE *state = conn->async_state;
+    RPC_NOTIFICATION_TYPES type = conn->async_notification_type;
+    RPC_ASYNC_NOTIFICATION_INFO info = conn->async_notification;
+    RPC_STATUS status;
+    BOOL reusable;
 
-    if (state && conn->ops->wait_for_incoming_data(conn) != -1)
+    status = receive_reply(conn, &conn->async_reply, &conn->async_reusable);
+    assert(status != RPC_S_ASYNC_CALL_PENDING);
+
+    EnterCriticalSection(&async_cs);
+    if (!conn->async_cancelled)
     {
-        state->Event = RpcCallComplete;
-        switch (state->NotificationType)
-        {
-        case RpcNotificationTypeEvent:
-            TRACE("RpcNotificationTypeEvent %p\n", state->u.hEvent);
-            SetEvent(state->u.hEvent);
-            break;
-        case RpcNotificationTypeApc:
-            TRACE("RpcNotificationTypeApc %p\n", state->u.APC.hThread);
-            QueueUserAPC(async_apc_notifier_proc, state->u.APC.hThread, (ULONG_PTR)state);
-            break;
-        case RpcNotificationTypeIoc:
-            TRACE("RpcNotificationTypeIoc %p, 0x%lx, 0x%Ix, %p\n",
-                state->u.IOC.hIOPort, state->u.IOC.dwNumberOfBytesTransferred,
-                state->u.IOC.dwCompletionKey, state->u.IOC.lpOverlapped);
-            PostQueuedCompletionStatus(state->u.IOC.hIOPort,
-                state->u.IOC.dwNumberOfBytesTransferred,
-                state->u.IOC.dwCompletionKey,
-                state->u.IOC.lpOverlapped);
-            break;
-        case RpcNotificationTypeHwnd:
-            TRACE("RpcNotificationTypeHwnd %p 0x%x\n", state->u.HWND.hWnd,
-                state->u.HWND.Msg);
-            PostMessageW(state->u.HWND.hWnd, state->u.HWND.Msg, 0, 0);
-            break;
-        case RpcNotificationTypeCallback:
-            TRACE("RpcNotificationTypeCallback %p\n", state->u.NotificationRoutine);
-            state->u.NotificationRoutine(state, NULL, state->Event);
-            break;
-        case RpcNotificationTypeNone:
-            TRACE("RpcNotificationTypeNone\n");
-            break;
-        default:
-            FIXME("unknown NotificationType: %d/0x%x\n", state->NotificationType, state->NotificationType);
-            break;
-        }
+        /* the thread that completes the call owns the connection from here on */
+        assert(conn->async_status == RPC_S_ASYNC_CALL_PENDING);
+        conn->async_status = status;
+        LeaveCriticalSection(&async_cs);
+        async_notify(state, type, &info);
+        return 0;
     }
 
+    I_RpcFree(conn->async_reply.Buffer);
+    conn->async_reply.Buffer = NULL;
+    reusable = conn->async_reusable && conn->assoc;
+    if (conn->assoc)
+    {
+        list_remove(&conn->conn_pool_entry);
+        if (reusable)
+        {
+            RpcAssoc_ReleaseIdleConnection(conn->assoc, conn);
+        }
+        else
+        {
+            RpcAssoc_ConnectionReleased(conn->assoc);
+            conn->assoc = NULL;
+        }
+    }
+    LeaveCriticalSection(&async_cs);
+
+    if (!reusable)
+        RPCRT4_ReleaseConnection(conn);
     return 0;
+}
+
+RPC_STATUS RPCRT4_GetAsyncCallStatus(struct async_call_data *data)
+{
+    RpcConnection *conn;
+    RPC_STATUS status;
+
+    EnterCriticalSection(&async_cs);
+    conn = data->pStubMsg->RpcMsg->ReservedForRuntime;
+    if (data->cancelled)
+        status = RPC_S_CALL_CANCELLED;
+    else
+        status = conn ? conn->async_status : RPC_S_INVALID_ASYNC_HANDLE;
+    LeaveCriticalSection(&async_cs);
+    return status;
+}
+
+void RPCRT4_CancelAsyncCall(struct async_call_data *data)
+{
+    RPC_ASYNC_NOTIFICATION_INFO info;
+    RPC_NOTIFICATION_TYPES type;
+    RPC_ASYNC_STATE *state;
+    RpcConnection *conn;
+
+    EnterCriticalSection(&async_cs);
+    conn = data->pStubMsg->RpcMsg->ReservedForRuntime;
+    if (data->cancelled || !conn || conn->async_status != RPC_S_ASYNC_CALL_PENDING)
+    {
+        LeaveCriticalSection(&async_cs);
+        return;
+    }
+    assert(conn->assoc != NULL);
+    state = conn->async_state;
+    type = conn->async_notification_type;
+    info = conn->async_notification;
+
+    /* the thread that waits for the answer keeps the connection until it has come */
+    data->cancelled = TRUE;
+    data->pStubMsg->RpcMsg->ReservedForRuntime = NULL;
+    conn->async_cancelled = TRUE;
+    list_add_tail(&conn->assoc->cancelled_connections, &conn->conn_pool_entry);
+    LeaveCriticalSection(&async_cs);
+
+    async_notify(state, type, &info);
+}
+
+void RPCRT4_AbandonCancelledCalls(RpcAssoc *assoc)
+{
+    RpcConnection *conn, *next;
+
+    EnterCriticalSection(&async_cs);
+    LIST_FOR_EACH_ENTRY_SAFE(conn, next, &assoc->cancelled_connections, RpcConnection, conn_pool_entry)
+    {
+        list_remove(&conn->conn_pool_entry);
+        RpcAssoc_ConnectionReleased(assoc);
+        conn->assoc = NULL;
+        rpcrt4_conn_close_read(conn);
+    }
+    LeaveCriticalSection(&async_cs);
 }
 
 /***********************************************************************
@@ -1795,9 +1942,14 @@ RPC_STATUS WINAPI I_RpcSend(PRPC_MESSAGE pMsg)
   RPC_STATUS status;
   RpcPktHdr *hdr;
   BOOL from_cache = TRUE;
+  RPC_ASYNC_STATE *async_state;
 
   TRACE("(%p)\n", pMsg);
   if (!bind || bind->server || !pMsg->ReservedForRuntime) return RPC_S_INVALID_BINDING;
+
+  conn = pMsg->ReservedForRuntime;
+  async_state = conn->async_state;
+  if (pMsg->RpcFlags & RPC_BUFFER_ASYNC && !async_state) return RPC_S_INVALID_ASYNC_HANDLE;
 
   for (;;)
   {
@@ -1820,7 +1972,7 @@ RPC_STATUS WINAPI I_RpcSend(PRPC_MESSAGE pMsg)
       RPCRT4_ReleaseConnection(conn);
       pMsg->ReservedForRuntime = NULL;
       status = RPCRT4_OpenBinding(bind, &conn, &cif->TransferSyntax, &cif->InterfaceId, &from_cache);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (status != RPC_S_OK)
       {
           RPCRT4_ReleaseBinding(bind);
@@ -1834,29 +1986,19 @@ RPC_STATUS WINAPI I_RpcSend(PRPC_MESSAGE pMsg)
 
   if (status == RPC_S_OK && pMsg->RpcFlags & RPC_BUFFER_ASYNC)
   {
-    if (!QueueUserWorkItem(async_notifier_proc, conn, WT_EXECUTEDEFAULT | WT_EXECUTELONGFUNCTION))
+    conn->async_state = async_state;
+    conn->async_notification_type = async_state->NotificationType;
+    conn->async_notification = async_state->u;
+    conn->async_reusable = FALSE;
+    memset(&conn->async_reply, 0, sizeof(conn->async_reply));
+    async_state->Event = RpcCallComplete;
+    conn->async_cancelled = FALSE;
+    conn->async_status = RPC_S_ASYNC_CALL_PENDING;
+    if (!QueueUserWorkItem(async_receive_proc, conn, WT_EXECUTEDEFAULT | WT_EXECUTELONGFUNCTION))
         status = RPC_S_OUT_OF_RESOURCES;
   }
 
   return status;
-}
-
-/* is this status something that the server can't recover from? */
-static inline BOOL is_hard_error(RPC_STATUS status)
-{
-    switch (status)
-    {
-    case 0: /* user-defined fault */
-    case ERROR_ACCESS_DENIED:
-    case ERROR_INVALID_PARAMETER:
-    case RPC_S_PROTOCOL_ERROR:
-    case RPC_S_CALL_FAILED:
-    case RPC_S_CALL_FAILED_DNE:
-    case RPC_S_SEC_PKG_ERROR:
-        return TRUE;
-    default:
-        return FALSE;
-    }
 }
 
 /***********************************************************************
@@ -1867,45 +2009,38 @@ RPC_STATUS WINAPI I_RpcReceive(PRPC_MESSAGE pMsg, unsigned int Size)
   /* TODO: Size is not used */
   RpcBinding* bind = pMsg->Handle;
   RPC_STATUS status;
-  RpcPktHdr *hdr = NULL;
   RpcConnection *conn;
+  BOOL reusable;
 
   TRACE("(%p)\n", pMsg);
   if (!bind || bind->server || !pMsg->ReservedForRuntime) return RPC_S_INVALID_BINDING;
 
   conn = pMsg->ReservedForRuntime;
-  status = RPCRT4_Receive(conn, &hdr, pMsg);
-  if (status != RPC_S_OK) {
-    WARN("receive failed with error %lx\n", status);
-    goto fail;
+  if (pMsg->RpcFlags & RPC_BUFFER_ASYNC)
+  {
+    EnterCriticalSection(&async_cs);
+    status = conn->async_status;
+    LeaveCriticalSection(&async_cs);
+    if (status == RPC_S_ASYNC_CALL_PENDING) return status;
+    reusable = conn->async_reusable;
+    if (conn->async_reply.Buffer)
+    {
+      I_RpcFree(pMsg->Buffer);
+      pMsg->Buffer = conn->async_reply.Buffer;
+      pMsg->BufferLength = conn->async_reply.BufferLength;
+      pMsg->DataRepresentation = conn->async_reply.DataRepresentation;
+      conn->async_reply.Buffer = NULL;
+    }
   }
+  else
+    status = receive_reply(conn, pMsg, &reusable);
 
-  switch (hdr->common.ptype) {
-  case PKT_RESPONSE:
-    break;
-  case PKT_FAULT:
-    ERR ("we got fault packet with status 0x%x\n", hdr->fault.status);
-    status = NCA2RPC_STATUS(hdr->fault.status);
-    if (is_hard_error(status))
-        goto fail;
-    break;
-  default:
-    WARN("bad packet type %d\n", hdr->common.ptype);
-    status = RPC_S_PROTOCOL_ERROR;
-    goto fail;
+  if (!reusable)
+  {
+    RPCRT4_ReleaseConnection(conn);
+    pMsg->ReservedForRuntime = NULL;
+    RPCRT4_ReleaseBinding(bind);
   }
-
-  /* success */
-  free(hdr);
-  return status;
-
-fail:
-  free(hdr);
-  RPCRT4_ReleaseConnection(conn);
-  pMsg->ReservedForRuntime = NULL;
-#ifdef __REACTOS__
-  RPCRT4_ReleaseBinding(bind);
-#endif
   return status;
 }
 
