@@ -11,11 +11,74 @@
 
 #define ALL_SHARING (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
 #define SHARING_VIOLATION "The process cannot access the file because it is being used by another process.\r\n"
+#define PIPE_DEADLINE 10000
+
+typedef struct _PIPE_READ
+{
+    HANDLE Pipe;
+    PSTR Buffer;
+    DWORD Size;
+    DWORD Used;
+    PCSTR Until;
+} PIPE_READ, *PPIPE_READ;
 
 static CHAR LogFile[MAX_PATH];
 static CHAR OutFile[MAX_PATH];
 static CHAR BigFile[MAX_PATH];
 static CHAR Output[1024];
+
+static DWORD WINAPI ReadPipeThread(PVOID Context)
+{
+    PPIPE_READ Request = Context;
+    CHAR Discard[4096];
+    DWORD Read;
+
+    for (;;)
+    {
+        PSTR Target = Discard;
+        DWORD Space = sizeof(Discard);
+
+        if (Request->Used < Request->Size - 1)
+        {
+            Target = Request->Buffer + Request->Used;
+            Space = Request->Size - 1 - Request->Used;
+        }
+        if (!ReadFile(Request->Pipe, Target, Space, &Read, NULL) || Read == 0)
+            return 0;
+        if (Target == Discard)
+            continue;
+        Request->Used += Read;
+        Request->Buffer[Request->Used] = 0;
+        if (Request->Until != NULL && strstr(Request->Buffer, Request->Until) != NULL)
+            return 1;
+    }
+}
+
+static BOOL ReadPipe(HANDLE Pipe, HANDLE Process, PSTR Buffer, DWORD Size, PCSTR Until)
+{
+    PIPE_READ Request = { Pipe, Buffer, Size, 0, Until };
+    DWORD Result = 0;
+    HANDLE Thread;
+
+    Buffer[0] = 0;
+    Thread = CreateThread(NULL, 0, ReadPipeThread, &Request, 0, NULL);
+    if (Thread == NULL)
+    {
+        ok(0, "CreateThread failed with %lu\n", GetLastError());
+        TerminateProcess(Process, MAXDWORD);
+        return FALSE;
+    }
+    if (WaitForSingleObject(Thread, PIPE_DEADLINE) != WAIT_OBJECT_0)
+    {
+        ok(0, "The child kept its end of the pipe open past the deadline\n");
+        /* The child holds the only other end of the pipe: ending it ends the read */
+        TerminateProcess(Process, MAXDWORD);
+        WaitForSingleObject(Thread, INFINITE);
+    }
+    GetExitCodeThread(Thread, &Result);
+    CloseHandle(Thread);
+    return Result != 0;
+}
 
 static DWORD RunCmd(PCSTR Format, ...)
 {
@@ -24,7 +87,7 @@ static DWORD RunCmd(PCSTR Format, ...)
     SECURITY_ATTRIBUTES Inherit = { sizeof(Inherit), NULL, TRUE };
     CHAR Command[1024], CommandLine[1200];
     HANDLE OutputRead, OutputWrite;
-    DWORD ExitCode = MAXDWORD, Used = 0, Read;
+    DWORD ExitCode = MAXDWORD;
     va_list Arguments;
 
     va_start(Arguments, Format);
@@ -50,9 +113,7 @@ static DWORD RunCmd(PCSTR Format, ...)
         return ExitCode;
     }
     CloseHandle(OutputWrite);
-    while (Used < sizeof(Output) - 1 && ReadFile(OutputRead, Output + Used, sizeof(Output) - 1 - Used, &Read, NULL) && Read)
-        Used += Read;
-    Output[Used] = 0;
+    ReadPipe(OutputRead, Process.hProcess, Output, sizeof(Output), NULL);
     CloseHandle(OutputRead);
     ok(WaitForSingleObject(Process.hProcess, 10000) == WAIT_OBJECT_0, "%s did not exit\n", CommandLine);
     TerminateProcess(Process.hProcess, MAXDWORD);
@@ -162,21 +223,6 @@ static void TestFailedRedirectionRestores(void)
     CheckText(__LINE__, LogFile, "one\r\n");
 }
 
-static BOOL WaitForReady(HANDLE Pipe)
-{
-    CHAR Buffer[64];
-    DWORD Used = 0, Read;
-
-    while (Used < sizeof(Buffer) - 1 && ReadFile(Pipe, Buffer + Used, sizeof(Buffer) - 1 - Used, &Read, NULL) && Read)
-    {
-        Used += Read;
-        Buffer[Used] = 0;
-        if (strstr(Buffer, "ready"))
-            return TRUE;
-    }
-    return FALSE;
-}
-
 static void ProbeOpen(int Line, PCSTR Name, DWORD Access, BOOL Expected)
 {
     HANDLE File = CreateFileA(Name, Access, ALL_SHARING, NULL, OPEN_EXISTING, 0, NULL);
@@ -197,13 +243,23 @@ static void ProbeRedirection(PCSTR Holder, PCSTR Redirection, BOOL ShareWrite, B
     STARTUPINFOA Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Process;
     HANDLE InputRead, InputWrite, ErrorRead, ErrorWrite;
-    CHAR CommandLine[1200], Drain[4096];
-    DWORD Written, Read;
-    BOOL Ready;
+    CHAR CommandLine[1200], Text[64];
+    DWORD Written;
+    BOOL Created, Ready;
 
     WriteText(LogFile, "one\r\n");
-    ok(CreatePipe(&InputRead, &InputWrite, &Inherit, 0), "CreatePipe failed with %lu\n", GetLastError());
-    ok(CreatePipe(&ErrorRead, &ErrorWrite, &Inherit, 0), "CreatePipe failed with %lu\n", GetLastError());
+    Created = CreatePipe(&InputRead, &InputWrite, &Inherit, 0);
+    ok(Created, "CreatePipe failed with %lu\n", GetLastError());
+    if (!Created)
+        return;
+    Created = CreatePipe(&ErrorRead, &ErrorWrite, &Inherit, 0);
+    ok(Created, "CreatePipe failed with %lu\n", GetLastError());
+    if (!Created)
+    {
+        CloseHandle(InputRead);
+        CloseHandle(InputWrite);
+        return;
+    }
     SetHandleInformation(InputWrite, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(ErrorRead, HANDLE_FLAG_INHERIT, 0);
     Startup.dwFlags = STARTF_USESTDHANDLES;
@@ -224,7 +280,7 @@ static void ProbeRedirection(PCSTR Holder, PCSTR Redirection, BOOL ShareWrite, B
     CloseHandle(InputRead);
     CloseHandle(ErrorWrite);
 
-    Ready = WaitForReady(ErrorRead);
+    Ready = ReadPipe(ErrorRead, Process.hProcess, Text, sizeof(Text), "ready");
     ok(Ready, "%s did not report that it holds the file\n", CommandLine);
     if (Ready)
     {
@@ -235,8 +291,7 @@ static void ProbeRedirection(PCSTR Holder, PCSTR Redirection, BOOL ShareWrite, B
 
     WriteFile(InputWrite, "x\r\n", 3, &Written, NULL);
     CloseHandle(InputWrite);
-    while (ReadFile(ErrorRead, Drain, sizeof(Drain), &Read, NULL) && Read)
-        ;
+    ReadPipe(ErrorRead, Process.hProcess, Text, sizeof(Text), NULL);
     ok(WaitForSingleObject(Process.hProcess, 10000) == WAIT_OBJECT_0, "%s did not exit\n", CommandLine);
     TerminateProcess(Process.hProcess, MAXDWORD);
     CloseHandle(Process.hThread);
