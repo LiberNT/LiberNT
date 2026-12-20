@@ -17,6 +17,7 @@ START_TEST(removedfence)
     ID3D12Device1 *device1 = NULL;
     HANDLE event;
     HRESULT hr;
+    BOOL finished, signalled;
 
     if (!device)
     {
@@ -41,7 +42,8 @@ START_TEST(removedfence)
         device5->RemoveDevice();
         hr = device->GetDeviceRemovedReason();
         ok(hr == DXGI_ERROR_DEVICE_REMOVED, "removed reason %#lx\n", hr);
-        ok(fence->GetCompletedValue() == ~(UINT64)0, "completed value after removal %#I64x\n", fence->GetCompletedValue());
+        finished = fence->GetCompletedValue() == ~(UINT64)0;
+        ok(finished, "completed value after removal %#I64x\n", fence->GetCompletedValue());
 
         event = CreateEventW(NULL, FALSE, FALSE, NULL);
         ok(event != NULL, "CreateEvent failed: %lu\n", GetLastError());
@@ -49,7 +51,10 @@ START_TEST(removedfence)
         {
             hr = fence->SetEventOnCompletion(10, event);
             ok(hr == S_OK, "SetEventOnCompletion after removal: %#lx\n", hr);
-            ok(WaitForSingleObject(event, 0) == WAIT_OBJECT_0, "the event of a removed device's fence was not set\n");
+            signalled = WaitForSingleObject(event, 0) == WAIT_OBJECT_0;
+            ok(signalled, "the event of a removed device's fence was not set\n");
+            if (!signalled)
+                finished = FALSE;
 
             hr = other->SetEventOnCompletion(~(UINT64)0, event);
             ok(hr == S_OK, "SetEventOnCompletion for the largest value after removal: %#lx\n", hr);
@@ -68,8 +73,15 @@ START_TEST(removedfence)
             CloseHandle(event);
         }
 
-        hr = fence->SetEventOnCompletion(10, NULL);
-        ok(hr == S_OK, "SetEventOnCompletion without an event after removal: %#lx\n", hr);
+        if (finished)
+        {
+            hr = fence->SetEventOnCompletion(10, NULL);
+            ok(hr == S_OK, "SetEventOnCompletion without an event after removal: %#lx\n", hr);
+        }
+        else
+        {
+            ok(0, "the fence of a removed device still has pending work, not waiting on it without an event\n");
+        }
 
         hr = fence->Signal(20);
         ok(hr == S_OK, "Signal after removal: %#lx\n", hr);
