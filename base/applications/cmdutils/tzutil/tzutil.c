@@ -15,6 +15,7 @@
 #include "resource.h"
 
 #define TZUTIL_INVALID_ZONE 516
+#define TZUTIL_RETIRED_ZONE 520
 #define DSTOFF_SUFFIX L"_dstoff"
 #define ZONES_KEY L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Time Zones"
 #define KEY_CHARS ARRAYSIZE(((DYNAMIC_TIME_ZONE_INFORMATION *)0)->TimeZoneKeyName)
@@ -206,6 +207,13 @@ SetZone(_In_ PCWSTR Argument)
         if (FindZoneKey(Root, Wanted, Zone.TimeZoneKeyName) &&
             RegOpenKeyExW(Root, Zone.TimeZoneKeyName, 0, KEY_READ, &Key) == ERROR_SUCCESS)
         {
+            if (IsObsoleteZone(Key))
+            {
+                RegCloseKey(Key);
+                RegCloseKey(Root);
+                CmdPrintResource(STD_OUTPUT_HANDLE, IDS_RETIRED_ZONE, Argument);
+                return TZUTIL_RETIRED_ZONE;
+            }
             Found = ReadZoneTzi(Key, &Tzi);
             ReadZoneString(Key, L"MUI_Std", L"Std", Zone.StandardName, ARRAYSIZE(Zone.StandardName));
             ReadZoneString(Key, L"MUI_Dlt", L"Dlt", Zone.DaylightName, ARRAYSIZE(Zone.DaylightName));

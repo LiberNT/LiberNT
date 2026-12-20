@@ -12,6 +12,7 @@
 #define BAD_PARAMETER(x) "TZUTIL: Invalid command line parameter " x ".\r\nUse TZUTIL /? for a list of valid parameters.\r\n"
 #define ARGUMENTS(x) "TZUTIL: Invalid number of arguments for " x ".\r\nUse TZUTIL /? for a list of valid options.\r\n"
 #define BAD_ZONE(x) "TZUTIL: Invalid time zone " x ".\r\nUse TZUTIL /l for a list of valid time zones.\r\n"
+#define RETIRED_ZONE(x) "TZUTIL: Time zone " x " has been retired and cannot be set as the current time zone.\r\n"
 
 typedef struct _ZONE
 {
@@ -199,6 +200,13 @@ START_TEST(tzutil)
         { L"/s \"No Such Zone\"", 516, BAD_ZONE("No Such Zone"), "" },
         { L"/s \"No Such Zone_dstoff\"", 516, BAD_ZONE("No Such Zone_dstoff"), "" },
     };
+    static const TOOL_TEST Retired[] =
+    {
+        { L"/s \"Mid-Atlantic Standard Time\"", 520, RETIRED_ZONE("Mid-Atlantic Standard Time"), "" },
+        { L"/g", 0, "UTC", "" },
+        { L"/s \"Kamchatka Standard Time_dstoff\"", 520, RETIRED_ZONE("Kamchatka Standard Time_dstoff"), "" },
+        { L"/g", 0, "UTC", "" },
+    };
     DYNAMIC_TIME_ZONE_INFORMATION Saved;
     DWORD Result;
 
@@ -217,6 +225,7 @@ START_TEST(tzutil)
     CheckTool(L"tzutil", Tests, ARRAYSIZE(Tests));
 
     TestSet(L"UTC", L"UTC", FALSE, 0, 0);
+    CheckTool(L"tzutil", Retired, ARRAYSIZE(Retired));
     TestSet(L"Pacific Standard Time", L"Pacific Standard Time", FALSE, 11, 3);
     TestSet(L"Pacific Standard Time_dstoff", L"Pacific Standard Time", TRUE, 0, 0);
     TestSet(L"pacific standard time", L"Pacific Standard Time", FALSE, 11, 3);

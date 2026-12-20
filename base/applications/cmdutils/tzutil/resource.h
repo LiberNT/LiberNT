@@ -11,3 +11,4 @@
 #define IDS_BAD_PARAMETER 101
 #define IDS_ARGUMENTS     102
 #define IDS_BAD_ZONE      103
+#define IDS_RETIRED_ZONE  104
