@@ -38,6 +38,7 @@ extern void func_CallbackMayRunLong(void);
 extern void func_CheckElevationEnabled(void);
 extern void func_CdfsVolume(void);
 extern void func_CreateSymbolicLink(void);
+extern void func_CreateSymbolicLinkDevMode(void);
 extern void func_VerifyPackageNames(void);
 extern void func_VirtualUnlock(void);
 extern void func_SataDiskAddress(void);
@@ -62,6 +63,7 @@ extern void func_ConsoleFontInfo(void);
 extern void func_ConsoleHostStart(void);
 extern void func_ConsoleInputSignal(void);
 extern void func_ConsoleManifestVersion(void);
+extern void func_ConsoleNotConsoleHandle(void);
 extern void func_ConsoleRepaintRate(void);
 extern void func_ConsoleRequestStress(void);
 extern void func_ConsoleServerProtocol(void);
@@ -372,6 +374,7 @@ const struct test winetest_testlist[] =
     { "CheckElevationEnabled",       func_CheckElevationEnabled },
     { "CdfsVolume", func_CdfsVolume },
     { "CreateSymbolicLink", func_CreateSymbolicLink },
+    { "CreateSymbolicLinkDevMode", func_CreateSymbolicLinkDevMode },
     { "VerifyPackageNames", func_VerifyPackageNames },
     { "VirtualUnlock", func_VirtualUnlock },
     { "SataDiskAddress", func_SataDiskAddress },
@@ -396,6 +399,7 @@ const struct test winetest_testlist[] =
     { "ConsoleHostStart",          func_ConsoleHostStart },
     { "ConsoleInputSignal",          func_ConsoleInputSignal },
     { "ConsoleManifestVersion",      func_ConsoleManifestVersion },
+    { "ConsoleNotConsoleHandle", func_ConsoleNotConsoleHandle },
     { "ConsoleRepaintRate",          func_ConsoleRepaintRate },
     { "ConsoleRequestStress",        func_ConsoleRequestStress },
     { "ConsoleServerProtocol",        func_ConsoleServerProtocol },

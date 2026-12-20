@@ -1423,6 +1423,7 @@ NtfsSetLinkInformation(_In_ PVolumeContextBlock VolCB,
     BOOLEAN ReplaceIfExists;
     BOOLEAN ExistingIsDirectory;
     BOOLEAN RecordDeleted = FALSE;
+    ULONG LinkAttributes = 0;
 
     if (BufferLength < FIELD_OFFSET(FILE_LINK_INFORMATION, FileName) || LinkInfo->FileNameLength == 0 ||
         (LinkInfo->FileNameLength & (sizeof(WCHAR) - 1)) != 0 ||
@@ -1548,6 +1549,7 @@ NtfsSetLinkInformation(_In_ PVolumeContextBlock VolCB,
             return STATUS_ACCESS_DENIED;
         }
 
+        /* TODO: the replaced file gets no FILE_DELETE close record in the change journal */
         Status = NtfsMasterFileTableDeleteFileEx(Mft, NewName.Buffer, NewName.Length / sizeof(WCHAR), FALSE,
                                                 NULL, TRUE, &RecordDeleted);
         if (RecordDeleted)
@@ -1566,8 +1568,27 @@ NtfsSetLinkInformation(_In_ PVolumeContextBlock VolCB,
         NtfsFileRecordDestroy(ExistingRecord);
     }
 
+    if (NtfsUsnActive(VolCB))
+    {
+        NtfsFileBasicInformation LinkBasic;
+
+        if (NT_SUCCESS(NtfsFileRecordGetBasicInformation(FileCB->FileRec, &LinkBasic)))
+            LinkAttributes = LinkBasic.FileAttributes;
+    }
     Status = NtfsMasterFileTableCreateHardLink(Mft, FileCB->FileName.Buffer, FileCB->FileName.Length / sizeof(WCHAR),
                                                NewName.Buffer, NewName.Length / sizeof(WCHAR));
+    if (NT_SUCCESS(Status) && NtfsUsnActive(VolCB))
+    {
+        PNTFS_NATIVE_LCB Lcb = FileCB->NativeCcb.Lcb;
+        NTFS_USN_LINK Link;
+
+        Link.ParentReference = TargetFileCB ? NtfsFileRecordGetReference(TargetFileCB->FileRec) :
+                               Lcb && Lcb->ParentScb ?
+                                   CONTAINING_RECORD(Lcb->ParentScb, StreamContextBlock, NativeScb)->FileReference : 0;
+        Link.Name = &LeafName;
+        Link.FileAttributes = LinkAttributes;
+        NtfsUsnPostChange(VolCB, FileCB, USN_REASON_HARD_LINK_CHANGE, Link.ParentReference ? &Link : NULL);
+    }
 RefreshRecord:
     if (NT_SUCCESS(Status))
     {
@@ -2390,7 +2411,10 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
             return STATUS_OPERATION_NOT_SUPPORTED_IN_TRANSACTION;
         NewStreamName.Buffer = RenameInfo->FileName;
         NewStreamName.Length = NewStreamName.MaximumLength = (USHORT)RenameInfo->FileNameLength;
-        return NtfsRenameStream(VolCB, FileCB, FileObject, &NewStreamName, ReplaceIfExists);
+        Status = NtfsRenameStream(VolCB, FileCB, FileObject, &NewStreamName, ReplaceIfExists);
+        if (NT_SUCCESS(Status))
+            NtfsUsnPostChange(VolCB, FileCB, USN_REASON_STREAM_CHANGE, NULL);
+        return Status;
     }
     if (FileCB->DeletePending)
         return STATUS_DELETE_PENDING;
@@ -2596,6 +2620,7 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
         else
         {
             ASSERT(!ExistingIsDirectory || (IsDirectory && (RenameFlags & FILE_RENAME_POSIX_SEMANTICS)));
+            /* TODO: the replaced file gets no FILE_DELETE close record in the change journal */
             Status = NtfsMasterFileTableDeleteFileEx(NtfsVolumeGetMft(VolCB->DiskVolume), NewName.Buffer,
                                                     NewName.Length / sizeof(WCHAR), ExistingIsDirectory, NULL, TRUE, &RecordDeleted);
             if (RecordDeleted)
@@ -2628,6 +2653,7 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
 
     ASSERT(IsDirectory == !!(NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY));
     NameFilter = IsDirectory ? FILE_NOTIFY_CHANGE_DIR_NAME : FILE_NOTIFY_CHANGE_FILE_NAME;
+    NtfsUsnPostChange(VolCB, FileCB, USN_REASON_RENAME_OLD_NAME, NULL);
     if (Lcb)
     {
         SameParent = Lcb->ParentScb == &NewParent->NativeScb;
@@ -2639,7 +2665,7 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
     }
 
     if (IsDirectory)
-        NtfsEvictCachedRecordsUnder(VolCB, FileCB->FileName.Buffer, FileCB->FileName.Length / sizeof(WCHAR));
+        NtfsEvictAllCachedRecords(VolCB);
     for (NameIndex = 0; NameIndex < RenamedCount; NameIndex++)
     {
         PFileContextBlock Other = RenamedFiles[NameIndex];
@@ -2717,6 +2743,7 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
             NtfsFileRecordDestroy(RefreshedRecord);
         DPRINT1("NtfsSetRenameInformation: renamed file but failed to refresh its record (0x%08lx, remaining %lu)\n", Status, RemainingNameLength);
     }
+    NtfsUsnPostChange(VolCB, FileCB, USN_REASON_RENAME_NEW_NAME, NULL);
 
     Status = STATUS_SUCCESS;
 
@@ -3258,6 +3285,8 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     NTSTATUS Status;
     BOOLEAN SameSize;
     BOOLEAN AllocationRequest = FALSE;
+    LONGLONG UsnOldSize;
+    ULONG UsnReason = 0;
     BOOLEAN ResourceAcquired = FALSE;
     BOOLEAN PagingResourceAcquired = FALSE;
     BOOLEAN MetadataResourceAcquired = FALSE;
@@ -3483,6 +3512,7 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             if (NT_SUCCESS(Status) &&
                 BasicInformation.Fields != 0)
             {
+                UsnReason = USN_REASON_BASIC_INFO_CHANGE;
                 if (BasicInformation.Fields & NTFS_BASIC_INFO_FILE_ATTRIBUTES)
                     FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_ATTRIBUTES;
                 if (BasicInformation.Fields & NTFS_BASIC_INFO_CREATION_TIME)
@@ -3660,6 +3690,7 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     }
 
     SameSize = !AllocationRequest && RequestedSize.QuadPart == NtfsGetCommonFcbHeader(FileCB)->FileSize.QuadPart;
+    UsnOldSize = NtfsGetCommonFcbHeader(FileCB)->FileSize.QuadPart;
     Status = AllocationRequest
         ? NtfsFileRecordSetFileAllocationSize(
             FileCB->FileRec,
@@ -3692,6 +3723,9 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
         FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
         PagingMapStale = FileCB->PagingFileOpen;
+        /* TODO: an allocation size below the end of file truncates the stream without a change journal reason */
+        if (!AllocationRequest)
+            UsnReason = NtfsUsnSizeReason(FileCB, RequestedSize.QuadPart, UsnOldSize);
     }
 
 Complete:
@@ -3708,6 +3742,8 @@ Complete:
     }
     if (PagingMapStale)
         NtfsPagingFileRefresh(VolCB, FileCB);
+    if (NT_SUCCESS(Status) && UsnReason)
+        NtfsUsnPostChange(VolCB, FileCB, UsnReason, NULL);
     Irp->IoStatus.Status = Status;
     Irp->IoStatus.Information = 0;
     IoCompleteRequest(Irp, IO_DISK_INCREMENT);

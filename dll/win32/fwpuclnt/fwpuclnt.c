@@ -196,16 +196,30 @@ FwpmProviderAdd0(
     _In_ const FWPM_PROVIDER0 *provider,
     _In_opt_ PSECURITY_DESCRIPTOR sd)
 {
-    WFP_IOCTL_OBJECT Object;
+    FWPM_PROVIDER0 Input;
+    WFP_IOCTL_PROVIDER Header, *Record;
+    ULONG Length;
+    DWORD Error;
 
     UNREFERENCED_PARAMETER(sd);
 
-    if (provider == NULL)
-    {
+    if (!provider)
         return ERROR_INVALID_PARAMETER;
-    }
-    WfpEncodeObject(&Object, &provider->providerKey, NULL, NULL, provider->flags, 0);
-    return WfpControl(engineHandle, IOCTL_WFP_PROVIDER_ADD, &Object, sizeof(Object), NULL, 0);
+    Input = *provider;
+    if (!Input.displayData.name)
+        return FWP_E_NULL_DISPLAY_NAME;
+    if (Input.providerData.size && !Input.providerData.data)
+        return FWP_E_NULL_POINTER;
+    Length = WfpMeasureProvider(&Input, &Header);
+    if (!Length)
+        return ERROR_ARITHMETIC_OVERFLOW;
+    Record = HeapAlloc(GetProcessHeap(), 0, Length);
+    if (!Record)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    WfpPackProvider(&Input, &Header, Record);
+    Error = WfpControl(engineHandle, IOCTL_WFP_PROVIDER_ADD, Record, Length, NULL, 0);
+    HeapFree(GetProcessHeap(), 0, Record);
+    return Error;
 }
 
 DWORD
@@ -634,6 +648,218 @@ WfpQueryBlock(
         Size = Block->Size;
         HeapFree(GetProcessHeap(), 0, Block);
     }
+}
+
+DWORD
+WINAPI
+FwpmProviderGetByKey0(
+    _In_ HANDLE engineHandle,
+    _In_ const GUID *key,
+    _Outptr_ FWPM_PROVIDER0 **provider)
+{
+    const ULONG Header = FIELD_OFFSET(WFP_IOCTL_BLOCK, Data);
+    PWFP_IOCTL_BLOCK Block;
+    FWPM_PROVIDER0 *Copy;
+    ULONG Length;
+    DWORD Error;
+
+    if (!key || !provider)
+        return ERROR_INVALID_PARAMETER;
+    *provider = NULL;
+    Error = WfpQueryBlock(engineHandle, IOCTL_WFP_PROVIDER_GET, (PVOID)key, sizeof(*key), &Block);
+    if (Error)
+        return Error;
+    if (Block->Count != 1 || Block->Size < Header + sizeof(WFP_IOCTL_PROVIDER))
+    {
+        HeapFree(GetProcessHeap(), 0, Block);
+        return ERROR_INVALID_DATA;
+    }
+    Length = Block->Size - Header;
+    if (Length > MAXULONG - sizeof(*Copy))
+    {
+        HeapFree(GetProcessHeap(), 0, Block);
+        return ERROR_ARITHMETIC_OVERFLOW;
+    }
+    Copy = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Copy) + Length);
+    if (!Copy)
+    {
+        HeapFree(GetProcessHeap(), 0, Block);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    CopyMemory(Copy + 1, Block->Data, Length);
+    HeapFree(GetProcessHeap(), 0, Block);
+    if (!WfpUnpackProvider((PWFP_IOCTL_PROVIDER)(Copy + 1), Length, Copy))
+    {
+        HeapFree(GetProcessHeap(), 0, Copy);
+        return ERROR_INVALID_DATA;
+    }
+    *provider = Copy;
+    return ERROR_SUCCESS;
+}
+
+static
+DWORD
+WfpEncodeGeneralContext(
+    _In_ const FWPM_PROVIDER_CONTEXT2 *Context,
+    _Out_ PWFP_IOCTL_GENERAL_CONTEXT *Result,
+    _Out_ PULONG Length)
+{
+    const FWPM_DISPLAY_DATA0 Display = Context->displayData;
+    const FWP_BYTE_BLOB ProviderData = Context->providerData;
+    FWP_BYTE_BLOB Blob;
+    PWFP_IOCTL_GENERAL_CONTEXT Encoded;
+    UINT64 NameSize, DescriptionSize, Size;
+    PUCHAR Cursor;
+
+    if (!Display.name)
+        return FWP_E_NULL_DISPLAY_NAME;
+    if (!Context->dataBuffer)
+        return FWP_E_NULL_POINTER;
+    Blob = *Context->dataBuffer;
+    if ((Blob.size && !Blob.data) || (ProviderData.size && !ProviderData.data))
+        return FWP_E_NULL_POINTER;
+
+    NameSize = ((UINT64)lstrlenW(Display.name) + 1) * sizeof(WCHAR);
+    DescriptionSize = Display.description ? ((UINT64)lstrlenW(Display.description) + 1) * sizeof(WCHAR) : 0;
+    Size = sizeof(*Encoded) + NameSize + DescriptionSize + ProviderData.size + Blob.size;
+    if (Size > MAXULONG)
+        return ERROR_ARITHMETIC_OVERFLOW;
+    Encoded = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)Size);
+    if (!Encoded)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Encoded->Key = Context->providerContextKey;
+    Encoded->Flags = Context->flags;
+    if (Context->providerKey)
+    {
+        Encoded->HasProvider = TRUE;
+        Encoded->ProviderKey = *Context->providerKey;
+    }
+    Encoded->NameSize = (ULONG)NameSize;
+    Encoded->DescriptionSize = (ULONG)DescriptionSize;
+    Encoded->ProviderSize = ProviderData.size;
+    Encoded->DataSize = Blob.size;
+    Cursor = (PUCHAR)(Encoded + 1);
+    CopyMemory(Cursor, Display.name, Encoded->NameSize);
+    Cursor += Encoded->NameSize;
+    if (Display.description)
+    {
+        CopyMemory(Cursor, Display.description, Encoded->DescriptionSize);
+        Cursor += Encoded->DescriptionSize;
+    }
+    if (Encoded->ProviderSize)
+    {
+        CopyMemory(Cursor, ProviderData.data, Encoded->ProviderSize);
+        Cursor += Encoded->ProviderSize;
+    }
+    if (Encoded->DataSize)
+        CopyMemory(Cursor, Blob.data, Encoded->DataSize);
+    *Result = Encoded;
+    *Length = (ULONG)Size;
+    return ERROR_SUCCESS;
+}
+
+DWORD
+WINAPI
+FwpmProviderContextAdd2(
+    _In_ HANDLE engineHandle,
+    _In_ const FWPM_PROVIDER_CONTEXT2 *providerContext,
+    _In_opt_ PSECURITY_DESCRIPTOR sd,
+    _Out_opt_ UINT64 *id)
+{
+    PWFP_IOCTL_GENERAL_CONTEXT Encoded;
+    UINT64 ContextId;
+    ULONG Length;
+    DWORD Error;
+
+    if (!providerContext)
+        return ERROR_INVALID_PARAMETER;
+    if (sd || providerContext->type != FWPM_GENERAL_CONTEXT)
+        return ERROR_NOT_SUPPORTED;
+
+    Error = WfpEncodeGeneralContext(providerContext, &Encoded, &Length);
+    if (Error)
+        return Error;
+    Error = WfpControl(engineHandle, IOCTL_WFP_CONTEXT_ADD, Encoded, Length, &ContextId, sizeof(ContextId));
+    HeapFree(GetProcessHeap(), 0, Encoded);
+    if (!Error && id)
+        *id = ContextId;
+    return Error;
+}
+
+DWORD
+WINAPI
+FwpmProviderContextDeleteByKey0(
+    _In_ HANDLE engineHandle,
+    _In_ const GUID *key)
+{
+    if (!key)
+        return ERROR_INVALID_PARAMETER;
+    return WfpControl(engineHandle, IOCTL_WFP_CONTEXT_DELETE, (PVOID)key, sizeof(*key), NULL, 0);
+}
+
+DWORD
+WINAPI
+FwpmProviderContextGetByKey2(
+    _In_ HANDLE engineHandle,
+    _In_ const GUID *key,
+    _Outptr_ FWPM_PROVIDER_CONTEXT2 **providerContext)
+{
+    PWFP_IOCTL_BLOCK Block;
+    PWFP_IOCTL_GENERAL_CONTEXT Encoded;
+    FWPM_PROVIDER_CONTEXT2 *Copy;
+    FWP_BYTE_BLOB *Blob;
+    PUCHAR Cursor;
+    DWORD Error;
+    ULONG Size;
+
+    if (!key || !providerContext)
+        return ERROR_INVALID_PARAMETER;
+    Error = WfpQueryBlock(engineHandle, IOCTL_WFP_CONTEXT_GET, (PVOID)key, sizeof(*key), &Block);
+    if (Error)
+        return Error;
+
+    Encoded = (PWFP_IOCTL_GENERAL_CONTEXT)Block->Data;
+    if (Block->Count != 1 || Block->Size < FIELD_OFFSET(WFP_IOCTL_BLOCK, Data) ||
+        !WfpValidContext(Encoded, Block->Size - FIELD_OFFSET(WFP_IOCTL_BLOCK, Data)))
+    {
+        HeapFree(GetProcessHeap(), 0, Block);
+        return ERROR_INVALID_DATA;
+    }
+    Size = Block->Size - FIELD_OFFSET(WFP_IOCTL_BLOCK, Data);
+    if (Size > MAXULONG - sizeof(*Copy) - sizeof(*Blob))
+    {
+        HeapFree(GetProcessHeap(), 0, Block);
+        return ERROR_ARITHMETIC_OVERFLOW;
+    }
+    Copy = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Copy) + sizeof(*Blob) + Size);
+    if (!Copy)
+    {
+        HeapFree(GetProcessHeap(), 0, Block);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    Blob = (FWP_BYTE_BLOB *)(Copy + 1);
+    Encoded = (PWFP_IOCTL_GENERAL_CONTEXT)(Blob + 1);
+    CopyMemory(Encoded, Block->Data, Size);
+    HeapFree(GetProcessHeap(), 0, Block);
+
+    Copy->providerContextKey = Encoded->Key;
+    Copy->providerContextId = Encoded->Id;
+    Copy->flags = Encoded->Flags;
+    Copy->providerKey = Encoded->HasProvider ? &Encoded->ProviderKey : NULL;
+    Copy->type = FWPM_GENERAL_CONTEXT;
+    Copy->dataBuffer = Blob;
+    Cursor = (PUCHAR)(Encoded + 1);
+    Copy->displayData.name = (PWSTR)Cursor;
+    Cursor += Encoded->NameSize;
+    Copy->displayData.description = Encoded->DescriptionSize ? (PWSTR)Cursor : NULL;
+    Cursor += Encoded->DescriptionSize;
+    Copy->providerData.size = Encoded->ProviderSize;
+    Copy->providerData.data = Encoded->ProviderSize ? Cursor : NULL;
+    Cursor += Encoded->ProviderSize;
+    Blob->size = Encoded->DataSize;
+    Blob->data = Encoded->DataSize ? Cursor : NULL;
+    *providerContext = Copy;
+    return ERROR_SUCCESS;
 }
 
 static

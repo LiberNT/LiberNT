@@ -7,6 +7,7 @@ extern void func_AddCommas(void);
 extern void func_AssocCreateElement(void);
 extern void func_AssocCreateForClasses(void);
 extern void func_DefaultProperties(void);
+extern void func_DriveRemovedNotify(void);
 extern void func_ILLoadFromStreamEx(void);
 extern void func_ItemPropertyStores(void);
 extern void func_KnownFolderName(void);
@@ -110,6 +111,7 @@ extern void func_SHDefExtractIcon(void);
 extern void func_SHEnumerateUnreadMailAccountsW(void);
 extern void func_SHEvaluateSystemCommandTemplate(void);
 extern void func_She(void);
+extern void func_ShellApplicationScript(void);
 extern void func_ShellExec_RunDLL(void);
 extern void func_ShellExecCmdLine(void);
 extern void func_ShellExecuteEx(void);
@@ -185,6 +187,7 @@ const struct test winetest_testlist[] =
     { "AssocCreateElement", func_AssocCreateElement },
     { "AssocCreateForClasses", func_AssocCreateForClasses },
     { "DefaultProperties", func_DefaultProperties },
+    { "DriveRemovedNotify", func_DriveRemovedNotify },
     { "ILLoadFromStreamEx", func_ILLoadFromStreamEx },
     { "ItemPropertyStores", func_ItemPropertyStores },
     { "KnownFolderName", func_KnownFolderName },
@@ -288,6 +291,7 @@ const struct test winetest_testlist[] =
     { "SHEnumerateUnreadMailAccountsW", func_SHEnumerateUnreadMailAccountsW },
     { "SHEvaluateSystemCommandTemplate", func_SHEvaluateSystemCommandTemplate },
     { "She", func_She },
+    { "ShellApplicationScript", func_ShellApplicationScript },
     //{ "ShellExec_RunDLL", func_ShellExec_RunDLL }, Broke on Windows
     //{ "ShellExecCmdLine", func_ShellExecCmdLine }, Broke on Windows
     { "ShellExecuteEx", func_ShellExecuteEx }, // Mostly broken on Windows, only simple tests enabled

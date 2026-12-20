@@ -171,6 +171,22 @@ static NTSTATUS console_request( HANDLE handle, DWORD code, void *in_buff, DWORD
     }
     return status;
 }
+
+static NTSTATUS not_console_status( HANDLE handle, DWORD code )
+{
+    FILE_FS_DEVICE_INFORMATION info;
+    IO_STATUS_BLOCK io;
+
+    if (!NT_SUCCESS( NtQueryVolumeInformationFile( handle, &io, &info, sizeof(info), FileFsDeviceInformation ) ))
+        return STATUS_INVALID_HANDLE;
+    if (info.DeviceType == FILE_DEVICE_CONSOLE)
+        return STATUS_SUCCESS;
+    if ((code == IOCTL_CONDRV_WRITE_CONSOLE || code == IOCTL_CONDRV_WRITE_FILE) &&
+        (info.DeviceType == FILE_DEVICE_NULL || info.DeviceType == FILE_DEVICE_NAMED_PIPE ||
+         info.DeviceType == FILE_DEVICE_MAILSLOT))
+        return STATUS_INVALID_DEVICE_REQUEST;
+    return STATUS_INVALID_HANDLE;
+}
 #endif
 
 static BOOL console_ioctl( HANDLE handle, DWORD code, void *in_buff, DWORD in_count,
@@ -211,6 +227,12 @@ static BOOL console_ioctl( HANDLE handle, DWORD code, void *in_buff, DWORD in_co
         status = STATUS_INVALID_HANDLE;
         break;
     }
+#ifdef __LIBERNT__
+    {
+        NTSTATUS device_status = not_console_status( handle, code );
+        if (device_status != STATUS_SUCCESS) status = device_status;
+    }
+#endif
     if (read) *read = 0;
     return set_ntstatus( status );
 }
@@ -2726,13 +2748,8 @@ BOOL WINAPI DECLSPEC_HOTPATCH WriteConsoleInputW( HANDLE handle, const INPUT_REC
     }
 
 #ifdef __LIBERNT__
-    {
-        IO_STATUS_BLOCK io;
-
-        if (!set_ntstatus( console_request( handle, IOCTL_CONDRV_WRITE_INPUT, (void *)buffer,
-                                            count * sizeof(*buffer), NULL, 0, &io )))
-            return FALSE;
-    }
+    if (!console_ioctl( handle, IOCTL_CONDRV_WRITE_INPUT, (void *)buffer, count * sizeof(*buffer), NULL, 0, NULL ))
+        return FALSE;
 #else
     if (!DeviceIoControl( handle, IOCTL_CONDRV_WRITE_INPUT, (void *)buffer, count * sizeof(*buffer), NULL, 0, NULL, NULL ))
         return FALSE;
@@ -3017,7 +3034,11 @@ BOOL WINAPI DECLSPEC_HOTPATCH WriteConsoleA( HANDLE handle, const void *buffer, 
     TRACE( "(%p,%s,%ld,%p,%p)\n", handle, debugstr_an(buffer, length), length, written, reserved );
 
     ret = console_ioctl( handle, IOCTL_CONDRV_WRITE_FILE, (void *)buffer, length, NULL, 0, NULL );
+#ifdef __LIBERNT__
+    if (written && ret) *written = length;
+#else
     if (written) *written = ret ? length : 0;
+#endif
     return ret;
 }
 
@@ -3034,7 +3055,11 @@ BOOL WINAPI DECLSPEC_HOTPATCH WriteConsoleW( HANDLE handle, const void *buffer, 
 
     ret = console_ioctl( handle, IOCTL_CONDRV_WRITE_CONSOLE, (void *)buffer,
                          length * sizeof(WCHAR), NULL, 0, NULL );
+#ifdef __LIBERNT__
+    if (written && ret) *written = length;
+#else
     if (written) *written = ret ? length : 0;
+#endif
     return ret;
 }
 

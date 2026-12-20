@@ -1,6 +1,7 @@
 list(APPEND SOURCE
      close.c
      create.c
+     dismount.c
      ea.c
      fastio.c
      fileinfo.c
@@ -14,6 +15,7 @@ list(APPEND SOURCE
      registry.c
      security.c
      txf.c
+     usn.c
      vol.c
      write.c
 )

@@ -80,19 +80,21 @@ CountTaskManagerShortcuts(PCWSTR Directory, TASK_MANAGERS *Found)
     FindClose(Find);
 }
 
-static VOID
+static ULONG
 TestInstalledShortcuts(VOID)
 {
     static const int Folders[] = { CSIDL_COMMON_PROGRAMS, CSIDL_PROGRAMS };
     TASK_MANAGERS Found = { 0 };
     WCHAR Directory[MAX_PATH], Expected[MAX_PATH];
-    UINT i;
+    ULONG i, Shared = 0;
 
     ok(SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED)), "COM did not start\n");
     for (i = 0; i < _countof(Folders); i++)
     {
         if (SUCCEEDED(SHGetFolderPathW(NULL, Folders[i], NULL, SHGFP_TYPE_CURRENT, Directory)))
             CountTaskManagerShortcuts(Directory, &Found);
+        if (Folders[i] == CSIDL_COMMON_PROGRAMS)
+            Shared = Found.Count;
     }
     CoUninitialize();
 
@@ -107,21 +109,36 @@ TestInstalledShortcuts(VOID)
        SUCCEEDED(StringCchCatW(Expected, _countof(Expected), L"\\taskmgr11.exe")),
        "the system directory is unknown\n");
     ok(GetFileAttributesW(Expected) == INVALID_FILE_ATTRIBUTES, "a second Task Manager is installed as %ls\n", Expected);
+    return Shared;
 }
 
 static VOID
-TestSetupShortcuts(VOID)
+TestSetupShortcuts(ULONG Shared)
 {
+    static const PCWSTR Groups[] =
+    {
+        L"ProgramShortcuts", L"AccessoriesShortcuts", L"SystemToolsShortcuts",
+        L"AccessibilityShortcuts", L"CommunicationsShortcuts"
+    };
     HINF Inf = SetupOpenInfFileW(L"shortcuts.inf", NULL, INF_STYLE_WIN4, NULL);
     INFCONTEXT Context;
     WCHAR Command[MAX_PATH];
-    ULONG Count = 0;
+    ULONG i, Count = 0;
     BOOL More;
 
     if (Inf == INVALID_HANDLE_VALUE)
     {
         skip("shortcuts.inf is not installed, error %lu\n", GetLastError());
         return;
+    }
+    ok(Shared == 1, "the shared Start menu has %lu Task Manager shortcuts\n", Shared);
+    for (i = 0; i < _countof(Groups); i++)
+    {
+        INT Folder = -1;
+
+        if (SetupFindFirstLineW(Inf, L"ShortcutFolders", Groups[i], &Context))
+            SetupGetIntField(&Context, 1, &Folder);
+        ok(Folder == CSIDL_COMMON_PROGRAMS, "%ls uses folder %d instead of Common Programs\n", Groups[i], Folder);
     }
     for (More = SetupFindFirstLineW(Inf, L"SystemToolsShortcuts", NULL, &Context);
          More;
@@ -139,6 +156,7 @@ TestSetupShortcuts(VOID)
 
 START_TEST(shortcuts)
 {
-    TestInstalledShortcuts();
-    TestSetupShortcuts();
+    ULONG Shared = TestInstalledShortcuts();
+
+    TestSetupShortcuts(Shared);
 }

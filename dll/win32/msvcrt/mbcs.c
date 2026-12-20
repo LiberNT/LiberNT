@@ -1319,8 +1319,13 @@ int CDECL _mbsnbicoll_l(const unsigned char *str1, const unsigned char *str2, si
             return _NLSCMPERROR;
         }
 
+#ifdef __LIBERNT__
+        result = CompareStringA(mbcinfo->mblcid, NORM_IGNORECASE | SORT_STRINGSORT,
+                (const char*)str1, len1, (const char*)str2, len2);
+#else
         result = CompareStringA(mbcinfo->mblcid, NORM_IGNORECASE,
                 (const char*)str1, len1, (const char*)str2, len2);
+#endif
     }
     if (!result)
         return _NLSCMPERROR;

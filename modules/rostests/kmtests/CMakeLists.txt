@@ -865,6 +865,7 @@ list(APPEND KMTEST_SOURCE
     ntos_kd/KdLiveDump_user.c
     ntos_kd/KdPullRemoteFile_user.c
     ntos_kd/NtSystemDebugControl.c
+    ntos_mm/MmLoadedImageFile_user.c
     ntos_mm/MmMapLockedPagesSpecifyCache_user.c
     ntos_mm/NtCreateSection_user.c
     ntos_mm/NtUserPhysicalPages.c
