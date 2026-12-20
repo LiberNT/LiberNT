@@ -91,6 +91,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_mbscat.c
     ../crt/_mbscpy.c
     ../crt/_mbsnbicoll.c
+    ../crt/_stricoll.c
     ../crt/_mbspbrk.c
     ../crt/_mbsnbcoll.c
     ../crt/_mbsstr.c

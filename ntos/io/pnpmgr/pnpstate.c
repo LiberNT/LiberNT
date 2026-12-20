@@ -1255,6 +1255,9 @@ PiDevNodeAddDrivers(
 
     PAGED_CODE();
 
+    if (PipDeviceAwaitsProviders(DeviceNode->PhysicalDeviceObject, PNP_DEPENDENCY_TYPE_INITIALIZATION))
+        return;
+
     if (!(DeviceNode->Flags & DNF_IDS_QUERIED))
     {
         Status = PiQueryAndSaveIds(DeviceNode, &InstanceKey);
@@ -1583,6 +1586,8 @@ PiCompleteStartDevice(
 
     PopFxNotifyDeviceStarted(DeviceNode->PhysicalDeviceObject);
 
+    PipProviderStarted(DeviceNode->PhysicalDeviceObject);
+
     InbvIndicateProgress();
 
     /* A device that just started is asked for its children */
@@ -1604,6 +1609,10 @@ PiProcessStartDevice(
 
     PAGED_CODE();
     ASSERT(DeviceNode->State == DeviceNodeDriversAdded);
+
+    /* A device starts after the devices it declared it depends on; their start brings it back here */
+    if (PipDeviceAwaitsProviders(DeviceNode->PhysicalDeviceObject, PNP_DEPENDENCY_TYPE_START))
+        return;
 
     Status = IopAssignDeviceResources(DeviceNode);
     if (!NT_SUCCESS(Status))

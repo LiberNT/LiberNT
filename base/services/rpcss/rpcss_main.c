@@ -29,7 +29,7 @@
 #include "irot.h"
 #include "epm.h"
 #include "irpcss.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <objbase.h>
 #define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 #endif
@@ -50,7 +50,7 @@ struct registered_class
     unsigned int cookie;
     PMInterfacePointer object;
     unsigned int single_use : 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HANDLE process;
 #endif
 };
@@ -77,7 +77,7 @@ HRESULT __cdecl irpcss_server_register(handle_t h, const GUID *clsid, unsigned i
     entry->object->ulCntData = object->ulCntData;
     memcpy(&entry->object->abData, object->abData, object->ulCntData);
     *cookie = entry->cookie = InterlockedIncrement(&next_cookie);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         ULONG pid;
 
@@ -100,7 +100,7 @@ HRESULT __cdecl irpcss_server_register(handle_t h, const GUID *clsid, unsigned i
 static void scm_revoke_class(struct registered_class *_class)
 {
     list_remove(&_class->entry);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (_class->process) CloseHandle(_class->process);
 #endif
     free(_class->object);
@@ -131,7 +131,7 @@ HRESULT __cdecl irpcss_get_class_object(handle_t h, const GUID *clsid,
         PMInterfacePointer *object)
 {
     struct registered_class *cur;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct registered_class *next;
 #endif
 
@@ -139,7 +139,7 @@ HRESULT __cdecl irpcss_get_class_object(handle_t h, const GUID *clsid,
 
     EnterCriticalSection(&registered_classes_cs);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LIST_FOR_EACH_ENTRY_SAFE(cur, next, &registered_classes, struct registered_class, entry)
     {
         if (!memcmp(clsid, &cur->clsid, sizeof(*clsid)) && cur->process &&
@@ -243,7 +243,7 @@ static DWORD WINAPI service_handler( DWORD ctrl, DWORD event_type, LPVOID event_
     SERVICE_STATUS status;
 
     status.dwServiceType             = SERVICE_WIN32;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     status.dwControlsAccepted        = 0;
 #else
     status.dwControlsAccepted        = SERVICE_ACCEPT_STOP;
@@ -274,7 +274,7 @@ static DWORD WINAPI service_handler( DWORD ctrl, DWORD event_type, LPVOID event_
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern VOID DoRpcSsSetupConfiguration(VOID);
 #endif
 
@@ -298,7 +298,7 @@ static void WINAPI ServiceMain( DWORD argc, LPWSTR *argv )
 
     status.dwServiceType             = SERVICE_WIN32;
     status.dwCurrentState            = SERVICE_RUNNING;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     status.dwControlsAccepted        = 0;
 #else
     status.dwControlsAccepted        = SERVICE_ACCEPT_STOP;
@@ -306,14 +306,14 @@ static void WINAPI ServiceMain( DWORD argc, LPWSTR *argv )
     status.dwWin32ExitCode           = 0;
     status.dwServiceSpecificExitCode = 0;
     status.dwCheckPoint              = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     status.dwWaitHint                = 0;
 #else
     status.dwWaitHint                = 10000;
 #endif
     SetServiceStatus( service_handle, &status );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DoRpcSsSetupConfiguration();
 #endif
 

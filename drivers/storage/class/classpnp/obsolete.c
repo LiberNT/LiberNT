@@ -169,7 +169,7 @@ ClassIoCompleteAssociated(
             retry = TRUE;
         }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #pragma warning(suppress:4213) // okay to cast Arg4 as a ulong for this use case
         if (retry && ((ULONG)(ULONG_PTR)irpStack->Parameters.Others.Argument4)--) {
 #else

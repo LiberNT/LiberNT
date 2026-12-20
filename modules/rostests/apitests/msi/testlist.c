@@ -5,6 +5,8 @@ extern void func_basicui(void);
 extern void func_exeaction(void);
 extern void func_filesource(void);
 extern void func_installend(void);
+extern void func_logfile(void);
+extern void func_logpolicy(void);
 extern void func_msgbox(void);
 extern void func_protectedfile(void);
 extern void func_reboot(void);
@@ -17,6 +19,8 @@ const struct test winetest_testlist[] =
     { "exeaction", func_exeaction },
     { "filesource", func_filesource },
     { "installend", func_installend },
+    { "logfile", func_logfile },
+    { "logpolicy", func_logpolicy },
     { "msgbox", func_msgbox },
     { "protectedfile", func_protectedfile },
     { "reboot", func_reboot },

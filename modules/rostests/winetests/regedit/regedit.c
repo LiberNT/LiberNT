@@ -3753,7 +3753,7 @@ static void test_export(void)
     delete_key(HKEY_CURRENT_USER, KEY_BASE);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL regedit_elevated(void)
 {
     HKEY hkey;
@@ -3807,45 +3807,45 @@ START_TEST(regedit)
     test_basic_import();
     test_basic_import_unicode();
     test_basic_import_31();
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     test_invalid_import();
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     test_invalid_import_unicode();
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     test_invalid_import_31();
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     test_comments();
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     test_comments_unicode();
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     test_import_with_whitespace();
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     test_import_with_whitespace_unicode();
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     test_key_creation_and_deletion();
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     test_key_creation_and_deletion_unicode();
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     test_value_deletion();
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     test_value_deletion_unicode();
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     test_export();
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 START_TEST(regedit_invalid)
 {
     if (!regedit_elevated())

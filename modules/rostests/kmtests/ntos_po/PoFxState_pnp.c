@@ -390,3 +390,18 @@ VOID KmtPoFxSetPowerObserver(KMT_PO_FX_POWER_OBSERVER *Observer)
 {
     InterlockedExchangePointer((PVOID volatile *)&PowerObserver, (PVOID)Observer);
 }
+
+VOID KmtPoFxClearStarted(VOID)
+{
+    KeClearEvent(&StartedEvent);
+}
+
+BOOLEAN KmtPoFxIsStarted(VOID)
+{
+    BOOLEAN Started;
+
+    ExAcquireFastMutex(&DeviceLock);
+    Started = TestDevice != NULL && ((PTEST_PO_FX_EXTENSION)TestDevice->DeviceExtension)->Started;
+    ExReleaseFastMutex(&DeviceLock);
+    return Started;
+}

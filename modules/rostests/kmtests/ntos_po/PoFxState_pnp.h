@@ -29,4 +29,6 @@ VOID KmtPoFxReleaseDevice(PDEVICE_OBJECT Fdo);
 VOID KmtPoFxSetIrpHook(PDRIVER_DISPATCH Hook);
 typedef VOID KMT_PO_FX_POWER_OBSERVER(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 VOID KmtPoFxSetPowerObserver(KMT_PO_FX_POWER_OBSERVER *Observer);
+VOID KmtPoFxClearStarted(VOID);
+BOOLEAN KmtPoFxIsStarted(VOID);
 #endif

@@ -21,12 +21,12 @@
 #include "roapi.h"
 #include "winbase.h"
 #include "winstring.h"
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "wine/debug.h"
 #endif
 #include "wine/test.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline const char *debugstr_hstring(HSTRING str)
 {
     UINT32 len;

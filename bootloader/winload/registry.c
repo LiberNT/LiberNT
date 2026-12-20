@@ -295,9 +295,9 @@ OslLoadNlsData(
 
         RtlStringCbPrintfA(Path, sizeof(Path), "%s%s", SystemRoot, Names[i]);
         Files[i] = FsReadFileA(Device, Path, &Sizes[i]);
-        if (!Files[i])
+        if (!Files[i] || !Sizes[i] || Sizes[i] > MAXULONG - Total - (MM_PAGE_SIZE - 1))
         {
-            FwPrint(L"%hs could not be read.\r\n", Path);
+            FwPrint(L"%hs could not be read or has an invalid size.\r\n", Path);
             Loaded = FALSE;
             break;
         }
@@ -314,7 +314,12 @@ OslLoadNlsData(
             continue;
 
         if (Block)
+        {
+            ULONG Padding = ALIGN_UP_BY(Sizes[i], MM_PAGE_SIZE) - Sizes[i];
+
             RtlCopyMemory(Block + Offsets[i], Files[i], Sizes[i]);
+            RtlZeroMemory(Block + Offsets[i] + Sizes[i], Padding);
+        }
 
         FwFreePages(Files[i], Sizes[i]);
     }

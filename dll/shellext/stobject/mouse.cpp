@@ -133,7 +133,7 @@ HRESULT STDMETHODCALLTYPE MouseKeys_Message(_In_ CSysTray * pSysTray, UINT uMsg,
             {
                 case WM_LBUTTONDBLCLK:
                 case WM_RBUTTONDBLCLK:
-                    pSysTray->RunAccessCpl(",,4");
+                    ShellExecuteW(NULL, NULL, L"ms-settings:easeofaccess-mouse", NULL, NULL, SW_SHOWNORMAL);
                     return S_OK;
             }
             break;
