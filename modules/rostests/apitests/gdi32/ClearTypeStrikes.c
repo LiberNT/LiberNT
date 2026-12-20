@@ -7,7 +7,7 @@
 
 #include "precomp.h"
 
-static INT TextColours(HFONT Font, PCWSTR Text)
+static INT TextColoursFringed(HFONT Font, PCWSTR Text, PBOOL Fringed)
 {
     BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), 200, -50, 1, 32, BI_RGB } };
     RECT Rect = { 0, 0, 200, 50 };
@@ -17,6 +17,7 @@ static INT TextColours(HFONT Font, PCWSTR Text)
     HBITMAP Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
     INT Count = 0, i, j;
 
+    *Fringed = FALSE;
     if (!Bitmap || !Bits)
     {
         DeleteDC(Dc);
@@ -31,6 +32,8 @@ static INT TextColours(HFONT Font, PCWSTR Text)
     {
         DWORD Pixel = Bits[i] & 0xFFFFFF;
 
+        if (GetRValue(Pixel) != GetGValue(Pixel) || GetGValue(Pixel) != GetBValue(Pixel))
+            *Fringed = TRUE;
         for (j = 0; j < Count && Seen[j] != Pixel; j++)
         {
         }
@@ -40,6 +43,44 @@ static INT TextColours(HFONT Font, PCWSTR Text)
     DeleteDC(Dc);
     DeleteObject(Bitmap);
     return Count;
+}
+
+static INT TextColours(HFONT Font, PCWSTR Text)
+{
+    BOOL Fringed;
+
+    return TextColoursFringed(Font, Text, &Fringed);
+}
+
+static INT SessionSmoothedColours(LONG Height, PBOOL Fringed)
+{
+    LOGFONTW Logical = { Height, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                         CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Tahoma" };
+    HFONT Font = CreateFontIndirectW(&Logical);
+    INT Colours = TextColoursFringed(Font, L"Type the name", Fringed);
+
+    DeleteObject(Font);
+    return Colours;
+}
+
+static VOID TestSessionSmoothing(VOID)
+{
+    BOOL Fringed;
+    INT Colours;
+
+    ok(SystemParametersInfoW(SPI_SETFONTSMOOTHINGTYPE, 0, (PVOID)FE_FONTSMOOTHINGSTANDARD, 0), "Setting standard smoothing failed\n");
+    Colours = SessionSmoothedColours(-24, &Fringed);
+    ok(Colours > 2, "Standard smoothing draws %d colours instead of grey levels\n", Colours);
+    ok(!Fringed, "Standard smoothing draws coloured fringes\n");
+
+    ok(SystemParametersInfoW(SPI_SETFONTSMOOTHING, FALSE, NULL, 0), "Turning smoothing off failed\n");
+    Colours = SessionSmoothedColours(-26, &Fringed);
+    ok(Colours == 2, "Text without smoothing draws %d colours instead of 2\n", Colours);
+
+    ok(SystemParametersInfoW(SPI_SETFONTSMOOTHING, TRUE, NULL, 0), "Turning smoothing on failed\n");
+    ok(SystemParametersInfoW(SPI_SETFONTSMOOTHINGTYPE, 0, (PVOID)FE_FONTSMOOTHINGCLEARTYPE, 0), "Setting ClearType failed\n");
+    Colours = SessionSmoothedColours(-28, &Fringed);
+    ok(Colours > 8, "ClearType draws %d colours instead of smoothed text\n", Colours);
 }
 
 START_TEST(ClearTypeStrikes)
@@ -82,6 +123,7 @@ START_TEST(ClearTypeStrikes)
         INT Colours = TextColours((HFONT)GetStockObject(DEFAULT_GUI_FONT), L"Type the name of a program");
 
         ok(Colours > 8, "The stock dialog font draws %d colours under ClearType instead of smoothed text\n", Colours);
+        TestSessionSmoothing();
     }
     else
         skip("ClearType is not the system font smoothing\n");

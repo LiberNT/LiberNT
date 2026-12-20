@@ -866,6 +866,31 @@ W32kPublishSystemInfoLocked(VOID)
     MemoryBarrier();
 }
 
+static ULONG W32kFindValue(_In_ UINT Action, _In_ BOOLEAN Set);
+
+static
+VOID
+W32kNotifyFontSmoothingLocked(VOID)
+{
+    ULONG Smoothing, Type, Orientation;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32kSysParams.Loaded);
+
+    if (W32kFullCallbacks.FontSmoothingChanged == NULL)
+        return;
+    Smoothing = W32kFindValue(SPI_GETFONTSMOOTHING, FALSE);
+    Type = W32kFindValue(SPI_GETFONTSMOOTHINGTYPE, FALSE);
+    Orientation = W32kFindValue(SPI_GETFONTSMOOTHINGORIENTATION, FALSE);
+    ASSERT(Smoothing != MAXULONG);
+    ASSERT(Type != MAXULONG);
+    ASSERT(Orientation != MAXULONG);
+    W32kFullCallbacks.FontSmoothingChanged((ULONG)W32kSysParams.Values[Smoothing],
+                                           (ULONG)W32kSysParams.Values[Type],
+                                           (ULONG)W32kSysParams.Values[Orientation]);
+}
+
 static
 VOID
 W32kLoadSystemParametersLocked(
@@ -969,6 +994,7 @@ W32kLoadSystemParametersLocked(
     W32kPublishSystemInfoLocked();
     if (W32kFullCallbacks.SysColorsChanged != NULL)
         W32kFullCallbacks.SysColorsChanged(W32kSysParams.Colors, W32K_SYSTEM_COLOR_COUNT);
+    W32kNotifyFontSmoothingLocked();
 }
 
 static
@@ -1683,6 +1709,11 @@ W32kSystemParametersInfo(
     if (Result && OutSize == 0)
     {
         W32kPublishSystemInfoLocked();
+        if (Action == SPI_SETFONTSMOOTHING || Action == SPI_SETFONTSMOOTHINGTYPE ||
+            Action == SPI_SETFONTSMOOTHINGORIENTATION)
+        {
+            W32kNotifyFontSmoothingLocked();
+        }
     }
     W32kLeaveUser();
 

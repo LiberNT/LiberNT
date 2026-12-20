@@ -189,6 +189,7 @@ VOID W32kFontFinishDc(DC *Dc);
 VOID W32kFontInitCodePages(VOID);
 NTSTATUS W32kFontNlsInitialize(VOID);
 NTSTATUS W32kFontInitialize(VOID);
+VOID NTAPI W32kFontSmoothingChanged(_In_ ULONG Smoothing, _In_ ULONG Type, _In_ ULONG Orientation);
 VOID W32kFontEnsureLoaded(VOID);
 
 static inline INT muldiv(INT a, INT b, INT c)

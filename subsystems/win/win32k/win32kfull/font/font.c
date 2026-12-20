@@ -23,7 +23,6 @@
 #include "fontp.h"
 
 static HKEY wine_fonts_key;
-static HKEY hkcu_key;
 
 static inline struct font_physdev *get_font_dev( PHYSDEV dev )
 {
@@ -381,11 +380,6 @@ HKEY reg_create_ascii_key( HKEY root, const char *name, DWORD options,
     WCHAR nameW[MAX_PATH];
     return reg_create_key( root, nameW, asciiz_to_unicode( nameW, name ) - sizeof(WCHAR),
                            options, disposition );
-}
-
-HKEY reg_open_hkcu_key( const char *name )
-{
-    return reg_open_ascii_key( hkcu_key, name );
 }
 
 BOOL set_reg_value( HKEY hkey, const WCHAR *name, UINT type, const void *value, DWORD count )
@@ -3397,6 +3391,24 @@ static BOOL get_key_value( HKEY key, const char *name, DWORD *value )
     return !!count;
 }
 
+VOID NTAPI W32kFontSmoothingChanged( ULONG smoothing, ULONG type, ULONG orientation )
+{
+    UINT subpixel = orientation == FE_FONTSMOOTHINGORIENTATIONBGR ? WINE_GGO_HBGR_BITMAP : WINE_GGO_HRGB_BITMAP;
+
+    PAGED_CODE();
+
+    /* TODO: apply SPI_SETFONTSMOOTHINGCONTRAST to the gamma ramp */
+    W32kFontLock( &font_lock );
+    subpixel_orientation = subpixel;
+    if (!smoothing)
+        font_smoothing = GGO_BITMAP;
+    else if (type == FE_FONTSMOOTHINGCLEARTYPE)
+        font_smoothing = subpixel;
+    else
+        font_smoothing = GGO_GRAY4_BITMAP;
+    W32kFontUnlock( &font_lock );
+}
+
 static UINT init_font_options(void)
 {
     char value_buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data[20 * sizeof(WCHAR)])];
@@ -3410,36 +3422,6 @@ static UINT init_font_options(void)
     {
         static const WCHAR valsW[] = {'y','Y','t','T','1',0};
         antialias_fakes = (wcschr( valsW, *(const WCHAR *)info->Data ) != NULL);
-    }
-
-    if ((key = reg_open_hkcu_key( "Control Panel\\Desktop" )))
-    {
-        /* FIXME: handle vertical orientations even though Windows doesn't */
-        if (get_key_value( key, "FontSmoothingOrientation", &val ))
-        {
-            switch (val)
-            {
-            case 0: /* FE_FONTSMOOTHINGORIENTATIONBGR */
-                subpixel_orientation = WINE_GGO_HBGR_BITMAP;
-                break;
-            case 1: /* FE_FONTSMOOTHINGORIENTATIONRGB */
-                subpixel_orientation = WINE_GGO_HRGB_BITMAP;
-                break;
-            }
-        }
-        if (get_key_value( key, "FontSmoothing", &val ) && val /* enabled */)
-        {
-            if (get_key_value( key, "FontSmoothingType", &val ) && val == 2 /* FE_FONTSMOOTHINGCLEARTYPE */)
-                font_smoothing = subpixel_orientation;
-            else
-                font_smoothing = GGO_GRAY4_BITMAP;
-        }
-        if (get_key_value( key, "FontSmoothingGamma", &val ) && val)
-        {
-            gamma = min( max( val, 1000 ), 2200 );
-        }
-        if (get_key_value( key, "LogPixels", &val )) dpi = val;
-        NtClose( key );
     }
 
     /* Calibrating the difference between the registry value and the Wine gamma value.

@@ -131,6 +131,7 @@ typedef struct _W32K_FULL_CALLBACKS
     BOOLEAN (NTAPI *DeleteDc)(_In_ HDC Dc);
     VOID (NTAPI *WindowStationDelete)(_Inout_ PW32K_WINSTA WindowStation);
     HWND (NTAPI *TopLevelWindow)(_In_ HWND Window);
+    VOID (NTAPI *FontSmoothingChanged)(_In_ ULONG Smoothing, _In_ ULONG Type, _In_ ULONG Orientation);
 } W32K_FULL_CALLBACKS, *PW32K_FULL_CALLBACKS;
 
 W32KBASEAPI NTSTATUS NTAPI W32kBaseInitialize(VOID);

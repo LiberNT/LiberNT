@@ -386,7 +386,8 @@ static const W32K_FULL_CALLBACKS W32kCallbacks =
     W32kGetDcEnumClip,
     W32kDeleteDce,
     W32kClipboardWindowStationDelete,
-    W32kTopLevelWindow
+    W32kTopLevelWindow,
+    W32kFontSmoothingChanged
 };
 
 NTSTATUS
@@ -440,6 +441,11 @@ W32kFullInitialize(
         return Status;
 
     W32kRegisterFullCallbacks(&W32kCallbacks);
+    W32kEnterUserExclusive();
+    W32kFontSmoothingChanged(W32kGetSystemParameterLocked(SPI_GETFONTSMOOTHING),
+                             W32kGetSystemParameterLocked(SPI_GETFONTSMOOTHINGTYPE),
+                             W32kGetSystemParameterLocked(SPI_GETFONTSMOOTHINGORIENTATION));
+    W32kLeaveUser();
     return W32kCreateSystemColorObjects();
 }
 

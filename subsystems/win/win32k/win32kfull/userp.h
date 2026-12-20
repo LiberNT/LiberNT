@@ -543,6 +543,7 @@ VOID W32kFreeWindowHotKeys(_In_ PW32K_WINDOW Window);
 NTSTATUS W32kInitializeGdiObjects(VOID);
 NTSTATUS W32kInitializeDcs(VOID);
 NTSTATUS W32kFontInitialize(VOID);
+VOID NTAPI W32kFontSmoothingChanged(_In_ ULONG Smoothing, _In_ ULONG Type, _In_ ULONG Orientation);
 BOOL W32kFillDcBackground(_In_ HDC Handle, _In_opt_ const RECT *Device, _In_ ULONG_PTR Background);
 VOID W32kUmfdThreadExit(_In_ PETHREAD Thread);
 NTSTATUS W32kCreateSystemColorObjects(VOID);

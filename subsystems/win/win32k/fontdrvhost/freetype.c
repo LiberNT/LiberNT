@@ -2215,7 +2215,14 @@ static UINT freetype_get_aa_flags( struct gdi_font *font, UINT aa_flags, BOOL an
     case WINE_GGO_HBGR_BITMAP:
     case WINE_GGO_VRGB_BITMAP:
     case WINE_GGO_VBGR_BITMAP:
-        if (is_subpixel_rendering_enabled()) break;
+        if (is_subpixel_rendering_enabled())
+        {
+            FT_Face ft_face = get_ft_face( font );
+
+            /* Windows never draws the face named Marlett with ClearType */
+            if (ft_face->family_name && !strcmp( ft_face->family_name, "Marlett" )) aa_flags = GGO_BITMAP;
+            break;
+        }
         aa_flags = GGO_GRAY4_BITMAP;
         /* fall through */
     case GGO_GRAY2_BITMAP:
