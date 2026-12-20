@@ -513,17 +513,30 @@ double __cdecl __libm_sse2_core_pow(double x, double y)
 
         if ((uy & EXP_MASK) > AY_MAX_BOUND) goto ay_very_large;
 
-        /* integer check on y */
+        /* integer check on y: a non-integral exponent makes the result
+           invalid only for finite negative x; negative zero and the
+           non-finite inputs still take their special-value paths, as in
+           the reference implementation whose not-int path re-dispatches
+           x before raising. Measured on Windows 11: pow(-0, 0.5) and
+           pow(-inf, -0.5) both return positive zero. */
         yexp = (int64_t)((uy & EXP_MANT) >> 52) - 1023;
         if (yexp < 0)
+        {
+            if ((ux & EXP_MASK) == EXP_MASK) goto x_inf_or_nan;
+            if (ux == NEG_ZERO) goto x_is_zero;
             return _pow_special(x, y, b2d(NEG_QNAN), POW_X_NEG_Y_NOTINT);
+        }
 
         if (yexp <= 53)
         {
             uint64_t lowbits = (0x000fffffffffffffULL >> yexp) & (uy & EXP_MANT);
             uint64_t unitbit;
             if (lowbits)
+            {
+                if ((ux & EXP_MASK) == EXP_MASK) goto x_inf_or_nan;
+                if (ux == NEG_ZERO) goto x_is_zero;
                 return _pow_special(x, y, b2d(NEG_QNAN), POW_X_NEG_Y_NOTINT);
+            }
             unitbit = (0x0010000000000000ULL >> yexp) & (uy & EXP_MANT);
             if (unitbit)
                 negate = SIGN_MASK;
