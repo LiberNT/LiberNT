@@ -482,13 +482,21 @@ TestNames(VOID)
         { L"nm\\\x0398.txt", 0, "A                    {D}\\nm\\T.txt\r\n", "", NULL, 0 },
         { L"nm\\\x00e9*.zz", 0, "File not found - nm\\\xe9*.zz\r\n", "", NULL, 0 },
     };
+    BOOL Ready;
 
+    if (GetACP() != 1252)
+    {
+        skip("These names are written for ANSI code page 1252, not %u\n", GetACP());
+        return;
+    }
     CreateTestFile(Folder, L"nm", NULL);
     CreateTestFile(Folder, L"nm\\\x00e9.txt", "e\r\n");
     CreateTestFile(Folder, L"nm\\\x0398.txt", "t\r\n");
-    SetAttributes(L"nm\\\x00e9.txt", FILE_ATTRIBUTE_ARCHIVE);
-    SetAttributes(L"nm\\\x0398.txt", FILE_ATTRIBUTE_ARCHIVE);
-    RunCases(Tests, ARRAYSIZE(Tests));
+    Ready = SetFileAttributesW(L"nm\\\x00e9.txt", FILE_ATTRIBUTE_ARCHIVE) &&
+            SetFileAttributesW(L"nm\\\x0398.txt", FILE_ATTRIBUTE_ARCHIVE);
+    ok(Ready, "The named files were not created: %lu\n", GetLastError());
+    if (Ready)
+        RunCases(Tests, ARRAYSIZE(Tests));
 }
 
 static VOID
