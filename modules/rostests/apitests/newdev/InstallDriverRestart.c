@@ -101,37 +101,73 @@ HasTestInterface(LPCWSTR InstanceId)
 
 static
 BOOL
-QueryDevice(LPCWSTR InstanceId, BOOL InfPath, DWORD Property, LPWSTR Value, DWORD Size)
+QueryDevice(LPCWSTR InstanceId, DWORD Property, LPWSTR Value, DWORD Size)
 {
     SP_DEVINFO_DATA Data = { sizeof(Data) };
-    DWORD Type = REG_NONE, Length = Size - sizeof(WCHAR);
     HDEVINFO Set;
     BOOL Result = FALSE;
-    HKEY Key;
 
     ZeroMemory(Value, Size);
     Set = SetupDiCreateDeviceInfoList(NULL, NULL);
     if (Set == INVALID_HANDLE_VALUE)
         return FALSE;
     if (SetupDiOpenDeviceInfoW(Set, InstanceId, NULL, 0, &Data))
-    {
-        if (!InfPath)
-        {
-            Result = SetupDiGetDeviceRegistryPropertyW(Set, &Data, Property, NULL, (BYTE *)Value, Length, NULL);
-        }
-        else
-        {
-            Key = SetupDiOpenDevRegKey(Set, &Data, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_READ);
-            if (Key != INVALID_HANDLE_VALUE)
-            {
-                Result = RegQueryValueExW(Key, L"InfPath", NULL, &Type, (BYTE *)Value, &Length) == ERROR_SUCCESS &&
-                         Type == REG_SZ;
-                RegCloseKey(Key);
-            }
-        }
-    }
+        Result = SetupDiGetDeviceRegistryPropertyW(Set, &Data, Property, NULL, (BYTE *)Value, Size - sizeof(WCHAR), NULL);
     SetupDiDestroyDeviceInfoList(Set);
     return Result;
+}
+
+static
+BOOL
+FindFixturePackage(LPCWSTR Name, LPWSTR PublishedPath, DWORD Count)
+{
+    SP_ORIGINAL_FILE_INFO_W Original;
+    PSP_INF_INFORMATION Info;
+    WIN32_FIND_DATAW Find;
+    WCHAR Dir[MAX_PATH], Path[MAX_PATH];
+    DWORD Needed;
+    HANDLE Handle;
+    BOOL Match, Found = FALSE;
+    UINT Length;
+
+    Length = GetWindowsDirectoryW(Dir, ARRAYSIZE(Dir));
+    if (!Length || Length + 5 >= ARRAYSIZE(Dir))
+        return FALSE;
+    lstrcatW(Dir, L"\\inf\\");
+    lstrcpyW(Path, Dir);
+    lstrcatW(Path, L"oem*.inf");
+    Handle = FindFirstFileW(Path, &Find);
+    if (Handle == INVALID_HANDLE_VALUE)
+        return FALSE;
+    do
+    {
+        if (wcslen(Dir) + wcslen(Find.cFileName) >= ARRAYSIZE(Path))
+            continue;
+        lstrcpyW(Path, Dir);
+        lstrcatW(Path, Find.cFileName);
+        Needed = 0;
+        if (!SetupGetInfInformationW(Path, INFINFO_INF_NAME_IS_ABSOLUTE, NULL, 0, &Needed) || !Needed)
+            continue;
+        Info = HeapAlloc(GetProcessHeap(), 0, Needed);
+        if (!Info)
+            continue;
+        Original.cbSize = sizeof(Original);
+        Match = SetupGetInfInformationW(Path, INFINFO_INF_NAME_IS_ABSOLUTE, Info, Needed, NULL) &&
+                SetupQueryInfOriginalFileInformationW(Info, 0, NULL, &Original) &&
+                !_wcsicmp(Original.OriginalInfName, Name);
+        HeapFree(GetProcessHeap(), 0, Info);
+        if (Match)
+        {
+            ok(!Found, "Both %ls and %ls hold %ls\n", PublishedPath, Path, Name);
+            if (!Found && wcslen(Path) < Count)
+            {
+                lstrcpyW(PublishedPath, Path);
+                Found = TRUE;
+            }
+        }
+    } while (FindNextFileW(Handle, &Find));
+    FindClose(Handle);
+    return Found;
 }
 
 static
@@ -147,8 +183,7 @@ GetStatus(LPCWSTR InstanceId, PULONG Status, PULONG Problem)
 
 START_TEST(InstallDriverRestart)
 {
-    WCHAR Inf[MAX_PATH], InstanceId[MAX_DEVICE_ID_LEN], Service[64], Restored[64], Published[MAX_PATH];
-    WCHAR PublishedPath[MAX_PATH];
+    WCHAR Inf[MAX_PATH], InstanceId[MAX_DEVICE_ID_LEN], Service[64], Restored[64], PublishedPath[MAX_PATH] = L"";
     ULONG Status, Problem;
     BOOL Reboot, Installed;
 
@@ -167,7 +202,7 @@ START_TEST(InstallDriverRestart)
         skip("%ls already runs the test package\n", InstanceId);
         return;
     }
-    ok(QueryDevice(InstanceId, FALSE, SPDRP_SERVICE, Service, sizeof(Service)), "%ls has no service\n", InstanceId);
+    ok(QueryDevice(InstanceId, SPDRP_SERVICE, Service, sizeof(Service)), "%ls has no service\n", InstanceId);
 
     Reboot = 7;
     SetLastError(0xdeadbeef);
@@ -178,31 +213,27 @@ START_TEST(InstallDriverRestart)
         return;
     }
     ok(Installed, "DiInstallDriverW failed: 0x%lx\n", GetLastError());
-    ok(Reboot == FALSE, "Reboot is %d\n", Reboot);
     if (!Installed)
         return;
+    ok(Reboot == FALSE, "Reboot is %d\n", Reboot);
     GetStatus(InstanceId, &Status, &Problem);
     ok(HasTestInterface(InstanceId), "%ls still runs its previous driver: status 0x%lx, problem %lu\n", InstanceId,
        Status, Problem);
     ok(Status & DN_STARTED, "%ls did not start: status 0x%lx, problem %lu\n", InstanceId, Status, Problem);
 
-    if (!QueryDevice(InstanceId, TRUE, 0, Published, sizeof(Published)) ||
-        _wcsnicmp(Published, L"oem", 3) != 0)
+    if (!FindFixturePackage(L"newdev_winusb.inf", PublishedPath, ARRAYSIZE(PublishedPath)))
     {
-        ok(0, "%ls does not use a published package: '%ls'\n", InstanceId, Published);
+        ok(0, "No published package holds newdev_winusb.inf\n");
         return;
     }
-    GetWindowsDirectoryW(PublishedPath, ARRAYSIZE(PublishedPath));
-    lstrcatW(PublishedPath, L"\\inf\\");
-    lstrcatW(PublishedPath, Published);
 
     Reboot = 7;
     ok(DiUninstallDriverW(NULL, PublishedPath, 0, &Reboot), "DiUninstallDriverW(%ls) failed: 0x%lx\n", PublishedPath,
        GetLastError());
+    ok(Reboot == FALSE, "Reboot is %d\n", Reboot);
     GetStatus(InstanceId, &Status, &Problem);
-    ok(Reboot || !HasTestInterface(InstanceId), "%ls still runs the test package\n", InstanceId);
-    ok(Reboot || (Status & DN_STARTED), "%ls did not restart: status 0x%lx, problem %lu\n", InstanceId, Status,
-       Problem);
-    ok(QueryDevice(InstanceId, FALSE, SPDRP_SERVICE, Restored, sizeof(Restored)) && !_wcsicmp(Restored, Service),
+    ok(!HasTestInterface(InstanceId), "%ls still runs the test package\n", InstanceId);
+    ok(Status & DN_STARTED, "%ls did not restart: status 0x%lx, problem %lu\n", InstanceId, Status, Problem);
+    ok(QueryDevice(InstanceId, SPDRP_SERVICE, Restored, sizeof(Restored)) && !_wcsicmp(Restored, Service),
        "%ls uses service '%ls' instead of '%ls'\n", InstanceId, Restored, Service);
 }
