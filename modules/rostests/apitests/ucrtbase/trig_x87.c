@@ -110,6 +110,20 @@ static const struct { int fn; uint64_t x, w32, w64; } rows[] = {
     { 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 0x0000000000000000ULL },  /* tsin(+0) */
     { 1, 0x0000000000000000ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL },  /* tcos(+0) */
     { 2, 0x0000000000000000ULL, 0x0000000000000000ULL, 0x0000000000000000ULL },  /* ttan(+0) */
+    /* negative zero and signaling NaNs (x312 oracle): negative zero keeps
+       its sign through sin and tan; a signaling NaN quiets with its payload
+       preserved on both architectures — on WoW64 the x87 load quiets the
+       input and raises invalid, on amd64 the SSE2 path quiets without the
+       flag, and both produce the same result bits. */
+    { 0, 0x8000000000000000ULL, 0x8000000000000000ULL, 0x8000000000000000ULL },  /* tsin(-0) */
+    { 1, 0x8000000000000000ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL },  /* tcos(-0) */
+    { 2, 0x8000000000000000ULL, 0x8000000000000000ULL, 0x8000000000000000ULL },  /* ttan(-0) */
+    { 0, 0x7ff0000000000123ULL, 0x7ff8000000000123ULL, 0x7ff8000000000123ULL },  /* tsin(+snan) */
+    { 1, 0x7ff0000000000123ULL, 0x7ff8000000000123ULL, 0x7ff8000000000123ULL },  /* tcos(+snan) */
+    { 2, 0x7ff0000000000123ULL, 0x7ff8000000000123ULL, 0x7ff8000000000123ULL },  /* ttan(+snan) */
+    { 0, 0xfff0000000000123ULL, 0xfff8000000000123ULL, 0xfff8000000000123ULL },  /* tsin(-snan) */
+    { 1, 0xfff0000000000123ULL, 0xfff8000000000123ULL, 0xfff8000000000123ULL },  /* tcos(-snan) */
+    { 2, 0xfff0000000000123ULL, 0xfff8000000000123ULL, 0xfff8000000000123ULL },  /* ttan(-snan) */
 };
 
 START_TEST(trig_x87)
