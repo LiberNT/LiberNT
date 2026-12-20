@@ -962,10 +962,7 @@ NtGdiCreateCompatibleDC(
     {
         Source = W32kReferenceDc(Handle);
         if (Source == NULL)
-        {
-            W32kSetLastError(ERROR_INVALID_HANDLE);
             return NULL;
-        }
         Pdev = Source->Pdev;
         W32kDereferenceGdiObject(Source);
     }
