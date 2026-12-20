@@ -276,6 +276,18 @@ MountMgrCreatePoint(IN PDEVICE_EXTENSION DeviceExtension,
         return STATUS_INVALID_PARAMETER;
     }
 
+    /* The link to create has to hold at least one character */
+    if (Point->SymbolicLinkNameLength < sizeof(WCHAR))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* A link whose first character is NUL is empty and cannot be created */
+    if (*(PWSTR)((ULONG_PTR)Point + Point->SymbolicLinkNameOffset) == UNICODE_NULL)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
     /* Get all the strings and call the worker */
     SymbolicName.Length = Point->SymbolicLinkNameLength;
     SymbolicName.MaximumLength = Point->SymbolicLinkNameLength;
