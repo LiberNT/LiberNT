@@ -130,3 +130,5 @@
 @ stdcall -arch=win64 NsiSetParameterEx()
 @ stub -arch=win64 WfpNblInfoCleanup
 @ stub -arch=win64 WfpNblInfoClone
+@ stdcall FwpsAcquireClassifyHandle0(ptr long ptr)
+@ stdcall FwpsReleaseClassifyHandle0(int64)
