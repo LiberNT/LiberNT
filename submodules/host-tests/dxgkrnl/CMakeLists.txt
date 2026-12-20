@@ -37,6 +37,7 @@ host_c_test(NAME dxgkrnl.context_allocation_backing SOURCE t_context_allocation_
 host_c_test(NAME dxgkrnl.block_list_memory SOURCE t_block_list_memory.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.render_only_boot_screen SOURCE t_render_only_boot_screen.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.stop_screen_without_firmware SOURCE t_stop_screen_without_firmware.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.stop_screen_targets SOURCE t_stop_screen_targets.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.graphics_power_arrival SOURCE t_graphics_power_arrival.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.power_up_failure SOURCE t_power_up_failure.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.power_down_failure SOURCE t_power_down_failure.c COMPONENT dxgkrnl)
