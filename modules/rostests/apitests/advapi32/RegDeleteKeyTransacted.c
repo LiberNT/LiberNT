@@ -27,26 +27,40 @@ static WCHAR TestKeyName[64];
 static WCHAR ViewKeyName[96];
 static WCHAR ViewKey32Name[96];
 
+static LONG
+OpenKeyError(HKEY hParent, LPCWSTR SubKey, REGSAM View)
+{
+    HKEY hKey;
+    LONG Error = RegOpenKeyExW(hParent, SubKey, 0, KEY_READ | View, &hKey);
+    if (Error == ERROR_SUCCESS)
+        RegCloseKey(hKey);
+    return Error;
+}
+
 static BOOL
 KeyExists(HKEY hParent, LPCWSTR SubKey)
 {
-    HKEY hKey;
-    LONG Error = RegOpenKeyExW(hParent, SubKey, 0, KEY_READ, &hKey);
-    if (Error == ERROR_SUCCESS)
-        RegCloseKey(hKey);
-    return Error == ERROR_SUCCESS;
+    return OpenKeyError(hParent, SubKey, 0) == ERROR_SUCCESS;
 }
 
 static HKEY
 CreateTestKey(LPCWSTR Child)
 {
     HKEY hParent, hChild;
+    DWORD Disposition = 0;
     LONG Error;
 
-    Error = RegCreateKeyExW(HKEY_CURRENT_USER, TestKeyName, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hParent, NULL);
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, TestKeyName, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hParent, &Disposition);
     ok(Error == ERROR_SUCCESS, "RegCreateKeyExW parent: error %ld\n", Error);
     if (Error != ERROR_SUCCESS)
         return NULL;
+    ok(Disposition == REG_CREATED_NEW_KEY, "the test key already existed, disposition %lu\n", Disposition);
+    if (Disposition != REG_CREATED_NEW_KEY)
+    {
+        RegCloseKey(hParent);
+        skip("the test key is not owned by this run\n");
+        return NULL;
+    }
 
     Error = RegCreateKeyExW(hParent, Child, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hChild, NULL);
     ok(Error == ERROR_SUCCESS, "RegCreateKeyExW child: error %ld\n", Error);
@@ -121,7 +135,8 @@ Test_Commit(void)
         ok(KeyExists(hParent, L"Child"), "the key is gone before the commit\n");
 
         ok(pCommitTransaction(hTransaction), "CommitTransaction failed, error %lu\n", GetLastError());
-        ok(!KeyExists(hParent, L"Child"), "the key is still there after the commit\n");
+        Error = OpenKeyError(hParent, L"Child", 0);
+        ok(Error == ERROR_FILE_NOT_FOUND, "after the commit: error %ld\n", Error);
         CloseHandle(hTransaction);
     }
 
@@ -157,22 +172,26 @@ Test_Rollback(void)
 static BOOL
 KeyExistsInView(LPCWSTR SubKey, REGSAM View)
 {
-    HKEY hKey;
-    LONG Error = RegOpenKeyExW(HKEY_CURRENT_USER, SubKey, 0, KEY_READ | View, &hKey);
-    if (Error == ERROR_SUCCESS)
-        RegCloseKey(hKey);
-    return Error == ERROR_SUCCESS;
+    return OpenKeyError(HKEY_CURRENT_USER, SubKey, View) == ERROR_SUCCESS;
 }
 
 static BOOL
 CreateKeyInView(LPCWSTR SubKey, REGSAM View)
 {
     HKEY hKey;
-    LONG Error = RegCreateKeyExW(HKEY_CURRENT_USER, SubKey, 0, NULL, 0, KEY_ALL_ACCESS | View, NULL, &hKey, NULL);
+    DWORD Disposition = 0;
+    LONG Error = RegCreateKeyExW(HKEY_CURRENT_USER, SubKey, 0, NULL, 0, KEY_ALL_ACCESS | View, NULL, &hKey, &Disposition);
     ok(Error == ERROR_SUCCESS, "RegCreateKeyExW view 0x%lx: error %ld\n", View, Error);
-    if (Error == ERROR_SUCCESS)
-        RegCloseKey(hKey);
-    return Error == ERROR_SUCCESS;
+    if (Error != ERROR_SUCCESS)
+        return FALSE;
+    RegCloseKey(hKey);
+    ok(Disposition == REG_CREATED_NEW_KEY, "view 0x%lx: the test key already existed, disposition %lu\n", View, Disposition);
+    if (Disposition != REG_CREATED_NEW_KEY)
+    {
+        skip("the view test key is not owned by this run\n");
+        return FALSE;
+    }
+    return TRUE;
 }
 
 static void
@@ -191,7 +210,8 @@ DeleteInViewTransacted(REGSAM DeleteView, REGSAM OtherView)
     ok(KeyExistsInView(ViewKeyName, DeleteView), "view 0x%lx: the key is gone before the commit\n", DeleteView);
 
     ok(pCommitTransaction(hTransaction), "CommitTransaction failed, error %lu\n", GetLastError());
-    ok(!KeyExistsInView(ViewKeyName, DeleteView), "view 0x%lx: the key is still there after the commit\n", DeleteView);
+    Error = OpenKeyError(HKEY_CURRENT_USER, ViewKeyName, DeleteView);
+    ok(Error == ERROR_FILE_NOT_FOUND, "view 0x%lx: after the commit: error %ld\n", DeleteView, Error);
     ok(KeyExistsInView(ViewKeyName, OtherView), "view 0x%lx: the key of the other view is gone\n", DeleteView);
     CloseHandle(hTransaction);
 }
@@ -207,20 +227,22 @@ Test_RegistryView(void)
         return;
     }
 
-    if (!CreateKeyInView(ViewKeyName, KEY_WOW64_64KEY) || !CreateKeyInView(ViewKey32Name, KEY_WOW64_64KEY))
-        goto Cleanup;
+    if (!CreateKeyInView(ViewKeyName, KEY_WOW64_64KEY))
+        return;
+    if (!CreateKeyInView(ViewKey32Name, KEY_WOW64_64KEY))
+    {
+        RegDeleteKeyExW(HKEY_CURRENT_USER, ViewKeyName, KEY_WOW64_64KEY, 0);
+        return;
+    }
     ok(KeyExistsInView(ViewKeyName, KEY_WOW64_32KEY), "the Wow6432Node key is not the 32-bit view\n");
 
     DeleteInViewTransacted(KEY_WOW64_64KEY, KEY_WOW64_32KEY);
 
-    if (!CreateKeyInView(ViewKeyName, KEY_WOW64_64KEY))
-        goto Cleanup;
+    if (CreateKeyInView(ViewKeyName, KEY_WOW64_64KEY))
+        DeleteInViewTransacted(KEY_WOW64_32KEY, KEY_WOW64_64KEY);
 
-    DeleteInViewTransacted(KEY_WOW64_32KEY, KEY_WOW64_64KEY);
-
-Cleanup:
     RegDeleteKeyExW(HKEY_CURRENT_USER, ViewKeyName, KEY_WOW64_64KEY, 0);
-    RegDeleteKeyExW(HKEY_CURRENT_USER, ViewKeyName, KEY_WOW64_32KEY, 0);
+
     RegDeleteKeyExW(HKEY_CURRENT_USER, ViewKey32Name, KEY_WOW64_64KEY, 0);
 }
 
@@ -252,7 +274,8 @@ Test_Ansi(void)
         ok(Error == ERROR_SUCCESS, "ANSI transacted delete: error %ld\n", Error);
 
         ok(pCommitTransaction(hTransaction), "CommitTransaction failed, error %lu\n", GetLastError());
-        ok(!KeyExists(hParent, L"Child"), "ANSI: the key is still there after the commit\n");
+        Error = OpenKeyError(hParent, L"Child", 0);
+        ok(Error == ERROR_FILE_NOT_FOUND, "ANSI: after the commit: error %ld\n", Error);
         CloseHandle(hTransaction);
     }
 
