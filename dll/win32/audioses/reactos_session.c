@@ -26,7 +26,7 @@
 #include "reactos_capture_engine.h"
 
 #define SESSION_REGISTRY_MAGIC 0x53534152 /* RASS */
-#define SESSION_REGISTRY_VERSION 2
+#define SESSION_REGISTRY_VERSION 3
 #define SESSION_REGISTRY_CAPACITY 128
 
 static WCHAR audio_namespace[24] = L"Local\\";
@@ -64,6 +64,7 @@ struct shared_audio_session
     WCHAR icon_path[MAX_PATH];
     volatile LONG peak_bits;
     volatile LONG peak_tick;
+    BOOL no_persist;
 };
 
 struct shared_audio_session_registry
@@ -147,7 +148,7 @@ static BOOL WINAPI initialize_registry(INIT_ONCE *once, void *parameter,
     /* The audio service runs at low integrity.  Keep the registry local to
      * the logon session, but make its mutex and mapping writable by both the
      * sandboxed producer and the medium-integrity volume mixer. */
-    swprintf(registry_name, ARRAYSIZE(registry_name), L"%sLiberNT.CoreAudio.SessionRegistry.v2", reactos_audio_namespace());
+    swprintf(registry_name, ARRAYSIZE(registry_name), L"%sLiberNT.CoreAudio.SessionRegistry.v3", reactos_audio_namespace());
     swprintf(mutex_name, ARRAYSIZE(mutex_name), L"%s.Lock", registry_name);
     registry_mutex = CreateMutexW(&attributes, FALSE, mutex_name);
     if (!registry_mutex)
@@ -399,7 +400,7 @@ static void save_persisted_volume(const struct shared_audio_session *session)
     WCHAR name[2 * MAX_PATH + 48];
     HKEY key;
 
-    if (!session->process_path[0] ||
+    if (session->no_persist || !session->process_path[0] ||
         RegCreateKeyExW(HKEY_CURRENT_USER, session_volume_key, 0, NULL, 0,
                         KEY_SET_VALUE, NULL, &key, NULL))
         return;
@@ -530,6 +531,14 @@ HRESULT reactos_audio_session_register(
     struct reactos_audio_session_id *id,
     struct reactos_audio_session_snapshot *snapshot)
 {
+    return reactos_audio_session_register_flags(device, session_guid, channels, 0, id, snapshot);
+}
+
+HRESULT reactos_audio_session_register_flags(
+    IMMDevice *device, const GUID *session_guid, UINT32 channels, DWORD flags,
+    struct reactos_audio_session_id *id,
+    struct reactos_audio_session_snapshot *snapshot)
+{
     struct shared_audio_session *free_session = NULL;
     struct shared_audio_session *session = NULL;
     WCHAR endpoint_id[MAX_PATH];
@@ -602,7 +611,9 @@ HRESULT reactos_audio_session_register(
             module_path[0] = 0;
         lstrcpynW(session->process_path, module_path,
                  ARRAYSIZE(session->process_path));
-        load_persisted_volume(session);
+        session->no_persist = (flags & AUDCLNT_STREAMFLAGS_NOPERSIST) != 0;
+        if (!session->no_persist)
+            load_persisted_volume(session);
         session->generation = 2;
         MemoryBarrier();
         InterlockedExchange(&session->occupied, TRUE);

@@ -25,6 +25,7 @@ list(APPEND SOURCE
     TaskPreview.c
     TaskIconScale.c
     TaskIconWait.c
+    TaskbarAutoHide.c
     TaskbarGrouping.c
     TaskbarPlaces.c
     TrayChevron.c

@@ -3211,6 +3211,7 @@ void WINAPI ClosePseudoConsole( HPCON handle )
         CloseHandle( pseudo_console->process );
     }
     if (pseudo_console->reference) CloseHandle( pseudo_console->reference );
+    HeapFree( GetProcessHeap(), 0, pseudo_console );
 }
 
 /******************************************************************************

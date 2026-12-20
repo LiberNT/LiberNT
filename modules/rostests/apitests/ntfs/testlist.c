@@ -13,6 +13,7 @@ extern void func_IndexMetadata(void);
 extern void func_FullBaseGrowth(void);
 extern void func_FreeClusters(void);
 extern void func_DismountWrite(void);
+extern void func_DismountRemountWrite(void);
 extern void func_SurpriseRemovalWrite(void);
 extern void func_ConcurrentIo(void);
 extern void func_CreateRace(void);
@@ -28,12 +29,14 @@ extern void func_CachedParentName(void);
 extern void func_ColdDirectory(void);
 extern void func_OverwriteFlush(void);
 extern void func_SparseWriteGrowth(void);
+extern void func_SparseVolumeFlag(void);
 extern void func_WriteTime(void);
 extern void func_DirectoryTime(void);
 extern void func_ArchiveAttribute(void);
 extern void func_ShortNameDelete(void);
 extern void func_ShortNameReplace(void);
 extern void func_ShortNameReuse(void);
+extern void func_StreamAfterChange(void);
 
 const struct test winetest_testlist[] =
 {
@@ -42,6 +45,7 @@ const struct test winetest_testlist[] =
     { "FullBaseGrowth", func_FullBaseGrowth },
     { "FreeClusters", func_FreeClusters },
     { "DismountWrite", func_DismountWrite },
+    { "DismountRemountWrite", func_DismountRemountWrite },
     { "SurpriseRemovalWrite", func_SurpriseRemovalWrite },
     { "ConcurrentIo", func_ConcurrentIo },
     { "CreateRace", func_CreateRace },
@@ -57,11 +61,13 @@ const struct test winetest_testlist[] =
     { "ColdDirectory", func_ColdDirectory },
     { "OverwriteFlush", func_OverwriteFlush },
     { "SparseWriteGrowth", func_SparseWriteGrowth },
+    { "SparseVolumeFlag", func_SparseVolumeFlag },
     { "WriteTime", func_WriteTime },
     { "DirectoryTime", func_DirectoryTime },
     { "ArchiveAttribute", func_ArchiveAttribute },
     { "ShortNameDelete", func_ShortNameDelete },
     { "ShortNameReplace", func_ShortNameReplace },
     { "ShortNameReuse", func_ShortNameReuse },
+    { "StreamAfterChange", func_StreamAfterChange },
     { 0, 0 }
 };
