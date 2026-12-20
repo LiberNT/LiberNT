@@ -214,42 +214,90 @@ START_TEST(Firmware)
 }
 
 static
-void
-CheckArrayCapacity(IWbemClassObject *Object, const BYTE *Entry)
+ULONG
+CollectArrays(const BYTE *Entry, const BYTE *End, const BYTE **Arrays)
 {
-    ULONG Maximum;
+    ULONG Count = 0;
+
+    while (End - Entry >= 4 && Entry[0] != 127 && Entry[1] >= 4 && Entry[1] <= End - Entry)
+    {
+        if (Entry[0] == 16 && Entry[1] >= 0x0f)
+        {
+            if (Arrays)
+                Arrays[Count] = Entry;
+            Count++;
+        }
+        Entry += Entry[1];
+        while (End - Entry >= 2 && (Entry[0] || Entry[1]))
+            Entry++;
+        if (End - Entry < 2)
+            break;
+        Entry += 2;
+    }
+    return Count;
+}
+
+static
+BOOL
+MatchesArray(const BYTE *Entry, ULONG Maximum, LONG Correction, BSTR Extended)
+{
+    ULONG Kilobytes;
     ULONGLONG Capacity;
     WCHAR Expected[32];
-    VARIANT Value;
-    CIMTYPE Type;
-    HRESULT hr;
 
-    memcpy(&Maximum, Entry + 7, sizeof(Maximum));
-    Capacity = Maximum;
-    if (Maximum == 0x80000000)
+    if (Entry[6] != Correction || !Extended)
+        return FALSE;
+    memcpy(&Kilobytes, Entry + 7, sizeof(Kilobytes));
+    Capacity = Kilobytes;
+    if (Kilobytes == 0x80000000)
     {
-        Maximum = 0;
+        Kilobytes = 0;
         Capacity = 0;
         if (Entry[1] >= 0x17)
             memcpy(&Capacity, Entry + 0x0f, sizeof(Capacity));
     }
+    swprintf(Expected, ARRAYSIZE(Expected), L"%I64u", Capacity);
+    return Maximum == Kilobytes && !wcscmp(Extended, Expected);
+}
 
-    ok_hex(GetLong(Object, L"MaxCapacity", CIM_UINT32), Maximum);
-    ok_long(GetLong(Object, L"MemoryErrorCorrection", CIM_UINT16), Entry[6]);
+static
+void
+CheckArrayCapacity(IWbemClassObject *Object, ULONG Row, const BYTE **Arrays, ULONG *Remaining)
+{
+    ULONG Maximum = GetLong(Object, L"MaxCapacity", CIM_UINT32), Index;
+    LONG Correction = GetLong(Object, L"MemoryErrorCorrection", CIM_UINT16);
+    VARIANT Value;
+    CIMTYPE Type;
+    BSTR Extended;
+    HRESULT hr;
+
     hr = WmiGet(Object, L"MaxCapacityEx", &Value, &Type, NULL);
     ok_hex(hr, S_OK);
     ok_long(Type, CIM_UINT64);
-    swprintf(Expected, ARRAYSIZE(Expected), L"%I64u", Capacity);
-    ok(V_VT(&Value) == VT_BSTR && V_BSTR(&Value) && !wcscmp(V_BSTR(&Value), Expected),
-       "MaxCapacityEx type %u, value %ls, expected %ls\n", V_VT(&Value),
-       V_VT(&Value) == VT_BSTR && V_BSTR(&Value) ? V_BSTR(&Value) : L"(null)", Expected);
+    Extended = V_VT(&Value) == VT_BSTR ? V_BSTR(&Value) : NULL;
+    for (Index = 0; Index < *Remaining; Index++)
+    {
+        if (MatchesArray(Arrays[Index], Maximum, Correction, Extended))
+            break;
+    }
+    ok(Index < *Remaining, "Array %lu: no remaining SMBIOS match for MaxCapacity %lu, "
+       "MaxCapacityEx %ls (vt %u), MemoryErrorCorrection %ld\n",
+       Row, Maximum, Extended ? Extended : L"(null)", V_VT(&Value), Correction);
+
+    /* Each SMBIOS record can satisfy just one row, even for identical arrays. */
+    if (Index < *Remaining)
+    {
+        (*Remaining)--;
+        Arrays[Index] = Arrays[*Remaining];
+    }
     VariantClear(&Value);
 }
 
 START_TEST(PhysicalMemoryArray)
 {
-    ULONG Size = GetSystemFirmwareTable(RSMB_SIGNATURE, 0, NULL, 0), Length, Got, Count = 0;
+    ULONG Size = GetSystemFirmwareTable(RSMB_SIGNATURE, 0, NULL, 0), Length, Got, Count, Remaining, Row;
     BYTE *Table, *Entry, *End;
+    const BYTE **Arrays = NULL;
     IWbemServices *Services;
     IEnumWbemClassObject *Enum = NULL;
     IWbemClassObject *Object;
@@ -272,6 +320,18 @@ START_TEST(PhysicalMemoryArray)
     memcpy(&Length, Table + 4, sizeof(Length));
     Entry = Table + 8;
     End = Entry + min(Length, Size - 8);
+    Count = CollectArrays(Entry, End, NULL);
+    Remaining = Count;
+    if (Count)
+    {
+        /* Each entry occupies at least 15 bytes in the original DWORD-sized table. */
+        C_ASSERT(sizeof(*Arrays) <= 0x0f);
+        Arrays = (const BYTE **)HeapAlloc(GetProcessHeap(), 0, Count * sizeof(*Arrays));
+        ok(!!Arrays, "Could not allocate %lu array pointers\n", Count);
+        if (!Arrays)
+            goto done;
+        CollectArrays(Entry, End, Arrays);
+    }
 
     hr = WmiInitialize();
     ok_hex(hr, S_OK);
@@ -282,40 +342,34 @@ START_TEST(PhysicalMemoryArray)
     if (Services)
     {
         Name = SysAllocString(L"Win32_PhysicalMemoryArray");
-        hr = IWbemServices_CreateInstanceEnum(Services, Name, WBEM_FLAG_FORWARD_ONLY, NULL, &Enum);
+        hr = IWbemServices_CreateInstanceEnum(Services, Name, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, NULL, &Enum);
         SysFreeString(Name);
         ok_hex(hr, S_OK);
         IWbemServices_Release(Services);
     }
     if (Enum)
     {
-        while (End - Entry >= 4 && Entry[0] != 127 && Entry[1] >= 4 && Entry[1] <= End - Entry)
+        for (Row = 0; Row < Count; Row++)
         {
-            if (Entry[0] == 16 && Entry[1] >= 0x0f)
-            {
-                hr = IEnumWbemClassObject_Next(Enum, WBEM_INFINITE, 1, &Object, &Got);
-                ok(hr == S_OK && Got == 1, "Memory array %lu: hr %#lx, got %lu\n", Count, hr, Got);
-                if (hr != S_OK || !Got)
-                    break;
-                CheckArrayCapacity(Object, Entry);
-                IWbemClassObject_Release(Object);
-                Count++;
-            }
-            Entry += Entry[1];
-            while (End - Entry >= 2 && (Entry[0] || Entry[1]))
-                Entry++;
-            if (End - Entry < 2)
+            hr = WmiNextRow(Enum, Row, &Object);
+            if (hr != S_OK)
                 break;
-            Entry += 2;
-        }
-        hr = IEnumWbemClassObject_Next(Enum, WBEM_INFINITE, 1, &Object, &Got);
-        ok(hr == WBEM_S_FALSE && !Got, "After %lu memory arrays: hr %#lx, got %lu\n", Count, hr, Got);
-        if (SUCCEEDED(hr) && Got)
+            CheckArrayCapacity(Object, Row, Arrays, &Remaining);
             IWbemClassObject_Release(Object);
+        }
+        if (SUCCEEDED(hr))
+            ok(!Remaining, "%lu of %lu memory arrays missing\n", Remaining, Count);
+        if (Row == Count && WmiNextRow(Enum, Row, &Object) == S_OK)
+        {
+            ok(0, "Unexpected memory array after %lu rows\n", Row);
+            IWbemClassObject_Release(Object);
+        }
         IEnumWbemClassObject_Release(Enum);
     }
     CoUninitialize();
 done:
+    if (Arrays)
+        HeapFree(GetProcessHeap(), 0, (void *)Arrays);
     HeapFree(GetProcessHeap(), 0, Table);
 }
 
