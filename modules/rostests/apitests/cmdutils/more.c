@@ -523,6 +523,60 @@ ApplySetting(HKEY Key, const MORE_SETTING *Setting)
     return Status == ERROR_SUCCESS;
 }
 
+typedef struct _MORE_SAVED
+{
+    BOOL HadValue;
+    DWORD Type;
+    DWORD Size;
+    PBYTE Data;
+} MORE_SAVED;
+
+/* Only a missing value counts as absent: a value that cannot be read whole leaves the setting untouched. */
+static BOOL
+SaveSetting(HKEY Key, MORE_SAVED *Saved)
+{
+    LONG Status;
+
+    Saved->HadValue = FALSE;
+    Saved->Data = NULL;
+    Saved->Size = 0;
+    Status = RegQueryValueExW(Key, L"EnableExtensions", NULL, &Saved->Type, NULL, &Saved->Size);
+    if (Status == ERROR_FILE_NOT_FOUND)
+        return TRUE;
+    if (Status == ERROR_SUCCESS)
+    {
+        Saved->Data = HeapAlloc(GetProcessHeap(), 0, Saved->Size ? Saved->Size : 1);
+        Status = Saved->Data ? RegQueryValueExW(Key, L"EnableExtensions", NULL, &Saved->Type, Saved->Data, &Saved->Size)
+                             : ERROR_NOT_ENOUGH_MEMORY;
+    }
+    if (Status != ERROR_SUCCESS)
+    {
+        if (Saved->Data)
+            HeapFree(GetProcessHeap(), 0, Saved->Data);
+        Saved->Data = NULL;
+        skip("Cannot save EnableExtensions: %ld\n", Status);
+        return FALSE;
+    }
+    Saved->HadValue = TRUE;
+    return TRUE;
+}
+
+static VOID
+RestoreSetting(HKEY Key, MORE_SAVED *Saved)
+{
+    LONG Status;
+
+    if (Saved->HadValue)
+        Status = RegSetValueExW(Key, L"EnableExtensions", 0, Saved->Type, Saved->Data, Saved->Size);
+    else
+        Status = RegDeleteValueW(Key, L"EnableExtensions");
+    ok(Status == ERROR_SUCCESS || (!Saved->HadValue && Status == ERROR_FILE_NOT_FOUND),
+       "Cannot restore EnableExtensions: %ld\n", Status);
+    if (Saved->Data)
+        HeapFree(GetProcessHeap(), 0, Saved->Data);
+    Saved->Data = NULL;
+}
+
 static VOID
 TestRegistry(VOID)
 {
@@ -604,9 +658,7 @@ TestRegistry(VOID)
         { L"/S /?", 0, TRUE },
     };
     static const MORE_SETTING None = SETTING_NONE, Off = SETTING_OFF;
-    BYTE Saved[2][64];
-    DWORD SavedType[2] = { REG_NONE, REG_NONE }, SavedSize[2] = { sizeof(Saved[0]), sizeof(Saved[1]) };
-    BOOL HadValue[2];
+    MORE_SAVED Saved[2];
     HKEY Keys[2];
     ULONG Index;
     LONG Status;
@@ -627,10 +679,19 @@ TestRegistry(VOID)
         RegCloseKey(Keys[0]);
         return;
     }
-    for (Index = 0; Index < 2; ++Index)
+    if (!SaveSetting(Keys[0], &Saved[0]))
     {
-        HadValue[Index] = RegQueryValueExW(Keys[Index], L"EnableExtensions", NULL, &SavedType[Index], Saved[Index],
-                                           &SavedSize[Index]) == ERROR_SUCCESS;
+        RegCloseKey(Keys[0]);
+        RegCloseKey(Keys[1]);
+        return;
+    }
+    if (!SaveSetting(Keys[1], &Saved[1]))
+    {
+        if (Saved[0].Data)
+            HeapFree(GetProcessHeap(), 0, Saved[0].Data);
+        RegCloseKey(Keys[0]);
+        RegCloseKey(Keys[1]);
+        return;
     }
     for (Index = 0; Index < ARRAYSIZE(Tests); ++Index)
     {
@@ -661,12 +722,7 @@ TestRegistry(VOID)
     }
     for (Index = 0; Index < 2; ++Index)
     {
-        if (HadValue[Index])
-            Status = RegSetValueExW(Keys[Index], L"EnableExtensions", 0, SavedType[Index], Saved[Index], SavedSize[Index]);
-        else
-            Status = RegDeleteValueW(Keys[Index], L"EnableExtensions");
-        ok(Status == ERROR_SUCCESS || (!HadValue[Index] && Status == ERROR_FILE_NOT_FOUND),
-           "Cannot restore EnableExtensions: %ld\n", Status);
+        RestoreSetting(Keys[Index], &Saved[Index]);
         RegCloseKey(Keys[Index]);
     }
 }
@@ -915,53 +971,35 @@ TestHelp(VOID)
     }
 }
 
-typedef struct _MORE_SAVED
-{
-    HKEY Key;
-    BOOL HadValue;
-    DWORD Type;
-    DWORD Size;
-    BYTE Data[64];
-} MORE_SAVED;
-
 static BOOL
-EnableExtensions(MORE_SAVED *Saved)
+EnableExtensions(HKEY *Key, MORE_SAVED *Saved)
 {
     static const MORE_SETTING On = SETTING_ON;
     LONG Status;
 
     Status = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Command Processor", 0, NULL, 0,
-                             KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &Saved->Key, NULL);
+                             KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, Key, NULL);
     ok(Status == ERROR_SUCCESS, "Cannot open the user Command Processor key: %ld\n", Status);
     if (Status != ERROR_SUCCESS)
         return FALSE;
-    Saved->Size = sizeof(Saved->Data);
-    Saved->HadValue = RegQueryValueExW(Saved->Key, L"EnableExtensions", NULL, &Saved->Type, Saved->Data,
-                                       &Saved->Size) == ERROR_SUCCESS;
-    if (!ApplySetting(Saved->Key, &On))
+    if (!SaveSetting(*Key, Saved))
     {
-        RegCloseKey(Saved->Key);
+        RegCloseKey(*Key);
+        return FALSE;
+    }
+    if (!ApplySetting(*Key, &On))
+    {
+        RestoreSetting(*Key, Saved);
+        RegCloseKey(*Key);
         return FALSE;
     }
     return TRUE;
 }
 
-static VOID
-RestoreExtensions(MORE_SAVED *Saved)
-{
-    LONG Status;
-
-    if (Saved->HadValue)
-        Status = RegSetValueExW(Saved->Key, L"EnableExtensions", 0, Saved->Type, Saved->Data, Saved->Size);
-    else
-        Status = RegDeleteValueW(Saved->Key, L"EnableExtensions");
-    ok(Status == ERROR_SUCCESS, "Cannot restore EnableExtensions: %ld\n", Status);
-    RegCloseKey(Saved->Key);
-}
-
 START_TEST(more)
 {
     MORE_SAVED Restore;
+    HKEY User;
     WCHAR Current[MAX_PATH] = L"";
     DWORD Length;
     BOOL Entered;
@@ -974,7 +1012,7 @@ START_TEST(more)
     ok(Entered, "The current folder is '%ls', not '%ls'\n", Current, Folder);
     if (Entered)
         WideCharToMultiByte(CP_ACP, 0, Current, -1, FolderText, sizeof(FolderText), NULL, NULL);
-    if (Entered && MakeFixtures() && EnableExtensions(&Restore))
+    if (Entered && MakeFixtures() && EnableExtensions(&User, &Restore))
     {
         TestFiles();
         TestSwitches();
@@ -985,7 +1023,8 @@ START_TEST(more)
         TestCodePages();
         TestConsole();
         TestHelp();
-        RestoreExtensions(&Restore);
+        RestoreSetting(User, &Restore);
+        RegCloseKey(User);
     }
     LeaveTestFolder();
     DeleteTestFolder(Folder);
