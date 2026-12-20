@@ -14,6 +14,7 @@
 #include <fwpmk.h>
 #include <ntstrsafe.h>
 #include <drivers/wfp/wfpshim.h>
+#include <drivers/wfp/wfpioctl.h>
 
 #define WFP_TAG 'pfWN'
 
@@ -35,6 +36,7 @@ typedef struct _WFP_SESSION
     UINT32 Flags;
     UINT32 TransactionTimeout;
     BOOLEAN InTransaction;
+    BOOLEAN ReadOnly;
 } WFP_SESSION, *PWFP_SESSION;
 
 typedef struct _WFP_PROVIDER
@@ -244,6 +246,26 @@ WfpCreatePacket(
 VOID
 WfpDereferencePacket(
     _In_ PWFP_PACKET Packet);
+
+NTSTATUS
+WfpAddGeneralContext(
+    _In_ HANDLE EngineHandle,
+    _In_reads_bytes_(Length) const WFP_IOCTL_GENERAL_CONTEXT *Data,
+    _In_ ULONG Length,
+    _Out_ PUINT64 Id);
+
+NTSTATUS
+WfpGetGeneralContext(
+    _In_ HANDLE EngineHandle,
+    _In_ const GUID *Key,
+    _Out_writes_bytes_(Capacity) PVOID Buffer,
+    _In_ ULONG Capacity,
+    _Out_ PULONG Length);
+
+NTSTATUS
+WfpDeleteGeneralContext(
+    _In_ HANDLE EngineHandle,
+    _In_ const GUID *Key);
 
 NTSTATUS
 WfpQueryFilter(

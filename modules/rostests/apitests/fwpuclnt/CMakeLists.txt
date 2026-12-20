@@ -3,6 +3,7 @@ list(APPEND SOURCE
     ale.c
     DriverOrder.c
     FilterGet.c
+    ProviderContext.c
     mpssvc.c)
 
 list(APPEND PCH_SKIP_SOURCE

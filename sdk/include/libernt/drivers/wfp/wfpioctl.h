@@ -30,6 +30,22 @@
 #define IOCTL_WFP_FILTER_DELETE_ID    WFP_IOCTL(13)
 #define IOCTL_WFP_FILTER_GET          WFP_IOCTL(14)
 #define IOCTL_WFP_SERVICE_STATE       WFP_IOCTL(15)
+#define IOCTL_WFP_CONTEXT_ADD         WFP_IOCTL(16)
+#define IOCTL_WFP_CONTEXT_GET         WFP_IOCTL(17)
+#define IOCTL_WFP_CONTEXT_DELETE      WFP_IOCTL(18)
+
+typedef struct _WFP_IOCTL_GENERAL_CONTEXT
+{
+    GUID Key;
+    GUID ProviderKey;
+    ULONG64 Id;
+    ULONG Flags;
+    ULONG HasProvider;
+    ULONG NameSize;
+    ULONG DescriptionSize;
+    ULONG ProviderSize;
+    ULONG DataSize;
+} WFP_IOCTL_GENERAL_CONTEXT, *PWFP_IOCTL_GENERAL_CONTEXT;
 
 typedef struct _WFP_IOCTL_OPEN
 {
@@ -96,5 +112,26 @@ typedef struct _WFP_IOCTL_BLOCK
     ULONG Count;
     ULONG64 Data[ANYSIZE_ARRAY];
 } WFP_IOCTL_BLOCK, *PWFP_IOCTL_BLOCK;
+
+static __inline
+BOOLEAN
+WfpValidContext(
+    _In_reads_bytes_(Length) const WFP_IOCTL_GENERAL_CONTEXT *Data,
+    _In_ ULONG Length)
+{
+    const WCHAR *Text;
+    ULONG NameLength, DescriptionLength;
+
+    if (Length < sizeof(*Data) ||
+        (UINT64)sizeof(*Data) + Data->NameSize + Data->DescriptionSize + Data->ProviderSize + Data->DataSize != Length ||
+        Data->HasProvider > 1 || !Data->NameSize ||
+        (Data->NameSize % sizeof(WCHAR)) || (Data->DescriptionSize % sizeof(WCHAR)))
+        return FALSE;
+
+    Text = (const WCHAR *)(Data + 1);
+    NameLength = Data->NameSize / sizeof(WCHAR);
+    DescriptionLength = Data->DescriptionSize / sizeof(WCHAR);
+    return !Text[NameLength - 1] && (!DescriptionLength || !Text[NameLength + DescriptionLength - 1]);
+}
 
 #endif

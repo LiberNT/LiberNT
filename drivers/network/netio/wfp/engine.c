@@ -34,6 +34,19 @@ typedef struct _WFP_ENUM
     UINT64 Ids[ANYSIZE_ARRAY];
 } WFP_ENUM, *PWFP_ENUM;
 
+typedef struct _WFP_GENERAL_CONTEXT
+{
+    LIST_ENTRY Link;
+    PWFP_SESSION Owner;
+    UCHAR State;
+    ULONG Length;
+    WFP_IOCTL_GENERAL_CONTEXT Data;
+} WFP_GENERAL_CONTEXT, *PWFP_GENERAL_CONTEXT;
+
+C_ASSERT(FIELD_OFFSET(WFP_GENERAL_CONTEXT, Link) == 0);
+C_ASSERT(FIELD_OFFSET(WFP_GENERAL_CONTEXT, Data) >= FIELD_OFFSET(WFP_IOCTL_BLOCK, Data));
+C_ASSERT(sizeof(WFP_IOCTL_GENERAL_CONTEXT) == 64);
+
 static const GUID WfpUniversalSubLayerKey =
     { 0xeebecc03, 0xced4, 0x4380, { 0x81, 0x9a, 0x27, 0x34, 0x39, 0x7b, 0x2b, 0x74 } };
 
@@ -44,6 +57,7 @@ NDIS_HANDLE WfpNblPool;
 
 static LIST_ENTRY WfpSessions = { &WfpSessions, &WfpSessions };
 static LIST_ENTRY WfpProviders = { &WfpProviders, &WfpProviders };
+static LIST_ENTRY WfpGeneralContexts = { &WfpGeneralContexts, &WfpGeneralContexts };
 static LIST_ENTRY WfpSubLayers = { &WfpSubLayers, &WfpSubLayers };
 static LIST_ENTRY WfpFilters = { &WfpFilters, &WfpFilters };
 static LIST_ENTRY WfpEnums = { &WfpEnums, &WfpEnums };
@@ -53,6 +67,7 @@ static LONG WfpInitState;
 static UINT32 WfpNextCalloutId;
 static UINT64 WfpNextSubLayerId;
 static UINT64 WfpNextFilterId;
+static UINT64 WfpNextContextId;
 static UINT64 WfpFilterSequence;
 
 static
@@ -205,6 +220,68 @@ WfpFindProviderLocked(
         }
     }
     return NULL;
+}
+
+static
+PWFP_GENERAL_CONTEXT
+WfpFindGeneralContextLocked(
+    _In_ const GUID *Key)
+{
+    PLIST_ENTRY Entry;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    for (Entry = WfpGeneralContexts.Flink; Entry != &WfpGeneralContexts; Entry = Entry->Flink)
+    {
+        PWFP_GENERAL_CONTEXT Context = CONTAINING_RECORD(Entry, WFP_GENERAL_CONTEXT, Link);
+
+        if (!(Context->State & WFP_STATE_DELETE_PENDING) && IsEqualGUID(&Context->Data.Key, Key))
+            return Context;
+    }
+    return NULL;
+}
+
+static
+BOOLEAN
+WfpProviderHasContextsLocked(
+    _In_ const GUID *Key)
+{
+    PLIST_ENTRY Entry;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    for (Entry = WfpGeneralContexts.Flink; Entry != &WfpGeneralContexts; Entry = Entry->Flink)
+    {
+        PWFP_GENERAL_CONTEXT Context = CONTAINING_RECORD(Entry, WFP_GENERAL_CONTEXT, Link);
+
+        if (!(Context->State & WFP_STATE_DELETE_PENDING) && Context->Data.HasProvider &&
+            IsEqualGUID(&Context->Data.ProviderKey, Key))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static
+VOID
+WfpFinishContextsLocked(
+    _In_ UCHAR RemoveState,
+    _Inout_ PLIST_ENTRY FreeList)
+{
+    PLIST_ENTRY Entry, Next;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(RemoveState == WFP_STATE_UNCOMMITTED || RemoveState == WFP_STATE_DELETE_PENDING);
+    for (Entry = WfpGeneralContexts.Flink; Entry != &WfpGeneralContexts; Entry = Next)
+    {
+        PWFP_GENERAL_CONTEXT Context = CONTAINING_RECORD(Entry, WFP_GENERAL_CONTEXT, Link);
+
+        Next = Entry->Flink;
+        ASSERT(!(Context->State & ~(WFP_STATE_UNCOMMITTED | WFP_STATE_DELETE_PENDING)));
+        if (Context->State & RemoveState)
+        {
+            RemoveEntryList(Entry);
+            InsertTailList(FreeList, Entry);
+        }
+        Context->State = 0;
+    }
 }
 
 static
@@ -477,6 +554,7 @@ WfpCommit(VOID)
         SubLayer->State = 0;
     }
 
+    WfpFinishContextsLocked(WFP_STATE_DELETE_PENDING, &FreeList);
     for (Entry = WfpProviders.Flink; Entry != &WfpProviders; Entry = NextEntry)
     {
         NextEntry = Entry->Flink;
@@ -580,6 +658,7 @@ WfpAbort(VOID)
         SubLayer->State = 0;
     }
 
+    WfpFinishContextsLocked(WFP_STATE_UNCOMMITTED, &FreeList);
     for (Entry = WfpProviders.Flink; Entry != &WfpProviders; Entry = NextEntry)
     {
         NextEntry = Entry->Flink;
@@ -833,6 +912,13 @@ FwpmEngineClose0(
                 SubLayer->State |= WFP_STATE_DELETE_PENDING;
             }
         }
+        for (Entry = WfpGeneralContexts.Flink; Entry != &WfpGeneralContexts; Entry = Entry->Flink)
+        {
+            PWFP_GENERAL_CONTEXT Context = CONTAINING_RECORD(Entry, WFP_GENERAL_CONTEXT, Link);
+
+            if (Context->Owner == Session)
+                Context->State |= WFP_STATE_DELETE_PENDING;
+        }
         for (Entry = WfpProviders.Flink; Entry != &WfpProviders; Entry = Entry->Flink)
         {
             Provider = CONTAINING_RECORD(Entry, WFP_PROVIDER, Link);
@@ -864,8 +950,6 @@ FwpmTransactionBegin0(
     PWFP_SESSION Session;
     NTSTATUS Status;
 
-    UNREFERENCED_PARAMETER(flags);
-
     WfpInitialize();
 
     Session = WfpFindSession(engineHandle);
@@ -881,6 +965,7 @@ FwpmTransactionBegin0(
     Status = WfpAcquireTransaction(Session);
     if (NT_SUCCESS(Status))
     {
+        Session->ReadOnly = (flags & FWPM_TXN_READ_ONLY) != 0;
         Session->InTransaction = TRUE;
     }
     return Status;
@@ -1021,12 +1106,155 @@ FwpmProviderDeleteByKey0(
     {
         Status = STATUS_FWP_PROVIDER_NOT_FOUND;
     }
+    else if (WfpProviderHasContextsLocked(key))
+    {
+        Status = STATUS_FWP_IN_USE;
+    }
     else
     {
         Provider->State |= WFP_STATE_DELETE_PENDING;
     }
     KeReleaseSpinLock(&WfpLock, OldIrql);
 
+    return WfpEndOperation(Implicit, Status);
+}
+
+NTSTATUS
+WfpAddGeneralContext(
+    _In_ HANDLE EngineHandle,
+    _In_reads_bytes_(Length) const WFP_IOCTL_GENERAL_CONTEXT *Data,
+    _In_ ULONG Length,
+    _Out_ PUINT64 Id)
+{
+    static const GUID Zero = { 0 };
+    PWFP_GENERAL_CONTEXT Context;
+    PWFP_SESSION Session;
+    PWFP_PROVIDER Provider;
+    BOOLEAN Implicit;
+    NTSTATUS Status;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (Length > MAXULONG - FIELD_OFFSET(WFP_GENERAL_CONTEXT, Data) || !WfpValidContext(Data, Length))
+        return STATUS_INVALID_PARAMETER;
+    Status = WfpBeginOperation(EngineHandle, &Session, &Implicit);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (!Implicit && Session->ReadOnly)
+        return STATUS_FWP_INCOMPATIBLE_TXN;
+    if (Data->Flags & ~FWPM_PROVIDER_CONTEXT_FLAG_PERSISTENT)
+        return WfpEndOperation(Implicit, STATUS_FWP_INVALID_FLAGS);
+    if (Data->Flags & FWPM_PROVIDER_CONTEXT_FLAG_PERSISTENT)
+        return WfpEndOperation(Implicit, (Session->Flags & FWPM_SESSION_FLAG_DYNAMIC) ?
+                               STATUS_FWP_LIFETIME_MISMATCH : STATUS_NOT_SUPPORTED);
+
+    Context = ExAllocatePoolWithTag(NonPagedPoolNx, FIELD_OFFSET(WFP_GENERAL_CONTEXT, Data) + Length, WFP_TAG);
+    if (!Context)
+        return WfpEndOperation(Implicit, STATUS_INSUFFICIENT_RESOURCES);
+    Context->Owner = (Session->Flags & FWPM_SESSION_FLAG_DYNAMIC) ? Session : NULL;
+    Context->State = WFP_STATE_UNCOMMITTED;
+    Context->Length = Length;
+    RtlCopyMemory(&Context->Data, Data, Length);
+    if (IsEqualGUID(&Context->Data.Key, &Zero))
+    {
+        Status = ExUuidCreate(&Context->Data.Key);
+        if (!NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(Context, WFP_TAG);
+            return WfpEndOperation(Implicit, Status);
+        }
+    }
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Provider = Data->HasProvider ? WfpFindProviderLocked(&Data->ProviderKey) : NULL;
+    if (Data->HasProvider && !Provider)
+        Status = STATUS_FWP_PROVIDER_NOT_FOUND;
+    else if (Provider && Provider->Owner && Provider->Owner != Context->Owner)
+        Status = STATUS_FWP_LIFETIME_MISMATCH;
+    else if (WfpFindGeneralContextLocked(&Context->Data.Key))
+        Status = STATUS_FWP_ALREADY_EXISTS;
+    else
+    {
+        Context->Data.Id = ++WfpNextContextId;
+        ASSERT(Context->Data.Id != 0);
+        *Id = Context->Data.Id;
+        InsertTailList(&WfpGeneralContexts, &Context->Link);
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+    if (!NT_SUCCESS(Status))
+        ExFreePoolWithTag(Context, WFP_TAG);
+    return WfpEndOperation(Implicit, Status);
+}
+
+NTSTATUS
+WfpGetGeneralContext(
+    _In_ HANDLE EngineHandle,
+    _In_ const GUID *Key,
+    _Out_writes_bytes_(Capacity) PVOID Buffer,
+    _In_ ULONG Capacity,
+    _Out_ PULONG Length)
+{
+    PWFP_GENERAL_CONTEXT Context;
+    PWFP_SESSION Session;
+    BOOLEAN Implicit;
+    NTSTATUS Status;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Status = WfpBeginOperation(EngineHandle, &Session, &Implicit);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Context = WfpFindGeneralContextLocked(Key);
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+    if (Context)
+    {
+        /* The engine transaction excludes deletion while the file lock serializes this session. */
+        ASSERT(Implicit || Session->InTransaction);
+        ASSERT(Context->Length >= sizeof(Context->Data));
+        *Length = Context->Length;
+        if (Capacity < Context->Length)
+            Status = STATUS_BUFFER_TOO_SMALL;
+        else
+            RtlCopyMemory(Buffer, &Context->Data, Context->Length);
+    }
+    else
+    {
+        Status = STATUS_FWP_PROVIDER_CONTEXT_NOT_FOUND;
+    }
+    if (Implicit)
+        KeReleaseSemaphore(&WfpTransactionLock, IO_NO_INCREMENT, 1, FALSE);
+    return Status;
+}
+
+NTSTATUS
+WfpDeleteGeneralContext(
+    _In_ HANDLE EngineHandle,
+    _In_ const GUID *Key)
+{
+    PWFP_GENERAL_CONTEXT Context;
+    PWFP_SESSION Session;
+    BOOLEAN Implicit;
+    NTSTATUS Status;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Status = WfpBeginOperation(EngineHandle, &Session, &Implicit);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (!Implicit && Session->ReadOnly)
+        return STATUS_FWP_INCOMPATIBLE_TXN;
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Context = WfpFindGeneralContextLocked(Key);
+    if (!Context)
+        Status = STATUS_FWP_PROVIDER_CONTEXT_NOT_FOUND;
+    else if (Context->Owner && Context->Owner != Session)
+        Status = STATUS_FWP_WRONG_SESSION;
+    else if (!Context->Owner && (Session->Flags & FWPM_SESSION_FLAG_DYNAMIC))
+        Status = STATUS_FWP_DYNAMIC_SESSION_IN_PROGRESS;
+    else
+        Context->State |= WFP_STATE_DELETE_PENDING;
+    KeReleaseSpinLock(&WfpLock, OldIrql);
     return WfpEndOperation(Implicit, Status);
 }
 
