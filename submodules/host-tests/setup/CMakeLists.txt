@@ -14,3 +14,13 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/live_setup_code.h SOURCE ${REACTOS_HOST
 host_c_test(NAME setup.live_setup_result SOURCE t_live_setup_result.c COMPONENT syssetup INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/live_setup_head.h ${CMAKE_CURRENT_BINARY_DIR}/live_setup_code.h)
 host_c_test(NAME setup.system_profile_owner SOURCE t_system_profile_owner.c COMPONENT userenv)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/install_format.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/base/setup/libernt/diskpage.c
+    FUNCTIONS IsSystemPartitionEntry PlanSystemVolumeFormat DoFormatPartition ApplyInstallSelection)
+foreach(profile IN ITEMS standard f2fs)
+    add_executable(install_format_${profile} t_install_format.c ${CMAKE_CURRENT_BINARY_DIR}/install_format.h)
+    target_include_directories(install_format_${profile} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME setup.install_format_${profile} COMMAND install_format_${profile})
+endforeach()
+target_compile_definitions(install_format_f2fs PRIVATE LIBERNT_DEFAULT_SYSTEM_FS="F2FS")

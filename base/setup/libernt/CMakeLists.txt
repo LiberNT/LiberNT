@@ -33,10 +33,9 @@ list(APPEND libernt_rc_deps
     ${REACTOS_SOURCE_DIR}/image/data/filesecurity.txt
     ${REACTOS_SOURCE_DIR}/image/data/componentfiles.txt)
 add_rc_deps(libernt.rc ${libernt_rc_deps})
-# The file system the system/install volume is planned with by default.  This is the release default of this
-# product: the F2FS root is what the medium exists to install.  LIBERNT_SYSTEM_FS (environment) still overrides
-# it at run time for a test.
-add_definitions(-DLIBERNT_DEFAULT_SYSTEM_FS=\"F2FS\")
+if(F2FSNT_F2FS_SYS AND F2FSNT_USIT_DLL)
+    add_definitions(-DLIBERNT_DEFAULT_SYSTEM_FS=\"F2FS\")
+endif()
 # Measurement channel for the disk page: the E3_/E4_ lines are DPRINT1 and are compiled out by NDEBUG, so
 # they cost nothing in a release build.  Turn them on for a measurement run and the wizard prints them to the
 # serial log; a release build must NOT define this (the build check greps the binary for the trace strings).

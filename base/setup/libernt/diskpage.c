@@ -710,7 +710,7 @@ FindPartitionAt(
     return NULL;
 }
 
-static VOID
+static BOOLEAN
 PlanSystemVolumeFormat(
     _In_ PVOLENTRY Volume);
 
@@ -752,8 +752,8 @@ SplitFreeRegionForBootPartition(
         DPRINT1("E4_UNATTEND_LAYOUT: creating the %lu MiB boot partition failed\n", pSetupData->USetupData.BootPartitionSize);
         return NULL;
     }
-    if (BootPart->Volume)
-        PlanVolumeFormat(BootPart->Volume, BootFs, L"System");
+    if (BootPart->Volume && !PlanVolumeFormat(BootPart->Volume, BootFs, L"System"))
+        return NULL;
     /* The partition has to be the *active* one, because that is how InitSystemPartition recognises the system
      * partition (FindSupportedSystemPartition: "an active partition with a supported file system").  Do not set
      * List->SystemPartition to it: that field is the "old active" hint InitSystemPartition passes to
@@ -787,8 +787,8 @@ SplitFreeRegionForBootPartition(
         return NULL;
     if (!CreatePartition(List, InstallPart, 0ULL, 0) || !InstallPart->IsPartitioned)
         return NULL;
-    if (InstallPart->Volume)
-        PlanSystemVolumeFormat(InstallPart->Volume);
+    if (InstallPart->Volume && !PlanSystemVolumeFormat(InstallPart->Volume))
+        return NULL;
 
     DPRINT1("E4_UNATTEND_LAYOUT: boot partition %lu (%lu MiB, %S, active), install partition %lu\n",
             BootPart->PartitionNumber, pSetupData->USetupData.BootPartitionSize, BootFs, InstallPart->PartitionNumber);
@@ -863,8 +863,8 @@ CreateRegionPartition(
         if (!CreateGptSystemPartitions(List, &Region, &EfiPart, &ReservedPart) || !Region)
             return ReportCreatePartitionFailure(hwndDlg);
 
-        if (EfiPart && EfiPart->Volume)
-            PlanVolumeFormat(EfiPart->Volume, L"FAT32", L"System");
+        if (EfiPart && EfiPart->Volume && !PlanVolumeFormat(EfiPart->Volume, L"FAT32", L"System"))
+            return FALSE;
 
         if (SizeBytes > GetPartEntrySizeInBytes(Region))
             SizeBytes = 0;
@@ -874,8 +874,8 @@ CreateRegionPartition(
         if (!CreateMbrEfiPartition(List, &Region, &EfiPart) || !Region)
             return ReportCreatePartitionFailure(hwndDlg);
 
-        if (EfiPart && EfiPart->Volume)
-            PlanVolumeFormat(EfiPart->Volume, L"FAT32", L"System");
+        if (EfiPart && EfiPart->Volume && !PlanVolumeFormat(EfiPart->Volume, L"FAT32", L"System"))
+            return FALSE;
 
         if (SizeBytes > GetPartEntrySizeInBytes(Region))
             SizeBytes = 0;
@@ -889,9 +889,14 @@ CreateRegionPartition(
         /* A partition created for the install gets the system/install volume's file system; a data partition
          * keeps the data-volume default.  See IsInstallTargetPartition(). */
         if (IsInstallTargetPartition(pSetupData, Region))
-            PlanSystemVolumeFormat(Region->Volume);
-        else
-            PlanVolumeFormat(Region->Volume, L"NTFS", NULL);
+        {
+            if (!PlanSystemVolumeFormat(Region->Volume))
+                return FALSE;
+        }
+        else if (!PlanVolumeFormat(Region->Volume, L"NTFS", NULL))
+        {
+            return FALSE;
+        }
     }
 
     *pRegion = Region;
@@ -1026,19 +1031,26 @@ DoDeletePartition(
 /* The file system a system/install volume is planned with.  A build can set LIBERNT_DEFAULT_SYSTEM_FS
  * (see CMakeLists.txt) to exercise another provider, and LIBERNT_SYSTEM_FS overrides it at run time.
  * LIBERNT_DEFAULT_SYSTEM_FS_HELPER */
-static VOID
+static BOOLEAN
 PlanSystemVolumeFormat(
     _In_ PVOLENTRY Volume)
 {
     WCHAR SystemFs[16];
-#ifdef LIBERNT_DEFAULT_SYSTEM_FS
-    if (GetEnvironmentVariableW(L"LIBERNT_SYSTEM_FS", SystemFs, ARRAYSIZE(SystemFs)) == 0)
-        StringCchCopyW(SystemFs, ARRAYSIZE(SystemFs), L"" LIBERNT_DEFAULT_SYSTEM_FS);
-#else
-    if (GetEnvironmentVariableW(L"LIBERNT_SYSTEM_FS", SystemFs, ARRAYSIZE(SystemFs)) == 0)
-        StringCchCopyW(SystemFs, ARRAYSIZE(SystemFs), L"FAT32");
+    DWORD Length = GetEnvironmentVariableW(L"LIBERNT_SYSTEM_FS", SystemFs, ARRAYSIZE(SystemFs));
+
+    if (Length && Length < ARRAYSIZE(SystemFs))
+    {
+#ifndef LIBERNT_DEFAULT_SYSTEM_FS
+        if (!_wcsicmp(SystemFs, L"F2FS") || !_wcsicmp(SystemFs, L"SIT"))
+            return FALSE;
 #endif
-    PlanVolumeFormat(Volume, SystemFs, L"System");
+        return PlanVolumeFormat(Volume, SystemFs, L"System");
+    }
+#ifdef LIBERNT_DEFAULT_SYSTEM_FS
+    return PlanVolumeFormat(Volume, L"" LIBERNT_DEFAULT_SYSTEM_FS, L"System");
+#else
+    return PlanVolumeFormat(Volume, L"NTFS", NULL);
+#endif
 }
 
 /*
@@ -1097,19 +1109,21 @@ DoFormatPartition(
     if (SetupMessage(GetParent(hwndDlg), TD_WARNING_ICON, TDCBF_OK_BUTTON | TDCBF_CANCEL_BUTTON, IDCANCEL, NULL, Text) != IDOK)
         return;
 
-    if (IsInstallTargetPartition(pSetupData, PartEntry))
+    if (IsSystemPartitionEntry(PartEntry))
     {
-        /* Which file system the install/system volume gets: the same decision the unattended seed and
-         * ApplyInstallSelection make, so "Format" on the install target and the install agree.  The environment
-         * variable lets a test medium pick one without a rebuild (LIBERNT_SYSTEM_FS=F2FS); the compile-time
-         * default is FAT32 unless a build sets LIBERNT_DEFAULT_SYSTEM_FS. */
-        PlanSystemVolumeFormat(PartEntry->Volume);
-        MarkVolumeFormatUser(PartEntry->Volume);
+        if (!PlanVolumeFormat(PartEntry->Volume, L"FAT32", L"System"))
+            return;
     }
-    else if (PlanVolumeFormat(PartEntry->Volume, L"NTFS", NULL))
+    else if (IsInstallTargetPartition(pSetupData, PartEntry))
     {
-        MarkVolumeFormatUser(PartEntry->Volume);
+        if (!PlanSystemVolumeFormat(PartEntry->Volume))
+            return;
     }
+    else if (!PlanVolumeFormat(PartEntry->Volume, L"NTFS", NULL))
+    {
+        return;
+    }
+    MarkVolumeFormatUser(PartEntry->Volume);
 
     RedrawDiskList(hwndDlg, pSetupData, PartEntry);
 }
@@ -1588,9 +1602,16 @@ ApplyInstallSelection(
         return FALSE;
 
     Plan = FindVolumeFormatPlan(Volume);
+    if (Plan && Plan->UserChosen)
+    {
+        InstallPartition = PartEntry;
+        return TRUE;
+    }
+
     if (pSetupData->bUnattend && pSetupData->USetupData.FormatPartition)
     {
-        PlanVolumeFormat(Volume, L"NTFS", NULL);
+        if (!PlanSystemVolumeFormat(Volume))
+            return FALSE;
     }
     else if (!Plan || !*Plan->FileSystemName)
     {
@@ -1602,9 +1623,13 @@ ApplyInstallSelection(
         {
             WarnId = IDS_DISK_FORMAT_WARN;
         }
-        else if (_wcsicmp(Volume->Info.FileSystem, L"NTFS") != 0)
+        else if (_wcsicmp(Volume->Info.FileSystem, L"NTFS") != 0
+#ifdef LIBERNT_DEFAULT_SYSTEM_FS
+                 && _wcsicmp(Volume->Info.FileSystem, L"" LIBERNT_DEFAULT_SYSTEM_FS) != 0
+#endif
+                )
         {
-            WarnId = IDS_DISK_FORMAT_NTFS;
+            WarnId = IDS_DISK_FORMAT_WARN;
         }
         else if (PartEntry->DiskEntry->DiskStyle == PARTITION_STYLE_GPT &&
                  !IsEqualGUID(&PartEntry->PartitionTypeGuid, &PARTITION_BASIC_DATA_GUID))
@@ -1622,34 +1647,23 @@ ApplyInstallSelection(
 
         if (WarnId != (UINT)-1)
         {
-            if (WarnId && !pSetupData->bUnattend)
+            if (WarnId && pSetupData->bUnattend)
+                return FALSE;
+            if (WarnId)
             {
                 LoadStringW(pSetupData->hInstance, WarnId, Text, ARRAYSIZE(Text));
                 if (SetupMessage(GetParent(hwndDlg), TD_WARNING_ICON, TDCBF_OK_BUTTON | TDCBF_CANCEL_BUTTON, IDCANCEL, NULL, Text) != IDOK)
                     return FALSE;
             }
-            PlanVolumeFormat(Volume, L"NTFS", NULL);
+            if (!PlanSystemVolumeFormat(Volume))
+                return FALSE;
             RedrawDiskList(hwndDlg, pSetupData, PartEntry);
         }
     }
-
-    /*
-     * E5_INSTALL_FORMAT: the volume this page is about to install to carries the install file system, whatever the
-     * disk style.  The plan made when the partition was created (CreateRegionPartition) is the *data-volume* default,
-     * which is right for a data partition and wrong for this one: on GPT the wizard's ESP is the system partition and
-     * the install partition is a different devnode, so nothing else re-plans it -- measured on a blank GPT disk, the
-     * summary read "Drive 0 Partition 3 (1.3 GB) is created and formatted as NTFS".
-     *
-     * This runs after the warnings above and only for the selected volume, so every other partition on the disk
-     * keeps the data-volume default.  It goes through PlanSystemVolumeFormat(), so the name still comes from
-     * LIBERNT_DEFAULT_SYSTEM_FS / LIBERNT_SYSTEM_FS and the unattended seed and this path agree.
-     */
-    Plan = FindVolumeFormatPlan(Volume);
-    if (!Plan || !Plan->UserChosen)
-        PlanSystemVolumeFormat(Volume);
-    else
-        DPRINT1("ApplyInstallSelection: keeping the user's file system '%S' on the install volume\n",
-                Plan->FileSystemName);
+    else if (!PlanSystemVolumeFormat(Volume))
+    {
+        return FALSE;
+    }
 
     InstallPartition = PartEntry;
     return TRUE;
