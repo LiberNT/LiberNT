@@ -6809,3 +6809,1343 @@ NTSTATUS WINAPI wow64_NtUserRemoveQueueCompletion( UINT *args )
 
     return NtUserRemoveQueueCompletion( hwnd );
 }
+
+NTSTATUS WINAPI wow64_NtUserAcquireIAMKey( UINT *args )
+{
+    return NtUserAcquireIAMKey();
+}
+
+NTSTATUS WINAPI wow64_NtUserAcquireInteractiveControlBackgroundAccess( UINT *args )
+{
+    return NtUserAcquireInteractiveControlBackgroundAccess();
+}
+
+NTSTATUS WINAPI wow64_NtUserAddVisualIdentifier( UINT *args )
+{
+    return NtUserAddVisualIdentifier();
+}
+
+NTSTATUS WINAPI wow64_NtUserAutoPromoteMouseInPointer( UINT *args )
+{
+    return NtUserAutoPromoteMouseInPointer();
+}
+
+NTSTATUS WINAPI wow64_NtUserAutoRotateScreen( UINT *args )
+{
+    return NtUserAutoRotateScreen();
+}
+
+NTSTATUS WINAPI wow64_NtUserBeginLayoutUpdate( UINT *args )
+{
+    return NtUserBeginLayoutUpdate();
+}
+
+NTSTATUS WINAPI wow64_NtUserBitBltSysBmp( UINT *args )
+{
+    return NtUserBitBltSysBmp();
+}
+
+NTSTATUS WINAPI wow64_NtUserBroadcastThemeChangeEvent( UINT *args )
+{
+    return NtUserBroadcastThemeChangeEvent();
+}
+
+NTSTATUS WINAPI wow64_NtUserCancelQueueEventCompletionPacket( UINT *args )
+{
+    return NtUserCancelQueueEventCompletionPacket();
+}
+
+NTSTATUS WINAPI wow64_NtUserCheckImeShowStatusInThread( UINT *args )
+{
+    return NtUserCheckImeShowStatusInThread();
+}
+
+NTSTATUS WINAPI wow64_NtUserCheckProcessForClipboardAccess( UINT *args )
+{
+    return NtUserCheckProcessForClipboardAccess();
+}
+
+NTSTATUS WINAPI wow64_NtUserCitSetInfo( UINT *args )
+{
+    return NtUserCitSetInfo();
+}
+
+NTSTATUS WINAPI wow64_NtUserCompositionInputSinkLuidFromPoint( UINT *args )
+{
+    return NtUserCompositionInputSinkLuidFromPoint();
+}
+
+NTSTATUS WINAPI wow64_NtUserCompositionInputSinkViewInstanceIdFromPoint( UINT *args )
+{
+    return NtUserCompositionInputSinkViewInstanceIdFromPoint();
+}
+
+NTSTATUS WINAPI wow64_NtUserConfigureActivationObject( UINT *args )
+{
+    return NtUserConfigureActivationObject();
+}
+
+NTSTATUS WINAPI wow64_NtUserConfirmResizeCommit( UINT *args )
+{
+    return NtUserConfirmResizeCommit();
+}
+
+NTSTATUS WINAPI wow64_NtUserConvertMemHandle( UINT *args )
+{
+    return NtUserConvertMemHandle();
+}
+
+NTSTATUS WINAPI wow64_NtUserCreateActivationObject( UINT *args )
+{
+    return NtUserCreateActivationObject();
+}
+
+NTSTATUS WINAPI wow64_NtUserCreateBaseWindow( UINT *args )
+{
+    return NtUserCreateBaseWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserCreateDCompositionHwndTarget( UINT *args )
+{
+    return NtUserCreateDCompositionHwndTarget();
+}
+
+NTSTATUS WINAPI wow64_NtUserCreateLocalMemHandle( UINT *args )
+{
+    return NtUserCreateLocalMemHandle();
+}
+
+NTSTATUS WINAPI wow64_NtUserCreatePalmRejectionDelayZone( UINT *args )
+{
+    return NtUserCreatePalmRejectionDelayZone();
+}
+
+NTSTATUS WINAPI wow64_NtUserCreateSyntheticPointerDevice2( UINT *args )
+{
+    return NtUserCreateSyntheticPointerDevice2();
+}
+
+NTSTATUS WINAPI wow64_NtUserCreateWindowStationEx( UINT *args )
+{
+    return NtUserCreateWindowStationEx();
+}
+
+NTSTATUS WINAPI wow64_NtUserCsDdeUninitialize( UINT *args )
+{
+    return NtUserCsDdeUninitialize();
+}
+
+NTSTATUS WINAPI wow64_NtUserCtxDisplayIOCtl( UINT *args )
+{
+    return NtUserCtxDisplayIOCtl();
+}
+
+NTSTATUS WINAPI wow64_NtUserDWP_GetEnabledPopupOffset( UINT *args )
+{
+    return NtUserDWP_GetEnabledPopupOffset();
+}
+
+NTSTATUS WINAPI wow64_NtUserDdeInitialize( UINT *args )
+{
+    return NtUserDdeInitialize();
+}
+
+NTSTATUS WINAPI wow64_NtUserDefSetText( UINT *args )
+{
+    return NtUserDefSetText();
+}
+
+NTSTATUS WINAPI wow64_NtUserDeferredDesktopRotation( UINT *args )
+{
+    return NtUserDeferredDesktopRotation();
+}
+
+NTSTATUS WINAPI wow64_NtUserDelegateCapturePointers( UINT *args )
+{
+    return NtUserDelegateCapturePointers();
+}
+
+NTSTATUS WINAPI wow64_NtUserDelegateInput( UINT *args )
+{
+    return NtUserDelegateInput();
+}
+
+NTSTATUS WINAPI wow64_NtUserDestroyActivationObject( UINT *args )
+{
+    return NtUserDestroyActivationObject();
+}
+
+NTSTATUS WINAPI wow64_NtUserDestroyDCompositionHwndTarget( UINT *args )
+{
+    return NtUserDestroyDCompositionHwndTarget();
+}
+
+NTSTATUS WINAPI wow64_NtUserDestroyPalmRejectionDelayZone( UINT *args )
+{
+    return NtUserDestroyPalmRejectionDelayZone();
+}
+
+NTSTATUS WINAPI wow64_NtUserDisableImmersiveOwner( UINT *args )
+{
+    return NtUserDisableImmersiveOwner();
+}
+
+NTSTATUS WINAPI wow64_NtUserDisableProcessWindowFiltering( UINT *args )
+{
+    return NtUserDisableProcessWindowFiltering();
+}
+
+NTSTATUS WINAPI wow64_NtUserDoInitMessagePumpHook( UINT *args )
+{
+    return NtUserDoInitMessagePumpHook();
+}
+
+NTSTATUS WINAPI wow64_NtUserDoUninitMessagePumpHook( UINT *args )
+{
+    return NtUserDoUninitMessagePumpHook();
+}
+
+NTSTATUS WINAPI wow64_NtUserDownlevelTouchpad( UINT *args )
+{
+    return NtUserDownlevelTouchpad();
+}
+
+NTSTATUS WINAPI wow64_NtUserDwmGetRemoteSessionOcclusionEvent( UINT *args )
+{
+    return NtUserDwmGetRemoteSessionOcclusionEvent();
+}
+
+NTSTATUS WINAPI wow64_NtUserDwmGetRemoteSessionOcclusionState( UINT *args )
+{
+    return NtUserDwmGetRemoteSessionOcclusionState();
+}
+
+NTSTATUS WINAPI wow64_NtUserDwmKernelShutdown( UINT *args )
+{
+    return NtUserDwmKernelShutdown();
+}
+
+NTSTATUS WINAPI wow64_NtUserDwmKernelStartup( UINT *args )
+{
+    return NtUserDwmKernelStartup();
+}
+
+NTSTATUS WINAPI wow64_NtUserDwmLockScreenUpdates( UINT *args )
+{
+    return NtUserDwmLockScreenUpdates();
+}
+
+NTSTATUS WINAPI wow64_NtUserDwmValidateWindow( UINT *args )
+{
+    return NtUserDwmValidateWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserDwmWindowNotificationsEnabled( UINT *args )
+{
+    return NtUserDwmWindowNotificationsEnabled();
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableIAMAccess( UINT *args )
+{
+    return NtUserEnableIAMAccess();
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableMouseInputForCursorSuppression( UINT *args )
+{
+    return NtUserEnableMouseInputForCursorSuppression();
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableSessionForMMCSS( UINT *args )
+{
+    return NtUserEnableSessionForMMCSS();
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableSoftwareCursorForScreenCapture( UINT *args )
+{
+    return NtUserEnableSoftwareCursorForScreenCapture();
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableTouchPad( UINT *args )
+{
+    return NtUserEnableTouchPad();
+}
+
+NTSTATUS WINAPI wow64_NtUserEnsureDpiDepSysMetCacheForPlateau( UINT *args )
+{
+    return NtUserEnsureDpiDepSysMetCacheForPlateau();
+}
+
+NTSTATUS WINAPI wow64_NtUserEvent( UINT *args )
+{
+    return NtUserEvent();
+}
+
+NTSTATUS WINAPI wow64_NtUserForceEnableNumpadTranslation( UINT *args )
+{
+    return NtUserForceEnableNumpadTranslation();
+}
+
+NTSTATUS WINAPI wow64_NtUserForceWindowToDpiForTest( UINT *args )
+{
+    return NtUserForceWindowToDpiForTest();
+}
+
+NTSTATUS WINAPI wow64_NtUserFrostCrashedWindow( UINT *args )
+{
+    return NtUserFrostCrashedWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserFunctionalizeDisplayConfig( UINT *args )
+{
+    return NtUserFunctionalizeDisplayConfig();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetActiveProcessesDpis( UINT *args )
+{
+    return NtUserGetActiveProcessesDpis();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetAppImeLevel( UINT *args )
+{
+    return NtUserGetAppImeLevel();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetCPD( UINT *args )
+{
+    return NtUserGetCPD();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetClipboardAccessToken( UINT *args )
+{
+    return NtUserGetClipboardAccessToken();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetCurrentDpiInfoForWindow( UINT *args )
+{
+    return NtUserGetCurrentDpiInfoForWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetDCompositionHwndBitmap( UINT *args )
+{
+    return NtUserGetDCompositionHwndBitmap();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetDManipHookInitFunction( UINT *args )
+{
+    return NtUserGetDManipHookInitFunction();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetDesktopVisualTransform( UINT *args )
+{
+    return NtUserGetDesktopVisualTransform();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetDeviceChangeInfo( UINT *args )
+{
+    return NtUserGetDeviceChangeInfo();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetDwmCursorShape( UINT *args )
+{
+    return NtUserGetDwmCursorShape();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetExtendedPointerDeviceProperty( UINT *args )
+{
+    return NtUserGetExtendedPointerDeviceProperty();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetHDevName( UINT *args )
+{
+    return NtUserGetHDevName();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetHimetricScaleFactorFromPixelLocation( UINT *args )
+{
+    return NtUserGetHimetricScaleFactorFromPixelLocation();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetImeInfoEx( UINT *args )
+{
+    return NtUserGetImeInfoEx();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetInputContainerId( UINT *args )
+{
+    return NtUserGetInputContainerId();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetInputEvent( UINT *args )
+{
+    return NtUserGetInputEvent();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetInputLocaleInfo( UINT *args )
+{
+    return NtUserGetInputLocaleInfo();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetInteractiveControlDeviceInfo( UINT *args )
+{
+    return NtUserGetInteractiveControlDeviceInfo();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetInteractiveControlInfo( UINT *args )
+{
+    return NtUserGetInteractiveControlInfo();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetInteractiveCtrlSupportedWaveforms( UINT *args )
+{
+    return NtUserGetInteractiveCtrlSupportedWaveforms();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetLatestInputMessageData( UINT *args )
+{
+    return NtUserGetLatestInputMessageData();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetMinuserIdForBaseWindow( UINT *args )
+{
+    return NtUserGetMinuserIdForBaseWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetModernAppWindow( UINT *args )
+{
+    return NtUserGetModernAppWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetOemBitmapSize( UINT *args )
+{
+    return NtUserGetOemBitmapSize();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetOwnerTransformedMonitorRect( UINT *args )
+{
+    return NtUserGetOwnerTransformedMonitorRect();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPhysicalDeviceRect( UINT *args )
+{
+    return NtUserGetPhysicalDeviceRect();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPointerDeviceInputSpace( UINT *args )
+{
+    return NtUserGetPointerDeviceInputSpace();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPointerDeviceOrientation( UINT *args )
+{
+    return NtUserGetPointerDeviceOrientation();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPointerFrameTimes( UINT *args )
+{
+    return NtUserGetPointerFrameTimes();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPointerIdForPromotion( UINT *args )
+{
+    return NtUserGetPointerIdForPromotion();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPointerProprietaryId( UINT *args )
+{
+    return NtUserGetPointerProprietaryId();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetProcessUIContextInformation( UINT *args )
+{
+    return NtUserGetProcessUIContextInformation();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetProp2( UINT *args )
+{
+    return NtUserGetProp2();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetRequiredCursorSizes( UINT *args )
+{
+    return NtUserGetRequiredCursorSizes();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetResizeDCompositionSynchronizationObject( UINT *args )
+{
+    return NtUserGetResizeDCompositionSynchronizationObject();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetSharedWindowData( UINT *args )
+{
+    return NtUserGetSharedWindowData();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetSysMenuOffset( UINT *args )
+{
+    return NtUserGetSysMenuOffset();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetSystemContentRects( UINT *args )
+{
+    return NtUserGetSystemContentRects();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetTouchValidationStatus( UINT *args )
+{
+    return NtUserGetTouchValidationStatus();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetUniformSpaceMapping( UINT *args )
+{
+    return NtUserGetUniformSpaceMapping();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetWOWClass( UINT *args )
+{
+    return NtUserGetWOWClass();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetWinStationInfo( UINT *args )
+{
+    return NtUserGetWinStationInfo();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetWindowCompositionAttribute( UINT *args )
+{
+    return NtUserGetWindowCompositionAttribute();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetWindowCompositionInfo( UINT *args )
+{
+    return NtUserGetWindowCompositionInfo();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetWindowTrackInfoAsync( UINT *args )
+{
+    return NtUserGetWindowTrackInfoAsync();
+}
+
+NTSTATUS WINAPI wow64_NtUserHandleDelegatedInput( UINT *args )
+{
+    return NtUserHandleDelegatedInput();
+}
+
+NTSTATUS WINAPI wow64_NtUserHandleSystemThreadCreationFailure( UINT *args )
+{
+    return NtUserHandleSystemThreadCreationFailure();
+}
+
+NTSTATUS WINAPI wow64_NtUserHardErrorControl( UINT *args )
+{
+    return NtUserHardErrorControl();
+}
+
+NTSTATUS WINAPI wow64_NtUserHideCursorNoCapture( UINT *args )
+{
+    return NtUserHideCursorNoCapture();
+}
+
+NTSTATUS WINAPI wow64_NtUserHidePointerContactVisualization( UINT *args )
+{
+    return NtUserHidePointerContactVisualization();
+}
+
+NTSTATUS WINAPI wow64_NtUserHwndQueryRedirectionInfo( UINT *args )
+{
+    return NtUserHwndQueryRedirectionInfo();
+}
+
+NTSTATUS WINAPI wow64_NtUserHwndSetRedirectionInfo( UINT *args )
+{
+    return NtUserHwndSetRedirectionInfo();
+}
+
+NTSTATUS WINAPI wow64_NtUserInitAnsiOem( UINT *args )
+{
+    return NtUserInitAnsiOem();
+}
+
+NTSTATUS WINAPI wow64_NtUserInitializeGenericHidInjection( UINT *args )
+{
+    return NtUserInitializeGenericHidInjection();
+}
+
+NTSTATUS WINAPI wow64_NtUserInitializeInputDeviceInjection( UINT *args )
+{
+    return NtUserInitializeInputDeviceInjection();
+}
+
+NTSTATUS WINAPI wow64_NtUserInjectDeviceInput( UINT *args )
+{
+    return NtUserInjectDeviceInput();
+}
+
+NTSTATUS WINAPI wow64_NtUserInjectGenericHidInput( UINT *args )
+{
+    return NtUserInjectGenericHidInput();
+}
+
+NTSTATUS WINAPI wow64_NtUserInjectGesture( UINT *args )
+{
+    return NtUserInjectGesture();
+}
+
+NTSTATUS WINAPI wow64_NtUserInjectKeyboardInput( UINT *args )
+{
+    return NtUserInjectKeyboardInput();
+}
+
+NTSTATUS WINAPI wow64_NtUserInjectMouseInput( UINT *args )
+{
+    return NtUserInjectMouseInput();
+}
+
+NTSTATUS WINAPI wow64_NtUserInjectPointerInput( UINT *args )
+{
+    return NtUserInjectPointerInput();
+}
+
+NTSTATUS WINAPI wow64_NtUserInjectTouchpadAction( UINT *args )
+{
+    return NtUserInjectTouchpadAction();
+}
+
+NTSTATUS WINAPI wow64_NtUserInteractiveControlQueryUsage( UINT *args )
+{
+    return NtUserInteractiveControlQueryUsage();
+}
+
+NTSTATUS WINAPI wow64_NtUserInternalToUnicode( UINT *args )
+{
+    return NtUserInternalToUnicode();
+}
+
+NTSTATUS WINAPI wow64_NtUserLW_LoadFonts( UINT *args )
+{
+    return NtUserLW_LoadFonts();
+}
+
+NTSTATUS WINAPI wow64_NtUserLayoutCompleted( UINT *args )
+{
+    return NtUserLayoutCompleted();
+}
+
+NTSTATUS WINAPI wow64_NtUserLinkDpiCursor( UINT *args )
+{
+    return NtUserLinkDpiCursor();
+}
+
+NTSTATUS WINAPI wow64_NtUserLoadCursorsAndIcons( UINT *args )
+{
+    return NtUserLoadCursorsAndIcons();
+}
+
+NTSTATUS WINAPI wow64_NtUserLoadUserApiHook( UINT *args )
+{
+    return NtUserLoadUserApiHook();
+}
+
+NTSTATUS WINAPI wow64_NtUserLockCursor( UINT *args )
+{
+    return NtUserLockCursor();
+}
+
+NTSTATUS WINAPI wow64_NtUserMNDragLeave( UINT *args )
+{
+    return NtUserMNDragLeave();
+}
+
+NTSTATUS WINAPI wow64_NtUserMNDragOver( UINT *args )
+{
+    return NtUserMNDragOver();
+}
+
+NTSTATUS WINAPI wow64_NtUserMagControl( UINT *args )
+{
+    return NtUserMagControl();
+}
+
+NTSTATUS WINAPI wow64_NtUserMagGetContextInformation( UINT *args )
+{
+    return NtUserMagGetContextInformation();
+}
+
+NTSTATUS WINAPI wow64_NtUserMagSetContextInformation( UINT *args )
+{
+    return NtUserMagSetContextInformation();
+}
+
+NTSTATUS WINAPI wow64_NtUserMapDesktopObject( UINT *args )
+{
+    return NtUserMapDesktopObject();
+}
+
+NTSTATUS WINAPI wow64_NtUserMapPointsByVisualIdentifier( UINT *args )
+{
+    return NtUserMapPointsByVisualIdentifier();
+}
+
+NTSTATUS WINAPI wow64_NtUserMinInitialize( UINT *args )
+{
+    return NtUserMinInitialize();
+}
+
+NTSTATUS WINAPI wow64_NtUserNavigateFocus( UINT *args )
+{
+    return NtUserNavigateFocus();
+}
+
+NTSTATUS WINAPI wow64_NtUserNlsKbdSendIMENotification( UINT *args )
+{
+    return NtUserNlsKbdSendIMENotification();
+}
+
+NTSTATUS WINAPI wow64_NtUserNotifyOverlayWindow( UINT *args )
+{
+    return NtUserNotifyOverlayWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserNotifyProcessCreate( UINT *args )
+{
+    return NtUserNotifyProcessCreate();
+}
+
+NTSTATUS WINAPI wow64_NtUserPaintMonitor( UINT *args )
+{
+    return NtUserPaintMonitor();
+}
+
+NTSTATUS WINAPI wow64_NtUserPostKeyboardInputMessage( UINT *args )
+{
+    return NtUserPostKeyboardInputMessage();
+}
+
+NTSTATUS WINAPI wow64_NtUserPrepareForLogoff( UINT *args )
+{
+    return NtUserPrepareForLogoff();
+}
+
+NTSTATUS WINAPI wow64_NtUserProcessInkFeedbackCommand( UINT *args )
+{
+    return NtUserProcessInkFeedbackCommand();
+}
+
+NTSTATUS WINAPI wow64_NtUserPromoteMouseInPointer( UINT *args )
+{
+    return NtUserPromoteMouseInPointer();
+}
+
+NTSTATUS WINAPI wow64_NtUserPromotePointer( UINT *args )
+{
+    return NtUserPromotePointer();
+}
+
+NTSTATUS WINAPI wow64_NtUserPromotePrimaryPointerToDrag( UINT *args )
+{
+    return NtUserPromotePrimaryPointerToDrag();
+}
+
+NTSTATUS WINAPI wow64_NtUserQueryBSDRWindow( UINT *args )
+{
+    return NtUserQueryBSDRWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserQueryInformationThread( UINT *args )
+{
+    return NtUserQueryInformationThread();
+}
+
+NTSTATUS WINAPI wow64_NtUserRaiseLowerShellWindow( UINT *args )
+{
+    return NtUserRaiseLowerShellWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserReassociateQueueEventCompletionPacket( UINT *args )
+{
+    return NtUserReassociateQueueEventCompletionPacket();
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterBSDRWindow( UINT *args )
+{
+    return NtUserRegisterBSDRWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterCoreMessagingEndPoint( UINT *args )
+{
+    return NtUserRegisterCoreMessagingEndPoint();
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterDManipHook( UINT *args )
+{
+    return NtUserRegisterDManipHook();
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterEdgy( UINT *args )
+{
+    return NtUserRegisterEdgy();
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterErrorReportingDialog( UINT *args )
+{
+    return NtUserRegisterErrorReportingDialog();
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterForCustomDockTargets( UINT *args )
+{
+    return NtUserRegisterForCustomDockTargets();
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterLPK( UINT *args )
+{
+    return NtUserRegisterLPK();
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterManipulationThread( UINT *args )
+{
+    return NtUserRegisterManipulationThread();
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterSessionPort( UINT *args )
+{
+    return NtUserRegisterSessionPort();
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterSiblingFrostWindow( UINT *args )
+{
+    return NtUserRegisterSiblingFrostWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterUserApiHook( UINT *args )
+{
+    return NtUserRegisterUserApiHook();
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterWindowArrangementCallout( UINT *args )
+{
+    return NtUserRegisterWindowArrangementCallout();
+}
+
+NTSTATUS WINAPI wow64_NtUserReleaseDwmHitTestWaiters( UINT *args )
+{
+    return NtUserReleaseDwmHitTestWaiters();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteConnect( UINT *args )
+{
+    return NtUserRemoteConnect();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteConnectState( UINT *args )
+{
+    return NtUserRemoteConnectState();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteConsoleShadowStop( UINT *args )
+{
+    return NtUserRemoteConsoleShadowStop();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteDisconnect( UINT *args )
+{
+    return NtUserRemoteDisconnect();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteNotify( UINT *args )
+{
+    return NtUserRemoteNotify();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemotePassthruDisable( UINT *args )
+{
+    return NtUserRemotePassthruDisable();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemotePassthruEnable( UINT *args )
+{
+    return NtUserRemotePassthruEnable();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteReconnect( UINT *args )
+{
+    return NtUserRemoteReconnect();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteRedrawRectangle( UINT *args )
+{
+    return NtUserRemoteRedrawRectangle();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteRedrawScreen( UINT *args )
+{
+    return NtUserRemoteRedrawScreen();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteShadowCleanup( UINT *args )
+{
+    return NtUserRemoteShadowCleanup();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteShadowSetup( UINT *args )
+{
+    return NtUserRemoteShadowSetup();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteShadowStart( UINT *args )
+{
+    return NtUserRemoteShadowStart();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteShadowStop( UINT *args )
+{
+    return NtUserRemoteShadowStop();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteStopScreenUpdates( UINT *args )
+{
+    return NtUserRemoteStopScreenUpdates();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteThinwireStats( UINT *args )
+{
+    return NtUserRemoteThinwireStats();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoveInjectionDevice( UINT *args )
+{
+    return NtUserRemoveInjectionDevice();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoveVisualIdentifier( UINT *args )
+{
+    return NtUserRemoveVisualIdentifier();
+}
+
+NTSTATUS WINAPI wow64_NtUserReportInertia( UINT *args )
+{
+    return NtUserReportInertia();
+}
+
+NTSTATUS WINAPI wow64_NtUserResolveDesktopForWOW( UINT *args )
+{
+    return NtUserResolveDesktopForWOW();
+}
+
+NTSTATUS WINAPI wow64_NtUserSBGetParms( UINT *args )
+{
+    return NtUserSBGetParms();
+}
+
+NTSTATUS WINAPI wow64_NtUserScaleSystemMetricForDPIWithoutCache( UINT *args )
+{
+    return NtUserScaleSystemMetricForDPIWithoutCache();
+}
+
+NTSTATUS WINAPI wow64_NtUserSendEventMessage( UINT *args )
+{
+    return NtUserSendEventMessage();
+}
+
+NTSTATUS WINAPI wow64_NtUserSendInteractiveControlHapticsReport( UINT *args )
+{
+    return NtUserSendInteractiveControlHapticsReport();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetActivationFilter( UINT *args )
+{
+    return NtUserSetActivationFilter();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetActiveProcessForMonitor( UINT *args )
+{
+    return NtUserSetActiveProcessForMonitor();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetAdditionalPowerThrottlingProcess( UINT *args )
+{
+    return NtUserSetAdditionalPowerThrottlingProcess();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetAppImeLevel( UINT *args )
+{
+    return NtUserSetAppImeLevel();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetAutoRotation( UINT *args )
+{
+    return NtUserSetAutoRotation();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetBridgeWindowChild( UINT *args )
+{
+    return NtUserSetBridgeWindowChild();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetBrokeredForeground( UINT *args )
+{
+    return NtUserSetBrokeredForeground();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetCalibrationData( UINT *args )
+{
+    return NtUserSetCalibrationData();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetCancelRotationDelayHintWindow( UINT *args )
+{
+    return NtUserSetCancelRotationDelayHintWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetCoreWindow( UINT *args )
+{
+    return NtUserSetCoreWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetCoreWindowPartner( UINT *args )
+{
+    return NtUserSetCoreWindowPartner();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetCoveredWindowStates( UINT *args )
+{
+    return NtUserSetCoveredWindowStates();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetCursorIconDataEx( UINT *args )
+{
+    return NtUserSetCursorIconDataEx();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetDesktopColorTransform( UINT *args )
+{
+    return NtUserSetDesktopColorTransform();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetDesktopVisualInputSink( UINT *args )
+{
+    return NtUserSetDesktopVisualInputSink();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetDisplayMapping( UINT *args )
+{
+    return NtUserSetDisplayMapping();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetDpiForWindow( UINT *args )
+{
+    return NtUserSetDpiForWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetFeatureReportResponse( UINT *args )
+{
+    return NtUserSetFeatureReportResponse();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetForegroundRedirectionForActivationObject( UINT *args )
+{
+    return NtUserSetForegroundRedirectionForActivationObject();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetForegroundWindowForApplication( UINT *args )
+{
+    return NtUserSetForegroundWindowForApplication();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetFullscreenMagnifierOffsetsDWMUpdated( UINT *args )
+{
+    return NtUserSetFullscreenMagnifierOffsetsDWMUpdated();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetImeInfoEx( UINT *args )
+{
+    return NtUserSetImeInfoEx();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetImeOwnerWindow( UINT *args )
+{
+    return NtUserSetImeOwnerWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetInformationThread( UINT *args )
+{
+    return NtUserSetInformationThread();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetInputServiceState( UINT *args )
+{
+    return NtUserSetInputServiceState();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetInteractiveControlFocus( UINT *args )
+{
+    return NtUserSetInteractiveControlFocus();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetInteractiveCtrlRotationAngle( UINT *args )
+{
+    return NtUserSetInteractiveCtrlRotationAngle();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetMagnificationDesktopMagnifierOffsetsDWMUpdated( UINT *args )
+{
+    return NtUserSetMagnificationDesktopMagnifierOffsetsDWMUpdated();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetManipulationInputTarget( UINT *args )
+{
+    return NtUserSetManipulationInputTarget();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetMirrorRendering( UINT *args )
+{
+    return NtUserSetMirrorRendering();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetModernAppWindow( UINT *args )
+{
+    return NtUserSetModernAppWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetMonitorWorkArea( UINT *args )
+{
+    return NtUserSetMonitorWorkArea();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetProcessUIAccessZorder( UINT *args )
+{
+    return NtUserSetProcessUIAccessZorder();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetProcessWin32Capabilities( UINT *args )
+{
+    return NtUserSetProcessWin32Capabilities();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetProp2( UINT *args )
+{
+    return NtUserSetProp2();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetSensorPresence( UINT *args )
+{
+    return NtUserSetSensorPresence();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetSharedWindowData( UINT *args )
+{
+    return NtUserSetSharedWindowData();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetShellSpecialWindow( UINT *args )
+{
+    return NtUserSetShellSpecialWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetSystemContentRects( UINT *args )
+{
+    return NtUserSetSystemContentRects();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetTSFEventState( UINT *args )
+{
+    return NtUserSetTSFEventState();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetTargetForResourceBrokering( UINT *args )
+{
+    return NtUserSetTargetForResourceBrokering();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetThreadInputBlocked( UINT *args )
+{
+    return NtUserSetThreadInputBlocked();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetThreadLayoutHandles( UINT *args )
+{
+    return NtUserSetThreadLayoutHandles();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetThreadQueueMergeSetting( UINT *args )
+{
+    return NtUserSetThreadQueueMergeSetting();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetUserObjectCapability( UINT *args )
+{
+    return NtUserSetUserObjectCapability();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWaitForQueueAttach( UINT *args )
+{
+    return NtUserSetWaitForQueueAttach();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWatermarkStrings( UINT *args )
+{
+    return NtUserSetWatermarkStrings();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowCompositionAttribute( UINT *args )
+{
+    return NtUserSetWindowCompositionAttribute();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowCompositionTransition( UINT *args )
+{
+    return NtUserSetWindowCompositionTransition();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowMessageCapability( UINT *args )
+{
+    return NtUserSetWindowMessageCapability();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowShowState( UINT *args )
+{
+    return NtUserSetWindowShowState();
+}
+
+NTSTATUS WINAPI wow64_NtUserShellForegroundBoostProcess( UINT *args )
+{
+    return NtUserShellForegroundBoostProcess();
+}
+
+NTSTATUS WINAPI wow64_NtUserShellHandwritingDelegateInput( UINT *args )
+{
+    return NtUserShellHandwritingDelegateInput();
+}
+
+NTSTATUS WINAPI wow64_NtUserShellHandwritingHandleDelegatedInput( UINT *args )
+{
+    return NtUserShellHandwritingHandleDelegatedInput();
+}
+
+NTSTATUS WINAPI wow64_NtUserShellHandwritingUndelegateInput( UINT *args )
+{
+    return NtUserShellHandwritingUndelegateInput();
+}
+
+NTSTATUS WINAPI wow64_NtUserShellMigrateWindow( UINT *args )
+{
+    return NtUserShellMigrateWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserShellRegisterHotKey( UINT *args )
+{
+    return NtUserShellRegisterHotKey();
+}
+
+NTSTATUS WINAPI wow64_NtUserShellSetWindowPos( UINT *args )
+{
+    return NtUserShellSetWindowPos();
+}
+
+NTSTATUS WINAPI wow64_NtUserShowStartGlass( UINT *args )
+{
+    return NtUserShowStartGlass();
+}
+
+NTSTATUS WINAPI wow64_NtUserShowSystemCursor( UINT *args )
+{
+    return NtUserShowSystemCursor();
+}
+
+NTSTATUS WINAPI wow64_NtUserSignalRedirectionStartComplete( UINT *args )
+{
+    return NtUserSignalRedirectionStartComplete();
+}
+
+NTSTATUS WINAPI wow64_NtUserSlicerControl( UINT *args )
+{
+    return NtUserSlicerControl();
+}
+
+NTSTATUS WINAPI wow64_NtUserStopAndEndInertia( UINT *args )
+{
+    return NtUserStopAndEndInertia();
+}
+
+NTSTATUS WINAPI wow64_NtUserTransformPoint( UINT *args )
+{
+    return NtUserTransformPoint();
+}
+
+NTSTATUS WINAPI wow64_NtUserTransformRect( UINT *args )
+{
+    return NtUserTransformRect();
+}
+
+NTSTATUS WINAPI wow64_NtUserUndelegateInput( UINT *args )
+{
+    return NtUserUndelegateInput();
+}
+
+NTSTATUS WINAPI wow64_NtUserUnregisterSessionPort( UINT *args )
+{
+    return NtUserUnregisterSessionPort();
+}
+
+NTSTATUS WINAPI wow64_NtUserUnregisterUserApiHook( UINT *args )
+{
+    return NtUserUnregisterUserApiHook();
+}
+
+NTSTATUS WINAPI wow64_NtUserUpdateDefaultDesktopThumbnail( UINT *args )
+{
+    return NtUserUpdateDefaultDesktopThumbnail();
+}
+
+NTSTATUS WINAPI wow64_NtUserUpdateInstance( UINT *args )
+{
+    return NtUserUpdateInstance();
+}
+
+NTSTATUS WINAPI wow64_NtUserUpdatePerUserImmEnabling( UINT *args )
+{
+    return NtUserUpdatePerUserImmEnabling();
+}
+
+NTSTATUS WINAPI wow64_NtUserUpdateWindowInputSinkHints( UINT *args )
+{
+    return NtUserUpdateWindowInputSinkHints();
+}
+
+NTSTATUS WINAPI wow64_NtUserUpdateWindowTrackingInfo( UINT *args )
+{
+    return NtUserUpdateWindowTrackingInfo();
+}
+
+NTSTATUS WINAPI wow64_NtUserUpdateWindows( UINT *args )
+{
+    return NtUserUpdateWindows();
+}
+
+NTSTATUS WINAPI wow64_NtUserUserPowerCalloutWorker( UINT *args )
+{
+    return NtUserUserPowerCalloutWorker();
+}
+
+NTSTATUS WINAPI wow64_NtUserValidateTimerCallback( UINT *args )
+{
+    return NtUserValidateTimerCallback();
+}
+
+NTSTATUS WINAPI wow64_NtUserWaitForRedirectionStartComplete( UINT *args )
+{
+    return NtUserWaitForRedirectionStartComplete();
+}
+
+NTSTATUS WINAPI wow64_NtUserWakeRITForShutdown( UINT *args )
+{
+    return NtUserWakeRITForShutdown();
+}
+
+NTSTATUS WINAPI wow64_NtUserLockWorkStation( UINT *args )
+{
+    return NtUserLockWorkStation();
+}
+
+NTSTATUS WINAPI wow64_NtUserIsMouseInputEnabled( UINT *args )
+{
+    return NtUserIsMouseInputEnabled();
+}

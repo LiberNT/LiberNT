@@ -1158,3 +1158,11 @@ NtUserResetDblClk(VOID)
     W32kLeaveUser();
     return TRUE;
 }
+
+BOOL
+APIENTRY
+NtUserIsMouseInputEnabled(VOID)
+{
+    /* FIXME: stands in until measured; mouse input is never turned off */
+    return TRUE;
+}

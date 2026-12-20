@@ -836,7 +836,7 @@
 2517 stub GetTouchValidationStatus
 2518 stub @
 2519 stub EnableMouseInputForCursorSuppression
-2520 stub IsMouseInputEnabled
+2520 stdcall IsMouseInputEnabled() NtUserIsMouseInputEnabled
 2521 stub GetProcessUIContextInformation
 2522 stub SetBrokeredForeground
 2523 stub @
