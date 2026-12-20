@@ -168,21 +168,43 @@ WmiPutString(IWbemClassObject *Object, const WCHAR *Name, const WCHAR *Text)
     return hr;
 }
 
+HRESULT
+WmiNextRow(IEnumWbemClassObject *Enum, ULONG Row, IWbemClassObject **Object)
+{
+    ULONG Returned = 0;
+    HRESULT hr;
+
+    *Object = NULL;
+    hr = IEnumWbemClassObject_Next(Enum, 5000, 1, Object, &Returned);
+    if ((hr == S_OK || hr == WBEM_S_FALSE) && Returned == 1 && *Object)
+        return S_OK;
+    if (hr == WBEM_S_FALSE && !Returned && !*Object)
+        return WBEM_S_FALSE;
+
+    if (hr == WBEM_S_TIMEDOUT)
+    {
+        ok(0, "WMI timed out waiting for row %lu\n", Row);
+        hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+    }
+    else
+        ok(0, "WMI row %lu: hr %#lx, returned %lu, object %p\n", Row, hr, Returned, *Object);
+    if (*Object)
+    {
+        IWbemClassObject_Release(*Object);
+        *Object = NULL;
+    }
+    return FAILED(hr) ? hr : E_UNEXPECTED;
+}
+
 LONG
 WmiCount(IEnumWbemClassObject *Enum, HRESULT *Last)
 {
     IWbemClassObject *Object;
     LONG Count = 0;
-    ULONG Returned;
     HRESULT hr;
 
-    for (;;)
+    while ((hr = WmiNextRow(Enum, Count, &Object)) == S_OK)
     {
-        Object = NULL;
-        Returned = 0;
-        hr = IEnumWbemClassObject_Next(Enum, WBEM_INFINITE, 1, &Object, &Returned);
-        if (Returned == 0)
-            break;
         IWbemClassObject_Release(Object);
         Count++;
     }
