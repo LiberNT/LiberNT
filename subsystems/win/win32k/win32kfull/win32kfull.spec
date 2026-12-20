@@ -507,3 +507,6 @@
 @ stdcall NtUserGetIMEShowStatus()
 @ stdcall NtUserBroadcastImeShowStatusChange(ptr long)
 @ stdcall NtUserNotifyIMEStatus(ptr long)
+@ stdcall NtUserRegisterGhostWindow(ptr ptr)
+@ stdcall NtUserGhostWindowFromHungWindow(ptr)
+@ stdcall NtUserHungWindowFromGhostWindow(ptr)

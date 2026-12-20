@@ -396,6 +396,7 @@ W32kFreeWindowObject(
     W32kFreeUipiFilter(&Window->MessageFilter);
     W32kShutdownBlockWindowGone(Window);
     W32kTooltipDismissWindowGone(Window);
+    W32kGhostWindowGone(Window);
     W32kDCompositionWindowDestroyed(W32kWindowHandle(Window));
     W32kCompletionWindowDestroyed(Window);
     Window->Flags |= W32K_WINDOW_KERNEL_DESTROYED;

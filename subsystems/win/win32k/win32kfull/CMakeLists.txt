@@ -16,6 +16,7 @@ add_library(win32kfull MODULE
     guires.c
     msgfilter.c
     blockreason.c
+    ghost.c
     ctlinfo.c
     popuppos.c
     autorot.c

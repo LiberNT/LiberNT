@@ -49,6 +49,7 @@
 #define W32K_TAG_MENU 'nM3W'
 #define W32K_TAG_WINDOW_REGION 'gR3W'
 #define W32K_TAG_IME_HOTKEY 'hI3W'
+#define W32K_TAG_GHOST 'hG3W'
 
 #define W32K_MAX_CLASS_EXTRA 40
 #define W32K_MAX_WINDOW_EXTRA 0x10000
@@ -735,6 +736,7 @@ BOOLEAN W32kMessageFilterAllows(_In_opt_ PW32K_THREAD Sender, _In_ PW32K_WINDOW 
 VOID W32kFreeUipiFilter(_Inout_ PW32K_UIPI_FILTER *Filter);
 VOID W32kShutdownBlockWindowGone(_Inout_ PW32K_WINDOW Window);
 VOID W32kTooltipDismissWindowGone(_Inout_ PW32K_WINDOW Window);
+VOID W32kGhostWindowGone(_In_ PW32K_WINDOW Window);
 VOID W32kTooltipDismissKey(_In_ UCHAR Vk, _In_ BOOLEAN Up, _In_ BOOLEAN Repeat);
 BOOLEAN W32kIsHooked(_In_ INT Id);
 LRESULT W32kCallHooks(_In_ INT Id, _In_ INT Code, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_reads_bytes_opt_(Size) PVOID Data, _In_ ULONG Size, _Out_writes_bytes_opt_(ReplySize) PVOID Reply, _In_ ULONG ReplySize);
