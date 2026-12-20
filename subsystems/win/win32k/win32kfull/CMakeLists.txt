@@ -22,6 +22,7 @@ add_library(win32kfull MODULE
     tooltip.c
     feedback.c
     pointer.c
+    touch.c
     focus.c
     attach.c
     hook.c

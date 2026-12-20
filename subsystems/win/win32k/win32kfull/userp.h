@@ -115,6 +115,7 @@ typedef struct _W32K_CLASS_DESKTOP_VIEW
     PW32K_CLASS_VIEW View;
 } W32K_CLASS_DESKTOP_VIEW, *PW32K_CLASS_DESKTOP_VIEW;
 
+#define W32K_GESTURE_COUNT 5
 #define W32K_POINTER_NOTIFY_CHANGE 1
 #define W32K_POINTER_NOTIFY_RANGE 2
 
@@ -179,6 +180,9 @@ struct _W32K_WINDOW
     LONG PixelFormat;
     USHORT FeedbackConfigured;
     USHORT FeedbackEnabled;
+    ULONG TouchFlags;
+    UCHAR GestureConfigured;
+    UCHAR GestureFlags[W32K_GESTURE_COUNT];
 };
 
 #define W32K_WINDOW_KERNEL_DESTROYED 0x00010000UL

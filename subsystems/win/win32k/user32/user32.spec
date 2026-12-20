@@ -298,9 +298,9 @@
 @ stdcall GetExtendedPointerDeviceProperty(ptr ptr)
 @ stdcall GetFocus()
 @ stdcall GetForegroundWindow() NtUserGetForegroundWindow
-@ stdcall GetGestureConfig(long long long ptr ptr long)
-@ stdcall GetGestureExtraArgs(long long ptr)
-@ stdcall GetGestureInfo(long ptr)
+@ stdcall GetGestureConfig(long long long ptr ptr long) NtUserGetGestureConfig
+@ stdcall GetGestureExtraArgs(long long ptr) NtUserGetGestureExtArgs
+@ stdcall GetGestureInfo(long ptr) NtUserGetGestureInfo
 @ stdcall GetGuiResources(long long) NtUserGetGuiResources
 @ stdcall GetGUIThreadInfo(long ptr) NtUserGetGUIThreadInfo
 @ stdcall GetIconInfo(long ptr)
@@ -406,7 +406,7 @@
 @ stdcall GetThreadDpiHostingBehavior()
 @ stdcall GetTitleBarInfo(long ptr) NtUserGetTitleBarInfo
 @ stdcall GetTopWindow(long)
-@ stdcall GetTouchInputInfo(long long ptr long)
+@ stdcall GetTouchInputInfo(long long ptr long) NtUserGetTouchInputInfo
 @ stdcall GetUnpredictedMessagePos() NtUserGetUnpredictedMessagePos
 @ stdcall GetUpdatedClipboardFormats(ptr long ptr) NtUserGetUpdatedClipboardFormats
 @ stdcall GetUpdateRect(long ptr long) NtUserGetUpdateRect
@@ -492,7 +492,7 @@
 @ stdcall IsProcessDPIAware()
 @ stdcall IsShellManagedWindow(ptr)
 @ stdcall IsRectEmpty(ptr)
-@ stdcall IsTouchWindow(long ptr)
+@ stdcall IsTouchWindow(long ptr) NtUserIsTouchWindow
 @ stdcall IsValidDpiAwarenessContext(long)
 @ stdcall IsWindow(long)
 @ stdcall IsWindowArranged(long)
@@ -677,7 +677,7 @@
 @ stdcall SetDoubleClickTime(long) NtUserSetDoubleClickTime
 @ stdcall SetFocus(long) NtUserSetFocus
 @ stdcall SetForegroundWindow(long) NtUserSetForegroundWindow
-@ stdcall SetGestureConfig(ptr long long ptr long)
+@ stdcall SetGestureConfig(ptr long long ptr long) NtUserSetGestureConfig
 @ stdcall SetKeyboardState(ptr) NtUserSetKeyboardState
 @ stdcall SetLastErrorEx(long long)
 @ stdcall SetLayeredWindowAttributes(ptr long long long) NtUserSetLayeredWindowAttributes

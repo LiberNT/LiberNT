@@ -823,3 +823,6 @@ typedef enum _W32K_GDI_TYPE
     W32kGdiTypeMetaDc = 0x66,
     W32kGdiTypeMax = 0x7F
 } W32K_GDI_TYPE;
+
+/* NtUserModifyWindowTouchCapability: the bit that registers the window as touch-capable, next to the TWF_ flags */
+#define W32K_TOUCH_CAPABLE 0x80000000UL
