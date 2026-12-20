@@ -250,6 +250,8 @@ int break_wide_cell( struct screen_buffer *screen_buffer, unsigned int index );
 unsigned int put_char_cells( struct screen_buffer *screen_buffer, unsigned int index, WCHAR lead, WCHAR trail,
                              unsigned short attr, unsigned int width );
 BOOL vt_translate_key( struct console *console, const INPUT_RECORD *record );
+#define WIN32_INPUT_MAX_LENGTH 64
+unsigned int parse_win32_input( const WCHAR *buf, size_t size, INPUT_RECORD *record, BOOL *partial );
 void set_history_buffer_size( struct console *console, unsigned int size );
 BOOL vt_translate_mouse( struct console *console, UINT msg, WPARAM wparam, LPARAM lparam );
 void vt_focus_event( struct console *console, BOOL focused );

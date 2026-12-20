@@ -390,6 +390,7 @@ static void init_tty_output( struct console *console )
         tty_write( console, "\x1b[2J", 4 ); /* clear screen */
 #ifdef __LIBERNT__
         tty_write( console, "\x1b[m", 3 );
+        tty_write( console, "\x1b[?9001h", 8 );
         set_tty_attr( console, console->active->attr, CLR_INVALID, CLR_INVALID, CELL_DEFAULT_FG | CELL_DEFAULT_BG );
 #else
         set_tty_attr( console, console->active->attr );
@@ -2550,6 +2551,62 @@ static unsigned int process_csi_sequence( struct console *console, const WCHAR *
     }
 }
 
+#ifdef __LIBERNT__
+unsigned int parse_win32_input( const WCHAR *buf, size_t size, INPUT_RECORD *record, BOOL *partial )
+{
+    static const unsigned int limits[6] = { 0xffff, 0xffff, 0xffff, UINT_MAX, UINT_MAX, 0xffff };
+    unsigned int params[6] = { 0, 0, 0, 0, 0, 1 }, params_cnt = 0, count = 2;
+
+    *partial = FALSE;
+    if (!size || buf[0] != 0x1b) return 0;
+    if (size == 1 || buf[1] != '[')
+    {
+        *partial = size == 1;
+        return 0;
+    }
+    for (;;)
+    {
+        unsigned int n = 0;
+        BOOL present = FALSE;
+
+        while (count < size && count < WIN32_INPUT_MAX_LENGTH && '0' <= buf[count] && buf[count] <= '9')
+        {
+            unsigned int digit = buf[count++] - '0';
+
+            if (n > (limits[params_cnt] - digit) / 10) return 0;
+            n = n * 10 + digit;
+            present = TRUE;
+        }
+        if (count == size)
+        {
+            *partial = size < WIN32_INPUT_MAX_LENGTH;
+            return 0;
+        }
+        if (count == WIN32_INPUT_MAX_LENGTH) return 0;
+        if (present) params[params_cnt] = n;
+        params_cnt++;
+        if (buf[count] == '_') break;
+        if (buf[count] != ';' || params_cnt == ARRAY_SIZE(params)) return 0;
+        count++;
+    }
+
+    record->EventType = KEY_EVENT;
+    record->Event.KeyEvent.wVirtualKeyCode = params[0];
+    record->Event.KeyEvent.wVirtualScanCode = params[1];
+    record->Event.KeyEvent.uChar.UnicodeChar = params[2];
+    record->Event.KeyEvent.bKeyDown = params[3] != 0;
+    record->Event.KeyEvent.dwControlKeyState = params[4];
+    record->Event.KeyEvent.wRepeatCount = params[5];
+    return count + 1;
+}
+
+static void win32_key_input( struct console *console, const INPUT_RECORD *record )
+{
+    if ((console->mode & ENABLE_VIRTUAL_TERMINAL_INPUT) && vt_translate_key( console, record )) return;
+    write_console_input( console, record, 1, FALSE );
+}
+#endif
+
 static unsigned int process_input_escape( struct console *console, const WCHAR *buf, size_t size )
 {
     unsigned int vk = 0, count = 0, nlen;
@@ -2587,7 +2644,13 @@ static DWORD WINAPI tty_input( void *param )
     IO_STATUS_BLOCK io;
     HANDLE event;
     char read_buf[4096];
+#ifdef __LIBERNT__
+    WCHAR buf[4096 + WIN32_INPUT_MAX_LENGTH];
+    DWORD held = 0;
+    BOOL win32_peer = FALSE;
+#else
     WCHAR buf[4096];
+#endif
     DWORD count, i;
     BOOL signaled;
     NTSTATUS status;
@@ -2616,7 +2679,13 @@ static DWORD WINAPI tty_input( void *param )
         signaled = console->record_count != 0;
 
         /* FIXME: Handle partial char read */
+#ifdef __LIBERNT__
+        count = held + MultiByteToWideChar( get_tty_cp( console ), 0, read_buf, io.Information, buf + held,
+                                            ARRAY_SIZE(buf) - held );
+        held = 0;
+#else
         count = MultiByteToWideChar( get_tty_cp( console ), 0, read_buf, io.Information, buf, ARRAY_SIZE(buf) );
+#endif
 
         TRACE( "%s\n", debugstr_wn(buf, count) );
 
@@ -2656,6 +2725,27 @@ static DWORD WINAPI tty_input( void *param )
                 break;
             case 0x1b:
 #ifdef __LIBERNT__
+            {
+                INPUT_RECORD record;
+                unsigned int length;
+                BOOL partial;
+
+                if ((length = parse_win32_input( buf + i, count - i, &record, &partial )))
+                {
+                    win32_peer = TRUE;
+                    win32_key_input( console, &record );
+                    i += length - 1;
+                    break;
+                }
+                if (partial && win32_peer)
+                {
+                    held = count - i;
+                    assert( held < WIN32_INPUT_MAX_LENGTH );
+                    memmove( buf, buf + i, held * sizeof(WCHAR) );
+                    i = count;
+                    break;
+                }
+            }
                 if (console->mode & ENABLE_VIRTUAL_TERMINAL_INPUT)
                 {
                     key_press( console, ch, VK_ESCAPE, 0 );
@@ -3919,6 +4009,7 @@ void tty_forward_vt_reset( struct screen_buffer *screen_buffer, BOOL hard, RECT 
         console->tty_cursor_x = console->tty_cursor_y = 0;
     }
     else tty_write( console, "\x1b[!p", 4 );
+    tty_write( console, "\x1b[?9001h", 8 );
     reset_tty_attr( console );
     console->tty_cursor_visible = TRUE;
 }
