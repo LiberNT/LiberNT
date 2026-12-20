@@ -1258,3 +1258,436 @@ W32kPreferredDisplayMode(
         ExFreePoolWithTag(Modes, W32K_TAG_DISPLAY_MODES);
     return Found != NULL;
 }
+
+/* FIXME: the argument shapes, handle values and descriptions of the physical monitor services stand in until measured */
+#define W32K_MAX_PHYSICAL_MONITORS 64
+
+typedef struct _W32K_PHYSICAL_MONITOR
+{
+    HANDLE ProcessId;
+    WCHAR Device[32];
+} W32K_PHYSICAL_MONITOR, *PW32K_PHYSICAL_MONITOR;
+
+static W32K_PHYSICAL_MONITOR W32kPhysicalMonitors[W32K_MAX_PHYSICAL_MONITORS];
+
+static
+PW32K_PHYSICAL_MONITOR
+W32kLookupPhysicalMonitorLocked(
+    _In_opt_ HANDLE Handle)
+{
+    ULONG_PTR Index = (ULONG_PTR)Handle;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (Index == 0 || Index > W32K_MAX_PHYSICAL_MONITORS)
+        return NULL;
+    if (W32kPhysicalMonitors[Index - 1].ProcessId != PsGetCurrentProcessId())
+        return NULL;
+    return &W32kPhysicalMonitors[Index - 1];
+}
+
+static
+NTSTATUS
+W32kValidatePhysicalMonitor(
+    _In_opt_ HANDLE Handle)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Status = W32kLookupPhysicalMonitorLocked(Handle) != NULL ? STATUS_SUCCESS
+                                                             : STATUS_GRAPHICS_INVALID_PHYSICAL_MONITOR_HANDLE;
+    W32kLeaveUser();
+    return Status;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiGetNumberOfPhysicalMonitors(
+    _In_ PUNICODE_STRING UserName,
+    _Out_ PDWORD UserCount)
+{
+    WCHAR Buffer[W32K_DISPLAY_NAME_CHARS];
+    W32K_DISPLAY_SNAPSHOT Snapshot;
+    UNICODE_STRING Name;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = W32kCaptureDisplayName(UserName, Buffer, &Name);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Name.Length == 0 || !W32kSnapshotDisplay(&Name, 0, &Snapshot))
+        return STATUS_GRAPHICS_MONITOR_NO_LONGER_EXISTS;
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserCount, sizeof(*UserCount), sizeof(ULONG));
+        *UserCount = 1;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    return Status;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiGetPhysicalMonitors(
+    _In_ PUNICODE_STRING UserName,
+    _In_ DWORD ArraySize,
+    _Out_ PDWORD UserCount,
+    _Out_writes_(ArraySize) HANDLE *UserHandles)
+{
+    WCHAR Buffer[W32K_DISPLAY_NAME_CHARS];
+    W32K_DISPLAY_SNAPSHOT Snapshot;
+    UNICODE_STRING Name;
+    ULONG Index;
+    HANDLE Handle = NULL;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (ArraySize == 0)
+        return STATUS_INVALID_PARAMETER;
+    Status = W32kCaptureDisplayName(UserName, Buffer, &Name);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Name.Length == 0 || !W32kSnapshotDisplay(&Name, 0, &Snapshot))
+        return STATUS_GRAPHICS_MONITOR_NO_LONGER_EXISTS;
+    W32kEnterUserExclusive();
+    for (Index = 0; Index < W32K_MAX_PHYSICAL_MONITORS; Index++)
+    {
+        if (W32kPhysicalMonitors[Index].ProcessId == NULL)
+        {
+            /* TODO: release the physical monitors of a process when it exits */
+            W32kPhysicalMonitors[Index].ProcessId = PsGetCurrentProcessId();
+            RtlCopyMemory(W32kPhysicalMonitors[Index].Device, Snapshot.Device, sizeof(Snapshot.Device));
+            Handle = (HANDLE)(ULONG_PTR)(Index + 1);
+            break;
+        }
+    }
+    W32kLeaveUser();
+    if (Handle == NULL)
+        return STATUS_NO_MEMORY;
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserCount, sizeof(*UserCount), sizeof(ULONG));
+        ProbeForWrite(UserHandles, sizeof(HANDLE), sizeof(ULONG));
+        *UserHandles = Handle;
+        *UserCount = 1;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kEnterUserExclusive();
+        W32kPhysicalMonitors[(ULONG_PTR)Handle - 1].ProcessId = NULL;
+        W32kLeaveUser();
+    }
+    return Status;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiDestroyPhysicalMonitor(
+    _In_ HANDLE Handle)
+{
+    PW32K_PHYSICAL_MONITOR Monitor;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Monitor = W32kLookupPhysicalMonitorLocked(Handle);
+    if (Monitor != NULL)
+        RtlZeroMemory(Monitor, sizeof(*Monitor));
+    W32kLeaveUser();
+    return Monitor != NULL ? STATUS_SUCCESS : STATUS_GRAPHICS_INVALID_PHYSICAL_MONITOR_HANDLE;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiGetPhysicalMonitorDescription(
+    _In_ HANDLE Handle,
+    _In_ DWORD Chars,
+    _Out_writes_(Chars) PWSTR UserDescription)
+{
+    static const WCHAR Description[] = L"Generic PnP Monitor";
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = W32kValidatePhysicalMonitor(Handle);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Chars < RTL_NUMBER_OF(Description))
+        return STATUS_BUFFER_TOO_SMALL;
+    /* TODO: the monitor's own name from its EDID */
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserDescription, sizeof(Description), sizeof(WCHAR));
+        RtlCopyMemory(UserDescription, Description, sizeof(Description));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    return Status;
+}
+
+/* TODO: talk DDC/CI to the monitor through the display miniport's I2C callbacks; every request fails as on a monitor that does not answer */
+static
+NTSTATUS
+W32kDdcciUnavailable(
+    _In_ HANDLE Handle)
+{
+    NTSTATUS Status = W32kValidatePhysicalMonitor(Handle);
+
+    return NT_SUCCESS(Status) ? STATUS_GRAPHICS_I2C_ERROR_TRANSMITTING_DATA : Status;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiDDCCIGetVCPFeature(
+    _In_ HANDLE Handle,
+    _In_ DWORD Code,
+    _Out_opt_ PVOID CodeType,
+    _Out_ PDWORD CurrentValue,
+    _Out_opt_ PDWORD MaximumValue)
+{
+    UNREFERENCED_PARAMETER(Code);
+    UNREFERENCED_PARAMETER(CodeType);
+    UNREFERENCED_PARAMETER(CurrentValue);
+    UNREFERENCED_PARAMETER(MaximumValue);
+    return W32kDdcciUnavailable(Handle);
+}
+
+NTSTATUS
+APIENTRY
+NtGdiDDCCISetVCPFeature(
+    _In_ HANDLE Handle,
+    _In_ DWORD Code,
+    _In_ DWORD Value)
+{
+    UNREFERENCED_PARAMETER(Code);
+    UNREFERENCED_PARAMETER(Value);
+    return W32kDdcciUnavailable(Handle);
+}
+
+NTSTATUS
+APIENTRY
+NtGdiDDCCISaveCurrentSettings(
+    _In_ HANDLE Handle)
+{
+    return W32kDdcciUnavailable(Handle);
+}
+
+NTSTATUS
+APIENTRY
+NtGdiDDCCIGetCapabilitiesStringLength(
+    _In_ HANDLE Handle,
+    _Out_ PDWORD Length)
+{
+    UNREFERENCED_PARAMETER(Length);
+    return W32kDdcciUnavailable(Handle);
+}
+
+NTSTATUS
+APIENTRY
+NtGdiDDCCIGetCapabilitiesString(
+    _In_ HANDLE Handle,
+    _Out_writes_(Length) PCHAR String,
+    _In_ DWORD Length)
+{
+    UNREFERENCED_PARAMETER(String);
+    UNREFERENCED_PARAMETER(Length);
+    return W32kDdcciUnavailable(Handle);
+}
+
+NTSTATUS
+APIENTRY
+NtGdiDDCCIGetTimingReport(
+    _In_ HANDLE Handle,
+    _Out_ PVOID Report)
+{
+    UNREFERENCED_PARAMETER(Report);
+    return W32kDdcciUnavailable(Handle);
+}
+
+/* TODO: the Output Protection Manager, once a display miniport offers OPM; each request fails as with a driver without OPM */
+NTSTATUS
+APIENTRY
+NtGdiCreateOPMProtectedOutputs(
+    _In_ PUNICODE_STRING DeviceName,
+    _In_ ULONG Semantics,
+    _In_ DWORD ArraySize,
+    _Out_ PDWORD Count,
+    _Out_writes_opt_(ArraySize) HANDLE *Handles)
+{
+    UNREFERENCED_PARAMETER(DeviceName);
+    UNREFERENCED_PARAMETER(Semantics);
+    UNREFERENCED_PARAMETER(ArraySize);
+    UNREFERENCED_PARAMETER(Count);
+    UNREFERENCED_PARAMETER(Handles);
+    return STATUS_GRAPHICS_OPM_NOT_SUPPORTED;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiCreateOPMProtectedOutput(
+    _In_ PVOID AdapterLuid,
+    _In_ ULONG TargetId,
+    _In_ ULONG Semantics,
+    _Out_ HANDLE *Handle)
+{
+    UNREFERENCED_PARAMETER(AdapterLuid);
+    UNREFERENCED_PARAMETER(TargetId);
+    UNREFERENCED_PARAMETER(Semantics);
+    UNREFERENCED_PARAMETER(Handle);
+    return STATUS_GRAPHICS_OPM_NOT_SUPPORTED;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiGetSuggestedOPMProtectedOutputArraySize(
+    _In_ PUNICODE_STRING DeviceName,
+    _Out_ PDWORD Size)
+{
+    UNREFERENCED_PARAMETER(DeviceName);
+    UNREFERENCED_PARAMETER(Size);
+    return STATUS_GRAPHICS_OPM_NOT_SUPPORTED;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiDestroyOPMProtectedOutput(
+    _In_ HANDLE Handle)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    return STATUS_GRAPHICS_OPM_NOT_SUPPORTED;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiGetOPMInformation(
+    _In_ HANDLE Handle,
+    _In_ PVOID Parameters,
+    _Out_ PVOID Information)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Parameters);
+    UNREFERENCED_PARAMETER(Information);
+    return STATUS_GRAPHICS_OPM_NOT_SUPPORTED;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiGetCOPPCompatibleOPMInformation(
+    _In_ HANDLE Handle,
+    _In_ PVOID Parameters,
+    _Out_ PVOID Information)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Parameters);
+    UNREFERENCED_PARAMETER(Information);
+    return STATUS_GRAPHICS_OPM_NOT_SUPPORTED;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiConfigureOPMProtectedOutput(
+    _In_ HANDLE Handle,
+    _In_ PVOID Parameters,
+    _In_ ULONG AdditionalSize,
+    _In_reads_bytes_opt_(AdditionalSize) PVOID Additional)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Parameters);
+    UNREFERENCED_PARAMETER(AdditionalSize);
+    UNREFERENCED_PARAMETER(Additional);
+    return STATUS_GRAPHICS_OPM_NOT_SUPPORTED;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiGetOPMRandomNumber(
+    _In_ HANDLE Handle,
+    _Out_ PVOID RandomNumber)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(RandomNumber);
+    return STATUS_GRAPHICS_OPM_NOT_SUPPORTED;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiSetOPMSigningKeyAndSequenceNumbers(
+    _In_ HANDLE Handle,
+    _In_ PVOID Parameters)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Parameters);
+    return STATUS_GRAPHICS_OPM_NOT_SUPPORTED;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiGetCertificate(
+    _In_ PUNICODE_STRING DeviceName,
+    _In_ ULONG Type,
+    _Out_writes_bytes_(Size) PBYTE Certificate,
+    _In_ ULONG Size)
+{
+    UNREFERENCED_PARAMETER(DeviceName);
+    UNREFERENCED_PARAMETER(Type);
+    UNREFERENCED_PARAMETER(Certificate);
+    UNREFERENCED_PARAMETER(Size);
+    return STATUS_GRAPHICS_OPM_NOT_SUPPORTED;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiGetCertificateSize(
+    _In_ PUNICODE_STRING DeviceName,
+    _In_ ULONG Type,
+    _Out_ PULONG Size)
+{
+    UNREFERENCED_PARAMETER(DeviceName);
+    UNREFERENCED_PARAMETER(Type);
+    UNREFERENCED_PARAMETER(Size);
+    return STATUS_GRAPHICS_OPM_NOT_SUPPORTED;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiGetCertificateByHandle(
+    _In_ HANDLE Handle,
+    _In_ ULONG Type,
+    _Out_writes_bytes_(Size) PBYTE Certificate,
+    _In_ ULONG Size)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Type);
+    UNREFERENCED_PARAMETER(Certificate);
+    UNREFERENCED_PARAMETER(Size);
+    return STATUS_GRAPHICS_OPM_NOT_SUPPORTED;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiGetCertificateSizeByHandle(
+    _In_ HANDLE Handle,
+    _In_ ULONG Type,
+    _Out_ PULONG Size)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Type);
+    UNREFERENCED_PARAMETER(Size);
+    return STATUS_GRAPHICS_OPM_NOT_SUPPORTED;
+}

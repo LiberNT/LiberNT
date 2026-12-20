@@ -3724,3 +3724,219 @@ NTSTATUS WINAPI wow64_NtGdiScaleValues( UINT *args )
 
     return NtGdiScaleValues( hdc, values, count );
 }
+
+NTSTATUS WINAPI wow64_NtGdiGetNumberOfPhysicalMonitors( UINT *args )
+{
+    UNICODE_STRING32 *name32 = get_ptr( &args );
+    DWORD * count = get_ptr( &args );
+    UNICODE_STRING name;
+
+    return NtGdiGetNumberOfPhysicalMonitors( unicode_str_32to64( &name, name32 ), count );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetPhysicalMonitors( UINT *args )
+{
+    UNICODE_STRING32 *name32 = get_ptr( &args );
+    DWORD size = get_ulong( &args );
+    DWORD *count = get_ptr( &args );
+    ULONG *handles32 = get_ptr( &args );
+    HANDLE *handles = NULL;
+    UNICODE_STRING name;
+    NTSTATUS status;
+    DWORD i;
+
+    if (size && !(handles = Wow64AllocateTemp( size * sizeof(*handles) ))) return STATUS_NO_MEMORY;
+    status = NtGdiGetPhysicalMonitors( unicode_str_32to64( &name, name32 ), size, count, handles );
+    if (!status) for (i = 0; i < *count && i < size; i++) handles32[i] = HandleToUlong( handles[i] );
+    return status;
+}
+
+NTSTATUS WINAPI wow64_NtGdiDestroyPhysicalMonitor( UINT *args )
+{
+    HANDLE monitor = get_handle( &args );
+
+    return NtGdiDestroyPhysicalMonitor( monitor );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetPhysicalMonitorDescription( UINT *args )
+{
+    HANDLE monitor = get_handle( &args );
+    DWORD chars = get_ulong( &args );
+    WCHAR * description = get_ptr( &args );
+
+    return NtGdiGetPhysicalMonitorDescription( monitor, chars, description );
+}
+
+NTSTATUS WINAPI wow64_NtGdiDDCCIGetVCPFeature( UINT *args )
+{
+    HANDLE monitor = get_handle( &args );
+    DWORD code = get_ulong( &args );
+    void * type = get_ptr( &args );
+    DWORD * current = get_ptr( &args );
+    DWORD * maximum = get_ptr( &args );
+
+    return NtGdiDDCCIGetVCPFeature( monitor, code, type, current, maximum );
+}
+
+NTSTATUS WINAPI wow64_NtGdiDDCCISetVCPFeature( UINT *args )
+{
+    HANDLE monitor = get_handle( &args );
+    DWORD code = get_ulong( &args );
+    DWORD value = get_ulong( &args );
+
+    return NtGdiDDCCISetVCPFeature( monitor, code, value );
+}
+
+NTSTATUS WINAPI wow64_NtGdiDDCCISaveCurrentSettings( UINT *args )
+{
+    HANDLE monitor = get_handle( &args );
+
+    return NtGdiDDCCISaveCurrentSettings( monitor );
+}
+
+NTSTATUS WINAPI wow64_NtGdiDDCCIGetCapabilitiesStringLength( UINT *args )
+{
+    HANDLE monitor = get_handle( &args );
+    DWORD * length = get_ptr( &args );
+
+    return NtGdiDDCCIGetCapabilitiesStringLength( monitor, length );
+}
+
+NTSTATUS WINAPI wow64_NtGdiDDCCIGetCapabilitiesString( UINT *args )
+{
+    HANDLE monitor = get_handle( &args );
+    char * str = get_ptr( &args );
+    DWORD length = get_ulong( &args );
+
+    return NtGdiDDCCIGetCapabilitiesString( monitor, str, length );
+}
+
+NTSTATUS WINAPI wow64_NtGdiDDCCIGetTimingReport( UINT *args )
+{
+    HANDLE monitor = get_handle( &args );
+    void * report = get_ptr( &args );
+
+    return NtGdiDDCCIGetTimingReport( monitor, report );
+}
+
+NTSTATUS WINAPI wow64_NtGdiCreateOPMProtectedOutputs( UINT *args )
+{
+    UNICODE_STRING32 *name32 = get_ptr( &args );
+    ULONG semantics = get_ulong( &args );
+    DWORD size = get_ulong( &args );
+    DWORD * count = get_ptr( &args );
+    HANDLE * handles = get_ptr( &args );
+    UNICODE_STRING name;
+
+    return NtGdiCreateOPMProtectedOutputs( unicode_str_32to64( &name, name32 ), semantics, size, count, handles );
+}
+
+NTSTATUS WINAPI wow64_NtGdiCreateOPMProtectedOutput( UINT *args )
+{
+    void * luid = get_ptr( &args );
+    ULONG target = get_ulong( &args );
+    ULONG semantics = get_ulong( &args );
+    HANDLE * handle = get_ptr( &args );
+
+    return NtGdiCreateOPMProtectedOutput( luid, target, semantics, handle );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetSuggestedOPMProtectedOutputArraySize( UINT *args )
+{
+    UNICODE_STRING32 *name32 = get_ptr( &args );
+    DWORD * size = get_ptr( &args );
+    UNICODE_STRING name;
+
+    return NtGdiGetSuggestedOPMProtectedOutputArraySize( unicode_str_32to64( &name, name32 ), size );
+}
+
+NTSTATUS WINAPI wow64_NtGdiDestroyOPMProtectedOutput( UINT *args )
+{
+    HANDLE output = get_handle( &args );
+
+    return NtGdiDestroyOPMProtectedOutput( output );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetOPMInformation( UINT *args )
+{
+    HANDLE output = get_handle( &args );
+    void * params = get_ptr( &args );
+    void * info = get_ptr( &args );
+
+    return NtGdiGetOPMInformation( output, params, info );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetCOPPCompatibleOPMInformation( UINT *args )
+{
+    HANDLE output = get_handle( &args );
+    void * params = get_ptr( &args );
+    void * info = get_ptr( &args );
+
+    return NtGdiGetCOPPCompatibleOPMInformation( output, params, info );
+}
+
+NTSTATUS WINAPI wow64_NtGdiConfigureOPMProtectedOutput( UINT *args )
+{
+    HANDLE output = get_handle( &args );
+    void * params = get_ptr( &args );
+    ULONG size = get_ulong( &args );
+    void * additional = get_ptr( &args );
+
+    return NtGdiConfigureOPMProtectedOutput( output, params, size, additional );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetOPMRandomNumber( UINT *args )
+{
+    HANDLE output = get_handle( &args );
+    void * random = get_ptr( &args );
+
+    return NtGdiGetOPMRandomNumber( output, random );
+}
+
+NTSTATUS WINAPI wow64_NtGdiSetOPMSigningKeyAndSequenceNumbers( UINT *args )
+{
+    HANDLE output = get_handle( &args );
+    void * params = get_ptr( &args );
+
+    return NtGdiSetOPMSigningKeyAndSequenceNumbers( output, params );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetCertificate( UINT *args )
+{
+    UNICODE_STRING32 *name32 = get_ptr( &args );
+    ULONG type = get_ulong( &args );
+    BYTE * cert = get_ptr( &args );
+    ULONG size = get_ulong( &args );
+    UNICODE_STRING name;
+
+    return NtGdiGetCertificate( unicode_str_32to64( &name, name32 ), type, cert, size );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetCertificateSize( UINT *args )
+{
+    UNICODE_STRING32 *name32 = get_ptr( &args );
+    ULONG type = get_ulong( &args );
+    ULONG * size = get_ptr( &args );
+    UNICODE_STRING name;
+
+    return NtGdiGetCertificateSize( unicode_str_32to64( &name, name32 ), type, size );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetCertificateByHandle( UINT *args )
+{
+    HANDLE output = get_handle( &args );
+    ULONG type = get_ulong( &args );
+    BYTE * cert = get_ptr( &args );
+    ULONG size = get_ulong( &args );
+
+    return NtGdiGetCertificateByHandle( output, type, cert, size );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetCertificateSizeByHandle( UINT *args )
+{
+    HANDLE output = get_handle( &args );
+    ULONG type = get_ulong( &args );
+    ULONG * size = get_ptr( &args );
+
+    return NtGdiGetCertificateSizeByHandle( output, type, size );
+}
