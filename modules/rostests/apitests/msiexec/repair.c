@@ -153,17 +153,19 @@ static BOOL create_package(const FIXTURE *fixture)
     return res;
 }
 
-static BOOL write_new_file(PCWSTR path, PCSTR data)
+static BOOL write_file(PCWSTR path, const void *data, DWORD size, BOOL installed)
 {
     HANDLE file;
     DWORD written = 0;
     BOOL res;
 
-    file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    file = CreateFileW(path, GENERIC_WRITE, 0, NULL, installed ? TRUNCATE_EXISTING : CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file == INVALID_HANDLE_VALUE)
         return FALSE;
-    res = WriteFile(file, data, (DWORD)strlen(data), &written, NULL) && written == strlen(data);
+    res = WriteFile(file, data, size, &written, NULL) && written == size;
     CloseHandle(file);
+    if (!res && !installed)
+        DeleteFileW(path);
     return res;
 }
 
@@ -219,40 +221,22 @@ static BOOL file_exists(PCWSTR path)
     return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
 }
 
-/* Give a private copy of the test executable a VS_VERSIONINFO resource. */
-static BOOL write_versioned_file(PCWSTR path, WORD major, BOOL installed)
+static BOOL write_versioned_file(PCWSTR path, PCWSTR name, BOOL installed)
 {
-    struct
-    {
-        WORD Length, ValueLength, Type;
-        WCHAR Key[16];
-        WORD Padding;
-        VS_FIXEDFILEINFO Info;
-    } version = { sizeof(version), sizeof(VS_FIXEDFILEINFO), 0, L"VS_VERSION_INFO" };
-    WCHAR module[MAX_PATH];
-    DWORD length;
-    HANDLE update;
-    BOOL ret;
+    HRSRC resource;
+    HGLOBAL image;
+    const void *data;
+    DWORD size;
 
-    length = GetModuleFileNameW(NULL, module, ARRAYSIZE(module));
-    if (!length || length >= ARRAYSIZE(module) || !CopyFileW(module, path, !installed))
+    resource = FindResourceW(NULL, name, (LPCWSTR)RT_RCDATA);
+    if (!resource)
         return FALSE;
-    version.Info.dwSignature = VS_FFI_SIGNATURE;
-    version.Info.dwStrucVersion = VS_FFI_STRUCVERSION;
-    version.Info.dwFileVersionMS = MAKELONG(0, major);
-    /* Distinguish files even when their file versions match. */
-    version.Info.dwProductVersionMS = MAKELONG(0, installed ? 1 : 2);
-    update = BeginUpdateResourceW(path, TRUE);
-    ret = FALSE;
-    if (update)
-    {
-        ret = UpdateResourceW(update, (LPCWSTR)RT_VERSION, MAKEINTRESOURCEW(VS_VERSION_INFO),
-                              MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL), &version, sizeof(version));
-        ret = EndUpdateResourceW(update, !ret) && ret;
-    }
-    if (!ret && !installed)
-        DeleteFileW(path);
-    return ret;
+    size = SizeofResource(NULL, resource);
+    image = LoadResource(NULL, resource);
+    if (!size || !image)
+        return FALSE;
+    data = LockResource(image);
+    return data && write_file(path, data, size, installed);
 }
 
 static BOOL setup_fixture(FIXTURE *fixture, PCWSTR version, PCWSTR binary, FIXTURE_LOCATION location)
@@ -296,8 +280,8 @@ static BOOL setup_fixture(FIXTURE *fixture, PCWSTR version, PCWSTR binary, FIXTU
     fixture->SourceDirMade = fixture->PackageDirMade && CreateDirectoryW(fixture->SourceDir, NULL);
     if (!fixture->SourceDirMade)
         return FALSE;
-    fixture->SourceFileMade = binary ? write_versioned_file(fixture->SourceFile, 2, FALSE)
-                                     : write_new_file(fixture->SourceFile, Contents);
+    fixture->SourceFileMade = binary ? write_versioned_file(fixture->SourceFile, L"SOURCE", FALSE)
+                                     : write_file(fixture->SourceFile, Contents, sizeof(Contents) - 1, FALSE);
     if (!fixture->SourceFileMade || file_exists(fixture->Package) ||
         !GetFileAttributesExW(fixture->SourceFile, GetFileExInfoStandard, &data))
         return FALSE;
@@ -503,7 +487,7 @@ static void test_file_versions(PCWSTR name, FIXTURE_LOCATION location, PCSTR mod
     {
         for (j = 0; modes[j]; ++j)
         {
-            if (!write_versioned_file(fixture.TargetFile, cases[i].Major, TRUE) ||
+            if (!write_versioned_file(fixture.TargetFile, MAKEINTRESOURCEW(cases[i].Major), TRUE) ||
                 !read_versioned_file(fixture.TargetFile, cases[i].Version, &disk) ||
                 !memcmp(&source, &disk, sizeof(source)))
             {
