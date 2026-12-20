@@ -127,8 +127,26 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     CopyMemory(&pwszPrinterAndJob[cchPrinterName], wszJobAppendix, cchJobAppendix * sizeof(WCHAR));
     _ultow(OpenData.JobId, &pwszPrinterAndJob[cchPrinterName + cchJobAppendix], 10);
 
+    /* Publishing JOB_STATUS_PRINTING is the point of no return for job
+     * deletion: LocalSetJob reclaims a cancelled or deleted job synchronously
+     * unless this flag is set, and both decisions are serialized through
+     * PrinterListLock.  Recheck the deletion request in the same critical
+     * section, so a deletion either wins before printing starts or is
+     * guaranteed to take the print processor cancellation path.  The critical
+     * section is recursive, so JobDeleteRequested can reacquire it for its
+     * own pinning check. */
+    EnterCriticalSection(&PrinterListLock);
+    if (JobDeleteRequested(pJob))
+    {
+        LeaveCriticalSection(&PrinterListLock);
+        dwErrorCode = ERROR_PRINT_CANCELLED;
+        goto Cleanup;
+    }
+
     // Printing starts here.
     InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PRINTING);
+    LeaveCriticalSection(&PrinterListLock);
+
     PersistJobShadowFile(pJob);
     NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, NOTIFY_JOB_STATUS);
 

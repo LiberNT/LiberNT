@@ -1249,8 +1249,19 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
             if (hPrintProcessor)
                 pJob->pPrintProcessor->pfnControlPrintProcessor(hPrintProcessor, JOB_CONTROL_CANCEL);
 
-            if (!pJob->dwPrintingThreadActive &&
-                !(InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) & JOB_STATUS_SPOOLING))
+            /* Windows removes a job that is not printing inside the SetJob
+             * call itself; only a job that has reached the print processor
+             * unwinds asynchronously through the cancellation signalled above.
+             * The active state of the printing thread must not gate this: its
+             * pre-printing wait only observes the deletion request at its
+             * checkpoints and its JOB_STATUS_PRINTING publication is serialized
+             * with this routine through PrinterListLock, so a job without the
+             * printing flag can never proceed to print after being reclaimed
+             * here.  A job that is still spooling keeps deferring to the
+             * reclaim in ScheduleSpooledJob, because its client continues to
+             * write the spool file. */
+            if (!(InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) &
+                  (JOB_STATUS_SPOOLING | JOB_STATUS_PRINTING)))
             {
                 RemoveJob(pJob);
             }
