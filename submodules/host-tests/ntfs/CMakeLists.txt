@@ -15,3 +15,13 @@ host_extract("${fixture}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/a
 add_executable(ntfs_settable_fixture t_settable_fixture.c "${fixture}")
 target_include_directories(ntfs_settable_fixture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME ntfs.settable_fixture COMMAND ntfs_settable_fixture)
+
+set(backing "${CMAKE_CURRENT_BINARY_DIR}/backing.h")
+host_extract("${backing}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/create.c"
+    BLOCKS "    if (!(NtfsFileRecordGetHeader(CurrentFile)->Flags & FR_IS_DIRECTORY) &&" "    }")
+set(overwrite "${CMAKE_CURRENT_BINARY_DIR}/overwrite.h")
+host_extract("${overwrite}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/create.c"
+    BLOCKS "        ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB)"
+           "        ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB)")
+host_c_test(NAME ntfs.overwrite_attributes SOURCE t_overwrite_attributes.c COMPONENT ntfs
+    SOURCES "${backing}" "${overwrite}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")

@@ -3519,18 +3519,23 @@ LookupName:
         (FileCB->DesiredAccess &
          (FILE_WRITE_DATA | FILE_APPEND_DATA)))
     {
-        Status = NtfsVolumeIsReadOnly(DiskVolume)
-            ? STATUS_MEDIA_WRITE_PROTECTED
-            : NtfsFileRecordDeleteExternalBacking(
-                CurrentFile);
-        if (Status ==
-            STATUS_OBJECT_NOT_EXTERNALLY_BACKED)
+        if (NtfsVolumeIsReadOnly(DiskVolume))
         {
+            Status = STATUS_MEDIA_WRITE_PROTECTED;
+        }
+        else if (FileExisted && !OpenTargetDirectory &&
+                 (Disposition == FILE_SUPERSEDE || Disposition == FILE_OVERWRITE || Disposition == FILE_OVERWRITE_IF))
+        {
+            /* SetFileDataSize materializes the stream after the locked attribute recheck. */
             Status = STATUS_SUCCESS;
         }
-        else if (NT_SUCCESS(Status))
+        else
         {
-            ExternalBackingDeleted = TRUE;
+            Status = NtfsFileRecordDeleteExternalBacking(CurrentFile);
+            if (Status == STATUS_OBJECT_NOT_EXTERNALLY_BACKED)
+                Status = STATUS_SUCCESS;
+            else if (NT_SUCCESS(Status))
+                ExternalBackingDeleted = TRUE;
         }
 
         if (!NT_SUCCESS(Status))
