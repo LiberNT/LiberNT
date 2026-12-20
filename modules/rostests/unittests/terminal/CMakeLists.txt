@@ -6,6 +6,7 @@ include_directories(
 
 list(APPEND SOURCE
     Environment.cpp
+    Profiles.cpp
     VtScreen.cpp
     ${terminal_dir}/vt.cpp
     ${terminal_dir}/json.cpp
