@@ -249,6 +249,7 @@ static const struct
 };
 
 static const ULONG BankHash = 0x204f4187;
+static const ULONG BankHash932 = 0x3237484b;
 
 static INT
 ParseHex(_In_ PCSTR Hex, _Out_writes_bytes_(Size) BYTE *Bytes, _In_ INT Size)
@@ -603,7 +604,7 @@ MakeBankCase(_In_ ULONG Index, _Out_writes_bytes_(Size) BYTE *Bytes, _In_ INT Si
 }
 
 static VOID
-TestBank(VOID)
+TestBank(_In_ ULONG Expected)
 {
     BYTE Bytes[640];
     CHAR Line[512];
@@ -622,7 +623,7 @@ TestBank(VOID)
         if (winetest_debug > 1)
             trace("bank %lu len %d: %s\n", Index, Length, Line);
     }
-    ok(Hash == BankHash, "bank hash 0x%08lx, expected 0x%08lx\n", Hash, BankHash);
+    ok(Hash == Expected, "bank hash 0x%08lx, expected 0x%08lx\n", Hash, Expected);
 }
 
 static VOID
@@ -684,17 +685,50 @@ TestDbcs(VOID)
     ok_int(OutFlags(Bytes, sizeof(Bytes), Lead), 0);
 }
 
+static VOID
+TestVerdict(_In_ BOOL IsCp932)
+{
+    static const BYTE Forward[] = { 0xe0, 0x62, 0x82, 0x62 };
+    static const BYTE Reverse[] = { 0xff, 0xfe, 0x41, 0x41, 0x00, 0x20 };
+    static const BYTE Signature[] = { 0xff, 0xfe, 0x81, 0x81, 0xff, 0xff };
+    INT Flags;
+    BOOLEAN Verdict;
+
+    ok_int(RtlIsTextUnicode(Forward, sizeof(Forward), NULL), TRUE);
+
+    Flags = IS_TEXT_UNICODE_SIGNATURE | IS_TEXT_UNICODE_REVERSE_CONTROLS;
+    Verdict = RtlIsTextUnicode(Reverse, sizeof(Reverse), &Flags);
+    ok_int(Verdict, TRUE);
+    ok_hex(Flags, IS_TEXT_UNICODE_SIGNATURE | IS_TEXT_UNICODE_REVERSE_CONTROLS);
+
+    if (IsCp932)
+    {
+        Flags = IS_TEXT_UNICODE_SIGNATURE | IS_TEXT_UNICODE_DBCS_LEADBYTE;
+        Verdict = RtlIsTextUnicode(Signature, sizeof(Signature), &Flags);
+        ok_int(Verdict, TRUE);
+        ok_hex(Flags, IS_TEXT_UNICODE_SIGNATURE | IS_TEXT_UNICODE_DBCS_LEADBYTE);
+
+        Flags = IS_TEXT_UNICODE_SIGNATURE | IS_TEXT_UNICODE_DBCS_LEADBYTE | IS_TEXT_UNICODE_ILLEGAL_CHARS;
+        Verdict = RtlIsTextUnicode(Signature, sizeof(Signature), &Flags);
+        ok_int(Verdict, FALSE);
+        ok_hex(Flags, IS_TEXT_UNICODE_SIGNATURE | IS_TEXT_UNICODE_DBCS_LEADBYTE | IS_TEXT_UNICODE_ILLEGAL_CHARS);
+
+        Flags = IS_TEXT_UNICODE_SIGNATURE | IS_TEXT_UNICODE_DBCS_LEADBYTE | IS_TEXT_UNICODE_ODD_LENGTH;
+        Verdict = RtlIsTextUnicode(Signature, sizeof(Signature) - 1, &Flags);
+        ok_int(Verdict, FALSE);
+        ok_hex(Flags, IS_TEXT_UNICODE_SIGNATURE | IS_TEXT_UNICODE_DBCS_LEADBYTE | IS_TEXT_UNICODE_ODD_LENGTH);
+    }
+}
+
 START_TEST(RtlIsTextUnicode)
 {
-    /* The fixed descriptions and bank hash include single-byte code page results. */
-    BOOL Japanese = GetACP() == 932;
+    BOOL IsCp932 = GetACP() == 932;
 
-    if (Japanese)
-        TestDbcs();
-    else
-        TestCases();
+    TestCases();
     TestSweeps();
     TestScans();
-    if (!Japanese)
-        TestBank();
+    TestBank(IsCp932 ? BankHash932 : BankHash);
+    if (IsCp932)
+        TestDbcs();
+    TestVerdict(IsCp932);
 }

@@ -187,6 +187,9 @@ static BOOLEAN
 RtlpIsUnicodeVerdict(
     _In_ INT Flags)
 {
+    /* A UTF-16 signature outweighs heuristic results, but not malformed input. */
+    if (Flags & IS_TEXT_UNICODE_SIGNATURE)
+        return (Flags & (IS_TEXT_UNICODE_ILLEGAL_CHARS | IS_TEXT_UNICODE_ODD_LENGTH)) == 0;
     if (Flags & (IS_TEXT_UNICODE_REVERSE_MASK | IS_TEXT_UNICODE_NOT_UNICODE_MASK))
         return FALSE;
     if (Flags & IS_TEXT_UNICODE_NOT_ASCII_MASK)
@@ -206,7 +209,7 @@ RtlIsTextUnicode(
 {
     const UCHAR *Bytes = Buffer;
     const WCHAR *Text = Buffer;
-    INT Tests = Flags ? *Flags : ~0;
+    INT Tests = Flags ? *Flags : ~IS_TEXT_UNICODE_DBCS_LEADBYTE;
     INT Result = 0;
     ULONG Weight = ITU_STATISTICS_WEIGHT;
     ULONG Length, Count;
