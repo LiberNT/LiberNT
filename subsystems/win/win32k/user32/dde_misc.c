@@ -2311,11 +2311,7 @@ BOOL		WDML_PostAck(WDML_CONV* pConv, WDML_SIDE side, WORD appRetCode,
 /*****************************************************************
  *            DdeSetUserHandle (USER32.@)
  */
-#ifdef __REACTOS__
 BOOL WINAPI DdeSetUserHandle(HCONV hConv, DWORD id, DWORD_PTR hUser)
-#else
-BOOL WINAPI DdeSetUserHandle(HCONV hConv, DWORD id, DWORD hUser)
-#endif
 {
     WDML_CONV*	pConv;
 

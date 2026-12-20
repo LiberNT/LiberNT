@@ -46,11 +46,7 @@ LPWSTR WINAPI CharNextExW( WORD codepage, LPCWSTR ptr, DWORD flags )
 /***********************************************************************
  *           CharPrevExW   (USER32.@)
  */
-#ifdef __REACTOS__
 LPWSTR WINAPI CharPrevExW( WORD codepage, LPCWSTR start, LPCWSTR ptr, DWORD flags )
-#else
-LPSTR WINAPI CharPrevExW( WORD codepage, LPCWSTR start, LPCWSTR ptr, DWORD flags )
-#endif
 {
     /* doesn't make sense, there are no codepages for Unicode */
     return NULL;

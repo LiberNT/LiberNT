@@ -402,15 +402,9 @@ HHOOK WINAPI SetWindowsHookExW( INT id, HOOKPROC proc, HINSTANCE inst, DWORD tid
  *  Success: A handle representing the hook.
  *  Failure: A NULL handle.
  */
-#ifdef __REACTOS__
 HWINEVENTHOOK WINAPI SetWinEventHook(UINT event_min, UINT event_max,
                                      HMODULE inst, WINEVENTPROC proc,
                                      DWORD pid, DWORD tid, UINT flags)
-#else
-HWINEVENTHOOK WINAPI SetWinEventHook(DWORD event_min, DWORD event_max,
-                                     HMODULE inst, WINEVENTPROC proc,
-                                     DWORD pid, DWORD tid, DWORD flags)
-#endif
 {
     WCHAR module[MAX_PATH];
     UNICODE_STRING str;

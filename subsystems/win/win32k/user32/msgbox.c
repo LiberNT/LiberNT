@@ -468,11 +468,7 @@ INT WINAPI MessageBoxTimeoutW( HWND hWnd, LPCWSTR text, LPCWSTR title,
 /**************************************************************************
  *		MessageBoxIndirectA (USER32.@)
  */
-#ifdef __REACTOS__
 INT WINAPI MessageBoxIndirectA( const MSGBOXPARAMSA *msgbox )
-#else
-INT WINAPI MessageBoxIndirectA( LPMSGBOXPARAMSA msgbox )
-#endif
 {
     MSGBOXPARAMSW msgboxW;
     UNICODE_STRING textW, captionW, iconW;
@@ -519,11 +515,7 @@ INT WINAPI MessageBoxIndirectA( LPMSGBOXPARAMSA msgbox )
 /**************************************************************************
  *		MessageBoxIndirectW (USER32.@)
  */
-#ifdef __REACTOS__
 INT WINAPI MessageBoxIndirectW( const MSGBOXPARAMSW *msgbox )
-#else
-INT WINAPI MessageBoxIndirectW( LPMSGBOXPARAMSW msgbox )
-#endif
 {
     LPVOID tmplate;
     HRSRC hRes;

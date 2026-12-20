@@ -958,14 +958,7 @@ LPARAM WINAPI GetMessageExtraInfo(void)
  */
 LPARAM WINAPI SetMessageExtraInfo(LPARAM lParam)
 {
-#ifdef __REACTOS__
     return NtUserSetMessageExtraInfo( lParam );
-#else
-    struct ntuser_thread_info *thread_info = NtUserGetThreadInfo();
-    LONG old_value = thread_info->message_extra;
-    thread_info->message_extra = lParam;
-    return old_value;
-#endif
 }
 
 
@@ -1218,11 +1211,7 @@ UINT_PTR WINAPI SetTimer( HWND hwnd, UINT_PTR id, UINT timeout, TIMERPROC proc )
 /******************************************************************
  *      SetSystemTimer (USER32.@)
  */
-#ifdef __REACTOS__
 UINT_PTR WINAPI SetSystemTimer( HWND hwnd, UINT_PTR id, UINT timeout, TIMERPROC unknown )
-#else
-UINT_PTR WINAPI SetSystemTimer( HWND hwnd, UINT_PTR id, UINT timeout, void *unknown )
-#endif
 {
     if (unknown) FIXME( "ignoring unknown parameter %p\n", unknown );
 

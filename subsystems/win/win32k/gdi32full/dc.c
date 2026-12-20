@@ -26,7 +26,6 @@
 #include "ddrawgdi.h"
 #include "winnls.h"
 #include "winppi.h"
-#ifdef __REACTOS__
 #include <w32kshared.h>
 C_ASSERT(sizeof(DC_ATTR) == sizeof(W32K_DC_ATTR));
 C_ASSERT(FIELD_OFFSET(DC_ATTR, save_level) == FIELD_OFFSET(W32K_DC_ATTR, SaveLevel));
@@ -41,16 +40,13 @@ C_ASSERT(FIELD_OFFSET(DC_ATTR, emf) == FIELD_OFFSET(W32K_DC_ATTR, Emf));
 C_ASSERT(FIELD_OFFSET(DC_ATTR, print) == FIELD_OFFSET(W32K_DC_ATTR, Print));
 C_ASSERT(FIELD_OFFSET(DC_ATTR, color_space) == FIELD_OFFSET(W32K_DC_ATTR, ColorSpace));
 C_ASSERT(FIELD_OFFSET(DC_ATTR, icm_mode) == FIELD_OFFSET(W32K_DC_ATTR, IcmMode));
-#endif
 
 #include "wine/list.h"
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(gdi);
 
-#ifdef __REACTOS__
 LPWSTR WINAPI StartDocDlgW(HANDLE hPrinter, DOCINFOW *doc);
-#endif
 
 static struct list drivers = LIST_INIT( drivers );
 
@@ -1730,11 +1726,7 @@ BOOL WINAPI Polygon( HDC hdc, const POINT *points, INT count )
 /**********************************************************************
  *          PolyPolygon  (GDI32.@)
  */
-#ifdef __REACTOS__
 BOOL WINAPI PolyPolygon( HDC hdc, const POINT *points, const INT *counts, INT polygons )
-#else
-BOOL WINAPI PolyPolygon( HDC hdc, const POINT *points, const INT *counts, UINT polygons )
-#endif
 {
     DC_ATTR *dc_attr;
 
@@ -1826,11 +1818,7 @@ BOOL WINAPI PolylineTo( HDC hdc, const POINT *points, DWORD count )
 /***********************************************************************
  *      PolyDraw (GDI32.@)
  */
-#ifdef __REACTOS__
 BOOL WINAPI PolyDraw( HDC hdc, const POINT *points, const BYTE *types, INT count )
-#else
-BOOL WINAPI PolyDraw( HDC hdc, const POINT *points, const BYTE *types, DWORD count )
-#endif
 {
     DC_ATTR *dc_attr;
 
@@ -2774,7 +2762,6 @@ INT WINAPI NamedEscape( HDC hdc, const WCHAR *driver, INT escape, INT input_size
  *           DdQueryDisplaySettingsUniqueness    (GDI32.@)
  *           GdiEntry13
  */
-#ifdef __REACTOS__
 static const W32K_GDI_SHARED_MEMORY *get_w32k_gdi_shared(void)
 {
     return (const W32K_GDI_SHARED_MEMORY *)NtCurrentTeb()->Peb->GdiSharedHandleTable;
@@ -2798,14 +2785,6 @@ ULONG WINAPI DrvQueryAdapterPopulationUniqueness(void)
     /* FIXME: win32kbase does not publish the shared GDI memory yet; the counter reads 0 until it does */
     return shared ? ReadNoFence( (const LONG *)&shared->AdapterPopulationUniqueness ) : 0;
 }
-#else
-ULONG WINAPI DdQueryDisplaySettingsUniqueness(void)
-{
-    static int warn_once;
-    if (!warn_once++) FIXME( "stub\n" );
-    return 0;
-}
-#endif
 
 /*******************************************************************
  *           GdiGetSpoolFileHandle    (GDI32.@)

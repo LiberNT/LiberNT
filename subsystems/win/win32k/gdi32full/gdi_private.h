@@ -30,10 +30,8 @@
 #include "ntgdi.h"
 
 void set_gdi_client_ptr( HGDIOBJ handle, void *ptr );
-#ifdef __REACTOS__
 BOOL delete_gdi_client_obj( HGDIOBJ obj );
 #define NtGdiDeleteClientObj(obj) delete_gdi_client_obj(obj)
-#endif
 void *get_gdi_client_ptr( HGDIOBJ handle, DWORD type );
 DC_ATTR *get_dc_attr( HDC hdc );
 HGDIOBJ get_full_gdi_handle( HGDIOBJ handle );

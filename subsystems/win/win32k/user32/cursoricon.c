@@ -1247,17 +1247,10 @@ static HCURSOR CURSORICON_CreateIconFromANI( const BYTE *bits, DWORD bits_size, 
  *
  * FIXME: Convert to mono when cFlag is LR_MONOCHROME.
  */
-#ifdef __REACTOS__
 HICON WINAPI CreateIconFromResourceEx( LPBYTE bits, DWORD cbSize,
                                        BOOL bIcon, DWORD dwVersion,
                                        INT width, INT height,
                                        UINT cFlag )
-#else
-HICON WINAPI CreateIconFromResourceEx( LPBYTE bits, UINT cbSize,
-                                       BOOL bIcon, DWORD dwVersion,
-                                       INT width, INT height,
-                                       UINT cFlag )
-#endif
 {
     POINT hotspot;
     const BITMAPINFO *bmi;
@@ -1301,13 +1294,8 @@ HICON WINAPI CreateIconFromResourceEx( LPBYTE bits, UINT cbSize,
 /**********************************************************************
  *		CreateIconFromResource (USER32.@)
  */
-#ifdef __REACTOS__
 HICON WINAPI CreateIconFromResource( LPBYTE bits, DWORD cbSize,
                                            BOOL bIcon, DWORD dwVersion)
-#else
-HICON WINAPI CreateIconFromResource( LPBYTE bits, UINT cbSize,
-                                           BOOL bIcon, DWORD dwVersion)
-#endif
 {
     return CreateIconFromResourceEx( bits, cbSize, bIcon, dwVersion, 0, 0, LR_DEFAULTSIZE | LR_SHARED );
 }
@@ -1532,13 +1520,8 @@ HCURSOR WINAPI CreateCursor( HINSTANCE instance, int hotspot_x, int hotspot_y,
  *
  * FIXME: Do we need to resize the bitmaps?
  */
-#ifdef __REACTOS__
 HICON WINAPI CreateIcon( HINSTANCE instance, int width, int height, BYTE planes,
                          BYTE depth, const BYTE *and, const BYTE *xor )
-#else
-HICON WINAPI CreateIcon( HINSTANCE instance, int width, int height, BYTE planes,
-                         BYTE depth, const void *and, const void *xor )
-#endif
 {
     ICONINFO info;
     HICON icon;

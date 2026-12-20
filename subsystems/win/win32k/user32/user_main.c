@@ -29,10 +29,8 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(graphics);
 
-#ifdef __REACTOS__
 void WINAPI RegisterWaitForInputIdle(void *);
 BOOL WINAPI ImmProcessKey(HWND, HKL, UINT, LPARAM, DWORD);
-#endif
 WINE_DECLARE_DEBUG_CHANNEL(message);
 
 HMODULE user32_module = 0;

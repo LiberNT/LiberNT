@@ -48,9 +48,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(enhmetafile);
 
-#ifdef __REACTOS__
 #define EMR_SETLINKEDUFI EMR_RESERVED_119
-#endif
 
 
 static CRITICAL_SECTION enhmetafile_cs;

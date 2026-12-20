@@ -1444,7 +1444,6 @@ BOOL WINAPI GetTextExtentExPointW( HDC hdc, const WCHAR *str, INT count, INT max
     return ret;
 }
 
-#ifdef __REACTOS__
 /***********************************************************************
  *           GetTextExtentExPointWPri    (GDI32.@)
  */
@@ -1455,18 +1454,12 @@ BOOL WINAPI GetTextExtentExPointWPri( HDC hdc, const WCHAR *str, INT count, INT 
     if (nfit) *nfit = 0;
     return NtGdiGetTextExtentExW( hdc, (WCHAR *)str, count, max_ext, nfit, dxs, size, 0 );
 }
-#endif
 
 /***********************************************************************
  *           GetTextExtentExPointI    (GDI32.@)
  */
-#ifdef __REACTOS__
 BOOL WINAPI GetTextExtentExPointI( HDC hdc, LPWORD indices, INT count, INT max_ext,
                                    INT *nfit, INT *dxs, SIZE *size )
-#else
-BOOL WINAPI GetTextExtentExPointI( HDC hdc, const WORD *indices, INT count, INT max_ext,
-                                   INT *nfit, INT *dxs, SIZE *size )
-#endif
 {
     return NtGdiGetTextExtentExW( hdc, indices, count, max_ext, nfit, dxs, size, 1 );
 }
@@ -1527,11 +1520,7 @@ BOOL WINAPI GetTextExtentPoint32A( HDC hdc, const char *str, INT count, SIZE *si
 /***********************************************************************
  *           GetTextExtentPointI    (GDI32.@)
  */
-#ifdef __REACTOS__
 BOOL WINAPI GetTextExtentPointI( HDC hdc, LPWORD indices, INT count, SIZE *size )
-#else
-BOOL WINAPI GetTextExtentPointI( HDC hdc, const WORD *indices, INT count, SIZE *size )
-#endif
 {
     return GetTextExtentExPointI( hdc, indices, count, 0, NULL, NULL, size );
 }
@@ -2109,11 +2098,7 @@ BOOL WINAPI GetAspectRatioFilterEx( HDC hdc, SIZE *aspect_ratio )
 /***********************************************************************
  *           GetTextCharset    (GDI32.@)
  */
-#ifdef __REACTOS__
 INT WINAPI GetTextCharset( HDC hdc )
-#else
-UINT WINAPI GetTextCharset( HDC hdc )
-#endif
 {
     /* MSDN docs say this is equivalent */
     return NtGdiGetTextCharsetInfo( hdc, NULL, 0 );

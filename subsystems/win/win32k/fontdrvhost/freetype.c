@@ -25,21 +25,9 @@
 #pragma makedep unix
 #endif
 
-#ifndef __REACTOS__
-#include "config.h"
-#endif
 
 #include <stdarg.h>
 #include <stdlib.h>
-#ifndef __REACTOS__
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <fcntl.h>
-#include <dlfcn.h>
-#include <sys/mman.h>
-#include <dirent.h>
-#include <unistd.h>
-#endif
 #include <string.h>
 #include <stdio.h>
 #include <assert.h>
@@ -90,9 +78,6 @@ static FT_Version_t FT_Version;
 static DWORD FT_SimpleVersion;
 #define FT_VERSION_VALUE(major, minor, patch) (((major) << 16) | ((minor) << 8) | (patch))
 
-#ifndef __REACTOS__
-static void *ft_handle = NULL;
-#endif
 
 #define MAKE_FUNCPTR(f) static typeof(f) * p##f = NULL
 MAKE_FUNCPTR(FT_Done_Face);
@@ -223,13 +208,8 @@ struct font_mapping
 {
     struct list entry;
     int         refcount;
-#ifdef __REACTOS__
     ULONG64     dev;
     ULONG64     ino;
-#else
-    dev_t       dev;
-    ino_t       ino;
-#endif
     void       *data;
     size_t      size;
 };
@@ -905,10 +885,6 @@ static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr
     const struct ttc_sfnt_v1 *ttc_sfnt_v1;
     const struct tt_name_v0 *tt_name_v0;
     struct unix_face *This;
-#ifndef __REACTOS__
-    struct stat st;
-    int fd;
-#endif
     DWORD face_count;
     int length;
 
@@ -917,7 +893,6 @@ static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr
 
     if (unix_name)
     {
-#ifdef __REACTOS__
         SIZE_T mapped_size;
         ULONG64 dev, ino;
 
@@ -928,18 +903,6 @@ static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr
             return NULL;
         }
         data_size = (UINT)mapped_size;
-#else
-        if ((fd = open( unix_name, O_RDONLY )) == -1) return NULL;
-        if (fstat( fd, &st ) == -1)
-        {
-            close( fd );
-            return NULL;
-        }
-        data_size = st.st_size;
-        data_ptr = mmap( NULL, data_size, PROT_READ, MAP_PRIVATE, fd, 0 );
-        close( fd );
-        if (data_ptr == MAP_FAILED) return NULL;
-#endif
     }
 
     if (!(This = calloc( 1, sizeof(*This) ))) goto done;
@@ -1030,11 +993,7 @@ static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr
     }
 
 done:
-#ifdef __REACTOS__
     if (unix_name) host_unmap_file( data_ptr );
-#else
-    if (unix_name) munmap( data_ptr, data_size );
-#endif
     return This;
 }
 
@@ -1486,21 +1445,7 @@ static void load_mac_fonts(void)
 
 static BOOL init_freetype(void)
 {
-#ifdef __REACTOS__
 #define LOAD_FUNCPTR(f) p##f = f;
-#else
-    ft_handle = dlopen(SONAME_LIBFREETYPE, RTLD_NOW);
-    if(!ft_handle) {
-        WINE_MESSAGE(
-      "Wine cannot find the FreeType font library.  To enable Wine to\n"
-      "use TrueType fonts please install a version of FreeType greater than\n"
-      "or equal to 2.0.5.\n"
-      "http://www.freetype.org\n");
-	return FALSE;
-    }
-
-#define LOAD_FUNCPTR(f) if((p##f = dlsym(ft_handle, #f)) == NULL){WARN("Can't find symbol %s\n", #f); goto sym_not_found;}
-#endif
 
     LOAD_FUNCPTR(FT_Done_Face)
     LOAD_FUNCPTR(FT_Get_Char_Index)
@@ -1539,10 +1484,6 @@ static BOOL init_freetype(void)
 
     if(pFT_Init_FreeType(&library) != 0) {
         ERR("Can't init FreeType library\n");
-#ifndef __REACTOS__
-	dlclose(ft_handle);
-        ft_handle = NULL;
-#endif
 	return FALSE;
     }
     pFT_Library_Version(library,&FT_Version.major,&FT_Version.minor,&FT_Version.patch);
@@ -1563,17 +1504,6 @@ static BOOL init_freetype(void)
 
     return TRUE;
 
-#ifndef __REACTOS__
-sym_not_found:
-    WINE_MESSAGE(
-      "Wine cannot find certain functions that it needs inside the FreeType\n"
-      "font library.  To enable Wine to use TrueType fonts please upgrade\n"
-      "FreeType to at least version 2.5.0.\n"
-      "http://www.freetype.org\n");
-    dlclose(ft_handle);
-    ft_handle = NULL;
-    return FALSE;
-#endif
 }
 
 /*************************************************************
@@ -1654,7 +1584,6 @@ static int calc_ppem_for_height(FT_Face ft_face, int height)
     return ppem;
 }
 
-#ifdef __REACTOS__
 static struct font_mapping *map_font_file( const char *name )
 {
     struct font_mapping *mapping;
@@ -1695,58 +1624,6 @@ static void unmap_font_file( struct font_mapping *mapping )
         free( mapping );
     }
 }
-#else
-static struct font_mapping *map_font_file( const char *name )
-{
-    struct font_mapping *mapping;
-    struct stat st;
-    int fd;
-
-    if ((fd = open( name, O_RDONLY )) == -1) return NULL;
-    if (fstat( fd, &st ) == -1) goto error;
-
-    LIST_FOR_EACH_ENTRY( mapping, &mappings_list, struct font_mapping, entry )
-    {
-        if (mapping->dev == st.st_dev && mapping->ino == st.st_ino)
-        {
-            mapping->refcount++;
-            close( fd );
-            return mapping;
-        }
-    }
-    if (!(mapping = malloc( sizeof(*mapping) )))
-        goto error;
-
-    mapping->data = mmap( NULL, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0 );
-    close( fd );
-
-    if (mapping->data == MAP_FAILED)
-    {
-        free( mapping );
-        return NULL;
-    }
-    mapping->refcount = 1;
-    mapping->dev = st.st_dev;
-    mapping->ino = st.st_ino;
-    mapping->size = st.st_size;
-    list_add_tail( &mappings_list, &mapping->entry );
-    return mapping;
-
-error:
-    close( fd );
-    return NULL;
-}
-
-static void unmap_font_file( struct font_mapping *mapping )
-{
-    if (!--mapping->refcount)
-    {
-        list_remove( &mapping->entry );
-        munmap( mapping->data, mapping->size );
-        free( mapping );
-    }
-}
-#endif
 
 static int load_VDMX(struct gdi_font *font, int height);
 

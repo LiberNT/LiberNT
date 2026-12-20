@@ -93,11 +93,9 @@ static HANDLE get_winstations_dir_handle(void)
     {
         HANDLE dir;
 
-#ifdef __REACTOS__
         if (!NtCurrentTeb()->Peb->SessionId)
             wcscpy( buffer, L"\\Windows\\WindowStations" );
         else
-#endif
         swprintf( buffer, ARRAY_SIZE(buffer), L"\\Sessions\\%u\\Windows\\WindowStations", NtCurrentTeb()->Peb->SessionId );
         RtlInitUnicodeString( &str, buffer );
         InitializeObjectAttributes( &attr, &str, 0, 0, NULL );
@@ -163,13 +161,8 @@ HWINSTA WINAPI CreateWindowStationW( LPCWSTR name, DWORD flags, ACCESS_MASK acce
     RtlInitUnicodeString( &str, name );
     if (!str.Length) RtlInitUnicodeString( &str, get_winstation_default_name() );
 
-#ifdef __REACTOS__
     InitializeObjectAttributes( &attr, &str, OBJ_CASE_INSENSITIVE,
                                 get_winstations_dir_handle(), sa ? sa->lpSecurityDescriptor : NULL );
-#else
-    InitializeObjectAttributes( &attr, &str, OBJ_CASE_INSENSITIVE,
-                                get_winstations_dir_handle(), sa );
-#endif
     if (!(flags & CWF_CREATE_ONLY)) attr.Attributes |= OBJ_OPENIF;
     if (sa && sa->bInheritHandle) attr.Attributes |= OBJ_INHERIT;
 
@@ -276,13 +269,8 @@ HDESK WINAPI CreateDesktopW( LPCWSTR name, LPCWSTR device, LPDEVMODEW devmode,
     }
 
     RtlInitUnicodeString( &str, name );
-#ifdef __REACTOS__
     InitializeObjectAttributes( &attr, &str, OBJ_CASE_INSENSITIVE | OBJ_OPENIF,
                                 NtUserGetProcessWindowStation(), sa ? sa->lpSecurityDescriptor : NULL );
-#else
-    InitializeObjectAttributes( &attr, &str, OBJ_CASE_INSENSITIVE | OBJ_OPENIF,
-                                get_winstations_dir_handle(), NULL );
-#endif
     if (sa && sa->bInheritHandle) attr.Attributes |= OBJ_INHERIT;
     return NtUserCreateDesktopEx( &attr, NULL, devmode, flags, access, 0 );
 }

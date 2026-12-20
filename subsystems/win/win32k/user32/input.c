@@ -229,11 +229,7 @@ SHORT WINAPI VkKeyScanW(WCHAR cChar)
 /**********************************************************************
  *		VkKeyScanExA (USER32.@)
  */
-#ifdef __REACTOS__
 SHORT WINAPI VkKeyScanExA(CHAR cChar, HKL dwhkl)
-#else
-WORD WINAPI VkKeyScanExA(CHAR cChar, HKL dwhkl)
-#endif
 {
     WCHAR wChar;
 

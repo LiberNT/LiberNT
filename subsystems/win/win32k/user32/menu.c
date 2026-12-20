@@ -497,11 +497,7 @@ BOOL WINAPI ModifyMenuA( HMENU hMenu, UINT pos, UINT flags,
  *         GetMenuCheckMarkDimensions    (USER.417)
  *         GetMenuCheckMarkDimensions    (USER32.@)
  */
-#ifdef __REACTOS__
 LONG WINAPI GetMenuCheckMarkDimensions(void)
-#else
-DWORD WINAPI GetMenuCheckMarkDimensions(void)
-#endif
 {
     return MAKELONG( GetSystemMetrics(SM_CXMENUCHECK), GetSystemMetrics(SM_CYMENUCHECK) );
 }

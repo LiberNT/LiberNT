@@ -32,9 +32,7 @@
 #include "setupapi.h"
 
 #include "wine/rbtree.h"
-#ifdef __REACTOS__
 #include "wine/list.h"
-#endif
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(gdi);
@@ -114,7 +112,6 @@ static DWORD get_object_type( HGDIOBJ obj )
     return entry ? entry->ExtType << NTGDI_HANDLE_TYPE_SHIFT : 0;
 }
 
-#ifdef __REACTOS__
 struct gdi_client_ptr
 {
     struct list entry;
@@ -181,21 +178,6 @@ void *get_gdi_client_ptr( HGDIOBJ obj, DWORD type )
     LeaveCriticalSection( &obj_map_cs );
     return ptr;
 }
-#else
-void set_gdi_client_ptr( HGDIOBJ obj, void *ptr )
-{
-    GDI_HANDLE_ENTRY *entry = handle_entry( obj );
-    if (entry) entry->UserPointer = (UINT_PTR)ptr;
-}
-
-void *get_gdi_client_ptr( HGDIOBJ obj, DWORD type )
-{
-    GDI_HANDLE_ENTRY *entry = handle_entry( obj );
-    if (!entry || (type && entry->ExtType << NTGDI_HANDLE_TYPE_SHIFT != type))
-        return NULL;
-    return (void *)(UINT_PTR)entry->UserPointer;
-}
-#endif
 
 HGDIOBJ get_full_gdi_handle( HGDIOBJ obj )
 {

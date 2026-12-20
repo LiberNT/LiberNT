@@ -1496,11 +1496,7 @@ BOOL WINAPI CheckRadioButton( HWND hwndDlg, int firstID,
  *		GetDialogBaseUnits (USER.243)
  *		GetDialogBaseUnits (USER32.@)
  */
-#ifdef __REACTOS__
 LONG WINAPI GetDialogBaseUnits(void)
-#else
-DWORD WINAPI GetDialogBaseUnits(void)
-#endif
 {
     return NtUserGetDialogBaseUnits();
 }

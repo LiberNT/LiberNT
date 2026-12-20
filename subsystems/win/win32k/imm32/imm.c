@@ -914,12 +914,8 @@ static struct imc *create_input_context( HIMC default_imc )
         new_context->handle = default_imc;
     if (!new_context->handle)
     {
-#ifdef __REACTOS__
         /* FIXME: query_imc_data finds no context for this pointer, so the context and its IMCCs are leaked */
         free_input_context_data((HIMC)new_context);
-#else
-        free_input_context_data(new_context);
-#endif
         return 0;
     }
 
@@ -2516,17 +2512,10 @@ BOOL WINAPI ImmSetCompositionFontW( HIMC himc, LOGFONTW *fontW )
 /***********************************************************************
  *		ImmSetCompositionStringA (IMM32.@)
  */
-#ifdef __REACTOS__
 BOOL WINAPI ImmSetCompositionStringA(
   HIMC hIMC, DWORD dwIndex,
   LPVOID lpComp, DWORD dwCompLen,
   LPVOID lpRead, DWORD dwReadLen)
-#else
-BOOL WINAPI ImmSetCompositionStringA(
-  HIMC hIMC, DWORD dwIndex,
-  LPCVOID lpComp, DWORD dwCompLen,
-  LPCVOID lpRead, DWORD dwReadLen)
-#endif
 {
     DWORD comp_len;
     DWORD read_len;
@@ -2583,17 +2572,10 @@ BOOL WINAPI ImmSetCompositionStringA(
 /***********************************************************************
  *		ImmSetCompositionStringW (IMM32.@)
  */
-#ifdef __REACTOS__
 BOOL WINAPI ImmSetCompositionStringW(
 	HIMC hIMC, DWORD dwIndex,
 	LPVOID lpComp, DWORD dwCompLen,
 	LPVOID lpRead, DWORD dwReadLen)
-#else
-BOOL WINAPI ImmSetCompositionStringW(
-	HIMC hIMC, DWORD dwIndex,
-	LPCVOID lpComp, DWORD dwCompLen,
-	LPCVOID lpRead, DWORD dwReadLen)
-#endif
 {
     DWORD comp_len;
     DWORD read_len;
@@ -2773,21 +2755,12 @@ BOOL WINAPI ImmSetStatusWindowPos( HIMC himc, POINT *pos )
 /***********************************************************************
  *              ImmCreateSoftKeyboard(IMM32.@)
  */
-#ifdef __REACTOS__
 HWND WINAPI ImmCreateSoftKeyboard(UINT uType, HWND hOwner, int x, int y)
 {
     FIXME("(%d, %p, %d, %d): stub\n", uType, hOwner, x, y);
     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     return 0;
 }
-#else
-HWND WINAPI ImmCreateSoftKeyboard(UINT uType, UINT hOwner, int x, int y)
-{
-    FIXME("(%d, %d, %d, %d): stub\n", uType, hOwner, x, y);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-#endif
 
 /***********************************************************************
  *              ImmDestroySoftKeyboard(IMM32.@)
@@ -3386,7 +3359,6 @@ BOOL WINAPI CtfImmIsCiceroEnabled(void)
     return FALSE;
 }
 
-#ifdef __REACTOS__
 /***********************************************************************
  *      CtfImmIsCiceroStartedInThread (IMM32.@)
  */
@@ -3396,7 +3368,6 @@ BOOL WINAPI CtfImmIsCiceroStartedInThread(void)
     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     return FALSE;
 }
-#endif
 
 /***********************************************************************
  *      CtfImmHideToolbarWnd (IMM32.@)
