@@ -49,6 +49,7 @@ list(APPEND SOURCE
     ThemeChangeColors.c
     themestate.c
     toolbar.c
+    ToolbarAutoSizeText.c
     ToolbarExtras.c
     ToolbarLayout.c
     tooltip.c)

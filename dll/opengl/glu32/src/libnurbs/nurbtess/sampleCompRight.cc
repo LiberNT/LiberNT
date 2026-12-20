@@ -595,7 +595,7 @@ void stripOfFanRight(vertexArray* rightChain,
   grid_v_value = grid->get_v_value(vlineIndex);
 
   Real2* trimVerts=(Real2*) malloc(sizeof(Real2)* (largeIndex-smallIndex+1));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!trimVerts)
     abort();
 #endif
@@ -603,7 +603,7 @@ void stripOfFanRight(vertexArray* rightChain,
 
 
   Real2* gridVerts=(Real2*) malloc(sizeof(Real2)* (ulineLargeIndex-ulineSmallIndex+1));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!gridVerts)
     abort();
 #endif

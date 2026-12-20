@@ -10,6 +10,7 @@
 #include "ccharness.h"
 
 _Thread_local ULONG CcHostProcessor;
+_Thread_local SIZE_T CcHostFailAllocationSize;
 int TestFailures;
 int TestChecks;
 
@@ -107,6 +108,12 @@ FileMarkDirty(PVOID Context, ULONG64 Offset, ULONG Length)
     TEST_FILE *File = Context;
     ULONG64 Page;
 
+    if (__atomic_load_n(&File->MarkDirtyFailuresLeft, __ATOMIC_SEQ_CST) > 0)
+    {
+        __sync_fetch_and_add(&File->MarkDirtyFailuresLeft, -1);
+        return STATUS_NO_MEMORY;
+    }
+
     for (Page = Offset >> PAGE_SHIFT; Page <= (Offset + Length - 1) >> PAGE_SHIFT && Page < File->PageCount; Page++)
     {
         if (__atomic_load_n(&File->Resident[Page], __ATOMIC_SEQ_CST) != 2)
@@ -138,6 +145,16 @@ FileFlush(PVOID Context, ULONG64 Offset, ULONG Length)
 {
     TEST_FILE *File = Context;
     ULONG64 Page;
+
+    if (__sync_bool_compare_and_swap(&File->PauseNextFlush, 1, 0))
+    {
+        __atomic_store_n(&File->FlushPaused, 1, __ATOMIC_RELEASE);
+        while (!__atomic_load_n(&File->FlushResume, __ATOMIC_ACQUIRE))
+            sched_yield();
+    }
+
+    if (File->FlushHook != NULL)
+        File->FlushHook(File->FlushHookContext);
 
     if (__atomic_load_n(&File->FlushFailuresLeft, __ATOMIC_SEQ_CST) > 0)
     {

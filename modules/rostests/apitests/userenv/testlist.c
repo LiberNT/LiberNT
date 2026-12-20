@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_CreateEnvironmentBlock(void);
+extern void func_CriticalPolicySection(void);
 extern void func_DeleteProfile(void);
 extern void func_DeleteProfileDeep(void);
 extern void func_GetProfileDirs(void);
@@ -13,6 +14,7 @@ extern void func_SystemProfileLocalLow(void);
 const struct test winetest_testlist[] =
 {
     { "CreateEnvironmentBlock", func_CreateEnvironmentBlock },
+    { "CriticalPolicySection", func_CriticalPolicySection },
     { "DeleteProfile", func_DeleteProfile },
     { "DeleteProfileDeep", func_DeleteProfileDeep },
     { "GetProfileDirs", func_GetProfileDirs },

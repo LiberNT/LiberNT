@@ -568,7 +568,7 @@ directedLine** directedLine::toArrayAllPolygons(Int& total_num_edges)
 {
   total_num_edges=numEdgesAllPolygons();
   directedLine** ret = (directedLine**) malloc(sizeof(directedLine*) * total_num_edges);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!ret)
     abort();
 #endif
@@ -760,7 +760,7 @@ directedLine* directedLine::rootLinkFindRoot()
 void directedLine::writeAllPolygons(char* filename)
 {
   FILE* fp = fopen(filename, "w");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!fp)
     return;
 #endif
@@ -801,7 +801,7 @@ directedLine* readAllPolygons(char* filename)
 {
   Int i,j;
   FILE* fp = fopen(filename, "r");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!fp)
     return NULL;
 #endif

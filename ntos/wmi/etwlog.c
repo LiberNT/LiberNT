@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/etw.h>
 #define INITGUID
 #define _WMIKM_
 #include <ntwmi.h>
@@ -26,6 +27,8 @@
                                      EVENT_TRACE_RELOG_MODE | EVENT_TRACE_PRIVATE_IN_PROC | \
                                      EVENT_TRACE_SYSTEM_LOGGER_MODE | EVENT_TRACE_COMPRESSED_MODE)
 #define ETWP_TAG                    'LwtE'
+#define ETWP_KERNEL_FLAGS           (EVENT_TRACE_FLAG_DPC | EVENT_TRACE_FLAG_INTERRUPT | \
+                                     EVENT_TRACE_FLAG_MEMORY_PAGE_FAULTS | EVENT_TRACE_FLAG_MEMORY_HARD_FAULTS)
 
 typedef struct _ETWP_LOGGER
 {
@@ -47,6 +50,7 @@ typedef struct _ETWP_LOGGER
     ULONG MaximumBuffers;
     ULONG MaximumFileSize;
     ULONG LogFileMode;
+    ULONG EnableFlags;
     ULONG FlushTimer;
     ULONG ClockType;
     ULONG NumberOfBuffers;
@@ -110,6 +114,8 @@ typedef struct DECLSPEC_CACHEALIGN _ETWP_LOGGER_SLOT_LOCK
 static EX_PUSH_LOCK EtwpLoggerRegistrationLock;
 static ETWP_LOGGER_SLOT_LOCK EtwpLoggerSlotLocks[MAXLOGGERS];
 static PETWP_LOGGER EtwpLoggers[MAXLOGGERS];
+volatile LONG EtwpKernelLoggerId;
+static volatile LONG EtwpKernelGeneration;
 
 static const struct
 {
@@ -124,7 +130,8 @@ static const struct
 static
 NTSTATUS
 EtwpCheckControlAccess(
-    _In_ KPROCESSOR_MODE PreviousMode)
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _In_ BOOLEAN KernelLogger)
 {
     SECURITY_SUBJECT_CONTEXT SubjectContext;
     PACCESS_TOKEN Token;
@@ -137,10 +144,11 @@ EtwpCheckControlAccess(
     SeLockSubjectContext(&SubjectContext);
     Token = SeQuerySubjectContextToken(&SubjectContext);
     Allowed = SepSidInToken(Token, SeLocalSystemSid) ||
-              SepSidInToken(Token, SeAliasAdminsSid) ||
-              SepSidInToken(Token, SeLocalServiceSid) ||
-              SepSidInToken(Token, SeNetworkServiceSid) ||
-              SepSidInToken(Token, (PSID)&EtwpLoggingUsersSid);
+              SepSidInToken(Token, SeAliasAdminsSid);
+    if (!Allowed && !KernelLogger)
+        Allowed = SepSidInToken(Token, SeLocalServiceSid) ||
+                  SepSidInToken(Token, SeNetworkServiceSid) ||
+                  SepSidInToken(Token, (PSID)&EtwpLoggingUsersSid);
     SeUnlockSubjectContext(&SubjectContext);
     SeReleaseSubjectContext(&SubjectContext);
 
@@ -568,6 +576,177 @@ EtwpReserveRecord(
         EtwpWakeLogger(Logger);
 
     return Status;
+}
+
+static const GUID EtwpPerfInfoGuid = { 0xce1dbfb4, 0x137e, 0x4da6, { 0x87, 0xb0, 0x3f, 0x59, 0xaa, 0x10, 0x2c, 0xbc } };
+static const GUID EtwpPageFaultGuid = { 0x3d6fa8d3, 0xfe05, 0x11d0, { 0x9d, 0xda, 0x00, 0xc0, 0x4f, 0xd7, 0xba, 0x7c } };
+
+BOOLEAN
+EtwpBeginKernelEvent(
+    _Out_ PETWP_KERNEL_TIMING Timing)
+{
+    LONG Id = ReadAcquire(&EtwpKernelLoggerId);
+    PETWP_LOGGER Logger;
+
+    if (!Id)
+        return FALSE;
+    Timing->Generation = ReadAcquire(&EtwpKernelGeneration);
+    Logger = EtwpEnterLogger((USHORT)Id);
+    if (!Logger)
+        return FALSE;
+    if (!Logger->EnableFlags)
+    {
+        EtwpLeaveLogger(Logger);
+        return FALSE;
+    }
+
+    ASSERT(Logger->PoolType != PagedPool);
+    Timing->InitialTime = EtwpQueryClock(Logger);
+    EtwpLeaveLogger(Logger);
+    return TRUE;
+}
+
+static
+VOID
+EtwpKernelRecord(
+    _In_ PETWP_KERNEL_TIMING Timing,
+    _In_ ULONG Flag,
+    _In_ const GUID *Guid,
+    _In_ UCHAR Type,
+    _In_reads_bytes_(Size) const VOID *Data,
+    _In_ ULONG Size)
+{
+    LONG Id = ReadAcquire(&EtwpKernelLoggerId);
+    ULONG Length = sizeof(EVENT_TRACE_HEADER) + Size;
+    ULONG Reserved = ALIGN_UP_BY(Length, sizeof(ULONGLONG));
+    PEVENT_TRACE_HEADER Header;
+    PWMI_BUFFER_HEADER Buffer;
+    PETWP_LOGGER Logger;
+    LARGE_INTEGER Stamp;
+    LONG Remaining;
+
+    if (!Id)
+        return;
+    Logger = EtwpEnterLogger((USHORT)Id);
+    if (!Logger)
+        return;
+    if ((Logger->EnableFlags & Flag) && Timing->Generation == ReadAcquire(&EtwpKernelGeneration))
+    {
+        ASSERT(Logger->PoolType != PagedPool);
+        ASSERT(Reserved <= MAXUSHORT);
+        ASSERT(Reserved <= Logger->BufferSize - sizeof(WMI_BUFFER_HEADER));
+        if (NT_SUCCESS(EtwpReserveRecord(Logger, Reserved, &Buffer, (PUCHAR *)&Header, &Stamp)))
+        {
+            RtlZeroMemory(Header, Reserved);
+            Header->Size = (USHORT)Length;
+            Header->HeaderType = sizeof(PVOID) == sizeof(ULONG) ? TRACE_HEADER_TYPE_FULL_HEADER32 : TRACE_HEADER_TYPE_FULL_HEADER64;
+            Header->MarkerFlags = (TRACE_HEADER_FLAG | TRACE_HEADER_EVENT_TRACE) >> 24;
+            Header->Class.Type = Type;
+            Header->Class.Version = 2;
+            Header->ThreadId = HandleToUlong(PsGetCurrentThreadId());
+            Header->ProcessId = HandleToUlong(PsGetCurrentProcessId());
+            Header->TimeStamp = Stamp;
+            Header->Guid = *Guid;
+            RtlCopyMemory(Header + 1, Data, Size);
+            InterlockedIncrement((PLONG)&Logger->EventsLogged);
+            Remaining = InterlockedDecrement(&Buffer->ReferenceCount);
+            ASSERT(Remaining >= 0);
+            UNREFERENCED_PARAMETER(Remaining);
+        }
+    }
+    EtwpLeaveLogger(Logger);
+}
+
+VOID
+EtwpEndDpc(
+    _In_ PETWP_KERNEL_TIMING Timing,
+    _In_ UCHAR Type,
+    _In_ PKDEFERRED_ROUTINE Routine)
+{
+    struct
+    {
+        LONGLONG InitialTime;
+        PKDEFERRED_ROUTINE Routine;
+    } Data;
+
+    ASSERT(Type == 66 || Type == 68 || Type == 69);
+    Data.InitialTime = Timing->InitialTime;
+    Data.Routine = Routine;
+    EtwpKernelRecord(Timing, EVENT_TRACE_FLAG_DPC, &EtwpPerfInfoGuid, Type, &Data, sizeof(Data.InitialTime) + sizeof(Routine));
+}
+
+VOID
+EtwpEndInterrupt(
+    _In_ PETWP_KERNEL_TIMING Timing,
+    _In_ PKINTERRUPT Interrupt,
+    _In_ BOOLEAN Handled)
+{
+    struct
+    {
+        LONGLONG InitialTime;
+        PKSERVICE_ROUTINE Routine;
+        BOOLEAN Handled;
+        UCHAR Vector;
+        USHORT Reserved;
+    } Data;
+
+    RtlZeroMemory(&Data, sizeof(Data));
+    Data.InitialTime = Timing->InitialTime;
+    Data.Routine = Interrupt->ServiceRoutine;
+    Data.Handled = Handled;
+    Data.Vector = (UCHAR)Interrupt->Vector;
+    EtwpKernelRecord(Timing, EVENT_TRACE_FLAG_INTERRUPT, &EtwpPerfInfoGuid, 67, &Data, sizeof(Data));
+}
+
+VOID
+EtwpEndFault(
+    _In_ PETWP_KERNEL_TIMING Timing,
+    _In_ NTSTATUS Kind,
+    _In_ PVOID Address,
+    _In_opt_ PVOID Pc)
+{
+    PVOID Data[2] = { Address, Pc };
+    UCHAR Type;
+
+    switch (Kind)
+    {
+        case STATUS_PAGE_FAULT_TRANSITION: Type = EVENT_TRACE_TYPE_MM_TF; break;
+        case STATUS_PAGE_FAULT_DEMAND_ZERO: Type = EVENT_TRACE_TYPE_MM_DZF; break;
+        case STATUS_PAGE_FAULT_COPY_ON_WRITE: Type = EVENT_TRACE_TYPE_MM_COW; break;
+        case STATUS_GUARD_PAGE_VIOLATION: Type = EVENT_TRACE_TYPE_MM_GPF; break;
+        case STATUS_PAGE_FAULT_PAGING_FILE: Type = EVENT_TRACE_TYPE_MM_HPF; break;
+        case STATUS_ACCESS_VIOLATION: Type = EVENT_TRACE_TYPE_MM_AV; break;
+        default: return;
+    }
+    EtwpKernelRecord(Timing, EVENT_TRACE_FLAG_MEMORY_PAGE_FAULTS, &EtwpPageFaultGuid, Type, Data, sizeof(Data));
+}
+
+VOID
+EtwpHardFault(
+    _In_ PETWP_KERNEL_TIMING Timing,
+    _In_ PVOID Address,
+    _In_opt_ PVOID File,
+    _In_ ULONG64 Offset,
+    _In_ ULONG Bytes)
+{
+    struct
+    {
+        LONGLONG InitialTime;
+        ULONG64 ReadOffset;
+        PVOID Address;
+        PVOID FileObject;
+        ULONG ThreadId;
+        ULONG ByteCount;
+    } Data;
+
+    ASSERT(Bytes != 0);
+    Data.InitialTime = Timing->InitialTime;
+    Data.ReadOffset = Offset;
+    Data.Address = Address;
+    Data.FileObject = File;
+    Data.ThreadId = HandleToUlong(PsGetCurrentThreadId());
+    Data.ByteCount = Bytes;
+    EtwpKernelRecord(Timing, EVENT_TRACE_FLAG_MEMORY_HARD_FAULTS, &EtwpPageFaultGuid, 32, &Data, sizeof(Data));
 }
 
 static
@@ -1272,6 +1451,11 @@ EtwpUnlinkLogger(
     OldIrql = EtwpLockSlot(Logger->LoggerId);
     if (EtwpLoggers[Logger->LoggerId] == Logger)
     {
+        if (Logger->EnableFlags)
+        {
+            ASSERT(ReadAcquire(&EtwpKernelLoggerId) == Logger->LoggerId);
+            WriteRelease(&EtwpKernelLoggerId, 0);
+        }
         EtwpLoggers[Logger->LoggerId] = NULL;
         Removed = TRUE;
     }
@@ -1431,6 +1615,7 @@ EtwpStartLogger(
     _In_ PWMI_LOGGER_INFORMATION Info,
     _In_ PCUNICODE_STRING LoggerName,
     _In_ PCUNICODE_STRING LogFileName,
+    _In_ KPROCESSOR_MODE PreviousMode,
     _Out_ PETWP_LOGGER *OutLogger)
 {
     static const UNICODE_STRING KernelLoggerName = RTL_CONSTANT_STRING(KERNEL_LOGGER_NAMEW);
@@ -1441,6 +1626,7 @@ EtwpStartLogger(
     HANDLE ThreadHandle;
     CLIENT_ID ClientId;
     ULONG Mode = Info->LogFileMode;
+    BOOLEAN KernelLogger = IsEqualGUID(&Info->Wnode.Guid, &SystemTraceControlGuid);
     ULONG MinimumBuffers, i, Slot;
     NTSTATUS Status;
     KIRQL OldIrql;
@@ -1458,9 +1644,20 @@ EtwpStartLogger(
         return STATUS_INVALID_PARAMETER;
     if (!(Mode & (EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_BUFFERING_MODE)) && !LogFileName->Length)
         return STATUS_OBJECT_PATH_INVALID;
-    if ((Mode & ETWP_UNSUPPORTED_MODES) ||
-        IsEqualGUID(&Info->Wnode.Guid, &SystemTraceControlGuid) ||
-        RtlEqualUnicodeString(LoggerName, &KernelLoggerName, TRUE))
+    if (KernelLogger != RtlEqualUnicodeString(LoggerName, &KernelLoggerName, TRUE))
+        return STATUS_INVALID_PARAMETER;
+    if (KernelLogger)
+    {
+        Status = EtwpCheckControlAccess(PreviousMode, TRUE);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        if (!(Mode & EVENT_TRACE_FILE_MODE_CIRCULAR) ||
+            (Mode & (EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_USE_PAGED_MEMORY)) ||
+            !Info->EnableFlags || (Info->EnableFlags & ~ETWP_KERNEL_FLAGS))
+            return STATUS_NOT_SUPPORTED;
+        Mode &= ~EVENT_TRACE_SYSTEM_LOGGER_MODE;
+    }
+    if (Mode & ETWP_UNSUPPORTED_MODES)
     {
         return STATUS_NOT_SUPPORTED;
     }
@@ -1480,6 +1677,11 @@ EtwpStartLogger(
     InitializeListHead(&Logger->Backlog);
 
     Mode &= ETWP_LOGGER_MODE_MASK;
+    if (KernelLogger)
+    {
+        Mode |= EVENT_TRACE_SYSTEM_LOGGER_MODE | EVENT_TRACE_SECURE_MODE | EVENT_TRACE_STOP_ON_HYBRID_SHUTDOWN;
+        Logger->EnableFlags = Info->EnableFlags;
+    }
     if (!(Mode & EVENT_TRACE_STOP_ON_HYBRID_SHUTDOWN))
         Mode |= EVENT_TRACE_PERSIST_ON_HYBRID_SHUTDOWN;
     Logger->LogFileMode = Mode;
@@ -1619,6 +1821,13 @@ EtwpStartLogger(
             Logger->LoggerThreadId = ClientId.UniqueThread;
             OldIrql = EtwpLockSlot((USHORT)Slot);
             EtwpLoggers[Slot] = Logger;
+            if (KernelLogger)
+            {
+                ASSERT(!ReadAcquire(&EtwpKernelLoggerId));
+                ASSERT(Logger->PoolType != PagedPool);
+                InterlockedIncrement(&EtwpKernelGeneration);
+                WriteRelease(&EtwpKernelLoggerId, (LONG)Slot);
+            }
             EtwpUnlockSlot((USHORT)Slot, OldIrql);
         }
     }
@@ -1776,7 +1985,7 @@ EtwpQueryLogger(
     Info->MaximumFileSize = Logger->MaximumFileSize;
     Info->LogFileMode = Logger->LogFileMode;
     Info->FlushTimer = Logger->FlushTimer;
-    Info->EnableFlags = 0;
+    Info->EnableFlags = Logger->StopRequested ? 0 : Logger->EnableFlags;
     Info->AgeLimit = 0;
     Info->LogFileHandle64 = 0;
     Info->NumberOfBuffers = Logger->NumberOfBuffers;
@@ -2354,7 +2563,7 @@ NtTraceControl(
         return EtwpQueryProfileSources(OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
     if (FunctionCode == EtwEnableGuidCode || FunctionCode == EtwSetPeriodicCaptureCode)
     {
-        Status = EtwpCheckControlAccess(PreviousMode);
+        Status = EtwpCheckControlAccess(PreviousMode, FALSE);
         if (!NT_SUCCESS(Status))
             return Status;
         return (FunctionCode == EtwEnableGuidCode) ? EtwpEnableGuid(InBuffer, InBufferLen, PreviousMode) :
@@ -2363,7 +2572,7 @@ NtTraceControl(
 
     if (FunctionCode == EtwRealtimeConnectCode)
     {
-        Status = EtwpCheckControlAccess(PreviousMode);
+        Status = EtwpCheckControlAccess(PreviousMode, FALSE);
         if (!NT_SUCCESS(Status))
             return Status;
         return EtwpRealtimeConnect(InBuffer, InBufferLen, OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
@@ -2382,7 +2591,7 @@ NtTraceControl(
     if (!InBuffer || InBufferLen < sizeof(Info) || !OutBuffer || OutBufferLen < sizeof(Info))
         return STATUS_INVALID_PARAMETER;
 
-    Status = EtwpCheckControlAccess(PreviousMode);
+    Status = EtwpCheckControlAccess(PreviousMode, FALSE);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -2416,7 +2625,7 @@ NtTraceControl(
 
     if (FunctionCode == EtwStartLoggerCode)
     {
-        Status = EtwpStartLogger(&Info, &LoggerName, &LogFileName, &Logger);
+        Status = EtwpStartLogger(&Info, &LoggerName, &LogFileName, PreviousMode, &Logger);
     }
     else
     {
@@ -2427,6 +2636,10 @@ NtTraceControl(
 
         if (!Logger)
             Status = STATUS_WMI_INSTANCE_NOT_FOUND;
+        else if (Logger->EnableFlags && !NT_SUCCESS(EtwpCheckControlAccess(PreviousMode, TRUE)))
+            Status = STATUS_ACCESS_DENIED;
+        else if (Logger->EnableFlags && FunctionCode == EtwUpdateLoggerCode)
+            Status = STATUS_NOT_SUPPORTED;
         else if (FunctionCode == EtwStopLoggerCode)
             Status = EtwpStopLogger(Logger);
         else if (FunctionCode == EtwUpdateLoggerCode)

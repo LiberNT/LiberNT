@@ -373,7 +373,7 @@ SmQueryInformation(
     _In_ ULONG DataLength,
     _Inout_opt_ PULONG ReturnedDataLength)
 {
-#if defined(__REACTOS__) && DBG
+#if defined(__LIBERNT__) && DBG
     NTSTATUS Status;
     SM_API_MSG SmApiMsg = {0};
     PSM_QUERYINFO_MSG QueryInfo = &SmApiMsg.u.QueryInfo;
@@ -455,7 +455,7 @@ SmQueryInformation(
     return SmApiMsg.ReturnValue;
 #else
     return STATUS_NOT_IMPLEMENTED;
-#endif /* defined(__REACTOS__) && DBG */
+#endif /* defined(__LIBERNT__) && DBG */
 }
 
 /* EOF */

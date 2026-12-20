@@ -441,6 +441,9 @@
     SVC_(MapViewOfSectionEx, 9)
     SVC_(GetNlsSectionPtr, 5)
     SVC_(AlertMultipleThreadByThreadId, 4)
+    SVC_(CreateSectionEx, 9)
+    SVC_(GetCachedSigningLevel, 6)
+    SVC_(SetCachedSigningLevel, 5)
 #if defined(WOW64_I386_RUNTIME) || defined(SYSFUNCS_WOW64)
     /* User-mode WoW64 services follow the native syscall table. */
     SVC_(Wow64GetNativeSystemInformation, 4)

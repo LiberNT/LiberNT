@@ -72,7 +72,7 @@ typedef struct
     } output;
     enum output_type output_type;
     BSTR outstr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IUnknown *output_obj;
 #endif
 
@@ -209,7 +209,7 @@ static HRESULT WINAPI xsltemplate_putref_stylesheet( IXSLTemplate *iface,
         return S_OK;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         struct domnode *obj = get_node_obj(node);
 
@@ -349,7 +349,7 @@ static ULONG WINAPI xslprocessor_Release( IXSLProcessor *iface )
         if (This->input) IXMLDOMNode_Release(This->input);
         if (This->output.unk)
             IUnknown_Release(This->output.unk);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (This->output_obj)
             IUnknown_Release(This->output_obj);
 #endif
@@ -444,7 +444,7 @@ static HRESULT WINAPI xslprocessor_get_input( IXSLProcessor *iface, VARIANT *inp
 {
     xslprocessor *This = impl_from_IXSLProcessor( iface );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("(%p)->(%p)\n", This, input);
 
     if (!input) return E_INVALIDARG;
@@ -559,7 +559,7 @@ static HRESULT WINAPI xslprocessor_put_output(
             IUnknown_Release(This->output.unk);
         This->output.unk = output;
         This->output_type = output_type;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (This->output_obj)
             IUnknown_Release(This->output_obj);
         This->output_obj = output ? V_UNKNOWN(&var) : NULL;
@@ -581,7 +581,7 @@ static HRESULT WINAPI xslprocessor_get_output(
 
     if (!output) return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->output_obj)
     {
         V_VT(output) = VT_UNKNOWN;
@@ -640,7 +640,7 @@ static HRESULT WINAPI xslprocessor_transform(
     {
         IStream *src = (IStream *)stream;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (This->output_type == PROCESSOR_OUTPUT_STREAM)
         {
             IStream *target;

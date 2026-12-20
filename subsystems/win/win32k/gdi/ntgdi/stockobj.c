@@ -384,6 +384,8 @@ IntUsesDefaultSysColor(INT nIndex)
 
     if (FRAME_SYSCOLORS & (1u << nIndex))
         return FALSE;
+    if (IS_CLASSIC_MODE())
+        return FALSE;
     ppi = PsGetCurrentProcessWin32Process();
     return ppi && (ppi->W32PF_flags & W32PF_DEFAULTSYSCOLORS);
 }
@@ -404,6 +406,15 @@ IntGetSysColor(INT nIndex)
     if (NUM_SYSCOLORS <= (UINT)nIndex)
         return 0;
     return IntUsesDefaultSysColor(nIndex) ? DefaultSysColors[nIndex] : gpsi->argbSystem[nIndex];
+}
+
+DWORD FASTCALL
+IntGetDefaultSysColor(INT nIndex)
+{
+    ASSERT(gpsi != NULL);
+    if (NUM_SYSCOLORS <= (UINT)nIndex)
+        return 0;
+    return (FRAME_SYSCOLORS & (1u << nIndex)) ? gpsi->argbSystem[nIndex] : DefaultSysColors[nIndex];
 }
 
 VOID FASTCALL

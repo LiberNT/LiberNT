@@ -29,6 +29,23 @@ static TDI_STATUS SetConnectionInfoLocked(TDIObjectID *ID,
     ASSERT(ID->toi_type == INFO_TYPE_CONNECTION);
     switch (ID->toi_id)
     {
+        case TCP_SOCKET_INITIAL_RTO:
+        {
+            ULONG InitialRto;
+
+            if (AddressFile->Protocol != IPPROTO_TCP || BufferSize != sizeof(InitialRto))
+                return TDI_INVALID_PARAMETER;
+            RtlCopyMemory(&InitialRto, Buffer, sizeof(InitialRto));
+            if ((InitialRto >> 16) > MAXUCHAR)
+                return TDI_INVALID_PARAMETER;
+            AddressFile->InitialRto = InitialRto;
+            if (Connection)
+                WriteULongRelease(&Connection->InitialRto, InitialRto);
+            if (AddressFile->Listener)
+                WriteULongRelease(&AddressFile->Listener->InitialRto, InitialRto);
+            return TDI_SUCCESS;
+        }
+
         case TCP_SOCKET_NODELAY:
         {
             BOOLEAN Set;

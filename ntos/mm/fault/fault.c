@@ -403,7 +403,8 @@ MiFaultWorker(
     _In_ MI_FAULT_ACCESS Access,
     _In_ BOOLEAN UserMode,
     _In_ BOOLEAN AllowExecutableWrite,
-    _In_ BOOLEAN ConsumeGuard)
+    _In_ BOOLEAN ConsumeGuard,
+    _Out_opt_ PMI_FAULT_TRACE Trace)
 {
     PMI_SYSTEM System = Space->System;
     ULONG64 PageVa = VirtualAddress & ~((ULONG64)PAGE_SIZE - 1);
@@ -422,6 +423,9 @@ MiFaultWorker(
     BOOLEAN ManagedWrite;
     BOOLEAN WasValid = FALSE;
     BOOLEAN InPage;
+
+    if (Trace)
+        RtlZeroMemory(Trace, sizeof(*Trace));
 
     if (VirtualAddress < Space->LowestVa || VirtualAddress > Space->HighestVa ||
         MiArchIsSelfMapAddress(VirtualAddress))
@@ -505,6 +509,8 @@ RetryPage:
         {
             WasValid = FALSE;
             Status = MiCopyOnWrite(Space, Vad, PageVa, Slot, TableFrame, Pte);
+            if (Trace && NT_SUCCESS(Status))
+                Trace->CopyOnWrite = TRUE;
         }
         goto Complete;
     }
@@ -528,7 +534,7 @@ RetryPage:
         MiPfnUnlock(&System->Pfn, TableFrame, OldIrql);
         MI_RW_RELEASE_SHARED(&Space->Lock);
 
-        Status = MiSegmentFaultIn(Segment, Page, MI_FAULT_READ_AHEAD(), &InPage);
+        Status = MiSegmentFaultInEx(Segment, Page, MI_FAULT_READ_AHEAD(), &InPage, Trace);
         MiSegmentDereference(Segment);
         if (!NT_SUCCESS(Status))
             goto Failed;
@@ -628,6 +634,8 @@ RetryPage:
                                                (MI_PROT_IS_WRITABLE(Protection) && !MI_PROT_IS_EXECUTE(Protection) &&
                                                 Vad->WriteWatchBits == NULL)));
             MI_ATOMIC_ADD64(&Space->DemandZeroFaults, 1);
+            if (Trace)
+                Trace->Kind = MiSoftDemandZero;
             MI_COUNT_EVENT(MmDemandZeroCount, 1);
             MI_ATOMIC_ADD64(&Space->PrivatePages, 1);
             break;
@@ -649,6 +657,8 @@ RetryPage:
                                                 Vad->WriteWatchBits == NULL &&
                                                 !MiResetTestPageLocked(Space, PageVa))));
             MI_ATOMIC_ADD64(&Space->TransitionFaults, 1);
+            if (Trace)
+                Trace->Kind = MiSoftTransition;
             MI_COUNT_EVENT(MmTransitionCount, 1);
             break;
 
@@ -724,6 +734,13 @@ RetryPage:
             }
 
             MI_ATOMIC_ADD64(&PageFile->PagesRead, Cluster);
+            if (Trace)
+            {
+                Trace->Kind = MiSoftPageFile;
+                Trace->Bytes = Cluster * PAGE_SIZE;
+                Trace->Offset = MiSoftValue(Pte) << PAGE_SHIFT;
+                Trace->File = MiKmPagingFile(PageFile);
+            }
             MI_COUNT_EVENT(MmPageReadCount, Cluster);
             MI_COUNT_EVENT(MmPageReadIoCount, 1);
 
@@ -930,6 +947,23 @@ MiPopulateContiguous(
 }
 
 NTSTATUS
+MiTraceFault(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ ULONG64 VirtualAddress,
+    _In_ MI_FAULT_ACCESS Access,
+    _In_ BOOLEAN UserMode,
+    _In_ BOOLEAN AllowExecutableWrite,
+    _Out_opt_ PMI_FAULT_TRACE Trace)
+{
+    NTSTATUS Status = MiFaultWorker(Space, VirtualAddress, Access, UserMode, AllowExecutableWrite, TRUE, Trace);
+
+    if (NT_SUCCESS(Status) && Access == MiFaultWrite && Space->HasWriteWatch)
+        MiWriteWatchNoteWrite(Space, VirtualAddress);
+
+    return Status;
+}
+
+NTSTATUS
 MiFaultWithWriteAllowance(
     _Inout_ PMI_ADDRESS_SPACE Space,
     _In_ ULONG64 VirtualAddress,
@@ -937,12 +971,7 @@ MiFaultWithWriteAllowance(
     _In_ BOOLEAN UserMode,
     _In_ BOOLEAN AllowExecutableWrite)
 {
-    NTSTATUS Status = MiFaultWorker(Space, VirtualAddress, Access, UserMode, AllowExecutableWrite, TRUE);
-
-    if (NT_SUCCESS(Status) && Access == MiFaultWrite && Space->HasWriteWatch)
-        MiWriteWatchNoteWrite(Space, VirtualAddress);
-
-    return Status;
+    return MiTraceFault(Space, VirtualAddress, Access, UserMode, AllowExecutableWrite, NULL);
 }
 
 NTSTATUS
@@ -963,7 +992,7 @@ MiFaultForCopy(
     _In_ BOOLEAN WriteAccess)
 {
     NTSTATUS Status = MiFaultWorker(Space, VirtualAddress, WriteAccess ? MiFaultWrite : MiFaultRead,
-                                    UserMode, TRUE, FALSE);
+                                    UserMode, TRUE, FALSE, NULL);
 
     if (NT_SUCCESS(Status) && WriteAccess && Space->HasWriteWatch)
         MiWriteWatchNoteWrite(Space, VirtualAddress);
