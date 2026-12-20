@@ -31,6 +31,13 @@ double __cdecl __libm_sse2_core_tan(double x);
    CRT-initialized extended precision. */
 #define X87_TRIG_BOUNDARY 9223372036854775808.0 /* 2^63 */
 
+/* FIXME: at and beyond the boundary the reduction path still diverges from
+   Windows. Measured on Windows 11 WoW64 (x311) at exactly 2^63:
+   sin = 0.9689307156169618, cos = 0.2473323034583277, tan = 3.9175259441200088
+   — an x87-66-bit-pi-flavored reduction distinct from both the amd64 ucrtbase
+   reduction and the libm_sse2 composition used here. Replicating it needs the
+   Windows reduction algorithm implemented in the assembler layer. */
+
 /* The x87 hardware evaluation lives in the i386 assembler layer
    (trigx87_asm.s) so the MSVC WoW64 build assembles it through the
    asm.inc macro layer; the precision-control and rounding behavior is
