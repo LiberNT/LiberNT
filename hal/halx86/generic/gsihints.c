@@ -57,3 +57,58 @@ HalpQueryMadtRteHints(
     *LevelTriggered = (((Flags >> 2) & 0x03) == 0x03);
     return TRUE;
 }
+
+#define HALP_GSI_DEVICE_ACTIVE_LOW 0x01
+#define HALP_GSI_DEVICE_LEVEL 0x02
+
+static UCHAR HalpGsiDeviceFlags[HALP_GSI_HINT_SLOTS];
+
+VOID
+NTAPI
+HalpSetAcpiInterruptShape(
+    _In_ ULONG Gsi,
+    _In_ UCHAR Polarity,
+    _In_ UCHAR TriggerMode)
+{
+    UCHAR Flags = HALP_GSI_HINT_VALID;
+
+    ASSERT(Polarity == HAL_ACPI_POLARITY_HIGH || Polarity == HAL_ACPI_POLARITY_LOW || Polarity == HAL_ACPI_POLARITY_BOTH);
+    ASSERT(TriggerMode == HAL_ACPI_TRIGGER_EDGE || TriggerMode == HAL_ACPI_TRIGGER_LEVEL);
+
+    if (Gsi >= HALP_GSI_HINT_SLOTS)
+    {
+        DPRINT1("HalpSetAcpiInterruptShape: GSI %lu out of range\n", Gsi);
+        return;
+    }
+
+    /* TODO: an ActiveBoth interrupt has no IOAPIC polarity; its line keeps the trigger-mode convention */
+    if (Polarity == HAL_ACPI_POLARITY_BOTH)
+        return;
+
+    if (Polarity == HAL_ACPI_POLARITY_LOW)
+        Flags |= HALP_GSI_DEVICE_ACTIVE_LOW;
+    if (TriggerMode == HAL_ACPI_TRIGGER_LEVEL)
+        Flags |= HALP_GSI_DEVICE_LEVEL;
+    WriteUCharRelease(&HalpGsiDeviceFlags[Gsi], Flags);
+}
+
+BOOLEAN
+NTAPI
+HalpQueryAcpiDeviceRteHints(
+    _In_ ULONG Gsi,
+    _Out_ PBOOLEAN ActiveLow,
+    _Out_ PBOOLEAN LevelTriggered)
+{
+    UCHAR Flags;
+
+    if (Gsi >= HALP_GSI_HINT_SLOTS)
+        return FALSE;
+
+    Flags = ReadUCharAcquire(&HalpGsiDeviceFlags[Gsi]);
+    if (!(Flags & HALP_GSI_HINT_VALID))
+        return FALSE;
+
+    *ActiveLow = (Flags & HALP_GSI_DEVICE_ACTIVE_LOW) != 0;
+    *LevelTriggered = (Flags & HALP_GSI_DEVICE_LEVEL) != 0;
+    return TRUE;
+}
