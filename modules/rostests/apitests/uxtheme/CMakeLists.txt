@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    BufferedPaintSetAlpha.c
     ButtonTheme.c
     CaptionGlyphs.c
     ClientCaptionButtons.c
