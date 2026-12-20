@@ -204,6 +204,45 @@ TestOutputFile(VOID)
 }
 
 static VOID
+TestReadFailure(VOID)
+{
+    SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
+    HANDLE In, Write;
+    CHAR Bytes[64];
+    DWORD Result, Written;
+
+    WriteBytes(L"keep.txt", "keep", 4);
+    In = CreateFileW(L"writeonly.txt", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &Security, CREATE_ALWAYS,
+                     FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(In != INVALID_HANDLE_VALUE, "cannot create writeonly.txt: %lu\n", GetLastError());
+    if (In == INVALID_HANDLE_VALUE)
+        return;
+    Result = RunToolWithStdin(L"sort", L"/O keep.txt", In);
+    ok(Result == 1, "a failed read with /O returned %lu\n", Result);
+    ok(OutputLength == 0, "a failed read with /O wrote '%s'\n", Visible(0, Output, OutputLength));
+    ok(!IsEnglish() || !strcmp(Errors, "<input file>\r\r\nAccess is denied.\r\r\n"), "a failed read with /O reported '%s'\n", Visible(0, Errors, (DWORD)strlen(Errors)));
+    ok(ReadBytes(L"keep.txt", Bytes, sizeof(Bytes)) != MAXDWORD && !strcmp(Bytes, "keep"), "keep.txt holds '%s'\n",
+       Visible(0, Bytes, (DWORD)strlen(Bytes)));
+
+    Result = RunToolWithStdin(L"sort", L"", In);
+    ok(Result == 1, "a failed read returned %lu\n", Result);
+    ok(OutputLength == 0, "a failed read wrote '%s'\n", Visible(0, Output, OutputLength));
+    ok(!IsEnglish() || !strcmp(Errors, "<input file>\r\r\nAccess is denied.\r\r\n"), "a failed read reported '%s'\n", Visible(0, Errors, (DWORD)strlen(Errors)));
+    CloseHandle(In);
+
+    ok(CreatePipe(&In, &Write, &Security, 0), "CreatePipe failed with %lu\n", GetLastError());
+    ok(WriteFile(Write, "b\r\na\r\n", 6, &Written, NULL) && Written == 6, "cannot write the pipe: %lu\n", GetLastError());
+    CloseHandle(Write);
+    Result = RunToolWithStdin(L"sort", L"/O piped.txt", In);
+    CloseHandle(In);
+    ok(Result == 0, "a closed pipe returned %lu\n", Result);
+    ok(!strcmp(Errors, ""), "a closed pipe reported '%s'\n", Visible(0, Errors, (DWORD)strlen(Errors)));
+    ok(ReadBytes(L"piped.txt", Bytes, sizeof(Bytes)) != MAXDWORD && !strcmp(Bytes, "a\r\nb\r\n"), "piped.txt holds '%s'\n",
+       Visible(0, Bytes, (DWORD)strlen(Bytes)));
+
+}
+
+static VOID
 CheckBytes(PCWSTR Arguments, PCSTR Input, const VOID *Expected, DWORD Length)
 {
     DWORD Result = RunTool(L"sort", Arguments, Input);
@@ -399,6 +438,7 @@ START_TEST(sort)
     TestHelp();
     TestRecordLimits();
     TestOutputFile();
+    TestReadFailure();
     TestUnicode();
 
     LeaveTestFolder();

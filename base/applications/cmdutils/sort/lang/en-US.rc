@@ -45,4 +45,5 @@ Options:\n\
     IDS_INPUT_TWICE  "Input file specified two times.\r\n"
     IDS_NO_MEMORY    "Not enough main memory to complete the sort.\r\n"
     IDS_LOW_MEMORY   "Warning: the specified memory size is too low and will be adjusted to the minimum.\r\n"
+    IDS_INPUT_FILE   "<input file>"
 END

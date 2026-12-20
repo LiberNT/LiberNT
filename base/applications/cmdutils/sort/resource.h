@@ -16,3 +16,4 @@
 #define IDS_INPUT_TWICE    106
 #define IDS_NO_MEMORY      107
 #define IDS_LOW_MEMORY     108
+#define IDS_INPUT_FILE     109

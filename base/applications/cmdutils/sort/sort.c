@@ -117,6 +117,17 @@ ReportFile(_In_ PCWSTR Name, _In_ DWORD Error)
     return SORT_FAILED;
 }
 
+static int
+ReportRead(_In_ DWORD Error)
+{
+    PCWSTR Name = Options.Input ? NULL : CmdLoadString(IDS_INPUT_FILE);
+
+    /* FIXME: the report of a failed read from a named input file is not measured; it takes the standard input layout */
+    CmdPrint(STD_ERROR_HANDLE, L"%ls\r\n", Options.Input ? Options.Input : Name);
+    free((PVOID)Name);
+    return ReportFile(L"", Error);
+}
+
 static SORT_SWITCH
 FindSwitch(_In_ PCWSTR Name)
 {
@@ -238,12 +249,12 @@ ParseArguments(_In_ int Count, _In_reads_(Count) PWSTR *Arguments, _Out_ PBOOL H
     return TRUE;
 }
 
-static BOOL
+static DWORD
 ReadInput(_In_ HANDLE File, _Outptr_result_bytebuffer_(*Size) PBYTE *Data, _Out_ PSIZE_T Size)
 {
     SIZE_T Capacity = 0, Used = 0;
     PBYTE Buffer = NULL, Larger;
-    DWORD Read, Mode;
+    DWORD Read, Mode, Error;
     BOOL Console = GetConsoleMode(File, &Mode);
 
     *Data = NULL;
@@ -255,18 +266,26 @@ ReadInput(_In_ HANDLE File, _Outptr_result_bytebuffer_(*Size) PBYTE *Data, _Out_
             if (Capacity > SORT_LARGEST_INPUT)
             {
                 free(Buffer);
-                return FALSE;
+                return ERROR_NOT_ENOUGH_MEMORY;
             }
             Capacity = Capacity ? Capacity * 2 : SORT_CHUNK;
             Larger = realloc(Buffer, Capacity);
             if (!Larger)
             {
                 free(Buffer);
-                return FALSE;
+                return ERROR_NOT_ENOUGH_MEMORY;
             }
             Buffer = Larger;
         }
-        if (!ReadFile(File, Buffer + Used, SORT_CHUNK, &Read, NULL) || !Read)
+        if (!ReadFile(File, Buffer + Used, SORT_CHUNK, &Read, NULL))
+        {
+            Error = GetLastError();
+            if (Error == ERROR_BROKEN_PIPE || Error == ERROR_HANDLE_EOF)
+                break;
+            free(Buffer);
+            return Error;
+        }
+        if (!Read)
             break;
         Used += Read;
         if (Console && memchr(Buffer + Used - Read, SORT_END_OF_FILE, Read))
@@ -274,7 +293,7 @@ ReadInput(_In_ HANDLE File, _Outptr_result_bytebuffer_(*Size) PBYTE *Data, _Out_
     }
     *Data = Buffer;
     *Size = Used;
-    return TRUE;
+    return ERROR_SUCCESS;
 }
 
 static PWSTR
@@ -507,7 +526,8 @@ wmain(int argc, WCHAR **argv)
     PBYTE Data;
     PWSTR Text;
     SIZE_T Size, Length;
-    BOOL Help, Read;
+    BOOL Help;
+    DWORD Read;
     int Result;
 
     if (!ParseArguments(argc, argv, &Help))
@@ -532,11 +552,13 @@ wmain(int argc, WCHAR **argv)
     Read = ReadInput(Input, &Data, &Size);
     if (Options.Input)
         CloseHandle(Input);
-    if (!Read)
+    if (Read == ERROR_NOT_ENOUGH_MEMORY)
     {
         Report(IDS_NO_MEMORY);
         return SORT_FAILED;
     }
+    if (Read != ERROR_SUCCESS)
+        return ReportRead(Read);
 
     Text = DecodeInput(Data, Size, &Length);
     free(Data);
