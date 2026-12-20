@@ -168,7 +168,7 @@ W32kPostRawInput(
     RtlCopyMemory(&RawInput->Data, Data, Size);
 
     W32kGetCursorPosition(&Point);
-    Entry = W32kPostInputMessage(Target, WM_INPUT, Code, (LPARAM)Handle, Time, Point, 0, 0, QS_RAWINPUT);
+    Entry = W32kPostInputMessage(Target, WM_INPUT, Code, (LPARAM)Handle, Time, Point, 0, 0, QS_RAWINPUT, NULL);
     if (Entry == NULL)
     {
         W32kDestroyUserObject(RawInput);

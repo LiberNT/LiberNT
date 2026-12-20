@@ -231,6 +231,7 @@ typedef struct _W32K_INPUT_MESSAGE
     BOOLEAN Busy;
     BOOLEAN Dead;
     PVOID RawInput;
+    INPUT_MESSAGE_SOURCE Source;
 } W32K_INPUT_MESSAGE, *PW32K_INPUT_MESSAGE;
 
 typedef enum _W32K_SENT_KIND
@@ -343,6 +344,7 @@ struct _W32K_QUEUE
     DWORD MessageTime;
     DWORD MessagePos;
     LPARAM MessageExtra;
+    INPUT_MESSAGE_SOURCE MessageSource;
     WCHAR PacketChar;
     MSG LastClick;
     struct _W32K_HOOK *CurrentHook;
@@ -616,7 +618,7 @@ BOOLEAN W32kHasInputMessages(_In_ PW32K_QUEUE Queue);
 ULONG W32kInputMessageBits(_In_ PW32K_QUEUE Queue);
 VOID W32kRemoveInputMessages(_In_ PW32K_QUEUE Queue, _In_opt_ HWND Window);
 VOID W32kFreeInputMessage(_Inout_ PW32K_INPUT_MESSAGE Entry);
-PW32K_INPUT_MESSAGE W32kPostInputMessage(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ DWORD Time, _In_ POINT Point, _In_ ULONG_PTR ExtraInfo, _In_ WCHAR Packet, _In_ ULONG WakeBit);
+PW32K_INPUT_MESSAGE W32kPostInputMessage(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ DWORD Time, _In_ POINT Point, _In_ ULONG_PTR ExtraInfo, _In_ WCHAR Packet, _In_ ULONG WakeBit, _In_opt_ const INPUT_MESSAGE_SOURCE *Source);
 VOID W32kMouseEvent(_In_ const MOUSEINPUT *Mouse, _In_opt_ HANDLE Device, _In_opt_ const RAWMOUSE *Raw);
 VOID W32kKeyEvent(_In_ const KEYBDINPUT *Key, _In_opt_ HANDLE Device, _In_ USHORT RawFlags);
 BOOLEAN W32kTranslateMouseInput(_Inout_ PW32K_QUEUE Queue, _Inout_ PW32K_INPUT_MESSAGE Entry);

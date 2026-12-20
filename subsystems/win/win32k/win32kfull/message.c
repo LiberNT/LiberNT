@@ -136,6 +136,32 @@ W32kExchangeReceiveFlags(
     return Previous;
 }
 
+/* A sent message has no input source while its window procedure runs */
+static
+INPUT_MESSAGE_SOURCE
+W32kExchangeMessageSource(
+    _In_ INPUT_MESSAGE_SOURCE Source)
+{
+    PW32K_THREAD_INFO Info = W32kCurrentThreadInfo();
+    INPUT_MESSAGE_SOURCE Previous = { IMDT_UNAVAILABLE, IMO_UNAVAILABLE };
+
+    if (Info == NULL)
+        return Previous;
+    _SEH2_TRY
+    {
+        Previous.deviceType = (INPUT_MESSAGE_DEVICE_TYPE)Info->MessageSourceDeviceType;
+        Previous.originId = (INPUT_MESSAGE_ORIGIN_ID)Info->MessageSourceOriginId;
+        Info->MessageSourceDeviceType = Source.deviceType;
+        Info->MessageSourceOriginId = Source.originId;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        NOTHING;
+    }
+    _SEH2_END;
+    return Previous;
+}
+
 static
 VOID
 W32kPublishMessageState(
@@ -150,6 +176,8 @@ W32kPublishMessageState(
         Info->MessageTime = Queue->MessageTime;
         Info->MessagePos = Queue->MessagePos;
         Info->MessageExtra = (ULONGLONG)Queue->MessageExtra;
+        Info->MessageSourceDeviceType = Queue->MessageSource.deviceType;
+        Info->MessageSourceOriginId = Queue->MessageSource.originId;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -399,6 +427,8 @@ W32kDispatchOneSentMessage(
     PW32K_WINDOW Window;
     LRESULT Result = 0;
     ULONG PreviousFlags;
+    INPUT_MESSAGE_SOURCE PreviousSource;
+    static const INPUT_MESSAGE_SOURCE Unavailable = { IMDT_UNAVAILABLE, IMO_UNAVAILABLE };
     ULONG Flags;
 
     ASSERT(W32kIsUserLockedExclusive());
@@ -438,6 +468,7 @@ W32kDispatchOneSentMessage(
             break;
     }
     PreviousFlags = W32kExchangeReceiveFlags(Flags);
+    PreviousSource = W32kExchangeMessageSource(Unavailable);
 
     if (Sent->Hook != NULL)
     {
@@ -457,6 +488,7 @@ W32kDispatchOneSentMessage(
         }
     }
 
+    W32kExchangeMessageSource(PreviousSource);
     W32kExchangeReceiveFlags(PreviousFlags);
     ASSERT(Sent->State == W32kSentReceiving);
     W32kCompleteSent(Sent, Result);
@@ -1256,6 +1288,7 @@ W32kPeekPosted(
 
         *Message = Posted->Message;
         Queue->MessageExtra = Posted->ExtraInfo;
+        RtlZeroMemory(&Queue->MessageSource, sizeof(Queue->MessageSource));
         if (Filter->Flags & PM_REMOVE)
         {
             RemoveEntryList(Entry);
@@ -1389,6 +1422,7 @@ W32kPeekInput(
 
             *Message = Entry->Message;
             Queue->MessageExtra = Entry->ExtraInfo;
+            Queue->MessageSource = Entry->Source;
             if ((Filter->Flags & PM_REMOVE) && Entry->WakeBit == QS_RAWINPUT)
             {
                 ASSERT(Entry->RawInput != NULL);
@@ -1433,6 +1467,7 @@ W32kPeekPaint(
     Message->pt.x = (SHORT)LOWORD(W32kGetMessagePos());
     Message->pt.y = (SHORT)HIWORD(W32kGetMessagePos());
     Queue->MessageExtra = 0;
+    RtlZeroMemory(&Queue->MessageSource, sizeof(Queue->MessageSource));
     return TRUE;
 }
 
@@ -1463,6 +1498,7 @@ W32kPeekTimer(
         Message->pt.x = (SHORT)LOWORD(W32kGetMessagePos());
         Message->pt.y = (SHORT)HIWORD(W32kGetMessagePos());
         Queue->MessageExtra = 0;
+        RtlZeroMemory(&Queue->MessageSource, sizeof(Queue->MessageSource));
         if (Filter->Flags & PM_REMOVE)
         {
             Timer->Due = Now + Timer->Rate;
@@ -2919,4 +2955,43 @@ NtUserSetMessageExtraInfo(
     Queue->MessageExtra = ExtraInfo;
     W32kLeaveUser();
     return Previous;
+}
+
+BOOL
+NTAPI
+NtUserGetCurrentInputMessageSource(
+    _Out_ INPUT_MESSAGE_SOURCE *UserSource)
+{
+    PW32K_THREAD_INFO Info = W32kCurrentThreadInfo();
+    INPUT_MESSAGE_SOURCE Source = { IMDT_UNAVAILABLE, IMO_UNAVAILABLE };
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    if (UserSource == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    _SEH2_TRY
+    {
+        if (Info != NULL)
+        {
+            Source.deviceType = (INPUT_MESSAGE_DEVICE_TYPE)((volatile W32K_THREAD_INFO *)Info)->MessageSourceDeviceType;
+            Source.originId = (INPUT_MESSAGE_ORIGIN_ID)((volatile W32K_THREAD_INFO *)Info)->MessageSourceOriginId;
+        }
+        ProbeForWrite(UserSource, sizeof(*UserSource), sizeof(ULONG));
+        *UserSource = Source;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    return TRUE;
 }

@@ -46,7 +46,8 @@ W32kPostInputMessage(
     _In_ POINT Point,
     _In_ ULONG_PTR ExtraInfo,
     _In_ WCHAR Packet,
-    _In_ ULONG WakeBit)
+    _In_ ULONG WakeBit,
+    _In_opt_ const INPUT_MESSAGE_SOURCE *Source)
 {
     PW32K_INPUT_QUEUE Input = W32kWindowInput(Window);
     PW32K_QUEUE Queue = W32kThreadQueue(Window->Thread);
@@ -74,6 +75,8 @@ W32kPostInputMessage(
     Entry->Packet = Packet;
     Entry->WakeBit = WakeBit;
     Entry->Translated = (WakeBit == QS_KEY || WakeBit == QS_RAWINPUT);
+    if (Source != NULL)
+        Entry->Source = *Source;
     InsertTailList(&Input->Messages, &Entry->Link);
     W32kWakeQueue(Queue, WakeBit);
     return Entry;
@@ -187,6 +190,7 @@ W32kKeyEvent(
     BOOLEAN AltDown;
     BOOLEAN ControlDown;
     BOOLEAN NoLegacy = FALSE;
+    INPUT_MESSAGE_SOURCE Source;
     WCHAR Packet = 0;
     USHORT Scan = Key->wScan;
     UCHAR Specific = 0;
@@ -272,8 +276,11 @@ W32kKeyEvent(
         LParam |= W32K_KEY_PREVIOUS;
     if (Up)
         LParam |= W32K_KEY_TRANSITION;
+    Source.deviceType = IMDT_KEYBOARD;
+    Source.originId = (Device != NULL) ? IMO_HARDWARE : IMO_INJECTED;
     W32kGetCursorPosition(&Point);
-    W32kPostInputMessage(Target, Message, Vk, (LPARAM)(ULONG)LParam, Time, Point, Key->dwExtraInfo, Packet, QS_KEY);
+    W32kPostInputMessage(Target, Message, Vk, (LPARAM)(ULONG)LParam, Time, Point, Key->dwExtraInfo, Packet, QS_KEY,
+                         &Source);
 }
 
 ULONG

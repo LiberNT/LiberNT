@@ -360,3 +360,5 @@
 @ stdcall NtUserAssociateInputContext(ptr ptr long)
 @ stdcall NtUserBuildHimcList(long long ptr ptr)
 @ stdcall NtUserDisableThreadIme(long)
+@ stdcall NtUserGetCurrentInputMessageSource(ptr)
+@ stdcall NtUserGetMouseMovePointsEx(long ptr ptr long long)
