@@ -3231,8 +3231,18 @@ BOOL WINAPI ImmEnumInputContext( DWORD thread, IMCENUMPROC callback, LPARAM lpar
 
 BOOL WINAPI ImmGetHotKey(DWORD hotkey, UINT *modifiers, UINT *key, HKL *hkl)
 {
-    FIXME("%lx, %p, %p, %p: stub\n", hotkey, modifiers, key, hkl);
-    return FALSE;
+    TRACE("%lx, %p, %p, %p\n", hotkey, modifiers, key, hkl);
+    return NtUserGetImeHotKey(hotkey, modifiers, key, hkl);
+}
+
+/***********************************************************************
+ *              ImmSetHotKey(IMM32.@)
+ */
+BOOL WINAPI ImmSetHotKey(DWORD hotkey, UINT modifiers, UINT key, HKL hkl)
+{
+    TRACE("%lx, %x, %x, %p\n", hotkey, modifiers, key, hkl);
+    /* FIXME: the add action value stands in until measured */
+    return NtUserSetImeHotKey(hotkey, modifiers, key, hkl, 1);
 }
 
 /***********************************************************************

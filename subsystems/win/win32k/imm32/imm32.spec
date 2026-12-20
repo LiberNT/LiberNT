@@ -71,7 +71,7 @@
 @ stdcall ImmSetCompositionStringW(long long ptr long ptr long)
 @ stdcall ImmSetCompositionWindow(long ptr)
 @ stdcall ImmSetConversionStatus(long long long)
-@ stdcall ImmSetHotKey(ptr ptr ptr ptr)
+@ stdcall ImmSetHotKey(long long long ptr)
 @ stdcall ImmSetOpenStatus(long long)
 @ stdcall ImmSetStatusWindowPos(long ptr)
 @ stdcall ImmShowSoftKeyboard(long long)

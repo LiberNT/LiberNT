@@ -47,6 +47,7 @@ add_library(win32kfull MODULE
     shellwnd.c
     dpi.c
     imc.c
+    imehotkey.c
     winattr.c
     hittest.c
     scroll.c

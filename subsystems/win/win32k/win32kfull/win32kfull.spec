@@ -502,3 +502,8 @@
 @ stdcall NtUserIsInterceptWindow(ptr ptr)
 @ stdcall NtUserRegisterCloakedNotification(ptr long)
 @ stdcall NtUserGetClipboardMetadata(long ptr)
+@ stdcall NtUserGetImeHotKey(long ptr ptr ptr)
+@ stdcall NtUserSetImeHotKey(long long long ptr long)
+@ stdcall NtUserGetIMEShowStatus()
+@ stdcall NtUserBroadcastImeShowStatusChange(ptr long)
+@ stdcall NtUserNotifyIMEStatus(ptr long)

@@ -952,6 +952,10 @@ W32KAPI BOOL    WINAPI NtUserMoveWindow( HWND hwnd, INT x, INT y, INT cx, INT cy
 W32KAPI DWORD   WINAPI NtUserMsgWaitForMultipleObjectsEx( DWORD count, const HANDLE *handles,
                                                           DWORD timeout, DWORD mask, DWORD flags );
 W32KAPI void    WINAPI NtUserNotifyIMEStatus( HWND hwnd, UINT status );
+W32KAPI BOOL    WINAPI NtUserGetImeHotKey( DWORD id, UINT *modifiers, UINT *vkey, HKL *hkl );
+W32KAPI BOOL    WINAPI NtUserSetImeHotKey( DWORD id, UINT modifiers, UINT vkey, HKL hkl, DWORD action );
+W32KAPI BOOL    WINAPI NtUserGetIMEShowStatus(void);
+W32KAPI BOOL    WINAPI NtUserBroadcastImeShowStatusChange( HWND hwnd, BOOL show );
 W32KAPI void    WINAPI NtUserNotifyWinEvent( DWORD event, HWND hwnd, LONG object_id, LONG child_id );
 W32KAPI HWINSTA WINAPI NtUserOpenWindowStation( OBJECT_ATTRIBUTES *attr, ACCESS_MASK access );
 W32KAPI BOOL    WINAPI NtUserOpenClipboard( HWND hwnd, ULONG unk );
