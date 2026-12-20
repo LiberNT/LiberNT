@@ -11,6 +11,7 @@ typedef struct _OOBE_APP
 {
     WCHAR Section[64];
     WCHAR ReplacedBy[64];
+    WCHAR Requires[64];
     WCHAR Name[128];
     WCHAR Url[512];
     WCHAR File[MAX_PATH];
@@ -69,6 +70,38 @@ AreOobeAppsRivals(
 /* The component to install when App, which replaces it, was not installed; NULL when it is still there. */
 POOBE_APP
 FindOobeAppSubstitute(
+    _In_reads_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ const OOBE_APP* App);
+
+POOBE_APP
+FindOobeAppRequirement(
+    _In_reads_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ const OOBE_APP* App);
+
+/* Leaves out the components whose requirement the list does not offer, keeping the order of the others. */
+ULONG
+DropOobeAppsWithoutRequirement(
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count);
+
+VOID
+SelectOobeAppRequirements(
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count);
+
+/* Chosen on its own, or as the requirement of a chosen component when it is not installed yet. */
+BOOL
+IsOobeAppChosen(
+    _In_reads_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ ULONG Index,
+    _In_ BOOL UnattendedOnly);
+
+/* Once the requirement of App has gone through the queue. */
+BOOL
+IsOobeAppRequirementMet(
     _In_reads_(Count) POOBE_APP Apps,
     _In_ ULONG Count,
     _In_ const OOBE_APP* App);
