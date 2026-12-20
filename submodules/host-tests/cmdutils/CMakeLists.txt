@@ -40,3 +40,20 @@ host_extract("${groups}" SOURCE "${cmdtests}/comp.c"
 add_executable(cmdutils_comp_fixture comp_fixture.c "${folder}" "${groups}")
 target_include_directories(cmdutils_comp_fixture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME cmdutils.comp_fixture COMMAND cmdutils_comp_fixture)
+
+set(fc_output "${CMAKE_CURRENT_BINARY_DIR}/fc_output.h")
+host_extract("${fc_output}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/base/applications/cmdutils/fc/fc.c"
+    BLOCKS "#define FC_PATH_LENGTH" "#define FC_MESSAGE_LENGTH" "static CHAR Bytes" "static CHAR Bytes"
+    FUNCTIONS WriteText)
+add_executable(cmdutils_fc_output fc_output.c "${fc_output}")
+target_include_directories(cmdutils_fc_output PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME cmdutils.fc_output COMMAND cmdutils_fc_output)
+
+set(fc_sets "${CMAKE_CURRENT_BINARY_DIR}/fc_sets.h")
+host_extract("${fc_sets}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/base/applications/cmdutils/fc/fc.c"
+    BLOCKS "#define FC_READ_SIZE" "#define FC_READ_SIZE" "#define FC_SAME" "#define FC_ERROR"
+           "typedef struct _FC_OPTIONS" "} FC_FILE" "static FC_FILE Files" "static FC_FILE Files"
+    FUNCTIONS FreeLine DropLines CloseFiles CompareSets)
+add_executable(cmdutils_fc_sets fc_sets.c "${fc_sets}")
+target_include_directories(cmdutils_fc_sets PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME cmdutils.fc_sets COMMAND cmdutils_fc_sets)
