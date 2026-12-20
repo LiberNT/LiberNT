@@ -3340,6 +3340,15 @@ NTSTATUS WINAPI wow64_NtGdiSetColorSpace( UINT *args )
     return NtGdiSetColorSpace( hdc, colorspace );
 }
 
+NTSTATUS WINAPI wow64_NtGdiSetIcmMode( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    ULONG command = get_ulong( &args );
+    ULONG mode = get_ulong( &args );
+
+    return NtGdiSetIcmMode( hdc, command, mode );
+}
+
 NTSTATUS WINAPI wow64_NtGdiGetCharSet( UINT *args )
 {
     HDC hdc = get_handle( &args );

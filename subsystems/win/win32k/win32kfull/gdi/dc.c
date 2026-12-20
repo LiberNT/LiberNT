@@ -202,6 +202,7 @@ W32kDefaultDcAttr(
     Attr->MapMode = MM_TEXT;
     Attr->GraphicsMode = GM_COMPATIBLE;
     Attr->ArcDirection = AD_COUNTERCLOCKWISE;
+    Attr->IcmMode = ICM_OFF;
 }
 
 static

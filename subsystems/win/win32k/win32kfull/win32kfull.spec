@@ -512,3 +512,4 @@
 @ stdcall NtUserHungWindowFromGhostWindow(ptr)
 @ stdcall NtUserImpersonateDdeClientWindow(ptr ptr)
 @ stdcall NtUserRegisterPointerInputTarget(ptr long long long)
+@ stdcall NtGdiSetIcmMode(ptr long long)

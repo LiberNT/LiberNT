@@ -797,6 +797,7 @@ typedef struct _W32K_DC_ATTR
     ULONGLONG AbortProc;
     ULONGLONG Print;
     ULONG ColorSpace;
+    ULONG IcmMode;
 } W32K_DC_ATTR, *PW32K_DC_ATTR;
 
 typedef struct _W32K_GDI_SHARED_MEMORY

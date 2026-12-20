@@ -40,6 +40,7 @@ C_ASSERT(FIELD_OFFSET(DC_ATTR, font_code_page) == FIELD_OFFSET(W32K_DC_ATTR, Fon
 C_ASSERT(FIELD_OFFSET(DC_ATTR, emf) == FIELD_OFFSET(W32K_DC_ATTR, Emf));
 C_ASSERT(FIELD_OFFSET(DC_ATTR, print) == FIELD_OFFSET(W32K_DC_ATTR, Print));
 C_ASSERT(FIELD_OFFSET(DC_ATTR, color_space) == FIELD_OFFSET(W32K_DC_ATTR, ColorSpace));
+C_ASSERT(FIELD_OFFSET(DC_ATTR, icm_mode) == FIELD_OFFSET(W32K_DC_ATTR, IcmMode));
 #endif
 
 #include "wine/list.h"
@@ -2701,14 +2702,12 @@ INT WINAPI SetAbortProc( HDC hdc, ABORTPROC abrtprc )
  */
 INT WINAPI SetICMMode( HDC hdc, INT mode )
 {
-    /* FIXME: Assume that ICM is always off, and cannot be turned on */
-    switch (mode)
-    {
-    case ICM_OFF:   return ICM_OFF;
-    case ICM_ON:    return 0;
-    case ICM_QUERY: return ICM_OFF;
-    }
-    return 0;
+    DC_ATTR *dc_attr;
+
+    if (!(dc_attr = get_dc_attr( hdc ))) return 0;
+    if (mode == ICM_QUERY) return dc_attr->icm_mode;
+    if (mode != ICM_ON && mode != ICM_OFF && mode != ICM_DONE_OUTSIDEDC) return 0;
+    return NtGdiSetIcmMode( hdc, ICM_SET_MODE, mode );
 }
 
 /***********************************************************************

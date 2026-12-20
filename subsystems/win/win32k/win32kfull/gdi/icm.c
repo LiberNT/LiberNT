@@ -116,3 +116,43 @@ NtGdiGetColorSpaceforBitmap(
     W32kDereferenceGdiObject(Bitmap);
     return 0;
 }
+
+#define W32K_ICM_SET_MODE 1
+#define W32K_ICM_SET_CALIBRATE_MODE 2
+#define W32K_ICM_SET_COLOR_MODE 3
+#define W32K_ICM_CHECK_COLOR_MODE 4
+
+/* FIXME: ICM_ON is recorded but no colour transform is applied, which matches only an sRGB display */
+BOOL
+APIENTRY
+NtGdiSetIcmMode(
+    _In_ HDC Handle,
+    _In_ ULONG Command,
+    _In_ ULONG Mode)
+{
+    W32K_DC_ATTR Attr;
+    PW32K_DC Dc;
+
+    if (Command != W32K_ICM_SET_MODE)
+    {
+        /* TODO: ICM_SET_CALIBRATE_MODE, ICM_SET_COLOR_MODE and ICM_CHECK_COLOR_MODE, once colour transforms exist */
+        W32kSetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    if (Mode != ICM_ON && Mode != ICM_OFF && Mode != ICM_DONE_OUTSIDEDC)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    W32kDcReadAttr(Dc, &Attr);
+    Attr.IcmMode = Mode;
+    W32kDcWriteAttr(Dc, &Attr);
+    W32kUnlockDc(Dc);
+    return TRUE;
+}

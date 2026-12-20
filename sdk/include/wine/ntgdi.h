@@ -223,6 +223,7 @@ typedef struct DC_ATTR
     UINT64    abort_proc;          /* AbortProc for printing */
     UINT64    print;               /* client printer info pointer */
     UINT      color_space;         /* selected colour space handle */
+    UINT      icm_mode;            /* ICM_ON, ICM_OFF or ICM_DONE_OUTSIDEDC */
 } DC_ATTR;
 
 struct font_enum_entry
@@ -497,6 +498,10 @@ W32KAPI BOOL     WINAPI NtGdiSetBrushOrg( HDC hdc, INT x, INT y, POINT *prev_org
 W32KAPI UINT     WINAPI NtGdiSetBoundsRect( HDC hdc, const RECT *rect, UINT flags );
 W32KAPI BOOL     WINAPI NtGdiSetColorAdjustment( HDC hdc, const COLORADJUSTMENT *ca );
 W32KAPI BOOL     WINAPI NtGdiSetColorSpace( HDC hdc, HCOLORSPACE colorspace );
+#ifndef ICM_SET_MODE
+#define ICM_SET_MODE 1
+#endif
+W32KAPI BOOL     WINAPI NtGdiSetIcmMode( HDC hdc, ULONG command, ULONG mode );
 W32KAPI INT      WINAPI NtGdiSetDIBitsToDeviceInternal( HDC hdc, INT x_dst, INT y_dst, DWORD cx,
                                                         DWORD cy, INT x_src, INT y_src, UINT startscan,
                                                         UINT lines, const void *bits, const BITMAPINFO *bmi,
