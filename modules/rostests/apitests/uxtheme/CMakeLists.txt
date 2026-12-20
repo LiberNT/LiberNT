@@ -10,6 +10,7 @@ list(APPEND SOURCE
     DrawThemeParentBackground.c
     DrawThemeParentBackgroundEx.c
     FrameMica.c
+    GetThemeMargins.c
     GetThemeParseErrorInfo.c
     MenuTheme.c
     NonClientBorder.c
