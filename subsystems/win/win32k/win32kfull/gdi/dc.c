@@ -1520,6 +1520,43 @@ NtGdiGetDCPoint(
 }
 
 static
+LONG
+W32kDeviceMicrometres(
+    _In_ LONG Size)
+{
+    LONGLONG Micrometres = Size < 0 ? -(LONGLONG)Size : (LONGLONG)Size * 1000;
+
+    ASSERT(Micrometres >= 0);
+    return Micrometres > MAXLONG ? MAXLONG : (LONG)Micrometres;
+}
+
+static
+LONG
+W32kMillimetresToMicrometres(
+    _In_ LONG Millimetres)
+{
+    LONGLONG Micrometres = (LONGLONG)Millimetres * 1000;
+
+    if (Micrometres > MAXLONG)
+        return MAXLONG;
+    if (Micrometres < -(LONGLONG)MAXLONG)
+        return -MAXLONG;
+    return (LONG)Micrometres;
+}
+
+static
+LONG
+W32kMicrometresToMillimetres(
+    _In_ LONG Micrometres)
+{
+    LONGLONG Magnitude = Micrometres < 0 ? -(LONGLONG)Micrometres : (LONGLONG)Micrometres;
+
+    Magnitude = (Magnitude + 500) / 1000;
+    ASSERT(Magnitude <= MAXLONG);
+    return Micrometres < 0 ? -(LONG)Magnitude : (LONG)Magnitude;
+}
+
+static
 VOID
 W32kDcMetrics(
     _In_ PW32K_DC Dc,
@@ -1531,15 +1568,16 @@ W32kDcMetrics(
     Resolution->cx = Resolution->cy = 1;
     if (Dc->Pdev != NULL)
     {
-        Size->cx = (LONG)Dc->Pdev->GdiInfo.ulHorzSize;
-        Size->cy = (LONG)Dc->Pdev->GdiInfo.ulVertSize;
+        Size->cx = W32kDeviceMicrometres((LONG)Dc->Pdev->GdiInfo.ulHorzSize);
+        Size->cy = W32kDeviceMicrometres((LONG)Dc->Pdev->GdiInfo.ulVertSize);
         Resolution->cx = (LONG)Dc->Pdev->GdiInfo.ulHorzRes;
         Resolution->cy = (LONG)Dc->Pdev->GdiInfo.ulVertRes;
     }
     if (Attr->VirtualResolution.cx != 0 && Attr->VirtualSize.cx != 0)
     {
         *Resolution = Attr->VirtualResolution;
-        *Size = Attr->VirtualSize;
+        Size->cx = W32kMillimetresToMicrometres(Attr->VirtualSize.cx);
+        Size->cy = W32kMillimetresToMicrometres(Attr->VirtualSize.cy);
     }
 }
 
@@ -1592,8 +1630,8 @@ W32kSetMapMode(
         return;
 
     W32kDcMetrics(Dc, Attr, &Size, &Resolution);
-    HorzSize = Size.cx;
-    VertSize = Size.cy;
+    HorzSize = W32kMicrometresToMillimetres(Size.cx);
+    VertSize = W32kMicrometresToMillimetres(Size.cy);
     HorzRes = Resolution.cx;
     VertRes = Resolution.cy;
 
@@ -2673,10 +2711,10 @@ W32kDcGetDeviceCaps(
             Result = (INT)Info->ulTechnology;
             break;
         case HORZSIZE:
-            Result = (INT)Info->ulHorzSize;
+            Result = W32kMicrometresToMillimetres(W32kDeviceMicrometres((LONG)Info->ulHorzSize));
             break;
         case VERTSIZE:
-            Result = (INT)Info->ulVertSize;
+            Result = W32kMicrometresToMillimetres(W32kDeviceMicrometres((LONG)Info->ulVertSize));
             break;
         case HORZRES:
             Result = (INT)Info->ulHorzRes;

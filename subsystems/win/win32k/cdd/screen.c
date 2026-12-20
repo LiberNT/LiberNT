@@ -179,12 +179,16 @@ RcddSelectMode(
 
 /* Millimetres of a number of pixels at a logical resolution, to the nearest */
 static ULONG
-RcddMillimetres(
+RcddMicrometres(
    ULONG Pixels,
    ULONG Dpi)
 {
+   ULONGLONG Micrometres;
+
    ASSERT(Dpi != 0);
-   return (ULONG)(((ULONGLONG)Pixels * 254 + Dpi * 5) / (Dpi * 10));
+   Micrometres = ((ULONGLONG)Pixels * 25400 + Dpi / 2) / Dpi;
+   ASSERT(Micrometres <= MAXLONG);
+   return (ULONG)-(LONG)Micrometres;
 }
 
 static VOID
@@ -261,8 +265,8 @@ RcddDescribeDevice(
 {
    GdiInfo->ulVersion = GDI_DRIVER_VERSION;
    GdiInfo->ulTechnology = DT_RASDISPLAY;
-   GdiInfo->ulHorzSize = RcddMillimetres(Mode->VisScreenWidth, Dpi);
-   GdiInfo->ulVertSize = RcddMillimetres(Mode->VisScreenHeight, Dpi);
+   GdiInfo->ulHorzSize = RcddMicrometres(Mode->VisScreenWidth, Dpi);
+   GdiInfo->ulVertSize = RcddMicrometres(Mode->VisScreenHeight, Dpi);
    GdiInfo->ulHorzRes = Mode->VisScreenWidth;
    GdiInfo->ulVertRes = Mode->VisScreenHeight;
    GdiInfo->cBitsPixel = Mode->BitsPerPlane;
