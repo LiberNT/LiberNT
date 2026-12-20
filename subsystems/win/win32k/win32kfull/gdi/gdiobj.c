@@ -789,6 +789,7 @@ NtGdiExtCreatePen(
     LOGBRUSH Logical;
     BOOLEAN HasNegative = FALSE, AllZero = TRUE;
     ULONG Index;
+    ULONG Magnitude = (ULONG)((LONG)Width < 0 ? -(LONGLONG)(LONG)Width : Width);
 
     UNREFERENCED_PARAMETER(Hatch);
     UNREFERENCED_PARAMETER(DibSize);
@@ -796,6 +797,12 @@ NtGdiExtCreatePen(
     UNREFERENCED_PARAMETER(Brush);
 
     if ((StyleCount != 0 || StyleBits != NULL) && (Style & PS_STYLE_MASK) != PS_USERSTYLE)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    if ((Style & PS_ENDCAP_MASK) > PS_ENDCAP_FLAT || (Style & PS_JOIN_MASK) > PS_JOIN_MITER ||
+        (Style & PS_TYPE_MASK) > PS_GEOMETRIC)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
@@ -867,28 +874,32 @@ NtGdiExtCreatePen(
         if (BrushStyle == BS_NULL)
             return NtGdiCreatePen(PS_NULL, 0, 0, NULL);
     }
-    else if (Width != 1 || BrushStyle != BS_SOLID)
+    else if (Magnitude != 1 || BrushStyle != BS_SOLID)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
 
+    Logical.lbStyle = BrushStyle;
+    Logical.lbColor = Color;
+    Logical.lbHatch = ClientHatch;
     switch (BrushStyle)
     {
         case BS_SOLID:
         case BS_HOLLOW:
         case BS_HATCHED:
             break;
+        case BS_PATTERN:
+        case BS_DIBPATTERNPT:
+            /* TODO: validate the pattern bitmap or packed DIB and paint geometric pens with it */
+            Logical.lbColor = 0;
+            break;
         default:
-            /* TODO: pattern and DIB pattern brushes of geometric pens */
             W32kSetLastError(ERROR_INVALID_PARAMETER);
             return NULL;
     }
 
-    Logical.lbStyle = BrushStyle;
-    Logical.lbColor = Color;
-    Logical.lbHatch = ClientHatch;
-    return W32kCreatePen(W32kGdiTypeExtPen, Style, (ULONG)((LONG)Width < 0 ? -(LONGLONG)(LONG)Width : Width), &Logical,
+    return W32kCreatePen(W32kGdiTypeExtPen, Style, Magnitude, &Logical,
                          (Style & PS_STYLE_MASK) == PS_USERSTYLE ? StyleCount : 0, Entries);
 }
 
