@@ -150,41 +150,55 @@ TestLargeTotal(PCWSTR Cmd, PCWSTR Dir)
 }
 
 static void
-TestRecursiveTotals(PCWSTR Cmd, PCWSTR Dir)
+CheckRecursiveTotals(PCWSTR Cmd, PCWSTR Dir)
 {
-    WCHAR Sub[MAX_PATH], File[MAX_PATH], Arguments[MAX_PATH + 32];
+    WCHAR Arguments[MAX_PATH + 32];
     const char *Header, *Line;
     char *Output;
     size_t Length;
-    HANDLE Handle;
-    DWORD Written;
-
-    StringCchPrintfW(Sub, ARRAYSIZE(Sub), L"%s\\sub", Dir);
-    StringCchPrintfW(File, ARRAYSIZE(File), L"%s\\abc.txt", Sub);
-    CreateDirectoryW(Sub, NULL);
-    Handle = CreateFileW(File, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    ok(Handle != INVALID_HANDLE_VALUE, "CreateFileW(%ls) failed with %lu\n", File, GetLastError());
-    if (Handle != INVALID_HANDLE_VALUE)
-    {
-        WriteFile(Handle, "abc", 3, &Written, NULL);
-        CloseHandle(Handle);
-    }
 
     StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"dir /s \"%s\"", Dir);
     Output = RunCmd(Cmd, Arguments, FALSE);
     Header = strstr(Output, "\r\n\r\n     Total Files Listed:\r\n");
     ok(Header != NULL, "no \"Total Files Listed:\" header after a blank line in:\n%s\n", Output);
-    if (Header != NULL)
+    if (Header == NULL)
+        return;
+    Line = Header + 4 + strlen("     Total Files Listed:\r\n");
+    ok(!strncmp(Line, "               1 File(s)              3 bytes\r\n", 46), "file total: \"%.*s\"\n",
+       (int)LineLength(Line), Line);
+    CheckTotal(__LINE__, Line, "               1 File(s)", 1, " bytes");
+    Line += LineLength(Line) + 2;
+    CheckTotal(__LINE__, Line, "               5 Dir(s)", 2, " bytes free");
+    Length = LineLength(Line);
+    ok(!strcmp(Line + Length, "\r\n"), "after the totals: \"%s\"\n", Line + Length);
+}
+
+static void
+TestRecursiveTotals(PCWSTR Cmd, PCWSTR Dir)
+{
+    WCHAR Sub[MAX_PATH], File[MAX_PATH];
+    HANDLE Handle;
+    DWORD Written = 0;
+    BOOL Created, Done;
+
+    StringCchPrintfW(Sub, ARRAYSIZE(Sub), L"%s\\sub", Dir);
+    StringCchPrintfW(File, ARRAYSIZE(File), L"%s\\abc.txt", Sub);
+    Created = CreateDirectoryW(Sub, NULL);
+    ok(Created, "CreateDirectoryW(%ls) failed with %lu\n", Sub, GetLastError());
+    if (!Created)
+        return;
+    Handle = CreateFileW(File, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(Handle != INVALID_HANDLE_VALUE, "CreateFileW(%ls) failed with %lu\n", File, GetLastError());
+    if (Handle == INVALID_HANDLE_VALUE)
     {
-        Line = Header + 4 + strlen("     Total Files Listed:\r\n");
-        ok(!strncmp(Line, "               1 File(s)              3 bytes\r\n", 46), "file total: \"%.*s\"\n",
-           (int)LineLength(Line), Line);
-        CheckTotal(__LINE__, Line, "               1 File(s)", 1, " bytes");
-        Line += LineLength(Line) + 2;
-        CheckTotal(__LINE__, Line, "               5 Dir(s)", 2, " bytes free");
-        Length = LineLength(Line);
-        ok(!strcmp(Line + Length, "\r\n"), "after the totals: \"%s\"\n", Line + Length);
+        RemoveDirectoryW(Sub);
+        return;
     }
+    Done = WriteFile(Handle, "abc", 3, &Written, NULL);
+    ok(Done && Written == 3, "WriteFile wrote %lu of 3 bytes, error %lu\n", Written, GetLastError());
+    CloseHandle(Handle);
+    if (Done && Written == 3)
+        CheckRecursiveTotals(Cmd, Dir);
 
     DeleteFileW(File);
     RemoveDirectoryW(Sub);
