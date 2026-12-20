@@ -290,12 +290,14 @@ Describe(_In_reads_bytes_(Length) const BYTE *Bytes, _In_ INT Length, _Out_write
 {
     ULONG Index;
     INT Flags, Used;
+    BOOLEAN Verdict;
 
     Used = _snprintf(Line, Size, "%d", RtlIsTextUnicode(Bytes, Length, NULL));
     for (Index = 0; Index < ARRAYSIZE(Inputs) && Used < (INT)Size; ++Index)
     {
         Flags = Inputs[Index];
-        Used += _snprintf(Line + Used, Size - Used, " %d:%x", RtlIsTextUnicode(Bytes, Length, &Flags), Flags);
+        Verdict = RtlIsTextUnicode(Bytes, Length, &Flags);
+        Used += _snprintf(Line + Used, Size - Used, " %d:%x", Verdict, Flags);
     }
     Line[Size - 1] = ANSI_NULL;
 }
