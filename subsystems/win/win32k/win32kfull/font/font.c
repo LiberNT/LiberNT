@@ -4928,11 +4928,32 @@ ULONG GreMakeFontDir( DWORD embed, BYTE *buffer, UINT size, const WCHAR *path, U
 /***********************************************************************
  *           NtGdiAddFontResourceW    (win32u.@)
  */
+static volatile LONG public_font_cookie;
+
 INT GreAddFontResourceW( const WCHAR *str, ULONG size, ULONG files, DWORD flags,
                                   DWORD tid, void *dv )
 {
+    INT ret;
+
     if (!font_funcs) return 1;
-    return add_font_resource( str, flags );
+    ret = add_font_resource( str, flags );
+    if (ret && !(flags & FR_PRIVATE)) InterlockedIncrement( &public_font_cookie );
+    return ret;
+}
+
+UINT GreGetPublicFontTableChangeCookie(void)
+{
+    return (UINT)ReadAcquire( &public_font_cookie );
+}
+
+BOOL GreAnyLinkedFonts(void)
+{
+    BOOL ret;
+
+    W32kFontLock( &font_lock );
+    ret = !list_empty( &font_links );
+    W32kFontUnlock( &font_lock );
+    return ret;
 }
 
 HANDLE GreAddFontMemResourceEx( void *ptr, DWORD size, void *dv, ULONG dv_size, DWORD *count )
@@ -4982,8 +5003,12 @@ BOOL GreRemoveFontMemResourceEx( HANDLE handle )
 BOOL GreRemoveFontResourceW( const WCHAR *str, ULONG size, ULONG files, DWORD flags,
                                       DWORD tid, void *dv )
 {
+    BOOL ret;
+
     if (!font_funcs) return TRUE;
-    return remove_font_resource( str, flags );
+    ret = remove_font_resource( str, flags );
+    if (ret && !(flags & FR_PRIVATE)) InterlockedIncrement( &public_font_cookie );
+    return ret;
 }
 
 /***********************************************************************

@@ -676,3 +676,35 @@ W32kMapGdiSharedMemory(
         MmUnmapViewOfSection(Process, Base);
     return Status;
 }
+
+C_ASSERT(sizeof(W32K_GDI_HANDLE_ENTRY) == 24);
+
+NTSTATUS
+APIENTRY
+NtGdiGetEntry(
+    _In_ INT Index,
+    _Out_writes_bytes_(sizeof(W32K_GDI_HANDLE_ENTRY)) PVOID Entry)
+{
+    W32K_GDI_HANDLE_ENTRY Copy;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    /* FIXME: a 32-bit caller expects the 20-byte entry of its own handle table layout */
+    if (Index < 0 || (ULONG)Index >= W32K_GDI_MAX_HANDLE_COUNT || W32kGdiShared == NULL)
+        return STATUS_INVALID_PARAMETER;
+    W32kAcquireGdiShared();
+    Copy = W32kGdiShared->Handles[Index];
+    W32kReleaseGdiShared();
+    _SEH2_TRY
+    {
+        ProbeForWrite(Entry, sizeof(Copy), sizeof(ULONG));
+        RtlCopyMemory(Entry, &Copy, sizeof(Copy));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    return Status;
+}

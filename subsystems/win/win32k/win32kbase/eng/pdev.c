@@ -334,3 +334,15 @@ W32kStartDisplayDevices(VOID)
 
     return W32kPrimaryPdev != NULL ? STATUS_SUCCESS : STATUS_DEVICE_DOES_NOT_EXIST;
 }
+
+DHPDEV
+APIENTRY
+NtGdiGetDhpdev(
+    _In_ HDEV Device)
+{
+    PAGED_CODE();
+
+    /* TODO: the DHPDEV of a user-mode printer driver's PDEV; a display PDEV never gives its driver pointer to user mode */
+    UNREFERENCED_PARAMETER(Device);
+    return NULL;
+}

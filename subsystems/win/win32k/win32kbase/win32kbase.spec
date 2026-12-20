@@ -407,3 +407,5 @@
 @ stdcall W32kGetMonitorRectsLocked(ptr long ptr ptr)
 @ stdcall W32kGetMonitorDpiLocked(ptr)
 @ stdcall W32kGetVirtualScreenLocked(ptr)
+@ stdcall NtGdiGetEntry(long ptr)
+@ stdcall NtGdiGetDhpdev(ptr)

@@ -344,6 +344,8 @@ INT W32kUmfdEscape(_In_ INT InputSize, _In_reads_bytes_opt_(InputSize) PCSTR Inp
 VOID W32kFontHostRegistered(VOID);
 
 UINT GreGetTextCharsetInfo(HDC hdc, FONTSIGNATURE *fs, DWORD flags);
+UINT GreGetPublicFontTableChangeCookie(void);
+BOOL GreAnyLinkedFonts(void);
 HGDIOBJ GreSelectFont(HDC hdc, HGDIOBJ handle);
 BOOL GreEnumFonts(HDC hdc, ULONG type, ULONG win32_compat, ULONG face_name_len, const WCHAR *face_name,
                   ULONG charset, ULONG *count, void *buf);

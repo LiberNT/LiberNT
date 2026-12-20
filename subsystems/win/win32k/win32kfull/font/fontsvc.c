@@ -1034,3 +1034,25 @@ NtGdiGetCharSet(
     ASSERT(CharSet <= 0xFF);
     return ((DWORD)CharSet << 16) | (Attr.FontCodePage & 0xFFFF);
 }
+
+UINT
+APIENTRY
+NtGdiGetPublicFontTableChangeCookie(VOID)
+{
+    return GreGetPublicFontTableChangeCookie();
+}
+
+BOOL
+APIENTRY
+NtGdiAnyLinkedFonts(VOID)
+{
+    return GreAnyLinkedFonts();
+}
+
+BOOL
+APIENTRY
+NtGdiWaitForTextReady(VOID)
+{
+    /* The fonts of the session load synchronously at logon, so text is ready once a caller runs */
+    return TRUE;
+}

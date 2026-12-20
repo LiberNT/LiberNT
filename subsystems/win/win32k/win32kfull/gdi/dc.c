@@ -173,6 +173,8 @@ W32kGdiProcessExit(
     W32kReleaseGdiProcess(GdiProcess);
 }
 
+static volatile LONG W32kVisRgnUniqueness;
+
 static
 VOID
 W32kDefaultDcAttr(
@@ -655,6 +657,7 @@ W32kSetDcVisibleRegion(
     W32kDcWriteAttr(Dc, &Attr);
     ExReleasePushLockExclusiveEx(&Dc->Lock, 0);
     KeLeaveCriticalRegion();
+    InterlockedIncrement(&W32kVisRgnUniqueness);
 }
 
 VOID
@@ -2778,4 +2781,26 @@ NtGdiDrawEscape(
     /* TODO: the draw escapes of printer drivers; until then no escape is implemented */
     W32kUnlockDc(Dc);
     return 0;
+}
+
+ULONG
+APIENTRY
+NtGdiDdQueryVisRgnUniqueness(VOID)
+{
+    return (ULONG)ReadAcquire(&W32kVisRgnUniqueness);
+}
+
+BOOL
+APIENTRY
+NtGdiUpdateTransform(
+    _In_ HDC Handle)
+{
+    PW32K_DC Dc;
+
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    /* The transforms are computed from the DC attributes each time they are used, so none is stale */
+    W32kUnlockDc(Dc);
+    return TRUE;
 }

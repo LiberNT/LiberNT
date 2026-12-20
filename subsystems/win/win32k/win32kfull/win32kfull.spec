@@ -491,3 +491,8 @@
 @ stdcall NtGdiDeleteColorSpace(ptr)
 @ stdcall NtGdiSetColorSpace(ptr ptr)
 @ stdcall NtGdiGetColorSpaceforBitmap(ptr)
+@ stdcall NtGdiGetPublicFontTableChangeCookie()
+@ stdcall NtGdiAnyLinkedFonts()
+@ stdcall NtGdiWaitForTextReady()
+@ stdcall NtGdiDdQueryVisRgnUniqueness()
+@ stdcall NtGdiUpdateTransform(ptr)
