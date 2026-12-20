@@ -14,6 +14,13 @@ target_compile_features(ntfs_volume_flush PRIVATE cxx_std_11)
 target_compile_options(ntfs_volume_flush PRIVATE -fshort-wchar)
 add_test(NAME ntfs.volume_flush COMMAND ntfs_volume_flush)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/lazy_flush.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new/env/km/km.cpp
+    FUNCTIONS NtfsCacheFlushSome NtfsCacheLazyWorker)
+add_executable(ntfs_lazy_flush t_lazy_flush.c ${CMAKE_CURRENT_BINARY_DIR}/lazy_flush.h)
+target_include_directories(ntfs_lazy_flush PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ntfs.lazy_flush COMMAND ntfs_lazy_flush)
+
 set(journal "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/usn.c")
 host_c_test(NAME ntfs.write_stamp SOURCE t_write_stamp.c COMPONENT ntfs SOURCES "${journal}")
 host_c_test(NAME ntfs.transfer SOURCE t_transfer.c COMPONENT ntfs SOURCES "${journal}")
