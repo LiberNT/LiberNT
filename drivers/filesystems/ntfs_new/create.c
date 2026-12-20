@@ -3951,6 +3951,14 @@ LookupName:
     {
         FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
     }
+    if (!OpenTargetDirectory && NtfsUsnActive(VolCB))
+    {
+        ULONG UsnReason = (FileExisted ? 0 : USN_REASON_FILE_CREATE) | (StreamCreated ? USN_REASON_STREAM_CHANGE : 0);
+
+        if (Overwritten)
+            UsnReason |= NamedDataStream ? USN_REASON_NAMED_DATA_TRUNCATION : USN_REASON_DATA_TRUNCATION;
+        NtfsUsnPostChange(VolCB, FileCB, UsnReason, NULL);
+    }
     Status = (OplockStatus == STATUS_OPLOCK_BREAK_IN_PROGRESS) ? OplockStatus : STATUS_SUCCESS;
     Irp->IoStatus.Status = Status;
     IoCompleteRequest(Irp, IO_DISK_INCREMENT);
