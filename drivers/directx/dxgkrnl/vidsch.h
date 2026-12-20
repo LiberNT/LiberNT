@@ -15,7 +15,7 @@
  *   - ISR-level interrupt notification and DPC-level completion processing
  *   - VSync-synchronized flip/present operations
  *
- * Windows 11 routes scheduling through dxgmms2.sys. ReactOS keeps it inline
+ * Windows 11 routes scheduling through dxgmms2.sys. LiberNT keeps it inline
  * in dxgkrnl.sys so scheduler state shares the adapter lifetime.
  */
 

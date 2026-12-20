@@ -6084,7 +6084,7 @@ DxgkpRedirectionSurfaceControl(
 /* ========================================================================
  * DxgkpDisplayDispatch -- IRP_MJ_DEVICE_CONTROL handler for \Device\Video0
  *
- * Handles IOCTL_VIDEO_* requests from framebuf.dll and win32ss.
+ * Handles IOCTL_VIDEO_* requests from cdd and win32k.
  * ====================================================================== */
 static NTSTATUS
 NTAPI
@@ -6111,9 +6111,9 @@ DxgkpDisplayDispatch(
         case IOCTL_VIDEO_INIT_WIN32K_CALLBACKS:
         {
             /*
-             * win32ss sends this to register its VideoPortCallout callback
+             * win32k sends this to register its VideoPortCallout callback
              * and retrieve the physical device object.  We fill in the PDO
-             * from the adapter so win32ss can use it for PnP queries.
+             * from the adapter so win32k can use it for PnP queries.
              */
             PVIDEO_WIN32K_CALLBACKS Callbacks =
                 (PVIDEO_WIN32K_CALLBACKS)Irp->AssociatedIrp.SystemBuffer;
@@ -6190,12 +6190,12 @@ DxgkpDisplayDispatch(
         case IOCTL_VIDEO_ENUM_MONITOR_PDO:
         {
             /*
-             * win32ss calls this to get a POINTER to an array of
+             * win32k calls this to get a POINTER to an array of
              * VIDEO_MONITOR_DEVICE structures.  The output buffer is
              * &pMonitorDevices (a pointer-sized slot).
              *
-             * The caller (EngpUpdateMonitorDevices) will iterate until
-             * it finds pdo==NULL, then free the array with ExFreePool.
+             * The caller walks it up to the entry whose pdo is NULL, then
+             * frees the array with ExFreePool.
              */
             DXGKRNL_TRACE("DxgkpDisplayDispatch: IOCTL_VIDEO_ENUM_MONITOR_PDO\n");
 
@@ -6345,7 +6345,7 @@ DxgkpDisplayDispatch(
         case IOCTL_VIDEO_MAP_VIDEO_MEMORY:
         {
             /*
-             * framebuf.dll requests a mapping of the video framebuffer.
+             * The display driver requests a mapping of the video framebuffer.
              *
              * For DOD (Display Only Driver) miniports like viogpudo, there
              * is no memory-mapped framebuffer BAR.  The GPU uses
@@ -6424,7 +6424,7 @@ DxgkpDisplayDispatch(
 
                 /*
                  * Allocate the system-memory primary from NonPagedPool. This
-                 * is where framebuf.dll and cdd render completed GDI updates.
+                 * is where cdd renders completed GDI updates.
                  */
                 FbVa = ExAllocatePoolZero(NonPagedPool, FbSize, TAG_DXGK_DISPLAY);
                 if (FbVa == NULL)
@@ -8288,7 +8288,7 @@ DxgkpDisplayCreateVideoDevice(
  * Called after DxgkAdapterStart succeeds.  Creates a \Device\VideoN
  * device object (trying Video0 first, then Video1, Video2, etc. if
  * the name is already taken by videoprt / VGA) and populates the
- * registry entries so that win32ss can discover the WDDM adapter.
+ * registry entries so that win32k can discover the WDDM adapter.
  *
  * When another driver (typically videoprt for the VGA/BIOS framebuffer)
  * already owns \Device\Video0, we:
@@ -8643,9 +8643,8 @@ DxgkDisplayUnregister(
 /* ========================================================================
  * DxgkpDisplayPnpDispatch -- IRP_MJ_PNP handler for \Device\Video0
  *
- * Handles PnP IRPs that win32ss sends to the display device object.
- * In particular, EngpPnPTargetRelationRequest sends
- * IRP_MN_QUERY_DEVICE_RELATIONS(TargetDeviceRelation) which must return
+ * Handles PnP IRPs that win32k sends to the display device object.
+ * In particular, its IRP_MN_QUERY_DEVICE_RELATIONS(TargetDeviceRelation) must return
  * a DEVICE_RELATIONS pointing to the physical device object.
  * ====================================================================== */
 static NTSTATUS

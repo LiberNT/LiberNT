@@ -1598,7 +1598,7 @@ DxgkpEnsureBaseNamedObjectsDirectory(VOID)
 
     /* Native WDDM miniports may publish permanent synchronization objects
      * from their system-context CreateContext path.  That path runs before
-     * basesrv creates the session-zero namespace during ReactOS boot. */
+     * basesrv creates the session-zero namespace during LiberNT boot. */
     InitializeObjectAttributes(&ObjectAttributes,
                                (PUNICODE_STRING)&DirectoryName,
                                OBJ_CASE_INSENSITIVE | OBJ_OPENIF |

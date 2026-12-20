@@ -74,7 +74,7 @@
 /*
  * d3dukmdt.h (pulled in transitively by d3dkmddi.h) uses UINT before any
  * kernel header defines that type.  windef.h supplies it via minwindef.h.
- * This is safe in kernel mode — other ReactOS kernel drivers do the same.
+ * This is safe in kernel mode — other LiberNT kernel drivers do the same.
  */
 #include <windef.h>
 
@@ -93,7 +93,7 @@
 #include <libernt/drivers/directx/dxgmms2.h>
 #include "d3dkmt.h"
 
-/* ---- ReactOS WDDM private adapter-level interface ---------------------- */
+/* ---- LiberNT WDDM private adapter-level interface ---------------------- */
 #include <libernt/rddm/rxgkinterface.h>
 
 struct _DXGK_REDIRECTION_SURFACE_CREATE;
@@ -383,7 +383,7 @@ struct _DXGKRNL_MINIPORT_CONTEXT
     BOOLEAN                     UseDodLayout;
 
     /* TRUE for the in-box basic-display fallback miniport (softgpu) —
-     * the ReactOS equivalent of Windows' MSBDD.  The fallback only holds
+     * the LiberNT equivalent of Windows' MSBDD.  The fallback only holds
      * the boot display until a real miniport acquires POST display
      * ownership, at which point dxgkrnl stops it (see
      * DxgkCbAcquirePostDisplayOwnership).  OS-side policy knob only; no
@@ -1228,7 +1228,7 @@ struct _DXGKRNL_ADAPTER
     /*
      * Shadow framebuffer tracking for DOD (Display Only Driver) present path.
      * ShadowFb is the kernel VA of the NonPagedPool shadow framebuffer that
-     * framebuf.dll renders into. ShadowFbPitch is the byte stride and
+     * cdd renders into. ShadowFbPitch is the byte stride and
      * ShadowFbSize is the total byte count.
      * Set during IOCTL_VIDEO_MAP_VIDEO_MEMORY; cleared at adapter stop.
      */
@@ -4316,14 +4316,14 @@ NTAPI
 DxgkVidPnAnySourceExclusivelyOwned(VOID);
 
 /* ========================================================================
- * Function prototypes — display.c  (WDDM ↔ win32ss display bridge)
+ * Function prototypes — display.c  (WDDM ↔ win32k display bridge)
  * ====================================================================== */
 
 /*
  * DxgkDisplayRegister
  *
  * Creates \Device\Video0 and populates DEVICEMAP\VIDEO registry entries
- * so that win32ss can discover the WDDM adapter.  Called from
+ * so that win32k can discover the WDDM adapter.  Called from
  * DxgkAdapterStart after the miniport has been successfully started.
  */
 NTSTATUS

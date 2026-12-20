@@ -85,7 +85,7 @@
     DPRINT1("DXGKRNL: ERROR: " fmt, ##__VA_ARGS__)
 
 /*
- * DxgkRosAssert
+ * DxgkAssertOrBugCheck
  *
  * Internal assertion helper used during development. In a free build this
  * compiles to nothing; in a checked build it will bugcheck with a unique
@@ -97,21 +97,21 @@
  */
 #if DBG
 FORCEINLINE VOID
-DxgkRosAssert(
+DxgkAssertOrBugCheck(
     _In_ BOOLEAN Expr,
     _In_ ULONG   BugCode)
 {
     if (!Expr)
     {
         /*
-         * Use KeBugCheckEx with a ReactOS-reserved bugcheck code so that
+         * Use KeBugCheckEx with a LiberNT-reserved bugcheck code so that
          * crash dumps are clearly labelled. Parameters:
          *   P1 = DXGKRNL_POOL_TAG ('XgxD') as a breadcrumb
          *   P2 = caller-supplied subcode
          *   P3 = 0 (reserved)
          *   P4 = 0 (reserved)
          *
-         * 0x00000170 is not yet assigned to any public ReactOS or Windows
+         * 0x00000170 is not yet assigned to any public LiberNT or Windows
          * driver bugcheck; treat it as a private dxgkrnl assertion stop.
          */
         KeBugCheckEx(0x00000170,
@@ -122,10 +122,10 @@ DxgkRosAssert(
     }
 }
 #else
-#define DxgkRosAssert(Expr, BugCode) ((void)0)
+#define DxgkAssertOrBugCheck(Expr, BugCode) ((void)0)
 #endif /* DBG */
 
-/* Sub-codes for DxgkRosAssert */
+/* Sub-codes for DxgkAssertOrBugCheck */
 #define DXGKRNL_BUGCHECK_INIT_FAILURE       0x0001
 #define DXGKRNL_BUGCHECK_NULL_ADAPTER       0x0002
 #define DXGKRNL_BUGCHECK_BAD_DEVICE_EXT     0x0003

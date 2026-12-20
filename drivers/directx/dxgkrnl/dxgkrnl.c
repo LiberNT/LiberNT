@@ -564,7 +564,7 @@ DxgkpScreenLogRequested(VOID)
 
 /*
  * Exported build and bugcheck state consumed as data by dxgmms2. The Windows
- * 11 public symbols and consumer accesses define the widths; retail ReactOS
+ * 11 public symbols and consumer accesses define the widths; retail LiberNT
  * is neither an internal nor a checked Microsoft build.
  */
 ULONG g_DxgMmsBugcheckExportIndex = 2;
@@ -595,7 +595,7 @@ BOOLEAN g_bVSyncEnabledForLogging = FALSE;
 
 /*
  * The native dxgmms2 consumer treats a false result as a request to skip its
- * optional telemetry event. ReactOS has no equivalent provider or rate-limit
+ * optional telemetry event. LiberNT has no equivalent provider or rate-limit
  * policy, so keep the ABI available while declining every event.
  */
 BOOLEAN
@@ -622,7 +622,7 @@ DxgkD3dkmtNotSupported(
 /*
  * Layout-free TDR policy query consumed by dxgmms2. The public symbol fixes a
  * no-argument BOOLEAN contract, and the native entry reads only the enabled
- * policy state. ReactOS derives that state from its documented TdrLevel value.
+ * policy state. LiberNT derives that state from its documented TdrLevel value.
  */
 BOOLEAN
 NTAPI
@@ -1152,7 +1152,7 @@ TdrAllowToDebugEngineTimeout(
  * TdrCollectDbgInfoStage1 / TdrCollectDbgInfoStage2
  *
  * Collect debug information about a GPU hang.  Depends on watchdog.sys
- * infrastructure which is not present in ReactOS.  Stubs for now.
+ * infrastructure which is not present in LiberNT.  Stubs for now.
  */
 NTSTATUS
 NTAPI
@@ -1208,7 +1208,7 @@ DxgkVidMmAllowFailOnOfferReclaimErrors(VOID)
 {
     /*
      * Windows 11 returns TRUE when no current adapter exists and otherwise
-     * evaluates an adapter policy. ReactOS has no corresponding public policy
+     * evaluates an adapter policy. LiberNT has no corresponding public policy
      * input yet, so keep the no-fail permissive result without importing a
      * private native layout.
      */
@@ -1311,7 +1311,7 @@ DpiSetSchedulerCallbackState(
 /* ========================================================================
  * SQM telemetry stubs
  *
- * Software Quality Metrics instrumentation.  No-op stubs for ReactOS.
+ * Software Quality Metrics instrumentation.  No-op stubs for LiberNT.
  * ====================================================================== */
 
 NTSTATUS
@@ -1405,7 +1405,7 @@ DxgkSqmGenericString(
 }
 
 /*
- * DxgkSqmOptedIn — returns FALSE (no SQM telemetry in ReactOS).
+ * DxgkSqmOptedIn — returns FALSE (no SQM telemetry in LiberNT).
  */
 BOOLEAN
 NTAPI
@@ -1431,7 +1431,7 @@ DxgkSqmSetDword(
 /* ========================================================================
  * ETW tracing stubs
  *
- * Event Tracing for Windows instrumentation.  No-op stubs for ReactOS.
+ * Event Tracing for Windows instrumentation.  No-op stubs for LiberNT.
  * ====================================================================== */
 
 /*

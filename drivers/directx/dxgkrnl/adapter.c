@@ -1090,7 +1090,7 @@ DxgkpRetainAndStopBasicDisplayFallback(
 }
 
 /*
- * ReactOS exposes one XPDM-style win32ss display bridge.  A miniport owns that
+ * LiberNT exposes one XPDM-style win32k display bridge.  A miniport owns that
  * bridge only after it has claimed POST display ownership through the public
  * callback.  A full WDDM adapter that deliberately starts without claiming
  * POST remains available through its adapter interface, while BasicDisplay (or
@@ -1188,7 +1188,7 @@ DxgkpShouldRegisterDisplayBridge(
     if (!RegisterDisplayBridge)
     {
         DXGKRNL_WARN("DISPLAY_BRIDGE: adapter %p did not claim POST ownership; "
-                     "owner %p retains the win32ss desktop bridge\n",
+                     "owner %p retains the win32k desktop bridge\n",
                      Claimant,
                      Owner);
     }
@@ -5790,7 +5790,7 @@ NTSTATUS APIENTRY DxgkCbWriteDeviceSpace(HANDLE, ULONG, PVOID, ULONG, ULONG, PUL
  * DXGK_INTERFACE callbacks supplied to WDDM miniports.
  *
  * A callback with an explicit "Unavailable" suffix is a deliberate failure
- * boundary for a subsystem that ReactOS does not yet provide.  Keep such
+ * boundary for a subsystem that LiberNT does not yet provide.  Keep such
  * callbacks deterministic and never turn them into success placeholders.
  * ====================================================================== */
 
@@ -6145,7 +6145,7 @@ DxgkCbGetCaptureAddress(
 }
 
 /*
- * ReactOS has no graphics ETW provider yet.  The WDDM callback has no return
+ * LiberNT has no graphics ETW provider yet.  The WDDM callback has no return
  * value, so retain the ABI slot while deliberately dropping the event.  Do
  * not advertise this as diagnostic parity.
  */
@@ -6812,7 +6812,7 @@ DxgkpPowerRuntimeDevicePowerRequiredCallback(
     PDXGKRNL_ADAPTER Adapter = (PDXGKRNL_ADAPTER)Context;
 
     /*
-     * ReactOS does not yet drive a D-state request from here.  Reporting the
+     * LiberNT does not yet drive a D-state request from here.  Reporting the
      * device as powered on keeps PoFx's device-level state consistent with
      * the adapter, which is started and in D0 for the whole registration
      * lifetime; the alternative would be to leave PoFx waiting forever.
@@ -7023,7 +7023,7 @@ DxgkpInitializePowerManagement(
         Target->IdleStateCount = Info->StateCount;
         Target->IdleStates = States;
         /* The deepest state a component can be woken from is the deepest it
-         * declares; ReactOS has no per-state wake capability to narrow it. */
+         * declares; LiberNT has no per-state wake capability to narrow it. */
         Target->DeepestWakeableIdleState = Info->StateCount - 1;
         if (Info->Flags.TransitionTo_F0_OnDx)
             Target->Flags |= PO_FX_COMPONENT_FLAG_F0_ON_DX;
@@ -7392,7 +7392,7 @@ DxgkCbCompleteFStateTransition(
     }
 }
 
-/* Reserved system callback; ReactOS owns no P-state transition transaction. */
+/* Reserved system callback; LiberNT owns no P-state transition transaction. */
 static VOID
 APIENTRY
 DxgkCbCompletePStateTransitionSuppressed(
@@ -7614,7 +7614,7 @@ DxgkCbMitigatedRangeUpdateSuppressed(
 }
 
 /*
- * Hardware-context invalidation is a scheduler-owned operation.  ReactOS
+ * Hardware-context invalidation is a scheduler-owned operation.  LiberNT
  * does not advertise hardware queues or own their invalidation/cleanup
  * transaction, so validate the public envelope and fail without changing
  * an ordinary context.
@@ -8241,7 +8241,7 @@ DxgkCbUnmapMdlFromIoMmuSuppressed(
 }
 
 /*
- * ReactOS has no bounded diagnostic ingestion sink.  Validate the public
+ * LiberNT has no bounded diagnostic ingestion sink.  Validate the public
  * WDDM envelope at the callback's DISPATCH_LEVEL ceiling, but never claim
  * that an event was recorded.
  */
@@ -9997,7 +9997,7 @@ DxgkCbFreeContiguousMemory(
  * DxgkCbAllocatePagesForMdl
  *
  * Provides the WDDM 2.4 MmAllocatePagesForMdlEx-equivalent allocation
- * service.  ReactOS does not yet expose a graphics IOMMU domain, so the
+ * service.  LiberNT does not yet expose a graphics IOMMU domain, so the
  * IOMMU map/unmap callbacks are explicit unavailable boundaries and adapters
  * continue to report the IOMMU capability as unsupported.  On that truthful
  * identity-domain path, the MDL returned here describes the physical pages
@@ -12050,7 +12050,7 @@ DxgkCbIndicateChildStatus(
  * DxgkCbQueryServices
  *
  * Returns only service interfaces backed by an actual dxgkrnl provider.
- * Debug-report, AGP, and the former ReactOS selector-1 bus extension remain
+ * Debug-report, AGP, and the private selector-1 bus extension remain
  * unavailable rather than publishing callback tables with no consumer.
  */
 #if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
@@ -12239,7 +12239,7 @@ DxgkpFeatureQueryInterface(
  * transitions in a timed operation so the OS can bound them.  The deadline
  * runs from TimedOperationStart on the tick count and is capped at
  * DXGK_TIMED_OPERATION_TIMEOUT_MAX_SECONDS.  Windows escalates an OsHandled
- * expiry into a TDR; ReactOS reports it once, marks the operation and
+ * expiry into a TDR; LiberNT reports it once, marks the operation and
  * returns STATUS_TIMEOUT so the miniport's own fallback runs.
  */
 static VOID
@@ -12552,7 +12552,7 @@ DxgkpTimedOperationWaitForSingleObject(
  * DxgkServicesDebugReport
  *
  * A miniport files a report when it decides hardware or firmware misbehaved.
- * Windows spools it for Online Crash Analysis; ReactOS has no consumer, so
+ * Windows spools it for Online Crash Analysis; LiberNT has no consumer, so
  * the code and arguments go to the debug log -- where a failed start is
  * diagnosed anyway -- and the secondary data is only counted.
  */
@@ -13551,7 +13551,7 @@ DxgkpAcquirePostDisplayOwnership(
              * cold-start its display pipeline.  Native
              * DpiAcquirePostDisplayOwnership returns the empty descriptor for
              * a non-POST device; it does not make the software fallback the
-             * permanent display owner.  ReactOS has one win32ss bridge, so
+             * permanent display owner.  LiberNT has one win32k bridge, so
              * hand that bridge to the first full miniport even when the
              * firmware supplied no framebuffer.  The retained fallback is
              * restarted if claimant startup subsequently fails.
@@ -15212,7 +15212,7 @@ DxgkAdapterStart(
     RtlZeroMemory(&Progress, sizeof(Progress));
     AdapterStart100ns = DxgkpTraceNow100ns();
 
-    DxgkRosAssert(Adapter != NULL, DXGKRNL_BUGCHECK_NULL_ADAPTER);
+    DxgkAssertOrBugCheck(Adapter != NULL, DXGKRNL_BUGCHECK_NULL_ADAPTER);
     if (Adapter->MiniportRemoveDeviceComplete ||
         Adapter->MiniportDeviceContext == NULL ||
         InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) == 0)
@@ -16129,16 +16129,14 @@ DxgkAdapterStart(
     }
 
     /*
-     * Register the display device with win32ss.
+     * Register the display device with win32k.
      * This creates \Device\Video0, writes the DEVICEMAP\VIDEO registry
-     * entries, and writes InstalledDisplayDrivers=cdd for full WDDM
-     * adapters (framebuf for display-only fallback) so that win32ss
-     * EngpUpdateGraphicsDeviceList can discover the adapter and load the
-     * matching display driver.
+     * entries, and writes InstalledDisplayDrivers=cdd so that win32k
+     * enumerates the adapter and loads cdd for it.
      *
      * On Windows, dxgkrnl registers with the display subsystem through a
-     * different mechanism; on ReactOS we emulate the XPDM device discovery
-     * path that win32ss expects.
+     * different mechanism; on LiberNT we emulate the XPDM device discovery
+     * path that win32k expects.
      */
     if (DxgkAdapterStartRoleRequiresDisplayPipeline(Role))
     {
@@ -16829,7 +16827,7 @@ DxgkpAdapterStopInternal(
 
     PAGED_CODE();
 
-    DxgkRosAssert(Adapter != NULL, DXGKRNL_BUGCHECK_NULL_ADAPTER);
+    DxgkAssertOrBugCheck(Adapter != NULL, DXGKRNL_BUGCHECK_NULL_ADAPTER);
     if (ReleasedPostDisplayInformation != NULL)
     {
         RtlZeroMemory(ReleasedPostDisplayInformation,
@@ -17072,7 +17070,7 @@ DxgkpAdapterStopInternal(
     }
     VidSchDestroy(Adapter);
 
-    /* Unregister the display device from win32ss. */
+    /* Unregister the display device from win32k. */
     DxgkDisplayUnregister(Adapter);
     if (Adapter->DeviceInterfaceEnabled &&
         NT_SUCCESS(IoSetDeviceInterfaceState(&Adapter->DeviceInterfaceName, FALSE)))
@@ -17156,7 +17154,7 @@ DxgkAdapterRemove(
 
     PAGED_CODE();
 
-    DxgkRosAssert(Adapter != NULL, DXGKRNL_BUGCHECK_NULL_ADAPTER);
+    DxgkAssertOrBugCheck(Adapter != NULL, DXGKRNL_BUGCHECK_NULL_ADAPTER);
 
     DXGKRNL_TRACE("DxgkAdapterRemove: Adapter %p State=%d\n",
                   Adapter, Adapter->State);
@@ -17435,7 +17433,7 @@ DxgkpDeleteRemovedAdapterFdo(_In_ PDXGKRNL_ADAPTER Adapter)
     PDXGKRNL_MINIPORT_CONTEXT MpCtx;
     KIRQL OldIrql;
 
-    DxgkRosAssert(Adapter != NULL, DXGKRNL_BUGCHECK_NULL_ADAPTER);
+    DxgkAssertOrBugCheck(Adapter != NULL, DXGKRNL_BUGCHECK_NULL_ADAPTER);
     MpCtx = Adapter->MiniportContext;
     FunctionalDeviceObject = Adapter->FunctionalDeviceObject;
     if (Adapter->LowerDeviceObject != NULL)
@@ -17446,13 +17444,13 @@ DxgkpDeleteRemovedAdapterFdo(_In_ PDXGKRNL_ADAPTER Adapter)
     DXGKRNL_TRACE("DxgkpDeleteRemovedAdapterFdo: deleting FDO %p\n", FunctionalDeviceObject);
     IoDeleteDevice(FunctionalDeviceObject);
     KeAcquireSpinLock(&MpCtx->AdapterListLock, &OldIrql);
-    DxgkRosAssert(MpCtx->AdapterCount > 0, DXGKRNL_BUGCHECK_BAD_DEVICE_EXT);
+    DxgkAssertOrBugCheck(MpCtx->AdapterCount > 0, DXGKRNL_BUGCHECK_BAD_DEVICE_EXT);
     MpCtx->AdapterCount--;
     KeReleaseSpinLock(&MpCtx->AdapterListLock, OldIrql);
 }
 
 /* A native Windows dump rooted at dxgkrnl!DpiFdoHandleSurpriseRemoval uses
- * VIDEO_DXGKRNL_FATAL_ERROR (0x113), subtype 0x19.  ReactOS has no dxgkrnl
+ * VIDEO_DXGKRNL_FATAL_ERROR (0x113), subtype 0x19.  LiberNT has no dxgkrnl
  * graceful-reboot handoff, so this is the closest non-silent containment for
  * the documented "no more miniport DDIs and reboot" failure contract. */
 static DECLSPEC_NORETURN VOID
@@ -19747,7 +19745,7 @@ DxgkInitializeEx(
  * Size-less wrapper around DxgkInitializeEx.  Derives the readable append-only
  * prefix from the caller's declared DDI version instead of using dxgkrnl's
  * compile-time structure size.
- * Reached through the public displib entry, which resolves this ReactOS-owned
+ * Reached through the public displib entry, which resolves this LiberNT-owned
  * registration target through the dxgkrnl control-device protocol.
  *
  * IRQL: PASSIVE_LEVEL

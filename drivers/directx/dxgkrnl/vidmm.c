@@ -3149,7 +3149,7 @@ DxgkVidMmDereferenceAllocation(
 
 /*
  * External dxgmms2 lifetime boundary. The caller transfers one live
- * allocation reference; ReactOS keeps the object layout private and releases
+ * allocation reference; LiberNT keeps the object layout private and releases
  * that reference through the same VidMm primitive used by in-module callers.
  */
 VOID
@@ -3564,7 +3564,7 @@ DxgkVidMmValidateSharedResourceOwner(
 
 /*
  * External dxgmms2 lifetime boundary. The caller transfers one live resource
- * reference; destruction and rundown remain owned by the ReactOS VidMm
+ * reference; destruction and rundown remain owned by the LiberNT VidMm
  * reference model.
  */
 VOID
