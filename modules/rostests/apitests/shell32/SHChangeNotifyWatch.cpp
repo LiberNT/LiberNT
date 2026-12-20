@@ -7,6 +7,8 @@
 
 #include "shelltest.h"
 #include <strsafe.h>
+#include <atlwin.h>
+#include "../../../../dll/win32/shell32/shelldesktop/CChangeNotifyServer.h"
 
 #define WATCH_DIRS      4
 #define WATCH_FILES     8
@@ -284,4 +286,93 @@ START_TEST(SHChangeNotifyBroker)
         DestroyWindow(hwnd);
     ILFree(const_cast<LPITEMIDLIST>(Entries[0].pidl));
     ILFree(const_cast<LPITEMIDLIST>(Entries[1].pidl));
+}
+
+// A local server makes rejection deterministic without modifying the desktop.
+struct RejectServer
+{
+    UINT RejectAt, Requests, Rollbacks;
+    ULONG ActiveId;
+    HWND Broker;
+};
+
+static LRESULT CALLBACK
+RejectProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM lParam)
+{
+    RejectServer *Server = reinterpret_cast<RejectServer *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (Server && Msg == CN_REGISTER)
+    {
+        ++Server->Requests;
+        // Both windows run on this thread, so no cross-process mapping is needed.
+        LPREGENTRY Entry = reinterpret_cast<LPREGENTRY>(wParam);
+        ok(Entry->nRegID == Server->ActiveId, "Unexpected request ID %u\n", Entry->nRegID);
+        BOOL Accept = Server->Requests < Server->RejectAt;
+        if (Accept)
+            Server->ActiveId = 123;
+        // Match OnRegister on storage failure, including loss of the reply ID.
+        Entry->nRegID = Accept ? Server->ActiveId : INVALID_REG_ID;
+        return Accept;
+    }
+    if (Server && Msg == CN_UNREGISTER)
+    {
+        ++Server->Rollbacks;
+        ok(IsWindow(Server->Broker), "Client destroyed a server-owned broker\n");
+        if (!Server->ActiveId || wParam != Server->ActiveId)
+            return FALSE;
+        Server->ActiveId = INVALID_REG_ID;
+        DestroyWindow(Server->Broker);
+        return TRUE;
+    }
+    return DefWindowProcW(hwnd, Msg, wParam, lParam);
+}
+
+START_TEST(SHChangeNotifyReject)
+{
+    WNDCLASSW wc = {};
+    wc.lpfnWndProc = RejectProc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"SHChangeNotifyReject";
+    if (!RegisterClassW(&wc))
+    {
+        ok(FALSE, "RegisterClassW failed with %lu\n", GetLastError());
+        return;
+    }
+    RejectServer State = {};
+    HWND Server = CreateWindowW(wc.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE,
+                                NULL, wc.hInstance, NULL);
+    ok(Server != NULL, "Could not create test server\n");
+    if (Server)
+        SetWindowLongPtrW(Server, GWLP_USERDATA, (LONG_PTR)&State);
+    for (UINT RejectAt = 1; Server && RejectAt <= 2; ++RejectAt)
+    {
+        ZeroMemory(&State, sizeof(State));
+        State.RejectAt = RejectAt;
+        State.Broker = SHCreateDefaultWorkerWindow();
+        ok(State.Broker != NULL, "Could not create broker\n");
+        if (!State.Broker)
+            break;
+        ULONG Id = INVALID_REG_ID;
+        for (UINT i = 0; i < RejectAt; ++i)
+        {
+            REGENTRY Entry = {};
+            Entry.dwMagic = REGENTRY_MAGIC;
+            Entry.cbSize = sizeof(Entry);
+            Entry.nRegID = Id;
+            Entry.hwndBroker = HandleToLong(State.Broker);
+            Id = SubmitChangeNotifyWatch(Server, GetCurrentProcessId(), &Entry, &Entry,
+                                         Id, State.Broker);
+            if (!Id)
+                break;
+        }
+        ok(State.Requests == RejectAt, "Expected %u requests, got %u\n", RejectAt, State.Requests);
+        ok(!Id, "Rejection %u returned ID %lu\n", RejectAt, Id);
+        ok(State.Rollbacks == RejectAt - 1, "Rejection %u sent %u rollbacks\n", RejectAt, State.Rollbacks);
+        ok(!State.ActiveId, "Registration %lu leaked\n", State.ActiveId);
+        ok(!IsWindow(State.Broker), "Rejection %u leaked its broker\n", RejectAt);
+        if (IsWindow(State.Broker))
+            DestroyWindow(State.Broker);
+    }
+    if (Server)
+        DestroyWindow(Server);
+    UnregisterClassW(wc.lpszClassName, wc.hInstance);
 }

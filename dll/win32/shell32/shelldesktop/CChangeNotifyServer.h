@@ -91,6 +91,24 @@ typedef struct HANDBAG
 #define REGENTRY_MAGIC 0xB0B32D1E
 #define HANDBAG_MAGIC 0xFACEB00C
 
+// A rejection can clear the reply ID. Keep the previous ID for rollback.
+inline ULONG
+SubmitChangeNotifyWatch(HWND hwndServer, DWORD dwOwnerPID, HANDLE hRegEntry,
+                        LPREGENTRY entry, ULONG nRegID, HWND hwndBroker)
+{
+    BOOL accepted = entry && SendMessageW(hwndServer, CN_REGISTER, (WPARAM)hRegEntry, dwOwnerPID);
+    if (!accepted)
+    {
+        if (nRegID != INVALID_REG_ID)
+            SendMessageW(hwndServer, CN_UNREGISTER, nRegID, 0);
+        else if (hwndBroker)
+            DestroyWindow(hwndBroker);
+        return INVALID_REG_ID;
+    }
+
+    return entry->nRegID;
+}
+
 HRESULT CChangeNotifyServer_CreateInstance(REFIID riid, void **ppv);
 
 #define WORKER_STYLE (WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN)

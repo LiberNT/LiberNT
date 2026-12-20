@@ -500,28 +500,15 @@ SHChangeNotifyRegister(HWND hwnd, INT fSources, LONG wEventMask, UINT uMsg,
         hRegEntry = CreateRegistrationParam(nRegID, hwnd, uMsg, fSources, wEventMask,
                                             lpItems[iItem].fRecursive, lpItems[iItem].pidl,
                                             dwOwnerPID, hwndBroker);
-        // Map the reply before submitting the watch. Once accepted, the
-        // server owns the broker and we need the ID even if a later watch fails.
+        // Map the reply before the server can take ownership of the broker.
         LPREGENTRY entry = hRegEntry ? (LPREGENTRY)SHLockSharedEx(hRegEntry, dwOwnerPID, FALSE) : NULL;
-        BOOL accepted = entry && SendMessageW(hwndServer, CN_REGISTER, (WPARAM)hRegEntry, dwOwnerPID);
+        nRegID = SubmitChangeNotifyWatch(hwndServer, dwOwnerPID, hRegEntry, entry, nRegID, hwndBroker);
         if (entry)
-        {
-            if (accepted)
-                nRegID = entry->nRegID;
             SHUnlockShared(entry);
-        }
         if (hRegEntry)
             SHFreeShared(hRegEntry, dwOwnerPID);
-
-        if (!accepted)
-        {
-            if (nRegID != INVALID_REG_ID)
-                SendMessageW(hwndServer, CN_UNREGISTER, nRegID, 0);
-            else if (hwndBroker)
-                DestroyWindow(hwndBroker);
-            nRegID = INVALID_REG_ID;
+        if (nRegID == INVALID_REG_ID)
             break;
-        }
 
         // PIDL alias
         LPITEMIDLIST apidlAlias[2];
