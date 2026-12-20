@@ -13,7 +13,7 @@ static void
 CheckDownlevelAdvapi32(PCSTR Name, HMODULE KernelBase)
 {
     HMODULE Contract = LoadLibraryA(Name);
-    FARPROC AllocateId;
+    FARPROC AllocateId, DisableCache;
 
     ok(Contract != NULL, "Loading %s failed with %lu\n", Name, GetLastError());
     if (!Contract)
@@ -22,6 +22,8 @@ CheckDownlevelAdvapi32(PCSTR Name, HMODULE KernelBase)
     ok(Contract == KernelBase, "%s resolved to %p, kernelbase.dll is %p\n", Name, Contract, KernelBase);
     AllocateId = GetProcAddress(Contract, "AllocateLocallyUniqueId");
     ok(AllocateId != NULL, "%s does not export AllocateLocallyUniqueId\n", Name);
+    DisableCache = GetProcAddress(Contract, "RegDisablePredefinedCacheEx");
+    ok(DisableCache != NULL, "%s does not export RegDisablePredefinedCacheEx\n", Name);
     FreeLibrary(Contract);
 }
 
