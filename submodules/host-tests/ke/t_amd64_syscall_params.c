@@ -16,6 +16,11 @@ KSERVICE_TABLE_DESCRIPTOR KeServiceDescriptorTableShadow[SSDT_MAX_ENTRIES];
 ULONG_PTR MmUserProbeAddress = MAXULONG_PTR;
 
 static ULONG64 TestService(VOID) { return 0; }
+static ULONG64 CompactService(VOID) { return 1; }
+static LONG CompactTable[2];
+static UCHAR CompactArgs[2];
+
+BOOLEAN NTAPI KiIsCompactServiceTable(_In_opt_ const VOID *Base) { return Base == CompactTable; }
 
 static ULONG_PTR ServiceBase[1] = { (ULONG_PTR)TestService };
 static UCHAR ServiceArgs[1];
@@ -59,6 +64,39 @@ static VOID Run(ULONG Parameters)
     }
 }
 
+static VOID RunCompact(ULONG StackParameters)
+{
+    PKTRAP_FRAME TrapFrame = (PKTRAP_FRAME)&Stack[SLOTS_BELOW];
+    PULONG64 Area = (PULONG64)((PUCHAR)TrapFrame - MAX_SYSCALL_PARAM_SIZE);
+    LONG_PTR Offset = (PUCHAR)CompactService - (PUCHAR)CompactTable;
+    PVOID Routine;
+    ULONG Index;
+
+    RtlZeroMemory(Stack, sizeof(Stack));
+    for (Index = 0; Index < RTL_NUMBER_OF(UserStack); Index++)
+        UserStack[Index] = 0x7000 + Index;
+
+    /* A compacted entry holds the routine's offset from the table over the count of its stack parameters */
+    CompactTable[1] = (LONG)((ULONG)Offset << 4) | (LONG)StackParameters;
+    KeServiceDescriptorTable[0].Base = (PULONG_PTR)CompactTable;
+    KeServiceDescriptorTable[0].Limit = 2;
+    KeServiceDescriptorTable[0].Number = CompactArgs;
+    KeGetCurrentThread()->ApcState.Process = (PKPROCESS)TestProcess;
+
+    TrapFrame->Rax = 1;
+    TrapFrame->Rsp = (ULONG64)(ULONG_PTR)UserStack;
+    Routine = KiSystemCallHandler(TrapFrame);
+
+    HOST_CHECK_MSG(Routine == (PVOID)CompactService, "%u stack parameters: the handler returned %p instead of %p",
+                   (unsigned)StackParameters, Routine, (PVOID)CompactService);
+    for (Index = KI_REGISTER_PARAMS; Index < KI_REGISTER_PARAMS + StackParameters; Index++)
+    {
+        HOST_CHECK_MSG(Area[Index] == UserStack[1 + Index], "%u stack parameters: parameter %u is %#llx instead of %#llx",
+                       (unsigned)StackParameters, (unsigned)Index, (unsigned long long)Area[Index],
+                       (unsigned long long)UserStack[1 + Index]);
+    }
+}
+
 int main(void)
 {
     /* The x64 service table encodes the stack parameters in four bits: 4 in registers and up to 15 on the stack */
@@ -66,5 +104,8 @@ int main(void)
     Run(16);
     Run(17);
     Run(19);
+    RunCompact(0);
+    RunCompact(2);
+    RunCompact(15);
     return HOST_CHECK_DONE();
 }

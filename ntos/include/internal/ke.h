@@ -1487,6 +1487,19 @@ NTAPI
 KiGetGuiServiceFailureStatus(
     _In_ ULONG ServiceNumber);
 
+VOID
+NTAPI
+KeCompactServiceTable(
+    _In_ PVOID ImageBase,
+    _Inout_updates_(Limit) PULONG Table,
+    _In_ ULONG Limit,
+    _In_reads_(Limit) const UCHAR *Arguments);
+
+BOOLEAN
+NTAPI
+KiIsCompactServiceTable(
+    _In_opt_ const VOID *Base);
+
 KHETERO_CPU_POLICY
 NTAPI
 KeQueryHeteroCpuPolicyThread(

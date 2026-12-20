@@ -259,6 +259,7 @@ KiSystemService(
         }
     }
 
+    /* TODO: a table the loader compacted is not decoded here; the amd64 dispatcher reads it through KiServiceTableRoutine */
     SystemCall = (PVOID)DescriptorTable->Base[ServiceNumber];
     ArgumentCount = DescriptorTable->Number[ServiceNumber] / sizeof(ULONG_PTR);
     if (ArgumentCount > KI_ARM64_MAX_SYSCALL_ARGUMENTS)

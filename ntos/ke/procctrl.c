@@ -851,6 +851,65 @@ KeDetachProcess(VOID)
 
 /* PUBLIC FUNCTIONS: SYSTEM SERVICE TABLES ************************************/
 
+#define KI_COMPACT_SERVICE_TABLES 4
+
+static PVOID volatile KiCompactServiceTables[KI_COMPACT_SERVICE_TABLES];
+
+VOID
+NTAPI
+KeCompactServiceTable(
+    _In_ PVOID ImageBase,
+    _Inout_updates_(Limit) PULONG Table,
+    _In_ ULONG Limit,
+    _In_reads_(Limit) const UCHAR *Arguments)
+{
+    ULONG TableRva;
+    ULONG i;
+    PVOID Recorded;
+
+    ASSERT(ImageBase != NULL);
+    ASSERT(Table != NULL);
+    ASSERT(Arguments != NULL);
+    ASSERT((PUCHAR)Table > (PUCHAR)ImageBase);
+
+    TableRva = (ULONG)((PUCHAR)Table - (PUCHAR)ImageBase);
+
+    for (i = 0; i < Limit; i++)
+    {
+        ASSERT((Arguments[i] % sizeof(ULONG)) == 0);
+        ASSERT((Arguments[i] / sizeof(ULONG)) <= 0xF);
+        Table[i] = ((Table[i] - TableRva) << 4) | ((ULONG)Arguments[i] / sizeof(ULONG));
+    }
+
+    for (i = 0; i < KI_COMPACT_SERVICE_TABLES; i++)
+    {
+        Recorded = InterlockedCompareExchangePointer((PVOID volatile *)&KiCompactServiceTables[i], Table, NULL);
+        if (Recorded == NULL || Recorded == Table)
+            return;
+    }
+
+    ASSERT(FALSE);
+}
+
+BOOLEAN
+NTAPI
+KiIsCompactServiceTable(
+    _In_opt_ const VOID *Base)
+{
+    ULONG i;
+
+    if (Base == NULL)
+        return FALSE;
+
+    for (i = 0; i < KI_COMPACT_SERVICE_TABLES; i++)
+    {
+        if (ReadPointerAcquire((PVOID volatile *)&KiCompactServiceTables[i]) == Base)
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
 static
 PKSERVICE_TABLE_DESCRIPTOR
 KiServiceTableSlot(
@@ -952,6 +1011,10 @@ KiGetGuiServiceFailureStatus(
     PKSERVICE_TABLE_DESCRIPTOR Table = &KeServiceDescriptorTableShadow[WIN32K_SERVICE_INDEX];
 
     if (ServiceNumber >= Table->Limit || Table->Number == NULL)
+        return STATUS_INVALID_SYSTEM_SERVICE;
+
+    /* TODO: what a compact table's services answer when the thread cannot be converted is not known; every one fails as no service */
+    if (KiIsCompactServiceTable(Table->Base))
         return STATUS_INVALID_SYSTEM_SERVICE;
 
     /* The window manager keeps each service's failure code after the argument sizes of all of them */

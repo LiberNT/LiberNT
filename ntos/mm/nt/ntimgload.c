@@ -239,6 +239,40 @@ MiLoadImageSection(_Inout_ PSECTION *SectionPtr,
 
 static
 VOID
+MiCompactServiceTables(
+    _In_ PVOID ImageBase)
+{
+    static const PCSTR Names[][3] =
+    {
+        {"W32pServiceTable", "W32pServiceLimit", "W32pArgumentTable"},
+        {"W32pServiceTableFilter", "W32pServiceLimitFilter", "W32pArgumentTableFilter"},
+    };
+    PIMAGE_NT_HEADERS NtHeaders;
+    PULONG Table;
+    PULONG Limit;
+    PUCHAR Arguments;
+    ULONG i;
+
+    PAGED_CODE();
+
+    NtHeaders = RtlImageNtHeader(ImageBase);
+    if (NtHeaders == NULL || NtHeaders->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+        return;
+
+    for (i = 0; i < RTL_NUMBER_OF(Names); i++)
+    {
+        Table = RtlFindExportedRoutineByName(ImageBase, Names[i][0]);
+        Limit = RtlFindExportedRoutineByName(ImageBase, Names[i][1]);
+        Arguments = RtlFindExportedRoutineByName(ImageBase, Names[i][2]);
+        if (Table == NULL || Limit == NULL || Arguments == NULL)
+            continue;
+
+        KeCompactServiceTable(ImageBase, Table, *Limit, Arguments);
+    }
+}
+
+static
+VOID
 MiWriteProtectSystemImage(
     _In_ PVOID ImageBase)
 {
@@ -688,6 +722,7 @@ MiSessionLoadExistingImage(
     MiDropImportReferences(LoadedImports);
     MiFreeImportList(LoadedImports);
 
+    MiCompactServiceTables(ImageBase);
     MiWriteProtectSystemImage(ImageBase);
     MiInitializeImageCookie(LdrEntry);
 
@@ -881,6 +916,7 @@ MmLoadSystemImageEx(
     Entry->Flags |= LDRP_SYSTEM_MAPPED | LDRP_ENTRY_PROCESSED | LDRP_MM_LOADED;
     Entry->Flags &= ~LDRP_LOAD_IN_PROGRESS;
 
+    MiCompactServiceTables(ImageBase);
     MiWriteProtectSystemImage(ImageBase);
     MiInitializeImageCookie(Entry);
     ASSERT(!SessionLoad || MiSessionHasImage(PsGetCurrentProcess(), Entry));

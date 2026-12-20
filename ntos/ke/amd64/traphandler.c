@@ -195,6 +195,29 @@ KiServiceTableOf(
     return &Tables[TableIndex];
 }
 
+static
+PVOID
+KiServiceTableRoutine(
+    _In_ PKSERVICE_TABLE_DESCRIPTOR Table,
+    _In_ ULONG ServiceNumber,
+    _Out_ PULONG ArgumentCount)
+{
+    LONG Entry;
+
+    ASSERT(Table != NULL);
+    ASSERT(ServiceNumber < Table->Limit);
+
+    if (!KiIsCompactServiceTable(Table->Base))
+    {
+        *ArgumentCount = Table->Number[ServiceNumber] / sizeof(ULONG64);
+        return (PVOID)Table->Base[ServiceNumber];
+    }
+
+    Entry = ((PLONG)Table->Base)[ServiceNumber];
+    *ArgumentCount = 4 + (ULONG)(Entry & 0xF);
+    return (PUCHAR)Table->Base + (((LONG_PTR)Entry - (Entry & 0xF)) / 16);
+}
+
 PVOID
 KiSystemCallHandler(
     _Inout_ PKTRAP_FRAME TrapFrame)
@@ -204,6 +227,7 @@ KiSystemCallHandler(
     PULONG64 KernelParams, UserParams;
     ULONG ServiceNumber, TableIndex, Count, Index;
     ULONG64 UserRsp;
+    PVOID Routine;
 
     KiTrackInstrumentation(Thread);
 
@@ -246,7 +270,7 @@ KiSystemCallHandler(
     }
 
     /* The first four parameters arrive in registers; only the rest are copied from the user stack */
-    Count = Table->Number[ServiceNumber] / sizeof(ULONG64);
+    Routine = KiServiceTableRoutine(Table, ServiceNumber, &Count);
     ASSERT(Count <= MAX_SYSCALL_PARAMS);
     if (Count > MAX_SYSCALL_PARAMS)
     {
@@ -266,5 +290,5 @@ KiSystemCallHandler(
     }
     _SEH2_END;
 
-    return (PVOID)Table->Base[ServiceNumber];
+    return Routine;
 }
