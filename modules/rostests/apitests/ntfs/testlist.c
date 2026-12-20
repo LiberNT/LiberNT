@@ -26,6 +26,7 @@ extern void func_RenameTarget(void);
 extern void func_AppendWrite(void);
 extern void func_CachedParentName(void);
 extern void func_ColdDirectory(void);
+extern void func_ControlDevice(void);
 extern void func_OverwriteFlush(void);
 extern void func_SparseWriteGrowth(void);
 extern void func_WriteTime(void);
@@ -56,6 +57,7 @@ const struct test winetest_testlist[] =
     { "AppendWrite", func_AppendWrite },
     { "CachedParentName", func_CachedParentName },
     { "ColdDirectory", func_ColdDirectory },
+    { "ControlDevice", func_ControlDevice },
     { "OverwriteFlush", func_OverwriteFlush },
     { "SparseWriteGrowth", func_SparseWriteGrowth },
     { "WriteTime", func_WriteTime },
