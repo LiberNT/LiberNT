@@ -167,6 +167,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,audioses.dll,1
 11,,mscat32.dll,1
 11,,mscoree.dll,1
+11,,msado15.dll,1
 11,,msdaps.dll,1
 11,,msctf.dll,1
 11,,mshtml.dll,3
