@@ -29,6 +29,7 @@ extern CHAR Errors[16 * 1024];
 
 BOOL IsEnglish(VOID);
 DWORD RunTool(PCWSTR Tool, PCWSTR Arguments, PCSTR Input);
+BOOL RunToolBounded(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, BOOL InputPipe, PDWORD Result);
 DWORD RunToolWithStdin(PCWSTR Tool, PCWSTR Arguments, HANDLE Input);
 BOOL RunToolWithKeys(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, PCWSTR Keys, PDWORD Result);
 BOOL RunToolWithKeysAfter(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, CHAR PromptEnd, PCWSTR Keys, PDWORD Result);

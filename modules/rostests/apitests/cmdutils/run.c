@@ -258,3 +258,57 @@ LeaveTestFolder(VOID)
 {
     SetCurrentDirectoryW(Previous);
 }
+
+/* Standard output goes through a pipe; a tool still writing once the output buffer is full is stopped and FALSE returned */
+BOOL
+RunToolBounded(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, BOOL InputPipe, PDWORD Result)
+{
+    SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
+    PROCESS_INFORMATION Process;
+    HANDLE In = INVALID_HANDLE_VALUE, Feed, Read, Write, Error;
+    DWORD Length = 0, Count, Written, Size = Input ? (DWORD)strlen(Input) : 0;
+    BOOL Started, Stopped = FALSE;
+
+    *Result = MAXDWORD;
+    Output[0] = 0;
+    Errors[0] = 0;
+    OutputLength = 0;
+    if (!InputPipe)
+    {
+        In = CreateStream(Input);
+    }
+    else if (CreatePipe(&In, &Feed, &Security, 0))
+    {
+        SetHandleInformation(Feed, HANDLE_FLAG_INHERIT, 0);
+        ok(!Size || (WriteFile(Feed, Input, Size, &Written, NULL) && Written == Size), "got %lu\n", GetLastError());
+        CloseHandle(Feed);
+    }
+    if (In == INVALID_HANDLE_VALUE)
+        return FALSE;
+    if (!CreatePipe(&Read, &Write, &Security, 0))
+    {
+        CloseHandle(In);
+        return FALSE;
+    }
+    SetHandleInformation(Read, HANDLE_FLAG_INHERIT, 0);
+    Error = CreateStream(NULL);
+    Started = StartTool(Tool, Arguments, In, Write, Error, CREATE_NO_WINDOW, &Process);
+    CloseHandle(Write);
+    CloseHandle(In);
+    while (Started && ReadFile(Read, Output + Length, sizeof(Output) - 1 - Length, &Count, NULL) && Count)
+    {
+        Length += Count;
+        if (Length == sizeof(Output) - 1)
+        {
+            Stopped = TerminateProcess(Process.hProcess, MAXDWORD);
+            break;
+        }
+    }
+    Output[Length] = 0;
+    OutputLength = Length;
+    if (Started)
+        *Result = FinishTool(&Process);
+    CloseHandle(Read);
+    ReadStream(Error, Errors, sizeof(Errors));
+    return Started && !Stopped;
+}
