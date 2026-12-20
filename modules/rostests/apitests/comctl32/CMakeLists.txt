@@ -11,6 +11,7 @@ list(APPEND SOURCE
     ControlBackground.c
     DialogButtonHeight.c
     DllGetVersion.c
+    DSA_DeleteItem.c
     EditCreateNotify.c
     EditImeContext.c
     imagelist.c
