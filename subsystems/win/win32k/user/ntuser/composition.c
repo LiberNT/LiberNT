@@ -63,6 +63,7 @@ typedef struct _REDIRECT_ENTRY
     ULONG        PulledGeneration;
     BOOL         Minimized;
     BOOL         Maximized;
+    BOOL         KeepsPicture;
     BOOL         MinRectValid;
     RECTL        MinRect;
     RECTL        RestoreClient;
@@ -1251,6 +1252,18 @@ IntCompositionHoldRuns(_In_ PWND Desktop, _In_ ATOM Atom)
     return Start != 0 && EngGetTickCount32() - Start + DWM_COMPOSITION_HOLD_MS < 2 * DWM_COMPOSITION_HOLD_MS;
 }
 
+/* A layered window has no picture until its attributes are set or it is updated: no frame presents it */
+static BOOL
+IntCompositionLayeredWithoutPicture(_In_ REDIRECT_ENTRY *Entry, _In_ PWND Wnd)
+{
+    BYTE Alpha;
+    COLORREF Key;
+    DWORD Flags;
+
+    return (Wnd->ExStyle & WS_EX_LAYERED) && !Entry->KeepsPicture &&
+           !IntCompositionGetLayered(Wnd, &Alpha, &Key, &Flags);
+}
+
 static BOOLEAN
 IntCompositionHeld(VOID)
 {
@@ -1297,6 +1310,9 @@ IntCompositionDwmFlushWithin(_In_ ULONGLONG MaxWait)
             continue;
         /* A frame holds only the windows of the shown desktop */
         if (SourceWnd->head.rpdesk != IntGetActiveDesktop())
+            continue;
+        /* GETFRAME leaves out a layered window without a picture: waiting for it would only time out */
+        if (Entry->Wnd != NULL && IntCompositionLayeredWithoutPicture(Entry, Entry->Wnd))
             continue;
         /* GETFRAME does not publish a window that never drew */
         Back = Entry->Wnd != NULL && Redirect->BackDirtyValid && Redirect->psurfFront != NULL &&
@@ -3469,6 +3485,21 @@ IntCompositionDamageWindow(_In_opt_ PWND Wnd)
 }
 
 VOID
+IntCompositionOnLayeredStyleChange(_In_ PWND Wnd)
+{
+    REDIRECT_ENTRY *e;
+
+    ASSERT(Wnd != NULL);
+    e = IntCompositionFind(Wnd);
+    if (e == NULL)
+        return;
+
+    e->KeepsPicture = (Wnd->ExStyle & WS_EX_LAYERED) != 0 &&
+                      (Wnd->style & WS_VISIBLE) != 0 &&
+                      e->Redirect.psurf != NULL;
+}
+
+VOID
 IntCompositionFramePropChanged(_In_ PWND Wnd, _In_ ATOM Atom)
 {
     ASSERT(UserIsEnteredExclusive());
@@ -4600,6 +4631,8 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
             e = IntCompositionFind(w);
         }
         if (e == NULL)
+            continue;
+        if (IntCompositionLayeredWithoutPicture(e, w))
             continue;
         NoRedirection = IntCompositionHasNoRedirectionBitmap(w);
         ASSERT(!NoRedirection || IntCompositionFrontStateAbsent(&e->Redirect));
