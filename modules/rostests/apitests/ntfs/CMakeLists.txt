@@ -11,8 +11,10 @@ list(APPEND SOURCE
     DeleteAfterChange.c
     AppendWrite.c
     ColdDirectory.c
+    ControlDevice.c
     OverwriteFlush.c
     SparseWriteGrowth.c
+    SparseVolumeFlag.c
     WriteTime.c
     DirectoryTime.c
     ArchiveAttribute.c

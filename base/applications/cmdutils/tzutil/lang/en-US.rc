@@ -1,0 +1,32 @@
+/*
+ * PROJECT:     LiberNT Time Zone Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "Shows, lists or changes the time zone.\n\
+\n\
+TZUTIL </? | /g | /s TimeZoneID[_dstoff] | /l>\n\
+\n\
+    /?                      Shows this help.\n\
+\n\
+    /g                      Shows the ID of the current time zone.\n\
+\n\
+    /s TimeZoneID[_dstoff]  Makes TimeZoneID the current time zone. With\n\
+                            _dstoff, the clock is not adjusted for daylight\n\
+                            saving time.\n\
+\n\
+    /l                      Lists the time zones: each display name, then\n\
+                            its ID.\n\
+\n\
+The exit code is 0 when the command succeeds.\n"
+    IDS_BAD_PARAMETER "TZUTIL: Invalid command line parameter %ls.\nUse TZUTIL /? for a list of valid parameters.\n"
+    IDS_ARGUMENTS "TZUTIL: Invalid number of arguments for %ls.\nUse TZUTIL /? for a list of valid options.\n"
+    IDS_BAD_ZONE "TZUTIL: Invalid time zone %ls.\nUse TZUTIL /l for a list of valid time zones.\n"
+    IDS_RETIRED_ZONE "TZUTIL: Time zone %ls has been retired and cannot be set as the current time zone.\n"
+END

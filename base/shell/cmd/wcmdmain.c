@@ -2522,6 +2522,30 @@ static void pop_std_redirections(HANDLE saved[3])
     }
 }
 
+static BOOL undo_std_redirections(HANDLE saved[3])
+{
+    DWORD error = GetLastError();
+
+    pop_std_redirections(saved);
+    SetLastError(error);
+    return FALSE;
+}
+
+static void print_redirection_error(void)
+{
+    LPWSTR message;
+    DWORD error_code = GetLastError();
+
+    if (!FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                        NULL, error_code, 0, (LPWSTR)&message, 0, NULL))
+    {
+        WINE_FIXME("Cannot display message for error %ld, status %ld\n", error_code, GetLastError());
+        return;
+    }
+    WCMD_output_unbuffered(message, -1, GetStdHandle(STD_ERROR_HANDLE));
+    LocalFree(message);
+}
+
 static BOOL push_std_redirections(CMD_REDIRECTION *redir, HANDLE saved[3])
 {
     static SECURITY_ATTRIBUTES sa = {.nLength = sizeof(sa), .lpSecurityDescriptor = NULL, .bInheritHandle = TRUE};
@@ -2544,12 +2568,12 @@ static BOOL push_std_redirections(CMD_REDIRECTION *redir, HANDLE saved[3])
         case REDIR_READ_FROM:
             wcscpy(expanded_filename, redir->file);
             handleExpansion(expanded_filename, TRUE);
-            h = CreateFileW(expanded_filename, GENERIC_READ, FILE_SHARE_READ,
+            h = CreateFileW(expanded_filename, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                             &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
             if (h == INVALID_HANDLE_VALUE)
             {
                 WARN("Failed to open (%ls)\n", expanded_filename);
-                return FALSE;
+                return undo_std_redirections(saved);
             }
             TRACE("Open (%ls) => %p\n", expanded_filename, h);
             break;
@@ -2559,12 +2583,12 @@ static BOOL push_std_redirections(CMD_REDIRECTION *redir, HANDLE saved[3])
                 DWORD disposition = redir->kind == REDIR_WRITE_TO ? CREATE_ALWAYS : OPEN_ALWAYS;
                 wcscpy(expanded_filename, redir->file);
                 handleExpansion(expanded_filename, TRUE);
-                h = CreateFileW(expanded_filename, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                h = CreateFileW(expanded_filename, GENERIC_WRITE, FILE_SHARE_READ,
                                 &sa, disposition, FILE_ATTRIBUTE_NORMAL, NULL);
                 if (h == INVALID_HANDLE_VALUE)
                 {
                     WARN("Failed to open (%ls)\n", expanded_filename);
-                    return FALSE;
+                    return undo_std_redirections(saved);
                 }
                 TRACE("Open %u (%ls) => %p\n", redir->fd, expanded_filename, h);
                 if (SetFilePointer(h, 0, NULL, FILE_END) == INVALID_SET_FILE_POINTER)
@@ -2575,7 +2599,7 @@ static BOOL push_std_redirections(CMD_REDIRECTION *redir, HANDLE saved[3])
             if (redir->clone > 2 || redir->clone == redir->fd)
             {
                 WARN("Can't duplicate %d from %d\n", redir->fd, redir->clone);
-                return FALSE;
+                return undo_std_redirections(saved);
             }
             if (!DuplicateHandle(GetCurrentProcess(),
                                  GetStdHandle(std_index[redir->clone]),
@@ -2584,7 +2608,7 @@ static BOOL push_std_redirections(CMD_REDIRECTION *redir, HANDLE saved[3])
                                  0, TRUE, DUPLICATE_SAME_ACCESS))
             {
                 WARN("Duplicating handle failed with gle %ld\n", GetLastError());
-                return FALSE;
+                return undo_std_redirections(saved);
             }
             break;
         }
@@ -5181,7 +5205,7 @@ static RETURN_CODE spawn_pipe_sub_command(CMD_NODE *node, HANDLE *child)
 
                 if (!push_std_redirections(node->redirects, saved))
                 {
-                    WCMD_print_error();
+                    print_redirection_error();
                     return ERROR_INVALID_FUNCTION;
                 }
 
@@ -5313,7 +5337,7 @@ static RETURN_CODE node_execute_with_echo(CMD_NODE *node, BOOL with_echo)
         node_echo(node);
     if (!push_std_redirections(node->redirects, saved))
     {
-        WCMD_print_error();
+        print_redirection_error();
         return_code = ERROR_INVALID_FUNCTION;
     }
     else switch (node->op)

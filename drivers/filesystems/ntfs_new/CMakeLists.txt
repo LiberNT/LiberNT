@@ -1,6 +1,7 @@
 list(APPEND SOURCE
      close.c
      create.c
+     dismount.c
      ea.c
      fastio.c
      fileinfo.c

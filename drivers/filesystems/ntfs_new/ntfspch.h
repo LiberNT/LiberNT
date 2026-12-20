@@ -27,6 +27,7 @@
 #include "include/dispatch.h"
 #include "include/ctxblks.h"
 #include "include/usn.h"
+#include "include/dismount.h"
 #include "include/reg.h"
 
 #define GetUserBuffer(Irp) Irp->MdlAddress ?\
