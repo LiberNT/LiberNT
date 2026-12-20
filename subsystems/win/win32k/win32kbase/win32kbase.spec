@@ -350,6 +350,7 @@
 @ stdcall W32kRgnCombine(ptr ptr ptr long)
 @ stdcall W32kRgnCombineRect(ptr ptr ptr long)
 @ stdcall W32kRgnOffset(ptr long long)
+@ stdcall W32kRgnMirror(ptr long)
 @ stdcall W32kRgnComplexity(ptr)
 @ stdcall W32kRgnPtIn(ptr long long)
 @ stdcall W32kRgnRectIn(ptr ptr)

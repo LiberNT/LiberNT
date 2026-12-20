@@ -337,9 +337,31 @@ static VOID TestTransformedRects(VOID)
     CheckTransformed(&Rotate, &RotateBox, SIMPLEREGION, "rotation");
 }
 
+static VOID TestMirror(VOID)
+{
+    BITMAP_GRID Grid, Expected;
+    W32K_RGN Rgn;
+    ULONG Round;
+    LONG X, Y;
+
+    for (Round = 0; Round < 200; Round++)
+    {
+        W32kRgnInitialize(&Rgn);
+        RandomRegion(&Rgn, Grid);
+        for (Y = 0; Y < GRID; Y++)
+            for (X = 0; X < GRID; X++)
+                Expected[Y][X] = Grid[Y][GRID - 1 - X];
+        W32kRgnMirror(&Rgn, GRID);
+        CheckCanonical(&Rgn, "mirror");
+        CheckSame(&Rgn, Expected, "mirror");
+        W32kRgnFree(&Rgn);
+    }
+}
+
 int main(void)
 {
     TestDeleteInvalidType();
+    TestMirror();
     TestPolygon();
     TestTransformedRects();
     TestSetRect();

@@ -547,6 +547,44 @@ W32kRgnOffset(
     Rgn->Extents.bottom += Y;
 }
 
+VOID
+NTAPI
+W32kRgnMirror(
+    _Inout_ PW32K_RGN Rgn,
+    _In_ LONG Width)
+{
+    PRECT Rects = Rgn->Rects != NULL ? Rgn->Rects : &Rgn->Inline;
+    ULONG Start, End, Index;
+    RECT Swap;
+    LONG Left;
+
+    if (Rgn->Count == 0)
+        return;
+    ASSERT(Rgn->Rects != NULL || Rgn->Count == 1);
+    ASSERT(W32kRgnIsCanonical(Rgn));
+    for (Index = 0; Index < Rgn->Count; Index++)
+    {
+        Left = Rects[Index].left;
+        Rects[Index].left = Width - Rects[Index].right;
+        Rects[Index].right = Width - Left;
+    }
+    for (Start = 0; Start < Rgn->Count; Start = End)
+    {
+        for (End = Start + 1; End < Rgn->Count && Rects[End].top == Rects[Start].top; End++)
+            NOTHING;
+        for (Index = 0; Index < (End - Start) / 2; Index++)
+        {
+            Swap = Rects[Start + Index];
+            Rects[Start + Index] = Rects[End - 1 - Index];
+            Rects[End - 1 - Index] = Swap;
+        }
+    }
+    Left = Rgn->Extents.left;
+    Rgn->Extents.left = Width - Rgn->Extents.right;
+    Rgn->Extents.right = Width - Left;
+    ASSERT(W32kRgnIsCanonical(Rgn));
+}
+
 INT
 NTAPI
 W32kRgnComplexity(

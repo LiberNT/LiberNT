@@ -312,6 +312,7 @@ W32KBASEAPI BOOLEAN NTAPI W32kRgnCopy(_Inout_ PW32K_RGN Dst, _In_ const W32K_RGN
 W32KBASEAPI BOOLEAN NTAPI W32kRgnCombine(_Inout_ PW32K_RGN Dst, _In_ const W32K_RGN *A, _In_ const W32K_RGN *B, _In_ INT Mode);
 W32KBASEAPI BOOLEAN NTAPI W32kRgnCombineRect(_Inout_ PW32K_RGN Dst, _In_ const W32K_RGN *A, _In_ LPCRECT Rect, _In_ INT Mode);
 W32KBASEAPI VOID NTAPI W32kRgnOffset(_Inout_ PW32K_RGN Rgn, _In_ LONG X, _In_ LONG Y);
+W32KBASEAPI VOID NTAPI W32kRgnMirror(_Inout_ PW32K_RGN Rgn, _In_ LONG Width);
 W32KBASEAPI INT NTAPI W32kRgnComplexity(_In_ const W32K_RGN *Rgn);
 struct _XFORM;
 W32KBASEAPI BOOLEAN NTAPI W32kRgnTransform(_Inout_ PW32K_RGN Rgn, _In_ const W32K_RGN *Source, _In_ const struct _XFORM *Xform);

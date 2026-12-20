@@ -956,6 +956,11 @@ W32kDcLogicalRectToDevice(
         Rect->top = Rect->bottom;
         Rect->bottom = Swap;
     }
+    if (Attr->Layout & LAYOUT_RTL)
+    {
+        Rect->left++;
+        Rect->right++;
+    }
 }
 
 HGDIOBJ
@@ -2540,6 +2545,13 @@ W32kGetAppClipBox(
     }
     else
     {
+        if (Attr.Layout & LAYOUT_RTL)
+        {
+            LONG Left = Points[0].x;
+
+            Points[0].x = Points[1].x - 1;
+            Points[1].x = Left - 1;
+        }
         W32kDcDeviceToLogical(&Attr, &World, Points, 2);
     }
     Result->left = min(Points[0].x, Points[1].x);
@@ -2592,12 +2604,14 @@ NtGdiGetRandomRgn(
     _In_ INT Code)
 {
     PW32K_REGION Region;
+    W32K_DC_ATTR Attr;
     W32K_RGN Source;
     BOOLEAN Present = TRUE;
+    BOOLEAN Mirror = (Code & W32K_RANDOM_RGN_MIRROR_RTL) != 0;
     PW32K_DC Dc;
     INT Result = 1;
 
-    /* TODO: NTGDI_RGN_MIRROR_RTL and NTGDI_RGN_MONITOR_DPI */
+    /* TODO: NTGDI_RGN_MONITOR_DPI */
     Code &= 0x0FFFFFFF;
     W32kRgnInitialize(&Source);
     Dc = W32kLockDc(Handle);
@@ -2607,6 +2621,7 @@ NtGdiGetRandomRgn(
             W32kSetLastError(ERROR_INVALID_PARAMETER);
         return -1;
     }
+    W32kDcReadAttr(Dc, &Attr);
     switch (Code)
     {
         case W32K_RANDOM_RGN_CLIP:
@@ -2638,6 +2653,8 @@ NtGdiGetRandomRgn(
         W32kRgnFree(&Source);
         return 0;
     }
+    if (Mirror && (Attr.Layout & LAYOUT_RTL))
+        W32kRgnMirror(&Source, Attr.VisRect.right - Attr.VisRect.left);
 
     Region = W32kReferenceRegion(RegionHandle);
     if (Region == NULL)
