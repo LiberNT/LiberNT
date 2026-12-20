@@ -262,10 +262,11 @@ static void test_native_commands(void)
 
 static void test_arguments(void)
 {
-    WCHAR arguments[512];
+    WCHAR arguments[512], long_dir[MAX_PATH];
     PWSTR long_arguments;
     char expected[MAX_PATH + 4];
     SIZE_T index;
+    DWORD length;
 
     check_streams(L"-NoProfile -NonInteractive -Command \"[int][char]'\x05D0'\"", NULL, 0, "1488\r\n", STDERR_EMPTY);
     check_streams(L"-NoProfile -NonInteractive -Command \"Write-Output \\\"a b\\\"\"", NULL, 0, "a b\r\n", STDERR_EMPTY);
@@ -286,7 +287,11 @@ static void test_arguments(void)
         HeapFree(GetProcessHeap(), 0, long_arguments);
     }
 
-    WideCharToMultiByte(CP_ACP, 0, s_dir, -1, expected, MAX_PATH, NULL, NULL);
+    length = GetLongPathNameW(s_dir, long_dir, ARRAYSIZE(long_dir));
+    ok(length != 0 && length < ARRAYSIZE(long_dir), "GetLongPathNameW returned %lu, error %lu\n", length, GetLastError());
+    if (length == 0 || length >= ARRAYSIZE(long_dir))
+        StringCchCopyW(long_dir, ARRAYSIZE(long_dir), s_dir);
+    WideCharToMultiByte(CP_ACP, 0, long_dir, -1, expected, MAX_PATH, NULL, NULL);
     StringCchCatA(expected, ARRAYSIZE(expected), "\r\n");
     check_streams(L"-NoProfile -NonInteractive -Command \"(Get-Location).Path\"", NULL, 0, expected, STDERR_EMPTY);
 
