@@ -1249,20 +1249,3 @@ BOOL WINAPI IsHungAppWindow( HWND hWnd )
     return HandleToUlong( NtUserQueryWindow( hWnd, WindowIsHung ));
 }
 
-/******************************************************************
- *      ChangeWindowMessageFilter (USER32.@)
- */
-BOOL WINAPI ChangeWindowMessageFilter( UINT message, DWORD flag )
-{
-    FIXME( "%x %08lx\n", message, flag );
-    return TRUE;
-}
-
-/******************************************************************
- *      ChangeWindowMessageFilterEx (USER32.@)
- */
-BOOL WINAPI ChangeWindowMessageFilterEx( HWND hwnd, UINT message, DWORD action, CHANGEFILTERSTRUCT *changefilter )
-{
-    FIXME( "%p %x %ld %p\n", hwnd, message, action, changefilter );
-    return TRUE;
-}

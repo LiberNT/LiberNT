@@ -251,6 +251,7 @@ W32kEnsureThreadState(
         if (W32Thread->Process->Process == PsGetCurrentProcess())
             W32kCaptureStartupInfo(FullProcess);
         FullProcess->Process = W32Thread->Process;
+        FullProcess->IntegrityLevel = W32kQueryProcessIntegrity(W32Thread->Process->Process);
         InsertTailList(&W32kFullProcesses, &FullProcess->Link);
         InitializeListHead(&FullProcess->Classes);
         InitializeListHead(&FullProcess->RawInputLink);
@@ -317,6 +318,7 @@ W32kFullProcessExit(
     W32kClipboardProcessExit(FullProcess);
     ASSERT(IsListEmpty(&FullProcess->ClipboardCache));
     ASSERT(IsListEmpty(&FullProcess->ClipboardStale));
+    W32kFreeUipiFilter(&FullProcess->MessageFilter);
     RemoveEntryList(&FullProcess->Link);
     KeSetEvent(&FullProcess->Idle->Event, IO_NO_INCREMENT, FALSE);
     W32kReleaseProcessIdle(FullProcess->Idle);

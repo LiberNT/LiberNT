@@ -318,24 +318,14 @@ int WINAPI RegisterServicesProcess(DWORD ServicesProcessId)
     return NtUserRegisterServicesProcess( ServicesProcessId );
 }
 
-/***********************************************************************
- *		ShutdownBlockReasonCreate (USER32.@)
- */
-BOOL WINAPI ShutdownBlockReasonCreate(HWND hwnd, LPCWSTR reason)
-{
-    FIXME("(%p, %s): stub\n", hwnd, debugstr_w(reason));
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-    return FALSE;
-}
+BOOL WINAPI NtUserShutdownBlockReasonCreate( HWND hwnd, const WCHAR *reason );
 
 /***********************************************************************
  *		ShutdownBlockReasonDestroy (USER32.@)
  */
 BOOL WINAPI ShutdownBlockReasonDestroy(HWND hwnd)
 {
-    FIXME("(%p): stub\n", hwnd);
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-    return FALSE;
+    return NtUserShutdownBlockReasonCreate( hwnd, NULL );
 }
 
 const char *SPY_GetMsgName( UINT msg, HWND hwnd )

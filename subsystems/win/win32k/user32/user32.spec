@@ -38,8 +38,8 @@
 @ stdcall ChangeDisplaySettingsW(ptr long)
 @ stdcall ChangeMenuA(long long ptr long long)
 @ stdcall ChangeMenuW(long long ptr long long)
-@ stdcall ChangeWindowMessageFilter(long long)
-@ stdcall ChangeWindowMessageFilterEx(long long long ptr)
+@ stdcall ChangeWindowMessageFilter(long long) NtUserChangeWindowMessageFilter
+@ stdcall ChangeWindowMessageFilterEx(long long long ptr) NtUserChangeWindowMessageFilterEx
 @ stdcall CharLowerA(str)
 @ stdcall CharLowerBuffA(str long)
 @ stdcall CharLowerBuffW(wstr long)
@@ -162,7 +162,7 @@
 @ stdcall DialogBoxIndirectParamW(long ptr long ptr long)
 @ stdcall DialogBoxParamA(long str long ptr long)
 @ stdcall DialogBoxParamW(long wstr long ptr long)
-@ stdcall DisableProcessWindowsGhosting()
+@ stdcall DisableProcessWindowsGhosting() NtUserDisableProcessWindowsGhosting
 @ stdcall DispatchMessageA(ptr)
 @ stdcall DispatchMessageW(ptr)
 @ stdcall DisplayConfigGetDeviceInfo(ptr)
@@ -527,7 +527,7 @@
 @ stdcall LockSetForegroundWindow(long) NtUserLockSetForegroundWindow
 @ stdcall LockWindowUpdate(long) NtUserLockWindowUpdate
 @ stdcall LockWorkStation()
-@ stdcall LogicalToPhysicalPoint(long ptr)
+@ stdcall LogicalToPhysicalPoint(long ptr) NtUserLogicalToPhysicalPoint
 @ stdcall LogicalToPhysicalPointForPerMonitorDPI(long ptr) NtUserLogicalToPerMonitorDPIPhysicalPoint
 @ stdcall LookupIconIdFromDirectory(ptr long)
 @ stdcall LookupIconIdFromDirectoryEx(ptr long long long long)
@@ -575,7 +575,7 @@
 @ stdcall PaintDesktop(long)
 @ stdcall PeekMessageA(ptr long long long long)
 @ stdcall PeekMessageW(ptr long long long long)
-@ stdcall PhysicalToLogicalPoint(long ptr)
+@ stdcall PhysicalToLogicalPoint(long ptr) NtUserPhysicalToLogicalPoint
 @ stdcall PhysicalToLogicalPointForPerMonitorDPI(long ptr) NtUserPerMonitorDPIPhysicalToLogicalPoint
 @ stdcall PostMessageA(long long long long)
 @ stdcall PostMessageW(long long long long)
@@ -674,7 +674,7 @@
 @ stdcall SetDlgItemInt(long long long long)
 @ stdcall SetDlgItemTextA(long long str)
 @ stdcall SetDlgItemTextW(long long wstr)
-@ stdcall SetDoubleClickTime(long)
+@ stdcall SetDoubleClickTime(long) NtUserSetDoubleClickTime
 @ stdcall SetFocus(long) NtUserSetFocus
 @ stdcall SetForegroundWindow(long) NtUserSetForegroundWindow
 @ stdcall SetGestureConfig(ptr long long ptr long)
@@ -743,13 +743,13 @@
 @ stdcall ShowSystemCursor(ptr)
 @ stdcall ShowWindow(long long) NtUserShowWindow
 @ stdcall ShowWindowAsync(long long) NtUserShowWindowAsync
-@ stdcall ShutdownBlockReasonCreate(long wstr)
+@ stdcall ShutdownBlockReasonCreate(long wstr) NtUserShutdownBlockReasonCreate
 @ stdcall ShutdownBlockReasonDestroy(long)
-@ stdcall ShutdownBlockReasonQuery(ptr ptr ptr)
+@ stdcall ShutdownBlockReasonQuery(ptr ptr ptr) NtUserShutdownBlockReasonQuery
 @ stdcall SkipPointerFrameMessages(ptr)
 @ stdcall SoundSentry()
 @ stdcall SubtractRect(ptr ptr ptr)
-@ stdcall SwapMouseButton(long)
+@ stdcall SwapMouseButton(long) NtUserSwapMouseButton
 @ stdcall SwitchDesktop(long) NtUserSwitchDesktop
 @ stdcall SwitchToThisWindow(long long)
 @ stdcall SystemParametersInfoA(long long ptr long)

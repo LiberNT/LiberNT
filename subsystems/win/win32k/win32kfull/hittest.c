@@ -221,6 +221,16 @@ NtUserWindowFromPoint(
     return Result;
 }
 
+HWND
+NTAPI
+NtUserWindowFromPhysicalPoint(
+    _In_ LONG X,
+    _In_ LONG Y)
+{
+    /* TODO: map the physical point into the calling thread's DPI awareness, as WindowFromPoint does not either */
+    return NtUserWindowFromPoint(X, Y);
+}
+
 static
 BOOLEAN
 W32kIsGroupBox(

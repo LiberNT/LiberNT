@@ -945,6 +945,8 @@ W32kBroadcastSend(
         Window = W32kValidateWindow(Handles[Index]);
         if (Window == NULL || Window->Thread == NULL || (Window->Style & (WS_POPUP | WS_CHILD)) == WS_CHILD)
             continue;
+        if (!Request->KernelLParam && !W32kMessageFilterAllows(W32Thread, Window, Message))
+            continue;
         Each = *Request;
         Each.ClientParams = NULL;
         W32kSendMessageRequest(Window, Message, WParam, LParam, &Each);
@@ -981,6 +983,11 @@ W32kSendMessageService(
     if (Window == NULL)
     {
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
+    if (!Request->KernelLParam && !W32kMessageFilterAllows(W32kGetCurrentThread(), Window, Message))
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
         return 0;
     }
     return W32kSendMessageRequest(Window, Message, WParam, LParam, Request);
@@ -2040,7 +2047,7 @@ NtUserPostMessage(
         for (Index = 0; Index < Count; Index++)
         {
             Window = W32kValidateWindow(Handles[Index]);
-            Queue = (Window != NULL) ? W32kWindowQueue(Window) : NULL;
+            Queue = (Window != NULL && W32kMessageFilterAllows(W32Thread, Window, Message)) ? W32kWindowQueue(Window) : NULL;
             if (Queue != NULL)
                 W32kPostMessage(Queue, Handles[Index], Message, WParam, LParam);
         }
@@ -2055,6 +2062,12 @@ NtUserPostMessage(
         {
             W32kLeaveUser();
             W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+            return FALSE;
+        }
+        if (!W32kMessageFilterAllows(W32Thread, Window, Message))
+        {
+            W32kLeaveUser();
+            W32kSetLastError(ERROR_ACCESS_DENIED);
             return FALSE;
         }
         Queue = W32kWindowQueue(Window);

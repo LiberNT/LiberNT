@@ -362,16 +362,7 @@ LRESULT WINAPI SendIMEMessageExW(HWND hwnd, LPARAM lparam)
   return 0;
 }
 
-/**********************************************************************
- * DisableProcessWindowsGhosting [USER32.@]
- *
- */
-VOID WINAPI DisableProcessWindowsGhosting(VOID)
-{
-  FIXME(": stub\n");
-  SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-  return;
-}
+
 
 /**********************************************************************
  * UserHandleGrantAccess [USER32.@]

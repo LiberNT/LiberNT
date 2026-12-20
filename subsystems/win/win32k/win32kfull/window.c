@@ -373,6 +373,8 @@ W32kFreeWindowObject(
     W32kFreeWindowPaint(Window);
     W32kReleaseWindowInput(Window);
     W32kForegroundBoostWindowGone(Window);
+    W32kFreeUipiFilter(&Window->MessageFilter);
+    W32kShutdownBlockWindowGone(Window);
     Window->Flags |= W32K_WINDOW_KERNEL_DESTROYED;
     W32kDestroyUserObject(Window);
 }

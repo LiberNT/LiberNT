@@ -14,6 +14,8 @@ add_library(win32kfull MODULE
     cursor.c
     fgboost.c
     guires.c
+    msgfilter.c
+    blockreason.c
     focus.c
     attach.c
     hook.c

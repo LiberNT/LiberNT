@@ -412,30 +412,6 @@ INT WINAPI GetSystemMetricsForDpi( INT index, UINT dpi )
 }
 
 
-/***********************************************************************
- *		SwapMouseButton (USER32.@)
- *  Reverse or restore the meaning of the left and right mouse buttons
- *  fSwap  [I ] TRUE - reverse, FALSE - original
- * RETURN
- *   previous state 
- */
-BOOL WINAPI SwapMouseButton( BOOL fSwap )
-{
-    BOOL prev = GetSystemMetrics(SM_SWAPBUTTON);
-    SystemParametersInfoW(SPI_SETMOUSEBUTTONSWAP, fSwap, 0, 0);
-    return prev;
-}
-
-
-/**********************************************************************
- *		SetDoubleClickTime (USER32.@)
- */
-BOOL WINAPI SetDoubleClickTime( UINT interval )
-{
-    return SystemParametersInfoW(SPI_SETDOUBLECLICKTIME, interval, 0, 0);
-}
-
-
 /*************************************************************************
  *		GetSysColor (USER32.@)
  */
@@ -1031,28 +1007,14 @@ BOOL WINAPI SetPhysicalCursorPos( INT x, INT y )
     return NtUserSetCursorPos( x, y );
 }
 
+HWND WINAPI NtUserWindowFromPhysicalPoint( LONG x, LONG y );
+
 /***********************************************************************
  *		WindowFromPhysicalPoint (USER32.@)
  */
 HWND WINAPI WindowFromPhysicalPoint( POINT pt )
 {
-    return WindowFromPoint( pt );
-}
-
-/***********************************************************************
- *		LogicalToPhysicalPoint (USER32.@)
- */
-BOOL WINAPI LogicalToPhysicalPoint( HWND hwnd, POINT *point )
-{
-    return TRUE;
-}
-
-/***********************************************************************
- *		PhysicalToLogicalPoint (USER32.@)
- */
-BOOL WINAPI PhysicalToLogicalPoint( HWND hwnd, POINT *point )
-{
-    return TRUE;
+    return NtUserWindowFromPhysicalPoint( pt.x, pt.y );
 }
 
 /***********************************************************************

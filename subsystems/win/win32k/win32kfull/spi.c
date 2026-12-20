@@ -47,3 +47,32 @@ NtUserUpdatePerUserSystemParameters(
     W32kReloadSystemParameters(!Enable);
     return TRUE;
 }
+
+BOOL
+APIENTRY
+NtUserSwapMouseButton(
+    _In_ BOOL Swap)
+{
+    BOOL Previous;
+
+    PAGED_CODE();
+
+    /* FIXME: the previous state is read before the update, so two concurrent swaps can both report it */
+    Previous = W32kGetSystemMetric(SM_SWAPBUTTON) != 0;
+    W32kSystemParametersInfo(SPI_SETMOUSEBUTTONSWAP, Swap != FALSE, NULL, 0, USER_DEFAULT_SCREEN_DPI);
+    return Previous;
+}
+
+BOOL
+APIENTRY
+NtUserSetDoubleClickTime(
+    _In_ UINT Interval)
+{
+    PAGED_CODE();
+
+    if (Interval == 0)
+        Interval = 500;
+    else if (Interval > 5000)
+        Interval = 5000;
+    return W32kSystemParametersInfo(SPI_SETDOUBLECLICKTIME, Interval, NULL, 0, USER_DEFAULT_SCREEN_DPI);
+}

@@ -345,3 +345,57 @@ NtUserPerMonitorDPIPhysicalToLogicalPoint(
 {
     return W32kMapDpiPoint(Window, Point);
 }
+
+/* Since Windows 8.1 the point keeps the caller's own coordinates; a window with no width or height still fails */
+static
+BOOL
+W32kCheckPointWindow(
+    _In_ HWND Handle,
+    _Inout_ POINT *UserPoint)
+{
+    PW32K_WINDOW Window;
+    RECT Rect;
+
+    PAGED_CODE();
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserPoint, sizeof(*UserPoint), sizeof(LONG));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+
+    W32kEnterUserShared();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    Rect = Window->WindowRect;
+    W32kLeaveUser();
+    return Rect.right > Rect.left && Rect.bottom > Rect.top;
+}
+
+BOOL
+NTAPI
+NtUserLogicalToPhysicalPoint(
+    _In_ HWND Window,
+    _Inout_ POINT *Point)
+{
+    return W32kCheckPointWindow(Window, Point);
+}
+
+BOOL
+NTAPI
+NtUserPhysicalToLogicalPoint(
+    _In_ HWND Window,
+    _Inout_ POINT *Point)
+{
+    return W32kCheckPointWindow(Window, Point);
+}

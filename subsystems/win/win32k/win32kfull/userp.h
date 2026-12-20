@@ -116,6 +116,7 @@ typedef struct _W32K_CLASS_DESKTOP_VIEW
 } W32K_CLASS_DESKTOP_VIEW, *PW32K_CLASS_DESKTOP_VIEW;
 
 typedef struct _W32K_WINDOW W32K_WINDOW, *PW32K_WINDOW;
+typedef struct _W32K_UIPI_FILTER W32K_UIPI_FILTER, *PW32K_UIPI_FILTER;
 typedef struct _W32K_QUEUE W32K_QUEUE, *PW32K_QUEUE;
 
 typedef LRESULT (NTAPI *PW32K_SERVER_PROC)(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam,
@@ -165,6 +166,8 @@ struct _W32K_WINDOW
     ULONG DisplayAffinity;
     PW32K_SCROLL_VIEW Scroll;
     HANDLE InputContext;
+    PW32K_UIPI_FILTER MessageFilter;
+    PWSTR BlockReason;
 };
 
 #define W32K_WINDOW_KERNEL_DESTROYED 0x00010000UL
@@ -424,6 +427,9 @@ typedef struct _W32K_FULL_PROCESS
     BOOLEAN ImeDisabled;
     BOOLEAN MouseInPointerSet;
     BOOLEAN MouseInPointer;
+    BOOLEAN GhostingDisabled;
+    ULONG IntegrityLevel;
+    PW32K_UIPI_FILTER MessageFilter;
 } W32K_FULL_PROCESS, *PW32K_FULL_PROCESS;
 
 /* An entry of the property list user32 reads through NtUserBuildPropList */
@@ -674,6 +680,10 @@ VOID W32kForegroundInputEvent(_In_ PW32K_THREAD Target, _In_ BOOLEAN AltKey);
 BOOLEAN W32kInputBlocked(_In_ BOOLEAN Injected);
 VOID W32kBlockInputThreadExit(_In_ PW32K_THREAD W32Thread);
 VOID W32kForegroundBoostWindowGone(_In_ PW32K_WINDOW Window);
+ULONG W32kQueryProcessIntegrity(_In_ PEPROCESS Process);
+BOOLEAN W32kMessageFilterAllows(_In_opt_ PW32K_THREAD Sender, _In_ PW32K_WINDOW Window, _In_ UINT Message);
+VOID W32kFreeUipiFilter(_Inout_ PW32K_UIPI_FILTER *Filter);
+VOID W32kShutdownBlockWindowGone(_Inout_ PW32K_WINDOW Window);
 BOOLEAN W32kIsHooked(_In_ INT Id);
 LRESULT W32kCallHooks(_In_ INT Id, _In_ INT Code, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_reads_bytes_opt_(Size) PVOID Data, _In_ ULONG Size, _Out_writes_bytes_opt_(ReplySize) PVOID Reply, _In_ ULONG ReplySize);
 VOID W32kCallWndProcHooks(_In_ INT Id, _In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam, _In_ BOOLEAN OtherThread, _In_ LRESULT Result);
