@@ -318,16 +318,6 @@ int WINAPI RegisterServicesProcess(DWORD ServicesProcessId)
     return NtUserRegisterServicesProcess( ServicesProcessId );
 }
 
-BOOL WINAPI NtUserShutdownBlockReasonCreate( HWND hwnd, const WCHAR *reason );
-
-/***********************************************************************
- *		ShutdownBlockReasonDestroy (USER32.@)
- */
-BOOL WINAPI ShutdownBlockReasonDestroy(HWND hwnd)
-{
-    return NtUserShutdownBlockReasonCreate( hwnd, NULL );
-}
-
 const char *SPY_GetMsgName( UINT msg, HWND hwnd )
 {
     char buf[128];

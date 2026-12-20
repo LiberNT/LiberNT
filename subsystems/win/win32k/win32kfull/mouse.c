@@ -1104,3 +1104,22 @@ NtUserIsMouseInPointerEnabled(VOID)
     W32kLeaveUser();
     return Result;
 }
+
+BOOL
+NTAPI
+NtUserResetDblClk(VOID)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_QUEUE Queue;
+
+    PAGED_CODE();
+
+    if (W32Thread == NULL)
+        return FALSE;
+    W32kEnterUserExclusive();
+    Queue = W32kThreadQueue(W32Thread);
+    if (Queue != NULL)
+        Queue->LastClick.message = 0;
+    W32kLeaveUser();
+    return TRUE;
+}

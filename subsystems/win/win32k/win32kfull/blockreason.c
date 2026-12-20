@@ -97,7 +97,7 @@ W32kValidateOwnWindow(
     return Window;
 }
 
-/* A NULL reason destroys the window's reason, as ShutdownBlockReasonDestroy asks */
+/* FIXME: a NULL reason destroys the window's reason; what Windows 11 does with one is not measured */
 BOOL
 NTAPI
 NtUserShutdownBlockReasonCreate(
@@ -110,7 +110,6 @@ NtUserShutdownBlockReasonCreate(
 
     PAGED_CODE();
 
-    /* FIXME: ShutdownBlockReasonDestroy reaches this service with a NULL reason; the Windows 11 path for it is not measured */
     if (UserReason != NULL)
     {
         Status = W32kCaptureBlockReason(UserReason, &Reason);
@@ -133,6 +132,28 @@ NtUserShutdownBlockReasonCreate(
     W32kShutdownBlockWindowGone(Window);
     Window->BlockReason = Reason;
     /* TODO: the shutdown screen listing the windows that block shutdown and their reasons */
+    W32kLeaveUser();
+    return TRUE;
+}
+
+BOOL
+NTAPI
+NtUserShutdownReasonDestroy(
+    _In_ HWND Handle)
+{
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateOwnWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    W32kShutdownBlockWindowGone(Window);
+    ASSERT(Window->BlockReason == NULL);
     W32kLeaveUser();
     return TRUE;
 }

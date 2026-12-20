@@ -869,3 +869,15 @@ NtUserCallNextHookEx(
     W32kLeaveUser();
     return Result;
 }
+
+HHOOK
+APIENTRY
+NtUserSetWindowsHookAW(
+    _In_ INT Id,
+    _In_ HOOKPROC Proc,
+    _In_ BOOL Ansi)
+{
+    PAGED_CODE();
+
+    return NtUserSetWindowsHookEx(NULL, NULL, HandleToULong(PsGetCurrentThreadId()), Id, Proc, Ansi);
+}

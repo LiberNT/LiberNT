@@ -744,7 +744,7 @@
 @ stdcall ShowWindow(long long) NtUserShowWindow
 @ stdcall ShowWindowAsync(long long) NtUserShowWindowAsync
 @ stdcall ShutdownBlockReasonCreate(long wstr) NtUserShutdownBlockReasonCreate
-@ stdcall ShutdownBlockReasonDestroy(long)
+@ stdcall ShutdownBlockReasonDestroy(ptr) NtUserShutdownReasonDestroy
 @ stdcall ShutdownBlockReasonQuery(ptr ptr ptr) NtUserShutdownBlockReasonQuery
 @ stdcall SkipPointerFrameMessages(ptr)
 @ stdcall SoundSentry() NtUserSoundSentry

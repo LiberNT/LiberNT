@@ -435,3 +435,26 @@ NtUserEnableNonClientDpiScaling(
     W32kLeaveUser();
     return TRUE;
 }
+
+BOOL
+NTAPI
+NtUserIsNonClientDpiScalingEnabled(
+    _In_ HWND Handle)
+{
+    PW32K_WINDOW Window;
+    BOOL Result;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    Result = Window->NonClientDpiScaling;
+    W32kLeaveUser();
+    return Result;
+}
