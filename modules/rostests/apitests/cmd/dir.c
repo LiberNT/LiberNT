@@ -151,6 +151,62 @@ TestLargeTotal(PCWSTR Cmd, PCWSTR Dir)
 }
 
 static void
+CheckRecursiveTotals(PCWSTR Cmd, PCWSTR Dir)
+{
+    static const char FileTotal[] = "               1 File(s)              3 bytes\r\n";
+    WCHAR Arguments[MAX_PATH + 32];
+    const char *Header, *Line;
+    char *Output;
+    size_t Length;
+    BOOL Matches;
+
+    StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"dir /s \"%s\"", Dir);
+    Output = RunCmd(Cmd, Arguments, FALSE);
+    Header = strstr(Output, "\r\n\r\n     Total Files Listed:\r\n");
+    ok(Header != NULL, "no \"Total Files Listed:\" header after a blank line in:\n%s\n", Output);
+    if (Header == NULL)
+        return;
+    Line = Header + 4 + strlen("     Total Files Listed:\r\n");
+    Matches = !strncmp(Line, FileTotal, sizeof(FileTotal) - 1);
+    ok(Matches, "file total: \"%.*s\"\n", (int)LineLength(Line), Line);
+    if (!Matches)
+        return;
+    CheckTotal(__LINE__, Line, "               1 File(s)", 1, " bytes");
+    Line += sizeof(FileTotal) - 1;
+    CheckTotal(__LINE__, Line, "               5 Dir(s)", 2, " bytes free");
+    Length = LineLength(Line);
+    ok(!strcmp(Line + Length, "\r\n"), "after the totals: \"%s\"\n", Line + Length);
+}
+
+static void
+TestRecursiveTotals(PCWSTR Cmd, PCWSTR Dir)
+{
+    WCHAR Sub[MAX_PATH], File[MAX_PATH];
+    HANDLE Handle;
+    DWORD Written = 0;
+    BOOL Created, Done;
+
+    StringCchPrintfW(Sub, ARRAYSIZE(Sub), L"%s\\sub", Dir);
+    StringCchPrintfW(File, ARRAYSIZE(File), L"%s\\abc.txt", Sub);
+    Created = CreateDirectoryW(Sub, NULL);
+    ok(Created, "Cannot create %ls, error %lu\n", Sub, GetLastError());
+    if (!Created)
+        return;
+    Handle = CreateFileW(File, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(Handle != INVALID_HANDLE_VALUE, "Cannot create %ls, error %lu\n", File, GetLastError());
+    if (Handle != INVALID_HANDLE_VALUE)
+    {
+        Done = WriteFile(Handle, "abc", 3, &Written, NULL);
+        ok(Done && Written == 3, "WriteFile wrote %lu of 3 bytes, error %lu\n", Written, GetLastError());
+        CloseHandle(Handle);
+        if (Done && Written == 3)
+            CheckRecursiveTotals(Cmd, Dir);
+        ok(DeleteFileW(File), "Cannot delete %ls, error %lu\n", File, GetLastError());
+    }
+    ok(RemoveDirectoryW(Sub), "Cannot remove %ls, error %lu\n", Sub, GetLastError());
+}
+
+static void
 TestLargeTotals(PCWSTR Cmd)
 {
     WCHAR Root[] = L"A:\\", Dir[MAX_PATH], File[MAX_PATH];
@@ -216,6 +272,7 @@ START_TEST(dir)
     ok(FindLine(Output, Expected) != NULL, "no match, stdout has no \"%s\" line:\n%s\n", Expected, Output);
     ok(strstr(Output, "File(s)") == NULL, "no match, stdout has totals:\n%s\n", Output);
 
+    TestRecursiveTotals(Cmd, Dir);
     TestLargeTotals(Cmd);
 
     ok(RemoveDirectoryW(Dir), "Cannot remove %ls, error %lu\n", Dir, GetLastError());
