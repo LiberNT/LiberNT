@@ -75,28 +75,6 @@ Visible(ULONG Slot, PCSTR Text)
 }
 
 static BOOL
-MakeFiles(const FIND_FILE *Files, ULONG Count)
-{
-    WIN32_FILE_ATTRIBUTE_DATA Data;
-    BOOL Made = TRUE, Exists;
-    ULONG Index;
-
-    for (Index = 0; Index < Count; ++Index)
-    {
-        CreateTestFile(Folder, Files[Index].Name, Files[Index].Text);
-        Exists = GetFileAttributesExW(Files[Index].Name, GetFileExInfoStandard, &Data);
-        if (Exists && Files[Index].Text)
-            Exists = !(Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !Data.nFileSizeHigh &&
-                     Data.nFileSizeLow == strlen(Files[Index].Text);
-        else if (Exists)
-            Exists = (Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-        ok(Exists, "%ls was not created as asked\n", Files[Index].Name);
-        Made = Made && Exists;
-    }
-    return Made;
-}
-
-static BOOL
 MakeData(PCWSTR Name, const VOID *Data, DWORD Size)
 {
     HANDLE File;
@@ -109,6 +87,29 @@ MakeData(PCWSTR Name, const VOID *Data, DWORD Size)
         Made = CloseHandle(File) && Made;
     ok(Made, "%ls was not written: %lu\n", Name, GetLastError());
     return Made;
+}
+
+static BOOL
+MakeFiles(const FIND_FILE *Files, ULONG Count)
+{
+    BOOL Made;
+    ULONG Index;
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        if (Files[Index].Text)
+        {
+            Made = MakeData(Files[Index].Name, Files[Index].Text, (DWORD)strlen(Files[Index].Text));
+        }
+        else
+        {
+            Made = CreateDirectoryW(Files[Index].Name, NULL);
+            ok(Made, "%ls was not created: %lu\n", Files[Index].Name, GetLastError());
+        }
+        if (!Made)
+            return FALSE;
+    }
+    return TRUE;
 }
 
 static BOOL
@@ -166,25 +167,23 @@ MakeFixtures(VOID)
     static const BYTE Nul3[] = { 'a', '\r', 0, 'b', '\r', '\r', '\n', 0 };
     static const BYTE Utf16Lf[] = { 0xFF, 0xFE, 'a', 0, '\n', 0, 0, 0, 'b', 0, '\r', 0, '\n', 0, '\r', 0, '\n', 0 };
     static BYTE Long[5000 + 7];
-    BOOL Ready;
-
     memset(Long, 'x', sizeof(Long));
     memcpy(Long + 4094, "alpha", 5);
     Long[sizeof(Long) - 2] = '\r';
     Long[sizeof(Long) - 1] = '\n';
-    Ready = MakeFiles(Files, ARRAYSIZE(Files));
-    Ready = MakeData(L"nul.bin", Nul, sizeof(Nul)) && Ready;
-    Ready = MakeData(L"u16.txt", Utf16, sizeof(Utf16)) && Ready;
-    Ready = MakeData(L"long.txt", Long, sizeof(Long)) && Ready;
-    Ready = MakeData(L"nul2.bin", Nul2, sizeof(Nul2)) && Ready;
-    Ready = MakeData(L"nul3.bin", Nul3, sizeof(Nul3)) && Ready;
-    Ready = MakeData(L"u16n.txt", Utf16NoBom, sizeof(Utf16NoBom)) && Ready;
-    Ready = MakeData(L"u16be.txt", Utf16Be, sizeof(Utf16Be)) && Ready;
-    Ready = MakeData(L"u16lf.txt", Utf16Lf, sizeof(Utf16Lf)) && Ready;
-    Ready = MakeData(L"u16sig.txt", Utf16Signature, sizeof(Utf16Signature)) && Ready;
-    Ready = MakeData(L"u16asc.txt", Utf16Ascii, sizeof(Utf16Ascii)) && Ready;
-    Ready = MarkOffline(L"off.txt", TRUE) && Ready;
-    return Ready;
+    if (!MakeFiles(Files, ARRAYSIZE(Files)) ||
+        !MakeData(L"nul.bin", Nul, sizeof(Nul)) ||
+        !MakeData(L"u16.txt", Utf16, sizeof(Utf16)) ||
+        !MakeData(L"long.txt", Long, sizeof(Long)) ||
+        !MakeData(L"nul2.bin", Nul2, sizeof(Nul2)) ||
+        !MakeData(L"nul3.bin", Nul3, sizeof(Nul3)) ||
+        !MakeData(L"u16n.txt", Utf16NoBom, sizeof(Utf16NoBom)) ||
+        !MakeData(L"u16be.txt", Utf16Be, sizeof(Utf16Be)) ||
+        !MakeData(L"u16lf.txt", Utf16Lf, sizeof(Utf16Lf)) ||
+        !MakeData(L"u16sig.txt", Utf16Signature, sizeof(Utf16Signature)) ||
+        !MakeData(L"u16asc.txt", Utf16Ascii, sizeof(Utf16Ascii)))
+        return FALSE;
+    return MarkOffline(L"off.txt", TRUE);
 }
 
 static VOID
@@ -510,18 +509,17 @@ TestCodePages(VOID)
     };
     static const BYTE Utf16E[] = { 0xFF, 0xFE, 'c', 0, 'a', 0, 'f', 0, 0xE9, 0, '\r', 0, '\n', 0 };
     static const BYTE Utf16T[] = { 0xFF, 0xFE, 'c', 0, 'a', 0, 'f', 0, 0x98, 0x03, '\r', 0, '\n', 0 };
-    BOOL Ready;
 
     if (GetACP() != 1252 || GetOEMCP() != 437)
     {
         skip("These bytes are for ANSI code page 1252 and OEM code page 437, not %u and %u\n", GetACP(), GetOEMCP());
         return;
     }
-    Ready = MakeFiles(Files, ARRAYSIZE(Files));
-    Ready = MakeData(L"u16e.txt", Utf16E, sizeof(Utf16E)) && Ready;
-    Ready = MakeData(L"u16t.txt", Utf16T, sizeof(Utf16T)) && Ready;
-    if (Ready)
-        RunCases(Tests, ARRAYSIZE(Tests));
+    if (!MakeFiles(Files, ARRAYSIZE(Files)) ||
+        !MakeData(L"u16e.txt", Utf16E, sizeof(Utf16E)) ||
+        !MakeData(L"u16t.txt", Utf16T, sizeof(Utf16T)))
+        return;
+    RunCases(Tests, ARRAYSIZE(Tests));
 }
 
 static VOID
@@ -577,8 +575,8 @@ START_TEST(find)
         TestUnicodeInput();
         TestCodePages();
         TestHelp();
+        MarkOffline(L"off.txt", FALSE);
     }
-    MarkOffline(L"off.txt", FALSE);
     LeaveTestFolder();
     DeleteTestFolder(Folder);
 }
