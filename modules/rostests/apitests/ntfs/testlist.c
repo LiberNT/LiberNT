@@ -13,6 +13,7 @@ extern void func_IndexMetadata(void);
 extern void func_FullBaseGrowth(void);
 extern void func_FreeClusters(void);
 extern void func_DismountWrite(void);
+extern void func_DismountRemountWrite(void);
 extern void func_SurpriseRemovalWrite(void);
 extern void func_ConcurrentIo(void);
 extern void func_CreateRace(void);
@@ -43,6 +44,7 @@ const struct test winetest_testlist[] =
     { "FullBaseGrowth", func_FullBaseGrowth },
     { "FreeClusters", func_FreeClusters },
     { "DismountWrite", func_DismountWrite },
+    { "DismountRemountWrite", func_DismountRemountWrite },
     { "SurpriseRemovalWrite", func_SurpriseRemovalWrite },
     { "ConcurrentIo", func_ConcurrentIo },
     { "CreateRace", func_CreateRace },
