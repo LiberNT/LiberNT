@@ -29,6 +29,7 @@ typedef struct _W32K_DRAW
     RECTL Drawn;
     BOOLEAN Active;
     BOOLEAN Limited;
+    BOOLEAN GeometryBounds;
     W32K_RGN Limit;
     W32K_DRAW_PALETTE Local;
 } W32K_DRAW, *PW32K_DRAW;

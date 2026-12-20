@@ -233,6 +233,62 @@ W32kStrokeGdiPath(
     return Result;
 }
 
+static
+LONGLONG
+W32kPenBoundsReach(
+    _In_ const W32K_PEN_INFO *Pen)
+{
+    LONGLONG Reach = (LONGLONG)Pen->Width + 2;
+
+    if ((Pen->Style & PS_JOIN_MASK) == PS_JOIN_MITER)
+    {
+        Reach *= 5;
+        return (Pen->Style & PS_ENDCAP_MASK) == PS_ENDCAP_SQUARE ? (Reach * 3 + 1) / 2 : Reach;
+    }
+    return (Pen->Style & PS_ENDCAP_MASK) == PS_ENDCAP_SQUARE ? Reach - Reach / 4 : (Reach + 1) / 2;
+}
+
+static
+LONG
+W32kClampBound(
+    _In_ LONGLONG Value)
+{
+    if (Value > MAXLONG)
+        return MAXLONG;
+    if (Value < -(LONGLONG)MAXLONG - 1)
+        return -MAXLONG - 1;
+    return (LONG)Value;
+}
+
+/* Bounds count each point of the path, widened by the reach Windows estimates for a geometric pen */
+static
+VOID
+W32kAddPathBounds(
+    _Inout_ PW32K_DC Dc,
+    _In_ const W32K_GDI_PATH *Flat,
+    _In_opt_ const W32K_PEN_INFO *Pen)
+{
+    LONGLONG Reach = 0;
+    ULONG Index;
+
+    ASSERT(Dc->Lock != 0);
+    if (!Dc->BoundsEnabled)
+        return;
+    if (Pen != NULL && Pen->Type == PS_GEOMETRIC)
+        Reach = W32kPenBoundsReach(Pen);
+    ASSERT(Reach >= 0);
+    for (Index = 0; Index < Flat->Count; Index++)
+    {
+        LONGLONG X = Flat->Points[Index].x;
+        LONGLONG Y = Flat->Points[Index].y;
+
+        Dc->Bounds.left = min(Dc->Bounds.left, W32kClampBound(X - Reach));
+        Dc->Bounds.top = min(Dc->Bounds.top, W32kClampBound(Y - Reach));
+        Dc->Bounds.right = max(Dc->Bounds.right, W32kClampBound(X + Reach + 1));
+        Dc->Bounds.bottom = max(Dc->Bounds.bottom, W32kClampBound(Y + Reach + 1));
+    }
+}
+
 BOOL
 W32kPaintPath(
     _In_ PW32K_DC Dc,
@@ -252,16 +308,22 @@ W32kPaintPath(
     ASSERT(Dc->Lock != 0);
     if (Path->Count == 0)
         return TRUE;
-    if (!W32kDrawBegin(Dc, &Draw, NULL))
-        return TRUE;
-    Mix = (MIX)(((ULONG)Context->Attr.Rop2 << 8) | Context->Attr.Rop2);
     Flat = W32kFlattenGdiPath(Path);
     if (Flat == NULL)
     {
-        W32kDrawEnd(&Draw);
         W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return FALSE;
     }
+    if (Stroke)
+        W32kPenInfo(Dc, Context, &Pen);
+    W32kAddPathBounds(Dc, Flat, Stroke ? &Pen : NULL);
+    if (!W32kDrawBegin(Dc, &Draw, NULL))
+    {
+        W32kFreeGdiPath(Flat);
+        return TRUE;
+    }
+    Draw.GeometryBounds = TRUE;
+    Mix = (MIX)(((ULONG)Context->Attr.Rop2 << 8) | Context->Attr.Rop2);
     if (Fill && W32kDrawRealizeBrush(&Draw, Dc->Brush, &Brush))
     {
         Result = W32kFillGdiPath(&Draw, Flat, &Brush, Mix,
@@ -269,7 +331,6 @@ W32kPaintPath(
     }
     if (Stroke)
     {
-        W32kPenInfo(Dc, Context, &Pen);
         if (!Pen.Null)
         {
             /* FIXME: the hatched and pattern brushes of geometric pens are painted with their color */
