@@ -9,8 +9,12 @@
 #include <apitest.h>
 #include <winsock2.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <freerdp/freerdp.h>
 #include <freerdp/settings.h>
+#include <freerdp/input.h>
+#include <freerdp/session.h>
+#include <freerdp/gdi/gdi.h>
 #include <winsvc.h>
 #include <lm.h>
 #include "rdpclient.h"
@@ -122,8 +126,6 @@ RdpTestStart(PRDP_TEST_SETUP Setup)
     RegSetValueExW(Setup->Key, L"fDenyTSConnections", 0, REG_DWORD, (BYTE *)&Value, sizeof(Value));
     WSAStartup(MAKEWORD(2, 2), &Data);
     Setup->Started = TRUE;
-    /* TODO: the clients use FreeRDP's own NTLM; LiberNT's Negotiate client fails CredSSP with SEC_E_INVALID_TOKEN */
-    SetEnvironmentVariableA("WINPR_NATIVE_SSPI", "0");
     ok(WaitForListener(), "Port 3389 does not listen with Remote Desktop on\n");
     Sleep(2000);
     return TRUE;
@@ -182,6 +184,71 @@ RdpTestAddUser(PCWSTR Name)
     return Status == NERR_Success;
 }
 
+typedef struct _CLIENT_CONTEXT
+{
+    rdpContext Context;
+    PRDP_CLIENT Client;
+} CLIENT_CONTEXT, *PCLIENT_CONTEXT;
+
+static BOOL
+SaveSessionInfo(rdpContext *Context, UINT32 Type, const void *Data)
+{
+    PRDP_CLIENT Client = ((PCLIENT_CONTEXT)Context)->Client;
+    const logon_info_ex *Info = Data;
+    LONG Index;
+
+    if (Type != INFO_TYPE_LOGON_EXTENDED_INF || !Info || !Info->haveErrorInfo)
+        return TRUE;
+    Index = Client->NotifyCount;
+    if (Index >= (LONG)ARRAYSIZE(Client->NotifyType))
+        return TRUE;
+    Client->NotifyType[Index] = Info->ErrorNotificationType;
+    Client->NotifyData[Index] = Info->ErrorNotificationData;
+    Client->NotifyTime[Index] = GetTickCount();
+    InterlockedExchange(&Client->NotifyCount, Index + 1);
+    return TRUE;
+}
+
+static BOOL
+StartDecoding(freerdp *Instance)
+{
+    return gdi_init(Instance, PIXEL_FORMAT_BGRX32);
+}
+
+static VOID
+StopDecoding(freerdp *Instance)
+{
+    gdi_free(Instance);
+}
+
+static VOID
+CopyWantedFrame(PRDP_CLIENT Client, rdpContext *Context)
+{
+    rdpGdi *Gdi = Context->gdi;
+    UINT32 Row;
+
+    if (!InterlockedExchange(&Client->FrameWanted, FALSE))
+        return;
+    if (Gdi && Gdi->primary_buffer && (UINT32)Gdi->width == Client->Width && (UINT32)Gdi->height == Client->Height)
+    {
+        for (Row = 0; Row < Client->Height; Row++)
+            CopyMemory(Client->Frame + (SIZE_T)Row * Client->Width * 4, Gdi->primary_buffer + (SIZE_T)Row * Gdi->stride,
+                       (SIZE_T)Client->Width * 4);
+    }
+    SetEvent(Client->FrameReady);
+}
+
+static VOID
+SendPendingKey(PRDP_CLIENT Client, rdpContext *Context)
+{
+    UINT16 Scancode = (UINT16)InterlockedExchange(&Client->Key, 0);
+
+    if (!Scancode)
+        return;
+    freerdp_input_send_keyboard_event(Context->input, KBD_FLAGS_DOWN, Scancode);
+    freerdp_input_send_keyboard_event(Context->input, KBD_FLAGS_RELEASE, Scancode);
+}
+
 static DWORD WINAPI
 ClientThread(PVOID Parameter)
 {
@@ -190,16 +257,24 @@ ClientThread(PVOID Parameter)
     char Routing[64];
     freerdp *Instance = Client->Instance;
     rdpSettings *Settings = Instance->context->settings;
-    DWORD Count;
+    char Computer[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD Count, Size = sizeof(Computer);
     BOOL Set;
 
-    Set = freerdp_settings_set_string(Settings, FreeRDP_ServerHostname, "127.0.0.1") &&
+    /* Windows 11 refuses explicit NTLM credentials without a domain to SYSTEM on a loopback connection */
+    Set = GetComputerNameA(Computer, &Size) &&
+          freerdp_settings_set_string(Settings, FreeRDP_Domain, Computer) &&
+          freerdp_settings_set_string(Settings, FreeRDP_ServerHostname, "127.0.0.1") &&
           freerdp_settings_set_uint32(Settings, FreeRDP_ServerPort, 3389) &&
           freerdp_settings_set_string(Settings, FreeRDP_Username, Client->User) &&
-          freerdp_settings_set_string(Settings, FreeRDP_Password, RdpTestPassword()) &&
+          freerdp_settings_set_string(Settings, FreeRDP_Password, Client->Password ? Client->Password : RdpTestPassword()) &&
           freerdp_settings_set_bool(Settings, FreeRDP_IgnoreCertificate, TRUE) &&
           freerdp_settings_set_bool(Settings, FreeRDP_NlaSecurity, TRUE) &&
-          freerdp_settings_set_bool(Settings, FreeRDP_DeactivateClientDecoding, TRUE);
+          freerdp_settings_set_bool(Settings, FreeRDP_ExtSecurity, TRUE) &&
+          freerdp_settings_set_bool(Settings, FreeRDP_DeactivateClientDecoding, !Client->Frame);
+    if (Set && Client->Frame)
+        Set = freerdp_settings_set_uint32(Settings, FreeRDP_DesktopWidth, Client->Width) &&
+              freerdp_settings_set_uint32(Settings, FreeRDP_DesktopHeight, Client->Height);
     if (Set && Client->RoutingUser)
     {
         _snprintf(Routing, sizeof(Routing), "Cookie: msts=user=%s\r\n", Client->RoutingUser);
@@ -216,6 +291,8 @@ ClientThread(PVOID Parameter)
             if (!Count)
                 break;
             Events[Count++] = Client->Stop;
+            SendPendingKey(Client, Instance->context);
+            CopyWantedFrame(Client, Instance->context);
             if (WaitForMultipleObjects(Count, Events, FALSE, 100) == WAIT_FAILED ||
                 !freerdp_check_event_handles(Instance->context) || freerdp_shall_disconnect_context(Instance->context))
             {
@@ -236,21 +313,45 @@ ClientThread(PVOID Parameter)
     return 0;
 }
 
-BOOL
-RdpClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser)
+static BOOL
+ClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser, const char *Password, UINT32 Width,
+            UINT32 Height)
 {
     freerdp *Instance;
 
     ZeroMemory(Client, sizeof(*Client));
     Client->User = User;
     Client->RoutingUser = RoutingUser;
+    Client->Password = Password;
     Client->Stop = CreateEventW(NULL, TRUE, FALSE, NULL);
     Client->Connected = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (Width && Height)
+    {
+        Client->Width = Width;
+        Client->Height = Height;
+        Client->Frame = calloc((SIZE_T)Width * Height, 4);
+        Client->FrameReady = CreateEventW(NULL, FALSE, FALSE, NULL);
+        ok(Client->Frame && Client->FrameReady, "Cannot keep a %lux%lu frame for %s\n", (ULONG)Width, (ULONG)Height, User);
+        if (!Client->Frame || !Client->FrameReady)
+            return FALSE;
+    }
     Instance = freerdp_new();
+    if (Instance)
+        Instance->ContextSize = sizeof(CLIENT_CONTEXT);
     if (Instance && !freerdp_context_new(Instance))
     {
         freerdp_free(Instance);
         Instance = NULL;
+    }
+    if (Instance)
+    {
+        ((PCLIENT_CONTEXT)Instance->context)->Client = Client;
+        Instance->context->update->SaveSessionInfo = SaveSessionInfo;
+        if (Client->Frame)
+        {
+            Instance->PostConnect = StartDecoding;
+            Instance->PostDisconnect = StopDecoding;
+        }
     }
     ok(Instance != NULL, "Cannot make a client for %s\n", User);
     Client->Instance = Instance;
@@ -260,6 +361,24 @@ RdpClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser)
         ok(Client->Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
     }
     return Client->Thread != NULL;
+}
+
+BOOL
+RdpClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser)
+{
+    return ClientStart(Client, User, RoutingUser, NULL, 0, 0);
+}
+
+BOOL
+RdpClientStartAs(PRDP_CLIENT Client, const char *User, const char *Password)
+{
+    return ClientStart(Client, User, NULL, Password, 0, 0);
+}
+
+BOOL
+RdpClientStartSized(PRDP_CLIENT Client, const char *User, UINT32 Width, UINT32 Height)
+{
+    return ClientStart(Client, User, NULL, NULL, Width, Height);
 }
 
 BOOL
@@ -291,4 +410,55 @@ RdpClientStop(PRDP_CLIENT Client)
     }
     CloseHandle(Client->Stop);
     CloseHandle(Client->Connected);
+    if (Client->FrameReady)
+        CloseHandle(Client->FrameReady);
+    free(Client->Frame);
+}
+
+BOOL
+RdpClientCopyFrame(PRDP_CLIENT Client)
+{
+    if (!Client->Frame || !Client->Alive)
+        return FALSE;
+    InterlockedExchange(&Client->FrameWanted, TRUE);
+    return WaitForSingleObject(Client->FrameReady, 5000) == WAIT_OBJECT_0;
+}
+
+VOID
+RdpClientPressKey(PRDP_CLIENT Client, UINT16 Scancode)
+{
+    InterlockedExchange(&Client->Key, Scancode);
+}
+
+BOOL
+RdpClientWaitNotify(PRDP_CLIENT Client, UINT32 Type, DWORD Timeout)
+{
+    DWORD Start = GetTickCount();
+    LONG Index;
+
+    for (;;)
+    {
+        for (Index = 0; Index < Client->NotifyCount; Index++)
+        {
+            if (Client->NotifyType[Index] == Type)
+                return TRUE;
+        }
+        if (GetTickCount() - Start >= Timeout || Client->Disconnected)
+            return FALSE;
+        Sleep(100);
+    }
+}
+
+/* A user who is active at the console makes the server ask the client first; Tab moves to Yes, as on Windows 11 */
+BOOL
+RdpClientAcceptBump(PRDP_CLIENT Client)
+{
+    if (!RdpClientWaitNotify(Client, LOGON_MSG_BUMP_OPTIONS, 15000))
+        return FALSE;
+    trace("%s answers the question to bump the active user\n", Client->User);
+    Sleep(3000);
+    RdpClientPressKey(Client, 0x0F);
+    Sleep(1000);
+    RdpClientPressKey(Client, 0x1C);
+    return TRUE;
 }

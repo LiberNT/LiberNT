@@ -10,6 +10,8 @@
 #include <win32k.h>
 #include <ntddvdeo.h>
 #include "drivers/wddm/wddm_bridge.h"
+#include <libernt/dwmframe.h>
+#include "displayattach.h"
 
 DBG_DEFAULT_CHANNEL(EngDev);
 
@@ -26,17 +28,37 @@ typedef struct _GRAPHICS_DEVICE_NOTIFY
     LIST_ENTRY ListEntry;
     PGRAPHICS_DEVICE pGraphicsDevice;
     PVOID NotificationEntry;
+    KEVENT LeftDesktop;
     BOOLEAN bRemoved;
+    BOOLEAN bLeaving;
 } GRAPHICS_DEVICE_NOTIFY, *PGRAPHICS_DEVICE_NOTIFY;
 
 static PDRIVER_OBJECT gpGraphicsDriverObject;
 static LIST_ENTRY gGraphicsDeviceNotifyList;
 static LIST_ENTRY gGraphicsDeviceNotifyRetired;
+static PVOID gpAdapterNotification;
 
+static const GUID DisplayAdapterInterface =
+    { 0x1ca05180, 0xa699, 0x450a, { 0x9a, 0x0c, 0xde, 0x4f, 0xbe, 0x3d, 0xdd, 0x89 } };
 static const GUID GraphicsDeviceQueryRemove =
     { 0xcb3a4006, 0x46f0, 0x11d0, { 0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f } };
 static const GUID GraphicsDeviceRemoveComplete =
     { 0xcb3a4008, 0x46f0, 0x11d0, { 0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f } };
+
+static
+NTSTATUS
+NTAPI
+EngpAdapterInterfaceNotification(
+    _In_ PVOID NotificationStructure,
+    _Inout_opt_ PVOID Context)
+{
+    UNREFERENCED_PARAMETER(NotificationStructure);
+    UNREFERENCED_PARAMETER(Context);
+
+    ASSERT(GdiHandleTable != NULL);
+    InterlockedIncrement((PLONG)&GdiHandleTable->ulAdapterUniq);
+    return STATUS_SUCCESS;
+}
 
 CODE_SEG("INIT")
 NTSTATUS
@@ -54,12 +76,38 @@ InitDeviceImpl(
     return STATUS_SUCCESS;
 }
 
+/* The notification belongs to the session of the calling process, and the process that loads win32k has none yet */
+VOID
+NTAPI
+EngpRegisterAdapterNotification(VOID)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(gpGraphicsDriverObject != NULL);
+    ASSERT(gpAdapterNotification == NULL);
+
+    Status = IoRegisterPlugPlayNotification(EventCategoryDeviceInterfaceChange,
+                                            0,
+                                            (PVOID)&DisplayAdapterInterface,
+                                            gpGraphicsDriverObject,
+                                            EngpAdapterInterfaceNotification,
+                                            NULL,
+                                            &gpAdapterNotification);
+    if (!NT_SUCCESS(Status))
+    {
+        ERR("Adapter interface notification not registered: 0x%08lx\n", Status);
+        gpAdapterNotification = NULL;
+    }
+}
+
 VOID
 NTAPI
 FreeDeviceImpl(VOID)
 {
     ASSERT(gpGraphicsDeviceFirst == NULL);
     ASSERT(IsListEmpty(&gGraphicsDeviceNotifyList));
+    ASSERT(gpAdapterNotification == NULL);
     if (ghsemGraphicsDeviceList)
     {
         EngDeleteSemaphore(ghsemGraphicsDeviceList);
@@ -85,6 +133,25 @@ EngpIsConsoleSession(VOID)
     PUSER_SESSION DisplaySession = ReadPointerAcquire((PVOID volatile *)&gpDisplaySession);
 
     return DisplaySession != NULL && DisplaySession == UserGetCurrentSession();
+}
+
+static
+BOOLEAN
+EngpUseGraphicsDeviceInSession(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ BOOLEAN bEnable);
+
+static
+NTSTATUS
+EngpRegisterDisconnectedGraphicsDevice(VOID);
+
+static
+BOOLEAN
+EngpOwnsConsole(VOID)
+{
+    ULONG ConsoleId = RtlGetActiveConsoleId();
+
+    return ConsoleId == 0 || ConsoleId == PsGetCurrentProcessSessionId();
 }
 
 static
@@ -331,6 +398,7 @@ EngpGraphicsDeviceNotification(
     PGRAPHICS_DEVICE_NOTIFY pNotify = Context;
     PGRAPHICS_DEVICE pGraphicsDevice;
     WCHAR szWinDeviceName[CCHDEVICENAME / 2] = L"";
+    LARGE_INTEGER Timeout;
     BOOLEAN bQueryRemove;
     BOOLEAN bRemove = FALSE;
 
@@ -341,6 +409,26 @@ EngpGraphicsDeviceNotification(
     UserEnterExclusive();
     EngAcquireSemaphore(ghsemGraphicsDeviceList);
     pGraphicsDevice = pNotify->pGraphicsDevice;
+    if (bQueryRemove && pGraphicsDevice && gpmdev && gpmdev->ppdevGlobal->pGraphicsDevice != pGraphicsDevice &&
+        EngpRemovalDetachesDisplay((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0, gpmdev->cDev))
+    {
+        ASSERT(!pNotify->bLeaving);
+        KeClearEvent(&pNotify->LeftDesktop);
+        pNotify->bLeaving = TRUE;
+        InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 1);
+        EngReleaseSemaphore(ghsemGraphicsDeviceList);
+        UserQueueDisplayConfigurationUpdate();
+        UserLeave();
+
+        /* The desktop thread may itself wait for the Plug and Play request that asks: the removal is refused then */
+        Timeout.QuadPart = -10LL * 1000 * 1000 * 10;
+        KeWaitForSingleObject(&pNotify->LeftDesktop, Executive, KernelMode, FALSE, &Timeout);
+
+        UserEnterExclusive();
+        EngAcquireSemaphore(ghsemGraphicsDeviceList);
+        pNotify->bLeaving = FALSE;
+        pGraphicsDevice = pNotify->pGraphicsDevice;
+    }
     if (pGraphicsDevice)
         RtlCopyMemory(szWinDeviceName, pGraphicsDevice->szWinDeviceName, sizeof(szWinDeviceName));
     if (pGraphicsDevice && gppdevDetached && gpmdev && gpmdev->ppdevGlobal->pGraphicsDevice == pGraphicsDevice)
@@ -349,6 +437,15 @@ EngpGraphicsDeviceNotification(
         if (!bQueryRemove)
             pNotify->bRemoved = TRUE;
         UserQueueDisplayDetach();
+    }
+    else if (!bQueryRemove && pGraphicsDevice && gpmdev &&
+             EngpRemovalDetachesDisplay((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0,
+                                        gpmdev->cDev))
+    {
+        TRACE("Taking the removed graphics device %S off the desktop\n", szWinDeviceName);
+        pNotify->bRemoved = TRUE;
+        InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 1);
+        UserQueueDisplayConfigurationUpdate();
     }
     else if (pGraphicsDevice &&
         !(pGraphicsDevice->StateFlags & (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE)) &&
@@ -388,6 +485,12 @@ EngpReleaseAllGraphicsDevices(VOID)
 {
     PGRAPHICS_DEVICE pGraphicsDevice;
 
+    if (gpAdapterNotification)
+    {
+        IoUnregisterPlugPlayNotification(gpAdapterNotification);
+        gpAdapterNotification = NULL;
+    }
+
     for (;;)
     {
         EngAcquireSemaphore(ghsemGraphicsDeviceList);
@@ -403,6 +506,25 @@ EngpReleaseAllGraphicsDevices(VOID)
     gpPrimaryGraphicsDevice = NULL;
     gpVgaGraphicsDevice = NULL;
     EngpReleaseRetiredNotifications();
+}
+
+VOID
+NTAPI
+EngpAnswerRemovalQueries(VOID)
+{
+    PGRAPHICS_DEVICE_NOTIFY pNotify;
+    PLIST_ENTRY pEntry;
+
+    ASSERT(UserIsEnteredExclusive());
+    EngAcquireSemaphoreShared(ghsemGraphicsDeviceList);
+    for (pEntry = gGraphicsDeviceNotifyList.Flink; pEntry != &gGraphicsDeviceNotifyList; pEntry = pEntry->Flink)
+    {
+        pNotify = CONTAINING_RECORD(pEntry, GRAPHICS_DEVICE_NOTIFY, ListEntry);
+        ASSERT(pNotify->pGraphicsDevice != NULL);
+        if (EngpRemovalQueryAnswered(pNotify->bLeaving, ReadAcquire(&pNotify->pGraphicsDevice->lMonitorEvent) != 0))
+            KeSetEvent(&pNotify->LeftDesktop, IO_NO_INCREMENT, FALSE);
+    }
+    EngReleaseSemaphore(ghsemGraphicsDeviceList);
 }
 
 VOID
@@ -443,6 +565,74 @@ EngpReleaseRemovedGraphicsDevices(VOID)
     UserEnterExclusive();
 }
 
+PGRAPHICS_DEVICE
+NTAPI
+EngpGetDisconnectedGraphicsDevice(VOID)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice;
+
+    if (!NT_SUCCESS(EngpRegisterDisconnectedGraphicsDevice()))
+        return NULL;
+    EngAcquireSemaphore(ghsemGraphicsDeviceList);
+    for (pGraphicsDevice = gpGraphicsDeviceFirst; pGraphicsDevice; pGraphicsDevice = pGraphicsDevice->pNextGraphicsDevice)
+    {
+        if (EngpIsDisconnectedGraphicsDevice(pGraphicsDevice))
+            break;
+    }
+    EngReleaseSemaphore(ghsemGraphicsDeviceList);
+    return pGraphicsDevice;
+}
+
+/* A session that gives the console away leaves every display it no longer draws on to the next console session */
+VOID
+NTAPI
+EngpReleaseUnusedGraphicsDevices(VOID)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice, pOther;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(!EngpOwnsConsole());
+
+    for (;;)
+    {
+        EngAcquireSemaphore(ghsemGraphicsDeviceList);
+        for (pGraphicsDevice = gpGraphicsDeviceFirst; pGraphicsDevice; pGraphicsDevice = pGraphicsDevice->pNextGraphicsDevice)
+        {
+            if (!EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) &&
+                !(pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) &&
+                !PDEVOBJ_bGraphicsDeviceInUse(pGraphicsDevice))
+            {
+                break;
+            }
+        }
+        if (pGraphicsDevice)
+        {
+            EngpUnlinkGraphicsDevice(pGraphicsDevice);
+            for (pOther = gpGraphicsDeviceFirst; pOther; pOther = pOther->pNextGraphicsDevice)
+            {
+                if (pOther->pVgaDevice == pGraphicsDevice)
+                    pOther->pVgaDevice = NULL;
+            }
+            if (gpPrimaryGraphicsDevice == pGraphicsDevice)
+                gpPrimaryGraphicsDevice = NULL;
+            if (gpVgaGraphicsDevice == pGraphicsDevice)
+                gpVgaGraphicsDevice = NULL;
+        }
+        EngReleaseSemaphore(ghsemGraphicsDeviceList);
+        if (!pGraphicsDevice)
+            break;
+
+        TRACE("Leaving graphics device %S to the console\n", pGraphicsDevice->szWinDeviceName);
+        if (!EngpUseGraphicsDeviceInSession(pGraphicsDevice->DeviceObject, FALSE))
+            ERR("%S did not let this session go\n", pGraphicsDevice->szNtDeviceName);
+        EngpFreeGraphicsDevice(pGraphicsDevice);
+    }
+
+    UserLeave();
+    EngpReleaseRetiredNotifications();
+    UserEnterExclusive();
+}
+
 static
 VOID
 EngpRegisterGraphicsDeviceNotification(
@@ -456,6 +646,7 @@ EngpRegisterGraphicsDeviceNotification(
         return;
 
     pNotify->pGraphicsDevice = pGraphicsDevice;
+    KeInitializeEvent(&pNotify->LeftDesktop, NotificationEvent, FALSE);
     Status = IoRegisterPlugPlayNotification(EventCategoryTargetDeviceChange,
                                             0,
                                             pGraphicsDevice->FileObject,
@@ -485,7 +676,7 @@ EngpRegisterDisconnectedGraphicsDevice(VOID)
     PGRAPHICS_DEVICE pGraphicsDevice, pRegistered;
     PWSTR pwsz;
 
-    ASSERT(!EngpIsConsoleSession());
+    ASSERT(!EngpIsConsoleSession() || !EngpOwnsConsole());
 
     if (EngpIsGraphicsDeviceRegistered(gszDisconnectedDisplayNtName))
         return STATUS_SUCCESS;
@@ -606,6 +797,14 @@ EngpUpdateGraphicsDeviceList(VOID)
 
     /* Close the device map registry key */
     ZwClose(hkey);
+
+    /* A session started off the console without a remote display of its own comes up disconnected */
+    if (!EngpOwnsConsole() && !EngpFindGraphicsDevice(NULL, 0))
+    {
+        Status = EngpRegisterDisconnectedGraphicsDevice();
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
 
     /* Choose a VGA device */
     /* Try a device with DISPLAY_DEVICE_VGA_COMPATIBLE flag. If not found,
@@ -760,6 +959,22 @@ EngpGetRegistryHandleFromDeviceMap(
     return hKey;
 }
 
+static
+NTSTATUS
+NTAPI
+EngpQueryDword(
+    _In_ PWSTR ValueName,
+    _In_ ULONG ValueType,
+    _In_ PVOID ValueData,
+    _In_ ULONG ValueLength,
+    _In_ PVOID Context,
+    _In_ PVOID EntryContext)
+{
+    if (ValueType == REG_DWORD && ValueLength == sizeof(DWORD))
+        *(PDWORD)EntryContext = *(PDWORD)ValueData;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 EngpGetDisplayDriverParameters(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice,
@@ -771,8 +986,8 @@ EngpGetDisplayDriverParameters(
     {
 #define READ(field, str) \
         { \
-            NULL, \
-            RTL_QUERY_REGISTRY_DIRECT, \
+            EngpQueryDword, \
+            0, \
             L ##str, \
             &pdm->field, \
             REG_NONE, NULL, 0 \
@@ -809,14 +1024,34 @@ EngpGetDisplayDriverParameters(
     return Status;
 }
 
-BOOL
-EngpIsDisplayAttached(
+/* The display at the origin of the desktop is the primary display */
+VOID
+EngpSetPrimaryGraphicsDevice(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
 {
-    DWORD dwAttached = (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) ? 1 : 0;
+    ASSERT(pGraphicsDevice != NULL);
+    EngAcquireSemaphore(ghsemGraphicsDeviceList);
+    if (gpPrimaryGraphicsDevice != pGraphicsDevice)
+    {
+        if (gpPrimaryGraphicsDevice != NULL)
+            gpPrimaryGraphicsDevice->StateFlags &= ~DISPLAY_DEVICE_PRIMARY_DEVICE;
+        pGraphicsDevice->StateFlags |= DISPLAY_DEVICE_PRIMARY_DEVICE;
+        gpPrimaryGraphicsDevice = pGraphicsDevice;
+    }
+    ASSERT(pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE);
+    EngReleaseSemaphore(ghsemGraphicsDeviceList);
+}
+
+static
+BOOL
+EngpQuerySavedDisplayAttach(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _Out_ PDWORD pdwAttached)
+{
+    DWORD dwAttached = MAXULONG;
     RTL_QUERY_REGISTRY_TABLE AttachTable[] =
     {
-        { NULL, RTL_QUERY_REGISTRY_DIRECT, L"Attach.ToDesktop", &dwAttached, REG_NONE, NULL, 0 },
+        { EngpQueryDword, 0, L"Attach.ToDesktop", &dwAttached, REG_NONE, NULL, 0 },
         { 0 }
     };
     HKEY hKey;
@@ -827,8 +1062,149 @@ EngpIsDisplayAttached(
         RtlQueryRegistryValues(RTL_REGISTRY_HANDLE, (PWSTR)hKey, AttachTable, NULL, NULL);
         ZwClose(hKey);
     }
+    *pdwAttached = dwAttached;
+    return dwAttached != MAXULONG;
+}
+
+static
+BOOL
+EngpHasSavedDisplayMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    DEVMODEW dm;
+
+    RtlZeroMemory(&dm, sizeof(dm));
+    return NT_SUCCESS(EngpGetDisplayDriverParameters(pGraphicsDevice, &dm)) && dm.dmPelsWidth != 0 && dm.dmPelsHeight != 0;
+}
+
+/* The monitor device of an unplugged monitor can outlive the cable, so the source is asked first */
+static
+BOOL
+EngpQuerySourceMonitor(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _Out_ PULONG pulMonitor)
+{
+    ULONG cbReturned = 0;
+
+    *pulMonitor = 0;
+    return EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR, NULL, 0,
+                              pulMonitor, sizeof(*pulMonitor), &cbReturned) == ERROR_SUCCESS &&
+           cbReturned == sizeof(*pulMonitor);
+}
+
+BOOL
+EngpIsNewDisplay(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    DWORD dwAttached;
+    ULONG ulMonitor;
+    BOOL bSaved = EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached);
+
+    if ((pGraphicsDevice->StateFlags & (DISPLAY_DEVICE_PRIMARY_DEVICE | DISPLAY_DEVICE_MIRRORING_DRIVER)) ||
+        EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) ||
+        !EngpUnarrangedDisplay(bSaved, dwAttached, EngpHasSavedDisplayMode(pGraphicsDevice)) ||
+        EngpHasVgaDriver(pGraphicsDevice))
+        return FALSE;
+    if (!EngpQuerySourceMonitor(pGraphicsDevice, &ulMonitor))
+        return ReadULongAcquire(&pGraphicsDevice->dwMonCnt) != 0;
+    return ulMonitor != 0;
+}
+
+static
+BOOL
+EngpHasNoMonitor(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    ULONG ulMonitor;
+
+    if (EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) || EngpHasVgaDriver(pGraphicsDevice))
+        return FALSE;
+    return EngpQuerySourceMonitor(pGraphicsDevice, &ulMonitor) && ulMonitor == 0;
+}
+
+static
+BOOL
+EngpGraphicsDeviceRemoved(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    PGRAPHICS_DEVICE_NOTIFY pNotify;
+    PLIST_ENTRY pEntry;
+    BOOL bRemoved = FALSE;
+
+    EngAcquireSemaphoreShared(ghsemGraphicsDeviceList);
+    for (pEntry = gGraphicsDeviceNotifyList.Flink; pEntry != &gGraphicsDeviceNotifyList; pEntry = pEntry->Flink)
+    {
+        pNotify = CONTAINING_RECORD(pEntry, GRAPHICS_DEVICE_NOTIFY, ListEntry);
+        if (pNotify->pGraphicsDevice == pGraphicsDevice)
+        {
+            bRemoved = pNotify->bRemoved || pNotify->bLeaving;
+            break;
+        }
+    }
+    EngReleaseSemaphore(ghsemGraphicsDeviceList);
+    return bRemoved;
+}
+
+BOOL
+EngpDisplayLostMonitor(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    ULONG ulMonitor = 1;
+    BOOL bAnswered = FALSE;
+    BOOL bRemoved = EngpGraphicsDeviceRemoved(pGraphicsDevice);
+
+    if (!bRemoved && !EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) && !EngpHasVgaDriver(pGraphicsDevice))
+    {
+        bAnswered = EngpQuerySourceMonitor(pGraphicsDevice, &ulMonitor);
+    }
+    return EngpDisplayLeavesDesktop(bRemoved, bAnswered, ulMonitor);
+}
+
+BOOL
+EngpIsDisplayAttached(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    DWORD dwAttached;
+
     /* The primary device always holds the desktop */
-    return dwAttached != 0 || (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE);
+    if (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
+        return TRUE;
+    if (EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached))
+        return EngpSavedDisplayJoinsDesktop(dwAttached, dwAttached != 0 && EngpHasNoMonitor(pGraphicsDevice));
+    return EngpIsNewDisplay(pGraphicsDevice);
+}
+
+BOOL
+EngpFirstDisplayJoins(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    DWORD dwAttached;
+    BOOL bSaved;
+
+    ASSERT(pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE);
+    bSaved = EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached);
+    return EngpFirstDisplayJoinsDesktop(bSaved, dwAttached, EngpHasNoMonitor(pGraphicsDevice));
+}
+
+BOOL
+EngpIsKeptOffForSession(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    if (pGraphicsDevice->bLeftThisSession &&
+        !EngpSessionDetachHolds(TRUE, EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) || EngpHasNoMonitor(pGraphicsDevice)))
+    {
+        pGraphicsDevice->bLeftThisSession = FALSE;
+    }
+    return pGraphicsDevice->bLeftThisSession;
+}
+
+BOOL
+EngpIsSavedOffDesktop(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    DWORD dwAttached;
+
+    return EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached) && dwAttached == 0;
 }
 
 DWORD
@@ -840,8 +1216,8 @@ EngpGetDisplayDriverAccelerationLevel(
     RTL_QUERY_REGISTRY_TABLE DisplaySettingsTable[] =
     {
         {
-            NULL,
-            RTL_QUERY_REGISTRY_DIRECT,
+            EngpQueryDword,
+            0,
             L"Acceleration.Level",
             &dwAccelerationLevel,
             REG_NONE, NULL, 0
@@ -997,6 +1373,13 @@ EngpUpdateMonitorDevices(
     NTSTATUS Status;
     HANDLE hkRegistry;
 
+    /* FIXME: a session on the disconnected display should list no display device at all */
+    if (EngpIsDisconnectedGraphicsDevice(pGraphicsDevice))
+    {
+        ASSERT(pGraphicsDevice->dwMonCnt == 0);
+        return STATUS_SUCCESS;
+    }
+
     /* Request right PDO for device relations */
     Status = EngpPnPTargetRelationRequest(pGraphicsDevice->DeviceObject, &pDeviceRelations);
     if (!NT_SUCCESS(Status))
@@ -1023,7 +1406,7 @@ EngpUpdateMonitorDevices(
         if (NT_SUCCESS(Status))
         {
             ZwClose(hkRegistry);
-            IoSynchronousInvalidateDeviceRelations(pDeviceRelations->Objects[0], BusRelations);
+            IoInvalidateDeviceRelations(pDeviceRelations->Objects[0], BusRelations);
         }
         else
         {
@@ -1128,19 +1511,34 @@ NTAPI
 EngpCaptureListedMode(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice,
     _In_ ULONG iModeNum,
+    _In_ BOOL bAllOrientations,
+    _In_ DWORD dmOrientation,
     _Outptr_ PDEVMODEW *ppdm)
 {
-    PDEVMODEW pdmListed;
+    PDEVMODEW pdmListed = NULL;
     SIZE_T cjMode;
+    ULONG i;
     NTSTATUS Status = STATUS_INVALID_PARAMETER_2;
 
     *ppdm = NULL;
     EngAcquireSemaphoreShared(ghsemGraphicsDeviceList);
     ASSERT(pGraphicsDevice->cDevModes == 0 || pGraphicsDevice->pDevModeList != NULL);
-    if (iModeNum < pGraphicsDevice->cDevModes)
+    for (i = 0; i < pGraphicsDevice->cDevModes; i++)
     {
-        pdmListed = pGraphicsDevice->pDevModeList[iModeNum].pdm;
-        ASSERT(pdmListed != NULL);
+        ASSERT(pGraphicsDevice->pDevModeList[i].pdm != NULL);
+        if (!bAllOrientations &&
+            pGraphicsDevice->pDevModeList[i].pdm->dmDisplayOrientation != dmOrientation)
+        {
+            continue;
+        }
+        if (iModeNum-- == 0)
+        {
+            pdmListed = pGraphicsDevice->pDevModeList[i].pdm;
+            break;
+        }
+    }
+    if (pdmListed != NULL)
+    {
         cjMode = (SIZE_T)pdmListed->dmSize + pdmListed->dmDriverExtra;
         *ppdm = ExAllocatePoolWithTag(PagedPool, cjMode, GDITAG_DEVMODE);
         if (*ppdm)
@@ -1182,7 +1580,8 @@ EngpReferenceMonitorDevice(
 static
 BOOLEAN
 EngpUseGraphicsDeviceInSession(
-    _In_ PDEVICE_OBJECT DeviceObject)
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ BOOLEAN bEnable)
 {
     VIDEO_DEVICE_SESSION_STATUS SessionStatus;
     ULONG ulReturn = 0;
@@ -1191,7 +1590,7 @@ EngpUseGraphicsDeviceInSession(
     if (ReadPointerAcquire((PVOID volatile *)&gpDisplaySession) == NULL)
         return TRUE;
 
-    SessionStatus.bEnable = TRUE;
+    SessionStatus.bEnable = bEnable;
     SessionStatus.bSuccess = FALSE;
     Error = EngDeviceIoControl((HANDLE)DeviceObject,
                                IOCTL_VIDEO_USE_DEVICE_IN_SESSION,
@@ -1246,7 +1645,7 @@ EngpRegisterGraphicsDevice(
         return NULL;
     }
 
-    if (!EngpUseGraphicsDeviceInSession(pDeviceObject))
+    if (!EngpUseGraphicsDeviceInSession(pDeviceObject, TRUE))
     {
         TRACE("%wZ belongs to another session\n", pustrDeviceName);
         ObDereferenceObject(pFileObject);

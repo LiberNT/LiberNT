@@ -74,6 +74,46 @@ SetSysColors(
 }
 
 BOOL
+WINAPI
+UserSetSysColorTable(
+  BOOL Defaults,
+  int cElements,
+  CONST INT *lpaElements,
+  CONST COLORREF *lpaRgbValues)
+{
+  return NtUserSetSysColors(cElements, lpaElements, lpaRgbValues, Defaults ? SSCF_ROS_DEFAULTSONLY : 0);
+}
+
+BOOL
+WINAPI
+UserGetSysColorTable(
+  BOOL Defaults,
+  int cElements,
+  COLORREF *lpaRgbValues)
+{
+  BOOL Previous;
+  int i;
+
+  if (!lpaRgbValues || cElements < 0 || cElements > NUM_SYSCOLORS)
+  {
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+  }
+  if (Defaults)
+  {
+    for (i = 0; i < cElements; i++)
+      lpaRgbValues[i] = (COLORREF)NtUserCallOneParam(i, ONEPARAM_ROUTINE_ROS_GETDEFAULTSYSCOLOR);
+    return TRUE;
+  }
+  Previous = (BOOL)NtUserCallOneParam(FALSE, ONEPARAM_ROUTINE_ROS_USEDEFAULTSYSCOLORS);
+  for (i = 0; i < cElements; i++)
+    lpaRgbValues[i] = (COLORREF)NtUserCallOneParam(i, ONEPARAM_ROUTINE_ROS_GETSYSCOLOR);
+  if (Previous)
+    NtUserCallOneParam(Previous, ONEPARAM_ROUTINE_ROS_USEDEFAULTSYSCOLORS);
+  return TRUE;
+}
+
+BOOL
 FASTCALL
 DefSetText(HWND hWnd, PCWSTR String, BOOL Ansi)
 {
@@ -142,18 +182,12 @@ DefWndHandleWindowPosChanged(HWND hWnd, const WINDOWPOS *Position)
     if (!(Position->flags & SWP_NOCLIENTSIZE) ||
         (Position->flags & SWP_STATECHANGED))
     {
-        if (Style & WS_MINIMIZE)
-        {
-            SendMessageW(hWnd, WM_SIZE, SIZE_MINIMIZED, 0);
-        }
-        else
-        {
-            WPARAM State = (Style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED;
-            SendMessageW(hWnd,
-                         WM_SIZE,
-                         State,
-                         MAKELONG(Rect.right - Rect.left, Rect.bottom - Rect.top));
-        }
+        WPARAM State = (Style & WS_MINIMIZE) ? SIZE_MINIMIZED :
+                       (Style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED;
+        SendMessageW(hWnd,
+                     WM_SIZE,
+                     State,
+                     MAKELONG(Rect.right - Rect.left, Rect.bottom - Rect.top));
     }
 
     return 0;
@@ -726,7 +760,7 @@ User32DefWindowProc(HWND hWnd,
                     }
                     else
                     {
-                        ButtonWidth = GetSystemMetrics(SM_CXSIZE);
+                        ButtonWidth = GetSystemMetrics(SM_CYSIZE);
                         ButtonHeight = GetSystemMetrics(SM_CYSIZE) - 2;
                     }
 
@@ -773,6 +807,17 @@ User32DefWindowProc(HWND hWnd,
                         Info->rgstate[4] = STATE_SYSTEM_INVISIBLE;
                     }
                     if (GetClassLongPtrW(hWnd, GCL_STYLE) & CS_NOCLOSE) Info->rgstate[5] = STATE_SYSTEM_UNAVAILABLE;
+                    if (ExStyle & WS_EX_LAYOUTRTL)
+                    {
+                        for (Index = 2; Index <= CCHILDREN_TITLEBAR; Index++)
+                        {
+                            ButtonRect = Info->rgrect[Index];
+                            if (!IsRectEmpty(&ButtonRect))
+                                SetRect(&Info->rgrect[Index], WindowRect.left + WindowRect.right - ButtonRect.right,
+                                        ButtonRect.top, WindowRect.left + WindowRect.right - ButtonRect.left,
+                                        ButtonRect.bottom);
+                        }
+                    }
                 }
                 else
                 {
@@ -890,7 +935,7 @@ User32DefWindowProc(HWND hWnd,
                 if (Desk == NULL)
                     break;
 
-                Action = Desk->LastInputWasKbd ? UIS_CLEAR : UIS_SET;
+                Action = Desk->LastInputWasMouse ? UIS_SET : UIS_CLEAR;
                 Flags = UISF_HIDEFOCUS | UISF_HIDEACCEL;
 
                 /* We need to update wParam in case we need to send out messages */
@@ -972,7 +1017,7 @@ User32DefWindowProc(HWND hWnd,
                 if (Desk == NULL)
                     break;
 
-                Action = Desk->LastInputWasKbd ? UIS_CLEAR : UIS_SET;
+                Action = Desk->LastInputWasMouse ? UIS_SET : UIS_CLEAR;
                 Flags = UISF_HIDEFOCUS | UISF_HIDEACCEL;
 
                 /* We need to update wParam for broadcasting the update */
@@ -1074,6 +1119,8 @@ User32DefWindowProc(HWND hWnd,
         case WM_POINTERDOWN:
         case WM_POINTERUPDATE:
         case WM_POINTERUP:
+        case WM_POINTERWHEEL:
+        case WM_POINTERHWHEEL:
         case WM_NCPOINTERDOWN:
         case WM_NCPOINTERUPDATE:
         case WM_NCPOINTERUP:
@@ -1142,6 +1189,12 @@ RealDefWindowProcA(HWND hWnd,
 {
     LRESULT Result = 0;
     PWND Wnd;
+
+    if (!hWnd)
+    {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
 
 #ifdef WOW64_I386_RUNTIME
     /* The 32-bit side cannot read the shared handle table, so the lookup is
@@ -1398,6 +1451,12 @@ RealDefWindowProcW(HWND hWnd,
 {
     LRESULT Result = 0;
     PWND Wnd;
+
+    if (!hWnd)
+    {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
 
 #ifdef WOW64_I386_RUNTIME
     /* The 32-bit side cannot read the shared handle table, so the lookup is

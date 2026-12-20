@@ -495,6 +495,7 @@ HalpFdtInitialize(VOID)
     const VOID *Blob;
     ULONG Size;
     HANDLE Key;
+    NTSTATUS Status;
 
     if (HalpFdtOpened)
         return TRUE;
@@ -503,11 +504,15 @@ HalpFdtInitialize(VOID)
     HalpFdtOpened = TRUE;
 
     InitializeObjectAttributes(&Attributes, &KeyName, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
-    if (NT_SUCCESS(ZwOpenKey(&Key, KEY_SET_VALUE, &Attributes)))
+    Status = ZwOpenKey(&Key, KEY_SET_VALUE, &Attributes);
+    if (NT_SUCCESS(Status))
     {
-        ZwSetValueKey(Key, &ValueName, 0, REG_BINARY, (PVOID)HalpFdt.Blob, HalpFdt.TotalSize);
+        Status = ZwSetValueKey(Key, &ValueName, 0, REG_BINARY, (PVOID)HalpFdt.Blob, HalpFdt.TotalSize);
         ZwClose(Key);
     }
+    if (!NT_SUCCESS(Status))
+        DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL,
+                   "HAL: Could not publish firmware device tree, status=0x%08lx\n", Status);
     return TRUE;
 }
 
@@ -905,6 +910,8 @@ HalpFdtQueryRequirements(
     return STATUS_SUCCESS;
 }
 
+/* The resource hub is reached through the I/O manager, which the unit test does not have */
+#ifndef UNIT_TEST
 NTSTATUS
 NTAPI
 HalpFdtRegisterSerialConnection(
@@ -984,6 +991,7 @@ HalpFdtRegisterSerialConnection(
     ObDereferenceObject(FileObject);
     return Status;
 }
+#endif
 
 static
 VOID

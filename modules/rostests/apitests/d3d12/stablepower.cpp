@@ -10,6 +10,8 @@
 
 #define APP_MODEL_UNLOCK L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock"
 #define DEVELOPER_MODE L"AllowDevelopmentWithoutDevLicense"
+/* Ends a child that hangs before rosautotest ends this process after 30 s without output, so the setting is restored */
+#define CHILD_LIMIT 20000u
 
 static DWORD DeveloperModeValue(void)
 {
@@ -99,7 +101,7 @@ static DWORD RunDeveloperModeChild(void)
     _snwprintf(command, ARRAYSIZE(command), L"\"%ls\" stablepower", path);
     if (!CreateProcessW(path, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &process))
         return code;
-    if (WaitForSingleObject(process.hProcess, D3D12_TEST_BUDGET / 2) == WAIT_OBJECT_0)
+    if (WaitForSingleObject(process.hProcess, CHILD_LIMIT) == WAIT_OBJECT_0)
         GetExitCodeProcess(process.hProcess, &code);
     else
         TerminateProcess(process.hProcess, code);

@@ -61,7 +61,6 @@ typedef struct _UEFI_NETWORK_DRIVER
     UINT32 Features;
 } UEFI_NETWORK_DRIVER;
 
-static EFI_GUID EfiDevicePathGuid = EFI_DEVICE_PATH_PROTOCOL_GUID;
 static EFI_GUID EfiDhcp4ServiceBindingGuid = EFI_DHCP4_SERVICE_BINDING_PROTOCOL_GUID;
 static EFI_GUID EfiHash2Guid = EFI_HASH2_PROTOCOL_GUID;
 static EFI_GUID EfiHash2ServiceBindingGuid = EFI_HASH2_SERVICE_BINDING_PROTOCOL_GUID;
@@ -339,49 +338,6 @@ UefiConnectAllControllers(
     GlobalSystemTable->BootServices->FreePool(Handles);
 }
 
-static EFI_DEVICE_PATH_PROTOCOL *
-UefiFileDevicePath(
-    _In_ EFI_HANDLE Device,
-    _In_ CHAR16 *Path)
-{
-    EFI_DEVICE_PATH_PROTOCOL *DevicePath, *Node, *FilePath;
-    UINTN DeviceSize, NodeSize, Length;
-    UINT8 *Buffer;
-
-    if (EFI_ERROR(GlobalSystemTable->BootServices->HandleProtocol(
-            Device, &EfiDevicePathGuid, (VOID **)&DevicePath)))
-    {
-        return NULL;
-    }
-
-    for (Node = DevicePath; !IsDevicePathEnd(Node); Node = NextDevicePathNode(Node))
-        ;
-    DeviceSize = (UINT8 *)Node - (UINT8 *)DevicePath;
-    for (Length = 0; Path[Length] != 0; Length++)
-        ;
-    NodeSize = sizeof(EFI_DEVICE_PATH_PROTOCOL) + (Length + 1) * sizeof(CHAR16);
-    if (NodeSize > 0xFFFF ||
-        EFI_ERROR(GlobalSystemTable->BootServices->AllocatePool(
-            EfiLoaderData, DeviceSize + NodeSize + sizeof(EFI_DEVICE_PATH_PROTOCOL), (VOID **)&Buffer)))
-    {
-        return NULL;
-    }
-
-    RtlCopyMemory(Buffer, DevicePath, DeviceSize);
-    FilePath = (EFI_DEVICE_PATH_PROTOCOL *)(Buffer + DeviceSize);
-    FilePath->Type = MEDIA_DEVICE_PATH;
-    FilePath->SubType = MEDIA_FILEPATH_DP;
-    FilePath->Length[0] = (UINT8)NodeSize;
-    FilePath->Length[1] = (UINT8)(NodeSize >> 8);
-    RtlCopyMemory(FilePath + 1, Path, (Length + 1) * sizeof(CHAR16));
-    Node = (EFI_DEVICE_PATH_PROTOCOL *)(Buffer + DeviceSize + NodeSize);
-    Node->Type = END_DEVICE_PATH_TYPE;
-    Node->SubType = END_ENTIRE_DEVICE_PATH_SUBTYPE;
-    Node->Length[0] = sizeof(EFI_DEVICE_PATH_PROTOCOL);
-    Node->Length[1] = 0;
-    return (EFI_DEVICE_PATH_PROTOCOL *)Buffer;
-}
-
 static BOOLEAN
 UefiLoadDxeImage(
     _In_ EFI_FILE_PROTOCOL *Root,
@@ -431,13 +387,7 @@ UefiLoadDxeImage(
         goto Cleanup;
 
     FilePath = UefiFileDevicePath(BootDevice, Path);
-    Status = GlobalSystemTable->BootServices->LoadImage(
-        FALSE,
-        GlobalImageHandle,
-        FilePath,
-        ImageBuffer,
-        ImageSize,
-        ImageHandle);
+    Status = UefiLoadImage(FilePath, ImageBuffer, ImageSize, ImageHandle);
     if (FilePath)
         GlobalSystemTable->BootServices->FreePool(FilePath);
     Loaded = !EFI_ERROR(Status) && *ImageHandle != NULL;
@@ -525,11 +475,21 @@ UefiLoadNetworkDrivers(
         &EfiSimpleFileSystemGuid,
         (VOID **)&FileSystem);
     if (EFI_ERROR(Status) || !FileSystem)
+    {
+        TRACE("UEFI Network: loading drivers from boot medium %p: no file system (Status %llx)\n",
+              BootDevice,
+              (unsigned long long)Status);
         goto Cleanup;
+    }
 
     Status = FileSystem->OpenVolume(FileSystem, &Root);
     if (EFI_ERROR(Status) || !Root)
+    {
+        TRACE("UEFI Network: loading drivers from boot medium %p: the volume did not open (Status %llx)\n",
+              BootDevice,
+              (unsigned long long)Status);
         goto Cleanup;
+    }
 
     for (Index = 0; Index < RTL_NUMBER_OF(NetworkDrivers); Index++)
     {
@@ -687,6 +647,13 @@ UefiNetLoadNicDrivers(VOID)
     }
 
     if (UefiGetNetworkStageMask(NULL) & NET_STAGE_SNP)
+    {
+        UdpLogOpen();
+        return TRUE;
+    }
+
+    /* TODO: the UDP log does not use the adapters of the loader's own NIC drivers, which are detached after each download */
+    if (NicSnpAttach())
         return TRUE;
 
     UefiNetReportMissingAdapter();
@@ -847,7 +814,7 @@ static BOOLEAN MnpAnchorConfigured;
 static BOOLEAN MnpAnchorSnpReset;
 
 /*
- * Keep one freeldr-owned MNP child configured for the whole boot. MnpDxe
+ * Keep one loader-owned MNP child configured for the whole boot. MnpDxe
  * (re)initializes the NIC when its first child is configured, which resets
  * the RTL8168's programmed MAC to the (all-zero) permanent address, and it
  * shuts the NIC down again when the last child goes away. Configuring this
@@ -905,7 +872,7 @@ UefiNetEnsureMnpAnchor(
     /*
      * MnpStartSnp (run by the first child Configure) does Snp->Start and
      * treats EFI_ALREADY_STARTED as fatal, and MnpDxe does not roll the
-     * configured-children count back on failure. FreeLdr initialized the
+     * configured-children count back on failure. The loader initialized the
      * NIC earlier, so put it back into the Stopped state exactly once so
      * that first Configure starts it cleanly instead of erroring.
      */

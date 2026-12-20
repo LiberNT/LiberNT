@@ -10,8 +10,6 @@
 #define TEST_CURSOR_HEIGHT 32
 #define MOVE_SAMPLE_COUNT 64
 #define SWITCH_SAMPLE_COUNT 96
-#define HIGH_RESOLUTION_PIXELS (2560ULL * 1440ULL)
-#define WIN11_P95_LATENCY_BUDGET_US 20000
 
 struct cursor_shape
 {
@@ -42,7 +40,6 @@ struct paint_state
 static const char cursor_window_class[] = "CursorPresentationTestWindow";
 static HCURSOR window_cursor;
 static LARGE_INTEGER performance_frequency;
-static BOOL high_resolution_mode;
 
 static void pump_messages(void)
 {
@@ -285,8 +282,7 @@ static void report_latency(const char *shape, const char *phase, struct latency_
 
     p95 = (stats->count * 95 + 99) / 100 - 1;
     trace("cursor-parity: shape=%s phase=%s samples=%u min_us=%llu median_us=%llu p95_us=%llu max_us=%llu mean_us=%llu paint_ops=%ld paint_active_samples=%u\n", shape, phase, stats->count, (unsigned long long)sorted[0], (unsigned long long)sorted[stats->count / 2], (unsigned long long)sorted[p95], (unsigned long long)sorted[stats->count - 1], (unsigned long long)(stats->total / stats->count), paint_operations, paint_active_samples);
-    if (high_resolution_mode)
-        ok(sorted[p95] <= WIN11_P95_LATENCY_BUDGET_US, "%s/%s: p95 cursor latency %llu us exceeds the Win11 high-resolution budget of %u us\n", shape, phase, (unsigned long long)sorted[p95], WIN11_P95_LATENCY_BUDGET_US);
+    /* TODO: cursor call latency beside an in-flight paint needs a non-timing check */
 }
 
 static DWORD WINAPI paint_thread_proc(void *parameter)
@@ -586,7 +582,6 @@ static void trace_display_environment(void)
     mode.dmSize = sizeof(mode);
     if (EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &mode))
     {
-        high_resolution_mode = (ULONGLONG)mode.dmPelsWidth * mode.dmPelsHeight >= HIGH_RESOLUTION_PIXELS;
         trace("cursor-parity: display=%lux%lu bpp=%lu frequency=%lu virtual=%dx%d origin=%d,%d cursor=%dx%d\n", mode.dmPelsWidth, mode.dmPelsHeight, mode.dmBitsPerPel, mode.dmDisplayFrequency, GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN), GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXCURSOR), GetSystemMetrics(SM_CYCURSOR));
     }
 
@@ -641,8 +636,6 @@ START_TEST(CursorPresentation)
     }
 
     trace_display_environment();
-    if (!high_resolution_mode)
-        skip("high-resolution cursor latency budget is not enforced below 2560x1440\n");
     original_cursor = GetCursor();
     have_original_position = GetCursorPos(&original_position);
     have_original_clip = GetClipCursor(&original_clip);

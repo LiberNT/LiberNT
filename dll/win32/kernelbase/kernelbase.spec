@@ -324,7 +324,7 @@
 @ stdcall FreeConsole()
 @ stdcall -thunk FreeEnvironmentStringsA(ptr) kernel32.FreeEnvironmentStringsA
 @ stdcall -thunk FreeEnvironmentStringsW(ptr) kernel32.FreeEnvironmentStringsW
-@ stdcall -thunk FreeLibrary(long) kernel32.FreeLibrary
+@ stdcall FreeLibrary(long)
 @ stdcall -thunk FreeLibraryAndExitThread(long long) kernel32.FreeLibraryAndExitThread
 @ stdcall -version=0x600+ FreeLibraryWhenCallbackReturns(ptr ptr) ntdll.TpCallbackUnloadDllOnCompletion
 @ stdcall -thunk FreeResource(long) kernel32.FreeResource
@@ -496,7 +496,7 @@
 @ stdcall GetNLSVersion(long long ptr)
 @ stdcall GetNLSVersionEx(long wstr ptr)
 @ stub GetNamedLocaleHashNode
-@ stub -version=0x600+ GetNamedPipeAttribute
+@ stdcall -thunk -version=0x600+ GetNamedPipeAttribute(ptr long str ptr ptr) kernel32.GetNamedPipeAttribute
 @ stdcall -thunk -version=0x600+ GetNamedPipeClientComputerNameW(ptr ptr long) kernel32.GetNamedPipeClientComputerNameW
 @ stdcall -thunk GetNamedPipeHandleStateW(long ptr ptr ptr ptr wstr long) kernel32.GetNamedPipeHandleStateW
 @ stdcall -thunk GetNamedPipeInfo(long ptr ptr ptr ptr) kernel32.GetNamedPipeInfo
@@ -736,6 +736,7 @@
 @ stdcall IsInternetESCEnabled()
 @ stdcall IsNLSDefinedString(long long ptr wstr long)
 @ stdcall IsNormalizedString(long wstr long)
+@ stdcall -thunk -version=0x603+ IsProcessCritical(ptr ptr) kernel32.IsProcessCritical
 @ stdcall -thunk IsProcessInJob(long long ptr) kernel32.IsProcessInJob
 @ stdcall -thunk IsProcessorFeaturePresent(long) kernel32.IsProcessorFeaturePresent
 @ stdcall -thunk -version=0x600+ IsThreadAFiber() kernel32.IsThreadAFiber
@@ -747,7 +748,7 @@
 @ stdcall -thunk IsValidLocale(long long) kernel32.IsValidLocale
 @ stdcall IsValidLocaleName(wstr)
 @ stdcall IsValidNLSVersion(long wstr ptr)
-@ stub IsValidRelativeSecurityDescriptor
+@ stdcall IsValidRelativeSecurityDescriptor(ptr long long)
 @ stdcall IsValidSecurityDescriptor(ptr)
 @ stdcall IsValidSid(ptr)
 @ stdcall IsWellKnownSid(ptr long)
@@ -791,13 +792,13 @@
 @ stdcall LoadAppInitDlls()
 @ stdcall -thunk LoadLibraryA(str) kernel32.LoadLibraryA
 @ stdcall -thunk LoadLibraryExA(str long long) kernel32.LoadLibraryExA
-@ stdcall -thunk LoadLibraryExW(wstr long long) kernel32.LoadLibraryExW
+@ stdcall LoadLibraryExW(wstr long long)
 @ stdcall -thunk LoadLibraryW(wstr) kernel32.LoadLibraryW
 @ stdcall LoadPackagedLibrary(wstr long)
 @ stdcall -thunk LoadResource(long long) kernel32.LoadResource
 @ stdcall LoadStringA(long long ptr long)
-@ stub -version=0x600+ LoadStringBaseExW
-@ stub LoadStringByReference
+@ stdcall -thunk -version=0x600+ LoadStringBaseExW(ptr long ptr long long) kernel32.LoadStringBaseExW
+@ stdcall LoadStringByReference(long wstr wstr ptr long wstr ptr)
 @ stdcall LoadStringW(long long ptr long)
 @ stdcall -thunk LocalAlloc(long long) kernel32.LocalAlloc
 @ stdcall -thunk LocalFileTimeToFileTime(ptr ptr) kernel32.LocalFileTimeToFileTime
@@ -816,10 +817,12 @@
 @ stdcall MapGenericMask(ptr ptr)
 @ stdcall -thunk MapUserPhysicalPages(ptr long ptr) kernel32.MapUserPhysicalPages
 @ stdcall -thunk MapViewOfFile(long long long long long) kernel32.MapViewOfFile
-@ stdcall -arch=win64 MapViewOfFile3(long long ptr int64 long long long ptr long)
+@ stdcall MapViewOfFile3(long long ptr int64 long long long ptr long)
+@ stdcall MapViewOfFile3FromApp(long long ptr int64 long long long ptr long)
 @ stdcall -thunk MapViewOfFileEx(long long long long long ptr) kernel32.MapViewOfFileEx
 @ stdcall -thunk -version=0x600+ MapViewOfFileExNuma(long long long long long ptr long) kernel32.MapViewOfFileExNuma
 @ stdcall MapViewOfFileFromApp(long long int64 long)
+@ stdcall MapViewOfFileNuma2(long long int64 ptr long long long long)
 @ stdcall -thunk MoveFileExW(wstr wstr long) kernel32.MoveFileExW
 @ stdcall -thunk MoveFileWithProgressW(wstr wstr ptr ptr long) kernel32.MoveFileWithProgressW
 @ stdcall -thunk MulDiv(long long long) kernel32.MulDiv
@@ -1283,6 +1286,7 @@
 @ stdcall StrChrA(str long)
 @ stdcall StrChrIA(str long)
 @ stdcall StrChrIW(wstr long)
+@ stdcall StrChrNIW(wstr long long)
 @ stdcall StrChrNW(wstr long long)
 @ stdcall StrChrW(wstr long)
 @ stdcall StrCmpCA(str str)
@@ -1359,7 +1363,7 @@
 @ stdcall -thunk UnlockFile(long long long long long) kernel32.UnlockFile
 @ stdcall -thunk UnlockFileEx(long long long long ptr) kernel32.UnlockFileEx
 @ stdcall -thunk UnmapViewOfFile(ptr) kernel32.UnmapViewOfFile
-@ stdcall -arch=win64 UnmapViewOfFile2(long ptr long)
+@ stdcall UnmapViewOfFile2(long ptr long)
 @ stdcall -thunk -version=0x602+ UnmapViewOfFileEx(ptr long) kernel32.UnmapViewOfFileEx
 @ stdcall UnregisterTraceGuids(int64) ntdll.EtwUnregisterTraceGuids
 @ stdcall -thunk UnregisterWaitEx(long long) kernel32.UnregisterWaitEx
@@ -1462,7 +1466,7 @@
 @ stdcall -thunk ZombifyActCtx(ptr) kernel32.ZombifyActCtx
 @ stdcall -arch=win64 __C_specific_handler() ntdll.__C_specific_handler
 @ stdcall -arch=x86_64,arm64 __chkstk() ntdll.__chkstk
-@ cdecl -arch=arm64ec __chkstk_arm64ec() ntdll.__chkstk_arm64ec
+@ cdecl -arch=arm64ec __chkstk_arm64ec() ntdll_chpe.__chkstk_arm64ec
 @ stdcall -arch=x86_64 _local_unwind() ntdll._local_unwind
 @ stdcall lstrcmp(str str) lstrcmpA
 @ stdcall lstrcmpA(str str)
@@ -1532,3 +1536,13 @@
 @ stdcall ClosePackageInfo(ptr)
 @ stdcall GetPackageInfo(ptr long ptr ptr ptr)
 @ stdcall OpenPackageInfoByFullName(wstr long ptr)
+@ stdcall FormatApplicationUserModelId(wstr wstr ptr ptr)
+@ stdcall IsDeveloperModeEnabled(ptr)
+@ stdcall OfferVirtualMemory(ptr long long)
+@ stdcall ReclaimVirtualMemory(ptr long)
+@ stdcall TerminateProcessOnMemoryExhaustion(long)
+@ stdcall VerifyApplicationUserModelId(wstr)
+@ stdcall VerifyPackageFamilyName(wstr)
+@ stdcall VerifyPackageFullName(wstr)
+@ stdcall VerifyPackageRelativeApplicationId(wstr)
+@ stdcall RegDisablePredefinedCacheEx() advapi32.RegDisablePredefinedCacheEx

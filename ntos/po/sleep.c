@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/kdlink.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -346,8 +347,7 @@ PopRegisterPowerStateHandler(
             SystemState = PowerSystemSleeping3;
             break;
         case PowerStateSleeping4:
-            PopCapabilities.SystemS4 = TRUE;
-            SystemState = PowerSystemHibernate;
+            /* TODO: report S4 once hibernate and resume are ready; until then no system offers it */
             break;
         case PowerStateShutdownOff:
             PopCapabilities.SystemS5 = TRUE;
@@ -365,9 +365,6 @@ PopRegisterPowerStateHandler(
 
     PopUpdateSleepCapabilities();
     KeReleaseGuardedMutex(&PopStateHandlerLock);
-
-    if (PowerStateHandler->Type == PowerStateSleeping4)
-        PopHiberPlatformSupported();
 
     DPRINT1("Power state handler %u registered\n", PowerStateHandler->Type);
     return STATUS_SUCCESS;
@@ -892,9 +889,9 @@ PopSleepSystem(
         Call.Number = 0;
         Call.Status = STATUS_UNSUCCESSFUL;
         InterlockedExchange64(&PopLastSleepTime, (LONG64)KeQueryInterruptTime());
-        KdSave(TRUE);
+        KdpDebugLink->Save(TRUE);
         KeIpiGenericCall(PopSleepIpiWorker, (ULONG_PTR)&Call);
-        KdRestore(TRUE);
+        KdpDebugLink->Restore(TRUE);
         Status = Call.Status;
         if (NT_SUCCESS(Status))
         {

@@ -32,6 +32,13 @@ int ConnectToReactOSWebsite(SOCKET sck)
 
     /* Connect to "www.reactos.org" */
     host = gethostbyname("test.winehq.org");
+    if (host == NULL)
+    {
+        skip("test.winehq.org does not resolve, error %d\n", WSAGetLastError());
+        closesocket(sck);
+        WSACleanup();
+        return 0;
+    }
 
     sa.sin_family = AF_INET;
     sa.sin_addr.s_addr = *(u_long*)host->h_addr_list[0];

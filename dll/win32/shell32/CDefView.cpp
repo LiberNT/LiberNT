@@ -35,6 +35,8 @@ TODO:
 */
 
 #include "precomp.h"
+#include <libernt/lnttheme.h>
+#include "prop.h"
 
 #include <atlwin.h>
 #include <ui/rosctrls.h>
@@ -42,11 +44,12 @@ TODO:
 #include <vssym32.h>
 #include <shdispid.h>
 #include <libernt/dwmsettings.h>
+#include <shellframe.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(shell);
 
 static const WCHAR ExplorerContentBackdropOwner[] =
-    L"ReactOS.Shell.ExplorerContentBackdropOwner";
+    L"LiberNT.Shell.ExplorerContentBackdropOwner";
 
 // It would be easier to allocate these from 1 and up but the original code used the entire
 // FCIDM_SHVIEWFIRST..FCIDM_SHVIEWLAST range when dealing with IContextMenu and to avoid
@@ -229,6 +232,24 @@ struct MenuCleanup
     }
 };
 
+static LPCWSTR GetSortColumnGlyph(IShellFolder2 *pFolder, HRESULT FoldCol)
+{
+    SHCOLUMNID scid;
+
+    if (pFolder && SUCCEEDED(FoldCol) && SUCCEEDED(pFolder->MapColumnToSCID(FoldCol, &scid)) &&
+        scid.fmtid == FMTID_Storage)
+    {
+        switch (scid.pid)
+        {
+            case PID_STG_NAME: return L"text_case_title_16_regular";
+            case PID_STG_SIZE: return L"hard_drive_16_regular";
+            case PID_STG_STORAGETYPE: return L"document_16_regular";
+            case PID_STG_WRITETIME: return L"calendar_clock_16_regular";
+        }
+    }
+    return L"arrow_sort_down_lines_16_regular";
+}
+
 static BOOL AppendMenuItem(HMENU hMenu, UINT MF, UINT Id, LPCWSTR String, SIZE_T Data = 0)
 {
     MENUITEMINFOW mii;
@@ -292,6 +313,15 @@ static inline COLORREF GetViewColor(COLORREF Clr, UINT SysFallback)
     return Clr != CLR_INVALID ? Clr : GetSysColor(SysFallback);
 }
 
+static const INT HostLabelPadding = 5;
+
+static COLORREF BlendHeaderColor(COLORREF Back, COLORREF Ink, INT Alpha)
+{
+    return RGB((GetRValue(Back) * (255 - Alpha) + GetRValue(Ink) * Alpha) / 255,
+               (GetGValue(Back) * (255 - Alpha) + GetGValue(Ink) * Alpha) / 255,
+               (GetBValue(Back) * (255 - Alpha) + GetBValue(Ink) * Alpha) / 255);
+}
+
 #define VID_Default ( *(const SHELLVIEWID*)&IID_CDefView )
 extern HRESULT ShellViewIdToFolderViewMode(const SHELLVIEWID *pVid);
 extern const SHELLVIEWID* FolderViewModeToShellViewId(UINT FVM);
@@ -309,7 +339,8 @@ class CDefView :
     public IServiceProvider,
     public IFolderFilterSite,
     public IPersistHistory,
-    public IPersistFolder
+    public IPersistFolder,
+    public IVisualProperties
 {
 private:
     CComPtr<IShellFolder>     m_pSFParent;
@@ -317,12 +348,25 @@ private:
     CComPtr<IShellFolder2>    m_pSF2Parent;
     CComPtr<IShellDetails>    m_pSDParent;
     CComPtr<IShellFolderViewCB> m_pShellFolderViewCB;
+    CComPtr<IUnknown>         m_punkCreationCB;
+    CComPtr<IFolderViewSettings> m_pViewSettings;
     CComPtr<IShellBrowser>    m_pShellBrowser;
     CComPtr<ICommDlgBrowser>  m_pCommDlgBrowser;
     CComPtr<IFolderFilter>    m_pFolderFilter;
     CComPtr<IShellFolderViewDual> m_pShellFolderViewDual;
     ClipboardViewerChain      m_ClipboardChain;
     CListView                 m_ListView;
+    HFONT                     m_ListFont;
+    COLORREF                  m_VisualColors[VPCF_TEXTBACKGROUND + 1];
+    BOOL                      m_HeaderStyled;
+    BOOL                      m_HostRowImages;
+    BOOL                      m_HostGrid;
+    BOOL                      m_HostGridTracking;
+    LPARAM                    m_HostGridHot;
+    BOOL                      m_FillComplete;
+    INT                       m_HeaderHot;
+    HIMAGELIST                m_ViewImageList;
+    INT                       m_ViewImageListSlot;
     HWND                      m_hWndParent;
     FOLDERSETTINGS            m_FolderSettings;
     HMENU                     m_hMenu;                // Handle to the menu bar of the browser
@@ -377,6 +421,16 @@ private:
         ULARGE_INTEGER totalBytes;
     };
     CSimpleArray<COMPUTER_TILE> m_ComputerTiles;
+    LVTILEVIEWINFO             m_BeforeContentLayout = {};
+    bool                       m_HasExplorerTileColumns = false;
+    INT                        m_ExplorerTileTypeColumn = -1;
+    struct CONTENT_COLUMN
+    {
+        INT index;
+        WCHAR label[64];
+    };
+    enum { ContentDate, ContentSize, ContentColumnCount };
+    CONTENT_COLUMN             m_ContentColumns[ContentColumnCount] = {};
     bool                      m_ExplorerMaterialActive;
     COLORREF                  m_ExplorerMaterialBack;
     INT                       m_ExplorerMaterialOpacity;
@@ -401,11 +455,14 @@ private:
 
     HICON                     m_hMyComputerIcon;
 
+    void SetViewImageList(INT slot, HIMAGELIST icons, BOOL acquired);
+    HRESULT SetViewMode(UINT mode, INT size, bool resizeIcons);
     HRESULT _MergeToolbar();
     void _MergeMenus();
     void _UnmergeMenus();
     BOOL _Sort(int Col = -1);
     HRESULT _DoFolderViewCB(UINT uMsg, WPARAM wParam, LPARAM lParam);
+    HRESULT _DoNotifyCB(UINT uMsg, WPARAM wParam, LPARAM lParam);
     HRESULT _GetSnapToGrid();
     void _MoveSelectionOnAutoArrange(POINT pt);
     INT _FindInsertableIndexFromPoint(POINT pt);
@@ -415,9 +472,15 @@ private:
     HRESULT ContinueFillList(ULONG Generation);
     void FinishFillList();
     void ClearSavedItemPositions();
+    POINT GetItemPositionOrigin();
     void CaptureItemPositions();
     void ApplySavedItemPositions();
-    void MoveItemToFreeSlot(INT nItem);
+    void UpdateSavedItemPosition(INT nItem);
+    void SaveItemPosition(PCUITEMID_CHILD pidl, const POINT &point);
+    int AddChangedItem(PCUITEMID_CHILD pidl);
+    BOOL RestoreItemPosition(INT nItem);
+    void SetExactItemPosition(INT nItem, POINT *ppt);
+    void MoveItemToFreeSlot(INT nItem, const POINT *desired = NULL);
     UINT GetListWorkAreas(RECT *prcAreas);
     void PlaceItemsInWorkAreas();
     HRESULT LoadItemPositions(IStream *pStream);
@@ -425,6 +488,10 @@ private:
     void FireFolderViewEvent(DISPID dispid);
     void CancelFillList();
     bool IsComputerTileView() const;
+    bool IsCabinetContentView() const;
+    void ResizeContentRows();
+    void UpdateExplorerTileLineCount();
+    void DrawContentDetails(const NMLVCUSTOMDRAW &draw);
     UINT ComputerViewDpi() const;
     bool LoadExplorerContentMaterial();
     void ClearExplorerContentBackdrop(bool RestoreNonClient);
@@ -436,7 +503,8 @@ private:
     void ClearComputerTiles();
     void ArrangeComputerView();
     INT ComputerItemFromPoint(POINT point);
-    void DrawComputerHeader(HDC hdc, const RECT &rect, UINT id, UINT count);
+    void DrawComputerHeader(HDC hdc, const RECT &rect, UINT id);
+    void DrawHostComputerCard(NMLVCUSTOMDRAW *pDraw, PCUITEMID_CHILD pidl);
     void DrawComputerItem(NMLVCUSTOMDRAW *pDraw);
     BOOL IsDesktop() const { return m_FolderSettings.fFlags & FWF_DESKTOP; }
 
@@ -449,6 +517,7 @@ private:
 public:
     CDefView();
     ~CDefView();
+    void SetCreationCallback(IShellFolderViewCB *pCallback);
     HRESULT WINAPI Initialize(IShellFolder *shellFolder);
     HRESULT IncludeObject(PCUITEMID_CHILD pidl);
     HRESULT OnDefaultCommand();
@@ -458,6 +527,23 @@ public:
     void CheckToolbar();
     BOOL CreateList();
     void UpdateListColors();
+    void UpdateHostHeader();
+    void UpdateHostRows();
+    void UpdateHostGrid();
+    void ApplyHostColumnWidths();
+    COLORREF HostSecondaryText();
+    BOOL HostSpecLook();
+    BOOL DrawHostThemedItem(HDC hdc, const RECT &Cell, UINT ItemState, BOOL Hot, COLORREF *Text);
+    void DrawHostRowSelection(NMLVCUSTOMDRAW *pDraw);
+    void DrawHostGridItem(NMLVCUSTOMDRAW *pDraw);
+    INT HostGridItemFromPoint(POINT pt);
+    void SetHostGridHot(INT item);
+    static LRESULT CALLBACK HostGridProc(HWND List, UINT Msg, WPARAM wParam, LPARAM lParam, UINT_PTR Id,
+                                         DWORD_PTR Data);
+    void PaintHostHeader(HWND Header, HDC Target);
+    void PaintHostEmptyState(HDC Target, const RECT &Client);
+    static LRESULT CALLBACK HostHeaderProc(HWND Header, UINT Msg, WPARAM wParam, LPARAM lParam, UINT_PTR Id,
+                                           DWORD_PTR Data);
     BOOL InitList();
     static INT CALLBACK ListViewCompareItems(LPARAM lParam1, LPARAM lParam2, LPARAM lpData);
 
@@ -467,6 +553,15 @@ public:
     HRESULT GetDetailsByListColumn(PCUITEMID_CHILD pidl, UINT ListCol, SHELLDETAILS &sd);
     HRESULT LoadColumn(UINT FoldCol, UINT ListCol, BOOL Insert, UINT ForceWidth = 0);
     HRESULT LoadColumns(SIZE_T *pColList = NULL, UINT ColListCount = 0);
+    UINT GenericFolderColumns(SIZE_T *Columns);
+    UINT                      m_TemplateTypeColumn = (UINT)-1;
+    BOOL                      m_TemplateColumns = FALSE;
+    BOOL                      m_HostColumnWidths = FALSE;
+    COLORREF                  m_HostSubitemText = CLR_INVALID;
+    COLORREF                  m_HostSelectedText = CLR_INVALID;
+    HFONT                     m_HostNameFont = NULL;
+    INT                       m_HostSpecLook = -1;
+    HFONT                     m_HostNameBase = NULL;
     void ColumnListChanged();
     SFGAOF GetItemAttributes(PCUITEMID_CHILD pidl, UINT Query);
     SFGAOF GetItemAttributes(int i, UINT Query);
@@ -487,6 +582,8 @@ public:
     HRESULT FillViewMenu();
     HRESULT FillArrangeAsMenu(HMENU hmenuArrange);
     HRESULT CheckViewMode(HMENU hmenuView);
+    void CheckDesktopViewMenu(HMENU hmenuView);
+    void ToggleDesktopIcons();
     LRESULT DoColumnContextMenu(LRESULT lParam);
     HRESULT SelectAndPositionItem(int Idx, UINT fSVSI, POINT *ppt);
     UINT GetSelections();
@@ -570,6 +667,16 @@ public:
     STDMETHOD(GetFocusedItem)(int *piItem) override;
     STDMETHOD(GetItemPosition)(PCUITEMID_CHILD pidl, POINT *ppt) override;
     STDMETHOD(GetSpacing)(POINT *ppt) override;
+
+    // *** IVisualProperties methods ***
+    STDMETHOD(SetWatermark)(HBITMAP hbmp, VPWATERMARKFLAGS vpwf) override;
+    STDMETHOD(SetColor)(VPCOLORFLAGS vpcf, COLORREF cr) override;
+    STDMETHOD(GetColor)(VPCOLORFLAGS vpcf, COLORREF *pcr) override;
+    STDMETHOD(SetItemHeight)(int cyItemInPixels) override;
+    STDMETHOD(GetItemHeight)(int *cyItemInPixels) override;
+    STDMETHOD(SetFont)(const LOGFONTW *plf, BOOL bRedraw) override;
+    STDMETHOD(GetFont)(LOGFONTW *plf) override;
+    STDMETHOD(SetTheme)(LPCWSTR pszSubAppName, LPCWSTR pszSubIdList) override;
     STDMETHOD(GetDefaultSpacing)(POINT *ppt) override;
     STDMETHOD(GetAutoArrange)() override;
     STDMETHOD(SelectItem)(int iItem, DWORD dwFlags) override;
@@ -675,6 +782,7 @@ public:
     LRESULT OnEraseBackground(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnPrintClient(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnSysColorChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
+    LRESULT OnThemeChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnGetShellBrowser(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnNCCreate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnCreate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
@@ -688,9 +796,11 @@ public:
     LRESULT OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnUpdateStatusbar(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnFillList(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
+    LRESULT OnFillBackgroundMenu(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnArrangeComputer(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnMenuMessage(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
+    LRESULT OnDisplayChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnInitMenuPopup(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnChangeCBChain(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnDrawClipboard(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
@@ -741,6 +851,7 @@ public:
     MESSAGE_HANDLER(SHV_UPDATESTATUSBAR, OnUpdateStatusbar)
     MESSAGE_HANDLER(SHV_FILL_LIST, OnFillList)
     MESSAGE_HANDLER(SHV_ARRANGE_COMPUTER, OnArrangeComputer)
+    MESSAGE_HANDLER(SHV_FILL_BACKGROUND_MENU, OnFillBackgroundMenu)
     MESSAGE_HANDLER(WM_CONTEXTMENU, OnContextMenu)
     MESSAGE_HANDLER(WM_DRAWITEM, OnMenuMessage)
     MESSAGE_HANDLER(WM_MEASUREITEM, OnMenuMessage)
@@ -750,8 +861,10 @@ public:
     MESSAGE_HANDLER(WM_ERASEBKGND, OnEraseBackground)
     MESSAGE_HANDLER(WM_PRINTCLIENT, OnPrintClient)
     MESSAGE_HANDLER(WM_SYSCOLORCHANGE, OnSysColorChange)
+    MESSAGE_HANDLER(WM_THEMECHANGED, OnThemeChanged)
     MESSAGE_HANDLER(CWM_GETISHELLBROWSER, OnGetShellBrowser)
     MESSAGE_HANDLER(WM_SETTINGCHANGE, OnSettingChange)
+    MESSAGE_HANDLER(WM_DISPLAYCHANGE, OnDisplayChange)
     MESSAGE_HANDLER(WM_INITMENUPOPUP, OnInitMenuPopup)
     MESSAGE_HANDLER(WM_CHANGECBCHAIN, OnChangeCBChain)
     MESSAGE_HANDLER(WM_DRAWCLIPBOARD, OnDrawClipboard)
@@ -776,6 +889,7 @@ public:
     COM_INTERFACE_ENTRY_IID(IID_IPersistHistory, IPersistHistory)
     COM_INTERFACE_ENTRY_IID(IID_IPersist, IPersistFolder)
     COM_INTERFACE_ENTRY_IID(IID_IPersistFolder, IPersistFolder)
+    COM_INTERFACE_ENTRY_IID(IID_IVisualProperties, IVisualProperties)
     END_COM_MAP()
 };
 
@@ -790,6 +904,16 @@ typedef void (CALLBACK *PFNSHGETSETTINGSPROC)(LPSHELLFLAGSTATE lpsfs, DWORD dwMa
 
 CDefView::CDefView() :
     m_ListView(),
+    m_ListFont(NULL),
+    m_HeaderStyled(FALSE),
+    m_HostRowImages(FALSE),
+    m_HostGrid(FALSE),
+    m_HostGridTracking(FALSE),
+    m_HostGridHot(0),
+    m_FillComplete(FALSE),
+    m_HeaderHot(-1),
+    m_ViewImageList(NULL),
+    m_ViewImageListSlot(LVSIL_NORMAL),
     m_hWndParent(NULL),
     m_hMenu(NULL),
     m_hMenuArrangeModes(NULL),
@@ -836,6 +960,8 @@ CDefView::CDefView() :
     m_viewinfo_data.clrText = CLR_INVALID;
     m_viewinfo_data.clrTextBack = CLR_INVALID;
     m_viewinfo_data.hbmBack = NULL;
+    for (UINT i = 0; i < _countof(m_VisualColors); ++i)
+        m_VisualColors[i] = CLR_INVALID;
 
     m_sortInfo.Reset();
     m_ListToFolderColMap = DPA_Create(0);
@@ -849,6 +975,9 @@ CDefView::~CDefView()
     ClearSavedItemPositions();
 
     _DoFolderViewCB(SFVM_VIEWRELEASE, 0, 0);
+
+    if (m_HostNameFont)
+        ::DeleteObject(m_HostNameFont);
 
     if (m_viewinfo_data.hbmBack)
     {
@@ -864,6 +993,8 @@ CDefView::~CDefView()
     SHFree(m_apidl);
     DPA_Destroy(m_LoadColumnsList);
     DPA_Destroy(m_ListToFolderColMap);
+    if (m_ListFont)
+        ::DeleteObject(m_ListFont);
 }
 
 HRESULT WINAPI CDefView::Initialize(IShellFolder *shellFolder)
@@ -917,6 +1048,99 @@ static bool IsExplorerCabinetWindow(HWND Window)
             !lstrcmpW(ClassName, L"ExploreWClass"));
 }
 
+bool CDefView::IsCabinetContentView() const
+{
+    return m_FolderSettings.ViewMode == FVM_CONTENT &&
+           IsExplorerCabinetWindow(::GetAncestor(m_hWnd, GA_ROOT));
+}
+
+void CDefView::ResizeContentRows()
+{
+    if (m_ListView.SendMessage(LVM_GETVIEW) != LV_VIEW_TILE)
+        return;
+
+    if (!m_BeforeContentLayout.cbSize)
+    {
+        LVTILEVIEWINFO previous = {sizeof(previous), LVTVIM_TILESIZE | LVTVIM_LABELMARGIN};
+        if (!m_ListView.SendMessage(LVM_GETTILEVIEWINFO, 0, reinterpret_cast<LPARAM>(&previous)))
+            return;
+        m_BeforeContentLayout = previous;
+    }
+
+    RECT bounds = {};
+    ::GetWindowRect(m_ListView, &bounds);
+    const int width = max(1, bounds.right - bounds.left -
+                            2 * GetSystemMetrics(SM_CXEDGE) - GetSystemMetrics(SM_CXVSCROLL));
+    const UINT dpi = ComputerViewDpi();
+    LVTILEVIEWINFO layout = m_BeforeContentLayout;
+    layout.dwFlags |= LVTVIF_FIXEDSIZE;
+    layout.sizeTile.cx = width;
+    layout.sizeTile.cy = max(layout.sizeTile.cy, MulDiv(42, dpi, 96));
+    layout.rcLabelMargin.right = width >= MulDiv(300, dpi, 96) ? width / 2 : 0;
+    m_ListView.SendMessage(LVM_SETTILEVIEWINFO, 0, reinterpret_cast<LPARAM>(&layout));
+}
+
+void CDefView::UpdateExplorerTileLineCount()
+{
+    if (!m_HasExplorerTileColumns)
+        return;
+
+    LVTILEVIEWINFO settings = {sizeof(settings), LVTVIM_COLUMNS};
+    settings.cLines = m_FolderSettings.ViewMode == FVM_TILE ?
+                     (m_ExplorerTileTypeColumn > 0) + (m_ContentColumns[ContentSize].index > 0) : 1;
+    m_ListView.SendMessage(LVM_SETTILEVIEWINFO, 0, reinterpret_cast<LPARAM>(&settings));
+}
+
+void CDefView::DrawContentDetails(const NMLVCUSTOMDRAW &draw)
+{
+    LVTILEVIEWINFO layout = {sizeof(layout), LVTVIM_LABELMARGIN};
+    if (!m_ListView.SendMessage(LVM_GETTILEVIEWINFO, 0, reinterpret_cast<LPARAM>(&layout)) ||
+        !layout.rcLabelMargin.right)
+        return;
+
+    if ((!m_ContentColumns[ContentDate].label[0] && !m_ContentColumns[ContentSize].label[0]) ||
+        !draw.nmcd.lItemlParam || m_ListView.GetItemData(draw.nmcd.dwItemSpec) != (DWORD_PTR)draw.nmcd.lItemlParam)
+        return;
+
+    CComHeapPtr<ITEMIDLIST> pidl(ILClone(reinterpret_cast<PCUITEMID_CHILD>(draw.nmcd.lItemlParam)));
+    if (!pidl)
+        return;
+
+    const RECT &row = draw.nmcd.rc;
+    RECT display = {max(row.left, row.right - layout.rcLabelMargin.right), row.top + 2, row.right - 4, row.bottom};
+    const int lineHeight = max(1, (row.bottom - display.top) / static_cast<int>(_countof(m_ContentColumns)));
+    const int oldMode = SetBkMode(draw.nmcd.hdc, TRANSPARENT);
+    for (UINT i = 0; i < _countof(m_ContentColumns); ++i)
+    {
+        const CONTENT_COLUMN column = m_ContentColumns[i];
+        if (!column.label[0])
+            continue;
+
+        WCHAR value[128] = {}, text[200];
+        if (i == ContentSize && m_pSF2Parent)
+        {
+            const SHCOLUMNID property = {PKEY_Size.fmtid, PKEY_Size.pid};
+            CComVariant size;
+            if (SUCCEEDED(m_pSF2Parent->GetDetailsEx(pidl, &property, &size)) && size.vt == VT_UI8)
+                StrFormatByteSizeW(size.ullVal, value, _countof(value));
+        }
+        if (!value[0])
+        {
+            SHELLDETAILS details;
+            if (FAILED(GetDetailsByListColumn(pidl, column.index, details)) ||
+                FAILED(StrRetToBufW(&details.str, pidl, value, _countof(value))) || !value[0])
+                continue;
+        }
+        if (FAILED(StringCchPrintfW(text, _countof(text), L"%s: %s", column.label, value)))
+            continue;
+
+        display.bottom = min(display.top + lineHeight, row.bottom);
+        DrawTextW(draw.nmcd.hdc, text, -1, &display, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+        display.top += lineHeight;
+    }
+    SetBkMode(draw.nmcd.hdc, oldMode);
+}
+
 static bool IsHighContrastEnabled()
 {
     HIGHCONTRASTW HighContrast = { sizeof(HighContrast) };
@@ -957,7 +1181,8 @@ void CDefView::RefreshExplorerContentAppearance()
     bool Eligible;
 
     Eligible = !(m_FolderSettings.fFlags & (FWF_DESKTOP | FWF_TRANSPARENT)) &&
-               m_viewinfo_data.hbmBack == NULL && !IsHighContrastEnabled() &&
+               m_viewinfo_data.hbmBack == NULL && m_VisualColors[VPCF_BACKGROUND] == CLR_INVALID &&
+               !IsHighContrastEnabled() &&
                ::IsWindow(Root) && IsExplorerCabinetWindow(Root) &&
                GetPropW(Root, DWM_PROP_CONTENT_BACKDROP) && LoadExplorerContentMaterial();
 
@@ -998,35 +1223,17 @@ void CDefView::RefreshExplorerContentAppearance()
 
 COLORREF CDefView::ComputerViewBackgroundColor() const
 {
-    COLORREF color = GetViewColor(m_viewinfo_data.clrTextBack, COLOR_WINDOW);
+    if (m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID)
+        return m_VisualColors[VPCF_BACKGROUND];
     if (m_ExplorerMaterialActive)
         return m_ExplorerMaterialBack;
-    if (!IsComputerTileView())
-        return color;
-
-    HIGHCONTRASTW highContrast = { sizeof(highContrast) };
-    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(highContrast), &highContrast, 0) &&
-        (highContrast.dwFlags & HCF_HIGHCONTRASTON))
-    {
-        return color;
-    }
-
-    const INT brightness = GetRValue(color) + GetGValue(color) + GetBValue(color);
-    if (brightness < 128 * 3)
-    {
-        COLORREF workspace = GetSysColor(COLOR_APPWORKSPACE);
-        const INT workspaceBrightness = GetRValue(workspace) + GetGValue(workspace) + GetBValue(workspace);
-        if (workspaceBrightness < brightness)
-            return workspace;
-
-        return RGB(max(0, GetRValue(color) - 8), max(0, GetGValue(color) - 8), max(0, GetBValue(color) - 8));
-    }
-
-    return color;
+    return GetViewColor(m_viewinfo_data.clrTextBack, COLOR_WINDOW);
 }
 
 COLORREF CDefView::ExplorerContentTextColor() const
 {
+    if (m_VisualColors[VPCF_TEXT] != CLR_INVALID)
+        return m_VisualColors[VPCF_TEXT];
     if (!m_ExplorerMaterialActive)
         return GetViewColor(m_viewinfo_data.clrText, COLOR_WINDOWTEXT);
 
@@ -1079,25 +1286,30 @@ void CDefView::ArrangeComputerView()
         return;
 
     const UINT dpi = ComputerViewDpi();
-    const INT margin = MulDiv(14, dpi, 96);
-    const INT headerHeight = MulDiv(25, dpi, 96);
-    const INT headerGap = MulDiv(9, dpi, 96);
-    const INT minTileWidth = MulDiv(198, dpi, 96);
-    const INT tileHeight = MulDiv(68, dpi, 96);
-    const INT groupGap = MulDiv(8, dpi, 96);
+    const BOOL host = m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID;
+    const INT margin = MulDiv(host ? 16 : 14, dpi, 96);
+    const INT marginRight = host ? MulDiv(2 + 14, dpi, 96) : margin;
+    const INT headerHeight = MulDiv(host ? 20 : 25, dpi, 96);
+    const INT headerGap = MulDiv(host ? 10 : 9, dpi, 96);
+    const INT headerIndent = host ? MulDiv(8, dpi, 96) : 0;
+    const INT minTileWidth = MulDiv(host ? 260 : 198, dpi, 96);
+    const INT tileGap = host ? MulDiv(8, dpi, 96) : 0;
+    const INT tileHeight = MulDiv(host ? 71 : 68, dpi, 96) + tileGap;
+    const INT groupGap = MulDiv(host ? 18 : 8, dpi, 96) - tileGap;
     RECT client;
     ::GetClientRect(m_ListView, &client);
 
     /* Fit compact tiles, then share the remaining width between columns. */
-    const INT availableWidth = max(0, client.right - (margin * 2));
-    const INT columns = max(1, availableWidth / minTileWidth);
-    const INT tileWidth = max(minTileWidth, availableWidth / columns);
+    const INT availableWidth = max(0, client.right - margin - marginRight);
+    const INT columns = max(1, (availableWidth + tileGap) / (minTileWidth + tileGap));
+    const INT tileWidth = host ? (availableWidth + tileGap) / columns : max(minTileWidth, availableWidth / columns);
     INT listIconWidth = GetSystemMetrics(SM_CXICON);
     INT listIconHeight;
     HIMAGELIST imageList = ListView_GetImageList(m_ListView, LVSIL_NORMAL);
     if (imageList)
         ImageList_GetIconSize(imageList, &listIconWidth, &listIconHeight);
-    const INT itemPositionOffset = (tileWidth - listIconWidth) / 2;
+    const INT spacingWidth = tileWidth - tileGap, spacingHeight = tileHeight - tileGap;
+    const INT itemPositionOffset = (spacingWidth - listIconWidth) / 2;
     INT folderCount = 0, driveCount = 0, locationCount = 0;
     const INT itemCount = m_ListView.GetItemCount();
     for (INT i = 0; i < itemCount; ++i)
@@ -1113,7 +1325,7 @@ void CDefView::ArrangeComputerView()
 
     m_ListView.ModifyStyle(LVS_AUTOARRANGE, 0);
     m_ListView.SetRedraw(FALSE);
-    ListView_SetIconSpacing(m_ListView, tileWidth, tileHeight);
+    ListView_SetIconSpacing(m_ListView, spacingWidth, spacingHeight);
 
     /* SetItemPosition takes client coordinates, while the group layout is in
      * unscrolled view coordinates. Redraw is disabled so the scroll position
@@ -1124,17 +1336,17 @@ void CDefView::ArrangeComputerView()
     SetRectEmpty(&m_ComputerDrivesHeader);
     SetRectEmpty(&m_ComputerLocationsHeader);
 
-    INT y = margin;
+    INT y = host ? MulDiv(6 + 6, dpi, 96) : margin;
     if (folderCount)
     {
-        SetRect(&m_ComputerFoldersHeader, margin, y, client.right - margin, y + headerHeight);
+        SetRect(&m_ComputerFoldersHeader, margin + headerIndent, y, client.right - marginRight, y + headerHeight);
         y += headerHeight + headerGap;
         INT slot = 0;
         for (INT i = 0; i < itemCount; ++i)
         {
             if (!IsComputerFolderItem(_PidlByItem(i)))
                 continue;
-            POINT point = { margin + ((slot % columns) * tileWidth) + itemPositionOffset, y + ((slot / columns) * tileHeight) + 2 };
+            POINT point = { margin + ((slot % columns) * tileWidth) + itemPositionOffset, y + ((slot / columns) * tileHeight) + (host ? 0 : 2) };
             point.x -= scrollX;
             point.y -= scrollY;
             m_ListView.SetItemPosition(i, &point);
@@ -1145,14 +1357,14 @@ void CDefView::ArrangeComputerView()
 
     if (driveCount)
     {
-        SetRect(&m_ComputerDrivesHeader, margin, y, client.right - margin, y + headerHeight);
+        SetRect(&m_ComputerDrivesHeader, margin + headerIndent, y, client.right - marginRight, y + headerHeight);
         y += headerHeight + headerGap;
         INT slot = 0;
         for (INT i = 0; i < itemCount; ++i)
         {
             if (!IsComputerDeviceItem(_PidlByItem(i)))
                 continue;
-            POINT point = { margin + ((slot % columns) * tileWidth) + itemPositionOffset, y + ((slot / columns) * tileHeight) + 2 };
+            POINT point = { margin + ((slot % columns) * tileWidth) + itemPositionOffset, y + ((slot / columns) * tileHeight) + (host ? 0 : 2) };
             point.x -= scrollX;
             point.y -= scrollY;
             m_ListView.SetItemPosition(i, &point);
@@ -1163,7 +1375,7 @@ void CDefView::ArrangeComputerView()
 
     if (locationCount)
     {
-        SetRect(&m_ComputerLocationsHeader, margin, y, client.right - margin, y + headerHeight);
+        SetRect(&m_ComputerLocationsHeader, margin + headerIndent, y, client.right - marginRight, y + headerHeight);
         y += headerHeight + headerGap;
         INT slot = 0;
         for (INT i = 0; i < itemCount; ++i)
@@ -1171,7 +1383,7 @@ void CDefView::ArrangeComputerView()
             PCUITEMID_CHILD pidl = _PidlByItem(i);
             if (IsComputerFolderItem(pidl) || IsComputerDeviceItem(pidl))
                 continue;
-            POINT point = { margin + ((slot % columns) * tileWidth) + itemPositionOffset, y + ((slot / columns) * tileHeight) + 2 };
+            POINT point = { margin + ((slot % columns) * tileWidth) + itemPositionOffset, y + ((slot / columns) * tileHeight) + (host ? 0 : 2) };
             point.x -= scrollX;
             point.y -= scrollY;
             m_ListView.SetItemPosition(i, &point);
@@ -1202,33 +1414,36 @@ INT CDefView::ComputerItemFromPoint(POINT point)
         POINT position;
         if (!m_ListView.GetItemPosition(i, &position))
             continue;
-        RECT tile = { position.x - itemPositionOffset, position.y - 2,
-                      position.x - itemPositionOffset + tileWidth, position.y - 2 + tileHeight };
+        const INT top = position.y - (m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID ? 0 : 2);
+        RECT tile = { position.x - itemPositionOffset, top, position.x - itemPositionOffset + tileWidth, top + tileHeight };
         if (PtInRect(&tile, point))
             return i;
     }
     return -1;
 }
 
-void CDefView::DrawComputerHeader(HDC hdc, const RECT &rect, UINT id, UINT count)
+void CDefView::DrawComputerHeader(HDC hdc, const RECT &rect, UINT id)
 {
     if (IsRectEmpty(&rect))
         return;
 
-    WCHAR format[80], text[96];
-    if (!LoadStringW(shell32_hInstance, id, format, _countof(format)))
+    WCHAR text[96];
+    if (!LoadStringW(shell32_hInstance, id, text, _countof(text)))
         return;
-    StringCchPrintfW(text, _countof(text), format, count);
 
-    HFONT font = (HFONT)m_ListView.SendMessage(WM_GETFONT);
-    LOGFONTW logFont;
-    HFONT headingFont = NULL;
-    if (font && ::GetObjectW(font, sizeof(logFont), &logFont))
+    HFONT font = (HFONT)m_ListView.SendMessage(WM_GETFONT), strong = NULL;
+    if (m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID)
     {
-        logFont.lfWeight = FW_SEMIBOLD;
-        headingFont = CreateFontIndirectW(&logFont);
+        LOGFONTW face = {};
+        if (!font || ::GetObjectW(font, sizeof(face), &face) != sizeof(face))
+            SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(face), &face, 0);
+        face.lfHeight = -MulDiv(14, ComputerViewDpi(), 96);
+        face.lfWeight = FW_SEMIBOLD;
+        strong = CreateFontIndirectW(&face);
+        if (strong)
+            font = strong;
     }
-    HGDIOBJ oldFont = headingFont ? SelectObject(hdc, headingFont) : NULL;
+    HGDIOBJ oldFont = font ? SelectObject(hdc, font) : NULL;
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, ExplorerContentTextColor());
 
@@ -1239,16 +1454,19 @@ void CDefView::DrawComputerHeader(HDC hdc, const RECT &rect, UINT id, UINT count
     textRect.bottom = textRect.top + textHeight;
     DrawTextW(hdc, text, -1, &textRect, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
 
-    RECT lineRect = rect;
-    lineRect.left = min(textRect.right + MulDiv(10, ComputerViewDpi(), 96), rect.right);
-    lineRect.top = rect.top + ((rect.bottom - rect.top) / 2);
-    lineRect.bottom = lineRect.top + 1;
-    FillRect(hdc, &lineRect, GetSysColorBrush(COLOR_3DSHADOW));
+    if (!strong)
+    {
+        RECT lineRect = rect;
+        lineRect.left = min(textRect.right + MulDiv(10, ComputerViewDpi(), 96), rect.right);
+        lineRect.top = rect.top + ((rect.bottom - rect.top) / 2);
+        lineRect.bottom = lineRect.top + 1;
+        FillRect(hdc, &lineRect, GetSysColorBrush(COLOR_3DSHADOW));
+    }
 
     if (oldFont)
         SelectObject(hdc, oldFont);
-    if (headingFont)
-        DeleteObject(headingFont);
+    if (strong)
+        DeleteObject(strong);
 }
 
 const CDefView::COMPUTER_TILE *CDefView::GetComputerTile(PCUITEMID_CHILD pidl, INT iconSize)
@@ -1297,12 +1515,121 @@ void CDefView::ClearComputerTiles()
     m_ComputerTiles.RemoveAll();
 }
 
+void CDefView::DrawHostComputerCard(NMLVCUSTOMDRAW *pDraw, PCUITEMID_CHILD pidl)
+{
+    const UINT dpi = ComputerViewDpi();
+    const DWORD spacing = ListView_GetItemSpacing(m_ListView, FALSE);
+    const INT iconSize = MulDiv(40, dpi, 96);
+    const COLORREF back = m_VisualColors[VPCF_BACKGROUND], text = ExplorerContentTextColor();
+    const BOOL dark = GetRValue(back) * 299 + GetGValue(back) * 587 + GetBValue(back) * 114 < 128000;
+    const COLORREF white = RGB(255, 255, 255), black = RGB(0, 0, 0);
+    const BOOL selected = !!(pDraw->nmcd.uItemState & CDIS_SELECTED);
+    const BOOL hot = !!(pDraw->nmcd.uItemState & CDIS_HOT);
+    HDC hdc = pDraw->nmcd.hdc;
+    INT iconWidth = GetSystemMetrics(SM_CXICON), iconHeight;
+    HIMAGELIST imageList = ListView_GetImageList(m_ListView, LVSIL_NORMAL);
+    POINT position;
+    RECT card, inner;
+
+    if (imageList)
+        ImageList_GetIconSize(imageList, &iconWidth, &iconHeight);
+    if (!m_ListView.GetItemPosition((INT)pDraw->nmcd.dwItemSpec, &position))
+        return;
+    card.left = position.x - (LOWORD(spacing) - iconWidth) / 2;
+    card.top = position.y;
+    card.right = card.left + LOWORD(spacing);
+    card.bottom = card.top + HIWORD(spacing);
+
+    COLORREF fill = dark ? BlendHeaderColor(back, white, 0x11) : BlendHeaderColor(back, white, 0xD1);
+    if (selected)
+        fill = ShellFrame::AccentSubtle(back, dark, hot);
+    else if (hot)
+        fill = BlendHeaderColor(back, dark ? white : black, dark ? 0x11 : 0x0B);
+    ShellFrame::FillRoundSmooth(hdc, card, (float)MulDiv(8, dpi, 96), BlendHeaderColor(back, dark ? white : black, 0x11));
+    inner = card;
+    InflateRect(&inner, -1, -1);
+    ShellFrame::FillRoundSmooth(hdc, inner, (float)MulDiv(8, dpi, 96) - 1.0f, fill);
+
+    const COMPUTER_TILE *tile = GetComputerTile(pidl, iconSize);
+    if (!tile)
+        return;
+    const INT padX = MulDiv(14, dpi, 96), padY = MulDiv(10, dpi, 96);
+    const INT middle = (card.top + card.bottom) / 2;
+    if (tile->icon)
+        DrawIconEx(hdc, card.left + padX + (iconSize - tile->drawWidth) / 2, middle - tile->drawHeight / 2, tile->icon,
+                   tile->drawWidth, tile->drawHeight, 0, NULL, DI_NORMAL);
+
+    RECT textRect = {card.left + padX + iconSize + MulDiv(12, dpi, 96), card.top + padY, card.right - padX,
+                     card.bottom - padY};
+    LOGFONTW face = {};
+    HFONT listFont = (HFONT)m_ListView.SendMessage(WM_GETFONT), body, caption;
+    if (!listFont || ::GetObjectW(listFont, sizeof(face), &face) != sizeof(face))
+        SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(face), &face, 0);
+    face.lfWeight = FW_NORMAL;
+    face.lfHeight = -MulDiv(14, dpi, 96);
+    body = CreateFontIndirectW(&face);
+    face.lfHeight = -MulDiv(12, dpi, 96);
+    caption = CreateFontIndirectW(&face);
+    HGDIOBJ oldFont = SelectObject(hdc, body);
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, text);
+
+    const BOOL drive = IsComputerDriveItem(pidl) && tile->hasSpace;
+    RECT nameRect = textRect;
+    if (drive)
+        nameRect.bottom = nameRect.top + MulDiv(20, dpi, 96);
+    DrawTextW(hdc, tile->name, -1, &nameRect, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    if (drive)
+    {
+        const ULONGLONG total = tile->totalBytes.QuadPart, freeBytes = min(total, tile->freeBytes.QuadPart);
+        RECT track = {textRect.left, nameRect.bottom + MulDiv(6, dpi, 96), textRect.right,
+                      nameRect.bottom + MulDiv(6 + 4, dpi, 96)};
+        ShellFrame::FillRoundSmooth(hdc, track, (float)(track.bottom - track.top) / 2,
+                                    BlendHeaderColor(back, dark ? white : black, dark ? 0x28 : 0x1A));
+        if (total)
+        {
+            RECT used = track;
+            used.right = used.left + (INT)(((total - freeBytes) * (ULONGLONG)(track.right - track.left)) / total);
+            if (used.right > used.left)
+                ShellFrame::FillRoundSmooth(hdc, used, (float)(used.bottom - used.top) / 2,
+                                            ShellFrame::AccentFromPalette(dark));
+        }
+
+        WCHAR freeText[32], totalText[32], format[80], capacityText[128];
+        StrFormatByteSizeW(freeBytes, freeText, _countof(freeText));
+        StrFormatByteSizeW(total, totalText, _countof(totalText));
+        if (LoadStringW(shell32_hInstance, IDS_COMPUTER_FREE_SPACE, format, _countof(format)))
+            StringCchPrintfW(capacityText, _countof(capacityText), format, freeText, totalText);
+        else
+            StringCchPrintfW(capacityText, _countof(capacityText), L"%s / %s", freeText, totalText);
+        RECT capacityRect = {textRect.left, track.bottom + MulDiv(5, dpi, 96), textRect.right,
+                             track.bottom + MulDiv(5 + 16, dpi, 96)};
+        SelectObject(hdc, caption);
+        SetTextColor(hdc, BlendHeaderColor(back, text, dark ? 0xB8 : 0x9E));
+        DrawTextW(hdc, capacityText, -1, &capacityRect, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    }
+    SelectObject(hdc, oldFont);
+    DeleteObject(body);
+    DeleteObject(caption);
+    if ((pDraw->nmcd.uItemState & CDIS_FOCUS) && selected && ::GetFocus() == m_ListView)
+    {
+        RECT ring = card;
+        InflateRect(&ring, 1, 1);
+        DrawFocusRect(hdc, &ring);
+    }
+}
+
 void CDefView::DrawComputerItem(NMLVCUSTOMDRAW *pDraw)
 {
     const INT item = (INT)pDraw->nmcd.dwItemSpec;
     PCUITEMID_CHILD pidl = _PidlByItem(item);
     if (!pidl)
         return;
+    if (m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID)
+    {
+        DrawHostComputerCard(pDraw, pidl);
+        return;
+    }
 
     const UINT dpi = ComputerViewDpi();
     const INT padding = MulDiv(6, dpi, 96);
@@ -1377,26 +1704,18 @@ void CDefView::DrawComputerItem(NMLVCUSTOMDRAW *pDraw)
             barRect.right -= padding;
             const COLORREF viewColor = ComputerViewBackgroundColor();
             const BOOL darkView = GetRValue(viewColor) + GetGValue(viewColor) + GetBValue(viewColor) < (128 * 3);
-            HBRUSH borderBrush = CreateSolidBrush(darkView ? RGB(145, 145, 145) : RGB(112, 112, 112));
-            HBRUSH remainingBrush = CreateSolidBrush(darkView ? RGB(68, 68, 68) : RGB(226, 226, 226));
-            FrameRect(pDraw->nmcd.hdc, &barRect, borderBrush);
-            InflateRect(&barRect, -1, -1);
+            HBRUSH remainingBrush = CreateSolidBrush(RGB(227, 228, 231));
             FillRect(pDraw->nmcd.hdc, &barRect, remainingBrush);
 
             const ULONGLONG usedBytes = totalBytes.QuadPart - min(totalBytes.QuadPart, freeBytes.QuadPart);
             RECT usedRect = barRect;
             usedRect.right = usedRect.left + (INT)((usedBytes * (barRect.right - barRect.left)) / totalBytes.QuadPart);
             const BOOL lowSpace = freeBytes.QuadPart <= totalBytes.QuadPart / 10;
-            HBRUSH usedBrush = CreateSolidBrush(lowSpace ? RGB(203, 52, 52) : RGB(42, 130, 218));
+            HBRUSH usedBrush = CreateSolidBrush(lowSpace ? RGB(203, 52, 52) :
+                                                darkView ? RGB(84, 167, 212) : RGB(42, 130, 218));
             FillRect(pDraw->nmcd.hdc, &usedRect, usedBrush);
-            if (usedRect.right > barRect.left && usedRect.right < barRect.right)
-            {
-                RECT boundaryRect = { usedRect.right, barRect.top, usedRect.right + 1, barRect.bottom };
-                FillRect(pDraw->nmcd.hdc, &boundaryRect, borderBrush);
-            }
             DeleteObject(usedBrush);
             DeleteObject(remainingBrush);
-            DeleteObject(borderBrush);
 
             WCHAR freeText[32], totalText[32], format[80], capacityText[128];
             StrFormatByteSizeW(freeBytes.QuadPart, freeText, _countof(freeText));
@@ -1607,8 +1926,9 @@ BOOL CDefView::CreateList()
     DWORD dwStyle, dwExStyle, ListExStyle;
     TRACE("%p\n", this);
 
-    dwStyle = WS_TABSTOP | WS_VISIBLE | WS_CHILDWINDOW | WS_CLIPSIBLINGS | WS_CLIPCHILDREN |
-              LVS_SHAREIMAGELISTS | LVS_EDITLABELS;
+    dwStyle = WS_TABSTOP | WS_CHILDWINDOW | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | LVS_SHAREIMAGELISTS | LVS_EDITLABELS;
+    if (!(m_FolderSettings.fFlags & FWF_NOICONS))
+        dwStyle |= WS_VISIBLE;
     dwExStyle = (m_FolderSettings.fFlags & FWF_NOCLIENTEDGE) ? 0 : WS_EX_CLIENTEDGE;
     ListExStyle = LVS_EX_INFOTIP | LVS_EX_LABELTIP;
 
@@ -1685,6 +2005,7 @@ BOOL CDefView::CreateList()
         return FALSE;
 
     m_ListView.SetExtendedListViewStyle(ListExStyle);
+    UpdateHostHeader();
 
     /* Enumeration finishes asynchronously, after the desktop can be shown.
      * Make its list view transparent before the first paint instead of
@@ -1759,7 +2080,21 @@ BOOL CDefView::InitList()
 
     SIZE_T *pColumns = m_LoadColumnsList ? (SIZE_T*)DPA_GetPtrPtr(m_LoadColumnsList) : NULL;
     UINT ColumnCount = pColumns ? DPA_GetPtrCount(m_LoadColumnsList) : 0;
+    SIZE_T Template[4];
+    const UINT TemplateCount = GenericFolderColumns(Template);
+    m_TemplateColumns = FALSE;
+    if (!pColumns && TemplateCount > 1)
+    {
+        pColumns = Template;
+        ColumnCount = TemplateCount;
+        m_TemplateColumns = ColumnCount == _countof(Template);
+    }
+    else if (!pColumns)
+        ColumnCount = 0;
+    m_HostColumnWidths = m_TemplateColumns;
     LoadColumns(pColumns, ColumnCount);
+    if (m_FolderSettings.ViewMode == FVM_CONTENT)
+        SetCurrentViewMode(FVM_CONTENT);
     if (m_sortInfo.bColumnIsFolderColumn)
     {
         m_sortInfo.bColumnIsFolderColumn = FALSE;
@@ -1847,6 +2182,38 @@ HRESULT CDefView::GetDetailsByListColumn(PCUITEMID_CHILD pidl, UINT ListCol, SHE
     return hr;
 }
 
+UINT CDefView::GenericFolderColumns(SIZE_T *Columns)
+{
+    const PROPERTYKEY *const keys[] = {&PKEYSHELL32_Name, &PKEY_DateModified, &PKEY_ItemTypeText, &PKEY_Size};
+    CComPtr<IExplorerBrowser> browser;
+    UINT count = 0;
+
+    m_TemplateTypeColumn = (UINT)-1;
+    if (!m_pSF2Parent || !m_pShellBrowser ||
+        FAILED(m_pShellBrowser->QueryInterface(IID_PPV_ARG(IExplorerBrowser, &browser))))
+        return 0;
+    for (UINT key = 0; key < _countof(keys); ++key)
+    {
+        for (UINT column = 0; column < 64; ++column)
+        {
+            SHCOLUMNID scid;
+
+            if (FAILED(m_pSF2Parent->MapColumnToSCID(column, &scid)))
+                break;
+            if (IsEqualPropertyKey(scid, *keys[key]))
+            {
+                if (keys[key] == &PKEY_ItemTypeText)
+                    m_TemplateTypeColumn = column;
+                Columns[count++] = column;
+                break;
+            }
+        }
+    }
+    if (count && LOWORD(Columns[0]) != 0)
+        count = 0;
+    return count;
+}
+
 HRESULT CDefView::LoadColumn(UINT FoldCol, UINT ListCol, BOOL Insert, UINT ForceWidth)
 {
     WCHAR buf[MAX_PATH];
@@ -1860,6 +2227,8 @@ HRESULT CDefView::LoadColumn(UINT FoldCol, UINT ListCol, BOOL Insert, UINT Force
     hr = StrRetToStrNW(buf, _countof(buf), &sd.str, NULL);
     if (FAILED(hr))
         return hr;
+    if (FoldCol == m_TemplateTypeColumn)
+        LoadStringW(shell32_hInstance, IDS_SHV_COLUMN_TYPE, buf, _countof(buf));
 
     UINT chavewidth = CalculateCharWidth(m_ListView.m_hWnd);
     if (!chavewidth)
@@ -1964,6 +2333,28 @@ void CDefView::ColumnListChanged()
     }
     m_ListToFolderColMap = cache;
 
+    const bool cabinet = IsExplorerCabinetWindow(::GetAncestor(m_hWnd, GA_ROOT));
+    const PROPERTYKEY *const keys[] = {&PKEY_DateModified, &PKEY_Size};
+    for (UINT i = 0; i < _countof(keys); ++i)
+    {
+        CONTENT_COLUMN column = {-1};
+        if (cabinet && SUCCEEDED(FindListColumnByKey(*keys[i], &column.index)))
+        {
+            SHELLDETAILS heading;
+            if (SUCCEEDED(GetDetailsByListColumn(NULL, column.index, heading)))
+                StrRetToBufW(&heading.str, NULL, column.label, _countof(column.label));
+        }
+        m_ContentColumns[i] = column;
+    }
+
+    m_HasExplorerTileColumns = cabinet && !m_IsComputerFolder;
+    if (m_HasExplorerTileColumns)
+    {
+        m_ExplorerTileTypeColumn = -1;
+        FindListColumnByKey(PKEY_ItemTypeText, &m_ExplorerTileTypeColumn);
+        UpdateExplorerTileLineCount();
+    }
+
     for (;;)
     {
         if (!RemoveMenu(m_hMenuArrangeModes, 0, MF_BYPOSITION))
@@ -1994,6 +2385,8 @@ void CDefView::ColumnListChanged()
         DBG_UNREFERENCED_LOCAL_VARIABLE(foldCol);
         AppendMenuItem(m_hMenuArrangeModes, MF_STRING,
                        DVIDM_ARRANGESORT_FIRST + listCol, lvc.pszText, listCol);
+        ShellFrame::SetMenuGlyph(m_hMenuArrangeModes, DVIDM_ARRANGESORT_FIRST + listCol, FALSE,
+                                 GetSortColumnGlyph(m_pSF2Parent, foldCol));
     }
 
     ListView_RedrawItems(m_ListView.m_hWnd, 0, 0x7fffffff);
@@ -2151,6 +2544,11 @@ int CDefView::LV_AddItem(PCUITEMID_CHILD pidl)
         return -1;
 
     lvItem.mask = LVIF_TEXT | LVIF_IMAGE | LVIF_PARAM;
+    if (m_HasExplorerTileColumns)
+    {
+        lvItem.mask |= LVIF_COLUMNS;
+        lvItem.cColumns = I_COLUMNSCALLBACK;
+    }
     lvItem.iItem = m_ListView.GetItemCount();             // add item to lists end
     lvItem.iSubItem = 0;
     lvItem.lParam = reinterpret_cast<LPARAM>(ILClone(pidl)); // set item's data
@@ -2337,6 +2735,7 @@ void CDefView::FinishFillList()
     m_viewinfo_data.cbSize = sizeof(m_viewinfo_data);
     _DoFolderViewCB(SFVM_GET_CUSTOMVIEWINFO, 0, (LPARAM)&m_viewinfo_data);
 
+    m_FillComplete = TRUE;
     RefreshExplorerContentAppearance();
     if (!(m_FolderSettings.fFlags & FWF_DESKTOP))
         m_ListView.InvalidateRect(NULL, TRUE);
@@ -2361,8 +2760,33 @@ void CDefView::ClearSavedItemPositions()
     m_SavedItemPositions.RemoveAll();
 }
 
+/* Places are saved from the main display's corner, because the desktop's own corner moves with the other displays */
+POINT CDefView::GetItemPositionOrigin()
+{
+    RECT rcAreas[LV_MAX_WORKAREAS];
+    MONITORINFO info = { sizeof(info) };
+    POINT origin = { 0, 0 };
+
+    if (!IsDesktop())
+        return origin;
+    if (GetListWorkAreas(rcAreas))
+    {
+        origin.x = rcAreas[0].left;
+        origin.y = rcAreas[0].top;
+    }
+    else if (GetSystemMetrics(SM_CMONITORS) > 1 &&
+             GetMonitorInfoW(MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY), &info))
+    {
+        origin.x = info.rcWork.left - GetSystemMetrics(SM_XVIRTUALSCREEN);
+        origin.y = info.rcWork.top - GetSystemMetrics(SM_YVIRTUALSCREEN);
+    }
+    return origin;
+}
+
 void CDefView::CaptureItemPositions()
 {
+    const POINT origin = GetItemPositionOrigin();
+
     ClearSavedItemPositions();
     if (!m_ListView || GetAutoArrange() == S_OK || IsComputerTileView())
         return;
@@ -2373,10 +2797,86 @@ void CDefView::CaptureItemPositions()
         PCUITEMID_CHILD pidl = _PidlByItem(i);
         if (!pidl || !m_ListView.GetItemPosition(i, &position.point))
             continue;
+        position.point.x -= origin.x;
+        position.point.y -= origin.y;
         position.pidl = ILClone(pidl);
         if (position.pidl && !m_SavedItemPositions.Add(position))
             ILFree(position.pidl);
     }
+}
+
+void CDefView::UpdateSavedItemPosition(INT nItem)
+{
+    POINT point;
+    PCUITEMID_CHILD pidl = _PidlByItem(nItem);
+    if (pidl && m_ListView.GetItemPosition(nItem, &point))
+        SaveItemPosition(pidl, point);
+}
+
+void CDefView::SaveItemPosition(PCUITEMID_CHILD pidl, const POINT &point)
+{
+    if ((m_FillComplete && !m_SavedItemPositions.GetSize()) || GetAutoArrange() == S_OK || IsComputerTileView())
+        return;
+
+    const POINT origin = GetItemPositionOrigin();
+    const POINT saved = { point.x - origin.x, point.y - origin.y };
+    const LPARAM lParam = m_pSF2Parent ? SHCIDS_CANONICALONLY : 0;
+    for (int i = 0; i < m_SavedItemPositions.GetSize(); ++i)
+    {
+        if (m_pSFParent->CompareIDs(lParam, m_SavedItemPositions[i].pidl, pidl) == S_EQUAL)
+        {
+            m_SavedItemPositions[i].point = saved;
+            return;
+        }
+    }
+
+    ITEM_POSITION position;
+    position.point = saved;
+    position.pidl = ILClone(pidl);
+    if (position.pidl && !m_SavedItemPositions.Add(position))
+        ILFree(position.pidl);
+}
+
+void CDefView::SetExactItemPosition(INT nItem, POINT *ppt)
+{
+    const DWORD ExStyle = m_ListView.SetExtendedListViewStyle(0, LVS_EX_SNAPTOGRID);
+    m_ListView.SetItemPosition(nItem, ppt);
+    if (ExStyle & LVS_EX_SNAPTOGRID)
+        m_ListView.SetExtendedListViewStyle(LVS_EX_SNAPTOGRID, LVS_EX_SNAPTOGRID);
+}
+
+BOOL CDefView::RestoreItemPosition(INT nItem)
+{
+    PCUITEMID_CHILD pidl = nItem >= 0 && m_SavedItemPositions.GetSize() ? _PidlByItem(nItem) : NULL;
+    if (!pidl || GetAutoArrange() == S_OK || IsComputerTileView() ||
+        (m_FolderSettings.ViewMode != FVM_ICON && m_FolderSettings.ViewMode != FVM_SMALLICON))
+    {
+        return FALSE;
+    }
+
+    const LPARAM lParam = m_pSF2Parent ? SHCIDS_CANONICALONLY : 0;
+    for (int i = 0; i < m_SavedItemPositions.GetSize(); ++i)
+    {
+        if (m_pSFParent->CompareIDs(lParam, m_SavedItemPositions[i].pidl, pidl) == S_EQUAL)
+        {
+            const POINT origin = GetItemPositionOrigin();
+            POINT point = { m_SavedItemPositions[i].point.x + origin.x, m_SavedItemPositions[i].point.y + origin.y };
+            SetExactItemPosition(nItem, &point);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+int CDefView::AddChangedItem(PCUITEMID_CHILD pidl)
+{
+    if (m_pEnumIDList)
+        m_ChangeAddedDuringFill = TRUE;
+
+    const int nItem = LV_AddItem(pidl);
+    if (!RestoreItemPosition(nItem))
+        MoveItemToFreeSlot(nItem);
+    return nItem;
 }
 
 void CDefView::ApplySavedItemPositions()
@@ -2384,6 +2884,7 @@ void CDefView::ApplySavedItemPositions()
     if (m_ListView && GetAutoArrange() == S_FALSE && !IsComputerTileView())
     {
         const INT nCount = m_ListView.GetItemCount();
+        const POINT origin = GetItemPositionOrigin();
         CComHeapPtr<BOOL> pbPlaced;
         if (nCount > 0)
             pbPlaced.AllocateBytes(nCount * sizeof(BOOL));
@@ -2395,7 +2896,8 @@ void CDefView::ApplySavedItemPositions()
             int nItem = LV_FindItemByPidl(m_SavedItemPositions[i].pidl);
             if (nItem >= 0)
             {
-                m_ListView.SetItemPosition(nItem, &m_SavedItemPositions[i].point);
+                POINT point = { m_SavedItemPositions[i].point.x + origin.x, m_SavedItemPositions[i].point.y + origin.y };
+                SetExactItemPosition(nItem, &point);
                 if (pbPlaced && nItem < nCount)
                     pbPlaced[nItem] = TRUE;
             }
@@ -2442,8 +2944,10 @@ static BOOL PointInWorkAreas(const RECT *prcAreas, UINT nAreas, POINT pt)
 void CDefView::PlaceItemsInWorkAreas()
 {
     RECT rcAreas[LV_MAX_WORKAREAS];
-    const UINT nAreas = GetListWorkAreas(rcAreas);
+    UINT nAreas = GetListWorkAreas(rcAreas);
 
+    if (!nAreas && IsDesktop() && m_ListView && m_ListView.GetClientRect(&rcAreas[0]))
+        nAreas = 1;
     if (!nAreas || GetAutoArrange() == S_OK || IsComputerTileView())
         return;
     for (INT i = 0; i < m_ListView.GetItemCount(); ++i)
@@ -2454,7 +2958,7 @@ void CDefView::PlaceItemsInWorkAreas()
     }
 }
 
-void CDefView::MoveItemToFreeSlot(INT nItem)
+void CDefView::MoveItemToFreeSlot(INT nItem, const POINT *desired)
 {
     if (nItem < 0 || !m_ListView || GetAutoArrange() == S_OK || IsComputerTileView())
         return;
@@ -2490,9 +2994,8 @@ void CDefView::MoveItemToFreeSlot(INT nItem)
     };
 
     RECT rcAreas[LV_MAX_WORKAREAS];
-    const UINT nAreas = GetListWorkAreas(rcAreas);
-    const RECT rcLayout = nAreas ? rcAreas[0] : rcClient;
-    if (IsFree(ptItem) && PointInWorkAreas(rcAreas, nAreas, ptItem))
+    UINT nAreas = GetListWorkAreas(rcAreas);
+    if (!desired && IsFree(ptItem) && PointInWorkAreas(nAreas ? rcAreas : &rcClient, nAreas ? nAreas : 1, ptItem))
         return;
 
     RECT rcBounds;
@@ -2502,6 +3005,56 @@ void CDefView::MoveItemToFreeSlot(INT nItem)
     if (cx <= 0 || cy <= 0)
         return;
 
+    if (desired)
+    {
+        if (!nAreas)
+            rcAreas[nAreas++] = rcClient;
+
+        RECT requested = rcBounds;
+        OffsetRect(&requested, desired->x - ptItem.x, desired->y - ptItem.y);
+        for (UINT i = 0; i < nAreas; ++i)
+        {
+            const RECT &area = rcAreas[i];
+            if (requested.left >= area.left && requested.top >= area.top &&
+                requested.right <= area.right && requested.bottom <= area.bottom)
+            {
+                POINT position = *desired;
+                m_ListView.SetItemPosition(nItem, &position);
+                return;
+            }
+        }
+
+        const DWORD spacing = ListView_GetItemSpacing(m_ListView, m_FolderSettings.ViewMode == FVM_SMALLICON);
+        const INT stepX = max(cx, (INT)LOWORD(spacing)), stepY = max(cy, (INT)HIWORD(spacing));
+        POINT nearest = {};
+        double bestDistance = 0;
+        BOOL found = FALSE;
+        for (UINT i = 0; i < nAreas; ++i)
+        {
+            const RECT &area = rcAreas[i];
+            for (LONG y = area.top; y <= area.bottom - cy; y += stepY)
+            {
+                for (LONG x = area.left; x <= area.right - cx; x += stepX)
+                {
+                    POINT slot = {x + ptItem.x - rcBounds.left, y + ptItem.y - rcBounds.top};
+                    const double deltaX = (double)slot.x - desired->x;
+                    const double deltaY = (double)slot.y - desired->y;
+                    const double distance = deltaX * deltaX + deltaY * deltaY;
+                    if ((!found || distance < bestDistance) && IsFree(slot))
+                    {
+                        nearest = slot;
+                        bestDistance = distance;
+                        found = TRUE;
+                    }
+                }
+            }
+        }
+        if (found)
+            m_ListView.SetItemPosition(nItem, &nearest);
+        return;
+    }
+
+    const RECT rcLayout = nAreas ? rcAreas[0] : rcClient;
     const BOOL bAlignLeft = (m_ListView.GetStyle() & LVS_ALIGNMASK) == LVS_ALIGNLEFT;
     const INT nLines = max(1, bAlignLeft ? (INT)((rcLayout.bottom - rcLayout.top) / cy)
                                          : (INT)((rcLayout.right - rcLayout.left) / cx));
@@ -2555,6 +3108,7 @@ HRESULT CDefView::LoadItemPositions(IStream *pStream)
 
 HRESULT CDefView::SaveItemPositions(IStream *pStream)
 {
+    const POINT origin = GetItemPositionOrigin();
     HRESULT hr = S_OK;
     for (int i = 0; SUCCEEDED(hr) && i < m_ListView.GetItemCount(); ++i)
     {
@@ -2562,6 +3116,8 @@ HRESULT CDefView::SaveItemPositions(IStream *pStream)
         PCUITEMID_CHILD pidl = _PidlByItem(i);
         if (!pidl || !m_ListView.GetItemPosition(i, &point))
             continue;
+        point.x -= origin.x;
+        point.y -= origin.y;
         hr = ILSaveToStream(pStream, pidl);
         if (SUCCEEDED(hr))
             hr = pStream->Write(&point, sizeof(point), NULL);
@@ -2629,7 +3185,7 @@ HRESULT CDefView::ContinueFillList(ULONG Generation)
         if (IncludeObject(pidl) == S_OK && m_ListView &&
             !(m_ChangeAddedDuringFill && LV_FindItemByPidl(pidl) >= 0))
         {
-            LV_AddItem(pidl);
+            RestoreItemPosition(LV_AddItem(pidl));
         }
         SHFree(pidl);
         ++BatchCount;
@@ -2678,6 +3234,7 @@ HRESULT CDefView::FillList(BOOL IsRefreshCommand)
 
     CancelFillList();
     ClearComputerTiles();
+    m_FillComplete = FALSE;
     m_FillListIsRefresh = IsRefreshCommand;
     if (IsComputerTileView())
         m_ComputerNeedsFinalArrange = true;
@@ -2748,6 +3305,11 @@ LRESULT CDefView::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHand
     if (!m_Destroyed)
     {
         m_Destroyed = TRUE;
+        if (m_ViewImageList)
+        {
+            INT list = m_ViewImageListSlot == LVSIL_NORMAL ? SHIL_LARGE : SHIL_SMALL;
+            SetViewImageList(m_ViewImageListSlot, SIC_GetImageList(list), FALSE);
+        }
         ClearExplorerContentBackdrop(true);
         CancelFillList();
         ClearComputerTiles();
@@ -2824,6 +3386,9 @@ LRESULT CDefView::OnPrintClient(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &b
     else
     {
         SHFillRectClr(hDC, &rc, ComputerViewBackgroundColor());
+        if (m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID && m_FillComplete && m_ListView.GetItemCount() == 0 &&
+            !(m_FolderSettings.fFlags & FWF_DESKTOP))
+            PaintHostEmptyState(hDC, rc);
     }
 
     bHandled = TRUE;
@@ -2836,8 +3401,21 @@ LRESULT CDefView::OnSysColorChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL
     /* Update desktop labels color */
     RefreshExplorerContentAppearance();
 
+    if (!m_ListView)
+        return 0;
+
     /* Forward WM_SYSCOLORCHANGE to common controls */
     return m_ListView.SendMessageW(uMsg, 0, 0);
+}
+
+LRESULT CDefView::OnThemeChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+{
+    m_HostSpecLook = -1;
+    SIC_ThemeChanged();
+    if (m_ListView.m_hWnd)
+        m_ListView.InvalidateRect(NULL, TRUE);
+    bHandled = FALSE;
+    return 0;
 }
 
 LRESULT CDefView::OnGetShellBrowser(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
@@ -2898,14 +3476,14 @@ LRESULT CDefView::OnCreate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
     // Set up change notification
     LPITEMIDLIST pidlTarget = NULL;
     LONG fEvents = 0;
-    HRESULT hr = _DoFolderViewCB(SFVM_GETNOTIFY, (WPARAM)&pidlTarget, (LPARAM)&fEvents);
+    HRESULT hr = _DoNotifyCB(SFVM_GETNOTIFY, (WPARAM)&pidlTarget, (LPARAM)&fEvents);
     if (FAILED(hr) || (!pidlTarget && !fEvents)) // FIXME: MSDN says both zero means no notifications
     {
         pidlTarget = m_pidlParent;
         fEvents = SHCNE_ALLEVENTS;
     }
     SHChangeNotifyEntry ntreg = {};
-    hr = _DoFolderViewCB(SFVM_QUERYFSNOTIFY, 0, (LPARAM)&ntreg);
+    hr = _DoNotifyCB(SFVM_QUERYFSNOTIFY, 0, (LPARAM)&ntreg);
     if (FAILED(hr))
     {
         ntreg.fRecursive = FALSE;
@@ -3046,6 +3624,8 @@ HRESULT CDefView::FillArrangeAsMenu(HMENU hmenuArrange)
         forceMerge = true;
         ListView_GetColumn(m_ListView.m_hWnd, m_sortInfo.ListColumn, &lvc);
         AppendMenuItem(m_hMenuArrangeModes, MF_STRING, currentSortId, lvc.pszText, m_sortInfo.ListColumn);
+        ShellFrame::SetMenuGlyph(m_hMenuArrangeModes, currentSortId, FALSE,
+                                 GetSortColumnGlyph(m_pSF2Parent, MapListColumnToFolderColumn(m_sortInfo.ListColumn)));
     }
 
     // Prepend the sort-by items unless they are aleady there
@@ -3078,8 +3658,61 @@ HRESULT CDefView::FillArrangeAsMenu(HMENU hmenuArrange)
         else
             CheckMenuItem(hmenuArrange, FCIDM_SHVIEW_ALIGNTOGRID, MF_UNCHECKED);
     }
+    ShellFrame::SetMenuGlyph(hmenuArrange, FCIDM_SHVIEW_AUTOARRANGE, FALSE, L"arrow_autofit_width_20_regular");
+    ShellFrame::SetMenuGlyph(hmenuArrange, FCIDM_SHVIEW_ALIGNTOGRID, FALSE, L"border_all_16_regular");
 
     return S_OK;
+}
+
+void CDefView::CheckDesktopViewMenu(HMENU hmenuView)
+{
+    FOLDERVIEWMODE mode = FVM_ICON;
+    int size = 0;
+    UINT idSize = FCIDM_SHVIEW_DESKTOPSMALL;
+    BOOL bArrangeable = m_FolderSettings.ViewMode != FVM_DETAILS && m_FolderSettings.ViewMode != FVM_LIST;
+
+    GetViewModeAndIconSize(&mode, &size);
+    if (size >= (96 + 48) / 2)
+        idSize = FCIDM_SHVIEW_DESKTOPLARGE;
+    else if (size >= (48 + 32) / 2)
+        idSize = FCIDM_SHVIEW_DESKTOPMEDIUM;
+    CheckMenuRadioItem(hmenuView, FCIDM_SHVIEW_DESKTOPLARGE, FCIDM_SHVIEW_DESKTOPSMALL, idSize, MF_BYCOMMAND);
+    EnableMenuItem(hmenuView, FCIDM_SHVIEW_AUTOARRANGE, MF_BYCOMMAND | (bArrangeable ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(hmenuView, FCIDM_SHVIEW_ALIGNTOGRID, MF_BYCOMMAND | (bArrangeable ? MF_ENABLED : MF_GRAYED));
+    CheckMenuItem(hmenuView, FCIDM_SHVIEW_AUTOARRANGE,
+                  MF_BYCOMMAND | (bArrangeable && GetAutoArrange() == S_OK ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hmenuView, FCIDM_SHVIEW_ALIGNTOGRID,
+                  MF_BYCOMMAND | (bArrangeable && _GetSnapToGrid() == S_OK ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hmenuView, FCIDM_SHVIEW_DESKTOPICONS,
+                  MF_BYCOMMAND | ((m_FolderSettings.fFlags & FWF_NOICONS) ? MF_UNCHECKED : MF_CHECKED));
+}
+
+void CDefView::ToggleDesktopIcons()
+{
+    SHELLSTATE ss = {};
+
+    ss.fHideIcons = !(m_FolderSettings.fFlags & FWF_NOICONS);
+    SHGetSetSettings(&ss, SSF_HIDEICONS, TRUE);
+    SetCurrentFolderFlags(FWF_NOICONS, ss.fHideIcons ? FWF_NOICONS : 0);
+}
+
+LRESULT CDefView::OnFillBackgroundMenu(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+{
+    HMENU hMenu = (HMENU)wParam;
+    HMENU hmenuView = GetSubmenuByID(hMenu, FCIDM_SHVIEW_VIEW);
+    HMENU hmenuArrange = GetSubmenuByID(hMenu, FCIDM_SHVIEW_ARRANGE);
+
+    if (hmenuView && GetMenuState(hmenuView, FCIDM_SHVIEW_DESKTOPLARGE, MF_BYCOMMAND) != (UINT)-1)
+        CheckDesktopViewMenu(hmenuView);
+    else if (hmenuView)
+        CheckViewMode(hmenuView);
+    if (hmenuArrange)
+    {
+        if (GetMenuItemCount(hmenuArrange) == 0 && m_hMenuArrangeModes)
+            Shell_MergeMenus(hmenuArrange, m_hMenuArrangeModes, 0, 0, 0xFFFF, 0);
+        FillArrangeAsMenu(hmenuArrange);
+    }
+    return 0;
 }
 
 HRESULT CDefView::CheckViewMode(HMENU hmenuView)
@@ -3342,7 +3975,9 @@ HRESULT CDefView::OpenSelectedItems(PCSTR pszVerb)
     if (!pszVerb)
         pszVerb = MAKEINTRESOURCEA(uCommand);
 
-    InvokeContextMenuCommand(pCM, pszVerb, NULL);
+    POINT pt;
+    BOOL bPointer = IsDesktop() && GetCursorPos(&pt);
+    InvokeContextMenuCommand(pCM, pszVerb, bPointer ? &pt : NULL);
 
     return hResult;
 }
@@ -3394,7 +4029,19 @@ LRESULT CDefView::OnContextMenu(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &b
     if (FAILED_UNEXPECTEDLY(hResult))
         return 0;
 
-    UINT cmf = GetContextMenuFlags(m_pShellBrowser, GetSelectionAttributes(SFGAO_CANRENAME));
+    SFGAOF attributes = GetSelectionAttributes(SFGAO_CANRENAME);
+    if (count == 1 && (attributes & SFGAO_CANRENAME) && (m_FolderSettings.fFlags & FWF_DESKTOP))
+    {
+        int selected = m_ListView.GetNextItem(-1, LVNI_SELECTED);
+        PCUITEMID_CHILD item = selected >= 0 ? _PidlByItem(selected) : NULL;
+        // A filesystem child cannot equal Network. ILIsEqual may call back into the desktop folder.
+        CComHeapPtr<ITEMIDLIST> selection(item && !_ILIsFolderOrFile(item) ? ILClone(item) : NULL);
+        CComHeapPtr<ITEMIDLIST> network;
+        if (selection && SUCCEEDED(SHGetKnownFolderIDList(FOLDERID_NetworkFolder, KF_FLAG_DONT_VERIFY, NULL, &network)) &&
+            network && ILIsEqual(selection, network))
+            attributes &= ~SFGAO_CANRENAME;
+    }
+    UINT cmf = GetContextMenuFlags(m_pShellBrowser, attributes);
     // Use 1 as the first id we want. 0 means that user canceled the menu
     hResult = m_pCM->QueryContextMenu(m_hContextMenu, 0, CONTEXT_MENU_BASE_ID, DVIDM_CONTEXTMENU_LAST, cmf);
     if (FAILED_UNEXPECTEDLY(hResult))
@@ -3516,20 +4163,36 @@ LRESULT CDefView::OnExplorerCommand(UINT uCommand, BOOL bUseSelection)
 
 LRESULT CDefView::OnSize(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
-    WORD wWidth, wHeight;
+    RECT Client, Current;
+    HWND List;
+    BOOL Moved;
+    UINT Pass;
 
-    wWidth  = LOWORD(lParam);
-    wHeight = HIWORD(lParam);
-
-    TRACE("%p width=%u height=%u\n", this, wWidth, wHeight);
+    TRACE("%p width=%u height=%u\n", this, LOWORD(lParam), HIWORD(lParam));
 
     // WM_SIZE can come before WM_CREATE
     if (!m_ListView)
         return 0;
 
-    /* Resize the ListView to fit our window */
-    ::MoveWindow(m_ListView, 0, 0, wWidth, wHeight, TRUE);
+    if (!GetClientRect(&Client))
+        return 0;
+
+    /* The view can be resized again while its list is moved */
+    for (Pass = 0; Pass < MAX_RESIZE_PASSES; Pass++)
+    {
+        List = m_ListView;
+        Moved = ::MoveWindow(List, 0, 0, Client.right, Client.bottom, TRUE);
+        if (!m_ListView || !GetClientRect(&Current))
+            return 0;
+        if (m_ListView == List && (!Moved || EqualRect(&Client, &Current)))
+            break;
+        Client = Current;
+    }
+    if (IsCabinetContentView())
+        ResizeContentRows();
     ArrangeComputerView();
+    UpdateHostGrid();
+    ApplyHostColumnWidths();
     PlaceItemsInWorkAreas();
 
     _DoFolderViewCB(SFVM_SIZE, 0, 0);
@@ -3709,6 +4372,19 @@ LRESULT CDefView::OnCommand(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHand
         case 0x702F:
             SetCurrentViewMode(dwCmdID - FCIDM_SHVIEW_BIGICON + 1);
             break;
+        case FCIDM_SHVIEW_DESKTOPLARGE:
+            /* TODO: persist the desktop icon size in the view state */
+            SetViewModeAndIconSize(FVM_ICON, 96);
+            break;
+        case FCIDM_SHVIEW_DESKTOPMEDIUM:
+            SetViewModeAndIconSize(FVM_ICON, 48);
+            break;
+        case FCIDM_SHVIEW_DESKTOPSMALL:
+            SetViewModeAndIconSize(FVM_ICON, 32);
+            break;
+        case FCIDM_SHVIEW_DESKTOPICONS:
+            ToggleDesktopIcons();
+            break;
         case FCIDM_SHVIEW_SNAPTOGRID:
             m_ListView.Arrange(LVA_SNAPTOGRID);
             break;
@@ -3826,20 +4502,8 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
                     {
                         m_ComputerNeedsFinalArrange = false;
                         PostMessage(SHV_ARRANGE_COMPUTER, 0, 0);
-                        return CDRF_SKIPDEFAULT;
                     }
 
-                    UINT folderCount = 0, driveCount = 0, locationCount = 0;
-                    for (INT i = 0; i < m_ListView.GetItemCount(); ++i)
-                    {
-                        PCUITEMID_CHILD pidl = _PidlByItem(i);
-                        if (IsComputerFolderItem(pidl))
-                            ++folderCount;
-                        else if (IsComputerDeviceItem(pidl))
-                            ++driveCount;
-                        else
-                            ++locationCount;
-                    }
                     RECT foldersHeader = m_ComputerFoldersHeader;
                     RECT drivesHeader = m_ComputerDrivesHeader;
                     RECT locationsHeader = m_ComputerLocationsHeader;
@@ -3848,9 +4512,9 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
                     OffsetRect(&foldersHeader, -scrollX, -scrollY);
                     OffsetRect(&drivesHeader, -scrollX, -scrollY);
                     OffsetRect(&locationsHeader, -scrollX, -scrollY);
-                    DrawComputerHeader(pDraw->nmcd.hdc, foldersHeader, IDS_COMPUTER_FOLDERS, folderCount);
-                    DrawComputerHeader(pDraw->nmcd.hdc, drivesHeader, IDS_COMPUTER_DEVICES_AND_DRIVES, driveCount);
-                    DrawComputerHeader(pDraw->nmcd.hdc, locationsHeader, IDS_COMPUTER_SYSTEM_LOCATIONS, locationCount);
+                    DrawComputerHeader(pDraw->nmcd.hdc, foldersHeader, IDS_COMPUTER_FOLDERS);
+                    DrawComputerHeader(pDraw->nmcd.hdc, drivesHeader, IDS_COMPUTER_DEVICES_AND_DRIVES);
+                    DrawComputerHeader(pDraw->nmcd.hdc, locationsHeader, IDS_COMPUTER_SYSTEM_LOCATIONS);
                     return CDRF_NOTIFYITEMDRAW;
                 }
                 if (pDraw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT)
@@ -3859,12 +4523,70 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
                     return CDRF_SKIPDEFAULT;
                 }
             }
-            else if (lpnmh->hwndFrom == m_ListView && m_ExplorerMaterialActive)
+            else if (lpnmh->hwndFrom == m_ListView && m_HostGrid && m_FolderSettings.ViewMode == FVM_ICON)
             {
                 NMLVCUSTOMDRAW *pDraw = (NMLVCUSTOMDRAW *)lpnmh;
                 if (pDraw->nmcd.dwDrawStage == CDDS_PREPAINT)
                     return CDRF_NOTIFYITEMDRAW;
-                if (pDraw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT &&
+                if (pDraw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT)
+                {
+                    DrawHostGridItem(pDraw);
+                    return CDRF_SKIPDEFAULT;
+                }
+            }
+            else if (lpnmh->hwndFrom == m_ListView && m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID &&
+                     m_FolderSettings.ViewMode == FVM_DETAILS && !(m_FolderSettings.fFlags & FWF_DESKTOP))
+            {
+                NMLVCUSTOMDRAW *pDraw = (NMLVCUSTOMDRAW *)lpnmh;
+                if (pDraw->nmcd.dwDrawStage == CDDS_PREPAINT)
+                {
+                    HFONT Base = (HFONT)m_ListView.SendMessageW(WM_GETFONT, 0, 0);
+                    LOGFONTW Face;
+
+                    m_HostSubitemText = HostSecondaryText();
+                    if ((Base != m_HostNameBase || !m_HostNameFont) && Base &&
+                        ::GetObjectW(Base, sizeof(Face), &Face) == sizeof(Face))
+                    {
+                        const UINT Dpi = GetDpiForWindow(m_ListView) ? GetDpiForWindow(m_ListView) : 96;
+
+                        if (m_HostNameFont)
+                            ::DeleteObject(m_HostNameFont);
+                        Face.lfHeight = -MulDiv(14, Dpi, 96);
+                        m_HostNameFont = CreateFontIndirectW(&Face);
+                        m_HostNameBase = Base;
+                    }
+                    return CDRF_NOTIFYITEMDRAW;
+                }
+                if (pDraw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT)
+                {
+                    m_HostSelectedText = CLR_INVALID;
+                    if (pDraw->nmcd.uItemState & CDIS_SELECTED)
+                        DrawHostRowSelection(pDraw);
+                    return CDRF_NOTIFYSUBITEMDRAW;
+                }
+                if (pDraw->nmcd.dwDrawStage == (CDDS_SUBITEM | CDDS_ITEMPREPAINT))
+                {
+                    HFONT Font = pDraw->iSubItem || !m_HostNameFont || !HostSpecLook()
+                                     ? (HFONT)m_ListView.SendMessageW(WM_GETFONT, 0, 0)
+                                     : m_HostNameFont;
+
+                    if (m_HostSelectedText != CLR_INVALID)
+                        pDraw->clrText = m_HostSelectedText;
+                    else
+                        pDraw->clrText = pDraw->iSubItem ? m_HostSubitemText : ExplorerContentTextColor();
+                    if (Font)
+                    {
+                        SelectObject(pDraw->nmcd.hdc, Font);
+                        return CDRF_NEWFONT;
+                    }
+                }
+            }
+            else if (lpnmh->hwndFrom == m_ListView && (m_ExplorerMaterialActive || m_BeforeContentLayout.cbSize))
+            {
+                NMLVCUSTOMDRAW *pDraw = (NMLVCUSTOMDRAW *)lpnmh;
+                if (pDraw->nmcd.dwDrawStage == CDDS_PREPAINT)
+                    return CDRF_NOTIFYITEMDRAW;
+                if (m_ExplorerMaterialActive && pDraw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT &&
                     (pDraw->nmcd.uItemState & CDIS_SELECTED) && ::GetFocus() != m_ListView)
                 {
                     const COLORREF Key = m_ExplorerMaterialBack;
@@ -3874,6 +4596,13 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
                                            GetGValue(Key) + (Ink - GetGValue(Key)) * 0x14 / 255,
                                            GetBValue(Key) + (Ink - GetBValue(Key)) * 0x14 / 255);
                     pDraw->clrText = ExplorerContentTextColor();
+                }
+                if (m_BeforeContentLayout.cbSize)
+                {
+                    if (pDraw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT)
+                        return CDRF_NOTIFYPOSTPAINT;
+                    if (pDraw->nmcd.dwDrawStage == CDDS_ITEMPOSTPAINT)
+                        DrawContentDetails(*pDraw);
                 }
             }
             return CDRF_DODEFAULT;
@@ -3916,18 +4645,36 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
         case NM_RETURN:
             TRACE("-- NM_RETURN %p\n", this);
             break;
+        case HDN_DIVIDERDBLCLICKW:
+            m_HostColumnWidths = FALSE;
+            break;
         case HDN_ENDTRACKW:
             TRACE("-- HDN_ENDTRACKW %p\n", this);
+            m_HostColumnWidths = FALSE;
             //nColumn1 = m_ListView.GetColumnWidth(0);
             //nColumn2 = m_ListView.GetColumnWidth(1);
             break;
+        case LVN_GETEMPTYMARKUP:
+        {
+            NMLVEMPTYMARKUP *Markup = reinterpret_cast<NMLVEMPTYMARKUP *>(lpnmh);
+
+            if ((m_FolderSettings.fFlags & FWF_DESKTOP) || !m_FillComplete ||
+                m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID ||
+                !LoadStringW(shell32_hInstance, IDS_FOLDER_EMPTY, Markup->szMarkup, _countof(Markup->szMarkup)))
+                return FALSE;
+            Markup->dwFlags = EMF_CENTERED;
+            return TRUE;
+        }
         case LVN_DELETEITEM:
             TRACE("-- LVN_DELETEITEM %p\n", this);
+            if (m_HostGridHot == lpnmlv->lParam)
+                m_HostGridHot = 0;
             /*delete the pidl because we made a copy of it*/
             SHFree(reinterpret_cast<LPVOID>(lpnmlv->lParam));
             break;
         case LVN_DELETEALLITEMS:
             TRACE("-- LVN_DELETEALLITEMS %p\n", this);
+            m_HostGridHot = 0;
             return FALSE;
         case LVN_INSERTITEM:
             TRACE("-- LVN_INSERTITEM (STUB)%p\n", this);
@@ -3953,8 +4700,33 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
             TRACE("-- LVN_GETDISPINFO %p\n", this);
             pidl = _PidlByItem(lpdi->item);
 
+            if (lpdi->item.mask & LVIF_COLUMNS)
+            {
+                UINT capacity = lpdi->item.puColumns ? lpdi->item.cColumns : 0;
+                lpdi->item.cColumns = 0;
+                if (m_HasExplorerTileColumns && m_FolderSettings.ViewMode == FVM_TILE)
+                {
+                    const INT columns[] = {m_ExplorerTileTypeColumn, m_ContentColumns[ContentSize].index};
+                    for (INT column : columns)
+                    {
+                        if (column > 0 && lpdi->item.cColumns < capacity)
+                            lpdi->item.puColumns[lpdi->item.cColumns++] = column;
+                    }
+                }
+            }
             if (lpdi->item.mask & LVIF_TEXT)    /* text requested */
             {
+                if (m_HasExplorerTileColumns && m_FolderSettings.ViewMode == FVM_TILE &&
+                    lpdi->item.iSubItem == m_ContentColumns[ContentSize].index && lpnmh->code == LVN_GETDISPINFOW &&
+                    pidl && lpdi->item.pszText && lpdi->item.cchTextMax > 0)
+                {
+                    const SHCOLUMNID property = {PKEY_Size.fmtid, PKEY_Size.pid};
+                    CComVariant size;
+                    if (SUCCEEDED(m_pSF2Parent->GetDetailsEx(pidl, &property, &size)) && size.vt == VT_UI8 &&
+                        StrFormatByteSizeW(size.ullVal, lpdi->item.pszText, lpdi->item.cchTextMax))
+                        break;
+                }
+
                 SHELLDETAILS sd;
                 if (FAILED_UNEXPECTEDLY(GetDetailsByListColumn(pidl, lpdi->item.iSubItem, sd)))
                     break;
@@ -4023,7 +4795,6 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
 
                     m_pSourceDataObject = pda;
                     m_ptFirstMousePos = params->ptAction;
-                    ClientToScreen(&m_ptFirstMousePos);
                     ::ClientToListView(m_ListView, &m_ptFirstMousePos);
 
                     HIMAGELIST big_icons, small_icons;
@@ -4179,7 +4950,8 @@ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
         m_ListView.InvalidateRect(NULL, FALSE);
     }
 
-    if (_DoFolderViewCB(SFVM_FSNOTIFY, (WPARAM)Pidls, lEvent) == S_FALSE)
+    if (_DoFolderViewCB(SFVM_FSNOTIFY, (WPARAM)Pidls, lEvent) == S_FALSE ||
+        ((lEvent == SHCNE_DRIVEADD || lEvent == SHCNE_DRIVEREMOVED) && !ILIsParent(m_pidlParent, Pidls[0], TRUE)))
     {
         SHChangeNotification_Unlock(hLock);
         return FALSE;
@@ -4217,9 +4989,7 @@ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
                 break;
             if (LV_FindItemByPidl(child0) < 0)
             {
-                if (m_pEnumIDList)
-                    m_ChangeAddedDuringFill = TRUE;
-                MoveItemToFreeSlot(LV_AddItem(child0));
+                AddChangedItem(child0);
             }
             else
             {
@@ -4240,9 +5010,7 @@ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
                 LV_DeleteItem(child0);
             else if (child1)
             {
-                if (m_pEnumIDList)
-                    m_ChangeAddedDuringFill = TRUE;
-                MoveItemToFreeSlot(LV_AddItem(child1));
+                AddChangedItem(child1);
             }
             break;
         case SHCNE_UPDATEITEM:
@@ -4291,6 +5059,10 @@ LRESULT CDefView::OnMenuMessage(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &b
 
 LRESULT CDefView::OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
+    if (!m_ListView)
+        return S_OK;
+
+    m_HostSpecLook = -1;
     ClearComputerTiles();
 
     if (wParam == SPI_SETWORKAREA)
@@ -4300,6 +5072,21 @@ LRESULT CDefView::OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL 
     if (wParam == SPI_SETDESKWALLPAPER ||
         wParam == SPI_SETHIGHCONTRAST || wParam == 0)
         RefreshExplorerContentAppearance();
+
+    if (wParam == SPI_SETICONTITLELOGFONT || wParam == SPI_SETNONCLIENTMETRICS)
+    {
+        LOGFONTW IconFont;
+        HFONT Font, Previous = m_ListFont;
+
+        if (SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(IconFont), &IconFont, 0) &&
+            (Font = CreateFontIndirectW(&IconFont)) != NULL)
+        {
+            m_ListFont = Font;
+            m_ListView.SetFont(Font);
+            if (Previous)
+                ::DeleteObject(Previous);
+        }
+    }
 
     UINT ListExMask = LVS_EX_TRACKSELECT | LVS_EX_ONECLICKACTIVATE;
     UINT ListExBits = GetItemActivateFlags();
@@ -4313,6 +5100,12 @@ LRESULT CDefView::OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL 
         m_ListView.SetExtendedListViewStyle(ListExBits, ListExMask);
     m_ListView.SendMessage(uMsg, wParam, lParam);
     return S_OK;
+}
+
+LRESULT CDefView::OnDisplayChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+{
+    PlaceItemsInWorkAreas();
+    return 0;
 }
 
 LRESULT CDefView::OnInitMenuPopup(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
@@ -4903,7 +5696,10 @@ HRESULT WINAPI CDefView::SelectItem(PCUITEMID_CHILD pidl, UINT uFlags)
         m_ListView.EnsureVisible(i, FALSE);
 
     if((uFlags & SVSI_EDIT) == SVSI_EDIT)
+    {
+        m_ListView.SetFocus();
         m_ListView.EditLabel(i);
+    }
 
     return S_OK;
 }
@@ -4992,7 +5788,23 @@ static LRESULT CallListViewProc(HWND hwndList, UINT uMsg, WPARAM wParam, LPARAM 
     return CallWindowProcW((WNDPROC)GetClassLongPtrW(hwndList, GCLP_WNDPROC), hwndList, uMsg, wParam, lParam);
 }
 
+void CDefView::SetViewImageList(INT slot, HIMAGELIST icons, BOOL acquired)
+{
+    if (icons != ListView_GetImageList(m_ListView, slot))
+        CallListViewProc(m_ListView, LVM_SETIMAGELIST, slot, (LPARAM)icons);
+    if (m_ViewImageList)
+        SIC_ReleaseViewImageList(m_ViewImageList);
+    m_ViewImageList = acquired ? icons : NULL;
+    m_ViewImageListSlot = slot;
+    m_HostRowImages = FALSE;
+}
+
 HRESULT STDMETHODCALLTYPE CDefView::SetCurrentViewMode(UINT ViewMode)
+{
+    return SetViewMode(ViewMode, 0, false);
+}
+
+HRESULT CDefView::SetViewMode(UINT ViewMode, INT size, bool resizeIcons)
 {
     DWORD dwView;
     TRACE("(%p)->(%u), stub\n", this, ViewMode);
@@ -5009,6 +5821,8 @@ HRESULT STDMETHODCALLTYPE CDefView::SetCurrentViewMode(UINT ViewMode)
         case FVM_SMALLICON: dwView = LV_VIEW_SMALLICON; break;
         case FVM_LIST:      dwView = LV_VIEW_LIST;      break;
         case FVM_DETAILS:   dwView = LV_VIEW_DETAILS;   break;
+        case FVM_TILE:
+        case FVM_CONTENT:   dwView = LV_VIEW_TILE;      break;
         default:
             FIXME("ViewMode %d not implemented\n", ViewMode);
             dwView = LV_VIEW_LIST;
@@ -5021,9 +5835,62 @@ HRESULT STDMETHODCALLTYPE CDefView::SetCurrentViewMode(UINT ViewMode)
        This mimics the behavior of Windows XP. */
     m_FolderSettings.ViewMode = ViewMode;
     m_ListView.SendMessage(WM_SETREDRAW, FALSE, 0);
-    CallListViewProc(m_ListView, LVM_SETVIEW, dwView, 0);
+    UpdateExplorerTileLineCount();
+    const bool useSmallIcons = ViewMode == FVM_SMALLICON;
+    const bool useSizedIcons = ViewMode == FVM_ICON || useSmallIcons;
+    const INT slot = useSmallIcons ? LVSIL_SMALL : LVSIL_NORMAL;
+
+    if (m_ViewImageList && (!useSizedIcons || slot != m_ViewImageListSlot))
+    {
+        INT list = m_ViewImageListSlot == LVSIL_NORMAL ? SHIL_LARGE : SHIL_SMALL;
+        SetViewImageList(m_ViewImageListSlot, SIC_GetImageList(list), FALSE);
+    }
+    if (useSizedIcons && resizeIcons && !IsComputerTileView())
+    {
+        INT list = useSmallIcons ? SHIL_SMALL : SHIL_LARGE;
+        HIMAGELIST icons = SIC_GetImageList(list);
+        HIMAGELIST preset = NULL;
+        if (!useSmallIcons && size == 48)
+            preset = SIC_GetImageList(SHIL_EXTRALARGE);
+        else if (!useSmallIcons && size == 256)
+            preset = SIC_GetImageList(SHIL_JUMBO);
+
+        INT width, height;
+        BOOL acquired = FALSE;
+        if (preset && ImageList_GetIconSize(preset, &width, &height) && width == size && height == size)
+        {
+            icons = preset;
+        }
+        else if (size >= 16 && size <= 256 &&
+                 (!icons || !ImageList_GetIconSize(icons, &width, &height) || width != size || height != size))
+        {
+            HIMAGELIST sized = SIC_AcquireViewImageList(size);
+            if (sized)
+            {
+                icons = sized;
+                acquired = TRUE;
+            }
+        }
+        if (icons)
+            SetViewImageList(slot, icons, acquired);
+    }
+
+    if (CallListViewProc(m_ListView, LVM_SETVIEW, dwView, 0) == -1 && dwView == LV_VIEW_TILE)
+        CallListViewProc(m_ListView, LVM_SETVIEW, LV_VIEW_LIST, 0);
+    UpdateHostRows();
+    ApplyHostColumnWidths();
+    if (IsCabinetContentView())
+        ResizeContentRows();
+    else if (m_BeforeContentLayout.cbSize)
+    {
+        m_ListView.SendMessage(LVM_SETTILEVIEWINFO, 0, reinterpret_cast<LPARAM>(&m_BeforeContentLayout));
+        m_BeforeContentLayout.cbSize = 0;
+    }
     if (IsComputerTileView())
     {
+        HIMAGELIST icons = SIC_GetImageList(SHIL_LARGE);
+        if (icons && icons != ListView_GetImageList(m_ListView, LVSIL_NORMAL))
+            CallListViewProc(m_ListView, LVM_SETIMAGELIST, LVSIL_NORMAL, (LPARAM)icons);
         m_ComputerNeedsFinalArrange = true;
         m_ListView.ModifyStyle(LVS_AUTOARRANGE, 0);
         ArrangeComputerView();
@@ -5032,7 +5899,8 @@ HRESULT STDMETHODCALLTYPE CDefView::SetCurrentViewMode(UINT ViewMode)
     {
         if (wasComputerTileView && (m_FolderSettings.fFlags & FWF_AUTOARRANGE))
             m_ListView.ModifyStyle(0, LVS_AUTOARRANGE);
-        CallListViewProc(m_ListView, LVM_SETICONSPACING, 0, MAKELPARAM(-1, -1));
+        CallListViewProc(m_ListView, LVM_SETICONSPACING, 0, -1);
+        UpdateHostGrid();
         if (GetAutoArrange() == S_OK)
             CallListViewProc(m_ListView, LVM_ARRANGE, LVA_DEFAULT, 0);
         m_ListView.InvalidateRect(NULL, TRUE);
@@ -5068,6 +5936,11 @@ HRESULT STDMETHODCALLTYPE CDefView::ItemCount(UINT uFlags, int *pcItems)
     TRACE("(%p)->(%u %p)\n", this, uFlags, pcItems);
     if (uFlags != SVGIO_ALLVIEW && uFlags != SVGIO_SELECTION)
         FIXME("some flags unsupported, %x\n", uFlags & ~(SVGIO_ALLVIEW | SVGIO_SELECTION));
+    if (!m_ListView)
+    {
+        *pcItems = 0;
+        return E_FAIL;
+    }
     if ((uFlags & SVGIO_TYPE_MASK) == SVGIO_SELECTION)
         *pcItems = m_ListView.GetSelectedCount();
     else
@@ -5182,6 +6055,664 @@ HRESULT STDMETHODCALLTYPE CDefView::GetItemPosition(PCUITEMID_CHILD pidl, POINT 
     return S_OK;
 }
 
+HRESULT STDMETHODCALLTYPE CDefView::SetWatermark(HBITMAP hbmp, VPWATERMARKFLAGS vpwf)
+{
+    if (!hbmp)
+        return S_OK;
+    /* TODO: draw the watermark bitmap behind the items */
+    return E_NOTIMPL;
+}
+
+HRESULT STDMETHODCALLTYPE CDefView::SetColor(VPCOLORFLAGS vpcf, COLORREF cr)
+{
+    if (vpcf < VPCF_TEXT || vpcf > VPCF_TEXTBACKGROUND)
+        return E_INVALIDARG;
+
+    m_VisualColors[vpcf] = cr == CLR_DEFAULT || cr == CLR_NONE ? CLR_INVALID : cr;
+    if (m_ListView.IsWindow())
+    {
+        RefreshExplorerContentAppearance();
+        UpdateListColors();
+        UpdateHostHeader();
+        UpdateHostRows();
+        UpdateHostGrid();
+        m_ListView.InvalidateRect(NULL, TRUE);
+    }
+    return S_OK;
+}
+
+void CDefView::UpdateHostRows()
+{
+    const BOOL host = m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID && m_FolderSettings.ViewMode == FVM_DETAILS &&
+                      !(m_FolderSettings.fFlags & FWF_DESKTOP);
+    const BOOL padded = m_ViewImageList && m_ViewImageListSlot == LVSIL_SMALL && m_HostRowImages;
+
+    if (!m_ListView.IsWindow())
+        return;
+    if (host && !padded)
+    {
+        const UINT dpi = GetDpiForWindow(m_ListView) ? GetDpiForWindow(m_ListView) : 96;
+        HIMAGELIST rows = SIC_AcquirePaddedViewImageList(MulDiv(54, dpi, 96), MulDiv(35, dpi, 96), MulDiv(26, dpi, 96),
+                                                         MulDiv(8, dpi, 96), MulDiv(20, dpi, 96));
+
+        if (rows)
+        {
+            SetViewImageList(LVSIL_SMALL, rows, TRUE);
+            m_HostRowImages = TRUE;
+        }
+    }
+    else if (!host && padded)
+    {
+        SetViewImageList(LVSIL_SMALL, SIC_GetImageList(SHIL_SMALL), FALSE);
+        m_HostRowImages = FALSE;
+    }
+}
+
+void CDefView::UpdateHostGrid()
+{
+    const BOOL host = m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID && m_FolderSettings.ViewMode == FVM_ICON &&
+                      !(m_FolderSettings.fFlags & FWF_DESKTOP) && !IsComputerTileView();
+
+    if (!m_ListView.IsWindow())
+        return;
+    if (!host)
+    {
+        if (m_HostGridTracking)
+        {
+            SetHostGridHot(-1);
+            RemoveWindowSubclass(m_ListView, HostGridProc, 0);
+            m_HostGridTracking = FALSE;
+        }
+        if (m_HostGrid)
+        {
+            m_HostGrid = FALSE;
+            ListView_SetWorkAreas(m_ListView, 0, NULL);
+            ListView_SetIconSpacing(m_ListView, -1, -1);
+            if (m_FolderSettings.ViewMode == FVM_ICON)
+                SetViewImageList(LVSIL_NORMAL, SIC_GetImageList(SHIL_LARGE), FALSE);
+        }
+        return;
+    }
+
+    const UINT dpi = GetDpiForWindow(m_ListView) ? GetDpiForWindow(m_ListView) : 96;
+    const INT size = MulDiv(56, dpi, 96), gap = MulDiv(4, dpi, 96), left = MulDiv(16, dpi, 96);
+    const INT right = MulDiv(2 + 14, dpi, 96), top = MulDiv(6, dpi, 96), cell = MulDiv(104, dpi, 96);
+    INT width = 0, height = 0;
+    RECT client, area;
+
+    if (!m_HostGrid || !ImageList_GetIconSize(ListView_GetImageList(m_ListView, LVSIL_NORMAL), &width, &height) ||
+        width != size)
+    {
+        HIMAGELIST icons = SIC_AcquireViewImageList(size);
+
+        if (icons && icons != m_ViewImageList)
+            SetViewImageList(LVSIL_NORMAL, icons, TRUE);
+        else if (icons)
+            SIC_ReleaseViewImageList(icons);
+    }
+    m_HostGrid = TRUE;
+    if (!m_HostGridTracking)
+        m_HostGridTracking = SetWindowSubclass(m_ListView, HostGridProc, 0, (DWORD_PTR)this);
+    ::GetClientRect(m_ListView, &client);
+    if (m_ListView.GetStyle() & WS_VSCROLL)
+        client.right += GetSystemMetrics(SM_CXVSCROLL);
+    const INT available = max(0, (INT)client.right - left - right);
+    const INT columns = max(1, (available + gap) / (cell + gap));
+    const INT pitch = max(cell + gap, (available + gap) / columns);
+    ListView_SetIconSpacing(m_ListView, pitch, MulDiv(118, dpi, 96) + gap);
+    SetRect(&area, left, top, max(left + pitch, (INT)client.right - right + gap), max((INT)client.bottom, top + 1));
+    ListView_SetWorkAreas(m_ListView, 1, &area);
+    m_ListView.Arrange(LVA_DEFAULT);
+}
+
+INT CDefView::HostGridItemFromPoint(POINT pt)
+{
+    const UINT dpi = GetDpiForWindow(m_ListView) ? GetDpiForWindow(m_ListView) : 96;
+    const DWORD spacing = ListView_GetItemSpacing(m_ListView, FALSE);
+    const INT pitchX = LOWORD(spacing), pitchY = HIWORD(spacing), gap = MulDiv(4, dpi, 96);
+    LVHITTESTINFO hit = {pt};
+    RECT anchor;
+    INT item = (INT)m_ListView.SendMessage(LVM_HITTEST, 0, (LPARAM)&hit);
+
+    if (item >= 0 && (hit.flags & LVHT_ONITEM))
+        return item;
+    if (pitchX <= gap || pitchY <= gap || m_ListView.GetItemCount() <= 0 ||
+        !ListView_GetItemRect(m_ListView, 0, &anchor, LVIR_BOUNDS))
+        return -1;
+
+    const INT x = pt.x - anchor.left, y = pt.y - anchor.top;
+    const INT column = (x >= 0 ? x : x - pitchX + 1) / pitchX, row = (y >= 0 ? y : y - pitchY + 1) / pitchY;
+
+    if (x - column * pitchX >= pitchX - gap || y - row * pitchY >= pitchY - gap)
+        return -1;
+    hit.pt.x = anchor.left + column * pitchX + (pitchX - gap) / 2;
+    hit.pt.y = anchor.top + row * pitchY + MulDiv(10 + 28, dpi, 96);
+    hit.flags = 0;
+    item = (INT)m_ListView.SendMessage(LVM_HITTEST, 0, (LPARAM)&hit);
+    return (item >= 0 && (hit.flags & LVHT_ONITEM)) ? item : -1;
+}
+
+void CDefView::SetHostGridHot(INT item)
+{
+    const LPARAM hot = item >= 0 ? (LPARAM)m_ListView.GetItemData(item) : 0;
+    LVFINDINFOW find = {LVFI_PARAM};
+    RECT bounds;
+    INT old;
+
+    if (hot == m_HostGridHot)
+        return;
+    find.lParam = m_HostGridHot;
+    old = m_HostGridHot ? ListView_FindItem(m_ListView, -1, &find) : -1;
+    if (old >= 0 && ListView_GetItemRect(m_ListView, old, &bounds, LVIR_BOUNDS))
+        m_ListView.InvalidateRect(&bounds, TRUE);
+    m_HostGridHot = hot;
+    if (hot && ListView_GetItemRect(m_ListView, item, &bounds, LVIR_BOUNDS))
+    {
+        TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, m_ListView};
+
+        TrackMouseEvent(&track);
+        m_ListView.InvalidateRect(&bounds, TRUE);
+    }
+}
+
+LRESULT CALLBACK CDefView::HostGridProc(HWND List, UINT Msg, WPARAM wParam, LPARAM lParam, UINT_PTR Id,
+                                        DWORD_PTR Data)
+{
+    CDefView *View = reinterpret_cast<CDefView *>(Data);
+    LRESULT Result;
+
+    switch (Msg)
+    {
+        case WM_MOUSEMOVE:
+        {
+            POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+
+            Result = DefSubclassProc(List, Msg, wParam, lParam);
+            View->SetHostGridHot(View->m_HostGrid && View->m_FolderSettings.ViewMode == FVM_ICON
+                                     ? View->HostGridItemFromPoint(pt)
+                                     : -1);
+            return Result;
+        }
+        case WM_MOUSELEAVE:
+            View->SetHostGridHot(-1);
+            break;
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(List, HostGridProc, Id);
+            View->m_HostGridTracking = FALSE;
+            View->m_HostGridHot = 0;
+            break;
+    }
+    return DefSubclassProc(List, Msg, wParam, lParam);
+}
+
+void CDefView::DrawHostGridItem(NMLVCUSTOMDRAW *pDraw)
+{
+    const UINT dpi = GetDpiForWindow(m_ListView) ? GetDpiForWindow(m_ListView) : 96;
+    const DWORD spacing = ListView_GetItemSpacing(m_ListView, FALSE);
+    const COLORREF back = m_VisualColors[VPCF_BACKGROUND], text = ExplorerContentTextColor();
+    const BOOL dark = GetRValue(back) * 299 + GetGValue(back) * 587 + GetBValue(back) * 114 < 128000;
+    const BOOL selected = !!(pDraw->nmcd.uItemState & CDIS_SELECTED);
+    const BOOL hot = m_HostGridHot && pDraw->nmcd.lItemlParam == m_HostGridHot;
+    const BOOL spec = HostSpecLook();
+    COLORREF themedText = CLR_INVALID;
+    HIMAGELIST icons = ListView_GetImageList(m_ListView, LVSIL_NORMAL);
+    HDC hdc = pDraw->nmcd.hdc;
+    WCHAR label[MAX_PATH] = L"";
+    LVITEMW item = {LVIF_IMAGE | LVIF_STATE, (INT)pDraw->nmcd.dwItemSpec};
+    INT iconWidth = 0, iconHeight = 0;
+    RECT cell, name;
+    LOGFONTW face = {};
+    HFONT listFont = (HFONT)m_ListView.SendMessage(WM_GETFONT), caption;
+    HGDIOBJ oldFont;
+
+    item.stateMask = LVIS_OVERLAYMASK | LVIS_CUT;
+    m_ListView.SendMessageW(LVM_GETITEMW, 0, (LPARAM)&item);
+    if (icons)
+        ImageList_GetIconSize(icons, &iconWidth, &iconHeight);
+    if (!ListView_GetItemRect(m_ListView, item.iItem, &cell, LVIR_BOUNDS))
+        cell = pDraw->nmcd.rc;
+    cell.right = cell.left + LOWORD(spacing) - MulDiv(4, dpi, 96);
+    cell.bottom = cell.top + HIWORD(spacing) - MulDiv(4, dpi, 96);
+    if (spec && (selected || hot))
+    {
+        COLORREF fill = selected ? ShellFrame::AccentSubtle(back, dark, hot)
+                                 : BlendHeaderColor(back, dark ? RGB(255, 255, 255) : RGB(0, 0, 0), dark ? 0x11 : 0x0B);
+        ShellFrame::FillRoundSmooth(hdc, cell, (float)MulDiv(4, dpi, 96), fill);
+    }
+    else if (!spec)
+        DrawHostThemedItem(hdc, cell, pDraw->nmcd.uItemState & CDIS_SELECTED, hot, &themedText);
+    if (icons)
+        ImageList_Draw(icons, item.iImage, hdc, cell.left + ((cell.right - cell.left) - iconWidth) / 2,
+                       cell.top + MulDiv(10, dpi, 96),
+                       ILD_TRANSPARENT | (item.state & LVIS_OVERLAYMASK) | ((item.state & LVIS_CUT) ? ILD_BLEND50 : 0));
+    ListView_GetItemTextW(m_ListView, item.iItem, 0, label, _countof(label));
+    if (!listFont || ::GetObjectW(listFont, sizeof(face), &face) != sizeof(face))
+        SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(face), &face, 0);
+    if (spec)
+    {
+        face.lfHeight = -MulDiv(12, dpi, 96);
+        face.lfWeight = FW_NORMAL;
+    }
+    caption = CreateFontIndirectW(&face);
+    oldFont = SelectObject(hdc, caption);
+    SetRect(&name, cell.left + MulDiv(8, dpi, 96), cell.top + MulDiv(10, dpi, 96) + iconHeight + MulDiv(6, dpi, 96),
+            cell.right - MulDiv(8, dpi, 96), 0);
+    name.bottom = min((LONG)(name.top + MulDiv(32, dpi, 96)), cell.bottom - MulDiv(6, dpi, 96));
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, themedText != CLR_INVALID ? themedText : text);
+    DrawTextW(hdc, label, -1, &name, DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SelectObject(hdc, oldFont);
+    DeleteObject(caption);
+}
+
+void CDefView::UpdateHostHeader()
+{
+    HWND Header = ListView_GetHeader(m_ListView.m_hWnd);
+    BOOL Styled = m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID;
+
+    if (!Header || Styled == m_HeaderStyled)
+    {
+        if (Header)
+            ::InvalidateRect(Header, NULL, TRUE);
+        return;
+    }
+    if (Styled)
+        Styled = SetWindowSubclass(Header, HostHeaderProc, 0, (DWORD_PTR)this);
+    else
+        RemoveWindowSubclass(Header, HostHeaderProc, 0);
+    m_HeaderStyled = Styled;
+    m_HeaderHot = -1;
+    m_ListView.SendMessageW(WM_SETFONT, m_ListView.SendMessageW(WM_GETFONT, 0, 0), TRUE);
+    ApplyHostColumnWidths();
+    ::InvalidateRect(Header, NULL, TRUE);
+}
+
+COLORREF CDefView::HostSecondaryText()
+{
+    const COLORREF Back = m_VisualColors[VPCF_BACKGROUND], Text = ExplorerContentTextColor();
+    const BOOL Dark = GetRValue(Back) * 299 + GetGValue(Back) * 587 + GetBValue(Back) * 114 < 128000;
+    HWND Header = ListView_GetHeader(m_ListView.m_hWnd);
+    HTHEME Theme = Header ? OpenThemeData(Header, L"HEADER") : NULL;
+    COLORREF Secondary = BlendHeaderColor(Back, Text, Dark ? 0xB8 : 0x9E), Themed;
+
+    if (Theme)
+    {
+        if (SUCCEEDED(GetThemeColor(Theme, HP_HEADERITEM, HIS_NORMAL, TMT_TEXTCOLOR, &Themed)))
+            Secondary = Themed;
+        CloseThemeData(Theme);
+    }
+    return Secondary;
+}
+
+BOOL CDefView::HostSpecLook()
+{
+    if (m_HostSpecLook < 0)
+    {
+        LNT_SHELL_COLORS Shell = {};
+
+        m_HostSpecLook = ShellFrame::ThemeShellColors(&Shell) && Shell.SpecSelection;
+    }
+    return m_HostSpecLook > 0;
+}
+
+BOOL CDefView::DrawHostThemedItem(HDC hdc, const RECT &Cell, UINT ItemState, BOOL Hot, COLORREF *Text)
+{
+    HTHEME Theme = GetWindowTheme(m_ListView);
+    const BOOL Focus = ::GetFocus() == m_ListView;
+    BOOL Selected = !!(ItemState & CDIS_SELECTED);
+    INT State = 0;
+
+    *Text = CLR_INVALID;
+    if (Theme && IsThemePartDefined(Theme, LVP_LISTITEM, 0))
+    {
+        if (Selected && !Focus && !(m_ListView.GetStyle() & LVS_SHOWSELALWAYS))
+            Selected = FALSE;
+        State = Selected ? (Hot ? LISS_HOTSELECTED : Focus ? LISS_SELECTED : LISS_SELECTEDNOTFOCUS) : Hot ? LISS_HOT : 0;
+        if (!State || FAILED(DrawThemeBackground(Theme, hdc, LVP_LISTITEM, State, &Cell, NULL)))
+            return FALSE;
+        if (FAILED(GetThemeColor(Theme, LVP_LISTITEM, State, TMT_TEXTCOLOR, Text)))
+            *Text = CLR_INVALID;
+        return TRUE;
+    }
+    if (!Selected || (!Focus && !(m_ListView.GetStyle() & LVS_SHOWSELALWAYS)))
+        return FALSE;
+    ::FillRect(hdc, &Cell, GetSysColorBrush(Focus ? COLOR_HIGHLIGHT : COLOR_3DFACE));
+    *Text = GetSysColor(Focus ? COLOR_HIGHLIGHTTEXT : COLOR_BTNTEXT);
+    return TRUE;
+}
+
+void CDefView::DrawHostRowSelection(NMLVCUSTOMDRAW *pDraw)
+{
+    const UINT Dpi = GetDpiForWindow(m_ListView) ? GetDpiForWindow(m_ListView) : 96;
+    const COLORREF Back = m_VisualColors[VPCF_BACKGROUND];
+    const BOOL Dark = GetRValue(Back) * 299 + GetGValue(Back) * 587 + GetBValue(Back) * 114 < 128000;
+    RECT Client, Row;
+
+    ::GetClientRect(m_ListView, &Client);
+    SetRect(&Row, MulDiv(16, Dpi, 96), pDraw->nmcd.rc.top, Client.right - MulDiv(2 + 14, Dpi, 96),
+            pDraw->nmcd.rc.bottom);
+    if (Row.right > Row.left && HostSpecLook())
+        ShellFrame::FillRoundSmooth(pDraw->nmcd.hdc, Row, (float)MulDiv(4, Dpi, 96),
+                                    ShellFrame::AccentSubtle(Back, Dark, !!(pDraw->nmcd.uItemState & CDIS_HOT)));
+    else if (Row.right > Row.left)
+        DrawHostThemedItem(pDraw->nmcd.hdc, Row, pDraw->nmcd.uItemState, !!(pDraw->nmcd.uItemState & CDIS_HOT),
+                           &m_HostSelectedText);
+    pDraw->nmcd.uItemState &= ~CDIS_SELECTED;
+    pDraw->clrTextBk = CLR_NONE;
+}
+
+void CDefView::ApplyHostColumnWidths()
+{
+    HWND Header = m_ListView.IsWindow() ? ListView_GetHeader(m_ListView.m_hWnd) : NULL;
+
+    if (!Header || !m_HostColumnWidths || !m_TemplateColumns || m_VisualColors[VPCF_BACKGROUND] == CLR_INVALID ||
+        m_FolderSettings.ViewMode != FVM_DETAILS || Header_GetItemCount(Header) != 4)
+        return;
+
+    const UINT Dpi = GetDpiForWindow(m_ListView) ? GetDpiForWindow(m_ListView) : 96;
+    const INT Padding = MulDiv(28, Dpi, 96), Date = MulDiv(160, Dpi, 96), Type = MulDiv(150, Dpi, 96);
+    const INT Size = MulDiv(96, Dpi, 96);
+    RECT Client;
+
+    ::GetClientRect(m_ListView, &Client);
+
+    const INT Visible = Client.right;
+    const INT Stable = Visible + ((m_ListView.GetStyle() & WS_VSCROLL) ? GetSystemMetrics(SM_CXVSCROLL) : 0);
+    const INT Name = max(MulDiv(180, Dpi, 96), Stable - 2 * Padding - Date - Type - Size);
+    const INT Widths[4] = {Padding + Name - HostLabelPadding, Date, Type, Size};
+    INT Used = 0;
+
+    for (INT Column = 0; Column < 4; Column++)
+    {
+        const INT Width = max(0, min(Widths[Column], Visible - Used));
+
+        if (m_ListView.GetColumnWidth(Column) != Width)
+            ListView_SetColumnWidth(m_ListView.m_hWnd, Column, Width);
+        Used += Width;
+    }
+}
+
+void CDefView::PaintHostHeader(HWND Header, HDC Target)
+{
+    const UINT Dpi = GetDpiForWindow(Header) ? GetDpiForWindow(Header) : 96;
+    const COLORREF Back = m_VisualColors[VPCF_BACKGROUND], Text = ExplorerContentTextColor();
+    const BOOL Dark = GetRValue(Back) * 299 + GetGValue(Back) * 587 + GetBValue(Back) * 114 < 128000;
+    const COLORREF Hover = BlendHeaderColor(Back, Dark ? RGB(255, 255, 255) : RGB(0, 0, 0), Dark ? 0x11 : 0x0B);
+    const INT First = Header_OrderToIndex(Header, 0);
+    COLORREF Secondary = BlendHeaderColor(Back, Text, Dark ? 0xB8 : 0x9E), Primary = Text;
+    HTHEME Theme = OpenThemeData(Header, L"HEADER");
+    BOOL ThemedTitles = Theme && SUCCEEDED(GetThemeColor(Theme, HP_HEADERITEM, HIS_NORMAL, TMT_TEXTCOLOR, &Secondary)) &&
+                        SUCCEEDED(GetThemeColor(Theme, HP_HEADERITEM, HIS_HOT, TMT_TEXTCOLOR, &Primary));
+    RECT Client;
+    LOGFONTW Face = {};
+    HFONT ListFont = (HFONT)m_ListView.SendMessageW(WM_GETFONT, 0, 0), Caption;
+    HDC Dc;
+    HBITMAP Bitmap;
+    HGDIOBJ OldBitmap, OldFont;
+    HBRUSH Brush;
+
+    ::GetClientRect(Header, &Client);
+    if (IsRectEmpty(&Client))
+    {
+        if (Theme)
+            CloseThemeData(Theme);
+        return;
+    }
+    Dc = CreateCompatibleDC(Target);
+    Bitmap = CreateCompatibleBitmap(Target, Client.right, Client.bottom);
+    OldBitmap = SelectObject(Dc, Bitmap);
+    Brush = CreateSolidBrush(Back);
+    FillRect(Dc, &Client, Brush);
+    DeleteObject(Brush);
+    if (!ListFont || ::GetObjectW(ListFont, sizeof(Face), &Face) != sizeof(Face))
+        SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(Face), &Face, 0);
+    Face.lfHeight = -MulDiv(12, Dpi, 96);
+    Face.lfWeight = FW_NORMAL;
+    Caption = CreateFontIndirectW(&Face);
+    OldFont = SelectObject(Dc, Caption);
+    SetBkMode(Dc, TRANSPARENT);
+    for (INT Index = 0; Index < Header_GetItemCount(Header); ++Index)
+    {
+        WCHAR Label[MAX_PATH] = L"";
+        HDITEMW Item = {HDI_TEXT | HDI_FORMAT};
+        RECT Box, Title;
+        SIZE Extent = {};
+        INT Left, Glyph, Middle;
+        COLORREF Color = Index == m_HeaderHot ? Primary : Secondary;
+
+        Item.pszText = Label;
+        Item.cchTextMax = _countof(Label);
+        if (!Header_GetItemRect(Header, Index, &Box) || !Header_GetItem(Header, Index, &Item))
+            continue;
+        Box.bottom = min(Box.bottom, Box.top + MulDiv(32, Dpi, 96));
+        Left = Box.left + (Index == First ? MulDiv(28, Dpi, 96) : HostLabelPadding);
+        Middle = (Box.top + Box.bottom) / 2;
+        Glyph = (Item.fmt & (HDF_SORTUP | HDF_SORTDOWN)) ? MulDiv(4 + 16, Dpi, 96) : 0;
+        GetTextExtentPoint32W(Dc, Label, lstrlenW(Label), &Extent);
+        if (Index == m_HeaderHot)
+        {
+            RECT Plate = {Left - MulDiv(6, Dpi, 96), Middle - MulDiv(12, Dpi, 96),
+                          min(Box.right, Left + Extent.cx + Glyph + MulDiv(6, Dpi, 96)), Middle + MulDiv(12, Dpi, 96)};
+            if (ThemedTitles)
+                DrawThemeBackground(Theme, Dc, HP_HEADERITEM, HIS_HOT, &Plate, NULL);
+            else
+                ShellFrame::FillRoundSmooth(Dc, Plate, (float)MulDiv(4, Dpi, 96), Hover);
+        }
+        SetRect(&Title, Left, Box.top, max(Left, (INT)Box.right - Glyph), Box.bottom);
+        SetTextColor(Dc, Color);
+        DrawTextW(Dc, Label, -1, &Title, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
+        if (Glyph && Left + Extent.cx + Glyph <= Box.right)
+        {
+            const INT Size = MulDiv(16, Dpi, 96);
+            HICON Icon = ShellFrame::CreateGlyphIcon((Item.fmt & HDF_SORTUP) ? L"arrow_sort_up_16_regular"
+                                                                              : L"arrow_sort_down_16_regular",
+                                                     Size, Color);
+
+            if (Icon)
+            {
+                DrawIconEx(Dc, Left + Extent.cx + MulDiv(4, Dpi, 96), Middle - Size / 2, Icon, Size, Size, 0, NULL,
+                           DI_NORMAL);
+                DestroyIcon(Icon);
+            }
+        }
+    }
+    SelectObject(Dc, OldFont);
+    DeleteObject(Caption);
+    if (Theme)
+        CloseThemeData(Theme);
+    BitBlt(Target, 0, 0, Client.right, Client.bottom, Dc, 0, 0, SRCCOPY);
+    SelectObject(Dc, OldBitmap);
+    DeleteObject(Bitmap);
+    DeleteDC(Dc);
+}
+
+void CDefView::PaintHostEmptyState(HDC Target, const RECT &Client)
+{
+    const UINT Dpi = GetDpiForWindow(m_ListView) ? GetDpiForWindow(m_ListView) : 96;
+    const INT Size = MulDiv(72, Dpi, 96), Gap = MulDiv(12, Dpi, 96), Margin = MulDiv(16, Dpi, 96);
+    const COLORREF Back = m_VisualColors[VPCF_BACKGROUND], Text = ExplorerContentTextColor();
+    const BOOL Dark = GetRValue(Back) * 299 + GetGValue(Back) * 587 + GetBValue(Back) * 114 < 128000;
+    HWND Header = ListView_GetHeader(m_ListView.m_hWnd);
+    RECT Area = Client, Label;
+    WCHAR Message[128], Module[MAX_PATH];
+    HICON Icon = NULL;
+    HFONT ListFont = (HFONT)m_ListView.SendMessageW(WM_GETFONT, 0, 0), Body = NULL;
+    LOGFONTW Face;
+    HGDIOBJ OldFont;
+    INT Top;
+
+    if (!LoadStringW(shell32_hInstance, IDS_FOLDER_EMPTY, Message, _countof(Message)))
+        return;
+    if (Header && ::IsWindowVisible(Header))
+    {
+        RECT Bar;
+        ::GetWindowRect(Header, &Bar);
+        Area.top += Bar.bottom - Bar.top;
+    }
+    Area.bottom = max(Area.top, Area.bottom - Margin);
+    if (ListFont && ::GetObjectW(ListFont, sizeof(Face), &Face) == sizeof(Face))
+    {
+        Face.lfHeight = -MulDiv(14, Dpi, 96);
+        Body = CreateFontIndirectW(&Face);
+    }
+    OldFont = SelectObject(Target, Body ? Body : ListFont);
+    SetRect(&Label, Area.left + Margin, 0, max(Area.left + Margin, (INT)Area.right - Margin), 0);
+    DrawTextW(Target, Message, -1, &Label, DT_CALCRECT | DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+    Label.left = Area.left + Margin;
+    Label.right = max(Label.left, (INT)Area.right - Margin);
+    Top = Area.top + ((Area.bottom - Area.top) - (Size + Gap + (Label.bottom - Label.top))) / 2;
+    if (GetModuleFileNameW(shell32_hInstance, Module, _countof(Module)) &&
+        SHDefExtractIconW(Module, -IDI_SHELL_FOLDER_OPEN, 0, &Icon, NULL, MAKELONG(Size, Size)) == S_OK && Icon)
+    {
+        HDC Memory = CreateCompatibleDC(Target);
+        HBITMAP Bitmap = CreateCompatibleBitmap(Target, Size, Size);
+        HGDIOBJ OldBitmap = SelectObject(Memory, Bitmap);
+        RECT Square = {0, 0, Size, Size};
+        BLENDFUNCTION Blend = {AC_SRC_OVER, 0, 179, 0};
+
+        SHFillRectClr(Memory, &Square, Back);
+        DrawIconEx(Memory, 0, 0, Icon, Size, Size, 0, NULL, DI_NORMAL);
+        GdiAlphaBlend(Target, (Area.left + Area.right - Size) / 2, Top, Size, Size, Memory, 0, 0, Size, Size, Blend);
+        SelectObject(Memory, OldBitmap);
+        DeleteObject(Bitmap);
+        DeleteDC(Memory);
+        DestroyIcon(Icon);
+    }
+    OffsetRect(&Label, 0, Top + Size + Gap - Label.top);
+    SetBkMode(Target, TRANSPARENT);
+    SetTextColor(Target, BlendHeaderColor(Back, Text, Dark ? 0x80 : 0x75));
+    DrawTextW(Target, Message, -1, &Label, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+    SelectObject(Target, OldFont);
+    if (Body)
+        DeleteObject(Body);
+}
+
+LRESULT CALLBACK CDefView::HostHeaderProc(HWND Header, UINT Msg, WPARAM wParam, LPARAM lParam, UINT_PTR Id,
+                                          DWORD_PTR Data)
+{
+    CDefView *View = reinterpret_cast<CDefView *>(Data);
+
+    switch (Msg)
+    {
+        case HDM_LAYOUT:
+        {
+            LRESULT Result = DefSubclassProc(Header, Msg, wParam, lParam);
+            HDLAYOUT *Layout = reinterpret_cast<HDLAYOUT *>(lParam);
+            const UINT Dpi = GetDpiForWindow(Header) ? GetDpiForWindow(Header) : 96;
+
+            if (Result && Layout && Layout->prc && Layout->pwpos && Layout->pwpos->cy > 0)
+            {
+                const INT Height = MulDiv(32 + 6, Dpi, 96);
+
+                Layout->prc->top += Height - Layout->pwpos->cy;
+                Layout->pwpos->cy = Height;
+            }
+            return Result;
+        }
+        case WM_NCHITTEST:
+        {
+            POINT Point = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            const UINT Dpi = GetDpiForWindow(Header) ? GetDpiForWindow(Header) : 96;
+
+            ::ScreenToClient(Header, &Point);
+            if (Point.y >= MulDiv(32, Dpi, 96))
+                return HTTRANSPARENT;
+            break;
+        }
+        case WM_ERASEBKGND:
+            return TRUE;
+        case WM_PAINT:
+        {
+            PAINTSTRUCT Paint;
+            HDC Dc = ::BeginPaint(Header, &Paint);
+
+            if (Dc)
+                View->PaintHostHeader(Header, Dc);
+            ::EndPaint(Header, &Paint);
+            return 0;
+        }
+        case WM_PRINTCLIENT:
+            View->PaintHostHeader(Header, (HDC)wParam);
+            return 0;
+        case WM_MOUSEMOVE:
+        {
+            HDHITTESTINFO Hit = {{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}};
+            INT Item = (INT)DefSubclassProc(Header, HDM_HITTEST, 0, (LPARAM)&Hit);
+
+            if (!(Hit.flags & HHT_ONHEADER))
+                Item = -1;
+            if (Item != View->m_HeaderHot)
+            {
+                TRACKMOUSEEVENT Track = {sizeof(Track), TME_LEAVE, Header};
+
+                View->m_HeaderHot = Item;
+                TrackMouseEvent(&Track);
+                ::InvalidateRect(Header, NULL, FALSE);
+            }
+            break;
+        }
+        case WM_MOUSELEAVE:
+            View->m_HeaderHot = -1;
+            ::InvalidateRect(Header, NULL, FALSE);
+            break;
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(Header, HostHeaderProc, Id);
+            View->m_HeaderStyled = FALSE;
+            break;
+    }
+    return DefSubclassProc(Header, Msg, wParam, lParam);
+}
+
+HRESULT STDMETHODCALLTYPE CDefView::GetColor(VPCOLORFLAGS vpcf, COLORREF *pcr)
+{
+    if (!pcr)
+        return E_POINTER;
+    switch (vpcf)
+    {
+        case VPCF_BACKGROUND:
+        case VPCF_TEXTBACKGROUND:
+            *pcr = m_VisualColors[vpcf] != CLR_INVALID ? m_VisualColors[vpcf] : ComputerViewBackgroundColor();
+            return S_OK;
+        case VPCF_TEXT:
+        case VPCF_SUBTEXT:
+            *pcr = m_VisualColors[vpcf] != CLR_INVALID ? m_VisualColors[vpcf] : ExplorerContentTextColor();
+            return S_OK;
+        case VPCF_SORTCOLUMN:
+            *pcr = m_VisualColors[vpcf] != CLR_INVALID ? m_VisualColors[vpcf] : ComputerViewBackgroundColor();
+            return S_OK;
+        default:
+            *pcr = CLR_INVALID;
+            return E_INVALIDARG;
+    }
+}
+
+HRESULT STDMETHODCALLTYPE CDefView::SetItemHeight(int cyItemInPixels)
+{
+    return E_NOTIMPL;
+}
+
+HRESULT STDMETHODCALLTYPE CDefView::GetItemHeight(int *cyItemInPixels)
+{
+    return E_NOTIMPL;
+}
+
+HRESULT STDMETHODCALLTYPE CDefView::SetFont(const LOGFONTW *plf, BOOL bRedraw)
+{
+    return E_NOTIMPL;
+}
+
+HRESULT STDMETHODCALLTYPE CDefView::GetFont(LOGFONTW *plf)
+{
+    return E_NOTIMPL;
+}
+
+HRESULT STDMETHODCALLTYPE CDefView::SetTheme(LPCWSTR pszSubAppName, LPCWSTR pszSubIdList)
+{
+    if (!m_ListView.IsWindow())
+        return E_UNEXPECTED;
+    return SetWindowTheme(m_ListView, pszSubAppName, pszSubIdList);
+}
+
 HRESULT STDMETHODCALLTYPE CDefView::GetSpacing(POINT *ppt)
 {
     TRACE("(%p)->(%p)\n", this, ppt);
@@ -5241,12 +6772,18 @@ HRESULT STDMETHODCALLTYPE CDefView::SelectItem(int iItem, DWORD dwFlags)
         lvItem.state |= LVIS_SELECTED;
 
     if (dwFlags & SVSI_FOCUSED)
+    {
+        lvItem.state |= LVIS_FOCUSED;
         lvItem.stateMask |= LVIS_FOCUSED;
+    }
 
     m_ListView.SetItemState(iItem, lvItem.state, lvItem.stateMask);
 
     if ((dwFlags & SVSI_EDIT) == SVSI_EDIT)
+    {
+        m_ListView.SetFocus();
         m_ListView.EditLabel(iItem);
+    }
 
     return S_OK;
 }
@@ -5260,6 +6797,8 @@ HRESULT STDMETHODCALLTYPE CDefView::SelectAndPositionItems(UINT cidl, PCUITEMID_
         int lvIndex = LV_FindItemByPidl(apidl[i]);
         if (lvIndex != -1)
             SelectAndPositionItem(lvIndex, dwFlags, apt ? &apt[i] : NULL);
+        else if (apt && !m_FillComplete)
+            SaveItemPosition(apidl[i], apt[i]);
     }
     return S_OK;
 }
@@ -5334,6 +6873,8 @@ void CDefView::ApplyFolderFlags(DWORD dwOldFlags)
         m_ListView.ModifyStyleEx((dwFlags & FWF_NOCLIENTEDGE) ? WS_EX_CLIENTEDGE : 0, (dwFlags & FWF_NOCLIENTEDGE) ? 0 : WS_EX_CLIENTEDGE, SWP_FRAMECHANGED);
     if (dwChanged & (FWF_AUTOARRANGE | FWF_SNAPTOGRID))
         m_ListView.Arrange(LVA_DEFAULT);
+    if (dwChanged & FWF_NOICONS)
+        m_ListView.ShowWindow((dwFlags & FWF_NOICONS) ? SW_HIDE : SW_SHOW);
 }
 
 HRESULT STDMETHODCALLTYPE CDefView::SetCurrentFolderFlags(DWORD mask, DWORD flags)
@@ -5536,7 +7077,7 @@ HRESULT STDMETHODCALLTYPE CDefView::InvokeVerbOnSelection(LPCSTR verb)
 
 HRESULT STDMETHODCALLTYPE CDefView::SetViewModeAndIconSize(FOLDERVIEWMODE mode, int size)
 {
-    return SetCurrentViewMode(mode);
+    return SetViewMode(mode, size, mode == FVM_ICON || mode == FVM_SMALLICON);
 }
 
 HRESULT STDMETHODCALLTYPE CDefView::GetViewModeAndIconSize(FOLDERVIEWMODE *mode, int *size)
@@ -5581,6 +7122,7 @@ HRESULT STDMETHODCALLTYPE CDefView::DoRename()
         lvIndex = m_ListView.GetNextItem(-1, LVNI_SELECTED);
     if (lvIndex == -1 || !(GetItemAttributes(lvIndex, SFGAO_CANRENAME) & SFGAO_CANRENAME))
         return E_FAIL;
+    m_ListView.SetFocus();
     return m_ListView.EditLabel(lvIndex) ? S_OK : E_FAIL;
 }
 
@@ -5648,7 +7190,7 @@ HRESULT STDMETHODCALLTYPE CDefView::CreateViewWindow3(IShellBrowser *psb, IShell
     if (mode == FVM_AUTO)
         m_FolderSettings.ViewMode = GetDefaultViewMode();
 
-    if (!IsSupportedFolderViewMode(m_FolderSettings.ViewMode))
+    if (m_FolderSettings.ViewMode != FVM_CONTENT && !IsSupportedFolderViewMode(m_FolderSettings.ViewMode))
     {
         ERR("Ignoring %s FVM %u\n", FolderViewModeToShellViewId(m_FolderSettings.ViewMode)
             ? "unsupported" : "invalid", m_FolderSettings.ViewMode);
@@ -5722,6 +7264,7 @@ HRESULT CDefView::SelectAndPositionItem(int Idx, UINT fSVSI, POINT *ppt)
         m_ListView.SetItemPosition(Idx, ppt);
         if (ExStyle & LVS_EX_SNAPTOGRID)
             m_ListView.SetExtendedListViewStyle(LVS_EX_SNAPTOGRID, LVS_EX_SNAPTOGRID);
+        UpdateSavedItemPosition(Idx);
     }
     return SelectItem(Idx, fSVSI); // After SetItemPosition for SVSI_ENSUREVISIBLE
 }
@@ -5771,7 +7314,7 @@ HRESULT STDMETHODCALLTYPE CDefView::AddObject(PITEMID_CHILD pidl, UINT *item)
         ERR("!m_ListView\n");
         return E_FAIL;
     }
-    *item = LV_AddItem(pidl);
+    *item = AddChangedItem(pidl);
     return (int)*item >= 0 ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -6466,7 +8009,11 @@ HRESULT WINAPI CDefView::Drop(IDataObject* pDataObject, DWORD grfKeyState, POINT
                 {
                     ptItem.x += m_ptLastMousePos.x - m_ptFirstMousePos.x;
                     ptItem.y += m_ptLastMousePos.y - m_ptFirstMousePos.y;
-                    m_ListView.SetItemPosition(iItem, &ptItem);
+                    if (IsDesktop())
+                        MoveItemToFreeSlot(iItem, &ptItem);
+                    else
+                        m_ListView.SetItemPosition(iItem, &ptItem);
+                    UpdateSavedItemPosition(iItem);
                 }
             }
         }
@@ -6617,6 +8164,25 @@ HRESULT CDefView::_DoFolderViewCB(UINT uMsg, WPARAM wParam, LPARAM lParam)
     return hr;
 }
 
+HRESULT CDefView::_DoNotifyCB(UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    CComPtr<IShellFolderViewCB> pCallback;
+
+    if (!m_punkCreationCB || FAILED(m_punkCreationCB->QueryInterface(IID_PPV_ARG(IShellFolderViewCB, &pCallback))))
+        return _DoFolderViewCB(uMsg, wParam, lParam);
+
+    return pCallback->MessageSFVCB(uMsg, wParam, lParam);
+}
+
+void CDefView::SetCreationCallback(IShellFolderViewCB *pCallback)
+{
+    m_punkCreationCB = pCallback;
+    m_pViewSettings = NULL;
+    /* TODO: the settings a callback gives through IFolderViewSettings are not applied */
+    if (pCallback)
+        pCallback->QueryInterface(IID_PPV_ARG(IFolderViewSettings, &m_pViewSettings));
+}
+
 HRESULT CDefView_CreateInstance(IShellFolder *pFolder, REFIID riid, LPVOID * ppvOut)
 {
     return ShellObjectCreatorInit<CDefView>(pFolder, riid, ppvOut);
@@ -6648,6 +8214,7 @@ HRESULT WINAPI SHCreateShellFolderView(const SFV_CREATE *pcsfv, IShellView **pps
         if (SUCCEEDED(psv->QueryInterface(IID_PPV_ARG(IShellFolderView, &sfv))))
         {
             sfv->SetCallback(pcsfv->psfvcb, NULL);
+            static_cast<CDefView *>(psv.p)->SetCreationCallback(pcsfv->psfvcb);
         }
     }
 

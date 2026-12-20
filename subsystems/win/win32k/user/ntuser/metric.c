@@ -45,9 +45,11 @@ IntInitMetricValues(_Out_writes_(SM_CMETRICS) INT *piSysMet, _In_ ULONG Width, _
                     _In_ ULONG Monitors, _In_ BOOL Virtual)
 {
     PMONITOR pPrimary;
+    UINT Dpi = Virtual ? USER_SYSTEM_DPI_DEFAULT : UserGetSystemDpi();
+    INT ClassicBorder = gspv.bThemeActive ? 1 : max(1, UserScaleForDpi(1, Dpi));
 
 #define V(Value) (Virtual ? UserDpiToLogical(Value) : (Value))
-#define D(Value) UserScaleForDpi((Value), Virtual ? USER_SYSTEM_DPI_DEFAULT : UserGetSystemDpi())
+#define D(Value) UserScaleForDpi((Value), Dpi)
     /* Screen sizes */
     piSysMet[SM_CXSCREEN] = V(Width);
     piSysMet[SM_CYSCREEN] = V(Height);
@@ -59,27 +61,27 @@ IntInitMetricValues(_Out_writes_(SM_CMETRICS) INT *piSysMet, _In_ ULONG Width, _
     /* NC area sizes */
     piSysMet[SM_CYCAPTION] = V(gspv.ncm.iCaptionHeight) + 1;
     piSysMet[SM_CYSMCAPTION] = V(gspv.ncm.iSmCaptionHeight) + 1;
-    piSysMet[SM_CXSIZE] = max(V(gspv.ncm.iCaptionWidth), 8);
     piSysMet[SM_CYSIZE] = V(gspv.ncm.iCaptionHeight);              // 18;
+    piSysMet[SM_CXSIZE] = max(SPI_CAPTION_BUTTON_WIDTH(piSysMet[SM_CYSIZE]), 8);
     piSysMet[SM_CXSMSIZE] = V(gspv.ncm.iSmCaptionWidth);   // 12; XP: piSysMet(SM_CYSMCAPTION) - 1
     piSysMet[SM_CYSMSIZE] = V(gspv.ncm.iSmCaptionHeight);  // 14;
-    piSysMet[SM_CXBORDER] = 1;
-    piSysMet[SM_CYBORDER] = 1;
-    piSysMet[SM_CXFOCUSBORDER] = gspv.uiFocusBorderWidth;
-    piSysMet[SM_CYFOCUSBORDER] = gspv.uiFocusBorderHeight;
-    piSysMet[SM_CXDLGFRAME] = 3;
-    piSysMet[SM_CYDLGFRAME] = 3;
-    piSysMet[SM_CXEDGE] = 2;
-    piSysMet[SM_CYEDGE] = 2;
+    piSysMet[SM_CXBORDER] = ClassicBorder;
+    piSysMet[SM_CYBORDER] = ClassicBorder;
+    piSysMet[SM_CXFOCUSBORDER] = gspv.bThemeActive ? gspv.uiFocusBorderWidth : max(1, D((INT)gspv.uiFocusBorderWidth));
+    piSysMet[SM_CYFOCUSBORDER] = gspv.bThemeActive ? gspv.uiFocusBorderHeight : max(1, D((INT)gspv.uiFocusBorderHeight));
+    piSysMet[SM_CXDLGFRAME] = 3 * ClassicBorder;
+    piSysMet[SM_CYDLGFRAME] = 3 * ClassicBorder;
+    piSysMet[SM_CXEDGE] = 2 * ClassicBorder;
+    piSysMet[SM_CYEDGE] = 2 * ClassicBorder;
     piSysMet[SM_CXFRAME] = piSysMet[SM_CXDLGFRAME] + V(gspv.ncm.iBorderWidth); // 4
     piSysMet[SM_CYFRAME] = piSysMet[SM_CYDLGFRAME] + V(gspv.ncm.iBorderWidth); // 4
-    piSysMet[SM_CXPADDEDBORDER] = V(gspv.ncm.iPaddedBorderWidth);
+    piSysMet[SM_CXPADDEDBORDER] = gspv.bThemeActive ? V(gspv.ncm.iPaddedBorderWidth) : 0;
 
     /* Window sizes */
     TRACE("ncm.iCaptionWidth=%d,GetSystemMetrics(SM_CYSIZE)=%d,GetSystemMetrics(SM_CXFRAME)=%d,avcwCaption=%d \n",
            V(gspv.ncm.iCaptionWidth), piSysMet[SM_CYSIZE],piSysMet[SM_CXFRAME], V(gspv.tmCaptionFont.tmAveCharWidth));
 
-    piSysMet[SM_CXMIN] = 3 * piSysMet[SM_CXSIZE]
+    piSysMet[SM_CXMIN] = 3 * max(V(gspv.ncm.iCaptionWidth), 8)
                          + piSysMet[SM_CYSIZE] + 4
                          + 4 * V(gspv.tmCaptionFont.tmAveCharWidth)
                          + 2 * (piSysMet[SM_CXFRAME] + piSysMet[SM_CXPADDEDBORDER]);
@@ -224,7 +226,7 @@ InitMetrics(VOID)
 
             Width = ppdevPrimary->gdiinfo.ulHorzRes;
             Height = ppdevPrimary->gdiinfo.ulVertRes;
-            Monitors = gpmdev->cDev;
+            Monitors = MultiMonitorCount(gpmdev);
         }
     }
     VirtualWidth = gpmdev ? gpmdev->ppdevGlobal->gdiinfo.ulHorzRes : Width;
@@ -247,6 +249,11 @@ InitMetrics(VOID)
 
     if (UserIsCTFIMEEnabled())
         gpsi->dwSRVIFlags |= SRVINFO_CTFIME_ENABLED; /* CTF IME support */
+
+    if (gspv.bThemeActive)
+        gpsi->dwSRVIFlags |= SRVINFO_THEMEACTIVE;
+    else
+        gpsi->dwSRVIFlags &= ~SRVINFO_THEMEACTIVE;
 
 #if DBG
     Setup = TRUE;

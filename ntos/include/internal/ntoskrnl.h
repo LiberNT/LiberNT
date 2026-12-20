@@ -49,7 +49,7 @@
 #define ExceptionPort      ExceptionPortData
 #define JobStatus          Flags2
 #define ForwardClusterOnly CacheManagerActive
-#define AddressSpaceOwner  Spare
+#define AddressSpaceOwner  OwnsProcessAddressSpaceExclusive
 
 #define KPROCESS_DTB0(Process) ((Process)->DirectoryTableBase)
 #define KPROCESS_DTB1(Process) ((Process)->Unused0)

@@ -95,7 +95,6 @@ VOID NTAPI InitializeKCBKeyBodyList(_Inout_ PCM_KEY_CONTROL_BLOCK Kcb);
 
 /* cmdelayclose.c */
 extern LIST_ENTRY CmpDelayedCloseListHead;
-extern ULONG CmpDelayedCloseElements;
 extern ULONG CmpDelayCloseIntervalInSeconds;
 extern KTIMER CmpDelayCloseTimer;
 extern KDPC CmpDelayCloseDpc;
@@ -189,6 +188,8 @@ HCELL_INDEX NTAPI CmpFindSecurityCellByDescriptor(
     _In_ HSTORAGE_TYPE StorageType,
     _In_reads_bytes_(Length) PVOID Descriptor,
     _In_ ULONG Length);
+BOOLEAN NTAPI CmpIsSecurityCellValid(_In_ PHHIVE Hive,
+                                     _In_ PCM_KEY_SECURITY Security);
 VOID NTAPI CmpPopulateSecurityCache(_In_ PCMHIVE Hive,
                                     _In_ HCELL_INDEX Anchor);
 VOID NTAPI CmpForgetCachedSecurity(_In_ PCM_KEY_SECURITY_CACHE Cached);
@@ -299,6 +300,7 @@ CmpAssignSecurityToKcb(
 
 /* cmhivemgr.c */
 NTSTATUS NTAPI CmpFlushHiveToDisk(_In_ PCMHIVE Hive, _In_ BOOLEAN Force);
+NTSTATUS NTAPI CmpLazyFlushHive(_In_ PCMHIVE Hive);
 HCELL_INDEX NTAPI CmpHiveSecurityAnchor(_In_ PHHIVE Hive);
 
 /* cmhiveload.c */

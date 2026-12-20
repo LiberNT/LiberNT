@@ -1,0 +1,9 @@
+config PROFILE_AMD64
+    prompt "Target profile"
+    type choice
+    var LNTCONFIG_PROFILE
+    value generic "Generic AMD64"
+    default generic
+    depends ARCH=amd64
+    help
+      Generic builds the architecture-independent AMD64 target.

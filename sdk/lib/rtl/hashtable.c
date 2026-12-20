@@ -361,7 +361,8 @@ RtlEnumerateEntryHashTable(
 
         while (Link != ChainHead)
         {
-            if (!RtlpHashTableEntryIsMarker(HashTable, Link))
+            if (!RtlpHashTableEntryIsMarker(HashTable, Link) &&
+                CONTAINING_RECORD(Link, RTL_DYNAMIC_HASH_TABLE_ENTRY, Linkage)->Signature != 0)
             {
                 PRTL_DYNAMIC_HASH_TABLE_ENTRY Entry = CONTAINING_RECORD(Link, RTL_DYNAMIC_HASH_TABLE_ENTRY, Linkage);
 
@@ -465,7 +466,8 @@ RtlWeaklyEnumerateEntryHashTable(
 
         while (Link != ChainHead)
         {
-            if (!RtlpHashTableEntryIsMarker(HashTable, Link))
+            if (!RtlpHashTableEntryIsMarker(HashTable, Link) &&
+                CONTAINING_RECORD(Link, RTL_DYNAMIC_HASH_TABLE_ENTRY, Linkage)->Signature != 0)
             {
                 PRTL_DYNAMIC_HASH_TABLE_ENTRY Entry = CONTAINING_RECORD(Link, RTL_DYNAMIC_HASH_TABLE_ENTRY, Linkage);
 

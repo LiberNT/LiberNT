@@ -278,6 +278,14 @@ PortStartIoSerialized(
     return !DeviceExtension->Miniport.PortConfig.VirtualDevice && (DeviceExtension->PerfConcurrentChannels <= 1);
 }
 
+FORCEINLINE
+BOOLEAN
+PortHalfDuplex(
+    _In_ PFDO_DEVICE_EXTENSION DeviceExtension)
+{
+    return DeviceExtension->Miniport.PortConfig.SynchronizationModel == StorSynchronizeHalfDuplex;
+}
+
 NTSTATUS PortInitializeDma(_In_ PFDO_DEVICE_EXTENSION FdoExtension,
                           _In_ PPORT_CONFIGURATION_INFORMATION Config);
 PVOID PortAllocateDmaBuffer(_In_ PFDO_DEVICE_EXTENSION FdoExtension,
@@ -431,6 +439,12 @@ VOID PortDeleteScsiPortLinks(_Inout_ PFDO_DEVICE_EXTENSION DeviceExtension);
 VOID PortRegisterAdapterMap(_In_ PFDO_DEVICE_EXTENSION DeviceExtension);
 
 VOID PortRegisterLunMap(_In_ PPDO_DEVICE_EXTENSION PdoExtension);
+
+NTSTATUS
+PortAdapterDeviceControl(
+    _In_ PFDO_DEVICE_EXTENSION Adapter,
+    _Inout_ PIRP Irp,
+    _In_ ULONG MaximumPhysicalPages);
 
 /* fdo.c */
 

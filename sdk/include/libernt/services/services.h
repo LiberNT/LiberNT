@@ -34,6 +34,7 @@ typedef struct _SCM_CONTROL_PACKET
     DWORD hServiceStatus;
     DWORD dwServiceNameOffset;
     DWORD dwArgumentsOffset;
+    DWORD dwStartReason;
 } SCM_CONTROL_PACKET, *PSCM_CONTROL_PACKET;
 
 typedef struct _SCM_REPLY_PACKET

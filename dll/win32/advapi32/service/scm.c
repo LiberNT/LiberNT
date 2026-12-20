@@ -1786,10 +1786,25 @@ I_ScSendPnPMessage(
     TRACE("I_ScSendPnPMessage(%p %lu %lu %p)\n",
           hServiceStatus, dwControlCode, dwEventType, pEventData);
 
-    if (pEventData != NULL && dwControlCode == SERVICE_CONTROL_POWEREVENT && dwEventType == PBT_POWERSETTINGCHANGE)
-        dwEventSize = FIELD_OFFSET(POWERBROADCAST_SETTING, Data) + ((PPOWERBROADCAST_SETTING)pEventData)->DataLength;
-    else if (pEventData != NULL)
+    if (dwControlCode == SERVICE_CONTROL_DEVICEEVENT)
+    {
+        if (pEventData == NULL)
+        {
+            SetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
         dwEventSize = ((PDEV_BROADCAST_HDR)pEventData)->dbch_size;
+    }
+    else if (dwControlCode == SERVICE_CONTROL_POWEREVENT)
+    {
+        if (pEventData != NULL && (dwEventType & 0x8000))
+            dwEventSize = FIELD_OFFSET(POWERBROADCAST_SETTING, Data) + ((PPOWERBROADCAST_SETTING)pEventData)->DataLength;
+    }
+    else if (dwControlCode != SERVICE_CONTROL_HARDWAREPROFILECHANGE && pEventData != NULL)
+    {
+        /* FIXME: Windows 11 takes six arguments and accepts only device, hardware profile and power events */
+        dwEventSize = ((PDEV_BROADCAST_HDR)pEventData)->dbch_size;
+    }
 
     RpcTryExcept
     {
@@ -2870,6 +2885,9 @@ QueryServiceConfig2A(SC_HANDLE hService,
             }
             break;
 
+        case SERVICE_CONFIG_SERVICE_SID_INFO:
+            return QueryServiceConfig2W(hService, dwInfoLevel, lpBuffer, cbBufSize, pcbBytesNeeded);
+
         case SERVICE_CONFIG_TRIGGER_INFO:
             if ((lpBuffer == NULL) || (cbBufSize < sizeof(SERVICE_TRIGGER_INFO)))
             {
@@ -2971,6 +2989,7 @@ QueryServiceConfig2W(SC_HANDLE hService,
     SERVICE_FAILURE_ACTIONSW ServiceFailureActions;
     SERVICE_FAILURE_ACTIONS_FLAG FailureActionsFlag;
     SERVICE_TRIGGER_INFO TriggerInfo;
+    SERVICE_SID_INFO ServiceSidInfo;
     LPBYTE lpTempBuffer;
     BOOL bUseTempBuffer = FALSE;
     DWORD dwBufferSize;
@@ -3007,6 +3026,15 @@ QueryServiceConfig2W(SC_HANDLE hService,
             {
                 lpTempBuffer = (LPBYTE)&FailureActionsFlag;
                 dwBufferSize = sizeof(SERVICE_FAILURE_ACTIONS_FLAG);
+                bUseTempBuffer = TRUE;
+            }
+            break;
+
+        case SERVICE_CONFIG_SERVICE_SID_INFO:
+            if (lpBuffer == NULL || cbBufSize < sizeof(ServiceSidInfo))
+            {
+                lpTempBuffer = (LPBYTE)&ServiceSidInfo;
+                dwBufferSize = sizeof(ServiceSidInfo);
                 bUseTempBuffer = TRUE;
             }
             break;

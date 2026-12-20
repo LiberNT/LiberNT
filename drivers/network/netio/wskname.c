@@ -231,7 +231,6 @@ WskNameComplete(
     _Inout_ PIRP Irp,
     _In_ NTSTATUS Status)
 {
-    IoSetNextIrpStackLocation(Irp);
     Irp->IoStatus.Status = Status;
     Irp->IoStatus.Information = 0;
     IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
@@ -372,6 +371,7 @@ WskGetAddressInfo(
 
     if (Irp == NULL)
         return STATUS_INVALID_PARAMETER;
+    IoSetNextIrpStackLocation(Irp);
     if (Result == NULL || (NodeName == NULL && ServiceName == NULL))
     {
         WskNameComplete(Irp, STATUS_INVALID_PARAMETER);
@@ -476,6 +476,7 @@ WskGetNameInfo(
 
     if (Irp == NULL)
         return STATUS_INVALID_PARAMETER;
+    IoSetNextIrpStackLocation(Irp);
     if (SockAddr == NULL || (NodeName == NULL && ServiceName == NULL) ||
         (SockAddr->sa_family != AF_INET && SockAddr->sa_family != AF_INET6) ||
         SockAddrLength < (SockAddr->sa_family == AF_INET6 ? sizeof(SOCKADDR_IN6) : sizeof(SOCKADDR_IN)))

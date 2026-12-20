@@ -734,6 +734,7 @@ WxEvtPostD0EntryPostHardwareEnabled(
     ((PFN_NETADAPTEREXTENSIONINITSETOIDREQUESTPREPROCESSCALLBACK)
         NetFunctions[NetAdapterExtensionInitSetOidRequestPreprocessCallbackTableIndex])(
         NetDriverGlobals, ExtensionInit, WxPreprocessOid);
+    NT_ASSERT(ReadPointerAcquire(&Dev->Engine) == NULL);
     ExReInitializeRundownProtection(&Dev->EngineRundown);
     Dev->EngineFailed = FALSE;
 
@@ -742,6 +743,8 @@ WxEvtPostD0EntryPostHardwareEnabled(
     Status = Dev->Config.CreateAdapter(Device, AdapterInit);
     Dev->CreatingAdapterInit = NULL;
     NetAdapterInitFree(AdapterInit);
+    if (Dev->StationAdapter == NULL)
+        ExWaitForRundownProtectionRelease(&Dev->EngineRundown);
     if (!NT_SUCCESS(Status))
     {
         DbgPrint("WifiCx: EvtWifiDeviceCreateAdapter failed 0x%08lx\n", Status);
@@ -754,7 +757,14 @@ WxEvtPostD0EntryPostHardwareEnabled(
         return STATUS_INVALID_DEVICE_STATE;
     }
 
-    return WxInitializeAdapterState(Dev);
+    Status = WxInitializeAdapterState(Dev);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = NetAdapterStart(Dev->StationAdapter);
+    if (!NT_SUCCESS(Status))
+        DbgPrint("WifiCx: NetAdapterStart failed 0x%08lx\n", Status);
+    return Status;
 }
 
 static
@@ -963,6 +973,7 @@ WxDeviceInitialize(
     InitializeListHead(&Dev->Tasks);
     ExInitializeFastMutex(&Dev->EngineMutex);
     ExInitializeRundownProtection(&Dev->EngineRundown);
+    ExWaitForRundownProtectionRelease(&Dev->EngineRundown);
     return STATUS_SUCCESS;
 }
 

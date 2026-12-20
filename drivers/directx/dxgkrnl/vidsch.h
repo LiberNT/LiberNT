@@ -89,7 +89,7 @@ typedef enum _VIDSCH_SCHEDULER_STATE
 /* Bound each producer before assigning fixed hardware fence identities.
  * Otherwise one immediate-mode producer can reserve 64 packets ahead of
  * the compositor, which cannot safely overtake those patched fences. */
-#define VIDSCH_CONTEXT_QUEUE_DEPTH     8
+#define VIDSCH_CONTEXT_QUEUE_DEPTH     32
 
 /* VIDSCH_DMA_PACKET.SubmitFlags uses the DXGK_SUBMITCOMMANDFLAGS layout. */
 #define VIDSCH_SUBMITFLAG_PAGING        0x00000001u
@@ -193,6 +193,9 @@ typedef struct _VIDSCH_DMA_PACKET
     BOOLEAN                     FenceIdentityReserved;
     /* Claims and retirement records own the current reserved identity. */
     BOOLEAN                     UnboundFence;
+    /* Nonzero until the submitter has published the fence that admission
+     * assigned; the packet is not dispatched before. */
+    volatile LONG               FencePending;
     ULONG                       FenceIdentityEpoch;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
     /* Set before the provider retires a faulted packet as a fence watermark. */
@@ -306,6 +309,7 @@ typedef struct _VIDSCH_ENGINE
     /* Set by the ISR when a DMA_PREEMPTED notification must be consumed. */
     volatile LONG               PreemptionInterruptPending;
     volatile LONG               PendingPreemptionFenceId;
+    volatile LONG               ResetFaultSequence;
     ULONG                       PendingPreemptionEngineOrdinal;
     /* 0 = not issued, 1 = DDI in flight, 2 = awaiting DMA_PREEMPTED. */
     volatile LONG               PreemptionDdiState;
@@ -417,6 +421,8 @@ typedef struct _VIDSCH_CONTEXT
     KEVENT                      ContextOrderReadyEvent;
     PETHREAD                    ContextOrderThread;
     volatile LONG               ContextOrderThreadStopping;
+
+    volatile LONG               FaultResetPending;
 
     /* TRUE once VidSchInitialize has completed successfully. */
     BOOLEAN                     Initialized;

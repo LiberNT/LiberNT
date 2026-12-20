@@ -546,8 +546,8 @@ Test_SetDIBitsToDevice()
     ok_hex((*gpDIB32)[0][1], 0x00000000);
     ok_hex((*gpDIB32)[0][2], 0x00000000);
     ok_hex((*gpDIB32)[0][3], 0x00000000);
-    todo_ros ok_hex((*gpDIB32)[1][0], 0x11000000);
-    todo_ros ok_hex((*gpDIB32)[1][1], 0x00000011);
+    ok_hex((*gpDIB32)[1][0], 0x11000000);
+    ok_hex((*gpDIB32)[1][1], 0x00000011);
     ok_hex((*gpDIB32)[1][2], 0x00000000);
     ok_hex((*gpDIB32)[1][3], 0x00000000);
 #if 0
@@ -685,9 +685,86 @@ Test_SetDIBitsToDevice()
 }
 
 
+static void
+Test_SetDIBitsToDevice_Origin(void)
+{
+    static const struct
+    {
+        FLOAT eScale;
+        FLOAT eDx;
+        INT x, y;
+        UINT cChanged;
+        BOOL bTodo;
+    } tests[] =
+    {
+        { 1, 0, 1, 1, 4 },
+        { 1, 0, INT_MAX, 0, 0 },
+        { 1, 0, INT_MIN, 0, 0 },
+        { 1, 0, INT_MAX - 1, INT_MAX - 1, 0 },
+        { 1e9f, 0, 1000, 1000, 4, TRUE },
+        { 1e9f, 0, -1000, -1000, 4, TRUE },
+        { 1, 3e9f, 0, 0, 0 },
+        { 1, -3e9f, 0, 0, 0 },
+    };
+    BITMAPINFO bmiTarget = { { sizeof(BITMAPINFOHEADER), 16, -16, 1, 32, BI_RGB } };
+    BITMAPINFO bmiSource = { { sizeof(BITMAPINFOHEADER), 2, 2, 1, 32, BI_RGB } };
+    ULONG aulBits[4] = { 0x00010101, 0x00020202, 0x00030303, 0x00040404 };
+    HDC hdc = CreateCompatibleDC(NULL);
+    HBITMAP hbm, hbmOld;
+    ULONG *pulTarget;
+    XFORM xform;
+    UINT i, j, cChanged;
+    DWORD dwError;
+    INT ret;
+
+    hbm = CreateDIBSection(hdc, &bmiTarget, DIB_RGB_COLORS, (PVOID *)&pulTarget, NULL, 0);
+    ok(hbm != NULL, "CreateDIBSection failed\n");
+    if (hbm == NULL)
+    {
+        DeleteDC(hdc);
+        return;
+    }
+    hbmOld = SelectObject(hdc, hbm);
+    SetGraphicsMode(hdc, GM_ADVANCED);
+
+    for (i = 0; i < ARRAYSIZE(tests); i++)
+    {
+        xform.eM11 = tests[i].eScale;
+        xform.eM12 = 0;
+        xform.eM21 = 0;
+        xform.eM22 = tests[i].eScale;
+        xform.eDx = tests[i].eDx;
+        xform.eDy = 0;
+        ok(SetWorldTransform(hdc, &xform), "%u: SetWorldTransform failed\n", i);
+
+        for (j = 0; j < 256; j++)
+            pulTarget[j] = 0x00111111;
+
+        SetLastError(0xdeadc0de);
+        ret = SetDIBitsToDevice(hdc, tests[i].x, tests[i].y, 2, 2, 0, 0, 0, 2, aulBits, &bmiSource, DIB_RGB_COLORS);
+        dwError = GetLastError();
+        for (j = 0, cChanged = 0; j < 256; j++)
+        {
+            if (pulTarget[j] != 0x00111111)
+                cChanged++;
+        }
+
+        ok(ret == 2, "%u: SetDIBitsToDevice returned %d\n", i, ret);
+        ok(dwError == 0xdeadc0de, "%u: last error is %lu\n", i, dwError);
+        todo_ros_if(tests[i].bTodo)
+        ok(cChanged == tests[i].cChanged, "%u: %u pixels were drawn\n", i, cChanged);
+    }
+
+    SelectObject(hdc, hbmOld);
+    DeleteObject(hbm);
+    DeleteDC(hdc);
+}
+
 START_TEST(SetDIBitsToDevice)
 {
     ok(GdiToolsInit(), "GdiToolsInit failed\n");
+
+    Test_SetDIBitsToDevice_Origin();
 
     Test_SetDIBitsToDevice_Params();
     Test_SetDIBitsToDevice();

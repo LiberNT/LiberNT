@@ -81,6 +81,50 @@ IoReportHalResourceUsage(
 );
 
 NTKERNELAPI
+NTSTATUS
+NTAPI
+IoSetIoPriorityHintIntoThread(
+    _In_ PETHREAD Thread,
+    _In_ IO_PRIORITY_HINT PriorityHint
+);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+IoSetIoPriorityHintIntoFileObject(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ IO_PRIORITY_HINT PriorityHint
+);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+IoAdjustStackSizeForRedirection(
+    _In_ PDEVICE_OBJECT SourceDevice,
+    _In_ PDEVICE_OBJECT TargetDevice,
+    _Out_opt_ PCHAR SourceDeviceStackSizeIncrement
+);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+IoPropagateIrpExtension(
+    _In_ PIRP SourceIrp,
+    _Inout_ PIRP TargetIrp,
+    _In_ ULONG Flags
+);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+IoPropagateIrpExtensionEx(
+    _In_ PIRP SourceIrp,
+    _Inout_ PIRP TargetIrp,
+    _In_ LONGLONG Offset,
+    _In_ ULONG Flags
+);
+
+NTKERNELAPI
 ULONG
 NTAPI
 IoPnPDeliverServicePowerNotification(
@@ -89,6 +133,61 @@ IoPnPDeliverServicePowerNotification(
     _In_ ULONG PowerNotificationData,
     _In_ BOOLEAN Synchronous
 );
+
+NTKERNELAPI
+USHORT
+NTAPI
+IoSizeofGenericIrpExtension(VOID);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+IoGetGenericIrpExtension(
+    _In_ PIRP Irp,
+    _Out_writes_bytes_(GenericExtensionDataSize) PUCHAR GenericExtensionData,
+    _In_ USHORT GenericExtensionDataSize);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+IoSetGenericIrpExtension(
+    _Inout_ PIRP Irp,
+    _In_reads_bytes_(GenericExtensionDataSize) PUCHAR GenericExtensionData,
+    _In_ USHORT GenericExtensionDataSize,
+    _In_ BOOLEAN OverwriteIfPresent);
+
+NTKERNELAPI
+PIO_MINI_COMPLETION_PACKET_USER
+NTAPI
+IoAllocateMiniCompletionPacket(
+    _In_ PIO_MINI_PACKET_CALLBACK_ROUTINE CallbackRoutine,
+    _In_opt_ PVOID Context);
+
+NTKERNELAPI
+VOID
+NTAPI
+IoInitializeMiniCompletionPacket(
+    _Inout_ PIO_MINI_COMPLETION_PACKET_USER MiniPacket,
+    _In_ PIO_MINI_PACKET_CALLBACK_ROUTINE CallbackRoutine,
+    _In_opt_ PVOID Context);
+
+NTKERNELAPI
+VOID
+NTAPI
+IoFreeMiniCompletionPacket(
+    _Inout_ PIO_MINI_COMPLETION_PACKET_USER MiniPacket);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+IoSetIoCompletionEx(
+    _In_ PVOID IoCompletion,
+    _In_opt_ PVOID KeyContext,
+    _In_opt_ PVOID ApcContext,
+    _In_ NTSTATUS IoStatus,
+    _In_ ULONG_PTR IoStatusInformation,
+    _In_ BOOLEAN Quota,
+    _In_opt_ PIO_MINI_COMPLETION_PACKET_USER MiniPacket);
 #endif
 
 //
@@ -134,6 +233,22 @@ NtCancelSynchronousIoFile(
     _In_ HANDLE ThreadHandle,
     _In_opt_ PIO_STATUS_BLOCK IoRequestToCancel,
     _Out_ PIO_STATUS_BLOCK IoStatusBlock
+);
+
+NTSYSCALLAPI
+NTSTATUS
+NTAPI
+NtCopyFileChunk(
+    _In_ HANDLE SourceHandle,
+    _In_ HANDLE DestHandle,
+    _In_opt_ HANDLE Event,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _In_ ULONG Length,
+    _In_ PLARGE_INTEGER SourceOffset,
+    _In_ PLARGE_INTEGER DestOffset,
+    _In_opt_ PULONG SourceKey,
+    _In_opt_ PULONG DestKey,
+    _In_ ULONG Flags
 );
 
 __kernel_entry

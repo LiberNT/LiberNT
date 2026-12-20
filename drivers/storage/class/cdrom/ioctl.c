@@ -4914,6 +4914,7 @@ Return Value:
             {
                 PSTORAGE_READ_CAPACITY readCapacity = (PSTORAGE_READ_CAPACITY)outputBuffer;
 
+                RtlZeroMemory(readCapacity, sizeof(STORAGE_READ_CAPACITY));
                 readCapacity->Version = sizeof(STORAGE_READ_CAPACITY);
                 readCapacity->Size = sizeof(STORAGE_READ_CAPACITY);
 
@@ -6675,7 +6676,7 @@ Return Value:
     return status;
 } // end RequestHandleReserveRelease()
 
-static // __REACTOS__
+static // __LIBERNT__
 BOOLEAN
 ValidPersistentReserveScope(
     UCHAR Scope)
@@ -6692,7 +6693,7 @@ ValidPersistentReserveScope(
     }
 }
 
-static // __REACTOS__
+static // __LIBERNT__
 BOOLEAN
 ValidPersistentReserveType(
     UCHAR Type)

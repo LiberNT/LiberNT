@@ -54,6 +54,7 @@ START_TEST(RemoteLogonType)
     {
         RdpClientStart(&Client, UserA, UserA);
         ok(RdpClientWaitConnected(&Client), "%s could not connect: 0x%08x\n", UserA, Client.Error);
+        RdpClientAcceptBump(&Client);
         for (Wait = 0; Client.Alive && !LogonsOfType(User, RemoteInteractive) && !LogonsOfType(User, Interactive) &&
                        Wait < 120; Wait++)
             Sleep(1000);

@@ -10,11 +10,6 @@ extern "C" {
 #endif
 
 NTSTATUS
-NtfsDiskInitializeKm(
-    _In_ PDEVICE_OBJECT DeviceObject,
-    _In_ ULONG SectorBytes);
-
-NTSTATUS
 NtfsDiskPrepareMountKm(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ ULONG SectorBytes);

@@ -160,6 +160,31 @@ const unsigned short* CDECL __pwctype_func(void)
 }
 
 /*********************************************************************
+ *		_chvalidator_l (MSVCRT.@)
+ */
+int CDECL _chvalidator_l(_locale_t locale, int c, int type)
+{
+  pthreadlocinfo locinfo;
+
+  if(!locale)
+    locinfo = get_locinfo();
+  else
+    locinfo = locale->locinfo;
+
+  if(c >= -1 && c <= 255)
+    return locinfo->pctype[c] & type;
+  return 0;
+}
+
+/*********************************************************************
+ *		_chvalidator (MSVCRT.@)
+ */
+int CDECL _chvalidator(int c, int type)
+{
+  return _chvalidator_l(NULL, c, type);
+}
+
+/*********************************************************************
  *		_isctype_l (MSVCRT.@)
  */
 int CDECL _isctype_l(int c, int type, _locale_t locale)
@@ -197,6 +222,8 @@ int CDECL _isctype_l(int c, int type, _locale_t locale)
  */
 int CDECL _isctype(int c, int type)
 {
+    if (c != -1)
+        c = (unsigned char)c;
     return _isctype_l(c, type, NULL);
 }
 

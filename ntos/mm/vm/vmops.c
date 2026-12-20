@@ -404,6 +404,8 @@ MiSetPrivatePageProtectionAt(
             MiTlbInvalidateSpace(Space, VirtualAddress, 1);
             MiPfnShareDecrement(&System->Pfn, Frame, FALSE);
             MI_ATOMIC_ADD64(&Space->ResidentPages, -1);
+            if (!(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_PROTOTYPE))
+                MI_ATOMIC_ADD64(&Space->ResidentPrivatePages, -1);
             return STATUS_SUCCESS;
         }
 
@@ -498,6 +500,7 @@ MiDeferPrivateFrame(
     MiPtWrite(Space, VirtualAddress, Slot, TableFrame, NewValue);
     MI_ATOMIC_ADD64(&Space->PrivatePages, -1);
     MI_ATOMIC_ADD64(&Space->ResidentPages, -1);
+    MI_ATOMIC_ADD64(&Space->ResidentPrivatePages, -1);
     Entry->Flink = *DeferredFrames;
     *DeferredFrames = Frame;
     return TRUE;
@@ -547,6 +550,7 @@ MiDeleteRangeDeferred(
 
     MI_ASSERT(Start >= MI_VAD_START(Vad) && End <= MI_VAD_END(Vad) && Start <= End);
     MI_ASSERT(((Start | End) & (PAGE_SIZE - 1)) == 0);
+    MiResetForgetLocked(Space, Start, End);
     if (!Decommit)
         MiPtFlushEmpty(Space);
 
@@ -1152,6 +1156,11 @@ MiAllocateVirtualMemoryBounded(
                          : STATUS_INVALID_PAGE_PROTECTION;
             MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
             return Status;
+        }
+        if (!MiViewProtectionCompatible(Vad, Protection))
+        {
+            MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
+            return STATUS_SECTION_PROTECTION;
         }
 
         MiSegmentReference(Segment);

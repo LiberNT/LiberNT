@@ -1064,6 +1064,261 @@ QueryTokenLinkedTokenTests(
         NtClose(Linked.LinkedToken);
 }
 
+static
+BOOLEAN
+InTokenBuffer(
+    _In_ PVOID Buffer,
+    _In_ ULONG Length,
+    _In_ PVOID Pointer,
+    _In_ SIZE_T Size)
+{
+    return (ULONG_PTR)Pointer >= (ULONG_PTR)Buffer &&
+           Size <= Length &&
+           (ULONG_PTR)Pointer - (ULONG_PTR)Buffer <= Length - Size;
+}
+
+static
+VOID
+CheckTokenSid(
+    _In_ ULONG Class,
+    _In_ PVOID Buffer,
+    _In_ ULONG Length,
+    _In_opt_ PSID Sid,
+    _In_ BOOLEAN Optional)
+{
+    if (!Sid)
+    {
+        ok(Optional, "class %lu: SID missing\n", Class);
+        return;
+    }
+
+    ok(InTokenBuffer(Buffer, Length, Sid, FIELD_OFFSET(SID, SubAuthority)) && RtlValidSid(Sid) &&
+       InTokenBuffer(Buffer, Length, Sid, RtlLengthSid(Sid)),
+       "class %lu: SID %p outside the %lu byte buffer %p\n", Class, Sid, Length, Buffer);
+}
+
+static
+VOID
+CheckTokenSids(
+    _In_ ULONG Class,
+    _In_ PVOID Buffer,
+    _In_ ULONG Length,
+    _In_opt_ PSID_AND_ATTRIBUTES Sids,
+    _In_ ULONG Count)
+{
+    ULONG Index;
+
+    if (!Count)
+        return;
+
+    ok(Sids && InTokenBuffer(Buffer, Length, Sids, (SIZE_T)Count * sizeof(*Sids)),
+       "class %lu: %lu SIDs at %p outside the buffer\n", Class, Count, Sids);
+    if (!Sids || !InTokenBuffer(Buffer, Length, Sids, (SIZE_T)Count * sizeof(*Sids)))
+        return;
+
+    for (Index = 0; Index < Count; Index++)
+        CheckTokenSid(Class, Buffer, Length, Sids[Index].Sid, FALSE);
+}
+
+static
+VOID
+CheckTokenGroups(
+    _In_ ULONG Class,
+    _In_ PVOID Buffer,
+    _In_ ULONG Length,
+    _In_ PTOKEN_GROUPS Groups)
+{
+    ok(InTokenBuffer(Buffer, Length, Groups, FIELD_OFFSET(TOKEN_GROUPS, Groups)), "class %lu: short groups\n", Class);
+    CheckTokenSids(Class, Buffer, Length, Groups->Groups, Groups->GroupCount);
+}
+
+static
+VOID
+CheckTokenSidHash(
+    _In_ ULONG Class,
+    _In_ PVOID Buffer,
+    _In_ ULONG Length,
+    _In_opt_ PSID_AND_ATTRIBUTES_HASH Hash,
+    _In_ BOOLEAN Optional)
+{
+    if (!Hash)
+    {
+        ok(Optional, "class %lu: SID hash missing\n", Class);
+        return;
+    }
+
+    ok(InTokenBuffer(Buffer, Length, Hash, sizeof(*Hash)), "class %lu: SID hash %p outside the buffer\n", Class, Hash);
+    if (InTokenBuffer(Buffer, Length, Hash, sizeof(*Hash)))
+        CheckTokenSids(Class, Buffer, Length, Hash->SidAttr, Hash->SidCount);
+}
+
+static
+VOID
+CheckTokenClass(
+    _In_ ULONG Class,
+    _In_ PUCHAR Buffer,
+    _In_ ULONG Length)
+{
+    switch (Class)
+    {
+        case TokenUser:
+            CheckTokenSid(Class, Buffer, Length, ((PTOKEN_USER)Buffer)->User.Sid, FALSE);
+            break;
+        case TokenOwner:
+            CheckTokenSid(Class, Buffer, Length, ((PTOKEN_OWNER)Buffer)->Owner, FALSE);
+            break;
+        case TokenPrimaryGroup:
+            CheckTokenSid(Class, Buffer, Length, ((PTOKEN_PRIMARY_GROUP)Buffer)->PrimaryGroup, FALSE);
+            break;
+        case TokenIntegrityLevel:
+            CheckTokenSid(Class, Buffer, Length, ((PTOKEN_MANDATORY_LABEL)Buffer)->Label.Sid, FALSE);
+            break;
+        case TokenAppContainerSid:
+            CheckTokenSid(Class, Buffer, Length, ((PTOKEN_APPCONTAINER_INFORMATION)Buffer)->TokenAppContainer, TRUE);
+            break;
+        case TokenGroups:
+        case TokenRestrictedSids:
+        case TokenLogonSid:
+        case TokenCapabilities:
+        case TokenDeviceGroups:
+        case TokenRestrictedDeviceGroups:
+            CheckTokenGroups(Class, Buffer, Length, (PTOKEN_GROUPS)Buffer);
+            break;
+        case TokenPrivileges:
+            ok(InTokenBuffer(Buffer, Length, Buffer, FIELD_OFFSET(TOKEN_PRIVILEGES, Privileges) +
+                             (SIZE_T)((PTOKEN_PRIVILEGES)Buffer)->PrivilegeCount * sizeof(LUID_AND_ATTRIBUTES)),
+               "class %lu: %lu privileges overflow %lu bytes\n", Class,
+               ((PTOKEN_PRIVILEGES)Buffer)->PrivilegeCount, Length);
+            break;
+        case TokenDefaultDacl:
+        {
+            PACL Dacl = ((PTOKEN_DEFAULT_DACL)Buffer)->DefaultDacl;
+            ok(!Dacl || (InTokenBuffer(Buffer, Length, Dacl, sizeof(ACL)) && RtlValidAcl(Dacl) &&
+                         InTokenBuffer(Buffer, Length, Dacl, Dacl->AclSize)),
+               "class %lu: DACL %p outside the buffer\n", Class, Dacl);
+            break;
+        }
+        case TokenGroupsAndPrivileges:
+        {
+            PTOKEN_GROUPS_AND_PRIVILEGES Info = (PTOKEN_GROUPS_AND_PRIVILEGES)Buffer;
+            CheckTokenSids(Class, Buffer, Length, Info->Sids, Info->SidCount);
+            CheckTokenSids(Class, Buffer, Length, Info->RestrictedSids, Info->RestrictedSidCount);
+            ok(!Info->PrivilegeCount ||
+               (Info->Privileges && InTokenBuffer(Buffer, Length, Info->Privileges,
+                                                  (SIZE_T)Info->PrivilegeCount * sizeof(LUID_AND_ATTRIBUTES))),
+               "class %lu: privileges %p outside the buffer\n", Class, Info->Privileges);
+            break;
+        }
+        case TokenAccessInformation:
+        {
+            PTOKEN_ACCESS_INFORMATION Info = (PTOKEN_ACCESS_INFORMATION)Buffer;
+            CheckTokenSidHash(Class, Buffer, Length, Info->SidHash, FALSE);
+            CheckTokenSidHash(Class, Buffer, Length, Info->RestrictedSidHash, TRUE);
+            ok(Info->Privileges && InTokenBuffer(Buffer, Length, Info->Privileges, sizeof(ULONG)),
+               "class %lu: privileges %p outside the buffer\n", Class, Info->Privileges);
+            CheckTokenSid(Class, Buffer, Length, Info->PackageSid, TRUE);
+            CheckTokenSidHash(Class, Buffer, Length, Info->CapabilitiesHash, TRUE);
+            CheckTokenSid(Class, Buffer, Length, Info->TrustLevelSid, TRUE);
+            ok(!Info->SecurityAttributes || InTokenBuffer(Buffer, Length, Info->SecurityAttributes, 1),
+               "class %lu: security attributes %p outside the buffer\n", Class, Info->SecurityAttributes);
+            break;
+        }
+        case TokenSecurityAttributes:
+        {
+            PCLAIM_SECURITY_ATTRIBUTES_INFORMATION Header = (PCLAIM_SECURITY_ATTRIBUTES_INFORMATION)Buffer;
+            ok(!Header->AttributeCount ||
+               (Header->Attribute.pAttributeV1 && InTokenBuffer(Buffer, Length, Header->Attribute.pAttributeV1, 1)),
+               "class %lu: %lu attributes at %p outside the buffer\n", Class, Header->AttributeCount,
+               Header->Attribute.pAttributeV1);
+            break;
+        }
+        case TokenUserClaimAttributes:
+        case TokenDeviceClaimAttributes:
+        case TokenRestrictedUserClaimAttributes:
+        case TokenRestrictedDeviceClaimAttributes:
+        {
+            PCLAIM_SECURITY_ATTRIBUTES_INFORMATION Info = (PCLAIM_SECURITY_ATTRIBUTES_INFORMATION)Buffer;
+            ULONG Index;
+
+            if (!Info->AttributeCount)
+                break;
+            ok(Info->Attribute.pAttributeV1 &&
+               InTokenBuffer(Buffer, Length, Info->Attribute.pAttributeV1,
+                             (SIZE_T)Info->AttributeCount * sizeof(CLAIM_SECURITY_ATTRIBUTE_V1)),
+               "class %lu: %lu attributes at %p outside the buffer\n", Class, Info->AttributeCount,
+               Info->Attribute.pAttributeV1);
+            if (!Info->Attribute.pAttributeV1 ||
+                !InTokenBuffer(Buffer, Length, Info->Attribute.pAttributeV1,
+                               (SIZE_T)Info->AttributeCount * sizeof(CLAIM_SECURITY_ATTRIBUTE_V1)))
+            {
+                break;
+            }
+            for (Index = 0; Index < Info->AttributeCount; Index++)
+            {
+                PCLAIM_SECURITY_ATTRIBUTE_V1 Attribute = &Info->Attribute.pAttributeV1[Index];
+                ok(Attribute->Name && InTokenBuffer(Buffer, Length, Attribute->Name, sizeof(WCHAR)),
+                   "class %lu: attribute %lu name %p outside the buffer\n", Class, Index, Attribute->Name);
+                ok(!Attribute->ValueCount ||
+                   (Attribute->Values.pInt64 &&
+                    InTokenBuffer(Buffer, Length, Attribute->Values.pInt64, (SIZE_T)Attribute->ValueCount * sizeof(PVOID))),
+                   "class %lu: attribute %lu values %p outside the buffer\n", Class, Index, Attribute->Values.pInt64);
+            }
+            break;
+        }
+    }
+}
+
+static
+VOID
+TestSystemProcessTokenClasses(VOID)
+{
+    HANDLE Process, Token = NULL;
+    BOOLEAN WasEnabled;
+    NTSTATUS Status;
+    ULONG Class, Needed, Length;
+    PUCHAR Buffer;
+
+    RtlAdjustPrivilege(SE_DEBUG_PRIVILEGE, TRUE, FALSE, &WasEnabled);
+    Process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, 4);
+    if (!Process)
+    {
+        skip("Cannot open the System process: %lu\n", GetLastError());
+        return;
+    }
+
+    Status = NtOpenProcessToken(Process, TOKEN_QUERY | TOKEN_QUERY_SOURCE, &Token);
+    if (!NT_SUCCESS(Status))
+        Status = NtOpenProcessToken(Process, TOKEN_QUERY, &Token);
+    CloseHandle(Process);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    for (Class = TokenUser; Class < MaxTokenInfoClass; Class++)
+    {
+        Needed = 0;
+        Status = NtQueryInformationToken(Token, Class, NULL, 0, &Needed);
+        Length = max(Needed, (ULONG)sizeof(ULONG_PTR) * 2);
+        Buffer = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, Length);
+        if (!Buffer)
+            continue;
+
+        Needed = 0;
+        Status = NtQueryInformationToken(Token, Class, Buffer, Length, &Needed);
+        trace("System token class %lu: 0x%08lx, %lu bytes\n", Class, Status, Needed);
+        if (NT_SUCCESS(Status))
+        {
+            ok(Needed <= Length, "class %lu: returned %lu bytes for a %lu byte buffer\n", Class, Needed, Length);
+            CheckTokenClass(Class, Buffer, Needed);
+            if (Class == TokenLinkedToken && ((PTOKEN_LINKED_TOKEN)Buffer)->LinkedToken)
+                NtClose(((PTOKEN_LINKED_TOKEN)Buffer)->LinkedToken);
+        }
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
+    }
+
+    NtClose(Token);
+}
+
 START_TEST(NtQueryInformationToken)
 {
     NTSTATUS Status;
@@ -1126,4 +1381,5 @@ START_TEST(NtQueryInformationToken)
     QueryTokenLinkedTokenTests(Token);
 
     NtClose(Token);
+    TestSystemProcessTokenClasses();
 }

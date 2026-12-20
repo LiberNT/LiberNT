@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include "certutil.h"
 #include <wincrypt.h>
 #include <stdlib.h>
 
@@ -45,7 +46,7 @@ BOOL decode_hex(LPCWSTR InFile, LPCWSTR OutFile)
 
     if (bSuccess)
     {
-        hOut = CreateFileW(OutFile, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        hOut = CreateFileW(OutFile, GENERIC_WRITE, 0, NULL, g_ForceOverwrite ? CREATE_ALWAYS : CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
         bSuccess = (hOut != INVALID_HANDLE_VALUE);
         if (bSuccess)
         {

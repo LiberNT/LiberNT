@@ -56,6 +56,7 @@ typedef struct
 static const PROCESSOR_POLICY_EXPECTED processor_policy_expected[] =
 {
     {"increase threshold", {0x06cadf0e, 0x64ed, 0x448a, {0x89, 0x27, 0xce, 0x7b, 0xf9, 0x0e, 0xb3, 0x5d}}, {{60, 90}, {90, 90}, {30, 30}}},
+    {"cooling policy", {0x94d3a615, 0xa899, 0x4ac5, {0xae, 0x2b, 0xe4, 0xd8, 0xf6, 0x34, 0x36, 0x7f}}, {{1, 0}, {0, 0}, {1, 1}}},
     {"decrease threshold", {0x12a0ab44, 0xfe28, 0x4fa9, {0xb3, 0xbd, 0x4b, 0x64, 0xf4, 0x49, 0x60, 0xa6}}, {{20, 30}, {60, 60}, {10, 10}}},
     {"increase policy", {0x465e1f50, 0xb610, 0x473a, {0xab, 0x58, 0x00, 0xd1, 0x07, 0x7d, 0xc4, 0x18}}, {{3, 3}, {1, 1}, {2, 2}}},
     {"decrease policy", {0x40fbefc7, 0x2e9d, 0x4d25, {0xa1, 0x85, 0x0c, 0xfd, 0x85, 0x74, 0xba, 0xc6}}, {{0, 0}, {2, 2}, {1, 1}}},
@@ -125,21 +126,24 @@ static void test_timeout_defaults(void)
     const GUID *schemes[3] = {&balanced_scheme, &power_saver_scheme, &high_performance_scheme};
     const GUID *subgroups[2] = {&video_subgroup, &sleep_subgroup};
     const GUID *settings[2] = {&video_powerdown_timeout, &standby_timeout};
-    DWORD ac, dc, ret;
+    DWORD ac, dc, ret, expected_ac, expected_dc;
     UINT setting, scheme;
 
     for (setting = 0; setting < 2; setting++)
     {
         for (scheme = 0; scheme < 3; scheme++)
         {
+            /* LiberNT keeps the display on and never sleeps by default */
+            expected_ac = is_reactos() ? 0 : timeout_expected[setting][scheme][0];
+            expected_dc = is_reactos() ? 0 : timeout_expected[setting][scheme][1];
             ac = dc = 0xdeadbeef;
             ret = PowerReadACValueIndex(NULL, schemes[scheme], subgroups[setting], settings[setting], &ac);
             ok(ret == ERROR_SUCCESS, "timeout %u scheme %u AC returned %lu\n", setting, scheme, ret);
             ret = PowerReadDCValueIndex(NULL, schemes[scheme], subgroups[setting], settings[setting], &dc);
             ok(ret == ERROR_SUCCESS, "timeout %u scheme %u DC returned %lu\n", setting, scheme, ret);
-            ok(ac == timeout_expected[setting][scheme][0] && dc == timeout_expected[setting][scheme][1],
+            ok(ac == expected_ac && dc == expected_dc,
                "timeout %u scheme %u is %lu/%lu, expected %lu/%lu\n", setting, scheme, ac, dc,
-               timeout_expected[setting][scheme][0], timeout_expected[setting][scheme][1]);
+               expected_ac, expected_dc);
         }
     }
 }

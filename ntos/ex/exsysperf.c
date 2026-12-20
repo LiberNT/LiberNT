@@ -86,11 +86,11 @@ ExpSumProcessorCounters(
         Info->MappedWriteIoCount += Prcb->MmMappedWriteIoCount;
 
         Info->CcFastReadNoWait += Prcb->CcFastReadNoWait;
-        Info->CcFastReadWait += Prcb->CcFastReadWait;
+        Info->CcFastReadWait += ReadULongNoFence(&Prcb->CcFastReadWait);
         Info->CcFastReadNotPossible += Prcb->CcFastReadNotPossible;
-        Info->CcCopyReadNoWait += Prcb->CcCopyReadNoWait;
-        Info->CcCopyReadWait += Prcb->CcCopyReadWait;
-        Info->CcCopyReadNoWaitMiss += Prcb->CcCopyReadNoWaitMiss;
+        Info->CcCopyReadNoWait += ReadULongNoFence(&Prcb->CcCopyReadNoWait);
+        Info->CcCopyReadWait += ReadULongNoFence(&Prcb->CcCopyReadWait);
+        Info->CcCopyReadNoWaitMiss += ReadULongNoFence(&Prcb->CcCopyReadNoWaitMiss);
 
         Info->ContextSwitches += KeGetContextSwitches(Prcb);
         Info->SystemCalls += Prcb->KeSystemCalls;
@@ -110,10 +110,10 @@ ExpCountLookasideHits(
         PGENERAL_LOOKASIDE_POOL Lookaside =
             CONTAINING_RECORD(Entry, GENERAL_LOOKASIDE_POOL, ListEntry);
 
-        if (Lookaside->TotalAllocates > Lookaside->AllocateMisses)
-        {
-            Hits += Lookaside->TotalAllocates - Lookaside->AllocateMisses;
-        }
+        ULONG Allocates = ReadULongNoFence(&Lookaside->TotalAllocates);
+        ULONG Misses = ReadULongNoFence(&Lookaside->AllocateMisses);
+        if (Allocates > Misses)
+            Hits += Allocates - Misses;
     }
 
     return Hits;
@@ -147,7 +147,7 @@ ExpQueryPerformanceInformation(
 
     ExpSumProcessorCounters(Info);
 
-    Info->AvailablePages = (ULONG)MmAvailablePages;
+    Info->AvailablePages = (ULONG)MmQueryAvailablePages();
     Info->CommittedPages = (ULONG)MmQuerySystemCommitCharge(&PeakCommitment);
     Info->CommitLimit = (ULONG)MmTotalCommitLimit;
     Info->PeakCommitment = (ULONG)PeakCommitment;
@@ -170,6 +170,10 @@ ExpQueryPerformanceInformation(
 
     CcNtQueryDirtyPages(&DirtyPages, &DirtyPageThreshold);
 
+    Info->CcMapDataNoWait = ReadULongNoFence(&CcMapDataNoWait);
+    Info->CcMapDataWait = ReadULongNoFence(&CcMapDataWait);
+    Info->CcPinMappedDataCount = ReadULongNoFence(&CcPinMappedDataCount);
+    Info->CcPinReadWait = ReadULongNoFence(&CcPinReadWait);
     Info->CcTotalDirtyPages = DirtyPages;
     Info->CcDirtyPageThreshold = DirtyPageThreshold;
 

@@ -116,6 +116,8 @@ FormatCallback(
         SendMessageW(UiContext.hWndProgress, PBM_SETPOS, *(PULONG)Argument, 0);
     else if (Command == OUTPUT)
         StringCchPrintfW(FormatOutput, ARRAYSIZE(FormatOutput), L"%S", ((PTEXTOUTPUT)Argument)->Output);
+    else if (Command == VOLUMEINUSE)
+        StringCchPrintfW(FormatOutput, ARRAYSIZE(FormatOutput), L"0x%08lx", STATUS_SHARING_VIOLATION);
     return TRUE;
 }
 
@@ -261,6 +263,11 @@ FsVolCallback(
         }
 
         case ChangeSystemPartition:
+            if (InstallPartition && Param1 &&
+                ((PPARTENTRY)Param1)->DiskEntry == InstallPartition->DiskEntry)
+            {
+                return FSVOL_DOIT;
+            }
             return FSVOL_ABORT;
 
         default:
@@ -345,7 +352,6 @@ RegistryStatus(IN REGISTRY_STATUS RegStatus, ...)
         IDS_REG_DONE,
         IDS_REG_REGHIVEUPDATE,
         IDS_REG_IMPORTFILE,
-        IDS_REG_DISPLAYSETTINGSUPDATE,
         IDS_REG_LOCALESETTINGSUPDATE,
         IDS_REG_ADDKBLAYOUTS,
         IDS_REG_KEYBOARDSETTINGSUPDATE,
@@ -614,7 +620,9 @@ ConfigureInstalledSystem(
                                 pSetupData->bUpgrade ? L"" : pSetupData->Password,
                                 pSetupData->TimeZoneIndex,
                                 pSetupData->AutoDaylight ? 1 : 0,
-                                (pSetupData->bUnattend || pSetupData->bUpgrade) ? 0 : 1,
+                                /* 0 nothing (upgrade), 1 the components page, 2 the components marked
+                                 * Unattended, silently (target.c ScheduleFirstBootComponents) */
+                                pSetupData->bUpgrade ? 0 : (pSetupData->bUnattend ? 2 : 1),
                                 pSetupData->bUpgrade ? 1 : 0)))
     {
         HeapFree(ProcessHeap, 0, Settings);
@@ -1179,7 +1187,6 @@ LoadSetupData(
     }
 
     pSetupData->USetupData.ComputerList = CreateComputerTypeList(pSetupData->USetupData.SetupInf);
-    pSetupData->USetupData.DisplayList = CreateDisplayDriverList(pSetupData->USetupData.SetupInf);
     pSetupData->USetupData.KeyboardList = CreateKeyboardDriverList(pSetupData->USetupData.SetupInf);
     pSetupData->USetupData.LanguageList = CreateLanguageList(pSetupData->USetupData.SetupInf,
                                                              pSetupData->DefaultLanguage);
@@ -1388,6 +1395,18 @@ PfnDliHook __pfnDliNotifyHook2 = SetupDelayHook;
 PfnDliHook __pfnDliFailureHook2 = SetupDelayHook;
 
 static BOOL
+IsStartedFromImageRoot(VOID)
+{
+    WCHAR Path[MAX_PATH];
+    PWCHAR Name;
+    DWORD Length = GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+
+    return Length && Length < ARRAYSIZE(Path) && (Name = wcsrchr(Path, L'\\')) != NULL &&
+           SUCCEEDED(StringCchCopyW(Name, ARRAYSIZE(Path) - (Name - Path), L"\\loader\\media.bcd")) &&
+           GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES;
+}
+
+static BOOL
 IsSetupAlreadyRunning(
     _In_ HINSTANCE hInstance)
 {
@@ -1465,6 +1484,14 @@ wWinMain(
         if (SetupData.bMustReboot)
             RestartComputer();
         return (int)Error;
+    }
+
+    /* TODO: upgrade the running installation from the image instead of sending the user to LiberNT Update */
+    if (IsStartedFromImageRoot())
+    {
+        SetupMessage(NULL, TD_INFORMATION_ICON, TDCBF_CLOSE_BUTTON, IDCLOSE, NULL,
+                     MAKEINTRESOURCEW(IDS_SETUP_ON_LIBERNT));
+        return ERROR_NOT_SUPPORTED;
     }
 
     Error = InitializeSetup(&SetupData.USetupData, NULL, &SpFileExports, &SpInfExports);

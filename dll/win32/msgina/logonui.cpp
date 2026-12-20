@@ -231,6 +231,20 @@ WallpaperPath(PGINA_CONTEXT Context, BOOL User, PWSTR Path)
            GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES;
 }
 
+static BOOL
+LockScreenUsesWallpaper(PGINA_CONTEXT Context)
+{
+    DWORD Value = 1, Size = sizeof(Value);
+    HKEY Root;
+
+    if (RegOpenLoggedOnHKCU(Context->UserToken, KEY_QUERY_VALUE, &Root) != ERROR_SUCCESS)
+        return TRUE;
+    RegGetValueW(Root, L"Software\\LiberNT\\Personalization", L"LockScreenUsesWallpaper", RRF_RT_REG_DWORD, NULL,
+                 &Value, &Size);
+    RegCloseKey(Root);
+    return Value != 0;
+}
+
 static void
 PaintWallpaper(HDC Dc, UINT32 *Bits, int Width, int Height, PCWSTR Path)
 {
@@ -404,10 +418,13 @@ ShadeLockScreen(UINT32 *Bits, int Width, int Height)
 static Backdrop *
 LoadBackdrop(PGINA_CONTEXT Context, BOOL User, int Width, int Height)
 {
-    Backdrop *Entry = &g_Backdrops[User ? 1 : 0];
+    Backdrop *Entry;
     WCHAR Path[MAX_PATH];
     HDC Dc;
     HGDIOBJ Old;
+
+    User = User && LockScreenUsesWallpaper(Context);
+    Entry = &g_Backdrops[User ? 1 : 0];
 
     WallpaperPath(Context, User, Path);
     if (Entry->Sharp && Entry->Width == Width && Entry->Height == Height && !_wcsicmp(Entry->Path, Path))
@@ -458,6 +475,36 @@ CaptureBackdrop(Backdrop *Entry, int Width, int Height)
     SelectObject(Dc, Old);
     DeleteDC(Dc);
     ReleaseDC(NULL, ScreenDc);
+    GdiFlush();
+
+    SoftenWallpaper(Entry->SharpBits, Entry->SoftBits, Width, Height);
+    Entry->Width = Width;
+    Entry->Height = Height;
+    return TRUE;
+}
+
+static BOOL
+StretchBackdrop(Backdrop *Entry, const Backdrop *From, int Width, int Height)
+{
+    HDC Source, Target;
+    HGDIOBJ OldSource, OldTarget;
+
+    ZeroMemory(Entry, sizeof(*Entry));
+    Entry->Sharp = CreateDib(Width, Height, &Entry->SharpBits);
+    Entry->Soft = CreateDib(Width, Height, &Entry->SoftBits);
+    if (!Entry->Sharp || !Entry->Soft)
+        return FALSE;
+
+    Source = CreateCompatibleDC(NULL);
+    Target = CreateCompatibleDC(NULL);
+    OldSource = SelectObject(Source, From->Sharp);
+    OldTarget = SelectObject(Target, Entry->Sharp);
+    SetStretchBltMode(Target, HALFTONE);
+    StretchBlt(Target, 0, 0, Width, Height, Source, 0, 0, From->Width, From->Height, SRCCOPY);
+    SelectObject(Target, OldTarget);
+    SelectObject(Source, OldSource);
+    DeleteDC(Target);
+    DeleteDC(Source);
     GdiFlush();
 
     SoftenWallpaper(Entry->SharpBits, Entry->SoftBits, Width, Height);
@@ -694,34 +741,12 @@ public:
         return Edit;
     }
 
-    void LoadBlankDefaultUser(PWSTR User, DWORD Count)
-    {
-        HKEY Key;
-        DWORD Value = 0, Type, Size = 2 * sizeof(WCHAR);
-        WCHAR Password[2] = L"";
-
-        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon", 0,
-                          KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
-            return;
-        if (ReadRegDwordValue(Key, L"AutoAdminLogon", &Value) == ERROR_SUCCESS && Value &&
-            RegQueryValueExW(Key, L"DefaultPassword", NULL, &Type, (PBYTE)Password, &Size) == ERROR_SUCCESS &&
-            Type == REG_SZ && !Password[0])
-        {
-            Size = (Count - 1) * sizeof(WCHAR);
-            if (RegQueryValueExW(Key, L"DefaultUserName", NULL, &Type, (PBYTE)User, &Size) != ERROR_SUCCESS ||
-                Type != REG_SZ)
-                User[0] = UNICODE_NULL;
-        }
-        RegCloseKey(Key);
-    }
-
     void LoadUsers()
     {
         PUSER_INFO_1 Info;
         DWORD Read, Total, Resume = 0, i;
         NET_API_STATUS Status;
         int Default = -1;
-        WCHAR Blank[UNLEN + 1] = L"";
 
         if (Mode == LogonUiUnlock)
         {
@@ -732,7 +757,6 @@ public:
             return;
         }
 
-        LoadBlankDefaultUser(Blank, _countof(Blank));
         do
         {
             Info = NULL;
@@ -746,8 +770,7 @@ public:
                 if (Info[i].usri1_flags & UF_ACCOUNTDISABLE)
                     continue;
                 StringCchCopyW(Users[UserCount], _countof(Users[UserCount]), Info[i].usri1_name);
-                NoPassword[UserCount] = (Blank[0] && !_wcsicmp(Users[UserCount], Blank)) ||
-                                        IsUserPasswordBlank(Users[UserCount]);
+                NoPassword[UserCount] = IsLogonUserPasswordBlank(Users[UserCount]);
                 if (!_wcsicmp(Users[UserCount], Context->UserName))
                     Default = UserCount;
                 UserCount++;
@@ -767,6 +790,14 @@ public:
         HKEY CurrentUser = NULL, Key;
         DWORD Value;
         BOOL Lock = TRUE, SignOut = TRUE, Password = TRUE, TaskManager = TRUE;
+
+        /* The live system's shell runs without an account: nothing to lock, sign out of or change the password of */
+        if (Context->bLiveSystem)
+        {
+            Options[OptionCount++] = OptionTaskManager;
+            CanPowerOff = TRUE;
+            return;
+        }
 
         if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon", 0,
                           KEY_QUERY_VALUE, &Key) == ERROR_SUCCESS)
@@ -978,6 +1009,104 @@ public:
             DeleteObject(Captured.Sharp);
         if (Captured.Soft)
             DeleteObject(Captured.Soft);
+    }
+
+    BOOL Resize()
+    {
+        int NewWidth = GetSystemMetrics(SM_CXSCREEN), NewHeight = GetSystemMetrics(SM_CYSCREEN);
+        UINT32 *NewFrameBits = NULL, *NewLayerBits = NULL, *NewBeforeBits = NULL;
+        HBITMAP NewFrame, NewLayer, NewBefore;
+        Backdrop NewCaptured = {};
+        Anim Running = Animation;
+
+        if (NewWidth <= 0 || NewHeight <= 0 || (NewWidth == Width && NewHeight == Height))
+            return TRUE;
+        ASSERT(FrameDc && LayerDc && BackdropDc && Wall);
+        NewFrame = CreateDib(NewWidth, NewHeight, &NewFrameBits);
+        NewLayer = CreateDib(NewWidth, NewHeight, &NewLayerBits);
+        NewBefore = CreateDib(NewWidth, NewHeight, &NewBeforeBits);
+        if (NewFrame && NewLayer && NewBefore && Mode == LogonUiPower &&
+            !StretchBackdrop(&NewCaptured, &Captured, NewWidth, NewHeight))
+        {
+            DeleteObject(NewCaptured.Sharp);
+            DeleteObject(NewCaptured.Soft);
+            NewCaptured = {};
+        }
+        if (!NewFrame || !NewLayer || !NewBefore || (Mode == LogonUiPower && !NewCaptured.Sharp))
+        {
+            DeleteObject(NewFrame);
+            DeleteObject(NewLayer);
+            DeleteObject(NewBefore);
+            return FALSE;
+        }
+
+        if (Running != Anim::None)
+        {
+            Animation = Anim::None;
+            Progress = 1.0f;
+            if (!Busy)
+                KillTimer(Window, LOGONUI_TIMER_ANIMATION);
+        }
+        if (Mode == LogonUiPower)
+        {
+            DeleteObject(Captured.Sharp);
+            DeleteObject(Captured.Soft);
+            Captured = NewCaptured;
+            Wall = &Captured;
+        }
+        else
+        {
+            Wall = LoadBackdrop(Context, Locked(), NewWidth, NewHeight);
+            if (!Wall)
+            {
+                DeleteObject(NewFrame);
+                DeleteObject(NewLayer);
+                DeleteObject(NewBefore);
+                return FALSE;
+            }
+        }
+
+        SelectObject(FrameDc, NewFrame);
+        SelectObject(LayerDc, NewLayer);
+        DeleteObject(FrameBitmap);
+        DeleteObject(LayerBitmap);
+        DeleteObject(BeforeBitmap);
+        FrameBitmap = NewFrame;
+        LayerBitmap = NewLayer;
+        BeforeBitmap = NewBefore;
+        FrameBits = NewFrameBits;
+        LayerBits = NewLayerBits;
+        BeforeBits = NewBeforeBits;
+        Width = NewWidth;
+        Height = NewHeight;
+        Scale = max(0.6f, min(2.0f, Height / 1080.0f));
+
+        HFONT *Fonts[] = {&ClockFont, &DateFont, &NameFont, &BodyFont, &SmallFont, &OptionFont};
+        PCWSTR Faces[] = {L"Selawik Light", L"Selawik Semilight", L"Selawik Semilight", L"Selawik", L"Selawik",
+                          L"Selawik Semilight"};
+        int Sizes[] = {132, 32, 36, 17, 16, 25};
+        for (int i = 0; i < (int)_countof(Fonts); i++)
+        {
+            HFONT Font = MakeFont(Faces[i], Sizes[i]);
+
+            if (!Font)
+                continue;
+            DeleteObject(*Fonts[i]);
+            *Fonts[i] = Font;
+        }
+        HWND Edits[] = {UserEdit, PasswordEdit, OldEdit, NewEdit, ConfirmEdit};
+        for (HWND Edit : Edits)
+        {
+            if (Edit)
+                SendMessageW(Edit, WM_SETFONT, (WPARAM)BodyFont, FALSE);
+        }
+
+        SetWindowPos(Window, HWND_TOPMOST, 0, 0, Width, Height, SWP_NOACTIVATE);
+        Layout(0);
+        if (Running == Anim::Enter || Running == Anim::Dismiss)
+            ShowFields(TRUE);
+        InvalidateRect(Window, NULL, FALSE);
+        return TRUE;
     }
 
     void UpdateClock()
@@ -1546,6 +1675,8 @@ public:
         LoadText(IDS_SHUTDOWN_RESTART, Restart, _countof(Restart));
         AppendMenuW(Menu, MF_STRING, WLX_SAS_ACTION_SHUTDOWN_POWER_OFF, ShutDown);
         AppendMenuW(Menu, MF_STRING, WLX_SAS_ACTION_SHUTDOWN_REBOOT, Restart);
+        ShellFrame::SetMenuGlyph(Menu, WLX_SAS_ACTION_SHUTDOWN_POWER_OFF, FALSE, L"power_20_regular");
+        ShellFrame::SetMenuGlyph(Menu, WLX_SAS_ACTION_SHUTDOWN_REBOOT, FALSE, L"arrow_counterclockwise_16_regular");
         SetForegroundWindow(Window);
         Command = TrackPopupMenuEx(Menu, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_BOTTOMALIGN, Power.right,
                                    Power.top - S(8), Window, NULL);
@@ -2278,6 +2409,16 @@ LogonUiDialogProc(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
             return TRUE;
         }
 
+        case WM_GETDLGCODE:
+            if (Screen->Current != Page::Options && Screen->Current != Page::Power)
+                return FALSE;
+            SetWindowLongPtrW(Dialog, DWLP_MSGRESULT, DLGC_WANTARROWS | DLGC_WANTTAB);
+            return TRUE;
+
+        case WM_SETFOCUS:
+            /* The dialog manager would hand the focus to the hidden password fields */
+            return Screen->Current == Page::Options || Screen->Current == Page::Power;
+
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
             Screen->Key(wParam);
@@ -2289,6 +2430,11 @@ LogonUiDialogProc(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
 
         case WM_LOGONUI_DONE:
             Screen->JobDone((LogonJob *)lParam);
+            return TRUE;
+
+        case WM_DISPLAYCHANGE:
+            if (!Screen->Resize() && !Screen->Wall)
+                EndDialog(Dialog, -1);
             return TRUE;
 
         case WM_ACTIVATE:

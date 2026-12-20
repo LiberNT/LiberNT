@@ -2086,7 +2086,7 @@ enum wined3d_pci_vendor
     HW_VENDOR_SOFTWARE              = 0x0000,
     HW_VENDOR_AMD                   = 0x1002,
     HW_VENDOR_NVIDIA                = 0x10de,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HW_VENDOR_MICROSOFT             = 0x1414,
 #endif
     HW_VENDOR_BROADCOM              = 0x14e4,
@@ -2102,7 +2102,7 @@ enum wined3d_pci_device
     /* VideoCore is an SoC GPU; zero denotes an unspecified device, not a PCI model. */
     CARD_BROADCOM_VIDEOCORE         = 0x0000,
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     CARD_MICROSOFT_BASIC_RENDER     = 0x008c,
 #endif
 
@@ -2615,7 +2615,7 @@ struct wined3d_adapter
     struct wined3d_output *outputs;
     SIZE_T output_count, outputs_size;
     D3DKMT_HANDLE kmt_adapter;
-#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
     struct wined3d_adapter_identifier wddm_identifier;
     char wddm_driver[512];
     char wddm_description[512];
@@ -2672,7 +2672,7 @@ struct texture_stage_op
     unsigned                tex_type : 3;
     unsigned                tmp_dst : 1;
     unsigned                projected : 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     unsigned                shadow : 1;
     unsigned                padding : 10;
 #else
@@ -2754,14 +2754,15 @@ struct wined3d_ffp_vs_settings
     DWORD fog_mode        : 2;
     DWORD texcoords       : 8;  /* WINED3D_MAX_FFP_TEXTURES */
     DWORD ortho_fog       : 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD pixel_fog       : 1;
+    DWORD vertex_fog      : 2; /* enum wined3d_ffp_ps_fog_mode */
 #endif
     DWORD flatshading     : 1;
     DWORD specular_enable : 1;
     DWORD diffuse         : 1;
-#ifdef __REACTOS__
-    DWORD padding         : 15;
+#ifdef __LIBERNT__
+    DWORD padding         : 13;
 #else
     DWORD padding         : 16;
 #endif
@@ -3177,8 +3178,8 @@ static inline struct wined3d_device_no3d *wined3d_device_no3d(struct wined3d_dev
     return CONTAINING_RECORD(device, struct wined3d_device_no3d, d);
 }
 
-#define WINED3D_ALLOCATOR_CHUNK_SIZE        (64 * 1024 * 1024)
-#define WINED3D_ALLOCATOR_CHUNK_ORDER_COUNT 15
+#define WINED3D_ALLOCATOR_CHUNK_SIZE        (4 * 1024 * 1024)
+#define WINED3D_ALLOCATOR_CHUNK_ORDER_COUNT 11
 #define WINED3D_ALLOCATOR_MIN_BLOCK_SIZE    (WINED3D_ALLOCATOR_CHUNK_SIZE >> (WINED3D_ALLOCATOR_CHUNK_ORDER_COUNT - 1))
 #define WINED3D_SLAB_BO_MIN_OBJECT_ALIGN    16
 #define WINED3D_RETIRED_BO_SIZE_THRESHOLD   (64 * 1024 * 1024)
@@ -3434,9 +3435,10 @@ struct wined3d_texture
     unsigned int download_count;
     unsigned int sysmem_count;
     unsigned int lod;
+    float min_lod;
     uint32_t flags;
     DWORD update_map_binding;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     enum wined3d_yuv_color_space yuv_color_space;
 #endif
 
@@ -3509,7 +3511,7 @@ struct wined3d_texture
         } clear_value;
 
         void *user_memory;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         struct wined3d_planar_memory_desc planar_memory;
 #endif
     } *sub_resources;
@@ -3680,11 +3682,7 @@ enum wined3d_cs_queue_id
 };
 
 #define WINED3D_CS_QUERY_POLL_INTERVAL  100u
-#if defined(_WIN64)
-#define WINED3D_CS_QUEUE_SIZE           0x1000000u
-#else
 #define WINED3D_CS_QUEUE_SIZE           0x400000u
-#endif
 #define WINED3D_CS_SPIN_COUNT           2000u
 /* How long to wait for commands when there are active queries, in µs. */
 #define WINED3D_CS_COMMAND_WAIT_WITH_QUERIES_TIMEOUT 100
@@ -3693,6 +3691,7 @@ enum wined3d_cs_queue_id
 #define WINED3D_CS_QUEUE_MASK           (WINED3D_CS_QUEUE_SIZE - 1)
 
 C_ASSERT(!(WINED3D_CS_QUEUE_SIZE & (WINED3D_CS_QUEUE_SIZE - 1)));
+C_ASSERT(WINED3D_ALLOCATOR_MIN_BLOCK_SIZE == 4096);
 
 struct wined3d_cs_queue
 {
@@ -3733,7 +3732,7 @@ struct wined3d_cs
     DWORD thread_id;
     BOOL serialize_commands;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct wined3d_cs_queue *queue;
 #else
     struct wined3d_cs_queue queue[WINED3D_CS_QUEUE_COUNT];
@@ -3810,6 +3809,8 @@ void wined3d_device_context_emit_draw(struct wined3d_device_context *context,
         bool indexed);
 void wined3d_device_context_emit_execute_command_list(struct wined3d_device_context *context,
         struct wined3d_command_list *list, bool restore_state);
+void wined3d_device_context_emit_set_resource_min_lod(struct wined3d_device_context *context,
+        struct wined3d_resource *resource, float min_lod);
 void wined3d_device_context_emit_generate_mipmaps(struct wined3d_device_context *context,
         struct wined3d_shader_resource_view *view);
 HRESULT wined3d_device_context_emit_map(struct wined3d_device_context *context,
@@ -3883,7 +3884,7 @@ void wined3d_device_context_push_constants(struct wined3d_device_context *contex
 static inline void wined3d_resource_reference(struct wined3d_resource *resource)
 {
     const struct wined3d_cs *cs = resource->device->cs;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     resource->access_time = cs->queue ? cs->queue[WINED3D_CS_QUEUE_DEFAULT].head : 0;
 #else
     resource->access_time = cs->queue[WINED3D_CS_QUEUE_DEFAULT].head;
@@ -4068,7 +4069,7 @@ struct wined3d_shader_resource_view
 
 void wined3d_shader_resource_view_cleanup(struct wined3d_shader_resource_view *view);
 void wined3d_shader_resource_view_destroy(struct wined3d_shader_resource_view *view);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT wined3d_shader_resource_view_init(struct wined3d_shader_resource_view *view,
         const struct wined3d_view_desc *desc, struct wined3d_resource *resource,
         void *parent, const struct wined3d_parent_ops *parent_ops);
@@ -4175,7 +4176,7 @@ struct wined3d_swapchain
     struct wined3d_swapchain_state state;
     HWND win_handle;
     HDC dc;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL composition;
     BOOL premultiplied_alpha;
     POINT composition_offset;
@@ -4376,6 +4377,7 @@ struct wined3d_shader
     void *byte_code;
     unsigned int byte_code_size;
     bool load_local_constsF;
+    bool swvp_only;
     bool is_ffp_vs;
     bool is_ffp_ps;
     enum vkd3d_shader_source_type source_type;
@@ -5164,7 +5166,7 @@ static inline bool wined3d_map_persistent(void)
 
 extern CRITICAL_SECTION wined3d_command_cs;
 
-#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
 BOOL wined3d_get_first_wddm_adapter_luid(LUID *luid);
 void wined3d_get_wddm_adapter_identifier(D3DKMT_HANDLE kmt_adapter,
         struct wined3d_adapter_identifier *identifier);

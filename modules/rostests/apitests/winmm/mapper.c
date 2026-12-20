@@ -138,6 +138,52 @@ static void test_endpoint_property(BOOL out, const WCHAR *path)
     IMMDeviceEnumerator_Release(enumerator);
 }
 
+static void test_interface_of_each_device(BOOL out)
+{
+    UINT i, ret, count = out ? waveOutGetNumDevs() : waveInGetNumDevs();
+    IMMDeviceEnumerator *enumerator;
+    IMMDevice *device;
+    IPropertyStore *store;
+    WCHAR path[1024], id[256];
+    PROPVARIANT pv;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER, &IID_IMMDeviceEnumerator, (void **)&enumerator);
+    ok(hr == S_OK, "CoCreateInstance 0x%08lx\n", hr);
+    if (FAILED(hr))
+        return;
+    for (i = 0; i < count; i++)
+    {
+        ret = wave_message(out, i, DRV_QUERYDEVICEINTERFACE, (DWORD_PTR)path, sizeof(path));
+        ok(ret == MMSYSERR_NOERROR, "%u: path ret %u\n", i, ret);
+        if (ret)
+            continue;
+        ret = wave_message(out, i, DRV_QUERYFUNCTIONINSTANCEID, (DWORD_PTR)id, sizeof(id));
+        ok(ret == MMSYSERR_NOERROR, "%u: id ret %u\n", i, ret);
+        if (ret)
+            continue;
+        hr = IMMDeviceEnumerator_GetDevice(enumerator, id, &device);
+        ok(hr == S_OK, "%u: GetDevice(%ls) 0x%08lx\n", i, id, hr);
+        if (FAILED(hr))
+            continue;
+        hr = IMMDevice_OpenPropertyStore(device, STGM_READ, &store);
+        ok(hr == S_OK, "%u: OpenPropertyStore 0x%08lx\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            PropVariantInit(&pv);
+            hr = IPropertyStore_GetValue(store, &DeviceInterfaceKey, &pv);
+            ok(hr == S_OK && pv.vt == VT_LPWSTR, "%u: GetValue 0x%08lx, vt %u\n", i, hr, pv.vt);
+            if (hr == S_OK && pv.vt == VT_LPWSTR)
+                ok(!wcsncmp(pv.pwszVal, L"{2}.", 4) && !_wcsicmp(pv.pwszVal + 4, path),
+                   "%s %u: endpoint value %ls, wave path %ls\n", out ? "out" : "in", i, pv.pwszVal, path);
+            PropVariantClear(&pv);
+            IPropertyStore_Release(store);
+        }
+        IMMDevice_Release(device);
+    }
+    IMMDeviceEnumerator_Release(enumerator);
+}
+
 static void test_interface(BOOL out)
 {
     WCHAR path[1024], full[1024];
@@ -205,6 +251,8 @@ START_TEST(mapper)
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     test_interface(TRUE);
     test_interface(FALSE);
+    test_interface_of_each_device(TRUE);
+    test_interface_of_each_device(FALSE);
     test_mapper_name();
     CoUninitialize();
 }

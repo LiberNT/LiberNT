@@ -15,7 +15,7 @@ static const DWORD ListTimeout = 10000;
 // This value needs to be lower than the <timeout> configured in sysreg.xml! (usually 180000)
 // Otherwise, sysreg2 kills the VM before we can kill the process.
 static DWORD ProcessActivityTimeout = 30000;
-static DWORD ProcessRunTimeout = 170000;
+static DWORD ProcessRunTimeout = 800000;
 
 static ULONGLONG
 ProcessCpuTime(HANDLE hProcess)

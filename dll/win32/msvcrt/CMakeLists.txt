@@ -155,6 +155,7 @@ add_dependencies(msvcrt_undname_ucrt psdk)
 list(APPEND MSVCRT_SOURCE
     ${SHARED_SOURCE}
     ${msvcrt_shared_asm}
+    reactos/legacy.c
     reactos/misc.c
     reactos/system.cpp
     concurrency.c
@@ -189,7 +190,8 @@ if(ARCH STREQUAL "arm64" AND NOT ARM64EC_RUNTIME)
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/arm64/strchr.S
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/arm64/strrchr.S
     )
-    set(MSVCRT_ARCH_ROUTINES MSVCRT_ARCH_STRLEN MSVCRT_ARCH_STRCPY MSVCRT_ARCH_STRCHR MSVCRT_ARCH_STRRCHR)
+    # msvcrt.dll of Windows on ARM64 allocates from the process heap; its x64 and x86 ones keep a heap of their own
+    set(MSVCRT_ARCH_ROUTINES MSVCRT_ARCH_STRLEN MSVCRT_ARCH_STRCPY MSVCRT_ARCH_STRCHR MSVCRT_ARCH_STRRCHR MSVCRT_ARCH_PROCESS_HEAP)
 elseif(ARCH STREQUAL "riscv64")
     list(APPEND MSVCRT_SOURCE
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/riscv64/rvdispatch.c
@@ -248,6 +250,11 @@ add_library(msvcrt MODULE
 if(ARCH STREQUAL "arm64" AND ARM64EC_RUNTIME)
     target_sources(msvcrt PRIVATE arm64ec_memory.c)
     set_source_files_properties(arm64ec_memory.c PROPERTIES COMPILE_OPTIONS "-fno-builtin")
+endif()
+
+if(ARCH STREQUAL "i386")
+    add_asm_files(msvcrt_x87_asm i386/x87.s)
+    target_sources(msvcrt PRIVATE i386/math_x87.c ${msvcrt_x87_asm})
 endif()
 
 target_compile_definitions(msvcrt PRIVATE _MSVCR_VER=0)

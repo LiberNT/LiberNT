@@ -9,18 +9,25 @@
  */
 
 #include "precomp.h"
+#include <ntifs.h>
 
 #define NDEBUG
 #include <debug.h>
 
 static LPWSTR ClientIdentificationAddress = L"HIDCLASS";
 static ULONG HidClassDeviceNumber = 0;
+static LANGID HidClassStringLanguage = MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US);
 
 NTSTATUS
 NTAPI
 DllInitialize(
     IN PUNICODE_STRING RegistryPath)
 {
+    LCID LocaleId;
+
+    if (NT_SUCCESS(ZwQueryDefaultLocale(FALSE, &LocaleId)) && LANGIDFROMLCID(LocaleId))
+        HidClassStringLanguage = LANGIDFROMLCID(LocaleId);
+
     return STATUS_SUCCESS;
 }
 
@@ -252,7 +259,37 @@ HidClass_Create(
         }
     }
 
+    Context->ReadAccess = (IoStack->Parameters.Create.SecurityContext->DesiredAccess & FILE_READ_DATA) != 0;
+    Context->WriteAccess = (IoStack->Parameters.Create.SecurityContext->DesiredAccess & FILE_WRITE_DATA) != 0;
+    Context->ShareAccess = IoStack->Parameters.Create.ShareAccess;
+
     KeAcquireSpinLock(&PDODeviceExtension->FDODeviceExtension->ReadLock, &OldLevel);
+    if (PDODeviceExtension->ExclusiveCount ||
+        (PDODeviceExtension->OpenCount && !Context->ShareAccess) ||
+        (PDODeviceExtension->DenyReadCount && Context->ReadAccess) ||
+        (PDODeviceExtension->DenyWriteCount && Context->WriteAccess) ||
+        (PDODeviceExtension->ReaderCount && !(Context->ShareAccess & FILE_SHARE_READ)) ||
+        (PDODeviceExtension->WriterCount && !(Context->ShareAccess & FILE_SHARE_WRITE)))
+    {
+        KeReleaseSpinLock(&PDODeviceExtension->FDODeviceExtension->ReadLock, OldLevel);
+        if (Context->ReportQueue)
+            ExFreePoolWithTag(Context->ReportQueue, HIDCLASS_TAG);
+        ExFreePoolWithTag(Context, HIDCLASS_TAG);
+        Irp->IoStatus.Status = STATUS_SHARING_VIOLATION;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_SHARING_VIOLATION;
+    }
+    PDODeviceExtension->OpenCount++;
+    if (Context->ReadAccess)
+        PDODeviceExtension->ReaderCount++;
+    if (Context->WriteAccess)
+        PDODeviceExtension->WriterCount++;
+    if (!(Context->ShareAccess & FILE_SHARE_READ))
+        PDODeviceExtension->DenyReadCount++;
+    if (!(Context->ShareAccess & FILE_SHARE_WRITE))
+        PDODeviceExtension->DenyWriteCount++;
+    if (!Context->ShareAccess)
+        PDODeviceExtension->ExclusiveCount++;
     InsertTailList(&PDODeviceExtension->FDODeviceExtension->OpenFileList, &Context->FdoListEntry);
     KeReleaseSpinLock(&PDODeviceExtension->FDODeviceExtension->ReadLock, OldLevel);
 
@@ -516,6 +553,19 @@ HidClassFDO_RouteReport(
 static IO_COMPLETION_ROUTINE HidClassFDO_ReadCompletion;
 
 static BOOLEAN
+HidClassFDO_IsReadFailureFinal(
+    IN NTSTATUS Status)
+{
+    ASSERT(!NT_SUCCESS(Status));
+
+    return Status == STATUS_CANCELLED ||
+           Status == STATUS_DEVICE_NOT_CONNECTED ||
+           Status == STATUS_DEVICE_REMOVED ||
+           Status == STATUS_NO_SUCH_DEVICE ||
+           Status == STATUS_DELETE_PENDING;
+}
+
+static BOOLEAN
 HidClassFDO_WantsRead(
     IN PHIDCLASS_FDO_EXTENSION FDODeviceExtension)
 {
@@ -595,10 +645,12 @@ HidClassFDO_ReadCompletion(
     NTSTATUS Status = Irp->IoStatus.Status;
     ULONG Length = (ULONG)Irp->IoStatus.Information;
     BOOLEAN Continue;
+    BOOLEAN Final;
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
     InitializeListHead(&CompleteList);
+    Final = !NT_SUCCESS(Status) && HidClassFDO_IsReadFailureFinal(Status);
 
     KeAcquireSpinLock(&FDODeviceExtension->ReadLock, &OldLevel);
     if (NT_SUCCESS(Status))
@@ -608,7 +660,7 @@ HidClassFDO_ReadCompletion(
                                 min(Length, FDODeviceExtension->ReadBufferLength),
                                 &CompleteList);
     }
-    else
+    else if (Final)
     {
         for (Entry = FDODeviceExtension->OpenFileList.Flink;
              Entry != &FDODeviceExtension->OpenFileList;
@@ -630,7 +682,7 @@ HidClassFDO_ReadCompletion(
     HidClass_CompleteReadList(&CompleteList);
 
     KeAcquireSpinLock(&FDODeviceExtension->ReadLock, &OldLevel);
-    Continue = NT_SUCCESS(Status) && HidClassFDO_WantsRead(FDODeviceExtension);
+    Continue = !Final && HidClassFDO_WantsRead(FDODeviceExtension);
     if (!Continue)
     {
         FDODeviceExtension->ReadActive = FALSE;
@@ -839,6 +891,7 @@ HidClass_Close(
     PIO_STACK_LOCATION IoStack;
     PHIDCLASS_COMMON_DEVICE_EXTENSION CommonDeviceExtension;
     PHIDCLASS_FDO_EXTENSION FDODeviceExtension;
+    PHIDCLASS_PDO_DEVICE_EXTENSION PDODeviceExtension;
     PHIDCLASS_FILEOP_CONTEXT IrpContext;
     KIRQL OldLevel;
 
@@ -859,8 +912,36 @@ HidClass_Close(
 
     HidClass_StopPendingReads(IrpContext);
 
-    FDODeviceExtension = IrpContext->DeviceExtension->FDODeviceExtension;
+    PDODeviceExtension = IrpContext->DeviceExtension;
+    FDODeviceExtension = PDODeviceExtension->FDODeviceExtension;
     KeAcquireSpinLock(&FDODeviceExtension->ReadLock, &OldLevel);
+    ASSERT(PDODeviceExtension->OpenCount > 0);
+    PDODeviceExtension->OpenCount--;
+    if (IrpContext->ReadAccess)
+    {
+        ASSERT(PDODeviceExtension->ReaderCount > 0);
+        PDODeviceExtension->ReaderCount--;
+    }
+    if (IrpContext->WriteAccess)
+    {
+        ASSERT(PDODeviceExtension->WriterCount > 0);
+        PDODeviceExtension->WriterCount--;
+    }
+    if (!(IrpContext->ShareAccess & FILE_SHARE_READ))
+    {
+        ASSERT(PDODeviceExtension->DenyReadCount > 0);
+        PDODeviceExtension->DenyReadCount--;
+    }
+    if (!(IrpContext->ShareAccess & FILE_SHARE_WRITE))
+    {
+        ASSERT(PDODeviceExtension->DenyWriteCount > 0);
+        PDODeviceExtension->DenyWriteCount--;
+    }
+    if (!IrpContext->ShareAccess)
+    {
+        ASSERT(PDODeviceExtension->ExclusiveCount > 0);
+        PDODeviceExtension->ExclusiveCount--;
+    }
     RemoveEntryList(&IrpContext->FdoListEntry);
     KeReleaseSpinLock(&FDODeviceExtension->ReadLock, OldLevel);
 
@@ -1812,6 +1893,9 @@ HidClass_DeviceControl(
                     break;
             }
 
+            if ((StringId >> 16) == 0)
+                StringId |= (ULONG)HidClassStringLanguage << 16;
+
             Status = HidClass_DispatchMiniDriverStringRequest(PDODeviceExtension,
                                                               MiniDriverIoControlCode,
                                                               StringId,
@@ -1857,18 +1941,25 @@ VOID
 HidClassFDO_ArmWake(
     IN PHIDCLASS_FDO_EXTENSION FDODeviceExtension)
 {
+    PDEVICE_OBJECT PhysicalDeviceObject = FDODeviceExtension->Common.HidDeviceExtension.PhysicalDeviceObject;
     POWER_STATE PowerState;
+    IO_STATUS_BLOCK IoStatus;
 
     if (InterlockedCompareExchange(&FDODeviceExtension->WakeState, HIDCLASS_WAKE_ARMED, HIDCLASS_WAKE_IDLE) != HIDCLASS_WAKE_IDLE)
         return;
 
     PowerState.SystemState = FDODeviceExtension->Capabilities.SystemWake;
-    PoRequestPowerIrp(FDODeviceExtension->Common.HidDeviceExtension.PhysicalDeviceObject,
-                      IRP_MN_WAIT_WAKE,
-                      PowerState,
-                      HidClassFDO_WakeComplete,
-                      FDODeviceExtension,
-                      &FDODeviceExtension->WakeIrp);
+    IoStatus.Information = 0;
+    IoStatus.Status = PoRequestPowerIrp(PhysicalDeviceObject,
+                                        IRP_MN_WAIT_WAKE,
+                                        PowerState,
+                                        HidClassFDO_WakeComplete,
+                                        FDODeviceExtension,
+                                        &FDODeviceExtension->WakeIrp);
+
+    /* Nobody else calls it for a request that was not sent */
+    if (!NT_SUCCESS(IoStatus.Status))
+        HidClassFDO_WakeComplete(PhysicalDeviceObject, IRP_MN_WAIT_WAKE, PowerState, FDODeviceExtension, &IoStatus);
 }
 
 VOID
@@ -1929,12 +2020,80 @@ VOID
 HidClassFDO_DisarmWake(
     IN PHIDCLASS_FDO_EXTENSION FDODeviceExtension)
 {
+    LONG WakeState;
+
     KeClearEvent(&FDODeviceExtension->WakeDone);
-    if (InterlockedCompareExchange(&FDODeviceExtension->WakeState, HIDCLASS_WAKE_CANCELLING, HIDCLASS_WAKE_ARMED) == HIDCLASS_WAKE_ARMED)
+    do
+    {
+        /* The request is not here yet, and is turned back when it comes, or it has ended already */
+        WakeState = InterlockedCompareExchange(&FDODeviceExtension->WakeState, HIDCLASS_WAKE_CANCELLING, HIDCLASS_WAKE_ARMED);
+        if (WakeState != HIDCLASS_WAKE_SENT)
+            break;
+    } while (InterlockedCompareExchange(&FDODeviceExtension->WakeState, HIDCLASS_WAKE_STOPPING, HIDCLASS_WAKE_SENT) != HIDCLASS_WAKE_SENT);
+
+    if (WakeState == HIDCLASS_WAKE_SENT)
     {
         IoCancelIrp(FDODeviceExtension->WakeIrp);
-        KeWaitForSingleObject(&FDODeviceExtension->WakeDone, Executive, KernelMode, FALSE, NULL);
+        if (InterlockedExchange(&FDODeviceExtension->WakeState, HIDCLASS_WAKE_CANCELLING) == HIDCLASS_WAKE_HELD)
+            IoCompleteRequest(FDODeviceExtension->WakeIrp, IO_NO_INCREMENT);
     }
+
+    if (WakeState == HIDCLASS_WAKE_SENT || WakeState == HIDCLASS_WAKE_ARMED)
+        KeWaitForSingleObject(&FDODeviceExtension->WakeDone, Executive, KernelMode, FALSE, NULL);
+}
+
+static IO_COMPLETION_ROUTINE HidClassFDO_WakeEnded;
+
+static
+NTSTATUS
+NTAPI
+HidClassFDO_WakeEnded(
+    IN PDEVICE_OBJECT DeviceObject,
+    IN PIRP Irp,
+    IN PVOID Context)
+{
+    PHIDCLASS_FDO_EXTENSION FDODeviceExtension = Context;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Irp);
+
+    /* A cancelled request that ends now is kept until IoCancelIrp has returned */
+    if (InterlockedCompareExchange(&FDODeviceExtension->WakeState, HIDCLASS_WAKE_ARMED, HIDCLASS_WAKE_SENT) == HIDCLASS_WAKE_STOPPING &&
+        InterlockedCompareExchange(&FDODeviceExtension->WakeState, HIDCLASS_WAKE_HELD, HIDCLASS_WAKE_STOPPING) == HIDCLASS_WAKE_STOPPING)
+    {
+        return STATUS_MORE_PROCESSING_REQUIRED;
+    }
+
+    return STATUS_CONTINUE_COMPLETION;
+}
+
+static
+NTSTATUS
+HidClassFDO_PassWake(
+    IN PDEVICE_OBJECT DeviceObject,
+    IN PIRP Irp)
+{
+    PHIDCLASS_FDO_EXTENSION FDODeviceExtension = DeviceObject->DeviceExtension;
+    LONG WakeState = HIDCLASS_WAKE_IDLE;
+
+    if (Irp == FDODeviceExtension->WakeIrp)
+        WakeState = InterlockedCompareExchange(&FDODeviceExtension->WakeState, HIDCLASS_WAKE_SENT, HIDCLASS_WAKE_ARMED);
+
+    if (WakeState == HIDCLASS_WAKE_CANCELLING)
+    {
+        Irp->IoStatus.Status = STATUS_CANCELLED;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_CANCELLED;
+    }
+
+    IoCopyCurrentIrpStackLocationToNext(Irp);
+    if (WakeState != HIDCLASS_WAKE_ARMED)
+        return HidClassFDO_DispatchRequest(DeviceObject, Irp);
+
+    IoMarkIrpPending(Irp);
+    IoSetCompletionRoutine(Irp, HidClassFDO_WakeEnded, FDODeviceExtension, TRUE, TRUE, TRUE);
+    HidClassFDO_DispatchRequest(DeviceObject, Irp);
+    return STATUS_PENDING;
 }
 
 static
@@ -2030,6 +2189,9 @@ HidClass_Power(
 
     if (CommonDeviceExtension->IsFDO)
     {
+        if (IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_WAIT_WAKE)
+            return HidClassFDO_PassWake(DeviceObject, Irp);
+
         IoCopyCurrentIrpStackLocationToNext(Irp);
         return HidClassFDO_DispatchRequest(DeviceObject, Irp);
     }

@@ -1732,9 +1732,8 @@ Return Value:
 
             ThisIoRun->TransferBuffer = CurrentUserBuffer;
             ThisIoRun->TransferMdl = Irp->MdlAddress;
-            ThisIoRun->TransferVirtualAddress = Add2Ptr( Irp->UserBuffer,
-                                                         CurrentUserBufferOffset,
-                                                         PVOID );
+            ThisIoRun->TransferVirtualAddress =
+                (PVOID)((ULONG_PTR)MmGetMdlVirtualAddress(ThisIoRun->TransferMdl) + CurrentUserBufferOffset);
         }
 
         //
@@ -2119,9 +2118,8 @@ Return Value:
 
                 ThisIoRun->TransferBuffer = CurrentUserBuffer;
                 ThisIoRun->TransferMdl = Irp->MdlAddress;
-                ThisIoRun->TransferVirtualAddress = Add2Ptr( Irp->UserBuffer,
-                                                             CurrentUserBufferOffset,
-                                                             PVOID);
+                ThisIoRun->TransferVirtualAddress =
+                    (PVOID)((ULONG_PTR)MmGetMdlVirtualAddress(ThisIoRun->TransferMdl) + CurrentUserBufferOffset);
 
             } else {
 
@@ -2607,7 +2605,7 @@ Return Value:
             //  Make sure we don't try and read past end of the last track.
             //
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (Vcb->CdromToc) {
 #endif
             TrackData = &Vcb->CdromToc->TrackData[(Vcb->CdromToc->LastTrack - Vcb->CdromToc->FirstTrack + 1)];
@@ -2620,7 +2618,7 @@ Return Value:
 
                 Blocks = CD_SEC_CHUNK_BLOCKS;
             }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             } else {
                 // HACK!!!!!!!! Might cause reads to overrun the end of the partition, no idea what consequences that can have.
                 Blocks = CD_SEC_CHUNK_BLOCKS;

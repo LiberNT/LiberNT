@@ -51,6 +51,9 @@
 
 #include "rpc_binding.h"
 #include "rpc_server.h"
+#ifdef __LIBERNT__
+#include "rpcss_alloc.h"
+#endif
 
 #include "wine/debug.h"
 
@@ -82,7 +85,7 @@ struct context_handle_list
 {
     struct context_handle_list *next;
     NDR_SCONTEXT context_handle;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL locked;
 #endif
 };
@@ -122,9 +125,17 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
 
     switch (fdwReason) {
     case DLL_PROCESS_ATTACH:
+#ifdef __LIBERNT__
+        RPCRT4_SsProcessAttach();
+        RPCRT4_EeProcessAttach();
+#endif
         break;
 
     case DLL_THREAD_DETACH:
+#ifdef __LIBERNT__
+        RPCRT4_SsThreadDetach();
+        RPCRT4_EeThreadDetach();
+#endif
         tdata = NtCurrentTeb()->ReservedForNtRpc;
         if (tdata)
         {
@@ -548,7 +559,7 @@ RPC_STATUS WINAPI UuidToStringA(UUID *Uuid, RPC_CSTR* StringUuid)
 
   if (!Uuid) Uuid = &uuid_nil;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   sprintf( (char*)*StringUuid, "%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x",
                  Uuid->Data1, Uuid->Data2, Uuid->Data3,
                  Uuid->Data4[0], Uuid->Data4[1], Uuid->Data4[2],
@@ -579,7 +590,7 @@ RPC_STATUS WINAPI UuidToStringW(UUID *Uuid, RPC_WSTR* StringUuid)
 
   if (!Uuid) Uuid = &uuid_nil;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   sprintf(buf, "%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x",
                Uuid->Data1, Uuid->Data2, Uuid->Data3,
                Uuid->Data4[0], Uuid->Data4[1], Uuid->Data4[2],
@@ -903,7 +914,7 @@ int WINAPI RpcExceptionFilter(ULONG ExceptionCode)
     case STATUS_INSTRUCTION_MISALIGNMENT:
     case STATUS_STACK_OVERFLOW:
     case STATUS_POSSIBLE_DEADLOCK:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case STATUS_GUARD_PAGE_VIOLATION:
     case STATUS_IN_PAGE_ERROR:
     case STATUS_HANDLE_NOT_CLOSABLE:
@@ -914,6 +925,7 @@ int WINAPI RpcExceptionFilter(ULONG ExceptionCode)
     }
 }
 
+#ifndef __LIBERNT__
 /******************************************************************************
  * RpcErrorStartEnumeration   (rpcrt4.@)
  */
@@ -959,6 +971,8 @@ RPC_STATUS RPC_ENTRY RpcErrorGetNextRecord(RPC_ERROR_ENUM_HANDLE *EnumHandle, BO
     return RPC_S_ENTRY_NOT_FOUND;
 }
 
+#endif
+
 /******************************************************************************
  * RpcMgmtSetCancelTimeout   (rpcrt4.@)
  */
@@ -966,6 +980,24 @@ RPC_STATUS RPC_ENTRY RpcMgmtSetCancelTimeout(LONG Timeout)
 {
     FIXME("(%ld): stub\n", Timeout);
     return RPC_S_OK;
+}
+
+/***********************************************************************
+ *             RpcServerYield (RPCRT4.@)
+ */
+void WINAPI RpcServerYield(void)
+{
+    LARGE_INTEGER interval;
+    NTSTATUS status;
+
+    TRACE("\n");
+
+    if (!NtCurrentTeb()->ReservedForNtRpc)
+        return;
+    interval.QuadPart = -1;
+    do
+        status = NtDelayExecution(FALSE, &interval);
+    while (status == STATUS_ALERTED);
 }
 
 static struct threaddata *get_or_create_threaddata(void)
@@ -1016,7 +1048,7 @@ RpcBinding *RPCRT4_GetThreadCurrentCallHandle(void)
     return tdata->server_binding;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void RPCRT4_PushThreadContextHandle(NDR_SCONTEXT SContext, BOOL locked)
 #else
 void RPCRT4_PushThreadContextHandle(NDR_SCONTEXT SContext)
@@ -1031,14 +1063,39 @@ void RPCRT4_PushThreadContextHandle(NDR_SCONTEXT SContext)
     if (!context_handle_list) return;
 
     context_handle_list->context_handle = SContext;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     context_handle_list->locked = locked;
 #endif
     context_handle_list->next = tdata->context_handle_list;
     tdata->context_handle_list = context_handle_list;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+BOOL RPCRT4_IsThreadContextHandleLocked(NDR_SCONTEXT SContext)
+{
+    struct threaddata *tdata = get_or_create_threaddata();
+    struct context_handle_list *current;
+
+    if (!tdata) return FALSE;
+
+    for (current = tdata->context_handle_list; current; current = current->next)
+        if (current->context_handle == SContext && current->locked) return TRUE;
+    return FALSE;
+}
+
+/* Moves the context handles of a call that is answered later out of, and into, the thread that works on it. */
+struct context_handle_list *RPCRT4_ExchangeThreadContextHandles(struct context_handle_list *handles)
+{
+    struct threaddata *tdata = get_or_create_threaddata();
+    struct context_handle_list *previous;
+
+    if (!tdata) return handles;
+
+    previous = tdata->context_handle_list;
+    tdata->context_handle_list = handles;
+    return previous;
+}
+
 BOOL RPCRT4_RemoveThreadContextHandle(NDR_SCONTEXT SContext)
 #else
 void RPCRT4_RemoveThreadContextHandle(NDR_SCONTEXT SContext)
@@ -1046,7 +1103,7 @@ void RPCRT4_RemoveThreadContextHandle(NDR_SCONTEXT SContext)
 {
     struct threaddata *tdata = get_or_create_threaddata();
     struct context_handle_list *current, *prev;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL locked;
 
     if (!tdata) return TRUE;
@@ -1063,7 +1120,7 @@ void RPCRT4_RemoveThreadContextHandle(NDR_SCONTEXT SContext)
                 prev->next = current->next;
             else
                 tdata->context_handle_list = current->next;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             locked = current->locked;
             free(current);
             return locked;
@@ -1073,12 +1130,12 @@ void RPCRT4_RemoveThreadContextHandle(NDR_SCONTEXT SContext)
 #endif
         }
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return TRUE;
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 NDR_SCONTEXT RPCRT4_PopThreadContextHandle(BOOL *locked)
 #else
 NDR_SCONTEXT RPCRT4_PopThreadContextHandle(void)
@@ -1095,7 +1152,7 @@ NDR_SCONTEXT RPCRT4_PopThreadContextHandle(void)
     tdata->context_handle_list = context_handle_list->next;
 
     context_handle = context_handle_list->context_handle;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *locked = context_handle_list->locked;
 #endif
     free(context_handle_list);

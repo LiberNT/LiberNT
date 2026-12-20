@@ -52,7 +52,7 @@
 @ stdcall WinStationGetLoggedOnCount(ptr ptr)
 @ stdcall WinStationGetMachinePolicy(ptr ptr)
 @ stdcall WinStationGetProcessSid(ptr ptr ptr ptr ptr ptr)
-@ stdcall WinStationGetTermSrvCountersValue(ptr ptr ptr)
+@ stdcall WinStationGetTermSrvCountersValue(ptr long ptr)
 @ stdcall WinStationGetUserCertificates(ptr)
 @ stdcall WinStationGetUserCredentials(ptr)
 @ stdcall WinStationGetUserProfile(ptr ptr ptr ptr)

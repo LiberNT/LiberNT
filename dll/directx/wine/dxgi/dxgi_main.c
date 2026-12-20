@@ -22,13 +22,34 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(dxgi);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Modern Chromium discovers DirectComposition with GetModuleHandleW() from
  * the GPU process after DXGI has been activated. Keep the compositor module
  * resident as part of the ReactOS DXGI composition transport. */
 extern HRESULT WINAPI DCompositionCreateDevice3(IUnknown *, REFIID, void **);
 static HRESULT (WINAPI * volatile dcomp_create_device3_import)(IUnknown *, REFIID, void **)
         = DCompositionCreateDevice3;
+#endif
+
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+static CRITICAL_SECTION dxgi_cs;
+static CRITICAL_SECTION_DEBUG dxgi_cs_debug =
+{
+    0, 0, &dxgi_cs,
+    { &dxgi_cs_debug.ProcessLocksList, &dxgi_cs_debug.ProcessLocksList },
+    0, 0, { (DWORD_PTR)(__FILE__ ": dxgi_cs") }
+};
+static CRITICAL_SECTION dxgi_cs = { &dxgi_cs_debug, -1, 0, 0, 0, 0 };
+
+void dxgi_lock(void)
+{
+    EnterCriticalSection(&dxgi_cs);
+}
+
+void dxgi_unlock(void)
+{
+    LeaveCriticalSection(&dxgi_cs);
+}
 #endif
 
 struct dxgi_main
@@ -66,29 +87,55 @@ HRESULT WINAPI CreateDXGIFactory2(UINT flags, REFIID iid, void **factory)
 {
     TRACE("flags %#x, iid %s, factory %p.\n", flags, debugstr_guid(iid), factory);
 
-    if (flags)
-        FIXME("Ignoring flags %#x.\n", flags);
+    if (flags & DXGI_CREATE_FACTORY_DEBUG)
+    {
+        WARN("The DXGI debug layer is not installed.\n");
+        *factory = NULL;
+        return DXGI_ERROR_INVALID_CALL;
+    }
 
-    return dxgi_factory_create(iid, factory, TRUE);
+    return dxgi_factory_create(iid, factory, TRUE, flags);
 }
 
 HRESULT WINAPI CreateDXGIFactory1(REFIID iid, void **factory)
 {
     TRACE("iid %s, factory %p.\n", debugstr_guid(iid), factory);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     (void)dcomp_create_device3_import;
 #endif
-    return dxgi_factory_create(iid, factory, TRUE);
+    return dxgi_factory_create(iid, factory, TRUE, 0);
 }
 
 HRESULT WINAPI CreateDXGIFactory(REFIID iid, void **factory)
 {
     TRACE("iid %s, factory %p.\n", debugstr_guid(iid), factory);
 
-    return dxgi_factory_create(iid, factory, FALSE);
+    return dxgi_factory_create(iid, factory, FALSE, DXGI_FACTORY_LEGACY);
 }
 
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+HRESULT WINAPI DXGID3D10CreateDevice(HMODULE d3d10core, IDXGIFactory *factory, IDXGIAdapter *adapter,
+        unsigned int flags, const D3D_FEATURE_LEVEL *feature_levels, unsigned int level_count, void **device)
+{
+    (void)d3d10core;
+    (void)factory;
+    (void)adapter;
+    (void)flags;
+    (void)feature_levels;
+    (void)level_count;
+    if (device)
+        *device = NULL;
+    return E_NOTIMPL;
+}
+
+HRESULT WINAPI DXGID3D10RegisterLayers(const struct dxgi_device_layer *layers, UINT layer_count)
+{
+    (void)layers;
+    (void)layer_count;
+    return S_OK;
+}
+#else
 static BOOL get_layer(enum dxgi_device_layer_id id, struct dxgi_device_layer *layer)
 {
     UINT i;
@@ -203,7 +250,7 @@ HRESULT WINAPI DXGID3D10CreateDevice(HMODULE d3d10core, IDXGIFactory *factory, I
         return E_OUTOFMEMORY;
     }
 
-    hr = dxgi_device_init(dxgi_device, &d3d10_layer, factory, adapter, feature_levels, level_count);
+    hr = dxgi_device_init(dxgi_device, &d3d10_layer, factory, adapter, flags, feature_levels, level_count);
     if (FAILED(hr))
     {
         WARN("Failed to initialize device, hr %#lx.\n", hr);
@@ -254,10 +301,14 @@ HRESULT WINAPI DXGID3D10RegisterLayers(const struct dxgi_device_layer *layers, U
 
     return S_OK;
 }
+#endif
 
 HRESULT WINAPI DXGIGetDebugInterface1(UINT flags, REFIID iid, void **debug)
 {
     TRACE("flags %#x, iid %s, debug %p.\n", flags, debugstr_guid(iid), debug);
+
+    if (!debug)
+        return DXGI_ERROR_INVALID_CALL;
 
     WARN("Returning DXGI_ERROR_SDK_COMPONENT_MISSING.\n");
     return DXGI_ERROR_SDK_COMPONENT_MISSING;

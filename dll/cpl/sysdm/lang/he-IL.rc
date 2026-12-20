@@ -213,7 +213,6 @@ BEGIN
     CONTROL "", IDC_STRRECRECUPDWN, "msctls_updown32", UDS_WRAP | UDS_SETBUDDYINT |
             UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS | WS_CHILD | WS_VISIBLE, 0, 0, 8, 13
     LTEXT "שניות", IDC_STATIC, 223, 70, 18, 8
-    LTEXT "כדי לשנות את קובץ אפשרויות האתחול, לחץ על עריכה.", IDC_STATIC, 14, 89, 187, 8
     GROUPBOX "כשל במערכת", IDC_STATIC, 7, 111, 238, 140
     AUTOCHECKBOX "כתוב אירוע ביומן הרישום של המערכת", IDC_STRRECWRITEEVENT, 14, 124, 148, 10
     AUTOCHECKBOX "שלח התראה מנהלית", IDC_STRRECSENDALERT, 14, 138, 148, 10

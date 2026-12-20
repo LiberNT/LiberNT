@@ -5,8 +5,12 @@
 ## COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 ##
 
-if(ARCH STREQUAL "i386" AND (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox"))
-    return()
+if(KDBG AND NOT _WINKD_)
+    set_property(SOURCE winload/main.c APPEND PROPERTY COMPILE_DEFINITIONS OSL_HAS_LIBERNT_DEBUGGER)
+endif()
+if((ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386" OR ARCH STREQUAL "arm64") AND
+   NOT KD_DEBUGGER STREQUAL "NONE")
+    set_property(SOURCE winload/main.c APPEND PROPERTY COMPILE_DEFINITIONS OSL_HAS_WINDBG)
 endif()
 
 include_directories(BEFORE include)
@@ -67,6 +71,8 @@ function(bootloader_efi_application _target _entry)
         set_property(TARGET ${_target} APPEND PROPERTY LINK_DEPENDS $<TARGET_PROPERTY:native-armefi,IMPORTED_LOCATION>)
     endif()
     target_link_libraries(${_target} bootlib blcmlib blrtl libcntpr)
+    add_pool_alignment_options(${_target})
+    set_property(GLOBAL APPEND PROPERTY POOL_ALIGNMENT_MODULES ${_target})
     if(RUNTIME_CHECKS)
         target_link_libraries(${_target} runtmchk)
     endif()
@@ -93,7 +99,8 @@ list(APPEND BOOTLIB_COMMON_SOURCE
     lib/gpt.c
     lib/libsupp.c
     lib/ntfs.c
-    lib/sha256.c)
+    lib/sha256.c
+    winload/options.c)
 list(APPEND BOOTLIB_SOURCE ${BOOTLIB_COMMON_SOURCE})
 
 if(ARCH STREQUAL "ppc")
@@ -204,6 +211,14 @@ if(ARCH STREQUAL "ppc")
     bootloader_ofw_application(bootmgfw 0x00100000)
 else()
     bootloader_efi_application(bootmgfw EfiEntry)
+    add_cd_file(TARGET bootmgfw DESTINATION reactos/Boot/EFI NO_CAB FOR all)
+    if(DBG)
+        # winload/httpsync.c needs them where the firmware has no network; Setup puts them on the system partition
+        file(GLOB _uefi_network_drivers CONFIGURE_DEPENDS "${REACTOS_SOURCE_DIR}/media/boot/uefi_drivers/${ARCH}/*.efi")
+        foreach(_uefi_network_driver ${_uefi_network_drivers})
+            add_cd_file(FILE ${_uefi_network_driver} DESTINATION reactos/Boot/EFI/drivers NO_CAB FOR all)
+        endforeach()
+    endif()
 endif()
 target_link_libraries(bootmgfw bootgui bootwim)
 if(MSVC)
@@ -213,6 +228,11 @@ endif()
 if(NOT ARCH STREQUAL "ppc")
     add_executable(testrun testrun/testrun.c)
     bootloader_efi_application(testrun TestRunEntry)
+endif()
+
+if(ARCH STREQUAL "arm")
+    add_executable(tegrafb board/tegra/tegrafb.c board/tegra/tegrafbcore.c)
+    bootloader_efi_application(tegrafb TegraFbEntry)
 endif()
 
 add_custom_target(bootloader DEPENDS bootmgfw)
@@ -306,12 +326,15 @@ elseif(ARCH STREQUAL "ppc")
 endif()
 
 if(NOT ARCH STREQUAL "ppc")
-    list(APPEND WINLOAD_SOURCE
-        net/uefidhcp.c
-        net/uefihttp.c
-        net/uefinet.c
-        net/snpnet.c
-        uefi/memory.c)
+    list(APPEND WINLOAD_SOURCE uefi/memory.c)
+    if(DBG)
+        list(APPEND WINLOAD_SOURCE
+            net/nicsnp.c
+            net/uefidhcp.c
+            net/uefihttp.c
+            net/uefinet.c
+            net/snpnet.c)
+    endif()
 endif()
 
 list(APPEND WINLOAD_COMMON_SOURCE
@@ -324,14 +347,16 @@ list(APPEND WINLOAD_COMMON_SOURCE
     winload/memory.c
     ramdisk/fatformat.c
     ramdisk/fatwrite.c
-    winload/options.c
     winload/ramdisk.c
     winload/registry.c
     winload/resume.c
     winload/smbios.c
     winload/startup.c
-    winload/httpsync.c
     winload/install.c)
+
+if(DBG)
+    list(APPEND WINLOAD_COMMON_SOURCE winload/httpsync.c)
+endif()
 
 if(WINLOAD_ASM_SOURCE)
     add_asm_files(winload_asm ${WINLOAD_ASM_SOURCE})
@@ -346,6 +371,9 @@ if(WINLOAD_ASM_SOURCE)
         bootloader_efi_application(winload EfiEntry)
     endif()
     target_link_libraries(winload bootwim bootntfs)
+    if(DBG AND NOT ARCH STREQUAL "ppc")
+        target_link_libraries(winload basicnic)
+    endif()
     if(MSVC)
         set_property(TARGET winload PROPERTY C_STANDARD 11)
     endif()
@@ -458,7 +486,28 @@ if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
             ${CMAKE_CURRENT_SOURCE_DIR}/bios/etfs.S
             ${CMAKE_CURRENT_BINARY_DIR}/etfsboot.com
             0)
-        add_dependencies(bootmgrbios biosmbr biosfat32 biosntfs biosetfs)
+        CreateBootSectorTarget(biosisombr
+            ${CMAKE_CURRENT_SOURCE_DIR}/bios/isombr.S
+            ${CMAKE_CURRENT_BINARY_DIR}/isombr.bin
+            0)
+        CreateBootSectorTarget(biosfat32pcat
+            ${CMAKE_CURRENT_SOURCE_DIR}/bios/fat32pcat.S
+            ${CMAKE_CURRENT_BINARY_DIR}/fat32pcat.bin
+            0)
+        CreateBootSectorTarget(biosntfspcat
+            ${CMAKE_CURRENT_SOURCE_DIR}/bios/ntfspcat.S
+            ${CMAKE_CURRENT_BINARY_DIR}/ntfspcat.bin
+            0)
+        concatenate_files(${CMAKE_CURRENT_BINARY_DIR}/bootmgr_media
+            ${CMAKE_CURRENT_BINARY_DIR}/bootmgr_stub.bin
+            ${CMAKE_CURRENT_BINARY_DIR}/fat32pcat.bin
+            ${CMAKE_CURRENT_BINARY_DIR}/ntfspcat.bin)
+        add_custom_target(bootmgrmedia DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/bootmgr_media)
+        add_custom_command(TARGET bootmgrmedia POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -DFILE=${CMAKE_CURRENT_BINARY_DIR}/bootmgr_media
+                -DHEADER=${CMAKE_CURRENT_SOURCE_DIR}/include/bios.h -P ${CMAKE_CURRENT_SOURCE_DIR}/bios/startsize.cmake)
+        add_dependencies(bootmgrmedia bootmgrstub biosfat32pcat biosntfspcat)
+        add_dependencies(bootmgrbios biosmbr biosfat32 biosntfs biosetfs biosisombr bootmgrmedia)
 
         add_cd_file(TARGET bootmgrbios FILE ${CMAKE_CURRENT_BINARY_DIR}/bootmgr DESTINATION reactos/Boot/PCAT NO_CAB FOR all)
         add_cd_file(TARGET biosmbr FILE ${CMAKE_CURRENT_BINARY_DIR}/mbr.bin DESTINATION reactos/Boot/PCAT NO_CAB FOR all)

@@ -164,6 +164,29 @@ TestEmptyLabelBoundary(void)
 }
 
 static void
+TestAppContainerFlagBoundary(void)
+{
+    SID_IDENTIFIER_AUTHORITY WorldAuthority = {SECURITY_WORLD_SID_AUTHORITY};
+    HANDLE Boundary, Namespace;
+    PSID World = NULL;
+
+    Boundary = CreateBoundaryDescriptorW(BOUNDARY_NAME, CREATE_BOUNDARY_DESCRIPTOR_ADD_APPCONTAINER_SID);
+    ok(Boundary != NULL, "CreateBoundaryDescriptor with the AppContainer flag failed %lu\n", GetLastError());
+    if (!Boundary) return;
+    ok(AllocateAndInitializeSid(&WorldAuthority, 1, SECURITY_WORLD_RID, 0, 0, 0, 0, 0, 0, 0, &World),
+       "world SID allocation failed %lu\n", GetLastError());
+    ok(AddSIDToBoundaryDescriptor(&Boundary, World), "AddSIDToBoundaryDescriptor failed %lu\n", GetLastError());
+
+    SetLastError(0xdeadbeef);
+    Namespace = CreatePrivateNamespaceW(NULL, Boundary, ALIAS_NAME);
+    ok(Namespace != NULL, "AppContainer flag outside an AppContainer: CreatePrivateNamespace failed %lu\n", GetLastError());
+    if (Namespace) ClosePrivateNamespace(Namespace, PRIVATE_NAMESPACE_FLAG_DESTROY);
+
+    DeleteBoundaryDescriptor(Boundary);
+    if (World) FreeSid(World);
+}
+
+static void
 TestNamespaceLifetime(void)
 {
     HANDLE Boundary, LookupBoundary, Namespace, Second, Opened, Event, Raw;
@@ -480,6 +503,7 @@ START_TEST(PrivateNamespace)
 
     TestBoundaryDescriptors();
     TestEmptyLabelBoundary();
+    TestAppContainerFlagBoundary();
     TestNamespaceLifetime();
     TestBoundaryEnforcement(TRUE);
     TestBoundaryEnforcement(FALSE);

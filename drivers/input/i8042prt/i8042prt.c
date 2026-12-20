@@ -481,8 +481,10 @@ i8042InternalDeviceControl(
 					break;
 				default:
 					ERR_(I8042PRT, "Unknown IO control code 0x%lx\n", ControlCode);
-					ASSERT(FALSE);
 					Status = STATUS_INVALID_DEVICE_REQUEST;
+					Irp->IoStatus.Status = Status;
+					Irp->IoStatus.Information = 0;
+					IoCompleteRequest(Irp, IO_NO_INCREMENT);
 					break;
 			}
 			break;
@@ -497,6 +499,8 @@ i8042InternalDeviceControl(
 			ERR_(I8042PRT, "Unknown FDO type %u\n", DeviceExtension->Type);
 			ASSERT(FALSE);
 			Status = STATUS_INTERNAL_ERROR;
+			Irp->IoStatus.Status = Status;
+			Irp->IoStatus.Information = 0;
 			IoCompleteRequest(Irp, IO_NO_INCREMENT);
 			break;
 	}

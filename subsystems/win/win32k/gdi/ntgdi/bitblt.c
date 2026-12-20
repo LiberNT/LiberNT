@@ -490,9 +490,11 @@ NtGdiBitBlt(
     IntCompositionPrepareScreenRead(hDCSrc);
 
     BOOL bRtlDest = FALSE;
+    BOOL bScaledDest = FALSE;
     PDC pdcPeek;
 
-    /* An RTL destination needs the mirroring-capable stretch path */
+    /* An RTL or scaled (e.g. MM_ANISOTROPIC DPI-virtualized) destination needs
+     * the mirroring/scaling-capable stretch path rather than 1:1 IntEngBitBlt. */
     pdcPeek = DC_LockDc(hDCDest);
     if (!pdcPeek)
     {
@@ -500,9 +502,12 @@ NtGdiBitBlt(
         return FALSE;
     }
     bRtlDest = (pdcPeek->pdcattr->dwLayout & LAYOUT_RTL) != 0;
+    bScaledDest = (hDCSrc != NULL) &&
+                  (pdcPeek->pdcattr->iMapMode != MM_TEXT ||
+                   pdcPeek->pdcattr->iGraphicsMode == GM_ADVANCED);
     DC_UnlockDc(pdcPeek);
 
-    if ((dwRop & CAPTUREBLT) || bRtlDest)
+    if ((dwRop & CAPTUREBLT) || bRtlDest || bScaledDest)
     {
        return NtGdiStretchBlt(hDCDest,
                               XDest,
@@ -679,6 +684,39 @@ NtGdiTransparentBlt(
     return Ret;
 }
 
+static VOID
+IntGdiCompositeChrome(PSURFACE Chrome, PSURFACE Backing)
+{
+    SURFOBJ *Dst = &Chrome->SurfObj;
+    SURFOBJ *Src = &Backing->SurfObj;
+    LONG x, y;
+
+    ASSERT(Src->iBitmapFormat == BMF_32BPP);
+    ASSERT(Src->sizlBitmap.cx == Dst->sizlBitmap.cx);
+    ASSERT(Src->sizlBitmap.cy == Dst->sizlBitmap.cy);
+    for (y = 0; y < Dst->sizlBitmap.cy; ++y)
+    {
+        PULONG Row = (PULONG)((PUCHAR)Dst->pvScan0 + (LONG_PTR)y * Dst->lDelta);
+        PULONG Base = (PULONG)((PUCHAR)Src->pvScan0 + (LONG_PTR)y * Src->lDelta);
+        for (x = 0; x < Dst->sizlBitmap.cx; ++x)
+        {
+            ULONG Alpha = Row[x] >> 24;
+            if (!Alpha)
+                Row[x] = Base[x];
+            else if (Alpha != 255)
+            {
+                ULONG Shift, Pixel = 0;
+                for (Shift = 0; Shift < 32; Shift += 8)
+                {
+                    ULONG Channel = ((Row[x] >> Shift) & 255) + (((Base[x] >> Shift) & 255) * (255 - Alpha) + 127) / 255;
+                    Pixel |= min(255UL, Channel) << Shift;
+                }
+                Row[x] = Pixel;
+            }
+        }
+    }
+}
+
 static
 BOOL
 IntGdiMaskBlt(
@@ -694,7 +732,9 @@ IntGdiMaskBlt(
     INT xMask,
     INT yMask,
     DWORD dwRop4,
-    IN DWORD crBackColor)
+    IN DWORD crBackColor,
+    PSURFACE Chrome,
+    PSURFACE Backing)
 {
     PDC DCDest;
     PDC DCSrc = NULL;
@@ -848,13 +888,25 @@ IntGdiMaskBlt(
     /* Determine surfaces to be used in the bitblt */
     BitmapDest = DCDest->dclevel.pSurface;
     if (!BitmapDest)
+    {
+        /* FIXME: a memory DC holding the shared default bitmap is not drawn to */
+        Status = (DCDest->dctype == DCTYPE_MEMORY);
         goto cleanup;
+    }
 
     if (UsesSource)
     {
         BitmapSrc = DCSrc->dclevel.pSurface;
+        if (!BitmapSrc && DCSrc->dctype == DCTYPE_MEMORY)
+            BitmapSrc = psurfDefaultBitmap;
         if (!BitmapSrc)
             goto cleanup;
+
+        if (Chrome && BitmapSrc == Backing && BitmapSrc != BitmapDest)
+        {
+            IntGdiCompositeChrome(Chrome, Backing);
+            BitmapSrc = Chrome;
+        }
 
         /* Create the XLATEOBJ. */
         EXLATEOBJ_vInitXlateFromDCsEx(&exlo, DCSrc, DCDest, crBackColor);
@@ -936,8 +988,16 @@ NtGdiMaskBlt(
     if (IntRop3UsesSource(dwRop4 & 0x00FF0000) || IntRop3UsesSource((dwRop4 >> 8) & 0x00FF0000))
         prgnExcluded = UserCaptureExcludedRegion(hdcSrc);
 
+    PSURFACE Backing = NULL, Chrome = NULL;
+    if (hdcSrc && hdcSrc != hdcDest && !hbmMask && (dwRop4 & 0x00FFFFFF) == SRCCOPY)
+        Chrome = IntCompositionReadChrome(hdcSrc, &Backing);
     Ret = IntGdiMaskBlt(hdcDest, nXDest, nYDest, nWidth, nHeight, hdcSrc, nXSrc, nYSrc,
-                        hbmMask, xMask, yMask, dwRop4, crBackColor);
+                        hbmMask, xMask, yMask, dwRop4, crBackColor, Chrome, Backing);
+    if (Chrome)
+    {
+        SURFACE_ShareUnlockSurface(Chrome);
+        GDIOBJ_vDereferenceObject(&Backing->BaseObject);
+    }
 
     if (prgnExcluded != NULL)
     {
@@ -1297,6 +1357,95 @@ NtGdiPlgBlt(
     return Ret;
 }
 
+static
+BOOL
+IntIsDeviceSpaceRect(
+    _In_ const RECTL *prcl)
+{
+    return prcl->left >= MIN_COORD && prcl->left <= MAX_COORD &&
+           prcl->top >= MIN_COORD && prcl->top <= MAX_COORD &&
+           prcl->right >= MIN_COORD && prcl->right <= MAX_COORD &&
+           prcl->bottom >= MIN_COORD && prcl->bottom <= MAX_COORD;
+}
+
+static
+BOOL
+IntStretchBltSpanReaches(
+    _In_ LONG lStart,
+    _In_ LONG lExtent,
+    _In_ LONG lOrigin,
+    _In_ LONG lClipStart,
+    _In_ LONG lClipEnd)
+{
+    LONG lFirst, lLast;
+
+    IntWrapStretchSpan((LONG)((ULONG)lStart + (ULONG)lOrigin), lExtent, &lFirst, &lLast);
+    return IntStretchSpanOverlaps(lFirst, lLast, lClipStart, lClipEnd);
+}
+
+/* A source rectangle fails when one of its spans is wider than the limit and it overlaps the source surface */
+static
+BOOL
+IntStretchBltSourceRejected(
+    _In_ LONG xSrc,
+    _In_ LONG cxSrc,
+    _In_ LONG ySrc,
+    _In_ LONG cySrc,
+    _In_ const SIZEL *psizl)
+{
+    LONG xFirst, xLast, yFirst, yLast;
+
+    IntWrapStretchSpan(xSrc, cxSrc, &xFirst, &xLast);
+    IntWrapStretchSpan(ySrc, cySrc, &yFirst, &yLast);
+    if (IntStretchSpanWidth(xFirst, xLast) <= MAX_STRETCH_EXTENT &&
+        IntStretchSpanWidth(yFirst, yLast) <= MAX_STRETCH_EXTENT)
+    {
+        return FALSE;
+    }
+    return IntStretchSpanOverlaps(xFirst, xLast, 0, psizl->cx) &&
+           IntStretchSpanOverlaps(yFirst, yLast, 0, psizl->cy);
+}
+
+/* A source span reaching outside the surface is clipped to it, and the clipped piece takes the matching
+   share of the well-ordered destination span, whatever the mirroring; the piece keeps the orientation */
+BOOL
+IntClipStretchSourceSpan(
+    _Inout_ LONG *plDst0,
+    _Inout_ LONG *plDst1,
+    _Inout_ LONG *plSrc0,
+    _Inout_ LONG *plSrc1,
+    _In_ LONG lSize)
+{
+    BOOL bDstFlip = (*plDst0 > *plDst1), bSrcFlip = (*plSrc0 > *plSrc1);
+    LONGLONG d0 = bDstFlip ? *plDst1 : *plDst0, d1 = bDstFlip ? *plDst0 : *plDst1;
+    LONGLONG s0 = bSrcFlip ? *plSrc1 : *plSrc0, s1 = bSrcFlip ? *plSrc0 : *plSrc1;
+    LONGLONG cxDst = d1 - d0, cxSrc = s1 - s0, c0, c1, p0, p1;
+
+    if (cxDst <= 0 || cxSrc <= 0 || (s0 >= 0 && s1 <= lSize))
+        return TRUE;
+
+    c0 = max(s0, 0);
+    c1 = min(s1, (LONGLONG)lSize);
+    if (c0 >= c1)
+        return FALSE;
+
+    /* A shrinking axis keeps the whole span; its cells whose sample lies outside the surface are not drawn */
+    if (cxDst < cxSrc)
+        return TRUE;
+
+    p0 = d0 - IntFloorDiv(-(2 * (c0 - s0) * cxDst - cxSrc), 2 * cxSrc);
+    p1 = d0 + IntFloorDiv((c1 - s0) * cxDst, cxSrc);
+    if (p0 >= p1)
+        return FALSE;
+    ASSERT(p0 >= d0 && p1 <= d1);
+
+    *plDst0 = (LONG)(bDstFlip ? p1 : p0);
+    *plDst1 = (LONG)(bDstFlip ? p0 : p1);
+    *plSrc0 = (LONG)(bSrcFlip ? c1 : c0);
+    *plSrc1 = (LONG)(bSrcFlip ? c0 : c1);
+    return TRUE;
+}
+
 BOOL
 NTAPI
 GreStretchBltMask(
@@ -1336,6 +1485,8 @@ GreStretchBltMask(
     BOOL UsesMask;
     ROP4 rop4;
     BOOL Case0000, Case0101, Case1010, CaseExcept;
+    BOOL bHugeDest, bHugeSrc;
+    BOOL bSampled;
 
     rop4 = WIN32_ROP4_TO_ENG_ROP4(dwRop4);
 
@@ -1388,11 +1539,49 @@ GreStretchBltMask(
         }
     }
 
+    /* Oversized extents fail only when their wrapped spans reach the surface; otherwise nothing is drawn */
+    /* FIXME: the span rules are measured with the identity mapping only */
+    bHugeDest = WidthDest < -MAX_STRETCH_EXTENT || WidthDest > MAX_STRETCH_EXTENT ||
+                HeightDest < -MAX_STRETCH_EXTENT || HeightDest > MAX_STRETCH_EXTENT;
+    bHugeSrc = UsesSource &&
+               (WidthSrc < -MAX_STRETCH_EXTENT || WidthSrc > MAX_STRETCH_EXTENT ||
+                HeightSrc < -MAX_STRETCH_EXTENT || HeightSrc > MAX_STRETCH_EXTENT);
+    if (bHugeDest)
+    {
+        if (DCDest->fs & DC_DIRTY_RAO)
+            CLIPPING_UpdateGCRegion(DCDest);
+        Status = !IntStretchBltSpanReaches(XOriginDest, WidthDest, DCDest->ptlDCOrig.x,
+                                           DCDest->co.rclBounds.left, DCDest->co.rclBounds.right) ||
+                 !IntStretchBltSpanReaches(YOriginDest, HeightDest, DCDest->ptlDCOrig.y,
+                                           DCDest->co.rclBounds.top, DCDest->co.rclBounds.bottom);
+    }
+    else if (bHugeSrc)
+    {
+        Status = !DCSrc->dclevel.pSurface ||
+                 !IntStretchBltSourceRejected(XOriginSrc, WidthSrc, YOriginSrc, HeightSrc,
+                                              &DCSrc->dclevel.pSurface->SurfObj.sizlBitmap);
+    }
+    else
+    {
+        Status = TRUE;
+    }
+
+    if (bHugeDest || bHugeSrc ||
+        XOriginDest < MIN_COORD || XOriginDest > MAX_COORD ||
+        YOriginDest < MIN_COORD || YOriginDest > MAX_COORD ||
+        XOriginSrc < MIN_COORD || XOriginSrc > MAX_COORD ||
+        YOriginSrc < MIN_COORD || YOriginSrc > MAX_COORD)
+    {
+        goto unlock;
+    }
+    Status = FALSE;
 
     Case0000 = ((WidthDest < 0) && (HeightDest < 0) && (WidthSrc < 0) && (HeightSrc < 0));
     Case0101 = ((WidthDest < 0) && (HeightDest > 0) && (WidthSrc < 0) && (HeightSrc > 0));
     Case1010 = ((WidthDest > 0) && (HeightDest < 0) && (WidthSrc > 0) && (HeightSrc < 0));
-    CaseExcept = (Case0000 || Case0101 || Case1010);
+    /* Paired negative extents copy without the mirror shift only when nothing is stretched */
+    CaseExcept = (Case0000 || Case0101 || Case1010) &&
+                 (abs(WidthDest) == abs(WidthSrc)) && (abs(HeightDest) == abs(HeightSrc));
 
     pdcattr = DCDest->pdcattr;
 
@@ -1414,6 +1603,11 @@ GreStretchBltMask(
     }
 
     IntLPtoDP(DCDest, (LPPOINT)&DestRect, 2);
+    if (!IntIsDeviceSpaceRect(&DestRect))
+    {
+        Status = TRUE;
+        goto unlock;
+    }
 
     DestRect.left   += DCDest->ptlDCOrig.x;
     DestRect.top    += DCDest->ptlDCOrig.y;
@@ -1469,12 +1663,25 @@ GreStretchBltMask(
     if (UsesSource)
     {
         IntLPtoDP(DCSrc, (LPPOINT)&SourceRect, 2);
+        if (!IntIsDeviceSpaceRect(&SourceRect))
+        {
+            Status = TRUE;
+            goto unlock;
+        }
 
         SourceRect.left   += DCSrc->ptlDCOrig.x;
         SourceRect.top    += DCSrc->ptlDCOrig.y;
         SourceRect.right  += DCSrc->ptlDCOrig.x;
         SourceRect.bottom += DCSrc->ptlDCOrig.y;
     }
+
+    /* bSampled is cleared when no destination pixel samples the source surface */
+    /* TODO: clip masked stretches too, shifting the mask origin with the source */
+    bSampled = !UsesSource || UsesMask || !DCSrc->dclevel.pSurface ||
+               (IntClipStretchSourceSpan(&DestRect.left, &DestRect.right, &SourceRect.left, &SourceRect.right,
+                                         DCSrc->dclevel.pSurface->SurfObj.sizlBitmap.cx) &&
+                IntClipStretchSourceSpan(&DestRect.top, &DestRect.bottom, &SourceRect.top, &SourceRect.bottom,
+                                         DCSrc->dclevel.pSurface->SurfObj.sizlBitmap.cy));
 
     BrushOrigin = DCDest->ptlFillOrigin;
 
@@ -1526,7 +1733,11 @@ GreStretchBltMask(
           DestRect.left, DestRect.top, DestRect.right, DestRect.bottom);
 
     /* Perform the bitblt operation */
-    if (!UsesSource && !UsesMask)
+    if (!bSampled)
+    {
+        Status = TRUE;
+    }
+    else if (!UsesSource && !UsesMask)
     {
         /* Pattern and destination rops involve no source, so there is
            nothing to stretch: this is a plain rect operation */
@@ -1571,6 +1782,7 @@ GreStretchBltMask(
 
 failed:
     DC_vFinishBlit(DCDest, DCSrc);
+unlock:
     if (UsesSource)
     {
         DC_UnlockDc(DCSrc);
@@ -1721,6 +1933,7 @@ IntPatBlt(
     DC_vPrepareDCsForBlit(pdc, &DestRect, NULL, NULL);
 
     psurf = pdc->dclevel.pSurface;
+    ASSERT(psurf != NULL);
 
     ret = IntEngBitBlt(&psurf->SurfObj,
                        NULL,
@@ -1759,7 +1972,7 @@ IntGdiPolyPatBlt(
         return FALSE;
     }
 
-    if (pdc->dctype == DCTYPE_INFO)
+    if ((pdc->dctype == DCTYPE_INFO) || (pdc->dclevel.pSurface == NULL))
     {
         DC_UnlockDc(pdc);
         /* Yes, Windows really returns TRUE in this case */
@@ -1775,6 +1988,8 @@ IntGdiPolyPatBlt(
         {
             /* Initialize a brush object */
             EBRUSHOBJ_vInitFromDC(&eboFill, pbrush, pdc);
+            if (pRects->hBrush == StockObjects[DC_BRUSH])
+                EBRUSHOBJ_vSetSolidRGBColor(&eboFill, pdc->pdcattr->crBrushClr);
 
             IntPatBlt(
                 pdc,

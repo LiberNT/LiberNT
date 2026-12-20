@@ -809,3 +809,23 @@ IoRequestDeviceEject(
                         NULL,
                         NULL);
 }
+
+NTSTATUS
+NTAPI
+IoRequestDeviceEjectEx(
+    _In_ PDEVICE_OBJECT PhysicalDeviceObject,
+    _In_opt_ PIO_DEVICE_EJECT_CALLBACK Callback,
+    _In_opt_ PVOID Context,
+    _In_opt_ PDRIVER_OBJECT DriverObject)
+{
+    UNREFERENCED_PARAMETER(DriverObject);
+
+    if (IopGetDeviceNode(PhysicalDeviceObject) == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    PiQueueDeviceAction(PhysicalDeviceObject, PiActionEjectDevice, NULL, NULL);
+    /* TODO: the callback is told the request was queued, not how the eject ended */
+    if (Callback != NULL)
+        Callback(STATUS_SUCCESS, Context);
+    return STATUS_SUCCESS;
+}

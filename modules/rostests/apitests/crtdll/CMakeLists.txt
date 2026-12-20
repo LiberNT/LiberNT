@@ -18,6 +18,7 @@ list(APPEND SOURCE_CRTDLL
     ../crt/strtoul.c
     ../crt/system.c
     ../crt/wcstombs.c
+    ../crt/wcsstr.c
     ../crt/wcstoul.c
     ../crt/wctomb.c
 )

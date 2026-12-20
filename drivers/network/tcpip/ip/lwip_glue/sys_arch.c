@@ -6,11 +6,14 @@
 
 static LIST_ENTRY ThreadListHead;
 static KSPIN_LOCK ThreadListLock;
-static ERESOURCE GlobalLock;
+static KSPIN_LOCK GlobalLock;
+static ULONG GlobalLockOwner = MAXULONG;
+static KIRQL GlobalLockIrql;
 static ULONG GlobalLockLevel = 0;
 
 KEVENT TerminationEvent;
 NPAGED_LOOKASIDE_LIST QueueEntryLookasideList;
+static NPAGED_LOOKASIDE_LIST MessageContainerLookasideList;
 
 static LARGE_INTEGER StartSystemTime;
 static ULONGLONG StartTick;
@@ -40,18 +43,43 @@ LibSysNowToSystemTime(u32_t Tick)
 void
 sys_arch_protect(sys_prot_t *lev)
 {
-    /* Acquire the global resource to prevent other CPUs from running */
-    ExEnterCriticalRegionAndAcquireResourceExclusive(&GlobalLock);
+    ULONG Processor;
+    KIRQL OldIrql;
+
+    /* lwIP nests this protection and takes it up to DISPATCH_LEVEL, so it is a spin lock the holding processor re-enters */
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    Processor = KeGetCurrentProcessorNumberEx(NULL);
+    if (*(volatile ULONG *)&GlobalLockOwner != Processor)
+    {
+        KeAcquireSpinLockAtDpcLevel(&GlobalLock);
+        ASSERT(GlobalLockLevel == 0);
+        ASSERT(GlobalLockOwner == MAXULONG);
+        GlobalLockOwner = Processor;
+        GlobalLockIrql = OldIrql;
+    }
+    else
+    {
+        ASSERT(OldIrql == DISPATCH_LEVEL);
+        ASSERT(GlobalLockLevel > 0);
+    }
     *lev = ++GlobalLockLevel;
 }
 
 void
 sys_arch_unprotect(sys_prot_t lev)
 {
-    /* Release the global resource */
-    ASSERT((GlobalLockLevel > 0) && (lev == GlobalLockLevel));
-    GlobalLockLevel--;
-    ExReleaseResourceAndLeaveCriticalRegion(&GlobalLock);
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(GlobalLockOwner == KeGetCurrentProcessorNumberEx(NULL));
+    ASSERT(GlobalLockLevel > 0);
+    ASSERT(lev == GlobalLockLevel);
+    if (--GlobalLockLevel == 0)
+    {
+        KIRQL OldIrql = GlobalLockIrql;
+
+        GlobalLockOwner = MAXULONG;
+        KeReleaseSpinLock(&GlobalLock, OldIrql);
+    }
 }
 
 err_t
@@ -168,13 +196,15 @@ sys_mbox_free(sys_mbox_t *mbox)
     sys_mbox_set_invalid(mbox);
 }
 
-void
-sys_mbox_post(sys_mbox_t *mbox, void *msg)
+static
+BOOLEAN
+sys_mbox_enqueue(sys_mbox_t *mbox, void *msg)
 {
     PLWIP_MESSAGE_CONTAINER Container;
 
-    Container = ExAllocatePool(NonPagedPool, sizeof(*Container));
-    ASSERT(Container);
+    Container = ExAllocateFromNPagedLookasideList(&MessageContainerLookasideList);
+    if (!Container)
+        return FALSE;
 
     Container->Message = msg;
 
@@ -183,6 +213,17 @@ sys_mbox_post(sys_mbox_t *mbox, void *msg)
                                 &mbox->Lock);
 
     KeReleaseSemaphore(&mbox->Semaphore, IO_NO_INCREMENT, 1, FALSE);
+    return TRUE;
+}
+
+void
+sys_mbox_post(sys_mbox_t *mbox, void *msg)
+{
+    BOOLEAN Posted;
+
+    Posted = sys_mbox_enqueue(mbox, msg);
+    /* FIXME: lwIP gives a post no way to fail, so a container allocation failure loses the message */
+    ASSERT(Posted);
 }
 
 u32_t
@@ -219,7 +260,7 @@ sys_arch_mbox_fetch(sys_mbox_t *mbox, void **msg, u32_t timeout)
 
         Container = CONTAINING_RECORD(Entry, LWIP_MESSAGE_CONTAINER, ListEntry);
         Message = Container->Message;
-        ExFreePool(Container);
+        ExFreeToNPagedLookasideList(&MessageContainerLookasideList, Container);
 
         if (msg)
             *msg = Message;
@@ -256,9 +297,7 @@ sys_arch_mbox_tryfetch(sys_mbox_t *mbox, void **msg)
 err_t
 sys_mbox_trypost(sys_mbox_t *mbox, void *msg)
 {
-    sys_mbox_post(mbox, msg);
-
-    return ERR_OK;
+    return sys_mbox_enqueue(mbox, msg) ? ERR_OK : ERR_MEM;
 }
 
 VOID
@@ -317,6 +356,7 @@ sys_init(void)
 {
     KeInitializeSpinLock(&ThreadListLock);
     InitializeListHead(&ThreadListHead);
+    KeInitializeSpinLock(&GlobalLock);
 
     KeQuerySystemTime(&StartSystemTime);
     StartTick = KeQueryInterruptTime() / 10000;
@@ -330,6 +370,14 @@ sys_init(void)
                                     sizeof(QUEUE_ENTRY),
                                     LWIP_QUEUE_TAG,
                                     0);
+    ExInitializeNPagedLookasideList(&MessageContainerLookasideList,
+                                    NULL,
+                                    NULL,
+                                    0,
+                                    sizeof(LWIP_MESSAGE_CONTAINER),
+                                    LWIP_MESSAGE_TAG,
+                                    0);
+    LibMemInitialize();
 }
 
 void
@@ -362,26 +410,30 @@ sys_shutdown(void)
     }
 
     ExDeleteNPagedLookasideList(&QueueEntryLookasideList);
+    ExDeleteNPagedLookasideList(&MessageContainerLookasideList);
+    LibMemShutdown();
 }
 
-static PKTHREAD LibTCPCoreOwner;
+static PVOID volatile LibTCPCoreOwner;
 
 void
 LibTCPLockCore(void)
 {
     sys_mutex_lock(&lock_tcpip_core);
-    LibTCPCoreOwner = KeGetCurrentThread();
+    ASSERT(ReadPointerAcquire(&LibTCPCoreOwner) == NULL);
+    WritePointerRelease(&LibTCPCoreOwner, KeGetCurrentThread());
 }
 
 void
 LibTCPUnlockCore(void)
 {
-    LibTCPCoreOwner = NULL;
+    ASSERT(LibTCPCoreHeld());
+    WritePointerRelease(&LibTCPCoreOwner, NULL);
     sys_mutex_unlock(&lock_tcpip_core);
 }
 
 BOOLEAN
 LibTCPCoreHeld(void)
 {
-    return LibTCPCoreOwner == KeGetCurrentThread();
+    return ReadPointerAcquire(&LibTCPCoreOwner) == KeGetCurrentThread();
 }

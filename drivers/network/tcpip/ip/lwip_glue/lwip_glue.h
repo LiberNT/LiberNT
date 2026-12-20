@@ -20,6 +20,7 @@ typedef struct _QUEUE_ENTRY
     ULONG Offset;
     ULONG UrgentOffset;
     BOOLEAN Urgent;
+    BOOLEAN Injected;
     LIST_ENTRY ListEntry;
 } QUEUE_ENTRY, *PQUEUE_ENTRY;
 
@@ -125,6 +126,8 @@ err_t       LibTCPGetPeerName(PTCP_PCB pcb, ip_addr_t *const ipaddr, u16_t *cons
 err_t       LibTCPGetHostName(PTCP_PCB pcb, ip_addr_t *const ipaddr, u16_t *const port);
 void        LibTCPAccept(PTCP_PCB pcb, struct tcp_pcb *listen_pcb, void *arg);
 void        LibTCPWfpEstablish(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb, BOOLEAN Outbound);
+VOID        LibTCPWfpFlushInjections(PCONNECTION_ENDPOINT Connection, NTSTATUS Status);
+PCONNECTION_ENDPOINT TCPReferenceWfpConnection(ULONG64 EndpointId);
 NTSTATUS    LibTCPDeferAcceptLocked(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb);
 void        LibTCPDrainPendingAccept(PCONNECTION_ENDPOINT Connection);
 void        LibTCPSetNoDelay(PTCP_PCB pcb, BOOLEAN Set);
@@ -199,6 +202,8 @@ NTSTATUS LibIP6SetNeighbor(struct _IP6_NEIGHBOR_SET *Request);
 NTSTATUS LibIP6GetBestRoute(struct _IP6_BEST_ROUTE *Request);
 NTSTATUS LibIP6RoutePktInfo(const ip6_addr_t *Source, ULONG Index, const ip6_addr_t *Destination, struct netif **Netif);
 void LibIPShutdown(void);
+void LibMemInitialize(void);
+void LibMemShutdown(void);
 LONGLONG LibSysNowToSystemTime(u32_t Tick);
 
 #endif

@@ -39,6 +39,7 @@
 #include <freerdp/channels/channels.h>
 #include <freerdp/channels/drdynvc.h>
 #include <freerdp/server/disp.h>
+#include <freerdp/session.h>
 #include <ntsecapi.h>
 #include <cfgmgr32.h>
 #include "transfer.h"
@@ -81,6 +82,7 @@ static BOOL AddressAdded;
 #define TILE_HEIGHT 64
 #define TILE_BYTES (TILE_WIDTH * TILE_HEIGHT * 4 + 2)
 #define AGENT_STATUS_INTERVAL 500
+#define PRE_AUTH_LIMIT 30000
 
 typedef struct DESKTOP_CONTEXT
 {
@@ -88,6 +90,7 @@ typedef struct DESKTOP_CONTEXT
     BOOL Authorized, Active, Suppressed, Refresh, NlaLogon;
     char NlaUser[128], NlaDomain[256], NlaPassword[256];
     BYTE NlaSid[SECURITY_MAX_SID_SIZE];
+    HANDLE NlaToken;
     int Width, Height, ClientWidth, ClientHeight, TileColumns, TileRows;
     HDC ScreenDC, MemoryDC;
     HBITMAP Bitmap;
@@ -98,7 +101,6 @@ typedef struct DESKTOP_CONTEXT
     GFX_TILE *GfxTiles;
     AGENT *Agent;
     LONG Owner;
-    BOOL TakenOver;
     ULONG Serial;
     AGENT_FRAME_REPLY Frame;
     AGENT_POINTER_REPLY *PointerReply;
@@ -110,7 +112,7 @@ typedef struct DESKTOP_CONTEXT
     RDP_TRANSFER *Transfer;
     DispServerContext *Disp;
     RDP_GFX *Gfx;
-    BOOL GfxTried, Deferred;
+    BOOL GfxTried, Deferred, Asking;
     RECT RefreshRect;
     FRAME_MOVE Moves[RDPVDD_FRAME_MAX_MOVES];
     UINT32 MoveCount;
@@ -387,7 +389,9 @@ static BOOL Logon(freerdp_peer *peer, const SEC_WINNT_AUTH_IDENTITY *identity, B
     {
         ctx->NlaLogon = RemoteLogonAllowed(token) && TokenUserSid(token, ctx->NlaSid, sizeof(ctx->NlaSid));
         if (!ctx->NlaLogon) SetLastError(ERROR_LOGON_TYPE_NOT_GRANTED);
-        CloseHandle(token);
+        if (ctx->NlaToken) CloseHandle(ctx->NlaToken);
+        ctx->NlaToken = ctx->NlaLogon ? token : NULL;
+        if (!ctx->NlaLogon) CloseHandle(token);
     }
     if (ctx->NlaLogon)
     {
@@ -400,20 +404,35 @@ static BOOL Logon(freerdp_peer *peer, const SEC_WINNT_AUTH_IDENTITY *identity, B
     return ctx->NlaLogon;
 }
 
-static UINT32 AttachAgent(DESKTOP_CONTEXT *ctx)
+static UINT32 AttachAgent(DESKTOP_CONTEXT *ctx, BOOL askIfBusy, UINT32 dropInfo)
 {
     rdpSettings *settings = ctx->rdp.settings;
     AGENT_ATTACH_REQUEST *request;
     AGENT_FRAME_REPLY *reply = &ctx->Frame;
     WCHAR user[ARRAYSIZE(request->UserName)];
     DWORD read;
+    BOOL signingIn;
     UINT32 error = ERRINFO_CLOSE_STACK_ON_DRIVER_FAILURE;
     if (!MultiByteToWideChar(CP_UTF8, 0, ctx->NlaUser, -1, user, ARRAYSIZE(user)))
         return ERRINFO_SERVER_DENIED_CONNECTION;
-    ctx->Agent = BrokerConnect(ctx->NlaSid, user);
-    if (!ctx->Agent) return ERRINFO_SERVER_DENIED_CONNECTION;
     request = calloc(1, sizeof(*request));
     if (!request) return ERRINFO_OUT_OF_MEMORY;
+    ctx->Agent = BrokerConnect(ctx->NlaSid, user);
+    if (ctx->Agent && askIfBusy && AgentBusy(ctx->Agent))
+    {
+        request->Flags = AGENT_ATTACH_BUSY;
+        request->BusyMinutes = AgentBusyMinutes(ctx->Agent);
+        Log("Session %lu is busy for %s; its client is asked in a session of its own", AgentSession(ctx->Agent),
+            ctx->NlaUser);
+        BrokerDisconnect(ctx->Agent);
+        ctx->Agent = BrokerConnectQuestion(ctx->NlaSid, user, LOGON_MSG_SESSION_BUSY_OPTIONS, LOGON_WARNING);
+        ctx->Asking = ctx->Agent != NULL;
+    }
+    if (!ctx->Agent)
+    {
+        free(request);
+        return ERRINFO_SERVER_DENIED_CONNECTION;
+    }
     request->Code = AGENT_ATTACH;
     request->ClientWidth = ctx->ClientWidth;
     request->ClientHeight = ctx->ClientHeight;
@@ -422,7 +441,9 @@ static UINT32 AttachAgent(DESKTOP_CONTEXT *ctx)
     CopySid(sizeof(request->Sid), request->Sid, ctx->NlaSid);
     lstrcpynW(request->UserName, user, ARRAYSIZE(request->UserName));
     MultiByteToWideChar(CP_UTF8, 0, ctx->NlaDomain, -1, request->Domain, ARRAYSIZE(request->Domain) - 1);
-    MultiByteToWideChar(CP_UTF8, 0, ctx->NlaPassword, -1, request->Password, ARRAYSIZE(request->Password) - 1);
+    if (!ctx->Asking)
+        MultiByteToWideChar(CP_UTF8, 0, ctx->NlaPassword, -1, request->Password, ARRAYSIZE(request->Password) - 1);
+    signingIn = AgentSignInBegin(ctx->Agent);
     if (AgentEnter(ctx->Agent, 0))
     {
         if (AgentWrite(ctx->Agent, request, sizeof(*request)) &&
@@ -432,9 +453,10 @@ static UINT32 AttachAgent(DESKTOP_CONTEXT *ctx)
             else AgentAbandon(ctx->Agent);
         }
         if (!error && !MapSurface(ctx, reply)) error = ERRINFO_CLOSE_STACK_ON_DRIVER_FAILURE;
-        if (!error) ctx->Owner = AgentTakeOver(ctx->Agent);
+        if (!error) ctx->Owner = AgentTakeOver(ctx->Agent, dropInfo);
         AgentLeave(ctx->Agent);
     }
+    AgentSignInEnd(ctx->Agent, signingIn);
     SecureZeroMemory(request, sizeof(*request));
     free(request);
     if (error == ERRINFO_SERVER_DENIED_CONNECTION && reply->ConsoleStatus == ERROR_ACCESS_DENIED)
@@ -442,24 +464,57 @@ static UINT32 AttachAgent(DESKTOP_CONTEXT *ctx)
     return error;
 }
 
+static void DetachAgent(DESKTOP_CONTEXT *ctx);
+static void SendLogonInfo(DESKTOP_CONTEXT *ctx, logon_info_ex *info);
+
+static BOOL AnswerBusySession(DESKTOP_CONTEXT *ctx)
+{
+    ULONG answer = ctx->Frame.BusyAnswer;
+    UINT32 error;
+    if (answer == AGENT_BUSY_ASKING) return TRUE;
+    ctx->Asking = FALSE;
+    Log("Peer %s answered the busy session question: %lu", ctx->rdp.peer->hostname, answer);
+    if (answer != AGENT_BUSY_YES)
+    {
+        AgentEndQuestion(ctx->Agent, answer == AGENT_BUSY_NO ? LOGON_MSG_SESSION_TERMINATE : 0, LOGON_WARNING,
+                         ERRINFO_LOGOFF_BY_USER);
+        return TRUE;
+    }
+    DetachAgent(ctx);
+    error = AttachAgent(ctx, FALSE, ERRINFO_LOGOFF_BY_USER);
+    if (!error)
+    {
+        logon_info_ex info = {0};
+        info.ErrorNotificationType = LOGON_MSG_SESSION_CONTINUE;
+        info.ErrorNotificationData = LOGON_WARNING;
+        SendLogonInfo(ctx, &info);
+        ctx->Refresh = TRUE;
+        ctx->PointerSent = FALSE;
+        return TRUE;
+    }
+    Log("Peer %s cannot take its busy session: 0x%08x", ctx->rdp.peer->hostname, error);
+    freerdp_set_error_info(ctx->rdp.rdp, error);
+    if (!freerdp_send_error_info(ctx->rdp.rdp)) Log("Cannot tell peer %s why it is disconnected", ctx->rdp.peer->hostname);
+    return FALSE;
+}
+
+static BOOL ProbeOpenH264(void)
+{
+    BOOL enabled = OpenH264Enabled(), loaded = enabled && OpenH264Load() != NULL;
+    if (enabled && !loaded) Log("OpenH264 is turned on, but its library is not Cisco's binary");
+    return loaded;
+}
+
 static BOOL OpenH264Ready(void)
 {
     static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
-    BOOL pending = FALSE, enabled, loaded;
-    PVOID context = NULL;
-    if (!InitOnceBeginInitialize(&once, 0, &pending, &context)) return FALSE;
-    if (!pending) return context != NULL;
-    enabled = OpenH264Enabled();
-    loaded = enabled && OpenH264Load() != NULL;
-    if (enabled && !loaded) Log("OpenH264 is turned on, but its library is not Cisco's binary");
-    InitOnceComplete(&once, 0, loaded ? (PVOID)1 : NULL);
-    return loaded;
+    return OpenH264Once(&once, ProbeOpenH264);
 }
 
 static BOOL StartTransfer(DESKTOP_CONTEXT *ctx)
 {
     if (!*TransferRoot || !WTSVirtualChannelManagerIsChannelJoined(ctx->Vcm, "rdpdr")) return TRUE;
-    ctx->Transfer = TransferStart(ctx->Vcm, &ctx->rdp, TransferRoot, Log);
+    ctx->Transfer = TransferStart(ctx->Vcm, &ctx->rdp, TransferRoot, ControllerMode ? NULL : ctx->NlaToken, Log);
     if (!ctx->Transfer) Log("File transfer channel failed to start");
     return ctx->Transfer != NULL;
 }
@@ -500,7 +555,7 @@ static BOOL PostConnect(freerdp_peer *peer)
         return FALSE;
     }
     ctx->Authorized = TRUE;
-    error = AttachAgent(ctx);
+    error = AttachAgent(ctx, TRUE, AGENT_DROP_SUPERSEDED);
     ForgetPassword(ctx);
     if (error)
     {
@@ -671,6 +726,13 @@ static BOOL ComposeMove(DESKTOP_CONTEXT *ctx, const FRAME_MOVE *move)
     return FALSE;
 }
 
+static void QueueMove(DESKTOP_CONTEXT *ctx, FRAME_MOVE *move)
+{
+    if (!FrameMoveClip(move, ctx->Width, ctx->Height) || ComposeMove(ctx, move)) return;
+    if (ctx->MoveCount == RDPVDD_FRAME_MAX_MOVES) memmove(ctx->Moves, ctx->Moves + 1, --ctx->MoveCount * sizeof(*move));
+    ctx->Moves[ctx->MoveCount++] = *move;
+}
+
 static void QueueMoves(DESKTOP_CONTEXT *ctx, const RDPVDD_MOVE *moves, UINT32 count)
 {
     UINT32 i;
@@ -680,9 +742,23 @@ static void QueueMoves(DESKTOP_CONTEXT *ctx, const RDPVDD_MOVE *moves, UINT32 co
         move.SourceLeft = moves[i].SourcePoint.x;
         move.SourceTop = moves[i].SourcePoint.y;
         move.Dest = moves[i].DestRect;
-        if (!FrameMoveClip(&move, ctx->Width, ctx->Height) || ComposeMove(ctx, &move)) continue;
-        if (ctx->MoveCount == RDPVDD_FRAME_MAX_MOVES) memmove(ctx->Moves, ctx->Moves + 1, --ctx->MoveCount * sizeof(move));
-        ctx->Moves[ctx->MoveCount++] = move;
+        QueueMove(ctx, &move);
+    }
+}
+
+/* Windows 11 sends text scrolled inside a window as surface copies; the remote display only reports window moves */
+static void QueueScrolls(DESKTOP_CONTEXT *ctx, const RECT *rects, UINT32 count)
+{
+    UINT32 i, j;
+    for (i = 0; i < count && i < RDPVDD_FRAME_MAX_RECTS; ++i)
+    {
+        FRAME_MOVE move;
+        RECT rect, overlap;
+        BOOL moved = FALSE;
+        if (!IntersectRect(&rect, &rects[i], &(RECT){0, 0, ctx->Width, ctx->Height})) continue;
+        for (j = 0; j < ctx->MoveCount && !moved; ++j) moved = IntersectRect(&overlap, &rect, &ctx->Moves[j].Dest);
+        if (!moved && FrameMoveFindScroll(ctx->Previous, ctx->Pixels, (UINT32)ctx->Width * 4, &rect, &move))
+            QueueMove(ctx, &move);
     }
 }
 
@@ -883,6 +959,7 @@ static BOOL ShowAgentFrame(DESKTOP_CONTEXT *ctx, const AGENT_FRAME_REPLY *frame,
     if (!frame->RectCount && !ctx->Refresh && !ctx->Deferred && IsRectEmpty(&ctx->RefreshRect)) return TRUE;
     for (i = 0; i < frame->RectCount && i < RDPVDD_FRAME_MAX_RECTS; ++i) MarkTiles(ctx, &frame->Rects[i]);
     QueueMoves(ctx, frame->Moves, frame->MoveCount);
+    if (GfxActive(ctx->Gfx) && !ctx->Refresh) QueueScrolls(ctx, frame->Rects, frame->RectCount);
     return SendDesktop(ctx, TRUE);
 }
 
@@ -921,7 +998,6 @@ static BOOL CaptureAgent(DESKTOP_CONTEXT *ctx, BOOL frame)
     if (ok && frame && reply->Status != AGENT_FRAME_GONE && !MapSurface(ctx, reply)) ok = FALSE;
     AgentLeave(ctx->Agent);
     if (!ok || !shown) return FALSE;
-    ctx->TakenOver = reply->TakenOver;
     if (!frame) return TRUE;
     if (reply->Status == AGENT_FRAME_GONE) return FALSE;
     if (reply->Status == AGENT_FRAME_CHANGED) ctx->PointerSent = TRUE;
@@ -948,6 +1024,8 @@ static void DetachAgent(DESKTOP_CONTEXT *ctx)
     FreeDesktopCapture(ctx);
     BrokerDisconnect(ctx->Agent);
     ctx->Agent = NULL;
+    ctx->Owner = 0;
+    ctx->Serial = 0;
 }
 
 static void ContextFree(freerdp_peer *peer, rdpContext *rdp)
@@ -956,6 +1034,7 @@ static void ContextFree(freerdp_peer *peer, rdpContext *rdp)
     (void)peer;
     SecureZeroMemory(ctx->NlaPassword, sizeof(ctx->NlaPassword));
     TransferStop(ctx->Transfer);
+    if (ctx->NlaToken) CloseHandle(ctx->NlaToken);
     disp_server_context_free(ctx->Disp);
     GfxFree(ctx->Gfx);
     freerdp_bitmap_planar_context_free(ctx->Planar);
@@ -969,17 +1048,43 @@ static void ContextFree(freerdp_peer *peer, rdpContext *rdp)
     free(ctx->PointerReply);
 }
 
+static void SendLogonInfo(DESKTOP_CONTEXT *ctx, logon_info_ex *info)
+{
+    info->haveErrorInfo = TRUE;
+    if (!ctx->rdp.update->SaveSessionInfo(&ctx->rdp, INFO_TYPE_LOGON_EXTENDED_INF, info))
+        Log("Cannot notify peer %s of logon event 0x%08x", ctx->rdp.peer->hostname, info->ErrorNotificationType);
+}
+
+/* Logon notifications tell the client about the question shown in its session (MS-RDPBCGR 2.2.10.1.1.4) */
+static void SendLogonNotice(DESKTOP_CONTEXT *ctx)
+{
+    logon_info_ex info = {0};
+    if (!ctx->Agent || !ctx->rdp.peer->activated ||
+        !AgentTakeNotice(ctx->Agent, &info.ErrorNotificationType, &info.ErrorNotificationData))
+        return;
+    SendLogonInfo(ctx, &info);
+}
+
 static BOOL Disconnected(DESKTOP_CONTEXT *ctx, const char *reason)
 {
     Log("Peer %s %s", ctx->rdp.peer->hostname, reason);
-    freerdp_set_error_info(ctx->rdp.rdp, ERRINFO_RPC_INITIATED_DISCONNECT);
+    SendLogonNotice(ctx);
+    freerdp_set_error_info(ctx->rdp.rdp, ctx->Agent ? AgentDropInfo(ctx->Agent) : ERRINFO_RPC_INITIATED_DISCONNECT);
     if (!freerdp_send_error_info(ctx->rdp.rdp)) Log("Cannot tell peer %s why it is disconnected", ctx->rdp.peer->hostname);
     return TRUE;
+}
+
+static VOID CALLBACK PreAuthExpired(PVOID arg, BOOLEAN fired)
+{
+    DESKTOP_CONTEXT *ctx = arg;
+    (void)fired;
+    if (!InterlockedCompareExchange((volatile LONG *)&ctx->Authorized, 0, 0)) SetEvent(freerdp_abort_event(&ctx->rdp));
 }
 
 static DWORD WINAPI ClientThread(void *arg)
 {
     freerdp_peer *peer = arg;
+    HANDLE timer = NULL;
     rdpSettings *settings;
     rdpPrivateKey *key;
     rdpCertificate *cert;
@@ -991,6 +1096,7 @@ static DWORD WINAPI ClientThread(void *arg)
     peer->ContextFree = ContextFree;
     if (!freerdp_peer_context_new(peer)) goto done;
     ctx = (DESKTOP_CONTEXT *)peer->context;
+    if (!CreateTimerQueueTimer(&timer, NULL, PreAuthExpired, ctx, PRE_AUTH_LIMIT, 0, WT_EXECUTEONLYONCE)) goto cleanup;
     if (!ControllerMode && !(ctx->PointerReply = malloc(sizeof(*ctx->PointerReply)))) goto cleanup;
     ctx->Vcm = WTSOpenServerA((LPSTR)peer->context);
     if (!ctx->Vcm) goto cleanup;
@@ -1005,8 +1111,7 @@ static DWORD WINAPI ClientThread(void *arg)
     if (!freerdp_settings_set_bool(settings, FreeRDP_RdpSecurity, FALSE) ||
         !freerdp_settings_set_bool(settings, FreeRDP_TlsSecurity, ControllerMode) ||
         !freerdp_settings_set_bool(settings, FreeRDP_NlaSecurity, !ControllerMode) ||
-        /* TODO: HYBRID_EX, which needs the Early User Authorization Result PDU from the FreeRDP server */
-        !freerdp_settings_set_bool(settings, FreeRDP_ExtSecurity, FALSE) ||
+        !freerdp_settings_set_bool(settings, FreeRDP_ExtSecurity, !ControllerMode) ||
         !freerdp_settings_set_bool(settings, FreeRDP_RemoteFxCodec, FALSE) ||
         !freerdp_settings_set_bool(settings, FreeRDP_NSCodec, FALSE) ||
         !freerdp_settings_set_bool(settings, FreeRDP_RefreshRect, TRUE) ||
@@ -1047,7 +1152,7 @@ static DWORD WINAPI ClientThread(void *arg)
             WTSVirtualChannelManagerGetDrdynvcState(ctx->Vcm) == DRDYNVC_STATE_READY) OpenGraphicsPipeline(ctx);
         if (!ControllerMode && ctx->Authorized && !ctx->Disp &&
             WTSVirtualChannelManagerGetDrdynvcState(ctx->Vcm) == DRDYNVC_STATE_READY) OpenDisplayControl(ctx);
-        if (!ctx->Authorized && GetTickCount() - started > 30000) break;
+        if (!ctx->Authorized && GetTickCount() - started > PRE_AUTH_LIMIT) break;
         capture = ctx->Active && peer->activated && Milliseconds() - lastFrame >= FrameInterval;
         if (capture) lastFrame = Milliseconds();
         if (ctx->Agent && (capture || Milliseconds() - lastStatus >= AGENT_STATUS_INTERVAL))
@@ -1055,13 +1160,15 @@ static DWORD WINAPI ClientThread(void *arg)
             lastStatus = Milliseconds();
             if (!CaptureAgent(ctx, capture && !ctx->Suppressed)) break;
         }
-        if (ctx->TakenOver && Disconnected(ctx, "disconnected by a sign-in at the console")) break;
+        if (ctx->Asking && ctx->Agent && !AnswerBusySession(ctx)) break;
+        SendLogonNotice(ctx);
         if (Superseded(ctx) && Disconnected(ctx, "replaced by a newer connection")) break;
         if (capture && ControllerMode && ctx->Authorized && !ctx->Suppressed && !CaptureConsole(ctx)) break;
     }
     timeEndPeriod(1);
     peer->Disconnect(peer);
 cleanup:
+    if (timer) DeleteTimerQueueTimer(NULL, timer, INVALID_HANDLE_VALUE);
     freerdp_peer_context_free(peer);
 done:
     freerdp_peer_free(peer);
@@ -1388,6 +1495,10 @@ static DWORD ReadFrameInterval(void)
 static BOOL RemoteDesktopAllowed(HKEY key)
 {
     DWORD deny = 1, size = sizeof(deny), type;
+#if DBG
+    /* Debugging mode has to keep the machine reachable, also when it was chosen in the boot menu */
+    if (BrokerKernelDebuggerOn()) return TRUE;
+#endif
     if (RegQueryValueExA(key, "fDenyTSConnections", NULL, &type, (BYTE *)&deny, &size) || type != REG_DWORD)
         deny = 1;
     return !deny;

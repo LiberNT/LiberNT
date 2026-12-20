@@ -323,8 +323,13 @@ KiInitializeKernelMachineDependent(
     ULONG NxFeatureBits;
 
     HvRecommendations = KiQueryHypervisorRecommendations(&HvPrivileges);
-    KiHvApicMsrs = (HvPrivileges & HV_ACCESS_INTR_CTRL_REGS) &&
-                   (HvRecommendations & (HV_APIC_ACCESS_RECOMMENDED | HV_X2APIC_MSRS_RECOMMENDED));
+    /* Like the HAL and Windows 11: the x2APIC EOI register when the hypervisor recommends the x2APIC registers
+     * (bit 8), even in xAPIC mode, and the synthetic one (bit 3) only otherwise. */
+    KiHvApicMsrs = !(HvRecommendations & HV_X2APIC_MSRS_RECOMMENDED) &&
+                   (HvPrivileges & HV_ACCESS_INTR_CTRL_REGS) &&
+                   (HvRecommendations & HV_APIC_ACCESS_RECOMMENDED);
+    if (HvRecommendations & HV_X2APIC_MSRS_RECOMMENDED)
+        KiX2ApicMsrs = TRUE;
     KiRelaxedTiming = (HvRecommendations & HV_RELAXED_TIMING_RECOMMENDED) != 0;
 
     KeI386CpuType = Prcb->CpuType;

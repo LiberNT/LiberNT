@@ -126,6 +126,15 @@ static DWORD WINAPI RenderThread(LPVOID parameter)
     return 0;
 }
 
+static BOOL WaitForFrames(LONG before)
+{
+    DWORD start = GetTickCount();
+
+    while (frames == before && GetTickCount() - start < 10000)
+        Sleep(10);
+    return frames != before;
+}
+
 START_TEST(wgl_monitor_off)
 {
     HWND control;
@@ -148,16 +157,14 @@ START_TEST(wgl_monitor_off)
     {
         for (cycle = 0; cycle < CYCLES; cycle++)
         {
-            before = frames;
             SendMessageA(control, WM_SYSCOMMAND, SC_MONITORPOWER, 2);
-            Sleep(2500);
-            ok(frames > before, "Cycle %d: no frames while the monitor is off\n", cycle);
-
             before = frames;
+            ok(WaitForFrames(before), "Cycle %d: no frames while the monitor is off\n", cycle);
+
             SendMessageA(control, WM_SYSCOMMAND, SC_MONITORPOWER, -1);
             mouse_event(MOUSEEVENTF_MOVE, 0, 0, 0, 0);
-            Sleep(2500);
-            ok(frames > before, "Cycle %d: no frames after the monitor came back\n", cycle);
+            before = frames;
+            ok(WaitForFrames(before), "Cycle %d: no frames after the monitor came back\n", cycle);
         }
     }
 

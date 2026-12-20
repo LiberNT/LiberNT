@@ -1892,7 +1892,7 @@ ExFatFastIoCheckIfPossible(
     UNREFERENCED_PARAMETER(IoStatus);
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (!Fcb || !Ccb || Ccb->CleanedUp ||
+    if (!Fcb || !Ccb || Ccb->CleanedUp || !Fcb->Vcb->Mounted ||
         Fcb->IsDirectory || Fcb->IsVolume || Fcb->DeletePending ||
         FileOffset->QuadPart < 0 || Length > MAXLONGLONG - FileOffset->QuadPart)
     {
@@ -1979,15 +1979,21 @@ ExFatReleaseFromReadAhead(
     ExReleaseResourceLite(&Fcb->MainResource);
 }
 
-VOID
+NTSTATUS
 NTAPI
-ExFatAcquireFileForNtCreateSection(
-    PFILE_OBJECT FileObject)
+ExFatPreAcquireForSectionSynchronization(
+    PFS_FILTER_CALLBACK_DATA Data,
+    PVOID *CompletionContext)
 {
-    PEXFAT_FCB Fcb = FileObject->FsContext;
+    PEXFAT_FCB Fcb = Data->FileObject->FsContext;
 
+    UNREFERENCED_PARAMETER(CompletionContext);
+    ASSERT(Data->Operation == FS_FILTER_ACQUIRE_FOR_SECTION_SYNCHRONIZATION);
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(&Fcb->MainResource, TRUE);
+    if (Data->Parameters.AcquireForSectionSynchronization.SyncType != SyncTypeCreateSection)
+        return STATUS_FSFILTER_OP_COMPLETED_SUCCESSFULLY;
+    return Fcb->ShareAccess.Writers ? STATUS_FILE_LOCKED_WITH_WRITERS : STATUS_FILE_LOCKED_WITH_ONLY_READERS;
 }
 
 VOID

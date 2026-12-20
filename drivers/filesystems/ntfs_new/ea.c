@@ -552,8 +552,6 @@ NTAPI
 NtfsFsdQueryEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
               _Inout_ PIRP Irp)
 {
-    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
     /* Overview:
      * Reads extended attributes of files.
      * See: https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-query-ea
@@ -639,8 +637,6 @@ NTAPI
 NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             _Inout_ PIRP Irp)
 {
-    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
     /* Overview:
      * Sets extended attributes of files.
      * See: https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-set-ea
@@ -823,7 +819,7 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     {
         InterlockedIncrement(&VolCB->DirGeneration);
         FileCB->EaIndex = 1;
-        FileObject->Flags |= FO_FILE_MODIFIED;
+        InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED);
     }
 
 Done:
@@ -835,6 +831,8 @@ Done:
     }
     if (Updates)
         ExFreePoolWithTag(Updates, TAG_NTFS);
+    if (NT_SUCCESS(Status) && UpdateCount != 0)
+        NtfsUsnPostChange(VolCB, FileCB, USN_REASON_EA_CHANGE, NULL);
     Irp->IoStatus.Status = Status;
     if (NT_SUCCESS(Status))
         Irp->IoStatus.Information = 0;

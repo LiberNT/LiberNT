@@ -436,6 +436,9 @@ Revision History:
 
     VOID DbgLogFlushInfo(PCLASS_PRIVATE_FDO_DATA FdoData, BOOLEAN IsIO, BOOLEAN IsFUA, BOOLEAN IsFlush)
     {
+        KIRQL oldIrql;
+
+        KeAcquireSpinLock(&FdoData->DbgFlushLock, &oldIrql);
 
         /*
          *  Reset all FUA/Flush logging fields.
@@ -487,6 +490,7 @@ Revision History:
             FdoData->DbgIOsSinceFlush = 0;
         }
 
+        KeReleaseSpinLock(&FdoData->DbgFlushLock, oldIrql);
     }
 
 

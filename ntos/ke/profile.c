@@ -38,7 +38,7 @@ KIRQL KiProfileIrql = PROFILE_LEVEL;
 
 /* The period the two sources the kernel can drive itself are asked for, in
    hundreds of nanoseconds. */
-ULONG KiProfileTimeInterval = 78125;
+ULONG KiProfileTimeInterval = 10000;
 ULONG KiProfileAlignmentFixupInterval = 78125;
 
 /* PRIVATE FUNCTIONS **********************************************************/

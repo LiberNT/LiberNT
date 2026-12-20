@@ -580,7 +580,7 @@ static struct fbo_entry *wined3d_context_gl_create_fbo_entry(const struct wined3
     struct fbo_entry *entry;
 
     entry = malloc(sizeof(*entry));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!entry)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1776,7 +1776,7 @@ void wined3d_context_gl_bind_dummy_textures(const struct wined3d_context_gl *con
         if (gl_info->supported[ARB_TEXTURE_MULTISAMPLE])
         {
             gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, textures->tex_2d_ms);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (gl_info->supported[EXT_TEXTURE_ARRAY])
 #endif
                 gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_2D_MULTISAMPLE_ARRAY, textures->tex_2d_ms_array);
@@ -1882,7 +1882,7 @@ HGLRC context_create_wgl_attribs(const struct wined3d_gl_info *gl_info, HDC hdc,
 static BOOL wined3d_context_gl_create_wgl_ctx(struct wined3d_context_gl *context_gl,
         struct wined3d_swapchain_gl *swapchain_gl, BOOL *new_drawable)
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     enum wined3d_swap_effect swap_effect = swapchain_gl->s.state.desc.swap_effect;
 #endif
     const struct wined3d_format *colour_format, *ds_format;
@@ -1902,7 +1902,7 @@ static BOOL wined3d_context_gl_create_wgl_ctx(struct wined3d_context_gl *context
     target = &context->current_rt.texture->resource;
     target_bind_flags = target->bind_flags;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     swap_effect_copy = true;
 #else
     swap_effect_copy = swap_effect == WINED3D_SWAP_EFFECT_COPY || swap_effect == WINED3D_SWAP_EFFECT_COPY_VSYNC;
@@ -2297,7 +2297,7 @@ void wined3d_context_gl_destroy(struct wined3d_context_gl *context_gl)
         /* Make a copy of gl_info for wined3d_context_gl_cleanup() use, the
          * one in wined3d_adapter may go away in the meantime. */
         gl_info = malloc(sizeof(*gl_info));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!gl_info)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2479,12 +2479,43 @@ void wined3d_context_gl_bind_bo(struct wined3d_context_gl *context_gl, GLenum bi
     GL_EXTCALL(glBindBuffer(binding, name));
 }
 
+static GLuint wined3d_dummy_texture_gl_name(const struct wined3d_dummy_textures *textures, GLenum target)
+{
+    switch (target)
+    {
+        case GL_TEXTURE_1D:
+            return textures->tex_1d;
+        case GL_TEXTURE_1D_ARRAY:
+            return textures->tex_1d_array;
+        case GL_TEXTURE_2D:
+            return textures->tex_2d;
+        case GL_TEXTURE_2D_ARRAY:
+            return textures->tex_2d_array;
+        case GL_TEXTURE_CUBE_MAP:
+            return textures->tex_cube;
+        case GL_TEXTURE_CUBE_MAP_ARRAY:
+            return textures->tex_cube_array;
+        case GL_TEXTURE_3D:
+            return textures->tex_3d;
+        case GL_TEXTURE_BUFFER:
+            return textures->tex_buffer;
+        case GL_TEXTURE_2D_MULTISAMPLE:
+            return textures->tex_2d_ms;
+        case GL_TEXTURE_2D_MULTISAMPLE_ARRAY:
+            return textures->tex_2d_ms_array;
+        default:
+            ERR("Unexpected texture target %#x.\n", target);
+            return 0;
+    }
+}
+
 void wined3d_context_gl_bind_texture(struct wined3d_context_gl *context_gl, GLenum target, GLuint name)
 {
     const struct wined3d_dummy_textures *textures = &wined3d_device_gl(context_gl->c.device)->dummy_textures;
     const struct wined3d_gl_info *gl_info = context_gl->gl_info;
     GLenum old_texture_type;
     unsigned int unit;
+    GLuint dummy_name;
 
     if (name)
         gl_info->gl_ops.gl.p_glBindTexture(target, name);
@@ -2495,49 +2526,20 @@ void wined3d_context_gl_bind_texture(struct wined3d_context_gl *context_gl, GLen
     old_texture_type = context_gl->texture_type[unit];
     if (old_texture_type != target)
     {
-        switch (old_texture_type)
-        {
-            case GL_NONE:
-                /* nothing to do */
-                break;
-            case GL_TEXTURE_1D:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_1D, textures->tex_1d);
-                break;
-            case GL_TEXTURE_1D_ARRAY:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_1D_ARRAY, textures->tex_1d_array);
-                break;
-            case GL_TEXTURE_2D:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_2D, textures->tex_2d);
-                break;
-            case GL_TEXTURE_2D_ARRAY:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_2D_ARRAY, textures->tex_2d_array);
-                break;
-            case GL_TEXTURE_CUBE_MAP:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_CUBE_MAP, textures->tex_cube);
-                break;
-            case GL_TEXTURE_CUBE_MAP_ARRAY:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, textures->tex_cube_array);
-                break;
-            case GL_TEXTURE_3D:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_3D, textures->tex_3d);
-                break;
-            case GL_TEXTURE_BUFFER:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_BUFFER, textures->tex_buffer);
-                break;
-            case GL_TEXTURE_2D_MULTISAMPLE:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, textures->tex_2d_ms);
-                break;
-            case GL_TEXTURE_2D_MULTISAMPLE_ARRAY:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_2D_MULTISAMPLE_ARRAY, textures->tex_2d_ms_array);
-                break;
-            default:
-                ERR("Unexpected texture target %#x.\n", old_texture_type);
-        }
+        if (old_texture_type != GL_NONE && (dummy_name = wined3d_dummy_texture_gl_name(textures, old_texture_type)))
+            gl_info->gl_ops.gl.p_glBindTexture(old_texture_type, dummy_name);
 
         context_gl->texture_type[unit] = target;
     }
 
     checkGLcall("bind texture");
+}
+
+void wined3d_context_gl_bind_dummy_texture(struct wined3d_context_gl *context_gl, GLenum target)
+{
+    const struct wined3d_dummy_textures *textures = &wined3d_device_gl(context_gl->c.device)->dummy_textures;
+
+    wined3d_context_gl_bind_texture(context_gl, target, wined3d_dummy_texture_gl_name(textures, target));
 }
 
 static void wined3d_context_gl_poll_fences(struct wined3d_context_gl *context_gl)

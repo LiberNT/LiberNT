@@ -31,7 +31,7 @@
 #define TMT_ENUM 200
 #define TMT_STOCKIMAGEFILE 3007
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Every name in these tables is ASCII */
 static int msstyles_ascii_compare(LPCWSTR first, LPCWSTR second)
 {
@@ -225,7 +225,7 @@ static const MSSTYLES_PROPERTY_MAP mapProperty[] = {
     {L"OFFSET", TMT_POSITION, TMT_OFFSET},
     {L"OFFSETTYPE", TMT_ENUM, TMT_OFFSETTYPE},
     {L"OPACITY", TMT_INT, TMT_OPACITY},
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {L"PADDEDBORDERWIDTH", TMT_SIZE, TMT_PADDEDBORDERWIDTH},
 #endif
     {L"POSITION", TMT_POSITION, TMT_POSITION},
@@ -1087,6 +1087,25 @@ static const MSSTYLES_CLASS_MAP classTaskbar[] = {
     {0, 0, L""}
 };
 
+static const MSSTYLES_CLASS_MAP classTextstyle[] = {
+    {TEXT_MAININSTRUCTION, 0, L"MAININSTRUCTION"},
+    {TEXT_INSTRUCTION, 0, L"INSTRUCTION"},
+    {TEXT_BODYTITLE, 0, L"BODYTITLE"},
+    {TEXT_BODYTEXT, 0, L"BODYTEXT"},
+    {TEXT_SECONDARYTEXT, 0, L"SECONDARYTEXT"},
+    {TEXT_HYPERLINKTEXT, 0, L"HYPERLINKTEXT"},
+    {TEXT_HYPERLINKTEXT, TS_HYPERLINK_NORMAL, L"NORMAL"},
+    {TEXT_HYPERLINKTEXT, TS_HYPERLINK_HOT, L"HOT"},
+    {TEXT_HYPERLINKTEXT, TS_HYPERLINK_PRESSED, L"PRESSED"},
+    {TEXT_HYPERLINKTEXT, TS_HYPERLINK_DISABLED, L"DISABLED"},
+    {TEXT_EXPANDED, 0, L"EXPANDED"},
+    {TEXT_LABEL, 0, L"LABEL"},
+    {TEXT_CONTROLLABEL, 0, L"CONTROLLABEL"},
+    {TEXT_CONTROLLABEL, TS_CONTROLLABEL_NORMAL, L"NORMAL"},
+    {TEXT_CONTROLLABEL, TS_CONTROLLABEL_DISABLED, L"DISABLED"},
+    {0, 0, L""}
+};
+
 static const MSSTYLES_CLASS_MAP classTaskdialog[] = {
     {TDLG_PRIMARYPANEL, 0, L"PRIMARYPANEL"},
     {TDLG_MAININSTRUCTIONPANE, 0, L"MAININSTRUCTIONPANE"},
@@ -1453,6 +1472,7 @@ static const MSSTYLES_CLASS_NAME mapClass[] = {
     {classTaskband, L"TASKBAND"},
     {classTaskbar, L"TASKBAR"},
     {classTaskdialog, L"TASKDIALOG"},
+    {classTextstyle, L"TEXTSTYLE"},
     {classToolbar, L"TOOLBAR"},
     {classTooltip, L"TOOLTIP"},
     {classTrackbar, L"TRACKBAR"},
@@ -1460,6 +1480,59 @@ static const MSSTYLES_CLASS_NAME mapClass[] = {
     {classTreeview, L"TREEVIEW"},
     {classWindow, L"WINDOW"}
 };
+
+#ifdef __LIBERNT__
+BOOL MSSTYLES_LookupPartStateNames(LPCWSTR pszClass, int iPartId, int iStateId, LPCWSTR *ppszPart, LPCWSTR *ppszState)
+{
+    unsigned int i;
+    const MSSTYLES_CLASS_MAP *map;
+
+    *ppszPart = NULL;
+    *ppszState = NULL;
+    if (!iPartId)
+    {
+        if (!iStateId)
+            return TRUE;
+        for (i = 0; i < ARRAY_SIZE(mapClass); i++)
+        {
+            if (lstrcmpiW(mapClass[i].pszClass, pszClass))
+                continue;
+            for (map = mapClass[i].lpMap; *map->szName && !*ppszState; map++)
+            {
+                const MSSTYLES_CLASS_MAP *first;
+
+                if (map->dwStateID != iStateId)
+                    continue;
+                for (first = mapClass[i].lpMap; *first->szName; first++)
+                {
+                    if (!lstrcmpiW(first->szName, map->szName))
+                        break;
+                }
+                if (first->dwStateID == iStateId)
+                    *ppszState = map->szName;
+            }
+            break;
+        }
+        return *ppszState != NULL;
+    }
+    for (i = 0; i < ARRAY_SIZE(mapClass); i++)
+    {
+        if (lstrcmpiW(mapClass[i].pszClass, pszClass))
+            continue;
+        for (map = mapClass[i].lpMap; *map->szName; map++)
+        {
+            if (map->dwPartID != iPartId)
+                continue;
+            if (map->dwStateID == 0 && !*ppszPart)
+                *ppszPart = map->szName;
+            else if (iStateId && map->dwStateID == iStateId && !*ppszState)
+                *ppszState = map->szName;
+        }
+        break;
+    }
+    return *ppszPart && (!iStateId || *ppszState);
+}
+#endif
 
 BOOL MSSTYLES_LookupPartState(LPCWSTR pszClass, LPCWSTR pszPart, LPCWSTR pszState, int *iPartId, int *iStateId)
 {
@@ -1513,7 +1586,7 @@ BOOL MSSTYLES_LookupPartState(LPCWSTR pszClass, LPCWSTR pszPart, LPCWSTR pszStat
 static int __cdecl msstyles_property_map_compare(const void *a, const void *b)
 {
     const MSSTYLES_PROPERTY_MAP *a_prop = a, *b_prop = b;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return msstyles_ascii_compare(a_prop->szPropertyName, b_prop->szPropertyName);
 #else
     INT size = ARRAY_SIZE(a_prop->szPropertyName);
@@ -1550,6 +1623,23 @@ BOOL MSSTYLES_LookupProperty(LPCWSTR pszPropertyName, int *dwPrimitive, int *dwI
     if (dwId) *dwId = found->dwPropertyID;
     return TRUE;
 }
+
+#ifdef __LIBERNT__
+LPCWSTR MSSTYLES_LookupPropertyName(int *dwPrimitive, int dwId)
+{
+    SIZE_T i;
+
+    for (i = 0; i < ARRAY_SIZE(mapProperty); i++)
+    {
+        if ((!*dwPrimitive || mapProperty[i].dwPrimitiveType == *dwPrimitive) && mapProperty[i].dwPropertyID == dwId)
+        {
+            *dwPrimitive = mapProperty[i].dwPrimitiveType;
+            return mapProperty[i].szPropertyName;
+        }
+    }
+    return NULL;
+}
+#endif
 
 /**********************************************************************
  *      MSSTYLES_LookupEnum

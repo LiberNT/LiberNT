@@ -231,6 +231,23 @@ KdLogDbgPrint(
     KdpAppendToLog(String->Buffer, String->Length);
 }
 
+VOID
+NTAPI
+KdpLogPrintMessage(
+    _In_ const STRING *String)
+{
+    CHAR Line[KDP_TIMESTAMP_BYTES + KDP_PRINT_MAX_BYTES];
+    USHORT Length = min(String->Length, KDP_PRINT_MAX_BYTES);
+    STRING Output;
+
+    if (String->Buffer == NULL || Length == 0)
+        return;
+
+    RtlCopyMemory(Line + KDP_TIMESTAMP_BYTES, String->Buffer, Length);
+    KdpStampLine(Line, Length, FALSE, &Output);
+    KdpAppendToLog(Output.Buffer, Output.Length);
+}
+
 /*
  * Hands the log to a reader from the beginning, oldest byte first. Returns how
  * much was copied and how many times the log has wrapped, which is how the
@@ -496,7 +513,7 @@ KdpPrintString(
 
     Data = *Output;
 
-    KdSendPacket(PACKET_TYPE_KD_DEBUG_IO, &Header, &Data, &KdpContext);
+    KdpDebugLink->Send(PACKET_TYPE_KD_DEBUG_IO, &Header, &Data, &KdpContext);
 
     /* A break-in may have arrived while the host was being told */
     if (KdpContext.KdpControlCPending)
@@ -543,7 +560,7 @@ KdpPromptString(
 
             Data = *PromptString;
 
-            KdSendPacket(PACKET_TYPE_KD_DEBUG_IO, &Header, &Data, &KdpContext);
+            KdpDebugLink->Send(PACKET_TYPE_KD_DEBUG_IO, &Header, &Data, &KdpContext);
             Ask = FALSE;
         }
 
@@ -555,7 +572,7 @@ KdpPromptString(
         Data.MaximumLength = ResponseString->MaximumLength;
         Data.Buffer = ResponseString->Buffer;
 
-        Status = KdReceivePacket(PACKET_TYPE_KD_DEBUG_IO,
+        Status = KdpDebugLink->Receive(PACKET_TYPE_KD_DEBUG_IO,
                                  &Header,
                                  &Data,
                                  &Length,

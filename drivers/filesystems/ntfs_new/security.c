@@ -219,8 +219,6 @@ NTAPI
 NtfsFsdQuerySecurity(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                      _Inout_ PIRP Irp)
 {
-    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
     PIO_STACK_LOCATION IrpSp;
     PFileContextBlock FileCB;
     PVolumeContextBlock VolCB;
@@ -370,8 +368,6 @@ NTAPI
 NtfsFsdSetSecurity(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                    _Inout_ PIRP Irp)
 {
-    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
     PIO_STACK_LOCATION IrpSp;
     PFileContextBlock FileCB;
     PVolumeContextBlock VolCB;
@@ -446,6 +442,8 @@ NtfsFsdSetSecurity(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     NtfsReleaseMetadata(VolCB);
     ExReleaseResourceLite(NtfsGetMainResource(FileCB));
     KeLeaveCriticalRegion();
+    if (NT_SUCCESS(Status))
+        NtfsUsnPostChange(VolCB, FileCB, USN_REASON_SECURITY_CHANGE, NULL);
 
 Done:
     Irp->IoStatus.Status = Status;

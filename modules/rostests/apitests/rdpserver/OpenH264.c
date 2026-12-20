@@ -135,10 +135,83 @@ static void TestLoad(void)
     }
 }
 
+typedef struct ONCE_CALL
+{
+    INIT_ONCE Once;
+    OPENH264_PROBE Probe;
+    BOOL Result;
+} ONCE_CALL;
+
+static LONG Probes;
+
+static BOOL ProbeLoaded(void)
+{
+    InterlockedIncrement(&Probes);
+    return TRUE;
+}
+
+static BOOL ProbeMissing(void)
+{
+    InterlockedIncrement(&Probes);
+    return FALSE;
+}
+
+static DWORD WINAPI CallOnce(PVOID parameter)
+{
+    ONCE_CALL *call = parameter;
+    call->Result = OpenH264Once(&call->Once, call->Probe);
+    return 0;
+}
+
+static void TestReservedBits(void)
+{
+    INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    BOOL pending = FALSE;
+    PVOID context = NULL;
+    ok(InitOnceBeginInitialize(&once, 0, &pending, NULL) && pending, "InitOnceBeginInitialize failed %lu\n", GetLastError());
+    SetLastError(0xdeadbeef);
+    ok(!InitOnceComplete(&once, 0, (PVOID)1), "a context with a reserved bit set completed the initialization\n");
+    ok(GetLastError() == ERROR_INVALID_PARAMETER, "error %lu\n", GetLastError());
+    ok(InitOnceComplete(&once, 0, &once), "an aligned context did not complete the initialization %lu\n", GetLastError());
+    ok(InitOnceBeginInitialize(&once, INIT_ONCE_CHECK_ONLY, &pending, &context) && !pending && context == &once,
+       "the initialization is not complete: pending %d context %p\n", pending, context);
+}
+
+static void TestOnce(ONCE_CALL *call, OPENH264_PROBE probe, BOOL expected)
+{
+    HANDLE thread;
+    UINT i;
+    InitOnceInitialize(&call->Once);
+    call->Probe = probe;
+    Probes = 0;
+    for (i = 1; i <= 2; ++i)
+    {
+        call->Result = !expected;
+        thread = CreateThread(NULL, 0, CallOnce, call, 0, NULL);
+        ok(thread != NULL, "CreateThread failed %lu\n", GetLastError());
+        if (!thread) return;
+        if (WaitForSingleObject(thread, 5000) != WAIT_OBJECT_0)
+        {
+            ok(FALSE, "call %u with a library that is %s did not return\n", i, expected ? "loaded" : "missing");
+            CloseHandle(thread);
+            return;
+        }
+        CloseHandle(thread);
+        ok(call->Result == expected, "call %u returned %d\n", i, call->Result);
+    }
+    ok(Probes == 1, "the library was probed %ld times\n", Probes);
+}
+
 START_TEST(OpenH264)
 {
     TestBinaries();
     TestSha256();
     TestUnpack();
     TestLoad();
+    TestReservedBits();
+    {
+        static ONCE_CALL loaded, missing;
+        TestOnce(&loaded, ProbeLoaded, TRUE);
+        TestOnce(&missing, ProbeMissing, FALSE);
+    }
 }

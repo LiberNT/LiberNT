@@ -39,6 +39,7 @@ CopyLoop (
     LARGE_INTEGER BytesCopied;
     DWORD CallbackReason;
     DWORD ProgressResult;
+    ULONG BytesToRead;
     BOOL EndOfFileFound;
 
     *KeepDest = FALSE;
@@ -76,7 +77,7 @@ CopyLoop (
                                                       BytesCopied,
                                                       SourceFileSize,
                                                       BytesCopied,
-                                                      0,
+                                                      1,
                                                       CallbackReason,
                                                       FileHandleSource,
                                                       FileHandleDest,
@@ -103,13 +104,22 @@ CopyLoop (
             }
             if (NT_SUCCESS(errCode))
             {
+                if (BytesCopied.QuadPart >= SourceFileSize.QuadPart)
+                {
+                    EndOfFileFound = TRUE;
+                    break;
+                }
+                BytesToRead = (ULONG)RegionSize;
+                if (SourceFileSize.QuadPart - BytesCopied.QuadPart < (LONGLONG)RegionSize)
+                    BytesToRead = (ULONG)(SourceFileSize.QuadPart - BytesCopied.QuadPart);
+
                 errCode = NtReadFile(FileHandleSource,
                                      NULL,
                                      NULL,
                                      NULL,
                                      (PIO_STATUS_BLOCK)&IoStatusBlock,
                                      lpBuffer,
-                                     RegionSize,
+                                     BytesToRead,
                                      NULL,
                                      NULL);
                 /* With sync read, 0 length + status success mean EOF:

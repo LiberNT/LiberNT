@@ -30,6 +30,7 @@ typedef struct _POP_SOURCE_BATTERY
     ULONG_PTR Information;
     ULONG Tag;
     ULONG PowerState;
+    ULONG Capacity;
     BOOLEAN Known;
     union
     {
@@ -44,6 +45,11 @@ static LIST_ENTRY PopSourceBatteries;
 static KGUARDED_MUTEX PopSourceLock;
 static PVOID PopSourceNotification;
 static ULONG PopSourceCurrent = PoAc;
+
+/* The batteries are queried while it is held, so their requests must still be able to complete */
+static KMUTEX PopSourceSaverLock;
+static ULONG PopSourceSaverStatus = MAXULONG;
+static PVOID PopSourceThresholdWatch;
 
 static
 VOID
@@ -136,6 +142,69 @@ PopSourceDecide(VOID)
     PopSetPowerSettingValue(&GUID_ACDC_POWER_SOURCE, PoAc, &Source, sizeof(Source));
 }
 
+/* Energy saver is on while the machine runs on battery power and the charge is at or below the threshold; 0 never engages it */
+/* TODO: Windows decides energy saver in the Power service, which has no counterpart here */
+/* FIXME: the threshold for mains power is not followed; energy saver engages on battery power only */
+static
+VOID
+PopSourceUpdateEnergySaver(VOID)
+{
+    SYSTEM_BATTERY_STATE State;
+    ULONG Threshold = 0, Percent = MAXULONG, Status, Legacy, Source;
+
+    PAGED_CODE();
+
+    KeWaitForSingleObject(&PopSourceSaverLock, Executive, KernelMode, FALSE, NULL);
+
+    RtlZeroMemory(&State, sizeof(State));
+    PopQueryBatteryState(&State);
+    if (State.BatteryPresent && State.MaxCapacity != 0)
+    {
+        Percent = (ULONG)((100ULL * min(State.RemainingCapacity, State.MaxCapacity) + State.MaxCapacity / 2) /
+                          State.MaxCapacity);
+    }
+    (VOID)PopReadPowerSetting(&GUID_ENERGY_SAVER_BATTERY_THRESHOLD, &Threshold, sizeof(Threshold));
+
+    KeAcquireGuardedMutex(&PopSourceLock);
+    Source = PopSourceCurrent;
+    KeReleaseGuardedMutex(&PopSourceLock);
+
+    Status = (Source == PoDc && Threshold != 0 && Percent <= Threshold) ? ENERGY_SAVER_HIGH_SAVINGS : ENERGY_SAVER_OFF;
+    if (Status != PopSourceSaverStatus)
+    {
+        if (PopSourceSaverStatus != MAXULONG)
+            DPRINT1("Energy saver %s: battery at %lu%%, threshold %lu%%\n", Status ? "on" : "off", Percent, Threshold);
+        PopSourceSaverStatus = Status;
+        Legacy = (Status != ENERGY_SAVER_OFF);
+        PopSetPowerSettingValue(&GUID_ENERGY_SAVER_STATUS, PoAc, &Status, sizeof(Status));
+        PopSetPowerSettingValue(&GUID_ENERGY_SAVER_STATUS, PoDc, &Status, sizeof(Status));
+        PopSetPowerSettingValue(&GUID_POWER_SAVING_STATUS, PoAc, &Legacy, sizeof(Legacy));
+        PopSetPowerSettingValue(&GUID_POWER_SAVING_STATUS, PoDc, &Legacy, sizeof(Legacy));
+    }
+
+    KeReleaseMutex(&PopSourceSaverLock, FALSE);
+}
+
+static
+NTSTATUS
+NTAPI
+PopSourceThresholdChanged(
+    _In_ LPCGUID SettingGuid,
+    _In_reads_bytes_(ValueLength) PVOID Value,
+    _In_ ULONG ValueLength,
+    _Inout_opt_ PVOID Context)
+{
+    UNREFERENCED_PARAMETER(SettingGuid);
+    UNREFERENCED_PARAMETER(Value);
+    UNREFERENCED_PARAMETER(ValueLength);
+    UNREFERENCED_PARAMETER(Context);
+
+    PAGED_CODE();
+
+    PopSourceUpdateEnergySaver();
+    return STATUS_SUCCESS;
+}
+
 static
 VOID
 PopSourceForget(
@@ -144,12 +213,16 @@ PopSourceForget(
     PAGED_CODE();
 
     KeAcquireGuardedMutex(&PopSourceLock);
+    ASSERT(PopCapabilities.SystemBatteriesPresent);
     RemoveEntryList(&Battery->Link);
+    if (IsListEmpty(&PopSourceBatteries))
+        PopCapabilities.SystemBatteriesPresent = FALSE;
     KeReleaseGuardedMutex(&PopSourceLock);
 
     ObDereferenceObject(Battery->FileObject);
     ExFreePoolWithTag(Battery, POP_SOURCE_TAG);
     PopSourceDecide();
+    PopSourceUpdateEnergySaver();
 }
 
 /* A battery with a new tag is asked again what it is and what it reports before its changes are awaited */
@@ -185,6 +258,7 @@ PopSourceIdentify(
 
     KeAcquireGuardedMutex(&PopSourceLock);
     Battery->PowerState = Status.PowerState;
+    Battery->Capacity = Status.Capacity;
     Battery->Known = TRUE;
     KeReleaseGuardedMutex(&PopSourceLock);
     return TRUE;
@@ -223,6 +297,7 @@ PopSourceWorker(
     {
         KeAcquireGuardedMutex(&PopSourceLock);
         Battery->PowerState = Battery->Buffer.Status.PowerState;
+        Battery->Capacity = Battery->Buffer.Status.Capacity;
         KeReleaseGuardedMutex(&PopSourceLock);
     }
     else if (Battery->Status == STATUS_NO_SUCH_DEVICE)
@@ -241,6 +316,7 @@ PopSourceWorker(
     }
 
     PopSourceDecide();
+    PopSourceUpdateEnergySaver();
     PopSourceListen(Battery);
 }
 
@@ -302,6 +378,12 @@ PopSourceListen(
         Battery->Buffer.WaitStatus.PowerState = Battery->PowerState;
         Battery->Buffer.WaitStatus.LowCapacity = 0;
         Battery->Buffer.WaitStatus.HighCapacity = BATTERY_UNKNOWN_CAPACITY;
+        /* A known charge is awaited too, for energy saver to follow it */
+        if (Battery->Capacity != BATTERY_UNKNOWN_CAPACITY)
+        {
+            Battery->Buffer.WaitStatus.LowCapacity = Battery->Capacity;
+            Battery->Buffer.WaitStatus.HighCapacity = Battery->Capacity;
+        }
         InputLength = sizeof(BATTERY_WAIT_STATUS);
         OutputLength = sizeof(BATTERY_STATUS);
     }
@@ -353,8 +435,10 @@ PopSourceWatch(
     Battery->Wait = PopSourceWaitTag;
     ExInitializeWorkItem(&Battery->WorkItem, PopSourceWorker, Battery);
 
+    /* A battery device counts as a system battery while its bay is empty */
     KeAcquireGuardedMutex(&PopSourceLock);
     InsertTailList(&PopSourceBatteries, &Battery->Link);
+    PopCapabilities.SystemBatteriesPresent = TRUE;
     KeReleaseGuardedMutex(&PopSourceLock);
 
     DPRINT1("Battery watched on %wZ\n", SymbolicLinkName);
@@ -392,6 +476,10 @@ PopInitializePowerSource(VOID)
 
     InitializeListHead(&PopSourceBatteries);
     KeInitializeGuardedMutex(&PopSourceLock);
+    KeInitializeMutex(&PopSourceSaverLock, 0);
+    PopSourceUpdateEnergySaver();
+    (VOID)PoRegisterPowerSettingCallback(NULL, &GUID_ENERGY_SAVER_BATTERY_THRESHOLD, PopSourceThresholdChanged, NULL,
+                                         &PopSourceThresholdWatch);
 
     Status = IoRegisterPlugPlayNotification(EventCategoryDeviceInterfaceChange,
                                             PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES,

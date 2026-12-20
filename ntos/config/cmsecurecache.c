@@ -184,6 +184,21 @@ CmpRemoveSecurityCacheIndex(
     Hive->SecurityHitHint = -1;
 }
 
+/* A hive file can say anything, so what its cell calls a descriptor has to be a whole one */
+BOOLEAN
+NTAPI
+CmpIsSecurityCellValid(
+    _In_ PHHIVE Hive,
+    _In_ PCM_KEY_SECURITY Security)
+{
+    ULONG Size = HvGetCellSize(Hive, Security);
+
+    return Size >= sizeof(CM_KEY_SECURITY) &&
+           Security->Signature == CM_KEY_SECURITY_SIGNATURE &&
+           Security->DescriptorLength <= Size - FIELD_OFFSET(CM_KEY_SECURITY, Descriptor) &&
+           RtlValidRelativeSecurityDescriptor(&Security->Descriptor, Security->DescriptorLength, 0);
+}
+
 /* Takes a copy of what the cell says, which the hive then owns */
 static
 PCM_KEY_SECURITY_CACHE
@@ -199,8 +214,7 @@ CmpBuildSecurityCacheEntry(
     Security = (PCM_KEY_SECURITY)HvGetCell(Hive, Cell);
     if (Security == NULL) return NULL;
 
-    if (Security->Signature != CM_KEY_SECURITY_SIGNATURE ||
-        Security->DescriptorLength == 0)
+    if (!CmpIsSecurityCellValid(Hive, Security))
     {
         HvReleaseCell(Hive, Cell);
         return NULL;

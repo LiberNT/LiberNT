@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include <internal/kdlink.h>
+
 /*
  * The engine answers one request at a time out of this scratch space, so the
  * request body never has to live on the stack of whoever took the trap.
@@ -298,6 +300,11 @@ KdpSetFilterState(
     _In_ BOOLEAN State);
 
 /* kdoutput.c */
+
+VOID
+NTAPI
+KdpLogPrintMessage(
+    _In_ const STRING *String);
 
 VOID
 NTAPI

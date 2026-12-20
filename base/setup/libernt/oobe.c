@@ -13,6 +13,7 @@
 #include <ntsam.h>
 #include <userenv.h>
 
+#include <libernt/pkgqueue.h>
 #include "oobe.h"
 #include "resource.h"
 
@@ -43,14 +44,17 @@ static const SETUP_PAGE_INFO ComponentPages[] =
 };
 
 static BOOL ComponentsOnly;
+/* oobe.exe /unattended: the first logon of an unattended install (target.c ScheduleFirstBootComponents) */
+static BOOL UnattendedComponents;
 static BOOL FirstBootRun;
+static BOOL OobeInProgress;
 
 static const SETUP_PAGE_INFO OobePages[] =
 {
     { IDD_STORAGEPAGE,  StoragePageProc,  IDS_OOBE_STORAGETITLE, IDS_OOBE_STORAGESUBTITLE, SETUP_PAGE_CLOSE },
     { IDD_LANGUAGEPAGE, LanguagePageProc, IDS_OOBE_REGIONTITLE, IDS_OOBE_REGIONSUBTITLE, SETUP_PAGE_CLOSE },
     { IDD_ACCOUNTPAGE,  AccountPageProc,  IDS_ACCOUNTTITLE,     IDS_ACCOUNTZONESUBTITLE, SETUP_PAGE_BACK | SETUP_PAGE_CLOSE },
-    { IDD_APPSPAGE,     AppsPageProc,     IDS_APPSTITLE,        IDS_APPSSUBTITLE,        SETUP_PAGE_BACK | SETUP_PAGE_CLOSE },
+    { IDD_APPSPAGE,     AppsPageProc,     IDS_APPSTITLE,        IDS_APPSSUBTITLE,        SETUP_PAGE_BACK | SETUP_PAGE_CLOSE | SETUP_PAGE_OPTIONAL },
     { IDD_PROCESSPAGE,  FinishPageProc,   IDS_OOBE_FINISHTITLE, IDS_OOBE_FINISHSUBTITLE, SETUP_PAGE_CLOSE },
 };
 
@@ -258,6 +262,7 @@ WriteUserRegion(
         RegCloseKey(hKey);
     }
 
+    /* FIXME: Preload keeps only the chosen layout; a layout of another language loses the substitute pair Setup wrote */
     RegDeleteTreeW(hUser, L"Keyboard Layout\\Preload");
     if (RegCreateKeyExW(hUser, L"Keyboard Layout\\Preload", 0, NULL, 0, KEY_SET_VALUE, NULL, &hKey, NULL) == ERROR_SUCCESS)
     {
@@ -625,6 +630,31 @@ DisableSetupAccount(
     return NetUserSetInfo(NULL, Name, 1008, (LPBYTE)&Flags, NULL);
 }
 
+static BOOL
+IsOobeInProgress(VOID)
+{
+    DWORD Value = 0, cbValue = sizeof(Value);
+
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\Setup", L"OOBEInProgress", RRF_RT_REG_DWORD,
+                     NULL, &Value, &cbValue) != ERROR_SUCCESS)
+    {
+        return FALSE;
+    }
+    return Value != 0;
+}
+
+static VOID
+EndOobeInProgress(VOID)
+{
+    DWORD Value = 0;
+    LONG Error;
+
+    Error = RegSetKeyValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\Setup", L"OOBEInProgress", REG_DWORD,
+                            &Value, sizeof(Value));
+    if (Error != ERROR_SUCCESS)
+        DPRINT1("Could not end the OOBE state, error %ld\n", Error);
+}
+
 typedef struct _FINISH_CONTEXT
 {
     HWND hwndDlg;
@@ -640,7 +670,6 @@ FinishThread(
     PSETUPDATA pSetupData = &SetupData;
     HRESULT hrCom;
     DWORD Error;
-    ULONG Index;
 
     SetSetupLanguage(pSetupData->DefaultLanguage);
     if (ComponentsOnly)
@@ -661,7 +690,12 @@ FinishThread(
         DPRINT1("Could not rename the computer to %S, error %lu\n", pSetupData->ComputerName, Error);
 
     SetResText(Context->Progress.hwndActivity, IDS_OOBE_APPLY_ACCOUNT);
-    Error = pSetupData->UserName[0] ? CreateAccount(pSetupData) : EnableBuiltinAdministrator(pSetupData);
+    if (pSetupData->UserName[0])
+        Error = CreateAccount(pSetupData);
+    else if (OobeInProgress)
+        Error = EnableBuiltinAdministrator(pSetupData);
+    else
+        Error = NERR_Success;
     SecureZeroMemory(pSetupData->Password, sizeof(pSetupData->Password));
     pSetupData->bInstalled = (Error == NERR_Success);
     DPRINT1("Account %S created with result %lu\n", pSetupData->UserName, Error);
@@ -670,6 +704,8 @@ FinishThread(
         PostMessageW(Context->hwndDlg, PM_INSTALL_DONE, Error, 0);
         return Error;
     }
+    if (OobeInProgress)
+        EndOobeInProgress();
     if (FirstBootRun)
     {
         Error = DisableSetupAccount(pSetupData);
@@ -679,11 +715,9 @@ FinishThread(
 Components:
     PostMessageW(Context->hwndDlg, PM_APPLY_DONE, 0, 0);
     hrCom = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    for (Index = 0; Index < OobeAppCount; Index++)
-    {
-        if (OobeApps[Index].Selected)
-            InstallOobeApp(&OobeApps[Index], &Context->Progress);
-    }
+    Error = InstallOobeApps(OobeApps, OobeAppCount, FALSE, Context->hwndDlg);
+    if (Error != ERROR_SUCCESS)
+        DPRINT1("The components could not be queued, error %lu\n", Error);
     if (SUCCEEDED(hrCom))
         CoUninitialize();
 
@@ -710,8 +744,15 @@ ReportFinish(
     Text[0] = UNICODE_NULL;
     for (Index = 0; Index < OobeAppCount; Index++)
     {
+        POOBE_APP Substitute = OobeApps[Index].Substitute;
+
         if (!OobeApps[Index].Selected || OobeApps[Index].Result == ERROR_SUCCESS)
             continue;
+        if (Substitute && Substitute->Result == ERROR_SUCCESS)
+        {
+            LoadPrintfW(Line, ARRAYSIZE(Line), IDS_OOBE_APP_SUBSTITUTED, OobeApps[Index].Name, Substitute->Name);
+        }
+        else
         {
             WCHAR Message[256], Code[16];
             OobeResultText(OobeApps[Index].Result, Message, ARRAYSIZE(Message), Code, ARRAYSIZE(Code));
@@ -726,6 +767,71 @@ ReportFinish(
         SetupMessage(GetParent(hwndDlg), TD_WARNING_ICON, TDCBF_OK_BUTTON, IDOK,
                      MAKEINTRESOURCEW(IDS_OOBE_APPS_FAILED), Text);
     }
+}
+
+/* Replaces the single progress bar by the package list: one row per chosen component, in queue order. */
+static HWND
+ShowComponentTable(
+    _In_ HWND hwndDlg)
+{
+    static const UINT StateText[PkgqStateCount] =
+    {
+        IDS_PKGQ_QUEUED, IDS_PKGQ_DOWNLOADING, IDS_PKGQ_DOWNLOADED, IDS_PKGQ_INSTALLING,
+        IDS_PKGQ_INSTALLED, IDS_PKGQ_FAILED, IDS_PKGQ_CANCELLED
+    };
+    static const UINT StateIcon[PkgqStateCount] =
+    {
+        IDI_PKGQ_WAITING, IDI_PKGQ_DOWNLOAD, IDI_PKGQ_WAITING, IDI_PKGQ_INSTALLING, IDI_PKGQ_DONE, IDI_PKGQ_FAILED,
+        IDI_PKGQ_WAITING
+    };
+    static WCHAR Strings[PkgqStateCount + 3][64];
+    static PKGQ_VIEW_TEXT Text;
+    HWND hwndBar = GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS);
+    HWND hwndList;
+    RECT Bar, Page, Area;
+    ULONG Index;
+    int IconSize;
+
+    if (!hwndBar)
+        return NULL;
+    for (Index = 0; Index < OobeAppCount && !OobeApps[Index].Selected; Index++)
+        ;
+    if (Index == OobeAppCount)
+        return NULL;
+
+    IconSize = GetSystemMetrics(SM_CXSMICON);
+    for (Index = 0; Index < PkgqStateCount; Index++)
+    {
+        LoadStringW(SetupData.hInstance, StateText[Index], Strings[Index], ARRAYSIZE(Strings[Index]));
+        Text.State[Index] = Strings[Index];
+        if (StateIcon[Index] && !Text.Icons[Index])
+            Text.Icons[Index] = (HICON)LoadImageW(SetupData.hInstance, MAKEINTRESOURCEW(StateIcon[Index]), IMAGE_ICON,
+                                                  IconSize, IconSize, LR_DEFAULTCOLOR);
+    }
+    LoadStringW(SetupData.hInstance, IDS_PKGQ_PERCENT, Strings[PkgqStateCount], ARRAYSIZE(Strings[0]));
+    LoadStringW(SetupData.hInstance, IDS_PKGQ_SUMMARY, Strings[PkgqStateCount + 1], ARRAYSIZE(Strings[0]));
+    LoadStringW(SetupData.hInstance, IDS_PKGQ_ACTIVE, Strings[PkgqStateCount + 2], ARRAYSIZE(Strings[0]));
+    Text.PercentFormat = Strings[PkgqStateCount];
+    Text.SummaryFormat = Strings[PkgqStateCount + 1];
+    Text.ActiveFormat = Strings[PkgqStateCount + 2];
+
+    GetWindowRect(hwndBar, &Bar);
+    MapWindowPoints(HWND_DESKTOP, hwndDlg, (LPPOINT)&Bar, 2);
+    GetClientRect(hwndDlg, &Page);
+    ShowWindow(hwndBar, SW_HIDE);
+    ShowWindow(GetDlgItem(hwndDlg, IDC_ITEM), SW_HIDE);
+    ShowWindow(GetDlgItem(hwndDlg, IDC_ACTIVITY), SW_HIDE);
+    SetRect(&Area, Bar.left, Page.top, Bar.right, Page.bottom);
+    hwndList = PkgqViewCreate(hwndDlg, IDC_COMPONENTTABLE, &Area, &Text,
+                              (HFONT)SendMessageW(hwndDlg, WM_GETFONT, 0, 0));
+    if (!hwndList)
+        return NULL;
+    for (Index = 0; Index < OobeAppCount; Index++)
+    {
+        if (OobeApps[Index].Selected)
+            PkgqViewAddItem(hwndList, OobeApps[Index].Name);
+    }
+    return hwndList;
 }
 
 static INT_PTR
@@ -767,12 +873,39 @@ FinishPageProc(
 
         case PM_APPLY_DONE:
             KillTimer(hwndDlg, 1);
+            ShowComponentTable(hwndDlg);
+            return TRUE;
+
+        case PM_COMPONENT_CHANGED:
+        {
+            HWND hwndList = GetDlgItem(hwndDlg, IDC_COMPONENTTABLE);
+
+            if (hwndList)
+            {
+                ULONG Percent = HIWORD(lParam);
+
+                PkgqViewSetState(hwndList, (int)wParam, (PKGQ_STATE)LOWORD(lParam),
+                                 Percent == 0xFFFF ? (ULONG)-1 : Percent, NULL);
+            }
+            return TRUE;
+        }
+
+        case PM_COMPONENT_RENAMED:
+        {
+            HWND hwndList = GetDlgItem(hwndDlg, IDC_COMPONENTTABLE);
+
+            if (hwndList)
+                PkgqViewSetTitle(hwndList, (int)wParam, (PCWSTR)lParam);
+            return TRUE;
+        }
+
+        case PM_COMPONENT_LICENSE:
+            AskLicense(GetParent(hwndDlg), (POOBE_LICENSE)lParam);
             return TRUE;
 
         case WM_TIMER:
             KillTimer(hwndDlg, 1);
-            DPRINT1("First-boot settings not applied within %u ms\n", OOBE_APPLY_TIMEOUT);
-            EndDialog(GetParent(hwndDlg), IDCANCEL);
+            DPRINT1("First-boot settings are still being applied after %u ms\n", OOBE_APPLY_TIMEOUT);
             return TRUE;
 
         case PM_INSTALL_DONE:
@@ -997,18 +1130,16 @@ UpgradeInstalledCopy(VOID)
 static VOID
 InstallUnattendedComponents(VOID)
 {
-    OOBE_PROGRESS Progress = { NULL, NULL, NULL };
     POOBE_APP Apps;
-    ULONG Count, Index;
+    ULONG Count;
+    DWORD Error;
     HRESULT hrCom;
 
     Count = LoadOobeApps(&Apps, FALSE);
     hrCom = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    for (Index = 0; Index < Count; Index++)
-    {
-        if (Apps[Index].Unattended)
-            InstallOobeApp(&Apps[Index], &Progress);
-    }
+    Error = InstallOobeApps(Apps, Count, TRUE, NULL);
+    if (Error != ERROR_SUCCESS)
+        DPRINT1("The unattended components could not be queued, error %lu\n", Error);
     if (SUCCEEDED(hrCom))
         CoUninitialize();
     if (Apps)
@@ -1025,10 +1156,22 @@ wWinMain(
     INITCOMMONCONTROLSEX iccx;
     HRESULT hrCom;
     ULONG FirstPage;
+    DWORD cchName = ARRAYSIZE(SetupData.ComputerName);
 
     ComponentsOnly = (wcsstr(lpszCmdLine, L"/components") != NULL);
+    UnattendedComponents = (wcsstr(lpszCmdLine, L"/unattended") != NULL);
     ProcessHeap = GetProcessHeap();
     SetupData.hInstance = hInst;
+
+    /* An unattended install skips the components page and installs the components marked Unattended silently.
+     * The Run entry goes only once they are done, so a restart in the middle tries again at the next logon. */
+    if (UnattendedComponents)
+    {
+        if (!HasAutomationPayload())
+            InstallUnattendedComponents();
+        EndFirstBootSetup();
+        return OOBE_SKIPPED;
+    }
 
     FirstBootRun = EndFirstBootSetup();
     if (!ComponentsOnly)
@@ -1051,7 +1194,9 @@ wWinMain(
     SetSetupLanguage(SetupData.DefaultLanguage);
     if (!GetKeyboardLayoutNameW(SetupData.DefaultKBLayout))
         StringCchCopyW(SetupData.DefaultKBLayout, ARRAYSIZE(SetupData.DefaultKBLayout), L"00000409");
-    GenerateComputerName(SetupData.ComputerName);
+    OobeInProgress = IsOobeInProgress();
+    if (OobeInProgress || !GetComputerNameExW(ComputerNamePhysicalNetBIOS, SetupData.ComputerName, &cchName))
+        GenerateComputerName(SetupData.ComputerName);
     SetupData.TimeZoneIndex = (ULONG)-1;
     GetTimeZoneListIndex(&SetupData.TimeZoneIndex);
     SetupData.AutoDaylight = TRUE;

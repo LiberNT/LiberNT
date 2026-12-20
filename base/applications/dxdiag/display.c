@@ -45,65 +45,15 @@ GetFileModifyTime(LPCWSTR pFullPath, WCHAR * szTime, int szTimeSize)
 
 
 
-static UINT WINAPI
-DriverFilesCallback(IN PVOID Context,
-                              IN UINT Notification,
-                              IN UINT_PTR Param1,
-                              IN UINT_PTR Param2)
-{
-    LPCWSTR pFile;
-    LPWSTR pBuffer;
-    LPCWSTR pFullPath = (LPCWSTR)Param1;
-    WCHAR szVer[60];
-    LRESULT Length, fLength;
-    HWND * hDlgCtrls = (HWND *)Context;
-
-    if (wcsstr(pFullPath, L"\\DRIVERS\\"))
-    {
-        /* exclude files from drivers dir to have failsafe file version/date information */
-        return NO_ERROR;
-    }
-
-    pFile = wcsrchr(pFullPath, L'\\');
-    if (!pFile)
-       return NO_ERROR;
-
-    pFile++;
-    fLength = wcslen(pFile) + 1;
-
-    Length = SendMessageW(hDlgCtrls[0], WM_GETTEXTLENGTH, 0, 0) + 1;
-    pBuffer = HeapAlloc(GetProcessHeap(), 0, (Length + fLength) * sizeof(WCHAR));
-    if (!pBuffer)
-        return ERROR_OUTOFMEMORY;
-
-    Length = SendMessageW(hDlgCtrls[0], WM_GETTEXT, Length, (LPARAM)pBuffer);
-    if (Length)
-    {
-        pBuffer[Length++] = L',';
-    }
-    else
-    {
-        /* set file version */
-        if (GetFileVersion(pFullPath, szVer, sizeof(szVer)/sizeof(WCHAR)))
-            SendMessageW(hDlgCtrls[1], WM_SETTEXT, 0, (LPARAM)szVer);
-        /* set file time */
-        if (GetFileModifyTime(pFullPath, szVer, sizeof(szVer)/sizeof(WCHAR)))
-            SendMessageW(hDlgCtrls[2], WM_SETTEXT, 0, (LPARAM)szVer);
-    }
-
-    wcscpy(&pBuffer[Length], pFile);
-    SendMessageW(hDlgCtrls[0], WM_SETTEXT, 0, (LPARAM)pBuffer);
-    HeapFree(GetProcessHeap(), 0, pBuffer);
-    return NO_ERROR;
-}
-
 VOID
 EnumerateDrivers(PVOID Context, HDEVINFO hList, PSP_DEVINFO_DATA pInfoData)
 {
     HSPFILEQ hQueue;
     SP_DEVINSTALL_PARAMS DeviceInstallParams = {0};
     SP_DRVINFO_DATA DriverInfoData;
-    DWORD Result;
+    DRIVER_FILES Files;
+    HWND *hDlgCtrls = Context;
+    WCHAR szText[60];
 
     DeviceInstallParams.cbSize = sizeof(DeviceInstallParams);
     if (!SetupDiGetDeviceInstallParamsW(hList, pInfoData, &DeviceInstallParams))
@@ -152,7 +102,15 @@ EnumerateDrivers(PVOID Context, HDEVINFO hList, PSP_DEVINFO_DATA pInfoData)
 
 
     /* enumerate the driver files */
-    SetupScanFileQueueW(hQueue, SPQ_SCAN_USE_CALLBACK, NULL, DriverFilesCallback, Context, &Result);
+    if (CollectDriverFiles(hQueue, &Files))
+    {
+        if (GetFileVersion(Files.FirstPath, szText, ARRAYSIZE(szText)))
+            SendMessageW(hDlgCtrls[1], WM_SETTEXT, 0, (LPARAM)szText);
+        if (GetFileModifyTime(Files.FirstPath, szText, ARRAYSIZE(szText)))
+            SendMessageW(hDlgCtrls[2], WM_SETTEXT, 0, (LPARAM)szText);
+        SendMessageW(hDlgCtrls[0], WM_SETTEXT, 0, (LPARAM)Files.Text);
+        FreeDriverFiles(&Files);
+    }
     SetupCloseFileQueue(hQueue);
 }
 
@@ -212,6 +170,7 @@ InitializeDialog(HWND hwndDlg, PDISPLAY_DEVICEW pDispDevice)
     HKEY hKey;
     HWND hDlgCtrls[5];
     DWORD dwMemory;
+    UINT Value;
     DEVMODEW DevMode;
     IDirect3D9 * ppObj = NULL;
     D3DADAPTER_IDENTIFIER9 Identifier;
@@ -286,6 +245,16 @@ InitializeDialog(HWND hwndDlg, PDISPLAY_DEVICEW pDispDevice)
         wsprintfW(szText, szFormat, DevMode.dmPelsWidth, DevMode.dmPelsHeight, DevMode.dmBitsPerPel, DevMode.dmDisplayFrequency);
         SendDlgItemMessageW(hwndDlg, IDC_STATIC_ADAPTER_MODE, WM_SETTEXT, 0, (LPARAM)szText);
     }
+
+    if (QueryDisplayFeatureLevel(pDispDevice->DeviceName, &Value) &&
+        FormatFeatureLevels(Value, szText, ARRAYSIZE(szText)))
+        SendDlgItemMessageW(hwndDlg, IDC_STATIC_ADAPTER_FEATURE_LEVELS, WM_SETTEXT, 0, (LPARAM)szText);
+
+    if (QueryDisplayDriverModel(pDispDevice->DeviceName, &Value) &&
+        FormatDriverModel(Value, szText, ARRAYSIZE(szText)))
+        SendDlgItemMessageW(hwndDlg, IDC_STATIC_ADAPTER_DRIVER_MODEL, WM_SETTEXT, 0, (LPARAM)szText);
+
+    /* TODO: fill IDC_STATIC_ADAPTER_DDI with the Direct3D DDI version of the user-mode driver */
 
     /* query attached monitor */
     wcscpy(szText, pDispDevice->DeviceName);

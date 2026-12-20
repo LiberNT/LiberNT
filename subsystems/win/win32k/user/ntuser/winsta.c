@@ -22,7 +22,6 @@ DBG_DEFAULT_CHANNEL(UserWinsta);
 /* Winlogon SAS window */
 HWND hwndSAS = NULL;
 ULONG gulRemoteSessionId = MAXULONG;
-BOOLEAN gbConsoleInputHeld = FALSE;
 
 /* Full path to WindowStations directory */
 
@@ -139,10 +138,6 @@ IntNotifySessionChange(ULONG Event, ULONG SessionId)
             break;
         case WTS_REMOTE_CONNECT:
             gulRemoteSessionId = SessionId;
-            gbConsoleInputHeld = TRUE;
-            break;
-        case WTS_REMOTE_DISCONNECT:
-            gbConsoleInputHeld = FALSE;
             break;
     }
 
@@ -533,6 +528,8 @@ co_IntInitializeDesktopGraphics(VOID)
     if (gpmdev->cDev == 1)
     {
         UserAttachMonitor((HDEV)gpmdev->ppdevGlobal);
+        if (gpmdev->ppdevGlobal->pGraphicsDevice != NULL)
+            EngpSetPrimaryGraphicsDevice(gpmdev->ppdevGlobal->pGraphicsDevice);
     }
     else
     {
@@ -540,6 +537,8 @@ co_IntInitializeDesktopGraphics(VOID)
         ULONG i;
 
         UserAttachMonitor((HDEV)ppdevPrimary);
+        if (ppdevPrimary->pGraphicsDevice != NULL)
+            EngpSetPrimaryGraphicsDevice(ppdevPrimary->pGraphicsDevice);
         for (i = 0; i < gpmdev->cDev; i++)
         {
             if (gpmdev->dev[i].ppdev != ppdevPrimary)
@@ -583,17 +582,12 @@ co_IntInitializeDesktopGraphics(VOID)
 VOID FASTCALL
 IntEndDesktopGraphics(VOID)
 {
-    PDESKTOP pdesk;
-
     if (NULL != ScreenDeviceContext)
     {  // No need to allocate a new dcattr.
         GreSetDCOwner(ScreenDeviceContext, GDI_OBJ_HMGR_POWNED);
         GreDeleteObject(ScreenDeviceContext);
         ScreenDeviceContext = NULL;
     }
-    pdesk = IntGetActiveDesktop();
-    if (pdesk != NULL)
-        IntHideDesktop(pdesk);
     IntDestroyPrimarySurface();
 }
 
@@ -635,12 +629,15 @@ CheckWinstaAttributeAccess(ACCESS_MASK DesiredAccess, DWORD NonInteractiveError)
 PWINSTATION_OBJECT FASTCALL
 IntGetProcessWindowStation(HWINSTA *phWinSta OPTIONAL)
 {
-    PWINSTATION_OBJECT pWinSta;
+    NTSTATUS Status;
+    PWINSTATION_OBJECT pWinSta = NULL;
     PPROCESSINFO ppi = GetW32ProcessInfo();
     HWINSTA hWinSta = ppi->hwinsta;
     if (phWinSta)
         *phWinSta = hWinSta;
-    IntValidateWindowStationHandle(hWinSta, UserMode, 0, &pWinSta, 0);
+    Status = IntValidateWindowStationHandle(hWinSta, UserMode, 0, &pWinSta, 0);
+    if (!NT_SUCCESS(Status))
+        return NULL;
     return pWinSta;
 }
 
@@ -1021,8 +1018,7 @@ IntCreateWindowStation(
             InitCursorImpl();
 
         UserCreateSystemThread(ST_DESKTOP_THREAD);
-        if (Session == gpDisplaySession)
-            UserCreateSystemThread(ST_RIT);
+        UserCreateSystemThread(ST_RIT);
 
         /* Desktop functions require the desktop thread running so wait for it to initialize */
         UserLeaveCo();
@@ -1656,10 +1652,12 @@ NtUserGetObjectInformation(
         /* Try desktop */
         TRACE("Trying to open desktop %p\n", hObject);
         WinStaObject = NULL;
-        Status = IntValidateDesktopHandle(hObject,
-                                          UserMode,
-                                          0,
-                                          &DesktopObject);
+        Status = ObReferenceObjectByHandle(hObject,
+                                           0,
+                                           ExDesktopObjectType,
+                                           UserMode,
+                                           (PVOID*)&DesktopObject,
+                                           &HandleInfo);
     }
 
     if (!NT_SUCCESS(Status))
@@ -2073,6 +2071,12 @@ BOOL APIENTRY
 NtUserSetProcessWindowStation(HWINSTA hWindowStation)
 {
     BOOL ret;
+
+    if (hWindowStation == NULL)
+    {
+        SetLastNtError(STATUS_INVALID_HANDLE);
+        return FALSE;
+    }
 
     UserEnterExclusive();
 

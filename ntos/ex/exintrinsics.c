@@ -105,8 +105,8 @@ ProbeForWrite(
     _In_ SIZE_T Length,
     _In_ ULONG Alignment)
 {
-    volatile CHAR *Page;
-    volatile CHAR *Last;
+    ULONG_PTR Page;
+    ULONG_PTR Last;
 
     ASSERT(Alignment != 0);
     ASSERT((Alignment & (Alignment - 1)) == 0);
@@ -127,20 +127,18 @@ ProbeForWrite(
         ExRaiseAccessViolation();
     }
 
-    Page = (volatile CHAR *)Address;
-    Last = (volatile CHAR *)((PUCHAR)Address + Length - 1);
+    Page = (ULONG_PTR)Address;
+    Last = Page + Length - 1;
 
-    *Page = *Page;
-
-    Page = (volatile CHAR *)(((ULONG_PTR)Address + PAGE_SIZE) & ~(PAGE_SIZE - 1));
-
+    *(volatile CHAR *)Page = *(volatile CHAR *)Page;
+    Page = (Page + PAGE_SIZE) & ~(ULONG_PTR)(PAGE_SIZE - 1);
     while (Page <= Last)
     {
-        *Page = *Page;
+        *(volatile CHAR *)Page = *(volatile CHAR *)Page;
         Page += PAGE_SIZE;
     }
 
-    *Last = *Last;
+    *(volatile CHAR *)Last = *(volatile CHAR *)Last;
 }
 
 /* EOF */

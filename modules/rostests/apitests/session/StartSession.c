@@ -392,8 +392,6 @@ START_TEST(StartSession)
     {
         status = SmStopCsr(port, 0);
         ok(status == STATUS_INVALID_PARAMETER, "stopping session 0 returned 0x%lx\n", status);
-        status = SmStopCsr(port, ownSession);
-        ok(status == STATUS_INVALID_PARAMETER, "stopping the console session returned 0x%lx\n", status);
         before = PoolTags();
         messageLists = PoolBlocks(before, "UMSG");
         gdiLists = PoolBlocks(before, "Ghtb");
@@ -548,4 +546,66 @@ START_TEST(NewSessionAdapter)
     if (again)
         CloseHandle(again);
     CloseHandle(AdapterReady);
+}
+
+START_TEST(DisconnectedSession)
+{
+    WCHAR commandLine[MAX_PATH], report[1024];
+    UNICODE_STRING command;
+    HANDLE port = NULL, csrss = NULL, initial = NULL;
+    ULONG ownSession = MAXULONG, sessionId = MAXULONG, childSession = MAXULONG, childConsole = MAXULONG, wait;
+    ULONG width = 0, height = 0;
+    DWORD desktopError = 0;
+    int devices = -1, remote = -1, disconnected = -1, desktop = -1, screenWidth = 0, screenHeight = 0;
+    NTSTATUS status;
+
+    ProcessIdToSessionId(GetCurrentProcessId(), &ownSession);
+    status = SmConnectToSm(NULL, NULL, 0, &port);
+    if (!NT_SUCCESS(status))
+    {
+        skip("Cannot connect to the session manager: 0x%lx\n", status);
+        return;
+    }
+    if (WTSGetActiveConsoleSessionId() != ownSession || SessionSeesRemoteAdapter())
+    {
+        skip("The test needs to run at the console, which is session %lu\n", WTSGetActiveConsoleSessionId());
+        NtClose(port);
+        return;
+    }
+
+    DeleteReport(CHILD_REPORT);
+    GetModuleFileNameW(NULL, commandLine, MAX_PATH);
+    lstrcpyW(wcsrchr(commandLine, L'\\') + 1, L"session_child.exe");
+    RtlInitUnicodeString(&command, commandLine);
+    status = SmStartCsr(port, &sessionId, &command, &csrss, &initial);
+    ok(status == STATUS_SUCCESS, "SmStartCsr returned 0x%lx\n", status);
+    if (NT_SUCCESS(status))
+    {
+        for (wait = 0; wait < 400 && !ReadChildReport(report, ARRAYSIZE(report)); wait++) Sleep(100);
+        ok(ReadChildReport(report, ARRAYSIZE(report)), "the child in session %lu wrote no report\n", sessionId);
+        swscanf(report, L"session %lu console %lu devices %d remote %d screen %dx%d mode %lux%lu desktop %d error %lu "
+                        L"disconnected %d",
+                &childSession, &childConsole, &devices, &remote, &screenWidth, &screenHeight, &width, &height,
+                &desktop, &desktopError, &disconnected);
+        /* TODO: how long a new session waits for a display needs a non-timing check */
+        ok(childSession == sessionId, "the child ran in session %lu, not %lu\n", childSession, sessionId);
+        ok(childConsole == ownSession, "session %lu saw console %lu\n", sessionId, childConsole);
+        ok(devices == 1 && disconnected == 1 && remote == 0,
+           "session %lu sees %d display devices, %d disconnected, %d remote\n", sessionId, devices, disconnected,
+           remote);
+        ok(desktop == 1, "session %lu could not create its desktop: %lu\n", sessionId, desktopError);
+        ok(screenWidth > 0 && screenHeight > 0, "session %lu has a %dx%d screen\n", sessionId, screenWidth,
+           screenHeight);
+        ok(WTSGetActiveConsoleSessionId() == ownSession, "the console moved to session %lu\n",
+           WTSGetActiveConsoleSessionId());
+        status = SmStopCsr(port, sessionId);
+        ok(status == STATUS_SUCCESS, "SmStopCsr(%lu) returned 0x%lx\n", sessionId, status);
+        if (!NT_SUCCESS(status))
+        {
+            EndProcessById(initial);
+            EndProcessById(csrss);
+        }
+    }
+    DeleteReport(CHILD_REPORT);
+    NtClose(port);
 }

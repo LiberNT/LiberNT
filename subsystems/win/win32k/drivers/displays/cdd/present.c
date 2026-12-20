@@ -486,6 +486,7 @@ RcddStoreScreenMirror(PRCDD_PDEV ppdev, CONST DWM_MIRROR_FRAME *Frame, ULONG Byt
          Target += ppdev->CaptureSurface->lDelta;
          Source += Frame->Pitch;
       }
+      ppdev->ScreenMirrorNeeded = TRUE;
       ppdev->ScreenMirrorValid = TRUE;
       Result = 1;
    }

@@ -30,25 +30,25 @@ FN_GetFirmwareType(_Out_ PFIRMWARE_TYPE FirmwareType);
 static ULONG RandomSeed;
 static DWORD EfiVariableValue;
 
-static VOID test_GetFirmwareType(BOOL bIsUEFI)
+static BOOL test_GetFirmwareType(VOID)
 {
     BOOL bResult;
     HMODULE hKernel32;
     FN_GetFirmwareType* pfnGetFirmwareType;
-    FIRMWARE_TYPE FirmwareType = FirmwareTypeUnknown, FirmwareExpect;
+    FIRMWARE_TYPE FirmwareType = FirmwareTypeUnknown;
 
     /* Load functions */
     hKernel32 = GetModuleHandleW(L"kernel32.dll");
     if (hKernel32 == NULL)
     {
         skip("Module kernel32 not found\n");
-        return;
+        return FALSE;
     }
     pfnGetFirmwareType = (FN_GetFirmwareType*)GetProcAddress(hKernel32, "GetFirmwareType");
     if (pfnGetFirmwareType == NULL)
     {
         skip("GetFirmwareType (NT6.2+ API) not found\n");
-        return;
+        return FALSE;
     }
 
     /* Test GetFirmwareType, should return FirmwareTypeBios or FirmwareTypeUefi */
@@ -58,12 +58,63 @@ static VOID test_GetFirmwareType(BOOL bIsUEFI)
        GetLastError());
 
     if (!bResult)
-        return;
+        return FALSE;
 
-    FirmwareExpect = (bIsUEFI ? FirmwareTypeUefi : FirmwareTypeBios);
-    ok(FirmwareType == FirmwareExpect,
-       "FirmwareType is %d, but %d is expected.\n",
-       FirmwareType, FirmwareExpect);
+    ok(FirmwareType == FirmwareTypeBios || FirmwareType == FirmwareTypeUefi,
+       "FirmwareType is %d, expected %d or %d.\n",
+       FirmwareType, FirmwareTypeBios, FirmwareTypeUefi);
+    return (FirmwareType == FirmwareTypeUefi);
+}
+
+/* Without UEFI, every firmware variable call fails with ERROR_INVALID_FUNCTION, only a read asks for the privilege first */
+static VOID test_LegacyBios(VOID)
+{
+    BOOL bResult;
+    BOOLEAN WasEnabled = FALSE;
+    DWORD dwLength, dwError, dwValue = 0;
+    NTSTATUS Status;
+
+    SetLastError(0xdeadbeef);
+    bResult = SetFirmwareEnvironmentVariableW(_A2W(EFI_TEST_VARIABLE_NAME),
+                                              _A2W(EFI_TEST_GUID_STRING),
+                                              &dwValue,
+                                              sizeof(dwValue));
+    dwError = GetLastError();
+    ok(!bResult && dwError == ERROR_INVALID_FUNCTION,
+       "bResult = %d, LastError = %lu, expected bResult = 0, LastError = ERROR_INVALID_FUNCTION\n",
+       bResult,
+       dwError);
+
+    Status = RtlAdjustPrivilege(SE_SYSTEM_ENVIRONMENT_PRIVILEGE, TRUE, FALSE, &WasEnabled);
+    if (!NT_SUCCESS(Status))
+    {
+        skip("RtlAdjustPrivilege failed with status: 0x%08lX\n", Status);
+        return;
+    }
+
+    SetLastError(0xdeadbeef);
+    dwLength = GetFirmwareEnvironmentVariableW(_A2W(EFI_DUMMY_VARIABLE_NAME),
+                                               _A2W(EFI_DUMMY_NAMESPACE_GUID_STRING),
+                                               NULL,
+                                               0);
+    dwError = GetLastError();
+    ok(dwLength == 0 && dwError == ERROR_INVALID_FUNCTION,
+       "dwLength = %lu, LastError = %lu, expected dwLength = 0, LastError = ERROR_INVALID_FUNCTION\n",
+       dwLength,
+       dwError);
+
+    SetLastError(0xdeadbeef);
+    bResult = SetFirmwareEnvironmentVariableW(_A2W(EFI_TEST_VARIABLE_NAME),
+                                              _A2W(EFI_TEST_GUID_STRING),
+                                              &dwValue,
+                                              sizeof(dwValue));
+    dwError = GetLastError();
+    ok(!bResult && dwError == ERROR_INVALID_FUNCTION,
+       "bResult = %d, LastError = %lu, expected bResult = 0, LastError = ERROR_INVALID_FUNCTION\n",
+       bResult,
+       dwError);
+
+    RtlAdjustPrivilege(SE_SYSTEM_ENVIRONMENT_PRIVILEGE, WasEnabled, FALSE, &WasEnabled);
 }
 
 START_TEST(UEFIFirmware)
@@ -75,23 +126,20 @@ START_TEST(UEFIFirmware)
     NTSTATUS Status;
     ULONG ReturnLength;
 
-    /*
-     * Check whether this test runs on legacy BIOS-based or UEFI system
-     * by calling GetFirmwareEnvironmentVariable with dummy name and GUID.
-     * It should fail with ERROR_INVALID_FUNCTION on the former and
-     * fail with another error on the latter.
-     */
+    /* Reading a firmware variable without the privilege is refused whatever the firmware */
+    SetLastError(0xdeadbeef);
     dwLength = GetFirmwareEnvironmentVariableW(_A2W(EFI_DUMMY_VARIABLE_NAME),
                                                _A2W(EFI_DUMMY_NAMESPACE_GUID_STRING),
                                                NULL,
                                                0);
     dwError = GetLastError();
     ok(dwLength == 0, "dwLength = %lu, expected 0\n", dwLength);
+    ok(dwError == ERROR_PRIVILEGE_NOT_HELD, "LastError = %lu, expected ERROR_PRIVILEGE_NOT_HELD\n", dwError);
 
-    bIsUEFI = (dwLength == 0 && dwError != ERROR_INVALID_FUNCTION);
-    test_GetFirmwareType(bIsUEFI);
+    bIsUEFI = test_GetFirmwareType();
     if (!bIsUEFI)
     {
+        test_LegacyBios();
         skip("Skipping tests that require UEFI environment.\n");
         return;
     }

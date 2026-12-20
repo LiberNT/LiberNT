@@ -110,6 +110,32 @@ struct Tab
 
 class TerminalWindow;
 
+/* A key-down waits for the character TranslateMessage makes of it; a key-up is sent only after its key-down. */
+class Win32KeyInput
+{
+public:
+    static std::string Record(UINT key, UINT scan, WCHAR ch, bool down, UINT state, UINT repeat);
+    static bool IsModifier(UINT key);
+
+    void Press(UINT key, UINT scan, UINT state, UINT repeat);
+    bool Pending() const { return m_Pending; }
+    std::string NoCharacter();
+    void DeadCharacter();
+    std::string Character(WCHAR ch, UINT state);
+    std::string Release(UINT key, UINT scan, UINT state);
+    void Cancel() { m_Pending = false; }
+    void Reset();
+
+private:
+    bool m_Pending = false;
+    UINT m_Key = 0;
+    UINT m_Scan = 0;
+    UINT m_State = 0;
+    UINT m_Repeat = 0;
+    bool m_Down[256] = {};
+    WCHAR m_Chars[256] = {};
+};
+
 class TermView
 {
 public:
@@ -128,6 +154,7 @@ public:
     void Refresh(bool all);
     void OnOutput(size_t scrolled);
     bool HandleKey(UINT msg, WPARAM wParam, LPARAM lParam);
+    void SendKeyRecord(const std::string &record, bool typing);
     void Copy(bool clearSelection);
     void Paste();
     void SelectAll();
@@ -148,6 +175,8 @@ private:
     void ReleaseFonts();
     void SendText(const std::wstring &text);
     void SendBytes(const std::string &bytes);
+    std::string SgrMouseReport(Vt::SgrMouseEvent event, POINT position) const;
+    void EndSgrMouse(const POINT *position);
     TextPosition HitTest(int x, int y, bool clampToGrid) const;
     void ExtendWord(TextPosition &start, TextPosition &end) const;
     bool IsSelected(size_t line, int col) const;
@@ -167,10 +196,14 @@ private:
     bool m_CursorOn = true;
     bool m_Focused = false;
     bool m_Selecting = false;
+    std::string m_SgrMouseRelease;
+    int m_SgrWheelDelta = 0;
+    int m_AlternateWheelDelta = 0;
     int m_ClickCount = 0;
     DWORD m_LastClick = 0;
     POINT m_LastClickPoint = {};
     WCHAR m_HighSurrogate = 0;
+    Win32KeyInput m_Win32Keys;
     HBITMAP m_Buffer = NULL;
     SIZE m_BufferSize = {};
 };

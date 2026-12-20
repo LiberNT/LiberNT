@@ -77,6 +77,8 @@ typedef struct _GRAPHICS_DEVICE
     PFILE_OBJECT     FileObject;
     DWORD            ProtocolType;
     volatile LONG    lMonitorEvent;
+    BOOLEAN          bLeftThisSession;
+    SIZEL            sizlOwn;                        /* The size it showed before it was duplicated */
 } GRAPHICS_DEVICE, *PGRAPHICS_DEVICE;
 
 typedef struct _PDEVOBJ
@@ -160,12 +162,6 @@ NTAPI
 EngpGetPDEV(
     _In_opt_ PUNICODE_STRING pustrDevice);
 
-NTSTATUS
-NTAPI
-EngpGetPrimaryDisplayNtName(
-    _Out_writes_(cchName) PWSTR pwszName,
-    _In_ SIZE_T cchName);
-
 FORCEINLINE
 VOID
 PDEVOBJ_vReference(
@@ -205,6 +201,47 @@ NTSTATUS
 NTAPI
 InitPDEVImpl(VOID);
 
+PPDEVOBJ
+NTAPI
+PDEVOBJ_pCreatePrinterPDEV(
+    _In_ PUNICODE_STRING pustrDevice,
+    _In_ PDEVMODEW pdm,
+    _In_opt_ PUNICODE_STRING pustrLogAddr,
+    _In_ HANDLE hSpool,
+    _In_ BOOL bSurface);
+
+BOOL
+NTAPI
+PDEVOBJ_bIsUserModePrinterDevice(
+    _In_ HDEV hdev);
+
+CODE_SEG("INIT")
+NTSTATUS
+NTAPI
+InitUMPDImpl(VOID);
+
+struct _LDEVOBJ *
+NTAPI
+UMPD_pldevLoad(VOID);
+
+BOOL
+NTAPI
+UMPD_bCreateContext(
+    _In_ PPDEVOBJ ppdev,
+    _In_ HANDLE hSpool,
+    _In_ PUNICODE_STRING pustrDevice,
+    _In_opt_ PUNICODE_STRING pustrLogAddr);
+
+VOID
+NTAPI
+UMPD_vDeleteContext(
+    _In_ PPDEVOBJ ppdev);
+
+BOOL
+NTAPI
+UMPD_bIsCurrentProcessDevice(
+    _In_ PPDEVOBJ ppdev);
+
 VOID
 NTAPI
 FreePDEVImpl(VOID);
@@ -214,6 +251,18 @@ FASTCALL
 PDEVOBJ_sizl(
     _In_ PPDEVOBJ ppdev,
     _Out_ PSIZEL psizl);
+
+VOID
+NTAPI
+PDEVOBJ_vGetDeviceSize(
+    _In_ PPDEVOBJ ppdev,
+    _Out_ PSIZEL pszlPixel,
+    _Out_ PSIZEL pszlMm);
+
+BOOL
+NTAPI
+PDEVOBJ_bIsScaled(
+    _In_ PPDEVOBJ ppdev);
 
 BOOL
 NTAPI
@@ -240,8 +289,9 @@ BOOL
 NTAPI
 PDEVOBJ_bSwitchMultiDisplayMode(
     _Inout_ PMDEVOBJ pmdev,
-    _Inout_ PPDEVOBJ ppdevDisplay,
-    _In_ PDEVMODEW pdm);
+    _In_ ULONG cDisplays,
+    _In_reads_(cDisplays) PPDEVOBJ *appdevDisplay,
+    _In_reads_(cDisplays) PDEVMODEW *apdm);
 
 BOOL
 NTAPI
@@ -270,6 +320,16 @@ PDEVOBJ_bReturnToDetachedDisplay(
     _Inout_ PPDEVOBJ ppdev);
 
 extern PPDEVOBJ gppdevDetached;
+
+BOOL
+NTAPI
+PDEVOBJ_bParkDetachedDisplay(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ PDEVMODEW pdm);
+
+VOID
+NTAPI
+PDEVOBJ_vReleaseDetachedDisplay(VOID);
 
 PPDEVOBJ
 NTAPI

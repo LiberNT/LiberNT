@@ -719,14 +719,14 @@ Test_PageFileSection(void)
     ViewSize = 0x1000;
     BaseAddress2 = BaseAddress;
     Status = NtAllocateVirtualMemory(NtCurrentProcess(), &BaseAddress2, 0, &ViewSize, MEM_COMMIT, PAGE_READONLY);
-    ok_ntstatus(Status, STATUS_SUCCESS);
+    ok_ntstatus(Status, STATUS_SECTION_PROTECTION);
     ok(BaseAddress2 == BaseAddress, "Invalid base address: %p\n", BaseAddress2);
 
     /* Commit the page again */
     ViewSize = 0x1000;
     BaseAddress2 = BaseAddress;
     Status = NtAllocateVirtualMemory(NtCurrentProcess(), &BaseAddress2, 0, &ViewSize, MEM_COMMIT, PAGE_READONLY);
-    ok_ntstatus(Status, STATUS_SUCCESS);
+    ok_ntstatus(Status, STATUS_SECTION_PROTECTION);
     ok(BaseAddress2 == BaseAddress, "Invalid base address: %p\n", BaseAddress2);
 
     /* Test read access */
@@ -740,7 +740,7 @@ Test_PageFileSection(void)
         Status = _SEH2_GetExceptionCode();
     }
     _SEH2_END;
-    ok_ntstatus(Status, STATUS_SUCCESS);
+    ok_ntstatus(Status, STATUS_ACCESS_VIOLATION);
 
     /* Test write access */
     Status = STATUS_SUCCESS;
@@ -759,7 +759,7 @@ Test_PageFileSection(void)
     ViewSize = 0x1000;
     BaseAddress2 = BaseAddress;
     Status = NtAllocateVirtualMemory(NtCurrentProcess(), &BaseAddress2, 0, &ViewSize, MEM_COMMIT, PAGE_READWRITE);
-    ok_ntstatus(Status, STATUS_SUCCESS);
+    ok_ntstatus(Status, STATUS_SECTION_PROTECTION);
 
     /* Test write access */
     Status = STATUS_SUCCESS;
@@ -772,13 +772,13 @@ Test_PageFileSection(void)
         Status = _SEH2_GetExceptionCode();
     }
     _SEH2_END;
-    ok_ntstatus(Status, STATUS_SUCCESS);
+    ok_ntstatus(Status, STATUS_ACCESS_VIOLATION);
 
     /* Update protection to PAGE_EXECUTE_READWRITE (1 page) */
     ViewSize = 0x1000;
     BaseAddress2 = BaseAddress;
     Status = NtAllocateVirtualMemory(NtCurrentProcess(), &BaseAddress2, 0, &ViewSize, MEM_COMMIT, PAGE_EXECUTE_READWRITE);
-    ok_ntstatus(Status, STATUS_SUCCESS);
+    ok_ntstatus(Status, STATUS_SECTION_PROTECTION);
 
     Status = NtUnmapViewOfSection(NtCurrentProcess(), BaseAddress);
     ok_ntstatus(Status, STATUS_SUCCESS);

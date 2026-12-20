@@ -333,6 +333,27 @@ Screen::TakeBell()
 }
 
 std::string
+Screen::SgrMouseReport(SgrMouseEvent event, int column, int row) const
+{
+    if (!TracksSgrButtons() || column < 0 || column >= m_Cols || row < 0 || row >= m_Rows)
+        return std::string();
+
+    int button = 0;
+    char final = 'M';
+    switch (event)
+    {
+        case SgrMouseEvent::LeftPress: break;
+        case SgrMouseEvent::LeftRelease: final = 'm'; break;
+        case SgrMouseEvent::WheelUp: button = 64; break;
+        case SgrMouseEvent::WheelDown: button = 65; break;
+    }
+
+    char sequence[40];
+    snprintf(sequence, sizeof(sequence), "\x1b[<%d;%d;%d%c", button, column + 1, row + 1, final);
+    return sequence;
+}
+
+std::string
 Screen::TakeResponses()
 {
     std::string responses;
@@ -490,6 +511,7 @@ Screen::Reset()
     m_AppCursorKeys = false;
     m_AppKeypad = false;
     m_BracketedPaste = false;
+    m_Win32Input = false;
     m_ReverseVideo = false;
     m_MouseMode = 0;
     m_SgrMouse = false;
@@ -1433,6 +1455,9 @@ Screen::SetMode(bool privateMode, bool set)
                 break;
             case 2004:
                 m_BracketedPaste = set;
+                break;
+            case 9001:
+                m_Win32Input = set;
                 break;
             default:
                 break;

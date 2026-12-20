@@ -409,7 +409,10 @@ NTSYSAPI NTSTATUS WINAPI NtSetDriverEntryOrder( ULONG *, ULONG * );
 NTSYSAPI NTSTATUS WINAPI NtSetQuotaInformationFile( HANDLE, IO_STATUS_BLOCK *, void *, ULONG );
 NTSYSAPI NTSTATUS WINAPI NtSetSystemEnvironmentValueEx( UNICODE_STRING *, GUID *, void *, ULONG, ULONG );
 NTSYSAPI NTSTATUS WINAPI NtSetTimerEx( HANDLE, ULONG, void *, ULONG );
+NTSYSAPI NTSTATUS WINAPI NtGetCachedSigningLevel( HANDLE, ULONG *, UCHAR *, UCHAR *, ULONG *, ULONG * );
+NTSYSAPI NTSTATUS WINAPI NtSetCachedSigningLevel( ULONG, UCHAR, HANDLE *, ULONG, HANDLE );
 NTSYSAPI NTSTATUS WINAPI NtQuerySecurityAttributesToken( HANDLE, UNICODE_STRING *, ULONG, void *, ULONG, ULONG * );
+NTSYSAPI NTSTATUS WINAPI NtCopyFileChunk( HANDLE, HANDLE, HANDLE, IO_STATUS_BLOCK *, ULONG, LARGE_INTEGER *, LARGE_INTEGER *, ULONG *, ULONG *, ULONG );
 NTSYSAPI NTSTATUS WINAPI NtSetUuidSeed( char * );
 NTSYSAPI NTSTATUS WINAPI NtSubscribeWnfStateChange( const WNF_STATE_NAME *, ULONG, ULONG, ULONG64 * );
 NTSYSAPI NTSTATUS WINAPI NtTraceEvent( HANDLE, ULONG, ULONG, void * );
@@ -2218,6 +2221,63 @@ NTSTATUS WINAPI wow64_NtQuerySecurityAttributesToken( UINT *args )
     *retlen = size32;
     if (!buffer || len < size32) return STATUS_BUFFER_TOO_SMALL;
     return sec_attrs_64to32( answer, buffer, &size32 );
+}
+
+
+/**********************************************************************
+ *           wow64_NtCopyFileChunk
+ */
+NTSTATUS WINAPI wow64_NtCopyFileChunk( UINT *args )
+{
+    HANDLE source = get_handle( &args );
+    HANDLE dest = get_handle( &args );
+    HANDLE event = get_handle( &args );
+    IO_STATUS_BLOCK32 *io32 = get_ptr( &args );
+    ULONG len = get_ulong( &args );
+    LARGE_INTEGER *source_offset = get_ptr( &args );
+    LARGE_INTEGER *dest_offset = get_ptr( &args );
+    ULONG *source_key = get_ptr( &args );
+    ULONG *dest_key = get_ptr( &args );
+    ULONG flags = get_ulong( &args );
+
+    IO_STATUS_BLOCK io;
+    NTSTATUS status;
+
+    status = NtCopyFileChunk( source, dest, event, iosb_32to64( &io, io32 ), len, source_offset, dest_offset,
+                              source_key, dest_key, flags );
+    put_iosb( io32, &io );
+    return status;
+}
+
+
+/**********************************************************************
+ *           wow64_NtGetCachedSigningLevel
+ */
+NTSTATUS WINAPI wow64_NtGetCachedSigningLevel( UINT *args )
+{
+    HANDLE file = get_handle( &args );
+    ULONG *flags = get_ptr( &args );
+    UCHAR *level = get_ptr( &args );
+    UCHAR *thumbprint = get_ptr( &args );
+    ULONG *size = get_ptr( &args );
+    ULONG *algorithm = get_ptr( &args );
+
+    return NtGetCachedSigningLevel( file, flags, level, thumbprint, size, algorithm );
+}
+
+
+/**********************************************************************
+ *           wow64_NtSetCachedSigningLevel
+ */
+NTSTATUS WINAPI wow64_NtSetCachedSigningLevel( UINT *args )
+{
+    ULONG flags = get_ulong( &args );
+    UCHAR level = get_ulong( &args );
+    ULONG *files32 = get_ptr( &args );
+    ULONG count = get_ulong( &args );
+    HANDLE target = get_handle( &args );
+
+    return NtSetCachedSigningLevel( flags, level, handle_array_32to64( files32, count ), count, target );
 }
 
 

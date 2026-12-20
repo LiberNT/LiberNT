@@ -80,6 +80,10 @@ ExAllocatePoolWithQuotaTag(
         return NULL;
     }
 
+#ifdef KERNEL_ASAN
+    *((SIZE_T *)((UCHAR *)Block + Info.Size) - 2) = NumberOfBytes;
+    KasanSetShadow((ULONG_PTR)Block, NumberOfBytes, Info.Size, KSAN_REDZONE);
+#endif
     ObReferenceObject(Process);
     *ExpPoolQuotaSlot(Block, Info.Size) = Process;
     Updated = PoolHeapSetFlags(Heap, Block, Info.Flags | EX_POOL_BLOCK_QUOTA);

@@ -27,6 +27,9 @@
  */
 
 #include <stdarg.h>
+#ifdef __LIBERNT__
+#include <assert.h>
+#endif
 
 #define COBJMACROS
 
@@ -168,6 +171,9 @@ typedef struct DdsEncoder {
     UINT frame_index;
     BOOL uncommitted_frame;
     BOOL committed;
+#ifdef __LIBERNT__
+    BOOL initialize_refused;
+#endif
     dds_info info;
 } DdsEncoder;
 
@@ -1213,14 +1219,117 @@ static HRESULT WINAPI DdsDecoder_CopyPalette(IWICBitmapDecoder *iface,
     return WINCODEC_ERR_PALETTEUNAVAILABLE;
 }
 
+#ifdef __LIBERNT__
+typedef struct DdsEmptyBlockReader {
+    IWICMetadataBlockReader IWICMetadataBlockReader_iface;
+    LONG ref;
+} DdsEmptyBlockReader;
+
+static inline DdsEmptyBlockReader *impl_from_IWICMetadataBlockReader(IWICMetadataBlockReader *iface)
+{
+    return CONTAINING_RECORD(iface, DdsEmptyBlockReader, IWICMetadataBlockReader_iface);
+}
+
+static HRESULT WINAPI DdsEmptyBlockReader_QueryInterface(IWICMetadataBlockReader *iface, REFIID iid, void **ppv)
+{
+    if (!ppv) return E_INVALIDARG;
+
+    if (IsEqualIID(&IID_IUnknown, iid) || IsEqualIID(&IID_IWICMetadataBlockReader, iid))
+    {
+        *ppv = iface;
+        IWICMetadataBlockReader_AddRef(iface);
+        return S_OK;
+    }
+
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI DdsEmptyBlockReader_AddRef(IWICMetadataBlockReader *iface)
+{
+    DdsEmptyBlockReader *This = impl_from_IWICMetadataBlockReader(iface);
+    ULONG ref = InterlockedIncrement(&This->ref);
+
+    assert(ref > 1);
+    return ref;
+}
+
+static ULONG WINAPI DdsEmptyBlockReader_Release(IWICMetadataBlockReader *iface)
+{
+    DdsEmptyBlockReader *This = impl_from_IWICMetadataBlockReader(iface);
+    ULONG ref = InterlockedDecrement(&This->ref);
+
+    assert(ref != ~0u);
+    if (!ref) free(This);
+    return ref;
+}
+
+static HRESULT WINAPI DdsEmptyBlockReader_GetContainerFormat(IWICMetadataBlockReader *iface, GUID *format)
+{
+    if (!format) return E_INVALIDARG;
+    *format = GUID_ContainerFormatDds;
+    return S_OK;
+}
+
+static HRESULT WINAPI DdsEmptyBlockReader_GetCount(IWICMetadataBlockReader *iface, UINT *count)
+{
+    if (!count) return E_INVALIDARG;
+    *count = 0;
+    return S_OK;
+}
+
+static HRESULT WINAPI DdsEmptyBlockReader_GetReaderByIndex(IWICMetadataBlockReader *iface,
+    UINT index, IWICMetadataReader **reader)
+{
+    if (!reader) return E_INVALIDARG;
+    *reader = NULL;
+    return E_INVALIDARG;
+}
+
+static HRESULT WINAPI DdsEmptyBlockReader_GetEnumerator(IWICMetadataBlockReader *iface, IEnumUnknown **enumerator)
+{
+    return create_metadata_writer_enumerator(NULL, 0, enumerator);
+}
+
+static const IWICMetadataBlockReaderVtbl DdsEmptyBlockReader_Vtbl = {
+    DdsEmptyBlockReader_QueryInterface,
+    DdsEmptyBlockReader_AddRef,
+    DdsEmptyBlockReader_Release,
+    DdsEmptyBlockReader_GetContainerFormat,
+    DdsEmptyBlockReader_GetCount,
+    DdsEmptyBlockReader_GetReaderByIndex,
+    DdsEmptyBlockReader_GetEnumerator,
+};
+#endif
+
 static HRESULT WINAPI DdsDecoder_GetMetadataQueryReader(IWICBitmapDecoder *iface,
                                                         IWICMetadataQueryReader **ppIMetadataQueryReader)
 {
+#ifdef __LIBERNT__
+    DdsEmptyBlockReader *block_reader;
+    HRESULT hr;
+#endif
+
     if (!ppIMetadataQueryReader) return E_INVALIDARG;
 
+#ifdef __LIBERNT__
+    *ppIMetadataQueryReader = NULL;
+
+    block_reader = malloc(sizeof(*block_reader));
+    if (!block_reader) return E_OUTOFMEMORY;
+
+    block_reader->IWICMetadataBlockReader_iface.lpVtbl = &DdsEmptyBlockReader_Vtbl;
+    block_reader->ref = 1;
+
+    hr = MetadataQueryReader_CreateInstanceFromBlockReader(&block_reader->IWICMetadataBlockReader_iface,
+        ppIMetadataQueryReader);
+    IWICMetadataBlockReader_Release(&block_reader->IWICMetadataBlockReader_iface);
+    return hr;
+#else
     FIXME("(%p,%p)\n", iface, ppIMetadataQueryReader);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI DdsDecoder_GetPreview(IWICBitmapDecoder *iface,
@@ -1737,6 +1846,35 @@ static ULONG WINAPI DdsEncoder_Dds_Release(IWICDdsEncoder *iface)
     return IWICBitmapEncoder_Release(&This->IWICBitmapEncoder_iface);
 }
 
+#ifdef __LIBERNT__
+#define DDS_ENCODER_MAX_SIDE 16384
+#define DDS_ENCODER_MAX_DEPTH 2048
+#define DDS_ENCODER_MAX_ARRAY_SIZE 2048
+#define DDS_ENCODER_MAX_MIP_LEVELS 15
+
+static BOOL dds_encoder_parameters_supported(const WICDdsParameters *parameters)
+{
+    if (parameters->DxgiFormat != DXGI_FORMAT_BC1_UNORM &&
+        parameters->DxgiFormat != DXGI_FORMAT_BC2_UNORM &&
+        parameters->DxgiFormat != DXGI_FORMAT_BC3_UNORM)
+        return FALSE;
+    if (parameters->Dimension != WICDdsTexture2D && parameters->Dimension != WICDdsTexture3D)
+        return FALSE;
+    if (parameters->AlphaMode > WICDdsAlphaModeCustom)
+        return FALSE;
+    if (!parameters->Width || parameters->Width > DDS_ENCODER_MAX_SIDE ||
+        !parameters->Height || parameters->Height > DDS_ENCODER_MAX_SIDE)
+        return FALSE;
+    if (!parameters->Depth || parameters->Depth > DDS_ENCODER_MAX_DEPTH ||
+        !parameters->ArraySize || parameters->ArraySize > DDS_ENCODER_MAX_ARRAY_SIZE ||
+        !parameters->MipLevels || parameters->MipLevels > DDS_ENCODER_MAX_MIP_LEVELS)
+        return FALSE;
+    if (parameters->Dimension == WICDdsTexture2D)
+        return parameters->Depth == 1;
+    return parameters->ArraySize == 1;
+}
+#endif
+
 static HRESULT WINAPI DdsEncoder_Dds_SetParameters(IWICDdsEncoder *iface,
                                                    WICDdsParameters *parameters)
 {
@@ -1754,6 +1892,14 @@ static HRESULT WINAPI DdsEncoder_Dds_SetParameters(IWICDdsEncoder *iface,
         hr = WINCODEC_ERR_WRONGSTATE;
         goto end;
     }
+
+#ifdef __LIBERNT__
+    if (!dds_encoder_parameters_supported(parameters))
+    {
+        hr = WINCODEC_ERR_BADHEADER;
+        goto end;
+    }
+#endif
 
     This->info.width      = parameters->Width;
     This->info.height     = parameters->Height;
@@ -1825,6 +1971,14 @@ static HRESULT WINAPI DdsEncoder_Dds_CreateNewFrame(IWICDdsEncoder *iface,
     TRACE("(%p,%p,%p,%p,%p)\n", iface, frameEncode, arrayIndex, mipLevel, sliceIndex);
 
     EnterCriticalSection(&This->lock);
+
+#ifdef __LIBERNT__
+    if (!This->stream)
+    {
+        hr = WINCODEC_ERR_NOTINITIALIZED;
+        goto end;
+    }
+#endif
 
     if (!This->stream || This->committed || This->uncommitted_frame)
     {
@@ -1928,6 +2082,13 @@ static HRESULT WINAPI DdsEncoder_Initialize(IWICBitmapEncoder *iface,
 
     TRACE("(%p,%p,%u)\n", iface, stream, cacheOption);
 
+#ifdef __LIBERNT__
+    EnterCriticalSection(&This->lock);
+
+    hr = encoder_check_initialize(This->stream != NULL, &This->initialize_refused, stream, cacheOption);
+    if (FAILED(hr))
+        goto end;
+#else
     if (cacheOption != WICBitmapEncoderNoCache)
         FIXME("Cache option %#x is not supported.\n", cacheOption);
 
@@ -1940,6 +2101,7 @@ static HRESULT WINAPI DdsEncoder_Initialize(IWICBitmapEncoder *iface,
         hr = WINCODEC_ERR_WRONGSTATE;
         goto end;
     }
+#endif
 
     This->stream = stream;
     IStream_AddRef(stream);
@@ -2088,6 +2250,9 @@ HRESULT DdsEncoder_CreateInstance( REFIID iid, void **ppv)
     This->frame_index = 0;
     This->uncommitted_frame = FALSE;
     This->committed = FALSE;
+#ifdef __LIBERNT__
+    This->initialize_refused = FALSE;
+#endif
     InitializeCriticalSectionEx(&This->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
     This->lock.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": DdsEncoder.lock");
 

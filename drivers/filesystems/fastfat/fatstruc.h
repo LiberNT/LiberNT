@@ -19,7 +19,7 @@ Abstract:
 
 typedef PVOID PBCB;     //**** Bcb's are now part of the cache module
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #undef __volatile
 #define __volatile volatile
 #endif
@@ -880,6 +880,9 @@ typedef struct _FCB {
 
     CLONG OpenCount;
 
+    // Creates still using the FCB before they establish or abandon the open.
+    CLONG OpenInProgressCount;
+
     //
     //  A count of how many of "UncleanCount" handles were opened for
     //  non-cached I/O.
@@ -1370,7 +1373,7 @@ typedef struct _CCB {
     //  Define a 24bit wide field for Flags, but a UCHAR for Wild Cards Present
     //  since it is used so often.  Line these up on byte boundaries for grins.
     //
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG Flags; // Due to https://developercommunity.visualstudio.com/t/Broken-runtime-checks-with-CL-19293013/1503629
     // Note: the following BOOLEAN will not be packed anyway!
 #else

@@ -967,7 +967,8 @@ typedef struct _KPRCB
     ULONG DpcLogIndex; // 0x08320
     ULONG DpcLogBufferSize; // 0x08324
     ULONG PrcbPad92[6]; // 0x08328
-    UCHAR DpcGate[24]; // 0x08340 _KGATE
+    /* FIXME: the Windows type is KGATE; the DPC thread waits on it as a synchronization event */
+    KEVENT DpcGate;
     PVOID PrcbPad52; // 0x08358
     KDPC CallDpc; // 0x08360
     LONG ClockKeepAlive; // 0x083A0
@@ -1220,8 +1221,6 @@ typedef struct _KPRCB
         ULONGLONG PrcbPad141[512];
         struct // [LiberNT] state Windows does not keep in the KPRCB
         {
-            KEVENT DpcEvent;
-            LONG DpcSetEventRequest;
             ULONG DpcTimeLimit;
             LONG DpcWatchdogPeriod;
             ULONG FeatureBitsHigh;
@@ -1237,7 +1236,6 @@ typedef struct _KPRCB
             ULONG Stride;
             volatile UINT64 TargetSet;
             LONG TickOffset;
-            UINT64 TimerHand;
             UINT64 TimerRequest;
         };
     };

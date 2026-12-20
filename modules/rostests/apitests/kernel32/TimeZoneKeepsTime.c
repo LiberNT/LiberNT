@@ -9,7 +9,6 @@
 
 #define SECOND_100NS 10000000LL
 #define MINUTE_100NS (60 * SECOND_100NS)
-#define SLACK_100NS (2 * SECOND_100NS)
 
 static LONGLONG
 FileTimeValue(
@@ -50,23 +49,34 @@ EnableTimeZonePrivilege(VOID)
 static VOID
 CheckTimeAfterZone(
     _In_ LONG ExpectedBias,
-    _In_ LONGLONG Before)
+    _In_ LONGLONG Before,
+    _In_ ULONGLONG InterruptBefore)
 {
-    SYSTEMTIME Universal, Local;
+    SYSTEMTIME Universal1, Local, Universal2;
     FILETIME After;
-    LONGLONG Delta, Offset;
+    ULONGLONG InterruptAfter;
+    DWORD Adjustment, Increment;
+    BOOL AdjustmentDisabled;
+    LONGLONG Delta, Bias;
 
     GetSystemTimeAsFileTime(&After);
-    Delta = FileTimeValue(&After) - Before;
-    ok(Delta >= 0 && Delta < SLACK_100NS, "System time moved by %I64d ms across the time zone change\n",
-       Delta / 10000);
+    QueryUnbiasedInterruptTime(&InterruptAfter);
+    ok(GetSystemTimeAdjustment(&Adjustment, &Increment, &AdjustmentDisabled), "GetSystemTimeAdjustment failed: %lu\n", GetLastError());
 
-    GetSystemTime(&Universal);
+    /* The system time read between two interrupt time reads advances no more than they do */
+    Delta = FileTimeValue(&After) - Before;
+    ok(Delta >= 0 && Delta <= (LONGLONG)(InterruptAfter - InterruptBefore) + 2LL * Increment,
+       "System time moved by %I64d ms across the time zone change, interrupt time by %I64u ms\n",
+       Delta / 10000, (InterruptAfter - InterruptBefore) / 10000);
+
+    GetSystemTime(&Universal1);
     GetLocalTime(&Local);
-    Offset = SystemTimeValue(&Universal) - SystemTimeValue(&Local);
-    ok(Offset > (LONGLONG)ExpectedBias * MINUTE_100NS - SLACK_100NS &&
-       Offset < (LONGLONG)ExpectedBias * MINUTE_100NS + SLACK_100NS,
-       "UTC minus local time is %I64d s, expected %ld min\n", Offset / SECOND_100NS, ExpectedBias);
+    GetSystemTime(&Universal2);
+    Bias = (LONGLONG)ExpectedBias * MINUTE_100NS;
+    ok(SystemTimeValue(&Universal1) - Bias <= SystemTimeValue(&Local) &&
+       SystemTimeValue(&Local) <= SystemTimeValue(&Universal2) - Bias,
+       "Local time %I64d s is not UTC %I64d..%I64d s minus %ld min\n", SystemTimeValue(&Local) / SECOND_100NS,
+       SystemTimeValue(&Universal1) / SECOND_100NS, SystemTimeValue(&Universal2) / SECOND_100NS, ExpectedBias);
 }
 
 START_TEST(TimeZoneKeepsTime)
@@ -74,6 +84,7 @@ START_TEST(TimeZoneKeepsTime)
     DYNAMIC_TIME_ZONE_INFORMATION Original;
     TIME_ZONE_INFORMATION Zone;
     FILETIME Before;
+    ULONGLONG InterruptBefore;
     LONG Bias;
     DWORD Id;
 
@@ -94,14 +105,16 @@ START_TEST(TimeZoneKeepsTime)
     lstrcpyW(Zone.StandardName, L"LiberNT Test Standard Time");
     lstrcpyW(Zone.DaylightName, L"LiberNT Test Daylight Time");
 
+    QueryUnbiasedInterruptTime(&InterruptBefore);
     GetSystemTimeAsFileTime(&Before);
     ok(SetTimeZoneInformation(&Zone), "SetTimeZoneInformation failed: %lu\n", GetLastError());
-    CheckTimeAfterZone(Bias, FileTimeValue(&Before));
+    CheckTimeAfterZone(Bias, FileTimeValue(&Before), InterruptBefore);
 
+    QueryUnbiasedInterruptTime(&InterruptBefore);
     GetSystemTimeAsFileTime(&Before);
     ok(SetDynamicTimeZoneInformation(&Original), "SetDynamicTimeZoneInformation failed: %lu\n", GetLastError());
     Id = GetTimeZoneInformation(&Zone);
     ok(Id != TIME_ZONE_ID_INVALID, "GetTimeZoneInformation failed: %lu\n", GetLastError());
     CheckTimeAfterZone(Zone.Bias + ((Id == TIME_ZONE_ID_DAYLIGHT) ? Zone.DaylightBias : Zone.StandardBias),
-                       FileTimeValue(&Before));
+                       FileTimeValue(&Before), InterruptBefore);
 }

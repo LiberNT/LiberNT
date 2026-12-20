@@ -14,6 +14,11 @@
 #define MI_CORE_TAG                     'rCmM'
 
 PVOID MiKmAllocate(_In_ SIZE_T Bytes);
+struct _MI_SEGMENT;
+struct _MI_PAGEFILE;
+PVOID MiKmSegmentFile(_In_ struct _MI_SEGMENT *Segment);
+PVOID MiKmPagingFile(_In_ struct _MI_PAGEFILE *PageFile);
+PVOID MiKmAllocatePaged(_In_ SIZE_T Bytes);
 VOID MiKmFree(_In_ PVOID Block);
 
 typedef KSPIN_LOCK MI_SPINLOCK, *PMI_SPINLOCK;
@@ -60,6 +65,7 @@ MiKmAcquireExclusive(PMI_RWLOCK Lock)
 
 #define MI_CACHE_ALIGNED                DECLSPEC_CACHEALIGN
 #define MI_CURRENT_CPU()                KeGetCurrentProcessorNumber()
+#define MI_CAN_WAIT()                   (KeGetCurrentIrql() <= APC_LEVEL)
 #define MI_ZERO_PAGE(p)                 KeZeroPages((p), PAGE_SIZE)
 #define MI_RAISE_TO_DISPATCH(i)         KeRaiseIrql(DISPATCH_LEVEL, (i))
 #define MI_RESTORE_IRQL(i)              KeLowerIrql(i)
@@ -76,6 +82,7 @@ MiKmAcquireExclusive(PMI_RWLOCK Lock)
 #define MI_RW_ACQUIRE_EXCLUSIVE(l)      MiKmAcquireExclusive(l)
 #define MI_RW_RELEASE_EXCLUSIVE(l)      do { ExReleasePushLockExclusive(&(l)->Readers); KeLeaveCriticalRegion(); } while (0)
 #define MI_ALLOCATE(b)                  MiKmAllocate(b)
+#define MI_ALLOCATE_PAGED(b)            MiKmAllocatePaged(b)
 #define MI_FREE(p)                      MiKmFree(p)
 #define MI_ATOMIC_ADD32(v, d)           InterlockedExchangeAdd((v), (d))
 #define MI_ATOMIC_ADD64(v, d)           InterlockedExchangeAdd64((v), (d))
@@ -100,3 +107,4 @@ MiKmAcquireExclusive(PMI_RWLOCK Lock)
 #define MI_WINDOW_RELEASE(w, s)         ((VOID)0)
 #define MI_ASSERT(e)                    ASSERT(e)
 #define MI_FAULT_READ_AHEAD()           (PsGetCurrentThread()->ReadClusterSize)
+#define MI_COUNT_EVENT(f, n)            ((VOID)InterlockedExchangeAdd(&KeGetCurrentPrcb()->f, (LONG)(n)))

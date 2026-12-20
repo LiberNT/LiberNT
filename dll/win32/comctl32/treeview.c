@@ -72,6 +72,9 @@ typedef struct tagTREEVIEW_INFO
   INT           cdmode;         /* last custom draw setting */
   UINT          uScrollTime;	/* max. time for scrolling in milliseconds */
   BOOL          bRedraw;        /* if FALSE we validate but don't redraw in TREEVIEW_Paint() */
+#ifdef __LIBERNT__
+  BOOL          bEraseDeferred; /* the next paint clears what it covers itself */
+#endif
 
   UINT          uItemHeight;    /* item height */
   BOOL          bHeightSet;
@@ -135,19 +138,40 @@ typedef struct _TREEITEM    /* HTREEITEM is a _TREEINFO *. */
   HTREEITEM nextSibling;    /* handle to next item in list, 0 if last */
   HTREEITEM firstChild;     /* handle to first child or 0 if no child */
 
+#ifdef __LIBERNT__
+  LPWSTR    pszText;
+  LPARAM    lParam;
+#if __WINE_COMCTL32_VERSION == 6
+  HTREEITEM lastChild;
+  UINT      callbackMask;
+#endif
+  UINT      state;
+  WORD      reserved;
+  WORD      textCellWidth;
+#if __WINE_COMCTL32_VERSION != 6
+  UINT      callbackMask;
+  HTREEITEM lastChild;
+#endif
+  UINT      stateMask;
+#else
   UINT      callbackMask;
   UINT      state;
   UINT      stateMask;
   LPWSTR    pszText;
+#endif
   int       cchTextMax;
   int       iImage;
   int       iSelectedImage;
   int       iExpandedImage;
   int       cChildren;
+#ifndef __LIBERNT__
   LPARAM    lParam;
+#endif
   int       iIntegral;      /* item height multiplier (1 is normal) */
   int       iLevel;         /* indentation level:0=root level */
+#ifndef __LIBERNT__
   HTREEITEM lastChild;
+#endif
   HTREEITEM prevSibling;    /* handle to prev item in list, 0 if first */
   RECT      rect;
   LONG      linesOffset;
@@ -160,10 +184,18 @@ typedef struct _TREEITEM    /* HTREEITEM is a _TREEINFO *. */
                                Each item takes up "item.iIntegral" spots in the visible order.
                                0 is the root's first child. */
   const TREEVIEW_INFO *infoPtr; /* tree data this item belongs to */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   BOOL      childrenSet;
 #endif
 } TREEVIEW_ITEM;
+
+#ifdef __LIBERNT__
+#if __WINE_COMCTL32_VERSION == 6
+C_ASSERT(FIELD_OFFSET(TREEVIEW_ITEM, textCellWidth) == 6 * sizeof(void *) + 2 * sizeof(DWORD) + sizeof(WORD));
+#else
+C_ASSERT(FIELD_OFFSET(TREEVIEW_ITEM, textCellWidth) == 5 * sizeof(void *) + sizeof(DWORD) + sizeof(WORD));
+#endif
+#endif
 
 /******** Defines that TREEVIEW_ProcessLetterKeys uses ****************/
 #define KEY_DELAY       450
@@ -722,6 +754,9 @@ TREEVIEW_SendCustomDrawItemNotify(const TREEVIEW_INFO *infoPtr, HDC hdc,
     nmcd->dwDrawStage = dwDrawStage;
     nmcd->hdc = hdc;
     nmcd->rc = item->rect;
+#ifdef __LIBERNT__
+    nmcd->rc.bottom++;
+#endif
     nmcd->dwItemSpec = dwItemSpec;
     nmcd->uItemState = uItemState;
     nmcd->lItemlParam = item->lParam;
@@ -924,9 +959,18 @@ TREEVIEW_ComputeItemInternalMetrics(const TREEVIEW_INFO *infoPtr, TREEVIEW_ITEM 
     item->linesOffset = infoPtr->uIndent * (lar ? item->iLevel : item->iLevel - 1)
 	- infoPtr->scrollX;
     item->stateOffset = item->linesOffset + infoPtr->uIndent;
+#if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
+    /* Version 6 on Windows 11 leaves 3 pixels before the images and the text */
+    item->stateOffset += 3;
+#endif
     item->imageOffset = item->stateOffset
 	+ (STATEIMAGEINDEX(item->state) ? infoPtr->stateImageWidth : 0);
     item->textOffset  = item->imageOffset + infoPtr->normalImageWidth;
+#ifdef __LIBERNT__
+    /* Windows 11 leaves 3 pixels between the image and the text */
+    if (infoPtr->normalImageWidth)
+        item->textOffset += 3;
+#endif
 }
 
 static VOID
@@ -940,6 +984,9 @@ TREEVIEW_ComputeTextWidth(const TREEVIEW_INFO *infoPtr, TREEVIEW_ITEM *item, HDC
     if (item->pszText == NULL)
     {
 	item->textWidth = 0;
+#ifdef __LIBERNT__
+	item->textCellWidth = 4;
+#endif
 	return;
     }
 
@@ -955,6 +1002,9 @@ TREEVIEW_ComputeTextWidth(const TREEVIEW_INFO *infoPtr, TREEVIEW_ITEM *item, HDC
 
     GetTextExtentPoint32W(hdc, item->pszText, lstrlenW(item->pszText), &sz);
     item->textWidth = sz.cx;
+#ifdef __LIBERNT__
+    item->textCellWidth = (WORD)min(item->textWidth + 4, 0xffff);
+#endif
 
     if (hDC == 0)
     {
@@ -1221,7 +1271,7 @@ TREEVIEW_DoSetItemT(const TREEVIEW_INFO *infoPtr, TREEVIEW_ITEM *item,
     if (tvItem->mask & TVIF_CHILDREN)
     {
 	item->cChildren = tvItem->cChildren;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	item->childrenSet = TRUE;
 #endif
 
@@ -1513,7 +1563,7 @@ TREEVIEW_RemoveAllChildren(TREEVIEW_INFO *infoPtr, const TREEVIEW_ITEM *parentIt
 	kill = next;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     assert(parentItem->cChildren <= 0 || parentItem->childrenSet);
 #else
     assert(parentItem->cChildren <= 0); /* I_CHILDRENCALLBACK or 0 */
@@ -1539,7 +1589,7 @@ TREEVIEW_UnlinkItem(const TREEVIEW_ITEM *item)
 	parentItem->lastChild = item->prevSibling;
 
     if (parentItem->firstChild == NULL && parentItem->lastChild == NULL
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	&& !parentItem->childrenSet
 #endif
 	&& parentItem->cChildren > 0)
@@ -2139,6 +2189,10 @@ TREEVIEW_GetItemRect(const TREEVIEW_INFO *infoPtr, BOOL fTextRect, LPRECT lpRect
     {
 	*lpRect = item->rect;
     }
+#ifdef __LIBERNT__
+    /* The stored rectangle ends on the item's last line; the one given out ends below it, as on Windows 11 */
+    lpRect->bottom++;
+#endif
 
     TRACE("%s [%s]\n", fTextRect ? "text" : "item", wine_dbgstr_rect(lpRect));
 
@@ -2843,7 +2897,7 @@ TREEVIEW_DrawItem(const TREEVIEW_INFO *infoPtr, HDC hdc, TREEVIEW_ITEM *item)
 	    SetTextAlign(hdc, align);
 
 	    /* Draw focus box around the selected item */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	    if ((item == infoPtr->selectedItem) && inFocus &&
 	        !(DefWindowProcW(infoPtr->hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
 #else
@@ -3142,6 +3196,17 @@ TREEVIEW_Invalidate(const TREEVIEW_INFO *infoPtr, const TREEVIEW_ITEM *item)
         InvalidateRect(infoPtr->hwnd, NULL, TRUE);
 }
 
+#ifdef __LIBERNT__
+/* A change of selection or focus repaints the item without WM_ERASEBKGND, as on Windows 11 */
+static void
+TREEVIEW_InvalidateItemNoErase(TREEVIEW_INFO *infoPtr, const TREEVIEW_ITEM *item)
+{
+    if (!item) return;
+    infoPtr->bEraseDeferred = TRUE;
+    InvalidateRect(infoPtr->hwnd, &item->rect, FALSE);
+}
+#endif
+
 #if __WINE_COMCTL32_VERSION == 6
 static BOOL TREEVIEW_InitThemedCheckboxes(TREEVIEW_INFO *info)
 {
@@ -3283,9 +3348,16 @@ TREEVIEW_Paint(TREEVIEW_INFO *infoPtr, HDC hdc_ref)
     {
         hdc = BeginPaint(infoPtr->hwnd, &ps);
         rc  = ps.rcPaint;
+#ifdef __LIBERNT__
+        if (ps.fErase || infoPtr->bEraseDeferred)
+#else
         if(ps.fErase)
+#endif
             TREEVIEW_FillBkgnd(infoPtr, hdc, &rc);
     }
+#ifdef __LIBERNT__
+    infoPtr->bEraseDeferred = FALSE;
+#endif
 
     if(infoPtr->bRedraw) /* WM_SETREDRAW sets bRedraw */
         TREEVIEW_Refresh(infoPtr, hdc, &rc);
@@ -3504,7 +3576,7 @@ TREEVIEW_Sort(TREEVIEW_INFO *infoPtr, HTREEITEM parent,
 
 	return TRUE;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (cChildren == 1 && !pSort)
         return TRUE;
 #endif
@@ -3946,7 +4018,12 @@ TREEVIEW_HitTest(const TREEVIEW_INFO *infoPtr, LPTVHITTESTINFO lpht)
     if (!item->textWidth)
         TREEVIEW_ComputeTextWidth(infoPtr, item, 0);
 
+#ifdef __LIBERNT__
+    /* The label is hit over the rectangle TVM_GETITEMRECT reports, its right edge included */
+    if (x > item->textOffset + item->textWidth + 4)
+#else
     if (x >= item->textOffset + item->textWidth)
+#endif
     {
 	lpht->flags = TVHT_ONITEMRIGHT;
     }
@@ -3962,7 +4039,7 @@ TREEVIEW_HitTest(const TREEVIEW_INFO *infoPtr, LPTVHITTESTINFO lpht)
     {
 	lpht->flags = TVHT_ONITEMSTATEICON;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (x >= item->linesOffset && infoPtr->dwStyle & TVS_HASBUTTONS && item->cChildren)
 #else
     else if (x >= item->linesOffset && infoPtr->dwStyle & TVS_HASBUTTONS)
@@ -4058,6 +4135,10 @@ TREEVIEW_Command(TREEVIEW_INFO *infoPtr, WPARAM wParam, LPARAM lParam)
     switch (HIWORD(wParam))
     {
     case EN_UPDATE:
+#ifdef __LIBERNT__
+	/* The control tells of the text it is created with before the tree view has its handle */
+	if (!infoPtr->hwndEdit) return FALSE;
+#endif
 	{
 	    /*
 	     * Adjust the edit window size
@@ -4187,7 +4268,12 @@ TREEVIEW_EditLabel(TREEVIEW_INFO *infoPtr, HTREEITEM hItem)
 
     hwndEdit = CreateWindowExW(WS_EX_LEFT,
 			       WC_EDITW,
+#ifdef __LIBERNT__
+			       /* Created with the label: the parent hears of the text before the control is complete */
+			       hItem->pszText,
+#else
 			       0,
+#endif
 			       WS_CHILD | WS_BORDER | ES_AUTOHSCROLL |
 			       WS_CLIPSIBLINGS | ES_WANTRETURN |
 			       ES_LEFT, hItem->textOffset - 2,
@@ -4211,8 +4297,10 @@ TREEVIEW_EditLabel(TREEVIEW_INFO *infoPtr, HTREEITEM hItem)
 						  (DWORD_PTR)
 						  TREEVIEW_Edit_SubclassProc);
     SendMessageW(hwndEdit, EM_SETLIMITTEXT, MAX_PATH - 1, 0);
+#ifndef __LIBERNT__
     if (hItem->pszText)
         SetWindowTextW(hwndEdit, hItem->pszText);
+#endif
 
     if (TREEVIEW_BeginLabelEditNotify(infoPtr, hItem))
     {
@@ -4301,10 +4389,22 @@ TREEVIEW_EndEditLabelNow(TREEVIEW_INFO *infoPtr, BOOL bCancel)
         if (newText != tmpText) Free(newText);
     }
 
+#ifdef __LIBERNT__
+    {
+        /* The control loses the focus as it goes away; that must not end the edit a second time */
+        HWND hwndEdit = infoPtr->hwndEdit;
+
+        infoPtr->hwndEdit = 0;
+        infoPtr->editItem = NULL;
+        ShowWindow(hwndEdit, SW_HIDE);
+        DestroyWindow(hwndEdit);
+    }
+#else
     ShowWindow(infoPtr->hwndEdit, SW_HIDE);
     DestroyWindow(infoPtr->hwndEdit);
     infoPtr->hwndEdit = 0;
     infoPtr->editItem = NULL;
+#endif
     return TRUE;
 }
 
@@ -4742,7 +4842,9 @@ TREEVIEW_DoSelectItem(TREEVIEW_INFO *infoPtr, INT action, HTREEITEM newSelect,
     switch (action)
     {
     case TVGN_CARET|TVSI_NOSINGLEEXPAND:
+#ifndef __LIBERNT__
         FIXME("TVSI_NOSINGLEEXPAND specified.\n");
+#endif
         /* Fall through */
     case TVGN_CARET:
 	prevSelect = infoPtr->selectedItem;
@@ -4770,8 +4872,13 @@ TREEVIEW_DoSelectItem(TREEVIEW_INFO *infoPtr, INT action, HTREEITEM newSelect,
 
 	TREEVIEW_EnsureVisible(infoPtr, infoPtr->selectedItem, FALSE);
 
+#ifdef __LIBERNT__
+        TREEVIEW_InvalidateItemNoErase(infoPtr, prevSelect);
+        TREEVIEW_InvalidateItemNoErase(infoPtr, newSelect);
+#else
         TREEVIEW_InvalidateItem(infoPtr, prevSelect);
         TREEVIEW_InvalidateItem(infoPtr, newSelect);
+#endif
 
 	TREEVIEW_SendTreeviewNotify(infoPtr,
 				    TVN_SELCHANGEDW,
@@ -4779,6 +4886,11 @@ TREEVIEW_DoSelectItem(TREEVIEW_INFO *infoPtr, INT action, HTREEITEM newSelect,
 				    TVIF_TEXT | TVIF_HANDLE | TVIF_STATE | TVIF_PARAM,
 				    prevSelect,
 				    newSelect);
+#ifdef __LIBERNT__
+        /* The new selection is painted at once, after the parent has heard of it */
+        if (infoPtr->bRedraw)
+            UpdateWindow(infoPtr->hwnd);
+#endif
 	break;
 
     case TVGN_DROPHILITE:
@@ -4794,6 +4906,10 @@ TREEVIEW_DoSelectItem(TREEVIEW_INFO *infoPtr, INT action, HTREEITEM newSelect,
 
 	TREEVIEW_Invalidate(infoPtr, prevSelect);
 	TREEVIEW_Invalidate(infoPtr, newSelect);
+#ifdef __LIBERNT__
+        if (prevSelect != newSelect && infoPtr->bRedraw)
+            UpdateWindow(infoPtr->hwnd);
+#endif
 	break;
 
     case TVGN_FIRSTVISIBLE:
@@ -4819,7 +4935,17 @@ TREEVIEW_SelectItem(TREEVIEW_INFO *infoPtr, INT wParam, HTREEITEM item)
     if (item && !TREEVIEW_ValidItem(infoPtr, item))
 	return FALSE;
 
+#ifdef __LIBERNT__
+    if (__WINE_COMCTL32_VERSION != 6 && (wParam & TVSI_NOSINGLEEXPAND))
+        return FALSE;
+#endif
+
+#ifdef __LIBERNT__
+    /* Only the caret is compared with the selection; a drop highlight is none */
+    if ((wParam & ~TVSI_NOSINGLEEXPAND) == TVGN_CARET && item == infoPtr->selectedItem)
+#else
     if (item == infoPtr->selectedItem)
+#endif
 	return TRUE;
 
     TRACE("%p (%s) %d\n", item, TREEVIEW_ItemName(item), wParam);
@@ -4827,6 +4953,9 @@ TREEVIEW_SelectItem(TREEVIEW_INFO *infoPtr, INT wParam, HTREEITEM item)
     if (!TREEVIEW_DoSelectItem(infoPtr, wParam, item, TVC_UNKNOWN))
 	return FALSE;
 
+#ifdef __LIBERNT__
+    if (__WINE_COMCTL32_VERSION != 6)
+#endif
     TREEVIEW_SingleExpand(infoPtr, selection, item);
 
     return TRUE;
@@ -5038,6 +5167,27 @@ TREEVIEW_EnsureVisible(TREEVIEW_INFO *infoPtr, HTREEITEM item, BOOL bHScroll)
 					       scroll + 1);
     }
 
+#ifdef __LIBERNT__
+    if (bHScroll)
+    {
+        /* The window scrolls only as far as the label needs, and never moves the start of the label out */
+        INT pos = 0, right;
+
+        if (!item->textWidth)
+            TREEVIEW_ComputeTextWidth(infoPtr, item, 0);
+        right = item->textOffset + item->textWidth + 4;
+        /* Windows 11 counts the image widths once more when it looks for the right edge */
+        right += infoPtr->stateImageWidth + item->textOffset - item->imageOffset;
+
+        if (item->textOffset < 0)
+            pos = item->textOffset;
+        else if (right > infoPtr->clientWidth)
+            pos = min(right - infoPtr->clientWidth, item->textOffset);
+
+        if (pos)
+            TREEVIEW_HScroll(infoPtr, MAKEWPARAM(SB_THUMBPOSITION, infoPtr->scrollX + pos));
+    }
+#else
     if (bHScroll)
     {
         /* Scroll window so item's text is visible as much as possible */
@@ -5068,6 +5218,7 @@ TREEVIEW_EnsureVisible(TREEVIEW_INFO *infoPtr, HTREEITEM item, BOOL bHScroll)
 
 	TREEVIEW_HScroll(infoPtr, MAKEWPARAM(SB_THUMBPOSITION, infoPtr->scrollX + pos));
     }
+#endif
 
     if (newFirstVisible != NULL && newFirstVisible != infoPtr->firstVisible)
     {
@@ -5247,6 +5398,14 @@ TREEVIEW_HScroll(TREEVIEW_INFO *infoPtr, WPARAM wParam)
     case SB_PAGERIGHT:
 	scrollX += infoPtr->clientWidth;
 	break;
+#ifdef __LIBERNT__
+    case SB_LEFT:
+        scrollX = 0;
+        break;
+    case SB_RIGHT:
+        scrollX = maxWidth;
+        break;
+#endif
 
     case SB_THUMBTRACK:
     case SB_THUMBPOSITION:
@@ -5540,7 +5699,7 @@ TREEVIEW_KeyDown(TREEVIEW_INFO *infoPtr, WPARAM wParam)
     TREEVIEW_SendRealNotify(infoPtr, TVN_KEYDOWN, &nmkeydown.hdr);
 
     if (prevItem == NULL)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         if (wParam == VK_RETURN)
             TREEVIEW_SendSimpleNotify(infoPtr, NM_RETURN, NULL);
@@ -5877,6 +6036,10 @@ TREEVIEW_SetFocus(TREEVIEW_INFO *infoPtr)
 	TREEVIEW_DoSelectItem(infoPtr, TVGN_CARET, infoPtr->firstVisible,
 			      TVC_UNKNOWN);
     }
+#ifdef __LIBERNT__
+    /* An item selected just above is painted already */
+    else
+#endif
 
     TREEVIEW_Invalidate(infoPtr, infoPtr->selectedItem);
     TREEVIEW_SendSimpleNotify(infoPtr, NM_SETFOCUS, NULL);
@@ -5884,12 +6047,25 @@ TREEVIEW_SetFocus(TREEVIEW_INFO *infoPtr)
 }
 
 static LRESULT
+#ifdef __LIBERNT__
+TREEVIEW_KillFocus(TREEVIEW_INFO *infoPtr)
+#else
 TREEVIEW_KillFocus(const TREEVIEW_INFO *infoPtr)
+#endif
 {
     TRACE("\n");
 
+#ifdef __LIBERNT__
+    /* Without a selected item nothing changes its look, and nothing is painted */
+    if (infoPtr->selectedItem)
+    {
+        TREEVIEW_InvalidateItemNoErase(infoPtr, infoPtr->selectedItem);
+        UpdateWindow(infoPtr->hwnd);
+    }
+#else
     TREEVIEW_Invalidate(infoPtr, infoPtr->selectedItem);
     UpdateWindow(infoPtr->hwnd);
+#endif
     TREEVIEW_SendSimpleNotify(infoPtr, NM_KILLFOCUS, NULL);
     return 0;
 }
@@ -5923,7 +6099,12 @@ TREEVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 	return (LRESULT)TREEVIEW_EditLabel(infoPtr, (HTREEITEM)lParam);
 
     case TVM_ENDEDITLABELNOW:
+#ifdef __LIBERNT__
+	/* A label nobody touched ends as a cancelled edit */
+	return TREEVIEW_EndEditLabelNow(infoPtr, wParam || !infoPtr->bLabelChanged);
+#else
 	return TREEVIEW_EndEditLabelNow(infoPtr, (BOOL)wParam);
+#endif
 
     case TVM_ENSUREVISIBLE:
 	return TREEVIEW_EnsureVisible(infoPtr, (HTREEITEM)lParam, TRUE);

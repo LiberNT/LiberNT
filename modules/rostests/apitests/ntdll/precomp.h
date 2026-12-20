@@ -19,6 +19,9 @@ typedef enum _ALIGNMENT_PROBE_MODE
     SET
 } ALIGNMENT_PROBE_MODE;
 
+BOOLEAN
+ProbeIsWow64(VOID);
+
 VOID
 QuerySetProcessValidator(
     _In_ ALIGNMENT_PROBE_MODE ValidationMode,

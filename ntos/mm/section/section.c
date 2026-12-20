@@ -542,6 +542,9 @@ MiSegmentDelete(
 
     if (Segment->CfgEntries)
         MI_FREE(Segment->CfgEntries);
+    if (Segment->Fixups != NULL)
+        MiDeleteImageFixups(Segment->Fixups);
+    MiResetDeleteSegment(Segment);
     MI_FREE(Segment);
 }
 
@@ -567,7 +570,7 @@ MiSegmentCreateEx(
 
     *SegmentOut = NULL;
 
-    if (SizeInBytes == 0 || PageCount > (1ULL << 40))
+    if (SizeInBytes == 0 || PageCount > MI_MAXIMUM_SEGMENT_PAGES)
         return STATUS_SECTION_TOO_BIG;
 
     if (!MI_PROT_IS_ACCESSIBLE(Protection))
@@ -595,6 +598,7 @@ MiSegmentCreateEx(
     Segment->ReferenceCount = 1;
     Segment->FileContext = FileContext;
     MI_MUTEX_INIT(&Segment->Lock);
+    MiResetInitializeSegment(Segment);
     MI_MUTEX_INIT(&Segment->FlushLock);
     InitializeListHead(&Segment->PendingReads);
     InitializeListHead(&Segment->ReadDrains);
@@ -955,6 +959,8 @@ MiSegmentHoldsFrames(
 
     MI_MUTEX_ACQUIRE(&Segment->Lock);
 
+    Holds = MiSegmentIsResident(Segment, Segment->HeldPage << PAGE_SHIFT, PAGE_SIZE);
+
     for (Page = 0; Page < MiSegmentPages(Segment) && !Holds; Page++)
     {
         PMI_PTE Proto = MiSegmentProtoPresent(Segment, Page);
@@ -968,6 +974,8 @@ MiSegmentHoldsFrames(
 
         Kind = MiSoftKind(MiArchPteRead(Proto));
         Holds = (Kind == MiSoftResident || Kind == MiSoftTransition);
+        if (Holds)
+            Segment->HeldPage = Page;
     }
 
     MI_MUTEX_RELEASE(&Segment->Lock);
@@ -979,6 +987,7 @@ BOOLEAN
 MiSegmentRelease(
     _Inout_ PMI_SEGMENT Segment,
     _In_ BOOLEAN AllowCache,
+    _In_ BOOLEAN CloseLater,
     _Out_opt_ PMI_SEGMENT *DeferredDelete)
 {
     PMI_SYSTEM System = Segment->System;
@@ -1027,7 +1036,7 @@ MiSegmentRelease(
         System->UnusedSegmentCount++;
         Exceeded = System->UnusedSegmentCount > System->UnusedSegmentLimit;
     }
-    else if (FileBacked && !Segment->CloseWhenUnused && System->UnusedSegmentLimit != 0 &&
+    else if (FileBacked && (CloseLater || !Segment->CloseWhenUnused) && System->UnusedSegmentLimit != 0 &&
              System->UnusedSegmentsExceeded != NULL)
     {
         Segment->State = MI_SEGMENT_UNUSED;
@@ -1061,14 +1070,22 @@ VOID
 MiSegmentDereference(
     _Inout_ PMI_SEGMENT Segment)
 {
-    MiSegmentRelease(Segment, TRUE, NULL);
+    MiSegmentRelease(Segment, TRUE, FALSE, NULL);
+}
+
+/* The caller may hold file system locks that the close of the file needs */
+VOID
+MiSegmentDereferenceCloseLater(
+    _Inout_ PMI_SEGMENT Segment)
+{
+    MiSegmentRelease(Segment, TRUE, TRUE, NULL);
 }
 
 BOOLEAN
 MiSegmentDereferenceAndClose(
     _Inout_ PMI_SEGMENT Segment)
 {
-    return MiSegmentRelease(Segment, FALSE, NULL);
+    return MiSegmentRelease(Segment, FALSE, FALSE, NULL);
 }
 
 VOID
@@ -1248,6 +1265,260 @@ MiSegmentReadBytes(
     return Bytes;
 }
 
+BOOLEAN
+MiImagePageExists(
+    _In_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Page)
+{
+    MI_ASSERT(Segment->Kind == MiSegmentImage);
+    MI_ASSERT(Page < MiSegmentPages(Segment));
+    return (BOOLEAN)(MiArchPteRead(MiSegmentProto(Segment, Page)) != 0);
+}
+
+static
+NTSTATUS
+MiSegmentAcquirePage(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Page,
+    _Inout_ PMI_PTE Proto,
+    _In_ BOOLEAN AllowIo,
+    _Out_ PULONG FrameOut);
+
+static
+VOID
+MiSegmentReleasePage(
+    _Inout_ PMI_SEGMENT Segment,
+    _Inout_ PMI_PTE Proto,
+    _In_ ULONG Frame);
+
+static
+VOID
+MiSegmentLockForRead(
+    _Inout_ PMI_SEGMENT Segment)
+{
+    PMI_SEGMENT Data = NULL;
+
+    if (Segment->Kind == MiSegmentImage && Segment->FileOps.ReferenceData != NULL)
+        Data = Segment->FileOps.ReferenceData(Segment->FileContext);
+
+    MI_ASSERT(Data == NULL || Data->Kind == MiSegmentDataFile);
+    MI_MUTEX_ACQUIRE(&Segment->Lock);
+    MI_ASSERT(Segment->CachedData == NULL);
+    Segment->CachedData = Data;
+}
+
+static
+VOID
+MiSegmentUnlockAfterRead(
+    _Inout_ PMI_SEGMENT Segment)
+{
+    PMI_SEGMENT Data = Segment->CachedData;
+
+    Segment->CachedData = NULL;
+    MI_MUTEX_RELEASE(&Segment->Lock);
+    if (Data != NULL)
+        MiSegmentDereferenceCloseLater(Data);
+}
+
+static
+BOOLEAN
+MiSegmentIsCached(
+    _In_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Offset,
+    _In_ ULONG Bytes)
+{
+    PMI_SEGMENT Data = Segment->CachedData;
+
+    if (Data == NULL || Offset > MiSegmentSize(Data) || Bytes > MiSegmentSize(Data) - Offset)
+        return FALSE;
+    return MiSegmentIsResident(Data, Offset, Bytes);
+}
+
+static
+BOOLEAN
+MiSegmentCopyCached(
+    _In_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Offset,
+    _In_ ULONG Bytes,
+    _Out_writes_bytes_(Bytes) PVOID Buffer)
+{
+    PMI_SEGMENT Data = Segment->CachedData;
+    ULONG Done = 0;
+
+    MI_ASSERT(Bytes != 0);
+    MI_ASSERT(Bytes <= PAGE_SIZE);
+    /* The image header uses the single-page normalization callback. */
+    if (Offset == 0 || !MiSegmentIsCached(Segment, Offset, Bytes))
+        return FALSE;
+
+    /* An image segment lock orders before the lock of its data segment. */
+    MI_ASSERT(Data != Segment);
+    MI_MUTEX_ACQUIRE(&Data->Lock);
+    while (Done < Bytes)
+    {
+        ULONG64 Page = (Offset + Done) >> PAGE_SHIFT;
+        ULONG PageOffset = (ULONG)((Offset + Done) & (PAGE_SIZE - 1));
+        ULONG Length = (Bytes - Done < PAGE_SIZE - PageOffset) ? Bytes - Done : PAGE_SIZE - PageOffset;
+        PMI_PTE Proto = MiSegmentProtoPresent(Data, Page);
+        PUCHAR Mapping;
+        ULONG Frame;
+
+        if (Proto == NULL || !MiSegmentIsResident(Data, Page << PAGE_SHIFT, PAGE_SIZE) ||
+            MiSegmentAcquirePage(Data, Page, Proto, FALSE, &Frame) != STATUS_SUCCESS)
+            break;
+        Mapping = MiPfnMapFrame(&Data->System->Pfn, Frame);
+        RtlCopyMemory((PUCHAR)Buffer + Done, Mapping + PageOffset, Length);
+        MiPfnUnmapFrame(&Data->System->Pfn, Mapping);
+        MiSegmentReleasePage(Data, Proto, Frame);
+        Done += Length;
+    }
+    MI_MUTEX_RELEASE(&Data->Lock);
+    return (BOOLEAN)(Done == Bytes);
+}
+
+static
+NTSTATUS
+MiSegmentReadFile(
+    _In_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Offset,
+    _In_ ULONG Bytes,
+    _Out_writes_bytes_(Bytes) PVOID Buffer)
+{
+    if (MiSegmentCopyCached(Segment, Offset, Bytes, Buffer))
+        return STATUS_SUCCESS;
+    return Segment->FileOps.Read(Segment->FileContext, Offset, Bytes, Buffer);
+}
+
+static
+NTSTATUS
+MiSegmentReadImageFilePage(
+    _In_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Page,
+    _Out_writes_bytes_(PAGE_SIZE) PVOID Buffer)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Bytes = 0;
+    ULONG i;
+
+    MI_ASSERT(Segment->Kind == MiSegmentImage);
+    for (i = Segment->LayoutCount; i != 0; i--)
+    {
+        PMI_SEGMENT_LAYOUT Entry = &Segment->Layout[i - 1];
+        ULONG64 Offset;
+
+        if (Page < Entry->FirstPage || Page - Entry->FirstPage >= Entry->PageCount)
+            continue;
+
+        Offset = Entry->FileOffset + ((Page - Entry->FirstPage) << PAGE_SHIFT);
+        Bytes = MiSegmentPageBytes(Segment, Page, Offset);
+        if (Bytes != 0)
+        {
+            Status = MiSegmentReadFile(Segment, Offset, Bytes, Buffer);
+            MI_COUNT_EVENT(MmPageReadIoCount, 1);
+        }
+        break;
+    }
+
+    if (Bytes < PAGE_SIZE)
+        RtlZeroMemory((PUCHAR)Buffer + Bytes, PAGE_SIZE - Bytes);
+    return Status;
+}
+
+static
+NTSTATUS
+MiSegmentReadPageEdges(
+    _In_ PMI_SEGMENT Segment,
+    _In_ const MI_IMAGE_FIXUPS *Fixups,
+    _In_ ULONG64 Page,
+    _In_ ULONG ScratchFrame,
+    _Out_writes_bytes_(MI_FIXUP_EDGE_BYTES) PUCHAR Head,
+    _Out_writes_bytes_(MI_FIXUP_EDGE_BYTES) PUCHAR Tail)
+{
+    const MI_FIXUP_ORIGINAL *Original = MiFindPageEdges(Fixups, Page);
+    NTSTATUS Status;
+    PUCHAR Mapping;
+
+    MI_ASSERT(Page < MiSegmentPages(Segment));
+    if (Original != NULL)
+    {
+        RtlCopyMemory(Head, Original->Head, MI_FIXUP_EDGE_BYTES);
+        RtlCopyMemory(Tail, Original->Tail, MI_FIXUP_EDGE_BYTES);
+        return STATUS_SUCCESS;
+    }
+    Mapping = MiArchMapFrame(ScratchFrame);
+    Status = MiSegmentReadImageFilePage(Segment, Page, Mapping);
+    if (NT_SUCCESS(Status))
+    {
+        RtlCopyMemory(Head, Mapping, MI_FIXUP_EDGE_BYTES);
+        RtlCopyMemory(Tail, Mapping + PAGE_SIZE - MI_FIXUP_EDGE_BYTES, MI_FIXUP_EDGE_BYTES);
+    }
+    MiArchUnmapFrame(Mapping);
+    return Status;
+}
+
+static
+NTSTATUS
+MiSegmentReadFixupEdges(
+    _In_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Page,
+    _In_ ULONG Count,
+    _In_ ULONG ScratchFrame,
+    _Out_writes_bytes_(MI_FIXUP_EDGE_BYTES) PUCHAR Before,
+    _Out_writes_bytes_(MI_FIXUP_EDGE_BYTES) PUCHAR After)
+{
+    UCHAR Unused[MI_FIXUP_EDGE_BYTES];
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    MI_ASSERT(Segment->Fixups != NULL);
+    MI_ASSERT(Count != 0);
+    RtlZeroMemory(Before, MI_FIXUP_EDGE_BYTES);
+    RtlZeroMemory(After, MI_FIXUP_EDGE_BYTES);
+    if (MiPageFixupEdges(Segment->Fixups, Page) & MI_FIXUP_CARRIED_MASK)
+    {
+        MI_ASSERT(Page != 0);
+        Status = MiSegmentReadPageEdges(Segment, Segment->Fixups, Page - 1, ScratchFrame, Unused, Before);
+    }
+    if (NT_SUCCESS(Status) && (MiPageFixupEdges(Segment->Fixups, Page + Count - 1) & MI_FIXUP_NEEDS_AFTER))
+        Status = MiSegmentReadPageEdges(Segment, Segment->Fixups, Page + Count, ScratchFrame, After, Unused);
+    return Status;
+}
+
+static
+VOID
+MiSegmentFixFrames(
+    _In_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Page,
+    _In_reads_(Count) const ULONG *Frames,
+    _In_ ULONG Count,
+    _In_reads_bytes_(MI_FIXUP_EDGE_BYTES) const UCHAR *Before,
+    _In_reads_bytes_(MI_FIXUP_EDGE_BYTES) const UCHAR *After)
+{
+    UCHAR Head[MI_FIXUP_EDGE_BYTES];
+    UCHAR Next[MI_FIXUP_EDGE_BYTES];
+    UCHAR Tail[MI_FIXUP_EDGE_BYTES];
+
+    RtlCopyMemory(Next, After, sizeof(Next));
+    while (Count != 0)
+    {
+        PUCHAR Mapping;
+
+        Count--;
+        RtlCopyMemory(Tail, Before, sizeof(Tail));
+        if (Count != 0)
+        {
+            Mapping = MiArchMapFrame(Frames[Count - 1]);
+            RtlCopyMemory(Tail, Mapping + PAGE_SIZE - sizeof(Tail), sizeof(Tail));
+            MiArchUnmapFrame(Mapping);
+        }
+        Mapping = MiArchMapFrame(Frames[Count]);
+        RtlCopyMemory(Head, Mapping, sizeof(Head));
+        if (MiPageHasFixups(Segment->Fixups, Page + Count))
+            MiApplyPageFixups(Segment->Fixups, Page + Count, Mapping, Tail, Next);
+        MiArchUnmapFrame(Mapping);
+        RtlCopyMemory(Next, Head, sizeof(Next));
+    }
+}
+
 static
 NTSTATUS
 MiSegmentMaterialize(
@@ -1262,8 +1533,10 @@ MiSegmentMaterialize(
     MI_SOFT_KIND Kind = MiSoftKind(Pte);
     NTSTATUS Status = STATUS_SUCCESS;
     MI_PTE Original = Pte;
+    UCHAR Before[MI_FIXUP_EDGE_BYTES], After[MI_FIXUP_EDGE_BYTES];
     PVOID Mapping;
     ULONG Frame;
+    BOOLEAN Fixed;
     BOOLEAN Zero;
 
     if (Kind != MiSoftSubsection && Kind != MiSoftDemandZero && Kind != MiSoftPageFile)
@@ -1285,14 +1558,22 @@ MiSegmentMaterialize(
         }
     }
 
+    Fixed = (BOOLEAN)(Segment->Fixups != NULL && Kind == MiSoftSubsection && MiPageHasFixups(Segment->Fixups, Page));
+    if (Fixed)
+        Status = MiSegmentReadFixupEdges(Segment, Page, 1, Frame, Before, After);
+
     if (Kind == MiSoftSubsection && !Zero)
     {
         ULONG64 Offset = MiSoftValue(Pte) << MI_SECTOR_SHIFT;
         ULONG Bytes = MiSegmentReadBytes(Segment, Page, Offset);
 
         Mapping = MiArchMapFrame(Frame);
-        if (Bytes != 0)
-            Status = Segment->FileOps.Read(Segment->FileContext, Offset, Bytes, Mapping);
+        if (Bytes != 0 && NT_SUCCESS(Status))
+        {
+            Status = MiSegmentReadFile(Segment, Offset, Bytes, Mapping);
+            MI_COUNT_EVENT(MmPageReadCount, 1);
+            MI_COUNT_EVENT(MmPageReadIoCount, 1);
+        }
 
         if (NT_SUCCESS(Status) && Bytes < PAGE_SIZE)
             RtlZeroMemory((PUCHAR)Mapping + Bytes, PAGE_SIZE - Bytes);
@@ -1314,8 +1595,13 @@ MiSegmentMaterialize(
             Status = PageFile->Ops.Read(PageFile->Context, MiSoftValue(Pte), Mapping);
             MiArchUnmapFrame(Mapping);
             MI_ATOMIC_ADD64(&PageFile->PagesRead, 1);
+            MI_COUNT_EVENT(MmPageReadCount, 1);
+            MI_COUNT_EVENT(MmPageReadIoCount, 1);
         }
     }
+
+    if (NT_SUCCESS(Status) && Fixed)
+        MiSegmentFixFrames(Segment, Page, &Frame, 1, Before, After);
 
     if (!NT_SUCCESS(Status))
     {
@@ -1327,6 +1613,8 @@ MiSegmentMaterialize(
 
     MiPfnInitializePage(&System->Pfn, Frame, (ULONG64)(ULONG_PTR)Proto, 0, Original, MI_PFN_FLAG_PROTOTYPE);
     MiArchPteWrite(Proto, MiSoftMake(MiSoftResident, MiSoftProtection(Pte), Frame));
+    if (Kind == MiSoftDemandZero)
+        MI_COUNT_EVENT(MmDemandZeroCount, 1);
     *FrameOut = Frame;
     return STATUS_SUCCESS;
 }
@@ -1405,7 +1693,7 @@ MiReadImageSegment(
         Length > MiSegmentSize(Segment) - Offset)
         return STATUS_INVALID_PARAMETER;
 
-    MI_MUTEX_ACQUIRE(&Segment->Lock);
+    MiSegmentLockForRead(Segment);
     while (Done < Length)
     {
         ULONG64 Address = Offset + Done;
@@ -1424,7 +1712,7 @@ MiReadImageSegment(
         MiSegmentReleasePage(Segment, Proto, Frame);
         Done += Bytes;
     }
-    MI_MUTEX_RELEASE(&Segment->Lock);
+    MiSegmentUnlockAfterRead(Segment);
     return Status;
 }
 
@@ -1452,7 +1740,7 @@ MiSegmentCopyResident(
         ULONG Same;
 
         if (Proto != NULL && (Kind == MiSoftResident || Kind == MiSoftTransition) &&
-            NT_SUCCESS(MiSegmentAcquirePage(Segment, Done >> PAGE_SHIFT, Proto, FALSE, &Frame)))
+            MiSegmentAcquirePage(Segment, Done >> PAGE_SHIFT, Proto, FALSE, &Frame) == STATUS_SUCCESS)
         {
             PUCHAR Mapping = MiPfnMapFrame(&Segment->System->Pfn, Frame);
 
@@ -1472,6 +1760,201 @@ MiSegmentCopyResident(
     return Changed;
 }
 
+static
+NTSTATUS
+MiSegmentReadPrecedingBytes(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Page,
+    _Out_writes_bytes_(MI_FIXUP_EDGE_BYTES) PUCHAR Before)
+{
+    PMI_PTE Proto = MiSegmentProto(Segment, Page - 1);
+    PUCHAR Mapping;
+    ULONG Frame;
+    NTSTATUS Status;
+
+    MI_ASSERT(Page != 0);
+    MI_ASSERT(Segment->Fixups == NULL);
+    Status = MiSegmentAcquirePage(Segment, Page - 1, Proto, TRUE, &Frame);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Mapping = MiPfnMapFrame(&Segment->System->Pfn, Frame);
+    RtlCopyMemory(Before, Mapping + PAGE_SIZE - MI_FIXUP_EDGE_BYTES, MI_FIXUP_EDGE_BYTES);
+    MiPfnUnmapFrame(&Segment->System->Pfn, Mapping);
+    MiSegmentReleasePage(Segment, Proto, Frame);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+MiSegmentReadFollowingBytes(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ const MI_IMAGE_FIXUPS *Fixups,
+    _In_ ULONG64 Page,
+    _Out_writes_bytes_(MI_FIXUP_EDGE_BYTES) PUCHAR After)
+{
+    PMI_PFN_DATABASE Pfn = &Segment->System->Pfn;
+    UCHAR Unused[MI_FIXUP_EDGE_BYTES];
+    ULONG Frame = MiPfnAllocatePage(Pfn, 0);
+    NTSTATUS Status;
+
+    if (Frame == MI_FRAME_INVALID)
+        return STATUS_NO_MEMORY;
+    Status = MiSegmentReadPageEdges(Segment, Fixups, Page + 1, Frame, After, Unused);
+    MiPfnShareDecrement(Pfn, Frame, TRUE);
+    return Status;
+}
+
+NTSTATUS
+MiRelocateImageSegment(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ PMI_IMAGE_FIXUPS Fixups,
+    _In_ ULONG64 Delta,
+    _In_ ULONG64 NewBase,
+    _In_ ULONG64 BaseOffset,
+    _In_ ULONG BaseBytes)
+{
+    PMI_PFN_DATABASE Pfn = &Segment->System->Pfn;
+    UCHAR Before[MI_FIXUP_EDGE_BYTES], After[MI_FIXUP_EDGE_BYTES], Head[MI_FIXUP_EDGE_BYTES];
+    NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN NextPresent = FALSE;
+    ULONG64 Page;
+
+    MI_ASSERT(BaseBytes == sizeof(ULONG) || BaseBytes == sizeof(ULONG64));
+    if (Segment->Kind != MiSegmentImage || Fixups->PageCount != MiSegmentPages(Segment) ||
+        BaseOffset > MiSegmentSize(Segment) || BaseBytes > MiSegmentSize(Segment) - BaseOffset)
+        return STATUS_INVALID_PARAMETER;
+
+    MiSegmentLockForRead(Segment);
+    if (MI_ATOMIC_READ32(&Segment->MappedViews) != 0 || Segment->Fixups != NULL)
+    {
+        MiSegmentUnlockAfterRead(Segment);
+        return STATUS_CONFLICTING_ADDRESSES;
+    }
+    Fixups->Delta = Delta;
+    Fixups->NewBase = NewBase;
+    Fixups->BaseOffset = BaseOffset;
+    Fixups->BaseBytes = BaseBytes;
+
+    RtlZeroMemory(After, sizeof(After));
+    for (Page = MiSegmentPages(Segment); Page != 0 && NT_SUCCESS(Status);)
+    {
+        PMI_PTE Proto = MiSegmentProto(Segment, --Page);
+        MI_SOFT_KIND Kind = MiSoftKind(MiArchPteRead(Proto));
+        MI_SOFT_KIND Original;
+        BOOLEAN Private;
+        PUCHAR Mapping;
+        ULONG Frame;
+
+        if (Kind != MiSoftResident && Kind != MiSoftTransition && Kind != MiSoftPageFile)
+        {
+            NextPresent = FALSE;
+            continue;
+        }
+        Status = MiSegmentAcquirePage(Segment, Page, Proto, TRUE, &Frame);
+        if (!NT_SUCCESS(Status))
+            break;
+        Original = MiSoftKind(MiSegmentSettledOriginalPte(Segment->System, Frame, Proto));
+        Private = (BOOLEAN)(Original == MiSoftPageFile ||
+                            (MI_PFN_FLAGS(&Pfn->Pfn[Frame]) & MI_PFN_FLAG_MODIFIED) != 0);
+        if (!NextPresent && (MiPageFixupEdges(Fixups, Page) & MI_FIXUP_NEEDS_AFTER))
+            Status = MiSegmentReadFollowingBytes(Segment, Fixups, Page, After);
+        RtlZeroMemory(Before, sizeof(Before));
+        if (NT_SUCCESS(Status) && (MiPageFixupEdges(Fixups, Page) & MI_FIXUP_CARRIED_MASK))
+            Status = MiSegmentReadPrecedingBytes(Segment, Page, Before);
+        if (NT_SUCCESS(Status))
+        {
+            Mapping = MiPfnMapFrame(Pfn, Frame);
+            RtlCopyMemory(Head, Mapping, sizeof(Head));
+            if (Private && !MiSavePageEdges(Fixups, Page, Mapping))
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+            else if ((Private || Original == MiSoftSubsection) && MiPageHasFixups(Fixups, Page))
+            {
+                MiApplyPageFixups(Fixups, Page, Mapping, Before, After);
+                if (Private)
+                    MiPfnSetModified(Pfn, Frame);
+            }
+            MiPfnUnmapFrame(Pfn, Mapping);
+            RtlCopyMemory(After, Head, sizeof(After));
+            NextPresent = TRUE;
+        }
+        MiSegmentReleasePage(Segment, Proto, Frame);
+    }
+    if (NT_SUCCESS(Status))
+        Segment->Fixups = Fixups;
+    MiSegmentUnlockAfterRead(Segment);
+    return Status;
+}
+
+static
+ULONG
+MiSegmentReadCluster(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Page,
+    _In_ ULONG64 Last,
+    _In_ ULONG64 ValidDataLength);
+
+static
+VOID
+MiSegmentMakePagePrivate(
+    _Inout_ PMI_SYSTEM System,
+    _In_ ULONG Frame)
+{
+    PMI_PFN Entry = &System->Pfn.Pfn[Frame];
+    KIRQL OldIrql = MiPfnLock(&System->Pfn, Frame);
+
+    Entry->OriginalPte = MiSoftMake(MiSoftDemandZero, MiSoftProtection(Entry->OriginalPte), 0);
+    MiPfnUnlock(&System->Pfn, Frame, OldIrql);
+    MiPfnSetModified(&System->Pfn, Frame);
+}
+
+NTSTATUS
+MiDetachImageFromFile(
+    _Inout_ PMI_SEGMENT Segment)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG64 Pages = MiSegmentPages(Segment);
+    LONG64 Charge;
+    ULONG64 Page;
+
+    if (Segment->Kind != MiSegmentImage)
+        return STATUS_INVALID_PARAMETER;
+
+    MiSegmentLockForRead(Segment);
+    if (MI_ATOMIC_READ32(&Segment->MappedViews) != 0)
+    {
+        MiSegmentUnlockAfterRead(Segment);
+        return STATUS_CONFLICTING_ADDRESSES;
+    }
+    Charge = (LONG64)Pages - Segment->CommitCharge;
+    MI_ASSERT(Charge >= 0);
+    if (Charge != 0 && !MiSegmentChargeCommit(Segment, Charge))
+    {
+        MiSegmentUnlockAfterRead(Segment);
+        return STATUS_COMMITMENT_LIMIT;
+    }
+    MI_ASSERT(Segment->CommitCharge == (LONG64)Pages);
+
+    for (Page = 0; Page < Pages; Page++)
+    {
+        PMI_PTE Proto = MiSegmentProto(Segment, Page);
+        MI_SOFT_KIND Kind = MiSoftKind(MiArchPteRead(Proto));
+        ULONG Frame;
+
+        if (Kind != MiSoftSubsection && Kind != MiSoftResident && Kind != MiSoftTransition)
+            continue;
+        if (Kind == MiSoftSubsection)
+            MiSegmentReadCluster(Segment, Page, Pages, ~0ULL);
+        Status = MiSegmentAcquirePage(Segment, Page, Proto, TRUE, &Frame);
+        if (!NT_SUCCESS(Status))
+            break;
+        if (MiSoftKind(MiSegmentSettledOriginalPte(Segment->System, Frame, Proto)) == MiSoftSubsection)
+            MiSegmentMakePagePrivate(Segment->System, Frame);
+        MiSegmentReleasePage(Segment, Proto, Frame);
+    }
+    MiSegmentUnlockAfterRead(Segment);
+    return Status;
+}
+
 NTSTATUS
 MiReplaceImagePages(
     _Inout_ PMI_SEGMENT Segment,
@@ -1486,26 +1969,24 @@ MiReplaceImagePages(
     if (Segment->Kind != MiSegmentImage || PageCount != MiSegmentPages(Segment))
         return STATUS_INVALID_PARAMETER;
 
-    MI_MUTEX_ACQUIRE(&Segment->Lock);
+    MiSegmentLockForRead(Segment);
     if (MI_ATOMIC_READ32(&Segment->MappedViews) != 0)
     {
-        MI_MUTEX_RELEASE(&Segment->Lock);
+        MiSegmentUnlockAfterRead(Segment);
         return STATUS_CONFLICTING_ADDRESSES;
     }
     for (Page = 0; Page < PageCount; Page++)
         Charge += (Pages[Page] != NULL);
     if (!MiSegmentChargeCommit(Segment, Charge))
     {
-        MI_MUTEX_RELEASE(&Segment->Lock);
+        MiSegmentUnlockAfterRead(Segment);
         return STATUS_COMMITMENT_LIMIT;
     }
     for (Page = 0; Page < PageCount; Page++)
     {
         PMI_PTE Proto;
-        PMI_PFN Entry;
         ULONG Frame;
         PVOID Mapping;
-        KIRQL OldIrql;
 
         if (Pages[Page] == NULL)
             continue;
@@ -1513,17 +1994,13 @@ MiReplaceImagePages(
         Status = MiSegmentAcquirePage(Segment, Page, Proto, TRUE, &Frame);
         if (!NT_SUCCESS(Status))
             break;
-        Entry = &System->Pfn.Pfn[Frame];
-        OldIrql = MiPfnLock(&System->Pfn, Frame);
-        Entry->OriginalPte = MiSoftMake(MiSoftDemandZero, MiSoftProtection(Entry->OriginalPte), 0);
-        MiPfnUnlock(&System->Pfn, Frame, OldIrql);
         Mapping = MiPfnMapFrame(&System->Pfn, Frame);
         RtlCopyMemory(Mapping, Pages[Page], PAGE_SIZE);
         MiPfnUnmapFrame(&System->Pfn, Mapping);
-        MiPfnSetModified(&System->Pfn, Frame);
+        MiSegmentMakePagePrivate(System, Frame);
         MiSegmentReleasePage(Segment, Proto, Frame);
     }
-    MI_MUTEX_RELEASE(&Segment->Lock);
+    MiSegmentUnlockAfterRead(Segment);
     return Status;
 }
 
@@ -1564,6 +2041,73 @@ MiViewDefaultProtection(
         return MI_PROT_NOACCESS;
 
     return MiSoftProtection(MiArchPteRead(MiSegmentProto(Segment, Page))) & MI_PROT_ACCESS_MASK;
+}
+
+static
+LONG64
+MiViewDefaultCharge(
+    _In_ PMI_VAD Vad,
+    _In_ ULONG64 Start,
+    _In_ ULONG64 End)
+{
+    LONG64 Pages = 0;
+
+    MI_ASSERT(Start >= MI_VAD_START(Vad));
+    MI_ASSERT(End <= MI_VAD_END(Vad));
+    if (Vad->Type != MiVadImage)
+        return MI_PROT_IS_COPY(Vad->Protection) ? (LONG64)((End - Start) >> PAGE_SHIFT) : 0;
+
+    for (; Start < End; Start += PAGE_SIZE)
+        Pages += MI_PROT_IS_COPY(MiViewDefaultProtection(Vad, Start)) ? 1 : 0;
+    return Pages;
+}
+
+static
+LONG64
+MiViewCharge(
+    _In_ PMI_ADDRESS_SPACE Space,
+    _In_ PMI_VAD Vad,
+    _In_ ULONG64 Start,
+    _In_ ULONG64 End,
+    _In_opt_ const ULONG *Protection)
+{
+    PMI_SYSTEM System = Space->System;
+    LONG64 Pages = 0;
+
+    while (Start < End)
+    {
+        ULONG64 TableEnd = MiPtNextTableBoundary(Space, Start);
+        PMI_PTE Slot = MiPtLookup(Space, Start, NULL);
+        BOOLEAN Clones;
+
+        if (TableEnd > End)
+            TableEnd = End;
+        if (Slot == NULL)
+        {
+            if (Protection == NULL)
+                Pages += MiViewDefaultCharge(Vad, Start, TableEnd);
+            else if (MI_PROT_IS_COPY(*Protection))
+                Pages += (LONG64)((TableEnd - Start) >> PAGE_SHIFT);
+            Start = TableEnd;
+            continue;
+        }
+
+        Clones = MiCloneIntersects(Space, Start, TableEnd);
+        for (; Start < TableEnd; Start += PAGE_SIZE, Slot++)
+        {
+            MI_PTE Pte = MiArchPteRead(Slot);
+            BOOLEAN Shared = (BOOLEAN)(Pte == 0 || (!MiArchPteIsValid(Pte) && MiSoftKind(Pte) == MiSoftPrototype) ||
+                                       (MiArchPteIsValid(Pte) &&
+                                        (!MiPfnTracked(&System->Pfn, MiArchPteFrame(Pte)) ||
+                                         (MI_PFN_FLAGS(&System->Pfn.Pfn[MiArchPteFrame(Pte)]) &
+                                          MI_PFN_FLAG_PROTOTYPE) != 0)));
+
+            if (!Shared || (Clones && MiCloneLookup(Space, Start) != NULL) ||
+                MI_PROT_IS_COPY(Protection != NULL ? *Protection : MiViewPteProtection(Space, Vad, Start, Pte)))
+                Pages++;
+        }
+    }
+    return Pages;
 }
 
 BOOLEAN
@@ -2013,6 +2557,8 @@ MiResolvePrototypeFault(
     {
         return STATUS_PENDING_PAGE_IN;
     }
+    if (MiSoftKind(ProtoPte) == MiSoftTransition)
+        MI_COUNT_EVENT(MmTransitionCount, 1);
 
     Status = MiMakePageValid(Space, VirtualAddress, Slot, TableFrame, Frame, Protection,
                              (BOOLEAN)(Access == MiFaultWrite && MI_PROT_IS_WRITABLE(Protection)));
@@ -2128,9 +2674,10 @@ MiCopyOnWrite(
     MiReleaseViewPage(Space, Vad, VirtualAddress, Slot, TableFrame, MiSoftMake(MiSoftPrototype, Protection, 0));
     MiMakePageValid(Space, VirtualAddress, Slot, TableFrame, Frame, Protection, TRUE);
 
-    MI_ATOMIC_ADD64(&Vad->CommitCharge, 1);
+    MI_ASSERT(Vad->CommitCharge > 0);
     MI_ATOMIC_ADD64(&Space->PrivatePages, 1);
     MI_ATOMIC_ADD64(&Space->CopyOnWriteFaults, 1);
+    MI_COUNT_EVENT(MmCopyOnWriteCount, 1);
     return STATUS_SUCCESS;
 }
 
@@ -2233,6 +2780,8 @@ MiSetMappedViewProtection(
     _In_ ULONG Protection)
 {
     PMI_SYSTEM System = Space->System;
+    NTSTATUS Status = STATUS_SUCCESS;
+    LONG64 Charge, Extra, Now;
     ULONG64 Va;
     BOOLEAN Publish = (BOOLEAN)(Space->CfgBitmap && Vad->Type == MiVadMapped &&
                                 !(Protection & MI_PROT_CFG_NO_UPDATE) && MI_PROT_IS_EXECUTE(Protection));
@@ -2242,7 +2791,7 @@ MiSetMappedViewProtection(
         return STATUS_INVALID_PAGE_PROTECTION;
     if (Publish)
     {
-        NTSTATUS Status = MiCfgPrepareRangeLocked(Space, Start, End);
+        Status = MiCfgPrepareRangeLocked(Space, Start, End);
         if (!NT_SUCCESS(Status))
             return Status;
     }
@@ -2251,21 +2800,34 @@ MiSetMappedViewProtection(
         Protection = (Protection & ~MI_PROT_ACCESS_MASK) |
                      (MI_PROT_IS_EXECUTE(Protection) ? MI_PROT_EXECUTE_WRITECOPY : MI_PROT_WRITECOPY);
 
-    for (Va = Start; Va < End; Va += PAGE_SIZE)
+    Charge = MiViewCharge(Space, Vad, Start, End, NULL);
+    Extra = MiViewCharge(Space, Vad, Start, End, &Protection) - Charge;
+    if (Extra > 0)
+    {
+        if (!MiChargeCommit(Space, Extra))
+            return STATUS_COMMITMENT_LIMIT;
+        Vad->CommitCharge += Extra;
+        Charge += Extra;
+    }
+
+    for (Va = Start; Va < End && NT_SUCCESS(Status); Va += PAGE_SIZE)
     {
         ULONG TableFrame;
         PMI_PTE Slot = MiPtEnsure(Space, Va, &TableFrame);
         MI_PTE Pte;
 
         if (Slot == NULL)
-            return STATUS_NO_MEMORY;
+        {
+            Status = STATUS_NO_MEMORY;
+            break;
+        }
 
         Pte = MiArchPteRead(Slot);
 
         if (MiCloneProtectPage(Space, Va, Slot, TableFrame, Protection))
             continue;
 
-        if (Pte == 0 || MiSoftKind(Pte) == MiSoftPrototype ||
+        if (Pte == 0 || (!MiArchPteIsValid(Pte) && MiSoftKind(Pte) == MiSoftPrototype) ||
             (MiArchPteIsValid(Pte) && MiPfnTracked(&System->Pfn, MiArchPteFrame(Pte)) &&
              (MI_PFN_FLAGS(&System->Pfn.Pfn[MiArchPteFrame(Pte)]) & MI_PFN_FLAG_PROTOTYPE)))
         {
@@ -2274,21 +2836,26 @@ MiSetMappedViewProtection(
         else
         {
             ULONG Private = Protection;
-            NTSTATUS Status;
 
             if (MI_PROT_IS_COPY(Private))
                 Private = (Private & ~MI_PROT_ACCESS_MASK) |
                           (MI_PROT_IS_EXECUTE(Private) ? MI_PROT_EXECUTE_READWRITE : MI_PROT_READWRITE);
 
             Status = MiSetPrivatePageProtection(Space, Va, Private);
-            if (!NT_SUCCESS(Status))
-                return Status;
         }
     }
 
-    if (Publish)
+    if (Extra < 0 || !NT_SUCCESS(Status))
+    {
+        Now = MiViewCharge(Space, Vad, Start, End, NULL);
+        MI_ASSERT(Now <= Charge);
+        MI_ASSERT(Vad->CommitCharge >= Charge - Now);
+        Vad->CommitCharge -= Charge - Now;
+        MiReturnCommit(Space, Charge - Now);
+    }
+    if (Publish && NT_SUCCESS(Status))
         MiCfgFillRangeLocked(Space, Start, End, 0xff);
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 NTSTATUS
@@ -2326,6 +2893,7 @@ MiDetachMappedView(
     BOOLEAN Deferred = Space->TlbBatch->DeferTables;
 
     MiCfgFillRangeLocked(Space, Va, End, 0);
+    MI_ASSERT(Vad->CommitCharge == MiViewCharge(Space, Vad, Va, End, NULL));
     MI_ASSERT(!Stale || Owner);
     MI_ASSERT(!Stale || Space == &Space->System->SystemSpace);
     MI_ASSERT(!Stale || Vad->CacheView);
@@ -2374,6 +2942,7 @@ MiDetachMappedView(
         Vad->CfgPage = NULL;
     }
     MiReturnCommit(Space, Vad->CommitCharge);
+    MiResetForgetLocked(Space, Vad->Node.StartingVpn << PAGE_SHIFT, (Vad->Node.EndingVpn + 1) << PAGE_SHIFT);
     MiVadRemove(&Space->VadRoot, &Vad->Node);
 
     MiAdjustSegmentCount(&Segment->MappedViews, -1);
@@ -2502,6 +3071,7 @@ MiMapViewInternal(
     _Inout_ PULONG64 ViewSize,
     _In_ ULONG Protection,
     _In_ ULONG AllocationType,
+    _In_ ULONG64 LowestAddress,
     _In_ ULONG64 HighestAddress,
     _In_ ULONG MaximumProtection,
     _In_ BOOLEAN Inherit,
@@ -2513,6 +3083,8 @@ MiMapViewInternal(
     ULONG64 Pages;
     PMI_VAD Vad;
     PMI_VAD Placeholder = NULL;
+    NTSTATUS Failure = STATUS_NO_MEMORY;
+    LONG64 Charge;
     BOOLEAN Replace = (BOOLEAN)((AllocationType & MI_MEM_REPLACE_PLACEHOLDER) != 0);
     BOOLEAN PageGranular = (BOOLEAN)((AllocationType & MI_MEM_PAGE_GRANULAR) != 0);
     BOOLEAN CfgScp = (BOOLEAN)((AllocationType & MI_MEM_CFG_SCP) != 0);
@@ -2554,6 +3126,8 @@ MiMapViewInternal(
     {
         if (Segment->LargeFrames == NULL)
             return STATUS_INVALID_PARAMETER;
+        if (LowestAddress != 0)
+            return STATUS_NOT_SUPPORTED;
         return MiMapLargeSection(Space, Segment, BaseAddress, SectionOffset, ViewSize,
                                  Protection | (TargetsInvalid ? MI_PROT_CFG_NO_UPDATE : 0),
                                  AllocationType, HighestAddress, MaximumProtection, Inherit);
@@ -2577,8 +3151,8 @@ MiMapViewInternal(
     if (Start == 0)
     {
         ULONG64 Vpn;
-        BOOLEAN Found = MiSpaceFindEmptyRange(Space, Pages, Space->Granularity >> PAGE_SHIFT, 0,
-                                              HighestAddress >> PAGE_SHIFT,
+        BOOLEAN Found = MiSpaceFindEmptyRange(Space, Pages, Space->Granularity >> PAGE_SHIFT,
+                                              LowestAddress >> PAGE_SHIFT, HighestAddress >> PAGE_SHIFT,
                                               (BOOLEAN)((AllocationType & MI_MEM_TOP_DOWN) != 0), &Vpn);
 
         if (!Found)
@@ -2604,8 +3178,8 @@ MiMapViewInternal(
         MiAssertPlaceholderVad(Placeholder);
         MiVadRemove(&Space->VadRoot, &Placeholder->Node);
     }
-    else if (Start < Space->LowestVa || Start + Size - 1 > Space->HighestVa || Start + Size < Start ||
-             Start + Size - 1 > HighestAddress ||
+    else if (Start < Space->LowestVa || Start < LowestAddress || Start + Size - 1 > Space->HighestVa ||
+             Start + Size < Start || Start + Size - 1 > HighestAddress ||
              MiVadFindOverlap(&Space->VadRoot, Start >> PAGE_SHIFT, (Start + Size - 1) >> PAGE_SHIFT) != NULL)
     {
         MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
@@ -2630,8 +3204,20 @@ MiMapViewInternal(
     Vad->SegmentPageOffset = SectionOffset >> PAGE_SHIFT;
     Vad->FromPlaceholder = (BOOLEAN)(Placeholder != NULL);
 
+    Charge = MiViewDefaultCharge(Vad, Start, Start + Size);
+    if (!MiChargeCommit(Space, Charge))
+    {
+        if (Placeholder != NULL)
+            MiVadInsert(&Space->VadRoot, &Placeholder->Node);
+        MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
+        Failure = STATUS_COMMITMENT_LIMIT;
+        goto Fail;
+    }
+    Vad->CommitCharge = Charge;
+
     if (!MiVadInsert(&Space->VadRoot, &Vad->Node))
     {
+        MiReturnCommit(Space, Charge);
         if (Placeholder != NULL)
             MiVadInsert(&Space->VadRoot, &Placeholder->Node);
         MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
@@ -2651,7 +3237,7 @@ MiMapViewInternal(
         else
         {
             MiCfgFillRangeLocked(Space, Start, Start + Size, 0);
-            if (Vad->Type == MiVadMapped && MI_PROT_IS_EXECUTE(Protection) && !Segment->Reserved)
+            if (Vad->Type == MiVadMapped && MI_PROT_IS_EXECUTE(Protection))
             {
                 Status = MiCfgPrepareRangeLocked(Space, Start, Start + Size);
                 if (NT_SUCCESS(Status) && !TargetsInvalid)
@@ -2689,7 +3275,7 @@ Fail:
     MI_FREE(Vad);
     MiAdjustSegmentCount(&Segment->MappedViews, -1);
     MiSegmentDereference(Segment);
-    return STATUS_NO_MEMORY;
+    return Failure;
 }
 
 NTSTATUS
@@ -2706,7 +3292,26 @@ MiMapViewEx(
     _In_ BOOLEAN Inherit)
 {
     return MiMapViewInternal(Space, Segment, BaseAddress, SectionOffset, ViewSize,
-                             Protection, AllocationType, HighestAddress, MaximumProtection, Inherit, FALSE);
+                             Protection, AllocationType, 0, HighestAddress, MaximumProtection, Inherit, FALSE);
+}
+
+NTSTATUS
+MiMapViewBounded(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _Inout_ PMI_SEGMENT Segment,
+    _Inout_ PULONG64 BaseAddress,
+    _In_ ULONG64 SectionOffset,
+    _Inout_ PULONG64 ViewSize,
+    _In_ ULONG Protection,
+    _In_ ULONG AllocationType,
+    _In_ ULONG64 LowestAddress,
+    _In_ ULONG64 HighestAddress,
+    _In_ ULONG MaximumProtection,
+    _In_ BOOLEAN Inherit)
+{
+    return MiMapViewInternal(Space, Segment, BaseAddress, SectionOffset, ViewSize,
+                             Protection, AllocationType, LowestAddress, HighestAddress, MaximumProtection, Inherit,
+                             FALSE);
 }
 
 NTSTATUS
@@ -2717,7 +3322,7 @@ MiMapCacheView(
     _Inout_ PULONG64 ViewSize)
 {
     return MiMapViewInternal(&Segment->System->SystemSpace, Segment, BaseAddress, SectionOffset, ViewSize,
-                             MI_PROT_READWRITE, MI_MEM_RESERVE, ~0ULL, 0, FALSE, TRUE);
+                             MI_PROT_READWRITE, MI_MEM_RESERVE, 0, ~0ULL, 0, FALSE, TRUE);
 }
 
 static
@@ -3097,7 +3702,7 @@ MiSegmentExtend(
     if (Segment->Kind == MiSegmentImage || Segment->LargeFrames != NULL)
         return STATUS_INVALID_PARAMETER;
 
-    if (NewSizeInBytes > (1ULL << 40) * PAGE_SIZE)
+    if (NewSizeInBytes > MI_MAXIMUM_SEGMENT_PAGES * PAGE_SIZE)
         return STATUS_SECTION_TOO_BIG;
 
     MI_MUTEX_ACQUIRE(&Segment->Lock);
@@ -3164,7 +3769,11 @@ MiSegmentWriteFrames(
     }
 
     if (NT_SUCCESS(Status))
+    {
         MI_ATOMIC_ADD64(&Segment->PagesWritten, PageCount);
+        MI_COUNT_EVENT(MmMappedPagesWriteCount, PageCount);
+        MI_COUNT_EVENT(MmMappedWriteIoCount, 1);
+    }
 
     return Status;
 }
@@ -3319,11 +3928,13 @@ MiSegmentFlush(
     return Status;
 }
 
+static
 BOOLEAN
-MiSegmentPurge(
+MiSegmentPurgeInternal(
     _Inout_ PMI_SEGMENT Segment,
     _In_ ULONG64 Offset,
-    _In_ ULONG64 Length)
+    _In_ ULONG64 Length,
+    _In_ BOOLEAN PreserveModified)
 {
     BOOLEAN Complete = TRUE;
     ULONG64 First = MI_PAGE_ALIGN_UP(Offset) >> PAGE_SHIFT;
@@ -3340,6 +3951,7 @@ MiSegmentPurge(
     for (Page = First; Page < Last; Page++)
     {
         PMI_PTE Proto = MiSegmentProtoPresent(Segment, Page);
+        MI_PTE Pte;
         MI_SOFT_KIND Kind;
 
         if (Proto == NULL)
@@ -3348,7 +3960,8 @@ MiSegmentPurge(
             continue;
         }
 
-        Kind = MiSoftKind(MiArchPteRead(Proto));
+        Pte = MiArchPteRead(Proto);
+        Kind = MiSoftKind(Pte);
 
         if (Kind == MiSoftResident)
         {
@@ -3357,11 +3970,47 @@ MiSegmentPurge(
         }
 
         if (Kind == MiSoftTransition)
-            MiSegmentDiscardPage(Segment, Proto);
+        {
+            BOOLEAN Discard = TRUE;
+
+            if (PreserveModified)
+            {
+                ULONG Frame = (ULONG)MiSoftValue(Pte);
+                UCHAR Flags;
+                KIRQL PfnIrql;
+
+                PfnIrql = MiPfnLock(&Segment->System->Pfn, Frame);
+                Flags = MI_PFN_FLAGS(&Segment->System->Pfn.Pfn[Frame]);
+                MiPfnUnlock(&Segment->System->Pfn, Frame, PfnIrql);
+                if ((Flags & (MI_PFN_FLAG_MODIFIED | MI_PFN_FLAG_IN_FLIGHT)) != 0)
+                    Discard = FALSE;
+            }
+
+            if (Discard)
+                MiSegmentDiscardPage(Segment, Proto);
+        }
     }
 
     MI_MUTEX_RELEASE(&Segment->Lock);
     return Complete;
+}
+
+BOOLEAN
+MiSegmentPurge(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Offset,
+    _In_ ULONG64 Length)
+{
+    return MiSegmentPurgeInternal(Segment, Offset, Length, FALSE);
+}
+
+BOOLEAN
+MiSegmentPurgeTruncation(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Offset,
+    _In_ ULONG64 Length)
+{
+    return MiSegmentPurgeInternal(Segment, Offset, Length, TRUE);
 }
 
 BOOLEAN
@@ -3499,6 +4148,8 @@ MiSegmentReadComplete(
         MiArchPteWrite(Read->Proto, MiSoftMake(MiSoftResident, MiSoftProtection(Read->Original), Read->Frame));
         MiSegmentReleasePage(Segment, Read->Proto, Read->Frame);
         MI_ATOMIC_ADD64(&Segment->PagesRead, 1);
+        MI_COUNT_EVENT(MmPageReadCount, 1);
+        MI_COUNT_EVENT(MmPageReadIoCount, 1);
     }
     else
     {
@@ -3514,7 +4165,7 @@ MiSegmentReadComplete(
             InsertTailList(&Drains, Entry);
         }
     }
-    MiSegmentRelease(Segment, FALSE, &Victim);
+    MiSegmentRelease(Segment, FALSE, FALSE, &Victim);
     MI_MUTEX_RELEASE(&Segment->Lock);
     MI_FREE(Read);
     if (Victim != NULL)
@@ -3651,9 +4302,10 @@ MiSegmentReadClusterEx(
     _Out_writes_(MaxPages) PULONG Frames,
     _Out_writes_(MaxPages) PMI_PTE Originals)
 {
+    UCHAR Before[MI_FIXUP_EDGE_BYTES], After[MI_FIXUP_EDGE_BYTES];
+    NTSTATUS Status = STATUS_SUCCESS;
     ULONG Count = 0, i;
     ULONG64 Offset;
-    NTSTATUS Status;
 
     MI_ASSERT(MaxPages >= MI_MAX_FILE_IO_PAGES && MaxPages <= MI_MAX_FILE_PREFETCH_PAGES);
     if (Segment->FileOps.ReadPages == NULL)
@@ -3679,7 +4331,8 @@ MiSegmentReadClusterEx(
         if (MiSoftKind(Pte) != MiSoftSubsection ||
             (MiSoftValue(Pte) << MI_SECTOR_SHIFT) != FileOffset ||
             MiSegmentPageBytes(Segment, Page + Count, FileOffset) != PAGE_SIZE ||
-            FileOffset >= ValidDataLength || ValidDataLength - FileOffset < PAGE_SIZE)
+            FileOffset >= ValidDataLength || ValidDataLength - FileOffset < PAGE_SIZE ||
+            MiSegmentIsCached(Segment, FileOffset, PAGE_SIZE))
             break;
 
         Frame = MiPfnAllocatePage(&Segment->System->Pfn, 0);
@@ -3693,23 +4346,30 @@ MiSegmentReadClusterEx(
     {
         ULONG Transferred = 0;
 
-        Status = Segment->FileOps.ReadPages(Segment->FileContext, Offset, Frames, Count, &Transferred);
+        if (Segment->Fixups != NULL)
+            Status = MiSegmentReadFixupEdges(Segment, Page, Count, Frames[0], Before, After);
+        if (NT_SUCCESS(Status))
+            Status = Segment->FileOps.ReadPages(Segment->FileContext, Offset, Frames, Count, &Transferred);
         if (NT_SUCCESS(Status))
         {
             MI_ASSERT(Transferred <= Count * PAGE_SIZE);
+            for (i = Transferred / PAGE_SIZE; i < Count; i++)
+            {
+                ULONG Valid = (Transferred > i * PAGE_SIZE) ? Transferred - i * PAGE_SIZE : 0;
+                PVOID Mapping = MiArchMapFrame(Frames[i]);
+
+                MI_ASSERT(Valid < PAGE_SIZE);
+                RtlZeroMemory((PUCHAR)Mapping + Valid, PAGE_SIZE - Valid);
+                MiArchUnmapFrame(Mapping);
+            }
+            if (Segment->Fixups != NULL)
+                MiSegmentFixFrames(Segment, Page, Frames, Count, Before, After);
+        }
+        if (NT_SUCCESS(Status))
+        {
             for (i = 0; i < Count; i++)
             {
                 PMI_PTE Proto = MiSegmentProto(Segment, Page + i);
-
-                if (Transferred < (i + 1) * PAGE_SIZE)
-                {
-                    ULONG Valid = (Transferred > i * PAGE_SIZE) ? Transferred - i * PAGE_SIZE : 0;
-                    PVOID Mapping = MiArchMapFrame(Frames[i]);
-
-                    MI_ASSERT(Valid < PAGE_SIZE);
-                    RtlZeroMemory((PUCHAR)Mapping + Valid, PAGE_SIZE - Valid);
-                    MiArchUnmapFrame(Mapping);
-                }
 
                 MiPfnInitializePage(&Segment->System->Pfn, Frames[i], (ULONG64)(ULONG_PTR)Proto,
                                     0, Originals[i], MI_PFN_FLAG_PROTOTYPE);
@@ -3717,6 +4377,8 @@ MiSegmentReadClusterEx(
                 MiSegmentReleasePage(Segment, Proto, Frames[i]);
             }
             MI_ATOMIC_ADD64(&Segment->PagesRead, Count);
+            MI_COUNT_EVENT(MmPageReadCount, Count);
+            MI_COUNT_EVENT(MmPageReadIoCount, 1);
             return Count;
         }
     }
@@ -3741,15 +4403,18 @@ MiSegmentReadCluster(
 }
 
 NTSTATUS
-MiSegmentFaultIn(
+MiSegmentFaultInEx(
     _Inout_ PMI_SEGMENT Segment,
     _In_ ULONG64 Page,
-    _In_ ULONG ReadAhead)
+    _In_ ULONG ReadAhead,
+    _Out_opt_ PBOOLEAN InPage,
+    _Inout_opt_ PMI_FAULT_TRACE Trace)
 {
     NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Read = FALSE;
     ULONG Frame;
 
-    MI_MUTEX_ACQUIRE(&Segment->Lock);
+    MiSegmentLockForRead(Segment);
     if (Page >= MiSegmentPages(Segment))
     {
         Status = STATUS_ACCESS_VIOLATION;
@@ -3761,21 +4426,64 @@ MiSegmentFaultIn(
     else
     {
         PMI_PTE Proto = MiSegmentProto(Segment, Page);
-        MI_SOFT_KIND Kind = MiSoftKind(MiArchPteRead(Proto));
+        MI_PTE Original = MiArchPteRead(Proto);
+        MI_SOFT_KIND Kind = MiSoftKind(Original);
         ULONG64 Last = MiSegmentPages(Segment);
 
         if (Last - Page > (ULONG64)ReadAhead + 1)
             Last = Page + ReadAhead + 1;
-        if (Kind != MiSoftResident && Kind != MiSoftTransition &&
-            MiSegmentReadCluster(Segment, Page, Last, ~0ULL) == 0)
+        if (Kind != MiSoftResident && Kind != MiSoftTransition)
         {
-            Status = MiSegmentMaterialize(Segment, Page, Proto, ~0ULL, &Frame);
-            if (NT_SUCCESS(Status))
-                MiSegmentReleasePage(Segment, Proto, Frame);
+            ULONG Pages = MiSegmentReadCluster(Segment, Page, Last, ~0ULL);
+            if (Pages != 0)
+            {
+                Read = TRUE;
+            }
+            else
+            {
+                Status = MiSegmentMaterialize(Segment, Page, Proto, ~0ULL, &Frame);
+                if (NT_SUCCESS(Status))
+                {
+                    Read = (BOOLEAN)(Kind == MiSoftSubsection || Kind == MiSoftPageFile);
+                    MiSegmentReleasePage(Segment, Proto, Frame);
+                }
+            }
+            if (Trace && NT_SUCCESS(Status))
+            {
+                Trace->Kind = Kind;
+                if (Read)
+                {
+                    MI_ASSERT(Kind == MiSoftSubsection || Kind == MiSoftPageFile);
+                    Trace->Bytes = Pages ? Pages * PAGE_SIZE : PAGE_SIZE;
+                    if (Kind == MiSoftSubsection)
+                    {
+                        Trace->Offset = MiSoftValue(Original) << MI_SECTOR_SHIFT;
+                        Trace->File = MiKmSegmentFile(Segment);
+                    }
+                    else
+                    {
+                        Trace->Offset = MiSoftValue(Original) << PAGE_SHIFT;
+                        Trace->File = MiKmPagingFile(MiSystemGetPageFile(Segment->System));
+                    }
+                }
+            }
         }
     }
-    MI_MUTEX_RELEASE(&Segment->Lock);
+    MiSegmentUnlockAfterRead(Segment);
+    MI_ASSERT(NT_SUCCESS(Status) || !Read);
+    if (InPage != NULL)
+        *InPage = Read;
     return Status;
+}
+
+NTSTATUS
+MiSegmentFaultIn(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Page,
+    _In_ ULONG ReadAhead,
+    _Out_opt_ PBOOLEAN InPage)
+{
+    return MiSegmentFaultInEx(Segment, Page, ReadAhead, InPage, NULL);
 }
 
 static
@@ -3793,7 +4501,7 @@ MiSegmentMakeResidentClustered(
     ULONG64 Last;
     ULONG64 Page;
 
-    MI_MUTEX_ACQUIRE(&Segment->Lock);
+    MiSegmentLockForRead(Segment);
 
     Last = MI_PAGE_ALIGN_UP(Offset + Length) >> PAGE_SHIFT;
     if (Last > MiSegmentPages(Segment))
@@ -3830,7 +4538,7 @@ MiSegmentMakeResidentClustered(
             MiSegmentReleasePage(Segment, Proto, Frame);
     }
 
-    MI_MUTEX_RELEASE(&Segment->Lock);
+    MiSegmentUnlockAfterRead(Segment);
     return Status;
 }
 

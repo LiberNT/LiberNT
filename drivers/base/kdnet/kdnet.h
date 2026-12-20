@@ -18,6 +18,7 @@
 #include <rtlfuncs.h>
 #include <kdnetextensibility.h>
 #include <kdterm.h>
+#include "kdaddress.h"
 
 #define KDNET_TAG               'tNdK'
 
@@ -51,7 +52,9 @@ typedef struct _KDNET_OPTIONS
     ULONG Function;
     BOOLEAN HaveKey;
     BOOLEAN Broadcast;
-    BOOLEAN BroadcastFallback;
+#ifdef REMOTE_ASSISTANCE
+    BOOLEAN CrashRelay;
+#endif
     CHAR Key[KDNET_KEY_TEXT_SIZE];
 #ifdef REMOTE_ASSISTANCE
     CHAR HostName[KDNET_HOST_NAME_SIZE];
@@ -59,7 +62,7 @@ typedef struct _KDNET_OPTIONS
 } KDNET_OPTIONS, *PKDNET_OPTIONS;
 
 extern KDNET_OPTIONS KdNetOptions;
-extern volatile BOOLEAN KdNetReady;
+extern volatile LONG KdNetReady;
 extern BOOLEAN KdNetBroadcasting;
 extern KD_TERMINAL_HOST KdNetHost;
 extern BOOLEAN KdNetStopped;
@@ -238,6 +241,40 @@ VOID
 KdNicRelease(
     _In_ ULONG Handle);
 
+ULONG
+KdNicLinkSpeed(VOID);
+
+UCHAR
+KdNicLinkDuplex(VOID);
+
+BOOLEAN
+KdNicStarted(VOID);
+
+#ifdef REMOTE_ASSISTANCE
+BOOLEAN
+KdNicTakeNext(VOID);
+
+BOOLEAN
+KdNicMayAppear(VOID);
+
+BOOLEAN
+KdNicService(VOID);
+
+BOOLEAN
+KdNetWantsAdapter(VOID);
+#endif
+
+VOID
+KdShareInitialize(VOID);
+
+VOID
+KdShareReceive(
+    _In_reads_bytes_(Length) const UCHAR *Frame,
+    _In_ ULONG Length);
+
+VOID
+KdShareService(VOID);
+
 #define KDNET_UDP_HEADERS       42
 
 extern ULONG KdIpAddress;
@@ -247,7 +284,8 @@ extern ULONG KdIpMask;
 VOID
 KdIpInitialize(VOID);
 
-VOID
+/* Returns whether the frame was for the debugger alone */
+BOOLEAN
 KdIpInput(
     _In_reads_bytes_(Length) PUCHAR Frame,
     _In_ ULONG Length);
@@ -388,3 +426,10 @@ BOOLEAN
 KdSessionAttached(
     _Out_opt_ PULONG Columns,
     _Out_opt_ PULONG Rows);
+
+extern BOOLEAN KdNetNative;
+NTSTATUS KdNativeConfigure(VOID);
+VOID KdNativeStart(VOID);
+VOID KdNativeTimer(ULONG64 Now);
+VOID KdNativeInput(PUCHAR Packet, ULONG Length);
+BOOLEAN KdNativeUdpSend(PUCHAR Datagram, ULONG Length);

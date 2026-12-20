@@ -6,6 +6,8 @@
  */
 
 #include "precomp.h"
+#include <ndk/psfuncs.h>
+#include <winbase_undoc.h>
 
 #define CHILD_OUTPUT "StdHandleInheritance child output\r\n"
 
@@ -181,6 +183,53 @@ TestUnlistedStdHandle(
     CloseHandle(Read);
 }
 
+static
+VOID
+TestConsoleCreationStdHandles(
+    _In_ PCWSTR Application,
+    _In_ DWORD CreationFlags,
+    _In_ DWORD StartupFlags,
+    _In_opt_ HANDLE Output)
+{
+    PROCESS_BASIC_INFORMATION BasicInfo;
+    PROCESS_INFORMATION ProcessInfo;
+    PRTL_USER_PROCESS_PARAMETERS RemoteParameters = NULL;
+    STARTUPINFOW Startup;
+    WCHAR CommandLine[MAX_PATH + 64];
+    HANDLE Handles[3] = { INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE };
+    NTSTATUS Status;
+    BOOL Success;
+
+    ZeroMemory(&Startup, sizeof(Startup));
+    Startup.cb = sizeof(Startup);
+    Startup.dwFlags = StartupFlags;
+    Startup.hStdOutput = Output;
+    StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\" StdHandleInheritance child", Application);
+    Success = CreateProcessW(Application, CommandLine, NULL, NULL, FALSE, CreationFlags | CREATE_SUSPENDED, NULL,
+                             NULL, &Startup, &ProcessInfo);
+    ok(Success, "[0x%lx] CreateProcessW failed with %lu\n", CreationFlags, GetLastError());
+    if (!Success)
+        return;
+
+    Status = NtQueryInformationProcess(ProcessInfo.hProcess, ProcessBasicInformation, &BasicInfo,
+                                       sizeof(BasicInfo), NULL);
+    ok(Status == STATUS_SUCCESS, "[0x%lx] NtQueryInformationProcess returned 0x%lx\n", CreationFlags, Status);
+    Success = Status == STATUS_SUCCESS &&
+              ReadProcessMemory(ProcessInfo.hProcess, &BasicInfo.PebBaseAddress->ProcessParameters,
+                                &RemoteParameters, sizeof(RemoteParameters), NULL) &&
+              ReadProcessMemory(ProcessInfo.hProcess, &RemoteParameters->StandardInput, Handles,
+                                sizeof(Handles), NULL);
+    ok(Success, "[0x%lx] ReadProcessMemory failed with %lu\n", CreationFlags, GetLastError());
+    ok(Handles[0] == NULL, "[0x%lx] input %p\n", CreationFlags, Handles[0]);
+    ok(Handles[1] == Output, "[0x%lx] output %p\n", CreationFlags, Handles[1]);
+    ok(Handles[2] == NULL, "[0x%lx] error %p\n", CreationFlags, Handles[2]);
+
+    TerminateProcess(ProcessInfo.hProcess, 0);
+    WaitForSingleObject(ProcessInfo.hProcess, 5000);
+    CloseHandle(ProcessInfo.hThread);
+    CloseHandle(ProcessInfo.hProcess);
+}
+
 START_TEST(StdHandleInheritance)
 {
     WCHAR Application[MAX_PATH];
@@ -200,4 +249,9 @@ START_TEST(StdHandleInheritance)
     TestInheritance(Application, FALSE);
     TestInheritance(Application, TRUE);
     TestUnlistedStdHandle(Application);
+    TestConsoleCreationStdHandles(Application, CREATE_NO_WINDOW, 0, NULL);
+    TestConsoleCreationStdHandles(Application, CREATE_NO_WINDOW, STARTF_USESHOWWINDOW | STARTF_HASSHELLDATA,
+                                  (HANDLE)(ULONG_PTR)0x10001);
+    TestConsoleCreationStdHandles(Application, CREATE_NEW_CONSOLE, 0, NULL);
+    TestConsoleCreationStdHandles(Application, DETACHED_PROCESS, 0, NULL);
 }

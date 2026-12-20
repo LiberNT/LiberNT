@@ -47,11 +47,11 @@ size_t wcstombs (char *mbstr, const wchar_t *wcstr, size_t count)
 	                                 (ULONG)count,
 	                                 &Size,
 	                                 (wchar_t*)((size_t)wcstr),
-	                                 Length * sizeof(WCHAR));
+	                                 (Length + 1) * sizeof(WCHAR));
 	if (!NT_SUCCESS(Status))
 		return -1;
 
-	return (size_t)(Size / sizeof(char));
+	return (size_t)Size - 1;
 }
 
 /* EOF */

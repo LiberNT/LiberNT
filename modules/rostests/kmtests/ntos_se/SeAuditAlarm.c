@@ -391,8 +391,34 @@ TestAlarmClientToken(VOID)
     StopImpersonating();
 }
 
+static
+BOOLEAN
+ProcessHoldsAuditPrivilege(VOID)
+{
+    PRIVILEGE_SET Required;
+    BOOLEAN Held = FALSE;
+    HANDLE Token;
+
+    if (!NT_SUCCESS(NtOpenProcessToken(NtCurrentProcess(), TOKEN_QUERY, &Token)))
+        return FALSE;
+
+    Required.PrivilegeCount = 1;
+    Required.Control = PRIVILEGE_SET_ALL_NECESSARY;
+    Required.Privilege[0].Luid.LowPart = SE_AUDIT_PRIVILEGE;
+    Required.Privilege[0].Luid.HighPart = 0;
+    Required.Privilege[0].Attributes = 0;
+    if (!NT_SUCCESS(NtPrivilegeCheck(Token, &Required, &Held)))
+        Held = FALSE;
+
+    NtClose(Token);
+    return Held;
+}
+
 START_TEST(SeAuditAlarm)
 {
+    if (skip(ProcessHoldsAuditPrivilege(), "The audit alarm services need SeAuditPrivilege, which this process does not hold\n"))
+        return;
+
     TestAuditedChecks();
     TestNotImpersonating();
     TestPrimaryTokenPrivilege();

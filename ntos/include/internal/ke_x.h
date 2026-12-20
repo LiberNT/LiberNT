@@ -151,6 +151,17 @@ KiAttachProcessAffinity(
 #define KiAttachProcessAffinity(Process, Storage) ((VOID)(Process), (VOID)(Storage))
 #endif
 
+/* Share of recent clock ticks each processor spent in interrupt service and DPCs, out of KI_SERVICE_LOAD_SCALE */
+#define KI_SERVICE_LOAD_SCALE 4096
+extern volatile ULONG KiProcessorServiceLoad[MAXIMUM_PROCESSORS];
+
+VOID
+FASTCALL
+KiAccountServiceLoad(
+    _In_ PKPRCB Prcb,
+    _In_ BOOLEAN Service,
+    _In_ ULONG Ticks);
+
 #ifdef KPROCESS_SEED_ARRAYS
 #define KiProcessThreadSeed(Process) ((Process)->ThreadSeed[0])
 #define KiProcessIdealNode(Process) ((Process)->IdealNode[0])
@@ -1600,8 +1611,33 @@ KiReadyQueueRemove(
     _Inout_ PKTHREAD Thread,
     _In_ KPRIORITY Priority)
 {
+    PKI_READY_MARKS Marks;
+    PKI_READY_PLACE Place;
+    ULONG Number;
+    BOOLEAN Found;
+
+    ASSERT(Prcb->PrcbLock != 0);
+    ASSERT(Prcb->Number < KE_MAXIMUM_PROCESSORS);
+    ASSERT(Priority >= 0 && Priority <= HIGH_PRIORITY);
     ASSERT(Thread->WaitListEntry.Flink->Blink == &Thread->WaitListEntry);
     ASSERT(Thread->WaitListEntry.Blink->Flink == &Thread->WaitListEntry);
+
+    /* A balancing processor whose place is this entry goes on from the one before, or from the list head */
+    Marks = &KiReadyMarks[Prcb->Number];
+    for (Found = KiFindProcessorInSet(Marks->Placed, 0, &Number);
+         Found;
+         Found = KiFindProcessorInSet(Marks->Placed, Number + 1, &Number))
+    {
+        Place = &KiReadyMarks[Number].Place;
+        ASSERT(Place->Held && (Place->Source == Prcb->Number));
+        if (Place->Entry == &Thread->WaitListEntry)
+        {
+            ASSERT(Place->Priority == Priority);
+            Place->Entry = Thread->WaitListEntry.Blink;
+        }
+    }
+    if (Marks->Chosen[Priority] == &Thread->WaitListEntry)
+        Marks->Chosen[Priority] = NULL;
 
     if (RemoveEntryList(&Thread->WaitListEntry))
         Prcb->ReadySummary &= ~PRIORITY_MASK(Priority);
@@ -1675,7 +1711,7 @@ KiSelectReadyThread(
         Thread = CONTAINING_RECORD(Prcb->DispatcherReadyListHead[Highest].Flink, KTHREAD, WaitListEntry);
 
         ASSERT(Thread != Prcb->IdleThread);
-        ASSERT(Thread->State == Ready && !Thread->ProcessReadyQueue);
+        ASSERT(Thread->State == Ready);
         ASSERT((KPRIORITY)Highest == Thread->Priority);
         ASSERT(Thread->NextProcessor == Prcb->Number);
 
@@ -1796,19 +1832,27 @@ KiGuardedMutexUnsafeContext(
 }
 
 FORCEINLINE
+PKTHREAD
+KiGuardedMutexOwner(
+    _In_ PKGUARDED_MUTEX GuardedMutex)
+{
+    return ReadPointerAcquire((PVOID const volatile *)&GuardedMutex->Owner);
+}
+
+FORCEINLINE
 VOID
 KiTakeGuardedMutex(
     _Inout_ PKGUARDED_MUTEX GuardedMutex,
     _In_ PKTHREAD Thread)
 {
-    ASSERT(GuardedMutex->Owner != Thread);
+    ASSERT(KiGuardedMutexOwner(GuardedMutex) != Thread);
 
     if (!InterlockedBitTestAndReset(&GuardedMutex->Count, GM_LOCK_BIT_V))
         KiAcquireGuardedMutex(GuardedMutex);
 
-    ASSERT((GuardedMutex->Count & GM_LOCK_BIT) == 0);
-    ASSERT(GuardedMutex->Owner == NULL);
-    GuardedMutex->Owner = Thread;
+    ASSERT((ReadNoFence(&GuardedMutex->Count) & GM_LOCK_BIT) == 0);
+    ASSERT(KiGuardedMutexOwner(GuardedMutex) == NULL);
+    InterlockedExchangePointer((PVOID volatile *)&GuardedMutex->Owner, Thread);
 }
 
 FORCEINLINE
@@ -1818,7 +1862,7 @@ KiGiveGuardedMutex(
 {
     LONG Before, Expected;
 
-    GuardedMutex->Owner = NULL;
+    InterlockedExchangePointer((PVOID volatile *)&GuardedMutex->Owner, NULL);
 
     Before = InterlockedExchangeAdd(&GuardedMutex->Count, GM_LOCK_BIT);
     ASSERT((Before & GM_LOCK_BIT) == 0);
@@ -1852,7 +1896,7 @@ _KeReleaseGuardedMutexUnsafe(
     _Inout_ PKGUARDED_MUTEX GuardedMutex)
 {
     ASSERT(KiGuardedMutexUnsafeContext(KeGetCurrentThread()));
-    ASSERT(GuardedMutex->Owner == KeGetCurrentThread());
+    ASSERT(KiGuardedMutexOwner(GuardedMutex) == KeGetCurrentThread());
     KiGiveGuardedMutex(GuardedMutex);
 }
 
@@ -1878,7 +1922,7 @@ _KeReleaseGuardedMutex(
     PKTHREAD Thread = KeGetCurrentThread();
 
     ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
-    ASSERT(GuardedMutex->Owner == Thread);
+    ASSERT(KiGuardedMutexOwner(GuardedMutex) == Thread);
     ASSERT(Thread->SpecialApcDisable == GuardedMutex->SpecialApcDisable);
 
     KiGiveGuardedMutex(GuardedMutex);
@@ -1901,10 +1945,10 @@ _KeTryToAcquireGuardedMutex(
         return FALSE;
     }
 
-    ASSERT((GuardedMutex->Count & GM_LOCK_BIT) == 0);
-    ASSERT(GuardedMutex->Owner == NULL);
+    ASSERT((ReadNoFence(&GuardedMutex->Count) & GM_LOCK_BIT) == 0);
+    ASSERT(KiGuardedMutexOwner(GuardedMutex) == NULL);
 
-    GuardedMutex->Owner = Thread;
+    InterlockedExchangePointer((PVOID volatile *)&GuardedMutex->Owner, Thread);
     GuardedMutex->SpecialApcDisable = Thread->SpecialApcDisable;
     return TRUE;
 }

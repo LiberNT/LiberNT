@@ -15,11 +15,15 @@
 #define ROUTED_USER  "rdpnon2"
 #define UNKNOWN_USER "rdpnon3"
 
-static DWORD
-NewestSession(VOID)
+#define MAX_SESSION_IDS 64
+
+/* Session ids are reused, so a new session is one whose id was not in use before */
+static ULONG64
+SessionsInUse(VOID)
 {
     PROCESSENTRY32W Entry = { sizeof(Entry) };
-    DWORD Session, Newest = 0;
+    ULONG64 Sessions = 0;
+    DWORD Session;
     HANDLE Snapshot;
 
     Snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -29,25 +33,31 @@ NewestSession(VOID)
     {
         do
         {
-            if (ProcessIdToSessionId(Entry.th32ProcessID, &Session) && Session > Newest)
-                Newest = Session;
+            if (ProcessIdToSessionId(Entry.th32ProcessID, &Session) && Session < MAX_SESSION_IDS)
+                Sessions |= 1ULL << Session;
         } while (Process32NextW(Snapshot, &Entry));
     }
     CloseHandle(Snapshot);
-    return Newest;
+    return Sessions;
 }
 
 static DWORD
-SessionAfter(DWORD Before)
+SessionAfter(ULONG64 Before)
 {
-    DWORD Wait, Newest = Before;
+    ULONG64 Started = 0;
+    DWORD Wait, Session;
 
-    for (Wait = 0; Wait < 40 && Newest == Before; Wait++)
+    for (Wait = 0; Wait < 40 && !Started; Wait++)
     {
         Sleep(500);
-        Newest = NewestSession();
+        Started = SessionsInUse() & ~Before;
     }
-    return Newest;
+    for (Session = 0; Session < MAX_SESSION_IDS; Session++)
+    {
+        if (Started & (1ULL << Session))
+            return Session;
+    }
+    return MAXDWORD;
 }
 
 /* An X.224 Connection Request with a cookie and a request for CredSSP (MS-RDPBCGR 2.2.1.1), then nothing more */
@@ -94,27 +104,28 @@ START_TEST(PreAuthSession)
 {
     RDP_TEST_SETUP Setup;
     RDP_CLIENT Client;
-    DWORD Before, After;
+    ULONG64 Before;
+    DWORD After;
 
     if (!RdpTestStart(&Setup))
         return;
     ok(RdpTestEnableDebugPrivilege(), "Cannot enable SeDebugPrivilege: %lu\n", GetLastError());
 
-    Before = NewestSession();
+    Before = SessionsInUse();
     ok(SendCookieOnly("Cookie: mstshash=" COOKIE_USER "\r\n"), "The server did not answer the connection request\n");
     After = SessionAfter(Before);
-    ok(After == Before, "A connection request naming %s started session %lu\n", COOKIE_USER, After);
+    ok(After == MAXDWORD, "A connection request naming %s started session %lu\n", COOKIE_USER, After);
 
-    Before = NewestSession();
+    Before = SessionsInUse();
     ok(SendCookieOnly("Cookie: msts=user=" ROUTED_USER "\r\n"), "The server did not answer the routed request\n");
     After = SessionAfter(Before);
-    ok(After == Before, "A routing token naming %s started session %lu\n", ROUTED_USER, After);
+    ok(After == MAXDWORD, "A routing token naming %s started session %lu\n", ROUTED_USER, After);
 
-    Before = NewestSession();
+    Before = SessionsInUse();
     RdpClientStart(&Client, UNKNOWN_USER, UNKNOWN_USER);
     ok(!RdpClientWaitConnected(&Client), "%s connected without an account\n", UNKNOWN_USER);
     After = SessionAfter(Before);
-    ok(After == Before, "A client that failed NLA as %s started session %lu\n", UNKNOWN_USER, After);
+    ok(After == MAXDWORD, "A client that failed NLA as %s started session %lu\n", UNKNOWN_USER, After);
     RdpClientStop(&Client);
 
     RdpTestEnd(&Setup);

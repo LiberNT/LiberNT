@@ -382,11 +382,10 @@ KiInitMachineDependent(VOID)
      * via KiInitializePcr before calling KiInitializeKernel, which in turn
      * calls KiInitSpinLocks to initialize the PRCB LockQueue.
      * We must NOT overwrite KeArm64CurrentPcr with the stub if it's already
-     * pointing to a real, initialized PCR/PRCB. Check if LockQueue has been
-     * initialized (LockQueue[0].Lock should be non-NULL after KiInitSpinLocks). */
+     * pointing to a real, initialized PCR/PRCB. */
     if (KeArm64CurrentPcr == NULL ||
         KeArm64CurrentPcr == &KiArm64PcrStub ||
-        KeArm64CurrentPcr->Prcb.LockQueue[LockQueueDispatcherLock].Lock == NULL)
+        KeArm64CurrentPcr->Prcb.LockQueue[LockQueuePfnLock].Lock == NULL)
     {
         /* PCR not initialized yet, use stub */
         KiArm64InitializeStubPcr();
@@ -605,6 +604,17 @@ KiInitializeKernel(_Inout_ PKPROCESS InitProcess,
         MmWriteableSharedUserData->ProcessorFeatures[PF_COMPARE_EXCHANGE_DOUBLE] = TRUE;
         MmWriteableSharedUserData->ProcessorFeatures[PF_NX_ENABLED] = TRUE;
         MmWriteableSharedUserData->ProcessorFeatures[PF_FASTFAIL_AVAILABLE] = TRUE;
+
+        /* x86 code run by the emulator reads its instruction set from the shared page, as on Windows 11 */
+        MmWriteableSharedUserData->ProcessorFeatures[PF_MMX_INSTRUCTIONS_AVAILABLE] = TRUE;
+        MmWriteableSharedUserData->ProcessorFeatures[PF_XMMI_INSTRUCTIONS_AVAILABLE] = TRUE;
+        MmWriteableSharedUserData->ProcessorFeatures[PF_RDTSC_INSTRUCTION_AVAILABLE] = TRUE;
+        MmWriteableSharedUserData->ProcessorFeatures[PF_XMMI64_INSTRUCTIONS_AVAILABLE] = TRUE;
+        MmWriteableSharedUserData->ProcessorFeatures[PF_SSE3_INSTRUCTIONS_AVAILABLE] = TRUE;
+        MmWriteableSharedUserData->ProcessorFeatures[PF_RDTSCP_INSTRUCTION_AVAILABLE] = TRUE;
+        MmWriteableSharedUserData->ProcessorFeatures[PF_SSSE3_INSTRUCTIONS_AVAILABLE] = TRUE;
+        MmWriteableSharedUserData->ProcessorFeatures[PF_SSE4_1_INSTRUCTIONS_AVAILABLE] = TRUE;
+        MmWriteableSharedUserData->ProcessorFeatures[PF_SSE4_2_INSTRUCTIONS_AVAILABLE] = TRUE;
         /* TODO: report PF_ARM_SVE_* and PF_ARM_SME_* once CPACR_EL1.ZEN/SMEN state is enabled and switched per thread */
 
         /* Report firmware virtualization support when EL2 is implemented */
@@ -814,6 +824,18 @@ KiArm64SaveProcessorClock(_In_ ULONG ProcessorNumber)
                 ProcessorNumber,
                 (ULONG)((CpuClock + 500000ULL) / 1000000ULL));
     }
+}
+
+/* Zero where the processor has no cycle counter */
+ULONG64
+NTAPI
+KiArm64QueryProcessorCycles(VOID)
+{
+    if (KiArm64CpuClockHz[KeGetCurrentProcessorNumber()] == 0)
+        return 0;
+
+    ARM64_ISB();
+    return ARM64_READ_SYSREG(PMCCNTR_EL0);
 }
 
 ULONG64 KiArm64IdleCounterTicks[MAXIMUM_PROCESSORS];

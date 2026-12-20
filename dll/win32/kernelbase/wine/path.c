@@ -39,14 +39,14 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(path);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 /* The PathCch functions use size_t, but Wine's implementation uses SIZE_T,
  * so temporarily change the define'd SIZE_T type to the compatible one... */
 #undef SIZE_T
 #define SIZE_T size_t
 
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 
 
 static const char hexDigits[] = "0123456789ABCDEF";
@@ -237,12 +237,61 @@ static const WCHAR *get_root_end(const WCHAR *path)
         return NULL;
 }
 
+static void canonicalize_slashes(WCHAR *out, const WCHAR *in, BOOL *strip_prefix)
+{
+    const WCHAR *component;
+    SIZE_T prefix = 0;
+
+    /* Converted slashes cannot introduce an extended drive prefix or complete the UNC marker. */
+    *strip_prefix = is_prefixed_disk(in);
+    if ((in[0] == '/' || in[0] == '\\') && (in[1] == '/' || in[1] == '\\'))
+    {
+        if (in[2] != '?')
+            prefix = 2;
+        else if (!wcsnicmp(in + 2, L"?\\UNC\\", 6))
+        {
+            prefix = 8;
+            *strip_prefix = TRUE;
+        }
+        else if (!wcsncmp(in, L"\\\\?\\", 4))
+            prefix = 4;
+    }
+
+    while (prefix--)
+    {
+        *out++ = *in == '/' ? '\\' : *in;
+        in++;
+    }
+    component = in;
+    while (*in)
+    {
+        if (*in == '/' || *in == '\\')
+        {
+            SIZE_T length = in - component;
+            BOOL dot_segment = (length == 1 || (length == 2 && component[1] == '.')) && component[0] == '.';
+            *out++ = '\\';
+            in++;
+            /* Removing a dot consumes one separator of its own. */
+            if (dot_segment && (*in == '/' || *in == '\\'))
+                *out++ = '\\';
+            while (*in == '/' || *in == '\\') in++;
+            component = in;
+        }
+        else
+            *out++ = *in++;
+    }
+    *out = 0;
+}
+
 HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **path_out)
 {
-    WCHAR *buffer, *dst;
-    const WCHAR *src;
+    static const WCHAR unc_prefix[] = L"\\\\?\\UNC\\";
+    const SIZE_T unc_prefix_length = ARRAY_SIZE(unc_prefix) - 1;
+    WCHAR *buffer, *dst, *normalized = NULL;
+    const WCHAR *src, *unc_server;
     const WCHAR *root_end;
     SIZE_T buffer_size, length;
+    BOOL strip_prefix = TRUE;
 
     TRACE("%s %#lx %p\n", debugstr_w(path_in), flags, path_out);
 
@@ -257,9 +306,28 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
     }
 
     length = lstrlenW(path_in);
-    if ((length + 1 > MAX_PATH && !(flags & (PATHCCH_ALLOW_LONG_PATHS | PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH)))
-        || (length + 1 > PATHCCH_MAX_CCH))
+    if (length + 1 > PATHCCH_MAX_CCH)
     {
+        *path_out = NULL;
+        return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+    }
+
+    if (flags & PATHCCH_CANONICALIZE_SLASHES)
+    {
+        normalized = LocalAlloc(LMEM_FIXED, (length + 1) * sizeof(WCHAR));
+        if (!normalized)
+        {
+            *path_out = NULL;
+            return E_OUTOFMEMORY;
+        }
+        canonicalize_slashes(normalized, path_in, &strip_prefix);
+        path_in = normalized;
+        length = lstrlenW(path_in);
+    }
+
+    if (length + 1 > MAX_PATH && !(flags & (PATHCCH_ALLOW_LONG_PATHS | PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH)))
+    {
+        if (normalized) LocalFree(normalized);
         *path_out = NULL;
         return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
     }
@@ -269,9 +337,12 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
 
     /* path length + possible \\?\ addition + possible \ addition + NUL */
     buffer_size = (length + 6) * sizeof(WCHAR);
+    if (flags & PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH)
+        buffer_size = (length + unc_prefix_length) * sizeof(WCHAR);
     buffer = LocalAlloc(LMEM_ZEROINIT, buffer_size);
     if (!buffer)
     {
+        if (normalized) LocalFree(normalized);
         *path_out = NULL;
         return E_OUTOFMEMORY;
     }
@@ -287,7 +358,7 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
     {
         memcpy(dst, src, (root_end - buffer + 1) * sizeof(WCHAR));
         src += root_end - buffer + 1;
-        if(PathCchStripPrefix(dst, length + 6) == S_OK)
+        if (strip_prefix && PathCchStripPrefix(dst, length + 6) == S_OK)
         {
             /* Fill in \ in X:\ if the \ is missing */
             if (is_drive_spec( dst ) && dst[2]!= '\\')
@@ -338,6 +409,7 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
                         else
                             *--dst = 0;
                     }
+                    if (normalized && src[2] == '\\' && src[3] == '\\') src++;
                 }
                 /* Remove the extra \ after .. if the \ before .. wasn't deleted */
                 else if (src[2] == '\\')
@@ -415,11 +487,28 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
         buffer[2] = '?';
         buffer[3] = '\\';
     }
+    else if ((flags & PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH) && PathIsUNCEx(path_in, NULL)
+             && PathIsUNCEx(buffer, &unc_server)
+             && unc_server == buffer + 2 && !(unc_server[0] == '.' && unc_server[1] == '\\'))
+    {
+        SIZE_T extended_length = length - 2 + unc_prefix_length;
+        if ((flags & PATHCCH_ENSURE_TRAILING_SLASH) && buffer[length - 1] != '\\') extended_length++;
+        if (extended_length >= PATHCCH_MAX_CCH)
+        {
+            LocalFree(normalized);
+            LocalFree(buffer);
+            *path_out = NULL;
+            return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+        }
+        memmove(buffer + unc_prefix_length, unc_server, (length - 1) * sizeof(WCHAR));
+        memcpy(buffer, unc_prefix, unc_prefix_length * sizeof(WCHAR));
+    }
 
     /* Add a trailing backslash to the path if needed */
     if (flags & PATHCCH_ENSURE_TRAILING_SLASH)
-        PathCchAddBackslash(buffer, buffer_size);
+        PathCchAddBackslash(buffer, buffer_size / sizeof(WCHAR));
 
+    if (normalized) LocalFree(normalized);
     *path_out = buffer;
     return S_OK;
 }
@@ -520,14 +609,12 @@ HRESULT WINAPI PathCchAddBackslashEx(WCHAR *path, SIZE_T size, WCHAR **endptr, S
     return S_OK;
 }
 
-HRESULT WINAPI PathCchAddExtension(WCHAR *path, SIZE_T size, const WCHAR *extension)
+static HRESULT add_extension(WCHAR *path, SIZE_T size, const WCHAR *extension, BOOL allow_existing)
 {
     const WCHAR *existing_extension, *next;
     SIZE_T path_length, extension_length, dot_length;
     BOOL has_dot;
     HRESULT hr;
-
-    TRACE("%s %Iu %s\n", wine_dbgstr_w(path), size, wine_dbgstr_w(extension));
 
     if (!path || !size || size > PATHCCH_MAX_CCH || !extension) return E_INVALIDARG;
 
@@ -542,7 +629,7 @@ HRESULT WINAPI PathCchAddExtension(WCHAR *path, SIZE_T size, const WCHAR *extens
 
     hr = PathCchFindExtension(path, size, &existing_extension);
     if (FAILED(hr)) return hr;
-    if (*existing_extension) return S_FALSE;
+    if (!allow_existing && *existing_extension) return S_FALSE;
 
     path_length = wcsnlen(path, size);
     dot_length = has_dot ? 0 : 1;
@@ -561,6 +648,13 @@ HRESULT WINAPI PathCchAddExtension(WCHAR *path, SIZE_T size, const WCHAR *extens
 
     lstrcpyW(path + path_length, extension);
     return S_OK;
+}
+
+HRESULT WINAPI PathCchAddExtension(WCHAR *path, SIZE_T size, const WCHAR *extension)
+{
+    TRACE("%s %Iu %s\n", wine_dbgstr_w(path), size, wine_dbgstr_w(extension));
+
+    return add_extension(path, size, extension, FALSE);
 }
 
 HRESULT WINAPI PathCchAppend(WCHAR *path1, SIZE_T size, const WCHAR *path2)
@@ -855,7 +949,7 @@ HRESULT WINAPI PathCchRenameExtension(WCHAR *path, SIZE_T size, const WCHAR *ext
     hr = PathCchRemoveExtension(path, size);
     if (FAILED(hr)) return hr;
 
-    hr = PathCchAddExtension(path, size, extension);
+    hr = add_extension(path, size, extension, TRUE);
     return FAILED(hr) ? hr : S_OK;
 }
 
@@ -963,7 +1057,7 @@ BOOL WINAPI PathIsUNCA(const char *path)
 {
     TRACE("%s\n", wine_dbgstr_a(path));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!path || path[0] != '\\' || path[1] != '\\')
         return FALSE;
     if (path[2] == '?' && (path[3] == '\\' || !path[3]))
@@ -978,7 +1072,7 @@ BOOL WINAPI PathIsUNCW(const WCHAR *path)
 {
     TRACE("%s\n", wine_dbgstr_w(path));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!path || path[0] != '\\' || path[1] != '\\')
         return FALSE;
     if (path[2] == '?' && (path[3] == '\\' || !path[3]))
@@ -1384,7 +1478,7 @@ BOOL WINAPI PathCanonicalizeW(WCHAR *buffer, const WCHAR *path)
             *dst++ = *src++;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         WCHAR *seg = dst;
         BOOL dots_only = TRUE;
@@ -1735,7 +1829,12 @@ char * WINAPI PathGetArgsA(const char *path)
     while (*path)
     {
         if (*path == ' ' && !seen_quote)
-            return (char *)path + 1;
+        {
+            do
+                path++;
+            while (*path == ' ');
+            break;
+        }
 
         if (*path == '"')
             seen_quote = !seen_quote;
@@ -1757,7 +1856,12 @@ WCHAR * WINAPI PathGetArgsW(const WCHAR *path)
     while (*path)
     {
         if (*path == ' ' && !seen_quote)
-            return (WCHAR *)path + 1;
+        {
+            do
+                path++;
+            while (*path == ' ');
+            break;
+        }
 
         if (*path == '"')
             seen_quote = !seen_quote;
@@ -1871,11 +1975,12 @@ BOOL WINAPI PathIsUNCServerA(const char *path)
     if (!(path && path[0] == '\\' && path[1] == '\\'))
         return FALSE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (path[2] == '?' && (path[3] == '\\' || !path[3]))
         return FALSE;
 #endif
 
+    path += 2;
     while (*path)
     {
         if (*path == '\\')
@@ -1893,7 +1998,7 @@ BOOL WINAPI PathIsUNCServerW(const WCHAR *path)
     if (!(path && path[0] == '\\' && path[1] == '\\'))
         return FALSE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (path[2] == '?' && (path[3] == '\\' || !path[3]))
         return FALSE;
 #endif
@@ -3204,6 +3309,23 @@ HRESULT WINAPI PathCreateFromUrlW(const WCHAR *url, WCHAR *path, DWORD *pcchPath
     len += lstrlenW(src);
     lstrcpyW(dst, src);
 
+    if (unescape)
+    {
+        WCHAR *query = wcschr(tpath, '?');
+
+        if (query)
+        {
+            *query = 0;
+            len = lstrlenW(tpath);
+        }
+        if (wcsstr(tpath, L"%00"))
+        {
+            if (tpath != path)
+                heap_free(tpath);
+            return E_INVALIDARG;
+        }
+    }
+
      /* First do the Windows-specific path conversions */
     for (dst = tpath; *dst; dst++)
         if (*dst == '/') *dst = '\\';
@@ -3301,6 +3423,12 @@ static BOOL url_needs_escape(WCHAR ch, DWORD flags, DWORD int_flags)
     if (flags & URL_ESCAPE_SPACES_ONLY)
         return ch == ' ';
 
+#ifdef __LIBERNT__
+    if ((flags & URL_ESCAPE_ASCII_URI_COMPONENT) && ch < 0x80 && ch != '/')
+        return !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                 (ch >= '0' && ch <= '9') || ch == '-' || ch == '.' || ch == '_' || ch == '~');
+#endif
+
     if ((flags & URL_ESCAPE_PERCENT) && (ch == '%'))
         return TRUE;
 
@@ -3353,7 +3481,11 @@ HRESULT WINAPI UrlEscapeA(const char *url, char *escaped, DWORD *escaped_len, DW
     if (!RtlCreateUnicodeStringFromAsciiz(&urlW, url))
         return E_INVALIDARG;
 
+#ifdef __LIBERNT__
+    if (flags & (URL_ESCAPE_AS_UTF8 | URL_ESCAPE_ASCII_URI_COMPONENT))
+#else
     if (flags & URL_ESCAPE_AS_UTF8)
+#endif
     {
         RtlFreeUnicodeString(&urlW);
         return E_NOTIMPL;
@@ -3386,15 +3518,99 @@ HRESULT WINAPI UrlEscapeA(const char *url, char *escaped, DWORD *escaped_len, DW
     return hr;
 }
 
+static bool scheme_is_opaque(URL_SCHEME scheme);
+static bool scheme_preserves_backslashes(URL_SCHEME scheme);
+static bool scheme_uses_hostname(URL_SCHEME scheme);
+
+static inline void append_escaped_span(WCHAR *buffer, DWORD capacity, ULONGLONG *length,
+                                       const WCHAR *text, SIZE_T count)
+{
+    if (*length + count <= capacity)
+        memcpy(buffer + (SIZE_T)*length, text, count * sizeof(WCHAR));
+    *length += count;
+}
+
+#ifdef __LIBERNT__
+/* Copy the scheme and authority, leaving just the URI path for percent-encoding. */
+static const WCHAR *escape_uri_prefix(const WCHAR *url, const PARSEDURLW *parsed, DWORD *flags,
+                                      WCHAR *buffer, DWORD capacity, ULONGLONG *length)
+{
+    URL_SCHEME scheme = parsed->nScheme;
+    const WCHAR *path = scheme == URL_SCHEME_INVALID ? url : url + parsed->cchProtocol + 1;
+    const WCHAR *host;
+    SIZE_T size = path - url;
+    BOOL file = scheme == URL_SCHEME_FILE;
+    BOOL backslash = scheme == URL_SCHEME_FTP || !scheme_preserves_backslashes(scheme);
+
+    append_escaped_span(buffer, capacity, length, url, size);
+    if (size <= capacity)
+    {
+        for (SIZE_T i = 0; i < size; i++)
+            if (buffer[i] >= 'A' && buffer[i] <= 'Z') buffer[i] += 'a' - 'A';
+    }
+    if (scheme_is_opaque(scheme))
+    {
+        *flags = WINE_URL_ESCAPE_SLASH | WINE_URL_ESCAPE_HASH | WINE_URL_ESCAPE_QUESTION;
+        return path;
+    }
+    if (!scheme_uses_hostname(scheme))
+    {
+        *flags &= ~WINE_URL_ESCAPE_SLASH;
+        return path;
+    }
+
+    *flags &= ~WINE_URL_COLLAPSE_SLASHES;
+    if (backslash) *flags |= WINE_URL_BASH_AS_SLASH;
+    if (scheme == URL_SCHEME_INVALID && *path == '\\')
+    {
+        append_escaped_span(buffer, capacity, length, L"/", 1);
+        return path + 1;
+    }
+    if (path[0] != '/' && !(backslash && path[0] == '\\'))
+    {
+        if (file && path[0] <= 0xff && is_escaped_drive_spec(path))
+            append_escaped_span(buffer, capacity, length, L"///", 3);
+        return path;
+    }
+    *flags &= ~WINE_URL_ESCAPE_SLASH;
+    if (path[1] != '/' && !(backslash && path[1] == '\\'))
+    {
+        if (file) append_escaped_span(buffer, capacity, length, L"//", 2);
+        return path;
+    }
+
+    append_escaped_span(buffer, capacity, length, L"//", 2);
+    host = path + 2;
+    if (file && (host[0] == '/' || host[0] == '\\') && (host[1] == '/' || host[1] == '\\'))
+        host += wcsspn(host, L"/\\");
+    path = host + wcscspn(host, file ? L"/\\?" : backslash ? L"/\\?#" : L"/?#");
+    size = path - host;
+    if (file && host[0] <= 0xff && is_escaped_drive_spec(host))
+        path = host;
+    else if (!file || size != 9 || wcsnicmp(host, L"localhost", 9))
+        append_escaped_span(buffer, capacity, length, host, size);
+
+    if (*path != '/' && !(backslash && *path == '\\'))
+        append_escaped_span(buffer, capacity, length, L"/", 1);
+    return path;
+}
+#endif
+
 HRESULT WINAPI UrlEscapeW(const WCHAR *url, WCHAR *escaped, DWORD *escaped_len, DWORD flags)
 {
-    DWORD needed = 0, slashes = 0, int_flags;
-    WCHAR next[12], *dst, *dst_ptr;
+    DWORD slashes = 0, int_flags;
+    ULONGLONG needed = 0;
+    WCHAR next[12], *dst;
     BOOL stop_escaping = FALSE;
     PARSEDURLW parsed_url;
-    const WCHAR *src;
+    const WCHAR *src = url;
     INT i, len;
     HRESULT hr;
+    SIZE_T bytes;
+#ifdef __LIBERNT__
+    const BOOL escape_uri = (flags & (URL_ESCAPE_SPACES_ONLY | URL_ESCAPE_ASCII_URI_COMPONENT)) ==
+                           URL_ESCAPE_ASCII_URI_COMPONENT;
+#endif
 
     TRACE("%p, %s, %p, %p, %#lx\n", url, wine_dbgstr_w(url), escaped, escaped_len, flags);
 
@@ -3402,36 +3618,38 @@ HRESULT WINAPI UrlEscapeW(const WCHAR *url, WCHAR *escaped, DWORD *escaped_len, 
         return E_INVALIDARG;
 
     if (flags & ~(URL_ESCAPE_SPACES_ONLY | URL_ESCAPE_SEGMENT_ONLY | URL_DONT_ESCAPE_EXTRA_INFO |
-            URL_ESCAPE_PERCENT | URL_ESCAPE_AS_UTF8))
+            URL_ESCAPE_PERCENT | URL_ESCAPE_AS_UTF8
+#ifdef __LIBERNT__
+            | URL_ESCAPE_ASCII_URI_COMPONENT
+#endif
+            ))
     {
         FIXME("Unimplemented flags: %08lx\n", flags);
     }
 
-    dst_ptr = dst = heap_alloc(*escaped_len * sizeof(WCHAR));
-    if (!dst_ptr)
+    bytes = (SIZE_T)*escaped_len * sizeof(WCHAR);
+    if (bytes / sizeof(WCHAR) != *escaped_len) return E_OUTOFMEMORY;
+    dst = heap_alloc(bytes);
+    if (!dst)
         return E_OUTOFMEMORY;
 
     /* fix up flags */
     if (flags & URL_ESCAPE_SPACES_ONLY)
-        /* if SPACES_ONLY specified, reset the other controls */
-        flags &= ~(URL_DONT_ESCAPE_EXTRA_INFO | URL_ESCAPE_PERCENT | URL_ESCAPE_SEGMENT_ONLY);
+        flags &= ~(URL_ESCAPE_PERCENT | URL_ESCAPE_SEGMENT_ONLY);
     else
         /* if SPACES_ONLY *not* specified the assume DONT_ESCAPE_EXTRA_INFO */
         flags |= URL_DONT_ESCAPE_EXTRA_INFO;
 
-    int_flags = 0;
+    int_flags = flags & URL_DONT_ESCAPE_EXTRA_INFO ? WINE_URL_STOP_ON_HASH | WINE_URL_STOP_ON_QUESTION : 0;
     if (flags & URL_ESCAPE_SEGMENT_ONLY)
         int_flags = WINE_URL_ESCAPE_QUESTION | WINE_URL_ESCAPE_HASH | WINE_URL_ESCAPE_SLASH;
-    else
+    else if (!(flags & URL_ESCAPE_SPACES_ONLY))
     {
         parsed_url.cbSize = sizeof(parsed_url);
         if (ParseURLW(url, &parsed_url) != S_OK)
             parsed_url.nScheme = URL_SCHEME_INVALID;
 
         TRACE("scheme = %d (%s)\n", parsed_url.nScheme, debugstr_wn(parsed_url.pszProtocol, parsed_url.cchProtocol));
-
-        if (flags & URL_DONT_ESCAPE_EXTRA_INFO)
-            int_flags = WINE_URL_STOP_ON_HASH | WINE_URL_STOP_ON_QUESTION;
 
         switch(parsed_url.nScheme) {
         case URL_SCHEME_FILE:
@@ -3460,9 +3678,13 @@ HRESULT WINAPI UrlEscapeW(const WCHAR *url, WCHAR *escaped, DWORD *escaped_len, 
                 int_flags |= WINE_URL_ESCAPE_SLASH;
             break;
         }
+#ifdef __LIBERNT__
+        if (escape_uri)
+            src = escape_uri_prefix(url, &parsed_url, &int_flags, dst, *escaped_len, &needed);
+#endif
     }
 
-    for (src = url; *src; )
+    while (*src)
     {
         WCHAR cur = *src;
         len = 0;
@@ -3497,6 +3719,21 @@ HRESULT WINAPI UrlEscapeW(const WCHAR *url, WCHAR *escaped, DWORD *escaped_len, 
         }
         if (len == 0)
         {
+#ifdef __LIBERNT__
+            if (escape_uri && !stop_escaping && cur == '#' &&
+                (int_flags & (WINE_URL_STOP_ON_HASH | WINE_URL_STOP_ON_QUESTION)) ==
+                (WINE_URL_STOP_ON_HASH | WINE_URL_STOP_ON_QUESTION))
+            {
+                const WCHAR *query = wcschr(src + 1, '?');
+
+                if (query)
+                {
+                    append_escaped_span(dst, *escaped_len, &needed, query, wcslen(query));
+                    append_escaped_span(dst, *escaped_len, &needed, src, query - src);
+                    break;
+                }
+            }
+#endif
             if (cur == '#' && (int_flags & WINE_URL_STOP_ON_HASH))
                 stop_escaping = TRUE;
 
@@ -3505,7 +3742,7 @@ HRESULT WINAPI UrlEscapeW(const WCHAR *url, WCHAR *escaped, DWORD *escaped_len, 
 
             if (cur == '\\' && (int_flags & WINE_URL_BASH_AS_SLASH) && !stop_escaping) cur = '/';
 
-            if (url_needs_escape(cur, flags, int_flags) && !stop_escaping)
+            if (!stop_escaping && url_needs_escape(cur, flags, int_flags))
             {
                 if (flags & URL_ESCAPE_AS_UTF8)
                 {
@@ -3551,18 +3788,13 @@ HRESULT WINAPI UrlEscapeW(const WCHAR *url, WCHAR *escaped, DWORD *escaped_len, 
             src++;
         }
 
-        if (needed + len <= *escaped_len)
-        {
-            memcpy(dst, next, len*sizeof(WCHAR));
-            dst += len;
-        }
-        needed += len;
+        append_escaped_span(dst, *escaped_len, &needed, next, len);
     }
 
     if (needed < *escaped_len)
     {
-        *dst = '\0';
-        memcpy(escaped, dst_ptr, (needed+1)*sizeof(WCHAR));
+        dst[(SIZE_T)needed] = '\0';
+        memcpy(escaped, dst, ((SIZE_T)needed + 1) * sizeof(WCHAR));
         hr = S_OK;
     }
     else
@@ -3570,9 +3802,9 @@ HRESULT WINAPI UrlEscapeW(const WCHAR *url, WCHAR *escaped, DWORD *escaped_len, 
         needed++; /* add one for the '\0' */
         hr = E_POINTER;
     }
-    *escaped_len = needed;
+    *escaped_len = (DWORD)min(needed, (ULONGLONG)MAXDWORD);
 
-    heap_free(dst_ptr);
+    heap_free(dst);
     return hr;
 }
 
@@ -4338,7 +4570,7 @@ static HRESULT url_guess_scheme(const WCHAR *url, WCHAR *out, DWORD *out_len)
             j = ChrCmpIW(Wxx, Wyy);
             if (j) break;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((i == value_len) && !j && url[value_len])
 #else
         if ((i == value_len) && !j)
@@ -4512,7 +4744,7 @@ INT WINAPI UrlCompareW(const WCHAR *url1, const WCHAR *url2, BOOL ignore_slash)
     return -1;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static bool scheme_has_authority( URL_SCHEME scheme )
 {
     switch (scheme)
@@ -4534,7 +4766,7 @@ static bool scheme_has_authority( URL_SCHEME scheme )
 
 HRESULT WINAPI UrlFixupW(const WCHAR *url, WCHAR *translatedUrl, DWORD maxChars)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR fixed[INTERNET_MAX_URL_LENGTH];
     const WCHAR *rest;
     PARSEDURLW base;
@@ -4903,7 +5135,7 @@ BOOL WINAPI UrlIsA(const char *url, URLIS Urlis)
     case URLIS_URL:
         return PathIsURLA(url);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case URLIS_HASQUERY:
         return url[strcspn(url, "?#")] == '?';
 
@@ -4958,7 +5190,7 @@ BOOL WINAPI UrlIsW(const WCHAR *url, URLIS Urlis)
     case URLIS_URL:
         return PathIsURLW(url);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case URLIS_HASQUERY:
         return url[wcscspn(url, L"?#")] == '?';
 
@@ -5424,7 +5656,7 @@ HRESULT WINAPI UrlHashW(const WCHAR *url, unsigned char *dest, DWORD dest_len)
 
 BOOL WINAPI IsInternetESCEnabled(void)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD value = 0, size = sizeof(value);
 
     TRACE("\n");

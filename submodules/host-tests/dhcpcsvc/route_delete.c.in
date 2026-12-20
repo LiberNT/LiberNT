@@ -1,0 +1,60 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Test IPv4 route removal by interface, mask and gateway
+ * COPYRIGHT:   Copyright 2026 xor2003 <xor2003@users.noreply.github.com>
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <stddef.h>
+
+typedef int NTSTATUS, BOOLEAN, KIRQL;
+typedef unsigned *PIP_ADDRESS;
+typedef struct { unsigned index; } Interface, *PIP_INTERFACE;
+typedef struct link { struct link *Flink; } LIST_ENTRY, *PLIST_ENTRY;
+typedef struct { Interface *Interface; unsigned Address; } Neighbor, *PNEIGHBOR_CACHE_ENTRY;
+typedef struct {
+    LIST_ENTRY ListEntry;
+    unsigned NetworkAddress, Netmask;
+    Neighbor *Router;
+} FIB_ENTRY, *PFIB_ENTRY;
+
+enum { FALSE, TRUE, STATUS_SUCCESS = 0, STATUS_NOT_FOUND = -1 };
+static LIST_ENTRY FIBListHead;
+static PFIB_ENTRY deleted;
+static unsigned changes;
+#define CONTAINING_RECORD(p, t, f) ((t *)((char *)(p) - offsetof(t, f)))
+#define AddrIsEqual(a, b) (*(a) == *(b))
+#define TI_DbgPrint(...) ((void)0)
+#define TcpipAcquireSpinLock(...) ((void)0)
+#define TcpipReleaseSpinLock(...) ((void)0)
+#define RouterDumpRoutes() ((void)0)
+#define TiSignalChange() (++changes)
+static void DestroyFIBE(PFIB_ENTRY entry)
+{
+    PLIST_ENTRY previous = &FIBListHead;
+    while (previous->Flink != &entry->ListEntry) {
+        previous = previous->Flink;
+        assert(previous != &FIBListHead);
+    }
+    previous->Flink = entry->ListEntry.Flink;
+    deleted = entry;
+}
+@implementation@
+int main(void)
+{
+    Interface ethernet = {1}, wifi = {2};
+    Neighbor wired = {&ethernet, 123}, wireless = {&wifi, 123};
+    unsigned dest = 0, mask = 0, gateway = 123;
+    FIB_ENTRY target = {{&FIBListHead}, 0, 0, &wireless};
+    FIB_ENTRY other_mask = {{&target.ListEntry}, 0, 255, &wireless};
+    FIB_ENTRY other_interface = {{&other_mask.ListEntry}, 0, 0, &wired};
+    FIBListHead.Flink = &other_interface.ListEntry;
+
+    assert(RouterRemoveRoute(&wifi, &dest, &mask, &gateway) == STATUS_SUCCESS);
+    assert(deleted == &target && changes == 1);
+    assert(RouterRemoveRoute(&wifi, &dest, &mask, &gateway) == STATUS_NOT_FOUND);
+    assert(changes == 1 && FIBListHead.Flink == &other_interface.ListEntry);
+    assert(other_interface.ListEntry.Flink == &other_mask.ListEntry);
+    return 0;
+}

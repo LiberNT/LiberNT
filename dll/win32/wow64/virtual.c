@@ -105,7 +105,11 @@ static NTSTATUS mem_extended_parameters_32to64( MEM_EXTENDED_PARAMETER **ret_par
         case MemExtendedParameterAttributeFlags:
         case MemExtendedParameterNumaNode:
         case MemExtendedParameterImageMachine:
+#ifdef __LIBERNT__
+            params[i].ULong64 = params32[i].ULong64;
+#else
             params[i].ULong = params32[i].ULong;
+#endif
             break;
         case MemExtendedParameterPartitionHandle:
         case MemExtendedParameterUserPhysicalHandle:
@@ -132,7 +136,7 @@ static NTSTATUS mem_extended_parameters_32to64( MEM_EXTENDED_PARAMETER **ret_par
         params[i].Pointer = req;
         *count = i + 1;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *ret_params = *count ? params : NULL;
 #else
     *ret_params = params;
@@ -682,7 +686,7 @@ NTSTATUS WINAPI wow64_NtQueryVirtualMemory( UINT *args )
         break;
     }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     case MemoryWineLoadUnixLibWow64:
     case MemoryWineLoadUnixLibByNameWow64:
         return STATUS_INVALID_INFO_CLASS;
@@ -704,7 +708,7 @@ NTSTATUS WINAPI wow64_NtQueryVirtualMemory( UINT *args )
 #endif
 
     default:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         FIXME( "wow64_NtQueryVirtualMemory: unsupported class %u\n", class );
 #else
         FIXME( "unsupported class %u\n", class );

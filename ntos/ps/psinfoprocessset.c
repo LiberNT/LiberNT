@@ -29,7 +29,7 @@ static const PSP_INFORMATION_CLASS PspSetProcessClasses[MaxProcessInfoClass] =
     [ProcessBasePriority] = PSP_INFO_EXACT(sizeof(KPRIORITY)),
     [ProcessRaisePriority] = PSP_INFO_EXACT(sizeof(ULONG)),
     [ProcessDebugPort] = PSP_INFO_WRONG_DIRECTION,
-    [ProcessExceptionPort] = PSP_INFO_EXACT(sizeof(HANDLE)),
+    [ProcessExceptionPort] = PSP_INFO_EXACT_OR(sizeof(HANDLE), sizeof(HANDLE) * 2),
     [ProcessAccessToken] = PSP_INFO_EXACT(sizeof(PROCESS_ACCESS_TOKEN)),
     /* TODO: x86 keeps a local descriptor table and I/O port handlers that these classes change */
     [ProcessLdtInformation] = PSP_INFO_NOT_IMPLEMENTED,
@@ -41,7 +41,7 @@ static const PSP_INFORMATION_CLASS PspSetProcessClasses[MaxProcessInfoClass] =
     [ProcessPriorityClass] = PSP_INFO_EXACT_ALIGNED(sizeof(PROCESS_PRIORITY_CLASS), sizeof(UCHAR)),
     [ProcessWx86Information] = PSP_INFO_EXACT(sizeof(ULONG)),
     [ProcessHandleCount] = PSP_INFO_WRONG_DIRECTION,
-    [ProcessAffinityMask] = PSP_INFO_EXACT(sizeof(KAFFINITY)),
+    [ProcessAffinityMask] = PSP_INFO_EXACT_OR(sizeof(KAFFINITY), sizeof(GROUP_AFFINITY)),
     [ProcessPriorityBoost] = PSP_INFO_EXACT(sizeof(ULONG)),
     [ProcessDeviceMap] = PSP_INFO_EXACT(RTL_FIELD_SIZE(PROCESS_DEVICEMAP_INFORMATION, Set)),
     [ProcessSessionInformation] = PSP_INFO_EXACT(sizeof(PROCESS_SESSION_INFORMATION)),
@@ -389,8 +389,37 @@ NtSetInformationProcess(
     Status = PspCheckInformationClass(&PspSetProcessClasses[ProcessInformationClass],
                                       ProcessInformation,
                                       ProcessInformationLength,
+                                      NULL,
                                       PreviousMode);
     if (!NT_SUCCESS(Status)) return Status;
+
+    if (ProcessInformationClass == ProcessExceptionPort)
+    {
+        HANDLE PortInformation[2];
+
+        ASSERT(ProcessInformationLength <= sizeof(PortInformation));
+        Status = PspCaptureSetInformation(ProcessInformation,
+                                          ProcessInformationLength,
+                                          PreviousMode,
+                                          PortInformation,
+                                          ProcessInformationLength);
+        if (!NT_SUCCESS(Status)) return Status;
+        if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode)) return STATUS_PRIVILEGE_NOT_HELD;
+    }
+
+    if (ProcessInformationClass == ProcessAffinityMask)
+    {
+        GROUP_AFFINITY Group = { 0 };
+
+        ASSERT(ProcessInformationLength <= sizeof(Group));
+        Status = PspCaptureSetInformation(ProcessInformation,
+                                          ProcessInformationLength,
+                                          PreviousMode,
+                                          &Group,
+                                          ProcessInformationLength);
+        if (!NT_SUCCESS(Status)) return Status;
+        if (Group.Mask == 0) return STATUS_INVALID_PARAMETER;
+    }
 
     /*
      * Which right the change needs depends on what is being changed: the
@@ -400,13 +429,20 @@ NtSetInformationProcess(
     if (ProcessInformationClass == ProcessAccessToken)
         Access = PROCESS_SET_INFORMATION | PROCESS_SET_QUOTA;
     else if (ProcessInformationClass == ProcessQuotaLimits ||
-             ProcessInformationClass == ProcessWorkingSetWatch ||
-             ProcessInformationClass == ProcessWorkingSetWatchEx ||
              ProcessInformationClass == ProcessWorkingSetControl)
     {
         Access = PROCESS_SET_QUOTA;
     }
-    else if (ProcessInformationClass == ProcessHighGraphicsPriorityInformation ||
+    else if (ProcessInformationClass == ProcessExceptionPort)
+    {
+        Access = PROCESS_SUSPEND_RESUME;
+    }
+    else if (ProcessInformationClass == ProcessSessionInformation)
+    {
+        Access = PROCESS_SET_INFORMATION | PROCESS_SET_SESSIONID;
+    }
+    else if (ProcessInformationClass == ProcessForegroundInformation ||
+             ProcessInformationClass == ProcessHighGraphicsPriorityInformation ||
              ProcessInformationClass == ProcessPowerThrottlingState ||
              ProcessInformationClass == ProcessDefaultCpuSetsInformation)
     {
@@ -518,12 +554,24 @@ NtSetInformationProcess(
             break;
 
         case ProcessAffinityMask:
+        {
+            GROUP_AFFINITY Group = { 0 };
+
+            ASSERT(ProcessInformationLength <= sizeof(Group));
             Status = PspCaptureSetInformation(ProcessInformation,
                                               ProcessInformationLength,
                                               PreviousMode,
-                                              &Pointer,
-                                              sizeof(Pointer));
+                                              &Group,
+                                              ProcessInformationLength);
             if (!NT_SUCCESS(Status)) break;
+
+            if ((ProcessInformationLength == sizeof(GROUP_AFFINITY)) &&
+                (Group.Group != KeQueryPrimaryGroupProcess(&Process->Pcb)))
+            {
+                Status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+            Pointer = (ULONG_PTR)Group.Mask;
 
             /* Nothing may be asked for outside what the machine has */
             if (Pointer == 0 ||
@@ -550,6 +598,7 @@ NtSetInformationProcess(
             ExReleaseRundownProtection(&Process->RundownProtect);
             Status = STATUS_SUCCESS;
             break;
+        }
 
         case ProcessAffinityUpdateMode:
             Status = PspCaptureSetInformation(ProcessInformation,
@@ -598,7 +647,10 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->VmTopDown = (Value != 0) ? 1 : 0;
+            if (Value != 0)
+                PspSetProcessFlag(Process, PSF_VM_TOP_DOWN_BIT);
+            else
+                PspClearProcessFlag(Process, PSF_VM_TOP_DOWN_BIT);
             Status = STATUS_SUCCESS;
             break;
 
@@ -610,7 +662,8 @@ NtSetInformationProcess(
                                               sizeof(Value));
             if (!NT_SUCCESS(Status)) break;
 
-            KeSetDisableBoostProcess(&Process->Pcb, (BOOLEAN)(Value == 0));
+            ASSERT(ProcessInformationLength == sizeof(ULONG));
+            KeSetDisableBoostProcess(&Process->Pcb, (BOOLEAN)(Value != 0));
             Status = STATUS_SUCCESS;
             break;
 
@@ -704,19 +757,18 @@ NtSetInformationProcess(
             break;
 
         case ProcessExceptionPort:
+        {
+            HANDLE PortInformation[2] = { NULL, NULL };
+
+            ASSERT(ProcessInformationLength <= sizeof(PortInformation));
             Status = PspCaptureSetInformation(ProcessInformation,
                                               ProcessInformationLength,
                                               PreviousMode,
-                                              &Handle,
-                                              sizeof(Handle));
+                                              PortInformation,
+                                              ProcessInformationLength);
             if (!NT_SUCCESS(Status)) break;
-
-            /* A process keeps one exception port for its whole life */
-            if (Process->ExceptionPortData != NULL)
-            {
-                Status = STATUS_PORT_ALREADY_SET;
-                break;
-            }
+            /* TODO: the field after the port handle in the two-handle-sized form */
+            Handle = PortInformation[0];
 
             {
                 PVOID Port;
@@ -729,6 +781,7 @@ NtSetInformationProcess(
                                                    NULL);
                 if (!NT_SUCCESS(Status)) break;
 
+                /* FIXME: a later port should replace the first, but CSR is told of the exit through the first */
                 if (InterlockedCompareExchangePointer(
                         &Process->ExceptionPortData,
                         Port,
@@ -739,6 +792,7 @@ NtSetInformationProcess(
                 }
             }
             break;
+        }
 
         case ProcessBreakOnTermination:
             Status = PspCaptureSetInformation(ProcessInformation,
@@ -754,7 +808,11 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->BreakOnTermination = (Value != 0) ? 1 : 0;
+            if (Value != 0)
+                PspSetProcessFlag(Process, PSF_BREAK_ON_TERMINATION_BIT);
+            else
+                PspClearProcessFlag(Process, PSF_BREAK_ON_TERMINATION_BIT);
+            MmSetProcessCriticalMemory(Process, (BOOLEAN)(Value != 0));
             Status = STATUS_SUCCESS;
             break;
 
@@ -772,7 +830,10 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->NoDebugInherit = (Value == 0) ? 1 : 0;
+            if (Value == 0)
+                PspSetProcessFlag(Process, PSF_NO_DEBUG_INHERIT_BIT);
+            else
+                PspClearProcessFlag(Process, PSF_NO_DEBUG_INHERIT_BIT);
             Status = STATUS_SUCCESS;
             break;
 
@@ -893,7 +954,7 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->DefaultIoPriority = Value;
+            PspSetProcessPriorityField(&Process->Flags, PSF_DEFAULT_IO_PRIORITY_BIT, Value);
             Status = STATUS_SUCCESS;
             break;
 
@@ -912,7 +973,8 @@ NtSetInformationProcess(
             }
 
             Status = MmSetMemoryPriorityProcess(Process, (UCHAR)Value);
-            if (NT_SUCCESS(Status)) Process->DefaultPagePriority = Value;
+            if (NT_SUCCESS(Status))
+                PspSetProcessPriorityField(&Process->Flags2, PSF2_DEFAULT_PAGE_PRIORITY_BIT, Value);
             break;
 
         case ProcessMitigationPolicy:
@@ -941,7 +1003,10 @@ NtSetInformationProcess(
              * needs cannot be had, rather than being handed a failure it
              * would not know how to recover from.
              */
-            Process->FailFastOnCommitFail = (Pair[1] != 0) ? 1 : 0;
+            if (Pair[1] != 0)
+                PspSetProcessFlag(Process, PSF_FAIL_FAST_ON_COMMIT_FAIL_BIT);
+            else
+                PspClearProcessFlag(Process, PSF_FAIL_FAST_ON_COMMIT_FAIL_BIT);
             Status = STATUS_SUCCESS;
             break;
 
@@ -1057,7 +1122,10 @@ NtSetInformationProcess(
                                               sizeof(Boolean));
             if (!NT_SUCCESS(Status)) break;
 
-            Process->DisableSystemAllowedCpuSet = Boolean ? 1 : 0;
+            if (Boolean)
+                PspSetProcessFlag2(Process, PSF2_DISABLE_SYSTEM_ALLOWED_CPU_SET_BIT);
+            else
+                PspClearProcessFlag2(Process, PSF2_DISABLE_SYSTEM_ALLOWED_CPU_SET_BIT);
             Status = STATUS_SUCCESS;
             break;
 
@@ -1118,7 +1186,7 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->InPrivate = TRUE;
+            PspSetProcessFlag2(Process, PSF2_IN_PRIVATE_BIT);
             Status = STATUS_SUCCESS;
             break;
 

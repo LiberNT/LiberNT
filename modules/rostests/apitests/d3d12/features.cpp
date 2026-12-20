@@ -161,6 +161,24 @@ static void RunFeatures(void *)
     hr = device->CheckFeatureSupport(static_cast<D3D12_FEATURE>(0x7fffffff), buffer, sizeof(buffer));
     ok(hr == E_INVALIDARG, "unknown feature: %#lx\n", hr);
 
+    {
+        D3D12_FEATURE_DATA_ROOT_SIGNATURE root = {};
+        D3D12_FEATURE_DATA_PROTECTED_RESOURCE_SESSION_TYPES types = {};
+
+        root.HighestVersion = static_cast<D3D_ROOT_SIGNATURE_VERSION>(0);
+        hr = device->CheckFeatureSupport(D3D12_FEATURE_ROOT_SIGNATURE, &root, sizeof(root));
+        ok(hr == E_INVALIDARG, "root signature version 0: %#lx\n", hr);
+        root.HighestVersion = D3D_ROOT_SIGNATURE_VERSION_1_0;
+        hr = device->CheckFeatureSupport(D3D12_FEATURE_ROOT_SIGNATURE, &root, sizeof(root));
+        ok(hr == S_OK && root.HighestVersion == D3D_ROOT_SIGNATURE_VERSION_1_0, "root signature version 1.0: %#lx, %#x\n",
+                hr, root.HighestVersion);
+        hr = device->CheckFeatureSupport(D3D12_FEATURE_PROTECTED_RESOURCE_SESSION_TYPES, &types, sizeof(types));
+        ok(hr == S_OK, "no protected session types: %#lx\n", hr);
+        types.NodeIndex = 1;
+        hr = device->CheckFeatureSupport(D3D12_FEATURE_PROTECTED_RESOURCE_SESSION_TYPES, &types, sizeof(types));
+        ok(hr == E_INVALIDARG, "protected session types of a missing node: %#lx\n", hr);
+    }
+
     device->Release();
 }
 
