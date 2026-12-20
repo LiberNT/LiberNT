@@ -31,6 +31,7 @@ typedef struct _W32K_HOOK
 } W32K_HOOK, *PW32K_HOOK;
 
 static LIST_ENTRY W32kHookLists[W32K_HOOK_COUNT];
+static LIST_ENTRY W32kEndedTargetHooks;
 
 static
 BOOLEAN
@@ -73,6 +74,7 @@ W32kInitializeHooks(VOID)
 
     for (Index = 0; Index < W32K_HOOK_COUNT; Index++)
         InitializeListHead(&W32kHookLists[Index]);
+    InitializeListHead(&W32kEndedTargetHooks);
     W32kRegisterUserCleanup(W32kUserHook, W32kHookCleanup);
 }
 
@@ -156,6 +158,22 @@ W32kNextHook(
 
 static
 VOID
+W32kRemoveHookFromChain(
+    _Inout_ PW32K_HOOK Hook)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Hook->Unhooked);
+    ASSERT(Hook->Calls == 0);
+
+    RemoveEntryList(&Hook->Link);
+    if (Hook->Destroyed)
+        InitializeListHead(&Hook->Link);
+    else
+        InsertTailList(&W32kEndedTargetHooks, &Hook->Link);
+}
+
+static
+VOID
 W32kUnlinkHook(
     _Inout_ PW32K_HOOK Hook)
 {
@@ -165,10 +183,7 @@ W32kUnlinkHook(
         return;
     Hook->Unhooked = TRUE;
     if (Hook->Calls == 0)
-    {
-        RemoveEntryList(&Hook->Link);
-        InitializeListHead(&Hook->Link);
-    }
+        W32kRemoveHookFromChain(Hook);
 }
 
 static
@@ -178,10 +193,18 @@ W32kUnhook(
 {
     ASSERT(W32kIsUserLockedExclusive());
 
-    W32kUnlinkHook(Hook);
     if (Hook->Destroyed)
         return;
     Hook->Destroyed = TRUE;
+    if (!Hook->Unhooked)
+    {
+        W32kUnlinkHook(Hook);
+    }
+    else if (Hook->Calls == 0)
+    {
+        RemoveEntryList(&Hook->Link);
+        InitializeListHead(&Hook->Link);
+    }
     W32kDestroyUserObject(Hook);
 }
 
@@ -194,10 +217,7 @@ W32kEndHookCall(
     ASSERT(Hook->Calls > 0);
 
     if (--Hook->Calls == 0 && Hook->Unhooked)
-    {
-        RemoveEntryList(&Hook->Link);
-        InitializeListHead(&Hook->Link);
-    }
+        W32kRemoveHookFromChain(Hook);
 }
 
 static
@@ -521,6 +541,16 @@ W32kFreeThreadHooks(
                 Hook->Target = NULL;
             }
         }
+    }
+    for (Link = W32kEndedTargetHooks.Flink; Link != &W32kEndedTargetHooks; Link = Next)
+    {
+        Next = Link->Flink;
+        Hook = CONTAINING_RECORD(Link, W32K_HOOK, Link);
+        ASSERT(Hook->Unhooked);
+        ASSERT(!Hook->Destroyed);
+        ASSERT(Hook->Target == NULL);
+        if (Hook->Thread == W32Thread)
+            W32kUnhook(Hook);
     }
 }
 
