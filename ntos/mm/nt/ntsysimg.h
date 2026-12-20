@@ -15,6 +15,8 @@
 
 #define MI_EXPORT_FORWARD_DEPTH 8
 
+#define MI_LOAD_IMAGE_IN_SESSION 0x1
+
 extern BOOLEAN MmEnforceWriteProtection;
 
 VOID

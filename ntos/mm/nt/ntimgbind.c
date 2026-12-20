@@ -22,7 +22,6 @@ typedef struct _MI_EXPORT_TABLE
 } MI_EXPORT_TABLE, *PMI_EXPORT_TABLE;
 
 static const PCSTR MiUncountedImports[] = { "ntoskrnl", "hal", "win32k" };
-#define MI_LOAD_IMAGE_IN_SESSION 1
 
 /* FIXME: approximates which global drivers an image that imports win32k may also import */
 static const PCSTR MiSessionImports[] = { "win32k", "ntoskrnl", "hal", "watchdog", "dxapi", "coverage", "irt",

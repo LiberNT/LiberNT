@@ -531,7 +531,8 @@ MmPrepareSystemImage(
     }
 
     InitializeObjectAttributes(&Attributes, NULL, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    Status = ZwCreateSection(&SectionHandle, Flags ? (SECTION_MAP_READ | SECTION_MAP_EXECUTE) : SECTION_ALL_ACCESS,
+    Status = ZwCreateSection(&SectionHandle,
+                             (Flags & MI_LOAD_IMAGE_IN_SESSION) ? (SECTION_MAP_READ | SECTION_MAP_EXECUTE) : SECTION_ALL_ACCESS,
                              &Attributes, NULL, PAGE_EXECUTE, SEC_IMAGE, PreparedImage->FileHandle);
     if (!NT_SUCCESS(Status))
         goto Fail;
@@ -763,7 +764,7 @@ MmLoadSystemImageEx(
     _Out_ PVOID *ModuleObject,
     _Out_ PVOID *ImageBaseAddress)
 {
-    BOOLEAN SessionLoad = (BOOLEAN)(Flags != 0);
+    BOOLEAN SessionLoad = (BOOLEAN)((Flags & MI_LOAD_IMAGE_IN_SESSION) != 0);
     UNICODE_STRING Directory, BaseName, FullName;
     PKLDR_DATA_TABLE_ENTRY Entry;
     MM_PREPARED_SYSTEM_IMAGE Prepared = { NULL, NULL };

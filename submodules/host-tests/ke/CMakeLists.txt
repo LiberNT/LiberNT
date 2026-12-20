@@ -41,6 +41,7 @@ host_c_test(NAME ex.time_zone_clock SOURCE t_ex_time_zone_clock.c COMPONENT ntos
 host_c_test(NAME ex.worker_handback SOURCE t_ex_worker_handback.c COMPONENT ntoskrnl)
 host_c_test(NAME io.boot_driver_up_only SOURCE t_io_boot_driver_up.c COMPONENT ntoskrnl)
 host_c_test(NAME mm.session_import_in_session SOURCE t_mm_session_import.c COMPONENT ntoskrnl)
+host_c_test(NAME mm.load_flags SOURCE t_mm_load_flags.c COMPONENT ntoskrnl)
 host_c_test(NAME mm.import_names SOURCE t_mm_import_names.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_freeze_targets SOURCE t_amd64_freeze_targets.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_freeze_timeout SOURCE t_amd64_freeze_timeout.c COMPONENT ntoskrnl)
