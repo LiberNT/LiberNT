@@ -18,7 +18,7 @@
    are pinned here; the residual known divergences (the expm1 underflow
    zone for tiny and large-negative inputs, and the implementation-family
    1-ulp rows at moderate inputs) are documented in the commit that
-   introduces this module. fn: 0=tanh 1=expm1 2=sinh 3=cosh 4=erfc 5=log1p 6=atanh 7=expm1f 8=exp2 9=erfcf 10=asinh 11=erf. The exp2 rows are not pinned in this module: the tiny-input underflow replication rides the exp2fix branch, whose own rows cover it. The sinh
+   introduces this module. fn: 0=tanh 1=expm1 2=sinh 3=cosh 4=erfc 5=log1p 6=atanh 7=expm1f 8=exp2 9=erfcf 10=asinh 11=erf 12=erff. The sinh
    overflow rows carry the measured arch split: WoW64 reports
    inexact+overflow, amd64 overflow alone; cosh reports inexact+overflow
    on both. */
@@ -132,7 +132,7 @@ static const struct { int fn; uint64_t x, r32, r64; int fp32, fp64, en32, en64; 
     { 1, 0xc04c000000000000ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 1, 1, 0, 0 },  /* xpm1(-56) */
     { 1, 0xc059000000000000ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 1, 1, 0, 0 },  /* xpm1(-100) */
     { 1, 0xc085e00000000000ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 1, 1, 0, 0 },  /* xpm1(-700) */
-    { 1, 0x009c16c5c5253575ULL, 0x009c16c5c5253575ULL, 0x009c16c5c5253575ULL, 3, 3, 0, 0 },  /* xpm1(1e-305) */
+{ 1, 0x009c16c5c5253575ULL, 0x009c16c5c5253575ULL, 0x009c16c5c5253575ULL, 3, 3, 0, 0 },  /* xpm1(1e-305) */
     { 1, 0x012b6e3d22865634ULL, 0x012b6e3d22865634ULL, 0x012b6e3d22865634ULL, 3, 3, 0, 0 },  /* xpm1(5e-303) */
     { 1, 0x0135f1ca820511c3ULL, 0x0135f1ca820511c3ULL, 0x0135f1ca820511c3ULL, 3, 3, 0, 0 },  /* xpm1(8e-303) */
     { 1, 0x8135f1ca820511c3ULL, 0x8135f1ca820511c3ULL, 0x8135f1ca820511c3ULL, 3, 3, 0, 0 },  /* xpm1(-8e-303) */
@@ -180,6 +180,18 @@ static const struct { int fn; uint64_t x, r32, r64; int fp32, fp64, en32, en64; 
     { 7, 0xc056800000000000ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 3, 3, 0, 0 },  /* xpm1f(-90) */
     { 7, 0xc059000000000000ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 3, 3, 0, 0 },  /* xpm1f(-100) */
     { 7, 0xc087480000000000ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 3, 3, 0, 0 },  /* xpm1f(-745) */
+{ 7, 0x4059000000000000ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 0, 34 },  /* xpm1f(100) */
+    { 7, 0x4075e00000000000ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 0, 34 },  /* xpm1f(350) */
+    { 7, 0x4085e00000000000ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 0, 34 },  /* xpm1f(700) */
+    { 7, 0x4086280000000000ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 0, 34 },  /* xpm1f(709) */
+    { 7, 0x40862c0000000000ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 0, 34 },  /* xpm1f(709.5) */
+    { 7, 0x40862d999999999aULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 0, 34 },  /* xpm1f(709.7) */
+    { 7, 0x40862e3d70a3d70aULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 0, 34 },  /* xpm1f(709.78) */
+    { 7, 0x40862e6666666666ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* xpm1f(709.8) */
+    { 7, 0x40862f3333333333ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* xpm1f(709.9) */
+    { 7, 0x40862feb851eb852ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* xpm1f(709.99) */
+    { 7, 0x4086300000000000ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* xpm1f(710) */
+    { 7, 0x408f400000000000ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* xpm1f(1000) */
     { 9, 0xc022000000000000ULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfcf(-9) */
     { 9, 0xc024000000000000ULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfcf(-10) */
     { 9, 0x4026000000000000ULL, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 3, 34, 34 },  /* erfcf(11) */
@@ -384,6 +396,89 @@ static const struct { int fn; uint64_t x, r32, r64; int fp32, fp64, en32, en64; 
     { 11, 0xbfe0000000000000ULL, 0xbfe0a7ef5c18edd2ULL, 0xbfe0a7ef5c18edd2ULL, 1, 1, 0, 0 },  /* erf(-0.5) */
     { 11, 0x3ff0000000000000ULL, 0x3feaf767a741088bULL, 0x3feaf767a741088bULL, 1, 1, 0, 0 },  /* erf(1) */
     { 11, 0xbff0000000000000ULL, 0xbfeaf767a741088bULL, 0xbfeaf767a741088bULL, 1, 1, 0, 0 },  /* erf(-1) */
+    { 11, 0xc0180a3d70a3d70aULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 0, 0, 0, 0 },  /* erf(-6.01) */
+    { 11, 0xc018000000000000ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 0, 0, 0, 0 },  /* erf(-6) */
+    { 11, 0xc017f5c28f5c28f6ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 0, 0, 0, 0 },  /* erf(-5.99) */
+    { 11, 0xc01799999999999aULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 0, 0, 0, 0 },  /* erf(-5.9) */
+    { 11, 0xc0178f5c28f5c28fULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 0, 0, 0, 0 },  /* erf(-5.89) */
+    { 11, 0xc017851eb851eb85ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 0, 0, 0, 0 },  /* erf(-5.88) */
+    { 11, 0xc0177ae147ae147bULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 0, 0, 0, 0 },  /* erf(-5.87) */
+    { 11, 0xc01770a3d70a3d71ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 0, 0, 0, 0 },  /* erf(-5.86) */
+    { 11, 0xc017666666666666ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 0, 0, 0, 0 },  /* erf(-5.85) */
+    { 11, 0xc0175c28f5c28f5cULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 0, 0, 0, 0 },  /* erf(-5.84) */
+    { 11, 0xc01751eb851eb852ULL, 0xbfefffffffffffffULL, 0xbfefffffffffffffULL, 1, 1, 0, 0 },  /* erf(-5.83) */
+    { 11, 0xc01747ae147ae148ULL, 0xbfeffffffffffffeULL, 0xbfeffffffffffffeULL, 1, 1, 0, 0 },  /* erf(-5.82) */
+    { 11, 0xc0173d70a3d70a3dULL, 0xbfeffffffffffffeULL, 0xbfeffffffffffffeULL, 1, 1, 0, 0 },  /* erf(-5.81) */
+    { 11, 0xc017333333333333ULL, 0xbfeffffffffffffeULL, 0xbfeffffffffffffeULL, 1, 1, 0, 0 },  /* erf(-5.8) */
+    { 11, 0xc01728f5c28f5c29ULL, 0xbfeffffffffffffeULL, 0xbfeffffffffffffeULL, 1, 1, 0, 0 },  /* erf(-5.79) */
+    { 11, 0xc0171eb851eb851fULL, 0xbfeffffffffffffdULL, 0xbfeffffffffffffdULL, 1, 1, 0, 0 },  /* erf(-5.78) */
+    { 11, 0xc017147ae147ae14ULL, 0xbfeffffffffffffdULL, 0xbfeffffffffffffdULL, 1, 1, 0, 0 },  /* erf(-5.77) */
+    { 11, 0xc0170a3d70a3d70aULL, 0xbfeffffffffffffdULL, 0xbfeffffffffffffdULL, 1, 1, 0, 0 },  /* erf(-5.76) */
+    { 11, 0xc017000000000000ULL, 0xbfeffffffffffffcULL, 0xbfeffffffffffffcULL, 1, 1, 0, 0 },  /* erf(-5.75) */
+    { 11, 0xc016f5c28f5c28f6ULL, 0xbfeffffffffffffcULL, 0xbfeffffffffffffcULL, 1, 1, 0, 0 },  /* erf(-5.74) */
+    { 11, 0xc016eb851eb851ecULL, 0xbfeffffffffffffbULL, 0xbfeffffffffffffbULL, 1, 1, 0, 0 },  /* erf(-5.73) */
+    { 11, 0xc016e147ae147ae1ULL, 0xbfeffffffffffffbULL, 0xbfeffffffffffffbULL, 1, 1, 0, 0 },  /* erf(-5.72) */
+    { 11, 0xc016d70a3d70a3d7ULL, 0xbfeffffffffffffaULL, 0xbfeffffffffffffaULL, 1, 1, 0, 0 },  /* erf(-5.71) */
+    { 11, 0xc016cccccccccccdULL, 0xbfeffffffffffff9ULL, 0xbfeffffffffffff9ULL, 1, 1, 0, 0 },  /* erf(-5.7) */
+    { 11, 0x4016d70a3d70a3d7ULL, 0x3feffffffffffffaULL, 0x3feffffffffffffaULL, 1, 1, 0, 0 },  /* erf(5.71) */
+    { 11, 0x4017000000000000ULL, 0x3feffffffffffffcULL, 0x3feffffffffffffcULL, 1, 1, 0, 0 },  /* erf(5.75) */
+    { 11, 0x4017333333333333ULL, 0x3feffffffffffffeULL, 0x3feffffffffffffeULL, 1, 1, 0, 0 },  /* erf(5.8) */
+    { 11, 0x4017666666666666ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0, 0, 0, 0 },  /* erf(5.85) */
+    { 11, 0x401799999999999aULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0, 0, 0, 0 },  /* erf(5.9) */
+    { 11, 0x4017f5c28f5c28f6ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0, 0, 0, 0 },  /* erf(5.99) */
+    { 11, 0x40180a3d70a3d70aULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0, 0, 0, 0 },  /* erf(6.01) */
+    /* erfcf float tiny zone, win oracle x302 */
+    { 9, 0x398039d665896880ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3, 3, 0, 0 },  /* erfcf(1e-31) */
+    { 9, 0xb98039d665896880ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3, 3, 0, 0 },  /* erfcf(-1e-31) */
+    { 9, 0x39b4484bfeebc2a0ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3, 3, 0, 0 },  /* erfcf(1e-30) */
+    { 9, 0x3a1fb0f6be506019ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3, 3, 0, 0 },  /* erfcf(1e-28) */
+    { 9, 0x3abef2d0f5da7dd9ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3, 3, 0, 0 },  /* erfcf(1e-25) */
+    { 9, 0xbabef2d0f5da7dd9ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3, 3, 0, 0 },  /* erfcf(-1e-25) */
+    { 9, 0x3b5e392010175ee6ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3, 3, 0, 0 },  /* erfcf(1e-22) */
+    { 9, 0x3b92e3b40a0e9b4fULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3, 3, 0, 0 },  /* erfcf(1e-21) */
+    { 9, 0x3bc79ca10c924223ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3, 3, 0, 0 },  /* erfcf(1e-20) */
+    { 9, 0xbbc79ca10c924223ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3, 3, 0, 0 },  /* erfcf(-1e-20) */
+    { 9, 0x3bfd83c94fb6d2acULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3, 3, 0, 0 },  /* erfcf(1e-19) */
+    { 9, 0xbbfd83c94fb6d2acULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3, 3, 0, 0 },  /* erfcf(-1e-19) */
+    { 9, 0x3c0622d6fbc91e01ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3, 3, 0, 0 },  /* erfcf(1.5e-19) */
+    { 9, 0x3c32725dd1d243acULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3, 3, 0, 0 },  /* erfcf(1e-18) */
+    { 9, 0x3c670ef54646d497ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 1, 1, 0, 0 },  /* erfcf(1e-17) */
+    { 9, 0xbc670ef54646d497ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 1, 1, 0, 0 },  /* erfcf(-1e-17) */
+    /* erfcf: kept 16 of 16 */
+    /* erff float tiny zone, win oracle x302 */
+    { 12, 0x3abef2d0f5da7dd9ULL, 0x3ac175f880000000ULL, 0x3ac175f880000000ULL, 3, 3, 0, 0 },  /* erff(1e-25) */
+    { 12, 0xbabef2d0f5da7dd9ULL, 0xbac175f880000000ULL, 0xbac175f880000000ULL, 3, 3, 0, 0 },  /* erff(-1e-25) */
+    { 12, 0x3b92e3b40a0e9b4fULL, 0x3b955081c0000000ULL, 0x3b955081c0000000ULL, 3, 3, 0, 0 },  /* erff(1e-21) */
+    { 12, 0x3bfd83c94fb6d2acULL, 0x3c00a6e560000000ULL, 0x3c00a6e560000000ULL, 3, 3, 0, 0 },  /* erff(1e-19) */
+    { 12, 0xbbfd83c94fb6d2acULL, 0xbc00a6e560000000ULL, 0xbc00a6e560000000ULL, 3, 3, 0, 0 },  /* erff(-1e-19) */
+    /* dropped erff(1e-17): bits deep-water c32=3c6a04c660000000/3c6a04c680000000 c64=3c6a04c660000000/3c6a04c680000000 */
+    /* dropped erff(-1e-17): bits deep-water c32=bc6a04c660000000/bc6a04c680000000 c64=bc6a04c660000000/bc6a04c680000000 */
+    /* erff: kept 14 of 16 */
+    /* erfc negative saturation snap rows, win oracle x301/x302 */
+    { 4, 0xc016d70a3d70a3d7ULL, 0x3ffffffffffffffdULL, 0x3ffffffffffffffdULL, 1, 1, 0, 0 },  /* erfc(-5.71) */
+    /* dropped erfc(-5.72): bits deep-water c32=3ffffffffffffffd/3ffffffffffffffe c64=3ffffffffffffffd/3ffffffffffffffe */
+    { 4, 0xc016eb851eb851ecULL, 0x3ffffffffffffffeULL, 0x3ffffffffffffffeULL, 1, 1, 0, 0 },  /* erfc(-5.73) */
+    { 4, 0xc016f5c28f5c28f6ULL, 0x3ffffffffffffffeULL, 0x3ffffffffffffffeULL, 1, 1, 0, 0 },  /* erfc(-5.74) */
+    { 4, 0xc017000000000000ULL, 0x3ffffffffffffffeULL, 0x3ffffffffffffffeULL, 1, 1, 0, 0 },  /* erfc(-5.75) */
+    { 4, 0xc0170a3d70a3d70aULL, 0x3ffffffffffffffeULL, 0x3ffffffffffffffeULL, 1, 1, 0, 0 },  /* erfc(-5.76) */
+    { 4, 0xc017147ae147ae14ULL, 0x3ffffffffffffffeULL, 0x3ffffffffffffffeULL, 1, 1, 0, 0 },  /* erfc(-5.77) */
+    /* dropped erfc(-5.78): bits deep-water c32=3fffffffffffffff/3ffffffffffffffe c64=3fffffffffffffff/3ffffffffffffffe */
+    { 4, 0xc01728f5c28f5c29ULL, 0x3fffffffffffffffULL, 0x3fffffffffffffffULL, 1, 1, 0, 0 },  /* erfc(-5.79) */
+    { 4, 0xc017333333333333ULL, 0x3fffffffffffffffULL, 0x3fffffffffffffffULL, 1, 1, 0, 0 },  /* erfc(-5.8) */
+    { 4, 0xc0173d70a3d70a3dULL, 0x3fffffffffffffffULL, 0x3fffffffffffffffULL, 1, 1, 0, 0 },  /* erfc(-5.81) */
+    { 4, 0xc01747ae147ae148ULL, 0x3fffffffffffffffULL, 0x3fffffffffffffffULL, 1, 1, 0, 0 },  /* erfc(-5.82) */
+    /* dropped erfc(-5.83): bits deep-water c32=3fffffffffffffff/4000000000000000 c64=3fffffffffffffff/4000000000000000 */
+    { 4, 0xc0175c28f5c28f5cULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfc(-5.84) */
+    { 4, 0xc017666666666666ULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfc(-5.85) */
+    { 4, 0xc01770a3d70a3d71ULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfc(-5.86) */
+    { 4, 0xc0177ae147ae147bULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfc(-5.87) */
+    { 4, 0xc017851eb851eb85ULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfc(-5.88) */
+    { 4, 0xc0178f5c28f5c28fULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfc(-5.89) */
+    { 4, 0xc01799999999999aULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfc(-5.9) */
+    { 4, 0xc017f5c28f5c28f6ULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfc(-5.99) */
+    { 4, 0xc018000000000000ULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfc(-6) */
+    { 4, 0xc0180a3d70a3d70aULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfc(-6.01) */
+    /* erfc: kept 20 of 23 */
 };
 
 START_TEST(fpflags)
@@ -407,7 +502,8 @@ START_TEST(fpflags)
               rows[i].fn == 7 ? (double)expm1f((float)x) :
               rows[i].fn == 8 ? exp2(x) :
               rows[i].fn == 9 ? (double)erfcf((float)x) :
-              rows[i].fn == 10 ? asinh(x) : erf(x);
+              rows[i].fn == 10 ? asinh(x) :
+              rows[i].fn == 11 ? erf(x) : (double)erff((float)x);
         fp = (int)fetestexcept(FE_ALL_EXCEPT);
         en = errno;
         memcpy(&rb, &r, 8);

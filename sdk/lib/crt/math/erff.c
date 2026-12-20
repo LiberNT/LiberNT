@@ -136,6 +136,16 @@ float __cdecl erff(float x)
 	}
 	if (ix < 0x3f580000) {  /* |x| < 0.84375 */
 		if (ix < 0x31800000) {  /* |x| < 2**-28 */
+			/* Windows 11 reports underflow as well as inexact for tiny
+			   inputs, the same zone erfcf shows: measured on Windows 11
+			   (frontierprobe x302, both architectures) contiguous fp=3
+			   for both signs from 1e-31 through 1e-18, fp=1 from 1e-17
+			   upward. */
+			if (x != 0 && fabsf(x) < 3.16e-18f) {
+				static volatile float tiny = 1.17549435e-38f;
+				volatile float sink = tiny * tiny;
+				(void)sink;
+			}
 			/*avoid underflow */
 			return 0.125f*(8*x + efx8*x);
 		}
@@ -167,8 +177,19 @@ float __cdecl erfcf(float x)
 	}
 
 	if (ix < 0x3f580000) {  /* |x| < 0.84375 */
-		if (ix < 0x23800000)  /* |x| < 2**-56 */
+		if (ix < 0x23800000) {  /* |x| < 2**-56 */
+			/* Windows 11 reports underflow as well as inexact for tiny
+			   inputs, the float counterpart of the erfc double zone:
+			   measured on Windows 11 (x300) contiguous fp=3 for both
+			   signs from 1e-31 through 1e-18, fp=1 from 1e-17 upward,
+			   both architectures. */
+			if (x != 0 && fabsf(x) < 3.16e-18f) {
+				static volatile float tiny = 1.17549435e-38f;
+				volatile float sink = tiny * tiny;
+				(void)sink;
+			}
 			return 1.0f - x;
+		}
 		z = x*x;
 		r = pp0+z*(pp1+z*(pp2+z*(pp3+z*pp4)));
 		s = 1.0f+z*(qq1+z*(qq2+z*(qq3+z*(qq4+z*qq5))));

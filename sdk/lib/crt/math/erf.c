@@ -245,9 +245,25 @@ double __cdecl erf(double x)
 		y = r/s;
 		return x + x*y;
 	}
-	if (ix < 0x40180000)  /* 0.84375 <= |x| < 6 */
+	if (ix < 0x40180000) {  /* 0.84375 <= |x| < 6 */
+		/* Windows 11 raises no exception once the result rounds to
+		   exactly +-1.0, and its evaluation reaches the saturated
+		   result earlier than this one: measured on Windows 11
+		   (frontierprobe x300, both architectures) the flags flip off
+		   and the result is exactly +-1.0 for |x| from 5.84 upward,
+		   while the honest computation here still rounds one ulp
+		   below through most of (5.83, 6). Snap the one-ulp margin
+		   to the saturated result and restore the incoming flags
+		   when it saturates, so the rounding leaves no trace. */
+		int raised = fetestexcept(FE_ALL_EXCEPT);
 		y = 1 - erfc2(ix,x);
-	else
+		if (y == 1.0 - 0x1p-53 && fabs(x) >= 5.835)
+			y = 1.0;
+		if (y == 1.0) {
+			feclearexcept(FE_ALL_EXCEPT);
+			feraiseexcept(raised);
+		}
+	} else
 		y = 1 - 0x1p-1022;
 	return sign ? -y : y;
 }
@@ -301,6 +317,14 @@ double __cdecl erfc(double x)
 			   computation saturates, so the rounding leaves no trace. */
 			int raised = fetestexcept(FE_ALL_EXCEPT);
 			double z = 2 - erfc2(ix,x);
+			/* The evaluation reaches the saturated result later than
+			   the Windows one: measured on Windows 11 (frontierprobe
+			   x301, both architectures) the result is exactly 2.0
+			   without exceptions for x <= -5.84, while the honest
+			   computation here still rounds one ulp below through
+			   most of (-6, -5.83). Snap the one-ulp margin as in erf. */
+			if (z == 2.0 - 0x1p-52 && x <= -5.835)
+				z = 2.0;
 			if (z == 2.0) {
 				feclearexcept(FE_ALL_EXCEPT);
 				feraiseexcept(raised);
