@@ -502,6 +502,18 @@ W32KAPI BOOL     WINAPI NtGdiSetColorSpace( HDC hdc, HCOLORSPACE colorspace );
 #define ICM_SET_MODE 1
 #endif
 W32KAPI BOOL     WINAPI NtGdiSetIcmMode( HDC hdc, ULONG command, ULONG mode );
+W32KAPI BOOL     WINAPI NtGdiAnyLinkedFonts( void );
+W32KAPI BOOL     WINAPI NtGdiCombineTransform( LPXFORM pxfDst, LPXFORM pxfSrc1, LPXFORM pxfSrc2 );
+W32KAPI ULONG    WINAPI NtGdiDdQueryVisRgnUniqueness( void );
+W32KAPI ULONG_PTR WINAPI NtGdiGetColorSpaceforBitmap( HBITMAP handle );
+W32KAPI void *   WINAPI NtGdiGetDhpdev( HANDLE device );
+W32KAPI UINT     WINAPI NtGdiGetPublicFontTableChangeCookie( void );
+W32KAPI BOOL     WINAPI NtGdiGetTextExtent( HDC handle, LPWSTR string, INT count, LPSIZE size, UINT flags );
+W32KAPI BOOL     WINAPI NtGdiMakeInfoDC( HDC hdc, BOOL bSet );
+W32KAPI BOOL     WINAPI NtGdiMonoBitmap( HBITMAP handle );
+W32KAPI BOOL     WINAPI NtGdiPolyTextOutW( HDC hdc, POLYTEXTW *texts, UINT count, DWORD codepage );
+W32KAPI BOOL     WINAPI NtGdiUpdateTransform( HDC handle );
+W32KAPI BOOL     WINAPI NtGdiWaitForTextReady( void );
 W32KAPI INT      WINAPI NtGdiSetDIBitsToDeviceInternal( HDC hdc, INT x_dst, INT y_dst, DWORD cx,
                                                         DWORD cy, INT x_src, INT y_src, UINT startscan,
                                                         UINT lines, const void *bits, const BITMAPINFO *bmi,

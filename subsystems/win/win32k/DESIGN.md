@@ -79,6 +79,17 @@ A `STUB` service returns what a failed call of its kind returns: `0` with
 (`NtGdiDdDDI*`, `NtDxgk*`, `NtDComposition*`, `NtMIT*`, `NtRIM*`, the
 composition and token-manager calls).
 
+A written service reaches a 32-bit caller through its `wow64_` thunk in
+`dll/win32/wow64win`, which widens handles and pointers and converts every
+structure whose layout differs between the two pointer sizes (window actions,
+combo box, gesture, touch input, pointer device and touch contact records,
+`POLYTEXTW`, the IME hotkey layout). A service without a thunk fails for
+32-bit callers as a `STUB` does. `ConsoleControl`, `Initialize`, `GetEntry`
+and `DrainThreadCoreMessagingCompletions2` have none: only 64-bit system
+processes call the first two, and the other two carry layouts (the 20-byte
+handle entry, the WoW64 dispatcher record) that are not written for 32-bit
+threads yet.
+
 ### User-mode export surfaces
 
 `user32.dll`, `gdi32.dll` and `imm32.dll` export the Windows 11 public

@@ -3493,3 +3493,114 @@ NTSTATUS WINAPI wow64_NtGdiPolyPatBlt( UINT *args )
     return NtGdiPolyPatBlt( hdc, rop, poly, count, mode );
 }
 #endif
+
+typedef struct
+{
+    INT x;
+    INT y;
+    UINT n;
+    ULONG lpstr;
+    UINT uiFlags;
+    RECT rcl;
+    ULONG pdx;
+} POLYTEXTW32;
+
+NTSTATUS WINAPI wow64_NtGdiPolyTextOutW( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    const POLYTEXTW32 *texts32 = get_ptr( &args );
+    UINT count = get_ulong( &args );
+    DWORD codepage = get_ulong( &args );
+    POLYTEXTW *texts;
+    UINT i;
+
+    if (!texts32 || !count) return NtGdiPolyTextOutW( hdc, NULL, count, codepage );
+    if (!(texts = Wow64AllocateTemp( (SIZE_T)count * sizeof(*texts) ))) return FALSE;
+    for (i = 0; i < count; i++)
+    {
+        texts[i].x = texts32[i].x;
+        texts[i].y = texts32[i].y;
+        texts[i].n = texts32[i].n;
+        texts[i].lpstr = ULongToPtr( texts32[i].lpstr );
+        texts[i].uiFlags = texts32[i].uiFlags;
+        texts[i].rcl = texts32[i].rcl;
+        texts[i].pdx = ULongToPtr( texts32[i].pdx );
+    }
+    return NtGdiPolyTextOutW( hdc, texts, count, codepage );
+}
+
+NTSTATUS WINAPI wow64_NtGdiAnyLinkedFonts( UINT *args )
+{
+    return NtGdiAnyLinkedFonts();
+}
+
+NTSTATUS WINAPI wow64_NtGdiCombineTransform( UINT *args )
+{
+  LPXFORM pxfDst = get_ptr( &args );
+  LPXFORM pxfSrc1 = get_ptr( &args );
+  LPXFORM pxfSrc2 = get_ptr( &args );
+
+    return NtGdiCombineTransform( pxfDst, pxfSrc1, pxfSrc2 );
+}
+
+NTSTATUS WINAPI wow64_NtGdiDdQueryVisRgnUniqueness( UINT *args )
+{
+    return NtGdiDdQueryVisRgnUniqueness();
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetColorSpaceforBitmap( UINT *args )
+{
+    HBITMAP handle = get_handle( &args );
+
+    return (NTSTATUS)(ULONG_PTR)NtGdiGetColorSpaceforBitmap( handle );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetDhpdev( UINT *args )
+{
+    HANDLE device = get_handle( &args );
+
+    return (NTSTATUS)(ULONG_PTR)NtGdiGetDhpdev( device );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetPublicFontTableChangeCookie( UINT *args )
+{
+    return NtGdiGetPublicFontTableChangeCookie();
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetTextExtent( UINT *args )
+{
+    HDC handle = get_handle( &args );
+  LPWSTR string = get_ptr( &args );
+    INT count = get_ulong( &args );
+  LPSIZE size = get_ptr( &args );
+    UINT flags = get_ulong( &args );
+
+    return NtGdiGetTextExtent( handle, string, count, size, flags );
+}
+
+NTSTATUS WINAPI wow64_NtGdiMakeInfoDC( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    BOOL bSet = get_ulong( &args );
+
+    return NtGdiMakeInfoDC( hdc, bSet );
+}
+
+NTSTATUS WINAPI wow64_NtGdiMonoBitmap( UINT *args )
+{
+    HBITMAP handle = get_handle( &args );
+
+    return NtGdiMonoBitmap( handle );
+}
+
+NTSTATUS WINAPI wow64_NtGdiUpdateTransform( UINT *args )
+{
+    HDC handle = get_handle( &args );
+
+    return NtGdiUpdateTransform( handle );
+}
+
+NTSTATUS WINAPI wow64_NtGdiWaitForTextReady( UINT *args )
+{
+    return NtGdiWaitForTextReady();
+}
