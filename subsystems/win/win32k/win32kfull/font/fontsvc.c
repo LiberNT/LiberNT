@@ -328,6 +328,7 @@ NtGdiGetGlyphIndicesW(
     return Result;
 }
 
+/* FIXME: the last argument is a TMDIFF output in the published prototype, whose layout is not published; it is read as Wine's options */
 UINT
 APIENTRY
 NtGdiGetOutlineTextMetricsInternalW(
