@@ -33,6 +33,9 @@ list(APPEND libernt_rc_deps
     ${REACTOS_SOURCE_DIR}/image/data/filesecurity.txt
     ${REACTOS_SOURCE_DIR}/image/data/componentfiles.txt)
 add_rc_deps(libernt.rc ${libernt_rc_deps})
+if(F2FSNT_F2FS_SYS)
+    add_definitions(-DLIBERNT_F2FS_DRIVER)
+endif()
 if(F2FSNT_F2FS_SYS AND F2FSNT_USIT_DLL)
     add_definitions(-DLIBERNT_DEFAULT_SYSTEM_FS=\"F2FS\")
 endif()
