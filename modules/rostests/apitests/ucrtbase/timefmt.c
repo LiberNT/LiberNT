@@ -289,14 +289,19 @@ static void CheckWftime(void)
         {
             /* the buffer starts with a nonzero fill: validate the terminating
                zero at the returned length before measuring or comparing, so a
-               missing terminator is reported instead of overrunning the fill */
-            ok(Buf[Ret] == L'\0', "wf[%d]: missing terminator at ret length\n", (int)i);
-            if (Buf[Ret] == L'\0')
+               missing terminator is reported instead of overrunning the fill;
+               an out-of-range return must fail before the subscript */
+            ok(Ret < ARRAYSIZE(Buf), "wf[%d]: ret %u outside the buffer\n", (int)i, (unsigned)Ret);
+            if (Ret < ARRAYSIZE(Buf))
             {
-                ok(wcslen(Buf) == Ret, "wf[%d]: length %u expected %u\n",
-                   (int)i, (unsigned)wcslen(Buf), (unsigned)Ret);
-                if (wcslen(Buf) == Ret)
-                    ok(wcscmp(Buf, Row->Out) == 0, "wf[%d]: out mismatch\n", (int)i);
+                ok(Buf[Ret] == L'\0', "wf[%d]: missing terminator at ret length\n", (int)i);
+                if (Buf[Ret] == L'\0')
+                {
+                    ok(wcslen(Buf) == Ret, "wf[%d]: length %u expected %u\n",
+                       (int)i, (unsigned)wcslen(Buf), (unsigned)Ret);
+                    if (wcslen(Buf) == Ret)
+                        ok(wcscmp(Buf, Row->Out) == 0, "wf[%d]: out mismatch\n", (int)i);
+                }
             }
         }
     }
