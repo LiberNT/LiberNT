@@ -421,6 +421,8 @@ typedef struct _W32K_FULL_DESKTOP
 {
     PW32K_WINDOW DesktopWindow;
     PW32K_WINDOW MessageWindow;
+    PW32K_WINDOW PointerTargets[4];
+    BOOLEAN PointerTargetObserve[4];
 } W32K_FULL_DESKTOP, *PW32K_FULL_DESKTOP;
 
 typedef struct _W32K_CLIENT_PFNS
@@ -737,6 +739,7 @@ VOID W32kFreeUipiFilter(_Inout_ PW32K_UIPI_FILTER *Filter);
 VOID W32kShutdownBlockWindowGone(_Inout_ PW32K_WINDOW Window);
 VOID W32kTooltipDismissWindowGone(_Inout_ PW32K_WINDOW Window);
 VOID W32kGhostWindowGone(_In_ PW32K_WINDOW Window);
+VOID W32kPointerTargetWindowGone(_In_ PW32K_WINDOW Window);
 VOID W32kTooltipDismissKey(_In_ UCHAR Vk, _In_ BOOLEAN Up, _In_ BOOLEAN Repeat);
 BOOLEAN W32kIsHooked(_In_ INT Id);
 LRESULT W32kCallHooks(_In_ INT Id, _In_ INT Code, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_reads_bytes_opt_(Size) PVOID Data, _In_ ULONG Size, _Out_writes_bytes_opt_(ReplySize) PVOID Reply, _In_ ULONG ReplySize);

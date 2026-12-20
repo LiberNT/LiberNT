@@ -510,3 +510,5 @@
 @ stdcall NtUserRegisterGhostWindow(ptr ptr)
 @ stdcall NtUserGhostWindowFromHungWindow(ptr)
 @ stdcall NtUserHungWindowFromGhostWindow(ptr)
+@ stdcall NtUserImpersonateDdeClientWindow(ptr ptr)
+@ stdcall NtUserRegisterPointerInputTarget(ptr long long long)

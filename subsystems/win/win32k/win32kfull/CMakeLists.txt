@@ -8,6 +8,7 @@ add_library(win32kfull MODULE
     caret.c
     class.c
     clipboard.c
+    ddesec.c
     menu.c
     defwnd.c
     nonclient.c
@@ -23,6 +24,7 @@ add_library(win32kfull MODULE
     tooltip.c
     feedback.c
     pointer.c
+    ptrtarget.c
     touch.c
     touchinj.c
     coremsg.c

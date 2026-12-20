@@ -650,6 +650,26 @@ BOOL WINAPI CloseGestureInfoHandle( HGESTUREINFO handle )
     return FALSE;
 }
 
+BOOL WINAPI RegisterPointerInputTarget( HWND hwnd, POINTER_INPUT_TYPE type )
+{
+    return NtUserRegisterPointerInputTarget( hwnd, type, TRUE, FALSE );
+}
+
+BOOL WINAPI RegisterPointerInputTargetEx( HWND hwnd, POINTER_INPUT_TYPE type, BOOL observe )
+{
+    return NtUserRegisterPointerInputTarget( hwnd, type, TRUE, observe );
+}
+
+BOOL WINAPI UnregisterPointerInputTarget( HWND hwnd, POINTER_INPUT_TYPE type )
+{
+    return NtUserRegisterPointerInputTarget( hwnd, type, FALSE, FALSE );
+}
+
+BOOL WINAPI UnregisterPointerInputTargetEx( HWND hwnd, POINTER_INPUT_TYPE type )
+{
+    return NtUserRegisterPointerInputTarget( hwnd, type, FALSE, TRUE );
+}
+
 BOOL WINAPI GetPointerPenInfo( UINT32 id, POINTER_PEN_INFO *info )
 {
     FIXME( "id %u, info %p stub!\n", id, info );

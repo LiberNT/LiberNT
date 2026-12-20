@@ -952,6 +952,8 @@ W32KAPI BOOL    WINAPI NtUserMoveWindow( HWND hwnd, INT x, INT y, INT cx, INT cy
 W32KAPI DWORD   WINAPI NtUserMsgWaitForMultipleObjectsEx( DWORD count, const HANDLE *handles,
                                                           DWORD timeout, DWORD mask, DWORD flags );
 W32KAPI void    WINAPI NtUserNotifyIMEStatus( HWND hwnd, UINT status );
+W32KAPI BOOL    WINAPI NtUserImpersonateDdeClientWindow( HWND client, HWND server );
+W32KAPI BOOL    WINAPI NtUserRegisterPointerInputTarget( HWND hwnd, POINTER_INPUT_TYPE type, BOOL reg, BOOL observe );
 W32KAPI BOOL    WINAPI NtUserGetImeHotKey( DWORD id, UINT *modifiers, UINT *vkey, HKL *hkl );
 W32KAPI BOOL    WINAPI NtUserSetImeHotKey( DWORD id, UINT modifiers, UINT vkey, HKL hkl, DWORD action );
 W32KAPI BOOL    WINAPI NtUserGetIMEShowStatus(void);

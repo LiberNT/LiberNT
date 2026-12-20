@@ -220,8 +220,7 @@ LPARAM WINAPI ReuseDDElParam(LPARAM lParam, UINT msgIn, UINT msgOut,
  */
 BOOL WINAPI ImpersonateDdeClientWindow(HWND hWndClient, HWND hWndServer)
 {
-     FIXME("(%p %p): stub\n", hWndClient, hWndServer);
-     return FALSE;
+     return NtUserImpersonateDdeClientWindow(hWndClient, hWndServer);
 }
 
 /*****************************************************************

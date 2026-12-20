@@ -443,7 +443,7 @@
 @ stdcall GrayStringW(long long ptr long long long long long long)
 @ stdcall HideCaret(long) NtUserHideCaret
 @ stdcall HiliteMenuItem(long long long long) NtUserHiliteMenuItem
-@ stdcall ImpersonateDdeClientWindow(long long)
+@ stdcall ImpersonateDdeClientWindow(ptr ptr)
 @ stdcall IMPGetIMEA(ptr ptr)
 @ stdcall IMPGetIMEW(ptr ptr)
 @ stdcall IMPQueryIMEA(ptr)
@@ -604,8 +604,8 @@
 @ stdcall RegisterForTooltipDismissNotification(ptr long) NtUserRegisterForTooltipDismissNotification
 @ stdcall RegisterHotKey(long long long long) NtUserRegisterHotKey
 @ stdcall RegisterPointerDeviceNotifications(ptr long) NtUserRegisterPointerDeviceNotifications
-@ stdcall RegisterPointerInputTarget(ptr ptr)
-@ stdcall RegisterPointerInputTargetEx(ptr ptr ptr)
+@ stdcall RegisterPointerInputTarget(ptr long)
+@ stdcall RegisterPointerInputTargetEx(ptr long long)
 @ stdcall RegisterPowerSettingNotification(long ptr long)
 @ stdcall RegisterRawInputDevices(ptr long long) NtUserRegisterRawInputDevices
 @ stdcall RegisterShellHookWindow(long) NtUserRegisterShellHookWindow
@@ -781,8 +781,8 @@
 @ stdcall UnregisterClassW(wstr long)
 @ stdcall UnregisterDeviceNotification(long)
 @ stdcall UnregisterHotKey(long long) NtUserUnregisterHotKey
-@ stdcall UnregisterPointerInputTarget(ptr ptr)
-@ stdcall UnregisterPointerInputTargetEx(ptr ptr)
+@ stdcall UnregisterPointerInputTarget(ptr long)
+@ stdcall UnregisterPointerInputTargetEx(ptr long)
 @ stdcall UnregisterPowerSettingNotification(ptr)
 @ stdcall UnregisterSuspendResumeNotification(ptr)
 @ stdcall UnregisterTouchWindow(long)
