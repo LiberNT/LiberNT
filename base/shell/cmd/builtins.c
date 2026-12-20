@@ -4843,6 +4843,9 @@ BOOL create_mount_point(const WCHAR *full_link, const WCHAR *target) {
     if (status)
     {
         free(full_target);
+#ifdef __LIBERNT__
+        SetLastError(RtlNtStatusToDosError(status));
+#endif
         return FALSE;
     }
 
@@ -4851,6 +4854,9 @@ BOOL create_mount_point(const WCHAR *full_link, const WCHAR *target) {
     {
         free(full_target);
         RtlFreeUnicodeString(&nt_link);
+#ifdef __LIBERNT__
+        SetLastError(RtlNtStatusToDosError(status));
+#endif
         return FALSE;
     }
 
@@ -4883,9 +4889,24 @@ BOOL create_mount_point(const WCHAR *full_link, const WCHAR *target) {
                           FILE_OPEN_REPARSE_POINT | FILE_DIRECTORY_FILE, NULL, 0);
     RtlFreeUnicodeString(&nt_link);
     if (status)
+    {
+#ifdef __LIBERNT__
+        SetLastError(RtlNtStatusToDosError(status));
+#endif
         return FALSE;
+    }
 
     ret = DeviceIoControl(file, FSCTL_SET_REPARSE_POINT, data, size, NULL, 0, &size, NULL);
+#ifdef __LIBERNT__
+    if (!ret)
+    {
+        DWORD error = GetLastError();
+
+        CloseHandle(file);
+        SetLastError(error);
+        return FALSE;
+    }
+#endif
     CloseHandle(file);
     return ret;
 }

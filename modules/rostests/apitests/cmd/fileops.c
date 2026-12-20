@@ -330,6 +330,11 @@ START_TEST(mklink)
     MakeDir("src");
     CheckCmd("mklink /h hl.txt a.txt", NULL, "Hardlink created for hl.txt <<===>> a.txt\r\n", "", 0);
     ok(Exists("hl.txt"), "mklink /h created no link\n");
+    CheckCmd("mklink /j src elsewhere", NULL, "", "Cannot create a file when that file already exists.\r\n", 1);
+    ok(Attributes("src") != INVALID_FILE_ATTRIBUTES && (Attributes("src") & FILE_ATTRIBUTE_DIRECTORY) &&
+       !(Attributes("src") & FILE_ATTRIBUTE_REPARSE_POINT), "mklink /j replaced the existing directory\n");
+    CheckCmd("mklink /j absent\\new src", NULL, "", "The system cannot find the path specified.\r\n", 1);
+    ok(!Exists("absent"), "mklink /j created the missing parent\n");
     CheckCmd("mklink /j jdir src", NULL, "Junction created for jdir <<===>> src\r\n", "", 0);
     ok(Attributes("jdir") != INVALID_FILE_ATTRIBUTES && (Attributes("jdir") & FILE_ATTRIBUTE_REPARSE_POINT),
        "mklink /j created no junction\n");
