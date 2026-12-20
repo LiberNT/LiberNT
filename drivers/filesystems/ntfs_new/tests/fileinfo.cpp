@@ -450,7 +450,28 @@ static inline BOOLEAN ExAcquireResourceExclusiveLite(PERESOURCE Resource, BOOLEA
 static inline BOOLEAN ExAcquireResourceSharedLite(PERESOURCE Resource, BOOLEAN) { ++Resource->Acquisitions; return TRUE; }
 static inline void ExReleaseResourceLite(PERESOURCE Resource) { --Resource->Acquisitions; }
 #include <ntfs_km.h>
+/* This fixture never mounts a change journal or queues journal waiters. */
+struct IO_CSQ {};
+using KSPIN_LOCK = ULONG_PTR;
 #include "../include/ctxblks.h"
+#include "../include/usn.h"
+
+#define USN_REASON_RENAME_OLD_NAME 0x00001000
+#define USN_REASON_RENAME_NEW_NAME 0x00002000
+#define USN_REASON_BASIC_INFO_CHANGE 0x00008000
+#define USN_REASON_HARD_LINK_CHANGE 0x00010000
+#define USN_REASON_STREAM_CHANGE 0x00200000
+
+VOID NtfsUsnPostChange(PVolumeContextBlock Volume, PFileContextBlock, ULONG, PNTFS_USN_LINK)
+{
+    if (NtfsUsnActive(Volume))
+        std::abort();
+}
+
+ULONG NtfsUsnSizeReason(PFileContextBlock, LONGLONG, LONGLONG)
+{
+    return 0;
+}
 #undef Owner
 
 static int GetAttributeCalls;
