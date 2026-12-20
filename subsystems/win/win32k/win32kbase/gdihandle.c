@@ -708,3 +708,153 @@ NtGdiGetEntry(
     _SEH2_END;
     return Status;
 }
+
+/* FIXME: the attribute bits and the transfer rules below stand in until measured; bit 0 makes the object a stock object */
+#define W32K_GDI_ATTRIBUTE_STOCK 0x00000001UL
+
+static
+HANDLE
+W32kChangeGdiAttributes(
+    _In_opt_ HANDLE Handle,
+    _In_ W32K_GDI_TYPE Type,
+    _In_ DWORD Flags,
+    _In_ BOOLEAN Set)
+{
+    PW32K_GDI_ENTRY Entry;
+    ULONG Index;
+    HANDLE Result = NULL;
+
+    PAGED_CODE();
+
+    if (Flags != W32K_GDI_ATTRIBUTE_STOCK)
+        return NULL;
+    W32kAcquireGdiExclusive();
+    Entry = W32kLookupGdiEntry((HANDLE)((ULONG_PTR)Handle & ~(ULONG_PTR)W32K_GDI_HANDLE_STOCK), Type);
+    Index = W32K_GDI_HANDLE_INDEX(Handle);
+    if (Entry != NULL && !(Entry->Flags & W32K_GDI_ENTRY_SYSTEM) &&
+        (Index < W32K_GDI_FIRST_STOCK_HANDLE || Index >= W32K_GDI_FIRST_STOCK_HANDLE + W32K_GDI_STOCK_COUNT))
+    {
+        if (Set)
+        {
+            Entry->Flags |= W32K_GDI_ENTRY_STOCK;
+            Entry->OwnerProcessId = NULL;
+            Entry->Object->OwnerProcessId = NULL;
+            W32kGdiShared->Handles[Index].Owner = 0;
+            Result = (HANDLE)((ULONG_PTR)Entry->Object->Handle | W32K_GDI_HANDLE_STOCK);
+        }
+        else if (Entry->Flags & W32K_GDI_ENTRY_STOCK)
+        {
+            Entry->Flags &= ~W32K_GDI_ENTRY_STOCK;
+            Entry->OwnerProcessId = PsGetCurrentProcessId();
+            Entry->Object->OwnerProcessId = Entry->OwnerProcessId;
+            W32kGdiShared->Handles[Index].Owner = HandleToULong(Entry->OwnerProcessId);
+            Result = Entry->Object->Handle;
+        }
+    }
+    W32kReleaseGdiExclusive();
+    return Result;
+}
+
+HBITMAP
+APIENTRY
+NtGdiSetBitmapAttributes(
+    _In_ HBITMAP Bitmap,
+    _In_ DWORD Flags)
+{
+    return (HBITMAP)W32kChangeGdiAttributes(Bitmap, W32kGdiTypeBitmap, Flags, TRUE);
+}
+
+HBITMAP
+APIENTRY
+NtGdiClearBitmapAttributes(
+    _In_ HBITMAP Bitmap,
+    _In_ DWORD Flags)
+{
+    return (HBITMAP)W32kChangeGdiAttributes(Bitmap, W32kGdiTypeBitmap, Flags, FALSE);
+}
+
+HBRUSH
+APIENTRY
+NtGdiSetBrushAttributes(
+    _In_ HBRUSH Brush,
+    _In_ DWORD Flags)
+{
+    return (HBRUSH)W32kChangeGdiAttributes(Brush, W32kGdiTypeBrush, Flags, TRUE);
+}
+
+HBRUSH
+APIENTRY
+NtGdiClearBrushAttributes(
+    _In_ HBRUSH Brush,
+    _In_ DWORD Flags)
+{
+    return (HBRUSH)W32kChangeGdiAttributes(Brush, W32kGdiTypeBrush, Flags, FALSE);
+}
+
+static
+BOOL
+W32kTransferGdiObject(
+    _In_opt_ HANDLE Handle,
+    _In_opt_ HANDLE ProcessId)
+{
+    PW32K_GDI_ENTRY Entry = NULL;
+    ULONG Index;
+    BOOL Done = FALSE;
+
+    PAGED_CODE();
+
+    if (!W32kIsHandleValue(Handle))
+        return FALSE;
+    Index = W32K_GDI_HANDLE_INDEX(Handle);
+    W32kAcquireGdiExclusive();
+    if (Index != 0 && Index < W32kGdiUsed)
+        Entry = W32kLookupGdiEntry(Handle, (W32K_GDI_TYPE)W32K_GDI_HANDLE_TYPE(Handle));
+    if (Entry != NULL && !(Entry->Flags & (W32K_GDI_ENTRY_STOCK | W32K_GDI_ENTRY_SYSTEM)) &&
+        Entry->OwnerProcessId == PsGetCurrentProcessId())
+    {
+        Entry->OwnerProcessId = ProcessId;
+        Entry->Object->OwnerProcessId = ProcessId;
+        W32kGdiShared->Handles[Index].Owner = HandleToULong(ProcessId);
+        Done = TRUE;
+    }
+    W32kReleaseGdiExclusive();
+    return Done;
+}
+
+BOOL
+APIENTRY
+NtGdiMakeObjectXferable(
+    _In_ HANDLE Handle,
+    _In_ DWORD ProcessId)
+{
+    /* FIXME: the object becomes usable by every process instead of only the one named */
+    UNREFERENCED_PARAMETER(ProcessId);
+    return W32kTransferGdiObject(Handle, NULL);
+}
+
+BOOL
+APIENTRY
+NtGdiMakeObjectUnXferable(
+    _In_ HANDLE Handle)
+{
+    PW32K_GDI_ENTRY Entry;
+    ULONG Index;
+    BOOL Done = FALSE;
+
+    PAGED_CODE();
+
+    if (!W32kIsHandleValue(Handle))
+        return FALSE;
+    Index = W32K_GDI_HANDLE_INDEX(Handle);
+    W32kAcquireGdiExclusive();
+    Entry = (Index != 0 && Index < W32kGdiUsed) ? W32kLookupGdiEntry(Handle, (W32K_GDI_TYPE)W32K_GDI_HANDLE_TYPE(Handle)) : NULL;
+    if (Entry != NULL && !(Entry->Flags & (W32K_GDI_ENTRY_STOCK | W32K_GDI_ENTRY_SYSTEM)) && Entry->OwnerProcessId == NULL)
+    {
+        Entry->OwnerProcessId = PsGetCurrentProcessId();
+        Entry->Object->OwnerProcessId = Entry->OwnerProcessId;
+        W32kGdiShared->Handles[Index].Owner = HandleToULong(Entry->OwnerProcessId);
+        Done = TRUE;
+    }
+    W32kReleaseGdiExclusive();
+    return Done;
+}

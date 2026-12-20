@@ -585,3 +585,7 @@
 @ stdcall NtUserInitThreadCoreMessagingIocp(ptr ptr)
 @ stdcall NtUserDrainThreadCoreMessagingCompletions(ptr)
 @ stdcall NtUserRemoveQueueCompletion(ptr)
+@ stdcall NtGdiSetSizeDevice(ptr long long)
+@ stdcall NtGdiMirrorWindowOrg(ptr)
+@ stdcall NtGdiConvertMetafileRect(ptr ptr)
+@ stdcall NtGdiScaleValues(ptr ptr long)

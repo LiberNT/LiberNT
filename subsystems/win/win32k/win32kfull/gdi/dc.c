@@ -2805,3 +2805,144 @@ NtGdiUpdateTransform(
     W32kUnlockDc(Dc);
     return TRUE;
 }
+
+/* FIXME: the results and units of the services below stand in until measured */
+BOOL
+APIENTRY
+NtGdiSetSizeDevice(
+    _In_ HDC Handle,
+    _In_ INT Width,
+    _In_ INT Height)
+{
+    W32K_DC_ATTR Attr;
+    PW32K_DC Dc;
+
+    if (Width <= 0 || Height <= 0)
+        return FALSE;
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    W32kDcReadAttr(Dc, &Attr);
+    Attr.VirtualSize.cx = Width;
+    Attr.VirtualSize.cy = Height;
+    W32kDcWriteAttr(Dc, &Attr);
+    W32kUnlockDc(Dc);
+    return TRUE;
+}
+
+LONG
+APIENTRY
+NtGdiMirrorWindowOrg(
+    _In_ HDC Handle)
+{
+    W32K_DC_ATTR Attr;
+    PW32K_DC Dc;
+    LONG Width;
+
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return 0;
+    W32kDcReadAttr(Dc, &Attr);
+    if (Attr.Layout & LAYOUT_RTL)
+    {
+        Width = Attr.VisRect.right - Attr.VisRect.left;
+        Attr.WindowOrigin.x = Width - 1 - Attr.WindowOrigin.x;
+        W32kDcWriteAttr(Dc, &Attr);
+    }
+    W32kUnlockDc(Dc);
+    return Attr.WindowOrigin.x;
+}
+
+LONG
+APIENTRY
+NtGdiConvertMetafileRect(
+    _In_ HDC Handle,
+    _Inout_ PRECTL UserRect)
+{
+    W32K_DC_ATTR Attr;
+    POINT Points[2];
+    PW32K_DC Dc;
+    INT HorzSize, VertSize, HorzRes, VertRes;
+    LONG Result = 0;
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserRect, sizeof(*UserRect), sizeof(ULONG));
+        Points[0].x = UserRect->left;
+        Points[0].y = UserRect->top;
+        Points[1].x = UserRect->right;
+        Points[1].y = UserRect->bottom;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return 0);
+    }
+    _SEH2_END;
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return 0;
+    W32kDcReadAttr(Dc, &Attr);
+    W32kDcLogicalToDevice(&Attr, &Dc->World, Points, 2);
+    HorzSize = W32kDcGetDeviceCaps(Dc, HORZSIZE);
+    VertSize = W32kDcGetDeviceCaps(Dc, VERTSIZE);
+    HorzRes = W32kDcGetDeviceCaps(Dc, HORZRES);
+    VertRes = W32kDcGetDeviceCaps(Dc, VERTRES);
+    W32kUnlockDc(Dc);
+    if (HorzRes <= 0 || VertRes <= 0)
+        return 0;
+    _SEH2_TRY
+    {
+        UserRect->left = (LONG)(((LONGLONG)Points[0].x * HorzSize * 100) / HorzRes);
+        UserRect->top = (LONG)(((LONGLONG)Points[0].y * VertSize * 100) / VertRes);
+        UserRect->right = (LONG)(((LONGLONG)Points[1].x * HorzSize * 100) / HorzRes);
+        UserRect->bottom = (LONG)(((LONGLONG)Points[1].y * VertSize * 100) / VertRes);
+        Result = 1;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Result = 0;
+    }
+    _SEH2_END;
+    return Result;
+}
+
+BOOL
+APIENTRY
+NtGdiScaleValues(
+    _In_ HDC Handle,
+    _Inout_updates_(Count) LPLONG UserValues,
+    _In_ UINT Count)
+{
+    W32K_DC_ATTR Attr;
+    PW32K_DC Dc;
+    LONG WindowExtent;
+    LONG ViewportExtent;
+    UINT Index;
+    BOOL Done = TRUE;
+
+    if (Count == 0)
+        return TRUE;
+    if (Count > MAXULONG / sizeof(LONG))
+        return FALSE;
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    W32kDcReadAttr(Dc, &Attr);
+    W32kUnlockDc(Dc);
+    WindowExtent = Attr.WindowExtent.cx;
+    ViewportExtent = Attr.ViewportExtent.cx;
+    if (WindowExtent == 0)
+        return FALSE;
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserValues, Count * sizeof(LONG), sizeof(LONG));
+        for (Index = 0; Index < Count; Index++)
+            UserValues[Index] = (LONG)(((LONGLONG)UserValues[Index] * ViewportExtent) / WindowExtent);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Done = FALSE;
+    }
+    _SEH2_END;
+    return Done;
+}

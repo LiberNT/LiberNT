@@ -3644,3 +3644,83 @@ NTSTATUS WINAPI wow64_NtGdiGetCharacterPlacementW( UINT *args )
     results32->nMaxFit = results.nMaxFit;
     return ret;
 }
+
+NTSTATUS WINAPI wow64_NtGdiSetBitmapAttributes( UINT *args )
+{
+    HBITMAP hbm = get_handle( &args );
+    DWORD flags = get_ulong( &args );
+
+    return HandleToUlong( NtGdiSetBitmapAttributes( hbm, flags ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiClearBitmapAttributes( UINT *args )
+{
+    HBITMAP hbm = get_handle( &args );
+    DWORD flags = get_ulong( &args );
+
+    return HandleToUlong( NtGdiClearBitmapAttributes( hbm, flags ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiSetBrushAttributes( UINT *args )
+{
+    HBRUSH hbr = get_handle( &args );
+    DWORD flags = get_ulong( &args );
+
+    return HandleToUlong( NtGdiSetBrushAttributes( hbr, flags ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiClearBrushAttributes( UINT *args )
+{
+    HBRUSH hbr = get_handle( &args );
+    DWORD flags = get_ulong( &args );
+
+    return HandleToUlong( NtGdiClearBrushAttributes( hbr, flags ) );
+}
+
+NTSTATUS WINAPI wow64_NtGdiMakeObjectXferable( UINT *args )
+{
+    HANDLE handle = get_handle( &args );
+    DWORD pid = get_ulong( &args );
+
+    return NtGdiMakeObjectXferable( handle, pid );
+}
+
+NTSTATUS WINAPI wow64_NtGdiMakeObjectUnXferable( UINT *args )
+{
+    HANDLE handle = get_handle( &args );
+
+    return NtGdiMakeObjectUnXferable( handle );
+}
+
+NTSTATUS WINAPI wow64_NtGdiSetSizeDevice( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    INT cx = get_ulong( &args );
+    INT cy = get_ulong( &args );
+
+    return NtGdiSetSizeDevice( hdc, cx, cy );
+}
+
+NTSTATUS WINAPI wow64_NtGdiMirrorWindowOrg( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+
+    return NtGdiMirrorWindowOrg( hdc );
+}
+
+NTSTATUS WINAPI wow64_NtGdiConvertMetafileRect( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    RECTL * rect = get_ptr( &args );
+
+    return NtGdiConvertMetafileRect( hdc, rect );
+}
+
+NTSTATUS WINAPI wow64_NtGdiScaleValues( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    LONG * values = get_ptr( &args );
+    UINT count = get_ulong( &args );
+
+    return NtGdiScaleValues( hdc, values, count );
+}

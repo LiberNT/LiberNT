@@ -513,6 +513,16 @@ W32KAPI BOOL     WINAPI NtGdiMakeInfoDC( HDC hdc, BOOL bSet );
 W32KAPI BOOL     WINAPI NtGdiMonoBitmap( HBITMAP handle );
 W32KAPI DWORD    WINAPI NtGdiGetCharacterPlacementW( HDC hdc, WCHAR *str, INT count, INT max_extent, GCP_RESULTSW *results, DWORD flags );
 W32KAPI BOOL     WINAPI NtGdiPolyTextOutW( HDC hdc, POLYTEXTW *texts, UINT count, DWORD codepage );
+W32KAPI HBITMAP  WINAPI NtGdiSetBitmapAttributes( HBITMAP hbm, DWORD flags );
+W32KAPI HBITMAP  WINAPI NtGdiClearBitmapAttributes( HBITMAP hbm, DWORD flags );
+W32KAPI HBRUSH   WINAPI NtGdiSetBrushAttributes( HBRUSH hbr, DWORD flags );
+W32KAPI HBRUSH   WINAPI NtGdiClearBrushAttributes( HBRUSH hbr, DWORD flags );
+W32KAPI BOOL     WINAPI NtGdiMakeObjectXferable( HANDLE handle, DWORD pid );
+W32KAPI BOOL     WINAPI NtGdiMakeObjectUnXferable( HANDLE handle );
+W32KAPI BOOL     WINAPI NtGdiSetSizeDevice( HDC hdc, INT cx, INT cy );
+W32KAPI LONG     WINAPI NtGdiMirrorWindowOrg( HDC hdc );
+W32KAPI LONG     WINAPI NtGdiConvertMetafileRect( HDC hdc, RECTL * rect );
+W32KAPI BOOL     WINAPI NtGdiScaleValues( HDC hdc, LONG * values, UINT count );
 W32KAPI BOOL     WINAPI NtGdiUpdateTransform( HDC handle );
 W32KAPI BOOL     WINAPI NtGdiWaitForTextReady( void );
 W32KAPI INT      WINAPI NtGdiSetDIBitsToDeviceInternal( HDC hdc, INT x_dst, INT y_dst, DWORD cx,
