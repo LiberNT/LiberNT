@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     attrib.c
     choice.c
+    comp.c
     forfiles.c
     reg.c
     robocopy.c
