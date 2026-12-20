@@ -54,7 +54,7 @@ static BOOL
 MakeFiles(const COMP_FILE *Files, ULONG Count)
 {
     WIN32_FILE_ATTRIBUTE_DATA Data;
-    BOOL Made = TRUE, Exists;
+    BOOL Exists;
     ULONG Index;
 
     for (Index = 0; Index < Count; ++Index)
@@ -67,9 +67,10 @@ MakeFiles(const COMP_FILE *Files, ULONG Count)
         else if (Exists)
             Exists = (Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         ok(Exists, "%ls was not created as asked\n", Files[Index].Name);
-        Made = Made && Exists;
+        if (!Exists)
+            return FALSE;
     }
-    return Made;
+    return TRUE;
 }
 
 static BOOL
@@ -120,7 +121,7 @@ RunCases(const COMP_TEST *Tests, ULONG Count)
     }
 }
 
-static VOID
+static BOOL
 TestCompare(VOID)
 {
     static const COMP_TEST Tests[] =
@@ -269,11 +270,13 @@ TestCompare(VOID)
         { L"w1\\y.txt", "y\r\n" }, { L"w2", NULL }, { L"w2\\x.txt", "x\r\n" }, { L"w2\\y.txt", "Y\r\n" },
     };
 
-    if (MakeFiles(Files, ARRAYSIZE(Files)))
-        RunCases(Tests, ARRAYSIZE(Tests));
+    if (!MakeFiles(Files, ARRAYSIZE(Files)))
+        return FALSE;
+    RunCases(Tests, ARRAYSIZE(Tests));
+    return TRUE;
 }
 
-static VOID
+static BOOL
 TestSetsAndAnswers(VOID)
 {
     static const COMP_TEST Tests[] =
@@ -397,19 +400,21 @@ TestSetsAndAnswers(VOID)
 
     for (Index = 0; Index < ARRAYSIZE(Big); ++Index)
         Big[Index] = (BYTE)Index;
-    Ready = MakeFiles(Files, ARRAYSIZE(Files));
-    Ready = MakeData(L"big1.bin", Big, sizeof(Big)) && Ready;
+    if (!MakeFiles(Files, ARRAYSIZE(Files)) || !MakeData(L"big1.bin", Big, sizeof(Big)))
+        return FALSE;
     Big[0x12A] = 0xFF;
-    Ready = MakeData(L"big2.bin", Big, sizeof(Big)) && Ready;
-    Ready = MarkOffline(L"off.txt", TRUE) && Ready;
-    Ready = MarkOffline(L"off\\x.txt", TRUE) && Ready;
+    if (!MakeData(L"big2.bin", Big, sizeof(Big)) || !MarkOffline(L"off.txt", TRUE))
+        return FALSE;
+    Ready = MarkOffline(L"off\\x.txt", TRUE);
     if (Ready)
+    {
         RunCases(Tests, ARRAYSIZE(Tests));
-    MarkOffline(L"off.txt", FALSE);
-    MarkOffline(L"off\\x.txt", FALSE);
+        Ready = MarkOffline(L"off\\x.txt", FALSE);
+    }
+    return MarkOffline(L"off.txt", FALSE) && Ready;
 }
 
-static VOID
+static BOOL
 TestCountsAndLineEnds(VOID)
 {
     static const COMP_TEST Tests[] =
@@ -509,15 +514,14 @@ TestCountsAndLineEnds(VOID)
         { L"mix1.txt", "l1\r\nl2\nX3\r\n" }, { L"mix2.txt", "l1\r\nl2\nl3\r\n" },
     };
     static const BYTE Low1 = 0x05, Low2 = 0x0F;
-    BOOL Ready;
 
-    Ready = MakeFiles(Files, ARRAYSIZE(Files));
-    Ready = MakeData(L"lo1.bin", &Low1, sizeof(Low1)) && Ready;
-    Ready = MakeData(L"lo2.bin", &Low2, sizeof(Low2)) && Ready;
-    Ready = MarkOffline(L"off.txt", TRUE) && Ready;
-    if (Ready)
-        RunCases(Tests, ARRAYSIZE(Tests));
-    MarkOffline(L"off.txt", FALSE);
+    if (!MakeFiles(Files, ARRAYSIZE(Files)) ||
+        !MakeData(L"lo1.bin", &Low1, sizeof(Low1)) ||
+        !MakeData(L"lo2.bin", &Low2, sizeof(Low2)) ||
+        !MarkOffline(L"off.txt", TRUE))
+        return FALSE;
+    RunCases(Tests, ARRAYSIZE(Tests));
+    return MarkOffline(L"off.txt", FALSE);
 }
 
 static VOID
@@ -583,7 +587,7 @@ TestRepeatedSwitches(VOID)
     RunCases(Tests, ARRAYSIZE(Tests));
 }
 
-static VOID
+static BOOL
 TestLineTotalsAndNames(VOID)
 {
     static const COMP_TEST Tests[] =
@@ -704,16 +708,16 @@ TestLineTotalsAndNames(VOID)
         { L"sp ace.txt", "alpha\r\nbeta\r\n" }, { L"nl1.txt", "a\r\nb" }, { L"nl2.txt", "a\r\nb" },
     };
     static const BYTE Zero = 0x00, Letter = 0x41;
-    BOOL Ready;
 
-    Ready = MakeFiles(Files, ARRAYSIZE(Files));
-    Ready = MakeData(L"z1.bin", &Zero, sizeof(Zero)) && Ready;
-    Ready = MakeData(L"z2.bin", &Letter, sizeof(Letter)) && Ready;
-    if (Ready)
-        RunCases(Tests, ARRAYSIZE(Tests));
+    if (!MakeFiles(Files, ARRAYSIZE(Files)) ||
+        !MakeData(L"z1.bin", &Zero, sizeof(Zero)) ||
+        !MakeData(L"z2.bin", &Letter, sizeof(Letter)))
+        return FALSE;
+    RunCases(Tests, ARRAYSIZE(Tests));
+    return TRUE;
 }
 
-static VOID
+static BOOL
 TestPromptOptions(VOID)
 {
     static const COMP_TEST Tests[] =
@@ -812,11 +816,13 @@ TestPromptOptions(VOID)
         { L"nb1.txt", "l1\r\nl2" }, { L"w3", NULL }, { L"w3\\sub", NULL }, { L"w3\\x.txt", "x\r\n" },
     };
 
-    if (MakeFiles(Files, ARRAYSIZE(Files)))
-        RunCases(Tests, ARRAYSIZE(Tests));
+    if (!MakeFiles(Files, ARRAYSIZE(Files)))
+        return FALSE;
+    RunCases(Tests, ARRAYSIZE(Tests));
+    return TRUE;
 }
 
-static VOID
+static BOOL
 TestCodePages(VOID)
 {
     static const COMP_TEST Tests[] =
@@ -837,18 +843,18 @@ TestCodePages(VOID)
     };
     static const COMP_FILE Files[] = { { L"\x00e9.txt", "alpha\r\nbeta\r\n" } };
     static const BYTE Theta = 0xE9, Letter = 0x41;
-    BOOL Ready;
 
     if (GetACP() != 1252 || GetOEMCP() != 437)
     {
         skip("These bytes are for ANSI code page 1252 and OEM code page 437, not %u and %u\n", GetACP(), GetOEMCP());
-        return;
+        return TRUE;
     }
-    Ready = MakeFiles(Files, ARRAYSIZE(Files));
-    Ready = MakeData(L"hi1.bin", &Theta, sizeof(Theta)) && Ready;
-    Ready = MakeData(L"hi2.bin", &Letter, sizeof(Letter)) && Ready;
-    if (Ready)
-        RunCases(Tests, ARRAYSIZE(Tests));
+    if (!MakeFiles(Files, ARRAYSIZE(Files)) ||
+        !MakeData(L"hi1.bin", &Theta, sizeof(Theta)) ||
+        !MakeData(L"hi2.bin", &Letter, sizeof(Letter)))
+        return FALSE;
+    RunCases(Tests, ARRAYSIZE(Tests));
+    return TRUE;
 }
 
 static VOID
@@ -892,16 +898,12 @@ START_TEST(comp)
     Length = GetCurrentDirectoryW(ARRAYSIZE(Current), Current);
     Entered = Length && Length < ARRAYSIZE(Current) && !_wcsicmp(Current, Folder);
     ok(Entered, "The current folder is '%ls', not '%ls'\n", Current, Folder);
-    if (Entered)
+    /* Later groups reuse files prepared by the earlier ones. */
+    if (Entered && TestCompare() && TestSetsAndAnswers() && TestCountsAndLineEnds())
     {
-        TestCompare();
-        TestSetsAndAnswers();
-        TestCountsAndLineEnds();
         TestRepeatedSwitches();
-        TestLineTotalsAndNames();
-        TestPromptOptions();
-        TestCodePages();
-        TestHelp();
+        if (TestLineTotalsAndNames() && TestPromptOptions() && TestCodePages())
+            TestHelp();
     }
     LeaveTestFolder();
     DeleteTestFolder(Folder);

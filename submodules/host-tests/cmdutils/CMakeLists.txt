@@ -27,3 +27,16 @@ foreach(entry IN LISTS answers messages)
     target_compile_definitions(cmdutils_prompt PRIVATE "${definition}")
 endforeach()
 add_test(NAME cmdutils.prompt COMMAND cmdutils_prompt)
+
+set(cmdtests "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/apitests/cmdutils")
+set(folder "${CMAKE_CURRENT_BINARY_DIR}/folder.h")
+set(groups "${CMAKE_CURRENT_BINARY_DIR}/groups.h")
+host_extract("${folder}" SOURCE "${cmdtests}/run.c" FUNCTIONS CreateTestFolder)
+host_extract("${groups}" SOURCE "${cmdtests}/comp.c"
+    BLOCKS "typedef struct _COMP_TEST" "static WCHAR Folder"
+    FUNCTIONS TestCompare TestSetsAndAnswers TestCountsAndLineEnds TestRepeatedSwitches
+              TestLineTotalsAndNames TestPromptOptions TestCodePages
+    FROM "START_TEST(comp)")
+add_executable(cmdutils_comp_fixture comp_fixture.c "${folder}" "${groups}")
+target_include_directories(cmdutils_comp_fixture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME cmdutils.comp_fixture COMMAND cmdutils_comp_fixture)
