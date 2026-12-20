@@ -58,6 +58,8 @@ extern void func_fenv_flags(void);
 extern void func_fenv_update(void);
 extern void func_fenv_rounding(void);
 extern void func_math_edge(void);
+extern void func_math_edge2(void);
+extern void func_math_edge3(void);
 extern void func_startup_command_line(void);
 extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
@@ -460,6 +462,8 @@ const struct test winetest_testlist[] =
     { "fenv_update", func_fenv_update },
     { "fenv_rounding", func_fenv_rounding },
     { "math_edge", func_math_edge },
+    { "math_edge2", func_math_edge2 },
+    { "math_edge3", func_math_edge3 },
     { "startup_command_line", func_startup_command_line },
     { "startup_argv_config", func_startup_argv_config },
     { "startup_environment", func_startup_environment },

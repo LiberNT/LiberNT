@@ -43,22 +43,23 @@ static unsigned int FloatBits(float Value)
 static void CheckDoubleResult(const char *Name, double Result, unsigned long long ExpectedBits,
                               int ExpectedError, unsigned int ExpectedFp)
 {
+    /* capture errno and the fp status before any test or stdio routine:
+       both can clobber the floating-point status word */
+    int Error = errno;
+    unsigned int Fp = _statusfp();
     ok(DoubleBits(Result) == ExpectedBits, "%s bits %llx expected %llx\n", Name, DoubleBits(Result), ExpectedBits);
-    fflush(stdout);
-    ok(errno == ExpectedError, "%s errno %d expected %d\n", Name, errno, ExpectedError);
-    fflush(stdout);
-    ok(1, "%s pre-statusfp\n", Name);
-    fflush(stdout);
-    ok(_statusfp() == ExpectedFp, "%s fp %x expected %x\n", Name, _statusfp(), ExpectedFp);
-    fflush(stdout);
+    ok(Error == ExpectedError, "%s errno %d expected %d\n", Name, Error, ExpectedError);
+    ok(Fp == ExpectedFp, "%s fp %x expected %x\n", Name, Fp, ExpectedFp);
 }
 
 static void CheckFloatResult(const char *Name, float Result, unsigned int ExpectedBits,
                              int ExpectedError, unsigned int ExpectedFp)
 {
+    int Error = errno;
+    unsigned int Fp = _statusfp();
     ok(FloatBits(Result) == ExpectedBits, "%s bits %x expected %x\n", Name, FloatBits(Result), ExpectedBits);
-    ok(errno == ExpectedError, "%s errno %d expected %d\n", Name, errno, ExpectedError);
-    ok(_statusfp() == ExpectedFp, "%s fp %x expected %x\n", Name, _statusfp(), ExpectedFp);
+    ok(Error == ExpectedError, "%s errno %d expected %d\n", Name, Error, ExpectedError);
+    ok(Fp == ExpectedFp, "%s fp %x expected %x\n", Name, Fp, ExpectedFp);
 }
 
 #define CHECK_D(name, expr, bits, error, fp) \
