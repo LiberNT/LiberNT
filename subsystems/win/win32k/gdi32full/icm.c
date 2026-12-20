@@ -173,8 +173,15 @@ BOOL WINAPI GetICMProfileW(HDC hdc, LPDWORD size, LPWSTR filename)
  */
 BOOL WINAPI GetLogColorSpaceA(HCOLORSPACE colorspace, LPLOGCOLORSPACEA buffer, DWORD size)
 {
-    FIXME("%p %p 0x%08lx stub\n", colorspace, buffer, size);
-    return FALSE;
+    LOGCOLORSPACEW csW;
+
+    if (!buffer || size < sizeof(*buffer)) return FALSE;
+    if (!GetLogColorSpaceW( colorspace, &csW, sizeof(csW) )) return FALSE;
+    memcpy( buffer, &csW, FIELD_OFFSET( LOGCOLORSPACEA, lcsFilename ));
+    buffer->lcsSize = sizeof(*buffer);
+    WideCharToMultiByte( CP_ACP, 0, csW.lcsFilename, -1, buffer->lcsFilename, MAX_PATH, NULL, NULL );
+    buffer->lcsFilename[MAX_PATH - 1] = 0;
+    return TRUE;
 }
 
 /**********************************************************************
@@ -182,8 +189,8 @@ BOOL WINAPI GetLogColorSpaceA(HCOLORSPACE colorspace, LPLOGCOLORSPACEA buffer, D
  */
 BOOL WINAPI GetLogColorSpaceW(HCOLORSPACE colorspace, LPLOGCOLORSPACEW buffer, DWORD size)
 {
-    FIXME("%p %p 0x%08lx stub\n", colorspace, buffer, size);
-    return FALSE;
+    if (!buffer || size < sizeof(*buffer)) return FALSE;
+    return NtGdiExtGetObjectW( colorspace, sizeof(*buffer), buffer ) == sizeof(*buffer);
 }
 
 /**********************************************************************

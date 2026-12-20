@@ -37,9 +37,6 @@ W32KAPI HBITMAP WINAPI NtGdiSetBitmapAttributes( HBITMAP bitmap, DWORD flags );
 W32KAPI HBITMAP WINAPI NtGdiClearBitmapAttributes( HBITMAP bitmap, DWORD flags );
 W32KAPI HBRUSH WINAPI NtGdiSetBrushAttributes( HBRUSH brush, DWORD flags );
 W32KAPI HBRUSH WINAPI NtGdiClearBrushAttributes( HBRUSH brush, DWORD flags );
-W32KAPI HANDLE WINAPI NtGdiCreateColorSpace( void *logcs );
-W32KAPI BOOL WINAPI NtGdiDeleteColorSpace( HANDLE colorspace );
-W32KAPI BOOL WINAPI NtGdiSetColorSpace( HDC hdc, HANDLE colorspace );
 W32KAPI DWORD WINAPI NtGdiGetCharSet( HDC hdc );
 W32KAPI HDC WINAPI NtGdiGetDCforBitmap( HBITMAP bitmap );
 W32KAPI BOOL WINAPI NtGdiGetDeviceCapsAll( HDC hdc, void *caps );
@@ -3338,7 +3335,7 @@ NTSTATUS WINAPI wow64_NtGdiDeleteColorSpace( UINT *args )
 NTSTATUS WINAPI wow64_NtGdiSetColorSpace( UINT *args )
 {
     HDC hdc = get_handle( &args );
-    HANDLE colorspace = get_handle( &args );
+    HCOLORSPACE colorspace = get_handle( &args );
 
     return NtGdiSetColorSpace( hdc, colorspace );
 }

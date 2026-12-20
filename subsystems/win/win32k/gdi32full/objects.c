@@ -234,6 +234,7 @@ DWORD WINAPI GetObjectType( HGDIOBJ handle )
     case NTGDI_OBJ_METADC:      return OBJ_METADC;
     case NTGDI_OBJ_PAL:         return OBJ_PAL;
     case NTGDI_OBJ_FONT:        return OBJ_FONT;
+    case NTGDI_OBJ_COLORSPACE:  return OBJ_COLORSPACE;
     case NTGDI_OBJ_BITMAP:      return OBJ_BITMAP;
     case NTGDI_OBJ_REGION:      return OBJ_REGION;
     case NTGDI_OBJ_METAFILE:    return OBJ_METAFILE;
@@ -775,8 +776,14 @@ BOOL WINAPI MirrorRgn( HWND hwnd, HRGN hrgn )
  */
 HCOLORSPACE WINAPI CreateColorSpaceA( LOGCOLORSPACEA *cs )
 {
-    FIXME( "stub\n" );
-    return 0;
+    LOGCOLORSPACEW csW;
+
+    if (!cs) return 0;
+    memcpy( &csW, cs, FIELD_OFFSET( LOGCOLORSPACEW, lcsFilename ));
+    csW.lcsSize = sizeof(csW);
+    MultiByteToWideChar( CP_ACP, 0, cs->lcsFilename, -1, csW.lcsFilename, MAX_PATH );
+    csW.lcsFilename[MAX_PATH - 1] = 0;
+    return CreateColorSpaceW( &csW );
 }
 
 /***********************************************************************
@@ -784,8 +791,12 @@ HCOLORSPACE WINAPI CreateColorSpaceA( LOGCOLORSPACEA *cs )
  */
 HCOLORSPACE WINAPI CreateColorSpaceW( LOGCOLORSPACEW *cs )
 {
-    FIXME( "stub\n" );
-    return 0;
+    LOGCOLORSPACEEXW csex;
+
+    if (!cs) return 0;
+    csex.lcsColorSpace = *cs;
+    csex.dwFlags = 0;
+    return NtGdiCreateColorSpace( &csex );
 }
 
 /***********************************************************************
@@ -793,8 +804,7 @@ HCOLORSPACE WINAPI CreateColorSpaceW( LOGCOLORSPACEW *cs )
  */
 BOOL WINAPI DeleteColorSpace( HCOLORSPACE cs )
 {
-    FIXME( "stub\n" );
-    return TRUE;
+    return NtGdiDeleteColorSpace( cs );
 }
 
 /***********************************************************************
@@ -802,8 +812,10 @@ BOOL WINAPI DeleteColorSpace( HCOLORSPACE cs )
  */
 HCOLORSPACE WINAPI GetColorSpace( HDC hdc )
 {
-    FIXME( "stub\n" );
-    return 0;
+    DC_ATTR *dc_attr = get_dc_attr( hdc );
+
+    /* TODO: the default colour space a new DC holds */
+    return dc_attr ? ULongToHandle( dc_attr->color_space ) : 0;
 }
 
 /***********************************************************************
@@ -811,8 +823,13 @@ HCOLORSPACE WINAPI GetColorSpace( HDC hdc )
  */
 HCOLORSPACE WINAPI SetColorSpace( HDC hdc, HCOLORSPACE cs )
 {
-    FIXME( "stub\n" );
-    return cs;
+    DC_ATTR *dc_attr = get_dc_attr( hdc );
+    HCOLORSPACE previous;
+
+    if (!dc_attr) return 0;
+    previous = ULongToHandle( dc_attr->color_space );
+    if (!NtGdiSetColorSpace( hdc, cs )) return 0;
+    return previous;
 }
 
 /***********************************************************************

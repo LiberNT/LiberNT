@@ -487,3 +487,7 @@
 @ stdcall NtGdiEnumObjects(ptr long long ptr)
 @ stdcall NtGdiGetTextExtent(ptr ptr long ptr long)
 @ stdcall NtGdiGetCharSet(ptr)
+@ stdcall NtGdiCreateColorSpace(ptr)
+@ stdcall NtGdiDeleteColorSpace(ptr)
+@ stdcall NtGdiSetColorSpace(ptr ptr)
+@ stdcall NtGdiGetColorSpaceforBitmap(ptr)

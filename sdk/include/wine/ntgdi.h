@@ -78,6 +78,7 @@ typedef struct _GDI_HANDLE_ENTRY
 #define NTGDI_OBJ_PAL             0x080000
 #define NTGDI_OBJ_BITMAP          0x090000
 #define NTGDI_OBJ_FONT            0x0a0000
+#define NTGDI_OBJ_COLORSPACE      0x0c0000
 #define NTGDI_OBJ_BRUSH           0x100000
 #define NTGDI_OBJ_PEN             0x300000
 #define NTGDI_OBJ_EXTPEN          0x500000
@@ -177,6 +178,12 @@ enum
 #define MWT_SET  4
 
 /* structs not compatible with native Windows */
+typedef struct _LOGCOLORSPACEEXW
+{
+    LOGCOLORSPACEW lcsColorSpace;
+    DWORD          dwFlags;
+} LOGCOLORSPACEEXW, *PLOGCOLORSPACEEXW;
+
 #ifdef __WINESRC__
 
 typedef struct DC_ATTR
@@ -215,6 +222,7 @@ typedef struct DC_ATTR
     UINT64    emf;                 /* client EMF record pointer */
     UINT64    abort_proc;          /* AbortProc for printing */
     UINT64    print;               /* client printer info pointer */
+    UINT      color_space;         /* selected colour space handle */
 } DC_ATTR;
 
 struct font_enum_entry
@@ -316,6 +324,7 @@ W32KAPI BOOL     WINAPI NtGdiCancelDC( HDC hdc );
 W32KAPI BOOL     WINAPI NtGdiCloseFigure( HDC hdc );
 W32KAPI INT      WINAPI NtGdiCombineRgn( HRGN dest, HRGN src1, HRGN src2, INT mode );
 W32KAPI BOOL     WINAPI NtGdiComputeXformCoefficients( HDC hdc );
+W32KAPI HANDLE   WINAPI NtGdiCreateColorSpace( LOGCOLORSPACEEXW *logcs );
 W32KAPI HBITMAP  WINAPI NtGdiCreateBitmap( INT width, INT height, UINT planes,
                                            UINT bpp, const void *bits );
 W32KAPI HANDLE   WINAPI NtGdiCreateClientObj( ULONG type );
@@ -348,6 +357,7 @@ W32KAPI INT      WINAPI NtGdiDescribePixelFormat( HDC hdc, INT format, UINT size
 W32KAPI LONG     WINAPI NtGdiDoPalette( HGDIOBJ handle, WORD start, WORD count, void *entries,
                                         DWORD func, BOOL inbound );
 W32KAPI BOOL     WINAPI NtGdiDrawStream( HDC hdc, ULONG in, void *pvin );
+W32KAPI BOOL     WINAPI NtGdiDeleteColorSpace( HANDLE colorspace );
 W32KAPI INT      WINAPI NtGdiDrawEscape( HDC hdc, INT escape, INT size, char *data );
 W32KAPI BOOL     WINAPI NtGdiEllipse( HDC hdc, INT left, INT top, INT right, INT bottom );
 W32KAPI INT      WINAPI NtGdiEndDoc( HDC hdc );
@@ -486,6 +496,7 @@ W32KAPI BOOL     WINAPI NtGdiSetBitmapDimension( HBITMAP hbitmap, INT x, INT y, 
 W32KAPI BOOL     WINAPI NtGdiSetBrushOrg( HDC hdc, INT x, INT y, POINT *prev_org );
 W32KAPI UINT     WINAPI NtGdiSetBoundsRect( HDC hdc, const RECT *rect, UINT flags );
 W32KAPI BOOL     WINAPI NtGdiSetColorAdjustment( HDC hdc, const COLORADJUSTMENT *ca );
+W32KAPI BOOL     WINAPI NtGdiSetColorSpace( HDC hdc, HCOLORSPACE colorspace );
 W32KAPI INT      WINAPI NtGdiSetDIBitsToDeviceInternal( HDC hdc, INT x_dst, INT y_dst, DWORD cx,
                                                         DWORD cy, INT x_src, INT y_src, UINT startscan,
                                                         UINT lines, const void *bits, const BITMAPINFO *bmi,

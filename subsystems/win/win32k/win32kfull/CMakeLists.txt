@@ -60,6 +60,7 @@ add_library(win32kfull MODULE
     gdi/dibits.c
     gdi/draw.c
     gdi/gdiobj.c
+    gdi/icm.c
     gdi/kgdi.c
     gdi/palette.c
     gdi/path.c

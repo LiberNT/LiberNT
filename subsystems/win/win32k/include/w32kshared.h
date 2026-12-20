@@ -796,6 +796,7 @@ typedef struct _W32K_DC_ATTR
     ULONGLONG Emf;
     ULONGLONG AbortProc;
     ULONGLONG Print;
+    ULONG ColorSpace;
 } W32K_DC_ATTR, *PW32K_DC_ATTR;
 
 typedef struct _W32K_GDI_SHARED_MEMORY
@@ -814,6 +815,8 @@ typedef enum _W32K_GDI_TYPE
     W32kGdiTypePalette = 0x08,
     W32kGdiTypeBitmap = 0x09,
     W32kGdiTypeFont = 0x0A,
+    /* FIXME: the colour space type value stands in until measured */
+    W32kGdiTypeColorSpace = 0x0C,
     W32kGdiTypeBrush = 0x10,
     W32kGdiTypeEnhMetaDc = 0x21,
     W32kGdiTypeMetafile = 0x26,

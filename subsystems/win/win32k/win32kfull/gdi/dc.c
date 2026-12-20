@@ -343,6 +343,8 @@ W32kCleanupDc(
     W32kFontReleaseDc(Dc);
     if (Dc->Font != NULL)
         W32kDereferenceGdiObject(Dc->Font);
+    if (Dc->ColorSpace != NULL)
+        W32kDereferenceGdiObject(Dc->ColorSpace);
     if (Dc->Palette != NULL)
         W32kDereferenceGdiObject(Dc->Palette);
     W32kRgnFree(&Dc->Vis);
@@ -2040,6 +2042,7 @@ W32kResetDc(
     PW32K_GDI_PEN OldPen;
     PW32K_GDI_FONT OldFont;
     PW32K_PALETTE OldPalette;
+    PW32K_COLORSPACE OldColorSpace;
     struct _W32K_GDI_PATH *OldPath;
     W32K_DC_ATTR Attr, Reset;
     LIST_ENTRY Saves;
@@ -2063,6 +2066,8 @@ W32kResetDc(
     OldPen = Dc->Pen;
     OldFont = Dc->Font;
     OldPalette = Dc->Palette;
+    OldColorSpace = Dc->ColorSpace;
+    Dc->ColorSpace = NULL;
     Dc->Brush = Brush;
     Dc->Pen = Pen;
     Dc->Font = Font;
@@ -2095,6 +2100,8 @@ W32kResetDc(
     W32kDereferenceGdiObject(OldPen);
     W32kDereferenceGdiObject(OldFont);
     W32kDereferenceGdiObject(OldPalette);
+    if (OldColorSpace != NULL)
+        W32kDereferenceGdiObject(OldColorSpace);
     while (!IsListEmpty(&Saves))
         W32kFreeSave(CONTAINING_RECORD(RemoveHeadList(&Saves), W32K_DC_SAVE, Link));
 }

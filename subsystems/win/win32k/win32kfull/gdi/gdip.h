@@ -29,6 +29,18 @@ typedef struct _W32K_GDI_BRUSH
 
 #define W32K_PEN_DC 0x00000001UL
 
+typedef struct _LOGCOLORSPACEEXW
+{
+    LOGCOLORSPACEW lcsColorSpace;
+    DWORD dwFlags;
+} LOGCOLORSPACEEXW, *PLOGCOLORSPACEEXW;
+
+typedef struct _W32K_COLORSPACE
+{
+    W32K_GDI_OBJECT Header;
+    LOGCOLORSPACEEXW Logical;
+} W32K_COLORSPACE, *PW32K_COLORSPACE;
+
 typedef struct _W32K_GDI_PEN
 {
     W32K_GDI_OBJECT Header;
@@ -157,6 +169,7 @@ typedef struct _W32K_DC
     RECT Bounds;
     COLORADJUSTMENT ColorAdjustment;
     volatile LONG PixelFormat;
+    PW32K_COLORSPACE ColorSpace;
 } W32K_DC, *PW32K_DC;
 
 #define W32K_RANDOM_RGN_CLIP 1
@@ -172,6 +185,7 @@ PW32K_GDI_BRUSH W32kReferenceBrush(_In_opt_ HBRUSH Handle);
 PW32K_GDI_PEN W32kReferencePen(_In_opt_ HPEN Handle);
 PW32K_GDI_BRUSH W32kReferenceClassBrush(_In_ ULONG_PTR Background);
 PW32K_GDI_FONT W32kReferenceFont(_In_opt_ HFONT Handle);
+PW32K_COLORSPACE W32kReferenceColorSpace(_In_opt_ HANDLE Handle);
 PW32K_BITMAP W32kReferenceBitmap(_In_opt_ HBITMAP Handle);
 HBITMAP W32kCreatePackedDibBitmap(_In_ const BITMAPINFO *User, _In_ UINT ColorUse);
 HBITMAP W32kCreateDibOverMemory(_In_ const BITMAPINFO *Info, _In_ PVOID Memory, _In_ UINT Pitch);

@@ -918,6 +918,7 @@ W32kGetObject(
         LOGFONTW Font;
         DIBSECTION Section;
         WORD PaletteCount;
+        LOGCOLORSPACEW ColorSpace;
     } Local;
     PW32K_GDI_BRUSH Brush;
     PW32K_GDI_PEN Pen;
@@ -1029,6 +1030,18 @@ W32kGetObject(
             if (Buffer == NULL)
                 return sizeof(WORD);
             Size = min(Count, (INT)sizeof(WORD));
+            break;
+        case W32kGdiTypeColorSpace:
+            Object = W32kReferenceGdiHandle(Handle, W32kGdiTypeColorSpace);
+            if (Object == NULL)
+                return 0;
+            Local.ColorSpace = CONTAINING_RECORD(Object, W32K_COLORSPACE, Header)->Logical.lcsColorSpace;
+            W32kDereferenceGdiObject(Object);
+            if (Buffer == NULL)
+                return sizeof(LOGCOLORSPACEW);
+            if (Count < (INT)sizeof(LOGCOLORSPACEW))
+                return 0;
+            Size = sizeof(LOGCOLORSPACEW);
             break;
         default:
             return 0;
