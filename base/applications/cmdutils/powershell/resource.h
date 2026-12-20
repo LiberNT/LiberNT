@@ -6,3 +6,6 @@
 #define IDS_TOO_LONG        103
 #define IDS_START_FAILED    104
 #define IDS_BAD_ENCODED     105
+#define IDS_MISSING_VALUE   106
+#define IDS_NOT_SCRIPT      107
+#define IDS_BAD_POLICY      108
