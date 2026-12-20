@@ -2236,7 +2236,7 @@ W32kSelectClip(
         W32kRgnFree(&Dc->Clip);
         Dc->HasClip = FALSE;
         Dc->RaoDirty = TRUE;
-        return SIMPLEREGION;
+        return W32kRgnComplexity(W32kDcClipRegion(Dc));
     }
     if (Region == NULL)
         return ERROR;
@@ -2273,7 +2273,7 @@ W32kSelectClip(
     }
     Dc->HasClip = TRUE;
     Dc->RaoDirty = TRUE;
-    return W32kDcClipComplexity(Dc);
+    return W32kRgnComplexity(W32kDcClipRegion(Dc));
 }
 
 INT
@@ -2371,6 +2371,14 @@ W32kClipToRect(
     W32kRgnSetRect(&Region, Rect.left, Rect.top, Rect.right, Rect.bottom);
     Result = W32kSelectClip(Dc, &Region, Mode);
     W32kRgnFree(&Region);
+    if (Result != ERROR)
+    {
+        ASSERT(Dc->HasClip);
+        /* A clip rectangle that leaves any area is reported as COMPLEXREGION, even when one rectangle is left */
+        Result = W32kDcClipComplexity(Dc);
+        if (Result == SIMPLEREGION)
+            Result = COMPLEXREGION;
+    }
     W32kUnlockDc(Dc);
     return Result;
 }
