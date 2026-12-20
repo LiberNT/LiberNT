@@ -200,6 +200,9 @@ static int query_value(HKEY hkey, WCHAR *value_name, WCHAR *path, BOOL recurse)
         {
             if (value_name && *value_name)
             {
+#ifdef __LIBERNT__
+                output_string(newlineW);
+#endif
                 output_message(STRING_VALUE_NONEXIST);
                 return 1;
             }

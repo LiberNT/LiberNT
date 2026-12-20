@@ -22,6 +22,11 @@ host_c_test(NAME explorer.plasma_shadow_teardown SOURCE t_plasma_shadow_teardown
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
 
+host_c_test(NAME explorer.trayclock_minute SOURCE t_trayclock_minute.cpp COMPONENT explorer
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
+            DEFINES _ATL_NO_EXCEPTIONS
+            OPTIONS -fno-access-control)
+
 add_executable(systemsettings_network_rows t_network_rows.cpp)
 add_test(NAME systemsettings.network_rows COMMAND systemsettings_network_rows)
 
