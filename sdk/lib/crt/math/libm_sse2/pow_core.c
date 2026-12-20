@@ -4,7 +4,8 @@
  * PURPOSE:     Portable C implementation of the pow core following the
  *              algorithm of the amd64 libm_sse2 pow implementation, so the
  *              32-bit builds produce bit-identical results to the 64-bit ones.
- * COPYRIGHT:   Copyright 2026 LiberNT Contributors
+ * COPYRIGHT:   Copyright (c) 2002-2019 Advanced Micro Devices, Inc.
+ *              Copyright 2026 LiberNT Contributors
  *
  * The algorithm, constants and table structure follow the MIT-licensed AMD
  * libm implementation already used for the amd64 build (see pow.asm in this
@@ -16,6 +17,31 @@
  * very close to 1 use a separate degree-7 kernel; negative bases with
  * integral exponents are detected exactly and the sign is applied to the
  * result.
+ *
+ * This file is a derivative work of the MIT-licensed AMD libm implementation
+ * (Copyright (c) 2002-2019 Advanced Micro Devices, Inc.) already used for
+ * the amd64 build; the register-level comments and the variable names follow
+ * the register allocation of pow.asm in this directory, the in-tree AMD source
+ * of the algorithm. The MIT license permission notice is retained as
+ * required:
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this Software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
  */
 
 #include <math.h>
