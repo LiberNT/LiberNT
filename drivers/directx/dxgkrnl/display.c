@@ -2446,6 +2446,84 @@ DxgkpCopyTargetEdid(
     return HaveEdid;
 }
 
+/* A 1/1024 CIE coordinate of the EDID in the 1/10000 units of the video color capabilities */
+static LONG
+DxgkpColorCapabilityCoordinate(
+    _In_ LONG Coordinate)
+{
+    ASSERT(Coordinate >= 0 && Coordinate < 1024);
+    return (Coordinate * 10000 + 512) / 1024;
+}
+
+/*
+ * The color capabilities an EDID states: its primaries and white point, its
+ * display gamma (byte 23, the gamma times 100 less 100) and whether the
+ * display shows color (byte 24 bits 3 and 4, an RGB encoding on a digital
+ * input from EDID 1.4); every value is times 10000.
+ */
+static VOID
+DxgkpEdidColorCapabilities(
+    _In_reads_bytes_(128) CONST UCHAR *Edid,
+    _In_reads_(ExtensionCount) UCHAR (*Extensions)[128],
+    _In_ UCHAR ExtensionCount,
+    _Out_ PVIDEO_COLOR_CAPABILITIES Capabilities)
+{
+    DXGK_COLORIMETRY Colorimetry;
+    BOOLEAN Digital = (Edid[20] & 0x80) != 0;
+    BOOLEAN Color = (Edid[24] & 0x18) != 0 || (Digital && Edid[18] == 1 && Edid[19] >= 4);
+    LONG Gamma;
+
+    DxgkpEdidColorimetry(Edid, Extensions, ExtensionCount, &Colorimetry);
+    RtlZeroMemory(Capabilities, sizeof(*Capabilities));
+    Capabilities->Length = sizeof(*Capabilities);
+    Capabilities->AttributeFlags = Color ? VIDEO_DEVICE_COLOR : 0;
+    Capabilities->RedChromaticity_x = DxgkpColorCapabilityCoordinate(Colorimetry.RedPoint.cx);
+    Capabilities->RedChromaticity_y = DxgkpColorCapabilityCoordinate(Colorimetry.RedPoint.cy);
+    Capabilities->GreenChromaticity_x = DxgkpColorCapabilityCoordinate(Colorimetry.GreenPoint.cx);
+    Capabilities->GreenChromaticity_y = DxgkpColorCapabilityCoordinate(Colorimetry.GreenPoint.cy);
+    Capabilities->BlueChromaticity_x = DxgkpColorCapabilityCoordinate(Colorimetry.BluePoint.cx);
+    Capabilities->BlueChromaticity_y = DxgkpColorCapabilityCoordinate(Colorimetry.BluePoint.cy);
+    Capabilities->WhiteChromaticity_x = DxgkpColorCapabilityCoordinate(Colorimetry.WhitePoint.cx);
+    Capabilities->WhiteChromaticity_y = DxgkpColorCapabilityCoordinate(Colorimetry.WhitePoint.cy);
+    Capabilities->WhiteChromaticity_Y = 10000;
+    /* TODO: a gamma byte of 0xFF leaves the gamma to a display information extension, which is not read */
+    Gamma = Edid[23] != 0xFF ? ((LONG)Edid[23] + 100) * 100 : 0;
+    Capabilities->WhiteGamma = Gamma;
+    Capabilities->RedGamma = Gamma;
+    Capabilities->GreenGamma = Gamma;
+    Capabilities->BlueGamma = Gamma;
+}
+
+/* The color capabilities of the monitor a source shows on, from its EDID */
+static NTSTATUS
+DxgkpQueryColorCapabilities(
+    _In_opt_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _Out_writes_bytes_opt_(OutputLength) PVOID Output,
+    _In_ ULONG OutputLength,
+    _Out_ PULONG BytesReturned)
+{
+    UCHAR Edid[128];
+    UCHAR Extensions[DXGKP_EDID_MAX_EXTENSIONS][128];
+    UCHAR ExtensionCount = 0;
+    D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId;
+
+    PAGED_CODE();
+
+    *BytesReturned = 0;
+    if (Output == NULL || OutputLength < sizeof(VIDEO_COLOR_CAPABILITIES))
+        return STATUS_BUFFER_TOO_SMALL;
+    if (Adapter == NULL || !NT_SUCCESS(DxgkVidPnResolveTargetForSource(Adapter, VidPnSourceId, &TargetId)) ||
+        !DxgkpCopyTargetEdid(Adapter, TargetId, Edid, Extensions, &ExtensionCount))
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    ASSERT(ExtensionCount <= DXGKP_EDID_MAX_EXTENSIONS);
+    DxgkpEdidColorCapabilities(Edid, Extensions, ExtensionCount, (PVIDEO_COLOR_CAPABILITIES)Output);
+    *BytesReturned = sizeof(VIDEO_COLOR_CAPABILITIES);
+    return STATUS_SUCCESS;
+}
+
 /* Whether the miniport can be asked for an HDR output at all. */
 static BOOLEAN
 DxgkpAdapterDrivesHdr(
@@ -6836,7 +6914,8 @@ DxgkpDisplayDispatch(
         case IOCTL_VIDEO_QUERY_COLOR_CAPABILITIES:
         {
             DXGKRNL_TRACE("DxgkpDisplayDispatch: IOCTL_VIDEO_QUERY_COLOR_CAPABILITIES\n");
-            Status = STATUS_NOT_SUPPORTED;
+            Status = DxgkpQueryColorCapabilities(Adapter, 0, Irp->AssociatedIrp.SystemBuffer,
+                                                 Stack->Parameters.DeviceIoControl.OutputBufferLength, &BytesReturned);
             break;
         }
 
@@ -7454,6 +7533,15 @@ DxgkpSourceDisplayControl(
 
         case IOCTL_VIDEO_RESET_DEVICE:
             return STATUS_SUCCESS;
+
+        case IOCTL_VIDEO_QUERY_COLOR_CAPABILITIES:
+        {
+            ULONG ColorBytes;
+
+            Status = DxgkpQueryColorCapabilities(Adapter, Display->VidPnSourceId, Buffer, OutputLength, &ColorBytes);
+            *BytesReturned = ColorBytes;
+            return Status;
+        }
 
         case IOCTL_VIDEO_ENABLE_POINTER:
         case IOCTL_VIDEO_DISABLE_POINTER:

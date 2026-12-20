@@ -24,6 +24,7 @@ host_c_test(NAME dxgkrnl.first_frame_visible SOURCE t_first_frame.c COMPONENT dx
 host_c_test(NAME dxgkrnl.flip_source_size SOURCE t_flip_source_size.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.detached_ownership SOURCE t_detached_ownership.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.desktop_settings SOURCE t_desktop_settings.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.color_capabilities SOURCE t_color_capabilities.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.segment_space SOURCE t_segment_space.c COMPONENT dxgmms2
             INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl
             SOURCES rtl_tree.c)
