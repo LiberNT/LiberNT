@@ -198,6 +198,73 @@ DIRECTORY_STACK *WCMD_dir_stack_free(DIRECTORY_STACK *dir)
     return next;
 }
 
+#ifdef __LIBERNT__
+static void WCMD_write_system_message(DWORD code, BOOL toStdout)
+{
+  WCHAR *text = NULL;
+
+  WCMD_output_flush();
+  if (FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                     NULL, code, 0, (WCHAR *)&text, 0, NULL))
+  {
+    if (toStdout)
+      WCMD_output_asis(text);
+    else
+      WCMD_output_asis_stderr(text);
+    LocalFree(text);
+  }
+}
+
+static void WCMD_print_system_message(DWORD code)
+{
+  WCMD_write_system_message(code, FALSE);
+}
+
+static BOOL WCMD_ask_overwrite(const WCHAR *name, BOOL *all)
+{
+  HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+  WCHAR answer[MAX_PATH];
+  WCHAR yes[8], no[8], every[8];
+  DWORD mode;
+  BOOL echo = !GetConsoleMode(input, &mode);
+
+  LoadStringW(hinst, WCMD_YES, yes, ARRAY_SIZE(yes));
+  LoadStringW(hinst, WCMD_NO, no, ARRAY_SIZE(no));
+  LoadStringW(hinst, WCMD_ALL, every, ARRAY_SIZE(every));
+  for (;;)
+  {
+    WCHAR *question = WCMD_format_string(WCMD_LoadMessage(WCMD_LNT_OVERWRITE), name);
+    BOOL read;
+    WCHAR first;
+
+    WCMD_output_asis(question);
+    LocalFree(question);
+    WCMD_output_flush();
+    answer[0] = L'\0';
+    read = WCMD_fgets(answer, ARRAY_SIZE(answer), input) != NULL;
+    if (!read)
+      answer[0] = L'\0';
+    if (echo)
+    {
+      WCMD_output_asis(answer);
+      WCMD_output_asis(L"\r\n");
+    }
+    if (!answer[0])
+      return FALSE;
+    first = towupper(answer[0]);
+    if (first == towupper(yes[0]))
+      return TRUE;
+    if (first == towupper(no[0]))
+      return FALSE;
+    if (first == towupper(every[0]))
+    {
+      *all = TRUE;
+      return TRUE;
+    }
+  }
+}
+#endif
+
 /**************************************************************************
  * WCMD_ask_confirm
  *
@@ -686,7 +753,12 @@ RETURN_CODE WCMD_copy(WCHAR * args)
   DWORD   len;
   BOOL    dstisdevice = FALSE;
   unsigned numcopied = 0;
+#ifdef __LIBERNT__
+  WCHAR  *desttyped = NULL;
+  BOOL    stopped = FALSE;
+#else
   BOOL    want_numcopied = FALSE;
+#endif
 
   typedef struct _COPY_FILES
   {
@@ -913,6 +985,9 @@ RETURN_CODE WCMD_copy(WCHAR * args)
     DWORD  attributes;
 
     WINE_TRACE("Destination supplied, processing to see if file or directory\n");
+#ifdef __LIBERNT__
+    desttyped = xstrdupW(destination->name);
+#endif
 
     /* Convert to fully qualified path/filename */
     if (!WCMD_get_fullpath(destination->name, ARRAY_SIZE(destname), destname, &filenamepart))
@@ -948,7 +1023,14 @@ RETURN_CODE WCMD_copy(WCHAR * args)
   } else if (!destisdirectory) {
     /* We have been asked to copy to a filename. Default to ascii IF the
        source contains wildcards (true even if only one match)           */
+#ifdef __LIBERNT__
+    DWORD sourceattributes = GetFileAttributesW(sourcelist->name);
+
+    if (wcspbrk(sourcelist->name, L"*?") != NULL || ends_with_backslash(sourcelist->name) ||
+        (sourceattributes != INVALID_FILE_ATTRIBUTES && (sourceattributes & FILE_ATTRIBUTE_DIRECTORY))) {
+#else
     if (wcspbrk(sourcelist->name, L"*?") != NULL) {
+#endif
       anyconcats = TRUE;  /* We really are concatenating to a single file */
       if (destination->binarycopy == -1) {
         destination->binarycopy = 0;
@@ -1084,6 +1166,24 @@ RETURN_CODE WCMD_copy(WCHAR * args)
           }
 
           issamefile = WCMD_IsSameFile(srcpath, outname);
+#ifdef __LIBERNT__
+          if (displaynames) {
+            if (srcisdevice) {
+              WCMD_output_asis(srcpath);
+            } else {
+              WCHAR *typedfile = max(wcsrchr(thiscopy->name, L'\\'), wcsrchr(thiscopy->name, L':'));
+              WCHAR saved;
+
+              typedfile = typedfile ? typedfile + 1 : thiscopy->name;
+              saved = *typedfile;
+              *typedfile = L'\0';
+              WCMD_output_asis(thiscopy->name);
+              *typedfile = saved;
+              WCMD_output_asis(srcname);
+            }
+            WCMD_output_asis(L"\r\n");
+          }
+#endif
 
           WINE_TRACE("Copying from : '%s'\n", wine_dbgstr_w(srcpath));
           WINE_TRACE("Copying to : '%s'\n", wine_dbgstr_w(outname));
@@ -1091,11 +1191,17 @@ RETURN_CODE WCMD_copy(WCHAR * args)
                      thiscopy->binarycopy, destination->binarycopy, overwrite, prompt);
 
           if (!anyconcats && issamefile) {
+#ifdef __LIBERNT__
+            WCMD_output(WCMD_LoadMessage(WCMD_LNT_NOCOPYTOSELF));
+#else
             WCMD_output_asis(srcpath);
             WCMD_output_asis(L"\r\n");
             WCMD_output_stderr(WCMD_LoadMessage(WCMD_NOCOPYTOSELF));
+#endif
             return_code = ERROR_INVALID_FUNCTION;
+#ifndef __LIBERNT__
             want_numcopied = TRUE;
+#endif
             break;
           }
 
@@ -1109,10 +1215,27 @@ RETURN_CODE WCMD_copy(WCHAR * args)
           } else if (!overwrite) {
             DWORD attributes = GetFileAttributesW(outname);
             if (attributes != INVALID_FILE_ATTRIBUTES) {
+#ifdef __LIBERNT__
+              WCHAR promptname[MAX_PATH];
+              BOOL  all = FALSE;
+              BOOL  named;
+
+              if (!desttyped)
+                named = WCMD_get_fullpath(outname, ARRAY_SIZE(promptname), promptname, NULL);
+              else if (destisdirectory || appendfirstsource)
+                named = SUCCEEDED(StringCchPrintfW(promptname, ARRAY_SIZE(promptname), L"%s%s%s", desttyped,
+                                                   ends_with_backslash(desttyped) ? L"" : L"\\", srcname));
+              else
+                named = SUCCEEDED(StringCchCopyW(promptname, ARRAY_SIZE(promptname), desttyped));
+              overwrite = WCMD_ask_overwrite(named ? promptname : outname, &all);
+              if (all)
+                prompt = FALSE;
+#else
               WCHAR* question;
               question = WCMD_format_string(WCMD_LoadMessage(WCMD_OVERWRITE), outname);
               overwrite = WCMD_ask_confirm(question, FALSE, NULL);
               LocalFree(question);
+#endif
             }
             else overwrite = TRUE;
           }
@@ -1128,10 +1251,12 @@ RETURN_CODE WCMD_copy(WCHAR * args)
 
           /* Do the copy as appropriate */
           if (overwrite) {
+#ifndef __LIBERNT__
             if (displaynames) {
               WCMD_output_asis(srcpath);
               WCMD_output_asis(L"\r\n");
             }
+#endif
             if (anyconcats && issamefile) {
               /* behavior is as Unix 'touch' (change last-written time only) */
               HANDLE file = CreateFileW(srcpath, GENERIC_WRITE, FILE_SHARE_WRITE, NULL,
@@ -1155,7 +1280,11 @@ RETURN_CODE WCMD_copy(WCHAR * args)
               status = CopyFileW(srcpath, outname, FALSE);
             }
             if (!status) {
+#ifdef __LIBERNT__
+              WCMD_print_system_message(GetLastError());
+#else
               WCMD_print_error ();
+#endif
               return_code = ERROR_INVALID_FUNCTION;
             } else {
               WINE_TRACE("Copied successfully\n");
@@ -1177,19 +1306,39 @@ RETURN_CODE WCMD_copy(WCHAR * args)
                 }
               }
             }
-          } else if (prompt)
+          }
+#ifndef __LIBERNT__
+          else if (prompt)
               return_code = ERROR_INVALID_FUNCTION;
+#endif
         }
       } while (!srcisdevice && FindNextFileW(hff, &fd) != 0);
       if (!srcisdevice) FindClose (hff);
     } else {
       /* Error if the first file was not found */
       if (!anyconcats || !writtenoneconcat) {
+#ifdef __LIBERNT__
+        DWORD error = GetLastError();
+
+        if (havewildcards) {
+          WCMD_output_asis(thiscopy->name);
+          WCMD_output_asis(L" \r\n");
+          WCMD_print_system_message(error);
+        } else {
+          WCMD_write_system_message(error, TRUE);
+          stopped = TRUE;
+        }
+#else
         WCMD_print_error ();
+#endif
         return_code = ERROR_INVALID_FUNCTION;
       }
     }
 
+#ifdef __LIBERNT__
+    if (stopped)
+      break;
+#endif
     /* Step on to the next supplied source */
     thiscopy = thiscopy -> next;
   }
@@ -1202,12 +1351,20 @@ RETURN_CODE WCMD_copy(WCHAR * args)
     }
   }
 
+#ifdef __LIBERNT__
+  if (!stopped)
+    WCMD_output(WCMD_LoadMessage(WCMD_LNT_FILESCOPIED), numcopied);
+#else
   if (numcopied || want_numcopied) {
     WCMD_output(WCMD_LoadMessage(WCMD_NUMCOPIED), numcopied);
   }
+#endif
 
   /* Exit out of the routine, freeing any remaining allocated memory */
 exitreturn:
+#ifdef __LIBERNT__
+  free(desttyped);
+#endif
 
   thiscopy = sourcelist;
   while (thiscopy != NULL) {
@@ -1890,19 +2047,6 @@ RETURN_CODE WCMD_popd(void)
  */
 
 #ifdef __LIBERNT__
-static void WCMD_print_system_message(DWORD code)
-{
-  WCHAR *text = NULL;
-
-  WCMD_output_flush();
-  if (FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-                     NULL, code, 0, (WCHAR *)&text, 0, NULL))
-  {
-    WCMD_output_asis_stderr(text);
-    LocalFree(text);
-  }
-}
-
 static BOOL WCMD_move_force(void)
 {
   WCHAR copycmd[MAXSTRING];
@@ -1924,22 +2068,19 @@ static BOOL WCMD_move_force(void)
   return force;
 }
 
-static BOOL WCMD_move_one(const WCHAR *src, const WCHAR *dest, DWORD flags, BOOL *skipped)
+static BOOL WCMD_move_one(const WCHAR *src, const WCHAR *dest, DWORD flags, BOOL list, BOOL *force, BOOL *skipped)
 {
   *skipped = FALSE;
   if (GetFileAttributesW(dest) != INVALID_FILE_ATTRIBUTES && !WCMD_IsSameFile(src, dest)) {
-    if (!WCMD_move_force()) {
-      /* TODO: the Windows overwrite prompt "Overwrite %1? (Yes/No/All): " and its All answer */
-      WCHAR *question = WCMD_format_string(WCMD_LoadMessage(WCMD_OVERWRITE), dest);
-      BOOL ok = WCMD_ask_confirm(question, FALSE, NULL);
-
-      LocalFree(question);
-      if (!ok) {
-        *skipped = TRUE;
-        return TRUE;
-      }
+    if (!*force && !WCMD_ask_overwrite(dest, force)) {
+      *skipped = TRUE;
+      return TRUE;
     }
     flags |= MOVEFILE_REPLACE_EXISTING;
+  }
+  if (list) {
+    WCMD_output_asis(src);
+    WCMD_output_asis(L"\r\n");
   }
   return MoveFileExW(src, dest, flags);
 }
@@ -1957,7 +2098,7 @@ RETURN_CODE WCMD_move(void)
   WCHAR            src[MAX_PATH];
   WCHAR            dest[MAX_PATH];
   WCHAR           *filepart = NULL;
-  BOOL             wildcards, destisdir, sourceisdir = FALSE, skipped;
+  BOOL             wildcards, destisdir, sourceisdir = FALSE, skipped, force;
   DWORD            attribs, error, moved = 0;
 
   if (param1[0] == 0x00) {
@@ -2022,6 +2163,7 @@ RETURN_CODE WCMD_move(void)
   }
 
   errorlevel = NO_ERROR;
+  force = WCMD_move_force();
   *filepart = L'\0';
   for (entry = head; entry; entry = entry->next) {
     if (FAILED(StringCchPrintfW(src, ARRAY_SIZE(src), L"%s%s", input, entry->name)) ||
@@ -2031,11 +2173,7 @@ RETURN_CODE WCMD_move(void)
       errorlevel = ERROR_INVALID_FUNCTION;
       continue;
     }
-    if (wildcards) {
-      WCMD_output_asis(src);
-      WCMD_output_asis(L"\r\n");
-    }
-    if (!WCMD_move_one(src, dest, sourceisdir ? 0 : MOVEFILE_COPY_ALLOWED, &skipped)) {
+    if (!WCMD_move_one(src, dest, sourceisdir ? 0 : MOVEFILE_COPY_ALLOWED, wildcards, &force, &skipped)) {
       WCMD_print_system_message(GetLastError());
       errorlevel = ERROR_INVALID_FUNCTION;
     } else if (!skipped) {

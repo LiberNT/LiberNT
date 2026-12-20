@@ -247,6 +247,87 @@ CleanupDirs(VOID)
         RemoveTree(LogDir);
 }
 
+START_TEST(copy)
+{
+    CHAR Expected[(MAX_PATH + 16) * 11];
+    ULONG Index;
+
+    if (!SetupDirs("c"))
+        return;
+
+    WriteText("a.txt", "a\r\n");
+    CheckCmd("copy a.txt b.txt", NULL, "        1 file(s) copied.\r\n", "", 0);
+    ok(Exists("a.txt") && Exists("b.txt"), "copy a.txt b.txt did not copy\n");
+
+    WriteText("x.log", "x\r\n");
+    WriteText("y.log", "y\r\n");
+    MakeDir("sub");
+    CheckCmd("copy *.log sub", NULL, "x.log\r\ny.log\r\n        2 file(s) copied.\r\n", "", 0);
+    ok(Exists("sub\\x.log") && Exists("sub\\y.log"), "copy *.log sub did not copy\n");
+
+    MakeDir("dst");
+    CheckCmd("copy sub\\*.log dst", NULL, "sub\\x.log\r\nsub\\y.log\r\n        2 file(s) copied.\r\n", "", 0);
+
+    CheckCmd("copy a.txt+b.txt cat.txt", NULL, "a.txt\r\nb.txt\r\n        1 file(s) copied.\r\n", "", 0);
+
+    CheckCmd("copy missing.txt z.txt", NULL, "The system cannot find the file specified.\r\n", "", 1);
+    ok(!Exists("z.txt"), "copy of a missing file created z.txt\n");
+
+    CheckCmd("copy a.txt a.txt", NULL, "The file cannot be copied onto itself.\r\n        0 file(s) copied.\r\n", "", 1);
+
+    CheckCmd("copy a.txt nodir\\x.txt", NULL, "        0 file(s) copied.\r\n", "The system cannot find the path specified.\r\n", 1);
+
+    CheckCmd("copy /-Y a.txt b.txt", "n\r\n", "Overwrite b.txt? (Yes/No/All): n\r\n        0 file(s) copied.\r\n", "", 0);
+    CheckCmd("copy /-Y a.txt b.txt", "y\r\n", "Overwrite b.txt? (Yes/No/All): y\r\n        1 file(s) copied.\r\n", "", 0);
+    CheckCmd("copy /-Y a.txt b.txt", "x\r\nn\r\n",
+             "Overwrite b.txt? (Yes/No/All): x\r\nOverwrite b.txt? (Yes/No/All): n\r\n        0 file(s) copied.\r\n", "", 0);
+    CheckCmd("copy /-Y a.txt b.txt", NULL, "Overwrite b.txt? (Yes/No/All): \r\n        0 file(s) copied.\r\n", "", 0);
+    CheckCmd("copy a.txt b.txt", "n\r\n", "        1 file(s) copied.\r\n", "", 0);
+    CheckCmd("copy /-Y *.log sub", "a\r\n", "x.log\r\nOverwrite sub\\x.log? (Yes/No/All): a\r\ny.log\r\n        2 file(s) copied.\r\n", "", 0);
+
+    CheckCmd("copy /Y a.txt b.txt", NULL, "        1 file(s) copied.\r\n", "", 0);
+
+    MakeDir("ten");
+    for (Index = 0; Index < 10; Index++)
+    {
+        CHAR Name[16];
+
+        StringCbPrintfA(Name, sizeof(Name), "t%lu.dat", Index);
+        WriteText(Name, "t\r\n");
+    }
+    Expected[0] = ANSI_NULL;
+    for (Index = 0; Index < 10; Index++)
+    {
+        CHAR Line[32];
+
+        StringCbPrintfA(Line, sizeof(Line), "t%lu.dat\r\n", Index);
+        StringCbCatA(Expected, sizeof(Expected), Line);
+    }
+    StringCbCatA(Expected, sizeof(Expected), "       10 file(s) copied.\r\n");
+    CheckCmd("copy t*.dat ten", NULL, Expected, "", 0);
+
+    CheckCmd("copy /-Y a.txt b.txt", "yes\r\n", "Overwrite b.txt? (Yes/No/All): yes\r\n        1 file(s) copied.\r\n", "", 0);
+    CheckCmd("copy /-Y a.txt b.txt", "nope\r\n", "Overwrite b.txt? (Yes/No/All): nope\r\n        0 file(s) copied.\r\n", "", 0);
+    CheckCmd("copy x.log", NULL, "The file cannot be copied onto itself.\r\n        0 file(s) copied.\r\n", "", 1);
+    CheckCmd("copy *.log", NULL, "x.log\r\nThe file cannot be copied onto itself.\r\n        0 file(s) copied.\r\n", "", 1);
+    CheckCmd("copy sub dst", NULL, "sub\\x.log\r\nsub\\y.log\r\n        2 file(s) copied.\r\n", "", 0);
+    CheckCmd("copy sub one.txt", NULL, "sub\\x.log\r\nsub\\y.log\r\n        1 file(s) copied.\r\n", "", 0);
+    StringCbPrintfA(Expected, sizeof(Expected), "Overwrite %s\\x.log? (Yes/No/All): n\r\n        0 file(s) copied.\r\n", WorkDir);
+    CheckCmd("copy /-Y sub\\x.log", "n\r\n", Expected, "", 0);
+    CheckCmd("copy /-Y sub\\x.log dst\\", "n\r\n", "Overwrite dst\\x.log? (Yes/No/All): n\r\n        0 file(s) copied.\r\n", "", 0);
+    CheckCmd("copy missing*.txt z.txt", NULL, "missing*.txt \r\n        0 file(s) copied.\r\n", "The system cannot find the file specified.\r\n", 1);
+    CheckCmd("copy missing*.txt sub", NULL, "missing*.txt \r\n        0 file(s) copied.\r\n", "The system cannot find the file specified.\r\n", 1);
+    CheckCmd("copy missing*.txt", NULL, "missing*.txt \r\n        0 file(s) copied.\r\n", "The system cannot find the file specified.\r\n", 1);
+    CheckCmd("copy /-Y *.log sub", "n\r\ny\r\n",
+             "x.log\r\nOverwrite sub\\x.log? (Yes/No/All): n\r\ny.log\r\nOverwrite sub\\y.log? (Yes/No/All): y\r\n        1 file(s) copied.\r\n", "", 0);
+    CheckCmd("copy a.txt+missing.txt cat2.txt", NULL, "a.txt\r\n        1 file(s) copied.\r\n", "", 0);
+    CheckCmd("copy missing.txt+a.txt cat3.txt", NULL, "The system cannot find the file specified.\r\n", "", 1);
+    ok(!Exists("cat3.txt"), "copy missing.txt+a.txt created cat3.txt\n");
+
+cleanup:
+    CleanupDirs();
+}
+
 START_TEST(move)
 {
     CHAR Expected[(MAX_PATH + 16) * 11];
@@ -269,6 +350,24 @@ START_TEST(move)
     CheckCmd("move *.log sub", NULL, Expected, "", 0);
     ok(!Exists("x.log") && Exists("sub\\x.log") && Exists("sub\\y.log"), "move *.log sub did not move\n");
 
+    MakeDir("mvd");
+    WriteText("mvd\\p.txt", "p\r\n");
+    WriteText("mvd\\q.txt", "q\r\n");
+    WriteText("p.txt", "p\r\n");
+    WriteText("q.txt", "q\r\n");
+    StringCbPrintfA(Expected, sizeof(Expected),
+                    "Overwrite %s\\p.txt? (Yes/No/All): a\r\n%s\\mvd\\p.txt\r\n%s\\mvd\\q.txt\r\n        2 file(s) moved.\r\n",
+                    WorkDir, WorkDir, WorkDir);
+    CheckCmd("move /-Y mvd\\*.txt .", "a\r\n", Expected, "", 0);
+    ok(!Exists("mvd\\p.txt") && !Exists("mvd\\q.txt"), "move /-Y answered all left files behind\n");
+    WriteText("mvd\\p.txt", "p\r\n");
+    WriteText("mvd\\q.txt", "q\r\n");
+    StringCbPrintfA(Expected, sizeof(Expected),
+                    "Overwrite %s\\p.txt? (Yes/No/All): n\r\nOverwrite %s\\q.txt? (Yes/No/All): y\r\n%s\\mvd\\q.txt\r\n        1 file(s) moved.\r\n",
+                    WorkDir, WorkDir, WorkDir);
+    CheckCmd("move /-Y mvd\\*.txt .", "n\r\ny\r\n", Expected, "", 0);
+    ok(Exists("mvd\\p.txt") && !Exists("mvd\\q.txt"), "move /-Y answered no then yes moved the wrong files\n");
+
     MakeDir("d1");
     CheckCmd("move d1 d2", NULL, "        1 dir(s) moved.\r\n", "", 0);
     ok(!Exists("d1") && Exists("d2"), "move d1 d2 did not rename\n");
@@ -281,6 +380,16 @@ START_TEST(move)
     CheckCmd("move /Y c.txt e.txt", NULL, "        1 file(s) moved.\r\n", "", 0);
     ok(!Exists("c.txt") && Exists("e.txt"), "move /Y c.txt e.txt did not replace\n");
 
+    WriteText("c.txt", "c\r\n");
+    StringCbPrintfA(Expected, sizeof(Expected), "Overwrite %s\\e.txt? (Yes/No/All): n\r\n        0 file(s) moved.\r\n", WorkDir);
+    CheckCmd("move /-Y c.txt e.txt", "n\r\n", Expected, "", 0);
+    ok(Exists("c.txt"), "move /-Y answered no moved c.txt\n");
+    CheckCmd("move c.txt e.txt", "n\r\n", "        1 file(s) moved.\r\n", "", 0);
+    ok(!Exists("c.txt") && Exists("e.txt"), "move c.txt e.txt did not replace\n");
+    WriteText("c.txt", "c\r\n");
+    StringCbPrintfA(Expected, sizeof(Expected), "Overwrite %s\\e.txt? (Yes/No/All): y\r\n        1 file(s) moved.\r\n", WorkDir);
+    CheckCmd("move /-Y c.txt e.txt", "y\r\n", Expected, "", 0);
+    ok(!Exists("c.txt") && Exists("e.txt"), "move /-Y answered yes did not move c.txt\n");
     WriteText("c.txt", "c\r\n");
 
     CheckCmd("move c.txt c.txt", NULL, "        1 file(s) moved.\r\n", "", 0);

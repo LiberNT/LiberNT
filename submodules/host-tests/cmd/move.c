@@ -98,9 +98,17 @@ FindNextFileW(HANDLE Search, WIN32_FIND_DATAW *Data)
 }
 
 static BOOL
-WCMD_move_one(const WCHAR *Source, const WCHAR *Dest, DWORD Flags, BOOL *Skipped)
+WCMD_move_force(void)
+{
+    return FALSE;
+}
+
+static BOOL
+WCMD_move_one(const WCHAR *Source, const WCHAR *Dest, DWORD Flags, BOOL List, BOOL *Force, BOOL *Skipped)
 {
     CHECK(Flags == MOVEFILE_COPY_ALLOWED);
+    CHECK(List);
+    CHECK(!*Force);
     CHECK(!wcscmp(Source, Moves ? L"b.log" : L"a.log"));
     if (Case >= Directory)
         CHECK(!wcscmp(Dest, Moves ? L"out\\b.log" : L"out\\a.log"));
