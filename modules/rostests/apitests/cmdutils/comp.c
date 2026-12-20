@@ -16,6 +16,12 @@ typedef struct _COMP_TEST
     PCSTR Errors;
 } COMP_TEST;
 
+typedef struct _COMP_FILE
+{
+    PCWSTR Name;
+    PCSTR Text;
+} COMP_FILE;
+
 static WCHAR Folder[MAX_PATH];
 static CHAR Shown[2][8192];
 
@@ -44,6 +50,53 @@ Visible(ULONG Slot, PCSTR Text)
     return Target;
 }
 
+static BOOL
+MakeData(PCWSTR Name, const VOID *Data, DWORD Size)
+{
+    HANDLE File;
+    DWORD Written = 0;
+    BOOL Made;
+
+    File = CreateFileW(Name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    Made = File != INVALID_HANDLE_VALUE && WriteFile(File, Data, Size, &Written, NULL) && Written == Size;
+    if (File != INVALID_HANDLE_VALUE)
+        Made = CloseHandle(File) && Made;
+    ok(Made, "%ls was not written: %lu\n", Name, GetLastError());
+    return Made;
+}
+
+static BOOL
+MakeFiles(const COMP_FILE *Files, ULONG Count)
+{
+    BOOL Made;
+    ULONG Index;
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        if (Files[Index].Text)
+        {
+            Made = MakeData(Files[Index].Name, Files[Index].Text, (DWORD)strlen(Files[Index].Text));
+        }
+        else
+        {
+            Made = CreateDirectoryW(Files[Index].Name, NULL);
+            ok(Made, "%ls was not created: %lu\n", Files[Index].Name, GetLastError());
+        }
+        if (!Made)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL
+MarkOffline(PCWSTR Name, BOOL Offline)
+{
+    BOOL Done = SetFileAttributesW(Name, Offline ? FILE_ATTRIBUTE_OFFLINE : FILE_ATTRIBUTE_NORMAL);
+
+    ok(Done, "cannot change the attributes of %ls: %lu\n", Name, GetLastError());
+    return Done;
+}
+
 static VOID
 RunCases(const COMP_TEST *Tests, ULONG Count)
 {
@@ -68,7 +121,7 @@ RunCases(const COMP_TEST *Tests, ULONG Count)
     }
 }
 
-static VOID
+static BOOL
 TestCompare(VOID)
 {
     static const COMP_TEST Tests[] =
@@ -207,27 +260,23 @@ TestCompare(VOID)
           "Name of second file to compare: Option: Compare more files (Y/N) ? " },
     };
 
-    CreateTestFile(Folder, L"same1.txt", "alpha\r\nbeta\r\n");
-    CreateTestFile(Folder, L"same2.txt", "alpha\r\nbeta\r\n");
-    CreateTestFile(Folder, L"one.txt", "alpha\r\nbetA\r\n");
-    CreateTestFile(Folder, L"long.txt", "short");
-    CreateTestFile(Folder, L"many1.txt", "0123456789AB");
-    CreateTestFile(Folder, L"many2.txt", "abcdefghijkl");
-    CreateTestFile(Folder, L"lines1.txt", "l1\r\nl2\r\nl3\r\n");
-    CreateTestFile(Folder, L"lines2.txt", "l1\r\nX2\r\nl3\r\n");
-    CreateTestFile(Folder, L"lines3.txt", "l1\r\nl2\r\n");
-    CreateTestFile(Folder, L"empty.txt", "");
-    CreateTestFile(Folder, L"empty2.txt", "");
-    CreateTestFile(Folder, L"w1", NULL);
-    CreateTestFile(Folder, L"w1\\x.txt", "x\r\n");
-    CreateTestFile(Folder, L"w1\\y.txt", "y\r\n");
-    CreateTestFile(Folder, L"w2", NULL);
-    CreateTestFile(Folder, L"w2\\x.txt", "x\r\n");
-    CreateTestFile(Folder, L"w2\\y.txt", "Y\r\n");
+    static const COMP_FILE Files[] =
+    {
+        { L"same1.txt", "alpha\r\nbeta\r\n" }, { L"same2.txt", "alpha\r\nbeta\r\n" },
+        { L"one.txt", "alpha\r\nbetA\r\n" }, { L"long.txt", "short" }, { L"many1.txt", "0123456789AB" },
+        { L"many2.txt", "abcdefghijkl" }, { L"lines1.txt", "l1\r\nl2\r\nl3\r\n" },
+        { L"lines2.txt", "l1\r\nX2\r\nl3\r\n" }, { L"lines3.txt", "l1\r\nl2\r\n" },
+        { L"empty.txt", "" }, { L"empty2.txt", "" }, { L"w1", NULL }, { L"w1\\x.txt", "x\r\n" },
+        { L"w1\\y.txt", "y\r\n" }, { L"w2", NULL }, { L"w2\\x.txt", "x\r\n" }, { L"w2\\y.txt", "Y\r\n" },
+    };
+
+    if (!MakeFiles(Files, ARRAYSIZE(Files)))
+        return FALSE;
     RunCases(Tests, ARRAYSIZE(Tests));
+    return TRUE;
 }
 
-static VOID
+static BOOL
 TestSetsAndAnswers(VOID)
 {
     static const COMP_TEST Tests[] =
@@ -339,36 +388,33 @@ TestSetsAndAnswers(VOID)
           "Comparing lf1.txt and lf2.txt...\r\nCompare error at LINE 1\r\nfile1 = 6C\r\nfile2 = 58\r\n",
           "" },
     };
+    static const COMP_FILE Files[] =
+    {
+        { L"off.txt", "alpha\r\nbeta\r\n" }, { L"off", NULL }, { L"off\\x.txt", "x\r\n" }, { L"off\\y.txt", "y\r\n" },
+        { L"tab1.txt", "a\tb\r\n" }, { L"tab2.txt", "a\nb\r\n" }, { L"lf1.txt", "l1\nl2\nl3\n" },
+        { L"lf2.txt", "l1\nl2\nX3\n" },
+    };
     BYTE Big[300];
-    HANDLE File;
-    DWORD Written;
     ULONG Index;
+    BOOL Ready;
 
-    CreateTestFile(Folder, L"off.txt", "alpha\r\nbeta\r\n");
-    SetFileAttributesW(L"off.txt", FILE_ATTRIBUTE_OFFLINE);
-    CreateTestFile(Folder, L"off", NULL);
-    CreateTestFile(Folder, L"off\\x.txt", "x\r\n");
-    CreateTestFile(Folder, L"off\\y.txt", "y\r\n");
-    SetFileAttributesW(L"off\\x.txt", FILE_ATTRIBUTE_OFFLINE);
-    CreateTestFile(Folder, L"tab1.txt", "a\tb\r\n");
-    CreateTestFile(Folder, L"tab2.txt", "a\nb\r\n");
-    CreateTestFile(Folder, L"lf1.txt", "l1\nl2\nl3\n");
-    CreateTestFile(Folder, L"lf2.txt", "l1\nl2\nX3\n");
     for (Index = 0; Index < ARRAYSIZE(Big); ++Index)
         Big[Index] = (BYTE)Index;
-    File = CreateFileW(L"big1.bin", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    WriteFile(File, Big, sizeof(Big), &Written, NULL);
-    CloseHandle(File);
+    if (!MakeFiles(Files, ARRAYSIZE(Files)) || !MakeData(L"big1.bin", Big, sizeof(Big)))
+        return FALSE;
     Big[0x12A] = 0xFF;
-    File = CreateFileW(L"big2.bin", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    WriteFile(File, Big, sizeof(Big), &Written, NULL);
-    CloseHandle(File);
-    RunCases(Tests, ARRAYSIZE(Tests));
-    SetFileAttributesW(L"off.txt", FILE_ATTRIBUTE_NORMAL);
-    SetFileAttributesW(L"off\\x.txt", FILE_ATTRIBUTE_NORMAL);
+    if (!MakeData(L"big2.bin", Big, sizeof(Big)) || !MarkOffline(L"off.txt", TRUE))
+        return FALSE;
+    Ready = MarkOffline(L"off\\x.txt", TRUE);
+    if (Ready)
+    {
+        RunCases(Tests, ARRAYSIZE(Tests));
+        Ready = MarkOffline(L"off\\x.txt", FALSE);
+    }
+    return MarkOffline(L"off.txt", FALSE) && Ready;
 }
 
-static VOID
+static BOOL
 TestCountsAndLineEnds(VOID)
 {
     static const COMP_TEST Tests[] =
@@ -462,26 +508,20 @@ TestCountsAndLineEnds(VOID)
           "file1 = a\r\nfile2 = A\r\nn\r\n",
           "Name of second file to compare: Option: Option: Compare more files (Y/N) ? " },
     };
-    BYTE Low[1];
-    HANDLE File;
-    DWORD Written;
+    static const COMP_FILE Files[] =
+    {
+        { L"empty", NULL }, { L"cr1.txt", "l1\rl2\rX3\r" }, { L"cr2.txt", "l1\rl2\rl3\r" },
+        { L"mix1.txt", "l1\r\nl2\nX3\r\n" }, { L"mix2.txt", "l1\r\nl2\nl3\r\n" },
+    };
+    static const BYTE Low1 = 0x05, Low2 = 0x0F;
 
-    CreateTestFile(Folder, L"empty", NULL);
-    CreateTestFile(Folder, L"cr1.txt", "l1\rl2\rX3\r");
-    CreateTestFile(Folder, L"cr2.txt", "l1\rl2\rl3\r");
-    CreateTestFile(Folder, L"mix1.txt", "l1\r\nl2\nX3\r\n");
-    CreateTestFile(Folder, L"mix2.txt", "l1\r\nl2\nl3\r\n");
-    Low[0] = 0x05;
-    File = CreateFileW(L"lo1.bin", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    WriteFile(File, Low, sizeof(Low), &Written, NULL);
-    CloseHandle(File);
-    Low[0] = 0x0F;
-    File = CreateFileW(L"lo2.bin", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    WriteFile(File, Low, sizeof(Low), &Written, NULL);
-    CloseHandle(File);
-    SetFileAttributesW(L"off.txt", FILE_ATTRIBUTE_OFFLINE);
+    if (!MakeFiles(Files, ARRAYSIZE(Files)) ||
+        !MakeData(L"lo1.bin", &Low1, sizeof(Low1)) ||
+        !MakeData(L"lo2.bin", &Low2, sizeof(Low2)) ||
+        !MarkOffline(L"off.txt", TRUE))
+        return FALSE;
     RunCases(Tests, ARRAYSIZE(Tests));
-    SetFileAttributesW(L"off.txt", FILE_ATTRIBUTE_NORMAL);
+    return MarkOffline(L"off.txt", FALSE);
 }
 
 static VOID
@@ -547,18 +587,7 @@ TestRepeatedSwitches(VOID)
     RunCases(Tests, ARRAYSIZE(Tests));
 }
 
-static VOID
-WriteBytes(PCWSTR Name, BYTE Value)
-{
-    HANDLE File;
-    DWORD Written;
-
-    File = CreateFileW(Name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    WriteFile(File, &Value, sizeof(Value), &Written, NULL);
-    CloseHandle(File);
-}
-
-static VOID
+static BOOL
 TestLineTotalsAndNames(VOID)
 {
     static const COMP_TEST Tests[] =
@@ -640,9 +669,6 @@ TestLineTotalsAndNames(VOID)
           "Comparing same1.txt and one.txt...\r\nCompare error at OFFSET A\r\nfile1 = 61\r\n"
           "file2 = 41\r\n",
           "Compare more files (Y/N) ? " },
-        { L"hi1.bin hi2.bin /M /A", NULL, 1,
-          "Comparing hi1.bin and hi2.bin...\r\nCompare error at OFFSET 0\r\nfile1 = T\r\nfile2 = A\r\n",
-          "" },
         { L"z1.bin z2.bin /M /A", NULL, 1,
           "Comparing z1.bin and z2.bin...\r\nCompare error at OFFSET 0\r\nfile1 = \r\nfile2 = A\r\n",
           "" },
@@ -677,17 +703,21 @@ TestLineTotalsAndNames(VOID)
           "" },
     };
 
-    CreateTestFile(Folder, L"sp ace.txt", "alpha\r\nbeta\r\n");
-    CreateTestFile(Folder, L"nl1.txt", "a\r\nb");
-    CreateTestFile(Folder, L"nl2.txt", "a\r\nb");
-    WriteBytes(L"hi1.bin", 0xE9);
-    WriteBytes(L"hi2.bin", 0x41);
-    WriteBytes(L"z1.bin", 0x00);
-    WriteBytes(L"z2.bin", 0x41);
+    static const COMP_FILE Files[] =
+    {
+        { L"sp ace.txt", "alpha\r\nbeta\r\n" }, { L"nl1.txt", "a\r\nb" }, { L"nl2.txt", "a\r\nb" },
+    };
+    static const BYTE Zero = 0x00, Letter = 0x41;
+
+    if (!MakeFiles(Files, ARRAYSIZE(Files)) ||
+        !MakeData(L"z1.bin", &Zero, sizeof(Zero)) ||
+        !MakeData(L"z2.bin", &Letter, sizeof(Letter)))
+        return FALSE;
     RunCases(Tests, ARRAYSIZE(Tests));
+    return TRUE;
 }
 
-static VOID
+static BOOL
 TestPromptOptions(VOID)
 {
     static const COMP_TEST Tests[] =
@@ -772,6 +802,34 @@ TestPromptOptions(VOID)
           "" },
         { L"w3\\* w2 /M", NULL, 0, "Comparing w3\\x.txt and w2\\x.txt...\r\nFiles compare OK\r\n\r\n", "" },
         { L"w3 w2 /M", NULL, 0, "Comparing w3\\x.txt and w2\\x.txt...\r\nFiles compare OK\r\n\r\n", "" },
+        { L"same1.txt", "one.txt\n\nn\n", 1,
+          "one.txt\r\n\r\nComparing same1.txt and one.txt...\r\nCompare error at OFFSET A\r\n"
+          "file1 = 61\r\nfile2 = 41\r\nn\r\n",
+          "Name of second file to compare: Option: Compare more files (Y/N) ? " },
+        { L"same1.txt one.txt /M /N=1 /C", NULL, 0,
+          "Comparing same1.txt and one.txt...\r\nFiles compare OK\r\n\r\n",
+          "" },
+    };
+
+    static const COMP_FILE Files[] =
+    {
+        { L"nb1.txt", "l1\r\nl2" }, { L"w3", NULL }, { L"w3\\sub", NULL }, { L"w3\\x.txt", "x\r\n" },
+    };
+
+    if (!MakeFiles(Files, ARRAYSIZE(Files)))
+        return FALSE;
+    RunCases(Tests, ARRAYSIZE(Tests));
+    return TRUE;
+}
+
+static BOOL
+TestCodePages(VOID)
+{
+    static const COMP_TEST Tests[] =
+    {
+        { L"hi1.bin hi2.bin /M /A", NULL, 1,
+          "Comparing hi1.bin and hi2.bin...\r\nCompare error at OFFSET 0\r\nfile1 = T\r\nfile2 = A\r\n",
+          "" },
         { L"\x00e9.txt same1.txt /M", NULL, 0, "Comparing \351.txt and same1.txt...\r\nFiles compare OK\r\n\r\n", "" },
         { L"", "\xe9.txt\r\nsame1.txt\r\n\r\nn\r\n", 2,
           "T.txt\r\nsame1.txt\r\n\r\nCan't find/open file: T.txt\r\n\r\nn\r\n",
@@ -782,21 +840,21 @@ TestPromptOptions(VOID)
           "n\r\n",
           "Name of first file to compare: Name of second file to compare: Option: "
           "Compare more files (Y/N) ? " },
-        { L"same1.txt", "one.txt\n\nn\n", 1,
-          "one.txt\r\n\r\nComparing same1.txt and one.txt...\r\nCompare error at OFFSET A\r\n"
-          "file1 = 61\r\nfile2 = 41\r\nn\r\n",
-          "Name of second file to compare: Option: Compare more files (Y/N) ? " },
-        { L"same1.txt one.txt /M /N=1 /C", NULL, 0,
-          "Comparing same1.txt and one.txt...\r\nFiles compare OK\r\n\r\n",
-          "" },
     };
+    static const COMP_FILE Files[] = { { L"\x00e9.txt", "alpha\r\nbeta\r\n" } };
+    static const BYTE Theta = 0xE9, Letter = 0x41;
 
-    CreateTestFile(Folder, L"nb1.txt", "l1\r\nl2");
-    CreateTestFile(Folder, L"w3", NULL);
-    CreateTestFile(Folder, L"w3\\sub", NULL);
-    CreateTestFile(Folder, L"w3\\x.txt", "x\r\n");
-    CreateTestFile(Folder, L"\x00e9.txt", "alpha\r\nbeta\r\n");
+    if (GetACP() != 1252 || GetOEMCP() != 437)
+    {
+        skip("These bytes are for ANSI code page 1252 and OEM code page 437, not %u and %u\n", GetACP(), GetOEMCP());
+        return TRUE;
+    }
+    if (!MakeFiles(Files, ARRAYSIZE(Files)) ||
+        !MakeData(L"hi1.bin", &Theta, sizeof(Theta)) ||
+        !MakeData(L"hi2.bin", &Letter, sizeof(Letter)))
+        return FALSE;
     RunCases(Tests, ARRAYSIZE(Tests));
+    return TRUE;
 }
 
 static VOID
@@ -815,7 +873,7 @@ TestHelp(VOID)
 
     for (Index = 0; Index < ARRAYSIZE(Arguments); ++Index)
     {
-        Result = RunTool(L"comp", Arguments[Index], NULL);
+        ok(RunToolBounded(L"comp", Arguments[Index], NULL, FALSE, &Result), "comp %ls did not end\n", Arguments[Index]);
         ok(Result == 2, "comp %ls returned %lu\n", Arguments[Index], Result);
         ok(!Errors[0], "comp %ls reported '%s'\n", Arguments[Index], Visible(1, Errors));
         if (!IsEnglish())
@@ -830,16 +888,23 @@ TestHelp(VOID)
 
 START_TEST(comp)
 {
+    WCHAR Current[MAX_PATH] = L"";
+    DWORD Length;
+    BOOL Entered;
+
     if (!CreateTestFolder(Folder))
         return;
     EnterTestFolder(Folder);
-    TestCompare();
-    TestSetsAndAnswers();
-    TestCountsAndLineEnds();
-    TestRepeatedSwitches();
-    TestLineTotalsAndNames();
-    TestPromptOptions();
-    TestHelp();
+    Length = GetCurrentDirectoryW(ARRAYSIZE(Current), Current);
+    Entered = Length && Length < ARRAYSIZE(Current) && !_wcsicmp(Current, Folder);
+    ok(Entered, "The current folder is '%ls', not '%ls'\n", Current, Folder);
+    /* Later groups reuse files prepared by the earlier ones. */
+    if (Entered && TestCompare() && TestSetsAndAnswers() && TestCountsAndLineEnds())
+    {
+        TestRepeatedSwitches();
+        if (TestLineTotalsAndNames() && TestPromptOptions() && TestCodePages())
+            TestHelp();
+    }
     LeaveTestFolder();
     DeleteTestFolder(Folder);
 }
