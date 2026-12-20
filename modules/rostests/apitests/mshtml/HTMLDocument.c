@@ -2964,3 +2964,19 @@ START_TEST(DocumentChildRemoval)
                          "tree changes and the page's remove method");
     CoUninitialize();
 }
+
+START_TEST(DocumentParserBody)
+{
+    static const CHAR Page[] =
+        "<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=11'>"
+        "<script>var result = [document.body === null, document.getElementsByTagName('body').length];</script>"
+        "</head><body id='main'><div id='content'></div></body></html>";
+    static const WCHAR Script[] =
+        L"result.push(document.getElementsByTagName('body').length, document.body.id,"
+        L"            document.body === document.getElementById('content').parentNode);"
+        L"document.title = result.join('|');";
+
+    CoInitialize(NULL);
+    CheckPageScriptTitle(Page, Script, L"true|0|1|main|true", "document.body before and after the body start tag");
+    CoUninitialize();
+}

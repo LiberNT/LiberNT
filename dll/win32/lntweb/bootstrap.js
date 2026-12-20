@@ -1196,13 +1196,12 @@
                 Object.defineProperty(document, "head", { configurable: true,
                     get: () => document.documentElement ? head.get.call(document) : null });
         }
-        const pageBody = () => [...document.documentElement.children].find(e => e.localName === "body" || e.localName === "frameset");
-        /* the reader of the DOM library makes the body that the page does not have */
+        const pageBody = () => document.documentElement &&
+            [...document.documentElement.children].find(e => e.localName === "body" || e.localName === "frameset") || null;
+        /* The DOM library creates a missing body on read. Only do that for the initial parse. */
         if (!noElement && !pageBody())
             document.body;
-        if (noElement || pageBody().localName === "frameset")
-            Object.defineProperty(document, "body", { configurable: true, get: () => document.documentElement &&
-                [...document.documentElement.children].find(e => e.localName === "body" || e.localName === "frameset") || null });
+        Object.defineProperty(document, "body", { configurable: true, get: pageBody });
         if (blankPage && document.body)
             document.body.remove();
 
