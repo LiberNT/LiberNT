@@ -34,6 +34,7 @@ extern void func_SparseVolumeFlag(void);
 extern void func_WriteTime(void);
 extern void func_DirectoryTime(void);
 extern void func_ArchiveAttribute(void);
+extern void func_SettableAttributes(void);
 extern void func_ShortNameDelete(void);
 extern void func_ShortNameReplace(void);
 extern void func_ShortNameReuse(void);
@@ -74,6 +75,7 @@ const struct test winetest_testlist[] =
     { "WriteTime", func_WriteTime },
     { "DirectoryTime", func_DirectoryTime },
     { "ArchiveAttribute", func_ArchiveAttribute },
+    { "SettableAttributes", func_SettableAttributes },
     { "ShortNameDelete", func_ShortNameDelete },
     { "ShortNameReplace", func_ShortNameReplace },
     { "ShortNameReuse", func_ShortNameReuse },
