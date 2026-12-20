@@ -687,6 +687,51 @@ NtGdiRemoveFontResourceW(
     return Result;
 }
 
+#define W32K_FONTDIR_SIZE 251
+
+ULONG
+APIENTRY
+NtGdiMakeFontDir(
+    _In_ FLONG Embed,
+    _Out_writes_bytes_(Size) PBYTE Buffer,
+    _In_ UINT Size,
+    _In_reads_bytes_(PathSize) LPWSTR Path,
+    _In_ UINT PathSize)
+{
+    UCHAR FontDir[W32K_FONTDIR_SIZE];
+    NTSTATUS Status = STATUS_SUCCESS;
+    WCHAR *Captured;
+    ULONG Result;
+
+    if (Buffer == NULL || Path == NULL || Size < W32K_FONTDIR_SIZE || PathSize <= sizeof(WCHAR) ||
+        PathSize > UNICODE_STRING_MAX_BYTES || (PathSize % sizeof(WCHAR)) != 0)
+        return 0;
+    Captured = W32kFontAlloc(PathSize, FALSE);
+    if (Captured == NULL)
+        return 0;
+    _SEH2_TRY
+    {
+        ProbeForRead(Path, PathSize, sizeof(WCHAR));
+        RtlCopyMemory(Captured, Path, PathSize);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kFontFree(Captured);
+        return 0;
+    }
+    W32kFontEnsureLoaded();
+    Result = GreMakeFontDir(Embed, FontDir, sizeof(FontDir), Captured, PathSize);
+    W32kFontFree(Captured);
+    if (Result != 0 && !W32kFontCopyOut(Buffer, FontDir, sizeof(FontDir), 1))
+        Result = 0;
+    return Result;
+}
+
 HANDLE
 APIENTRY
 NtGdiAddFontMemResourceEx(

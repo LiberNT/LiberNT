@@ -556,6 +556,37 @@ NtGdiCreatePatternBrushInternal(
     return Brush;
 }
 
+HBRUSH
+APIENTRY
+NtGdiCreateDIBBrush(
+    _In_reads_bytes_(Size) PVOID Data,
+    _In_ FLONG Usage,
+    _In_ UINT Size,
+    _In_ BOOL Is8x8,
+    _In_ BOOL Pen,
+    _In_ PVOID Client)
+{
+    PW32K_BITMAP Pattern;
+    HBITMAP Bitmap;
+    HBRUSH Brush;
+
+    UNREFERENCED_PARAMETER(Size);
+    UNREFERENCED_PARAMETER(Is8x8);
+    if (Data == NULL)
+        return NULL;
+    Bitmap = W32kCreatePackedDibBitmap(Data, Usage);
+    if (Bitmap == NULL)
+        return NULL;
+    Pattern = W32kReferenceBitmap(Bitmap);
+    W32kDeleteGdiHandle(Bitmap, W32kGdiTypeBitmap);
+    if (Pattern == NULL)
+        return NULL;
+    Brush = W32kCreateBrush(BS_DIBPATTERN, Usage, (ULONG_PTR)Client, Pattern, Pen);
+    if (Brush == NULL)
+        W32kDereferenceGdiObject(Pattern);
+    return Brush;
+}
+
 static
 HPEN
 W32kCreatePen(

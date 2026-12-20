@@ -375,3 +375,6 @@
 @ stdcall NtGdiUpdateColors(ptr)
 @ stdcall NtGdiAddFontMemResourceEx(ptr long ptr long ptr)
 @ stdcall NtGdiRemoveFontMemResourceEx(ptr)
+@ stdcall NtGdiCreateDIBBrush(ptr long long long long ptr)
+@ stdcall NtGdiIcmBrushInfo(ptr ptr ptr ptr ptr ptr ptr long)
+@ stdcall NtGdiMakeFontDir(long ptr long ptr long)

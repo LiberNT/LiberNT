@@ -4821,6 +4821,110 @@ UINT font_init(void)
     return dpi;
 }
 
+#pragma pack(push,1)
+struct fontdir
+{
+    WORD   num_of_resources;
+    WORD   res_id;
+    WORD   dfVersion;
+    DWORD  dfSize;
+    CHAR   dfCopyright[60];
+    WORD   dfType;
+    WORD   dfPoints;
+    WORD   dfVertRes;
+    WORD   dfHorizRes;
+    WORD   dfAscent;
+    WORD   dfInternalLeading;
+    WORD   dfExternalLeading;
+    BYTE   dfItalic;
+    BYTE   dfUnderline;
+    BYTE   dfStrikeOut;
+    WORD   dfWeight;
+    BYTE   dfCharSet;
+    WORD   dfPixWidth;
+    WORD   dfPixHeight;
+    BYTE   dfPitchAndFamily;
+    WORD   dfAvgWidth;
+    WORD   dfMaxWidth;
+    BYTE   dfFirstChar;
+    BYTE   dfLastChar;
+    BYTE   dfDefaultChar;
+    BYTE   dfBreakChar;
+    WORD   dfWidthBytes;
+    DWORD  dfDevice;
+    DWORD  dfFace;
+    DWORD  dfReserved;
+    CHAR   szDeviceName;
+    CHAR   szFaceName[0x85];
+};
+C_ASSERT( sizeof(struct fontdir) == 251 );
+#pragma pack(pop)
+
+/*************************************************************************
+ *             NtGdiMakeFontDir   (win32u.@)
+ */
+ULONG GreMakeFontDir( DWORD embed, BYTE *buffer, UINT size, const WCHAR *path, UINT len )
+{
+    UINT pos = 0;
+    struct gdi_font *font;
+    struct fontdir fontdir =
+    {
+        .num_of_resources = 1,
+        .dfVersion        = 0x200,
+        .dfSize           = offsetof( struct fontdir, szFaceName[LF_FACESIZE - 1] ),
+        .dfCopyright      = "LiberNT fontdir",
+        .dfType           = 0x4003 | (embed ? 0x80 : 0),
+        .dfVertRes        = 72,
+        .dfHorizRes       = 72,
+        .dfFace           = offsetof( struct fontdir, szFaceName ),
+    };
+
+    if (size < sizeof(fontdir)) return 0;
+    if (len <= sizeof(WCHAR)) return 0;
+    if (path[len / sizeof(WCHAR) - 1]) return 0;
+    if (wcslen( path ) != len / sizeof(WCHAR) - 1) return 0;
+    if (!font_funcs) return 0;
+
+    W32kFontLock( &font_lock );
+    font = alloc_gdi_font( path, NULL, 0 );
+    if (font)
+    {
+        font->lf.lfHeight = 100;
+        if (font_funcs->load_font( font ) && font_funcs->set_outline_text_metrics( font ) &&
+            (font->otm.otmTextMetrics.tmPitchAndFamily & TMPF_TRUETYPE))
+        {
+            fontdir.dfPoints          = font->otm.otmEMSquare;
+            fontdir.dfAscent          = font->otm.otmTextMetrics.tmAscent;
+            fontdir.dfInternalLeading = font->otm.otmTextMetrics.tmInternalLeading;
+            fontdir.dfExternalLeading = font->otm.otmTextMetrics.tmExternalLeading;
+            fontdir.dfItalic          = font->otm.otmTextMetrics.tmItalic;
+            fontdir.dfUnderline       = font->otm.otmTextMetrics.tmUnderlined;
+            fontdir.dfStrikeOut       = font->otm.otmTextMetrics.tmStruckOut;
+            fontdir.dfWeight          = font->otm.otmTextMetrics.tmWeight;
+            fontdir.dfCharSet         = font->otm.otmTextMetrics.tmCharSet;
+            fontdir.dfPixHeight       = font->otm.otmTextMetrics.tmHeight;
+            fontdir.dfPitchAndFamily  = font->otm.otmTextMetrics.tmPitchAndFamily;
+            fontdir.dfAvgWidth        = font->otm.otmTextMetrics.tmAveCharWidth;
+            fontdir.dfMaxWidth        = font->otm.otmTextMetrics.tmMaxCharWidth;
+            fontdir.dfFirstChar       = font->otm.otmTextMetrics.tmFirstChar;
+            fontdir.dfLastChar        = font->otm.otmTextMetrics.tmLastChar;
+            fontdir.dfDefaultChar     = font->otm.otmTextMetrics.tmDefaultChar;
+            fontdir.dfBreakChar       = font->otm.otmTextMetrics.tmBreakChar;
+            pos += win32u_wctomb( &ansi_cp, fontdir.szFaceName + pos, LF_FACESIZE,
+                                  (WCHAR *)font->otm.otmpFamilyName, wcslen( (WCHAR *)font->otm.otmpFamilyName ) + 1 );
+            pos += win32u_wctomb( &ansi_cp, fontdir.szFaceName + pos, LF_FACESIZE,
+                                  (WCHAR *)font->otm.otmpFaceName, wcslen( (WCHAR *)font->otm.otmpFaceName ) + 1 );
+            pos += win32u_wctomb( &ansi_cp, fontdir.szFaceName + pos, LF_FACESIZE,
+                                  (WCHAR *)font->otm.otmpStyleName, wcslen( (WCHAR *)font->otm.otmpStyleName ) + 1 );
+            memcpy( buffer, &fontdir, sizeof(fontdir) );
+            pos += fontdir.dfFace;
+        }
+        free_gdi_font( font );
+    }
+    W32kFontUnlock( &font_lock );
+    return pos;
+}
+
 /***********************************************************************
  *           NtGdiAddFontResourceW    (win32u.@)
  */

@@ -366,6 +366,7 @@ DWORD GreGetGlyphOutline(HDC hdc, UINT ch, UINT format, GLYPHMETRICS *metrics, D
 DWORD GreGetKerningPairs(HDC hdc, DWORD count, KERNINGPAIR *kern_pair);
 DWORD GreGetFontData(HDC hdc, DWORD table, DWORD offset, void *buffer, DWORD length);
 DWORD GreGetGlyphIndicesW(HDC hdc, const WCHAR *str, INT count, WORD *indices, DWORD flags);
+ULONG GreMakeFontDir(DWORD embed, BYTE *buffer, UINT size, const WCHAR *path, UINT len);
 INT GreAddFontResourceW(const WCHAR *str, ULONG size, ULONG files, DWORD flags, DWORD tid, void *dv);
 HANDLE GreAddFontMemResourceEx(void *ptr, DWORD size, void *dv, ULONG dv_size, DWORD *count);
 BOOL GreRemoveFontMemResourceEx(HANDLE handle);

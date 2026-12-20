@@ -1170,6 +1170,79 @@ W32kCreateDibFormatBitmap(
 }
 
 HBITMAP
+W32kCreatePackedDibBitmap(
+    _In_ const BITMAPINFO *User,
+    _In_ UINT ColorUse)
+{
+    BITMAPINFOHEADER Header;
+    ULONG HeaderSize, Colors, Masks, InfoSize;
+    LONG Width, Height;
+    UINT BitCount;
+
+    PAGED_CODE();
+    if (ColorUse != DIB_RGB_COLORS && ColorUse != DIB_PAL_COLORS)
+        return NULL;
+    RtlZeroMemory(&Header, sizeof(Header));
+    _SEH2_TRY
+    {
+        ProbeForRead(User, sizeof(BITMAPCOREHEADER), 1);
+        HeaderSize = *(volatile const ULONG *)&User->bmiHeader.biSize;
+        if (HeaderSize == sizeof(BITMAPCOREHEADER))
+        {
+            const BITMAPCOREHEADER *Core = (const BITMAPCOREHEADER *)User;
+
+            Width = Core->bcWidth;
+            Height = Core->bcHeight;
+            BitCount = Core->bcBitCount;
+        }
+        else if (HeaderSize >= sizeof(BITMAPINFOHEADER))
+        {
+            ProbeForRead(User, sizeof(BITMAPINFOHEADER), 1);
+            RtlCopyMemory(&Header, User, sizeof(Header));
+            Width = Header.biWidth;
+            Height = Header.biHeight;
+            BitCount = Header.biBitCount;
+        }
+        else
+        {
+            _SEH2_YIELD(return NULL);
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return NULL);
+    }
+    _SEH2_END;
+
+    if (HeaderSize == sizeof(BITMAPCOREHEADER))
+    {
+        Colors = BitCount <= 8 ? 1UL << BitCount : 0;
+        InfoSize = HeaderSize + Colors * (ColorUse == DIB_RGB_COLORS ? sizeof(RGBTRIPLE) : sizeof(WORD));
+    }
+    else
+    {
+        if (Header.biClrUsed != 0)
+            Colors = min(Header.biClrUsed, 256UL);
+        else
+            Colors = BitCount <= 8 ? 1UL << BitCount : 0;
+        Masks = Header.biCompression == BI_BITFIELDS ? 3 : 0;
+        InfoSize = max(HeaderSize, (ULONG)(sizeof(BITMAPINFOHEADER) + Masks * sizeof(DWORD)));
+        if (InfoSize > sizeof(BITMAPV5HEADER) + 3 * sizeof(DWORD))
+            return NULL;
+        InfoSize += Colors * (ColorUse == DIB_RGB_COLORS ? sizeof(RGBQUAD) : sizeof(WORD));
+    }
+    if (Width <= 0 || Height == 0 || Height == MINLONG)
+        return NULL;
+    if (ColorUse == DIB_PAL_COLORS)
+    {
+        /* TODO: DIB_PAL_COLORS pattern brushes, whose colors come from the palette of the DC they are realized in */
+        return NULL;
+    }
+    return W32kCreateDibFormatBitmap(NULL, Width, Height < 0 ? -Height : Height, CBM_INIT,
+                                     (const UCHAR *)User + InfoSize, User, ColorUse, InfoSize);
+}
+
+HBITMAP
 APIENTRY
 NtGdiCreateDIBitmapInternal(
     _In_ HDC hdc,
@@ -1260,4 +1333,103 @@ NtGdiGetBitmapDimension(
     Dimension.cy = ReadNoFence(&Bitmap->Dimension.cy);
     W32kDereferenceGdiObject(Bitmap);
     return psize != NULL && W32kWriteUser(psize, &Dimension, sizeof(Dimension));
+}
+
+#define W32K_ICM_QUERY_BRUSH 0
+
+BOOL
+APIENTRY
+NtGdiIcmBrushInfo(
+    _In_ HDC hdc,
+    _In_ HBRUSH hbrush,
+    _Inout_updates_bytes_(sizeof(BITMAPINFO) + ((256 - 1) * sizeof(RGBQUAD))) PBITMAPINFO pbmiDIB,
+    _Inout_updates_bytes_(*pulBits) PVOID pvBits,
+    _Inout_ ULONG *pulBits,
+    _Out_opt_ DWORD *piUsage,
+    _Out_opt_ BOOL *pbAlreadyTran,
+    _In_ ULONG Command)
+{
+    W32K_DIB_INFO Info;
+    W32K_DRAW Draw;
+    PW32K_GDI_BRUSH Brush;
+    PW32K_BITMAP Pattern;
+    SURFOBJ *Surface;
+    ULONG InfoSize, Stride, Image, Row, Rows, Length;
+    BOOL Result = TRUE;
+
+    UNREFERENCED_PARAMETER(hdc);
+    if (Command != W32K_ICM_QUERY_BRUSH)
+    {
+        /* TODO: IcmSetBrush, the color-translated bits of a brush */
+        return FALSE;
+    }
+    Brush = W32kReferenceBrush(hbrush);
+    if (Brush == NULL)
+        return FALSE;
+    Pattern = Brush->Pattern;
+    if (Pattern == NULL)
+    {
+        W32kDereferenceGdiObject(Brush);
+        return FALSE;
+    }
+
+    RtlZeroMemory(&Info, sizeof(Info));
+    W32kDrawBeginBitmap(Pattern, &Draw);
+    W32kBitmapDibInfo(Pattern, Draw.Palette, &Info.Info);
+    W32kDrawEnd(&Draw);
+    InfoSize = sizeof(BITMAPINFOHEADER);
+    if (Info.Info.bmiHeader.biCompression == BI_BITFIELDS)
+        InfoSize += 3 * sizeof(DWORD);
+    else if (Info.Info.bmiHeader.biBitCount <= 8)
+        InfoSize += Info.Info.bmiHeader.biClrUsed * sizeof(RGBQUAD);
+    ASSERT(InfoSize <= sizeof(Info));
+    Image = Info.Info.bmiHeader.biSizeImage;
+    Stride = W32kDibStride(Pattern->Info.bmWidth, Pattern->Info.bmBitsPixel);
+    Rows = (ULONG)Pattern->Info.bmHeight;
+    ASSERT((ULONGLONG)Stride * Rows == Image);
+    Surface = &Pattern->Surface.SurfObj;
+
+    _SEH2_TRY
+    {
+        if (pulBits != NULL)
+        {
+            ProbeForWrite(pulBits, sizeof(*pulBits), sizeof(ULONG));
+            if (pvBits != NULL && *pulBits < Image)
+                Result = FALSE;
+            else
+                *pulBits = Image;
+        }
+        if (Result && pbmiDIB != NULL)
+        {
+            ProbeForWrite(pbmiDIB, InfoSize, sizeof(ULONG));
+            RtlCopyMemory(pbmiDIB, &Info.Info, InfoSize);
+        }
+        if (Result && pvBits != NULL && Image != 0)
+        {
+            ProbeForWrite(pvBits, Image, 1);
+            Length = min(Stride, (ULONG)abs(Surface->lDelta));
+            for (Row = 0; Row < Rows; Row++)
+            {
+                RtlCopyMemory((PUCHAR)pvBits + (SIZE_T)Row * Stride,
+                              (const UCHAR *)Surface->pvScan0 + (LONG_PTR)Row * Surface->lDelta, Length);
+            }
+        }
+        if (Result && piUsage != NULL)
+        {
+            ProbeForWrite(piUsage, sizeof(*piUsage), sizeof(DWORD));
+            *piUsage = DIB_RGB_COLORS;
+        }
+        if (Result && pbAlreadyTran != NULL)
+        {
+            ProbeForWrite(pbAlreadyTran, sizeof(*pbAlreadyTran), sizeof(BOOL));
+            *pbAlreadyTran = FALSE;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Result = FALSE;
+    }
+    _SEH2_END;
+    W32kDereferenceGdiObject(Brush);
+    return Result;
 }

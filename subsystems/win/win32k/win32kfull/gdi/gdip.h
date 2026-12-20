@@ -170,6 +170,7 @@ PW32K_GDI_PEN W32kReferencePen(_In_opt_ HPEN Handle);
 PW32K_GDI_BRUSH W32kReferenceClassBrush(_In_ ULONG_PTR Background);
 PW32K_GDI_FONT W32kReferenceFont(_In_opt_ HFONT Handle);
 PW32K_BITMAP W32kReferenceBitmap(_In_opt_ HBITMAP Handle);
+HBITMAP W32kCreatePackedDibBitmap(_In_ const BITMAPINFO *User, _In_ UINT ColorUse);
 
 typedef struct _W32K_ICON_FRAME
 {
