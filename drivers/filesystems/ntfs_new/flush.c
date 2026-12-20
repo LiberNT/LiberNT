@@ -102,14 +102,17 @@ NtfsFlushFileMetadata(_In_ PVolumeContextBlock VolCB,
                       _Inout_ PFileContextBlock FileCB)
 {
     ULONGLONG Allocation = 0;
+    ULONGLONG Generation;
     ULONGLONG Offset = 0;
     ULONGLONG StreamBytes = 0;
     ULONG Length = 0;
     NTSTATUS Status;
 
+    ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
+    NtfsAcquireMetadata(VolCB);
+    Generation = VolCB->MetadataMoveGeneration;
     if (FileCB->FileRec)
     {
-        NtfsAcquireMetadata(VolCB);
         Allocation = NtfsFileRecordGetAllocationSignature(FileCB->FileRec);
         if (Allocation && FileCB->RecordFlushArmed && Allocation == FileCB->FlushedAllocation &&
             NT_SUCCESS(NtfsFileRecordGetDiskRange(FileCB->FileRec, &Offset, &Length)))
@@ -126,19 +129,40 @@ NtfsFlushFileMetadata(_In_ PVolumeContextBlock VolCB,
         {
             Length = 0;
         }
-        NtfsReleaseMetadata(VolCB);
     }
+    NtfsReleaseMetadata(VolCB);
 
-    if (Length)
+    for (;;)
     {
-        Status = NtfsCommitFileRange(VolCB, FileCB, 0, StreamBytes);
+        ULONGLONG CurrentGeneration;
+
+        if (Length)
+        {
+            Status = NtfsCommitFileRange(VolCB, FileCB, 0, StreamBytes);
+            if (NT_SUCCESS(Status))
+                Status = NtfsDiskFlushRangeKm(VolCB->StorageDevice, Offset, Length);
+        }
+        else
+        {
+            Status = NtfsDiskFlushVolumeKm(VolCB->StorageDevice);
+        }
+        if (NT_SUCCESS(Status))
+            Status = NtfsDiskFlushMediaKm(VolCB->StorageDevice);
+
+        NtfsAcquireMetadata(VolCB);
+        CurrentGeneration = VolCB->MetadataMoveGeneration;
+        NtfsReleaseMetadata(VolCB);
+        if (!Length || Generation != CurrentGeneration)
+            FileCB->RecordFlushArmed = FALSE;
         if (!NT_SUCCESS(Status))
             return Status;
-        return NtfsDiskFlushRangeKm(VolCB->StorageDevice, Offset, Length);
+        if (Generation == CurrentGeneration)
+            break;
+        Generation = CurrentGeneration;
+        Length = 0;
     }
 
-    Status = NtfsDiskFlushVolumeKm(VolCB->StorageDevice);
-    if (NT_SUCCESS(Status) && Allocation)
+    if (!Length && Allocation)
     {
         FileCB->RecordFlushArmed = TRUE;
         FileCB->FlushedAllocation = Allocation;
@@ -175,6 +199,8 @@ NtfsFsdFlushBuffers(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         KeEnterCriticalRegion();
         Status = NtfsFlushVolume(VolCB, FALSE);
         KeLeaveCriticalRegion();
+        if (NT_SUCCESS(Status))
+            Status = NtfsDiskFlushMediaKm(VolCB->StorageDevice);
         goto Complete;
     }
 
@@ -200,8 +226,6 @@ NtfsFsdFlushBuffers(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     KeLeaveCriticalRegion();
 
 Complete:
-    if (NT_SUCCESS(Status))
-        Status = NtfsDiskFlushMediaKm(VolCB->StorageDevice);
     Irp->IoStatus.Status = Status;
     Irp->IoStatus.Information = 0;
     IoCompleteRequest(Irp, IO_DISK_INCREMENT);

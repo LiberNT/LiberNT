@@ -11,12 +11,21 @@
 #include <ntfs_linux.h>
 
 #define _NTFSPROCS_
+#define ASSERT(Condition) do { if (!(Condition)) std::abort(); } while (0)
 #define _Function_class_(x)
 #define NTAPI
 #define IO_DISK_INCREMENT 1
 #define min(a, b) ((a) < (b) ? (a) : (b))
 
-struct Volume { ULONG BytesPerSector; PNtfsVolume DiskVolume; void *StorageDevice; };
+struct NtfsVolume {};
+struct NtfsFileRecord {};
+struct Volume
+{
+    ULONG BytesPerSector;
+    PNtfsVolume DiskVolume;
+    void *StorageDevice;
+    ULONGLONG MetadataMoveGeneration;
+};
 using PVolumeContextBlock = Volume*;
 struct File {
     PNtfsFileRecord FileRec;
@@ -37,12 +46,18 @@ struct IO_STATUS_BLOCK { NTSTATUS Status; ULONG_PTR Information; };
 struct Irp { Stack Current; IO_STATUS_BLOCK IoStatus; ULONG Completions; };
 using PIRP = Irp*;
 
+static NtfsVolume Disk;
 static std::string Events, FailAt;
+static unsigned Checks;
 static int Failures;
 static Attribute Stream;
+static ULONGLONG Allocation = 1;
 static NtfsRetrievalExtent Mapping;
 static NTSTATUS MappingStatus;
 static bool SparsePrefix;
+static unsigned Moves;
+static File *Locked;
+static Volume *MetadataOwner;
 static ULONG Count;
 static ULONGLONG Start;
 static constexpr NTSTATUS IoError = (NTSTATUS)0xc0000185;
@@ -60,23 +75,42 @@ static File *NtfsGetFileContext(PFILE_OBJECT Object) { return Object->Context; }
 static void IoCompleteRequest(Irp *Request, int) { ++Request->Completions; }
 static void KeEnterCriticalRegion() {}
 static void KeLeaveCriticalRegion() {}
-static void NtfsAcquireMetadata(Volume*) {}
-static void NtfsReleaseMetadata(Volume*) {}
+static void NtfsAcquireMetadata(Volume *V) { ASSERT(!MetadataOwner); MetadataOwner = V; }
+static void NtfsReleaseMetadata(Volume *V) { ASSERT(MetadataOwner == V); MetadataOwner = nullptr; }
 static File *NtfsGetMainResource(File *F) { return F; }
-static void ExAcquireResourceExclusiveLite(File*, BOOLEAN) {}
-static void ExReleaseResourceLite(File*) {}
+static void ExAcquireResourceExclusiveLite(File *F, BOOLEAN) { ASSERT(!Locked); Locked = F; }
+static void ExReleaseResourceLite(File *F) { ASSERT(Locked == F); Locked = nullptr; }
+static bool ExIsResourceAcquiredExclusiveLite(File *F) { return Locked == F; }
 static void CcFlushCache(void*, void*, ULONG, IO_STATUS_BLOCK *Io) { Io->Status = Record("pages"); }
 static NTSTATUS NtfsPersistPendingSize(Volume*, File*, BOOLEAN) { return Record("size"); }
 static LONG ReadAcquire(LONG *Value) { return *Value; }
 static NTSTATUS NtfsApplyPendingArchive(Volume*, File*) { return Record("archive"); }
 static NTSTATUS NtfsFlushVolume(Volume*, BOOLEAN) { return Record("volume"); }
-static NTSTATUS NtfsDiskFlushVolumeKm(void*) { return Record("blocks"); }
-static NTSTATUS NtfsDiskFlushMediaKm(void*) { return Record("media"); }
-static NTSTATUS NtfsDiskFlushRangeKm(void*, ULONGLONG Offset, ULONG Length)
+static void MoveMetadata(void *Storage)
 {
+    if (Moves)
+    {
+        --Moves;
+        ++static_cast<Volume*>(Storage)->MetadataMoveGeneration;
+    }
+}
+
+static NTSTATUS NtfsDiskFlushVolumeKm(void *Storage)
+{
+    ASSERT(!MetadataOwner);
+    MoveMetadata(Storage);
+    return Record("blocks");
+}
+static NTSTATUS NtfsDiskFlushMediaKm(void*) { ASSERT(!MetadataOwner); return Record("media"); }
+static NTSTATUS NtfsDiskFlushRangeKm(void *Device, ULONGLONG Offset, ULONG Length)
+{
+    ASSERT(!MetadataOwner);
     if (Offset == 4096 && Length == 1024)
+    {
+        MoveMetadata(Device);
         return Record("mft");
-    if (Offset == 200 * 4096 && Length == 4096)
+    }
+    if (Offset == 200ULL * 4096 && Length == 4096)
         return Record("data");
     return Record("unexpected-range");
 }
@@ -88,7 +122,7 @@ static NTSTATUS NtfsDiskFlushRangeKm(void*, ULONGLONG Offset, ULONG Length)
 #define NtfsFileRecordQueryRetrievalPointers TestFileRecordQueryRetrievalPointers
 
 static UINT8 NtfsVolumeGetSectorsPerCluster(PNtfsVolume) { return 8; }
-static ULONGLONG NtfsFileRecordGetAllocationSignature(PNtfsFileRecord) { return 1; }
+static ULONGLONG NtfsFileRecordGetAllocationSignature(PNtfsFileRecord) { return Allocation; }
 static PAttribute NtfsFileRecordGetAttribute(PNtfsFileRecord, AttributeType, PWSTR) { return &Stream; }
 static NTSTATUS NtfsFileRecordGetDiskRange(PNtfsFileRecord, PULONGLONG Offset, PULONG Length)
 {
@@ -118,13 +152,16 @@ static NTSTATUS NtfsFileRecordQueryRetrievalPointers(PNtfsFileRecord, AttributeT
 static void Expect(File &F, const char *Label, const char *Expected, NTSTATUS ExpectedStatus = STATUS_SUCCESS,
                    const char *Failure = "")
 {
-    Volume V = {512, (PNtfsVolume)&F, &F};
+    Volume V = {512, &Disk, &V, 0};
     Device D = {&V};
     FileObject Object = {&F, &F};
     Irp Request = {{&Object}, {STATUS_INVALID_PARAMETER, 123}, 0};
     Events.clear();
     FailAt = Failure;
     NTSTATUS Status = NtfsFsdFlushBuffers(&D, &Request);
+    ASSERT(!Locked);
+    ASSERT(!MetadataOwner);
+    ++Checks;
     if (Status != ExpectedStatus || Request.IoStatus.Status != ExpectedStatus ||
         Request.IoStatus.Information != 0 || Request.Completions != 1 || Events != Expected)
     {
@@ -137,9 +174,8 @@ static void Expect(File &F, const char *Label, const char *Expected, NTSTATUS Ex
 
 int main()
 {
-    File F = {};
-    F.FileRec = (PNtfsFileRecord)&F;
-    F.RequestedType = TypeData;
+    NtfsFileRecord Record = {};
+    File F = {&Record, FALSE, FALSE, 0, 0, TypeData, nullptr};
     Stream.IsNonResident = TRUE;
     Stream.NonResident.AllocatedSize = 4096;
     Mapping.NextVcn = 1;
@@ -148,6 +184,20 @@ int main()
     Expect(F, "initial software flush failure", "pages size blocks", IoError, "blocks");
     Expect(F, "first file flush", "pages size blocks media");
     Expect(F, "stable allocation", "pages size map data mft media");
+    Moves = 2;
+    Expect(F, "record moved twice during flush", "pages size map data mft media blocks media blocks media");
+    Moves = 1;
+    Expect(F, "failed retry after record moved", "pages size map data mft media blocks", IoError, "blocks");
+    Moves = 0;
+    Expect(F, "retry after failed move drain", "pages size blocks media");
+    Moves = 1;
+    Expect(F, "media failure during move", "pages size map data mft media", IoError, "media");
+    Moves = 0;
+    Expect(F, "retry after media failure during move", "pages size blocks media");
+    Allocation++;
+    Expect(F, "media failure after reallocation", "pages size blocks media", IoError, "media");
+    Expect(F, "retry after reallocation", "pages size blocks media");
+    Expect(F, "stable after successful retry", "pages size map data mft media");
     Expect(F, "storage failure", "pages size map data mft media", IoError, "media");
     Expect(F, "cache failure", "pages", IoError, "pages");
     Expect(F, "pending size failure", "pages size", IoError, "size");
@@ -190,5 +240,6 @@ int main()
     Expect(F, "volume flush", "volume media");
     Expect(F, "volume writeback failure", "volume", IoError, "volume");
     Expect(F, "volume media failure", "volume media", IoError, "media");
+    std::printf("%u checks, %d failures\n", Checks, Failures);
     return Failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }
