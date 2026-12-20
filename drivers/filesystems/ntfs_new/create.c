@@ -2334,6 +2334,100 @@ NtfsCanOpenShared(
 }
 
 static
+BOOLEAN
+NtfsDetachNamedStream(_In_ PVolumeContextBlock VolCB,
+                      _In_ ULONGLONG FileReference,
+                      _In_ PCUNICODE_STRING StreamName,
+                      _In_ BOOLEAN Deleted)
+{
+    PLIST_ENTRY Bucket = NtfsStreamHashBucket(VolCB, FileReference);
+    PLIST_ENTRY Entry;
+    BOOLEAN Open = FALSE;
+
+    ASSERT(StreamName->Length);
+    NtfsLockStreamBucket(VolCB, FileReference);
+    for (Entry = Bucket->Flink; Entry != Bucket; Entry = Entry->Flink)
+    {
+        PStreamContextBlock StreamCB = CONTAINING_RECORD(Entry, StreamContextBlock, HashEntry);
+
+        if (StreamCB->FileReference != FileReference || StreamCB->RequestedType != TypeData ||
+            !RtlEqualUnicodeString(&StreamCB->RequestedStream, StreamName, TRUE))
+        {
+            continue;
+        }
+        ASSERT(StreamCB->ReferenceCount > 0);
+        if (!Deleted && StreamCB->UncleanCount)
+        {
+            StreamCB->DeletePending = TRUE;
+            Open = TRUE;
+        }
+        else if (Deleted)
+        {
+            ASSERT(StreamCB->UncleanCount == 0);
+            StreamCB->Deleted = TRUE;
+            StreamCB->SizePending = FALSE;
+            StreamCB->RequestedType = TypeAttributeEndMarker;
+        }
+    }
+    NtfsUnlockStreamBucket(VolCB, FileReference);
+    return Open;
+}
+
+static
+NTSTATUS
+NtfsDeleteNamedDataStreams(_In_ PVolumeContextBlock VolCB,
+                           _In_ PFileContextBlock FileCB,
+                           _Out_ PBOOLEAN Deleted)
+{
+    PNtfsDataStreamInformation Streams;
+    ULONG Capacity = 4;
+    ULONG Count;
+    ULONG Index;
+    NTSTATUS Status;
+
+    ASSERT(FileCB->StreamCB);
+    ASSERT(!FileCB->RequestedStream);
+    ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
+    *Deleted = FALSE;
+    for (;;)
+    {
+        Streams = ExAllocatePoolWithTag(PagedPool, Capacity * sizeof(*Streams), TAG_NTFS);
+        if (!Streams)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        Count = Capacity;
+        Status = NtfsFileRecordQueryDataStreams(FileCB->FileRec, Streams, &Count);
+        if (Status != STATUS_BUFFER_TOO_SMALL && Status != STATUS_BUFFER_OVERFLOW)
+            break;
+        ExFreePoolWithTag(Streams, TAG_NTFS);
+        if (Capacity > MAXULONG / 2 / sizeof(*Streams))
+            return STATUS_FILE_TOO_LARGE;
+        Capacity *= 2;
+    }
+    ASSERT(!NT_SUCCESS(Status) || Count <= Capacity);
+    for (Index = 0; NT_SUCCESS(Status) && Index < Count; Index++)
+    {
+        UNICODE_STRING Name;
+
+        ASSERT(Streams[Index].NameLength <= NTFS_MAX_FILE_NAME_LENGTH);
+        ASSERT(Streams[Index].Name[Streams[Index].NameLength] == UNICODE_NULL);
+        if (!Streams[Index].NameLength)
+            continue;
+        Name.Buffer = Streams[Index].Name;
+        Name.Length = Name.MaximumLength = (USHORT)(Streams[Index].NameLength * sizeof(WCHAR));
+        if (NtfsDetachNamedStream(VolCB, FileCB->StreamCB->FileReference, &Name, FALSE))
+            continue;
+        Status = NtfsFileRecordDeleteNamedDataStream(FileCB->FileRec, Streams[Index].Name);
+        if (!NT_SUCCESS(Status))
+            break;
+        *Deleted = TRUE;
+        (VOID)NtfsDetachNamedStream(VolCB, FileCB->StreamCB->FileReference, &Name, TRUE);
+    }
+    ExFreePoolWithTag(Streams, TAG_NTFS);
+    return Status;
+}
+
+static
 NTSTATUS
 NtfsCommonCreate(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                  _Inout_ PIRP Irp,
@@ -2374,6 +2468,7 @@ NtfsCommonCreate(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     BOOLEAN NamedDataStream = FALSE;
     BOOLEAN StreamExisted = TRUE;
     BOOLEAN StreamCreated = FALSE;
+    BOOLEAN StreamsDeleted = FALSE;
     BOOLEAN SharedOpen = FALSE;
     BOOLEAN PreparedAllocation = FALSE;
 
@@ -3868,7 +3963,9 @@ LookupName:
         ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
         ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
         NtfsAcquireMetadata(VolCB);
-        Status = NtfsFileRecordSetFileDataSize(FileCB->FileRec, FileCB->RequestedType, FileCB->RequestedStream, 0);
+        Status = FileCB->RequestedStream ? STATUS_SUCCESS : NtfsDeleteNamedDataStreams(VolCB, FileCB, &StreamsDeleted);
+        if (NT_SUCCESS(Status))
+            Status = NtfsFileRecordSetFileDataSize(FileCB->FileRec, FileCB->RequestedType, FileCB->RequestedStream, 0);
         if (NT_SUCCESS(Status))
         {
             PFSRTL_ADVANCED_FCB_HEADER OverwriteHeader = NtfsGetCommonFcbHeader(FileCB);
@@ -3953,7 +4050,8 @@ LookupName:
     }
     if (!OpenTargetDirectory && NtfsUsnActive(VolCB))
     {
-        ULONG UsnReason = (FileExisted ? 0 : USN_REASON_FILE_CREATE) | (StreamCreated ? USN_REASON_STREAM_CHANGE : 0);
+        ULONG UsnReason = (FileExisted ? 0 : USN_REASON_FILE_CREATE) |
+                          (StreamCreated || StreamsDeleted ? USN_REASON_STREAM_CHANGE : 0);
 
         if (Overwritten)
             UsnReason |= NamedDataStream ? USN_REASON_NAMED_DATA_TRUNCATION : USN_REASON_DATA_TRUNCATION;
