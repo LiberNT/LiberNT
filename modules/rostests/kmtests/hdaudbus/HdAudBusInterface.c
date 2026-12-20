@@ -139,20 +139,34 @@ TestDeviceInformation(
     _In_ PHDAUDIO_BUS_INTERFACE Bus,
     _In_ PCONTROLLER_STATE Controller)
 {
-    HDAUDIO_DEVICE_INFORMATION_V2 Buffer;
-    PHDAUDIO_DEVICE_INFORMATION_V2 Information = &Buffer;
+    union
+    {
+        HDAUDIO_DEVICE_INFORMATION_V2 Information;
+        UCHAR Bytes[sizeof(HDAUDIO_DEVICE_INFORMATION_V2) + 8];
+    } Buffer;
+    PHDAUDIO_DEVICE_INFORMATION_V2 Information = &Buffer.Information;
+    UCHAR CodecAddress = 0xFF;
+    UCHAR StartNode = 0xFF;
     ULONG Lines;
     NTSTATUS Status;
+
+    Bus->GetResourceInformation(Bus->Context, &CodecAddress, &StartNode);
+    ok(CodecAddress < 15, "Codec address %u\n", CodecAddress);
 
     RtlFillMemory(&Buffer, sizeof(Buffer), 0xCC);
     Information->Size = sizeof(HDAUDIO_DEVICE_INFORMATION);
     Status = Bus->GetDeviceInformation(Bus->Context, (PHDAUDIO_DEVICE_INFORMATION)Information);
     ok_eq_hex(Status, STATUS_SUCCESS);
-    trace("GCAP 0x%04x, version 0x%04x: IsStripingSupported %u, DeviceVersion 0x%04x, DriverVersion 0x%04x, Size %u\n",
-          Controller->Gcap, Controller->Version, Information->IsStripingSupported, Information->DeviceVersion,
+    trace("GCAP 0x%04x, version 0x%04x, codec %u: CodecsDetected 0x%04x, IsStripingSupported %u, DeviceVersion 0x%04x, "
+          "DriverVersion 0x%04x, Size %u\n", Controller->Gcap, Controller->Version, CodecAddress,
+          Information->CodecsDetected, Information->IsStripingSupported, Information->DeviceVersion,
           Information->DriverVersion, Information->Size);
     ok_eq_uint(Information->Size, sizeof(HDAUDIO_DEVICE_INFORMATION));
     ok_eq_hex(Information->DriverVersion, 0x0100);
+    if (CodecAddress < 15)
+        ok((Information->CodecsDetected & (1 << CodecAddress)) != 0,
+           "Codec at SDI %u missing from CodecsDetected 0x%04x\n", CodecAddress, Information->CodecsDetected);
+    ok_eq_hex(Information->CodecsDetected & 0x8000, 0);
     ok(Information->IsStripingSupported == FALSE || Information->IsStripingSupported == TRUE,
        "IsStripingSupported %u\n", Information->IsStripingSupported);
     if (Controller->RegistersRead)
@@ -161,6 +175,35 @@ TestDeviceInformation(
         ok_eq_uint(Information->IsStripingSupported, (Lines == 1 || Lines == 2) ? TRUE : FALSE);
         ok_eq_hex(Information->DeviceVersion, Controller->Version);
     }
+    ok_eq_hex(Information->CtrlRevision, 0xCC);
+    ok_eq_hex(Information->CtrlVendorId, 0xCCCC);
+
+    RtlFillMemory(&Buffer, sizeof(Buffer), 0xCC);
+    Information->Size = sizeof(HDAUDIO_DEVICE_INFORMATION_V2);
+    Status = Bus->GetDeviceInformation(Bus->Context, (PHDAUDIO_DEVICE_INFORMATION)Information);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_uint(Information->Size, sizeof(HDAUDIO_DEVICE_INFORMATION_V2));
+    ok(Controller->Id != 0, "No controller ID to compare with\n");
+    if (Controller->Id != 0)
+    {
+        ok_eq_hex(Information->CtrlVendorId, (USHORT)Controller->Id);
+        ok_eq_hex(Information->CtrlDeviceId, (USHORT)(Controller->Id >> 16));
+        ok_eq_hex(Information->CtrlRevision, Controller->Revision);
+    }
+
+    RtlFillMemory(&Buffer, sizeof(Buffer), 0xCC);
+    Information->Size = sizeof(Buffer);
+    Status = Bus->GetDeviceInformation(Bus->Context, (PHDAUDIO_DEVICE_INFORMATION)Information);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_uint(Information->Size, sizeof(HDAUDIO_DEVICE_INFORMATION_V2));
+    ok_eq_hex(Buffer.Bytes[sizeof(HDAUDIO_DEVICE_INFORMATION_V2)], 0xCC);
+
+    RtlFillMemory(&Buffer, sizeof(Buffer), 0xCC);
+    Information->Size = sizeof(HDAUDIO_DEVICE_INFORMATION) - 1;
+    Status = Bus->GetDeviceInformation(Bus->Context, (PHDAUDIO_DEVICE_INFORMATION)Information);
+    ok_eq_hex(Status, STATUS_BUFFER_TOO_SMALL);
+    ok_eq_uint(Information->Size, sizeof(HDAUDIO_DEVICE_INFORMATION) - 1);
+    ok_eq_hex(Information->CodecsDetected, 0xCCCC);
 }
 
 START_TEST(HdAudBusInterface)
@@ -223,8 +266,8 @@ START_TEST(HdAudBusInterface)
             ok_eq_hex(Status, STATUS_SUCCESS);
             if (NT_SUCCESS(Status))
             {
-                ok(Bus.GetDeviceInformation != NULL, "No GetDeviceInformation\n");
-                if (Bus.GetDeviceInformation != NULL)
+                ok(Bus.GetDeviceInformation != NULL && Bus.GetResourceInformation != NULL, "No device information routines\n");
+                if (Bus.GetDeviceInformation != NULL && Bus.GetResourceInformation != NULL)
                     TestDeviceInformation(&Bus, &Controller);
                 if (Bus.InterfaceDereference != NULL)
                     Bus.InterfaceDereference(Bus.Context);
