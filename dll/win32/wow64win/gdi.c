@@ -3940,3 +3940,209 @@ NTSTATUS WINAPI wow64_NtGdiGetCertificateSizeByHandle( UINT *args )
 
     return NtGdiGetCertificateSizeByHandle( output, type, size );
 }
+
+NTSTATUS WINAPI wow64_NtGdiGetGlyphIndicesWInternal( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    WCHAR * str = get_ptr( &args );
+    INT count = get_ulong( &args );
+    WORD * indices = get_ptr( &args );
+    DWORD mode = get_ulong( &args );
+    BOOL subset = get_ulong( &args );
+
+    return NtGdiGetGlyphIndicesWInternal( hdc, str, count, indices, mode, subset );
+}
+
+NTSTATUS WINAPI wow64_NtGdiSetFontEnumeration( UINT *args )
+{
+    ULONG type = get_ulong( &args );
+
+    return NtGdiSetFontEnumeration( type );
+}
+
+NTSTATUS WINAPI wow64_NtGdiQueryFontAssocInfo( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+
+    return NtGdiQueryFontAssocInfo( hdc );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEnableEudc( UINT *args )
+{
+    BOOL enable = get_ulong( &args );
+
+    return NtGdiEnableEudc( enable );
+}
+
+NTSTATUS WINAPI wow64_NtGdiEudcLoadUnloadLink( UINT *args )
+{
+    const WCHAR * face = get_ptr( &args );
+    UINT face_len = get_ulong( &args );
+    const WCHAR * path = get_ptr( &args );
+    UINT path_len = get_ulong( &args );
+    INT priority = get_ulong( &args );
+    INT type = get_ulong( &args );
+    BOOL load = get_ulong( &args );
+
+    return NtGdiEudcLoadUnloadLink( face, face_len, path, path_len, priority, type, load );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetEudcTimeStampEx( UINT *args )
+{
+    WCHAR * face = get_ptr( &args );
+    ULONG face_len = get_ulong( &args );
+    BOOL system = get_ulong( &args );
+
+    return NtGdiGetEudcTimeStampEx( face, face_len, system );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetEmbedFonts( UINT *args )
+{
+    return NtGdiGetEmbedFonts();
+}
+
+NTSTATUS WINAPI wow64_NtGdiAddEmbFontToDC( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    void ** id = get_ptr( &args );
+
+    return NtGdiAddEmbFontToDC( hdc, id );
+}
+
+NTSTATUS WINAPI wow64_NtGdiChangeGhostFont( UINT *args )
+{
+    void ** id = get_ptr( &args );
+    BOOL load = get_ulong( &args );
+
+    return NtGdiChangeGhostFont( id, load );
+}
+
+NTSTATUS WINAPI wow64_NtGdiUnmapMemFont( UINT *args )
+{
+    void * view = get_ptr( &args );
+
+    return NtGdiUnmapMemFont( view );
+}
+
+NTSTATUS WINAPI wow64_NtGdiRemoveMergeFont( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    void * ufi = get_ptr( &args );
+
+    return NtGdiRemoveMergeFont( hdc, ufi );
+}
+
+NTSTATUS WINAPI wow64_NtGdiAddRemoteMMInstanceToDC( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    void * ddv = get_ptr( &args );
+    ULONG size = get_ulong( &args );
+
+    return NtGdiAddRemoteMMInstanceToDC( hdc, ddv, size );
+}
+
+NTSTATUS WINAPI wow64_NtGdiAddRemoteFontToDC( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    void * buffer = get_ptr( &args );
+    ULONG size = get_ulong( &args );
+    void * ufi = get_ptr( &args );
+
+    return NtGdiAddRemoteFontToDC( hdc, buffer, size, ufi );
+}
+
+NTSTATUS WINAPI wow64_NtGdiAddInitialFonts( UINT *args )
+{
+    return NtGdiAddInitialFonts();
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetProcessSessionFonts( UINT *args )
+{
+    HANDLE process = get_handle( &args );
+    HANDLE * files = get_ptr( &args );
+    DWORD * count = get_ptr( &args );
+    WCHAR * paths = get_ptr( &args );
+    DWORD * size = get_ptr( &args );
+
+    return NtGdiGetProcessSessionFonts( process, files, count, paths, size );
+}
+
+NTSTATUS WINAPI wow64_NtGdiInit2( UINT *args )
+{
+    return (NTSTATUS)NtGdiInit2();
+}
+
+NTSTATUS WINAPI wow64_NtGdiDisableUMPDSandboxing( UINT *args )
+{
+    return NtGdiDisableUMPDSandboxing();
+}
+
+NTSTATUS WINAPI wow64_NtGdiSetUMPDSandboxState( UINT *args )
+{
+    BOOL enabled = get_ulong( &args );
+
+    return NtGdiSetUMPDSandboxState( enabled );
+}
+
+NTSTATUS WINAPI wow64_NtGdiDrawStream( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    ULONG size = get_ulong( &args );
+    void * stream = get_ptr( &args );
+
+    return NtGdiDrawStream( hdc, size, stream );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetStats( UINT *args )
+{
+    HANDLE process = get_handle( &args );
+    INT index = get_ulong( &args );
+    INT pid_type = get_ulong( &args );
+    void * results = get_ptr( &args );
+    UINT size = get_ulong( &args );
+
+    return NtGdiGetStats( process, index, pid_type, results, size );
+}
+
+NTSTATUS WINAPI wow64_NtGdiDoBanding( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    BOOL start = get_ulong( &args );
+    POINTL * origin = get_ptr( &args );
+    SIZE * size = get_ptr( &args );
+
+    return NtGdiDoBanding( hdc, start, origin, size );
+}
+
+NTSTATUS WINAPI wow64_NtGdiGetPerBandInfo( UINT *args )
+{
+    HDC hdc = get_handle( &args );
+    void * info = get_ptr( &args );
+
+    return NtGdiGetPerBandInfo( hdc, info );
+}
+
+NTSTATUS WINAPI wow64_NtGdiUnloadPrinterDriver( UINT *args )
+{
+    WCHAR * name = get_ptr( &args );
+    ULONG size = get_ulong( &args );
+
+    return NtGdiUnloadPrinterDriver( name, size );
+}
+
+NTSTATUS WINAPI wow64_NtGdiSetPUMPDOBJ( UINT *args )
+{
+    HANDLE umpd = get_handle( &args );
+    BOOL store = get_ulong( &args );
+    HANDLE * out = get_ptr( &args );
+    BOOL * wow64 = get_ptr( &args );
+
+    return NtGdiSetPUMPDOBJ( umpd, store, out, wow64 );
+}
+
+NTSTATUS WINAPI wow64_NtGdiUMPDEngFreeUserMem( UINT *args )
+{
+    void ** mem = get_ptr( &args );
+
+    return NtGdiUMPDEngFreeUserMem( mem );
+}

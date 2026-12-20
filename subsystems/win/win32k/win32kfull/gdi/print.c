@@ -118,3 +118,65 @@ NtGdiGetSpoolMessage(
     /* TODO: the requests kernel printer drivers send to the spooler; without printer DCs there is never one */
     return 0;
 }
+
+/* TODO: kernel and user-mode printer drivers; with none loaded, no DC bands and no printer driver object exists */
+BOOL
+APIENTRY
+NtGdiDoBanding(
+    _In_ HDC Handle,
+    _In_ BOOL Start,
+    _Out_ POINTL *Origin,
+    _Out_ PSIZE Size)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Start);
+    UNREFERENCED_PARAMETER(Origin);
+    UNREFERENCED_PARAMETER(Size);
+    return FALSE;
+}
+
+ULONG
+APIENTRY
+NtGdiGetPerBandInfo(
+    _In_ HDC Handle,
+    _Inout_ PVOID Info)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Info);
+    return GDI_ERROR;
+}
+
+BOOL
+APIENTRY
+NtGdiUnloadPrinterDriver(
+    _In_reads_bytes_(Size) LPWSTR DriverName,
+    _In_ ULONG Size)
+{
+    UNREFERENCED_PARAMETER(DriverName);
+    UNREFERENCED_PARAMETER(Size);
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtGdiSetPUMPDOBJ(
+    _In_opt_ HANDLE Umpd,
+    _In_ BOOL StoreId,
+    _Inout_opt_ HANDLE *UmpdOut,
+    _Out_opt_ BOOL *Wow64)
+{
+    UNREFERENCED_PARAMETER(Umpd);
+    UNREFERENCED_PARAMETER(StoreId);
+    UNREFERENCED_PARAMETER(UmpdOut);
+    UNREFERENCED_PARAMETER(Wow64);
+    return FALSE;
+}
+
+BOOL
+APIENTRY
+NtGdiUMPDEngFreeUserMem(
+    _In_ PVOID *Memory)
+{
+    UNREFERENCED_PARAMETER(Memory);
+    return FALSE;
+}

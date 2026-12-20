@@ -1261,3 +1261,219 @@ NtGdiGetCharacterPlacementW(
     W32kFontFree(Captured);
     return Faulted ? 0 : Extent;
 }
+
+/* FIXME: the results and last errors of the services below stand in until measured */
+static volatile LONG W32kFontEnumeration;
+static volatile LONG W32kEudcEnabled = TRUE;
+
+DWORD
+APIENTRY
+NtGdiGetGlyphIndicesWInternal(
+    _In_ HDC Handle,
+    _In_reads_opt_(Count) LPWSTR String,
+    _In_ INT Count,
+    _Out_writes_opt_(Count) LPWORD Indices,
+    _In_ DWORD Mode,
+    _In_ BOOL Subset)
+{
+    /* TODO: the glyph subset of a font embedded in a spool file */
+    UNREFERENCED_PARAMETER(Subset);
+    return NtGdiGetGlyphIndicesW(Handle, String, Count, Indices, Mode);
+}
+
+ULONG
+APIENTRY
+NtGdiSetFontEnumeration(
+    _In_ ULONG Type)
+{
+    /* TODO: act on the enumeration flags */
+    return (ULONG)InterlockedExchange(&W32kFontEnumeration, (LONG)Type);
+}
+
+ULONG
+APIENTRY
+NtGdiQueryFontAssocInfo(
+    _In_ HDC Handle)
+{
+    /* TODO: the charset of the association font once font association is kept */
+    UNREFERENCED_PARAMETER(Handle);
+    return 0;
+}
+
+BOOL
+APIENTRY
+NtGdiEnableEudc(
+    _In_ BOOL Enable)
+{
+    /* TODO: link the end user defined characters into the fonts while they are enabled */
+    InterlockedExchange(&W32kEudcEnabled, Enable ? TRUE : FALSE);
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtGdiEudcLoadUnloadLink(
+    _In_reads_opt_(BaseChars) LPCWSTR BaseFaceName,
+    _In_ UINT BaseChars,
+    _In_reads_(PathChars) LPCWSTR EudcFontPath,
+    _In_ UINT PathChars,
+    _In_ INT Priority,
+    _In_ INT LinkType,
+    _In_ BOOL Load)
+{
+    /* TODO: load and unload the end user defined character fonts */
+    UNREFERENCED_PARAMETER(BaseFaceName);
+    UNREFERENCED_PARAMETER(BaseChars);
+    UNREFERENCED_PARAMETER(EudcFontPath);
+    UNREFERENCED_PARAMETER(PathChars);
+    UNREFERENCED_PARAMETER(Priority);
+    UNREFERENCED_PARAMETER(LinkType);
+    UNREFERENCED_PARAMETER(Load);
+    W32kSetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
+
+ULONG
+APIENTRY
+NtGdiGetEudcTimeStampEx(
+    _In_reads_opt_(BaseChars) LPWSTR BaseFaceName,
+    _In_ ULONG BaseChars,
+    _In_ BOOL SystemTimeStamp)
+{
+    UNREFERENCED_PARAMETER(BaseFaceName);
+    UNREFERENCED_PARAMETER(BaseChars);
+    UNREFERENCED_PARAMETER(SystemTimeStamp);
+    return 0;
+}
+
+/* TODO: the fonts a spool file embeds; the process holds none, so the services below find nothing */
+ULONG
+APIENTRY
+NtGdiGetEmbedFonts(VOID)
+{
+    return 0;
+}
+
+BOOL
+APIENTRY
+NtGdiAddEmbFontToDC(
+    _In_ HDC Handle,
+    _In_ PVOID *FontId)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(FontId);
+    return FALSE;
+}
+
+BOOL
+APIENTRY
+NtGdiChangeGhostFont(
+    _In_ PVOID *FontId,
+    _In_ BOOL Load)
+{
+    UNREFERENCED_PARAMETER(FontId);
+    UNREFERENCED_PARAMETER(Load);
+    return FALSE;
+}
+
+BOOL
+APIENTRY
+NtGdiUnmapMemFont(
+    _In_ PVOID View)
+{
+    UNREFERENCED_PARAMETER(View);
+    return FALSE;
+}
+
+BOOL
+APIENTRY
+NtGdiRemoveMergeFont(
+    _In_ HDC Handle,
+    _In_ PVOID FontId)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(FontId);
+    return FALSE;
+}
+
+BOOL
+APIENTRY
+NtGdiAddRemoteMMInstanceToDC(
+    _In_ HDC Handle,
+    _In_reads_bytes_(Size) PVOID DesignVector,
+    _In_ ULONG Size)
+{
+    /* TODO: multiple master font instances */
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(DesignVector);
+    UNREFERENCED_PARAMETER(Size);
+    return FALSE;
+}
+
+BOOL
+APIENTRY
+NtGdiAddRemoteFontToDC(
+    _In_ HDC Handle,
+    _In_reads_bytes_(Size) PVOID Buffer,
+    _In_ ULONG Size,
+    _In_opt_ PVOID FontId)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    HANDLE Result;
+    DWORD Count = 0;
+    PVOID Copy;
+
+    UNREFERENCED_PARAMETER(FontId);
+    /* FIXME: the font is added to the process instead of the DC alone */
+    UNREFERENCED_PARAMETER(Handle);
+    if (Buffer == NULL || Size == 0 || Size > W32K_UMFD_MAX_DATA)
+        return FALSE;
+    Copy = ExAllocatePoolWithTag(PagedPool, Size, W32K_TAG_GDIFULL);
+    if (Copy == NULL)
+        return FALSE;
+    _SEH2_TRY
+    {
+        ProbeForRead(Buffer, Size, sizeof(UCHAR));
+        RtlCopyMemory(Copy, Buffer, Size);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Copy, W32K_TAG_GDIFULL);
+        return FALSE;
+    }
+    W32kFontEnsureLoaded();
+    Result = GreAddFontMemResourceEx(Copy, Size, NULL, 0, &Count);
+    ExFreePoolWithTag(Copy, W32K_TAG_GDIFULL);
+    return Result != NULL;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiAddInitialFonts(VOID)
+{
+    W32kFontEnsureLoaded();
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiGetProcessSessionFonts(
+    _In_ HANDLE Process,
+    _Out_writes_(*FileCount) HANDLE *Files,
+    _Inout_ DWORD *FileCount,
+    _Out_writes_all_(*PathsSize) PWSTR Paths,
+    _Inout_ DWORD *PathsSize)
+{
+    /* TODO: hand the session's font files to the font driver host */
+    UNREFERENCED_PARAMETER(Process);
+    UNREFERENCED_PARAMETER(Files);
+    UNREFERENCED_PARAMETER(FileCount);
+    UNREFERENCED_PARAMETER(Paths);
+    UNREFERENCED_PARAMETER(PathsSize);
+    return STATUS_NOT_SUPPORTED;
+}

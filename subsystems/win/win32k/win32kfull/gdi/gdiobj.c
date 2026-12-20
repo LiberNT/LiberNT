@@ -1281,3 +1281,60 @@ NtGdiEnumObjects(
     _SEH2_END;
     return Fit;
 }
+
+/* FIXME: the results of the services below stand in until measured */
+ULONG_PTR
+APIENTRY
+NtGdiInit2(VOID)
+{
+    return (ULONG_PTR)NtGdiInit();
+}
+
+BOOL
+APIENTRY
+NtGdiDisableUMPDSandboxing(VOID)
+{
+    /* TODO: sandbox the user-mode printer drivers; none runs sandboxed yet, so there is nothing to turn off */
+    return TRUE;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiSetUMPDSandboxState(
+    _In_ BOOL Enabled)
+{
+    UNREFERENCED_PARAMETER(Enabled);
+    return STATUS_SUCCESS;
+}
+
+BOOL
+APIENTRY
+NtGdiDrawStream(
+    _In_ HDC Handle,
+    _In_ ULONG Size,
+    _In_reads_bytes_(Size) PVOID Stream)
+{
+    /* TODO: draw the theme draw streams uxtheme builds */
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Size);
+    UNREFERENCED_PARAMETER(Stream);
+    return FALSE;
+}
+
+NTSTATUS
+APIENTRY
+NtGdiGetStats(
+    _In_ HANDLE Process,
+    _In_ INT Index,
+    _In_ INT PidType,
+    _Out_writes_bytes_(Size) PVOID Results,
+    _In_ UINT Size)
+{
+    /* TODO: the GDI object statistics */
+    UNREFERENCED_PARAMETER(Process);
+    UNREFERENCED_PARAMETER(Index);
+    UNREFERENCED_PARAMETER(PidType);
+    UNREFERENCED_PARAMETER(Results);
+    UNREFERENCED_PARAMETER(Size);
+    return STATUS_NOT_SUPPORTED;
+}
