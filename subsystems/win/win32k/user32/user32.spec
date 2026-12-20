@@ -1011,6 +1011,7 @@
 @ stdcall GetProcessDpiAwarenessInternal(long ptr)
 @ stdcall GetProgmanWindow()
 @ stdcall GetTaskmanWindow()
+@ stdcall GetShellChangeNotifyWindow()
 @ stdcall InternalGetWindowIcon(ptr long) NtUserInternalGetWindowIcon
 @ stdcall IsWindowRedirectedForPrint(long)
 @ stdcall KillSystemTimer(long long) NtUserKillSystemTimer
@@ -1039,6 +1040,7 @@
 @ stdcall SetLogonNotifyWindow(long long)
 @ stdcall SetProcessDpiAwarenessInternal(long)
 @ stdcall SetProgmanWindow(long) NtUserSetProgmanWindow
+@ stdcall SetShellChangeNotifyWindow(long) NtUserSetShellChangeNotifyHWND
 @ stdcall SetShellWindowEx(long long) NtUserSetShellWindowEx
 @ stdcall SetSysColorsTemp(ptr ptr long)
 @ stdcall SetSystemMenu(long long) NtUserSetSystemMenu

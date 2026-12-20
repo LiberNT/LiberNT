@@ -91,6 +91,7 @@ NtUserCallNoParam(
     {
     case NtUserCallNoParam_GetDesktopWindow:
     case NtUserCallNoParam_GetProgmanWindow:
+    case NtUserCallNoParam_GetShellChangeNotifyWindow:
     case NtUserCallNoParam_GetShellWindow:
     case NtUserCallNoParam_GetTaskmanWindow:
         return HandleToUlong(W32kClientDesktopWindow(Code));

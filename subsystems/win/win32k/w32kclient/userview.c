@@ -154,6 +154,8 @@ W32kClientDesktopWindow(
         return UlongToHandle(Desktop->ProgmanWindow);
     case NtUserCallNoParam_GetTaskmanWindow:
         return UlongToHandle(Desktop->TaskmanWindow);
+    case NtUserCallNoParam_GetShellChangeNotifyWindow:
+        return UlongToHandle(Desktop->ShellChangeNotifyWindow);
     default:
         return NULL;
     }

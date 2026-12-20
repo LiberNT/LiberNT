@@ -6229,3 +6229,10 @@ NTSTATUS WINAPI wow64_NtUserWindowFromPhysicalPoint( UINT *args )
 
     return HandleToUlong( NtUserWindowFromPhysicalPoint( x, y ) );
 }
+
+NTSTATUS WINAPI wow64_NtUserSetShellChangeNotifyHWND( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserSetShellChangeNotifyHWND( hwnd );
+}

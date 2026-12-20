@@ -1029,6 +1029,7 @@ W32KAPI BOOL     WINAPI NtUserRegisterShellHookWindow( HWND handle );
 W32KAPI BOOL     WINAPI NtUserRegisterTouchHitTestingWindow( HWND handle, ULONG value );
 W32KAPI BOOL     WINAPI NtUserRegisterTouchpadCapableWindow( HWND handle, BOOL enable );
 W32KAPI BOOL     WINAPI NtUserResetDblClk( void );
+W32KAPI BOOL     WINAPI NtUserSetShellChangeNotifyHWND( HWND hwnd );
 W32KAPI BOOL     WINAPI NtUserSetDialogControlDpiChangeBehavior( HWND handle, DWORD mask, DWORD values );
 W32KAPI BOOL     WINAPI NtUserSetDisplayAutoRotationPreferences( ORIENTATION_PREFERENCE orientation );
 W32KAPI LONG     WINAPI NtUserSetDisplayConfig( UINT32 pathCount, DISPLAYCONFIG_PATH_INFO *userPaths, UINT32 modeCount, DISPLAYCONFIG_MODE_INFO *userModes, UINT32 flags );
@@ -1184,6 +1185,7 @@ enum
     NtUserCallNoParam_GetDialogBaseUnits,
     NtUserCallNoParam_GetLastInputTime,
     NtUserCallNoParam_GetProgmanWindow,
+    NtUserCallNoParam_GetShellChangeNotifyWindow,
     NtUserCallNoParam_GetShellWindow,
     NtUserCallNoParam_GetTaskmanWindow,
     NtUserCallNoParam_DisplayModeChanged,
@@ -1210,6 +1212,11 @@ static inline DWORD NtUserGetLastInputTime(void)
 static inline HWND NtUserGetProgmanWindow(void)
 {
     return UlongToHandle( NtUserCallNoParam( NtUserCallNoParam_GetProgmanWindow ));
+}
+
+static inline HWND NtUserGetShellChangeNotifyWindow(void)
+{
+    return UlongToHandle( NtUserCallNoParam( NtUserCallNoParam_GetShellChangeNotifyWindow ));
 }
 
 static inline HWND NtUserGetShellWindow(void)

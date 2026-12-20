@@ -750,6 +750,11 @@ HWND WINAPI GetTaskmanWindow(void)
     return NtUserGetTaskmanWindow();
 }
 
+HWND WINAPI GetShellChangeNotifyWindow(void)
+{
+    return NtUserGetShellChangeNotifyWindow();
+}
+
 HSYNTHETICPOINTERDEVICE WINAPI CreateSyntheticPointerDevice(POINTER_INPUT_TYPE type, ULONG max_count, POINTER_FEEDBACK_MODE mode)
 {
     FIXME( "type %ld, max_count %ld, mode %d stub!\n", type, max_count, mode);

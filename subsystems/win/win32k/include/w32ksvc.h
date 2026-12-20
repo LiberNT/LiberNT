@@ -1365,7 +1365,7 @@
     W32KSVC(UserSetScrollInfo, 4, FULL, ZERO, LASTERROR)
     W32KSVC(UserSetSensorPresence, 0, STUB, INVALID, LASTERROR)
     W32KSVC(UserSetSharedWindowData, 0, STUB, INVALID, LASTERROR)
-    W32KSVC(UserSetShellChangeNotifyHWND, 0, STUB, INVALID, LASTERROR)
+    W32KSVC(UserSetShellChangeNotifyHWND, 1, FULL, INVALID, LASTERROR)
     W32KSVC(UserSetShellSpecialWindow, 0, STUB, INVALID, LASTERROR)
     W32KSVC(UserSetShellWindowEx, 2, FULL, ZERO, LASTERROR)
     W32KSVC(UserSetSysColors, 3, BASE, ZERO, LASTERROR)

@@ -224,6 +224,8 @@ W32kShellWindowGone(
         WriteULongRelease(&Info->ProgmanWindow, 0);
     if (Info->TaskmanWindow == Handle)
         WriteULongRelease(&Info->TaskmanWindow, 0);
+    if (Info->ShellChangeNotifyWindow == Handle)
+        WriteULongRelease(&Info->ShellChangeNotifyWindow, 0);
 }
 
 static
@@ -330,4 +332,31 @@ NtUserSetTaskmanWindow(
     _In_opt_ HWND Handle)
 {
     return W32kSetDesktopShellField(Handle, TRUE);
+}
+
+/* TODO: post the shell change notifications win32k raises to this window */
+/* FIXME: the window is kept per desktop like the Progman and Taskman windows, and a bad handle sets ERROR_INVALID_WINDOW_HANDLE; both stand in until measured */
+BOOL
+NTAPI
+NtUserSetShellChangeNotifyHWND(
+    _In_opt_ HWND Handle)
+{
+    PW32K_DESKTOP_INFO Info;
+    PW32K_WINDOW Window = NULL;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Info = W32kCurrentDesktopInfo();
+    if (Handle != NULL)
+        Window = W32kValidateWindow(Handle);
+    if (Info == NULL || (Handle != NULL && Window == NULL))
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    WriteULongRelease(&Info->ShellChangeNotifyWindow, (Window != NULL) ? HandleToULong(W32kWindowHandle(Window)) : 0);
+    W32kLeaveUser();
+    return TRUE;
 }

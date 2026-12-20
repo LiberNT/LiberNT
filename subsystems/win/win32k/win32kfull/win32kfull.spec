@@ -514,3 +514,4 @@
 @ stdcall NtUserRegisterPointerInputTarget(ptr long long long)
 @ stdcall NtGdiSetIcmMode(ptr long long)
 @ stdcall NtGdiGetCharacterPlacementW(ptr ptr long long ptr long)
+@ stdcall NtUserSetShellChangeNotifyHWND(ptr)

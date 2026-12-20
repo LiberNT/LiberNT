@@ -152,7 +152,7 @@ typedef struct _W32K_DESKTOP_INFO
     ULONG ProgmanWindow;
     ULONG TaskmanWindow;
     ULONG ForegroundWindow;
-    ULONG Reserved;
+    ULONG ShellChangeNotifyWindow;
 } W32K_DESKTOP_INFO, *PW32K_DESKTOP_INFO;
 C_ASSERT(W32K_CLIENT_INFO_OFFSET + sizeof(W32K_CLIENT_INFO) <= 62 * 4);
 
