@@ -9,10 +9,13 @@
 #include <windows.h>
 #include <commctrl.h>
 
+typedef BOOL (WINAPI *PFN_DSA_DELETEITEM)(HDSA, INT);
+static PFN_DSA_DELETEITEM pDSA_DeleteItem;
+
 static void
 CheckDelete(HDSA Array, INT Index, BOOL Expected, INT Count, const INT *Values)
 {
-    BOOL Result = DSA_DeleteItem(Array, Index);
+    BOOL Result = pDSA_DeleteItem(Array, Index);
     INT i;
 
     ok(Result == Expected, "Delete %d returned %d, expected %d\n", Index, Result, Expected);
@@ -66,6 +69,22 @@ Cleanup:
 
 START_TEST(DSA_DeleteItem)
 {
+    HMODULE Module;
+    BOOL Found;
+
+    /* Resolve ordinal 326 in the same Common Controls version that creates the array. */
+    Found = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               (LPCWSTR)DSA_Create, &Module);
+    ok(Found, "Could not locate the module containing DSA_Create, error %lu\n", GetLastError());
+    if (!Found)
+        return;
+
+    pDSA_DeleteItem = (PFN_DSA_DELETEITEM)GetProcAddress(Module, MAKEINTRESOURCEA(326));
+    ok(pDSA_DeleteItem != NULL, "Could not resolve DSA_DeleteItem at ordinal 326, error %lu\n", GetLastError());
+    if (!pDSA_DeleteItem)
+        return;
+
     CheckArray(1);
     CheckArray(4);
 }
