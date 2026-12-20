@@ -1317,7 +1317,24 @@ MasterFileTable::DeleteChild(
                         ChildReference,
                         &AliasString);
             if (!NT_SUCCESS(Status))
+            {
+                NTSTATUS RestoreStatus;
+
+                /* The primary index entry is already gone; restore it before failing. */
+                RestoreStatus =
+                    ParentIndex.AddFileToDirectory(
+                        Parent,
+                        ChildReference,
+                        NameValue);
+                if (!NT_SUCCESS(RestoreStatus))
+                {
+                    DPRINT1(
+                        "Delete-child rollback failed: "
+                        "0x%lx.\n",
+                        RestoreStatus);
+                }
                 return Status;
+            }
         }
     }
 
@@ -1962,6 +1979,7 @@ MasterFileTable::RenameFile(
     BOOLEAN OwnShortName;
     BOOLEAN CaseOnly;
     BOOLEAN NewEntryAdded = FALSE;
+    BOOLEAN OldEntryRemoved = FALSE;
     NTSTATUS Status;
 
     if (!OldQuery || !NewQuery || !DiskVolume)
@@ -2132,6 +2150,7 @@ MasterFileTable::RenameFile(
                     &OldNameString);
         if (!NT_SUCCESS(Status))
             goto Done;
+        OldEntryRemoved = TRUE;
     }
 
     Status = InsertFileNameLink(
@@ -2225,6 +2244,7 @@ MasterFileTable::RenameFile(
                     &OldNameString);
         if (!NT_SUCCESS(Status))
             goto Rollback;
+        OldEntryRemoved = TRUE;
     }
     if (AliasAttribute)
     {
@@ -2383,16 +2403,15 @@ Rollback:
                     ChildReference,
                     &NewNameString);
         }
-        if (NT_SUCCESS(RemoveFileNameFromRecord(
-                Child,
-                NewParentReference,
-                &NewNameString)))
+        ASSERT(NewAttribute);
+        if (NewAttribute &&
+            NT_SUCCESS(Child->RemoveListedAttribute(NewAttribute)))
         {
             (void)WriteFileRecordToMFT(Child);
         }
-        if (CaseOnly)
+        if (OldEntryRemoved)
         {
-            /* Republish the original spelling. */
+            /* Restore the original entry in every flow that removed it. */
             PAttribute OriginalAttribute;
             PFileNameEx OriginalValue;
             PAttribute OriginalAlias;
