@@ -319,6 +319,71 @@ typedef struct _W32K_DRAW_NC_BUTTON_PARAMS
     BOOL Grayed;
 } W32K_DRAW_NC_BUTTON_PARAMS, *PW32K_DRAW_NC_BUTTON_PARAMS;
 
+/* The W32kCallbackDrawScrollBar arguments: Wine's struct draw_scroll_bar_params */
+typedef struct _W32K_SCROLL_TRACKING_INFO
+{
+    HWND Window;
+    INT Bar;
+    INT ThumbPosition;
+    INT ThumbValue;
+    BOOL Vertical;
+    INT HitTest;
+} W32K_SCROLL_TRACKING_INFO, *PW32K_SCROLL_TRACKING_INFO;
+
+typedef struct _W32K_DRAW_SCROLL_BAR_PARAMS
+{
+    HWND Window;
+    HDC Dc;
+    INT Bar;
+    UINT HitTest;
+    W32K_SCROLL_TRACKING_INFO Tracking;
+    BOOL Arrows;
+    BOOL Interior;
+    RECT Rect;
+    UINT EnableFlags;
+    INT ArrowSize;
+    INT ThumbPosition;
+    INT ThumbSize;
+    BOOL Vertical;
+} W32K_DRAW_SCROLL_BAR_PARAMS, *PW32K_DRAW_SCROLL_BAR_PARAMS;
+
+/* Scroll bar hit tests: Wine's enum SCROLL_HITTEST */
+#define W32K_SCROLL_NOWHERE 0
+#define W32K_SCROLL_TOP_ARROW 1
+#define W32K_SCROLL_TOP_RECT 2
+#define W32K_SCROLL_THUMB 3
+#define W32K_SCROLL_BOTTOM_RECT 4
+#define W32K_SCROLL_BOTTOM_ARROW 5
+
+/* The state of one scroll bar, as user32 reads it from the desktop heap: Wine's struct scroll_info */
+typedef struct _W32K_SCROLL_INFO
+{
+    INT Position;
+    INT Minimum;
+    INT Maximum;
+    INT Page;
+    UINT Flags;
+    BOOL Painted;
+} W32K_SCROLL_INFO, *PW32K_SCROLL_INFO;
+
+/* The window extra bytes of a scroll bar control: Wine's struct scroll_bar_win_data */
+#define W32K_SCROLL_BAR_MAGIC 0x5c6011baUL
+
+typedef struct _W32K_SCROLL_BAR_DATA
+{
+    DWORD Magic;
+    W32K_SCROLL_INFO Info;
+} W32K_SCROLL_BAR_DATA, *PW32K_SCROLL_BAR_DATA;
+
+/* The standard scroll bars of a window, and the thumb value while its thread tracks one */
+typedef struct _W32K_SCROLL_VIEW
+{
+    W32K_SCROLL_INFO Horizontal;
+    W32K_SCROLL_INFO Vertical;
+    BOOL Tracking;
+    INT TrackValue;
+} W32K_SCROLL_VIEW, *PW32K_SCROLL_VIEW;
+
 /* The NtUserThunkedMenuItemInfo methods: Wine's NtUserThunkedMenuItemInfo codes */
 #define W32K_MENU_SET_ITEM_INFO 0
 #define W32K_MENU_INSERT_ITEM 1
@@ -619,6 +684,7 @@ typedef struct _W32K_WINDOW_VIEW
     LONG ProcIndex;
     ULONG Fnid;
     ULONG SystemSubMenu;
+    ULONG ScrollOffset;
 } W32K_WINDOW_VIEW, *PW32K_WINDOW_VIEW;
 
 #define W32K_WINDOW_UNICODE 0x00000001UL

@@ -485,6 +485,69 @@ W32kClientOrigin(
     return TRUE;
 }
 
+static
+BOOL
+W32kClientGetScrollInfo(
+    HWND Window,
+    const struct get_scroll_info_params *Params)
+{
+    const W32K_SCROLL_BAR_DATA *Data;
+    const W32K_SCROLL_VIEW *Scroll = NULL;
+    const W32K_SCROLL_INFO *Bar = NULL;
+    const W32K_WINDOW_VIEW *View;
+    SCROLLINFO *Info = Params->info;
+    ULONG Offset;
+
+    if ((Info->fMask & ~(SIF_ALL | SIF_DISABLENOSCROLL | SIF_RETURNPREV)) ||
+        (Info->cbSize != sizeof(*Info) && Info->cbSize != sizeof(*Info) - sizeof(Info->nTrackPos)))
+        return FALSE;
+    View = W32kClientValidView(Window);
+    if (View == NULL || (View->Flags & W32K_WINDOW_DESKTOP))
+        return FALSE;
+
+    Offset = *(volatile const ULONG *)&View->ScrollOffset;
+    MemoryBarrier();
+    if (Offset != 0)
+        Scroll = W32kClientHeapPointer(Offset, sizeof(*Scroll));
+
+    switch (Params->bar)
+    {
+    case SB_HORZ:
+        if (Scroll != NULL)
+            Bar = &Scroll->Horizontal;
+        break;
+    case SB_VERT:
+        if (Scroll != NULL)
+            Bar = &Scroll->Vertical;
+        break;
+    case SB_CTL:
+        if (View->WindowExtra >= (LONG)sizeof(*Data))
+        {
+            Data = (const W32K_SCROLL_BAR_DATA *)(View + 1);
+            if (Data->Magic == W32K_SCROLL_BAR_MAGIC)
+                Bar = &Data->Info;
+        }
+        break;
+    default:
+        break;
+    }
+    if (Bar == NULL)
+        return FALSE;
+
+    if (Info->fMask & SIF_PAGE)
+        Info->nPage = (UINT)Bar->Page;
+    if (Info->fMask & SIF_POS)
+        Info->nPos = Bar->Position;
+    if ((Info->fMask & SIF_TRACKPOS) && Info->cbSize == sizeof(*Info))
+        Info->nTrackPos = (Scroll != NULL && Scroll->Tracking) ? Scroll->TrackValue : Bar->Position;
+    if (Info->fMask & SIF_RANGE)
+    {
+        Info->nMin = Bar->Minimum;
+        Info->nMax = Bar->Maximum;
+    }
+    return (Info->fMask & SIF_ALL) != 0;
+}
+
 ULONG_PTR
 W32kClientCallHwndParam(
     HWND Window,
@@ -522,6 +585,8 @@ W32kClientCallHwndParam(
         SetRect(&Rect, 0, 0, 1, 1);
         return W32kClientMonitorFromRect(&Rect, (DWORD)Parameter);
     }
+    case NtUserCallHwndParam_GetScrollInfo:
+        return W32kClientGetScrollInfo(Window, (const struct get_scroll_info_params *)Parameter);
     case NtUserCallHwndParam_GetWindowLongA:
     case NtUserCallHwndParam_GetWindowLongW:
         return (LONG)W32kClientGetWindowLong(Window, (INT)Parameter, sizeof(LONG));

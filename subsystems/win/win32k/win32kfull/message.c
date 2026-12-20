@@ -2422,15 +2422,17 @@ W32kDispatchMessageLocked(
         return 0;
     }
 
-    if (Message->message == WM_SYSTIMER)
+    if (Message->message == WM_SYSTIMER && Message->wParam == W32K_SYSTEM_TIMER_CARET)
     {
-        if (Message->wParam == W32K_SYSTEM_TIMER_CARET)
-            W32kToggleCaret(Window);
-        else if (Message->wParam == W32K_SYSTEM_TIMER_TRACK_MOUSE)
-            W32kUpdateMouseTracking(Window);
-        /* TODO: the menu scrolling system timer */
+        W32kToggleCaret(Window);
         return 0;
     }
+    if (Message->message == WM_SYSTIMER && Message->wParam == W32K_SYSTEM_TIMER_TRACK_MOUSE)
+    {
+        W32kUpdateMouseTracking(Window);
+        return 0;
+    }
+    /* TODO: the menu scrolling system timer */
 
     /* FIXME: a WM_TIMER that carries a TIMERPROC goes to the window procedure, not to the timer procedure */
     W32kThreadLock(Window, &WindowLock);
@@ -2690,6 +2692,18 @@ W32kMessageCallLocked(
         case W32K_MESSAGE_CALL_SPY_EXIT:
         case W32K_MESSAGE_CALL_SPY_GET_MSG_NAME:
             return 0;
+
+        case W32K_MESSAGE_CALL_SCROLL_BAR_PROC:
+            Window = W32kValidateWindow(Handle);
+            if (Window == NULL)
+            {
+                W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+                return 0;
+            }
+            W32kThreadLock(Window, &WindowLock);
+            Result = W32kScrollBarProc(Window, Message, WParam, LParam, Ansi);
+            W32kThreadUnlock(&WindowLock);
+            return Result;
 
         case W32K_MESSAGE_CALL_POPUP_MENU_PROC:
             Window = W32kValidateWindow(Handle);

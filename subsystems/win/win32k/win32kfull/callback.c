@@ -169,6 +169,13 @@ W32kPackedSize(
         case WM_HELP:
             Size = sizeof(HELPINFO);
             break;
+        case SBM_SETSCROLLINFO:
+        case SBM_GETSCROLLINFO:
+            Size = sizeof(SCROLLINFO);
+            break;
+        case SBM_GETSCROLLBARINFO:
+            Size = sizeof(SCROLLBARINFO);
+            break;
         case WM_GETTEXT:
             *ReplySize = WParam * sizeof(WCHAR);
             return max(*ReplySize, W32K_MIN_STRING_BUFFER);
@@ -311,6 +318,12 @@ W32kCopyPackedResult(
         case WM_NEXTMENU:
             Copy = sizeof(MDINEXTMENU);
             break;
+        case SBM_GETSCROLLINFO:
+            Copy = sizeof(SCROLLINFO);
+            break;
+        case SBM_GETSCROLLBARINFO:
+            Copy = sizeof(SCROLLBARINFO);
+            break;
         case WM_GETTEXT:
             if (WParam == 0)
                 return;
@@ -449,6 +462,11 @@ W32kKernelLParamSize(
             return sizeof(MDINEXTMENU);
         case WM_HELP:
             return sizeof(HELPINFO);
+        case SBM_SETSCROLLINFO:
+        case SBM_GETSCROLLINFO:
+            return sizeof(SCROLLINFO);
+        case SBM_GETSCROLLBARINFO:
+            return sizeof(SCROLLBARINFO);
         default:
             return 0;
     }

@@ -23,6 +23,8 @@ W32kWindowCleanup(
     ASSERT(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED);
     ASSERT(IsListEmpty(&Window->Children));
 
+    W32kFreeWindowScroll(Window);
+    ASSERT(Window->Scroll == NULL);
     if (Window->View != NULL)
     {
         W32kSetUserObjectView(Window, NULL, NULL);

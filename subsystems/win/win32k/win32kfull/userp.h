@@ -163,6 +163,7 @@ struct _W32K_WINDOW
     BYTE LayeredAlpha;
     ULONG ContextHelpId;
     ULONG DisplayAffinity;
+    PW32K_SCROLL_VIEW Scroll;
 };
 
 #define W32K_WINDOW_KERNEL_DESTROYED 0x00010000UL
@@ -285,6 +286,18 @@ typedef struct _W32K_MENU_STATE
     BOOLEAN F10Key;
 } W32K_MENU_STATE, *PW32K_MENU_STATE;
 
+/* The scroll bar the thread tracks with the mouse */
+typedef struct _W32K_SCROLL_TRACK
+{
+    W32K_SCROLL_TRACKING_INFO Info;
+    BOOLEAN MovingThumb;
+    BOOLEAN TimerRunning;
+    POINT PreviousPoint;
+    INT TrackThumbPosition;
+    INT LastClickPosition;
+    INT LastMousePosition;
+} W32K_SCROLL_TRACK, *PW32K_SCROLL_TRACK;
+
 struct _W32K_QUEUE
 {
     PW32K_THREAD Thread;
@@ -322,6 +335,7 @@ struct _W32K_QUEUE
     HWND LastMouseWindow;
     LONG LastMouseHitTest;
     POINT LastMousePosition;
+    W32K_SCROLL_TRACK ScrollTrack;
 };
 
 #define W32K_QS_EVENT 0x2000UL
@@ -719,6 +733,25 @@ UINT W32kGetMenuState(_In_opt_ HMENU Handle, _In_ UINT Id, _In_ UINT Flags);
 UINT W32kMenuBarHeight(_In_ PW32K_WINDOW Window, _In_ LONG Width, _In_ LONG OriginX, _In_ LONG OriginY);
 UINT W32kDrawMenuBarTemp(_In_ PW32K_WINDOW Window, _In_ HDC Dc, _Inout_ PRECT Rect, _In_opt_ HMENU Handle, _In_opt_ HFONT Font);
 LRESULT W32kPopupMenuProc(_Inout_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi);
+LRESULT W32kScrollBarProc(_Inout_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi);
+VOID W32kFreeWindowScroll(_Inout_ PW32K_WINDOW Window);
+BOOLEAN W32kIsWindowDrawable(_In_ PW32K_WINDOW Window, _In_ BOOLEAN Icon);
+BOOL W32kScrollDc(_In_ HDC Handle, _In_ INT Dx, _In_ INT Dy, _In_opt_ const RECT *Scroll, _In_opt_ const RECT *Clip, _Inout_opt_ PW32K_RGN Update, _Out_opt_ PRECT UpdateRect);
+INT W32kGetUpdateRgnLocked(_Inout_ PW32K_WINDOW Window, _Out_ PW32K_RGN Result, _In_ BOOL Erase);
+VOID W32kResetScrollPainted(_Inout_ PW32K_WINDOW Window);
+VOID W32kDrawNcScrollBars(_Inout_ PW32K_WINDOW Window, _In_ HDC Dc, _In_ BOOLEAN Horizontal, _In_ BOOLEAN Vertical);
+VOID W32kHandleScrollEvent(_Inout_ PW32K_WINDOW Window, _In_ INT Bar, _In_ UINT Message, _In_ POINT Point);
+VOID W32kTrackScrollBar(_Inout_ PW32K_WINDOW Window, _In_ INT Bar, _In_ POINT Point);
+VOID W32kInitWindowScrollBars(_Inout_ PW32K_WINDOW Window);
+VOID W32kScrollNcMouseMove(_Inout_ PW32K_WINDOW Window, _In_ WPARAM HitTest, _In_ LPARAM Position);
+VOID W32kScrollNcMouseLeave(_Inout_ PW32K_WINDOW Window);
+BOOL W32kTrackMouseEventLocked(_Inout_ LPTRACKMOUSEEVENT Info);
+BOOLEAN W32kDefGetTrackMessage(_In_ PW32K_THREAD W32Thread, _In_ UINT First, _In_ UINT Last, _Out_ PMSG Message);
+VOID W32kDefDispatchTrackMessage(_In_ const MSG *Message);
+BOOL NTAPI NtUserCreateCaret(_In_ HWND Handle, _In_opt_ HBITMAP Bitmap, _In_ INT Width, _In_ INT Height);
+BOOL NTAPI NtUserSetCaretPos(_In_ INT X, _In_ INT Y);
+BOOL NTAPI NtUserDestroyCaret(VOID);
+BOOL NTAPI NtUserEnableWindow(_In_ HWND Handle, _In_ BOOL Enable);
 VOID W32kTrackMouseMenuBar(_In_ PW32K_WINDOW Window, _In_ INT HitTest, _In_ INT X, _In_ INT Y);
 VOID W32kTrackKeyboardMenuBar(_In_ PW32K_WINDOW Window, _In_ WPARAM WParam, _In_ WCHAR Character);
 INT W32kTrackPopupMenu(_In_ HMENU Handle, _In_ UINT Flags, _In_ INT X, _In_ INT Y, _In_ HWND OwnerHandle);

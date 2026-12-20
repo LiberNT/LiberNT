@@ -748,7 +748,7 @@ W32kSendNcPaint(
 
     if (NonClient && (*Flags & W32K_UPDATE_NONCLIENT))
     {
-        /* TODO: mark the standard scroll bars unpainted before WM_NCPAINT */
+        W32kResetScrollPainted(Window);
         if (Wparam != 1)
         {
             Handle = W32kCreatePaintRegion(&Whole);
@@ -1400,7 +1400,6 @@ NtUserValidateRgn(
     return W32kRedrawWindowService(Handle, NULL, Region, RDW_VALIDATE);
 }
 
-static
 INT
 W32kGetUpdateRgnLocked(
     _Inout_ PW32K_WINDOW Window,

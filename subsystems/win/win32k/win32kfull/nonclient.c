@@ -1178,7 +1178,7 @@ W32kNcPaint(
         if (ExStyle & WS_EX_CLIENTEDGE)
             W32kDrawRectEdge(Dc, &Rect, EDGE_SUNKEN, BF_RECT | BF_ADJUST, 1);
 
-        /* TODO: the standard scroll bars of WS_HSCROLL and WS_VSCROLL windows */
+        W32kDrawNcScrollBars(Window, Dc, (Style & WS_HSCROLL) != 0, (Style & WS_VSCROLL) != 0);
 
         if ((Style & WS_VSCROLL) && (Style & WS_HSCROLL))
         {

@@ -215,6 +215,7 @@ W32kDefNcCreate(
 {
     LPCVOID Name = NULL;
     NTSTATUS Status = STATUS_SUCCESS;
+    LONG Style = 0;
 
     if (LParam == 0)
         return TRUE;
@@ -224,6 +225,7 @@ W32kDefNcCreate(
         if (!Kernel)
             ProbeForRead((PVOID)LParam, sizeof(CREATESTRUCTW), sizeof(ULONG_PTR));
         Name = ((const CREATESTRUCTW *)LParam)->lpszName;
+        Style = ((const CREATESTRUCTW *)LParam)->style;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -233,9 +235,10 @@ W32kDefNcCreate(
     if (!NT_SUCCESS(Status))
         return FALSE;
 
-    /* TODO: the scroll bars of WS_HSCROLL and WS_VSCROLL windows */
     if (Name != NULL && !W32kDefSetText(Window, Name, Ansi, Kernel))
         return FALSE;
+    if ((Style & (WS_HSCROLL | WS_VSCROLL)) && W32kWindowAlive(Window))
+        W32kInitWindowScrollBars(Window);
     return TRUE;
 }
 
@@ -388,7 +391,6 @@ W32kDefSetSystemCursor(
         W32kSetCursorObjectLocked(Input, W32kGetSystemCursor(Index));
 }
 
-static
 BOOLEAN
 W32kDefGetTrackMessage(
     _In_ PW32K_THREAD W32Thread,
@@ -405,7 +407,6 @@ W32kDefGetTrackMessage(
     return TRUE;
 }
 
-static
 VOID
 W32kDefDispatchTrackMessage(
     _In_ const MSG *Message)
@@ -1332,8 +1333,16 @@ W32kDefSysCommand(
 
         case SC_VSCROLL:
         case SC_HSCROLL:
-            /* TODO: the scroll bar tracking */
+        {
+            POINT Point;
+
+            if ((WParam & 0x000F) != (((WParam & 0xFFF0) == SC_HSCROLL) ? HTHSCROLL : HTVSCROLL))
+                break;
+            Point.x = (SHORT)LOWORD(LParam);
+            Point.y = (SHORT)HIWORD(LParam);
+            W32kTrackScrollBar(Window, ((WParam & 0xFFF0) == SC_HSCROLL) ? SB_HORZ : SB_VERT, Point);
             break;
+        }
 
         case SC_HOTKEY:
         case SC_ARRANGE:
@@ -1516,6 +1525,14 @@ W32kDefWindowProc(
 
         case WM_NCPAINT:
             return W32kDefNcPaint(Window, (HRGN)WParam);
+
+        case WM_NCMOUSEMOVE:
+            W32kScrollNcMouseMove(Window, WParam, LParam);
+            return 0;
+
+        case WM_NCMOUSELEAVE:
+            W32kScrollNcMouseLeave(Window);
+            return 0;
 
         case WM_SETICON:
         {

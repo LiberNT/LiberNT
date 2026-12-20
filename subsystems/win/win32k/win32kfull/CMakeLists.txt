@@ -30,6 +30,8 @@ add_library(win32kfull MODULE
     winpos.c
     winattr.c
     hittest.c
+    scroll.c
+    scrollwnd.c
     wmcore.c
     gdi/bitmap.c
     gdi/blt.c

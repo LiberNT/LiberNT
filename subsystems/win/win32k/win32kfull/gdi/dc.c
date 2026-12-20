@@ -1893,7 +1893,7 @@ W32kSelectClip(
 INT
 W32kSelectDcClipRegion(
     _In_ HDC Handle,
-    _In_ const W32K_RGN *Region,
+    _In_opt_ const W32K_RGN *Region,
     _In_ INT Mode)
 {
     PW32K_DC Dc;

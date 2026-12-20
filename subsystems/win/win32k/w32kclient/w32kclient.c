@@ -469,7 +469,6 @@ NtUserCallHwndParam(
     case NtUserCallHwndParam_GetClassWord:
     case NtUserCallHwndParam_GetClientRect:
     case NtUserCallHwndParam_GetPresentRect:
-    case NtUserCallHwndParam_GetScrollInfo:
     case NtUserCallHwndParam_GetWindowInfo:
     case NtUserCallHwndParam_GetWindowLongA:
     case NtUserCallHwndParam_GetWindowLongPtrA:

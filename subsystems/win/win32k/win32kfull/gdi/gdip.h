@@ -191,7 +191,7 @@ BOOLEAN W32kSetDcOwner(_Inout_ PW32K_DC Dc, _In_ BOOLEAN Current);
 VOID W32kResetDc(_Inout_ PW32K_DC Dc);
 VOID W32kEnableDc(_Inout_ PW32K_DC Dc, _In_ BOOLEAN Enable);
 INT W32kGetAppClipBox(_In_ HDC Handle, _Out_ PRECT Result, _Out_opt_ PRECT VisRect);
-INT W32kSelectDcClipRegion(_In_ HDC Handle, _In_ const W32K_RGN *Region, _In_ INT Mode);
+INT W32kSelectDcClipRegion(_In_ HDC Handle, _In_opt_ const W32K_RGN *Region, _In_ INT Mode);
 const W32K_RGN *W32kDcClipRegion(_Inout_ PW32K_DC Dc);
 BOOLEAN W32kDcReadAttr(_In_ PW32K_DC Dc, _Out_ PW32K_DC_ATTR Attr);
 VOID W32kDcWriteAttr(_Inout_ PW32K_DC Dc, _In_ const W32K_DC_ATTR *Attr);
