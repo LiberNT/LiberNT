@@ -111,6 +111,16 @@
 #define STRING_LNT_DELETE_VALUEALL    1055
 #define STRING_LNT_DELETE_KEY         1040
 #define STRING_LNT_OVERWRITE_FILE     1041
+/* compare.c */
+#define STRING_LNT_USAGE              1043
+#define STRING_LNT_COMPARE_USAGE      1044
+#define STRING_LNT_COMPARE_ITSELF     1045
+#define STRING_LNT_COMPARE_VALUE      1046
+#define STRING_LNT_COMPARE_KEY        1047
+#define STRING_LNT_COMPARE_DIFFERENT  1048
+#define STRING_LNT_COMPARE_IDENTICAL  1049
+#define STRING_LNT_COMPARE_FAILED     1050
+#define STRING_LNT_COMPARE_INCOMPLETE 1051
 /* Written from the system message table, with no string of its own */
 #define STRING_LNT_IMPORTED           1042
 #endif

@@ -28,4 +28,38 @@ STRINGTABLE
     STRING_LNT_DELETE_VALUEALL, "Delete all values under the registry key %s (Yes/No)? "
     STRING_LNT_DELETE_KEY, "Permanently delete the registry key %s (Yes/No)? "
     STRING_LNT_OVERWRITE_FILE, "File %s already exists. Overwrite (Yes/No)?"
+    STRING_LNT_USAGE, "Usage:\n\
+  REG operation [parameters]\n\n\
+Operations:\n\
+  ADD | COMPARE | COPY | DELETE | EXPORT | IMPORT | LOAD | QUERY | UNLOAD\n\n\
+For the parameters of an operation, type:\n\
+  REG operation /?\n\n\
+REG COMPARE returns 0 when the keys are identical, 1 when it fails and\n\
+2 when they differ; every other operation returns 0 on success and 1\n\
+on failure.\n"
+    STRING_LNT_COMPARE_USAGE, "REG COMPARE key1 key2 [/v value_name | /ve] [/oa | /od | /os | /on] [/s]\n\n\
+  Compares the values of two registry keys, or one value of both.\n\n\
+  key1, key2\n\
+     The keys to compare, as ROOT\\Subkey. A key2 of \\\\. names key1 itself.\n\n\
+  /v <value_name>\n\
+     Compare only this value.\n\n\
+  /ve\n\
+     Compare only the unnamed (Default) value.\n\n\
+  /oa  List the values and subkeys that match and those that differ.\n\
+  /od  List only those that differ; this is the default.\n\
+  /os  List only those that match.\n\
+  /on  List nothing, only the result.\n\
+     The output option goes before /v or /ve.\n\n\
+  /s\n\
+     Compare the subkeys as well, at every level. Not with /v or /ve.\n\n\
+  A line starting with = is the same in both keys, < is the data of key1\n\
+  that differs and > the data of key2 that differs.\n\n\
+  Returns 0 when identical, 1 on failure and 2 when different.\n\n"
+    STRING_LNT_COMPARE_ITSELF, "ERROR: The registry entry is being compared with itself.\n"
+    STRING_LNT_COMPARE_VALUE, "%c Value: %s  %s %s %s\n"
+    STRING_LNT_COMPARE_KEY, "%c Key: %s\\%s\n"
+    STRING_LNT_COMPARE_DIFFERENT, "\nResult Compared:  Different\n"
+    STRING_LNT_COMPARE_IDENTICAL, "\nResult Compared:  Identical\n"
+    STRING_LNT_COMPARE_FAILED, "ERROR: %s"
+    STRING_LNT_COMPARE_INCOMPLETE, "\nNot all keys were successfully accessed. You may have insufficient privileges to perform this operation.\n"
 }
