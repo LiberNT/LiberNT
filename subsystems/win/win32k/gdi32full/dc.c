@@ -323,6 +323,9 @@ static HDC create_dc( LPCWSTR driver, LPCWSTR device, LPCWSTR output,
     DC_ATTR *dc_attr;
     HDC ret;
 
+    /* Without a driver, Windows takes a \\.\DISPLAYn name for the display, never "display" itself */
+    if (!driver && device && !wcsicmp( device, L"display" )) return 0;
+
     if (!device || !get_driver_name( device, buf, 300 ))
     {
         if (!driver)
@@ -385,7 +388,7 @@ static HDC create_dc( LPCWSTR driver, LPCWSTR device, LPCWSTR output,
         device_str.Length = device_str.MaximumLength = (p - display) * sizeof(WCHAR);
         device_str.Buffer = (WCHAR *)display;
     }
-    else if (device)
+    else if (device && !is_display)
     {
         device_str.Length = device_str.MaximumLength = lstrlenW( device ) * sizeof(WCHAR);
         device_str.Buffer = (WCHAR *)device;
@@ -394,7 +397,7 @@ static HDC create_dc( LPCWSTR driver, LPCWSTR device, LPCWSTR output,
     if (entry_point)
         ret = entry_point( device, devmode, output );
     else
-        ret = NtGdiOpenDCW( device || display ? &device_str : NULL, devmode,
+        ret = NtGdiOpenDCW( (device && !is_display) || display ? &device_str : NULL, devmode,
                             output ? &output_str : NULL,
                             type, is_display, FALSE, entry_point, NULL, NULL );
 
