@@ -48,6 +48,8 @@ SessionLifecycle(void)
     SessionProcessInitialize(&Outsider, &Native[2]);
     MiSessionTestCurrent = &Leader;
     CHECK(MmSessionCreate(&Id) == STATUS_SUCCESS);
+    CHECK(MmGetSessionIdEx(&Leader) == Id);
+    CHECK(MmGetSessionId(&Leader) == Id);
     Status = MmSessionDelete(Id + 1);
     CHECK(Status == STATUS_INVALID_PARAMETER);
     if (Status != STATUS_INVALID_PARAMETER)
@@ -73,6 +75,7 @@ SessionLifecycle(void)
     MiSessionTestCurrent = &Leader;
     CHECK(MmSessionDelete(Id) == STATUS_SUCCESS);
     CHECK(Leader.Session == NULL && !(Leader.Flags & PSF_PROCESS_IN_SESSION_BIT));
+    CHECK(MmGetSessionIdEx(&Leader) == (ULONG)-1);
     CHECK(Child.Session == Session && MmGetSessionId(&Child) == Id);
     CHECK(MmSessionDelete(Id) == STATUS_UNABLE_TO_FREE_VM);
     CHECK(MmSessionCreate(&NextId) == STATUS_SUCCESS && NextId != Id);
