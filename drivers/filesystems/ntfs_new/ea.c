@@ -648,6 +648,7 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     PIO_STACK_LOCATION IrpSp;
     PVolumeContextBlock VolCB;
     NtfsExtendedAttributeUpdate* Updates = NULL;
+    PUCHAR CapturedInput = NULL;
     PUCHAR Input;
     ULONG EntryCount = 0;
     ULONG EntryIndex;
@@ -699,6 +700,30 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         Status = STATUS_INVALID_USER_BUFFER;
         goto Done;
     }
+
+    /* EA input stays caller-writable; validate and consume one private copy. */
+    CapturedInput = ExAllocatePoolWithQuotaTag(
+        PagedPool | POOL_QUOTA_FAIL_INSTEAD_OF_RAISE,
+        InputLength,
+        TAG_NTFS);
+    if (!CapturedInput)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Done;
+    }
+    Status = STATUS_SUCCESS;
+    _SEH2_TRY
+    {
+        RtlCopyMemory(CapturedInput, Input, InputLength);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+        goto Done;
+    Input = CapturedInput;
 
     Status = IoCheckEaBufferValidity(
         (PFILE_FULL_EA_INFORMATION)Input,
@@ -831,6 +856,8 @@ Done:
     }
     if (Updates)
         ExFreePoolWithTag(Updates, TAG_NTFS);
+    if (CapturedInput)
+        ExFreePoolWithTag(CapturedInput, TAG_NTFS);
     Irp->IoStatus.Status = Status;
     if (NT_SUCCESS(Status))
         Irp->IoStatus.Information = 0;

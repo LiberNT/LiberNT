@@ -165,6 +165,12 @@ if(BUILD_TESTING)
         add_test(NAME ntfs_driver_fileinfo COMMAND ntfs_fileinfo_test)
     endif()
 
+    if(EXISTS "${NTFS_DRIVER_DIR}/tests/setea.cpp")
+        add_executable(ntfs_setea_test "${NTFS_DRIVER_DIR}/tests/setea.cpp")
+        target_link_libraries(ntfs_setea_test PRIVATE ntfs_fileinfo_host)
+        add_test(NAME ntfs_driver_setea COMMAND ntfs_setea_test)
+    endif()
+
     add_executable(ntfslib_disk_cache_test tests/disk_cache.cpp)
     target_include_directories(ntfslib_disk_cache_test PRIVATE "${NTFSLIB_ROOT}/include/internal")
     target_link_libraries(ntfslib_disk_cache_test PRIVATE ntfslib_linux)
