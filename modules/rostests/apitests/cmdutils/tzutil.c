@@ -1,0 +1,237 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test the tzutil command
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "run.h"
+#include <winreg.h>
+
+#define ZONES_KEY L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Time Zones"
+#define BAD_PARAMETER(x) "TZUTIL: Invalid command line parameter " x ".\r\nUse TZUTIL /? for a list of valid parameters.\r\n"
+#define ARGUMENTS(x) "TZUTIL: Invalid number of arguments for " x ".\r\nUse TZUTIL /? for a list of valid options.\r\n"
+#define BAD_ZONE(x) "TZUTIL: Invalid time zone " x ".\r\nUse TZUTIL /l for a list of valid time zones.\r\n"
+#define RETIRED_ZONE(x) "TZUTIL: Time zone " x " has been retired and cannot be set as the current time zone.\r\n"
+
+typedef struct _ZONE
+{
+    WCHAR Key[128];
+    WCHAR Display[256];
+    LONG Bias;
+} ZONE, *PZONE;
+
+static ZONE Zones[400];
+static CHAR ExpectedList[64 * 1024];
+
+static BOOL
+EnableTimeZonePrivilege(VOID)
+{
+    TOKEN_PRIVILEGES Privileges;
+    HANDLE Token;
+    BOOL Enabled;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &Token))
+        return FALSE;
+    Privileges.PrivilegeCount = 1;
+    Privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    Enabled = LookupPrivilegeValueW(NULL, L"SeTimeZonePrivilege", &Privileges.Privileges[0].Luid) &&
+              AdjustTokenPrivileges(Token, FALSE, &Privileges, 0, NULL, NULL) &&
+              GetLastError() == ERROR_SUCCESS;
+    CloseHandle(Token);
+    return Enabled;
+}
+
+static int __cdecl
+CompareZones(const void *Left, const void *Right)
+{
+    const ZONE *A = Left, *B = Right;
+
+    if (A->Bias != B->Bias)
+        return A->Bias > B->Bias ? -1 : 1;
+    return wcscmp(A->Display, B->Display);
+}
+
+static DWORD
+QueryDword(HKEY Key, PCWSTR Value)
+{
+    DWORD Data = 0, Size = sizeof(Data), Type;
+
+    if (RegQueryValueExW(Key, Value, NULL, &Type, (PBYTE)&Data, &Size) || Type != REG_DWORD)
+        return 0;
+    return Data;
+}
+
+/* The zones tzutil /l shows: the ones not marked obsolete, by UTC offset from the west, then by display name */
+static ULONG
+ReadZones(VOID)
+{
+    HKEY Root, Key;
+    DWORD Size, Type;
+    LONG Tzi[11];
+    ULONG Count = 0, Index;
+    WCHAR Name[128];
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, ZONES_KEY, 0, KEY_READ, &Root))
+        return 0;
+    for (Index = 0; Count < ARRAYSIZE(Zones) && RegEnumKeyW(Root, Index, Name, ARRAYSIZE(Name)) == ERROR_SUCCESS; Index++)
+    {
+        PZONE Zone = &Zones[Count];
+
+        if (RegOpenKeyExW(Root, Name, 0, KEY_READ, &Key))
+            continue;
+        if (!QueryDword(Key, L"IsObsolete"))
+        {
+            wcscpy(Zone->Key, Name);
+            if (RegLoadMUIStringW(Key, L"MUI_Display", Zone->Display, sizeof(Zone->Display), NULL, 0, NULL))
+            {
+                Size = sizeof(Zone->Display) - sizeof(WCHAR);
+                if (RegQueryValueExW(Key, L"Display", NULL, &Type, (PBYTE)Zone->Display, &Size) || Type != REG_SZ)
+                    Size = 0;
+                Zone->Display[Size / sizeof(WCHAR)] = 0;
+            }
+            Size = sizeof(Tzi);
+            Zone->Bias = !RegQueryValueExW(Key, L"TZI", NULL, &Type, (PBYTE)Tzi, &Size) && Size >= sizeof(LONG) ? Tzi[0] : 0;
+            Count++;
+        }
+        RegCloseKey(Key);
+    }
+    RegCloseKey(Root);
+    qsort(Zones, Count, sizeof(Zones[0]), CompareZones);
+    return Count;
+}
+
+static VOID
+TestObsoleteZone(PCWSTR Name, PCSTR Line)
+{
+    HKEY Key = NULL;
+    WCHAR Path[256];
+
+    _snwprintf(Path, ARRAYSIZE(Path), L"%ls\\%ls", ZONES_KEY, Name);
+    Path[ARRAYSIZE(Path) - 1] = 0;
+    ok(!RegOpenKeyExW(HKEY_LOCAL_MACHINE, Path, 0, KEY_READ, &Key), "%ls is not in the registry\n", Name);
+    if (Key)
+    {
+        ok(QueryDword(Key, L"IsObsolete") == 1, "%ls is not marked obsolete\n", Name);
+        RegCloseKey(Key);
+    }
+    ok(!strstr(Output, Line), "tzutil /l lists the obsolete %ls\n", Name);
+}
+
+static VOID
+TestList(VOID)
+{
+    ULONG Count, Index;
+    size_t Used = 0, Diff;
+    DWORD Result;
+
+    Count = ReadZones();
+    ok(Count > 100, "Only %lu time zones in the registry\n", Count);
+    for (Index = 0; Index < Count && Used < sizeof(ExpectedList) - 512; Index++)
+    {
+        Used += _snprintf(ExpectedList + Used, sizeof(ExpectedList) - Used, "%ls \r\n%ls\r\n\r\n", Zones[Index].Display,
+                          Zones[Index].Key);
+    }
+    Result = RunTool(L"tzutil", L"/l", NULL);
+    ok(Result == 0, "tzutil /l returned %lu\n", Result);
+    for (Diff = 0; ExpectedList[Diff] && ExpectedList[Diff] == Output[Diff]; Diff++)
+        ;
+    ok(ExpectedList[Diff] == Output[Diff], "tzutil /l differs at byte %Iu of %Iu: '%.80s' instead of '%.80s'\n", Diff,
+       strlen(Output), Output + (Diff > 20 ? Diff - 20 : 0), ExpectedList + (Diff > 20 ? Diff - 20 : 0));
+    ok(!strcmp(Errors, ""), "tzutil /l reported '%s'\n", Errors);
+    TestObsoleteZone(L"Mid-Atlantic Standard Time", "\r\nMid-Atlantic Standard Time\r\n");
+    TestObsoleteZone(L"Kamchatka Standard Time", "\r\nKamchatka Standard Time\r\n");
+}
+
+static VOID
+TestGet(PCWSTR Option, PCSTR What)
+{
+    DYNAMIC_TIME_ZONE_INFORMATION Zone;
+    CHAR Expected[160];
+    DWORD Result;
+
+    ok(GetDynamicTimeZoneInformation(&Zone) != TIME_ZONE_ID_INVALID, "GetDynamicTimeZoneInformation failed: %lu\n",
+       GetLastError());
+    _snprintf(Expected, sizeof(Expected), "%ls%s", Zone.TimeZoneKeyName, Zone.DynamicDaylightTimeDisabled ? "_dstoff" : "");
+    Expected[sizeof(Expected) - 1] = 0;
+    Result = RunTool(L"tzutil", Option, NULL);
+    ok(Result == 0, "%s: tzutil %ls returned %lu\n", What, Option, Result);
+    ok(!strcmp(Output, Expected), "%s: tzutil %ls wrote '%s', expected '%s'\n", What, Option, Output, Expected);
+    ok(!strcmp(Errors, ""), "%s: tzutil %ls reported '%s'\n", What, Option, Errors);
+}
+
+static VOID
+TestSet(PCWSTR Argument, PCWSTR KeyName, BOOL DstOff, WORD StandardMonth, WORD DaylightMonth)
+{
+    DYNAMIC_TIME_ZONE_INFORMATION Zone;
+    WCHAR Arguments[128];
+    DWORD Result;
+
+    _snwprintf(Arguments, ARRAYSIZE(Arguments), L"/s \"%ls\"", Argument);
+    Arguments[ARRAYSIZE(Arguments) - 1] = 0;
+    Result = RunTool(L"tzutil", Arguments, NULL);
+    ok(Result == 0, "tzutil %ls returned %lu\n", Arguments, Result);
+    ok(!strcmp(Output, ""), "tzutil %ls wrote '%s'\n", Arguments, Output);
+    ok(!strcmp(Errors, ""), "tzutil %ls reported '%s'\n", Arguments, Errors);
+    ok(GetDynamicTimeZoneInformation(&Zone) != TIME_ZONE_ID_INVALID, "GetDynamicTimeZoneInformation failed: %lu\n",
+       GetLastError());
+    ok(!wcscmp(Zone.TimeZoneKeyName, KeyName), "tzutil %ls set %ls\n", Arguments, Zone.TimeZoneKeyName);
+    ok(Zone.DynamicDaylightTimeDisabled == DstOff, "tzutil %ls left daylight time disabled %u\n", Arguments,
+       Zone.DynamicDaylightTimeDisabled);
+    ok(Zone.StandardDate.wMonth == StandardMonth, "tzutil %ls set standard time in month %u\n", Arguments,
+       Zone.StandardDate.wMonth);
+    ok(Zone.DaylightDate.wMonth == DaylightMonth, "tzutil %ls set daylight time in month %u\n", Arguments,
+       Zone.DaylightDate.wMonth);
+    TestGet(L"/g", "after /s");
+}
+
+START_TEST(tzutil)
+{
+    static const TOOL_TEST Tests[] =
+    {
+        { L"/x", ERROR_INVALID_PARAMETER, BAD_PARAMETER("/x"), "" },
+        { L"-g", ERROR_INVALID_PARAMETER, BAD_PARAMETER("-g"), "" },
+        { L"/s", ERROR_INVALID_PARAMETER, ARGUMENTS("/s"), "" },
+        { L"/s Pacific Standard Time", ERROR_INVALID_PARAMETER, ARGUMENTS("/s"), "" },
+        { L"/g /l", ERROR_INVALID_PARAMETER, ARGUMENTS("/g"), "" },
+        { L"/G x", ERROR_INVALID_PARAMETER, ARGUMENTS("/G"), "" },
+        { L"/l x", ERROR_INVALID_PARAMETER, ARGUMENTS("/l"), "" },
+        { L"/? x", ERROR_INVALID_PARAMETER, ARGUMENTS("/?"), "" },
+        { L"/s \"No Such Zone\"", 516, BAD_ZONE("No Such Zone"), "" },
+        { L"/s \"No Such Zone_dstoff\"", 516, BAD_ZONE("No Such Zone_dstoff"), "" },
+    };
+    static const TOOL_TEST Retired[] =
+    {
+        { L"/s \"Mid-Atlantic Standard Time\"", 520, RETIRED_ZONE("Mid-Atlantic Standard Time"), "" },
+        { L"/g", 0, "UTC", "" },
+        { L"/s \"Kamchatka Standard Time_dstoff\"", 520, RETIRED_ZONE("Kamchatka Standard Time_dstoff"), "" },
+        { L"/g", 0, "UTC", "" },
+    };
+    DYNAMIC_TIME_ZONE_INFORMATION Saved;
+    DWORD Result;
+
+    ok(GetDynamicTimeZoneInformation(&Saved) != TIME_ZONE_ID_INVALID, "GetDynamicTimeZoneInformation failed: %lu\n",
+       GetLastError());
+    TestGet(L"/g", "start");
+    TestGet(L"/G", "start");
+    TestList();
+
+    Result = RunTool(L"tzutil", L"/?", NULL);
+    ok(Result == 0, "tzutil /? returned %lu\n", Result);
+    ok(strlen(Output) > 100, "tzutil /? wrote %Iu bytes\n", strlen(Output));
+    Result = RunTool(L"tzutil", L"", NULL);
+    ok(Result == ERROR_INVALID_PARAMETER, "tzutil returned %lu\n", Result);
+    ok(strlen(Output) > 100, "tzutil wrote %Iu bytes\n", strlen(Output));
+    CheckTool(L"tzutil", Tests, ARRAYSIZE(Tests));
+
+    TestSet(L"UTC", L"UTC", FALSE, 0, 0);
+    CheckTool(L"tzutil", Retired, ARRAYSIZE(Retired));
+    TestSet(L"UTC_dstoff", L"UTC", FALSE, 0, 0);
+    TestSet(L"Pacific Standard Time", L"Pacific Standard Time", FALSE, 11, 3);
+    TestSet(L"Pacific Standard Time_dstoff", L"Pacific Standard Time", TRUE, 0, 0);
+    TestSet(L"India Standard Time_dstoff", L"India Standard Time", FALSE, 0, 0);
+    TestSet(L"pacific standard time", L"Pacific Standard Time", FALSE, 11, 3);
+
+    ok(EnableTimeZonePrivilege(), "Cannot enable the time zone privilege: %lu\n", GetLastError());
+    ok(SetDynamicTimeZoneInformation(&Saved), "Cannot restore the time zone: %lu\n", GetLastError());
+}

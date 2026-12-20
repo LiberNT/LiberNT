@@ -6,6 +6,7 @@ extern void func_forfiles(void);
 extern void func_robocopy(void);
 extern void func_setx(void);
 extern void func_takeown(void);
+extern void func_tzutil(void);
 
 const struct test winetest_testlist[] =
 {
@@ -14,5 +15,6 @@ const struct test winetest_testlist[] =
     { "robocopy", func_robocopy },
     { "setx", func_setx },
     { "takeown", func_takeown },
+    { "tzutil", func_tzutil },
     { 0, 0 }
 };
