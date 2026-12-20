@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Pin sin/cos/tan bit-exact results measured on Windows 11
  * COPYRIGHT:   Copyright 2026 LiberNT Contributors
  */
@@ -87,7 +87,6 @@ static const struct { int fn; uint64_t x, w32, w64; } rows[] = {
 START_TEST(trig_x87)
 {
     size_t i;
-    int failures = 0;
     for (i = 0; i < sizeof(rows)/sizeof(rows[0]); i++)
     {
         double x, r;
@@ -102,13 +101,9 @@ START_TEST(trig_x87)
 #else
         expect = rows[i].w64;
 #endif
-        if (rb != expect)
-        {
-            printf("trig_x87 row %u fn=%d x=%016llx: got %016llx expect %016llx\n",
-                   (unsigned)i, rows[i].fn, (unsigned long long)rows[i].x,
-                   (unsigned long long)rb, (unsigned long long)expect);
-            failures++;
-        }
+        ok(rb == expect,
+           "trig_x87 row %u fn=%d x=%016llx: got %016llx expect %016llx\n",
+           (unsigned)i, rows[i].fn, (unsigned long long)rows[i].x,
+           (unsigned long long)rb, (unsigned long long)expect);
     }
-    ok(failures == 0, "trig_x87 bit-exact rows: %d failures\n", failures);
 }

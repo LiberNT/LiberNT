@@ -345,6 +345,7 @@ extern void func_ilogb(void);
 extern void func__mbclen_l(void);
 extern void func_wctomb_s(void);
 extern void func_tanh_boundaries(void);
+extern void func_trig_x87(void);
 extern void func_strncmp(void);
 extern void func_wcsftime(void);
 extern void func_tan(void);
@@ -725,6 +726,7 @@ const struct test winetest_testlist[] =
     { "_mbclen_l", func__mbclen_l },
     { "wctomb_s", func_wctomb_s },
     { "tanh_boundaries", func_tanh_boundaries },
+    { "trig_x87", func_trig_x87 },
     { "strncmp", func_strncmp },
     { "wcsftime", func_wcsftime },
     { "tan", func_tan },
