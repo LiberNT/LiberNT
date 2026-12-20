@@ -171,6 +171,9 @@ struct _W32K_WINDOW
     LIST_ENTRY TooltipDismissLink;
     BOOLEAN TooltipDismiss;
     BOOLEAN NonClientDpiScaling;
+    UCHAR TouchHitTesting;
+    USHORT FeedbackConfigured;
+    USHORT FeedbackEnabled;
 };
 
 #define W32K_WINDOW_KERNEL_DESTROYED 0x00010000UL

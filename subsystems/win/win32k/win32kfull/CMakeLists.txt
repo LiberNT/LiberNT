@@ -20,6 +20,7 @@ add_library(win32kfull MODULE
     popuppos.c
     autorot.c
     tooltip.c
+    feedback.c
     focus.c
     attach.c
     hook.c

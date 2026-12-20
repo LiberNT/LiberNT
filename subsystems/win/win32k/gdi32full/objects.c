@@ -1117,6 +1117,8 @@ INT WINAPI EnumObjects( HDC hdc, INT type, GOBJENUMPROC enum_func, LPARAM param 
     return retval;
 }
 
+BOOL WINAPI NtGdiCombineTransform( XFORM *result, XFORM *xform1, XFORM *xform2 );
+
 /***********************************************************************
  *           CombineTransform  (GDI32.@)
  *
@@ -1124,46 +1126,8 @@ INT WINAPI EnumObjects( HDC hdc, INT type, GOBJENUMPROC enum_func, LPARAM param 
  */
 BOOL WINAPI CombineTransform( XFORM *result, const XFORM *xform1, const XFORM *xform2 )
 {
-    XFORM r;
-    FLOAT dx, dy;
-    BOOL scale;
-
     if (!result || !xform1 || !xform2) return FALSE;
-
-    /* Create the result in a temporary XFORM, since result may be
-     * equal to xform1 or xform2 */
-    scale = xform1->eM12 == 0.0f && xform1->eM21 == 0.0f && xform2->eM12 == 0.0f && xform2->eM21 == 0.0f;
-    if (scale)
-    {
-        r.eM11 = xform1->eM11 * xform2->eM11;
-        r.eM12 = 0.0f;
-        r.eM21 = 0.0f;
-        r.eM22 = xform1->eM22 * xform2->eM22;
-    }
-    else
-    {
-        r.eM11 = xform1->eM11 * xform2->eM11 + xform1->eM12 * xform2->eM21;
-        r.eM12 = xform1->eM11 * xform2->eM12 + xform1->eM12 * xform2->eM22;
-        r.eM21 = xform1->eM21 * xform2->eM11 + xform1->eM22 * xform2->eM21;
-        r.eM22 = xform1->eM21 * xform2->eM12 + xform1->eM22 * xform2->eM22;
-    }
-    if (xform1->eDx == 0.0f && xform1->eDy == 0.0f)
-    {
-        r.eDx = xform2->eDx;
-        r.eDy = xform2->eDy;
-    }
-    else
-    {
-        dx = scale ? xform1->eDx * xform2->eM11 : xform1->eDx * xform2->eM11 + xform1->eDy * xform2->eM21;
-        dy = scale ? xform1->eDy * xform2->eM22 : xform1->eDx * xform2->eM12 + xform1->eDy * xform2->eM22;
-        /* 64-bit Windows 11 refuses a combined translation of 2^32 or more */
-        if (!(dx > -4294967296.0f && dx < 4294967296.0f && dy > -4294967296.0f && dy < 4294967296.0f)) return FALSE;
-        r.eDx = dx + xform2->eDx;
-        r.eDy = dy + xform2->eDy;
-    }
-
-    *result = r;
-    return TRUE;
+    return NtGdiCombineTransform( result, (XFORM *)xform1, (XFORM *)xform2 );
 }
 
 /***********************************************************************

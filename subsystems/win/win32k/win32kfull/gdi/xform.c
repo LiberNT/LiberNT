@@ -307,6 +307,64 @@ NtGdiModifyWorldTransform(
 
 BOOL
 APIENTRY
+NtGdiCombineTransform(
+    _Out_ LPXFORM pxfDst,
+    _In_ LPXFORM pxfSrc1,
+    _In_ LPXFORM pxfSrc2)
+{
+    XFORM First, Second, r;
+    FLOAT dx, dy;
+    BOOL scale;
+
+    if (!W32kCaptureXform(pxfSrc1, &First) || !W32kCaptureXform(pxfSrc2, &Second))
+        return FALSE;
+
+    scale = First.eM12 == 0.0f && First.eM21 == 0.0f && Second.eM12 == 0.0f && Second.eM21 == 0.0f;
+    if (scale)
+    {
+        r.eM11 = First.eM11 * Second.eM11;
+        r.eM12 = 0.0f;
+        r.eM21 = 0.0f;
+        r.eM22 = First.eM22 * Second.eM22;
+    }
+    else
+    {
+        r.eM11 = First.eM11 * Second.eM11 + First.eM12 * Second.eM21;
+        r.eM12 = First.eM11 * Second.eM12 + First.eM12 * Second.eM22;
+        r.eM21 = First.eM21 * Second.eM11 + First.eM22 * Second.eM21;
+        r.eM22 = First.eM21 * Second.eM12 + First.eM22 * Second.eM22;
+    }
+    if (First.eDx == 0.0f && First.eDy == 0.0f)
+    {
+        r.eDx = Second.eDx;
+        r.eDy = Second.eDy;
+    }
+    else
+    {
+        dx = scale ? First.eDx * Second.eM11 : First.eDx * Second.eM11 + First.eDy * Second.eM21;
+        dy = scale ? First.eDy * Second.eM22 : First.eDx * Second.eM12 + First.eDy * Second.eM22;
+        /* 64-bit Windows 11 refuses a combined translation of 2^32 or more */
+        if (!(dx > -4294967296.0f && dx < 4294967296.0f && dy > -4294967296.0f && dy < 4294967296.0f))
+            return FALSE;
+        r.eDx = dx + Second.eDx;
+        r.eDy = dy + Second.eDy;
+    }
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(pxfDst, sizeof(*pxfDst), sizeof(ULONG));
+        *pxfDst = r;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    return TRUE;
+}
+
+BOOL
+APIENTRY
 NtGdiGetTransform(
     _In_ HDC hdc,
     _In_ DWORD iXform,

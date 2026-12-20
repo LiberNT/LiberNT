@@ -897,14 +897,14 @@ NtGdiExtEscape(
     return 0;
 }
 
+static
 BOOL
-APIENTRY
-NtGdiExtTextOutW(
+W32kExtTextOutCaptured(
     _In_ HDC Handle,
     _In_ INT X,
     _In_ INT Y,
     _In_ UINT Flags,
-    _In_opt_ const RECT *Rect,
+    _In_opt_ const RECT *CapturedRect,
     _In_reads_opt_(Count) const WCHAR *String,
     _In_ UINT Count,
     _In_reads_opt_(_Inexpressible_(Count)) const INT *Dx,
@@ -912,25 +912,11 @@ NtGdiExtTextOutW(
 {
     WCHAR *Captured = NULL;
     INT *CapturedDx = NULL;
-    RECT CapturedRect;
     SIZE_T DxBytes;
     BOOL Result;
 
     if (Count > INT_MAX || !W32kFontArraySize(Count, (Flags & ETO_PDY) ? 2 * sizeof(INT) : sizeof(INT), &DxBytes))
         return FALSE;
-    if (Rect != NULL)
-    {
-        _SEH2_TRY
-        {
-            ProbeForRead(Rect, sizeof(*Rect), sizeof(ULONG));
-            CapturedRect = *Rect;
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return FALSE);
-        }
-        _SEH2_END;
-    }
     if (Count != 0)
     {
         if (String == NULL)
@@ -948,9 +934,70 @@ NtGdiExtTextOutW(
             }
         }
     }
-    Result = GreExtTextOutW(Handle, X, Y, Flags, Rect != NULL ? &CapturedRect : NULL, Captured, Count, CapturedDx,
-                            CodePage);
+    Result = GreExtTextOutW(Handle, X, Y, Flags, CapturedRect, Captured, Count, CapturedDx, CodePage);
     W32kFontFree(CapturedDx);
     W32kFontFree(Captured);
+    return Result;
+}
+
+BOOL
+APIENTRY
+NtGdiExtTextOutW(
+    _In_ HDC Handle,
+    _In_ INT X,
+    _In_ INT Y,
+    _In_ UINT Flags,
+    _In_opt_ const RECT *Rect,
+    _In_reads_opt_(Count) const WCHAR *String,
+    _In_ UINT Count,
+    _In_reads_opt_(_Inexpressible_(Count)) const INT *Dx,
+    _In_ DWORD CodePage)
+{
+    RECT CapturedRect;
+
+    if (Rect != NULL)
+    {
+        _SEH2_TRY
+        {
+            ProbeForRead(Rect, sizeof(*Rect), sizeof(ULONG));
+            CapturedRect = *Rect;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            _SEH2_YIELD(return FALSE);
+        }
+        _SEH2_END;
+    }
+    return W32kExtTextOutCaptured(Handle, X, Y, Flags, Rect != NULL ? &CapturedRect : NULL, String, Count, Dx,
+                                  CodePage);
+}
+
+BOOL
+APIENTRY
+NtGdiPolyTextOutW(
+    _In_ HDC Handle,
+    _In_reads_(Count) POLYTEXTW *UserTexts,
+    _In_ UINT Count,
+    _In_ DWORD CodePage)
+{
+    POLYTEXTW *Texts;
+    SIZE_T Bytes;
+    UINT Index;
+    BOOL Result = TRUE;
+
+    if (Count == 0)
+        return TRUE;
+    if (Count > INT_MAX || !W32kFontArraySize(Count, sizeof(POLYTEXTW), &Bytes))
+        return FALSE;
+    Texts = W32kFontCaptureIn(UserTexts, Bytes, sizeof(ULONG_PTR));
+    if (Texts == NULL)
+        return FALSE;
+    for (Index = 0; Index < Count && Result; Index++)
+    {
+        Result = W32kExtTextOutCaptured(Handle, Texts[Index].x, Texts[Index].y, Texts[Index].uiFlags,
+                                        &Texts[Index].rcl, Texts[Index].lpstr, Texts[Index].n, Texts[Index].pdx,
+                                        CodePage);
+    }
+    W32kFontFree(Texts);
     return Result;
 }

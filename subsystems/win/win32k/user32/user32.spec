@@ -420,7 +420,7 @@
 @ stdcall GetWindowDisplayAffinity(long ptr) NtUserGetWindowDisplayAffinity
 @ stdcall GetWindowDpiAwarenessContext(long)
 @ stdcall GetWindowDpiHostingBehavior(long)
-@ stdcall GetWindowFeedbackSetting(ptr ptr ptr ptr ptr)
+@ stdcall GetWindowFeedbackSetting(ptr long long ptr ptr) NtUserGetWindowFeedbackSetting
 @ stdcall GetWindowInfo(long ptr)
 @ stdcall GetWindowLongA(long long)
 @ stdcall -arch=win64 GetWindowLongPtrA(long long)
@@ -610,7 +610,7 @@
 @ stdcall RegisterRawInputDevices(ptr long long) NtUserRegisterRawInputDevices
 @ stdcall RegisterShellHookWindow(long) NtUserRegisterShellHookWindow
 @ stdcall RegisterSuspendResumeNotification(long long)
-@ stdcall RegisterTouchHitTestingWindow(long long)
+@ stdcall RegisterTouchHitTestingWindow(long long) NtUserRegisterTouchHitTestingWindow
 @ stdcall RegisterTouchpadCapableThread(ptr)
 @ stdcall RegisterTouchpadCapableWindow(ptr ptr)
 @ stdcall RegisterTouchWindow(long long)
@@ -718,7 +718,7 @@
 @ stdcall SetUserObjectSecurity(long ptr ptr)
 @ stdcall SetWindowContextHelpId(long long) NtUserSetWindowContextHelpId
 @ stdcall SetWindowDisplayAffinity(long long)
-@ stdcall SetWindowFeedbackSetting(ptr ptr ptr ptr ptr)
+@ stdcall SetWindowFeedbackSetting(ptr long long long ptr) NtUserSetWindowFeedbackSetting
 @ stdcall SetWindowLongA(long long long)
 @ stdcall -arch=win64 SetWindowLongPtrA(long long long)
 @ stdcall -arch=win64 SetWindowLongPtrW(long long long)

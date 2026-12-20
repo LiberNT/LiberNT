@@ -446,15 +446,6 @@ BOOL WINAPI GetPointerDevices(UINT32 *device_count, POINTER_DEVICE_INFO *devices
 }
 
 /**********************************************************************
- * RegisterTouchHitTestingWindow [USER32.@]
- */
-BOOL WINAPI RegisterTouchHitTestingWindow(HWND hwnd, ULONG value)
-{
-    FIXME("(%p %ld): stub\n", hwnd, value);
-    return TRUE;
-}
-
-/**********************************************************************
  * EvaluateProximityToRect [USER32.@]
  */
 BOOL WINAPI EvaluateProximityToRect(const RECT *box,
