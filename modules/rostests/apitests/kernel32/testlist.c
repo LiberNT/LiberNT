@@ -232,6 +232,7 @@ extern void func_PseudoConsoleNamedPipe(void);
 extern void func_PseudoConsoleTitle(void);
 extern void func_PseudoConsoleVtInput(void);
 extern void func_PseudoConsoleVtOutput(void);
+extern void func_PseudoConsoleWin32Input(void);
 extern void func_PssSnapshot(void);
 extern void func_PssWalk(void);
 extern void func_ResourceUILanguage(void);
@@ -579,6 +580,7 @@ const struct test winetest_testlist[] =
     { "PseudoConsoleTitle",          func_PseudoConsoleTitle },
     { "PseudoConsoleVtInput",        func_PseudoConsoleVtInput },
     { "PseudoConsoleVtOutput",        func_PseudoConsoleVtOutput },
+    { "PseudoConsoleWin32Input",     func_PseudoConsoleWin32Input },
     { "PssSnapshot",                 func_PssSnapshot },
     { "PssWalk", func_PssWalk },
     { "ResourceUILanguage",          func_ResourceUILanguage },
