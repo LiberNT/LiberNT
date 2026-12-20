@@ -163,6 +163,29 @@ W32kExchangeMessageSource(
 }
 
 static
+INPUT_MESSAGE_SOURCE
+W32kCurrentMessageSource(VOID)
+{
+    PW32K_THREAD_INFO Info = W32kCurrentThreadInfo();
+    INPUT_MESSAGE_SOURCE Source = { IMDT_UNAVAILABLE, IMO_UNAVAILABLE };
+
+    if (Info == NULL)
+        return Source;
+    _SEH2_TRY
+    {
+        Source.deviceType = (INPUT_MESSAGE_DEVICE_TYPE)((volatile W32K_THREAD_INFO *)Info)->MessageSourceDeviceType;
+        Source.originId = (INPUT_MESSAGE_ORIGIN_ID)((volatile W32K_THREAD_INFO *)Info)->MessageSourceOriginId;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Source.deviceType = IMDT_UNAVAILABLE;
+        Source.originId = IMO_UNAVAILABLE;
+    }
+    _SEH2_END;
+    return Source;
+}
+
+static
 VOID
 W32kPublishMessageState(
     _In_ PW32K_QUEUE Queue)
@@ -427,7 +450,7 @@ W32kDispatchOneSentMessage(
     PW32K_WINDOW Window;
     LRESULT Result = 0;
     ULONG PreviousFlags;
-    INPUT_MESSAGE_SOURCE PreviousSource;
+    INPUT_MESSAGE_SOURCE PreviousSource, PreviousSendSource;
     static const INPUT_MESSAGE_SOURCE Unavailable = { IMDT_UNAVAILABLE, IMO_UNAVAILABLE };
     ULONG Flags;
 
@@ -469,6 +492,8 @@ W32kDispatchOneSentMessage(
     }
     PreviousFlags = W32kExchangeReceiveFlags(Flags);
     PreviousSource = W32kExchangeMessageSource(Unavailable);
+    PreviousSendSource = Queue->SendMessageSource;
+    Queue->SendMessageSource = Sent->SenderSource;
 
     if (Sent->Hook != NULL)
     {
@@ -488,6 +513,7 @@ W32kDispatchOneSentMessage(
         }
     }
 
+    Queue->SendMessageSource = PreviousSendSource;
     W32kExchangeMessageSource(PreviousSource);
     W32kExchangeReceiveFlags(PreviousFlags);
     ASSERT(Sent->State == W32kSentReceiving);
@@ -756,6 +782,7 @@ W32kSendToOtherThread(
     Sent->Ansi = Request->Ansi;
     Sent->Callback = Request->Callback;
     Sent->CallbackData = Request->CallbackData;
+    Sent->SenderSource = W32kCurrentMessageSource();
     if (Request->Kind != W32kSentNotify)
     {
         Sent->Sender = Sender;
@@ -2975,8 +3002,7 @@ NTAPI
 NtUserGetCurrentInputMessageSource(
     _Out_ INPUT_MESSAGE_SOURCE *UserSource)
 {
-    PW32K_THREAD_INFO Info = W32kCurrentThreadInfo();
-    INPUT_MESSAGE_SOURCE Source = { IMDT_UNAVAILABLE, IMO_UNAVAILABLE };
+    INPUT_MESSAGE_SOURCE Source;
     NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE();
@@ -2986,13 +3012,9 @@ NtUserGetCurrentInputMessageSource(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+    Source = W32kCurrentMessageSource();
     _SEH2_TRY
     {
-        if (Info != NULL)
-        {
-            Source.deviceType = (INPUT_MESSAGE_DEVICE_TYPE)((volatile W32K_THREAD_INFO *)Info)->MessageSourceDeviceType;
-            Source.originId = (INPUT_MESSAGE_ORIGIN_ID)((volatile W32K_THREAD_INFO *)Info)->MessageSourceOriginId;
-        }
         ProbeForWrite(UserSource, sizeof(*UserSource), sizeof(ULONG));
         *UserSource = Source;
     }
@@ -3007,4 +3029,63 @@ NtUserGetCurrentInputMessageSource(
         return FALSE;
     }
     return TRUE;
+}
+
+BOOL
+NTAPI
+NtUserGetCIMSSM(
+    _Out_ INPUT_MESSAGE_SOURCE *UserSource)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    INPUT_MESSAGE_SOURCE Source = { IMDT_UNAVAILABLE, IMO_UNAVAILABLE };
+    PW32K_QUEUE Queue;
+
+    PAGED_CODE();
+
+    if (UserSource == NULL || W32kCurrentMessageSource().deviceType != IMDT_UNAVAILABLE)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (W32Thread != NULL)
+    {
+        W32kEnterUserShared();
+        Queue = W32kThreadQueue(W32Thread);
+        if (Queue != NULL)
+            Source = Queue->SendMessageSource;
+        W32kLeaveUser();
+    }
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserSource, sizeof(*UserSource), sizeof(ULONG));
+        *UserSource = Source;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    return TRUE;
+}
+
+DWORD
+NTAPI
+NtUserGetUnpredictedMessagePos(VOID)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_QUEUE Queue;
+    DWORD Position = 0;
+
+    PAGED_CODE();
+
+    if (W32Thread == NULL)
+        return 0;
+    /* TODO: the position before pointer prediction, once pointer input is predicted; until then it is the message position */
+    W32kEnterUserShared();
+    Queue = W32kThreadQueue(W32Thread);
+    if (Queue != NULL)
+        Position = Queue->MessagePos;
+    W32kLeaveUser();
+    return Position;
 }

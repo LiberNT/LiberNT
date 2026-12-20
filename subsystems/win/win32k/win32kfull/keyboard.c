@@ -256,6 +256,7 @@ W32kKeyEvent(
     {
         Previous = W32kIsAsyncKeyDown(Vk);
         W32kUpdateAsyncKeyState(Vk, Specific, !Up);
+        W32kTooltipDismissKey(Vk, Up, Previous);
     }
     if (NoLegacy)
         return;

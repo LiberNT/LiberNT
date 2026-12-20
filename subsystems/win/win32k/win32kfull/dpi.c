@@ -399,3 +399,39 @@ NtUserPhysicalToLogicalPoint(
 {
     return W32kCheckPointWindow(Window, Point);
 }
+
+BOOL
+NTAPI
+NtUserEnableNonClientDpiScaling(
+    _In_ HWND Handle)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_WINDOW Window;
+    ULONG Context;
+
+    PAGED_CODE();
+
+    if (W32Thread == NULL)
+        return FALSE;
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    /* FIXME: the awareness of the window is the one of the thread creating it, as windows keep none yet */
+    Context = (Window->Thread == W32Thread) ? W32kThreadDpiContext(W32Thread) : 0;
+    if (Context == 0 || (Window->Style & WS_CHILD) ||
+        W32K_DPI_AWARENESS(Context) != DPI_AWARENESS_PER_MONITOR_AWARE || W32K_DPI_VERSION(Context) != 1)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    /* TODO: the non-client area rescales on DPI changes once windows follow the DPI of their monitor */
+    Window->NonClientDpiScaling = TRUE;
+    W32kLeaveUser();
+    return TRUE;
+}

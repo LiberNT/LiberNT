@@ -226,6 +226,7 @@
 @ stdcall NtUserBuildNameList(ptr long ptr ptr)
 @ stdcall NtUserGetObjectInformation(ptr long ptr long ptr)
 @ stdcall NtUserSetObjectInformation(ptr long ptr long)
+@ stdcall NtUserGetWindowThreadProcessId(ptr ptr)
 @ stdcall NtUserProcessConnect(ptr ptr ptr)
 @ stdcall NtUserSetProcessWindowStation(ptr)
 @ stdcall NtUserSetThreadDesktop(ptr)

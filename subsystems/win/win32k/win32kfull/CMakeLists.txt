@@ -18,6 +18,8 @@ add_library(win32kfull MODULE
     blockreason.c
     ctlinfo.c
     popuppos.c
+    autorot.c
+    tooltip.c
     focus.c
     attach.c
     hook.c

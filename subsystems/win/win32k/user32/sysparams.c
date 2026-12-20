@@ -756,16 +756,6 @@ BOOL WINAPI IsProcessDPIAware(void)
     return GetAwarenessFromDpiAwarenessContext( GetThreadDpiAwarenessContext() ) != DPI_AWARENESS_UNAWARE;
 }
 
-/**********************************************************************
- *              EnableNonClientDpiScaling   (USER32.@)
- */
-BOOL WINAPI EnableNonClientDpiScaling( HWND hwnd )
-{
-    FIXME("(%p): stub\n", hwnd);
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-    return FALSE;
-}
-
 /***********************************************************************
  *              GetDpiForSystem   (USER32.@)
  */
@@ -951,42 +941,6 @@ BOOL WINAPI EnumDisplayDevicesW( LPCWSTR device, DWORD index, DISPLAY_DEVICEW *i
     UNICODE_STRING str;
     RtlInitUnicodeString( &str, device );
     return NT_SUCCESS(NtUserEnumDisplayDevices( &str, index, info, flags ));
-}
-
-/**********************************************************************
- *              GetAutoRotationState [USER32.@]
- */
-BOOL WINAPI GetAutoRotationState( AR_STATE *state )
-{
-    TRACE("(%p)\n", state);
-
-    if (!state)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-
-    *state = AR_NOSENSOR;
-    return TRUE;
-}
-
-/**********************************************************************
- *              GetDisplayAutoRotationPreferences (USER32.@)
- */
-BOOL WINAPI GetDisplayAutoRotationPreferences( ORIENTATION_PREFERENCE *orientation )
-{
-    FIXME("(%p): stub\n", orientation);
-    *orientation = ORIENTATION_PREFERENCE_NONE;
-    return TRUE;
-}
-
-/**********************************************************************
- *              SetDisplayAutoRotationPreferences (USER32.@)
- */
-BOOL WINAPI SetDisplayAutoRotationPreferences( ORIENTATION_PREFERENCE orientation )
-{
-    FIXME("(%d): stub\n", orientation);
-    return TRUE;
 }
 
 /* physical<->logical mapping functions from win8 that are nops in later versions */

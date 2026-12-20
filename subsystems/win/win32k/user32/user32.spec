@@ -196,7 +196,7 @@
 @ stdcall EmptyClipboard() NtUserEmptyClipboard
 @ stdcall EnableMenuItem(long long long) NtUserEnableMenuItem
 @ stdcall EnableMouseInPointer(long) NtUserEnableMouseInPointer
-@ stdcall EnableNonClientDpiScaling(long)
+@ stdcall EnableNonClientDpiScaling(long) NtUserEnableNonClientDpiScaling
 @ stdcall EnableScrollBar(long long long) NtUserEnableScrollBar
 @ stdcall EnableSessionForMMCSS(ptr)
 @ stdcall EnableWindow(long long) NtUserEnableWindow
@@ -246,12 +246,12 @@
 @ stdcall GetAltTabInfoW(long long ptr ptr long)
 @ stdcall GetAncestor(long long) NtUserGetAncestor
 @ stdcall GetAsyncKeyState(long) NtUserGetAsyncKeyState
-@ stdcall GetAutoRotationState(ptr)
+@ stdcall GetAutoRotationState(ptr) NtUserGetAutoRotationState
 @ stdcall GetAwarenessFromDpiAwarenessContext(long)
 @ stdcall GetCapture()
 @ stdcall GetCaretBlinkTime() NtUserGetCaretBlinkTime
 @ stdcall GetCaretPos(ptr) NtUserGetCaretPos
-@ stdcall GetCIMSSM(ptr)
+@ stdcall GetCIMSSM(ptr) NtUserGetCIMSSM
 @ stdcall GetClassInfoA(long str ptr)
 @ stdcall GetClassInfoExA(long str ptr)
 @ stdcall GetClassInfoExW(long wstr ptr)
@@ -283,7 +283,7 @@
 @ stdcall GetDialogBaseUnits()
 @ stdcall GetDialogControlDpiChangeBehavior(ptr)
 @ stdcall GetDialogDpiChangeBehavior(ptr)
-@ stdcall GetDisplayAutoRotationPreferences(ptr)
+@ stdcall GetDisplayAutoRotationPreferences(ptr) NtUserGetDisplayAutoRotationPreferences
 @ stdcall GetDisplayConfigBufferSizes(long ptr ptr) NtUserGetDisplayConfigBufferSizes
 @ stdcall GetDlgCtrlID(long)
 @ stdcall GetDlgItem(long long)
@@ -407,7 +407,7 @@
 @ stdcall GetTitleBarInfo(long ptr) NtUserGetTitleBarInfo
 @ stdcall GetTopWindow(long)
 @ stdcall GetTouchInputInfo(long long ptr long)
-@ stdcall GetUnpredictedMessagePos()
+@ stdcall GetUnpredictedMessagePos() NtUserGetUnpredictedMessagePos
 @ stdcall GetUpdatedClipboardFormats(ptr long ptr) NtUserGetUpdatedClipboardFormats
 @ stdcall GetUpdateRect(long ptr long) NtUserGetUpdateRect
 @ stdcall GetUpdateRgn(long long long) NtUserGetUpdateRgn
@@ -601,7 +601,7 @@
 @ stdcall RegisterCloakedNotification(ptr ptr)
 @ stdcall RegisterDeviceNotificationA(long ptr long)
 @ stdcall RegisterDeviceNotificationW(long ptr long)
-@ stdcall RegisterForTooltipDismissNotification(ptr ptr)
+@ stdcall RegisterForTooltipDismissNotification(ptr long) NtUserRegisterForTooltipDismissNotification
 @ stdcall RegisterHotKey(long long long long) NtUserRegisterHotKey
 @ stdcall RegisterPointerDeviceNotifications(long long)
 @ stdcall RegisterPointerInputTarget(ptr ptr)
@@ -669,7 +669,7 @@
 @ stdcall SetDeskWallpaper(str)
 @ stdcall SetDialogControlDpiChangeBehavior(ptr ptr ptr)
 @ stdcall SetDialogDpiChangeBehavior(ptr ptr ptr)
-@ stdcall SetDisplayAutoRotationPreferences(long)
+@ stdcall SetDisplayAutoRotationPreferences(long) NtUserSetDisplayAutoRotationPreferences
 @ stdcall SetDisplayConfig(long ptr long ptr long) NtUserSetDisplayConfig
 @ stdcall SetDlgItemInt(long long long long)
 @ stdcall SetDlgItemTextA(long long str)

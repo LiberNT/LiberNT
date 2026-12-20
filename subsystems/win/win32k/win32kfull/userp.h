@@ -168,6 +168,9 @@ struct _W32K_WINDOW
     HANDLE InputContext;
     PW32K_UIPI_FILTER MessageFilter;
     PWSTR BlockReason;
+    LIST_ENTRY TooltipDismissLink;
+    BOOLEAN TooltipDismiss;
+    BOOLEAN NonClientDpiScaling;
 };
 
 #define W32K_WINDOW_KERNEL_DESTROYED 0x00010000UL
@@ -284,6 +287,7 @@ typedef struct _W32K_SENT_MESSAGE
     PVOID Copy;
     SIZE_T CopySize;
     PVOID Hook;
+    INPUT_MESSAGE_SOURCE SenderSource;
     KEVENT Done;
 } W32K_SENT_MESSAGE, *PW32K_SENT_MESSAGE;
 
@@ -348,6 +352,7 @@ struct _W32K_QUEUE
     DWORD MessagePos;
     LPARAM MessageExtra;
     INPUT_MESSAGE_SOURCE MessageSource;
+    INPUT_MESSAGE_SOURCE SendMessageSource;
     WCHAR PacketChar;
     MSG LastClick;
     struct _W32K_HOOK *CurrentHook;
@@ -430,6 +435,7 @@ typedef struct _W32K_FULL_PROCESS
     BOOLEAN GhostingDisabled;
     ULONG IntegrityLevel;
     PW32K_UIPI_FILTER MessageFilter;
+    ORIENTATION_PREFERENCE OrientationPreference;
 } W32K_FULL_PROCESS, *PW32K_FULL_PROCESS;
 
 /* An entry of the property list user32 reads through NtUserBuildPropList */
@@ -685,6 +691,8 @@ ULONG W32kQueryProcessIntegrity(_In_ PEPROCESS Process);
 BOOLEAN W32kMessageFilterAllows(_In_opt_ PW32K_THREAD Sender, _In_ PW32K_WINDOW Window, _In_ UINT Message);
 VOID W32kFreeUipiFilter(_Inout_ PW32K_UIPI_FILTER *Filter);
 VOID W32kShutdownBlockWindowGone(_Inout_ PW32K_WINDOW Window);
+VOID W32kTooltipDismissWindowGone(_Inout_ PW32K_WINDOW Window);
+VOID W32kTooltipDismissKey(_In_ UCHAR Vk, _In_ BOOLEAN Up, _In_ BOOLEAN Repeat);
 BOOLEAN W32kIsHooked(_In_ INT Id);
 LRESULT W32kCallHooks(_In_ INT Id, _In_ INT Code, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_reads_bytes_opt_(Size) PVOID Data, _In_ ULONG Size, _Out_writes_bytes_opt_(ReplySize) PVOID Reply, _In_ ULONG ReplySize);
 VOID W32kCallWndProcHooks(_In_ INT Id, _In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam, _In_ BOOLEAN OtherThread, _In_ LRESULT Result);

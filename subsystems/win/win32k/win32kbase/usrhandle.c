@@ -565,3 +565,46 @@ W32kGetSharedSystemInfo(VOID)
 {
     return W32kUserShared != NULL ? &W32kUserShared->System : NULL;
 }
+
+DWORD
+APIENTRY
+NtUserGetWindowThreadProcessId(
+    _In_ HWND Handle,
+    _Out_opt_ LPDWORD UserProcessId)
+{
+    PW32K_USER_OBJECT Window;
+    DWORD ThreadId, ProcessId;
+    ULONG Index;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Window = W32kValidateUserHandle(Handle, W32kUserWindow);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
+    Index = W32K_USER_HANDLE_INDEX(Window->Handle);
+    ASSERT(Index < W32kUserUsed);
+    ThreadId = W32kUserShared->Handles[Index].OwnerThreadId;
+    ProcessId = W32kUserShared->Handles[Index].OwnerProcessId;
+    W32kLeaveUser();
+
+    if (UserProcessId != NULL)
+    {
+        _SEH2_TRY
+        {
+            ProbeForWrite(UserProcessId, sizeof(*UserProcessId), sizeof(DWORD));
+            *UserProcessId = ProcessId;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            W32kSetLastNtError(_SEH2_GetExceptionCode());
+            _SEH2_YIELD(return 0);
+        }
+        _SEH2_END;
+    }
+    return ThreadId;
+}
