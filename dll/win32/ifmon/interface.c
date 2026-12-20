@@ -17,12 +17,11 @@
 
 typedef struct _LAN_INTERFACE
 {
-    WCHAR Name[IF_MAX_STRING_SIZE + 1];
+    /* An interface whose name does not fit 255 characters is left out, as netsh does on Windows. */
+    WCHAR Name[256];
     UINT AdminState;
     UINT ConnectState;
 } LAN_INTERFACE, *PLAN_INTERFACE;
-
-C_ASSERT(RTL_FIELD_SIZE(LAN_INTERFACE, Name) == RTL_FIELD_SIZE(MIB_IF_ROW2, Alias));
 
 static FN_HANDLE_CMD ShowInterface;
 

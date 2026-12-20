@@ -22,6 +22,7 @@
 #define NOT_REGISTERED "An interface with this name is not registered with the router.\r\n\r\n"
 #define SAME_TAG "Two or more arguments in the command have the same name.\r\n"
 #define SYNTAX "The syntax supplied for this command is not valid. Check help for the correct syntax.\r\n"
+#define LONGEST_SHOWN_NAME 255
 #define DUMP "#========================\r\n# Interface configuration\r\n#========================\r\n" \
              "pushd interface \r\n\r\n\r\npopd\r\n# End of interface configuration\r\n"
 
@@ -147,6 +148,17 @@ TestSyntaxError(PCWSTR Arguments, PCSTR Message)
 }
 
 static VOID
+TestNotListed(PCSTR Listing, PCWSTR Name)
+{
+    CHAR Line[400];
+
+    _snprintf(Line, sizeof(Line), " %ls\r\n", Name);
+    Line[sizeof(Line) - 1] = 0;
+    ok(!strstr(Listing, Line), "netsh interface show interface lists '%ls'\n", Name);
+    TestNotRegistered(Name);
+}
+
+static VOID
 TestDump(VOID)
 {
     static CHAR Dump[1024 * 1024];
@@ -165,7 +177,7 @@ START_TEST(interface)
 {
     PMIB_IF_TABLE2 Table = NULL;
     PMIB_IF_ROW2 Shown = NULL;
-    ULONG Count, Index, Rows = 0, Hidden = 0;
+    ULONG Count, Index, Rows = 0, Hidden = 0, Long = 0;
     WCHAR Arguments[300];
     size_t Used;
     DWORD Result;
@@ -195,15 +207,18 @@ START_TEST(interface)
 
         if (Row->Type == IF_TYPE_SOFTWARE_LOOPBACK || (Adapter && Adapter->Hidden))
         {
-            _snprintf(Line, sizeof(Line), " %ls\r\n", Row->Alias);
-            Line[sizeof(Line) - 1] = 0;
-            ok(!strstr(List, Line), "netsh interface show interface lists '%ls'\n", Row->Alias);
-            TestNotRegistered(Row->Alias);
+            TestNotListed(List, Row->Alias);
             Hidden++;
             continue;
         }
         if (!Adapter)
             continue;
+        if (wcslen(Row->Alias) > LONGEST_SHOWN_NAME)
+        {
+            TestNotListed(List, Row->Alias);
+            Long++;
+            continue;
+        }
         _snprintf(Line, sizeof(Line), "%-14s %-14s %-16s %ls\r\n", AdminState(Row), ConnectState(Row), "Dedicated",
                   Row->Alias);
         Line[sizeof(Line) - 1] = 0;
@@ -213,7 +228,7 @@ START_TEST(interface)
             Shown = Row;
         Rows++;
     }
-    ok(Rows > 0, "No visible network adapter in the interface table\n");
+    ok(Rows + Long > 0, "No visible network adapter in the interface table\n");
     ok(Hidden > 0, "No loopback or hidden interface in the interface table\n");
     ok(strlen(List) == Used, "netsh interface show interface printed %Iu bytes instead of %Iu: '%s'\n", strlen(List),
        Used, List);
