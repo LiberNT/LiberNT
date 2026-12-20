@@ -67,12 +67,16 @@ START_TEST(lineinfo_lifetime)
     HWND AddressWindow;
     HTREEITEM RootItem;
     DWORD DwordValue;
+    DWORD Disposition;
+    DWORD Attempt;
     LONG Result;
+    BOOL KeyCreated;
     INT RowCount;
     UINT ActiveRows;
     UINT ActiveNames;
 
     LineinfoAllocReset();
+    KeyCreated = FALSE;
 
     CommonControls.dwSize = sizeof(CommonControls);
     CommonControls.dwICC = ICC_LISTVIEW_CLASSES | ICC_TREEVIEW_CLASSES | ICC_BAR_CLASSES;
@@ -143,22 +147,37 @@ START_TEST(lineinfo_lifetime)
         RootItem = InsertRootItem(TreeWindow);
     ok(RootItem != NULL, "root item insertion failed with %lu\n", GetLastError());
 
-    StringCchPrintfW(KeyPath,
-                     ARRAY_SIZE(KeyPath),
-                     L"Software\\LiberNTRegeditLineInfoTest%lu",
-                     GetCurrentProcessId());
-    RegDeleteKeyW(HKEY_CURRENT_USER, KeyPath);
-    Result = RegCreateKeyExW(HKEY_CURRENT_USER,
-                             KeyPath,
-                             0,
-                             NULL,
-                             REG_OPTION_NON_VOLATILE,
-                             KEY_SET_VALUE | KEY_READ,
-                             NULL,
-                             &Key,
-                             NULL);
-    ok_eq_long(Result, ERROR_SUCCESS);
-    if (Result != ERROR_SUCCESS)
+    /* Create a fresh key this run owns. The PID-derived name alone can
+       collide with a leftover key from an earlier process whose PID was
+       reused, so retry with a new suffix until the disposition proves
+       the key was created now, and never touch a pre-existing key. */
+    for (Attempt = 0; Attempt < 16; Attempt++)
+    {
+        StringCchPrintfW(KeyPath,
+                         ARRAY_SIZE(KeyPath),
+                         L"Software\\LiberNTRegeditLineInfoTest%lu-%lu",
+                         GetCurrentProcessId(),
+                         Attempt);
+        Result = RegCreateKeyExW(HKEY_CURRENT_USER,
+                                 KeyPath,
+                                 0,
+                                 NULL,
+                                 REG_OPTION_NON_VOLATILE,
+                                 KEY_SET_VALUE | KEY_READ,
+                                 NULL,
+                                 &Key,
+                                 &Disposition);
+        if (Result != ERROR_SUCCESS)
+            break;
+        if (Disposition == REG_CREATED_NEW_KEY)
+        {
+            KeyCreated = TRUE;
+            break;
+        }
+        RegCloseKey(Key);
+    }
+    ok(KeyCreated, "failed to create a fresh test key, last error %ld\n", Result);
+    if (!KeyCreated)
         goto cleanup;
 
     Result = RegSetValueExW(Key,
@@ -208,9 +227,9 @@ START_TEST(lineinfo_lifetime)
         ok_eq_uint(LineinfoAllocFreeCount(TRUE), LineinfoAllocCount(TRUE));
     }
 
-    RegDeleteKeyW(HKEY_CURRENT_USER, KeyPath);
-
 cleanup:
+    if (KeyCreated)
+        RegDeleteKeyW(HKEY_CURRENT_USER, KeyPath);
     DestroyTestWindow(g_pChildWnd != NULL ? g_pChildWnd->hListWnd : NULL);
     DestroyTestWindow(TreeWindow);
     DestroyTestWindow(AddressWindow);
