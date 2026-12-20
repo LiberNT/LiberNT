@@ -7,7 +7,7 @@
  * OVERVIEW
  * --------
  * This file documents and implements the thin glue between the NtGdiDdDDI*
- * syscall handlers (win32ss/gdi/ntgdi/d3dkmt.c) and the D3DKMT* entry
+ * system services of win32k and the D3DKMT* entry
  * points (d3dkmt_stubs.c in this directory).
  *
  * The full call chain from user mode to dxgkrnl is:
@@ -18,21 +18,21 @@
  *       | sysenter / syscall instruction
  *       v
  *   [kernel mode — win32k SSDT dispatch]
- *   NtGdiDdDDI<Foo>()          [win32ss/gdi/ntgdi/d3dkmt.c]
+ *   NtGdiDdDDI<Foo>()          [this file]
  *       |
- *       | DxgAdapterCallbacks.RxgkIntPfn<Foo>()
- *       | (function pointer filled by DxStartupDxgkInt / WddmBridgeInit)
+ *       | DxgAdapterCallbacks.W32kPfn<Foo>()
+ *       | (function pointer filled by WddmBridgeInit)
  *       v
- *   D3DKMT<Foo>()              [win32ss/drivers/wddm/d3dkmt_stubs.c]
+ *   D3DKMT<Foo>()              [d3dkmt_stubs.c]
  *       |
- *       | WddmBridgeSendIoctl() [win32ss/drivers/wddm/wddm_bridge.c]
+ *       | WddmBridgeSendIoctl() [wddm_bridge.c]
  *       v
  *   \Device\DxgKrnl            [dxgkrnl.sys]
  *
  * WHY THIS FILE EXISTS
  * --------------------
- * The existing d3dkmt.c dispatches through the REACTOS_WIN32K_DXGKRNL_INTERFACE
- * callback table.  That table is populated at runtime by DxStartupDxgkInt().
+ * The existing d3dkmt.c dispatches through the WIN32K_DXGKRNL_INTERFACE
+ * callback table.  That table is populated at runtime by WddmBridgeInit().
  * The private interface is negotiated at bridge startup, then this file
  * installs explicit NtGdiDdDDI* -> D3DKMT* forwarding functions.  Each
  * function:
@@ -46,7 +46,7 @@
  *
  * CALLBACK WIRING
  * ---------------
- * DxStartupDxgkInt() negotiates the bridge and calls
+ * WddmBridgeInit() negotiates the bridge and calls
  * WddmBridgeInitCallbacks(), which installs the forwarders below.
  *
  * The exchange table is a version/readiness handshake.  Public handles must
@@ -164,7 +164,7 @@ NTSTATUS APIENTRY D3DKMTSubmitCommand(CONST D3DKMT_SUBMITCOMMAND *pData);
  * ==========================================================================
  *  Bridge adapter functions
  *  (type-safe forwarders; suitable for insertion into
- *   REACTOS_WIN32K_DXGKRNL_INTERFACE as function pointers)
+ *   WIN32K_DXGKRNL_INTERFACE as function pointers)
  * ==========================================================================
  */
 
@@ -679,11 +679,11 @@ DEFINE_DXG_BRIDGE_FORWARDER(DxgBridgeOpenResource,
  */
 VOID
 WddmBridgeInitCallbacks(
-    _Out_ PREACTOS_WIN32K_DXGKRNL_INTERFACE Interface)
+    _Out_ PWIN32K_DXGKRNL_INTERFACE Interface)
 {
     NTSTATUS Status;
     ULONG InterfaceVersion;
-    REACTOS_WIN32K_DXGKRNL_INTERFACE ProviderInterface;
+    WIN32K_DXGKRNL_INTERFACE ProviderInterface;
 
     if (Interface == NULL)
         return;
@@ -715,114 +715,114 @@ WddmBridgeInitCallbacks(
 
     InterfaceVersion = WddmBridgeGetInterfaceVersion();
 
-    Interface->RxgkIntPfnPresent = DxgBridgePresent;
-    Interface->RxgkIntPfnQueryAdapterInfo = DxgBridgeQueryAdapterInfo;
-    Interface->RxgkIntPfnQueryAllocationResidency = DxgBridgeQueryAllocationResidency;
-    Interface->RxgkIntPfnQueryStatistics = DxgBridgeQueryStatistics;
-    Interface->RxgkIntPfnReleaseProcessVidPnSourceOwners = DxgBridgeReleaseProcessVidPnSourceOwners;
-    Interface->RxgkIntPfnRender = DxgBridgeRender;
-    Interface->RxgkIntPfnSetContextSchedulingPriority = DxgBridgeSetContextSchedulingPriority;
-    Interface->RxgkIntPfnOpenResource = DxgBridgeOpenResource;
-    Interface->RxgkIntPfnPollDisplayChildren = DxgBridgePollDisplayChildren;
-    Interface->RxgkIntPfnLock = DxgBridgeLock;
-    Interface->RxgkIntPfnGetSharedPrimaryHandle = DxgBridgeGetSharedPrimaryHandle;
-    Interface->RxgkIntPfnInvalidateActiveVidPn = DxgBridgeInvalidateActiveVidPn;
-    Interface->RxgkIntPfnSetAllocationPriority = DxgBridgeSetAllocationPriority;
-    Interface->RxgkIntPfnGetPresentHistory = DxgBridgeGetPresentHistory;
-    Interface->RxgkIntPfnQueryResourceInfo = DxgBridgeQueryResourceInfo;
-    Interface->RxgkIntPfnCreateAllocation = DxgBridgeCreateAllocation;
-    Interface->RxgkIntPfnCheckMonitorPowerState = DxgBridgeCheckMonitorPowerState;
-    Interface->RxgkIntPfnCheckOcclusion = DxgBridgeCheckOcclusion;
-    Interface->RxgkIntPfnCloseAdapter = DxgBridgeCloseAdapter;
-    Interface->RxgkIntPfnCreateContext = DxgBridgeCreateContext;
-    Interface->RxgkIntPfnCreateDevice = DxgBridgeCreateDevice;
-    Interface->RxgkIntPfnCreateOverlay = DxgBridgeCreateOverlay;
-    Interface->RxgkIntPfnCreateSynchronizationObject = DxgBridgeCreateSynchronizationObject;
-    Interface->RxgkIntPfnDestroyContext = DxgBridgeDestroyContext;
-    Interface->RxgkIntPfnDestroyDevice = DxgBridgeDestroyDevice;
-    Interface->RxgkIntPfnDestroyOverlay = DxgBridgeDestroyOverlay;
-    Interface->RxgkIntPfnDestroySynchronizationObject = DxgBridgeDestroySynchronizationObject;
-    Interface->RxgkIntPfnEscape = DxgBridgeEscape;
-    Interface->RxgkIntPfnDestroyAllocation = DxgBridgeDestroyAllocation;
-    Interface->RxgkIntPfnFlipOverlay = DxgBridgeFlipOverlay;
-    Interface->RxgkIntPfnGetContextSchedulingPriority = DxgBridgeGetContextSchedulingPriority;
-    Interface->RxgkIntPfnGetDeviceState = DxgBridgeGetDeviceState;
-    Interface->RxgkIntPfnGetDisplayModeList = DxgBridgeGetDisplayModeList;
-    Interface->RxgkIntPfnGetMultisampleMethodList = DxgBridgeGetMultisampleMethodList;
-    Interface->RxgkIntPfnGetRuntimeData = DxgBridgeGetRuntimeData;
-    Interface->RxgkIntPfnGetScanLine = DxgBridgeGetScanLine;
-    Interface->RxgkIntPfnSignalSynchronizationObject = DxgBridgeSignalSynchronizationObject;
-    Interface->RxgkIntPfnWaitForVerticalBlankEvent = DxgBridgeWaitForVerticalBlankEvent;
-    Interface->RxgkIntPfnWaitForSynchronizationObject = DxgBridgeWaitForSynchronizationObject;
-    Interface->RxgkIntPfnSetVidPnSourceOwner = DxgBridgeSetVidPnSourceOwner;
-    Interface->RxgkIntPfnWaitForIdle = DxgBridgeWaitForIdle;
-    Interface->RxgkIntPfnUpdateOverlay = DxgBridgeUpdateOverlay;
-    Interface->RxgkIntPfnSetQueuedLimit = DxgBridgeSetQueuedLimit;
-    Interface->RxgkIntPfnSetGammaRamp = DxgBridgeSetGammaRamp;
-    Interface->RxgkIntPfnSetDisplayMode = DxgBridgeSetDisplayMode;
-    Interface->RxgkIntPfnSetDisplayPrivateDriverFormat = DxgBridgeSetDisplayPrivateDriverFormat;
-    Interface->RxgkIntPfnUnlock = DxgBridgeUnlock;
+    Interface->W32kPfnPresent = DxgBridgePresent;
+    Interface->W32kPfnQueryAdapterInfo = DxgBridgeQueryAdapterInfo;
+    Interface->W32kPfnQueryAllocationResidency = DxgBridgeQueryAllocationResidency;
+    Interface->W32kPfnQueryStatistics = DxgBridgeQueryStatistics;
+    Interface->W32kPfnReleaseProcessVidPnSourceOwners = DxgBridgeReleaseProcessVidPnSourceOwners;
+    Interface->W32kPfnRender = DxgBridgeRender;
+    Interface->W32kPfnSetContextSchedulingPriority = DxgBridgeSetContextSchedulingPriority;
+    Interface->W32kPfnOpenResource = DxgBridgeOpenResource;
+    Interface->W32kPfnPollDisplayChildren = DxgBridgePollDisplayChildren;
+    Interface->W32kPfnLock = DxgBridgeLock;
+    Interface->W32kPfnGetSharedPrimaryHandle = DxgBridgeGetSharedPrimaryHandle;
+    Interface->W32kPfnInvalidateActiveVidPn = DxgBridgeInvalidateActiveVidPn;
+    Interface->W32kPfnSetAllocationPriority = DxgBridgeSetAllocationPriority;
+    Interface->W32kPfnGetPresentHistory = DxgBridgeGetPresentHistory;
+    Interface->W32kPfnQueryResourceInfo = DxgBridgeQueryResourceInfo;
+    Interface->W32kPfnCreateAllocation = DxgBridgeCreateAllocation;
+    Interface->W32kPfnCheckMonitorPowerState = DxgBridgeCheckMonitorPowerState;
+    Interface->W32kPfnCheckOcclusion = DxgBridgeCheckOcclusion;
+    Interface->W32kPfnCloseAdapter = DxgBridgeCloseAdapter;
+    Interface->W32kPfnCreateContext = DxgBridgeCreateContext;
+    Interface->W32kPfnCreateDevice = DxgBridgeCreateDevice;
+    Interface->W32kPfnCreateOverlay = DxgBridgeCreateOverlay;
+    Interface->W32kPfnCreateSynchronizationObject = DxgBridgeCreateSynchronizationObject;
+    Interface->W32kPfnDestroyContext = DxgBridgeDestroyContext;
+    Interface->W32kPfnDestroyDevice = DxgBridgeDestroyDevice;
+    Interface->W32kPfnDestroyOverlay = DxgBridgeDestroyOverlay;
+    Interface->W32kPfnDestroySynchronizationObject = DxgBridgeDestroySynchronizationObject;
+    Interface->W32kPfnEscape = DxgBridgeEscape;
+    Interface->W32kPfnDestroyAllocation = DxgBridgeDestroyAllocation;
+    Interface->W32kPfnFlipOverlay = DxgBridgeFlipOverlay;
+    Interface->W32kPfnGetContextSchedulingPriority = DxgBridgeGetContextSchedulingPriority;
+    Interface->W32kPfnGetDeviceState = DxgBridgeGetDeviceState;
+    Interface->W32kPfnGetDisplayModeList = DxgBridgeGetDisplayModeList;
+    Interface->W32kPfnGetMultisampleMethodList = DxgBridgeGetMultisampleMethodList;
+    Interface->W32kPfnGetRuntimeData = DxgBridgeGetRuntimeData;
+    Interface->W32kPfnGetScanLine = DxgBridgeGetScanLine;
+    Interface->W32kPfnSignalSynchronizationObject = DxgBridgeSignalSynchronizationObject;
+    Interface->W32kPfnWaitForVerticalBlankEvent = DxgBridgeWaitForVerticalBlankEvent;
+    Interface->W32kPfnWaitForSynchronizationObject = DxgBridgeWaitForSynchronizationObject;
+    Interface->W32kPfnSetVidPnSourceOwner = DxgBridgeSetVidPnSourceOwner;
+    Interface->W32kPfnWaitForIdle = DxgBridgeWaitForIdle;
+    Interface->W32kPfnUpdateOverlay = DxgBridgeUpdateOverlay;
+    Interface->W32kPfnSetQueuedLimit = DxgBridgeSetQueuedLimit;
+    Interface->W32kPfnSetGammaRamp = DxgBridgeSetGammaRamp;
+    Interface->W32kPfnSetDisplayMode = DxgBridgeSetDisplayMode;
+    Interface->W32kPfnSetDisplayPrivateDriverFormat = DxgBridgeSetDisplayPrivateDriverFormat;
+    Interface->W32kPfnUnlock = DxgBridgeUnlock;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
-    Interface->RxgkIntPfnEnumAdapters = DxgBridgeEnumAdapters;
-    Interface->RxgkIntPfnOpenAdapterFromLuid = DxgBridgeOpenAdapterFromLuid;
-    Interface->RxgkIntPfnOfferAllocations = DxgBridgeOfferAllocations;
-    Interface->RxgkIntPfnReclaimAllocations = DxgBridgeReclaimAllocations;
-    Interface->RxgkIntPfnSetVidPnSourceOwner1 = DxgBridgeSetVidPnSourceOwner1;
-    Interface->RxgkIntPfnWaitForVerticalBlankEvent2 = DxgBridgeWaitForVerticalBlankEvent2;
-    if (ProviderInterface.RxgkIntPfnGetDwmVerticalBlankEvent != NULL &&
-        ProviderInterface.RxgkIntPfnSetSyncRefreshCountWaitTarget != NULL)
+    Interface->W32kPfnEnumAdapters = DxgBridgeEnumAdapters;
+    Interface->W32kPfnOpenAdapterFromLuid = DxgBridgeOpenAdapterFromLuid;
+    Interface->W32kPfnOfferAllocations = DxgBridgeOfferAllocations;
+    Interface->W32kPfnReclaimAllocations = DxgBridgeReclaimAllocations;
+    Interface->W32kPfnSetVidPnSourceOwner1 = DxgBridgeSetVidPnSourceOwner1;
+    Interface->W32kPfnWaitForVerticalBlankEvent2 = DxgBridgeWaitForVerticalBlankEvent2;
+    if (ProviderInterface.W32kPfnGetDwmVerticalBlankEvent != NULL &&
+        ProviderInterface.W32kPfnSetSyncRefreshCountWaitTarget != NULL)
     {
-        Interface->RxgkIntPfnGetDwmVerticalBlankEvent =
+        Interface->W32kPfnGetDwmVerticalBlankEvent =
             DxgBridgeGetDwmVerticalBlankEvent;
-        Interface->RxgkIntPfnSetSyncRefreshCountWaitTarget =
+        Interface->W32kPfnSetSyncRefreshCountWaitTarget =
             DxgBridgeSetSyncRefreshCountWaitTarget;
     }
 #endif
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1105)
-    Interface->RxgkIntPfnCreateSynchronizationObject2 = DxgBridgeCreateSynchronizationObject2;
-    Interface->RxgkIntPfnWaitForSynchronizationObject2 = DxgBridgeWaitForSynchronizationObject2;
-    Interface->RxgkIntPfnSignalSynchronizationObject2 = DxgBridgeSignalSynchronizationObject2;
+    Interface->W32kPfnCreateSynchronizationObject2 = DxgBridgeCreateSynchronizationObject2;
+    Interface->W32kPfnWaitForSynchronizationObject2 = DxgBridgeWaitForSynchronizationObject2;
+    Interface->W32kPfnSignalSynchronizationObject2 = DxgBridgeSignalSynchronizationObject2;
 #endif
 
     /* WDDM 2.0 additions */
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
-    if (ProviderInterface.RxgkIntPfnMakeResident != NULL)
-        Interface->RxgkIntPfnMakeResident = DxgBridgeMakeResident;
-    if (ProviderInterface.RxgkIntPfnEvict != NULL)
-        Interface->RxgkIntPfnEvict = DxgBridgeEvict;
-    if (ProviderInterface.RxgkIntPfnQueryVideoMemoryInfo != NULL)
-        Interface->RxgkIntPfnQueryVideoMemoryInfo = DxgBridgeQueryVideoMemoryInfo;
-    if (ProviderInterface.RxgkIntPfnCreatePagingQueue != NULL)
-        Interface->RxgkIntPfnCreatePagingQueue = DxgBridgeCreatePagingQueue;
-    if (ProviderInterface.RxgkIntPfnDestroyPagingQueue != NULL)
-        Interface->RxgkIntPfnDestroyPagingQueue = DxgBridgeDestroyPagingQueue;
-    if (ProviderInterface.RxgkIntPfnReserveGpuVirtualAddress != NULL)
-        Interface->RxgkIntPfnReserveGpuVirtualAddress = DxgBridgeReserveGpuVirtualAddress;
-    if (ProviderInterface.RxgkIntPfnMapGpuVirtualAddress != NULL)
-        Interface->RxgkIntPfnMapGpuVirtualAddress = DxgBridgeMapGpuVirtualAddress;
-    if (ProviderInterface.RxgkIntPfnFreeGpuVirtualAddress != NULL)
-        Interface->RxgkIntPfnFreeGpuVirtualAddress = DxgBridgeFreeGpuVirtualAddress;
-    if (ProviderInterface.RxgkIntPfnUpdateGpuVirtualAddress != NULL)
-        Interface->RxgkIntPfnUpdateGpuVirtualAddress = DxgBridgeUpdateGpuVirtualAddress;
-    if (ProviderInterface.RxgkIntPfnWaitForSynchronizationObjectFromCpu != NULL)
-        Interface->RxgkIntPfnWaitForSynchronizationObjectFromCpu = DxgBridgeWaitForSynchronizationObjectFromCpu;
-    if (ProviderInterface.RxgkIntPfnSignalSynchronizationObjectFromCpu != NULL)
-        Interface->RxgkIntPfnSignalSynchronizationObjectFromCpu = DxgBridgeSignalSynchronizationObjectFromCpu;
-    Interface->RxgkIntPfnWaitForSynchronizationObjectFromGpu = DxgBridgeWaitForSynchronizationObjectFromGpu;
-    Interface->RxgkIntPfnSignalSynchronizationObjectFromGpu = DxgBridgeSignalSynchronizationObjectFromGpu;
-    Interface->RxgkIntPfnSignalSynchronizationObjectFromGpu2 = DxgBridgeSignalSynchronizationObjectFromGpu2;
+    if (ProviderInterface.W32kPfnMakeResident != NULL)
+        Interface->W32kPfnMakeResident = DxgBridgeMakeResident;
+    if (ProviderInterface.W32kPfnEvict != NULL)
+        Interface->W32kPfnEvict = DxgBridgeEvict;
+    if (ProviderInterface.W32kPfnQueryVideoMemoryInfo != NULL)
+        Interface->W32kPfnQueryVideoMemoryInfo = DxgBridgeQueryVideoMemoryInfo;
+    if (ProviderInterface.W32kPfnCreatePagingQueue != NULL)
+        Interface->W32kPfnCreatePagingQueue = DxgBridgeCreatePagingQueue;
+    if (ProviderInterface.W32kPfnDestroyPagingQueue != NULL)
+        Interface->W32kPfnDestroyPagingQueue = DxgBridgeDestroyPagingQueue;
+    if (ProviderInterface.W32kPfnReserveGpuVirtualAddress != NULL)
+        Interface->W32kPfnReserveGpuVirtualAddress = DxgBridgeReserveGpuVirtualAddress;
+    if (ProviderInterface.W32kPfnMapGpuVirtualAddress != NULL)
+        Interface->W32kPfnMapGpuVirtualAddress = DxgBridgeMapGpuVirtualAddress;
+    if (ProviderInterface.W32kPfnFreeGpuVirtualAddress != NULL)
+        Interface->W32kPfnFreeGpuVirtualAddress = DxgBridgeFreeGpuVirtualAddress;
+    if (ProviderInterface.W32kPfnUpdateGpuVirtualAddress != NULL)
+        Interface->W32kPfnUpdateGpuVirtualAddress = DxgBridgeUpdateGpuVirtualAddress;
+    if (ProviderInterface.W32kPfnWaitForSynchronizationObjectFromCpu != NULL)
+        Interface->W32kPfnWaitForSynchronizationObjectFromCpu = DxgBridgeWaitForSynchronizationObjectFromCpu;
+    if (ProviderInterface.W32kPfnSignalSynchronizationObjectFromCpu != NULL)
+        Interface->W32kPfnSignalSynchronizationObjectFromCpu = DxgBridgeSignalSynchronizationObjectFromCpu;
+    Interface->W32kPfnWaitForSynchronizationObjectFromGpu = DxgBridgeWaitForSynchronizationObjectFromGpu;
+    Interface->W32kPfnSignalSynchronizationObjectFromGpu = DxgBridgeSignalSynchronizationObjectFromGpu;
+    Interface->W32kPfnSignalSynchronizationObjectFromGpu2 = DxgBridgeSignalSynchronizationObjectFromGpu2;
 
-    Interface->RxgkIntPfnCreateContextVirtual = DxgBridgeCreateContextVirtual;
-    Interface->RxgkIntPfnSubmitCommand = DxgBridgeSubmitCommand;
+    Interface->W32kPfnCreateContextVirtual = DxgBridgeCreateContextVirtual;
+    Interface->W32kPfnSubmitCommand = DxgBridgeSubmitCommand;
 #endif
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1105)
-    Interface->RxgkIntPfnCreateAllocation2 = DxgBridgeCreateAllocation2;
+    Interface->W32kPfnCreateAllocation2 = DxgBridgeCreateAllocation2;
 #endif
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
-    Interface->RxgkIntPfnGetAllocationPriority = DxgBridgeGetAllocationPriority;
+    Interface->W32kPfnGetAllocationPriority = DxgBridgeGetAllocationPriority;
 #endif
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1105)
-    Interface->RxgkIntPfnOpenSynchronizationObject = DxgBridgeOpenSynchronizationObject;
+    Interface->W32kPfnOpenSynchronizationObject = DxgBridgeOpenSynchronizationObject;
 #endif
     UNREFERENCED_PARAMETER(InterfaceVersion);
 }

@@ -1793,7 +1793,7 @@ DxgkpDescribeFeature(
     }
 
     /*
-     * Except for KMD-signaled CPU events above, the remaining ReactOS
+     * Except for KMD-signaled CPU events above, the remaining LiberNT
      * contracts are not complete enough to advertise, including native
      * fences, HWSCH, UMS, page-based VidMm, and GPUVAIOMMU.
      */
@@ -2634,7 +2634,7 @@ DxgkpEnumAdapters2(
      * Count query: when the caller passes a NULL array it only wants the
      * adapter count.  Per the D3DKMT contract this SUCCEEDS with NumAdapters
      * set — it is not an error.  Returning STATUS_BUFFER_TOO_SMALL here would
-     * additionally lose the count, because ReactOS skips the METHOD_BUFFERED
+     * additionally lose the count, because LiberNT skips the METHOD_BUFFERED
      * output copy-back for a non-success status, so the caller would read back
      * its unmodified input (zero).
      */
@@ -2836,7 +2836,7 @@ DxgkpOpenAdapterByDisplayOrdinal(
 
             if (DesktopOnly)
             {
-                /* ReactOS currently registers one GDI bridge/source. A
+                /* LiberNT currently registers one GDI bridge/source. A
                  * headless hardware adapter must not steal DISPLAY1 from
                  * the registered owner merely because it supports VidPNs. */
                 if (Adapter->DisplayDeviceName[0] == L'\0')
@@ -6506,7 +6506,7 @@ DxgkpSubmitVirtGpuCommandEscape(
  *
  * These functions wrap the Lock/Unlock/Escape logic so they can be called
  * both from the IOCTL dispatch (with IRP context) and from the
- * REACTOS_WIN32K_DXGKRNL_INTERFACE exchange (without IRP context).
+ * WIN32K_DXGKRNL_INTERFACE exchange (without IRP context).
  * ====================================================================== */
 
 /* Windows LockCommon waits on the fence values stored on the allocation.
@@ -13166,7 +13166,7 @@ DxgkpDispatchBufferedIoctlWorker(
             }
 
             /*
-             * ReactOS currently has two D3DKMT transport paths:
+             * LiberNT currently has two D3DKMT transport paths:
              *   - win32k WDDM bridge: IRP_MJ_INTERNAL_DEVICE_CONTROL
              *   - direct user runtimes/tests: IRP_MJ_DEVICE_CONTROL from user mode
              *   - CDD/EngDeviceIoControl: IRP_MJ_DEVICE_CONTROL from kernel mode
@@ -15686,7 +15686,7 @@ DxgkpDispatchBufferedIoctlWorker(
              *
              * win32k sends a DXGKRNL_INTERFACE_EXCHANGE_IN describing its
              * expected version and buffer size.  dxgkrnl validates and fills
-             * the output buffer with a REACTOS_WIN32K_DXGKRNL_INTERFACE
+             * the output buffer with a WIN32K_DXGKRNL_INTERFACE
              * populated with function pointers to the IOCTL-forwarding stubs.
              *
              * Since the actual D3DKMT handlers live inside dxgkrnl's IOCTL
@@ -15696,7 +15696,7 @@ DxgkpDispatchBufferedIoctlWorker(
              * and that all callbacks can be populated.
             */
             PDXGKRNL_INTERFACE_EXCHANGE_IN pExchangeIn;
-            PREACTOS_WIN32K_DXGKRNL_INTERFACE pInterface;
+            PWIN32K_DXGKRNL_INTERFACE pInterface;
             ULONG Version;
             ULONG InterfaceSize;
 
@@ -15758,133 +15758,133 @@ DxgkpDispatchBufferedIoctlWorker(
              * dxgkrnl's D3DKMT handler function pointers.  win32k uses these
              * to call directly into dxgkrnl without going through IOCTLs.
              */
-            pInterface = (PREACTOS_WIN32K_DXGKRNL_INTERFACE)SystemBuffer;
+            pInterface = (PWIN32K_DXGKRNL_INTERFACE)SystemBuffer;
             RtlZeroMemory(pInterface, InterfaceSize);
 
             /* Populate the interface with dxgkrnl's D3DKMT handlers */
-            pInterface->RxgkIntPfnPresent            = DxgkPresentCallback;
-            pInterface->RxgkIntPfnQueryAdapterInfo    = (PDXGADAPTER_QUERYADAPTERINFO)DxgkQueryAdapterInfo;
-            pInterface->RxgkIntPfnRender              = (PDXGADAPTER_RENDER)DxgkRender;
-            pInterface->RxgkIntPfnCreateAllocation    = (PDXGADAPTER_CREATEALLOCATION)DxgkCreateAllocation;
-            pInterface->RxgkIntPfnCloseAdapter        = (PDXGADAPTER_CLOSEADAPTER)DxgkCloseAdapter;
-            pInterface->RxgkIntPfnCreateContext        = (PDXGADAPTER_CREATECONTEXT)DxgkCreateContext;
-            pInterface->RxgkIntPfnCreateDevice         = (PDXGADAPTER_CREATEDEVICE)DxgkCreateDevice;
-            pInterface->RxgkIntPfnDestroyContext        = (PDXGADAPTER_DESTROYCONTEXT)DxgkDestroyContext;
-            pInterface->RxgkIntPfnDestroyDevice        = (PDXGADAPTER_DESTROYDEVICE)DxgkDestroyDevice;
-            pInterface->RxgkIntPfnDestroyAllocation    = (PDXGADAPTER_DESTROYALLOCATION)DxgkDestroyAllocation;
-            pInterface->RxgkIntPfnGetDisplayModeList   = (PDXGADAPTER_GETDISPLAYMODELIST)DxgkGetDisplayModeList;
-            pInterface->RxgkIntPfnSetDisplayMode       = (PDXGADAPTER_SETDISPLAYMODE)DxgkSetDisplayMode;
-            pInterface->RxgkIntPfnSetVidPnSourceOwner  = (PDXGADAPTER_SETVIDPNSOURCEOWNER)DxgkSetVidPnSourceOwner;
-            pInterface->RxgkIntPfnGetSharedPrimaryHandle = (PDXGADAPTER_GETSHAREDPRIMARYHANDLE)DxgkGetSharedPrimaryHandle;
-            pInterface->RxgkIntPfnQueryResourceInfo    = (PDXGADAPTER_QUERYRESOURCEINFO)DxgkQueryResourceInfo;
-            pInterface->RxgkIntPfnOpenResource         = (PDXGADAPTER_OPENRESOURCE)DxgkOpenResource;
-            pInterface->RxgkIntPfnEscape               = (PDXGADAPTER_ESCAPE)DxgkEscape;
-            pInterface->RxgkIntPfnCreateSynchronizationObject = (PDXGADAPTER_CREATESYNCHRONIZATIONOBJECT)DxgkCreateSynchronizationObject;
-            pInterface->RxgkIntPfnDestroySynchronizationObject = (PDXGADAPTER_DESTROYSYNCHRONIZATIONOBJECT)DxgkDestroySynchronizationObject;
-            pInterface->RxgkIntPfnSignalSynchronizationObject = (PDXGADAPTER_SIGNALSYNCHRONIZATIONOBJECT)DxgkSignalSynchronizationObject;
-            pInterface->RxgkIntPfnWaitForSynchronizationObject = (PDXGADAPTER_WAITFORSYNCHRONIZATIONOBJECT)DxgkWaitForSynchronizationObject;
-            pInterface->RxgkIntPfnLock                 = (PDXGADAPTER_LOCK)DxgkLock;
-            pInterface->RxgkIntPfnUnlock               = (PDXGADAPTER_UNLOCK)DxgkUnlock;
-            pInterface->RxgkIntPfnCheckMonitorPowerState = (PDXGADAPTER_CHECKMONITORPOWERSTATE)DxgkCheckMonitorPowerState;
-            pInterface->RxgkIntPfnCheckOcclusion       = (PDXGADAPTER_CHECKOCCLUSION)DxgkCheckOcclusion;
-            pInterface->RxgkIntPfnCreateOverlay        = (PDXGADAPTER_CREATEOVERLAY)DxgkCreateOverlay;
-            pInterface->RxgkIntPfnDestroyOverlay       = (PDXGADAPTER_DESTROYOVERLAY)DxgkDestroyOverlay;
-            pInterface->RxgkIntPfnFlipOverlay          = (PDXGADAPTER_FLIPOVERLAY)DxgkFlipOverlay;
-            pInterface->RxgkIntPfnUpdateOverlay        = (PDXGADAPTER_UPDATEOVERLAY)DxgkUpdateOverlay;
-            pInterface->RxgkIntPfnGetContextSchedulingPriority = (PDXGADAPTER_GETCONTEXTSCHEDULINGPRIORITY)DxgkGetContextSchedulingPriority;
-            pInterface->RxgkIntPfnGetDeviceState       = (PDXGADAPTER_GETDEVICESTATE)DxgkGetDeviceState;
-            pInterface->RxgkIntPfnSetContextSchedulingPriority = (PDXGADAPTER_SETCONTEXTSCHEDULINGPRIORITY)DxgkSetContextSchedulingPriority;
-            pInterface->RxgkIntPfnGetMultisampleMethodList = (PDXGADAPTER_GETMULTISAMPLEMETHODLIST)DxgkGetMultisampleMethodList;
-            pInterface->RxgkIntPfnGetPresentHistory    = (PDXGADAPTER_GETPRESENTHISTORY)DxgkGetPresentHistory;
-            pInterface->RxgkIntPfnGetRuntimeData       = (PDXGADAPTER_GETRUNTIMEDATA)DxgkGetRuntimeData;
-            pInterface->RxgkIntPfnGetScanLine          = (PDXGADAPTER_GETSCANLINE)DxgkGetScanLine;
-            pInterface->RxgkIntPfnInvalidateActiveVidPn = (PDXGADAPTER_INVALIDATEACTIVEVIDPN)DxgkInvalidateActiveVidPn;
-            pInterface->RxgkIntPfnPollDisplayChildren  = (PDXGADAPTER_POLLDISPLAYCHILDREN)DxgkPollDisplayChildren;
-            pInterface->RxgkIntPfnQueryAllocationResidency = (PDXGADAPTER_QUERYALLOCATIONRESIDENCY)DxgkQueryAllocationResidency;
-            pInterface->RxgkIntPfnQueryStatistics      = (PDXGADAPTER_QUERYSTATISTICS)DxgkQueryStatistics;
-            pInterface->RxgkIntPfnReleaseProcessVidPnSourceOwners = (PDXGADAPTER_RELEASEPROCESSVIDPNSOURCEOWNERS)DxgkReleaseProcessVidPnSourceOwners;
-            pInterface->RxgkIntPfnSetAllocationPriority = (PDXGADAPTER_SETALLOCATIONPRIORITY)DxgkSetAllocationPriority;
-            pInterface->RxgkIntPfnSetDisplayPrivateDriverFormat = (PDXGADAPTER_SETDISPLAYPRIVATEDRIVERFORMAT)DxgkSetDisplayPrivateDriverFormat;
-            pInterface->RxgkIntPfnSetGammaRamp         = (PDXGADAPTER_SETGAMMARAMP)DxgkSetGammaRamp;
-            pInterface->RxgkIntPfnSetQueuedLimit       = (PDXGADAPTER_SETQUEUEDLIMIT)DxgkSetQueuedLimit;
-            pInterface->RxgkIntPfnWaitForIdle          = (PDXGADAPTER_WAITFORIDLE)DxgkWaitForIdle;
-            pInterface->RxgkIntPfnWaitForVerticalBlankEvent = (PDXGADAPTER_WAITFORVERTICALBLANKEVENT)DxgkWaitForVerticalBlankEvent;
+            pInterface->W32kPfnPresent            = DxgkPresentCallback;
+            pInterface->W32kPfnQueryAdapterInfo    = (PDXGK_W32K_QUERYADAPTERINFO)DxgkQueryAdapterInfo;
+            pInterface->W32kPfnRender              = (PDXGK_W32K_RENDER)DxgkRender;
+            pInterface->W32kPfnCreateAllocation    = (PDXGK_W32K_CREATEALLOCATION)DxgkCreateAllocation;
+            pInterface->W32kPfnCloseAdapter        = (PDXGK_W32K_CLOSEADAPTER)DxgkCloseAdapter;
+            pInterface->W32kPfnCreateContext        = (PDXGK_W32K_CREATECONTEXT)DxgkCreateContext;
+            pInterface->W32kPfnCreateDevice         = (PDXGK_W32K_CREATEDEVICE)DxgkCreateDevice;
+            pInterface->W32kPfnDestroyContext        = (PDXGK_W32K_DESTROYCONTEXT)DxgkDestroyContext;
+            pInterface->W32kPfnDestroyDevice        = (PDXGK_W32K_DESTROYDEVICE)DxgkDestroyDevice;
+            pInterface->W32kPfnDestroyAllocation    = (PDXGK_W32K_DESTROYALLOCATION)DxgkDestroyAllocation;
+            pInterface->W32kPfnGetDisplayModeList   = (PDXGK_W32K_GETDISPLAYMODELIST)DxgkGetDisplayModeList;
+            pInterface->W32kPfnSetDisplayMode       = (PDXGK_W32K_SETDISPLAYMODE)DxgkSetDisplayMode;
+            pInterface->W32kPfnSetVidPnSourceOwner  = (PDXGK_W32K_SETVIDPNSOURCEOWNER)DxgkSetVidPnSourceOwner;
+            pInterface->W32kPfnGetSharedPrimaryHandle = (PDXGK_W32K_GETSHAREDPRIMARYHANDLE)DxgkGetSharedPrimaryHandle;
+            pInterface->W32kPfnQueryResourceInfo    = (PDXGK_W32K_QUERYRESOURCEINFO)DxgkQueryResourceInfo;
+            pInterface->W32kPfnOpenResource         = (PDXGK_W32K_OPENRESOURCE)DxgkOpenResource;
+            pInterface->W32kPfnEscape               = (PDXGK_W32K_ESCAPE)DxgkEscape;
+            pInterface->W32kPfnCreateSynchronizationObject = (PDXGK_W32K_CREATESYNCHRONIZATIONOBJECT)DxgkCreateSynchronizationObject;
+            pInterface->W32kPfnDestroySynchronizationObject = (PDXGK_W32K_DESTROYSYNCHRONIZATIONOBJECT)DxgkDestroySynchronizationObject;
+            pInterface->W32kPfnSignalSynchronizationObject = (PDXGK_W32K_SIGNALSYNCHRONIZATIONOBJECT)DxgkSignalSynchronizationObject;
+            pInterface->W32kPfnWaitForSynchronizationObject = (PDXGK_W32K_WAITFORSYNCHRONIZATIONOBJECT)DxgkWaitForSynchronizationObject;
+            pInterface->W32kPfnLock                 = (PDXGK_W32K_LOCK)DxgkLock;
+            pInterface->W32kPfnUnlock               = (PDXGK_W32K_UNLOCK)DxgkUnlock;
+            pInterface->W32kPfnCheckMonitorPowerState = (PDXGK_W32K_CHECKMONITORPOWERSTATE)DxgkCheckMonitorPowerState;
+            pInterface->W32kPfnCheckOcclusion       = (PDXGK_W32K_CHECKOCCLUSION)DxgkCheckOcclusion;
+            pInterface->W32kPfnCreateOverlay        = (PDXGK_W32K_CREATEOVERLAY)DxgkCreateOverlay;
+            pInterface->W32kPfnDestroyOverlay       = (PDXGK_W32K_DESTROYOVERLAY)DxgkDestroyOverlay;
+            pInterface->W32kPfnFlipOverlay          = (PDXGK_W32K_FLIPOVERLAY)DxgkFlipOverlay;
+            pInterface->W32kPfnUpdateOverlay        = (PDXGK_W32K_UPDATEOVERLAY)DxgkUpdateOverlay;
+            pInterface->W32kPfnGetContextSchedulingPriority = (PDXGK_W32K_GETCONTEXTSCHEDULINGPRIORITY)DxgkGetContextSchedulingPriority;
+            pInterface->W32kPfnGetDeviceState       = (PDXGK_W32K_GETDEVICESTATE)DxgkGetDeviceState;
+            pInterface->W32kPfnSetContextSchedulingPriority = (PDXGK_W32K_SETCONTEXTSCHEDULINGPRIORITY)DxgkSetContextSchedulingPriority;
+            pInterface->W32kPfnGetMultisampleMethodList = (PDXGK_W32K_GETMULTISAMPLEMETHODLIST)DxgkGetMultisampleMethodList;
+            pInterface->W32kPfnGetPresentHistory    = (PDXGK_W32K_GETPRESENTHISTORY)DxgkGetPresentHistory;
+            pInterface->W32kPfnGetRuntimeData       = (PDXGK_W32K_GETRUNTIMEDATA)DxgkGetRuntimeData;
+            pInterface->W32kPfnGetScanLine          = (PDXGK_W32K_GETSCANLINE)DxgkGetScanLine;
+            pInterface->W32kPfnInvalidateActiveVidPn = (PDXGK_W32K_INVALIDATEACTIVEVIDPN)DxgkInvalidateActiveVidPn;
+            pInterface->W32kPfnPollDisplayChildren  = (PDXGK_W32K_POLLDISPLAYCHILDREN)DxgkPollDisplayChildren;
+            pInterface->W32kPfnQueryAllocationResidency = (PDXGK_W32K_QUERYALLOCATIONRESIDENCY)DxgkQueryAllocationResidency;
+            pInterface->W32kPfnQueryStatistics      = (PDXGK_W32K_QUERYSTATISTICS)DxgkQueryStatistics;
+            pInterface->W32kPfnReleaseProcessVidPnSourceOwners = (PDXGK_W32K_RELEASEPROCESSVIDPNSOURCEOWNERS)DxgkReleaseProcessVidPnSourceOwners;
+            pInterface->W32kPfnSetAllocationPriority = (PDXGK_W32K_SETALLOCATIONPRIORITY)DxgkSetAllocationPriority;
+            pInterface->W32kPfnSetDisplayPrivateDriverFormat = (PDXGK_W32K_SETDISPLAYPRIVATEDRIVERFORMAT)DxgkSetDisplayPrivateDriverFormat;
+            pInterface->W32kPfnSetGammaRamp         = (PDXGK_W32K_SETGAMMARAMP)DxgkSetGammaRamp;
+            pInterface->W32kPfnSetQueuedLimit       = (PDXGK_W32K_SETQUEUEDLIMIT)DxgkSetQueuedLimit;
+            pInterface->W32kPfnWaitForIdle          = (PDXGK_W32K_WAITFORIDLE)DxgkWaitForIdle;
+            pInterface->W32kPfnWaitForVerticalBlankEvent = (PDXGK_W32K_WAITFORVERTICALBLANKEVENT)DxgkWaitForVerticalBlankEvent;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
-            pInterface->RxgkIntPfnEnumAdapters         = (PDXGADAPTER_ENUMADAPTERS)DxgkEnumAdapters;
-            pInterface->RxgkIntPfnOpenAdapterFromLuid  = (PDXGADAPTER_OPENADAPTERFROMLUID)DxgkOpenAdapterFromLuid;
-            pInterface->RxgkIntPfnOfferAllocations     = (PDXGADAPTER_OFFERALLOCATIONS)DxgkOfferAllocations;
-            pInterface->RxgkIntPfnReclaimAllocations   = (PDXGADAPTER_RECLAIMALLOCATIONS)DxgkReclaimAllocations;
-            pInterface->RxgkIntPfnSetVidPnSourceOwner1 = (PDXGADAPTER_SETVIDPNSOURCEOWNER1)DxgkSetVidPnSourceOwner1;
-            pInterface->RxgkIntPfnWaitForVerticalBlankEvent2 = (PDXGADAPTER_WAITFORVERTICALBLANKEVENT2)DxgkWaitForVerticalBlankEvent2;
+            pInterface->W32kPfnEnumAdapters         = (PDXGK_W32K_ENUMADAPTERS)DxgkEnumAdapters;
+            pInterface->W32kPfnOpenAdapterFromLuid  = (PDXGK_W32K_OPENADAPTERFROMLUID)DxgkOpenAdapterFromLuid;
+            pInterface->W32kPfnOfferAllocations     = (PDXGK_W32K_OFFERALLOCATIONS)DxgkOfferAllocations;
+            pInterface->W32kPfnReclaimAllocations   = (PDXGK_W32K_RECLAIMALLOCATIONS)DxgkReclaimAllocations;
+            pInterface->W32kPfnSetVidPnSourceOwner1 = (PDXGK_W32K_SETVIDPNSOURCEOWNER1)DxgkSetVidPnSourceOwner1;
+            pInterface->W32kPfnWaitForVerticalBlankEvent2 = (PDXGK_W32K_WAITFORVERTICALBLANKEVENT2)DxgkWaitForVerticalBlankEvent2;
 #endif
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1105)
-            pInterface->RxgkIntPfnCreateSynchronizationObject2 = (PDXGADAPTER_CREATESYNCHRONIZATIONOBJECT2)DxgkCreateSynchronizationObject2;
-            pInterface->RxgkIntPfnWaitForSynchronizationObject2 = (PDXGADAPTER_WAITFORSYNCHRONIZATIONOBJECT2)DxgkWaitForSynchronizationObject2;
-            pInterface->RxgkIntPfnSignalSynchronizationObject2 = (PDXGADAPTER_SIGNALSYNCHRONIZATIONOBJECT2)DxgkSignalSynchronizationObject2;
+            pInterface->W32kPfnCreateSynchronizationObject2 = (PDXGK_W32K_CREATESYNCHRONIZATIONOBJECT2)DxgkCreateSynchronizationObject2;
+            pInterface->W32kPfnWaitForSynchronizationObject2 = (PDXGK_W32K_WAITFORSYNCHRONIZATIONOBJECT2)DxgkWaitForSynchronizationObject2;
+            pInterface->W32kPfnSignalSynchronizationObject2 = (PDXGK_W32K_SIGNALSYNCHRONIZATIONOBJECT2)DxgkSignalSynchronizationObject2;
 #endif
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
-            pInterface->RxgkIntPfnMakeResident =
+            pInterface->W32kPfnMakeResident =
                 DxgkpDirectMakeResident;
-            pInterface->RxgkIntPfnEvict =
+            pInterface->W32kPfnEvict =
                 DxgkpDirectEvict;
-            pInterface->RxgkIntPfnQueryVideoMemoryInfo = (PDXGADAPTER_QUERYVIDEOMEMORYINFO)DxgkQueryVideoMemoryInfo;
-            pInterface->RxgkIntPfnCreatePagingQueue    = (PDXGADAPTER_CREATEPAGINGQUEUE)DxgkCreatePagingQueue;
-            pInterface->RxgkIntPfnDestroyPagingQueue   = (PDXGADAPTER_DESTROYPAGINGQUEUE)DxgkDestroyPagingQueue;
-            pInterface->RxgkIntPfnReserveGpuVirtualAddress =
+            pInterface->W32kPfnQueryVideoMemoryInfo = (PDXGK_W32K_QUERYVIDEOMEMORYINFO)DxgkQueryVideoMemoryInfo;
+            pInterface->W32kPfnCreatePagingQueue    = (PDXGK_W32K_CREATEPAGINGQUEUE)DxgkCreatePagingQueue;
+            pInterface->W32kPfnDestroyPagingQueue   = (PDXGK_W32K_DESTROYPAGINGQUEUE)DxgkDestroyPagingQueue;
+            pInterface->W32kPfnReserveGpuVirtualAddress =
                 DxgkpDirectReserveGpuVirtualAddress;
-            pInterface->RxgkIntPfnMapGpuVirtualAddress =
+            pInterface->W32kPfnMapGpuVirtualAddress =
                 DxgkpDirectMapGpuVirtualAddress;
-            pInterface->RxgkIntPfnFreeGpuVirtualAddress =
+            pInterface->W32kPfnFreeGpuVirtualAddress =
                 DxgkpDirectFreeGpuVirtualAddress;
-            pInterface->RxgkIntPfnUpdateGpuVirtualAddress =
+            pInterface->W32kPfnUpdateGpuVirtualAddress =
                 DxgkpDirectUpdateGpuVirtualAddress;
-            pInterface->RxgkIntPfnWaitForSynchronizationObjectFromCpu =
+            pInterface->W32kPfnWaitForSynchronizationObjectFromCpu =
                 DxgkpDirectWaitForSynchronizationObjectFromCpu;
-            pInterface->RxgkIntPfnSignalSynchronizationObjectFromCpu =
+            pInterface->W32kPfnSignalSynchronizationObjectFromCpu =
                 DxgkpDirectSignalSynchronizationObjectFromCpu;
 #endif
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
             if (Version >= DXGKRNL_INTERFACE_VERSION_2)
             {
-                pInterface->RxgkIntPfnCreateContextVirtual = (PDXGADAPTER_CREATECONTEXTVIRTUAL)DxgkCreateContextVirtual;
-                pInterface->RxgkIntPfnSubmitCommand = (PDXGADAPTER_SUBMITCOMMAND)DxgkSubmitCommand;
+                pInterface->W32kPfnCreateContextVirtual = (PDXGK_W32K_CREATECONTEXTVIRTUAL)DxgkCreateContextVirtual;
+                pInterface->W32kPfnSubmitCommand = (PDXGK_W32K_SUBMITCOMMAND)DxgkSubmitCommand;
             }
 #endif
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1105)
             if (Version >= DXGKRNL_INTERFACE_VERSION_3)
-                pInterface->RxgkIntPfnCreateAllocation2 = (PDXGADAPTER_CREATEALLOCATION2)DxgkCreateAllocation2;
+                pInterface->W32kPfnCreateAllocation2 = (PDXGK_W32K_CREATEALLOCATION2)DxgkCreateAllocation2;
 #endif
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
             if (Version >= DXGKRNL_INTERFACE_VERSION_4)
-                pInterface->RxgkIntPfnGetAllocationPriority = (PDXGADAPTER_GETALLOCATIONPRIORITY)DxgkGetAllocationPriority;
+                pInterface->W32kPfnGetAllocationPriority = (PDXGK_W32K_GETALLOCATIONPRIORITY)DxgkGetAllocationPriority;
 #endif
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1105)
             if (Version >= DXGKRNL_INTERFACE_VERSION_5)
-                pInterface->RxgkIntPfnOpenSynchronizationObject = (PDXGADAPTER_OPENSYNCHRONIZATIONOBJECT)DxgkOpenSynchronizationObject;
+                pInterface->W32kPfnOpenSynchronizationObject = (PDXGK_W32K_OPENSYNCHRONIZATIONOBJECT)DxgkOpenSynchronizationObject;
 #endif
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
             if (Version >= DXGKRNL_INTERFACE_VERSION_6)
             {
-                pInterface->RxgkIntPfnWaitForSynchronizationObjectFromGpu = (PDXGADAPTER_WAITFORSYNCHRONIZATIONOBJECTFROMGPU)DxgkWaitForSynchronizationObjectFromGpu;
-                pInterface->RxgkIntPfnSignalSynchronizationObjectFromGpu = (PDXGADAPTER_SIGNALSYNCHRONIZATIONOBJECTFROMGPU)DxgkSignalSynchronizationObjectFromGpu;
-                pInterface->RxgkIntPfnSignalSynchronizationObjectFromGpu2 = (PDXGADAPTER_SIGNALSYNCHRONIZATIONOBJECTFROMGPU2)DxgkSignalSynchronizationObjectFromGpu2;
+                pInterface->W32kPfnWaitForSynchronizationObjectFromGpu = (PDXGK_W32K_WAITFORSYNCHRONIZATIONOBJECTFROMGPU)DxgkWaitForSynchronizationObjectFromGpu;
+                pInterface->W32kPfnSignalSynchronizationObjectFromGpu = (PDXGK_W32K_SIGNALSYNCHRONIZATIONOBJECTFROMGPU)DxgkSignalSynchronizationObjectFromGpu;
+                pInterface->W32kPfnSignalSynchronizationObjectFromGpu2 = (PDXGK_W32K_SIGNALSYNCHRONIZATIONOBJECTFROMGPU2)DxgkSignalSynchronizationObjectFromGpu2;
             }
 #endif
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
             if (Version >= DXGKRNL_INTERFACE_VERSION_7)
             {
-                pInterface->RxgkIntPfnGetDwmVerticalBlankEvent =
-                    (PDXGADAPTER_GETDWMVERTICALBLANKEVENT)
+                pInterface->W32kPfnGetDwmVerticalBlankEvent =
+                    (PDXGK_W32K_GETDWMVERTICALBLANKEVENT)
                         DxgkGetDwmVerticalBlankEvent;
-                pInterface->RxgkIntPfnSetSyncRefreshCountWaitTarget =
-                    (PDXGADAPTER_SETSYNCREFRESHCOUNTWAITTARGET)
+                pInterface->W32kPfnSetSyncRefreshCountWaitTarget =
+                    (PDXGK_W32K_SETSYNCREFRESHCOUNTWAITTARGET)
                         DxgkSetSyncRefreshCountWaitTarget;
             }
 #endif
 
             if (Version >= DXGKRNL_INTERFACE_VERSION_8)
-                pInterface->RxgkIntPfnDispatchKmtIoctl = DxgkDispatchKmtIoctlDirect;
+                pInterface->W32kPfnDispatchKmtIoctl = DxgkDispatchKmtIoctlDirect;
 
             KmtRequest->Information = InterfaceSize;
 

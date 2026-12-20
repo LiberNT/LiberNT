@@ -210,7 +210,7 @@ W32kEngSurfaceBitBlt(
 
 PEPROCESS
 NTAPI
-RosWddmHandOverDisplayProcess(VOID)
+W32kWddmHandOverDisplayProcess(VOID)
 {
     return W32kSession.CsrProcess;
 }

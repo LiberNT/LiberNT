@@ -554,7 +554,7 @@ WddmHandOverIsPresentSource(
 
 const VOID *
 NTAPI
-RosWddmHandOverEngineInterface(VOID)
+W32kWddmHandOverEngineInterface(VOID)
 {
     return WddmHandOverIsActive() ? &g_DxgkEngineInterface.Header : NULL;
 }

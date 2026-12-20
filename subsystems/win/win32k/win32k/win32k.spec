@@ -50,8 +50,8 @@
 @ stdcall PATHOBJ_vGetBounds(ptr ptr) win32kbase.PATHOBJ_vGetBounds
 @ stdcall PATHOBJ_vEnumStartClipLines(ptr ptr ptr ptr) win32kbase.PATHOBJ_vEnumStartClipLines
 @ stdcall PATHOBJ_bEnumClipLines(ptr long ptr) win32kbase.PATHOBJ_bEnumClipLines
-@ stdcall RosWddmHandOverEngineInterface() win32kbase.RosWddmHandOverEngineInterface
-@ stdcall RosWddmHandOverDisplayProcess() win32kbase.RosWddmHandOverDisplayProcess
+@ stdcall W32kWddmHandOverEngineInterface() win32kbase.W32kWddmHandOverEngineInterface
+@ stdcall W32kWddmHandOverDisplayProcess() win32kbase.W32kWddmHandOverDisplayProcess
 @ stdcall EngLineTo(ptr ptr ptr long long long long ptr long) win32kfull.EngLineTo
 @ stdcall EngPaint(ptr ptr ptr ptr long) win32kfull.EngPaint
 @ stdcall EngFillPath(ptr ptr ptr ptr ptr long long) win32kfull.EngFillPath

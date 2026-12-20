@@ -16,7 +16,7 @@
  *   3. win32k stores the table and dispatches each NtGdiDdDDI* syscall
  *      directly to the appropriate callback — no further IOCTL overhead.
  *
- * In the current ReactOS path, win32k must complete the private interface
+ * In LiberNT, win32k must complete the private interface
  * exchange before D3DKMT thunks are exposed.  A missing or incompatible
  * dxgkrnl device is reported as a real failure rather than a partial WDDM
  * startup.
@@ -76,7 +76,7 @@ C_ASSERT(FIELD_OFFSET(RXGK_SETCOMPOSITORSOURCEOWNER_PACKET, Generation) == 40);
 PFILE_OBJECT   g_DxgkrnlFileObject   = NULL;
 PDEVICE_OBJECT g_DxgkrnlDeviceObject = NULL;
 static NTSTATUS g_WddmBridgeStatus = STATUS_DEVICE_NOT_CONNECTED;
-static REACTOS_WIN32K_DXGKRNL_INTERFACE g_DxgkrnlInterface;
+static WIN32K_DXGKRNL_INTERFACE g_DxgkrnlInterface;
 static BOOLEAN g_DxgkrnlInterfaceValid = FALSE;
 static ULONG g_DxgkrnlInterfaceVersion = 0;
 
@@ -554,7 +554,7 @@ WddmBridgeGetInterfaceVersion(VOID)
 
 NTSTATUS
 WddmBridgeGetInterface(
-    _Out_ PREACTOS_WIN32K_DXGKRNL_INTERFACE Interface)
+    _Out_ PWIN32K_DXGKRNL_INTERFACE Interface)
 {
     NTSTATUS Status;
 
@@ -580,8 +580,7 @@ WddmBridgeGetInterface(
  * Opens \Device\DxgKrnl and stores the resulting file and device object
  * pointers so that later callers can use WddmBridgeSendIoctl.
  *
- * Called from DxStartupDxgkInt() which is invoked during win32k
- * initialisation (InitializeGreCSRSS in win32ss/gdi/ntgdi/init.c).
+ * Called when CSRSS connects to win32kbase (connect.c).
  *
  * It is safe to call this function more than once: subsequent calls are
  * no-ops if the bridge is already open.
@@ -597,7 +596,7 @@ WddmBridgeInit(VOID)
     PFILE_OBJECT FileObject = NULL;
     PDEVICE_OBJECT DeviceObject = NULL;
     DXGKRNL_INTERFACE_EXCHANGE_IN ExchangeIn;
-    REACTOS_WIN32K_DXGKRNL_INTERFACE ExchangeOut;
+    WIN32K_DXGKRNL_INTERFACE ExchangeOut;
     ULONG_PTR Information = 0;
 
     if (KeGetCurrentIrql() != PASSIVE_LEVEL)
@@ -645,41 +644,41 @@ WddmBridgeInit(VOID)
      * level is above the configured ceiling or no direct entry is implemented.
      */
     if (NT_SUCCESS(Status) &&
-        (ExchangeOut.RxgkIntPfnCreateDevice == NULL ||
-         ExchangeOut.RxgkIntPfnPresent == NULL ||
-         ExchangeOut.RxgkIntPfnQueryAdapterInfo == NULL))
+        (ExchangeOut.W32kPfnCreateDevice == NULL ||
+         ExchangeOut.W32kPfnPresent == NULL ||
+         ExchangeOut.W32kPfnQueryAdapterInfo == NULL))
     {
         Status = STATUS_INVALID_DEVICE_STATE;
     }
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
     if (NT_SUCCESS(Status) &&
-        (ExchangeOut.RxgkIntPfnMakeResident == NULL ||
-         ExchangeOut.RxgkIntPfnEvict == NULL ||
-         ExchangeOut.RxgkIntPfnQueryVideoMemoryInfo == NULL ||
-         ExchangeOut.RxgkIntPfnCreatePagingQueue == NULL ||
-         ExchangeOut.RxgkIntPfnDestroyPagingQueue == NULL ||
-         ExchangeOut.RxgkIntPfnReserveGpuVirtualAddress == NULL ||
-         ExchangeOut.RxgkIntPfnMapGpuVirtualAddress == NULL ||
-         ExchangeOut.RxgkIntPfnFreeGpuVirtualAddress == NULL ||
-         ExchangeOut.RxgkIntPfnUpdateGpuVirtualAddress == NULL ||
-         ExchangeOut.RxgkIntPfnWaitForSynchronizationObjectFromCpu == NULL ||
-         ExchangeOut.RxgkIntPfnSignalSynchronizationObjectFromCpu == NULL))
+        (ExchangeOut.W32kPfnMakeResident == NULL ||
+         ExchangeOut.W32kPfnEvict == NULL ||
+         ExchangeOut.W32kPfnQueryVideoMemoryInfo == NULL ||
+         ExchangeOut.W32kPfnCreatePagingQueue == NULL ||
+         ExchangeOut.W32kPfnDestroyPagingQueue == NULL ||
+         ExchangeOut.W32kPfnReserveGpuVirtualAddress == NULL ||
+         ExchangeOut.W32kPfnMapGpuVirtualAddress == NULL ||
+         ExchangeOut.W32kPfnFreeGpuVirtualAddress == NULL ||
+         ExchangeOut.W32kPfnUpdateGpuVirtualAddress == NULL ||
+         ExchangeOut.W32kPfnWaitForSynchronizationObjectFromCpu == NULL ||
+         ExchangeOut.W32kPfnSignalSynchronizationObjectFromCpu == NULL))
     {
         Status = STATUS_INVALID_DEVICE_STATE;
     }
 
     if (NT_SUCCESS(Status) &&
-        (ExchangeOut.RxgkIntPfnCreateContextVirtual == NULL ||
-         ExchangeOut.RxgkIntPfnSubmitCommand == NULL))
+        (ExchangeOut.W32kPfnCreateContextVirtual == NULL ||
+         ExchangeOut.W32kPfnSubmitCommand == NULL))
     {
         Status = STATUS_INVALID_DEVICE_STATE;
     }
 
     if (NT_SUCCESS(Status) &&
-        (ExchangeOut.RxgkIntPfnWaitForSynchronizationObjectFromGpu == NULL ||
-         ExchangeOut.RxgkIntPfnSignalSynchronizationObjectFromGpu == NULL ||
-         ExchangeOut.RxgkIntPfnSignalSynchronizationObjectFromGpu2 == NULL))
+        (ExchangeOut.W32kPfnWaitForSynchronizationObjectFromGpu == NULL ||
+         ExchangeOut.W32kPfnSignalSynchronizationObjectFromGpu == NULL ||
+         ExchangeOut.W32kPfnSignalSynchronizationObjectFromGpu2 == NULL))
     {
         Status = STATUS_INVALID_DEVICE_STATE;
     }
@@ -687,8 +686,8 @@ WddmBridgeInit(VOID)
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
     if (NT_SUCCESS(Status) &&
-        (ExchangeOut.RxgkIntPfnGetDwmVerticalBlankEvent == NULL ||
-         ExchangeOut.RxgkIntPfnSetSyncRefreshCountWaitTarget == NULL))
+        (ExchangeOut.W32kPfnGetDwmVerticalBlankEvent == NULL ||
+         ExchangeOut.W32kPfnSetSyncRefreshCountWaitTarget == NULL))
     {
         Status = STATUS_INVALID_DEVICE_STATE;
     }
@@ -696,13 +695,13 @@ WddmBridgeInit(VOID)
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1105)
     if (NT_SUCCESS(Status) &&
-        ExchangeOut.RxgkIntPfnCreateAllocation2 == NULL)
+        ExchangeOut.W32kPfnCreateAllocation2 == NULL)
     {
         Status = STATUS_INVALID_DEVICE_STATE;
     }
 
     if (NT_SUCCESS(Status) &&
-        ExchangeOut.RxgkIntPfnOpenSynchronizationObject == NULL)
+        ExchangeOut.W32kPfnOpenSynchronizationObject == NULL)
     {
         Status = STATUS_INVALID_DEVICE_STATE;
     }
@@ -710,7 +709,7 @@ WddmBridgeInit(VOID)
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
     if (NT_SUCCESS(Status) &&
-        ExchangeOut.RxgkIntPfnGetAllocationPriority == NULL)
+        ExchangeOut.W32kPfnGetAllocationPriority == NULL)
     {
         Status = STATUS_INVALID_DEVICE_STATE;
     }
@@ -941,8 +940,8 @@ WddmBridgeSendIoctlWithInformation(
 
     /* dxgkrnl completes these requests synchronously, so calling its
      * dispatcher directly skips only the IRP and its completion APC. */
-    if (g_DxgkrnlInterface.RxgkIntPfnDispatchKmtIoctl == NULL ||
-        !g_DxgkrnlInterface.RxgkIntPfnDispatchKmtIoctl(IoControlCode, InputBuffer, InputSize, OutputBuffer, OutputSize, &Status, &DirectInformation))
+    if (g_DxgkrnlInterface.W32kPfnDispatchKmtIoctl == NULL ||
+        !g_DxgkrnlInterface.W32kPfnDispatchKmtIoctl(IoControlCode, InputBuffer, InputSize, OutputBuffer, OutputSize, &Status, &DirectInformation))
     {
         Status = WddmBridgeSendIoctlToDevice(DeviceObject, IoControlCode, InputBuffer, InputSize, OutputBuffer, OutputSize, Information);
     }
@@ -1059,10 +1058,7 @@ WddmBridgeSendIoctlToDevice(
 
     /*
      * Patch to IRP_MJ_INTERNAL_DEVICE_CONTROL.
-     * IoBuildDeviceIoControlRequest always sets MajorFunction to
-     * IRP_MJ_DEVICE_CONTROL regardless of the InternalDeviceIoControl flag
-     * in some ReactOS versions.  Explicitly setting the field here is
-     * unconditionally correct.
+     * Explicitly setting the field here is unconditionally correct.
      */
     IoGetNextIrpStackLocation(Irp)->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
 

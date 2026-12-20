@@ -156,7 +156,7 @@ RcddEnablePDEV(
 
    ppdev->hDriver = hDriver;
    ppdev->DxgkAdapter = RcddDxgkGetAdapter(hDriver);
-   if (ppdev->DxgkAdapter == NULL && RosWddmHandOverEngineInterface() != NULL)
+   if (ppdev->DxgkAdapter == NULL && W32kWddmHandOverEngineInterface() != NULL)
    {
       EngFreeMem(ppdev);
       return NULL;

@@ -28,7 +28,7 @@ static BOOL
 RcddDxgkEnterDisplayProcess(
    RCDD_DXGK_CALL_CONTEXT *Call)
 {
-   PEPROCESS Process = RosWddmHandOverDisplayProcess();
+   PEPROCESS Process = W32kWddmHandOverDisplayProcess();
 
    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
    Call->Attached = FALSE;
@@ -73,7 +73,7 @@ RcddDxgkRunInDisplayProcess(
    VOID (*Routine)(PVOID),
    PVOID Parameter)
 {
-   PEPROCESS Process = RosWddmHandOverDisplayProcess();
+   PEPROCESS Process = W32kWddmHandOverDisplayProcess();
    RCDD_DXGK_THREAD_CALL Call;
    HANDLE ProcessHandle, ThreadHandle;
    PVOID Thread;
@@ -442,7 +442,7 @@ RcddDxgkGetAdapter(
    PAGED_CODE();
    ASSERT(ReadAcquire(&gRcddDxgkLockState) == 2);
 
-   EngineInterface = RosWddmHandOverEngineInterface();
+   EngineInterface = W32kWddmHandOverEngineInterface();
    if (EngineInterface == NULL)
       return NULL;
 

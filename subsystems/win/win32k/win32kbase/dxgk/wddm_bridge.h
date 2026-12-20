@@ -28,7 +28,7 @@ NTSTATUS WddmHandOverInitGdiDevice(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ str
 VOID     WddmHandOverProcessCallout(_Inout_ PVOID *DxgProcess, _In_ BOOLEAN Create);
 NTSTATUS WddmHandOverStartSession(_Inout_ PVOID *CsrDxgProcess);
 ULONG    WddmBridgeGetInterfaceVersion(VOID);
-NTSTATUS WddmBridgeGetInterface(_Out_ PREACTOS_WIN32K_DXGKRNL_INTERFACE Interface);
+NTSTATUS WddmBridgeGetInterface(_Out_ PWIN32K_DXGKRNL_INTERFACE Interface);
 
 typedef struct _WDDM_BRIDGE_TRUSTED_BUFFER
 {

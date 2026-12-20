@@ -137,11 +137,11 @@ typedef struct _RCDD_BITMAP
 
 const VOID *
 NTAPI
-RosWddmHandOverEngineInterface(VOID);
+W32kWddmHandOverEngineInterface(VOID);
 
 PEPROCESS
 NTAPI
-RosWddmHandOverDisplayProcess(VOID);
+W32kWddmHandOverDisplayProcess(VOID);
 
 VOID RcddDxgkInitialize(VOID);
 struct _RCDD_DXGK_ADAPTER *RcddDxgkGetAdapter(HANDLE hDriver);
