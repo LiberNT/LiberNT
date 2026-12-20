@@ -979,7 +979,7 @@ IopCreateDriver(
     DriverObject->Size = sizeof(DRIVER_OBJECT);
     DriverObject->Flags = DRVO_BUILTIN_DRIVER;
     DriverObject->DriverInit = InitializationFunction;
-    DriverObject->HardwareDatabase = &IopHardwareDatabaseName;
+    RtlPcToFileHeader((PVOID)InitializationFunction, &DriverObject->DriverStart);
     DriverObject->DriverExtension = (PDRIVER_EXTENSION)(DriverObject + 1);
 
     Extension = IoGetDrvObjExtension(DriverObject);

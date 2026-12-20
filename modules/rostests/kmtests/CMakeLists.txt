@@ -291,6 +291,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoCreateDriverContext.c
     ntos_io/IoBuildFsdRequest.c
     ntos_io/IoDefaultDispatch.c
+    ntos_io/IoCreateDriverImage.c
     ntos_io/PciLineInterrupt.c
     ntos_io/IoStorageDumpPath.c
     ntos_io/IoFilesystem.c
