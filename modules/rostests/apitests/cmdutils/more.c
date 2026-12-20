@@ -578,6 +578,66 @@ RestoreSetting(HKEY Key, MORE_SAVED *Saved)
 }
 
 static VOID
+TestRestoreSetting(VOID)
+{
+    static const MORE_SETTING On = SETTING_ON;
+    static const DWORD Sizes[] = { 80, 0 };
+    BYTE Value[80], Actual[80];
+    WCHAR Path[64];
+    DWORD Disposition, Size, Type;
+    MORE_SAVED Saved;
+    BOOL Success;
+    HKEY Key;
+    LONG Status;
+    ULONG Index;
+
+    _snwprintf(Path, ARRAYSIZE(Path), L"Software\\LiberNTMoreTest_%lu", GetCurrentProcessId());
+    Status = RegCreateKeyExW(HKEY_CURRENT_USER, Path, 0, NULL, REG_OPTION_VOLATILE, KEY_QUERY_VALUE | KEY_SET_VALUE,
+                             NULL, &Key, &Disposition);
+    ok(Status == ERROR_SUCCESS, "Cannot create the test key: %ld\n", Status);
+    if (Status != ERROR_SUCCESS)
+        return;
+    ok(Disposition == REG_CREATED_NEW_KEY, "The test key already exists\n");
+    if (Disposition != REG_CREATED_NEW_KEY)
+    {
+        RegCloseKey(Key);
+        return;
+    }
+
+    Success = SaveSetting(Key, &Saved);
+    ok(Success, "Cannot save an absent value\n");
+    if (Success)
+    {
+        ApplySetting(Key, &On);
+        RestoreSetting(Key, &Saved);
+        Status = RegQueryValueExW(Key, L"EnableExtensions", NULL, NULL, NULL, NULL);
+        ok(Status == ERROR_FILE_NOT_FOUND, "Expected no value after restore, status %ld\n", Status);
+    }
+    for (Index = 0; Index < sizeof(Value); ++Index)
+        Value[Index] = (BYTE)Index;
+    for (Index = 0; Index < ARRAYSIZE(Sizes); ++Index)
+    {
+        Status = RegSetValueExW(Key, L"EnableExtensions", 0, REG_BINARY, Value, Sizes[Index]);
+        ok(Status == ERROR_SUCCESS, "Cannot set %lu bytes: %ld\n", Sizes[Index], Status);
+        if (Status != ERROR_SUCCESS)
+            break;
+        Success = SaveSetting(Key, &Saved);
+        ok(Success, "Cannot save %lu bytes\n", Sizes[Index]);
+        if (!Success)
+            break;
+        ApplySetting(Key, &On);
+        RestoreSetting(Key, &Saved);
+        Size = sizeof(Actual);
+        Status = RegQueryValueExW(Key, L"EnableExtensions", NULL, &Type, Actual, &Size);
+        ok(Status == ERROR_SUCCESS && Type == REG_BINARY && Size == Sizes[Index] && !memcmp(Actual, Value, Size),
+           "Did not restore %lu bytes of REG_BINARY, status %ld\n", Sizes[Index], Status);
+    }
+    RegCloseKey(Key);
+    Status = RegDeleteKeyW(HKEY_CURRENT_USER, Path);
+    ok(Status == ERROR_SUCCESS, "Cannot delete the test key: %ld\n", Status);
+}
+
+static VOID
 TestRegistry(VOID)
 {
     static const struct
@@ -1004,6 +1064,7 @@ START_TEST(more)
     DWORD Length;
     BOOL Entered;
 
+    TestRestoreSetting();
     if (!CreateTestFolder(Folder))
         return;
     EnterTestFolder(Folder);
