@@ -360,6 +360,8 @@ RETURN_CODE WCMD_clear_screen(void)
 
 RETURN_CODE WCMD_choice(WCHAR *args)
 {
+    static const WCHAR options[] = L"CDTM";
+    BOOL seen[ARRAY_SIZE(options)] = {FALSE};
     RETURN_CODE return_code = NO_ERROR;
     WCHAR answer[16];
     WCHAR buffer[16];
@@ -378,13 +380,15 @@ RETURN_CODE WCMD_choice(WCHAR *args)
     for (argno = 0; ; argno++)
     {
         WCHAR *arg = WCMD_parameter(args, argno, NULL, FALSE, FALSE);
+        const WCHAR *option;
         if (!*arg) break;
 
-        if (!wcsicmp(arg, L"/N")) opt_n = TRUE;
-        else if (!wcsicmp(arg, L"/CS")) opt_cs = TRUE;
-        else if (arg[0] == L'/' && wcschr(L"CDTM", towupper(arg[1])))
+        option = arg[0] == L'/' && arg[1] ? wcschr(options, towupper(arg[1])) : NULL;
+        if (!wcsicmp(arg, L"/N") && !opt_n) opt_n = TRUE;
+        else if (!wcsicmp(arg, L"/CS") && !opt_cs) opt_cs = TRUE;
+        else if (option && !seen[option - options])
         {
-            WCHAR opt = towupper(arg[1]);
+            seen[option - options] = TRUE;
             if (arg[2] == L'\0')
             {
                 arg = WCMD_parameter(args, ++argno, NULL, FALSE, FALSE);
@@ -401,7 +405,7 @@ RETURN_CODE WCMD_choice(WCHAR *args)
                 return_code = ERROR_INVALID_FUNCTION;
                 break;
             }
-            switch (opt)
+            switch (*option)
             {
             case L'C':
                 opt_c = wcsdup(arg);
@@ -451,7 +455,7 @@ RETURN_CODE WCMD_choice(WCHAR *args)
         errorlevel = 255;
         if (opt_c != buffer) free(opt_c);
         free(opt_m);
-        return ERROR_INVALID_FUNCTION;
+        return errorlevel;
     }
 
     have_console = GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &oldmode);

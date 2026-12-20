@@ -440,6 +440,19 @@ static void test_syntax_errors(void)
     delete_file("sub.cmd");
 }
 
+static void test_choice_options(void)
+{
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /n /t 0 /d Y", NULL, 2, "Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /cs /c XY /t 0 /d Y", NULL, 2, "[X,Y]?Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /z /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c YX /C:XY /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /m Q /M:R /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /d X /D:Y /t 0", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /t 0 /T:0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /n /N /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /cs /CS /t 0 /d Y", NULL, 255, "", TRUE);
+}
+
 static void test_exit_codes(void)
 {
     write_file("bat1.cmd", "@echo off\r\ndir nonexist >nul 2>&1\r\necho x\r\n");
@@ -761,6 +774,7 @@ START_TEST(script)
     test_digit_redirections();
     test_all_arguments();
     test_syntax_errors();
+    test_choice_options();
     test_exit_codes();
     test_if_redirections();
     test_redirection_before_block();
