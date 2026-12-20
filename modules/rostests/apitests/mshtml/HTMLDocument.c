@@ -2929,3 +2929,38 @@ START_TEST(DocumentAnimationSelector)
     CheckPageScriptTitle(Page, Script, L"0|true|false|1", "animation matching and the page's matches method");
     CoUninitialize();
 }
+
+START_TEST(DocumentChildRemoval)
+{
+    static const CHAR Page[] =
+        "<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=11'>"
+        "</head><body></body></html>";
+    static const WCHAR Script[] =
+        L"(function () {"
+        L"var calls = 0, result = [];"
+        L"function remove() { ++calls; throw new Error('page remove'); }"
+        L"function check(node) {"
+        L"  var p = document.createElement('div'), q = document.createElement('div');"
+        L"  var sibling = document.createElement('b'), replacement = document.createElement('i');"
+        L"  p.appendChild(node); p.appendChild(sibling);"
+        L"  node.remove = remove;"
+        L"  try {"
+        L"    result.push(p.removeChild(node) === node && node.parentNode === null && p.firstChild === sibling);"
+        L"    result.push(q.appendChild(node) === node && q.firstChild === node);"
+        L"    result.push(p.insertBefore(node, sibling) === node && !q.firstChild && node.nextSibling === sibling);"
+        L"    result.push(p.replaceChild(replacement, node) === node && node.parentNode === null &&"
+        L"                p.firstChild === replacement && sibling.previousSibling === replacement);"
+        L"  } catch (e) { result.push(e.name); }"
+        L"  result.push(calls);"
+        L"  try { node.remove(); } catch (e) { result.push(e.message); }"
+        L"}"
+        L"check(document.createElement('span'));"
+        L"check(document.createTextNode('text'));"
+        L"document.title = result.join('|');"
+        L"})();";
+
+    CoInitialize(NULL);
+    CheckPageScriptTitle(Page, Script, L"true|true|true|true|0|page remove|true|true|true|true|1|page remove",
+                         "tree changes and the page's remove method");
+    CoUninitialize();
+}
