@@ -1046,6 +1046,7 @@ CompareSets(PFC_OPTIONS Options)
     HANDLE Find;
     size_t Prefix1 = FolderLength(Options->Names[0]);
     BOOL Found = FALSE;
+    DWORD Error;
     int Result = FC_SAME;
 
     if (!CopyUpper(Upper1, Options->Names[0], wcslen(Options->Names[0])) ||
@@ -1074,7 +1075,11 @@ CompareSets(PFC_OPTIONS Options)
             }
             Result |= Pair;
         } while (FindNextFileW(Find, &Data));
+        Error = GetLastError();
         FindClose(Find);
+        /* FIXME: an enumeration that fails part way is reported by the exit code only, with no message */
+        if (Error != ERROR_NO_MORE_FILES)
+            Result |= FC_FAILED;
     }
     if (!Found)
     {
