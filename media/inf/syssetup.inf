@@ -309,6 +309,7 @@ windows.devices.bluetooth.dll
 windows.devices.enumeration.dll
 windows.devices.radios.dll
 windows.devices.usb.dll
+windows.energy.dll
 windows.gaming.input.dll
 windows.gaming.ui.gamebar.dll
 windows.globalization.dll
