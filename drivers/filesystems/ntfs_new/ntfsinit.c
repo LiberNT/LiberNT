@@ -981,7 +981,11 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         FirstCleanup = TRUE;
 
         if (FileCB->IsVolumeOpen)
+        {
             NtfsCancelShrink(VolCB, IrpSp->FileObject);
+            if (FileCB->DismountedVolume)
+                NtfsCompleteDismount(VolumeDeviceObject);
+        }
 
         if (NotifyUnlock)
         {

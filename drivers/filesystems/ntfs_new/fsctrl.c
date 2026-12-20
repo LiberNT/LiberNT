@@ -1854,7 +1854,6 @@ NtfsDismountVolume(
         WriteBooleanRelease(&VolCB->Dismounted, TRUE);
         FileCB->DismountedVolume = TRUE;
         IoAcquireVpbSpinLock(&OldIrql);
-        VolumeDeviceObject->Vpb->Flags &= ~VPB_MOUNTED;
         VolumeDeviceObject->Vpb->Flags |=
             VPB_DIRECT_WRITES_ALLOWED;
         IoReleaseVpbSpinLock(OldIrql);
