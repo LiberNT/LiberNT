@@ -59,8 +59,8 @@ USBPORT_FdoStopForRestart(
     PUSBPORT_COMMON_DEVICE_EXTENSION FdoCommonExtension = &FdoExtension->CommonExtension;
 
     ASSERT(FdoCommonExtension->PnpStateFlags & USBPORT_PNP_STATE_STARTED);
+    ASSERT(FdoExtension->RootHubPdo == NULL);
 
-    /* TODO: a started root hub is not stopped before its controller restarts on a new resource set */
     USBPORT_StopWorkerThread(FdoDevice);
     USBPORT_StopDevice(FdoDevice);
     if (FdoExtension->Flags & USBPORT_FLAG_REGISTERED_FDO)
@@ -91,7 +91,18 @@ USBPORT_FdoStartDevice(
     ASSERT(IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_START_DEVICE);
 
     if (FdoCommonExtension->PnpStateFlags & USBPORT_PNP_STATE_STARTED)
+    {
+        if (FdoExtension->RootHubPdo != NULL)
+        {
+            /* FIXME: a controller whose root hub is enumerated does not restart on a new resource set; the start fails and the device is removed */
+            DPRINT1("USBPORT_FdoStartDevice: root hub %p is enumerated, refusing the restart\n", FdoExtension->RootHubPdo);
+            Irp->IoStatus.Status = STATUS_INVALID_DEVICE_STATE;
+            IoCompleteRequest(Irp, IO_NO_INCREMENT);
+            return STATUS_INVALID_DEVICE_STATE;
+        }
+
         USBPORT_FdoStopForRestart(FdoDevice);
+    }
 
     ASSERT(!(FdoCommonExtension->PnpStateFlags & USBPORT_PNP_STATE_STARTED));
     ASSERT(!(FdoExtension->TimerFlags & USBPORT_TMFLAG_TIMER_QUEUED));
@@ -110,7 +121,7 @@ USBPORT_FdoStartDevice(
 
     if (NT_SUCCESS(Status))
     {
-        FdoCommonExtension->PnpStateFlags &= ~USBPORT_PNP_STATE_NOT_INIT;
+        FdoCommonExtension->PnpStateFlags &= ~(USBPORT_PNP_STATE_NOT_INIT | USBPORT_PNP_STATE_STOPPED);
         FdoCommonExtension->PnpStateFlags |= USBPORT_PNP_STATE_STARTED;
         FdoCommonExtension->DevicePowerState = PowerDeviceD0;
 
