@@ -357,4 +357,33 @@ START_TEST(TerminalProfiles)
     ok(settings.Profiles.size() == 1, "An existing hidden PowerShell profile was duplicated\n");
     ok(settings.Profiles.front().CommandLine == custom.CommandLine, "The custom command line changed\n");
     ok(settings.Profiles.front().Hidden, "The hidden profile became visible\n");
+
+    WCHAR tempDirectory[MAX_PATH], tempFile[MAX_PATH];
+    DWORD length = GetTempPathW(_countof(tempDirectory), tempDirectory);
+    if (!length || length >= _countof(tempDirectory) || !GetTempFileNameW(tempDirectory, L"lnt", 0, tempFile))
+    {
+        skip("Unable to create a temporary settings file\n");
+        return;
+    }
+
+    settings.Profiles.assign(1, existing);
+    ok(SettingsStore::SaveToPath(tempFile, settings, NULL), "Could not save the initial settings\n");
+    settings = SettingsStore::LoadFromPath(tempFile, path, NULL);
+    ok(settings.FindProfile(L"PowerShell") != NULL, "The installed profile is missing\n");
+    settings.CopyOnSelect = true;
+    ok(SettingsStore::SaveToPath(tempFile, settings, NULL), "Could not save the edited settings\n");
+    settings = SettingsStore::LoadFromPath(tempFile, path, NULL);
+    ok(settings.FindProfile(L"PowerShell") != NULL, "The installed profile disappeared after saving\n");
+    ok(settings.CopyOnSelect, "The unrelated setting did not survive reload\n");
+    settings = SettingsStore::LoadFromPath(tempFile, L"", NULL);
+    ok(settings.FindProfile(L"PowerShell") == NULL, "The discovered profile persisted after uninstalling\n");
+    ok(settings.FindProfile(L"Work") != NULL, "The saved Work profile is missing\n");
+
+    settings.Profiles.push_back(custom);
+    ok(SettingsStore::SaveToPath(tempFile, settings, NULL), "Could not save the custom profile\n");
+    settings = SettingsStore::LoadFromPath(tempFile, L"", NULL);
+    const Profile *saved = settings.FindProfile(L"PowerShell");
+    ok(saved && saved->Hidden && saved->CommandLine == custom.CommandLine,
+       "The custom PowerShell profile did not survive reload\n");
+    DeleteFileW(tempFile);
 }

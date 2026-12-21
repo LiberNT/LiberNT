@@ -87,6 +87,7 @@ struct Profile
     bool SuppressApplicationTitle = false;
     bool Hidden = false;
     bool BellSound = false;
+    bool AutoDiscovered = false;
 };
 
 struct KeyBinding
@@ -127,8 +128,10 @@ std::wstring FilePath();
 Settings Defaults();
 /* Loads the settings file, creating it with the defaults when it does not exist. */
 Settings Load(std::wstring *error);
+Settings LoadFromPath(const std::wstring &path, const std::wstring &powerShellExecutable, std::wstring *error);
 void MergePowerShellProfile(Settings &settings, const Profile &base, const std::wstring &executable);
 bool Save(const Settings &settings, std::wstring *error);
+bool SaveToPath(const std::wstring &path, const Settings &settings, std::wstring *error);
 FILETIME LastWrite();
 
 std::wstring ActionName(Action command);

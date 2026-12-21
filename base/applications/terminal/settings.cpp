@@ -495,10 +495,9 @@ static void CreateParentDirectories(const std::wstring &path)
 }
 
 static Settings
-LoadSettingsFile(const Settings &defaults, std::wstring *error)
+LoadSettingsFile(const std::wstring &path, const Settings &defaults, std::wstring *error)
 {
     Settings settings;
-    std::wstring path = FilePath();
     std::string text;
     Json::Value root;
     int line = 0;
@@ -507,7 +506,7 @@ LoadSettingsFile(const Settings &defaults, std::wstring *error)
         error->clear();
     if (!ReadFileText(path, text))
     {
-        Save(defaults, NULL);
+        SaveToPath(path, defaults, NULL);
         return defaults;
     }
     if (!Json::Parse(text, root, &line) || !root.IsObject())
@@ -621,27 +620,33 @@ MergePowerShellProfile(Settings &settings, const Profile &base, const std::wstri
     Profile powershell = base;
     powershell.Name = L"PowerShell";
     powershell.CommandLine = L"\"" + executable + L"\"";
+    powershell.AutoDiscovered = true;
     settings.Profiles.push_back(powershell);
+}
+
+Settings
+LoadFromPath(const std::wstring &path, const std::wstring &powerShellExecutable, std::wstring *error)
+{
+    const Settings defaults = Defaults();
+    Settings settings = LoadSettingsFile(path, defaults, error);
+    MergePowerShellProfile(settings, defaults.Profiles.front(), powerShellExecutable);
+    return settings;
 }
 
 Settings
 Load(std::wstring *error)
 {
-    const Settings defaults = Defaults();
-    Settings settings = LoadSettingsFile(defaults, error);
-    MergePowerShellProfile(settings, defaults.Profiles.front(), FindInstalledPowerShell());
-    return settings;
+    return LoadFromPath(FilePath(), FindInstalledPowerShell(), error);
 }
 
 bool
-Save(const Settings &settings, std::wstring *error)
+SaveToPath(const std::wstring &path, const Settings &settings, std::wstring *error)
 {
     Json::Value root = Json::Value::MakeObject();
     Json::Value profiles = Json::Value::MakeArray();
     Json::Value schemes = Json::Value::MakeArray();
     Json::Value actions = Json::Value::MakeArray();
-    std::wstring path = FilePath(), temporary;
-    std::string text;
+    std::wstring temporary;
     HANDLE file;
     DWORD written = 0;
     BOOL ok;
@@ -656,7 +661,10 @@ Save(const Settings &settings, std::wstring *error)
     root.Set(U"wordDelimiters", Str(settings.WordDelimiters));
 
     for (const Profile &profile : settings.Profiles)
-        profiles.Append(WriteProfile(profile));
+    {
+        if (!profile.AutoDiscovered)
+            profiles.Append(WriteProfile(profile));
+    }
     root.Set(U"profiles", profiles);
 
     for (const ColorScheme &scheme : settings.Schemes)
@@ -686,7 +694,7 @@ Save(const Settings &settings, std::wstring *error)
     }
     root.Set(U"actions", actions);
 
-    text = Json::Write(root);
+    std::string text = Json::Write(root);
     CreateParentDirectories(path);
     temporary = path + L".tmp";
     file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -706,6 +714,12 @@ Save(const Settings &settings, std::wstring *error)
         return false;
     }
     return true;
+}
+
+bool
+Save(const Settings &settings, std::wstring *error)
+{
+    return SaveToPath(FilePath(), settings, error);
 }
 
 std::wstring
