@@ -247,6 +247,24 @@ TestClosedTransactions(void)
     IDispatch_Release(Connection);
 }
 
+static void
+TestIdleCancel(void)
+{
+    IDispatch *Connection = NewConnection(), *Errors;
+
+    if (!Connection)
+        return;
+    Invoke(Connection, L"Cancel", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    Invoke(Connection, L"Cancel", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    Errors = ReadErrors(Connection);
+    if (Errors)
+    {
+        CheckCount(Errors, 0);
+        IDispatch_Release(Errors);
+    }
+    IDispatch_Release(Connection);
+}
+
 START_TEST(ConnectionErrors)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -258,5 +276,6 @@ START_TEST(ConnectionErrors)
     TestEmptyErrors();
     TestMissingProvider();
     TestClosedTransactions();
+    TestIdleCancel();
     CoUninitialize();
 }

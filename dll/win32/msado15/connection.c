@@ -749,6 +749,13 @@ static HRESULT WINAPI connection_OpenSchema( _Connection *iface, SchemaEnum sche
 
 static HRESULT WINAPI connection_Cancel( _Connection *iface )
 {
+#ifdef __LIBERNT__
+    struct connection *connection = impl_from_Connection( iface );
+
+    TRACE( "%p\n", iface );
+
+    if (connection->state == adStateClosed || connection->state == adStateOpen) return S_OK;
+#endif
     FIXME( "%p\n", iface );
     return E_NOTIMPL;
 }
