@@ -77,6 +77,7 @@ list(APPEND SOURCE
     ConsoleInsertMode.c
     ConsoleProcessInheritance.c
     ConsoleReadSharedInput.c
+    ConsoleReadRemainder.c
     ConsoleScrollFill.c
     ConsoleVirtualTerminal.c
     CopyContext.c
@@ -239,7 +240,6 @@ list(APPEND SOURCE
     PseudoConsoleNamedPipe.c
     PseudoConsoleVtInput.c
     PseudoConsoleVtOutput.c
-    PseudoConsoleWin32Input.c
     PssSnapshot.c
     PssWalk.c
     PrivMoveFileIdentityW.c

@@ -1069,7 +1069,6 @@ wglPresentToRedirectionSurface(HDC hdc, PWGL_PRESENTTOREDIRECTIONSURFACE_CB Argu
     UINT Index;
 
     if (hdc == NULL || Arguments == NULL || Arguments->hSource == 0 ||
-        Arguments->hDestination == 0 ||
         Arguments->BroadcastContextCount > WGL_MAX_BROADCAST_CONTEXT ||
         (Arguments->PrivateDriverDataSize != 0 && Arguments->PrivateDriverData == NULL))
     {

@@ -262,7 +262,8 @@ HRESULT Native12Device::EndCreation(CreationError *creation)
     }
     *link = creation->next;
     ReleaseSRWLockExclusive(&creation_lock);
-    return FAILED(creation->error) ? creation->error : removed_reason;
+    if (FAILED(creation->error)) return creation->error;
+    return d3d12_runtime_device_removed(&validation) ? DXGI_ERROR_DEVICE_REMOVED : S_OK;
 }
 
 void Native12Device::ReportError(HRESULT hr)

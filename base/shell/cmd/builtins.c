@@ -360,6 +360,8 @@ RETURN_CODE WCMD_clear_screen(void)
 
 RETURN_CODE WCMD_choice(WCHAR *args)
 {
+    static const WCHAR options[] = L"CDTM";
+    BOOL seen[ARRAY_SIZE(options)] = {FALSE};
     RETURN_CODE return_code = NO_ERROR;
     WCHAR answer[16];
     WCHAR buffer[16];
@@ -378,13 +380,15 @@ RETURN_CODE WCMD_choice(WCHAR *args)
     for (argno = 0; ; argno++)
     {
         WCHAR *arg = WCMD_parameter(args, argno, NULL, FALSE, FALSE);
+        const WCHAR *option;
         if (!*arg) break;
 
-        if (!wcsicmp(arg, L"/N")) opt_n = TRUE;
-        else if (!wcsicmp(arg, L"/CS")) opt_cs = TRUE;
-        else if (arg[0] == L'/' && wcschr(L"CDTM", towupper(arg[1])))
+        option = arg[0] == L'/' && arg[1] ? wcschr(options, towupper(arg[1])) : NULL;
+        if (!wcsicmp(arg, L"/N") && !opt_n) opt_n = TRUE;
+        else if (!wcsicmp(arg, L"/CS") && !opt_cs) opt_cs = TRUE;
+        else if (option && !seen[option - options])
         {
-            WCHAR opt = towupper(arg[1]);
+            seen[option - options] = TRUE;
             if (arg[2] == L'\0')
             {
                 arg = WCMD_parameter(args, ++argno, NULL, FALSE, FALSE);
@@ -401,7 +405,7 @@ RETURN_CODE WCMD_choice(WCHAR *args)
                 return_code = ERROR_INVALID_FUNCTION;
                 break;
             }
-            switch (opt)
+            switch (*option)
             {
             case L'C':
                 opt_c = wcsdup(arg);
@@ -451,7 +455,7 @@ RETURN_CODE WCMD_choice(WCHAR *args)
         errorlevel = 255;
         if (opt_c != buffer) free(opt_c);
         free(opt_m);
-        return ERROR_INVALID_FUNCTION;
+        return errorlevel;
     }
 
     have_console = GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &oldmode);
@@ -460,12 +464,18 @@ RETURN_CODE WCMD_choice(WCHAR *args)
 
     /* print the question, when needed */
     if (opt_m)
-        WCMD_output_asis(opt_m);
+    {
+        ptr = WCMD_skip_leading_spaces(opt_m);
+        end = ptr + wcslen(ptr);
+        while (end > ptr && (end[-1] == L' ' || end[-1] == L'\t'))
+            *--end = L'\0';
+        WCMD_output_asis(ptr);
+        WCMD_output_asis(L" ");
+    }
 
     if (!opt_n)
     {
         /* print a list of all allowed answers inside brackets */
-        if (opt_m) WCMD_output_asis(L" ");
         WCMD_output_asis(L"[");
         answer[1] = L'\0';
         for (ptr = opt_c; *ptr; ptr++)
@@ -1887,10 +1897,10 @@ RETURN_CODE WCMD_give_help(WCHAR *args)
             WCMD_output_asis(WCMD_LoadMessage(i));
         else if ((i = find_in_array(externals, ARRAY_SIZE(externals), help_on)) >= 0)
         {
-            WCHAR cmd[128];
-            lstrcpyW(cmd, help_on);
+            WCHAR cmd[ARRAY_SIZE(externals[0]) + 3];
+            lstrcpyW(cmd, externals[i]);
             lstrcatW(cmd, L" /?");
-            WCMD_run_builtin_command(WCMD_HELP, cmd);
+            WCMD_call_command(cmd);
         }
         else
         {
@@ -3771,6 +3781,7 @@ RETURN_CODE WCMD_setshow_env(WCHAR *s)
     else if (!WCMD_is_in_context(NULL)) {
       swprintf(string, ARRAY_SIZE(string), L"%d", result);
       WCMD_output_asis(string);
+      WCMD_output_flush();
     }
 
   } else {

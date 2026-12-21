@@ -36,6 +36,7 @@ extern void func_DirectoryTime(void);
 extern void func_ArchiveAttribute(void);
 extern void func_SettableAttributes(void);
 extern void func_OverwriteAttributes(void);
+extern void func_OverwriteStreams(void);
 extern void func_ShortNameCreation(void);
 extern void func_VolumeDisplay(void);
 extern void func_ShortNameDelete(void);
@@ -81,6 +82,7 @@ const struct test winetest_testlist[] =
     { "ArchiveAttribute", func_ArchiveAttribute },
     { "SettableAttributes", func_SettableAttributes },
     { "OverwriteAttributes", func_OverwriteAttributes },
+    { "OverwriteStreams", func_OverwriteStreams },
     { "ShortNameCreation", func_ShortNameCreation },
     { "VolumeDisplay", func_VolumeDisplay },
     { "ShortNameDelete", func_ShortNameDelete },

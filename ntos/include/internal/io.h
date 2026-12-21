@@ -535,6 +535,10 @@ VOID
 PnpSwDeviceParentRemoved(
     _In_ PDEVICE_OBJECT Parent);
 
+BOOLEAN
+PnpSwIsDevice(
+    _In_ PDEVICE_OBJECT DeviceObject);
+
 VOID
 NTAPI
 IopBootDriverStatusUpdate(

@@ -18,9 +18,6 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
 
-static const GUID Native12LegacyShareGuid =
-    { 0xb76833be, 0x2939, 0x4a19, { 0x81, 0x2a, 0xc4, 0xd6, 0xb4, 0x80, 0x1a, 0x6c } };
-
 extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR, DWORD);
 
 #define NATIVE12_MAX_CHAIN_LATENCY 40
@@ -143,7 +140,7 @@ public:
     DXGI_RGBA background = {0.0f, 0.0f, 0.0f, 1.0f};
     Native12PrivateData private_data;
     Native12Resource *buffers[NATIVE12_SWAPCHAIN_SURFACES] = {};
-    D3DKMT_HANDLE shares[NATIVE12_SWAPCHAIN_SURFACES] = {};
+    HANDLE shares[NATIVE12_SWAPCHAIN_SURFACES] = {};
     HANDLE release_events[NATIVE12_SWAPCHAIN_SURFACES] = {};
     DWM_DX_SURFACE_EXCHANGE publication = {};
     HANDLE completion = NULL;
@@ -855,7 +852,8 @@ void Native12SwapChain::ReleaseBuffers()
     {
         if (buffers[i]) buffers[i]->Release();
         buffers[i] = NULL;
-        shares[i] = 0;
+        if (shares[i]) CloseHandle(shares[i]);
+        shares[i] = NULL;
         if (release_events[i]) CloseHandle(release_events[i]);
         release_events[i] = NULL;
     }
@@ -1455,7 +1453,7 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
 {
     foreign_known = false;
     Native12Resource *created[NATIVE12_SWAPCHAIN_SURFACES] = {};
-    D3DKMT_HANDLE created_shares[NATIVE12_SWAPCHAIN_SURFACES] = {};
+    HANDLE created_shares[NATIVE12_SWAPCHAIN_SURFACES] = {};
     HANDLE created_events[NATIVE12_SWAPCHAIN_SURFACES] = {};
     HRESULT hr = S_OK;
 
@@ -1480,19 +1478,6 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
     texture.SampleDesc.Count = 1;
     texture.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
 
-    NativeSharedTextureData shared = {};
-    shared.signature = native_shared_texture_signature;
-    shared.version = 1;
-    shared.desc.Width = requested.Width;
-    shared.desc.Height = requested.Height;
-    shared.desc.MipLevels = 1;
-    shared.desc.ArraySize = 1;
-    shared.desc.Format = requested.Format;
-    shared.desc.SampleDesc.Count = 1;
-    shared.desc.Usage = D3D11_USAGE_DEFAULT;
-    shared.desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    shared.desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
-
     UINT tearing = (requested.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) ? NATIVE12_SWAPCHAIN_TEARING : 0;
     for (UINT n = 0; n < requested.BufferCount + tearing && SUCCEEDED(hr); ++n)
     {
@@ -1503,15 +1488,9 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
             hr = E_OUTOFMEMORY;
             break;
         }
-        created[i]->shared_data = &shared;
-        created[i]->shared_data_size = sizeof(shared);
         hr = created[i]->Initialize(&properties, D3D12_HEAP_FLAG_SHARED, &texture, D3D12_RESOURCE_STATE_COMMON, NULL);
-        created[i]->shared_data = NULL;
         if (FAILED(hr)) break;
-        hr = device->get_resource_handles(device->runtime_device, created[i]->identity, NULL, &created_shares[i]);
-        if (SUCCEEDED(hr) && !created_shares[i]) hr = E_FAIL;
-        if (SUCCEEDED(hr))
-            hr = created[i]->SetPrivateData(Native12LegacyShareGuid, sizeof(created_shares[i]), &created_shares[i]);
+        hr = device->CreateSharedHandle(created[i], NULL, GENERIC_ALL, NULL, &created_shares[i]);
         if (FAILED(hr)) break;
         created_events[i] = CreateEventW(NULL, TRUE, TRUE, NULL);
         if (!created_events[i]) hr = HRESULT_FROM_WIN32(GetLastError());
@@ -1523,6 +1502,7 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
         for (UINT i = 0; i < NATIVE12_SWAPCHAIN_SURFACES; ++i)
         {
             if (created[i]) created[i]->Release();
+            if (created_shares[i]) CloseHandle(created_shares[i]);
             if (created_events[i]) CloseHandle(created_events[i]);
         }
         return hr;
@@ -1536,7 +1516,7 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
         buffers[i] = created[i];
         shares[i] = created_shares[i];
         release_events[i] = created_events[i];
-        TRACE("Surface %u: resource %p, share %#x.\n", i, buffers[i], shares[i]);
+        TRACE("Surface %u: resource %p, share %p.\n", i, buffers[i], shares[i]);
     }
     desc = requested;
     source_width = desc.Width;
@@ -1631,7 +1611,7 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
         req.Op = DWM_DCOMP_OP_SURFACE_PUBLISH;
         req.SurfaceToken = dcomp_surface_token;
         req.AdapterLuid = adapter_desc.AdapterLuid;
-        req.GlobalShare = shares[buffer];
+        req.GlobalShare = HandleToULong(shares[buffer]);
         req.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
         req.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
         req.Info.Width = desc.Width;
@@ -1639,7 +1619,7 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
         req.Info.Format = desc.Format;
         req.SourceWidth = source_width;
         req.SourceHeight = source_height;
-        req.Flags = DWM_DCOMP_SURFACE_RETAINED;
+        req.Flags = DWM_DCOMP_SURFACE_RETAINED | DWM_DCOMP_SURFACE_NT_HANDLE;
         if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
             req.Flags |= DWM_DCOMP_SURFACE_PREMULTIPLIED;
         else if (desc.AlphaMode == DXGI_ALPHA_MODE_STRAIGHT)
@@ -1653,13 +1633,13 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
         exchange.Action = DWM_DX_SURFACE_PUBLISH;
         exchange.Window = reinterpret_cast<ULONG_PTR>(window);
         exchange.AdapterLuid = adapter_desc.AdapterLuid;
-        exchange.GlobalShare = shares[buffer];
+        exchange.GlobalShare = HandleToULong(shares[buffer]);
         exchange.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
         exchange.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
         exchange.Info.Width = desc.Width;
         exchange.Info.Height = desc.Height;
         exchange.Info.Format = desc.Format;
-        exchange.Flags = DWM_DX_PUBLISH_RETAINED;
+        exchange.Flags = DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_FLIP | DWM_DX_PUBLISH_NT_HANDLE;
         if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED) exchange.Flags |= DWM_DX_PUBLISH_PREMULTIPLIED;
         /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
         if (source_width && source_height && (source_width < desc.Width || source_height < desc.Height))

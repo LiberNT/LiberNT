@@ -26,3 +26,10 @@ host_extract("${overwrite}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesyst
            "        ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB)")
 host_c_test(NAME ntfs.overwrite_attributes SOURCE t_overwrite_attributes.c COMPONENT ntfs
     SOURCES "${backing}" "${overwrite}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
+
+set(overwrite_streams "${CMAKE_CURRENT_BINARY_DIR}/overwrite_streams.h")
+host_extract("${overwrite_streams}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/create.c"
+    BLOCKS "        ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB)"
+           "        ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB)")
+host_c_test(NAME ntfs.overwrite_streams_failure SOURCE t_overwrite_streams_failure.c COMPONENT ntfs
+    SOURCES "${overwrite_streams}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")

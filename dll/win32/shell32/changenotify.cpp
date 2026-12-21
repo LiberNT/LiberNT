@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include "notifyregistration.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(shcn);
 
@@ -86,92 +87,6 @@ Shell_ParsePrinterName(
 //////////////////////////////////////////////////////////////////////////////////////
 // There are two delivery methods: "old delivery method" and "new delivery method".
 //
-// The old delivery method creates a broker window in the caller process
-// for message trampoline. The old delivery method is slow and deprecated.
-//
-// The new delivery method is enabled by SHCNRF_NewDelivery flag.
-// With the new delivery method the server directly sends the delivery message.
-
-// This class brokers all notifications that don't have the SHCNRF_NewDelivery flag
-class CChangeNotifyBroker :
-    public CWindowImpl<CChangeNotifyBroker, CWindow, CWorkerTraits>
-{
-public:
-    CChangeNotifyBroker(HWND hwndClient, UINT uMsg) :
-        m_hwndClient(hwndClient), m_uMsg(uMsg)
-    {
-    }
-
-    // Message handlers
-    LRESULT OnBrokerNotification(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
-    {
-        return BrokerNotification((HANDLE)wParam, (DWORD)lParam);
-    }
-
-    void OnFinalMessage(HWND) override
-    {
-        // The server will destroy this window.
-        // After the window gets destroyed we can delete this broker here.
-        delete this;
-    }
-
-    DECLARE_WND_CLASS_EX(L"WorkerW", 0, 0)
-
-    BEGIN_MSG_MAP(CChangeNotifyBroker)
-        MESSAGE_HANDLER(WM_BROKER_NOTIFICATION, OnBrokerNotification)
-    END_MSG_MAP()
-
-private:
-    HWND m_hwndClient;
-    UINT m_uMsg;
-
-    BOOL BrokerNotification(HANDLE hTicket, DWORD dwOwnerPID)
-    {
-        // lock the ticket
-        PIDLIST_ABSOLUTE *ppidl = NULL;
-        LONG lEvent;
-        HANDLE hLock = SHChangeNotification_Lock(hTicket, dwOwnerPID, &ppidl, &lEvent);
-        if (hLock == NULL)
-        {
-            ERR("hLock is NULL\n");
-            return FALSE;
-        }
-
-        // perform the delivery
-        TRACE("broker notifying: %p, 0x%x, %p, 0x%lx\n",
-              m_hwndClient, m_uMsg, ppidl, lEvent);
-        SendMessageW(m_hwndClient, m_uMsg, (WPARAM)ppidl, lEvent);
-
-        // unlock the ticket
-        SHChangeNotification_Unlock(hLock);
-        return TRUE;
-    }
-};
-
-// This function creates a notification broker for old method. Used in SHChangeNotifyRegister.
-static HWND
-CreateNotificationBroker(HWND hwnd, UINT wMsg)
-{
-    // Create a new broker. It will be freed when the window gets destroyed
-    CChangeNotifyBroker* pBroker = new CChangeNotifyBroker(hwnd, wMsg);
-    if (pBroker == NULL)
-    {
-        ERR("Out of memory\n");
-        return NULL;
-    }
-
-    HWND hwndBroker = SHCreateDefaultWorkerWindow();
-    if (hwndBroker == NULL)
-    {
-        ERR("hwndBroker == NULL\n");
-        delete pBroker;
-        return NULL;
-    }
-
-    pBroker->SubclassWindow(hwndBroker);
-    return hwndBroker;
-}
-
 // This function creates a delivery ticket for shell change nofitication.
 // Used in SHChangeNotify.
 static HANDLE
@@ -443,131 +358,8 @@ EXTERN_C ULONG WINAPI
 SHChangeNotifyRegister(HWND hwnd, INT fSources, LONG wEventMask, UINT uMsg,
                        INT cItems, SHChangeNotifyEntry *lpItems)
 {
-    HWND hwndServer, hwndBroker = NULL;
-    HANDLE hRegEntry;
-    INT iItem;
-    ULONG nRegID = INVALID_REG_ID;
-    DWORD dwOwnerPID;
-    LPREGENTRY pRegEntry;
-
-    TRACE("(%p,0x%08x,0x%08x,0x%08x,%d,%p)\n",
-          hwnd, fSources, wEventMask, uMsg, cItems, lpItems);
-
-    // sanity check
-    if (wEventMask == 0 || cItems <= 0 || cItems > 0x7FFF || lpItems == NULL ||
-        hwnd == NULL || !IsWindow(hwnd))
-    {
-        return INVALID_REG_ID;
-    }
-
-    // request the window of the server
-    hwndServer = GetNotificationServer(TRUE);
-    if (hwndServer == NULL)
-        return INVALID_REG_ID;
-
-    // disable recursive interrupt in specific condition
-    if ((fSources & SHCNRF_RecursiveInterrupt) && !(fSources & SHCNRF_InterruptLevel))
-    {
-        fSources &= ~SHCNRF_RecursiveInterrupt;
-    }
-
-    // if it is old delivery method, then create a broker window
-    if ((fSources & SHCNRF_NewDelivery) == 0)
-    {
-        hwndBroker = hwnd = CreateNotificationBroker(hwnd, uMsg);
-        uMsg = WM_BROKER_NOTIFICATION;
-    }
-
-    // The owner PID is the process ID of the server
-    GetWindowThreadProcessId(hwndServer, &dwOwnerPID);
-
-    EnterCriticalSection(&SHELL32_ChangenotifyCS);
-    for (iItem = 0; iItem < cItems; ++iItem)
-    {
-        // create a registration entry
-        hRegEntry = CreateRegistrationParam(nRegID, hwnd, uMsg, fSources, wEventMask,
-                                            lpItems[iItem].fRecursive, lpItems[iItem].pidl,
-                                            dwOwnerPID, hwndBroker);
-        if (hRegEntry)
-        {
-            TRACE("CN_REGISTER: hwnd:%p, hRegEntry:%p, pid:0x%lx\n",
-                  hwndServer, hRegEntry, dwOwnerPID);
-
-            // send CN_REGISTER to the server
-            SendMessageW(hwndServer, CN_REGISTER, (WPARAM)hRegEntry, dwOwnerPID);
-
-            // update nRegID
-            pRegEntry = (LPREGENTRY)SHLockSharedEx(hRegEntry, dwOwnerPID, FALSE);
-            if (pRegEntry)
-            {
-                nRegID = pRegEntry->nRegID;
-                SHUnlockShared(pRegEntry);
-            }
-
-            // free registration entry
-            SHFreeShared(hRegEntry, dwOwnerPID);
-        }
-
-        if (nRegID == INVALID_REG_ID)
-        {
-            ERR("Delivery failed\n");
-
-            if (hwndBroker)
-            {
-                // destroy the broker
-                DestroyWindow(hwndBroker);
-            }
-            break;
-        }
-
-        // PIDL alias
-        LPITEMIDLIST apidlAlias[2];
-        if (DoGetAliasPIDLs(apidlAlias, lpItems[iItem].pidl))
-        {
-            if (apidlAlias[0])
-            {
-                // create another registration entry
-                hRegEntry = CreateRegistrationParam(nRegID, hwnd, uMsg, fSources, wEventMask,
-                                                    lpItems[iItem].fRecursive, apidlAlias[0],
-                                                    dwOwnerPID, hwndBroker);
-                if (hRegEntry)
-                {
-                    TRACE("CN_REGISTER: hwnd:%p, hRegEntry:%p, pid:0x%lx\n",
-                          hwndServer, hRegEntry, dwOwnerPID);
-
-                    // send CN_REGISTER to the server
-                    SendMessageW(hwndServer, CN_REGISTER, (WPARAM)hRegEntry, dwOwnerPID);
-
-                    // free registration entry
-                    SHFreeShared(hRegEntry, dwOwnerPID);
-                }
-                ILFree(apidlAlias[0]);
-            }
-
-            if (apidlAlias[1])
-            {
-                // create another registration entry
-                hRegEntry = CreateRegistrationParam(nRegID, hwnd, uMsg, fSources, wEventMask,
-                                                    lpItems[iItem].fRecursive, apidlAlias[1],
-                                                    dwOwnerPID, hwndBroker);
-                if (hRegEntry)
-                {
-                    TRACE("CN_REGISTER: hwnd:%p, hRegEntry:%p, pid:0x%lx\n",
-                          hwndServer, hRegEntry, dwOwnerPID);
-
-                    // send CN_REGISTER to the server
-                    SendMessageW(hwndServer, CN_REGISTER, (WPARAM)hRegEntry, dwOwnerPID);
-
-                    // free registration entry
-                    SHFreeShared(hRegEntry, dwOwnerPID);
-                }
-                ILFree(apidlAlias[1]);
-            }
-        }
-    }
-    LeaveCriticalSection(&SHELL32_ChangenotifyCS);
-
-    return nRegID;
+    return RegisterShellWatches(hwnd, fSources, wEventMask, uMsg, cItems, lpItems,
+                                GetNotificationServer, CreateRegistrationParam, DoGetAliasPIDLs);
 }
 
 /*************************************************************************
@@ -759,7 +551,11 @@ Retry:
             }
 
             if (dwItem1)
-                pidl1 = SHSimpleIDListFromPathW((LPCWSTR)dwItem1);
+            {
+                pidl1 = wEventId == SHCNE_UPDATEITEM
+                      ? CreateUpdateItemPidl((LPCWSTR)dwItem1)
+                      : SHSimpleIDListFromPathW((LPCWSTR)dwItem1);
+            }
             if (dwItem2)
                 pidl2 = SHSimpleIDListFromPathW((LPCWSTR)dwItem2);
             break;

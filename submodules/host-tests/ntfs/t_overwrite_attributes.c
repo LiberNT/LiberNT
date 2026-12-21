@@ -11,10 +11,10 @@
 static VolumeContextBlock Volume;
 static FileContextBlock File;
 static StreamContextBlock Stream;
-static ULONG Attributes, Reads, Truncations, Writes;
-static NTSTATUS ReadStatus;
+static ULONG Attributes, Reads, Listings, Truncations, Writes;
+static NTSTATUS ReadStatus, BackingStatus;
 static ULONGLONG Size;
-static BOOLEAN Backed, Refreshed, Destroyed;
+static BOOLEAN Backed, Refreshed, Destroyed, InOverwrite;
 static FileRecordHeader Original, Fresh;
 static NtfsFileRecord *FreshRecord = (PNtfsFileRecord)&Fresh;
 
@@ -50,19 +50,27 @@ NTSTATUS NtfsFileRecordRefresh(PNtfsFileRecord Record, PNtfsFileRecord Source)
     return STATUS_SUCCESS;
 }
 
-NTSTATUS NtfsFileRecordDeleteExternalBacking(PNtfsFileRecord Record)
-{
-    HOST_CHECK(Record == File.FileRec);
-    HOST_CHECK(Backed);
-    Backed = FALSE;
-    return STATUS_SUCCESS;
-}
-
 static VOID CheckLocks(VOID)
 {
     HOST_CHECK(ExIsResourceAcquiredExclusiveLite(&Stream.MainResource));
     HOST_CHECK(ExIsResourceAcquiredExclusiveLite(&Stream.PagingIoResource));
     HOST_CHECK(ExIsResourceAcquiredExclusiveLite(&Volume.MetadataResource));
+}
+
+NTSTATUS NtfsFileRecordDeleteExternalBacking(PNtfsFileRecord Record)
+{
+    HOST_CHECK(Record == File.FileRec);
+    HOST_CHECK(Backed);
+    if (InOverwrite)
+    {
+        CheckLocks();
+        HOST_CHECK(Reads == 1 && Refreshed && Destroyed);
+        HOST_CHECK(!Listings && !Truncations && !Writes);
+        if (!NT_SUCCESS(BackingStatus))
+            return BackingStatus;
+    }
+    Backed = FALSE;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS NtfsFileRecordGetBasicInformation(NtfsFileRecord *Record, PNtfsFileBasicInformation Basic)
@@ -76,14 +84,42 @@ NTSTATUS NtfsFileRecordGetBasicInformation(NtfsFileRecord *Record, PNtfsFileBasi
     return ReadStatus;
 }
 
+NTSTATUS NtfsFileRecordQueryDataStreams(NtfsFileRecord *Record, PNtfsDataStreamInformation Streams, PULONG Count)
+{
+    CheckLocks();
+    HOST_CHECK(Record == File.FileRec && Refreshed && Destroyed);
+    HOST_CHECK(Reads == 1 && !Truncations && !Writes);
+    HOST_CHECK(!Backed);
+    Listings++;
+    if (*Count < 2)
+        return STATUS_BUFFER_TOO_SMALL;
+    RtlZeroMemory(Streams, 2 * sizeof(*Streams));
+    *Count = 1;
+    if (Backed)
+    {
+        static const WCHAR Name[] = L"WofCompressedData";
+
+        Streams[1].NameLength = ARRAYSIZE(Name) - 1;
+        RtlCopyMemory(Streams[1].Name, Name, sizeof(Name));
+        *Count = 2;
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NtfsFileRecordDeleteNamedDataStream(PNtfsFileRecord Record, PWSTR Name)
+{
+    CheckLocks();
+    HOST_CHECK_MSG(FALSE, "attempted to delete the backing stream");
+    return STATUS_IO_DEVICE_ERROR;
+}
+
 NTSTATUS NtfsFileRecordSetFileDataSize(NtfsFileRecord *Record, AttributeType Type, PWSTR Name, ULONGLONG NewSize)
 {
     CheckLocks();
     HOST_CHECK(Record == File.FileRec);
     HOST_CHECK(Reads == 1 && Refreshed && !Writes);
-    HOST_CHECK(Backed);
+    HOST_CHECK(!Backed && Listings == 1);
     HOST_CHECK(Type == TypeData && !Name && !NewSize);
-    Backed = FALSE;
     Truncations++;
     Size = NewSize;
     return STATUS_SUCCESS;
@@ -127,11 +163,12 @@ static VOID CheckOverwrite(UCHAR Disposition, ULONG Changed, ULONG Requested, NT
     ULONG FileAttributes = Requested | FILE_ATTRIBUTE_ARCHIVE;
     NTSTATUS Status = STATUS_SUCCESS;
     BOOLEAN Allowed = NT_SUCCESS(Expected);
+    BOOLEAN StreamsDeleted = FALSE;
 
     IrpSp->Parameters.Create.FileAttributes = (USHORT)Requested;
     Backed = TRUE;
     Refreshed = Destroyed = FALSE;
-    Reads = Truncations = Writes = 0;
+    Reads = Listings = Truncations = Writes = 0;
     ReadStatus = QueryStatus;
     Size = 4096;
     Stream.CommonFCBHeader.FileSize.QuadPart = Size;
@@ -147,14 +184,18 @@ static VOID CheckOverwrite(UCHAR Disposition, ULONG Changed, ULONG Requested, NT
     Attributes |= Changed;
     NtfsReleaseMetadata(VolCB);
 
+    InOverwrite = TRUE;
     ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
 #include "overwrite.h"
     ExReleaseResourceLite(NtfsGetMainResource(FileCB));
+    InOverwrite = FALSE;
 
     HOST_CHECK(Status == Expected);
     HOST_CHECK(Reads == 1 && Destroyed);
-    HOST_CHECK(Refreshed == Allowed);
+    HOST_CHECK(Refreshed == (Allowed || !NT_SUCCESS(BackingStatus)));
     HOST_CHECK(Backed == !Allowed);
+    HOST_CHECK(Listings == Allowed);
+    HOST_CHECK(!StreamsDeleted);
     HOST_CHECK(Truncations == Allowed);
     HOST_CHECK(Writes == Allowed);
     HOST_CHECK(Attributes == (Allowed ? FileAttributes : (Changed | FILE_ATTRIBUTE_ARCHIVE)));
@@ -177,6 +218,8 @@ int main(void)
     File.StreamCB = &Stream;
     Volume.DiskVolume = (PNtfsVolume)&Disk;
     Stream.FileReference = 42;
+    ExInitializeFastMutex(NtfsStreamBucketLock(&Volume, Stream.FileReference));
+    InitializeListHead(NtfsStreamHashBucket(&Volume, Stream.FileReference));
     File.DesiredAccess = FILE_WRITE_DATA;
     File.FileRec = (PNtfsFileRecord)&Original;
     File.RequestedType = TypeData;
@@ -188,6 +231,10 @@ int main(void)
     CheckOverwrite(FILE_OVERWRITE_IF, Both, Both, STATUS_SUCCESS, STATUS_SUCCESS);
     CheckOverwrite(FILE_OVERWRITE, 0, 0, STATUS_SUCCESS, STATUS_SUCCESS);
     CheckOverwrite(FILE_SUPERSEDE, 0, Both, STATUS_IO_DEVICE_ERROR, STATUS_IO_DEVICE_ERROR);
+
+    BackingStatus = STATUS_IO_DEVICE_ERROR;
+    CheckOverwrite(FILE_SUPERSEDE, 0, Both, STATUS_SUCCESS, STATUS_IO_DEVICE_ERROR);
+    BackingStatus = STATUS_SUCCESS;
 
     NtfsAcquireMetadata(&Volume);
     Status = OpenForWrite(FILE_OPEN);

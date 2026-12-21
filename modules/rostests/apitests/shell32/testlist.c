@@ -79,6 +79,7 @@ extern void func_ILIsEqual(void);
 extern void func_Int64ToString(void);
 extern void func_FolderViewClosing(void);
 extern void func_FolderViewDriveNotifications(void);
+extern void func_FolderViewDuplicateItems(void);
 extern void func_FolderViewResize(void);
 extern void func_FolderViewSelectItem(void);
 extern void func_IShellFolderViewCB(void);
@@ -104,6 +105,9 @@ extern void func_RegItemParse(void);
 extern void func_SHAppBarMessage(void);
 extern void func_SHChangeNotify(void);
 extern void func_SHChangeNotifyLocalized(void);
+extern void func_SHChangeNotifyBroker(void);
+extern void func_SHChangeNotifyReject(void);
+extern void func_SHChangeNotifyShortPath(void);
 extern void func_SHChangeNotifyWatch(void);
 extern void func_SHCreateDataObject(void);
 extern void func_SHCreateFileDataObject(void);
@@ -165,6 +169,7 @@ extern void func_RecentDocs(void);
 extern void func_RunFileDlg(void);
 extern void func_PreviewHandler(void);
 extern void func_QuickAccessPin(void);
+extern void func_QuickAccessPins(void);
 
 const struct test winetest_testlist[] =
 {
@@ -179,6 +184,7 @@ const struct test winetest_testlist[] =
     { "RunFileDlg", func_RunFileDlg },
     { "PreviewHandler", func_PreviewHandler },
     { "QuickAccessPin", func_QuickAccessPin },
+    { "QuickAccessPins", func_QuickAccessPins },
     { "WindowPropertyStore", func_WindowPropertyStore },
     { "StartButtonExplorerMenu", func_StartButtonExplorerMenu },
     { "ShellMergeMenusBitmap", func_ShellMergeMenusBitmap },
@@ -260,6 +266,7 @@ const struct test winetest_testlist[] =
     { "Int64ToString", func_Int64ToString },
     { "FolderViewClosing", func_FolderViewClosing },
     { "FolderViewDriveNotifications", func_FolderViewDriveNotifications },
+    { "FolderViewDuplicateItems", func_FolderViewDuplicateItems },
     { "FolderViewResize", func_FolderViewResize },
     { "FolderViewSelectItem", func_FolderViewSelectItem },
     { "IShellFolderViewCB", func_IShellFolderViewCB },
@@ -285,6 +292,9 @@ const struct test winetest_testlist[] =
     { "SHAppBarMessage", func_SHAppBarMessage },
     { "SHChangeNotify", func_SHChangeNotify },
     { "SHChangeNotifyLocalized", func_SHChangeNotifyLocalized },
+    { "SHChangeNotifyBroker", func_SHChangeNotifyBroker },
+    { "SHChangeNotifyReject", func_SHChangeNotifyReject },
+    { "SHChangeNotifyShortPath", func_SHChangeNotifyShortPath },
     { "SHChangeNotifyWatch", func_SHChangeNotifyWatch },
     { "SHCreateDataObject", func_SHCreateDataObject },
     { "SHCreateFileDataObject", func_SHCreateFileDataObject },

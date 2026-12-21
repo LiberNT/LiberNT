@@ -22,6 +22,7 @@ list(APPEND SOURCE
     ShortName.c
     SettableAttributes.c
     OverwriteAttributes.c
+    OverwriteStreams.c
     UsnJournal.c
     StreamAfterChange.c
     testlist.c)

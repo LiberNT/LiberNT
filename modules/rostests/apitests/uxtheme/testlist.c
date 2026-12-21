@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_BufferedPaintSetAlpha(void);
 extern void func_ButtonTheme(void);
 extern void func_CaptionGlyphs(void);
 extern void func_ClassList(void);
@@ -18,6 +19,7 @@ extern void func_DrawThemeParentBackground(void);
 extern void func_DrawThemeParentBackgroundEx(void);
 extern void func_DwmCaptionButton(void);
 extern void func_FrameMica(void);
+extern void func_GetThemeMargins(void);
 extern void func_GetThemeParseErrorInfo(void);
 extern void func_CustomCaptionInset(void);
 extern void func_MenuTheme(void);
@@ -42,6 +44,7 @@ extern void func_TabPageParts(void);
 extern void func_TextScaling(void);
 extern void func_ThemeChangeRedraw(void);
 extern void func_ThemeDpi(void);
+extern void func_IsThemeBackgroundPartiallyTransparent(void);
 extern void func_ThemeParts(void);
 extern void func_ThemeReload(void);
 extern void func_ThemeRendering(void);
@@ -51,6 +54,7 @@ extern void func_ThemeSysSize(void);
 extern void func_PanningFeedback(void);
 const struct test winetest_testlist[] =
 {
+    { "BufferedPaintSetAlpha", func_BufferedPaintSetAlpha },
     { "ButtonTheme", func_ButtonTheme },
     { "CaptionGlyphs", func_CaptionGlyphs },
     { "ClassList", func_ClassList },
@@ -67,6 +71,7 @@ const struct test winetest_testlist[] =
     { "DrawThemeParentBackground", func_DrawThemeParentBackground },
     { "DrawThemeParentBackgroundEx", func_DrawThemeParentBackgroundEx },
     { "DwmCaptionButton", func_DwmCaptionButton },
+    { "GetThemeMargins", func_GetThemeMargins },
     { "GetThemeParseErrorInfo", func_GetThemeParseErrorInfo },
     { "CustomCaptionInset", func_CustomCaptionInset },
     { "MenuTheme", func_MenuTheme },
@@ -91,6 +96,7 @@ const struct test winetest_testlist[] =
     { "ThemeChangeRedraw", func_ThemeChangeRedraw },
     { "SetThemeAppProperties", func_SetThemeAppProperties },
     { "ThemeDpi", func_ThemeDpi },
+    { "IsThemeBackgroundPartiallyTransparent", func_IsThemeBackgroundPartiallyTransparent },
     { "ThemeParts", func_ThemeParts },
     { "ThemeReload", func_ThemeReload },
     { "ThemeRendering", func_ThemeRendering },
