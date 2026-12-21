@@ -997,7 +997,7 @@ Lpow_sse2_log_x_continue:
     ja          Lpow_sse2_process_result_inf
 
     comisd      xmm7, QWORD PTR __real_m68800
-    jb          Lpow_sse2_process_result_zero
+    jbe         Lpow_sse2_process_result_zero
 
     ; n = int( v * (64/ln(2)) )
     cvtpd2dq    xmm4, xmm7
@@ -1798,7 +1798,7 @@ Lpow_fma3_log_x_continue:
     ja           Lpow_fma3_process_result_inf
 
     vcomisd      xmm7, QWORD PTR __real_m68800
-    jb           Lpow_fma3_process_result_zero
+    jbe          Lpow_fma3_process_result_zero
 
     ; n = int( v * (64/ln(2)) )
     vcvtpd2dq    xmm4, xmm7
