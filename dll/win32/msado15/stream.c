@@ -274,6 +274,9 @@ static HRESULT WINAPI stream_put_Mode( _Stream *iface, ConnectModeEnum mode )
     struct stream *stream = impl_from_Stream( iface );
     TRACE( "%p, %u\n", stream, mode );
 
+    if (stream->state == adStateOpen) return MAKE_ADO_HRESULT( adErrObjectOpen );
+    if (mode & ~(adModeReadWrite | adModeShareExclusive | adModeShareDenyNone | adModeRecursive))
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
     stream->mode = mode;
     return S_OK;
 }

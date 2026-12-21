@@ -15,6 +15,7 @@
 #define ADO_E_WRITE_FILE ((HRESULT)0x800a0bbc)
 #define ADO_E_ILLEGAL_OPERATION ((HRESULT)0x800a0c93)
 #define ADO_E_OBJECT_CLOSED ((HRESULT)0x800a0e78)
+#define ADO_E_OBJECT_OPEN ((HRESULT)0x800a0e79)
 
 static const CLSID CLSID_Stream = {0x00000566, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 
@@ -286,6 +287,24 @@ TestType(IDispatch *Stream)
 }
 
 static void
+TestMode(IDispatch *Stream)
+{
+    CheckLong(Stream, L"Mode", 0);
+    SetLong(Stream, L"Mode", 5);
+    CheckLong(Stream, L"Mode", 5);
+    SetLong(Stream, L"Mode", 15);
+    PutLong(Stream, L"Mode", 4096, ADO_E_INVALID_ARGUMENT);
+    CheckLong(Stream, L"Mode", 15);
+    SetLong(Stream, L"Mode", 3);
+    Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Stream, L"Mode", 3);
+    PutLong(Stream, L"Mode", 1, ADO_E_OBJECT_OPEN);
+    CheckLong(Stream, L"Mode", 3);
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    SetLong(Stream, L"Mode", 0);
+}
+
+static void
 CopyTo(IDispatch *Source, IDispatch *Target, LONG Count, HRESULT Expected)
 {
     VARIANT Args[2] = {0};
@@ -433,6 +452,7 @@ START_TEST(Stream)
         TestWrite(Stream);
         TestCopy(Stream);
         TestType(Stream);
+        TestMode(Stream);
         IDispatch_Release(Stream);
     }
     CoUninitialize();
