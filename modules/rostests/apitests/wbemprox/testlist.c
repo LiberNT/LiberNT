@@ -10,6 +10,7 @@
 
 extern void func_ClassDefinition(void);
 extern void func_ClassEnum(void);
+extern void func_DiskPartition(void);
 extern void func_Decoupled(void);
 extern void func_EventQueryError(void);
 extern void func_Firmware(void);
@@ -35,6 +36,7 @@ const struct test winetest_testlist[] =
 {
     { "ClassDefinition", func_ClassDefinition },
     { "ClassEnum", func_ClassEnum },
+    { "DiskPartition", func_DiskPartition },
     { "Decoupled", func_Decoupled },
     { "EventQueryError", func_EventQueryError },
     { "Firmware", func_Firmware },
