@@ -574,6 +574,23 @@ static const struct column col_printer[] =
     { L"Network",              CIM_BOOLEAN },
     { L"PortName",             CIM_STRING|COL_FLAG_DYNAMIC },
 };
+static const struct column col_processstartup[] =
+{
+    { L"CreateFlags",          CIM_UINT32 },
+    { L"EnvironmentVariables", CIM_STRING|CIM_FLAG_ARRAY },
+    { L"ErrorMode",            CIM_UINT16 },
+    { L"FillAttribute",        CIM_UINT32 },
+    { L"PriorityClass",        CIM_UINT32 },
+    { L"ShowWindow",           CIM_UINT16 },
+    { L"Title",                CIM_STRING },
+    { L"WinstationDesktop",    CIM_STRING },
+    { L"X",                    CIM_UINT32 },
+    { L"XCountChars",          CIM_UINT32 },
+    { L"XSize",                CIM_UINT32 },
+    { L"Y",                    CIM_UINT32 },
+    { L"YCountChars",          CIM_UINT32 },
+    { L"YSize",                CIM_UINT32 },
+};
 static const struct column col_process[] =
 {
     { L"Caption",         CIM_STRING|COL_FLAG_DYNAMIC },
@@ -2082,6 +2099,7 @@ static const struct record_param data_param[] =
     { L"SystemRestore", L"Enable", -1, L"ReturnValue", CIM_UINT32 },
     { L"Win32_Process", L"Create", 1, L"CommandLine", CIM_STRING },
     { L"Win32_Process", L"Create", 1, L"CurrentDirectory", CIM_STRING },
+    { L"Win32_Process", L"Create", 1, L"ProcessStartupInformation", CIM_OBJECT },
     { L"Win32_Process", L"Create", -1, L"ProcessId", CIM_UINT32 },
     { L"Win32_Process", L"Create", -1, L"ReturnValue", CIM_UINT32 },
     { L"Win32_Process", L"GetOwner", -1, L"ReturnValue", CIM_UINT32 },
@@ -8734,6 +8752,7 @@ static struct table cimv2_builtin_classes[] =
     { L"Win32_PnPEntity", C(col_pnpentity), 0, 0, NULL, fill_pnpentity },
     { L"Win32_Printer", C(col_printer), 0, 0, NULL, fill_printer },
     { L"Win32_Process", C(col_process), 0, 0, NULL, fill_process },
+    { L"Win32_ProcessStartup", C(col_processstartup), 0, 0, NULL, NULL },
     { L"Win32_Processor", C(col_processor), 0, 0, NULL, fill_processor },
     { L"Win32_QuickFixEngineering", C(col_quickfixengineering), D(data_quickfixengineering) },
     { L"Win32_SID", C(col_sid), 0, 0, NULL, fill_sid },

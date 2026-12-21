@@ -262,6 +262,17 @@ void destroy_array( struct array *array, CIMTYPE type )
     free( array );
 }
 
+static void clear_field( struct field *field )
+{
+    if (field->type == CIM_STRING || field->type == CIM_DATETIME || field->type == CIM_REFERENCE) free( field->u.sval );
+    else if (field->type & CIM_FLAG_ARRAY) destroy_array( field->u.aval, field->type & CIM_TYPE_MASK );
+#ifdef __LIBERNT__
+    else if (field->type == CIM_OBJECT && field->u.object) IUnknown_Release( field->u.object );
+    field->assigned = FALSE;
+#endif
+    field->u.ival = 0;
+}
+
 static void destroy_record( struct record *record )
 {
     UINT i;
@@ -269,13 +280,7 @@ static void destroy_record( struct record *record )
     if (!record) return;
     release_table( record->table );
     for (i = 0; i < record->count; i++)
-    {
-        if (record->fields[i].type == CIM_STRING ||
-            record->fields[i].type == CIM_DATETIME ||
-            record->fields[i].type == CIM_REFERENCE) free( record->fields[i].u.sval );
-        else if (record->fields[i].type & CIM_FLAG_ARRAY)
-            destroy_array( record->fields[i].u.aval, record->fields[i].type & CIM_TYPE_MASK );
-    }
+        clear_field( &record->fields[i] );
     free( record->fields );
     free( record );
 }
@@ -377,6 +382,13 @@ static HRESULT record_get_value( const struct record *record, UINT index, VARIAN
 
     if (record->fields[index].type & CIM_FLAG_ARRAY)
     {
+#ifdef __LIBERNT__
+        if (!record->fields[index].u.aval)
+        {
+            V_VT( var ) = VT_NULL;
+            return S_OK;
+        }
+#endif
         V_VT( var ) = vartype | VT_ARRAY;
         V_ARRAY( var ) = to_safearray( record->fields[index].u.aval, record->fields[index].type & CIM_TYPE_MASK );
         return S_OK;
@@ -415,6 +427,10 @@ static HRESULT record_get_value( const struct record *record, UINT index, VARIAN
         break;
     case CIM_UINT64:
         V_UI8( var ) = record->fields[index].u.ival;
+        break;
+    case CIM_OBJECT:
+        V_UNKNOWN( var ) = record->fields[index].u.object;
+        if (V_UNKNOWN( var )) IUnknown_AddRef( V_UNKNOWN( var ) );
         break;
 #endif
     default:
@@ -508,6 +524,13 @@ static HRESULT record_set_value( struct record *record, UINT index, VARIANT *var
     CIMTYPE type;
     HRESULT hr;
 
+#ifdef __LIBERNT__
+    if (!var || V_VT( var ) == VT_NULL)
+    {
+        clear_field( &record->fields[index] );
+        return S_OK;
+    }
+#endif
     if ((hr = to_longlong( var, &val, &type )) != S_OK) return hr;
 #ifdef __LIBERNT__
     if (type != record->fields[index].type && !(type & CIM_FLAG_ARRAY) &&
@@ -517,6 +540,8 @@ static HRESULT record_set_value( struct record *record, UINT index, VARIANT *var
 #endif
     if (type != record->fields[index].type) return WBEM_E_TYPE_MISMATCH;
 #ifdef __LIBERNT__
+    if (type == CIM_OBJECT && val) IUnknown_AddRef( (IUnknown *)(INT_PTR)val );
+    clear_field( &record->fields[index] );
     record->fields[index].assigned = TRUE;
 #endif
 
@@ -547,6 +572,9 @@ static HRESULT record_set_value( struct record *record, UINT index, VARIANT *var
     case CIM_SINT64:
     case CIM_UINT64:
         record->fields[index].u.ival = val;
+        return S_OK;
+    case CIM_OBJECT:
+        record->fields[index].u.object = (IUnknown *)(INT_PTR)val;
         return S_OK;
 #endif
     default:

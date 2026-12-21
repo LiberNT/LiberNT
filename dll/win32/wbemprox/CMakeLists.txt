@@ -29,6 +29,7 @@ list(APPEND SOURCE
     wmiprocess.c
     wmiregistry.c
     wmisingleton.c
+    wmistartup.c
     wmistore.c
     wmisvc.c)
 
