@@ -23,6 +23,7 @@ endif()
 
 option(HOST_TEST_MMCC "Build native memory-manager and cache-manager tests" ON)
 option(HOST_TEST_KE "Build native kernel executive tests" ON)
+option(HOST_TEST_PROFILE "Build profile file handling host tests" ON)
 option(HOST_TEST_NTDLL "Build native NT loader and runtime tests" ON)
 option(HOST_TEST_RTL "Build native kernel runtime library tests" ON)
 option(HOST_TEST_FSRTL "Build native file system runtime library tests" ON)
@@ -384,6 +385,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MMCC)
     add_subdirectory(mmcc)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_PROFILE)
+    add_subdirectory(profile)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_NTDLL)
