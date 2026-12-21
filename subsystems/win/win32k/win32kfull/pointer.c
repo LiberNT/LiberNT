@@ -7,6 +7,8 @@
 
 #include "userp.h"
 
+#define W32K_HIMETRIC_PER_INCH 2540
+
 /* TODO: touch, pen and touchpad digitizers found by the raw input thread; until then the session has no pointer device */
 /* FIXME: the last errors of a device handle or pointer id that does not exist stand in until measured */
 
@@ -92,11 +94,50 @@ NtUserGetPointerDeviceRects(
     _Out_ RECT *UserDeviceRect,
     _Out_ RECT *UserDisplayRect)
 {
+    NTSTATUS Status = STATUS_SUCCESS;
+    RECT DeviceRect, DisplayRect;
+    ULONG Dpi;
+
     PAGED_CODE();
 
-    UNREFERENCED_PARAMETER(UserDeviceRect);
-    UNREFERENCED_PARAMETER(UserDisplayRect);
-    return W32kNoPointerDevice(Device);
+    if (Device != INVALID_HANDLE_VALUE)
+        return W32kNoPointerDevice(Device);
+
+    /* INVALID_HANDLE_VALUE names no device but the whole virtual screen, in HIMETRIC at the system DPI */
+    W32kEnterUserShared();
+    DisplayRect.left = W32kGetSystemMetric(SM_XVIRTUALSCREEN);
+    DisplayRect.top = W32kGetSystemMetric(SM_YVIRTUALSCREEN);
+    DisplayRect.right = DisplayRect.left + W32kGetSystemMetric(SM_CXVIRTUALSCREEN);
+    DisplayRect.bottom = DisplayRect.top + W32kGetSystemMetric(SM_CYVIRTUALSCREEN);
+    Dpi = W32kGetMonitorDpiLocked(NULL);
+    W32kLeaveUser();
+    ASSERT(Dpi != 0);
+    ASSERT(DisplayRect.left <= DisplayRect.right);
+    ASSERT(DisplayRect.top <= DisplayRect.bottom);
+    /* FIXME: the display rectangle in the coordinates of the thread's DPI awareness */
+    DeviceRect.left = 0;
+    DeviceRect.top = 0;
+    DeviceRect.right = (LONG)(((LONGLONG)DisplayRect.right - DisplayRect.left) * W32K_HIMETRIC_PER_INCH / Dpi);
+    DeviceRect.bottom = (LONG)(((LONGLONG)DisplayRect.bottom - DisplayRect.top) * W32K_HIMETRIC_PER_INCH / Dpi);
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserDeviceRect, sizeof(*UserDeviceRect), sizeof(ULONG));
+        ProbeForWrite(UserDisplayRect, sizeof(*UserDisplayRect), sizeof(ULONG));
+        *UserDeviceRect = DeviceRect;
+        *UserDisplayRect = DisplayRect;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 BOOL

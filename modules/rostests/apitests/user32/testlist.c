@@ -11,6 +11,7 @@ extern void func_CallWndProcHookThread(void);
 extern void func_MinimizeSizeMessage(void);
 extern void func_MinimizeZOrder(void);
 extern void func_PointerData(void);
+extern void func_PointerDeviceRects(void);
 extern void func_ScrollBarTracking(void);
 extern void func_ThreadCompletions(void);
 extern void func_TouchProximity(void);
@@ -316,6 +317,7 @@ const struct test winetest_testlist[] =
     { "MinimizeSizeMessage", func_MinimizeSizeMessage },
     { "MinimizeZOrder", func_MinimizeZOrder },
     { "PointerData", func_PointerData },
+    { "PointerDeviceRects", func_PointerDeviceRects },
     { "ScrollBarTracking", func_ScrollBarTracking },
     { "ThreadCompletions", func_ThreadCompletions },
     { "TouchProximity", func_TouchProximity },
