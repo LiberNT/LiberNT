@@ -291,6 +291,7 @@ class NotificationServer :
                 self->Remove(0, (DWORD)wp);
                 return 0;
             case CN_SUSPEND_RESUME:
+                /* TODO: suspend and resume delivery for SHChangeNotifySuspendResume; the request is refused */
                 return FALSE;
             case CN_DELIVER_NOTIFICATION:
             {
