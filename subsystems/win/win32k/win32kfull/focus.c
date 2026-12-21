@@ -1277,18 +1277,21 @@ W32kActivateForMouse(
     _In_ PW32K_WINDOW Top)
 {
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_INPUT_QUEUE Input;
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(W32kWindowAlive(Top));
     ASSERT((Top->Style & (WS_POPUP | WS_CHILD)) != WS_CHILD);
 
-    if (W32Thread == NULL || Top->Thread != W32Thread)
-    {
-        /* FIXME: a click on a top-level window of another thread does not activate it */
+    if (W32Thread == NULL || W32kThreadInput(W32Thread) == NULL)
         return TRUE;
-    }
+    Input = W32kWindowInput(Top);
+    if (Input == NULL)
+        return TRUE;
     if (!W32kCanActivate(Top))
         return FALSE;
+    if (Input != W32kThreadInput(W32Thread))
+        return W32kSetForegroundOtherQueue(Top);
     return W32kSetForegroundLocked(W32Thread, Top, TRUE);
 }
 

@@ -28,6 +28,7 @@ list(APPEND SOURCE
     ChangeDisplaySettingsReset.c
     CaptionMetrics.c
     CharFuncs.c
+    ChildThreadClickActivate.c
     ClassicHiDpi.c
     ClipCursor.c
     CompositorWindows.c

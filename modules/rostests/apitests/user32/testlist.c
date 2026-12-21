@@ -29,6 +29,7 @@ extern void func_CallbackNesting(void);
 extern void func_ChangeDisplaySettingsReset(void);
 extern void func_CaptionMetrics(void);
 extern void func_CharFuncs(void);
+extern void func_ChildThreadClickActivate(void);
 extern void func_ClassicHiDpi(void);
 extern void func_ClipCursor(void);
 extern void func_CloseWindow(void);
@@ -338,6 +339,7 @@ const struct test winetest_testlist[] =
     { "ChangeDisplaySettingsReset", func_ChangeDisplaySettingsReset },
     { "CaptionMetrics", func_CaptionMetrics },
     { "CharFuncs", func_CharFuncs },
+    { "ChildThreadClickActivate", func_ChildThreadClickActivate },
     { "ClipCursor", func_ClipCursor },
     { "CloseWindow", func_CloseWindow },
     { "CompositorWindows", func_CompositorWindows },
