@@ -1121,14 +1121,19 @@ static DWORD parse_buffer( struct inf_file *file, const WCHAR *buffer, const WCH
 static void append_inf_file( struct inf_file *parent, struct inf_file *child )
 {
     struct inf_file **ppnext = &parent->next;
+    struct inf_file *file = parent;
+
+    ASSERT( parent != child );
+    ASSERT( child->filename != NULL );
     child->next = NULL;
 
-    for (;;)
+    while (!file->filename || strcmpiW( file->filename, child->filename ))
     {
-        struct inf_file *next = InterlockedCompareExchangePointer( (void **)ppnext, child, NULL );
-        if (!next) return;
-        ppnext = &next->next;
+        file = InterlockedCompareExchangePointer( (void **)ppnext, child, NULL );
+        if (!file) return;
+        ppnext = &file->next;
     }
+    free_inf_file( child );
 }
 
 
