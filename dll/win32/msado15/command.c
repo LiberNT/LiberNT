@@ -50,6 +50,7 @@ struct command
     BSTR             text;
 #ifdef __LIBERNT__
     BSTR             dialect;
+    IUnknown        *stream;
 #endif
     _Connection     *connection;
 
@@ -324,6 +325,7 @@ static ULONG WINAPI command_Release( _Command *iface )
         if (command->connection) _Connection_Release(command->connection);
 #ifdef __LIBERNT__
         SysFreeString(command->dialect);
+        if (command->stream) IUnknown_Release(command->stream);
 #endif
         free( command->text );
         free( command );
@@ -441,6 +443,14 @@ static HRESULT WINAPI command_put_CommandText( _Command *iface, BSTR text )
     if (text && !(source = wcsdup( text ))) return E_OUTOFMEMORY;
     free( command->text );
     command->text = source;
+#ifdef __LIBERNT__
+    if (command->stream)
+    {
+        IUnknown *stream = command->stream;
+        command->stream = NULL;
+        IUnknown_Release(stream);
+    }
+#endif
     return S_OK;
 }
 
@@ -853,14 +863,38 @@ static HRESULT WINAPI command_Cancel( _Command *iface )
 
 static HRESULT WINAPI command_putref_CommandStream( _Command *iface, IUnknown *stream )
 {
+#ifdef __LIBERNT__
+    struct command *command = impl_from_Command(iface);
+    IUnknown *previous = command->stream;
+
+    TRACE("%p, %p\n", command, stream);
+    if (stream) IUnknown_AddRef(stream);
+    command->stream = stream;
+    free(command->text);
+    command->text = NULL;
+    if (previous) IUnknown_Release(previous);
+    return S_OK;
+#else
     FIXME( "%p, %p\n", iface, stream );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI command_get_CommandStream( _Command *iface, VARIANT *stream )
 {
+#ifdef __LIBERNT__
+    struct command *command = impl_from_Command(iface);
+
+    TRACE("%p, %p\n", command, stream);
+    if (!stream) return E_POINTER;
+    V_VT(stream) = VT_UNKNOWN;
+    V_UNKNOWN(stream) = command->stream;
+    if (command->stream) IUnknown_AddRef(command->stream);
+    return S_OK;
+#else
     FIXME( "%p, %p\n", iface, stream );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI command_put_Dialect( _Command *iface, BSTR dialect )
@@ -1024,6 +1058,7 @@ HRESULT Command_create( void **obj )
     command->text = NULL;
 #ifdef __LIBERNT__
     command->dialect = NULL;
+    command->stream = NULL;
 #endif
     command->connection = NULL;
     list_init(&command->parameters);

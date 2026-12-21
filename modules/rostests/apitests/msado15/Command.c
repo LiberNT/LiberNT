@@ -14,6 +14,7 @@
 #define ADO_E_INVALID_ARGUMENT ((HRESULT)0x800a0bb9)
 
 static const CLSID CLSID_Command = {0x00000507, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
+static const CLSID CLSID_Stream = {0x00000566, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 
 static void
 InvokeCommand(IDispatch *Command, PWSTR Name, WORD Flags, VARIANT *Arg, VARIANT *Result, HRESULT Expected)
@@ -161,6 +162,51 @@ TestDialect(IDispatch *Command)
     CheckString(Command, L"Dialect", Dialect);
 }
 
+static void
+CheckCommandStream(IDispatch *Command, IUnknown *Expected)
+{
+    VARIANT Result = {0};
+
+    InvokeCommand(Command, L"CommandStream", DISPATCH_PROPERTYGET, NULL, &Result, S_OK);
+    ok(V_VT(&Result) == VT_UNKNOWN, "CommandStream has type %u\n", V_VT(&Result));
+    if (V_VT(&Result) == VT_UNKNOWN)
+        ok(V_UNKNOWN(&Result) == Expected, "CommandStream is %p, expected %p\n", V_UNKNOWN(&Result), Expected);
+    VariantClear(&Result);
+}
+
+static void
+TestCommandStream(IDispatch *Command)
+{
+    IUnknown *Stream;
+    VARIANT Arg = {0};
+    HRESULT hr;
+
+    CheckCommandStream(Command, NULL);
+    hr = CoCreateInstance(&CLSID_Stream, NULL, CLSCTX_INPROC_SERVER, &IID_IUnknown, (void **)&Stream);
+    ok(hr == S_OK, "Creating a Stream returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    PutString(Command, L"CommandText", L"select 1", S_OK);
+    V_VT(&Arg) = VT_UNKNOWN;
+    V_UNKNOWN(&Arg) = Stream;
+    InvokeCommand(Command, L"CommandStream", DISPATCH_PROPERTYPUTREF, &Arg, NULL, S_OK);
+    CheckCommandStream(Command, Stream);
+    CheckString(Command, L"CommandText", NULL);
+    InvokeCommand(Command, L"CommandStream", DISPATCH_PROPERTYPUTREF, &Arg, NULL, S_OK);
+    CheckCommandStream(Command, Stream);
+
+    PutString(Command, L"CommandText", L"select 2", S_OK);
+    CheckCommandStream(Command, NULL);
+    CheckString(Command, L"CommandText", L"select 2");
+
+    InvokeCommand(Command, L"CommandStream", DISPATCH_PROPERTYPUTREF, &Arg, NULL, S_OK);
+    V_UNKNOWN(&Arg) = NULL;
+    InvokeCommand(Command, L"CommandStream", DISPATCH_PROPERTYPUTREF, &Arg, NULL, S_OK);
+    CheckCommandStream(Command, NULL);
+    IUnknown_Release(Stream);
+}
+
 START_TEST(Command)
 {
     IDispatch *Command, *Other;
@@ -180,6 +226,7 @@ START_TEST(Command)
         TestBoolean(Command, L"Prepared");
         TestBoolean(Command, L"NamedParameters");
         TestDialect(Command);
+        TestCommandStream(Command);
         InvokeCommand(Command, L"Cancel", DISPATCH_METHOD, NULL, NULL, S_OK);
         CheckLong(Command, L"State", 0);
         CheckLong(Command, L"CommandTimeout", LONG_MAX);
