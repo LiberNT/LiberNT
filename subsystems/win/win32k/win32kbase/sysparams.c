@@ -725,6 +725,7 @@ VOID
 W32kComputeMetrics(
     _Out_writes_(W32K_SYSTEM_METRIC_COUNT) PLONG Metrics,
     _In_ const RECT *Primary,
+    _In_ const RECT *Work,
     _In_ const RECT *Virtual,
     _In_ ULONG MonitorCount)
 {
@@ -798,8 +799,8 @@ W32kComputeMetrics(
     Metrics[SM_CYMAXTRACK] = Metrics[SM_CYSCREEN] + 4 + 2 * Frame;
     Metrics[SM_CXMAXIMIZED] = Metrics[SM_CXSCREEN] + 2 * Frame;
     Metrics[SM_CYMAXIMIZED] = Metrics[SM_CYSCREEN] + 2 * Metrics[SM_CYCAPTION];
-    Metrics[SM_CXFULLSCREEN] = Metrics[SM_CXMAXIMIZED] - 2 * Frame;
-    Metrics[SM_CYFULLSCREEN] = Metrics[SM_CYMAXIMIZED] - Metrics[SM_CYMIN];
+    Metrics[SM_CXFULLSCREEN] = Work->right - Work->left;
+    Metrics[SM_CYFULLSCREEN] = Work->bottom - Work->top - Metrics[SM_CYCAPTION];
     Metrics[SM_NETWORK] = 3;
     Metrics[SM_CLEANBOOT] = 0;
     Metrics[SM_CXDRAG] = W32kSysParams.Values[W32kSpiDragWidth];
@@ -850,7 +851,7 @@ W32kPublishSystemInfoLocked(VOID)
 
     W32kGetPrimaryMonitorLocked(&Primary, &Work);
     W32kGetVirtualScreenLocked(&Virtual);
-    W32kComputeMetrics(Metrics, &Primary, &Virtual, W32kGetMonitorCountLocked());
+    W32kComputeMetrics(Metrics, &Primary, &Work, &Virtual, W32kGetMonitorCountLocked());
 
     for (Index = 0; Index < W32K_SYSTEM_METRIC_COUNT; Index++)
         WriteNoFence(&System->Metrics[Index], Metrics[Index]);
