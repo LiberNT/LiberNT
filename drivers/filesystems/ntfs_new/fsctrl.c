@@ -1939,6 +1939,8 @@ NtfsDismountVolume(
     {
         ExWaitForRundownProtectionRelease(&VolCB->PagingWrites);
         Status = NtfsDiskFlushVolumeKm(VolCB->StorageDevice);
+        if (NT_SUCCESS(Status))
+            Status = NtfsDiskFlushMediaKm(VolCB->StorageDevice);
         if (!NT_SUCCESS(Status))
             ExReInitializeRundownProtection(&VolCB->PagingWrites);
     }
