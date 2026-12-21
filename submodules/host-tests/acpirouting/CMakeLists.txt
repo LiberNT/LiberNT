@@ -17,7 +17,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_config.h SOURCE ${REACTOS_HOST_SOUR
     FUNCTIONS PciHalReadConfig PciHalWriteConfig)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_config.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/pciconfig.c
     FUNCTIONS AcpiTransferPciConfig AcpiOsReadPciConfiguration AcpiOsWritePciConfiguration)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_ids.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/pci/pciids.c
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_ids.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/pciids.c
     BLOCKS "#define PCI_CAPABILITY_WALK_LIMIT" "#define PCI_CAPABILITY_WALK_LIMIT"
     FUNCTIONS PciIdsReadConfig PciIdsBridgeSubsystem)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bridge.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/busmgr/pci_root.c
@@ -34,3 +34,9 @@ target_include_directories(acpi_aml PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus
 target_compile_options(acpi_aml PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
 target_link_options(acpi_aml PRIVATE -fsanitize=address,undefined)
 add_test(NAME acpi.aml COMMAND acpi_aml)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_pci.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/pci.c
+    FUNCTIONS LbpConfig LbpProbeBar LbpPciResources)
+add_executable(acpi_bus_resources t_resources.c ${CMAKE_CURRENT_BINARY_DIR}/bus_pci.h)
+target_include_directories(acpi_bus_resources PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME acpi.bus_resources COMMAND acpi_bus_resources)
