@@ -18,3 +18,6 @@
 
 HRESULT WbemPath_create(LPVOID *);
 HRESULT WbemStatusCodeText_create(LPVOID *);
+
+HRESULT WmiStatusText(HRESULT Status, LCID Locale, LONG Flags, BSTR *Text);
+HRESULT WmiFacilityText(HRESULT Status, LCID Locale, LONG Flags, BSTR *Text);

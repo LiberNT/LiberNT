@@ -13,6 +13,7 @@ list(APPEND SOURCE
     Projection.c
     repository.c
     SerialPort.c
+    StatusText.c
     testlist.c
     USBHub.c)
 
