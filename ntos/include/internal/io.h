@@ -344,6 +344,7 @@ typedef struct _DRIVER_REINIT_ITEM
     PDRIVER_OBJECT DriverObject;
     PDRIVER_REINITIALIZE ReinitRoutine;
     PVOID Context;
+    LONG64 Sequence;
 } DRIVER_REINIT_ITEM, *PDRIVER_REINIT_ITEM;
 
 typedef
@@ -393,6 +394,7 @@ typedef enum _DEVICE_ACTION
     PiActionQueryRemoveDevice,
     PiActionCloseRemovedDevice,
     PiActionEjectDevice,
+    PiActionStartSystemDevices,
 } DEVICE_ACTION;
 
 extern BOOLEAN PnpEnableParallelEnum;
