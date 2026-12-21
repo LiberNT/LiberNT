@@ -406,6 +406,7 @@ static HRESULT WINAPI stream_SetEOS( _Stream *iface )
 
     TRACE( "%p\n", stream );
 
+    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
     return resize_buffer( stream, stream->pos );
 }
 

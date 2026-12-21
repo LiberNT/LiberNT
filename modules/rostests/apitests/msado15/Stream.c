@@ -78,6 +78,7 @@ TestStream(IDispatch *Stream)
 {
     Invoke(Stream, L"Flush", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
     Invoke(Stream, L"Cancel", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
+    Invoke(Stream, L"SetEOS", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
     SetLong(Stream, L"Type", 1);
     if (FAILED(Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK)))
         return;
@@ -85,6 +86,8 @@ TestStream(IDispatch *Stream)
     Invoke(Stream, L"Cancel", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
     CheckLong(Stream, L"Size", 0);
     CheckLong(Stream, L"Position", 0);
+    Invoke(Stream, L"SetEOS", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Stream, L"Size", 0);
     Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
 }
 
