@@ -28,8 +28,15 @@ static void TestDefaultFile(void)
         return;
     _snwprintf(expected, ARRAYSIZE(expected), L"%ls\\Default.rdp", documents);
     CoTaskMemFree(documents);
+    wmemset(path, L'x', ARRAYSIZE(path));
     ok(RdpClientDefaultFile(path, ARRAYSIZE(path)), "RdpClientDefaultFile failed\n");
     ok(!lstrcmpiW(path, expected), "The default file is %ls, not %ls\n", path, expected);
+    wmemset(path, L'x', ARRAYSIZE(path));
+    ok(RdpClientDefaultFile(path, wcslen(expected) + 1), "RdpClientDefaultFile failed with room for the path\n");
+    ok(!lstrcmpiW(path, expected), "The default file is %ls, not %ls\n", path, expected);
+    wmemset(path, L'x', ARRAYSIZE(path));
+    ok(!RdpClientDefaultFile(path, wcslen(expected)), "RdpClientDefaultFile succeeded without room for the NUL\n");
+    ok(path[0] == L'\0', "A failed call left %.8ls in the buffer\n", path);
 }
 
 static void TestWriteToMissingFolder(void)

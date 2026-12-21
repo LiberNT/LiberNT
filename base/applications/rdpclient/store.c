@@ -49,11 +49,13 @@ BOOL RdpClientDefaultFile(WCHAR *path, size_t count)
 {
     WCHAR *documents = NULL;
     BOOL result;
+    int written;
     assert(path);
     assert(count > 0);
     if (FAILED(SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_CREATE, NULL, &documents)))
         return FALSE;
-    result = _snwprintf(path, count, L"%ls\\Default.rdp", documents) > 0 && path[count - 1] == L'\0';
+    written = _snwprintf(path, count, L"%ls\\Default.rdp", documents);
+    result = written > 0 && (size_t)written < count;
     if (!result)
         path[0] = L'\0';
     CoTaskMemFree(documents);
