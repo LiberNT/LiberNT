@@ -424,7 +424,7 @@ LxBuildStack(
     _Out_ PULONG64 StackPointer)
 {
     PLX_CRED Cred = LxProcessCred(Process);
-    PCSTR Platform = LxArchPlatform();
+    PCSTR Platform = LX_ELF_PLATFORM;
     ULONG64 Base = 0, Top, Cursor, ExecFnAddress, PlatformAddress, RandomAddress, ArgAddress, EnvAddress;
     ULONG64 Auxv[LX_AUXV_WORDS];
     PULONG64 Vector;

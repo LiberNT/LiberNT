@@ -45,6 +45,12 @@ if(ARCH STREQUAL "amd64")
     add_asm_files(lxcore_asm amd64/lxfpu.S)
 endif()
 
+if(ARCH STREQUAL "loongarch64")
+    list(APPEND SOURCE loongarch64/usercopy.c)
+else()
+    list(APPEND SOURCE usercopy.c)
+endif()
+
 add_library(lxcore MODULE ${SOURCE} ${lxcore_asm} lxcore.rc)
 target_include_directories(lxcore PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/${ARCH})
 target_link_libraries(lxcore zlib_solo ${PSEH_LIB})

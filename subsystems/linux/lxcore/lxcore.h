@@ -1745,7 +1745,8 @@ LONG LxCoreSetPattern(_In_reads_bytes_(Length) PCSTR Data, _In_ ULONG Length);
 ULONG64 LxArchHwcap(VOID);
 ULONG64 LxArchHwcap2(VOID);
 LONG LxArchSpecStoreBypassMode(VOID);
-LONG LxArchPtraceGetRegset(_In_ PCONTEXT Context, _In_ ULONG64 Tls, _In_ LONG SyscallNr, _In_ ULONG Type,
+LONG LxArchPtraceGetRegset(_In_ PCONTEXT Context, _In_ ULONG64 Tls, _In_ LONG SyscallNr,
+                           _In_opt_ const ULONG64 *SyscallArgs, _In_ ULONG Type,
                            _Out_writes_bytes_(LX_PTRACE_REGSET_MAX) PUCHAR Buffer, _Out_ PULONG Size, _Out_ PULONG Unit);
 LONG LxArchPtraceSetRegset(_Inout_ PCONTEXT Context, _Inout_ PULONG64 Tls, _Inout_ PLONG SyscallNr, _In_ ULONG Type,
                            _In_reads_bytes_(LX_PTRACE_REGSET_MAX) PUCHAR Buffer, _In_ ULONG Length);
