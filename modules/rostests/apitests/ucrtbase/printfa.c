@@ -58,14 +58,14 @@ static const PA_CASE PaCases[] =
     { "p12-odd-half", "%.12a", 0x3ff0000000000018ULL, 19, 0, "0x1.000000000002p+0" },
     { "p12-even-half2", "%.12a", 0x3ff0000000000028ULL, 19, 0, "0x1.000000000003p+0" },
     { "p12-exact-h1", "%.12a", 0x3ff0000000000001ULL, 19, 0, "0x1.000000000000p+0" },
-    { "w20-pi", "%20a", 0x400921fb54442d18ULL, 20, 0, "0x1.921fb54442d18p+1" },
-    { "wl20-pi", "%-20a", 0x400921fb54442d18ULL, 20, 0, "0x1.921fb54442d18p+1" },
+    { "w25-pi", "%25a", 0x400921fb54442d18ULL, 25, 0, "     0x1.921fb54442d18p+1" },
+    { "wl25-pi", "%-25a", 0x400921fb54442d18ULL, 25, 0, "0x1.921fb54442d18p+1     " },
     { "plus-pi", "%+a", 0x400921fb54442d18ULL, 21, 0, "+0x1.921fb54442d18p+1" },
     { "space-pi", "% a", 0x400921fb54442d18ULL, 21, 0, " 0x1.921fb54442d18p+1" },
     { "hash-pi", "%#a", 0x400921fb54442d18ULL, 20, 0, "0x1.921fb54442d18p+1" },
     { "hashp0-pi", "%#.0a", 0x400921fb54442d18ULL, 7, 0, "0x2.p+1" },
     { "hash-one", "%#a", 0x3ff0000000000000ULL, 20, 0, "0x1.0000000000000p+0" },
-    { "zero20-pi", "%020a", 0x400921fb54442d18ULL, 20, 0, "0x1.921fb54442d18p+1" },
+    { "zero25-pi", "%025a", 0x400921fb54442d18ULL, 25, 0, "0x000001.921fb54442d18p+1" },
     { "la-pi", "%La", 0x400921fb54442d18ULL, 20, 0, "0x1.921fb54442d18p+1" },
     { "lla-pi", "%la", 0x400921fb54442d18ULL, 20, 0, "0x1.921fb54442d18p+1" },
 };
@@ -97,41 +97,76 @@ static void CheckNarrow(const PA_CASE *row)
     ierr = errno;
     ok(ret == row->Ret, "%s: ret %d, expected %d\n", row->Name, ret, row->Ret);
     ok(ierr == row->Error, "%s: errno %d, expected %d\n", row->Name, ierr, row->Error);
+    if (!memchr(buf, 0, sizeof(buf)))
+    {
+        ok(0, "%s: output not terminated within %u bytes\n", row->Name, (unsigned)sizeof(buf));
+        return;
+    }
     ok(!strcmp(buf, row->Out), "%s: out [%s], expected [%s]\n", row->Name, buf, row->Out);
 }
 
 static void CheckWide(const PA_CASE *row)
 {
     wchar_t wfmt[32];
+    wchar_t wexp[256];
     wchar_t buf[256];
-    char narrow[256];
     int ret;
     int ierr;
     size_t i;
-    int j;
+    size_t n;
 
     for (i = 0; row->Fmt[i]; i++)
         wfmt[i] = (wchar_t)row->Fmt[i];
     wfmt[i] = 0;
+    for (i = 0; row->Out[i]; i++)
+        wexp[i] = (wchar_t)row->Out[i];
+    wexp[i] = 0;
     memset(buf, 0x55, sizeof(buf));
     errno = 0;
     ret = swprintf(buf, 256, wfmt, Bits64(row->Bits));
     ierr = errno;
-    for (j = 0; j < 255 && buf[j]; j++)
-        narrow[j] = (char)buf[j];
-    narrow[j] = 0;
     ok(ret == row->Ret, "%s: ret %d, expected %d\n", row->Name, ret, row->Ret);
     ok(ierr == row->Error, "%s: errno %d, expected %d\n", row->Name, ierr, row->Error);
-    ok(!strcmp(narrow, row->Out), "%s: out [%s], expected [%s]\n", row->Name, narrow, row->Out);
+    for (n = 0; n < 256 && buf[n]; n++)
+        ;
+    if (n == 256)
+    {
+        ok(0, "%s: wide output not terminated within 256 characters\n", row->Name);
+        return;
+    }
+    if (!wcscmp(buf, wexp))
+    {
+        ok(1, "%s: wide out matches\n", row->Name);
+    }
+    else
+    {
+        /* narrowing here serves the failure diagnostic only; the comparison
+           above already judged the wide characters and terminator directly */
+        char narrow[256];
+        size_t j;
+
+        for (j = 0; j < 255 && buf[j]; j++)
+            narrow[j] = (char)buf[j];
+        narrow[j] = 0;
+        ok(0, "%s: wide out [%s], expected [%s]\n", row->Name, narrow, row->Out);
+    }
 }
 
 START_TEST(printfa)
 {
     size_t i;
+    const char *prev;
+    char saved[128];
 
-    setlocale(LC_ALL, "C");
+    /* the pins need the C numeric setting only; scope it and restore the
+       incoming setting so later modules see the state they expect */
+    prev = setlocale(LC_NUMERIC, NULL);
+    strncpy(saved, prev ? prev : "", sizeof(saved) - 1);
+    saved[sizeof(saved) - 1] = 0;
+    setlocale(LC_NUMERIC, "C");
     for (i = 0; i < sizeof(PaCases) / sizeof(PaCases[0]); i++)
         CheckNarrow(&PaCases[i]);
     for (i = 0; i < sizeof(PwCases) / sizeof(PwCases[0]); i++)
         CheckWide(&PwCases[i]);
+    setlocale(LC_NUMERIC, saved);
 }
