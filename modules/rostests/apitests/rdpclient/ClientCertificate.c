@@ -59,6 +59,48 @@ static const char CertificateB[] =
     "qI+8J6yUWOm8DOxHGuo8J4yTkgw+8qJ2QxpCGd51/yxTLOPfR/ro\n"
     "-----END CERTIFICATE-----\n";
 
+static const char CertificateExpired[] =
+    "-----BEGIN CERTIFICATE-----\n"
+    "MIIDAjCCAeqgAwIBAgIUVsXuPJZeAKQL7BsyLEQCOJWH/mQwDQYJKoZIhvcNAQEL\n"
+    "BQAwITEfMB0GA1UEAwwWcmRwY2xpZW50LXRlc3QuaW52YWxpZDAeFw0wMDAxMDEw\n"
+    "MDAwMDBaFw0wMTAxMDEwMDAwMDBaMCExHzAdBgNVBAMMFnJkcGNsaWVudC10ZXN0\n"
+    "LmludmFsaWQwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQCrEoAP/2iY\n"
+    "udzWqqCU3ONoP3qqRxuYNQpmHiFeT5hghPcOPYfMrzCLI5Z3NvgKIMSQ0pywpRKi\n"
+    "iGmdk0tI0drsilTH0j/FQmlBXGvKwubASkESWIrHaR2WOyJd7oV0SS9ijBCnZoKV\n"
+    "eR4MqMDMLkb1u2+W4HnflYsaiNgMIHv3bHaYcNj0TlPgNsDFFWyXAfBUWTsQfJhm\n"
+    "GVXEafZlTkI47XqEgU7wb2ms/67gctybldVHdQhZUUocnA78NPSzyr3cTaRxEp0h\n"
+    "z3L4p/Qkz0lQNle2TarLcM9wshXbLX1+JDQxVEXhvHdmWr2trYXXEyWO3t6jGdlL\n"
+    "s86WLMrglt07AgMBAAGjMjAwMB0GA1UdDgQWBBSA4TOkuwyCkHBuHNACu8SDJ9sT\n"
+    "sjAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBAQA2YGwpotRtwYdc\n"
+    "L1P1XG9jVhgxVcc4SjUEeITXAcF7SEkLalKx6kwS8Cgo/m6ABMSjcNHegqYjdaNF\n"
+    "Xxkf62oEnzEMQkS78YQENlELFvOzCVdbl+co542/KUxdAkH8S2tfbP7qqVhv/iX9\n"
+    "/oiqjvwl9U34M7x/fSdH6y5rWmUMBhA6z+O/yq4PbrtLmQXqxMA562ad/0FoXti3\n"
+    "vNQZK8knm7A0OZt+pMMCYicSI1Gc5NY3GMp2XCVC9THlstaJzj3tarY3SxzjU5wr\n"
+    "xauZ0mv5u345pWu6sC5vYVY1aMZ0HNVvbWtgzYbajUUEw5wXVqYSmR8pcKa+IfoQ\n"
+    "fQivesQD\n"
+    "-----END CERTIFICATE-----\n";
+
+static const char CertificateFuture[] =
+    "-----BEGIN CERTIFICATE-----\n"
+    "MIIDBjCCAe6gAwIBAgIUZVoZIVQxjPziVT3gYu3M0hADSMAwDQYJKoZIhvcNAQEL\n"
+    "BQAwITEfMB0GA1UEAwwWcmRwY2xpZW50LXRlc3QuaW52YWxpZDAiGA8yMDkwMDEw\n"
+    "MTAwMDAwMFoYDzIwOTEwMTAxMDAwMDAwWjAhMR8wHQYDVQQDDBZyZHBjbGllbnQt\n"
+    "dGVzdC5pbnZhbGlkMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnefy\n"
+    "hf7wGam5/cYF39T+mfEzUaHN3YYkpKScQLtLCd0TpFcfK1Pq/3XT+aH1WKa+S+l+\n"
+    "YpQ2FkhYgPQX5PtLNoRaCxSkT02RNGTj5Vnp8sqdRmlBxNag7BxEyc/elHDVLNRM\n"
+    "aB/mJn99MXtdBC/pIsSygzvb7ZKV53rcZ4WGwDbVqiap4uvCA8+yoWUgLM1KocYP\n"
+    "eDq1B8rVw4DUre2ANcJ5mAR4qvpgn5zDVaLEDOYhhD+9cVpYq0mynX/oQuJ5pSDN\n"
+    "h/7UlZ3anL5EGmpS04OatAn+gfzhQlAYfX1dndIc0XYmzbY8pGyH5pYBSlXNsy5y\n"
+    "I3/TWsi96FP2uVWF0wIDAQABozIwMDAdBgNVHQ4EFgQUU/hez/njTbigLnSBTzZo\n"
+    "8y4lblMwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAa8AyFWGn\n"
+    "tRYkhjUp72ljy+vDqcnHhF3NKaFydo5ccHlW7NxLTxbqmP8LP4BpnWeDkkerBxb6\n"
+    "pmEcSSisNNTdjAOlQm57gZ7qH/hu9Y6auJJa+/LrBzrWvbWAnDKp+xdIzuMfGSYr\n"
+    "EDjH3Cy0cC7x2IhLU5xhRb4cuNlDoeghp9MVeggQJW4O0DiYj4gklz3DX72qiQkM\n"
+    "bSC+QRHksRoCK0jlgKqDlnA+KYngLnzqQSw53veJ/CH59mg3MEy1CiwXIyMSdYfz\n"
+    "or3SohrlO+44eArGJjD4DL8N7CjCn/I39fcaL/O/3odjDRLqjWxBVE5XV7METJ/d\n"
+    "x1tklhTGwmEmsA==\n"
+    "-----END CERTIFICATE-----\n";
+
 typedef enum ACTION
 {
     ActionCancel,
@@ -76,7 +118,9 @@ typedef struct SEEN
     WCHAR Host[128];
     WCHAR Name[128];
     WCHAR Error[256];
+    WCHAR Error2[256];
     WCHAR Question[256];
+    BOOL Error2Visible;
     BOOL HostVisible;
     BOOL RememberVisible;
     BOOL YesVisible;
@@ -116,7 +160,9 @@ static void Record(HWND window)
     GetDlgItemTextW(window, IDC_CERT_HOST, Seen.Host, ARRAYSIZE(Seen.Host));
     GetDlgItemTextW(window, IDC_CERT_NAME, Seen.Name, ARRAYSIZE(Seen.Name));
     GetDlgItemTextW(window, IDC_CERT_ERROR, Seen.Error, ARRAYSIZE(Seen.Error));
+    GetDlgItemTextW(window, IDC_CERT_ERROR2, Seen.Error2, ARRAYSIZE(Seen.Error2));
     GetDlgItemTextW(window, IDC_CERT_QUESTION, Seen.Question, ARRAYSIZE(Seen.Question));
+    Seen.Error2Visible = GetDlgItem(window, IDC_CERT_ERROR2) && Visible(window, IDC_CERT_ERROR2);
     Seen.HostVisible = Visible(window, IDC_CERT_HOST);
     Seen.RememberVisible = Visible(window, IDC_CERT_REMEMBER);
     Seen.YesVisible = Visible(window, IDYES);
@@ -268,6 +314,7 @@ static void TestPrompt(const BYTE *der, DWORD size)
     untrusted = Seen;
     ExpectString(untrusted.Error, IDS_CERT_UNTRUSTED);
     ok(!wcscmp(untrusted.Name, L"rdpclient-test.invalid"), "The certificate name is %ls\n", untrusted.Name);
+    ok(!untrusted.Error2Visible, "A second error is shown for a certificate in its validity period\n");
     ok(!untrusted.HostVisible, "The requested computer is shown without a name mismatch\n");
     ok(untrusted.RememberVisible && untrusted.YesVisible && untrusted.NoVisible && !untrusted.OkVisible,
        "The buttons are %d %d %d %d\n", untrusted.RememberVisible, untrusted.YesVisible, untrusted.NoVisible,
@@ -306,6 +353,33 @@ static void TestPrompt(const BYTE *der, DWORD size)
     ok(!Seen.RememberVisible && !Seen.YesVisible && !Seen.NoVisible && Seen.OkVisible,
        "The refusal buttons are %d %d %d %d\n", Seen.RememberVisible, Seen.YesVisible, Seen.NoVisible, Seen.OkVisible);
     ok(LOWORD(Seen.DefaultId) == IDOK, "The default button is %u\n", LOWORD(Seen.DefaultId));
+}
+
+static void TestTime(const char *pem)
+{
+    SEEN time;
+    RDPCLIENT_CERT_ANSWER answer;
+    DWORD size;
+    BYTE *der = Der(pem, &size);
+    ok(der != NULL, "Cannot decode the certificate\n");
+    if (!der)
+        return;
+    ok(RdpClientCertificatePolicy(der, size, TEST_HOST) == (DWORD)CERT_E_UNTRUSTEDROOT,
+       "A self-signed certificate out of its validity period gives 0x%08lx\n",
+       RdpClientCertificatePolicy(der, size, TEST_HOST));
+    Expect(ActionYes);
+    answer = RdpClientCertificatePrompt(GetModuleHandleW(NULL), NULL, TEST_HOST, der, size,
+                                        (DWORD)CERT_E_UNTRUSTEDROOT, FALSE);
+    ok(answer == RdpClientCertAccept, "Yes returned %d\n", answer);
+    ok(Seen.Shown == 1, "The dialog was shown %ld times\n", Seen.Shown);
+    time = Seen;
+    ExpectString(time.Error, IDS_CERT_TIME);
+    ok(time.Error2Visible, "The second error is hidden\n");
+    ExpectString(time.Error2, IDS_CERT_UNTRUSTED);
+    ok(!time.RememberVisible, "The dialog offers to remember a certificate out of its validity period\n");
+    ok(time.YesVisible && time.NoVisible && !time.OkVisible, "The buttons are %d %d %d\n", time.YesVisible,
+       time.NoVisible, time.OkVisible);
+    free(der);
 }
 
 static rdpContext *NewContext(void)
@@ -403,6 +477,8 @@ START_TEST(ClientCertificate)
         TestPolicy(der, size);
         TestStore(der, size, other, otherSize);
         TestPrompt(der, size);
+        TestTime(CertificateExpired);
+        TestTime(CertificateFuture);
         TestCallback(der, size);
     }
     BannerHooksStop();

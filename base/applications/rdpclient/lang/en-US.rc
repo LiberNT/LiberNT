@@ -176,7 +176,7 @@ BEGIN
     PUSHBUTTON "Cancel", IDCANCEL, 180, 214, 52, 14
 END
 
-IDD_CERTIFICATE DIALOGEX 0, 0, 300, 254
+IDD_CERTIFICATE DIALOGEX 0, 0, 300, 274
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Remote Desktop Connection"
 FONT 8, "MS Shell Dlg"
@@ -191,16 +191,18 @@ BEGIN
     CONTROL "", IDC_CERT_NAME_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 98, 16, 16
     LTEXT "Name in the certificate from the remote computer:", IDC_CERT_NAME_LABEL, 34, 98, 250, 8, SS_NOPREFIX
     LTEXT "", IDC_CERT_NAME, 34, 108, 250, 8, SS_NOPREFIX | SS_ENDELLIPSIS
-    GROUPBOX "Certificate errors", -1, 8, 134, 284, 58
+    GROUPBOX "Certificate errors", -1, 8, 134, 284, 78
     LTEXT "The following errors were encountered while validating the remote computer's certificate:", -1, 16, 146, 268, 16, SS_NOPREFIX
     CONTROL "", IDC_CERT_ERROR_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 166, 14, 14
     LTEXT "", IDC_CERT_ERROR, 34, 168, 250, 18, SS_NOPREFIX
-    LTEXT "Do you want to connect despite these certificate errors?", IDC_CERT_QUESTION, 8, 198, 284, 8, SS_NOPREFIX
-    AUTOCHECKBOX "&Don't ask me again for connections to this computer", IDC_CERT_REMEMBER, 8, 212, 284, 10
-    PUSHBUTTON "&View certificate...", IDC_CERT_VIEW, 8, 232, 80, 14
-    PUSHBUTTON "&Yes", IDYES, 172, 232, 56, 14
-    DEFPUSHBUTTON "&No", IDNO, 236, 232, 56, 14
-    PUSHBUTTON "OK", IDOK, 236, 232, 56, 14
+    CONTROL "", IDC_CERT_ERROR2_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 186, 14, 14
+    LTEXT "", IDC_CERT_ERROR2, 34, 188, 250, 18, SS_NOPREFIX
+    LTEXT "Do you want to connect despite these certificate errors?", IDC_CERT_QUESTION, 8, 218, 284, 8, SS_NOPREFIX
+    AUTOCHECKBOX "&Don't ask me again for connections to this computer", IDC_CERT_REMEMBER, 8, 232, 284, 10
+    PUSHBUTTON "&View certificate...", IDC_CERT_VIEW, 8, 252, 80, 14
+    PUSHBUTTON "&Yes", IDYES, 172, 252, 56, 14
+    DEFPUSHBUTTON "&No", IDNO, 236, 252, 56, 14
+    PUSHBUTTON "OK", IDOK, 236, 252, 56, 14
 END
 
 IDD_PUBLISHER DIALOGEX 0, 0, 360, 269
@@ -351,4 +353,5 @@ BEGIN
     IDS_CERT_UNTRUSTED "The certificate is not from a trusted certifying authority."
     IDS_CERT_NAME_INVALID "The server name on the certificate is incorrect."
     IDS_CERT_CANNOT_CONTINUE "You cannot continue without authentication."
+    IDS_CERT_TIME "The certificate has expired or is not yet valid."
 END

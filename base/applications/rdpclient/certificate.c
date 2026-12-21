@@ -30,7 +30,8 @@ typedef struct CERT_PROMPT
     PCCERT_CONTEXT Certificate;
     DWORD Error;
     BOOL Refuse;
-    HICON Icons[4];
+    BOOL TimeInvalid;
+    HICON Icons[5];
 } CERT_PROMPT;
 
 static WCHAR *Wide(const char *text)
@@ -71,10 +72,31 @@ static BOOL Hash(const BYTE *der, size_t size, BYTE *hash)
     return winpr_Digest(WINPR_MD_SHA256, der, size, hash, CERT_HASH_SIZE);
 }
 
-DWORD RdpClientCertificatePolicy(const BYTE *der, size_t size, const char *host)
+static DWORD GetChain(PCCERT_CONTEXT certificate, PCCERT_CHAIN_CONTEXT *chain)
 {
     LPSTR usage = szOID_PKIX_KP_SERVER_AUTH;
     CERT_CHAIN_PARA chainPara;
+    DWORD error;
+    assert(certificate);
+    assert(chain);
+    *chain = NULL;
+    ZeroMemory(&chainPara, sizeof(chainPara));
+    chainPara.cbSize = sizeof(chainPara);
+    chainPara.RequestedUsage.dwType = USAGE_MATCH_TYPE_AND;
+    chainPara.RequestedUsage.Usage.cUsageIdentifier = 1;
+    chainPara.RequestedUsage.Usage.rgpszUsageIdentifier = &usage;
+    if (CertGetCertificateChain(HCCE_LOCAL_MACHINE, certificate, NULL, certificate->hCertStore, &chainPara, 0, NULL,
+                                chain))
+    {
+        assert(*chain);
+        return ERROR_SUCCESS;
+    }
+    error = GetLastError();
+    return error == ERROR_SUCCESS ? (DWORD)TRUST_E_FAIL : error;
+}
+
+DWORD RdpClientCertificatePolicy(const BYTE *der, size_t size, const char *host)
+{
     SSL_EXTRA_CERT_CHAIN_POLICY_PARA ssl;
     CERT_CHAIN_POLICY_PARA policy;
     CERT_CHAIN_POLICY_STATUS status;
@@ -89,22 +111,9 @@ DWORD RdpClientCertificatePolicy(const BYTE *der, size_t size, const char *host)
     certificate = CertCreateCertificateContext(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, der, (DWORD)size);
     if (!certificate)
         return (DWORD)CRYPT_E_BAD_ENCODE;
-    ZeroMemory(&chainPara, sizeof(chainPara));
-    chainPara.cbSize = sizeof(chainPara);
-    chainPara.RequestedUsage.dwType = USAGE_MATCH_TYPE_AND;
-    chainPara.RequestedUsage.Usage.cUsageIdentifier = 1;
-    chainPara.RequestedUsage.Usage.rgpszUsageIdentifier = &usage;
     server = Wide(host);
-    if (!server)
-        error = ERROR_OUTOFMEMORY;
-    else if (!CertGetCertificateChain(HCCE_LOCAL_MACHINE, certificate, NULL, certificate->hCertStore, &chainPara, 0,
-                                      NULL, &chain))
-    {
-        error = GetLastError();
-        if (error == ERROR_SUCCESS)
-            error = (DWORD)TRUST_E_FAIL;
-    }
-    else
+    error = server ? GetChain(certificate, &chain) : ERROR_OUTOFMEMORY;
+    if (error == ERROR_SUCCESS)
     {
         ZeroMemory(&ssl, sizeof(ssl));
         ssl.cbSize = sizeof(ssl);
@@ -203,25 +212,42 @@ static void SetString(HWND window, CERT_PROMPT *prompt, int id, UINT string)
         SetDlgItemTextW(window, id, text);
 }
 
-static void SetErrorText(HWND window, CERT_PROMPT *prompt)
+static void SetErrorText(HWND window, CERT_PROMPT *prompt, int id)
 {
     WCHAR *message = NULL;
     WCHAR text[32];
     if (prompt->Error == (DWORD)CERT_E_UNTRUSTEDROOT)
-        SetString(window, prompt, IDC_CERT_ERROR, IDS_CERT_UNTRUSTED);
+        SetString(window, prompt, id, IDS_CERT_UNTRUSTED);
     else if (prompt->Error == (DWORD)CERT_E_CN_NO_MATCH)
-        SetString(window, prompt, IDC_CERT_ERROR, IDS_CERT_NAME_INVALID);
+        SetString(window, prompt, id, IDS_CERT_NAME_INVALID);
     else if (FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
                             NULL, prompt->Error, 0, (LPWSTR)&message, 0, NULL) && message)
     {
-        SetDlgItemTextW(window, IDC_CERT_ERROR, message);
+        SetDlgItemTextW(window, id, message);
         LocalFree(message);
     }
     else
     {
         _snwprintf(text, ARRAYSIZE(text), L"0x%08lX", prompt->Error);
         text[ARRAYSIZE(text) - 1] = L'\0';
-        SetDlgItemTextW(window, IDC_CERT_ERROR, text);
+        SetDlgItemTextW(window, id, text);
+    }
+}
+
+static void SetErrors(HWND window, CERT_PROMPT *prompt)
+{
+    if (prompt->TimeInvalid)
+        SetString(window, prompt, IDC_CERT_ERROR, IDS_CERT_TIME);
+    else
+        SetErrorText(window, prompt, IDC_CERT_ERROR);
+    if (prompt->TimeInvalid && prompt->Error != (DWORD)CERT_E_EXPIRED)
+        SetErrorText(window, prompt, IDC_CERT_ERROR2);
+    else
+    {
+        Hide(window, IDC_CERT_ERROR2_ICON);
+        Hide(window, IDC_CERT_ERROR2);
+        Collapse(window, ChildTop(window, IDC_CERT_ERROR2_ICON),
+                 ChildTop(window, IDC_CERT_ERROR2_ICON) - ChildTop(window, IDC_CERT_ERROR_ICON));
     }
 }
 
@@ -251,12 +277,13 @@ static void InitPrompt(HWND window, CERT_PROMPT *prompt)
     SetIcon(window, prompt, 1, IDC_CERT_HOST_ICON, L"desktop_20_regular", 20);
     SetIcon(window, prompt, 2, IDC_CERT_NAME_ICON, L"certificate_20_regular", 20);
     SetIcon(window, prompt, 3, IDC_CERT_ERROR_ICON, L"warning_16_regular", 16);
+    SetIcon(window, prompt, 4, IDC_CERT_ERROR2_ICON, L"warning_16_regular", 16);
     if (host)
         SetDlgItemTextW(window, IDC_CERT_HOST, host);
     free(host);
     if (CertGetNameStringW(prompt->Certificate, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, NULL, name, ARRAYSIZE(name)) > 1)
         SetDlgItemTextW(window, IDC_CERT_NAME, name);
-    SetErrorText(window, prompt);
+    SetErrors(window, prompt);
     if (prompt->Error == (DWORD)CERT_E_CN_NO_MATCH)
         SetString(window, prompt, IDC_CERT_GROUP, IDS_CERT_MISMATCH);
     else
@@ -280,6 +307,12 @@ static void InitPrompt(HWND window, CERT_PROMPT *prompt)
     }
     else
     {
+        if (prompt->TimeInvalid)
+        {
+            Hide(window, IDC_CERT_REMEMBER);
+            Collapse(window, ChildTop(window, IDC_CERT_VIEW),
+                     ChildTop(window, IDC_CERT_VIEW) - ChildTop(window, IDC_CERT_REMEMBER));
+        }
         Hide(window, IDOK);
         SendMessageW(window, WM_NEXTDLGCTL, (WPARAM)GetDlgItem(window, IDNO), TRUE);
     }
@@ -385,6 +418,7 @@ RDPCLIENT_CERT_ANSWER RdpClientCertificatePrompt(HINSTANCE instance, HWND owner,
                                                  size_t size, DWORD error, BOOL refuse)
 {
     CERT_PROMPT prompt;
+    PCCERT_CHAIN_CONTEXT chain;
     INT_PTR result = -1;
     UINT i;
     assert(host);
@@ -400,6 +434,11 @@ RDPCLIENT_CERT_ANSWER RdpClientCertificatePrompt(HINSTANCE instance, HWND owner,
     prompt.Certificate = CertCreateCertificateContext(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, der, (DWORD)size);
     if (!prompt.Certificate)
         return RdpClientCertRefuse;
+    if (GetChain(prompt.Certificate, &chain) == ERROR_SUCCESS)
+    {
+        prompt.TimeInvalid = (chain->TrustStatus.dwErrorStatus & CERT_TRUST_IS_NOT_TIME_VALID) != 0;
+        CertFreeCertificateChain(chain);
+    }
     if (RdpClientGlyphsStart())
     {
         result = DialogBoxParamW(instance, MAKEINTRESOURCEW(IDD_CERTIFICATE), owner, PromptProc, (LPARAM)&prompt);
