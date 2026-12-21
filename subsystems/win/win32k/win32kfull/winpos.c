@@ -1019,6 +1019,42 @@ W32kGetWindowPlacementLocked(
     Placement->rcNormalPosition = Window->NormalRect;
 }
 
+/* The placement of a top-level window that is no tool window is in the work area coordinates of the monitor of its normal position */
+static
+BOOLEAN
+W32kPlacementWorkOrigin(
+    _In_ PW32K_WINDOW Window,
+    _In_ const RECT *Normal,
+    _Out_ PPOINT Origin)
+{
+    RECT Monitor;
+    RECT Work;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Origin->x = 0;
+    Origin->y = 0;
+    if ((Window->Flags & W32K_WINDOW_DESKTOP) || (Window->Style & WS_CHILD) || (Window->ExStyle & WS_EX_TOOLWINDOW))
+        return FALSE;
+    W32kGetMonitorRectsLocked(Normal, MONITOR_DEFAULTTONEAREST, &Monitor, &Work);
+    Origin->x = Work.left;
+    Origin->y = Work.top;
+    return TRUE;
+}
+
+static
+VOID
+W32kPlacementPointMove(
+    _Inout_ PPOINT Point,
+    _In_ LONG Dx,
+    _In_ LONG Dy)
+{
+    if (Point->x == -1 && Point->y == -1)
+        return;
+    Point->x += Dx;
+    Point->y += Dy;
+}
+
 static
 VOID
 W32kMakeRectOnScreen(
@@ -1743,6 +1779,7 @@ NtUserGetWindowPlacement(
 {
     WINDOWPLACEMENT Placement;
     PW32K_WINDOW Window;
+    POINT Origin;
     NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE();
@@ -1756,6 +1793,14 @@ NtUserGetWindowPlacement(
         return FALSE;
     }
     W32kGetWindowPlacementLocked(Window, &Placement);
+    if (W32kPlacementWorkOrigin(Window, &Placement.rcNormalPosition, &Origin))
+    {
+        W32kPlacementPointMove(&Placement.ptMinPosition, -Origin.x, -Origin.y);
+        /* The maximized position of a maximized window stays in screen coordinates */
+        if (!(Window->Style & WS_MAXIMIZE))
+            W32kPlacementPointMove(&Placement.ptMaxPosition, -Origin.x, -Origin.y);
+        W32kOffsetRect(&Placement.rcNormalPosition, -Origin.x, -Origin.y);
+    }
     W32kLeaveUser();
 
     _SEH2_TRY
@@ -1780,12 +1825,14 @@ static
 BOOL
 W32kSetWindowPlacementService(
     _In_ HWND Handle,
-    _In_ const WINDOWPLACEMENT *Placement,
-    _In_ UINT Place)
+    _Inout_ WINDOWPLACEMENT *Placement,
+    _In_ UINT Place,
+    _In_ BOOLEAN WorkArea)
 {
     W32K_THREAD_LOCK WindowLock;
     PW32K_WINDOW Window;
     BOOLEAN Done;
+    POINT Origin;
 
     W32kEnterUserExclusive();
     Window = W32kValidateWindow(Handle);
@@ -1794,6 +1841,12 @@ W32kSetWindowPlacementService(
         W32kLeaveUser();
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
+    }
+    if (WorkArea && W32kPlacementWorkOrigin(Window, &Placement->rcNormalPosition, &Origin))
+    {
+        W32kPlacementPointMove(&Placement->ptMinPosition, Origin.x, Origin.y);
+        W32kPlacementPointMove(&Placement->ptMaxPosition, Origin.x, Origin.y);
+        W32kOffsetRect(&Placement->rcNormalPosition, Origin.x, Origin.y);
     }
     W32kThreadLock(Window, &WindowLock);
     Done = W32kSetWindowPlacementLocked(Window, Placement, Place);
@@ -1838,7 +1891,7 @@ NtUserSetWindowPlacement(
     }
     if (Placement.flags & WPF_SETMINPOSITION)
         Place |= W32K_PLACE_MIN;
-    return W32kSetWindowPlacementService(Handle, &Placement, Place);
+    return W32kSetWindowPlacementService(Handle, &Placement, Place, TRUE);
 }
 
 BOOL
@@ -1884,7 +1937,7 @@ NtUserSetInternalWindowPos(
         W32kSetLastNtError(Status);
         return FALSE;
     }
-    return W32kSetWindowPlacementService(Handle, &Placement, Place);
+    return W32kSetWindowPlacementService(Handle, &Placement, Place, FALSE);
 }
 
 VOID
