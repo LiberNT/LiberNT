@@ -712,6 +712,7 @@ typedef struct _CFG_CALL_TARGET_INFO {
 #define IMAGE_FILE_MACHINE_POWERPCFP  0x1f1
 #define IMAGE_FILE_MACHINE_R4000      0x166
 #define IMAGE_FILE_MACHINE_RISCV64    0x5064
+#define IMAGE_FILE_MACHINE_LOONGARCH64 0x6264
 #define IMAGE_FILE_MACHINE_SH3        0x1a2
 #define IMAGE_FILE_MACHINE_SH3E       0x01a4
 #define IMAGE_FILE_MACHINE_SH3DSP     0x1a3
@@ -2638,6 +2639,8 @@ typedef struct _DISPATCHER_CONTEXT {
 } DISPATCHER_CONTEXT, *PDISPATCHER_CONTEXT;
 #elif defined(_M_RISCV64)
 $include(riscv64/ketypes.h)
+#elif defined(_M_LOONGARCH64)
+$include(loongarch64/ketypes.h)
 #else
 #error "undefined processor type"
 #endif
@@ -5710,6 +5713,19 @@ FORCEINLINE PVOID GetCurrentFiber(VOID)
     return ((PNT_TIB)NtCurrentTeb())->FiberData;
 #endif
 }
+#elif defined(_M_LOONGARCH64)
+FORCEINLINE struct _TEB * NtCurrentTeb(VOID)
+{
+    return (struct _TEB *)__builtin_thread_pointer();
+}
+FORCEINLINE PVOID GetCurrentFiber(VOID)
+{
+#ifdef NONAMELESSUNION
+    return ((PNT_TIB)NtCurrentTeb())->DUMMYUNIONNAME.FiberData;
+#else
+    return ((PNT_TIB)NtCurrentTeb())->FiberData;
+#endif
+}
 #else
 #error Unknown architecture
 #endif
@@ -5745,6 +5761,15 @@ DbgRaiseAssertionFailure(VOID)
 FORCEINLINE VOID YieldProcessor(VOID)
 {
     /* Do not require Zihintpause on the RV64GC baseline. */
+    __asm__ __volatile__("nop" ::: "memory");
+}
+#endif
+#define DbgRaiseAssertionFailure() __debugbreak()
+#elif defined(_M_LOONGARCH64)
+#ifndef _LOONGARCH64_YIELD_PROCESSOR_DEFINED
+#define _LOONGARCH64_YIELD_PROCESSOR_DEFINED
+FORCEINLINE VOID YieldProcessor(VOID)
+{
     __asm__ __volatile__("nop" ::: "memory");
 }
 #endif
