@@ -12,6 +12,7 @@
 
 #define ADO_E_INVALID_ARGUMENT ((HRESULT)0x800a0bb9)
 #define ADO_E_ITEM_NOT_FOUND ((HRESULT)0x800a0cc1)
+#define ADO_E_INVALID_PARAM_INFO ((HRESULT)0x800a0e7c)
 
 static const CLSID CLSID_Command = {0x00000507, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 
@@ -308,6 +309,31 @@ TestDelete(IDispatch *Collection)
 }
 
 static void
+TestAppend(IDispatch *Command, IDispatch *Collection)
+{
+    static const struct { LONG Type, Size; HRESULT Status; } Cases[] = {
+        {0, 0, ADO_E_INVALID_PARAM_INFO}, {3, 0, S_OK}, {8, 0, S_OK},
+        {128, 0, ADO_E_INVALID_PARAM_INFO}, {129, 0, ADO_E_INVALID_PARAM_INFO},
+        {130, 0, ADO_E_INVALID_PARAM_INFO}, {202, 0, ADO_E_INVALID_PARAM_INFO},
+        {202, -1, S_OK}, {201, -2, S_OK}, {204, 8, S_OK}, {0x2003, 0, S_OK},
+    };
+    VARIANT Parameter;
+    LONG Count = 0;
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); ++i)
+    {
+        CreateNamedParameter(Command, L"Extra", 1, Cases[i].Type, Cases[i].Size, &Parameter, S_OK);
+        if (V_VT(&Parameter) == VT_DISPATCH && V_DISPATCH(&Parameter))
+            Invoke(Collection, L"Append", DISPATCH_METHOD, &Parameter, 1, NULL, Cases[i].Status);
+        if (SUCCEEDED(Cases[i].Status))
+            ++Count;
+        CheckLong(Collection, L"Count", Count);
+        VariantClear(&Parameter);
+    }
+}
+
+static void
 TestCollection(IDispatch *Command)
 {
     static const PCWSTR Names[] = {L"Alpha", L"Beta", L"alpha"};
@@ -335,6 +361,7 @@ TestCollection(IDispatch *Command)
         CheckNamedItem(Collection, L"0", NULL);
         CheckNamedItem(Collection, L"missing", NULL);
         TestDelete(Collection);
+        TestAppend(Command, Collection);
     }
     VariantClear(&Result);
 }

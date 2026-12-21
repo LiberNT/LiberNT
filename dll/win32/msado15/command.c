@@ -35,7 +35,7 @@ struct param_item
 {
     struct list entry;
 
-    IDispatch *param;
+    _Parameter *param;
 };
 
 struct command
@@ -200,22 +200,68 @@ static HRESULT WINAPI parameters_Refresh(Parameters *iface)
     return E_NOTIMPL;
 }
 
-static HRESULT WINAPI parameters_Append(Parameters *iface, IDispatch *object)
+static HRESULT validate_parameter_for_append(_Parameter *parameter)
 {
-    struct command *command = impl_from_Parameters( iface );
-    struct param_item *param;
+    ADO_LONGPTR size;
+    DataTypeEnum type;
+    HRESULT hr;
 
-    TRACE( "%p, %p\n", iface, object);
+    hr = _Parameter_get_Type(parameter, &type);
+    if (FAILED(hr))
+        return hr;
 
-    if (!(param = calloc(1, sizeof(*param))))
-        return E_OUTOFMEMORY;
-    param->param = object;
-    IDispatch_AddRef(object);
-
-    list_add_tail(&command->parameters, &param->entry);
-    return S_OK;
+    switch (type)
+    {
+    case adEmpty:
+        return MAKE_ADO_HRESULT(adErrInvalidParamInfo);
+    case adBinary:
+    case adChar:
+    case adWChar:
+    case adVarChar:
+    case adLongVarChar:
+    case adVarWChar:
+    case adLongVarWChar:
+    case adVarBinary:
+    case adLongVarBinary:
+        hr = _Parameter_get_Size(parameter, &size);
+        if (SUCCEEDED(hr) && !size)
+            return MAKE_ADO_HRESULT(adErrInvalidParamInfo);
+        return hr;
+    default:
+        return S_OK;
+    }
 }
 
+static HRESULT WINAPI parameters_Append(Parameters *iface, IDispatch *object)
+{
+    struct command *command = impl_from_Parameters(iface);
+    struct param_item *item;
+    _Parameter *parameter;
+    HRESULT hr;
+
+    TRACE("%p, %p\n", iface, object);
+    if (!object)
+        return MAKE_ADO_HRESULT(adErrInvalidArgument);
+
+    hr = IDispatch_QueryInterface(object, &IID__Parameter, (void **)&parameter);
+    if (FAILED(hr))
+        return hr;
+
+    hr = validate_parameter_for_append(parameter);
+    if (SUCCEEDED(hr))
+    {
+        item = malloc(sizeof(*item));
+        if (item)
+        {
+            item->param = parameter;
+            list_add_tail(&command->parameters, &item->entry);
+            return S_OK;
+        }
+        hr = E_OUTOFMEMORY;
+    }
+    _Parameter_Release(parameter);
+    return hr;
+}
 
 static struct param_item *parameters_find_ordinal(struct command *command, VARIANT *index)
 {
@@ -265,17 +311,13 @@ static struct param_item *parameters_find_item(struct command *command, VARIANT 
 
     LIST_FOR_EACH_ENTRY_REV(item, &command->parameters, struct param_item, entry)
     {
-        _Parameter *parameter;
         BSTR name = NULL;
         BOOL match = FALSE;
 
-        if (FAILED(IDispatch_QueryInterface(item->param, &IID__Parameter, (void **)&parameter)))
-            continue;
-        if (SUCCEEDED(_Parameter_get_Name(parameter, &name)))
+        if (SUCCEEDED(_Parameter_get_Name(item->param, &name)))
             match = CompareStringOrdinal(name ? name : L"", SysStringLen(name),
                                          wanted ? wanted : L"", SysStringLen(wanted), TRUE) == CSTR_EQUAL;
         SysFreeString(name);
-        _Parameter_Release(parameter);
         if (match)
             return item;
     }
@@ -293,7 +335,7 @@ static HRESULT WINAPI parameters_Delete(Parameters *iface, VARIANT index)
         return MAKE_ADO_HRESULT(adErrItemNotFound);
 
     list_remove(&item->entry);
-    IDispatch_Release(item->param);
+    _Parameter_Release(item->param);
     free(item);
     return S_OK;
 }
@@ -312,7 +354,9 @@ static HRESULT WINAPI parameters_get_Item(Parameters *iface, VARIANT index, _Par
     if (!item)
         return MAKE_ADO_HRESULT(adErrItemNotFound);
 
-    return IDispatch_QueryInterface(item->param, &IID__Parameter, (void **)object);
+    *object = item->param;
+    _Parameter_AddRef(*object);
+    return S_OK;
 }
 
 static const struct ParametersVtbl parameters_vtbl =
@@ -380,8 +424,7 @@ static ULONG WINAPI command_Release( _Command *iface )
         LIST_FOR_EACH_ENTRY_SAFE(para, para2, &command->parameters, struct param_item, entry)
         {
             list_remove(&para->entry);
-            if (para->param)
-                IDispatch_Release(para->param);
+            _Parameter_Release(para->param);
             free(para);
         }
 
