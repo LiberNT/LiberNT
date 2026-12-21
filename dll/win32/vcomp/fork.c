@@ -165,6 +165,50 @@ __ASM_GLOBAL_FUNC( _vcomp_fork_call_wrapper,
                    "ldp x29, x30, [SP], #16\n\t"
                    "ret" )
 
+#elif defined __loongarch__ && __loongarch_grlen == 64
+
+__ASM_GLOBAL_FUNC( _vcomp_fork_call_wrapper,
+                   "move $t0, $a0\n\t"
+                   "move $t1, $a1\n\t"
+                   "move $t2, $a2\n\t"
+                   "blez $t1, 2f\n\t"
+                   ".irp reg, $a0, $a1, $a2, $a3, $a4, $a5, $a6, $a7\n\t"
+                   "ld.d \\reg, $t2, 0\n\t"
+                   "addi.d $t1, $t1, -1\n\t"
+                   "beqz $t1, 2f\n\t"
+                   "addi.d $t2, $t2, 8\n\t"
+                   ".endr\n\t"
+                   "addi.d $sp, $sp, -16\n\t"
+                   __ASM_CFI(".cfi_def_cfa_offset 16\n\t")
+                   "st.d $ra, $sp, 8\n\t"
+                   __ASM_CFI(".cfi_offset 1, -8\n\t")
+                   "st.d $fp, $sp, 0\n\t"
+                   __ASM_CFI(".cfi_offset 22, -16\n\t")
+                   "move $fp, $sp\n\t"
+                   __ASM_CFI(".cfi_def_cfa_register 22\n\t")
+                   "addi.d $t3, $t1, 1\n\t"
+                   "srli.d $t3, $t3, 1\n\t"
+                   "slli.d $t3, $t3, 4\n\t"
+                   "sub.d $sp, $sp, $t3\n\t"
+                   "move $t3, $sp\n"
+                   "1:\tld.d $t4, $t2, 0\n\t"
+                   "st.d $t4, $t3, 0\n\t"
+                   "addi.d $t2, $t2, 8\n\t"
+                   "addi.d $t3, $t3, 8\n\t"
+                   "addi.d $t1, $t1, -1\n\t"
+                   "bnez $t1, 1b\n\t"
+                   "jirl $ra, $t0, 0\n\t"
+                   "move $sp, $fp\n\t"
+                   __ASM_CFI(".cfi_def_cfa_register 3\n\t")
+                   "ld.d $fp, $sp, 0\n\t"
+                   __ASM_CFI(".cfi_restore 22\n\t")
+                   "ld.d $ra, $sp, 8\n\t"
+                   __ASM_CFI(".cfi_restore 1\n\t")
+                   "addi.d $sp, $sp, 16\n\t"
+                   __ASM_CFI(".cfi_def_cfa_offset 0\n\t")
+                   "jr $ra\n"
+                   "2:\tjr $t0" )
+
 #elif defined __riscv && __riscv_xlen == 64
 
 __ASM_GLOBAL_FUNC( _vcomp_fork_call_wrapper,

@@ -229,6 +229,40 @@ __ASM_GLOBAL_FUNC( call_stubless_func,
     "b.w call_stubless_func\n" \
     "1:\t.long "#num"\n\t"
 
+#elif defined(__loongarch64)
+__ASM_GLOBAL_FUNC( call_stubless_func,
+                   "addi.d $sp, $sp, -144\n\t"
+                   "st.d $ra, $sp, 8\n\t"
+                   "fst.d $fa0, $sp, 16\n\t"
+                   "fst.d $fa1, $sp, 24\n\t"
+                   "fst.d $fa2, $sp, 32\n\t"
+                   "fst.d $fa3, $sp, 40\n\t"
+                   "fst.d $fa4, $sp, 48\n\t"
+                   "fst.d $fa5, $sp, 56\n\t"
+                   "fst.d $fa6, $sp, 64\n\t"
+                   "fst.d $fa7, $sp, 72\n\t"
+                   "st.d $a0, $sp, 80\n\t"
+                   "st.d $a1, $sp, 88\n\t"
+                   "st.d $a2, $sp, 96\n\t"
+                   "st.d $a3, $sp, 104\n\t"
+                   "st.d $a4, $sp, 112\n\t"
+                   "st.d $a5, $sp, 120\n\t"
+                   "st.d $a6, $sp, 128\n\t"
+                   "st.d $a7, $sp, 136\n\t"
+                   "move $a0, $t0\n\t"
+                   "addi.d $a1, $sp, 80\n\t"
+                   "addi.d $a2, $sp, 16\n\t"
+                   "bl ndr_stubless_client_call\n\t"
+                   "ld.d $ra, $sp, 8\n\t"
+                   "addi.d $sp, $sp, 144\n\t"
+                   "jr $ra" )
+
+#define T(num) \
+    ".globl ObjectStublessClient" #num "\n" \
+    "ObjectStublessClient" #num ":\n\t" \
+    "ori $t0, $zero, " #num "\n\t" \
+    "b call_stubless_func\n\t"
+
 #elif defined(__riscv) && (__riscv_xlen == 64)
 
 /* t0 is an ordinary caller-clobbered register and carries the method index.
@@ -366,6 +400,18 @@ __ASM_GLOBAL_FUNC( stubless_thunks, ALL_THUNK_ENTRIES )
     "ldr ip, [r0]\n\t" \
     "ldr pc, [ip, #(4*"#num")]\n\t"
 
+#elif defined(__loongarch64)
+
+#define T(num) \
+    ".globl NdrProxyForwardingFunction" #num "\n" \
+    "NdrProxyForwardingFunction" #num ":\n\t" \
+    "ld.d $a0, $a0, 32\n\t" \
+    "ld.d $t0, $a0, 0\n\t" \
+    "ori $t1, $zero, " #num "\n\t" \
+    "alsl.d $t0, $t1, $t0, 3\n\t" \
+    "ld.d $t0, $t0, 0\n\t" \
+    "jr $t0\n\t"
+
 #elif defined(__riscv) && (__riscv_xlen == 64)
 
 #define T(num) \
@@ -441,7 +487,7 @@ const struct delegating_vtbl delegating_vtbl =
 };
 
 
-#if defined(__aarch64__) || defined(__arm__)
+#if defined(__aarch64__) || defined(__arm__) || defined(__loongarch64)
 #ifdef _MSC_VER
 void args_stack_to_regs( void **args, void **regs, void **stack,
                          const NDR_PROC_PARTIAL_OIF_HEADER *header )
@@ -663,6 +709,46 @@ __ASM_GLOBAL_FUNC( call_server_func,
                    "ldp x19, x20, [sp, #0x10]\n\t"
                    "ldp x29, x30, [sp], #0x20\n\t"
                    "ret" )
+#elif defined(__loongarch64)
+__ASM_GLOBAL_FUNC( call_server_func,
+                   "addi.d $sp, $sp, -32\n\t"
+                   "st.d $ra, $sp, 24\n\t"
+                   "st.d $fp, $sp, 16\n\t"
+                   "st.d $s0, $sp, 8\n\t"
+                   "move $fp, $sp\n\t"
+                   "move $s0, $a0\n\t"
+                   "move $a0, $a1\n\t"
+                   "addi.d $t0, $a2, 143\n\t"
+                   "bstrins.d $t0, $zero, 3, 0\n\t"
+                   "sub.d $sp, $sp, $t0\n\t"
+                   "move $a1, $sp\n\t"
+                   "addi.d $a2, $sp, 128\n\t"
+                   "bl args_stack_to_regs\n\t"
+                   "ld.d $a0, $sp, 0\n\t"
+                   "ld.d $a1, $sp, 8\n\t"
+                   "ld.d $a2, $sp, 16\n\t"
+                   "ld.d $a3, $sp, 24\n\t"
+                   "ld.d $a4, $sp, 32\n\t"
+                   "ld.d $a5, $sp, 40\n\t"
+                   "ld.d $a6, $sp, 48\n\t"
+                   "ld.d $a7, $sp, 56\n\t"
+                   "fld.d $fa0, $sp, 64\n\t"
+                   "fld.d $fa1, $sp, 72\n\t"
+                   "fld.d $fa2, $sp, 80\n\t"
+                   "fld.d $fa3, $sp, 88\n\t"
+                   "fld.d $fa4, $sp, 96\n\t"
+                   "fld.d $fa5, $sp, 104\n\t"
+                   "fld.d $fa6, $sp, 112\n\t"
+                   "fld.d $fa7, $sp, 120\n\t"
+                   "addi.d $sp, $sp, 128\n\t"
+                   "jirl $ra, $s0, 0\n\t"
+                   "move $sp, $fp\n\t"
+                   "ld.d $s0, $sp, 8\n\t"
+                   "ld.d $fp, $sp, 16\n\t"
+                   "ld.d $ra, $sp, 24\n\t"
+                   "addi.d $sp, $sp, 32\n\t"
+                   "jr $ra" )
+
 #elif defined(__riscv) && (__riscv_xlen == 64)
 /* The server's logical argument image is eight-byte slots. a0-a7 consume its
  * first eight slots; later slots start at outgoing SP. s0 anchors RVUW's CFA

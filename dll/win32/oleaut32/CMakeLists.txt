@@ -31,7 +31,11 @@ list(APPEND SOURCE
     variant.c
     vartype.c)
 
-if(MSVC)
+if(ARCH STREQUAL "loongarch64")
+    list(APPEND SOURCE loongarch64/dispcall.c)
+    add_asm_files(oleaut32_asm loongarch64/invoke.S)
+    set_property(SOURCE typelib.c APPEND PROPERTY COMPILE_DEFINITIONS HAVE_ARCH_DISPCALLFUNC)
+elseif(MSVC)
     add_asm_files(oleaut32_asm msvc.S)
 endif()
 
