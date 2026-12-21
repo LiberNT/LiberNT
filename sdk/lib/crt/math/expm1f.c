@@ -80,7 +80,6 @@ float __cdecl expm1f(float x)
 			return math_error(_UNDERFLOW, "exp", x, 0, -1);
 		}
 		if (hx > 0x42b17217) { /* x > log(FLT_MAX) */
-#ifdef UCRT_X87_MATH
 			/* The 32-bit Windows ucrtbase evaluates expm1f through the
 			   double expm1 path and narrows the result: the conversion
 			   to float overflows and raises overflow+inexact, but ERANGE
@@ -88,10 +87,13 @@ float __cdecl expm1f(float x)
 			   overflows, at x above ln(DBL_MAX) = 709.782712893384.
 			   Measured on Windows 11 WoW64 (x298): errno untouched for
 			   x in [100, 709], ERANGE from 710 upward; amd64 reports
-			   ERANGE across the whole float overflow zone. */
-			if (x <= 709.782712893384f)
+			   ERANGE across the whole float overflow zone.
+			   EXPM1F_NARROW_ONLY_LIMIT is the largest x that narrows
+			   without ERANGE, injected per architecture by the build:
+			   709.782712893384 on i386, 0 where ERANGE covers the whole
+			   zone (x is always above 88 here). */
+			if (x <= (float)EXPM1F_NARROW_ONLY_LIMIT)
 				return fp_barrierf(x * FLT_MAX);
-#endif
 			return math_error(_OVERFLOW, "exp", x, 0, fp_barrierf(x * FLT_MAX));
 		}
 	}
