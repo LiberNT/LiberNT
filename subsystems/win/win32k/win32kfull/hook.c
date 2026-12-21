@@ -372,6 +372,7 @@ W32kCallHook(
 {
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
     PW32K_QUEUE Owner = W32kThreadQueue(Hook->Thread);
+    W32K_THREAD_LOCK HookLock;
     LRESULT Result = 0;
     NTSTATUS Status;
 
@@ -390,7 +391,7 @@ W32kCallHook(
     Status = W32kEnsureThreadState(W32Thread);
     if (!NT_SUCCESS(Status) || Owner == NULL || Owner->Exiting)
         return W32kCallNextHook(Hook, Code, WParam, LParam, Data, Size, DataUnicode, NULL, 0);
-    W32kReferenceUserObject(Hook);
+    W32kThreadLock(Hook, &HookLock);
     Status = W32kSendHookRequest(Owner, Hook, Code, WParam, Data, Size, W32K_LOW_LEVEL_HOOK_TIMEOUT, &Result);
     if (Status == STATUS_TIMEOUT && !Hook->Unhooked)
     {
@@ -402,7 +403,7 @@ W32kCallHook(
     {
         Result = W32kCallNextHook(Hook, Code, WParam, LParam, Data, Size, DataUnicode, NULL, 0);
     }
-    W32kDereferenceUserObject(Hook);
+    W32kThreadUnlock(&HookLock);
     return Result;
 }
 
