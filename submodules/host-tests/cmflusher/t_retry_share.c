@@ -29,6 +29,23 @@ int main(void)
     CHECK(FlushAttempts[7] + LazyAttempts[7] > 0);
     CHECK(Hives[7].DiskFileBad == 0);
 
+    Scenario = "a recovered second retry advances under continuous healthy writes";
+    ResetWorld();
+    for (i = 0; i < 7; ++i)
+        AddHive(i, 5, 0);
+    AddHive(7, 5, 1);
+    AddHive(8, 5, 1);
+    WriteOutcome[7] = 1;
+    WriteOutcome[8] = 0;
+    for (Pass = 0; Pass < 12; ++Pass)
+    {
+        for (i = 0; i < 7; ++i)
+            Hives[i].Hive.DirtyCount = 5;
+        CmpLazyFlushWorker(NULL);
+    }
+    CHECK(FlushAttempts[7] + LazyAttempts[7] > 0);
+    CHECK(FlushAttempts[8] + LazyAttempts[8] > 0);
+    CHECK(!Hives[8].DiskFileBad);
     Scenario = "a recovered hive between two healthy batches progresses";
     ResetWorld();
     for (i = 0; i < 7; i++)
