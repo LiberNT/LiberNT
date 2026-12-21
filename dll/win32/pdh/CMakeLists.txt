@@ -6,6 +6,7 @@ list(APPEND SOURCE
     perfcounter.c
     perfdata.c
     perfname.c
+    perfpath.c
     ${CMAKE_CURRENT_BINARY_DIR}/pdh_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/pdh.def)
 
