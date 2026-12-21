@@ -50,22 +50,29 @@ BOOL RdpClientHasDeviceService(UINT32 type)
     return FALSE;
 }
 
-static BOOL DropMissingDeviceServices(rdpSettings *settings)
+BOOL RdpClientDropDevices(rdpSettings *settings, UINT32 type)
 {
     RDPDR_DEVICE *device;
+    assert(settings);
+    while ((device = freerdp_device_collection_find_type(settings, type)))
+    {
+        if (!freerdp_device_collection_del(settings, device))
+            return FALSE;
+        freerdp_device_free(device);
+    }
+    return TRUE;
+}
+
+static BOOL DropMissingDeviceServices(rdpSettings *settings)
+{
     size_t i;
     for (i = 0; i < ARRAYSIZE(DeviceServices); ++i)
     {
         if (RdpClientHasDeviceService(DeviceServices[i].Type))
             continue;
-        if (!freerdp_settings_set_bool(settings, DeviceServices[i].Setting, FALSE))
+        if (!freerdp_settings_set_bool(settings, DeviceServices[i].Setting, FALSE) ||
+            !RdpClientDropDevices(settings, DeviceServices[i].Type))
             return FALSE;
-        while ((device = freerdp_device_collection_find_type(settings, DeviceServices[i].Type)))
-        {
-            if (!freerdp_device_collection_del(settings, device))
-                return FALSE;
-            freerdp_device_free(device);
-        }
     }
     return TRUE;
 }

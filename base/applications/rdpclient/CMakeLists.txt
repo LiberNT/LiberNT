@@ -27,6 +27,7 @@ add_executable(rdpclient
     dialog.c
     glyph.cpp
     main.c
+    publisher.c
     store.c
     ${REACTOS_SOURCE_DIR}/base/services/rdpserver/openh264.c
     rdpclient.rc)
@@ -36,7 +37,7 @@ target_compile_definitions(rdpclient PRIVATE __STDC_NO_THREADS__=1 UNICODE _UNIC
 set_property(TARGET rdpclient PROPERTY CXX_STANDARD 17)
 set_property(TARGET rdpclient PROPERTY CXX_STANDARD_REQUIRED ON)
 if(NOT MSVC)
-    set_source_files_properties(certificate.c client.c dialog.c main.c store.c
+    set_source_files_properties(certificate.c client.c dialog.c main.c publisher.c store.c
         ${REACTOS_SOURCE_DIR}/base/services/rdpserver/openh264.c PROPERTIES COMPILE_OPTIONS -std=gnu11)
 endif()
 if(CMAKE_C_COMPILER_ID STREQUAL "Clang")

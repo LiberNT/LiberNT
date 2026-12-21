@@ -285,7 +285,7 @@ static void InitPrompt(HWND window, CERT_PROMPT *prompt)
     }
 }
 
-static void PaintBanner(HWND window)
+void RdpClientPaintBanner(HWND window)
 {
     PAINTSTRUCT paint;
     RECT client, banner = { 0, 0, 0, CERT_BANNER_HEIGHT };
@@ -325,7 +325,7 @@ static INT_PTR CALLBACK PromptProc(HWND window, UINT message, WPARAM wParam, LPA
         InitPrompt(window, prompt);
         return FALSE;
     case WM_PAINT:
-        PaintBanner(window);
+        RdpClientPaintBanner(window);
         return TRUE;
     case WM_CTLCOLORSTATIC:
         id = GetDlgCtrlID((HWND)lParam);

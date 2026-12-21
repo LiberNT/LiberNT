@@ -203,6 +203,44 @@ BEGIN
     PUSHBUTTON "OK", IDOK, 236, 232, 56, 14
 END
 
+IDD_PUBLISHER DIALOGEX 0, 0, 380, 268
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Remote Desktop Connection security warning"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL "", IDC_PUB_BANNER, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 8, 5, 24, 24
+    LTEXT "The publisher of this remote connection can't be identified. Do you want to connect anyway?", IDC_PUB_HEADER, 38, 12, 334, 10, SS_NOPREFIX
+    LTEXT "This remote connection could harm your local or remote computer. Do not connect unless you know where this connection came from or have used it before.", -1, 8, 42, 364, 18, SS_NOPREFIX
+    CONTROL "", IDC_PUB_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 8, 68, 32, 32
+    LTEXT "Publisher:", -1, 46, 70, 80, 8, SS_NOPREFIX
+    LTEXT "Unknown publisher", -1, 130, 70, 242, 8, SS_NOPREFIX
+    LTEXT "Type:", -1, 46, 84, 80, 8, SS_NOPREFIX
+    LTEXT "Remote Desktop Connection", -1, 130, 84, 242, 8, SS_NOPREFIX
+    LTEXT "Remote computer:", -1, 46, 98, 80, 8, SS_NOPREFIX
+    LTEXT "", IDC_PUB_HOST, 130, 98, 242, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    AUTOCHECKBOX "D&on't ask me again for connections to this computer", IDC_PUB_REMEMBER, 8, 120, 364, 10
+    CONTROL "", IDC_PUB_TOP_LINE, "Static", SS_ETCHEDHORZ, 0, 138, 380, 1
+    LTEXT "Allow the remote computer to access the following resources on my computer:", IDC_PUB_LABEL, 8, 146, 364, 8, SS_NOPREFIX
+    AUTOCHECKBOX "Dri&ves", IDC_PUB_DRIVES, 46, 162, 168, 10
+    AUTOCHECKBOX "Po&rts", IDC_PUB_PORTS, 220, 162, 152, 10
+    AUTOCHECKBOX "C&lipboard", IDC_PUB_CLIPBOARD, 46, 176, 168, 10
+    AUTOCHECKBOX "Other &supported Plug and Play (PnP) devices", IDC_PUB_DEVICES, 220, 176, 152, 10
+    AUTOCHECKBOX "Prin&ters", IDC_PUB_PRINTERS, 46, 190, 168, 10
+    AUTOCHECKBOX "&Audio recording", IDC_PUB_MICROPHONE, 220, 190, 152, 10
+    AUTOCHECKBOX "L&ocation", IDC_PUB_LOCATION, 46, 204, 168, 10
+    LTEXT "Changes to these options apply to this connection only.", IDC_PUB_NOTE, 8, 222, 364, 8, SS_NOPREFIX
+    CONTROL "", IDC_PUB_BOTTOM_LINE, "Static", SS_ETCHEDHORZ, 0, 238, 380, 1
+    PUSHBUTTON "Show Details", IDC_PUB_DETAILS, 8, 246, 90, 14
+    PUSHBUTTON "Co&nnect", IDOK, 256, 246, 56, 14
+    DEFPUSHBUTTON "&Cancel", IDCANCEL, 316, 246, 56, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_PUB_SHOW "Show Details"
+    IDS_PUB_HIDE "Hide Details"
+END
+
 STRINGTABLE
 BEGIN
     IDS_TITLE "Remote Desktop Connection"

@@ -16,6 +16,7 @@
 #include "certificate.h"
 #include "client.h"
 #include "dialog.h"
+#include "publisher.h"
 #include "resource.h"
 #include "store.h"
 
@@ -80,6 +81,18 @@ static void ShowReadError(HINSTANCE instance, const WCHAR *path)
     _snwprintf(text, ARRAYSIZE(text), format, path);
     text[ARRAYSIZE(text) - 1] = L'\0';
     MessageBoxW(NULL, text, title, MB_OK | MB_ICONERROR);
+}
+
+static BOOL CheckPublisher(HINSTANCE instance, rdpSettings *settings, const char *name)
+{
+    WCHAR *path = RdpClientWide(name);
+    rdpFile *file = path ? RdpClientReadFile(path) : NULL;
+    BOOL result = file && RdpClientCheckPublisher(instance, settings, file);
+    if (path && !file)
+        ShowReadError(instance, path);
+    freerdp_client_rdp_file_free(file);
+    free(path);
+    return result;
 }
 
 static rdpFile *EditFile(HINSTANCE instance, const char *name, WCHAR *path, size_t count)
@@ -183,6 +196,8 @@ INT WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR commandLine, in
             result = freerdp_client_settings_command_line_status_print(context->settings, status, argc, argv);
             goto done;
         }
+        if (RdpClientHasFile(argc, argv) && !CheckPublisher(instance, context->settings, argv[1]))
+            goto done;
     }
     if (RdpClientCompleteSettings(context->settings) && SetTitle(instance, context->settings, mode, argc, argv, path))
     {
