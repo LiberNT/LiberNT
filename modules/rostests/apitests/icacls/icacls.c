@@ -424,6 +424,53 @@ static void Test_SaveRestore(void)
         RunCommands(Denied, _countof(Denied));
 }
 
+static void CheckOwner(PCSTR Name, PCSTR Expected)
+{
+    PSECURITY_DESCRIPTOR Descriptor;
+    CHAR Path[MAX_PATH];
+    LPSTR Owner = NULL;
+    PSID Sid;
+    DWORD Error;
+
+    StringCchPrintfA(Path, _countof(Path), "%s\\%s", Directory, Name);
+    Error = GetNamedSecurityInfoA(Path, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &Sid, NULL, NULL, NULL, &Descriptor);
+    ok(Error == ERROR_SUCCESS, "%s: error %lu\n", Name, Error);
+    if (Error != ERROR_SUCCESS)
+        return;
+    ok(ConvertSidToStringSidA(Sid, &Owner), "%s: error %lu\n", Name, GetLastError());
+    ok(Owner && !strcmp(Owner, Expected), "%s: owner %s, expected %s\n", Name, Owner ? Owner : "(none)", Expected);
+    LocalFree(Owner);
+    LocalFree(Descriptor);
+}
+
+static void Test_SetOwner(void)
+{
+    static const COMMAND Allowed[] =
+    {
+        { "m.txt /setowner *S-1-5-18", 0, "processed file: m.txt\n" DONE(1, 0), "" },
+        { "d /setowner *S-1-5-7 /T", 0,
+          "processed file: d\nprocessed file: d\\a.txt\nprocessed file: d\\m.txt\nprocessed file: d\\s\n"
+          "processed file: d\\s\\c.txt\nprocessed file: d\\s\\u\nprocessed file: d\\s\\u\\z.txt\n" DONE(7, 0), "" },
+        { "d\\s /setowner *S-1-5-18 /Q", 0, DONE(1, 0), "" },
+    };
+    static const COMMAND Denied[] =
+    {
+        { "m.txt /setowner *S-1-5-18", 1307, DONE(0, 1), "m.txt: This security ID may not be assigned as the owner of this object.\n" },
+    };
+
+    if (!HasRestorePrivilege())
+    {
+        RunCommands(Denied, _countof(Denied));
+        return;
+    }
+    RunCommands(Allowed, _countof(Allowed));
+    CheckOwner("m.txt", "S-1-5-18");
+    CheckOwner("d", "S-1-5-7");
+    CheckOwner("d\\s", "S-1-5-18");
+    CheckOwner("d\\s\\c.txt", "S-1-5-7");
+    CheckOwner("d\\s\\u\\z.txt", "S-1-5-7");
+}
+
 static void DeleteTree(void)
 {
     static const PCSTR Names[] =
@@ -474,5 +521,6 @@ START_TEST(icacls)
     Test_DirectoryEdits();
     Test_Patterns();
     Test_SaveRestore();
+    Test_SetOwner();
     DeleteTree();
 }
