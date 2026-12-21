@@ -583,8 +583,8 @@ static NTSTATUS WINAPI ros_wow64_load_sysmenu_template(void *arg, ULONG size)
     LRESULT result;
     NTSTATUS status;
 
-    if (size) return ros_callback_bad_length();
-    status = Wow64KiUserCallbackDispatcher(ROS_USER_CALLBACK_LOADSYSMENUTEMPLATE, arg, 0, &ret_ptr, &ret_len);
+    if (size != sizeof(BOOL)) return ros_callback_bad_length();
+    status = Wow64KiUserCallbackDispatcher(ROS_USER_CALLBACK_LOADSYSMENUTEMPLATE, arg, size, &ret_ptr, &ret_len);
     if (status || ret_len != sizeof(LONG)) return NtCallbackReturn(NULL, 0, status ? status : STATUS_INFO_LENGTH_MISMATCH);
     result = (LRESULT)LongToHandle(*(LONG *)ret_ptr);
     return NtCallbackReturn(&result, sizeof(result), status);

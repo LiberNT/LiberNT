@@ -6204,7 +6204,6 @@ PMENU FASTCALL MENU_GetSystemMenu(PWND Window, PMENU Popup)
    HMENU hSysMenu, hNewMenu = NULL;
    ROSMENUITEMINFO ItemInfoSet = {0};
    ROSMENUITEMINFO ItemInfo = {0};
-   UNICODE_STRING MenuName;
 
    hSysMenu = UserCreateMenu(Window->head.rpdesk, FALSE);
    if (NULL == hSysMenu)
@@ -6223,18 +6222,7 @@ PMENU FASTCALL MENU_GetSystemMenu(PWND Window, PMENU Popup)
 
    if (!Popup)
    {
-      //hNewMenu = co_IntLoadSysMenuTemplate();
-      if ( Window->ExStyle & WS_EX_MDICHILD )
-      {
-         RtlInitUnicodeString( &MenuName, L"SYSMENUMDI");
-         hNewMenu = co_IntCallLoadMenu( hModClient, &MenuName);
-      }
-      else
-      {
-         RtlInitUnicodeString( &MenuName, L"SYSMENU");
-         hNewMenu = co_IntCallLoadMenu( hModClient, &MenuName);
-         //ERR("%wZ\n",&MenuName);
-      }
+      hNewMenu = co_IntLoadSysMenuTemplate((Window->ExStyle & WS_EX_MDICHILD) != 0);
       if (!hNewMenu)
       {
          ERR("No Menu!!\n");

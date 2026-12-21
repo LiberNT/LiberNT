@@ -898,11 +898,13 @@ MenuCleanup(VOID)
 NTSTATUS WINAPI
 User32LoadSysMenuTemplateForKernel(PVOID Arguments, ULONG ArgumentLength)
 {
-  LRESULT Result = 0;
+  LRESULT Result;
 
-  // Use this for Menu Ole!!
+  if (ArgumentLength != sizeof(BOOL))
+      return ZwCallbackReturn(NULL, 0, STATUS_INFO_LENGTH_MISMATCH);
 
-  return(ZwCallbackReturn(&Result, sizeof(LRESULT), STATUS_SUCCESS));
+  Result = (LRESULT)LoadMenuW(User32Instance, *(const BOOL *)Arguments ? L"SYSMENUMDI" : L"SYSMENU");
+  return ZwCallbackReturn(&Result, sizeof(Result), STATUS_SUCCESS);
 }
 
 NTSTATUS WINAPI
