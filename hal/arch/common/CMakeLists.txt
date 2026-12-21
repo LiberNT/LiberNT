@@ -21,17 +21,23 @@ foreach(_table classes vendors)
 endforeach()
 
 list(APPEND SOURCE
-    generic/display.c
-    generic/efi.c
-    generic/fdtpnp.c
-    generic/inttarget.c
-    generic/memory.c
-    generic/misc.c
-    generic/sysinfo_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/pci_classes.c
     ${CMAKE_CURRENT_BINARY_DIR}/pci_vendors.c)
 
+if(NOT ARCH STREQUAL "arm" AND NOT ARCH STREQUAL "arm64")
+    list(APPEND SOURCE
+        generic/display.c
+        generic/efi.c
+        generic/fdtpnp.c
+        generic/inttarget.c
+        generic/memory.c
+        generic/misc.c
+        generic/sysinfo_stubs.c
+        ${REACTOS_SOURCE_DIR}/ntos/hal/generic/firmware.c)
+endif()
+
 add_library(halcommon ${SOURCE})
+target_include_directories(halcommon PRIVATE include)
 add_dependencies(halcommon bugcodes xdk psdk)
 
 # Consumers include pci_classes.h and pci_vendors.h
