@@ -36,6 +36,8 @@ static const struct
     { RDPCLIENT_RESOURCE_LOCATION, IDC_PUB_LOCATION },
 };
 
+#define PUBLISHER_BANNER_HEIGHT 31
+
 static const int Details[] = { IDC_PUB_TOP_LINE, IDC_PUB_LABEL, IDC_PUB_NOTE, IDC_PUB_BOTTOM_LINE };
 static const int Footer[] = { IDC_PUB_DETAILS, IDOK, IDCANCEL };
 
@@ -49,6 +51,7 @@ typedef struct PUBLISHER_PROMPT
     BOOL Expanded;
     int Delta;
     HICON Icons[2];
+    HIMAGELIST Chevrons;
 } PUBLISHER_PROMPT;
 
 static BOOL Asked(const rdpFile *file, const char *name, int fallback)
@@ -252,8 +255,40 @@ static void ShowDetails(HWND window, PUBLISHER_PROMPT *prompt, BOOL expanded)
     }
     Grow(window, delta);
     if (LoadStringW(prompt->Instance, expanded ? IDS_PUB_HIDE : IDS_PUB_SHOW, text, ARRAYSIZE(text)))
-        SetDlgItemTextW(window, IDC_PUB_DETAILS, text);
+    {
+        TBBUTTONINFOW info = { sizeof(info), TBIF_TEXT | TBIF_IMAGE };
+        info.iImage = ImageList_GetImageCount(prompt->Chevrons) == 2 ? expanded : I_IMAGENONE;
+        info.pszText = text;
+        SendDlgItemMessageW(window, IDC_PUB_DETAILS, TB_SETBUTTONINFOW, IDC_PUB_DETAILS, (LPARAM)&info);
+    }
     InvalidateRect(window, NULL, TRUE);
+}
+
+static void InitDetails(HWND window, PUBLISHER_PROMPT *prompt, int size)
+{
+    static const LPCWSTR Chevrons[] = { L"chevron_circle_down_16_regular", L"chevron_circle_up_16_regular" };
+    HWND details = GetDlgItem(window, IDC_PUB_DETAILS);
+    TBBUTTON button = { 0 };
+    size_t i;
+    assert(details);
+    assert(!prompt->Chevrons);
+    prompt->Chevrons = ImageList_Create(size, size, ILC_COLOR32, ARRAYSIZE(Chevrons), 0);
+    for (i = 0; prompt->Chevrons && i < ARRAYSIZE(Chevrons); ++i)
+    {
+        HICON icon = RdpClientGlyph(Chevrons[i], size);
+        if (!icon)
+            break;
+        ImageList_AddIcon(prompt->Chevrons, icon);
+        DestroyIcon(icon);
+    }
+    SendMessageW(details, TB_BUTTONSTRUCTSIZE, sizeof(button), 0);
+    SendMessageW(details, TB_SETIMAGELIST, 0, (LPARAM)prompt->Chevrons);
+    button.iBitmap = I_IMAGENONE;
+    button.idCommand = IDC_PUB_DETAILS;
+    button.fsState = TBSTATE_ENABLED;
+    button.fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
+    button.iString = -1;
+    SendMessageW(details, TB_ADDBUTTONSW, 1, (LPARAM)&button);
 }
 
 static void InitSigner(HWND window, PUBLISHER_PROMPT *prompt)
@@ -286,6 +321,7 @@ static void InitSigner(HWND window, PUBLISHER_PROMPT *prompt)
 
 static void InitPrompt(HWND window, PUBLISHER_PROMPT *prompt)
 {
+    RECT before, after;
     HDC dc = GetDC(window);
     int dpi = dc ? GetDeviceCaps(dc, LOGPIXELSY) : USER_DEFAULT_SCREEN_DPI;
     int size = MulDiv(32, dpi, USER_DEFAULT_SCREEN_DPI);
@@ -303,16 +339,21 @@ static void InitPrompt(HWND window, PUBLISHER_PROMPT *prompt)
     prompt->Icons[1] = (HICON)LoadImageW(prompt->Instance, MAKEINTRESOURCEW(IDI_RDPCLIENT), IMAGE_ICON, size, size, 0);
     SetIcon(window, IDC_PUB_BANNER, prompt->Icons[0]);
     SetIcon(window, IDC_PUB_ICON, prompt->Icons[1]);
+    InitDetails(window, prompt, MulDiv(16, dpi, USER_DEFAULT_SCREEN_DPI));
     if (host)
         SetDlgItemTextW(window, IDC_PUB_HOST, host);
     free(host);
     if (prompt->Signer)
         InitSigner(window, prompt);
+    GetWindowRect(window, &before);
     LayoutResources(window, prompt);
     prompt->Delta = ChildRect(window, IDC_PUB_DETAILS).top - ChildRect(window, IDC_PUB_TOP_LINE).top;
     prompt->Expanded = TRUE;
     ShowDetails(window, prompt, FALSE);
-    SendMessageW(window, DM_SETDEFID, IDCANCEL, 0);
+    GetWindowRect(window, &after);
+    assert(after.bottom - after.top <= before.bottom - before.top);
+    SetWindowPos(window, NULL, after.left, after.top + (before.bottom - before.top - (after.bottom - after.top)) / 2, 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     SendMessageW(window, WM_NEXTDLGCTL, (WPARAM)GetDlgItem(window, IDCANCEL), TRUE);
 }
 
@@ -342,9 +383,11 @@ static INT_PTR CALLBACK PromptProc(HWND window, UINT message, WPARAM wParam, LPA
         return FALSE;
     case WM_PAINT:
         if (prompt && prompt->Signer)
-            RdpClientPaintBanner(window, IDC_PUB_BANNER, RDPCLIENT_BANNER_TRUSTED_LEFT, RDPCLIENT_BANNER_TRUSTED_RIGHT);
+            RdpClientPaintBanner(window, IDC_PUB_BANNER, PUBLISHER_BANNER_HEIGHT, RDPCLIENT_BANNER_TRUSTED_LEFT,
+                                 RDPCLIENT_BANNER_TRUSTED_RIGHT);
         else
-            RdpClientPaintBanner(window, IDC_PUB_BANNER, RDPCLIENT_BANNER_WARNING_LEFT, RDPCLIENT_BANNER_WARNING_RIGHT);
+            RdpClientPaintBanner(window, IDC_PUB_BANNER, PUBLISHER_BANNER_HEIGHT, RDPCLIENT_BANNER_WARNING_LEFT,
+                                 RDPCLIENT_BANNER_WARNING_RIGHT);
         return TRUE;
     case WM_CTLCOLORSTATIC:
         id = GetDlgCtrlID((HWND)lParam);
@@ -368,6 +411,7 @@ static INT_PTR CALLBACK PromptProc(HWND window, UINT message, WPARAM wParam, LPA
         {
         case IDC_PUB_DETAILS:
             ShowDetails(window, prompt, !prompt->Expanded);
+            SendMessageW(window, WM_NEXTDLGCTL, (WPARAM)GetDlgItem(window, IDC_PUB_DETAILS), TRUE);
             return TRUE;
         case IDOK:
             Accept(window, prompt);
@@ -384,7 +428,7 @@ static INT_PTR CALLBACK PromptProc(HWND window, UINT message, WPARAM wParam, LPA
 BOOL RdpClientPublisherPrompt(HINSTANCE instance, HWND owner, const char *host, PCCERT_CONTEXT signer, DWORD *resources,
                               BOOL *remember)
 {
-    INITCOMMONCONTROLSEX controls = { sizeof(controls), ICC_LINK_CLASS };
+    INITCOMMONCONTROLSEX controls = { sizeof(controls), ICC_LINK_CLASS | ICC_BAR_CLASSES };
     PUBLISHER_PROMPT prompt;
     INT_PTR result = -1;
     size_t i;
@@ -405,6 +449,8 @@ BOOL RdpClientPublisherPrompt(HINSTANCE instance, HWND owner, const char *host, 
             if (prompt.Icons[i])
                 DestroyIcon(prompt.Icons[i]);
         }
+        if (prompt.Chevrons)
+            ImageList_Destroy(prompt.Chevrons);
         RdpClientGlyphsStop();
     }
     if (result != IDOK)

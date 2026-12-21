@@ -94,6 +94,8 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Checkmark/SVG/ic_fluent_checkmark_20_regular.svg
 - assets/Checkmark/SVG/ic_fluent_checkmark_48_regular.svg
 - assets/Checkmark Circle/SVG/ic_fluent_checkmark_circle_20_regular.svg
+- assets/Chevron Circle Down/SVG/ic_fluent_chevron_circle_down_16_regular.svg
+- assets/Chevron Circle Up/SVG/ic_fluent_chevron_circle_up_16_regular.svg
 - assets/Chevron Down/SVG/ic_fluent_chevron_down_12_regular.svg
 - assets/Chevron Down/SVG/ic_fluent_chevron_down_16_regular.svg
 - assets/Chevron Left/SVG/ic_fluent_chevron_left_16_regular.svg

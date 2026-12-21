@@ -34,4 +34,4 @@ BOOL RdpClientUseCertificateDialog(rdpContext *context);
 #define RDPCLIENT_BANNER_TRUSTED_LEFT RGB(0x04, 0x50, 0x82)
 #define RDPCLIENT_BANNER_TRUSTED_RIGHT RGB(0x1C, 0x78, 0x85)
 
-void RdpClientPaintBanner(HWND window, int icon, COLORREF left, COLORREF right);
+void RdpClientPaintBanner(HWND window, int icon, int height, COLORREF left, COLORREF right);

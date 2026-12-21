@@ -203,37 +203,37 @@ BEGIN
     PUSHBUTTON "OK", IDOK, 236, 232, 56, 14
 END
 
-IDD_PUBLISHER DIALOGEX 0, 0, 380, 268
+IDD_PUBLISHER DIALOGEX 0, 0, 360, 269
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Remote Desktop Connection security warning"
-FONT 8, "MS Shell Dlg"
+FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    CONTROL "", IDC_PUB_BANNER, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE | NOT WS_VISIBLE, 8, 5, 24, 24
-    LTEXT "The publisher of this remote connection can't be identified. Do you want to connect anyway?", IDC_PUB_HEADER, 38, 12, 334, 10, SS_NOPREFIX
-    LTEXT "This remote connection could harm your local or remote computer. Do not connect unless you know where this connection came from or have used it before.", IDC_PUB_TEXT, 8, 42, 364, 18, SS_NOPREFIX
-    CONTROL "", IDC_PUB_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 8, 68, 32, 32
-    LTEXT "Publisher:", -1, 46, 70, 80, 8, SS_NOPREFIX
-    LTEXT "Unknown publisher", IDC_PUB_PUBLISHER, 130, 70, 242, 8, SS_NOPREFIX
-    CONTROL "", IDC_PUB_PUBLISHER_LINK, "SysLink", WS_TABSTOP | NOT WS_VISIBLE, 130, 70, 242, 8
-    LTEXT "Type:", -1, 46, 84, 80, 8, SS_NOPREFIX
-    LTEXT "Remote Desktop Connection", -1, 130, 84, 242, 8, SS_NOPREFIX
-    LTEXT "Remote computer:", -1, 46, 98, 80, 8, SS_NOPREFIX
-    LTEXT "", IDC_PUB_HOST, 130, 98, 242, 8, SS_NOPREFIX | SS_ENDELLIPSIS
-    AUTOCHECKBOX "D&on't ask me again for connections to this computer", IDC_PUB_REMEMBER, 8, 120, 364, 10
-    CONTROL "", IDC_PUB_TOP_LINE, "Static", SS_ETCHEDHORZ, 0, 138, 380, 1
-    LTEXT "Allow the remote computer to access the following resources on my computer:", IDC_PUB_LABEL, 8, 146, 364, 8, SS_NOPREFIX
-    AUTOCHECKBOX "Dri&ves", IDC_PUB_DRIVES, 46, 162, 168, 10
-    AUTOCHECKBOX "Po&rts", IDC_PUB_PORTS, 220, 162, 152, 10
-    AUTOCHECKBOX "C&lipboard", IDC_PUB_CLIPBOARD, 46, 176, 168, 10
-    AUTOCHECKBOX "Other &supported Plug and Play (PnP) devices", IDC_PUB_DEVICES, 220, 176, 152, 10
-    AUTOCHECKBOX "Prin&ters", IDC_PUB_PRINTERS, 46, 190, 168, 10
-    AUTOCHECKBOX "&Audio recording", IDC_PUB_MICROPHONE, 220, 190, 152, 10
-    AUTOCHECKBOX "L&ocation", IDC_PUB_LOCATION, 46, 204, 168, 10
-    LTEXT "Changes to these options apply to this connection only.", IDC_PUB_NOTE, 8, 222, 364, 8, SS_NOPREFIX
-    CONTROL "", IDC_PUB_BOTTOM_LINE, "Static", SS_ETCHEDHORZ, 0, 238, 380, 1
-    PUSHBUTTON "Show Details", IDC_PUB_DETAILS, 8, 246, 90, 14
-    PUSHBUTTON "Co&nnect", IDOK, 256, 246, 56, 14
-    DEFPUSHBUTTON "&Cancel", IDCANCEL, 316, 246, 56, 14
+    CONTROL "", IDC_PUB_BANNER, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE | NOT WS_VISIBLE, 4, 2, 25, 27
+    LTEXT "The publisher of this remote connection can't be identified. Do you want to connect anyway?", IDC_PUB_HEADER, 33, 11, 320, 10, SS_NOPREFIX
+    LTEXT "This remote connection could harm your local or remote computer. Do not connect unless you know where this connection came from or have used it before.", IDC_PUB_TEXT, 7, 36, 336, 30, SS_NOPREFIX
+    CONTROL "", IDC_PUB_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 7, 66, 18, 17
+    LTEXT "Publisher:", -1, 44, 67, 75, 13, SS_NOPREFIX
+    LTEXT "Unknown publisher", IDC_PUB_PUBLISHER, 120, 67, 173, 13, SS_NOPREFIX
+    CONTROL "", IDC_PUB_PUBLISHER_LINK, "SysLink", WS_TABSTOP | NOT WS_VISIBLE, 120, 67, 173, 13
+    LTEXT "Type:", -1, 44, 80, 75, 13, SS_NOPREFIX
+    LTEXT "Remote Desktop Connection", -1, 120, 80, 173, 13, SS_NOPREFIX
+    LTEXT "Remote computer:", -1, 44, 93, 75, 13, SS_NOPREFIX
+    LTEXT "", IDC_PUB_HOST, 120, 93, 173, 13, SS_NOPREFIX | SS_ENDELLIPSIS
+    AUTOCHECKBOX "D&on't ask me again for connections to this computer", IDC_PUB_REMEMBER, 7, 117, 286, 12
+    CONTROL "", IDC_PUB_TOP_LINE, "Static", SS_ETCHEDHORZ, 0, 138, 360, 1
+    LTEXT "Allow the remote computer to access the following resources on my computer:", IDC_PUB_LABEL, 7, 146, 286, 20, SS_NOPREFIX
+    AUTOCHECKBOX "Dri&ves", IDC_PUB_DRIVES, 44, 166, 154, 12
+    AUTOCHECKBOX "Po&rts", IDC_PUB_PORTS, 199, 166, 154, 12
+    AUTOCHECKBOX "C&lipboard", IDC_PUB_CLIPBOARD, 44, 178, 154, 12
+    AUTOCHECKBOX "Other &supported Plug and Play (PnP) devices", IDC_PUB_DEVICES, 199, 178, 154, 12
+    AUTOCHECKBOX "Prin&ters", IDC_PUB_PRINTERS, 44, 190, 154, 12
+    AUTOCHECKBOX "&Audio recording", IDC_PUB_MICROPHONE, 199, 190, 154, 12
+    AUTOCHECKBOX "L&ocation", IDC_PUB_LOCATION, 44, 202, 154, 12
+    LTEXT "Changes to these options apply to this connection only.", IDC_PUB_NOTE, 7, 220, 286, 13, SS_NOPREFIX
+    CONTROL "", IDC_PUB_BOTTOM_LINE, "Static", SS_ETCHEDHORZ, 0, 238, 360, 1
+    CONTROL "", IDC_PUB_DETAILS, "ToolbarWindow32", WS_TABSTOP | WS_GROUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | TBSTYLE_TRANSPARENT | TBSTYLE_LIST | CCS_NODIVIDER | CCS_NOPARENTALIGN | CCS_NORESIZE | CCS_TOP, 5, 248, 90, 14
+    DEFPUSHBUTTON "Co&nnect", IDOK, 248, 248, 50, 14
+    PUSHBUTTON "&Cancel", IDCANCEL, 303, 248, 50, 14
 END
 
 STRINGTABLE

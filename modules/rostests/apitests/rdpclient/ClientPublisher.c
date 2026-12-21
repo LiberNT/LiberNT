@@ -10,6 +10,7 @@
 #include <freerdp/settings.h>
 #include <freerdp/channels/location.h>
 #include <wf_client.h>
+#include <commctrl.h>
 #include "banner.h"
 #include "client.h"
 #include "publisher.h"
@@ -43,13 +44,23 @@ typedef struct SEEN
     WCHAR Remember[128];
     WCHAR Link[128];
     BOOL PublisherVisible;
+    int FirstFocus;
+    LRESULT FirstDefault;
+    POINT Center;
+    POINT AreaCenter;
+    int ExpandedFocus;
+    WCHAR DetailsClass[32];
+    LRESULT DetailsButtons;
+    int Fonts;
+    int OtherFonts;
+    WCHAR OtherFace[LF_FACESIZE];
+    LONG OtherHeight;
     BOOL Captured;
     COLORREF IconCorner;
     COLORREF BesideIcon;
     BOOL LinkVisible;
     WCHAR Collapsed[64];
     WCHAR Expanded[64];
-    LRESULT DefaultId;
     BOOL CollapsedVisible[7];
     BOOL Visible[7];
     BOOL Checked[7];
@@ -86,23 +97,59 @@ static void Click(HWND window, int id)
     SendMessageW(window, WM_COMMAND, MAKEWPARAM(id, BN_CLICKED), (LPARAM)GetDlgItem(window, id));
 }
 
+static void DetailsText(HWND window, WCHAR *text, size_t count)
+{
+    HWND details = GetDlgItem(window, IDC_PUB_DETAILS);
+    LRESULT length = SendMessageW(details, TB_GETBUTTONTEXTW, IDC_PUB_DETAILS, 0);
+    text[0] = L'\0';
+    if (length > 0 && (size_t)length < count)
+        SendMessageW(details, TB_GETBUTTONTEXTW, IDC_PUB_DETAILS, (LPARAM)text);
+}
+
+static void RecordFonts(HWND window)
+{
+    NONCLIENTMETRICSW metrics = { sizeof(metrics) };
+    HWND child;
+    ok(SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0),
+       "SystemParametersInfo failed: %lu\n", GetLastError());
+    for (child = GetWindow(window, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+    {
+        HFONT font = (HFONT)SendMessageW(child, WM_GETFONT, 0, 0);
+        LOGFONTW logFont;
+        if (!font || !GetObjectW(font, sizeof(logFont), &logFont))
+            continue;
+        Seen.Fonts++;
+        if (!_wcsicmp(logFont.lfFaceName, metrics.lfMessageFont.lfFaceName) &&
+            logFont.lfHeight == metrics.lfMessageFont.lfHeight)
+            continue;
+        if (!Seen.OtherFonts++)
+        {
+            wcscpy(Seen.OtherFace, logFont.lfFaceName);
+            Seen.OtherHeight = logFont.lfHeight;
+        }
+    }
+}
+
 static void Record(HWND window)
 {
     RECT rect;
     size_t i;
+    GetClassNameW(GetDlgItem(window, IDC_PUB_DETAILS), Seen.DetailsClass, ARRAYSIZE(Seen.DetailsClass));
+    Seen.DetailsButtons = SendDlgItemMessageW(window, IDC_PUB_DETAILS, TB_BUTTONCOUNT, 0, 0);
+    RecordFonts(window);
     GetDlgItemTextW(window, IDC_PUB_HOST, Seen.Host, ARRAYSIZE(Seen.Host));
     GetDlgItemTextW(window, IDC_PUB_HEADER, Seen.Header, ARRAYSIZE(Seen.Header));
     GetDlgItemTextW(window, IDC_PUB_REMEMBER, Seen.Remember, ARRAYSIZE(Seen.Remember));
     GetDlgItemTextW(window, IDC_PUB_PUBLISHER_LINK, Seen.Link, ARRAYSIZE(Seen.Link));
     Seen.PublisherVisible = Visible(window, IDC_PUB_PUBLISHER);
     Seen.LinkVisible = Visible(window, IDC_PUB_PUBLISHER_LINK);
-    GetDlgItemTextW(window, IDC_PUB_DETAILS, Seen.Collapsed, ARRAYSIZE(Seen.Collapsed));
-    Seen.DefaultId = SendMessageW(window, DM_GETDEFID, 0, 0);
+    DetailsText(window, Seen.Collapsed, ARRAYSIZE(Seen.Collapsed));
     Seen.CollapsedHeight = Height(window);
     for (i = 0; i < ARRAYSIZE(Boxes); ++i)
         Seen.CollapsedVisible[i] = Visible(window, Boxes[i]);
     Click(window, IDC_PUB_DETAILS);
-    GetDlgItemTextW(window, IDC_PUB_DETAILS, Seen.Expanded, ARRAYSIZE(Seen.Expanded));
+    Seen.ExpandedFocus = GetDlgCtrlID(GetFocus());
+    DetailsText(window, Seen.Expanded, ARRAYSIZE(Seen.Expanded));
     Seen.ExpandedHeight = Height(window);
     for (i = 0; i < ARRAYSIZE(Boxes); ++i)
     {
@@ -117,10 +164,27 @@ static void Record(HWND window)
     Seen.HiddenHeight = Height(window);
 }
 
+static void RecordPlacement(HWND window)
+{
+    RECT rect, area;
+    GetWindowRect(window, &rect);
+    ok(SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0), "SystemParametersInfo failed: %lu\n", GetLastError());
+    Seen.Center.x = (rect.left + rect.right) / 2;
+    Seen.Center.y = (rect.top + rect.bottom) / 2;
+    Seen.AreaCenter.x = (area.left + area.right) / 2;
+    Seen.AreaCenter.y = (area.top + area.bottom) / 2;
+    Seen.FirstFocus = GetDlgCtrlID(GetFocus());
+    Seen.FirstDefault = SendMessageW(window, DM_GETDEFID, 0, 0);
+}
+
 static void Act(HWND window)
 {
     if (!Seen.Captured)
+    {
         BannerPixels(window, IDC_PUB_BANNER, &Seen.IconCorner, &Seen.BesideIcon);
+        RecordPlacement(window);
+        Record(window);
+    }
     Seen.Captured = TRUE;
     switch (Action)
     {
@@ -143,8 +207,7 @@ static LRESULT CALLBACK CbtProc(int code, WPARAM wParam, LPARAM lParam)
     HWND window = (HWND)wParam;
     if (code == HCBT_ACTIVATE && GetDlgItem(window, IDC_PUB_REMEMBER) && GetDlgItem(window, IDC_PUB_DETAILS))
     {
-        if (Seen.Shown++ == 0)
-            Record(window);
+        Seen.Shown++;
         BannerAfterPaint(window, Act);
     }
     return CallNextHookEx(Hook, code, wParam, lParam);
@@ -299,8 +362,18 @@ static void TestPrompt(void)
     ok(remember, "The check box was not returned\n");
     all = Seen;
     ok(!wcscmp(all.Host, L"192.0.2.1"), "The remote computer is %ls\n", all.Host);
-    ok(LOWORD(all.DefaultId) == IDCANCEL, "The default button is %u\n", LOWORD(all.DefaultId));
+    ok(LOWORD(all.FirstDefault) == IDOK, "The default button is %u\n", LOWORD(all.FirstDefault));
+    ok(all.FirstFocus == IDCANCEL, "The focus starts on %d\n", all.FirstFocus);
+    ok(all.ExpandedFocus == IDC_PUB_DETAILS, "The details leave the focus on %d\n", all.ExpandedFocus);
+    ok(abs(all.Center.x - all.AreaCenter.x) <= 1 && abs(all.Center.y - all.AreaCenter.y) <= 1,
+       "The dialog is centred on %ld,%ld, not %ld,%ld\n", all.Center.x, all.Center.y, all.AreaCenter.x,
+       all.AreaCenter.y);
     ExpectBanner(all.IconCorner, all.BesideIcon);
+    ok(!wcscmp(all.DetailsClass, TOOLBARCLASSNAMEW), "The details control is a %ls\n", all.DetailsClass);
+    ok(all.DetailsButtons == 1, "The details toolbar has %Id buttons\n", all.DetailsButtons);
+    ok(all.Fonts > 0, "No control has a font\n");
+    ok(all.OtherFonts == 0, "%d of %d controls use %ls %ld, not the message font\n", all.OtherFonts, all.Fonts,
+       all.OtherFace, all.OtherHeight);
     ExpectString(all.Collapsed, IDS_PUB_SHOW);
     ExpectString(all.Expanded, IDS_PUB_HIDE);
     ok(all.HiddenHeight == all.CollapsedHeight, "Hiding the details left %d, not %d pixels\n", all.HiddenHeight,

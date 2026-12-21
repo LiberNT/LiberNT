@@ -305,10 +305,10 @@ static void DrawBannerIcon(HWND window, HDC dc, int banner)
                bitmap.bmWidth, bitmap.bmWidth, 0, NULL, DI_NORMAL);
 }
 
-void RdpClientPaintBanner(HWND window, int icon, COLORREF left, COLORREF right)
+void RdpClientPaintBanner(HWND window, int icon, int height, COLORREF left, COLORREF right)
 {
     PAINTSTRUCT paint;
-    RECT client, banner = { 0, 0, 0, CERT_BANNER_HEIGHT };
+    RECT client, banner = { 0, 0, 0, height };
     TRIVERTEX vertices[2];
     GRADIENT_RECT gradient = { 0, 1 };
     HDC dc = BeginPaint(window, &paint);
@@ -346,7 +346,8 @@ static INT_PTR CALLBACK PromptProc(HWND window, UINT message, WPARAM wParam, LPA
         InitPrompt(window, prompt);
         return FALSE;
     case WM_PAINT:
-        RdpClientPaintBanner(window, IDC_CERT_BANNER, RDPCLIENT_BANNER_WARNING_LEFT, RDPCLIENT_BANNER_WARNING_RIGHT);
+        RdpClientPaintBanner(window, IDC_CERT_BANNER, CERT_BANNER_HEIGHT, RDPCLIENT_BANNER_WARNING_LEFT,
+                             RDPCLIENT_BANNER_WARNING_RIGHT);
         return TRUE;
     case WM_CTLCOLORSTATIC:
         id = GetDlgCtrlID((HWND)lParam);
