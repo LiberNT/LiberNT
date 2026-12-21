@@ -626,26 +626,27 @@ TestSkipLine(IDispatch *Stream)
 static void
 TestNarrowText(IDispatch *Stream)
 {
-    static const BYTE Utf8[] = {0xef, 0xbb, 0xbf, 'A', 0xc3, 0xa9, '\r', '\n', 'B'};
-    static const BYTE Cp1252[] = {'A', 0xe9, '\r', '\n', 'B'};
-    static const BYTE Cp1251[] = {'A', 0xc6, '\r', '\n', 'B'};
-    static const BYTE Latin1[] = {'A', '?', '\r', '\n', 'B'};
-    static const BYTE Latin9[] = {'A', 0xa4, '\r', '\n', 'B'};
-    static const BYTE Ascii[] = {'A', 'e', '\r', '\n', 'B'};
     static const struct
     {
         PCWSTR Charset;
-        const BYTE *Bytes;
-        LONG Length, MarkLength, AfterLine;
         WCHAR Input, Output;
+        BYTE Bytes[9];
+        LONG Length, MarkLength;
     } Cases[] =
     {
-        {L"UtF-8", Utf8, sizeof(Utf8), 3, 8, 0x00e9, 0x00e9},
-        {L"Windows-1252", Cp1252, sizeof(Cp1252), 0, 4, 0x00e9, 0x00e9},
-        {L"Windows-1251", Cp1251, sizeof(Cp1251), 0, 4, 0x0416, 0x0416},
-        {L"ISO-8859-1", Latin1, sizeof(Latin1), 0, 4, 0x20ac, L'?'},
-        {L"ISO-8859-15", Latin9, sizeof(Latin9), 0, 4, 0x20ac, 0x20ac},
-        {L"US-ASCII", Ascii, sizeof(Ascii), 0, 4, 0x00e9, L'e'},
+        {L"UtF-8", 0x00e9, 0x00e9, {0xef, 0xbb, 0xbf, 'A', 0xc3, 0xa9, '\r', '\n', 'B'}, 9, 3},
+        {L"Windows-1250", 0x0104, 0x0104, {'A', 0xa5, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-1251", 0x0416, 0x0416, {'A', 0xc6, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-1252", 0x00e9, 0x00e9, {'A', 0xe9, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-1253", 0x03a9, 0x03a9, {'A', 0xd9, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-1254", 0x011e, 0x011e, {'A', 0xd0, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-1255", 0x05d0, 0x05d0, {'A', 0xe0, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-1256", 0x0627, 0x0627, {'A', 0xc7, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-1257", 0x017d, 0x017d, {'A', 0xde, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-1258", 0x0102, 0x0102, {'A', 0xc3, '\r', '\n', 'B'}, 5, 0},
+        {L"ISO-8859-1", 0x20ac, L'?', {'A', '?', '\r', '\n', 'B'}, 5, 0},
+        {L"ISO-8859-15", 0x20ac, 0x20ac, {'A', 0xa4, '\r', '\n', 'B'}, 5, 0},
+        {L"US-ASCII", 0x00e9, L'e', {'A', 'e', '\r', '\n', 'B'}, 5, 0},
     };
     UINT Index;
 
@@ -667,7 +668,7 @@ TestNarrowText(IDispatch *Stream)
         CheckText(Stream, 1, L"A", S_OK);
         CheckLong(Stream, L"Position", Cases[Index].MarkLength + 1);
         CheckText(Stream, -2, Expected, S_OK);
-        CheckLong(Stream, L"Position", Cases[Index].AfterLine);
+        CheckLong(Stream, L"Position", Cases[Index].Length - 1);
         CheckText(Stream, -1, L"B", S_OK);
         SetLong(Stream, L"Position", 0);
         SetLong(Stream, L"Type", 1);
