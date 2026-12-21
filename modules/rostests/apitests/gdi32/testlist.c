@@ -43,6 +43,7 @@ extern void func_ExtCreateRegion(void);
 extern void func_ExtEscape(void);
 extern void func_ExtTextOut(void);
 extern void func_FrameRgn(void);
+extern void func_GdiApiSetHost(void);
 extern void func_GdiBatch(void);
 extern void func_GdiConvertBitmap(void);
 extern void func_GdiConvertBrush(void);
@@ -165,6 +166,7 @@ const struct test winetest_testlist[] =
     { "ExtEscape", func_ExtEscape },
     { "ExtTextOut", func_ExtTextOut },
     { "FrameRgn", func_FrameRgn },
+    { "GdiApiSetHost", func_GdiApiSetHost },
     { "GdiBatch", func_GdiBatch },
     { "GdiConvertBitmap", func_GdiConvertBitmap },
     { "GdiConvertBrush", func_GdiConvertBrush },

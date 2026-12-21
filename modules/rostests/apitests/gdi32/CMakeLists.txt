@@ -41,6 +41,7 @@ list(APPEND SOURCE
     ExtCreateRegion.c
     ExtEscape.c
     ExtTextOut.c
+    GdiApiSetHost.c
     GdiBatch.c
     FrameRgn.c
     GdiConvertBitmap.c
