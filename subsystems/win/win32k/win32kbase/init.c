@@ -258,6 +258,7 @@ W32kSetLastError(
     _In_ ULONG Error)
 {
     PTEB Teb;
+    struct _TEB32 *Teb32;
 
     Teb = PsGetCurrentThreadTeb();
     if (Teb == NULL || PsIsSystemThread(PsGetCurrentThread()))
@@ -266,6 +267,12 @@ W32kSetLastError(
     _SEH2_TRY
     {
         Teb->LastErrorValue = Error;
+        if (PsGetCurrentProcessWow64Process() != NULL)
+        {
+            Teb32 = (struct _TEB32 *)((PUCHAR)Teb + Teb->WowTebOffset);
+            ProbeForWrite(&Teb32->LastErrorValue, sizeof(Teb32->LastErrorValue), sizeof(ULONG));
+            Teb32->LastErrorValue = Error;
+        }
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
