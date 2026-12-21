@@ -26,7 +26,11 @@ static const WMI_INSTANCE_METHOD InstanceMethods[] =
     { L"Win32_Service", L"PauseService" },
     { L"Win32_Service", L"ResumeService" },
     { L"Win32_Service", L"StartService" },
-    { L"Win32_Service", L"StopService" }
+    { L"Win32_Service", L"StopService" },
+    { L"Win32_SystemDriver", L"PauseService" },
+    { L"Win32_SystemDriver", L"ResumeService" },
+    { L"Win32_SystemDriver", L"StartService" },
+    { L"Win32_SystemDriver", L"StopService" }
 };
 
 HRESULT

@@ -29,7 +29,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(wbemprox);
 
-static HRESULT append_table( struct view *view, struct table *table )
+HRESULT append_table( struct view *view, struct table *table )
 {
     struct table **tmp;
     if (!(tmp = realloc( view->table, (view->table_count + 1) * sizeof(*tmp) ))) return E_OUTOFMEMORY;
@@ -48,6 +48,7 @@ HRESULT create_view( enum view_type type, enum wbm_namespace ns, const WCHAR *pa
     switch (type)
     {
     case VIEW_TYPE_ASSOCIATORS:
+    case VIEW_TYPE_REFERENCES:
         view->path        = path;
         view->keywordlist = keywordlist;
         break;
@@ -56,6 +57,15 @@ HRESULT create_view( enum view_type type, enum wbm_namespace ns, const WCHAR *pa
     {
         struct table *table = create_table( ns, class );
         HRESULT hr;
+#ifdef __LIBERNT__
+        struct table base;
+
+        if (!table && WmiGetAbstractClass( ns, class, &base ))
+        {
+            type = VIEW_TYPE_BASE_CLASS;
+            view->path = base.name;
+        }
+#endif
 
         if (table && (hr = append_table( view, table )) != S_OK)
         {
@@ -270,11 +280,22 @@ static inline BOOL is_refcmp( const struct complex_expr *expr, UINT ltype, UINT 
 
 static HRESULT eval_refcmp( UINT op, const WCHAR *lstr, const WCHAR *rstr, LONGLONG *val )
 {
+#ifdef __LIBERNT__
+    BOOL same;
+    HRESULT hr;
+#endif
+
     if (!lstr || !rstr)
     {
         *val = 0;
         return S_OK;
     }
+#ifdef __LIBERNT__
+    if (op != OP_EQ && op != OP_NE) return WBEM_E_INVALID_QUERY;
+    if ((hr = WmiCompareReference( lstr, rstr, &same )) != S_OK) return hr;
+    *val = (op == OP_EQ) == same;
+    return S_OK;
+#else
     switch (op)
     {
     case OP_EQ:
@@ -288,6 +309,7 @@ static HRESULT eval_refcmp( UINT op, const WCHAR *lstr, const WCHAR *rstr, LONGL
         return WBEM_E_INVALID_QUERY;
     }
     return S_OK;
+#endif
 }
 
 static UINT resolve_type( UINT left, UINT right )
@@ -397,6 +419,10 @@ static HRESULT eval_binary( const struct table *table, UINT row, const struct co
     }
     if (is_refcmp( expr, ltype, rtype ))
     {
+#ifdef __LIBERNT__
+        if (expr->left->type == EXPR_SVAL)
+            return eval_refcmp( expr->op, (const WCHAR *)(INT_PTR)rval, (const WCHAR *)(INT_PTR)lval, val );
+#endif
         return eval_refcmp( expr->op, (const WCHAR *)(INT_PTR)lval, (const WCHAR *)(INT_PTR)rval, val );
     }
 
@@ -482,6 +508,14 @@ static HRESULT eval_propval( const struct table *table, UINT row, const struct p
     HRESULT hr;
     UINT column;
 
+#ifdef __LIBERNT__
+    if (!wcsicmp( propval->name, L"__CLASS" ))
+    {
+        *val = (INT_PTR)table->name;
+        *type = CIM_STRING;
+        return S_OK;
+    }
+#endif
     hr = get_column_index( table, propval->name, &column );
     if (hr != S_OK)
         return hr;
@@ -648,6 +682,7 @@ done:
 
 #endif
 
+#ifndef __LIBERNT__
 static HRESULT do_query( enum wbm_namespace ns, const WCHAR *str, struct query **ret_query )
 {
     struct query *query;
@@ -662,186 +697,9 @@ static HRESULT do_query( enum wbm_namespace ns, const WCHAR *str, struct query *
     *ret_query = query;
     return S_OK;
 }
+#endif
 
-#ifdef __LIBERNT__
-static const WCHAR *get_keyword_value( const struct keyword *keyword, const WCHAR *name )
-{
-    for (; keyword; keyword = keyword->next)
-    {
-        if (!wcsicmp( keyword->name, name )) return keyword->value ? keyword->value : L"";
-    }
-    return NULL;
-}
-
-static const WCHAR *skip_path_namespace( const WCHAR *path )
-{
-    const WCHAR *p;
-
-    if (path[0] != '\\' || path[1] != '\\' || !(p = wcschr( path, ':' ))) return path;
-    return p + 1;
-}
-
-static HRESULT query_object( enum wbm_namespace ns, const WCHAR *object_path, struct table **table, UINT *row,
-                             BSTR *relpath )
-{
-    struct query *query = NULL;
-    struct path *path;
-    VARIANT var;
-    WCHAR *str;
-    HRESULT hr;
-
-    *table = NULL;
-    if (relpath) *relpath = NULL;
-    if ((hr = parse_path( object_path, &path )) != S_OK) return hr;
-    if (!(str = query_from_path( path )))
-    {
-        free_path( path );
-        return E_OUTOFMEMORY;
-    }
-    if ((hr = do_query( ns, str, &query )) == S_OK && query->view->table_count && query->view->result_count)
-    {
-        if (relpath && get_propval( query->view, 0, L"__RELPATH", &var, NULL, NULL ) == S_OK)
-            *relpath = V_BSTR( &var );
-        *table = grab_table( query->view->table[0] );
-        *row = query->view->result[0];
-    }
-    if (query) release_query( query );
-    free( str );
-    free_path( path );
-    return hr;
-}
-
-static HRESULT append_assoc_result( struct view *view, UINT **rows, const WCHAR *object_path )
-{
-    struct table *table;
-    UINT row, *tmp;
-    HRESULT hr;
-
-    if ((hr = query_object( view->ns, object_path, &table, &row, NULL )) != S_OK || !table) return hr;
-    if (!(tmp = realloc( *rows, (view->table_count + 1) * sizeof(UINT) )))
-    {
-        release_table( table );
-        return E_OUTOFMEMORY;
-    }
-    *rows = tmp;
-    if ((hr = append_table( view, table )) != S_OK)
-    {
-        release_table( table );
-        return hr;
-    }
-    (*rows)[view->table_count - 1] = row;
-    return S_OK;
-}
-
-static HRESULT append_assoc_results( struct view *view, UINT **rows, const WCHAR *assocclass, const WCHAR *role,
-                                     const WCHAR *result_role, const WCHAR *relpath )
-{
-    static const WCHAR fmtW[] = L"SELECT * FROM %s";
-    struct query *query = NULL;
-    VARIANT value, other;
-    UINT len, i;
-    WCHAR *str;
-    HRESULT hr;
-
-    len = lstrlenW( assocclass ) + ARRAY_SIZE(fmtW);
-    if (!(str = malloc( len * sizeof(WCHAR) ))) return E_OUTOFMEMORY;
-    swprintf( str, len, fmtW, assocclass );
-    hr = do_query( view->ns, str, &query );
-    free( str );
-    if (hr != S_OK) return hr;
-
-    for (i = 0; i < query->view->result_count && hr == S_OK; i++)
-    {
-        if (get_propval( query->view, i, role, &value, NULL, NULL ) != S_OK) continue;
-        if (V_VT( &value ) == VT_BSTR && !wcsicmp( skip_path_namespace( V_BSTR( &value ) ), relpath ) &&
-            get_propval( query->view, i, result_role, &other, NULL, NULL ) == S_OK)
-        {
-            if (V_VT( &other ) == VT_BSTR) hr = append_assoc_result( view, rows, V_BSTR( &other ) );
-            VariantClear( &other );
-        }
-        VariantClear( &value );
-    }
-    release_query( query );
-    return hr;
-}
-
-static HRESULT exec_assoc_view( struct view *view )
-{
-    const WCHAR *assocclass = get_keyword_value( view->keywordlist, L"AssocClass" );
-    const WCHAR *resultclass = get_keyword_value( view->keywordlist, L"ResultClass" );
-    const WCHAR *role = get_keyword_value( view->keywordlist, L"Role" );
-    const WCHAR *resultrole = get_keyword_value( view->keywordlist, L"ResultRole" );
-    struct query *assoc = NULL;
-    struct table *target;
-    struct path *path;
-    BSTR relpath = NULL;
-    UINT target_row, i, *rows = NULL;
-    VARIANT name, dependent, antecedent;
-    HRESULT hr;
-
-    if ((hr = parse_path( view->path, &path )) != S_OK) return hr;
-    if (query_object( view->ns, view->path, &target, &target_row, &relpath ) != S_OK) goto done;
-    if (!target || !relpath)
-    {
-        if (target) release_table( target );
-        hr = WBEM_E_NOT_FOUND;
-        goto done;
-    }
-    release_table( target );
-
-    if ((hr = do_query( view->ns, L"SELECT * FROM __ASSOCIATORS", &assoc )) != S_OK) goto done;
-    for (i = 0; i < assoc->view->result_count && hr == S_OK; i++)
-    {
-        if (get_propval( assoc->view, i, L"AssocClass", &name, NULL, NULL ) != S_OK) continue;
-        if (get_propval( assoc->view, i, L"Class", &dependent, NULL, NULL ) != S_OK)
-        {
-            VariantClear( &name );
-            continue;
-        }
-        if (get_propval( assoc->view, i, L"Associator", &antecedent, NULL, NULL ) != S_OK)
-        {
-            VariantClear( &dependent );
-            VariantClear( &name );
-            continue;
-        }
-
-        if (!assocclass || !wcsicmp( assocclass, V_BSTR( &name ) ))
-        {
-            if (!wcsicmp( path->class, V_BSTR( &dependent ) ) &&
-                (!role || !wcsicmp( role, L"Dependent" )) &&
-                (!resultrole || !wcsicmp( resultrole, L"Antecedent" )) &&
-                (!resultclass || !wcsicmp( resultclass, V_BSTR( &antecedent ) )))
-            {
-                hr = append_assoc_results( view, &rows, V_BSTR( &name ), L"Dependent", L"Antecedent", relpath );
-            }
-            if (hr == S_OK && !wcsicmp( path->class, V_BSTR( &antecedent ) ) &&
-                (!role || !wcsicmp( role, L"Antecedent" )) &&
-                (!resultrole || !wcsicmp( resultrole, L"Dependent" )) &&
-                (!resultclass || !wcsicmp( resultclass, V_BSTR( &dependent ) )))
-            {
-                hr = append_assoc_results( view, &rows, V_BSTR( &name ), L"Antecedent", L"Dependent", relpath );
-            }
-        }
-        VariantClear( &antecedent );
-        VariantClear( &dependent );
-        VariantClear( &name );
-    }
-
-    if (hr == S_OK && view->table_count)
-    {
-        view->result = rows;
-        view->result_count = view->table_count;
-        rows = NULL;
-    }
-
-done:
-    free( rows );
-    if (assoc) release_query( assoc );
-    SysFreeString( relpath );
-    free_path( path );
-    return hr;
-}
-#else
+#ifndef __LIBERNT__
 static HRESULT get_antecedent_table( enum wbm_namespace ns, const WCHAR *assocclass, const WCHAR *dependent,
                                      struct table **table )
 {
@@ -938,6 +796,7 @@ static HRESULT exec_select_view( struct view *view )
     table = view->table[0];
     if (table->fill) status = table->fill( table, view->cond );
     if (status == FILL_STATUS_FAILED) return WBEM_E_FAILED;
+    if (status == FILL_STATUS_INVALID_QUERY) return WBEM_E_INVALID_QUERY;
 
     if (!table->num_rows) return S_OK;
 
@@ -971,7 +830,17 @@ HRESULT execute_view( struct view *view )
     switch (view->type)
     {
     case VIEW_TYPE_ASSOCIATORS:
+#ifdef __LIBERNT__
+    case VIEW_TYPE_REFERENCES:
+        return WmiExecuteAssociation( view );
+#else
         return exec_assoc_view( view );
+#endif
+
+#ifdef __LIBERNT__
+    case VIEW_TYPE_BASE_CLASS:
+        return WmiExecuteBaseClass( view );
+#endif
 
     case VIEW_TYPE_SELECT:
         return exec_select_view( view );
@@ -1052,8 +921,13 @@ static BOOL is_system_prop( const WCHAR *name )
 }
 
 const WCHAR * const system_props[] =
+#ifdef __LIBERNT__
+    { L"__GENUS", L"__CLASS", L"__SUPERCLASS", L"__DYNASTY", L"__RELPATH", L"__PROPERTY_COUNT", L"__DERIVATION",
+      L"__SERVER", L"__NAMESPACE", L"__PATH" };
+#else
     { L"__GENUS", L"__CLASS", L"__RELPATH", L"__PROPERTY_COUNT", L"__DERIVATION", L"__SERVER", L"__NAMESPACE",
       L"__PATH" };
+#endif
 
 unsigned int system_prop_count = ARRAY_SIZE(system_props);
 
@@ -1261,13 +1135,39 @@ static HRESULT get_system_propval( const struct view *view, UINT table_index, UI
         if (type) *type = CIM_STRING;
         return S_OK;
     }
+#ifdef __LIBERNT__
+    if (!wcsicmp( name, L"__SUPERCLASS" ) || !wcsicmp( name, L"__DYNASTY" ))
+    {
+        const WCHAR *class = view->table[table_index]->name;
+
+        if (!wcsicmp( name, L"__DYNASTY" )) class = WmiGetDynasty( view->ns, class );
+        else class = WmiGetSuperclass( view->ns, class );
+        if (ret)
+        {
+            V_VT( ret ) = VT_NULL;
+            if (class && !view->proplist)
+            {
+                if (!(V_BSTR( ret ) = SysAllocString( class ))) return E_OUTOFMEMORY;
+                V_VT( ret ) = VT_BSTR;
+            }
+        }
+        if (type) *type = CIM_STRING;
+        return S_OK;
+    }
+#endif
     if (!wcsicmp( name, L"__DERIVATION" ))
     {
         if (ret)
         {
             SAFEARRAY *sa;
+#ifdef __LIBERNT__
+            HRESULT hr;
+
+            if ((hr = WmiGetDerivation( view->ns, view->table[table_index]->name, &sa )) != S_OK) return hr;
+#else
             FIXME( "returning empty array for __DERIVATION\n" );
             if (!(sa = SafeArrayCreateVector( VT_BSTR, 0, 0 ))) return E_OUTOFMEMORY;
+#endif
             V_VT( ret ) = VT_BSTR | VT_ARRAY;
             V_ARRAY( ret ) = sa;
         }
@@ -1411,6 +1311,8 @@ static HRESULT map_view_index( const struct view *view, UINT index, UINT *table_
         break;
 
     case VIEW_TYPE_ASSOCIATORS:
+    case VIEW_TYPE_REFERENCES:
+    case VIEW_TYPE_BASE_CLASS:
         *table_index = *result_index = index;
         break;
 
@@ -1429,6 +1331,8 @@ struct table *get_view_table( const struct view *view, UINT index )
         return view->table[0];
 
     case VIEW_TYPE_ASSOCIATORS:
+    case VIEW_TYPE_REFERENCES:
+    case VIEW_TYPE_BASE_CLASS:
         return view->table[index];
 
     default:

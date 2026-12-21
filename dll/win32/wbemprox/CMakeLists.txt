@@ -18,6 +18,8 @@ list(APPEND SOURCE
     sysrestore.c
     table.c
     wbemlocator.c
+    wmiassoc.c
+    wmibaseclass.c
     wmiclass.c
     wmidcpl.c
     wmievent.c
@@ -28,6 +30,8 @@ list(APPEND SOURCE
     wmipath.c
     wmiprocess.c
     wmiprocesslist.c
+    wmiservicelist.c
+    wmireference.c
     wmiregistry.c
     wmisingleton.c
     wmistartup.c

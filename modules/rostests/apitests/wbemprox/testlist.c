@@ -10,6 +10,7 @@
 
 extern void func_ClassDefinition(void);
 extern void func_ClassEnum(void);
+extern void func_BaseClass(void);
 extern void func_DiskPartition(void);
 extern void func_Decoupled(void);
 extern void func_EventQueryError(void);
@@ -30,6 +31,7 @@ extern void func_Projection(void);
 extern void func_RegistryMethod(void);
 extern void func_Repository(void);
 extern void func_SerialPort(void);
+extern void func_ServiceProperty(void);
 extern void func_StatusText(void);
 extern void func_USBHub(void);
 
@@ -37,6 +39,7 @@ const struct test winetest_testlist[] =
 {
     { "ClassDefinition", func_ClassDefinition },
     { "ClassEnum", func_ClassEnum },
+    { "BaseClass", func_BaseClass },
     { "DiskPartition", func_DiskPartition },
     { "Decoupled", func_Decoupled },
     { "EventQueryError", func_EventQueryError },
@@ -57,6 +60,7 @@ const struct test winetest_testlist[] =
     { "RegistryMethod", func_RegistryMethod },
     { "Repository", func_Repository },
     { "SerialPort", func_SerialPort },
+    { "ServiceProperty", func_ServiceProperty },
     { "StatusText", func_StatusText },
     { "USBHub", func_USBHub },
     { 0, 0 }
