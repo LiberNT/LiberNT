@@ -214,6 +214,15 @@ LbpRelations(PBUS_DEVICE Device, PIRP Irp)
 
     PAGED_CODE();
     KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+    if (Device->Fdo && !Device->Pci && !Device->Missing)
+    {
+        NTSTATUS Status = LbpRefreshAcpi(Device);
+        if (!NT_SUCCESS(Status))
+        {
+            KeReleaseMutex(&Device->Lock, FALSE);
+            return Status;
+        }
+    }
     if (!Device->Fdo)
         Count++;
     else
@@ -612,6 +621,8 @@ LbpRemove(PBUS_DEVICE Device, PIRP Irp)
         KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
         Device->Missing = TRUE;
         KeReleaseMutex(&Device->Lock, FALSE);
+        if (!Device->Pci && Device->Node)
+            LbpDetachNode(Device);
         IoSkipCurrentIrpStackLocation(Irp);
         Status = IoCallDriver(Device->Lower, Irp);
         IoDetachDevice(Device->Lower);

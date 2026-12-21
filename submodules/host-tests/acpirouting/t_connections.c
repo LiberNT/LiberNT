@@ -31,16 +31,22 @@ Allocate(void *Unused, size_t Size)
 }
 
 typedef void VOID, *PVOID;
-typedef uint64_t ULONG64;
+typedef uint64_t ULONG64, ULONGLONG;
+typedef unsigned ULONG, BOOLEAN;
+typedef const char *PCSTR;
+enum { FALSE, TRUE, BusRelations };
+static unsigned Invalidations;
+#define IoInvalidateDeviceRelations(device,type) (++Invalidations)
 typedef int32_t NTSTATUS;
 #include <psdk/ntstatus.h>
 typedef NTSTATUS (*PACPI_GPIO_REGION_ACCESS)(PVOID, int, const uint8_t *, unsigned, unsigned, unsigned, ULONG64 *);
-typedef struct
+typedef struct _BUS_DEVICE
 {
+    struct _BUS_DEVICE *Parent;
     AML_NODE *Node;
     PACPI_GPIO_REGION_ACCESS GpioAccess;
     PVOID GpioContext;
-    int Pci, Fdo;
+    int Pci, Fdo, Rescan, Reported, Absent, Missing;
 } BUS_DEVICE, *PBUS_DEVICE;
 static struct { int OwnerThread; } LbpAmlMutex;
 
@@ -164,11 +170,74 @@ TestEvents(void)
     HOST_CHECK(!Context.Depth && Notifications == 2);
 }
 
+static void
+TestDeviceCheck(void)
+{
+    static const uint8_t Table[] = {
+        0x5b,0x82,14,'G','P','I','0',0x5b,0x80,'R','E','G','0',8,0,1,
+        0x5b,0x84,20,'P','W','R','0',0,0,0,8,'_','D','E','P',0x12,6,1,'G','P','I','0',
+        0x5b,0x82,23,'D','E','V','0',8,'_','S','T','A',1,8,'_','P','R','0',0x12,6,1,'P','W','R','0',
+        0x14,12,'N','O','T','E',1,0x86,'D','E','V','0',0x68
+    };
+    AML_VALUE Arg = {AmlInteger, 0, {1}}, Result;
+    BUS_DEVICE Bus = {0}, Device = {0};
+    AML_NODE *Child;
+    int Loaded = AmlLoad(&Context, Table, sizeof(Table));
+
+    HOST_CHECK(Loaded);
+    if (!Loaded)
+        return;
+    Controller = AmlChild(Context.Root, "GPI0");
+    Child = AmlChild(Context.Root, "DEV0");
+    Context.Notify = LbpNotify;
+    Bus.Node = Context.Root;
+    Bus.Fdo = 1;
+    Bus.Node->Binding = &Bus;
+    LbpAcquireAml();
+    HOST_CHECK(!LbpPresent(&Context, Child));
+    Device.Node = Controller;
+    Device.Parent = &Bus;
+    Controller->Binding = &Device;
+    HOST_CHECK(!LbpPresent(&Context, Child));
+    LbpReleaseAml();
+    HOST_CHECK(LbpGpioConnect(&Device, Gpio, Controller) == STATUS_SUCCESS);
+    LbpAcquireAml();
+    HOST_CHECK(Invalidations == 1 && Bus.Rescan);
+    HOST_CHECK(LbpPresent(&Context, Child));
+    Bus.Rescan = 0;
+    AmlChild(Child, "_STA")->Value.Number = 0;
+    HOST_CHECK(AmlEvaluate(&Context, AmlChild(Context.Root, "NOTE"), &Arg, 1, &Result));
+    HOST_CHECK(!LbpPresent(&Context, Child) && Invalidations == 2 && Bus.Rescan);
+    Arg.Number = 0;
+    HOST_CHECK(AmlEvaluate(&Context, AmlChild(Context.Root, "NOTE"), &Arg, 1, &Result));
+    HOST_CHECK(Invalidations == 2);
+    AmlChild(Child, "_STA")->Value.Number = 1;
+    Bus.Rescan = 0;
+    HOST_CHECK(AmlEvaluate(&Context, AmlChild(Context.Root, "NOTE"), &Arg, 1, &Result));
+    HOST_CHECK(LbpPresent(&Context, Child) && Invalidations == 3);
+    LbpReleaseAml();
+    LbpGpioDisconnect(&Device);
+    LbpAcquireAml();
+    HOST_CHECK(!LbpPresent(&Context, Child));
+    LbpReleaseAml();
+    LbpDetachNode(&Device);
+    Bus.Rescan = 0;
+    LbpGpioDisconnect(&Device);
+    HOST_CHECK(!Bus.Rescan && Invalidations == 3);
+    LbpDetachNode(&Bus);
+    LbpAcquireAml();
+    HOST_CHECK(AmlEvaluate(&Context, AmlChild(Context.Root, "NOTE"), &Arg, 1, &Result));
+    HOST_CHECK(Invalidations == 3);
+    LbpReleaseAml();
+}
+
 int main(int argc, char **argv)
 {
     Context.Allocate = Allocate;
     if (argc == 2 && !strcmp(argv[1], "gpio"))
         TestConnections();
+    else if (argc == 2 && !strcmp(argv[1], "check"))
+        TestDeviceCheck();
     else if (argc == 2 && !strcmp(argv[1], "events"))
         TestEvents();
     else

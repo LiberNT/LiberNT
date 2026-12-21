@@ -103,10 +103,12 @@ add_test(NAME acpi.pdo_removal COMMAND acpi_pdo_removal remove)
 add_test(NAME acpi.pdo_power COMMAND acpi_pdo_removal power)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/gpio_binding.h SOURCE ${BUS_DIR}/acpi.c
-    FUNCTIONS LbpGpioConnect LbpGpioDisconnect LbpDetachNode LbpGpioAccess)
+    FUNCTIONS LbpRequestCheck LbpNotify LbpGpioConnect LbpGpioDisconnect LbpDetachNode LbpGpioAccess
+              LbpValue LbpInteger LbpDependenciesReady LbpPresent)
 add_executable(acpi_connections t_connections.c ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/gpio_binding.h)
 target_include_directories(acpi_connections PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include ${BUS_DIR} ${HOSTWDK_DIR}/include)
 target_compile_options(acpi_connections PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
 target_link_options(acpi_connections PRIVATE -fsanitize=address,undefined)
 add_test(NAME acpi.forward_connection COMMAND acpi_connections gpio)
 add_test(NAME acpi.gpio_events COMMAND acpi_connections events)
+add_test(NAME acpi.device_check COMMAND acpi_connections check)

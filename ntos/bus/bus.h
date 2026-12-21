@@ -33,7 +33,7 @@ struct _BUS_DEVICE
 {
     PDEVICE_OBJECT Self, Lower, Physical;
     PBUS_DEVICE Parent, Bridge, NextFunction;
-    BOOLEAN Fdo, Pci, Started, Absent, Reported, Missing;
+    BOOLEAN Fdo, Pci, Started, Absent, Reported, Missing, Rescan;
     IO_REMOVE_LOCK RemoveLock;
     KMUTEX Lock;
     LIST_ENTRY Children, Link;
@@ -61,6 +61,7 @@ NTSTATUS LbpCreateChild(PBUS_DEVICE Bus, PBUS_DEVICE *Child);
 VOID LbpDeleteChild(PBUS_DEVICE Child);
 NTSTATUS LbpDiscoverPci(PBUS_DEVICE Bus);
 NTSTATUS LbpDiscoverAcpi(PBUS_DEVICE Bus);
+NTSTATUS LbpRefreshAcpi(PBUS_DEVICE Bus);
 BOOLEAN NTAPI LbpRoute(ULONG Segment, UCHAR Bus, UCHAR Device, UCHAR Function, UCHAR Pin, PULONG Gsi, PUCHAR Polarity, PUCHAR Trigger);
 NTSTATUS LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources);
 NTSTATUS LbpAcpiControl(PBUS_DEVICE Device, PIRP Irp);

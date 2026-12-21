@@ -41,6 +41,28 @@ LbpReleaseAml(VOID)
     KeReleaseMutex(&LbpAmlMutex, FALSE);
 }
 
+static VOID
+LbpRequestCheck(PBUS_DEVICE Bus)
+{
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    if (Bus && Bus->Node && Bus->Node->Binding == Bus && !Bus->Rescan)
+    {
+        ASSERT(Bus->Fdo && !Bus->Pci);
+        Bus->Rescan = TRUE;
+        IoInvalidateDeviceRelations(Bus->Physical, BusRelations);
+    }
+}
+
+static int
+LbpNotify(AML_CONTEXT *Context, AML_NODE *Node, uint64_t Code)
+{
+    ASSERT(Node != NULL);
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    if (Code == 0 || Code == 1)
+        LbpRequestCheck(Context->Root->Binding);
+    return 1;
+}
+
 NTSTATUS NTAPI
 LbpGpioConnect(PVOID Context, PACPI_GPIO_REGION_ACCESS Access, PVOID AccessContext)
 {
@@ -59,6 +81,7 @@ LbpGpioConnect(PVOID Context, PACPI_GPIO_REGION_ACCESS Access, PVOID AccessConte
     {
         Device->GpioContext = AccessContext;
         Device->GpioAccess = Access;
+        LbpRequestCheck(Device->Parent);
     }
     LbpReleaseAml();
     return Status;
@@ -72,6 +95,8 @@ LbpGpioDisconnect(PVOID Context)
     PAGED_CODE();
     ASSERT(Device != NULL);
     LbpAcquireAml();
+    if (Device->GpioAccess && Device->Node->Binding == Device)
+        LbpRequestCheck(Device->Parent);
     Device->GpioAccess = NULL;
     Device->GpioContext = NULL;
     LbpReleaseAml();
@@ -81,10 +106,12 @@ VOID
 LbpDetachNode(PBUS_DEVICE Device)
 {
     PAGED_CODE();
-    ASSERT(!Device->Pci && !Device->Fdo);
+    ASSERT(!Device->Pci);
     LbpAcquireAml();
     if (Device->Node->Binding == Device)
         Device->Node->Binding = NULL;
+    if (!Device->Fdo && Device->Reported && Device->Missing && !Device->Absent)
+        LbpRequestCheck(Device->Parent);
     Device->GpioAccess = NULL;
     Device->GpioContext = NULL;
     LbpReleaseAml();
@@ -165,6 +192,7 @@ LbpOpenContext(AML_CONTEXT *Context, BUS_HEAP *Heap)
     Context->StackAvailable = LbpStackAvailable;
     Context->Access = LbpAccessRegion;
     Context->Gpio = LbpGpioAccess;
+    Context->Notify = LbpNotify;
     Context->Root = LbpNamespace;
 }
 
@@ -580,6 +608,55 @@ LbpRootRoutes(AML_CONTEXT *Context, PBUS_DEVICE Device, HAL_ACPI_PCI_ROUTE_ENTRY
     return STATUS_SUCCESS;
 }
 
+static BOOLEAN
+LbpDependenciesReady(AML_CONTEXT *Context, AML_NODE *Node)
+{
+    AML_VALUE List;
+    AML_NODE *Region, *Owner;
+    PBUS_DEVICE Controller;
+    ULONG I;
+
+    if (!AmlChild(Node, "_DEP"))
+        return TRUE;
+    if (!LbpValue(Context, Node, "_DEP", &List) || List.Kind != AmlPackage)
+        return FALSE;
+    for (I = 0; I < List.Size; ++I)
+    {
+        if (List.Items[I].Kind != AmlReference)
+            return FALSE;
+        Owner = List.Items[I].Object;
+        Controller = Owner->Binding;
+        for (Region = Owner->Child; Region; Region = Region->Next)
+        {
+            if (Region->Value.Kind == AmlRegion && Region->Space == 8 &&
+                (!Controller || !Controller->GpioAccess))
+                return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static BOOLEAN
+LbpPresent(AML_CONTEXT *Context, AML_NODE *Node)
+{
+    AML_VALUE Resources;
+    ULONG I;
+
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    if (!LbpDependenciesReady(Context, Node))
+        return FALSE;
+    if (LbpValue(Context, Node, "_PR0", &Resources) && Resources.Kind == AmlPackage)
+    {
+        for (I = 0; I < Resources.Size; ++I)
+        {
+            if (Resources.Items[I].Kind == AmlReference &&
+                !LbpDependenciesReady(Context, Resources.Items[I].Object))
+                return FALSE;
+        }
+    }
+    return (LbpInteger(Context, Node, "_STA", 0xf) & 1) != 0;
+}
+
 static NTSTATUS
 LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context, HAL_ACPI_PCI_ROUTE_ENTRY **Routes, PULONG Count)
 {
@@ -591,9 +668,21 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context, HAL_ACP
     BOOLEAN Pci;
     NTSTATUS Status;
 
+    ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    Node->Absent = Node->Parent->Absent;
     if (Node->Value.Kind != AmlDevice && Node->Value.Kind != AmlProcessor && Node->Value.Kind != AmlThermal)
         return STATUS_SUCCESS;
-    if (!(LbpInteger(Context, Node, "_STA", 0xf) & 1))
+    if (!Node->Absent && !LbpPresent(Context, Node))
+        Node->Absent = TRUE;
+    Device = Node->Binding;
+    if (Device)
+    {
+        ASSERT(Device->Parent == Bus);
+        Device->Absent = Node->Absent;
+        return STATUS_SUCCESS;
+    }
+    if (Node->Absent)
         return STATUS_SUCCESS;
     if (Node->Value.Kind == AmlProcessor)
         RtlStringCchCopyW(Hardware, RTL_NUMBER_OF(Hardware), L"ACPI0007");
@@ -652,8 +741,8 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context, HAL_ACP
     return STATUS_SUCCESS;
 }
 
-NTSTATUS
-LbpDiscoverAcpi(PBUS_DEVICE Bus)
+static NTSTATUS
+LbpScanAcpi(PBUS_DEVICE Bus, BOOLEAN Initial)
 {
     BUS_HEAP Heap = {0};
     AML_CONTEXT Context;
@@ -664,10 +753,22 @@ LbpDiscoverAcpi(PBUS_DEVICE Bus)
 
     PAGED_CODE();
     ASSERT(Bus->Fdo && !Bus->Pci);
+    ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
     LbpAcquireAml();
+    if (!Initial && !Bus->Rescan)
+    {
+        LbpReleaseAml();
+        return STATUS_SUCCESS;
+    }
+    Bus->Rescan = FALSE;
     Status = LbpLoadNamespace();
     if (NT_SUCCESS(Status) && LbpNamespace)
     {
+        if (LbpNamespace->Binding && LbpNamespace->Binding != Bus)
+        {
+            LbpReleaseAml();
+            return STATUS_DEVICE_BUSY;
+        }
         Bus->Node = LbpNamespace;
         Node = LbpNamespace->Child;
         while (Node)
@@ -696,9 +797,44 @@ LbpDiscoverAcpi(PBUS_DEVICE Bus)
             Routes = NULL;
         }
     }
+    if (NT_SUCCESS(Status) && Bus->Node)
+        Bus->Node->Binding = Bus;
+    if (!NT_SUCCESS(Status) && !Initial)
+        Bus->Rescan = TRUE;
     LbpReleaseAml();
     if (Routes)
         ExFreePoolWithTag(Routes, BUS_TAG);
+    return Status;
+}
+
+NTSTATUS
+LbpRefreshAcpi(PBUS_DEVICE Bus)
+{
+    PLIST_ENTRY Last = Bus->Children.Blink, Link;
+    NTSTATUS Status;
+
+    ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
+    Status = LbpScanAcpi(Bus, FALSE);
+    if (!NT_SUCCESS(Status))
+    {
+        while (Bus->Children.Blink != Last)
+            LbpDeleteChild(CONTAINING_RECORD(Bus->Children.Blink, BUS_DEVICE, Link));
+        return Status;
+    }
+    for (Link = Last->Flink; Link != &Bus->Children; Link = Link->Flink)
+    {
+        PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+        ASSERT(!Child->Reported);
+        Child->Self->Flags &= ~DO_DEVICE_INITIALIZING;
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+LbpDiscoverAcpi(PBUS_DEVICE Bus)
+{
+    NTSTATUS Status = LbpScanAcpi(Bus, TRUE);
+
     if (NT_SUCCESS(Status))
         Status = LbpRegister(Bus, &GUID_ACPI_SYSTEM_INTERFACE, &Bus->SystemInterface);
     if (NT_SUCCESS(Status))
