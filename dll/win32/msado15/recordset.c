@@ -1597,7 +1597,11 @@ static HRESULT WINAPI fields__Append( Fields *iface, BSTR name, DataTypeEnum typ
     if ((hr = init_fields( fields )) != S_OK) return hr;
 
     memset( &colinfo, 0, sizeof(colinfo) );
+#ifdef __LIBERNT__
+    colinfo.iOrdinal = fields->count ? fields->field[fields->count - 1]->ordinal + 1 : 1;
+#else
     colinfo.iOrdinal = fields->count ? (*fields->field)[fields->count - 1].ordinal + 1 : 1;
+#endif
     colinfo.pwszName = name;
     colinfo.wType = type;
     colinfo.ulColumnSize = size;

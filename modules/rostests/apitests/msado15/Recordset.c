@@ -104,10 +104,11 @@ AppendInteger(IDispatch *Fields, PCWSTR Name)
 }
 
 static BOOL
-OpenRecordset(IDispatch *Recordset, PCWSTR AdditionalField)
+OpenRecordset(IDispatch *Recordset, const PCWSTR *AdditionalFields, UINT Count)
 {
     VARIANT Fields;
     HRESULT hr;
+    UINT Index;
 
     VariantInit(&Fields);
     Invoke(Recordset, L"Fields", DISPATCH_PROPERTYGET, NULL, 0, &Fields, S_OK);
@@ -118,8 +119,8 @@ OpenRecordset(IDispatch *Recordset, PCWSTR AdditionalField)
         return FALSE;
     }
     hr = AppendInteger(V_DISPATCH(&Fields), L"OrderId");
-    if (SUCCEEDED(hr) && AdditionalField)
-        hr = AppendInteger(V_DISPATCH(&Fields), AdditionalField);
+    for (Index = 0; SUCCEEDED(hr) && Index < Count; ++Index)
+        hr = AppendInteger(V_DISPATCH(&Fields), AdditionalFields[Index]);
     VariantClear(&Fields);
     if (FAILED(hr))
         return FALSE;
@@ -139,7 +140,7 @@ TestCursorType(void)
     PutLong(Recordset, L"CursorType", 3, S_OK);
     CheckLong(Recordset, L"CursorType", 3);
     PutLong(Recordset, L"CursorLocation", 3, S_OK);
-    if (OpenRecordset(Recordset, NULL))
+    if (OpenRecordset(Recordset, NULL, 0))
     {
         CheckLong(Recordset, L"CursorType", 3);
         PutLong(Recordset, L"CursorType", 0, ADO_E_OBJECT_OPEN);
@@ -162,7 +163,7 @@ TestMaxRecords(void)
     CheckLong(Recordset, L"MaxRecords", 4);
     PutLong(Recordset, L"MaxRecords", 0, S_OK);
     PutLong(Recordset, L"CursorLocation", 3, S_OK);
-    if (OpenRecordset(Recordset, NULL))
+    if (OpenRecordset(Recordset, NULL, 0))
     {
         PutLong(Recordset, L"MaxRecords", 6, ADO_E_OBJECT_OPEN);
         CheckLong(Recordset, L"MaxRecords", 0);
@@ -194,7 +195,7 @@ TestPageSize(void)
     PutLong(Recordset, L"PageSize", -1, ADO_E_INVALID_ARGUMENT);
     CheckLong(Recordset, L"PageSize", 2);
     PutLong(Recordset, L"CursorLocation", 3, S_OK);
-    if (OpenRecordset(Recordset, NULL))
+    if (OpenRecordset(Recordset, NULL, 0))
     {
         CheckLong(Recordset, L"PageSize", 2);
         PutLong(Recordset, L"PageSize", 3, S_OK);
@@ -215,7 +216,7 @@ TestPageCount(void)
     PutLong(Recordset, L"CursorLocation", 3, S_OK);
     PutLong(Recordset, L"LockType", 3, S_OK);
     PutLong(Recordset, L"PageSize", 2, S_OK);
-    if (OpenRecordset(Recordset, NULL))
+    if (OpenRecordset(Recordset, NULL, 0))
     {
         CheckLong(Recordset, L"PageCount", 0);
         for (Index = 1; Index <= 5; Index++)
@@ -254,7 +255,7 @@ TestAddRows(void)
         return;
     PutLong(Recordset, L"CursorLocation", 3, S_OK);
     PutLong(Recordset, L"LockType", 3, S_OK);
-    if (OpenRecordset(Recordset, NULL))
+    if (OpenRecordset(Recordset, NULL, 0))
     {
         AddRow(Recordset, 101);
         CheckLong(Recordset, L"RecordCount", 1);
@@ -297,7 +298,7 @@ TestCollect(void)
         CheckCollectedValue(Recordset, &Args[1], 0, ADO_E_OBJECT_CLOSED);
         PutLong(Recordset, L"CursorLocation", 3, S_OK);
         PutLong(Recordset, L"LockType", 3, S_OK);
-        if (OpenRecordset(Recordset, NULL))
+        if (OpenRecordset(Recordset, NULL, 0))
         {
             CheckCollectedValue(Recordset, &Args[1], 0, ADO_E_NO_CURRENT_RECORD);
             AddRow(Recordset, 101);
@@ -332,7 +333,7 @@ OpenNavigationRecordset(void)
     PutLong(Recordset, L"CursorLocation", 3, S_OK);
     PutLong(Recordset, L"LockType", 3, S_OK);
     PutLong(Recordset, L"CacheSize", 3, S_OK);
-    if (OpenRecordset(Recordset, NULL))
+    if (OpenRecordset(Recordset, NULL, 0))
         return Recordset;
     IDispatch_Release(Recordset);
     return NULL;
@@ -546,6 +547,7 @@ TestGetRows(void)
 {
     static const LONG FirstRows[] = {101, 201, 102, 202};
     static const LONG LastRow[] = {120};
+    static const PCWSTR AdditionalFields[] = {L"Amount"};
     IDispatch *Recordset = NewRecordset();
     VARIANT Args[3] = {0}, Column = {0};
     SAFEARRAY *Selection;
@@ -556,7 +558,7 @@ TestGetRows(void)
     PutLong(Recordset, L"CursorLocation", 3, S_OK);
     PutLong(Recordset, L"LockType", 3, S_OK);
     PutLong(Recordset, L"CacheSize", 3, S_OK);
-    if (!OpenRecordset(Recordset, L"Amount"))
+    if (!OpenRecordset(Recordset, AdditionalFields, ARRAY_SIZE(AdditionalFields)))
     {
         IDispatch_Release(Recordset);
         return;
@@ -643,6 +645,40 @@ TestEmptyMoves(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+TestFieldOrder(void)
+{
+    static const PCWSTR AdditionalFields[] = {L"Amount", L"Quantity"};
+    IDispatch *Recordset = NewRecordset();
+    VARIANT Args[2] = {0};
+
+    if (!Recordset)
+        return;
+    PutLong(Recordset, L"CursorLocation", 3, S_OK);
+    PutLong(Recordset, L"LockType", 3, S_OK);
+    if (OpenRecordset(Recordset, AdditionalFields, ARRAY_SIZE(AdditionalFields)))
+    {
+        AddRow(Recordset, 101);
+        V_VT(&Args[0]) = VT_I4;
+        V_VT(&Args[1]) = VT_I4;
+        V_I4(&Args[0]) = 201;
+        V_I4(&Args[1]) = 1;
+        Invoke(Recordset, L"Collect", DISPATCH_PROPERTYPUT, Args, 2, NULL, S_OK);
+        V_I4(&Args[0]) = 301;
+        V_I4(&Args[1]) = 2;
+        Invoke(Recordset, L"Collect", DISPATCH_PROPERTYPUT, Args, 2, NULL, S_OK);
+        Invoke(Recordset, L"Update", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        V_I4(&Args[1]) = 0;
+        CheckCollectedValue(Recordset, &Args[1], 101, S_OK);
+        V_I4(&Args[1]) = 1;
+        CheckCollectedValue(Recordset, &Args[1], 201, S_OK);
+        V_I4(&Args[1]) = 2;
+        CheckCollectedValue(Recordset, &Args[1], 301, S_OK);
+        Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    }
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -662,5 +698,6 @@ START_TEST(RecordsetConfiguration)
     TestEditMode();
     TestGetRows();
     TestEmptyMoves();
+    TestFieldOrder();
     CoUninitialize();
 }
