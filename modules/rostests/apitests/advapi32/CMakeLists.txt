@@ -85,6 +85,7 @@ list(APPEND SOURCE
     RegQueryInfoKey.c
     PerfData.c
     RegQueryValueExW.c
+    RegRenameKeySaved.c
     RegSetValueEx.c
     RestrictedTokenUser.c
     RtlEncryptMemory.c
