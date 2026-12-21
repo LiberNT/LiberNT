@@ -37,6 +37,7 @@ list(APPEND SOURCE
 
 # Static library used for the dll and for setuplib_unittest.
 add_library(setuplib_static ${SOURCE})
+target_compile_definitions(setuplib_static PRIVATE INF_ARCH=L"${WINARCH}")
 add_pch(setuplib_static precomp.h SOURCE)
 add_dependencies(setuplib_static xdk) # psdk
 target_link_libraries(setuplib_static gptsup)
