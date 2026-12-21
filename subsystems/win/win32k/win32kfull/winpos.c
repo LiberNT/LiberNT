@@ -1948,13 +1948,14 @@ W32kShowOwnedPopupsLocked(
 {
     W32K_THREAD_LOCK Lock;
     PW32K_WINDOW Window;
+    W32K_POOL_LOCK ListLock;
     HWND *List;
     ULONG Count;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
-    Count = W32kSnapshotChildren(W32kGetDesktopWindow(Desktop), &List);
+    Count = W32kSnapshotChildren(W32kGetDesktopWindow(Desktop), &List, &ListLock);
     /* From the bottom of the z-order up */
     while (Count-- > 0)
     {
@@ -1975,7 +1976,7 @@ W32kShowOwnedPopupsLocked(
         W32kThreadUnlock(&Lock);
     }
     if (List != NULL)
-        ExFreePoolWithTag(List, W32K_TAG_MESSAGE);
+        W32kFreeSnapshot(List, &ListLock);
 }
 
 BOOL
@@ -2022,6 +2023,7 @@ NtUserArrangeIconicWindows(
     W32K_THREAD_LOCK Lock;
     PW32K_WINDOW Parent;
     PW32K_WINDOW Window;
+    W32K_POOL_LOCK ListLock;
     HWND *List;
     ULONG Count;
     ULONG Index;
@@ -2040,7 +2042,7 @@ NtUserArrangeIconicWindows(
     }
     W32kInitIconArrange(Parent, NULL, &Arrange);
     Point = W32kFirstIconPosition(&Arrange);
-    Count = W32kSnapshotChildren(Parent, &List);
+    Count = W32kSnapshotChildren(Parent, &List, &ListLock);
     for (Index = 0; Index < Count; Index++)
     {
         Window = W32kValidateWindow(List[Index]);
@@ -2053,7 +2055,7 @@ NtUserArrangeIconicWindows(
         Arranged++;
     }
     if (List != NULL)
-        ExFreePoolWithTag(List, W32K_TAG_MESSAGE);
+        W32kFreeSnapshot(List, &ListLock);
     W32kLeaveUser();
     return Arranged;
 }

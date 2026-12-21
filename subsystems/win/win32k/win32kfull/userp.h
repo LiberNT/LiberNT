@@ -750,8 +750,9 @@ BOOLEAN W32kTranslateMouseInput(_Inout_ PW32K_QUEUE Queue, _Inout_ PW32K_INPUT_M
 BOOLEAN W32kTranslateKeyMessage(_In_ const MSG *Message);
 BOOLEAN W32kIsPointerMessage(_In_ UINT Message, _In_ WPARAM WParam);
 ULONGLONG W32kGetTickCount64(VOID);
-ULONG W32kSnapshotTopLevel(_In_ PW32K_DESKTOP Desktop, _Out_ HWND **Handles);
-ULONG W32kSnapshotChildren(_In_opt_ PW32K_WINDOW Parent, _Out_ HWND **Handles);
+ULONG W32kSnapshotTopLevel(_In_ PW32K_DESKTOP Desktop, _Outptr_result_maybenull_ HWND **Handles, _Out_ PW32K_POOL_LOCK Lock);
+ULONG W32kSnapshotChildren(_In_opt_ PW32K_WINDOW Parent, _Outptr_result_maybenull_ HWND **Handles, _Out_ PW32K_POOL_LOCK Lock);
+VOID W32kFreeSnapshot(_In_ HWND *Handles, _Inout_ PW32K_POOL_LOCK Lock);
 NTSTATUS W32kSendHookRequest(_Inout_ PW32K_QUEUE Receiver, _In_ PVOID Hook, _In_ INT Code, _In_ WPARAM WParam, _In_reads_bytes_(Size) PVOID Data, _In_ ULONG Size, _In_ ULONG Timeout, _Out_ LRESULT *Result);
 
 /* hook.c */

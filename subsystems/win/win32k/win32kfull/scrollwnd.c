@@ -393,13 +393,14 @@ W32kScrollChildren(
 {
     W32K_THREAD_LOCK Lock;
     PW32K_WINDOW Child;
+    W32K_POOL_LOCK ChildrenLock;
     HWND *Children;
     ULONG Count;
     ULONG Index;
     RECT Rect;
     RECT Dummy;
 
-    Count = W32kSnapshotChildren(Window, &Children);
+    Count = W32kSnapshotChildren(Window, &Children, &ChildrenLock);
     for (Index = 0; Index < Count; Index++)
     {
         Child = W32kValidateWindow(Children[Index]);
@@ -417,7 +418,7 @@ W32kScrollChildren(
             break;
     }
     if (Children != NULL)
-        ExFreePoolWithTag(Children, W32K_TAG_MESSAGE);
+        W32kFreeSnapshot(Children, &ChildrenLock);
 }
 
 static

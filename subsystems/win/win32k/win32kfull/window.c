@@ -424,6 +424,7 @@ W32kSendDestroyMessages(
     _Inout_ PW32K_WINDOW Window)
 {
     W32K_THREAD_LOCK ChildLock;
+    W32K_POOL_LOCK ChildrenLock;
     HWND *Children;
     PW32K_WINDOW Child;
     ULONG Count;
@@ -435,7 +436,7 @@ W32kSendDestroyMessages(
     if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
         return;
 
-    Count = W32kSnapshotChildren(Window, &Children);
+    Count = W32kSnapshotChildren(Window, &Children, &ChildrenLock);
     for (Index = 0; Index < Count; Index++)
     {
         Child = W32kValidateWindow(Children[Index]);
@@ -447,7 +448,7 @@ W32kSendDestroyMessages(
         }
     }
     if (Children != NULL)
-        ExFreePoolWithTag(Children, W32K_TAG_MESSAGE);
+        W32kFreeSnapshot(Children, &ChildrenLock);
 }
 
 static
@@ -491,6 +492,7 @@ W32kDestroyWindow(
     W32K_THREAD_LOCK OtherLock;
     PW32K_WINDOW Desktop;
     PW32K_WINDOW Other;
+    W32K_POOL_LOCK OwnedLock;
     HWND *Owned;
     ULONG Count;
     ULONG Index;
@@ -529,7 +531,7 @@ W32kDestroyWindow(
     if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) && !(Window->Style & WS_CHILD))
     {
         Desktop = W32kGetDesktopWindow(Window->Desktop);
-        Count = (Desktop != NULL) ? W32kSnapshotChildren(Desktop, &Owned) : 0;
+        Count = (Desktop != NULL) ? W32kSnapshotChildren(Desktop, &Owned, &OwnedLock) : 0;
         for (Index = 0; Index < Count; Index++)
         {
             Other = W32kValidateWindow(Owned[Index]);
@@ -548,7 +550,7 @@ W32kDestroyWindow(
             }
         }
         if (Count != 0)
-            ExFreePoolWithTag(Owned, W32K_TAG_MESSAGE);
+            W32kFreeSnapshot(Owned, &OwnedLock);
     }
 
     if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))

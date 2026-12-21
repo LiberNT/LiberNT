@@ -960,7 +960,8 @@ W32kSendMessage(
 ULONG
 W32kSnapshotChildren(
     _In_opt_ PW32K_WINDOW Parent,
-    _Out_ HWND **Handles)
+    _Outptr_result_maybenull_ HWND **Handles,
+    _Out_ PW32K_POOL_LOCK Lock)
 {
     PLIST_ENTRY Entry;
     ULONG Count = 0;
@@ -981,15 +982,29 @@ W32kSnapshotChildren(
     for (Entry = Parent->Children.Flink; Entry != &Parent->Children; Entry = Entry->Flink)
         (*Handles)[Index++] = W32kWindowHandle(CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink));
     ASSERT(Index == Count);
+    W32kPushPoolLock(*Handles, W32K_TAG_MESSAGE, Lock);
     return Count;
 }
 
 ULONG
 W32kSnapshotTopLevel(
     _In_ PW32K_DESKTOP Desktop,
-    _Out_ HWND **Handles)
+    _Outptr_result_maybenull_ HWND **Handles,
+    _Out_ PW32K_POOL_LOCK Lock)
 {
-    return W32kSnapshotChildren(W32kGetDesktopWindow(Desktop), Handles);
+    return W32kSnapshotChildren(W32kGetDesktopWindow(Desktop), Handles, Lock);
+}
+
+VOID
+W32kFreeSnapshot(
+    _In_ HWND *Handles,
+    _Inout_ PW32K_POOL_LOCK Lock)
+{
+    ASSERT(Handles != NULL);
+    ASSERT(Lock->Pool == Handles);
+    ASSERT(Lock->Tag == W32K_TAG_MESSAGE);
+
+    W32kPopAndFreePoolLock(Lock);
 }
 
 static
@@ -1003,6 +1018,7 @@ W32kBroadcastSend(
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
     W32K_SEND_REQUEST Each;
     PW32K_WINDOW Window;
+    W32K_POOL_LOCK HandlesLock;
     HWND *Handles;
     ULONG Count;
     ULONG Index;
@@ -1012,7 +1028,7 @@ W32kBroadcastSend(
     if (W32Thread == NULL || W32Thread->Desktop == NULL)
         return 0;
 
-    Count = W32kSnapshotTopLevel(W32Thread->Desktop, &Handles);
+    Count = W32kSnapshotTopLevel(W32Thread->Desktop, &Handles, &HandlesLock);
     for (Index = 0; Index < Count; Index++)
     {
         Window = W32kValidateWindow(Handles[Index]);
@@ -1025,7 +1041,7 @@ W32kBroadcastSend(
         W32kSendMessageRequest(Window, Message, WParam, LParam, &Each);
     }
     if (Handles != NULL)
-        ExFreePoolWithTag(Handles, W32K_TAG_MESSAGE);
+        W32kFreeSnapshot(Handles, &HandlesLock);
     Request->Success = TRUE;
     return 1;
 }
@@ -2149,6 +2165,7 @@ NtUserPostMessage(
     PW32K_THREAD W32Thread;
     PW32K_WINDOW Window;
     PW32K_QUEUE Queue;
+    W32K_POOL_LOCK HandlesLock;
     HWND *Handles;
     ULONG Count;
     ULONG Index;
@@ -2171,7 +2188,7 @@ NtUserPostMessage(
     }
     else if (Handle == W32K_HWND_BROADCAST || Handle == W32K_HWND_TOPMOST)
     {
-        Count = (W32Thread != NULL && W32Thread->Desktop != NULL) ? W32kSnapshotTopLevel(W32Thread->Desktop, &Handles) : 0;
+        Count = (W32Thread != NULL && W32Thread->Desktop != NULL) ? W32kSnapshotTopLevel(W32Thread->Desktop, &Handles, &HandlesLock) : 0;
         for (Index = 0; Index < Count; Index++)
         {
             Window = W32kValidateWindow(Handles[Index]);
@@ -2180,7 +2197,7 @@ NtUserPostMessage(
                 W32kPostMessage(Queue, Handles[Index], Message, WParam, LParam);
         }
         if (Count != 0)
-            ExFreePoolWithTag(Handles, W32K_TAG_MESSAGE);
+            W32kFreeSnapshot(Handles, &HandlesLock);
         Posted = TRUE;
     }
     else

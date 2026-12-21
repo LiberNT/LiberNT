@@ -24,3 +24,4 @@ host_c_test(NAME win32k.drag_thread_exit SOURCE t_drag_thread_exit.c COMPONENT w
 host_c_test(NAME win32k.low_level_hook_thread_exit SOURCE t_low_level_hook_thread_exit.c COMPONENT win32kfull SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/threadlock.c)
 host_c_test(NAME win32k.hit_test_thread_exit SOURCE t_hit_test_thread_exit.c COMPONENT win32kfull SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/threadlock.c)
 host_c_test(NAME win32k.cbt_create_thread_exit SOURCE t_cbt_create_thread_exit.c COMPONENT win32kfull SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/threadlock.c)
+host_c_test(NAME win32k.broadcast_send_thread_exit SOURCE t_broadcast_send_thread_exit.c COMPONENT win32kfull SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/threadlock.c)

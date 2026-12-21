@@ -367,13 +367,14 @@ W32kSendActivateApp(
 {
     W32K_THREAD_LOCK Lock;
     PW32K_WINDOW Window;
+    W32K_POOL_LOCK HandlesLock;
     HWND *Handles;
     ULONG Count;
     ULONG Index;
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    Count = W32kSnapshotTopLevel(Desktop, &Handles);
+    Count = W32kSnapshotTopLevel(Desktop, &Handles, &HandlesLock);
     for (Index = 0; Index < Count; Index++)
     {
         Window = W32kValidateWindow(Handles[Index]);
@@ -384,7 +385,7 @@ W32kSendActivateApp(
         W32kThreadUnlock(&Lock);
     }
     if (Handles != NULL)
-        ExFreePoolWithTag(Handles, W32K_TAG_MESSAGE);
+        W32kFreeSnapshot(Handles, &HandlesLock);
 }
 
 static

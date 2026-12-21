@@ -1501,6 +1501,7 @@ W32kDefPrintClient(
 {
     W32K_THREAD_LOCK Lock;
     PW32K_WINDOW Child;
+    W32K_POOL_LOCK ChildrenLock;
     HWND *Children = NULL;
     POINT Origin;
     HRGN Saved;
@@ -1522,7 +1523,7 @@ W32kDefPrintClient(
     Saved = NtGdiCreateRectRgn(0, 0, 0, 0);
     if (Saved == NULL)
         return;
-    Count = W32kSnapshotChildren(Window, &Children);
+    Count = W32kSnapshotChildren(Window, &Children, &ChildrenLock);
     for (Index = 0; Index < Count && W32kWindowAlive(Window); Index++)
     {
         Child = W32kValidateWindow(Children[Index]);
@@ -1545,7 +1546,7 @@ W32kDefPrintClient(
             NtGdiExtSelectClipRgn(Dc, Saved, RGN_COPY);
     }
     if (Children != NULL)
-        ExFreePoolWithTag(Children, W32K_TAG_MESSAGE);
+        W32kFreeSnapshot(Children, &ChildrenLock);
     NtGdiDeleteObjectApp(Saved);
 }
 
