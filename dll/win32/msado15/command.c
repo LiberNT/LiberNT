@@ -20,6 +20,7 @@
 #include "winbase.h"
 #define COBJMACROS
 #include "objbase.h"
+#include "oledb.h"
 #include "msdasc.h"
 #include "msado15_backcompat.h"
 
@@ -63,6 +64,7 @@ struct parameter
     ParameterDirectionEnum direction;
     BYTE precision;
     BYTE scale;
+    LONG attributes;
     ADO_LONGPTR size;
     VARIANT value;
 };
@@ -718,15 +720,22 @@ static HRESULT WINAPI parameter_AppendChunk(_Parameter *iface, VARIANT val)
 static HRESULT WINAPI parameter_get_Attributes(_Parameter *iface, LONG *attrs)
 {
     struct parameter *parameter = impl_from_Parameter( iface );
-    FIXME("%p, %p\n", parameter, attrs);
-    return E_NOTIMPL;
+    TRACE("%p, %p\n", parameter, attrs);
+
+    *attrs = parameter->attributes;
+    return S_OK;
 }
 
 static HRESULT WINAPI parameter_put_Attributes(_Parameter *iface, LONG attrs)
 {
+    const LONG allowed = DBPARAMFLAGS_ISSIGNED | DBPARAMFLAGS_ISNULLABLE | DBPARAMFLAGS_ISLONG;
     struct parameter *parameter = impl_from_Parameter( iface );
-    FIXME("%p, %ld\n", parameter, attrs);
-    return E_NOTIMPL;
+    TRACE("%p, %ld\n", parameter, attrs);
+
+    if (attrs & ~allowed)
+        return MAKE_ADO_HRESULT(adErrInvalidArgument);
+    parameter->attributes = attrs;
+    return S_OK;
 }
 
 static const _ParameterVtbl parameter_vtbl =
@@ -774,6 +783,7 @@ static HRESULT WINAPI command_CreateParameter( _Command *iface, BSTR name, DataT
     parameter->direction = direction;
     parameter->precision = 0;
     parameter->scale = 0;
+    parameter->attributes = 0;
     parameter->size = size;
     VariantInit(&parameter->value);
     VariantCopy(&parameter->value, &value);

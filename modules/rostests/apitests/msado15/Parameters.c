@@ -96,6 +96,47 @@ TestByte(IDispatch *Parameter, PWSTR Name)
     }
 }
 
+static void
+CheckLong(IDispatch *Parameter, PWSTR Name, LONG Expected)
+{
+    VARIANT Result;
+    VariantInit(&Result);
+    Invoke(Parameter, Name, DISPATCH_PROPERTYGET, NULL, 0, &Result, S_OK);
+    ok(V_VT(&Result) == VT_I4, "%s has type %u\n", wine_dbgstr_w(Name), V_VT(&Result));
+    if (V_VT(&Result) == VT_I4)
+        ok(V_I4(&Result) == Expected, "%s is %ld, expected %ld\n", wine_dbgstr_w(Name), V_I4(&Result), Expected);
+    VariantClear(&Result);
+}
+
+static void
+SetLong(IDispatch *Parameter, PWSTR Name, LONG Value, HRESULT Expected)
+{
+    VARIANT Arg = {0};
+    V_VT(&Arg) = VT_I4;
+    V_I4(&Arg) = Value;
+    Invoke(Parameter, Name, DISPATCH_PROPERTYPUT, &Arg, 1, NULL, Expected);
+}
+
+static void
+TestAttributes(IDispatch *Parameter)
+{
+    static const LONG Flags[] = {0, 0x10, 0x40, 0x50, 0x80, 0x90, 0xc0, 0xd0};
+    static const LONG InvalidFlags[] = {1, 0x100, -1};
+    UINT i;
+
+    CheckLong(Parameter, L"Attributes", 0);
+    for (i = 0; i < ARRAY_SIZE(Flags); ++i)
+    {
+        SetLong(Parameter, L"Attributes", Flags[i], S_OK);
+        CheckLong(Parameter, L"Attributes", Flags[i]);
+    }
+    for (i = 0; i < ARRAY_SIZE(InvalidFlags); ++i)
+    {
+        SetLong(Parameter, L"Attributes", InvalidFlags[i], ADO_E_INVALID_ARGUMENT);
+        CheckLong(Parameter, L"Attributes", 0xd0);
+    }
+}
+
 START_TEST(Parameters)
 {
     VARIANT Parameter;
@@ -115,6 +156,7 @@ START_TEST(Parameters)
         {
             TestByte(V_DISPATCH(&Parameter), L"Precision");
             TestByte(V_DISPATCH(&Parameter), L"NumericScale");
+            TestAttributes(V_DISPATCH(&Parameter));
         }
         VariantClear(&Parameter);
         IDispatch_Release(Command);
