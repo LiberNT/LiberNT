@@ -56,11 +56,17 @@ struct channel_handle *alloc_channel( enum channel_kind kind );
 struct channel_handle *acquire_channel( EVT_HANDLE handle, enum channel_kind kind );
 void release_channel( struct channel_handle *channel );
 EVT_HANDLE register_channel( struct channel_handle *channel );
+DWORD validate_channel_path( const WCHAR *path );
 DWORD collect_channels( struct channel_path **paths );
 void free_channel_paths( struct channel_path *paths );
 BOOL next_channel_path( EVT_HANDLE handle, enum channel_kind kind, DWORD size, WCHAR *buffer, DWORD *used );
 WCHAR *CopyText( const WCHAR *text );
 DWORD load_message( const WCHAR *files, LANGID language, DWORD id, DWORD flags, WCHAR **args, WCHAR **text );
+
+DWORD
+OpenSavedLog(
+    _In_ PCWSTR Path,
+    _Outptr_ struct channel_handle **Handle);
 
 DWORD
 GetEventName(

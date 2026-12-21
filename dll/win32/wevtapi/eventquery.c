@@ -7,7 +7,8 @@
 
 #include <stdarg.h>
 #include <wchar.h>
-#include "eventquery.h"
+#include "wevtapi_private.h"
+#include "logfile.h"
 
 #define NDEBUG
 #include <libernt/debug.h>
@@ -20,6 +21,8 @@ typedef struct _QUERY_SOURCE
     struct _QUERY_SOURCE *Next;
     PCWSTR Name;
     HANDLE Log;
+    BOOL File;
+    DWORD Base;
     DWORD Status;
     PBYTE Data;
     DWORD Size;
@@ -36,19 +39,82 @@ struct _EVENT_QUERY
     DWORD ReadFlags;
 };
 
-static DWORD
-AddSource(PEVENT_QUERY Query, const struct channel_path *Channels, const QUERY_RULE *Rule, BOOL Tolerate)
+const struct channel_path *
+FindChannel(
+    _In_opt_ const struct channel_path *Channels,
+    _In_ PCWSTR Name)
 {
-    PQUERY_SOURCE *Link, Source;
-    PCWSTR Name = Rule->Channel;
-    INT Order = 1;
-
     while (Channels != NULL && _wcsicmp(Channels->name, Name) != 0)
         Channels = Channels->next;
-    if (Channels != NULL)
-        Name = Channels->name;
-    else if (!Tolerate)
+    return Channels;
+}
+
+static DWORD
+OpenRuleFile(PQUERY_RULE Rule, PHANDLE Log)
+{
+    PWSTR FullPath;
+    DWORD Error;
+
+    Error = OpenLogFile(Rule->Channel + Rule->PathOffset, &FullPath, NULL, Log);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    HeapFree(GetProcessHeap(), 0, Rule->Channel);
+    Rule->Channel = FullPath;
+    Rule->PathOffset = 0;
+    return ERROR_SUCCESS;
+}
+
+static DWORD
+OpenRuleChannel(PQUERY_RULE Rule, const struct channel_path *Channels, PCWSTR *Name, PHANDLE Log)
+{
+    const struct channel_path *Channel;
+    DWORD Error = validate_channel_path(Rule->Channel);
+
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    Channel = FindChannel(Channels, Rule->Channel);
+    if (Channel == NULL)
         return ERROR_EVT_CHANNEL_NOT_FOUND;
+    *Name = Channel->name;
+    *Log = OpenEventLogW(NULL, Channel->name);
+    return *Log != NULL ? ERROR_SUCCESS : GetLastError();
+}
+
+static DWORD
+GetFileBase(HANDLE Log, PDWORD Base)
+{
+    DWORD Oldest;
+
+    if (!GetOldestEventLogRecord(Log, &Oldest))
+        return GetLastError();
+    *Base = Oldest != 0 ? Oldest - 1 : 0;
+    return ERROR_SUCCESS;
+}
+
+static DWORD
+AddSource(PEVENT_QUERY Query, const struct channel_path *Channels, PQUERY_RULE Rule, BOOL Tolerate)
+{
+    PQUERY_SOURCE *Link, Source;
+    PCWSTR Name = NULL;
+    HANDLE Log = NULL;
+    INT Order = 1;
+    DWORD Error, Base = 0;
+
+    Error = Rule->File ? OpenRuleFile(Rule, &Log) : OpenRuleChannel(Rule, Channels, &Name, &Log);
+    ASSERT((Log != NULL) == (Error == ERROR_SUCCESS));
+    if (Error == ERROR_SUCCESS && Rule->File)
+    {
+        Error = GetFileBase(Log, &Base);
+        if (Error != ERROR_SUCCESS)
+        {
+            CloseEventLog(Log);
+            Log = NULL;
+        }
+    }
+    if (Error != ERROR_SUCCESS && (!Tolerate || Error == ERROR_OUTOFMEMORY))
+        return Error;
+    if (Name == NULL)
+        Name = Rule->Channel;
 
     for (Link = &Query->Sources; *Link != NULL; Link = &(*Link)->Next)
     {
@@ -58,6 +124,8 @@ AddSource(PEVENT_QUERY Query, const struct channel_path *Channels, const QUERY_R
     }
     if (*Link != NULL && Order == 0)
     {
+        if (Log != NULL)
+            CloseEventLog(Log);
         if ((*Link)->Status == ERROR_SUCCESS)
             (*Link)->Status = Rule->Status;
         return ERROR_SUCCESS;
@@ -65,19 +133,19 @@ AddSource(PEVENT_QUERY Query, const struct channel_path *Channels, const QUERY_R
 
     Source = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Source));
     if (Source == NULL)
+    {
+        if (Log != NULL)
+            CloseEventLog(Log);
         return ERROR_OUTOFMEMORY;
+    }
     Source->Name = Name;
-    Source->Status = Channels != NULL ? Rule->Status : ERROR_EVT_CHANNEL_NOT_FOUND;
+    Source->Log = Log;
+    Source->File = Rule->File;
+    Source->Base = Base;
+    Source->Status = Error != ERROR_SUCCESS ? Error : Rule->Status;
     Source->Next = *Link;
     *Link = Source;
-    if (Channels == NULL)
-        return ERROR_SUCCESS;
-    Source->Log = OpenEventLogW(NULL, Name);
-    if (Source->Log != NULL)
-        return ERROR_SUCCESS;
-    Source->Status = GetLastError();
-    ASSERT(Source->Status != ERROR_SUCCESS);
-    return Tolerate ? ERROR_SUCCESS : Source->Status;
+    return ERROR_SUCCESS;
 }
 
 DWORD
@@ -89,7 +157,7 @@ OpenEventQuery(
     _Outptr_ PEVENT_QUERY *Query)
 {
     const BOOL Tolerate = (Flags & EvtQueryTolerateQueryErrors) != 0;
-    const QUERY_RULE *Rule;
+    PQUERY_RULE Rule;
     PEVENT_QUERY New;
     DWORD Error;
 
@@ -100,7 +168,7 @@ OpenEventQuery(
     InitializeSRWLock(&New->Lock);
     New->ReadFlags = EVENTLOG_SEQUENTIAL_READ;
     New->ReadFlags |= (Flags & EvtQueryReverseDirection) ? EVENTLOG_BACKWARDS_READ : EVENTLOG_FORWARDS_READ;
-    Error = ParseQueryRules(Path, Text, Tolerate, &New->Rules);
+    Error = ParseQueryRules(Path, Text, (Flags & EvtQueryFilePath) != 0, Tolerate, &New->Rules);
     for (Rule = New->Rules; Error == ERROR_SUCCESS && Rule != NULL; Rule = Rule->Next)
         Error = AddSource(New, Channels, Rule, Tolerate);
     if (Error != ERROR_SUCCESS)
@@ -178,6 +246,7 @@ FindMatch(PEVENT_QUERY Query, PQUERY_SOURCE Source)
 {
     const EVENTLOGRECORD *Record;
     PEVENT_DOCUMENT Document;
+    PCWSTR Channel;
     DWORD Error, Remaining;
 
     while (Source->Match == NULL)
@@ -193,7 +262,8 @@ FindMatch(PEVENT_QUERY Query, PQUERY_SOURCE Source)
         Remaining = Source->Bytes - Source->Offset;
         if (Remaining < sizeof(*Record) || Record->Length > Remaining)
             return ERROR_INVALID_DATA;
-        Error = CreateEventDocument(Record, Source->Name, &Document);
+        Channel = GetSavedChannel(Record);
+        Error = CreateEventDocument(Record, Channel != NULL ? Channel : Source->Name, &Document);
         if (Error != ERROR_SUCCESS)
             return Error;
         if (MatchQueryRules(Query->Rules, Source->Name, Document))
@@ -206,34 +276,13 @@ FindMatch(PEVENT_QUERY Query, PQUERY_SOURCE Source)
 }
 
 static DWORD
-TakeMatch(PQUERY_SOURCE Source, EVENTLOGRECORD **Event)
-{
-    const DWORD Length = Source->Match->Length;
-    const SIZE_T NameSize = (wcslen(Source->Name) + 1) * sizeof(WCHAR);
-
-    ASSERT((const BYTE *)Source->Match == Source->Data + Source->Offset);
-
-    *Event = HeapAlloc(GetProcessHeap(), 0, Length + NameSize);
-    if (*Event == NULL)
-        return ERROR_OUTOFMEMORY;
-    CopyMemory(*Event, Source->Match, Length);
-    CopyMemory((PBYTE)*Event + Length, Source->Name, NameSize);
-    Source->Offset += Length;
-    Source->Match = NULL;
-    return ERROR_SUCCESS;
-}
-
-DWORD
-ReadQueryEvent(
-    _Inout_ PEVENT_QUERY Query,
-    _Outptr_ EVENTLOGRECORD **Event)
+SelectSource(PEVENT_QUERY Query, PQUERY_SOURCE *Selected)
 {
     const BOOL Backwards = (Query->ReadFlags & EVENTLOG_BACKWARDS_READ) != 0;
     PQUERY_SOURCE Source, Best = NULL;
-    DWORD Error = ERROR_NO_MORE_ITEMS;
+    DWORD Error;
 
-    *Event = NULL;
-    AcquireSRWLockExclusive(&Query->Lock);
+    *Selected = NULL;
     for (Source = Query->Sources; Source != NULL; Source = Source->Next)
     {
         if (Source->Log == NULL)
@@ -242,15 +291,58 @@ ReadQueryEvent(
         if (Error == ERROR_NO_MORE_ITEMS)
             continue;
         if (Error != ERROR_SUCCESS)
-            break;
+            return Error;
+        ASSERT(Source->Match != NULL);
         /* FIXME: events of one second keep the order of their channels, the records have no finer time */
         if (Best == NULL ||
             (Backwards ? Source->Match->TimeGenerated > Best->Match->TimeGenerated
                        : Source->Match->TimeGenerated < Best->Match->TimeGenerated))
             Best = Source;
     }
-    if (Source == NULL)
-        Error = Best != NULL ? TakeMatch(Best, Event) : ERROR_NO_MORE_ITEMS;
+    *Selected = Best;
+    return Best != NULL ? ERROR_SUCCESS : ERROR_NO_MORE_ITEMS;
+}
+
+static VOID
+PassMatch(PQUERY_SOURCE Source)
+{
+    ASSERT((const BYTE *)Source->Match == Source->Data + Source->Offset);
+
+    Source->Offset += Source->Match->Length;
+    Source->Match = NULL;
+}
+
+static DWORD
+CopyMatch(const QUERY_SOURCE *Source, EVENTLOGRECORD **Event)
+{
+    const DWORD Length = Source->Match->Length;
+    const SIZE_T NameSize = (wcslen(Source->Name) + 1) * sizeof(WCHAR);
+
+    *Event = HeapAlloc(GetProcessHeap(), 0, Length + NameSize);
+    if (*Event == NULL)
+        return ERROR_OUTOFMEMORY;
+    CopyMemory(*Event, Source->Match, Length);
+    CopyMemory((PBYTE)*Event + Length, Source->Name, NameSize);
+    return ERROR_SUCCESS;
+}
+
+DWORD
+ReadQueryEvent(
+    _Inout_ PEVENT_QUERY Query,
+    _Outptr_ EVENTLOGRECORD **Event)
+{
+    PQUERY_SOURCE Source;
+    DWORD Error;
+
+    *Event = NULL;
+    AcquireSRWLockExclusive(&Query->Lock);
+    Error = SelectSource(Query, &Source);
+    if (Error == ERROR_SUCCESS)
+    {
+        Error = CopyMatch(Source, Event);
+        if (Error == ERROR_SUCCESS)
+            PassMatch(Source);
+    }
     ReleaseSRWLockExclusive(&Query->Lock);
     ASSERT((*Event != NULL) == (Error == ERROR_SUCCESS));
     return Error;

@@ -8,6 +8,7 @@
 #include <stdarg.h>
 #include <wchar.h>
 #include "eventdoc.h"
+#include "logfile.h"
 #include <winmeta.h>
 
 #define NDEBUG
@@ -159,7 +160,7 @@ AddSystem(PEVENT_DOCUMENT Document, PEVENT_NODE System, const EVENTLOGRECORD *Re
     SetNumber(AddNode(Document, Node, NULL, L"SystemTime", TRUE), EvtVarTypeFileTime,
               Record->TimeGenerated * TICKS_PER_SECOND + TICKS_UNTIL_1970);
     Node = AddNode(Document, System, Node, L"EventRecordID", FALSE);
-    SetNumber(Node, EvtVarTypeUInt64, Record->RecordNumber);
+    SetNumber(Node, EvtVarTypeUInt64, GetEventRecordId(Record));
     Node = AddNode(Document, System, Node, L"Correlation", FALSE);
     Node = AddNode(Document, System, Node, L"Execution", FALSE);
     /* FIXME: the event log service does not record which process reported the event, 0 is returned */

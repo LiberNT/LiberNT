@@ -1,6 +1,6 @@
-@ stub EvtArchiveExportedLog
+@ stdcall EvtArchiveExportedLog(ptr wstr long long)
 @ stub EvtCancel
-@ stub EvtClearLog
+@ stdcall EvtClearLog(ptr wstr wstr long)
 @ stdcall EvtClose(ptr)
 @ stdcall EvtCreateBookmark(wstr)
 @ stdcall EvtCreateRenderContext(long ptr long)
