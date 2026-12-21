@@ -58,6 +58,7 @@ list(APPEND SOURCE
     GdiGetLocalDC.c
     GdiReleaseLocalDC.c
     GdiSetAttrs.c
+    GeometricDashPen.c
     GlyphOutlineAlignment.c
     GradientFill.c
     GetCharWidth.c

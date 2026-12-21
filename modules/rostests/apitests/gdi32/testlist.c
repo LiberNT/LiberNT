@@ -59,6 +59,7 @@ extern void func_GdiGetLocalBrush(void);
 extern void func_GdiGetLocalDC(void);
 extern void func_GdiReleaseLocalDC(void);
 extern void func_GdiSetAttrs(void);
+extern void func_GeometricDashPen(void);
 extern void func_GlyphOutlineAlignment(void);
 extern void func_GradientFill(void);
 extern void func_GetCharWidth(void);
@@ -186,6 +187,7 @@ const struct test winetest_testlist[] =
     { "GdiGetLocalDC", func_GdiGetLocalDC },
     { "GdiReleaseLocalDC", func_GdiReleaseLocalDC },
     { "GdiSetAttrs", func_GdiSetAttrs },
+    { "GeometricDashPen", func_GeometricDashPen },
     { "GlyphOutlineAlignment", func_GlyphOutlineAlignment },
     { "GradientFill", func_GradientFill },
     { "GetCharWidth", func_GetCharWidth },

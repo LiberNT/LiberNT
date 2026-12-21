@@ -1458,6 +1458,216 @@ W32kWidenGdiPath(
     return Widened;
 }
 
+typedef struct _W32K_DASH_STATE
+{
+    const double *Dashes;
+    ULONG Count;
+    ULONG Index;
+    double Left;
+    BOOLEAN On;
+} W32K_DASH_STATE, *PW32K_DASH_STATE;
+
+static
+VOID
+W32kDashReset(
+    _Inout_ PW32K_DASH_STATE State)
+{
+    State->Index = 0;
+    State->Left = State->Dashes[0];
+    State->On = TRUE;
+}
+
+static
+VOID
+W32kDashNext(
+    _Inout_ PW32K_DASH_STATE State)
+{
+    ASSERT(State->Index < State->Count);
+    State->Index = State->Index + 1 < State->Count ? State->Index + 1 : 0;
+    State->Left = State->Dashes[State->Index];
+    State->On = !State->On;
+}
+
+static
+BOOLEAN
+W32kDashLineTo(
+    _Inout_ PW32K_GDI_PATH Dashed,
+    _In_ const POINT *Point)
+{
+    const POINT *Last;
+
+    ASSERT(Dashed->Count != 0);
+    Last = &Dashed->Points[Dashed->Count - 1];
+    if (Last->x == Point->x && Last->y == Point->y)
+        return TRUE;
+    return W32kPathAddEntry(Dashed, Point, PT_LINETO);
+}
+
+/* A dash of no length is kept as a dot for the caps of a wide pen, and dropped for a one-pixel pen */
+static
+BOOLEAN
+W32kDashEndRun(
+    _Inout_ PW32K_GDI_PATH Dashed,
+    _In_ const POINT *Point,
+    _In_ BOOLEAN Wide)
+{
+    ULONG Last;
+
+    ASSERT(Dashed->Count != 0);
+    Last = Dashed->Count - 1;
+    if (Dashed->Flags[Last] != PT_MOVETO || Dashed->Points[Last].x != Point->x || Dashed->Points[Last].y != Point->y)
+        return W32kDashLineTo(Dashed, Point);
+    if (!Wide)
+    {
+        Dashed->Count = Last;
+        return TRUE;
+    }
+    return W32kPathAddEntry(Dashed, Point, PT_LINETO);
+}
+
+/* Moves the first run of a closed figure behind its last run, so the dash that crosses the start of the figure is one stroke */
+static
+BOOLEAN
+W32kDashMergeFirstRun(
+    _Inout_ PW32K_GDI_PATH Dashed,
+    _In_ ULONG First,
+    _In_ ULONG FirstCount)
+{
+    ULONG Index;
+    POINT Point;
+
+    ASSERT(FirstCount != 0);
+    ASSERT(First + FirstCount <= Dashed->Count);
+    ASSERT(Dashed->Flags[First] == PT_MOVETO);
+    for (Index = 1; Index < FirstCount; Index++)
+    {
+        Point = Dashed->Points[First + Index];
+        if (!W32kDashLineTo(Dashed, &Point))
+            return FALSE;
+    }
+    RtlMoveMemory(&Dashed->Points[First], &Dashed->Points[First + FirstCount],
+                  (Dashed->Count - First - FirstCount) * sizeof(POINT));
+    RtlMoveMemory(&Dashed->Flags[First], &Dashed->Flags[First + FirstCount],
+                  (Dashed->Count - First - FirstCount) * sizeof(BYTE));
+    Dashed->Count -= FirstCount;
+    ASSERT(Dashed->Flags[First] == PT_MOVETO);
+    return TRUE;
+}
+
+static
+BOOLEAN
+W32kDashFigure(
+    _In_ const W32K_GDI_PATH *Flat,
+    _In_ ULONG Start,
+    _In_ ULONG End,
+    _Inout_ PW32K_DASH_STATE State,
+    _In_ BOOLEAN Wide,
+    _Inout_ PW32K_GDI_PATH Dashed)
+{
+    BOOLEAN Closed = (Flat->Flags[End - 1] & PT_CLOSEFIGURE) != 0;
+    ULONG Segments = Closed ? End - Start : End - Start - 1;
+    ULONG Figure = Dashed->Count;
+    ULONG FirstCount = 0;
+    BOOLEAN Boundary = FALSE;
+    ULONG Index;
+
+    ASSERT(End - Start >= 2);
+    ASSERT(Flat->Flags[Start] == PT_MOVETO);
+    W32kDashReset(State);
+    if (!W32kPathAddEntry(Dashed, &Flat->Points[Start], PT_MOVETO))
+        return FALSE;
+    for (Index = 0; Index < Segments; Index++)
+    {
+        const POINT *A = &Flat->Points[Start + Index];
+        const POINT *B = &Flat->Points[Start + Index + 1 < End ? Start + Index + 1 : Start];
+        double Dx = (double)B->x - A->x;
+        double Dy = (double)B->y - A->y;
+        double Length = Wide ? _hypot(Dx, Dy) : max(fabs(Dx), fabs(Dy));
+        double Done = 0;
+        POINT Point;
+
+        if (Length == 0)
+            continue;
+        while (State->Left < Length - Done)
+        {
+            Done += State->Left;
+            Point.x = A->x + W32kRound(Dx * Done / Length);
+            Point.y = A->y + W32kRound(Dy * Done / Length);
+            if (State->On && !W32kDashEndRun(Dashed, &Point, Wide))
+                return FALSE;
+            ASSERT(Dashed->Count >= Figure);
+            if (!Boundary)
+                FirstCount = Dashed->Count - Figure;
+            Boundary = TRUE;
+            W32kDashNext(State);
+            if (State->On && !W32kPathAddEntry(Dashed, &Point, PT_MOVETO))
+                return FALSE;
+        }
+        State->Left -= Length - Done;
+        if (State->On && !W32kDashLineTo(Dashed, B))
+            return FALSE;
+    }
+    if (Closed && !Boundary)
+    {
+        Dashed->Count = Figure;
+        for (Index = Start; Index < End; Index++)
+        {
+            if (!W32kPathAddEntry(Dashed, &Flat->Points[Index], Flat->Flags[Index]))
+                return FALSE;
+        }
+        return TRUE;
+    }
+    if (Dashed->Count > Figure && Dashed->Flags[Dashed->Count - 1] == PT_MOVETO)
+        Dashed->Count--;
+    else if (Closed && State->On && FirstCount != 0)
+        return W32kDashMergeFirstRun(Dashed, Figure, FirstCount);
+    return TRUE;
+}
+
+/*
+ * Cuts every figure of a flattened path into the dashes of a geometric pen, the pattern starting over with each
+ * figure: a one-pixel pen counts pixels along the major axis, a wide pen measures along the line
+ */
+PW32K_GDI_PATH
+W32kDashGdiPath(
+    _In_ const W32K_GDI_PATH *Flat,
+    _In_reads_(Count) const double *Dashes,
+    _In_ ULONG Count,
+    _In_ BOOLEAN Wide)
+{
+    W32K_DASH_STATE State;
+    PW32K_GDI_PATH Dashed;
+    ULONG Start, End;
+    double Total = 0;
+    ULONG Index;
+
+    ASSERT(Count != 0);
+    for (Index = 0; Index < Count; Index++)
+    {
+        ASSERT(Dashes[Index] >= 0);
+        Total += Dashes[Index];
+    }
+    ASSERT(Total >= 1);
+    Dashed = W32kAllocGdiPath(Flat->Count);
+    if (Dashed == NULL)
+        return NULL;
+    State.Dashes = Dashes;
+    State.Count = Count;
+    for (Start = 0; Start < Flat->Count; Start = End)
+    {
+        for (End = Start + 1; End < Flat->Count && Flat->Flags[End] != PT_MOVETO; End++)
+            NOTHING;
+        if (End - Start < 2 || Flat->Flags[Start] != PT_MOVETO)
+            continue;
+        if (!W32kDashFigure(Flat, Start, End, &State, Wide, Dashed))
+        {
+            W32kFreeGdiPath(Dashed);
+            return NULL;
+        }
+    }
+    return Dashed;
+}
+
 /* The DC path services */
 
 static
@@ -1800,6 +2010,7 @@ NtGdiWidenPath(
     else
     {
         RtlCopyMemory(&Miter, &Context.Attr.MiterLimit, sizeof(Miter));
+        /* TODO: the dashes of a styled geometric pen in the widened path */
         Widened = W32kWidenGdiPath(Dc->Path, Pen.Style, Pen.Width, Miter);
         if (Widened != NULL)
         {

@@ -208,14 +208,14 @@ W32kFillGdiPath(
     return Result;
 }
 
-#define W32K_COSMETIC_STYLE_MAX 16
+#define W32K_PEN_STYLE_MAX 16
 
 /* The cosmetic styles in style steps: the predefined ones, or the entries of a user style */
 static
 ULONG
 W32kCosmeticStyle(
     _In_ const W32K_PEN_INFO *Pen,
-    _Out_writes_(W32K_COSMETIC_STYLE_MAX) FLOAT_LONG *Style)
+    _Out_writes_(W32K_PEN_STYLE_MAX) FLOAT_LONG *Style)
 {
     static const LONG Dash[] = { 6, 2 };
     static const LONG Dot[] = { 1, 1 };
@@ -225,12 +225,12 @@ W32kCosmeticStyle(
     ULONG Count;
     ULONG Index;
 
-    C_ASSERT(RTL_FIELD_SIZE(W32K_PEN_INFO, StyleEntries) / sizeof(ULONG) == W32K_COSMETIC_STYLE_MAX);
+    C_ASSERT(RTL_FIELD_SIZE(W32K_PEN_INFO, StyleEntries) / sizeof(ULONG) == W32K_PEN_STYLE_MAX);
 
     switch (Pen->Style & PS_STYLE_MASK)
     {
         case PS_USERSTYLE:
-            ASSERT(Pen->StyleCount <= W32K_COSMETIC_STYLE_MAX);
+            ASSERT(Pen->StyleCount <= W32K_PEN_STYLE_MAX);
             for (Index = 0; Index < Pen->StyleCount; Index++)
                 Style[Index].l = (LONG)Pen->StyleEntries[Index];
             return Pen->StyleCount;
@@ -253,9 +253,77 @@ W32kCosmeticStyle(
         default:
             return 0;
     }
-    ASSERT(Count <= W32K_COSMETIC_STYLE_MAX);
+    ASSERT(Count <= W32K_PEN_STYLE_MAX);
     for (Index = 0; Index < Count; Index++)
         Style[Index].l = Lengths[Index];
+    return Count;
+}
+
+/* The dashes and gaps of a styled geometric pen in device units: pen widths for the predefined styles, logical units for a user style */
+static
+ULONG
+W32kGeometricDashes(
+    _In_ const W32K_PATH_CONTEXT *Context,
+    _In_ const W32K_PEN_INFO *Pen,
+    _Out_writes_(W32K_PEN_STYLE_MAX) double *Dashes)
+{
+    static const UCHAR Dash[] = { 3, 1 };
+    static const UCHAR Dot[] = { 1, 1 };
+    static const UCHAR DashDot[] = { 3, 1, 1, 1 };
+    static const UCHAR DashDotDot[] = { 3, 1, 1, 1, 1, 1 };
+    const UCHAR *Widths;
+    POINT Points[2];
+    double Total = 0;
+    ULONG Count;
+    ULONG Index;
+
+    switch (Pen->Style & PS_STYLE_MASK)
+    {
+        case PS_USERSTYLE:
+            ASSERT(Pen->StyleCount <= W32K_PEN_STYLE_MAX);
+            for (Index = 0; Index < Pen->StyleCount; Index++)
+            {
+                Points[0].x = Points[0].y = Points[1].y = 0;
+                Points[1].x = (LONG)min(Pen->StyleEntries[Index], (ULONG)MAXLONG);
+                W32kPathLogicalToDevice(Context, Points, 2);
+                Dashes[Index] = _hypot((double)Points[1].x - Points[0].x, (double)Points[1].y - Points[0].y);
+                Total += Dashes[Index];
+            }
+            Count = Pen->StyleCount;
+            /* FIXME: a user style shorter than one pixel is drawn solid */
+            return Total >= 1 ? Count : 0;
+        case PS_DASH:
+            Widths = Dash;
+            Count = RTL_NUMBER_OF(Dash);
+            break;
+        case PS_DOT:
+            Widths = Dot;
+            Count = RTL_NUMBER_OF(Dot);
+            break;
+        case PS_DASHDOT:
+            Widths = DashDot;
+            Count = RTL_NUMBER_OF(DashDot);
+            break;
+        case PS_DASHDOTDOT:
+            Widths = DashDotDot;
+            Count = RTL_NUMBER_OF(DashDotDot);
+            break;
+        default:
+            return 0;
+    }
+    ASSERT(Count <= W32K_PEN_STYLE_MAX);
+    ASSERT(Pen->Width != 0);
+    for (Index = 0; Index < Count; Index++)
+        Dashes[Index] = (double)Widths[Index] * Pen->Width;
+    if (Pen->Wide && (Pen->Style & PS_ENDCAP_MASK) != PS_ENDCAP_FLAT)
+    {
+        /* The caps reach half a width past both ends of a dash */
+        for (Index = 0; Index + 1 < Count; Index += 2)
+        {
+            Dashes[Index] -= Pen->Width;
+            Dashes[Index + 1] += Pen->Width;
+        }
+    }
     return Count;
 }
 
@@ -269,7 +337,7 @@ W32kStrokeGdiPath(
     _In_ MIX Mix,
     _In_ const W32K_PEN_INFO *Pen)
 {
-    FLOAT_LONG Style[W32K_COSMETIC_STYLE_MAX];
+    FLOAT_LONG Style[W32K_PEN_STYLE_MAX];
     LINEATTRS Attributes;
     W32K_PATH Path;
     ULONG Count = 0;
@@ -292,10 +360,6 @@ W32kStrokeGdiPath(
         Attributes.fl |= LA_STYLED;
         Attributes.pstyle = Style;
         Attributes.cstyle = Count;
-    }
-    else if ((Pen->Style & PS_STYLE_MASK) != PS_SOLID && (Pen->Style & PS_STYLE_MASK) != PS_INSIDEFRAME)
-    {
-        /* FIXME: styled one-pixel geometric pens are drawn solid */
     }
     if (Path.RecordCount != 0 && Gap != NULL && (Attributes.fl & (LA_ALTERNATE | LA_STYLED)))
     {
@@ -374,8 +438,10 @@ W32kPaintPath(
     _In_ BOOLEAN Fill,
     _In_ BOOLEAN Stroke)
 {
-    PW32K_GDI_PATH Flat, Widened, Outline;
+    PW32K_GDI_PATH Flat, Widened, Outline, Dashed, Line;
+    double Dashes[W32K_PEN_STYLE_MAX];
     W32K_PEN_INFO Pen;
+    ULONG Count;
     W32K_BRUSH Brush;
     W32K_BRUSH Gap;
     W32K_DRAW Draw;
@@ -418,10 +484,22 @@ W32kPaintPath(
                 Brush.Rgb = Pen.Color;
                 Brush.BrushObj.iSolidColor = W32kDrawColor(&Draw, Pen.Color);
             }
-            if (Pen.Wide)
+            Line = Flat;
+            Dashed = NULL;
+            Count = Dc->Pen->Extended && Pen.Type == PS_GEOMETRIC ? W32kGeometricDashes(Context, &Pen, Dashes) : 0;
+            if (Count != 0)
+            {
+                Dashed = W32kDashGdiPath(Flat, Dashes, Count, Pen.Wide);
+                Line = Dashed;
+            }
+            if (Line == NULL)
+            {
+                Result = FALSE;
+            }
+            else if (Pen.Wide)
             {
                 RtlCopyMemory(&Miter, &Context->Attr.MiterLimit, sizeof(Miter));
-                Widened = W32kWidenGdiPath(Flat, Pen.Style, Pen.Width, Miter);
+                Widened = W32kWidenGdiPath(Line, Pen.Style, Pen.Width, Miter);
                 Outline = Widened != NULL ? W32kFlattenGdiPath(Widened) : NULL;
                 W32kFreeGdiPath(Widened);
                 if (Outline == NULL)
@@ -435,13 +513,14 @@ W32kPaintPath(
                 RtlZeroMemory(&Gap, sizeof(Gap));
                 Gap.Rgb = Context->Attr.BackgroundColor;
                 Gap.BrushObj.iSolidColor = W32kDrawColor(&Draw, Context->Attr.BackgroundColor);
-                if (!W32kStrokeGdiPath(&Draw, Flat, &Brush,
+                if (!W32kStrokeGdiPath(&Draw, Line, &Brush,
                                        Context->Attr.BackgroundMode == OPAQUE && !Dc->Pen->Extended ? &Gap : NULL, Mix,
                                        &Pen))
                 {
                     Result = FALSE;
                 }
             }
+            W32kFreeGdiPath(Dashed);
         }
     }
     W32kFreeGdiPath(Flat);

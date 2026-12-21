@@ -73,6 +73,7 @@ VOID W32kFreeGdiPath(_In_opt_ PW32K_GDI_PATH Path);
 PW32K_GDI_PATH W32kCopyGdiPath(_In_ const W32K_GDI_PATH *Path);
 PW32K_GDI_PATH W32kFlattenGdiPath(_In_ const W32K_GDI_PATH *Path);
 PW32K_GDI_PATH W32kWidenGdiPath(_In_ const W32K_GDI_PATH *Path, _In_ ULONG PenStyle, _In_ ULONG PenWidth, _In_ FLOAT MiterLimit);
+PW32K_GDI_PATH W32kDashGdiPath(_In_ const W32K_GDI_PATH *Flat, _In_reads_(Count) const double *Dashes, _In_ ULONG Count, _In_ BOOLEAN Wide);
 BOOLEAN W32kGdiPathToRgn(_In_ const W32K_GDI_PATH *Flat, _In_ INT Mode, _Inout_ PW32K_RGN Rgn);
 PPOINT W32kBezierPoints(_In_reads_(Count) const POINT *Points, _In_ ULONG Count, _Out_ PULONG Produced);
 
