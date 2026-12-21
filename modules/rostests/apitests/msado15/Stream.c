@@ -495,10 +495,11 @@ CheckText(IDispatch *Stream, LONG Count, PCWSTR Expected, HRESULT ExpectedHr)
         ok(V_VT(&Result) == VT_BSTR, "ReadText returned type %u\n", V_VT(&Result));
         if (V_VT(&Result) == VT_BSTR)
         {
-            ok(SysStringLen(V_BSTR(&Result)) == lstrlenW(Expected),
-               "ReadText returned %u characters\n", SysStringLen(V_BSTR(&Result)));
-            ok(!lstrcmpW(V_BSTR(&Result), Expected), "ReadText returned %s, expected %s\n",
-               wine_dbgstr_w(V_BSTR(&Result)), wine_dbgstr_w(Expected));
+            UINT Length = lstrlenW(Expected), Actual = SysStringLen(V_BSTR(&Result));
+            ok(Actual == Length, "ReadText returned %u characters, expected %u\n", Actual, Length);
+            if (Actual == Length)
+                ok(!Length || !memcmp(V_BSTR(&Result), Expected, Length * sizeof(WCHAR)),
+                   "ReadText returned %s, expected %s\n", wine_dbgstr_w(V_BSTR(&Result)), wine_dbgstr_w(Expected));
         }
     }
     VariantClear(&Result);
@@ -618,6 +619,67 @@ TestSkipLine(IDispatch *Stream)
     CheckText(Stream, -2, L"A", S_OK);
     Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
     SetLong(Stream, L"Mode", 0);
+}
+
+static void
+TestNarrowText(IDispatch *Stream)
+{
+    static const BYTE Utf8[] = {0xef, 0xbb, 0xbf, 'A', 0xc3, 0xa9, '\r', '\n', 'B'};
+    static const BYTE Cp1252[] = {'A', 0xe9, '\r', '\n', 'B'};
+    static const struct
+    {
+        PCWSTR Charset;
+        const BYTE *Bytes;
+        LONG Length, MarkLength, AfterLine;
+    } Cases[] =
+    {
+        {L"UtF-8", Utf8, sizeof(Utf8), 3, 8},
+        {L"Windows-1252", Cp1252, sizeof(Cp1252), 0, 4},
+    };
+    UINT Index;
+
+    for (Index = 0; Index < ARRAY_SIZE(Cases); Index++)
+    {
+        SetLong(Stream, L"Type", 2);
+        SetCharset(Stream, Cases[Index].Charset, S_OK);
+        Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        WriteText(Stream, L"", 0, S_OK);
+        CheckLong(Stream, L"Position", Cases[Index].MarkLength);
+        WriteText(Stream, L"A\x00e9", 1, S_OK);
+        WriteText(Stream, L"B", 0, S_OK);
+        CheckLong(Stream, L"Size", Cases[Index].Length);
+        SetLong(Stream, L"Position", 0);
+        CheckText(Stream, 1, L"A", S_OK);
+        CheckLong(Stream, L"Position", Cases[Index].MarkLength + 1);
+        CheckText(Stream, -2, L"\x00e9", S_OK);
+        CheckLong(Stream, L"Position", Cases[Index].AfterLine);
+        CheckText(Stream, -1, L"B", S_OK);
+        SetLong(Stream, L"Position", 0);
+        SetLong(Stream, L"Type", 1);
+        CheckStreamBytes(Stream, Cases[Index].Bytes, Cases[Index].Length);
+        Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    }
+
+    SetLong(Stream, L"Type", 2);
+    SetCharset(Stream, L"UTF-8", S_OK);
+    Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    WriteText(Stream, L"A\xd83d\xde03" L"B", 0, S_OK);
+    CheckLong(Stream, L"Size", 9);
+    SetLong(Stream, L"Position", 0);
+    CheckText(Stream, -1, L"A\xd83d\xde03" L"B", S_OK);
+    SetLong(Stream, L"Position", 0);
+    CheckText(Stream, 1, L"A", S_OK);
+    CheckText(Stream, 2, L"\xd83d\xde03", S_OK);
+    CheckLong(Stream, L"Position", 8);
+    CheckText(Stream, 1, L"B", S_OK);
+    SetLong(Stream, L"Position", 0);
+    CheckText(Stream, 1, L"A", S_OK);
+    CheckText(Stream, 1, L"\xd83d", S_OK);
+    CheckLong(Stream, L"Position", 7);
+    CheckText(Stream, 1, NULL, E_INVALIDARG);
+    CheckLong(Stream, L"Position", 9);
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    SetCharset(Stream, L"Unicode", S_OK);
 }
 
 static void
@@ -776,6 +838,7 @@ START_TEST(Stream)
         TestUnicode(Stream);
         TestTextLines(Stream);
         TestSkipLine(Stream);
+        TestNarrowText(Stream);
         IDispatch_Release(Stream);
     }
     CoUninitialize();
