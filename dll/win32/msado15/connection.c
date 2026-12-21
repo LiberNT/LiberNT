@@ -775,8 +775,67 @@ static HRESULT WINAPI connection_get_State( _Connection *iface, LONG *state )
 }
 
 #ifdef __LIBERNT__
+static const GUID schema_cubes = {0xc8b522d8, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+static const GUID schema_dimensions = {0xc8b522d9, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+static const GUID schema_hierarchies = {0xc8b522da, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+static const GUID schema_levels = {0xc8b522db, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+static const GUID schema_measures = {0xc8b522dc, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+static const GUID schema_properties = {0xc8b522dd, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+static const GUID schema_members = {0xc8b522de, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+static const GUID schema_trustees = {0xc8b522ef, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+static const GUID schema_functions = {0xa07ccd07, 0x8148, 0x11d0, {0x87, 0xbb, 0, 0xc0, 0x4f, 0xc3, 0x39, 0x42}};
+static const GUID schema_actions = {0xa07ccd08, 0x8148, 0x11d0, {0x87, 0xbb, 0, 0xc0, 0x4f, 0xc3, 0x39, 0x42}};
+static const GUID schema_commands = {0xa07ccd09, 0x8148, 0x11d0, {0x87, 0xbb, 0, 0xc0, 0x4f, 0xc3, 0x39, 0x42}};
+static const GUID schema_sets = {0xa07ccd0b, 0x8148, 0x11d0, {0x87, 0xbb, 0, 0xc0, 0x4f, 0xc3, 0x39, 0x42}};
+
 static HRESULT connection_schema_guid(SchemaEnum schema, VARIANT schema_id, GUID *guid)
 {
+    static const GUID *const schemas[] =
+    {
+        [adSchemaAsserts] = &DBSCHEMA_ASSERTIONS,
+        [adSchemaCatalogs] = &DBSCHEMA_CATALOGS,
+        [adSchemaCharacterSets] = &DBSCHEMA_CHARACTER_SETS,
+        [adSchemaCollations] = &DBSCHEMA_COLLATIONS,
+        [adSchemaColumns] = &DBSCHEMA_COLUMNS,
+        [adSchemaCheckConstraints] = &DBSCHEMA_CHECK_CONSTRAINTS,
+        [adSchemaConstraintColumnUsage] = &DBSCHEMA_CONSTRAINT_COLUMN_USAGE,
+        [adSchemaConstraintTableUsage] = &DBSCHEMA_CONSTRAINT_TABLE_USAGE,
+        [adSchemaKeyColumnUsage] = &DBSCHEMA_KEY_COLUMN_USAGE,
+        [adSchemaReferentialConstraints] = &DBSCHEMA_REFERENTIAL_CONSTRAINTS,
+        [adSchemaTableConstraints] = &DBSCHEMA_TABLE_CONSTRAINTS,
+        [adSchemaColumnsDomainUsage] = &DBSCHEMA_COLUMN_DOMAIN_USAGE,
+        [adSchemaIndexes] = &DBSCHEMA_INDEXES,
+        [adSchemaColumnPrivileges] = &DBSCHEMA_COLUMN_PRIVILEGES,
+        [adSchemaTablePrivileges] = &DBSCHEMA_TABLE_PRIVILEGES,
+        [adSchemaUsagePrivileges] = &DBSCHEMA_USAGE_PRIVILEGES,
+        [adSchemaProcedures] = &DBSCHEMA_PROCEDURES,
+        [adSchemaSchemata] = &DBSCHEMA_SCHEMATA,
+        [adSchemaSQLLanguages] = &DBSCHEMA_SQL_LANGUAGES,
+        [adSchemaStatistics] = &DBSCHEMA_STATISTICS,
+        [adSchemaTables] = &DBSCHEMA_TABLES,
+        [adSchemaTranslations] = &DBSCHEMA_TRANSLATIONS,
+        [adSchemaProviderTypes] = &DBSCHEMA_PROVIDER_TYPES,
+        [adSchemaViews] = &DBSCHEMA_VIEWS,
+        [adSchemaViewColumnUsage] = &DBSCHEMA_VIEW_COLUMN_USAGE,
+        [adSchemaViewTableUsage] = &DBSCHEMA_VIEW_TABLE_USAGE,
+        [adSchemaProcedureParameters] = &DBSCHEMA_PROCEDURE_PARAMETERS,
+        [adSchemaForeignKeys] = &DBSCHEMA_FOREIGN_KEYS,
+        [adSchemaPrimaryKeys] = &DBSCHEMA_PRIMARY_KEYS,
+        [adSchemaProcedureColumns] = &DBSCHEMA_PROCEDURE_COLUMNS,
+        [adSchemaCubes] = &schema_cubes,
+        [adSchemaDimensions] = &schema_dimensions,
+        [adSchemaHierarchies] = &schema_hierarchies,
+        [adSchemaLevels] = &schema_levels,
+        [adSchemaMeasures] = &schema_measures,
+        [adSchemaProperties] = &schema_properties,
+        [adSchemaMembers] = &schema_members,
+        [adSchemaTrustees] = &schema_trustees,
+        [adSchemaFunctions] = &schema_functions,
+        [adSchemaActions] = &schema_actions,
+        [adSchemaCommands] = &schema_commands,
+        [adSchemaSets] = &schema_sets,
+    };
+
     if (schema == adSchemaProviderSpecific)
     {
         if (V_VT(&schema_id) != VT_BSTR || SysStringLen(V_BSTR(&schema_id)) != 38 ||
@@ -789,13 +848,9 @@ static HRESULT connection_schema_guid(SchemaEnum schema, VARIANT schema_id, GUID
         schema < adSchemaAsserts || schema > adSchemaSets)
         return MAKE_ADO_HRESULT(adErrInvalidArgument);
 
-    switch (schema)
-    {
-    case adSchemaTables: *guid = DBSCHEMA_TABLES; return S_OK;
-    case adSchemaColumns: *guid = DBSCHEMA_COLUMNS; return S_OK;
-    case adSchemaProviderTypes: *guid = DBSCHEMA_PROVIDER_TYPES; return S_OK;
-    default: return E_NOTIMPL;
-    }
+    if (!schemas[schema]) return E_NOTIMPL;
+    *guid = *schemas[schema];
+    return S_OK;
 }
 
 static HRESULT connection_get_schema_rowset(struct connection *connection, SchemaEnum schema,

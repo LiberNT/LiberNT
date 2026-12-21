@@ -1130,6 +1130,16 @@ CheckOpenSchema(IDispatch *Connection, IDispatch *Errors, LONG Schema, VARIANT C
 static void
 TestProviderSchemas(void)
 {
+    static const BYTE OledbSchemaIds[] =
+    {
+        0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19,
+        0x1a, 0x1b, 0x1e, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
+        0x29, 0x2a, 0x2c, 0x2d, 0x2e, 0x2f, 0xb8, 0xc4, 0xc5, 0xc9,
+        0x00, 0x00, 0xd8, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xef,
+    };
+    static const BYTE LaterSchemaIds[] = {0x07, 0x08, 0x09, 0x0b};
+    GUID SchemaGuid = {0, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+    GUID ExtendedGuid = {0, 0x8148, 0x11d0, {0x87, 0xbb, 0, 0xc0, 0x4f, 0xc3, 0x39, 0x42}};
     VARIANT Missing = {0}, Id = {0}, Criteria = {0}, Field = {0};
     IDispatch *Connection, *Errors;
     SAFEARRAYBOUND Shape[] = {{2, 0}, {2, 0}};
@@ -1146,9 +1156,18 @@ TestProviderSchemas(void)
     Errors = ReadErrors(Connection);
     V_VT(&Missing) = VT_ERROR;
     V_ERROR(&Missing) = DISP_E_PARAMNOTFOUND;
-    CheckOpenSchema(Connection, Errors, 20, Missing, Missing, &DBSCHEMA_TABLES, OLEDB_E_ERRORS_IN_COMMAND);
-    CheckOpenSchema(Connection, Errors, 4, Missing, Missing, &DBSCHEMA_COLUMNS, OLEDB_E_ERRORS_IN_COMMAND);
-    CheckOpenSchema(Connection, Errors, 22, Missing, Missing, &DBSCHEMA_PROVIDER_TYPES, OLEDB_E_ERRORS_IN_COMMAND);
+    for (ULONG Schema = 0; Schema < ARRAY_SIZE(OledbSchemaIds); ++Schema)
+    {
+        if (!OledbSchemaIds[Schema])
+            continue;
+        SchemaGuid.Data1 = 0xc8b52200 + OledbSchemaIds[Schema];
+        CheckOpenSchema(Connection, Errors, Schema, Missing, Missing, &SchemaGuid, OLEDB_E_ERRORS_IN_COMMAND);
+    }
+    for (ULONG Schema = 0; Schema < ARRAY_SIZE(LaterSchemaIds); ++Schema)
+    {
+        ExtendedGuid.Data1 = 0xa07ccd00 + LaterSchemaIds[Schema];
+        CheckOpenSchema(Connection, Errors, 40 + Schema, Missing, Missing, &ExtendedGuid, OLEDB_E_ERRORS_IN_COMMAND);
+    }
     CheckOpenSchema(Connection, Errors, 999, Missing, Missing, NULL, ADO_E_INVALID_ARGUMENT);
     CheckOpenSchema(Connection, Errors, -1, Missing, Missing, NULL, ADO_E_INVALID_ARGUMENT);
 
