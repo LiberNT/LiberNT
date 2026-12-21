@@ -292,49 +292,111 @@ TestType(IDispatch *Stream)
     Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
 }
 
-static void
-OpenWith(IDispatch *Stream, VARTYPE Source, LONG Mode, LONG Options, HRESULT Expected)
+static HRESULT
+OpenWith(IDispatch *Stream, VARIANT Source, LONG Mode, LONG Options, HRESULT Expected)
 {
     VARIANT Args[3] = {0};
 
-    V_VT(&Args[2]) = Source;
-    if (Source == VT_ERROR)
-        V_ERROR(&Args[2]) = DISP_E_PARAMNOTFOUND;
-    else if (Source == VT_BSTR)
-    {
-        V_BSTR(&Args[2]) = SysAllocString(L"");
-        ok(V_BSTR(&Args[2]) != NULL, "Allocating an empty source failed\n");
-        if (!V_BSTR(&Args[2]))
-            return;
-    }
+    Args[2] = Source;
     V_VT(&Args[1]) = VT_I4;
     V_I4(&Args[1]) = Mode;
     V_VT(&Args[0]) = VT_I4;
     V_I4(&Args[0]) = Options;
-    Invoke(Stream, L"Open", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, Expected);
-    VariantClear(&Args[2]);
+    return Invoke(Stream, L"Open", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, Expected);
 }
 
 static void
 TestOpen(IDispatch *Stream)
 {
+    VARIANT Source = {0};
+
+    V_VT(&Source) = VT_ERROR;
+    V_ERROR(&Source) = DISP_E_PARAMNOTFOUND;
     SetLong(Stream, L"Mode", 2);
-    OpenWith(Stream, VT_ERROR, 1, -1, ADO_E_INVALID_ARGUMENT);
-    OpenWith(Stream, VT_ERROR, 4096, -1, ADO_E_INVALID_ARGUMENT);
-    OpenWith(Stream, VT_ERROR, 0, 0, ADO_E_INVALID_ARGUMENT);
-    OpenWith(Stream, VT_ERROR, 0, 1, ADO_E_INVALID_ARGUMENT);
-    OpenWith(Stream, VT_ERROR, 0, 4, ADO_E_INVALID_ARGUMENT);
-    OpenWith(Stream, VT_EMPTY, 0, -1, ADO_E_INVALID_ARGUMENT);
-    OpenWith(Stream, VT_NULL, 0, -1, ADO_E_INVALID_ARGUMENT);
-    OpenWith(Stream, VT_BSTR, 0, -1, ADO_E_INVALID_ARGUMENT);
+    OpenWith(Stream, Source, 1, -1, ADO_E_INVALID_ARGUMENT);
+    OpenWith(Stream, Source, 4096, -1, ADO_E_INVALID_ARGUMENT);
+    OpenWith(Stream, Source, 0, 0, ADO_E_INVALID_ARGUMENT);
+    OpenWith(Stream, Source, 0, 1, ADO_E_INVALID_ARGUMENT);
+    OpenWith(Stream, Source, 0, 4, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Source) = VT_EMPTY;
+    OpenWith(Stream, Source, 0, -1, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Source) = VT_NULL;
+    OpenWith(Stream, Source, 0, -1, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Source) = VT_BSTR;
+    V_BSTR(&Source) = SysAllocString(L"");
+    ok(V_BSTR(&Source) != NULL, "Allocating an empty source failed\n");
+    if (V_BSTR(&Source))
+        OpenWith(Stream, Source, 0, -1, ADO_E_INVALID_ARGUMENT);
+    VariantClear(&Source);
     CheckLong(Stream, L"State", 0);
     CheckLong(Stream, L"Mode", 2);
-    OpenWith(Stream, VT_ERROR, 0, -1, S_OK);
+    V_VT(&Source) = VT_ERROR;
+    V_ERROR(&Source) = DISP_E_PARAMNOTFOUND;
+    OpenWith(Stream, Source, 0, -1, S_OK);
     CheckLong(Stream, L"State", 1);
     CheckLong(Stream, L"Mode", 2);
     Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_OPEN);
     Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
     SetLong(Stream, L"Mode", 0);
+}
+
+static void
+CheckOpenSource(IDispatch *Stream, VARIANT Source, HRESULT Expected)
+{
+    HRESULT hr = OpenWith(Stream, Source, 0, -1, Expected);
+
+    CheckLong(Stream, L"State", SUCCEEDED(Expected) ? 1 : 0);
+    if (SUCCEEDED(hr))
+        Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+}
+
+static void
+TestOpenSource(IDispatch *Stream)
+{
+    VARIANT Source = {0}, Reference = {0};
+    LONG Number = 7;
+    SCODE Error = E_FAIL;
+
+    V_VT(&Source) = VT_I4;
+    V_I4(&Source) = Number;
+    CheckOpenSource(Stream, Source, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Reference) = VT_VARIANT | VT_BYREF;
+    V_VARIANTREF(&Reference) = &Source;
+    CheckOpenSource(Stream, Reference, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Reference) = VT_I4 | VT_BYREF;
+    V_I4REF(&Reference) = &Number;
+    CheckOpenSource(Stream, Reference, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Source) = VT_R8;
+    V_R8(&Source) = 2.5;
+    CheckOpenSource(Stream, Source, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Source) = VT_BOOL;
+    V_BOOL(&Source) = VARIANT_TRUE;
+    CheckOpenSource(Stream, Source, ADO_E_INVALID_ARGUMENT);
+
+    V_VT(&Source) = VT_ARRAY | VT_UI1;
+    V_ARRAY(&Source) = SafeArrayCreateVector(VT_UI1, 0, 2);
+    ok(V_ARRAY(&Source) != NULL, "Allocating a byte array source failed\n");
+    if (V_ARRAY(&Source))
+        CheckOpenSource(Stream, Source, ADO_E_INVALID_ARGUMENT);
+    VariantClear(&Source);
+
+    V_VT(&Source) = VT_DISPATCH;
+    V_DISPATCH(&Source) = NULL;
+    CheckOpenSource(Stream, Source, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Source) = VT_UNKNOWN;
+    V_UNKNOWN(&Source) = NULL;
+    CheckOpenSource(Stream, Source, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Source) = VT_ERROR;
+    V_ERROR(&Source) = Error;
+    OpenWith(Stream, Source, 0, 1, ADO_E_INVALID_ARGUMENT);
+    CheckLong(Stream, L"State", 0);
+    CheckOpenSource(Stream, Source, S_OK);
+    V_VT(&Reference) = VT_VARIANT | VT_BYREF;
+    V_VARIANTREF(&Reference) = &Source;
+    CheckOpenSource(Stream, Reference, S_OK);
+    V_VT(&Reference) = VT_ERROR | VT_BYREF;
+    V_ERRORREF(&Reference) = &Error;
+    CheckOpenSource(Stream, Reference, ADO_E_INVALID_ARGUMENT);
 }
 
 static void
@@ -1112,6 +1174,7 @@ START_TEST(Stream)
         TestType(Stream);
         TestMode(Stream);
         TestOpen(Stream);
+        TestOpenSource(Stream);
         TestBinaryAccess(Stream);
         TestLineSeparator(Stream);
         TestCharset(Stream);
