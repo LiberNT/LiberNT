@@ -1,20 +1,15 @@
 /*
- * PROJECT:     ReactOS Kernel
+ * PROJECT:     LiberNT NTFS File System Driver
  * LICENSE:     MIT (https://spdx.org/licenses/MIT)
- * PURPOSE:     Source file for the ntfs_new entry point
- * COPYRIGHT:   Copyright 2024 Justin Miller <justin.miller@reactos.org>
- *              Copyright 2024 Carl J. Bialorucki <carl.bialorucki@reactos.org>
+ * PURPOSE:     Plug and Play requests sent to a mounted volume
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "ntfspch.h"
 
-/* GLOBALS *****************************************************************/
-
 #ifdef ALLOC_PRAGMA
 #pragma alloc_text(PAGE, NtfsFsdPnp)
 #endif
-
-/* FUNCTIONS ****************************************************************/
 
 static
 VOID
@@ -88,6 +83,7 @@ NtfsMarkVolumeRemoved(
     NtfsAcquireMetadata(VolCB);
     NtfsReleaseMetadata(VolCB);
     KeLeaveCriticalRegion();
+    NtfsUsnDismountVolume(VolCB);
 
     IoAcquireVpbSpinLock(&OldIrql);
     VolumeDeviceObject->Vpb->Flags &= ~VPB_MOUNTED;
@@ -126,6 +122,16 @@ NtfsReleaseDismountedVolume(
     }
 }
 
+static
+NTSTATUS
+NtfsForwardPnpSynchronously(_In_ PVolumeContextBlock VolCB,
+                            _Inout_ PIRP Irp)
+{
+    ASSERT(VolCB->StorageDevice != NULL);
+    IoForwardIrpSynchronously(VolCB->StorageDevice, Irp);
+    return Irp->IoStatus.Status;
+}
+
 _Function_class_(IRP_MJ_PNP)
 _Function_class_(DRIVER_DISPATCH)
 NTSTATUS
@@ -133,11 +139,6 @@ NTAPI
 NtfsFsdPnp(_In_ PDEVICE_OBJECT VolumeDeviceObject,
            _Inout_ PIRP Irp)
 {
-    /* Overview:
-     * Handles PnP requests.
-     * See: https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-pnp
-     */
-    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
     PVolumeContextBlock VolCB;
     NTSTATUS Status;
 
@@ -152,30 +153,27 @@ NtfsFsdPnp(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     }
 
     VolCB = (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
-    switch (IrpSp->MinorFunction)
+    ASSERT(VolCB != NULL);
+    switch (IoGetCurrentIrpStackLocation(Irp)->MinorFunction)
     {
         case IRP_MN_QUERY_REMOVE_DEVICE:
             Status = NtfsLockVolumeForPnp(VolumeDeviceObject, VolCB);
-            if (NT_SUCCESS(Status))
-            {
-                IoForwardIrpSynchronously(VolCB->StorageDevice, Irp);
-                Status = Irp->IoStatus.Status;
-                if (!NT_SUCCESS(Status))
-                    NtfsUnlockVolumeForPnp(VolumeDeviceObject, VolCB);
-            }
+            if (!NT_SUCCESS(Status))
+                break;
+            Status = NtfsForwardPnpSynchronously(VolCB, Irp);
+            if (!NT_SUCCESS(Status))
+                NtfsUnlockVolumeForPnp(VolumeDeviceObject, VolCB);
             break;
 
         case IRP_MN_CANCEL_REMOVE_DEVICE:
-            IoForwardIrpSynchronously(VolCB->StorageDevice, Irp);
-            Status = Irp->IoStatus.Status;
+            Status = NtfsForwardPnpSynchronously(VolCB, Irp);
             NtfsUnlockVolumeForPnp(VolumeDeviceObject, VolCB);
             break;
 
         case IRP_MN_SURPRISE_REMOVAL:
         case IRP_MN_REMOVE_DEVICE:
             NtfsMarkVolumeRemoved(VolumeDeviceObject, VolCB);
-            IoForwardIrpSynchronously(VolCB->StorageDevice, Irp);
-            Status = Irp->IoStatus.Status;
+            Status = NtfsForwardPnpSynchronously(VolCB, Irp);
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
             NtfsReleaseDismountedVolume(VolumeDeviceObject);
             return Status;

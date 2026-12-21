@@ -1191,7 +1191,31 @@ HKCR,"MediaFoundation\Transforms\88753b26-5b24-49bd-b2e7-0c445c78c982","OutputTy
 HKCR,"MediaFoundation\Transforms\88753b26-5b24-49bd-b2e7-0c445c78c982","MFTFlags",0x00010001,0x00000001
 HKCR,"MediaFoundation\Transforms\Categories\302ea3fc-aa5f-47f9-9f7a-c2188bb16302\88753b26-5b24-49bd-b2e7-0c445c78c982",,0x00000010
 
+[mfaacenc.dll]
+HKCR,"CLSID\{93AF0C51-2275-45D2-A35B-F2BA21CAED00}",,0x00000010
+HKCR,"CLSID\{93AF0C51-2275-45D2-A35B-F2BA21CAED00}\InprocServer32",,0x00000010
+HKCR,"CLSID\{93AF0C51-2275-45D2-A35B-F2BA21CAED00}\InprocServer32","",0x00000000,"%MODULE%"
+HKCR,"CLSID\{93AF0C51-2275-45D2-A35B-F2BA21CAED00}\InprocServer32","ThreadingModel",0x00000000,"Both"
+HKCR,"MediaFoundation\Transforms\93af0c51-2275-45d2-a35b-f2ba21caed00",,0x00000010
+HKCR,"MediaFoundation\Transforms\93af0c51-2275-45d2-a35b-f2ba21caed00","",0x00000000,"Microsoft AAC Audio Encoder MFT"
+HKCR,"MediaFoundation\Transforms\93af0c51-2275-45d2-a35b-f2ba21caed00","InputTypes",0x00000001,61,75,64,73,00,00,10,00,80,00,00,aa,00,38,9b,71,01,00,00,00,00,00,10,00,80,00,00,aa,00,38,9b,71
+HKCR,"MediaFoundation\Transforms\93af0c51-2275-45d2-a35b-f2ba21caed00","OutputTypes",0x00000001,61,75,64,73,00,00,10,00,80,00,00,aa,00,38,9b,71,10,16,00,00,00,00,10,00,80,00,00,aa,00,38,9b,71
+HKCR,"MediaFoundation\Transforms\Categories\91c64bd0-f91e-4d8c-9276-db248279d975",,0x00000010
+HKCR,"MediaFoundation\Transforms\Categories\91c64bd0-f91e-4d8c-9276-db248279d975\93af0c51-2275-45d2-a35b-f2ba21caed00",,0x00000010
+
 [mmdevapi.dll]
+HKCR,"CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E}",,0x00000010
+HKCR,"CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E}","",0x00000000,"MMDeviceEnumerator class"
+HKCR,"CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E}\InprocServer32",,0x00000010
+HKCR,"CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E}\InprocServer32","",0x00000000,"%MODULE%"
+HKCR,"CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E}\InprocServer32","ThreadingModel",0x00000000,"Both"
+
+[audioses.dll]
+HKCR,"CLSID\{41FCCC3A-1FA1-4949-953A-6EE61C46A4D1}",,0x00000010
+HKCR,"CLSID\{41FCCC3A-1FA1-4949-953A-6EE61C46A4D1}","",0x00000000,"Microsoft.Audio.AudioClient Binder"
+HKCR,"CLSID\{41FCCC3A-1FA1-4949-953A-6EE61C46A4D1}\InprocServer32",,0x00000010
+HKCR,"CLSID\{41FCCC3A-1FA1-4949-953A-6EE61C46A4D1}\InprocServer32","",0x00000000,"%MODULE%"
+HKCR,"CLSID\{41FCCC3A-1FA1-4949-953A-6EE61C46A4D1}\InprocServer32","ThreadingModel",0x00000000,"Both"
 
 [mscat32.dll]
 
@@ -2645,11 +2669,11 @@ HKCR,"CLSID\{D555645E-D4F8-4c29-A827-D93C859C4F2A}","System.Software.TasksFileUr
 HKCR,"CLSID\{D555645E-D4F8-4c29-A827-D93C859C4F2A}","InfoTip",0x00000000,"Make your computer easier to use."
 HKCR,"CLSID\{D555645E-D4F8-4c29-A827-D93C859C4F2A}","LocalizedString",0x00000000,"Ease of Access Center"
 HKCR,"CLSID\{D555645E-D4F8-4c29-A827-D93C859C4F2A}\DefaultIcon",,0x00000010
-HKCR,"CLSID\{D555645E-D4F8-4c29-A827-D93C859C4F2A}\DefaultIcon","",0x00020000,"%%SystemRoot%%\system32\access.cpl,-110"
+HKCR,"CLSID\{D555645E-D4F8-4c29-A827-D93C859C4F2A}\DefaultIcon","",0x00020000,"%%SystemRoot%%\ImmersiveControlPanel\SystemSettings.exe,-2"
 HKCR,"CLSID\{D555645E-D4F8-4c29-A827-D93C859C4F2A}\Shell",,0x00000010
 HKCR,"CLSID\{D555645E-D4F8-4c29-A827-D93C859C4F2A}\Shell\Open",,0x00000010
 HKCR,"CLSID\{D555645E-D4F8-4c29-A827-D93C859C4F2A}\Shell\Open\Command",,0x00000010
-HKCR,"CLSID\{D555645E-D4F8-4c29-A827-D93C859C4F2A}\Shell\Open\Command","",0x00020000,"%%SystemRoot%%\system32\rundll32.exe shell32.dll,Control_RunDLL access.cpl"
+HKCR,"CLSID\{D555645E-D4F8-4c29-A827-D93C859C4F2A}\Shell\Open\Command","",0x00020000,"%%SystemRoot%%\ImmersiveControlPanel\SystemSettings.exe ms-settings:easeofaccess"
 HKCR,"CLSID\{D555645E-D4F8-4c29-A827-D93C859C4F2A}\ShellFolder",,0x00000010
 HKCR,"CLSID\{D555645E-D4F8-4c29-A827-D93C859C4F2A}\ShellFolder","Attributes",0x00010001,0x00000000
 HKCR,"CLSID\{D82BE2B0-5764-11D0-A96E-00C04FD705A2}",,0x00000010
@@ -3015,9 +3039,7 @@ HKCR,"SystemFileAssociations\.wdp","SetDefaultsFor",0x00000000,"prop:System.Auth
 HKCR,"SystemFileAssociations\.wdp","ImageOptionFlags",0x00010001,0x00000001
 HKCR,"SystemFileAssociations\audio",,0x00000010
 HKCR,"SystemFileAssociations\audio\DefaultIcon",,0x00000010
-HKCR,"SystemFileAssociations\audio\DefaultIcon","",0x00020000,"%%SystemRoot%%\system32\mplay32.exe,-10"
-HKCR,"SystemFileAssociations\audio\OpenWithList",,0x00000010
-HKCR,"SystemFileAssociations\audio\OpenWithList\mplay32.exe",,0x00000010
+HKCR,"SystemFileAssociations\audio\DefaultIcon","",0x00020000,"%%SystemRoot%%\system32\shell32.dll,-225"
 HKCR,"SystemFileAssociations\image\DefaultIcon",,0x00000010
 HKCR,"SystemFileAssociations\image\DefaultIcon","",0x00020000,"%%SystemRoot%%\system32\shell32.dll,-152"
 HKCR,"SystemFileAssociations\image\OpenWithList",,0x00000010
@@ -3036,9 +3058,7 @@ HKCR,"SystemFileAssociations\text\ShellEx\{8895b1c6-b41f-4c1c-a562-0d564250836f}
 HKCR,"SystemFileAssociations\text\ShellEx\{8895b1c6-b41f-4c1c-a562-0d564250836f}","",0x00000000,"{1531d583-8375-4d3f-b5fb-d23bbd169f22}"
 HKCR,"SystemFileAssociations\video",,0x00000010
 HKCR,"SystemFileAssociations\video\DefaultIcon",,0x00000010
-HKCR,"SystemFileAssociations\video\DefaultIcon","",0x00020000,"%%SystemRoot%%\system32\mplay32.exe,-10"
-HKCR,"SystemFileAssociations\video\OpenWithList",,0x00000010
-HKCR,"SystemFileAssociations\video\OpenWithList\mplay32.exe",,0x00000010
+HKCR,"SystemFileAssociations\video\DefaultIcon","",0x00020000,"%%SystemRoot%%\system32\shell32.dll,-224"
 HKCR,"Typelib\{50A7E9B0-70EF-11D1-B75A-00A0C90564FE}",,0x00000010
 HKCR,"Typelib\{50A7E9B0-70EF-11D1-B75A-00A0C90564FE}\1.0",,0x00000010
 HKCR,"Typelib\{50A7E9B0-70EF-11D1-B75A-00A0C90564FE}\1.0","",0x00000000,"Microsoft Shell Controls And Automation"
@@ -6335,3 +6355,8 @@ HKCR,"CompressedFolder\shellex\StorageHandler",,0x00000010
 HKCR,"CompressedFolder\shellex\StorageHandler","",0x00000000,"{E88DCCE0-B7B3-11D1-A9F0-00AA0060FA31}"
 HKCR,"Folder\ShellEx\DragDropHandlers",,0x00000010
 HKCR,"Folder\ShellEx\DragDropHandlers\{BD472F60-27FA-11CF-B8B4-444553540000}",,0x00000010
+HKCR,"SystemFileAssociations\.zip",,0x00000010
+HKCR,"SystemFileAssociations\.zip\shellex",,0x00000010
+HKCR,"SystemFileAssociations\.zip\shellex\ContextMenuHandlers",,0x00000010
+HKCR,"SystemFileAssociations\.zip\shellex\ContextMenuHandlers\{B8CDCB65-B1BF-4B42-9428-1DFDB7EE92AF}",,0x00000010
+HKCR,"SystemFileAssociations\.zip\shellex\ContextMenuHandlers\{B8CDCB65-B1BF-4B42-9428-1DFDB7EE92AF}","",0x00000000,"Compressed (zipped) Folder Menu"

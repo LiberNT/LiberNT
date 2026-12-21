@@ -128,11 +128,17 @@ D3D12_FENCE_FLAGS STDMETHODCALLTYPE Native12Fence::GetCreationFlags()
 
 UINT64 STDMETHODCALLTYPE Native12Fence::GetCompletedValue()
 {
+    if (FAILED(device->removed_reason)) return ~(UINT64)0;
     return *value;
 }
 
 HRESULT STDMETHODCALLTYPE Native12Fence::SetEventOnCompletion(UINT64 fence_value, HANDLE event)
 {
+    if (FAILED(device->removed_reason))
+    {
+        if (event) SetEvent(event);
+        return S_OK;
+    }
     if (!device->kernel_callbacks.pfnWaitForSynchronizationObjectFromCpuCb) return E_NOINTERFACE;
     D3DDDICB_WAITFORSYNCHRONIZATIONOBJECTFROMCPU wait = {};
     wait.ObjectCount = 1;
@@ -643,6 +649,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateFence(UINT64 initial_value, D3D1
         return E_INVALIDARG;
     if (!out) return S_FALSE;
     *out = NULL;
+    if (FAILED(removed_reason)) return DXGI_ERROR_DEVICE_REMOVED;
     Native12Fence *fence = new Native12Fence(this);
     if (!fence) return E_OUTOFMEMORY;
     HRESULT hr = fence->Initialize(initial_value, flags);

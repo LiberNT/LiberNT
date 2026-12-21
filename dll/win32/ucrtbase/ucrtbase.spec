@@ -375,7 +375,7 @@
 @ cdecl -arch=!i386 _finitef(float)
 @ cdecl _flushall()
 @ cdecl _fpclass(double)
-@ cdecl -stub -arch=!i386 _fpclassf(float)
+@ cdecl -arch=!i386 _fpclassf(float)
 @ cdecl _fpieee_flt(long ptr ptr)
 @ cdecl _fpreset()
 @ cdecl _fputc_nolock(long ptr)

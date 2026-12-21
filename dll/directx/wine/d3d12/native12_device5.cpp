@@ -16,6 +16,11 @@ HRESULT STDMETHODCALLTYPE Native12Device::SetEventOnMultipleFenceCompletion(ID3D
 {
     if (flags & ~D3D12_MULTIPLE_FENCE_WAIT_FLAG_ANY) return E_INVALIDARG;
     if (!count || !fences || !values) return E_INVALIDARG;
+    if (FAILED(removed_reason))
+    {
+        if (event) SetEvent(event);
+        return S_OK;
+    }
     if (!kernel_callbacks.pfnWaitForSynchronizationObjectFromCpuCb) return E_NOTIMPL;
     D3DKMT_HANDLE *handles = static_cast<D3DKMT_HANDLE *>(HeapAlloc(GetProcessHeap(), 0, count * sizeof(*handles)));
     if (!handles) return E_OUTOFMEMORY;

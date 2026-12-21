@@ -772,7 +772,7 @@ static void *parser_alloc( void *info, unsigned int sz )
     struct list *mem;
 
     mem = malloc( sizeof (struct list) + sz );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!mem)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -965,7 +965,7 @@ static void swap_columns( column_info **cols, column_info *A, int idx )
         ptr = ptr->next;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if( !B )
         return;
 #endif

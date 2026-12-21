@@ -225,7 +225,7 @@ VOID
 OslAddAcpi(
     _In_ PCONFIGURATION_COMPONENT_DATA System)
 {
-    PRSDP Rsdp = FwGetAcpiRootPointer();
+    PRSDP Rsdp = OslArchPlaceAcpiTables(FwGetAcpiRootPointer());
     PCM_PARTIAL_RESOURCE_LIST List;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
     PACPI_BIOS_MULTI_NODE Node;

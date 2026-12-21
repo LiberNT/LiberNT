@@ -463,6 +463,8 @@ QuerySymbolicLinkNamesFromStorage(IN PDEVICE_EXTENSION DeviceExtension,
 
     UNREFERENCED_PARAMETER(DeviceExtension);
 
+    *SymLinks = NULL;
+
     /* First of all, count links */
     RtlZeroMemory(QueryTable, sizeof(QueryTable));
     QueryTable[0].QueryRoutine = SymbolicLinkNamesFromUniqueIdCount;
@@ -519,6 +521,7 @@ QuerySymbolicLinkNamesFromStorage(IN PDEVICE_EXTENSION DeviceExtension,
                                         NULL);
         if (!NT_SUCCESS(Status))
         {
+            *SymLinkCount = 0;
             return STATUS_NOT_FOUND;
         }
     }
@@ -533,6 +536,7 @@ QuerySymbolicLinkNamesFromStorage(IN PDEVICE_EXTENSION DeviceExtension,
     *SymLinks = AllocatePool(*SymLinkCount * sizeof(UNICODE_STRING));
     if (!*SymLinks)
     {
+        *SymLinkCount = 0;
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
@@ -553,6 +557,8 @@ QuerySymbolicLinkNamesFromStorage(IN PDEVICE_EXTENSION DeviceExtension,
         if (!NT_SUCCESS(Status))
         {
             FreePool(*SymLinks);
+            *SymLinks = NULL;
+            *SymLinkCount = 0;
             return Status;
         }
 

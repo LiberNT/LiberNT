@@ -1112,7 +1112,8 @@ SffpSdPnp(
                 }
                 else
                 {
-                    Status = RestoreStatus;
+                    DPRINT1("SffpSdPnp: failed to reopen interface after cancelled remove (0x%08lx)\n",
+                            RestoreStatus);
                 }
             }
 

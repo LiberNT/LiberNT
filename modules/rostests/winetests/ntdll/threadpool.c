@@ -27,7 +27,7 @@
 #include "winternl.h"
 #include "wine/test.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Two clock ticks still tell each timing outcome apart, where Wine waits tens of milliseconds */
 #define RTL_WAIT_SETTLE_MS 16
 #define RTL_WAIT_TIMEOUT_MS 64
@@ -316,7 +316,7 @@ static void test_RtlRegisterWait(void)
     info.userdata = 0;
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, RTL_WAIT_TIMEOUT_MS, WT_EXECUTEDEFAULT);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the registered wait not timing out before its timeout needs a non-timing check */
 #else
     result = WaitForSingleObject(semaphores[0], RTL_WAIT_EARLY_MS);
@@ -1472,7 +1472,7 @@ static void test_tp_timer(void)
 
     pTpWaitForTimer(timer, FALSE);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the relative timer not firing before its due time needs a non-timing check */
 #else
     result = WaitForSingleObject(semaphore, TP_TIMER_EARLY_MS);
@@ -1492,7 +1492,7 @@ static void test_tp_timer(void)
 
     pTpWaitForTimer(timer, FALSE);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the absolute timer not firing before its due time needs a non-timing check */
 #else
     result = WaitForSingleObject(semaphore, TP_TIMER_EARLY_MS);
@@ -1551,7 +1551,7 @@ static void test_tp_timer(void)
         ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     }
     ticks = GetTickCount() - ticks;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the periodic timer interval needs a non-timing check */
 #else
     ok(ticks >= 5 * TP_PERIOD_MS / 2 && (ticks <= 7 * TP_PERIOD_MS / 2 || broken(ticks <= 15 * TP_PERIOD_MS / 4)) /* Win 7 */,
@@ -1637,7 +1637,7 @@ static void test_tp_window_length(void)
     result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info1.ticks != 0 && info2.ticks != 0, "expected that ticks are nonzero\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: keeping timers apart outside their tolerance window needs a non-timing check */
 #else
     ok(info2.ticks >= info1.ticks + 75 || broken(info2.ticks < info1.ticks + 75) /* Win 2008 */,
@@ -1660,7 +1660,7 @@ static void test_tp_window_length(void)
     result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info1.ticks != 0 && info2.ticks != 0, "expected that ticks are nonzero\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: merging timers inside their tolerance window needs a non-timing check */
 #else
     merged = info2.ticks >= info1.ticks - 50 && info2.ticks <= info1.ticks + 50;
@@ -1683,7 +1683,7 @@ static void test_tp_window_length(void)
     result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info1.ticks != 0 && info2.ticks != 0, "expected that ticks are nonzero\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: merging timers inside their tolerance window needs a non-timing check */
 #else
     merged = info2.ticks >= info1.ticks - 50 && info2.ticks <= info1.ticks + 50;

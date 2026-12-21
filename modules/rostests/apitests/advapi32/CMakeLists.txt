@@ -38,6 +38,7 @@ list(APPEND SOURCE
     TraceEnable.c
     TraceQueryInformation.c
     TraceCallback.c
+    EventLogDefaults.c
     eventlog.c
     Hash.c
     HKEY_CLASSES_ROOT.c
@@ -71,6 +72,7 @@ list(APPEND SOURCE
     RegEnumKey.c
     RegEnumValueW.c
     RegFlushKey.c
+    RegGetValue.c
     RegCreateKeyLink.c
     RegNotifyThreadAgnostic.c
     RegNotifyThreadExit.c
@@ -82,6 +84,7 @@ list(APPEND SOURCE
     RegQueryInfoKey.c
     PerfData.c
     RegQueryValueExW.c
+    RegSetValueEx.c
     RestrictedTokenUser.c
     RtlEncryptMemory.c
     SaferIdentifyLevel.c
@@ -89,11 +92,13 @@ list(APPEND SOURCE
     SaferLevels.c
     SaferRules.c
     SeclogonCaller.c
+    SetSecurityClosedFolder.c
     SetSecurityInfoAcl.c
     ServiceArgs.c
     ServiceCrash.c
     ServiceControlDuringStart.c
     ServiceProcessAccess.c
+    ServiceProcessIsolation.c
     ServiceControlPipe.c
     ServiceDisplay.c
     ServiceEnv.c
@@ -111,6 +116,7 @@ list(APPEND SOURCE
     svchlp.c)
 
 list(APPEND PCH_SKIP_SOURCE
+    SystemFunction004.c
     testlist.c
     ${CMAKE_CURRENT_BINARY_DIR}/seclogon_c.c)
 
@@ -120,6 +126,6 @@ add_executable(advapi32_apitest
 
 target_link_libraries(advapi32_apitest wine ${PSEH_LIB})
 set_module_type(advapi32_apitest win32cui)
-add_importlibs(advapi32_apitest advapi32 iphlpapi ws2_32 user32 gdi32 netapi32 userenv rpcrt4 secur32 msvcrt kernel32 ntdll)
+add_importlibs(advapi32_apitest advapi32 iphlpapi ws2_32 user32 gdi32 netapi32 userenv rpcrt4 secur32 version msvcrt kernel32 ntdll)
 add_pch(advapi32_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET advapi32_apitest)

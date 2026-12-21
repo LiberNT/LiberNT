@@ -32,6 +32,7 @@ ATOM gaGuiConsoleWndClass;
 ATOM AtomImeLevel;
 ATOM AtomTouchWindow;
 ATOM AtomSnapQuarter;
+ATOM AtomSnapPlace;
 ATOM AtomDwmDarkMode;
 ATOM AtomDwmSystemBackdropType;
 ATOM AtomDwmUxthemeBackdropType;
@@ -259,6 +260,7 @@ InitUserAtoms(VOID)
     AtomImeLevel = IntAddGlobalAtom(L"SysIMEL", TRUE);
     AtomTouchWindow = IntAddGlobalAtom(L"LiberNT.TouchWindow", TRUE);
     AtomSnapQuarter = IntAddGlobalAtom(L"LiberNT.SnapQuarter", TRUE);
+    AtomSnapPlace = IntAddGlobalAtom(L"LiberNT.SnapPlace", TRUE);
     AtomDwmDarkMode = IntAddUserPropertyAtom(L"LiberNT.Dwm.ImmersiveDarkMode");
     AtomDwmSystemBackdropType = IntAddUserPropertyAtom(DWM_PROP_SYSTEM_BACKDROP_TYPE);
     AtomDwmUxthemeBackdropType = IntAddUserPropertyAtom(DWM_PROP_UXTHEME_BACKDROP_TYPE);

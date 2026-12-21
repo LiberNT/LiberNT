@@ -2810,7 +2810,7 @@ static void test_decode_msg_get_param(void)
     emptyHashParam, sizeof(emptyHashParam));
 
     CryptMsgClose(msg);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     msg = CryptMsgOpenToDecode(PKCS_7_ASN_ENCODING, 0, 0, 0, NULL, NULL);
     ret = CryptMsgUpdate(msg, signedEmptyContent, sizeof(signedEmptyContent),
      TRUE);

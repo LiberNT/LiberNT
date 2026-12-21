@@ -31,9 +31,7 @@ set(BOOTLOADER_PREINSTALL_OPTIONS "" CACHE STRING
 
 # EFI platform ID - Used for naming the EFI boot image on supported platforms.
 if(ARCH STREQUAL "i386")
-    if(NOT (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox"))
-        set(EFI_PLATFORM_ID "ia32")
-    endif()
+    set(EFI_PLATFORM_ID "ia32")
 elseif(ARCH STREQUAL "amd64")
     set(EFI_PLATFORM_ID "x64")
 elseif(ARCH STREQUAL "ia64")
@@ -677,7 +675,7 @@ if(DEFINED EFI_PLATFORM_ID)
         libernt_standard_disk_ids()
     endif()
     set(_preinstall_uefi_driver_files ${_uefi_driver_files})
-    if(BOOTLOADER_UEFI AND BOOTLOADER_HTTP_BOOT AND BOOTLOADER_HTTP_SYNC AND NOT _preinstall_uefi_driver_files)
+    if(DBG AND NOT _preinstall_uefi_driver_files)
         file(GLOB _preinstall_uefi_driver_files CONFIGURE_DEPENDS
             "${REACTOS_SOURCE_DIR}/media/boot/uefi_drivers/${ARCH}/*.efi")
     endif()

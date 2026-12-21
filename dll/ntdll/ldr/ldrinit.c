@@ -872,6 +872,215 @@ LdrpPublishInitializedNode(PLDR_DDAG_NODE Node)
     WriteRelease((volatile LONG *)&Node->State, LdrModulesReadyToRun);
 }
 
+static PCONTEXT LdrpProcessInitContext;
+
+static
+NTSTATUS
+LdrpInitializeEntry(
+    _In_ PLDR_DATA_TABLE_ENTRY LdrEntry,
+    _In_opt_ PCONTEXT Context)
+{
+    RTL_CALLER_ALLOCATED_ACTIVATION_CONTEXT_STACK_FRAME_EXTENDED ActCtx;
+    PLDR_DATA_TABLE_ENTRY OldInitializer;
+    PPEB Peb = NtCurrentPeb();
+    BOOLEAN DllStatus = FALSE;
+    BOOLEAN DllInitCompleted = FALSE;
+    ULONG BreakOnDllLoad;
+    PVOID EntryPoint;
+    NTSTATUS Status;
+
+    ASSERT(LdrpInLdrInit || LdrpOwnsLoaderLock());
+    ASSERT(LdrEntry->Flags & LDRP_IMAGE_DLL);
+    ASSERT(!(LdrEntry->Flags & LDRP_PROCESS_ATTACH_CALLED));
+
+    /* FIXME: Verify NX Compat */
+
+    /* Get its entrypoint */
+    EntryPoint = LdrEntry->EntryPoint;
+
+    /* Are we being debugged? */
+    BreakOnDllLoad = 0;
+    if (Peb->BeingDebugged || Peb->ReadImageFileExecOptions)
+    {
+        /* Check if we should break on load */
+        Status = LdrQueryImageFileExecutionOptions(&LdrEntry->BaseDllName,
+                                                   L"BreakOnDllLoad",
+                                                   REG_DWORD,
+                                                   &BreakOnDllLoad,
+                                                   sizeof(ULONG),
+                                                   NULL);
+        if (!NT_SUCCESS(Status)) BreakOnDllLoad = 0;
+    }
+
+    /* Break if aksed */
+    if (BreakOnDllLoad)
+    {
+        /* Check if we should show a message */
+        if (ShowSnaps)
+        {
+            DPRINT1("LDR: %wZ loaded.", &LdrEntry->BaseDllName);
+            DPRINT1(" - About to call init routine at %p\n", EntryPoint);
+        }
+
+        /* Break in debugger */
+        DbgBreakPoint();
+    }
+
+    /* Save the old Dll Initializer and write the current one */
+    OldInitializer = LdrpCurrentDllInitializer;
+    LdrpCurrentDllInitializer = LdrEntry;
+
+    /* Set up the Act Ctx */
+    ActCtx.Size = sizeof(ActCtx);
+    ActCtx.Format = 1;
+    RtlZeroMemory(&ActCtx.Frame, sizeof(RTL_ACTIVATION_CONTEXT_STACK_FRAME));
+
+    /* Activate the ActCtx */
+    RtlActivateActivationContextUnsafeFast(&ActCtx,
+                                           LdrEntry->EntryPointActivationContext);
+
+    _SEH2_TRY
+    {
+        if (ShowSnaps)
+            DPRINT1("%wZ - Calling entry point at %p for DLL_PROCESS_ATTACH\n",
+                    &LdrEntry->BaseDllName, EntryPoint);
+        LdrEntry->DdagNode->State = LdrModulesInitializing;
+        DllStatus = LdrpCallProcessCallbacks(LdrEntry, DLL_PROCESS_ATTACH,
+                                             Context, &DllInitCompleted);
+    }
+    _SEH2_FINALLY
+    {
+        RtlDeactivateActivationContextUnsafeFast(&ActCtx);
+        LdrpCurrentDllInitializer = OldInitializer;
+    }
+    _SEH2_END;
+
+    /* Mark the entry as processed */
+    if (DllInitCompleted)
+        InterlockedOr((PLONG)&LdrEntry->Flags, LDRP_PROCESS_ATTACH_CALLED);
+
+    if (DllStatus)
+        LdrpPublishInitializedNode(LdrEntry->DdagNode);
+    else
+    {
+        InterlockedOr((PLONG)&LdrEntry->Flags, LDRP_PROCESS_ATTACH_FAILED);
+        WriteRelease((volatile LONG *)&LdrEntry->DdagNode->State, LdrModulesInitError);
+    }
+
+    /* Fail if DLL init failed */
+    if (!DllStatus)
+    {
+        DPRINT1("LDR: DLL_PROCESS_ATTACH for dll \"%wZ\" (InitRoutine: %p) failed\n",
+            &LdrEntry->BaseDllName, EntryPoint);
+        return STATUS_DLL_INIT_FAILED;
+    }
+    return STATUS_SUCCESS;
+}
+
+static
+BOOLEAN
+LdrpIsEntryScheduledHere(
+    _In_ PLDR_DATA_TABLE_ENTRY LdrEntry,
+    _In_reads_(Count) PLDR_DATA_TABLE_ENTRY *Scheduled,
+    _In_ ULONG Count)
+{
+    ULONG i;
+
+    for (i = 0; i < Count; i++)
+    {
+        if (Scheduled[i] == LdrEntry)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static
+NTSTATUS
+LdrpInitializePendingImports(
+    _In_ PLDR_DATA_TABLE_ENTRY LdrEntry,
+    _In_reads_(Count) PLDR_DATA_TABLE_ENTRY *Scheduled,
+    _In_ ULONG Count);
+
+static
+NTSTATUS
+LdrpInitializePendingImport(
+    _In_ PLDR_DATA_TABLE_ENTRY Import,
+    _In_reads_(Count) PLDR_DATA_TABLE_ENTRY *Scheduled,
+    _In_ ULONG Count)
+{
+    NTSTATUS Status;
+
+    if (!LdrpIsInitializationPending(Import) || LdrpIsEntryScheduledHere(Import, Scheduled, Count))
+        return STATUS_SUCCESS;
+    WriteRelease((volatile LONG *)&Import->DdagNode->State, LdrModulesInitializing);
+    Status = LdrpInitializePendingImports(Import, Scheduled, Count);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return LdrpInitializeEntry(Import, Import->ProcessStaticImport ? LdrpProcessInitContext : NULL);
+}
+
+/* An outer load scheduled these imports; Windows runs their process attach before the importer's. */
+static
+NTSTATUS
+LdrpInitializePendingImports(
+    _In_ PLDR_DATA_TABLE_ENTRY LdrEntry,
+    _In_reads_(Count) PLDR_DATA_TABLE_ENTRY *Scheduled,
+    _In_ ULONG Count)
+{
+    PLDR_DATA_TABLE_ENTRY *Imports = NULL;
+    PSINGLE_LIST_ENTRY Tail, Link;
+    PLDRP_PENDING_IMPORT Pending;
+    PLDR_DDAG_NODE Node;
+    PLIST_ENTRY Module;
+    ULONG ImportCount = 0, Total = 0, i;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    ASSERT(LdrpInLdrInit || LdrpOwnsLoaderLock());
+    RtlAcquireSRWLockShared(&LdrpModuleDatatableLock);
+    Tail = LdrEntry->DdagNode->Dependencies.Tail;
+    if (Tail)
+    {
+        Link = Tail;
+        do
+        {
+            Link = Link->Next;
+            Node = CONTAINING_RECORD(Link, LDR_DEPENDENCY_RECORD, DependencyLink)->DependencyNode;
+            for (Module = Node->Modules.Flink; Module != &Node->Modules; Module = Module->Flink)
+                Total++;
+        } while (Link != Tail);
+    }
+    if (Total)
+    {
+        Imports = RtlAllocateHeap(LdrpHeap, 0, Total * sizeof(*Imports));
+        if (!Imports)
+        {
+            RtlReleaseSRWLockShared(&LdrpModuleDatatableLock);
+            return STATUS_NO_MEMORY;
+        }
+        Link = Tail;
+        do
+        {
+            Link = Link->Next;
+            Node = CONTAINING_RECORD(Link, LDR_DEPENDENCY_RECORD, DependencyLink)->DependencyNode;
+            for (Module = Node->Modules.Flink; Module != &Node->Modules; Module = Module->Flink)
+            {
+                ASSERT(ImportCount < Total);
+                Imports[ImportCount++] = CONTAINING_RECORD(Module, LDR_DATA_TABLE_ENTRY, NodeModuleLink);
+            }
+        } while (Link != Tail);
+    }
+    RtlReleaseSRWLockShared(&LdrpModuleDatatableLock);
+    ASSERT(ImportCount == Total);
+
+    for (i = 0; i < ImportCount && NT_SUCCESS(Status); i++)
+        Status = LdrpInitializePendingImport(Imports[i], Scheduled, Count);
+    for (Pending = *LdrpPendingImports(LdrEntry); Pending && NT_SUCCESS(Status); Pending = Pending->Next)
+        Status = LdrpInitializePendingImport(Pending->Target, Scheduled, Count);
+    if (Imports)
+        RtlFreeHeap(LdrpHeap, 0, Imports);
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 LdrpRunInitializeRoutines(IN PCONTEXT Context OPTIONAL)
@@ -879,17 +1088,14 @@ LdrpRunInitializeRoutines(IN PCONTEXT Context OPTIONAL)
     PLDR_DATA_TABLE_ENTRY LocalArray[16];
     PLIST_ENTRY ListHead;
     PLIST_ENTRY NextEntry;
-    PLDR_DATA_TABLE_ENTRY LdrEntry, *LdrRootEntry, OldInitializer;
-    PVOID EntryPoint;
+    PLDR_DATA_TABLE_ENTRY LdrEntry, *LdrRootEntry;
     ULONG Count, i;
     //ULONG BreakOnInit;
     NTSTATUS Status = STATUS_SUCCESS;
     PPEB Peb = NtCurrentPeb();
     RTL_CALLER_ALLOCATED_ACTIVATION_CONTEXT_STACK_FRAME_EXTENDED ActCtx;
-    ULONG BreakOnDllLoad;
     PTEB OldTldTeb;
-    BOOLEAN DllStatus = FALSE;
-    BOOLEAN DllInitCompleted;
+    BOOLEAN OuterPending = FALSE;
 
     DPRINT("LdrpRunInitializeRoutines() called for %wZ (%p/%p)\n",
         &LdrpImageEntry->BaseDllName,
@@ -944,7 +1150,11 @@ LdrpRunInitializeRoutines(IN PCONTEXT Context OPTIONAL)
         NextEntry = NextEntry->Flink;
         /* Apphelp temporarily suppresses startup imports while it loads the shims. */
         if (LdrpIsModuleReady(LdrEntry) || (LdrEntry->Flags & LDRP_ENTRY_PROCESSED))
+        {
+            if (LdrpIsInitializationPending(LdrEntry))
+                OuterPending = TRUE;
             continue;
+        }
 
         if (LdrpLdrDatabaseIsSetup && (LdrEntry->Flags & LDRP_IMAGE_DLL))
         {
@@ -1001,103 +1211,29 @@ LdrpRunInitializeRoutines(IN PCONTEXT Context OPTIONAL)
     /* Set the TLD TEB */
     OldTldTeb = LdrpTopLevelDllBeingLoadedTeb;
     LdrpTopLevelDllBeingLoadedTeb = NtCurrentTeb();
+    if (Context)
+        LdrpProcessInitContext = Context;
 
     /* Loop */
-    i = 0;
-    while (i < Count)
+    for (i = 0; i < Count && NT_SUCCESS(Status); i++)
     {
         /* Get an entry */
         LdrEntry = LdrRootEntry[i];
 
-        /* FIXME: Verify NX Compat */
-
-        /* Move to next entry */
-        i++;
-
-        /* Get its entrypoint */
-        EntryPoint = LdrEntry->EntryPoint;
-
-        /* Are we being debugged? */
-        BreakOnDllLoad = 0;
-        if (Peb->BeingDebugged || Peb->ReadImageFileExecOptions)
+        /* A load started from an earlier process attach can already have run it */
+        if (LdrEntry->Flags & LDRP_PROCESS_ATTACH_FAILED)
         {
-            /* Check if we should break on load */
-            Status = LdrQueryImageFileExecutionOptions(&LdrEntry->BaseDllName,
-                                                       L"BreakOnDllLoad",
-                                                       REG_DWORD,
-                                                       &BreakOnDllLoad,
-                                                       sizeof(ULONG),
-                                                       NULL);
-            if (!NT_SUCCESS(Status)) BreakOnDllLoad = 0;
-
-            /* Reset status back to STATUS_SUCCESS */
-            Status = STATUS_SUCCESS;
-        }
-
-        /* Break if aksed */
-        if (BreakOnDllLoad)
-        {
-            /* Check if we should show a message */
-            if (ShowSnaps)
-            {
-                DPRINT1("LDR: %wZ loaded.", &LdrEntry->BaseDllName);
-                DPRINT1(" - About to call init routine at %p\n", EntryPoint);
-            }
-
-            /* Break in debugger */
-            DbgBreakPoint();
-        }
-
-        /* Save the old Dll Initializer and write the current one */
-        OldInitializer = LdrpCurrentDllInitializer;
-        LdrpCurrentDllInitializer = LdrEntry;
-
-        /* Set up the Act Ctx */
-        ActCtx.Size = sizeof(ActCtx);
-        ActCtx.Format = 1;
-        RtlZeroMemory(&ActCtx.Frame, sizeof(RTL_ACTIVATION_CONTEXT_STACK_FRAME));
-
-        /* Activate the ActCtx */
-        RtlActivateActivationContextUnsafeFast(&ActCtx,
-                                               LdrEntry->EntryPointActivationContext);
-
-        _SEH2_TRY
-        {
-            if (ShowSnaps)
-                DPRINT1("%wZ - Calling entry point at %p for DLL_PROCESS_ATTACH\n",
-                        &LdrEntry->BaseDllName, EntryPoint);
-            LdrEntry->DdagNode->State = LdrModulesInitializing;
-            DllStatus = LdrpCallProcessCallbacks(LdrEntry, DLL_PROCESS_ATTACH,
-                                                 Context, &DllInitCompleted);
-        }
-        _SEH2_FINALLY
-        {
-            RtlDeactivateActivationContextUnsafeFast(&ActCtx);
-            LdrpCurrentDllInitializer = OldInitializer;
-        }
-        _SEH2_END;
-
-        /* Mark the entry as processed */
-        if (DllInitCompleted)
-            InterlockedOr((PLONG)&LdrEntry->Flags, LDRP_PROCESS_ATTACH_CALLED);
-
-        if (DllStatus)
-            LdrpPublishInitializedNode(LdrEntry->DdagNode);
-        else
-        {
-            InterlockedOr((PLONG)&LdrEntry->Flags, LDRP_PROCESS_ATTACH_FAILED);
-            WriteRelease((volatile LONG *)&LdrEntry->DdagNode->State, LdrModulesInitError);
-        }
-
-        /* Fail if DLL init failed */
-        if (!DllStatus)
-        {
-            DPRINT1("LDR: DLL_PROCESS_ATTACH for dll \"%wZ\" (InitRoutine: %p) failed\n",
-                &LdrEntry->BaseDllName, EntryPoint);
-
             Status = STATUS_DLL_INIT_FAILED;
-            goto Quickie;
+            break;
         }
+        if (LdrEntry->Flags & LDRP_PROCESS_ATTACH_CALLED)
+            continue;
+
+        if (OuterPending)
+            Status = LdrpInitializePendingImports(LdrEntry, LdrRootEntry, Count);
+        if (NT_SUCCESS(Status))
+            Status = LdrpInitializeEntry(LdrEntry, Context);
+        LdrpFreePendingImports(LdrEntry);
     }
 
     /* Loop in order */
@@ -1115,11 +1251,11 @@ LdrpRunInitializeRoutines(IN PCONTEXT Context OPTIONAL)
         NextEntry = NextEntry->Flink;
     }
 
-    if (Context)
+    if (Context && NT_SUCCESS(Status))
         WriteRelease((volatile LONG *)&LdrpImageEntry->DdagNode->State, LdrModulesReadyToRun);
 
     /* Check for TLS */
-    if (LdrpImageEntry->TlsIndex && Context)
+    if (LdrpImageEntry->TlsIndex && Context && NT_SUCCESS(Status))
     {
         /* Set up the Act Ctx */
         ActCtx.Size = sizeof(ActCtx);
@@ -1145,7 +1281,9 @@ LdrpRunInitializeRoutines(IN PCONTEXT Context OPTIONAL)
         RtlDeactivateActivationContextUnsafeFast(&ActCtx);
     }
 
-Quickie:
+    if (Context)
+        LdrpProcessInitContext = NULL;
+
     /* Restore old TEB */
     LdrpTopLevelDllBeingLoadedTeb = OldTldTeb;
 
@@ -3254,6 +3392,9 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     }
 #endif
 
+    ASSERT(LdrpImageEntry->DllBase == Peb->ImageBaseAddress);
+    RtlpInitializeActCtx(&OldShimData);
+
     /* Check if the Application Verifier was enabled */
     if (Peb->NtGlobalFlag & FLG_APPLICATION_VERIFIER)
     {
@@ -3316,8 +3457,6 @@ LdrpInitializeProcess(IN PCONTEXT Context,
             Kernel32ThreadInitThunkFunction = FunctionAddress;
         }
     }
-
-    RtlpInitializeActCtx(&OldShimData);
 
     Status = LdrpArchLoadEmulation();
     if (!NT_SUCCESS(Status))

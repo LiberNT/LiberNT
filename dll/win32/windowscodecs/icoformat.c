@@ -535,7 +535,7 @@ static HRESULT WINAPI IcoDecoder_Initialize(IWICBitmapDecoder *iface, IStream *p
         goto end;
     }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (This->header.idReserved != 0 ||
         This->header.idType != 1)
     {
