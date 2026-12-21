@@ -120,6 +120,20 @@ W32kEndWinEventCall(
     }
 }
 
+static
+VOID
+NTAPI
+W32kReleaseWinEventCall(
+    _In_ PVOID Object)
+{
+    PW32K_WIN_EVENT_HOOK Hook = Object;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kEndWinEventCall(Hook);
+    W32kDereferenceUserObject(Hook);
+}
+
 VOID
 W32kFreeThreadWinEvents(
     _In_ PW32K_THREAD W32Thread)
@@ -250,6 +264,7 @@ W32kRunWinEventRequest(
     _In_ ULONG Size)
 {
     PW32K_WIN_EVENT_HOOK Hook = Object;
+    W32K_POOL_LOCK CallLock;
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Size == sizeof(W32K_WIN_EVENT_RECORD));
@@ -257,9 +272,11 @@ W32kRunWinEventRequest(
 
     if (Hook->Unhooked)
         return;
+    W32kReferenceUserObject(Hook);
     Hook->Calls++;
+    W32kPushReleaseLock(Hook, W32kReleaseWinEventCall, &CallLock);
     W32kCallWinEventProc(Hook, Data);
-    W32kEndWinEventCall(Hook);
+    W32kPopAndFreePoolLock(&CallLock);
 }
 
 VOID
@@ -272,6 +289,7 @@ W32kNotifyWinEvent(
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
     W32K_WIN_EVENT_RECORD Record;
     PW32K_WIN_EVENT_HOOK Hook;
+    W32K_POOL_LOCK CallLock;
     PLIST_ENTRY Link;
     PLIST_ENTRY Next;
     BOOLEAN Ready = FALSE;
@@ -308,11 +326,11 @@ W32kNotifyWinEvent(
         }
         W32kReferenceUserObject(Hook);
         Hook->Calls++;
+        W32kPushReleaseLock(Hook, W32kReleaseWinEventCall, &CallLock);
         Record.Time = W32kGetTickCount();
         W32kCallWinEventProc(Hook, &Record);
         Next = Hook->Link.Flink;
-        W32kEndWinEventCall(Hook);
-        W32kDereferenceUserObject(Hook);
+        W32kPopAndFreePoolLock(&CallLock);
     }
 }
 
