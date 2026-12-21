@@ -111,10 +111,9 @@ endfunction()
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/ecam_types.h SOURCE ${HAL_GENERIC}/pci/ecam.h
     BLOCKS "#pragma pack(push, 1)" "#pragma pack(pop)"
            "#define HALP_ACPI_MAX_MCFG_ALLOCATIONS" "#define HALP_ACPI_MAX_MCFG_ALLOCATIONS"
-           "#define HALP_ACPI_SEGMENT_ANY" "#define HALP_ACPI_SEGMENT_ANY"
            "#define HALP_ACPI_ECAM_COVERAGE_USED" "#define HALP_ACPI_ECAM_COVERAGE_ZERO_LENGTH")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/ecam_code.h SOURCE ${HAL_GENERIC}/pci/ecam.c
-    FUNCTIONS HalpPciAccessEcam HalpAcpiAccessConfigEcam)
+    FUNCTIONS HalpPciAccessEcam HalpPciDefaultSegment HalpAcpiAccessConfigEcam)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mcfg.h SOURCE ${HAL_GENERIC}/acpi/phase0.c
     FUNCTIONS HalpInstallMcfg)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/dt_ecam.h SOURCE ${HALEXT_ARMCOMMON}/acpi/halacpi.c

@@ -5243,15 +5243,11 @@ HalGetPciConfigDataByOffset(
                 ULONG Gsi;
                 UCHAR Polarity;
                 UCHAR Trigger;
-                USHORT RouteSegment;
-
-                RouteSegment = (Segment == HALP_ACPI_SEGMENT_ANY) ?
-                    HalpPciResolveSegment((UCHAR)BusNumber, TRUE) : Segment;
 
                 /* Query ACPI _PRT for the correct GSI, answering from the
                  * cache when this function's routing has been resolved before. */
                 if (HalpArm64QueryPciRouteCached(
-                        RouteSegment,
+                        Segment,
                         (UCHAR)BusNumber,
                         (UCHAR)PciSlot.u.bits.DeviceNumber,
                         (UCHAR)PciSlot.u.bits.FunctionNumber,
@@ -5307,12 +5303,7 @@ HalGetBusDataByOffset(
         return 0;
     }
 
-    return HalGetPciConfigDataByOffset(HALP_ACPI_SEGMENT_ANY,
-                                       BusNumber,
-                                       SlotNumber,
-                                       Buffer,
-                                       Offset,
-                                       Length);
+    return HalGetPciConfigDataByOffset(HalpPciDefaultSegment(BusNumber), BusNumber, SlotNumber, Buffer, Offset, Length);
 }
 
 ARC_STATUS
@@ -7053,12 +7044,7 @@ HalSetBusDataByOffset(
         return 0;
     }
 
-    return HalSetPciConfigDataByOffset(HALP_ACPI_SEGMENT_ANY,
-                                       BusNumber,
-                                       SlotNumber,
-                                       Buffer,
-                                       Offset,
-                                       Length);
+    return HalSetPciConfigDataByOffset(HalpPciDefaultSegment(BusNumber), BusNumber, SlotNumber, Buffer, Offset, Length);
 }
 
 VOID

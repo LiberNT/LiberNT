@@ -29,7 +29,7 @@ typedef struct { LONGLONG QuadPart; } PHYSICAL_ADDRESS, *PPHYSICAL_ADDRESS;
 #define _Out_opt_
 #define MAXUSHORT UINT16_MAX
 #define MAXULONGLONG UINT64_MAX
-#define HALP_ACPI_SEGMENT_ANY MAXUSHORT
+#define MAXULONG UINT32_MAX
 #define PCIBus 5
 #define HalpAcpiMcfgAllocations NULL
 #define HalpAcpiMcfgAllocationCount 0
@@ -101,6 +101,7 @@ int main(void)
     CHECK(!HalpTranslateBusAddress(PCIBus, 0x88, BusAddress, &Io, &Physical));
     CHECK(Io && Physical.QuadPart == BusAddress.QuadPart);
     CHECK(HalpPciFindRoot(3, 0x80, NULL, &Base) && Base == Info.ConfigSpaceBase);
+    CHECK(!HalpPciFindRoot(MAXUSHORT, 0x80, NULL, &Base));
     Info.ConfigSpaceBase = 0x200000000;
     HalpConfigurePciRootBridge(&Info);
     CHECK(HalpPciRootCount == 2 && HalpPciWindowCount == 3);

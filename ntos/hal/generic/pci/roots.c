@@ -10,6 +10,7 @@
 #include "roots.h"
 
 #define HALP_MAX_PCI_ROOTS 16
+#define HALP_PCI_ANY_SEGMENT MAXULONG
 #define HALP_NO_CONFIG_BASE MAXULONGLONG
 
 typedef struct _HALP_PCI_ROOT
@@ -42,7 +43,7 @@ static KSPIN_LOCK HalpPciRootLock;
 
 BOOLEAN
 HalpPciFindRoot(
-    _In_ USHORT Segment,
+    _In_ ULONG Segment,
     _In_ UCHAR Bus,
     _Out_opt_ PUSHORT Resolved,
     _Out_opt_ PULONGLONG ConfigBase)
@@ -56,7 +57,7 @@ HalpPciFindRoot(
     {
         HALP_PCI_ROOT *Root = &HalpPciRoots[Index];
 
-        if (Bus < Root->FirstBus || Bus > Root->LastBus || (Segment != HALP_ACPI_SEGMENT_ANY && Segment != Root->Segment))
+        if (Bus < Root->FirstBus || Bus > Root->LastBus || (Segment != HALP_PCI_ANY_SEGMENT && Segment != Root->Segment))
             continue;
         if (ConfigBase)
         {
@@ -83,7 +84,7 @@ HalpPciResolveSegment(
 
     if (!RequireConfig && HalpPciFindRoot(0, Bus, NULL, &Base))
         return 0;
-    HalpPciFindRoot(HALP_ACPI_SEGMENT_ANY, Bus, &Segment, RequireConfig ? &Base : NULL);
+    HalpPciFindRoot(HALP_PCI_ANY_SEGMENT, Bus, &Segment, RequireConfig ? &Base : NULL);
     return Segment;
 }
 

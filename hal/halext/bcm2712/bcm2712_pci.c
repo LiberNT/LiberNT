@@ -41,7 +41,7 @@ Bcm2712PciAccessConfigSpace(
 
     for (Index = 0; HalpArm64GetMcfgRange(Index, &Range); Index++)
     {
-        if (Segment != HALP_ACPI_SEGMENT_ANY && Range.PciSegment != Segment)
+        if (Range.PciSegment != Segment)
             continue;
 
         if (Bus < Range.StartBusNumber || Bus > Range.EndBusNumber)

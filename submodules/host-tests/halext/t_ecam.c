@@ -80,6 +80,13 @@ HalpMapConfigSpace(PHYSICAL_ADDRESS Base)
 static HALP_ACPI_MCFG_ALLOCATION HalpAcpiMcfgAllocationStorage[HALP_ACPI_MAX_MCFG_ALLOCATIONS];
 static ULONG Faults;
 
+static USHORT
+HalpPciResolveSegment(UCHAR Bus, BOOLEAN RequireConfig)
+{
+    assert(RequireConfig);
+    return Bus == 0x90 ? 5 : 0;
+}
+
 #include "ecam_code.h"
 #include "mcfg.h"
 
@@ -168,6 +175,8 @@ int main(void)
         HALP_ACPI_MCFG_ALLOCATION Entries[3];
     } Input = {0};
 
+    CHECK(HalpPciDefaultSegment(0x90) == 5);
+    CHECK(HalpPciDefaultSegment(0x190) == 0);
     Input.Table.Header.Length = sizeof(Input);
     memcpy(Input.Entries, Ranges, sizeof(Input.Entries));
     HalpInstallMcfg(&Input);
@@ -179,6 +188,13 @@ int main(void)
     CHECK(Address == 0x29000000);
     CHECK(HalpAcpiAccessConfigEcam(FALSE, 1, 0x90, Slot, Bytes, 0, 4));
     CHECK(Address == 0x109000000);
+    CHECK(!HalpAcpiAccessConfigEcam(FALSE, MAXUSHORT, 0x90, Slot, Bytes, 0, 4));
+    HalpAcpiMcfgAllocationCount = 0;
+    Input.Entries[2].PciSegment = MAXUSHORT;
+    HalpInstallMcfg(&Input);
+    CHECK(HalpAcpiAccessConfigEcam(FALSE, MAXUSHORT, 0x90, Slot, Bytes, 0, 4));
+    CHECK(Address == 0x109000000);
+    CHECK(HalpPciDefaultSegment(0x90) == 7);
     Slot.u.bits.DeviceNumber = 31;
     Slot.u.bits.FunctionNumber = 7;
     Bytes[0] = 0x5a;
@@ -186,7 +202,7 @@ int main(void)
     CHECK(Address == 0x2afff000);
     CHECK(WriteWidth == 1);
     CHECK(Page[1023] == 0x5aa5a5a5);
-    CHECK(HalpAcpiAccessConfigEcam(FALSE, HALP_ACPI_SEGMENT_ANY, 0xaf, Slot, Bytes, 4095, 1));
+    CHECK(HalpAcpiAccessConfigEcam(FALSE, HalpPciDefaultSegment(0xaf), 0xaf, Slot, Bytes, 4095, 1));
     CHECK(Bytes[0] == 0x5a);
     CHECK(HalpAcpiAccessConfigEcam(TRUE, 7, 0x91, Slot, "abcde", 3, 5));
     CHECK(HalpAcpiAccessConfigEcam(FALSE, 7, 0x91, Slot, Bytes, 2, 7));

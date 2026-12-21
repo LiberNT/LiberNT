@@ -9,6 +9,7 @@
 #include <ioaccess.h>
 #include <libernt/drivers/acpi/acpi.h>
 #include "ecam.h"
+#include "roots.h"
 #include <debug.h>
 
 HALP_ACPI_MCFG_ALLOCATION HalpAcpiMcfgAllocationStorage[HALP_ACPI_MAX_MCFG_ALLOCATIONS];
@@ -82,6 +83,29 @@ HalpPciAccessEcam(
     return TRUE;
 }
 
+/* Only the bus-data APIs omit the segment. Every USHORT is a valid explicit segment. */
+USHORT
+HalpPciDefaultSegment(
+    _In_ ULONG Bus)
+{
+    ULONG Index;
+
+    if (Bus > 255)
+        return 0;
+    if (!HalpAcpiMcfgAllocations || !HalpAcpiMcfgAllocationCount)
+        return HalpPciResolveSegment((UCHAR)Bus, TRUE);
+
+    InterlockedOr(&HalpAcpiEcamCoverageFlags, HALP_ACPI_ECAM_COVERAGE_SEGMENT_ANY);
+    for (Index = 0; Index < HalpAcpiMcfgAllocationCount; ++Index)
+    {
+        const HALP_ACPI_MCFG_ALLOCATION *Range = &HalpAcpiMcfgAllocations[Index];
+
+        if (Bus >= Range->StartBusNumber && Bus <= Range->EndBusNumber)
+            return Range->PciSegment;
+    }
+    return 0;
+}
+
 BOOLEAN
 NTAPI
 HalpAcpiAccessConfigEcam(
@@ -109,13 +133,10 @@ HalpAcpiAccessConfigEcam(
         Event = HALP_ACPI_ECAM_COVERAGE_RANGE_OVERRUN;
     else
     {
-        if (Segment == HALP_ACPI_SEGMENT_ANY)
-            InterlockedOr(&HalpAcpiEcamCoverageFlags, HALP_ACPI_ECAM_COVERAGE_SEGMENT_ANY);
-
         for (Index = 0; Index < HalpAcpiMcfgAllocationCount; ++Index)
         {
             Range = &HalpAcpiMcfgAllocations[Index];
-            if ((Segment != HALP_ACPI_SEGMENT_ANY && Segment != Range->PciSegment) ||
+            if (Segment != Range->PciSegment ||
                 BusNumber < Range->StartBusNumber || BusNumber > Range->EndBusNumber)
                 continue;
 

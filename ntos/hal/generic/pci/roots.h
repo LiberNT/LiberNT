@@ -9,7 +9,7 @@
 
 BOOLEAN
 HalpPciFindRoot(
-    _In_ USHORT Segment,
+    _In_ ULONG Segment,
     _In_ UCHAR Bus,
     _Out_opt_ PUSHORT Resolved,
     _Out_opt_ PULONGLONG ConfigBase);
