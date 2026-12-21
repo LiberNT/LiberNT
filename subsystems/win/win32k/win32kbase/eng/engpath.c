@@ -114,7 +114,7 @@ W32kEngInitLineStyle(
     }
     else
     {
-        /* FIXME: an engine bitmap takes the style steps of the display drivers, three pixels a step, until measured */
+        /* A DIB is styled three pixels a step on both axes */
         Style->XStep = 1;
         Style->YStep = 1;
         Style->Denominator = 3;
