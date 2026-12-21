@@ -5,6 +5,7 @@ list(APPEND SOURCE
     CertSystemStores.c
     CertImplicitProperties.c
     CertUpdateStore.c
+    ChainEngineRoots.c
     ChainNotBefore.c
     ChainRevocation.c
     ChainServerName.c
