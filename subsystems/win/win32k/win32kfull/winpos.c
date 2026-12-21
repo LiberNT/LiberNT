@@ -599,7 +599,7 @@ W32kGetMinMaxInfo(
 
     MinMax.ptMaxSize.x = Rect.right - Rect.left;
     MinMax.ptMaxSize.y = Rect.bottom - Rect.top;
-    if (Style & (WS_DLGFRAME | WS_BORDER))
+    if ((Style & (WS_DLGFRAME | WS_BORDER)) && !(Window->ExStyle & WS_EX_TOOLWINDOW))
     {
         MinMax.ptMinTrackSize.x = W32kGetSystemMetric(SM_CXMINTRACK);
         MinMax.ptMinTrackSize.y = W32kGetSystemMetric(SM_CYMINTRACK);
