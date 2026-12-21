@@ -795,6 +795,7 @@ W32kCbtCreateAllowed(
     _Inout_ PW32K_WINDOW Window,
     _Inout_ CREATESTRUCTW *Create)
 {
+    W32K_POOL_LOCK BufferLock;
     CREATESTRUCTW Reply;
     SIZE_T ReplySize;
     SIZE_T Packed;
@@ -814,10 +815,11 @@ W32kCbtCreateAllowed(
         return FALSE;
     }
     W32kPack(Buffer, Packed, WM_CREATE, 0, (LPARAM)Create);
+    W32kPushPoolLock(Buffer, W32K_TAG_HOOK, &BufferLock);
     Reply = *Create;
     Result = W32kCallHooks(WH_CBT, HCBT_CREATEWND, (WPARAM)W32kWindowHandle(Window), 0, Buffer, (ULONG)Packed, &Reply,
                            sizeof(Reply));
-    ExFreePoolWithTag(Buffer, W32K_TAG_HOOK);
+    W32kPopAndFreePoolLock(&BufferLock);
     if (Result != 0 || (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
         return FALSE;
     Create->x = Reply.x;
