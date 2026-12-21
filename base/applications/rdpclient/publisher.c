@@ -6,11 +6,15 @@
  */
 
 #include <assert.h>
+#include <ctype.h>
 #include <stdlib.h>
+#include <string.h>
 #include <freerdp/config.h>
 #include <freerdp/channels/audin.h>
 #include <freerdp/channels/location.h>
 #include <freerdp/channels/rdpdr.h>
+#include <freerdp/channels/rdpecam.h>
+#include <freerdp/channels/rdpewa.h>
 #include <commctrl.h>
 #include <cryptuiapi.h>
 #include "certificate.h"
@@ -66,17 +70,64 @@ static BOOL Listed(const rdpFile *file, const char *name)
     return value && value[0];
 }
 
+static BOOL Named(const char *entry, size_t length, const char *name)
+{
+    return length == strlen(name) && !_strnicmp(entry, name, length);
+}
+
+static BOOL DriveEntry(const char *entry, size_t length)
+{
+    if (Named(entry, length, "*") || Named(entry, length, "DynamicDrives"))
+        return TRUE;
+    if (length < 2 || entry[1] != ':' || !isalpha((unsigned char)entry[0]))
+        return FALSE;
+    return (GetLogicalDrives() & (1UL << (toupper((unsigned char)entry[0]) - 'A'))) != 0;
+}
+
+static BOOL DeviceEntry(const char *entry, size_t length)
+{
+    /* TODO: list a device instance path once Plug and Play device redirection exists */
+    return Named(entry, length, "*") || Named(entry, length, "DynamicDevices");
+}
+
+static BOOL ListsEntry(const rdpFile *file, const char *name, BOOL (*match)(const char *entry, size_t length))
+{
+    const char *value = freerdp_client_rdp_file_get_string_option(file, name);
+    const char *end;
+    size_t length;
+    while (value && *value)
+    {
+        end = strchr(value, ';');
+        length = end ? (size_t)(end - value) : strlen(value);
+        while (length && isspace((unsigned char)value[0]))
+        {
+            value++;
+            length--;
+        }
+        while (length && isspace((unsigned char)value[length - 1]))
+            length--;
+        if (match(value, length))
+            return TRUE;
+        value = end ? end + 1 : NULL;
+    }
+    return FALSE;
+}
+
 DWORD RdpClientFileResources(const rdpFile *file)
 {
     DWORD resources = 0;
     assert(file);
-    if (Listed(file, "drivestoredirect") || Asked(file, "redirectdrives", 0))
+    if (Asked(file, "redirectsmartcards", 1))
+        resources |= RDPCLIENT_RESOURCE_SMARTCARDS;
+    if (Asked(file, "redirectwebauthn", 1))
+        resources |= RDPCLIENT_RESOURCE_WEBAUTHN;
+    if (ListsEntry(file, "drivestoredirect", DriveEntry) || Asked(file, "redirectdrives", 0))
         resources |= RDPCLIENT_RESOURCE_DRIVES;
     if (Asked(file, "redirectcomports", 0))
         resources |= RDPCLIENT_RESOURCE_PORTS;
     if (Asked(file, "redirectclipboard", 1))
         resources |= RDPCLIENT_RESOURCE_CLIPBOARD;
-    if (Listed(file, "devicestoredirect"))
+    if (ListsEntry(file, "devicestoredirect", DeviceEntry))
         resources |= RDPCLIENT_RESOURCE_DEVICES;
     if (Asked(file, "redirectprinters", 1))
         resources |= RDPCLIENT_RESOURCE_PRINTERS;
@@ -84,6 +135,10 @@ DWORD RdpClientFileResources(const rdpFile *file)
         resources |= RDPCLIENT_RESOURCE_MICROPHONE;
     if (Asked(file, "redirectlocation", 0))
         resources |= RDPCLIENT_RESOURCE_LOCATION;
+    if (Listed(file, "camerastoredirect"))
+        resources |= RDPCLIENT_RESOURCE_CAMERAS;
+    if (Asked(file, "redirectposdevices", 0))
+        resources |= RDPCLIENT_RESOURCE_POS_DEVICES;
     return resources;
 }
 
@@ -350,6 +405,8 @@ static void InitPrompt(HWND window, PUBLISHER_PROMPT *prompt)
     prompt->Delta = ChildRect(window, IDC_PUB_DETAILS).top - ChildRect(window, IDC_PUB_TOP_LINE).top;
     prompt->Expanded = TRUE;
     ShowDetails(window, prompt, FALSE);
+    if (!prompt->Resources)
+        Show(window, IDC_PUB_DETAILS, FALSE);
     GetWindowRect(window, &after);
     assert(after.bottom - after.top <= before.bottom - before.top);
     SetWindowPos(window, NULL, after.left, after.top + (before.bottom - before.top - (after.bottom - after.top)) / 2, 0, 0,
@@ -491,6 +548,16 @@ BOOL RdpClientDropResources(rdpSettings *settings, DWORD resources)
         (!freerdp_settings_set_bool(settings, FreeRDP_AudioCapture, FALSE) ||
          !DropChannel(settings, AUDIN_CHANNEL_NAME)))
         return FALSE;
+    if ((resources & RDPCLIENT_RESOURCE_SMARTCARDS) &&
+        (!freerdp_settings_set_bool(settings, FreeRDP_RedirectSmartCards, FALSE) ||
+         !RdpClientDropDevices(settings, RDPDR_DTYP_SMARTCARD)))
+        return FALSE;
+    if ((resources & RDPCLIENT_RESOURCE_WEBAUTHN) &&
+        (!freerdp_settings_set_bool(settings, FreeRDP_RedirectWebAuthN, FALSE) ||
+         !DropChannel(settings, RDPEWA_CHANNEL_NAME)))
+        return FALSE;
+    if ((resources & RDPCLIENT_RESOURCE_CAMERAS) && !DropChannel(settings, RDPECAM_DVC_CHANNEL_NAME))
+        return FALSE;
     return !(resources & RDPCLIENT_RESOURCE_LOCATION) || DropChannel(settings, LOCATION_CHANNEL_NAME);
 }
 
@@ -527,7 +594,8 @@ void RdpClientShowCorrupt(HINSTANCE instance, HWND owner)
     MessageBoxW(owner, text, title, MB_OK | MB_ICONERROR);
 }
 
-BOOL RdpClientCheckPublisher(HINSTANCE instance, rdpSettings *settings, const rdpFile *file, PCCERT_CONTEXT signer)
+BOOL RdpClientCheckLegacyPublisher(HINSTANCE instance, rdpSettings *settings, const rdpFile *file,
+                                   PCCERT_CONTEXT signer)
 {
     const char *host;
     DWORD asked, allowed;
@@ -537,7 +605,7 @@ BOOL RdpClientCheckPublisher(HINSTANCE instance, rdpSettings *settings, const rd
     host = freerdp_settings_get_string(settings, FreeRDP_ServerHostname);
     if (!host)
         return FALSE;
-    asked = RdpClientFileResources(file);
+    asked = RdpClientFileResources(file) & RDPCLIENT_RESOURCE_LEGACY;
     if (signer ? RdpClientPublisherTrusted(signer, asked) : RdpClientFileTrusted(host, asked))
         return TRUE;
     allowed = asked;

@@ -236,6 +236,52 @@ BEGIN
     PUSHBUTTON "キャンセル(&C)", IDCANCEL, 303, 248, 50, 14
 END
 
+IDD_SECURITY DIALOGEX 0, 0, 360, 327
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "リモート デスクトップ接続のセキュリティ警告"
+FONT 8, "MS Shell Dlg 2", 0, 0, 0x1
+BEGIN
+    CONTROL "", IDC_SEC_BANNER, "Static", SS_OWNERDRAW, 0, 0, 360, 30
+    CONTROL "", IDC_SEC_TEXT, "SysLink", WS_TABSTOP, 7, 36, 336, 33
+    CONTROL "", IDC_SEC_ICON, "Static", SS_ICON, 7, 69, 21, 20
+    LTEXT "公開元:", IDC_SEC_PUBLISHER_LABEL, 44, 70, 75, 13, SS_NOPREFIX
+    LTEXT "不明な発行元", IDC_SEC_PUBLISHER, 119, 70, 173, 13, SS_NOPREFIX | SS_ENDELLIPSIS
+    CONTROL "", IDC_SEC_PUBLISHER_LINK, "SysLink", WS_TABSTOP | NOT WS_VISIBLE, 119, 70, 173, 13
+    LTEXT "種類:", IDC_SEC_TYPE_LABEL, 44, 83, 75, 13, SS_NOPREFIX
+    LTEXT "リモート デスクトップ接続", IDC_SEC_TYPE, 119, 83, 173, 13, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT "リモート コンピューター:", IDC_SEC_HOST_LABEL, 44, 96, 75, 13, SS_NOPREFIX
+    LTEXT "", IDC_SEC_HOST, 119, 96, 173, 13, SS_NOPREFIX | SS_ENDELLIPSIS
+    CONTROL "", IDC_SEC_TOP_LINE, "Static", SS_BLACKFRAME | SS_SUNKEN, 0, 121, 361, 1, WS_EX_STATICEDGE
+    LTEXT "リモート コンピューターに対してアクセスを許可するコンピューター上のリソース:", IDC_SEC_LABEL, 7, 129, 286, 13, SS_NOPREFIX | WS_GROUP
+    LTEXT "これらのオプションへの変更は、この接続の起動時にのみ適用されます。", IDC_SEC_NOTE, 7, 190, 286, 13, SS_NOPREFIX | SS_CENTERIMAGE | WS_GROUP
+    AUTOCHECKBOX "この発行元からのリモート接続に関する選択を記憶する(&E)", IDC_SEC_REMEMBER, 7, 203, 286, 12, BS_VCENTER | WS_TABSTOP
+    CONTROL "", IDC_SEC_BOTTOM_LINE, "Static", SS_BLACKFRAME | SS_SUNKEN, 0, 226, 361, 1, WS_EX_STATICEDGE
+    DEFPUSHBUTTON "接続(&N)", IDOK, 248, 237, 50, 14
+    PUSHBUTTON "キャンセル(&C)", IDCANCEL, 303, 237, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_SEC_UNSIGNED_HEADER "警告: 不明なリモート接続"
+    IDS_SEC_SIGNED_HEADER "このリモート接続の発行元を確認する"
+    IDS_SEC_UNSIGNED_TEXT "このリモート接続は、ローカルまたはリモートのコンピューターに害を及ぼす可能性があり、パスワードやファイルを盗むために使われることがあります。このリモート接続の発行元を確認できませんでした。信頼できる接続であると確信がない限り、すぐに停止してください。不明な場合は、IT 部門にお問い合わせください。<a href=""https://go.microsoft.com/fwlink/?linkid=2347342"">詳細情報</a>。"
+    IDS_SEC_SIGNED_TEXT "このリモート接続は、ローカルまたはリモートのコンピューターに害を及ぼす可能性があり、パスワードやファイルを盗むために使われることがあります。接続する前に、発行元を信頼できることを必ず確認してください。<a href=""https://go.microsoft.com/fwlink/?linkid=2347342"">詳細情報</a>。"
+    IDS_SEC_SMARTCARDS "スマート カードまたは Windows Hello for Business(&D)"
+    IDS_SEC_WEBAUTHN "WebAuthn (パスキーとセキュリティ キー)(&W)"
+    IDS_SEC_DRIVES "ドライブ(&V)"
+    IDS_SEC_DEVICES "その他のサポートされているプラグ アンド プレイ (PnP) デバイス(&S)"
+    IDS_SEC_CLIPBOARD "クリップボード(&L)"
+    IDS_SEC_CAMERAS "カメラおよびその他のビデオ キャプチャ デバイス(&I)"
+    IDS_SEC_MICROPHONES "マイクおよびその他のオーディオ録音デバイス(&M)"
+    IDS_SEC_LOCATION "場所(&O)"
+    IDS_SEC_PORTS "ポート(&R)"
+    IDS_SEC_PRINTERS "プリンター(&T)"
+    IDS_SEC_POS_DEVICES "ポイント オブ サービス デバイス(&P)"
+    IDS_CONSENT_HEADER "リモート デスクトップ接続を開いています"
+    IDS_CONSENT_TEXT "別の PC への接続を確立する RDP ファイルを開いています。リモート PC に接続すると、ご使用の PC とデータがセキュリティ リスクにさらされる恐れがあります。<a href=""https://go.microsoft.com/fwlink/?linkid=2347342"">詳細情報</a>。"
+    IDS_CONSENT_ALLOW "このデバイスで自分のアカウントで RDP ファイルを開くことを理解し、許可します(&I)"
+END
+
 STRINGTABLE
 BEGIN
     IDS_PUB_SHOW "詳細の表示"

@@ -236,6 +236,52 @@ BEGIN
     PUSHBUTTON "&Cancel", IDCANCEL, 303, 248, 50, 14
 END
 
+IDD_SECURITY DIALOGEX 0, 0, 360, 327
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Remote Desktop Connection security warning"
+FONT 8, "MS Shell Dlg 2", 0, 0, 0x1
+BEGIN
+    CONTROL "", IDC_SEC_BANNER, "Static", SS_OWNERDRAW, 0, 0, 360, 30
+    CONTROL "", IDC_SEC_TEXT, "SysLink", WS_TABSTOP, 7, 36, 336, 33
+    CONTROL "", IDC_SEC_ICON, "Static", SS_ICON, 7, 69, 21, 20
+    LTEXT "Publisher:", IDC_SEC_PUBLISHER_LABEL, 44, 70, 75, 13, SS_NOPREFIX
+    LTEXT "Unknown publisher", IDC_SEC_PUBLISHER, 119, 70, 173, 13, SS_NOPREFIX | SS_ENDELLIPSIS
+    CONTROL "", IDC_SEC_PUBLISHER_LINK, "SysLink", WS_TABSTOP | NOT WS_VISIBLE, 119, 70, 173, 13
+    LTEXT "Type:", IDC_SEC_TYPE_LABEL, 44, 83, 75, 13, SS_NOPREFIX
+    LTEXT "Remote Desktop Connection", IDC_SEC_TYPE, 119, 83, 173, 13, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT "Remote computer:", IDC_SEC_HOST_LABEL, 44, 96, 75, 13, SS_NOPREFIX
+    LTEXT "", IDC_SEC_HOST, 119, 96, 173, 13, SS_NOPREFIX | SS_ENDELLIPSIS
+    CONTROL "", IDC_SEC_TOP_LINE, "Static", SS_BLACKFRAME | SS_SUNKEN, 0, 121, 361, 1, WS_EX_STATICEDGE
+    LTEXT "Allow the remote computer to access the following resources on my computer:", IDC_SEC_LABEL, 7, 129, 286, 13, SS_NOPREFIX | WS_GROUP
+    LTEXT "Changes to these options apply only to this connection launch.", IDC_SEC_NOTE, 7, 190, 286, 13, SS_NOPREFIX | SS_CENTERIMAGE | WS_GROUP
+    AUTOCHECKBOX "R&emember my choices for remote connections from this publisher", IDC_SEC_REMEMBER, 7, 203, 286, 12, BS_VCENTER | WS_TABSTOP
+    CONTROL "", IDC_SEC_BOTTOM_LINE, "Static", SS_BLACKFRAME | SS_SUNKEN, 0, 226, 361, 1, WS_EX_STATICEDGE
+    DEFPUSHBUTTON "Co&nnect", IDOK, 248, 237, 50, 14
+    PUSHBUTTON "&Cancel", IDCANCEL, 303, 237, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_SEC_UNSIGNED_HEADER "Caution: Unknown remote connection"
+    IDS_SEC_SIGNED_HEADER "Verify the publisher of this remote connection"
+    IDS_SEC_UNSIGNED_TEXT "This remote connection could harm the local or remote computer and may be used to steal passwords or files. We could not verify the publisher of this remote connection. Stop now unless you are certain you trust this connection. Contact your IT department if unsure. <a href=""https://go.microsoft.com/fwlink/?linkid=2347342"">Learn more</a>."
+    IDS_SEC_SIGNED_TEXT "This remote connection could harm the local or remote computer and may be used to steal passwords or files. Make sure that you trust the publisher before you connect. <a href=""https://go.microsoft.com/fwlink/?linkid=2347342"">Learn more</a>."
+    IDS_SEC_SMARTCARDS "Smart car&ds or Windows Hello for Business"
+    IDS_SEC_WEBAUTHN "&WebAuthn (Windows Hello or security keys)"
+    IDS_SEC_DRIVES "Dri&ves"
+    IDS_SEC_DEVICES "Other &supported Plug and Play (PnP) devices"
+    IDS_SEC_CLIPBOARD "C&lipboard"
+    IDS_SEC_CAMERAS "Cameras and other v&ideo capture devices"
+    IDS_SEC_MICROPHONES "&Microphones and other audio recording devices"
+    IDS_SEC_LOCATION "L&ocation"
+    IDS_SEC_PORTS "Po&rts"
+    IDS_SEC_PRINTERS "Prin&ters"
+    IDS_SEC_POS_DEVICES "&Point-of-service devices"
+    IDS_CONSENT_HEADER "Opening Remote Desktop Connection"
+    IDS_CONSENT_TEXT "You are opening an RDP file which will establish a connection to another computer. Connecting to any remote system can expose your PC and data to security risks. <a href=""https://go.microsoft.com/fwlink/?linkid=2347342"">Learn more</a>."
+    IDS_CONSENT_ALLOW "&I understand and allow RDP files to open on this device for my account"
+END
+
 STRINGTABLE
 BEGIN
     IDS_PUB_SHOW "Show Details"

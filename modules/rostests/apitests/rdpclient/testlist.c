@@ -11,6 +11,7 @@ extern void func_ClientH264(void);
 extern void func_ClientPublisher(void);
 extern void func_ClientSession(void);
 extern void func_ClientSignature(void);
+extern void func_ClientWarning(void);
 
 const struct test winetest_testlist[] =
 {
@@ -24,5 +25,6 @@ const struct test winetest_testlist[] =
     { "ClientPublisher", func_ClientPublisher },
     { "ClientSession", func_ClientSession },
     { "ClientSignature", func_ClientSignature },
+    { "ClientWarning", func_ClientWarning },
     { 0, 0 }
 };

@@ -23,7 +23,8 @@
 #define BYPASS_KEY L"Software\\Microsoft\\Terminal Server Client\\PublisherBypassList"
 #define SIGNER_VALUE L"453006936D8BEA94B20F33810FFCC724E543B65900"
 #define HEAD "full address:s:192.168.0.50:13390\r\nusername:s:rdpnla\r\n"
-#define NONE "redirectclipboard:i:0\r\nredirectprinters:i:0\r\n"
+#define NONE                                                                                                           \
+    "redirectclipboard:i:0\r\nredirectprinters:i:0\r\nredirectsmartcards:i:0\r\nredirectwebauthn:i:0\r\n"
 #define ALL                                                                                                            \
     "redirectclipboard:i:1\r\nredirectprinters:i:1\r\ndrivestoredirect:s:*\r\nredirectcomports:i:1\r\n"                \
     "redirectsmartcards:i:1\r\ndevicestoredirect:s:*\r\naudiocapturemode:i:1\r\nredirectlocation:i:1\r\n"              \
@@ -49,6 +50,7 @@ typedef struct SEEN
     POINT Center;
     POINT AreaCenter;
     int ExpandedFocus;
+    BOOL DetailsVisible;
     WCHAR DetailsClass[32];
     LRESULT DetailsButtons;
     int Fonts;
@@ -175,6 +177,7 @@ static void RecordPlacement(HWND window)
     Seen.AreaCenter.y = (area.top + area.bottom) / 2;
     Seen.FirstFocus = GetDlgCtrlID(GetFocus());
     Seen.FirstDefault = SendMessageW(window, DM_GETDEFID, 0, 0);
+    Seen.DetailsVisible = Visible(window, IDC_PUB_DETAILS);
 }
 
 static void Act(HWND window)
@@ -294,6 +297,28 @@ static rdpFile *ReadText(const char *text)
     return file;
 }
 
+static void TestMissingDrive(void)
+{
+    char text[sizeof(HEAD NONE) + 64];
+    DWORD drives = GetLogicalDrives();
+    rdpFile *file;
+    int letter;
+    for (letter = 'Z'; letter >= 'D' && (drives & (1UL << (letter - 'A'))); --letter)
+        ;
+    if (letter < 'D')
+    {
+        skip("Every drive letter is in use\n");
+        return;
+    }
+    sprintf(text, HEAD NONE "drivestoredirect:s:%c:\\\r\n", letter);
+    file = ReadText(text);
+    ok(file != NULL, "The file could not be read\n");
+    if (!file)
+        return;
+    ok(RdpClientFileResources(file) == 0, "Missing drive %c: asks for 0x%lx\n", letter, RdpClientFileResources(file));
+    freerdp_client_rdp_file_free(file);
+}
+
 static void TestResources(void)
 {
     static const struct
@@ -301,18 +326,34 @@ static void TestResources(void)
         const char *Text;
         DWORD Resources;
     } Files[] = {
-        { HEAD "redirectclipboard:i:1\r\nredirectprinters:i:1\r\ndrivestoredirect:s:*\r\n", 0x45 },
-        { HEAD "redirectclipboard:i:1\r\nredirectprinters:i:0\r\n", 0x4 },
+        { HEAD "redirectclipboard:i:1\r\nredirectprinters:i:1\r\ndrivestoredirect:s:*\r\n", 0x30045 },
+        { HEAD "redirectclipboard:i:1\r\nredirectprinters:i:0\r\n", 0x30004 },
         { HEAD NONE "drivestoredirect:s:*\r\n", 0x1 },
         { HEAD NONE, 0x0 },
         { HEAD NONE "redirectcomports:i:1\r\n", 0x2 },
         { HEAD NONE "devicestoredirect:s:*\r\n", 0x20 },
         { HEAD NONE "audiocapturemode:i:1\r\n", 0x80 },
         { HEAD NONE "redirectlocation:i:1\r\n", 0x800 },
-        { HEAD ALL, 0x8e7 },
-        { HEAD, 0x44 },
+        { HEAD ALL, 0xf08e7 },
+        { HEAD, 0x30044 },
         { HEAD NONE "redirectdrives:i:1\r\n", 0x1 },
-        { HEAD "redirectclipboard:i:2\r\nredirectprinters:i:0\r\naudiocapturemode:i:2\r\n", 0x84 },
+        { HEAD "redirectclipboard:i:2\r\nredirectprinters:i:0\r\naudiocapturemode:i:2\r\n", 0x30084 },
+        { HEAD "redirectclipboard:i:0\r\nredirectprinters:i:0\r\n", 0x30000 },
+        { HEAD NONE "redirectsmartcards:i:1\r\n", 0x10000 },
+        { HEAD NONE "redirectwebauthn:i:1\r\n", 0x20000 },
+        { HEAD NONE "drivestoredirect:s:x\r\n", 0x0 },
+        { HEAD NONE "drivestoredirect:s:x;C:\\\r\n", 0x1 },
+        { HEAD NONE "drivestoredirect:s:C:\r\n", 0x1 },
+        { HEAD NONE "drivestoredirect:s:c:\\Windows\r\n", 0x1 },
+        { HEAD NONE "drivestoredirect:s:dynamicdrives\r\n", 0x1 },
+        { HEAD NONE "redirectdrives:i:0\r\ndrivestoredirect:s:*\r\n", 0x1 },
+        { HEAD NONE "devicestoredirect:s:x\r\n", 0x0 },
+        { HEAD NONE "devicestoredirect:s:DynamicDevices\r\n", 0x20 },
+        { HEAD NONE "devicestoredirect:s:dynamicdevices\r\n", 0x20 },
+        { HEAD NONE "devicestoredirect:s:HTREE\\ROOT\\0\r\n", 0x0 },
+        { HEAD NONE "camerastoredirect:s:x\r\n", 0x40000 },
+        { HEAD NONE "redirectposdevices:i:1\r\n", 0x80000 },
+        { HEAD NONE "usbdevicestoredirect:s:*\r\n", 0x0 },
     };
     size_t i;
     for (i = 0; i < ARRAYSIZE(Files); ++i)
@@ -325,6 +366,7 @@ static void TestResources(void)
            RdpClientFileResources(file), Files[i].Resources);
         freerdp_client_rdp_file_free(file);
     }
+    TestMissingDrive();
 }
 
 static void TestTrust(void)
@@ -433,6 +475,14 @@ static void TestPrompt(void)
        "The clipboard is at %ld,%ld\n", two.Position[2].x, two.Position[2].y);
     ok(two.Position[5].x == all.Position[1].x && two.Position[5].y == all.Position[0].y,
        "Audio recording is at %ld,%ld\n", two.Position[5].x, two.Position[5].y);
+    ok(all.DetailsVisible && two.DetailsVisible, "The details are hidden with resources: %d %d\n", all.DetailsVisible,
+       two.DetailsVisible);
+
+    Expect(ActionCancel);
+    resources = 0;
+    ok(!RdpClientPublisherPrompt(instance, NULL, "192.0.2.1", NULL, &resources, &remember), "Cancel returned TRUE\n");
+    ok(Seen.Shown == 1, "The dialog was shown %ld times without resources\n", Seen.Shown);
+    ok(!Seen.DetailsVisible, "The details are shown without resources\n");
 }
 
 static rdpContext *NewContext(const rdpFile *file)
@@ -470,7 +520,7 @@ static void TestCheck(void)
     if (context)
     {
         Expect(ActionChoose);
-        ok(RdpClientCheckPublisher(instance, context->settings, all, NULL), "Connect returned FALSE\n");
+        ok(RdpClientCheckLegacyPublisher(instance, context->settings, all, NULL), "Connect returned FALSE\n");
         ok(Seen.Shown == 1, "The dialog was shown %ld times\n", Seen.Shown);
         ok(!wcscmp(Seen.Host, TEST_VALUE), "The remote computer is %ls\n", Seen.Host);
         ok(Stored(&value, &type) == ERROR_SUCCESS && type == REG_DWORD && value == 0x8e6,
@@ -491,7 +541,8 @@ static void TestCheck(void)
     if (context)
     {
         Expect(ActionCancel);
-        ok(RdpClientCheckPublisher(instance, context->settings, clipboard, NULL), "A stored computer was refused\n");
+        ok(RdpClientCheckLegacyPublisher(instance, context->settings, clipboard, NULL),
+           "A stored computer was refused\n");
         ok(Seen.Shown == 0, "The dialog was shown %ld times for a stored computer\n", Seen.Shown);
         freerdp_client_context_free(context);
     }
@@ -501,7 +552,7 @@ static void TestCheck(void)
     if (context)
     {
         Expect(ActionConnect);
-        ok(RdpClientCheckPublisher(instance, context->settings, all, NULL), "Connect returned FALSE\n");
+        ok(RdpClientCheckLegacyPublisher(instance, context->settings, all, NULL), "Connect returned FALSE\n");
         ok(Seen.Shown == 1, "The dialog was shown %ld times for more resources\n", Seen.Shown);
         ok(Stored(&value, &type) == ERROR_SUCCESS && value == 0x4, "Connect without the check box stored 0x%lx\n",
            value);
@@ -515,7 +566,7 @@ static void TestCheck(void)
     if (context)
     {
         Expect(ActionCancel);
-        ok(!RdpClientCheckPublisher(instance, context->settings, all, NULL), "Cancel returned TRUE\n");
+        ok(!RdpClientCheckLegacyPublisher(instance, context->settings, all, NULL), "Cancel returned TRUE\n");
         ok(Seen.Shown == 1, "The dialog was shown %ld times\n", Seen.Shown);
         freerdp_client_context_free(context);
     }
@@ -618,7 +669,7 @@ static void TestSignedPrompt(PCCERT_CONTEXT signer)
     if (context)
     {
         Expect(ActionChoose);
-        ok(RdpClientCheckPublisher(instance, context->settings, file, signer), "Connect returned FALSE\n");
+        ok(RdpClientCheckLegacyPublisher(instance, context->settings, file, signer), "Connect returned FALSE\n");
         ok(Seen.Shown == 1, "The dialog was shown %ld times\n", Seen.Shown);
         ok(StoredSigner(&value, &type) == ERROR_SUCCESS && type == REG_DWORD && value == 0x44,
            "The publisher value is 0x%lx of type %lu\n", value, type);
@@ -632,7 +683,8 @@ static void TestSignedPrompt(PCCERT_CONTEXT signer)
     if (context)
     {
         Expect(ActionCancel);
-        ok(RdpClientCheckPublisher(instance, context->settings, file, signer), "A stored publisher was refused\n");
+        ok(RdpClientCheckLegacyPublisher(instance, context->settings, file, signer),
+           "A stored publisher was refused\n");
         ok(Seen.Shown == 0, "The dialog was shown %ld times for a stored publisher\n", Seen.Shown);
         freerdp_client_context_free(context);
     }
@@ -643,7 +695,7 @@ static void TestSignedPrompt(PCCERT_CONTEXT signer)
     if (context)
     {
         Expect(ActionCancel);
-        ok(!RdpClientCheckPublisher(instance, context->settings, file, NULL), "Cancel returned TRUE\n");
+        ok(!RdpClientCheckLegacyPublisher(instance, context->settings, file, NULL), "Cancel returned TRUE\n");
         ok(Seen.Shown == 1, "The publisher value let an unsigned file through\n");
         freerdp_client_context_free(context);
     }

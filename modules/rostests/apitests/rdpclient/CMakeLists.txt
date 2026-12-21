@@ -8,13 +8,15 @@ endif()
 file(GLOB _rdpclient_apitest_rc_deps ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/lang/*.rc)
 add_rc_deps(rdpclient_apitest.rc ${_rdpclient_apitest_rc_deps} ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/rdpclient.exe.manifest)
 add_executable(rdpclient_apitest banner.c ClientCertificate.c ClientChannels.c ClientCommandLine.c ClientDefaults.c ClientDevices.c
-    ClientFile.c ClientH264.c ClientPublisher.c ClientSession.c ClientSignature.c testlist.c rdpclient_apitest.rc
+    ClientFile.c ClientH264.c ClientPublisher.c ClientSession.c ClientSignature.c ClientWarning.c testlist.c
+    rdpclient_apitest.rc
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/certificate.c
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/client.c
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/glyph.cpp
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/publisher.c
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/signature.c
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/store.c
+    ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/warning.c
     ${REACTOS_SOURCE_DIR}/base/services/rdpserver/openh264.c)
 target_include_directories(rdpclient_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/applications/rdpclient ${REACTOS_SOURCE_DIR}/base/services/rdpserver)
 target_compile_definitions(rdpclient_apitest PRIVATE __STDC_NO_THREADS__=1)
