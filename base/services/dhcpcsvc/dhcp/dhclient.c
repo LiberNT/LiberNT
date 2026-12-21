@@ -861,6 +861,22 @@ publish_default_gateway(HKEY Key, ULONG Gateway)
                    strlen(AddressBuffer) + 1);
 }
 
+static DWORD
+create_route(MIB_IPFORWARDROW *Route)
+{
+    MIB_IPINTERFACE_ROW Interface;
+    DWORD Error;
+
+    InitializeIpInterfaceEntry(&Interface);
+    Interface.Family = AF_INET;
+    Interface.InterfaceIndex = Route->dwForwardIfIndex;
+    Error = GetIpInterfaceEntry(&Interface);
+    if (Error != NO_ERROR)
+        return Error;
+    Route->dwForwardMetric1 += Interface.Metric;
+    return CreateIpForwardEntry(Route);
+}
+
 static void
 update_default_gateway(PDHCP_ADAPTER Adapter, const struct client_lease *Lease, HKEY Key)
 {
@@ -905,7 +921,7 @@ update_default_gateway(PDHCP_ADAPTER Adapter, const struct client_lease *Lease, 
     NewRoute.dwForwardProto = MIB_IPPROTO_NETMGMT;
     NewRoute.dwForwardIfIndex = Adapter->IfMib.dwIndex;
     NewRoute.dwForwardNextHop = Gateway;
-    Error = CreateIpForwardEntry(&NewRoute);
+    Error = create_route(&NewRoute);
     if (Error != NO_ERROR) {
         warning("Cannot create DHCP default route: %lu", Error);
         return;
@@ -1632,7 +1648,7 @@ state_panic(void *ipp)
 
                 Adapter->RouterMib.dwForwardNextHop = htonl(Adapter->AlternateConfiguration->DefaultGateway);
 
-                Status = CreateIpForwardEntry(&Adapter->RouterMib);
+                Status = create_route(&Adapter->RouterMib);
                 if (!NT_SUCCESS(Status))
                     DH_DbgPrint(MID_TRACE,("CreateIpForwardEntry: %lx\n", Status));
             }
