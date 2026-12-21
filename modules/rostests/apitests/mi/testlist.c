@@ -8,6 +8,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_ClassInfo(void);
 extern void func_Client(void);
 extern void func_ErrorDetails(void);
 extern void func_LastResult(void);
@@ -17,6 +18,7 @@ extern void func_Subscription(void);
 
 const struct test winetest_testlist[] =
 {
+    { "ClassInfo", func_ClassInfo },
     { "Client", func_Client },
     { "ErrorDetails", func_ErrorDetails },
     { "LastResult", func_LastResult },

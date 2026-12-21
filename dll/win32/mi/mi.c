@@ -34,6 +34,7 @@ typedef struct _MI_INSTANCE_IMPL
     MI_Char *ClassName;
     MI_Char *NameSpace;
     MI_Char *ServerName;
+    MI_Class *Class;
     MI_Uint32 Count;
     MI_Uint32 Capacity;
     MI_ELEMENT *Elements;
@@ -56,7 +57,8 @@ typedef enum _MI_OPERATION_KIND
     MiOperationQuery,
     MiOperationInvoke,
     MiOperationSubscribe,
-    MiOperationClass,
+    MiOperationGetClass,
+    MiOperationListClasses,
     MiOperationComplete
 } MI_OPERATION_KIND;
 
@@ -83,6 +85,7 @@ typedef struct _MI_OPERATION_IMPL
     MI_Uint32 Count;
     MI_Uint32 Next;
     MI_INSTANCE_IMPL **Instances;
+    MI_Class **ClassObjects;
     volatile LONG Cancelled;
     HANDLE Cancel;
     SRWLOCK Lock;
@@ -185,7 +188,7 @@ MiCreateInstance(const MI_Char *ClassName)
 
 static MI_Result MiInstanceCloneImpl(const MI_INSTANCE_IMPL *Source, MI_INSTANCE_IMPL **Copy);
 
-static void
+void
 MiValueFree(MI_Type Type, MI_Value *Value)
 {
     MI_Uint32 i;
@@ -295,6 +298,9 @@ MiInstanceClear(MI_INSTANCE_IMPL *Instance)
         free(Instance->Elements[i].Name);
     }
     free(Instance->Elements);
+    if (Instance->Class)
+        Instance->Class->ft->Delete(Instance->Class);
+    Instance->Class = NULL;
     free(Instance->ClassName);
     free(Instance->NameSpace);
     free(Instance->ServerName);
@@ -625,11 +631,15 @@ MiInstance_SetServerName(MI_Instance *Self, const MI_Char *Name)
 static MI_Result MI_CALL
 MiInstance_GetClass(const MI_Instance *Self, MI_Class **InstanceClass)
 {
-    if (!MiInstanceFromHandle(Self) || !InstanceClass)
+    MI_INSTANCE_IMPL *Instance = MiInstanceFromHandle(Self);
+
+    if (!Instance || !InstanceClass)
         return MI_RESULT_INVALID_PARAMETER;
-    /* TODO: class objects (schema of the instance's class) */
     *InstanceClass = NULL;
-    return MI_RESULT_NOT_SUPPORTED;
+    /* TODO: the class of an instance that no server returned */
+    if (!Instance->Class)
+        return MI_RESULT_NOT_SUPPORTED;
+    return Instance->Class->ft->Clone(Instance->Class, InstanceClass);
 }
 
 static const MI_InstanceFT InstanceFT =
@@ -665,6 +675,8 @@ MiInstanceCloneImpl(const MI_INSTANCE_IMPL *Source, MI_INSTANCE_IMPL **Copy)
     if (!Instance)
         return MI_RESULT_SERVER_LIMITS_EXCEEDED;
     Instance->Base.classDecl = Source->Base.classDecl;
+    if (Source->Class)
+        Result = Source->Class->ft->Clone(Source->Class, &Instance->Class);
     if (MiInstance_SetNameSpace(&Instance->Base, Source->NameSpace) != MI_RESULT_OK ||
         MiInstance_SetServerName(&Instance->Base, Source->ServerName) != MI_RESULT_OK)
         Result = MI_RESULT_SERVER_LIMITS_EXCEEDED;
@@ -885,10 +897,24 @@ MiArrayFromVariant(MI_Type Type, VARIANT *Variant, const MI_Char *NameSpace, MI_
     return TRUE;
 }
 
+BOOL
+MiValueFromVariant(MI_Type Type, VARIANT *Variant, MI_Value *Value)
+{
+    MI_CLASS_CACHE Cache = { 0 };
+    BOOL Ok;
+
+    memset(Value, 0, sizeof(*Value));
+    Ok = MiIsArray(Type) ? MiArrayFromVariant(Type, Variant, NULL, &Cache, Value)
+                         : MiScalarFromVariant(Type, Variant, NULL, &Cache, Value);
+    MiFreeClassCache(&Cache);
+    return Ok;
+}
+
 static MI_Result
 MiInstanceFromWbem(IWbemClassObject *Object, MI_CLASS_CACHE *Cache, MI_INSTANCE_IMPL **Out)
 {
     MI_INSTANCE_IMPL *Instance;
+    MI_Class *Class;
     VARIANT Variant;
     BSTR Name;
     BSTR Path = NULL;
@@ -952,12 +978,15 @@ MiInstanceFromWbem(IWbemClassObject *Object, MI_CLASS_CACHE *Cache, MI_INSTANCE_
         VariantClear(&Variant);
     }
     IWbemClassObject_EndEnumeration(Object);
-    SysFreeString(Path);
     if (Result != MI_RESULT_OK)
     {
+        SysFreeString(Path);
         MiInstance_Delete(&Instance->Base);
         return Result;
     }
+    if (Path && SUCCEEDED(MiFindClass(Cache, Instance->ClassName, &Class)))
+        Class->ft->Clone(Class, &Instance->Class);
+    SysFreeString(Path);
     *Out = Instance;
     return MI_RESULT_OK;
 }
@@ -1051,10 +1080,13 @@ MiOperationRelease(MI_OPERATION_IMPL *Operation)
         return;
     for (i = 0; i < Operation->Count; i++)
     {
-        if (Operation->Instances[i])
+        if (Operation->ClassObjects)
+            Operation->ClassObjects[i]->ft->Delete(Operation->ClassObjects[i]);
+        else if (Operation->Instances[i])
             MiInstance_Delete(&Operation->Instances[i]->Base);
     }
     free(Operation->Instances);
+    free(Operation->ClassObjects);
     free(Operation->NameSpace);
     free(Operation->Text);
     free(Operation->ClassName);
@@ -1150,6 +1182,63 @@ MiOperationAddObject(MI_OPERATION_IMPL *Operation, IWbemClassObject *Object)
     return Result;
 }
 
+static HRESULT
+MiOperationAddClass(MI_OPERATION_IMPL *Operation, IWbemClassObject *Object)
+{
+    MI_Class **Grown = realloc(Operation->ClassObjects, (Operation->Count + 1) * sizeof(*Grown));
+    HRESULT Hr;
+
+    assert(!Operation->Instances);
+    if (!Grown)
+        return WBEM_E_OUT_OF_MEMORY;
+    Operation->ClassObjects = Grown;
+    Hr = MiClassFromWbem(&Operation->Classes, Object, &Grown[Operation->Count]);
+    if (SUCCEEDED(Hr))
+        Operation->Count++;
+    return Hr;
+}
+
+static MI_Result
+MiOperationReadClass(MI_OPERATION_IMPL *Operation, IWbemServices *Services)
+{
+    IWbemClassObject *Object = NULL;
+    BSTR Name = SysAllocString(Operation->Text);
+    HRESULT Hr;
+
+    Hr = Name ? IWbemServices_GetObject(Services, Name, 0, NULL, &Object, NULL) : E_OUTOFMEMORY;
+    SysFreeString(Name);
+    if (SUCCEEDED(Hr))
+        Hr = MiOperationAddClass(Operation, Object);
+    if (Object)
+        IWbemClassObject_Release(Object);
+    return FAILED(Hr) ? MiOperationServerError(Operation, Hr, L"GetObject") : MI_RESULT_OK;
+}
+
+static MI_Result
+MiOperationReadClasses(MI_OPERATION_IMPL *Operation, IWbemServices *Services)
+{
+    IEnumWbemClassObject *Enum = NULL;
+    IWbemClassObject *Object;
+    BSTR Name = SysAllocString(Operation->Text);
+    ULONG Got;
+    HRESULT Hr;
+
+    Hr = Name ? IWbemServices_CreateClassEnum(Services, Name, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_DEEP, NULL, &Enum)
+              : E_OUTOFMEMORY;
+    SysFreeString(Name);
+    while (SUCCEEDED(Hr) && !Operation->Cancelled)
+    {
+        Hr = IEnumWbemClassObject_Next(Enum, WBEM_INFINITE, 1, &Object, &Got);
+        if (Hr != WBEM_S_NO_ERROR || !Got)
+            break;
+        Hr = MiOperationAddClass(Operation, Object);
+        IWbemClassObject_Release(Object);
+    }
+    if (Enum)
+        IEnumWbemClassObject_Release(Enum);
+    return FAILED(Hr) ? MiOperationClientError(Operation, Hr, NULL) : MI_RESULT_OK;
+}
+
 static MI_Result
 MiOperationInvokeMethod(MI_OPERATION_IMPL *Operation, IWbemServices *Services)
 {
@@ -1208,6 +1297,10 @@ MiOperationRun(MI_OPERATION_IMPL *Operation, IWbemServices *Services)
 
     if (Operation->Kind == MiOperationInvoke)
         return MiOperationInvokeMethod(Operation, Services);
+    if (Operation->Kind == MiOperationGetClass)
+        return MiOperationReadClass(Operation, Services);
+    if (Operation->Kind == MiOperationListClasses)
+        return MiOperationReadClasses(Operation, Services);
     if (Operation->Kind == MiOperationSubscribe)
     {
         Hr = MiRunSubscription(Services, Operation->Method, Operation->Text, Operation->Cancel,
@@ -1262,7 +1355,7 @@ MiOperationExecute(MI_OPERATION_IMPL *Operation)
     HRESULT Hr;
     WCHAR *p;
 
-    if (Operation->Kind == MiOperationComplete || Operation->Kind == MiOperationClass)
+    if (Operation->Kind == MiOperationComplete || Operation->Result != MI_RESULT_OK)
         return Operation->Result;
     for (p = Operation->NameSpace; *p; p++)
     {
@@ -1288,9 +1381,32 @@ MiOperationExecute(MI_OPERATION_IMPL *Operation)
 }
 
 static BOOL
+MiOperationHasClasses(const MI_OPERATION_IMPL *Operation)
+{
+    return Operation->Kind == MiOperationGetClass || Operation->Kind == MiOperationListClasses;
+}
+
+static BOOL
 MiOperationIsLast(const MI_OPERATION_IMPL *Operation, MI_Uint32 Index)
 {
     return Index + 1 == Operation->Count && Operation->Result == MI_RESULT_OK;
+}
+
+static void
+MiOperationDeliverClasses(MI_OPERATION_IMPL *Operation)
+{
+    MI_Boolean More = MI_TRUE;
+    MI_Uint32 i;
+
+    for (i = 0; i < Operation->Count && !Operation->Cancelled; i++)
+    {
+        More = !MiOperationIsLast(Operation, i);
+        Operation->Callbacks.classResult(Operation->Handle, Operation->Callbacks.callbackContext,
+                                         Operation->ClassObjects[i], More, MI_RESULT_OK, NULL, NULL, NULL);
+    }
+    if (More)
+        Operation->Callbacks.classResult(Operation->Handle, Operation->Callbacks.callbackContext, NULL, MI_FALSE,
+                                         Operation->Result, Operation->ErrorMessage, Operation->Details, NULL);
 }
 
 static DWORD WINAPI
@@ -1317,10 +1433,10 @@ MiOperationThread(void *Context)
                                               NULL, MI_FALSE, Operation->Result, Operation->ErrorMessage,
                                               Operation->Details, NULL);
     }
-    else if (Operation->HasCallbacks && Operation->Kind == MiOperationClass && Operation->Callbacks.classResult)
+    else if (MiOperationHasClasses(Operation))
     {
-        Operation->Callbacks.classResult(Operation->Handle, Operation->Callbacks.callbackContext, NULL, MI_FALSE,
-                                         Operation->Result, Operation->ErrorMessage, NULL, NULL);
+        if (Operation->Callbacks.classResult)
+            MiOperationDeliverClasses(Operation);
     }
     else if (Operation->HasCallbacks && Operation->Callbacks.instanceResult)
     {
@@ -1555,18 +1671,23 @@ MiOperation_GetClass(MI_Operation *Handle, const MI_Class **ClassResult, MI_Bool
 {
     MI_OPERATION_IMPL *Operation = MiOperationFromHandle(Handle);
 
-    if (!Operation || !ClassResult)
+    MI_Boolean Found, More;
+
+    if (!Operation || !ClassResult || Operation->HasCallbacks || !MiOperationHasClasses(Operation))
         return MI_RESULT_INVALID_PARAMETER;
     WaitForSingleObject(Operation->Done, INFINITE);
-    *ClassResult = NULL;
+    assert(Operation->Next <= Operation->Count);
+    Found = Operation->Next < Operation->Count;
+    More = Found && !MiOperationIsLast(Operation, Operation->Next);
+    *ClassResult = Found ? Operation->ClassObjects[Operation->Next++] : NULL;
     if (MoreResults)
-        *MoreResults = MI_FALSE;
+        *MoreResults = More;
     if (Result)
-        *Result = Operation->Result;
+        *Result = Found ? MI_RESULT_OK : Operation->Result;
     if (ErrorMessage)
-        *ErrorMessage = NULL;
+        *ErrorMessage = Found ? NULL : Operation->ErrorMessage;
     if (CompletionDetails)
-        *CompletionDetails = NULL;
+        *CompletionDetails = Found ? NULL : Operation->Details;
     return MI_RESULT_OK;
 }
 
@@ -1795,8 +1916,9 @@ static void MI_CALL
 MiSession_GetClass(MI_Session *Session, MI_Uint32 Flags, MI_OperationOptions *Options, const MI_Char *NameSpace,
                    const MI_Char *ClassName, MI_OperationCallbacks *Callbacks, MI_Operation *Operation)
 {
-    /* TODO: class objects */
-    MiOperationStart(Session, MiOperationClass, NameSpace, NULL, MI_RESULT_NOT_SUPPORTED, Callbacks, Operation);
+    MI_Result Result = NameSpace && ClassName && *ClassName ? MI_RESULT_OK : MI_RESULT_INVALID_PARAMETER;
+
+    MiOperationStart(Session, MiOperationGetClass, NameSpace, ClassName, Result, Callbacks, Operation);
 }
 
 static void MI_CALL
@@ -1804,8 +1926,7 @@ MiSession_EnumerateClasses(MI_Session *Session, MI_Uint32 Flags, MI_OperationOpt
                            const MI_Char *NameSpace, const MI_Char *ClassName, MI_Boolean ClassNamesOnly,
                            MI_OperationCallbacks *Callbacks, MI_Operation *Operation)
 {
-    /* TODO: class enumeration */
-    MiOperationStart(Session, MiOperationClass, NameSpace, NULL, MI_RESULT_NOT_SUPPORTED, Callbacks, Operation);
+    MiOperationStart(Session, MiOperationListClasses, NameSpace, ClassName, MI_RESULT_OK, Callbacks, Operation);
 }
 
 static void MI_CALL
