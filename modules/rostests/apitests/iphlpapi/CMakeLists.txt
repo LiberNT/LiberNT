@@ -33,6 +33,7 @@ list(APPEND SOURCE
     NotifyIpInterfaceChange.c
     PacketFilter.c
     SendARP.c
+    StableUnicastTable.c
     TcpTableAccepted.c
     UnicastIpAddressChange.c
     UnicastIpAddressTimeChange.c

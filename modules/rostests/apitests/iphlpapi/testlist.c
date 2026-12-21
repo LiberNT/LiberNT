@@ -34,6 +34,7 @@ extern void func_IpconfigOutput(void);
 extern void func_LoopbackInterface(void);
 extern void func_NotifyIpInterfaceChange(void);
 extern void func_SendARP(void);
+extern void func_StableUnicastTable(void);
 extern void func_TcpTableAccepted(void);
 extern void func_UnicastIpAddressChange(void);
 extern void func_UnicastIpAddressTimeChange(void);
@@ -73,6 +74,7 @@ const struct test winetest_testlist[] =
     { "LoopbackInterface",          func_LoopbackInterface },
     { "NotifyIpInterfaceChange",    func_NotifyIpInterfaceChange },
     { "SendARP",                    func_SendARP },
+    { "StableUnicastTable", func_StableUnicastTable },
     { "TcpTableAccepted",           func_TcpTableAccepted },
     { "UnicastIpAddressChange",     func_UnicastIpAddressChange },
     { "UnicastIpAddressTimeChange", func_UnicastIpAddressTimeChange },

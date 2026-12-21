@@ -239,7 +239,7 @@
 @ stdcall NotifyRouteChange( ptr ptr )
 @ stdcall NotifyRouteChange2( long ptr ptr long ptr )
 @ stub NotifyRouteChangeEx
-#@ stub NotifyStableUnicastIpAddressTable
+@ stdcall NotifyStableUnicastIpAddressTable(long ptr ptr ptr ptr)
 #@ stub NotifyTeredoPortChange
 @ stdcall NotifyUnicastIpAddressChange(long ptr ptr long ptr)
 #@ stub NTPTimeToNTFileTime
