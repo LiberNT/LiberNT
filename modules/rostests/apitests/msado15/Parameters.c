@@ -12,6 +12,7 @@
 
 #define ADO_E_INVALID_ARGUMENT ((HRESULT)0x800a0bb9)
 #define ADO_E_ITEM_NOT_FOUND ((HRESULT)0x800a0cc1)
+#define ADO_E_ILLEGAL_OPERATION ((HRESULT)0x800a0c93)
 #define ADO_E_INVALID_PARAM_INFO ((HRESULT)0x800a0e7c)
 #define ADO_E_OBJECT_IN_COLLECTION ((HRESULT)0x800a0d27)
 
@@ -492,6 +493,273 @@ TestEnumeration(void)
     }
 }
 
+static void
+WriteChunkString(IDispatch *Parameter, PWSTR Method, WORD Flags, const WCHAR *Text, UINT Length, HRESULT Expected)
+{
+    VARIANT arg = {0};
+
+    V_VT(&arg) = VT_BSTR;
+    V_BSTR(&arg) = SysAllocStringLen(Text, Length);
+    ok(V_BSTR(&arg) != NULL, "Allocating the string chunk failed\n");
+    if (V_BSTR(&arg)) Invoke(Parameter, Method, Flags, &arg, 1, NULL, Expected);
+    VariantClear(&arg);
+}
+
+static void
+CheckChunkString(IDispatch *Parameter, const WCHAR *Expected, UINT Length)
+{
+    VARIANT value = {0};
+
+    Invoke(Parameter, L"Value", DISPATCH_PROPERTYGET, NULL, 0, &value, S_OK);
+    ok(V_VT(&value) == VT_BSTR && SysStringLen(V_BSTR(&value)) == Length &&
+       !memcmp(V_BSTR(&value), Expected, Length * sizeof(WCHAR)),
+       "Value returned type %u and unexpected string data\n", V_VT(&value));
+    VariantClear(&value);
+}
+
+static void
+AppendChunkBytes(IDispatch *Parameter, LONG Lower, const BYTE *Bytes, ULONG Count, HRESULT Expected)
+{
+    VARIANT arg = {0};
+    void *data;
+    HRESULT hr;
+
+    V_VT(&arg) = VT_ARRAY | VT_UI1;
+    V_ARRAY(&arg) = SafeArrayCreateVector(VT_UI1, Lower, Count);
+    ok(V_ARRAY(&arg) != NULL, "Allocating the byte chunk failed\n");
+    if (V_ARRAY(&arg))
+    {
+        hr = SafeArrayAccessData(V_ARRAY(&arg), &data);
+        ok(hr == S_OK, "Accessing the byte chunk returned %#lx\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            if (Count) memcpy(data, Bytes, Count);
+            SafeArrayUnaccessData(V_ARRAY(&arg));
+            Invoke(Parameter, L"AppendChunk", DISPATCH_METHOD, &arg, 1, NULL, Expected);
+        }
+    }
+    VariantClear(&arg);
+}
+
+static void
+CheckChunkBytes(IDispatch *Parameter, LONG Lower, const BYTE *Expected, ULONG Count)
+{
+    VARIANT value = {0};
+    LONG first = 0, last = 0, end = Lower + Count - 1;
+    void *data;
+    HRESULT hr;
+
+    Invoke(Parameter, L"Value", DISPATCH_PROPERTYGET, NULL, 0, &value, S_OK);
+    ok(V_VT(&value) == (VT_ARRAY | VT_UI1) && V_ARRAY(&value), "Value returned type %u\n", V_VT(&value));
+    if (V_VT(&value) == (VT_ARRAY | VT_UI1) && V_ARRAY(&value))
+    {
+        SAFEARRAY *array = V_ARRAY(&value);
+
+        ok(SafeArrayGetDim(array) == 1, "Expected a one-dimensional byte array\n");
+        SafeArrayGetLBound(array, 1, &first);
+        SafeArrayGetUBound(array, 1, &last);
+        ok(first == Lower && last == end, "Value array bounds are %ld through %ld\n", first, last);
+        hr = SafeArrayAccessData(array, &data);
+        ok(hr == S_OK, "Accessing the returned value failed with %#lx\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            if (first == Lower && last == end)
+                ok(!memcmp(data, Expected, Count), "Unexpected bytes in the parameter value\n");
+            SafeArrayUnaccessData(array);
+        }
+    }
+    VariantClear(&value);
+}
+
+static void
+TestTextChunks(IDispatch *Command)
+{
+    static const LONG types[] = {8, 129, 130, 200, 201, 202, 203};
+    static const WCHAR embedded[] = {L'b', 0, L'c'};
+    static const WCHAR text[] = {L'o', L'l', L'd', L'a', L'b', 0, L'c', L'Z'};
+    static const BYTE last[] = {'Z'};
+    VARIANT parameter, arg = {0};
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(types); ++i)
+    {
+        winetest_push_context("text parameter type %ld", types[i]);
+        CreateNamedParameter(Command, L"Payload", 1, types[i], 32, &parameter, S_OK);
+        if (V_VT(&parameter) == VT_DISPATCH && V_DISPATCH(&parameter))
+        {
+            IDispatch *object = V_DISPATCH(&parameter);
+
+            WriteChunkString(object, L"Value", DISPATCH_PROPERTYPUT, L"old", 3, S_OK);
+            WriteChunkString(object, L"AppendChunk", DISPATCH_METHOD, L"a", 1, S_OK);
+            CheckChunkString(object, L"olda", 4);
+            WriteChunkString(object, L"AppendChunk", DISPATCH_METHOD, embedded, ARRAY_SIZE(embedded), S_OK);
+            AppendChunkBytes(object, -2, last, ARRAY_SIZE(last), S_OK);
+            CheckChunkString(object, text, ARRAY_SIZE(text));
+            WriteChunkString(object, L"AppendChunk", DISPATCH_METHOD, L"", 0, ADO_E_INVALID_ARGUMENT);
+            V_VT(&arg) = VT_NULL;
+            Invoke(object, L"AppendChunk", DISPATCH_METHOD, &arg, 1, NULL, ADO_E_INVALID_ARGUMENT);
+            CheckChunkString(object, text, ARRAY_SIZE(text));
+        }
+        VariantClear(&parameter);
+        winetest_pop_context();
+    }
+    CreateNamedParameter(Command, L"Payload", 1, 203, 0, &parameter, S_OK);
+    if (V_VT(&parameter) == VT_DISPATCH && V_DISPATCH(&parameter))
+    {
+        IDispatch *object = V_DISPATCH(&parameter);
+
+        SetLong(object, L"Value", 17, S_OK);
+        WriteChunkString(object, L"AppendChunk", DISPATCH_METHOD, L"x", 1, S_OK);
+        CheckChunkString(object, L"17x", 3);
+    }
+    VariantClear(&parameter);
+}
+
+static void
+TestBinaryChunks(IDispatch *Command)
+{
+    static const LONG types[] = {128, 204, 205};
+    static const BYTE first[] = {0, 0x7f}, second[] = {0xff, 0x22};
+    static const BYTE combined[] = {'A', 0, 0, 0x7f, 0xff, 0x22, 'Z', 0};
+    static const BYTE from_array[] = {0xff, 0x22, 0, 0x7f};
+    VARIANT parameter, arg = {0};
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(types); ++i)
+    {
+        winetest_push_context("binary parameter type %ld", types[i]);
+        CreateNamedParameter(Command, L"Payload", 1, types[i], 2, &parameter, S_OK);
+        if (V_VT(&parameter) == VT_DISPATCH && V_DISPATCH(&parameter))
+        {
+            IDispatch *object = V_DISPATCH(&parameter);
+
+            WriteChunkString(object, L"AppendChunk", DISPATCH_METHOD, L"A", 1, S_OK);
+            AppendChunkBytes(object, 5, first, ARRAY_SIZE(first), S_OK);
+            AppendChunkBytes(object, -3, second, ARRAY_SIZE(second), S_OK);
+            WriteChunkString(object, L"AppendChunk", DISPATCH_METHOD, L"Z", 1, S_OK);
+            CheckChunkBytes(object, 0, combined, ARRAY_SIZE(combined));
+            AppendChunkBytes(object, 0, NULL, 0, ADO_E_INVALID_ARGUMENT);
+            V_VT(&arg) = VT_I4;
+            V_I4(&arg) = 81;
+            Invoke(object, L"AppendChunk", DISPATCH_METHOD, &arg, 1, NULL, ADO_E_INVALID_ARGUMENT);
+            CheckChunkBytes(object, 0, combined, ARRAY_SIZE(combined));
+            V_VT(&arg) = VT_NULL;
+            Invoke(object, L"Value", DISPATCH_PROPERTYPUT, &arg, 1, NULL, S_OK);
+            AppendChunkBytes(object, -3, second, ARRAY_SIZE(second), S_OK);
+            CheckChunkBytes(object, -3, second, ARRAY_SIZE(second));
+            AppendChunkBytes(object, 5, first, ARRAY_SIZE(first), S_OK);
+            CheckChunkBytes(object, 0, from_array, ARRAY_SIZE(from_array));
+        }
+        VariantClear(&parameter);
+        winetest_pop_context();
+    }
+    CreateParameter(Command, 1, 3, &parameter, S_OK);
+    if (V_VT(&parameter) == VT_DISPATCH && V_DISPATCH(&parameter))
+        WriteChunkString(V_DISPATCH(&parameter), L"AppendChunk", DISPATCH_METHOD, L"data", 4, ADO_E_ILLEGAL_OPERATION);
+    VariantClear(&parameter);
+}
+
+static void
+CheckChunkMatrix(IDispatch *Parameter, const BYTE *Expected, UINT Length)
+{
+    VARIANT value = {0};
+    LONG first_lower = 0, first_upper = 0, second_lower = 0, second_upper = 0;
+    HRESULT hr;
+    void *data;
+
+    Invoke(Parameter, L"Value", DISPATCH_PROPERTYGET, NULL, 0, &value, S_OK);
+    ok(V_VT(&value) == (VT_ARRAY | VT_UI1) && V_ARRAY(&value), "Value returned type %u\n", V_VT(&value));
+    if (V_VT(&value) == (VT_ARRAY | VT_UI1) && V_ARRAY(&value))
+    {
+        SAFEARRAY *array = V_ARRAY(&value);
+
+        ok(SafeArrayGetDim(array) == 2, "Multidimensional chunk has %u dimensions\n", SafeArrayGetDim(array));
+        if (SafeArrayGetDim(array) == 2)
+        {
+            SafeArrayGetLBound(array, 1, &first_lower);
+            SafeArrayGetUBound(array, 1, &first_upper);
+            SafeArrayGetLBound(array, 2, &second_lower);
+            SafeArrayGetUBound(array, 2, &second_upper);
+            ok(first_lower == 3 && first_upper == 4 && second_lower == 0 && second_upper == 4,
+               "Chunk bounds are %ld through %ld, %ld through %ld\n", first_lower, first_upper,
+               second_lower, second_upper);
+            hr = SafeArrayAccessData(array, &data);
+            ok(hr == S_OK, "Accessing the multidimensional value returned %#lx\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                if (first_lower == 3 && first_upper == 4 && second_lower == 0 && second_upper == 4)
+                    ok(!memcmp(data, Expected, Length), "Unexpected bytes in the multidimensional value\n");
+                SafeArrayUnaccessData(array);
+            }
+        }
+    }
+    VariantClear(&value);
+}
+
+static void
+TestChunkArgumentShapes(IDispatch *Command)
+{
+    static const BYTE matrix[] = {'a', 0, 'b', 0, 'c', 0};
+    static const BYTE suffix[] = {'X', 'Y'};
+    static const BYTE combined[] = {'a', 0, 'b', 'X', 'Y', 0, 0, 0, 0, 0};
+    SAFEARRAYBOUND bounds[] = {{2, 3}, {3, -2}};
+    VARIANT parameter, binary, arg = {0}, source = {0};
+    SAFEARRAY *array;
+    IDispatch *object;
+    BSTR text;
+    void *data;
+    HRESULT hr;
+
+    CreateNamedParameter(Command, L"Payload", 1, 203, 0, &parameter, S_OK);
+    if (V_VT(&parameter) != VT_DISPATCH || !V_DISPATCH(&parameter)) goto done;
+    object = V_DISPATCH(&parameter);
+
+    text = SysAllocString(L"u");
+    ok(text != NULL, "Allocating the referenced string failed\n");
+    if (!text) goto done;
+    V_VT(&arg) = VT_BSTR | VT_BYREF;
+    V_BSTRREF(&arg) = &text;
+    Invoke(object, L"AppendChunk", DISPATCH_METHOD, &arg, 1, NULL, S_OK);
+    V_VT(&source) = VT_BSTR;
+    V_BSTR(&source) = text;
+    V_VT(&arg) = VT_VARIANT | VT_BYREF;
+    V_VARIANTREF(&arg) = &source;
+    Invoke(object, L"AppendChunk", DISPATCH_METHOD, &arg, 1, NULL, S_OK);
+    VariantClear(&source);
+    CheckChunkString(object, L"uu", 2);
+
+    array = SafeArrayCreate(VT_UI1, ARRAY_SIZE(bounds), bounds);
+    ok(array != NULL, "Allocating the multidimensional chunk failed\n");
+    if (array)
+    {
+        hr = SafeArrayAccessData(array, &data);
+        ok(hr == S_OK, "Accessing the multidimensional chunk returned %#lx\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            memcpy(data, matrix, sizeof(matrix));
+            SafeArrayUnaccessData(array);
+            V_VT(&arg) = VT_ARRAY | VT_UI1 | VT_BYREF;
+            V_ARRAYREF(&arg) = &array;
+            Invoke(object, L"AppendChunk", DISPATCH_METHOD, &arg, 1, NULL, S_OK);
+            CheckChunkString(object, L"uuab", 4);
+            CreateNamedParameter(Command, L"Payload", 1, 205, 0, &binary, S_OK);
+            if (V_VT(&binary) == VT_DISPATCH && V_DISPATCH(&binary))
+            {
+                IDispatch *bytes = V_DISPATCH(&binary);
+
+                Invoke(bytes, L"AppendChunk", DISPATCH_METHOD, &arg, 1, NULL, S_OK);
+                AppendChunkBytes(bytes, 4, suffix, ARRAY_SIZE(suffix), S_OK);
+                CheckChunkMatrix(bytes, combined, ARRAY_SIZE(combined));
+            }
+            VariantClear(&binary);
+        }
+        SafeArrayDestroy(array);
+    }
+
+done:
+    VariantClear(&parameter);
+}
+
 START_TEST(Parameters)
 {
     VARIANT Parameter;
@@ -517,6 +785,9 @@ START_TEST(Parameters)
         }
         VariantClear(&Parameter);
         TestCollection(Command);
+        TestTextChunks(Command);
+        TestBinaryChunks(Command);
+        TestChunkArgumentShapes(Command);
         IDispatch_Release(Command);
     }
     TestEnumeration();

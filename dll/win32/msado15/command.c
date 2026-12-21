@@ -22,6 +22,7 @@
 #include "objbase.h"
 #ifdef __LIBERNT__
 #include "oledb.h"
+#include <limits.h>
 #endif
 #include "msdasc.h"
 #include "msado15_backcompat.h"
@@ -1141,11 +1142,188 @@ static HRESULT WINAPI parameter_get_Size(_Parameter *iface, ADO_LONGPTR *size)
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+struct parameter_chunk
+{
+    const void *data;
+    UINT size;
+    SAFEARRAY *array;
+};
+
+static HRESULT parameter_chunk_view(const VARIANT *value, struct parameter_chunk *chunk)
+{
+    if (V_VT(value) == VT_BSTR)
+    {
+        chunk->data = V_BSTR(value);
+        chunk->size = SysStringByteLen(V_BSTR(value));
+    }
+    else if (V_VT(value) == (VT_ARRAY | VT_UI1))
+    {
+        SAFEARRAY *array = V_ARRAY(value);
+        void *data;
+        HRESULT hr;
+        UINT i;
+
+        if (!array || !SafeArrayGetDim(array) || SafeArrayGetElemsize(array) != sizeof(BYTE))
+            return MAKE_ADO_HRESULT(adErrInvalidArgument);
+        for (i = 0; i < array->cDims; ++i)
+            if (!array->rgsabound[i].cElements) return S_OK;
+        hr = SafeArrayAccessData(array, &data);
+        if (FAILED(hr)) return hr;
+        chunk->array = array;
+        chunk->data = data;
+        chunk->size = array->rgsabound[0].cElements;
+    }
+    else
+        return MAKE_ADO_HRESULT(adErrInvalidArgument);
+    return S_OK;
+}
+
+static HRESULT parameter_join_chunks(const struct parameter_chunk *prefix, const struct parameter_chunk *suffix,
+                                     BOOL binary, VARIANT *value)
+{
+    ULONGLONG offset = prefix->size, size = suffix->size;
+    BOOL keep_array_shape = binary && prefix->array && prefix->array->cDims > 1;
+    void *data;
+    HRESULT hr;
+
+    if (binary && !prefix->size && suffix->array)
+    {
+        hr = SafeArrayCopy(suffix->array, &V_ARRAY(value));
+        if (SUCCEEDED(hr)) V_VT(value) = VT_ARRAY | VT_UI1;
+        return hr;
+    }
+    if (!binary)
+    {
+        offset += offset % sizeof(WCHAR);
+        size += size % sizeof(WCHAR);
+    }
+    if (offset + size > UINT_MAX) return E_OUTOFMEMORY;
+
+    if (binary)
+    {
+        if (keep_array_shape)
+        {
+            SAFEARRAYBOUND bound = {offset + size, 0};
+            ULONG elements = bound.cElements;
+            UINT i;
+
+            for (i = 1; i < prefix->array->cDims; ++i)
+            {
+                ULONG width = prefix->array->rgsabound[i].cElements;
+
+                if (!width || elements > UINT_MAX / width) return E_OUTOFMEMORY;
+                elements *= width;
+            }
+            hr = SafeArrayCopy(prefix->array, &V_ARRAY(value));
+            if (FAILED(hr)) return hr;
+            V_VT(value) = VT_ARRAY | VT_UI1;
+            hr = SafeArrayRedim(V_ARRAY(value), &bound);
+            if (FAILED(hr)) return hr;
+        }
+        else
+        {
+            V_ARRAY(value) = SafeArrayCreateVector(VT_UI1, 0, offset + size);
+            if (!V_ARRAY(value)) return E_OUTOFMEMORY;
+            V_VT(value) = VT_ARRAY | VT_UI1;
+        }
+        hr = SafeArrayAccessData(V_ARRAY(value), &data);
+        if (FAILED(hr)) return hr;
+    }
+    else
+    {
+        V_BSTR(value) = SysAllocStringByteLen(NULL, offset + size);
+        if (!V_BSTR(value)) return E_OUTOFMEMORY;
+        V_VT(value) = VT_BSTR;
+        data = V_BSTR(value);
+    }
+
+    if (prefix->size && !keep_array_shape) memcpy(data, prefix->data, prefix->size);
+    if (prefix->size < offset) ((BYTE *)data)[prefix->size] = 0;
+    memcpy((BYTE *)data + offset, suffix->data, suffix->size);
+    if (suffix->size < size) ((BYTE *)data)[offset + suffix->size] = 0;
+    if (binary) SafeArrayUnaccessData(V_ARRAY(value));
+    return S_OK;
+}
+#endif
+
 static HRESULT WINAPI parameter_AppendChunk(_Parameter *iface, VARIANT val)
 {
     struct parameter *parameter = impl_from_Parameter( iface );
+#ifdef __LIBERNT__
+    struct parameter_chunk prefix = {0}, suffix = {0};
+    VARIANT input = {0}, converted = {0}, value = {0};
+    const VARIANT *source = &val;
+    VARIANT *previous = &parameter->value;
+    BOOL binary;
+    HRESULT hr;
+
+    TRACE("%p, %s\n", parameter, debugstr_variant(&val));
+    if (V_ISBYREF(&val))
+    {
+        hr = VariantCopyInd(&input, &val);
+        if (FAILED(hr)) goto done;
+        source = &input;
+    }
+    if (V_VT(source) != VT_BSTR && V_VT(source) != (VT_ARRAY | VT_UI1))
+    {
+        hr = MAKE_ADO_HRESULT(adErrInvalidArgument);
+        goto done;
+    }
+    switch (parameter->datatype)
+    {
+    case adBinary:
+    case adVarBinary:
+    case adLongVarBinary:
+        binary = TRUE;
+        break;
+    case adBSTR:
+    case adChar:
+    case adWChar:
+    case adVarChar:
+    case adLongVarChar:
+    case adVarWChar:
+    case adLongVarWChar:
+        binary = FALSE;
+        break;
+    default:
+        hr = MAKE_ADO_HRESULT(adErrIllegalOperation);
+        goto done;
+    }
+
+    hr = parameter_chunk_view(source, &suffix);
+    if (FAILED(hr)) goto done;
+    if (!suffix.size)
+    {
+        hr = MAKE_ADO_HRESULT(adErrInvalidArgument);
+        goto done;
+    }
+    if (V_VT(previous) != VT_EMPTY && V_VT(previous) != VT_NULL)
+    {
+        if (!binary && V_VT(previous) != VT_BSTR && V_VT(previous) != (VT_ARRAY | VT_UI1))
+        {
+            hr = VariantChangeType(&converted, previous, VARIANT_NOVALUEPROP, VT_BSTR);
+            if (FAILED(hr)) goto done;
+            previous = &converted;
+        }
+        hr = parameter_chunk_view(previous, &prefix);
+        if (FAILED(hr)) goto done;
+    }
+    hr = parameter_join_chunks(&prefix, &suffix, binary, &value);
+
+done:
+    if (prefix.array) SafeArrayUnaccessData(prefix.array);
+    if (suffix.array) SafeArrayUnaccessData(suffix.array);
+    VariantClear(&input);
+    VariantClear(&converted);
+    if (SUCCEEDED(hr)) hr = VariantClear(&parameter->value);
+    if (SUCCEEDED(hr)) parameter->value = value;
+    else VariantClear(&value);
+    return hr;
+#else
     FIXME("%p, %s\n", parameter, debugstr_variant(&val));
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI parameter_get_Attributes(_Parameter *iface, LONG *attrs)
