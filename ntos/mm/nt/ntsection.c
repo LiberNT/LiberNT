@@ -520,6 +520,7 @@ MiIsImageMachine64Bit(
                      Machine == IMAGE_FILE_MACHINE_ARM64 ||
                      Machine == IMAGE_FILE_MACHINE_ARM64EC ||
                      Machine == IMAGE_FILE_MACHINE_RISCV64 ||
+                     Machine == IMAGE_FILE_MACHINE_LOONGARCH64 ||
                      Machine == IMAGE_FILE_MACHINE_IA64 ||
                      Machine == IMAGE_FILE_MACHINE_ALPHA64);
 }

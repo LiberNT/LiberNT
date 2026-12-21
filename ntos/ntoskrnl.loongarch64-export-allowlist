@@ -1,0 +1,25 @@
+# Exports in ntoskrnl.spec that the LoongArch64 ntoskrnl.exe image does not
+# define today.
+#
+# sdk/tools/elf2pe/elf2pe.py builds this image's export directory from the
+# spec2def-generated ntoskrnl.def. Every EXPORTS entry must name a symbol the
+# linked ELF defines or a forwarder into another module (hal.*); an entry that
+# names neither fails the link with the complete list of such names, because an
+# export directory that quietly dropped them would promise less than the
+# catalog does. This file is the reviewed exception list: the names below are
+# left out of the export directory and each omission is printed during the
+# link, and every name that is not listed here still fails.
+#
+# Keep this list shrinking, and remove a line as soon as the symbol appears in
+# ntoskrnl.exe.elf; the link then warns that the allow-list entry is unused.
+
+KeRestoreFloatingPointState
+KeSaveFloatingPointState
+RtlLookupFunctionEntry
+RtlRestoreContext
+RtlUnwind
+RtlUnwindEx
+RtlVirtualUnwind
+RtlVirtualUnwind2
+__C_specific_handler
+_local_unwind
