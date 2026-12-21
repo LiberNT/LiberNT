@@ -609,6 +609,7 @@ PerfGetCounterInfo(
         { Help, Help != NULL ? wcslen(Help) : 0, FIELD_OFFSET(PDH_COUNTER_INFO_W, szExplainText) },
     };
     SIZE_T Needed = sizeof(*Info) - sizeof(Info->DataBuffer), Offset;
+    const BOOL FixedOnly = *Size == sizeof(*Info);
     PBYTE Buffer = (PBYTE)Info;
     DWORD i;
 
@@ -618,14 +619,16 @@ PerfGetCounterInfo(
         if (Texts[i].Text != NULL)
             Needed += ALIGN_TEXT(TextSize(Texts[i].Text, Texts[i].Length, Ansi));
     }
-    if (Info == NULL || *Size < Needed)
+    if (Info == NULL && *Size != 0)
+        return PDH_INVALID_ARGUMENT;
+    if (!FixedOnly && *Size < Needed)
     {
         *Size = (DWORD)Needed;
         return PDH_MORE_DATA;
     }
 
-    ZeroMemory(Info, Needed);
-    Info->dwLength = (DWORD)Needed;
+    assert(Info != NULL);
+    ZeroMemory(Info, FixedOnly ? sizeof(*Info) : Needed);
     Info->dwType = Counter->type;
     if (!Counter->every_counter)
         Info->CVersion = MAKELONG(PERF_DATA_VERSION, PERF_DATA_REVISION);
@@ -634,8 +637,11 @@ PerfGetCounterInfo(
     Info->lDefaultScale = Counter->defaultscale;
     Info->dwUserData = Counter->user;
     Info->dwQueryUserData = Counter->queryuser;
+    if (FixedOnly)
+        return ERROR_SUCCESS;
     if (Path->instance != NULL)
         Info->dwInstanceIndex = Path->index;
+    Info->dwLength = (DWORD)Needed;
     Offset = FIELD_OFFSET(PDH_COUNTER_INFO_W, DataBuffer);
     for (i = 0; i < ARRAYSIZE(Texts); i++)
     {
