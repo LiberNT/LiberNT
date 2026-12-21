@@ -128,3 +128,9 @@ hal_generic_test(acpi_cache acpi_cache.h acpi_desc.h)
 target_sources(halext_acpi_cache PRIVATE ${HALEXT_EFI}/acpi/acpival.c)
 target_compile_options(halext_acpi_cache PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../acpival/shim.h)
 target_include_directories(halext_acpi_cache PRIVATE ${HALEXT_EFI}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/root_types.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/hal/acpi_pci.h
+    BLOCKS "typedef struct _HAL_ACPI_PCI_WINDOW" "} HAL_ACPI_PCI_ROOT_INFO,")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/roots.h SOURCE ${HAL_GENERIC}/pci/roots.c
+    FROM "#define HALP_MAX_PCI_ROOTS")
+hal_generic_test(roots root_types.h roots.h)

@@ -61,6 +61,7 @@ if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
         ${_arm_hal_common_dir}/gic/gicv2.c
         ${_arm_hal_common_dir}/gic/gicv3.c
         ${_hal_generic_dir}/acpi/tables.c
+        ${_hal_generic_dir}/pci/roots.c
         ${_hal_generic_dir}/pci/names.c
         ${_arm_hal_common_dir}/pciconfig.c)
     if(ARCH STREQUAL "arm")

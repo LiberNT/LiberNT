@@ -22,6 +22,7 @@
 #define NDEBUG
 #include <debug.h>
 #include "../devtree.h"
+#include <halfdtpci.h>
 #include "../../generic/pci/names.h"
 
 extern VOID HalpPciLogEcamCoverage(VOID);
@@ -33,8 +34,6 @@ NTSYSAPI NTSTATUS NTAPI NtShutdownSystem(_In_ SHUTDOWN_ACTION Action);
 
 PHALP_ACPI_MCFG_ALLOCATION HalpAcpiMcfgAllocations;
 ULONG HalpAcpiMcfgAllocationCount;
-HALP_ARM64_PCI_WINDOW HalpArm64PciWindows[HALP_ARM64_MAX_PCI_WINDOWS];
-ULONG HalpArm64PciWindowCount;
 #define HALP_ACPI_MAX_MCFG_ALLOCATIONS 32
 static HALP_ACPI_MCFG_ALLOCATION HalpAcpiMcfgAllocationStorage[HALP_ACPI_MAX_MCFG_ALLOCATIONS];
 volatile LONG HalpAcpiEcamCoverageFlags;
@@ -2175,21 +2174,16 @@ HalpAcpiMcfgFromDeviceTree(
 {
     static const PCSTR Compatibles[] = { "pci-host-ecam-generic", "apple,t6020-pcie", "apple,pcie" };
     FDT Fdt;
-    ULONG Node, Parent, Match, Length, FirstBus = 0, LastBus = 255, Segment, ParentCells, Unused, Entry, Flags;
-    ULONG64 Address, Size, BusAddress, CpuAddress, WindowSize;
-    const VOID *Property;
+    ULONG Node, Parent, Match, FirstBus, LastBus, Segment;
+    ULONG64 Address, Size;
+    HALP_FDT_PCI_RANGES Ranges;
+    HALP_FDT_PCI_WINDOW Window;
 
     if ((HalpAcpiMcfgAllocations && HalpAcpiMcfgAllocationCount) || !HalpArm64OpenDeviceTree(LoaderBlock, &Fdt) ||
         !HalpArm64FindDeviceTreeNode(&Fdt, Compatibles, RTL_NUMBER_OF(Compatibles), &Node, &Parent, &Match) ||
         !FdtReadReg(&Fdt, Node, Parent, 0, &Address, &Size) || !Address)
         return;
-    Property = FdtGetProperty(&Fdt, Node, "bus-range", &Length);
-    if (Property && Length == 2 * sizeof(ULONG))
-    {
-        FirstBus = FdtReadBigEndian32(Property);
-        LastBus = FdtReadBigEndian32((const UCHAR *)Property + sizeof(ULONG));
-    }
-    if (FirstBus > LastBus || LastBus > 255 || Size < (1ULL << 20))
+    if (!HalpFdtOpenPciRanges(&Fdt, Node, Parent, &FirstBus, &LastBus, &Ranges) || Size < (1ULL << 20))
         return;
     if (Size < ((ULONG64)(LastBus - FirstBus + 1) << 20))
         LastBus = FirstBus + (ULONG)(Size >> 20) - 1;
@@ -2204,28 +2198,6 @@ HalpAcpiMcfgFromDeviceTree(
     HalpAcpiMcfgAllocationCount = 1;
     DPRINT1("HAL: device tree ECAM segment %lu buses %lu-%lu at 0x%I64x\n", Segment, FirstBus, LastBus, Address);
 
-    FdtGetCellCounts(&Fdt, Parent, &ParentCells, &Unused);
-    Property = FdtGetProperty(&Fdt, Node, "ranges", &Length);
-    for (Entry = 0; Property && ParentCells <= 2 && (Entry + 1) * (5 + ParentCells) * sizeof(ULONG) <= Length &&
-         HalpArm64PciWindowCount < HALP_ARM64_MAX_PCI_WINDOWS; ++Entry)
-    {
-        ULONG Base = Entry * (5 + ParentCells);
-
-        Flags = FdtReadBigEndian32((const UCHAR *)Property + Base * sizeof(ULONG));
-        if (!FdtReadCells(Property, Length, Base + 1, 2, &BusAddress) ||
-            !FdtReadCells(Property, Length, Base + 3, ParentCells, &CpuAddress) ||
-            !FdtReadCells(Property, Length, Base + 3 + ParentCells, 2, &WindowSize))
-            break;
-        if (((Flags >> 24) & 3) == 0 || !WindowSize)
-            continue;
-        HalpArm64PciWindows[HalpArm64PciWindowCount].Io = (((Flags >> 24) & 3) == 1);
-        HalpArm64PciWindows[HalpArm64PciWindowCount].FirstBus = FirstBus;
-        HalpArm64PciWindows[HalpArm64PciWindowCount].LastBus = LastBus;
-        HalpArm64PciWindows[HalpArm64PciWindowCount].BusBase = BusAddress;
-        HalpArm64PciWindows[HalpArm64PciWindowCount].CpuBase = CpuAddress;
-        HalpArm64PciWindows[HalpArm64PciWindowCount].Size = WindowSize;
-        HalpArm64PciWindowCount++;
-        DPRINT1("HAL: PCI buses %lu-%lu window 0x%I64x+0x%I64x at CPU 0x%I64x\n", FirstBus, LastBus, BusAddress,
-                WindowSize, CpuAddress);
-    }
+    while (HalpFdtNextPciWindow(&Ranges, &Window))
+        HalpPciAddBootWindow(FirstBus, LastBus, Window.BusAddress, Window.ParentAddress, Window.Size, Window.Io);
 }
