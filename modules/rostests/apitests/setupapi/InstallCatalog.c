@@ -306,12 +306,31 @@ GetCatalogPath(WCHAR *Path, const WCHAR *Name)
     lstrcatW(Path, Name);
 }
 
+static HKEY
+OpenDatabasePackage(const WCHAR *PublishedName)
+{
+    WCHAR Path[MAX_PATH * 2], Package[MAX_PATH];
+    DWORD Size = sizeof(Package);
+    HKEY Key;
+
+    wsprintfW(Path, L"SYSTEM\\DriverDatabase\\DriverInfFiles\\%s", PublishedName);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, Path, L"Active", RRF_RT_REG_SZ, NULL, Package, &Size) != ERROR_SUCCESS)
+        return NULL;
+    wsprintfW(Path, L"SYSTEM\\DriverDatabase\\DriverPackages\\%s", Package);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, Path, 0, KEY_READ, &Key) != ERROR_SUCCESS)
+        return NULL;
+    return Key;
+}
+
 static VOID
 TestCopyOEMInf(DWORD CopyStyle, const char *Stage)
 {
     WCHAR Dir[MAX_PATH], Inf[MAX_PATH], Catalog[MAX_PATH], Published[MAX_PATH] = L"", Name[MAX_PATH], Installed[MAX_PATH];
     WCHAR *Component = NULL;
     DWORD Written = 0, Pass;
+    FILETIME Recorded = { 0 }, Current;
+    HKEY Package = NULL, Key;
+    LONG Error;
     HCRYPTPROV Prov = 0;
     PCCERT_CONTEXT Signer;
     HANDLE File;
@@ -351,6 +370,23 @@ TestCopyOEMInf(DWORD CopyStyle, const char *Stage)
            Pass, wine_dbgstr_w(Published));
         ok(GetFileAttributesW(Inf) != INVALID_FILE_ATTRIBUTES, "%s pass %lu: the source INF is gone\n", Stage, Pass);
 
+        Key = OpenDatabasePackage(Component);
+        ok(Key != NULL, "%s pass %lu: %s is not in the driver database\n", Stage, Pass, wine_dbgstr_w(Component));
+        if (!Pass)
+        {
+            Package = Key;
+            Error = RegQueryInfoKeyW(Package, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &Recorded);
+            ok(Error == ERROR_SUCCESS, "%s: the recorded package cannot be queried, error %ld\n", Stage, Error);
+        }
+        else
+        {
+            Error = RegQueryInfoKeyW(Package, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &Current);
+            ok(Error == ERROR_SUCCESS, "%s: the package was recorded again, error %ld\n", Stage, Error);
+            ok(Error != ERROR_SUCCESS || !CompareFileTime(&Recorded, &Current), "%s: the package was written again\n",
+               Stage);
+            RegCloseKey(Key);
+        }
+
         lstrcpyW(Name, Component);
         lstrcpyW(wcsrchr(Name, L'.'), L".cat");
         GetCatalogPath(Installed, Name);
@@ -361,6 +397,7 @@ TestCopyOEMInf(DWORD CopyStyle, const char *Stage)
         DeleteFileW(Installed);
     }
 
+    RegCloseKey(Package);
     if (Component)
         SetupUninstallOEMInfW(Component, SUOI_FORCEDELETE, NULL);
     DeleteFileW(Catalog);

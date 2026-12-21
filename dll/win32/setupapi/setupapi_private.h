@@ -415,6 +415,11 @@ SETUPAPI_GetDriverPackageId(
     OUT PWSTR PackageId,
     IN DWORD PackageIdSize);
 
+BOOL
+SETUPAPI_IsDriverPackageRecorded(
+    IN PCWSTR PublishedInfFileName,
+    IN PCWSTR SourceInfFileName);
+
 VOID
 SETUPAPI_RecordPublishedDriverPackage(
     IN PCWSTR PublishedInfFileName,
