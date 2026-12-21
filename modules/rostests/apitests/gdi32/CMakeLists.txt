@@ -43,6 +43,7 @@ list(APPEND SOURCE
     ExtTextOut.c
     GdiApiSetHost.c
     GdiBatch.c
+    GdiHandleExtension.c
     FrameRgn.c
     GdiConvertBitmap.c
     GdiConvertBrush.c

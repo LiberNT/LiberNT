@@ -45,6 +45,7 @@ extern void func_ExtTextOut(void);
 extern void func_FrameRgn(void);
 extern void func_GdiApiSetHost(void);
 extern void func_GdiBatch(void);
+extern void func_GdiHandleExtension(void);
 extern void func_GdiConvertBitmap(void);
 extern void func_GdiConvertBrush(void);
 extern void func_GdiConvertDC(void);
@@ -168,6 +169,7 @@ const struct test winetest_testlist[] =
     { "FrameRgn", func_FrameRgn },
     { "GdiApiSetHost", func_GdiApiSetHost },
     { "GdiBatch", func_GdiBatch },
+    { "GdiHandleExtension", func_GdiHandleExtension },
     { "GdiConvertBitmap", func_GdiConvertBitmap },
     { "GdiConvertBrush", func_GdiConvertBrush },
     { "GdiConvertDC", func_GdiConvertDC },

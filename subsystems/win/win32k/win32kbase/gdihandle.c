@@ -447,7 +447,7 @@ W32kLookupGdiEntry(
         return NULL;
 
     ASSERT(Entry->Object != NULL);
-    ASSERT(Entry->Object->Handle == (HANDLE)((ULONG_PTR)Handle & ~(ULONG_PTR)W32K_GDI_HANDLE_STOCK));
+    ASSERT((ULONG)(ULONG_PTR)Entry->Object->Handle == ((ULONG)(ULONG_PTR)Handle & ~W32K_GDI_HANDLE_STOCK));
     return Entry;
 }
 

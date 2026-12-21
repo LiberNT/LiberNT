@@ -733,7 +733,7 @@ typedef struct _W32K_WINDOW_VIEW
 #define W32K_GDI_HANDLE_STOCK 0x00800000UL
 #define W32K_GDI_HANDLE_UNIQUE(Handle) ((UCHAR)(((ULONG_PTR)(Handle) >> 24) & 0xFF))
 #define W32K_MAKE_GDI_HANDLE(Index, Type, Unique) \
-    ((HANDLE)(ULONG_PTR)(((ULONG)(UCHAR)(Unique) << 24) | (((ULONG)(Type) & 0x7F) << 16) | ((ULONG)(Index) & 0xFFFF)))
+    ((HANDLE)(LONG_PTR)(LONG)(((ULONG)(UCHAR)(Unique) << 24) | (((ULONG)(Type) & 0x7F) << 16) | ((ULONG)(Index) & 0xFFFF)))
 
 #define W32K_GDI_MAX_HANDLE_COUNT 0x10000
 #define W32K_GDI_FIRST_STOCK_HANDLE 32
