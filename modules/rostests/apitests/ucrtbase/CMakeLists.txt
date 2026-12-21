@@ -252,6 +252,9 @@ list(APPEND SOURCE
     strcspn.c
     mblen.c
     ../crt/sin.c
+    locale_info.c
+    locale_create.c
+    locale_accessors.c
     stdio_fdopen.c
     stdio_fdopen_append.c
     stdio_fdopen_translation.c
