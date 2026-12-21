@@ -1880,6 +1880,10 @@ FaultGuardAndCounters(void)
     CHECK(MI_ATOMIC_READ64(&Space.DemandZeroFaults) == 2);
     CHECK(MI_ATOMIC_READ64(&Space.TransitionFaults) == 1);
 
+    MI_FAULT_TRACE Trace;
+    CHECK(NT_SUCCESS(MiTraceFault(&Space, Base + 0x3000, MiFaultRead, TRUE, FALSE, &Trace)));
+    CHECK(Trace.Kind == MiSoftDemandZero && !Trace.CopyOnWrite);
+    CHECK(Trace.Bytes == 0 && Trace.File == NULL);
     UserRead64(&World, 0, Base + 0x3000, &Status);
     CHECK(MI_ATOMIC_READ64(&Space.DemandZeroFaults) == 3);
     CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + 0x3000, 9)));
@@ -2291,6 +2295,11 @@ PagingInPageError(void)
     CHECK(Status == STATUS_IN_PAGE_ERROR);
     World.Paging.FailReads = 0;
 
+    MI_FAULT_TRACE Trace;
+    CHECK(NT_SUCCESS(MiTraceFault(&Space, Base, MiFaultRead, TRUE, FALSE, &Trace)));
+    CHECK(Trace.Kind == MiSoftPageFile && Trace.File == World.Paging.PageFile.Context);
+    CHECK(Trace.Bytes == MI_ATOMIC_READ64(&World.Paging.PageFile.PagesRead) * PAGE_SIZE);
+    CHECK(Trace.Offset != 0 && Trace.Offset % PAGE_SIZE == 0);
     for (i = 0; i < 16; i++)
         CHECK(UserRead64(&World, 0, Base + (ULONG64)i * PAGE_SIZE, &Status) == i + 1);
     CHECK(MI_ATOMIC_READ64(&World.Paging.PageFile.PagesRead) == 16);

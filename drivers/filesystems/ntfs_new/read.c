@@ -662,6 +662,7 @@ NtfsAsyncDirectRead(
     VolCB = (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
     FileCB = NtfsGetFileContext(FileObject);
     if (!VolCB || !VolCB->DiskVolume || !VolCB->StorageDevice ||
+        ReadBooleanAcquire(&VolCB->Dismounted) ||
         !FileCB || FileCB->IsVolumeOpen || !FileCB->FileRec ||
         FileCB->RequestedType != TypeData ||
         FileCB->LastAccessStampPending ||
@@ -797,6 +798,12 @@ NtfsFsdRead(_In_ PDEVICE_OBJECT VolumeDeviceObject,
 
     if (FileCB && FileCB->IsVolumeOpen)
         return NtfsForwardVolumeIo(VolCB, FileCB, Irp, FALSE);
+
+    if (VolCB && ReadBooleanAcquire(&VolCB->Dismounted))
+    {
+        Status = STATUS_VOLUME_DISMOUNTED;
+        goto Complete;
+    }
 
     if (FileCB && BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) && NtfsPagingFileIo(VolCB, FileCB, Irp, FALSE, &Status))
         return Status;

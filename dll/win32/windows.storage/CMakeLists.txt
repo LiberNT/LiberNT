@@ -58,6 +58,7 @@ list(APPEND SHELL_SOURCE
     folders/CFSFolder.cpp
     folders/CFSPropertyStore.cpp
     folders/CRegFolder.cpp
+    folders/CQuickAccessFolder.cpp
     folders/CSearchFolder.cpp
     folders/CUsersFilesFolder.cpp
     folders/virtualdrive.cpp

@@ -23,7 +23,7 @@
 
 #include <stdarg.h>
 #include <assert.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <stdlib.h>
 #endif
 

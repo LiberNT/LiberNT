@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Compile-time parity between the tests and mmdevapi's private layout
+ * PURPOSE:     Compile-time parity between the tests and the private layout of audioses
  */
 
 #define COBJMACROS
@@ -13,7 +13,7 @@
 #include <audiopolicy.h>
 #include <mmdeviceapi.h>
 
-#include <mmdevapi_private.h>
+#include "backend.h"
 
 C_ASSERT(REACTOS_AUDIO_SESSION_MAX_CHANNELS == 32);
 C_ASSERT(sizeof(struct reactos_audio_session_id) == 20);

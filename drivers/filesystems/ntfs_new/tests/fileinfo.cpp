@@ -542,6 +542,7 @@ static void FsRtlNotifyFullChangeDirectory(...) {}
 static BOOLEAN MmCanFileBeTruncated(SECTION_OBJECT_POINTERS*, PLARGE_INTEGER) { return TRUE; }
 static void CcFlushCache(SECTION_OBJECT_POINTERS*, PLARGE_INTEGER, ULONG, PIO_STATUS_BLOCK IoStatus) { IoStatus->Status = STATUS_SUCCESS; IoStatus->Information = 0; }
 static NTSTATUS NtfsPersistPendingSize(PVolumeContextBlock, PFileContextBlock, BOOLEAN) { return STATUS_SUCCESS; }
+static NTSTATUS NtfsApplyPendingArchive(PVolumeContextBlock, PFileContextBlock) { return STATUS_SUCCESS; }
 static LONG InterlockedExchange(volatile LONG *Target, LONG Value) { LONG Old = *Target; *Target = Value; return Old; }
 static int _wcsicmp(PCWSTR A, PCWSTR B)
 {
@@ -630,6 +631,7 @@ void CheckRollbackDriver(PNtfsVolume Disk, PNtfsFileRecord Record, LONGLONG Size
     static StreamContextBlock Stream = {};
     static FileContextBlock File = {};
     static FILE_OBJECT Object = {};
+    static DEVICE_OBJECT Device = {};
     if (!Failed)
     {
         InitializeEmptyLists(Volume);
@@ -643,6 +645,7 @@ void CheckRollbackDriver(PNtfsVolume Disk, PNtfsFileRecord Record, LONGLONG Size
         File.RequestedType = TypeData;
         Object.FsContext = &Stream;
         Object.FsContext2 = &File;
+        Device.DeviceExtension = &Volume;
     }
     Check(File.FileRec == Record && Volume.DiskVolume == Disk, "rollback changed the open record");
 
@@ -656,7 +659,7 @@ void CheckRollbackDriver(PNtfsVolume Disk, PNtfsFileRecord Record, LONGLONG Size
     LARGE_INTEGER Offset = {};
     IO_STATUS_BLOCK IoStatus = {};
     UCHAR Byte = 0;
-    Check(NtfsFastIoRead(&Object, &Offset, 1, TRUE, 0, &Byte, &IoStatus, nullptr),
+    Check(NtfsFastIoRead(&Object, &Offset, 1, TRUE, 0, &Byte, &IoStatus, &Device),
           "fast read did not complete across rollback");
     Check(CopyReadCalls == 1 && Byte == (Failed ? 0 : 'x') &&
           IoStatus.Status == Expected && IoStatus.Information == (Failed ? 0 : 1),

@@ -28,11 +28,14 @@
 
 #define TEGRAI2C_CNFG_PACKET_MODE_EN    (1UL << 10)
 #define TEGRAI2C_CNFG_NEW_MASTER_FSM    (1UL << 11)
-#define TEGRAI2C_PTS_CONTROLLER_BUSY    (1UL << 0)
 #define TEGRAI2C_PTS_NOACK_FOR_ADDR     (1UL << 3)
 #define TEGRAI2C_FIFO_RX_FULL(s)        ((s) & 0xF)
 #define TEGRAI2C_FIFO_TX_EMPTY(s)       (((s) >> 4) & 0xF)
 #define TEGRAI2C_FIFO_DEPTH             8
+#define TEGRAI2C_FIFO_RX_TRIG(words)    ((ULONG)((words) - 1) << 2)
+#define TEGRAI2C_RX_TRIGGER_WORDS       (TEGRAI2C_FIFO_DEPTH / 2)
+#define TEGRAI2C_INT_RFIFO_DATA_REQ     (1UL << 0)
+#define TEGRAI2C_INT_TFIFO_DATA_REQ     (1UL << 1)
 #define TEGRAI2C_INT_ARB_LOST           (1UL << 2)
 #define TEGRAI2C_INT_NOACK              (1UL << 3)
 #define TEGRAI2C_INT_RFIFO_UNF          (1UL << 4)
@@ -61,8 +64,13 @@
                                          (TEGRAI2C_SCL_MULTIPLIER * 0x10000))
 #define TEGRAI2C_DEFAULT_SPEED          100000UL
 #define TEGRAI2C_RESET_US               10
-#define TEGRAI2C_POLL_US                2
-#define TEGRAI2C_TIMEOUT_BASE_US        25000UL
+#define TEGRAI2C_TIMEOUT_BASE_US        100000UL
+#define TEGRAI2C_ICTLR_BASE             0x60004000ULL
+#define TEGRAI2C_ICTLR_SIZE             0x1000
+#define TEGRAI2C_ICTLR_STRIDE           0x100
+#define TEGRAI2C_ICTLR_COUNT            5
+#define TEGRAI2C_ICTLR_CPU_IER_SET      0x024
+#define TEGRAI2C_GIC_SPI_BASE           32
 
 #define TEGRAI2C_ACPI_SERIAL_BUS_TAG    0x8E
 #define TEGRAI2C_ACPI_SERIAL_BUS_I2C    1
@@ -92,19 +100,6 @@ static const TEGRAI2C_PERIPHERAL TegraI2cPeripherals[] =
     { 0x7000D000, 4, 0x128, 0x308, 0x30C, 0x328, 1UL << 15 },
 };
 
-typedef struct _TEGRAI2C
-{
-    PUCHAR Base;
-    ULONG Length;
-    ULONG64 PhysicalBase;
-    PUCHAR Car;
-    const TEGRAI2C_PERIPHERAL *Peripheral;
-    ULONG Speed;
-    UCHAR PacketId;
-} TEGRAI2C, *PTEGRAI2C;
-
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(TEGRAI2C, TegraI2cGetContext)
-
 typedef struct _TEGRAI2C_TARGET
 {
     USHORT Address;
@@ -120,6 +115,49 @@ typedef struct _TEGRAI2C_CURSOR
     PUCHAR Buffer;
     ULONG Remaining;
 } TEGRAI2C_CURSOR, *PTEGRAI2C_CURSOR;
+
+typedef enum _TEGRAI2C_STATE
+{
+    TegraI2cIdle,
+    TegraI2cActive,
+    TegraI2cDone,
+} TEGRAI2C_STATE;
+
+typedef struct _TEGRAI2C
+{
+    PUCHAR Base;
+    ULONG Length;
+    ULONG64 PhysicalBase;
+    PUCHAR Car;
+    const TEGRAI2C_PERIPHERAL *Peripheral;
+    ULONG Speed;
+    UCHAR PacketId;
+    WDFINTERRUPT Interrupt;
+    WDFTIMER Timer;
+    ULONG Vector;
+    KSPIN_LOCK Lock;
+    volatile LONG Latched;
+    volatile TEGRAI2C_STATE State;
+    NTSTATUS Status;
+    ULONG64 Deadline;
+    SPBREQUEST Request;
+    PTEGRAI2C_TARGET Target;
+    ULONG TransferCount;
+    ULONG TransferIndex;
+    size_t Transferred;
+    ULONG InFlight;
+    SPB_TRANSFER_DIRECTION Direction;
+    TEGRAI2C_CURSOR Cursor;
+    ULONG End;
+    ULONG Remaining;
+    ULONG Chunk;
+    ULONG Words;
+    ULONG WordsSent;
+    ULONG BytesRead;
+    ULONG Header[3];
+} TEGRAI2C, *PTEGRAI2C;
+
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(TEGRAI2C, TegraI2cGetContext)
 
 static
 ULONG
@@ -148,6 +186,42 @@ TegraI2cCarWrite(
     _In_ ULONG Value)
 {
     WRITE_REGISTER_ULONG((PULONG)(I2c->Car + Offset), Value);
+}
+
+static
+VOID
+TegraI2cStartTimer(
+    _In_ PTEGRAI2C I2c,
+    _In_ ULONG Microseconds)
+{
+    WdfTimerStart(I2c->Timer, WDF_REL_TIMEOUT_IN_US(Microseconds));
+}
+
+static
+VOID
+TegraI2cStopTimer(
+    _In_ PTEGRAI2C I2c)
+{
+    WdfTimerStop(I2c->Timer, FALSE);
+}
+
+static
+BOOLEAN
+TegraI2cIctlrSource(
+    _In_ ULONG Vector,
+    _Out_ PULONG Offset,
+    _Out_ PULONG Bit)
+{
+    ULONG Source;
+
+    if (Vector < TEGRAI2C_GIC_SPI_BASE)
+        return FALSE;
+    Source = Vector - TEGRAI2C_GIC_SPI_BASE;
+    if (Source / 32 >= TEGRAI2C_ICTLR_COUNT)
+        return FALSE;
+    *Offset = (Source / 32) * TEGRAI2C_ICTLR_STRIDE + TEGRAI2C_ICTLR_CPU_IER_SET;
+    *Bit = 1UL << (Source % 32);
+    return TRUE;
 }
 
 static
@@ -237,18 +311,6 @@ TegraI2cError(
 
 static
 NTSTATUS
-TegraI2cStall(
-    _Inout_ PULONG Budget)
-{
-    if (*Budget < TEGRAI2C_POLL_US)
-        return STATUS_IO_TIMEOUT;
-    KeStallExecutionProcessor(TEGRAI2C_POLL_US);
-    *Budget -= TEGRAI2C_POLL_US;
-    return STATUS_SUCCESS;
-}
-
-static
-NTSTATUS
 TegraI2cCursorNext(
     _Inout_ PTEGRAI2C_CURSOR Cursor,
     _Out_ PUCHAR *Byte)
@@ -271,143 +333,345 @@ TegraI2cCursorNext(
 
 static
 NTSTATUS
-TegraI2cTransferPacket(
-    _In_ PTEGRAI2C I2c,
-    _In_ PTEGRAI2C_TARGET Target,
-    _In_ SPB_TRANSFER_DIRECTION Direction,
-    _Inout_ PTEGRAI2C_CURSOR Cursor,
-    _In_ ULONG Length,
-    _In_ ULONG End)
+TegraI2cNextWord(
+    _Inout_ PTEGRAI2C I2c,
+    _Out_ PULONG Value)
 {
-    BOOLEAN Read = Direction == SpbTransferDirectionFromDevice;
-    ULONG Header[3], Words, Index, Byte, Value, Interrupts, Budget;
+    ULONG Index = I2c->WordsSent, Byte;
     PUCHAR Data;
     NTSTATUS Status;
 
-    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
-    ASSERT(I2c->Peripheral);
-    ASSERT(Length >= 1);
-    ASSERT(Length <= TEGRAI2C_MAX_PACKET);
-    ASSERT(Direction == SpbTransferDirectionFromDevice || Direction == SpbTransferDirectionToDevice);
-    ASSERT(End == 0 || End == TEGRAI2C_HEADER_CONTINUE_XFER || End == TEGRAI2C_HEADER_REPEAT_START);
-    ASSERT(Target->Address <= (Target->TenBit ? 0x3FF : 0x7F));
-    ASSERT(I2c->Speed != 0);
-
-    Budget = TEGRAI2C_TIMEOUT_BASE_US + (Length + 1) * 9 * 2 * (1000000 / I2c->Speed + 1);
-    Header[0] = TEGRAI2C_HEADER_PACKET_ID(I2c->PacketId++) |
-                TEGRAI2C_HEADER_CONTROLLER(I2c->Peripheral->Id) |
-                TEGRAI2C_HEADER_PROTOCOL_I2C;
-    Header[1] = Length - 1;
-    Header[2] = TEGRAI2C_HEADER_IE | End | (Read ? TEGRAI2C_HEADER_READ : 0) |
-                (Target->TenBit ? (TEGRAI2C_HEADER_10BIT_ADDR | Target->Address) : ((ULONG)Target->Address << 1));
-    Words = 3 + (Read ? 0 : (Length + 3) / 4);
-
-    /* Writing 1 to a clear NOACK bit sets it on Tegra 3, so only bits that are set are written back, never NOACK */
-    Interrupts = TegraI2cRead(I2c, TEGRAI2C_INTERRUPT_STATUS) & TEGRAI2C_INT_MASTER & ~TEGRAI2C_INT_NOACK;
-    if (Interrupts)
-        TegraI2cWrite(I2c, TEGRAI2C_INTERRUPT_STATUS, Interrupts);
-    for (Index = 0; Index < Words; Index++)
+    if (Index < 3)
     {
-        for (;;)
-        {
-            Status = TegraI2cError(I2c, TegraI2cRead(I2c, TEGRAI2C_INTERRUPT_STATUS));
-            if (!NT_SUCCESS(Status))
-                return Status;
-            if (TEGRAI2C_FIFO_TX_EMPTY(TegraI2cRead(I2c, TEGRAI2C_FIFO_STATUS)))
-                break;
-            Status = TegraI2cStall(&Budget);
-            if (!NT_SUCCESS(Status))
-                return Status;
-        }
-        if (Index < 3)
-        {
-            Value = Header[Index];
-        }
-        else
-        {
-            Value = 0;
-            for (Byte = 0; Byte < 4 && (Index - 3) * 4 + Byte < Length; Byte++)
-            {
-                Status = TegraI2cCursorNext(Cursor, &Data);
-                if (!NT_SUCCESS(Status))
-                    return Status;
-                Value |= (ULONG)*Data << (Byte * 8);
-            }
-        }
-        TegraI2cWrite(I2c, TEGRAI2C_TX_PACKET_FIFO, Value);
+        *Value = I2c->Header[Index];
+        return STATUS_SUCCESS;
     }
-
-    for (Index = 0; Read && Index < Length;)
+    *Value = 0;
+    for (Byte = 0; Byte < 4 && (Index - 3) * 4 + Byte < I2c->Chunk; Byte++)
     {
-        ULONG Full = TEGRAI2C_FIFO_RX_FULL(TegraI2cRead(I2c, TEGRAI2C_FIFO_STATUS));
-
-        ASSERT(Full <= TEGRAI2C_FIFO_DEPTH);
-        if (!Full)
-        {
-            Status = TegraI2cError(I2c, TegraI2cRead(I2c, TEGRAI2C_INTERRUPT_STATUS));
-            if (!NT_SUCCESS(Status))
-                return Status;
-            Status = TegraI2cStall(&Budget);
-            if (!NT_SUCCESS(Status))
-                return Status;
-            continue;
-        }
-        while (Full-- && Index < Length)
-        {
-            Value = TegraI2cRead(I2c, TEGRAI2C_RX_FIFO);
-            for (Byte = 0; Byte < 4 && Index < Length; Byte++, Index++)
-            {
-                Status = TegraI2cCursorNext(Cursor, &Data);
-                if (!NT_SUCCESS(Status))
-                    return Status;
-                *Data = (UCHAR)(Value >> (Byte * 8));
-            }
-        }
-    }
-    ASSERT(!Read || Index == Length);
-
-    for (;;)
-    {
-        Interrupts = TegraI2cRead(I2c, TEGRAI2C_INTERRUPT_STATUS);
-        Status = TegraI2cError(I2c, Interrupts);
+        Status = TegraI2cCursorNext(&I2c->Cursor, &Data);
         if (!NT_SUCCESS(Status))
             return Status;
-        if (Interrupts & TEGRAI2C_INT_PACKET_XFER_COMPLETE)
-            break;
-        Status = TegraI2cStall(&Budget);
-        if (!NT_SUCCESS(Status))
-            return Status;
+        *Value |= (ULONG)*Data << (Byte * 8);
     }
-    TegraI2cWrite(I2c, TEGRAI2C_INTERRUPT_STATUS, TEGRAI2C_INT_PACKET_XFER_COMPLETE);
     return STATUS_SUCCESS;
 }
 
 static
 NTSTATUS
-TegraI2cTransfer(
-    _In_ PTEGRAI2C I2c,
+TegraI2cPump(
+    _Inout_ PTEGRAI2C I2c)
+{
+    BOOLEAN Read = I2c->Direction == SpbTransferDirectionFromDevice;
+    ULONG Count, Byte, Value;
+    PUCHAR Data;
+    NTSTATUS Status;
+
+    ASSERT(I2c->WordsSent <= I2c->Words);
+    ASSERT(I2c->BytesRead <= I2c->Chunk);
+    Count = TEGRAI2C_FIFO_TX_EMPTY(TegraI2cRead(I2c, TEGRAI2C_FIFO_STATUS));
+    ASSERT(Count <= TEGRAI2C_FIFO_DEPTH);
+    while (Count-- && I2c->WordsSent < I2c->Words)
+    {
+        Status = TegraI2cNextWord(I2c, &Value);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        TegraI2cWrite(I2c, TEGRAI2C_TX_PACKET_FIFO, Value);
+        I2c->WordsSent++;
+    }
+
+    if (!Read)
+        return STATUS_SUCCESS;
+    Count = TEGRAI2C_FIFO_RX_FULL(TegraI2cRead(I2c, TEGRAI2C_FIFO_STATUS));
+    ASSERT(Count <= TEGRAI2C_FIFO_DEPTH);
+    while (Count-- && I2c->BytesRead < I2c->Chunk)
+    {
+        Value = TegraI2cRead(I2c, TEGRAI2C_RX_FIFO);
+        for (Byte = 0; Byte < 4 && I2c->BytesRead < I2c->Chunk; Byte++, I2c->BytesRead++)
+        {
+            Status = TegraI2cCursorNext(&I2c->Cursor, &Data);
+            if (!NT_SUCCESS(Status))
+                return Status;
+            *Data = (UCHAR)(Value >> (Byte * 8));
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+static
+ULONG
+TegraI2cWantedInterrupts(
+    _In_ PTEGRAI2C I2c)
+{
+    ULONG Mask = TEGRAI2C_INT_ERRORS;
+
+    if (I2c->WordsSent < I2c->Words)
+        Mask |= TEGRAI2C_INT_TFIFO_DATA_REQ;
+    if (I2c->Direction == SpbTransferDirectionFromDevice && I2c->BytesRead < I2c->Chunk)
+        Mask |= TEGRAI2C_INT_RFIFO_DATA_REQ;
+    return Mask;
+}
+
+static
+NTSTATUS
+TegraI2cStartPacket(
+    _Inout_ PTEGRAI2C I2c)
+{
+    BOOLEAN Read = I2c->Direction == SpbTransferDirectionFromDevice;
+    PTEGRAI2C_TARGET Target = I2c->Target;
+    ULONG Interrupts, End;
+
+    ASSERT(I2c->Peripheral);
+    ASSERT(I2c->Remaining >= 1);
+    ASSERT(Target->Address <= (Target->TenBit ? 0x3FF : 0x7F));
+    I2c->Chunk = min(I2c->Remaining, TEGRAI2C_MAX_PACKET);
+    I2c->Remaining -= I2c->Chunk;
+    End = I2c->Remaining ? TEGRAI2C_HEADER_CONTINUE_XFER : I2c->End;
+    ASSERT(End == 0 || End == TEGRAI2C_HEADER_CONTINUE_XFER || End == TEGRAI2C_HEADER_REPEAT_START);
+    I2c->Header[0] = TEGRAI2C_HEADER_PACKET_ID(I2c->PacketId++) |
+                     TEGRAI2C_HEADER_CONTROLLER(I2c->Peripheral->Id) |
+                     TEGRAI2C_HEADER_PROTOCOL_I2C;
+    I2c->Header[1] = I2c->Chunk - 1;
+    I2c->Header[2] = TEGRAI2C_HEADER_IE | End | (Read ? TEGRAI2C_HEADER_READ : 0) |
+                     (Target->TenBit ? (TEGRAI2C_HEADER_10BIT_ADDR | Target->Address) :
+                                       ((ULONG)Target->Address << 1));
+    I2c->Words = 3 + (Read ? 0 : (I2c->Chunk + 3) / 4);
+    I2c->WordsSent = 0;
+    I2c->BytesRead = 0;
+    I2c->Latched = 0;
+
+    /* At one word the RX request re-fires for every word the bus shifts in: half the FIFO leaves the rest of it as slack */
+    TegraI2cWrite(I2c, TEGRAI2C_FIFO_CONTROL, TEGRAI2C_FIFO_RX_TRIG(TEGRAI2C_RX_TRIGGER_WORDS));
+
+    /* Writing 1 to a clear NOACK bit sets it on Tegra 3, so only bits that are set are written back, never NOACK */
+    Interrupts = TegraI2cRead(I2c, TEGRAI2C_INTERRUPT_STATUS) & TEGRAI2C_INT_MASTER & ~TEGRAI2C_INT_NOACK;
+    if (Interrupts)
+        TegraI2cWrite(I2c, TEGRAI2C_INTERRUPT_STATUS, Interrupts);
+    return TegraI2cPump(I2c);
+}
+
+static
+NTSTATUS
+TegraI2cStartTransfer(
+    _Inout_ PTEGRAI2C I2c,
     _In_ PTEGRAI2C_TARGET Target,
     _In_ SPB_TRANSFER_DIRECTION Direction,
     _In_opt_ PMDL Mdl,
     _In_ ULONG Length,
     _In_ BOOLEAN Stop)
 {
-    TEGRAI2C_CURSOR Cursor = { Mdl, NULL, 0 };
-    NTSTATUS Status = STATUS_SUCCESS;
-    ULONG Chunk;
+    ULONG Budget;
+    KIRQL Irql;
+    NTSTATUS Status;
 
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(I2c->State == TegraI2cIdle);
+    ASSERT(Direction == SpbTransferDirectionFromDevice || Direction == SpbTransferDirectionToDevice);
+    ASSERT(I2c->Speed != 0);
     /* Packet mode has no zero-byte transfer: the payload size field holds the byte count minus one */
     if (!Length)
         return STATUS_NOT_SUPPORTED;
-    while (NT_SUCCESS(Status) && Length)
+
+    I2c->Target = Target;
+    I2c->Direction = Direction;
+    I2c->Cursor.Mdl = Mdl;
+    I2c->Cursor.Buffer = NULL;
+    I2c->Cursor.Remaining = 0;
+    I2c->Remaining = Length;
+    I2c->InFlight = Length;
+    I2c->End = Stop ? 0 : TEGRAI2C_HEADER_REPEAT_START;
+
+    /* A short packet can complete on another processor before this one is done: the transfer is active from the first header word on */
+    Budget = TEGRAI2C_TIMEOUT_BASE_US + (Length + 1) * 9 * 2 * (1000000 / I2c->Speed + 1);
+    KeAcquireSpinLock(&I2c->Lock, &Irql);
+    I2c->Deadline = KeQueryInterruptTime() + (ULONG64)Budget * 10;
+    I2c->State = TegraI2cActive;
+    KeMemoryBarrier();
+    Status = TegraI2cStartPacket(I2c);
+    if (!NT_SUCCESS(Status))
     {
-        Chunk = min(Length, TEGRAI2C_MAX_PACKET);
-        Length -= Chunk;
-        Status = TegraI2cTransferPacket(I2c, Target, Direction, &Cursor, Chunk,
-                                        Length ? TEGRAI2C_HEADER_CONTINUE_XFER :
-                                        Stop ? 0 : TEGRAI2C_HEADER_REPEAT_START);
+        I2c->State = TegraI2cIdle;
+        KeReleaseSpinLock(&I2c->Lock, Irql);
+        return Status;
     }
-    return Status;
+    TegraI2cStartTimer(I2c, Budget);
+    TegraI2cWrite(I2c, TEGRAI2C_INTERRUPT_MASK, TegraI2cWantedInterrupts(I2c));
+    KeReleaseSpinLock(&I2c->Lock, Irql);
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+TegraI2cFinish(
+    _Inout_ PTEGRAI2C I2c,
+    _In_ NTSTATUS Status)
+{
+    ASSERT(I2c->State == TegraI2cActive);
+    TegraI2cWrite(I2c, TEGRAI2C_INTERRUPT_MASK, 0);
+    I2c->Status = Status;
+    I2c->State = TegraI2cDone;
+}
+
+static
+BOOLEAN
+TegraI2cService(
+    _Inout_ PTEGRAI2C I2c)
+{
+    BOOLEAN Read = I2c->Direction == SpbTransferDirectionFromDevice;
+    ULONG Interrupts;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(KeTestSpinLock(&I2c->Lock) == FALSE);
+    if (I2c->State != TegraI2cActive)
+        return I2c->State == TegraI2cDone;
+
+    Interrupts = TegraI2cRead(I2c, TEGRAI2C_INTERRUPT_STATUS) | (ULONG)InterlockedExchange(&I2c->Latched, 0);
+    Status = TegraI2cError(I2c, Interrupts);
+    if (NT_SUCCESS(Status))
+        Status = TegraI2cPump(I2c);
+    if (NT_SUCCESS(Status) && (Interrupts & TEGRAI2C_INT_PACKET_XFER_COMPLETE))
+    {
+        if (I2c->WordsSent != I2c->Words || (Read && I2c->BytesRead != I2c->Chunk))
+        {
+            Status = STATUS_DEVICE_PROTOCOL_ERROR;
+        }
+        else
+        {
+            TegraI2cWrite(I2c, TEGRAI2C_INTERRUPT_STATUS, TEGRAI2C_INT_PACKET_XFER_COMPLETE);
+            if (!I2c->Remaining)
+            {
+                TegraI2cFinish(I2c, STATUS_SUCCESS);
+                return TRUE;
+            }
+            Status = TegraI2cStartPacket(I2c);
+        }
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        TegraI2cFinish(I2c, Status);
+        return TRUE;
+    }
+    TegraI2cWrite(I2c, TEGRAI2C_INTERRUPT_MASK, TegraI2cWantedInterrupts(I2c));
+    return FALSE;
+}
+
+static
+BOOLEAN
+TegraI2cExpire(
+    _Inout_ PTEGRAI2C I2c,
+    _In_ ULONG64 Now)
+{
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(KeTestSpinLock(&I2c->Lock) == FALSE);
+    if (I2c->State != TegraI2cActive || Now < I2c->Deadline)
+        return FALSE;
+    TegraI2cFinish(I2c, STATUS_IO_TIMEOUT);
+    return TRUE;
+}
+
+static
+BOOLEAN
+TegraI2cMaskInterrupt(
+    _Inout_ PTEGRAI2C I2c,
+    _Out_ PBOOLEAN Queue)
+{
+    ULONG Status;
+
+    *Queue = FALSE;
+    if (!I2c->Base)
+        return FALSE;
+    /* PACKET_XFER_COMPLETE has no mask bit: the IE field of the packet header alone raises its interrupt */
+    Status = TegraI2cRead(I2c, TEGRAI2C_INTERRUPT_STATUS);
+    if (!(Status & (TegraI2cRead(I2c, TEGRAI2C_INTERRUPT_MASK) | TEGRAI2C_INT_PACKET_XFER_COMPLETE)))
+        return FALSE;
+    TegraI2cWrite(I2c, TEGRAI2C_INTERRUPT_MASK, 0);
+    if (Status & TEGRAI2C_INT_PACKET_XFER_COMPLETE)
+    {
+        TegraI2cWrite(I2c, TEGRAI2C_INTERRUPT_STATUS, TEGRAI2C_INT_PACKET_XFER_COMPLETE);
+        if (I2c->State == TegraI2cActive)
+            InterlockedOr(&I2c->Latched, TEGRAI2C_INT_PACKET_XFER_COMPLETE);
+    }
+    *Queue = I2c->State == TegraI2cActive;
+    return TRUE;
+}
+
+static
+VOID
+TegraI2cAdvance(
+    _Inout_ PTEGRAI2C I2c)
+{
+    SPBREQUEST Request;
+    NTSTATUS Status;
+    size_t Transferred;
+
+    ASSERT(I2c->Request);
+    ASSERT(I2c->State != TegraI2cActive);
+    if (I2c->State == TegraI2cDone)
+    {
+        if (NT_SUCCESS(I2c->Status))
+        {
+            I2c->Transferred += I2c->InFlight;
+            I2c->TransferIndex++;
+        }
+        I2c->InFlight = 0;
+        I2c->State = TegraI2cIdle;
+    }
+
+    while (NT_SUCCESS(I2c->Status) && I2c->TransferIndex < I2c->TransferCount)
+    {
+        SPB_TRANSFER_DESCRIPTOR Descriptor;
+        PMDL Mdl = NULL;
+
+        SPB_TRANSFER_DESCRIPTOR_INIT(&Descriptor);
+        SpbRequestGetTransferParameters(I2c->Request, I2c->TransferIndex, &Descriptor, &Mdl);
+        if (Descriptor.TransferLength && !Mdl)
+        {
+            I2c->Status = STATUS_INVALID_PARAMETER;
+            break;
+        }
+        if (Descriptor.DelayInUs)
+            KeStallExecutionProcessor(Descriptor.DelayInUs);
+        Status = TegraI2cStartTransfer(I2c, I2c->Target, Descriptor.Direction, Mdl,
+                                       (ULONG)Descriptor.TransferLength,
+                                       I2c->TransferIndex + 1 == I2c->TransferCount);
+        if (NT_SUCCESS(Status))
+            return;
+        I2c->Status = Status;
+    }
+
+    Status = I2c->Status;
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("TEGRAI2C: %I64x address 0x%x transfer failed 0x%08lx\n", I2c->PhysicalBase, I2c->Target->Address, Status);
+        ASSERT(I2c->Speed != 0);
+        /* The NACK interrupt comes before the controller has sent the STOP condition */
+        KeStallExecutionProcessor((2 * 1000000 + I2c->Speed - 1) / I2c->Speed);
+        TegraI2cResetController(I2c);
+    }
+    Request = I2c->Request;
+    Transferred = NT_SUCCESS(Status) ? I2c->Transferred : 0;
+    I2c->Request = NULL;
+    I2c->Target = NULL;
+    I2c->State = TegraI2cIdle;
+    TegraI2cStopTimer(I2c);
+    WdfRequestSetInformation((WDFREQUEST)Request, Transferred);
+    SpbRequestComplete(Request, Status);
+}
+
+static
+VOID
+TegraI2cDeferred(
+    _Inout_ PTEGRAI2C I2c)
+{
+    BOOLEAN Done;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    KeAcquireSpinLockAtDpcLevel(&I2c->Lock);
+    Done = TegraI2cService(I2c);
+    KeReleaseSpinLockFromDpcLevel(&I2c->Lock);
+    if (Done)
+        TegraI2cAdvance(I2c);
 }
 
 static
@@ -454,42 +718,19 @@ TegraI2cRunSequence(
 {
     PTEGRAI2C I2c = TegraI2cGetContext(Device);
     PTEGRAI2C_TARGET Context = TegraI2cGetTarget(Target);
-    NTSTATUS Status = STATUS_SUCCESS;
-    size_t Transferred = 0;
-    ULONG Index;
 
     ASSERT(I2c->Base);
-    if (TegraI2cRead(I2c, TEGRAI2C_PACKET_TRANSFER_STATUS) & TEGRAI2C_PTS_CONTROLLER_BUSY)
-        Status = TegraI2cResetController(I2c);
-    if (NT_SUCCESS(Status))
-        TegraI2cSetSpeed(I2c, Context->Speed);
+    ASSERT(I2c->State == TegraI2cIdle);
+    ASSERT(!I2c->Request);
+    TegraI2cSetSpeed(I2c, Context->Speed);
     /* FIXME: a locked sequence still ends each request with a stop condition */
-    for (Index = 0; NT_SUCCESS(Status) && Index < TransferCount; Index++)
-    {
-        SPB_TRANSFER_DESCRIPTOR Descriptor;
-        PMDL Mdl = NULL;
-
-        SPB_TRANSFER_DESCRIPTOR_INIT(&Descriptor);
-        SpbRequestGetTransferParameters(Request, Index, &Descriptor, &Mdl);
-        if (Descriptor.TransferLength && !Mdl)
-        {
-            Status = STATUS_INVALID_PARAMETER;
-            break;
-        }
-        if (Descriptor.DelayInUs)
-            KeStallExecutionProcessor(Descriptor.DelayInUs);
-        Status = TegraI2cTransfer(I2c, Context, Descriptor.Direction, Mdl, (ULONG)Descriptor.TransferLength,
-                                  Index + 1 == TransferCount);
-        if (NT_SUCCESS(Status))
-            Transferred += Descriptor.TransferLength;
-    }
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("TEGRAI2C: %I64x address 0x%x transfer failed 0x%08lx\n", I2c->PhysicalBase, Context->Address, Status);
-        TegraI2cResetController(I2c);
-    }
-    WdfRequestSetInformation((WDFREQUEST)Request, NT_SUCCESS(Status) ? Transferred : 0);
-    SpbRequestComplete(Request, Status);
+    I2c->Request = Request;
+    I2c->Target = Context;
+    I2c->TransferCount = TransferCount;
+    I2c->TransferIndex = 0;
+    I2c->Transferred = 0;
+    I2c->Status = STATUS_SUCCESS;
+    TegraI2cAdvance(I2c);
 }
 
 static
@@ -528,6 +769,68 @@ TegraI2cEvtIoSequence(
 }
 
 static
+BOOLEAN
+TegraI2cEvtInterrupt(
+    _In_ WDFINTERRUPT Interrupt,
+    _In_ ULONG MessageId)
+{
+    PTEGRAI2C I2c = TegraI2cGetContext(WdfInterruptGetDevice(Interrupt));
+    BOOLEAN Queue;
+
+    UNREFERENCED_PARAMETER(MessageId);
+    if (!TegraI2cMaskInterrupt(I2c, &Queue))
+        return FALSE;
+    if (Queue)
+        WdfInterruptQueueDpcForIsr(Interrupt);
+    return TRUE;
+}
+
+static
+VOID
+TegraI2cEvtInterruptDpc(
+    _In_ WDFINTERRUPT Interrupt,
+    _In_ WDFOBJECT AssociatedObject)
+{
+    UNREFERENCED_PARAMETER(AssociatedObject);
+    TegraI2cDeferred(TegraI2cGetContext(WdfInterruptGetDevice(Interrupt)));
+}
+
+static
+VOID
+TegraI2cEvtTimer(
+    _In_ WDFTIMER Timer)
+{
+    PTEGRAI2C I2c = TegraI2cGetContext(WdfTimerGetParentObject(Timer));
+    BOOLEAN Expired;
+
+    KeAcquireSpinLockAtDpcLevel(&I2c->Lock);
+    Expired = TegraI2cExpire(I2c, KeQueryInterruptTime());
+    KeReleaseSpinLockFromDpcLevel(&I2c->Lock);
+    if (Expired)
+        WdfInterruptQueueDpcForIsr(I2c->Interrupt);
+}
+
+static
+VOID
+TegraI2cEnableSource(
+    _In_ ULONG Vector)
+{
+    PHYSICAL_ADDRESS Address;
+    PUCHAR Ictlr;
+    ULONG Offset, Bit;
+
+    if (!TegraI2cIctlrSource(Vector, &Offset, &Bit))
+        return;
+    Address.QuadPart = (LONGLONG)TEGRAI2C_ICTLR_BASE;
+    Ictlr = MmMapIoSpace(Address, TEGRAI2C_ICTLR_SIZE, MmNonCached);
+    if (!Ictlr)
+        return;
+    /* As Linux does: the legacy controller's CPU enable is set for each source the GIC takes */
+    WRITE_REGISTER_ULONG((PULONG)(Ictlr + Offset), Bit);
+    MmUnmapIoSpace(Ictlr, TEGRAI2C_ICTLR_SIZE);
+}
+
+static
 NTSTATUS
 TegraI2cEvtReleaseHardware(
     _In_ WDFDEVICE Device,
@@ -559,7 +862,6 @@ TegraI2cEvtPrepareHardware(
     NTSTATUS Status;
     ULONG Index;
 
-    UNREFERENCED_PARAMETER(ResourcesRaw);
     ASSERT(!I2c->Base);
     ASSERT(!I2c->Car);
     for (Index = 0; Index < WdfCmResourceListGetCount(ResourcesTranslated); Index++)
@@ -581,6 +883,16 @@ TegraI2cEvtPrepareHardware(
     }
     if (!I2c->Base)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
+    for (Index = 0; Index < WdfCmResourceListGetCount(ResourcesRaw); Index++)
+    {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR Resource = WdfCmResourceListGetDescriptor(ResourcesRaw, Index);
+
+        if (Resource && Resource->Type == CmResourceTypeInterrupt)
+        {
+            I2c->Vector = Resource->u.Interrupt.Vector;
+            break;
+        }
+    }
 
     Car.QuadPart = (LONGLONG)TEGRAI2C_CAR_BASE;
     I2c->Car = MmMapIoSpace(Car, TEGRAI2C_CAR_SIZE, MmNonCached);
@@ -596,8 +908,10 @@ TegraI2cEvtPrepareHardware(
     {
         DPRINT1("TEGRAI2C: %I64x reset failed 0x%08lx\n", I2c->PhysicalBase, Status);
         TegraI2cEvtReleaseHardware(Device, ResourcesTranslated);
+        return Status;
     }
-    return Status;
+    TegraI2cEnableSource(I2c->Vector);
+    return STATUS_SUCCESS;
 }
 
 static
@@ -608,7 +922,10 @@ TegraI2cEvtDeviceAdd(
 {
     WDF_PNPPOWER_EVENT_CALLBACKS PnpPower;
     WDF_OBJECT_ATTRIBUTES Attributes;
+    WDF_INTERRUPT_CONFIG InterruptConfig;
+    WDF_TIMER_CONFIG TimerConfig;
     SPB_CONTROLLER_CONFIG Config;
+    PTEGRAI2C I2c;
     WDFDEVICE Device;
     NTSTATUS Status;
 
@@ -634,6 +951,23 @@ TegraI2cEvtDeviceAdd(
     Config.EvtSpbIoWrite = TegraI2cEvtIoWrite;
     Config.EvtSpbIoSequence = TegraI2cEvtIoSequence;
     Status = SpbDeviceInitialize(Device, &Config);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    I2c = TegraI2cGetContext(Device);
+    KeInitializeSpinLock(&I2c->Lock);
+    WDF_INTERRUPT_CONFIG_INIT(&InterruptConfig, TegraI2cEvtInterrupt, NULL);
+    InterruptConfig.EvtInterruptDpc = TegraI2cEvtInterruptDpc;
+    InterruptConfig.AutomaticSerialization = FALSE;
+    Status = WdfInterruptCreate(Device, &InterruptConfig, WDF_NO_OBJECT_ATTRIBUTES, &I2c->Interrupt);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    WDF_TIMER_CONFIG_INIT(&TimerConfig, TegraI2cEvtTimer);
+    TimerConfig.AutomaticSerialization = FALSE;
+    WDF_OBJECT_ATTRIBUTES_INIT(&Attributes);
+    Attributes.ParentObject = Device;
+    Status = WdfTimerCreate(&TimerConfig, &Attributes, &I2c->Timer);
     if (!NT_SUCCESS(Status))
         return Status;
 

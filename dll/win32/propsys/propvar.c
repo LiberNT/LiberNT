@@ -22,7 +22,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <ctype.h>
 #include <math.h>
 #include <wctype.h>
@@ -89,7 +89,7 @@ static HRESULT PROPVAR_ConvertFILETIME(const FILETIME *ft, PROPVARIANT *ppropvar
     return E_FAIL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static ULONG container_element_size(VARTYPE vt)
 {
     switch (vt)
@@ -167,7 +167,7 @@ static HRESULT PROPVAR_ConvertNumber(REFPROPVARIANT pv, int dest_bits,
                                      BOOL dest_signed, LONGLONG *res)
 {
     BOOL src_signed;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL is_string = FALSE;
     PROPVARIANT elem;
     HRESULT hr;
@@ -218,13 +218,13 @@ static HRESULT PROPVAR_ConvertNumber(REFPROPVARIANT pv, int dest_bits,
         *res = pv->uhVal.QuadPart;
         break;
     case VT_EMPTY:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case VT_NULL:
 #endif
         src_signed = FALSE;
         *res = 0;
         break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case VT_BOOL:
         *res = pv->boolVal;
         if (!dest_signed && dest_bits < 64)
@@ -235,7 +235,7 @@ static HRESULT PROPVAR_ConvertNumber(REFPROPVARIANT pv, int dest_bits,
     {
         char *end;
         *res = strtoll(pv->pszVal, &end, 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (pv->pszVal == end || *end)
             return TYPE_E_TYPEMISMATCH;
         is_string = TRUE;
@@ -251,7 +251,7 @@ static HRESULT PROPVAR_ConvertNumber(REFPROPVARIANT pv, int dest_bits,
     {
         WCHAR *end;
         *res = wcstol(pv->pwszVal, &end, 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (pv->pwszVal == end || *end)
             return TYPE_E_TYPEMISMATCH;
         is_string = TRUE;
@@ -264,7 +264,7 @@ static HRESULT PROPVAR_ConvertNumber(REFPROPVARIANT pv, int dest_bits,
     }
     case VT_R8:
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         double value = round_half_even(pv->dblVal);
         double limit = ldexp(1.0, dest_signed ? dest_bits - 1 : dest_bits);
 
@@ -283,7 +283,7 @@ static HRESULT PROPVAR_ConvertNumber(REFPROPVARIANT pv, int dest_bits,
         return E_NOTIMPL;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (*res < 0 && is_string && !dest_signed)
         return TYPE_E_TYPEMISMATCH;
 #endif
@@ -315,7 +315,7 @@ HRESULT WINAPI PropVariantToDouble(REFPROPVARIANT propvarIn, double *ret)
 
     TRACE("(%p, %p)\n", propvarIn, ret);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (is_container(propvarIn))
     {
         PROPVARIANT elem;
@@ -342,7 +342,7 @@ HRESULT WINAPI PropVariantToDouble(REFPROPVARIANT propvarIn, double *ret)
         case VT_R4:
             *ret = propvarIn->fltVal;
             break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case VT_LPWSTR:
         case VT_BSTR:
         {
@@ -369,7 +369,7 @@ HRESULT WINAPI PropVariantToDouble(REFPROPVARIANT propvarIn, double *ret)
             if (SUCCEEDED(hr)) *ret = (double)res;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hr))
         *ret = 0;
 #endif
@@ -385,7 +385,7 @@ HRESULT WINAPI PropVariantToInt16(REFPROPVARIANT propvarIn, SHORT *ret)
 
     hr = PROPVAR_ConvertNumber(propvarIn, 16, TRUE, &res);
     if (SUCCEEDED(hr)) *ret = (SHORT)res;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else *ret = 0;
 #endif
     return hr;
@@ -400,7 +400,7 @@ HRESULT WINAPI PropVariantToInt32(REFPROPVARIANT propvarIn, LONG *ret)
 
     hr = PROPVAR_ConvertNumber(propvarIn, 32, TRUE, &res);
     if (SUCCEEDED(hr)) *ret = (LONG)res;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else *ret = 0;
 #endif
     return hr;
@@ -415,7 +415,7 @@ HRESULT WINAPI PropVariantToInt64(REFPROPVARIANT propvarIn, LONGLONG *ret)
 
     hr = PROPVAR_ConvertNumber(propvarIn, 64, TRUE, &res);
     if (SUCCEEDED(hr)) *ret = res;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else *ret = 0;
 #endif
     return hr;
@@ -430,7 +430,7 @@ HRESULT WINAPI PropVariantToUInt16(REFPROPVARIANT propvarIn, USHORT *ret)
 
     hr = PROPVAR_ConvertNumber(propvarIn, 16, FALSE, &res);
     if (SUCCEEDED(hr)) *ret = (USHORT)res;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else *ret = 0;
 #endif
     return hr;
@@ -445,7 +445,7 @@ HRESULT WINAPI PropVariantToUInt32(REFPROPVARIANT propvarIn, ULONG *ret)
 
     hr = PROPVAR_ConvertNumber(propvarIn, 32, FALSE, &res);
     if (SUCCEEDED(hr)) *ret = (ULONG)res;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else *ret = 0;
 #endif
     return hr;
@@ -474,7 +474,7 @@ HRESULT WINAPI PropVariantToUInt64(REFPROPVARIANT propvarIn, ULONGLONG *ret)
 
     hr = PROPVAR_ConvertNumber(propvarIn, 64, FALSE, &res);
     if (SUCCEEDED(hr)) *ret = (ULONGLONG)res;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else *ret = 0;
 #endif
     return hr;
@@ -489,7 +489,7 @@ HRESULT WINAPI PropVariantToBoolean(REFPROPVARIANT propvarIn, BOOL *ret)
 
     *ret = FALSE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (is_container(propvarIn))
     {
         PROPVARIANT elem;
@@ -522,7 +522,7 @@ HRESULT WINAPI PropVariantToBoolean(REFPROPVARIANT propvarIn, BOOL *ret)
                 *ret = FALSE;
                 return S_OK;
             }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             {
                 WCHAR *end;
                 double value = wcstod(propvarIn->pwszVal, &end);
@@ -555,7 +555,7 @@ HRESULT WINAPI PropVariantToBoolean(REFPROPVARIANT propvarIn, BOOL *ret)
                 *ret = FALSE;
                 return S_OK;
             }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             {
                 char *end;
                 double value = strtod(propvarIn->pszVal, &end);
@@ -576,7 +576,7 @@ HRESULT WINAPI PropVariantToBoolean(REFPROPVARIANT propvarIn, BOOL *ret)
 
     hr = PROPVAR_ConvertNumber(propvarIn, 64, TRUE, &res);
     *ret = !!res;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (hr == TYPE_E_TYPEMISMATCH)
         hr = DISP_E_TYPEMISMATCH;
 #endif
@@ -617,7 +617,7 @@ HRESULT WINAPI PropVariantToBuffer(REFPROPVARIANT propvarIn, void *ret, UINT cb)
             memcpy(ret, propvarIn->caub.pElems, cb);
             break;
         case VT_ARRAY|VT_UI1:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             void *data;
 
@@ -688,7 +688,7 @@ static HRESULT string_alloc_from_int(const PROPVARIANT *var, WCHAR **ret)
         case VT_I8:
             value = (negative = var->hVal.QuadPart < 0) ? -var->hVal.QuadPart : var->hVal.QuadPart;
             break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case VT_BOOL:
             value = (negative = var->boolVal < 0) ? -var->boolVal : var->boolVal;
             break;
@@ -730,7 +730,7 @@ static HRESULT string_alloc_from_int(const PROPVARIANT *var, WCHAR **ret)
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT string_alloc_from_double(double value, WCHAR **ret)
 {
     WCHAR buffer[64];
@@ -831,7 +831,7 @@ static HRESULT string_alloc_from_vector(const PROPVARIANT *var, WCHAR **ret)
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT copy_string_vector(const WCHAR * const *src, ULONG count, WCHAR **dst)
 {
     ULONG i;
@@ -1006,13 +1006,13 @@ HRESULT WINAPI PropVariantToStringAlloc(REFPROPVARIANT propvarIn, WCHAR **ret)
         case VT_UI2:
         case VT_UI4:
         case VT_UI8:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case VT_BOOL:
 #endif
             hr = string_alloc_from_int(propvarIn, &res);
             break;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case VT_FILETIME:
         {
             SYSTEMTIME st;
@@ -1068,7 +1068,7 @@ HRESULT WINAPI PropVariantToStringAlloc(REFPROPVARIANT propvarIn, WCHAR **ret)
 #endif
 
         default:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (propvarIn->vt & VT_VECTOR)
             {
                 hr = string_alloc_from_vector(propvarIn, &res);
@@ -1137,7 +1137,7 @@ HRESULT WINAPI VariantToString(REFVARIANT var, PWSTR ret, UINT cch)
 
     switch (V_VT(var))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case VT_EMPTY:
             return S_OK;
 #endif
@@ -1162,7 +1162,7 @@ HRESULT WINAPI VariantToString(REFVARIANT var, PWSTR ret, UINT cch)
 /******************************************************************
  *  PropVariantChangeType   (PROPSYS.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT propvar_change_type(PROPVARIANT *ppropvarDest, REFPROPVARIANT propvarSrc,
                                    PROPVAR_CHANGE_FLAGS flags, VARTYPE vt);
 
@@ -1284,7 +1284,7 @@ HRESULT WINAPI PropVariantChangeType(PROPVARIANT *ppropvarDest, REFPROPVARIANT p
     if (vt == propvarSrc->vt)
         return PropVariantCopy(ppropvarDest, propvarSrc);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (vt & VT_VECTOR)
         return change_type_to_vector(ppropvarDest, propvarSrc, flags, vt);
     if (is_container(propvarSrc) && vt != VT_CLSID)
@@ -1484,7 +1484,7 @@ HRESULT WINAPI PropVariantChangeType(PROPVARIANT *ppropvarDest, REFPROPVARIANT p
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT WINAPI PropVariantChangeType(PROPVARIANT *ppropvarDest, REFPROPVARIANT propvarSrc,
                                      PROPVAR_CHANGE_FLAGS flags, VARTYPE vt)
 {
@@ -1557,7 +1557,7 @@ HRESULT WINAPI InitPropVariantFromCLSID(REFCLSID clsid, PROPVARIANT *ppropvar)
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT WINAPI InitPropVariantFromFileTime(const FILETIME *ft, PROPVARIANT *ppropvar)
 {
     TRACE("(%p %p)\n", ft, ppropvar);
@@ -1734,7 +1734,7 @@ HRESULT WINAPI PropVariantToGUID(REFPROPVARIANT ppropvar, GUID *guid)
     case VT_CLSID:
         memcpy(guid, ppropvar->puuid, sizeof(*ppropvar->puuid));
         return S_OK;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case VT_EMPTY:
     case VT_NULL:
         memset(guid, 0, sizeof(*guid));
@@ -1756,7 +1756,7 @@ HRESULT WINAPI PropVariantToGUID(REFPROPVARIANT ppropvar, GUID *guid)
 
     default:
         FIXME("unsupported vt: %d\n", ppropvar->vt);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return E_INVALIDARG;
 #else
         return E_NOTIMPL;
@@ -1832,7 +1832,7 @@ INT WINAPI PropVariantCompareEx(REFPROPVARIANT propvar1, REFPROPVARIANT propvar2
         hr = PropVariantChangeType(&propvar2_static, propvar2, 0, propvar1->vt);
 
         if (FAILED(hr))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             return (INT)propvar1->vt - (INT)propvar2->vt;
 #else
             return -1;
@@ -1878,7 +1878,7 @@ INT WINAPI PropVariantCompareEx(REFPROPVARIANT propvar1, REFPROPVARIANT propvar2
     case VT_UI8:
         CMP_NUM_VALUE(uhVal.QuadPart);
         break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case VT_BOOL:
         CMP_NUM_VALUE(boolVal);
         break;
@@ -1980,7 +1980,7 @@ HRESULT WINAPI PropVariantToVariant(const PROPVARIANT *propvar, VARIANT *var)
         case VT_R8:
             V_R8(var) = propvar->dblVal;
             break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case VT_CLSID:
             var->vt = VT_BSTR;
             if (!(V_BSTR(var) = SysAllocStringLen(NULL, GUID_STR_LEN)))
@@ -2001,7 +2001,7 @@ HRESULT WINAPI PropVariantToVariant(const PROPVARIANT *propvar, VARIANT *var)
             break;
         default:
             FIXME("Unsupported type %d.\n", propvar->vt);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             var->vt = VT_EMPTY;
             return (propvar->vt & VT_RESERVED) ? E_OUTOFMEMORY : E_INVALIDARG;
 #else
@@ -2021,7 +2021,7 @@ HRESULT WINAPI VariantToPropVariant(const VARIANT *var, PROPVARIANT *propvar)
     if (!var || !propvar)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (var->vt == VT_ILLEGAL)
         return TYPE_E_TYPEMISMATCH;
     if (var->vt == VT_CLSID)
@@ -2162,7 +2162,7 @@ HRESULT WINAPI PropVariantToFileTime(REFPROPVARIANT propvar, PSTIME_FLAGS flags,
     {
     case VT_EMPTY:
         return E_INVALIDARG;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case VT_FILETIME:
         if (flags & PSTF_LOCAL)
             return FileTimeToLocalFileTime(&propvar->filetime, timestamp) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
@@ -2175,7 +2175,7 @@ HRESULT WINAPI PropVariantToFileTime(REFPROPVARIANT propvar, PSTIME_FLAGS flags,
     }
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 HRESULT WINAPI PropVariantToUInt32Vector(REFPROPVARIANT propvar, ULONG *buffer, ULONG size, ULONG *count)
 {
     TRACE("%p, %p, %lu, %p.\n", propvar, buffer, size, count);
@@ -2194,7 +2194,7 @@ HRESULT WINAPI PropVariantToUInt32Vector(REFPROPVARIANT propvar, ULONG *buffer, 
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static ULONG serialized_align(ULONG cb)
 {
     return (cb + 3) & ~3u;

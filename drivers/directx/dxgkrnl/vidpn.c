@@ -6960,6 +6960,7 @@ DxgkpCreateGdiSurface(
     Create->ResourceHandle = Resource->Handle;
     Create->GlobalShare = Resource->GlobalShareHandle;
     Create->CpuAddress = (ULONGLONG)(ULONG_PTR)CpuAddress;
+    Create->Flags = SurfaceType == D3DKMDT_GDISURFACE_STAGING_CPUVISIBLE ? 0 : DXGK_REDIRECTION_SURFACE_VIDEO_MEMORY;
     Status = STATUS_SUCCESS;
 
 Cleanup:
@@ -7009,18 +7010,11 @@ DxgkCreateRedirectionSurface(
         if (NT_SUCCESS(Status))
             return Status;
     }
+    /* TODO: a GDI hardware-accelerated adapter backs device-less redirection bitmaps with TEXTURE; the STAGING_CPUVISIBLE fallback sends windowed ICD presents through GDI */
     return DxgkpCreateGdiSurface(Adapter, Device, Create,
                                 Device == NULL ?
                                     D3DKMDT_GDISURFACE_STAGING_CPUVISIBLE :
                                     D3DKMDT_GDISURFACE_TEXTURE);
-}
-
-NTSTATUS
-DxgkCreateGdiTextureSurface(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _Inout_ PDXGK_REDIRECTION_SURFACE_CREATE Create)
-{
-    return DxgkpCreateGdiSurface(Adapter, NULL, Create, D3DKMDT_GDISURFACE_TEXTURE);
 }
 
 NTSTATUS
@@ -7050,7 +7044,6 @@ DxgkDestroyRedirectionSurface(
         return STATUS_INVALID_PARAMETER;
     }
 
-    DxgkRetireGdiBltTexture(Adapter, Destroy->GlobalShare);
     Status = DxgkVidMmReferenceResource(
         Destroy->ResourceHandle, FALSE, NULL, &Resource);
     if (!NT_SUCCESS(Status))

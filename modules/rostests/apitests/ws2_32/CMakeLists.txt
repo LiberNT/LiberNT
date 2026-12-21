@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    AsyncSelectThreads.c
     BufferedRecv.c
     EventSelectPending.c
     SocketHandleInherit.c
@@ -48,6 +49,7 @@ list(APPEND SOURCE
     tcp_failover.c
     tcp_keepalive.c
     tcp_nodelay.c
+    TransmitFile.c
     udp_connreset.c
     udp_queue.c
     udp_quic.c

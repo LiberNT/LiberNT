@@ -429,6 +429,8 @@ AcpiGpioRegionConnect(
         return Status;
     }
 
+    AcpiGpioEventsConnect(DeviceData);
+
     /* Devices whose _DEP waited for this controller can be reported now */
     if (DeviceData->ParentFdo != NULL)
         Bus_InvalidateUnreportedRelations(DeviceData->ParentFdo->DeviceExtension);
@@ -455,6 +457,8 @@ AcpiGpioRegionDisconnect(
         return;
 
     ASSERT(Region->Signature == ACPI_GPIO_REGION_TAG);
+
+    AcpiGpioEventsDisconnect(DeviceData);
 
     /* Removing the handler runs _REG(GeneralPurposeIo, 0); an access already in the handler finishes first */
     AcpiStatus = AcpiRemoveAddressSpaceHandler(DeviceData->AcpiHandle, ACPI_ADR_SPACE_GPIO, AcpiGpioRegionHandler);

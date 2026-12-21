@@ -85,6 +85,7 @@ enum FileRecordNumbers
 #define FILE_PERM_ENCRYPTED  0x4000
 #define FILE_PERM_RECALL_ON_OPEN 0x00040000
 #define FILE_PERM_EA             0x00040000
+#define FILE_PERM_NO_SCRUB_DATA  0x00020000
 #define FILE_PERM_PINNED         0x00080000
 #define FILE_PERM_UNPINNED       0x00100000
 
@@ -161,7 +162,8 @@ typedef NtfsVolume* PNtfsVolume;
 #define NTFS_AUTOMATIC_TIMESTAMP_FIELDS \
     (NTFS_BASIC_INFO_LAST_ACCESS_TIME | \
      NTFS_BASIC_INFO_LAST_WRITE_TIME | \
-     NTFS_BASIC_INFO_CHANGE_TIME)
+     NTFS_BASIC_INFO_CHANGE_TIME | \
+     NTFS_BASIC_INFO_FILE_ATTRIBUTES)
 
 /*
  * Platform-neutral directory result. Lengths are counts of UTF-16 code
@@ -444,6 +446,15 @@ NtfsFileRecordDeferFileNameUpdates(
 
 NTSTATUS
 NtfsFileRecordFlushFileNameUpdates(
+    _In_ NtfsFileRecord *FileRecord);
+
+/* TRUE when the times or attributes in the names of the file differ from those of the file itself. */
+BOOLEAN
+NtfsFileRecordNamesAreOutdated(
+    _In_ NtfsFileRecord *FileRecord);
+
+NTSTATUS
+NtfsFileRecordRefreshNames(
     _In_ NtfsFileRecord *FileRecord);
 
 NTSTATUS

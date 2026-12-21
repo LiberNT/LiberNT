@@ -2606,10 +2606,27 @@ BOOLEAN CDefView::LV_RenameItem(PCUITEMID_CHILD pidlOld, PCUITEMID_CHILD pidlNew
 
     if (-1 != nItem)
     {
+        CComHeapPtr<ITEMIDLIST_RELATIVE> newPidl(ILClone(pidlNew));
+        if (!newPidl)
+            return FALSE;
+
+        int nExisting = LV_FindItemByPidl(pidlNew);
+        if (nExisting >= 0 && nExisting != nItem)
+        {
+            PCUITEMID_CHILD existingPidl = _PidlByItem(nExisting);
+            if (existingPidl)
+                _DoFolderViewCB(SFVM_REMOVINGOBJECT, 0, (LPARAM)existingPidl);
+            if (!m_ListView.DeleteItem(nExisting))
+                return FALSE;
+            if (nExisting < nItem)
+                --nItem;
+        }
+
         lvItem.mask = LVIF_PARAM; // only the pidl
         lvItem.iItem = nItem;
         lvItem.iSubItem = 0;
-        m_ListView.GetItem(&lvItem);
+        if (!m_ListView.GetItem(&lvItem))
+            return FALSE;
 
         // Store old pidl until new item is replaced
         LPVOID oldPidl = reinterpret_cast<LPVOID>(lvItem.lParam);
@@ -2617,10 +2634,12 @@ BOOLEAN CDefView::LV_RenameItem(PCUITEMID_CHILD pidlOld, PCUITEMID_CHILD pidlNew
         lvItem.mask = LVIF_PARAM | LVIF_IMAGE | LVIF_TEXT;
         lvItem.iItem = nItem;
         lvItem.iSubItem = 0;
-        lvItem.lParam = reinterpret_cast<LPARAM>(ILClone(pidlNew)); // set item's data
+        lvItem.lParam = reinterpret_cast<LPARAM>(newPidl.m_pData);
         lvItem.pszText = LPSTR_TEXTCALLBACKW;
         lvItem.iImage = SHMapPIDLToSystemImageListIndex(m_pSFParent, pidlNew, 0);
-        m_ListView.SetItem(&lvItem);
+        if (!m_ListView.SetItem(&lvItem))
+            return FALSE;
+        newPidl.Detach();
         m_ListView.Update(nItem);
 
         // Now that the new item is in place, we can safely release the old pidl
@@ -4950,7 +4969,8 @@ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
         m_ListView.InvalidateRect(NULL, FALSE);
     }
 
-    if (_DoFolderViewCB(SFVM_FSNOTIFY, (WPARAM)Pidls, lEvent) == S_FALSE)
+    if (_DoFolderViewCB(SFVM_FSNOTIFY, (WPARAM)Pidls, lEvent) == S_FALSE ||
+        ((lEvent == SHCNE_DRIVEADD || lEvent == SHCNE_DRIVEREMOVED) && !ILIsParent(m_pidlParent, Pidls[0], TRUE)))
     {
         SHChangeNotification_Unlock(hLock);
         return FALSE;
@@ -5009,7 +5029,11 @@ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
                 LV_DeleteItem(child0);
             else if (child1)
             {
-                AddChangedItem(child1);
+                int nItem = LV_FindItemByPidl(child1);
+                if (nItem < 0)
+                    AddChangedItem(child1);
+                else
+                    LV_UpdateItem(nItem, child1);
             }
             break;
         case SHCNE_UPDATEITEM:
