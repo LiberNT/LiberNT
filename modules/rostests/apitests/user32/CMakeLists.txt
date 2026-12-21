@@ -216,6 +216,7 @@ list(APPEND SOURCE
     PhysicalPoint.c
     PhysicalToLogicalPoint.c
     LogicalToPhysicalPoint.c
+    PrintNonClient.c
     PrintWindowContent.c
     PrivateExtractIcons.c
     ProcessExitThreads.c

@@ -1170,41 +1170,20 @@ W32kDrawCaptionTemp(
     return TRUE;
 }
 
-static
+/* The frame of a window drawn into a DC whose origin is the top-left corner of the window */
 VOID
-W32kNcPaint(
+W32kDrawWindowFrame(
     _In_ PW32K_WINDOW Window,
-    _In_opt_ HRGN Clip)
+    _In_ HDC Dc)
 {
     W32K_THREAD_LOCK Lock;
     RECT Rect, ClipRect, Part, Fuzz;
     ULONG Style = Window->Style;
     ULONG ExStyle = Window->ExStyle;
     BOOLEAN Active = (Window->Flags & W32K_WINDOW_NCACTIVATED) != 0;
-    HRGN Region;
     HMENU Menu;
-    HDC Dc;
 
     ASSERT(W32kIsUserLockedExclusive());
-
-    Region = NtGdiCreateRectRgn(Window->ClientRect.left, Window->ClientRect.top, Window->ClientRect.right,
-                                Window->ClientRect.bottom);
-    if (Region == NULL)
-        return;
-    if ((ULONG_PTR)Clip > 1)
-    {
-        NtGdiCombineRgn(Region, Clip, Region, RGN_DIFF);
-        Dc = W32kGetDcEx(Window, Region, W32K_DCX_USESTYLE | DCX_WINDOW | DCX_INTERSECTRGN);
-    }
-    else
-    {
-        Dc = W32kGetDcEx(Window, Region, W32K_DCX_USESTYLE | DCX_WINDOW | DCX_EXCLUDERGN);
-    }
-    if (Dc == NULL)
-    {
-        NtGdiDeleteObjectApp(Region);
-        return;
-    }
 
     W32kThreadLock(Window, &Lock);
     Rect.left = 0;
@@ -1266,6 +1245,42 @@ W32kNcPaint(
             W32kKFillRect(Dc, &Part, W32kGetSysColorBrush(COLOR_BTNFACE));
         }
     }
+    W32kThreadUnlock(&Lock);
+}
+
+static
+VOID
+W32kNcPaint(
+    _In_ PW32K_WINDOW Window,
+    _In_opt_ HRGN Clip)
+{
+    W32K_THREAD_LOCK Lock;
+    HRGN Region;
+    HDC Dc;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Region = NtGdiCreateRectRgn(Window->ClientRect.left, Window->ClientRect.top, Window->ClientRect.right,
+                                Window->ClientRect.bottom);
+    if (Region == NULL)
+        return;
+    if ((ULONG_PTR)Clip > 1)
+    {
+        NtGdiCombineRgn(Region, Clip, Region, RGN_DIFF);
+        Dc = W32kGetDcEx(Window, Region, W32K_DCX_USESTYLE | DCX_WINDOW | DCX_INTERSECTRGN);
+    }
+    else
+    {
+        Dc = W32kGetDcEx(Window, Region, W32K_DCX_USESTYLE | DCX_WINDOW | DCX_EXCLUDERGN);
+    }
+    if (Dc == NULL)
+    {
+        NtGdiDeleteObjectApp(Region);
+        return;
+    }
+
+    W32kThreadLock(Window, &Lock);
+    W32kDrawWindowFrame(Window, Dc);
     W32kReleaseDc(Dc, FALSE);
     W32kThreadUnlock(&Lock);
 }

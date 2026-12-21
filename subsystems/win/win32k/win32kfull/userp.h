@@ -944,6 +944,7 @@ BOOL W32kDrawFrameMenu(_In_ HDC Dc, _In_ const RECT *Rect, _In_ UINT Flags);
 VOID W32kDrawCaptionButton(_In_ PW32K_WINDOW Window, _In_ HDC Dc, _In_ UINT HitTest, _In_ BOOLEAN Down, _In_ BOOLEAN Grayed);
 BOOL W32kDrawCaptionTemp(_In_opt_ PW32K_WINDOW Window, _In_ HDC Dc, _In_ const RECT *Rect, _In_opt_ HFONT Font, _In_opt_ HICON Icon, _In_opt_ PCWSTR String, _In_ ULONG StringLength, _In_ UINT Flags);
 LRESULT W32kDefNcPaint(_In_ PW32K_WINDOW Window, _In_opt_ HRGN Clip);
+VOID W32kDrawWindowFrame(_In_ PW32K_WINDOW Window, _In_ HDC Dc);
 LRESULT W32kDefNcActivate(_In_ PW32K_WINDOW Window, _In_ WPARAM WParam, _In_ LPARAM LParam);
 VOID W32kNcCalcClientRect(_In_ PW32K_WINDOW Window, _In_ BOOLEAN ClientCoordinates, _Inout_ PRECT WindowRect);
 LRESULT W32kDefNcHitTest(_In_ PW32K_WINDOW Window, _In_ POINT Point);

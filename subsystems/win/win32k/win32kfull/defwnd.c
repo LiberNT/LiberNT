@@ -1491,10 +1491,10 @@ W32kDefSysChar(
     return 0;
 }
 
-/* WM_PRINT draws through the window's own messages; each shown child prints clipped to its window rectangle */
+/* The client part of WM_PRINT, drawn through the window's own messages; each shown child prints clipped to its window rectangle */
 static
-LRESULT
-W32kDefPrint(
+VOID
+W32kDefPrintClient(
     _Inout_ PW32K_WINDOW Window,
     _In_ HDC Dc,
     _In_ LPARAM Flags)
@@ -1511,20 +1511,17 @@ W32kDefPrint(
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    if ((Flags & PRF_CHECKVISIBLE) && !W32kIsWindowShown(Window))
-        return 0;
-    /* TODO: PRF_NONCLIENT, the frame drawn into the DC with the client part moved to its place, and PRF_OWNED */
     if (Flags & PRF_ERASEBKGND)
         W32kSendMessage(Window, WM_ERASEBKGND, (WPARAM)Dc, 0, FALSE);
     if (!(Flags & PRF_CLIENT) || !W32kWindowAlive(Window))
-        return 1;
+        return;
     W32kSendMessage(Window, WM_PRINTCLIENT, (WPARAM)Dc, Flags, FALSE);
     if (!(Flags & PRF_CHILDREN) || !W32kWindowAlive(Window))
-        return 1;
+        return;
 
     Saved = NtGdiCreateRectRgn(0, 0, 0, 0);
     if (Saved == NULL)
-        return 1;
+        return;
     Count = W32kSnapshotChildren(Window, &Children);
     for (Index = 0; Index < Count && W32kWindowAlive(Window); Index++)
     {
@@ -1549,6 +1546,61 @@ W32kDefPrint(
     }
     if (Children != NULL)
         ExFreePoolWithTag(Children, W32K_TAG_MESSAGE);
+    NtGdiDeleteObjectApp(Saved);
+}
+
+/* WM_PRINT: with PRF_NONCLIENT the frame is drawn at the DC origin and the client part at its place inside it */
+static
+LRESULT
+W32kDefPrint(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ HDC Dc,
+    _In_ LPARAM Flags)
+{
+    POINT Origin;
+    HRGN Saved;
+    INT HadClip;
+    INT Level;
+    RECT Client;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if ((Flags & PRF_CHECKVISIBLE) && !W32kIsWindowShown(Window))
+        return 0;
+    /* TODO: PRF_OWNED, the owned windows drawn into the DC */
+    if (!(Flags & PRF_NONCLIENT))
+    {
+        W32kDefPrintClient(Window, Dc, Flags);
+        return 1;
+    }
+
+    Level = NtGdiSaveDC(Dc);
+    if (Level != 0)
+    {
+        W32kDrawWindowFrame(Window, Dc);
+        NtGdiRestoreDC(Dc, Level);
+    }
+    if (!W32kWindowAlive(Window))
+        return 1;
+    Saved = NtGdiCreateRectRgn(0, 0, 0, 0);
+    if (Saved == NULL)
+        return 1;
+    Client.left = Window->ClientRect.left - Window->WindowRect.left;
+    Client.top = Window->ClientRect.top - Window->WindowRect.top;
+    Client.right = Window->ClientRect.right - Window->WindowRect.left;
+    Client.bottom = Window->ClientRect.bottom - Window->WindowRect.top;
+    HadClip = NtGdiGetRandomRgn(Dc, Saved, 1);
+    NtGdiIntersectClipRect(Dc, Client.left, Client.top, Client.right, Client.bottom);
+    if (W32kKSetViewportOrg(Dc, 0, 0, &Origin))
+    {
+        W32kKSetViewportOrg(Dc, Origin.x + Client.left, Origin.y + Client.top, NULL);
+        W32kDefPrintClient(Window, Dc, Flags);
+        W32kKSetViewportOrg(Dc, Origin.x, Origin.y, NULL);
+    }
+    if (HadClip == 0)
+        NtGdiExtSelectClipRgn(Dc, NULL, RGN_COPY);
+    else if (HadClip == 1)
+        NtGdiExtSelectClipRgn(Dc, Saved, RGN_COPY);
     NtGdiDeleteObjectApp(Saved);
     return 1;
 }
