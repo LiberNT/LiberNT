@@ -22,6 +22,18 @@
    overflow rows carry the measured arch split: WoW64 reports
    inexact+overflow, amd64 overflow alone; cosh reports inexact+overflow
    on both. */
+/* The float-returning functions are measured through a volatile float
+   store: on x87 the raw return in st(0) keeps the excess precision of the
+   evaluation and the widening to double would measure a value no caller
+   ever observes, while the narrowing store-and-reload is exactly what a
+   conforming consumer of the binary32 result sees (and its own exception
+   raises belong to the measurement). */
+static double narrowf(float f)
+{
+    volatile float r = f;
+    return (double)r;
+}
+
 static const struct { int fn; uint64_t x, r32, r64; int fp32, fp64, en32, en64; } rows[] = {
     { 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 0x0000000000000000ULL, 0, 0, 0, 0 },  /* tanh(0) */
     { 0, 0x0000000000000001ULL, 0x0000000000000001ULL, 0x0000000000000001ULL, 1, 1, 0, 0 },  /* tanh(4.94066e-324) */
@@ -507,11 +519,11 @@ START_TEST(fpflags)
               rows[i].fn == 4 ? erfc(x) :
               rows[i].fn == 5 ? log1p(x) :
               rows[i].fn == 6 ? atanh(x) :
-              rows[i].fn == 7 ? (double)expm1f((float)x) :
+              rows[i].fn == 7 ? narrowf(expm1f((float)x)) :
               rows[i].fn == 8 ? exp2(x) :
-              rows[i].fn == 9 ? (double)erfcf((float)x) :
+              rows[i].fn == 9 ? narrowf(erfcf((float)x)) :
               rows[i].fn == 10 ? asinh(x) :
-              rows[i].fn == 11 ? erf(x) : (double)erff((float)x);
+              rows[i].fn == 11 ? erf(x) : narrowf(erff((float)x));
         fp = (int)fetestexcept(FE_ALL_EXCEPT);
         en = errno;
         memcpy(&rb, &r, 8);
