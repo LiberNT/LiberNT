@@ -184,6 +184,7 @@ extern void func_MessageStateAnalyzer(void);
 extern void func_MonitorArrange(void);
 extern void func_MonitorDpi(void);
 extern void func_MultiMonitor(void);
+extern void func_DisconnectedDisplay(void);
 extern void func_SnapRestore(void);
 extern void func_SnapZones(void);
 extern void func_PointerRect(void);
@@ -483,6 +484,7 @@ const struct test winetest_testlist[] =
     { "MonitorArrange", func_MonitorArrange },
     { "MonitorDpi", func_MonitorDpi },
     { "MultiMonitor", func_MultiMonitor },
+    { "DisconnectedDisplay", func_DisconnectedDisplay },
     { "SnapRestore", func_SnapRestore },
     { "SnapZones", func_SnapZones },
     { "PointerRect", func_PointerRect },

@@ -182,6 +182,7 @@ list(APPEND SOURCE
     MonitorArrange.c
     MonitorDpi.c
     MultiMonitor.c
+    DisconnectedDisplay.c
     SnapRestore.c
     SnapZones.c
     PointerRect.c
