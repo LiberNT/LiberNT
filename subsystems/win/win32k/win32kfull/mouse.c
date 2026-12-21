@@ -477,15 +477,17 @@ W32kDoubleClickMessage(
 }
 
 static
-BOOLEAN
-W32kInputDied(
-    _Inout_ PW32K_INPUT_MESSAGE Entry)
+VOID
+NTAPI
+W32kReleaseTranslatingInput(
+    _In_ PVOID Object)
 {
-    if (!Entry->Dead)
-        return FALSE;
+    PW32K_INPUT_MESSAGE Entry = Object;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Entry->Busy);
+
     Entry->Busy = FALSE;
-    W32kFreeInputMessage(Entry);
-    return TRUE;
 }
 
 static
@@ -527,15 +529,17 @@ BOOLEAN
 W32kFinishMouseTranslation(
     _Inout_ PW32K_INPUT_MESSAGE Entry,
     _In_ PW32K_WINDOW Window,
-    _In_ BOOLEAN Drop)
+    _In_ BOOLEAN Drop,
+    _Inout_ PW32K_POOL_LOCK BusyLock)
 {
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Entry->Busy);
+    ASSERT(BusyLock->Pool == Entry);
+    ASSERT(BusyLock->Release == W32kReleaseTranslatingInput);
 
-    if (W32kInputDied(Entry))
-        return FALSE;
-    Entry->Busy = FALSE;
-    if (Drop || !W32kWindowAlive(Window))
+    W32kPopAndFreePoolLock(BusyLock);
+    ASSERT(!Entry->Busy);
+    if (Entry->Dead || Drop || !W32kWindowAlive(Window))
     {
         W32kFreeInputMessage(Entry);
         return FALSE;
@@ -551,6 +555,7 @@ W32kTranslateInputLocked(
     _Inout_ PW32K_INPUT_MESSAGE Entry)
 {
     W32K_THREAD_LOCK WindowLock;
+    W32K_POOL_LOCK BusyLock;
     PW32K_WINDOW Window;
     BOOLEAN Eat = FALSE;
     LONG HitTest;
@@ -578,6 +583,7 @@ W32kTranslateInputLocked(
     }
 
     Entry->Busy = TRUE;
+    W32kPushReleaseLock(Entry, W32kReleaseTranslatingInput, &BusyLock);
     W32kThreadLock(Window, &WindowLock);
     if ((PW32K_WINDOW)Input->Capture == Window)
         HitTest = HTCLIENT;
@@ -587,7 +593,7 @@ W32kTranslateInputLocked(
         HitTest = (LONG)W32kSendMessage(Window, WM_NCHITTEST, 0, MAKELPARAM((WORD)Raw.pt.x, (WORD)Raw.pt.y), FALSE);
     if (Entry->Dead || !W32kWindowAlive(Window))
     {
-        W32kFinishMouseTranslation(Entry, Window, TRUE);
+        W32kFinishMouseTranslation(Entry, Window, TRUE, &BusyLock);
         W32kThreadUnlock(&WindowLock);
         return FALSE;
     }
@@ -604,7 +610,7 @@ W32kTranslateInputLocked(
     if (!Entry->Dead && W32kWindowAlive(Window) && (PW32K_WINDOW)Input->Capture == NULL)
         W32kSendMessage(Window, WM_SETCURSOR, (WPARAM)W32kWindowHandle(Window),
                         MAKELPARAM((WORD)HitTest, (WORD)Raw.message), FALSE);
-    if (!W32kFinishMouseTranslation(Entry, Window, Eat || HitTest == HTERROR))
+    if (!W32kFinishMouseTranslation(Entry, Window, Eat || HitTest == HTERROR, &BusyLock))
     {
         W32kThreadUnlock(&WindowLock);
         return FALSE;
