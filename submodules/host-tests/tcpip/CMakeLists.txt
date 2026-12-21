@@ -26,3 +26,15 @@ target_compile_definitions(tcpip_initial_rto PRIVATE
     LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS LWIP_HOOK_FILENAME="test-hooks.h")
 target_compile_features(tcpip_initial_rto PRIVATE c_std_11)
 add_test(NAME tcpip.initial_rto COMMAND tcpip_initial_rto)
+
+set(timeout "${CMAKE_CURRENT_BINARY_DIR}/connect-timeout.h")
+host_extract("${timeout}.tcp" SOURCE "${tcpip}/ip/transport/tcp/tcp.c" FUNCTIONS TCPTranslateError)
+host_extract("${timeout}.event" SOURCE "${tcpip}/ip/transport/tcp/event.c" FUNCTIONS TCPFinEventHandler TCPConnectEventHandler)
+host_extract("${timeout}.glue" SOURCE "${tcpip}/ip/lwip_glue/tcp.c" FUNCTIONS InternalErrorEventHandler)
+file(GENERATE OUTPUT "${timeout}" CONTENT "#include \"connect-timeout.h.tcp\"\n#include \"connect-timeout.h.event\"\n#include \"connect-timeout.h.glue\"\n")
+add_executable(tcpip_connect_timeout connect-timeout.c "${timeout}.tcp" "${timeout}.event" "${timeout}.glue")
+target_include_directories(tcpip_connect_timeout PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
+target_compile_definitions(tcpip_connect_timeout PRIVATE NO_SYS=1 LWIP_TIMERS=0 LWIP_SOCKET=0 LWIP_NETCONN=0)
+target_compile_features(tcpip_connect_timeout PRIVATE c_std_11)
+add_test(NAME tcpip.connect_timeout COMMAND tcpip_connect_timeout)
