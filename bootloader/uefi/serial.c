@@ -34,13 +34,6 @@ static BOOLEAN UefiSerialFirmwareWrites = TRUE;
 static BOOLEAN UefiSerialFirmwareWrites;
 #endif
 
-static
-VOID
-UefiSerialEnableFirmwareWrites(VOID)
-{
-    UefiSerialFirmwareWrites = TRUE;
-}
-
 VOID (*FwLateDebugPutChar)(UCHAR Character);
 
 static
@@ -146,7 +139,7 @@ UefiSerialProbe(VOID)
     Direct = FwArchHasDirectSerial();
 #ifndef UEFI_DIRECT_COM1
     if (!Direct)
-        UefiSerialEnableFirmwareWrites();
+        UefiSerialFirmwareWrites = TRUE;
 #endif
 
     if (!EFI_ERROR(BootServices->LocateHandleBuffer(ByProtocol, &UefiSerialIoGuid, NULL, &Count, &Handles)))
