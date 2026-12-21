@@ -685,6 +685,7 @@ windows/system32/mfplay.dll
 windows/system32/mfreadwrite.dll
 windows/system32/mfsrcsnk.dll
 windows/system32/mgmtapi.dll
+windows/system32/mi.dll
 windows/system32/midimap.dll
 windows/system32/mlang.dll
 windows/system32/mmc.exe
@@ -1274,6 +1275,7 @@ windows/syswow64/mfplay.dll
 windows/syswow64/mfreadwrite.dll
 windows/syswow64/mfsrcsnk.dll
 windows/syswow64/mgmtapi.dll
+windows/syswow64/mi.dll
 windows/syswow64/midimap.dll
 windows/syswow64/mlang.dll
 windows/syswow64/mmc.exe
@@ -1479,6 +1481,7 @@ windows/syswow64/vbscript.dll
 windows/syswow64/verifier.dll
 windows/syswow64/version.dll
 windows/syswow64/vssapi.dll
+windows/syswow64/wbem/mofd.dll
 windows/syswow64/wbem/wbemdisp.dll
 windows/syswow64/wbem/wbemprox.dll
 windows/syswow64/wbem/wmiutils.dll
