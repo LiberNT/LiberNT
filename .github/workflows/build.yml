@@ -141,6 +141,7 @@ jobs:
         key: ${{env.CCACHE_KEY}}${{github.run_id}}-${{github.run_attempt}}
         restore-keys: |
           ${{env.CCACHE_KEY}}
+          ccache-${{matrix.compiler}}-${{matrix.arch}}-${{ matrix.profile || 'generic' }}-
 
     - name: Set ccache settings
       run: |
