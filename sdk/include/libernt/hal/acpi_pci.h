@@ -245,6 +245,8 @@ HalpSetDmaAdapterCoherency(
     _In_ BOOLEAN Coherent
     );
 
+#define HAL_PCI_HAS_SEGMENT_CONFIG
+
 NTHALAPI
 ULONG
 NTAPI

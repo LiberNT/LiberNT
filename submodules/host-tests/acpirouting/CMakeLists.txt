@@ -12,3 +12,19 @@ target_compile_options(acpi_pci_routing PRIVATE -Wall -Wextra -Wno-unused-parame
 add_test(NAME acpi.pci_bridge_prt COMMAND acpi_pci_routing)
 
 host_c_test(NAME acpi.debugger_path_type SOURCE t_debugger_path_type.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_config.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/hal/pciconfig.h
+    FUNCTIONS PciHalReadConfig PciHalWriteConfig)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_config.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/pciconfig.c
+    FUNCTIONS AcpiTransferPciConfig AcpiOsReadPciConfiguration AcpiOsWritePciConfiguration)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_ids.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/pci/pciids.c
+    BLOCKS "#define PCI_CAPABILITY_WALK_LIMIT" "#define PCI_CAPABILITY_WALK_LIMIT"
+    FUNCTIONS PciIdsReadConfig PciIdsBridgeSubsystem)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/bridge.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/busmgr/pci_root.c
+    FUNCTIONS AcpiReadPciBridgeBuses)
+add_executable(acpi_pci_config t_pci_config.c ${CMAKE_CURRENT_BINARY_DIR}/bridge.h ${CMAKE_CURRENT_BINARY_DIR}/hal_config.h
+    ${CMAKE_CURRENT_BINARY_DIR}/acpi_config.h ${CMAKE_CURRENT_BINARY_DIR}/pci_ids.h)
+target_include_directories(acpi_pci_config PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
+    ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/acpica/include)
+target_compile_options(acpi_pci_config PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-multichar)
+add_test(NAME acpi.pci_config COMMAND acpi_pci_config)

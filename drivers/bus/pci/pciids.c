@@ -23,7 +23,7 @@ PciIdsReadConfig(
     _In_ ULONG Offset,
     _In_ ULONG Length)
 {
-    return HalGetBusDataByOffset(PCIConfiguration, Device->BusNumber, Device->SlotNumber.u.AsULONG, Buffer, Offset, Length);
+    return PciHalReadConfig(Device->Segment, Device->BusNumber, Device->SlotNumber.u.AsULONG, Buffer, Offset, Length);
 }
 
 /* A bridge names its subsystem in capability 0Dh; without that capability it has none */

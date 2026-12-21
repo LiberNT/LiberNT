@@ -5,6 +5,7 @@
  */
 
 #include <precomp.h>
+#include <libernt/hal/pciconfig.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -1034,6 +1035,7 @@ acpi_pci_root_exit(VOID)
 static
 BOOLEAN
 AcpiReadPciBridgeBuses(
+    _In_ USHORT Segment,
     _In_ ULONG Bus,
     _In_ ULONG Device,
     _In_ ULONG Function,
@@ -1048,8 +1050,7 @@ AcpiReadPciBridgeBuses(
     Slot.u.bits.DeviceNumber = Device;
     Slot.u.bits.FunctionNumber = Function;
 
-    if (HalGetBusDataByOffset(PCIConfiguration, Bus, Slot.u.AsULONG, &HeaderType,
-                              FIELD_OFFSET(PCI_COMMON_CONFIG, HeaderType), sizeof(HeaderType)) != sizeof(HeaderType))
+    if (PciHalReadConfig(Segment, Bus, Slot.u.AsULONG, &HeaderType, FIELD_OFFSET(PCI_COMMON_CONFIG, HeaderType), sizeof(HeaderType)) != sizeof(HeaderType))
     {
         return FALSE;
     }
@@ -1058,8 +1059,7 @@ AcpiReadPciBridgeBuses(
     if (HeaderType != PCI_BRIDGE_TYPE && HeaderType != PCI_CARDBUS_BRIDGE_TYPE)
         return FALSE;
 
-    if (HalGetBusDataByOffset(PCIConfiguration, Bus, Slot.u.AsULONG, Buses,
-                              FIELD_OFFSET(PCI_COMMON_CONFIG, u.type1.SecondaryBus), sizeof(Buses)) != sizeof(Buses))
+    if (PciHalReadConfig(Segment, Bus, Slot.u.AsULONG, Buses, FIELD_OFFSET(PCI_COMMON_CONFIG, u.type1.SecondaryBus), sizeof(Buses)) != sizeof(Buses))
     {
         return FALSE;
     }
@@ -1072,6 +1072,7 @@ AcpiReadPciBridgeBuses(
 static
 BOOLEAN
 AcpiFindPciDeviceUnderRoot(
+    _In_ USHORT Segment,
     _In_ ACPI_HANDLE RootHandle,
     _In_ ULONG RootBus,
     _In_ ULONG Bus,
@@ -1118,7 +1119,7 @@ AcpiFindPciDeviceUnderRoot(
 
             if (ChildDevice >= PCI_MAX_DEVICES || ChildFunction >= PCI_MAX_FUNCTION)
                 continue;
-            if (!AcpiReadPciBridgeBuses(ParentBus, ChildDevice, ChildFunction, &Secondary, &Subordinate))
+            if (!AcpiReadPciBridgeBuses(Segment, ParentBus, ChildDevice, ChildFunction, &Secondary, &Subordinate))
                 continue;
             if (Secondary <= ParentBus || Bus < Secondary || Bus > Subordinate)
                 continue;
@@ -1178,6 +1179,8 @@ AcpiFindPciDeviceInNamespace(
     }
 
     *OutHandle = NULL;
+    if (Segment > MAXUSHORT || Bus > MAXUCHAR || Device >= PCI_MAX_DEVICES || Function >= PCI_MAX_FUNCTION)
+        return FALSE;
 
     if (!AcpiPciRootTrackingInitialized)
     {
@@ -1205,7 +1208,7 @@ AcpiFindPciDeviceInNamespace(
             continue;
         }
 
-        Found = AcpiFindPciDeviceUnderRoot(Entry->Handle, Entry->BusStart, Bus, Device, Function, OutHandle);
+        Found = AcpiFindPciDeviceUnderRoot((USHORT)Segment, Entry->Handle, Entry->BusStart, Bus, Device, Function, OutHandle);
     }
 
     ExReleaseFastMutex(&AcpiPciRootTrackLock);

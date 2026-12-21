@@ -203,6 +203,7 @@ list(APPEND ACPI_SOURCE
     busmgr/utils.c
     busmgr/system.c
     osl.c
+    pciconfig.c
     acpienum.c
     eval.c
     interface.c
