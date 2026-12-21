@@ -8,6 +8,7 @@ list(APPEND SOURCE
     ExpandPath.c
     FormatFromRawValue.c
     ParsePath.c
+    ProcessData.c
     ProcessorFrequency.c
     Statistics.c
     testlist.c)
