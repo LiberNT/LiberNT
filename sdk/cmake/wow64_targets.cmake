@@ -87,6 +87,7 @@ set(WOW64_I386_EXECUTABLES
     glmark2
     glmark2_runner
     hostname
+    icacls
     infdefaultinstall
     ipconfig
     label
