@@ -672,6 +672,18 @@ typedef struct _DXGKP_VSYNC_SAMPLE
     volatile LONG               ReportsPresentId;
 } DXGKP_VSYNC_SAMPLE, *PDXGKP_VSYNC_SAMPLE;
 
+/*
+ * DxgkpQueryDriverCaps
+ *
+ * DXGKQAITYPE_DRIVERCAPS query into a caller buffer of
+ * DXGKP_DRIVERCAPS_QUERY_SIZE bytes.  The generous size absorbs
+ * WDK-size DXGK_DRIVERCAPS writes from miniports built against newer
+ * headers (WDDM 2.x/3.x additions); only the head of the structure —
+ * stable since Vista and mirrored exactly by our DXGK_DRIVERCAPS — may
+ * be interpreted.
+ */
+#define DXGKP_DRIVERCAPS_QUERY_SIZE 1024
+
 struct _DXGKRNL_ADAPTER
 {
     /* Back-pointer to the per-miniport driver context. */
@@ -1005,6 +1017,13 @@ struct _DXGKRNL_ADAPTER
     BOOLEAN                     SupportContextlessPresent;
     BOOLEAN                     DisplayableSupport;
     ULONG                       DriverCapsWddmVersion;
+    FAST_MUTEX                  DriverCapsLock;
+    NTSTATUS                    DriverCapsStatus;
+    union
+    {
+        DXGK_DRIVERCAPS         Caps;
+        UCHAR                   Buffer[DXGKP_DRIVERCAPS_QUERY_SIZE];
+    } DriverCaps;
     BOOLEAN                     SurpriseRemovalHandled;
 
     /*
@@ -2976,18 +2995,6 @@ VOID
 DxgkUnblockInterruptCallbacks(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
-/*
- * DxgkpQueryDriverCaps
- *
- * DXGKQAITYPE_DRIVERCAPS query into a caller buffer of
- * DXGKP_DRIVERCAPS_QUERY_SIZE bytes.  The generous size absorbs
- * WDK-size DXGK_DRIVERCAPS writes from miniports built against newer
- * headers (WDDM 2.x/3.x additions); only the head of the structure —
- * stable since Vista and mirrored exactly by our DXGK_DRIVERCAPS — may
- * be interpreted.
- */
-#define DXGKP_DRIVERCAPS_QUERY_SIZE 1024
-
 NTSTATUS
 DxgkpQueryPageTableLevelDesc(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -3017,6 +3024,11 @@ DxgkSyncPublishFenceBatch(
 
 NTSTATUS
 DxgkpQueryDriverCaps(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Out_writes_bytes_(DXGKP_DRIVERCAPS_QUERY_SIZE) PDXGK_DRIVERCAPS Caps);
+
+NTSTATUS
+DxgkpGetDriverCaps(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Out_writes_bytes_(DXGKP_DRIVERCAPS_QUERY_SIZE) PDXGK_DRIVERCAPS Caps);
 
@@ -3839,7 +3851,7 @@ NTSTATUS
 DxgkSyncObjectReferenceKmdCpuEvent(
     _In_ D3DKMT_HANDLE Handle,
     _In_ PEPROCESS OwnerProcess,
-    _In_ PDXGKRNL_DEVICE Device,
+    _In_opt_ PDXGKRNL_DEVICE Device,
     _Out_ PDXGKRNL_SYNC_OBJECT *OutSyncObject,
     _Out_ PHANDLE OutKmdCpuEvent);
 

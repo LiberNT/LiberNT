@@ -89,6 +89,7 @@ typedef struct _DHCP_ADAPTER
     ULONG ApipaAttempt,ApipaAddress;
     ULONGLONG ApipaWaitStart;
     BOOLEAN ApipaDue;
+    BOOLEAN MediaDisconnected;
     struct interface_info DhclientInfo;
     struct client_state DhclientState;
     struct client_config DhclientConfig;

@@ -360,6 +360,102 @@ SeQuerySessionIdTokenEx(
     return Status;
 }
 
+BOOLEAN
+NTAPI
+SeCompareSigningLevels(
+    _In_ SE_SIGNING_LEVEL First,
+    _In_ SE_SIGNING_LEVEL Second)
+{
+    /* Which levels each level stands for, one bit per level, as Windows 11 answers */
+    static const USHORT Dominated[16] =
+    {
+        0x0001, 0x0003, 0x020F, 0x000B, 0x021F, 0x027B, 0x025B, 0x028F,
+        0x037F, 0x0003, 0x0003, 0x0B7F, 0x13FF, 0x0003, 0x53FF, 0x0003,
+    };
+
+    /* TODO: levels above 15 are not known */
+    if (First >= RTL_NUMBER_OF(Dominated) || Second >= RTL_NUMBER_OF(Dominated))
+        return FALSE;
+
+    return (BOOLEAN)((Dominated[First] >> Second) & 1);
+}
+
+/*
+ * TODO: no code integrity module caches a signing level on files. A file is
+ * answered as one that carries none, and a level is never stored.
+ */
+NTSTATUS
+NTAPI
+NtGetCachedSigningLevel(
+    _In_ HANDLE File,
+    _Out_ PULONG Flags,
+    _Out_ PSE_SIGNING_LEVEL SigningLevel,
+    _Out_writes_bytes_to_opt_(*ThumbprintSize, *ThumbprintSize) PUCHAR Thumbprint,
+    _Inout_opt_ PULONG ThumbprintSize,
+    _Out_opt_ PULONG ThumbprintAlgorithm)
+{
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    PFILE_OBJECT FileObject;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Thumbprint);
+
+    if (PreviousMode != KernelMode)
+    {
+        _SEH2_TRY
+        {
+            ProbeForWriteUlong(Flags);
+            ProbeForWriteUchar(SigningLevel);
+            if (ThumbprintSize != NULL) ProbeForWriteUlong(ThumbprintSize);
+            if (ThumbprintAlgorithm != NULL) ProbeForWriteUlong(ThumbprintAlgorithm);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            _SEH2_YIELD(return _SEH2_GetExceptionCode());
+        }
+        _SEH2_END;
+    }
+
+    Status = ObReferenceObjectByHandle(File, 0, IoFileObjectType, PreviousMode, (PVOID *)&FileObject, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ObDereferenceObject(FileObject);
+
+    return STATUS_NOT_IMPLEMENTED;
+}
+
+#define SEP_CACHED_LEVEL_REFUSED_FLAG 0x00000002
+
+NTSTATUS
+NTAPI
+NtSetCachedSigningLevel(
+    _In_ ULONG Flags,
+    _In_ SE_SIGNING_LEVEL InputSigningLevel,
+    _In_reads_(SourceFileCount) PHANDLE SourceFiles,
+    _In_ ULONG SourceFileCount,
+    _In_opt_ HANDLE TargetFile)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(SourceFiles);
+    UNREFERENCED_PARAMETER(TargetFile);
+
+    if (SourceFileCount == 0)
+        return STATUS_INVALID_PARAMETER_4;
+    if (Flags & SEP_CACHED_LEVEL_REFUSED_FLAG)
+        return STATUS_INVALID_PARAMETER_1;
+    if (InputSigningLevel == SE_SIGNING_LEVEL_UNCHECKED)
+        return STATUS_ACCESS_DENIED;
+
+    /* A process may only vouch for levels its own level stands for */
+    if (!SeCompareSigningLevels(PsGetCurrentProcess()->SignatureLevel, InputSigningLevel))
+        return STATUS_INVALID_PARAMETER_2;
+
+    return STATUS_NOT_SUPPORTED;
+}
+
 NTSTATUS
 NTAPI
 SeEtwWriteKMCveEvent(

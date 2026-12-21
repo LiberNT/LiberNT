@@ -5500,7 +5500,7 @@ DxgkpQueryAdapterInfoCaptured(
             if (DriverCaps == NULL)
                 DXGKP_QUERY_RETURN(STATUS_INSUFFICIENT_RESOURCES);
             RtlZeroMemory(DriverCaps, DXGKP_DRIVERCAPS_QUERY_SIZE);
-            CapsStatus = DxgkpQueryDriverCaps(Adapter, DriverCaps);
+            CapsStatus = DxgkpGetDriverCaps(Adapter, DriverCaps);
             if (!NT_SUCCESS(CapsStatus))
             {
                 ExFreePoolWithTag(DriverCaps, TAG_DXGK_CAPTURE);
@@ -5556,7 +5556,7 @@ DxgkpQueryAdapterInfoCaptured(
             if (DriverCaps == NULL)
                 DXGKP_QUERY_RETURN(STATUS_INSUFFICIENT_RESOURCES);
             RtlZeroMemory(DriverCaps, DXGKP_DRIVERCAPS_QUERY_SIZE);
-            CapsStatus = DxgkpQueryDriverCaps(Adapter, DriverCaps);
+            CapsStatus = DxgkpGetDriverCaps(Adapter, DriverCaps);
             if (!NT_SUCCESS(CapsStatus))
             {
                 ExFreePoolWithTag(DriverCaps, TAG_DXGK_CAPTURE);
@@ -6896,7 +6896,6 @@ DxgkpEscapeCaptured(
             if (pEscape->PrivateDriverDataSize !=
                     sizeof(D3DDDI_DRIVERESCAPE_CPUEVENTUSAGE) ||
                 (pEscape->Flags.Value & ~AllowedFlags.Value) != 0 ||
-                EscDevice == NULL ||
                 pEscape->hContext != 0)
             {
                 Status = STATUS_INVALID_PARAMETER;
@@ -6922,6 +6921,24 @@ DxgkpEscapeCaptured(
                          &KmdCpuEvent);
             if (!NT_SUCCESS(Status))
                 goto Cleanup;
+            ASSERT(CpuEventSyncObject != NULL);
+            ASSERT(CpuEventSyncObject->Device != NULL);
+            ASSERT(EscDevice == NULL || CpuEventSyncObject->Device == EscDevice);
+            if (EscDevice == NULL)
+            {
+                if (CpuEventSyncObject->Device->Adapter != Adapter ||
+                    !DxgkReferenceDevice(CpuEventSyncObject->Device))
+                {
+                    Status = STATUS_INVALID_PARAMETER;
+                    goto Cleanup;
+                }
+                EscDevice = CpuEventSyncObject->Device;
+                if (!DxgkpDeviceExecutionActive(EscDevice))
+                {
+                    Status = STATUS_DEVICE_REMOVED;
+                    goto Cleanup;
+                }
+            }
             CpuEventUsage->hKmdCpuEvent =
                 (UINT64)(ULONG_PTR)KmdCpuEvent;
         }
@@ -9051,7 +9068,7 @@ DxgkpSetGammaRampCore(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     RtlZeroMemory(Caps, DXGKP_DRIVERCAPS_QUERY_SIZE);
-    Status = DxgkpQueryDriverCaps(Adapter, Caps);
+    Status = DxgkpGetDriverCaps(Adapter, Caps);
     Supported = NT_SUCCESS(Status) && DxgkpGammaTypeSupported(Caps, pData->Type);
     ExFreePoolWithTag(Caps, TAG_DXGK_CAPTURE);
     if (NT_SUCCESS(Status) && !Supported && pData->Type == D3DDDI_GAMMARAMP_RGB256x3x16)

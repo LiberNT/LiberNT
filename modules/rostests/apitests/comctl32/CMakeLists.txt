@@ -11,6 +11,7 @@ list(APPEND SOURCE
     ControlBackground.c
     DialogButtonHeight.c
     DllGetVersion.c
+    DSA_DeleteItem.c
     EditCreateNotify.c
     EditImeContext.c
     imagelist.c
@@ -49,6 +50,7 @@ list(APPEND SOURCE
     ThemeChangeColors.c
     themestate.c
     toolbar.c
+    ToolbarAutoSizeText.c
     ToolbarExtras.c
     ToolbarLayout.c
     tooltip.c)

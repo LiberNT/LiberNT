@@ -946,7 +946,7 @@ static void report_new_session(struct audio_session *session)
     free(targets);
 }
 
-HRESULT session_open(IMMDevice *device, const GUID *guid, UINT32 channels, struct audio_session **session)
+HRESULT session_open(IMMDevice *device, const GUID *guid, UINT32 channels, DWORD flags, struct audio_session **session)
 {
     struct reactos_audio_session_snapshot snapshot;
     struct reactos_audio_session_id id;
@@ -954,7 +954,7 @@ HRESULT session_open(IMMDevice *device, const GUID *guid, UINT32 channels, struc
     HRESULT hr;
 
     *session = NULL;
-    if (FAILED(hr = reactos_audio_session_register(device, guid ? guid : &GUID_NULL, channels, &id, &snapshot)) ||
+    if (FAILED(hr = reactos_audio_session_register_flags(device, guid ? guid : &GUID_NULL, channels, flags, &id, &snapshot)) ||
         FAILED(hr = get_session(device, &id, session, &created)))
         return hr;
     if (created)
@@ -1165,7 +1165,7 @@ static HRESULT open_for_manager(struct session_manager *manager, const GUID *gui
         }
         IAudioClient_Release(client);
     }
-    if (FAILED(hr = session_open(manager->device, guid, channels, &session)))
+    if (FAILED(hr = session_open(manager->device, guid, channels, 0, &session)))
         return hr;
     hr = session_get_control(session, iid, object);
     session_release(session);

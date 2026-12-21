@@ -250,6 +250,7 @@ dll/win32/mpr                 # Synced to Wine-11.14
 dll/win32/mprapi              # Synced to Wine-11.14
 dll/win32/msacm32             # Synced to Wine-11.14
 dll/win32/msacm32.drv         # Synced to Wine-11.14
+dll/win32/msado15             # Synced to Wine-11.23 (also msado15_backcompat.idl, msdasc.idl, msdaguid.h, msdasql.h and oledberr.h)
 dll/win32/msadp32.acm         # Synced to Wine-11.14
 dll/win32/msasn1             # Synced to Wine-11.13-83-ge8781e7c8d0 (main.c adds the stdlib.h include)
 dll/win32/mscat32             # Synced to Wine-11.14

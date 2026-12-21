@@ -674,6 +674,49 @@ typedef __ALIGNED(16) struct _EX_PUSH_LOCK_WAIT_BLOCK
 #endif
 } EX_PUSH_LOCK_WAIT_BLOCK, *PEX_PUSH_LOCK_WAIT_BLOCK;
 
+typedef union _EX_PUSH_LOCK_AUTO_EXPAND_STATE
+{
+    struct
+    {
+        ULONG Expanded:1;
+        ULONG Transitioning:1;
+        ULONG Pageable:1;
+    };
+    ULONG Value;
+} EX_PUSH_LOCK_AUTO_EXPAND_STATE, *PEX_PUSH_LOCK_AUTO_EXPAND_STATE;
+
+typedef struct _EX_PUSH_LOCK_AUTO_EXPAND
+{
+    EX_PUSH_LOCK LocalLock;
+    EX_PUSH_LOCK_AUTO_EXPAND_STATE State;
+    ULONG Stats;
+} EX_PUSH_LOCK_AUTO_EXPAND, *PEX_PUSH_LOCK_AUTO_EXPAND;
+
+//
+// Cache-Aware Push Lock
+//
+#define EX_CACHE_LINE_SIZE 128
+#define EX_PUSH_LOCK_FANNED_COUNT (PAGE_SIZE / EX_CACHE_LINE_SIZE)
+
+typedef struct _EX_PUSH_LOCK_CACHE_AWARE_LEGACY
+{
+    PEX_PUSH_LOCK Locks[EX_PUSH_LOCK_FANNED_COUNT];
+} EX_PUSH_LOCK_CACHE_AWARE_LEGACY, *PEX_PUSH_LOCK_CACHE_AWARE_LEGACY;
+
+typedef struct _EX_PUSH_LOCK_CACHE_AWARE_PADDED
+{
+    EX_PUSH_LOCK Lock;
+    union
+    {
+        UCHAR Pad[EX_CACHE_LINE_SIZE - sizeof(EX_PUSH_LOCK)];
+        struct
+        {
+            BOOLEAN Single;
+            PVOID ParentLock;
+        };
+    };
+} EX_PUSH_LOCK_CACHE_AWARE_PADDED, *PEX_PUSH_LOCK_CACHE_AWARE_PADDED;
+
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
