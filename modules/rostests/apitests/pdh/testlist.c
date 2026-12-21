@@ -15,6 +15,7 @@ extern void func_Defaults(void);
 extern void func_EnumObjectItems(void);
 extern void func_ExpandPath(void);
 extern void func_FormatFromRawValue(void);
+extern void func_NameLookup(void);
 extern void func_ParsePath(void);
 extern void func_ProcessorFrequency(void);
 extern void func_Statistics(void);
@@ -28,6 +29,7 @@ const struct test winetest_testlist[] =
     { "EnumObjectItems", func_EnumObjectItems },
     { "ExpandPath", func_ExpandPath },
     { "FormatFromRawValue", func_FormatFromRawValue },
+    { "NameLookup", func_NameLookup },
     { "ParsePath", func_ParsePath },
     { "ProcessorFrequency", func_ProcessorFrequency },
     { "Statistics", func_Statistics },

@@ -7,6 +7,7 @@ list(APPEND SOURCE
     EnumObjectItems.c
     ExpandPath.c
     FormatFromRawValue.c
+    NameLookup.c
     ParsePath.c
     ProcessorFrequency.c
     Statistics.c
