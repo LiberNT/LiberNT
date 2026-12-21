@@ -85,6 +85,7 @@ extern void func_SaferLevels(void);
 extern void func_SaferRules(void);
 extern void func_SeclogonCaller(void);
 extern void func_SetSecurityClosedFolder(void);
+extern void func_SecurityInheritance(void);
 extern void func_SetSecurityInfoAcl(void);
 extern void func_ServiceArgs(void);
 extern void func_ServiceControlDuringStart(void);
@@ -209,6 +210,7 @@ const struct test winetest_testlist[] =
     { "SaferRules", func_SaferRules },
     { "SeclogonCaller", func_SeclogonCaller },
     { "SetSecurityClosedFolder", func_SetSecurityClosedFolder },
+    { "SecurityInheritance", func_SecurityInheritance },
     { "SetSecurityInfoAcl", func_SetSecurityInfoAcl },
     { "ServiceArgs", func_ServiceArgs },
     { "ServiceControlDuringStart", func_ServiceControlDuringStart },
