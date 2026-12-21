@@ -168,7 +168,9 @@ SepPlanAce(
     if (!(Plan->AceFlags & INHERIT_ONLY_ACE))
     {
         RtlMapGenericMask(&Plan->AccessMask, GenericMapping);
-        if (Ace->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE)
+        if (Ace->AceType == SYSTEM_AUDIT_ACE_TYPE)
+            Plan->AccessMask &= GenericMapping->GenericAll | ACCESS_SYSTEM_SECURITY;
+        else if (Ace->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE)
             Plan->AccessMask &= GenericMapping->GenericAll;
     }
 
