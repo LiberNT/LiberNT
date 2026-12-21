@@ -63,6 +63,7 @@ struct connection
 #ifdef __LIBERNT__
     IsolationLevelEnum        isolation;
     LONG                      attributes;
+    ULONG                     transaction_level;
     Errors                    *errors;
 #endif
     IUnknown                 *session;
@@ -102,6 +103,52 @@ static ULONG WINAPI connection_AddRef( _Connection *iface )
     return InterlockedIncrement( &connection->refs );
 }
 
+#ifdef __LIBERNT__
+enum { adXactCommitRetaining = 0x20000, adXactAbortRetaining = 0x40000 };
+
+static HRESULT connection_get_transaction( struct connection *connection, ITransactionLocal **transaction )
+{
+    HRESULT hr;
+
+    if (connection->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (!connection->session) return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
+
+    hr = IUnknown_QueryInterface( connection->session, &IID_ITransactionLocal, (void **)transaction );
+    if (hr == E_NOINTERFACE) return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
+    return hr;
+}
+#endif
+
+static void connection_disconnect( struct connection *connection )
+{
+#ifdef __LIBERNT__
+    ITransactionLocal *transaction;
+
+    if (connection->transaction_level && SUCCEEDED(connection_get_transaction( connection, &transaction )))
+    {
+        while (connection->transaction_level &&
+               SUCCEEDED(ITransactionLocal_Abort( transaction, NULL, FALSE, FALSE )))
+            --connection->transaction_level;
+        ITransactionLocal_Release( transaction );
+    }
+    connection->transaction_level = 0;
+#endif
+    if (connection->session)
+    {
+        IUnknown_Release( connection->session );
+        connection->session = NULL;
+    }
+    if (connection->dso)
+    {
+        if (connection->dso_initialized)
+            IDBInitialize_Uninitialize( connection->dso );
+        IDBInitialize_Release( connection->dso );
+        connection->dso = NULL;
+    }
+
+    connection->state = adStateClosed;
+}
+
 static ULONG WINAPI connection_Release( _Connection *iface )
 {
     struct connection *connection = impl_from_Connection( iface );
@@ -115,7 +162,7 @@ static ULONG WINAPI connection_Release( _Connection *iface )
             if (connection->cp_connev.sinks[i])
                 IUnknown_Release( connection->cp_connev.sinks[i] );
         }
-        _Connection_Close( iface );
+        connection_disconnect( connection );
 #ifdef __LIBERNT__
         if (connection->errors) Errors_Release( connection->errors );
 #endif
@@ -301,21 +348,10 @@ static HRESULT WINAPI connection_Close( _Connection *iface )
     TRACE( "%p\n", connection );
 
     if (connection->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
-
-    if (connection->session)
-    {
-        IUnknown_Release( connection->session );
-        connection->session = NULL;
-    }
-    if (connection->dso)
-    {
-        if (connection->dso_initialized)
-            IDBInitialize_Uninitialize( connection->dso );
-        IDBInitialize_Release( connection->dso );
-        connection->dso = NULL;
-    }
-
-    connection->state = adStateClosed;
+#ifdef __LIBERNT__
+    if (connection->transaction_level) return MAKE_ADO_HRESULT( adErrInTransaction );
+#endif
+    connection_disconnect( connection );
     return S_OK;
 }
 
@@ -399,32 +435,85 @@ static HRESULT WINAPI connection_Execute( _Connection *iface, BSTR command, VARI
     return hr;
 }
 
+#ifdef __LIBERNT__
 static HRESULT WINAPI connection_BeginTrans( _Connection *iface, LONG *transaction_level )
 {
-#ifdef __LIBERNT__
-    if (impl_from_Connection(iface)->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
-#endif
+    struct connection *connection = impl_from_Connection( iface );
+    ITransactionLocal *transaction;
+    ULONG level = 0;
+    HRESULT hr;
+
+    if (!transaction_level) return E_POINTER;
+    *transaction_level = 0;
+    hr = connection_get_transaction( connection, &transaction );
+    if (FAILED(hr)) return hr;
+
+    SetErrorInfo( 0, NULL );
+    hr = ITransactionLocal_StartTransaction( transaction, connection->isolation, 0, NULL, &level );
+    if (SUCCEEDED(hr))
+    {
+        *transaction_level = level;
+        connection->transaction_level = level;
+    }
+    else hr = connection_capture_error( connection, hr );
+    ITransactionLocal_Release( transaction );
+    return hr;
+}
+
+static HRESULT connection_finish_transaction( struct connection *connection, BOOL commit )
+{
+    ITransactionLocal *transaction;
+    BOOL retaining;
+    HRESULT hr = connection_get_transaction( connection, &transaction );
+
+    if (FAILED(hr)) return hr;
+
+    SetErrorInfo( 0, NULL );
+    if (commit)
+    {
+        retaining = !!(connection->attributes & adXactCommitRetaining);
+        hr = ITransactionLocal_Commit( transaction, retaining, 0, 0 );
+    }
+    else
+    {
+        retaining = !!(connection->attributes & adXactAbortRetaining);
+        hr = ITransactionLocal_Abort( transaction, NULL, retaining, FALSE );
+    }
+
+    if (FAILED(hr)) hr = connection_capture_error( connection, hr );
+    else if (!retaining && connection->transaction_level) --connection->transaction_level;
+    ITransactionLocal_Release( transaction );
+    return hr;
+}
+
+static HRESULT WINAPI connection_CommitTrans( _Connection *iface )
+{
+    return connection_finish_transaction( impl_from_Connection(iface), TRUE );
+}
+
+static HRESULT WINAPI connection_RollbackTrans( _Connection *iface )
+{
+    return connection_finish_transaction( impl_from_Connection(iface), FALSE );
+}
+#else
+static HRESULT WINAPI connection_BeginTrans( _Connection *iface, LONG *transaction_level )
+{
     FIXME( "%p, %p\n", iface, transaction_level );
     return E_NOTIMPL;
 }
 
 static HRESULT WINAPI connection_CommitTrans( _Connection *iface )
 {
-#ifdef __LIBERNT__
-    if (impl_from_Connection(iface)->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
-#endif
     FIXME( "%p\n", iface );
     return E_NOTIMPL;
 }
 
 static HRESULT WINAPI connection_RollbackTrans( _Connection *iface )
 {
-#ifdef __LIBERNT__
-    if (impl_from_Connection(iface)->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
-#endif
     FIXME( "%p\n", iface );
     return E_NOTIMPL;
 }
+#endif
 
 static HRESULT WINAPI connection_Open( _Connection *iface, BSTR connect_str, BSTR userid, BSTR password,
                                        LONG options )
@@ -562,8 +651,6 @@ static HRESULT WINAPI connection_get_Attributes( _Connection *iface, LONG *attr 
 
 static HRESULT WINAPI connection_put_Attributes( _Connection *iface, LONG attr )
 {
-    /* XactAttributeEnum from the Windows SDK msado15_Backcompat.idl. */
-    enum { adXactCommitRetaining = 0x20000, adXactAbortRetaining = 0x40000 };
     struct connection *connection = impl_from_Connection( iface );
 
     connection->attributes = attr & (adXactCommitRetaining | adXactAbortRetaining);

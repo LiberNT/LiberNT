@@ -14,6 +14,8 @@
 #define ADO_E_ITEM_NOT_FOUND ((HRESULT)0x800a0cc1)
 #define ADO_E_OBJECT_CLOSED ((HRESULT)0x800a0e78)
 #define ADO_E_PROVIDER_NOT_FOUND ((HRESULT)0x800a0e7a)
+#define ADO_E_FEATURE_NOT_AVAILABLE ((HRESULT)0x800a0cb3)
+#define ADO_E_IN_TRANSACTION ((HRESULT)0x800a0cae)
 #define OLEDB_E_ERRORS_IN_COMMAND ((HRESULT)0x80040e14)
 #define OLEDB_S_ERROR_OCCURRED ((HRESULT)0x00040eda)
 
@@ -24,7 +26,7 @@ Invoke(IDispatch *Object, PWSTR Name, WORD Flags, VARIANT *Args, UINT Count, VAR
 {
     DISPPARAMS Params = {Args, NULL, Count, 0};
     EXCEPINFO Excep = {0};
-    DISPID Id;
+    DISPID Id, Put = DISPID_PROPERTYPUT;
     HRESULT hr;
 
     hr = IDispatch_GetIDsOfNames(Object, &IID_NULL, &Name, 1, LOCALE_USER_DEFAULT, &Id);
@@ -32,6 +34,11 @@ Invoke(IDispatch *Object, PWSTR Name, WORD Flags, VARIANT *Args, UINT Count, VAR
     if (FAILED(hr))
         return hr;
 
+    if (Flags == DISPATCH_PROPERTYPUT)
+    {
+        Params.cNamedArgs = 1;
+        Params.rgdispidNamedArgs = &Put;
+    }
     hr = IDispatch_Invoke(Object, Id, &IID_NULL, LOCALE_USER_DEFAULT, Flags, &Params, Value, &Excep, NULL);
     ok(hr == (FAILED(Expected) ? DISP_E_EXCEPTION : Expected), "%s returned %#lx\n", wine_dbgstr_w(Name), hr);
     if (FAILED(Expected) && hr == DISP_E_EXCEPTION)
@@ -303,6 +310,10 @@ static IDBCreateCommand MockCreateCommand;
 static IGetDataSource MockGetSource;
 static IPersist MockPersist;
 static ISupportErrorInfo MockSupport;
+static ITransactionLocal MockTransaction;
+static BOOL EnableMockTransactions;
+static ULONG MockTransactionLevel;
+static ISOLEVEL MockIsolation;
 
 static HRESULT mock_qi(REFIID iid, void **out)
 {
@@ -314,6 +325,8 @@ static HRESULT mock_qi(REFIID iid, void **out)
     else if (IsEqualIID(iid, &IID_IGetDataSource)) *out = &MockGetSource;
     else if (IsEqualIID(iid, &IID_IPersist)) *out = &MockPersist;
     else if (IsEqualIID(iid, &IID_ISupportErrorInfo)) *out = &MockSupport;
+    else if (EnableMockTransactions && (IsEqualIID(iid, &IID_ITransactionLocal) || IsEqualIID(iid, &IID_ITransaction)))
+        *out = &MockTransaction;
     else return E_NOINTERFACE;
     return S_OK;
 }
@@ -339,6 +352,7 @@ MOCK_IUNKNOWN(cmd, IDBCreateCommand)
 MOCK_IUNKNOWN(source, IGetDataSource)
 MOCK_IUNKNOWN(persist, IPersist)
 MOCK_IUNKNOWN(support, ISupportErrorInfo)
+MOCK_IUNKNOWN(transaction, ITransactionLocal)
 
 static HRESULT WINAPI init_noop(IDBInitialize *iface)
 {
@@ -591,6 +605,53 @@ static HRESULT WINAPI support_check(ISupportErrorInfo *iface, REFIID iid)
     return IsEqualIID(iid, &IID_IOpenRowset) || IsEqualIID(iid, &IID_IDBCreateCommand) ? S_OK : S_FALSE;
 }
 
+static HRESULT WINAPI transaction_commit(ITransactionLocal *iface, BOOL retaining, DWORD tc, DWORD rm)
+{
+    ok(!tc && !rm, "Unexpected commit flags %#lx, %#lx\n", tc, rm);
+    if (!MockTransactionLevel) return XACT_E_NOTRANSACTION;
+    if (!retaining) --MockTransactionLevel;
+    return S_OK;
+}
+
+static HRESULT WINAPI transaction_abort(ITransactionLocal *iface, BOID *reason, BOOL retaining, BOOL async)
+{
+    ok(!reason && !async, "Unexpected abort reason %p or async flag %d\n", reason, async);
+    if (!MockTransactionLevel) return XACT_E_NOTRANSACTION;
+    if (!retaining) --MockTransactionLevel;
+    return S_OK;
+}
+
+static HRESULT WINAPI transaction_info(ITransactionLocal *iface, XACTTRANSINFO *info)
+{
+    if (!MockTransactionLevel) return XACT_E_NOTRANSACTION;
+    ZeroMemory(info, sizeof(*info));
+    info->isoLevel = MockIsolation;
+    return S_OK;
+}
+
+static HRESULT WINAPI transaction_options(ITransactionLocal *iface, ITransactionOptions **options)
+{
+    *options = NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI transaction_start(ITransactionLocal *iface, ISOLEVEL isolation, ULONG flags,
+                                        ITransactionOptions *options, ULONG *level)
+{
+    ok(!flags && !options, "Unexpected transaction flags %#lx or options %p\n", flags, options);
+    MockIsolation = isolation;
+    ++MockTransactionLevel;
+    if (level) *level = MockTransactionLevel;
+    return S_OK;
+}
+
+static ITransactionLocalVtbl transaction_vtbl =
+{
+    transaction_qi, transaction_addref, transaction_release, transaction_commit, transaction_abort,
+    transaction_info, transaction_options, transaction_start
+};
+static ITransactionLocal MockTransaction = {&transaction_vtbl};
+
 static IDBInitializeVtbl init_vtbl = {init_qi, init_addref, init_release, init_noop, init_noop};
 static IDBPropertiesVtbl props_vtbl = {props_qi, props_addref, props_release, props_get, props_info, props_set};
 static IOpenRowsetVtbl rowset_vtbl = {rowset_qi, rowset_addref, rowset_release, rowset_open};
@@ -605,6 +666,32 @@ static IDBCreateCommand MockCreateCommand = {&cmd_vtbl};
 static IGetDataSource MockGetSource = {&source_vtbl};
 static IPersist MockPersist = {&persist_vtbl};
 static ISupportErrorInfo MockSupport = {&support_vtbl};
+
+static IDispatch *
+NewProviderConnection(void)
+{
+    IDispatch *Connection = NewConnection();
+    ProbeConstruction *Construction;
+    HRESULT hr;
+
+    if (!Connection)
+        return NULL;
+
+    hr = IDispatch_QueryInterface(Connection, &IID_ProbeConstruction, (void **)&Construction);
+    ok(hr == S_OK, "Connection construction returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = Construction->lpVtbl->Wrap(Construction, (IUnknown *)&MockInit, (IUnknown *)&MockRowset);
+        ok(hr == S_OK, "Wrapping the data source and session returned %#lx\n", hr);
+        Construction->lpVtbl->Release(Construction);
+    }
+    if (FAILED(hr))
+    {
+        IDispatch_Release(Connection);
+        return NULL;
+    }
+    return Connection;
+}
 
 static void
 CheckProviderText(IDispatch *Error, PWSTR Property, PCWSTR Expected)
@@ -657,23 +744,13 @@ CheckEnumeratedError(IDispatch *Errors)
 static void
 TestProviderDiagnostics(void)
 {
-    IDispatch *Connection = NewConnection(), *Errors;
-    ProbeConstruction *Construction = NULL;
+    IDispatch *Connection = NewProviderConnection(), *Errors;
     VARIANT Args[3] = {0}, Item = {0};
-    HRESULT hr;
 
     if (!Connection)
         return;
 
-    hr = IDispatch_QueryInterface(Connection, &IID_ProbeConstruction, (void **)&Construction);
-    ok(hr == S_OK, "Connection construction returned %#lx\n", hr);
-    if (SUCCEEDED(hr))
-    {
-        hr = Construction->lpVtbl->Wrap(Construction, (IUnknown *)&MockInit, (IUnknown *)&MockRowset);
-        ok(hr == S_OK, "Wrapping the data source and session returned %#lx\n", hr);
-        Construction->lpVtbl->Release(Construction);
-    }
-    Errors = SUCCEEDED(hr) ? ReadErrors(Connection) : NULL;
+    Errors = ReadErrors(Connection);
     if (Errors)
     {
         winetest_push_context("before executing");
@@ -737,8 +814,7 @@ CheckErrorLong(IDispatch *Error, PWSTR Property, LONG Expected)
 static void
 TestProviderErrorRecords(void)
 {
-    IDispatch *Connection = NewConnection(), *Errors;
-    ProbeConstruction *Construction;
+    IDispatch *Connection = NewProviderConnection(), *Errors;
     VARIANT Args[3] = {0}, Index = {0}, Item = {0};
     IEnumVARIANT *Enumerator;
     HRESULT hr;
@@ -747,15 +823,7 @@ TestProviderErrorRecords(void)
     if (!Connection)
         return;
 
-    hr = IDispatch_QueryInterface(Connection, &IID_ProbeConstruction, (void **)&Construction);
-    ok(hr == S_OK, "Connection construction returned %#lx\n", hr);
-    if (SUCCEEDED(hr))
-    {
-        hr = Construction->lpVtbl->Wrap(Construction, (IUnknown *)&MockInit, (IUnknown *)&MockRowset);
-        ok(hr == S_OK, "Wrapping the data source and session returned %#lx\n", hr);
-        Construction->lpVtbl->Release(Construction);
-    }
-    Errors = SUCCEEDED(hr) ? ReadErrors(Connection) : NULL;
+    Errors = ReadErrors(Connection);
     if (Errors)
     {
         V_VT(&Args[0]) = VT_I4;
@@ -808,6 +876,83 @@ TestProviderErrorRecords(void)
     IDispatch_Release(Connection);
 }
 
+static void
+CheckBeginTransaction(IDispatch *Connection, LONG Level, ISOLEVEL Isolation)
+{
+    VARIANT Value = {0};
+
+    Invoke(Connection, L"BeginTrans", DISPATCH_METHOD, NULL, 0, &Value, S_OK);
+    ok(V_VT(&Value) == VT_I4 && V_I4(&Value) == Level, "BeginTrans returned type %u, level %ld\n",
+       V_VT(&Value), V_I4(&Value));
+    ok(MockIsolation == Isolation, "Provider got isolation %#lx, expected %#lx\n",
+       (ULONG)MockIsolation, (ULONG)Isolation);
+    VariantClear(&Value);
+}
+
+static void
+SetTransactionProperty(IDispatch *Connection, PWSTR Property, LONG Value)
+{
+    VARIANT Arg = {0};
+
+    V_VT(&Arg) = VT_I4;
+    V_I4(&Arg) = Value;
+    Invoke(Connection, Property, DISPATCH_PROPERTYPUT, &Arg, 1, NULL, S_OK);
+}
+
+static void
+TestProviderTransactions(void)
+{
+    IDispatch *Connection, *Errors;
+
+    Connection = NewProviderConnection();
+    if (Connection)
+    {
+        Invoke(Connection, L"BeginTrans", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_FEATURE_NOT_AVAILABLE);
+        Invoke(Connection, L"CommitTrans", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_FEATURE_NOT_AVAILABLE);
+        Invoke(Connection, L"RollbackTrans", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_FEATURE_NOT_AVAILABLE);
+        IDispatch_Release(Connection);
+    }
+
+    EnableMockTransactions = TRUE;
+    MockTransactionLevel = 0;
+    Connection = NewProviderConnection();
+    if (Connection)
+    {
+        Invoke(Connection, L"CommitTrans", DISPATCH_METHOD, NULL, 0, NULL, XACT_E_NOTRANSACTION);
+        Invoke(Connection, L"RollbackTrans", DISPATCH_METHOD, NULL, 0, NULL, XACT_E_NOTRANSACTION);
+        CheckBeginTransaction(Connection, 1, ISOLATIONLEVEL_READCOMMITTED);
+        SetTransactionProperty(Connection, L"IsolationLevel", ISOLATIONLEVEL_SERIALIZABLE);
+        CheckBeginTransaction(Connection, 2, ISOLATIONLEVEL_SERIALIZABLE);
+        Invoke(Connection, L"CommitTrans", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        ok(MockTransactionLevel == 1, "Provider has level %lu after CommitTrans\n", MockTransactionLevel);
+        Invoke(Connection, L"RollbackTrans", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        ok(!MockTransactionLevel, "Provider has level %lu after RollbackTrans\n", MockTransactionLevel);
+
+        CheckBeginTransaction(Connection, 1, ISOLATIONLEVEL_SERIALIZABLE);
+        SetTransactionProperty(Connection, L"Attributes", 0x20000);
+        Invoke(Connection, L"CommitTrans", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        ok(MockTransactionLevel == 1, "CommitTrans did not retain the transaction\n");
+        Invoke(Connection, L"Close", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_IN_TRANSACTION);
+        CheckErrorLong(Connection, L"State", 1);
+
+        SetTransactionProperty(Connection, L"Attributes", 0x40000);
+        Invoke(Connection, L"RollbackTrans", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        ok(MockTransactionLevel == 1, "RollbackTrans did not retain the transaction\n");
+        SetTransactionProperty(Connection, L"Attributes", 0);
+        Invoke(Connection, L"RollbackTrans", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        ok(!MockTransactionLevel, "Provider has level %lu after the final rollback\n", MockTransactionLevel);
+        Errors = ReadErrors(Connection);
+        if (Errors)
+        {
+            CheckCount(Errors, 0);
+            IDispatch_Release(Errors);
+        }
+        Invoke(Connection, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        IDispatch_Release(Connection);
+    }
+    EnableMockTransactions = FALSE;
+}
+
 START_TEST(ConnectionErrors)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -822,5 +967,6 @@ START_TEST(ConnectionErrors)
     TestIdleCancel();
     TestProviderDiagnostics();
     TestProviderErrorRecords();
+    TestProviderTransactions();
     CoUninitialize();
 }
