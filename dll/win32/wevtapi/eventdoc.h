@@ -60,6 +60,17 @@ MatchEventFilter(
     _In_ const EVENT_FILTER *Filter,
     _In_ const EVENT_DOCUMENT *Document);
 
+DWORD
+CompileEventPath(
+    _In_ PCWSTR Text,
+    _Outptr_ PEVENT_FILTER *Path);
+
+DWORD
+SelectEventNodes(
+    _In_ const EVENT_FILTER *Path,
+    _In_ const EVENT_DOCUMENT *Document,
+    _Out_writes_to_(Document->Count, return) const EVENT_NODE **Nodes);
+
 VOID
 FreeEventFilter(
     _In_opt_ PEVENT_FILTER Filter);

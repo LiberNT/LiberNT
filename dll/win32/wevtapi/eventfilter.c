@@ -766,24 +766,31 @@ MatchValue(const TERM *Term, const EVENT_NODE *Node)
 }
 
 static BOOL
-MatchSteps(const TERM *Term, const STEP *Step, const EVENT_NODE *Nodes)
+MatchStep(const STEP *Step, const EVENT_NODE *Node, PULONG Position)
 {
     const TERM *Predicate;
+
+    if (Node->Attribute != Step->Attribute || (Step->Name != NULL && wcscmp(Node->Name, Step->Name) != 0))
+        return FALSE;
+    ++*Position;
+    for (Predicate = Step->Predicates; Predicate != NULL; Predicate = Predicate->NextPredicate)
+    {
+        if (!MatchTerm(Predicate, Node->Child, *Position))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL
+MatchSteps(const TERM *Term, const STEP *Step, const EVENT_NODE *Nodes)
+{
     ULONG Position = 0;
 
     ASSERT(Step != NULL);
 
     for (; Nodes != NULL; Nodes = Nodes->Next)
     {
-        if (Nodes->Attribute != Step->Attribute || (Step->Name != NULL && wcscmp(Nodes->Name, Step->Name) != 0))
-            continue;
-        Position++;
-        for (Predicate = Step->Predicates; Predicate != NULL; Predicate = Predicate->NextPredicate)
-        {
-            if (!MatchTerm(Predicate, Nodes->Child, Position))
-                break;
-        }
-        if (Predicate != NULL)
+        if (!MatchStep(Step, Nodes, &Position))
             continue;
         if (Step->Next != NULL ? MatchSteps(Term, Step->Next, Nodes->Child) : MatchValue(Term, Nodes))
             return TRUE;
@@ -815,4 +822,65 @@ MatchEventFilter(
     ASSERT(Filter->Term != NULL);
 
     return MatchTerm(Filter->Term, Document->Root, 0);
+}
+
+DWORD
+CompileEventPath(
+    _In_ PCWSTR Text,
+    _Outptr_ PEVENT_FILTER *Path)
+{
+    const TERM *Predicate;
+    const STEP *Step;
+    BOOL Valid;
+    DWORD Error;
+
+    if (*Text == UNICODE_NULL)
+        return ERROR_INVALID_PARAMETER;
+    Error = CompileEventFilter(*Text == L'/' ? Text + 1 : Text, Path);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    Valid = (*Path)->Term->Kind == TermPath && (*Path)->Term->Compare == CompareNone;
+    for (Step = Valid ? (*Path)->Term->Steps : NULL; Step != NULL; Step = Step->Next)
+    {
+        for (Predicate = Step->Predicates; Predicate != NULL; Predicate = Predicate->NextPredicate)
+        {
+            Valid = Valid && Predicate->Kind == TermPath && Predicate->Compare == CompareEqual &&
+                    Predicate->Steps->Attribute && Predicate->Literal.Text != NULL;
+        }
+    }
+    if (Valid)
+        return ERROR_SUCCESS;
+    FreeEventFilter(*Path);
+    *Path = NULL;
+    return ERROR_EVT_INVALID_QUERY;
+}
+
+static DWORD
+SelectSteps(const STEP *Step, const EVENT_NODE *Node, const EVENT_NODE **Nodes)
+{
+    ULONG Position = 0;
+    DWORD Count = 0;
+
+    for (; Node != NULL; Node = Node->Next)
+    {
+        if (!MatchStep(Step, Node, &Position))
+            continue;
+        if (Step->Next != NULL)
+            Count += SelectSteps(Step->Next, Node->Child, Nodes + Count);
+        else
+            Nodes[Count++] = Node;
+    }
+    return Count;
+}
+
+DWORD
+SelectEventNodes(
+    _In_ const EVENT_FILTER *Path,
+    _In_ const EVENT_DOCUMENT *Document,
+    _Out_writes_to_(Document->Count, return) const EVENT_NODE **Nodes)
+{
+    DWORD Count = SelectSteps(Path->Term->Steps, Document->Root, Nodes);
+
+    ASSERT(Count <= Document->Count);
+    return Count;
 }
