@@ -30,6 +30,9 @@
 #include "msado15_backcompat.h"
 
 #include "wine/debug.h"
+#ifdef __LIBERNT__
+#include "wine/list.h"
+#endif
 
 #include "msado15_private.h"
 
@@ -63,6 +66,7 @@ struct connection
 #ifdef __LIBERNT__
     IsolationLevelEnum        isolation;
     LONG                      attributes;
+    struct list               commands;
 #endif
     IUnknown                 *session;
     BOOL                      dso_initialized;
@@ -305,6 +309,11 @@ static HRESULT WINAPI connection_Close( _Connection *iface )
 
     if (connection->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
 
+#ifdef __LIBERNT__
+    connection->state = adStateClosed;
+    while (!list_empty(&connection->commands))
+        command_disconnect(list_head(&connection->commands));
+#endif
     if (connection->session)
     {
         IUnknown_Release( connection->session );
@@ -318,7 +327,9 @@ static HRESULT WINAPI connection_Close( _Connection *iface )
         connection->dso = NULL;
     }
 
+#ifndef __LIBERNT__
     connection->state = adStateClosed;
+#endif
     return S_OK;
 }
 
@@ -1158,6 +1169,7 @@ HRESULT Connection_create( void **obj )
     connection->location = adUseServer;
 #ifdef __LIBERNT__
     connection->isolation = adXactReadCommitted;
+    list_init(&connection->commands);
 #endif
     connection->session = NULL;
     connection->dso = NULL;
@@ -1172,3 +1184,11 @@ HRESULT Connection_create( void **obj )
     TRACE( "returning iface %p\n", *obj );
     return S_OK;
 }
+
+#ifdef __LIBERNT__
+void connection_add_command( _Connection *iface, struct list *entry )
+{
+    if (iface->lpVtbl == &connection_vtbl)
+        list_add_tail(&impl_from_Connection(iface)->commands, entry);
+}
+#endif

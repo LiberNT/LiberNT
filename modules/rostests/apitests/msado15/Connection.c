@@ -662,15 +662,73 @@ CheckCommandProvider(IDispatch *Connection)
     EnableCommandProvider = FALSE;
 }
 
+static HRESULT
+CloseProbeConnection(IDispatch *Connection)
+{
+    PWSTR Name = L"Close";
+    DISPPARAMS Params = {0};
+    DISPID Id;
+    HRESULT hr;
+
+    hr = IDispatch_GetIDsOfNames(Connection, &IID_NULL, &Name, 1, LOCALE_USER_DEFAULT, &Id);
+    ok(hr == S_OK, "Finding Close returned %#lx\n", hr);
+    if (FAILED(hr))
+        return hr;
+    hr = IDispatch_Invoke(Connection, Id, &IID_NULL, LOCALE_USER_DEFAULT,
+                          DISPATCH_METHOD, &Params, NULL, NULL, NULL);
+    ok(hr == S_OK, "Closing the connection returned %#lx\n", hr);
+    return hr;
+}
+
+static void
+CheckCommandProviderClose(IDispatch *Connection, ProbeConstruction *Construction)
+{
+    IDispatch *Commands[2] = {0};
+    HRESULT hr;
+    UINT i;
+
+    EnableCommandProvider = TRUE;
+    for (i = 0; i < ARRAY_SIZE(Commands); ++i)
+    {
+        hr = CoCreateInstance(&CLSID_Command, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Commands[i]);
+        ok(hr == S_OK, "Creating command %u returned %#lx\n", i, hr);
+        if (Commands[i])
+            CheckCommandConnection(Commands[i], DISPATCH_PROPERTYPUTREF, Connection, NULL, S_OK);
+    }
+    if (SUCCEEDED(CloseProbeConnection(Connection)))
+    {
+        ok(!ProviderCommandRefs, "Closing the connection left %ld provider references\n", ProviderCommandRefs);
+        for (i = 0; i < ARRAY_SIZE(Commands); ++i)
+        {
+            if (Commands[i])
+                CheckCommandConnection(Commands[i], DISPATCH_PROPERTYGET, NULL, NULL, S_OK);
+        }
+        hr = Construction->lpVtbl->Wrap(Construction, (IUnknown *)&MockInit, (IUnknown *)&MockRowset);
+        ok(hr == S_OK, "Reopening the connection returned %#lx\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            for (i = 0; i < ARRAY_SIZE(Commands); ++i)
+            {
+                if (Commands[i])
+                    CheckCommandConnection(Commands[i], DISPATCH_PROPERTYGET, NULL, NULL, S_OK);
+            }
+            CloseProbeConnection(Connection);
+        }
+    }
+    for (i = 0; i < ARRAY_SIZE(Commands); ++i)
+    {
+        if (Commands[i])
+            IDispatch_Release(Commands[i]);
+    }
+    EnableCommandProvider = FALSE;
+}
+
 static void
 CheckOpenConfiguration(void)
 {
     IDispatch *Connection;
     ProbeConstruction *Construction;
     LONG Timeout, Mode;
-    DISPPARAMS Params = {0};
-    DISPID Id;
-    PWSTR Close = L"Close";
     HRESULT hr;
 
     hr = CoCreateInstance(&CLSID_Connection, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Connection);
@@ -684,10 +742,12 @@ CheckOpenConfiguration(void)
     {
         hr = Construction->lpVtbl->Wrap(Construction, (IUnknown *)&MockInit, (IUnknown *)&MockRowset);
         ok(hr == S_OK, "Wrapping the local data source and session returned %#lx\n", hr);
-        Construction->lpVtbl->Release(Construction);
-    }
-    if (SUCCEEDED(hr))
-    {
+        if (FAILED(hr))
+        {
+            Construction->lpVtbl->Release(Construction);
+            IDispatch_Release(Connection);
+            return;
+        }
         CheckLong(Connection, L"State", 1);
         CheckCommandProvider(Connection);
         if (ReadLong(Connection, L"ConnectionTimeout", &Timeout) && ReadLong(Connection, L"Mode", &Mode))
@@ -697,14 +757,8 @@ CheckOpenConfiguration(void)
             SetLong(Connection, L"Mode", Mode != 1 ? 1 : 2, ADO_E_OBJECT_OPEN);
             CheckLong(Connection, L"Mode", Mode);
         }
-        hr = IDispatch_GetIDsOfNames(Connection, &IID_NULL, &Close, 1, LOCALE_USER_DEFAULT, &Id);
-        ok(hr == S_OK, "Finding Close returned %#lx\n", hr);
-        if (SUCCEEDED(hr))
-        {
-            hr = IDispatch_Invoke(Connection, Id, &IID_NULL, LOCALE_USER_DEFAULT,
-                                  DISPATCH_METHOD, &Params, NULL, NULL, NULL);
-            ok(hr == S_OK, "Closing the connection returned %#lx\n", hr);
-        }
+        CheckCommandProviderClose(Connection, Construction);
+        Construction->lpVtbl->Release(Construction);
         CheckLong(Connection, L"State", 0);
         SetLong(Connection, L"ConnectionTimeout", 11, S_OK);
         CheckLong(Connection, L"ConnectionTimeout", 11);

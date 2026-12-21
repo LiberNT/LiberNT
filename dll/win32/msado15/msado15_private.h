@@ -26,6 +26,13 @@ HRESULT Connection_create( void ** );
 HRESULT Recordset_create( void ** );
 HRESULT Stream_create( void ** );
 
+#ifdef __LIBERNT__
+struct _Connection;
+struct list;
+void connection_add_command( struct _Connection *connection, struct list *entry );
+void command_disconnect( struct list *entry );
+#endif
+
 HRESULT create_client_cursor( int, const DBCOLUMNINFO *, IUnknown ** );
 HRESULT create_server_cursor( IUnknown *, IUnknown ** );
 

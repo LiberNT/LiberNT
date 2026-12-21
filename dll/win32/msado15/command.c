@@ -53,6 +53,7 @@ struct command
     BSTR             name;
     IUnknown        *stream;
     ICommand        *provider_command;
+    struct list     connection_entry;
 #endif
     _Connection     *connection;
 
@@ -313,10 +314,19 @@ static void command_bind_provider( struct command *command, _Connection *connect
     _Connection *previous_connection = command->connection;
     ICommand *previous_provider = command->provider_command;
 
+    list_remove(&command->connection_entry);
+    list_init(&command->connection_entry);
     command->connection = connection;
     command->provider_command = provider;
+    if (connection) connection_add_command(connection, &command->connection_entry);
     if (previous_provider) ICommand_Release(previous_provider);
     if (previous_connection) _Connection_Release(previous_connection);
+}
+
+void command_disconnect( struct list *entry )
+{
+    struct command *command = LIST_ENTRY(entry, struct command, connection_entry);
+    command_bind_provider(command, NULL, NULL);
 }
 #endif
 
@@ -476,7 +486,16 @@ static HRESULT WINAPI command_putref_ActiveConnection( _Command *iface, _Connect
         if (!(state & adStateOpen)) return MAKE_ADO_HRESULT(adErrInvalidConnection);
         hr = command_create_provider( connection, &provider );
         if (FAILED(hr)) connection = NULL;
-        else _Connection_AddRef(connection);
+        else
+        {
+            hr = _Connection_get_State(connection, &state);
+            if (FAILED(hr) || !(state & adStateOpen))
+            {
+                ICommand_Release(provider);
+                return FAILED(hr) ? hr : MAKE_ADO_HRESULT(adErrInvalidConnection);
+            }
+            _Connection_AddRef(connection);
+        }
     }
     command_bind_provider(command, connection, provider);
     return hr;
@@ -1306,6 +1325,7 @@ HRESULT Command_create( void **obj )
     command->name = NULL;
     command->stream = NULL;
     command->provider_command = NULL;
+    list_init(&command->connection_entry);
 #endif
     command->connection = NULL;
     list_init(&command->parameters);
