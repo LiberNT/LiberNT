@@ -25,6 +25,7 @@ list(APPEND SOURCE
     startup_command_line.c
     startup_argv_config.c
     startup_environment.c
+    lowio_create.c
     string_token.c
     wstring_token.c
     wstring_token_legacy.c
