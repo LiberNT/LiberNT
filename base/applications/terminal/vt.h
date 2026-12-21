@@ -119,7 +119,6 @@ public:
     bool ApplicationCursorKeys() const { return m_AppCursorKeys; }
     bool ApplicationKeypad() const { return m_AppKeypad; }
     bool BracketedPaste() const { return m_BracketedPaste; }
-    bool Win32InputMode() const { return m_Win32Input; }
     bool ReverseVideo() const { return m_ReverseVideo; }
     bool AlternateScreen() const { return m_Alternate; }
     int MouseMode() const { return m_MouseMode; }
@@ -241,7 +240,6 @@ private:
     bool m_AppCursorKeys = false;
     bool m_AppKeypad = false;
     bool m_BracketedPaste = false;
-    bool m_Win32Input = false;
     bool m_ReverseVideo = false;
     int m_MouseMode = 0;
     bool m_SgrMouse = false;

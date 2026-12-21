@@ -201,8 +201,6 @@ static const struct
     { "ICU.x86", 93 },
     { "LLVMpipe.amd64", 499 },
     { "LLVMpipe.arm64", 565 },
-    { "PowerShell.x64", 514 },
-    { "PowerShell.x86", 487 },
     { "WineMono.x86", 394 },
 };
 
@@ -322,94 +320,6 @@ CheckDotNetChoice(void)
     }
 }
 
-static void
-CopyValue(const char *Value, char *Text, size_t Size)
-{
-    size_t Length;
-
-    snprintf(Text, Size, "%s", Value ? Value : "");
-    Length = strlen(Text);
-    while (Length && (Text[Length - 1] == '"' || isspace((unsigned char)Text[Length - 1])))
-        Text[--Length] = '\0';
-}
-
-static int
-ListOffers(int Apps, const char *Section)
-{
-    int Index;
-
-    for (Index = Apps + 1; Index < LineCount && Lines[Index][0] != '['; Index++)
-    {
-        if (strcmp(Lines[Index], Section) == 0)
-            return 1;
-    }
-    return 0;
-}
-
-/* Setup leaves out a component whose requirement is not in the same list */
-static void
-CheckRequirements(void)
-{
-    char Required[MAX_LINE];
-    int Index, Entry;
-
-    for (Index = 0; Index < LineCount; Index++)
-    {
-        if (strncmp(Lines[Index], "[Apps.", 6) != 0)
-            continue;
-        for (Entry = Index + 1; Entry < LineCount && Lines[Entry][0] != '['; Entry++)
-        {
-            int Section = Lines[Entry][0] ? FindSection(Lines[Entry]) : -1;
-
-            if (Section < 0 || !SectionHasKey(Section, "Requires"))
-                continue;
-            CopyValue(SectionValue(Section, "Requires"), Required, sizeof(Required));
-            if (!Required[0] || strcmp(Required, Lines[Entry]) == 0 || !ListOffers(Index, Required) ||
-                FindSection(Required) < 0)
-            {
-                printf("%s: %s requires %s, which the list does not offer\n", Lines[Index], Lines[Entry], Required);
-                Failures++;
-            }
-        }
-    }
-}
-
-/* PowerShell 7 is a .NET program: it needs the ICU of its own architecture, and its MSI checks for the WinRM plugin
- * of Windows PowerShell, which LiberNT does not have */
-static void
-CheckPowerShell(const char *Architecture, const char *Component, const char *Icu, const char *Msi)
-{
-    char Value[MAX_LINE], Url[MAX_LINE];
-    int Apps = FindSection(Architecture);
-    int Section = FindSection(Component);
-
-    snprintf(Url, sizeof(Url), "https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/%s", Msi);
-    if (Apps < 0 || Section < 0 || !ListOffers(Apps, Component) || !ListOffers(Apps, Icu))
-    {
-        printf("%s: does not offer %s with %s\n", Architecture, Component, Icu);
-        Failures++;
-        return;
-    }
-    CopyValue(SectionValue(Section, "Requires"), Value, sizeof(Value));
-    if (strcmp(Value, Icu) != 0)
-    {
-        printf("%s: requires %s instead of %s\n", Component, Value, Icu);
-        Failures++;
-    }
-    CopyValue(SectionValue(Section, "Arguments"), Value, sizeof(Value));
-    if (!strstr(Value, "PWRSHPLUGIN_VERSION=") || !strstr(Value, "USE_MU=0") || !strstr(Value, "ENABLE_MU=0"))
-    {
-        printf("%s: wrong installer properties %s\n", Component, Value);
-        Failures++;
-    }
-    if (!FieldEquals(Section, "Type", "msi") || !FieldEquals(Section, "File", Msi) || !FieldEquals(Section, "Url", Url) ||
-        !FieldEquals(Section, "Detect", "%16422%\\PowerShell\\7\\pwsh.exe") || !ParseSpace(SectionValue(Section, "Space")))
-    {
-        printf("%s: missing or incorrect PowerShell installer\n", Component);
-        Failures++;
-    }
-}
-
 int
 main(int argc, char **argv)
 {
@@ -462,10 +372,6 @@ main(int argc, char **argv)
     CheckSoftwareGraphicsPackage();
     CheckPackageSpace();
     CheckDotNetChoice();
-    CheckRequirements();
-    CheckPowerShell("Apps.amd64", "PowerShell.x64", "ICU.amd64", "PowerShell-7.6.11-win-x64.msi");
-    CheckPowerShell("Apps.arm64", "PowerShell.arm64", "ICU.arm64", "PowerShell-7.6.11-win-arm64.msi");
-    CheckPowerShell("Apps.x86", "PowerShell.x86", "ICU.x86", "PowerShell-7.6.11-win-x86.msi");
     CheckWebView2("Apps.amd64", "WebView2.x64", "MicrosoftEdgeWebView2RuntimeInstallerX64.exe", "https://go.microsoft.com/fwlink/?linkid=2124701");
     CheckWebView2("Apps.x86", "WebView2.x86", "MicrosoftEdgeWebView2RuntimeInstallerX86.exe", "https://go.microsoft.com/fwlink/?linkid=2099617");
     CheckWebView2("Apps.arm64", "WebView2.arm64", "MicrosoftEdgeWebView2RuntimeInstallerARM64.exe", "https://go.microsoft.com/fwlink/?linkid=2099616");

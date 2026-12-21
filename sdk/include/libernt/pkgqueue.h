@@ -31,11 +31,8 @@ typedef enum _PKGQ_STATE
 
 #define PKGQ_DOWNLOAD_SLOTS 2
 
-#define PKGQ_NO_REQUIREMENT ((ULONG)-1)
-
 /* Scheduler state. Downloads start in list order, PKGQ_DOWNLOAD_SLOTS at a time; installs run one at a time,
- * downloaded items in the order their downloads ended, items marked PKGQ_ITEM_INSTALL_LAST last.
- * An item that requires another installs only once that one is installed, failed or cancelled. */
+ * downloaded items in the order their downloads ended, items marked PKGQ_ITEM_INSTALL_LAST last. */
 typedef struct _PKGQ_CORE
 {
     ULONG Count;
@@ -47,7 +44,6 @@ typedef struct _PKGQ_CORE
     const ULONG *Flags;
     PKGQ_STATE *States;
     PULONG Ready;
-    PULONG Requires;
 } PKGQ_CORE, *PPKGQ_CORE;
 
 VOID
@@ -56,14 +52,7 @@ PkgqCoreInit(
     _In_ ULONG Count,
     _In_reads_opt_(Count) const ULONG *Flags,
     _Out_writes_(Count) PKGQ_STATE *States,
-    _Out_writes_(Count) PULONG ReadyStorage,
-    _Out_writes_opt_(Count) PULONG RequiresStorage);
-
-BOOLEAN
-PkgqCoreRequire(
-    _Inout_ PPKGQ_CORE Core,
-    _In_ ULONG Index,
-    _In_ ULONG Required);
+    _Out_writes_(Count) PULONG ReadyStorage);
 
 BOOLEAN
 PkgqCoreNextDownload(
@@ -118,13 +107,6 @@ PkgqCreate(
     _In_ ULONG Count,
     _In_reads_opt_(Count) const ULONG *Flags,
     _In_ const PKGQ_CALLBACKS *Callbacks);
-
-/* Before PkgqRun; the Install callback of Index decides what the outcome of Required means for it. */
-BOOLEAN
-PkgqRequire(
-    _Inout_ PPKGQ_QUEUE Queue,
-    _In_ ULONG Index,
-    _In_ ULONG Required);
 
 /* Runs the queue to its end on the calling thread, with PKGQ_DOWNLOAD_SLOTS download threads beside it. */
 DWORD
