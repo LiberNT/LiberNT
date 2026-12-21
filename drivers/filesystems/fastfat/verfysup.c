@@ -786,10 +786,6 @@ Return Value:
         return;
     }
 
-    //
-    //  If we couldn't get pool, oh well....
-    //
-
     Packet = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(CLEAN_AND_DIRTY_VOLUME_PACKET), ' taF');
 
     if ( Packet ) {
@@ -803,6 +799,20 @@ Return Value:
 #pragma prefast( suppress:28159, "prefast indicates this is an obsolete API, but it is ok for fastfat to keep using it" )
 #endif
         ExQueueWorkItem( &Packet->Item, CriticalWorkQueue );
+
+    } else if (!FatData.ShutdownStarted &&
+               FlagOn( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY ) &&
+               !FlagOn( Vcb->VcbState, VCB_STATE_FLAG_SHUTDOWN )) {
+
+        //
+        //  The work packet could not be allocated.  The timer is already
+        //  consumed, so without rearming it the volume would keep its dirty
+        //  state with no worker queued and no timer pending.  Rearm it the
+        //  same way the still-dirty-data case above does, as long as the
+        //  volume still needs the cleaning pass.
+        //
+
+        FatRetryCleanVolume( Vcb );
     }
 
     return;

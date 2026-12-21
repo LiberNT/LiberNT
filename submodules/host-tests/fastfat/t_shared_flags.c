@@ -59,10 +59,23 @@ int main(void)
     Vcb.Vpb = &Mounted;
     Vcb.VcbState = PendingState;
 
-    HostAtomicWatch((PVOID)&Vcb.VcbState);
+    KeInitializeTimer(&Vcb.CleanVolumeTimer);
+    KeInitializeDpc(&Vcb.CleanVolumeDpc, FatCleanVolumeDpc, &Vcb);
+    HostPoolFailAfter = 0;
     HostIrql = DISPATCH_LEVEL;
     FatCleanVolumeDpc(&Vcb.CleanVolumeDpc, &Vcb, NULL, NULL);
     HostIrql = PASSIVE_LEVEL;
+    HOST_CHECK(HostPoolFailAfter == -1);
+    HOST_CHECK(HostQueuedWorkItems() == 0);
+    HOST_CHECK(Vcb.VcbState == PendingState);
+    HOST_CHECK(HostTimerSet(&Vcb.CleanVolumeTimer));
+
+    HostAtomicWatch((PVOID)&Vcb.VcbState);
+    if (HostTimerSet(&Vcb.CleanVolumeTimer))
+    {
+        HostExpireTimer(&Vcb.CleanVolumeTimer);
+        HostRunDpc(&Vcb.CleanVolumeDpc);
+    }
     Check("queuing cleanup before the flush completes", Vcb.VcbState, PendingState);
     HOST_CHECK_MSG(HostQueuedWorkItems() == 1, "the clean-volume DPC queued %u work items", (unsigned)HostQueuedWorkItems());
 
