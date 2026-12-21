@@ -832,8 +832,10 @@ static HRESULT WINAPI command_put_Name( _Command *iface, BSTR name )
 
 static HRESULT WINAPI command_get_State( _Command *iface, LONG *state )
 {
-    FIXME( "%p, %p\n", iface, state );
-    return E_NOTIMPL;
+    TRACE( "%p, %p\n", iface, state );
+
+    *state = adStateClosed;
+    return S_OK;
 }
 
 static HRESULT WINAPI command_Cancel( _Command *iface )

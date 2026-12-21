@@ -126,6 +126,7 @@ START_TEST(Command)
     ok(hr == S_OK, "Creating a Command returned %#lx\n", hr);
     if (SUCCEEDED(hr))
     {
+        CheckLong(Command, L"State", 0);
         TestTimeout(Command);
         TestBoolean(Command, L"Prepared");
         TestBoolean(Command, L"NamedParameters");
