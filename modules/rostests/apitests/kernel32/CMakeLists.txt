@@ -243,6 +243,7 @@ list(APPEND SOURCE
     PseudoConsoleDuplexPipe.c
     PseudoConsoleLifetime.c
     PseudoConsoleNamedPipe.c
+    PseudoConsoleTitle.c
     PseudoConsoleVtInput.c
     PseudoConsoleVtOutput.c
     PssSnapshot.c

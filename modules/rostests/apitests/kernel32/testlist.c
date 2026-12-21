@@ -228,6 +228,7 @@ extern void func_PseudoConsoleCtrlC(void);
 extern void func_PseudoConsoleDuplexPipe(void);
 extern void func_PseudoConsoleLifetime(void);
 extern void func_PseudoConsoleNamedPipe(void);
+extern void func_PseudoConsoleTitle(void);
 extern void func_PseudoConsoleVtInput(void);
 extern void func_PseudoConsoleVtOutput(void);
 extern void func_PssSnapshot(void);
@@ -573,6 +574,7 @@ const struct test winetest_testlist[] =
     { "PseudoConsoleDuplexPipe",     func_PseudoConsoleDuplexPipe },
     { "PseudoConsoleLifetime",       func_PseudoConsoleLifetime },
     { "PseudoConsoleNamedPipe",      func_PseudoConsoleNamedPipe },
+    { "PseudoConsoleTitle",          func_PseudoConsoleTitle },
     { "PseudoConsoleVtInput",        func_PseudoConsoleVtInput },
     { "PseudoConsoleVtOutput",        func_PseudoConsoleVtOutput },
     { "PssSnapshot",                 func_PssSnapshot },
