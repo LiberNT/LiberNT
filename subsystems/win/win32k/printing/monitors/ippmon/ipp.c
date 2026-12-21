@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include "retry.h"
 
 #define IPP_TAG_OPERATION_ATTRIBUTES 0x01
 #define IPP_TAG_JOB_ATTRIBUTES 0x02
@@ -1037,7 +1038,7 @@ IppMonSubmitDocument(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
             }
             if (Response->StatusCode != IPP_STATUS_SERVER_ERROR_BUSY)
                 break;
-            if (Attempt >= IPPMON_BUSY_RETRY_COUNT)
+            if (Response->JobId || Attempt >= IPPMON_BUSY_RETRY_COUNT)
                 break;
 
             /* server-error-busy is a definitive rejection: no remote job
@@ -1047,7 +1048,7 @@ IppMonSubmitDocument(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
              * visible error. The exchange rewinds the document before every
              * attempt, so the bytes leaving the machine are identical. */
             IppMonFreeResponse(Response);
-            Sleep(IPPMON_BUSY_RETRY_DELAY_MS);
+            Sleep(IppMonBusyDelay(Attempt, GetTickCount() ^ GetCurrentThreadId() ^ (RequestId * 2654435761u)));
         }
     }
 
