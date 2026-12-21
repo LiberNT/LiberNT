@@ -13,6 +13,7 @@ list(APPEND SOURCE
     run.c
     setx.c
     sort.c
+    subst.c
     takeown.c
     timeout.c
     testlist.c
