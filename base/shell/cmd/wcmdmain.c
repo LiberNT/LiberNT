@@ -2171,7 +2171,11 @@ static RETURN_CODE spawn_external_full_path(const WCHAR *file, WCHAR *full_cmdli
          * (in cmd.exe) blocks the dialog.
          * So, until the above bits are solved, don't display any dialog box.
          */
+#ifdef __LIBERNT__
         sei.fMask = SEE_MASK_NO_CONSOLE | SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
+#else
+        sei.fMask = SEE_MASK_NO_CONSOLE | SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+#endif
         sei.lpFile = file;
         sei.lpParameters = args;
         sei.nShow = SW_SHOWNORMAL;
@@ -2199,6 +2203,7 @@ static RETURN_CODE run_external_full_path(const WCHAR *file, WCHAR *full_cmdline
 
     if (spawn_external_full_path(file, full_cmdline, &handle, &waitable) == NO_ERROR)
     {
+#ifdef __LIBERNT__
         BOOL wait = context || waitable;
 
         /* An existing handler can accept the document without starting a process. */
@@ -2210,6 +2215,12 @@ static RETURN_CODE run_external_full_path(const WCHAR *file, WCHAR *full_cmdline
             errorlevel = GetLastError();
         else
             errorlevel = !wait && exit_code == STILL_ACTIVE ? NO_ERROR : exit_code;
+#else
+        if (context || waitable)
+            WaitForSingleObject(handle, INFINITE);
+        GetExitCodeProcess(handle, &exit_code);
+        errorlevel = (exit_code == STILL_ACTIVE) ? NO_ERROR : exit_code;
+#endif
 
         CloseHandle(handle);
     }

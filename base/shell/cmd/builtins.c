@@ -4216,18 +4216,19 @@ RETURN_CODE WCMD_start(WCHAR *args)
     if (CreateProcessW( file, cmdline, NULL, NULL, TRUE, 0, NULL, NULL, &st, &pi ))
     {
         DWORD exit_code;
+#ifdef __LIBERNT__
         if (WaitForSingleObject(pi.hProcess, INFINITE) != WAIT_OBJECT_0 ||
             !GetExitCodeProcess(pi.hProcess, &exit_code))
             return_code = errorlevel = GetLastError();
-#ifdef __LIBERNT__
         /* Without /WAIT start.exe exits with its own status, not the program's */
         else if (wait)
             errorlevel = exit_code;
         else if (exit_code != NO_ERROR)
             return_code = errorlevel = exit_code;
 #else
-        else
-            errorlevel = exit_code;
+        WaitForSingleObject( pi.hProcess, INFINITE );
+        GetExitCodeProcess( pi.hProcess, &exit_code );
+        errorlevel = (exit_code == STILL_ACTIVE) ? NO_ERROR : exit_code;
 #endif
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
