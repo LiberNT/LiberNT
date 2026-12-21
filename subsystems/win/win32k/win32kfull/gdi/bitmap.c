@@ -714,6 +714,8 @@ NtGdiCreateCompatibleBitmap(
     PW32K_DC Dc;
     W32K_DC_KIND Kind;
     ULONG Planes, BitCount, Index;
+    ULONG DisplayBits = 0;
+    BOOLEAN DefaultBitmap;
     BOOLEAN Dib = FALSE;
 
     if (Width == 0 || Height == 0)
@@ -724,7 +726,12 @@ NtGdiCreateCompatibleBitmap(
     Kind = Dc->Kind;
     Planes = Dc->Pdev != NULL ? Dc->Pdev->GdiInfo.cPlanes : 1;
     BitCount = Dc->Pdev != NULL ? Dc->Pdev->GdiInfo.cBitsPixel : 32;
+    if (W32kDcGetDeviceCaps(Dc, TECHNOLOGY) == DT_RASDISPLAY)
+        DisplayBits = (ULONG)W32kDcGetDeviceCaps(Dc, BITSPIXEL);
     Selected = Dc->Bitmap;
+    DefaultBitmap = (Kind == W32kDcMemory && Selected != NULL &&
+                     W32K_GDI_HANDLE_INDEX(Selected->Surface.Header.Handle) ==
+                     W32K_GDI_FIRST_STOCK_HANDLE + W32K_DEFAULT_BITMAP);
     if (Kind == W32kDcMemory && Selected != NULL)
     {
         Planes = Selected->Info.bmPlanes;
@@ -758,6 +765,25 @@ NtGdiCreateCompatibleBitmap(
         }
     }
     W32kUnlockDc(Dc);
+
+    /* The 8 and 16 bpp display modes are emulated: an 8 bpp display gives a DIB, a 16 bpp display DC a 32 bpp DDB */
+    if (DisplayBits == 8 && (Kind == W32kDcDisplay || DefaultBitmap))
+    {
+        RtlZeroMemory(&Info, sizeof(Info));
+        Info.Info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        Info.Info.bmiHeader.biWidth = Width;
+        Info.Info.bmiHeader.biHeight = Height;
+        Info.Info.bmiHeader.biPlanes = 1;
+        Info.Info.bmiHeader.biBitCount = 8;
+        Info.Info.bmiHeader.biCompression = BI_RGB;
+        Info.Info.bmiHeader.biClrImportant = 256;
+        RtlCopyMemory(Info.Info.bmiColors, W32kDefaultColorTable(8), 256 * sizeof(RGBQUAD));
+        Dib = TRUE;
+    }
+    else if (DisplayBits == 16 && Kind == W32kDcDisplay)
+    {
+        return NtGdiCreateBitmap(Width, Height, Planes, 32, NULL);
+    }
 
     if (!Dib)
         return NtGdiCreateBitmap(Width, Height, Planes, BitCount, NULL);
