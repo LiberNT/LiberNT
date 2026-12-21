@@ -683,6 +683,46 @@ TestNarrowText(IDispatch *Stream)
 }
 
 static void
+TestSaveText(IDispatch *Stream)
+{
+    static const BYTE Unicode[] = {0xff, 0xfe, 'A', 0, 0xe9, 0, '\r', 0, '\n', 0};
+    static const BYTE Utf8[] = {0xef, 0xbb, 0xbf, 'A', 0xc3, 0xa9, '\r', '\n'};
+    static const BYTE Cp1252[] = {'A', 0xe9, '\r', '\n'};
+    static const struct
+    {
+        PCWSTR Charset;
+        const BYTE *Bytes;
+        DWORD Length;
+    } Cases[] =
+    {
+        {L"Unicode", Unicode, sizeof(Unicode)},
+        {L"UTF-8", Utf8, sizeof(Utf8)},
+        {L"Windows-1252", Cp1252, sizeof(Cp1252)},
+    };
+    WCHAR Path[MAX_PATH];
+    UINT Index;
+
+    if (!MakeTempFile(Path))
+        return;
+    SetLong(Stream, L"Type", 2);
+    SetLong(Stream, L"LineSeparator", -1);
+    for (Index = 0; Index < ARRAY_SIZE(Cases); Index++)
+    {
+        SetCharset(Stream, Cases[Index].Charset, S_OK);
+        Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        WriteText(Stream, L"A\x00e9", 1, S_OK);
+        SetLong(Stream, L"Position", 0);
+        CheckText(Stream, 1, L"A", S_OK);
+        FileOperation(Stream, L"SaveToFile", Path, 2, S_OK);
+        CheckLong(Stream, L"Position", 0);
+        CheckFile(Path, Cases[Index].Bytes, Cases[Index].Length);
+        Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    }
+    SetCharset(Stream, L"Unicode", S_OK);
+    DeleteFileW(Path);
+}
+
+static void
 CopyTo(IDispatch *Source, IDispatch *Target, LONG Count, HRESULT Expected)
 {
     VARIANT Args[2] = {0};
@@ -839,6 +879,7 @@ START_TEST(Stream)
         TestTextLines(Stream);
         TestSkipLine(Stream);
         TestNarrowText(Stream);
+        TestSaveText(Stream);
         IDispatch_Release(Stream);
     }
     CoUninitialize();

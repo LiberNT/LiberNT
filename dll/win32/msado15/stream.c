@@ -525,9 +525,10 @@ static HRESULT WINAPI stream_SaveToFile( _Stream *iface, BSTR filename, SaveOpti
     if (options == adSaveCreateNotExist) disposition = CREATE_NEW;
     else if (options == adSaveCreateOverWrite) disposition = CREATE_ALWAYS;
     else return MAKE_ADO_HRESULT( adErrInvalidArgument );
-    if (stream->type != adTypeBinary) return E_NOTIMPL;
 #ifdef __LIBERNT__
     if (!stream_can_read( stream )) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+#else
+    if (stream->type != adTypeBinary) return E_NOTIMPL;
 #endif
 
     stream->pos = 0;
