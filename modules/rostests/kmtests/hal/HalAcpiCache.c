@@ -15,8 +15,8 @@ CheckTable(
     _In_ BOOLEAN Required)
 {
     PDESCRIPTION_HEADER Table, Match;
-    CHAR Oem[7], Id[9];
-    SIZE_T Size;
+    CHAR Oem[sizeof(Table->OEMID) + 2] = {0};
+    CHAR Id[sizeof(Table->OEMTableID) + 2] = {0};
 
     Table = HalGetCachedAcpiTable(Signature, NULL, NULL);
     if (!Table)
@@ -29,18 +29,32 @@ CheckTable(
     if (Table->Length < sizeof(*Table))
         return;
 
-    Size = sizeof(Table->OEMID);
-    RtlCopyMemory(Oem, Table->OEMID, Size);
-    while (Size && (Oem[Size - 1] == ' ' || !Oem[Size - 1]))
-        --Size;
-    Oem[Size] = 0;
-    Size = sizeof(Table->OEMTableID);
-    RtlCopyMemory(Id, Table->OEMTableID, Size);
-    while (Size && (Id[Size - 1] == ' ' || !Id[Size - 1]))
-        --Size;
-    Id[Size] = 0;
+    RtlCopyMemory(Oem, Table->OEMID, sizeof(Table->OEMID));
+    RtlCopyMemory(Id, Table->OEMTableID, sizeof(Table->OEMTableID));
     Match = HalGetCachedAcpiTable(Signature, Oem, Id);
     ok_eq_pointer(Match, Table);
+    Match = HalGetCachedAcpiTable(Signature, Oem, NULL);
+    ok_eq_pointer(Match, Table);
+    Match = HalGetCachedAcpiTable(Signature, NULL, Id);
+    ok_eq_pointer(Match, Table);
+    Oem[sizeof(Table->OEMID)] = 'X';
+    Id[sizeof(Table->OEMTableID)] = 'Y';
+    Match = HalGetCachedAcpiTable(Signature, Oem, Id);
+    ok_eq_pointer(Match, Table);
+    if (Oem[sizeof(Table->OEMID) - 1] == ' ')
+    {
+        Oem[sizeof(Table->OEMID) - 1] = 0;
+        Match = HalGetCachedAcpiTable(Signature, Oem, NULL);
+        ok(Match != Table, "%.4s accepted a shortened OEM ID\n", (PCSTR)&Signature);
+        Oem[sizeof(Table->OEMID) - 1] = ' ';
+    }
+    if (Id[sizeof(Table->OEMTableID) - 1] == ' ')
+    {
+        Id[sizeof(Table->OEMTableID) - 1] = 0;
+        Match = HalGetCachedAcpiTable(Signature, NULL, Id);
+        ok(Match != Table, "%.4s accepted a shortened table ID\n", (PCSTR)&Signature);
+        Id[sizeof(Table->OEMTableID) - 1] = ' ';
+    }
     Oem[0] = Oem[0] == 'A' ? 'B' : 'A';
     Match = HalGetCachedAcpiTable(Signature, Oem, Id);
     ok_eq_pointer(Match, NULL);

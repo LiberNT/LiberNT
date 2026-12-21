@@ -48,11 +48,9 @@ HalpAcpiMatchId(
     _In_ SIZE_T Size,
     _In_opt_ PCSTR Id)
 {
-    if (!Id)
-        return TRUE;
-    while (Size && (Field[Size - 1] == ' ' || !Field[Size - 1]))
-        --Size;
-    return strlen(Id) == Size && RtlEqualMemory(Field, Id, Size);
+    ASSERT(Field != NULL);
+    ASSERT(Size == sizeof(((PDESCRIPTION_HEADER)0)->OEMID) || Size == sizeof(((PDESCRIPTION_HEADER)0)->OEMTableID));
+    return !Id || strncmp((PCSTR)Field, Id, Size) == 0;
 }
 
 static
@@ -102,7 +100,7 @@ HalpAcpiFirmwareDescribesDevices(VOID)
 {
     PDESCRIPTION_HEADER Fixed = HalpAcpiGetCachedTable(FADT_SIGNATURE);
 
-    return Fixed && !(HalpAcpiMatchId(Fixed->OEMID, sizeof(Fixed->OEMID), "LBRNT") &&
+    return Fixed && !(HalpAcpiMatchId(Fixed->OEMID, sizeof(Fixed->OEMID), "LBRNT ") &&
                       HalpAcpiMatchId(Fixed->OEMTableID, sizeof(Fixed->OEMTableID), "DTPLATFM"));
 }
 

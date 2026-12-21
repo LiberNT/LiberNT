@@ -224,7 +224,12 @@ TestRoot(ULONG Width)
     Found = HalAcpiGetTable(&Block, FADT_SIGNATURE);
     CHECK(Found && Found != &Fixed->Header && Found != &Override);
     CHECK(HalpAcpiFirmwareDescribesDevices() == (Width == 8));
-    CHECK(HaliGetCachedAcpiTable(FADT_SIGNATURE, "BOCHS", "BXPC"));
+    CHECK(HaliGetCachedAcpiTable(FADT_SIGNATURE, "BOCHS ", "BXPC    "));
+    CHECK(HaliGetCachedAcpiTable(FADT_SIGNATURE, "BOCHS X", "BXPC    Y"));
+    CHECK(!HaliGetCachedAcpiTable(FADT_SIGNATURE, "BOCHS", NULL));
+    CHECK(!HaliGetCachedAcpiTable(FADT_SIGNATURE, NULL, "BXPC"));
+    CHECK(!HaliGetCachedAcpiTable(FADT_SIGNATURE, NULL, "BXPC   "));
+    CHECK(!HaliGetCachedAcpiTable(FADT_SIGNATURE, "bochs ", NULL));
     CHECK(!HaliGetCachedAcpiTable(FADT_SIGNATURE, "BOCH", NULL));
     CHECK(!HalAcpiGetTable(NULL, SSDT_SIGNATURE));
     CHECK(!!HalAcpiGetTable(NULL, DSDT_SIGNATURE) == (Width == 8));
