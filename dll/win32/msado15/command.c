@@ -61,6 +61,7 @@ struct parameter
     BSTR name;
     DataTypeEnum datatype;
     ParameterDirectionEnum direction;
+    BYTE precision;
     ADO_LONGPTR size;
     VARIANT value;
 };
@@ -657,15 +658,19 @@ static HRESULT WINAPI parameter_get_Direction(_Parameter *iface, ParameterDirect
 static HRESULT WINAPI parameter_put_Precision(_Parameter *iface, unsigned char precision)
 {
     struct parameter *parameter = impl_from_Parameter( iface );
-    FIXME("%p, %d\n", parameter, precision);
-    return E_NOTIMPL;
+    TRACE("%p, %u\n", parameter, precision);
+
+    parameter->precision = precision;
+    return S_OK;
 }
 
 static HRESULT WINAPI parameter_get_Precision(_Parameter *iface, unsigned char *precision)
 {
     struct parameter *parameter = impl_from_Parameter( iface );
-    FIXME("%p, %p\n", parameter, precision);
-    return E_NOTIMPL;
+    TRACE("%p, %p\n", parameter, precision);
+
+    *precision = parameter->precision;
+    return S_OK;
 }
 
 static HRESULT WINAPI parameter_put_NumericScale(_Parameter *iface, unsigned char scale)
@@ -762,6 +767,7 @@ static HRESULT WINAPI command_CreateParameter( _Command *iface, BSTR name, DataT
     parameter->name = SysAllocString(name);
     parameter->datatype = type;
     parameter->direction = direction;
+    parameter->precision = 0;
     parameter->size = size;
     VariantInit(&parameter->value);
     VariantCopy(&parameter->value, &value);
