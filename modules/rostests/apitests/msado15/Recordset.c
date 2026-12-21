@@ -219,6 +219,41 @@ TestPageCount(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+AddRow(IDispatch *Recordset, LONG Value)
+{
+    VARIANT Args[2] = {0};
+    V_VT(&Args[1]) = VT_BSTR;
+    V_BSTR(&Args[1]) = SysAllocString(L"OrderId");
+    ok(V_BSTR(&Args[1]) != NULL, "Allocating the field name failed\n");
+    if (!V_BSTR(&Args[1]))
+        return;
+    V_VT(&Args[0]) = VT_I4;
+    V_I4(&Args[0]) = Value;
+    Invoke(Recordset, L"AddNew", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, S_OK);
+    VariantClear(&Args[1]);
+}
+
+static void
+TestAddRows(void)
+{
+    IDispatch *Recordset = NewRecordset();
+    if (!Recordset)
+        return;
+    PutLong(Recordset, L"CursorLocation", 3, S_OK);
+    PutLong(Recordset, L"LockType", 3, S_OK);
+    if (OpenRecordset(Recordset))
+    {
+        AddRow(Recordset, 101);
+        CheckLong(Recordset, L"RecordCount", 1);
+        AddRow(Recordset, 102);
+        Invoke(Recordset, L"Update", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckLong(Recordset, L"RecordCount", 2);
+        Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    }
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -229,5 +264,6 @@ START_TEST(RecordsetConfiguration)
     TestMaxRecords();
     TestPageSize();
     TestPageCount();
+    TestAddRows();
     CoUninitialize();
 }

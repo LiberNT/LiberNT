@@ -272,6 +272,53 @@ static HRESULT WINAPI rowset_AddRefRows(IRowsetExactScroll *iface, DBCOUNTITEM c
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static BOOL integer_conversion(DBTYPE source, DBTYPE target)
+{
+    if (source == DBTYPE_VARIANT)
+        return target == DBTYPE_I4 || target == DBTYPE_UI4;
+    if (source != DBTYPE_I4 && source != DBTYPE_UI4)
+        return FALSE;
+    return target == DBTYPE_I4 || target == DBTYPE_UI4 || target == DBTYPE_VARIANT;
+}
+
+static DBSTATUS convert_integer(DBTYPE source, DBTYPE target, const void *input, void *output,
+        DBLENGTH capacity, DBSTATUS status, DBLENGTH *length)
+{
+    VARIANT from, value;
+    HRESULT hr;
+
+    if (status != DBSTATUS_S_OK) return status;
+    if (capacity < (target == DBTYPE_VARIANT ? sizeof(value) : sizeof(LONG)))
+        return DBSTATUS_E_DATAOVERFLOW;
+
+    VariantInit(&from);
+    if (source == DBTYPE_VARIANT)
+        memcpy(&from, input, sizeof(from));
+    else
+    {
+        V_VT(&from) = source == DBTYPE_I4 ? VT_I4 : VT_UI4;
+        memcpy(&V_I4(&from), input, sizeof(LONG));
+    }
+
+    if (target == DBTYPE_VARIANT)
+    {
+        memcpy(output, &from, sizeof(from));
+        *length = sizeof(from);
+        return DBSTATUS_S_OK;
+    }
+
+    VariantInit(&value);
+    hr = VariantChangeType(&value, &from, VARIANT_NOVALUEPROP, target == DBTYPE_I4 ? VT_I4 : VT_UI4);
+    if (hr == DISP_E_OVERFLOW) return DBSTATUS_E_DATAOVERFLOW;
+    if (FAILED(hr)) return DBSTATUS_E_CANTCONVERTVALUE;
+
+    memcpy(output, &V_I4(&value), sizeof(LONG));
+    *length = sizeof(LONG);
+    return DBSTATUS_S_OK;
+}
+#endif
+
 static HRESULT WINAPI rowset_GetData(IRowsetExactScroll *iface, HROW row, HACCESSOR hacc, void *data)
 {
     struct rowset *rowset = impl_from_IRowsetExactScroll(iface);
@@ -311,8 +358,23 @@ static HRESULT WINAPI rowset_GetData(IRowsetExactScroll *iface, HROW row, HACCES
             if (accessor->bindings[i].cbMaxLen < sizeof(VARIANT))
                 status = DBSTATUS_E_BADACCESSOR;
             else
+            {
+#ifdef __LIBERNT__
+                VariantInit((VARIANT *)((BYTE *)data + accessor->bindings[i].obValue));
+                len = sizeof(VARIANT);
+#else
                 VariantInit((VARIANT *)val->data);
+#endif
+            }
         }
+#ifdef __LIBERNT__
+        else if (integer_conversion(rowset->columns[col].wType, accessor->bindings[i].wType))
+            status = convert_integer(rowset->columns[col].wType, accessor->bindings[i].wType,
+                    val->data, (BYTE *)data + accessor->bindings[i].obValue,
+                    accessor->bindings[i].cbMaxLen, val->status, &len);
+        else if (!rowset->convert)
+            status = DBSTATUS_E_CANTCONVERTVALUE;
+#endif
         else
         {
             hr = IDataConvert_DataConvert(rowset->convert, rowset->columns[col].wType,
@@ -668,20 +730,13 @@ static HRESULT WINAPI rowset_change_DeleteRows(IRowsetChange *iface, HCHAPTER re
     return E_NOTIMPL;
 }
 
-static HRESULT WINAPI rowset_change_SetData(IRowsetChange *iface, HROW row, HACCESSOR hacc, void *data)
+static HRESULT rowset_set_data(struct rowset *rowset, HROW row, struct accessor *accessor, void *data)
 {
-    struct rowset *rowset = impl_from_IRowsetChange(iface);
-    struct accessor *accessor = (struct accessor *)hacc;
     BOOL err = FALSE, succ = FALSE;
     DBSTATUS status;
     DBLENGTH len;
     HRESULT hr;
     int i;
-
-    TRACE("%p, %Id, %Id, %p\n", rowset, row, hacc, data);
-
-    if (!accessor->bindings_count) return DB_E_BADACCESSORTYPE;
-    if (row < 1 || row > rowset->row_cnt) return DB_E_BADROWHANDLE;
 
     for (i = 0; i < accessor->bindings_count; i++)
     {
@@ -701,6 +756,15 @@ static HRESULT WINAPI rowset_change_SetData(IRowsetChange *iface, HROW row, HACC
 
         if (!(accessor->bindings[i].dwPart & DBPART_VALUE))
             status = DBSTATUS_E_BADACCESSOR;
+#ifdef __LIBERNT__
+        else if (integer_conversion(accessor->bindings[i].wType, rowset->columns[col].wType))
+            status = convert_integer(accessor->bindings[i].wType, rowset->columns[col].wType,
+                    (BYTE *)data + accessor->bindings[i].obValue, val->data,
+                    dbtype_size(rowset->columns[col].wType, rowset->columns[col].ulColumnSize),
+                    src_status, &len);
+        else if (!rowset->convert)
+            status = DBSTATUS_E_CANTCONVERTVALUE;
+#endif
         else
         {
             hr = IDataConvert_DataConvert(rowset->convert, accessor->bindings[i].wType,
@@ -729,6 +793,19 @@ static HRESULT WINAPI rowset_change_SetData(IRowsetChange *iface, HROW row, HACC
 
     if (!succ) return DB_E_ERRORSOCCURRED;
     return err ? DB_S_ERRORSOCCURRED : S_OK;
+}
+
+static HRESULT WINAPI rowset_change_SetData(IRowsetChange *iface, HROW row, HACCESSOR hacc, void *data)
+{
+    struct rowset *rowset = impl_from_IRowsetChange(iface);
+    struct accessor *accessor = (struct accessor *)hacc;
+
+    TRACE("%p, %Id, %Id, %p\n", rowset, row, hacc, data);
+
+    if (!accessor->bindings_count) return DB_E_BADACCESSORTYPE;
+    if (row < 1 || row > rowset->row_cnt) return DB_E_BADROWHANDLE;
+
+    return rowset_set_data(rowset, row, accessor, data);
 }
 
 static HRESULT WINAPI rowset_change_InsertRow(IRowsetChange *iface, HCHAPTER reserved,
@@ -767,7 +844,13 @@ static HRESULT WINAPI rowset_change_InsertRow(IRowsetChange *iface, HCHAPTER res
 
     if (data)
     {
+#ifdef __LIBERNT__
+        struct accessor *row_accessor = (struct accessor *)accessor;
+        if (!row_accessor->bindings_count) return DB_E_BADACCESSORTYPE;
+        hr = rowset_set_data(rowset, rowset->row_cnt + 1, row_accessor, data);
+#else
         hr = rowset_change_SetData(iface, rowset->row_cnt + 1, accessor, data);
+#endif
         if (FAILED(hr)) return hr;
     }
 
@@ -854,7 +937,11 @@ static HRESULT WINAPI accessor_CreateAccessor(IAccessor *iface, DBACCESSORFLAGS 
             continue;
         }
 
-        if (rgBindings[i].wType != rowset->columns[rgBindings[i].iOrdinal].wType)
+        if (rgBindings[i].wType != rowset->columns[rgBindings[i].iOrdinal].wType
+#ifdef __LIBERNT__
+                && !integer_conversion(rowset->columns[rgBindings[i].iOrdinal].wType, rgBindings[i].wType)
+#endif
+                )
         {
             if (!rowset->convert)
             {
