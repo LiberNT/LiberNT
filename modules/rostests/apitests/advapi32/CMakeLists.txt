@@ -44,6 +44,7 @@ list(APPEND SOURCE
     eventlog.c
     Hash.c
     HKEY_CLASSES_ROOT.c
+    ImportKeySalt.c
     InitiateShutdown.c
     IntegrityLabels.c
     ServiceWinsta.c

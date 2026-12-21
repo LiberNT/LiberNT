@@ -28,6 +28,7 @@ extern void func_EventSource(void);
 extern void func_eventlog_supp(void);
 extern void func_Hash(void);
 extern void func_HKEY_CLASSES_ROOT(void);
+extern void func_ImportKeySalt(void);
 extern void func_InitiateShutdown(void);
 extern void func_ImpersonateRestricted(void);
 extern void func_IntegrityLabels(void);
@@ -156,6 +157,7 @@ const struct test winetest_testlist[] =
     { "eventlog_supp", func_eventlog_supp },
     { "Hash", func_Hash },
     { "HKEY_CLASSES_ROOT", func_HKEY_CLASSES_ROOT },
+    { "ImportKeySalt", func_ImportKeySalt },
     { "InitiateShutdown", func_InitiateShutdown },
     { "ImpersonateRestricted", func_ImpersonateRestricted },
     { "IntegrityLabels", func_IntegrityLabels },
