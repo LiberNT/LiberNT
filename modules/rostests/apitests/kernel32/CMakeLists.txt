@@ -125,6 +125,7 @@ list(APPEND SOURCE
     WriteProcessMemoryAccess.c
     EnumDateTimeFormats.c
     EnumSystemCodePages.c
+    EventLogMessages.c
     FindActCtxSectionStringW.c
     FileStorageInfo.c
     FileIoOverlappedRange.c
