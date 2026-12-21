@@ -22,8 +22,10 @@ list(APPEND SOURCE
     wmievent.c
     wmieventquery.c
     wmimarshal.c
+    wmimethod.c
     wmiobject.c
     wmipath.c
+    wmiprocess.c
     wmistore.c
     wmisvc.c)
 
