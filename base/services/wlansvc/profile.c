@@ -171,19 +171,25 @@ XmlGetText(LPCWSTR xml, LPCWSTR tag, LPWSTR out, size_t outChars, BOOL trimWs)
     return TRUE;
 }
 
-/* Convert a UTF-16 SSID name into a DOT11_SSID (octet copy of the low byte). */
+/* Convert a UTF-16 SSID name into a DOT11_SSID holding its UTF-8 octets. */
 static BOOL
 SsidFromText(LPCWSTR text, PDOT11_SSID ssid)
 {
+    CHAR octets[DOT11_SSID_MAX_LENGTH];
     size_t len = wcslen(text);
-    size_t i;
+    int count;
 
     if (len == 0 || len > DOT11_SSID_MAX_LENGTH)
         return FALSE;
 
-    ssid->uSSIDLength = (ULONG)len;
-    for (i = 0; i < len; i++)
-        ssid->ucSSID[i] = (UCHAR)text[i];
+    count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, (int)len,
+                                octets, sizeof(octets), NULL, NULL);
+    if (count <= 0)
+        return FALSE;
+    ASSERT(count <= DOT11_SSID_MAX_LENGTH);
+
+    ssid->uSSIDLength = (ULONG)count;
+    memcpy(ssid->ucSSID, octets, count);
     return TRUE;
 }
 
