@@ -89,7 +89,6 @@ PrintRawJob(PWINPRINT_HANDLE pHandle, PWSTR pwszPrinterAndJob)
         if (!cbRead)
             break;
 
-        // A paused job waits here; cancellation still breaks out of the wait.
         while (pHandle->lPaused && !pHandle->lCancelled)
             Sleep(100);
 

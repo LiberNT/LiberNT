@@ -10,7 +10,4 @@
 #include <windef.h>
 #include <winbase.h>
 
-/* Build the reference PDF in memory. The bytes are deterministic across runs,
- * machines and operating systems. Returns the byte count, or 0 on failure.
- * The caller frees *ppBuf with HeapFree(GetProcessHeap(), 0, ...). */
 DWORD RawPdf_Build(PBYTE* ppBuf);

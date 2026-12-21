@@ -2,6 +2,7 @@
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Check the busy retry windows and spread among simultaneous jobs
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 #include "../../../subsystems/win/win32k/printing/monitors/ippmon/retry.h"
 

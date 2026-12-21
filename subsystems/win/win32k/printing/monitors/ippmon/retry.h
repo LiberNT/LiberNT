@@ -2,6 +2,7 @@
  * PROJECT:     LiberNT Internet Printing Port Monitor
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Bounded busy retry delays
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 #pragma once
 
