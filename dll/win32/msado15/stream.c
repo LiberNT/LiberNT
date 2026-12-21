@@ -419,12 +419,6 @@ static HRESULT WINAPI stream_Close( _Stream *iface )
     return S_OK;
 }
 
-static HRESULT WINAPI stream_SkipLine( _Stream *iface )
-{
-    FIXME( "%p\n", iface );
-    return E_NOTIMPL;
-}
-
 static HRESULT WINAPI stream_Write( _Stream *iface, VARIANT buf )
 {
     struct stream *stream = impl_from_Stream( iface );
@@ -626,6 +620,7 @@ static HRESULT stream_read_text( struct stream *stream, LONG len, BSTR *ret )
     if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
     if (stream->type != adTypeText) return MAKE_ADO_HRESULT( adErrIllegalOperation );
     if (len < adReadLine) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (!ret && !stream_can_read( stream )) return MAKE_ADO_HRESULT( adErrIllegalOperation );
     if (!stream_uses_unicode( stream )) return E_NOTIMPL;
 
     pos = stream_text_offset( stream );
@@ -694,6 +689,19 @@ static HRESULT WINAPI stream_ReadText( _Stream *iface, LONG len, BSTR *ret )
 
     *ret = str;
     return S_OK;
+#endif
+}
+
+static HRESULT WINAPI stream_SkipLine( _Stream *iface )
+{
+#ifdef __LIBERNT__
+    struct stream *stream = impl_from_Stream( iface );
+
+    TRACE( "%p\n", stream );
+    return stream_read_text( stream, adReadLine, NULL );
+#else
+    FIXME( "%p\n", iface );
+    return E_NOTIMPL;
 #endif
 }
 

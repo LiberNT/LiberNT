@@ -583,6 +583,44 @@ TestTextLines(IDispatch *Stream)
 }
 
 static void
+TestSkipLine(IDispatch *Stream)
+{
+    SetLong(Stream, L"Type", 2);
+    SetLong(Stream, L"LineSeparator", -1);
+    Invoke(Stream, L"SkipLine", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
+    Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    Invoke(Stream, L"SkipLine", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Stream, L"Position", 0);
+    WriteText(Stream, L"first\r\n\r\nlast", 0, S_OK);
+    SetLong(Stream, L"Position", 0);
+    Invoke(Stream, L"SkipLine", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Stream, L"Position", 16);
+    Invoke(Stream, L"SkipLine", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Stream, L"Position", 20);
+    CheckText(Stream, -2, L"last", S_OK);
+    Invoke(Stream, L"SkipLine", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Stream, L"Position", 28);
+    SetLong(Stream, L"Position", 0);
+    SetLong(Stream, L"Type", 1);
+    Invoke(Stream, L"SkipLine", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_ILLEGAL_OPERATION);
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+
+    SetLong(Stream, L"Type", 2);
+    SetLong(Stream, L"Mode", 1);
+    Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    WriteText(Stream, L"A", 0, STG_E_ACCESSDENIED);
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    SetLong(Stream, L"Mode", 2);
+    Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    WriteText(Stream, L"A\r\nB", 0, S_OK);
+    SetLong(Stream, L"Position", 0);
+    Invoke(Stream, L"SkipLine", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_ILLEGAL_OPERATION);
+    CheckText(Stream, -2, L"A", S_OK);
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    SetLong(Stream, L"Mode", 0);
+}
+
+static void
 CopyTo(IDispatch *Source, IDispatch *Target, LONG Count, HRESULT Expected)
 {
     VARIANT Args[2] = {0};
@@ -737,6 +775,7 @@ START_TEST(Stream)
         TestCharset(Stream);
         TestUnicode(Stream);
         TestTextLines(Stream);
+        TestSkipLine(Stream);
         IDispatch_Release(Stream);
     }
     CoUninitialize();
