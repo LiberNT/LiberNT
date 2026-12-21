@@ -1244,6 +1244,41 @@ AppendNullableField(IDispatch *Fields, PCWSTR Name, LONG Type, LONG Size)
 }
 
 static void
+TestFieldDefinedSize(void)
+{
+    static const LONG Sizes[] = {128, MAXLONG};
+    static const PCWSTR Names[] = {L"Description", L"Notes"};
+    IDispatch *Recordset = NewRecordset();
+    VARIANT Fields = {0}, Field = {0}, Index = {0};
+    UINT i;
+
+    if (!Recordset) return;
+    Invoke(Recordset, L"Fields", DISPATCH_PROPERTYGET, NULL, 0, &Fields, S_OK);
+    if (V_VT(&Fields) == VT_DISPATCH && V_DISPATCH(&Fields))
+    {
+        V_VT(&Index) = VT_I4;
+        for (i = 0; i < ARRAY_SIZE(Sizes); ++i)
+        {
+            if (FAILED(AppendNullableField(V_DISPATCH(&Fields), Names[i], 200, Sizes[i]))) break;
+            V_I4(&Index) = i;
+            Invoke(V_DISPATCH(&Fields), L"Item", DISPATCH_PROPERTYGET, &Index, 1, &Field, S_OK);
+            if (V_VT(&Field) == VT_DISPATCH && V_DISPATCH(&Field))
+            {
+                VARIANT Value = {0};
+
+                Invoke(V_DISPATCH(&Field), L"DefinedSize", DISPATCH_PROPERTYGET, NULL, 0, &Value, S_OK);
+                ok(V_VT(&Value) == VT_I4 && V_I4(&Value) == Sizes[i],
+                   "DefinedSize returned type %u and value %ld, expected %ld\n", V_VT(&Value), V_I4(&Value), Sizes[i]);
+                VariantClear(&Value);
+            }
+            VariantClear(&Field);
+        }
+    }
+    VariantClear(&Fields);
+    IDispatch_Release(Recordset);
+}
+
+static void
 PutCollectedVariant(IDispatch *Recordset, LONG Column, VARIANT Value, HRESULT Status)
 {
     VARIANT Args[2] = {0};
@@ -1390,6 +1425,7 @@ START_TEST(RecordsetConfiguration)
     TestGetRows();
     TestEmptyMoves();
     TestFieldOrder();
+    TestFieldDefinedSize();
     TestMoveAfterAddNew();
     TestRelativeMove();
     TestMoveWithinCache();

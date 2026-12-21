@@ -679,6 +679,9 @@ static HRESULT WINAPI field_GetIDsOfNames( Field *iface, REFIID riid, LPOLESTR *
 static HRESULT WINAPI field_Invoke( Field *iface, DISPID member, REFIID riid, LCID lcid, WORD flags,
                                     DISPPARAMS *params, VARIANT *result, EXCEPINFO *excep_info, UINT *arg_err )
 {
+#ifdef __LIBERNT__
+    enum { DISPID_FIELD_DEFINED_SIZE = 0x44f };
+#endif
     struct field *field = impl_from_Field( iface );
     HRESULT hr;
     ITypeInfo *typeinfo;
@@ -694,6 +697,11 @@ static HRESULT WINAPI field_Invoke( Field *iface, DISPID member, REFIID riid, LC
         ITypeInfo_Release(typeinfo);
     }
 
+#ifdef __LIBERNT__
+    if (SUCCEEDED(hr) && member == DISPID_FIELD_DEFINED_SIZE &&
+            (flags & DISPATCH_PROPERTYGET) && result && V_VT(result) == VT_I8)
+        hr = VariantChangeType(result, result, 0, VT_I4);
+#endif
     return hr;
 }
 
