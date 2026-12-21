@@ -129,6 +129,7 @@ BOOL RdpClientPrepareSettings(rdpSettings *settings)
 {
     assert(settings);
     return freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, TRUE) &&
+           freerdp_settings_set_bool(settings, FreeRDP_RedirectPrinters, TRUE) &&
            freerdp_settings_set_uint32(settings, FreeRDP_Floatbar, RDPCLIENT_CONNECTION_BAR);
 }
 

@@ -196,8 +196,56 @@ static void TestResources(void)
     FreeLibrary(module);
 }
 
+static void ExpectFileResources(const char *text, BOOL printers, BOOL clipboard)
+{
+    RDP_CLIENT_ENTRY_POINTS entryPoints = { 0 };
+    WCHAR directory[MAX_PATH], path[MAX_PATH];
+    char name[MAX_PATH];
+    char *argv[] = { "rdpclient", name };
+    rdpContext *context;
+    DWORD written;
+    HANDLE handle;
+    int status;
+
+    if (!GetTempPathW(ARRAYSIZE(directory), directory) ||
+        !GetTempFileNameW(directory, L"rdp", 0, path) || !DeleteFileW(path) || wcslen(path) < 4)
+    {
+        skip("No temporary file\n");
+        return;
+    }
+    wcscpy(path + wcslen(path) - 4, L".rdp");
+    WideCharToMultiByte(CP_UTF8, 0, path, -1, name, sizeof(name), NULL, NULL);
+    handle = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(handle != INVALID_HANDLE_VALUE, "CreateFile failed: %lu\n", GetLastError());
+    if (handle == INVALID_HANDLE_VALUE)
+        return;
+    ok(WriteFile(handle, text, (DWORD)strlen(text), &written, NULL) && written == strlen(text), "WriteFile failed\n");
+    CloseHandle(handle);
+
+    entryPoints.Size = sizeof(entryPoints);
+    entryPoints.Version = RDP_CLIENT_INTERFACE_VERSION;
+    entryPoints.ContextSize = sizeof(rdpClientContext);
+    context = freerdp_client_context_new(&entryPoints);
+    ok(context != NULL, "freerdp_client_context_new failed\n");
+    if (context)
+    {
+        ok(RdpClientPrepareSettings(context->settings), "RdpClientPrepareSettings failed\n");
+        status = freerdp_client_settings_parse_command_line(context->settings, ARRAYSIZE(argv), argv, FALSE);
+        ok(status == 0, "freerdp_client_settings_parse_command_line returned %d\n", status);
+        ok(freerdp_settings_get_bool(context->settings, FreeRDP_RedirectPrinters) == printers,
+           "%s: RedirectPrinters is %d\n", text, freerdp_settings_get_bool(context->settings, FreeRDP_RedirectPrinters));
+        ok(freerdp_settings_get_bool(context->settings, FreeRDP_RedirectClipboard) == clipboard,
+           "%s: RedirectClipboard is %d\n", text, freerdp_settings_get_bool(context->settings, FreeRDP_RedirectClipboard));
+        freerdp_client_context_free(context);
+    }
+    DeleteFileW(path);
+}
+
 START_TEST(ClientDefaults)
 {
+    ExpectFileResources("full address:s:localhost\r\n", TRUE, TRUE);
+    ExpectFileResources("full address:s:localhost\r\nredirectprinters:i:0\r\nredirectclipboard:i:0\r\n", FALSE, FALSE);
+    ExpectFileResources("full address:s:localhost\r\nredirectprinters:i:1\r\n", TRUE, TRUE);
     TestAudioMode(NULL, TRUE, FALSE);
     TestAudioMode("/sound", TRUE, FALSE);
     TestAudioMode("/audio-mode:redirect", TRUE, FALSE);
