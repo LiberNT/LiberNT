@@ -1298,6 +1298,9 @@ W32kSelectBitmapLocked(
 
     *Previous = NULL;
     DeviceBits = Dc->Pdev != NULL ? Dc->Pdev->GdiInfo.cBitsPixel * Dc->Pdev->GdiInfo.cPlanes : 32;
+    /* A display runs at 32 bpp whatever depth it reports, so its DCs take only 1 and 32 bpp DDBs */
+    if (W32kDcGetDeviceCaps(Dc, TECHNOLOGY) == DT_RASDISPLAY)
+        DeviceBits = 32;
     if (!Bitmap->Dib.Present && Bitmap->Palette == NULL && Bitmap->Info.bmBitsPixel != 1 &&
         Bitmap->Info.bmBitsPixel != DeviceBits)
     {
