@@ -771,6 +771,35 @@ TestRelativeMove(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+TestMoveWithinCache(void)
+{
+    IDispatch *Recordset = OpenNavigationRecordset();
+    VARIANT Field = {0};
+
+    if (!Recordset)
+        return;
+    V_VT(&Field) = VT_I4;
+    PopulateNavigationRecordset(Recordset);
+    Invoke(Recordset, L"MoveFirst", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    Invoke(Recordset, L"MoveNext", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 102, S_OK);
+    Invoke(Recordset, L"MovePrevious", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 101, S_OK);
+    Invoke(Recordset, L"MoveNext", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 102, S_OK);
+
+    Invoke(Recordset, L"MoveLast", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    Invoke(Recordset, L"MovePrevious", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 104, S_OK);
+    Invoke(Recordset, L"MoveNext", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 105, S_OK);
+    Invoke(Recordset, L"MovePrevious", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 104, S_OK);
+    Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -793,5 +822,6 @@ START_TEST(RecordsetConfiguration)
     TestFieldOrder();
     TestMoveAfterAddNew();
     TestRelativeMove();
+    TestMoveWithinCache();
     CoUninitialize();
 }

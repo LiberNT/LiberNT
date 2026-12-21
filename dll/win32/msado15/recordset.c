@@ -437,7 +437,14 @@ static HRESULT cache_fetch( struct recordset *recordset, BOOL forward, DBROWOFFS
     if (dir == recordset->cache.dir)
         recordset->current_row = recordset->cache.rows[recordset->cache.pos++];
     else
+    {
+#ifdef __LIBERNT__
+        recordset->cache.pos--;
+        recordset->current_row = recordset->cache.rows[recordset->cache.pos - 1];
+#else
         recordset->current_row = recordset->cache.rows[--recordset->cache.pos];
+#endif
+    }
     return S_OK;
 }
 
