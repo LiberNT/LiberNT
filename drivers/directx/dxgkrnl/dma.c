@@ -1799,7 +1799,7 @@ DxgkpPresent(
     {
         BOOLEAN CrossHandled = FALSE;
 
-        Status = DxgkpPresentCrossAdapterCompositor(Adapter, Device, &Entry, &CrossHandled);
+        Status = DxgkpPresentCrossAdapterCompositor(Adapter, Device, &Entry, NULL, &CrossHandled);
         if (CrossHandled)
         {
             DxgkpReleasePresentEntry(&Entry);
