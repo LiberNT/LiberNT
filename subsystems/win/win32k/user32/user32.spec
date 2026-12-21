@@ -105,6 +105,7 @@
 @ stdcall CreateSyntheticPointerDevice2(ptr)
 @ stdcall CreateWindowExA(long str str long long long long long long long long ptr)
 @ stdcall CreateWindowExW(long wstr wstr long long long long long long long long ptr)
+@ stdcall CreateWindowInBand(long wstr wstr long long long long long long long long ptr long)
 @ stdcall CreateWindowStationA(str long long ptr)
 @ stdcall CreateWindowStationW(wstr long long ptr)
 @ stdcall DdeAbandonTransaction(long long long)
@@ -415,6 +416,8 @@
 @ stdcall GetUserObjectInformationW(long long ptr long ptr) NtUserGetObjectInformation
 @ stdcall GetUserObjectSecurity(long ptr ptr long ptr)
 @ stdcall GetWindow(long long)
+@ stdcall GetWindowBand(ptr ptr) NtUserGetWindowBand
+@ stdcall GetWindowCompositionAttribute(ptr ptr) NtUserGetWindowCompositionAttribute
 @ stdcall GetWindowContextHelpId(long) NtUserGetWindowContextHelpId
 @ stdcall GetWindowDC(long) NtUserGetWindowDC
 @ stdcall GetWindowDisplayAffinity(long ptr) NtUserGetWindowDisplayAffinity
@@ -439,10 +442,12 @@
 @ stdcall GetWindowTextW(long ptr long)
 @ stdcall GetWindowThreadProcessId(long ptr)
 @ stdcall GetWindowWord(long long)
+@ stdcall GhostWindowFromHungWindow(ptr) NtUserGhostWindowFromHungWindow
 @ stdcall GrayStringA(long long ptr long long long long long long)
 @ stdcall GrayStringW(long long ptr long long long long long long)
 @ stdcall HideCaret(long) NtUserHideCaret
 @ stdcall HiliteMenuItem(long long long long) NtUserHiliteMenuItem
+@ stdcall HungWindowFromGhostWindow(ptr) NtUserHungWindowFromGhostWindow
 @ stdcall ImpersonateDdeClientWindow(ptr ptr)
 @ stdcall IMPGetIMEA(ptr ptr)
 @ stdcall IMPGetIMEW(ptr ptr)
@@ -491,9 +496,10 @@
 @ stdcall IsMenu(long)
 @ stdcall IsMouseInPointerEnabled() NtUserIsMouseInPointerEnabled
 @ stdcall IsProcessDPIAware()
-@ stdcall IsShellManagedWindow(ptr)
 @ stdcall IsRectEmpty(ptr)
 @ stdcall IsServerSideWindow(long)
+@ stdcall IsThreadDesktopComposited()
+@ stdcall IsTopLevelWindow(ptr) NtUserIsTopLevelWindow
 @ stdcall IsTouchWindow(long ptr) NtUserIsTouchWindow
 @ stdcall IsValidDpiAwarenessContext(long)
 @ stdcall IsWindow(long)
@@ -839,7 +845,7 @@
 2518 stub @
 2519 stub EnableMouseInputForCursorSuppression
 2520 stdcall IsMouseInputEnabled() NtUserIsMouseInputEnabled
-2521 stub GetProcessUIContextInformation
+2521 stdcall GetProcessUIContextInformation(ptr ptr)
 2522 stub SetBrokeredForeground
 2523 stub @
 2524 stub @
@@ -883,12 +889,12 @@
 2566 stub @
 2567 stdcall EnableShellWindowManagementBehavior(ptr long) NtUserEnableShellWindowManagementBehavior
 2568 stub SetModernAppWindow
-2569 stub GetModernAppWindow
+2569 stdcall -noname GetModernAppWindow(ptr)
 2570 stub @
 2571 stub SetCoreWindow
 2572 stub @
-2573 stub @
-2574 stub @
+2573 stdcall -noname IsShellFrameWindow(ptr)
+2574 stdcall -noname IsShellManagedWindow(ptr)
 2575 stub @
 2576 stub SetCoreWindowPartner
 2578 stub NavigateFocus

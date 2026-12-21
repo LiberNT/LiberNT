@@ -302,6 +302,152 @@ NtUserSetWindowContextHelpId(
     return TRUE;
 }
 
+typedef struct _W32K_COMPOSITION_REQUEST
+{
+    ULONG Attribute;
+    PVOID Data;
+    SIZE_T DataSize;
+} W32K_COMPOSITION_REQUEST;
+
+static
+ULONG
+W32kCompositionAttributeSize(
+    _In_ ULONG Attribute,
+    _Out_ PBOOLEAN SetOnly)
+{
+    *SetOnly = FALSE;
+    switch (Attribute)
+    {
+        case 1:
+        case 18:
+        case 20:
+        case 21:
+        case 23:
+        case 24:
+        case 25:
+        case 26:
+        case 27:
+        case 29:
+        case 30:
+        case 34:
+            return sizeof(ULONG);
+        case 5:
+        case 8:
+            return sizeof(RECT);
+        case 12:
+            return 5 * sizeof(ULONG);
+        case 19:
+        case 31:
+            *SetOnly = TRUE;
+            return 4 * sizeof(ULONG);
+        case 22:
+        case 28:
+        case 37:
+            *SetOnly = TRUE;
+            return 2 * sizeof(ULONG);
+        default:
+            return 0;
+    }
+}
+
+BOOL
+APIENTRY
+NtUserGetWindowCompositionAttribute(
+    _In_ HWND Handle,
+    _In_ PVOID UserRequest)
+{
+    W32K_COMPOSITION_REQUEST Request;
+    NTSTATUS Status = STATUS_SUCCESS;
+    PW32K_WINDOW Window;
+    BOOLEAN SetOnly;
+    ULONG Required;
+    RECT Bounds = { 0 };
+    RECT Caption;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Window = W32kValidateWindow(Handle);
+    if (Window != NULL)
+        Bounds = Window->WindowRect;
+    W32kLeaveUser();
+    if (Window == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+
+    _SEH2_TRY
+    {
+        ProbeForRead(UserRequest, sizeof(Request), sizeof(ULONG_PTR));
+        Request = *(const W32K_COMPOSITION_REQUEST *)UserRequest;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastError(ERROR_NOACCESS);
+        return FALSE;
+    }
+
+    Required = W32kCompositionAttributeSize(Request.Attribute, &SetOnly);
+    if (Required == 0)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (Request.DataSize < Required)
+    {
+        W32kSetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    if (SetOnly || Request.Data == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    /* FIXME: no compositor reports the caption button and extended frame bounds; the window rectangle stands in */
+    Caption.left = 0;
+    Caption.top = 0;
+    Caption.right = Bounds.right - Bounds.left;
+    Caption.bottom = Bounds.bottom - Bounds.top;
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(Request.Data, Required, sizeof(ULONG));
+        switch (Request.Attribute)
+        {
+            case 5:
+                *(PRECT)Request.Data = Caption;
+                break;
+            case 8:
+                *(PRECT)Request.Data = Bounds;
+                break;
+            case 12:
+                RtlZeroMemory((PULONG)Request.Data + 1, 4 * sizeof(ULONG));
+                break;
+            default:
+                *(PULONG)Request.Data = Request.Attribute == 1 || Request.Attribute == 21;
+                break;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastError(ERROR_NOACCESS);
+        return FALSE;
+    }
+    return TRUE;
+}
+
 BOOL
 NTAPI
 NtUserGetWindowDisplayAffinity(

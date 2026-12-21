@@ -814,7 +814,7 @@
 @ stdcall NtUserGetUniformSpaceMapping()
 @ stdcall NtUserGetWOWClass()
 @ stdcall NtUserGetWinStationInfo()
-@ stdcall NtUserGetWindowCompositionAttribute()
+@ stdcall NtUserGetWindowCompositionAttribute(ptr ptr)
 @ stdcall NtUserGetWindowCompositionInfo()
 @ stdcall NtUserGetWindowTrackInfoAsync()
 @ stdcall NtUserHandleDelegatedInput()

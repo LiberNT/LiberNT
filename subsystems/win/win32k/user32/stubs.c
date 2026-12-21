@@ -309,13 +309,6 @@ ULONG_PTR WINAPI InjectTouchpadAction(ULONG_PTR A1, ULONG_PTR A2)
     return 0;
 }
 
-ULONG_PTR WINAPI IsImmersiveProcess(ULONG_PTR A1)
-{
-    UNREFERENCED_PARAMETER(A1);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-
 ULONG_PTR WINAPI IsInDesktopWindowBand(ULONG_PTR A1)
 {
     UNREFERENCED_PARAMETER(A1);
@@ -453,13 +446,6 @@ ULONG __cdecl User32SetThreadCursorCreationScaling(ULONG A1)
     return 0;
 }
 #endif
-
-BOOL WINAPI IsShellManagedWindow(HWND Window)
-{
-    UNREFERENCED_PARAMETER(Window);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return FALSE;
-}
 
 BOOL WINAPI UpdatePerUserSystemParameters(DWORD Reserved, BOOL Enable)
 {

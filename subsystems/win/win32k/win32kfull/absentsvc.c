@@ -914,15 +914,6 @@ NtUserGetWinStationInfo(VOID)
 
 BOOL
 APIENTRY
-NtUserGetWindowCompositionAttribute(VOID)
-{
-    /* TODO: measure the shape; DWM and DirectComposition integration is not written */
-    W32kSetLastError(ERROR_NOT_SUPPORTED);
-    return FALSE;
-}
-
-BOOL
-APIENTRY
 NtUserGetWindowCompositionInfo(VOID)
 {
     /* TODO: measure the shape; DWM and DirectComposition integration is not written */

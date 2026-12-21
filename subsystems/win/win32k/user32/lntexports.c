@@ -8,6 +8,12 @@
 #include "ntstatus.h"
 #define WIN32_NO_STATUS
 #include "user_private.h"
+#include "winternl.h"
+#include "wine/exception.h"
+
+#define ZBID_DESKTOP 1
+#define ZBID_IMMERSIVE_RESTRICTED 15
+#define ZBID_MAX 18
 
 typedef struct _USER32_LPK_HOOKS
 {
@@ -40,5 +46,130 @@ IsServerSideWindow(
         SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
+    return FALSE;
+}
+
+BOOL
+WINAPI
+IsShellManagedWindow(
+    _In_opt_ HWND Window)
+{
+    if (!NtUserIsWindow(Window))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    /* TODO: the windows under the shell's window management behavior */
+    return FALSE;
+}
+
+BOOL
+WINAPI
+IsShellFrameWindow(
+    _In_opt_ HWND Window)
+{
+    if (!NtUserIsWindow(Window))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    /* TODO: the frame windows the shell hosts modern applications in */
+    return FALSE;
+}
+
+HWND
+WINAPI
+GetModernAppWindow(
+    _In_opt_ HWND Window)
+{
+    if (!NtUserIsWindow(Window))
+    {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return NULL;
+    }
+    /* TODO: the window of the modern application a shell frame hosts */
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return NULL;
+}
+
+BOOL
+WINAPI
+GetProcessUIContextInformation(
+    _In_ HANDLE Process,
+    _Out_writes_bytes_(2 * sizeof(ULONG)) PULONG Information)
+{
+    PROCESS_BASIC_INFORMATION Basic;
+    NTSTATUS Status;
+
+    Status = NtQueryInformationProcess(Process, ProcessBasicInformation, &Basic, sizeof(Basic), NULL);
+    if (!NT_SUCCESS(Status) || (ULONG_PTR)Basic.UniqueProcessId == 4)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    __TRY
+    {
+        Information[0] = 0;
+        Information[1] = 0;
+    }
+    __EXCEPT_PAGE_FAULT
+    {
+        SetLastError(ERROR_NOACCESS);
+        return FALSE;
+    }
+    __ENDTRY
+
+    /* TODO: the UI context and flags of an immersive process */
+    return TRUE;
+}
+
+BOOL
+WINAPI
+IsImmersiveProcess(
+    _In_ HANDLE Process)
+{
+    ULONG Information[2];
+
+    return GetProcessUIContextInformation(Process, Information) &&
+           (Information[0] == 1 || Information[0] == 2);
+}
+
+HWND
+WINAPI
+CreateWindowInBand(
+    _In_ DWORD ExStyle,
+    _In_opt_ LPCWSTR ClassName,
+    _In_opt_ LPCWSTR WindowName,
+    _In_ DWORD Style,
+    _In_ INT X,
+    _In_ INT Y,
+    _In_ INT Width,
+    _In_ INT Height,
+    _In_opt_ HWND Parent,
+    _In_opt_ HMENU Menu,
+    _In_opt_ HINSTANCE Instance,
+    _In_opt_ LPVOID Parameter,
+    _In_ DWORD Band)
+{
+    if (Band > ZBID_MAX || Band == ZBID_IMMERSIVE_RESTRICTED)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    /* FIXME: the window manager is not given the band; the bands above the desktop, which need UIAccess or the immersive broker, are refused here */
+    if (Band > ZBID_DESKTOP)
+    {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
+    return CreateWindowExW(ExStyle, ClassName, WindowName, Style, X, Y, Width, Height, Parent, Menu, Instance, Parameter);
+}
+
+BOOL
+WINAPI
+IsThreadDesktopComposited(VOID)
+{
+    /* TODO: the composition state of the thread's desktop once the window manager tracks a compositor */
     return FALSE;
 }

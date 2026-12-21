@@ -7,6 +7,8 @@
 
 #include "userp.h"
 
+#define ZBID_DESKTOP 1
+
 #define W32K_HWND_MESSAGE ((HWND)(LONG_PTR)-3)
 #define W32K_DEFAULT_COORD ((INT)0x80000000)
 
@@ -316,6 +318,7 @@ W32kAllocateWindow(
     InitializeListHead(&Window->Properties);
     Window->Thread = W32Thread;
     Window->Desktop = Desktop;
+    Window->Band = ZBID_DESKTOP;
     Window->View = W32kAllocateDesktopHeap(Desktop, sizeof(W32K_WINDOW_VIEW) + Class->WindowExtra);
     if (Window->View == NULL)
     {
