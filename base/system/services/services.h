@@ -29,6 +29,8 @@
 
 #include "resource.h"
 
+#define SERVICE_START_WAIT_HINT 2000
+
 typedef struct _SERVICE_GROUP
 {
     LIST_ENTRY GroupListEntry;
