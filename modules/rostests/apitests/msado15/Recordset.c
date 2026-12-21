@@ -1122,6 +1122,67 @@ TestDataMember(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+PutCollectedLong(IDispatch *Recordset, LONG Field, LONG Value)
+{
+    VARIANT Args[2] = {0};
+
+    V_VT(&Args[0]) = V_VT(&Args[1]) = VT_I4;
+    V_I4(&Args[0]) = Value;
+    V_I4(&Args[1]) = Field;
+    Invoke(Recordset, L"Collect", DISPATCH_PROPERTYPUT, Args, ARRAY_SIZE(Args), NULL, S_OK);
+}
+
+static void
+TestCancelEdit(void)
+{
+    static const PCWSTR AdditionalFields[] = {L"Amount"};
+    IDispatch *Recordset = NewRecordset();
+    VARIANT First = {0}, Second = {0};
+
+    if (!Recordset)
+        return;
+    V_VT(&First) = V_VT(&Second) = VT_I4;
+    V_I4(&Second) = 1;
+    PutLong(Recordset, L"CursorLocation", 3, S_OK);
+    PutLong(Recordset, L"LockType", 3, S_OK);
+    if (OpenRecordset(Recordset, AdditionalFields, ARRAY_SIZE(AdditionalFields)))
+    {
+        AddRow(Recordset, 101);
+        PutCollectedLong(Recordset, 1, 201);
+        Invoke(Recordset, L"Update", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        AddRow(Recordset, 102);
+        Invoke(Recordset, L"MoveFirst", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+
+        PutCollectedLong(Recordset, 0, 111);
+        PutCollectedLong(Recordset, 1, 211);
+        PutCollectedLong(Recordset, 0, 112);
+        CheckLong(Recordset, L"EditMode", 1);
+        CheckCollectedValue(Recordset, &First, 112, S_OK);
+        CheckCollectedValue(Recordset, &Second, 211, S_OK);
+
+        Invoke(Recordset, L"CancelUpdate", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckLong(Recordset, L"EditMode", 0);
+        CheckLong(Recordset, L"AbsolutePosition", 1);
+        CheckCollectedValue(Recordset, &First, 101, S_OK);
+        CheckCollectedValue(Recordset, &Second, 201, S_OK);
+
+        PutCollectedLong(Recordset, 0, 113);
+        Invoke(Recordset, L"Update", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        Invoke(Recordset, L"CancelUpdate", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckCollectedValue(Recordset, &First, 113, S_OK);
+
+        PutCollectedLong(Recordset, 1, 212);
+        Invoke(Recordset, L"MoveNext", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckCollectedValue(Recordset, &First, 102, S_OK);
+        Invoke(Recordset, L"MovePrevious", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckCollectedValue(Recordset, &Second, 212, S_OK);
+        CheckLong(Recordset, L"EditMode", 0);
+        Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    }
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -1151,5 +1212,6 @@ START_TEST(RecordsetConfiguration)
     TestMarshalOptions();
     TestStayInSync();
     TestDataMember();
+    TestCancelEdit();
     CoUninitialize();
 }

@@ -697,6 +697,9 @@ static HRESULT WINAPI field_put_Value( Field *iface, VARIANT val )
         DBLENGTH len;
     } buf;
     HRESULT hr;
+#ifdef __LIBERNT__
+    BOOL track_edit;
+#endif
 
     TRACE( "%p, %s\n", field, debugstr_variant(&val) );
 
@@ -753,9 +756,25 @@ static HRESULT WINAPI field_put_Value( Field *iface, VARIANT val )
         }
     }
 
+#ifdef __LIBERNT__
+    track_edit = recordset->local_rows && recordset->lock_type == adLockOptimistic &&
+            recordset->editmode != adEditAdd;
+    if (track_edit)
+    {
+        hr = client_cursor_begin_edit( recordset->row_set, recordset->current_row );
+        if (FAILED(hr)) return hr;
+    }
+#endif
     memset(&buf, 0, sizeof(buf));
     buf.val = val;
     hr = IRowsetChange_SetData(recordset->rowset_change, recordset->current_row, field->hacc_put, &buf);
+#ifdef __LIBERNT__
+    if (track_edit)
+    {
+        if (SUCCEEDED(hr) && buf.status == DBSTATUS_S_OK) recordset->editmode = adEditInProgress;
+        else if (recordset->editmode == adEditNone) client_cursor_finish_edit( recordset->row_set, TRUE );
+    }
+#endif
     if (FAILED(hr)) return hr;
     if (buf.status != DBSTATUS_S_OK) return E_FAIL;
     return S_OK;
@@ -2664,6 +2683,12 @@ static HRESULT WINAPI recordset_CancelUpdate( _Recordset *iface )
     if (!recordset->current_row) return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
 #ifdef __LIBERNT__
     if (recordset->add_origin) return cancel_local_insert( recordset );
+    if (recordset->local_rows && recordset->editmode == adEditInProgress)
+    {
+        client_cursor_finish_edit( recordset->row_set, FALSE );
+        recordset->editmode = adEditNone;
+        return S_OK;
+    }
 #endif
 
     if (!recordset->rowset_update)
@@ -3423,6 +3448,7 @@ static HRESULT WINAPI recordset_Update( _Recordset *iface, VARIANT fields, VARIA
     if (recordset->rowset_update == NO_INTERFACE)
     {
 #ifdef __LIBERNT__
+        if (recordset->local_rows) client_cursor_finish_edit( recordset->row_set, TRUE );
         recordset->editmode = adEditNone;
         recordset->add_origin = 0;
 #endif

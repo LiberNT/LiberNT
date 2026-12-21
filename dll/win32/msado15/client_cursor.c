@@ -60,6 +60,10 @@ struct rowset
     int row_size;
     int *column_off;
     BYTE *data;
+#ifdef __LIBERNT__
+    HROW edit_row;
+    BYTE *undo_data;
+#endif
 };
 
 struct accessor
@@ -224,21 +228,88 @@ static ULONG WINAPI rowset_AddRef(IRowsetExactScroll *iface)
     return refs;
 }
 
+static void rowset_clear_value(struct rowset *rowset, int column, struct data *value)
+{
+    if (value->status == DBSTATUS_S_OK || value->status == DBSTATUS_S_TRUNCATED)
+        dbtype_free(rowset->columns[column].wType, value->data);
+}
+
 static void rowset_clear_row(struct rowset *rowset, int index)
 {
     BYTE *row = rowset->data + (SIZE_T)index * rowset->row_size;
     int i;
 
     for (i = 0; i < rowset->columns_cnt; ++i)
-    {
-        struct data *value = (struct data *)(row + rowset->column_off[i]);
-
-        if (value->status == DBSTATUS_S_OK || value->status == DBSTATUS_S_TRUNCATED)
-            dbtype_free(rowset->columns[i].wType, value->data);
-    }
+        rowset_clear_value(rowset, i, (struct data *)(row + rowset->column_off[i]));
 }
 
 #ifdef __LIBERNT__
+static SIZE_T column_storage_size(const struct rowset *rowset, int column)
+{
+    int end = column + 1 < rowset->columns_cnt ? rowset->column_off[column + 1] : rowset->row_size;
+
+    return end - rowset->column_off[column];
+}
+
+HRESULT client_cursor_begin_edit(IRowset *iface, HROW row)
+{
+    struct rowset *rowset = impl_from_IRowsetExactScroll((IRowsetExactScroll *)iface);
+
+    if (row < 1 || row > rowset->row_cnt) return DB_E_BADROWHANDLE;
+    if (rowset->edit_row) return rowset->edit_row == row ? S_OK : E_UNEXPECTED;
+
+    rowset->undo_data = calloc(1, (SIZE_T)rowset->row_size + rowset->columns_cnt);
+    if (!rowset->undo_data) return E_OUTOFMEMORY;
+    rowset->edit_row = row;
+    return S_OK;
+}
+
+static void rowset_finish_edit(struct rowset *rowset, BOOL commit)
+{
+    BYTE *current, *saved;
+    int i;
+
+    if (!rowset->edit_row) return;
+    current = rowset->data + (rowset->edit_row - 1) * rowset->row_size;
+    saved = rowset->undo_data + rowset->row_size;
+    for (i = 0; i < rowset->columns_cnt; ++i)
+    {
+        BYTE *original_value, *current_value;
+
+        if (!saved[i]) continue;
+        original_value = rowset->undo_data + rowset->column_off[i];
+        current_value = current + rowset->column_off[i];
+        if (commit)
+            rowset_clear_value(rowset, i, (struct data *)original_value);
+        else
+        {
+            rowset_clear_value(rowset, i, (struct data *)current_value);
+            memcpy(current_value, original_value, column_storage_size(rowset, i));
+        }
+    }
+    free(rowset->undo_data);
+    rowset->undo_data = NULL;
+    rowset->edit_row = 0;
+}
+
+void client_cursor_finish_edit(IRowset *iface, BOOL commit)
+{
+    rowset_finish_edit(impl_from_IRowsetExactScroll((IRowsetExactScroll *)iface), commit);
+}
+
+static void rowset_store_value(struct rowset *rowset, HROW row, int column,
+        struct data *current, const struct data *replacement, SIZE_T size)
+{
+    if (row == rowset->edit_row && !rowset->undo_data[(SIZE_T)rowset->row_size + column])
+    {
+        memcpy(rowset->undo_data + rowset->column_off[column], current, size);
+        rowset->undo_data[(SIZE_T)rowset->row_size + column] = TRUE;
+    }
+    else rowset_clear_value(rowset, column, current);
+
+    memcpy(current, replacement, size);
+}
+
 HRESULT client_cursor_discard_last(IRowset *iface, HROW row)
 {
     struct rowset *rowset = impl_from_IRowsetExactScroll((IRowsetExactScroll *)iface);
@@ -267,7 +338,9 @@ static ULONG WINAPI rowset_Release(IRowsetExactScroll *iface)
         TRACE("destroying %p\n", rowset);
 
         if (rowset->convert) IDataConvert_Release(rowset->convert);
-
+#ifdef __LIBERNT__
+        rowset_finish_edit(rowset, TRUE);
+#endif
         for (i = 0; i < rowset->row_cnt; ++i) rowset_clear_row(rowset, i);
         free(rowset->data);
 
@@ -771,6 +844,11 @@ static HRESULT rowset_set_data(struct rowset *rowset, HROW row, struct accessor 
     DBLENGTH len;
     HRESULT hr;
     int i;
+#ifdef __LIBERNT__
+    BYTE *scratch = malloc(rowset->row_size);
+
+    if (!scratch) return E_OUTOFMEMORY;
+#endif
 
     for (i = 0; i < accessor->bindings_count; i++)
     {
@@ -779,6 +857,14 @@ static HRESULT rowset_set_data(struct rowset *rowset, HROW row, struct accessor 
                 (row - 1) * rowset->row_size + rowset->column_off[col]);
         DBSTATUS src_status = DBSTATUS_S_OK;
         DBLENGTH src_len = 0;
+#ifdef __LIBERNT__
+        struct data *next = (struct data *)(scratch + rowset->column_off[col]);
+        SIZE_T size = column_storage_size(rowset, col);
+
+        memset(next, 0, size);
+#else
+        struct data *next = val;
+#endif
 
         status = DBSTATUS_S_OK;
         len = 0;
@@ -793,7 +879,7 @@ static HRESULT rowset_set_data(struct rowset *rowset, HROW row, struct accessor 
 #ifdef __LIBERNT__
         else if (integer_conversion(accessor->bindings[i].wType, rowset->columns[col].wType))
             status = convert_integer(accessor->bindings[i].wType, rowset->columns[col].wType,
-                    (BYTE *)data + accessor->bindings[i].obValue, val->data,
+                    (BYTE *)data + accessor->bindings[i].obValue, next->data,
                     dbtype_size(rowset->columns[col].wType, rowset->columns[col].ulColumnSize),
                     src_status, &len);
         else if (!rowset->convert)
@@ -803,7 +889,7 @@ static HRESULT rowset_set_data(struct rowset *rowset, HROW row, struct accessor 
         {
             hr = IDataConvert_DataConvert(rowset->convert, accessor->bindings[i].wType,
                     rowset->columns[col].wType, src_len, &len,
-                    (BYTE *)data + accessor->bindings[i].obValue, val->data,
+                    (BYTE *)data + accessor->bindings[i].obValue, next->data,
                     rowset->columns[col].ulColumnSize, src_status, &status,
                     rowset->columns[col].bPrecision, rowset->columns[col].bScale, 0);
             if (FAILED(hr))
@@ -818,13 +904,19 @@ static HRESULT rowset_set_data(struct rowset *rowset, HROW row, struct accessor 
         if (status == DBSTATUS_S_OK || status == DBSTATUS_S_ISNULL ||
                 status == DBSTATUS_S_TRUNCATED || status == DBSTATUS_S_DEFAULT)
         {
-            val->status = status;
-            val->length = len;
+            next->status = status;
+            next->length = len;
+#ifdef __LIBERNT__
+            rowset_store_value(rowset, row, col, val, next, size);
+#endif
             succ = TRUE;
         }
         else err = TRUE;
     }
 
+#ifdef __LIBERNT__
+    free(scratch);
+#endif
     if (!succ) return DB_E_ERRORSOCCURRED;
     return err ? DB_S_ERRORSOCCURRED : S_OK;
 }
