@@ -16,12 +16,22 @@
 #include <conutils.h>
 
 #include "pscmdline.h"
+#include "pssettings.h"
 #include "resource.h"
 
 #define NDEBUG
 #include <debug.h>
 
 #define PS_COMMAND_LINE_ERROR 0xFFFD0000
+#define PS_MAXIMUM_SETTINGS_SIZE (1024 * 1024)
+#define PS_POLICY_LENGTH 64
+
+static const WCHAR PsPolicyKeyName[] = L"SOFTWARE\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell";
+
+static WCHAR PsSettingsPath[MAX_PATH];
+static WCHAR PsMachinePolicy[PS_POLICY_LENGTH];
+static BOOLEAN PsMachinePolicyWritable;
+static LONG PsSettingsActive;
 
 static BOOL
 PsFindPwshInView(
@@ -47,6 +57,52 @@ PsFindPwshInView(
     return GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES;
 }
 
+/* App Paths is one key for both views, so only the installed versions tell a 32-bit PowerShell from a 64-bit one. */
+static BOOL
+PsFindInstalledPwsh(
+    _Out_writes_z_(PathLength) PWSTR Path,
+    _In_ DWORD PathLength)
+{
+    HKEY Versions;
+    WCHAR Name[64];
+    WCHAR Version[64];
+    DWORD Index;
+    DWORD Length;
+    DWORD Size;
+    LONG Error;
+    BOOL Found = FALSE;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\PowerShellCore\\InstalledVersions", 0,
+                      KEY_READ, &Versions) != ERROR_SUCCESS)
+    {
+        return FALSE;
+    }
+    for (Index = 0; !Found; Index++)
+    {
+        Length = ARRAYSIZE(Name);
+        Error = RegEnumKeyExW(Versions, Index, Name, &Length, NULL, NULL, NULL, NULL);
+        if (Error == ERROR_MORE_DATA)
+            continue;
+        if (Error != ERROR_SUCCESS)
+            break;
+        Size = sizeof(Version);
+        if (RegGetValueW(Versions, Name, L"SemanticVersion", RRF_RT_REG_SZ, NULL, Version, &Size) != ERROR_SUCCESS ||
+            wcschr(Version, L'-'))
+        {
+            continue;
+        }
+        Size = PathLength * sizeof(WCHAR);
+        if (RegGetValueW(Versions, Name, L"InstallLocation", RRF_RT_REG_SZ, NULL, Path, &Size) != ERROR_SUCCESS || !Path[0])
+            continue;
+        if (Path[wcslen(Path) - 1] != L'\\' && FAILED(StringCchCatW(Path, PathLength, L"\\")))
+            continue;
+        Found = SUCCEEDED(StringCchCatW(Path, PathLength, L"pwsh.exe")) &&
+                GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES;
+    }
+    RegCloseKey(Versions);
+    return Found;
+}
+
 static BOOL
 PsFindPwsh(
     _Out_writes_z_(PathLength) PWSTR Path,
@@ -54,7 +110,8 @@ PsFindPwsh(
 {
     DWORD Length;
 
-    if (PsFindPwshInView(0, Path, PathLength) ||
+    if (PsFindInstalledPwsh(Path, PathLength) ||
+        PsFindPwshInView(0, Path, PathLength) ||
         PsFindPwshInView(RRF_SUBKEY_WOW6464KEY, Path, PathLength))
     {
         return TRUE;
@@ -64,27 +121,186 @@ PsFindPwsh(
     return Length != 0 && Length < PathLength;
 }
 
-/* The policy of the LocalMachine and CurrentUser scopes, which PowerShell 7 does not read from these keys. */
 static VOID
-PsGetExecutionPolicy(
-    _Out_writes_z_(PolicyLength) PWSTR Policy,
-    _In_ DWORD PolicyLength)
+PsGetRegistryPolicy(
+    _In_ HKEY Root,
+    _Out_writes_z_(PS_POLICY_LENGTH) PWSTR Policy)
 {
-    static const PCWSTR Key = L"SOFTWARE\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell";
-    DWORD Size = PolicyLength * sizeof(WCHAR);
+    DWORD Size = PS_POLICY_LENGTH * sizeof(WCHAR);
 
-    if (RegGetValueW(HKEY_CURRENT_USER, Key, L"ExecutionPolicy", RRF_RT_REG_SZ, NULL, Policy, &Size) == ERROR_SUCCESS &&
-        Policy[0])
+    if (RegGetValueW(Root, PsPolicyKeyName, L"ExecutionPolicy", RRF_RT_REG_SZ, NULL, Policy, &Size) != ERROR_SUCCESS ||
+        !PsIsExecutionPolicy(Policy))
     {
-        return;
+        Policy[0] = UNICODE_NULL;
     }
-    Size = PolicyLength * sizeof(WCHAR);
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, Key, L"ExecutionPolicy", RRF_RT_REG_SZ, NULL, Policy, &Size) == ERROR_SUCCESS &&
-        Policy[0])
+}
+
+static PSTR
+PsReadFile(
+    _In_ PCWSTR Path,
+    _Out_ PDWORD Length)
+{
+    HANDLE File;
+    LARGE_INTEGER Size;
+    PSTR Data = NULL;
+
+    *Length = 0;
+    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return NULL;
+    if (GetFileSizeEx(File, &Size) && Size.QuadPart > 0 && Size.QuadPart <= PS_MAXIMUM_SETTINGS_SIZE)
     {
-        return;
+        Data = HeapAlloc(GetProcessHeap(), 0, Size.LowPart);
+        if (Data && (!ReadFile(File, Data, Size.LowPart, Length, NULL) || *Length != Size.LowPart))
+        {
+            HeapFree(GetProcessHeap(), 0, Data);
+            Data = NULL;
+        }
     }
-    StringCchCopyW(Policy, PolicyLength, L"Restricted");
+    CloseHandle(File);
+    return Data;
+}
+
+/* The settings PowerShell 7 was installed with, or an empty object when they cannot be read, with the machine policy of Windows PowerShell. */
+static PSTR
+PsBuildSettings(
+    _In_ PCWSTR Pwsh,
+    _Out_ PSIZE_T Length)
+{
+    WCHAR Path[MAX_PATH];
+    PWSTR Name;
+    PSTR Installed = NULL;
+    DWORD InstalledLength = 0;
+    PSTR Settings;
+    SIZE_T Size;
+
+    if (SUCCEEDED(StringCchCopyW(Path, ARRAYSIZE(Path), Pwsh)) &&
+        (Name = wcsrchr(Path, L'\\')) != NULL)
+    {
+        Name[1] = UNICODE_NULL;
+        if (SUCCEEDED(StringCchCatW(Path, ARRAYSIZE(Path), L"powershell.config.json")))
+            Installed = PsReadFile(Path, &InstalledLength);
+    }
+
+    Size = InstalledLength + PS_SETTINGS_OVERHEAD;
+    Settings = HeapAlloc(GetProcessHeap(), 0, Size);
+    if (Settings &&
+        (!Installed || !PsWriteSettingsPolicy(Installed, InstalledLength, PsMachinePolicy, Settings, Size, Length)) &&
+        !PsWriteSettingsPolicy("{}", 2, PsMachinePolicy, Settings, Size, Length))
+    {
+        ASSERT(FALSE);
+        HeapFree(GetProcessHeap(), 0, Settings);
+        Settings = NULL;
+    }
+    if (Installed)
+        HeapFree(GetProcessHeap(), 0, Installed);
+    return Settings;
+}
+
+/* A user who may not change the machine policy gets a read-only file, so that Set-ExecutionPolicy fails as it does on Windows. */
+static BOOL
+PsCreateSettingsFile(
+    _In_ PCWSTR Pwsh)
+{
+    WCHAR Folder[MAX_PATH];
+    HANDLE File = INVALID_HANDLE_VALUE;
+    HKEY Key;
+    PSTR Settings;
+    SIZE_T Length;
+    DWORD Written;
+    DWORD FolderLength;
+    ULONG Index;
+    BOOL Success;
+
+    ASSERT(!PsSettingsActive);
+
+    PsMachinePolicyWritable = RegOpenKeyExW(HKEY_LOCAL_MACHINE, PsPolicyKeyName, 0, KEY_SET_VALUE, &Key) == ERROR_SUCCESS;
+    if (PsMachinePolicyWritable)
+    {
+        RegCloseKey(Key);
+        FolderLength = GetWindowsDirectoryW(Folder, ARRAYSIZE(Folder));
+        if (!FolderLength || FolderLength >= ARRAYSIZE(Folder) || FAILED(StringCchCatW(Folder, ARRAYSIZE(Folder), L"\\Temp\\")))
+            return FALSE;
+    }
+    else
+    {
+        FolderLength = GetTempPathW(ARRAYSIZE(Folder), Folder);
+        if (!FolderLength || FolderLength >= ARRAYSIZE(Folder))
+            return FALSE;
+    }
+
+    Settings = PsBuildSettings(Pwsh, &Length);
+    if (!Settings)
+        return FALSE;
+    for (Index = 0; Index < 100 && File == INVALID_HANDLE_VALUE; Index++)
+    {
+        if (FAILED(StringCchPrintfW(PsSettingsPath, ARRAYSIZE(PsSettingsPath), L"%spowershell-%lu-%lu.json",
+                                    Folder, GetCurrentProcessId(), Index)))
+        {
+            break;
+        }
+        File = CreateFileW(PsSettingsPath, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (File == INVALID_HANDLE_VALUE && GetLastError() != ERROR_FILE_EXISTS)
+            break;
+    }
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        DPRINT1("Creating %S failed with %lu\n", PsSettingsPath, GetLastError());
+        HeapFree(GetProcessHeap(), 0, Settings);
+        return FALSE;
+    }
+
+    Success = WriteFile(File, Settings, (DWORD)Length, &Written, NULL) && Written == Length;
+    CloseHandle(File);
+    HeapFree(GetProcessHeap(), 0, Settings);
+    if (Success && !PsMachinePolicyWritable)
+        Success = SetFileAttributesW(PsSettingsPath, FILE_ATTRIBUTE_READONLY);
+    if (!Success)
+    {
+        DeleteFileW(PsSettingsPath);
+        return FALSE;
+    }
+    InterlockedExchange(&PsSettingsActive, TRUE);
+    return TRUE;
+}
+
+/* Set-ExecutionPolicy changed the settings file: keep the policy where Windows PowerShell keeps it. */
+static VOID
+PsCloseSettingsFile(VOID)
+{
+    WCHAR Policy[PS_POLICY_LENGTH];
+    PSTR Settings;
+    DWORD Length;
+    HKEY Key;
+    LONG Error;
+
+    if (!InterlockedExchange(&PsSettingsActive, FALSE))
+        return;
+
+    if (PsMachinePolicyWritable && (Settings = PsReadFile(PsSettingsPath, &Length)) != NULL)
+    {
+        if (PsReadSettingsPolicy(Settings, Length, Policy, ARRAYSIZE(Policy)) && _wcsicmp(Policy, PsMachinePolicy) &&
+            RegOpenKeyExW(HKEY_LOCAL_MACHINE, PsPolicyKeyName, 0, KEY_SET_VALUE, &Key) == ERROR_SUCCESS)
+        {
+            if (Policy[0])
+            {
+                Error = RegSetValueExW(Key, L"ExecutionPolicy", 0, REG_SZ, (const BYTE *)Policy,
+                                       (DWORD)((wcslen(Policy) + 1) * sizeof(WCHAR)));
+            }
+            else
+            {
+                Error = RegDeleteValueW(Key, L"ExecutionPolicy");
+            }
+            if (Error != ERROR_SUCCESS)
+                DPRINT1("Storing the execution policy '%S' failed with %ld\n", Policy, Error);
+            RegCloseKey(Key);
+        }
+        HeapFree(GetProcessHeap(), 0, Settings);
+    }
+    if (!PsMachinePolicyWritable)
+        SetFileAttributesW(PsSettingsPath, FILE_ATTRIBUTE_NORMAL);
+    if (!DeleteFileW(PsSettingsPath))
+        DPRINT1("Deleting %S failed with %lu\n", PsSettingsPath, GetLastError());
 }
 
 static BOOL
@@ -92,7 +308,10 @@ WINAPI
 PsCtrlHandler(
     _In_ DWORD CtrlType)
 {
-    return CtrlType == CTRL_C_EVENT || CtrlType == CTRL_BREAK_EVENT;
+    if (CtrlType == CTRL_C_EVENT || CtrlType == CTRL_BREAK_EVENT)
+        return TRUE;
+    PsCloseSettingsFile();
+    return FALSE;
 }
 
 static DWORD
@@ -106,13 +325,15 @@ PsRun(
     PWSTR CommandLine;
     SIZE_T Length;
     DWORD ExitCode;
+    PCWSTR Settings = PsSettingsActive ? PsSettingsPath : L"";
 
-    Length = wcslen(Pwsh) + wcslen(Policy) + wcslen(Arguments) + 24;
+    Length = wcslen(Pwsh) + wcslen(Settings) + wcslen(Policy) + wcslen(Arguments) + 48;
     CommandLine = HeapAlloc(GetProcessHeap(), 0, Length * sizeof(WCHAR));
     if (!CommandLine)
         return ERROR_NOT_ENOUGH_MEMORY;
-    if (FAILED(StringCchPrintfW(CommandLine, Length, Policy[0] ? L"\"%s\" -ExecutionPolicy %s %s" : L"\"%s\"%s %s",
-                                Pwsh, Policy, Arguments)))
+    if (FAILED(StringCchPrintfW(CommandLine, Length, L"\"%s\"%s%s%s%s%s %s", Pwsh,
+                                Settings[0] ? L" -SettingsFile \"" : L"", Settings, Settings[0] ? L"\"" : L"",
+                                Policy[0] ? L" -ExecutionPolicy " : L"", Policy, Arguments)))
     {
         HeapFree(GetProcessHeap(), 0, CommandLine);
         return ERROR_INSUFFICIENT_BUFFER;
@@ -174,7 +395,7 @@ wmain(void)
 {
     WCHAR Pwsh[MAX_PATH];
     WCHAR File[MAX_PATH];
-    WCHAR Policy[64];
+    WCHAR Policy[PS_POLICY_LENGTH];
     PCWSTR Arguments;
     BOOLEAN HasExecutionPolicy;
     PWSTR Translated;
@@ -212,10 +433,14 @@ wmain(void)
         return 1;
     }
 
-    Policy[0] = UNICODE_NULL;
-    if (!HasExecutionPolicy && !GetEnvironmentVariableW(L"PSExecutionPolicyPreference", NULL, 0))
-        PsGetExecutionPolicy(Policy, ARRAYSIZE(Policy));
+    PsGetRegistryPolicy(HKEY_LOCAL_MACHINE, PsMachinePolicy);
+    PsGetRegistryPolicy(HKEY_CURRENT_USER, Policy);
+    if (!PsCreateSettingsFile(Pwsh) && !Policy[0])
+        StringCchCopyW(Policy, ARRAYSIZE(Policy), PsMachinePolicy[0] ? PsMachinePolicy : L"Restricted");
+    if (HasExecutionPolicy || GetEnvironmentVariableW(L"PSExecutionPolicyPreference", NULL, 0))
+        Policy[0] = UNICODE_NULL;
     ExitCode = PsRun(Pwsh, Policy, Translated);
+    PsCloseSettingsFile();
     HeapFree(GetProcessHeap(), 0, Translated);
     return (int)ExitCode;
 }
