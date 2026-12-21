@@ -85,6 +85,19 @@ if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
         OBJECT_DEPENDS "${REACTOS_BINARY_DIR}/hal/arch/common/pci_classes.h;${REACTOS_BINARY_DIR}/hal/arch/common/pci_vendors.h")
 endif()
 
+set(_bus_sources
+    ${REACTOS_SOURCE_DIR}/ntos/bus/aml.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/acpi.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/eval.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/bus.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/pci.c
+    ${REACTOS_SOURCE_DIR}/ntos/bus/pciids.c)
+if(NOT _arm_hal_sources)
+    list(APPEND _bus_sources ${REACTOS_SOURCE_DIR}/ntos/bus/dispatchtables.c)
+endif()
+set_source_files_properties(${_bus_sources} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+list(APPEND SOURCE ${_bus_sources})
+
 list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/config/cmboot.c
     ${REACTOS_SOURCE_DIR}/ntos/config/cmtrans.c

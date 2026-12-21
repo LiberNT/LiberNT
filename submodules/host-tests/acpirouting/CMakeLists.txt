@@ -35,8 +35,20 @@ target_compile_options(acpi_aml PRIVATE -Wall -Wextra -fsanitize=address,undefin
 target_link_options(acpi_aml PRIVATE -fsanitize=address,undefined)
 add_test(NAME acpi.aml COMMAND acpi_aml)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_dma.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/bus.c
+    FUNCTIONS LbpDma)
+add_executable(acpi_bus_dma t_dma.c ${CMAKE_CURRENT_BINARY_DIR}/bus_dma.h)
+target_include_directories(acpi_bus_dma PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME acpi.bus_dma COMMAND acpi_bus_dma)
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_pci.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/pci.c
     FUNCTIONS LbpConfig LbpProbeBar LbpPciResources)
 add_executable(acpi_bus_resources t_resources.c ${CMAKE_CURRENT_BINARY_DIR}/bus_pci.h)
 target_include_directories(acpi_bus_resources PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME acpi.bus_resources COMMAND acpi_bus_resources)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_relations.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/bus.c
+    FUNCTIONS LbpRelations)
+add_executable(acpi_bus_relations t_relations.c ${CMAKE_CURRENT_BINARY_DIR}/bus_relations.h)
+target_include_directories(acpi_bus_relations PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME acpi.bus_relations COMMAND acpi_bus_relations)

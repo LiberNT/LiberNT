@@ -417,3 +417,18 @@ HalpAcpiLogTables(
                  Header->Revision, Header->Length, Header->OEMID, Header->OEMTableID);
     }
 }
+
+PVOID
+LbpFirmwareTable(ULONG Index)
+{
+    PLIST_ENTRY Head = &HalpAcpiTableCacheList, Link;
+
+    if (ReadAcquire(&HalpCacheState) != HalpCacheReady)
+        return NULL;
+    for (Link = Head->Flink; Link != Head; Link = Link->Flink)
+    {
+        if (!Index--)
+            return &CONTAINING_RECORD(Link, ACPI_CACHED_TABLE, Links)->Header;
+    }
+    return NULL;
+}
