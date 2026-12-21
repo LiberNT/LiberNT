@@ -96,6 +96,7 @@ list(APPEND SOURCE
     ForegroundLockClick.c
     ForegroundAfterHide.c
     FindWindowExBadName.c
+    FontSmoothingSettings.c
     ForegroundConsoleMessageBox.c
     ForegroundHideLaunch.c
     ForegroundRetake.c
