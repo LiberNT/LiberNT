@@ -52,6 +52,14 @@ VOID
 FreeEventDocument(
     _In_opt_ PEVENT_DOCUMENT Document);
 
+VOID
+SetQueryStatus(
+    _In_ DWORD Status,
+    _In_ LONG Position);
+
+DWORD
+GetQueryStatus(VOID);
+
 DWORD
 CompileEventFilter(
     _In_ PCWSTR Text,
