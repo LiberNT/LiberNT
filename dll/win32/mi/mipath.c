@@ -256,3 +256,11 @@ MiInstanceFromPath(MI_CLASS_CACHE *Cache, const MI_Char *Path, const MI_Char *Na
     }
     return Instance;
 }
+
+BOOL
+MiPathHasKey(const MI_Char *RelativePath, const MI_Char *Name)
+{
+    const MI_Char *Keys = RelativePath + wcscspn(RelativePath, L".="), *Start, *End;
+
+    return *Keys == '.' && MiFindKey(Keys + 1, Name, &Start, &End);
+}

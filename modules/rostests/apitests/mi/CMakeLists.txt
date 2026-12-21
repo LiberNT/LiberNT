@@ -4,6 +4,7 @@ list(APPEND SOURCE
     common.c
     ErrorDetails.c
     LastResult.c
+    Method.c
     Reference.c
     testlist.c)
 

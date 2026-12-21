@@ -27,3 +27,7 @@ typedef struct _MI_CLASS_CACHE
 MI_Instance *MiReadClass(MI_CLASS_CACHE *Cache, const MI_Char *ClassName);
 void MiFreeClassCache(MI_CLASS_CACHE *Cache);
 MI_Instance *MiInstanceFromPath(MI_CLASS_CACHE *Cache, const MI_Char *Path, const MI_Char *NameSpace);
+BOOL MiPathHasKey(const MI_Char *RelativePath, const MI_Char *Name);
+
+HRESULT MiInvokeMethod(IWbemServices *Services, const MI_Char *Path, const MI_Char *ClassName, const MI_Char *Method,
+                       const MI_Instance *Arguments, MI_Char **Message, IWbemClassObject **Results);
