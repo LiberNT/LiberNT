@@ -21,8 +21,11 @@ typedef struct _QUERY_SOURCE
     struct _QUERY_SOURCE *Next;
     PCWSTR Name;
     HANDLE Log;
+    HANDLE Reopened;
     BOOL File;
     DWORD Base;
+    INT64 LastId;
+    BOOL Delivered;
     DWORD Status;
     PBYTE Data;
     DWORD Size;
@@ -37,6 +40,7 @@ struct _EVENT_QUERY
     PQUERY_RULE Rules;
     PQUERY_SOURCE Sources;
     DWORD ReadFlags;
+    ULONGLONG Position;
 };
 
 const struct channel_path *
@@ -241,6 +245,12 @@ ReadBatch(PEVENT_QUERY Query, PQUERY_SOURCE Source)
     return ERROR_SUCCESS;
 }
 
+static INT64
+GetBookmarkId(const QUERY_SOURCE *Source, const EVENTLOGRECORD *Record)
+{
+    return (INT64)(DWORD)(Record->RecordNumber - Source->Base);
+}
+
 static DWORD
 FindMatch(PEVENT_QUERY Query, PQUERY_SOURCE Source)
 {
@@ -269,7 +279,11 @@ FindMatch(PEVENT_QUERY Query, PQUERY_SOURCE Source)
         if (MatchQueryRules(Query->Rules, Source->Name, Document))
             Source->Match = Record;
         else
+        {
             Source->Offset += Record->Length;
+            if (!Source->Delivered)
+                Source->LastId = GetBookmarkId(Source, Record);
+        }
         FreeEventDocument(Document);
     }
     return ERROR_SUCCESS;
@@ -304,12 +318,15 @@ SelectSource(PEVENT_QUERY Query, PQUERY_SOURCE *Selected)
 }
 
 static VOID
-PassMatch(PQUERY_SOURCE Source)
+PassMatch(PEVENT_QUERY Query, PQUERY_SOURCE Source)
 {
     ASSERT((const BYTE *)Source->Match == Source->Data + Source->Offset);
 
+    Source->LastId = GetBookmarkId(Source, Source->Match);
+    Source->Delivered = TRUE;
     Source->Offset += Source->Match->Length;
     Source->Match = NULL;
+    Query->Position++;
 }
 
 static DWORD
@@ -326,25 +343,234 @@ CopyMatch(const QUERY_SOURCE *Source, EVENTLOGRECORD **Event)
     return ERROR_SUCCESS;
 }
 
+static DWORD
+MarkMatch(const EVENT_QUERY *Query, const QUERY_SOURCE *Current, PBOOKMARK *Bookmark)
+{
+    const BOOL Backwards = (Query->ReadFlags & EVENTLOG_BACKWARDS_READ) != 0;
+    const QUERY_SOURCE *Source;
+    DWORD Error;
+    INT64 Id;
+
+    Error = CreateBookmark(Backwards, Bookmark);
+    for (Source = Query->Sources; Error == ERROR_SUCCESS && Source != NULL; Source = Source->Next)
+    {
+        if (Source->Log == NULL)
+            continue;
+        if (Source->Match != NULL)
+            Id = GetBookmarkId(Source, Source->Match);
+        else
+            Id = Source->LastId + (Backwards ? -1 : 1);
+        Error = AddBookmarkEntry(*Bookmark, Source->Name, Id, Source == Current);
+    }
+    if (Error != ERROR_SUCCESS)
+    {
+        ReleaseBookmark(*Bookmark);
+        *Bookmark = NULL;
+    }
+    return Error;
+}
+
 DWORD
 ReadQueryEvent(
     _Inout_ PEVENT_QUERY Query,
-    _Outptr_ EVENTLOGRECORD **Event)
+    _Outptr_ EVENTLOGRECORD **Event,
+    _Outptr_opt_ PBOOKMARK *Bookmark)
 {
+    PBOOKMARK Mark = NULL;
     PQUERY_SOURCE Source;
     DWORD Error;
 
     *Event = NULL;
     AcquireSRWLockExclusive(&Query->Lock);
     Error = SelectSource(Query, &Source);
+    if (Error == ERROR_SUCCESS && Bookmark != NULL)
+        Error = MarkMatch(Query, Source, &Mark);
     if (Error == ERROR_SUCCESS)
     {
         Error = CopyMatch(Source, Event);
         if (Error == ERROR_SUCCESS)
-            PassMatch(Source);
+            PassMatch(Query, Source);
     }
     ReleaseSRWLockExclusive(&Query->Lock);
+    if (Error != ERROR_SUCCESS)
+    {
+        ReleaseBookmark(Mark);
+        Mark = NULL;
+    }
+    if (Bookmark != NULL)
+        *Bookmark = Mark;
     ASSERT((*Event != NULL) == (Error == ERROR_SUCCESS));
+    ASSERT((Mark != NULL) == (Error == ERROR_SUCCESS && Bookmark != NULL));
+    return Error;
+}
+
+static DWORD
+ReopenSource(PQUERY_SOURCE Source)
+{
+    PWSTR FullPath;
+    DWORD Error;
+
+    ASSERT(Source->Reopened == NULL);
+
+    if (Source->Log == NULL)
+        return ERROR_SUCCESS;
+    if (!Source->File)
+    {
+        Source->Reopened = OpenEventLogW(NULL, Source->Name);
+        return Source->Reopened != NULL ? ERROR_SUCCESS : GetLastError();
+    }
+    Error = OpenLogFile(Source->Name, &FullPath, NULL, &Source->Reopened);
+    if (Error == ERROR_SUCCESS)
+        HeapFree(GetProcessHeap(), 0, FullPath);
+    return Error;
+}
+
+static DWORD
+RewindQuery(PEVENT_QUERY Query)
+{
+    PQUERY_SOURCE Source;
+    HANDLE Reopened, Unused;
+    DWORD Error = ERROR_SUCCESS;
+
+    for (Source = Query->Sources; Error == ERROR_SUCCESS && Source != NULL; Source = Source->Next)
+        Error = ReopenSource(Source);
+    for (Source = Query->Sources; Source != NULL; Source = Source->Next)
+    {
+        Reopened = Source->Reopened;
+        Unused = Reopened;
+        Source->Reopened = NULL;
+        if (Error == ERROR_SUCCESS && Reopened != NULL)
+        {
+            Unused = Source->Log;
+            Source->Log = Reopened;
+            Source->Offset = 0;
+            Source->Bytes = 0;
+            Source->Match = NULL;
+            Source->LastId = 0;
+            Source->Delivered = FALSE;
+        }
+        if (Unused != NULL)
+            CloseEventLog(Unused);
+    }
+    if (Error == ERROR_SUCCESS)
+        Query->Position = 0;
+    return Error;
+}
+
+static DWORD
+SkipEvents(PEVENT_QUERY Query, ULONGLONG Count)
+{
+    PQUERY_SOURCE Source;
+    DWORD Error;
+
+    for (; Count != 0; Count--)
+    {
+        Error = SelectSource(Query, &Source);
+        if (Error != ERROR_SUCCESS)
+            return Error == ERROR_NO_MORE_ITEMS ? ERROR_SUCCESS : Error;
+        PassMatch(Query, Source);
+    }
+    return ERROR_SUCCESS;
+}
+
+static BOOL
+IsMarked(const EVENT_QUERY *Query, const BOOKMARK *Bookmark, BOOL Current)
+{
+    const QUERY_SOURCE *Source;
+    INT64 Id;
+
+    for (Source = Query->Sources; Source != NULL; Source = Source->Next)
+    {
+        if (Source->Log != NULL && FindBookmarkEntry(Bookmark, Source->Name, Current, &Id))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static DWORD
+SkipToBookmark(PEVENT_QUERY Query, const BOOKMARK *Bookmark, PBOOL Exact)
+{
+    const BOOL Backwards = (Query->ReadFlags & EVENTLOG_BACKWARDS_READ) != 0;
+    const BOOL Current = BookmarkHasCurrent(Bookmark);
+    PQUERY_SOURCE Source;
+    INT64 Marked, Id;
+    DWORD Error;
+
+    *Exact = FALSE;
+    Error = RewindQuery(Query);
+    if (Error != ERROR_SUCCESS || !IsMarked(Query, Bookmark, Current))
+        return Error;
+    for (;;)
+    {
+        Error = SelectSource(Query, &Source);
+        if (Error != ERROR_SUCCESS)
+            return Error == ERROR_NO_MORE_ITEMS ? ERROR_SUCCESS : Error;
+        if (FindBookmarkEntry(Bookmark, Source->Name, Current, &Marked))
+        {
+            Id = GetBookmarkId(Source, Source->Match);
+            if (Backwards ? Id <= Marked : Id >= Marked)
+            {
+                *Exact = Current && Id == Marked;
+                return ERROR_SUCCESS;
+            }
+        }
+        PassMatch(Query, Source);
+    }
+}
+
+static DWORD
+MoveQuery(PEVENT_QUERY Query, INT64 Offset, PBOOL Reached)
+{
+    const ULONGLONG Distance = Offset < 0 ? 0 - (ULONGLONG)Offset : (ULONGLONG)Offset;
+    PQUERY_SOURCE Source;
+    ULONGLONG Target;
+    DWORD Error;
+
+    if (Offset < 0)
+    {
+        *Reached = Distance <= Query->Position;
+        Target = *Reached ? Query->Position - Distance : 0;
+        Error = RewindQuery(Query);
+        return Error == ERROR_SUCCESS ? SkipEvents(Query, Target) : Error;
+    }
+    Error = SkipEvents(Query, Distance);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    Error = SelectSource(Query, &Source);
+    *Reached = Error == ERROR_SUCCESS;
+    return Error == ERROR_NO_MORE_ITEMS ? ERROR_SUCCESS : Error;
+}
+
+DWORD
+SeekEventQuery(
+    _Inout_ PEVENT_QUERY Query,
+    _In_ INT64 Offset,
+    _In_opt_ const BOOKMARK *Bookmark,
+    _In_ DWORD Origin,
+    _In_ BOOL Strict)
+{
+    BOOL Found = TRUE, Reached = FALSE;
+    DWORD Error = ERROR_SUCCESS;
+
+    ASSERT((Bookmark != NULL) == (Origin == EvtSeekRelativeToBookmark));
+
+    if ((Origin == EvtSeekRelativeToFirst && Offset < 0) || (Origin == EvtSeekRelativeToLast && Offset > 0))
+        return ERROR_INVALID_PARAMETER;
+    AcquireSRWLockExclusive(&Query->Lock);
+    if (Origin == EvtSeekRelativeToFirst)
+        Error = RewindQuery(Query);
+    else if (Origin == EvtSeekRelativeToLast)
+    {
+        Error = SkipEvents(Query, MAXULONGLONG);
+        Offset = Offset == _I64_MIN ? Offset : Offset - 1;
+    }
+    else if (Origin == EvtSeekRelativeToBookmark)
+        Error = SkipToBookmark(Query, Bookmark, &Found);
+    if (Error == ERROR_SUCCESS)
+        Error = MoveQuery(Query, Offset, &Reached);
+    ReleaseSRWLockExclusive(&Query->Lock);
+    if (Error == ERROR_SUCCESS && Strict && (!Found || !Reached))
+        Error = ERROR_NOT_FOUND;
     return Error;
 }
 
