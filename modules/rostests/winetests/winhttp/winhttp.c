@@ -542,7 +542,7 @@ static void test_connect_error(void)
     err = GetLastError();
     ok(!ret, "WinHttpSendRequest() succeeded.\n");
     ok(err == ERROR_WINHTTP_CANNOT_CONNECT, "Got unexpected err %lu.\n", err);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     trace("connect failure after %lu ms\n", t2 - t1);
     /* TODO: the connect failure delay needs a non-timing check */
 #else
@@ -3969,7 +3969,7 @@ static void test_not_modified(int port)
     WinHttpCloseHandle(connection);
     WinHttpCloseHandle(session);
     start = GetTickCount() - start;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the not-modified exchange finishing without a wait needs a non-timing check */
 #else
     ok(start <= 2000, "Expected less than 2 seconds for the test, got %lu ms\n", start);
@@ -6456,9 +6456,62 @@ static void test_recursive_async(void)
     CloseHandle( wait );
 }
 
+static void test_option_inheritance(void)
+{
+    HINTERNET ses, req, con;
+    DWORD opt, size, err;
+    BOOL ret;
+
+    ses = WinHttpOpen(NULL, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+            WINHTTP_NO_PROXY_BYPASS, 0);
+    ok(ses != NULL, "got %lu\n", GetLastError());
+
+    opt = WINHTTP_AUTOLOGON_SECURITY_LEVEL_LOW;
+    size = sizeof(opt);
+    ret = WinHttpSetOption(ses, WINHTTP_OPTION_AUTOLOGON_POLICY, &opt, size);
+    ok(ret, "got %lu\n", GetLastError());
+
+    opt = 0xdeadbeef;
+    SetLastError(0xdeadbeef);
+    ret = WinHttpQueryOption(ses, WINHTTP_OPTION_AUTOLOGON_POLICY, &opt, &size);
+    ok(ret, "query WINHTTP_OPTION_AUTOLOGON_POLICY failed for a session, error: %lu\n",
+            GetLastError());
+    ok(opt == WINHTTP_AUTOLOGON_SECURITY_LEVEL_LOW, "read value isn't matching: %lu\n", opt);
+
+    con = WinHttpConnect(ses, L"test.winehq.org", INTERNET_DEFAULT_HTTP_PORT, 0);
+    ok(con != NULL, "WinHttpConnect failed to open a connection, error: %lu\n", GetLastError());
+
+    SetLastError(0xdeadbeef);
+    req = WinHttpOpenRequest(con, NULL, NULL, NULL, WINHTTP_NO_REFERER,
+                             WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
+    err = GetLastError();
+    if (req == NULL && err == ERROR_WINHTTP_NAME_NOT_RESOLVED)
+    {
+        skip("Network unreachable, skipping the test\n");
+        goto done;
+    }
+    ok(req != NULL, "got %lu\n", err);
+    ok(err == ERROR_SUCCESS, "got %lu\n", err);
+
+    opt = 0xdeadbeef;
+    SetLastError(0xdeadbeef);
+    ret = WinHttpQueryOption(req, WINHTTP_OPTION_AUTOLOGON_POLICY, &opt, &size);
+    ok(ret, "query WINHTTP_OPTION_AUTOLOGON_POLICY failed for a request, error: %lu\n",
+            GetLastError());
+    ok(opt == WINHTTP_AUTOLOGON_SECURITY_LEVEL_LOW, "read value isn't matching: %lu\n", opt);
+
+done:
+    SetLastError(0xdeadbeef);
+    ret = WinHttpCloseHandle(con);
+    ok(ret, "WinHttpCloseHandle failed on closing connection: %lu\n", GetLastError());
+    SetLastError(0xdeadbeef);
+    ret = WinHttpCloseHandle(ses);
+    ok(ret, "WinHttpCloseHandle failed on closing session: %lu\n", GetLastError());
+}
+
 START_TEST (winhttp)
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     struct server_info si;
     HANDLE thread;
     DWORD ret;
@@ -6494,7 +6547,8 @@ START_TEST (winhttp)
     test_max_http_automatic_redirects();
     test_decompression();
     test_recursive_async();
-#ifdef __REACTOS__
+    test_option_inheritance();
+#ifdef __LIBERNT__
 }
 
 START_TEST (winhttp_server)

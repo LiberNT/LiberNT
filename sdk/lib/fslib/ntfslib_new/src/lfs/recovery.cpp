@@ -1577,9 +1577,9 @@ LogRecovery::ApplyToIndexBuffer(_In_ const LogAction& Action)
 
     if (!Valid)
         return STATUS_FILE_CORRUPT_ERROR;
-    Used = FIELD_OFFSET(IndexBuffer, IndexHeader) + Buffer->IndexHeader.TotalIndexSize;
-    if (Used > Size || Position > Size)
+    if (Buffer->IndexHeader.TotalIndexSize > Size - FIELD_OFFSET(IndexBuffer, IndexHeader) || Position > Size)
         return STATUS_FILE_CORRUPT_ERROR;
+    Used = FIELD_OFFSET(IndexBuffer, IndexHeader) + Buffer->IndexHeader.TotalIndexSize;
     Entry = reinterpret_cast<PIndexEntry>(Block + Position);
 
     switch (Action.Operation)

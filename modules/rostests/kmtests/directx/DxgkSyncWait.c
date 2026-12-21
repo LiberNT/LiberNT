@@ -266,6 +266,38 @@ static VOID DxgkSyncWaitTestAdmissionAndRewind(VOID)
     ok(PublishedValues[0] == 5 && PublishedValues[1] == 15, "AllowFenceRewind did not lower published pages\n");
 }
 
+static NTSTATUS NTAPI DxgkSyncWaitTestOtherProcessorPublishes(_In_opt_ PVOID Context)
+{
+    PDXGK_SYNC_WAIT_CORE_UPDATE Update = Context;
+
+    InterlockedExchange64(Update->FenceValue, (LONG64)Update->NewValue);
+    return STATUS_SUCCESS;
+}
+
+static VOID DxgkSyncWaitTestRetiredFenceRace(VOID)
+{
+    DXGK_SYNC_WAIT_CORE_REGISTRY Registry;
+    DXGK_SYNC_WAIT_CORE_UPDATE Update;
+    volatile LONG64 FenceValue = 10;
+    volatile UINT64 PublishedValue = 30;
+    ULONG Object = 7;
+    NTSTATUS Status;
+
+    DxgkSyncWaitCoreInitializeRegistry(&Registry);
+
+    /* Two processors read the same retired value; the second one finds it published. */
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 30);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, DxgkSyncWaitTestOtherProcessorPublishes, &Update);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+    ok_eq_hex(DxgkSyncWaitCoreRetiredStatus(Status, &FenceValue, 30), STATUS_SUCCESS);
+    ok_eq_hex(DxgkSyncWaitCoreRetiredStatus(Status, &FenceValue, 29), STATUS_SUCCESS);
+    ok(FenceValue == 30 && PublishedValue == 30, "the second publication changed the fence\n");
+
+    ok_eq_hex(DxgkSyncWaitCoreRetiredStatus(Status, &FenceValue, 31), STATUS_INVALID_PARAMETER);
+    ok_eq_hex(DxgkSyncWaitCoreRetiredStatus(STATUS_DEVICE_REMOVED, &FenceValue, 30), STATUS_DEVICE_REMOVED);
+    ok_eq_hex(DxgkSyncWaitCoreRetiredStatus(STATUS_SUCCESS, &FenceValue, 31), STATUS_SUCCESS);
+}
+
 static VOID DxgkSyncWaitTestCancelAndShutdown(VOID)
 {
     DXGK_SYNC_WAIT_CORE_REGISTRY Registry;
@@ -742,6 +774,7 @@ START_TEST(DxgkSyncWait)
     DxgkSyncWaitTestWaitAllAtomicBatch();
     DxgkSyncWaitTestWaitAnyAndImmediate();
     DxgkSyncWaitTestAdmissionAndRewind();
+    DxgkSyncWaitTestRetiredFenceRace();
     DxgkSyncWaitTestCancelAndShutdown();
     DxgkSyncWaitTestDispatchPublish();
     DxgkSyncWaitTestReevaluateOtherRegistry();

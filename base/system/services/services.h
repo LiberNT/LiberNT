@@ -56,6 +56,7 @@ typedef struct _SERVICE_IMAGE
     HANDLE hToken;
     HANDLE hProfile;
     ULONG ImageSerial;
+    BOOL bSharedProcess;
     BOOL bProcessWatched;
     BOOL bStopping;
     BOOL bConnecting;
@@ -77,6 +78,7 @@ typedef struct _SERVICE
 
     SERVICE_STATUS Status;
     DWORD dwStartType;
+    DWORD dwServiceSidType;
     DWORD dwErrorControl;
     DWORD dwTag;
 
@@ -327,6 +329,9 @@ DWORD ScmReadFailureActions(HKEY hServiceKey,
 
 DWORD ScmInitializeSecurity(VOID);
 VOID ScmShutdownSecurity(VOID);
+
+PSECURITY_DESCRIPTOR
+ScmGetManagerSD(VOID);
 
 DWORD
 ScmCreateDefaultServiceSD(

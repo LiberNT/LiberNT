@@ -11,7 +11,11 @@ HRESULT d3d12_runtime_check_query_heap(const struct d3d12_runtime *runtime, cons
 {
     if (out)
         *out = NULL;
-    if (!desc || !desc->Count || !d3d12_runtime_valid_node_mask(runtime, desc->NodeMask))
+    if (!desc)
+        return E_INVALIDARG;
+    if (d3d12_runtime_device_removed(runtime))
+        return DXGI_ERROR_DEVICE_REMOVED;
+    if (!desc->Count || !d3d12_runtime_valid_node_mask(runtime, desc->NodeMask))
         return E_INVALIDARG;
     switch ((UINT)desc->Type)
     {
@@ -53,7 +57,7 @@ static BOOL d3d12_valid_root_argument(const struct d3d12_runtime_root_signature 
 }
 
 static BOOL d3d12_valid_command_signature(const D3D12_COMMAND_SIGNATURE_DESC *desc,
-        const struct d3d12_runtime_root_signature *root)
+        const struct d3d12_runtime_root_signature *root, UINT raytracing_tier)
 {
     D3D12_INDIRECT_ARGUMENT_TYPE action = desc->pArgumentDescs[desc->NumArgumentDescs - 1].Type;
     UINT size = 0, vertex_slots = 0, last = 0, constant_end = 0, i;
@@ -71,11 +75,13 @@ static BOOL d3d12_valid_command_signature(const D3D12_COMMAND_SIGNATURE_DESC *de
             case D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED:
             case D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH:
             case D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH:
+            case D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS:
                 if (i != desc->NumArgumentDescs - 1)
                     return FALSE;
                 size += argument->Type == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW ? sizeof(D3D12_DRAW_ARGUMENTS)
                         : argument->Type == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED ? sizeof(D3D12_DRAW_INDEXED_ARGUMENTS)
                         : argument->Type == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH ? sizeof(D3D12_DISPATCH_ARGUMENTS)
+                        : argument->Type == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS ? sizeof(D3D12_DISPATCH_RAYS_DESC)
                         : sizeof(D3D12_DISPATCH_MESH_ARGUMENTS);
                 break;
             case D3D12_INDIRECT_ARGUMENT_TYPE_VERTEX_BUFFER_VIEW:
@@ -115,13 +121,14 @@ static BOOL d3d12_valid_command_signature(const D3D12_COMMAND_SIGNATURE_DESC *de
                     return FALSE;
                 size += sizeof(D3D12_GPU_VIRTUAL_ADDRESS);
                 break;
-            /* TODO: accept ray dispatches and incrementing constants once raytracing and execute indirect tier 1.1 are reported */
+            /* TODO: accept incrementing constants once execute indirect tier 1.1 is reported */
             default:
                 return FALSE;
         }
     }
     if (action != D3D12_INDIRECT_ARGUMENT_TYPE_DRAW && action != D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED
-            && action != D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH && action != D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH)
+            && action != D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH && action != D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH
+            && (action != D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS || raytracing_tier < D3D12_RAYTRACING_TIER_1_1))
         return FALSE;
     if ((vertex_slots && action != D3D12_INDIRECT_ARGUMENT_TYPE_DRAW && action != D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED)
             || (index_buffer && action != D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED))
@@ -136,8 +143,12 @@ HRESULT d3d12_runtime_check_command_signature(const struct d3d12_runtime *runtim
 {
     if (out)
         *out = NULL;
-    if (!desc || !desc->NumArgumentDescs || !desc->pArgumentDescs
-            || !d3d12_runtime_valid_node_mask(runtime, desc->NodeMask) || !d3d12_valid_command_signature(desc, root))
+    if (!desc)
+        return E_INVALIDARG;
+    if (d3d12_runtime_device_removed(runtime))
+        return DXGI_ERROR_DEVICE_REMOVED;
+    if (!desc->NumArgumentDescs || !desc->pArgumentDescs
+            || !d3d12_runtime_valid_node_mask(runtime, desc->NodeMask) || !d3d12_valid_command_signature(desc, root, runtime->raytracing_tier))
         return E_INVALIDARG;
     if (!out)
         return E_UNEXPECTED;

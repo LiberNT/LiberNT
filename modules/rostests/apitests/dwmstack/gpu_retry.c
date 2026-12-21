@@ -58,6 +58,10 @@ TestStart(void)
 START_TEST(gpu_retry)
 {
     TestStart();
+    ok_int(DwmGpuInitializeFailed(DWM_GPU_INITIALIZE_FAILED), TRUE);
+    ok_int(DwmGpuInitializeFailed(DWM_GPU_INITIALIZE_READY), FALSE);
+    ok_int(DwmGpuInitializeFailed(DWM_GPU_INITIALIZE_PENDING), FALSE);
+    ok_int(DwmGpuInitializeFailed(DWM_GPU_INITIALIZE_OUTPUT_FAILED), TRUE);
     ok_int(DwmGpuRetryDelay(0), 200);
     ok_int(DwmGpuRetryDelay(1), 400);
     ok_int(DwmGpuRetryDelay(5), 6400);

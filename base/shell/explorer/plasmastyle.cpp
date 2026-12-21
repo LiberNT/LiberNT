@@ -663,17 +663,6 @@ ShellPublishDesktopEffects(VOID)
         pPublish();
 }
 
-VOID
-ShellRefreshWallpaperAccent(VOID)
-{
-    typedef HRESULT(WINAPI * PFN_REFRESH)(VOID);
-    HMODULE Module = ShellThemeEngine() ? GetModuleHandleW(L"lnttheme.dll") : NULL;
-    PFN_REFRESH pRefresh = Module ? (PFN_REFRESH)GetProcAddress(Module, "LntThemeRefreshWallpaperAccent") : NULL;
-
-    if (pRefresh)
-        pRefresh();
-}
-
 BOOL
 ShellAdaptiveLuma(HLNTSTYLE Style, PCWSTR Image, const RECT *Screen, ULONG *Luma)
 {
@@ -903,13 +892,27 @@ ShellPlasmaShadowOwnerProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, U
     if (uMsg == WM_NCDESTROY)
     {
         RemoveWindowSubclass(hwnd, ShellPlasmaShadowOwnerProc, Id);
-        pShadow->DestroyWindow();
+        if (pShadow != NULL && pShadow->m_hWnd != NULL)
+            ::DestroyWindow(pShadow->m_hWnd);
         return DefSubclassProc(hwnd, uMsg, wParam, lParam);
     }
     Result = DefSubclassProc(hwnd, uMsg, wParam, lParam);
     if (uMsg == WM_WINDOWPOSCHANGED && GetWindowSubclass(hwnd, ShellPlasmaShadowOwnerProc, Id, &Current) && Current)
-        ShellPlasmaShadowSync(hwnd, (CPlasmaShadow *)Current);
+    {
+        CPlasmaShadow *pCur = (CPlasmaShadow *)Current;
+        if (pCur->m_hWnd != NULL)
+            ShellPlasmaShadowSync(hwnd, pCur);
+    }
     return Result;
+}
+
+static CPlasmaShadow *
+ShellPlasmaShadowAttach(HWND hwnd, CPlasmaShadow *pShadow)
+{
+    if (SetWindowSubclass(hwnd, ShellPlasmaShadowOwnerProc, SHELL_PLASMA_SHADOW_SUBCLASS, (DWORD_PTR)pShadow))
+        return pShadow;
+    ::DestroyWindow(pShadow->m_hWnd);
+    return NULL;
 }
 
 static CPlasmaShadow *
@@ -930,7 +933,7 @@ ShellPlasmaShadowRemove(HWND hwnd)
     if (!pShadow)
         return;
     RemoveWindowSubclass(hwnd, ShellPlasmaShadowOwnerProc, SHELL_PLASMA_SHADOW_SUBCLASS);
-    pShadow->DestroyWindow();
+    ::DestroyWindow(pShadow->m_hWnd);
 }
 
 static VOID
@@ -1096,11 +1099,7 @@ ShellPlasmaShadowRender(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, INT Width, INT
         if (pShadow)
         {
             pShadow->m_Transition = (ULONG_PTR)GetPropW(hwnd, DWM_PROP_TRANSITION);
-            if (!SetWindowSubclass(hwnd, ShellPlasmaShadowOwnerProc, SHELL_PLASMA_SHADOW_SUBCLASS, (DWORD_PTR)pShadow))
-            {
-                pShadow->DestroyWindow();
-                pShadow = NULL;
-            }
+            pShadow = ShellPlasmaShadowAttach(hwnd, pShadow);
         }
     }
     if (pShadow && GetWindowRect(hwnd, &rcWindow))

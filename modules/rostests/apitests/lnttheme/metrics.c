@@ -34,8 +34,7 @@ StoredCaptionWidth(VOID)
 
 START_TEST(lntcaptionwidth)
 {
-    static const PCWSTR Themes[] = { L"org.libernt.earzu", L"org.kde.breeze.desktop", L"org.libernt.liber",
-                                     L"org.libernt.default" };
+    static const PCWSTR Themes[] = { L"org.libernt.earzu", L"org.kde.breeze.desktop", L"org.libernt.default" };
     HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
     HRESULT (WINAPI *pApply)(PCWSTR) = Engine ? (PVOID)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
     HRESULT (WINAPI *pClear)(VOID) = Engine ? (PVOID)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;

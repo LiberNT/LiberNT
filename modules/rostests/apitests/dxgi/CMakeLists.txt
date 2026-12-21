@@ -13,7 +13,16 @@ add_executable(dxgi_apitest
     composition_lifetime.cpp
     completion_event.cpp
     driver_error.cpp
+    removed_state.cpp
+    nt_open_bundle.cpp
+    adapter_flags.cpp
+    status_events.cpp
+    subresource_surface.cpp
+    swapchain_methods.cpp
+    swapchain_rules.cpp
+    swapchain_size.cpp
     memory_query_cost.cpp
+    mode_matching.cpp
     d3d11_level9.cpp
     factory_opengl.cpp
     shared_fence.cpp
@@ -22,11 +31,12 @@ add_executable(dxgi_apitest
     gpu_priority.cpp
     kmt_outputdupl.cpp
     offer_resources.cpp
-    subresource_surface.cpp
+    output_desc.cpp
+    output_rules.cpp
     feature_support.cpp
     share_rules.cpp
     shared_dimensions.cpp
-    keyedmutex_kill.cpp
+    keyedmutex_kill.cpp kmt_gamma.cpp
     d3d10_bindings.cpp
     d3d10_create.cpp
     copy_regions.cpp
@@ -37,6 +47,7 @@ add_executable(dxgi_apitest
     copy_depth_stencil.cpp
     volume_readback.cpp
     wait_vblank.cpp
+    window_frames.cpp
     dwm_render.cpp
     viewport_levels.cpp
     sampler_default.cpp
@@ -48,9 +59,12 @@ add_executable(dxgi_apitest
     swapchain_upload.cpp
     tearing_present.cpp
     factory_media.cpp
+    present_interval.cpp
+    detached_output.cpp
+    duplicated_outputs.cpp
     testlist.c)
 
 target_include_directories(dxgi_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/system/dwm)
 set_module_type(dxgi_apitest win32cui)
-add_importlibs(dxgi_apitest user32 gdi32 advapi32 msvcrt kernel32)
+add_importlibs(dxgi_apitest user32 gdi32 advapi32 cfgmgr32 msvcrt kernel32)
 add_rostests_file(TARGET dxgi_apitest)

@@ -519,6 +519,10 @@ TestMenu(VOID)
     ok(Screen(Left + 6, Item + Checked * 32 + 16) == Hot,
        "The keyboard-opened menu does not highlight the checked item: 0x%06lx instead of 0x%06lx\n",
        Screen(Left + 6, Item + Checked * 32 + 16), Hot);
+    MenuMouse(Menu, WM_MOUSEMOVE, 0, 0);
+    ok(Screen(Left + 6, Item + Checked * 32 + 16) == Hot,
+       "A pointer that did not move takes the highlight from the checked item: 0x%06lx instead of 0x%06lx\n",
+       Screen(Left + 6, Item + Checked * 32 + 16), Hot);
     ok(ScreenInked(Left + 14, Left + 30, Item + Checked * 32, Item + Checked * 32 + 32, Hot),
        "The checked item has no check mark in its 16 pixel icon column\n");
     ok(!ScreenInked(Left + 14, Left + 30, Item + Other * 32, Item + Other * 32 + 32, Body),
@@ -562,6 +566,49 @@ SetMode(PCWSTR Value, DWORD Light)
     return Old;
 }
 
+static VOID
+TestClockMenuRefresh(VOID)
+{
+    SETTINGS Settings;
+    FOUND Found = { 0 };
+    HWND Menu, Select = NULL;
+    UINT i;
+
+    if (!OpenSettings(L"ms-settings:dateandtime", &Settings))
+        goto Done;
+    Found.Parent = Settings.Window;
+    Found.Class = L"ComboBox";
+    EnumChildWindows(Settings.Window, FindControls, (LPARAM)&Found);
+    for (i = 0; i < Found.Count; ++i)
+    {
+        if (SendMessageW(Found.Item[i], CB_GETCOUNT, 0, 0) > 20)
+        {
+            Select = Found.Item[i];
+            break;
+        }
+    }
+    ok(Select != NULL, "The time zone drop-down was not found\n");
+    if (!Select)
+        goto Done;
+
+    Menu = OpenMenu(Select);
+    ok(Menu != NULL, "The time zone menu did not open\n");
+    if (!Menu)
+        goto Done;
+
+    SendMessageW(Settings.Window, WM_TIMER, 1, 0);
+    ok(IsWindow(Select) && IsWindow(Menu), "The clock refresh did not preserve the time zone control and menu\n");
+    SendMessageW(Settings.Window, WM_TIMER, 2, 0);
+    ok(IsWindow(Select) && IsWindow(Menu), "The settings refresh did not preserve the time zone control and menu\n");
+
+    SendMessageW(Settings.Window, WM_THEMECHANGED, 0, 0);
+    ok(!IsWindow(Menu), "Rebuilding the Settings window left an orphaned time zone menu\n");
+    ok(IsWindow(Settings.Window), "Rebuilding the Settings window closed it\n");
+
+Done:
+    CloseSettings(&Settings);
+}
+
 START_TEST(SettingsControls)
 {
     WCHAR Global[MAX_PATH];
@@ -573,6 +620,7 @@ START_TEST(SettingsControls)
     TestSwitches();
     TestSelect();
     TestMenu();
+    TestClockMenuRefresh();
     SetMode(L"AppsUseLightTheme", Apps);
     SetMode(L"SystemUsesLightTheme", System);
     EndBuiltinTheme(Global);

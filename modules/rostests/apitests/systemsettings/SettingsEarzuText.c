@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <dwmapi.h>
+#include "backdrop.h"
 
 static DWORD
 ChooseEarzuTextTheme(PCWSTR Option)
@@ -79,7 +80,7 @@ CheckSearchOnGlass(HWND Window, HWND Tree)
     HWND Search = FindWindowExW(Window, NULL, L"Edit", NULL);
     DWORD Thread = GetWindowThreadProcessId(Window, NULL);
     RECT Edit;
-    LONG X, Top, Bottom, Y, Dpi = GetDpiForWindow(Window);
+    LONG X, Top, Edge, Y, Dpi = GetDpiForWindow(Window);
     BYTE Glass, Inside, Ring = 255;
     HDC Screen;
 
@@ -96,12 +97,21 @@ CheckSearchOnGlass(HWND Window, HWND Tree)
     GetWindowRect(Search, &Edit);
     X = Edit.right - MulDiv(4, Dpi, 96);
     Top = Edit.top - MulDiv(12, Dpi, 96);
-    Bottom = (Edit.top + Edit.bottom) / 2;
+    Edge = Top + 1;
     Screen = GetDC(NULL);
-    Glass = GetGValue(GetPixel(Screen, X, Top));
-    Inside = GetGValue(GetPixel(Screen, X, Bottom));
     for (Y = Top + 1; Y < Edit.top; Y++)
-        Ring = min(Ring, GetGValue(GetPixel(Screen, X, Y)));
+    {
+        BYTE Line = GetGValue(GetPixel(Screen, X, Y));
+
+        if (Line < Ring)
+        {
+            Ring = Line;
+            Edge = Y;
+        }
+    }
+    /* What lies behind the glass differs from line to line, so take both colours next to the hairline */
+    Glass = GetGValue(GetPixel(Screen, X, Edge - 1));
+    Inside = GetGValue(GetPixel(Screen, X, Edge + MulDiv(2, Dpi, 96)));
     ReleaseDC(NULL, Screen);
     ok(Glass < 250 && Ring < Glass,
        "Under Earzu the search field's edge reaches %u over glass %u: the spec's hairline darkens the glass\n", Ring,
@@ -133,7 +143,7 @@ START_TEST(SettingsEarzuText)
     WCHAR Path[MAX_PATH];
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Info;
-    HWND Window, Tree;
+    HWND Window, Tree, Backdrop = NULL;
     UINT Dpi;
 
     ok(ChooseEarzuTextTheme(L"Earzu") == 0, "The Earzu theme could not be chosen\n");
@@ -182,8 +192,13 @@ START_TEST(SettingsEarzuText)
         Height = Line.bottom - Line.top;
         Bits.bmiHeader.biWidth = Width;
         Bits.bmiHeader.biHeight = -Height;
+        SetWindowPos(Window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        Backdrop = PlaceBackdrop(Window, MulDiv(100, Dpi, 96));
+        if (!Backdrop)
+            goto Done;
         RedrawWindow(Tree, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
-        DwmFlush();
+        if (!WaitForFrames())
+            goto Done;
         Screen = GetDC(NULL);
         Memory = CreateCompatibleDC(Screen);
         Bitmap = Width > 0 && Height > 0 ? CreateDIBSection(Memory, &Bits, DIB_RGB_COLORS, (void **)&Pixels, NULL, 0) : NULL;
@@ -217,6 +232,9 @@ START_TEST(SettingsEarzuText)
            Halo);
         CheckSearchOnGlass(Window, Tree);
     }
+Done:
+    if (Backdrop)
+        DestroyWindow(Backdrop);
     if (Window)
         PostMessageW(Window, WM_CLOSE, 0, 0);
     WaitForSingleObject(Info.hProcess, INFINITE);

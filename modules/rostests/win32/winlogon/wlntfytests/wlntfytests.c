@@ -329,7 +329,6 @@ GetUserObjectName(
  *
  * @see
  * Copied and adapted from dll/win32/userenv/environment.c!GetUserAndDomainName
- * See also base/shell/progman/main.c!GetUserAndDomainName
  **/
 static BOOL
 GetUserAndDomainName(

@@ -162,6 +162,7 @@ static MSGMEMORY g_MsgMemory[] =
     { WM_COPYGLOBALDATA, MMS_SIZE_WPARAM, MMS_FLAG_READ },
     { WM_WINDOWPOSCHANGED, sizeof(WINDOWPOS), MMS_FLAG_READ },
     { WM_WINDOWPOSCHANGING, sizeof(WINDOWPOS), MMS_FLAG_READWRITE },
+    { WM_DPICHANGED, sizeof(RECT), MMS_FLAG_READ },
     { WM_SIZING, sizeof(RECT), MMS_FLAG_READWRITE },
     { WM_MOVING, sizeof(RECT), MMS_FLAG_READWRITE },
     { WM_MEASUREITEM, sizeof(MEASUREITEMSTRUCT), MMS_FLAG_READWRITE },
@@ -353,6 +354,39 @@ UINT lParamMemorySize(UINT Msg, WPARAM wParam, LPARAM lParam)
     return MsgMemorySize(MsgMemoryEntry, wParam, lParam);
 }
 
+BOOL IntMessageLacksData(UINT Msg, WPARAM wParam, LPARAM lParam)
+{
+    PMSGMEMORY MsgMemoryEntry;
+
+    if (lParam)
+        return FALSE;
+    MsgMemoryEntry = FindMsgMemory(Msg);
+    if (!MsgMemoryEntry)
+        return FALSE;
+
+    switch (Msg)
+    {
+        case WM_CREATE:
+        case WM_POWERBROADCAST:
+        case WM_GETDLGCODE:
+        case WM_MDIGETACTIVE:
+        case EM_GETSEL:
+        case EM_GETRECT:
+        case EM_SETTABSTOPS:
+        case SBM_GETRANGE:
+        case CB_GETEDITSEL:
+        case CB_GETDROPPEDCONTROLRECT:
+        case LB_SETTABSTOPS:
+            return FALSE;
+        case WM_DEVICECHANGE:
+            return (wParam & 0x8000) != 0;
+        case WM_GETTEXT:
+        case LB_GETSELITEMS:
+            return wParam != 0;
+    }
+    return MsgMemoryEntry->Size != MMS_SIZE_LPARAMSZ && MsgMemoryEntry->Size != MMS_SIZE_1K_WCHARS;
+}
+
 NTSTATUS IntCaptureSentLParam(UINT Msg, WPARAM wParam, LPARAM lParam, PVOID *ppCopy, SIZE_T *pSize)
 {
     PMSGMEMORY MsgMemoryEntry = FindMsgMemory(Msg);
@@ -499,6 +533,8 @@ PackParam(LPARAM *lParamPacked, UINT Msg, WPARAM wParam, LPARAM lParam, BOOL Non
     NTSTATUS Status;
 
     *lParamPacked = lParam;
+    if (!lParam)
+        return STATUS_SUCCESS;
 
     if (NonPagedPoolNeeded)
         PoolType = NonPagedPool;
@@ -1376,9 +1412,16 @@ static LRESULT handle_internal_message( PWND pWnd, UINT msg, WPARAM wparam, LPAR
           return lRes;
        }
        case WM_ASYNC_UPDATEMAXIMIZED:
-          return co_WinPosUpdateMaximized(pWnd);
+          return wparam ? co_WinPosMoveOntoMonitor(pWnd) : co_WinPosUpdateMaximized(pWnd, 0);
        case WM_ASYNC_UPDATEFRAME:
           return co_WinPosUpdateFrame(pWnd, (SHORT)LOWORD(wparam), (SHORT)HIWORD(wparam), (INT)lparam);
+       case WM_ASYNC_UPDATEDPI:
+          co_UserDpiFollowMonitor(pWnd);
+          return 0;
+       case WM_ASYNC_FOLLOWMONITOR:
+          return co_WinPosFollowMonitor(pWnd, (LONG)wparam, (LONG)lparam);
+       case WM_ASYNC_RETURNTOMONITOR:
+          return co_UserReturnWindowToMonitor(pWnd);
        case WM_ASYNC_DESTROYWINDOW:
        {
           TRACE("WM_ASYNC_DESTROYWINDOW\n");
@@ -1583,6 +1626,9 @@ co_IntPeekMessage( PMSG Msg,
     BOOL RemoveMessages;
     UINT ProcessMask;
     BOOL Hit = FALSE;
+    BOOL RunEvents;
+    PUSER_MESSAGE Delegated;
+    BOOLEAN Passed;
 
     pti = PsGetCurrentThreadWin32Thread();
 
@@ -1594,6 +1640,9 @@ co_IntPeekMessage( PMSG Msg,
  /* Hint, "If wMsgFilterMin and wMsgFilterMax are both zero, PeekMessage returns
     all available messages (that is, no range filtering is performed)".        */
     if (!ProcessMask) ProcessMask = (QS_ALLPOSTMESSAGE|QS_ALLINPUT);
+
+    RunEvents = Window != PWND_BOTTOM &&
+                (bGMSG || ((ProcessMask & QS_SENDMESSAGE) && (ProcessMask & QS_INPUT)));
 
     IdlePong();
 
@@ -1615,6 +1664,9 @@ co_IntPeekMessage( PMSG Msg,
            if (HIWORD(RemoveMsg) && !bGMSG) Hit = TRUE; // wine does this; ProcessMask = QS_SENDMESSAGE;
         }
         if (Hit) return FALSE;
+
+        if (bGMSG ? RemoveMessages : (Window || pti->pcti->fsWakeBits != 0 || CoreMsgHasRecord()))
+            co_CoreMsgDrainCompletions(pti);
 
         /* Clear changed bits so we can wait on them if we don't find a message */
         if (ProcessMask & QS_POSTMESSAGE)
@@ -1641,14 +1693,18 @@ co_IntPeekMessage( PMSG Msg,
                                Window,
                                0,
                                0,
-                               QS_EVENT,
+                               RunEvents ? QS_EVENT | QS_SENDMESSAGE : QS_EVENT,
                               &eExtraInfo,
                               &dwQEvent,
-                              &eMsg ))
+                              &eMsg,
+                              &Delegated,
+                              &Passed ))
            {
               handle_internal_events( pti, Window, dwQEvent, eExtraInfo, &eMsg);
               continue;
            }
+           if (!RunEvents && (Window || (ProcessMask & (QS_INPUT | QS_SENDMESSAGE))))
+              MsqForgetEvents(pti);
         }
 
         /* Now check for normal messages. */
@@ -1663,9 +1719,21 @@ co_IntPeekMessage( PMSG Msg,
                             ProcessMask,
                             ExtraInfo,
                             0,
-                            Msg ))
+                            Msg,
+                            &Delegated,
+                            &Passed ))
         {
+            if (Delegated)
+            {
+                if (co_DelegateRetrieve(pti, Delegated, RemoveMessages))
+                    goto GotMessage;
+                continue;
+            }
+            if (Passed && !PointerSeenByWindow(pti, Msg, *ExtraInfo, RemoveMessages))
+                continue;
             co_PointerRouteMessage(pti, Msg, *ExtraInfo);
+            if (RemoveMessages)
+                co_CoreMsgPostedRetrieved(pti, Msg);
             goto GotMessage;
         }
 
@@ -1709,6 +1777,11 @@ co_IntPeekMessage( PMSG Msg,
            if (HIWORD(RemoveMsg) && !bGMSG) Hit = TRUE;
         }
         if (Hit) return FALSE;
+
+        if ((bGMSG || !HIWORD(RemoveMsg)) && Window != (PWND)HWND_BOTTOM)
+            co_CoreMsgDispatchNotifications(pti);
+        else if (Window == (PWND)HWND_BOTTOM && IsListEmpty(&pti->SentMessagesListHead))
+            pti->pcti->fsWakeBits &= ~QS_SENDMESSAGE, pti->pcti->fsChangeBits &= ~QS_SENDMESSAGE;
 
         /* Check for paint messages. */
         if ((ProcessMask & QS_PAINT) &&
@@ -2732,6 +2805,8 @@ co_IntDoSendMessage( HWND hWnd,
 
     /* See if the current thread can handle this message */
     ptiSendTo = IntSendTo(Window, gptiCurrent, Msg);
+    if (IntMessageLacksData(Msg, wParam, lParam) || (Msg == WM_CREATE && !lParam && ptiSendTo))
+        return 0;
     MsgMemoryEntry = FindMsgMemory(Msg);
     if (IntIsListTextMessage(Msg))
         HasStrings = IntListHasStrings(Window, Msg);
@@ -3242,7 +3317,12 @@ NtUserPostMessage(HWND hWnd,
 
     UserEnterExclusive();
 
-    if (hWnd == HWND_BROADCAST || hWnd == HWND_TOPMOST)
+    if (Msg & ~WM_MAXIMUM)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        ret = FALSE;
+    }
+    else if (hWnd == HWND_BROADCAST || hWnd == HWND_TOPMOST)
     {
         if (is_pointer_message(Msg, wParam))
         {
@@ -3281,10 +3361,22 @@ NtUserPostThreadMessage(DWORD idThread,
 
     UserEnterExclusive();
 
+    if (Msg & ~WM_MAXIMUM)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        goto exit;
+    }
+
     Status = PsLookupThreadByThreadId(UlongToHandle(idThread), &peThread);
 
     if ( Status == STATUS_SUCCESS )
     {
+        if (!IntIsThreadInCurrentSession(peThread))
+        {
+            ObDereferenceObject( peThread );
+            EngSetLastError(ERROR_INVALID_THREAD_ID);
+            goto exit;
+        }
         pThread = (PTHREADINFO)peThread->Tcb.Win32Thread;
         if( !pThread ||
             !pThread->MessageQueue ||
@@ -3464,7 +3556,7 @@ NtUserDispatchMessage(PMSG UnsafeMsgInfo)
 
     UserEnterExclusive();
 
-    if (SafeMsg.hwnd && SafeMsg.lParam && is_pointer_message(SafeMsg.message, SafeMsg.wParam))
+    if (SafeMsg.hwnd && is_pointer_message(SafeMsg.message, SafeMsg.wParam))
     {
         PWND Window = UserGetWindowObject(SafeMsg.hwnd);
 
@@ -3906,6 +3998,13 @@ NtUserMessageCall( HWND hWnd,
     case FNID_SENDMESSAGEWTOOPTION:
     case FNID_SENDMESSAGECALLBACK:
     case FNID_SENDNOTIFYMESSAGE:
+        if (Msg & ~WM_MAXIMUM)
+        {
+            if (dwType != FNID_SENDMESSAGEFF && dwType != FNID_SENDMESSAGEWTOOPTION)
+                EngSetLastError(ERROR_INVALID_PARAMETER);
+            UserLeave();
+            return FALSE;
+        }
         if (!IntUipiCheckWindow(hWnd, Msg))
         {
             UserLeave();

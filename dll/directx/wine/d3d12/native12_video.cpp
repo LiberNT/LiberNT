@@ -1694,10 +1694,14 @@ void Native12VideoListCore::CoreSetPredication(ID3D12Resource *buffer, UINT64 of
 void Native12VideoListCore::CoreWriteBufferImmediate(UINT count, const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER *parameters,
         const D3D12_WRITEBUFFERIMMEDIATE_MODE *modes)
 {
+    if (recording && !(owner->ImmediateWriteLists() & (1u << list_type)))
+    {
+        if (SUCCEEDED(error)) error = E_INVALIDARG;
+        return;
+    }
     if (!count || !parameters || !table.write_buffer_immediate) return;
-    table.write_buffer_immediate(driver, count,
-            reinterpret_cast<const D3D12DDI_WRITEBUFFERIMMEDIATE_PARAMETER_0032 *>(parameters),
-            reinterpret_cast<const D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 *>(modes));
+    const HRESULT hr = Native12WriteBufferImmediate(table.write_buffer_immediate, driver, count, parameters, modes);
+    if (FAILED(hr) && SUCCEEDED(error)) error = hr;
 }
 
 HRESULT Native12VideoDecodeCommandList::Initialize(Native12CommandAllocator *pool)

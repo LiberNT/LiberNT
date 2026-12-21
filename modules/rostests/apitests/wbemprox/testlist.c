@@ -8,20 +8,38 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_ClassDefinition(void);
 extern void func_Decoupled(void);
 extern void func_Firmware(void);
+extern void func_InstanceEvent(void);
+extern void func_Marshal(void);
+extern void func_MarshalObject(void);
 extern void func_PhysicalMemory(void);
+extern void func_PhysicalMemoryArray(void);
+extern void func_PnPEntity(void);
 extern void func_ProcessCommandLine(void);
+extern void func_ProcessorStatus(void);
 extern void func_Projection(void);
 extern void func_Repository(void);
+extern void func_SerialPort(void);
+extern void func_USBHub(void);
 
 const struct test winetest_testlist[] =
 {
+    { "ClassDefinition", func_ClassDefinition },
     { "Decoupled", func_Decoupled },
     { "Firmware", func_Firmware },
+    { "InstanceEvent", func_InstanceEvent },
+    { "Marshal", func_Marshal },
+    { "MarshalObject", func_MarshalObject },
     { "PhysicalMemory", func_PhysicalMemory },
+    { "PhysicalMemoryArray", func_PhysicalMemoryArray },
+    { "PnPEntity", func_PnPEntity },
     { "ProcessCommandLine", func_ProcessCommandLine },
+    { "ProcessorStatus", func_ProcessorStatus },
     { "Projection", func_Projection },
     { "Repository", func_Repository },
+    { "SerialPort", func_SerialPort },
+    { "USBHub", func_USBHub },
     { 0, 0 }
 };

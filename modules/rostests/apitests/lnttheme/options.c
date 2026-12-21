@@ -6,7 +6,6 @@
  */
 
 #include <apitest.h>
-#include <math.h>
 #include <winreg.h>
 #include <wingdi.h>
 #include <winuser.h>
@@ -107,8 +106,6 @@ WriteOption(PCWSTR Theme, LNT_THEME_OPTION Option, LONG Value)
 {
     WCHAR Key[MAX_PATH * 2];
 
-    if (Theme && !lstrcmpW(Theme, L"org.libernt.liberdark"))
-        Theme = L"org.libernt.liber";
     wsprintfW(Key, L"%s\\%s", LNT_THEME_OPTIONS_KEY, Theme ? Theme : LNT_THEME_OPTIONS_NONE);
     if (Value < 0)
         RegDeleteKeyValueW(HKEY_CURRENT_USER, Key, OptionNames[Option]);
@@ -167,7 +164,8 @@ TestOptionStorage(VOID)
     ok(pSetOption(LntOptionPanelAlignment, 3) == E_INVALIDARG && pSetOption(LntOptionPanelLength, 2) == E_INVALIDARG &&
            pSetOption(LntOptionPanelHeight, LNT_PANEL_HEIGHT_MIN - 1) == E_INVALIDARG &&
            pSetOption(LntOptionPanelHeight, LNT_PANEL_HEIGHT_MAX + 1) == E_INVALIDARG &&
-           pSetOption(LntOptionTrayPlacement, 3) == E_INVALIDARG && pSetOption(LntOptionSurfaceTint, 3) == E_INVALIDARG &&
+           pSetOption(LntOptionTrayPlacement, 3) == E_INVALIDARG &&
+           pSetOption(LntOptionSurfaceTint, LntSurfaceTintCount) == E_INVALIDARG &&
            pSetOption(LntOptionBlurStrength, LNT_BLUR_STRENGTH_MAX + 1) == E_INVALIDARG,
        "A value outside its range was accepted\n");
     for (Option = 0; Option < LntOptionCount; Option++)
@@ -301,10 +299,10 @@ Spread(COLORREF Color)
 static VOID
 TestLookOptions(PCWSTR Theme)
 {
-    COLORREF Own, Tinted[3], Again;
+    COLORREF Own, Tinted[LntSurfaceTintCount], Again, Red, Azure, Green;
     HLNTSTYLE Style = NULL;
     ULONG Blur, Changed, Saturation;
-    INT Level;
+    INT Tint, Other;
 
     if (pApply(Theme) != S_OK)
     {
@@ -314,15 +312,26 @@ TestLookOptions(PCWSTR Theme)
     winetest_push_context("%ls", Theme);
     if (WindowColor(&Own))
     {
-        for (Level = LntSurfaceTintOff; Level <= LntSurfaceTintStrong; Level++)
+        for (Tint = LntSurfaceTintOff; Tint < LntSurfaceTintCount; Tint++)
         {
-            WriteOption(Theme, LntOptionSurfaceTint, Level);
-            ok(WindowColor(&Tinted[Level]), "The colours did not load with tint %d\n", Level);
+            WriteOption(Theme, LntOptionSurfaceTint, Tint);
+            ok(WindowColor(&Tinted[Tint]), "The colours did not load with tint %d\n", Tint);
         }
         ok(Spread(Tinted[LntSurfaceTintOff]) <= 1, "Without tint the window is 0x%06lx\n", Tinted[LntSurfaceTintOff]);
-        ok(Spread(Tinted[LntSurfaceTintStrong]) > Spread(Tinted[LntSurfaceTintSoft]) &&
-               Spread(Tinted[LntSurfaceTintSoft]) > Spread(Tinted[LntSurfaceTintOff]),
-           "The tints are 0x%06lx, 0x%06lx and 0x%06lx\n", Tinted[0], Tinted[1], Tinted[2]);
+        for (Tint = LntSurfaceTintOff + 1; Tint < LntSurfaceTintCount; Tint++)
+        {
+            ok(Spread(Tinted[Tint]) > 1, "Tint %d leaves the window grey at 0x%06lx\n", Tint, Tinted[Tint]);
+            for (Other = LntSurfaceTintOff; Other < Tint; Other++)
+                ok(Tinted[Tint] != Tinted[Other], "Tints %d and %d both give 0x%06lx\n", Other, Tint, Tinted[Tint]);
+        }
+        Red = Tinted[LntSurfaceTintRed];
+        Azure = Tinted[LntSurfaceTintAzure];
+        Green = Tinted[LntSurfaceTintGreen];
+        ok(GetRValue(Red) > GetGValue(Red) && GetRValue(Red) > GetBValue(Red), "The red tint is 0x%06lx\n", Red);
+        ok(GetBValue(Azure) > GetRValue(Azure) && GetBValue(Azure) > GetGValue(Azure), "The azure tint is 0x%06lx\n",
+           Azure);
+        ok(GetGValue(Green) > GetRValue(Green) && GetGValue(Green) > GetBValue(Green), "The green tint is 0x%06lx\n",
+           Green);
         WriteOption(Theme, LntOptionSurfaceTint, -1);
         ok(WindowColor(&Again) && Again == Own, "The window stayed 0x%06lx instead of 0x%06lx\n", Again, Own);
     }
@@ -331,11 +340,11 @@ TestLookOptions(PCWSTR Theme)
         if (pStyleGlass(Style, L"widgets/panel-background", &Blur, &Saturation) == S_OK)
         {
             WriteOption(Theme, LntOptionBlurStrength, 0);
-            ok(pStyleGlass(Style, L"widgets/panel-background", &Changed, &Saturation) == S_OK && Changed == 0,
-               "Without blur the taskbar blurs by %lu\n", Changed);
+            ok(pStyleGlass(Style, L"widgets/panel-background", &Changed, &Saturation) == S_OK && Changed == Blur,
+               "Without blur the taskbar reports %lu instead of the theme's %lu\n", Changed, Blur);
             WriteOption(Theme, LntOptionBlurStrength, 200);
-            ok(pStyleGlass(Style, L"widgets/panel-background", &Changed, &Saturation) == S_OK && Changed == 2 * Blur,
-               "Double blur is %lu instead of %lu\n", Changed, 2 * Blur);
+            ok(pStyleGlass(Style, L"widgets/panel-background", &Changed, &Saturation) == S_OK && Changed == Blur,
+               "At double blur the taskbar reports %lu instead of the theme's %lu\n", Changed, Blur);
             WriteOption(Theme, LntOptionBlurStrength, -1);
         }
         pCloseStyle(Style);
@@ -373,6 +382,82 @@ TestAnimationDuration(VOID)
 }
 
 static VOID
+TestBlurStrength(VOID)
+{
+    static const ULONG Strengths[] = { 0, LNT_BLUR_STRENGTH_MAX };
+    HWND Desktop = GetDesktopWindow();
+    HANDLE Before = GetPropW(Desktop, DWM_PROP_BLUR_SCALE);
+    UINT Index, Strength;
+
+    ok(DwmScaleBlur(20, 0) == 20 && DwmScaleBlur(20, DWM_BLUR_SCALE(0)) == 0 &&
+           DwmScaleBlur(20, DWM_BLUR_SCALE(50)) == 10 && DwmScaleBlur(20, DWM_BLUR_SCALE(DWM_BLUR_SCALE_MAX)) == 40 &&
+           DwmScaleBlur(20, DWM_BLUR_SCALE(DWM_BLUR_SCALE_MAX) + 1) == 20,
+       "The blur radii scale wrongly\n");
+    for (Index = 0; Index <= ThemeCount; Index++)
+    {
+        PCWSTR Theme = Index < ThemeCount ? Themes[Index] : NULL;
+        ULONG_PTR Scale;
+
+        SelectTheme(Theme);
+        for (Strength = 0; Strength < _countof(Strengths); Strength++)
+        {
+            ok(pSetOption(LntOptionBlurStrength, Strengths[Strength]) == S_OK, "%ls: no blur strength %lu\n",
+               ThemeName(Theme), Strengths[Strength]);
+            Scale = (ULONG_PTR)GetPropW(Desktop, DWM_PROP_BLUR_SCALE);
+            ok(Scale == DWM_BLUR_SCALE(Strengths[Strength]), "%ls: the compositor got %lu for %lu percent\n",
+               ThemeName(Theme), (ULONG)Scale, Strengths[Strength]);
+        }
+        ok(pClearOption(LntOptionBlurStrength) == S_OK && !GetPropW(Desktop, DWM_PROP_BLUR_SCALE),
+           "%ls: the theme's own blur did not come back\n", ThemeName(Theme));
+    }
+    if (Before)
+        SetPropW(Desktop, DWM_PROP_BLUR_SCALE, Before);
+}
+
+static VOID
+ModeFixture(BOOL Install)
+{
+    static const PCWSTR Folders[] = { L"", L"\\plasma", L"\\plasma\\look-and-feel",
+                                      L"\\plasma\\look-and-feel\\org.lnttest.light",
+                                      L"\\plasma\\look-and-feel\\org.lnttest.light\\contents",
+                                      L"\\plasma\\look-and-feel\\org.lnttest.dark",
+                                      L"\\plasma\\look-and-feel\\org.lnttest.dark\\contents" };
+    static const char Defaults[] = "[LiberNT:Mode]\nLight=org.lnttest.light\nDark=org.lnttest.dark\n";
+    WCHAR Root[MAX_PATH], Path[MAX_PATH];
+    UINT Index;
+
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Root, _countof(Root));
+    for (Index = 0; Install && Index < _countof(Folders); Index++)
+    {
+        wsprintfW(Path, L"%s%s", Root, Folders[Index]);
+        CreateDirectoryW(Path, NULL);
+    }
+    for (Index = 4; Index < _countof(Folders); Index += 2)
+    {
+        wsprintfW(Path, L"%s%s\\defaults", Root, Folders[Index]);
+        if (Install)
+        {
+            HANDLE File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+            DWORD Written = 0;
+
+            ok(File != INVALID_HANDLE_VALUE, "%ls was not created: %lu\n", Path, GetLastError());
+            if (File == INVALID_HANDLE_VALUE)
+                continue;
+            ok(WriteFile(File, Defaults, sizeof(Defaults) - 1, &Written, NULL) && Written == sizeof(Defaults) - 1,
+               "%ls was not written\n", Path);
+            CloseHandle(File);
+        }
+        else
+            DeleteFileW(Path);
+    }
+    for (Index = _countof(Folders); !Install && Index-- > 0;)
+    {
+        wsprintfW(Path, L"%s%s", Root, Folders[Index]);
+        RemoveDirectoryW(Path);
+    }
+}
+
+static VOID
 TestThemeModes(VOID)
 {
     WCHAR Light[MAX_PATH], Dark[MAX_PATH];
@@ -381,18 +466,20 @@ TestThemeModes(VOID)
 
     SelectTheme(NULL);
     ok(pModeTheme(FALSE, Light, _countof(Light)) == S_FALSE, "No theme has a light version\n");
-    SelectTheme(L"org.libernt.liber");
+    ModeFixture(TRUE);
+    SelectTheme(L"org.lnttest.light");
     ok(pModeTheme(FALSE, NULL, 1) == E_INVALIDARG && pModeTheme(FALSE, Light, 0) == E_INVALIDARG &&
            pModeTheme(FALSE, Light, 4) == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER), "A bad buffer was accepted\n");
-    ok(pModeTheme(FALSE, Light, _countof(Light)) == S_OK && !lstrcmpW(Light, L"org.libernt.liber") &&
-           pModeTheme(TRUE, Dark, _countof(Dark)) == S_OK && !lstrcmpW(Dark, L"org.libernt.liberdark"),
-       "Liber does not name its two versions\n");
+    ok(pModeTheme(FALSE, Light, _countof(Light)) == S_OK && !lstrcmpW(Light, L"org.lnttest.light") &&
+           pModeTheme(TRUE, Dark, _countof(Dark)) == S_OK && !lstrcmpW(Dark, L"org.lnttest.dark"),
+       "The theme does not name its two versions\n");
     ok(pSetOption(LntOptionPanelHeight, 72) == S_OK, "The height was not stored\n");
-    SelectTheme(L"org.libernt.liberdark");
-    ok(pGetOption(LntOptionPanelHeight, &Value) == S_OK && Value == 72, "Liber Dark has height %lu\n", Value);
-    ok(pResetOptions() == S_OK, "Liber Dark's options were not reset\n");
-    SelectTheme(L"org.libernt.liber");
-    ok(pGetOption(LntOptionPanelHeight, &Value) == S_FALSE, "The reset in Liber Dark left Liber's height\n");
+    SelectTheme(L"org.lnttest.dark");
+    ok(pGetOption(LntOptionPanelHeight, &Value) == S_OK && Value == 72, "The dark version has height %lu\n", Value);
+    ok(pResetOptions() == S_OK, "The dark version's options were not reset\n");
+    SelectTheme(L"org.lnttest.light");
+    ok(pGetOption(LntOptionPanelHeight, &Value) == S_FALSE, "The reset in the dark version left the light version's height\n");
+    ModeFixture(FALSE);
     for (Index = 0; Index < ThemeCount; Index++)
     {
         HRESULT First, Second;
@@ -405,58 +492,11 @@ TestThemeModes(VOID)
     }
 }
 
-static double
-Luminance(COLORREF Color)
-{
-    double Channels[3] = { GetRValue(Color) / 255.0, GetGValue(Color) / 255.0, GetBValue(Color) / 255.0 };
-
-    for (UINT Index = 0; Index < _countof(Channels); Index++)
-        Channels[Index] = Channels[Index] <= 0.03928 ? Channels[Index] / 12.92 : pow((Channels[Index] + 0.055) / 1.055, 2.4);
-    return 0.2126 * Channels[0] + 0.7152 * Channels[1] + 0.0722 * Channels[2];
-}
-
-static VOID
-TestLiberTitles(VOID)
-{
-    static const PCWSTR Schemes[] = { L"Liber", L"LiberDark" };
-    HMODULE Engine = GetModuleHandleW(L"lnttheme.dll");
-    HRESULT(WINAPI *pLoad)(PCWSTR, HLNTCOLORS *) = (void *)GetProcAddress(Engine, "LntThemeLoadColorScheme");
-    HRESULT(WINAPI *pWm)(HLNTCOLORS, LNT_WM_COLOR, COLORREF *) = (void *)GetProcAddress(Engine, "LntThemeGetWmColor");
-    VOID(WINAPI *pClose)(HLNTCOLORS) = (void *)GetProcAddress(Engine, "LntThemeCloseColorScheme");
-
-    for (UINT Index = 0; Index < _countof(Schemes); Index++)
-    {
-        WCHAR Path[MAX_PATH];
-        HLNTCOLORS Colors = NULL;
-
-        ExpandEnvironmentStringsW(L"%SystemRoot%\\Resources\\Themes\\KDE\\color-schemes\\", Path, _countof(Path));
-        lstrcatW(Path, Schemes[Index]);
-        lstrcatW(Path, L".colors");
-        ok(pLoad(Path, &Colors) == S_OK, "%ls could not be loaded\n", Path);
-        if (!Colors)
-            continue;
-        for (LNT_WM_COLOR Back = LntWmActiveBackground; Back <= LntWmInactiveBackground; Back += 3)
-        {
-            COLORREF Background = 0, Text = 0;
-            double First, Second, Contrast;
-
-            ok(pWm(Colors, Back, &Background) == S_OK && pWm(Colors, Back + 1, &Text) == S_OK,
-               "%ls has no title colours\n", Schemes[Index]);
-            First = Luminance(Background) + 0.05;
-            Second = Luminance(Text) + 0.05;
-            Contrast = First > Second ? First / Second : Second / First;
-            ok(Contrast >= 4.5, "%ls: the %s title has a contrast of only %d.%d\n", Schemes[Index],
-               Back == LntWmActiveBackground ? "active" : "inactive", (int)Contrast, (int)(Contrast * 10) % 10);
-        }
-        pClose(Colors);
-    }
-}
-
 static VOID
 TestStatusBars(VOID)
 {
-    static const PCWSTR Names[] = { L"org.libernt.earzu", L"org.libernt.earzudark", L"org.libernt.liber",
-                                    L"org.libernt.liberdark", L"org.kde.breeze.desktop", L"org.kde.breezedark.desktop" };
+    static const PCWSTR Names[] = { L"org.libernt.earzu", L"org.libernt.earzudark", L"org.kde.breeze.desktop",
+                                    L"org.kde.breezedark.desktop" };
     static const INT Parts[] = { SP_PANE, SP_GRIPPERPANE };
     HMODULE Engine = GetModuleHandleW(L"lnttheme.dll");
     HRESULT(WINAPI *pOpen)(HLNTWIDGETSTYLE *) = (void *)GetProcAddress(Engine, "LntThemeOpenActiveWidgetStyle");
@@ -528,7 +568,6 @@ START_TEST(lntoptions)
         return;
     pEnumThemes(CollectTheme, NULL);
     ok(ThemeCount >= 5, "Only %u themes are installed\n", ThemeCount);
-    TestLiberTitles();
     SaveSelection(&Saved);
     TestStatusBars();
     pClearSelection();
@@ -541,6 +580,7 @@ START_TEST(lntoptions)
     if (!Saved.HadTheme)
         pClearSelection();
     TestAnimationDuration();
+    TestBlurStrength();
     TestThemeModes();
     RestoreSelection(&Saved);
     if (Saved.HadTheme)

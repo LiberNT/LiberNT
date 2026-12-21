@@ -9,10 +9,6 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
 
 STRINGTABLE
 BEGIN
-    IDS_HLP_INTERFACE_SHOW "显示信息。\n"
-    IDS_HLP_INTERFACE_SHOW_INTERFACE "显示接口。\n"
-    IDS_HLP_INTERFACE_SHOW_INTERFACE_EX "\n用法:\n"
-
     IDS_HLP_IP_ADD "将配置项添加到表中。\n"
     IDS_HLP_IP_ADD_ADDRESS     "将 IP 地址添加到指定的接口。\n"
     IDS_HLP_IP_ADD_ADDRESS_EX  "\n用法: %1!s! [name=]<string> [[addr=]IP address [mask=]IP subnet mask]\n\

@@ -39,6 +39,8 @@
 
 #define LWIP_HOOK_FILENAME              "lwiphooks.h"
 
+#define LWIP_HOOK_IP4_ROUTE(dest)       LibIP4FallbackRoute(dest)
+
 #define LWIP_HOOK_IP6_ROUTE(src, dest)  LibIP6RouteHook(src, dest)
 
 #define LWIP_HOOK_ND6_GET_GW(netif, dest) LibIP6GatewayHook(netif, dest)
@@ -66,6 +68,7 @@
 #define LWIP_HOOK_IP6_WEAK_SEND(src) LibIP6WeakSend(src)
 
 #define LWIP_HOOK_TCP_INPACKET_PCB(pcb, hdr, optlen, opt1len, opt2, p) LibTCPWfpInPacket(pcb, hdr)
+#define LWIP_HOOK_TCP_INITIAL_RTO(pcb) LibTCPInitialRto(pcb)
 
 #define LWIP_IPV6_FORWARD               1
 

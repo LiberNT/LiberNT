@@ -333,7 +333,7 @@ VOID ProcessFragment(
   BOOLEAN MoreFragments;
   BOOLEAN Overlap;
   BOOLEAN Contained;
-  PIPv4_HEADER IPv4Header;
+  PIPv4_HEADER IPv4Header, DatagramHeader;
   IP_PACKET Datagram;
   PIP_FRAGMENT Fragment;
   BOOLEAN Success;
@@ -630,9 +630,19 @@ VOID ProcessFragment(
 
     /* Give the packet to the protocol dispatcher */
     if (IPv4AcceptDestination(IF, &Datagram.DstAddr, &Forward))
+    {
+        /* Windows gives the receiver no flags of a datagram that came in fragments */
+        DatagramHeader = Datagram.Header;
+        DatagramHeader->FlagsFragOfs = 0;
+        DatagramHeader->Checksum = 0;
+        DatagramHeader->Checksum = (USHORT)IPv4Checksum(DatagramHeader, Datagram.HeaderSize, 0);
+
         IPDispatchProtocol(IF, &Datagram);
+    }
     else if (Forward)
+    {
         IPv4Forward(IF, &Datagram);
+    }
 
     /* We're done with this datagram */
     TI_DbgPrint(MAX_TRACE, ("Freeing datagram at (0x%X).\n", Datagram));

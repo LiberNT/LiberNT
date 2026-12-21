@@ -1,12 +1,20 @@
 add_subdirectory(makeimg)
 
 list(APPEND SOURCE
+    CompositionInputSink.c
+    DelegateInput.c
+    FrameChangeUpdateRegion.c
+    FrameworkExports.c
     LayeredHitTest.c
+    LayeredNoAttributes.c
     LayeredWindowAlpha.c
+    PointerData.c
+    ThreadCompletions.c
     TouchProximity.c
     AltTabHook.c
     AnimatedCursor.c
     AttachThreadInput.c
+    AttachedQueueMouseMove.c
     BoolReturnValues.c
     ../include/msgtrace.c
     CalculatePopupWindowPosition.c
@@ -19,6 +27,8 @@ list(APPEND SOURCE
     ChangeDisplaySettingsReset.c
     CaptionMetrics.c
     CharFuncs.c
+    ClassicHiDpi.c
+    ClipCursor.c
     CompositorWindows.c
     CloseWindow.c
     ConsoleControl.c
@@ -39,8 +49,10 @@ list(APPEND SOURCE
     DisplayChangeBroadcast.c
     DisplayChangeDesktops.c
     DisplayChangeMaximized.c
+    DisplayDcAfterShrink.c
     DisplayDeviceAttach.c
     DisplayDeviceRemoval.c
+    DisplayReturn.c
     DisplayOrientation.c
     DisplayTopology.c
     ForegroundLastInput.c
@@ -54,9 +66,11 @@ list(APPEND SOURCE
     CreateWindowThreadExit.c
     CrossThreadChildDestroy.c
     CrossThreadWindowPos.c
+    DefaultWindowMonitor.c
     DeferWindowPos.c
     DefFrameProc.c
     DefWindowProcNull.c
+    DefWindowProcRoot.c
     DeskWallpaper.c
     DestroyCursorIcon.c
     DestroyActiveWindow.c
@@ -78,7 +92,10 @@ list(APPEND SOURCE
     EditCreationTitle.c
     EnableScrollBar.c
     EnumDisplaySettings.c
+    ForegroundAfterClick.c
+    ForegroundLockClick.c
     ForegroundAfterHide.c
+    FindWindowExBadName.c
     ForegroundConsoleMessageBox.c
     ForegroundHideLaunch.c
     ForegroundRetake.c
@@ -96,6 +113,7 @@ list(APPEND SOURCE
     GetKeyboardLayoutName.c
     GetKeyState.c
     MouseLLNoMotion.c
+    MouseMoveOnWindowChange.c
     GuiThreadConversion.c
     KeyboardTypeAhead.c
     GetMessageTime.c
@@ -111,8 +129,10 @@ list(APPEND SOURCE
     GhostWindow.c
     GW_ENABLEDPOPUP.c
     HiddenChildWindowPos.c
+    HiddenTopmostActivation.c
     ImeWindow.c
     ImeWindowZOrder.c
+    HookEntry.c
     InitializeLpkHooks.c
     KeyboardAttachedThread.c
     InjectTouchInput.c
@@ -135,23 +155,33 @@ list(APPEND SOURCE
     MainDisplaySettings.c
     MaximizedCaptionClick.c
     MaximizedCaptionDrag.c
+    MaximizedMonitor.c
+    MaximizedMonitorClip.c
     MenuKeyboardCues.c
     MenuUI.c
     MenuItemData.c
     MenuBarBackground.c
     MenuWindowBarInfo.c
+    SystemMenuBarInfo.c
+    MessageRange.c
     LithuanianUserMenus.c
     MessageStateAnalyzer.c
+    MonitorArrange.c
+    MonitorDpi.c
     MultiMonitor.c
     SnapRestore.c
     SnapZones.c
+    PointerRect.c
     MinimizedPosition.c
     ModernUser32.c
     MonitorFromRect.c
+    MonitorMany.c
+    MonitorSequence.c
     NestedActivation.c
     NestedWindowPos.c
     NcMetricsNoWait.c
     NcMetricsSize.c
+    NcPaintNoForeground.c
     NcPaintRgn.c
     NestedDialogKeys.c
     NextDlgItem.c
@@ -168,10 +198,12 @@ list(APPEND SOURCE
     PhysicalPoint.c
     PhysicalToLogicalPoint.c
     LogicalToPhysicalPoint.c
+    PrintScreenCapture.c
     PrintWindowContent.c
     PrivateExtractIcons.c
     RealGetWindowClass.c
     RedrawWindow.c
+    RemoveSubMenu.c
     RegisterClassEx.c
     RegisterDeviceNotification.c
     RegisterHotKey.c
@@ -186,16 +218,20 @@ list(APPEND SOURCE
     SendMessageTimeout.c
     SendMessageTimeoutBuffer.c
     SendMessageInvalidNestedPointer.c
+    SendMessageNoStructure.c
     ServiceAccountDesktop.c
     ServiceNotification.c
     SendMessageTimeoutHung.c
     SetActiveWindow.c
+    SetCursorNoForeground.c
     SetCursorPos.c
     SetFocus.c
     SetParent.c
     SetProp.c
     SetScrollInfo.c
     SetScrollRange.c
+    SetWorkAreaBuffer.c
+    SnapOtherDisplay.c
     StructPadding.c
     SetWindowPlacement.c
     SharedInputLanguage.c
@@ -205,10 +241,12 @@ list(APPEND SOURCE
     ShellHookShowActive.c
     SetWindowPosOwnerTree.c
     SetWindowPosZOrder.c
+    ShellDisplayChange.c
     WindowDisplayAffinity.c
     WindowRegionFrame.c
     ShellWindowQueries.c
     ShellWindowZOrder.c
+    ShortIconFile.c
     ShowWindow.c
     SwitchDesktopActivate.c
     SwitchToThisWindow.c
@@ -216,6 +254,7 @@ list(APPEND SOURCE
     SystemMenuDestroy.c
     TopmostBand.c
     SystemParametersInfo.c
+    SystemTimerDispatch.c
     WorkAreaMaximized.c
     TrackMouseEvent.c
     TrackPopupMenuEx.c
@@ -227,12 +266,15 @@ list(APPEND SOURCE
     UserHandleGrantAccess.c
     VirtualKey.c
     WaitForInputIdle.c
+    WaitWinEvent.c
     WindowBand.c
     WindowStationErrors.c
     WindowStationNull.c
     WindowStationAttributes.c
     WindowStationSecurity.c
+    WindowPlacementWorkArea.c
     WindowPosInsertAfter.c
+    WindowProcCallbackFailure.c
     WndProc.c
     wsprintf.c)
 
@@ -245,8 +287,9 @@ add_executable(user32_apitest
     ${PCH_SKIP_SOURCE}
     user32_apitest.rc
     user32_apitest_1bpp.rc)
+target_include_directories(user32_apitest PRIVATE ${REACTOS_SOURCE_DIR}/subsystems/win/win32k)
 
-target_link_libraries(user32_apitest wine ${PSEH_LIB})
+target_link_libraries(user32_apitest wine win32ksys ${PSEH_LIB})
 set_module_type(user32_apitest win32cui)
 add_importlibs(user32_apitest advapi32 imm32 gdi32 gdiplus user32 comctl32 setupapi msvcrt kernel32 ntdll)
 add_importlibs(user32_apitest advapi32 cfgmgr32 imm32 gdi32 gdiplus user32 msvcrt kernel32 ntdll)
@@ -276,6 +319,12 @@ set_module_type(user32_apitest_fglaunch win32gui UNICODE)
 add_importlibs(user32_apitest_fglaunch user32 msvcrt kernel32)
 add_rostests_file(TARGET user32_apitest_fglaunch)
 add_dependencies(user32_apitest user32_apitest_fglaunch)
+
+add_executable(user32_apitest_defwindow user32_apitest_defwindow.c)
+set_module_type(user32_apitest_defwindow win32gui UNICODE)
+add_importlibs(user32_apitest_defwindow user32 msvcrt kernel32)
+add_rostests_file(TARGET user32_apitest_defwindow)
+add_dependencies(user32_apitest user32_apitest_defwindow)
 
 add_rostests_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/verclasstest1.manifest")
 add_rostests_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/verclasstest2.manifest")

@@ -1,20 +1,5 @@
 
 if(ARCH STREQUAL "i386")
-    set(SARCH "pc" CACHE STRING
-    "Sub-architecture to build for. Specify one of:
-     pc pc98 xbox")
-elseif(ARCH STREQUAL "amd64")
-    set(SARCH "" CACHE STRING
-    "Sub-architecture to build for.")
-elseif(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
-    # By design, arm64 kernels and OSes should be intercompatible, but
-    # due to SoC vendors seemingly not being able to follow ARM design guidelines
-    # properly, there might be a need for board-specific builds later on...
-    set(SARCH "" CACHE STRING
-    "Sub-architecture (board) to build for.")
-endif()
-
-if(ARCH STREQUAL "i386")
     set(OARCH "i686" CACHE STRING
     "Generate instructions for this CPU type. Specify one of:
      i686, pentium4")
@@ -200,9 +185,6 @@ cmake_dependent_option(ENABLE_REMOTE_ASSISTANCE
 boot screen and the desktop, netassist.exe and the \"Remote assistance\" boot entry.
 On in every debug build, CI included; a release build never has it." ON "DBG" OFF)
 
-cmake_dependent_option(ISAPNP_ENABLE "Whether to enable the ISA PnP support." ON
-                       "ARCH STREQUAL i386 AND NOT SARCH STREQUAL xbox" OFF)
-
 set(GENERATE_DEPENDENCY_GRAPH FALSE CACHE BOOL
 "Whether to create a GraphML dependency graph of DLLs.")
 
@@ -266,10 +248,15 @@ unset(ENABLE_MESA_SOFTPIPE CACHE)
 cmake_dependent_option(MESA_SOFTGPU_D3D
                        "Build softgpud3d.dll and softgpud3d12.dll, the Basic Render Direct3D drivers, on LLVMpipe" OFF
                        "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME" OFF)
+set(_mesa_softgpu_d3d_from_source FALSE)
+if((MESA_SOFTGPU_D3D OR (MESA_GALLIUM_FROM_SOURCE AND MESA_LLVMPIPE_FROM_SOURCE)) AND
+   EXISTS "${REACTOS_SOURCE_DIR}/submodules/mesa/CMakeLists.txt")
+    set(_mesa_softgpu_d3d_from_source TRUE)
+endif()
 # TODO: images built with neither option have no WARP device
 cmake_dependent_option(SOFTGPU_D3D_PAYLOAD
-                       "Package softgpud3d.dll and softgpud3d12.dll from the LiberNT release payload instead of building them" ON
-                       "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME;NOT MESA_SOFTGPU_D3D" OFF)
+                       "Package softgpud3d.dll, the Basic Render Direct3D 10/11 driver, from the LiberNT release payload instead of building it" ON
+                       "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME;NOT _mesa_softgpu_d3d_from_source" OFF)
 
 cmake_dependent_option(ENABLE_FFMPEG
                        "Build the H.264 and AAC Media Foundation decoders against the LGPL FFmpeg payload" ON
@@ -284,6 +271,11 @@ cmake_dependent_option(ENABLE_RDPSERVER
 cmake_dependent_option(RDPSERVER_FROM_SOURCE
                        "Build OpenSSL and FreeRDP from the openssl and freerdp feeds instead of using the LiberNT release payload." OFF
                        "ENABLE_RDPSERVER" OFF)
+
+# TODO: build WinUI 3; its compositor, input and messaging libraries have no LiberNT version
+cmake_dependent_option(ENABLE_WINUI
+                       "Whether to take the WinUI 3 source from the winui feed; nothing is built from it yet" OFF
+                       "ARCH STREQUAL i386 OR ARCH STREQUAL amd64 OR ARCH STREQUAL arm64" OFF)
 
 cmake_dependent_option(ENABLE_DXILCONV
                        "Build dxilconv.dll, the DXBC to DXIL converter of the Direct3D 12 runtime, from the dxc feed" ON
@@ -387,23 +379,6 @@ if(REACTOS_TARGET_NT LESS 0xA00)
     message(FATAL_ERROR "LiberNT requires NT 10 or later")
 endif()
 
-set(REACTOS_GRAPHICS_DRIVER_MODEL "WDDM" CACHE STRING
-"Display driver model to build. Specify XPDM or WDDM.")
-set_property(CACHE REACTOS_GRAPHICS_DRIVER_MODEL PROPERTY STRINGS "XPDM" "WDDM")
-
-string(TOUPPER "${REACTOS_GRAPHICS_DRIVER_MODEL}" _REACTOS_GRAPHICS_DRIVER_MODEL)
-if(_REACTOS_GRAPHICS_DRIVER_MODEL STREQUAL "XPDM")
-    set(REACTOS_USE_XPDM TRUE)
-    set(REACTOS_USE_WDDM FALSE)
-elseif(_REACTOS_GRAPHICS_DRIVER_MODEL STREQUAL "WDDM")
-    set(REACTOS_USE_XPDM FALSE)
-    set(REACTOS_USE_WDDM TRUE)
-else()
-    message(FATAL_ERROR
-        "REACTOS_GRAPHICS_DRIVER_MODEL must be XPDM or WDDM, not "
-        "'${REACTOS_GRAPHICS_DRIVER_MODEL}'")
-endif()
-
 set(REACTOS_WDDM_LEVEL "3.2" CACHE STRING
 "Windows 11 24H2 WDDM host contract level. Pre-WDDM 2 miniports are not supported." FORCE)
 set_property(CACHE REACTOS_WDDM_LEVEL PROPERTY STRINGS "3.2")
@@ -412,15 +387,13 @@ set_property(CACHE REACTOS_WDDM_LEVEL PROPERTY STRINGS "3.2")
 # Individual features still advertise only completed behavior. A 3.2 build
 # target must never be interpreted as claiming that every optional feature is
 # present; feature support is negotiated through the 3.2 feature interface.
-if(REACTOS_USE_WDDM)
-    set(REACTOS_WDDM_TARGET_LEVEL 3200)
-    set(REACTOS_WDDM_TARGET_INTERFACE_VERSION 0x11007)
-    set(REACTOS_WDDM_TARGET_UMD_INTERFACE_VERSION 0x11000)
+set(REACTOS_WDDM_TARGET_LEVEL 3200)
+set(REACTOS_WDDM_TARGET_INTERFACE_VERSION 0x11007)
+set(REACTOS_WDDM_TARGET_UMD_INTERFACE_VERSION 0x11000)
 
-    # Runtime callbacks currently complete the WDDM 2.1 tail. This is an
-    # implementation ceiling, not a second selectable OS contract.
-    set(REACTOS_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION 0x6003)
-endif()
+# Runtime callbacks currently complete the WDDM 2.1 tail. This is an
+# implementation ceiling, not a second selectable OS contract.
+set(REACTOS_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION 0x6003)
 
 set(DLL_EXPORT_VERSION "${REACTOS_TARGET_NT}" CACHE INTERNAL
 "The NT version the user mode DLLs target." FORCE)

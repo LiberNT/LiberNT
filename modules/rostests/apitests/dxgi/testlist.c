@@ -8,7 +8,14 @@ extern void func_d3d11_render_probe(void);
 extern void func_dwm_render(void);
 extern void func_completion_event(void);
 extern void func_driver_error(void);
+extern void func_removed_state(void);
+extern void func_nt_open_bundle(void);
+extern void func_adapter_flags(void);
+extern void func_status_events(void);
+extern void func_swapchain_rules(void);
+extern void func_swapchain_size(void);
 extern void func_memory_query_cost(void);
+extern void func_mode_matching(void);
 extern void func_d3d11_level9(void);
 extern void func_factory_opengl(void);
 extern void func_shared_fence(void);
@@ -17,15 +24,21 @@ extern void func_shared_name(void);
 extern void func_gpu_priority(void);
 extern void func_kmt_outputdupl(void);
 extern void func_offer_resources(void);
+extern void func_output_desc(void);
+extern void func_output_rules(void);
 extern void func_subresource_surface(void);
+extern void func_swapchain_methods(void);
 extern void func_feature_support(void);
 extern void func_share_rules(void);
 extern void func_shared_dimensions(void);
 extern void func_keyedmutex_kill(void);
+extern void func_kmt_gamma(void);
 extern void func_d3d10_bindings(void);
 extern void func_d3d10_create(void);
 extern void func_copy_regions(void);
 extern void func_adapter_outputs(void);
+extern void func_detached_output(void);
+extern void func_duplicated_outputs(void);
 extern void func_render_only(void);
 extern void func_counters(void);
 extern void func_query_order(void);
@@ -34,6 +47,7 @@ extern void func_composition_damage(void);
 extern void func_composition_source(void);
 extern void func_hwnd_source(void);
 extern void func_frameless_present(void);
+extern void func_window_frames(void);
 extern void func_hwnd_damage(void);
 extern void func_composition_lifetime(void);
 extern void func_texture_dimensions(void);
@@ -53,6 +67,7 @@ extern void func_adapter_topology(void);
 extern void func_swapchain_upload(void);
 extern void func_tearing_present(void);
 extern void func_factory_media(void);
+extern void func_present_interval(void);
 
 const struct test winetest_testlist[] =
 {
@@ -63,7 +78,14 @@ const struct test winetest_testlist[] =
     { "dwm_render", func_dwm_render },
     { "completion_event", func_completion_event },
     { "driver_error", func_driver_error },
+    { "removed_state", func_removed_state },
+    { "nt_open_bundle", func_nt_open_bundle },
+    { "adapter_flags", func_adapter_flags },
+    { "status_events", func_status_events },
+    { "swapchain_rules", func_swapchain_rules },
+    { "swapchain_size", func_swapchain_size },
     { "memory_query_cost", func_memory_query_cost },
+    { "mode_matching", func_mode_matching },
     { "d3d11_level9", func_d3d11_level9 },
     { "factory_opengl", func_factory_opengl },
     { "shared_fence", func_shared_fence },
@@ -72,15 +94,21 @@ const struct test winetest_testlist[] =
     { "gpu_priority", func_gpu_priority },
     { "kmt_outputdupl", func_kmt_outputdupl },
     { "offer_resources", func_offer_resources },
+    { "output_desc", func_output_desc },
+    { "output_rules", func_output_rules },
     { "subresource_surface", func_subresource_surface },
+    { "swapchain_methods", func_swapchain_methods },
     { "feature_support", func_feature_support },
     { "share_rules", func_share_rules },
     { "shared_dimensions", func_shared_dimensions },
     { "keyedmutex_kill", func_keyedmutex_kill },
+    { "kmt_gamma", func_kmt_gamma },
     { "d3d10_bindings", func_d3d10_bindings },
     { "d3d10_create", func_d3d10_create },
     { "copy_regions", func_copy_regions },
     { "adapter_outputs", func_adapter_outputs },
+    { "detached_output", func_detached_output },
+    { "duplicated_outputs", func_duplicated_outputs },
     { "render_only", func_render_only },
     { "counters", func_counters },
     { "query_order", func_query_order },
@@ -89,6 +117,7 @@ const struct test winetest_testlist[] =
     { "composition_source", func_composition_source },
     { "hwnd_source", func_hwnd_source },
     { "frameless_present", func_frameless_present },
+    { "window_frames", func_window_frames },
     { "hwnd_damage", func_hwnd_damage },
     { "composition_lifetime", func_composition_lifetime },
     { "texture_dimensions", func_texture_dimensions },
@@ -108,5 +137,6 @@ const struct test winetest_testlist[] =
     { "swapchain_upload", func_swapchain_upload },
     { "tearing_present", func_tearing_present },
     { "factory_media", func_factory_media },
+    { "present_interval", func_present_interval },
     { 0, 0 }
 };

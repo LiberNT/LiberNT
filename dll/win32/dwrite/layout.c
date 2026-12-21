@@ -99,7 +99,7 @@ struct layout_range {
     IDWriteInlineObject *object;
     BOOL pair_kerning;
     IDWriteFontCollection *collection;
-    WCHAR locale[LOCALE_NAME_MAX_LENGTH];
+    WCHAR *locale;
     WCHAR *fontfamily;
     struct dwrite_format_axes *axes;
 };
@@ -627,7 +627,7 @@ static void layout_set_cluster_metrics(struct dwrite_textlayout *layout, const s
 
 #define SCALE_FONT_METRIC(metric, emSize, metrics) ((FLOAT)(metric) * (emSize) / (FLOAT)(metrics)->designUnitsPerEm)
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL layout_uses_font_line_gap(const struct dwrite_textlayout *layout, DWRITE_FONT_LINE_GAP_USAGE usage)
 {
     return usage != DWRITE_FONT_LINE_GAP_USAGE_DISABLED &&
@@ -645,7 +645,7 @@ static void layout_get_font_metrics(const struct dwrite_textlayout *layout, IDWr
     }
     else
         IDWriteFontFace_GetMetrics(fontface, fontmetrics);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!layout_uses_font_line_gap(layout, layout->format.spacing.fontLineGapUsage))
         fontmetrics->lineGap = 0;
 #endif
@@ -1388,7 +1388,7 @@ static HRESULT layout_shape_run(struct dwrite_textlayout *layout, struct regular
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* A tab reaches to the next incremental tab stop from the start of its line */
 static void layout_set_tab_widths(struct dwrite_textlayout *layout)
 {
@@ -1506,7 +1506,7 @@ static HRESULT layout_compute_runs(struct dwrite_textlayout *layout)
         layout->cluster_count = cluster;
         if (cluster)
             layout->clustermetrics[cluster-1].canWrapLineAfter = 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         layout_set_tab_widths(layout);
 #endif
     }
@@ -1740,7 +1740,7 @@ static HRESULT layout_add_effective_run(struct dwrite_textlayout *layout, const 
 
 static void layout_apply_line_spacing(struct dwrite_textlayout *layout, struct layout_line *line)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     FLOAT leading;
 
     line->metrics.leadingBefore = 0.0f;
@@ -1759,7 +1759,7 @@ static void layout_apply_line_spacing(struct dwrite_textlayout *layout, struct l
     case DWRITE_LINE_SPACING_METHOD_PROPORTIONAL:
         line->metrics.height = line->height * layout->format.spacing.height;
         line->metrics.baseline = line->baseline * layout->format.spacing.baseline;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         leading = line->metrics.height - (line->metrics.baseline + (line->height - line->baseline));
         line->metrics.leadingBefore = leading * layout->format.spacing.leadingBefore;
         line->metrics.leadingAfter = leading - line->metrics.leadingBefore;
@@ -2237,7 +2237,7 @@ static struct reorder_entry * layout_reorder_append_run(struct reorder_entry *li
     struct reorder_entry *entry;
 
     entry = malloc(sizeof(*entry));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!entry)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2260,7 +2260,7 @@ static struct reorder_entry * layout_reorder_prepend_run(struct reorder_entry *l
     struct reorder_entry *entry;
 
     entry = malloc(sizeof(*entry));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!entry)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2506,7 +2506,7 @@ static void layout_trim_cluster_group(struct dwrite_textlayout *layout, UINT32 f
 
 static void layout_trim_line(struct dwrite_textlayout *layout, struct layout_line_data *data)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* The first cluster of a line stays even when it and the sign do not fit */
     const UINT32 minimum = 1;
 #else
@@ -2517,7 +2517,7 @@ static void layout_trim_line(struct dwrite_textlayout *layout, struct layout_lin
     BOOL allow_whitespace = FALSE;
     HRESULT hr;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     allow_whitespace = !layout->format.trimmingsign;
 #endif
 
@@ -2600,7 +2600,7 @@ static void layout_measure_line(struct dwrite_textlayout *layout, UINT32 first_c
 
     data->metrics.height = descent + data->metrics.baseline;
     data->metrics.isTrimmed = data->append_sign || data->horizontally_trimmed ||
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             (trimming && data->width > layout->metrics.layoutWidth);
 #else
             data->width > layout->metrics.layoutWidth;
@@ -2826,7 +2826,7 @@ static HRESULT layout_compute_lines(struct dwrite_textlayout *layout)
     UINT32 text_position = 0;
     float width, max_width, height = 0.0f;
     bool trims, wraps, trimming, pending = false, clipped = false;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     bool keep_whole_words;
 #endif
     HRESULT hr = S_OK;
@@ -2834,7 +2834,7 @@ static HRESULT layout_compute_lines(struct dwrite_textlayout *layout)
     wraps = wrap_mode != DWRITE_WORD_WRAPPING_NO_WRAP;
     trimming = layout->format.trimming.granularity != DWRITE_TRIMMING_GRANULARITY_NONE;
     trims = trimming && layout->format.trimmingsign != NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     keep_whole_words = wrap_mode == DWRITE_WORD_WRAPPING_WHOLE_WORD ||
             (wrap_mode == DWRITE_WORD_WRAPPING_WRAP && trimming);
 #endif
@@ -2873,7 +2873,7 @@ static HRESULT layout_compute_lines(struct dwrite_textlayout *layout)
                             next explicit or allowed break;
                CHARACTER - break at any cluster boundary; */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!layout->clustermetrics[end_cluster].isWhitespace ||
                     (keep_whole_words && !layout->clustermetrics[end_cluster].canWrapLineAfter))
 #else
@@ -2913,7 +2913,7 @@ static HRESULT layout_compute_lines(struct dwrite_textlayout *layout)
         while (end_cluster + 1 < layout->cluster_count && !layout->clustermetrics[end_cluster].isNewline
                 && layout->clustermetrics[end_cluster + 1].isWhitespace)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (keep_whole_words && layout->clustermetrics[end_cluster].canWrapLineAfter)
                 break;
 #endif
@@ -2987,7 +2987,7 @@ static HRESULT layout_compute_effective_runs(struct dwrite_textlayout *layout)
     layout->metrics.left = is_rtl ? layout->metrics.layoutWidth - layout->metrics.width : 0.0f;
     layout->metrics.left -= layout_get_rtl_trailing_whitespace_width(layout);
     layout->metrics.top = 0.0f;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         struct layout_effective_run *depth_run;
         struct layout_line *depth_line;
@@ -3169,8 +3169,11 @@ static struct layout_range_header *alloc_layout_range(struct dwrite_textlayout *
         range->fontsize = layout->format.fontsize;
 
         range->fontfamily = wcsdup(layout->format.family_name);
-        if (!range->fontfamily)
+        range->locale = wcsdup(layout->format.locale);
+        if (!range->fontfamily || !range->locale)
         {
+            free(range->fontfamily);
+            free(range->locale);
             free(range);
             return NULL;
         }
@@ -3180,7 +3183,6 @@ static struct layout_range_header *alloc_layout_range(struct dwrite_textlayout *
             IDWriteFontCollection_AddRef(range->collection);
         range->axes = layout->format.axes;
         format_addref_axes(range->axes);
-        wcscpy(range->locale, layout->format.locale);
 
         h = &range->h;
         break;
@@ -3242,8 +3244,11 @@ static struct layout_range_header *alloc_layout_range_from(struct layout_range_h
 
         *range = *from;
         range->fontfamily = wcsdup(from->fontfamily);
-        if (!range->fontfamily)
+        range->locale = wcsdup(from->locale);
+        if (!range->fontfamily || !range->locale)
         {
+            free(range->fontfamily);
+            free(range->locale);
             free(range);
             return NULL;
         }
@@ -3313,6 +3318,7 @@ static void free_layout_range(struct layout_range_header *h)
         if (range->collection)
             IDWriteFontCollection_Release(range->collection);
         free(range->fontfamily);
+        free(range->locale);
         format_release_axes(range->axes);
         break;
     }
@@ -3449,8 +3455,12 @@ static BOOL set_layout_range_attrval(struct layout_range_header *h, enum layout_
         changed = !!wcsicmp(dest->locale, value->u.locale);
         if (changed)
         {
-            wcscpy(dest->locale, value->u.locale);
-            wcslwr(dest->locale);
+            WCHAR *locale = wcsdup(value->u.locale);
+
+            if (!locale)
+                return FALSE;
+            free(dest->locale);
+            dest->locale = wcslwr(locale);
         }
         break;
     case LAYOUT_RANGE_ATTR_FONTFAMILY:
@@ -4151,6 +4161,28 @@ static HRESULT WINAPI dwritetextlayout_SetTypography(IDWriteTextLayout4 *iface, 
     return set_layout_range_attr(layout, LAYOUT_RANGE_ATTR_TYPOGRAPHY, &value);
 }
 
+static BOOL is_valid_locale_name(const WCHAR *locale)
+{
+    unsigned int len = 0;
+
+    if (!*locale)
+        return TRUE;
+
+    for (;; locale++)
+    {
+        if (*locale && *locale != '-')
+        {
+            len++;
+            continue;
+        }
+        if (!len || len > 8)
+            return FALSE;
+        if (!*locale)
+            return TRUE;
+        len = 0;
+    }
+}
+
 static HRESULT WINAPI dwritetextlayout_SetLocaleName(IDWriteTextLayout4 *iface, WCHAR const* locale,
         DWRITE_TEXT_RANGE range)
 {
@@ -4159,7 +4191,7 @@ static HRESULT WINAPI dwritetextlayout_SetLocaleName(IDWriteTextLayout4 *iface, 
 
     TRACE("%p, %s, %s.\n", iface, debugstr_w(locale), debugstr_range(&range));
 
-    if (!locale || wcslen(locale) > LOCALE_NAME_MAX_LENGTH-1)
+    if (!locale || !is_valid_locale_name(locale))
         return E_INVALIDARG;
 
     value.range = range;
@@ -4448,7 +4480,7 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     {
         const struct regular_layout_run *regular = &run->run->u.regular;
         UINT32 start_glyph = regular->clustermap[run->start];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         static const UINT16 crlf_clustermap[] = {0, 1};
         struct layout_effective_run *crlf_end = NULL;
 #endif
@@ -4476,7 +4508,7 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
         descr.clusterMap = run->clustermap;
         descr.textPosition += run->start;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!run->glyphcount && run->length == 1 && descr.string[0] == '\r')
         {
             struct layout_effective_run *next = layout_get_next_text_run(layout, run);
@@ -4506,7 +4538,7 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
             &glyph_run,
             &descr,
             run->effect);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (crlf_end)
             run = crlf_end;
 #endif
@@ -5129,7 +5161,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestPoint(IDWriteTextLayout4 *iface,
             layout_consider_point_hit(x, &object, &hit);
             continue;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         bounds.top = run->origin.y + shift_y - run->run->baseline;
         bounds.height = run->run->height;
 #endif
@@ -5211,7 +5243,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
                 line->metrics.baseline - line->baseline;
         metrics->width = 0.0f;
         metrics->height = line->height;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (run && !run->object && !run->trimming)
         {
             metrics->top = run->origin.y - run->run->baseline;
@@ -5238,7 +5270,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
         metrics->textPosition = run->object ? run->start_position : run->line->trim_position;
         metrics->length = run->object ? run->length : run->line->trim_length;
         metrics->left = run->origin.x + run->align_dx;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* An inline object run's origin is already the top of the object; a trimming sign sits on the line */
         metrics->top = run->trimming ? run->origin.y - run->line->baseline : run->origin.y;
         /* A trimming sign stands for trimmed text, so it is as tall as its line */
@@ -5280,7 +5312,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
         {
             metrics->left += get_cluster_range_width(layout, run->first_cluster, cluster);
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         metrics->top = run->origin.y - run->run->baseline;
         metrics->height = run->run->height;
 #else
@@ -5298,7 +5330,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Finds the cluster of a text run that holds a position, counting from the run's first cluster. */
 static UINT32 layout_get_run_cluster(const struct dwrite_textlayout *layout,
         const struct layout_effective_run *run, UINT32 position, UINT32 *start)
@@ -5343,7 +5375,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *ifac
     UINT32 textPosition, UINT32 textLength, FLOAT originX, FLOAT originY,
     DWRITE_HIT_TEST_METRICS *metrics, UINT32 max_metricscount, UINT32* actual_metricscount)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
     struct layout_effective_run *run;
     struct layout_line *line;
@@ -5688,7 +5720,7 @@ static HRESULT WINAPI dwritetextlayout3_SetLineSpacing(IDWriteTextLayout4 *iface
     BOOL changed;
     HRESULT hr;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL gap_changed = layout_uses_font_line_gap(layout, layout->format.spacing.fontLineGapUsage) !=
             layout_uses_font_line_gap(layout, spacing->fontLineGapUsage);
 #endif
@@ -5701,7 +5733,7 @@ static HRESULT WINAPI dwritetextlayout3_SetLineSpacing(IDWriteTextLayout4 *iface
 
     if (changed)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (gap_changed)
             layout->recompute = RECOMPUTE_EVERYTHING;
         else

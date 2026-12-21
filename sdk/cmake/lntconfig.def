@@ -298,23 +298,6 @@ endmenu
 
 menu "System"
 
-config ENABLE_ALPC
-    prompt "ALPC (Advanced Local Procedure Call)"
-    type bool
-    default y
-    help
-      Build the ALPC port implementation in place of the classic LPC one.
-      Disable to keep the established LPC kernel path.
-
-config ISAPNP_ENABLE
-    prompt "ISA Plug and Play support"
-    type bool
-    default auto
-    depends ARCH=i386
-    depends PROFILE_I386!=xbox
-    help
-      Build ISA Plug and Play support. "auto" enables it on i386 PCs.
-
 config ENABLE_RT2800USB
     prompt "Ralink RT2870/RT2770 USB Wi-Fi driver"
     type bool
@@ -377,10 +360,11 @@ config SOFTGPU_D3D_PAYLOAD
     depends TOOLCHAIN=clang
     depends ARCH=amd64 || ARCH=arm64
     help
-      Package softgpud3d.dll and softgpud3d12.dll, the Direct3D drivers of
-      the Microsoft Basic Render adapter, from the prebuilt mesa-llvmpipe
-      release payload. Without them, the desktop is composed only on a GPU
-      that has its own Direct3D driver.
+      Package softgpud3d.dll, the Direct3D 10/11 driver of the Microsoft
+      Basic Render adapter, from the prebuilt mesa-llvmpipe release payload.
+      Without it, the desktop is composed only on a GPU that has its own
+      Direct3D driver. The Direct3D 12 driver comes with the optional
+      software graphics package that Setup offers.
 
 config MESA_LLVMPIPE_FROM_SOURCE
     prompt "Build LLVMpipe from source"
@@ -442,17 +426,6 @@ config VALIDATE_COMPAT_BINARIES
 
 endmenu
 
-menu "Desktop and applications"
-
-config ENABLE_ROSAPPS
-    prompt "Extra applications (rosapps)"
-    type bool
-    default n
-    help
-      Build the optional applications from modules/rosapps.
-
-endmenu
-
 menu "Submodules"
 
 config ENABLE_FFMPEG
@@ -496,6 +469,17 @@ config RDPSERVER_FROM_SOURCE
     help
       Instead of the release payload, build OpenSSL and FreeRDP from the
       openssl and freerdp source feeds.
+
+config ENABLE_WINUI
+    prompt "WinUI 3 source (not built yet)"
+    type bool
+    default n
+    depends ARCH=i386 || ARCH=amd64 || ARCH=arm64
+    help
+      Check out the WinUI 3 source into submodules/winui, about 900 MB.
+      Nothing is built from it yet: WinUI needs the Windows App SDK
+      compositor, input and messaging libraries, which Microsoft only
+      publishes as binaries.
 
 endmenu
 

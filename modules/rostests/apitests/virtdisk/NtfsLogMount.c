@@ -9,6 +9,11 @@
 #include <windows.h>
 #include <winioctl.h>
 #include <ntddstor.h>
+#include <aclapi.h>
+#include <sddl.h>
+#include <ndk/rtlfuncs.h>
+#include <ndk/setypes.h>
+#include <fslib/volresize.h>
 #include "isotest.h"
 
 #define LOG_DISK_SIZE (8ULL * 1024 * 1024 * 1024)
@@ -219,9 +224,9 @@ static VOID CommitFixup(PUCHAR Record, ULONG Length)
     }
 }
 
-/* The extents of a system file's data come from its file record (NTFS on-disk format) */
-static ULONG FindSystemFile(HANDLE Volume, ULONG FileRecord, PULONG ClusterSize, PULONG FileRecordSize, LOG_EXTENT *Extents,
-                            PULONGLONG DataSize)
+/* The extents of an attribute of a file in the first run of $MFT come from its file record (NTFS on-disk format) */
+static ULONG FindExtents(HANDLE Volume, ULONG FileRecord, ULONG Type, PULONG ClusterSize, PULONG FileRecordSize,
+                         LOG_EXTENT *Extents, PULONGLONG DataSize)
 {
     UCHAR Boot[512], *Record = NULL, *Attribute, *Run;
     ULONG BytesPerSector, RecordSize, Count = 0, AttributeOffset;
@@ -258,7 +263,7 @@ static ULONG FindSystemFile(HANDLE Volume, ULONG FileRecord, PULONG ClusterSize,
         Attribute = Record + AttributeOffset;
         if (*(ULONG *)Attribute == 0xFFFFFFFF || *(ULONG *)(Attribute + 4) == 0)
             break;
-        if (*(ULONG *)Attribute != 0x80 || Attribute[8] == 0)
+        if (*(ULONG *)Attribute != Type || Attribute[8] == 0)
             continue;
 
         *DataSize = *(ULONGLONG *)(Attribute + 0x30);
@@ -378,7 +383,7 @@ static BOOL EmptyLogFile(WCHAR Letter, PULONGLONG LogSize)
     if (Volume == INVALID_HANDLE_VALUE)
         return FALSE;
 
-    Count = FindSystemFile(Volume, 2, &ClusterSize, &RecordSize, Extents, LogSize);
+    Count = FindExtents(Volume, 2, 0x80, &ClusterSize, &RecordSize, Extents, LogSize);
     ok(Count != 0, "no $LogFile extents found\n");
     Ret = Count != 0 && LockAndDismount(Volume) && FillLogFile(Volume, Extents, Count, ClusterSize, *LogSize);
     CloseHandle(Volume);
@@ -558,8 +563,8 @@ static BOOL WriteOpenLog(HANDLE Volume, ULONG FileRecord, PCSTR OldText, PCSTR N
     PUCHAR Data;
     BOOL Ret;
 
-    MftCount = FindSystemFile(Volume, 0, &ClusterSize, &RecordSize, MftExtents, &MftSize);
-    LogCount = FindSystemFile(Volume, 2, &ClusterSize, &RecordSize, LogExtents, &LogSize);
+    MftCount = FindExtents(Volume, 0, 0x80, &ClusterSize, &RecordSize, MftExtents, &MftSize);
+    LogCount = FindExtents(Volume, 2, 0x80, &ClusterSize, &RecordSize, LogExtents, &LogSize);
     ok(MftCount != 0 && LogCount != 0 && LogSize >= 1024 * 1024, "%lu $MFT and %lu $LogFile extents, %I64u bytes of log\n",
        MftCount, LogCount, LogSize);
     if (!MftCount || !LogCount || LogSize < 1024 * 1024 ||
@@ -691,6 +696,374 @@ static VOID TestReplay(WCHAR Letter, PCWSTR Device)
     ok(File != INVALID_HANDLE_VALUE, "create a file on the replayed volume: error %lu\n", GetLastError());
     if (File != INVALID_HANDLE_VALUE)
         CloseHandle(File);
+}
+
+typedef enum
+{
+    DamageNode,
+    DamageRoot,
+    DamageMft,
+    DamageMirror,
+    DamageUpcase
+} NTFS_DAMAGE;
+
+#define DAMAGE_FILES 60
+
+static PUCHAR FindAttribute(PUCHAR Record, ULONG Length, ULONG Type)
+{
+    ULONG Offset;
+
+    for (Offset = *(USHORT *)(Record + 0x14); Offset + 0x18 <= Length; Offset += *(ULONG *)(Record + Offset + 4))
+    {
+        if (*(ULONG *)(Record + Offset) == Type)
+            return Record + Offset;
+        if (*(ULONG *)(Record + Offset) == 0xFFFFFFFF || *(ULONG *)(Record + Offset + 4) == 0)
+            break;
+    }
+    return NULL;
+}
+
+/* Walks down to the first entry that separates two blocks, names it and damages the block before it */
+static BOOL DamageIndexBlock(HANDLE Volume, ULONG Directory, PUCHAR Header, PWCHAR Name)
+{
+    static UCHAR Node[4096];
+    LOG_EXTENT Extents[LOG_MAX_EXTENTS];
+    ULONG ClusterSize, RecordSize, Count, Depth;
+    ULONGLONG Size, Position;
+    PUCHAR Entry;
+
+    Count = FindExtents(Volume, Directory, 0xA0, &ClusterSize, &RecordSize, Extents, &Size);
+    for (Depth = 0; Count && Depth < 4; Depth++)
+    {
+        Entry = Header + *(ULONG *)Header;
+        if (!(Entry[0x0C] & 1))
+            break;
+        if (!(Entry[0x0C] & 2))
+        {
+            memcpy(Name, Entry + 0x52, Entry[0x50] * sizeof(WCHAR));
+            Name[Entry[0x50]] = 0;
+        }
+        if (!ExtentOffset(Extents, Count, ClusterSize, *(ULONGLONG *)(Entry + *(USHORT *)(Entry + 8) - 8) * ClusterSize,
+                          &Position) ||
+            !ReadAt(Volume, Position, Node, sizeof(Node)) || memcmp(Node, "INDX", 4))
+        {
+            break;
+        }
+        if (Name[0])
+        {
+            *(ULONG *)(Node + 0x1C) = 0x00400000;
+            return WriteAt(Volume, Position, Node, sizeof(Node));
+        }
+        ApplyFixup(Node, sizeof(Node));
+        Header = Node + 0x18;
+    }
+    return FALSE;
+}
+
+static BOOL DamageVolume(HANDLE Volume, NTFS_DAMAGE Damage, ULONG Directory, PWCHAR Name)
+{
+    static const ULONG Files[] = { 0, 0, 0, 1, 10 };
+    static const ULONG Types[] = { 0x90, 0x90, 0x10, 0, 0x80 };
+    static UCHAR Record[4096];
+    LOG_EXTENT Extents[LOG_MAX_EXTENTS];
+    ULONG ClusterSize, RecordSize, Count, Number;
+    ULONGLONG Size, Position;
+    PUCHAR Attribute;
+    BOOL Ret;
+
+    Number = Damage < DamageMft ? Directory : Files[Damage];
+    Count = FindExtents(Volume, 0, 0x80, &ClusterSize, &RecordSize, Extents, &Size);
+    Ret = Count && ExtentOffset(Extents, Count, ClusterSize, (ULONGLONG)Number * RecordSize, &Position) &&
+          ReadAt(Volume, Position, Record, RecordSize) && !memcmp(Record, "FILE", 4);
+    ok(Ret, "file record %lu not found\n", Number);
+    if (!Ret)
+        return FALSE;
+    if (Damage == DamageMirror)
+    {
+        memcpy(Record, "BAAD", 4);
+        return WriteAt(Volume, Position, Record, RecordSize);
+    }
+
+    ApplyFixup(Record, RecordSize);
+    Attribute = FindAttribute(Record, RecordSize, Types[Damage]);
+    ok(Attribute != NULL, "file record %lu lacks an attribute\n", Number);
+    if (!Attribute)
+        return FALSE;
+    if (Damage == DamageUpcase)
+    {
+        /* The characters below U+0800 */
+        *(ULONGLONG *)(Attribute + 0x30) = 0x1000;
+        *(ULONGLONG *)(Attribute + 0x38) = 0x1000;
+        CommitFixup(Record, RecordSize);
+        return WriteAt(Volume, Position, Record, RecordSize);
+    }
+    Attribute += *(USHORT *)(Attribute + 0x14);
+    if (Damage == DamageNode)
+        return DamageIndexBlock(Volume, Directory, Attribute + 0x10, Name);
+    if (Damage == DamageMft)
+    {
+        *(ULONG *)(Attribute + 0x20) |= FILE_ATTRIBUTE_SPARSE_FILE;
+    }
+    else
+    {
+        *(ULONG *)(Attribute + 0x10) = 0xFFFFFF00;
+        *(ULONG *)(Attribute + 0x14) = 0xFFFFFFF8;
+    }
+    CommitFixup(Record, RecordSize);
+    return WriteAt(Volume, Position, Record, RecordSize);
+}
+
+/* A volume with one wrong size or flag refuses what needs it and stays usable */
+static VOID TestDamage(WCHAR Letter, NTFS_DAMAGE Damage)
+{
+    static const PCSTR Names[] = { "index block", "index root", "$MFT attributes", "$MFTMirr record", "$UpCase size" };
+    WCHAR Root[] = L"A:\\", Path[MAX_PATH], Name[MAX_PATH] = L"";
+    BY_HANDLE_FILE_INFORMATION Information;
+    WIN32_FIND_DATAW Data;
+    BOOL Damaged = Damage == DamageNode || Damage == DamageRoot;
+    DWORD Flags = 0, Error, Index, Seen = 0;
+    HANDLE Handle;
+    BOOL Ret;
+
+    Root[0] = Letter;
+    _snwprintf(Path, RTL_NUMBER_OF(Path), L"%lsd", Root);
+    ok(CreateDirectoryW(Path, NULL), "create the directory: error %lu\n", GetLastError());
+    for (Index = 0; Index < DAMAGE_FILES; Index++)
+    {
+        _snwprintf(Path, RTL_NUMBER_OF(Path), L"%lsd\\a_rather_long_file_name_%02lu.txt", Root, Index);
+        Handle = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+        if (Handle == INVALID_HANDLE_VALUE)
+            break;
+        CloseHandle(Handle);
+    }
+    ok(Index == DAMAGE_FILES, "created %lu files: error %lu\n", Index, GetLastError());
+    _snwprintf(Path, RTL_NUMBER_OF(Path), L"%lsd", Root);
+    Handle = CreateFileW(Path, 0, 7, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    Ret = Handle != INVALID_HANDLE_VALUE && GetFileInformationByHandle(Handle, &Information);
+    ok(Ret, "query the directory: error %lu\n", GetLastError());
+    if (Handle != INVALID_HANDLE_VALUE)
+        CloseHandle(Handle);
+    if (!Ret)
+        return;
+
+    Handle = OpenVolume(Letter);
+    if (Handle == INVALID_HANDLE_VALUE)
+        return;
+    Ret = LockAndDismount(Handle) && DamageVolume(Handle, Damage, Information.nFileIndexLow, Name);
+    CloseHandle(Handle);
+    ok(Ret, "could not change the %s\n", Names[Damage]);
+    if (!Ret)
+        return;
+
+    Ret = GetVolumeInformationW(Root, NULL, 0, NULL, NULL, &Flags, NULL, 0);
+    ok(Ret, "%s: mount: error %lu\n", Names[Damage], GetLastError());
+    ok(!(Flags & FILE_READ_ONLY_VOLUME), "%s: the volume is read-only\n", Names[Damage]);
+
+    if (Name[0])
+    {
+        _snwprintf(Path, RTL_NUMBER_OF(Path), L"%lsd\\%ls", Root, Name);
+        SetLastError(0);
+        Ret = DeleteFileW(Path);
+        /* The entry goes when the handle closes, which has no way to report a failure */
+        ok(Ret ? GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES : GetLastError() == ERROR_FILE_CORRUPT,
+           "%s: delete '%ls': got %d, error %lu\n", Names[Damage], Name, Ret, GetLastError());
+    }
+
+    _snwprintf(Path, RTL_NUMBER_OF(Path), L"%lsd\\A_RATHER*", Root);
+    SetLastError(0);
+    Handle = FindFirstFileW(Path, &Data);
+    Error = GetLastError();
+    if (Handle != INVALID_HANDLE_VALUE)
+    {
+        do
+            Seen++;
+        while (Seen < 2 * DAMAGE_FILES && FindNextFileW(Handle, &Data));
+        Error = GetLastError();
+        FindClose(Handle);
+    }
+    if (Damaged)
+        ok(Error == ERROR_FILE_CORRUPT, "%s: listed %lu entries: error %lu\n", Names[Damage], Seen, Error);
+    else
+        ok(Seen == DAMAGE_FILES && Error == ERROR_NO_MORE_FILES, "%s: listed %lu entries: error %lu\n", Names[Damage],
+           Seen, Error);
+
+    _snwprintf(Path, RTL_NUMBER_OF(Path), L"%lsd", Root);
+    ok(!RemoveDirectoryW(Path), "%s: removed a directory with files\n", Names[Damage]);
+
+    /* The rest of the volume still works */
+    _snwprintf(Path, RTL_NUMBER_OF(Path), L"%lsnew.txt", Root);
+    Handle = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    ok(Handle != INVALID_HANDLE_VALUE, "%s: create a file: error %lu\n", Names[Damage], GetLastError());
+    if (Handle != INVALID_HANDLE_VALUE)
+    {
+        Ret = WriteFile(Handle, Path, sizeof(Path), &Error, NULL) && FlushFileBuffers(Handle);
+        ok(Ret, "%s: write a file: error %lu\n", Names[Damage], GetLastError());
+        CloseHandle(Handle);
+    }
+    Ret = SetVolumeLabelW(Root, L"CHANGED");
+    ok(Ret, "%s: set the label: error %lu\n", Names[Damage], GetLastError());
+}
+
+static VOID TestDamagedNode(WCHAR Letter, PCWSTR Device)
+{
+    TestDamage(Letter, DamageNode);
+}
+
+static VOID TestDamagedRoot(WCHAR Letter, PCWSTR Device)
+{
+    TestDamage(Letter, DamageRoot);
+}
+
+static VOID TestDamagedMft(WCHAR Letter, PCWSTR Device)
+{
+    TestDamage(Letter, DamageMft);
+}
+
+static VOID TestDamagedMirror(WCHAR Letter, PCWSTR Device)
+{
+    TestDamage(Letter, DamageMirror);
+}
+
+static VOID TestDamagedUpcase(WCHAR Letter, PCWSTR Device)
+{
+    TestDamage(Letter, DamageUpcase);
+}
+
+#define SHRINK_FILE_SIZE (4 * 1024 * 1024)
+#define SHRINK_BYTES (2ULL * 1024 * 1024 * 1024)
+
+static HANDLE OpenForBackup(PCWSTR Path, DWORD Access)
+{
+    return CreateFileW(Path, Access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                       FILE_FLAG_BACKUP_SEMANTICS, NULL);
+}
+
+static BOOL FillFile(PCWSTR Path, PUCHAR Data)
+{
+    HANDLE File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    DWORD Done = 0;
+    BOOL Ret;
+
+    ok(File != INVALID_HANDLE_VALUE, "create %ls: error %lu\n", Path, GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Ret = WriteFile(File, Data, SHRINK_FILE_SIZE, &Done, NULL) && Done == SHRINK_FILE_SIZE && FlushFileBuffers(File);
+    ok(Ret, "write %ls: error %lu\n", Path, GetLastError());
+    CloseHandle(File);
+    return Ret;
+}
+
+/* Puts the whole file at the given distance from the end of the volume */
+static BOOL MoveToEnd(HANDLE Volume, PCWSTR Path, const NTFS_VOLUME_DATA_BUFFER *Data, ULONGLONG Distance)
+{
+    STARTING_VCN_INPUT_BUFFER Start = { { { 0 } } };
+    RETRIEVAL_POINTERS_BUFFER Extents;
+    MOVE_FILE_DATA Move;
+    DWORD Returned;
+    BOOL Ret;
+
+    Move.FileHandle = OpenForBackup(Path, FILE_READ_ATTRIBUTES);
+    ok(Move.FileHandle != INVALID_HANDLE_VALUE, "open %ls: error %lu\n", Path, GetLastError());
+    if (Move.FileHandle == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Move.StartingVcn.QuadPart = 0;
+    Move.StartingLcn.QuadPart = Data->TotalClusters.QuadPart - (Distance + SHRINK_FILE_SIZE) / Data->BytesPerCluster;
+    Move.ClusterCount = SHRINK_FILE_SIZE / Data->BytesPerCluster;
+    Ret = DeviceIoControl(Volume, FSCTL_MOVE_FILE, &Move, sizeof(Move), NULL, 0, &Returned, NULL);
+    ok(Ret, "move %ls: error %lu\n", Path, GetLastError());
+    Ret = Ret && DeviceIoControl(Move.FileHandle, FSCTL_GET_RETRIEVAL_POINTERS, &Start, sizeof(Start), &Extents,
+                                 sizeof(Extents), &Returned, NULL);
+    ok(Ret && Extents.ExtentCount == 1 && Extents.Extents[0].Lcn.QuadPart == Move.StartingLcn.QuadPart,
+       "%ls is not at the end of the volume\n", Path);
+    CloseHandle(Move.FileHandle);
+    return Ret;
+}
+
+static VOID DenyEverybody(PCWSTR Path)
+{
+    ACL Empty;
+    DWORD Error;
+
+    ok(InitializeAcl(&Empty, sizeof(Empty), ACL_REVISION), "empty ACL: error %lu\n", GetLastError());
+    Error = SetNamedSecurityInfoW((PWSTR)Path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                  NULL, NULL, &Empty, NULL);
+    ok(Error == ERROR_SUCCESS, "protect %ls: got %lu\n", Path, Error);
+}
+
+/* A shrink has to move what nobody may open too, as Windows keeps its restore points in such a directory */
+static VOID TestShrink(WCHAR Letter, PCWSTR Device)
+{
+    WCHAR Directory[] = L"A:\\closed", Closed[] = L"A:\\closed\\file.bin", Open[] = L"A:\\open.bin", NtPath[] = L"\\??\\A:";
+    PCWSTR const Files[] = { Closed, Open };
+    NTFS_VOLUME_DATA_BUFFER Data;
+    UNICODE_STRING VolumePath;
+    VOLRESIZE_INFO Before, After;
+    BOOLEAN Backup, WasEnabled = TRUE;
+    PUCHAR Written, Read;
+    HANDLE Volume, File;
+    DWORD Returned;
+    NTSTATUS Status;
+    ULONG Index;
+    BOOL Ret;
+
+    Directory[0] = Closed[0] = Open[0] = NtPath[4] = Letter;
+    RtlInitUnicodeString(&VolumePath, NtPath);
+    ok_hex(RtlAdjustPrivilege(SE_BACKUP_PRIVILEGE, FALSE, FALSE, &Backup), STATUS_SUCCESS);
+
+    Written = HeapAlloc(GetProcessHeap(), 0, SHRINK_FILE_SIZE);
+    Read = HeapAlloc(GetProcessHeap(), 0, SHRINK_FILE_SIZE);
+    Volume = OpenVolume(Letter);
+    if (!Written || !Read || Volume == INVALID_HANDLE_VALUE)
+    {
+        ok(FALSE, "the test cannot start\n");
+        return;
+    }
+    for (Index = 0; Index < SHRINK_FILE_SIZE; Index++)
+        Written[Index] = (UCHAR)(Index * 7 + (Index >> 12));
+    Ret = DeviceIoControl(Volume, FSCTL_GET_NTFS_VOLUME_DATA, NULL, 0, &Data, sizeof(Data), &Returned, NULL);
+    ok(Ret, "volume data: error %lu\n", GetLastError());
+    Ret = Ret && CreateDirectoryW(Directory, NULL) && FillFile(Closed, Written) && FillFile(Open, Written) &&
+          MoveToEnd(Volume, Closed, &Data, 64 * 1024 * 1024) && MoveToEnd(Volume, Open, &Data, 32 * 1024 * 1024);
+    CloseHandle(Volume);
+    ok(Ret, "the files are not at the end of the volume\n");
+    if (!Ret)
+        return;
+    DenyEverybody(Closed);
+    DenyEverybody(Directory);
+
+    File = OpenForBackup(Directory, FILE_LIST_DIRECTORY);
+    ok(File == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED, "the directory is not closed: error %lu\n",
+       GetLastError());
+    if (File != INVALID_HANDLE_VALUE)
+        CloseHandle(File);
+
+    ok_hex(VolResizeQuery(&VolumePath, &Before), STATUS_SUCCESS);
+    ok(Before.MaxReclaimableBytes > SHRINK_BYTES, "only %I64u bytes can be reclaimed\n", Before.MaxReclaimableBytes);
+    Status = VolResizeShrink(&VolumePath, SHRINK_BYTES, NULL, NULL);
+    ok_hex(Status, STATUS_SUCCESS);
+    ok_hex(VolResizeQuery(&VolumePath, &After), STATUS_SUCCESS);
+    ok(After.PartitionBytes == Before.PartitionBytes - SHRINK_BYTES, "the partition has %I64u bytes after %I64u\n",
+       After.PartitionBytes, Before.PartitionBytes);
+    ok(After.VolumeBytes <= After.PartitionBytes, "the volume has %I64u bytes in a partition of %I64u\n", After.VolumeBytes,
+       After.PartitionBytes);
+
+    ok_hex(RtlAdjustPrivilege(SE_BACKUP_PRIVILEGE, TRUE, FALSE, &WasEnabled), STATUS_SUCCESS);
+    ok(!WasEnabled, "the shrink left the backup privilege enabled\n");
+    for (Index = 0; Index < RTL_NUMBER_OF(Files); Index++)
+    {
+        File = OpenForBackup(Files[Index], GENERIC_READ);
+        ok(File != INVALID_HANDLE_VALUE, "open %ls: error %lu\n", Files[Index], GetLastError());
+        if (File == INVALID_HANDLE_VALUE)
+            continue;
+        memset(Read, 0, SHRINK_FILE_SIZE);
+        Ret = ReadFile(File, Read, SHRINK_FILE_SIZE, &Returned, NULL) && Returned == SHRINK_FILE_SIZE;
+        ok(Ret && !memcmp(Read, Written, SHRINK_FILE_SIZE), "%ls changed: read %lu bytes, error %lu\n", Files[Index],
+           Returned, GetLastError());
+        CloseHandle(File);
+    }
+    RtlAdjustPrivilege(SE_BACKUP_PRIVILEGE, Backup, FALSE, &WasEnabled);
+    HeapFree(GetProcessHeap(), 0, Written);
+    HeapFree(GetProcessHeap(), 0, Read);
 }
 
 static BOOL FormatVolume(PLOG_FORMAT_EX pFormatEx, WCHAR Letter, PCWSTR Directory)
@@ -840,4 +1213,28 @@ START_TEST(NtfsLogMount)
 START_TEST(NtfsLogReplay)
 {
     RunOnNtfsVolume(TestReplay);
+}
+
+START_TEST(NtfsDamagedVolume)
+{
+    static VOID (* const Tests[])(WCHAR, PCWSTR) = { TestDamagedNode, TestDamagedRoot, TestDamagedMft, TestDamagedMirror,
+                                                          TestDamagedUpcase };
+    char **Arguments;
+    ULONG Index;
+
+    /* One case can be named by its number */
+    if (winetest_get_mainargs(&Arguments) > 2)
+    {
+        Index = atoi(Arguments[2]);
+        if (Index < RTL_NUMBER_OF(Tests))
+            RunOnNtfsVolume(Tests[Index]);
+        return;
+    }
+    for (Index = 0; Index < RTL_NUMBER_OF(Tests); Index++)
+        RunOnNtfsVolume(Tests[Index]);
+}
+
+START_TEST(NtfsShrink)
+{
+    RunOnNtfsVolume(TestShrink);
 }
