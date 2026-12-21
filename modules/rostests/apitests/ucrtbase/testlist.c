@@ -256,6 +256,9 @@ extern void func__ismbbpunct_l(void);
 extern void func_mbrtoc32split(void);
 extern void func_round(void);
 extern void func_memcmp(void);
+extern void func_doserrno_access(void);
+extern void func_errno_access(void);
+extern void func_errno_independence(void);
 extern void func_error_strerror(void);
 extern void func_error_strcustom(void);
 extern void func_error_wcserror(void);
@@ -625,6 +628,9 @@ const struct test winetest_testlist[] =
     { "mbrtoc32split", func_mbrtoc32split },
     { "round", func_round },
     { "memcmp", func_memcmp },
+    { "doserrno_access", func_doserrno_access },
+    { "errno_access", func_errno_access },
+    { "errno_independence", func_errno_independence },
     { "error_strerror", func_error_strerror },
     { "error_strcustom", func_error_strcustom },
     { "error_wcserror", func_error_wcserror },
