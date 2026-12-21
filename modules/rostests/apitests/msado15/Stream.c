@@ -626,38 +626,52 @@ TestNarrowText(IDispatch *Stream)
 {
     static const BYTE Utf8[] = {0xef, 0xbb, 0xbf, 'A', 0xc3, 0xa9, '\r', '\n', 'B'};
     static const BYTE Cp1252[] = {'A', 0xe9, '\r', '\n', 'B'};
+    static const BYTE Cp1251[] = {'A', 0xc6, '\r', '\n', 'B'};
+    static const BYTE Latin1[] = {'A', '?', '\r', '\n', 'B'};
+    static const BYTE Latin9[] = {'A', 0xa4, '\r', '\n', 'B'};
+    static const BYTE Ascii[] = {'A', 'e', '\r', '\n', 'B'};
     static const struct
     {
         PCWSTR Charset;
         const BYTE *Bytes;
         LONG Length, MarkLength, AfterLine;
+        WCHAR Input, Output;
     } Cases[] =
     {
-        {L"UtF-8", Utf8, sizeof(Utf8), 3, 8},
-        {L"Windows-1252", Cp1252, sizeof(Cp1252), 0, 4},
+        {L"UtF-8", Utf8, sizeof(Utf8), 3, 8, 0x00e9, 0x00e9},
+        {L"Windows-1252", Cp1252, sizeof(Cp1252), 0, 4, 0x00e9, 0x00e9},
+        {L"Windows-1251", Cp1251, sizeof(Cp1251), 0, 4, 0x0416, 0x0416},
+        {L"ISO-8859-1", Latin1, sizeof(Latin1), 0, 4, 0x20ac, L'?'},
+        {L"ISO-8859-15", Latin9, sizeof(Latin9), 0, 4, 0x20ac, 0x20ac},
+        {L"US-ASCII", Ascii, sizeof(Ascii), 0, 4, 0x00e9, L'e'},
     };
     UINT Index;
 
     for (Index = 0; Index < ARRAY_SIZE(Cases); Index++)
     {
+        WCHAR Text[] = {L'A', Cases[Index].Input, 0};
+        WCHAR Expected[] = {Cases[Index].Output, 0};
+
+        winetest_push_context("charset %s", wine_dbgstr_w(Cases[Index].Charset));
         SetLong(Stream, L"Type", 2);
         SetCharset(Stream, Cases[Index].Charset, S_OK);
         Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
         WriteText(Stream, L"", 0, S_OK);
         CheckLong(Stream, L"Position", Cases[Index].MarkLength);
-        WriteText(Stream, L"A\x00e9", 1, S_OK);
+        WriteText(Stream, Text, 1, S_OK);
         WriteText(Stream, L"B", 0, S_OK);
         CheckLong(Stream, L"Size", Cases[Index].Length);
         SetLong(Stream, L"Position", 0);
         CheckText(Stream, 1, L"A", S_OK);
         CheckLong(Stream, L"Position", Cases[Index].MarkLength + 1);
-        CheckText(Stream, -2, L"\x00e9", S_OK);
+        CheckText(Stream, -2, Expected, S_OK);
         CheckLong(Stream, L"Position", Cases[Index].AfterLine);
         CheckText(Stream, -1, L"B", S_OK);
         SetLong(Stream, L"Position", 0);
         SetLong(Stream, L"Type", 1);
         CheckStreamBytes(Stream, Cases[Index].Bytes, Cases[Index].Length);
         Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        winetest_pop_context();
     }
 
     SetLong(Stream, L"Type", 2);
