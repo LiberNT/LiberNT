@@ -22,6 +22,7 @@ extern void func_ProcessorStatus(void);
 extern void func_Projection(void);
 extern void func_Repository(void);
 extern void func_SerialPort(void);
+extern void func_StatusText(void);
 extern void func_USBHub(void);
 
 const struct test winetest_testlist[] =
@@ -40,6 +41,7 @@ const struct test winetest_testlist[] =
     { "Projection", func_Projection },
     { "Repository", func_Repository },
     { "SerialPort", func_SerialPort },
+    { "StatusText", func_StatusText },
     { "USBHub", func_USBHub },
     { 0, 0 }
 };
