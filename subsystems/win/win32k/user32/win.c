@@ -292,7 +292,11 @@ HWND WIN_CreateWindowEx( CREATESTRUCTW *cs, LPCWSTR className, HINSTANCE module,
     if (!NtUserGetClassInfoEx( module, &class, &info, NULL, FALSE ))
     {
         TRACE( "%s %p -> not found\n", debugstr_us(&class), module );
+#ifdef __REACTOS__
+        SetLastError( ERROR_CANNOT_FIND_WND_CLASS );
+#else
         SetLastError( ERROR_CLASS_DOES_NOT_EXIST );
+#endif
         return FALSE;
     }
 
