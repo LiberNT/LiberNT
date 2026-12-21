@@ -49,8 +49,8 @@
 @ stdcall HalMakeBeep(long)
 @ stdcall HalProcessorIdle()
 @ stdcall HalQueryDisplayParameters(ptr ptr ptr ptr)
-@ stdcall -arch=riscv64,ppc HalQueryPciMsiSupport(long long ptr ptr ptr ptr ptr)
-@ stdcall -arch=i386,x86_64,riscv64,ppc HalQueryPciRoutedInterrupt(long long long long long ptr)
+@ stdcall -arch=riscv64,ppc,loongarch64 HalQueryPciMsiSupport(long long ptr ptr ptr ptr ptr)
+@ stdcall -arch=i386,x86_64,riscv64,ppc,loongarch64 HalQueryPciRoutedInterrupt(long long long long long ptr)
 @ stdcall HalQueryRealTimeClock(ptr)
 @ stdcall HalReadDmaCounter(ptr)
 @ stdcall HalReportResourceUsage()
@@ -169,8 +169,8 @@
 ; local stubs (kernstubs.c; HalDma*CrashDumpRegistersEx in common sysinfo_stubs.c)
 ; and exported here by bare name. Pure ABI-completeness exports: none are invoked
 ; on the ARM64 boot path, so they are boot-neutral.
-@ stdcall -arch=i386,riscv64,x86_64 HalQueryMaximumProcessorCount()
-@ stdcall -arch=i386,riscv64,x86_64 HalIsHyperThreadingEnabled()
+@ stdcall -arch=i386,riscv64,x86_64,loongarch64 HalQueryMaximumProcessorCount()
+@ stdcall -arch=i386,riscv64,x86_64,loongarch64 HalIsHyperThreadingEnabled()
 @ extern -constant KdHvComPortInUse ntoskrnl.KdHvComPortInUse
 
 ; Internal kernel entry points needed by early ARM64 HAL code.
@@ -187,6 +187,15 @@
 @ stdcall -arch=riscv64 HalpRiscvQueryProcessorHartId(long ptr)
 @ stdcall -arch=riscv64 HalpRiscvAbandonProcessor(long)
 @ stdcall -arch=riscv64 HalpRiscvRemoteFence(long ptr long long)
+@ stdcall -arch=loongarch64 HalpLa64ClockInterrupt(ptr)
+@ stdcall -arch=loongarch64 HalpLa64SuspendClockTick()
+@ stdcall -arch=loongarch64 HalpLa64ResumeClockTick()
+@ stdcall -arch=loongarch64 HalpLa64ClaimInterrupt()
+@ stdcall -arch=loongarch64 HalpLa64CompleteInterrupt(long)
+@ stdcall -arch=loongarch64 HalpLa64IpiSend(long)
+@ stdcall -arch=loongarch64 HalpLa64IpiAcknowledge()
+@ stdcall -arch=loongarch64 HalpLa64QueryProcessorId(long)
+@ stdcall -arch=loongarch64 HalpLa64QueryCoreSet(long)
 @ stdcall -arch=ppc HalpPpcClockInterrupt(ptr)
 @ stdcall -arch=ppc HalpPpcParkClock()
 @ stdcall -arch=ppc HalpPpcClaimInterrupt()
@@ -207,3 +216,4 @@
 @ stub -arch=x86_64 HalRequestIpiSpecifyVector
 @ stub -arch=x86_64 HalStartDynamicProcessor
 @ stub -arch=x86_64 HalWheaUpdateCmciPolicy
+@ stdcall -arch=loongarch64 HalpLa64QuerySuspendedClockTicks(long)

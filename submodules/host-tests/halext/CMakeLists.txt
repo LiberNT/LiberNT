@@ -96,3 +96,23 @@ target_compile_options(halext_real_time_clock PRIVATE -std=gnu11 -g -Wall -Wextr
 target_link_options(halext_real_time_clock PRIVATE -fsanitize=address,undefined)
 target_include_directories(halext_real_time_clock PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME halext.real_time_clock COMMAND halext_real_time_clock)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/loongarch_reset.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/hal/halloongarch64/stubs.c FUNCTIONS HalReturnToFirmware)
+add_executable(halext_loongarch_reset t_loongarch_reset.c ${CMAKE_CURRENT_BINARY_DIR}/loongarch_reset.h
+    ${CMAKE_CURRENT_BINARY_DIR}/firmware_reset_types.h ${CMAKE_CURRENT_BINARY_DIR}/efi_reset_defines.h)
+target_include_directories(halext_loongarch_reset PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME halext.loongarch_reset COMMAND halext_loongarch_reset)
+
+set(LA64_DMA_DIR ${REACTOS_HOST_SOURCE_ROOT}/hal/halloongarch64)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/la64_topology.h SOURCE ${LA64_DMA_DIR}/halp.h
+    BLOCKS "#define HALP_LA64_DMA_MAX_WINDOWS" "} HALP_LA64_DMA_TOPOLOGY;")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/la64_dma.h SOURCE ${LA64_DMA_DIR}/dma.c
+    BLOCKS "#define HALP_LA64_DMA_SIGNATURE" "static ULONG64 HalpLa64HighestRamAddress;"
+    FUNCTIONS HalpLa64DmaLimit HalpLa64DmaTranslate HalpLa64Adapter HalpLa64MdlOffset HalpLa64MdlFragment
+              HalpLa64DmaNeedsBounce HalpLa64PoolPage HalpLa64ReservePages HalpLa64ReleasePage HalpLa64QueueWait
+              HalpLa64DispatchDma HalpLa64SubmitDma HalpLa64RunWaiters HalpLa64CountFragments HalpLa64ListSize HalpLa64StartChannel HalpLa64StartList
+              HalpLa64PutScatterGatherList)
+host_c_test(NAME halext.loongarch_dma SOURCE t_loongarch_dma.c
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/la64_topology.h ${CMAKE_CURRENT_BINARY_DIR}/la64_dma.h
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
