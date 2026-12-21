@@ -393,6 +393,7 @@ typedef enum _DEVICE_ACTION
     PiActionQueryRemoveDevice,
     PiActionCloseRemovedDevice,
     PiActionEjectDevice,
+    PiActionCompleteSystemStart,
 } DEVICE_ACTION;
 
 extern BOOLEAN PnpEnableParallelEnum;

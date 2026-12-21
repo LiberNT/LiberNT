@@ -869,10 +869,23 @@ IopInitializeBootDrivers(VOID)
     IopReinitializeBootDrivers();
 }
 
+/* Runs on the device action worker, once the devices found at boot have been started */
+VOID
+IopCompleteSystemStart(VOID)
+{
+    PAGED_CODE();
+    ASSERT(!IopSystemDriversInitialized);
+
+    /* From here on a load runs its own list; one that came before this is on the list that runs now */
+    IopSystemDriversInitialized = TRUE;
+
+    IopReinitializeDrivers();
+}
+
+static
 CODE_SEG("INIT")
 VOID
-FASTCALL
-IopInitializeSystemDrivers(VOID)
+IopLoadSystemStartDrivers(VOID)
 {
     PKEY_BASIC_INFORMATION Information;
     OBJECT_ATTRIBUTES ObjectAttributes;
@@ -886,12 +899,6 @@ IopInitializeSystemDrivers(VOID)
     ULONG Index;
 
     PAGED_CODE();
-
-    /* The system root exists from here on, so every driver can be loaded */
-    PnPBootDriversInitialized = TRUE;
-
-    PiPerformSyncDeviceAction(IopRootDeviceNode->PhysicalDeviceObject,
-                              PiActionEnumDeviceTree);
 
     InitializeObjectAttributes(&ObjectAttributes,
                                (PUNICODE_STRING)&IopServicesKeyName,
@@ -997,12 +1004,22 @@ IopInitializeSystemDrivers(VOID)
 
     ExFreePoolWithTag(Information, TAG_IO);
     ZwClose(ServicesHandle);
+}
 
-    PiPerformSyncDeviceAction(IopRootDeviceNode->PhysicalDeviceObject,
-                              PiActionEnumDeviceTree);
+/* The devices start while the boot goes on */
+/* TODO: NtSerializeBoot, for a native program that needs a device which no boot driver starts */
+CODE_SEG("INIT")
+VOID
+FASTCALL
+IopInitializeSystemDrivers(VOID)
+{
+    PAGED_CODE();
 
-    IopReinitializeDrivers();
+    /* The system root exists from here on, so every driver can be loaded */
+    PnPBootDriversInitialized = TRUE;
 
-    /* From here on a load stands on its own, so it runs its own list */
-    IopSystemDriversInitialized = TRUE;
+    IopLoadSystemStartDrivers();
+
+    PiQueueDeviceAction(IopRootDeviceNode->PhysicalDeviceObject, PiActionEnumDeviceTree, NULL, NULL);
+    PiQueueDeviceAction(IopRootDeviceNode->PhysicalDeviceObject, PiActionCompleteSystemStart, NULL, NULL);
 }

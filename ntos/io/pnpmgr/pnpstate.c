@@ -2422,6 +2422,10 @@ PiRunDeviceAction(
                 Status = PiEjectDevice(DeviceNode);
                 break;
 
+            case PiActionCompleteSystemStart:
+                IopCompleteSystemStart();
+                break;
+
             default:
                 Status = STATUS_INVALID_PARAMETER;
                 break;
