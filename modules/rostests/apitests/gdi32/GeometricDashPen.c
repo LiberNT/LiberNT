@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Tests the dashes and gaps a styled geometric pen draws on a DIB section
+ * PURPOSE:     Tests the dashes and gaps a styled geometric pen draws on a DIB section and leaves in a widened path
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -93,6 +93,41 @@ TestWideOldStylePen(HDC hdc)
        LinePixel(10), LinePixel(22));
 }
 
+static void
+TestWidenPath(HDC hdc)
+{
+    BYTE Types[256];
+    POINT Points[256];
+    HGDIOBJ Old;
+    HPEN Pen;
+    int Count;
+    int Figures;
+    int Index;
+
+    Pen = CreateGeometricPen(PS_DASH, 4);
+    ok(Pen != NULL, "Creating the pen failed: %lu\n", GetLastError());
+    if (Pen == NULL)
+        return;
+    Old = SelectObject(hdc, Pen);
+    ok(BeginPath(hdc), "BeginPath failed: %lu\n", GetLastError());
+    MoveToEx(hdc, 0, 10, NULL);
+    LineTo(hdc, 40, 10);
+    ok(EndPath(hdc), "EndPath failed: %lu\n", GetLastError());
+    ok(WidenPath(hdc), "WidenPath failed: %lu\n", GetLastError());
+    Count = GetPath(hdc, Points, Types, ARRAYSIZE(Types));
+    ok(Count > 0, "GetPath returned %d: %lu\n", Count, GetLastError());
+    Figures = 0;
+    for (Index = 0; Index < Count; Index++)
+    {
+        if ((Types[Index] & ~PT_CLOSEFIGURE) == PT_MOVETO)
+            Figures++;
+    }
+    ok(Figures == 3, "The widened path of the dashes [0,12) [16,28) [32,40) has %d figures\n", Figures);
+    AbortPath(hdc);
+    SelectObject(hdc, Old);
+    DeleteObject(Pen);
+}
+
 START_TEST(GeometricDashPen)
 {
     BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), LINE_WIDTH, -LINE_ROWS, 1, 32, BI_RGB } };
@@ -111,6 +146,7 @@ START_TEST(GeometricDashPen)
     TestOnePixelDot(hdc);
     TestWideDash(hdc);
     TestWideOldStylePen(hdc);
+    TestWidenPath(hdc);
 
     SelectObject(hdc, Old);
     DeleteObject(hbm);

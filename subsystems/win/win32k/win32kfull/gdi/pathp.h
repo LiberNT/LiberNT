@@ -44,6 +44,8 @@ typedef struct _W32K_PATH_CONTEXT
     LONG InsideFrame;
 } W32K_PATH_CONTEXT, *PW32K_PATH_CONTEXT;
 
+#define W32K_PEN_STYLE_MAX 16
+
 typedef struct _W32K_PEN_INFO
 {
     ULONG Style;
@@ -53,7 +55,7 @@ typedef struct _W32K_PEN_INFO
     BOOLEAN Null;
     BOOLEAN Wide;
     ULONG StyleCount;
-    ULONG StyleEntries[16];
+    ULONG StyleEntries[W32K_PEN_STYLE_MAX];
 } W32K_PEN_INFO, *PW32K_PEN_INFO;
 
 static inline
@@ -67,6 +69,7 @@ W32kRound(
 VOID W32kPathContext(_In_ PW32K_DC Dc, _Out_ PW32K_PATH_CONTEXT Context);
 VOID W32kPathLogicalToDevice(_In_ const W32K_PATH_CONTEXT *Context, _Inout_updates_(Count) PPOINT Points, _In_ ULONG Count);
 VOID W32kPenInfo(_In_ PW32K_DC Dc, _In_ const W32K_PATH_CONTEXT *Context, _Out_ PW32K_PEN_INFO Info);
+ULONG W32kGeometricDashes(_In_ const W32K_PATH_CONTEXT *Context, _In_ const W32K_PEN_INFO *Pen, _Out_writes_(W32K_PEN_STYLE_MAX) double *Dashes);
 
 PW32K_GDI_PATH W32kAllocGdiPath(_In_ ULONG Count);
 VOID W32kFreeGdiPath(_In_opt_ PW32K_GDI_PATH Path);

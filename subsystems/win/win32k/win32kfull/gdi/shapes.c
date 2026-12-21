@@ -208,8 +208,6 @@ W32kFillGdiPath(
     return Result;
 }
 
-#define W32K_PEN_STYLE_MAX 16
-
 /* The cosmetic styles in style steps: the predefined ones, or the entries of a user style */
 static
 ULONG
@@ -224,8 +222,6 @@ W32kCosmeticStyle(
     const LONG *Lengths;
     ULONG Count;
     ULONG Index;
-
-    C_ASSERT(RTL_FIELD_SIZE(W32K_PEN_INFO, StyleEntries) / sizeof(ULONG) == W32K_PEN_STYLE_MAX);
 
     switch (Pen->Style & PS_STYLE_MASK)
     {
@@ -260,7 +256,6 @@ W32kCosmeticStyle(
 }
 
 /* The dashes and gaps of a styled geometric pen in device units: pen widths for the predefined styles, logical units for a user style */
-static
 ULONG
 W32kGeometricDashes(
     _In_ const W32K_PATH_CONTEXT *Context,

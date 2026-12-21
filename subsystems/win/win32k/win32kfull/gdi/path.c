@@ -1668,6 +1668,29 @@ W32kDashGdiPath(
     return Dashed;
 }
 
+static
+PW32K_GDI_PATH
+W32kWidenDashedGdiPath(
+    _In_ const W32K_GDI_PATH *Path,
+    _In_reads_(Count) const double *Dashes,
+    _In_ ULONG Count,
+    _In_ const W32K_PEN_INFO *Pen,
+    _In_ FLOAT MiterLimit)
+{
+    PW32K_GDI_PATH Flat, Dashed, Widened;
+
+    Flat = W32kFlattenGdiPath(Path);
+    if (Flat == NULL)
+        return NULL;
+    Dashed = W32kDashGdiPath(Flat, Dashes, Count, Pen->Wide);
+    W32kFreeGdiPath(Flat);
+    if (Dashed == NULL)
+        return NULL;
+    Widened = W32kWidenGdiPath(Dashed, Pen->Style, Pen->Width, MiterLimit);
+    W32kFreeGdiPath(Dashed);
+    return Widened;
+}
+
 /* The DC path services */
 
 static
@@ -1992,10 +2015,12 @@ NtGdiWidenPath(
     _In_ HDC Handle)
 {
     W32K_PATH_CONTEXT Context;
+    double Dashes[W32K_PEN_STYLE_MAX];
     W32K_PEN_INFO Pen;
     PW32K_GDI_PATH Widened;
     PW32K_DC Dc;
     FLOAT Miter;
+    ULONG Count;
     BOOL Result = FALSE;
 
     Dc = W32kLockPathDc(Handle);
@@ -2010,8 +2035,11 @@ NtGdiWidenPath(
     else
     {
         RtlCopyMemory(&Miter, &Context.Attr.MiterLimit, sizeof(Miter));
-        /* TODO: the dashes of a styled geometric pen in the widened path */
-        Widened = W32kWidenGdiPath(Dc->Path, Pen.Style, Pen.Width, Miter);
+        Count = Dc->Pen->Extended && Pen.Type == PS_GEOMETRIC ? W32kGeometricDashes(&Context, &Pen, Dashes) : 0;
+        if (Count != 0)
+            Widened = W32kWidenDashedGdiPath(Dc->Path, Dashes, Count, &Pen, Miter);
+        else
+            Widened = W32kWidenGdiPath(Dc->Path, Pen.Style, Pen.Width, Miter);
         if (Widened != NULL)
         {
             W32kFreeGdiPath(Dc->Path);
