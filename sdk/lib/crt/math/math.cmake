@@ -88,14 +88,16 @@ if(ARCH STREQUAL "i386")
             math/libm_sse2/asin.c math/libm_sse2/atan.c math/libm_sse2/remainder_piby2.c
             math/libm_sse2/exp_core.c math/libm_sse2/exp_special.c math/libm_sse2/exp2.c math/libm_sse2/log_core.c math/libm_sse2/log_special.c math/libm_sse2/pow_core.c math/libm_sse2/pow_special.c math/log10.c math/trig.c
             PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")
-        # The 32-bit Windows ucrtbase computes pow through x87-flavored
-        # semantics; the amd64 build keeps exact SSE2 behavior.
-        set_source_files_properties(
-            math/libm_sse2/pow_special.c math/libm_sse2/pow_core.c
-            math/libm_sse2/exp_core.c math/libm_sse2/exp_special.c math/libm_sse2/exp2.c
-            math/libm_sse2/log_core.c math/libm_sse2/log_special.c
-            PROPERTIES COMPILE_DEFINITIONS UCRT_X87_MATH=1)
     endif()
+    # The 32-bit Windows ucrtbase computes pow through x87-flavored
+    # semantics; the amd64 build keeps exact SSE2 behavior. The value is
+    # arch-semantic and must reach every compiler: the shared sources test
+    # it as an ordinary constant, so it has to be defined everywhere.
+    set_source_files_properties(
+        math/libm_sse2/pow_special.c math/libm_sse2/pow_core.c
+        math/libm_sse2/exp_core.c math/libm_sse2/exp_special.c math/libm_sse2/exp2.c
+        math/libm_sse2/log_core.c math/libm_sse2/log_special.c
+        PROPERTIES COMPILE_DEFINITIONS UCRT_X87_MATH=1)
     list(APPEND LIBCNTPR_MATH_ASM_SOURCE
         math/i386/alldiv_asm.s
         math/i386/alldvrm_asm.s
@@ -234,6 +236,12 @@ elseif(ARCH STREQUAL "amd64")
         math/libm_sse2/sin.asm
         math/libm_sse2/sinf.asm
     )
+    # The exact SSE2 build: the x87-divergent behavior of the shared
+    # composition sources constant-folds away (the i386 build injects =1).
+    set_source_files_properties(
+        math/libm_sse2/exp_special.c math/libm_sse2/exp2.c
+        math/libm_sse2/log_special.c math/libm_sse2/pow_special.c
+        PROPERTIES COMPILE_DEFINITIONS UCRT_X87_MATH=0)
 else()
     # Portable C math is the fallback; only FP status access depends on the ISA.
     list(APPEND LIBCNTPR_MATH_SOURCE

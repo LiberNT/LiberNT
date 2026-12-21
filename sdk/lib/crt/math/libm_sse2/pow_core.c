@@ -51,10 +51,10 @@
 #include <fenv.h>
 #include <xmmintrin.h>
 
-#ifdef UCRT_X87_MATH
 /* Raise floating-point exception flags by arithmetic: the CRT math library
    does not link the header-inline exception raiser. The volatile operands
-   force the computation at runtime. */
+   force the computation at runtime. Used only under UCRT_X87_MATH; the
+   constant-false branches keep it referenced in the exact SSE2 build. */
 static void raise_fp_flags(int flags)
 {
     static volatile double zero = 0.0, one = 1.0, three = 3.0;
@@ -69,7 +69,6 @@ static void raise_fp_flags(int flags)
     if (flags & FE_UNDERFLOW) { sink = tiny * tiny; (void)sink; }
     if (flags & FE_INEXACT) { sink = one / three; (void)sink; }
 }
-#endif
 
 
 extern const unsigned long long __pow_log_F_inv_head[];
@@ -499,14 +498,13 @@ double __cdecl __libm_sse2_core_pow(double x, double y)
 
     if ((uy & EXP_MANT) == 0)
     {
-#ifdef UCRT_X87_MATH
         /* Measured on Windows 11 WoW64: pow(qnan, 0) returns exactly 1 but
            the x87 sequence leaves inexact raised when the base-NaN payload
            carries low bits; amd64 raises nothing. */
-        if ((ux & EXP_MASK) == EXP_MASK && (ux & MANT_MASK) &&
+        if (UCRT_X87_MATH &&
+            (ux & EXP_MASK) == EXP_MASK && (ux & MANT_MASK) &&
             (ux & QNAN_MASK_64) && (ux & 0x3fffULL))
             raise_fp_flags(FE_INEXACT);
-#endif
         return 1.0;                               /* y == ±0 → 1 */
     }
 
@@ -595,7 +593,6 @@ normal_finite:
         uint64_t exitval = 0;
         double ax = neg ? b2d(ux & EXP_MANT) : x;
         double r;
-#ifdef UCRT_X87_MATH
         /* Measured on Windows 11 WoW64: exact powers of two computed through
            the x87 sequence raise no flags at all, because log2(x) is an exact
            small integer and the whole chain rounds nowhere — pow(±2, ±n)
@@ -610,7 +607,7 @@ normal_finite:
                         && (mbits & EXP_MASK) != EXP_MASK;
         int y_integral = (yexp >= 52) ||
                          (yexp >= 0 && ((uy & EXP_MANT) & (0x000fffffffffffffULL >> yexp)) == 0);
-        if (x_is_pow2 && y_integral)
+        if (UCRT_X87_MATH && x_is_pow2 && y_integral)
         {
             /* The composition evaluates in the SSE unit, so the exception
                state is the MXCSR alone — save and restore it directly, the
@@ -625,7 +622,6 @@ normal_finite:
             }
         }
         else
-#endif
         {
             r = pow_finite(ax, y, negate, &exitcode, &exitval);
         }

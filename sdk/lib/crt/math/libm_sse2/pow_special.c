@@ -31,10 +31,10 @@ THE SOFTWARE.
 #include <errno.h>
 #include <fenv.h>
 
-#ifdef UCRT_X87_MATH
 /* Raise floating-point exception flags by arithmetic: the CRT math library
    does not link the header-inline exception raiser. The volatile operands
-   force the computation at runtime. */
+   force the computation at runtime. Used only under UCRT_X87_MATH; the
+   constant-false branches keep it referenced in the exact SSE2 build. */
 static void raise_fp_flags(int flags)
 {
     static volatile double zero = 0.0, one = 1.0, three = 3.0;
@@ -49,7 +49,6 @@ static void raise_fp_flags(int flags)
     if (flags & FE_UNDERFLOW) { sink = tiny * tiny; (void)sink; }
     if (flags & FE_INEXACT) { sink = one / three; (void)sink; }
 }
-#endif
 
 
 #include "libm_new.h"
@@ -135,7 +134,6 @@ double _pow_special(double x, double y, double z, U32 code)
     case POW_X_NAN_Y_NAN:
         {
             UT64 zm; zm.f64 = z;
-#ifdef UCRT_X87_MATH
             /* The 32-bit Windows ucrtbase computes pow through the x87
                fyl2x/frndint sequence when the base is a quiet NaN and leaves
                the inexact exception raised; an exponent-only NaN and the
@@ -145,7 +143,7 @@ double _pow_special(double x, double y, double z, U32 code)
                Windows 11 WoW64 probe x332 with operands fed as raw bits —
                the earlier x87 probe rows had the harness quiet the signaling
                inputs in transit, mistaking them for quiet NaNs. */
-            if (code != POW_Y_NAN)
+            if (UCRT_X87_MATH && code != POW_Y_NAN)
             {
                 /* Measured on Windows 11 WoW64 probe x252: the inexact
                    raise depends on the base-NaN payload bits, not on the
@@ -155,24 +153,23 @@ double _pow_special(double x, double y, double z, U32 code)
                 if ((xm.u64 & QNAN_MASK_64) && (xm.u64 & 0x3fffULL))
                     raise_fp_flags(FE_INEXACT);
             }
-#endif
             if (zm.u64 & QNAN_MASK_64)
                 return z;
             zm.u64 |= QNAN_MASK_64;
-#ifdef UCRT_X87_MATH
-            if (code != POW_Y_NAN)
+            if (UCRT_X87_MATH)
             {
-                UT64 xm; xm.f64 = x;
-                if (!(xm.u64 & QNAN_MASK_64))
+                if (code != POW_Y_NAN)
                 {
-                    /* signaling base: invalid only, errno unchanged */
-                    raise_fp_flags(FE_INVALID);
+                    UT64 xm; xm.f64 = x;
+                    if (!(xm.u64 & QNAN_MASK_64))
+                    {
+                        /* signaling base: invalid only, errno unchanged */
+                        raise_fp_flags(FE_INVALID);
+                    }
                 }
+                return zm.f64;
             }
-            return zm.f64;
-#else
             return _handle_error("pow", _FpCodePow, zm.u64, 0, AMD_F_INVALID, 0, x, y, 2);
-#endif
         }
 
     case POW_X_NEG_Y_NOTINT:
