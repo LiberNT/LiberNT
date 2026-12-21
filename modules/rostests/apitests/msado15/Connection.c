@@ -358,6 +358,9 @@ static ICommandProperties MockCommandProperties;
 static BOOL EnableCommandProvider;
 static ULONG CreateCommandCalls;
 static LONG ProviderCommandRefs;
+static ULONG ProviderTimeoutCalls;
+static LONG ProviderTimeout;
+static BOOL RejectProviderTimeout;
 static ULONG SetCommandTextCalls, ExecuteCommandCalls;
 static PCWSTR ExpectedCommandText;
 static HRESULT ProviderExecuteResult;
@@ -571,6 +574,29 @@ static HRESULT WINAPI command_get_props(ICommandProperties *iface, ULONG count, 
 
 static HRESULT WINAPI command_set_props(ICommandProperties *iface, ULONG count, DBPROPSET sets[])
 {
+    static const GUID RowsetProperties = {0xc8b522be, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+    DBPROP *Property;
+
+    ok(count == 1, "Provider SetProperties got %lu sets\n", count);
+    if (count != 1)
+        return E_INVALIDARG;
+    ok(IsEqualGUID(&sets[0].guidPropertySet, &RowsetProperties), "Unexpected provider property set %s\n",
+       wine_dbgstr_guid(&sets[0].guidPropertySet));
+    ok(sets[0].cProperties == 1, "Provider SetProperties got %lu properties\n", sets[0].cProperties);
+    if (sets[0].cProperties != 1)
+        return E_INVALIDARG;
+    Property = sets[0].rgProperties;
+    ok(Property->dwPropertyID == DBPROP_COMMANDTIMEOUT && Property->dwOptions == DBPROPOPTIONS_OPTIONAL,
+       "Unexpected provider property %lu with options %lu\n", Property->dwPropertyID, Property->dwOptions);
+    ok(V_VT(&Property->vValue) == VT_I4, "Provider CommandTimeout had type %u\n", V_VT(&Property->vValue));
+    ProviderTimeout = V_I4(&Property->vValue);
+    ++ProviderTimeoutCalls;
+    if (RejectProviderTimeout)
+    {
+        Property->dwStatus = DBPROPSTATUS_NOTSUPPORTED;
+        return (HRESULT)0x80040e21; /* DB_E_ERRORSOCCURRED */
+    }
+    Property->dwStatus = DBPROPSTATUS_OK;
     return S_OK;
 }
 
@@ -692,7 +718,9 @@ CheckCommandProvider(IDispatch *Connection)
     if (FAILED(hr))
         return;
 
-    CreateCommandCalls = 0;
+    CreateCommandCalls = ProviderTimeoutCalls = 0;
+    SetLong(Command, L"CommandTimeout", 19, S_OK);
+    ok(!ProviderTimeoutCalls, "A disconnected command called the provider\n");
     CheckCommandConnection(Command, DISPATCH_PROPERTYPUTREF, Connection, NULL, ADO_E_FEATURE_NOT_AVAILABLE);
     CheckCommandConnection(Command, DISPATCH_PROPERTYPUT, Connection, NULL, ADO_E_FEATURE_NOT_AVAILABLE);
     CheckCommandConnection(Command, DISPATCH_PROPERTYGET, NULL, NULL, S_OK);
@@ -702,9 +730,19 @@ CheckCommandProvider(IDispatch *Connection)
     CheckCommandConnection(Command, DISPATCH_PROPERTYPUTREF, Connection, NULL, S_OK);
     CheckCommandConnection(Command, DISPATCH_PROPERTYGET, NULL, Connection, S_OK);
     ok(ProviderCommandRefs > 0, "Bound provider command was released\n");
+    ok(ProviderTimeoutCalls == 1 && ProviderTimeout == 19,
+       "First binding set timeout %ld across %lu calls\n", ProviderTimeout, ProviderTimeoutCalls);
+    RejectProviderTimeout = TRUE;
     CheckCommandConnection(Command, DISPATCH_PROPERTYPUT, Connection, NULL, S_OK);
     CheckCommandConnection(Command, DISPATCH_PROPERTYGET, NULL, Connection, S_OK);
     ok(CreateCommandCalls == 2, "Supported provider created %lu commands\n", CreateCommandCalls);
+    ok(ProviderTimeoutCalls == 2 && ProviderTimeout == 19,
+       "Rebinding set timeout %ld across %lu calls\n", ProviderTimeout, ProviderTimeoutCalls);
+    SetLong(Command, L"CommandTimeout", 21, S_OK);
+    CheckLong(Command, L"CommandTimeout", 21);
+    ok(ProviderTimeoutCalls == 3 && ProviderTimeout == 21,
+       "Setting CommandTimeout set timeout %ld across %lu calls\n", ProviderTimeout, ProviderTimeoutCalls);
+    RejectProviderTimeout = FALSE;
 
     hr = CoCreateInstance(&CLSID_Connection, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Closed);
     ok(hr == S_OK, "Creating a closed Connection returned %#lx\n", hr);

@@ -437,6 +437,26 @@ static HRESULT WINAPI command_get_ActiveConnection( _Command *iface, _Connection
 }
 
 #ifdef __LIBERNT__
+static void command_forward_timeout( ICommand *provider, LONG timeout )
+{
+    ICommandProperties *properties;
+    DBPROP property = {0};
+    DBPROPSET set = {&property, 1, DBPROPSET_ROWSET};
+
+    ICommand_AddRef(provider);
+    if (SUCCEEDED(ICommand_QueryInterface(provider, &IID_ICommandProperties, (void **)&properties)))
+    {
+        property.dwPropertyID = DBPROP_COMMANDTIMEOUT;
+        property.dwOptions = DBPROPOPTIONS_OPTIONAL;
+        property.colid = DB_NULLID;
+        V_VT(&property.vValue) = VT_I4;
+        V_I4(&property.vValue) = timeout;
+        ICommandProperties_SetProperties(properties, 1, &set);
+        ICommandProperties_Release(properties);
+    }
+    ICommand_Release(provider);
+}
+
 static HRESULT command_create_provider( _Connection *connection, ICommand **provider )
 {
     ADOConnectionConstruction15 *construct;
@@ -491,11 +511,14 @@ static HRESULT WINAPI command_putref_ActiveConnection( _Command *iface, _Connect
         if (FAILED(hr)) connection = NULL;
         else
         {
-            hr = _Connection_get_State(connection, &state);
-            if (FAILED(hr) || !(state & adStateOpen))
+            HRESULT state_hr;
+
+            command_forward_timeout(provider, command->timeout);
+            state_hr = _Connection_get_State(connection, &state);
+            if (FAILED(state_hr) || !(state & adStateOpen))
             {
                 ICommand_Release(provider);
-                return FAILED(hr) ? hr : MAKE_ADO_HRESULT(adErrInvalidConnection);
+                return FAILED(state_hr) ? state_hr : MAKE_ADO_HRESULT(adErrInvalidConnection);
             }
             _Connection_AddRef(connection);
         }
@@ -617,6 +640,9 @@ static HRESULT WINAPI command_put_CommandTimeout( _Command *iface, LONG timeout 
 
     if (timeout < 0) return MAKE_ADO_HRESULT( adErrInvalidArgument );
     command->timeout = timeout;
+#ifdef __LIBERNT__
+    if (command->provider_command) command_forward_timeout(command->provider_command, timeout);
+#endif
     return S_OK;
 }
 
