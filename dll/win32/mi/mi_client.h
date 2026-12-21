@@ -16,3 +16,14 @@ MI_Char *MiStatusText(HRESULT Status);
 MI_Instance *MiCreateClientError(HRESULT Status, MI_Result Result, const MI_Char *Message);
 MI_Instance *MiCreateServerError(HRESULT Status, MI_Result Result, const MI_Char *NameSpace, const MI_Char *Call,
                                  const MI_Char *Parameter);
+
+typedef struct _MI_CLASS_CACHE
+{
+    IWbemServices *Services;
+    MI_Uint32 Count;
+    MI_Instance *Classes[16];
+} MI_CLASS_CACHE;
+
+MI_Instance *MiReadClass(MI_CLASS_CACHE *Cache, const MI_Char *ClassName);
+void MiFreeClassCache(MI_CLASS_CACHE *Cache);
+MI_Instance *MiInstanceFromPath(MI_CLASS_CACHE *Cache, const MI_Char *Path, const MI_Char *NameSpace);
