@@ -633,7 +633,7 @@
 1001 stub @
 1002 stub @
 1003 stub @
-1004 stub @
+1004 stdcall -noname DrvQueryAdapterPopulationUniqueness() gdi32full.DrvQueryAdapterPopulationUniqueness
 1005 stub @
 1006 stub @
 1007 stub @
@@ -685,7 +685,6 @@
 @ stdcall GdiDllInitialize(ptr long ptr) gdi32full.GdiDllInitialize
 @ stdcall GdiDrawStream(long long ptr) gdi32full.GdiDrawStream
 @ stdcall GdiEntry13() gdi32full.GdiEntry13
-@ stdcall DrvQueryAdapterPopulationUniqueness() gdi32full.DrvQueryAdapterPopulationUniqueness
 @ stdcall GdiGetCharDimensions(long ptr ptr) gdi32full.GdiGetCharDimensions
 @ stdcall GdiGetCodePage(long) gdi32full.GdiGetCodePage
 @ stub GdiGetLocalBitmap

@@ -2,6 +2,7 @@
 include_directories(${REACTOS_SOURCE_DIR}/subsystems/win/win32k ../gditools)
 
 list(APPEND SOURCE
+    AdapterPopulationUniqueness.c
     AddFontMemResourceEx.c
     AddFontResource.c
     AddFontResourceEx.c

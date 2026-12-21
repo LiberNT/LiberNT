@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_AdapterPopulationUniqueness(void);
 extern void func_AddFontMemResourceEx(void);
 extern void func_AddFontResource(void);
 extern void func_AddFontResourceEx(void);
@@ -123,6 +124,7 @@ extern void func_TypoMetrics(void);
 
 const struct test winetest_testlist[] =
 {
+    { "AdapterPopulationUniqueness", func_AdapterPopulationUniqueness },
     { "AddFontMemResourceEx", func_AddFontMemResourceEx },
     { "AddFontResource", func_AddFontResource },
     { "AddFontResourceEx", func_AddFontResourceEx },
