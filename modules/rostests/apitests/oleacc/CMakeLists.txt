@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     CursorObject.c
     RoleStateText.c
+    WindowName.c
     testlist.c)
 
 add_executable(oleacc_apitest ${SOURCE})
