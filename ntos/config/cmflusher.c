@@ -32,6 +32,8 @@ KDPC CmpEnableLazyFlushDpc;
 static ULONG CmpLastFailedPosition;
 static BOOLEAN CmpFlusherStarted = FALSE;
 static LONG CmpLazyWorkItemActive = 0;
+static ULONG CmpNextHealthyHive;
+static BOOLEAN CmpReserveRetry;
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -53,6 +55,7 @@ CmpDoFlushNextHive(
     PLIST_ENTRY Entry;
     PCMHIVE Hive = NULL;
     PCMHIVE Candidate;
+    ULONG HealthyPosition = 0;
     PCMHIVE FailedHive = NULL;
     ULONG Position = 0;
     ULONG Selected = 0;
@@ -92,11 +95,18 @@ CmpDoFlushNextHive(
             continue;
         }
 
-        Hive = Candidate;
-        break;
+        if (Hive == NULL || (HealthyPosition <= CmpNextHealthyHive && Position > CmpNextHealthyHive))
+        {
+            Hive = Candidate;
+            HealthyPosition = Position;
+        }
+        if (ForceFlush || (!CmpReserveRetry && HealthyPosition > CmpNextHealthyHive)) break;
     }
 
-    if (Hive == NULL) Hive = FailedHive;
+    if (Hive == NULL || (CmpReserveRetry && FailedHive != NULL))
+        Hive = FailedHive;
+    else if (!ForceFlush)
+        CmpNextHealthyHive = HealthyPosition;
     if (Hive != NULL)
     {
         if (Hive == FailedHive) CmpLastFailedPosition = Selected;
@@ -173,6 +183,7 @@ CmpLazyFlushWorker(
 
     while (Flushed < CmpLazyFlushHiveCount && Flushed < CMP_LAZY_FLUSH_HIVES)
     {
+        CmpReserveRetry = Flushed + 1 == CmpLazyFlushHiveCount;
         if (!CmpDoFlushNextHive(FALSE, NULL, NULL, Tried, Flushed)) break;
         Flushed++;
     }
