@@ -18,6 +18,7 @@ extern void func_EventQuery(void);
 extern void func_EventRender(void);
 extern void func_PublisherEnum(void);
 extern void func_PublisherMessage(void);
+extern void func_QueryStatus(void);
 
 const struct test winetest_testlist[] =
 {
@@ -31,5 +32,6 @@ const struct test winetest_testlist[] =
     { "EventRender", func_EventRender },
     { "PublisherEnum", func_PublisherEnum },
     { "PublisherMessage", func_PublisherMessage },
+    { "QueryStatus", func_QueryStatus },
     { 0, 0 }
 };

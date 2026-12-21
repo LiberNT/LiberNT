@@ -620,6 +620,7 @@ EVT_HANDLE WINAPI EvtQuery(EVT_HANDLE session, const WCHAR *path, const WCHAR *f
     struct channel_handle *channel;
     DWORD error;
 
+    SetQueryStatus( ERROR_SUCCESS, 0 );
     if (session)
     {
         SetLastError( ERROR_INVALID_HANDLE );
@@ -638,10 +639,12 @@ EVT_HANDLE WINAPI EvtQuery(EVT_HANDLE session, const WCHAR *path, const WCHAR *f
     if (!error) error = OpenEventQuery( channel->paths, path, filter, flags, &channel->query );
     if (error)
     {
+        if (!GetQueryStatus()) SetQueryStatus( error, 0 );
         release_channel( channel );
         SetLastError( error );
         return NULL;
     }
+    SetQueryStatus( ERROR_SUCCESS, 0 );
     return register_channel( channel );
 }
 

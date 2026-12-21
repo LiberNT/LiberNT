@@ -9,7 +9,7 @@
 @ stdcall EvtGetChannelConfigProperty(ptr long long long ptr ptr)
 @ stdcall EvtGetEventInfo(ptr long long ptr ptr)
 @ stub EvtGetEventMetadataProperty
-@ stub EvtGetExtendedStatus
+@ stdcall EvtGetExtendedStatus(long ptr ptr)
 @ stdcall EvtGetLogInfo(ptr long long ptr ptr)
 @ stdcall EvtGetObjectArrayProperty(ptr long long long long ptr ptr)
 @ stdcall EvtGetObjectArraySize(ptr ptr)
