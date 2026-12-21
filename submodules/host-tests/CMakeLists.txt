@@ -47,6 +47,7 @@ option(HOST_TEST_BUILDSYS "Build native build system tests" ON)
 option(HOST_TEST_SPB "Build native SPB controller driver tests" ON)
 option(HOST_TEST_SDBUS "Build native SD bus driver tests" ON)
 option(HOST_TEST_CYW43455 "Build native CYW43455 Wi-Fi miniport tests" ON)
+option(HOST_TEST_WLANSVC "Build native WLAN service tests" ON)
 option(HOST_TEST_OOBEAPPS "Build native first-boot component tests" ON)
 option(HOST_TEST_MSADO15 "Build native ADO tests" ON)
 option(HOST_TEST_MSCOREE "Build native .NET runtime shim tests" ON)
@@ -206,6 +207,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_CYW43455)
     add_subdirectory(cyw43455)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WLANSVC)
+    add_subdirectory(wlansvc)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_BUILDSYS)
