@@ -8,19 +8,22 @@
 #define COBJMACROS
 #include <apitest.h>
 #include <ole2.h>
+#include <oledb.h>
 #include <ocidl.h>
 #include <limits.h>
 
 #define ADO_E_INVALID_ARGUMENT ((HRESULT)0x800a0bb9)
 #define ADO_E_ILLEGAL_OPERATION ((HRESULT)0x800a0c93)
 #define ADO_E_OBJECT_CLOSED ((HRESULT)0x800a0e78)
+#define ADO_E_OBJECT_OPEN ((HRESULT)0x800a0e79)
+#define OLEDB_S_ERROR_OCCURRED ((HRESULT)0x00040eda)
 
 static const CLSID CLSID_Connection = {0x00000514, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 static const IID IID_Connection15 = {0x00000515, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 static const IID IID__Connection = {0x00000550, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 
-static void
-CheckLong(IDispatch *Connection, PWSTR Name, LONG Expected)
+static BOOL
+ReadLong(IDispatch *Connection, PWSTR Name, LONG *Out)
 {
     DISPPARAMS Params = {0};
     DISPID Id;
@@ -30,15 +33,28 @@ CheckLong(IDispatch *Connection, PWSTR Name, LONG Expected)
     hr = IDispatch_GetIDsOfNames(Connection, &IID_NULL, &Name, 1, LOCALE_USER_DEFAULT, &Id);
     ok(hr == S_OK, "Lookup of %s returned %#lx\n", wine_dbgstr_w(Name), hr);
     if (FAILED(hr))
-        return;
+        return FALSE;
 
     VariantInit(&Value);
     hr = IDispatch_Invoke(Connection, Id, &IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_PROPERTYGET, &Params, &Value, NULL, NULL);
     ok(hr == S_OK, "Reading %s returned %#lx\n", wine_dbgstr_w(Name), hr);
     ok(V_VT(&Value) == VT_I4, "%s has type %u\n", wine_dbgstr_w(Name), V_VT(&Value));
-    if (V_VT(&Value) == VT_I4)
-        ok(V_I4(&Value) == Expected, "%s is %ld, expected %ld\n", wine_dbgstr_w(Name), V_I4(&Value), Expected);
+    if (SUCCEEDED(hr) && V_VT(&Value) == VT_I4)
+    {
+        *Out = V_I4(&Value);
+        return TRUE;
+    }
     VariantClear(&Value);
+    return FALSE;
+}
+
+static void
+CheckLong(IDispatch *Connection, PWSTR Name, LONG Expected)
+{
+    LONG Value;
+
+    if (ReadLong(Connection, Name, &Value))
+        ok(Value == Expected, "%s is %ld, expected %ld\n", wine_dbgstr_w(Name), Value, Expected);
 }
 
 static void
@@ -313,6 +329,204 @@ CheckDefaultDatabase(IDispatch *Connection)
     CheckString(Connection, L"DefaultDatabase", NULL, ADO_E_OBJECT_CLOSED);
 }
 
+typedef struct ProbeConstruction ProbeConstruction;
+typedef struct
+{
+    HRESULT (WINAPI *QueryInterface)(ProbeConstruction *, REFIID, void **);
+    ULONG (WINAPI *AddRef)(ProbeConstruction *);
+    ULONG (WINAPI *Release)(ProbeConstruction *);
+    HRESULT (WINAPI *GetDSO)(ProbeConstruction *, IUnknown **);
+    HRESULT (WINAPI *GetSession)(ProbeConstruction *, IUnknown **);
+    HRESULT (WINAPI *Wrap)(ProbeConstruction *, IUnknown *, IUnknown *);
+} ProbeConstructionVtbl;
+struct ProbeConstruction
+{
+    const ProbeConstructionVtbl *lpVtbl;
+};
+static const IID IID_ProbeConstruction = {0x00000516, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
+static const CLSID CLSID_ProbeProvider = {0x69d51182, 0x4fd3, 0x41a6, {0x91, 0xa3, 0xfd, 0xd3, 0x8a, 0x27, 0xbd, 0xa8}};
+
+static IDBInitialize MockInit;
+static IDBProperties MockProps;
+static IOpenRowset MockRowset;
+static IGetDataSource MockGetSource;
+static IPersist MockPersist;
+
+static HRESULT mock_qi(REFIID iid, void **out)
+{
+    *out = NULL;
+    if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_IDBInitialize)) *out = &MockInit;
+    else if (IsEqualIID(iid, &IID_IDBProperties)) *out = &MockProps;
+    else if (IsEqualIID(iid, &IID_IOpenRowset)) *out = &MockRowset;
+    else if (IsEqualIID(iid, &IID_IGetDataSource)) *out = &MockGetSource;
+    else if (IsEqualIID(iid, &IID_IPersist)) *out = &MockPersist;
+    else return E_NOINTERFACE;
+    return S_OK;
+}
+
+#define MOCK_IUNKNOWN(name, type) \
+static HRESULT WINAPI name##_qi(type *iface, REFIID iid, void **out) \
+{ \
+    return mock_qi(iid, out); \
+} \
+static ULONG WINAPI name##_addref(type *iface) \
+{ \
+    return 2; \
+} \
+static ULONG WINAPI name##_release(type *iface) \
+{ \
+    return 1; \
+}
+
+MOCK_IUNKNOWN(init, IDBInitialize)
+MOCK_IUNKNOWN(props, IDBProperties)
+MOCK_IUNKNOWN(rowset, IOpenRowset)
+MOCK_IUNKNOWN(source, IGetDataSource)
+MOCK_IUNKNOWN(persist, IPersist)
+
+static HRESULT WINAPI init_noop(IDBInitialize *iface)
+{
+    return S_OK;
+}
+
+static HRESULT WINAPI props_get(IDBProperties *iface, ULONG count, const DBPROPIDSET ids[],
+                                ULONG *output_count, DBPROPSET **out)
+{
+    ULONG i, j;
+    HRESULT status = S_OK;
+    *output_count = 0;
+    *out = NULL;
+    if (!count) return S_OK;
+    *out = CoTaskMemAlloc(count * sizeof(**out));
+    if (!*out) return E_OUTOFMEMORY;
+    ZeroMemory(*out, count * sizeof(**out));
+    for (i = 0; i < count; i++)
+    {
+        ULONG n = ids[i].cPropertyIDs;
+        (*out)[i].guidPropertySet = ids[i].guidPropertySet;
+        if (n)
+        {
+            (*out)[i].rgProperties = CoTaskMemAlloc(n * sizeof(DBPROP));
+            if (!(*out)[i].rgProperties)
+            {
+                for (j = 0; j < i; j++) CoTaskMemFree((*out)[j].rgProperties);
+                CoTaskMemFree(*out);
+                *out = NULL;
+                return E_OUTOFMEMORY;
+            }
+            ZeroMemory((*out)[i].rgProperties, n * sizeof(DBPROP));
+        }
+        (*out)[i].cProperties = n;
+        for (j = 0; j < n; j++)
+        {
+            DBPROP *Property = &(*out)[i].rgProperties[j];
+            Property->dwPropertyID = ids[i].rgPropertyIDs[j];
+            Property->dwStatus = DBPROPSTATUS_NOTSUPPORTED;
+            status = OLEDB_S_ERROR_OCCURRED;
+        }
+    }
+    *output_count = count;
+    return status;
+}
+
+static HRESULT WINAPI props_info(IDBProperties *iface, ULONG count, const DBPROPIDSET ids[],
+                                 ULONG *out_count, DBPROPINFOSET **sets, OLECHAR **desc)
+{
+    *out_count = 0;
+    *sets = NULL;
+    *desc = NULL;
+    return S_OK;
+}
+
+static HRESULT WINAPI props_set(IDBProperties *iface, ULONG count, DBPROPSET sets[])
+{
+    ULONG i, j;
+    for (i = 0; i < count; i++)
+        for (j = 0; j < sets[i].cProperties; j++)
+            sets[i].rgProperties[j].dwStatus = DBPROPSTATUS_OK;
+    return S_OK;
+}
+
+static HRESULT WINAPI rowset_open(IOpenRowset *iface, IUnknown *outer, DBID *table, DBID *index,
+                                  REFIID iid, ULONG count, DBPROPSET sets[], IUnknown **out)
+{
+    if (out) *out = NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI source_get(IGetDataSource *iface, REFIID iid, IUnknown **out)
+{
+    return mock_qi(iid, (void **)out);
+}
+
+static HRESULT WINAPI persist_get(IPersist *iface, CLSID *id)
+{
+    *id = CLSID_ProbeProvider;
+    return S_OK;
+}
+
+static IDBInitializeVtbl init_vtbl = {init_qi, init_addref, init_release, init_noop, init_noop};
+static IDBPropertiesVtbl props_vtbl = {props_qi, props_addref, props_release, props_get, props_info, props_set};
+static IOpenRowsetVtbl rowset_vtbl = {rowset_qi, rowset_addref, rowset_release, rowset_open};
+static IGetDataSourceVtbl source_vtbl = {source_qi, source_addref, source_release, source_get};
+static IPersistVtbl persist_vtbl = {persist_qi, persist_addref, persist_release, persist_get};
+static IDBInitialize MockInit = {&init_vtbl};
+static IDBProperties MockProps = {&props_vtbl};
+static IOpenRowset MockRowset = {&rowset_vtbl};
+static IGetDataSource MockGetSource = {&source_vtbl};
+static IPersist MockPersist = {&persist_vtbl};
+
+static void
+CheckOpenConfiguration(void)
+{
+    IDispatch *Connection;
+    ProbeConstruction *Construction;
+    LONG Timeout, Mode;
+    DISPPARAMS Params = {0};
+    DISPID Id;
+    PWSTR Close = L"Close";
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_Connection, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Connection);
+    ok(hr == S_OK, "Creating a connection returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = IDispatch_QueryInterface(Connection, &IID_ProbeConstruction, (void **)&Construction);
+    ok(hr == S_OK, "Connection construction returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = Construction->lpVtbl->Wrap(Construction, (IUnknown *)&MockInit, (IUnknown *)&MockRowset);
+        ok(hr == S_OK, "Wrapping the local data source and session returned %#lx\n", hr);
+        Construction->lpVtbl->Release(Construction);
+    }
+    if (SUCCEEDED(hr))
+    {
+        CheckLong(Connection, L"State", 1);
+        if (ReadLong(Connection, L"ConnectionTimeout", &Timeout) && ReadLong(Connection, L"Mode", &Mode))
+        {
+            SetLong(Connection, L"ConnectionTimeout", Timeout != 11 ? 11 : 12, ADO_E_OBJECT_OPEN);
+            CheckLong(Connection, L"ConnectionTimeout", Timeout);
+            SetLong(Connection, L"Mode", Mode != 1 ? 1 : 2, ADO_E_OBJECT_OPEN);
+            CheckLong(Connection, L"Mode", Mode);
+        }
+        hr = IDispatch_GetIDsOfNames(Connection, &IID_NULL, &Close, 1, LOCALE_USER_DEFAULT, &Id);
+        ok(hr == S_OK, "Finding Close returned %#lx\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IDispatch_Invoke(Connection, Id, &IID_NULL, LOCALE_USER_DEFAULT,
+                                  DISPATCH_METHOD, &Params, NULL, NULL, NULL);
+            ok(hr == S_OK, "Closing the connection returned %#lx\n", hr);
+        }
+        CheckLong(Connection, L"State", 0);
+        SetLong(Connection, L"ConnectionTimeout", 11, S_OK);
+        CheckLong(Connection, L"ConnectionTimeout", 11);
+        SetLong(Connection, L"Mode", 1, S_OK);
+        CheckLong(Connection, L"Mode", 1);
+    }
+    IDispatch_Release(Connection);
+}
+
 START_TEST(ConnectionConfiguration)
 {
     IDispatch *Connection = NULL, *Other = NULL;
@@ -346,5 +560,6 @@ START_TEST(ConnectionConfiguration)
         CheckString(Other, L"Provider", L"MSDASQL", S_OK);
         IDispatch_Release(Other);
     }
+    CheckOpenConfiguration();
     CoUninitialize();
 }
