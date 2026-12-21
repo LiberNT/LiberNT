@@ -126,6 +126,17 @@ double _pow_special(double x, double y, double z, U32 code)
         break;
 
     case POW_Z_ZERO:
+        {
+            UT64 zm; zm.f64 = z;
+            _handle_error("pow", _FpCodePow, zm.u64, _UNDERFLOW, AMD_F_INEXACT|AMD_F_UNDERFLOW, ERANGE, x, y, 2);
+            /* Windows 11 sets ERANGE when the pow computation underflows all the
+               way to zero, but not when it produces a nonzero subnormal. The
+               shared math error reporter suppresses errno for _UNDERFLOW, so
+               the zero case sets it here. */
+            errno = ERANGE;
+        }
+        break;
+
     case POW_Z_DENORMAL:
         {
             UT64 zm; zm.f64 = z;
