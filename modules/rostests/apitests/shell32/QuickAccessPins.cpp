@@ -68,24 +68,20 @@ static HRESULT ReadPins(PCWSTR first, PCWSTR second, int (&positions)[2],
     return FAILED(hr) ? hr : S_OK;
 }
 
-static bool WaitForPins(PCWSTR first, PCWSTR second, bool wantFirst, bool wantSecond,
-                        int (&positions)[2])
+static bool CheckPins(PCWSTR first, PCWSTR second, bool wantFirst, bool wantSecond,
+                      int (&positions)[2])
 {
-    for (int i = 0; i < 40; ++i)
+    HRESULT hr = ReadPins(first, second, positions);
+    if (FAILED(hr))
     {
-        HRESULT hr = ReadPins(first, second, positions);
-        if (FAILED(hr))
-        {
-            ok(FALSE, "Cannot enumerate Quick Access: %#lx\n", hr);
-            return false;
-        }
-        if ((positions[0] >= 0) == wantFirst && (positions[1] >= 0) == wantSecond)
-            return true;
-        Sleep(50);
+        ok(FALSE, "Cannot enumerate Quick Access: %#lx\n", hr);
+        return false;
     }
-    ok(FALSE, "Expected presence %d and %d, got positions %d and %d\n",
+
+    bool matches = (positions[0] >= 0) == wantFirst && (positions[1] >= 0) == wantSecond;
+    ok(matches, "Expected presence %d and %d, got positions %d and %d\n",
        wantFirst, wantSecond, positions[0], positions[1]);
-    return false;
+    return matches;
 }
 
 static bool MakeFolder(PCWSTR temp, WCHAR (&path)[MAX_PATH])
@@ -156,23 +152,23 @@ static void CleanupFolder(PCWSTR path, bool created)
 static void TestPinCommands(PCWSTR alpha, PCWSTR beta)
 {
     int positions[2];
-    if (!WaitForPins(alpha, beta, false, false, positions))
+    if (!CheckPins(alpha, beta, false, false, positions))
         return;
 
     ok(PinFolder(beta), "pintohome failed for the first folder, error %lu\n", GetLastError());
-    if (!WaitForPins(alpha, beta, false, true, positions))
+    if (!CheckPins(alpha, beta, false, true, positions))
         return;
     ok(PinFolder(alpha), "pintohome failed for the second folder, error %lu\n", GetLastError());
-    if (!WaitForPins(alpha, beta, true, true, positions))
+    if (!CheckPins(alpha, beta, true, true, positions))
         return;
     ok(positions[1] < positions[0], "Pin order was %d, %d\n", positions[1], positions[0]);
 
     HRESULT hr = UnpinFolder(beta);
     ok(hr == S_OK, "unpinfromhome returned %#lx\n", hr);
-    if (!WaitForPins(alpha, beta, true, false, positions))
+    if (!CheckPins(alpha, beta, true, false, positions))
         return;
     ok(PinFolder(beta), "pintohome failed when repinning, error %lu\n", GetLastError());
-    if (WaitForPins(alpha, beta, true, true, positions))
+    if (CheckPins(alpha, beta, true, true, positions))
         ok(positions[0] < positions[1], "Repin order was %d, %d\n", positions[0], positions[1]);
 }
 
