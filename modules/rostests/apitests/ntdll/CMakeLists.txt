@@ -101,6 +101,7 @@ list(APPEND SOURCE
     LdrLoadILonlyEntryPoint.c
     LdrLoadILonlyLegacyStamp.c
     LdrQueryProcessModuleInformation.c
+    LdrTlsVector.c
     ResourceFile.c
     Breakpoint.c
     BusyProcessorInterrupts.c
