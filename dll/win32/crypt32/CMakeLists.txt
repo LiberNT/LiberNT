@@ -30,6 +30,7 @@ list(APPEND SOURCE
     object.c
     oid.c
     pfx.c
+    predefstore.c
     proplist.c
     protectdata.c
     provstore.c

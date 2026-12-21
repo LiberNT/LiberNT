@@ -33,6 +33,7 @@ list(APPEND SOURCE
     StrToName.c
     SystemStoreCa.c
     SystemStoreLowIntegrity.c
+    SystemStoreMissing.c
     SystemStoreReadOnly.c
     SystemStoreService.c
     testlist.c)
