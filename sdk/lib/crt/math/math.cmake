@@ -18,7 +18,6 @@ list(APPEND LIBCNTPR_MATH_SOURCE
     math/_invoke_matherr.c
     math/abs.c
     math/div.c
-    math/exp2f.c
     math/fdim.c
     math/fmax.c
     math/fmin.c
@@ -30,6 +29,16 @@ list(APPEND LIBCNTPR_MATH_SOURCE
     math/scalbnf.c
     math/sincos.c
 )
+
+if(ARCH STREQUAL "i386")
+    list(APPEND LIBCNTPR_MATH_SOURCE
+        math/i386/exp2f.c
+    )
+else()
+    list(APPEND LIBCNTPR_MATH_SOURCE
+        math/exp2f.c
+    )
+endif()
 
 if(ARCH STREQUAL "i386")
     list(APPEND LIBCNTPR_MATH_SOURCE
@@ -85,7 +94,6 @@ if(ARCH STREQUAL "i386")
             math/libm_sse2/pow_special.c math/libm_sse2/pow_core.c
             math/libm_sse2/exp_core.c math/libm_sse2/exp_special.c math/libm_sse2/exp2.c
             math/libm_sse2/log_core.c math/libm_sse2/log_special.c
-            math/exp2f.c
             PROPERTIES COMPILE_DEFINITIONS UCRT_X87_MATH=1)
     endif()
     list(APPEND LIBCNTPR_MATH_ASM_SOURCE
