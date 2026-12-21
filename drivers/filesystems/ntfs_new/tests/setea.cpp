@@ -393,6 +393,15 @@ NtfsGetNextExtendedAttribute(const UCHAR*, ULONG, PULONG, PNtfsExtendedAttribute
     return STATUS_NO_MORE_EAS;
 }
 
+#define USN_REASON_EA_CHANGE 0x00000400
+
+typedef struct _NTFS_USN_LINK *PNTFS_USN_LINK;
+
+static void
+NtfsUsnPostChange(VolumeContextBlock*, FileContextBlock*, ULONG, PNTFS_USN_LINK)
+{
+}
+
 #include "../ea.c"
 
 static void
