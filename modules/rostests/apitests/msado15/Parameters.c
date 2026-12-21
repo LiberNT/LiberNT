@@ -137,6 +137,33 @@ TestAttributes(IDispatch *Parameter)
     }
 }
 
+static void
+TestDirection(IDispatch *Command, IDispatch *Parameter)
+{
+    static const LONG InvalidDirections[] = {0, 5, -1};
+    VARIANT Created;
+    LONG Direction;
+    UINT i;
+
+    CheckLong(Parameter, L"Direction", 1);
+    for (Direction = 1; Direction <= 4; ++Direction)
+    {
+        SetLong(Parameter, L"Direction", Direction, S_OK);
+        CheckLong(Parameter, L"Direction", Direction);
+        CreateParameter(Command, Direction, 3, &Created, S_OK);
+        if (V_VT(&Created) == VT_DISPATCH && V_DISPATCH(&Created))
+            CheckLong(V_DISPATCH(&Created), L"Direction", Direction);
+        VariantClear(&Created);
+    }
+    for (i = 0; i < ARRAY_SIZE(InvalidDirections); ++i)
+    {
+        SetLong(Parameter, L"Direction", InvalidDirections[i], ADO_E_INVALID_ARGUMENT);
+        CheckLong(Parameter, L"Direction", 4);
+        CreateParameter(Command, InvalidDirections[i], 3, &Created, ADO_E_INVALID_ARGUMENT);
+        VariantClear(&Created);
+    }
+}
+
 START_TEST(Parameters)
 {
     VARIANT Parameter;
@@ -157,6 +184,7 @@ START_TEST(Parameters)
             TestByte(V_DISPATCH(&Parameter), L"Precision");
             TestByte(V_DISPATCH(&Parameter), L"NumericScale");
             TestAttributes(V_DISPATCH(&Parameter));
+            TestDirection(Command, V_DISPATCH(&Parameter));
         }
         VariantClear(&Parameter);
         IDispatch_Release(Command);

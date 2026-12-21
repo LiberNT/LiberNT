@@ -642,10 +642,17 @@ static HRESULT WINAPI parameter_put_Type(_Parameter *iface, DataTypeEnum data_ty
     return S_OK;
 }
 
+static BOOL valid_parameter_direction(ParameterDirectionEnum direction)
+{
+    return direction >= adParamInput && direction <= adParamReturnValue;
+}
+
 static HRESULT WINAPI parameter_put_Direction(_Parameter *iface, ParameterDirectionEnum direction)
 {
     struct parameter *parameter = impl_from_Parameter( iface );
     TRACE("%p, %d\n", parameter, direction);
+    if (!valid_parameter_direction(direction))
+        return MAKE_ADO_HRESULT(adErrInvalidArgument);
     parameter->direction = direction;
     return S_OK;
 }
@@ -775,6 +782,7 @@ static HRESULT WINAPI command_CreateParameter( _Command *iface, BSTR name, DataT
     TRACE( "%p, %s, %d, %d, %Id, %s, %p\n", iface, debugstr_w(name), type, direction, size,
                     debugstr_variant(&value), obj );
 
+    if (!valid_parameter_direction(direction)) return MAKE_ADO_HRESULT(adErrInvalidArgument);
     if (!(parameter = malloc( sizeof(*parameter) ))) return E_OUTOFMEMORY;
     parameter->Parameter_iface.lpVtbl = &parameter_vtbl;
     parameter->ref = 1;
