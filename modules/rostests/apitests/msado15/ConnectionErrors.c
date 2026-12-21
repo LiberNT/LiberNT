@@ -20,6 +20,8 @@
 #define ADO_E_INVALID_ARGUMENT ((HRESULT)0x800a0bb9)
 #define OLEDB_E_ERRORS_IN_COMMAND ((HRESULT)0x80040e14)
 #define OLEDB_S_ERROR_OCCURRED ((HRESULT)0x00040eda)
+#define OLEDB_E_BAD_ROW_HANDLE ((HRESULT)0x80040e04)
+#define OLEDB_S_END_OF_ROWSET ((HRESULT)0x00040ec6)
 
 static const CLSID CLSID_Connection = {0x00000514, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 
@@ -663,6 +665,119 @@ static ITransactionLocalVtbl transaction_vtbl =
 };
 static ITransactionLocal MockTransaction = {&transaction_vtbl};
 
+static IRowset SchemaRows;
+static IColumnsInfo SchemaColumns;
+static IRowsetInfo SchemaRowsetInfo;
+static BOOL ReturnSchemaRowset;
+
+static HRESULT schema_rows_query(REFIID iid, void **out)
+{
+    *out = NULL;
+    if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_IRowset)) *out = &SchemaRows;
+    else if (IsEqualIID(iid, &IID_IColumnsInfo)) *out = &SchemaColumns;
+    else if (IsEqualIID(iid, &IID_IRowsetInfo)) *out = &SchemaRowsetInfo;
+    return *out ? S_OK : E_NOINTERFACE;
+}
+
+#define SCHEMA_ROWS_IUNKNOWN(name, type) \
+static HRESULT WINAPI name##_qi(type *iface, REFIID iid, void **out) { return schema_rows_query(iid, out); } \
+static ULONG WINAPI name##_addref(type *iface) { return 2; } \
+static ULONG WINAPI name##_release(type *iface) { return 1; }
+
+SCHEMA_ROWS_IUNKNOWN(schema_rows, IRowset)
+SCHEMA_ROWS_IUNKNOWN(schema_columns, IColumnsInfo)
+SCHEMA_ROWS_IUNKNOWN(schema_rowset_info, IRowsetInfo)
+
+static HRESULT WINAPI schema_rows_addref_rows(IRowset *iface, DBCOUNTITEM count, const HROW rows[],
+                                              DBREFCOUNT refs[], DBROWSTATUS status[])
+{
+    return count ? OLEDB_E_BAD_ROW_HANDLE : S_OK;
+}
+
+static HRESULT WINAPI schema_rows_data(IRowset *iface, HROW row, HACCESSOR accessor, void *data)
+{
+    return OLEDB_E_BAD_ROW_HANDLE;
+}
+
+static HRESULT WINAPI schema_rows_next(IRowset *iface, HCHAPTER chapter, DBROWOFFSET offset, DBROWCOUNT count,
+                                       DBCOUNTITEM *returned, HROW **rows)
+{
+    *returned = 0;
+    return OLEDB_S_END_OF_ROWSET;
+}
+
+static HRESULT WINAPI schema_rows_release_rows(IRowset *iface, DBCOUNTITEM count, const HROW rows[],
+                                               DBROWOPTIONS options[], DBREFCOUNT refs[], DBROWSTATUS status[])
+{
+    return count ? OLEDB_E_BAD_ROW_HANDLE : S_OK;
+}
+
+static HRESULT WINAPI schema_rows_restart(IRowset *iface, HCHAPTER chapter)
+{
+    return S_OK;
+}
+
+static IRowsetVtbl schema_rows_vtbl = {schema_rows_qi, schema_rows_addref, schema_rows_release, schema_rows_addref_rows,
+    schema_rows_data, schema_rows_next, schema_rows_release_rows, schema_rows_restart};
+static IRowset SchemaRows = {&schema_rows_vtbl};
+
+static HRESULT WINAPI schema_columns_get(IColumnsInfo *iface, DBORDINAL *count, DBCOLUMNINFO **columns, OLECHAR **strings)
+{
+    static const WCHAR Name[] = L"TABLE_NAME";
+
+    *count = 0;
+    *columns = CoTaskMemAlloc(sizeof(**columns));
+    *strings = CoTaskMemAlloc(sizeof(Name));
+    if (!*columns || !*strings)
+    {
+        CoTaskMemFree(*columns);
+        CoTaskMemFree(*strings);
+        *columns = NULL;
+        *strings = NULL;
+        return E_OUTOFMEMORY;
+    }
+    memcpy(*strings, Name, sizeof(Name));
+    ZeroMemory(*columns, sizeof(**columns));
+    (*columns)->pwszName = *strings;
+    (*columns)->iOrdinal = 1;
+    (*columns)->wType = DBTYPE_WSTR;
+    (*columns)->ulColumnSize = 64;
+    (*columns)->columnid.eKind = DBKIND_NAME;
+    (*columns)->columnid.uName.pwszName = *strings;
+    *count = 1;
+    return S_OK;
+}
+
+static HRESULT WINAPI schema_columns_map(IColumnsInfo *iface, DBORDINAL count, const DBID ids[], DBORDINAL columns[])
+{
+    return E_NOTIMPL;
+}
+
+static IColumnsInfoVtbl schema_columns_vtbl = {schema_columns_qi, schema_columns_addref, schema_columns_release,
+    schema_columns_get, schema_columns_map};
+static IColumnsInfo SchemaColumns = {&schema_columns_vtbl};
+
+static HRESULT WINAPI schema_rowset_properties(IRowsetInfo *iface, ULONG count, const DBPROPIDSET ids[],
+                                               ULONG *out_count, DBPROPSET **out)
+{
+    return props_get(&MockProps, count, ids, out_count, out);
+}
+
+static HRESULT WINAPI schema_rowset_reference(IRowsetInfo *iface, DBORDINAL index, REFIID iid, IUnknown **out)
+{
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static HRESULT WINAPI schema_rowset_specification(IRowsetInfo *iface, REFIID iid, IUnknown **out)
+{
+    return mock_qi(iid, (void **)out);
+}
+
+static IRowsetInfoVtbl schema_rowset_info_vtbl = {schema_rowset_info_qi, schema_rowset_info_addref, schema_rowset_info_release,
+    schema_rowset_properties, schema_rowset_reference, schema_rowset_specification};
+static IRowsetInfo SchemaRowsetInfo = {&schema_rowset_info_vtbl};
+
 static HRESULT WINAPI schema_get(IDBSchemaRowset *iface, IUnknown *outer, REFGUID schema, ULONG count,
                                  const VARIANT values[], REFIID iid, ULONG property_count, DBPROPSET sets[],
                                  IUnknown **rowset)
@@ -680,6 +795,7 @@ static HRESULT WINAPI schema_get(IDBSchemaRowset *iface, IUnknown *outer, REFGUI
             ok(V_VT(&values[count - 1]) == VT_BSTR && V_BSTR(&values[count - 1]) &&
                !wcscmp(V_BSTR(&values[count - 1]), SchemaLastName), "Unexpected last restriction\n");
     }
+    if (ReturnSchemaRowset) return schema_rows_query(iid, (void **)rowset);
     return mock_provider_error(&IID_IDBSchemaRowset);
 }
 
@@ -1088,6 +1204,57 @@ TestProviderSchemas(void)
     EnableMockSchema = FALSE;
 }
 
+
+static void
+TestProviderSchemaRowset(void)
+{
+    IDispatch *Connection;
+    VARIANT Args[3] = {0}, Rowset = {0}, Fields = {0}, Field = {0}, Index = {0};
+
+    EnableMockSchema = TRUE;
+    ReturnSchemaRowset = TRUE;
+    Connection = NewProviderConnection();
+    if (Connection)
+    {
+        V_VT(&Args[0]) = V_VT(&Args[1]) = VT_ERROR;
+        V_ERROR(&Args[0]) = V_ERROR(&Args[1]) = DISP_E_PARAMNOTFOUND;
+        V_VT(&Args[2]) = VT_I4;
+        V_I4(&Args[2]) = 20;
+        ExpectedSchema = &DBSCHEMA_TABLES;
+        SchemaRestrictionCount = 0;
+        SchemaCalls = 0;
+        Invoke(Connection, L"OpenSchema", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), &Rowset, S_OK);
+        ok(SchemaCalls == 1, "OpenSchema called the provider %lu times\n", SchemaCalls);
+        ok(V_VT(&Rowset) == VT_DISPATCH && V_DISPATCH(&Rowset), "OpenSchema returned type %u\n", V_VT(&Rowset));
+        if (V_VT(&Rowset) == VT_DISPATCH && V_DISPATCH(&Rowset))
+        {
+            IDispatch *Recordset = V_DISPATCH(&Rowset);
+
+            CheckErrorLong(Recordset, L"State", 1);
+            CheckErrorLong(Recordset, L"CursorType", 0);
+            CheckErrorLong(Recordset, L"LockType", 1);
+            Invoke(Recordset, L"Fields", DISPATCH_PROPERTYGET, NULL, 0, &Fields, S_OK);
+            ok(V_VT(&Fields) == VT_DISPATCH && V_DISPATCH(&Fields), "Fields returned type %u\n", V_VT(&Fields));
+            if (V_VT(&Fields) == VT_DISPATCH && V_DISPATCH(&Fields))
+            {
+                CheckCount(V_DISPATCH(&Fields), 1);
+                V_VT(&Index) = VT_I4;
+                V_I4(&Index) = 0;
+                Invoke(V_DISPATCH(&Fields), L"Item", DISPATCH_PROPERTYGET, &Index, 1, &Field, S_OK);
+                ok(V_VT(&Field) == VT_DISPATCH && V_DISPATCH(&Field), "Field returned type %u\n", V_VT(&Field));
+                if (V_VT(&Field) == VT_DISPATCH && V_DISPATCH(&Field))
+                    CheckProviderText(V_DISPATCH(&Field), L"Name", L"TABLE_NAME");
+            }
+            VariantClear(&Field);
+            VariantClear(&Fields);
+        }
+        VariantClear(&Rowset);
+        IDispatch_Release(Connection);
+    }
+    ReturnSchemaRowset = FALSE;
+    EnableMockSchema = FALSE;
+}
+
 START_TEST(ConnectionErrors)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -1104,5 +1271,6 @@ START_TEST(ConnectionErrors)
     TestProviderErrorRecords();
     TestProviderTransactions();
     TestProviderSchemas();
+    TestProviderSchemaRowset();
     CoUninitialize();
 }

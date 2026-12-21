@@ -946,9 +946,6 @@ static HRESULT WINAPI connection_OpenSchema( _Connection *iface, SchemaEnum sche
 
     V_VT(&conn) = VT_DISPATCH;
     V_DISPATCH(&conn) = (IDispatch *)iface;
-#ifdef __LIBERNT__
-    _Recordset_put_CursorType(recordset, adOpenStatic);
-#endif
     hr = _Recordset_put_ActiveConnection( recordset, conn );
 
     if (SUCCEEDED(hr))
