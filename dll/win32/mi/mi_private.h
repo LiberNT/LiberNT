@@ -102,6 +102,8 @@ typedef enum _MI_Type
 #define MI_FLAG_DISABLEOVERRIDE (1 << 8)
 #define MI_FLAG_RESTRICTED (1 << 9)
 #define MI_FLAG_TOSUBCLASS (1 << 10)
+#define MI_OPERATIONFLAGS_REPORT_OPERATION_STARTED 0x0200
+
 #define MI_FLAG_KEY (1 << 12)
 #define MI_FLAG_READONLY (1 << 21)
 #define MI_FLAG_NULL (1 << 29)

@@ -33,6 +33,9 @@ void MiFreeClassCache(MI_CLASS_CACHE *Cache);
 HRESULT MiClassFromWbem(MI_CLASS_CACHE *Cache, IWbemClassObject *Object, MI_Class **Result);
 HRESULT MiFindClass(MI_CLASS_CACHE *Cache, const MI_Char *Name, MI_Class **Result);
 MI_Instance *MiInstanceFromPath(MI_CLASS_CACHE *Cache, const MI_Char *Path, const MI_Char *NameSpace);
+MI_Char *MiAssociatorQuery(const MI_Char *Path, const MI_Char *AssocClass, const MI_Char *ResultClass,
+                           const MI_Char *Role, const MI_Char *ResultRole);
+MI_Char *MiReferenceQuery(const MI_Char *Path, const MI_Char *ResultClass, const MI_Char *Role);
 BOOL MiPathHasKey(const MI_Char *RelativePath, const MI_Char *Name);
 
 HRESULT MiInvokeMethod(IWbemServices *Services, const MI_Char *Path, const MI_Char *ClassName, const MI_Char *Method,

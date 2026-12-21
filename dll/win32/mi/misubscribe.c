@@ -135,6 +135,9 @@ MiRunSubscription(IWbemServices *Services, const MI_Char *Dialect, const MI_Char
     SysFreeString(Text);
     if (SUCCEEDED(hr))
     {
+        AcquireSRWLockExclusive(&Sink->Lock);
+        Deliver(Context, NULL);
+        ReleaseSRWLockExclusive(&Sink->Lock);
         Handles[0] = Cancel;
         Handles[1] = Sink->Finished;
         if (WaitForMultipleObjects(ARRAYSIZE(Handles), Handles, FALSE, INFINITE) == WAIT_OBJECT_0)
