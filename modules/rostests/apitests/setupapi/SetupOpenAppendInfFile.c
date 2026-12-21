@@ -25,6 +25,37 @@ static const char AppendedInf[] =
     "Key=2\r\n";
 
 static BOOL
+BuildPath(WCHAR *Path, const WCHAR *Format, const WCHAR *Directory, const WCHAR *Name)
+{
+    INT Length = _snwprintf(Path, MAX_PATH, Format, Directory, Name);
+
+    return Length > 0 && Length < MAX_PATH;
+}
+
+static BOOL
+CreateTestDirectory(WCHAR *Directory, WCHAR *Name)
+{
+    WCHAR Temp[MAX_PATH];
+    DWORD Length, Attempt;
+
+    Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
+    if (!Length || Length >= ARRAYSIZE(Temp))
+        return FALSE;
+
+    for (Attempt = 0; Attempt < 1000; Attempt++)
+    {
+        wsprintfW(Name, L"lntappendinf%lx_%lu", GetCurrentProcessId(), Attempt);
+        if (!BuildPath(Directory, L"%ls%ls", Temp, Name))
+            return FALSE;
+        if (CreateDirectoryW(Directory, NULL))
+            return TRUE;
+        if (GetLastError() != ERROR_ALREADY_EXISTS)
+            return FALSE;
+    }
+    return FALSE;
+}
+
+static BOOL
 WriteInf(const WCHAR *Path, const char *Text)
 {
     DWORD Length = (DWORD)strlen(Text), Written = 0;
@@ -73,23 +104,33 @@ AppendInf(HINF Inf, const WCHAR *Path, LONG Lines, const char *Stage)
 START_TEST(SetupOpenAppendInfFile)
 {
     WCHAR Directory[MAX_PATH], MainPath[MAX_PATH], FirstPath[MAX_PATH], SecondPath[MAX_PATH], OtherSpelling[MAX_PATH];
+    WCHAR Name[64];
     CHAR FirstPathA[MAX_PATH];
+    BOOL Created, Built, Written;
     HINF Inf;
 
-    GetTempPathW(ARRAYSIZE(Directory), Directory);
-    wcscat(Directory, L"lntappendinf");
-    CreateDirectoryW(Directory, NULL);
-    _snwprintf(MainPath, ARRAYSIZE(MainPath), L"%ls\\main.inf", Directory);
-    _snwprintf(FirstPath, ARRAYSIZE(FirstPath), L"%ls\\first.inf", Directory);
-    _snwprintf(SecondPath, ARRAYSIZE(SecondPath), L"%ls\\second.inf", Directory);
-    _snwprintf(OtherSpelling, ARRAYSIZE(OtherSpelling), L"%ls\\..\\LNTAPPENDINF\\FIRST.INF", Directory);
-    WideCharToMultiByte(CP_ACP, 0, FirstPath, -1, FirstPathA, ARRAYSIZE(FirstPathA), NULL, NULL);
+    Created = CreateTestDirectory(Directory, Name);
+    ok(Created, "No test directory was created, error %lu\n", GetLastError());
+    if (!Created)
+        return;
 
-    ok(WriteInf(MainPath, MainInf), "%ls was not written, error %lu\n", MainPath, GetLastError());
-    ok(WriteInf(FirstPath, AppendedInf), "%ls was not written, error %lu\n", FirstPath, GetLastError());
-    ok(WriteInf(SecondPath, AppendedInf), "%ls was not written, error %lu\n", SecondPath, GetLastError());
+    CharUpperW(Name);
+    Built = BuildPath(MainPath, L"%ls\\%ls", Directory, L"main.inf") &&
+            BuildPath(FirstPath, L"%ls\\%ls", Directory, L"first.inf") &&
+            BuildPath(SecondPath, L"%ls\\%ls", Directory, L"second.inf") &&
+            BuildPath(OtherSpelling, L"%ls\\..\\%ls\\FIRST.INF", Directory, Name) &&
+            WideCharToMultiByte(CP_ACP, 0, FirstPath, -1, FirstPathA, ARRAYSIZE(FirstPathA), NULL, NULL);
+    ok(Built, "The paths in %ls are too long\n", Directory);
+    if (!Built)
+    {
+        RemoveDirectoryW(Directory);
+        return;
+    }
 
-    Inf = SetupOpenInfFileW(MainPath, NULL, INF_STYLE_WIN4, NULL);
+    Written = WriteInf(MainPath, MainInf) && WriteInf(FirstPath, AppendedInf) && WriteInf(SecondPath, AppendedInf);
+    ok(Written, "The INF files in %ls were not written, error %lu\n", Directory, GetLastError());
+
+    Inf = Written ? SetupOpenInfFileW(MainPath, NULL, INF_STYLE_WIN4, NULL) : INVALID_HANDLE_VALUE;
     ok(Inf != INVALID_HANDLE_VALUE, "SetupOpenInfFileW failed with %lu\n", GetLastError());
     if (Inf != INVALID_HANDLE_VALUE)
     {
@@ -118,5 +159,5 @@ START_TEST(SetupOpenAppendInfFile)
     DeleteFileW(SecondPath);
     DeleteFileW(FirstPath);
     DeleteFileW(MainPath);
-    RemoveDirectoryW(Directory);
+    ok(RemoveDirectoryW(Directory), "%ls was not removed, error %lu\n", Directory, GetLastError());
 }
