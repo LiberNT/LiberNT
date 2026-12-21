@@ -47,6 +47,7 @@ add_library(win32kfull MODULE
     syscursor.c
     hotkey.c
     message.c
+    marshal.c
     screen.c
     spi.c
     window.c

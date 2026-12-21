@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include <dbt.h>
 
 #define W32K_INLINE_POINTER ((ULONG_PTR)0xFFFFFFFF)
 #define W32K_MIN_STRING_BUFFER 2048
@@ -129,6 +130,8 @@ W32kPackedSize(
     _Out_ PSIZE_T ReplySize)
 {
     const CREATESTRUCTW *Create;
+    const MDICREATESTRUCTW *MdiCreate;
+    const COPYDATASTRUCT *CopyData;
     SIZE_T Size = 0;
 
     *ReplySize = 0;
@@ -138,6 +141,52 @@ W32kPackedSize(
         case WM_CREATE:
             Create = (const CREATESTRUCTW *)LParam;
             Size = sizeof(*Create) + W32kStringBytes(Create->lpszName) + W32kStringBytes(Create->lpszClass);
+            break;
+        case WM_MDICREATE:
+            MdiCreate = (const MDICREATESTRUCTW *)LParam;
+            Size = sizeof(*MdiCreate) + W32kStringBytes(MdiCreate->szClass) + W32kStringBytes(MdiCreate->szTitle);
+            break;
+        case WM_COPYDATA:
+            CopyData = (const COPYDATASTRUCT *)LParam;
+            Size = sizeof(*CopyData);
+            if (CopyData->lpData != NULL && CopyData->cbData <= W32K_INLINE_COPYDATA)
+                Size += CopyData->cbData;
+            break;
+        case WM_DEVICECHANGE:
+            if (!(WParam & 0x8000))
+                return 0;
+            Size = ((const DEV_BROADCAST_HDR *)LParam)->dbch_size;
+            break;
+        case WM_DELETEITEM:
+            Size = sizeof(DELETEITEMSTRUCT);
+            break;
+        case WM_COMPAREITEM:
+            Size = sizeof(COMPAREITEMSTRUCT);
+            break;
+        case WM_GETDLGCODE:
+            Size = sizeof(MSG);
+            break;
+        case WM_MDIGETACTIVE:
+            Size = sizeof(BOOL);
+            break;
+        case EM_GETSEL:
+        case SBM_GETRANGE:
+        case CB_GETEDITSEL:
+            Size = 2 * sizeof(DWORD);
+            break;
+        case EM_GETLINE:
+            Size = max((SIZE_T)*(const WORD *)LParam * sizeof(WCHAR), sizeof(WORD));
+            break;
+        case EM_SETTABSTOPS:
+        case LB_SETTABSTOPS:
+            Size = WParam * sizeof(UINT);
+            break;
+        case LB_GETSELITEMS:
+            Size = max((SIZE_T)WParam, 1) * sizeof(UINT);
+            break;
+        case CB_GETLBTEXT:
+        case LB_GETTEXT:
+            Size = ((const W32K_MESSAGE_DATA *)LParam)->Size;
             break;
         case WM_NCCALCSIZE:
             Size = WParam ? sizeof(NCCALCSIZE_PARAMS) + sizeof(WINDOWPOS) : sizeof(RECT);
@@ -155,6 +204,11 @@ W32kPackedSize(
             break;
         case WM_SIZING:
         case WM_MOVING:
+        case EM_GETRECT:
+        case EM_SETRECT:
+        case EM_SETRECTNP:
+        case LB_GETITEMRECT:
+        case CB_GETDROPPEDCONTROLRECT:
             Size = sizeof(RECT);
             break;
         case WM_MEASUREITEM:
@@ -187,9 +241,26 @@ W32kPackedSize(
             Size = sizeof(COMBOBOXINFO);
             break;
         case WM_GETTEXT:
+        case WM_ASKCBFORMATNAME:
             *ReplySize = WParam * sizeof(WCHAR);
             return max(*ReplySize, W32K_MIN_STRING_BUFFER);
         case WM_SETTEXT:
+        case WM_SETTINGCHANGE:
+        case WM_DEVMODECHANGE:
+        case EM_REPLACESEL:
+        case CB_ADDSTRING:
+        case CB_INSERTSTRING:
+        case CB_FINDSTRING:
+        case CB_FINDSTRINGEXACT:
+        case CB_SELECTSTRING:
+        case CB_DIR:
+        case LB_ADDSTRING:
+        case LB_INSERTSTRING:
+        case LB_FINDSTRING:
+        case LB_FINDSTRINGEXACT:
+        case LB_SELECTSTRING:
+        case LB_DIR:
+        case LB_ADDFILE:
             Size = W32kStringBytes((PCWSTR)LParam);
             break;
         default:
@@ -209,12 +280,50 @@ W32kPack(
     _In_ LPARAM LParam)
 {
     CREATESTRUCTW *Create;
+    MDICREATESTRUCTW *MdiCreate;
+    COPYDATASTRUCT *CopyData;
     const NCCALCSIZE_PARAMS *Calc;
     PUCHAR Strings;
     SIZE_T Bytes;
 
     switch (Message)
     {
+        case WM_MDICREATE:
+            MdiCreate = (MDICREATESTRUCTW *)Buffer;
+            *MdiCreate = *(const MDICREATESTRUCTW *)LParam;
+            Strings = (PUCHAR)(MdiCreate + 1);
+            Bytes = W32kStringBytes(MdiCreate->szClass);
+            if (Bytes != 0)
+            {
+                RtlCopyMemory(Strings, MdiCreate->szClass, Bytes);
+                Strings += Bytes;
+                MdiCreate->szClass = (LPCWSTR)W32K_INLINE_POINTER;
+            }
+            Bytes = W32kStringBytes(MdiCreate->szTitle);
+            if (Bytes != 0)
+            {
+                RtlCopyMemory(Strings, MdiCreate->szTitle, Bytes);
+                MdiCreate->szTitle = (LPCWSTR)W32K_INLINE_POINTER;
+            }
+            return;
+        case WM_COPYDATA:
+            CopyData = (COPYDATASTRUCT *)Buffer;
+            *CopyData = *(const COPYDATASTRUCT *)LParam;
+            if (CopyData->lpData == NULL)
+                return;
+            if (CopyData->cbData <= W32K_INLINE_COPYDATA)
+            {
+                RtlCopyMemory(CopyData + 1, CopyData->lpData, CopyData->cbData);
+                CopyData->lpData = (PVOID)W32K_INLINE_POINTER;
+                return;
+            }
+            /* FIXME: only W32kCallWindowProc places data above W32K_INLINE_COPYDATA bytes; hooks get none */
+            CopyData->lpData = NULL;
+            return;
+        case CB_GETLBTEXT:
+        case LB_GETTEXT:
+            RtlCopyMemory(Buffer, ((const W32K_MESSAGE_DATA *)LParam)->Data, Size);
+            return;
         case WM_NCCREATE:
         case WM_CREATE:
             Create = (CREATESTRUCTW *)Buffer;
@@ -244,6 +353,7 @@ W32kPack(
             }
             break;
         case WM_GETTEXT:
+        case WM_ASKCBFORMATNAME:
             if (WParam != 0)
                 *(PWCHAR)Buffer = UNICODE_NULL;
             return;
@@ -268,6 +378,7 @@ W32kCopyPackedResult(
     CREATESTRUCTW *Target;
     const NCCALCSIZE_PARAMS *CalcSource;
     NCCALCSIZE_PARAMS *CalcTarget;
+    PW32K_MESSAGE_DATA ListData;
     SIZE_T Copy = 0;
     SIZE_T Index;
 
@@ -320,8 +431,30 @@ W32kCopyPackedResult(
             break;
         case WM_SIZING:
         case WM_MOVING:
+        case EM_GETRECT:
+        case LB_GETITEMRECT:
+        case CB_GETDROPPEDCONTROLRECT:
             Copy = sizeof(RECT);
             break;
+        case WM_MDIGETACTIVE:
+            Copy = sizeof(BOOL);
+            break;
+        case EM_GETSEL:
+        case SBM_GETRANGE:
+        case CB_GETEDITSEL:
+            Copy = 2 * sizeof(DWORD);
+            break;
+        case EM_GETLINE:
+            Copy = max((SIZE_T)*(const WORD *)LParam * sizeof(WCHAR), sizeof(WORD));
+            break;
+        case LB_GETSELITEMS:
+            Copy = max((SIZE_T)WParam, 1) * sizeof(UINT);
+            break;
+        case CB_GETLBTEXT:
+        case LB_GETTEXT:
+            ListData = (PW32K_MESSAGE_DATA)LParam;
+            RtlCopyMemory(ListData->Data, Buffer, min(Size, ListData->Size));
+            return;
         case WM_MEASUREITEM:
             Copy = sizeof(MEASUREITEMSTRUCT);
             break;
@@ -345,6 +478,7 @@ W32kCopyPackedResult(
             Copy = sizeof(COMBOBOXINFO);
             break;
         case WM_GETTEXT:
+        case WM_ASKCBFORMATNAME:
             if (WParam == 0)
                 return;
             for (Index = 0; Index + 1 < Size / sizeof(WCHAR) && Index + 1 < WParam; Index++)
@@ -381,6 +515,7 @@ W32kCallWindowProc(
     PUCHAR Buffer;
     PUCHAR Reply;
     PVOID Output;
+    PVOID Placed = NULL;
     ULONG OutputLength;
     SIZE_T Offset = sizeof(W32K_WIN_PROC_PARAMS);
     SIZE_T Packed = 0;
@@ -422,6 +557,15 @@ W32kCallWindowProc(
     W32kInitWinProcParams((PW32K_WIN_PROC_PARAMS)Buffer, Window, Message, WParam, LParam, Ansi, Mapping);
     if (Packed != 0)
         W32kPack(Buffer + Offset, Packed, Message, WParam, LParam);
+    if (Packed != 0 && Message == WM_COPYDATA)
+    {
+        Status = W32kPlaceCopyData((COPYDATASTRUCT *)(Buffer + Offset), (const COPYDATASTRUCT *)LParam, &Placed);
+        if (!NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(Buffer, W32K_TAG_CALLBACK);
+            return 0;
+        }
+    }
 
     /* FIXME: a thread that exits inside the callback leaks this buffer; Windows frees such pool per thread */
     W32kThreadLock(Window, &WindowLock);
@@ -450,6 +594,7 @@ W32kCallWindowProc(
     }
 
     W32kThreadUnlock(&WindowLock);
+    W32kFreePlacedData(Placed);
     ExFreePoolWithTag(Buffer, W32K_TAG_CALLBACK);
     return Result;
 }

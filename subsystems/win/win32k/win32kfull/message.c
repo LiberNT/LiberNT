@@ -723,6 +723,8 @@ W32kSendToOtherThread(
     PW32K_QUEUE Sender = W32kCurrentQueue();
     PW32K_SENT_MESSAGE Sent;
     W32K_THREAD_LOCK WindowLock;
+    PVOID Copy = NULL;
+    SIZE_T CopySize = 0;
     BOOLEAN Gone;
     LRESULT Result;
     NTSTATUS Status;
@@ -742,31 +744,51 @@ W32kSendToOtherThread(
         }
     }
 
+    if (!Request->KernelLParam && W32kIsPointerMessage(Message, WParam) &&
+        Window->Thread->Process != W32kGetCurrentProcess())
+    {
+        ASSERT(Request->Kind == W32kSentSync);
+        W32kThreadLock(Window, &WindowLock);
+        Status = W32kCaptureMessage(Window, Message, WParam, LParam, Request->Ansi, &Copy, &CopySize);
+        Gone = (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) != 0;
+        W32kThreadUnlock(&WindowLock);
+        if (!NT_SUCCESS(Status) || Gone)
+        {
+            W32kFreeCapturedMessage(Copy);
+            if (Gone)
+                W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+            else
+                W32kSetLastNtError(Status);
+            return 0;
+        }
+        ASSERT(Copy == NULL || CopySize != 0);
+    }
+
     Receiver = W32kWindowQueue(Window);
     ASSERT(Receiver != NULL);
 
     if (Receiver->Exiting || (Request->Kind != W32kSentNotify && Sender == NULL))
     {
+        W32kFreeCapturedMessage(Copy);
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return 0;
-    }
-
-    if (!Request->KernelLParam && W32kIsPointerMessage(Message, WParam) &&
-        Window->Thread->Process != W32kGetCurrentProcess())
-    {
-        /* FIXME: pointer messages to another process are not marshalled yet */
-        W32kSetLastError(ERROR_MESSAGE_SYNC_ONLY);
         return 0;
     }
 
     Sent = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Sent), W32K_TAG_MESSAGE);
     if (Sent == NULL)
     {
+        W32kFreeCapturedMessage(Copy);
         W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return 0;
     }
 
-    if (Request->KernelLParam && LParam != 0)
+    if (Copy != NULL)
+    {
+        ASSERT(!Request->KernelLParam);
+        Sent->Copy = Copy;
+        Sent->CopySize = CopySize;
+    }
+    else if (Request->KernelLParam && LParam != 0)
     {
         Sent->CopySize = W32kKernelLParamSize(Message, WParam);
         if (Sent->CopySize == 0)
@@ -824,10 +846,17 @@ W32kSendToOtherThread(
     }
 
     Result = Sent->Result;
-    if (Sent->Copy != NULL)
+    if (Copy != NULL)
+    {
+        ASSERT(Sent->Copy == Copy);
+        Result = W32kReturnMessage(Message, WParam, LParam, Request->Ansi, Sent->Copy, Sent->CopySize, Result);
+    }
+    else if (Sent->Copy != NULL)
+    {
         RtlCopyMemory((PVOID)LParam, Sent->Copy, Sent->CopySize);
-    if (Message == WM_NCCALCSIZE && WParam && Sent->Copy != NULL)
-        ((NCCALCSIZE_PARAMS *)LParam)->lppos = (WINDOWPOS *)((NCCALCSIZE_PARAMS *)LParam + 1);
+        if (Message == WM_NCCALCSIZE && WParam)
+            ((NCCALCSIZE_PARAMS *)LParam)->lppos = (WINDOWPOS *)((NCCALCSIZE_PARAMS *)LParam + 1);
+    }
     W32kDetachSender(Sent);
     W32kReleaseSent(Sent);
     return Result;

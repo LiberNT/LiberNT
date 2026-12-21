@@ -350,6 +350,16 @@ typedef struct _W32K_SENT_MESSAGE
     KEVENT Done;
 } W32K_SENT_MESSAGE, *PW32K_SENT_MESSAGE;
 
+#define W32K_INLINE_COPYDATA 2048
+
+/* The kernel form of CB_GETLBTEXT and LB_GETTEXT sent to another process: the item text, or its data without strings */
+typedef struct _W32K_MESSAGE_DATA
+{
+    SIZE_T Size;
+    BOOLEAN Strings;
+    ULONG_PTR Data[ANYSIZE_ARRAY];
+} W32K_MESSAGE_DATA, *PW32K_MESSAGE_DATA;
+
 typedef struct _W32K_TIMER
 {
     LIST_ENTRY Link;
@@ -878,6 +888,13 @@ BOOLEAN W32kResolveProc(_In_ ULONG_PTR Func, _Out_ PULONG_PTR ProcA, _Out_ PULON
 SIZE_T W32kKernelLParamSize(_In_ UINT Message, _In_ WPARAM WParam);
 SIZE_T W32kPackedSize(_In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _Out_ PSIZE_T ReplySize);
 VOID W32kPack(_Out_writes_bytes_(Size) PUCHAR Buffer, _In_ SIZE_T Size, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
+
+/* marshal.c */
+NTSTATUS W32kCaptureMessage(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _Outptr_result_maybenull_ PVOID *Copy, _Out_ PSIZE_T CopySize);
+LRESULT W32kReturnMessage(_In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _In_reads_bytes_(CopySize) PVOID Copy, _In_ SIZE_T CopySize, _In_ LRESULT Result);
+VOID W32kFreeCapturedMessage(_In_opt_ PVOID Copy);
+NTSTATUS W32kPlaceCopyData(_Inout_ COPYDATASTRUCT *Packed, _In_ const COPYDATASTRUCT *Data, _Outptr_result_maybenull_ PVOID *Placed);
+VOID W32kFreePlacedData(_In_opt_ PVOID Placed);
 /* Drawing with kernel buffers for the window manager (gdi/kgdi.c, gdi/shapes.c) */
 HBRUSH W32kKSysBrush(_In_opt_ HBRUSH Brush);
 BOOL W32kKFillRect(_In_ HDC Dc, _In_ const RECT *Rect, _In_opt_ HBRUSH Brush);
