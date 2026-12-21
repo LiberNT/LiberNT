@@ -69,3 +69,4 @@ host_c_test(NAME dxgkrnl.open_resource_reset SOURCE t_open_resource_reset.c COMP
 host_c_test(NAME dxgkrnl.vram_cpu_cache SOURCE t_vram_cpu_cache.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.tdr_hung_device SOURCE t_tdr_hung_device.c COMPONENT dxgkrnl
             SOURCES ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/vidsch.c)
+host_c_test(NAME dxgkrnl.acpi_companion_eval SOURCE t_acpi_companion_eval.c COMPONENT dxgkrnl)
