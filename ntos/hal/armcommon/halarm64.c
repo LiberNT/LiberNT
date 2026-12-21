@@ -606,7 +606,7 @@ HalpArm64HasPciConfigSpaceBackend(VOID)
 
 BOOLEAN
 NTAPI
-HalpArm64AccessPciConfigSpace(
+HalpArchAccessPciConfigSpace(
     _In_ BOOLEAN Write,
     _In_ USHORT Segment,
     _In_ ULONG BusNumber,
@@ -621,30 +621,8 @@ HalpArm64AccessPciConfigSpace(
      * indirect accessor on RPi4).  The pointer is set once during the
      * platform probe — zero overhead elsewhere.
      */
-    if (HalpArm64PciConfigBackend &&
-        HalpArm64PciConfigBackend->AccessConfigSpace(Write, Segment,
-                                                     BusNumber, Slot,
-                                                     Buffer, Offset, Length))
-    {
-        return TRUE;
-    }
-
-    if (!HalpAcpiMcfgAllocations || !HalpAcpiMcfgAllocationCount)
-    {
-        ULONGLONG Base;
-
-        if (BusNumber <= 255 && HalpPciFindRoot(Segment, (UCHAR)BusNumber, NULL, &Base))
-            return HalpPciAccessEcam(Write, Base, BusNumber, Slot, Buffer, Offset, Length);
-    }
-
-    /* Fall back to MCFG-based ECAM */
-    return HalpAcpiAccessConfigEcam(Write,
-                                    Segment,
-                                    BusNumber,
-                                    Slot,
-                                    Buffer,
-                                    Offset,
-                                    Length);
+    return HalpArm64PciConfigBackend &&
+           HalpArm64PciConfigBackend->AccessConfigSpace(Write, Segment, BusNumber, Slot, Buffer, Offset, Length);
 }
 
 /*
@@ -5175,114 +5153,66 @@ HalGetPciConfigDataByOffset(
 {
     PCI_SLOT_NUMBER PciSlot;
 
-    /* Validate parameters */
-    if (Buffer == NULL || Length == 0)
-    {
-        return 0;
-    }
-
-    /* Validate bus number (0-255) */
-    if (BusNumber > 0xFF)
-    {
-        DPRINT1("[arm64][HAL] HalGetPciConfigDataByOffset: invalid bus %lu\n", BusNumber);
-        RtlFillMemory(Buffer, Length, 0xFF);
-        return Length;
-    }
-
-    /* Validate offset (0-4095 for PCIe extended config space) */
-    if (Offset >= 0x1000)
-    {
-        DPRINT1("[arm64][HAL] HalGetPciConfigDataByOffset: invalid offset 0x%lx\n", Offset);
-        RtlFillMemory(Buffer, Length, 0xFF);
-        return Length;
-    }
-
-    /* Clamp length to not exceed config space boundary */
-    if ((Offset + Length) > 0x1000)
-    {
-        Length = 0x1000 - Offset;
-    }
-
-    /* Convert SlotNumber to PCI_SLOT_NUMBER union */
     PciSlot.u.AsULONG = SlotNumber;
+    Length = HalpPciTransferConfig(FALSE, Segment, BusNumber, PciSlot, Buffer, Offset, Length);
 
     /*
-     * Use the firmware-published memory-mapped config-space backend.
-     * Prefer MCFG when present, otherwise use ACPI root-bridge _CBA.
+     * ARM64 FIX: Apply ACPI _PRT interrupt routing translation.
+     *
+     * On ARM64 with ACPI, firmware often does not program the InterruptLine
+     * field in PCI config space (leaving it as 0x00 or 0xFF). The actual
+     * interrupt routing is described by ACPI _PRT tables.
+     *
+     * If we read the PCI common header (offset 0, length >= 0x40), we need
+     * to check if InterruptLine is unassigned and look up the correct GSI
+     * from the ACPI _PRT callback registered by the ACPI driver.
+     *
+     * This is critical for VirtIO and other PCI devices to work on ARM64.
      */
-    if (HalpArm64AccessPciConfigSpace(FALSE,                  /* Read */
-                                      Segment,
-                                      BusNumber,
-                                      PciSlot,
-                                      Buffer,
-                                      Offset,
-                                      Length))
+    if (Offset == 0 && Length >= PCI_COMMON_HDR_LENGTH && HalpArm64PciRouteQueryCallback)
     {
-        /*
-         * ARM64 FIX: Apply ACPI _PRT interrupt routing translation.
-         *
-         * On ARM64 with ACPI, firmware often does not program the InterruptLine
-         * field in PCI config space (leaving it as 0x00 or 0xFF). The actual
-         * interrupt routing is described by ACPI _PRT tables.
-         *
-         * If we read the PCI common header (offset 0, length >= 0x40), we need
-         * to check if InterruptLine is unassigned and look up the correct GSI
-         * from the ACPI _PRT callback registered by the ACPI driver.
-         *
-         * This is critical for VirtIO and other PCI devices to work on ARM64.
-         */
-        if (Offset == 0 && Length >= PCI_COMMON_HDR_LENGTH && HalpArm64PciRouteQueryCallback)
+        PPCI_COMMON_CONFIG PciConfig = (PPCI_COMMON_CONFIG)Buffer;
+        UCHAR Pin = PciConfig->u.type0.InterruptPin;
+        UCHAR Line = PciConfig->u.type0.InterruptLine;
+
+        /* Check if device has an interrupt pin but InterruptLine is unassigned */
+        if (Pin != 0 && Pin <= 4 && (Line == 0 || Line == 0xFF))
         {
-            PPCI_COMMON_CONFIG PciConfig = (PPCI_COMMON_CONFIG)Buffer;
-            UCHAR Pin = PciConfig->u.type0.InterruptPin;
-            UCHAR Line = PciConfig->u.type0.InterruptLine;
+            ULONG Gsi;
+            UCHAR Polarity;
+            UCHAR Trigger;
 
-            /* Check if device has an interrupt pin but InterruptLine is unassigned */
-            if (Pin != 0 && Pin <= 4 && (Line == 0 || Line == 0xFF))
+            /* Query ACPI _PRT for the correct GSI, answering from the
+             * cache when this function's routing has been resolved before. */
+            if (HalpArm64QueryPciRouteCached(
+                    Segment,
+                    (UCHAR)BusNumber,
+                    (UCHAR)PciSlot.u.bits.DeviceNumber,
+                    (UCHAR)PciSlot.u.bits.FunctionNumber,
+                    Pin,
+                    &Gsi,
+                    &Polarity,
+                    &Trigger))
             {
-                ULONG Gsi;
-                UCHAR Polarity;
-                UCHAR Trigger;
+                /*
+                 * Found a _PRT entry. Update InterruptLine with the GSI.
+                 * Note: InterruptLine is 8-bit, so clamp GSI if needed.
+                 */
+                UCHAR NewLine = (Gsi <= 0xFF) ? (UCHAR)Gsi : 0xFF;
+                PciConfig->u.type0.InterruptLine = NewLine;
 
-                /* Query ACPI _PRT for the correct GSI, answering from the
-                 * cache when this function's routing has been resolved before. */
-                if (HalpArm64QueryPciRouteCached(
-                        Segment,
-                        (UCHAR)BusNumber,
-                        (UCHAR)PciSlot.u.bits.DeviceNumber,
-                        (UCHAR)PciSlot.u.bits.FunctionNumber,
-                        Pin,
-                        &Gsi,
-                        &Polarity,
-                        &Trigger))
-                {
-                    /*
-                     * Found a _PRT entry. Update InterruptLine with the GSI.
-                     * Note: InterruptLine is 8-bit, so clamp GSI if needed.
-                     */
-                    UCHAR NewLine = (Gsi <= 0xFF) ? (UCHAR)Gsi : 0xFF;
-                    PciConfig->u.type0.InterruptLine = NewLine;
-
-                    DPRINT("[arm64][PCI] Bus=%lu Dev=%lu Func=%lu Pin=%c: "
-                            "_PRT GSI=%lu -> InterruptLine=0x%02X\n",
-                            BusNumber,
-                            (ULONG)PciSlot.u.bits.DeviceNumber,
-                            (ULONG)PciSlot.u.bits.FunctionNumber,
-                            (CHAR)('A' + Pin - 1),
-                            Gsi,
-                            NewLine);
-                }
+                DPRINT("[arm64][PCI] Bus=%lu Dev=%lu Func=%lu Pin=%c: "
+                        "_PRT GSI=%lu -> InterruptLine=0x%02X\n",
+                        BusNumber,
+                        (ULONG)PciSlot.u.bits.DeviceNumber,
+                        (ULONG)PciSlot.u.bits.FunctionNumber,
+                        (CHAR)('A' + Pin - 1),
+                        Gsi,
+                        NewLine);
             }
         }
-
-        return Length;
     }
 
-    /*
-     * ECAM access failed. Fill buffer with 0xFF to indicate no device present.
-     * This is consistent with PCI spec behavior for non-existent devices.
-     */
-    RtlFillMemory(Buffer, Length, 0xFF);
     return Length;
 }
 
@@ -6977,54 +6907,8 @@ HalSetPciConfigDataByOffset(
 {
     PCI_SLOT_NUMBER PciSlot;
 
-    /* Validate parameters */
-    if (Buffer == NULL || Length == 0)
-    {
-        return 0;
-    }
-
-    /* Validate bus number (0-255) */
-    if (BusNumber > 0xFF)
-    {
-        DPRINT1("[arm64][HAL] HalSetPciConfigDataByOffset: invalid bus %lu\n", BusNumber);
-        return 0;
-    }
-
-    /* Validate offset (0-4095 for PCIe extended config space) */
-    if (Offset >= 0x1000)
-    {
-        DPRINT1("[arm64][HAL] HalSetPciConfigDataByOffset: invalid offset 0x%lx\n", Offset);
-        return 0;
-    }
-
-    /* Clamp length to not exceed config space boundary */
-    if ((Offset + Length) > 0x1000)
-    {
-        Length = 0x1000 - Offset;
-    }
-
-    /* Convert SlotNumber to PCI_SLOT_NUMBER union */
     PciSlot.u.AsULONG = SlotNumber;
-
-    /*
-     * Use the firmware-published memory-mapped config-space backend.
-     * Prefer MCFG when present, otherwise use ACPI root-bridge _CBA.
-     */
-    if (HalpArm64AccessPciConfigSpace(TRUE,                  /* Write */
-                                      Segment,
-                                      BusNumber,
-                                      PciSlot,
-                                      Buffer,
-                                      Offset,
-                                      Length))
-    {
-        return Length;
-    }
-
-    /* ECAM access failed */
-    DPRINT1("[arm64][HAL] HalSetPciConfigDataByOffset: ECAM write failed segment=%u bus=%lu dev=%u func=%u offset=0x%lx\n",
-            Segment, BusNumber, PciSlot.u.bits.DeviceNumber, PciSlot.u.bits.FunctionNumber, Offset);
-    return 0;
+    return HalpPciTransferConfig(TRUE, Segment, BusNumber, PciSlot, Buffer, Offset, Length);
 }
 
 ULONG

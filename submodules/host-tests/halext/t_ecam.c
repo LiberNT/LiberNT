@@ -87,8 +87,59 @@ HalpPciResolveSegment(UCHAR Bus, BOOLEAN RequireConfig)
     return Bus == 0x90 ? 5 : 0;
 }
 
+static BOOLEAN
+HalpPciFindRoot(ULONG Segment, UCHAR Bus, PUSHORT Resolved, ULONGLONG *Base)
+{
+    assert(!Resolved && Base);
+    if (Segment != 5 || Bus != 0x90)
+        return FALSE;
+    *Base = 0x30000000;
+    return TRUE;
+}
+
+static ULONG FillSize;
+static VOID
+RtlFillMemory(PVOID Buffer, ULONG Length, UCHAR Value)
+{
+    FillSize = Length;
+    assert(Length <= PCI_EXTENDED_CONFIG_LENGTH);
+    memset(Buffer, Value, Length);
+}
+
+#define _Out_
+#define UNREFERENCED_PARAMETER(x) ((void)(x))
+#include "mcfg_range.h"
+#include "mcfg_query.h"
+#include "bcm2712_ecam.h"
+static BOOLEAN UseBoardBackend;
+#define HalpArchAccessPciConfigSpace(...) (UseBoardBackend && Bcm2712PciAccessConfigSpace(__VA_ARGS__))
 #include "ecam_code.h"
 #include "mcfg.h"
+
+#define _In_reads_bytes_(n)
+#define _Out_writes_bytes_all_(n)
+#define _Out_writes_bytes_(n)
+#define PCI_COMMON_HDR_LENGTH 64
+#define DPRINT(...) ((void)0)
+typedef ULONG BUS_DATA_TYPE;
+#define PCIConfiguration 4
+typedef struct { union { struct { UCHAR Pad[60], InterruptLine, InterruptPin; } type0; } u; } *PPCI_COMMON_CONFIG;
+
+static BOOLEAN HalpArm64PciRouteQueryCallback;
+static USHORT RouteSegment;
+
+static BOOLEAN
+HalpArm64QueryPciRouteCached(USHORT Segment, UCHAR Bus, UCHAR Device, UCHAR Function, UCHAR Pin,
+                             PULONG Gsi, PUCHAR Polarity, PUCHAR Trigger)
+{
+    CHECK(Bus == 0x90 && !Device && !Function && Pin == 1);
+    RouteSegment = Segment;
+    *Gsi = 42;
+    *Polarity = *Trigger = 0;
+    return TRUE;
+}
+
+#include "config_api.h"
 
 typedef const char *PCSTR;
 typedef ULONGLONG ULONG64;
@@ -105,6 +156,35 @@ typedef struct { BOOLEAN Io; ULONG64 BusAddress, ParentAddress, Size; } HALP_FDT
 #define HalpFdtNextPciWindow(r, w) ((void)(r), (void)(w), FALSE)
 #define HalpPciAddBootWindow(...) ((void)0)
 #include "dt_ecam.h"
+
+static VOID
+TestOverlappingSegments(VOID)
+{
+    UCHAR Header[PCI_COMMON_HDR_LENGTH];
+    PCI_SLOT_NUMBER Slot = {0};
+    ULONG Before;
+
+    HalpArm64PciRouteQueryCallback = TRUE;
+    ((PUCHAR)Page)[60] = 0xff;
+    ((PUCHAR)Page)[61] = 1;
+    CHECK(HalGetPciConfigDataByOffset(MAXUSHORT, 0x90, 0, Header, 0, sizeof(Header)) == sizeof(Header));
+    CHECK(Address == 0x109000000 && RouteSegment == MAXUSHORT && Header[60] == 42);
+    CHECK(HalGetBusDataByOffset(PCIConfiguration, 0x90, 0, Header, 0, sizeof(Header)) == sizeof(Header));
+    CHECK(Address == 0x29000000 && RouteSegment == 7 && Header[60] == 42);
+    CHECK(((PUCHAR)Page)[60] == 0xff);
+    HalpArm64PciRouteQueryCallback = FALSE;
+
+    UseBoardBackend = TRUE;
+    Slot.u.bits.FunctionNumber = 1;
+    CHECK(HalpPciTransferConfig(FALSE, 7, 0x90, Slot, Header, 0, 1) == 1);
+    CHECK(Address == 0x29001000 && Header[0] == 0xa5);
+    Before = Maps;
+    CHECK(HalpPciTransferConfig(FALSE, MAXUSHORT, 0x90, Slot, Header, 0, 1) == 1);
+    CHECK(Header[0] == 0xff && Header[1] == 0xa5 && Maps == Before);
+    CHECK(HalpPciTransferConfig(TRUE, MAXUSHORT, 0x90, Slot, Header, 0, 1) == 1);
+    CHECK(Maps == Before && ((PUCHAR)Page)[0] == 0xa5);
+    UseBoardBackend = FALSE;
+}
 
 static VOID
 TestDeviceTree(VOID)
@@ -177,6 +257,11 @@ int main(void)
 
     CHECK(HalpPciDefaultSegment(0x90) == 5);
     CHECK(HalpPciDefaultSegment(0x190) == 0);
+    CHECK(HalGetBusDataByOffset(PCIConfiguration, 0x90, 0, Bytes, 0, 4) == 4);
+    CHECK(Address == 0x39000000);
+    Before = Maps;
+    CHECK(!HalSetPciConfigDataByOffset(0, 0x90, 0, Bytes, 0, 4));
+    CHECK(Maps == Before);
     Input.Table.Header.Length = sizeof(Input);
     memcpy(Input.Entries, Ranges, sizeof(Input.Entries));
     HalpInstallMcfg(&Input);
@@ -194,7 +279,27 @@ int main(void)
     HalpInstallMcfg(&Input);
     CHECK(HalpAcpiAccessConfigEcam(FALSE, MAXUSHORT, 0x90, Slot, Bytes, 0, 4));
     CHECK(Address == 0x109000000);
-    CHECK(HalpPciDefaultSegment(0x90) == 7);
+    CHECK(HalGetBusDataByOffset(PCIConfiguration, 0x90, 0, Bytes, 0, 4) == 4);
+    CHECK(Address == 0x29000000);
+    CHECK(HalSetPciConfigDataByOffset(MAXUSHORT, 0x90, 0, Bytes, 0, 4) == 4);
+    CHECK(Address == 0x109000000);
+    CHECK(HalSetBusDataByOffset(PCIConfiguration, 0x90, 0, Bytes, 0, 4) == 4);
+    CHECK(Address == 0x29000000);
+    TestOverlappingSegments();
+    Before = Maps;
+    CHECK(HalpPhase0GetPciDataByOffsetArm64(0x90, Slot, Bytes, 0, 2) == 2);
+    CHECK(Bytes[0] == 0xff && Bytes[1] == 0xff && FillSize == 2);
+    CHECK(!HalpPhase0SetPciDataByOffsetArm64(0x90, Slot, Bytes, 0, 2));
+    CHECK(Maps == Before);
+    CHECK(HalpPhase0GetPciDataByOffsetArm64(0, Slot, Bytes, 4095, UINT32_MAX) == 1);
+    CHECK(Address == 0x40000000 && Bytes[0] == 0xa5);
+    CHECK(HalpPhase0SetPciDataByOffsetArm64(0, Slot, Bytes, 4095, UINT32_MAX) == 1);
+    CHECK(WriteWidth == 1);
+    FillSize = 0;
+    CHECK(HalGetPciConfigDataByOffset(7, 0x90, 0, Bytes, 4095, UINT32_MAX) == 1);
+    CHECK(Bytes[0] == 0xa5 && !FillSize);
+    CHECK(HalSetPciConfigDataByOffset(7, 0x90, 0, Bytes, 4095, UINT32_MAX) == 1);
+    CHECK(WriteWidth == 1);
     Slot.u.bits.DeviceNumber = 31;
     Slot.u.bits.FunctionNumber = 7;
     Bytes[0] = 0x5a;
@@ -202,7 +307,7 @@ int main(void)
     CHECK(Address == 0x2afff000);
     CHECK(WriteWidth == 1);
     CHECK(Page[1023] == 0x5aa5a5a5);
-    CHECK(HalpAcpiAccessConfigEcam(FALSE, HalpPciDefaultSegment(0xaf), 0xaf, Slot, Bytes, 4095, 1));
+    CHECK(HalGetBusDataByOffset(PCIConfiguration, 0xaf, Slot.u.AsULONG, Bytes, 4095, 1) == 1);
     CHECK(Bytes[0] == 0x5a);
     CHECK(HalpAcpiAccessConfigEcam(TRUE, 7, 0x91, Slot, "abcde", 3, 5));
     CHECK(HalpAcpiAccessConfigEcam(FALSE, 7, 0x91, Slot, Bytes, 2, 7));

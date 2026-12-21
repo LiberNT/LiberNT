@@ -28,18 +28,6 @@ extern ULONG HalpPmTimerMask;
 
 BOOLEAN
 NTAPI
-HalpArm64AccessPciConfigSpace(
-    _In_ BOOLEAN Write,
-    _In_ USHORT Segment,
-    _In_ ULONG BusNumber,
-    _In_ PCI_SLOT_NUMBER Slot,
-    _Inout_updates_bytes_(Length) PVOID Buffer,
-    _In_ ULONG Offset,
-    _In_ ULONG Length
-    );
-
-BOOLEAN
-NTAPI
 HalpArm64HasPciConfigSpaceBackend(
     VOID
     );

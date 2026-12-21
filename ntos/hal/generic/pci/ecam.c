@@ -161,3 +161,54 @@ HalpAcpiAccessConfigEcam(
     InterlockedOr(&HalpAcpiEcamCoverageFlags, Event);
     return Event == HALP_ACPI_ECAM_COVERAGE_ZERO_LENGTH;
 }
+
+ULONG
+HalpPciTransferConfig(
+    _In_ BOOLEAN Write,
+    _In_ USHORT Segment,
+    _In_ ULONG BusNumber,
+    _In_ PCI_SLOT_NUMBER Slot,
+    _Inout_updates_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Offset,
+    _In_ ULONG Length
+    )
+{
+    BOOLEAN Complete;
+
+    if (!Buffer || !Length)
+        return 0;
+    if (BusNumber > 255 || Offset >= PCI_EXTENDED_CONFIG_LENGTH)
+    {
+        DPRINT1("HAL: Invalid PCI configuration request segment=%u bus=%lu offset=0x%lx\n", Segment, BusNumber, Offset);
+        if (Write)
+            return 0;
+        RtlFillMemory(Buffer, Length, 0xff);
+        return Length;
+    }
+
+    Length = min(Length, PCI_EXTENDED_CONFIG_LENGTH - Offset);
+    ASSERT(Length > 0);
+    ASSERT(Length <= PCI_EXTENDED_CONFIG_LENGTH - Offset);
+    Complete = HalpArchAccessPciConfigSpace(Write, Segment, BusNumber, Slot, Buffer, Offset, Length);
+    if (!Complete && (!HalpAcpiMcfgAllocations || !HalpAcpiMcfgAllocationCount))
+    {
+        ULONGLONG Base;
+
+        if (HalpPciFindRoot(Segment, (UCHAR)BusNumber, NULL, &Base))
+            Complete = HalpPciAccessEcam(Write, Base, BusNumber, Slot, Buffer, Offset, Length);
+    }
+    if (!Complete)
+        Complete = HalpAcpiAccessConfigEcam(Write, Segment, BusNumber, Slot, Buffer, Offset, Length);
+    if (Complete)
+        return Length;
+
+    if (Write)
+    {
+        DPRINT1("HAL: PCI configuration write failed segment=%u bus=%lu dev=%lu func=%lu offset=0x%lx\n",
+                Segment, BusNumber, (ULONG)Slot.u.bits.DeviceNumber, (ULONG)Slot.u.bits.FunctionNumber, Offset);
+        return 0;
+    }
+
+    RtlFillMemory(Buffer, Length, 0xff);
+    return Length;
+}

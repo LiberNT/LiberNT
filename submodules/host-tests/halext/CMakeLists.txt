@@ -113,12 +113,20 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/ecam_types.h SOURCE ${HAL_GENERIC}/pci/
            "#define HALP_ACPI_MAX_MCFG_ALLOCATIONS" "#define HALP_ACPI_MAX_MCFG_ALLOCATIONS"
            "#define HALP_ACPI_ECAM_COVERAGE_USED" "#define HALP_ACPI_ECAM_COVERAGE_ZERO_LENGTH")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/ecam_code.h SOURCE ${HAL_GENERIC}/pci/ecam.c
-    FUNCTIONS HalpPciAccessEcam HalpPciDefaultSegment HalpAcpiAccessConfigEcam)
+    FUNCTIONS HalpPciAccessEcam HalpPciDefaultSegment HalpAcpiAccessConfigEcam HalpPciTransferConfig)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mcfg.h SOURCE ${HAL_GENERIC}/acpi/phase0.c
     FUNCTIONS HalpInstallMcfg)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/dt_ecam.h SOURCE ${HALEXT_ARMCOMMON}/acpi/halacpi.c
-    FUNCTIONS HalpAcpiMcfgFromDeviceTree)
-hal_generic_test(ecam dt_ecam.h mcfg.h ecam_types.h ecam_code.h)
+    FUNCTIONS HalpAcpiMcfgFromDeviceTree HalpPhase0GetPciDataByOffsetArm64 HalpPhase0SetPciDataByOffsetArm64)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/config_api.h SOURCE ${HALEXT_ARMCOMMON}/halarm64.c
+    FUNCTIONS HalGetPciConfigDataByOffset HalSetPciConfigDataByOffset HalGetBusDataByOffset HalSetBusDataByOffset)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mcfg_range.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/hal/halext.h
+    BLOCKS "typedef struct _HAL_ACPI_MCFG_RANGE" "} HAL_ACPI_MCFG_RANGE,")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mcfg_query.h SOURCE ${HALEXT_ARMCOMMON}/halext.c
+    FUNCTIONS HalpArm64GetMcfgRangeCount HalpArm64GetMcfgRange)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/bcm2712_ecam.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/hal/halext/bcm2712/bcm2712_pci.c
+    FUNCTIONS Bcm2712PciAccessConfigSpace)
+hal_generic_test(ecam dt_ecam.h mcfg.h ecam_types.h ecam_code.h config_api.h mcfg_range.h mcfg_query.h bcm2712_ecam.h)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_name_types.h SOURCE ${HAL_GENERIC}/pci/names.h
     BLOCKS "typedef struct _HALP_PCI_NAMES" "} HALP_PCI_NAMES;")

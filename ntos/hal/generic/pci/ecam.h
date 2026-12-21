@@ -69,3 +69,26 @@ HalpPciAccessEcam(
     _Inout_updates_bytes_(Length) PVOID Buffer,
     _In_ ULONG Offset,
     _In_ ULONG Length);
+
+BOOLEAN
+NTAPI
+HalpArchAccessPciConfigSpace(
+    _In_ BOOLEAN Write,
+    _In_ USHORT Segment,
+    _In_ ULONG BusNumber,
+    _In_ PCI_SLOT_NUMBER Slot,
+    _Inout_updates_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Offset,
+    _In_ ULONG Length
+    );
+
+ULONG
+HalpPciTransferConfig(
+    _In_ BOOLEAN Write,
+    _In_ USHORT Segment,
+    _In_ ULONG BusNumber,
+    _In_ PCI_SLOT_NUMBER Slot,
+    _Inout_updates_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Offset,
+    _In_ ULONG Length
+    );

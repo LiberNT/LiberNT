@@ -742,31 +742,7 @@ HalpPhase0GetPciDataByOffsetArm64(
     _In_ ULONG Offset,
     _In_ ULONG Length)
 {
-    /*
-     * ARM64 has no legacy PCI configuration mechanism (CF8/CFC ports).
-     * All PCI configuration space access must use a firmware-published
-     * memory-mapped config-space base (MCFG or ACPI root-bridge _CBA).
-     */
-    if (Length == 0)
-    {
-        return 0;
-    }
-
-    /* The early diagnostic scan is restricted to QEMU's segment zero. */
-    if (HalpArm64AccessPciConfigSpace(FALSE,
-                                      0,
-                                      Bus,
-                                      PciSlot,
-                                      Buffer,
-                                      Offset,
-                                      Length))
-    {
-        return Length;
-    }
-
-    /* ECAM access failed - fill with 0xFF (device not present) */
-    RtlFillMemory(Buffer, Length, 0xFF);
-    return Length;
+    return HalpPciTransferConfig(FALSE, 0, Bus, PciSlot, Buffer, Offset, Length);
 }
 
 /* ARM64-specific Phase0 PCI config write using ECAM only */
@@ -780,30 +756,7 @@ HalpPhase0SetPciDataByOffsetArm64(
     _In_ ULONG Offset,
     _In_ ULONG Length)
 {
-    /*
-     * ARM64 has no legacy PCI configuration mechanism (CF8/CFC ports).
-     * All PCI configuration space access must use a firmware-published
-     * memory-mapped config-space base (MCFG or ACPI root-bridge _CBA).
-     */
-    if (Length == 0)
-    {
-        return 0;
-    }
-
-    /* Use the same explicit segment as the diagnostic reads. */
-    if (HalpArm64AccessPciConfigSpace(TRUE,
-                                      0,
-                                      Bus,
-                                      PciSlot,
-                                      Buffer,
-                                      Offset,
-                                      Length))
-    {
-        return Length;
-    }
-
-    /* ECAM access failed */
-    return 0;
+    return HalpPciTransferConfig(TRUE, 0, Bus, PciSlot, Buffer, Offset, Length);
 }
 
 /*
