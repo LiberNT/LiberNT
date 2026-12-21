@@ -15,6 +15,7 @@ list(APPEND SOURCE
     PnPEntity.c
     ProcessCommandLine.c
     ProcessMethod.c
+    ProcessProperty.c
     ProcessStartup.c
     Projection.c
     RegistryMethod.c

@@ -24,6 +24,7 @@ extern void func_PnPEntity(void);
 extern void func_ProcessCommandLine(void);
 extern void func_ProcessMethod(void);
 extern void func_ProcessorStatus(void);
+extern void func_ProcessProperty(void);
 extern void func_ProcessStartup(void);
 extern void func_Projection(void);
 extern void func_RegistryMethod(void);
@@ -50,6 +51,7 @@ const struct test winetest_testlist[] =
     { "ProcessCommandLine", func_ProcessCommandLine },
     { "ProcessMethod", func_ProcessMethod },
     { "ProcessorStatus", func_ProcessorStatus },
+    { "ProcessProperty", func_ProcessProperty },
     { "ProcessStartup", func_ProcessStartup },
     { "Projection", func_Projection },
     { "RegistryMethod", func_RegistryMethod },

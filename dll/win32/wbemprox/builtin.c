@@ -599,16 +599,51 @@ static const struct column col_processstartup[] =
 };
 static const struct column col_process[] =
 {
-    { L"Caption",         CIM_STRING|COL_FLAG_DYNAMIC },
-    { L"CommandLine",     CIM_STRING|COL_FLAG_DYNAMIC },
-    { L"Description",     CIM_STRING|COL_FLAG_DYNAMIC },
-    { L"ExecutablePath",  CIM_STRING|COL_FLAG_DYNAMIC },
-    { L"Handle",          CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
-    { L"Name",            CIM_STRING|COL_FLAG_DYNAMIC },
-    { L"ParentProcessID", CIM_UINT32 },
-    { L"ProcessID",       CIM_UINT32 },
-    { L"ThreadCount",     CIM_UINT32 },
-    { L"WorkingSetSize",  CIM_UINT64 },
+    { L"Caption",                   CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"CommandLine",               CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"CreationClassName",         CIM_STRING },
+    { L"CreationDate",              CIM_DATETIME|COL_FLAG_DYNAMIC },
+    { L"CSCreationClassName",       CIM_STRING },
+    { L"CSName",                    CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"Description",               CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"ExecutablePath",            CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"ExecutionState",            CIM_UINT16|COL_FLAG_NULLABLE },
+    { L"Handle",                    CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+    { L"HandleCount",               CIM_UINT32 },
+    { L"InstallDate",               CIM_DATETIME },
+    { L"KernelModeTime",            CIM_UINT64 },
+    { L"MaximumWorkingSetSize",     CIM_UINT32|COL_FLAG_NULLABLE },
+    { L"MinimumWorkingSetSize",     CIM_UINT32|COL_FLAG_NULLABLE },
+    { L"Name",                      CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"OSCreationClassName",       CIM_STRING },
+    { L"OSName",                    CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"OtherOperationCount",       CIM_UINT64 },
+    { L"OtherTransferCount",        CIM_UINT64 },
+    { L"PageFaults",                CIM_UINT32 },
+    { L"PageFileUsage",             CIM_UINT32 },
+    { L"ParentProcessId",           CIM_UINT32 },
+    { L"PeakPageFileUsage",         CIM_UINT32 },
+    { L"PeakVirtualSize",           CIM_UINT64 },
+    { L"PeakWorkingSetSize",        CIM_UINT32 },
+    { L"Priority",                  CIM_UINT32 },
+    { L"PrivatePageCount",          CIM_UINT64 },
+    { L"ProcessId",                 CIM_UINT32 },
+    { L"QuotaNonPagedPoolUsage",    CIM_UINT32 },
+    { L"QuotaPagedPoolUsage",       CIM_UINT32 },
+    { L"QuotaPeakNonPagedPoolUsage", CIM_UINT32 },
+    { L"QuotaPeakPagedPoolUsage",   CIM_UINT32 },
+    { L"ReadOperationCount",        CIM_UINT64 },
+    { L"ReadTransferCount",         CIM_UINT64 },
+    { L"SessionId",                 CIM_UINT32 },
+    { L"Status",                    CIM_STRING },
+    { L"TerminationDate",           CIM_DATETIME },
+    { L"ThreadCount",               CIM_UINT32 },
+    { L"UserModeTime",              CIM_UINT64 },
+    { L"VirtualSize",               CIM_UINT64 },
+    { L"WindowsVersion",            CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"WorkingSetSize",            CIM_UINT64 },
+    { L"WriteOperationCount",       CIM_UINT64 },
+    { L"WriteTransferCount",        CIM_UINT64 },
     /* methods */
     { L"Create",          CIM_FLAG_ARRAY|COL_FLAG_METHOD },
     { L"GetOwner",        CIM_FLAG_ARRAY|COL_FLAG_METHOD },
@@ -731,7 +766,7 @@ static const struct column col_service[] =
     { L"AcceptStop",    CIM_BOOLEAN },
     { L"DisplayName",   CIM_STRING|COL_FLAG_DYNAMIC },
     { L"Name",          CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
-    { L"ProcessID",     CIM_UINT32 },
+    { L"ProcessId",     CIM_UINT32 },
     { L"ServiceType",   CIM_STRING },
     { L"StartMode",     CIM_STRING },
     { L"State",         CIM_STRING },
@@ -1544,14 +1579,49 @@ struct record_process
 {
     const WCHAR *caption;
     const WCHAR *commandline;
+    const WCHAR *creationclassname;
+    const WCHAR *creationdate;
+    const WCHAR *cscreationclassname;
+    const WCHAR *csname;
     const WCHAR *description;
     const WCHAR *executablepath;
+    UINT16       executionstate;
     const WCHAR *handle;
+    UINT32       handlecount;
+    const WCHAR *installdate;
+    UINT64       kernelmodetime;
+    UINT32       maximumworkingsetsize;
+    UINT32       minimumworkingsetsize;
     const WCHAR *name;
-    UINT32       pprocess_id;
-    UINT32       process_id;
-    UINT32       thread_count;
+    const WCHAR *oscreationclassname;
+    const WCHAR *osname;
+    UINT64       otheroperationcount;
+    UINT64       othertransfercount;
+    UINT32       pagefaults;
+    UINT32       pagefileusage;
+    UINT32       parentprocessid;
+    UINT32       peakpagefileusage;
+    UINT64       peakvirtualsize;
+    UINT32       peakworkingsetsize;
+    UINT32       priority;
+    UINT64       privatepagecount;
+    UINT32       processid;
+    UINT32       quotanonpagedpoolusage;
+    UINT32       quotapagedpoolusage;
+    UINT32       quotapeaknonpagedpoolusage;
+    UINT32       quotapeakpagedpoolusage;
+    UINT64       readoperationcount;
+    UINT64       readtransfercount;
+    UINT32       sessionid;
+    const WCHAR *status;
+    const WCHAR *terminationdate;
+    UINT32       threadcount;
+    UINT64       usermodetime;
+    UINT64       virtualsize;
+    const WCHAR *windowsversion;
     UINT64       workingsetsize;
+    UINT64       writeoperationcount;
+    UINT64       writetransfercount;
     /* methods */
     class_method *create;
     class_method *get_owner;
@@ -6496,6 +6566,10 @@ static enum fill_status fill_printer( struct table *table, const struct expr *co
     return status;
 }
 
+static WCHAR *get_oscaption( OSVERSIONINFOEXW * );
+static WCHAR *get_osname( const WCHAR * );
+static WCHAR *get_osversion( OSVERSIONINFOEXW * );
+
 static WCHAR *get_cmdline( DWORD process_id )
 {
 #ifdef __LIBERNT__
@@ -6545,49 +6619,89 @@ static WCHAR *get_executablepath( DWORD process_id )
     }
 
     CloseHandle( process );
+    if (executable_path && !executable_path[0])
+    {
+        free( executable_path );
+        return NULL;
+    }
     return executable_path;
 }
 
 static enum fill_status fill_process( struct table *table, const struct expr *cond )
 {
-    WCHAR handle[11];
     struct record_process *rec;
-    PROCESSENTRY32W entry;
-    HANDLE snap;
+    WMI_PROCESS *processes, *process;
     enum fill_status status = FILL_STATUS_FAILED;
+    RTL_OSVERSIONINFOEXW ver;
+    WCHAR handle[11], *caption, *osname;
+    ULONG i, count;
     UINT row = 0, offset = 0;
 
-    snap = CreateToolhelp32Snapshot( TH32CS_SNAPPROCESS, 0 );
-    if (snap == INVALID_HANDLE_VALUE) return FILL_STATUS_FAILED;
+    if (!(processes = WmiListProcesses( &count ))) return FILL_STATUS_FAILED;
 
-    entry.dwSize = sizeof(entry);
-    if (!Process32FirstW( snap, &entry )) goto done;
-    if (!resize_table( table, 8, sizeof(*rec) )) goto done;
+    ver.dwOSVersionInfoSize = sizeof(ver);
+    RtlGetVersion( &ver );
+    caption = get_oscaption( &ver );
+    osname = caption ? get_osname( caption ) : NULL;
+    if (!resize_table( table, count, sizeof(*rec) )) goto done;
 
-    do
+    status = FILL_STATUS_UNFILTERED;
+    for (i = 0; i < count; i++)
     {
-        if (!resize_table( table, row + 1, sizeof(*rec) ))
-        {
-            status = FILL_STATUS_FAILED;
-            goto done;
-        }
+        process = &processes[i];
+        swprintf( handle, ARRAY_SIZE( handle ), L"%u", process->Id );
 
         rec = (struct record_process *)(table->data + offset);
-        rec->caption        = wcsdup( entry.szExeFile );
-        rec->commandline    = get_cmdline( entry.th32ProcessID );
-        rec->description    = wcsdup( entry.szExeFile );
-        rec->executablepath = get_executablepath( entry.th32ProcessID  );
-        swprintf( handle, ARRAY_SIZE( handle ), L"%u", entry.th32ProcessID );
-        rec->handle         = wcsdup( handle );
-        rec->name           = wcsdup( entry.szExeFile );
-        rec->process_id     = entry.th32ProcessID;
-        rec->pprocess_id    = entry.th32ParentProcessID;
-        rec->thread_count   = entry.cntThreads;
+        rec->caption                    = wcsdup( process->Name );
+        rec->commandline                = get_cmdline( process->Id );
+        rec->creationclassname          = L"Win32_Process";
+        rec->creationdate               = WmiFormatTime( process->CreationTime );
+        rec->cscreationclassname        = L"Win32_ComputerSystem";
+        rec->csname                     = get_computername();
+        rec->description                = wcsdup( process->Name );
+        rec->executablepath             = get_executablepath( process->Id );
+        rec->executionstate             = WBEMPROX_NULL_UINT16;
+        rec->handle                     = wcsdup( handle );
+        rec->handlecount                = process->Handles;
+        rec->installdate                = NULL;
+        rec->kernelmodetime             = process->KernelTime;
+        rec->maximumworkingsetsize      = process->MaximumWorkingSetSize;
+        rec->minimumworkingsetsize      = process->MinimumWorkingSetSize;
+        rec->name                       = wcsdup( process->Name );
+        rec->oscreationclassname        = L"Win32_OperatingSystem";
+        rec->osname                     = osname ? wcsdup( osname ) : NULL;
+        rec->otheroperationcount        = process->OtherOperationCount;
+        rec->othertransfercount         = process->OtherTransferCount;
+        rec->pagefaults                 = process->PageFaults;
+        rec->pagefileusage              = process->PageFileUsage;
+        rec->parentprocessid            = process->ParentId;
+        rec->peakpagefileusage          = process->PeakPageFileUsage;
+        rec->peakvirtualsize            = process->PeakVirtualSize;
+        rec->peakworkingsetsize         = process->PeakWorkingSetSize;
+        rec->priority                   = process->Priority;
+        rec->privatepagecount           = process->PrivatePageCount;
+        rec->processid                  = process->Id;
+        rec->quotanonpagedpoolusage     = process->QuotaNonPagedPoolUsage;
+        rec->quotapagedpoolusage        = process->QuotaPagedPoolUsage;
+        rec->quotapeaknonpagedpoolusage = process->QuotaPeakNonPagedPoolUsage;
+        rec->quotapeakpagedpoolusage    = process->QuotaPeakPagedPoolUsage;
+        rec->readoperationcount         = process->ReadOperationCount;
+        rec->readtransfercount          = process->ReadTransferCount;
+        rec->sessionid                  = process->SessionId;
+        rec->status                     = NULL;
+        rec->terminationdate            = NULL;
+        rec->threadcount                = process->Threads;
+        rec->usermodetime               = process->UserTime;
+        rec->virtualsize                = process->VirtualSize;
+        rec->windowsversion             = get_osversion( &ver );
+        rec->workingsetsize             = process->WorkingSetSize;
+        rec->writeoperationcount        = process->WriteOperationCount;
+        rec->writetransfercount         = process->WriteTransferCount;
         /* methods */
-        rec->create         = process_create;
-        rec->get_owner      = process_get_owner;
-        rec->get_owner_sid  = process_get_owner_sid;
-        rec->terminate      = process_terminate;
+        rec->create                     = process_create;
+        rec->get_owner                  = process_get_owner;
+        rec->get_owner_sid              = process_get_owner_sid;
+        rec->terminate                  = process_terminate;
         if (!match_row( table, row, cond, &status ))
         {
             free_row_values( table, row );
@@ -6595,13 +6709,15 @@ static enum fill_status fill_process( struct table *table, const struct expr *co
         }
         offset += sizeof(*rec);
         row++;
-    } while (Process32NextW( snap, &entry ));
+    }
 
     TRACE("created %u rows\n", row);
     table->num_rows = row;
 
 done:
-    CloseHandle( snap );
+    free( osname );
+    free( caption );
+    WmiFreeProcesses( processes, count );
     return status;
 }
 
@@ -6935,26 +7051,13 @@ static WCHAR *get_lastbootuptime(void)
 }
 static WCHAR *get_localdatetime(void)
 {
-    TIME_ZONE_INFORMATION tzi;
-    SYSTEMTIME st;
-    WCHAR *ret;
-    DWORD Status;
-    LONG Bias;
+    ULARGE_INTEGER time;
+    FILETIME ft;
 
-    Status = GetTimeZoneInformation(&tzi);
-
-    if(Status == TIME_ZONE_ID_INVALID) return NULL;
-    Bias = tzi.Bias;
-    if(Status == TIME_ZONE_ID_DAYLIGHT)
-        Bias+= tzi.DaylightBias;
-    else
-        Bias+= tzi.StandardBias;
-    if (!(ret = malloc( 26 * sizeof(WCHAR) ))) return NULL;
-
-    GetLocalTime(&st);
-    swprintf( ret, 26, L"%04u%02u%02u%02u%02u%02u.%06u%+03d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute,
-              st.wSecond, st.wMilliseconds * 1000, -Bias );
-    return ret;
+    GetSystemTimeAsFileTime( &ft );
+    time.u.LowPart = ft.dwLowDateTime;
+    time.u.HighPart = ft.dwHighDateTime;
+    return WmiFormatTime( time.QuadPart );
 }
 static WCHAR *get_systemdirectory(void)
 {
