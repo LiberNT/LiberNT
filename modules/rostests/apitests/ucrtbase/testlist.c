@@ -300,6 +300,7 @@ extern void func_wcrtomb(void);
 extern void func_remainder(void);
 extern void func__ismbblead_l(void);
 extern void func_wcsrtombs(void);
+extern void func_sig_validation(void);
 extern void func_sinh_range(void);
 extern void func_strpbrk(void);
 extern void func_mbtowc(void);
@@ -664,6 +665,7 @@ const struct test winetest_testlist[] =
     { "remainder", func_remainder },
     { "_ismbblead_l", func__ismbblead_l },
     { "wcsrtombs", func_wcsrtombs },
+    { "sig_validation", func_sig_validation },
     { "sinh_range", func_sinh_range },
     { "strpbrk", func_strpbrk },
     { "mbtowc", func_mbtowc },
