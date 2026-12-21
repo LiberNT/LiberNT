@@ -158,6 +158,7 @@ extern void func_HighResolutionTimerClock(void);
 extern void func_HeapSummary(void);
 extern void func_IdleClockAccounting(void);
 extern void func_InitOnce(void);
+extern void func_InterlockedCompareExchange64(void);
 extern void func_interlck(void);
 extern void func_IoCompletion(void);
 extern void func_CancelIoEx(void);
@@ -241,6 +242,7 @@ extern void func_RenameReplaceRestore(void);
 extern void func_BackupSemanticsAccess(void);
 extern void func_QueueUserAPC(void);
 extern void func_QueryProcessCycleTime(void);
+extern void func_RaiseException(void);
 extern void func_ResizePseudoConsole(void);
 extern void func_SetCalendarInfo(void);
 extern void func_FatDateTimePrecision(void);
@@ -497,6 +499,7 @@ const struct test winetest_testlist[] =
     { "HeapSummary",                 func_HeapSummary },
     { "IdleClockAccounting",         func_IdleClockAccounting },
     { "InitOnce",                    func_InitOnce },
+    { "InterlockedCompareExchange64", func_InterlockedCompareExchange64 },
     { "interlck",                    func_interlck },
     { "IoCompletion",                func_IoCompletion },
     { "CancelIoEx",                  func_CancelIoEx },
@@ -580,6 +583,7 @@ const struct test winetest_testlist[] =
     { "BackupSemanticsAccess",       func_BackupSemanticsAccess },
     { "QueueUserAPC",                func_QueueUserAPC },
     { "QueryProcessCycleTime",       func_QueryProcessCycleTime },
+    { "RaiseException",              func_RaiseException },
     { "ResizePseudoConsole",         func_ResizePseudoConsole },
     { "SetCalendarInfo",             func_SetCalendarInfo },
     { "FatDateTimePrecision",        func_FatDateTimePrecision },

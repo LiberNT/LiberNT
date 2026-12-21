@@ -74,6 +74,10 @@ elseif(ARM64EC_RUNTIME)
     list(APPEND SOURCE ${MSVCRT_DIR}/except_arm64ec.c)
 elseif(ARCH STREQUAL "arm64")
     list(APPEND SOURCE ${MSVCRT_DIR}/except_arm64.c)
+elseif(ARCH STREQUAL "loongarch64")
+    list(APPEND SOURCE
+        ${MSVCRT_DIR}/except_ppc.c
+        ${MSVCRT_DIR}/fpu_loongarch64.c)
 elseif(ARCH STREQUAL "riscv64")
     list(APPEND SOURCE
         ${MSVCRT_DIR}/except_riscv64.c

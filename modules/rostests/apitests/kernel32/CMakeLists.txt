@@ -164,6 +164,7 @@ list(APPEND SOURCE
     HeapSummary.c
     IdleClockAccounting.c
     InitOnce.c
+    InterlockedCompareExchange64.c
     interlck.c
     IoCompletion.c
     CancelIoEx.c
@@ -245,6 +246,7 @@ list(APPEND SOURCE
     PrivMoveFileIdentityW.c
     QueueUserAPC.c
     QueryProcessCycleTime.c
+    RaiseException.c
     ReadFile.c
     ResourceUILanguage.c
     ProcessWorkingSetSize.c

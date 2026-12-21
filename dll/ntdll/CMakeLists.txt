@@ -88,6 +88,9 @@ elseif(ARCH STREQUAL "arm64")
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/arm64/strcpy.S
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/arm64/wcscmp.S)
     list(APPEND SOURCE dispatch/dispatch.c)
+elseif(ARCH STREQUAL "loongarch64")
+    list(APPEND ASM_SOURCE dispatch/loongarch64/dispatch.S)
+    list(APPEND SOURCE dispatch/dispatch.c rtl/loongarch64/context.c rtl/loongarch64/except.c rtl/loongarch64/unwind.c)
 elseif(ARCH STREQUAL "riscv64")
     list(APPEND ASM_SOURCE dispatch/riscv64/dispatch.S)
     list(APPEND SOURCE
@@ -124,6 +127,10 @@ if(MSVC AND ARCH STREQUAL "arm64")
     list(APPEND ASM_SOURCE arm64/chpe_msvc.S)
 endif()
 
+if(ARCH MATCHES "^(arm64|riscv64|loongarch64)$")
+    set_property(SOURCE dispatch/dispatch.c APPEND PROPERTY COMPILE_DEFINITIONS NTDLL_C_WOW64_EXCEPTION_HOOK)
+endif()
+
 add_asm_files(ntdll_asm ${ASM_SOURCE})
 
 list(APPEND PCH_SKIP_SOURCE
@@ -147,6 +154,11 @@ add_library(ntdll MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/ntdll.def)
 
 set_module_type(ntdll win32dll ENTRYPOINT 0)
+if(ARCH STREQUAL "loongarch64")
+    set(ntdll_export_list "${CMAKE_CURRENT_SOURCE_DIR}/ntdll.loongarch64-export-allowlist")
+    target_link_options(ntdll PRIVATE "-Wl,--export-allowlist,${ntdll_export_list}")
+    set_property(TARGET ntdll APPEND PROPERTY LINK_DEPENDS "${ntdll_export_list}")
+endif()
 if(WOW64_I386_RUNTIME)
     target_compile_definitions(ntdll PRIVATE WOW64_I386_RUNTIME)
     target_compile_definitions(rtl_um PRIVATE WOW64_I386_RUNTIME)
