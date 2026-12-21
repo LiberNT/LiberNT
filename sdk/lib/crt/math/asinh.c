@@ -21,8 +21,7 @@ double __cdecl asinh(double x)
 		/* |x| >= 0x1p-26, up to 1.6ulp error in [0.125,0.5] */
 		x = log1p(x + x*x/(sqrt(x*x+1)+1));
 	} else {
-		/* |x| < 0x1p-26, raise inexact if x != 0; the x*x intermediate
-		   of the evaluation goes subnormal for tiny inputs */
+		/* |x| < 0x1p-26, raise inexact if x != 0 */
 		double x2 = x * x;
 		FORCE_EVAL(x + 0x1p120f + x2);
 	}
