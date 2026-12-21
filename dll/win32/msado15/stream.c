@@ -541,51 +541,6 @@ static HRESULT WINAPI stream_SaveToFile( _Stream *iface, BSTR filename, SaveOpti
     return hr;
 }
 
-static HRESULT WINAPI stream_LoadFromFile( _Stream *iface, BSTR filename )
-{
-    struct stream *stream = impl_from_Stream( iface );
-    HRESULT hr = S_OK;
-    LARGE_INTEGER size;
-    BYTE *buffer = NULL;
-    DWORD read;
-    HANDLE file;
-
-    TRACE( "%p, %s\n", iface, debugstr_w(filename) );
-
-    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
-    if (stream->type != adTypeBinary) return E_NOTIMPL;
-#ifdef __LIBERNT__
-    if (!stream_can_write( stream )) return MAKE_ADO_HRESULT( adErrIllegalOperation );
-#endif
-
-    stream->pos = 0;
-    file = CreateFileW( filename, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
-    if (file == INVALID_HANDLE_VALUE) return MAKE_ADO_HRESULT( adErrOpeningFile );
-
-    if (!GetFileSizeEx( file, &size ))
-        hr = MAKE_ADO_HRESULT( adErrReadFile );
-    else if (size.QuadPart > LONG_MAX)
-        hr = E_OUTOFMEMORY;
-    else if (size.QuadPart)
-    {
-        buffer = malloc( (SIZE_T)size.QuadPart );
-        if (!buffer) hr = E_OUTOFMEMORY;
-        else if (!ReadFile( file, buffer, (DWORD)size.QuadPart, &read, NULL ) || read != (DWORD)size.QuadPart)
-            hr = MAKE_ADO_HRESULT( adErrReadFile );
-    }
-    CloseHandle( file );
-
-    if (FAILED(hr))
-    {
-        free( buffer );
-        return hr;
-    }
-    free( stream->buf );
-    stream->buf = buffer;
-    stream->size = stream->allocated = (LONG)size.QuadPart;
-    return S_OK;
-}
-
 #ifdef __LIBERNT__
 struct stream_encoding
 {
@@ -613,6 +568,87 @@ static const struct stream_encoding *stream_get_encoding( const struct stream *s
     return NULL;
 }
 
+static BOOL stream_has_bom( const struct stream_encoding *encoding, const BYTE *data, LONG size )
+{
+    return data && encoding->bom_size && size >= encoding->bom_size &&
+           !memcmp( data, encoding->bom, encoding->bom_size );
+}
+#endif
+
+static HRESULT WINAPI stream_LoadFromFile( _Stream *iface, BSTR filename )
+{
+    struct stream *stream = impl_from_Stream( iface );
+#ifdef __LIBERNT__
+    const struct stream_encoding *encoding = NULL;
+#endif
+    HRESULT hr = S_OK;
+    LARGE_INTEGER size;
+    BYTE *buffer = NULL;
+    DWORD read;
+    HANDLE file;
+
+    TRACE( "%p, %s\n", iface, debugstr_w(filename) );
+
+    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+#ifdef __LIBERNT__
+    if (!stream_can_write( stream )) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+    if (stream->type == adTypeText)
+    {
+        encoding = stream_get_encoding( stream );
+        if (!encoding) return E_NOTIMPL;
+    }
+#else
+    if (stream->type != adTypeBinary) return E_NOTIMPL;
+#endif
+
+    stream->pos = 0;
+    file = CreateFileW( filename, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
+    if (file == INVALID_HANDLE_VALUE) return MAKE_ADO_HRESULT( adErrOpeningFile );
+
+    if (!GetFileSizeEx( file, &size ))
+        hr = MAKE_ADO_HRESULT( adErrReadFile );
+    else if (size.QuadPart > LONG_MAX)
+        hr = E_OUTOFMEMORY;
+    else if (size.QuadPart)
+    {
+        buffer = malloc( (SIZE_T)size.QuadPart );
+        if (!buffer) hr = E_OUTOFMEMORY;
+        else if (!ReadFile( file, buffer, (DWORD)size.QuadPart, &read, NULL ) || read != (DWORD)size.QuadPart)
+            hr = MAKE_ADO_HRESULT( adErrReadFile );
+    }
+    CloseHandle( file );
+
+#ifdef __LIBERNT__
+    if (SUCCEEDED( hr ) && encoding && encoding->bom_size && !stream_has_bom( encoding, buffer, (LONG)size.QuadPart ))
+    {
+        if (size.QuadPart > LONG_MAX - encoding->bom_size) hr = E_OUTOFMEMORY;
+        else
+        {
+            BYTE *prefixed = realloc( buffer, (SIZE_T)size.QuadPart + encoding->bom_size );
+            if (!prefixed) hr = E_OUTOFMEMORY;
+            else
+            {
+                buffer = prefixed;
+                if (size.QuadPart) memmove( buffer + encoding->bom_size, buffer, (SIZE_T)size.QuadPart );
+                memcpy( buffer, encoding->bom, encoding->bom_size );
+                size.QuadPart += encoding->bom_size;
+            }
+        }
+    }
+#endif
+
+    if (FAILED(hr))
+    {
+        free( buffer );
+        return hr;
+    }
+    free( stream->buf );
+    stream->buf = buffer;
+    stream->size = stream->allocated = (LONG)size.QuadPart;
+    return S_OK;
+}
+
+#ifdef __LIBERNT__
 static LONG stream_line_separator( const struct stream *stream, const struct stream_encoding *encoding,
                                    BYTE separator[4] )
 {
@@ -629,8 +665,7 @@ static LONG stream_line_separator( const struct stream *stream, const struct str
 
 static LONG stream_text_offset( const struct stream *stream, const struct stream_encoding *encoding )
 {
-    if (!stream->pos && encoding->bom_size && stream->size >= encoding->bom_size &&
-        !memcmp( stream->buf, encoding->bom, encoding->bom_size ))
+    if (!stream->pos && stream_has_bom( encoding, stream->buf, stream->size ))
         return encoding->bom_size;
     return stream->pos;
 }

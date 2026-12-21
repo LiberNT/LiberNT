@@ -723,6 +723,63 @@ TestSaveText(IDispatch *Stream)
 }
 
 static void
+TestLoadText(IDispatch *Stream)
+{
+    static const BYTE Unicode[] = {0xff, 0xfe, 'F', 0, '\r', 0, '\n', 0, 0xe9, 0};
+    static const BYTE Utf8[] = {0xef, 0xbb, 0xbf, 'F', '\r', '\n', 0xc3, 0xa9};
+    static const BYTE Cp1252[] = {'F', '\r', '\n', 0xe9};
+    static const struct
+    {
+        PCWSTR Charset;
+        const BYTE *Bytes;
+        LONG Length, MarkLength;
+    } Cases[] =
+    {
+        {L"Unicode", Unicode, sizeof(Unicode), 2},
+        {L"UTF-8", Utf8, sizeof(Utf8), 3},
+        {L"Windows-1252", Cp1252, sizeof(Cp1252), 0},
+    };
+    WCHAR Path[MAX_PATH];
+    UINT Index;
+
+    if (!MakeTempFile(Path))
+        return;
+    SetLong(Stream, L"Type", 2);
+    SetLong(Stream, L"LineSeparator", -1);
+    for (Index = 0; Index < ARRAY_SIZE(Cases); Index++)
+    {
+        SetCharset(Stream, Cases[Index].Charset, S_OK);
+        Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        WriteFixture(Path, Cases[Index].Bytes + Cases[Index].MarkLength,
+                     Cases[Index].Length - Cases[Index].MarkLength);
+        FileOperation(Stream, L"LoadFromFile", Path, 0, S_OK);
+        CheckLong(Stream, L"Position", 0);
+        CheckLong(Stream, L"Size", Cases[Index].Length);
+        CheckText(Stream, -2, L"F", S_OK);
+        CheckText(Stream, -1, L"\x00e9", S_OK);
+
+        FileOperation(Stream, L"SaveToFile", Path, 2, S_OK);
+        CheckFile(Path, Cases[Index].Bytes, Cases[Index].Length);
+        FileOperation(Stream, L"LoadFromFile", Path, 0, S_OK);
+        CheckLong(Stream, L"Size", Cases[Index].Length);
+        CheckText(Stream, -2, L"F", S_OK);
+        DeleteFileW(Path);
+        FileOperation(Stream, L"LoadFromFile", Path, 0, ADO_E_OPENING_FILE);
+        CheckLong(Stream, L"Position", 0);
+        CheckLong(Stream, L"Size", Cases[Index].Length);
+        CheckText(Stream, -2, L"F", S_OK);
+
+        WriteFixture(Path, Cases[Index].Bytes, 0);
+        FileOperation(Stream, L"LoadFromFile", Path, 0, S_OK);
+        CheckLong(Stream, L"Size", Cases[Index].MarkLength);
+        CheckText(Stream, -1, L"", S_OK);
+        Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    }
+    SetCharset(Stream, L"Unicode", S_OK);
+    DeleteFileW(Path);
+}
+
+static void
 CopyTo(IDispatch *Source, IDispatch *Target, LONG Count, HRESULT Expected)
 {
     VARIANT Args[2] = {0};
@@ -880,6 +937,7 @@ START_TEST(Stream)
         TestSkipLine(Stream);
         TestNarrowText(Stream);
         TestSaveText(Stream);
+        TestLoadText(Stream);
         IDispatch_Release(Stream);
     }
     CoUninitialize();
