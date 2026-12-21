@@ -29,6 +29,7 @@
 #ifdef __LIBERNT__
 #include "wintrust.h"
 #include "wininet.h"
+#include "ncrypt.h"
 #endif
 
 #include "wine/debug.h"
@@ -610,8 +611,13 @@ static HRESULT signer_sign(DWORD flags, SIGNER_SUBJECT_INFO *subject, SIGNER_CER
         keyspec = provider->dwKeySpec;
         free_prov = TRUE;
     }
-    else if (!CryptAcquireCertificatePrivateKey(store->pSigningCert, 0, NULL, &prov, &keyspec, &free_prov))
+    else if (!CryptAcquireCertificatePrivateKey(store->pSigningCert, CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG, NULL, &prov,
+                                                &keyspec, &free_prov))
+    {
+        if (GetLastError() == CRYPT_E_NO_KEY_PROPERTY)
+            SetLastError(CRYPT_E_NO_PROVIDER);
         goto error;
+    }
 
     s.info.DigestAlgorithm.pszObjId = (char *)hash_oid;
     s.info.dwFlags = flags;
@@ -716,7 +722,8 @@ done:
         LocalFree(values[i].pbData);
     free(content);
     free((void *)inner_oid);
-    if (free_prov) CryptReleaseContext(prov, 0);
+    if (free_prov && keyspec == CERT_NCRYPT_KEY_SPEC) NCryptFreeObject(prov);
+    else if (free_prov) CryptReleaseContext(prov, 0);
     signer_close_subject(&s);
     return hr;
 }
