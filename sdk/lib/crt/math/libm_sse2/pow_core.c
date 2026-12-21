@@ -189,7 +189,7 @@ static double pow_shared_tail(double resH, double Amr, double rsub, double A, do
             *out_scale = 0;
             return 0.0;
         }
-        if (xv7 < b2d(M68800))                /* jb — below → zero */
+        if (xv7 <= b2d(M68800))               /* jbe — below-or-equal → zero (tie rounds to even zero) */
         {
             *out_path = 4;
             *out_scale = 0;
