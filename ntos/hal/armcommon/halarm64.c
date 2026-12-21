@@ -604,127 +604,6 @@ HalpArm64HasPciConfigSpaceBackend(VOID)
            HalpPciQueryRootBusRange(NULL, NULL);
 }
 
-static
-BOOLEAN
-HalpArm64AccessPciConfigByAddress(
-    _In_ BOOLEAN Write,
-    _In_ PHYSICAL_ADDRESS Address,
-    _Inout_updates_bytes_(Length) PVOID Buffer,
-    _In_ ULONG Length)
-{
-    PHYSICAL_ADDRESS PageBase;
-    PVOID Mapping;
-    ULONG PageOffset;
-    ULONG CurrentOffset;
-    ULONG Remaining;
-    PUCHAR ByteBuffer;
-
-    if (!Buffer || Length == 0)
-    {
-        return FALSE;
-    }
-
-    PageBase.QuadPart = Address.QuadPart & ~((ULONGLONG)PAGE_SIZE - 1);
-    PageOffset = (ULONG)(Address.QuadPart - PageBase.QuadPart);
-    if ((ULONGLONG)PageOffset + Length > PAGE_SIZE)
-    {
-        return FALSE;
-    }
-
-    Mapping = HalpArchMapConfigSpace(PageBase);
-    if (!Mapping)
-    {
-        return FALSE;
-    }
-
-    CurrentOffset = PageOffset;
-    Remaining = Length;
-    ByteBuffer = Buffer;
-
-    while (Remaining)
-    {
-        ULONG AlignedOffset;
-        ULONG ByteInDword;
-        ULONG TransferLength;
-        volatile ULONG *Register;
-        ULONG Dword;
-
-        AlignedOffset = CurrentOffset & ~3u;
-        ByteInDword = CurrentOffset & 3u;
-        TransferLength = 4 - ByteInDword;
-        if (TransferLength > Remaining)
-        {
-            TransferLength = Remaining;
-        }
-
-        Register = (volatile ULONG *)((PUCHAR)Mapping + AlignedOffset);
-
-        if (Write)
-        {
-            if ((TransferLength == sizeof(ULONG)) && (ByteInDword == 0))
-            {
-                RtlCopyMemory(&Dword, ByteBuffer, sizeof(ULONG));
-                WRITE_REGISTER_ULONG((PULONG)Register, Dword);
-            }
-            else
-            {
-                Dword = READ_REGISTER_ULONG((PULONG)Register);
-                RtlCopyMemory(((PUCHAR)&Dword) + ByteInDword,
-                              ByteBuffer,
-                              TransferLength);
-                WRITE_REGISTER_ULONG((PULONG)Register, Dword);
-            }
-        }
-        else
-        {
-            Dword = READ_REGISTER_ULONG((PULONG)Register);
-            RtlCopyMemory(ByteBuffer,
-                          ((PUCHAR)&Dword) + ByteInDword,
-                          TransferLength);
-        }
-
-        CurrentOffset += TransferLength;
-        ByteBuffer += TransferLength;
-        Remaining -= TransferLength;
-    }
-
-    HalpArchUnmapConfigSpace(Mapping);
-    return TRUE;
-}
-
-static
-BOOLEAN
-HalpArm64AccessPciRootConfigSpace(
-    _In_ BOOLEAN Write,
-    _In_ USHORT Segment,
-    _In_ ULONG BusNumber,
-    _In_ PCI_SLOT_NUMBER Slot,
-    _Inout_updates_bytes_(Length) PVOID Buffer,
-    _In_ ULONG Offset,
-    _In_ ULONG Length)
-{
-    ULONGLONG Base;
-    PHYSICAL_ADDRESS Address;
-
-    if (BusNumber > 0xFF ||
-        Offset >= 0x1000 ||
-        (ULONGLONG)Offset + Length > 0x1000)
-    {
-        return FALSE;
-    }
-
-    if (!HalpPciFindRoot(Segment, (UCHAR)BusNumber, NULL, &Base))
-        return FALSE;
-
-    Address.QuadPart = Base;
-    Address.QuadPart += ((ULONGLONG)BusNumber << 20);
-    Address.QuadPart += ((ULONGLONG)Slot.u.bits.DeviceNumber << 15);
-    Address.QuadPart += ((ULONGLONG)Slot.u.bits.FunctionNumber << 12);
-    Address.QuadPart += Offset;
-
-    return HalpArm64AccessPciConfigByAddress(Write, Address, Buffer, Length);
-}
-
 BOOLEAN
 NTAPI
 HalpArm64AccessPciConfigSpace(
@@ -750,17 +629,12 @@ HalpArm64AccessPciConfigSpace(
         return TRUE;
     }
 
-    /* Try _CBA-based config access (per-root-bridge ECAM base) */
-    if ((!HalpAcpiMcfgAllocations || !HalpAcpiMcfgAllocationCount) &&
-        HalpArm64AccessPciRootConfigSpace(Write,
-                                          Segment,
-                                          BusNumber,
-                                          Slot,
-                                          Buffer,
-                                          Offset,
-                                          Length))
+    if (!HalpAcpiMcfgAllocations || !HalpAcpiMcfgAllocationCount)
     {
-        return TRUE;
+        ULONGLONG Base;
+
+        if (BusNumber <= 255 && HalpPciFindRoot(Segment, (UCHAR)BusNumber, NULL, &Base))
+            return HalpPciAccessEcam(Write, Base, BusNumber, Slot, Buffer, Offset, Length);
     }
 
     /* Fall back to MCFG-based ECAM */

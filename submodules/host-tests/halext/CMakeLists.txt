@@ -108,6 +108,19 @@ function(hal_generic_test name)
     add_test(NAME halext.${name} COMMAND halext_${name})
 endfunction()
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/ecam_types.h SOURCE ${HAL_GENERIC}/pci/ecam.h
+    BLOCKS "#pragma pack(push, 1)" "#pragma pack(pop)"
+           "#define HALP_ACPI_MAX_MCFG_ALLOCATIONS" "#define HALP_ACPI_MAX_MCFG_ALLOCATIONS"
+           "#define HALP_ACPI_SEGMENT_ANY" "#define HALP_ACPI_SEGMENT_ANY"
+           "#define HALP_ACPI_ECAM_COVERAGE_USED" "#define HALP_ACPI_ECAM_COVERAGE_ZERO_LENGTH")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/ecam_code.h SOURCE ${HAL_GENERIC}/pci/ecam.c
+    FUNCTIONS HalpPciAccessEcam HalpAcpiAccessConfigEcam)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mcfg.h SOURCE ${HAL_GENERIC}/acpi/phase0.c
+    FUNCTIONS HalpInstallMcfg)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/dt_ecam.h SOURCE ${HALEXT_ARMCOMMON}/acpi/halacpi.c
+    FUNCTIONS HalpAcpiMcfgFromDeviceTree)
+hal_generic_test(ecam dt_ecam.h mcfg.h ecam_types.h ecam_code.h)
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_name_types.h SOURCE ${HAL_GENERIC}/pci/names.h
     BLOCKS "typedef struct _HALP_PCI_NAMES" "} HALP_PCI_NAMES;")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_names.h SOURCE ${HAL_GENERIC}/pci/names.c
@@ -119,6 +132,10 @@ hal_generic_test(firmware pci_name_types.h pci_names.h efi_call.h)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_memory.h SOURCE ${HAL_GENERIC}/memory.c
     FUNCTIONS HalpAllocPhysicalMemory)
 hal_generic_test(memory hal_memory.h)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_map.h SOURCE ${HAL_GENERIC}/pci/pciconfig.c
+    FROM "#define HALP_ECAM_BUS_SIZE")
+hal_generic_test(pci_map pci_map.h)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_cache.h SOURCE ${HAL_GENERIC}/acpi/tables.c
     FROM "C_ASSERT(sizeof(DESCRIPTION_HEADER)")
