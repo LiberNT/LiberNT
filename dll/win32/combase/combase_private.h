@@ -142,6 +142,7 @@ HRESULT rpc_create_clientchannel(const OXID *oxid, const IPID *ipid, const OXID_
 HRESULT rpc_create_serverchannel(DWORD dest_context, void *dest_context_data, IRpcChannelBuffer **chan);
 #ifdef __LIBERNT__
 extern DWORD com_default_imp_level;
+DWORD *rpc_client_imp_level(IRpcChannelBuffer *iface);
 #endif
 HRESULT rpc_register_interface(REFIID riid);
 void rpc_unregister_interface(REFIID riid);

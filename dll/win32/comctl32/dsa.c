@@ -299,6 +299,9 @@ INT WINAPI DSA_InsertItem (HDSA hdsa, INT nIndex, LPVOID pSrc)
 }
 
 
+#ifdef __LIBERNT__
+BOOL WINAPI DSA_DeleteItem (HDSA hdsa, INT nIndex)
+#else
 /**************************************************************************
  * DSA_DeleteItem [COMCTL32.326]
  *
@@ -313,16 +316,22 @@ INT WINAPI DSA_InsertItem (HDSA hdsa, INT nIndex, LPVOID pSrc)
  *     Failure: -1
  */
 INT WINAPI DSA_DeleteItem (HDSA hdsa, INT nIndex)
+#endif
 {
     LPVOID lpDest,lpSrc;
     INT  nSize;
 
     TRACE("(%p %d)\n", hdsa, nIndex);
 
+#ifdef __LIBERNT__
+    if (!hdsa || nIndex < 0 || nIndex >= hdsa->nItemCount)
+        return FALSE;
+#else
     if (!hdsa)
         return -1;
     if (nIndex < 0 || nIndex >= hdsa->nItemCount)
         return -1;
+#endif
 
     /* do we need to move ? */
     if (nIndex < hdsa->nItemCount - 1) {
@@ -341,14 +350,26 @@ INT WINAPI DSA_DeleteItem (HDSA hdsa, INT nIndex)
         nSize = hdsa->nItemSize * hdsa->nItemCount;
 
         lpDest = ReAlloc (hdsa->pData, nSize);
+#ifdef __LIBERNT__
+        if (lpDest)
+        {
+            hdsa->nMaxCount = hdsa->nItemCount;
+            hdsa->pData = lpDest;
+        }
+#else
         if (!lpDest)
             return -1;
 
         hdsa->nMaxCount = hdsa->nItemCount;
         hdsa->pData = lpDest;
+#endif
     }
 
+#ifdef __LIBERNT__
+    return TRUE;
+#else
     return nIndex;
+#endif
 }
 
 

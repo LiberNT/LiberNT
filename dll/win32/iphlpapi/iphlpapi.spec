@@ -296,3 +296,6 @@
 @ stub SetTcpEntryToStack
 @ stdcall SetUnicastIpAddressEntry( ptr )
 @ stdcall UnenableRouter( ptr ptr )
+@ stdcall FreeInterfaceDnsSettings( ptr )
+@ stdcall GetInterfaceDnsSettings( int128 ptr )
+@ stdcall SetInterfaceDnsSettings( int128 ptr )

@@ -7,11 +7,13 @@ extern void func_AddCommas(void);
 extern void func_AssocCreateElement(void);
 extern void func_AssocCreateForClasses(void);
 extern void func_DefaultProperties(void);
+extern void func_DriveRemovedNotify(void);
 extern void func_ILLoadFromStreamEx(void);
 extern void func_ItemPropertyStores(void);
 extern void func_KnownFolderName(void);
 extern void func_LegacyPrograms(void);
 extern void func_LocalizedName(void);
+extern void func_AssocFileMenu(void);
 extern void func_AssocUserChoice(void);
 extern void func_SHAssocEnumHandlers(void);
 extern void func_SHGetDriveMedia(void);
@@ -77,6 +79,7 @@ extern void func_ILIsEqual(void);
 extern void func_Int64ToString(void);
 extern void func_FolderViewClosing(void);
 extern void func_FolderViewDriveNotifications(void);
+extern void func_FolderViewDuplicateItems(void);
 extern void func_FolderViewResize(void);
 extern void func_FolderViewSelectItem(void);
 extern void func_IShellFolderViewCB(void);
@@ -102,6 +105,9 @@ extern void func_RegItemParse(void);
 extern void func_SHAppBarMessage(void);
 extern void func_SHChangeNotify(void);
 extern void func_SHChangeNotifyLocalized(void);
+extern void func_SHChangeNotifyBroker(void);
+extern void func_SHChangeNotifyReject(void);
+extern void func_SHChangeNotifyShortPath(void);
 extern void func_SHChangeNotifyWatch(void);
 extern void func_SHCreateDataObject(void);
 extern void func_SHCreateFileDataObject(void);
@@ -110,6 +116,7 @@ extern void func_SHDefExtractIcon(void);
 extern void func_SHEnumerateUnreadMailAccountsW(void);
 extern void func_SHEvaluateSystemCommandTemplate(void);
 extern void func_She(void);
+extern void func_ShellApplicationScript(void);
 extern void func_ShellExec_RunDLL(void);
 extern void func_ShellExecCmdLine(void);
 extern void func_ShellExecuteEx(void);
@@ -185,11 +192,13 @@ const struct test winetest_testlist[] =
     { "AssocCreateElement", func_AssocCreateElement },
     { "AssocCreateForClasses", func_AssocCreateForClasses },
     { "DefaultProperties", func_DefaultProperties },
+    { "DriveRemovedNotify", func_DriveRemovedNotify },
     { "ILLoadFromStreamEx", func_ILLoadFromStreamEx },
     { "ItemPropertyStores", func_ItemPropertyStores },
     { "KnownFolderName", func_KnownFolderName },
     { "LegacyPrograms", func_LegacyPrograms },
     { "LocalizedName", func_LocalizedName },
+    { "AssocFileMenu", func_AssocFileMenu },
     { "AssocUserChoice", func_AssocUserChoice },
     { "SHAssocEnumHandlers", func_SHAssocEnumHandlers },
     { "SHGetDriveMedia", func_SHGetDriveMedia },
@@ -255,6 +264,7 @@ const struct test winetest_testlist[] =
     { "Int64ToString", func_Int64ToString },
     { "FolderViewClosing", func_FolderViewClosing },
     { "FolderViewDriveNotifications", func_FolderViewDriveNotifications },
+    { "FolderViewDuplicateItems", func_FolderViewDuplicateItems },
     { "FolderViewResize", func_FolderViewResize },
     { "FolderViewSelectItem", func_FolderViewSelectItem },
     { "IShellFolderViewCB", func_IShellFolderViewCB },
@@ -280,6 +290,9 @@ const struct test winetest_testlist[] =
     { "SHAppBarMessage", func_SHAppBarMessage },
     { "SHChangeNotify", func_SHChangeNotify },
     { "SHChangeNotifyLocalized", func_SHChangeNotifyLocalized },
+    { "SHChangeNotifyBroker", func_SHChangeNotifyBroker },
+    { "SHChangeNotifyReject", func_SHChangeNotifyReject },
+    { "SHChangeNotifyShortPath", func_SHChangeNotifyShortPath },
     { "SHChangeNotifyWatch", func_SHChangeNotifyWatch },
     { "SHCreateDataObject", func_SHCreateDataObject },
     { "SHCreateFileDataObject", func_SHCreateFileDataObject },
@@ -288,6 +301,7 @@ const struct test winetest_testlist[] =
     { "SHEnumerateUnreadMailAccountsW", func_SHEnumerateUnreadMailAccountsW },
     { "SHEvaluateSystemCommandTemplate", func_SHEvaluateSystemCommandTemplate },
     { "She", func_She },
+    { "ShellApplicationScript", func_ShellApplicationScript },
     //{ "ShellExec_RunDLL", func_ShellExec_RunDLL }, Broke on Windows
     //{ "ShellExecCmdLine", func_ShellExecCmdLine }, Broke on Windows
     { "ShellExecuteEx", func_ShellExecuteEx }, // Mostly broken on Windows, only simple tests enabled

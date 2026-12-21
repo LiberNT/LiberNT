@@ -76,7 +76,9 @@ NTSTATUS GetHDACapabilities(PFDO_CONTEXT fdoCtx) {
 	SklHdAudBusPrint(DEBUG_LEVEL_INFO, DBG_INIT,
 		"chipset global capabilities = 0x%x\n", gcap);
 
+	UINT16 nsdo = (gcap >> 1) & 0x3;
 	fdoCtx->is64BitOK = !!(gcap & 0x1);
+	fdoCtx->isStripingSupported = nsdo == 0x1 || nsdo == 0x2;
 	SklHdAudBusPrint(DEBUG_LEVEL_INFO, DBG_INIT,
 		"64 bit OK? %d\n", fdoCtx->is64BitOK);
 

@@ -3,12 +3,12 @@ Signature = $Windows NT$
 ClassGUID = {00000000-0000-0000-0000-000000000000}
 
 [ShortcutFolders]
-ProgramShortcuts=2,
+ProgramShortcuts=23,
 AdminToolsShortcuts=47,
-AccessoriesShortcuts=2, %ACCESSORIES%
-SystemToolsShortcuts=2, %ACCESSORIES%\%SYSTOOLS%
-AccessibilityShortcuts=2, %ACCESSORIES%\%ACCESSIBILITY%
-CommunicationsShortcuts=2, %ACCESSORIES%\%COMMUNICATIONS%
+AccessoriesShortcuts=23, %ACCESSORIES%
+SystemToolsShortcuts=23, %ACCESSORIES%\%SYSTOOLS%
+AccessibilityShortcuts=23, %ACCESSORIES%\%ACCESSIBILITY%
+CommunicationsShortcuts=23, %ACCESSORIES%\%COMMUNICATIONS%
 QuickLaunchShortcuts=26, Microsoft\Internet Explorer\Quick Launch
 
 [ProgramShortcuts]

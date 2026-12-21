@@ -2,11 +2,13 @@
 add_subdirectory(load_notifications)
 add_subdirectory(empty_dll)
 add_subdirectory(ldrfwd)
+add_subdirectory(ldrinit)
 add_subdirectory(cwdchild)
 
 include_directories($<TARGET_FILE_DIR:load_notifications>)
 include_directories($<TARGET_FILE_DIR:empty_dll>)
 include_directories($<TARGET_FILE_DIR:ldrfwd_a>)
+include_directories($<TARGET_FILE_DIR:ldrinit_a>)
 include_directories(${REACTOS_SOURCE_DIR}/ntos/include)
 spec2def(ntdll_apitest.exe ntdll_apitest.spec)
 
@@ -91,10 +93,12 @@ list(APPEND SOURCE
     LdrEnumResources.c
     LdrFindResource_U.c
     LdrForwarderPath.c
+    LdrInitOrder.c
     LdrGetProcedureAddress.c
     LdrGetDllHandleByName.c
     LdrImageFileOptions.c
     LdrLoadDll.c
+    LdrLoadILonlyEntryPoint.c
     LdrLoadILonlyLegacyStamp.c
     LdrQueryProcessModuleInformation.c
     ResourceFile.c
@@ -326,6 +330,7 @@ list(APPEND SOURCE
     RtlUnicodeStringToAnsiString.c
     RtlUnicodeStringToCountedOemString.c
     RtlUnicodeToOemN.c
+    RtlIsTextUnicode.c
     RtlUpcaseUnicodeStringToCountedOemString.c
     RtlValidateUnicodeString.c
     RtlWaitOnAddress.c
@@ -341,6 +346,7 @@ list(APPEND SOURCE
     SystemInfo.c
     SystemProcessProtection.c
     SystemProcessExtension.c
+    SystemProcessNames.c
     SystemTimeAtBoot.c
     Timer.c
     UserHiveLinks.c
@@ -386,6 +392,7 @@ list(APPEND PCH_SKIP_SOURCE
 add_rc_deps(testdata.rc ${CMAKE_CURRENT_BINARY_DIR}/load_notifications/load_notifications.dll)
 add_rc_deps(testdata.rc ${CMAKE_CURRENT_BINARY_DIR}/empty_dll/empty_dll.dll)
 add_rc_deps(testdata.rc ${CMAKE_CURRENT_BINARY_DIR}/ldrfwd/ldrfwd_a.dll ${CMAKE_CURRENT_BINARY_DIR}/ldrfwd/ldrfwd_b.dll ${CMAKE_CURRENT_BINARY_DIR}/ldrfwd/ldrfwd_c.dll)
+add_rc_deps(testdata.rc ${CMAKE_CURRENT_BINARY_DIR}/ldrinit/ldrinit_a.dll ${CMAKE_CURRENT_BINARY_DIR}/ldrinit/ldrinit_x.dll ${CMAKE_CURRENT_BINARY_DIR}/ldrinit/ldrinit_b.dll ${CMAKE_CURRENT_BINARY_DIR}/ldrinit/ldrinit_c.dll ${CMAKE_CURRENT_BINARY_DIR}/ldrinit/ldrinit_exe.exe)
 
 add_executable(ntdll_apitest
     ${SOURCE}
@@ -403,7 +410,7 @@ target_link_libraries(ntdll_apitest ntdll_crt_test_lib rtl_test_lib wine uuid ${
 set_module_type(ntdll_apitest win32cui)
 add_importlibs(ntdll_apitest msvcrt advapi32 kernel32 ntdll)
 add_pch(ntdll_apitest precomp.h "${PCH_SKIP_SOURCE}")
-add_dependencies(ntdll_apitest load_notifications empty_dll ldrfwd_a ldrfwd_b ldrfwd_c)
+add_dependencies(ntdll_apitest load_notifications empty_dll ldrfwd_a ldrfwd_b ldrfwd_c ldrinit_a ldrinit_x ldrinit_b ldrinit_c ldrinit_exe)
 
 add_rostests_file(TARGET ntdll_apitest)
 add_rostests_file(TARGET ntdll_apitest SUBDIR testdata)

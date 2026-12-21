@@ -75,6 +75,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,colorcnv.dll,1
 11,,mp3dmod.dll,1
 11,,msvproc.dll,1
+11,,mfaacenc.dll,1
 11,,mmdevapi.dll,1
 11,,audioses.dll,1
 11,,mscat32.dll,1
@@ -158,6 +159,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,colorcnv.dll,1
 11,,mp3dmod.dll,1
 11,,msvproc.dll,1
+11,,mfaacenc.dll,1
 11,,mfmediaengine.dll,1
 11,,mfmp4srcsnk.dll,1
 11,,mfplay.dll,1
@@ -167,6 +169,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,audioses.dll,1
 11,,mscat32.dll,1
 11,,mscoree.dll,1
+11,,msado15.dll,1
 11,,msdaps.dll,1
 11,,msctf.dll,1
 11,,mshtml.dll,3
@@ -270,6 +273,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,colorcnv.dll,1
 11,,mp3dmod.dll,1
 11,,msvproc.dll,1
+11,,mfaacenc.dll,1
 11,,mmdevapi.dll,1
 11,,audioses.dll,1
 11,,mscat32.dll,1
@@ -308,6 +312,7 @@ windows.devices.bluetooth.dll
 windows.devices.enumeration.dll
 windows.devices.radios.dll
 windows.devices.usb.dll
+windows.energy.dll
 windows.gaming.input.dll
 windows.gaming.ui.gamebar.dll
 windows.globalization.dll

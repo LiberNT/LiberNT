@@ -128,11 +128,17 @@ D3D12_FENCE_FLAGS STDMETHODCALLTYPE Native12Fence::GetCreationFlags()
 
 UINT64 STDMETHODCALLTYPE Native12Fence::GetCompletedValue()
 {
+    if (d3d12_runtime_device_removed(&device->validation)) return ~0ull;
     return *value;
 }
 
 HRESULT STDMETHODCALLTYPE Native12Fence::SetEventOnCompletion(UINT64 fence_value, HANDLE event)
 {
+    if (d3d12_runtime_device_removed(&device->validation))
+    {
+        if (event) SetEvent(event);
+        return S_OK;
+    }
     if (!device->kernel_callbacks.pfnWaitForSynchronizationObjectFromCpuCb) return E_NOINTERFACE;
     D3DDDICB_WAITFORSYNCHRONIZATIONOBJECTFROMCPU wait = {};
     wait.ObjectCount = 1;
@@ -431,10 +437,10 @@ HRESULT STDMETHODCALLTYPE Native12CommandQueue::Signal(ID3D12Fence *fence, UINT6
     Native12Fence *native = static_cast<Native12Fence *>(fence);
     /* TODO: linked adapters also call pfnSignalFence, masked by pfnGetImplicitPhysicalAdapterMask */
     AcquireSRWLockExclusive(&submit_lock);
-    if (FAILED(device->removed_reason))
+    if (d3d12_runtime_device_removed(&device->validation))
     {
         ReleaseSRWLockExclusive(&submit_lock);
-        return device->removed_reason;
+        return S_OK;
     }
 
     HANDLE targets[D3DDDI_MAX_BROADCAST_CONTEXT];
@@ -465,10 +471,10 @@ HRESULT STDMETHODCALLTYPE Native12CommandQueue::Wait(ID3D12Fence *fence, UINT64 
     Native12Fence *native = static_cast<Native12Fence *>(fence);
     /* TODO: linked adapters also call pfnWaitForFence, masked by pfnGetImplicitPhysicalAdapterMask */
     AcquireSRWLockExclusive(&submit_lock);
-    if (FAILED(device->removed_reason))
+    if (d3d12_runtime_device_removed(&device->validation))
     {
         ReleaseSRWLockExclusive(&submit_lock);
-        return device->removed_reason;
+        return S_OK;
     }
 
     HANDLE targets[D3DDDI_MAX_BROADCAST_CONTEXT];
@@ -643,6 +649,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateFence(UINT64 initial_value, D3D1
         return E_INVALIDARG;
     if (!out) return S_FALSE;
     *out = NULL;
+    if (d3d12_runtime_device_removed(&validation)) return DXGI_ERROR_DEVICE_REMOVED;
     Native12Fence *fence = new Native12Fence(this);
     if (!fence) return E_OUTOFMEMORY;
     HRESULT hr = fence->Initialize(initial_value, flags);

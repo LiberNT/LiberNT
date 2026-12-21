@@ -5114,6 +5114,7 @@ USBH_PdoSetCapabilities(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension)
     PortExtension->Capabilities.Version = 1;
 
     PortExtension->Capabilities.Removable = 1;
+    PortExtension->Capabilities.SurpriseRemovalOK = 1;
     PortExtension->Capabilities.Address = PortExtension->PortNumber;
 
     if (PortExtension->SerialNumber)

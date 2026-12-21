@@ -9,10 +9,22 @@
  #include "ntfspch.h"
 #include "expandcore.h"
 
+#ifndef FSCTL_GET_EXTERNAL_BACKING
+#define FSCTL_GET_EXTERNAL_BACKING \
+    CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 196, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#endif
 #ifndef FSCTL_DELETE_EXTERNAL_BACKING
 #define FSCTL_DELETE_EXTERNAL_BACKING \
     CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 197, METHOD_BUFFERED, FILE_SPECIAL_ACCESS)
 #endif
+
+typedef struct _NTFS_FILE_EXTERNAL_BACKING
+{
+    WOF_EXTERNAL_INFO Wof;
+    FILE_PROVIDER_EXTERNAL_INFO_V1 File;
+} NTFS_FILE_EXTERNAL_BACKING, *PNTFS_FILE_EXTERNAL_BACKING;
+
+C_ASSERT(sizeof(NTFS_FILE_EXTERNAL_BACKING) == 20);
 
  static
  BOOLEAN
@@ -83,6 +95,86 @@ NtfsGetReparsePoint(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         Irp->IoStatus.Information = BufferLength;
     }
     return Status;
+}
+
+static
+NTSTATUS
+NtfsGetExternalBacking(_In_ PDEVICE_OBJECT VolumeDeviceObject,
+                       _Inout_ PIRP Irp,
+                       _In_ PIO_STACK_LOCATION IrpSp)
+{
+    UCHAR Reparse[128];
+    PREPARSE_DATA_BUFFER ReparseHeader = (PREPARSE_DATA_BUFFER)Reparse;
+    PWOF_EXTERNAL_INFO Wof;
+    PFILE_PROVIDER_EXTERNAL_INFO_V0 FileInfo;
+    PNTFS_FILE_EXTERNAL_BACKING Output;
+    PFileContextBlock FileCB;
+    PVolumeContextBlock VolCB;
+    ULONG ReparseLength = sizeof(Reparse);
+    ULONG DataOffset = FIELD_OFFSET(REPARSE_DATA_BUFFER, GenericReparseBuffer);
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Irp->IoStatus.Information = 0;
+    if (!IrpSp->FileObject ||
+        !IrpSp->FileObject->FsContext)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    FileCB = NtfsGetFileContext(IrpSp->FileObject);
+    VolCB = (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
+    if (!FileCB || !FileCB->FileRec || !VolCB || !VolCB->DiskVolume)
+        return STATUS_INVALID_PARAMETER;
+
+    KeEnterCriticalRegion();
+    ExAcquireResourceSharedLite(NtfsGetMainResource(FileCB), TRUE);
+    NtfsAcquireMetadata(VolCB);
+    Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+    if (NT_SUCCESS(Status))
+    {
+        Status = NtfsFileRecordIsWofBacked(FileCB->FileRec)
+            ? NtfsFileRecordReadReparsePoint(FileCB->FileRec,
+                                             Reparse,
+                                             &ReparseLength)
+            : STATUS_OBJECT_NOT_EXTERNALLY_BACKED;
+    }
+    NtfsReleaseMetadata(VolCB);
+    ExReleaseResourceLite(NtfsGetMainResource(FileCB));
+    KeLeaveCriticalRegion();
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    ASSERT(ReparseLength <= sizeof(Reparse));
+    ASSERT(ReparseLength >= DataOffset);
+    ASSERT(ReparseHeader->ReparseTag == IO_REPARSE_TAG_WOF);
+    if (ReparseLength < DataOffset + sizeof(*Wof))
+        return STATUS_IO_REPARSE_DATA_INVALID;
+
+    Wof = (PWOF_EXTERNAL_INFO)(Reparse + DataOffset);
+    if (Wof->Provider != WOF_PROVIDER_FILE)
+    {
+        /* TODO: return WIM_PROVIDER_EXTERNAL_INFO for files the WIM provider backs */
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+    if (ReparseLength != DataOffset + sizeof(*Wof) + sizeof(*FileInfo))
+        return STATUS_IO_REPARSE_DATA_INVALID;
+
+    if (IrpSp->Parameters.FileSystemControl.OutputBufferLength < sizeof(*Output) ||
+        !Irp->AssociatedIrp.SystemBuffer)
+    {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+
+    FileInfo = (PFILE_PROVIDER_EXTERNAL_INFO_V0)(Wof + 1);
+    Output = (PNTFS_FILE_EXTERNAL_BACKING)Irp->AssociatedIrp.SystemBuffer;
+    Output->Wof = *Wof;
+    Output->File.Version = FileInfo->Version;
+    Output->File.Algorithm = FileInfo->Algorithm;
+    Output->File.Flags = 0;
+    Irp->IoStatus.Information = sizeof(*Output);
+    return STATUS_SUCCESS;
 }
 
 static
@@ -373,6 +465,7 @@ NtfsGetObjectId(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     ObjectIdEx VolumeObjectId;
     GUID Empty = { 0 };
     NTSTATUS Status;
+    BOOLEAN Changed = FALSE;
 
     Status = NtfsReferenceObjectIdFile(VolumeDeviceObject, IrpSp, &FileCB, &VolCB);
     if (!NT_SUCCESS(Status))
@@ -396,6 +489,7 @@ NtfsGetObjectId(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         Status = NtfsVolumeIsReadOnly(VolCB->DiskVolume)
             ? STATUS_MEDIA_WRITE_PROTECTED
             : NtfsCreateObjectId(VolCB, FileCB, &ObjectId);
+        Changed = NT_SUCCESS(Status);
     }
     else if (Create && NT_SUCCESS(Status) &&
              RtlEqualMemory(&ObjectId.BirthVolId, &Empty, sizeof(Empty)) &&
@@ -413,6 +507,7 @@ NtfsGetObjectId(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             ObjectId.BirthObjId = ObjectId.ObjectId;
             ObjectId.DomainId = Empty;
             Status = NtfsFileRecordSetObjectIdExtended(FileCB->FileRec, (const UCHAR*)&ObjectId.BirthVolId);
+            Changed = NT_SUCCESS(Status);
         }
     }
     NtfsReleaseMetadata(VolCB);
@@ -420,8 +515,10 @@ NtfsGetObjectId(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     KeLeaveCriticalRegion();
     if (!NT_SUCCESS(Status))
         return Status;
+    if (Changed)
+        NtfsUsnPostChange(VolCB, FileCB, USN_REASON_OBJECT_ID_CHANGE, NULL);
 
-    /* TODO: no USN record or \$Extend\$ObjId change notification is posted for a new object identifier */
+    /* TODO: no \$Extend\$ObjId change notification is posted for a new object identifier */
     RtlCopyMemory(Irp->AssociatedIrp.SystemBuffer, &ObjectId, sizeof(FILE_OBJECTID_BUFFER));
     Irp->IoStatus.Information = sizeof(FILE_OBJECTID_BUFFER);
     return STATUS_SUCCESS;
@@ -1861,6 +1958,8 @@ NtfsDismountVolume(
     WriteBooleanRelease(&VolCB->Dismounting, FALSE);
     ExReleaseFastMutex(&VolCB->VolumeStateMutex);
 
+    if (NT_SUCCESS(Status))
+        NtfsUsnDismountVolume(VolCB);
     if (!NT_SUCCESS(Status))
     {
         FsRtlNotifyVolumeEvent(
@@ -2487,6 +2586,38 @@ NtfsOplockRequest(
     return Status;
 }
 
+static
+VOID
+NtfsPostFsctlUsnChange(_In_ PDEVICE_OBJECT VolumeDeviceObject,
+                       _In_ PIO_STACK_LOCATION IrpSp)
+{
+    PFileContextBlock FileCB = NtfsGetFileContext(IrpSp->FileObject);
+    ULONG Reason;
+
+    switch (IrpSp->Parameters.FileSystemControl.FsControlCode)
+    {
+        case FSCTL_SET_REPARSE_POINT:
+        case FSCTL_DELETE_REPARSE_POINT:
+            Reason = USN_REASON_REPARSE_POINT_CHANGE;
+            break;
+        case FSCTL_SET_OBJECT_ID:
+        case FSCTL_SET_OBJECT_ID_EXTENDED:
+        case FSCTL_DELETE_OBJECT_ID:
+            Reason = USN_REASON_OBJECT_ID_CHANGE;
+            break;
+        case FSCTL_SET_COMPRESSION:
+            Reason = USN_REASON_COMPRESSION_CHANGE;
+            break;
+        case FSCTL_SET_SPARSE:
+            Reason = USN_REASON_BASIC_INFO_CHANGE;
+            break;
+        default:
+            return;
+    }
+    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject && FileCB)
+        NtfsUsnPostChange((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension, FileCB, Reason, NULL);
+}
+
 /* INCOMPLETE */
 _Function_class_(IRP_MJ_FILE_SYSTEM_CONTROL)
 _Function_class_(DRIVER_DISPATCH)
@@ -2592,6 +2723,14 @@ NtfsFsdFileSystemControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                         Irp->IoStatus.Status =
                             NtfsUpdateObjectId(VolumeDeviceObject, Irp, IrpSp,
                                                IrpSp->Parameters.FileSystemControl.FsControlCode);
+                        break;
+
+                    case FSCTL_GET_EXTERNAL_BACKING:
+                        Irp->IoStatus.Status =
+                            NtfsGetExternalBacking(
+                                VolumeDeviceObject,
+                                Irp,
+                                IrpSp);
                         break;
 
                     case FSCTL_DELETE_EXTERNAL_BACKING:
@@ -2720,6 +2859,18 @@ NtfsFsdFileSystemControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                                 IrpSp);
                         break;
 
+                    case FSCTL_QUERY_USN_JOURNAL:
+                    case FSCTL_CREATE_USN_JOURNAL:
+                    case FSCTL_DELETE_USN_JOURNAL:
+                    case FSCTL_READ_USN_JOURNAL:
+                    case FSCTL_ENUM_USN_DATA:
+                    case FSCTL_READ_FILE_USN_DATA:
+                    case FSCTL_WRITE_USN_CLOSE_RECORD:
+                        Status = NtfsUsnFileSystemControl(VolumeDeviceObject, Irp);
+                        if (TopLevel) { IoSetTopLevelIrp(NULL); }
+                        FsRtlExitFileSystem();
+                        return Status;
+
                     case FSCTL_REQUEST_OPLOCK_LEVEL_1:
                     case FSCTL_REQUEST_OPLOCK_LEVEL_2:
                     case FSCTL_REQUEST_BATCH_OPLOCK:
@@ -2739,6 +2890,8 @@ NtfsFsdFileSystemControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                         break;
                 }
                 Status = Irp->IoStatus.Status;
+                if (NT_SUCCESS(Status))
+                    NtfsPostFsctlUsnChange(VolumeDeviceObject, IrpSp);
                 break;
 
             case IRP_MN_MOUNT_VOLUME:

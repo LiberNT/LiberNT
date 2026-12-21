@@ -77,6 +77,7 @@ list(APPEND SOURCE
     heapuser.c
     image.c
     interlck.c
+    istextunicode.c
     largeint.c
     locale.c
     luid.c
