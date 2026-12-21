@@ -246,6 +246,62 @@ CheckMode(IDispatch *Connection)
     }
 }
 
+static void
+CheckString(IDispatch *Connection, PWSTR Name, PCWSTR ExpectedText, HRESULT Expected)
+{
+    DISPPARAMS Params = {0};
+    EXCEPINFO Exception = {0};
+    DISPID Id;
+    VARIANT Value;
+    HRESULT hr;
+
+    hr = IDispatch_GetIDsOfNames(Connection, &IID_NULL, &Name, 1, LOCALE_USER_DEFAULT, &Id);
+    ok(hr == S_OK, "Lookup of %s returned %#lx\n", wine_dbgstr_w(Name), hr);
+    if (FAILED(hr))
+        return;
+
+    VariantInit(&Value);
+    hr = IDispatch_Invoke(Connection, Id, &IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_PROPERTYGET, &Params, &Value, &Exception, NULL);
+    CheckPropertyResult(Name, hr, Expected, &Exception);
+    if (SUCCEEDED(hr) && ExpectedText)
+    {
+        ok(V_VT(&Value) == VT_BSTR, "%s has type %u\n", wine_dbgstr_w(Name), V_VT(&Value));
+        if (V_VT(&Value) == VT_BSTR)
+            ok(V_BSTR(&Value) && !wcscmp(V_BSTR(&Value), ExpectedText), "%s is %s, expected %s\n",
+               wine_dbgstr_w(Name), wine_dbgstr_w(V_BSTR(&Value)), wine_dbgstr_w(ExpectedText));
+    }
+    VariantClear(&Value);
+}
+
+static void
+SetString(IDispatch *Connection, PWSTR Name, PCWSTR Text, HRESULT Expected)
+{
+    VARIANT Value;
+
+    VariantInit(&Value);
+    V_VT(&Value) = VT_BSTR;
+    V_BSTR(&Value) = SysAllocString(Text);
+    if (Text && !V_BSTR(&Value))
+    {
+        ok(0, "Cannot allocate test string\n");
+        return;
+    }
+    SetProperty(Connection, Name, &Value, Expected);
+    VariantClear(&Value);
+}
+
+static void
+CheckProvider(IDispatch *Connection)
+{
+    CheckString(Connection, L"Provider", L"MSDASQL", S_OK);
+    SetString(Connection, L"Provider", L"MSDASQL.1", S_OK);
+    CheckString(Connection, L"Provider", L"MSDASQL.1", S_OK);
+    SetString(Connection, L"Provider", L"", ADO_E_INVALID_ARGUMENT);
+    CheckString(Connection, L"Provider", L"MSDASQL.1", S_OK);
+    SetString(Connection, L"Provider", NULL, ADO_E_INVALID_ARGUMENT);
+    CheckString(Connection, L"Provider", L"MSDASQL.1", S_OK);
+}
+
 START_TEST(ConnectionConfiguration)
 {
     IDispatch *Connection = NULL, *Other = NULL;
@@ -261,6 +317,7 @@ START_TEST(ConnectionConfiguration)
     if (Connection)
     {
         CheckTimeouts(Connection);
+        CheckProvider(Connection);
         CheckMode(Connection);
         CheckCursorLocation(Connection);
         IDispatch_Release(Connection);
@@ -274,6 +331,7 @@ START_TEST(ConnectionConfiguration)
         CheckLong(Other, L"ConnectionTimeout", 15);
         CheckLong(Other, L"CursorLocation", 2);
         CheckLong(Other, L"Mode", 0);
+        CheckString(Other, L"Provider", L"MSDASQL", S_OK);
         IDispatch_Release(Other);
     }
     CoUninitialize();

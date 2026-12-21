@@ -601,7 +601,7 @@ static HRESULT WINAPI connection_put_Provider( _Connection *iface, BSTR str )
 
     TRACE( "%p, %s\n", iface, debugstr_w(str) );
 
-    if (!str) return MAKE_ADO_HRESULT(adErrInvalidArgument);
+    if (!str || !*str) return MAKE_ADO_HRESULT( adErrInvalidArgument );
 
     if (!(provider = wcsdup( str ))) return E_OUTOFMEMORY;
     free( connection->provider );
