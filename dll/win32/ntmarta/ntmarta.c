@@ -940,15 +940,172 @@ AccpQueryFileSecurity(HANDLE Handle,
     return Status;
 }
 
+static BOOLEAN
+AccpIsSameAce(PACE_HEADER First, PACE_HEADER Second)
+{
+    return First->AceType == Second->AceType &&
+           ((First->AceFlags ^ Second->AceFlags) & ~INHERITED_ACE) == 0 &&
+           First->AceSize == Second->AceSize &&
+           !memcmp(First + 1, Second + 1, First->AceSize - sizeof(*First));
+}
+
+static BOOLEAN
+AccpHoldsAce(PACL Acl, PACE_HEADER Ace)
+{
+    PACE_HEADER Other;
+    ULONG Index;
+
+    for (Index = 0; Index < Acl->AceCount; ++Index)
+    {
+        if (NT_SUCCESS(RtlGetAce(Acl, Index, (PVOID *)&Other)) && AccpIsSameAce(Other, Ace))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOLEAN
+AccpHoldsInheritedAce(PACL Acl)
+{
+    PACE_HEADER Ace;
+    ULONG Index;
+
+    for (Index = 0; Index < Acl->AceCount; ++Index)
+    {
+        if (NT_SUCCESS(RtlGetAce(Acl, Index, (PVOID *)&Ace)) && (Ace->AceFlags & INHERITED_ACE))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOLEAN
+AccpChangesOrder(PACL Acl, PACL Expected)
+{
+    BOOLEAN Allowed = FALSE, InheritedDenied = FALSE, Inherited;
+    ACCESS_MODE Mode;
+    PACE_HEADER Ace;
+    ULONG Index;
+
+    for (Index = 0; Index < Acl->AceCount; ++Index)
+    {
+        if (!NT_SUCCESS(RtlGetAce(Acl, Index, (PVOID *)&Ace)))
+            continue;
+        Mode = AccpGetAceAccessMode(Ace);
+        Inherited = AccpHoldsAce(Expected, Ace);
+        if (Mode == DENY_ACCESS)
+        {
+            if (Allowed)
+                return TRUE;
+            InheritedDenied |= Inherited;
+        }
+        else if (Mode == GRANT_ACCESS)
+        {
+            if (InheritedDenied && !Inherited)
+                return TRUE;
+            Allowed = TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static NTSTATUS
+AccpRemoveCoveredAces(PACL Acl)
+{
+    const ULONG Fixed = FIELD_OFFSET(ACCESS_ALLOWED_ACE, SidStart);
+    PACCESS_ALLOWED_ACE Ace, Other;
+    ULONG Index, Earlier;
+    BOOLEAN Effective;
+    UCHAR Propagated;
+    NTSTATUS Status;
+
+    for (Index = 0; Index < Acl->AceCount;)
+    {
+        Status = RtlGetAce(Acl, Index, (PVOID *)&Ace);
+        if (!NT_SUCCESS(Status)) return Status;
+        ASSERT(Ace->Header.AceSize >= Fixed);
+        Effective = !(Ace->Header.AceFlags & INHERIT_ONLY_ACE);
+        Propagated = Ace->Header.AceFlags & (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE);
+        for (Earlier = 0; Earlier < Index; ++Earlier)
+        {
+            Status = RtlGetAce(Acl, Earlier, (PVOID *)&Other);
+            if (!NT_SUCCESS(Status)) return Status;
+            if (Other->Header.AceType != Ace->Header.AceType ||
+                Other->Header.AceSize != Ace->Header.AceSize ||
+                (Ace->Mask & ~Other->Mask) ||
+                memcmp(&Other->SidStart, &Ace->SidStart, Ace->Header.AceSize - Fixed)) continue;
+            if (!(Other->Header.AceFlags & INHERIT_ONLY_ACE)) Effective = FALSE;
+            if (!(Other->Header.AceFlags & NO_PROPAGATE_INHERIT_ACE) ||
+                (Ace->Header.AceFlags & NO_PROPAGATE_INHERIT_ACE))
+                Propagated &= ~Other->Header.AceFlags;
+        }
+        if (!Effective && !Propagated)
+        {
+            Status = RtlDeleteAce(Acl, Index);
+            if (!NT_SUCCESS(Status)) return Status;
+            continue;
+        }
+        if (!Effective) Ace->Header.AceFlags |= INHERIT_ONLY_ACE;
+        ++Index;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+AccpMarkInheritedAces(PACL Acl, PACL Expected, PACL *Marked, PBOOLEAN Protected)
+{
+    PACE_HEADER Ace;
+    ULONG Index, Pass;
+    NTSTATUS Status;
+    PACL Result;
+
+    *Marked = NULL;
+    Status = AccpRemoveCoveredAces(Expected);
+    if (!NT_SUCCESS(Status)) return Status;
+    *Protected = AccpChangesOrder(Acl, Expected);
+    for (Index = 0; Index < Expected->AceCount && !*Protected; ++Index)
+    {
+        Status = RtlGetAce(Expected, Index, (PVOID *)&Ace);
+        if (!NT_SUCCESS(Status)) return Status;
+        *Protected = !AccpHoldsAce(Acl, Ace);
+    }
+    if (*Protected) return STATUS_SUCCESS;
+
+    Result = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Acl->AclSize);
+    if (!Result) return STATUS_INSUFFICIENT_RESOURCES;
+    Status = RtlCreateAcl(Result, Acl->AclSize, Acl->AclRevision);
+    for (Pass = 0; Pass < 2 && NT_SUCCESS(Status); ++Pass)
+    {
+        for (Index = 0; Index < Acl->AceCount && NT_SUCCESS(Status); ++Index)
+        {
+            Status = RtlGetAce(Acl, Index, (PVOID *)&Ace);
+            if (!NT_SUCCESS(Status)) break;
+            ASSERT(!(Ace->AceFlags & INHERITED_ACE));
+            if (AccpHoldsAce(Expected, Ace) != (Pass != 0)) continue;
+            if (Pass && AccpHoldsAce(Result, Ace)) continue;
+            Status = RtlAddAce(Result, Acl->AclRevision, MAXULONG, Ace, Ace->AceSize);
+            if (!NT_SUCCESS(Status) || !Pass) continue;
+            Status = RtlGetAce(Result, Result->AceCount - 1, (PVOID *)&Ace);
+            if (NT_SUCCESS(Status)) Ace->AceFlags |= INHERITED_ACE;
+        }
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        HeapFree(GetProcessHeap(), 0, Result);
+        return Status;
+    }
+    ASSERT(Result->AceCount <= Acl->AceCount);
+    *Marked = Result;
+    return STATUS_SUCCESS;
+}
+
 static DWORD
 AccpProjectFileSecurity(HANDLE Handle, PSECURITY_DESCRIPTOR *Descriptor)
 {
     GENERIC_MAPPING Mapping = {FILE_GENERIC_READ, FILE_GENERIC_WRITE,
                                FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
-    PSECURITY_DESCRIPTOR Parent = NULL, Converted = NULL, Published = NULL;
+    PSECURITY_DESCRIPTOR Parent = NULL, Inherited = NULL, Published = NULL;
     POBJECT_NAME_INFORMATION Name = NULL;
-    SECURITY_DESCRIPTOR Input, Result;
-    SECURITY_DESCRIPTOR_CONTROL Control, ConvertedControl;
+    SECURITY_DESCRIPTOR Creator, Result;
+    SECURITY_DESCRIPTOR_CONTROL Control;
     FILE_BASIC_INFORMATION Basic;
     struct
     {
@@ -959,8 +1116,8 @@ AccpProjectFileSecurity(HANDLE Handle, PSECURITY_DESCRIPTOR *Descriptor)
     OBJECT_ATTRIBUTES Attributes;
     UNICODE_STRING ParentName;
     HANDLE ParentHandle = NULL;
-    PACL Dacl;
-    BOOLEAN Present, Defaulted;
+    PACL Dacl, Expected, Marked = NULL;
+    BOOLEAN Present, Defaulted, Protected;
     ULONG Length, Capacity = 0, Revision, Attempt, Index;
     NTSTATUS Status;
     DWORD Ret = ERROR_SUCCESS;
@@ -971,7 +1128,7 @@ AccpProjectFileSecurity(HANDLE Handle, PSECURITY_DESCRIPTOR *Descriptor)
         return ERROR_SUCCESS;
     Status = RtlGetDaclSecurityDescriptor(*Descriptor, &Present, &Dacl, &Defaulted);
     if (!NT_SUCCESS(Status)) return RtlNtStatusToDosError(Status);
-    if (!Present || !Dacl) return ERROR_SUCCESS;
+    if (!Present || !Dacl || AccpHoldsInheritedAce(Dacl)) return ERROR_SUCCESS;
 
     Status = NtQueryInformationFile(Handle, &IoStatus, &Basic,
                                     sizeof(Basic), FileBasicInformation);
@@ -1039,26 +1196,25 @@ AccpProjectFileSecurity(HANDLE Handle, PSECURITY_DESCRIPTOR *Descriptor)
     if (!NT_SUCCESS(Status)) goto Failed;
     Status = RtlGetSaclSecurityDescriptor(*Descriptor, &Present, &Result.Sacl, &Defaulted);
     if (!NT_SUCCESS(Status)) goto Failed;
-    Result.Dacl = Dacl;
-    Input = Result;
-    Input.Sacl = NULL;
-    Input.Control &= ~(SE_SACL_PRESENT | SE_SACL_DEFAULTED | SE_SACL_AUTO_INHERIT_REQ |
-                       SE_SACL_AUTO_INHERITED);
-    Input.Control |= SE_SACL_PROTECTED;
-    if (!ConvertToAutoInheritPrivateObjectSecurity(Parent, &Input, &Converted, NULL,
-            !!(Basic.FileAttributes & FILE_ATTRIBUTE_DIRECTORY), &Mapping))
-    {
-        Ret = GetLastError();
-        if (Ret == ERROR_CALL_NOT_IMPLEMENTED || Ret == ERROR_NOT_SUPPORTED)
-            Ret = ERROR_SUCCESS;
-        goto Cleanup;
-    }
-    Status = RtlGetControlSecurityDescriptor(Converted, &ConvertedControl, &Revision);
+    RtlCreateSecurityDescriptor(&Creator, SECURITY_DESCRIPTOR_REVISION);
+    Creator.Owner = Result.Owner;
+    Creator.Group = Result.Group;
+    Creator.Control |= SE_SACL_PRESENT | SE_SACL_PROTECTED;
+    Status = RtlNewSecurityObjectEx(Parent, &Creator, &Inherited, NULL,
+                                    !!(Basic.FileAttributes & FILE_ATTRIBUTE_DIRECTORY),
+                                    SEF_DACL_AUTO_INHERIT | SEF_AVOID_OWNER_CHECK |
+                                    SEF_AVOID_PRIVILEGE_CHECK | SEF_AVOID_OWNER_RESTRICTION,
+                                    NULL, &Mapping);
+    if (Status == STATUS_NOT_IMPLEMENTED) goto Cleanup;
     if (!NT_SUCCESS(Status)) goto Failed;
-    Status = RtlGetDaclSecurityDescriptor(Converted, &Present, &Result.Dacl, &Defaulted);
+    Status = RtlGetDaclSecurityDescriptor(Inherited, &Present, &Expected, &Defaulted);
     if (!NT_SUCCESS(Status)) goto Failed;
-    Result.Control = (Result.Control & ~SE_DACL_PROTECTED) |
-                     (ConvertedControl & SE_DACL_PROTECTED);
+    if (!Present || !Expected) goto Cleanup;
+    Status = AccpMarkInheritedAces(Dacl, Expected, &Marked, &Protected);
+    if (!NT_SUCCESS(Status)) goto Failed;
+    ASSERT(Protected == (Marked == NULL));
+    Result.Dacl = Protected ? Dacl : Marked;
+    if (Protected) Result.Control |= SE_DACL_PROTECTED;
     Length = 0;
     Status = RtlAbsoluteToSelfRelativeSD(&Result, NULL, &Length);
     if (Status != STATUS_BUFFER_TOO_SMALL) goto Failed;
@@ -1079,11 +1235,55 @@ Failed:
     Ret = RtlNtStatusToDosError(Status);
 Cleanup:
     if (Published) LocalFree(Published);
-    if (Converted) DestroyPrivateObjectSecurity(&Converted);
+    if (Inherited) RtlDeleteSecurityObject(&Inherited);
     if (ParentHandle) NtClose(ParentHandle);
+    HeapFree(GetProcessHeap(), 0, Marked);
     HeapFree(GetProcessHeap(), 0, Name);
     HeapFree(GetProcessHeap(), 0, Parent);
     return Ret;
+}
+
+static NTSTATUS
+AccpBuildProtectedFileDacl(HANDLE Handle,
+                           PSECURITY_DESCRIPTOR Descriptor,
+                           PACL Dacl,
+                           PSECURITY_DESCRIPTOR *Built)
+{
+    GENERIC_MAPPING Mapping = {FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+                               FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+    PSECURITY_DESCRIPTOR Current;
+    SECURITY_DESCRIPTOR Creator;
+    FILE_STANDARD_INFORMATION Standard;
+    IO_STATUS_BLOCK IoStatus;
+    BOOLEAN Defaulted;
+    NTSTATUS Status;
+
+    *Built = NULL;
+    Status = NtQueryInformationFile(Handle, &IoStatus, &Standard,
+                                    sizeof(Standard), FileStandardInformation);
+    if (!NT_SUCCESS(Status)) return Status;
+    Status = AccpQueryFileSecurity(Handle, OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION,
+                                  &Current);
+    if (!NT_SUCCESS(Status)) return Status;
+    RtlCreateSecurityDescriptor(&Creator, SECURITY_DESCRIPTOR_REVISION);
+    Status = RtlGetOwnerSecurityDescriptor(Descriptor, &Creator.Owner, &Defaulted);
+    if (NT_SUCCESS(Status) && !Creator.Owner)
+        Status = RtlGetOwnerSecurityDescriptor(Current, &Creator.Owner, &Defaulted);
+    if (NT_SUCCESS(Status))
+        Status = RtlGetGroupSecurityDescriptor(Descriptor, &Creator.Group, &Defaulted);
+    if (NT_SUCCESS(Status) && !Creator.Group)
+        Status = RtlGetGroupSecurityDescriptor(Current, &Creator.Group, &Defaulted);
+    if (NT_SUCCESS(Status))
+    {
+        Creator.Dacl = Dacl;
+        Creator.Control |= SE_DACL_PRESENT | SE_DACL_PROTECTED | SE_SACL_PRESENT | SE_SACL_PROTECTED;
+        Status = RtlNewSecurityObjectEx(NULL, &Creator, Built, NULL, Standard.Directory,
+                                        SEF_DACL_AUTO_INHERIT | SEF_AVOID_OWNER_CHECK |
+                                        SEF_AVOID_PRIVILEGE_CHECK | SEF_AVOID_OWNER_RESTRICTION,
+                                        NULL, &Mapping);
+    }
+    HeapFree(GetProcessHeap(), 0, Current);
+    return Status;
 }
 
 static NTSTATUS
@@ -1091,6 +1291,7 @@ AccpSetProtectedFileDacl(HANDLE Handle,
                          SECURITY_INFORMATION Information,
                          PSECURITY_DESCRIPTOR Descriptor)
 {
+    PSECURITY_DESCRIPTOR Built = NULL;
     SECURITY_DESCRIPTOR Result;
     SECURITY_DESCRIPTOR_CONTROL Control;
     BOOLEAN Present, Defaulted;
@@ -1098,7 +1299,7 @@ AccpSetProtectedFileDacl(HANDLE Handle,
     NTSTATUS Status;
 
     ASSERT(Information & DACL_SECURITY_INFORMATION);
-    ASSERT(Information & PROTECTED_DACL_SECURITY_INFORMATION);
+    ASSERT(!(Information & UNPROTECTED_DACL_SECURITY_INFORMATION));
     Status = RtlCreateSecurityDescriptor(&Result, SECURITY_DESCRIPTOR_REVISION);
     if (!NT_SUCCESS(Status)) return Status;
     Status = RtlGetControlSecurityDescriptor(Descriptor, &Control, &Revision);
@@ -1115,7 +1316,22 @@ AccpSetProtectedFileDacl(HANDLE Handle,
     Status = RtlGetSaclSecurityDescriptor(Descriptor, &Present, &Result.Sacl, &Defaulted);
     if (!NT_SUCCESS(Status)) return Status;
     ASSERT(Result.Control & SE_DACL_PRESENT);
-    return NtSetSecurityObject(Handle, Information, &Result);
+    if (Result.Dacl)
+    {
+        Status = AccpBuildProtectedFileDacl(Handle, Descriptor, Result.Dacl, &Built);
+        if (NT_SUCCESS(Status))
+            Status = RtlGetDaclSecurityDescriptor(Built, &Present, &Result.Dacl, &Defaulted);
+        else if (Status == STATUS_ACCESS_DENIED || Status == STATUS_NOT_IMPLEMENTED)
+            Status = STATUS_SUCCESS;
+        if (!NT_SUCCESS(Status))
+        {
+            if (Built) RtlDeleteSecurityObject(&Built);
+            return Status;
+        }
+    }
+    Status = NtSetSecurityObject(Handle, Information, &Result);
+    if (Built) RtlDeleteSecurityObject(&Built);
+    return Status;
 }
 
 static NTSTATUS
@@ -1205,7 +1421,11 @@ AccpSetFileSecurity(HANDLE Handle,
     Status = RtlGetControlSecurityDescriptor(Current, &Control, &Revision);
     if (!NT_SUCCESS(Status)) goto Cleanup;
     if ((Control & SE_DACL_PROTECTED) &&
-        !(Information & UNPROTECTED_DACL_SECURITY_INFORMATION)) goto Direct;
+        !(Information & UNPROTECTED_DACL_SECURITY_INFORMATION))
+    {
+        Status = AccpSetProtectedFileDacl(Handle, Information, Descriptor);
+        goto Cleanup;
+    }
 
     Status = NtQueryInformationFile(Handle, &IoStatus, &Standard,
                                     sizeof(Standard), FileStandardInformation);

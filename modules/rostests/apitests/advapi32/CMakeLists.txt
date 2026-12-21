@@ -94,6 +94,7 @@ list(APPEND SOURCE
     SaferRules.c
     SeclogonCaller.c
     SetSecurityClosedFolder.c
+    SecurityInheritance.c
     SetSecurityInfoAcl.c
     ServiceArgs.c
     ServiceCrash.c
