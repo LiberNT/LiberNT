@@ -2134,6 +2134,13 @@ static HRESULT WINAPI recordset_get_CursorType( _Recordset *iface, CursorTypeEnu
 
     TRACE( "%p, %p\n", iface, cursor_type );
 
+#ifdef __LIBERNT__
+    if (recordset->state == adStateOpen && recordset->cursor_location == adUseClient)
+    {
+        *cursor_type = adOpenStatic;
+        return S_OK;
+    }
+#endif
     *cursor_type = recordset->cursor_type;
     return S_OK;
 }
@@ -2144,6 +2151,11 @@ static HRESULT WINAPI recordset_put_CursorType( _Recordset *iface, CursorTypeEnu
 
     TRACE( "%p, %d\n", iface, cursor_type );
 
+#ifdef __LIBERNT__
+    if (recordset->state == adStateOpen) return MAKE_ADO_HRESULT( adErrObjectOpen );
+    if (cursor_type < adOpenForwardOnly || cursor_type > adOpenStatic)
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#endif
     recordset->cursor_type = cursor_type;
     return S_OK;
 }
@@ -2777,8 +2789,12 @@ static HRESULT WINAPI recordset_Open( _Recordset *iface, VARIANT source, VARIANT
             return hr;
     }
 
+#ifdef __LIBERNT__
+    if (cursor_type != adOpenUnspecified) _Recordset_put_CursorType( iface, cursor_type );
+#else
     if (cursor_type == adOpenUnspecified) cursor_type = adOpenForwardOnly;
     _Recordset_put_CursorType( iface, cursor_type );
+#endif
     if (lock_type != adLockUnspecified)
         _Recordset_put_LockType( iface, lock_type );
 
