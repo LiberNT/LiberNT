@@ -82,13 +82,15 @@ D3DKMTPresent(D3DKMT_PRESENT *Data)
 }
 
 static BOOL
-PresentToWindow(UINT Version, UINT Context)
+PresentToWindow(UINT PrivateDriverDataSize, PVOID PrivateDriverData)
 {
     WGL_PRESENTTOREDIRECTIONSURFACE_CB Arguments;
 
     RtlZeroMemory(&Arguments, sizeof(Arguments));
-    Arguments.Version = Version;
-    Arguments.hContext = Context;
+    Arguments.Version = 3;
+    Arguments.hContext = 0x40000200;
+    Arguments.PrivateDriverDataSize = PrivateDriverDataSize;
+    Arguments.PrivateDriverData = PrivateDriverData;
     Arguments.hSource = 0x40000300;
     SetRect(&Arguments.UpdateRect, 0, 0, 240, 180);
     KmtPresentCalls = 0;
@@ -114,6 +116,7 @@ Swap(HRESULT Result)
 
 int main(void)
 {
+    BYTE PrivateData[16] = { 0 };
     BOOL Presented;
 
     Icd.DrvPresentBuffers = Present;
@@ -133,7 +136,7 @@ int main(void)
     CHECK(UpdateCalls == 0);
     CHECK(Icd.PreferGpuSurface == 0);
 
-    Presented = PresentToWindow(3, 0x40000200);
+    Presented = PresentToWindow(0, NULL);
     CHECK(Presented);
     CHECK(KmtPresentCalls == 1);
     CHECK(LastKmtPresent.hWindow == WINDOW);
@@ -146,10 +149,13 @@ int main(void)
     CHECK(LastKmtPresent.DstRect.right == 240 && LastKmtPresent.DstRect.bottom == 180);
     CHECK(LastKmtPresent.PresentHistoryToken.Model == D3DKMT_PM_UNINITIALIZED);
 
-    Presented = PresentToWindow(2, 0x40000200);
-    CHECK(!Presented);
-    CHECK(KmtPresentCalls == 0);
-    Presented = PresentToWindow(3, 0);
+    Presented = PresentToWindow(sizeof(PrivateData), PrivateData);
+    CHECK(Presented);
+    CHECK(KmtPresentCalls == 1);
+    CHECK(LastKmtPresent.hDestination == 0);
+    CHECK(LastKmtPresent.PrivateDriverDataSize == sizeof(PrivateData));
+    CHECK(LastKmtPresent.pPrivateDriverData == PrivateData);
+    Presented = PresentToWindow(sizeof(PrivateData), NULL);
     CHECK(!Presented);
     CHECK(KmtPresentCalls == 0);
 
