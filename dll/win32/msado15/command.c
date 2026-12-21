@@ -924,6 +924,9 @@ static HRESULT WINAPI parameter_GetIDsOfNames(_Parameter *iface, REFIID riid, LP
 static HRESULT WINAPI parameter_Invoke(_Parameter *iface, DISPID member, REFIID riid, LCID lcid, WORD flags,
                                         DISPPARAMS *params, VARIANT *result, EXCEPINFO *excep_info, UINT *arg_err)
 {
+#ifdef __LIBERNT__
+    enum { DISPID_PARAMETER_NAME = 0x60030000, DISPID_PARAMETER_SIZE = 0x6003000c };
+#endif
     struct parameter *parameter = impl_from_Parameter( iface );
     HRESULT hr;
     ITypeInfo *typeinfo;
@@ -939,6 +942,38 @@ static HRESULT WINAPI parameter_Invoke(_Parameter *iface, DISPID member, REFIID 
         ITypeInfo_Release(typeinfo);
     }
 
+#ifdef __LIBERNT__
+    if (member == DISPID_PARAMETER_NAME && SUCCEEDED(hr))
+    {
+        if ((flags & DISPATCH_PROPERTYPUT) && params && params->cArgs == 1)
+        {
+            const VARIANT *name = params->rgvarg;
+
+            if ((V_VT(name) == VT_BSTR && !V_BSTR(name)) ||
+                (V_VT(name) == (VT_BSTR | VT_BYREF) && V_BSTRREF(name) && !*V_BSTRREF(name)))
+            {
+                SysFreeString(parameter->name);
+                parameter->name = NULL;
+            }
+        }
+        if ((flags & DISPATCH_PROPERTYGET) && result && V_VT(result) == VT_BSTR && !parameter->name)
+        {
+            SysFreeString(V_BSTR(result));
+            V_BSTR(result) = NULL;
+        }
+    }
+    if (member == DISPID_PARAMETER_SIZE)
+    {
+        if (SUCCEEDED(hr) && (flags & DISPATCH_PROPERTYGET) && result && V_VT(result) == VT_I8 &&
+                (LONG)V_I8(result) == V_I8(result))
+            return VariantChangeType(result, result, 0, VT_I4);
+        if (hr == DISP_E_OVERFLOW && (flags & DISPATCH_PROPERTYPUT))
+        {
+            if (excep_info) *excep_info = (EXCEPINFO){ .scode = hr };
+            return DISP_E_EXCEPTION;
+        }
+    }
+#endif
     return hr;
 }
 
@@ -953,17 +988,32 @@ static HRESULT WINAPI parameter_get_Name(_Parameter *iface, BSTR *str)
 {
     struct parameter *parameter = impl_from_Parameter( iface );
     TRACE("%p, %p\n", parameter, str);
+#ifdef __LIBERNT__
+    *str = parameter->name ? SysAllocStringLen(parameter->name, SysStringLen(parameter->name)) : NULL;
+    if (parameter->name && !*str) return E_OUTOFMEMORY;
+#else
     *str = SysAllocString(parameter->name);
+#endif
     return S_OK;
 }
 
 static HRESULT WINAPI parameter_put_Name(_Parameter *iface, BSTR str)
 {
     struct parameter *parameter = impl_from_Parameter( iface );
+#ifdef __LIBERNT__
+    BSTR copy;
+#endif
     TRACE("%p, %s\n", parameter, debugstr_w(str));
 
+#ifdef __LIBERNT__
+    copy = str ? SysAllocStringLen(str, SysStringLen(str)) : NULL;
+    if (str && !copy) return E_OUTOFMEMORY;
+    SysFreeString(parameter->name);
+    parameter->name = copy;
+#else
     SysFreeString(parameter->name);
     parameter->name = SysAllocString(str);
+#endif
     return S_OK;
 }
 
@@ -1149,6 +1199,9 @@ static HRESULT WINAPI parameter_put_Size(_Parameter *iface, ADO_LONGPTR size)
 {
     struct parameter *parameter = impl_from_Parameter( iface );
     TRACE("%p, %Id\n", parameter, size);
+#ifdef __LIBERNT__
+    if ((LONG)size != size) return DISP_E_OVERFLOW;
+#endif
     parameter->size = size;
     return S_OK;
 }
@@ -1515,7 +1568,11 @@ static HRESULT WINAPI command_CreateParameter( _Command *iface, BSTR name, DataT
     if (!(parameter = malloc( sizeof(*parameter) ))) return E_OUTOFMEMORY;
     parameter->Parameter_iface.lpVtbl = &parameter_vtbl;
     parameter->ref = 1;
+#ifdef __LIBERNT__
+    parameter->name = name ? SysAllocStringLen(name, SysStringLen(name)) : NULL;
+#else
     parameter->name = SysAllocString(name);
+#endif
     parameter->datatype = type;
     parameter->direction = direction;
 #ifdef __LIBERNT__

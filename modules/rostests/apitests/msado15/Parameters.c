@@ -894,6 +894,100 @@ TestTypedTextAndBytes(IDispatch *Command)
 }
 
 static void
+CheckParameterName(IDispatch *Parameter, const WCHAR *Expected, UINT Length)
+{
+    VARIANT Value = {0};
+    BSTR Name;
+
+    Invoke(Parameter, L"Name", DISPATCH_PROPERTYGET, NULL, 0, &Value, S_OK);
+    ok(V_VT(&Value) == VT_BSTR, "Name returned type %u\n", V_VT(&Value));
+    if (V_VT(&Value) == VT_BSTR)
+    {
+        Name = V_BSTR(&Value);
+        ok(!!Name == !!Expected && SysStringLen(Name) == Length,
+           "Name returned null=%d and length %u, expected null=%d and length %u\n",
+           !Name, SysStringLen(Name), !Expected, Length);
+        if (Name && Expected && SysStringLen(Name) == Length)
+            ok(!memcmp(Name, Expected, Length * sizeof(WCHAR)), "Name returned unexpected characters\n");
+    }
+    VariantClear(&Value);
+}
+
+static void
+TestParameterMetadata(IDispatch *Command)
+{
+    static const WCHAR Initial[] = {L'A', 0, L'B'};
+    static const WCHAR Renamed[] = {L'C', 0, L'D'};
+    static const LONG Sizes[] = {1, -1, -2, MAXLONG};
+    VARIANT Args[5] = {0}, Parameter = {0}, Collection = {0}, Item = {0}, Arg = {0};
+    IDispatch *Object;
+    BSTR NullName = NULL;
+    UINT i;
+
+    V_VT(&Args[1]) = V_VT(&Args[2]) = V_VT(&Args[3]) = VT_I4;
+    V_I4(&Args[1]) = -2;
+    V_I4(&Args[2]) = 1;
+    V_I4(&Args[3]) = 3;
+    V_VT(&Args[4]) = VT_BSTR;
+    V_BSTR(&Args[4]) = SysAllocStringLen(Initial, ARRAY_SIZE(Initial));
+    ok(V_BSTR(&Args[4]) != NULL, "Allocating the parameter name failed\n");
+    if (!V_BSTR(&Args[4])) return;
+    Invoke(Command, L"CreateParameter", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), &Parameter, S_OK);
+    VariantClear(&Args[4]);
+    ok(V_VT(&Parameter) == VT_DISPATCH && V_DISPATCH(&Parameter),
+       "CreateParameter returned type %u\n", V_VT(&Parameter));
+    if (V_VT(&Parameter) == VT_DISPATCH && V_DISPATCH(&Parameter))
+    {
+        Object = V_DISPATCH(&Parameter);
+        CheckParameterName(Object, Initial, ARRAY_SIZE(Initial));
+        V_VT(&Arg) = VT_BSTR;
+        V_BSTR(&Arg) = NULL;
+        Invoke(Object, L"Name", DISPATCH_PROPERTYPUT, &Arg, 1, NULL, S_OK);
+        CheckParameterName(Object, NULL, 0);
+        WriteChunkString(Object, L"Name", DISPATCH_PROPERTYPUT, L"", 0, S_OK);
+        CheckParameterName(Object, L"", 0);
+        V_VT(&Arg) = VT_BSTR | VT_BYREF;
+        V_BSTRREF(&Arg) = &NullName;
+        Invoke(Object, L"Name", DISPATCH_PROPERTYPUT, &Arg, 1, NULL, S_OK);
+        CheckParameterName(Object, NULL, 0);
+        WriteChunkString(Object, L"Name", DISPATCH_PROPERTYPUT, Renamed, ARRAY_SIZE(Renamed), S_OK);
+        CheckParameterName(Object, Renamed, ARRAY_SIZE(Renamed));
+        Invoke(Command, L"Parameters", DISPATCH_PROPERTYGET, NULL, 0, &Collection, S_OK);
+        if (V_VT(&Collection) == VT_DISPATCH && V_DISPATCH(&Collection))
+        {
+            IDispatch *Items = V_DISPATCH(&Collection);
+
+            Invoke(Items, L"Append", DISPATCH_METHOD, &Parameter, 1, NULL, S_OK);
+            CheckNamedItem(Items, L"C", NULL);
+            V_VT(&Arg) = VT_BSTR;
+            V_BSTR(&Arg) = SysAllocStringLen(Renamed, ARRAY_SIZE(Renamed));
+            ok(V_BSTR(&Arg) != NULL, "Allocating the lookup name failed\n");
+            if (V_BSTR(&Arg))
+            {
+                Invoke(Items, L"Item", DISPATCH_PROPERTYGET, &Arg, 1, &Item, S_OK);
+                ok(V_VT(&Item) == VT_DISPATCH && V_DISPATCH(&Item) == Object,
+                   "Item returned type %u or a different parameter\n", V_VT(&Item));
+                VariantClear(&Item);
+            }
+            VariantClear(&Arg);
+        }
+        VariantClear(&Collection);
+
+        CheckLong(Object, L"Size", -2);
+        for (i = 0; i < ARRAY_SIZE(Sizes); ++i)
+        {
+            SetLong(Object, L"Size", Sizes[i], S_OK);
+            CheckLong(Object, L"Size", Sizes[i]);
+        }
+        V_VT(&Arg) = VT_I8;
+        V_I8(&Arg) = 0x100000013LL;
+        Invoke(Object, L"Size", DISPATCH_PROPERTYPUT, &Arg, 1, NULL, DISP_E_OVERFLOW);
+        CheckLong(Object, L"Size", MAXLONG);
+    }
+    VariantClear(&Parameter);
+}
+
+static void
 TestTypedCreation(IDispatch *Command)
 {
     VARIANT parameter, source = {0};
@@ -958,6 +1052,7 @@ START_TEST(Parameters)
         TestTypedNumbers(Command);
         TestTypedTextAndBytes(Command);
         TestTypedCreation(Command);
+        TestParameterMetadata(Command);
         IDispatch_Release(Command);
     }
     TestEnumeration();
