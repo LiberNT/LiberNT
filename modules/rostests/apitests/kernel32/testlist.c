@@ -129,6 +129,7 @@ extern void func_GetCurrentDirectory(void);
 extern void func_GetCurrentThreadStackLimits(void);
 extern void func_GetDriveType(void);
 extern void func_GetEnvironmentVariable(void);
+extern void func_GetFileSize(void);
 extern void func_GetFinalPathNameByHandle(void);
 extern void func_GetLocaleDateFormats(void);
 extern void func_GetLocaleInfo(void);
@@ -462,6 +463,7 @@ const struct test winetest_testlist[] =
     { "GetCurrentThreadStackLimits", func_GetCurrentThreadStackLimits },
     { "GetDriveType",                func_GetDriveType },
     { "GetEnvironmentVariable",      func_GetEnvironmentVariable },
+    { "GetFileSize",                 func_GetFileSize },
     { "GetFinalPathNameByHandle",    func_GetFinalPathNameByHandle },
     { "GetLocaleDateFormats",        func_GetLocaleDateFormats },
     { "GetLocaleInfo",               func_GetLocaleInfo },

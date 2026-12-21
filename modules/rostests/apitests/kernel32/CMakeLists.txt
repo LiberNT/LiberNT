@@ -137,6 +137,7 @@ list(APPEND SOURCE
     GetCurrentThreadStackLimits.c
     GetDriveType.c
     GetEnvironmentVariable.c
+    GetFileSize.c
     GetFinalPathNameByHandle.c
     GetLocaleInfo.c
     GetBinaryType.c

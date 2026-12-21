@@ -325,14 +325,7 @@ GetFileSize(HANDLE hFile,
    if (!NT_SUCCESS(errCode))
      {
 	BaseSetLastNTError(errCode);
-	if ( lpFileSizeHigh == NULL )
-	  {
-	     return -1;
-	  }
-	else
-	  {
-	     return 0;
-	  }
+	return INVALID_FILE_SIZE;
      }
    if ( lpFileSizeHigh != NULL )
      *lpFileSizeHigh = FileStandard.EndOfFile.u.HighPart;
