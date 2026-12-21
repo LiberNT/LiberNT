@@ -4298,7 +4298,15 @@ CdDispatchCreate(
         Access |= FILE_WRITE_DATA;
 
     if (Related && Related->Type == CdFileConsole && Kind == &CdNameRelConnection && File->ConnectMessage)
+    {
+        ASSERT(!Server);
         Title = CdAllocateTitle(File->ConnectMessage);
+        if (!Title)
+        {
+            CdFreeFile(File);
+            return CdCompleteDispatch(Irp, STATUS_NO_MEMORY);
+        }
+    }
 
     CdInitDeferred(&Deferred);
     OldIrql = ExAcquireSpinLockExclusive(&CdLock);
@@ -4346,6 +4354,7 @@ CdDispatchCreate(
                 if (ConsoleServer && !ConsoleServer->Windows)
                 {
                     ASSERT(!ConsoleServer->Title);
+                    ASSERT(Title || !File->ConnectMessage);
                     ConsoleServer->Title = Title;
                     ConsoleServer->TitleConnection = FileObject;
                     Title = NULL;
