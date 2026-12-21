@@ -77,6 +77,7 @@ extern void func_RegQueryInfoKey(void);
 extern void func_PerfData(void);
 extern void func_RegGetValue(void);
 extern void func_RegQueryValueExW(void);
+extern void func_RegRenameKeySaved(void);
 extern void func_RegSetValueEx(void);
 extern void func_RestrictedTokenUser(void);
 extern void func_RtlEncryptMemory(void);
@@ -202,6 +203,7 @@ const struct test winetest_testlist[] =
     { "PerfData", func_PerfData },
     { "RegGetValue", func_RegGetValue },
     { "RegQueryValueExW", func_RegQueryValueExW },
+    { "RegRenameKeySaved", func_RegRenameKeySaved },
     { "RegSetValueEx", func_RegSetValueEx },
     { "RestrictedTokenUser", func_RestrictedTokenUser },
     { "RtlEncryptMemory", func_RtlEncryptMemory },
