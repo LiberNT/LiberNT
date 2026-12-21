@@ -581,6 +581,31 @@ static BOOL is_valid_command_type(CommandTypeEnum type)
 static HRESULT WINAPI command_Execute( _Command *iface, VARIANT *affected, VARIANT *parameters,
                                        LONG options, _Recordset **recordset )
 {
+#ifdef __LIBERNT__
+    const LONG command_mask = adCmdText | adCmdTable | adCmdStoredProc | adCmdUnknown;
+    const LONG mode_mask = adExecuteNoRecords | adExecuteStream | adExecuteRecord;
+    const LONG option_mask = command_mask | mode_mask | adAsyncExecute | adAsyncFetch | adAsyncFetchNonBlocking;
+    struct command *command = impl_from_Command(iface);
+    LONG state;
+    HRESULT hr;
+
+    if (recordset) *recordset = NULL;
+    if (options != adOptionUnspecified)
+    {
+        LONG type = options & command_mask;
+        LONG mode = options & mode_mask;
+
+        if ((options & ~option_mask) || (type && !is_valid_command_type(type)) ||
+            (mode && mode != adExecuteNoRecords && mode != adExecuteStream && mode != adExecuteRecord))
+            return MAKE_ADO_HRESULT(adErrInvalidArgument);
+        if (mode == adExecuteStream) return MAKE_ADO_HRESULT(adErrFeatureNotAvailable);
+    }
+
+    if (!command->connection) return MAKE_ADO_HRESULT(adErrInvalidConnection);
+    hr = _Connection_get_State(command->connection, &state);
+    if (FAILED(hr)) return hr;
+    if (!(state & adStateOpen)) return MAKE_ADO_HRESULT(adErrInvalidConnection);
+#endif
     FIXME( "%p, %p, %p, %ld, %p\n", iface, affected, parameters, options, recordset );
     return E_NOTIMPL;
 }

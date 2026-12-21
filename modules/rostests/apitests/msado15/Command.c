@@ -12,6 +12,7 @@
 #include <limits.h>
 
 #define ADO_E_INVALID_ARGUMENT ((HRESULT)0x800a0bb9)
+#define ADO_E_FEATURE_NOT_AVAILABLE ((HRESULT)0x800a0cb3)
 #define ADO_E_PROVIDER_NOT_FOUND ((HRESULT)0x800a0e7a)
 #define ADO_E_INVALID_CONNECTION ((HRESULT)0x800a0e7d)
 
@@ -20,10 +21,11 @@ static const CLSID CLSID_Connection = {0x00000514, 0, 0x10, {0x80, 0, 0, 0xaa, 0
 static const CLSID CLSID_Stream = {0x00000566, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 
 static void
-InvokeCommand(IDispatch *Command, PWSTR Name, WORD Flags, VARIANT *Arg, VARIANT *Result, HRESULT Expected)
+InvokeCommandArgs(IDispatch *Command, PWSTR Name, WORD Flags, VARIANT *Args, UINT Count, VARIANT *Result,
+                  HRESULT Expected)
 {
     DISPID Id, PutId = DISPID_PROPERTYPUT;
-    DISPPARAMS Params = {0};
+    DISPPARAMS Params = {Args, NULL, Count, 0};
     EXCEPINFO Exception = {0};
     HRESULT hr;
 
@@ -32,11 +34,10 @@ InvokeCommand(IDispatch *Command, PWSTR Name, WORD Flags, VARIANT *Arg, VARIANT 
     if (FAILED(hr))
         return;
 
-    if (Arg)
+    if (Flags == DISPATCH_PROPERTYPUT || Flags == DISPATCH_PROPERTYPUTREF)
     {
-        Params.rgvarg = Arg;
         Params.rgdispidNamedArgs = &PutId;
-        Params.cArgs = Params.cNamedArgs = 1;
+        Params.cNamedArgs = 1;
     }
 
     hr = IDispatch_Invoke(Command, Id, &IID_NULL, LOCALE_USER_DEFAULT, Flags, &Params, Result, &Exception, NULL);
@@ -51,6 +52,12 @@ InvokeCommand(IDispatch *Command, PWSTR Name, WORD Flags, VARIANT *Arg, VARIANT 
     SysFreeString(Exception.bstrSource);
     SysFreeString(Exception.bstrDescription);
     SysFreeString(Exception.bstrHelpFile);
+}
+
+static void
+InvokeCommand(IDispatch *Command, PWSTR Name, WORD Flags, VARIANT *Arg, VARIANT *Result, HRESULT Expected)
+{
+    InvokeCommandArgs(Command, Name, Flags, Arg, Arg ? 1 : 0, Result, Expected);
 }
 
 static void
@@ -334,6 +341,51 @@ TestActiveConnection(IDispatch *Command)
     CheckNoActiveConnection(Command);
 }
 
+static void
+TestExecute(IDispatch *Command)
+{
+    static const struct
+    {
+        LONG Options;
+        HRESULT Expected;
+    } Cases[] =
+    {
+        {-1, ADO_E_INVALID_CONNECTION},
+        {0, ADO_E_INVALID_CONNECTION},
+        {1, ADO_E_INVALID_CONNECTION},
+        {145, ADO_E_INVALID_CONNECTION},
+        {2048, ADO_E_INVALID_CONNECTION},
+        {3, ADO_E_INVALID_ARGUMENT},
+        {256, ADO_E_INVALID_ARGUMENT},
+        {1152, ADO_E_INVALID_ARGUMENT},
+        {3072, ADO_E_INVALID_ARGUMENT},
+        {0x4000, ADO_E_INVALID_ARGUMENT},
+        {1024, ADO_E_FEATURE_NOT_AVAILABLE}
+    };
+    VARIANT Affected = {0}, Args[3] = {0}, Result;
+    UINT Index;
+
+    V_VT(&Affected) = VT_I4;
+    V_I4(&Affected) = 42;
+    V_VT(&Args[2]) = VT_BYREF | VT_VARIANT;
+    V_VARIANTREF(&Args[2]) = &Affected;
+    V_VT(&Args[1]) = VT_ERROR;
+    V_ERROR(&Args[1]) = DISP_E_PARAMNOTFOUND;
+    V_VT(&Args[0]) = VT_I4;
+    for (Index = 0; Index < ARRAY_SIZE(Cases); ++Index)
+    {
+        V_I4(&Args[0]) = Cases[Index].Options;
+        VariantInit(&Result);
+        InvokeCommandArgs(Command, L"Execute", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), &Result,
+                          Cases[Index].Expected);
+        ok(V_VT(&Affected) == VT_I4 && V_I4(&Affected) == 42,
+           "Execute with options %#lx changed RecordsAffected to type %u and value %ld\n",
+           Cases[Index].Options, V_VT(&Affected), V_I4(&Affected));
+        VariantClear(&Result);
+    }
+    VariantClear(&Affected);
+}
+
 START_TEST(Command)
 {
     IDispatch *Command, *Other;
@@ -357,6 +409,7 @@ START_TEST(Command)
         TestCommandText(Command);
         TestCommandType(Command);
         TestActiveConnection(Command);
+        TestExecute(Command);
         InvokeCommand(Command, L"Cancel", DISPATCH_METHOD, NULL, NULL, S_OK);
         CheckLong(Command, L"State", 0);
         CheckLong(Command, L"CommandTimeout", LONG_MAX);
