@@ -341,6 +341,11 @@ _wow64_get_target_file(wbemdisp _wow64_wbemdisp_file)
 _wow64_get_target_file(wmiutils _wow64_wmiutils_file)
 add_cd_file(TARGET wow64_i386 FILE ${_wow64_wbemprox_file} ${_wow64_wbemdisp_file} ${_wow64_wmiutils_file} DESTINATION reactos/SysWOW64/wbem FOR all)
 
+add_cd_file(FILE
+    ${REACTOS_SOURCE_DIR}/dll/win32/perfos/perfc009.dat
+    ${REACTOS_SOURCE_DIR}/dll/win32/perfos/perfh009.dat
+    DESTINATION reactos/SysWOW64 FOR all)
+
 if(WOW64_I386_OPTIONAL_FILES)
     add_cd_file(TARGET wow64_i386 FILE ${WOW64_I386_OPTIONAL_FILES}
         DESTINATION reactos/SysWOW64 OPTIONAL FOR all)
