@@ -9,9 +9,7 @@
 /* INCLUDES *******************************************************************/
 
 #include <hal.h>
-#include <acpi.h>
-/* ACPI_BIOS_ERROR defined in acoutput.h and bugcodes.h */
-#undef ACPI_BIOS_ERROR
+#include <madt.h>
 #include <smp.h>
 #include <acpifault.h>
 
@@ -37,7 +35,7 @@
 
 HALP_APIC_INFO_TABLE HalpApicInfoTable;
 
-// ACPI_MADT_LOCAL_APIC.LapicFlags masks
+// HALP_MADT_LOCAL_APIC.LapicFlags masks
 #define LAPIC_FLAG_ENABLED          0x00000001
 #define LAPIC_FLAG_ONLINE_CAPABLE   0x00000002
 // Bits 2-31 are reserved.
@@ -94,8 +92,8 @@ VOID
 HalpParseApicTables(
     _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
 {
-    ACPI_TABLE_MADT *MadtTable;
-    ACPI_SUBTABLE_HEADER *AcpiHeader;
+    HALP_MADT *MadtTable;
+    HALP_MADT_ENTRY *AcpiHeader;
     ULONG_PTR TableEnd;
 
     MadtTable = HalAcpiGetTable(LoaderBlock, APIC_SIGNATURE);
@@ -142,7 +140,7 @@ HalpParseApicTables(
 
     HalpApicInfoTable.LocalApicPA = MadtTable->Address;
 
-    AcpiHeader = (ACPI_SUBTABLE_HEADER *)((ULONG_PTR)MadtTable + sizeof(*MadtTable));
+    AcpiHeader = (HALP_MADT_ENTRY *)((ULONG_PTR)MadtTable + sizeof(*MadtTable));
     TableEnd = (ULONG_PTR)MadtTable + MadtTable->Header.Length;
     DPRINT00(" MadtTable %p, subtables %p - %p\n", MadtTable, AcpiHeader, (PVOID)TableEnd);
 
@@ -170,9 +168,9 @@ HalpParseApicTables(
 
         switch (AcpiHeader->Type)
         {
-            case ACPI_MADT_TYPE_LOCAL_APIC:
+            case HalpMadtLocalApic:
             {
-                ACPI_MADT_LOCAL_APIC *LocalApic = (ACPI_MADT_LOCAL_APIC *)AcpiHeader;
+                HALP_MADT_LOCAL_APIC *LocalApic = (HALP_MADT_LOCAL_APIC *)AcpiHeader;
 
                 if (AcpiHeader->Length != sizeof(*LocalApic))
                 {
@@ -197,9 +195,9 @@ HalpParseApicTables(
 
                 break;
             }
-            case ACPI_MADT_TYPE_LOCAL_X2APIC:
+            case HalpMadtLocalX2Apic:
             {
-                ACPI_MADT_LOCAL_X2APIC *LocalX2Apic = (ACPI_MADT_LOCAL_X2APIC *)AcpiHeader;
+                HALP_MADT_LOCAL_X2APIC *LocalX2Apic = (HALP_MADT_LOCAL_X2APIC *)AcpiHeader;
 
                 if (AcpiHeader->Length != sizeof(*LocalX2Apic))
                 {
@@ -226,9 +224,9 @@ HalpParseApicTables(
 
                 break;
             }
-            case ACPI_MADT_TYPE_IO_APIC:
+            case HalpMadtIoApic:
             {
-                ACPI_MADT_IO_APIC *IoApic = (ACPI_MADT_IO_APIC *)AcpiHeader;
+                HALP_MADT_IO_APIC *IoApic = (HALP_MADT_IO_APIC *)AcpiHeader;
 
                 if (AcpiHeader->Length != sizeof(*IoApic))
                 {
@@ -260,10 +258,10 @@ HalpParseApicTables(
 
                 break;
             }
-            case ACPI_MADT_TYPE_INTERRUPT_OVERRIDE:
+            case HalpMadtInterruptOverride:
             {
-                ACPI_MADT_INTERRUPT_OVERRIDE *InterruptOverride =
-                    (ACPI_MADT_INTERRUPT_OVERRIDE *)AcpiHeader;
+                HALP_MADT_INTERRUPT_OVERRIDE *InterruptOverride =
+                    (HALP_MADT_INTERRUPT_OVERRIDE *)AcpiHeader;
 
                 if (AcpiHeader->Length != sizeof(*InterruptOverride))
                 {
@@ -312,9 +310,9 @@ HalpParseApicTables(
                 DPRINT01(" UNIMPLEMENTED: Type %u, Length %u\n",
                          AcpiHeader->Type, AcpiHeader->Length);
                 /* NMI descriptions do not change how the APIC is initialized */
-                if ((AcpiHeader->Type != ACPI_MADT_TYPE_NMI_SOURCE) &&
-                    (AcpiHeader->Type != ACPI_MADT_TYPE_LOCAL_APIC_NMI) &&
-                    (AcpiHeader->Type != ACPI_MADT_TYPE_LOCAL_X2APIC_NMI))
+                if ((AcpiHeader->Type != HalpMadtNmiSource) &&
+                    (AcpiHeader->Type != HalpMadtLocalApicNmi) &&
+                    (AcpiHeader->Type != HalpMadtLocalX2ApicNmi))
                 {
                     HalpAcpiRecordFault(APIC_SIGNATURE, HalpAcpiFaultUnsupportedEntry, AcpiHeader->Type,
                                         (ULONG)((ULONG_PTR)AcpiHeader - (ULONG_PTR)MadtTable),
@@ -324,7 +322,7 @@ HalpParseApicTables(
             }
         }
 
-        AcpiHeader = (ACPI_SUBTABLE_HEADER *)((ULONG_PTR)AcpiHeader + AcpiHeader->Length);
+        AcpiHeader = (HALP_MADT_ENTRY *)((ULONG_PTR)AcpiHeader + AcpiHeader->Length);
     }
 
     if ((ULONG_PTR)AcpiHeader != TableEnd)

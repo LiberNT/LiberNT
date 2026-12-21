@@ -158,3 +158,6 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/root_types.h SOURCE ${REACTOS_HOST_SOUR
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/roots.h SOURCE ${HAL_GENERIC}/pci/roots.c
     FROM "#define HALP_MAX_PCI_ROOTS")
 hal_generic_test(roots root_types.h roots.h)
+
+hal_generic_test(madt_x86 acpi_desc.h)
+target_include_directories(halext_madt_x86 PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/hal/halx86/include)
