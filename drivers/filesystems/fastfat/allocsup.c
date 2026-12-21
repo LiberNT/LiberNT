@@ -3802,6 +3802,7 @@ Arguments:
     ULONG WasWait = TRUE;
     BOOLEAN RegularOperation = TRUE;
     BOOLEAN CleaningOperation = FALSE;
+    NTSTATUS CleanStatus = STATUS_SUCCESS;
     BOOLEAN ReleaseMutex = FALSE;
 
     PAGED_CODE();
@@ -3840,18 +3841,8 @@ Arguments:
                 break;
 
             case FAT_DIRTY_VOLUME:
-                switch (Vcb->AllocationSupport.FatIndexBitSize) {
-                    case 12:
-                        FatEntry = FAT12_DIRTY_ENTRY;
-                        break;
-
-                    case 32:
-                        FatEntry = FAT32_DIRTY_ENTRY;
-                        break;
-
-                    default:
-                        FatEntry = FAT16_DIRTY_ENTRY;
-                        break;
+                if (FatIsFat12( Vcb )) {
+                    FatEntry = FAT12_DIRTY_ENTRY;
                 }
                 break;
 
@@ -4013,9 +4004,13 @@ Arguments:
 
                 *PinnedFatEntry32 = ((*PinnedFatEntry32 & ~FAT32_ENTRY_MASK) | FatEntry);
 
+            } else if (CleaningOperation) {
+
+                SetFlag( *PinnedFatEntry32, FAT32_CLEAN_MASK );
+
             } else {
 
-                *PinnedFatEntry32 = FatEntry;
+                ClearFlag( *PinnedFatEntry32, FAT32_CLEAN_MASK );
             }
 
 #ifdef ALPHA
@@ -4066,7 +4061,18 @@ Arguments:
             ReleaseMutex = TRUE;
 #endif // ALPHA
 
-            *PinnedFatEntry = (USHORT)FatEntry;
+            if (FatIndex != FAT_DIRTY_BIT_INDEX) {
+
+                *PinnedFatEntry = (USHORT)FatEntry;
+
+            } else if (CleaningOperation) {
+
+                SetFlag( *PinnedFatEntry, FAT16_CLEAN_MASK );
+
+            } else {
+
+                ClearFlag( *PinnedFatEntry, FAT16_CLEAN_MASK );
+            }
 
 #ifdef ALPHA
             FatUnlockFreeClusterBitMap( Vcb );
@@ -4112,12 +4118,24 @@ Arguments:
              FlagOn(Vcb->VcbState, VCB_STATE_FLAG_MOUNT_IN_PROGRESS)) &&
              Bcb) {
 
-            IO_STATUS_BLOCK IgnoreStatus;
+            IO_STATUS_BLOCK Iosb;
 
             CcRepinBcb( Bcb );
             CcUnpinData( Bcb );
             DbgDoit( IrpContext->PinCount -= 1 );
-            CcUnpinRepinnedBcb( Bcb, TRUE, &IgnoreStatus );
+            CcUnpinRepinnedBcb( Bcb, TRUE, &Iosb );
+
+            //
+            //  The write-through result is only meaningful once the pin is
+            //  released.  Capture it here and report it below, outside the
+            //  unwind scope, so the failure cannot be mistaken for the
+            //  successful end of the cleaning operation.
+            //
+
+            if (CleaningOperation) {
+
+                CleanStatus = Iosb.Status;
+            }
 
         } else {
 
@@ -4126,6 +4144,18 @@ Arguments:
 
         DebugTrace(-1, Dbg, "FatSetFatEntry -> (VOID)\n", 0);
     } _SEH2_END;
+
+    //
+    //  A clean marker that could not be written through is not on the disk.
+    //  The in-memory entry keeps its state: a later flush writes the same
+    //  value the write-through should have written, and the caller retries
+    //  the whole transition.
+    //
+
+    if (!NT_SUCCESS( CleanStatus )) {
+
+        FatNormalizeAndRaiseStatus( IrpContext, CleanStatus );
+    }
 
     return;
 }
