@@ -109,7 +109,7 @@ RtlFlushHeaps(VOID)
         if (!HeapArray)
             return STATUS_NO_MEMORY;
 
-        Count = RtlGetProcessHeaps(Capacity, HeapArray);
+        Count = RtlGetProcessHeaps((ULONG)Capacity, HeapArray);
     }
 
     for (Index = 0; Index < Count; Index++)
