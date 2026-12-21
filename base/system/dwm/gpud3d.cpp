@@ -2856,11 +2856,6 @@ DwmD3dPrepare(void)
         if (State.Window == NULL)
             return FALSE;
     }
-    {
-        WCHAR LpThreads[16];
-        if (!GetEnvironmentVariableW(L"LP_NUM_THREADS", LpThreads, ARRAYSIZE(LpThreads)))
-            SetEnvironmentVariableW(L"LP_NUM_THREADS", L"0");
-    }
     DwmGpuLog("DWM: preparing the Direct3D device\n");
     DwmGpuPrepareStart(&State.Prepare, PrepareDevice, NULL);
     if (DwmGpuPrepareRunning(&State.Prepare))
