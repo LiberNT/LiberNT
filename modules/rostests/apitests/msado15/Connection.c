@@ -9,6 +9,9 @@
 #include <apitest.h>
 #include <ole2.h>
 #include <ocidl.h>
+#include <limits.h>
+
+#define ADO_E_INVALID_ARGUMENT ((HRESULT)0x800a0bb9)
 
 static const CLSID CLSID_Connection = {0x00000514, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 static const IID IID_Connection15 = {0x00000515, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
@@ -37,12 +40,30 @@ CheckLong(IDispatch *Connection, PWSTR Name, LONG Expected)
 }
 
 static void
-SetLong(IDispatch *Connection, PWSTR Name, LONG Value, HRESULT Expected)
+CheckPropertyResult(PWSTR Name, HRESULT Actual, HRESULT Expected, EXCEPINFO *Exception)
+{
+    HRESULT ExpectedInvoke = FAILED(Expected) ? DISP_E_EXCEPTION : Expected;
+
+    ok(Actual == ExpectedInvoke, "Accessing %s returned %#lx, expected %#lx\n",
+       wine_dbgstr_w(Name), Actual, ExpectedInvoke);
+    if (Actual == DISP_E_EXCEPTION && FAILED(Expected))
+    {
+        if (Exception->pfnDeferredFillIn)
+            Exception->pfnDeferredFillIn(Exception);
+        ok(Exception->scode == Expected, "%s reported %#lx, expected %#lx\n",
+           wine_dbgstr_w(Name), Exception->scode, Expected);
+    }
+    SysFreeString(Exception->bstrSource);
+    SysFreeString(Exception->bstrDescription);
+    SysFreeString(Exception->bstrHelpFile);
+}
+
+static void
+SetProperty(IDispatch *Connection, PWSTR Name, VARIANT *Arg, HRESULT Expected)
 {
     DISPID Id, Put = DISPID_PROPERTYPUT;
     EXCEPINFO Exception = {0};
-    VARIANT Arg;
-    DISPPARAMS Params = {&Arg, &Put, 1, 1};
+    DISPPARAMS Params = {Arg, &Put, 1, 1};
     HRESULT hr;
 
     hr = IDispatch_GetIDsOfNames(Connection, &IID_NULL, &Name, 1, LOCALE_USER_DEFAULT, &Id);
@@ -50,20 +71,19 @@ SetLong(IDispatch *Connection, PWSTR Name, LONG Value, HRESULT Expected)
     if (FAILED(hr))
         return;
 
+    hr = IDispatch_Invoke(Connection, Id, &IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_PROPERTYPUT, &Params, NULL, &Exception, NULL);
+    CheckPropertyResult(Name, hr, Expected, &Exception);
+}
+
+static void
+SetLong(IDispatch *Connection, PWSTR Name, LONG Value, HRESULT Expected)
+{
+    VARIANT Arg;
+
     VariantInit(&Arg);
     V_VT(&Arg) = VT_I4;
     V_I4(&Arg) = Value;
-    hr = IDispatch_Invoke(Connection, Id, &IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_PROPERTYPUT, &Params, NULL, &Exception, NULL);
-    ok(hr == Expected, "Setting %s to %ld returned %#lx, expected %#lx\n", wine_dbgstr_w(Name), Value, hr, Expected);
-    if (Expected == DISP_E_EXCEPTION)
-    {
-        if (Exception.pfnDeferredFillIn)
-            Exception.pfnDeferredFillIn(&Exception);
-        ok(Exception.scode == (HRESULT)0x800a0bb9, "Expected adErrInvalidArgument, got %#lx\n", Exception.scode);
-    }
-    SysFreeString(Exception.bstrSource);
-    SysFreeString(Exception.bstrDescription);
-    SysFreeString(Exception.bstrHelpFile);
+    SetProperty(Connection, Name, &Arg, Expected);
 }
 
 START_TEST(TransactionProperties)
@@ -101,7 +121,7 @@ START_TEST(TransactionProperties)
     }
     for (i = 0; i < ARRAYSIZE(InvalidLevels); i++)
     {
-        SetLong(Connection, L"IsolationLevel", InvalidLevels[i], DISP_E_EXCEPTION);
+        SetLong(Connection, L"IsolationLevel", InvalidLevels[i], ADO_E_INVALID_ARGUMENT);
         CheckLong(Connection, L"IsolationLevel", 1048576);
     }
     for (i = 0; i < ARRAYSIZE(Attributes); i++)
@@ -160,6 +180,58 @@ START_TEST(Connection)
         CheckLong(Connection, L"CommandTimeout", 30);
         CheckLong(Connection, L"CursorLocation", 2);
         IDispatch_Release(Connection);
+    }
+    CoUninitialize();
+}
+
+static void
+CheckTimeouts(IDispatch *Connection)
+{
+    static PWSTR Properties[] = {L"CommandTimeout", L"ConnectionTimeout"};
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Properties); ++i)
+    {
+        PWSTR Property = Properties[i];
+
+        SetLong(Connection, Property, 0, S_OK);
+        CheckLong(Connection, Property, 0);
+        SetLong(Connection, Property, 7, S_OK);
+        CheckLong(Connection, Property, 7);
+        SetLong(Connection, Property, -1, ADO_E_INVALID_ARGUMENT);
+        CheckLong(Connection, Property, 7);
+        SetLong(Connection, Property, LONG_MAX, S_OK);
+        CheckLong(Connection, Property, LONG_MAX);
+        SetLong(Connection, Property, LONG_MIN, ADO_E_INVALID_ARGUMENT);
+        CheckLong(Connection, Property, LONG_MAX);
+    }
+}
+
+START_TEST(ConnectionConfiguration)
+{
+    IDispatch *Connection = NULL, *Other = NULL;
+    HRESULT hr;
+
+    hr = CoInitialize(NULL);
+    ok(SUCCEEDED(hr), "CoInitialize returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = CoCreateInstance(&CLSID_Connection, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Connection);
+    ok(hr == S_OK && Connection, "Creating a connection returned %#lx\n", hr);
+    if (Connection)
+    {
+        CheckTimeouts(Connection);
+        IDispatch_Release(Connection);
+    }
+
+    hr = CoCreateInstance(&CLSID_Connection, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Other);
+    ok(hr == S_OK && Other, "Creating another connection returned %#lx\n", hr);
+    if (Other)
+    {
+        CheckLong(Other, L"CommandTimeout", 30);
+        CheckLong(Other, L"ConnectionTimeout", 15);
+        IDispatch_Release(Other);
     }
     CoUninitialize();
 }

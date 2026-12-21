@@ -262,6 +262,7 @@ static HRESULT WINAPI connection_put_CommandTimeout( _Connection *iface, LONG ti
 {
     struct connection *connection = impl_from_Connection( iface );
     TRACE( "%p, %ld\n", connection, timeout );
+    if (timeout < 0) return MAKE_ADO_HRESULT( adErrInvalidArgument );
     connection->timeout = timeout;
     return S_OK;
 }
@@ -278,6 +279,8 @@ static HRESULT WINAPI connection_put_ConnectionTimeout( _Connection *iface, LONG
 {
     struct connection *connection = impl_from_Connection( iface );
     TRACE( "%p, %ld\n", connection, timeout );
+    if (connection->state != adStateClosed) return MAKE_ADO_HRESULT( adErrObjectOpen );
+    if (timeout < 0) return MAKE_ADO_HRESULT( adErrInvalidArgument );
     connection->conn_timeout = timeout;
     return S_OK;
 }

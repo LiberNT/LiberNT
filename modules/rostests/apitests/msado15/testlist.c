@@ -9,11 +9,13 @@
 #include <apitest.h>
 
 extern void func_Connection(void);
+extern void func_ConnectionConfiguration(void);
 extern void func_TransactionProperties(void);
 
 const struct test winetest_testlist[] =
 {
     { "Connection", func_Connection },
+    { "ConnectionConfiguration", func_ConnectionConfiguration },
     { "TransactionProperties", func_TransactionProperties },
     { 0, 0 }
 };
