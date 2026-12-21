@@ -683,6 +683,51 @@ TestNarrowText(IDispatch *Stream)
 }
 
 static void
+TestDoubleByteText(IDispatch *Stream)
+{
+    static const struct
+    {
+        PCWSTR Charset;
+        WCHAR Character;
+        BYTE Bytes[6];
+    } Cases[] =
+    {
+        {L"Shift_JIS",      0x3042, {'A', 0x82, 0xa0, '\r', '\n', 'B'}},
+        {L"GB2312",         0x4e2d, {'A', 0xd6, 0xd0, '\r', '\n', 'B'}},
+        {L"Big5",           0x4e2d, {'A', 0xa4, 0xa4, '\r', '\n', 'B'}},
+        {L"ks_c_5601-1987", 0xac00, {'A', 0xb0, 0xa1, '\r', '\n', 'B'}},
+    };
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); ++i)
+    {
+        WCHAR Text[] = {L'A', Cases[i].Character, 0};
+
+        winetest_push_context("charset %s", wine_dbgstr_w(Cases[i].Charset));
+        SetLong(Stream, L"Type", 2);
+        SetCharset(Stream, Cases[i].Charset, S_OK);
+        Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        WriteText(Stream, Text, 1, S_OK);
+        WriteText(Stream, L"B", 0, S_OK);
+        CheckLong(Stream, L"Size", sizeof(Cases[i].Bytes));
+
+        SetLong(Stream, L"Position", 0);
+        CheckText(Stream, 1, L"A", S_OK);
+        CheckLong(Stream, L"Position", 1);
+        CheckText(Stream, 1, Text + 1, S_OK);
+        CheckLong(Stream, L"Position", 3);
+        CheckText(Stream, -2, L"", S_OK);
+        CheckLong(Stream, L"Position", 5);
+        CheckText(Stream, -1, L"B", S_OK);
+        SetLong(Stream, L"Position", 0);
+        SetLong(Stream, L"Type", 1);
+        CheckStreamBytes(Stream, Cases[i].Bytes, sizeof(Cases[i].Bytes));
+        Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        winetest_pop_context();
+    }
+}
+
+static void
 TestSaveText(IDispatch *Stream)
 {
     static const BYTE Unicode[] = {0xff, 0xfe, 'A', 0, 0xe9, 0, '\r', 0, '\n', 0};
@@ -990,6 +1035,7 @@ START_TEST(Stream)
         TestTextLines(Stream);
         TestSkipLine(Stream);
         TestNarrowText(Stream);
+        TestDoubleByteText(Stream);
         TestSaveText(Stream);
         TestLoadText(Stream);
         TestCopyText(Stream);

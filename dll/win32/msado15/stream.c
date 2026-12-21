@@ -575,15 +575,20 @@ struct stream_encoding
     LONG unit_size;
     const BYTE *bom;
     LONG bom_size;
+    BOOL dbcs;
 };
 
 static const BYTE stream_unicode_bom[] = {0xff, 0xfe};
 static const BYTE stream_utf8_bom[] = {0xef, 0xbb, 0xbf};
 static const struct stream_encoding stream_encodings[] =
 {
-    { L"Unicode",      1200,    sizeof(WCHAR), stream_unicode_bom, sizeof(stream_unicode_bom) },
-    { L"UTF-8",        CP_UTF8, 1,             stream_utf8_bom,    sizeof(stream_utf8_bom) },
-    { L"Windows-1252", 1252,    1,             NULL,               0 },
+    { L"Unicode",        1200,    sizeof(WCHAR), stream_unicode_bom, sizeof(stream_unicode_bom), FALSE },
+    { L"UTF-8",          CP_UTF8, 1,             stream_utf8_bom,    sizeof(stream_utf8_bom),    FALSE },
+    { L"Windows-1252",   1252,    1,             NULL,               0, FALSE },
+    { L"Shift_JIS",      932,     1,             NULL,               0, TRUE },
+    { L"GB2312",         936,     1,             NULL,               0, TRUE },
+    { L"Big5",           950,     1,             NULL,               0, TRUE },
+    { L"ks_c_5601-1987", 949,     1,             NULL,               0, TRUE },
 };
 
 static const struct stream_encoding *stream_get_encoding( const struct stream *stream )
@@ -718,6 +723,20 @@ static LONG stream_utf8_prefix( const BYTE *text, LONG size, LONG units, BOOL *s
     return bytes;
 }
 
+static LONG stream_dbcs_prefix( UINT codepage, const BYTE *text, LONG size, LONG units )
+{
+    LONG bytes = 0;
+
+    while (bytes < size && units > 0)
+    {
+        if (size - bytes > 1 && IsDBCSLeadByteEx( codepage, text[bytes] ))
+            ++bytes;
+        ++bytes;
+        --units;
+    }
+    return bytes;
+}
+
 static HRESULT stream_decode_text( const struct stream_encoding *encoding, const BYTE *data, LONG size,
                                    LONG limit, BSTR *ret )
 {
@@ -789,6 +808,7 @@ static HRESULT stream_read_text( struct stream *stream, LONG len, BSTR *ret )
     {
         if (len == adReadAll) bytes = remaining;
         else if (encoding->codepage == CP_UTF8) bytes = stream_utf8_prefix( data, remaining, len, &split_pair );
+        else if (encoding->dbcs) bytes = stream_dbcs_prefix( encoding->codepage, data, remaining, len );
         else bytes = min( len, remaining / encoding->unit_size ) * encoding->unit_size;
         consumed = bytes;
     }
