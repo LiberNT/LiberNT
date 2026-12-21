@@ -19,6 +19,7 @@ extern void func_GfxCaps(void);
 extern void func_GfxClearBands(void);
 extern void func_GfxSolidFill(void);
 extern void func_GfxStartup(void);
+extern void func_GfxWindowDrag(void);
 extern void func_OpenH264(void);
 extern void func_LogonScreenSize(void);
 extern void func_NativeNla(void);
@@ -65,6 +66,7 @@ const struct test winetest_testlist[] =
     { "GfxClearBands", func_GfxClearBands },
     { "GfxSolidFill", func_GfxSolidFill },
     { "GfxStartup", func_GfxStartup },
+    { "GfxWindowDrag", func_GfxWindowDrag },
     { "OpenH264", func_OpenH264 },
     { "LogonScreenSize", func_LogonScreenSize },
     { "NativeNla", func_NativeNla },
