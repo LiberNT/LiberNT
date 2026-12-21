@@ -196,8 +196,12 @@ static HRESULT WINAPI parameters__NewEnum(Parameters *iface, IUnknown **object)
 
 static HRESULT WINAPI parameters_Refresh(Parameters *iface)
 {
-    FIXME( "%p\n", iface);
-    return E_NOTIMPL;
+    struct command *command = impl_from_Parameters(iface);
+
+    TRACE("%p\n", iface);
+    if (command->connection)
+        return E_NOTIMPL;
+    return S_OK;
 }
 
 static HRESULT validate_parameter_for_append(_Parameter *parameter)

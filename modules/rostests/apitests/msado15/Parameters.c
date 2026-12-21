@@ -360,6 +360,8 @@ TestCollection(IDispatch *Command)
             VariantClear(&Parameter);
         }
         CheckLong(Collection, L"Count", ARRAY_SIZE(Names));
+        Invoke(Collection, L"Refresh", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckLong(Collection, L"Count", ARRAY_SIZE(Names));
         TestOrdinals(Collection);
         CheckNamedItem(Collection, L"beta", L"Beta");
         CheckNamedItem(Collection, L"ALPHA", L"alpha");
