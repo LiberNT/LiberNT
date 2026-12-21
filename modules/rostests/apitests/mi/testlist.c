@@ -13,6 +13,7 @@ extern void func_ErrorDetails(void);
 extern void func_LastResult(void);
 extern void func_Method(void);
 extern void func_Reference(void);
+extern void func_Subscription(void);
 
 const struct test winetest_testlist[] =
 {
@@ -21,5 +22,6 @@ const struct test winetest_testlist[] =
     { "LastResult", func_LastResult },
     { "Method", func_Method },
     { "Reference", func_Reference },
+    { "Subscription", func_Subscription },
     { 0, 0 }
 };

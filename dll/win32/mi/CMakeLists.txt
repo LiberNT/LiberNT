@@ -6,6 +6,7 @@ add_library(mi MODULE
     mierror.c
     mimethod.c
     mipath.c
+    misubscribe.c
     ${CMAKE_CURRENT_BINARY_DIR}/mi.def)
 
 set_module_type(mi win32dll)

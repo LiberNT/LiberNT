@@ -31,3 +31,7 @@ BOOL MiPathHasKey(const MI_Char *RelativePath, const MI_Char *Name);
 
 HRESULT MiInvokeMethod(IWbemServices *Services, const MI_Char *Path, const MI_Char *ClassName, const MI_Char *Method,
                        const MI_Instance *Arguments, MI_Char **Message, IWbemClassObject **Results);
+
+typedef void (*MI_EVENT_DELIVER)(void *Context, IWbemClassObject *Event);
+HRESULT MiRunSubscription(IWbemServices *Services, const MI_Char *Dialect, const MI_Char *Query, HANDLE Cancel,
+                          MI_EVENT_DELIVER Deliver, void *Context);

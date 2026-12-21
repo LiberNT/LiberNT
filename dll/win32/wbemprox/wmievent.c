@@ -97,6 +97,20 @@ WmiCompareItems(const void *Left, const void *Right)
 }
 
 static HRESULT
+WmiSingletonPath(const WMI_SNAPSHOT *Snapshot, WCHAR **Path)
+{
+    ULONG i;
+
+    for (i = 0; i < Snapshot->Count; i++)
+    {
+        if (!wcscmp(Snapshot->Items[i].Path, L"@"))
+            return S_FALSE;
+    }
+    *Path = _wcsdup(L"@");
+    return *Path ? S_OK : WBEM_E_OUT_OF_MEMORY;
+}
+
+static HRESULT
 WmiSnapshotAdd(WMI_SNAPSHOT *Snapshot, IWbemClassObject *Source)
 {
     WMI_WATCH_ITEM Item = { NULL, NULL };
@@ -116,11 +130,12 @@ WmiSnapshotAdd(WMI_SNAPSHOT *Snapshot, IWbemClassObject *Source)
     if (FAILED(hr))
         return hr;
     hr = WmiObjectRelativePath(Item.Object, &Item.Path);
-    if (FAILED(hr))
+    if (hr == WBEM_E_INVALID_OBJECT)
+        hr = WmiSingletonPath(Snapshot, &Item.Path);
+    if (hr != S_OK)
     {
         IWbemClassObject_Release(Item.Object);
-        /* An object without a key has no identity to follow. */
-        return hr == WBEM_E_INVALID_OBJECT ? S_OK : hr;
+        return FAILED(hr) ? hr : S_OK;
     }
     Snapshot->Items[Snapshot->Count++] = Item;
     return S_OK;

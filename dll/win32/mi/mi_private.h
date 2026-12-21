@@ -278,6 +278,13 @@ typedef void (MI_CALL *MI_OperationCallback_Class)(MI_Operation *operation, void
                                                    const MI_Instance *errorDetails,
                                                    MI_Result (MI_CALL *resultAcknowledgement)(MI_Operation *operation));
 
+typedef void (MI_CALL *MI_OperationCallback_Indication)(MI_Operation *Operation, void *CallbackContext,
+                                                        const MI_Instance *Instance, const MI_Char *Bookmark,
+                                                        const MI_Char *MachineID, MI_Boolean MoreResults,
+                                                        MI_Result ResultCode, const MI_Char *ErrorString,
+                                                        const MI_Instance *ErrorDetails,
+                                                        MI_Result (MI_CALL *ResultAcknowledgement)(MI_Operation *));
+
 typedef struct _MI_OperationCallbacks
 {
     void *callbackContext;
@@ -286,7 +293,7 @@ typedef struct _MI_OperationCallbacks
     void *writeMessage;
     void *writeProgress;
     MI_OperationCallback_Instance instanceResult;
-    void *indicationResult;
+    MI_OperationCallback_Indication indicationResult;
     MI_OperationCallback_Class classResult;
     void *streamedParameterResult;
 } MI_OperationCallbacks;
