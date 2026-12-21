@@ -12,22 +12,6 @@
 #include <errno.h>
 #include <fenv.h>
 
-/* Measured on Windows 11 (frontierprobe x279/x280, both arches). Each row
-   carries the result bits, the fp exception summary and errno for WoW64
-   (w32) and amd64 (w64). Only rows the implementation reproduces exactly
-   are pinned here; the residual known divergences (the expm1 underflow
-   zone for tiny and large-negative inputs, and the implementation-family
-   1-ulp rows at moderate inputs) are documented in the commit that
-   introduces this module. fn: 0=tanh 1=expm1 2=sinh 3=cosh 4=erfc 5=log1p 6=atanh 7=expm1f 8=exp2 9=erfcf 10=asinh 11=erf 12=erff. The sinh
-   overflow rows carry the measured arch split: WoW64 reports
-   inexact+overflow, amd64 overflow alone; cosh reports inexact+overflow
-   on both. */
-/* The float-returning functions are measured through a volatile float
-   store: on x87 the raw return in st(0) keeps the excess precision of the
-   evaluation and the widening to double would measure a value no caller
-   ever observes, while the narrowing store-and-reload is exactly what a
-   conforming consumer of the binary32 result sees (and its own exception
-   raises belong to the measurement). */
 static double narrowf(float f)
 {
     volatile float r = f;
@@ -439,7 +423,6 @@ static const struct { int fn; uint64_t x, r32, r64; int fp32, fp64, en32, en64; 
     { 11, 0x401799999999999aULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0, 0, 0, 0 },  /* erf(5.9) */
     { 11, 0x4017f5c28f5c28f6ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0, 0, 0, 0 },  /* erf(5.99) */
     { 11, 0x40180a3d70a3d70aULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0, 0, 0, 0 },  /* erf(6.01) */
-    /* erfcf float tiny zone, win oracle x302 */
     { 9, 0x398039d665896880ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3, 3, 0, 0 },  /* erfcf(1e-31) */
     { 9, 0xb98039d665896880ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3, 3, 0, 0 },  /* erfcf(-1e-31) */
     { 9, 0x39b4484bfeebc2a0ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3, 3, 0, 0 },  /* erfcf(1e-30) */
@@ -456,30 +439,21 @@ static const struct { int fn; uint64_t x, r32, r64; int fp32, fp64, en32, en64; 
     { 9, 0x3c32725dd1d243acULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3, 3, 0, 0 },  /* erfcf(1e-18) */
     { 9, 0x3c670ef54646d497ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 1, 1, 0, 0 },  /* erfcf(1e-17) */
     { 9, 0xbc670ef54646d497ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 1, 1, 0, 0 },  /* erfcf(-1e-17) */
-    /* erfcf: kept 16 of 16 */
-    /* erff float tiny zone, win oracle x302 */
     { 12, 0x3abef2d0f5da7dd9ULL, 0x3ac175f880000000ULL, 0x3ac175f880000000ULL, 3, 3, 0, 0 },  /* erff(1e-25) */
     { 12, 0xbabef2d0f5da7dd9ULL, 0xbac175f880000000ULL, 0xbac175f880000000ULL, 3, 3, 0, 0 },  /* erff(-1e-25) */
     { 12, 0x3b92e3b40a0e9b4fULL, 0x3b955081c0000000ULL, 0x3b955081c0000000ULL, 3, 3, 0, 0 },  /* erff(1e-21) */
     { 12, 0x3bfd83c94fb6d2acULL, 0x3c00a6e560000000ULL, 0x3c00a6e560000000ULL, 3, 3, 0, 0 },  /* erff(1e-19) */
     { 12, 0xbbfd83c94fb6d2acULL, 0xbc00a6e560000000ULL, 0xbc00a6e560000000ULL, 3, 3, 0, 0 },  /* erff(-1e-19) */
-    /* dropped erff(1e-17): bits deep-water c32=3c6a04c660000000/3c6a04c680000000 c64=3c6a04c660000000/3c6a04c680000000 */
-    /* dropped erff(-1e-17): bits deep-water c32=bc6a04c660000000/bc6a04c680000000 c64=bc6a04c660000000/bc6a04c680000000 */
-    /* erff: kept 14 of 16 */
-    /* erfc negative saturation snap rows, win oracle x301/x302 */
     { 4, 0xc016d70a3d70a3d7ULL, 0x3ffffffffffffffdULL, 0x3ffffffffffffffdULL, 1, 1, 0, 0 },  /* erfc(-5.71) */
-    /* dropped erfc(-5.72): bits deep-water c32=3ffffffffffffffd/3ffffffffffffffe c64=3ffffffffffffffd/3ffffffffffffffe */
     { 4, 0xc016eb851eb851ecULL, 0x3ffffffffffffffeULL, 0x3ffffffffffffffeULL, 1, 1, 0, 0 },  /* erfc(-5.73) */
     { 4, 0xc016f5c28f5c28f6ULL, 0x3ffffffffffffffeULL, 0x3ffffffffffffffeULL, 1, 1, 0, 0 },  /* erfc(-5.74) */
     { 4, 0xc017000000000000ULL, 0x3ffffffffffffffeULL, 0x3ffffffffffffffeULL, 1, 1, 0, 0 },  /* erfc(-5.75) */
     { 4, 0xc0170a3d70a3d70aULL, 0x3ffffffffffffffeULL, 0x3ffffffffffffffeULL, 1, 1, 0, 0 },  /* erfc(-5.76) */
     { 4, 0xc017147ae147ae14ULL, 0x3ffffffffffffffeULL, 0x3ffffffffffffffeULL, 1, 1, 0, 0 },  /* erfc(-5.77) */
-    /* dropped erfc(-5.78): bits deep-water c32=3fffffffffffffff/3ffffffffffffffe c64=3fffffffffffffff/3ffffffffffffffe */
     { 4, 0xc01728f5c28f5c29ULL, 0x3fffffffffffffffULL, 0x3fffffffffffffffULL, 1, 1, 0, 0 },  /* erfc(-5.79) */
     { 4, 0xc017333333333333ULL, 0x3fffffffffffffffULL, 0x3fffffffffffffffULL, 1, 1, 0, 0 },  /* erfc(-5.8) */
     { 4, 0xc0173d70a3d70a3dULL, 0x3fffffffffffffffULL, 0x3fffffffffffffffULL, 1, 1, 0, 0 },  /* erfc(-5.81) */
     { 4, 0xc01747ae147ae148ULL, 0x3fffffffffffffffULL, 0x3fffffffffffffffULL, 1, 1, 0, 0 },  /* erfc(-5.82) */
-    /* dropped erfc(-5.83): bits deep-water c32=3fffffffffffffff/4000000000000000 c64=3fffffffffffffff/4000000000000000 */
     { 4, 0xc0175c28f5c28f5cULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfc(-5.84) */
     { 4, 0xc017666666666666ULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfc(-5.85) */
     { 4, 0xc01770a3d70a3d71ULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfc(-5.86) */
@@ -490,13 +464,9 @@ static const struct { int fn; uint64_t x, r32, r64; int fp32, fp64, en32, en64; 
     { 4, 0xc017f5c28f5c28f6ULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfc(-5.99) */
     { 4, 0xc018000000000000ULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfc(-6) */
     { 4, 0xc0180a3d70a3d70aULL, 0x4000000000000000ULL, 0x4000000000000000ULL, 0, 0, 0, 0 },  /* erfc(-6.01) */
-    /* erfc: kept 20 of 23 */
-    /* erf double tiny zone multiplication-form pins, win oracle x303 */
     { 11, 0x0133339131c46f8bULL, 0x0135aa9fa3363f0dULL, 0x0135aa9fa3363f0dULL, 3, 3, 0, 0 },  /* erf(7e-303) */
     { 11, 0x20b4f31f8832dd2aULL, 0x20b7a3a2eee66c5bULL, 0x20b7a3a2eee66c5bULL, 3, 3, 0, 0 },  /* erf(4e-151) */
     { 11, 0x3b5e392010175ee6ULL, 0x3b610d3499b0d3c3ULL, 0x3b610d3499b0d3c3ULL, 1, 1, 0, 0 },  /* erf(1e-22) */
-    /* expm1f nonfinite inputs, win oracle x308: exact results, no exceptions,
-       errno untouched — identical on WoW64 and amd64 */
     { 7, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 0, 0, 0, 0 },  /* expm1f(+inf) */
     { 7, 0xfff0000000000000ULL, 0xbff0000000000000ULL, 0xbff0000000000000ULL, 0, 0, 0, 0 },  /* expm1f(-inf) */
     { 7, 0x7ff8000000000000ULL, 0x7ff8000000000000ULL, 0x7ff8000000000000ULL, 0, 0, 0, 0 },  /* expm1f(qnan) */

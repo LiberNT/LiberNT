@@ -362,6 +362,18 @@ else()
         math/libm_sse2/atan2.c)
 endif()
 
+if(ARCH STREQUAL "i386")
+    set(sinh_overflow_flags "AMD_F_INEXACT|AMD_F_OVERFLOW")
+    set(tanh_saturated_flags "AMD_F_INEXACT")
+else()
+    set(sinh_overflow_flags "AMD_F_OVERFLOW")
+    set(tanh_saturated_flags "0")
+endif()
+set_source_files_properties(math/libm_sse2/sinh.c
+    PROPERTIES COMPILE_DEFINITIONS "SINH_OVERFLOW_FLAGS=${sinh_overflow_flags}")
+set_source_files_properties(math/libm_sse2/tanh.c
+    PROPERTIES COMPILE_DEFINITIONS "TANH_SATURATED_FLAGS=${tanh_saturated_flags}")
+
 add_asm_files(atan2_asm ${ATAN2_ASM_SOURCE})
 add_library(atan2 ${ATAN2_SOURCE} ${atan2_asm})
 set_target_properties(atan2 PROPERTIES LINKER_LANGUAGE "C")

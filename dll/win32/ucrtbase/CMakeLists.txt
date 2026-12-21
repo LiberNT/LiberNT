@@ -60,12 +60,16 @@ set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/remainderf.c
 
 set_source_files_properties(complex.c PROPERTIES COMPILE_OPTIONS "-fno-builtin")
 
-# The 32-bit Windows ucrtbase evaluates expm1f through the double expm1
-# path and narrows the result: in the float overflow zone the conversion
-# raises overflow+inexact but ERANGE is reported only once the double
-# evaluation itself overflows. amd64 computes in float directly and
-# reports ERANGE across the whole zone, so its narrowing-only limit is 0
-# (x is always above 88 in that zone, so the gate never fires).
+if(ARCH STREQUAL "i386")
+    set(fp_strict_options "-ffp-contract=off;-msse2;-mfpmath=sse")
+else()
+    set(fp_strict_options "-ffp-contract=off")
+endif()
+foreach(fp_strict erf.c erff.c expm1.c expm1f.c asinh.c)
+    set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/${fp_strict}
+        PROPERTIES COMPILE_OPTIONS "${fp_strict_options}")
+endforeach()
+
 if(ARCH STREQUAL "i386")
     set(expm1f_narrow_only_limit 709.782712893384)
 else()

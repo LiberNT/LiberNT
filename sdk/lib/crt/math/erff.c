@@ -122,7 +122,7 @@ static float erfc2(uint32_t ix, float x)
 
 float __cdecl erff(float x)
 {
-	float r,s,z,y;
+	float z, P, Q, y;
 	uint32_t ix;
 	int sign;
 
@@ -133,36 +133,20 @@ float __cdecl erff(float x)
 		/* erf(nan)=nan, erf(+-inf)=+-1 */
 		return 1-2*sign + 1/x;
 	}
-	if (ix < 0x3f580000) {  /* |x| < 0.84375 */
-		if (ix < 0x31800000) {  /* |x| < 2**-28 */
-			/* Windows 11 reports underflow as well as inexact for tiny
-			   inputs, the same zone erfcf shows: measured on Windows 11
-			   (frontierprobe x302, both architectures) contiguous fp=3
-			   for both signs from 1e-31 through 1e-18, fp=1 from 1e-17
-			   upward. */
-			if (x != 0 && fabsf(x) < 3.16e-18f) {
-				static volatile float tiny = 1.17549435e-38f;
-				volatile float sink = tiny * tiny;
-				(void)sink;
-			}
-			/* Windows 11 evaluates the tiny-input path as a straight
-			   multiplication by 2/sqrt(pi): measured on Windows 11
-			   (frontierprobe x303, both architectures) the result bits
-			   match x*(float)(2/sqrt(pi)) exactly at every input in
-			   1e-31..1e-17, one ulp above the rearranged musl form on
-			   scattered inputs. */
-			return x*1.1283791671f;
-		}
+	if (fabsf(x) < 1.523f) {
 		z = x*x;
-		r = pp0+z*(pp1+z*(pp2+z*(pp3+z*pp4)));
-		s = 1+z*(qq1+z*(qq2+z*(qq3+z*(qq4+z*qq5))));
-		y = r/s;
-		return x + x*y;
+		P = z*2.614094119053334e-4f + 3.605236858129501e-2f;
+		Q = z*6.362810265272856e-3f + 8.185214549303055e-2f;
+		P = P*z + 0.13132068514823914f;
+		Q = Q*z + 0.44971364736557007f;
+		P = P*z + 1.128379225730896f;
+		Q = Q*z + 1.0f;
+		return x*(P/Q);
 	}
-	if (ix < 0x40c00000)  /* |x| < 6 */
+	if (fabsf(x) < 3.82f)
 		y = 1 - erfc2(ix,x);
 	else
-		y = 1 - 0x1p-120f;
+		y = 1.0f;
 	return sign ? -y : y;
 }
 
@@ -170,76 +154,30 @@ float __cdecl erfcf(float x)
 {
 	float r,s,z,y;
 	uint32_t ix;
-	int sign;
 
 	GET_FLOAT_WORD(ix, x);
-	sign = ix>>31;
 	ix &= 0x7fffffff;
 	if (ix >= 0x7f800000) {
 		/* erfc(nan)=nan, erfc(+-inf)=0,2 */
-		return 2*sign + 1/x;
+		return 2*(ix>>31) + 1/x;
 	}
-
-	if (ix < 0x3f580000) {  /* |x| < 0.84375 */
-		if (ix < 0x23800000) {  /* |x| < 2**-56 */
-			/* Windows 11 reports underflow as well as inexact for tiny
-			   inputs, the float counterpart of the erfc double zone:
-			   measured on Windows 11 (x300) contiguous fp=3 for both
-			   signs from 1e-31 through 1e-18, fp=1 from 1e-17 upward,
-			   both architectures. */
-			if (x != 0 && fabsf(x) < 3.16e-18f) {
-				static volatile float tiny = 1.17549435e-38f;
-				volatile float sink = tiny * tiny;
-				(void)sink;
-			}
-			return 1.0f - x;
-		}
+	if (x < 0.4769362762044699f)
+		return 1.0f - erff(x);
+	if (ix < 0x3f580000) {  /* 0.477 <= x < 0.84375 */
 		z = x*x;
 		r = pp0+z*(pp1+z*(pp2+z*(pp3+z*pp4)));
 		s = 1.0f+z*(qq1+z*(qq2+z*(qq3+z*(qq4+z*qq5))));
 		y = r/s;
-		if (sign || ix < 0x3e800000)  /* x < 1/4 */
+		if (ix < 0x3e800000)  /* x < 1/4 */
 			return 1.0f - (x+x*y);
 		return 0.5f - (x - 0.5f + x*y);
 	}
-	if (ix < 0x41e00000) {  /* |x| < 28 */
-		if (!sign) {
-			/* Windows 11 reports ERANGE exactly when the positive result
-			   rounds to zero: measured on Windows 11 (x290) errno=0 at
-			   x=10 where the subnormal result is nonzero, errno=ERANGE
-			   from x=11 where it is exactly 0. */
-			float z = erfc2(ix,x);
-			if (z == 0.0f)
-				errno = ERANGE;
-			return z;
-		}
-		{
-			/* Windows 11 raises no exception when the result rounds to
-			   exactly 2.0, wherever inside the region the saturation
-			   boundary lies: measured on Windows 11 (frontierprobe x289,
-			   both architectures) the sticky flags flip off exactly at
-			   the saturation point, not at a fixed input threshold.
-			   Capture the incoming flags and restore them when the
-			   computation saturates, so the rounding leaves no trace. */
-			int raised = fetestexcept(FE_ALL_EXCEPT);
-			float z = 2.0f - erfc2(ix,x);
-			if (z == 2.0f) {
-				feclearexcept(FE_ALL_EXCEPT);
-				feraiseexcept(raised);
-			}
-			return z;
-		}
+	if (ix < 0x41e00000) {  /* x < 28 */
+		z = erfc2(ix,x);
+		if (z == 0.0f)
+			errno = ERANGE;
+		return z;
 	}
-	if (sign)
-		/* x <= -28: the saturated result is a plain constant on
-		   Windows 11, without the subtraction that would raise
-		   inexact and underflow. */
-		return 2.0f;
-	/* Windows 11 raises underflow and inexact for the saturated positive
-	   result: measured on Windows 11 (frontierprobe x289, x in [50,1000],
-	   both architectures). fp_barrierf forces the multiplication at
-	   runtime so the underflowing product raises the exceptions; the
-	   compile-time-folded constant leaves no trace. */
 	errno = ERANGE;
 	return fp_barrierf(FLT_MIN) * FLT_MIN;
 }

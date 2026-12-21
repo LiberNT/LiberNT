@@ -15,25 +15,6 @@
 
 #include "libm.h"
 
-/* Raise the inexact exception by arithmetic: the CRT math library does not
-   link the header-inline exception raiser. The volatile operands force the
-   computation at runtime. */
-static void raise_fp_inexactf(void)
-{
-    static volatile float one = 1.0f, three = 3.0f;
-    volatile float sink = one / three;
-    (void)sink;
-}
-
-/* Raise the underflow exception by arithmetic: the float multiplication
-   underflows to a subnormal inexact result. */
-static void raise_fp_underflowf(void)
-{
-    static volatile float tiny = 1.17549435e-38f;
-    volatile float sink = tiny * tiny;
-    (void)sink;
-}
-
 static const float
 ln2_hi      = 6.9313812256e-01, /* 0x3f317180 */
 ln2_lo      = 9.0580006145e-06, /* 0x3717f7d1 */
@@ -57,41 +38,11 @@ float __cdecl expm1f(float x)
 	if (hx >= 0x4195b844) {  /* if |x|>=27*ln2 */
 		if (hx > 0x7f800000)  /* NaN */
 			return u.i == 0xff800000 ? -1 : x;
-		if (hx == 0x7f800000) {
-			/* +-infinity has an exact result and raises nothing: the
-			   strict-greater NaN check above used to pass infinity
-			   through to the finite-input exception forcing, which
-			   raised underflow and inexact and reported ERANGE for
-			   -inf. Windows 11 oracle: frontierprobe x308. */
+		if (hx == 0x7f800000)
 			return sign ? -1 : x;
-		}
-		if (sign) {
-			/* Windows 11 raises the inexact exception for the saturated
-			   result: expm1f(x) is never exactly -1 for finite x.
-			   Measured row by row on Windows 11 (x289, x in [-56,-20.5]).
-			   For x below ln(FLT_MIN) = -87.3365 the internal exp
-			   evaluation itself underflows to a subnormal inexact
-			   intermediate, and Windows reports underflow as well:
-			   measured contiguous fp=3 for all x <= -87.34 through
-			   -746 on both architectures (x290). */
-			if (x < -87.3365447505531f)
-				raise_fp_underflowf();
-			raise_fp_inexactf();
-			return math_error(_UNDERFLOW, "exp", x, 0, -1);
-		}
+		if (sign)
+			return math_error(_UNDERFLOW, "exp", x, 0, expf(x) - 1.0f);
 		if (hx > 0x42b17217) { /* x > log(FLT_MAX) */
-			/* The 32-bit Windows ucrtbase evaluates expm1f through the
-			   double expm1 path and narrows the result: the conversion
-			   to float overflows and raises overflow+inexact, but ERANGE
-			   is reported only when the double evaluation itself
-			   overflows, at x above ln(DBL_MAX) = 709.782712893384.
-			   Measured on Windows 11 WoW64 (x298): errno untouched for
-			   x in [100, 709], ERANGE from 710 upward; amd64 reports
-			   ERANGE across the whole float overflow zone.
-			   EXPM1F_NARROW_ONLY_LIMIT is the largest x that narrows
-			   without ERANGE, injected per architecture by the build:
-			   709.782712893384 on i386, 0 where ERANGE covers the whole
-			   zone (x is always above 88 here). */
 			if (x <= (float)EXPM1F_NARROW_ONLY_LIMIT)
 				return fp_barrierf(x * FLT_MAX);
 			return math_error(_OVERFLOW, "exp", x, 0, fp_barrierf(x * FLT_MAX));
@@ -118,9 +69,16 @@ float __cdecl expm1f(float x)
 		}
 		x = hi-lo;
 		c = (hi-x)-lo;
-	} else if (hx < 0x33000000) {  /* when |x|<2**-25, return x */
-		if (hx < 0x00800000)
-			FORCE_EVAL(x*x);
+	} else if (hx < 0x33000000) {  /* when |x|<2**-25 */
+		if (x != 0.0f) {
+			float P, Q;
+			P = x*0.00244904775172472f + 0.030527466908097267f;
+			Q = x*0.032652780413627625f - 0.3203561305999756f;
+			P = P*x + 0.15380266308784485f;
+			Q = Q*x + 0.9483177661895752f;
+			P = P*x + 0.9483177661895752f;
+			return x*(P/Q);
+		}
 		return x;
 	} else
 		k = 0;
