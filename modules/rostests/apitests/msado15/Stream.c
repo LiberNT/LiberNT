@@ -792,6 +792,55 @@ CopyTo(IDispatch *Source, IDispatch *Target, LONG Count, HRESULT Expected)
 }
 
 static void
+TestCopyText(IDispatch *Source)
+{
+    static const BYTE Raw[] = {0xff, 0xfe, 'i', 'l'};
+    static const BYTE Tail[] = {'t', 'a', 'i', 'l'};
+    IDispatch *Target;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_Stream, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Target);
+    ok(hr == S_OK, "Text copy target activation returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    SetLong(Source, L"Type", 2);
+    SetCharset(Source, L"Unicode", S_OK);
+    Invoke(Source, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    WriteText(Source, L"A\x00e9" L"BC", 0, S_OK);
+    SetLong(Source, L"Position", 0);
+
+    SetLong(Target, L"Type", 2);
+    SetCharset(Target, L"UTF-8", S_OK);
+    Invoke(Target, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    WriteText(Target, L"tail", 0, S_OK);
+    SetLong(Target, L"Position", 0);
+    CopyTo(Source, Target, 0, S_OK);
+    CheckLong(Source, L"Position", 0);
+    CheckLong(Target, L"Position", 0);
+    CopyTo(Source, Target, 2, S_OK);
+    CheckLong(Source, L"Position", 6);
+    CheckLong(Target, L"Position", 6);
+    SetLong(Target, L"Position", 0);
+    CheckText(Target, -1, L"A\x00e9l", S_OK);
+    Invoke(Target, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+
+    SetLong(Source, L"Position", 0);
+    SetLong(Target, L"Type", 1);
+    Invoke(Target, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    WriteBytes(Target, Tail, sizeof(Tail));
+    SetLong(Target, L"Position", 0);
+    CopyTo(Source, Target, 2, S_OK);
+    CheckLong(Source, L"Position", 2);
+    CheckLong(Target, L"Position", 2);
+    SetLong(Target, L"Position", 0);
+    CheckStreamBytes(Target, Raw, sizeof(Raw));
+    Invoke(Target, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    Invoke(Source, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    IDispatch_Release(Target);
+}
+
+static void
 TestCopy(IDispatch *Source)
 {
     static const BYTE Initial[] = {0x11, 0x22, 0x33, 0x44};
@@ -938,6 +987,7 @@ START_TEST(Stream)
         TestNarrowText(Stream);
         TestSaveText(Stream);
         TestLoadText(Stream);
+        TestCopyText(Stream);
         IDispatch_Release(Stream);
     }
     CoUninitialize();

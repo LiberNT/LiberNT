@@ -466,6 +466,27 @@ static HRESULT WINAPI stream_SetEOS( _Stream *iface )
     return resize_buffer( stream, stream->pos );
 }
 
+#ifdef __LIBERNT__
+static HRESULT stream_read_text( struct stream *stream, LONG len, BSTR *ret );
+
+static HRESULT stream_copy_text( struct stream *stream, _Stream *dst, ADO_LONGPTR size )
+{
+    LONG pos = stream->pos, next_pos;
+    BSTR text;
+    HRESULT hr;
+
+    if (!size) return S_OK;
+    hr = stream_read_text( stream, size > LONG_MAX ? adReadAll : size, &text );
+    if (FAILED( hr )) return hr;
+    next_pos = stream->pos;
+    stream->pos = pos;
+    if (SysStringLen( text )) hr = _Stream_WriteText( dst, text, adWriteChar );
+    SysFreeString( text );
+    if (SUCCEEDED( hr ) && stream->pos == pos && next_pos <= stream->size) stream->pos = next_pos;
+    return hr;
+}
+#endif
+
 static HRESULT WINAPI stream_CopyTo( _Stream *iface, _Stream *dst, ADO_LONGPTR size )
 {
     struct stream *stream = impl_from_Stream( iface );
@@ -479,13 +500,18 @@ static HRESULT WINAPI stream_CopyTo( _Stream *iface, _Stream *dst, ADO_LONGPTR s
 
     if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
     if (!dst || size < adReadAll) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#ifndef __LIBERNT__
     if (stream->type != adTypeBinary) return E_NOTIMPL;
+#endif
 
     hr = _Stream_get_State( dst, &dst_state );
     if (FAILED( hr )) return hr;
     if (dst_state == adStateClosed) return MAKE_ADO_HRESULT( adErrInvalidArgument );
     hr = _Stream_get_Type( dst, &dst_type );
     if (FAILED( hr )) return hr;
+#ifdef __LIBERNT__
+    if (stream->type == adTypeText && dst_type == adTypeText) return stream_copy_text( stream, dst, size );
+#endif
     if (dst_type != adTypeBinary) return MAKE_ADO_HRESULT( adErrIllegalOperation );
 
     pos = stream->pos;
