@@ -2739,6 +2739,11 @@ HKLM,"SYSTEM\CurrentControlSet\Services\Pci\Parameters","10DE002F",0x00030003,00
 HKLM,"SYSTEM\CurrentControlSet\Services\Pci\Parameters","101300D6101880D6",0x00030003,00,00,00,00,00,00,00,00
 
 ; Plug and Play manager
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfDisk\Performance","Library",0x00020000,"%SystemRoot%\System32\perfdisk.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfDisk\Performance","Open",0x00000000,"OpenDiskObject"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfDisk\Performance","Collect",0x00000000,"CollectDiskObjectData"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfDisk\Performance","Close",0x00000000,"CloseDiskObject"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfDisk\Performance","Object List",0x00000000,"234 236"
 HKLM,"SYSTEM\CurrentControlSet\Services\PerfOS\Performance","Library",0x00020000,"%SystemRoot%\System32\perfos.dll"
 HKLM,"SYSTEM\CurrentControlSet\Services\PerfOS\Performance","Open",0x00000000,"OpenOSObject"
 HKLM,"SYSTEM\CurrentControlSet\Services\PerfOS\Performance","Collect",0x00000000,"CollectOSObjectData"
