@@ -529,6 +529,7 @@ windows/system32/hnetcfg.dll
 windows/system32/hostname.exe
 windows/system32/hotplug.dll
 windows/system32/httpapi.dll
+windows/system32/icacls.exe
 windows/system32/icmp.dll
 windows/system32/icu.dll
 windows/system32/icuin.dll
@@ -1212,6 +1213,7 @@ windows/syswow64/hlink.dll
 windows/syswow64/hnetcfg.dll
 windows/syswow64/hostname.exe
 windows/syswow64/httpapi.dll
+windows/syswow64/icacls.exe
 windows/syswow64/iccvid.dll
 windows/syswow64/icmp.dll
 windows/syswow64/icu.dll
