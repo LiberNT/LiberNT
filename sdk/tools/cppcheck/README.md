@@ -24,6 +24,36 @@ unstaged edits before committing, run
 sdk/tools/cppcheck/cppcheck-libernt.sh --base upstream/master --worktree
 ```
 
+## Audit a local checkout
+
+For a periodic review, use a trusted, fully populated checkout of the revision
+you want to audit. Configure its amd64 build and generate headers first.
+Run the command from that checkout. The tool can live in a separate worktree.
+
+```sh
+git rev-parse HEAD
+cppcheck --version
+sdk/tools/cppcheck/cppcheck-libernt.sh --audit-tree --advisories --build-dir output-Clang-amd64-debug
+```
+
+This scans the current contents of tracked `.c`, `.cc`, `.cpp` and `.cxx`
+files, including local edits. It reports existing findings without comparing
+to a Git base. Use a clean checkout for repeatable reports. Untracked files,
+standalone headers and sources inside separate submodule repositories are
+outside the inventory. Only the first matching compile command per file is
+used. Files specific to other configurations may lack a command.
+
+The final line counts tracked and analyzed files, incomplete files, missing
+commands (a subset of incomplete files), errors and warnings. Warnings are
+counted even when their details are hidden. Exit 0 means complete with no
+errors, 1 means complete with errors, and 2 means incomplete. An incomplete
+run can still report errors. Save both stdout and stderr and check the exit
+status. Use the same tool version and build configuration for weekly reviews.
+
+Keep this audit separate from the pre-push hook. The hook compares changes
+with the target branch and can also detect removal of a previous output reset.
+The audit runs locally and adds no GitHub Actions job.
+
 ## Block a push locally
 
 In a trusted checkout, first check for an existing hooks directory and

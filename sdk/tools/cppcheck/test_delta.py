@@ -58,11 +58,63 @@ class DeltaTests(unittest.TestCase):
 
     def check(self, expected, *args):
         (self.root / "db.json").write_text(json.dumps(self.entries))
-        result = subprocess.run([RUNNER, "--base", "target", "--compdb", "db.json", *args],
+        base = [] if "--audit-tree" in args else ["--base", "target"]
+        result = subprocess.run([RUNNER, *base, "--compdb", "db.json", *args],
                                 cwd=self.root, text=True, check=False, capture_output=True)
         self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
         self.assertFalse(list(self.root.rglob("*.dump")))
         return result.stdout + result.stderr
+
+    def test_audit_includes_existing_findings_without_changing_delta(self):
+        self.source("legacy/file.cpp", LOOP_UAF_INLINE)
+        self.source("clean.c", "int clean;")
+        self.commit()
+        self.git("branch", "-f", "target")
+        self.assertIn("No changed", self.check(0))
+        result = self.check(1, "--audit-tree")
+        self.assertIn("libernt_checks-loopIteratorUaf", result)
+        self.assertIn("tracked=2 analyzed=2 incomplete=0 missing_commands=0 errors=1", result)
+
+    def test_audit_missing_command_keeps_other_findings(self):
+        self.source("a.c", "int x;")
+        self.entries.clear()
+        self.source("b.cc", GOTO_CLEANUP_POSITIVE)
+        self.commit()
+        result = self.check(2, "--audit-tree")
+        self.assertIn("a.c: analysis incomplete: no compile command", result)
+        self.assertIn("libernt_checks-uninitGotoCleanup", result)
+        self.assertIn("tracked=2 analyzed=1 incomplete=1 missing_commands=1 errors=1", result)
+
+    def test_audit_uses_tracked_checkout_without_target(self):
+        self.source("file with spaces.cxx", LOOP_UAF_INLINE)
+        self.commit()
+        self.git("branch", "-D", "target")
+        (self.root / "file with spaces.cxx").write_text("int fixed;")
+        self.source("ignored.c", GOTO_CLEANUP_POSITIVE)
+        self.assertIn("tracked=1 analyzed=1 incomplete=0", self.check(0, "--audit-tree"))
+        (self.root / "file with spaces.cxx").unlink()
+        self.assertIn("analyzed=0 incomplete=1 missing_commands=0", self.check(2, "--audit-tree"))
+
+    def test_audit_empty_tree_and_conflicting_modes(self):
+        self.assertIn("No tracked", self.check(2, "--audit-tree"))
+        self.assertIn("--base", self.check(2, "--audit-tree", "--base", "target"))
+        self.assertIn("--worktree", self.check(2, "--audit-tree", "--worktree"))
+
+    def test_audit_advisories_are_counted_but_optional(self):
+        self.source("output.c", OUTPUT_ONLY)
+        self.commit()
+        result = self.check(0, "--audit-tree")
+        self.assertIn("errors=0 warnings=1", result)
+        self.assertNotIn("danglingOutParam", result)
+        self.assertIn("danglingOutParam", self.check(0, "--audit-tree", "--advisories"))
+
+    def test_audit_parser_failure_continues(self):
+        self.source("bad.c", "int f(void) {\n")
+        self.source("good.c", "int value;")
+        self.commit()
+        result = self.check(2, "--audit-tree")
+        self.assertIn("bad.c: analysis incomplete", result)
+        self.assertIn("tracked=2 analyzed=1 incomplete=1 missing_commands=0", result)
 
     def test_kernel_userland_and_cpp(self):
         self.source("ntos/ex/pool.c", "#if ENABLED\n" + DANGLING_POSITIVE.replace(

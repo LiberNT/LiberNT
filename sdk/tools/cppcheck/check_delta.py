@@ -1,9 +1,9 @@
 # PROJECT:     LiberNT build tools
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Run the LiberNT lifetime checks on a local pull request delta
+# PURPOSE:     Run local LiberNT lifetime checks
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-"""Run only LiberNT lifetime rules on the local C/C++ PR delta."""
+"""Check a local C/C++ PR delta or audit the tracked source tree."""
 
 import argparse
 import json
@@ -51,6 +51,13 @@ def changed_sources(ancestor, worktree):
             continue
         if status != b"R100":
             yield name, None if status == b"A" else old
+
+
+def tracked_sources():
+    for raw in git("ls-files", "--cached", "-z").split(b"\0"):
+        name = os.fsdecode(raw)
+        if Path(name).suffix.lower() in SOURCES:
+            yield name
 
 
 def commands(build, database, names):
@@ -140,7 +147,10 @@ def new_findings(name, old, ancestor, entry, worktree, flags, timeout=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", default="upstream/master", help="local target ref (default upstream/master)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--base", help="local target ref (default upstream/master)")
+    mode.add_argument("--audit-tree", action="store_true",
+                      help="check every tracked C/C++ source in the working tree without a baseline")
     parser.add_argument("--advisories", action="store_true", help="also show lower-confidence cleanup warnings")
     parser.add_argument("--worktree", action="store_true", help="include tracked local edits")
     parser.add_argument("--timeout", type=float, default=120,
@@ -149,44 +159,64 @@ def main():
     group.add_argument("--build-dir", type=Path, help="amd64 Ninja build (default output-Clang-amd64-debug)")
     group.add_argument("--compdb", type=Path, help="existing compile_commands.json for this checkout")
     args = parser.parse_args()
+    if args.audit_tree and args.worktree:
+        parser.error("--audit-tree already reads the working tree")
     root = Path(os.fsdecode(git("rev-parse", "--show-toplevel")).rstrip("\n"))
     build = args.build_dir.resolve() if args.build_dir else root / "output-Clang-amd64-debug"
     database = args.compdb.resolve() if args.compdb else None
     os.chdir(root)
-    ancestor = git("merge-base", args.base, "HEAD").decode().strip()
-    sources = dict(changed_sources(ancestor, args.worktree))
+    if args.audit_tree:
+        sources = dict.fromkeys(tracked_sources())
+    else:
+        ancestor = git("merge-base", args.base or "upstream/master", "HEAD").decode().strip()
+        sources = dict(changed_sources(ancestor, args.worktree))
     if not sources:
+        if args.audit_tree:
+            print("No tracked C/C++ sources to audit.", file=sys.stderr)
+            return 2
         print("No changed C/C++ sources in the delta.")
         return 0
     entries = commands(build, database, sources)
-    failed = False
+    incomplete = missing = errors = warnings = 0
     version = subprocess.check_output(["cppcheck", "--version"], text=True)
     flags = []
     if tuple(map(int, re.findall(r"\d+", version)[:2])) >= (2, 21):
         flags = ["--check-level=reduced", "--no-check-headers"]
-    blocking = False
-    for name, old in sources.items():
+    for index, (name, old) in enumerate(sources.items()):
+        if args.audit_tree and index % 100 == 0:
+            print(f"Audit: {index}/{len(sources)} processed, next: {name}", file=sys.stderr)
         try:
             if name not in entries:
+                missing += 1
                 raise RuntimeError("no compile command in this configuration")
-            for line, level, rule, message in new_findings(
-                    name, old, ancestor, entries[name], args.worktree, flags, args.timeout):
+            if args.audit_tree:
+                source = Path(name)
+                if source.is_symlink() or not source.is_file():
+                    raise RuntimeError("expected a regular source file in the checkout")
+                findings = analyze(name, source.read_bytes(), entries[name], flags, timeout=args.timeout)
+            else:
+                findings = new_findings(name, old, ancestor, entries[name], args.worktree, flags, args.timeout)
+            for line, level, rule, message, *_ in findings:
+                errors += level == "error"
+                warnings += level == "warning"
                 if level == "warning" and not args.advisories:
                     continue
                 print(f"{name}:{line}: {level}: {message} [libernt_checks-{rule}]")
-                blocking |= level == "error"
         except subprocess.TimeoutExpired:
             print(f"{name}: analysis incomplete: cppcheck timed out after {args.timeout:g} seconds", file=sys.stderr)
-            failed = True
+            incomplete += 1
         except (OSError, RuntimeError, ValueError, ET.ParseError, subprocess.CalledProcessError) as exc:
             print(f"{name}: analysis incomplete: {exc}", file=sys.stderr)
-            failed = True
-    return 2 if failed else int(blocking)
+            incomplete += 1
+    if args.audit_tree:
+        print(f"Audit: tracked={len(sources)} analyzed={len(sources) - incomplete} "
+              f"incomplete={incomplete} missing_commands={missing} errors={errors} warnings={warnings}")
+    return 2 if incomplete else int(errors > 0)
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
-        print(f"Cannot analyze delta: {exc}", file=sys.stderr)
+        print(f"Cannot run LiberNT checks: {exc}", file=sys.stderr)
         sys.exit(2)
