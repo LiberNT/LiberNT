@@ -376,18 +376,27 @@ static HRESULT WINAPI connection_Execute( _Connection *iface, BSTR command, VARI
 
 static HRESULT WINAPI connection_BeginTrans( _Connection *iface, LONG *transaction_level )
 {
+#ifdef __LIBERNT__
+    if (impl_from_Connection(iface)->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+#endif
     FIXME( "%p, %p\n", iface, transaction_level );
     return E_NOTIMPL;
 }
 
 static HRESULT WINAPI connection_CommitTrans( _Connection *iface )
 {
+#ifdef __LIBERNT__
+    if (impl_from_Connection(iface)->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+#endif
     FIXME( "%p\n", iface );
     return E_NOTIMPL;
 }
 
 static HRESULT WINAPI connection_RollbackTrans( _Connection *iface )
 {
+#ifdef __LIBERNT__
+    if (impl_from_Connection(iface)->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+#endif
     FIXME( "%p\n", iface );
     return E_NOTIMPL;
 }

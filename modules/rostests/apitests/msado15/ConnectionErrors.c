@@ -228,6 +228,25 @@ TestMissingProvider(void)
     IDispatch_Release(Connection);
 }
 
+static void
+TestClosedTransactions(void)
+{
+    IDispatch *Connection = NewConnection(), *Errors;
+
+    if (!Connection)
+        return;
+    Errors = ReadErrors(Connection);
+    Invoke(Connection, L"BeginTrans", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
+    Invoke(Connection, L"CommitTrans", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
+    Invoke(Connection, L"RollbackTrans", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
+    if (Errors)
+    {
+        CheckCount(Errors, 0);
+        IDispatch_Release(Errors);
+    }
+    IDispatch_Release(Connection);
+}
+
 START_TEST(ConnectionErrors)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -238,5 +257,6 @@ START_TEST(ConnectionErrors)
 
     TestEmptyErrors();
     TestMissingProvider();
+    TestClosedTransactions();
     CoUninitialize();
 }
