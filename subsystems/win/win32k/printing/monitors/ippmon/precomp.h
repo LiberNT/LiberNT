@@ -52,7 +52,6 @@ WINE_DEFAULT_DEBUG_CHANNEL(ippmon);
  * produces a visible error instead of a job stuck in printing. */
 #define IPP_STATUS_SERVER_ERROR_BUSY 0x0507
 #define IPPMON_BUSY_RETRY_COUNT 8
-#define IPPMON_BUSY_RETRY_DELAY_MS 2000
 
 typedef struct _IPPMON_APPORT_DATA_1
 {

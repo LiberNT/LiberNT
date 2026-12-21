@@ -42,6 +42,9 @@ struct paintbuffer
     HBITMAP bitmap;
     RECT rect;
     void *bits;
+#ifdef __LIBERNT__
+    BP_BUFFERFORMAT format;
+#endif
 };
 
 static void free_paintbuffer(struct paintbuffer *buffer)
@@ -103,6 +106,9 @@ HPAINTBUFFER WINAPI BeginBufferedPaint(HDC targetdc, const RECT *rect,
 #endif
     buffer->targetdc = targetdc;
     buffer->rect = *rect;
+#ifdef __LIBERNT__
+    buffer->format = format;
+#endif
     buffer->memorydc = CreateCompatibleDC(targetdc);
 
     switch (format)
@@ -219,7 +225,11 @@ HRESULT WINAPI BufferedPaintSetAlpha(HPAINTBUFFER hBufferedPaint, const RECT *pr
     OffsetRect(&rc, -buffer->rect.left, -buffer->rect.top);
     for (y = rc.top; y < rc.bottom; y++)
     {
+#ifdef __LIBERNT__
+        row = buffer->format == BPBF_DIB ? ds.dsBm.bmHeight - 1 - y : y;
+#else
         row = ds.dsBmih.biHeight < 0 ? y : ds.dsBm.bmHeight - 1 - y;
+#endif
         line = (BYTE *)buffer->bits + row * ds.dsBm.bmWidthBytes;
         for (x = rc.left; x < rc.right; x++)
             line[x * 4 + 3] = alpha;

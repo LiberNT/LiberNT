@@ -102,23 +102,4 @@ RtlpGetExtendedParameterZeroBits(PMEM_EXTENDED_PARAMETER ExtendedParameters,
     return STATUS_SUCCESS;
 }
 
-NTSTATUS
-NTAPI
-NtCreateSectionEx(PHANDLE SectionHandle,
-                  ACCESS_MASK DesiredAccess,
-                  POBJECT_ATTRIBUTES ObjectAttributes,
-                  PLARGE_INTEGER MaximumSize,
-                  ULONG SectionPageProtection,
-                  ULONG AllocationAttributes,
-                  HANDLE FileHandle,
-                  PMEM_EXTENDED_PARAMETER ExtendedParameters,
-                  ULONG ExtendedParameterCount)
-{
-    if (ExtendedParameterCount && !ExtendedParameters)
-        return STATUS_INVALID_PARAMETER;
-    if (ExtendedParameterCount)
-        return STATUS_NOT_SUPPORTED;
-    return NtCreateSection(SectionHandle, DesiredAccess, ObjectAttributes, MaximumSize, SectionPageProtection, AllocationAttributes, FileHandle);
-}
-
 #endif /* _WIN64 */

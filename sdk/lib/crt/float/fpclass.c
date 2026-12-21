@@ -54,3 +54,49 @@ int _fpclass(double __d)
         return (d.d->sign == 0) ? _FPCLASS_PN : _FPCLASS_NN;
     }
 }
+
+
+/*
+ * @implemented
+ */
+int _fpclassf(float __f)
+{
+	union
+	{
+		float*	  __f;
+		float_s*   f;
+	} f;
+	f.__f = &__f;
+
+
+    /* With 0xff, it can only be infinity or NaN */
+    if (f.f->exponent == 0xff)
+    {
+        if (f.f->mantissa == 0)
+        {
+            return (f.f->sign == 0) ? _FPCLASS_PINF : _FPCLASS_NINF;
+        }
+        else
+        {
+            return (f.f->mantissa & 0x400000) ? _FPCLASS_QNAN : _FPCLASS_SNAN;
+        }
+    }
+
+    /* With 0, it can only be zero or denormalized number */
+    if (f.f->exponent == 0)
+    {
+        if (f.f->mantissa == 0)
+        {
+            return (f.f->sign == 0) ? _FPCLASS_PZ : _FPCLASS_NZ;
+        }
+        else
+        {
+            return (f.f->sign == 0) ? _FPCLASS_PD : _FPCLASS_ND;
+        }
+    }
+    /* Only remain normalized numbers */
+    else
+    {
+        return (f.f->sign == 0) ? _FPCLASS_PN : _FPCLASS_NN;
+    }
+}

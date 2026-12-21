@@ -16,6 +16,17 @@ VidSetVirtualFrameBuffer(
     return VirtualFrameBuffer == NULL ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
 }
 
+BOOLEAN
+NTAPI
+VidInitializeMemory(
+    _In_ ULONG Width,
+    _In_ ULONG Height)
+{
+    UNREFERENCED_PARAMETER(Width);
+    UNREFERENCED_PARAMETER(Height);
+    return FALSE;
+}
+
 NTSTATUS
 NTAPI
 VidSetDisplayWriteRoutine(

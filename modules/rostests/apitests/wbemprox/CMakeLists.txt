@@ -8,6 +8,7 @@ list(APPEND SOURCE
     Marshal.c
     MarshalObject.c
     PhysicalMemory.c
+    PnPEntity.c
     ProcessCommandLine.c
     Projection.c
     repository.c

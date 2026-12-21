@@ -310,6 +310,82 @@ Test_Churn(void)
     DeleteTestValue(HKEY_CURRENT_USER);
 }
 
+typedef DWORD (WINAPI *FN_SHQueryValueExW)(HKEY, PCWSTR, DWORD *, DWORD *, void *, DWORD *);
+typedef DWORD (WINAPI *FN_SHGetValueW)(HKEY, PCWSTR, PCWSTR, DWORD *, void *, DWORD *);
+
+static void
+Test_QueryValueExpandSize(void)
+{
+    static const WCHAR szVariable[] = L"SHCORE_APITEST_EXPAND";
+    static const WCHAR szExpandValue[] = L"ExpandValue";
+    static const WCHAR szRaw[] = L"\"%SHCORE_APITEST_EXPAND%\\app.exe\" %1";
+    FN_SHQueryValueExW pSHQueryValueExW;
+    FN_SHGetValueW pSHGetValueW;
+    WCHAR Expanded[MAX_PATH], Buffer[MAX_PATH];
+    DWORD cchExpanded, cbExpanded, cbRaw, cbData, dwType, err;
+    HKEY hKey;
+
+    pSHQueryValueExW = (FN_SHQueryValueExW)GetProcAddress(hShcore, "SHQueryValueExW");
+    pSHGetValueW = (FN_SHGetValueW)GetProcAddress(hShcore, "SHGetValueW");
+    ok(pSHQueryValueExW != NULL, "shcore!SHQueryValueExW is missing\n");
+    ok(pSHGetValueW != NULL, "shcore!SHGetValueW is missing\n");
+    if (!pSHQueryValueExW || !pSHGetValueW)
+        return;
+
+    ok(SetEnvironmentVariableW(szVariable, L"C:\\A Directory Name Longer Than The Variable"),
+       "SetEnvironmentVariableW failed, error %lu\n", GetLastError());
+    cchExpanded = ExpandEnvironmentStringsW(szRaw, Expanded, ARRAYSIZE(Expanded));
+    ok(cchExpanded == wcslen(Expanded) + 1, "ExpandEnvironmentStringsW returned %lu\n", cchExpanded);
+    cbExpanded = cchExpanded * sizeof(WCHAR);
+    cbRaw = sizeof(szRaw);
+    ok(cbExpanded > cbRaw, "the expanded value (%lu bytes) does not grow past %lu bytes\n", cbExpanded, cbRaw);
+
+    err = RegCreateKeyExW(HKEY_CURRENT_USER, szTestKey, 0, NULL, 0, KEY_SET_VALUE | KEY_QUERY_VALUE, NULL, &hKey, NULL);
+    ok(err == ERROR_SUCCESS, "RegCreateKeyExW failed, error %lu\n", err);
+    if (err != ERROR_SUCCESS)
+        return;
+    err = RegSetValueExW(hKey, szExpandValue, 0, REG_EXPAND_SZ, (const BYTE *)szRaw, cbRaw);
+    ok(err == ERROR_SUCCESS, "RegSetValueExW failed, error %lu\n", err);
+
+    cbData = sizeof(Buffer);
+    dwType = REG_NONE;
+    err = pSHQueryValueExW(hKey, szExpandValue, NULL, &dwType, Buffer, &cbData);
+    ok(err == ERROR_SUCCESS, "SHQueryValueExW returned %lu\n", err);
+    ok(dwType == REG_SZ, "SHQueryValueExW type %lu\n", dwType);
+    ok(err == ERROR_SUCCESS && !wcscmp(Buffer, Expanded), "SHQueryValueExW gave \"%ls\"\n", Buffer);
+    ok(cbData >= cbExpanded, "SHQueryValueExW size %lu, the expanded value needs %lu bytes\n", cbData, cbExpanded);
+    trace("SHQueryValueExW full buffer: size %lu, raw %lu, expanded %lu\n", cbData, cbRaw, cbExpanded);
+
+    cbData = 2;
+    dwType = REG_NONE;
+    err = pSHQueryValueExW(hKey, szExpandValue, NULL, &dwType, NULL, &cbData);
+    ok(err == ERROR_SUCCESS, "SHQueryValueExW size query returned %lu\n", err);
+    ok(dwType == REG_SZ, "SHQueryValueExW size query type %lu\n", dwType);
+    ok(cbData >= cbExpanded, "SHQueryValueExW size query %lu, the expanded value needs %lu bytes\n", cbData, cbExpanded);
+    trace("SHQueryValueExW size query: size %lu\n", cbData);
+
+    cbData = cbRaw;
+    dwType = REG_NONE;
+    err = pSHQueryValueExW(hKey, szExpandValue, NULL, &dwType, Buffer, &cbData);
+    ok(err == ERROR_MORE_DATA, "SHQueryValueExW with room for the raw value returned %lu\n", err);
+    ok(dwType == REG_SZ, "SHQueryValueExW with room for the raw value type %lu\n", dwType);
+    ok(cbData >= cbExpanded, "SHQueryValueExW with room for the raw value size %lu, the expanded value needs %lu bytes\n",
+       cbData, cbExpanded);
+    trace("SHQueryValueExW raw-sized buffer: size %lu\n", cbData);
+
+    cbData = sizeof(Buffer);
+    dwType = REG_NONE;
+    err = pSHGetValueW(HKEY_CURRENT_USER, szTestKey, szExpandValue, &dwType, Buffer, &cbData);
+    ok(err == ERROR_SUCCESS, "SHGetValueW returned %lu\n", err);
+    ok(err == ERROR_SUCCESS && !wcscmp(Buffer, Expanded), "SHGetValueW gave \"%ls\"\n", Buffer);
+    ok(cbData >= cbExpanded, "SHGetValueW size %lu, the expanded value needs %lu bytes\n", cbData, cbExpanded);
+
+    RegDeleteValueW(hKey, szExpandValue);
+    RegCloseKey(hKey);
+    RegDeleteKeyW(HKEY_CURRENT_USER, szTestKey);
+    SetEnvironmentVariableW(szVariable, NULL);
+}
+
 START_TEST(RegistryHelpers)
 {
     hShcore = LoadLibraryW(L"shcore.dll");
@@ -335,6 +411,8 @@ START_TEST(RegistryHelpers)
         Resolve(NULL, ORD_IUnknown_RemoveBackReferences, "IUnknown_RemoveBackReferences");
     pSHWindowsPolicy = (FN_SHWindowsPolicy)
         Resolve(NULL, ORD_SHWindowsPolicy, "SHWindowsPolicy");
+
+    Test_QueryValueExpandSize();
 
     if (!IsReactOS())
     {
