@@ -13,6 +13,7 @@ extern void func_ChannelEnum(void);
 extern void func_ChannelConfig(void);
 extern void func_LogFile(void);
 extern void func_LogInfo(void);
+extern void func_LogSettings(void);
 extern void func_ChannelQuery(void);
 extern void func_EventQuery(void);
 extern void func_EventRender(void);
@@ -27,6 +28,7 @@ const struct test winetest_testlist[] =
     { "ChannelConfig", func_ChannelConfig },
     { "LogFile", func_LogFile },
     { "LogInfo", func_LogInfo },
+    { "LogSettings", func_LogSettings },
     { "ChannelQuery", func_ChannelQuery },
     { "EventQuery", func_EventQuery },
     { "EventRender", func_EventRender },

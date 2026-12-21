@@ -9,6 +9,7 @@ list(APPEND SOURCE
     archive.c
     bookmark.c
     bookmarkapi.c
+    channelconfig.c
     eventdoc.c
     eventfilter.c
     eventname.c
