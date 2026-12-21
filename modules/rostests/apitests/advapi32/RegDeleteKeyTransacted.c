@@ -16,12 +16,16 @@ typedef LONG (WINAPI *FN_RegDeleteKeyTransactedA)(HKEY, LPCSTR, REGSAM, DWORD, H
 typedef HANDLE (WINAPI *FN_CreateTransaction)(LPSECURITY_ATTRIBUTES, LPGUID, DWORD, DWORD, DWORD, DWORD, LPWSTR);
 typedef BOOL (WINAPI *FN_CommitTransaction)(HANDLE);
 typedef BOOL (WINAPI *FN_RollbackTransaction)(HANDLE);
+typedef LONG (WINAPI *FN_RegCreateKeyTransactedW)(HKEY, LPCWSTR, DWORD, LPWSTR, DWORD, REGSAM, const LPSECURITY_ATTRIBUTES, PHKEY, LPDWORD, HANDLE, PVOID);
+typedef LONG (WINAPI *FN_RegOpenKeyTransactedW)(HKEY, LPCWSTR, DWORD, REGSAM, PHKEY, HANDLE, PVOID);
 
 static FN_RegDeleteKeyTransactedW pRegDeleteKeyTransactedW;
 static FN_RegDeleteKeyTransactedA pRegDeleteKeyTransactedA;
 static FN_CreateTransaction pCreateTransaction;
 static FN_CommitTransaction pCommitTransaction;
 static FN_RollbackTransaction pRollbackTransaction;
+static FN_RegCreateKeyTransactedW pRegCreateKeyTransactedW;
+static FN_RegOpenKeyTransactedW pRegOpenKeyTransactedW;
 
 static WCHAR TestKeyName[64];
 static WCHAR ViewKeyName[96];
@@ -246,6 +250,91 @@ Test_RegistryView(void)
     RegDeleteKeyExW(HKEY_CURRENT_USER, ViewKey32Name, KEY_WOW64_64KEY, 0);
 }
 
+static LONG
+OpenTransactedError(LPCWSTR SubKey, HANDLE hTransaction)
+{
+    HKEY hKey;
+    LONG Error = pRegOpenKeyTransactedW(HKEY_CURRENT_USER, SubKey, 0, KEY_READ | KEY_WOW64_64KEY, &hKey, hTransaction, NULL);
+    if (Error == ERROR_SUCCESS)
+        RegCloseKey(hKey);
+    return Error;
+}
+
+static BOOL
+CreateKeyTransacted(LPCWSTR SubKey, HANDLE hTransaction)
+{
+    HKEY hKey;
+    DWORD Disposition = 0;
+    LONG Error = pRegCreateKeyTransactedW(HKEY_CURRENT_USER, SubKey, 0, NULL, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, NULL, &hKey, &Disposition, hTransaction, NULL);
+    ok(Error == ERROR_SUCCESS, "RegCreateKeyTransactedW: error %ld\n", Error);
+    if (Error != ERROR_SUCCESS)
+        return FALSE;
+    RegCloseKey(hKey);
+    ok(Disposition == REG_CREATED_NEW_KEY, "the transacted test key already existed, disposition %lu\n", Disposition);
+    if (Disposition != REG_CREATED_NEW_KEY)
+    {
+        skip("the transacted test key is not owned by this run\n");
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void
+DeleteCreatedInTransaction(REGSAM DeleteView, LPCWSTR DeletedPath, LPCWSTR KeptPath, REGSAM KeptView)
+{
+    HANDLE hTransaction;
+    LONG Error;
+
+    hTransaction = pCreateTransaction(NULL, NULL, 0, 0, 0, 0, NULL);
+    ok(hTransaction != INVALID_HANDLE_VALUE, "CreateTransaction failed, error %lu\n", GetLastError());
+    if (hTransaction == INVALID_HANDLE_VALUE)
+        return;
+
+    if (!CreateKeyTransacted(ViewKeyName, hTransaction))
+        goto Abort;
+    if (!CreateKeyTransacted(ViewKey32Name, hTransaction))
+        goto Abort;
+
+    Error = pRegDeleteKeyTransactedW(HKEY_CURRENT_USER, ViewKeyName, DeleteView, 0, hTransaction, NULL);
+    ok(Error == ERROR_SUCCESS, "created in the transaction, view 0x%lx: error %ld\n", DeleteView, Error);
+    Error = OpenTransactedError(DeletedPath, hTransaction);
+    ok(Error == ERROR_FILE_NOT_FOUND, "created in the transaction, view 0x%lx: the deleted key opens in the transaction, error %ld\n", DeleteView, Error);
+    Error = OpenTransactedError(KeptPath, hTransaction);
+    ok(Error == ERROR_SUCCESS, "created in the transaction, view 0x%lx: the key of the other view is gone, error %ld\n", DeleteView, Error);
+
+    ok(pCommitTransaction(hTransaction), "CommitTransaction failed, error %lu\n", GetLastError());
+    Error = OpenKeyError(HKEY_CURRENT_USER, ViewKeyName, DeleteView);
+    ok(Error == ERROR_FILE_NOT_FOUND, "created in the transaction, view 0x%lx: after the commit: error %ld\n", DeleteView, Error);
+    ok(KeyExistsInView(ViewKeyName, KeptView), "created in the transaction, view 0x%lx: the key of the other view is gone after the commit\n", DeleteView);
+    RegDeleteKeyExW(HKEY_CURRENT_USER, KeptPath, KEY_WOW64_64KEY, 0);
+    CloseHandle(hTransaction);
+    return;
+
+Abort:
+    ok(pRollbackTransaction(hTransaction), "RollbackTransaction failed, error %lu\n", GetLastError());
+    CloseHandle(hTransaction);
+}
+
+static void
+Test_CreatedInTransaction(void)
+{
+    BOOL IsWow64 = FALSE;
+
+    if (sizeof(PVOID) != 8 && (!IsWow64Process(GetCurrentProcess(), &IsWow64) || !IsWow64))
+    {
+        skip("the registry has a single view on a 32-bit system\n");
+        return;
+    }
+    if (!pRegCreateKeyTransactedW || !pRegOpenKeyTransactedW)
+    {
+        skip("the transacted registry functions are missing\n");
+        return;
+    }
+
+    DeleteCreatedInTransaction(KEY_WOW64_64KEY, ViewKeyName, ViewKey32Name, KEY_WOW64_32KEY);
+    DeleteCreatedInTransaction(KEY_WOW64_32KEY, ViewKey32Name, ViewKeyName, KEY_WOW64_64KEY);
+}
+
 static void
 Test_Ansi(void)
 {
@@ -295,6 +384,8 @@ START_TEST(RegDeleteKeyTransacted)
 
     pRegDeleteKeyTransactedW = (FN_RegDeleteKeyTransactedW)GetProcAddress(hAdvapi32, "RegDeleteKeyTransactedW");
     pRegDeleteKeyTransactedA = (FN_RegDeleteKeyTransactedA)GetProcAddress(hAdvapi32, "RegDeleteKeyTransactedA");
+    pRegCreateKeyTransactedW = (FN_RegCreateKeyTransactedW)GetProcAddress(hAdvapi32, "RegCreateKeyTransactedW");
+    pRegOpenKeyTransactedW = (FN_RegOpenKeyTransactedW)GetProcAddress(hAdvapi32, "RegOpenKeyTransactedW");
     ok(pRegDeleteKeyTransactedW != NULL, "advapi32!RegDeleteKeyTransactedW is missing\n");
     ok(pRegDeleteKeyTransactedA != NULL, "advapi32!RegDeleteKeyTransactedA is missing\n");
     ok(hKtm != NULL, "ktmw32.dll failed to load, error %lu\n", GetLastError());
@@ -319,5 +410,6 @@ START_TEST(RegDeleteKeyTransacted)
     Test_Commit();
     Test_Rollback();
     Test_RegistryView();
+    Test_CreatedInTransaction();
     Test_Ansi();
 }
