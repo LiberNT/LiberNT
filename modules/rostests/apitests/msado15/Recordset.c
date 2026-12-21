@@ -464,6 +464,29 @@ TestRecordStatus(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+TestEditMode(void)
+{
+    IDispatch *Recordset = OpenNavigationRecordset();
+    VARIANT Field = {0}, Result;
+
+    if (!Recordset)
+        return;
+    V_VT(&Field) = VT_I4;
+    Invoke(Recordset, L"AddNew", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"EditMode", 2);
+    VariantInit(&Result);
+    Invoke(Recordset, L"Collect", DISPATCH_PROPERTYGET, &Field, 1, &Result, S_OK);
+    ok(V_VT(&Result) == VT_EMPTY, "Collect returned type %u for an unset field\n", V_VT(&Result));
+    VariantClear(&Result);
+    Invoke(Recordset, L"Update", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"EditMode", 0);
+    AddRow(Recordset, 101);
+    CheckLong(Recordset, L"EditMode", 0);
+    Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -480,5 +503,6 @@ START_TEST(RecordsetConfiguration)
     TestSeekPosition();
     TestAbsolutePage();
     TestRecordStatus();
+    TestEditMode();
     CoUninitialize();
 }

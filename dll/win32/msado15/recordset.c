@@ -2568,7 +2568,11 @@ static HRESULT WINAPI recordset_AddNew( _Recordset *iface, VARIANT field_list, V
         return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
     recordset->is_bof = recordset->is_eof = FALSE;
 
+#ifdef __LIBERNT__
+    recordset->editmode = V_VT(&field_list) == VT_ERROR ? adEditAdd : adEditNone;
+#else
     recordset->editmode = adEditAdd;
+#endif
     return S_OK;
 }
 
@@ -3090,7 +3094,12 @@ static HRESULT WINAPI recordset_Update( _Recordset *iface, VARIANT fields, VARIA
             recordset->rowset_update = NO_INTERFACE;
     }
     if (recordset->rowset_update == NO_INTERFACE)
+    {
+#ifdef __LIBERNT__
+        recordset->editmode = adEditNone;
+#endif
         return S_OK;
+    }
 
     hr = IRowsetUpdate_GetRowStatus( recordset->rowset_update, 0,
             1, &recordset->current_row, &pending_status );
