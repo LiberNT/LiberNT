@@ -400,10 +400,13 @@ W32kPaintPath(
     {
         if (!Pen.Null)
         {
-            /* FIXME: the hatched and pattern brushes of geometric pens are painted with their color */
-            RtlZeroMemory(&Brush, sizeof(Brush));
-            Brush.Rgb = Pen.Color;
-            Brush.BrushObj.iSolidColor = W32kDrawColor(&Draw, Pen.Color);
+            /* FIXME: a one-pixel geometric pen with a pattern brush is drawn in the pen color */
+            if (!Pen.Wide || Dc->Pen->PaintBrush == NULL || !W32kDrawRealizeBrush(&Draw, Dc->Pen->PaintBrush, &Brush))
+            {
+                RtlZeroMemory(&Brush, sizeof(Brush));
+                Brush.Rgb = Pen.Color;
+                Brush.BrushObj.iSolidColor = W32kDrawColor(&Draw, Pen.Color);
+            }
             if (Pen.Wide)
             {
                 RtlCopyMemory(&Miter, &Context->Attr.MiterLimit, sizeof(Miter));

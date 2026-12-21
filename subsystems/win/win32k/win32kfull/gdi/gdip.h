@@ -54,6 +54,7 @@ typedef struct _W32K_GDI_PEN
     BOOLEAN Extended;
     ULONG StyleCount;
     ULONG StyleEntries[16];
+    PW32K_GDI_BRUSH PaintBrush;
 } W32K_GDI_PEN, *PW32K_GDI_PEN;
 
 typedef struct _W32K_GDI_FONT

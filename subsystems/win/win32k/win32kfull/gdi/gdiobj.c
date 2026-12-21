@@ -97,6 +97,23 @@ W32kCleanupBrush(
     ASSERT(Brush->PaletteIndexCount == 0);
 }
 
+static
+VOID
+NTAPI
+W32kCleanupPen(
+    _Inout_ PW32K_GDI_OBJECT Object)
+{
+    PW32K_GDI_PEN Pen = CONTAINING_RECORD(Object, W32K_GDI_PEN, Header);
+
+    PAGED_CODE();
+
+    if (Pen->PaintBrush != NULL)
+    {
+        W32kDereferenceGdiObject(Pen->PaintBrush);
+        Pen->PaintBrush = NULL;
+    }
+}
+
 VOID
 NTAPI
 W32kCleanupBitmap(
@@ -318,6 +335,8 @@ W32kInitializeGdiObjects(VOID)
     PAGED_CODE();
 
     W32kRegisterGdiCleanup(W32kGdiTypeBrush, W32kCleanupBrush);
+    W32kRegisterGdiCleanup(W32kGdiTypePen, W32kCleanupPen);
+    W32kRegisterGdiCleanup(W32kGdiTypeExtPen, W32kCleanupPen);
     W32kRegisterGdiCleanup(W32kGdiTypePalette, W32kCleanupPalette);
 
     RtlZeroMemory(Objects, sizeof(Objects));
@@ -708,13 +727,15 @@ W32kCreatePen(
     _In_ ULONG Width,
     _In_ const LOGBRUSH *Brush,
     _In_ ULONG StyleCount,
-    _In_reads_opt_(StyleCount) const ULONG *StyleEntries)
+    _In_reads_opt_(StyleCount) const ULONG *StyleEntries,
+    _In_opt_ PW32K_GDI_BRUSH PaintBrush)
 {
     PW32K_GDI_PEN Pen;
     HANDLE Handle;
 
     PAGED_CODE();
     ASSERT(StyleCount <= RTL_NUMBER_OF(Pen->StyleEntries));
+    ASSERT(PaintBrush == NULL || Type == W32kGdiTypeExtPen);
 
     Pen = W32kCreateGdiObject(Type, sizeof(*Pen), 0, &Handle);
     if (Pen == NULL)
@@ -729,8 +750,47 @@ W32kCreatePen(
     Pen->StyleCount = StyleCount;
     if (StyleCount != 0)
         RtlCopyMemory(Pen->StyleEntries, StyleEntries, StyleCount * sizeof(ULONG));
+    Pen->PaintBrush = PaintBrush;
     W32kDereferenceGdiObject(Pen);
     return (HPEN)Handle;
+}
+
+/* The brush that paints a geometric pen's pattern, kept by the pen without a handle of its own */
+static
+PW32K_GDI_BRUSH
+W32kCreatePenBrush(
+    _In_ ULONG BrushStyle,
+    _In_ COLORREF Color,
+    _In_ ULONG_PTR Hatch)
+{
+    PW32K_GDI_BRUSH Brush;
+    HBRUSH Handle;
+
+    PAGED_CODE();
+
+    switch (BrushStyle)
+    {
+        case BS_HATCHED:
+            ASSERT(Hatch <= HS_DIAGCROSS);
+            Handle = NtGdiCreateHatchBrushInternal((ULONG)Hatch, Color, TRUE);
+            break;
+        case BS_PATTERN:
+            Handle = NtGdiCreatePatternBrushInternal((HBITMAP)Hatch, TRUE, FALSE);
+            break;
+        case BS_DIBPATTERNPT:
+            Handle = NtGdiCreateDIBBrush((PVOID)Hatch, Color, 0, FALSE, TRUE, NULL);
+            break;
+        default:
+            ASSERT(FALSE);
+            return NULL;
+    }
+    if (Handle == NULL)
+        return NULL;
+    Brush = W32kReferenceBrush(Handle);
+    ASSERT(Brush != NULL);
+    if (!W32kDeleteGdiHandle(Handle, W32kGdiTypeBrush))
+        ASSERT(FALSE);
+    return Brush;
 }
 
 HPEN
@@ -767,7 +827,7 @@ NtGdiCreatePen(
     }
 
     return W32kCreatePen(W32kGdiTypePen, (ULONG)Style, (ULONG)(Width < 0 ? -(LONGLONG)Width : Width), &Logical, 0,
-                         NULL);
+                         NULL, NULL);
 }
 
 HPEN
@@ -790,8 +850,9 @@ NtGdiExtCreatePen(
     BOOLEAN HasNegative = FALSE, AllZero = TRUE;
     ULONG Index;
     ULONG Magnitude = (ULONG)((LONG)Width < 0 ? -(LONGLONG)(LONG)Width : Width);
+    PW32K_GDI_BRUSH Paint = NULL;
+    HPEN Pen;
 
-    UNREFERENCED_PARAMETER(Hatch);
     UNREFERENCED_PARAMETER(DibSize);
     UNREFERENCED_PARAMETER(OldStyle);
     UNREFERENCED_PARAMETER(Brush);
@@ -880,6 +941,8 @@ NtGdiExtCreatePen(
         return NULL;
     }
 
+    if (BrushStyle == BS_PATTERN8X8)
+        BrushStyle = BS_PATTERN;
     Logical.lbStyle = BrushStyle;
     Logical.lbColor = Color;
     Logical.lbHatch = ClientHatch;
@@ -887,20 +950,42 @@ NtGdiExtCreatePen(
     {
         case BS_SOLID:
         case BS_HOLLOW:
+            break;
         case BS_HATCHED:
+            if (Hatch >= HS_API_MAX)
+            {
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
+                return NULL;
+            }
+            if (Hatch > HS_DIAGCROSS)
+            {
+                Logical.lbStyle = BS_SOLID;
+                break;
+            }
+            Paint = W32kCreatePenBrush(BS_HATCHED, Color, Hatch);
+            if (Paint == NULL)
+                return NULL;
             break;
         case BS_PATTERN:
         case BS_DIBPATTERNPT:
-            /* TODO: validate the pattern bitmap or packed DIB and paint geometric pens with it */
             Logical.lbColor = 0;
+            Paint = W32kCreatePenBrush(BrushStyle, Color, Hatch);
+            if (Paint == NULL)
+            {
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
+                return NULL;
+            }
             break;
         default:
             W32kSetLastError(ERROR_INVALID_PARAMETER);
             return NULL;
     }
 
-    return W32kCreatePen(W32kGdiTypeExtPen, Style, Magnitude, &Logical,
-                         (Style & PS_STYLE_MASK) == PS_USERSTYLE ? StyleCount : 0, Entries);
+    Pen = W32kCreatePen(W32kGdiTypeExtPen, Style, Magnitude, &Logical,
+                        (Style & PS_STYLE_MASK) == PS_USERSTYLE ? StyleCount : 0, Entries, Paint);
+    if (Pen == NULL && Paint != NULL)
+        W32kDereferenceGdiObject(Paint);
+    return Pen;
 }
 
 HFONT
