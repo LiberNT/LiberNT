@@ -424,7 +424,8 @@ W32kPaintPath(
                 RtlZeroMemory(&Gap, sizeof(Gap));
                 Gap.Rgb = Context->Attr.BackgroundColor;
                 Gap.BrushObj.iSolidColor = W32kDrawColor(&Draw, Context->Attr.BackgroundColor);
-                if (!W32kStrokeGdiPath(&Draw, Flat, &Brush, Context->Attr.BackgroundMode == OPAQUE ? &Gap : NULL, Mix,
+                if (!W32kStrokeGdiPath(&Draw, Flat, &Brush,
+                                       Context->Attr.BackgroundMode == OPAQUE && !Dc->Pen->Extended ? &Gap : NULL, Mix,
                                        &Pen))
                 {
                     Result = FALSE;

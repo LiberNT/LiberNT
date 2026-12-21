@@ -19,6 +19,36 @@ typedef struct _W32K_POLYPATBLT
 
 static W32K_PALETTE W32kRgbPalette = { .Mode = PAL_RGB };
 
+#define W32K_HATCH_COUNT (HS_DIAGCROSS + 1)
+
+static const UCHAR W32kHatchBits[W32K_HATCH_COUNT][8][4] =
+{
+    { { 0x00 }, { 0x00 }, { 0x00 }, { 0xFF }, { 0x00 }, { 0x00 }, { 0x00 }, { 0x00 } },
+    { { 0x08 }, { 0x08 }, { 0x08 }, { 0x08 }, { 0x08 }, { 0x08 }, { 0x08 }, { 0x08 } },
+    { { 0x80 }, { 0x40 }, { 0x20 }, { 0x10 }, { 0x08 }, { 0x04 }, { 0x02 }, { 0x01 } },
+    { { 0x01 }, { 0x02 }, { 0x04 }, { 0x08 }, { 0x10 }, { 0x20 }, { 0x40 }, { 0x80 } },
+    { { 0x08 }, { 0x08 }, { 0x08 }, { 0xFF }, { 0x08 }, { 0x08 }, { 0x08 }, { 0x08 } },
+    { { 0x81 }, { 0x42 }, { 0x24 }, { 0x18 }, { 0x18 }, { 0x24 }, { 0x42 }, { 0x81 } },
+};
+
+#define W32K_HATCH_SURFACE(Index)                                                                   \
+    {                                                                                               \
+        .sizlBitmap = { 8, 8 }, .cjBits = sizeof(W32kHatchBits[Index]),                            \
+        .pvBits = (PVOID)W32kHatchBits[Index], .pvScan0 = (PVOID)W32kHatchBits[Index],              \
+        .lDelta = sizeof(W32kHatchBits[Index][0]), .iBitmapFormat = BMF_1BPP, .iType = STYPE_BITMAP, \
+        .fjBitmap = BMF_TOPDOWN                                                                     \
+    }
+
+static SURFOBJ W32kHatchSurfaces[W32K_HATCH_COUNT] =
+{
+    W32K_HATCH_SURFACE(HS_HORIZONTAL),
+    W32K_HATCH_SURFACE(HS_VERTICAL),
+    W32K_HATCH_SURFACE(HS_FDIAGONAL),
+    W32K_HATCH_SURFACE(HS_BDIAGONAL),
+    W32K_HATCH_SURFACE(HS_CROSS),
+    W32K_HATCH_SURFACE(HS_DIAGCROSS),
+};
+
 static
 PW32K_PALETTE
 W32kDrawSurfacePalette(
@@ -666,7 +696,18 @@ W32kDrawRealizeBrush(
     }
     else if (Brush->Style == BS_HATCHED)
     {
-        /* FIXME: hatched brushes are painted solid with their color */
+        ASSERT(Brush->Hatch < W32K_HATCH_COUNT);
+        Realized->Pattern = &W32kHatchSurfaces[Brush->Hatch];
+        Realized->PatternXlate.Table[1] = Realized->BrushObj.iSolidColor;
+        /* A monochrome target always shows the hatch of a brush whose color is not the background color */
+        if (Draw->Surface->iBitmapFormat == BMF_1BPP && Color != Draw->Attr.BackgroundColor)
+            Realized->PatternXlate.Table[0] = Realized->BrushObj.iSolidColor ^ 1;
+        else
+            Realized->PatternXlate.Table[0] = W32kDrawColor(Draw, Draw->Attr.BackgroundColor);
+        W32kDrawInitPatternTable(Draw, &Realized->PatternXlate, 2);
+        if (Draw->Attr.BackgroundMode == TRANSPARENT)
+            Realized->PatternMask = Realized->Pattern;
+        Realized->BrushObj.iSolidColor = 0xFFFFFFFF;
     }
     return TRUE;
 }

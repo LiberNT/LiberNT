@@ -104,6 +104,32 @@ W32kEngBrushColor(
     return Color;
 }
 
+/* A brush realized with a mask leaves the target under the zero bits of the mask */
+BOOLEAN
+NTAPI
+W32kEngBrushTransparent(
+    _In_opt_ BRUSHOBJ *Brush,
+    _In_opt_ const POINTL *Origin,
+    _In_ LONG X,
+    _In_ LONG Y)
+{
+    SURFOBJ *Mask;
+    LONG OriginX = Origin != NULL ? Origin->x : 0;
+    LONG OriginY = Origin != NULL ? Origin->y : 0;
+
+    if (Brush == NULL || Brush->iSolidColor != 0xFFFFFFFF)
+        return FALSE;
+    Mask = W32K_BRUSH_OF(Brush)->PatternMask;
+    if (Mask == NULL)
+        return FALSE;
+    ASSERT(Mask->iBitmapFormat == BMF_1BPP);
+    ASSERT(Mask->pvScan0 != NULL);
+    ASSERT(Mask->sizlBitmap.cx > 0);
+    ASSERT(Mask->sizlBitmap.cy > 0);
+    return W32kEngGetPixel(Mask, W32kWrap(X - OriginX, Mask->sizlBitmap.cx),
+                           W32kWrap(Y - OriginY, Mask->sizlBitmap.cy)) == 0;
+}
+
 static
 BOOLEAN
 W32kIsEngineBitmap(
@@ -219,7 +245,11 @@ W32kBltRect(
             if (Mask != NULL && Foreground != Background && W32kEngGetPixel(Mask, MaskX + X, MaskY + Y) == 0)
                 Rop3 = Background;
             if (W32kRopUsesPattern(Rop3))
+            {
+                if (W32kEngBrushTransparent(Brush, BrushOrigin, Rect->left + X, Rect->top + Y))
+                    continue;
                 Pattern = W32kEngBrushColor(Brush, BrushOrigin, Rect->left + X, Rect->top + Y);
+            }
             if (W32kRopUsesSource(Rop3) && Source != NULL)
                 SourceColor = W32kEngTranslate(Xlate, W32kEngGetPixel(Source, SourceX + X, SourceY + Y));
             Destination = W32kEngGetPixel(Target, Rect->left + X, Rect->top + Y);

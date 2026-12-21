@@ -373,6 +373,7 @@
 @ stdcall W32kEngInitXlate(ptr ptr ptr)
 @ stdcall W32kEngReferencePalette(ptr)
 @ stdcall W32kEngBrushColor(ptr ptr long long)
+@ stdcall W32kEngBrushTransparent(ptr ptr long long)
 @ stdcall W32kEngClipNext(ptr ptr long ptr ptr)
 @ stdcall W32kEngClipContains(ptr long long)
 @ stdcall W32kEngRop2ToRop3(long)

@@ -83,6 +83,7 @@ typedef struct _W32K_BRUSH
     SIZE_T RealizedSize;
     SURFOBJ *Pattern;
     W32K_XLATE PatternXlate;
+    SURFOBJ *PatternMask;
 } W32K_BRUSH, *PW32K_BRUSH;
 
 #define W32K_BRUSH_OF(pbo) CONTAINING_RECORD((pbo), W32K_BRUSH, BrushObj)
@@ -222,6 +223,7 @@ W32KBASEAPI LONG NTAPI W32kEngLineStyleState(_In_ const W32K_LINE_STYLE *Style);
 W32KBASEAPI VOID NTAPI W32kEngInitXlate(_Out_ PW32K_XLATE Xlate, _In_opt_ PW32K_PALETTE Source, _In_opt_ PW32K_PALETTE Destination);
 W32KBASEAPI PW32K_PALETTE NTAPI W32kEngReferencePalette(_In_opt_ HPALETTE Palette);
 W32KBASEAPI ULONG NTAPI W32kEngBrushColor(_In_opt_ BRUSHOBJ *Brush, _In_opt_ const POINTL *Origin, _In_ LONG X, _In_ LONG Y);
+W32KBASEAPI BOOLEAN NTAPI W32kEngBrushTransparent(_In_opt_ BRUSHOBJ *Brush, _In_opt_ const POINTL *Origin, _In_ LONG X, _In_ LONG Y);
 W32KBASEAPI PW32K_PDEV NTAPI W32kGetPrimaryPdev(VOID);
 W32KBASEAPI PW32K_PDEV NTAPI W32kGetDisplayPdev(_In_opt_ PCUNICODE_STRING Name);
 W32KBASEAPI VOID NTAPI W32kEngFlushSurface(_In_ SURFOBJ *Surface, _In_opt_ RECTL *Bounds);

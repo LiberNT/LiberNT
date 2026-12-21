@@ -119,6 +119,14 @@ W32kRopUsesSource(
 }
 
 static
+BOOLEAN
+W32kRopUsesPattern(
+    _In_ ULONG Rop3)
+{
+    return (((Rop3 >> 4) ^ Rop3) & 0x0F) != 0;
+}
+
+static
 ULONG
 W32kApplyRop3Full(
     _In_ ULONG Rop3,
@@ -201,8 +209,12 @@ EngStretchBltROP(
                         W32kEngGetPixel(Mask, MaskX, MaskY) == 0)
                         Rop3 = Background;
                 }
-                if (Brush != NULL)
+                if (Brush != NULL && W32kRopUsesPattern(Rop3))
+                {
+                    if (W32kEngBrushTransparent(Brush, NULL, X, Y))
+                        continue;
                     Pattern = W32kEngBrushColor(Brush, NULL, X, Y);
+                }
                 if (W32kRopUsesSource(Rop3))
                     Color = W32kEngTranslate(Xlate, W32kEngGetPixel(Source, SourceX, SourceY));
                 W32kEngPutPixel(Target, X, Y,
