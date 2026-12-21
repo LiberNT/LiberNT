@@ -5150,6 +5150,7 @@ BOOL GreGetFontFileInfo( DWORD instance_id, DWORD file_index, struct font_filein
         {
             info->writetime = font->writetime;
             info->size.QuadPart = font->data_size;
+            /* FIXME: the path is the NT path the font was loaded from; Windows reports the upper-case DOS path */
             lstrcpyW( info->path, font->file );
             ret = TRUE;
         }
