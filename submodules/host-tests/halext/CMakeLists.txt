@@ -115,3 +115,12 @@ hal_generic_test(firmware efi_call.h)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_memory.h SOURCE ${HAL_GENERIC}/memory.c
     FUNCTIONS HalpAllocPhysicalMemory)
 hal_generic_test(memory hal_memory.h)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_cache.h SOURCE ${HAL_GENERIC}/acpi/tables.c
+    FROM "C_ASSERT(sizeof(DESCRIPTION_HEADER)")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_desc.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/drivers/acpi/acpi.h
+    BLOCKS "typedef struct _DESCRIPTION_HEADER" "typedef DESCRIPTION_HEADER *PDESCRIPTION_HEADER;")
+hal_generic_test(acpi_cache acpi_cache.h acpi_desc.h)
+target_sources(halext_acpi_cache PRIVATE ${HALEXT_EFI}/acpi/acpival.c)
+target_compile_options(halext_acpi_cache PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/../acpival/shim.h)
+target_include_directories(halext_acpi_cache PRIVATE ${HALEXT_EFI}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)

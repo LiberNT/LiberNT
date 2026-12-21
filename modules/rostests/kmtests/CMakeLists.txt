@@ -140,6 +140,7 @@ list(APPEND KMTEST_DRV_SOURCE
     example/KernelType.c
     hal/AcpiPciLinkRouting.c
     hal/HalBusData.c
+    hal/HalAcpiCache.c
     hal/HalBusDataIrql.c
     hal/HalDmaAlignment.c
     hal/HalRealTimeClock.c
