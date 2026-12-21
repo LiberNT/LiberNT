@@ -1,8 +1,8 @@
 /*
- * COPYRIGHT:            See COPYING in the top level directory
- * PROJECT:              ReactOS kernel
- * FILE:                 lib/opengl32/icdload.c
- * PURPOSE:              OpenGL32 lib, ICD dll loader
+ * PROJECT:     LiberNT OpenGL32
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Load the OpenGL installable client driver of a device context and present its frames
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "opengl32.h"
@@ -14,34 +14,23 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(opengl32);
 
-/* based off https://gitlab.freedesktop.org/mesa/mesa/-/blob/main/src/gallium/frontends/wgl/gldrv.h */
-typedef struct
-{
-    ULONG Version;                    /*!< Driver interface version */
-    ULONG DriverVersion;              /*!< Driver version */
-    WCHAR DriverName[MAX_PATH + 1];   /*!< Driver name */
-} Drv_Opengl_Info, *pDrv_Opengl_Info;
-
 #ifndef OPENGL_GETINFO_DRVNAME
 #define OPENGL_GETINFO_DRVNAME 0
 #endif
 
-typedef enum
+/* The output of the OPENGL_GETINFO_DRVNAME escape, GLDRVNAMERET in the WDK's gldrv.h */
+typedef struct _ICD_DRIVER_NAME
 {
-    OGL_CD_NOT_QUERIED,
-    OGL_CD_NONE,
-    OGL_CD_ROSSWI,
-    OGL_CD_CUSTOM_ICD
-} CUSTOM_DRIVER_STATE;
+    ULONG Version;
+    ULONG DriverVersion;
+    WCHAR DriverName[MAX_PATH + 1];
+} ICD_DRIVER_NAME;
 
-static CRITICAL_SECTION icdload_cs = {NULL, -1, 0, 0, 0, 0};
-static struct ICD_Data* ICD_Data_List = NULL;
+static CRITICAL_SECTION IcdListLock = { NULL, -1, 0, 0, 0, 0 };
+static struct ICD_Data *IcdList;
 static DWORD IcdLoadingThreadId;
-static const WCHAR OpenGLDrivers_Key[] = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\OpenGLDrivers";
-static const WCHAR CustomDrivers_Key[] = L"SOFTWARE\\ReactOS\\OpenGL";
-static Drv_Opengl_Info CustomDrvInfo;
-static const Drv_Opengl_Info SoftwareDrvInfo = {2, 1, L"MSOGL"};
-static CUSTOM_DRIVER_STATE CustomDriverState = OGL_CD_NOT_QUERIED;
+static const WCHAR OpenGLDriversKey[] = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\OpenGLDrivers";
+static const ICD_DRIVER_NAME SoftwareIcdName = { 2, 1, L"MSOGL" };
 
 /* DXGI adapter enumeration can be called by an ICD from DrvValidateVersion.
  * It must not probe WGL on that thread until the ICD dispatch is published.
@@ -119,31 +108,34 @@ RosOpenGLGetAdapterLuid(HDC hdc, LUID *luid)
 static BOOL
 IntGetWddmIcdInfo(
     HDC hdc,
-    Drv_Opengl_Info *DrvInfo,
+    ICD_DRIVER_NAME *DrvInfo,
     WCHAR DllName[MAX_PATH],
     DWORD *Flags,
     LUID *AdapterLuid);
 
-static void APIENTRY wglSetCurrentValue(PVOID value)
+static VOID APIENTRY
+wglSetCurrentValue(PVOID Value)
 {
-    IntSetCurrentICDPrivate(value);
+    IntSetCurrentICDPrivate(Value);
 }
 
-static PVOID APIENTRY wglGetCurrentValue()
+static PVOID APIENTRY
+wglGetCurrentValue(VOID)
 {
     return IntGetCurrentICDPrivate();
 }
 
-static DHGLRC APIENTRY wglGetDHGLRC(HGLRC hglrc)
+static DHGLRC APIENTRY
+wglGetDHGLRC(HGLRC hglrc)
 {
-    struct wgl_context* context = get_context(hglrc);
+    struct wgl_context *Context = get_context(hglrc);
 
-    if (!context)
+    if (Context == NULL)
     {
         SetLastError(ERROR_INVALID_HANDLE);
         return 0;
     }
-    return context->dhglrc;
+    return Context->dhglrc;
 }
 
 typedef HRESULT (WINAPI *PFN_DWM_DX_GET_WINDOW_SHARED_SURFACE)(
@@ -564,7 +556,7 @@ wglGetAdapterLuid(HDC hdc, LUID *AdapterLuid)
 {
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME OpenDisplayAdapter;
     D3DKMT_OPENADAPTERFROMHDC OpenAdapter;
-    Drv_Opengl_Info DrvInfo;
+    ICD_DRIVER_NAME DrvInfo;
     WCHAR DllName[MAX_PATH];
     DWORD Flags;
     NTSTATUS Status;
@@ -916,6 +908,8 @@ wglPresentBuffers(HDC hdc, WGL_PRESENTBUFFERS_CB *CallbackData)
     }
     if ((SurfaceFlags & DWM_DX_REDIRECTION_GDI_SURFACE) != 0)
         UpdateRect = CallbackData->UpdateRect;
+    if (Result == DWM_S_GDI_REDIRECTION_SURFACE_BLT_VIA_GDI)
+        return wglPresentBuffersDirect(hdc, IcdData, CallbackData);
     if (Result == S_FALSE)
         return TRUE; /* compositor intentionally dropped this immediate frame */
     if (FAILED(Result))
@@ -1195,7 +1189,7 @@ IntIsMissingSoftwareIcd(
 static BOOL
 IntGetWddmIcdInfo(
     HDC hdc,
-    Drv_Opengl_Info *DrvInfo,
+    ICD_DRIVER_NAME *DrvInfo,
     WCHAR DllName[MAX_PATH],
     DWORD *Flags,
     LUID *AdapterLuid)
@@ -1264,412 +1258,328 @@ IntGetWddmIcdInfo(
     return TRUE;
 }
 
-/* GDI entry points (win32k) */
 extern INT APIENTRY GdiDescribePixelFormat(HDC hdc, INT ipfd, UINT cjpfd, PPIXELFORMATDESCRIPTOR ppfd);
 extern BOOL APIENTRY GdiSetPixelFormat(HDC hdc, INT ipfd);
 extern BOOL APIENTRY GdiSwapBuffers(HDC hdc);
 
-/* Retrieves the ICD data (driver version + relevant DLL entry points) for a device context */
-struct ICD_Data* IntGetIcdData(
+/* Drivers keep this array and call through it later, from their own threads */
+static PROC IcdCallbacks[] =
+{
+    (PROC)wglSetCurrentValue,
+    (PROC)wglGetCurrentValue,
+    (PROC)wglGetDHGLRC,
+    NULL,
+    (PROC)wglPresentBuffers,
+    (PROC)wglGetAdapterLuid,
+    (PROC)wglCheckFullscreenSupport,
+    (PROC)wglPresentToRedirectionSurface,
+    (PROC)wglSubmitPresentToRedirectionSurface,
+};
+
+static const struct
+{
+    PCSTR Name;
+    SIZE_T Offset;
+} IcdEntryPoints[] =
+{
+    { "DrvCopyContext", FIELD_OFFSET(struct ICD_Data, DrvCopyContext) },
+    { "DrvCreateContext", FIELD_OFFSET(struct ICD_Data, DrvCreateContext) },
+    { "DrvCreateLayerContext", FIELD_OFFSET(struct ICD_Data, DrvCreateLayerContext) },
+    { "DrvDeleteContext", FIELD_OFFSET(struct ICD_Data, DrvDeleteContext) },
+    { "DrvDescribeLayerPlane", FIELD_OFFSET(struct ICD_Data, DrvDescribeLayerPlane) },
+    { "DrvDescribePixelFormat", FIELD_OFFSET(struct ICD_Data, DrvDescribePixelFormat) },
+    { "DrvGetLayerPaletteEntries", FIELD_OFFSET(struct ICD_Data, DrvGetLayerPaletteEntries) },
+    { "DrvGetProcAddress", FIELD_OFFSET(struct ICD_Data, DrvGetProcAddress) },
+    { "DrvReleaseContext", FIELD_OFFSET(struct ICD_Data, DrvReleaseContext) },
+    { "DrvRealizeLayerPalette", FIELD_OFFSET(struct ICD_Data, DrvRealizeLayerPalette) },
+    { "DrvSetContext", FIELD_OFFSET(struct ICD_Data, DrvSetContext) },
+    { "DrvSetLayerPaletteEntries", FIELD_OFFSET(struct ICD_Data, DrvSetLayerPaletteEntries) },
+    { "DrvSetPixelFormat", FIELD_OFFSET(struct ICD_Data, DrvSetPixelFormat) },
+    { "DrvShareLists", FIELD_OFFSET(struct ICD_Data, DrvShareLists) },
+    { "DrvSwapBuffers", FIELD_OFFSET(struct ICD_Data, DrvSwapBuffers) },
+    { "DrvSwapLayerBuffers", FIELD_OFFSET(struct ICD_Data, DrvSwapLayerBuffers) },
+};
+
+static BOOL
+IntSelectIcd(
+    HDC hdc,
+    ICD_DRIVER_NAME *Driver,
+    WCHAR DllName[MAX_PATH],
+    LUID *AdapterLuid,
+    BOOL *Wddm)
+{
+    DWORD Flags = 0;
+    DWORD Escape;
+    INT Result;
+
+    RtlZeroMemory(Driver, sizeof(*Driver));
+    DllName[0] = UNICODE_NULL;
+    *Wddm = FALSE;
+
+    if (IntIsSoftwareIcdDc(hdc))
+    {
+        *Driver = SoftwareIcdName;
+        return TRUE;
+    }
+    if (IntGetWddmIcdInfo(hdc, Driver, DllName, &Flags, AdapterLuid))
+    {
+        /* TODO: the OpenGL flags the adapter reports */
+        *Wddm = TRUE;
+        return TRUE;
+    }
+
+    Escape = OPENGL_GETINFO;
+    if (ExtEscape(hdc, QUERYESCSUPPORT, sizeof(Escape), (LPCSTR)&Escape, 0, NULL) <= 0)
+    {
+        *Driver = SoftwareIcdName;
+        return TRUE;
+    }
+    Escape = OPENGL_GETINFO_DRVNAME;
+    Result = ExtEscape(hdc, OPENGL_GETINFO, sizeof(Escape), (LPCSTR)&Escape, sizeof(*Driver), (LPSTR)Driver);
+    if (Result <= 0)
+    {
+        ERR("The display driver supports OPENGL_GETINFO but returned %d\n", Result);
+        return FALSE;
+    }
+    Driver->DriverName[ARRAYSIZE(Driver->DriverName) - 1] = UNICODE_NULL;
+    return TRUE;
+}
+
+static BOOL
+IntReadRegisteredVersion(
+    HKEY Drivers,
+    PCWSTR DriverName,
+    PCWSTR ValueName,
+    ULONG Expected)
+{
+    DWORD Value;
+    DWORD Size = sizeof(Value);
+    LSTATUS Error;
+
+    Error = RegGetValueW(Drivers, DriverName, ValueName, RRF_RT_REG_DWORD, NULL, &Value, &Size);
+    if (Error != ERROR_SUCCESS)
+    {
+        WARN("%S has no %S value, error %ld\n", DriverName, ValueName, Error);
+        return TRUE;
+    }
+    if (Value != Expected)
+    {
+        ERR("%S registers %S %lu, the display driver reports %lu\n", DriverName, ValueName, Value, Expected);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL
+IntReadIcdRegistration(
+    const ICD_DRIVER_NAME *Driver,
+    WCHAR DllName[MAX_PATH])
+{
+    HKEY Drivers;
+    DWORD Size = MAX_PATH * sizeof(WCHAR);
+    LSTATUS Error;
+    BOOL Valid;
+
+    Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, OpenGLDriversKey, 0, KEY_READ, &Drivers);
+    if (Error != ERROR_SUCCESS)
+    {
+        ERR("Cannot open the OpenGL driver registrations, error %ld\n", Error);
+        return FALSE;
+    }
+
+    /* TODO: the Flags value of the registration */
+    Error = RegGetValueW(Drivers, Driver->DriverName, L"DLL", RRF_RT_REG_SZ, NULL, DllName, &Size);
+    Valid = (Error == ERROR_SUCCESS);
+    if (!Valid)
+        ERR("%S registers no DLL, error %ld\n", Driver->DriverName, Error);
+    Valid = Valid && IntReadRegisteredVersion(Drivers, Driver->DriverName, L"Version", Driver->Version);
+    Valid = Valid && IntReadRegisteredVersion(Drivers, Driver->DriverName, L"DriverVersion", Driver->DriverVersion);
+    RegCloseKey(Drivers);
+    return Valid;
+}
+
+static VOID
+IntFreeIcd(
+    struct ICD_Data *Data)
+{
+    FreeLibrary(Data->hModule);
+    HeapFree(GetProcessHeap(), 0, Data);
+}
+
+static struct ICD_Data *
+IntLoadIcd(
+    HDC hdc,
+    const ICD_DRIVER_NAME *Driver,
+    PCWSTR DllName,
+    DWORD *LoadError)
+{
+    BOOL (WINAPI *DrvValidateVersion)(ULONG Version);
+    VOID (WINAPI *DrvSetCallbackProcs)(INT Count, PROC *Procs);
+    struct ICD_Data *Data;
+    FARPROC Proc;
+    SIZE_T Index;
+
+    Data = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Data));
+    if (Data == NULL)
+    {
+        *LoadError = ERROR_NOT_ENOUGH_MEMORY;
+        return NULL;
+    }
+    Data->hModule = LoadLibraryW(DllName);
+    if (Data->hModule == NULL)
+    {
+        *LoadError = GetLastError();
+        HeapFree(GetProcessHeap(), 0, Data);
+        return NULL;
+    }
+
+    DrvValidateVersion = (VOID *)GetProcAddress(Data->hModule, "DrvValidateVersion");
+    if (DrvValidateVersion != NULL && !DrvValidateVersion(Driver->DriverVersion))
+    {
+        ERR("%S refuses driver version %lu\n", DllName, Driver->DriverVersion);
+        IntFreeIcd(Data);
+        return NULL;
+    }
+    DrvSetCallbackProcs = (VOID *)GetProcAddress(Data->hModule, "DrvSetCallbackProcs");
+    if (DrvSetCallbackProcs != NULL)
+        DrvSetCallbackProcs(ARRAYSIZE(IcdCallbacks), IcdCallbacks);
+
+    for (Index = 0; Index < ARRAYSIZE(IcdEntryPoints); Index++)
+    {
+        Proc = GetProcAddress(Data->hModule, IcdEntryPoints[Index].Name);
+        if (Proc == NULL)
+        {
+            ERR("%S lacks %s\n", DllName, IcdEntryPoints[Index].Name);
+            IntFreeIcd(Data);
+            return NULL;
+        }
+        *(FARPROC *)((PUCHAR)Data + IcdEntryPoints[Index].Offset) = Proc;
+    }
+    Data->DrvPresentBuffers = (VOID *)GetProcAddress(Data->hModule, "DrvPresentBuffers");
+    Data->DrvPresentBuffers2 = (VOID *)GetProcAddress(Data->hModule, "DrvPresentBuffers2");
+
+    /* FIXME: GDI takes the pixel formats over whenever the display driver reports any */
+    if (GdiDescribePixelFormat(hdc, 0, 0, NULL) != 0)
+    {
+        Data->DrvDescribePixelFormat = GdiDescribePixelFormat;
+        Data->DrvSetPixelFormat = GdiSetPixelFormat;
+        Data->DrvSwapBuffers = GdiSwapBuffers;
+    }
+
+    lstrcpynW(Data->DriverName, Driver->DriverName, ARRAYSIZE(Data->DriverName));
+    TRACE("Loaded %S for %S\n", DllName, Driver->DriverName);
+    return Data;
+}
+
+static struct ICD_Data *
+IntAcquireIcd(
+    HDC hdc,
+    const ICD_DRIVER_NAME *Driver,
+    PCWSTR WddmDllName,
+    DWORD *LoadError)
+{
+    WCHAR DllName[MAX_PATH];
+    struct ICD_Data *Data;
+    DWORD ThreadId = GetCurrentThreadId();
+
+    *LoadError = ERROR_SUCCESS;
+    if (wcslen(Driver->DriverName) >= RTL_NUMBER_OF_FIELD(struct ICD_Data, DriverName))
+    {
+        ERR("Driver name %S is too long\n", Driver->DriverName);
+        return NULL;
+    }
+
+    EnterCriticalSection(&IcdListLock);
+
+    /* An ICD that enumerates DXGI from DrvValidateVersion must get the software path until its dispatch is published */
+    if (IcdLoadingThreadId == ThreadId)
+    {
+        LeaveCriticalSection(&IcdListLock);
+        return NULL;
+    }
+
+    for (Data = IcdList; Data != NULL; Data = Data->next)
+    {
+        if (_wcsicmp(Data->DriverName, Driver->DriverName) == 0)
+        {
+            LeaveCriticalSection(&IcdListLock);
+            return Data;
+        }
+    }
+
+    if (WddmDllName != NULL)
+    {
+        lstrcpynW(DllName, WddmDllName, ARRAYSIZE(DllName));
+    }
+    else if (!IntReadIcdRegistration(Driver, DllName))
+    {
+        LeaveCriticalSection(&IcdListLock);
+        return NULL;
+    }
+
+    IcdLoadingThreadId = ThreadId;
+    Data = IntLoadIcd(hdc, Driver, DllName, LoadError);
+    if (Data != NULL)
+    {
+        Data->next = IcdList;
+        IcdList = Data;
+    }
+    IcdLoadingThreadId = 0;
+
+    LeaveCriticalSection(&IcdListLock);
+    return Data;
+}
+
+struct ICD_Data *
+IntGetIcdData(
     HDC hdc,
     LUID *AdapterLuid,
     BOOL *AdapterLuidValid)
 {
-    int ret;
-    DWORD dwInput, dwValueType, Version, DriverVersion, Flags;
-    Drv_Opengl_Info DrvInfo;
-    pDrv_Opengl_Info pDrvInfo;
-    struct ICD_Data* data;
-    DWORD CurrentThreadId;
-    HKEY OglKey = NULL;
-    HKEY DrvKey = NULL, CustomKey = NULL;
-    WCHAR DllName[MAX_PATH];
+    ICD_DRIVER_NAME Driver;
     WCHAR WddmDllName[MAX_PATH];
-    DWORD WddmFlags = 0;
-    BOOL WddmIcd = FALSE;
-    BOOL SoftwareIcd;
-    LUID WddmLuid = {0, 0};
-    BOOL (WINAPI *DrvValidateVersion)(DWORD);
-    void (WINAPI *DrvSetCallbackProcs)(int nProcs, PROC* pProcs);
+    LUID WddmLuid = { 0, 0 };
+    struct ICD_Data *Data;
+    DWORD LoadError;
+    BOOL Wddm;
 
     if (AdapterLuid != NULL)
-        memset(AdapterLuid, 0, sizeof(*AdapterLuid));
+        RtlZeroMemory(AdapterLuid, sizeof(*AdapterLuid));
     if (AdapterLuidValid != NULL)
         *AdapterLuidValid = FALSE;
 
-    /* The following code is ReactOS specific and allows us to easily load an arbitrary ICD:
-     * It checks HKCU\Software\ReactOS\OpenGL for a custom ICD and will always load it
-     * no matter what driver the DC is associated with. It can also force using the
-     * built-in Software Implementation*/
-    if(CustomDriverState == OGL_CD_NOT_QUERIED)
-    {
-        /* Only do this once so there's not any significant performance penalty */
-        CustomDriverState = OGL_CD_NONE;
-        memset(&CustomDrvInfo, 0, sizeof(Drv_Opengl_Info));
-
-        ret = RegOpenKeyExW(HKEY_CURRENT_USER, CustomDrivers_Key, 0, KEY_READ, &CustomKey);
-        if(ret != ERROR_SUCCESS)
-            goto custom_end;
-
-        dwInput = sizeof(CustomDrvInfo.DriverName);
-        ret = RegQueryValueExW(CustomKey, L"", 0, &dwValueType, (LPBYTE)CustomDrvInfo.DriverName, &dwInput);
-        RegCloseKey(CustomKey);
-
-        if((ret != ERROR_SUCCESS) || (dwValueType != REG_SZ) || !wcslen(CustomDrvInfo.DriverName))
-            goto custom_end;
-
-        if(!_wcsicmp(CustomDrvInfo.DriverName, L"ReactOS Software Implementation"))
-        {
-            /* Always announce the fact that we're forcing ROSSWI */
-            ERR("Forcing ReactOS Software Implementation\n");
-            CustomDriverState = OGL_CD_ROSSWI;
-            return NULL;
-        }
-
-        ret = RegOpenKeyExW(HKEY_LOCAL_MACHINE, OpenGLDrivers_Key, 0, KEY_READ, &OglKey);
-        if(ret != ERROR_SUCCESS)
-            goto custom_end;
-
-        ret = RegOpenKeyExW(OglKey, CustomDrvInfo.DriverName, 0, KEY_READ, &OglKey);
-        if(ret != ERROR_SUCCESS)
-            goto custom_end;
-
-        dwInput = sizeof(CustomDrvInfo.Version);
-        ret = RegQueryValueExW(OglKey, L"Version", 0, &dwValueType, (LPBYTE)&CustomDrvInfo.Version, &dwInput);
-        if((ret != ERROR_SUCCESS) || (dwValueType != REG_DWORD))
-            goto custom_end;
-
-        dwInput = sizeof(DriverVersion);
-        ret = RegQueryValueExW(OglKey, L"DriverVersion", 0, &dwValueType, (LPBYTE)&CustomDrvInfo.DriverVersion, &dwInput);
-        CustomDriverState = OGL_CD_CUSTOM_ICD;
-
-        /* Always announce the fact that we're overriding the default driver */
-        ERR("Overriding the default OGL ICD with %S\n", CustomDrvInfo.DriverName);
-
-custom_end:
-        if(OglKey)
-            RegCloseKey(OglKey);
-        if(CustomKey)
-            RegCloseKey(CustomKey);
-    }
-
-    /* If there's a custom ICD or ROSSWI was requested use it, otherwise proceed as usual */
-    if(CustomDriverState == OGL_CD_CUSTOM_ICD)
-    {
-        pDrvInfo = &CustomDrvInfo;
-    }
-    else if(CustomDriverState == OGL_CD_ROSSWI)
-    {
+    if (!IntSelectIcd(hdc, &Driver, WddmDllName, &WddmLuid, &Wddm))
         return NULL;
-    }
-    else
+    if (Wddm)
     {
-        memset(&DrvInfo, 0, sizeof(DrvInfo));
-        memset(WddmDllName, 0, sizeof(WddmDllName));
-        SoftwareIcd = IntIsSoftwareIcdDc(hdc);
-        WddmIcd = !SoftwareIcd &&
-                  IntGetWddmIcdInfo(hdc, &DrvInfo, WddmDllName, &WddmFlags,
-                                    &WddmLuid);
-        if (WddmIcd)
-        {
-            if (AdapterLuid != NULL)
-                *AdapterLuid = WddmLuid;
-            if (AdapterLuidValid != NULL)
-                *AdapterLuidValid = TRUE;
-        }
-        if (!WddmIcd)
-        {
-            /* XPDM ICD discovery through the display driver's escape. */
-            dwInput = OPENGL_GETINFO;
-            ret = SoftwareIcd ? 0 : ExtEscape(hdc, QUERYESCSUPPORT, sizeof(DWORD), (LPCSTR)&dwInput, 0, NULL);
-
-            if (ret > 0)
-            {
-                /* Query for the ICD DLL name and version */
-                dwInput = OPENGL_GETINFO_DRVNAME;
-                ret = ExtEscape(hdc, OPENGL_GETINFO, sizeof(DWORD), (LPCSTR)&dwInput, sizeof(DrvInfo), (LPSTR)&DrvInfo);
-                if (ret <= 0)
-                {
-                    ERR("Driver claims to support OPENGL_GETINFO escape code, but doesn't. ret: %X\n", ret);
-                    return NULL;
-                }
-            }
-            else
-            {
-                /* Windows also supports a registered software ICD when the
-                 * display provides none. Use the normal registry validation
-                 * and loading path; an absent or unusable MSOGL registration
-                 * still falls back to the built-in software implementation. */
-                DrvInfo = SoftwareDrvInfo;
-            }
-        }
-
-        pDrvInfo = &DrvInfo;
+        if (AdapterLuid != NULL)
+            *AdapterLuid = WddmLuid;
+        if (AdapterLuidValid != NULL)
+            *AdapterLuidValid = TRUE;
     }
 
-retry_driver:
-    /* Protect the list while we are loading*/
-    EnterCriticalSection(&icdload_cs);
-
-    CurrentThreadId = GetCurrentThreadId();
-    if (IcdLoadingThreadId == CurrentThreadId)
+    Data = IntAcquireIcd(hdc, &Driver, Wddm ? WddmDllName : NULL, &LoadError);
+    if (Data == NULL && Wddm && LoadError == ERROR_MOD_NOT_FOUND && IntIsMissingSoftwareIcd(WddmDllName))
     {
-        /* A vendor ICD may initialize DXGI from DrvValidateVersion.  ReactOS's
-         * DXGI backend probes WGL, which must use its software bootstrap path
-         * until the outer ICD has finished publishing a complete dispatch
-         * table. */
-        LeaveCriticalSection(&icdload_cs);
-        return NULL;
+        Driver = SoftwareIcdName;
+        Data = IntAcquireIcd(hdc, &Driver, NULL, &LoadError);
     }
-
-    /* Search for it in the list of already loaded modules */
-    data = ICD_Data_List;
-    while(data)
-    {
-        if(!_wcsicmp(data->DriverName, pDrvInfo->DriverName))
-        {
-            /* Found it */
-            TRACE("Found already loaded %p.\n", data);
-            LeaveCriticalSection(&icdload_cs);
-            return data;
-        }
-        data = data->next;
-    }
-
-    if (WddmIcd)
-    {
-        lstrcpynW(DllName, WddmDllName, ARRAYSIZE(DllName));
-        Version = DriverVersion = pDrvInfo->Version;
-        Flags = WddmFlags;
-        TRACE("WDDM ICD is %S, Version %lx, Flags %lx.\n",
-              DllName, Version, Flags);
-    }
-    else
-    {
-        /* It was still not loaded, look for it in the legacy ICD registry. */
-        ret = RegOpenKeyExW(HKEY_LOCAL_MACHINE, OpenGLDrivers_Key, 0, KEY_READ, &OglKey);
-        if(ret != ERROR_SUCCESS)
-        {
-            ERR("Failed to open the OpenGLDrivers key.\n");
-            goto end;
-        }
-        ret = RegOpenKeyExW(OglKey, pDrvInfo->DriverName, 0, KEY_READ, &DrvKey);
-        if(ret != ERROR_SUCCESS)
-        {
-            /* Some driver installer just provide the DLL name, like the Matrox G400 */
-            TRACE("No driver subkey for %S, trying to get DLL name directly.\n", pDrvInfo->DriverName);
-            dwInput = sizeof(DllName);
-            ret = RegQueryValueExW(OglKey, pDrvInfo->DriverName, 0, &dwValueType, (LPBYTE)DllName, &dwInput);
-            if((ret != ERROR_SUCCESS) || (dwValueType != REG_SZ))
-            {
-                ERR("Unable to get ICD DLL name!\n");
-                RegCloseKey(OglKey);
-                goto end;
-            }
-            Version = DriverVersion = Flags = 0;
-            TRACE("DLL name is %S.\n", DllName);
-        }
-        else
-        {
-            /* The driver have a subkey for the ICD */
-            TRACE("Querying details from registry for %S.\n", pDrvInfo->DriverName);
-            dwInput = sizeof(DllName);
-            ret = RegQueryValueExW(DrvKey, L"Dll", 0, &dwValueType, (LPBYTE)DllName, &dwInput);
-            if((ret != ERROR_SUCCESS) || (dwValueType != REG_SZ))
-            {
-                ERR("Unable to get ICD DLL name!.\n");
-                RegCloseKey(DrvKey);
-                RegCloseKey(OglKey);
-                goto end;
-            }
-
-            dwInput = sizeof(Version);
-            ret = RegQueryValueExW(DrvKey, L"Version", 0, &dwValueType, (LPBYTE)&Version, &dwInput);
-            if((ret != ERROR_SUCCESS) || (dwValueType != REG_DWORD))
-            {
-                WARN("No version in driver subkey\n");
-            }
-            else if(Version != pDrvInfo->Version)
-            {
-                ERR("Version mismatch between registry (%lu) and display driver (%lu).\n", Version, pDrvInfo->Version);
-                RegCloseKey(DrvKey);
-                RegCloseKey(OglKey);
-                goto end;
-            }
-
-            dwInput = sizeof(DriverVersion);
-            ret = RegQueryValueExW(DrvKey, L"DriverVersion", 0, &dwValueType, (LPBYTE)&DriverVersion, &dwInput);
-            if((ret != ERROR_SUCCESS) || (dwValueType != REG_DWORD))
-            {
-                WARN("No driver version in driver subkey\n");
-            }
-            else if(DriverVersion != pDrvInfo->DriverVersion)
-            {
-                ERR("Driver version mismatch between registry (%lu) and display driver (%lu).\n", DriverVersion, pDrvInfo->DriverVersion);
-                RegCloseKey(DrvKey);
-                RegCloseKey(OglKey);
-                goto end;
-            }
-
-            dwInput = sizeof(Flags);
-            ret = RegQueryValueExW(DrvKey, L"Flags", 0, &dwValueType, (LPBYTE)&Flags, &dwInput);
-            if((ret != ERROR_SUCCESS) || (dwValueType != REG_DWORD))
-            {
-                WARN("No driver version in driver subkey\n");
-                Flags = 0;
-            }
-
-            /* We're done */
-            RegCloseKey(DrvKey);
-            TRACE("DLL name is %S, Version %lx, DriverVersion %lx, Flags %lx.\n", DllName, Version, DriverVersion, Flags);
-        }
-        /* No need for this anymore */
-        RegCloseKey(OglKey);
-    }
-
-    IcdLoadingThreadId = CurrentThreadId;
-
-    /* So far so good, allocate data */
-    data = HeapAlloc(GetProcessHeap(), 0, sizeof(*data));
-    if(!data)
-    {
-        ERR("Unable to allocate ICD data!\n");
-        goto end;
-    }
-    data->ProcTable = NULL;
-    data->MakeContextCurrentARB = NULL;
-    data->PreferGpuSurface = 0;
-
-    /* Load the library */
-    data->hModule = LoadLibraryW(DllName);
-    if(!data->hModule)
-    {
-        DWORD Error = GetLastError();
-
-        HeapFree(GetProcessHeap(), 0, data);
-        IcdLoadingThreadId = 0;
-        LeaveCriticalSection(&icdload_cs);
-
-        if (WddmIcd && Error == ERROR_MOD_NOT_FOUND && IntIsMissingSoftwareIcd(WddmDllName))
-        {
-            WddmIcd = FALSE;
-            DrvInfo = SoftwareDrvInfo;
-            goto retry_driver;
-        }
-        ERR("Could not load the ICD DLL: %S.\n", DllName);
-        return NULL;
-    }
-
-    /*
-     * Validate version, if needed.
-     * Some drivers (at least VBOX), initialize stuff upon this call.
-     */
-    DrvValidateVersion = (void*)GetProcAddress(data->hModule, "DrvValidateVersion");
-    if(DrvValidateVersion)
-    {
-        if(!DrvValidateVersion(pDrvInfo->DriverVersion))
-        {
-            ERR("DrvValidateVersion failed!.\n");
-            goto fail;
-        }
-    }
-
-    /* Pass the callbacks */
-    DrvSetCallbackProcs = (void*)GetProcAddress(data->hModule, "DrvSetCallbackProcs");
-    if(DrvSetCallbackProcs)
-    {
-        /* Drivers keep this pointer and call through it later, from their own threads */
-        static PROC callbacks[] = {
-            (PROC)wglSetCurrentValue,
-            (PROC)wglGetCurrentValue,
-            (PROC)wglGetDHGLRC,
-            NULL,
-            (PROC)wglPresentBuffers,
-            (PROC)wglGetAdapterLuid,
-            (PROC)wglCheckFullscreenSupport,
-            (PROC)wglPresentToRedirectionSurface,
-            (PROC)wglSubmitPresentToRedirectionSurface};
-        DrvSetCallbackProcs(ARRAYSIZE(callbacks), callbacks);
-    }
-
-    /* Get the DLL exports */
-#define DRV_LOAD(x) do                                  \
-{                                                       \
-    data->x = (void*)GetProcAddress(data->hModule, #x); \
-    if(!data->x) {                                      \
-        ERR("%S lacks " #x "!\n", DllName);             \
-        goto fail;                                      \
-    }                                                   \
-} while(0)
-    DRV_LOAD(DrvCopyContext);
-    DRV_LOAD(DrvCreateContext);
-    DRV_LOAD(DrvCreateLayerContext);
-    DRV_LOAD(DrvDeleteContext);
-    DRV_LOAD(DrvDescribeLayerPlane);
-    DRV_LOAD(DrvDescribePixelFormat);
-    DRV_LOAD(DrvGetLayerPaletteEntries);
-    DRV_LOAD(DrvGetProcAddress);
-    DRV_LOAD(DrvReleaseContext);
-    DRV_LOAD(DrvRealizeLayerPalette);
-    DRV_LOAD(DrvSetContext);
-    DRV_LOAD(DrvSetLayerPaletteEntries);
-    DRV_LOAD(DrvSetPixelFormat);
-    DRV_LOAD(DrvShareLists);
-    DRV_LOAD(DrvSwapBuffers);
-    DRV_LOAD(DrvSwapLayerBuffers);
-    data->DrvPresentBuffers =
-        (void *)GetProcAddress(data->hModule, "DrvPresentBuffers");
-    data->DrvPresentBuffers2 =
-        (void *)GetProcAddress(data->hModule, "DrvPresentBuffers2");
-#undef DRV_LOAD
-
-    /* Let's see if GDI should handle this instead of the ICD DLL */
-    // FIXME: maybe there is a better way
-    if (GdiDescribePixelFormat(hdc, 0, 0, NULL) != 0)
-    {
-        /* GDI knows what to do with that. Override */
-        TRACE("Forwarding WGL calls to win32k!\n");
-        data->DrvDescribePixelFormat = GdiDescribePixelFormat;
-        data->DrvSetPixelFormat = GdiSetPixelFormat;
-        data->DrvSwapBuffers = GdiSwapBuffers;
-    }
-
-    /* Copy the DriverName */
-    wcscpy(data->DriverName, pDrvInfo->DriverName);
-
-    /* Push the list */
-    data->next = ICD_Data_List;
-    ICD_Data_List = data;
-
-    TRACE("Returning %p.\n", data);
-    TRACE("ICD driver %S (%S) successfully loaded.\n", pDrvInfo->DriverName, DllName);
-
-end:
-    /* Unlock and return */
-    IcdLoadingThreadId = 0;
-    LeaveCriticalSection(&icdload_cs);
-    return data;
-
-fail:
-    IcdLoadingThreadId = 0;
-    LeaveCriticalSection(&icdload_cs);
-    FreeLibrary(data->hModule);
-    HeapFree(GetProcessHeap(), 0, data);
-    return NULL;
+    if (Data == NULL && LoadError != ERROR_SUCCESS)
+        ERR("Cannot load the ICD of %S, error %lu\n", Driver.DriverName, LoadError);
+    return Data;
 }
 
-void IntDeleteAllICDs(void)
+VOID
+IntDeleteAllICDs(VOID)
 {
-    struct ICD_Data* data;
+    struct ICD_Data *Data;
 
-    EnterCriticalSection(&icdload_cs);
-
-    while (ICD_Data_List != NULL)
+    EnterCriticalSection(&IcdListLock);
+    while (IcdList != NULL)
     {
-        data = ICD_Data_List;
-        ICD_Data_List = data->next;
-
-        FreeLibrary(data->hModule);
-        HeapFree(GetProcessHeap(), 0, data);
+        Data = IcdList;
+        IcdList = Data->next;
+        IntFreeIcd(Data);
     }
+    LeaveCriticalSection(&IcdListLock);
 }

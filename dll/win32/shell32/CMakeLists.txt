@@ -23,6 +23,7 @@ list(APPEND SOURCE
     CNamespaceTreeControl.cpp
     changenotify.cpp
     notifyclient.cpp
+    updateitem.cpp
     windowpropertystore.cpp
     dialogs/dialogs.cpp
     dialogs/drive.cpp

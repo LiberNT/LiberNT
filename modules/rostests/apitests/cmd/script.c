@@ -440,6 +440,19 @@ static void test_syntax_errors(void)
     delete_file("sub.cmd");
 }
 
+static void test_choice_options(void)
+{
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /n /t 0 /d Y", NULL, 2, "Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /cs /c XY /t 0 /d Y", NULL, 2, "[X,Y]?Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /z /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c YX /C:XY /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /m Q /M:R /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /d X /D:Y /t 0", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /t 0 /T:0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /n /N /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /cs /CS /t 0 /d Y", NULL, 255, "", TRUE);
+}
+
 static void test_exit_codes(void)
 {
     write_file("bat1.cmd", "@echo off\r\ndir nonexist >nul 2>&1\r\necho x\r\n");
@@ -722,6 +735,18 @@ static void test_nul_bytes(void)
     delete_file("nulbyte.txt");
 }
 
+static void test_choice_prompt(void)
+{
+    check_cmd(__LINE__, "cmd /d /c choice /cs /n /m:Q /c XY /t 0 /d Y", NULL, 2, "Q Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /m \"Q \" /c XY /t 0 /d Y", NULL, 2, "Q Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /m \"Q  \" /c XY /t 0 /d Y", NULL, 2, "Q [X,Y]?Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /m \" \tA  B\t \" /c XY /t 0 /d Y", NULL, 2, "A  B Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /m \"   \" /c XY /t 0 /d Y", NULL, 2, " Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /m: /c XY /t 0 /d Y", NULL, 2, " Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /m Q /c XY /t 0 /d Y", NULL, 2, "Q [X,Y]?Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /c XY /t 0 /d Y", NULL, 2, "Y\r\n", TRUE);
+}
+
 static void test_set_p_prompt(void)
 {
     write_file("sp.txt", "y\r\n");
@@ -754,6 +779,7 @@ START_TEST(script)
     StringCbPrintfA(s_dir, sizeof(s_dir), "%scmd_script_test", temp);
     CreateDirectoryA(s_dir, NULL);
 
+    check_cmd(__LINE__, "cmd /d /c set /a 6*7", NULL, 0, "42", TRUE);
     test_echo_on_display();
     test_echo_on_redirections_and_keywords();
     test_set_filter_redirections();
@@ -761,6 +787,7 @@ START_TEST(script)
     test_digit_redirections();
     test_all_arguments();
     test_syntax_errors();
+    test_choice_options();
     test_exit_codes();
     test_if_redirections();
     test_redirection_before_block();
@@ -769,6 +796,7 @@ START_TEST(script)
     test_dir_symlink_target();
     test_start_passes_arguments_verbatim();
     test_nul_bytes();
+    test_choice_prompt();
     test_set_p_prompt();
 
     RemoveDirectoryA(s_dir);

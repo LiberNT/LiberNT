@@ -1659,7 +1659,7 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
         exchange.Info.Width = desc.Width;
         exchange.Info.Height = desc.Height;
         exchange.Info.Format = desc.Format;
-        exchange.Flags = DWM_DX_PUBLISH_RETAINED;
+        exchange.Flags = DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_FLIP;
         if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED) exchange.Flags |= DWM_DX_PUBLISH_PREMULTIPLIED;
         /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
         if (source_width && source_height && (source_width < desc.Width || source_height < desc.Height))

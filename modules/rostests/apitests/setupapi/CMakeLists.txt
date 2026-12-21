@@ -34,6 +34,8 @@ list(APPEND SOURCE
     DeviceDisablePersist.c
     DevicePowerOnDisable.c
     DeviceRemoveVeto.c
+    DeviceSafeRemoval.c
+    DeviceSurpriseRemoval.c
     GenericButtonStart.c
     HostBridgeStart.c
     InboxClasses.c

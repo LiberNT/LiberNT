@@ -18,7 +18,9 @@ list(APPEND SOURCE
     WriteTime.c
     DirectoryTime.c
     ArchiveAttribute.c
+    Settings.c
     ShortName.c
+    SettableAttributes.c
     UsnJournal.c
     StreamAfterChange.c
     testlist.c)

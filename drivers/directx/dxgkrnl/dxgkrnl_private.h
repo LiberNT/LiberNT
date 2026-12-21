@@ -756,6 +756,7 @@ struct _DXGKRNL_ADAPTER
     KMUTEX                      KmdTransactionMutex;
     KMUTEX                      Level3TransitionMutex;
     volatile LONG               KmdCallsBlocked;
+    volatile LONG               EngineResetActive;
     volatile LONG               KmdActiveCalls;
     volatile LONG               KmdMonitorPowerWindow;
     volatile PVOID              KmdExclusiveOwnerThread;
@@ -1655,6 +1656,25 @@ typedef enum _DXGKVMM_RETIREMENT_STATE
  * ====================================================================== */
 #define DXGKP_PRESENT_STATS_SOURCES 16
 
+typedef struct _DXGKRNL_FENCE_WAIT
+{
+    DXGK_SYNC_WAIT_CORE_REQUEST CoreRequest;
+    DXGK_SYNC_WAIT_CORE_TARGET Target;
+    struct _DXGKRNL_DEVICE *Device;
+    PVOID Object;
+} DXGKRNL_FENCE_WAIT, *PDXGKRNL_FENCE_WAIT;
+
+#define DXGK_GPUVA_UPDATE_QUEUE_LIMIT 128
+
+typedef struct _DXGKRNL_GPUVA_UPDATE_QUEUE
+{
+    FAST_MUTEX Lock;
+    LIST_ENTRY Pending;
+    ULONG QueuedOperations;
+    BOOLEAN Applying;
+    KEVENT Room;
+} DXGKRNL_GPUVA_UPDATE_QUEUE, *PDXGKRNL_GPUVA_UPDATE_QUEUE;
+
 struct _DXGKRNL_DEVICE
 {
     /* Back-pointer to the owning adapter. */
@@ -1707,6 +1727,8 @@ struct _DXGKRNL_DEVICE
 
     /* WDDM 2.x FromCpu waits share one nonpaged, DPC-safe completion boundary. */
     DXGK_SYNC_WAIT_CORE_REGISTRY SyncWaitRegistry;
+
+    DXGKRNL_GPUVA_UPDATE_QUEUE  GpuVaUpdateQueue;
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
     /* Last valid WDDM 2.0 page-fault report for D3DKMTGetDeviceState. */
@@ -1873,6 +1895,7 @@ struct _DXGKRNL_CONTEXT
     ULONGLONG                   TraceReadyStart;
     LONG                        TraceReadyEpoch;
     volatile LONG               StreamWorkerQueued;
+    LIST_ENTRY                  PageTableIdleEntry;
     volatile LONG               StreamWaitOperationCount;
     volatile LONG               StreamStopping;
     KEVENT                      StreamDrainedEvent;
@@ -2288,6 +2311,11 @@ struct _DXGKRNL_PROCESS
     ULONG                       PageTableFenceId;
     /* Counts the recorded page-table changes, under GpuVaLock. */
     volatile LONG               PageTableUpdateSequence;
+    KSPIN_LOCK                  PageTableIdleLock;
+    LIST_ENTRY                  PageTableIdleWaiters;
+    volatile LONG               PageTableIdleHold;
+    volatile LONG               PageTableIdleDispatching;
+    PVOID                       PageTableIdleOpenEngine;
 
     /*
      * Root page table (a DXGKRNL_GPUVA_PAGE_TABLE, dxgkrnl-managed).
@@ -2935,6 +2963,10 @@ DxgkBeginKmdTransactionAfterReset(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
 BOOLEAN
+DxgkBeginKmdTransactionAcrossEngineReset(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+BOOLEAN
 DxgkBeginKmdTransactionPastMonitorPower(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
@@ -3315,6 +3347,12 @@ DxgkGpuVaInvalidateAllocation(
     _In_ PDXGKRNL_PROCESS Process,
     _In_ PDXGKVMM_ALLOCATION LogicalAllocation);
 
+BOOLEAN
+DxgkGpuVaRefreshAllocation(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ PDXGKVMM_ALLOCATION Allocation);
+
 VOID
 DxgkGpuVaReleaseOrphans(
     _In_ struct _DXGKRNL_PROCESS *Process,
@@ -3369,6 +3407,12 @@ DxgkGpuVaMarkProcessTablesLost(
 VOID
 DxgkMarkAdapterProcessTablesLost(
     _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkRefreshAllocationMappings(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ BOOLEAN Flush);
 
 NTSTATUS
 DxgkGpuVaRestorePagingProcess(
@@ -3532,6 +3576,10 @@ VOID
 DxgkStablePowerNotify(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ BOOLEAN Enabled);
+
+BOOLEAN
+DxgkIsProcessExiting(
+    _In_ PEPROCESS Process);
 
 NTSTATUS
 DxgkAcquireProcessRecord(
@@ -3851,7 +3899,7 @@ NTSTATUS
 DxgkSyncObjectReferenceKmdCpuEvent(
     _In_ D3DKMT_HANDLE Handle,
     _In_ PEPROCESS OwnerProcess,
-    _In_ PDXGKRNL_DEVICE Device,
+    _In_opt_ PDXGKRNL_DEVICE Device,
     _Out_ PDXGKRNL_SYNC_OBJECT *OutSyncObject,
     _Out_ PHANDLE OutKmdCpuEvent);
 
@@ -3912,6 +3960,51 @@ DxgkSyncObjectCpuWaitBatch(
     _In_ ULONG ObjectCount,
     _In_opt_ HANDLE AsyncEventHandle,
     _In_ BOOLEAN WaitAny,
+    _In_ KPROCESSOR_MODE WaitMode);
+
+NTSTATUS
+NTAPI
+DxgkSyncObjectReferenceUpdateFence(
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ D3DKMT_HANDLE hSyncObject,
+    _In_ BOOLEAN Wait,
+    _Outptr_ PVOID *Object);
+
+VOID
+NTAPI
+DxgkSyncObjectDereferenceUpdateFence(
+    _In_ PVOID Object);
+
+NTSTATUS
+NTAPI
+DxgkSyncObjectSignalUpdateFence(
+    _In_ PVOID Object,
+    _In_ UINT64 FenceValue);
+
+NTSTATUS
+NTAPI
+DxgkSyncObjectArmFenceWait(
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ PVOID Object,
+    _In_ UINT64 FenceValue,
+    _Out_ PDXGKRNL_FENCE_WAIT Wait,
+    _In_ PDXGK_SYNC_WAIT_CORE_COMPLETION CompletionRoutine,
+    _In_opt_ PVOID CompletionContext,
+    _Out_ PBOOLEAN Reached);
+
+VOID
+DxgkGpuVaUpdateQueueInitialize(
+    _Out_ PDXGKRNL_GPUVA_UPDATE_QUEUE Queue);
+
+NTSTATUS
+DxgkGpuVaSubmitUpdate(
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ PDXGKRNL_CONTEXT Context,
+    _In_ D3DKMT_HANDLE hFenceObject,
+    _In_ UINT64 FenceValue,
+    _In_ BOOLEAN DoNotWait,
+    _In_reads_(NumOperations) CONST D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations,
+    _In_ UINT NumOperations,
     _In_ KPROCESSOR_MODE WaitMode);
 
 VOID
@@ -3991,6 +4084,11 @@ VOID
 NTAPI
 DxgkTdrResetAdapterSynchronizationObjects(
     _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+NTAPI
+DxgkTdrResetDeviceSynchronizationObjects(
+    _In_ PDXGKRNL_DEVICE Device);
 
 VOID
 DxgkpArmTdrDdiDeadline(
@@ -4943,6 +5041,11 @@ DxgkPagingOperationSupported(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ DXGKRNL_PAGING_OP_TYPE Type);
 
+ULONG
+DxgkpPagingNode(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG RequestedNode);
+
 NTSTATUS
 DxgkPagingExecuteBatch(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -5000,6 +5103,21 @@ BOOLEAN
 DxgkGpuVaWaitForKmdResetBoundary(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_opt_ PDXGKRNL_DEVICE SubmissionDevice);
+
+BOOLEAN
+DxgkBeginKmdTransactionAcrossReset(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_opt_ PDXGKRNL_DEVICE Device);
+
+BOOLEAN
+DxgkAcquireMiniportCallbackAcrossReset(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_opt_ PDXGKRNL_DEVICE Device);
+
+BOOLEAN
+DxgkWaitOutKmdReset(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_opt_ PDXGKRNL_DEVICE Device);
 
 /* Scratch mappings in the paging process for virtual paging operations. */
 BOOLEAN
@@ -5190,6 +5308,13 @@ VOID
 DxgkDeviceSetExecutionState(
     _In_ PDXGKRNL_DEVICE Device,
     _In_ D3DKMT_DEVICEEXECUTION_STATE ExecutionState);
+
+#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+VOID
+DxgkDeviceCompleteHungRecovery(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_DEVICE Device);
+#endif
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
 BOOLEAN
