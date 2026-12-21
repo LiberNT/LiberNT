@@ -308,6 +308,7 @@ set(COMPAT_RUNTIME_MODULES
     opcservices
     opengl32
     pdh
+    perfdisk
     perfos
     perfproc
     photometadatahandler
