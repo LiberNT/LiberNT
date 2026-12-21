@@ -1,18 +1,4 @@
 
-if(ARCH STREQUAL "amd64")
-    set(PRINTER_DRIVER_DIR x64)
-elseif(ARCH STREQUAL "arm64")
-    set(PRINTER_DRIVER_DIR arm64)
-elseif(ARCH STREQUAL "arm")
-    set(PRINTER_DRIVER_DIR ARM)
-elseif(ARCH STREQUAL "riscv64")
-    set(PRINTER_DRIVER_DIR riscv64)
-elseif(ARCH STREQUAL "ppc")
-    set(PRINTER_DRIVER_DIR w32ppc)
-else()
-    set(PRINTER_DRIVER_DIR w32x86)
-endif()
-
 spec2def(lntfile.dll lntfile.spec)
 
 add_library(lntfile MODULE
