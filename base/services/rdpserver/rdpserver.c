@@ -768,9 +768,10 @@ static UINT32 ApplyMoves(DESKTOP_CONTEXT *ctx)
     for (i = 0; i < ctx->MoveCount; ++i)
     {
         const FRAME_MOVE *move = &ctx->Moves[i];
+        /* Check the entire destination even when the move is skipped. */
+        MarkTiles(ctx, &move->Dest);
         if (!FrameMoveMatches(ctx->Previous, ctx->Pixels, (UINT32)ctx->Width * 4, move)) continue;
         FrameMoveApply(ctx->Previous, (UINT32)ctx->Width * 4, move);
-        MarkTiles(ctx, &move->Dest);
         ctx->Moves[applied++] = *move;
     }
     ctx->MoveCount = 0;
