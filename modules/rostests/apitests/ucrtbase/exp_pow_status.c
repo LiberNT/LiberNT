@@ -39,6 +39,9 @@
 #define D_HALF    0x3fe0000000000000ULL
 #define D_Y1477_3125 0x4097154000000000ULL
 #define D_Y1477_375  0x4097158000000000ULL
+#define D_EXP_MINTH 0xc0874910d52d3051ULL /* exp zero threshold */
+#define D_EXP_MINP1 0xc0874910d52d3052ULL /* one ulp past it */
+#define D_M7452   0xc087493333333333ULL  /* -745.2 */
 
 #define F_QNAN    0x7fc00123UL
 #define F_NQNAN   0xffc00123UL
@@ -119,6 +122,12 @@ static const ROW Rows[] =
     { Exp2F, "exp2f(-140.5)",   F_M1405, 0,       F_2M1405, ERRNO_KEPT, _SW_UNDERFLOW | _SW_INEXACT },
     { Exp2F, "exp2f(3)",        F_THREE, 0,       F_EIGHT, ERRNO_KEPT, 0 },
     { Exp2F, "exp2f(0.5)",      F_HALF,  0,       F_SQRT2, ERRNO_KEPT, _SW_INEXACT },
+
+    /* Measured on Windows 11 ucrtbase, both architectures (x379 oracle round):
+       exp inputs past the zero threshold return zero with underflow+inexact
+       and errno untouched. */
+    { Exp,   "exp(zero-thresh+1)", D_EXP_MINP1, 0, D_ZERO, ERRNO_KEPT, _SW_UNDERFLOW | _SW_INEXACT },
+    { Exp,   "exp(-745.2)",     D_M7452, 0,       D_ZERO,  ERRNO_KEPT, _SW_UNDERFLOW | _SW_INEXACT },
 };
 
 static double (__cdecl *volatile pExp)(double) = exp;
