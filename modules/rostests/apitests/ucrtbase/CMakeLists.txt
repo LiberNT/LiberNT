@@ -95,6 +95,7 @@ list(APPEND SOURCE
     mbsconv_wctomb.c
     iswxdigit.c
     fmod_special.c
+    float_legacy.c
     _wctomb_l.c
     mbstowcs_s.c
     ../crt/_isnan.c

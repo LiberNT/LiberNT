@@ -136,6 +136,7 @@ extern void func_mbsconv_to_wide(void);
 extern void func_mbsconv_wctomb(void);
 extern void func_iswxdigit(void);
 extern void func_fmod_special(void);
+extern void func_float_legacy(void);
 extern void func__wctomb_l(void);
 extern void func_mbstowcs_s(void);
 extern void func__isnan(void);
@@ -508,6 +509,7 @@ const struct test winetest_testlist[] =
     { "mbsconv_wctomb", func_mbsconv_wctomb },
     { "iswxdigit", func_iswxdigit },
     { "fmod_special", func_fmod_special },
+    { "float_legacy", func_float_legacy },
     { "_wctomb_l", func__wctomb_l },
     { "mbstowcs_s", func_mbstowcs_s },
     { "_isnan", func__isnan },
