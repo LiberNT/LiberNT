@@ -182,7 +182,9 @@ static HRESULT resize_buffer( struct stream *stream, LONG size )
     if (stream->allocated < size)
     {
         BYTE *tmp;
-        LONG new_size = max( size, stream->allocated * 2 );
+        LONG new_size = size;
+        if (stream->allocated <= LONG_MAX / 2)
+            new_size = max( size, stream->allocated * 2 );
         if (!(tmp = realloc( stream->buf, new_size ))) return E_OUTOFMEMORY;
         memset( tmp + stream->allocated, 0, new_size - stream->allocated );
         stream->buf = tmp;
@@ -381,7 +383,9 @@ static HRESULT WINAPI stream_SkipLine( _Stream *iface )
 static HRESULT WINAPI stream_Write( _Stream *iface, VARIANT buf )
 {
     struct stream *stream = impl_from_Stream( iface );
-    LONG bound, i;
+    SAFEARRAY *array;
+    ULONG size;
+    BYTE *data;
     HRESULT hr;
 
     TRACE( "%p, %s\n", stream, debugstr_variant(&buf) );
@@ -389,16 +393,22 @@ static HRESULT WINAPI stream_Write( _Stream *iface, VARIANT buf )
     if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
     if (stream->type != adTypeBinary) return MAKE_ADO_HRESULT( adErrIllegalOperation );
     if (V_VT( &buf ) != (VT_ARRAY | VT_UI1)) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    array = V_ARRAY( &buf );
+    if (!array || SafeArrayGetDim( array ) != 1) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    size = array->rgsabound[0].cElements;
+    if (size > (ULONG)(LONG_MAX - stream->pos)) return E_OUTOFMEMORY;
+    if (!size) return S_OK;
 
-    if ((hr = SafeArrayGetUBound( V_ARRAY( &buf ), 1, &bound )) != S_OK) return hr;
-    if ((hr = resize_buffer( stream, stream->size + bound + 1 )) != S_OK) return hr;
-
-    for (i = 0; i <= bound; i++)
+    hr = SafeArrayAccessData( array, (void **)&data );
+    if (FAILED( hr )) return hr;
+    hr = resize_buffer( stream, max( stream->size, stream->pos + (LONG)size ) );
+    if (SUCCEEDED( hr ))
     {
-        if ((hr = SafeArrayGetElement( V_ARRAY( &buf ), &i, &stream->buf[stream->pos++] )) != S_OK) return hr;
+        memcpy( stream->buf + stream->pos, data, size );
+        stream->pos += size;
     }
-
-    return S_OK;
+    SafeArrayUnaccessData( array );
+    return hr;
 }
 
 static HRESULT WINAPI stream_SetEOS( _Stream *iface )

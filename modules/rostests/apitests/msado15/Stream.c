@@ -103,27 +103,32 @@ FileOperation(IDispatch *Stream, PWSTR Name, PCWSTR Path, LONG Option, HRESULT E
 static const BYTE Sample[] = {0x41, 0, 0x42, 0xa5};
 
 static void
-WriteSample(IDispatch *Stream)
+WriteBytes(IDispatch *Stream, const BYTE *Data, ULONG Length)
 {
     VARIANT Buffer = {0};
     BYTE *Bytes;
-    SAFEARRAY *Array = SafeArrayCreateVector(VT_UI1, 0, ARRAY_SIZE(Sample));
+    SAFEARRAY *Array = SafeArrayCreateVector(VT_UI1, 0, Length);
     HRESULT hr;
 
     ok(Array != NULL, "Cannot allocate the sample array\n");
     if (!Array)
         return;
-    hr = SafeArrayAccessData(Array, (void **)&Bytes);
-    ok(hr == S_OK, "SafeArrayAccessData returned %#lx\n", hr);
-    if (SUCCEEDED(hr))
+    if (Length)
     {
-        memcpy(Bytes, Sample, sizeof(Sample));
+        hr = SafeArrayAccessData(Array, (void **)&Bytes);
+        ok(hr == S_OK, "SafeArrayAccessData returned %#lx\n", hr);
+        if (FAILED(hr))
+        {
+            SafeArrayDestroy(Array);
+            return;
+        }
+        memcpy(Bytes, Data, Length);
         SafeArrayUnaccessData(Array);
-        V_VT(&Buffer) = VT_ARRAY | VT_UI1;
-        V_ARRAY(&Buffer) = Array;
-        Invoke(Stream, L"Write", DISPATCH_METHOD, &Buffer, 1, NULL, S_OK);
     }
-    SafeArrayDestroy(Array);
+    V_VT(&Buffer) = VT_ARRAY | VT_UI1;
+    V_ARRAY(&Buffer) = Array;
+    Invoke(Stream, L"Write", DISPATCH_METHOD, &Buffer, 1, NULL, S_OK);
+    VariantClear(&Buffer);
 }
 
 static void
@@ -165,7 +170,7 @@ TestSave(IDispatch *Stream, PCWSTR Existing, PCWSTR New)
     static const BYTE Larger[] = {1, 2, 3, 4, 5, 6};
 
     WriteFixture(Existing, Larger, sizeof(Larger));
-    WriteSample(Stream);
+    WriteBytes(Stream, Sample, sizeof(Sample));
     SetLong(Stream, L"Position", 2);
     FileOperation(Stream, L"SaveToFile", New, 0, ADO_E_INVALID_ARGUMENT);
     FileOperation(Stream, L"SaveToFile", New, 3, ADO_E_INVALID_ARGUMENT);
@@ -217,6 +222,31 @@ CheckStreamBytes(IDispatch *Stream, const BYTE *Expected, LONG Length)
         }
     }
     VariantClear(&Value);
+}
+
+static void
+TestWrite(IDispatch *Stream)
+{
+    static const BYTE Overwrite[] = {0x51, 0x52};
+    static const BYTE Expected[] = {0x41, 0x51, 0x52, 0xa5, 0x51, 0x52};
+
+    SetLong(Stream, L"Type", 1);
+    Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    WriteBytes(Stream, Sample, sizeof(Sample));
+    SetLong(Stream, L"Position", 1);
+    WriteBytes(Stream, Overwrite, sizeof(Overwrite));
+    CheckLong(Stream, L"Position", 3);
+    CheckLong(Stream, L"Size", sizeof(Sample));
+    WriteBytes(Stream, NULL, 0);
+    CheckLong(Stream, L"Position", 3);
+    CheckLong(Stream, L"Size", sizeof(Sample));
+    SetLong(Stream, L"Position", sizeof(Sample));
+    WriteBytes(Stream, Overwrite, sizeof(Overwrite));
+    CheckLong(Stream, L"Position", sizeof(Expected));
+    CheckLong(Stream, L"Size", sizeof(Expected));
+    SetLong(Stream, L"Position", 0);
+    CheckStreamBytes(Stream, Expected, sizeof(Expected));
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
 }
 
 static void
@@ -292,6 +322,7 @@ START_TEST(Stream)
     if (SUCCEEDED(hr))
     {
         TestStream(Stream);
+        TestWrite(Stream);
         IDispatch_Release(Stream);
     }
     CoUninitialize();
