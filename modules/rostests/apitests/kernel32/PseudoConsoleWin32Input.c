@@ -35,7 +35,6 @@ AppendLine(HANDLE File, PCSTR Label, const WCHAR *Values, DWORD Count)
     WriteFile(File, Line, (DWORD)strlen(Line), &Written, NULL);
 }
 
-/* Read key records until the key-down of q; Fields gets six values per key record, Chars the key-down characters. */
 static BOOL
 ReadKeys(HANDLE Input, WCHAR *Fields, DWORD FieldSize, DWORD *FieldCount, WCHAR *Chars, DWORD CharSize,
          DWORD *CharCount, DWORD *Repeats)
@@ -262,14 +261,11 @@ START_TEST(PseudoConsoleWin32Input)
                        &Startup.StartupInfo, &Process))
     {
         ok(WaitForChild(ClassicEvent, Process.hProcess), "The child did not reach the classic phase\n");
-        /* Enter with NumLock on, w with its last fields left out, Shift+A, z repeated three times, a character
-           with no key, then q. */
         ok(Send(InputWrite, "\x1b[13;28;13;1;32;1_\x1b[13;28;13;0;32;1_\x1b[87;17;119;1_"
                             "\x1b[16;42;0;1;16;1_\x1b[65;30;65;1;16;1_\x1b[65;30;65;0;16;1_\x1b[16;42;0;0;0;1_"
                             "\x1b[90;44;122;1;0;3_\x1b[0;0;8364;1;0;1_\x1b[81;16;113;1;0;1_"),
            "WriteFile failed with %lu\n", GetLastError());
         ok(WaitForChild(VtEvent, Process.hProcess), "The child did not reach the virtual terminal phase\n");
-        /* Up down and up, b down and up, F5, Ctrl+Right, Enter down and up, then q. */
         ok(Send(InputWrite, "\x1b[38;72;0;1;256;1_\x1b[38;72;0;0;256;1_\x1b[66;48;98;1;0;1_\x1b[66;48;98;0;0;1_"
                             "\x1b[116;63;0;1;0;1_\x1b[39;77;0;1;264;1_\x1b[13;28;13;1;0;1_\x1b[13;28;13;0;0;1_"
                             "\x1b[81;16;113;1;0;1_"),

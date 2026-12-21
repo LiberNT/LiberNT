@@ -98,7 +98,6 @@ PsTranslatedLength(
     return wcslen(Arguments) * 11 + 64;
 }
 
-/* Accepts the Base64 text Windows PowerShell takes for -EncodedCommand: it rejects anything else, an empty value included, before it starts */
 static BOOLEAN
 PsIsBase64(
     _In_ PCWSTR Value)
@@ -144,7 +143,6 @@ PsIsScriptName(
     return Length > 4 && !_wcsicmp(File + Length - 4, L".ps1");
 }
 
-/* Splits like CommandLineToArgvW and keeps where the token starts in the raw text. */
 static BOOLEAN
 PsNextToken(
     _Inout_ PCWSTR *Cursor,
@@ -256,7 +254,6 @@ PsAppend(
     return TRUE;
 }
 
-/* Windows PowerShell runs what follows the switches as a command; PowerShell 7 runs it as a script file. */
 PS_TRANSLATE_STATUS
 PsTranslateArguments(
     _In_ PCWSTR Arguments,

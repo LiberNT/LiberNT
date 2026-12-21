@@ -30,7 +30,6 @@ typedef struct _PS_FILE_TYPE
     PCSTR Suffix;
 } PS_FILE_TYPE;
 
-/* Units are bytes in an UTF-8 or ANSI file and WCHARs in an UTF-16 one. */
 typedef struct _PS_SCRIPT
 {
     const PS_FILE_TYPE *Type;
@@ -57,7 +56,6 @@ static const PS_FILE_TYPE PsFileTypes[] =
 static const CHAR PsBegin[] = "SIG # Begin signature block";
 static const CHAR PsEnd[] = "SIG # End signature block";
 
-/* The DER encoding of SPC_SIPINFO: version 1.0, PsSubject and five zeros */
 static const BYTE PsSipInfo[] =
 {
     0x30, 0x26, 0x02, 0x03, 0x01, 0x00, 0x00, 0x04, 0x10, 0x1F, 0xCC, 0x3B, 0x60, 0x59, 0x4B, 0x08,
@@ -94,7 +92,6 @@ PsUnit(
     return Script->Data[Index];
 }
 
-/* Moves *Position past Text when the script has it there. */
 static BOOLEAN
 PsMatch(
     _In_ const PS_SCRIPT *Script,
@@ -156,7 +153,6 @@ PsContentUnits(
     return Begin >= 2 ? Begin - 2 : 0;
 }
 
-/* Text in UTF-16 without a byte order mark counts only when a character in it has a zero byte. */
 static BOOLEAN
 PsIsPlainUtf16(
     _In_reads_(Size) const BYTE *Data,
@@ -345,7 +341,6 @@ PsLoadScript(
     return Success;
 }
 
-/* The signature covers the text in UTF-16, a byte order mark included. */
 static BOOL
 PsHashContent(
     _In_ const PS_SCRIPT *Script,
@@ -380,7 +375,6 @@ PsHashContent(
     return Success;
 }
 
-/* Nothing but white space may follow the signature block: the signature does not cover it. */
 static BOOL
 PsCheckTail(
     _In_ const PS_SCRIPT *Script,
@@ -592,7 +586,33 @@ PsVerifyHash(
     return Success;
 }
 
-/* Finds the first signature block with the exact line breaks PsPutSignature writes; it has to end the file. */
+static BOOL
+PsReadBlockLine(
+    _In_ const PS_SCRIPT *Script,
+    _Inout_ SIZE_T *Position,
+    _Inout_updates_(Script->Units) PSTR Text,
+    _Inout_ SIZE_T *Length)
+{
+    SIZE_T Line = *Position;
+    SIZE_T Next;
+
+    if (!PsMatch(Script, &Line, Script->Type->Prefix))
+        return FALSE;
+    for (;;)
+    {
+        Next = Line;
+        if (PsMatch(Script, &Next, Script->Type->Suffix) && PsMatch(Script, &Next, "\r\n"))
+        {
+            *Position = Next;
+            return TRUE;
+        }
+        if (Line == Script->Units || PsUnit(Script, Line) > 0x7E || PsUnit(Script, Line) < L' ')
+            return FALSE;
+        ASSERT(*Length < Script->Units);
+        Text[(*Length)++] = (CHAR)PsUnit(Script, Line++);
+    }
+}
+
 static BOOL
 PsExtractBlock(
     _In_ const PS_SCRIPT *Script,
@@ -620,7 +640,7 @@ PsExtractBlock(
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return FALSE;
     }
-    for (;;)
+    do
     {
         Next = Line;
         if (PsMatchMarker(Script, &Next, PsEnd) && PsMatch(Script, &Next, "\r\n") && Next == Script->Units)
@@ -629,21 +649,8 @@ PsExtractBlock(
             *Base64 = Text;
             return TRUE;
         }
-        if (!PsMatch(Script, &Line, Script->Type->Prefix))
-            break;
-        for (;;)
-        {
-            Next = Line;
-            if (PsMatch(Script, &Next, Script->Type->Suffix) && PsMatch(Script, &Next, "\r\n"))
-                break;
-            if (Line == Script->Units || PsUnit(Script, Line) > 0x7E || PsUnit(Script, Line) < L' ')
-                goto BadFormat;
-            Text[Length++] = (CHAR)PsUnit(Script, Line++);
-        }
-        Line = Next;
-    }
+    } while (PsReadBlockLine(Script, &Line, Text, &Length));
 
-BadFormat:
     HeapFree(GetProcessHeap(), 0, Text);
     SetLastError(ERROR_BAD_FORMAT);
     return FALSE;
@@ -735,7 +742,6 @@ PsAppendLine(
     PsAppend(Position, End, "\r\n", 2);
 }
 
-/* Writes the signature block in ASCII and widens it in place for an UTF-16 file. */
 static PBYTE
 PsBuildBlock(
     _In_ const PS_SCRIPT *Script,

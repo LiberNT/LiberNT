@@ -131,7 +131,6 @@ PsSkipValue(
     return !Depth && Cursor != Start ? Cursor : NULL;
 }
 
-/* Reads the next member of the outer object. FALSE with *Cursor set is its end, FALSE with *Cursor NULL is a file that is not a JSON object. */
 static BOOLEAN
 PsNextMember(
     _Inout_ const CHAR **Cursor,
@@ -248,7 +247,6 @@ PsPut(
     return TRUE;
 }
 
-/* Copies the settings with the machine policy replaced, or removed when Policy is empty. */
 BOOLEAN
 PsWriteSettingsPolicy(
     _In_reads_(Length) const CHAR *Settings,

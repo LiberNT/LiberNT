@@ -269,7 +269,6 @@ ListOffers(int Apps, const char *Section)
     return 0;
 }
 
-/* Setup leaves out a component whose requirement is not in the same list */
 static void
 CheckRequirements(void)
 {
@@ -297,8 +296,6 @@ CheckRequirements(void)
     }
 }
 
-/* PowerShell 7 is a .NET program: it needs the ICU of its own architecture, and its MSI checks for the WinRM plugin
- * of Windows PowerShell, which LiberNT does not have */
 static int
 FieldEquals(int Section, const char *Key, const char *Expected)
 {
