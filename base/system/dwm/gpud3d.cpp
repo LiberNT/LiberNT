@@ -3663,8 +3663,7 @@ PinCachedCaptures(void)
         ULONG Filter;
         RECT Bounds;
 
-        if (Window->BlurRectBase < State.Scene.BlurRectCount)
-            Rectangles = &State.Scene.BlurRects[Window->BlurRectBase];
+        Rectangles = DwmGpuWindowBlurRects(Window, State.Scene.BlurRects, State.Scene.BlurRectCount);
         if (!State.LowerUnchanged[Index] ||
             !DwmGpuServableCapture(Window, Rectangles, State.Scene.Space.BlurRadius, State.Scene.Space.OriginX,
                                    State.Scene.Space.OriginY, State.Width, State.Height, &Filter, &Bounds))
@@ -3826,7 +3825,7 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
     PinCachedCaptures();
     DwmRepairExpandBlur(&State.Repair, State.Width, State.Height, State.Scene.Windows, State.Scene.Count,
                         State.Scene.Space.OriginX, State.Scene.Space.OriginY, State.Scene.Space.BlurRadius,
-                        State.CachedCapture);
+                        State.Scene.BlurRects, State.Scene.BlurRectCount, State.CachedCapture);
     State.Clip = State.Repair;
     SetRectEmpty(&State.Draw);
     for (ULONG Index = 0; Index < State.Clip.Count; ++Index)
