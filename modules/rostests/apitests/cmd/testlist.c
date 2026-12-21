@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_activation(void);
 extern void func_attrib(void);
 extern void func_block(void);
 extern void func_cd(void);
@@ -28,6 +29,7 @@ extern void func_where(void);
 
 const struct test winetest_testlist[] =
 {
+    { "activation", func_activation },
     { "attrib", func_attrib },
     { "block", func_block },
     { "cd", func_cd },
