@@ -111,7 +111,9 @@ struct column
 
 enum fill_status
 {
+#ifdef __LIBERNT__
     FILL_STATUS_INVALID_QUERY = -2,
+#endif
     FILL_STATUS_FAILED = -1,
     FILL_STATUS_UNFILTERED,
     FILL_STATUS_FILTERED
@@ -182,8 +184,10 @@ enum view_type
 {
     VIEW_TYPE_SELECT,
     VIEW_TYPE_ASSOCIATORS,
+#ifdef __LIBERNT__
     VIEW_TYPE_REFERENCES,
     VIEW_TYPE_BASE_CLASS,
+#endif
 };
 
 struct view
@@ -214,7 +218,9 @@ struct path
     UINT   class_len;
     WCHAR *filter;
     UINT   filter_len;
+#ifdef __LIBERNT__
     BOOL   singleton;
+#endif
 };
 
 HRESULT parse_path( const WCHAR *, struct path ** );
@@ -231,6 +237,7 @@ HRESULT create_view( enum view_type, enum wbm_namespace, const WCHAR *, const st
                      const struct property *, const struct expr *, struct view ** );
 void destroy_view( struct view * );
 HRESULT execute_view( struct view * );
+#ifdef __LIBERNT__
 HRESULT append_table( struct view *, struct table * );
 HRESULT WmiExecuteAssociation(struct view *View);
 HRESULT WmiExecuteBaseClass(struct view *View);
@@ -244,6 +251,7 @@ HRESULT WmiGetDerivation(enum wbm_namespace Namespace, const WCHAR *Class, SAFEA
 BOOL WmiIsKindOf(enum wbm_namespace Namespace, const WCHAR *Class, const WCHAR *Ancestor);
 BOOL WmiGetAbstractClass(enum wbm_namespace Namespace, const WCHAR *Class, struct table *Table);
 const WCHAR *WmiNextAbstractClass(enum wbm_namespace Namespace, ULONG *Index);
+#endif
 struct table *get_view_table( const struct view *, UINT );
 void init_table_list( void );
 void free_dynamic_tables( void );
@@ -312,6 +320,7 @@ HRESULT EnumWbemClassObject_create(struct query *, LPVOID *);
 HRESULT WbemQualifierSet_create(enum wbm_namespace, const WCHAR *, const WCHAR *, LPVOID *);
 
 HRESULT process_get_owner(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
+#ifdef __LIBERNT__
 HRESULT process_get_owner_sid(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
 HRESULT process_terminate(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
 unsigned int get_access_mask( IWbemContext * );
@@ -409,6 +418,7 @@ typedef struct _WMI_STARTUP
 
 UINT32 WmiReadStartup(const VARIANT *Value, WMI_STARTUP *Startup);
 void WmiFreeStartup(WMI_STARTUP *Startup);
+#endif
 HRESULT process_create(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
 HRESULT reg_create_key(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
 HRESULT reg_enum_key(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
@@ -417,6 +427,7 @@ HRESULT reg_get_binaryvalue(IWbemClassObject *obj, IWbemContext *context, IWbemC
 HRESULT reg_get_stringvalue(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
 HRESULT reg_set_stringvalue(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
 HRESULT reg_set_dwordvalue(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
+#ifdef __LIBERNT__
 HRESULT reg_get_dwordvalue(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
 HRESULT reg_get_qwordvalue(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
 HRESULT reg_get_multistringvalue(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
@@ -427,6 +438,7 @@ HRESULT reg_set_expandedstringvalue(IWbemClassObject *obj, IWbemContext *context
 HRESULT reg_set_binaryvalue(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
 HRESULT reg_delete_value(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
 HRESULT reg_check_access(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
+#endif
 HRESULT reg_delete_key(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
 HRESULT service_pause_service(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
 HRESULT service_resume_service(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
