@@ -13,6 +13,7 @@
 
 ULONG HalpMinPciBus, HalpMaxPciBus;
 BUS_HANDLER HalpFakePciBusHandler;
+static ULONG Reads;
 static struct { UCHAR Bus, Device, Function, HeaderType, Secondary, Subordinate; } Present[8];
 static ULONG Count;
 
@@ -21,6 +22,7 @@ VOID NTAPI HalpReadPCIConfig(PBUS_HANDLER BusHandler, PCI_SLOT_NUMBER Slot, PVOI
     PPCI_COMMON_HEADER Header = Buffer;
     ULONG i;
 
+    Reads++;
     HOST_CHECK(Offset == 0 && Length == PCI_COMMON_HDR_LENGTH);
     RtlFillMemory(Buffer, Length, 0xFF);
     for (i = 0; i < Count; i++)
@@ -53,11 +55,13 @@ static void Add(UCHAR Bus, UCHAR Device, UCHAR Function, UCHAR HeaderType, UCHAR
     Count++;
 }
 
-static ULONG Configure(ULONG Start, ULONG End, ULONG Known)
+static ULONG ConfigureRoot(ULONG Segment, ULONG Bus, ULONG Start, ULONG End, ULONG Known)
 {
     HAL_ACPI_PCI_ROOT_INFO Info = { 0 };
 
-    Info.Bus = Start;
+    Reads = 0;
+    Info.Segment = Segment;
+    Info.Bus = Bus;
     Info.BusRangePresent = TRUE;
     Info.BusStart = Start;
     Info.BusEnd = End;
@@ -67,6 +71,11 @@ static ULONG Configure(ULONG Start, ULONG End, ULONG Known)
     Count = 0;
     HOST_CHECK(HalpMinPciBus == 0);
     return HalpMaxPciBus;
+}
+
+static ULONG Configure(ULONG Start, ULONG End, ULONG Known)
+{
+    return ConfigureRoot(0, Start, Start, End, Known);
 }
 
 static void Expect(const char *What, ULONG Limit, ULONG Expected)
@@ -109,5 +118,15 @@ int main(void)
 
     Add(0, 1, 0, 0x01, 1, 2);
     Expect("bus known before", Configure(0, 0xFF, 6), 6);
+
+    /* _BBN names the bus of the root, the resources of the root its range */
+    Add(0x40, 1, 0, 0x01, 0x41, 0x44);
+    Add(0x3F, 1, 0, 0x01, 0x60, 0x60);
+    Expect("root whose bus is not the first of its range", ConfigureRoot(0, 0x40, 0x3F, 0x7F, 5), 0x44);
+
+    /* Another segment has buses of its own under the same numbers */
+    Add(0, 1, 0, 0x01, 1, 0x30);
+    Expect("root of another segment", ConfigureRoot(1, 0, 0, 0xFF, 6), 6);
+    HOST_CHECK_MSG(Reads == 0, "the first segment is read for a root of another one");
     return HOST_CHECK_DONE();
 }

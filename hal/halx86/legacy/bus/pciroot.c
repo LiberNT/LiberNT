@@ -14,7 +14,7 @@
 static
 ULONG
 HalpGetPciBusLimit(
-    _In_ ULONG BusStart,
+    _In_ ULONG RootBus,
     _In_ ULONG BusEnd)
 {
     BUS_HANDLER BusHandler;
@@ -22,12 +22,10 @@ HalpGetPciBusLimit(
     PCI_SLOT_NUMBER Slot;
     ULONG Device;
     ULONG Function;
-    ULONG Limit = BusStart;
-
-    ASSERT(BusStart <= BusEnd);
+    ULONG Limit = RootBus;
 
     BusHandler = HalpFakePciBusHandler;
-    BusHandler.BusNumber = BusStart;
+    BusHandler.BusNumber = RootBus;
     Slot.u.AsULONG = 0;
     for (Device = 0; Device < PCI_MAX_DEVICES; Device++)
     {
@@ -55,7 +53,7 @@ HalpGetPciBusLimit(
         }
     }
 
-    return min(Limit, BusEnd);
+    return max(RootBus, min(Limit, BusEnd));
 }
 
 VOID
@@ -86,12 +84,16 @@ HalpConfigurePciRootBridge(
         BusEnd = Info->Bus;
     }
 
-    if (BusStart < HalpMinPciBus)
-        HalpMinPciBus = BusStart;
+    /* The bus data routines read the first segment only */
+    if (Info->Segment == 0)
+    {
+        if (BusStart < HalpMinPciBus)
+            HalpMinPciBus = BusStart;
 
-    BusLimit = HalpGetPciBusLimit(BusStart, BusEnd);
-    if (BusLimit > HalpMaxPciBus)
-        HalpMaxPciBus = BusLimit;
+        BusLimit = HalpGetPciBusLimit(Info->Bus, BusEnd);
+        if (BusLimit > HalpMaxPciBus)
+            HalpMaxPciBus = BusLimit;
+    }
 
     Bus = HalHandlerForBus(PCIBus, Info->Bus);
     if (!Bus || !Bus->BusData)
