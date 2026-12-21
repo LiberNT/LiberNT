@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     Client.c
     common.c
+    ErrorDetails.c
     LastResult.c
     testlist.c)
 

@@ -13,8 +13,9 @@
 #include <wbemcli.h>
 #include <stdlib.h>
 #include <wchar.h>
+#include <assert.h>
 
-#include "mi_private.h"
+#include "mi_client.h"
 
 #define MI_APPLICATION_MAGIC 0x41494d4cu
 #define MI_INSTANCE_MAGIC ((ptrdiff_t)0x49494d4c)
@@ -66,6 +67,7 @@ typedef struct _MI_OPERATION_IMPL
     MI_Char *Text;
     MI_Result Result;
     MI_Char *ErrorMessage;
+    MI_Instance *Details;
     MI_OperationCallbacks Callbacks;
     BOOL HasCallbacks;
     MI_Operation *Handle;
@@ -161,6 +163,14 @@ MiInstanceCreate(const MI_Char *ClassName)
         return NULL;
     }
     return Instance;
+}
+
+MI_Instance *
+MiCreateInstance(const MI_Char *ClassName)
+{
+    MI_INSTANCE_IMPL *Instance = MiInstanceCreate(ClassName);
+
+    return Instance ? &Instance->Base : NULL;
 }
 
 static MI_Result MiInstanceCloneImpl(const MI_INSTANCE_IMPL *Source, MI_INSTANCE_IMPL **Copy);
@@ -975,6 +985,8 @@ MiOperationRelease(MI_OPERATION_IMPL *Operation)
     free(Operation->NameSpace);
     free(Operation->Text);
     free(Operation->ErrorMessage);
+    if (Operation->Details)
+        Operation->Details->ft->Delete(Operation->Details);
     if (Operation->Thread)
         CloseHandle(Operation->Thread);
     if (Operation->Done)
@@ -996,6 +1008,30 @@ MiOperationAdd(MI_OPERATION_IMPL *Operation, MI_INSTANCE_IMPL *Instance)
 }
 
 static MI_Result
+MiOperationClientError(MI_OPERATION_IMPL *Operation, HRESULT Hr, const MI_Char *Message)
+{
+    MI_Result Result = MiResultFromHresult(Hr);
+
+    assert(FAILED(Hr));
+    assert(!Operation->ErrorMessage);
+    assert(!Operation->Details);
+    Operation->ErrorMessage = MiStatusText(Hr);
+    Operation->Details = MiCreateClientError(Hr, Result, Message);
+    return Result;
+}
+
+static MI_Result
+MiOperationServerError(MI_OPERATION_IMPL *Operation, HRESULT Hr, const MI_Char *Call)
+{
+    MI_Result Result = MiResultFromHresult(Hr);
+
+    assert(FAILED(Hr));
+    assert(!Operation->Details);
+    Operation->Details = MiCreateServerError(Hr, Result, Operation->NameSpace, Call, Operation->Text);
+    return Result;
+}
+
+static MI_Result
 MiOperationCollect(MI_OPERATION_IMPL *Operation, IEnumWbemClassObject *Enum)
 {
     IWbemClassObject *Object;
@@ -1009,7 +1045,7 @@ MiOperationCollect(MI_OPERATION_IMPL *Operation, IEnumWbemClassObject *Enum)
         if (Hr != WBEM_S_NO_ERROR || !Got)
         {
             if (FAILED(Hr))
-                Result = MiResultFromHresult(Hr);
+                Result = MiOperationServerError(Operation, Hr, L"ExecQuery");
             break;
         }
         {
@@ -1045,14 +1081,14 @@ MiOperationExecute(MI_OPERATION_IMPL *Operation)
     }
     Hr = CoCreateInstance(&CLSID_WbemLocator, NULL, CLSCTX_INPROC_SERVER, &IID_IWbemLocator, (void **)&Locator);
     if (FAILED(Hr))
-        return MiResultFromHresult(Hr);
+        return MiOperationClientError(Operation, Hr, NULL);
     NameSpace = SysAllocString(Operation->NameSpace);
     Hr = NameSpace ? IWbemLocator_ConnectServer(Locator, NameSpace, NULL, NULL, NULL, 0, NULL, NULL, &Services)
                    : E_OUTOFMEMORY;
     SysFreeString(NameSpace);
     IWbemLocator_Release(Locator);
     if (FAILED(Hr))
-        return MiResultFromHresult(Hr);
+        return MiOperationClientError(Operation, Hr, NULL);
 
     Text = SysAllocString(Operation->Text);
     if (!Text)
@@ -1068,8 +1104,10 @@ MiOperationExecute(MI_OPERATION_IMPL *Operation)
     else
         Hr = IWbemServices_GetObject(Services, Text, 0, NULL, &Object, NULL);
 
-    if (FAILED(Hr))
-        Result = MiResultFromHresult(Hr);
+    if (FAILED(Hr) && Operation->Kind == MiOperationQuery && !*Operation->Text)
+        Result = MiOperationClientError(Operation, Hr, NULL);
+    else if (FAILED(Hr))
+        Result = MiOperationServerError(Operation, Hr, Operation->Kind == MiOperationGet ? L"GetObject" : L"ExecQuery");
     else if (Enum)
         Result = MiOperationCollect(Operation, Enum);
     else
@@ -1126,7 +1164,8 @@ MiOperationThread(void *Context)
         }
         if (More)
             Operation->Callbacks.instanceResult(Operation->Handle, Operation->Callbacks.callbackContext, NULL,
-                                                MI_FALSE, Operation->Result, Operation->ErrorMessage, NULL, NULL);
+                                                MI_FALSE, Operation->Result, Operation->ErrorMessage,
+                                                Operation->Details, NULL);
     }
     SetEvent(Operation->Done);
     MiOperationRelease(Operation);
@@ -1254,6 +1293,8 @@ MiOperation_GetInstance(MI_Operation *Handle, const MI_Instance **Instance, MI_B
         *Result = Operation->Result;
     if (ErrorMessage)
         *ErrorMessage = Operation->ErrorMessage;
+    if (CompletionDetails)
+        *CompletionDetails = Operation->Details;
     return MI_RESULT_OK;
 }
 
