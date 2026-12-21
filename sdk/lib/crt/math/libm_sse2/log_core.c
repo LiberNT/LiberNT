@@ -98,21 +98,21 @@ static inline uint64_t double_to_bits(double Value)
 #define LOG_CA3                 0x3f62492307f1519fULL
 #define LOG_CA4                 0x3f3c8034c85dfff0ULL
 
-#ifdef UCRT_X87_MATH
 /* Measured on Windows 11 WoW64: the x87 evaluation sequence rounds even for
    results that come out exact, so every log path returns with inexact
    raised, where the amd64 build leaves the status word clear on exact
-   results. Reproduce the x87 inexact by arithmetic. */
+   results. Reproduce the x87 inexact by arithmetic; the injected value
+   constant-folds the body away in the exact SSE2 build. */
 static inline void raise_x87_inexact(void)
 {
-    static volatile double one = 1.0, three = 3.0;
-    volatile double sink;
-    sink = one / three;
-    (void)sink;
+    if (UCRT_X87_MATH)
+    {
+        static volatile double one = 1.0, three = 3.0;
+        volatile double sink;
+        sink = one / three;
+        (void)sink;
+    }
 }
-#else
-#define raise_x87_inexact() ((void)0)
-#endif
 
 double __cdecl __libm_sse2_core_log(double x)
 {

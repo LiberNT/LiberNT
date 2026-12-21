@@ -113,14 +113,14 @@ double __cdecl __libm_sse2_core_exp(double x)
             double y = 0.0;
             return _exp_special(x, y, EXP_Y_ZERO);
         }
-#ifdef UCRT_X87_MATH
-        /* Measured on Windows 11 WoW64: the x87 sequence evaluates these
-           subnormal results in hardware and raises underflow, inexact and
-           the denormal-operand bit, while the amd64 build bit-constructs
-           the same results with a clear status word. The bit-constructed
-           return raises nothing by itself, so reproduce the x87 flags by
-           arithmetic. */
+        if (UCRT_X87_MATH)
         {
+            /* Measured on Windows 11 WoW64: the x87 sequence evaluates these
+               subnormal results in hardware and raises underflow, inexact and
+               the denormal-operand bit, while the amd64 build bit-constructs
+               the same results with a clear status word. The bit-constructed
+               return raises nothing by itself, so reproduce the x87 flags by
+               arithmetic. */
             static volatile double tiny = 2.2250738585072014e-308;
             static volatile double denormal = 4.9406564584124654e-324;
             static volatile double three = 3.0, one = 1.0;
@@ -130,7 +130,6 @@ double __cdecl __libm_sse2_core_exp(double x)
             sink = one / three;       /* inexact */
             (void)sink;
         }
-#endif
         return bits_to_double(EXP_SMALLEST_DENORMAL);
     }
 

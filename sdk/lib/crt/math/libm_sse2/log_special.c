@@ -34,33 +34,35 @@ THE SOFTWARE.
 
 #include <fenv.h>
 
-#ifdef UCRT_X87_MATH
 /* Measured on Windows 11 WoW64: the x87 evaluation sequence rounds even on
    the special-value paths, so log returns with inexact raised where the
-   amd64 build leaves the status word clear. Reproduce it by arithmetic. */
-static void raise_x87_inexact_special(void)
+   amd64 build leaves the status word clear. Reproduce it by arithmetic; the
+   injected value constant-folds the body away in the exact SSE2 build. */
+static inline void raise_x87_inexact_special(void)
 {
-    static volatile double one = 1.0, three = 3.0;
-    volatile double sink;
-    sink = one / three;
-    (void)sink;
+    if (UCRT_X87_MATH)
+    {
+        static volatile double one = 1.0, three = 3.0;
+        volatile double sink;
+        sink = one / three;
+        (void)sink;
+    }
 }
 
 /* Measured on Windows 11 WoW64 probe x332 with the operands fed as raw
    bits: the x87 log path raises the invalid exception on a signaling NaN
    input where the amd64 build leaves the status word clear. The quieted
    payload still returns. */
-static void raise_x87_invalid_special(void)
+static inline void raise_x87_invalid_special(void)
 {
-    static volatile double zero = 0.0;
-    volatile double sink;
-    sink = zero / zero;
-    (void)sink;
+    if (UCRT_X87_MATH)
+    {
+        static volatile double zero = 0.0;
+        volatile double sink;
+        sink = zero / zero;
+        (void)sink;
+    }
 }
-#else
-#define raise_x87_inexact_special() ((void)0)
-#define raise_x87_invalid_special() ((void)0)
-#endif
 
 // y = log10f(x)
 // y = log10(x)
