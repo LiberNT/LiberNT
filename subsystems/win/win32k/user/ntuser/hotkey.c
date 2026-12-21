@@ -192,9 +192,10 @@ IsHotKey(UINT fsModifiers, WORD wVk)
 {
     PHOT_KEY pHotKey = gphkFirst;
 
+    fsModifiers &= ~MOD_NOREPEAT;
     while (pHotKey)
     {
-        if (pHotKey->fsModifiers == fsModifiers &&
+        if ((pHotKey->fsModifiers & ~MOD_NOREPEAT) == fsModifiers &&
             pHotKey->vk == wVk)
         {
             /* We have found it */
@@ -234,7 +235,7 @@ UserIsSecureHotKey(UINT fsModifiers, WORD wVk)
  * Sends WM_HOTKEY message if given keys are hotkey
  */
 BOOL NTAPI
-co_UserProcessHotKeys(WORD wVk, BOOL bIsDown, UINT fModifiers)
+co_UserProcessHotKeys(WORD wVk, BOOL bIsDown, BOOL bIsRepeat, UINT fModifiers)
 {
     PHOT_KEY pHotKey;
     PWND pWnd;
@@ -281,6 +282,9 @@ co_UserProcessHotKeys(WORD wVk, BOOL bIsDown, UINT fModifiers)
 
     if (pHotKey)
     {
+        if (bIsRepeat && (pHotKey->fsModifiers & MOD_NOREPEAT))
+            return TRUE;
+
         TRACE("Hot key pressed (pWnd %p, id %d)\n", pHotKey->pWnd, pHotKey->id);
 
         /* FIXME: See comment about "UserDebuggerHotKey" on top of this file. */
@@ -608,8 +612,7 @@ NtUserRegisterHotKey(HWND hWnd,
 
     TRACE("Enter NtUserRegisterHotKey\n");
 
-    // FIXME: Does Win2k3 support MOD_NOREPEAT?
-    if (fsModifiers & ~(MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN))
+    if (fsModifiers & ~(MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN | MOD_NOREPEAT))
     {
         WARN("Invalid modifiers: %x\n", fsModifiers);
         EngSetLastError(ERROR_INVALID_FLAGS);
