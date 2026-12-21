@@ -82,6 +82,36 @@ TestTimeout(IDispatch *Command)
     CheckLong(Command, L"CommandTimeout", LONG_MAX);
 }
 
+static void
+CheckBoolean(IDispatch *Command, PWSTR Name, VARIANT_BOOL Expected)
+{
+    VARIANT Result;
+    VariantInit(&Result);
+    InvokeCommand(Command, Name, DISPATCH_PROPERTYGET, NULL, &Result, S_OK);
+    ok(V_VT(&Result) == VT_BOOL, "%s has type %u\n", wine_dbgstr_w(Name), V_VT(&Result));
+    if (V_VT(&Result) == VT_BOOL)
+        ok(V_BOOL(&Result) == Expected, "%s is %d, expected %d\n",
+           wine_dbgstr_w(Name), V_BOOL(&Result), Expected);
+    VariantClear(&Result);
+}
+
+static void
+TestBoolean(IDispatch *Command, PWSTR Name)
+{
+    static const VARIANT_BOOL Values[] = {VARIANT_TRUE, 1, VARIANT_FALSE};
+    VARIANT Arg;
+    UINT i;
+
+    CheckBoolean(Command, Name, VARIANT_FALSE);
+    V_VT(&Arg) = VT_BOOL;
+    for (i = 0; i < ARRAY_SIZE(Values); ++i)
+    {
+        V_BOOL(&Arg) = Values[i];
+        InvokeCommand(Command, Name, DISPATCH_PROPERTYPUT, &Arg, NULL, S_OK);
+        CheckBoolean(Command, Name, Values[i] ? VARIANT_TRUE : VARIANT_FALSE);
+    }
+}
+
 START_TEST(Command)
 {
     IDispatch *Command, *Other;
@@ -97,6 +127,7 @@ START_TEST(Command)
     if (SUCCEEDED(hr))
     {
         TestTimeout(Command);
+        TestBoolean(Command, L"Prepared");
 
         hr = CoCreateInstance(&CLSID_Command, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Other);
         ok(hr == S_OK, "Creating another Command returned %#lx\n", hr);

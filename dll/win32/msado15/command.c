@@ -45,6 +45,7 @@ struct command
     LONG             ref;
     CommandTypeEnum  type;
     LONG             timeout;
+    VARIANT_BOOL     prepared;
     BSTR             text;
     _Connection     *connection;
 
@@ -457,14 +458,20 @@ static HRESULT WINAPI command_put_CommandTimeout( _Command *iface, LONG timeout 
 
 static HRESULT WINAPI command_get_Prepared( _Command *iface, VARIANT_BOOL *prepared )
 {
-    FIXME( "%p, %p\n", iface, prepared );
-    return E_NOTIMPL;
+    struct command *command = impl_from_Command( iface );
+    TRACE( "%p, %p\n", iface, prepared );
+
+    *prepared = command->prepared;
+    return S_OK;
 }
 
 static HRESULT WINAPI command_put_Prepared( _Command *iface, VARIANT_BOOL prepared )
 {
-    FIXME( "%p, %d\n", iface, prepared );
-    return E_NOTIMPL;
+    struct command *command = impl_from_Command( iface );
+    TRACE( "%p, %d\n", iface, prepared );
+
+    command->prepared = prepared ? VARIANT_TRUE : VARIANT_FALSE;
+    return S_OK;
 }
 
 static HRESULT WINAPI command_Execute( _Command *iface, VARIANT *affected, VARIANT *parameters,
@@ -970,6 +977,7 @@ HRESULT Command_create( void **obj )
     command->Parameters_iface.lpVtbl = &parameters_vtbl;
     command->type = adCmdUnknown;
     command->timeout = 30;
+    command->prepared = VARIANT_FALSE;
     command->text = NULL;
     command->connection = NULL;
     list_init(&command->parameters);
