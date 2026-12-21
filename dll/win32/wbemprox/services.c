@@ -1137,9 +1137,8 @@ static HRESULT WINAPI wbem_services_ExecNotificationQuery(
     TRACE( "%p, %s, %s, %#lx, %p, %p\n", iface, debugstr_w(strQueryLanguage), debugstr_w(strQuery),
            lFlags, pCtx, ppEnum );
 
-    if (!strQueryLanguage || !strQuery || !strQuery[0] || !ppEnum) return WBEM_E_INVALID_PARAMETER;
-    if (wcsicmp( strQueryLanguage, L"WQL" )) return WBEM_E_INVALID_QUERY_TYPE;
-    if (FAILED(hr = WmiCheckInstanceEventQuery( strQuery ))) return hr;
+    if (!ppEnum) return WBEM_E_INVALID_PARAMETER;
+    if (FAILED(hr = WmiCheckEventQuery( iface, strQueryLanguage, strQuery ))) return hr;
     if (hr == S_OK)
         return WmiEventEnumCreate( wbemprox_namespace_name( services->ns ), strQuery, watch_enumerate, services->ns,
                                    ppEnum );
@@ -1168,7 +1167,8 @@ static HRESULT WINAPI wbem_services_ExecNotificationQueryAsync(
 
     if (!pResponseHandler) return WBEM_E_INVALID_PARAMETER;
 #ifdef __LIBERNT__
-    if (strQuery && WmiCheckInstanceEventQuery( strQuery ) == S_OK) return add_watch( services, strQuery, pResponseHandler );
+    if (FAILED(hr = WmiCheckEventQuery( iface, strQueryLanguage, strQuery ))) return hr;
+    if (hr == S_OK) return add_watch( services, strQuery, pResponseHandler );
 #endif
 
     hr = IWbemObjectSink_QueryInterface( pResponseHandler, &IID_IWbemObjectSink, (void **)&sink );

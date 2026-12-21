@@ -3,6 +3,7 @@ list(APPEND SOURCE
     ClassDefinition.c
     common.c
     decoupled.c
+    EventQueryError.c
     Firmware.c
     InstanceEvent.c
     Marshal.c
