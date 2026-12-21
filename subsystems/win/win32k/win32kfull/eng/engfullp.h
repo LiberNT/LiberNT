@@ -23,4 +23,4 @@
 
 ULONG W32kApplyRop2(_In_ ULONG Rop2, _In_ ULONG Pen, _In_ ULONG Destination);
 VOID W32kPlotRop2(_In_ SURFOBJ *Surface, _In_opt_ CLIPOBJ *Clip, _In_ LONG X, _In_ LONG Y, _In_ ULONG Color, _In_ ULONG Rop2);
-BOOL W32kDrawLine(_In_ SURFOBJ *Surface, _In_opt_ CLIPOBJ *Clip, _In_ ULONG Color, _In_ LONG X1, _In_ LONG Y1, _In_ LONG X2, _In_ LONG Y2, _In_ ULONG Rop2, _Inout_opt_ PULONG AlternatePosition);
+BOOL W32kDrawLine(_In_ SURFOBJ *Surface, _In_opt_ CLIPOBJ *Clip, _In_ ULONG Color, _In_ LONG X1, _In_ LONG Y1, _In_ LONG X2, _In_ LONG Y2, _In_ ULONG Rop2, _Inout_opt_ PW32K_LINE_STYLE Style);

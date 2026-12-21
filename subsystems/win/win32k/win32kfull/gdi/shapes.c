@@ -204,17 +204,64 @@ W32kFillGdiPath(
     return Result;
 }
 
+#define W32K_COSMETIC_STYLE_MAX 6
+
+/* The predefined cosmetic styles in style steps */
+static
+ULONG
+W32kCosmeticStyle(
+    _In_ ULONG PenStyle,
+    _Out_writes_(W32K_COSMETIC_STYLE_MAX) FLOAT_LONG *Style)
+{
+    static const LONG Dash[] = { 6, 2 };
+    static const LONG Dot[] = { 1, 1 };
+    static const LONG DashDot[] = { 3, 2, 1, 2 };
+    static const LONG DashDotDot[] = { 3, 1, 1, 1, 1, 1 };
+    const LONG *Lengths;
+    ULONG Count;
+    ULONG Index;
+
+    switch (PenStyle & PS_STYLE_MASK)
+    {
+        case PS_DASH:
+            Lengths = Dash;
+            Count = RTL_NUMBER_OF(Dash);
+            break;
+        case PS_DOT:
+            Lengths = Dot;
+            Count = RTL_NUMBER_OF(Dot);
+            break;
+        case PS_DASHDOT:
+            Lengths = DashDot;
+            Count = RTL_NUMBER_OF(DashDot);
+            break;
+        case PS_DASHDOTDOT:
+            Lengths = DashDotDot;
+            Count = RTL_NUMBER_OF(DashDotDot);
+            break;
+        default:
+            return 0;
+    }
+    ASSERT(Count <= W32K_COSMETIC_STYLE_MAX);
+    for (Index = 0; Index < Count; Index++)
+        Style[Index].l = Lengths[Index];
+    return Count;
+}
+
 static
 BOOLEAN
 W32kStrokeGdiPath(
     _Inout_ PW32K_DRAW Draw,
     _In_ const W32K_GDI_PATH *Flat,
     _In_ PW32K_BRUSH Brush,
+    _In_opt_ PW32K_BRUSH Gap,
     _In_ MIX Mix,
     _In_ const W32K_PEN_INFO *Pen)
 {
+    FLOAT_LONG Style[W32K_COSMETIC_STYLE_MAX];
     LINEATTRS Attributes;
     W32K_PATH Path;
+    ULONG Count = 0;
     BOOLEAN Result = TRUE;
 
     if (!W32kBuildPathObj(Draw, Flat, &Path))
@@ -223,15 +270,30 @@ W32kStrokeGdiPath(
     Attributes.iJoin = JOIN_ROUND;
     Attributes.iEndCap = ENDCAP_ROUND;
     Attributes.elWidth.l = 1;
+    if (Pen->Type == PS_COSMETIC)
+        Count = W32kCosmeticStyle(Pen->Style, Style);
     if ((Pen->Style & PS_STYLE_MASK) == PS_ALTERNATE)
     {
         Attributes.fl |= LA_ALTERNATE;
     }
+    else if (Count != 0)
+    {
+        Attributes.fl |= LA_STYLED;
+        Attributes.pstyle = Style;
+        Attributes.cstyle = Count;
+    }
     else if ((Pen->Style & PS_STYLE_MASK) != PS_SOLID && (Pen->Style & PS_STYLE_MASK) != PS_INSIDEFRAME)
     {
-        /* FIXME: dashed, dotted and user-styled cosmetic pens are drawn solid */
+        /* FIXME: user-styled cosmetic pens and styled one-pixel geometric pens are drawn solid */
     }
-    if (Path.RecordCount != 0)
+    if (Path.RecordCount != 0 && Gap != NULL && (Attributes.fl & (LA_ALTERNATE | LA_STYLED)))
+    {
+        Attributes.fl |= LA_STARTGAP;
+        Result = W32kDrawStrokePath(Draw, &Path.PathObj, Gap, &Attributes, Mix);
+        Attributes.fl &= ~LA_STARTGAP;
+        Attributes.elStyleState.l = 0;
+    }
+    if (Path.RecordCount != 0 && Result)
         Result = W32kDrawStrokePath(Draw, &Path.PathObj, Brush, &Attributes, Mix);
     W32kFreePathObj(&Path);
     return Result;
@@ -304,6 +366,7 @@ W32kPaintPath(
     PW32K_GDI_PATH Flat, Widened, Outline;
     W32K_PEN_INFO Pen;
     W32K_BRUSH Brush;
+    W32K_BRUSH Gap;
     W32K_DRAW Draw;
     FLOAT Miter;
     MIX Mix;
@@ -353,9 +416,16 @@ W32kPaintPath(
                     Result = FALSE;
                 W32kFreeGdiPath(Outline);
             }
-            else if (!W32kStrokeGdiPath(&Draw, Flat, &Brush, Mix, &Pen))
+            else
             {
-                Result = FALSE;
+                RtlZeroMemory(&Gap, sizeof(Gap));
+                Gap.Rgb = Context->Attr.BackgroundColor;
+                Gap.BrushObj.iSolidColor = W32kDrawColor(&Draw, Context->Attr.BackgroundColor);
+                if (!W32kStrokeGdiPath(&Draw, Flat, &Brush, Context->Attr.BackgroundMode == OPAQUE ? &Gap : NULL, Mix,
+                                       &Pen))
+                {
+                    Result = FALSE;
+                }
             }
         }
     }

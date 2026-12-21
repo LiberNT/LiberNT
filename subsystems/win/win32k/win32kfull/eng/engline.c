@@ -49,6 +49,28 @@ W32kPlotRop2(
     W32kEngPutPixel(Surface, X, Y, W32kApplyRop2(Rop2, Color, W32kEngGetPixel(Surface, X, Y)) & Mask);
 }
 
+static
+BOOLEAN
+W32kLineStyleOn(
+    _In_ const W32K_LINE_STYLE *Style)
+{
+    ULONGLONG Unit;
+    ULONG Index = 0;
+
+    ASSERT(Style->Count != 0 && Style->Count <= W32K_MAX_LINE_STYLE);
+    ASSERT(Style->Total != 0);
+    ASSERT(Style->Denominator != 0);
+
+    Unit = (Style->Position / Style->Denominator) % Style->Total;
+    while (Unit >= (ULONGLONG)Style->Lengths[Index % Style->Count])
+    {
+        Unit -= (ULONGLONG)Style->Lengths[Index % Style->Count];
+        Index++;
+    }
+    ASSERT(Index < Style->Count * 2);
+    return ((Index & 1) == 0) != Style->StartGap;
+}
+
 BOOL
 W32kDrawLine(
     _In_ SURFOBJ *Surface,
@@ -59,33 +81,30 @@ W32kDrawLine(
     _In_ LONG X2,
     _In_ LONG Y2,
     _In_ ULONG Rop2,
-    _Inout_opt_ PULONG AlternatePosition)
+    _Inout_opt_ PW32K_LINE_STYLE Style)
 {
     LONGLONG Dx = (LONGLONG)X2 - X1, Dy = (LONGLONG)Y2 - Y1;
     LONGLONG Ax = Dx < 0 ? -Dx : Dx, Ay = Dy < 0 ? -Dy : Dy;
     LONG Sx = Dx < 0 ? -1 : 1, Sy = Dy < 0 ? -1 : 1;
     LONGLONG Error, Steps, Step;
     LONG X = X1, Y = Y1;
+    ULONG Advance = 0;
 
     if (Surface == NULL || Surface->pvScan0 == NULL || W32kEngBitsPerPixel(Surface->iBitmapFormat) == 0)
         return FALSE;
 
     Steps = max(Ax, Ay);
+    if (Style != NULL)
+        Advance = W32kEngLineStyleAdvance(Style, Ax, Ay);
     Error = (Ax > Ay ? Ax : -Ay) / 2;
     for (Step = 0; Step < Steps; Step++)
     {
         LONGLONG Previous = Error;
 
-        if (AlternatePosition == NULL)
-        {
+        if (Style == NULL || W32kLineStyleOn(Style))
             W32kPlotRop2(Surface, Clip, X, Y, Color, Rop2);
-        }
-        else
-        {
-            if ((*AlternatePosition & 1) == 0)
-                W32kPlotRop2(Surface, Clip, X, Y, Color, Rop2);
-            (*AlternatePosition)++;
-        }
+        if (Style != NULL)
+            Style->Position += Advance;
         if (Previous > -Ax)
         {
             Error -= Ay;
@@ -468,19 +487,26 @@ EngStrokePath(
     _In_ LINEATTRS *LineAttributes,
     _In_ MIX Mix)
 {
+    W32K_LINE_STYLE Style;
     W32K_FLAT_PATH Flat;
-    ULONG Index, Color, Position = 0;
-    BOOLEAN Alternate;
+    ULONGLONG Start = 0;
+    ULONG Index, Color;
+    BOOLEAN Styled = FALSE;
 
     UNREFERENCED_PARAMETER(Transform);
     UNREFERENCED_PARAMETER(BrushOrigin);
 
     if (Surface == NULL || PathObj == NULL || Brush == NULL)
         return FALSE;
-    Alternate = LineAttributes != NULL && (LineAttributes->fl & LA_ALTERNATE) != 0;
-    if (LineAttributes != NULL && (LineAttributes->fl & (LA_GEOMETRIC | LA_STYLED)))
+    if (LineAttributes != NULL && (LineAttributes->fl & LA_GEOMETRIC))
     {
-        /* FIXME: geometric and styled lines are drawn as solid one-pixel lines */
+        /* FIXME: geometric lines are drawn as solid one-pixel lines */
+    }
+    else if (LineAttributes != NULL)
+    {
+        Styled = W32kEngInitLineStyle(Surface, LineAttributes, &Style);
+        if (Styled)
+            Start = Style.Position;
     }
 
     if (!W32kFlattenPath(PathObj, FALSE, &Flat))
@@ -494,11 +520,14 @@ EngStrokePath(
     {
         const W32K_EDGE *Edge = &Flat.Edges[Index];
 
-        if (Edge->FigureStart)
-            Position = 0;
+        /* FIXME: each figure restarts the style; whether Windows carries it from one figure to the next is not measured */
+        if (Styled && Edge->FigureStart)
+            Style.Position = Start;
         W32kDrawLine(Surface, Clip, Color, W32kFixToPixel(Edge->X1), W32kFixToPixel(Edge->Y1),
-                     W32kFixToPixel(Edge->X2), W32kFixToPixel(Edge->Y2), Mix & 0xFF, Alternate ? &Position : NULL);
+                     W32kFixToPixel(Edge->X2), W32kFixToPixel(Edge->Y2), Mix & 0xFF, Styled ? &Style : NULL);
     }
+    if (Styled)
+        LineAttributes->elStyleState.l = W32kEngLineStyleState(&Style);
     W32kFreeFlatPath(&Flat);
     return TRUE;
 }
