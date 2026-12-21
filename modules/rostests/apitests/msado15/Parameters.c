@@ -914,6 +914,118 @@ CheckParameterName(IDispatch *Parameter, const WCHAR *Expected, UINT Length)
 }
 
 static void
+CheckNamedParameterSize(IDispatch *Command, DISPID CreateId, DISPID NameId,
+                        VARIANT *Args, UINT Count, UINT ExpectedIndex)
+{
+    DISPPARAMS Params = {Args, &NameId, Count, 1};
+    VARIANT Parameter = {0};
+    EXCEPINFO Exception = {0};
+    UINT Index = ~0u;
+    HRESULT hr;
+
+    hr = IDispatch_Invoke(Command, CreateId, &IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_METHOD,
+                          &Params, &Parameter, &Exception, &Index);
+    ok(hr == DISP_E_OVERFLOW, "CreateParameter with a named argument returned %#lx\n", hr);
+    ok(Index == ExpectedIndex, "CreateParameter reported argument %u, expected %u\n", Index, ExpectedIndex);
+    ok(V_VT(&Parameter) == VT_EMPTY, "CreateParameter returned variant type %u\n", V_VT(&Parameter));
+    VariantClear(&Parameter);
+    SysFreeString(Exception.bstrSource);
+    SysFreeString(Exception.bstrDescription);
+    SysFreeString(Exception.bstrHelpFile);
+}
+
+static void
+TestParameterCreationSize(IDispatch *Command)
+{
+    static const LONG Limits[] = {-MAXLONG - 1, MAXLONG};
+    PWSTR Names[] = {L"CreateParameter", L"Size", L"Value"};
+    DISPID Ids[ARRAY_SIZE(Names)];
+    LONGLONG Oversized = (LONGLONG)MAXLONG + 1;
+    VARIANT Args[5] = {0}, Sizes[5] = {0}, Parameter = {0};
+    UINT i;
+    HRESULT hr;
+
+    V_VT(&Args[2]) = V_VT(&Args[3]) = VT_I4;
+    V_I4(&Args[2]) = 1;
+    V_I4(&Args[3]) = 3;
+    V_VT(&Args[4]) = VT_BSTR;
+    V_BSTR(&Args[4]) = SysAllocString(L"Amount");
+    V_VT(&Sizes[0]) = V_VT(&Sizes[1]) = VT_I8;
+    V_I8(&Sizes[0]) = Oversized;
+    V_I8(&Sizes[1]) = -Oversized - 1;
+    V_VT(&Sizes[2]) = VT_I8 | VT_BYREF;
+    V_I8REF(&Sizes[2]) = &Oversized;
+    V_VT(&Sizes[3]) = VT_R8;
+    V_R8(&Sizes[3]) = (double)Oversized;
+    V_VT(&Sizes[4]) = VT_BSTR;
+    V_BSTR(&Sizes[4]) = SysAllocString(L"2147483648");
+    ok(V_BSTR(&Args[4]) && V_BSTR(&Sizes[4]), "Allocating CreateParameter arguments failed\n");
+    if (!V_BSTR(&Args[4]) || !V_BSTR(&Sizes[4]))
+        goto done;
+
+    for (i = 0; i < ARRAY_SIZE(Sizes); ++i)
+    {
+        Args[1] = Sizes[i];
+        Invoke(Command, L"CreateParameter", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), &Parameter, DISP_E_OVERFLOW);
+        ok(V_VT(&Parameter) == VT_EMPTY, "Oversized Size %u returned result type %u\n", i, V_VT(&Parameter));
+        VariantClear(&Parameter);
+    }
+
+    for (i = 0; i < ARRAY_SIZE(Limits); ++i)
+    {
+        V_VT(&Args[1]) = VT_I8;
+        V_I8(&Args[1]) = Limits[i];
+        Invoke(Command, L"CreateParameter", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), &Parameter, S_OK);
+        ok(V_VT(&Parameter) == VT_DISPATCH && V_DISPATCH(&Parameter),
+           "Size %ld returned result type %u\n", Limits[i], V_VT(&Parameter));
+        if (V_VT(&Parameter) == VT_DISPATCH && V_DISPATCH(&Parameter))
+            CheckLong(V_DISPATCH(&Parameter), L"Size", Limits[i]);
+        VariantClear(&Parameter);
+    }
+
+    V_I8(&Args[1]) = MAXLONG;
+    V_VT(&Args[0]) = VT_I8;
+    V_I8(&Args[0]) = Oversized;
+    Invoke(Command, L"CreateParameter", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), &Parameter, DISP_E_OVERFLOW);
+    ok(V_VT(&Parameter) == VT_DISPATCH && !V_DISPATCH(&Parameter),
+       "Oversized Value returned result type %u\n", V_VT(&Parameter));
+    VariantClear(&Parameter);
+    Args[1] = Sizes[0];
+    Invoke(Command, L"CreateParameter", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), &Parameter, DISP_E_OVERFLOW);
+    ok(V_VT(&Parameter) == VT_EMPTY, "Oversized Size and Value returned result type %u\n", V_VT(&Parameter));
+    VariantClear(&Parameter);
+    VariantInit(&Args[0]);
+
+    hr = IDispatch_GetIDsOfNames(Command, &IID_NULL, Names, ARRAY_SIZE(Names), LOCALE_USER_DEFAULT, Ids);
+    ok(hr == S_OK, "CreateParameter argument lookup returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        CheckNamedParameterSize(Command, Ids[0], Ids[1], Args + 1, 1, 0);
+        CheckNamedParameterSize(Command, Ids[0], Ids[2], Args, ARRAY_SIZE(Args), 1);
+        Args[0] = Sizes[0];
+        VariantInit(&Args[1]);
+        CheckNamedParameterSize(Command, Ids[0], Ids[1], Args, ARRAY_SIZE(Args), 0);
+    }
+
+    Args[1] = Sizes[0];
+    VariantInit(&Args[0]);
+    V_VT(&Args[3]) = VT_BSTR;
+    V_BSTR(&Args[3]) = SysAllocString(L"text");
+    ok(V_BSTR(&Args[3]) != NULL, "Allocating the invalid Type argument failed\n");
+    if (V_BSTR(&Args[3]))
+    {
+        Invoke(Command, L"CreateParameter", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), &Parameter, DISP_E_TYPEMISMATCH);
+        ok(V_VT(&Parameter) == VT_EMPTY, "Invalid Type and oversized Size returned type %u\n", V_VT(&Parameter));
+        VariantClear(&Parameter);
+    }
+    VariantClear(&Args[3]);
+
+done:
+    VariantClear(&Args[4]);
+    VariantClear(&Sizes[4]);
+}
+
+static void
 TestParameterMetadata(IDispatch *Command)
 {
     static const WCHAR Initial[] = {L'A', 0, L'B'};
@@ -1052,6 +1164,7 @@ START_TEST(Parameters)
         TestTypedNumbers(Command);
         TestTypedTextAndBytes(Command);
         TestTypedCreation(Command);
+        TestParameterCreationSize(Command);
         TestParameterMetadata(Command);
         IDispatch_Release(Command);
     }

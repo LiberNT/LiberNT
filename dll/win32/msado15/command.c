@@ -710,12 +710,91 @@ static HRESULT WINAPI command_GetIDsOfNames( _Command *iface, REFIID riid, LPOLE
     return hr;
 }
 
+#ifdef __LIBERNT__
+enum { DISPID_COMMAND_CREATE_PARAMETER = 0x6003000a };
+
+static HRESULT invoke_create_parameter(ITypeInfo *typeinfo, _Command *iface, WORD flags, DISPPARAMS *params,
+                                       VARIANT *result, EXCEPINFO *excep_info, UINT *arg_err)
+{
+    static const VARTYPE types[] = {VT_BSTR, VT_I4, VT_I4, VT_I4};
+    VARIANT args[5], converted[ARRAY_SIZE(types)] = {0};
+    UINT indices[ARRAY_SIZE(args)], i, next, named = 0;
+    DISPPARAMS normalized;
+    HRESULT hr;
+
+    if (!params || !params->cArgs || params->cArgs > ARRAY_SIZE(args) || !params->rgvarg ||
+        params->cNamedArgs > params->cArgs || (params->cNamedArgs && !params->rgdispidNamedArgs))
+        goto invoke;
+
+    for (i = 0; i < params->cNamedArgs; ++i)
+    {
+        DISPID id = params->rgdispidNamedArgs[i];
+
+        if ((UINT)id >= ARRAY_SIZE(args) || (named & (1u << id)))
+            goto invoke;
+        indices[id] = i;
+        named |= 1u << id;
+    }
+    memcpy(args, params->rgvarg, params->cArgs * sizeof(*args));
+    next = params->cArgs;
+    for (i = 0; i < ARRAY_SIZE(types); ++i)
+    {
+        VARIANT *arg;
+        UINT index;
+
+        if (named & (1u << i))
+            index = indices[i];
+        else if (next > params->cNamedArgs)
+            index = --next;
+        else
+            continue;
+
+        arg = &args[index];
+        if (V_VT(arg) == types[i] || (V_VT(arg) == VT_ERROR && V_ERROR(arg) == DISP_E_PARAMNOTFOUND))
+            continue;
+        hr = VariantChangeType(&converted[i], arg, 0, types[i]);
+        if (FAILED(hr))
+        {
+            if (params->cNamedArgs)
+            {
+                if (arg_err) *arg_err = index;
+            }
+            else
+            {
+                if (excep_info)
+                {
+                    memset(excep_info, 0, sizeof(*excep_info));
+                    excep_info->scode = hr;
+                }
+                hr = DISP_E_EXCEPTION;
+            }
+            goto done;
+        }
+        *arg = converted[i];
+    }
+    normalized = *params;
+    normalized.rgvarg = args;
+    params = &normalized;
+
+invoke:
+    hr = ITypeInfo_Invoke(typeinfo, iface, DISPID_COMMAND_CREATE_PARAMETER, flags, params,
+                          result, excep_info, arg_err);
+    if (hr == DISP_E_EXCEPTION && result && V_VT(result) == VT_EMPTY)
+    {
+        V_VT(result) = VT_DISPATCH;
+        V_DISPATCH(result) = NULL;
+    }
+
+done:
+    for (i = 0; i < ARRAY_SIZE(converted); ++i)
+        VariantClear(&converted[i]);
+    return hr;
+}
+#endif
+
 static HRESULT WINAPI command_Invoke( _Command *iface, DISPID member, REFIID riid, LCID lcid, WORD flags,
                                       DISPPARAMS *params, VARIANT *result, EXCEPINFO *excep_info, UINT *arg_err )
 {
-#ifdef __LIBERNT__
-    enum { DISPID_COMMAND_CREATE_PARAMETER = 0x6003000a };
-#endif
     struct command *command = impl_from_Command( iface );
     HRESULT hr;
     ITypeInfo *typeinfo;
@@ -726,19 +805,16 @@ static HRESULT WINAPI command_Invoke( _Command *iface, DISPID member, REFIID rii
     hr = get_typeinfo(Command_tid, &typeinfo);
     if(SUCCEEDED(hr))
     {
+#ifdef __LIBERNT__
+        if (member == DISPID_COMMAND_CREATE_PARAMETER && (flags & DISPATCH_METHOD))
+            hr = invoke_create_parameter(typeinfo, iface, flags, params, result, excep_info, arg_err);
+        else
+#endif
         hr = ITypeInfo_Invoke(typeinfo, &command->Command_iface, member, flags, params,
                                result, excep_info, arg_err);
         ITypeInfo_Release(typeinfo);
     }
 
-#ifdef __LIBERNT__
-    if (hr == DISP_E_EXCEPTION && member == DISPID_COMMAND_CREATE_PARAMETER && (flags & DISPATCH_METHOD) &&
-            result && V_VT(result) == VT_EMPTY)
-    {
-        V_VT(result) = VT_DISPATCH;
-        V_DISPATCH(result) = NULL;
-    }
-#endif
     return hr;
 }
 
