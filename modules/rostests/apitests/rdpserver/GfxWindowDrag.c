@@ -34,6 +34,17 @@ typedef struct SLOT
     UINT32 *Pixels;
 } SLOT;
 
+typedef enum
+{
+    NoFailure,
+    FailOpen,
+    FailNegotiation,
+    NoCapabilities,
+    FailSurface
+} SETUP_FAILURE;
+
+static SETUP_FAILURE Failure;
+static BOOL Injected, ChannelOpen;
 static BYTE ChannelObject[4096];
 static HANDLE ChannelEvent;
 static BYTE Incoming[64];
@@ -67,12 +78,20 @@ static BOOL WINAPI FakeQuerySessionInformationA(HANDLE server, DWORD session, WT
 
 static HANDLE WINAPI FakeVirtualChannelOpenEx(DWORD session, LPSTR name, DWORD flags)
 {
+    if (Failure == FailOpen)
+    {
+        Injected = TRUE;
+        return NULL;
+    }
+    ChannelOpen = TRUE;
     return ChannelObject;
 }
 
 static BOOL WINAPI FakeVirtualChannelClose(HANDLE channel)
 {
-    return channel == ChannelObject;
+    if (channel != ChannelObject) return FALSE;
+    ChannelOpen = FALSE;
+    return TRUE;
 }
 
 static BOOL WINAPI FakeVirtualChannelQuery(HANDLE channel, WTS_VIRTUAL_CLASS virtualClass, PVOID *buffer, DWORD *returned)
@@ -104,6 +123,14 @@ static BOOL WINAPI FakeVirtualChannelRead(HANDLE channel, ULONG timeout, PCHAR b
     if (channel != ChannelObject) return FALSE;
     if (!buffer)
     {
+        if (Failure == FailNegotiation || Failure == NoCapabilities)
+        {
+            Injected = TRUE;
+            *read = 0;
+            if (Failure == NoCapabilities) return TRUE;
+            SetLastError(ERROR_READ_FAULT);
+            return FALSE;
+        }
         *read = IncomingSize;
         return TRUE;
     }
@@ -382,6 +409,13 @@ static BOOL WINAPI FakeVirtualChannelWrite(HANDLE channel, PCHAR buffer, ULONG l
     {
         pduLength = GetUInt32(data + offset + 4);
         if (pduLength < 8 || pduLength > size - offset) break;
+        if (Failure == FailSurface && GetUInt16(data + offset) == RDPGFX_CMDID_CREATESURFACE)
+        {
+            Injected = TRUE;
+            free(data);
+            *written = 0;
+            return FALSE;
+        }
         Apply(data + offset, pduLength);
         offset += pduLength;
     }
@@ -507,43 +541,6 @@ static UINT32 Differences(UINT32 *first)
     return count;
 }
 
-static RDP_GFX *StartSession(UINT32 flags, BOOL h264)
-{
-    static WtsApiFunctionTable table;
-    RDP_GFX *gfx;
-    table.pQuerySessionInformationA = FakeQuerySessionInformationA;
-    table.pVirtualChannelOpenEx = FakeVirtualChannelOpenEx;
-    table.pVirtualChannelClose = FakeVirtualChannelClose;
-    table.pVirtualChannelQuery = FakeVirtualChannelQuery;
-    table.pVirtualChannelRead = FakeVirtualChannelRead;
-    table.pVirtualChannelWrite = FakeVirtualChannelWrite;
-    table.pFreeMemory = FakeFreeMemory;
-    if (!ChannelEvent) ChannelEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-    Decompressor = zgfx_context_new(FALSE);
-    Clear = clear_context_new(FALSE);
-    Slots = calloc(CACHE_SLOTS + 1, sizeof(*Slots));
-    ok(ChannelEvent && Decompressor && Clear && Slots, "setup failed\n");
-    ok(WTSRegisterWtsApiFunctionTable(&table), "WTSRegisterWtsApiFunctionTable failed\n");
-    if (!ChannelEvent || !Decompressor || !Clear || !Slots) return NULL;
-    gfx = GfxCreate((HANDLE)ChannelObject, NULL, Log, h264);
-    ok(gfx != NULL, "GfxCreate failed\n");
-    if (!gfx) return NULL;
-    GfxSetClock(gfx, FakeClock);
-    ok(GfxOpen(gfx), "GfxOpen failed\n");
-    PutUInt16(Incoming, RDPGFX_CMDID_CAPSADVERTISE);
-    PutUInt16(Incoming + 2, 0);
-    PutUInt32(Incoming + 4, CAPS_ADVERTISE_BYTES);
-    PutUInt16(Incoming + 8, 1);
-    PutUInt32(Incoming + 10, RDPGFX_CAPVERSION_107);
-    PutUInt32(Incoming + 14, 4);
-    PutUInt32(Incoming + 18, flags);
-    IncomingSize = CAPS_ADVERTISE_BYTES;
-    ok(GfxHandleMessages(gfx), "GfxHandleMessages failed\n");
-    ok(GfxActive(gfx), "the pipeline is not active\n");
-    ok(GfxResetSurface(gfx, WIDTH, HEIGHT), "GfxResetSurface failed\n");
-    return gfx;
-}
-
 static void EndSession(RDP_GFX *gfx)
 {
     UINT32 i;
@@ -552,9 +549,69 @@ static void EndSession(RDP_GFX *gfx)
     Decompressor = NULL;
     clear_context_free(Clear);
     Clear = NULL;
-    for (i = 0; i <= CACHE_SLOTS; ++i) free(Slots[i].Pixels);
-    free(Slots);
-    Slots = NULL;
+    if (Slots)
+    {
+        for (i = 0; i <= CACHE_SLOTS; ++i) free(Slots[i].Pixels);
+        free(Slots);
+        Slots = NULL;
+    }
+    if (ChannelEvent)
+    {
+        ok(CloseHandle(ChannelEvent), "closing the channel event failed: %lu\n", GetLastError());
+        ChannelEvent = NULL;
+    }
+    IncomingSize = 0;
+}
+
+static BOOL CheckSetup(BOOL success, SETUP_FAILURE step, const char *name)
+{
+    BOOL expected = Failure != step || !Injected;
+    ok(!!success == expected, "%s returned %d, expected %d\n", name, success, expected);
+    return success;
+}
+
+static RDP_GFX *StartSession(UINT32 flags, BOOL h264)
+{
+    static WtsApiFunctionTable table;
+    RDP_GFX *gfx = NULL;
+    BOOL registered;
+    table.pQuerySessionInformationA = FakeQuerySessionInformationA;
+    table.pVirtualChannelOpenEx = FakeVirtualChannelOpenEx;
+    table.pVirtualChannelClose = FakeVirtualChannelClose;
+    table.pVirtualChannelQuery = FakeVirtualChannelQuery;
+    table.pVirtualChannelRead = FakeVirtualChannelRead;
+    table.pVirtualChannelWrite = FakeVirtualChannelWrite;
+    table.pFreeMemory = FakeFreeMemory;
+    registered = WTSRegisterWtsApiFunctionTable(&table);
+    ok(registered, "WTSRegisterWtsApiFunctionTable failed\n");
+    if (!registered) return NULL;
+    ChannelEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (ChannelEvent) Decompressor = zgfx_context_new(FALSE);
+    if (Decompressor) Clear = clear_context_new(FALSE);
+    if (Clear) Slots = calloc(CACHE_SLOTS + 1, sizeof(*Slots));
+    ok(ChannelEvent && Decompressor && Clear && Slots, "setup failed\n");
+    if (!ChannelEvent || !Decompressor || !Clear || !Slots) goto failed;
+    gfx = GfxCreate((HANDLE)ChannelObject, NULL, Log, h264);
+    ok(gfx != NULL, "GfxCreate failed\n");
+    if (!gfx) goto failed;
+    GfxSetClock(gfx, FakeClock);
+    if (!CheckSetup(GfxOpen(gfx), FailOpen, "GfxOpen")) goto failed;
+    PutUInt16(Incoming, RDPGFX_CMDID_CAPSADVERTISE);
+    PutUInt16(Incoming + 2, 0);
+    PutUInt32(Incoming + 4, CAPS_ADVERTISE_BYTES);
+    PutUInt16(Incoming + 8, 1);
+    PutUInt32(Incoming + 10, RDPGFX_CAPVERSION_107);
+    PutUInt32(Incoming + 14, 4);
+    PutUInt32(Incoming + 18, flags);
+    IncomingSize = CAPS_ADVERTISE_BYTES;
+    if (!CheckSetup(GfxHandleMessages(gfx), FailNegotiation, "GfxHandleMessages")) goto failed;
+    if (!CheckSetup(GfxActive(gfx), NoCapabilities, "GfxActive")) goto failed;
+    if (!CheckSetup(GfxResetSurface(gfx, WIDTH, HEIGHT), FailSurface, "GfxResetSurface")) goto failed;
+    return gfx;
+
+failed:
+    EndSession(gfx);
+    return NULL;
 }
 
 static BOOL SendFrame(RDP_GFX *gfx, RECT *refresh)
@@ -674,8 +731,28 @@ static void TestVideoDrag(void)
     EndSession(gfx);
 }
 
+static void TestSetupFailure(SETUP_FAILURE failure)
+{
+    RDP_GFX *gfx;
+    Failure = failure;
+    Injected = FALSE;
+    gfx = StartSession(0, FALSE);
+    ok(Injected, "setup %u did not reach the failure point\n", failure);
+    ok(!gfx, "setup %u returned a graphics context\n", failure);
+    ok(!ChannelOpen, "setup %u left the channel open\n", failure);
+    ok(!ChannelEvent, "setup %u retained the channel event\n", failure);
+    ok(!Decompressor && !Clear && !Slots, "setup %u retained codecs or cache\n", failure);
+    ok(!IncomingSize, "setup %u left a pending message\n", failure);
+    if (gfx) EndSession(gfx);
+    Failure = NoFailure;
+}
+
 START_TEST(GfxWindowDrag)
 {
+    TestSetupFailure(FailOpen);
+    TestSetupFailure(FailNegotiation);
+    TestSetupFailure(NoCapabilities);
+    TestSetupFailure(FailSurface);
     TestDrag(0, 160, "full cache");
     TestDrag(RDPGFX_CAPS_FLAG_SMALL_CACHE, 400, "small cache");
     TestVideoDrag();
