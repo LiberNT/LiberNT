@@ -1,11 +1,12 @@
 /*
  * PROJECT:     LiberNT CRT library
- * LICENSE:     MIT (https://spdx.org/licenses/MIT)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     i386 implementation of exp2f, measured against Windows 11 WoW64
- * COPYRIGHT:   Copyright 2026 LiberNT Contributors
+ * COPYRIGHT:   Copyright 2026 LiberNT
  *
- * Derived from the in-tree common implementation sdk/lib/crt/math/exp2f.c,
- * which is original MIT-licensed LiberNT CRT code; no third-party source is
+ * Derived from the in-tree common implementation sdk/lib/crt/math/exp2f.c.
+ * That file is original project CRT code and carries no license notice of
+ * its own, so the project license applies and no third-party source is
  * incorporated. This copy adds the x87-divergent behavior measured black-box
  * on Windows 11 WoW64 and lives in the i386 architecture layer so the common
  * file stays byte-identical to the shared implementation.
