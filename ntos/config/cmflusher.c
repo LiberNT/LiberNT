@@ -13,8 +13,6 @@
 
 /* GLOBALS ********************************************************************/
 
-/* FIXME: a stale CmpEnableLazyFlushDpc from an earlier hold clears a hold asserted since; the flag carries no generation to tell them apart. */
-BOOLEAN CmpHoldLazyFlush = TRUE;
 LONG CmpLazyFlushPending = 0;
 ULONG CmpLazyFlushCount = 1;
 ULONG CmpLazyFlushHiveCount = CMP_LAZY_FLUSH_HIVES;
@@ -29,6 +27,12 @@ KDPC CmpEnableLazyFlushDpc;
 
 /* PRIVATE DATA ***************************************************************/
 
+#define CMP_LAZY_FLUSH_HELD         ((LONG64)(1ULL << 63))
+#define CMP_LAZY_FLUSH_TIME_MASK    ((LONG64)((1ULL << 63) - 1))
+#define CMP_LAZY_FLUSH_HELD_FOREVER (CMP_LAZY_FLUSH_HELD | CMP_LAZY_FLUSH_TIME_MASK)
+
+static volatile LONG64 CmpLazyFlushHoldState = CMP_LAZY_FLUSH_HELD_FOREVER;
+
 static ULONG CmpLastFailedPosition;
 static BOOLEAN CmpFlusherStarted = FALSE;
 static LONG CmpLazyWorkItemActive = 0;
@@ -36,6 +40,27 @@ static ULONG CmpNextHealthyHive;
 static BOOLEAN CmpReserveRetry;
 
 /* PRIVATE FUNCTIONS **********************************************************/
+
+static LONG64
+CmpReadLazyFlushHoldState(
+    VOID)
+{
+    return InterlockedCompareExchange64(&CmpLazyFlushHoldState, 0, 0);
+}
+
+static VOID
+CmpWriteLazyFlushHoldState(
+    _In_ LONG64 NewState)
+{
+    InterlockedExchange64(&CmpLazyFlushHoldState, NewState);
+}
+
+static BOOLEAN
+CmpLazyFlushIsHeld(
+    VOID)
+{
+    return (CmpReadLazyFlushHoldState() & CMP_LAZY_FLUSH_HELD) != 0;
+}
 
 /* PUBLIC FUNCTIONS ***********************************************************/
 
@@ -221,14 +246,24 @@ CmpEnableLazyFlushDpcRoutine(
     _In_opt_ PVOID SystemArgument1,
     _In_opt_ PVOID SystemArgument2)
 {
+    LONG64 OldState;
+
     UNREFERENCED_PARAMETER(Dpc);
     UNREFERENCED_PARAMETER(DeferredContext);
     UNREFERENCED_PARAMETER(SystemArgument1);
     UNREFERENCED_PARAMETER(SystemArgument2);
 
-    CmpHoldLazyFlush = FALSE;
-
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+
+    for (;;)
+    {
+        OldState = CmpReadLazyFlushHoldState();
+        if (!(OldState & CMP_LAZY_FLUSH_HELD)) return;
+        if (KeQueryInterruptTime() < (ULONGLONG)(OldState & CMP_LAZY_FLUSH_TIME_MASK)) return;
+        if (InterlockedCompareExchange64(&CmpLazyFlushHoldState,
+                                         OldState & ~CMP_LAZY_FLUSH_HELD,
+                                         OldState) == OldState) return;
+    }
 }
 
 /*
@@ -242,7 +277,7 @@ CmpLazyFlush(VOID)
     LARGE_INTEGER Due;
 
     if (!CmpFlusherStarted) return;
-    if (CmpNoWrite || CmpHoldLazyFlush) return;
+    if (CmpNoWrite || CmpLazyFlushIsHeld()) return;
     if (InterlockedCompareExchange(&CmpLazyFlushPending, 1, 0) != 0) return;
 
     Due.QuadPart = Int32x32To64(CmpLazyFlushIntervalInSeconds, -10000000);
@@ -259,19 +294,34 @@ CmSetLazyFlushState(
     _In_ BOOLEAN Enable)
 {
     LARGE_INTEGER Due;
+    ULONGLONG Now;
+    ULONGLONG Deadline;
+    LONG64 OldState;
 
     if (Enable)
     {
-        CmpHoldLazyFlush = FALSE;
-        return;
+        for (;;)
+        {
+            OldState = CmpReadLazyFlushHoldState();
+            if (!(OldState & CMP_LAZY_FLUSH_HELD)) return;
+            if (InterlockedCompareExchange64(&CmpLazyFlushHoldState,
+                                             OldState & ~CMP_LAZY_FLUSH_HELD,
+                                             OldState) == OldState) return;
+        }
     }
 
-    CmpHoldLazyFlush = TRUE;
-
-    if (!CmpFlusherStarted) return;
-
-    Due.QuadPart = Int32x32To64(CmpLazyFlushIntervalInSeconds * 2, -10000000);
-    KeSetTimer(&CmpEnableLazyFlushTimer, Due, &CmpEnableLazyFlushDpc);
+    Now = KeQueryInterruptTime();
+    Deadline = Now + Int32x32To64(CmpLazyFlushIntervalInSeconds * 2, 10000000);
+    if (Deadline < Now || Deadline > (ULONGLONG)CMP_LAZY_FLUSH_TIME_MASK)
+    {
+        Deadline = (ULONGLONG)CMP_LAZY_FLUSH_TIME_MASK;
+    }
+    if (CmpFlusherStarted)
+    {
+        CmpWriteLazyFlushHoldState((LONG64)Deadline | CMP_LAZY_FLUSH_HELD);
+        Due.QuadPart = Int32x32To64(CmpLazyFlushIntervalInSeconds * 2, -10000000);
+        KeSetTimer(&CmpEnableLazyFlushTimer, Due, &CmpEnableLazyFlushDpc);
+    }
 }
 
 CODE_SEG("INIT")
@@ -290,7 +340,7 @@ CmpCmdInit(
                     NULL);
 
     CmpFlusherStarted = TRUE;
-    CmpHoldLazyFlush = TRUE;
+    CmpWriteLazyFlushHoldState(CMP_LAZY_FLUSH_HELD_FOREVER);
 
     if (SetupBoot) CmpWasSetupBoot = TRUE;
 }
@@ -302,7 +352,7 @@ CmpShutdownWorkers(VOID)
     if (!CmpFlusherStarted) return;
 
     CmpFlusherStarted = FALSE;
-    CmpHoldLazyFlush = TRUE;
+    CmpWriteLazyFlushHoldState(CMP_LAZY_FLUSH_HELD_FOREVER);
 
     KeCancelTimer(&CmpLazyFlushTimer);
     KeCancelTimer(&CmpEnableLazyFlushTimer);
