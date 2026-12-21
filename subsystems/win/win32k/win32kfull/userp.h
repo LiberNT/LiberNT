@@ -894,8 +894,8 @@ VOID W32kPack(_Out_writes_bytes_(Size) PUCHAR Buffer, _In_ SIZE_T Size, _In_ UIN
 NTSTATUS W32kCaptureMessage(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _Outptr_result_maybenull_ PVOID *Copy, _Out_ PSIZE_T CopySize);
 LRESULT W32kReturnMessage(_In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _In_reads_bytes_(CopySize) PVOID Copy, _In_ SIZE_T CopySize, _In_ LRESULT Result);
 VOID W32kFreeCapturedMessage(_In_opt_ PVOID Copy);
-NTSTATUS W32kPlaceCopyData(_Inout_ COPYDATASTRUCT *Packed, _In_ const COPYDATASTRUCT *Data, _Outptr_result_maybenull_ PVOID *Placed);
-VOID W32kFreePlacedData(_In_opt_ PVOID Placed);
+NTSTATUS W32kPlaceCopyData(_Inout_ COPYDATASTRUCT *Packed, _In_ const COPYDATASTRUCT *Data, _Outptr_result_maybenull_ PVOID *Placed, _Out_ PW32K_POOL_LOCK Lock);
+VOID W32kFreePlacedData(_In_opt_ PVOID Placed, _Inout_ PW32K_POOL_LOCK Lock);
 /* Drawing with kernel buffers for the window manager (gdi/kgdi.c, gdi/shapes.c) */
 HBRUSH W32kKSysBrush(_In_opt_ HBRUSH Brush);
 BOOL W32kKFillRect(_In_ HDC Dc, _In_ const RECT *Rect, _In_opt_ HBRUSH Brush);

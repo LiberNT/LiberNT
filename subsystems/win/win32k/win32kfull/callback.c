@@ -517,6 +517,7 @@ W32kCallWindowProc(
     PUCHAR Reply;
     PVOID Output;
     PVOID Placed = NULL;
+    W32K_POOL_LOCK PlacedLock;
     ULONG OutputLength;
     SIZE_T Offset = sizeof(W32K_WIN_PROC_PARAMS);
     SIZE_T Packed = 0;
@@ -560,7 +561,7 @@ W32kCallWindowProc(
         W32kPack(Buffer + Offset, Packed, Message, WParam, LParam);
     if (Packed != 0 && Message == WM_COPYDATA)
     {
-        Status = W32kPlaceCopyData((COPYDATASTRUCT *)(Buffer + Offset), (const COPYDATASTRUCT *)LParam, &Placed);
+        Status = W32kPlaceCopyData((COPYDATASTRUCT *)(Buffer + Offset), (const COPYDATASTRUCT *)LParam, &Placed, &PlacedLock);
         if (!NT_SUCCESS(Status))
         {
             ExFreePoolWithTag(Buffer, W32K_TAG_CALLBACK);
@@ -595,8 +596,8 @@ W32kCallWindowProc(
     }
 
     W32kThreadUnlock(&WindowLock);
-    W32kFreePlacedData(Placed);
     W32kPopAndFreePoolLock(&BufferLock);
+    W32kFreePlacedData(Placed, &PlacedLock);
     return Result;
 }
 

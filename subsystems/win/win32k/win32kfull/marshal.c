@@ -935,12 +935,35 @@ W32kFreeCapturedMessage(
         ExFreePoolWithTag(Copy, W32K_TAG_MESSAGE);
 }
 
+static
+VOID
+W32kFreeUserData(
+    _In_ PVOID Base)
+{
+    SIZE_T Size = 0;
+
+    PAGED_CODE();
+    ASSERT(Base != NULL);
+
+    ZwFreeVirtualMemory(NtCurrentProcess(), &Base, &Size, MEM_RELEASE);
+}
+
+static
+VOID
+NTAPI
+W32kReleasePlacedData(
+    _In_ PVOID Object)
+{
+    W32kFreeUserData(Object);
+}
+
 /* WM_COPYDATA data above W32K_INLINE_COPYDATA bytes is placed in the receiving process for its window procedure */
 NTSTATUS
 W32kPlaceCopyData(
     _Inout_ COPYDATASTRUCT *Packed,
     _In_ const COPYDATASTRUCT *Data,
-    _Outptr_result_maybenull_ PVOID *Placed)
+    _Outptr_result_maybenull_ PVOID *Placed,
+    _Out_ PW32K_POOL_LOCK Lock)
 {
     PVOID Base = NULL;
     SIZE_T Size = Data->cbData;
@@ -965,22 +988,25 @@ W32kPlaceCopyData(
     _SEH2_END;
     if (!NT_SUCCESS(Status))
     {
-        W32kFreePlacedData(Base);
+        W32kFreeUserData(Base);
         return Status;
     }
     Packed->lpData = Base;
     *Placed = Base;
+    W32kPushReleaseLock(Base, W32kReleasePlacedData, Lock);
     return STATUS_SUCCESS;
 }
 
 VOID
 W32kFreePlacedData(
-    _In_opt_ PVOID Placed)
+    _In_opt_ PVOID Placed,
+    _Inout_ PW32K_POOL_LOCK Lock)
 {
-    SIZE_T Size = 0;
-
     PAGED_CODE();
 
-    if (Placed != NULL)
-        ZwFreeVirtualMemory(NtCurrentProcess(), &Placed, &Size, MEM_RELEASE);
+    if (Placed == NULL)
+        return;
+    ASSERT(Lock->Pool == Placed);
+    ASSERT(Lock->Release == W32kReleasePlacedData);
+    W32kPopAndFreePoolLock(Lock);
 }

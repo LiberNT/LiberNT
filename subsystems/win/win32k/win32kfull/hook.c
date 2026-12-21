@@ -490,6 +490,7 @@ W32kCallWndProcHooks(
     CWPSTRUCT *Cwp;
     PUCHAR Buffer;
     PVOID Placed = NULL;
+    W32K_POOL_LOCK PlacedLock;
     W32K_POOL_LOCK BufferLock;
 
     ASSERT(W32kIsUserLockedExclusive());
@@ -528,7 +529,7 @@ W32kCallWndProcHooks(
     if (Packed != 0)
         W32kPack(Buffer + Offset, Packed, Message, WParam, LParam);
     if (Packed != 0 && Message == WM_COPYDATA &&
-        !NT_SUCCESS(W32kPlaceCopyData((COPYDATASTRUCT *)(Buffer + Offset), (const COPYDATASTRUCT *)LParam, &Placed)))
+        !NT_SUCCESS(W32kPlaceCopyData((COPYDATASTRUCT *)(Buffer + Offset), (const COPYDATASTRUCT *)LParam, &Placed, &PlacedLock)))
     {
         ExFreePoolWithTag(Buffer, W32K_TAG_HOOK);
         return;
@@ -536,8 +537,8 @@ W32kCallWndProcHooks(
     /* TODO: the data of a message sent with a user-mode pointer is passed as that pointer, which only a hook of the same process can read */
     W32kPushPoolLock(Buffer, W32K_TAG_HOOK, &BufferLock);
     W32kCallHooks(Id, HC_ACTION, OtherThread ? 1 : 0, (LPARAM)Buffer, Buffer, (ULONG)(Offset + Packed), NULL, 0);
-    W32kFreePlacedData(Placed);
     W32kPopAndFreePoolLock(&BufferLock);
+    W32kFreePlacedData(Placed, &PlacedLock);
 }
 
 VOID

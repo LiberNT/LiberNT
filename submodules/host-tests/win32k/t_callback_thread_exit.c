@@ -1,18 +1,21 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A thread that dies inside a window procedure frees the buffer of the call when it is cleaned up
+ * PURPOSE:     A thread that dies inside a window procedure frees the buffer and the placed data of the call when it is cleaned up
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "subsystems/win/win32k/win32kfull/callback.c"
 #include <hostrt.h>
 #include <setjmp.h>
+#include <stdlib.h>
 
 static LONG LockDepth;
 static LONG References;
 static ULONG CallbackFrees;
 static ULONG Callbacks;
+static ULONG PlacedFrees;
+static PVOID PlacedBase;
 static BOOLEAN DieInCallback;
 static jmp_buf ThreadDeath;
 
@@ -31,7 +34,6 @@ BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return &Thread; }
 PW32K_PROCESS NTAPI W32kGetCurrentProcess(VOID) { return NULL; }
 ULONG W32kWindowDpiContext(PW32K_WINDOW Target) { (VOID)Target; return 0; }
-VOID W32kFreePlacedData(PVOID Placed) { HOST_CHECK(Placed == NULL); }
 BOOLEAN NTAPI PsIsSystemThread(PETHREAD Target) { (VOID)Target; return FALSE; }
 
 ULONG NTAPI W32kLeaveUserForCallout(VOID)
@@ -62,6 +64,33 @@ VOID NTAPI ExFreePoolWithTag(PVOID P, ULONG Tag)
     if (Tag == W32K_TAG_CALLBACK)
         CallbackFrees++;
     ExFreePool(P);
+}
+
+NTSTATUS
+NTAPI
+ZwAllocateVirtualMemory(HANDLE Process, PVOID *Base, ULONG_PTR ZeroBits, PSIZE_T Size, ULONG Type, ULONG Protect)
+{
+    HOST_CHECK(Process == NtCurrentProcess());
+    HOST_CHECK(*Base == NULL && ZeroBits == 0);
+    HOST_CHECK(Type == (MEM_COMMIT | MEM_RESERVE) && Protect == PAGE_READWRITE);
+    HOST_CHECK_MSG(PlacedBase == NULL, "a second block is placed in the process");
+    PlacedBase = malloc(*Size);
+    HOST_CHECK(PlacedBase != NULL);
+    *Base = PlacedBase;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+ZwFreeVirtualMemory(HANDLE Process, PVOID *Base, PSIZE_T Size, ULONG Type)
+{
+    HOST_CHECK(Process == NtCurrentProcess());
+    HOST_CHECK(*Size == 0 && Type == MEM_RELEASE);
+    HOST_CHECK_MSG(*Base == PlacedBase && PlacedBase != NULL, "a block that was not placed is freed");
+    free(PlacedBase);
+    PlacedBase = NULL;
+    PlacedFrees++;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -137,11 +166,51 @@ static VOID TestThreadDeathInCallback(VOID)
     HOST_CHECK_MSG(CallbackFrees == 1, "a thread that dies in its window procedure leaks the buffer of the call");
 }
 
+static UCHAR CopyBytes[W32K_INLINE_COPYDATA + 64];
+
+static DECLSPEC_NOINLINE VOID CopyDataBelowPad(VOID)
+{
+    volatile UCHAR Pad[64 * 1024];
+    COPYDATASTRUCT CopyData;
+
+    Pad[0] = 0;
+    CopyData.dwData = 7;
+    CopyData.cbData = sizeof(CopyBytes);
+    CopyData.lpData = CopyBytes;
+    W32kCallWindowProc(&Window, WM_COPYDATA, 0, (LPARAM)&CopyData, FALSE, TRUE, 0);
+    HOST_CHECK_MSG(FALSE, "the WM_COPYDATA call returned from a dead thread");
+}
+
+static VOID TestThreadDeathInCopyData(VOID)
+{
+    CallbackFrees = 0;
+    Callbacks = 0;
+    PlacedFrees = 0;
+    DieInCallback = TRUE;
+    W32kEnterUserExclusive();
+    if (!setjmp(ThreadDeath))
+        CopyDataBelowPad();
+    HOST_CHECK(!DieInCallback);
+    HOST_CHECK(Callbacks == 1);
+    HOST_CHECK_MSG(PlacedBase != NULL, "WM_COPYDATA above the inline size placed nothing in the process");
+    HOST_CHECK(PlacedFrees == 0);
+
+    LockDepth = 0;
+    W32kEnterUserExclusive();
+    W32kCleanupThreadLocks(&Thread);
+    W32kLeaveUser();
+    HOST_CHECK_MSG(Thread.PoolLocks == NULL, "the thread cleanup leaves pool locks behind");
+    HOST_CHECK(CallbackFrees == 1);
+    HOST_CHECK_MSG(PlacedFrees == 1, "a thread that dies in its window procedure leaves the WM_COPYDATA data in the process");
+    HOST_CHECK(References == 0);
+}
+
 int main(void)
 {
     Setup();
     TestReturningCall();
     TestThreadDeathInCallback();
+    TestThreadDeathInCopyData();
     HOST_CHECK(LockDepth == 0);
     return HOST_CHECK_DONE();
 }

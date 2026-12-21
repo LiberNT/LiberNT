@@ -31,7 +31,7 @@ BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return &Thread; }
 NTSTATUS W32kEnsureThreadState(PW32K_THREAD Target) { HOST_CHECK(Target == &Thread); return STATUS_SUCCESS; }
-VOID W32kFreePlacedData(PVOID Placed) { HOST_CHECK(Placed == NULL); }
+VOID W32kFreePlacedData(PVOID Placed, PW32K_POOL_LOCK Lock) { (VOID)Lock; HOST_CHECK(Placed == NULL); }
 HANDLE NTAPI PsGetThreadId(PETHREAD Target) { (VOID)Target; return (HANDLE)(ULONG_PTR)0x44; }
 HANDLE NTAPI PsGetThreadProcessId(PETHREAD Target) { (VOID)Target; return (HANDLE)(ULONG_PTR)0x40; }
 
