@@ -316,6 +316,74 @@ Abort:
 }
 
 static void
+DeleteThrough64BitParent(BOOL CreateInTransaction, BOOL Commit)
+{
+    static const WCHAR ParentName[] = L"Software\\Classes\\CLSID";
+    LPCWSTR ChildName = ViewKeyName + ARRAYSIZE(ParentName);
+    HANDLE hTransaction;
+    HKEY hParent;
+    LONG Error;
+
+    hTransaction = pCreateTransaction(NULL, NULL, 0, 0, 0, 0, NULL);
+    ok(hTransaction != INVALID_HANDLE_VALUE, "CreateTransaction failed, error %lu\n", GetLastError());
+    if (hTransaction == INVALID_HANDLE_VALUE)
+        return;
+
+    if (CreateInTransaction)
+    {
+        if (!CreateKeyTransacted(ViewKeyName, hTransaction) || !CreateKeyTransacted(ViewKey32Name, hTransaction))
+            goto Abort;
+    }
+    else
+    {
+        if (!CreateKeyInView(ViewKeyName, KEY_WOW64_64KEY))
+            goto Abort;
+        if (!CreateKeyInView(ViewKey32Name, KEY_WOW64_64KEY))
+        {
+            RegDeleteKeyExW(HKEY_CURRENT_USER, ViewKeyName, KEY_WOW64_64KEY, 0);
+            goto Abort;
+        }
+    }
+
+    Error = RegOpenKeyExW(HKEY_CURRENT_USER, ParentName, 0, KEY_READ | KEY_WOW64_64KEY, &hParent);
+    ok(Error == ERROR_SUCCESS, "64-bit parent: error %ld\n", Error);
+    if (Error == ERROR_SUCCESS)
+    {
+        Error = pRegDeleteKeyTransactedW(hParent, ChildName, KEY_WOW64_32KEY, 0, hTransaction, NULL);
+        ok(Error == ERROR_SUCCESS, "64-bit parent, created %d: error %ld\n", CreateInTransaction, Error);
+        RegCloseKey(hParent);
+    }
+
+    Error = OpenTransactedError(ViewKey32Name, hTransaction);
+    ok(Error == ERROR_FILE_NOT_FOUND, "64-bit parent, created %d: the 32-bit key in the transaction: error %ld\n", CreateInTransaction, Error);
+    Error = OpenTransactedError(ViewKeyName, hTransaction);
+    ok(Error == ERROR_SUCCESS, "64-bit parent, created %d: the 64-bit key in the transaction: error %ld\n", CreateInTransaction, Error);
+    Error = OpenKeyError(HKEY_CURRENT_USER, ViewKey32Name, KEY_WOW64_64KEY);
+    ok(Error == (CreateInTransaction ? ERROR_FILE_NOT_FOUND : ERROR_SUCCESS),
+       "64-bit parent, created %d: the 32-bit key outside the transaction: error %ld\n", CreateInTransaction, Error);
+
+    if (Commit)
+        ok(pCommitTransaction(hTransaction), "CommitTransaction failed, error %lu\n", GetLastError());
+    else
+        ok(pRollbackTransaction(hTransaction), "RollbackTransaction failed, error %lu\n", GetLastError());
+
+    Error = OpenKeyError(HKEY_CURRENT_USER, ViewKey32Name, KEY_WOW64_64KEY);
+    ok(Error == (Commit ? ERROR_FILE_NOT_FOUND : ERROR_SUCCESS),
+       "64-bit parent, created %d, commit %d: the 32-bit key: error %ld\n", CreateInTransaction, Commit, Error);
+    Error = OpenKeyError(HKEY_CURRENT_USER, ViewKeyName, KEY_WOW64_64KEY);
+    ok(Error == ERROR_SUCCESS, "64-bit parent, created %d, commit %d: the 64-bit key: error %ld\n", CreateInTransaction, Commit, Error);
+
+    RegDeleteKeyExW(HKEY_CURRENT_USER, ViewKeyName, KEY_WOW64_64KEY, 0);
+    RegDeleteKeyExW(HKEY_CURRENT_USER, ViewKey32Name, KEY_WOW64_64KEY, 0);
+    CloseHandle(hTransaction);
+    return;
+
+Abort:
+    ok(pRollbackTransaction(hTransaction), "RollbackTransaction failed, error %lu\n", GetLastError());
+    CloseHandle(hTransaction);
+}
+
+static void
 Test_CreatedInTransaction(void)
 {
     BOOL IsWow64 = FALSE;
@@ -333,6 +401,10 @@ Test_CreatedInTransaction(void)
 
     DeleteCreatedInTransaction(KEY_WOW64_64KEY, ViewKeyName, ViewKey32Name, KEY_WOW64_32KEY);
     DeleteCreatedInTransaction(KEY_WOW64_32KEY, ViewKey32Name, ViewKeyName, KEY_WOW64_64KEY);
+
+    DeleteThrough64BitParent(FALSE, FALSE);
+    DeleteThrough64BitParent(FALSE, TRUE);
+    DeleteThrough64BitParent(TRUE, TRUE);
 }
 
 static void

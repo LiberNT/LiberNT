@@ -3733,6 +3733,96 @@ RegOpenKeyTransactedA(
 }
 
 
+static NTSTATUS
+OpenKeyInTransaction(
+    _Out_ PHANDLE TransactedKey,
+    _In_opt_ HANDLE RootKey,
+    _In_ PUNICODE_STRING KeyName,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ HANDLE hTransaction)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+
+    InitializeObjectAttributes(&ObjectAttributes, KeyName, OBJ_CASE_INSENSITIVE, RootKey, NULL);
+    return NtOpenKeyTransactedEx(TransactedKey, DesiredAccess | KEY_WOW64_64KEY, &ObjectAttributes, 0, hTransaction);
+}
+
+
+static NTSTATUS
+GetPathFromHiveRoot(
+    _In_ HANDLE KeyHandle,
+    _In_ LPCWSTR SubKey,
+    _Out_ PUNICODE_STRING HiveRoot,
+    _Outptr_ PWSTR *Path)
+{
+    static UNICODE_STRING HiveRoots[] =
+    {
+        RTL_CONSTANT_STRING(L"\\Registry\\Machine"),
+        RTL_CONSTANT_STRING(L"\\Registry\\User")
+    };
+    PKEY_NAME_INFORMATION NameInfo = NULL;
+    UNICODE_STRING KeyName;
+    SIZE_T SubKeyLength = wcslen(SubKey);
+    ULONG NameInfoSize = 0;
+    ULONG RootLength, Rest, i;
+    NTSTATUS Status;
+
+    *Path = NULL;
+
+    Status = NtQueryKey(KeyHandle, KeyNameInformation, NULL, 0, &NameInfoSize);
+    while (Status == STATUS_BUFFER_TOO_SMALL || Status == STATUS_BUFFER_OVERFLOW)
+    {
+        if (NameInfo)
+            RtlFreeHeap(RtlGetProcessHeap(), 0, NameInfo);
+        NameInfo = RtlAllocateHeap(RtlGetProcessHeap(), 0, NameInfoSize);
+        if (!NameInfo)
+            return STATUS_NO_MEMORY;
+        Status = NtQueryKey(KeyHandle, KeyNameInformation, NameInfo, NameInfoSize, &NameInfoSize);
+    }
+    if (!NT_SUCCESS(Status))
+        goto Cleanup;
+
+    ASSERT(NameInfo != NULL);
+    ASSERT(NameInfo->NameLength % sizeof(WCHAR) == 0);
+    ASSERT(NameInfo->NameLength <= UNICODE_STRING_MAX_BYTES);
+
+    KeyName.Buffer = NameInfo->Name;
+    KeyName.Length = KeyName.MaximumLength = (USHORT)NameInfo->NameLength;
+
+    Status = STATUS_OBJECT_PATH_SYNTAX_BAD;
+    for (i = 0; i < RTL_NUMBER_OF(HiveRoots); i++)
+    {
+        RootLength = HiveRoots[i].Length / sizeof(WCHAR);
+        if (!RtlPrefixUnicodeString(&HiveRoots[i], &KeyName, TRUE))
+            continue;
+        Rest = KeyName.Length / sizeof(WCHAR) - RootLength;
+        if (Rest && KeyName.Buffer[RootLength] != L'\\')
+            continue;
+        if (Rest)
+            Rest--;
+
+        *Path = RtlAllocateHeap(RtlGetProcessHeap(), 0, (Rest + 1 + SubKeyLength + 1) * sizeof(WCHAR));
+        if (!*Path)
+        {
+            Status = STATUS_NO_MEMORY;
+            break;
+        }
+        RtlCopyMemory(*Path, &KeyName.Buffer[RootLength + 1], Rest * sizeof(WCHAR));
+        if (Rest && SubKeyLength)
+            (*Path)[Rest++] = L'\\';
+        RtlCopyMemory(*Path + Rest, SubKey, (SubKeyLength + 1) * sizeof(WCHAR));
+        *HiveRoot = HiveRoots[i];
+        Status = STATUS_SUCCESS;
+        break;
+    }
+
+Cleanup:
+    if (NameInfo)
+        RtlFreeHeap(RtlGetProcessHeap(), 0, NameInfo);
+    return Status;
+}
+
+
 LONG WINAPI
 RegDeleteKeyTransactedW(
     _In_ HKEY hKey,
@@ -3742,12 +3832,14 @@ RegDeleteKeyTransactedW(
     _In_ HANDLE hTransaction,
     _Reserved_ PVOID pExtendedParameter)
 {
-    OBJECT_ATTRIBUTES ObjectAttributes;
     UNICODE_STRING EmptyString = RTL_CONSTANT_STRING(L"");
     LONG (WINAPI *pRegOpenKeyExW)(HKEY, LPCWSTR, DWORD, REGSAM, PHKEY);
+    UNICODE_STRING HiveRoot;
+    PWSTR HivePath = NULL;
     HANDLE ParentKey;
-    HANDLE TransactedParent;
-    HKEY TargetKey;
+    HANDLE TransactedRoot;
+    HANDLE TransactedKey;
+    HKEY ViewKey;
     NTSTATUS Status;
     LONG ErrorCode;
 
@@ -3768,23 +3860,39 @@ RegDeleteKeyTransactedW(
     if (!NT_SUCCESS(Status))
         return RtlNtStatusToDosError(Status);
 
-    InitializeObjectAttributes(&ObjectAttributes,
-                               &EmptyString,
-                               OBJ_CASE_INSENSITIVE,
-                               (HANDLE)((ULONG_PTR)ParentKey & ~0x2),
-                               NULL);
-    Status = NtOpenKeyTransactedEx(&TransactedParent, MAXIMUM_ALLOWED, &ObjectAttributes, 0, hTransaction);
-    ClosePredefKey(ParentKey);
-    if (!NT_SUCCESS(Status))
-        return RtlNtStatusToDosError(Status);
+    /* The 32-bit view of the parent is looked up by name, outside the transaction; a hive root is its own view, so start there */
+    if (samDesired & KEY_WOW64_32KEY)
+        Status = GetPathFromHiveRoot((HANDLE)((ULONG_PTR)ParentKey & ~0x2), lpSubKey, &HiveRoot, &HivePath);
 
-    ErrorCode = pRegOpenKeyExW((HKEY)TransactedParent, lpSubKey, 0, DELETE | (samDesired & KEY_WOW64_RES), &TargetKey);
-    NtClose(TransactedParent);
+    if (HivePath)
+        Status = OpenKeyInTransaction(&TransactedRoot, NULL, &HiveRoot, MAXIMUM_ALLOWED, hTransaction);
+    else if (NT_SUCCESS(Status) || Status == STATUS_OBJECT_PATH_SYNTAX_BAD)
+        Status = OpenKeyInTransaction(&TransactedRoot, (HANDLE)((ULONG_PTR)ParentKey & ~0x2), &EmptyString, MAXIMUM_ALLOWED, hTransaction);
+    ClosePredefKey(ParentKey);
+
+    if (NT_SUCCESS(Status))
+    {
+        ErrorCode = pRegOpenKeyExW((HKEY)TransactedRoot, HivePath ? HivePath : lpSubKey, 0, MAXIMUM_ALLOWED | (samDesired & KEY_WOW64_RES), &ViewKey);
+        NtClose(TransactedRoot);
+    }
+    else
+    {
+        ErrorCode = RtlNtStatusToDosError(Status);
+    }
+
+    if (HivePath)
+        RtlFreeHeap(RtlGetProcessHeap(), 0, HivePath);
     if (ErrorCode != ERROR_SUCCESS)
         return ErrorCode;
 
-    Status = NtDeleteKey(TargetKey);
-    NtClose(TargetKey);
+    /* Part of the view lookup can leave the transaction, so the key to delete is always opened in it */
+    Status = OpenKeyInTransaction(&TransactedKey, ViewKey, &EmptyString, DELETE, hTransaction);
+    RegCloseKey(ViewKey);
+    if (!NT_SUCCESS(Status))
+        return RtlNtStatusToDosError(Status);
+
+    Status = NtDeleteKey(TransactedKey);
+    NtClose(TransactedKey);
 
     return NT_SUCCESS(Status) ? ERROR_SUCCESS : RtlNtStatusToDosError(Status);
 }
