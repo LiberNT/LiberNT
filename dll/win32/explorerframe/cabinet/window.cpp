@@ -718,7 +718,6 @@ CCabinetWindow::UpdateWindowIcon()
 
         if (FAILED(SHGetStockIconInfo(SIID_FOLDER, SHGSI_ICON | Icons[i].Size, &icon)))
             continue;
-        // WM_SETICON can return an icon supplied by another caller. Free only our own.
         previous = m_WindowIcons[i];
         m_WindowIcons[i] = icon.hIcon;
         SendMessageW(m_hwnd, WM_SETICON, Icons[i].Kind, (LPARAM)icon.hIcon);
