@@ -332,6 +332,52 @@ TestLineSeparator(IDispatch *Stream)
 }
 
 static void
+SetCharset(IDispatch *Stream, PCWSTR Name, HRESULT Expected)
+{
+    VARIANT Arg = {0};
+    V_VT(&Arg) = VT_BSTR;
+    V_BSTR(&Arg) = SysAllocString(Name);
+    ok(V_BSTR(&Arg) != NULL, "Allocating a charset name failed\n");
+    if (V_BSTR(&Arg))
+        Invoke(Stream, L"Charset", DISPATCH_PROPERTYPUT, &Arg, 1, NULL, Expected);
+    VariantClear(&Arg);
+}
+
+static void
+CheckCharset(IDispatch *Stream, PCWSTR Expected)
+{
+    VARIANT Result;
+    VariantInit(&Result);
+    Invoke(Stream, L"Charset", DISPATCH_PROPERTYGET, NULL, 0, &Result, S_OK);
+    ok(V_VT(&Result) == VT_BSTR, "Charset returned type %u\n", V_VT(&Result));
+    if (V_VT(&Result) == VT_BSTR)
+        ok(!lstrcmpW(V_BSTR(&Result), Expected), "Charset is %s, expected %s\n",
+           wine_dbgstr_w(V_BSTR(&Result)), wine_dbgstr_w(Expected));
+    VariantClear(&Result);
+}
+
+static void
+TestCharset(IDispatch *Stream)
+{
+    SetLong(Stream, L"Type", 2);
+    CheckCharset(Stream, L"Unicode");
+    SetCharset(Stream, L"Windows-1252", S_OK);
+    CheckCharset(Stream, L"Windows-1252");
+    SetCharset(Stream, L"", ADO_E_INVALID_ARGUMENT);
+    CheckCharset(Stream, L"Windows-1252");
+    SetLong(Stream, L"Type", 1);
+    CheckPropertyError(Stream, L"Charset", ADO_E_ILLEGAL_OPERATION);
+    SetCharset(Stream, L"UTF-8", ADO_E_ILLEGAL_OPERATION);
+    SetCharset(Stream, L"", ADO_E_INVALID_ARGUMENT);
+    SetLong(Stream, L"Type", 2);
+    CheckCharset(Stream, L"Windows-1252");
+    Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    SetCharset(Stream, L"Unicode", S_OK);
+    CheckCharset(Stream, L"Unicode");
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+}
+
+static void
 CopyTo(IDispatch *Source, IDispatch *Target, LONG Count, HRESULT Expected)
 {
     VARIANT Args[2] = {0};
@@ -481,6 +527,7 @@ START_TEST(Stream)
         TestType(Stream);
         TestMode(Stream);
         TestLineSeparator(Stream);
+        TestCharset(Stream);
         IDispatch_Release(Stream);
     }
     CoUninitialize();

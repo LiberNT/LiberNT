@@ -292,6 +292,7 @@ static HRESULT WINAPI stream_get_Charset( _Stream *iface, BSTR *charset )
 
     TRACE( "%p, %p\n", stream, charset );
 
+    if (stream->type != adTypeText) return MAKE_ADO_HRESULT( adErrIllegalOperation );
     if (!(dst = SysAllocString( src ))) return E_OUTOFMEMORY;
     *charset = dst;
     return S_OK;
@@ -304,6 +305,8 @@ static HRESULT WINAPI stream_put_Charset( _Stream *iface, BSTR charset )
 
     TRACE( "%p, %s\n", stream, debugstr_w(charset) );
 
+    if (!SysStringLen( charset )) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (stream->type != adTypeText || stream->pos) return MAKE_ADO_HRESULT( adErrIllegalOperation );
     if (!(str = wcsdup( charset ))) return E_OUTOFMEMORY;
     free( stream->charset );
     stream->charset = str;
