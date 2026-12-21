@@ -13,6 +13,8 @@
 
 /* GLOBALS ********************************************************************/
 
+/* FIXME: a stale CmpEnableLazyFlushDpc from an earlier hold clears a hold asserted since; the flag carries no generation to tell them apart. */
+BOOLEAN CmpHoldLazyFlush = TRUE;
 LONG CmpLazyFlushPending = 0;
 ULONG CmpLazyFlushCount = 1;
 ULONG CmpLazyFlushHiveCount = CMP_LAZY_FLUSH_HIVES;
@@ -27,51 +29,11 @@ KDPC CmpEnableLazyFlushDpc;
 
 /* PRIVATE DATA ***************************************************************/
 
-#define CMP_LAZY_FLUSH_HELD         ((LONG64)(1ULL << 63))
-#define CMP_LAZY_FLUSH_TIME_MASK    ((LONG64)((1ULL << 63) - 1))
-#define CMP_LAZY_FLUSH_HELD_FOREVER (CMP_LAZY_FLUSH_HELD | CMP_LAZY_FLUSH_TIME_MASK)
-
-static volatile LONG64 CmpLazyFlushHoldState = CMP_LAZY_FLUSH_HELD_FOREVER;
-
-static PLIST_ENTRY CmpLazyFlushScanHint;
-static PLIST_ENTRY CmpLazyFlushRetryHint;
-static ULONG CmpLazyFlushRetryQuota;
-
-static KSPIN_LOCK CmpLazyFlushTimerLock;
+static ULONG CmpLastFailedPosition;
 static BOOLEAN CmpFlusherStarted = FALSE;
 static LONG CmpLazyWorkItemActive = 0;
 
 /* PRIVATE FUNCTIONS **********************************************************/
-
-static LONG64
-CmpReadLazyFlushHoldState(
-    VOID)
-{
-    return InterlockedCompareExchange64(&CmpLazyFlushHoldState, 0, 0);
-}
-
-static VOID
-CmpWriteLazyFlushHoldState(
-    _In_ LONG64 NewState)
-{
-    LONG64 OldState;
-    LONG64 Seen;
-
-    OldState = InterlockedCompareExchange64(&CmpLazyFlushHoldState, 0, 0);
-    for (;;)
-    {
-        Seen = InterlockedCompareExchange64(&CmpLazyFlushHoldState, NewState, OldState);
-        if (Seen == OldState) break;
-        OldState = Seen;
-    }
-}
-
-static BOOLEAN
-CmpLazyFlushIsHeld(
-    VOID)
-{
-    return (CmpReadLazyFlushHoldState() & CMP_LAZY_FLUSH_HELD) != 0;
-}
 
 /* PUBLIC FUNCTIONS ***********************************************************/
 
@@ -85,158 +47,61 @@ CmpDoFlushNextHive(
     _In_ BOOLEAN ForceFlush,
     _Out_opt_ PBOOLEAN Error,
     _Out_opt_ PULONG DirtyCount,
-    _Inout_updates_to_(TriedCapacity, *TriedCount) PCMHIVE *TriedHives,
-    _Inout_ PULONG TriedCount,
-    _In_ ULONG TriedCapacity)
+    _Inout_updates_(CMP_LAZY_FLUSH_HIVES) PULONG_PTR Tried,
+    _In_ ULONG TriedCount)
 {
     PLIST_ENTRY Entry;
-    PLIST_ENTRY End;
-    PLIST_ENTRY Hint;
     PCMHIVE Hive = NULL;
     PCMHIVE Candidate;
     PCMHIVE FailedHive = NULL;
-    BOOLEAN RetrySelected = FALSE;
-    NTSTATUS Status;
+    ULONG Position = 0;
+    ULONG Selected = 0;
     ULONG Index;
-    ULONG Segment;
+    NTSTATUS Status;
 
     if (Error != NULL) *Error = FALSE;
     if (DirtyCount != NULL) *DirtyCount = 0;
 
     CmpLockRegistry();
 
-    /* A worker past its stop check can wait here behind the last flush */
-    if (!ForceFlush && HvShutdownComplete)
-    {
-        CmpUnlockRegistry();
-        return FALSE;
-    }
-
     ExAcquirePushLockShared(&CmpHiveListHeadLock);
 
-    Hint = CmpLazyFlushScanHint;
-    if (Hint != NULL)
+    for (Entry = CmpHiveListHead.Flink;
+         Entry != &CmpHiveListHead;
+         Entry = Entry->Flink)
     {
-        for (Entry = CmpHiveListHead.Flink;
-             Entry != &CmpHiveListHead;
-             Entry = Entry->Flink)
+        Position++;
+        Candidate = CONTAINING_RECORD(Entry, CMHIVE, HiveList);
+
+        if (Candidate->Hive.HiveFlags & HIVE_VOLATILE) continue;
+        if (Candidate->Hive.HiveFlags & HIVE_NOLAZYFLUSH) continue;
+        if (!ForceFlush && Candidate->Hive.DirtyCount == 0) continue;
+        for (Index = 0; Index < TriedCount; Index++)
         {
-            if (Entry == Hint) break;
+            if (Tried[Index] == (ULONG_PTR)Candidate) break;
         }
-        if (Entry == &CmpHiveListHead) Hint = NULL;
-    }
+        if (Index < TriedCount) continue;
 
-    if (!ForceFlush && CmpLazyFlushRetryQuota != 0)
-    {
-        /*
-         * Give the retry class a bounded share of the pass before healthy
-         * hives compete for the rest of the budget. The scan starts after a
-         * dedicated rotating hint and wraps over the whole list, so a failed
-         * hive is reached within one traversal no matter where it sits.
-         */
-        PLIST_ENTRY RetryHint = CmpLazyFlushRetryHint;
-        PLIST_ENTRY RetryEntry;
-        PLIST_ENTRY RetryEnd;
-
-        if (RetryHint != NULL)
+        if (!ForceFlush && Candidate->DiskFileBad)
         {
-            for (RetryEntry = CmpHiveListHead.Flink;
-                 RetryEntry != &CmpHiveListHead;
-                 RetryEntry = RetryEntry->Flink)
+            if (FailedHive == NULL || (Selected <= CmpLastFailedPosition && Position > CmpLastFailedPosition))
             {
-                if (RetryEntry == RetryHint) break;
+                FailedHive = Candidate;
+                Selected = Position;
             }
-            if (RetryEntry == &CmpHiveListHead) RetryHint = NULL;
+            continue;
         }
 
-        for (Segment = 0; Segment < 2 && Hive == NULL; Segment++)
-        {
-            if (Segment == 0)
-            {
-                RetryEntry = (RetryHint != NULL) ? RetryHint->Flink : CmpHiveListHead.Flink;
-                RetryEnd = &CmpHiveListHead;
-            }
-            else
-            {
-                if (RetryHint == NULL) break;
-                RetryEntry = CmpHiveListHead.Flink;
-                RetryEnd = RetryHint->Flink;
-            }
-
-            for (; RetryEntry != RetryEnd; RetryEntry = RetryEntry->Flink)
-            {
-                Candidate = CONTAINING_RECORD(RetryEntry, CMHIVE, HiveList);
-
-                if (Candidate->Hive.HiveFlags & HIVE_VOLATILE) continue;
-                if (Candidate->Hive.HiveFlags & HIVE_NOLAZYFLUSH) continue;
-                if (Candidate->Hive.DirtyCount == 0) continue;
-                if (!Candidate->DiskFileBad) continue;
-
-                for (Index = 0; Index < *TriedCount; Index++)
-                {
-                    if (TriedHives[Index] == Candidate) break;
-                }
-                if (Index != *TriedCount) continue;
-
-                CmpLazyFlushRetryQuota--;
-                RetrySelected = TRUE;
-                InterlockedExchangePointer((PVOID *)&CmpLazyFlushRetryHint, &Candidate->HiveList);
-                Hive = Candidate;
-                break;
-            }
-        }
-    }
-
-    for (Segment = 0; Segment < 2 && Hive == NULL; Segment++)
-    {
-        if (Segment == 0)
-        {
-            Entry = (Hint != NULL) ? Hint->Flink : CmpHiveListHead.Flink;
-            End = &CmpHiveListHead;
-        }
-        else
-        {
-            if (Hint == NULL) break;
-            Entry = CmpHiveListHead.Flink;
-            End = Hint->Flink;
-        }
-
-        for (; Entry != End; Entry = Entry->Flink)
-        {
-            Candidate = CONTAINING_RECORD(Entry, CMHIVE, HiveList);
-
-            if (Candidate->Hive.HiveFlags & HIVE_VOLATILE) continue;
-            if (Candidate->Hive.HiveFlags & HIVE_NOLAZYFLUSH) continue;
-            if (!ForceFlush && Candidate->Hive.DirtyCount == 0) continue;
-
-            for (Index = 0; Index < *TriedCount; Index++)
-            {
-                if (TriedHives[Index] == Candidate) break;
-            }
-            if (Index != *TriedCount) continue;
-
-            if (!ForceFlush && Candidate->DiskFileBad)
-            {
-                if (FailedHive == NULL) FailedHive = Candidate;
-                continue;
-            }
-
-            Hive = Candidate;
-            break;
-        }
+        Hive = Candidate;
+        break;
     }
 
     if (Hive == NULL) Hive = FailedHive;
     if (Hive != NULL)
     {
+        if (Hive == FailedHive) CmpLastFailedPosition = Selected;
+        Tried[TriedCount] = (ULONG_PTR)Hive;
         CmpReferenceHive(Hive);
-        if (!RetrySelected)
-            InterlockedExchangePointer((PVOID *)&CmpLazyFlushScanHint, &Hive->HiveList);
-        if (*TriedCount < TriedCapacity)
-        {
-            TriedHives[*TriedCount] = Hive;
-            (*TriedCount)++;
-        }
     }
 
     ExReleasePushLockShared(&CmpHiveListHeadLock);
@@ -298,36 +163,18 @@ CmpLazyFlushWorker(
     _In_ PVOID Parameter)
 {
     ULONG Flushed = 0;
-    BOOLEAN Error;
-    BOOLEAN Stopped;
-    KIRQL OldIrql;
+    ULONG_PTR Tried[CMP_LAZY_FLUSH_HIVES] = {0};
 
     UNREFERENCED_PARAMETER(Parameter);
 
-    KeAcquireSpinLock(&CmpLazyFlushTimerLock, &OldIrql);
     InterlockedExchange(&CmpLazyFlushPending, 0);
-    Stopped = !CmpFlusherStarted;
-    KeReleaseSpinLock(&CmpLazyFlushTimerLock, OldIrql);
-
-    if (Stopped)
-    {
-        InterlockedExchange(&CmpLazyWorkItemActive, 0);
-        return;
-    }
 
     CmpFlushSelfHealQueue();
 
-    CmpLazyFlushRetryQuota = 1;
-
+    while (Flushed < CmpLazyFlushHiveCount && Flushed < CMP_LAZY_FLUSH_HIVES)
     {
-        PCMHIVE TriedHives[CMP_LAZY_FLUSH_HIVES];
-        ULONG TriedCount = 0;
-
-        while (Flushed < CmpLazyFlushHiveCount)
-        {
-            if (!CmpDoFlushNextHive(FALSE, &Error, NULL, TriedHives, &TriedCount, CMP_LAZY_FLUSH_HIVES)) break;
-            Flushed++;
-        }
+        if (!CmpDoFlushNextHive(FALSE, NULL, NULL, Tried, Flushed)) break;
+        Flushed++;
     }
 
     InterlockedExchange(&CmpLazyWorkItemActive, 0);
@@ -343,31 +190,16 @@ CmpLazyFlushDpcRoutine(
     _In_opt_ PVOID SystemArgument1,
     _In_opt_ PVOID SystemArgument2)
 {
-    KIRQL OldIrql;
-
     UNREFERENCED_PARAMETER(Dpc);
     UNREFERENCED_PARAMETER(DeferredContext);
     UNREFERENCED_PARAMETER(SystemArgument1);
     UNREFERENCED_PARAMETER(SystemArgument2);
 
-    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
-    KeAcquireSpinLock(&CmpLazyFlushTimerLock, &OldIrql);
-    if (!CmpFlusherStarted)
-    {
-        KeReleaseSpinLock(&CmpLazyFlushTimerLock, OldIrql);
-        return;
-    }
 
-    if (InterlockedCompareExchange(&CmpLazyWorkItemActive, 1, 0) != 0)
-    {
-        InterlockedExchange(&CmpLazyFlushPending, 0);
-        KeReleaseSpinLock(&CmpLazyFlushTimerLock, OldIrql);
-        CmpLazyFlush();
-        return;
-    }
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    if (InterlockedCompareExchange(&CmpLazyWorkItemActive, 1, 0) != 0) return;
 
     ExQueueWorkItem(&CmpLazyWorkItem, DelayedWorkQueue);
-    KeReleaseSpinLock(&CmpLazyFlushTimerLock, OldIrql);
 }
 
 VOID
@@ -378,24 +210,14 @@ CmpEnableLazyFlushDpcRoutine(
     _In_opt_ PVOID SystemArgument1,
     _In_opt_ PVOID SystemArgument2)
 {
-    LONG64 OldState;
-
     UNREFERENCED_PARAMETER(Dpc);
     UNREFERENCED_PARAMETER(DeferredContext);
     UNREFERENCED_PARAMETER(SystemArgument1);
     UNREFERENCED_PARAMETER(SystemArgument2);
 
-    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    CmpHoldLazyFlush = FALSE;
 
-    for (;;)
-    {
-        OldState = CmpReadLazyFlushHoldState();
-        if (!(OldState & CMP_LAZY_FLUSH_HELD)) return;
-        if (KeQueryInterruptTime() < (ULONGLONG)(OldState & CMP_LAZY_FLUSH_TIME_MASK)) return;
-        if (InterlockedCompareExchange64(&CmpLazyFlushHoldState,
-                                         OldState & ~CMP_LAZY_FLUSH_HELD,
-                                         OldState) == OldState) return;
-    }
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
 }
 
 /*
@@ -407,17 +229,13 @@ NTAPI
 CmpLazyFlush(VOID)
 {
     LARGE_INTEGER Due;
-    KIRQL OldIrql;
 
-    if (CmpNoWrite || CmpLazyFlushIsHeld()) return;
+    if (!CmpFlusherStarted) return;
+    if (CmpNoWrite || CmpHoldLazyFlush) return;
+    if (InterlockedCompareExchange(&CmpLazyFlushPending, 1, 0) != 0) return;
 
-    KeAcquireSpinLock(&CmpLazyFlushTimerLock, &OldIrql);
-    if (CmpFlusherStarted && InterlockedCompareExchange(&CmpLazyFlushPending, 1, 0) == 0)
-    {
-        Due.QuadPart = Int32x32To64(CmpLazyFlushIntervalInSeconds, -10000000);
-        KeSetTimer(&CmpLazyFlushTimer, Due, &CmpLazyFlushDpc);
-    }
-    KeReleaseSpinLock(&CmpLazyFlushTimerLock, OldIrql);
+    Due.QuadPart = Int32x32To64(CmpLazyFlushIntervalInSeconds, -10000000);
+    KeSetTimer(&CmpLazyFlushTimer, Due, &CmpLazyFlushDpc);
 }
 
 /*
@@ -430,37 +248,19 @@ CmSetLazyFlushState(
     _In_ BOOLEAN Enable)
 {
     LARGE_INTEGER Due;
-    ULONGLONG Now;
-    ULONGLONG Deadline;
-    LONG64 OldState;
-    KIRQL OldIrql;
 
     if (Enable)
     {
-        for (;;)
-        {
-            OldState = CmpReadLazyFlushHoldState();
-            if (!(OldState & CMP_LAZY_FLUSH_HELD)) return;
-            if (InterlockedCompareExchange64(&CmpLazyFlushHoldState,
-                                             OldState & ~CMP_LAZY_FLUSH_HELD,
-                                             OldState) == OldState) return;
-        }
+        CmpHoldLazyFlush = FALSE;
+        return;
     }
 
-    Now = KeQueryInterruptTime();
-    Deadline = Now + Int32x32To64(CmpLazyFlushIntervalInSeconds * 2, 10000000);
-    if (Deadline < Now || Deadline > (ULONGLONG)CMP_LAZY_FLUSH_TIME_MASK)
-    {
-        Deadline = (ULONGLONG)CMP_LAZY_FLUSH_TIME_MASK;
-    }
-    KeAcquireSpinLock(&CmpLazyFlushTimerLock, &OldIrql);
-    if (CmpFlusherStarted)
-    {
-        CmpWriteLazyFlushHoldState((LONG64)Deadline | CMP_LAZY_FLUSH_HELD);
-        Due.QuadPart = Int32x32To64(CmpLazyFlushIntervalInSeconds * 2, -10000000);
-        KeSetTimer(&CmpEnableLazyFlushTimer, Due, &CmpEnableLazyFlushDpc);
-    }
-    KeReleaseSpinLock(&CmpLazyFlushTimerLock, OldIrql);
+    CmpHoldLazyFlush = TRUE;
+
+    if (!CmpFlusherStarted) return;
+
+    Due.QuadPart = Int32x32To64(CmpLazyFlushIntervalInSeconds * 2, -10000000);
+    KeSetTimer(&CmpEnableLazyFlushTimer, Due, &CmpEnableLazyFlushDpc);
 }
 
 CODE_SEG("INIT")
@@ -469,7 +269,6 @@ NTAPI
 CmpCmdInit(
     _In_ BOOLEAN SetupBoot)
 {
-    KeInitializeSpinLock(&CmpLazyFlushTimerLock);
     KeInitializeTimer(&CmpLazyFlushTimer);
     KeInitializeDpc(&CmpLazyFlushDpc, CmpLazyFlushDpcRoutine, NULL);
     ExInitializeWorkItem(&CmpLazyWorkItem, CmpLazyFlushWorker, NULL);
@@ -480,7 +279,7 @@ CmpCmdInit(
                     NULL);
 
     CmpFlusherStarted = TRUE;
-    CmpWriteLazyFlushHoldState(CMP_LAZY_FLUSH_HELD_FOREVER);
+    CmpHoldLazyFlush = TRUE;
 
     if (SetupBoot) CmpWasSetupBoot = TRUE;
 }
@@ -489,18 +288,13 @@ VOID
 NTAPI
 CmpShutdownWorkers(VOID)
 {
-    KIRQL OldIrql;
+    if (!CmpFlusherStarted) return;
 
-    KeAcquireSpinLock(&CmpLazyFlushTimerLock, &OldIrql);
-    if (CmpFlusherStarted)
-    {
-        CmpFlusherStarted = FALSE;
-        CmpWriteLazyFlushHoldState(CMP_LAZY_FLUSH_HELD_FOREVER);
-        KeCancelTimer(&CmpLazyFlushTimer);
-        KeCancelTimer(&CmpEnableLazyFlushTimer);
-        InterlockedExchange(&CmpLazyFlushPending, 0);
-    }
-    KeReleaseSpinLock(&CmpLazyFlushTimerLock, OldIrql);
+    CmpFlusherStarted = FALSE;
+    CmpHoldLazyFlush = TRUE;
+
+    KeCancelTimer(&CmpLazyFlushTimer);
+    KeCancelTimer(&CmpEnableLazyFlushTimer);
 }
 
 /*
