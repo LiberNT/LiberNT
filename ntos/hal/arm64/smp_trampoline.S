@@ -162,6 +162,7 @@ HalpArm64ApTrampolineEntry:
 
 .Lap_el1_entry:
     /* Enable base FP/SIMD at EL1 even if firmware left FPEN=0; keep SVE/SME trapped. */
+.Lap_cpacr_start:
     mrs x0, cpacr_el1
     mov x1, #3
     orr x0, x0, x1, lsl #20
@@ -169,6 +170,7 @@ HalpArm64ApTrampolineEntry:
     bic x0, x0, x1, lsl #24
     msr cpacr_el1, x0
     isb
+.Lap_cpacr_end:
 
     adr     x19, HalpArm64ApDataPhys
     ldr     x19, [x19]              /* Load the data structure physical address */
