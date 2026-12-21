@@ -9,6 +9,7 @@
 #include <hostrt.h>
 
 #define MARKER 0x4d41524b
+#define TITLE_ALLOCATION 2
 
 typedef struct _CLIENT
 {
@@ -204,6 +205,15 @@ static VOID StartWindows(VOID)
     CdFinishFastRequest(Request, STATUS_SUCCESS, 0);
 }
 
+static VOID AcceptWindows(VOID)
+{
+    PCD_REQUEST Request = CONTAINING_RECORD(Server->Queue.Flink, CD_REQUEST, Entry);
+
+    HOST_CHECK(Request->Code == CD_IO_CONNECT);
+    RemoveEntryList(&Request->Entry);
+    CdFinishFastRequest(Request, STATUS_SUCCESS, 0);
+}
+
 static VOID RefuseFirst(VOID)
 {
     PCD_REQUEST Request = CONTAINING_RECORD(Server->Queue.Flink, CD_REQUEST, Entry);
@@ -317,6 +327,35 @@ static VOID TestEachAllocation(BOOLEAN Legacy)
     HOST_CHECK_MSG(i > 3, "legacy %u: only %d allocations were tried", Legacy, i);
 }
 
+static VOID TestUnneededTitle(BOOLEAN Windows)
+{
+    Start(!Windows);
+    OnWait = Windows ? StartWindows : NULL;
+    HOST_CHECK(Create(&First, L"first") == STATUS_SUCCESS);
+    HOST_CHECK(Windows || TakeTitle(L"first"));
+    HOST_CHECK(IsListEmpty(&Server->Queue));
+    OnWait = Windows ? AcceptWindows : NULL;
+    FailAllocation = TITLE_ALLOCATION;
+    HOST_CHECK_MSG(Create(&Second, L"second") == STATUS_SUCCESS, "Windows %u: a later connection needed a title", Windows);
+    HOST_CHECK(HostPoolFailAfter == -1);
+    HOST_CHECK(OnWait == NULL);
+    HOST_CHECK(IsListEmpty(&Server->Queue));
+    Finish("title of a later connection");
+}
+
+static VOID TestFirstOnWindows(VOID)
+{
+    Start(FALSE);
+    Server->Windows = TRUE;
+    OnWait = AcceptWindows;
+    FailAllocation = TITLE_ALLOCATION;
+    HOST_CHECK_MSG(Create(&First, L"first") == STATUS_SUCCESS, "a server of the Windows protocol needed a title");
+    HOST_CHECK(HostPoolFailAfter == -1);
+    HOST_CHECK(OnWait == NULL);
+    HOST_CHECK(IsListEmpty(&Server->Queue));
+    Finish("first connection to a server of the Windows protocol");
+}
+
 int main(void)
 {
     Start(TRUE);
@@ -399,5 +438,8 @@ int main(void)
 
     TestEachAllocation(TRUE);
     TestEachAllocation(FALSE);
+    TestUnneededTitle(FALSE);
+    TestUnneededTitle(TRUE);
+    TestFirstOnWindows();
     return HOST_CHECK_DONE();
 }
