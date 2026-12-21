@@ -19,6 +19,7 @@ host_c_test(NAME ke.compact_service_table SOURCE t_compact_service_table.c COMPO
 host_c_test(NAME io.load_driver_name SOURCE t_load_driver_name.c COMPONENT ntoskrnl)
 host_c_test(NAME ex.extend_service_table SOURCE t_extend_service_table.c COMPONENT ntoskrnl)
 host_c_test(NAME ps.win32_callouts SOURCE t_win32_callouts.c COMPONENT ntoskrnl)
+host_c_test(NAME ps.energy_components SOURCE t_energy_components.c COMPONENT ntoskrnl)
 host_c_test(NAME po.power_action_callout SOURCE t_power_action_callout.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.pnp_stack_drivers SOURCE t_pnp_stack_drivers.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.break_in_keyboard SOURCE t_kd_break_in.c COMPONENT ntoskrnl)
