@@ -99,6 +99,38 @@ Subscribe(IWbemServices *Services, TEST_SINK *Sink, const WCHAR *Language, const
     return hr;
 }
 
+static
+VOID
+TestProviderEvent(IWbemServices *Services)
+{
+    TEST_SINK Sink;
+
+    ok_hex(Subscribe(Services, &Sink, L"WQL", L"SELECT * FROM Win32_ProcessStartTrace"), S_OK);
+    ok_hex(IWbemServices_CancelAsyncCall(Services, &Sink.IWbemObjectSink_iface), S_OK);
+    ok_long(WaitForSingleObject(Sink.Ended, INFINITE), WAIT_OBJECT_0);
+    ok_hex(Sink.Status, WBEM_E_CALL_CANCELLED);
+    CloseHandle(Sink.Ended);
+}
+
+static
+VOID
+TestEventClass(IWbemServices *Services)
+{
+    BSTR Path = SysAllocString(L"__InstanceCreationEvent");
+    IWbemClassObject *Class = NULL;
+    VARIANT Value;
+
+    ok_hex(IWbemServices_GetObject(Services, Path, 0, NULL, &Class, NULL), S_OK);
+    SysFreeString(Path);
+    if (!Class)
+        return;
+    VariantInit(&Value);
+    ok_hex(IWbemClassObject_Get(Class, L"__SUPERCLASS", 0, &Value, NULL, NULL), S_OK);
+    ok(V_VT(&Value) == VT_BSTR && !wcscmp(V_BSTR(&Value), L"__InstanceOperationEvent"), "Wrong base class\n");
+    VariantClear(&Value);
+    IWbemClassObject_Release(Class);
+}
+
 START_TEST(EventQueryError)
 {
     IEnumWbemClassObject *Enum;
@@ -139,5 +171,7 @@ START_TEST(EventQueryError)
     ok_long(WaitForSingleObject(Sink.Ended, INFINITE), WAIT_OBJECT_0);
     ok_hex(Sink.Status, WBEM_E_CALL_CANCELLED);
     CloseHandle(Sink.Ended);
+    TestProviderEvent(Services);
+    TestEventClass(Services);
     IWbemServices_Release(Services);
 }

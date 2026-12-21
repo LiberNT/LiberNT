@@ -796,6 +796,8 @@ static HRESULT WINAPI wbem_services_GetObject(
             return hr;
         }
     }
+    if (ppObject && WmiRepoSystemClass( wbemprox_namespace_name( services->ns ), strObjectPath, ppObject ) == S_OK)
+        return S_OK;
 #endif
     return get_object( services->ns, strObjectPath, ppObject );
 }
@@ -1190,13 +1192,12 @@ static HRESULT WINAPI wbem_services_ExecNotificationQuery(
 
     if (!ppEnum) return WBEM_E_INVALID_PARAMETER;
     if (FAILED(hr = WmiCheckEventQuery( iface, strQueryLanguage, strQuery ))) return hr;
-    if (hr == S_OK)
-        return WmiEventEnumCreate( wbemprox_namespace_name( services->ns ), strQuery, watch_enumerate, services->ns,
-                                   ppEnum );
-    /* TODO: extrinsic, class and namespace events */
-#endif
+    return WmiEventEnumCreate( wbemprox_namespace_name( services->ns ), strQuery, watch_enumerate, services->ns,
+                               ppEnum );
+#else
     FIXME("\n");
     return WBEM_E_FAILED;
+#endif
 }
 
 static HRESULT WINAPI wbem_services_ExecNotificationQueryAsync(
@@ -1208,56 +1209,14 @@ static HRESULT WINAPI wbem_services_ExecNotificationQueryAsync(
     IWbemObjectSink *pResponseHandler )
 {
     struct wbem_services *services = impl_from_IWbemServices( iface );
-    IWbemObjectSink *sink;
-    HRESULT hr = E_OUTOFMEMORY;
-    struct async_header *async;
-    struct async_query *query;
+    HRESULT hr;
 
     TRACE( "%p, %s, %s, %#lx, %p, %p\n", iface, debugstr_w(strQueryLanguage), debugstr_w(strQuery),
            lFlags, pCtx, pResponseHandler );
 
     if (!pResponseHandler) return WBEM_E_INVALID_PARAMETER;
-#ifdef __LIBERNT__
     if (FAILED(hr = WmiCheckEventQuery( iface, strQueryLanguage, strQuery ))) return hr;
-    if (hr == S_OK) return add_watch( services, strQuery, pResponseHandler );
-#endif
-
-    hr = IWbemObjectSink_QueryInterface( pResponseHandler, &IID_IWbemObjectSink, (void **)&sink );
-    if (FAILED(hr)) return hr;
-
-    EnterCriticalSection( &services->cs );
-
-    if (services->async)
-    {
-        FIXME("handle more than one pending async\n");
-        hr = WBEM_E_FAILED;
-        goto done;
-    }
-    if (!(query = calloc( 1, sizeof(*query) ))) goto done;
-    async = (struct async_header *)query;
-
-    if (!(init_async( async, sink, async_exec_query )))
-    {
-        free_async( async );
-        goto done;
-    }
-    if (!(query->str = wcsdup( strQuery )))
-    {
-        free_async( async );
-        goto done;
-    }
-    hr = queue_async( async );
-    if (hr == S_OK) services->async = async;
-    else
-    {
-        free( query->str );
-        free_async( async );
-    }
-
-done:
-    LeaveCriticalSection( &services->cs );
-    IWbemObjectSink_Release( sink );
-    return hr;
+    return add_watch( services, strQuery, pResponseHandler );
 }
 
 static HRESULT WINAPI wbem_services_ExecMethod(
