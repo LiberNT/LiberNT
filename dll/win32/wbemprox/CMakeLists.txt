@@ -18,6 +18,7 @@ list(APPEND SOURCE
     sysrestore.c
     table.c
     wbemlocator.c
+    wmiclass.c
     wmidcpl.c
     wmievent.c
     wmieventquery.c

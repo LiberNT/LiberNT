@@ -447,6 +447,28 @@ struct table *create_table( enum wbm_namespace ns, const WCHAR *name )
     return NULL;
 }
 
+const struct table *get_next_builtin_table( enum wbm_namespace ns, const struct table *prev )
+{
+    const struct table *ret = NULL;
+    struct list *entry;
+
+    if (ns == WBEMPROX_NAMESPACE_LAST) return NULL;
+
+    EnterCriticalSection( &table_list_cs );
+
+    entry = prev ? list_next( table_list[ns], &prev->entry ) : list_head( table_list[ns] );
+    while (entry && !ret)
+    {
+        struct table *table = LIST_ENTRY( entry, struct table, entry );
+
+        if (!(table->flags & TABLE_FLAG_DYNAMIC)) ret = table;
+        entry = list_next( table_list[ns], entry );
+    }
+
+    LeaveCriticalSection( &table_list_cs );
+    return ret;
+}
+
 BOOL add_table( enum wbm_namespace ns, struct table *table )
 {
     struct table *iter;
