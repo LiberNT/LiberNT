@@ -7,6 +7,7 @@ list(APPEND SOURCE
     LayeredHitTest.c
     LayeredWindowAlpha.c
     PointerData.c
+    ScrollBarTracking.c
     ThreadCompletions.c
     TouchProximity.c
     AltTabHook.c
