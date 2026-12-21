@@ -4658,6 +4658,10 @@ static NTSTATUS process_console_ioctls( struct console *console )
             else
                 create_screen_buffer( console, output, 80, 150 );
         }
+        else if (code == IOCTL_CONDRV_INIT_TITLE)
+        {
+            if (!console->title_orig) status = set_console_title( console, ioctl_buffer, in_size );
+        }
         else if (!output)
         {
             status = console_input_ioctl( console, code, ioctl_buffer, in_size, &out_size );
