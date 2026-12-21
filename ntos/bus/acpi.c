@@ -609,6 +609,156 @@ LbpRootRoutes(AML_CONTEXT *Context, PBUS_DEVICE Device, HAL_ACPI_PCI_ROUTE_ENTRY
 }
 
 static BOOLEAN
+LbpDropPower(AML_CONTEXT *Context, PBUS_POWER_SET *Pointer, BOOLEAN Final)
+{
+    PBUS_POWER_SET Set = *Pointer;
+    AML_NODE *Node;
+    AML_VALUE Result;
+
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    if (!Set)
+        return TRUE;
+    while (Set->Count)
+    {
+        Node = Set->Nodes[Set->Count - 1];
+        ASSERT(Node->Value.Kind == AmlPower);
+        ASSERT(Node->PowerUsers != 0);
+        if (Node->PowerUsers == 1 && !LbpValue(Context, Node, "_OFF", &Result) && !Final)
+            return FALSE;
+        --Node->PowerUsers;
+        --Set->Count;
+    }
+    ExFreePoolWithTag(Set, BUS_TAG);
+    *Pointer = NULL;
+    return TRUE;
+}
+
+static NTSTATUS
+LbpPowerList(AML_CONTEXT *Context, AML_NODE *Device, PCSTR Name, PBUS_POWER_SET *Pointer)
+{
+    AML_VALUE List;
+    AML_NODE *Node;
+    PBUS_POWER_SET Set;
+    ULONG I, J, Budget = 100000;
+
+    ASSERT(!*Pointer);
+    if (!AmlChild(Device, Name))
+        return STATUS_SUCCESS;
+    if (!LbpValue(Context, Device, Name, &List) || List.Kind != AmlPackage || List.Size > 65535)
+        return STATUS_ACPI_INVALID_DATA;
+    if (!List.Size)
+        return STATUS_SUCCESS;
+    Set = ExAllocatePoolWithTag(PagedPool, FIELD_OFFSET(BUS_POWER_SET, Nodes) + List.Size * sizeof(AML_NODE *), BUS_TAG);
+    if (!Set)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Set->Count = 0;
+    for (I = 0; I < List.Size; ++I)
+    {
+        if (List.Items[I].Kind != AmlReference)
+            goto Invalid;
+        Node = List.Items[I].Object;
+        if (!Node || Node->Value.Kind != AmlPower || Node->PowerUsers == MAXULONG)
+            goto Invalid;
+        for (J = I; J; --J)
+        {
+            if (!Budget)
+                goto Invalid;
+            --Budget;
+            if ((Set->Nodes[J - 1]->Address >> 8) <= (Node->Address >> 8))
+                break;
+            Set->Nodes[J] = Set->Nodes[J - 1];
+        }
+        Set->Nodes[J] = Node;
+    }
+    Set->Count = List.Size;
+    *Pointer = Set;
+    return STATUS_SUCCESS;
+
+Invalid:
+    ExFreePoolWithTag(Set, BUS_TAG);
+    return STATUS_ACPI_INVALID_DATA;
+}
+
+static NTSTATUS
+LbpChangePower(AML_CONTEXT *Context, PBUS_DEVICE Device, DEVICE_POWER_STATE State)
+{
+    CHAR List[] = "_PR0", Method[] = "_PS0";
+    PBUS_POWER_SET Next = NULL;
+    AML_NODE *Node;
+    AML_VALUE Result;
+    NTSTATUS Status;
+    ULONG I, Count;
+
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    if (State < PowerDeviceD0 || State > PowerDeviceD3)
+        return STATUS_INVALID_PARAMETER;
+    if (!LbpDropPower(Context, &Device->Retiring, FALSE))
+        return STATUS_ACPI_INVALID_DATA;
+    if (Device->PowerState == State)
+        return STATUS_SUCCESS;
+    Method[3] = List[3] = (CHAR)('0' + State - PowerDeviceD0);
+    Status = LbpPowerList(Context, Device->Node, List, &Next);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Next)
+    {
+        Count = Next->Count;
+        Next->Count = 0;
+        for (I = 0; I < Count; ++I)
+        {
+            Node = Next->Nodes[I];
+            if (Node->PowerUsers == MAXULONG || (!Node->PowerUsers && !LbpValue(Context, Node, "_ON_", &Result)))
+                goto Unwind;
+            ++Node->PowerUsers;
+            ++Next->Count;
+        }
+    }
+    if (AmlChild(Device->Node, Method) && !LbpValue(Context, Device->Node, Method, &Result))
+        goto Unwind;
+    Device->Retiring = Device->Power;
+    Device->Power = Next;
+    Device->PowerState = State;
+    return LbpDropPower(Context, &Device->Retiring, FALSE) ? STATUS_SUCCESS : STATUS_ACPI_INVALID_DATA;
+
+Unwind:
+    Device->Retiring = Next;
+    LbpDropPower(Context, &Device->Retiring, FALSE);
+    return STATUS_ACPI_INVALID_DATA;
+}
+
+NTSTATUS
+LbpSetPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State)
+{
+    BUS_HEAP Heap = {0};
+    AML_CONTEXT Context;
+    NTSTATUS Status;
+
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return STATUS_INVALID_DEVICE_STATE;
+    LbpAcquireAml();
+    LbpOpenContext(&Context, &Heap);
+    Status = LbpChangePower(&Context, Device, State);
+    LbpFreeHeap(&Heap);
+    LbpReleaseAml();
+    return Status;
+}
+
+VOID
+LbpReleasePower(PBUS_DEVICE Device)
+{
+    BUS_HEAP Heap = {0};
+    AML_CONTEXT Context;
+
+    PAGED_CODE();
+    LbpAcquireAml();
+    LbpOpenContext(&Context, &Heap);
+    LbpDropPower(&Context, &Device->Retiring, TRUE);
+    LbpDropPower(&Context, &Device->Power, TRUE);
+    LbpFreeHeap(&Heap);
+    LbpReleaseAml();
+}
+
+static BOOLEAN
 LbpDependenciesReady(AML_CONTEXT *Context, AML_NODE *Node)
 {
     AML_VALUE List;

@@ -22,6 +22,11 @@
 #define BUS_TAG 'suBL'
 
 typedef struct _BUS_DEVICE BUS_DEVICE, *PBUS_DEVICE;
+typedef struct _BUS_POWER_SET
+{
+    ULONG Count;
+    AML_NODE *Nodes[ANYSIZE_ARRAY];
+} BUS_POWER_SET, *PBUS_POWER_SET;
 typedef BUS_DEVICE *PPCI_DEVICE;
 typedef struct _BUS_HEAP
 {
@@ -41,6 +46,8 @@ struct _BUS_DEVICE
     AML_NODE *Node;
     PACPI_GPIO_REGION_ACCESS GpioAccess;
     PVOID GpioContext;
+    PBUS_POWER_SET Power, Retiring;
+    DEVICE_POWER_STATE PowerState;
     USHORT Segment;
     ULONG BusNumber, LastBus, Address;
     PCI_SLOT_NUMBER SlotNumber;
@@ -80,5 +87,7 @@ VOID LbpUnbindFunction(PBUS_DEVICE Device);
 NTSTATUS NTAPI LbpGpioConnect(PVOID Context, PACPI_GPIO_REGION_ACCESS Access, PVOID AccessContext);
 VOID NTAPI LbpGpioDisconnect(PVOID Context);
 VOID LbpDetachNode(PBUS_DEVICE Device);
+NTSTATUS LbpSetPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State);
+VOID LbpReleasePower(PBUS_DEVICE Device);
 VOID LbpInitializeAml(VOID);
 PBUS_DEVICE LbpOurDevice(PDEVICE_OBJECT Object);

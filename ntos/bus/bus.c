@@ -148,6 +148,8 @@ LbpDeleteChild(PBUS_DEVICE Child)
     PBUS_DEVICE Bus = Child->Parent;
     ASSERT(!Child->Fdo);
     ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
+    if (Child->Node)
+        LbpReleasePower(Child);
     if (Child->Pci && Child->Node)
         LbpUnbindFunction(Child);
     if (!Child->Pci && Child->Node)
@@ -676,7 +678,12 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
         PoStartNextPowerIrp(Irp);
         Forward = Device->Fdo;
         if (!Forward && Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == DevicePowerState)
-            PoSetPowerState(Object, DevicePowerState, Stack->Parameters.Power.State);
+        {
+            if (Device->Node)
+                Status = LbpSetPower(Device, Stack->Parameters.Power.State.DeviceState);
+            if (NT_SUCCESS(Status))
+                PoSetPowerState(Object, DevicePowerState, Stack->Parameters.Power.State);
+        }
         if (Stack->MinorFunction != IRP_MN_SET_POWER && Stack->MinorFunction != IRP_MN_QUERY_POWER)
             Status = Irp->IoStatus.Status;
     }

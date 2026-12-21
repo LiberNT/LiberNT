@@ -53,6 +53,8 @@ unsigned int HostChecks, HostCheckFailures;
 static PBUS_DEVICE LbpFunctions;
 static BUS_DEVICE Bus;
 static int AmlHeld;
+static NTSTATUS FirmwareStatus;
+static int FirmwareCalls;
 
 #define ASSERT HOST_CHECK
 #define PAGED_CODE() ((void)0)
@@ -148,6 +150,20 @@ IoReleaseRemoveLockAndWait(int *Lock, PIRP Irp)
     HOST_CHECK(Lock == &Irp->Child->RemoveLock && *Lock == 1);
     HOST_CHECK(!Bus.Lock.OwnerThread && !AmlHeld && !Irp->Child->Deleted);
     *Lock = 0;
+}
+
+static NTSTATUS
+LbpSetPower(PBUS_DEVICE Device, int State)
+{
+    HOST_CHECK(Device->RemoveLock && State >= PowerDeviceD0 && State <= PowerDeviceD3);
+    FirmwareCalls++;
+    return FirmwareStatus;
+}
+
+static void
+LbpReleasePower(PBUS_DEVICE Device)
+{
+    HOST_CHECK(Device->Node && Bus.Lock.OwnerThread && !Device->Deleted);
 }
 
 static void
@@ -278,6 +294,14 @@ TestPower(void)
         HOST_CHECK(Status == STATUS_SUCCESS && Set.Completed && Set.PowerStarted);
         HOST_CHECK(Set.IoStatus.Status == Status && Child.PowerCalls == Calls + 1 && Child.CurrentState == State);
     }
+    HOST_CHECK(FirmwareCalls == 4);
+    FirmwareStatus = STATUS_ACPI_INVALID_DATA;
+    Late.Stack.Parameters.Power.Type = DevicePowerState;
+    Late.Stack.Parameters.Power.State.DeviceState = PowerDeviceD3;
+    Status = LbpDispatch(&Child, &Late);
+    HOST_CHECK(Status == FirmwareStatus && Late.IoStatus.Status == Status && Late.Completed);
+    HOST_CHECK(FirmwareCalls == 5 && Child.CurrentState == PowerDeviceD0 && Child.PowerCalls == 4);
+    Late.Completed = Late.PowerStarted = 0;
     Child.Removing = 1;
     Late.Stack.Parameters.Power.Type = DevicePowerState;
     Late.Stack.Parameters.Power.State.DeviceState = PowerDeviceD3;

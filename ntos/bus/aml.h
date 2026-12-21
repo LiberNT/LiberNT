@@ -46,7 +46,7 @@ struct _AML_NODE
     char Name[4];
     AML_VALUE Value;
     uint64_t Address;
-    uint32_t Flags;
+    uint32_t Flags, PowerUsers;
     uint8_t Space, Absent;
     struct _AML_CONNECTION *Connection;
     void *Binding;

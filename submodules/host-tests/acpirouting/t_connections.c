@@ -34,6 +34,15 @@ typedef void VOID, *PVOID;
 typedef uint64_t ULONG64, ULONGLONG;
 typedef unsigned ULONG, BOOLEAN;
 typedef const char *PCSTR;
+typedef char CHAR;
+typedef enum { PowerDeviceUnspecified, PowerDeviceD0, PowerDeviceD1, PowerDeviceD2, PowerDeviceD3 } DEVICE_POWER_STATE;
+#define ANYSIZE_ARRAY 1
+#define MAXULONG UINT32_MAX
+#define FIELD_OFFSET(t,m) offsetof(t,m)
+#define ExAllocatePoolWithTag(pool,bytes,tag) (FailAllocation ? NULL : malloc(bytes))
+#define ExFreePoolWithTag(ptr,tag) free(ptr)
+static int FailAllocation;
+#include "power_set.h"
 enum { FALSE, TRUE, BusRelations };
 static unsigned Invalidations;
 #define IoInvalidateDeviceRelations(device,type) (++Invalidations)
@@ -47,6 +56,8 @@ typedef struct _BUS_DEVICE
     PACPI_GPIO_REGION_ACCESS GpioAccess;
     PVOID GpioContext;
     int Pci, Fdo, Rescan, Reported, Absent, Missing;
+    PBUS_POWER_SET Power, Retiring;
+    DEVICE_POWER_STATE PowerState;
 } BUS_DEVICE, *PBUS_DEVICE;
 static struct { int OwnerThread; } LbpAmlMutex;
 
@@ -231,11 +242,91 @@ TestDeviceCheck(void)
     LbpReleaseAml();
 }
 
+static unsigned Pin;
+
+static NTSTATUS
+PowerAccess(PVOID Node, int Write, const uint8_t *Data, unsigned Size, unsigned Index, unsigned Count, ULONG64 *Bits)
+{
+    HOST_CHECK(Node == Controller && Write);
+    HOST_CHECK(Index == 0 && Count == 1 && Size == 37 && Data[23] == 0x59);
+    ++Transfers;
+    if (Reject)
+        return STATUS_UNSUCCESSFUL;
+    Pin = (unsigned)*Bits;
+    return STATUS_SUCCESS;
+}
+
+static void
+TestPower(void)
+{
+    static const uint8_t Table[] = {
+        0x5b,0x84,56,'P','W','R','0',0,1,0,
+        20,23,'_','O','N','_',0,0x70,1,0x5c,0x2f,3,'_','S','B','_','G','P','I','O','L','I','D','S',
+        20,23,'_','O','F','F',0,0x70,0,0x5c,0x2f,3,'_','S','B','_','G','P','I','O','L','I','D','S',
+        0x5b,0x82,17,'D','E','V','0',8,'_','P','R','0',0x12,6,1,'P','W','R','0',
+        0x5b,0x82,17,'D','E','V','1',8,'_','P','R','0',0x12,6,1,'P','W','R','0',
+        0x5b,0x82,29,'D','E','V','2',8,'_','P','R','0',0x12,6,1,'P','W','R','0',
+        20,11,'_','P','S','0',0,0xa4,'F','A','I','L'
+    };
+    BUS_DEVICE First = {0}, Second = {0}, Failed = {0}, Provider = {0};
+    AML_NODE *Power;
+    int Loaded = AmlLoad(&Context, ForwardConnectionAml + 36, sizeof(ForwardConnectionAml) - 36) &&
+                 AmlLoad(&Context, Table, sizeof(Table));
+
+    HOST_CHECK(Loaded);
+    if (!Loaded)
+        return;
+    Controller = AmlPath(Context.Root, "\\_SB.GPIO", 9);
+    Power = AmlChild(Context.Root, "PWR0");
+    First.Node = AmlChild(Context.Root, "DEV0");
+    Second.Node = AmlChild(Context.Root, "DEV1");
+    Failed.Node = AmlChild(Context.Root, "DEV2");
+    HOST_CHECK(Controller && Power && First.Node && Second.Node && Failed.Node);
+    if (!Controller || !Power || !First.Node || !Second.Node || !Failed.Node)
+        return;
+    Provider.Node = Controller;
+    Controller->Binding = &Provider;
+    Context.Gpio = LbpGpioAccess;
+    HOST_CHECK(LbpGpioConnect(&Provider, PowerAccess, Controller) == STATUS_SUCCESS);
+    LbpAcquireAml();
+    FailAllocation = 1;
+    HOST_CHECK(LbpChangePower(&Context, &First, PowerDeviceD0) == STATUS_INSUFFICIENT_RESOURCES);
+    HOST_CHECK(!Transfers && !Power->PowerUsers && !First.Power);
+    FailAllocation = 0;
+    Reject = 1;
+    HOST_CHECK(LbpChangePower(&Context, &First, PowerDeviceD0) == STATUS_ACPI_INVALID_DATA);
+    HOST_CHECK(!Pin && !Power->PowerUsers && !First.Power && Transfers == 1);
+    Reject = 0;
+    HOST_CHECK(LbpChangePower(&Context, &Failed, PowerDeviceD0) == STATUS_ACPI_INVALID_DATA);
+    HOST_CHECK(!Pin && !Power->PowerUsers && !Failed.Power && !Failed.Retiring && Transfers == 3);
+    HOST_CHECK(LbpChangePower(&Context, &First, PowerDeviceD0) == STATUS_SUCCESS);
+    HOST_CHECK(LbpChangePower(&Context, &First, PowerDeviceD0) == STATUS_SUCCESS);
+    HOST_CHECK(Pin == 1 && Power->PowerUsers == 1 && Transfers == 4);
+    HOST_CHECK(LbpChangePower(&Context, &Second, PowerDeviceD0) == STATUS_SUCCESS);
+    HOST_CHECK(Pin == 1 && Power->PowerUsers == 2 && Transfers == 4);
+    HOST_CHECK(LbpChangePower(&Context, &First, PowerDeviceD3) == STATUS_SUCCESS);
+    HOST_CHECK(Pin == 1 && Power->PowerUsers == 1 && Transfers == 4);
+    Reject = 1;
+    HOST_CHECK(LbpChangePower(&Context, &Second, PowerDeviceD3) == STATUS_ACPI_INVALID_DATA);
+    HOST_CHECK(Pin == 1 && Power->PowerUsers == 1 && Second.Retiring && Transfers == 5);
+    Reject = 0;
+    HOST_CHECK(LbpChangePower(&Context, &Second, PowerDeviceD3) == STATUS_SUCCESS);
+    HOST_CHECK(!Pin && !Power->PowerUsers && !Second.Retiring && Transfers == 6);
+    HOST_CHECK(LbpChangePower(&Context, &First, PowerDeviceD0) == STATUS_SUCCESS);
+    HOST_CHECK(Pin == 1 && Power->PowerUsers == 1 && Transfers == 7);
+    HOST_CHECK(LbpDropPower(&Context, &First.Power, TRUE));
+    HOST_CHECK(!Pin && !Power->PowerUsers && !First.Power && Transfers == 8);
+    LbpReleaseAml();
+    LbpGpioDisconnect(&Provider);
+}
+
 int main(int argc, char **argv)
 {
     Context.Allocate = Allocate;
     if (argc == 2 && !strcmp(argv[1], "gpio"))
         TestConnections();
+    else if (argc == 2 && !strcmp(argv[1], "power"))
+        TestPower();
     else if (argc == 2 && !strcmp(argv[1], "check"))
         TestDeviceCheck();
     else if (argc == 2 && !strcmp(argv[1], "events"))
