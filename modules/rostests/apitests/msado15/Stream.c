@@ -287,6 +287,51 @@ TestType(IDispatch *Stream)
 }
 
 static void
+OpenWith(IDispatch *Stream, VARTYPE Source, LONG Mode, LONG Options, HRESULT Expected)
+{
+    VARIANT Args[3] = {0};
+
+    V_VT(&Args[2]) = Source;
+    if (Source == VT_ERROR)
+        V_ERROR(&Args[2]) = DISP_E_PARAMNOTFOUND;
+    else if (Source == VT_BSTR)
+    {
+        V_BSTR(&Args[2]) = SysAllocString(L"");
+        ok(V_BSTR(&Args[2]) != NULL, "Allocating an empty source failed\n");
+        if (!V_BSTR(&Args[2]))
+            return;
+    }
+    V_VT(&Args[1]) = VT_I4;
+    V_I4(&Args[1]) = Mode;
+    V_VT(&Args[0]) = VT_I4;
+    V_I4(&Args[0]) = Options;
+    Invoke(Stream, L"Open", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, Expected);
+    VariantClear(&Args[2]);
+}
+
+static void
+TestOpen(IDispatch *Stream)
+{
+    SetLong(Stream, L"Mode", 2);
+    OpenWith(Stream, VT_ERROR, 1, -1, ADO_E_INVALID_ARGUMENT);
+    OpenWith(Stream, VT_ERROR, 4096, -1, ADO_E_INVALID_ARGUMENT);
+    OpenWith(Stream, VT_ERROR, 0, 0, ADO_E_INVALID_ARGUMENT);
+    OpenWith(Stream, VT_ERROR, 0, 1, ADO_E_INVALID_ARGUMENT);
+    OpenWith(Stream, VT_ERROR, 0, 4, ADO_E_INVALID_ARGUMENT);
+    OpenWith(Stream, VT_EMPTY, 0, -1, ADO_E_INVALID_ARGUMENT);
+    OpenWith(Stream, VT_NULL, 0, -1, ADO_E_INVALID_ARGUMENT);
+    OpenWith(Stream, VT_BSTR, 0, -1, ADO_E_INVALID_ARGUMENT);
+    CheckLong(Stream, L"State", 0);
+    CheckLong(Stream, L"Mode", 2);
+    OpenWith(Stream, VT_ERROR, 0, -1, S_OK);
+    CheckLong(Stream, L"State", 1);
+    CheckLong(Stream, L"Mode", 2);
+    Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_OPEN);
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    SetLong(Stream, L"Mode", 0);
+}
+
+static void
 TestMode(IDispatch *Stream)
 {
     CheckLong(Stream, L"Mode", 0);
@@ -526,6 +571,7 @@ START_TEST(Stream)
         TestCopy(Stream);
         TestType(Stream);
         TestMode(Stream);
+        TestOpen(Stream);
         TestLineSeparator(Stream);
         TestCharset(Stream);
         IDispatch_Release(Stream);
