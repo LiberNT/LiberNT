@@ -1106,7 +1106,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     HANDLE hConnection;
     HWND SettingsWindow = NULL;
     DWM_GPU_INITIALIZE_RESULT InitializeResult;
-    DWM_SETTINGS Settings = {DWM_EFFECT_ALL, FALSE, DwmGpuComposeIsActive};
+    DWM_SETTINGS Settings = {DWM_EFFECT_DEFAULTS, FALSE, DwmGpuComposeIsActive};
     BOOL forceFull = TRUE;
     BOOL pointerChanged;
     ULONG screenRead = 0;

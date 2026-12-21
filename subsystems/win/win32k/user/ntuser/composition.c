@@ -45,7 +45,7 @@ typedef struct _REDIRECT_ENTRY
     DWM_CAPTION_CACHE FrontCaption;
     RECTL        WindowRect;   /* last position submitted to the compositor    */
     BOOL         WindowRectValid;
-    BOOL         DragShadowSuppressed;
+    BOOL         RemoteDragActive;
     LONG         PaintCount;   /* BeginPaint..EndPaint depth on this tree      */
     PTHREADINFO  PaintOwner;   /* thread that opened the outer paint bracket   */
     LONG         DcCount;      /* GetDC..ReleaseDC depth on this tree          */
@@ -3505,16 +3505,16 @@ IntCompositionDamageWindow(_In_opt_ PWND Wnd)
 }
 
 VOID
-IntCompositionSetDragShadowSuppressed(_In_ PWND Wnd, _In_ BOOL Suppressed)
+IntCompositionSetRemoteDragActive(_In_ PWND Wnd, _In_ BOOL Active)
 {
     REDIRECT_ENTRY *e;
 
     ASSERT(UserIsEnteredExclusive());
     e = IntCompositionFind(Wnd);
-    if (e == NULL || e->DragShadowSuppressed == Suppressed)
+    if (e == NULL || e->RemoteDragActive == Active)
         return;
 
-    e->DragShadowSuppressed = Suppressed;
+    e->RemoteDragActive = Active;
     IntCompositionDamageWindowMetadata(Wnd);
 }
 
@@ -5229,10 +5229,11 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                   (g_DwmFrameWindows[count].AnimFlags == DWM_ANIM_MOVE ||
                    g_DwmFrameWindows[count].AnimFlags == DWM_ANIM_MAXIMIZE ||
                    e->AnimPending))) &&
-                !e->DragShadowSuppressed &&
                 UserHasWindowEdge(w->style, w->ExStyle))
             {
                 lf |= DWM_WINDOW_NC_SHADOW;
+                if (e->RemoteDragActive)
+                    lf |= DWM_WINDOW_REMOTE_DRAG;
             }
             if (gpqForeground != NULL &&
                 gpqForeground->spwndActive == w)

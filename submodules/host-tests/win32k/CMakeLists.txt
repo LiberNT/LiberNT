@@ -32,6 +32,32 @@ set_tests_properties(win32k.mouse_accel PROPERTIES TIMEOUT 30)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/frame_shadow.h
     SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/composition.c
     BLOCKS "            if ((!(w->style & (WS_MINIMIZE | WS_MAXIMIZE))" "            }")
-add_executable(win32k_drag_shadow t_drag_shadow.c ${CMAKE_CURRENT_BINARY_DIR}/frame_shadow.h)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/shadow_effects.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/base/system/dwm/settings.h
+    BLOCKS "#define DWM_EFFECT_ANIMATIONS" "#define DWM_EFFECT_ALL")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/apply_shadow.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/base/system/dwm/settings.c
+    BLOCKS "    if (!(Effects & DWM_EFFECT_SHADOWS)" "        Window->LayerFlags &= ~DWM_WINDOW_NC_SHADOW;")
+add_executable(win32k_drag_shadow t_drag_shadow.c ${CMAKE_CURRENT_BINARY_DIR}/frame_shadow.h
+    ${CMAKE_CURRENT_BINARY_DIR}/shadow_effects.h ${CMAKE_CURRENT_BINARY_DIR}/apply_shadow.h)
 target_include_directories(win32k_drag_shadow PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME win32k.drag_shadow COMMAND win32k_drag_shadow)
+
+set(drag_source ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/drag_setter.h
+    SOURCE ${drag_source}/composition.c
+    FUNCTIONS IntCompositionSetRemoteDragActive)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/drag_position.h
+    SOURCE ${drag_source}/nonclient.c
+    BLOCKS "                    BOOL bRedirectedMove =" "                    if (hrgnNew) GreDeleteObject")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/drag_exit.h
+    SOURCE ${drag_source}/nonclient.c
+    BLOCKS "      if (msg.message == WM_KEYDOWN && (msg.wParam == VK_RETURN" "      }")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/drag_cleanup.h
+    SOURCE ${drag_source}/nonclient.c
+    BLOCKS "   if (RemoteDragActive)" "      IntCompositionSetRemoteDragActive(pwnd, FALSE)")
+add_executable(win32k_drag_position t_drag_position.c
+    ${CMAKE_CURRENT_BINARY_DIR}/drag_setter.h ${CMAKE_CURRENT_BINARY_DIR}/drag_position.h
+    ${CMAKE_CURRENT_BINARY_DIR}/drag_exit.h ${CMAKE_CURRENT_BINARY_DIR}/drag_cleanup.h)
+target_include_directories(win32k_drag_position PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME win32k.drag_position COMMAND win32k_drag_position)

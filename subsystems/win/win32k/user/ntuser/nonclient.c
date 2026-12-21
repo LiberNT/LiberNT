@@ -329,7 +329,7 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
    BOOL moved = FALSE;
    BOOL DragFullWindows = FALSE;
    BOOL ImeUiUpdatePending = FALSE;
-   BOOL SuppressDragShadow = FALSE;
+   BOOL RemoteDragActive = FALSE;
    PWND pWndParent = NULL;
    WPARAM syscommand = (wParam & 0xfff0);
    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
@@ -695,17 +695,10 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
                         hittest == HTCAPTION &&
                         pwnd->spwndParent == UserGetDesktopWindow() &&
                         IntCompositionGetRedirectSurface(pwnd) != NULL;
+                    RECT BeforeMove = pwnd->rcWindow;
                     HRGN hrgnNew = NULL;
                     HRGN hrgnOrig = NULL;
 
-                    if (!SuppressDragShadow && bRedirectedMove && bMouseDrag &&
-                        syscommand == SC_MOVE &&
-                        gulRemoteSessionId == PsGetCurrentProcessSessionId() &&
-                        (newRect.left != pwnd->rcWindow.left || newRect.top != pwnd->rcWindow.top))
-                    {
-                       IntCompositionSetDragShadowSuppressed(pwnd, TRUE);
-                       SuppressDragShadow = TRUE;
-                    }
                     if (!bRedirectedMove)
                     {
                        hrgnOrig = GreCreateRectRgnIndirect(&pwnd->rcWindow);
@@ -728,6 +721,14 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
                                               SWP_DEFERERASE |
                                               ((hittest == HTCAPTION) ? SWP_NOSIZE : 0)))
                     {
+                       if (!RemoteDragActive && bRedirectedMove && bMouseDrag &&
+                           syscommand == SC_MOVE &&
+                           gulRemoteSessionId == PsGetCurrentProcessSessionId() &&
+                           (BeforeMove.left != pwnd->rcWindow.left || BeforeMove.top != pwnd->rcWindow.top))
+                       {
+                          IntCompositionSetRemoteDragActive(pwnd, TRUE);
+                          RemoteDragActive = TRUE;
+                       }
                        ImeUiUpdatePending = TRUE;
                     }
                     if (!bRedirectedMove)
@@ -761,8 +762,8 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
       }
    }
 
-   if (SuppressDragShadow)
-      IntCompositionSetDragShadowSuppressed(pwnd, FALSE);
+   if (RemoteDragActive)
+      IntCompositionSetRemoteDragActive(pwnd, FALSE);
    pwnd->head.pti->TIF_flags &= ~TIF_MOVESIZETRACKING;
 
    co_IntSnapPreviewDestroy();
