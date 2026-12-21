@@ -20,7 +20,7 @@ static KSPIN_LOCK BasicNetSlotLock;
 static FAST_MUTEX BasicNetBindMutex;
 static BASICNET_SLOT BasicNetSlots[BASICNET_MAX_ADAPTERS];
 static KDNET_EXTENSIBILITY_IMPORTS BasicNetImports;
-static const PBASICNIC_BIND BasicNetDrivers[] = { BasicNicBindRealtek, BasicNicBindIntel };
+static const PBASICNIC_BIND BasicNetDrivers[] = { BasicNicBindRealtek, BasicNicBindIntel, BasicNicBindDwMac };
 
 const BASICNET_PLATFORM BasicNetPlatform =
 {

@@ -37,3 +37,8 @@ BOOLEAN
 BasicNicBindVirtio(
     _Inout_ PDEBUG_DEVICE_DESCRIPTOR Device,
     _Inout_ PKDNET_EXTENSIBILITY_EXPORTS Exports);
+
+BOOLEAN
+BasicNicBindDwMac(
+    _Inout_ PDEBUG_DEVICE_DESCRIPTOR Device,
+    _Inout_ PKDNET_EXTENSIBILITY_EXPORTS Exports);
