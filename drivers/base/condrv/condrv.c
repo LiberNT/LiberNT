@@ -1762,23 +1762,31 @@ CdDropTitle(
 }
 
 static
-VOID
-CdForgetTitle(
+NTSTATUS
+CdFinishFailedConnect(
     _In_ PCD_CONSOLE Console,
-    _In_ PFILE_OBJECT Connection)
+    _In_ PFILE_OBJECT Connection,
+    _In_ NTSTATUS Status)
 {
     KIRQL OldIrql;
 
+    ASSERT(!NT_SUCCESS(Status));
     ASSERT(Console->RefCount > 0);
     OldIrql = ExAcquireSpinLockExclusive(&CdLock);
-    if (Console->Server && Console->Server->TitleConnection == Connection)
+    if (Console->Server && Console->Server->Legacy)
+    {
+        ASSERT(!Console->Server->Windows);
+        ASSERT(!Console->Server->Title);
+        Status = STATUS_SUCCESS;
+    }
+    else if (Console->Server && Console->Server->TitleConnection == Connection)
     {
         ASSERT(Console->Connected);
-        ASSERT(!Console->Server->Legacy);
         CdDropTitle(Console->Server);
         Console->Connected = FALSE;
     }
     ExReleaseSpinLockExclusive(&CdLock, OldIrql);
+    return Status;
 }
 
 static
@@ -2937,13 +2945,7 @@ CdCallServer(
 
     OldIrql = ExAcquireSpinLockShared(&CdLock);
     KeAcquireSpinLockAtDpcLevel(&Console->Lock);
-    if (Console->Server && Console->Server->Legacy && Code == CD_IO_CONNECT)
-    {
-        ASSERT(!Console->Server->Windows);
-        if (OutSize)
-            RtlZeroMemory(OutData, OutSize);
-    }
-    else if (!Console->Server || Console->Server->Legacy || (!Console->Server->Windows && Code != CD_IO_CONNECT))
+    if (!Console->Server || Console->Server->Legacy || (!Console->Server->Windows && Code != CD_IO_CONNECT))
     {
         Status = STATUS_INVALID_HANDLE;
     }
@@ -4525,11 +4527,15 @@ CdDispatchCreate(
     if (WinConsole)
     {
         if (File->Type == CdFileConnection)
+        {
             Status = CdWinConnect(WinConsole, FileObject, File->ConnectMessage);
+            if (!NT_SUCCESS(Status))
+                Status = CdFinishFailedConnect(WinConsole, FileObject, Status);
+        }
         else
+        {
             Status = CdWinCreateObject(WinConsole, File, WinObjectType, WinProcess, Stack);
-        if (!NT_SUCCESS(Status))
-            CdForgetTitle(WinConsole, FileObject);
+        }
         CdReleaseConsole(WinConsole);
         if (!NT_SUCCESS(Status))
         {
