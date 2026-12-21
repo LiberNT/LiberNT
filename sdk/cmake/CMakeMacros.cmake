@@ -1371,7 +1371,14 @@ function(add_pch_fallback _header)
 endfunction()
 
 function(set_target_cpp_properties _target)
-    cmake_parse_arguments(_CPP "WITH_EXCEPTIONS;WITH_RTTI" "" "" ${ARGN})
+    cmake_parse_arguments(_CPP "WITH_EXCEPTIONS;WITH_RTTI;WITH_UCRT" "" "" ${ARGN})
+
+    if(_CPP_WITH_UCRT AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        get_target_property(_includes ${_target} INCLUDE_DIRECTORIES)
+        list(REMOVE_ITEM _includes "${REACTOS_SOURCE_DIR}/sdk/include/crt")
+        list(APPEND _includes "$<$<COMPILE_LANGUAGE:C>:${REACTOS_SOURCE_DIR}/sdk/include/crt>")
+        set_property(TARGET ${_target} PROPERTY INCLUDE_DIRECTORIES "${_includes}")
+    endif()
 
     if (_CPP_WITH_EXCEPTIONS)
         set_target_properties(${_target} PROPERTIES WITH_CXX_EXCEPTIONS TRUE)
