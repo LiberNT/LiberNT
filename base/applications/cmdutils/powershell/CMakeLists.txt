@@ -1,7 +1,8 @@
 
 list(APPEND SOURCE
     powershell.c
-    pscmdline.c)
+    pscmdline.c
+    pssettings.c)
 
 add_executable(powershell ${SOURCE} powershell.rc)
 set_module_type(powershell win32cui UNICODE)

@@ -4,3 +4,4 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME powershell.cmdline SOURCE t_cmdline.c DEFINES UNICODE _UNICODE)
+host_c_test(NAME powershell.settings SOURCE t_settings.c DEFINES UNICODE _UNICODE)

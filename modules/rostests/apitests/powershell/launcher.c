@@ -459,6 +459,93 @@ static void test_execution_policy(void)
     check_streams(L"-NoProfile -NonInteractive -Command \"Get-ExecutionPolicy -Scope LocalMachine\"", NULL, 0, "Undefined\r\n", STDERR_EMPTY);
 }
 
+static void check_machine_policy(int line, PCWSTR expected)
+{
+    WCHAR value[64];
+    DWORD size = sizeof(value);
+    LONG error;
+
+    error = RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell", L"ExecutionPolicy",
+                         RRF_RT_REG_SZ, NULL, value, &size);
+    ok_(__FILE__, line)(error == (expected ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND), "ExecutionPolicy: error %ld\n", error);
+    if (error == ERROR_SUCCESS && expected)
+        ok_(__FILE__, line)(!wcscmp(value, expected), "ExecutionPolicy is '%ls', expected '%ls'\n", value, expected);
+}
+
+static BOOL is_administrator(void)
+{
+    BYTE sid[SECURITY_MAX_SID_SIZE];
+    DWORD size = sizeof(sid);
+    BOOL member = FALSE;
+
+    ok(CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, sid, &size), "CreateWellKnownSid failed with %lu\n", GetLastError());
+    ok(CheckTokenMembership(NULL, sid, &member), "CheckTokenMembership failed with %lu\n", GetLastError());
+    return member;
+}
+
+static void test_machine_policy(void)
+{
+    static const WCHAR name[] = L"ExecutionPolicy";
+    WCHAR saved[64];
+    DWORD size = sizeof(saved);
+    LONG error, saved_error;
+    HKEY key;
+
+    if (!is_administrator())
+    {
+        check_machine_policy(__LINE__, NULL);
+        check_streams(L"-NoProfile -NonInteractive -Command \"Set-ExecutionPolicy RemoteSigned -Scope LocalMachine -Force\"", NULL, 1, "", STDERR_ANY);
+        check_machine_policy(__LINE__, NULL);
+        skip("The machine policy needs an administrator\n");
+        return;
+    }
+    error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell", 0,
+                          KEY_QUERY_VALUE | KEY_SET_VALUE, &key);
+    ok(error == ERROR_SUCCESS, "RegOpenKeyExW failed with %ld\n", error);
+    if (error != ERROR_SUCCESS)
+        return;
+    saved_error = RegGetValueW(key, NULL, name, RRF_RT_REG_SZ, NULL, saved, &size);
+
+    error = RegSetValueExW(key, name, 0, REG_SZ, (const BYTE *)L"RemoteSigned", sizeof(L"RemoteSigned"));
+    ok(error == ERROR_SUCCESS, "RegSetValueExW failed with %ld\n", error);
+    check_streams(L"-NoProfile -NonInteractive -Command \"Get-ExecutionPolicy\"", NULL, 0, "RemoteSigned\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -Command \"Get-ExecutionPolicy -Scope LocalMachine\"", NULL, 0, "RemoteSigned\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -Command \"Get-ExecutionPolicy -Scope Process\"", NULL, 0, "Undefined\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"Get-ExecutionPolicy -Scope LocalMachine\"", NULL, 0, "RemoteSigned\r\n", STDERR_EMPTY);
+    check_machine_policy(__LINE__, L"RemoteSigned");
+
+    check_streams(L"-NoProfile -NonInteractive -Command \"Set-ExecutionPolicy Unrestricted -Scope LocalMachine -Force; exit 6\"", NULL, 6, "", STDERR_EMPTY);
+    check_machine_policy(__LINE__, L"Unrestricted");
+    check_streams(L"-NoProfile -NonInteractive -Command \"Get-ExecutionPolicy -Scope LocalMachine\"", NULL, 0, "Unrestricted\r\n", STDERR_EMPTY);
+    check_streams(L"-NoProfile -NonInteractive -Command \"Set-ExecutionPolicy Undefined -Scope LocalMachine -Force\"", NULL, 0, "", STDERR_EMPTY);
+    check_machine_policy(__LINE__, NULL);
+
+    if (saved_error == ERROR_SUCCESS)
+        error = RegSetValueExW(key, name, 0, REG_SZ, (const BYTE *)saved, (DWORD)((wcslen(saved) + 1) * sizeof(WCHAR)));
+    else
+        error = RegDeleteValueW(key, name);
+    ok(error == ERROR_SUCCESS || error == ERROR_FILE_NOT_FOUND, "Restoring the policy failed with %ld\n", error);
+    RegCloseKey(key);
+}
+
+/* Without a 32-bit PowerShell 7 the 32-bit launcher has only the 64-bit one to run. */
+static BOOL has_32bit_engine(void)
+{
+    static const WCHAR app_path[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\pwsh.exe";
+    HKEY key;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, app_path, 0, KEY_READ, &key) != ERROR_SUCCESS)
+        return TRUE;
+    RegCloseKey(key);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\PowerShellCore\\InstalledVersions", 0,
+                      KEY_READ | KEY_WOW64_32KEY, &key) != ERROR_SUCCESS)
+    {
+        return FALSE;
+    }
+    RegCloseKey(key);
+    return TRUE;
+}
+
 static void test_other_view(void)
 {
     WCHAR windows_dir[MAX_PATH], program[MAX_PATH];
@@ -466,12 +553,22 @@ static void test_other_view(void)
 
     GetWindowsDirectoryW(windows_dir, ARRAYSIZE(windows_dir));
     IsWow64Process(GetCurrentProcess(), &wow64);
-    check_streams(L"-NoProfile -NonInteractive -Command \"[Environment]::Is64BitProcess\"", NULL, 0,
-                  sizeof(void *) == 8 ? "True\r\n" : "False\r\n", STDERR_EMPTY);
+    if (sizeof(void *) == 8 || !wow64 || has_32bit_engine())
+    {
+        check_streams(L"-NoProfile -NonInteractive -Command \"[Environment]::Is64BitProcess\"", NULL, 0,
+                      sizeof(void *) == 8 ? "True\r\n" : "False\r\n", STDERR_EMPTY);
+    }
+    else
+    {
+        skip("The 32-bit PowerShell 7 is not installed\n");
+    }
     if (sizeof(void *) == 8)
     {
         StringCchPrintfW(program, ARRAYSIZE(program), L"%s\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe", windows_dir);
-        check_program(__LINE__, program, L"-NoProfile -NonInteractive -Command \"[Environment]::Is64BitProcess\"", NULL, 0, "False\r\n", STDERR_EMPTY);
+        if (has_32bit_engine())
+            check_program(__LINE__, program, L"-NoProfile -NonInteractive -Command \"[Environment]::Is64BitProcess\"", NULL, 0, "False\r\n", STDERR_EMPTY);
+        else
+            skip("The 32-bit PowerShell 7 is not installed\n");
         check_program(__LINE__, program, L"-NoProfile -NonInteractive -Command \"exit 23\"", NULL, 23, "", STDERR_EMPTY);
     }
     else if (wow64)
@@ -637,7 +734,7 @@ START_TEST(launcher)
         static void (*const tests[])(void) =
         {
             test_command_line, test_streams, test_native_commands, test_arguments,
-            test_script_files, test_execution_policy, test_other_view
+            test_script_files, test_execution_policy, test_machine_policy, test_other_view
         };
 
         for (index = 0; index < ARRAYSIZE(tests) && !s_reader_stuck; index++)

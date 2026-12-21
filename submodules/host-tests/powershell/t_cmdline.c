@@ -15,6 +15,7 @@
 #define HeapAlloc(Heap, Flags, Size) malloc(Size)
 #define HeapFree(Heap, Flags, Memory) (free(Memory), TRUE)
 
+#include "base/applications/cmdutils/powershell/pssettings.c"
 #include "base/applications/cmdutils/powershell/pscmdline.c"
 
 static unsigned Checks, Failures;

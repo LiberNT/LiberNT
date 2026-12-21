@@ -10,6 +10,7 @@
 #include <strsafe.h>
 
 #include "pscmdline.h"
+#include "pssettings.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -129,26 +130,6 @@ PsIsBase64(
     }
     ASSERT(Padding <= Count);
     return Padding <= 2 && Count % 4 == 0;
-}
-
-static BOOLEAN
-PsIsExecutionPolicy(
-    _In_ PCWSTR Value)
-{
-    static const PCWSTR Policies[] =
-    {
-        L"Unrestricted", L"RemoteSigned", L"AllSigned", L"Restricted", L"Default", L"Bypass", L"Undefined"
-    };
-    ULONG Index;
-
-    ASSERT(Value != NULL);
-
-    for (Index = 0; Index < ARRAYSIZE(Policies); Index++)
-    {
-        if (!_wcsicmp(Value, Policies[Index]))
-            return TRUE;
-    }
-    return FALSE;
 }
 
 static BOOLEAN
