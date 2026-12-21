@@ -26,6 +26,7 @@ list(APPEND SOURCE
     wmiobject.c
     wmipath.c
     wmiprocess.c
+    wmisingleton.c
     wmistore.c
     wmisvc.c)
 

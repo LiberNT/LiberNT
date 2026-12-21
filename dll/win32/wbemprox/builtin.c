@@ -86,7 +86,7 @@ static const struct column col_bios[] =
     { L"EmbeddedControllerMinorVersion", CIM_UINT8 },
     { L"IdentificationCode",             CIM_STRING },
     { L"Manufacturer",                   CIM_STRING|COL_FLAG_DYNAMIC },
-    { L"Name",                           CIM_STRING },
+    { L"Name",                           CIM_STRING|COL_FLAG_KEY },
     { L"PrimaryBIOS",                    CIM_BOOLEAN },
     { L"ReleaseDate",                    CIM_DATETIME|COL_FLAG_DYNAMIC },
     { L"SerialNumber",                   CIM_STRING },
@@ -95,8 +95,11 @@ static const struct column col_bios[] =
     { L"SMBIOSMinorVersion",             CIM_UINT16 },
     { L"SMBIOSPresent",                  CIM_BOOLEAN },
     { L"Status",                         CIM_STRING },
+    { L"SoftwareElementID",              CIM_STRING|COL_FLAG_KEY },
+    { L"SoftwareElementState",           CIM_UINT16|COL_FLAG_KEY },
     { L"SystemBiosMajorVersion",         CIM_UINT8 },
     { L"SystemBiosMinorVersion",         CIM_UINT8 },
+    { L"TargetOperatingSystem",          CIM_UINT16|COL_FLAG_KEY },
     { L"Version",                        CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
 };
 static const struct column col_cache_memory[] =
@@ -105,7 +108,7 @@ static const struct column col_cache_memory[] =
     { L"CacheSpeed",     CIM_UINT32 },
     { L"CacheType",      CIM_UINT16 },
 #ifdef __LIBERNT__
-    { L"DeviceID",       CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"DeviceID",       CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
 #else
     { L"DeviceId",       CIM_STRING|COL_FLAG_DYNAMIC },
 #endif
@@ -144,7 +147,7 @@ static const struct column col_compsys[] =
     { L"HypervisorPresent",         CIM_BOOLEAN },
     { L"Manufacturer",              CIM_STRING },
     { L"Model",                     CIM_STRING },
-    { L"Name",                      CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"Name",                      CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
     { L"NumberOfLogicalProcessors", CIM_UINT32 },
     { L"NumberOfProcessors",        CIM_UINT32 },
 #ifdef __LIBERNT__
@@ -173,6 +176,7 @@ static const struct column col_datafile[] =
 };
 static const struct column col_desktopmonitor[] =
 {
+    { L"DeviceID",              CIM_STRING|COL_FLAG_KEY },
     { L"Name",                  CIM_STRING },
     { L"PixelsPerXLogicalInch", CIM_UINT32 },
     { L"Status",                CIM_STRING },
@@ -496,7 +500,7 @@ static const struct column col_param[] =
 static const struct column col_physicalmedia[] =
 {
     { L"SerialNumber",       CIM_STRING },
-    { L"Tag",                CIM_STRING },
+    { L"Tag",                CIM_STRING|COL_FLAG_KEY },
 };
 static const struct column col_physicalmemory[] =
 {
@@ -530,13 +534,14 @@ static const struct column col_physicalmemoryarray[] =
     { L"Model",                CIM_STRING },
     { L"Name",                 CIM_STRING },
     { L"Status",               CIM_STRING },
+    { L"Tag",                  CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
 };
 static const struct column col_pnpentity[] =
 {
     { L"Caption",              CIM_STRING|COL_FLAG_DYNAMIC },
     { L"ClassGuid",            CIM_STRING|COL_FLAG_DYNAMIC },
 #ifdef __LIBERNT__
-    { L"DeviceID",             CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"DeviceID",             CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
 #else
     { L"DeviceId",             CIM_STRING|COL_FLAG_DYNAMIC },
 #endif
@@ -1077,8 +1082,11 @@ struct record_bios
     UINT16       smbiosminorversion;
     int          smbiospresent;
     const WCHAR *status;
+    const WCHAR *softwareelementid;
+    UINT16       softwareelementstate;
     UINT8        systembiosmajorversion;
     UINT8        systembiosminorversion;
+    UINT16       targetoperatingsystem;
     const WCHAR *version;
 };
 struct record_cache_memory
@@ -1151,6 +1159,7 @@ struct record_datafile
 };
 struct record_desktopmonitor
 {
+    const WCHAR *device_id;
     const WCHAR *name;
     UINT32       pixelsperxlogicalinch;
     const WCHAR *status;
@@ -1460,6 +1469,7 @@ struct record_physicalmemoryarray
     const WCHAR *model;
     const WCHAR *name;
     const WCHAR *status;
+    const WCHAR *tag;
 };
 struct record_pnpentity
 {
@@ -2608,6 +2618,9 @@ static enum fill_status fill_bios( struct table *table, const struct expr *cond 
     rec->smbiosminorversion     = get_bios_smbiosminorversion( buf, len );
     rec->smbiospresent          = find_smbios_entry( SMBIOS_TYPE_BIOS, 0, buf, len ) ? VARIANT_TRUE : VARIANT_FALSE;
     rec->status                 = L"OK";
+    rec->softwareelementid      = rec->name;
+    rec->softwareelementstate   = 3;
+    rec->targetoperatingsystem  = 0;
     rec->systembiosmajorversion = get_bios_system_bios_major_release( buf, len );
     rec->systembiosminorversion = get_bios_system_bios_minor_release( buf, len );
     version = rec->biosversion ? ((WCHAR **)rec->biosversion->ptr)[0] : rec->smbiosbiosversion;
@@ -3402,6 +3415,7 @@ static enum fill_status fill_desktopmonitor( struct table *table, const struct e
     if (!resize_table( table, 1, sizeof(*rec) )) return FILL_STATUS_FAILED;
 
     rec = (struct record_desktopmonitor *)table->data;
+    rec->device_id             = L"DesktopMonitor1";
     rec->name                  = L"Generic Non-PnP Monitor";
     rec->pixelsperxlogicalinch = get_pixelsperxlogicalinch();
     rec->status                = L"OK";
@@ -6049,6 +6063,7 @@ static enum fill_status fill_physicalmemoryarray( struct table *table, const str
     const struct smbios_memarray *array;
     struct record_physicalmemoryarray *rec;
     UINT len, index = 0, row = 0;
+    WCHAR tag[40];
     char *buf;
 
     table->num_rows = 0;
@@ -6071,6 +6086,8 @@ static enum fill_status fill_physicalmemoryarray( struct table *table, const str
 
         rec = (struct record_physicalmemoryarray *)(table->data + row * sizeof(*rec));
         rec->caption = rec->name = L"Physical Memory Array";
+        swprintf( tag, ARRAY_SIZE(tag), L"Physical Memory Array %u", row );
+        rec->tag = wcsdup( tag );
         rec->memoryerrorcorrection = array->error_correction;
         if (array->maximum_capacity == 0x80000000)
         {

@@ -592,6 +592,15 @@ HRESULT parse_path( const WCHAR *str, struct path **ret )
         path->filter[len] = 0;
         path->filter_len = len;
     }
+    else if (p[0] == '=' && p[1] == '@' && !p[2])
+    {
+        if (!WmiIsSingleton( path->class ))
+        {
+            free_path( path );
+            return WBEM_E_INVALID_OBJECT_PATH;
+        }
+        path->singleton = TRUE;
+    }
     else if (p[0] == '=' && p[1])
     {
         WCHAR *key;
@@ -724,7 +733,7 @@ HRESULT get_object( enum wbm_namespace ns, const WCHAR *object_path, IWbemClassO
         return hr;
     }
 #ifdef __LIBERNT__
-    if (!path->filter)
+    if (!path->filter && !path->singleton)
     {
         hr = create_class_definition( ns, path->class, iter, obj );
         IEnumWbemClassObject_Release( iter );
@@ -1258,7 +1267,7 @@ static HRESULT WINAPI wbem_services_ExecMethod(
     hr = create_class_object( services->ns, table->name, result, 0, NULL, &obj );
     if (hr != S_OK) goto done;
 
-    hr = WmiCheckMethodTarget( table->name, strMethodName, path->filter != NULL, query->view->result_count );
+    hr = WmiCheckMethodTarget( table->name, strMethodName, path->filter || path->singleton, query->view->result_count );
     if (hr != S_OK) goto done;
 
     hr = get_method( table, strMethodName, &func );

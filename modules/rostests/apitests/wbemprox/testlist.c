@@ -15,6 +15,7 @@ extern void func_Firmware(void);
 extern void func_InstanceEvent(void);
 extern void func_Marshal(void);
 extern void func_MarshalObject(void);
+extern void func_ObjectPath(void);
 extern void func_PhysicalMemory(void);
 extern void func_PhysicalMemoryArray(void);
 extern void func_PnPEntity(void);
@@ -36,6 +37,7 @@ const struct test winetest_testlist[] =
     { "InstanceEvent", func_InstanceEvent },
     { "Marshal", func_Marshal },
     { "MarshalObject", func_MarshalObject },
+    { "ObjectPath", func_ObjectPath },
     { "PhysicalMemory", func_PhysicalMemory },
     { "PhysicalMemoryArray", func_PhysicalMemoryArray },
     { "PnPEntity", func_PnPEntity },
