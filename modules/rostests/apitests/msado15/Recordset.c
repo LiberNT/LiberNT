@@ -444,6 +444,26 @@ TestAbsolutePage(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+TestRecordStatus(void)
+{
+    IDispatch *Recordset = OpenNavigationRecordset();
+
+    if (!Recordset)
+        return;
+    CheckPropertyError(Recordset, L"Status", ADO_E_NO_CURRENT_RECORD);
+    Invoke(Recordset, L"AddNew", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"Status", 0);
+    Invoke(Recordset, L"Update", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    Invoke(Recordset, L"MoveFirst", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"Status", 0);
+    Invoke(Recordset, L"MoveNext", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckPropertyError(Recordset, L"Status", ADO_E_NO_CURRENT_RECORD);
+    Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckPropertyError(Recordset, L"Status", ADO_E_OBJECT_CLOSED);
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -459,5 +479,6 @@ START_TEST(RecordsetConfiguration)
     TestAbsolutePosition();
     TestSeekPosition();
     TestAbsolutePage();
+    TestRecordStatus();
     CoUninitialize();
 }

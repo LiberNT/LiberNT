@@ -3242,8 +3242,24 @@ static HRESULT WINAPI recordset_put_Sort( _Recordset *iface, BSTR criteria )
 
 static HRESULT WINAPI recordset_get_Status( _Recordset *iface, LONG *status )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    EditModeEnum mode;
+    HRESULT hr;
+
+    TRACE( "%p, %p\n", recordset, status );
+
+    if (!status) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    hr = recordset_get_EditMode( iface, &mode );
+    if (FAILED(hr)) return hr;
+    if (recordset->lock_type == adLockBatchOptimistic) return E_NOTIMPL;
+
+    *status = adRecOK;
+    return S_OK;
+#else
     FIXME( "%p, %p\n", iface, status );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_get_State( _Recordset *iface, LONG *state )
