@@ -144,6 +144,7 @@ typedef struct _IPPMON_RESPONSE
     DWORD DocumentFormatCount;
     PSTR MediaSupported;
     DWORD MediaSupportedCount;
+    CHAR DefaultMedia[128];
     PSTR PrinterStateReasons;
     DWORD PrinterStateReasonCount;
     DWORD JobId;
@@ -194,5 +195,5 @@ DWORD IppMonGetJobAttributes(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Ad
 VOID IppMonFreeResponse(PIPPMON_RESPONSE Response);
 DWORD IppMonAsciiListToMultiSz(PCSTR Values, DWORD Count, PWSTR *MultiSz);
 BOOL IppMonAsciiListContains(PCSTR Values, DWORD Count, PCSTR Value);
-DWORD IppMonIntersectMedia(PCSTR Values, DWORD Count, PWSTR *MultiSz);
+DWORD IppMonIntersectMedia(PCSTR Values, DWORD Count, PCSTR DefaultMedia, PWSTR *MultiSz);
 DWORD IppMonNextRequestId(PIPPMON_HANDLE Monitor);

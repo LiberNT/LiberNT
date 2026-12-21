@@ -700,6 +700,25 @@ IppTest_SetupAndExercise(PCWSTR pwszUri1, PCWSTR pwszUri2, PCWSTR pwszTextUri, P
     if (!hPrinter1 || !hPrinter2)
         goto Cleanup;
 
+    {
+        IPPTEST_PROBE_OUTPUT Header;
+        PCWSTR First;
+        BYTE Buffer[4096];
+        DWORD Needed;
+        PPRINTER_INFO_2W Info = (PPRINTER_INFO_2W)Buffer;
+
+        CopyMemory(&Header, pbProbe1, sizeof(Header));
+        First = IppTest_ProbeString(pbProbe1, Header.MediaIntersectionOffset);
+        if (First && !wcscmp(First, L"iso_a4_210x297mm"))
+        {
+            ok(GetPrinterW(hPrinter1, 2, Buffer, sizeof(Buffer), &Needed) &&
+               Info->pDevMode && (Info->pDevMode->dmFields & DM_PAPERSIZE) &&
+               Info->pDevMode->dmPaperSize == DMPAPER_A4 &&
+               !wcscmp(Info->pDevMode->dmFormName, L"A4"),
+               "the queue did not adopt the A4 port profile\n");
+        }
+    }
+
     wszPortRead[0] = 0;
     ok(IppTest_GetPrinterPort(IPP_QUEUE1, wszPortRead, ARRAYSIZE(wszPortRead)), "GetPrinterW queue1 failed\n");
     ok(!wcscmp(wszPortRead, IPP_PORT1), "queue1 port %S expected %S\n", wszPortRead, IPP_PORT1);

@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include "../../drivers/lntfile/lntfile.h"
 
 // Global Variables
 SKIPLIST PrinterList;
@@ -484,8 +485,54 @@ _WritePrinterKey(HKEY hKey, PPRINTER_INFO_2W pInfo2, PCWSTR pwszDatatype, PDEVMO
     return (DWORD)lStatus;
 }
 
+static VOID
+_ApplyIppPaper(PLOCAL_PORT Port, PDEVMODEW Mode)
+{
+    static const struct
+    {
+        PCWSTR Name;
+        WORD Paper;
+    } Media[] =
+    {
+        { L"na_letter_8.5x11in", DMPAPER_LETTER },
+        { L"na_legal_8.5x14in", DMPAPER_LEGAL },
+        { L"iso_a3_297x420mm", DMPAPER_A3 },
+        { L"iso_a4_210x297mm", DMPAPER_A4 },
+        { L"iso_a5_148x210mm", DMPAPER_A5 }
+    };
+    WCHAR Path[280];
+    WCHAR Values[256];
+    DWORD Size = sizeof(Values);
+    DWORD i;
+
+    if (!Port || !Port->pPrintMonitor || !LNTFILE_DM_HAS(Mode, dmFormName) ||
+        _wcsicmp(Port->pPrintMonitor->pwszName, L"Internet Printing Port") ||
+        FAILED(StringCchPrintfW(Path, ARRAYSIZE(Path), L"Ports\\%s", Port->pwszName)) ||
+        RegGetValueW(Port->pPrintMonitor->hRegistryKey, Path, L"MediaIntersect",
+                     RRF_RT_REG_MULTI_SZ, NULL, Values, &Size) != ERROR_SUCCESS ||
+        Size < 2 * sizeof(WCHAR) || Size % sizeof(WCHAR) || Values[Size / sizeof(WCHAR) - 1])
+        return;
+
+    for (i = 0; i < ARRAYSIZE(Media); ++i)
+    {
+        if (!_wcsicmp(Values, Media[i].Name))
+        {
+            const LNTFILE_PAPER *Paper = LntFileFindPaper(Media[i].Paper);
+            if (!Paper)
+                return;
+
+            Mode->dmFields |= DM_PAPERSIZE | DM_FORMNAME;
+            Mode->dmPaperSize = Paper->wPaperSize;
+            Mode->dmPaperWidth = Paper->cx;
+            Mode->dmPaperLength = Paper->cy;
+            StringCchCopyW(Mode->dmFormName, ARRAYSIZE(Mode->dmFormName), Paper->pwszName);
+            return;
+        }
+    }
+}
+
 static PDEVMODEW
-_CreatePrinterDevMode(PPRINTER_INFO_2W pInfo2)
+_CreatePrinterDevMode(PPRINTER_INFO_2W pInfo2, PLOCAL_PORT Port)
 {
     DWORD cbDevMode;
     PDEVMODEW pDevMode;
@@ -512,6 +559,9 @@ _CreatePrinterDevMode(PPRINTER_INFO_2W pInfo2)
         pDevMode->dmSpecVersion = DM_SPECVERSION;
         pDevMode->dmSize = sizeof(DEVMODEW);
     }
+
+    if (!pInfo2->pDevMode && !_wcsicmp(pInfo2->pDriverName, L"LiberNT Print to File"))
+        _ApplyIppPaper(Port, pDevMode);
 
     ASSERT(pDevMode->dmSize >= FIELD_OFFSET(DEVMODEW, dmFields));
     StringCchCopyW(pDevMode->dmDeviceName, _countof(pDevMode->dmDeviceName), pInfo2->pPrinterName);
@@ -575,7 +625,7 @@ _AllocateLocalPrinter(PPRINTER_INFO_2W pInfo2, PLOCAL_PORT pPort, PLOCAL_PRINT_P
     pPrinter->pwszPrinterDriver = AllocSplStr(pInfo2->pDriverName);
     pPrinter->pwszDescription = AllocSplStr(pInfo2->pComment ? pInfo2->pComment : L"");
     pPrinter->pwszDefaultDatatype = AllocSplStr(pwszDatatype);
-    pPrinter->pDefaultDevMode = _CreatePrinterDevMode(pInfo2);
+    pPrinter->pDefaultDevMode = _CreatePrinterDevMode(pInfo2, pPort);
     pPrinter->dwAttributes = pInfo2->Attributes;
     pPrinter->dwStatus = 0;
     pPrinter->pPrintProcessor = pPrintProcessor;

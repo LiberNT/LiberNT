@@ -248,6 +248,7 @@ IppMonBuildGetAttributesRequest(PCSTR PrinterUri, DWORD RequestId, PBYTE *Data, 
     {
         "document-format-supported",
         "media-supported",
+        "media-default",
         "printer-state-reasons"
     };
     IPP_WRITER Writer;
@@ -469,6 +470,11 @@ IppMonParseResponse(const BYTE *Data, DWORD Length, PIPPMON_RESPONSE Response)
             if (!_stricmp(CurrentName, "document-format-supported") &&
                 !IppListAppend(&Formats, Value, ValueLength))
                 goto NoMemory;
+            if (!_stricmp(CurrentName, "media-default") && ValueLength < sizeof(Response->DefaultMedia))
+            {
+                CopyMemory(Response->DefaultMedia, Value, ValueLength);
+                Response->DefaultMedia[ValueLength] = 0;
+            }
             if (!_stricmp(CurrentName, "media-supported") &&
                 !IppListAppend(&Media, Value, ValueLength))
                 goto NoMemory;
@@ -1585,7 +1591,7 @@ static const IPPMON_MEDIA_PROFILE MediaProfiles[] =
 };
 
 DWORD
-IppMonIntersectMedia(PCSTR Values, DWORD Count, PWSTR *MultiSz)
+IppMonIntersectMedia(PCSTR Values, DWORD Count, PCSTR DefaultMedia, PWSTR *MultiSz)
 {
     DWORD Chars = 1;
     DWORD Matched = 0;
@@ -1611,6 +1617,12 @@ IppMonIntersectMedia(PCSTR Values, DWORD Count, PWSTR *MultiSz)
         {
             Chars += wcslen(Chosen[i]->CanonicalName) + 1;
             Matched++;
+            if (!_stricmp(Chosen[i]->IppeName, DefaultMedia))
+            {
+                const IPPMON_MEDIA_CANDIDATE *First = Chosen[0];
+                Chosen[0] = Chosen[i];
+                Chosen[i] = First;
+            }
         }
     }
 

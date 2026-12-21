@@ -15,6 +15,7 @@ typedef struct _IPPMON_PROBE_RESULT
     DWORD IppStatus;
     DWORD DocumentFormatCount;
     DWORD MediaSupportedCount;
+    CHAR DefaultMedia[128];
     DWORD MediaIntersectCount;
     DWORD PrinterStateReasonCount;
     DWORD DocumentFormatsOffset;
@@ -183,7 +184,7 @@ IppMonProbeAndConvert(PIPPMON_HANDLE Monitor, PCWSTR PrinterUri,
     if (Error != ERROR_SUCCESS)
         return Error;
     Error = IppMonIntersectMedia(Response->MediaSupported, Response->MediaSupportedCount,
-                                 MediaIntersect);
+                                 Response->DefaultMedia, MediaIntersect);
     return Error;
 }
 
