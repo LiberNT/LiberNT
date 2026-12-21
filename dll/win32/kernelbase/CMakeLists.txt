@@ -32,6 +32,7 @@ add_library(kernelbase MODULE
     PackageNames.c
     PssSnapshot.c
     Security.c
+    ServiceSession.c
     StringReference.c
     SyncObjects.c
     VirtualAlloc2.c

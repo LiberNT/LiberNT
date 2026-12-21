@@ -96,6 +96,7 @@ extern void func_ProcessImageRename(void);
 extern void func_PipeRelisten(void);
 extern void func_PipeZeroLengthRead(void);
 extern void func_WaitNamedPipeName(void);
+extern void func_WTSGetServiceSessionId(void);
 extern void func_DefaultActCtx(void);
 extern void func_DeleteFileCase(void);
 extern void func_DeleteFileOpenHandle(void);
@@ -429,6 +430,7 @@ const struct test winetest_testlist[] =
     { "PipeRelisten",                func_PipeRelisten },
     { "PipeZeroLengthRead",          func_PipeZeroLengthRead },
     { "WaitNamedPipeName",           func_WaitNamedPipeName },
+    { "WTSGetServiceSessionId",      func_WTSGetServiceSessionId },
     { "DefaultActCtx",               func_DefaultActCtx },
     { "DeleteFileCase",              func_DeleteFileCase },
     { "DeleteFileOpenHandle",        func_DeleteFileOpenHandle },

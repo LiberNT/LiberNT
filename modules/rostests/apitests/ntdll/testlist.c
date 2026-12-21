@@ -257,7 +257,9 @@ extern void func_RtlGetFullPathName_UstrEx(void);
 extern void func_RtlGetLengthWithoutLastFullDosOrNtPathElement(void);
 extern void func_RtlGetLengthWithoutTrailingPathSeperators(void);
 extern void func_RtlGetLongestNtPathLength(void);
+extern void func_RtlGetActiveConsoleId(void);
 extern void func_RtlGetNtProductType(void);
+extern void func_RtlStrongEnumerationHashTable(void);
 extern void func_SecureCrt(void);
 extern void func_RtlGetVersion(void);
 extern void func_RtlTimeToElapsedTimeFields(void);
@@ -627,7 +629,9 @@ const struct test winetest_testlist[] =
     { "RtlGetLengthWithoutLastFullDosOrNtPathElement", func_RtlGetLengthWithoutLastFullDosOrNtPathElement },
     { "RtlGetLengthWithoutTrailingPathSeperators", func_RtlGetLengthWithoutTrailingPathSeperators },
     { "RtlGetLongestNtPathLength",      func_RtlGetLongestNtPathLength },
+    { "RtlGetActiveConsoleId",          func_RtlGetActiveConsoleId },
     { "RtlGetNtProductType",            func_RtlGetNtProductType },
+    { "RtlStrongEnumerationHashTable",  func_RtlStrongEnumerationHashTable },
     { "SecureCrt",                      func_SecureCrt },
     { "RtlGetVersion",                  func_RtlGetVersion },
     { "RtlTimeToElapsedTimeFields", func_RtlTimeToElapsedTimeFields },

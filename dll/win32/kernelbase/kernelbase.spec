@@ -1418,6 +1418,7 @@
 @ stdcall -thunk VirtualQuery(ptr ptr long) kernel32.VirtualQuery
 @ stdcall -thunk VirtualQueryEx(long ptr ptr long) kernel32.VirtualQueryEx
 @ stdcall -thunk VirtualUnlock(ptr long) kernel32.VirtualUnlock
+@ stdcall WTSGetServiceSessionId()
 @ stdcall -thunk WaitCommEvent(long ptr ptr) kernel32.WaitCommEvent
 @ stdcall -thunk WaitForDebugEvent(ptr long) kernel32.WaitForDebugEvent
 @ stdcall -thunk -version=0xA00+ WaitForDebugEventEx(ptr long) kernel32.WaitForDebugEventEx

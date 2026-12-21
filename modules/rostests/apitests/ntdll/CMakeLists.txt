@@ -279,7 +279,9 @@ list(APPEND SOURCE
     RtlGetLengthWithoutLastFullDosOrNtPathElement.c
     RtlGetLengthWithoutTrailingPathSeperators.c
     RtlGetLongestNtPathLength.c
+    RtlGetActiveConsoleId.c
     RtlGetNtProductType.c
+    RtlStrongEnumerationHashTable.c
     SecureCrt.c
     RtlGetVersion.c
     RtlTimeToSecondsSince1980.c

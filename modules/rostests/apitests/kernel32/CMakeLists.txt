@@ -101,6 +101,7 @@ list(APPEND SOURCE
     PipeRelisten.c
     PipeZeroLengthRead.c
     WaitNamedPipeName.c
+    WTSGetServiceSessionId.c
     DefaultActCtx.c
     DeleteFileCase.c
     DeleteFileOpenHandle.c
