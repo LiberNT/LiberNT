@@ -398,7 +398,6 @@ static void Enum2ExitingChild(const char *MappingName)
     ExitProcess(0x1234);
 }
 
-/* DLL cleanup runs after ExitProcess ended the other threads, and opens adapters from there. */
 static void Test_EnumAdapters2_WhileExiting(void)
 {
     char MappingName[64];
