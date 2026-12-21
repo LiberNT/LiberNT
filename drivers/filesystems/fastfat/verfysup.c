@@ -850,15 +850,10 @@ Return Value:
 
 {
     PCHAR Sector;
-    PBCB Bcb = NULL;
     KEVENT Event;
-    PIRP Irp = NULL;
-    NTSTATUS Status;
-    BOOLEAN FsInfoUpdate = FALSE;
-    ULONG FsInfoOffset = 0;
+    BOOLEAN SeparateFsInfo;
     ULONG ThisPass;
     LARGE_INTEGER Offset;
-    BOOLEAN abort = FALSE;
 
     DebugTrace(+1, Dbg, "FatMarkVolume, Vcb = %p\n", Vcb);
 
@@ -881,120 +876,93 @@ Return Value:
         return;
     }
 
+    NT_ASSERT( VolumeState == VolumeClean ||
+               VolumeState == VolumeDirty ||
+               VolumeState == VolumeDirtyWithSurfaceTest );
+
     //
-    //  We have two possible additional tasks to do to mark a volume
+    //  A FAT32 volume going into the clean state also rewrites its FsInfo
+    //  sector.  When the FsInfo sector does not immediately follow the boot
+    //  sector it needs a write of its own.  The dirty bit in the boot sector
+    //  is the last thing such a volume clears, so a failure or a power loss
+    //  in between leaves the volume marked dirty:
     //
-    //      Pass 0) Flip the dirty bit in the Bpb
-    //      Pass 1) Rewrite the FsInfo sector for FAT32 if needed
+    //      Pass 0) Validate the boot sector without writing it
+    //      Pass 1) Rewrite the separate FsInfo sector
+    //      Pass 2) Validate the boot sector again and clear its dirty bit
     //
-    //  In most cases we can collapse these two either because the volume
-    //  is either not FAT32 or the FsInfo sector is adjacent to the boot sector.
+    //  Otherwise the single pass below validates and writes the boot sector,
+    //  folding in the FsInfo sector when it immediately follows it.
     //
 
-    for (ThisPass = 0; ThisPass < 2; ThisPass++) {
+    SeparateFsInfo = FatIsFat32( Vcb ) &&
+                     VolumeState == VolumeClean &&
+                     Vcb->Bpb.FsInfoSector > 1;
 
-        //
-        //  If this volume is being dirtied, or isn't FAT32, or if it is and
-        //  we were able to perform the fast update, or the bpb lied to us
-        //  about where the FsInfo went, we're done - no FsInfo to update in
-        //  a seperate write.
-        //
+    for (ThisPass = 0; ThisPass < (SeparateFsInfo ? 3u : 1u); ThisPass++) {
 
-        if (ThisPass == 1 && (!FatIsFat32( Vcb ) ||
-                              VolumeState != VolumeClean ||
-                              FsInfoUpdate ||
-                              Vcb->Bpb.FsInfoSector == 0)) {
+        PBCB Bcb = NULL;
+        PIRP _SEH2_VOLATILE Irp = NULL;
+        PCHAR _SEH2_VOLATILE CurrentHead = NULL;
+        NTSTATUS Status;
+        ULONG WriteLength = Vcb->Bpb.BytesPerSector;
+        ULONG FsInfoOffset = 0;
+        BOOLEAN FsInfoUpdate = FALSE;
 
-            break;
+        Offset.QuadPart = 0;
+
+        if (ThisPass == 1) {
+
+            //
+            //  We are doing an explicit write to the separate FsInfo sector.
+            //
+
+            NT_ASSERT( SeparateFsInfo );
+
+            FsInfoUpdate = TRUE;
+            Offset.QuadPart = (LONGLONG)Vcb->Bpb.BytesPerSector * Vcb->Bpb.FsInfoSector;
+
+        } else if (FatIsFat32( Vcb ) &&
+                   VolumeState == VolumeClean &&
+                   Vcb->Bpb.FsInfoSector == 1) {
+
+            //
+            //  The FsInfo sector immediately follows the boot sector, rewrite
+            //  both sectors in a single operation.
+            //
+
+            FsInfoUpdate = TRUE;
+            FsInfoOffset = Vcb->Bpb.BytesPerSector;
+            WriteLength += Vcb->Bpb.BytesPerSector;
         }
 
         //
-        //  Bail if we get an IO error.
+        //  Call Cc directly here so that we can avoid overhead and push this
+        //  right down to the disk.
+        //
+
+        if (!CcPinRead( Vcb->VirtualVolumeFile,
+                        &Offset,
+                        WriteLength,
+                        TRUE,
+                        &Bcb,
+                        (PVOID *)&Sector )) {
+
+            FatRaiseStatus( IrpContext, STATUS_CANT_WAIT );
+        }
+
+        DbgDoit( IrpContext->PinCount += 1 )
+
+        //
+        //  Each pass owns exactly one request and one pin.  If the write of a
+        //  clean transition fails, the volume must not be reported clean:
+        //  restore the dirty bit in the pinned boot sector while unwinding,
+        //  so the in-memory copy never claims what the disk does not.
         //
 
         _SEH2_TRY {
 
-            ULONG PinLength;
-            ULONG WriteLength;
-
-            //
-            // If the FAT table is 12-bit then our strategy is to pin the entire
-            // thing when any of it is modified.  Here we're going to pin the
-            // first page, so in the 12-bit case we also want to pin the rest
-            // of the FAT table.
-            //
-
-            Offset.QuadPart = 0;
-
-            if (Vcb->AllocationSupport.FatIndexBitSize == 12) {
-
-                //
-                //  But we only write back the first sector.
-                //
-
-                PinLength = FatReservedBytes(&Vcb->Bpb) + FatBytesPerFat(&Vcb->Bpb);
-                WriteLength = Vcb->Bpb.BytesPerSector;
-
-            } else {
-
-                WriteLength = PinLength = Vcb->Bpb.BytesPerSector;
-
-                //
-                //  If this is a FAT32 volume going into the clean state,
-                //  see about doing the FsInfo sector.
-                //
-
-                if (FatIsFat32( Vcb ) && VolumeState == VolumeClean) {
-
-                    //
-                    //  If the FsInfo sector immediately follows the boot sector,
-                    //  we can do this in a single operation by rewriting both
-                    //  sectors at once.
-                    //
-
-                    if (Vcb->Bpb.FsInfoSector == 1) {
-
-                        NT_ASSERT( ThisPass == 0 );
-
-                        FsInfoUpdate = TRUE;
-                        FsInfoOffset = Vcb->Bpb.BytesPerSector;
-                        WriteLength = PinLength = Vcb->Bpb.BytesPerSector * 2;
-
-                    } else if (ThisPass == 1) {
-
-                        //
-                        //  We are doing an explicit write to the FsInfo sector.
-                        //
-
-                        FsInfoUpdate = TRUE;
-                        FsInfoOffset = 0;
-
-                        Offset.QuadPart = Vcb->Bpb.BytesPerSector * Vcb->Bpb.FsInfoSector;
-                    }
-                }
-            }
-
-            //
-            //  Call Cc directly here so that we can avoid overhead and push this
-            //  right down to the disk.
-            //
-
-            CcPinRead( Vcb->VirtualVolumeFile,
-                       &Offset,
-                       PinLength,
-                       TRUE,
-                       &Bcb,
-                       (PVOID *)&Sector );
-
-            DbgDoit( IrpContext->PinCount += 1 )
-
-            //
-            //  Set the Bpb on Pass 0 always
-            //
-
-            if (ThisPass == 0) {
-
-                PCHAR CurrentHead;
+            if (ThisPass != 1) {
 
                 //
                 //  Before we do anything, doublecheck that this still looks like a
@@ -1005,7 +973,22 @@ Return Value:
                 //
 
                 if (!FatIsBootSectorFat( (PPACKED_BOOT_SECTOR) Sector )) {
-                    abort = TRUE;
+
+                    if (VolumeState == VolumeClean) {
+
+                        FatRaiseStatus( IrpContext, STATUS_WRONG_VOLUME );
+                    }
+
+                    _SEH2_LEAVE;
+                }
+
+                //
+                //  The first pass of a separate FsInfo update only validates
+                //  the boot sector before the FsInfo sector is written.
+                //
+
+                if (SeparateFsInfo && ThisPass == 0) {
+
                     _SEH2_LEAVE;
                 }
 
@@ -1083,7 +1066,12 @@ Return Value:
 
             if ( Irp == NULL ) {
 
-                try_return(NOTHING);
+                if (VolumeState == VolumeClean) {
+
+                    FatRaiseStatus( IrpContext, STATUS_INSUFFICIENT_RESOURCES );
+                }
+
+                _SEH2_LEAVE;
             }
 
             //
@@ -1106,18 +1094,40 @@ Return Value:
 
             //
             //  Call the device to do the write and wait for it to finish.
-            //  Igmore any return status.
+            //  A clean transition that cannot be written is not a clean
+            //  volume: refuse a rejected write, an unsuccessful completion
+            //  after STATUS_PENDING and a short transfer.
             //
 
             Status = IoCallDriver( Vcb->TargetDeviceObject, Irp );
 
             if (Status == STATUS_PENDING) {
 
-                (VOID)KeWaitForSingleObject( &Event, Executive, KernelMode, FALSE, (PLARGE_INTEGER)NULL );
+                (VOID)KeWaitForSingleObject( &Event, Executive, KernelMode, FALSE, NULL );
+                Status = Irp->IoStatus.Status;
             }
 
-        try_exit: NOTHING;
+            if (VolumeState == VolumeClean) {
+
+                if (!NT_SUCCESS( Status )) {
+
+                    FatNormalizeAndRaiseStatus( IrpContext, Status );
+                }
+
+                if (Irp->IoStatus.Information != WriteLength) {
+
+                    FatRaiseStatus( IrpContext, STATUS_DEVICE_DATA_ERROR );
+                }
+            }
+
         } _SEH2_FINALLY {
+
+            if (_SEH2_AbnormalTermination() &&
+                CurrentHead != NULL &&
+                VolumeState == VolumeClean) {
+
+                SetFlag( *CurrentHead, FAT_BOOT_SECTOR_DIRTY );
+            }
 
             //
             //  Clean up the Irp and Mdl
@@ -1154,23 +1164,27 @@ Return Value:
                 FatUnpinBcb( IrpContext, Bcb );
             }
         } _SEH2_END;
-    }
-
-    if (!abort) {
 
         //
-        //  Flip the dirty bit in the FAT
+        //  A dirty transition that could not touch the boot sector does not
+        //  touch the FAT entry either.
         //
 
-        if (VolumeState == VolumeDirty) {
+        if (VolumeState != VolumeClean && CurrentHead == NULL) {
 
-           FatSetFatEntry( IrpContext, Vcb, FAT_DIRTY_BIT_INDEX, FAT_DIRTY_VOLUME);
-
-        } else {
-
-           FatSetFatEntry( IrpContext, Vcb, FAT_DIRTY_BIT_INDEX, FAT_CLEAN_VOLUME);
+            return;
         }
     }
+
+    //
+    //  Flip the dirty bit in the FAT.  Both dirty states select the dirty
+    //  marker; only the clean transition selects the clean marker.
+    //
+
+    FatSetFatEntry( IrpContext,
+                    Vcb,
+                    FAT_DIRTY_BIT_INDEX,
+                    VolumeState == VolumeClean ? FAT_CLEAN_VOLUME : FAT_DIRTY_VOLUME );
 
     DebugTrace(-1, Dbg, "FatMarkVolume -> VOID\n", 0);
 

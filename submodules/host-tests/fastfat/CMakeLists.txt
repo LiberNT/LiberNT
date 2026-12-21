@@ -1,6 +1,7 @@
 host_c_test(NAME fastfat.explicit_access SOURCE t_explicit_access.c COMPONENT fastfat)
 host_c_test(NAME fastfat.shared_flags SOURCE t_shared_flags.c COMPONENT fastfat)
 host_c_test(NAME fastfat.redirty SOURCE t_redirty.c COMPONENT fastfat)
+host_c_test(NAME fastfat.mark_volume SOURCE t_mark_volume.c COMPONENT fastfat)
 
 set(driver "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/fastfat")
 
