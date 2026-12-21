@@ -472,8 +472,8 @@ W32kPaintPath(
     {
         if (!Pen.Null)
         {
-            /* FIXME: a one-pixel geometric pen with a pattern brush is drawn in the pen color */
-            if (!Pen.Wide || Dc->Pen->PaintBrush == NULL || !W32kDrawRealizeBrush(&Draw, Dc->Pen->PaintBrush, &Brush))
+            if (Pen.Type != PS_GEOMETRIC || Dc->Pen->PaintBrush == NULL ||
+                !W32kDrawRealizeBrush(&Draw, Dc->Pen->PaintBrush, &Brush))
             {
                 RtlZeroMemory(&Brush, sizeof(Brush));
                 Brush.Rgb = Pen.Color;

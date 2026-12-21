@@ -75,7 +75,8 @@ BOOL
 W32kDrawLine(
     _In_ SURFOBJ *Surface,
     _In_opt_ CLIPOBJ *Clip,
-    _In_ ULONG Color,
+    _In_ BRUSHOBJ *Brush,
+    _In_opt_ const POINTL *BrushOrigin,
     _In_ LONG X1,
     _In_ LONG Y1,
     _In_ LONG X2,
@@ -92,6 +93,7 @@ W32kDrawLine(
 
     if (Surface == NULL || Surface->pvScan0 == NULL || W32kEngBitsPerPixel(Surface->iBitmapFormat) == 0)
         return FALSE;
+    ASSERT(Brush != NULL);
 
     Steps = max(Ax, Ay);
     if (Style != NULL)
@@ -101,8 +103,8 @@ W32kDrawLine(
     {
         LONGLONG Previous = Error;
 
-        if (Style == NULL || W32kLineStyleOn(Style))
-            W32kPlotRop2(Surface, Clip, X, Y, Color, Rop2);
+        if ((Style == NULL || W32kLineStyleOn(Style)) && !W32kEngBrushTransparent(Brush, BrushOrigin, X, Y))
+            W32kPlotRop2(Surface, Clip, X, Y, W32kEngBrushColor(Brush, BrushOrigin, X, Y), Rop2);
         if (Style != NULL)
             Style->Position += Advance;
         if (Previous > -Ax)
@@ -138,7 +140,7 @@ EngLineTo(
 
     if (Brush == NULL)
         return FALSE;
-    return W32kDrawLine(Surface, Clip, W32kEngBrushColor(Brush, NULL, X1, Y1), X1, Y1, X2, Y2, Mix & 0xFF, NULL);
+    return W32kDrawLine(Surface, Clip, Brush, NULL, X1, Y1, X2, Y2, Mix & 0xFF, NULL);
 }
 
 ENGAPI
@@ -490,11 +492,10 @@ EngStrokePath(
     W32K_LINE_STYLE Style;
     W32K_FLAT_PATH Flat;
     ULONGLONG Start = 0;
-    ULONG Index, Color;
+    ULONG Index;
     BOOLEAN Styled = FALSE;
 
     UNREFERENCED_PARAMETER(Transform);
-    UNREFERENCED_PARAMETER(BrushOrigin);
 
     if (Surface == NULL || PathObj == NULL || Brush == NULL)
         return FALSE;
@@ -515,7 +516,6 @@ EngStrokePath(
         return FALSE;
     }
 
-    Color = W32kEngBrushColor(Brush, NULL, 0, 0);
     for (Index = 0; Index < Flat.Count; Index++)
     {
         const W32K_EDGE *Edge = &Flat.Edges[Index];
@@ -523,7 +523,7 @@ EngStrokePath(
         /* FIXME: each figure restarts the style; whether Windows carries it from one figure to the next is not measured */
         if (Styled && Edge->FigureStart)
             Style.Position = Start;
-        W32kDrawLine(Surface, Clip, Color, W32kFixToPixel(Edge->X1), W32kFixToPixel(Edge->Y1),
+        W32kDrawLine(Surface, Clip, Brush, BrushOrigin, W32kFixToPixel(Edge->X1), W32kFixToPixel(Edge->Y1),
                      W32kFixToPixel(Edge->X2), W32kFixToPixel(Edge->Y2), Mix & 0xFF, Styled ? &Style : NULL);
     }
     if (Styled)
