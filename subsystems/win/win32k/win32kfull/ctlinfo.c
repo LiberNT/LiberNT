@@ -58,6 +58,7 @@ NtUserGetComboBoxInfo(
         return FALSE;
     }
     W32kThreadLock(Window, &Lock);
+    /* FIXME: the control is asked with CB_GETCOMBOBOXINFO, which a subclass sees; Windows reads the combo box state without a message */
     Result = (BOOL)W32kSendMessage(Window, CB_GETCOMBOBOXINFO, 0, (LPARAM)&Info, TRUE);
     W32kThreadUnlock(&Lock);
     W32kLeaveUser();
