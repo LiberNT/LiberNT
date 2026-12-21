@@ -34,6 +34,8 @@ typedef struct _QUERY_RULE
 {
     struct _QUERY_RULE *Next;
     PWSTR Channel;
+    ULONG PathOffset;
+    BOOL File;
     PEVENT_FILTER Filter;
     ULONG Group;
     BOOL Suppress;
@@ -79,6 +81,7 @@ DWORD
 ParseQueryRules(
     _In_opt_ PCWSTR Path,
     _In_opt_ PCWSTR Text,
+    _In_ BOOL File,
     _In_ BOOL Tolerate,
     _Outptr_result_maybenull_ PQUERY_RULE *Rules);
 

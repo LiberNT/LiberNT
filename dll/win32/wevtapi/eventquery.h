@@ -18,6 +18,11 @@ struct channel_path
 
 typedef struct _EVENT_QUERY EVENT_QUERY, *PEVENT_QUERY;
 
+const struct channel_path *
+FindChannel(
+    _In_opt_ const struct channel_path *Channels,
+    _In_ PCWSTR Name);
+
 DWORD
 OpenEventQuery(
     _In_opt_ const struct channel_path *Channels,

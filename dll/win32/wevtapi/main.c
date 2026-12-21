@@ -29,6 +29,7 @@
 #include "winmeta.h"
 #include "wine/winternl.h"
 #include "wevtapi_private.h"
+#include "logfile.h"
 #endif
 #include "wine/debug.h"
 
@@ -346,7 +347,7 @@ static DWORD read_channel_config( HKEY key, const WCHAR *name, struct channel_ha
     return read_log_dword( key, L"AutoBackupLogFiles", 0, &config->autobackup );
 }
 
-static DWORD validate_channel_path( const WCHAR *path )
+DWORD validate_channel_path( const WCHAR *path )
 {
     DWORD i;
 
@@ -419,14 +420,22 @@ EVT_HANDLE WINAPI EvtOpenChannelConfig(EVT_HANDLE session, const WCHAR *path, DW
 
 EVT_HANDLE WINAPI EvtOpenLog(EVT_HANDLE session, const WCHAR *path, DWORD flags)
 {
-    if (session || !path || flags != EvtOpenChannelPath)
+    struct channel_handle *log;
+    DWORD error;
+
+    if (session || !path || (flags != EvtOpenChannelPath && flags != EvtOpenFilePath))
     {
-        if (session) SetLastError( ERROR_INVALID_HANDLE );
-        else if (path && flags == EvtOpenFilePath) SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-        else SetLastError( ERROR_INVALID_PARAMETER );
+        SetLastError( session ? ERROR_INVALID_HANDLE : ERROR_INVALID_PARAMETER );
         return NULL;
     }
-    return open_local_channel( path, CHANNEL_LOG );
+    if (flags == EvtOpenChannelPath) return open_local_channel( path, CHANNEL_LOG );
+    error = OpenSavedLog( path, &log );
+    if (error)
+    {
+        SetLastError( error );
+        return NULL;
+    }
+    return register_channel( log );
 }
 
 static DWORD get_log_file_info( const WCHAR *file, WIN32_FILE_ATTRIBUTE_DATA *data )
@@ -605,6 +614,7 @@ BOOL WINAPI EvtGetChannelConfigProperty(EVT_HANDLE handle, EVT_CHANNEL_CONFIG_PR
 EVT_HANDLE WINAPI EvtQuery(EVT_HANDLE session, const WCHAR *path, const WCHAR *filter, DWORD flags)
 {
     const DWORD directions = EvtQueryForwardDirection | EvtQueryReverseDirection;
+    const DWORD sources = EvtQueryChannelPath | EvtQueryFilePath;
     struct channel_handle *channel;
     DWORD error;
 
@@ -613,8 +623,8 @@ EVT_HANDLE WINAPI EvtQuery(EVT_HANDLE session, const WCHAR *path, const WCHAR *f
         SetLastError( ERROR_INVALID_HANDLE );
         return NULL;
     }
-    if (!(flags & EvtQueryChannelPath) || (flags & ~(EvtQueryChannelPath | directions | EvtQueryTolerateQueryErrors)) ||
-        (flags & directions) == directions)
+    if (!(flags & sources) || (flags & sources) == sources || (flags & directions) == directions ||
+        (flags & ~(sources | directions | EvtQueryTolerateQueryErrors)))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return NULL;
@@ -833,7 +843,7 @@ static DWORD render_system( const EVENTLOGRECORD *record, DWORD size, BYTE *buff
     remaining -= provider_len + 1;
     computer_len = wcsnlen( computer, remaining );
     if (computer_len == remaining) return ERROR_INVALID_DATA;
-    name = (const WCHAR *)((const BYTE *)record + record->Length);
+    name = GetEventChannel( record );
     if (record->UserSidLength)
     {
         if (record->UserSidOffset < sizeof(*record) || record->UserSidOffset % sizeof(DWORD) ||
@@ -866,7 +876,7 @@ static DWORD render_system( const EVENTLOGRECORD *record, DWORD size, BYTE *buff
     values[EvtSystemTimeCreated].Type = EvtVarTypeFileTime;
     values[EvtSystemTimeCreated].FileTimeVal = time.QuadPart;
     values[EvtSystemEventRecordId].Type = EvtVarTypeUInt64;
-    values[EvtSystemEventRecordId].UInt64Val = record->RecordNumber;
+    values[EvtSystemEventRecordId].UInt64Val = GetEventRecordId( record );
 
     if (size) memset( buffer, 0, size );
     offset = append_value( &values[EvtSystemProviderName], EvtVarTypeString, provider, provider_len, buffer, size, sizeof(values) );
@@ -901,7 +911,7 @@ static DWORD render_event( const struct channel_handle *renderer, const EVENTLOG
     DWORD error;
 
     if (renderer && IsSystemRenderContext( renderer->context )) return render_system( record, size, buffer, used, count );
-    error = CreateEventDocument( record, (const WCHAR *)((const BYTE *)record + record->Length), &document );
+    error = CreateEventDocument( record, GetEventChannel( record ), &document );
     if (error) return error;
     if (renderer) error = RenderEventValues( renderer->context, document, size, buffer, used, count );
     else error = render_xml( document, size, buffer, used, count );
@@ -1229,7 +1239,7 @@ BOOL WINAPI EvtGetEventInfo(EVT_HANDLE handle, EVT_EVENT_PROPERTY_ID id, DWORD s
     }
     event = acquire_channel( handle, CHANNEL_EVENT );
     if (!event) return FALSE;
-    path = (const WCHAR *)((const BYTE *)event->record + event->record->Length);
+    path = GetEventPath( event->record );
     required = sizeof(*buffer) + (id == EvtEventPath ? (wcslen( path ) + 1) * sizeof(WCHAR) : 0);
     *used = required;
     if (size < required) error = ERROR_INSUFFICIENT_BUFFER;
