@@ -162,6 +162,15 @@ TestMaxRecords(void)
 }
 
 static void
+CheckPropertyError(IDispatch *Object, PWSTR Name, HRESULT Expected)
+{
+    VARIANT Result;
+    VariantInit(&Result);
+    Invoke(Object, Name, DISPATCH_PROPERTYGET, NULL, 0, &Result, Expected);
+    VariantClear(&Result);
+}
+
+static void
 TestPageSize(void)
 {
     IDispatch *Recordset = NewRecordset();
@@ -183,6 +192,33 @@ TestPageSize(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+TestPageCount(void)
+{
+    IDispatch *Recordset = NewRecordset();
+    LONG Index;
+    if (!Recordset)
+        return;
+    CheckPropertyError(Recordset, L"PageCount", ADO_E_OBJECT_CLOSED);
+    PutLong(Recordset, L"CursorLocation", 3, S_OK);
+    PutLong(Recordset, L"LockType", 3, S_OK);
+    PutLong(Recordset, L"PageSize", 2, S_OK);
+    if (OpenRecordset(Recordset))
+    {
+        CheckLong(Recordset, L"PageCount", 0);
+        for (Index = 1; Index <= 5; Index++)
+            Invoke(Recordset, L"AddNew", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        Invoke(Recordset, L"Update", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckLong(Recordset, L"RecordCount", 5);
+        CheckLong(Recordset, L"PageCount", 3);
+        PutLong(Recordset, L"PageSize", 3, S_OK);
+        CheckLong(Recordset, L"PageCount", 2);
+        Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckPropertyError(Recordset, L"PageCount", ADO_E_OBJECT_CLOSED);
+    }
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -192,5 +228,6 @@ START_TEST(RecordsetConfiguration)
     TestCursorType();
     TestMaxRecords();
     TestPageSize();
+    TestPageCount();
     CoUninitialize();
 }

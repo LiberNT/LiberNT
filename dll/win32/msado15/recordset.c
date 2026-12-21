@@ -3039,8 +3039,20 @@ static HRESULT WINAPI recordset_put_Filter( _Recordset *iface, VARIANT criteria 
 
 static HRESULT WINAPI recordset_get_PageCount( _Recordset *iface, ADO_LONGPTR *count )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    ADO_LONGPTR rows;
+    HRESULT hr;
+
+    TRACE( "%p, %p\n", iface, count );
+    hr = recordset_get_RecordCount( iface, &rows );
+    if (FAILED( hr )) return hr;
+    *count = rows > 0 ? 1 + (rows - 1) / recordset->page_size : rows;
+    return S_OK;
+#else
     FIXME( "%p, %p\n", iface, count );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_get_PageSize( _Recordset *iface, LONG *size )
