@@ -1717,54 +1717,6 @@ PDH_STATUS WINAPI PdhGetDefaultPerfCounterHA( PDH_HLOG source, LPCSTR machine, L
 }
 #endif
 
-/***********************************************************************
- *              PdhMakeCounterPathW   (PDH.@)
- */
-PDH_STATUS WINAPI PdhMakeCounterPathW( PDH_COUNTER_PATH_ELEMENTS_W *e, LPWSTR buffer,
-                                       LPDWORD buflen, DWORD flags )
-{
-    WCHAR path[PDH_MAX_COUNTER_NAME], instance[12];
-    PDH_STATUS ret = ERROR_SUCCESS;
-    DWORD len;
-
-    TRACE("%p %p %p 0x%08lx\n", e, buffer, buflen, flags);
-
-    if (flags) FIXME("unimplemented flags 0x%08lx\n", flags);
-
-    if (!e || !e->szCounterName || !e->szObjectName || !buflen)
-        return PDH_INVALID_ARGUMENT;
-
-    path[0] = 0;
-    if (e->szMachineName)
-    {
-        lstrcatW(path, L"\\\\");
-        lstrcatW(path, e->szMachineName);
-    }
-    lstrcatW(path, L"\\");
-    lstrcatW(path, e->szObjectName);
-    if (e->szInstanceName)
-    {
-        lstrcatW(path, L"(");
-        if (e->szParentInstance)
-        {
-            lstrcatW(path, e->szParentInstance);
-            lstrcatW(path, L"/");
-        }
-        lstrcatW(path, e->szInstanceName);
-        swprintf(instance, ARRAY_SIZE(instance), L"#%u", e->dwInstanceIndex);
-        lstrcatW(path, instance);
-        lstrcatW(path, L")");
-    }
-    lstrcatW(path, L"\\");
-    lstrcatW(path, e->szCounterName);
-
-    len = lstrlenW(path) + 1;
-    if (*buflen >= len) lstrcpyW(buffer, path);
-    else ret = PDH_MORE_DATA;
-    *buflen = len;
-    return ret;
-}
-
 static DWORD multisz_wa_length( const WCHAR *source, DWORD length )
 {
     if (!length) return 0;
