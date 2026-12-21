@@ -513,6 +513,22 @@ static HRESULT WINAPI command_put_Prepared( _Command *iface, VARIANT_BOOL prepar
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static BOOL is_valid_command_type(CommandTypeEnum type)
+{
+    switch (type)
+    {
+    case adCmdUnknown:
+    case adCmdText:
+    case adCmdTable:
+    case adCmdStoredProc:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+#endif
+
 static HRESULT WINAPI command_Execute( _Command *iface, VARIANT *affected, VARIANT *parameters,
                                        LONG options, _Recordset **recordset )
 {
@@ -830,6 +846,11 @@ static HRESULT WINAPI command_put_CommandType( _Command *iface, CommandTypeEnum 
 
     TRACE( "%p, %d\n", iface, type );
 
+#ifdef __LIBERNT__
+    if (!is_valid_command_type(type)) return MAKE_ADO_HRESULT(adErrInvalidArgument);
+    command->type = type;
+    return S_OK;
+#else
     switch (type)
     {
     case adCmdUnspecified:
@@ -844,6 +865,7 @@ static HRESULT WINAPI command_put_CommandType( _Command *iface, CommandTypeEnum 
     }
 
     return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#endif
 }
 
 static HRESULT WINAPI command_get_CommandType( _Command *iface, CommandTypeEnum *type )

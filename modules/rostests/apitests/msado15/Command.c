@@ -252,6 +252,30 @@ TestCommandText(IDispatch *Command)
     CheckString(Command, L"CommandText", NULL);
 }
 
+static void
+TestCommandType(IDispatch *Command)
+{
+    static const LONG Accepted[] = {1, 2, 4, 8};
+    static const LONG Rejected[] = {-1, 0, 3, 256, 512};
+    VARIANT Arg = {0};
+    UINT Index;
+
+    CheckLong(Command, L"CommandType", 8);
+    V_VT(&Arg) = VT_I4;
+    for (Index = 0; Index < ARRAY_SIZE(Accepted); ++Index)
+    {
+        V_I4(&Arg) = Accepted[Index];
+        InvokeCommand(Command, L"CommandType", DISPATCH_PROPERTYPUT, &Arg, NULL, S_OK);
+        CheckLong(Command, L"CommandType", Accepted[Index]);
+    }
+    for (Index = 0; Index < ARRAY_SIZE(Rejected); ++Index)
+    {
+        V_I4(&Arg) = Rejected[Index];
+        InvokeCommand(Command, L"CommandType", DISPATCH_PROPERTYPUT, &Arg, NULL, ADO_E_INVALID_ARGUMENT);
+        CheckLong(Command, L"CommandType", 8);
+    }
+}
+
 START_TEST(Command)
 {
     IDispatch *Command, *Other;
@@ -273,6 +297,7 @@ START_TEST(Command)
         TestDialect(Command);
         TestCommandStream(Command);
         TestCommandText(Command);
+        TestCommandType(Command);
         InvokeCommand(Command, L"Cancel", DISPATCH_METHOD, NULL, NULL, S_OK);
         CheckLong(Command, L"State", 0);
         CheckLong(Command, L"CommandTimeout", LONG_MAX);
