@@ -1,0 +1,324 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Verify device power dispatch, child teardown and ACPI bindings across removal
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <hostcheck.h>
+#include <string.h>
+#include "requests.h"
+
+typedef void VOID;
+typedef int NTSTATUS, BOOLEAN;
+#include <psdk/ntstatus.h>
+
+enum { FALSE, TRUE };
+enum { BusRelations };
+enum { SystemPowerState, DevicePowerState };
+enum { PowerDeviceUnspecified, PowerDeviceD0, PowerDeviceD1, PowerDeviceD2, PowerDeviceD3 };
+typedef union { int SystemState, DeviceState; } POWER_STATE;
+typedef struct
+{
+    int MajorFunction, MinorFunction;
+    union
+    {
+        struct { int Type; POWER_STATE State; } Power;
+        struct { int Type; } QueryDeviceRelations;
+    } Parameters;
+} IO_STACK_LOCATION, *PIO_STACK_LOCATION;
+
+typedef struct _LINK { struct _LINK *Flink, *Blink; } LINK;
+typedef struct { int OwnerThread; } MUTEX;
+typedef struct { void *Buffer; int Disabled; } INTERFACE;
+typedef struct _BUS_DEVICE
+{
+    struct _BUS_DEVICE *Self, *Physical, *Parent, *NextFunction, *DeviceExtension;
+    LINK Link, Children;
+    MUTEX Lock;
+    INTERFACE Interface, SystemInterface;
+    void *Resources, *Node;
+    int Fdo, Pci, RemoveLock, Deleted, References;
+    int PowerCalls, CurrentState, Removing;
+} BUS_DEVICE, *PBUS_DEVICE, *PDEVICE_OBJECT;
+typedef struct
+{
+    struct { NTSTATUS Status; unsigned Information; } IoStatus;
+    PBUS_DEVICE Child;
+    IO_STACK_LOCATION Stack;
+    int Completed, PowerStarted;
+} IRP, *PIRP;
+
+unsigned int HostChecks, HostCheckFailures;
+static PBUS_DEVICE LbpFunctions;
+static BUS_DEVICE Bus;
+static int AmlHeld;
+
+#define ASSERT HOST_CHECK
+#define PAGED_CODE() ((void)0)
+#define KeGetCurrentThread() 1
+#define KeWaitForSingleObject(lock,...) AcquireBus(lock)
+#define KeReleaseMutex(lock,...) ReleaseBus(lock)
+#define IoSkipCurrentIrpStackLocation(irp) HOST_CHECK(0)
+#define IoCallDriver(lower,irp) (-1)
+#define IoDetachDevice(lower) HOST_CHECK(0)
+#define ObReferenceObject(device) (++(device)->References)
+#define ObDereferenceObject(device) Dereference(device)
+#define ExFreePoolWithTag(pool,tag) FreeResources(pool)
+#define IoCompleteRequest(irp,boost) Complete(irp)
+#define NTAPI
+#define NT_SUCCESS(status) ((status) >= 0)
+#define IoGetCurrentIrpStackLocation(irp) (&(irp)->Stack)
+#define LbpStart(...) STATUS_NOT_SUPPORTED
+#define LbpPdo(...) STATUS_NOT_SUPPORTED
+#define LbpRelations(...) STATUS_NOT_SUPPORTED
+#define LbpAcpiControl(...) STATUS_NOT_SUPPORTED
+#define PoCallDriver(...) STATUS_NOT_SUPPORTED
+
+static NTSTATUS
+IoAcquireRemoveLock(int *Lock, PIRP Irp)
+{
+    HOST_CHECK(Lock == &Irp->Child->RemoveLock && !*Lock);
+    if (Irp->Child->Removing)
+        return STATUS_DELETE_PENDING;
+    ++*Lock;
+    return STATUS_SUCCESS;
+}
+
+static void
+IoReleaseRemoveLock(int *Lock, PIRP Irp)
+{
+    HOST_CHECK(Lock == &Irp->Child->RemoveLock && *Lock == 1 && !Irp->Completed);
+    --*Lock;
+}
+
+static void
+PoStartNextPowerIrp(PIRP Irp)
+{
+    HOST_CHECK(!Irp->PowerStarted && Irp->Child->RemoveLock == 1);
+    Irp->PowerStarted = 1;
+}
+
+static POWER_STATE
+PoSetPowerState(PDEVICE_OBJECT Device, int Type, POWER_STATE State)
+{
+    POWER_STATE Previous = {.DeviceState = Device->CurrentState};
+
+    HOST_CHECK(Type == DevicePowerState && Device->RemoveLock == 1);
+    Device->PowerCalls++;
+    Device->CurrentState = State.DeviceState;
+    return Previous;
+}
+
+static void
+AcquireBus(MUTEX *Lock)
+{
+    HOST_CHECK(Lock == &Bus.Lock && !Lock->OwnerThread && !AmlHeld);
+    HOST_CHECK(Bus.References > 0);
+    Lock->OwnerThread = KeGetCurrentThread();
+}
+
+static void
+ReleaseBus(MUTEX *Lock)
+{
+    HOST_CHECK(Lock == &Bus.Lock && Lock->OwnerThread == KeGetCurrentThread());
+    HOST_CHECK(Bus.References > 0 && !AmlHeld);
+    Lock->OwnerThread = 0;
+}
+
+static void
+LbpAcquireAml(void)
+{
+    HOST_CHECK(Bus.Lock.OwnerThread && !AmlHeld);
+    AmlHeld = 1;
+}
+
+static void
+LbpReleaseAml(void)
+{
+    HOST_CHECK(Bus.Lock.OwnerThread && AmlHeld);
+    AmlHeld = 0;
+}
+
+#include "bindings.h"
+
+static void
+IoReleaseRemoveLockAndWait(int *Lock, PIRP Irp)
+{
+    HOST_CHECK(Lock == &Irp->Child->RemoveLock && *Lock == 1);
+    HOST_CHECK(!Bus.Lock.OwnerThread && !AmlHeld && !Irp->Child->Deleted);
+    *Lock = 0;
+}
+
+static void
+RemoveEntryList(LINK *Entry)
+{
+    HOST_CHECK(Bus.Lock.OwnerThread && !AmlHeld);
+    HOST_CHECK(Entry->Flink->Blink == Entry && Entry->Blink->Flink == Entry);
+    Entry->Flink->Blink = Entry->Blink;
+    Entry->Blink->Flink = Entry->Flink;
+}
+
+static int
+IoSetDeviceInterfaceState(INTERFACE *Name, int Enable)
+{
+    HOST_CHECK(!Enable && Name->Buffer && !Name->Disabled);
+    Name->Disabled = 1;
+    return STATUS_SUCCESS;
+}
+
+static void
+RtlFreeUnicodeString(INTERFACE *Name)
+{
+    HOST_CHECK(Name->Disabled && Name->Buffer);
+    Name->Buffer = NULL;
+}
+
+static void
+FreeResources(PBUS_DEVICE Device)
+{
+    HOST_CHECK(Device->Resources == Device && !Device->Deleted);
+    Device->Resources = NULL;
+}
+
+static void
+IoDeleteDevice(PBUS_DEVICE Device)
+{
+    HOST_CHECK(!Device->Deleted && !Device->RemoveLock);
+    HOST_CHECK(!Device->Resources && !Device->Interface.Buffer && !Device->SystemInterface.Buffer);
+    HOST_CHECK(Device->Link.Blink->Flink == Device->Link.Flink && Device->Link.Flink->Blink == Device->Link.Blink);
+    HOST_CHECK(!Device->NextFunction && LbpFunctions != Device);
+    HOST_CHECK(Bus.Lock.OwnerThread && !AmlHeld && Bus.References >= 2);
+    Device->Deleted = 1;
+}
+
+static void
+Dereference(PBUS_DEVICE Device)
+{
+    HOST_CHECK(Device == &Bus && Device->References > 0);
+    Device->References--;
+    HOST_CHECK(Device->References || !Device->Lock.OwnerThread);
+}
+
+static void
+Complete(PIRP Irp)
+{
+    HOST_CHECK(!Irp->Completed && !Irp->Child->RemoveLock);
+    if (Irp->Stack.MajorFunction == IRP_MJ_PNP)
+        HOST_CHECK(Irp->IoStatus.Status == STATUS_SUCCESS && Irp->Child->Deleted);
+    HOST_CHECK(!Bus.Lock.OwnerThread && !AmlHeld);
+    Irp->Completed = 1;
+}
+
+#include "removal.h"
+
+static void
+Attach(PBUS_DEVICE Device)
+{
+    LINK *Head = &Bus.Children;
+
+    Device->Parent = &Bus;
+    Device->Self = Device;
+    Device->DeviceExtension = Device;
+    Device->Pci = Bus.Pci;
+    Device->Node = Device;
+    Bus.References++;
+    AcquireBus(&Bus.Lock);
+    Device->Link.Flink = Head;
+    Device->Link.Blink = Head->Blink;
+    Head->Blink->Flink = &Device->Link;
+    Head->Blink = &Device->Link;
+    if (Device->Pci)
+        LbpBindFunction(Device);
+    ReleaseBus(&Bus.Lock);
+}
+
+static void
+Remove(PBUS_DEVICE Device)
+{
+    IRP Irp = {.Child = Device, .Stack = {.MajorFunction = IRP_MJ_PNP, .MinorFunction = IRP_MN_REMOVE_DEVICE}};
+    int References = Bus.References;
+    NTSTATUS Status = LbpDispatch(Device, &Irp);
+
+    HOST_CHECK(Status == STATUS_SUCCESS && Irp.Completed);
+    HOST_CHECK(Device->Deleted && Bus.References == References - 1);
+    HOST_CHECK(!Bus.Lock.OwnerThread && !AmlHeld);
+}
+
+static void
+TestPower(void)
+{
+    BUS_DEVICE Child = {0};
+    IRP Late = {.Child = &Child, .Stack = {.MajorFunction = IRP_MJ_POWER, .MinorFunction = IRP_MN_SET_POWER}};
+    NTSTATUS Status;
+    int State;
+
+    Attach(&Child);
+    for (State = PowerDeviceD3; State >= PowerDeviceD0; --State)
+    {
+        IRP Query = {.Child = &Child, .Stack = {.MajorFunction = IRP_MJ_POWER, .MinorFunction = IRP_MN_QUERY_POWER}};
+        IRP Set;
+        int Calls = Child.PowerCalls, Previous = Child.CurrentState;
+
+        Query.IoStatus.Status = STATUS_NOT_SUPPORTED;
+        Query.Stack.Parameters.Power.Type = DevicePowerState;
+        Query.Stack.Parameters.Power.State.DeviceState = State;
+        Set = Query;
+        Set.Stack.MinorFunction = IRP_MN_SET_POWER;
+        Status = LbpDispatch(&Child, &Query);
+        HOST_CHECK(Status == STATUS_SUCCESS && Query.Completed && Query.PowerStarted);
+        HOST_CHECK(Query.IoStatus.Status == Status && Child.PowerCalls == Calls && Child.CurrentState == Previous);
+        Status = LbpDispatch(&Child, &Set);
+        HOST_CHECK(Status == STATUS_SUCCESS && Set.Completed && Set.PowerStarted);
+        HOST_CHECK(Set.IoStatus.Status == Status && Child.PowerCalls == Calls + 1 && Child.CurrentState == State);
+    }
+    Child.Removing = 1;
+    Late.Stack.Parameters.Power.Type = DevicePowerState;
+    Late.Stack.Parameters.Power.State.DeviceState = PowerDeviceD3;
+    Status = LbpDispatch(&Child, &Late);
+    HOST_CHECK(Status == STATUS_DELETE_PENDING && Late.IoStatus.Status == Status && Late.Completed);
+    HOST_CHECK(!Late.PowerStarted && Child.PowerCalls == 4 && Child.CurrentState == PowerDeviceD0);
+}
+
+static void
+TestRemoval(void)
+{
+    BUS_DEVICE First = {0}, Middle = {0}, Last = {0}, Acpi = {0};
+    LINK *Head = &Bus.Children;
+
+    Bus.Pci = 1;
+    Attach(&First);
+    Attach(&Middle);
+    Attach(&Last);
+    Middle.Interface.Buffer = Middle.SystemInterface.Buffer = Middle.Resources = &Middle;
+    HOST_CHECK(LbpFunctions == &Last && Last.NextFunction == &Middle && Middle.NextFunction == &First);
+    Remove(&Middle);
+    HOST_CHECK(Middle.Interface.Disabled && Middle.SystemInterface.Disabled);
+    HOST_CHECK(LbpFunctions == &Last && Last.NextFunction == &First && !First.NextFunction);
+    HOST_CHECK(First.Link.Flink == &Last.Link && Last.Link.Blink == &First.Link);
+    HOST_CHECK(!First.Deleted && !Last.Deleted);
+    Remove(&Last);
+    HOST_CHECK(LbpFunctions == &First && !First.NextFunction);
+    HOST_CHECK(Head->Flink == &First.Link && Head->Blink == &First.Link);
+    Remove(&First);
+    HOST_CHECK(!LbpFunctions && !Bus.References && Head->Flink == Head && Head->Blink == Head);
+
+    Bus.Pci = 0;
+    Attach(&Acpi);
+    Remove(&Acpi);
+    HOST_CHECK(!LbpFunctions && !Bus.References && Head->Flink == Head && Head->Blink == Head);
+}
+
+int main(int argc, char **argv)
+{
+    Bus.Self = &Bus;
+    Bus.Fdo = 1;
+    Bus.Children.Flink = Bus.Children.Blink = &Bus.Children;
+    if (argc == 2 && !strcmp(argv[1], "power"))
+        TestPower();
+    else if (argc == 2 && !strcmp(argv[1], "remove"))
+        TestRemoval();
+    else
+        return 2;
+    return HOST_CHECK_DONE();
+}

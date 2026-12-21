@@ -58,3 +58,46 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_relations.h SOURCE ${REACTOS_HOST_S
 add_executable(acpi_bus_relations t_relations.c ${CMAKE_CURRENT_BINARY_DIR}/bus_relations.h)
 target_include_directories(acpi_bus_relations PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME acpi.bus_relations COMMAND acpi_bus_relations)
+
+set(ACPI_KMTEST ${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/kmtests/ntos_io)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/eval.h SOURCE ${BUS_DIR}/eval.c
+    FUNCTIONS LbpArgument LbpOutput LbpDecodeArgs LbpEvaluate)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/conversions.h SOURCE ${ACPI_KMTEST}/IoAcpiIoctl.c
+    FUNCTIONS TestConversions)
+add_executable(acpi_eval t_eval.c ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/eval.h
+    ${CMAKE_CURRENT_BINARY_DIR}/conversions.h)
+target_include_directories(acpi_eval PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
+    ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+target_compile_options(acpi_eval PRIVATE -Wall -Wextra -Wno-multichar -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(acpi_eval PRIVATE -fsanitize=address,undefined)
+add_test(NAME acpi.eval_buffers COMMAND acpi_eval buffers)
+add_test(NAME acpi.eval_arguments COMMAND acpi_eval arguments)
+add_test(NAME acpi.eval_shared_buffer COMMAND acpi_eval shared)
+
+find_program(ACPI_IASL iasl)
+if(ACPI_IASL)
+    set(SSDT ${CMAKE_CURRENT_BINARY_DIR}/IoAcpiConversions)
+    add_custom_command(OUTPUT ${SSDT}.aml
+        COMMAND ${ACPI_IASL} -oa -p ${SSDT} ${ACPI_KMTEST}/IoAcpiConversions.asl
+        DEPENDS ${ACPI_KMTEST}/IoAcpiConversions.asl VERBATIM)
+    target_sources(acpi_eval PRIVATE ${SSDT}.aml)
+    add_test(NAME acpi.eval_conversions COMMAND acpi_eval conversions ${SSDT}.aml)
+else()
+    message(STATUS "iasl unavailable, acpi.eval_conversions needs the IoAcpiConversions SSDT")
+endif()
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/bindings.h SOURCE ${BUS_DIR}/eval.c
+    FUNCTIONS LbpBindFunction LbpUnbindFunction)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/removal.h SOURCE ${BUS_DIR}/bus.c
+    FUNCTIONS LbpCleanup LbpDeleteChild LbpComplete LbpRemove LbpDispatch)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/requests.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/xdk/iotypes.h
+    BLOCKS "#define IRP_MJ_DEVICE_CONTROL" "#define IRP_MN_QUERY_DEVICE_RELATIONS"
+           "#define IRP_MN_WAIT_WAKE" "#define IRP_MN_QUERY_POWER")
+add_executable(acpi_pdo_removal t_removal.c ${CMAKE_CURRENT_BINARY_DIR}/requests.h
+    ${CMAKE_CURRENT_BINARY_DIR}/bindings.h ${CMAKE_CURRENT_BINARY_DIR}/removal.h)
+target_include_directories(acpi_pdo_removal PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
+    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+target_compile_options(acpi_pdo_removal PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(acpi_pdo_removal PRIVATE -fsanitize=address,undefined)
+add_test(NAME acpi.pdo_removal COMMAND acpi_pdo_removal remove)
+add_test(NAME acpi.pdo_power COMMAND acpi_pdo_removal power)
