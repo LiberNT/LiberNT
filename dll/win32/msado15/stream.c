@@ -385,20 +385,25 @@ static HRESULT WINAPI stream_Open( _Stream *iface, VARIANT src, ConnectModeEnum 
     if (stream->state == adStateOpen) return MAKE_ADO_HRESULT( adErrObjectOpen );
 
 #ifdef __LIBERNT__
+    if (V_VT( &src ) == (VT_VARIANT | VT_BYREF) && V_VARIANTREF( &src ))
+        src = *V_VARIANTREF( &src );
     switch (V_VT( &src ))
     {
     case VT_ERROR:
-        if (V_ERROR( &src ) != DISP_E_PARAMNOTFOUND || mode != adModeUnknown || options != adOpenStreamUnspecified)
+        if (mode != adModeUnknown || options != adOpenStreamUnspecified)
             return MAKE_ADO_HRESULT( adErrInvalidArgument );
         break;
-    case VT_EMPTY:
-    case VT_NULL:
-        return MAKE_ADO_HRESULT( adErrInvalidArgument );
     case VT_BSTR:
         if (!SysStringLen( V_BSTR( &src ) )) return MAKE_ADO_HRESULT( adErrInvalidArgument );
         break;
-    default:
+    case VT_DISPATCH:
+        if (!V_DISPATCH( &src )) return MAKE_ADO_HRESULT( adErrInvalidArgument );
         break;
+    case VT_UNKNOWN:
+        if (!V_UNKNOWN( &src )) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+        break;
+    default:
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
     }
 #endif
 
