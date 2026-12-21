@@ -16,9 +16,10 @@
 static HRESULT SurfaceResult;
 static struct ICD_Data Icd;
 static struct wgl_dc_data DcData;
-static ULONG GetCalls, UpdateCalls, PresentCalls;
+static ULONG GetCalls, UpdateCalls, PresentCalls, KmtPresentCalls;
 static DWORD LastGetFlags, LastUpdateFlags;
 static WGL_PRESENTBUFFERS LastPresent;
+static D3DKMT_PRESENT LastKmtPresent;
 static int Checks, Failures;
 
 #define CHECK(Condition) \
@@ -72,6 +73,29 @@ Present(HDC hdc, PWGL_PRESENTBUFFERS Data)
     return TRUE;
 }
 
+NTSTATUS APIENTRY
+D3DKMTPresent(D3DKMT_PRESENT *Data)
+{
+    ++KmtPresentCalls;
+    LastKmtPresent = *Data;
+    return STATUS_SUCCESS;
+}
+
+static BOOL
+PresentToWindow(UINT Version, UINT Context)
+{
+    WGL_PRESENTTOREDIRECTIONSURFACE_CB Arguments;
+
+    RtlZeroMemory(&Arguments, sizeof(Arguments));
+    Arguments.Version = Version;
+    Arguments.hContext = Context;
+    Arguments.hSource = 0x40000300;
+    SetRect(&Arguments.UpdateRect, 0, 0, 240, 180);
+    KmtPresentCalls = 0;
+    RtlZeroMemory(&LastKmtPresent, sizeof(LastKmtPresent));
+    return wglPresentToRedirectionSurface(DC, &Arguments);
+}
+
 static BOOL
 Swap(HRESULT Result)
 {
@@ -108,6 +132,26 @@ int main(void)
     CHECK(LastPresent.PrivateData != NULL);
     CHECK(UpdateCalls == 0);
     CHECK(Icd.PreferGpuSurface == 0);
+
+    Presented = PresentToWindow(3, 0x40000200);
+    CHECK(Presented);
+    CHECK(KmtPresentCalls == 1);
+    CHECK(LastKmtPresent.hWindow == WINDOW);
+    CHECK(LastKmtPresent.hContext == 0x40000200);
+    CHECK(LastKmtPresent.hSource == 0x40000300);
+    CHECK(LastKmtPresent.hDestination == 0);
+    CHECK(LastKmtPresent.Flags.Blt == 1);
+    CHECK(LastKmtPresent.Flags.SrcRectValid == 1);
+    CHECK(LastKmtPresent.Flags.DstRectValid == 1);
+    CHECK(LastKmtPresent.DstRect.right == 240 && LastKmtPresent.DstRect.bottom == 180);
+    CHECK(LastKmtPresent.PresentHistoryToken.Model == D3DKMT_PM_UNINITIALIZED);
+
+    Presented = PresentToWindow(2, 0x40000200);
+    CHECK(!Presented);
+    CHECK(KmtPresentCalls == 0);
+    Presented = PresentToWindow(3, 0);
+    CHECK(!Presented);
+    CHECK(KmtPresentCalls == 0);
 
     Presented = Swap(DWM_S_GDI_REDIRECTION_SURFACE);
     CHECK(Presented);
