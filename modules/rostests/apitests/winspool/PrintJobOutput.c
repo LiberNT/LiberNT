@@ -33,29 +33,16 @@ Pjc_GetDefaultPrinter(PWSTR pwszName, DWORD* pcch)
     return GetDefaultPrinterW(pwszName, pcch);
 }
 
-/* Wait until the job has left the queue and the output file size is stable
- * across two polls. Returns the final size or -1. */
 static long long
 Pjc_WaitStableOutput(HANDLE hPrinter, DWORD dwJobId, PCWSTR pwszOutFile, long* plElapsedMs, DWORD* pdwLastStatus)
 {
     char szChain[128];
-    long long llSize1, llSize2;
-    int i;
-
-    PrtContract_WatchJob(hPrinter, dwJobId, PJC_WAIT_MS, pdwLastStatus, plElapsedMs, szChain, sizeof(szChain));
-    trace("job %lu watch: vanished-elapsed %ld ms, last status 0x%lx, chain %s\n",
-          dwJobId, *plElapsedMs, (unsigned long)*pdwLastStatus, szChain);
-
-    llSize1 = PrtContract_FileSize(pwszOutFile);
-    for (i = 0; i < 10; i++)
+    if (!PrtContract_WatchJob(hPrinter, dwJobId, PJC_WAIT_MS, pdwLastStatus, plElapsedMs, szChain, sizeof(szChain)))
     {
-        Sleep(200);
-        llSize2 = PrtContract_FileSize(pwszOutFile);
-        if (llSize2 == llSize1)
-            return llSize2;
-        llSize1 = llSize2;
+        ok(0, "job %lu still queued, status 0x%lx, chain %s\n", dwJobId, *pdwLastStatus, szChain);
+        return -1;
     }
-    return llSize1;
+    return PrtContract_FileSize(pwszOutFile);
 }
 
 static void
@@ -71,7 +58,16 @@ Pjc_MakeTempFileName(PWSTR pwszPath, size_t cchPath, PCWSTR pwszTag)
                      (unsigned long)(GetCurrentProcessId() & 0xFFFF));
 }
 
-/* --------------------------------------------------------------------- RAW */
+static void
+Pjc_CloseRaw(HANDLE hPrinter, PBYTE pbPdf, PBYTE pbRefOut)
+{
+    if (pbRefOut)
+        HeapFree(GetProcessHeap(), 0, pbRefOut);
+    if (hPrinter)
+        ClosePrinter(hPrinter);
+    if (pbPdf)
+        HeapFree(GetProcessHeap(), 0, pbPdf);
+}
 
 START_TEST(OutputContractRaw)
 {
@@ -81,7 +77,6 @@ START_TEST(OutputContractRaw)
     PBYTE pbPdf = NULL;
     DWORD cbPdf;
     WCHAR wszOut[MAX_PATH];
-    WCHAR wszRef[MAX_PATH];
     DOC_INFO_1W di1;
     DWORD dwJobId;
     DWORD cbWritten = 0;
@@ -110,7 +105,10 @@ START_TEST(OutputContractRaw)
     SetLastError(0xDEADBEEF);
     ok(OpenPrinterW(wszPrinter, &hPrinter, NULL), "OpenPrinterW failed with %lu\n", GetLastError());
     if (!hPrinter)
-        goto Cleanup;
+    {
+        Pjc_CloseRaw(hPrinter, pbPdf, pbRefOut);
+        return;
+    }
 
     di1.pDocName = L"OutputContractRaw";
     di1.pOutputFile = wszOut;
@@ -120,7 +118,10 @@ START_TEST(OutputContractRaw)
     dwJobId = StartDocPrinterW(hPrinter, 1, (LPBYTE)&di1);
     ok(dwJobId != 0, "StartDocPrinterW failed with %lu\n", GetLastError());
     if (!dwJobId)
-        goto Cleanup;
+    {
+        Pjc_CloseRaw(hPrinter, pbPdf, pbRefOut);
+        return;
+    }
 
     SetLastError(0xDEADBEEF);
     ok(WritePrinter(hPrinter, pbPdf, cbPdf, &cbWritten), "WritePrinter failed with %lu\n", GetLastError());
@@ -132,16 +133,6 @@ START_TEST(OutputContractRaw)
     llOut = Pjc_WaitStableOutput(hPrinter, dwJobId, wszOut, &lElapsed, &dwLastStatus);
     ok(llOut >= 0, "no output file produced (size %lld)\n", llOut);
 
-    /* The byte-exactness of RAW passthrough is a property of the output
-     * device behind the driver, not of the spooler: RAW hands the bytes to
-     * the device untouched. A real printer or a file-output driver whose
-     * device is the file itself emits them unchanged; a driver whose device
-     * is a rendering pipeline (Microsoft Print to PDF prints through its
-     * print processor output, not the client bytes) yields a zero-byte file
-     * for foreign RAW content. Windows 11 reference: Microsoft Print to PDF
-     * reports all 1009 bytes written, ends the job successfully and produces
-     * a zero-byte output. Compare content only when the device actually
-     * passed bytes through. */
     if (llOut == 0)
     {
         skip("driver device does not pass RAW bytes into the output file\n");
@@ -162,20 +153,22 @@ START_TEST(OutputContractRaw)
         }
     }
 
-Cleanup:
-    if (pbRefOut)
-        HeapFree(GetProcessHeap(), 0, pbRefOut);
-    if (hPrinter)
-        ClosePrinter(hPrinter);
-    if (pbPdf)
-        HeapFree(GetProcessHeap(), 0, pbPdf);
-    (void)wszRef;
+    Pjc_CloseRaw(hPrinter, pbPdf, pbRefOut);
 }
 
-/* --------------------------------------------------------------------- GDI */
+static void
+Pjc_CloseGdi(HANDLE hPrinter, HDC hdc, PDEVMODEW pdm, PBYTE pbOut)
+{
+    if (pbOut)
+        HeapFree(GetProcessHeap(), 0, pbOut);
+    if (hdc)
+        DeleteDC(hdc);
+    if (hPrinter)
+        ClosePrinter(hPrinter);
+    if (pdm)
+        HeapFree(GetProcessHeap(), 0, pdm);
+}
 
-/* Print the two-page fixture through a printer DC with the given paper/orientation
- * (0 = driver default) and verify the output contract. */
 static void
 Pjc_TestGdiFixture(PCWSTR pwszPrinter, WORD wPaper, SHORT sOrient,
                    long lExpectWidthTenthMm, long lExpectHeightTenthMm,
@@ -204,8 +197,6 @@ Pjc_TestGdiFixture(PCWSTR pwszPrinter, WORD wPaper, SHORT sOrient,
     Pjc_MakeTempFileName(wszOut, _countof(wszOut), pwszTag);
     DeleteFileW(wszOut);
 
-    /* Fetch the full driver devmode so dmSize/dmDriverExtra are right, then
-     * apply the paper/orientation selection */
     if (!OpenPrinterW((LPWSTR)pwszPrinter, &hPrinter, NULL))
     {
         ok(0, "OpenPrinterW failed with %lu\n", GetLastError());
@@ -215,15 +206,22 @@ Pjc_TestGdiFixture(PCWSTR pwszPrinter, WORD wPaper, SHORT sOrient,
     lDmSize = DocumentPropertiesW(NULL, hPrinter, (LPWSTR)pwszPrinter, NULL, NULL, 0);
     ok(lDmSize > 0, "DocumentPropertiesW size query returned %ld\n", lDmSize);
     if (lDmSize <= 0)
-        goto Cleanup;
+    {
+        Pjc_CloseGdi(hPrinter, hdc, pdm, pbOut);
+        return;
+    }
 
     pdm = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, lDmSize);
     if (!pdm)
-        goto Cleanup;
+    {
+        Pjc_CloseGdi(hPrinter, hdc, pdm, pbOut);
+        return;
+    }
     if (DocumentPropertiesW(NULL, hPrinter, (LPWSTR)pwszPrinter, pdm, NULL, DM_OUT_BUFFER) != IDOK)
     {
         ok(0, "DocumentPropertiesW DM_OUT_BUFFER failed with %lu\n", GetLastError());
-        goto Cleanup;
+        Pjc_CloseGdi(hPrinter, hdc, pdm, pbOut);
+        return;
     }
 
     if (wPaper)
@@ -241,18 +239,16 @@ Pjc_TestGdiFixture(PCWSTR pwszPrinter, WORD wPaper, SHORT sOrient,
     hdc = CreateDCW(NULL, pwszPrinter, NULL, pdm);
     ok(hdc != NULL, "CreateDCW failed with %lu\n", GetLastError());
     if (!hdc)
-        goto Cleanup;
+    {
+        Pjc_CloseGdi(hPrinter, hdc, pdm, pbOut);
+        return;
+    }
 
     cxRes = GetDeviceCaps(hdc, HORZRES);
     cyRes = GetDeviceCaps(hdc, VERTRES);
     trace("DC geometry %dx%d device px, dpi %dx%d\n", cxRes, cyRes,
           GetDeviceCaps(hdc, LOGPIXELSX), GetDeviceCaps(hdc, LOGPIXELSY));
 
-    /* The A4/Letter mismatch oracle: the device geometry must reflect the
-     * selection. The pixel count is derived from the device's own resolution:
-     * px = tenthmm * dpi / 254. Windows 11 reference note: Microsoft Print to
-     * PDF renders at 600 dpi while the LiberNT driver renders at 300 dpi, so
-     * only the dpi-relative form is comparable across drivers. */
     if (lExpectWidthTenthMm)
     {
         int cxDpi = GetDeviceCaps(hdc, LOGPIXELSX);
@@ -279,7 +275,10 @@ Pjc_TestGdiFixture(PCWSTR pwszPrinter, WORD wPaper, SHORT sOrient,
     iJob = StartDocW(hdc, &di);
     ok(iJob > 0, "StartDocW failed with %lu\n", GetLastError());
     if (iJob <= 0)
-        goto Cleanup;
+    {
+        Pjc_CloseGdi(hPrinter, hdc, pdm, pbOut);
+        return;
+    }
 
     ok(StartPage(hdc) > 0, "StartPage 1 failed\n");
     ok(PrtFixture_RenderPage1(hdc, wszNonce1), "RenderPage1 failed\n");
@@ -292,13 +291,18 @@ Pjc_TestGdiFixture(PCWSTR pwszPrinter, WORD wPaper, SHORT sOrient,
     llOut = Pjc_WaitStableOutput(hPrinter, (DWORD)iJob, wszOut, &lElapsed, &dwLastStatus);
     ok(llOut > 100, "output size %lld, expected a real document\n", llOut);
     if (llOut <= 100)
-        goto Cleanup;
+    {
+        Pjc_CloseGdi(hPrinter, hdc, pdm, pbOut);
+        return;
+    }
 
-    /* Independent structural verification of the emitted document */
     pbOut = PrtContract_ReadFile(wszOut, &cbOut);
     ok(pbOut != NULL, "cannot read output back\n");
     if (!pbOut)
-        goto Cleanup;
+    {
+        Pjc_CloseGdi(hPrinter, hdc, pdm, pbOut);
+        return;
+    }
 
     ok(!memcmp(pbOut, "%PDF-", 5), "output does not start with %%PDF-\n");
 
@@ -306,7 +310,6 @@ Pjc_TestGdiFixture(PCWSTR pwszPrinter, WORD wPaper, SHORT sOrient,
     {
         ok(nPages == 2, "page count %d, expected 2\n", nPages);
 
-        /* MediaBox in milli-points: tenths-mm -> points = x 72/25.4/10 */
         if (lExpectWidthTenthMm && lWidthMilliPt)
         {
             lExpectWMilliPt = (long)((double)lExpectWidthTenthMm * 72.0 * 100.0 / 25.4 + 0.5);
@@ -322,15 +325,7 @@ Pjc_TestGdiFixture(PCWSTR pwszPrinter, WORD wPaper, SHORT sOrient,
         ok(0, "output is not a structurally parseable PDF\n");
     }
 
-Cleanup:
-    if (pbOut)
-        HeapFree(GetProcessHeap(), 0, pbOut);
-    if (hdc)
-        DeleteDC(hdc);
-    if (hPrinter)
-        ClosePrinter(hPrinter);
-    if (pdm)
-        HeapFree(GetProcessHeap(), 0, pdm);
+    Pjc_CloseGdi(hPrinter, hdc, pdm, pbOut);
 }
 
 START_TEST(OutputContractGdi)
@@ -345,15 +340,10 @@ START_TEST(OutputContractGdi)
         return;
     }
 
-    /* A4 portrait: the mismatch oracle — the queue default is Letter, so an
-     * implementation that silently ignores the paper selection is caught here */
     Pjc_TestGdiFixture(wszPrinter, DMPAPER_A4, DMORIENT_PORTRAIT, 2100, 2970, L"a4p");
 
-    /* Letter landscape: orientation swap must be real */
     Pjc_TestGdiFixture(wszPrinter, DMPAPER_LETTER, DMORIENT_LANDSCAPE, 2794, 2159, L"letl");
 }
-
-/* --------------------------------------------------------------- refusal */
 
 static void
 Pjc_TestRefusalOne(HANDLE hPrinter, PCWSTR pwszOutFile, PCWSTR pwszTag)
@@ -376,11 +366,6 @@ Pjc_TestRefusalOne(HANDLE hPrinter, PCWSTR pwszOutFile, PCWSTR pwszTag)
     dwJobId = StartDocPrinterW(hPrinter, 1, (LPBYTE)&di1);
     trace("StartDocPrinterW: job %lu, gle %lu\n", dwJobId, GetLastError());
 
-    /* Windows 11 reference (Microsoft Print to PDF on its file port):
-     * an unwritable output destination is refused synchronously — no job is
-     * created and the caller sees ERROR_PATH_NOT_FOUND right at
-     * StartDocPrinterW. Deferring the failure to print time leaves the user
-     * believing in a print that can never appear. */
     ok(dwJobId == 0,
        "StartDocPrinterW to an invalid output destination must fail synchronously, got job %lu\n",
        dwJobId);
@@ -400,7 +385,6 @@ Pjc_TestRefusalOne(HANDLE hPrinter, PCWSTR pwszOutFile, PCWSTR pwszTag)
     bEndOk = EndDocPrinter(hPrinter);
     trace("EndDocPrinter: %d, gle %lu\n", bEndOk, GetLastError());
 
-    /* Watch the asynchronous end of the job */
     {
         char szChain[128];
         DWORD dwStartStatus = 0;
@@ -417,10 +401,6 @@ Pjc_TestRefusalOne(HANDLE hPrinter, PCWSTR pwszOutFile, PCWSTR pwszTag)
         llOut = -1;
     trace("output size: %lld\n", llOut);
 
-    /* The contract oracle: no false completion. A job to an unwritable
-     * destination must not silently end as a successful print. What exactly
-     * surfaces (synchronous failure, error status, restart) is compared
-     * per-check against the Windows 11 reference. */
     ok(dwLastStatus != 0 || llOut <= 0,
        "job to invalid destination vanished cleanly with output present — false completion\n");
 }
@@ -451,27 +431,20 @@ START_TEST(OutputContractRefusal)
     if (!cchTemp)
         lstrcpyW(wszTemp, L"C:\\");
 
-    /* A directory as the output file */
     Pjc_TestRefusalOne(hPrinter, wszTemp, L"dir-as-file");
 
-    /* A file in a directory that does not exist */
     StringCchPrintfW(wszPath, _countof(wszPath), L"%sprt-no-such-dir\\out.pdf", wszTemp);
     Pjc_TestRefusalOne(hPrinter, wszPath, L"missing-dir");
 
-    /* A drive that does not exist */
     Pjc_TestRefusalOne(hPrinter, L"Q:\\no-such-drive\\out.pdf", L"missing-drive");
 
     ClosePrinter(hPrinter);
 }
 
-/* -------------------------------------------------------------- cancellation */
-
 static void
 Pjc_CheckSpoolFilesGone(DWORD dwJobId, const char* pszContext)
 {
-    /* The spooler keeps job data in <spooldir>\\%05lu.SPL/.SHD while the job
-     * exists. Once the job is gone, both files must be gone as well: anything
-     * else is an orphaned artifact. */
+
     WCHAR wszSpoolDir[MAX_PATH];
     WCHAR wszPath[MAX_PATH];
     BOOL bSplExists;
@@ -491,6 +464,15 @@ Pjc_CheckSpoolFilesGone(DWORD dwJobId, const char* pszContext)
 
     ok(!bSplExists, "%s: spool file of job %lu still exists after the job vanished\n", pszContext, dwJobId);
     ok(!bShdExists, "%s: shadow file of job %lu still exists after the job vanished\n", pszContext, dwJobId);
+}
+
+static void
+Pjc_CloseCancel(HANDLE hPrinter, PBYTE pbPdf)
+{
+    if (hPrinter)
+        ClosePrinter(hPrinter);
+    if (pbPdf)
+        HeapFree(GetProcessHeap(), 0, pbPdf);
 }
 
 START_TEST(OutputContractCancel)
@@ -528,11 +510,10 @@ START_TEST(OutputContractCancel)
     if (!OpenPrinterW(wszPrinter, &hPrinter, NULL))
     {
         skip("OpenPrinterW failed with %lu\n", GetLastError());
-        goto Cleanup;
+        Pjc_CloseCancel(hPrinter, pbPdf);
+        return;
     }
 
-    /* Abort during spooling: the contract says the partial document must not
-     * appear as a completed print and the queue must stay usable */
     Pjc_MakeTempFileName(wszOut, _countof(wszOut), L"abort");
     DeleteFileW(wszOut);
 
@@ -543,7 +524,10 @@ START_TEST(OutputContractCancel)
     dwJobId = StartDocPrinterW(hPrinter, 1, (LPBYTE)&di1);
     ok(dwJobId != 0, "StartDocPrinterW failed with %lu\n", GetLastError());
     if (!dwJobId)
-        goto Cleanup;
+    {
+        Pjc_CloseCancel(hPrinter, pbPdf);
+        return;
+    }
 
     WritePrinter(hPrinter, pbPdf, cbPdf / 2, &cbWritten);
 
@@ -558,12 +542,12 @@ START_TEST(OutputContractCancel)
         ok(dwGleAfterAbort == ERROR_SPL_NO_STARTDOC,
            "EndDocPrinter after abort gle %lu, expected %d\n", dwGleAfterAbort, ERROR_SPL_NO_STARTDOC);
 
-    Sleep(1500);
+    ok(PrtContract_WatchJob(hPrinter, dwJobId, PJC_WAIT_MS, &dwLastStatus, &lElapsed, szChain, sizeof(szChain)),
+       "aborted job %lu remained queued\n", dwJobId);
     llOut = PrtContract_FileSize(wszOut);
     ok(llOut < (long long)cbPdf,
        "aborted job output size %lld must not be the complete %lu-byte document\n", llOut, cbPdf);
 
-    /* The queue must still print after the abort */
     {
         DOC_INFO_1W di2;
         DWORD dwJob2;
@@ -587,21 +571,12 @@ START_TEST(OutputContractCancel)
             szChain[0] = 0;
             PrtContract_WatchJob(hPrinter, dwJob2, PJC_WAIT_MS, &dwLastStatus, &lElapsed, szChain, sizeof(szChain));
 
-            /* Queue usability is driver-independent only in the scheduling
-             * sense: the job after an abort must process and leave the queue.
-             * What output it produces is a property of the driver pipeline —
-             * the Windows 11 reference driver consumes RAW input without
-             * producing file bytes at all, so output size cannot be the
-             * oracle here. */
             ok(lElapsed >= 0,
                "control job after abort never left the queue, last status 0x%lx — queue usability\n",
                dwLastStatus);
         }
     }
 
-    /* Cancel of a job that is still spooling: fully deterministic, because no
-     * printing thread exists yet. The cancelled job must never produce a
-     * complete document. */
     {
         DOC_INFO_1W di3;
         DWORD dwJob3;
@@ -631,13 +606,10 @@ START_TEST(OutputContractCancel)
 
             EndDocPrinter(hPrinter);
 
-            /* After everything settles, the job must be gone and the output
-             * must not be the complete document. */
             szChain[0] = 0;
             PrtContract_WatchJob(hPrinter, dwJob3, PJC_WAIT_MS, &dwLastStatus, &lElapsed, szChain, sizeof(szChain));
             ok(lElapsed >= 0, "cancelled-while-spooling job never vanished, last status 0x%lx\n", dwLastStatus);
 
-            Sleep(2000);
             if (lElapsed >= 0)
                 Pjc_CheckSpoolFilesGone(dwJob3, "cancel-while-spooling");
             llOut = PrtContract_FileSize(wszOut3);
@@ -647,8 +619,6 @@ START_TEST(OutputContractCancel)
         }
     }
 
-    /* Cancel of a job that is actively printing, using a payload large enough
-     * for the pause-then-cancel sequence to land deterministically. */
     {
         DOC_INFO_1W di4;
         DWORD dwJob4;
@@ -683,8 +653,6 @@ START_TEST(OutputContractCancel)
                 WritePrinter(hPrinter, pbBig, cbBig, &cbWritten);
                 ok(EndDocPrinter(hPrinter), "cancel-printing EndDocPrinter failed with %lu\n", GetLastError());
 
-                /* Freeze the job first: cancellation of a paused printing job
-                 * is the deterministic form of the mid-print cancel race. */
                 if (SetJobW(hPrinter, dwJob4, 0, NULL, JOB_CONTROL_PAUSE))
                 {
                     cbLevel2 = 0;
@@ -698,9 +666,7 @@ START_TEST(OutputContractCancel)
 
                 if (!bJobPaused)
                 {
-                    /* The small window was lost; the job finished before the
-                     * pause landed. Nothing deterministic can be asserted
-                     * about the cancel anymore. */
+
                     skip("pause did not land on the printing job; mid-print cancel not testable this run\n");
                 }
                 else
@@ -713,7 +679,6 @@ START_TEST(OutputContractCancel)
                     PrtContract_WatchJob(hPrinter, dwJob4, PJC_WAIT_MS, &dwLastStatus, &lElapsed, szChain, sizeof(szChain));
                     ok(lElapsed >= 0, "cancelled printing job never vanished, last status 0x%lx\n", dwLastStatus);
 
-                    Sleep(2000);
                     if (lElapsed >= 0)
                         Pjc_CheckSpoolFilesGone(dwJob4, "cancel-printing");
                     llOut = PrtContract_FileSize(wszOut4);
@@ -727,14 +692,19 @@ START_TEST(OutputContractCancel)
         }
     }
 
-Cleanup:
-    if (hPrinter)
-        ClosePrinter(hPrinter);
-    if (pbPdf)
-        HeapFree(GetProcessHeap(), 0, pbPdf);
+    Pjc_CloseCancel(hPrinter, pbPdf);
 }
 
-/* ---------------------------------------------------------------- DEVMODE */
+static void
+Pjc_CloseDevmode(HANDLE hPrinter, PDEVMODEW pdm, LPWORD pwPapers)
+{
+    if (pwPapers)
+        HeapFree(GetProcessHeap(), 0, pwPapers);
+    if (pdm)
+        HeapFree(GetProcessHeap(), 0, pdm);
+    if (hPrinter)
+        ClosePrinter(hPrinter);
+}
 
 START_TEST(OutputContractDevmode)
 {
@@ -766,12 +736,18 @@ START_TEST(OutputContractDevmode)
     lDmSize = DocumentPropertiesW(NULL, hPrinter, wszPrinter, NULL, NULL, 0);
     ok(lDmSize > 0, "DocumentPropertiesW size query returned %ld, gle %lu\n", lDmSize, GetLastError());
     if (lDmSize <= 0)
-        goto Cleanup;
+    {
+        Pjc_CloseDevmode(hPrinter, pdm, pwPapers);
+        return;
+    }
 
     pdm = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, lDmSize);
     ok(pdm != NULL, "alloc failed\n");
     if (!pdm)
-        goto Cleanup;
+    {
+        Pjc_CloseDevmode(hPrinter, pdm, pwPapers);
+        return;
+    }
 
     SetLastError(0xDEADBEEF);
     ok(DocumentPropertiesW(NULL, hPrinter, wszPrinter, pdm, NULL, DM_OUT_BUFFER) == IDOK,
@@ -783,14 +759,12 @@ START_TEST(OutputContractDevmode)
           (int)pdm->dmScale, (int)pdm->dmCopies, (int)pdm->dmPrintQuality, (int)pdm->dmYResolution,
           pdm->dmFormName);
 
-    /* Sanity of the fields the driver claims to support */
     if (pdm->dmFields & DM_PAPERSIZE)
         ok(pdm->dmPaperSize != 0, "DM_PAPERSIZE set but dmPaperSize is 0\n");
     if (pdm->dmFields & DM_ORIENTATION)
         ok(pdm->dmOrientation == DMORIENT_PORTRAIT || pdm->dmOrientation == DMORIENT_LANDSCAPE,
            "dmOrientation %d invalid\n", (int)pdm->dmOrientation);
 
-    /* The paper table must carry real paper with correct dimensions */
     cPapers = DeviceCapabilitiesW(wszPrinter, NULL, DC_PAPERS, NULL, NULL);
     ok((long)cPapers > 0, "DC_PAPERS returned %lu\n", cPapers);
     if ((long)cPapers > 0 && cPapers < 512)
@@ -808,16 +782,8 @@ START_TEST(OutputContractDevmode)
         }
     }
 
-    /* The fixture uses A4 and Letter for the mismatch test; the queue must
-     * know both for the oracle to apply on either OS */
     ok(bFoundA4, "A4 not in DC_PAPERS\n");
     ok(bFoundLetter, "Letter not in DC_PAPERS\n");
 
-Cleanup:
-    if (pwPapers)
-        HeapFree(GetProcessHeap(), 0, pwPapers);
-    if (pdm)
-        HeapFree(GetProcessHeap(), 0, pdm);
-    if (hPrinter)
-        ClosePrinter(hPrinter);
+    Pjc_CloseDevmode(hPrinter, pdm, pwPapers);
 }

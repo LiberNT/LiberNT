@@ -7,8 +7,6 @@
 
 #include "prtfixture.h"
 
-/* Non-ASCII probe text: A/a/O/o/U/u with diaeresis, sharp-s, Greek capitals,
- * Cyrillic. Kept free of CJK because neither side guarantees a CJK font. */
 static const WCHAR wszUnicodeText[] =
     L"\x00C4\x00E4\x00D6\x00F6\x00DC\x00FC\x00DF "
     L"\x0393\x0394\x03A9\x03BC\x03C0 "
@@ -40,7 +38,6 @@ PrtFixture_DrawBorder(HDC hdc, int cx, int cy)
     HGDIOBJ hOldPen = SelectObject(hdc, GetStockObject(BLACK_PEN));
     BOOL bRet = TRUE;
 
-    /* Frame border: draw as four filled rectangles so the line width is exact */
     {
         int iW = max(iInset / 4, 2);
         RECT rcl[4] =
@@ -57,7 +54,6 @@ PrtFixture_DrawBorder(HDC hdc, int cx, int cy)
                 bRet = FALSE;
     }
 
-    /* Corner marks: filled squares just inside the border at all four corners */
     {
         int iOff = iInset + PrtFixture_PmOf(iMin, PRTF_CORNER_MARK_PM) / 2;
         RECT rcl[4] =
@@ -83,9 +79,7 @@ PrtFixture_DrawBorder(HDC hdc, int cx, int cy)
 static BOOL
 PrtFixture_DrawArrow(HDC hdc, int cx, int cy)
 {
-    /* Upward-pointing arrow (toward negative y, the logical top of the page).
-     * Asymmetric pennant on the right side of the shaft, so rotation,
-     * mirroring and flipping are all distinguishable. */
+
     int cxCenter = PrtFixture_PmOf(cx, PRTF_ARROW_CX_PM);
     int cyCenter = PrtFixture_PmOf(cy, PRTF_ARROW_CY_PM);
     int iW = PrtFixture_PmOf(cx, PRTF_ARROW_W_PM);
@@ -94,13 +88,13 @@ PrtFixture_DrawArrow(HDC hdc, int cx, int cy)
     int y0 = cyCenter - iH / 2;
     POINT apt[7] =
     {
-        { x0 + iW / 2, y0 },                      /* tip, top center */
-        { x0 + iW, y0 + iH / 2 },                 /* right head corner */
-        { x0 + (iW * 3) / 4, y0 + iH / 2 },       /* right head inner */
-        { x0 + (iW * 3) / 4, y0 + iH },           /* right shaft bottom */
-        { x0 + (iW * 3) / 8, y0 + iH },           /* left shaft bottom, offset = asymmetry */
-        { x0 + (iW * 3) / 8, y0 + iH / 2 },       /* left head inner */
-        { x0, y0 + iH / 2 },                      /* left head corner */
+        { x0 + iW / 2, y0 },
+        { x0 + iW, y0 + iH / 2 },
+        { x0 + (iW * 3) / 4, y0 + iH / 2 },
+        { x0 + (iW * 3) / 4, y0 + iH },
+        { x0 + (iW * 3) / 8, y0 + iH },
+        { x0 + (iW * 3) / 8, y0 + iH / 2 },
+        { x0, y0 + iH / 2 },
     };
     HBRUSH hBrush = CreateSolidBrush(RGB(0, 0, 0));
     HGDIOBJ hOldBrush = SelectObject(hdc, hBrush);
@@ -137,7 +131,6 @@ PrtFixture_DrawNonce(HDC hdc, PCWSTR pwszNonce, int x, int y, int iHeight, BOOL 
     else
         bRet = TextOutW(hdc, x, y, pwszNonce, lstrlenW(pwszNonce));
 
-    /* Record the font the mapper actually chose for the metadata dump */
     wszText[0] = UNICODE_NULL;
     i = GetTextFaceW(hdc, (int)(sizeof(wszText) / sizeof(wszText[0])), wszText);
     (void)i;
@@ -174,7 +167,6 @@ PrtFixture_RenderPage1(HDC hdc, PCWSTR pwszNonce)
     if (!PrtFixture_DrawBorder(hdc, info.cxWidth, info.cyHeight))
         bRet = FALSE;
 
-    /* Nonce text in pinned font */
     {
         int x = PrtFixture_PmOf(info.cxWidth, PRTF_NONCE_X_PM);
         int y = PrtFixture_PmOf(info.cyHeight, PRTF_NONCE_Y_PM);
@@ -187,7 +179,6 @@ PrtFixture_RenderPage1(HDC hdc, PCWSTR pwszNonce)
     if (!PrtFixture_DrawArrow(hdc, info.cxWidth, info.cyHeight))
         bRet = FALSE;
 
-    /* RGB patches */
     yPatch = PrtFixture_PmOf(info.cyHeight, PRTF_PATCH_Y_PM);
     hPatch = PrtFixture_PmOf(info.cyHeight, PRTF_PATCH_H_PM);
     wPatch = PrtFixture_PmOf(info.cxWidth, PRTF_PATCH_W_PM);
@@ -228,8 +219,6 @@ PrtFixture_RenderPage2(HDC hdc, PCWSTR pwszNonce)
     iMin = min(info.cxWidth, info.cyHeight);
     iInset = PrtFixture_PmOf(iMin, PRTF_DIAG_INSET_PM);
 
-    /* Different nonce, same position as page 1 so a duplicated page 1
-     * (same nonce) or a missing page is detectable */
     {
         int x = PrtFixture_PmOf(info.cxWidth, PRTF_NONCE_X_PM);
         int y = PrtFixture_PmOf(info.cyHeight, PRTF_NONCE_Y_PM);
@@ -239,7 +228,6 @@ PrtFixture_RenderPage2(HDC hdc, PCWSTR pwszNonce)
             bRet = FALSE;
     }
 
-    /* Diagonal from top-left to bottom-right of the inset frame */
     {
         HGDIOBJ hOldPen = SelectObject(hdc, GetStockObject(BLACK_PEN));
         POINT pt;
@@ -251,9 +239,6 @@ PrtFixture_RenderPage2(HDC hdc, PCWSTR pwszNonce)
         SelectObject(hdc, hOldPen);
     }
 
-    /* Generated checkerboard bitmap, stretched to a known rectangle.
-     * Cells cycle black/white/yellow/magenta so scaling or color-channel
-     * swaps are detectable. */
     {
         BYTE abBits[PRTF_BITMAP_CELLS * PRTF_BITMAP_CELLS * 4];
         BITMAPINFO bmi;
@@ -269,10 +254,10 @@ PrtFixture_RenderPage2(HDC hdc, PCWSTR pwszNonce)
             {
                 static const BYTE abColors[4][3] =
                 {
-                    { 0, 0, 0 },        /* black */
-                    { 255, 255, 255 },  /* white */
-                    { 0, 255, 255 },    /* yellow in BGR memory order */
-                    { 255, 0, 255 },    /* magenta in BGR memory order */
+                    { 0, 0, 0 },
+                    { 255, 255, 255 },
+                    { 0, 255, 255 },
+                    { 255, 0, 255 },
                 };
                 int iColor = ((x + y) & 1) | (((x / 2) & 1) << 1);
                 BYTE* pb = &abBits[(y * PRTF_BITMAP_CELLS + x) * 4];
@@ -299,7 +284,6 @@ PrtFixture_RenderPage2(HDC hdc, PCWSTR pwszNonce)
             bRet = FALSE;
     }
 
-    /* Non-ASCII text in the pinned font */
     {
         int x = PrtFixture_PmOf(info.cxWidth, PRTF_UNI_X_PM);
         int y = PrtFixture_PmOf(info.cyHeight, PRTF_UNI_Y_PM);
