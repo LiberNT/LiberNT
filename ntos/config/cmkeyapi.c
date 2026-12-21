@@ -1082,7 +1082,10 @@ CmRenameKey(
 
     HvReleaseCell(Hive, NewCell);
 
-    if (!CmpAddSubKey(Hive, Parent->KeyCell, NewCell) ||
+    if (!HvMarkCellDirty(Hive, Kcb->KeyCell, FALSE) ||
+        !HvMarkCellDirty(Hive, Parent->KeyCell, FALSE) ||
+        !CmpMarkIndexDirty(Hive, Parent->KeyCell, Kcb->KeyCell) ||
+        !CmpAddSubKey(Hive, Parent->KeyCell, NewCell) ||
         !CmpRemoveSubKey(Hive, Parent->KeyCell, Kcb->KeyCell))
     {
         CmpCancelKeyControlBlockRename(RenameContext);
