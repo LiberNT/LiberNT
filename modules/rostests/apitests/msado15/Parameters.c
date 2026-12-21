@@ -13,6 +13,7 @@
 #define ADO_E_INVALID_ARGUMENT ((HRESULT)0x800a0bb9)
 #define ADO_E_ITEM_NOT_FOUND ((HRESULT)0x800a0cc1)
 #define ADO_E_ILLEGAL_OPERATION ((HRESULT)0x800a0c93)
+#define ADO_E_DATA_CONVERSION ((HRESULT)0x800a0d5d)
 #define ADO_E_INVALID_PARAM_INFO ((HRESULT)0x800a0e7c)
 #define ADO_E_OBJECT_IN_COLLECTION ((HRESULT)0x800a0d27)
 
@@ -53,11 +54,12 @@ Invoke(IDispatch *Object, PWSTR Name, WORD Flags, VARIANT *Args, UINT Count, VAR
 }
 
 static void
-CreateNamedParameter(IDispatch *Command, PCWSTR Name, LONG Direction, LONG Type, LONG Size,
-                     VARIANT *Result, HRESULT Expected)
+CreateParameterValue(IDispatch *Command, PCWSTR Name, LONG Direction, LONG Type, LONG Size,
+                     VARIANT Value, VARIANT *Result, HRESULT Expected)
 {
     VARIANT Args[5] = {0};
 
+    Args[0] = Value;
     V_VT(&Args[1]) = VT_I4;
     V_I4(&Args[1]) = Size;
     V_VT(&Args[2]) = VT_I4;
@@ -71,6 +73,15 @@ CreateNamedParameter(IDispatch *Command, PCWSTR Name, LONG Direction, LONG Type,
     if (SUCCEEDED(Expected))
         ok(V_VT(Result) == VT_DISPATCH && V_DISPATCH(Result), "CreateParameter returned type %u\n", V_VT(Result));
     VariantClear(&Args[4]);
+}
+
+static void
+CreateNamedParameter(IDispatch *Command, PCWSTR Name, LONG Direction, LONG Type, LONG Size,
+                     VARIANT *Result, HRESULT Expected)
+{
+    VARIANT value = {0};
+
+    CreateParameterValue(Command, Name, Direction, Type, Size, value, Result, Expected);
 }
 
 static void
@@ -660,7 +671,7 @@ TestBinaryChunks(IDispatch *Command)
 }
 
 static void
-CheckChunkMatrix(IDispatch *Parameter, const BYTE *Expected, UINT Length)
+CheckChunkMatrix(IDispatch *Parameter, LONG SecondLower, LONG SecondUpper, const BYTE *Expected, UINT Length)
 {
     VARIANT value = {0};
     LONG first_lower = 0, first_upper = 0, second_lower = 0, second_upper = 0;
@@ -680,14 +691,14 @@ CheckChunkMatrix(IDispatch *Parameter, const BYTE *Expected, UINT Length)
             SafeArrayGetUBound(array, 1, &first_upper);
             SafeArrayGetLBound(array, 2, &second_lower);
             SafeArrayGetUBound(array, 2, &second_upper);
-            ok(first_lower == 3 && first_upper == 4 && second_lower == 0 && second_upper == 4,
+            ok(first_lower == 3 && first_upper == 4 && second_lower == SecondLower && second_upper == SecondUpper,
                "Chunk bounds are %ld through %ld, %ld through %ld\n", first_lower, first_upper,
                second_lower, second_upper);
             hr = SafeArrayAccessData(array, &data);
             ok(hr == S_OK, "Accessing the multidimensional value returned %#lx\n", hr);
             if (SUCCEEDED(hr))
             {
-                if (first_lower == 3 && first_upper == 4 && second_lower == 0 && second_upper == 4)
+                if (first_lower == 3 && first_upper == 4 && second_lower == SecondLower && second_upper == SecondUpper)
                     ok(!memcmp(data, Expected, Length), "Unexpected bytes in the multidimensional value\n");
                 SafeArrayUnaccessData(array);
             }
@@ -749,7 +760,22 @@ TestChunkArgumentShapes(IDispatch *Command)
 
                 Invoke(bytes, L"AppendChunk", DISPATCH_METHOD, &arg, 1, NULL, S_OK);
                 AppendChunkBytes(bytes, 4, suffix, ARRAY_SIZE(suffix), S_OK);
-                CheckChunkMatrix(bytes, combined, ARRAY_SIZE(combined));
+                CheckChunkMatrix(bytes, 0, 4, combined, ARRAY_SIZE(combined));
+            }
+            VariantClear(&binary);
+
+            CreateNamedParameter(Command, L"Payload", 1, 205, 3, &binary, S_OK);
+            if (V_VT(&binary) == VT_DISPATCH && V_DISPATCH(&binary))
+            {
+                IDispatch *bytes = V_DISPATCH(&binary);
+
+                V_VT(&arg) = VT_ARRAY | VT_UI1;
+                V_ARRAY(&arg) = array;
+                Invoke(bytes, L"Value", DISPATCH_PROPERTYPUT, &arg, 1, NULL, S_OK);
+                CheckChunkMatrix(bytes, -2, 0, matrix, ARRAY_SIZE(matrix));
+                SetLong(bytes, L"Size", 2, S_OK);
+                Invoke(bytes, L"Value", DISPATCH_PROPERTYPUT, &arg, 1, NULL, ADO_E_DATA_CONVERSION);
+                CheckChunkMatrix(bytes, -2, 0, matrix, ARRAY_SIZE(matrix));
             }
             VariantClear(&binary);
         }
@@ -758,6 +784,147 @@ TestChunkArgumentShapes(IDispatch *Command)
 
 done:
     VariantClear(&parameter);
+}
+
+static void
+CheckTypedNumber(IDispatch *Parameter, VARTYPE Type, LONG Expected)
+{
+    VARIANT value = {0}, number = {0};
+    HRESULT hr;
+
+    Invoke(Parameter, L"Value", DISPATCH_PROPERTYGET, NULL, 0, &value, S_OK);
+    ok(V_VT(&value) == Type, "Expected value type %u, got %u\n", Type, V_VT(&value));
+    hr = VariantChangeType(&number, &value, 0, VT_I4);
+    ok(hr == S_OK && V_I4(&number) == Expected, "Expected value %ld, got %#lx and %ld\n",
+       Expected, hr, V_I4(&number));
+    VariantClear(&number);
+    VariantClear(&value);
+}
+
+static void
+CheckValueType(IDispatch *Parameter, VARTYPE Type)
+{
+    VARIANT value = {0};
+
+    Invoke(Parameter, L"Value", DISPATCH_PROPERTYGET, NULL, 0, &value, S_OK);
+    ok(V_VT(&value) == Type, "Expected value type %u, got %u\n", Type, V_VT(&value));
+    VariantClear(&value);
+}
+
+static void
+TestTypedNumbers(IDispatch *Command)
+{
+    static const struct { LONG type; VARTYPE variant_type; LONG value; } cases[] =
+    {
+        {2, VT_I2, 17}, {3, VT_I4, 17}, {4, VT_R4, 17}, {5, VT_R8, 17}, {6, VT_CY, 17},
+        {7, VT_DATE, 17}, {11, VT_BOOL, -1}, {14, VT_DECIMAL, 17}, {16, VT_I2, 17}, {17, VT_I2, 17},
+        {18, VT_I4, 17}, {19, VT_R8, 17}, {20, sizeof(INT_PTR) == sizeof(LONGLONG) ? VT_I8 : VT_DECIMAL, 17},
+        {21, VT_DECIMAL, 17}, {64, VT_DATE, 17}, {131, VT_DECIMAL, 17},
+        {133, VT_DATE, 17}, {134, VT_DATE, 17}, {135, VT_DATE, 17}, {139, VT_DECIMAL, 17}
+    };
+    VARIANT parameter, arg = {0};
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        winetest_push_context("parameter data type %ld", cases[i].type);
+        CreateNamedParameter(Command, L"Value", 1, cases[i].type, 0, &parameter, S_OK);
+        if (V_VT(&parameter) == VT_DISPATCH && V_DISPATCH(&parameter))
+        {
+            IDispatch *object = V_DISPATCH(&parameter);
+
+            SetLong(object, L"Value", 17, S_OK);
+            CheckTypedNumber(object, cases[i].variant_type, cases[i].value);
+            WriteChunkString(object, L"Value", DISPATCH_PROPERTYPUT, L"text", 4, ADO_E_DATA_CONVERSION);
+            CheckTypedNumber(object, cases[i].variant_type, cases[i].value);
+            if (cases[i].variant_type == VT_I2)
+            {
+                SetLong(object, L"Value", 32768, DISP_E_OVERFLOW);
+                CheckTypedNumber(object, VT_I2, 17);
+            }
+            V_VT(&arg) = VT_NULL;
+            Invoke(object, L"Value", DISPATCH_PROPERTYPUT, &arg, 1, NULL, S_OK);
+            CheckValueType(object, VT_NULL);
+            V_VT(&arg) = VT_EMPTY;
+            Invoke(object, L"Value", DISPATCH_PROPERTYPUT, &arg, 1, NULL, S_OK);
+            CheckValueType(object, VT_EMPTY);
+        }
+        VariantClear(&parameter);
+        winetest_pop_context();
+    }
+}
+
+static void
+TestTypedTextAndBytes(IDispatch *Command)
+{
+    static const BYTE bytes[] = {'t', 0, 'e', 0, 'x', 0, 't', 0};
+    VARIANT parameter;
+    IDispatch *object;
+
+    CreateNamedParameter(Command, L"Value", 1, 203, 2, &parameter, S_OK);
+    if (V_VT(&parameter) == VT_DISPATCH && V_DISPATCH(&parameter))
+    {
+        object = V_DISPATCH(&parameter);
+        SetLong(object, L"Value", 17, S_OK);
+        CheckChunkString(object, L"17", 2);
+        WriteChunkString(object, L"Value", DISPATCH_PROPERTYPUT, L"text", 4, ADO_E_DATA_CONVERSION);
+        CheckChunkString(object, L"text", 4);
+    }
+    VariantClear(&parameter);
+
+    CreateNamedParameter(Command, L"Value", 1, 205, 2, &parameter, S_OK);
+    if (V_VT(&parameter) == VT_DISPATCH && V_DISPATCH(&parameter))
+    {
+        object = V_DISPATCH(&parameter);
+        WriteChunkString(object, L"Value", DISPATCH_PROPERTYPUT, L"text", 4, ADO_E_DATA_CONVERSION);
+        CheckChunkBytes(object, 0, bytes, ARRAY_SIZE(bytes));
+        SetLong(object, L"Value", 17, ADO_E_DATA_CONVERSION);
+        CheckChunkBytes(object, 0, bytes, ARRAY_SIZE(bytes));
+    }
+    VariantClear(&parameter);
+
+    CreateParameter(Command, 1, 136, &parameter, S_OK);
+    if (V_VT(&parameter) == VT_DISPATCH && V_DISPATCH(&parameter))
+    {
+        object = V_DISPATCH(&parameter);
+        SetLong(object, L"Value", 17, DISP_E_BADVARTYPE);
+        CheckValueType(object, VT_EMPTY);
+    }
+    VariantClear(&parameter);
+}
+
+static void
+TestTypedCreation(IDispatch *Command)
+{
+    VARIANT parameter, source = {0};
+
+    V_VT(&source) = VT_BSTR;
+    V_BSTR(&source) = SysAllocString(L"123");
+    ok(V_BSTR(&source) != NULL, "Allocating the parameter source failed\n");
+    if (V_BSTR(&source))
+    {
+        CreateParameterValue(Command, L"Value", 1, 3, 0, source, &parameter, S_OK);
+        if (V_VT(&parameter) == VT_DISPATCH && V_DISPATCH(&parameter))
+            CheckTypedNumber(V_DISPATCH(&parameter), VT_I4, 123);
+        VariantClear(&parameter);
+        VariantClear(&source);
+    }
+
+    V_VT(&source) = VT_BSTR;
+    V_BSTR(&source) = SysAllocString(L"text");
+    ok(V_BSTR(&source) != NULL, "Allocating the parameter source failed\n");
+    if (V_BSTR(&source))
+    {
+        CreateParameterValue(Command, L"Value", 1, 3, 0, source, &parameter, ADO_E_DATA_CONVERSION);
+        ok(V_VT(&parameter) == VT_DISPATCH && !V_DISPATCH(&parameter),
+           "Invalid value returned type %u or a parameter pointer\n", V_VT(&parameter));
+        VariantClear(&parameter);
+        CreateParameterValue(Command, L"Value", 1, 203, 2, source, &parameter, ADO_E_DATA_CONVERSION);
+        ok(V_VT(&parameter) == VT_DISPATCH && !V_DISPATCH(&parameter),
+           "Oversized value returned type %u or a parameter pointer\n", V_VT(&parameter));
+        VariantClear(&parameter);
+        VariantClear(&source);
+    }
 }
 
 START_TEST(Parameters)
@@ -788,6 +955,9 @@ START_TEST(Parameters)
         TestTextChunks(Command);
         TestBinaryChunks(Command);
         TestChunkArgumentShapes(Command);
+        TestTypedNumbers(Command);
+        TestTypedTextAndBytes(Command);
+        TestTypedCreation(Command);
         IDispatch_Release(Command);
     }
     TestEnumeration();

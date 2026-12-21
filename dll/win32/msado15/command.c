@@ -713,6 +713,9 @@ static HRESULT WINAPI command_GetIDsOfNames( _Command *iface, REFIID riid, LPOLE
 static HRESULT WINAPI command_Invoke( _Command *iface, DISPID member, REFIID riid, LCID lcid, WORD flags,
                                       DISPPARAMS *params, VARIANT *result, EXCEPINFO *excep_info, UINT *arg_err )
 {
+#ifdef __LIBERNT__
+    enum { DISPID_COMMAND_CREATE_PARAMETER = 0x6003000a };
+#endif
     struct command *command = impl_from_Command( iface );
     HRESULT hr;
     ITypeInfo *typeinfo;
@@ -728,6 +731,14 @@ static HRESULT WINAPI command_Invoke( _Command *iface, DISPID member, REFIID rii
         ITypeInfo_Release(typeinfo);
     }
 
+#ifdef __LIBERNT__
+    if (hr == DISP_E_EXCEPTION && member == DISPID_COMMAND_CREATE_PARAMETER && (flags & DISPATCH_METHOD) &&
+            result && V_VT(result) == VT_EMPTY)
+    {
+        V_VT(result) = VT_DISPATCH;
+        V_DISPATCH(result) = NULL;
+    }
+#endif
     return hr;
 }
 
@@ -964,13 +975,21 @@ static HRESULT WINAPI parameter_get_Value(_Parameter *iface, VARIANT *val)
     return VariantCopy(val, &parameter->value);
 }
 
+#ifdef __LIBERNT__
+static HRESULT parameter_set_value(struct parameter *parameter, const VARIANT *source);
+#endif
+
 static HRESULT WINAPI parameter_put_Value(_Parameter *iface, VARIANT val)
 {
     struct parameter *parameter = impl_from_Parameter( iface );
     TRACE("%p, %s\n", parameter, debugstr_variant(&val));
 
+#ifdef __LIBERNT__
+    return parameter_set_value(parameter, &val);
+#else
     VariantClear(&parameter->value);
     return VariantCopy(&parameter->value, &val);
+#endif
 }
 
 static HRESULT WINAPI parameter_get_Type(_Parameter *iface, DataTypeEnum *data_type)
@@ -1240,9 +1259,95 @@ static HRESULT parameter_join_chunks(const struct parameter_chunk *prefix, const
 
     if (prefix->size && !keep_array_shape) memcpy(data, prefix->data, prefix->size);
     if (prefix->size < offset) ((BYTE *)data)[prefix->size] = 0;
-    memcpy((BYTE *)data + offset, suffix->data, suffix->size);
+    if (suffix->size) memcpy((BYTE *)data + offset, suffix->data, suffix->size);
     if (suffix->size < size) ((BYTE *)data)[offset + suffix->size] = 0;
     if (binary) SafeArrayUnaccessData(V_ARRAY(value));
+    return S_OK;
+}
+
+static VARTYPE parameter_value_type(DataTypeEnum type)
+{
+    static const VARTYPE types[] =
+    {
+        [adTinyInt] = VT_I2, [adUnsignedTinyInt] = VT_I2, [adSmallInt] = VT_I2,
+        [adUnsignedSmallInt] = VT_I4, [adInteger] = VT_I4,
+        [adBigInt] = sizeof(ADO_LONGPTR) == sizeof(LONGLONG) ? VT_I8 : VT_DECIMAL,
+        [adSingle] = VT_R4, [adDouble] = VT_R8, [adUnsignedInt] = VT_R8,
+        [adCurrency] = VT_CY, [adDecimal] = VT_DECIMAL, [adNumeric] = VT_DECIMAL,
+        [adUnsignedBigInt] = VT_DECIMAL, [adVarNumeric] = VT_DECIMAL,
+        [adBoolean] = VT_BOOL, [adError] = VT_ERROR, [adIDispatch] = VT_DISPATCH, [adIUnknown] = VT_UNKNOWN,
+        [adDate] = VT_DATE, [adDBDate] = VT_DATE, [adDBTime] = VT_DATE,
+        [adDBTimeStamp] = VT_DATE, [adFileTime] = VT_DATE,
+        [adBSTR] = VT_BSTR, [adGUID] = VT_BSTR,
+        [adChar] = VT_BSTR, [adVarChar] = VT_BSTR, [adLongVarChar] = VT_BSTR,
+        [adWChar] = VT_BSTR, [adVarWChar] = VT_BSTR, [adLongVarWChar] = VT_BSTR,
+        [adBinary] = VT_ARRAY | VT_UI1, [adVarBinary] = VT_ARRAY | VT_UI1, [adLongVarBinary] = VT_ARRAY | VT_UI1,
+        [adChapter] = VT_ILLEGAL, [adPropVariant] = VT_ILLEGAL
+    };
+
+    if ((unsigned int)type >= ARRAY_SIZE(types) || !types[type]) return VT_VARIANT;
+    return types[type];
+}
+
+static UINT parameter_value_length(DataTypeEnum type, const VARIANT *value)
+{
+    switch (type)
+    {
+    case adChar:
+    case adVarChar:
+    case adLongVarChar:
+    case adWChar:
+    case adVarWChar:
+    case adLongVarWChar:
+        return V_VT(value) == VT_BSTR ? SysStringLen(V_BSTR(value)) : 0;
+    case adBinary:
+    case adVarBinary:
+    case adLongVarBinary:
+        return V_VT(value) == (VT_ARRAY | VT_UI1) && V_ARRAY(value) && V_ARRAY(value)->cDims ?
+               V_ARRAY(value)->rgsabound[0].cElements : 0;
+    default:
+        return 0;
+    }
+}
+
+static HRESULT parameter_set_value(struct parameter *parameter, const VARIANT *source)
+{
+    struct parameter_chunk prefix = {0}, suffix = {0};
+    VARTYPE type = parameter_value_type(parameter->datatype);
+    VARIANT input = {0}, value = {0};
+    HRESULT hr;
+
+    if (V_ISBYREF(source))
+    {
+        hr = VariantCopyInd(&input, source);
+        if (FAILED(hr)) goto done;
+        source = &input;
+    }
+    if (V_VT(source) == VT_EMPTY || V_VT(source) == VT_NULL || type == VT_VARIANT || V_VT(source) == type)
+        hr = VariantCopy(&value, source);
+    else if (type == (VT_ARRAY | VT_UI1) && V_VT(source) == VT_BSTR)
+    {
+        hr = parameter_chunk_view(source, &suffix);
+        if (SUCCEEDED(hr)) hr = parameter_join_chunks(&prefix, &suffix, TRUE, &value);
+    }
+    else if (type == (VT_ARRAY | VT_UI1))
+        hr = DISP_E_TYPEMISMATCH;
+    else if (type == VT_ILLEGAL)
+        hr = DISP_E_BADVARTYPE;
+    else
+        hr = VariantChangeType(&value, source, VARIANT_NOVALUEPROP, type);
+
+done:
+    VariantClear(&input);
+    if (SUCCEEDED(hr)) hr = VariantClear(&parameter->value);
+    if (FAILED(hr))
+    {
+        VariantClear(&value);
+        return hr == DISP_E_TYPEMISMATCH ? MAKE_ADO_HRESULT(adErrDataConversion) : hr;
+    }
+    parameter->value = value;
+    if (parameter->size > 0 && parameter_value_length(parameter->datatype, &value) > parameter->size)
+        return MAKE_ADO_HRESULT(adErrDataConversion);
     return S_OK;
 }
 #endif
@@ -1393,10 +1498,15 @@ static HRESULT WINAPI command_CreateParameter( _Command *iface, BSTR name, DataT
                                                _Parameter **obj )
 {
     struct parameter *parameter;
+#ifdef __LIBERNT__
+    HRESULT hr;
+#endif
     TRACE( "%p, %s, %d, %d, %Id, %s, %p\n", iface, debugstr_w(name), type, direction, size,
                     debugstr_variant(&value), obj );
 
 #ifdef __LIBERNT__
+    if (!obj) return E_POINTER;
+    *obj = NULL;
     if (!valid_parameter_direction(direction) ||
         (type != adEmpty && !valid_parameter_type(type)))
         return MAKE_ADO_HRESULT(adErrInvalidArgument);
@@ -1415,7 +1525,16 @@ static HRESULT WINAPI command_CreateParameter( _Command *iface, BSTR name, DataT
 #endif
     parameter->size = size;
     VariantInit(&parameter->value);
+#ifdef __LIBERNT__
+    hr = name && !parameter->name ? E_OUTOFMEMORY : parameter_set_value(parameter, &value);
+    if (FAILED(hr))
+    {
+        _Parameter_Release(&parameter->Parameter_iface);
+        return hr;
+    }
+#else
     VariantCopy(&parameter->value, &value);
+#endif
 
     *obj = &parameter->Parameter_iface;
     TRACE( "returning iface %p\n", *obj );
