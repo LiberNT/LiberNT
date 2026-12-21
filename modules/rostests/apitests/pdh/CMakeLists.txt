@@ -8,6 +8,7 @@ list(APPEND SOURCE
     EnumObjectItems.c
     ExpandPath.c
     FormatFromRawValue.c
+    MakePath.c
     NameLookup.c
     NetworkData.c
     ParsePath.c
