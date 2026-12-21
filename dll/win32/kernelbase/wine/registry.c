@@ -412,7 +412,6 @@ static NTSTATUS open_key( HKEY *retkey, HKEY root, UNICODE_STRING *name, DWORD o
         }
         else if (subkey_root != root && is_same_key( subkey_root, root ))
         {
-            /* The reopen by name drops the transaction of a transacted root, so keep the root when the view is the same key */
             NtClose( subkey_root );
             subkey_root = root;
         }

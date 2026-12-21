@@ -280,6 +280,30 @@ CreateKeyTransacted(LPCWSTR SubKey, HANDLE hTransaction)
 }
 
 static void
+AbortTransaction(HANDLE hTransaction)
+{
+    ok(pRollbackTransaction(hTransaction), "RollbackTransaction failed, error %lu\n", GetLastError());
+    CloseHandle(hTransaction);
+}
+
+static BOOL
+CreateBothKeysTransacted(HANDLE hTransaction)
+{
+    return CreateKeyTransacted(ViewKeyName, hTransaction) && CreateKeyTransacted(ViewKey32Name, hTransaction);
+}
+
+static BOOL
+CreateBothKeys(void)
+{
+    if (!CreateKeyInView(ViewKeyName, KEY_WOW64_64KEY))
+        return FALSE;
+    if (CreateKeyInView(ViewKey32Name, KEY_WOW64_64KEY))
+        return TRUE;
+    RegDeleteKeyExW(HKEY_CURRENT_USER, ViewKeyName, KEY_WOW64_64KEY, 0);
+    return FALSE;
+}
+
+static void
 DeleteCreatedInTransaction(REGSAM DeleteView, LPCWSTR DeletedPath, LPCWSTR KeptPath, REGSAM KeptView)
 {
     HANDLE hTransaction;
@@ -290,10 +314,11 @@ DeleteCreatedInTransaction(REGSAM DeleteView, LPCWSTR DeletedPath, LPCWSTR KeptP
     if (hTransaction == INVALID_HANDLE_VALUE)
         return;
 
-    if (!CreateKeyTransacted(ViewKeyName, hTransaction))
-        goto Abort;
-    if (!CreateKeyTransacted(ViewKey32Name, hTransaction))
-        goto Abort;
+    if (!CreateBothKeysTransacted(hTransaction))
+    {
+        AbortTransaction(hTransaction);
+        return;
+    }
 
     Error = pRegDeleteKeyTransactedW(HKEY_CURRENT_USER, ViewKeyName, DeleteView, 0, hTransaction, NULL);
     ok(Error == ERROR_SUCCESS, "created in the transaction, view 0x%lx: error %ld\n", DeleteView, Error);
@@ -307,11 +332,6 @@ DeleteCreatedInTransaction(REGSAM DeleteView, LPCWSTR DeletedPath, LPCWSTR KeptP
     ok(Error == ERROR_FILE_NOT_FOUND, "created in the transaction, view 0x%lx: after the commit: error %ld\n", DeleteView, Error);
     ok(KeyExistsInView(ViewKeyName, KeptView), "created in the transaction, view 0x%lx: the key of the other view is gone after the commit\n", DeleteView);
     RegDeleteKeyExW(HKEY_CURRENT_USER, KeptPath, KEY_WOW64_64KEY, 0);
-    CloseHandle(hTransaction);
-    return;
-
-Abort:
-    ok(pRollbackTransaction(hTransaction), "RollbackTransaction failed, error %lu\n", GetLastError());
     CloseHandle(hTransaction);
 }
 
@@ -329,20 +349,10 @@ DeleteThrough64BitParent(BOOL CreateInTransaction, BOOL Commit)
     if (hTransaction == INVALID_HANDLE_VALUE)
         return;
 
-    if (CreateInTransaction)
+    if (!(CreateInTransaction ? CreateBothKeysTransacted(hTransaction) : CreateBothKeys()))
     {
-        if (!CreateKeyTransacted(ViewKeyName, hTransaction) || !CreateKeyTransacted(ViewKey32Name, hTransaction))
-            goto Abort;
-    }
-    else
-    {
-        if (!CreateKeyInView(ViewKeyName, KEY_WOW64_64KEY))
-            goto Abort;
-        if (!CreateKeyInView(ViewKey32Name, KEY_WOW64_64KEY))
-        {
-            RegDeleteKeyExW(HKEY_CURRENT_USER, ViewKeyName, KEY_WOW64_64KEY, 0);
-            goto Abort;
-        }
+        AbortTransaction(hTransaction);
+        return;
     }
 
     Error = RegOpenKeyExW(HKEY_CURRENT_USER, ParentName, 0, KEY_READ | KEY_WOW64_64KEY, &hParent);
@@ -375,11 +385,6 @@ DeleteThrough64BitParent(BOOL CreateInTransaction, BOOL Commit)
 
     RegDeleteKeyExW(HKEY_CURRENT_USER, ViewKeyName, KEY_WOW64_64KEY, 0);
     RegDeleteKeyExW(HKEY_CURRENT_USER, ViewKey32Name, KEY_WOW64_64KEY, 0);
-    CloseHandle(hTransaction);
-    return;
-
-Abort:
-    ok(pRollbackTransaction(hTransaction), "RollbackTransaction failed, error %lu\n", GetLastError());
     CloseHandle(hTransaction);
 }
 

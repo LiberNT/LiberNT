@@ -227,7 +227,6 @@ static NTSTATUS open_redirected_key( HANDLE *ret, ACCESS_MASK access, const OBJE
         {
             if (!open_view_by_name( &view, current, transaction ))
             {
-                /* The reopen by name drops the transaction of a transacted root, so keep the root when the view is the same key */
                 if (is_same_key( view, current )) NtClose( view );
                 else owned = current = view;
             }
