@@ -12,6 +12,8 @@
 
 static const BYTE Data[] = { 'a', 'b', 'c' };
 static const LONGLONG FourGiB = 0x100000000LL;
+static const UINT64 LastWrite = 133564032000000000ULL;
+static const UINT64 Change = 133564896000000000ULL;
 
 static BOOL CreateDataFile(const WCHAR *path, LONGLONG offset)
 {
@@ -34,9 +36,9 @@ static BOOL CreateDataFile(const WCHAR *path, LONGLONG offset)
     return result;
 }
 
-static DRIVE_FILE *OpenDriveFile(const WCHAR *base, const WCHAR *name)
+static DRIVE_FILE *OpenDriveFile(const WCHAR *base, const WCHAR *name, UINT32 access)
 {
-    DRIVE_FILE *file = drive_file_new(base, name, (UINT32)wcslen(name), 1, GENERIC_READ, FILE_OPEN,
+    DRIVE_FILE *file = drive_file_new(base, name, (UINT32)wcslen(name), 1, access, FILE_OPEN,
                                       FILE_NON_DIRECTORY_FILE, 0, FILE_SHARE_READ);
     ok(file != NULL, "drive_file_new failed for %ls: %lu\n", name, GetLastError());
     return file;
@@ -64,7 +66,7 @@ static void TestSmallFile(const WCHAR *base, const WCHAR *path)
     DRIVE_FILE *file;
     if (!CreateDataFile(path, 0))
         return;
-    file = OpenDriveFile(base, L"small.bin");
+    file = OpenDriveFile(base, L"small.bin", GENERIC_READ);
     if (file)
     {
         ExpectRead(file, 0, 16, Data, sizeof(Data));
@@ -86,12 +88,52 @@ static void TestLargeFile(const WCHAR *base, const WCHAR *path)
         DeleteFileW(path);
         return;
     }
-    file = OpenDriveFile(base, L"large.bin");
+    file = OpenDriveFile(base, L"large.bin", GENERIC_READ);
     if (file)
     {
         ExpectRead(file, (UINT64)FourGiB, 16, Data, sizeof(Data));
         ExpectRead(file, (UINT64)FourGiB + 2, 16, Data + 2, 1);
         drive_file_free(file);
+    }
+    DeleteFileW(path);
+}
+
+static void TestBasicInformation(const WCHAR *base, const WCHAR *path)
+{
+    DRIVE_FILE *file;
+    wStream *s;
+    HANDLE handle;
+    FILETIME written = { 0 };
+    UINT64 time;
+    BOOL result;
+    if (!CreateDataFile(path, 0))
+        return;
+    file = OpenDriveFile(base, L"basic.bin", GENERIC_READ | GENERIC_WRITE);
+    s = Stream_New(NULL, 36);
+    ok(s != NULL, "Stream_New failed\n");
+    if (file && s)
+    {
+        Stream_Write_UINT64(s, 0);
+        Stream_Write_UINT64(s, 0);
+        Stream_Write_UINT64(s, LastWrite);
+        Stream_Write_UINT64(s, Change);
+        Stream_Write_UINT32(s, FILE_ATTRIBUTE_ARCHIVE);
+        Stream_SetPosition(s, 0);
+        result = drive_file_set_information(file, FileBasicInformation, 36, s);
+        ok(result, "Setting the basic information failed: %lu\n", GetLastError());
+    }
+    if (s)
+        Stream_Free(s, TRUE);
+    if (file)
+        drive_file_free(file);
+    handle = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    ok(handle != INVALID_HANDLE_VALUE, "CreateFileW failed: %lu\n", GetLastError());
+    if (handle != INVALID_HANDLE_VALUE)
+    {
+        ok(GetFileTime(handle, NULL, NULL, &written), "GetFileTime failed: %lu\n", GetLastError());
+        time = ((UINT64)written.dwHighDateTime << 32) | written.dwLowDateTime;
+        ok(time == LastWrite, "LastWriteTime is %I64u, expected %I64u\n", time, LastWrite);
+        CloseHandle(handle);
     }
     DeleteFileW(path);
 }
@@ -113,5 +155,8 @@ START_TEST(ClientDriveFile)
     _snwprintf(path, ARRAYSIZE(path), L"%ls\\large.bin", base);
     path[ARRAYSIZE(path) - 1] = L'\0';
     TestLargeFile(base, path);
+    _snwprintf(path, ARRAYSIZE(path), L"%ls\\basic.bin", base);
+    path[ARRAYSIZE(path) - 1] = L'\0';
+    TestBasicInformation(base, path);
     ok(RemoveDirectoryW(base), "RemoveDirectoryW failed for %ls: %lu\n", base, GetLastError());
 }

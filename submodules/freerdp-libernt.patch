@@ -21,6 +21,40 @@ diff -ruN a/channels/drive/client/drive_file.c b/channels/drive/client/drive_fil
  	if (remain < size)
  		size = WINPR_ASSERTING_INT_CAST(UINT32, remain);
  
+@@ -711,6 +708,13 @@
+ 		return FALSE;
+ 	}
+ 
++#ifdef _WIN32
++	FILE_BASIC_INFO basic = { 0 };
++	basic.CreationTime.QuadPart = (LONGLONG)liCreationTime.QuadPart;
++	basic.LastAccessTime.QuadPart = (LONGLONG)liLastAccessTime.QuadPart;
++	basic.LastWriteTime.QuadPart = (LONGLONG)liLastWriteTime.QuadPart;
++	basic.ChangeTime.QuadPart = (LONGLONG)liChangeTime.QuadPart;
++#else
+ 	FILETIME ftCreationTime = WINPR_C_ARRAY_INIT;
+ 	FILETIME ftLastAccessTime = WINPR_C_ARRAY_INIT;
+ 	FILETIME ftLastWriteTime = WINPR_C_ARRAY_INIT;
+@@ -744,6 +748,7 @@
+ 		ftLastWriteTime.dwLowDateTime = liChangeTime.u.LowPart;
+ 		pftLastWriteTime = &ftLastWriteTime;
+ 	}
++#endif
+ 
+ 	DEBUG_WSTR("SetFileTime %s", file->fullpath);
+ 
+@@ -755,7 +760,11 @@
+ 		return FALSE;
+ 	}
+ 
++#ifdef _WIN32
++	if (!SetFileInformationByHandle(file->file_handle, FileBasicInfo, &basic, sizeof(basic)))
++#else
+ 	if (!SetFileTime(file->file_handle, pftCreationTime, pftLastAccessTime, pftLastWriteTime))
++#endif
+ 	{
+ 		char fullpath[MAX_PATH] = WINPR_C_ARRAY_INIT;
+ 		(void)ConvertWCharToUtf8(file->fullpath, fullpath, sizeof(fullpath));
 diff -ruN a/channels/rdpdr/server/rdpdr_main.c b/channels/rdpdr/server/rdpdr_main.c
 --- a/channels/rdpdr/server/rdpdr_main.c
 +++ b/channels/rdpdr/server/rdpdr_main.c
