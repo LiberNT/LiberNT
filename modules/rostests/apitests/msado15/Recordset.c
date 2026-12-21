@@ -161,6 +161,28 @@ TestMaxRecords(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+TestPageSize(void)
+{
+    IDispatch *Recordset = NewRecordset();
+    if (!Recordset)
+        return;
+    CheckLong(Recordset, L"PageSize", 10);
+    PutLong(Recordset, L"PageSize", 2, S_OK);
+    PutLong(Recordset, L"PageSize", 0, ADO_E_INVALID_ARGUMENT);
+    PutLong(Recordset, L"PageSize", -1, ADO_E_INVALID_ARGUMENT);
+    CheckLong(Recordset, L"PageSize", 2);
+    PutLong(Recordset, L"CursorLocation", 3, S_OK);
+    if (OpenRecordset(Recordset))
+    {
+        CheckLong(Recordset, L"PageSize", 2);
+        PutLong(Recordset, L"PageSize", 3, S_OK);
+        Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckLong(Recordset, L"PageSize", 3);
+    }
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -169,5 +191,6 @@ START_TEST(RecordsetConfiguration)
         return;
     TestCursorType();
     TestMaxRecords();
+    TestPageSize();
     CoUninitialize();
 }

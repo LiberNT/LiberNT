@@ -137,6 +137,9 @@ struct recordset
     VARIANT_BOOL       is_bof;
     VARIANT_BOOL       is_eof;
     ADO_LONGPTR        max_records;
+#ifdef __LIBERNT__
+    LONG               page_size;
+#endif
 
     struct rb_tree     hacc_cache;
 
@@ -3042,14 +3045,31 @@ static HRESULT WINAPI recordset_get_PageCount( _Recordset *iface, ADO_LONGPTR *c
 
 static HRESULT WINAPI recordset_get_PageSize( _Recordset *iface, LONG *size )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+
+    TRACE( "%p, %p\n", iface, size );
+    *size = recordset->page_size;
+    return S_OK;
+#else
     FIXME( "%p, %p\n", iface, size );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_put_PageSize( _Recordset *iface, LONG size )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+
+    TRACE( "%p, %ld\n", iface, size );
+    if (size < 1) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    recordset->page_size = size;
+    return S_OK;
+#else
     FIXME( "%p, %ld\n", iface, size );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_get_Sort( _Recordset *iface, BSTR *criteria )
@@ -4360,6 +4380,9 @@ HRESULT Recordset_create( void **obj )
     recordset->refs = 1;
     recordset->cursor_location = adUseServer;
     recordset->cursor_type = adOpenForwardOnly;
+#ifdef __LIBERNT__
+    recordset->page_size = 10;
+#endif
     recordset->lock_type = adLockReadOnly;
     recordset->row_set = NULL;
     recordset->editmode = adEditNone;
