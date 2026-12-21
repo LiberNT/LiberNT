@@ -273,10 +273,11 @@ wmain(
     WCHAR *argv[])
 {
     PCWSTR Argument = NULL;
-    PWSTR Path, Prefix, CommandLine, Cursor, Token;
+    PWSTR Path = NULL, Prefix = NULL, CommandLine, Cursor, Token;
     WCHAR Root[MAX_PATH], Label[MAX_PATH + 1], Display[MAX_PATH + 3], FileSystem[MAX_PATH + 1];
     DWORD Mode, Serial = 0, Attributes, Length;
     BOOL CdfsRoot;
+    int Result = 1;
 
     UNREFERENCED_PARAMETER(argc);
     UNREFERENCED_PARAMETER(argv);
@@ -306,18 +307,21 @@ wmain(
             else if (wcscmp(Token, L"/?") == 0)
             {
                 TreeMessage(IDS_USAGE);
-                return 0;
+                Result = 0;
+                goto Cleanup;
             }
             else
             {
                 TreeMessage(IDS_INVALID_SWITCH, Token);
-                return 0;
+                Result = 0;
+                goto Cleanup;
             }
         }
         else if (Argument != NULL)
         {
             TreeMessage(IDS_TOO_MANY_PARAMETERS, Token);
-            return 0;
+            Result = 0;
+            goto Cleanup;
         }
         else
         {
@@ -328,11 +332,11 @@ wmain(
     Path = HeapAlloc(GetProcessHeap(), 0, TREE_PATH_CHARS * sizeof(WCHAR));
     Prefix = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, TREE_PATH_CHARS * sizeof(WCHAR));
     if (Path == NULL || Prefix == NULL)
-        return 1;
+        goto Cleanup;
 
     Length = GetFullPathNameW(Argument ? Argument : L".", TREE_PATH_CHARS, Path, NULL);
     if (Length == 0 || Length >= TREE_PATH_CHARS)
-        return 1;
+        goto Cleanup;
     if (Length > 3 && Path[Length - 1] == L'\\')
         Path[--Length] = UNICODE_NULL;
 
@@ -381,11 +385,20 @@ wmain(
         CharUpperW(Display);
         TreeMessage(IDS_INVALID_PATH, Display);
         TreeMessage(IDS_NO_SUBFOLDERS);
-        return 0;
+        Result = 0;
+        goto Cleanup;
     }
 
     if (TreeDirectory(Path, (Path[Length - 1] == L'\\') ? Length - 1 : Length, Prefix, 0) == 0)
         TreeMessage(IDS_NO_SUBFOLDERS);
 
-    return 0;
+    Result = 0;
+
+Cleanup:
+    if (Prefix != NULL)
+        HeapFree(GetProcessHeap(), 0, Prefix);
+    if (Path != NULL)
+        HeapFree(GetProcessHeap(), 0, Path);
+    HeapFree(GetProcessHeap(), 0, CommandLine);
+    return Result;
 }
