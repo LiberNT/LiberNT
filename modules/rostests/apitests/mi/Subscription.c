@@ -50,11 +50,20 @@ static
 VOID
 CheckEvent(const MI_Instance *Event)
 {
+    const MI_Char *Name = NULL;
     MI_Value Value, Clock;
+    MI_Class *Class = NULL;
     MI_Uint32 Flags = 0;
     MI_Type Type = MI_BOOLEAN;
 
     MiTestClassName(Event, L"__InstanceModificationEvent");
+    ok_long(Event->ft->GetClass(Event, &Class), MI_RESULT_OK);
+    if (Class)
+    {
+        ok_long(Class->ft->GetClassName(Class, &Name), MI_RESULT_OK);
+        ok(Name && !wcscmp(Name, L"__InstanceModificationEvent"), "Class name %ls\n", Name ? Name : L"(null)");
+        Class->ft->Delete(Class);
+    }
     memset(&Value, 0, sizeof(Value));
     ok_long(Event->ft->GetElement(Event, L"TargetInstance", &Value, &Type, &Flags, NULL), MI_RESULT_OK);
     ok_long(Type, MI_INSTANCE);

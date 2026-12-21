@@ -998,7 +998,7 @@ MiInstanceFromWbem(IWbemClassObject *Object, MI_CLASS_CACHE *Cache, MI_INSTANCE_
         MiInstance_Delete(&Instance->Base);
         return Result;
     }
-    if (Path && SUCCEEDED(MiFindClass(Cache, Instance->ClassName, &Class)))
+    if (SUCCEEDED(MiFindClass(Cache, Instance->ClassName, &Class)))
         Class->ft->Clone(Class, &Instance->Class);
     SysFreeString(Path);
     *Out = Instance;
@@ -1385,8 +1385,7 @@ MiOperationRun(MI_OPERATION_IMPL *Operation, IWbemServices *Services)
     {
         Hr = MiRunSubscription(Services, Operation->Method, Operation->Text, Operation->Cancel,
                                MiOperationDeliverEvent, Operation);
-        assert(FAILED(Hr));
-        return MiOperationClientError(Operation, Hr, NULL);
+        return FAILED(Hr) ? MiOperationClientError(Operation, Hr, NULL) : MI_RESULT_OK;
     }
     Text = SysAllocString(Operation->Text);
     if (!Text)

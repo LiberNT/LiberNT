@@ -354,6 +354,31 @@ TestInstanceClass(void)
     ok_long(Operation.ft->Close(&Operation), MI_RESULT_OK);
 }
 
+static
+void
+TestPartialInstance(void)
+{
+    MI_Operation Operation = { 0 };
+    MI_TEST_RESULT Read = { 0 };
+    MI_Class *Class = NULL;
+
+    Session.ft->QueryInstances(&Session, 0, NULL, L"root/cimv2", L"WQL", L"SELECT Caption FROM Win32_OperatingSystem",
+                               NULL, &Operation);
+    MiTestPull(&Operation, &Read);
+    ok(Read.Instance != NULL, "no instance, result %d\n", Read.Result);
+    if (Read.Instance)
+    {
+        ok_long(Read.Instance->ft->GetClass(Read.Instance, &Class), MI_RESULT_OK);
+        if (Class)
+        {
+            CheckClassName(Class, L"Win32_OperatingSystem");
+            CheckElement(Class, L"Version", MI_STRING, FALSE);
+            ok_long(Class->ft->Delete(Class), MI_RESULT_OK);
+        }
+    }
+    MiTestFree(&Read);
+}
+
 START_TEST(ClassInfo)
 {
     if (!MiTestOpen(&Application, &Session))
@@ -369,5 +394,6 @@ START_TEST(ClassInfo)
     TestCallback(L"Win32_BIOS", MI_RESULT_OK);
     TestCallback(L"LiberNT_NoSuchClass", MI_RESULT_NOT_FOUND);
     TestInstanceClass();
+    TestPartialInstance();
     MiTestClose(&Application, &Session);
 }
