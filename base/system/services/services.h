@@ -206,6 +206,12 @@ VOID ScmShutdownServiceDatabase(VOID);
 VOID ScmGetBootAndSystemDriverState(VOID);
 VOID ScmAutoStartServices(VOID);
 VOID ScmScheduleDelayedAutoStart(VOID);
+DWORD
+ScmGetDependentServices(
+    _In_ PSERVICE Service,
+    _In_ DWORD ServiceState,
+    _Outptr_result_maybenull_ PSERVICE **Services,
+    _Out_ PDWORD ServiceCount);
 VOID ScmLoadSystemProfile(VOID);
 VOID ScmAutoShutdownServices(VOID);
 DWORD ScmStartService(PSERVICE Service,

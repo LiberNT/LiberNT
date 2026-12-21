@@ -10,6 +10,7 @@ list(APPEND SOURCE
     bootconfig.c
     config.c
     database.c
+    dependents.c
     driver.c
     failure.c
     groupdb.c
