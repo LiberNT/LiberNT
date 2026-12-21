@@ -811,6 +811,49 @@ TestUtf16ByteOrder(IDispatch *Stream)
 }
 
 static void
+TestUtf16BigEndianReadPastLastCharacter(IDispatch *Stream)
+{
+    static const struct
+    {
+        LONG Count, Position;
+        VARIANT_BOOL Eos;
+    } Cases[] =
+    {
+        {1, 2, VARIANT_FALSE},
+        {-1, 3, VARIANT_TRUE},
+        {2, 3, VARIANT_TRUE},
+    };
+    static const BYTE Bytes[] = {0, 'A', '\r'};
+    UINT i;
+
+    SetLong(Stream, L"Type", 2);
+    SetCharset(Stream, L"UTF-16BE", S_OK);
+    SetLong(Stream, L"LineSeparator", '\r');
+    Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    WriteText(Stream, L"A", 1, S_OK);
+    CheckLong(Stream, L"Size", sizeof(Bytes));
+    for (i = 0; i < ARRAY_SIZE(Cases); ++i)
+    {
+        VARIANT Result = {0};
+
+        winetest_push_context("UTF-16BE ReadText(%ld)", Cases[i].Count);
+        SetLong(Stream, L"Position", 0);
+        CheckText(Stream, Cases[i].Count, L"A", S_OK);
+        CheckLong(Stream, L"Position", Cases[i].Position);
+        Invoke(Stream, L"EOS", DISPATCH_PROPERTYGET, NULL, 0, &Result, S_OK);
+        ok(V_VT(&Result) == VT_BOOL, "EOS has type %u\n", V_VT(&Result));
+        if (V_VT(&Result) == VT_BOOL)
+            ok(V_BOOL(&Result) == Cases[i].Eos, "EOS is %d, expected %d\n", V_BOOL(&Result), Cases[i].Eos);
+        VariantClear(&Result);
+        winetest_pop_context();
+    }
+    SetLong(Stream, L"Position", 0);
+    SetLong(Stream, L"Type", 1);
+    CheckStreamBytes(Stream, Bytes, sizeof(Bytes));
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+}
+
+static void
 TestSaveText(IDispatch *Stream)
 {
     static const BYTE Unicode[] = {0xff, 0xfe, 'A', 0, 0xe9, 0, '\r', 0, '\n', 0};
@@ -1166,6 +1209,7 @@ START_TEST(Stream)
         TestNarrowText(Stream);
         TestDoubleByteText(Stream);
         TestUtf16ByteOrder(Stream);
+        TestUtf16BigEndianReadPastLastCharacter(Stream);
         TestSaveText(Stream);
         TestLoadText(Stream);
         TestLoadMarkedUtf16(Stream);

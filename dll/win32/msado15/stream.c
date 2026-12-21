@@ -871,6 +871,9 @@ static HRESULT stream_read_text( struct stream *stream, LONG len, BSTR *ret )
         else if (encoding->dbcs) bytes = stream_dbcs_prefix( encoding->codepage, data, remaining, len );
         else bytes = min( len, remaining / encoding->unit_size ) * encoding->unit_size;
         consumed = bytes;
+        if (encoding->codepage == STREAM_UTF16BE &&
+            (len == adReadAll || len > remaining / encoding->unit_size))
+            consumed = stream->size - pos;
     }
 
     if (ret)
