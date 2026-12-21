@@ -409,18 +409,67 @@ static HRESULT WINAPI command_get_ActiveConnection( _Command *iface, _Connection
 static HRESULT WINAPI command_putref_ActiveConnection( _Command *iface, _Connection *connection )
 {
     struct command *command = impl_from_Command( iface );
+#ifdef __LIBERNT__
+    _Connection *previous = command->connection;
+#endif
+
     TRACE( "%p, %p\n", iface, connection );
 
+#ifdef __LIBERNT__
+    if (connection)
+    {
+        LONG state;
+        HRESULT hr = _Connection_get_State(connection, &state);
+
+        if (FAILED(hr)) return hr;
+        if (!(state & adStateOpen)) return MAKE_ADO_HRESULT(adErrInvalidConnection);
+        _Connection_AddRef(connection);
+    }
+    command->connection = connection;
+    if (previous) _Connection_Release(previous);
+#else
     if (command->connection) _Connection_Release(command->connection);
     command->connection = connection;
     if (command->connection) _Connection_AddRef(command->connection);
+#endif
     return S_OK;
 }
 
 static HRESULT WINAPI command_put_ActiveConnection( _Command *iface, VARIANT connection )
 {
+#ifdef __LIBERNT__
+    _Connection *object;
+    HRESULT hr;
+
+    TRACE("%p, %s\n", iface, debugstr_variant(&connection));
+    switch (V_VT(&connection))
+    {
+    case VT_BSTR:
+        if (!SysStringLen(V_BSTR(&connection))) return E_FAIL;
+        hr = Connection_create((void **)&object);
+        if (FAILED(hr)) return hr;
+        hr = _Connection_Open(object, V_BSTR(&connection), NULL, NULL, adConnectUnspecified);
+        if (hr == REGDB_E_CLASSNOTREG || hr == CO_E_CLASSSTRING)
+            hr = MAKE_ADO_HRESULT(adErrProviderNotFound);
+        break;
+    case VT_DISPATCH:
+    case VT_UNKNOWN:
+        if (!V_UNKNOWN(&connection)) return command_putref_ActiveConnection(iface, NULL);
+        hr = IUnknown_QueryInterface(V_UNKNOWN(&connection), &IID__Connection, (void **)&object);
+        if (hr == E_NOINTERFACE) return MAKE_ADO_HRESULT(adErrInvalidArgument);
+        if (FAILED(hr)) return hr;
+        break;
+    default:
+        return MAKE_ADO_HRESULT(adErrInvalidArgument);
+    }
+
+    if (SUCCEEDED(hr)) hr = command_putref_ActiveConnection(iface, object);
+    _Connection_Release(object);
+    return hr;
+#else
     FIXME( "%p, %s\n", iface, debugstr_variant(&connection) );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI command_get_CommandText( _Command *iface, BSTR *text )

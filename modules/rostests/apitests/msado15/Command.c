@@ -12,8 +12,11 @@
 #include <limits.h>
 
 #define ADO_E_INVALID_ARGUMENT ((HRESULT)0x800a0bb9)
+#define ADO_E_PROVIDER_NOT_FOUND ((HRESULT)0x800a0e7a)
+#define ADO_E_INVALID_CONNECTION ((HRESULT)0x800a0e7d)
 
 static const CLSID CLSID_Command = {0x00000507, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
+static const CLSID CLSID_Connection = {0x00000514, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 static const CLSID CLSID_Stream = {0x00000566, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 
 static void
@@ -276,6 +279,61 @@ TestCommandType(IDispatch *Command)
     }
 }
 
+static void
+CheckNoActiveConnection(IDispatch *Command)
+{
+    VARIANT Result = {0};
+
+    InvokeCommand(Command, L"ActiveConnection", DISPATCH_PROPERTYGET, NULL, &Result, S_OK);
+    ok(V_VT(&Result) == VT_DISPATCH && !V_DISPATCH(&Result),
+       "ActiveConnection has type %u and is %p\n", V_VT(&Result), V_DISPATCH(&Result));
+    VariantClear(&Result);
+}
+
+static void
+TestActiveConnection(IDispatch *Command)
+{
+    IDispatch *Connection;
+    VARIANT Arg = {0};
+    HRESULT hr;
+
+    CheckNoActiveConnection(Command);
+    hr = CoCreateInstance(&CLSID_Connection, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Connection);
+    ok(hr == S_OK, "Creating a Connection returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    V_VT(&Arg) = VT_DISPATCH;
+    V_DISPATCH(&Arg) = Connection;
+    InvokeCommand(Command, L"ActiveConnection", DISPATCH_PROPERTYPUTREF, &Arg, NULL, ADO_E_INVALID_CONNECTION);
+    InvokeCommand(Command, L"ActiveConnection", DISPATCH_PROPERTYPUT, &Arg, NULL, ADO_E_INVALID_CONNECTION);
+    V_VT(&Arg) = VT_UNKNOWN;
+    V_UNKNOWN(&Arg) = (IUnknown *)Connection;
+    InvokeCommand(Command, L"ActiveConnection", DISPATCH_PROPERTYPUT, &Arg, NULL, ADO_E_INVALID_CONNECTION);
+    CheckNoActiveConnection(Command);
+    IDispatch_Release(Connection);
+
+    V_VT(&Arg) = VT_DISPATCH;
+    V_DISPATCH(&Arg) = Command;
+    InvokeCommand(Command, L"ActiveConnection", DISPATCH_PROPERTYPUT, &Arg, NULL, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Arg) = VT_NULL;
+    InvokeCommand(Command, L"ActiveConnection", DISPATCH_PROPERTYPUT, &Arg, NULL, ADO_E_INVALID_ARGUMENT);
+    V_VT(&Arg) = VT_EMPTY;
+    InvokeCommand(Command, L"ActiveConnection", DISPATCH_PROPERTYPUT, &Arg, NULL, ADO_E_INVALID_ARGUMENT);
+    PutString(Command, L"ActiveConnection", L"", E_FAIL);
+    PutString(Command, L"ActiveConnection", L"Provider=LaneADOAbsentProvider.1;", ADO_E_PROVIDER_NOT_FOUND);
+    CheckNoActiveConnection(Command);
+
+    V_VT(&Arg) = VT_DISPATCH;
+    V_DISPATCH(&Arg) = NULL;
+    InvokeCommand(Command, L"ActiveConnection", DISPATCH_PROPERTYPUTREF, &Arg, NULL, S_OK);
+    InvokeCommand(Command, L"ActiveConnection", DISPATCH_PROPERTYPUT, &Arg, NULL, S_OK);
+    V_VT(&Arg) = VT_UNKNOWN;
+    V_UNKNOWN(&Arg) = NULL;
+    InvokeCommand(Command, L"ActiveConnection", DISPATCH_PROPERTYPUT, &Arg, NULL, S_OK);
+    CheckNoActiveConnection(Command);
+}
+
 START_TEST(Command)
 {
     IDispatch *Command, *Other;
@@ -298,6 +356,7 @@ START_TEST(Command)
         TestCommandStream(Command);
         TestCommandText(Command);
         TestCommandType(Command);
+        TestActiveConnection(Command);
         InvokeCommand(Command, L"Cancel", DISPATCH_METHOD, NULL, NULL, S_OK);
         CheckLong(Command, L"State", 0);
         CheckLong(Command, L"CommandTimeout", LONG_MAX);
