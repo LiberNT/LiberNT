@@ -276,6 +276,16 @@ TestOrdinals(IDispatch *Collection)
 }
 
 static void
+CheckNamedItem(IDispatch *Collection, PCWSTR IndexName, PCWSTR Expected)
+{
+    VARIANT Index = {0};
+    V_VT(&Index) = VT_BSTR;
+    V_BSTR(&Index) = SysAllocString(IndexName);
+    CheckItem(Collection, &Index, Expected);
+    VariantClear(&Index);
+}
+
+static void
 TestCollection(IDispatch *Command)
 {
     static const PCWSTR Names[] = {L"Alpha", L"Beta", L"alpha"};
@@ -298,6 +308,10 @@ TestCollection(IDispatch *Command)
         }
         CheckLong(Collection, L"Count", ARRAY_SIZE(Names));
         TestOrdinals(Collection);
+        CheckNamedItem(Collection, L"beta", L"Beta");
+        CheckNamedItem(Collection, L"ALPHA", L"alpha");
+        CheckNamedItem(Collection, L"0", NULL);
+        CheckNamedItem(Collection, L"missing", NULL);
     }
     VariantClear(&Result);
 }

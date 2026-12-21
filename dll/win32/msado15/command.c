@@ -282,6 +282,33 @@ static struct param_item *parameters_find_ordinal(struct command *command, VARIA
     return NULL;
 }
 
+static struct param_item *parameters_find_item(struct command *command, VARIANT *index)
+{
+    struct param_item *item;
+    BSTR wanted = V_BSTR(index);
+
+    if (V_VT(index) != VT_BSTR)
+        return parameters_find_ordinal(command, index);
+
+    LIST_FOR_EACH_ENTRY_REV(item, &command->parameters, struct param_item, entry)
+    {
+        _Parameter *parameter;
+        BSTR name = NULL;
+        BOOL match = FALSE;
+
+        if (FAILED(IDispatch_QueryInterface(item->param, &IID__Parameter, (void **)&parameter)))
+            continue;
+        if (SUCCEEDED(_Parameter_get_Name(parameter, &name)))
+            match = CompareStringOrdinal(name ? name : L"", SysStringLen(name),
+                                         wanted ? wanted : L"", SysStringLen(wanted), TRUE) == CSTR_EQUAL;
+        SysFreeString(name);
+        _Parameter_Release(parameter);
+        if (match)
+            return item;
+    }
+    return NULL;
+}
+
 static HRESULT WINAPI parameters_get_Item(Parameters *iface, VARIANT index, _Parameter **object)
 {
     struct command *command = impl_from_Parameters(iface);
@@ -292,7 +319,7 @@ static HRESULT WINAPI parameters_get_Item(Parameters *iface, VARIANT index, _Par
         return E_POINTER;
     *object = NULL;
 
-    item = parameters_find_ordinal(command, &index);
+    item = parameters_find_item(command, &index);
     if (!item)
         return MAKE_ADO_HRESULT(adErrItemNotFound);
 
