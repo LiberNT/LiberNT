@@ -203,3 +203,87 @@ START_TEST(SHChangeNotifyWatch)
     DestroyWindow(hwnd);
     RemoveWatchTree();
 }
+
+static PIDLIST_ABSOLUTE s_UpdateItem;
+static BOOL s_MatchedUpdate;
+
+static LRESULT CALLBACK
+ShortPathWndProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM lParam)
+{
+    if (Msg != WM_WATCH_BASE)
+        return DefWindowProcW(hwnd, Msg, wParam, lParam);
+
+    PIDLIST_ABSOLUTE *Pidls;
+    LONG Event;
+    HANDLE Lock = SHChangeNotification_Lock((HANDLE)wParam, (DWORD)lParam, &Pidls, &Event);
+    if (Lock)
+    {
+        if (Event == SHCNE_UPDATEITEM && Pidls[0] && ILIsEqual(Pidls[0], s_UpdateItem))
+            s_MatchedUpdate = TRUE;
+        SHChangeNotification_Unlock(Lock);
+    }
+    return 0;
+}
+
+static VOID
+CheckUpdateItem(UINT Type, LPCVOID Item, LPCSTR Description)
+{
+    s_MatchedUpdate = FALSE;
+    SHChangeNotify(SHCNE_UPDATEITEM, Type | SHCNF_FLUSH, Item, NULL);
+    ok(s_MatchedUpdate, "No matching update through %s\n", Description);
+}
+
+START_TEST(SHChangeNotifyShortPath)
+{
+    WCHAR Item[MAX_PATH], Parent[MAX_PATH], Alias[MAX_PATH], ShortItem[MAX_PATH];
+    WNDCLASSW wc = {};
+    DWORD Length;
+
+    if (!GetShellWindow() ||
+        SHGetFolderPathW(NULL, CSIDL_PROGRAM_FILES_COMMON, NULL, SHGFP_TYPE_CURRENT, Item) != S_OK ||
+        FAILED(StringCchCopyW(Parent, MAX_PATH, Item)) || !PathRemoveFileSpecW(Parent))
+    {
+        skip("No shell or Common Files folder\n");
+        return;
+    }
+
+    wc.lpfnWndProc = ShortPathWndProc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"SHChangeNotifyShortPath";
+    if (!RegisterClassW(&wc))
+    {
+        ok(FALSE, "RegisterClassW failed with %lu\n", GetLastError());
+        return;
+    }
+    HWND hwnd = CreateWindowW(wc.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE,
+                              NULL, wc.hInstance, NULL);
+    s_UpdateItem = ILCreateFromPathW(Item);
+    SHChangeNotifyEntry Entry = { ILCreateFromPathW(Parent), FALSE };
+    ok(hwnd && s_UpdateItem && Entry.pidl, "Failed to initialize notification test\n");
+    if (hwnd && s_UpdateItem && Entry.pidl)
+    {
+        ULONG Id = SHChangeNotifyRegister(hwnd, SHCNRF_ShellLevel | SHCNRF_NewDelivery,
+                                          SHCNE_UPDATEITEM, WM_WATCH_BASE, 1, &Entry);
+        ok(Id != 0, "Registration failed\n");
+        if (Id)
+        {
+            CheckUpdateItem(SHCNF_IDLIST, s_UpdateItem, "item ID");
+            CheckUpdateItem(SHCNF_PATHW, Item, "long path");
+            Length = GetShortPathNameW(Parent, Alias, MAX_PATH);
+            if (Length && Length < MAX_PATH && lstrcmpiW(Parent, Alias) &&
+                PathCombineW(ShortItem, Alias, PathFindFileNameW(Item)))
+            {
+                CheckUpdateItem(SHCNF_PATHW, ShortItem, "short parent");
+            }
+            else
+                skip("No distinct short name for %ls\n", Parent);
+            ok(SHChangeNotifyDeregister(Id), "Deregistration failed\n");
+        }
+    }
+    if (hwnd)
+        DestroyWindow(hwnd);
+    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    ILFree(const_cast<LPITEMIDLIST>(Entry.pidl));
+    ILFree(s_UpdateItem);
+    s_UpdateItem = NULL;
+}
