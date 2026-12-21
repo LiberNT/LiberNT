@@ -99,6 +99,17 @@ struct history_buffer
 };
 #endif
 
+#ifdef __LIBERNT__
+struct read_remainder
+{
+    struct read_remainder *next;
+    unsigned int           input;
+    WCHAR                 *buffer;
+    size_t                 count;
+    size_t                 size;
+};
+#endif
+
 struct console
 {
     HANDLE                 server;              /* console server handle */
@@ -116,6 +127,11 @@ struct console
     size_t                 read_buffer_size;    /* size of buffer */
     unsigned int           read_ioctl;          /* current read ioctl */
     size_t                 pending_read;        /* size of pending read buffer */
+#ifdef __LIBERNT__
+    unsigned int           request_input;       /* input handle of the current request */
+    unsigned int           read_owner;          /* input handle that owns read_buffer */
+    struct read_remainder *read_remainders;     /* rest of lines read in part by other input handles */
+#endif
     struct edit_line       edit_line;           /* edit line context */
     unsigned int           key_state;
     struct console_window *window;
