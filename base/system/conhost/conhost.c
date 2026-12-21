@@ -3889,6 +3889,26 @@ static NTSTATUS set_console_title( struct console *console, const WCHAR *in_titl
 }
 
 #ifdef __LIBERNT__
+static NTSTATUS init_console_title( struct console *console, const WCHAR *in_title, size_t size )
+{
+    WCHAR *title, *title_orig;
+
+    assert( !console->title_orig );
+    if (!(title = set_title( in_title, size ))) return STATUS_NO_MEMORY;
+    if (!(title_orig = set_title( in_title, size )))
+    {
+        free( title );
+        return STATUS_NO_MEMORY;
+    }
+    free( console->title );
+    console->title = title;
+    console->title_orig = title_orig;
+    if (console->win) update_window_title( console );
+    return STATUS_SUCCESS;
+}
+#endif
+
+#ifdef __LIBERNT__
 static BOOL tty_prepare_vt_control( struct screen_buffer *screen_buffer, RECT *rect )
 {
     struct console *console = screen_buffer->console;
@@ -4661,7 +4681,7 @@ static NTSTATUS process_console_ioctls( struct console *console )
 #ifdef __LIBERNT__
         else if (code == IOCTL_CONDRV_INIT_TITLE)
         {
-            if (!console->title_orig) status = set_console_title( console, ioctl_buffer, in_size );
+            if (!console->title_orig) status = init_console_title( console, ioctl_buffer, in_size );
         }
 #endif
         else if (!output)

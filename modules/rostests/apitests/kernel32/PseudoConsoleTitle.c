@@ -160,6 +160,7 @@ TestTitle(int Line, PCWSTR Application, PCWSTR Program, PWSTR Title, PCWSTR Expe
     HANDLE InputRead, InputWrite, OutputRead, OutputWrite, Thread = NULL;
     COORD Size = { 120, 30 };
     BOOL Finished = TRUE;
+    PCSTR FirstTitle;
     READER *Reader;
     HPCON Console;
     HRESULT Result;
@@ -198,6 +199,8 @@ TestTitle(int Line, PCWSTR Application, PCWSTR Program, PWSTR Title, PCWSTR Expe
         {
             ok_(__FILE__, Line)(strstr(Reader->Output, "\x1b]0;changed\x07") != NULL, "The terminal did not get the changed title\n");
             ok_(__FILE__, Line)(strstr(Reader->Output, "other title") == NULL, "The terminal got the title of the second process\n");
+            FirstTitle = strstr(Reader->Output, "\x1b]0;");
+            ok_(__FILE__, Line)(FirstTitle && !strncmp(FirstTitle, "\x1b]0;changed\x07", 12), "The terminal got a title before the changed one\n");
         }
     }
     else if (Result == S_OK)
