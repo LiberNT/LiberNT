@@ -58,6 +58,7 @@ list(APPEND SOURCE
     ntuser/NtUserGetKeyboardLayoutName.c
     ntuser/NtUserGetThreadState.c
     ntuser/NtUserGetTitleBarInfo.c
+    ntuser/NtUserGetWindowCompositionAttribute.c
     ntuser/NtUserMessageCall.c
     ntuser/NtUserProcessConnect.c
     ntuser/NtUserRedrawWindow.c

@@ -56,6 +56,7 @@ extern void func_NtUserGetCursorInfo(void);
 extern void func_NtUserGetKeyboardLayoutName(void);
 extern void func_NtUserGetThreadState(void);
 extern void func_NtUserGetTitleBarInfo(void);
+extern void func_NtUserGetWindowCompositionAttribute(void);
 extern void func_NtUserMessageCall(void);
 extern void func_NtUserProcessConnect(void);
 extern void func_NtUserRedrawWindow(void);
@@ -127,6 +128,7 @@ const struct test winetest_testlist[] =
     { "NtUserGetKeyboardLayoutName", func_NtUserGetKeyboardLayoutName },
     { "NtUserGetThreadState", func_NtUserGetThreadState },
     { "NtUserGetTitleBarInfo", func_NtUserGetTitleBarInfo },
+    { "NtUserGetWindowCompositionAttribute", func_NtUserGetWindowCompositionAttribute },
     { "NtUserMessageCall", func_NtUserMessageCall },
     { "NtUserProcessConnect", func_NtUserProcessConnect },
     { "NtUserRedrawWindow", func_NtUserRedrawWindow },

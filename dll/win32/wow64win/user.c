@@ -7299,9 +7299,36 @@ NTSTATUS WINAPI wow64_NtUserGetWinStationInfo( UINT *args )
     return NtUserGetWinStationInfo( args[0] );
 }
 
+typedef struct
+{
+    DWORD Attribute;
+    ULONG Data;
+    ULONG DataSize;
+} COMPOSITION_REQUEST32;
+
+typedef struct
+{
+    DWORD Attribute;
+    void *Data;
+    SIZE_T DataSize;
+} COMPOSITION_REQUEST;
+
+static ULONG_PTR composition_request_32to64( COMPOSITION_REQUEST *request, const COMPOSITION_REQUEST32 *request32 )
+{
+    if (!request32) return 0;
+    request->Attribute = request32->Attribute;
+    request->Data = ULongToPtr( request32->Data );
+    request->DataSize = request32->DataSize;
+    return (ULONG_PTR)request;
+}
+
 NTSTATUS WINAPI wow64_NtUserGetWindowCompositionAttribute( UINT *args )
 {
-    return NtUserGetWindowCompositionAttribute();
+    HWND hwnd = get_handle( &args );
+    const COMPOSITION_REQUEST32 *request32 = get_ptr( &args );
+    COMPOSITION_REQUEST request;
+
+    return NtUserGetWindowCompositionAttribute( (ULONG_PTR)hwnd, composition_request_32to64( &request, request32 ) );
 }
 
 NTSTATUS WINAPI wow64_NtUserGetWindowCompositionInfo( UINT *args )
@@ -7976,7 +8003,11 @@ NTSTATUS WINAPI wow64_NtUserSetWatermarkStrings( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserSetWindowCompositionAttribute( UINT *args )
 {
-    return NtUserSetWindowCompositionAttribute();
+    HWND hwnd = get_handle( &args );
+    const COMPOSITION_REQUEST32 *request32 = get_ptr( &args );
+    COMPOSITION_REQUEST request;
+
+    return NtUserSetWindowCompositionAttribute( (ULONG_PTR)hwnd, composition_request_32to64( &request, request32 ) );
 }
 
 NTSTATUS WINAPI wow64_NtUserSetWindowCompositionTransition( UINT *args )
