@@ -11,8 +11,6 @@
 #include <locale.h>
 #include <wchar.h>
 
-/* measured on Windows 11 (ucrtbase.dll) 2026-12; candidate matched bit-for-bit */
-
 typedef struct _PA_CASE
 {
     const char *Name;
@@ -140,8 +138,6 @@ static void CheckWide(const PA_CASE *row)
     }
     else
     {
-        /* narrowing here serves the failure diagnostic only; the comparison
-           above already judged the wide characters and terminator directly */
         char narrow[256];
         size_t j;
 
@@ -158,8 +154,6 @@ START_TEST(printfa)
     const char *prev;
     char saved[128];
 
-    /* the pins need the C numeric setting only; scope it and restore the
-       incoming setting so later modules see the state they expect */
     prev = setlocale(LC_NUMERIC, NULL);
     strncpy(saved, prev ? prev : "", sizeof(saved) - 1);
     saved[sizeof(saved) - 1] = 0;
