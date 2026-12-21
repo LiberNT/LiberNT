@@ -80,7 +80,8 @@ static void TestFlushErrorRecovery(ID2D1RenderTarget *Target)
     ID2D1RenderTarget_SetTags(Target, 0x33, 0x44);
     ID2D1RenderTarget_PopLayer(Target);
     ID2D1RenderTarget_SetTags(Target, 0x55, 0x66);
-    CheckFlush(Target, "unbalanced pop", D2DERR_PUSH_POP_UNBALANCED, 0x33, 0x44);
+    ID2D1RenderTarget_PopLayer(Target);
+    CheckFlush(Target, "two unbalanced pops", D2DERR_PUSH_POP_UNBALANCED, 0x33, 0x44);
     CheckFlush(Target, "second flush after unbalanced pop", S_OK, 0, 0);
     ID2D1RenderTarget_Clear(Target, &white);
     tag1 = tag2 = 0xffffffff;
@@ -88,6 +89,17 @@ static void TestFlushErrorRecovery(ID2D1RenderTarget *Target)
     ok(hr == S_OK && !tag1 && !tag2, "EndDraw after a failed flush returned %#lx and tags %I64x, %I64x.\n",
        hr, tag1, tag2);
     CheckFlush(Target, "after EndDraw", D2DERR_WRONG_STATE, 0x55, 0x66);
+
+    ID2D1RenderTarget_BeginDraw(Target);
+    ID2D1RenderTarget_SetTags(Target, 0x77, 0x88);
+    ID2D1RenderTarget_PopLayer(Target);
+    ID2D1RenderTarget_SetTags(Target, 0x99, 0xaa);
+    ID2D1RenderTarget_PopLayer(Target);
+    tag1 = tag2 = 0xffffffff;
+    hr = ID2D1RenderTarget_EndDraw(Target, &tag1, &tag2);
+    ok(hr == D2DERR_PUSH_POP_UNBALANCED && tag1 == 0x77 && tag2 == 0x88,
+       "EndDraw after two unbalanced pops returned %#lx and tags %I64x, %I64x.\n", hr, tag1, tag2);
+    CheckFlush(Target, "after a failed EndDraw", D2DERR_WRONG_STATE, 0x99, 0xaa);
 }
 
 static void TestContextLayerFlush(ID2D1DeviceContext *Context)
