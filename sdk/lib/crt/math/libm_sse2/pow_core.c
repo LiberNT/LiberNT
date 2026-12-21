@@ -620,6 +620,18 @@ normal_finite:
                 _mm_setcsr(csr);
                 return r;
             }
+            /* A nonzero denormal of an exact-power input is exact itself —
+               pow(0.5, 1073) is precisely 2^-1073 — and the x87 chain raises
+               nothing for it, where the z_denormal special exit would raise
+               underflow+inexact unconditionally. Restore the environment and
+               return the value directly. Exact zero results (the tie and
+               below) stay on the special exits, which raise the correct
+               underflow+inexact for them. */
+            if (exitcode == POW_Z_DENORMAL && (exitval & EXP_MANT))
+            {
+                _mm_setcsr(csr);
+                return b2d(exitval);
+            }
         }
         else
         {
