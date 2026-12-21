@@ -285,7 +285,27 @@ static void InitPrompt(HWND window, CERT_PROMPT *prompt)
     }
 }
 
-void RdpClientPaintBanner(HWND window)
+static void DrawBannerIcon(HWND window, HDC dc, int banner)
+{
+    HWND control = GetDlgItem(window, banner);
+    HICON icon = control ? (HICON)SendMessageW(control, STM_GETICON, 0, 0) : NULL;
+    ICONINFO info;
+    BITMAP bitmap = { 0 };
+    RECT rect;
+    if (!icon || !GetIconInfo(icon, &info))
+        return;
+    GetObjectW(info.hbmColor ? info.hbmColor : info.hbmMask, sizeof(bitmap), &bitmap);
+    if (info.hbmColor)
+        DeleteObject(info.hbmColor);
+    if (info.hbmMask)
+        DeleteObject(info.hbmMask);
+    GetWindowRect(control, &rect);
+    MapWindowPoints(NULL, window, (POINT *)&rect, 2);
+    DrawIconEx(dc, (rect.left + rect.right - bitmap.bmWidth) / 2, (rect.top + rect.bottom - bitmap.bmWidth) / 2, icon,
+               bitmap.bmWidth, bitmap.bmWidth, 0, NULL, DI_NORMAL);
+}
+
+void RdpClientPaintBanner(HWND window, int icon)
 {
     PAINTSTRUCT paint;
     RECT client, banner = { 0, 0, 0, CERT_BANNER_HEIGHT };
@@ -309,6 +329,7 @@ void RdpClientPaintBanner(HWND window)
     vertices[1].Blue = 0x4A00;
     vertices[1].Alpha = 0;
     GradientFill(dc, vertices, ARRAYSIZE(vertices), &gradient, 1, GRADIENT_FILL_RECT_H);
+    DrawBannerIcon(window, dc, icon);
     EndPaint(window, &paint);
 }
 
@@ -325,7 +346,7 @@ static INT_PTR CALLBACK PromptProc(HWND window, UINT message, WPARAM wParam, LPA
         InitPrompt(window, prompt);
         return FALSE;
     case WM_PAINT:
-        RdpClientPaintBanner(window);
+        RdpClientPaintBanner(window, IDC_CERT_BANNER);
         return TRUE;
     case WM_CTLCOLORSTATIC:
         id = GetDlgCtrlID((HWND)lParam);

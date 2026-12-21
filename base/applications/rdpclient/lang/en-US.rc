@@ -181,7 +181,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSM
 CAPTION "Remote Desktop Connection"
 FONT 8, "MS Shell Dlg"
 BEGIN
-    CONTROL "", IDC_CERT_BANNER, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 8, 5, 24, 24
+    CONTROL "", IDC_CERT_BANNER, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE | NOT WS_VISIBLE, 8, 5, 24, 24
     LTEXT "The identity of the remote computer cannot be verified. Do you want to connect anyway?", IDC_CERT_HEADER, 38, 8, 254, 18, SS_NOPREFIX
     LTEXT "The remote computer could not be authenticated due to problems with its security certificate. It may be unsafe to proceed.", -1, 8, 40, 284, 18, SS_NOPREFIX
     GROUPBOX "Certificate name", IDC_CERT_GROUP, 8, 62, 284, 66
@@ -208,7 +208,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSM
 CAPTION "Remote Desktop Connection security warning"
 FONT 8, "MS Shell Dlg"
 BEGIN
-    CONTROL "", IDC_PUB_BANNER, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 8, 5, 24, 24
+    CONTROL "", IDC_PUB_BANNER, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE | NOT WS_VISIBLE, 8, 5, 24, 24
     LTEXT "The publisher of this remote connection can't be identified. Do you want to connect anyway?", IDC_PUB_HEADER, 38, 12, 334, 10, SS_NOPREFIX
     LTEXT "This remote connection could harm your local or remote computer. Do not connect unless you know where this connection came from or have used it before.", -1, 8, 42, 364, 18, SS_NOPREFIX
     CONTROL "", IDC_PUB_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 8, 68, 32, 32

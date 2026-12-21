@@ -10,6 +10,8 @@
 #include <commctrl.h>
 #include "resource.h"
 
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "rdpclient.exe.manifest"
+
 #pragma code_page(65001)
 
 #ifdef LANGUAGE_EN_US

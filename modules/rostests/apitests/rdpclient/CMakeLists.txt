@@ -6,8 +6,8 @@ if(NOT RDPSERVER_FROM_SOURCE)
 endif()
 
 file(GLOB _rdpclient_apitest_rc_deps ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/lang/*.rc)
-add_rc_deps(rdpclient_apitest.rc ${_rdpclient_apitest_rc_deps})
-add_executable(rdpclient_apitest ClientCertificate.c ClientChannels.c ClientCommandLine.c ClientDefaults.c ClientDevices.c
+add_rc_deps(rdpclient_apitest.rc ${_rdpclient_apitest_rc_deps} ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/rdpclient.exe.manifest)
+add_executable(rdpclient_apitest banner.c ClientCertificate.c ClientChannels.c ClientCommandLine.c ClientDefaults.c ClientDevices.c
     ClientFile.c ClientH264.c ClientPublisher.c ClientSession.c testlist.c rdpclient_apitest.rc
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/certificate.c
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/client.c

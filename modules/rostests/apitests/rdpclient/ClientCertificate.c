@@ -10,6 +10,7 @@
 #include <freerdp/client.h>
 #include <freerdp/settings.h>
 #include <wf_client.h>
+#include "banner.h"
 #include "certificate.h"
 #include "resource.h"
 
@@ -85,6 +86,9 @@ typedef struct SEEN
     int HostIconTop;
     int NameIconTop;
     int Height;
+    BOOL Captured;
+    COLORREF IconCorner;
+    COLORREF BesideIcon;
 } SEEN;
 
 static ACTION Action;
@@ -125,6 +129,32 @@ static void Record(HWND window)
     Seen.Height = rect.bottom - rect.top;
 }
 
+static void Act(HWND window)
+{
+    if (!Seen.Captured)
+        BannerPixels(window, IDC_CERT_BANNER, &Seen.IconCorner, &Seen.BesideIcon);
+    Seen.Captured = TRUE;
+    switch (Action)
+    {
+    case ActionRemember:
+        CheckDlgButton(window, IDC_CERT_REMEMBER, BST_CHECKED);
+        PostMessageW(window, WM_COMMAND, IDYES, 0);
+        break;
+    case ActionYes:
+        PostMessageW(window, WM_COMMAND, IDYES, 0);
+        break;
+    case ActionNo:
+        PostMessageW(window, WM_COMMAND, IDNO, 0);
+        break;
+    case ActionOk:
+        PostMessageW(window, WM_COMMAND, IDOK, 0);
+        break;
+    default:
+        PostMessageW(window, WM_COMMAND, IDCANCEL, 0);
+        break;
+    }
+}
+
 static LRESULT CALLBACK CbtProc(int code, WPARAM wParam, LPARAM lParam)
 {
     HWND window = (HWND)wParam;
@@ -132,25 +162,7 @@ static LRESULT CALLBACK CbtProc(int code, WPARAM wParam, LPARAM lParam)
     {
         if (Seen.Shown++ == 0)
             Record(window);
-        switch (Action)
-        {
-        case ActionRemember:
-            CheckDlgButton(window, IDC_CERT_REMEMBER, BST_CHECKED);
-            PostMessageW(window, WM_COMMAND, IDYES, 0);
-            break;
-        case ActionYes:
-            PostMessageW(window, WM_COMMAND, IDYES, 0);
-            break;
-        case ActionNo:
-            PostMessageW(window, WM_COMMAND, IDNO, 0);
-            break;
-        case ActionOk:
-            PostMessageW(window, WM_COMMAND, IDOK, 0);
-            break;
-        default:
-            PostMessageW(window, WM_COMMAND, IDCANCEL, 0);
-            break;
-        }
+        BannerAfterPaint(window, Act);
     }
     return CallNextHookEx(Hook, code, wParam, lParam);
 }
@@ -261,6 +273,7 @@ static void TestPrompt(const BYTE *der, DWORD size)
        "The buttons are %d %d %d %d\n", untrusted.RememberVisible, untrusted.YesVisible, untrusted.NoVisible,
        untrusted.OkVisible);
     ok(LOWORD(untrusted.DefaultId) == IDNO, "The default button is %u\n", LOWORD(untrusted.DefaultId));
+    ExpectBanner(untrusted.IconCorner, untrusted.BesideIcon);
 
     Expect(ActionYes);
     answer = RdpClientCertificatePrompt(instance, NULL, TEST_HOST, der, size, (DWORD)CERT_E_UNTRUSTEDROOT, FALSE);
@@ -385,14 +398,16 @@ START_TEST(ClientCertificate)
     }
     Hook = SetWindowsHookExW(WH_CBT, CbtProc, NULL, GetCurrentThreadId());
     ok(Hook != NULL, "SetWindowsHookEx failed: %lu\n", GetLastError());
-    if (Hook)
+    if (Hook && BannerHooksStart())
     {
         TestPolicy(der, size);
         TestStore(der, size, other, otherSize);
         TestPrompt(der, size);
         TestCallback(der, size);
-        UnhookWindowsHookEx(Hook);
     }
+    BannerHooksStop();
+    if (Hook)
+        UnhookWindowsHookEx(Hook);
     free(der);
     free(other);
 }

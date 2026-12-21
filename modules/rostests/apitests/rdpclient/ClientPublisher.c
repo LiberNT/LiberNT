@@ -10,6 +10,7 @@
 #include <freerdp/settings.h>
 #include <freerdp/channels/location.h>
 #include <wf_client.h>
+#include "banner.h"
 #include "client.h"
 #include "publisher.h"
 #include "resource.h"
@@ -46,6 +47,9 @@ typedef struct SEEN
     int CollapsedHeight;
     int ExpandedHeight;
     int HiddenHeight;
+    BOOL Captured;
+    COLORREF IconCorner;
+    COLORREF BesideIcon;
 } SEEN;
 
 static const int Boxes[] = { IDC_PUB_DRIVES,  IDC_PUB_PORTS,      IDC_PUB_CLIPBOARD, IDC_PUB_DEVICES,
@@ -98,6 +102,27 @@ static void Record(HWND window)
     Seen.HiddenHeight = Height(window);
 }
 
+static void Act(HWND window)
+{
+    if (!Seen.Captured)
+        BannerPixels(window, IDC_PUB_BANNER, &Seen.IconCorner, &Seen.BesideIcon);
+    Seen.Captured = TRUE;
+    switch (Action)
+    {
+    case ActionChoose:
+        CheckDlgButton(window, IDC_PUB_DRIVES, BST_UNCHECKED);
+        CheckDlgButton(window, IDC_PUB_REMEMBER, BST_CHECKED);
+        PostMessageW(window, WM_COMMAND, IDOK, 0);
+        break;
+    case ActionConnect:
+        PostMessageW(window, WM_COMMAND, IDOK, 0);
+        break;
+    default:
+        PostMessageW(window, WM_COMMAND, IDCANCEL, 0);
+        break;
+    }
+}
+
 static LRESULT CALLBACK CbtProc(int code, WPARAM wParam, LPARAM lParam)
 {
     HWND window = (HWND)wParam;
@@ -105,20 +130,7 @@ static LRESULT CALLBACK CbtProc(int code, WPARAM wParam, LPARAM lParam)
     {
         if (Seen.Shown++ == 0)
             Record(window);
-        switch (Action)
-        {
-        case ActionChoose:
-            CheckDlgButton(window, IDC_PUB_DRIVES, BST_UNCHECKED);
-            CheckDlgButton(window, IDC_PUB_REMEMBER, BST_CHECKED);
-            PostMessageW(window, WM_COMMAND, IDOK, 0);
-            break;
-        case ActionConnect:
-            PostMessageW(window, WM_COMMAND, IDOK, 0);
-            break;
-        default:
-            PostMessageW(window, WM_COMMAND, IDCANCEL, 0);
-            break;
-        }
+        BannerAfterPaint(window, Act);
     }
     return CallNextHookEx(Hook, code, wParam, lParam);
 }
@@ -246,6 +258,7 @@ static void TestPrompt(void)
     all = Seen;
     ok(!wcscmp(all.Host, L"192.0.2.1"), "The remote computer is %ls\n", all.Host);
     ok(LOWORD(all.DefaultId) == IDCANCEL, "The default button is %u\n", LOWORD(all.DefaultId));
+    ExpectBanner(all.IconCorner, all.BesideIcon);
     ExpectString(all.Collapsed, IDS_PUB_SHOW);
     ExpectString(all.Expanded, IDS_PUB_HIDE);
     ok(all.HiddenHeight == all.CollapsedHeight, "Hiding the details left %d, not %d pixels\n", all.HiddenHeight,
@@ -404,10 +417,12 @@ START_TEST(ClientPublisher)
     TestTrust();
     Hook = SetWindowsHookExW(WH_CBT, CbtProc, NULL, GetCurrentThreadId());
     ok(Hook != NULL, "SetWindowsHookEx failed: %lu\n", GetLastError());
-    if (Hook)
+    if (Hook && BannerHooksStart())
     {
         TestPrompt();
         TestCheck();
-        UnhookWindowsHookEx(Hook);
     }
+    BannerHooksStop();
+    if (Hook)
+        UnhookWindowsHookEx(Hook);
 }

@@ -29,4 +29,4 @@ DWORD RdpClientVerifyChangedCertificate(freerdp *instance, const char *host, UIN
                                         const char *oldSubject, const char *oldIssuer, const char *oldFingerprint,
                                         DWORD flags);
 BOOL RdpClientUseCertificateDialog(rdpContext *context);
-void RdpClientPaintBanner(HWND window);
+void RdpClientPaintBanner(HWND window, int icon);
