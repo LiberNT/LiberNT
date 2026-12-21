@@ -383,4 +383,6 @@ EXTERN_C HRESULT SHELL_SingleFileOperation(HWND hWnd, UINT Op, PCWSTR Src, PCWST
 #include "CFileOperation.h"
 #include "CDesktopWallpaper.h"
 
+LPITEMIDLIST CreateUpdateItemPidl(LPCWSTR path);
+
 #endif /* _PRECOMP_H__ */

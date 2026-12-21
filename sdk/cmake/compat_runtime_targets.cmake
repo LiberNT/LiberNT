@@ -203,6 +203,7 @@ set(COMPAT_RUNTIME_MODULES
     mciwave
     mf
     mf3216
+    mfaacenc
     mfasfsrcsnk
     mferror
     mfh264enc
@@ -225,6 +226,7 @@ set(COMPAT_RUNTIME_MODULES
     msacm32
     msacm32.drv
     msadp32.acm
+    msado15
     msafd
     msasn1
     msauddecmft
@@ -430,6 +432,7 @@ set(COMPAT_RUNTIME_MODULES
     wmi
     wmiutils
     wmvcore
+    wofutil
     ws2_32
     ws2help
     wsdapi

@@ -2385,8 +2385,16 @@ BOOL WINAPI IsThemeBackgroundPartiallyTransparent(HTHEME hTheme, int iPartId,
 
     TRACE("(%d,%d)\n", iPartId, iStateId);
 
+#ifdef __LIBERNT__
+    if(!MSSTYLES_ValidateHandle(hTheme))
+    {
+        SetLastError(E_HANDLE);
+        return FALSE;
+    }
+#else
     if(!MSSTYLES_ValidateHandle(hTheme))
         return FALSE;
+#endif
 
 #ifdef __LIBERNT__
     {

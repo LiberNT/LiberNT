@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_ApiPortLabel(void);
 extern void func_DisconnectedSession(void);
 extern void func_LogonEnds(void);
 extern void func_NewSessionAdapter(void);
@@ -10,6 +11,7 @@ extern void func_UserTokenHeld(void);
 
 const struct test winetest_testlist[] =
 {
+    { "ApiPortLabel", func_ApiPortLabel },
     { "DisconnectedSession", func_DisconnectedSession },
     { "LogonEnds", func_LogonEnds },
     { "NewSessionAdapter", func_NewSessionAdapter },

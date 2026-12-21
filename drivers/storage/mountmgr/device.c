@@ -2771,29 +2771,26 @@ MountMgrDeviceControl(IN PDEVICE_OBJECT DeviceObject,
             break;
 
         case IOCTL_MOUNTMGR_VOLUME_MOUNT_POINT_CREATED:
-            MmpReleaseDeviceLock(DeviceExtension);
-
-            LockStatus = WaitForRemoteDatabaseSemaphore(DeviceExtension);
-            MmpAcquireDeviceLock(DeviceExtension);
-            Status = MountMgrVolumeMountPointCreated(DeviceExtension, Irp, LockStatus);
-            if (NT_SUCCESS(LockStatus))
-            {
-                ReleaseRemoteDatabaseSemaphore(DeviceExtension);
-            }
-
-            break;
-
         case IOCTL_MOUNTMGR_VOLUME_MOUNT_POINT_DELETED:
             MmpReleaseDeviceLock(DeviceExtension);
-
             LockStatus = WaitForRemoteDatabaseSemaphore(DeviceExtension);
             MmpAcquireDeviceLock(DeviceExtension);
-            Status = MountMgrVolumeMountPointDeleted(DeviceExtension, Irp, LockStatus);
-            if (NT_SUCCESS(LockStatus))
+            if (!NT_SUCCESS(LockStatus))
             {
-                ReleaseRemoteDatabaseSemaphore(DeviceExtension);
+                Status = LockStatus;
+                break;
             }
 
+            if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_MOUNTMGR_VOLUME_MOUNT_POINT_CREATED)
+            {
+                Status = MountMgrVolumeMountPointCreated(DeviceExtension, Irp, LockStatus);
+            }
+            else
+            {
+                Status = MountMgrVolumeMountPointDeleted(DeviceExtension, Irp, LockStatus);
+            }
+
+            ReleaseRemoteDatabaseSemaphore(DeviceExtension);
             break;
 
         case IOCTL_MOUNTMGR_CHANGE_NOTIFY:

@@ -31,3 +31,4 @@ void LibIP6PathOutput(struct netif *Netif, const ip6_addr_t *Source, const ip6_a
                       struct pbuf *p);
 void TiSignalChange(void);
 err_t LibTCPWfpInPacket(struct tcp_pcb *pcb, struct tcp_hdr *hdr);
+void LibTCPInitialRto(struct tcp_pcb *pcb);

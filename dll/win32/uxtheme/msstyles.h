@@ -109,7 +109,8 @@ PTHEME_CLASS MSSTYLES_OpenThemeClass(LPCWSTR pszAppName, LPCWSTR pszClassList, U
 BOOL MSSTYLES_IsActiveTheme(LPCWSTR pszThemeFile, LPCWSTR pszColorName, LPCWSTR pszSizeName,
                             LPWSTR pszSelectedColor, int cchColor, LPWSTR pszSelectedSize, int cchSize);
 PTHEME_CLASS MSSTYLES_OpenThemeClassForApp(LPCWSTR pszAppName, LPCWSTR pszDefaultAppName,
-                                           LPCWSTR pszClassList, UINT dpi);
+                                           LPCWSTR pszDarkModeAppName, LPCWSTR pszClassList, UINT dpi);
+BOOL UXTHEME_IsDarkModeClass(LPCWSTR App, LPCWSTR ClassName);
 PTHEME_CLASS MSSTYLES_OpenThemeClassFromFile(PTHEME_FILE tf, LPCWSTR pszAppName,
                                              LPCWSTR pszClassList, UINT dpi);
 #endif
@@ -137,6 +138,7 @@ HMODULE UXTHEME_ThemeEngine(VOID);
 VOID UXTHEME_ApplySchemeColors(VOID);
 BOOL UXTHEME_IsWidgetPartTransparent(PTHEME_CLASS ThemeClass, int PartId, int StateId, BOOL *Transparent);
 BOOL UXTHEME_WidgetStyleDrawsFrames(VOID);
+BOOL UXTHEME_WidgetStyleIsDark(VOID);
 BOOL UXTHEME_GetWidgetFrameGlass(BOOL Active, PLNT_FRAME_GLASS Glass);
 BOOL UXTHEME_EnginePart(PTHEME_CLASS ThemeClass, int PartId, int StateId, LNT_MSSTYLES_PART *Part);
 LPCWSTR MSSTYLES_LookupPropertyName(int *dwPrimitive, int dwId);
