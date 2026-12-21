@@ -2316,6 +2316,13 @@ static HRESULT WINAPI recordset_get_CursorType( _Recordset *iface, CursorTypeEnu
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static BOOL is_valid_cursor_type(CursorTypeEnum cursor_type)
+{
+    return cursor_type >= adOpenForwardOnly && cursor_type <= adOpenStatic;
+}
+#endif
+
 static HRESULT WINAPI recordset_put_CursorType( _Recordset *iface, CursorTypeEnum cursor_type )
 {
     struct recordset *recordset = impl_from_Recordset( iface );
@@ -2324,7 +2331,7 @@ static HRESULT WINAPI recordset_put_CursorType( _Recordset *iface, CursorTypeEnu
 
 #ifdef __LIBERNT__
     if (recordset->state == adStateOpen) return MAKE_ADO_HRESULT( adErrObjectOpen );
-    if (cursor_type < adOpenForwardOnly || cursor_type > adOpenStatic)
+    if (!is_valid_cursor_type(cursor_type))
         return MAKE_ADO_HRESULT( adErrInvalidArgument );
 #endif
     recordset->cursor_type = cursor_type;
@@ -3261,6 +3268,11 @@ static HRESULT WINAPI recordset_Open( _Recordset *iface, VARIANT source, VARIANT
 
     if (recordset->state == adStateOpen) return MAKE_ADO_HRESULT( adErrObjectOpen );
 
+#ifdef __LIBERNT__
+    if (cursor_type != adOpenUnspecified && !is_valid_cursor_type(cursor_type))
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#endif
+
     if (V_VT(&active_connection) != VT_ERROR || V_ERROR(&active_connection) != DISP_E_PARAMNOTFOUND)
     {
         hr = _Recordset_put_ActiveConnection( iface, active_connection );
@@ -3269,7 +3281,7 @@ static HRESULT WINAPI recordset_Open( _Recordset *iface, VARIANT source, VARIANT
     }
 
 #ifdef __LIBERNT__
-    if (cursor_type != adOpenUnspecified) _Recordset_put_CursorType( iface, cursor_type );
+    if (cursor_type != adOpenUnspecified) recordset->cursor_type = cursor_type;
 #else
     if (cursor_type == adOpenUnspecified) cursor_type = adOpenForwardOnly;
     _Recordset_put_CursorType( iface, cursor_type );

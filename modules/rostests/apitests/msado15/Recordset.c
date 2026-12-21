@@ -107,7 +107,7 @@ AppendInteger(IDispatch *Fields, PCWSTR Name)
 }
 
 static BOOL
-OpenRecordset(IDispatch *Recordset, const PCWSTR *AdditionalFields, UINT Count)
+AppendRecordsetFields(IDispatch *Recordset, const PCWSTR *AdditionalFields, UINT Count)
 {
     VARIANT Fields;
     HRESULT hr;
@@ -125,9 +125,14 @@ OpenRecordset(IDispatch *Recordset, const PCWSTR *AdditionalFields, UINT Count)
     for (Index = 0; SUCCEEDED(hr) && Index < Count; ++Index)
         hr = AppendInteger(V_DISPATCH(&Fields), AdditionalFields[Index]);
     VariantClear(&Fields);
-    if (FAILED(hr))
-        return FALSE;
-    return SUCCEEDED(Invoke(Recordset, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK));
+    return SUCCEEDED(hr);
+}
+
+static BOOL
+OpenRecordset(IDispatch *Recordset, const PCWSTR *AdditionalFields, UINT Count)
+{
+    return AppendRecordsetFields(Recordset, AdditionalFields, Count) &&
+           SUCCEEDED(Invoke(Recordset, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK));
 }
 
 static void
@@ -150,6 +155,39 @@ TestCursorType(void)
         CheckLong(Recordset, L"CursorType", 3);
         Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
         CheckLong(Recordset, L"CursorType", 3);
+    }
+    IDispatch_Release(Recordset);
+}
+
+static void
+TestOpenCursorType(void)
+{
+    IDispatch *Recordset = NewRecordset();
+    VARIANT Args[3] = {0};
+
+    if (!Recordset)
+        return;
+
+    PutLong(Recordset, L"CursorLocation", 3, S_OK);
+    PutLong(Recordset, L"CursorType", 3, S_OK);
+    if (AppendRecordsetFields(Recordset, NULL, 0))
+    {
+        V_VT(&Args[2]) = VT_ERROR;
+        V_ERROR(&Args[2]) = DISP_E_PARAMNOTFOUND;
+        V_VT(&Args[1]) = VT_ERROR;
+        V_ERROR(&Args[1]) = DISP_E_PARAMNOTFOUND;
+        V_VT(&Args[0]) = VT_I4;
+        V_I4(&Args[0]) = 4;
+        Invoke(Recordset, L"Open", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, ADO_E_INVALID_ARGUMENT);
+        CheckLong(Recordset, L"State", 0);
+        CheckLong(Recordset, L"CursorType", 3);
+
+        V_I4(&Args[0]) = 3;
+        if (SUCCEEDED(Invoke(Recordset, L"Open", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, S_OK)))
+        {
+            CheckLong(Recordset, L"State", 1);
+            Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        }
     }
     IDispatch_Release(Recordset);
 }
@@ -1338,6 +1376,7 @@ START_TEST(RecordsetConfiguration)
     if (FAILED(hr))
         return;
     TestCursorType();
+    TestOpenCursorType();
     TestMaxRecords();
     TestPageSize();
     TestPageCount();
