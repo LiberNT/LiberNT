@@ -280,6 +280,7 @@ list(APPEND SOURCE
     RtlGetLengthWithoutTrailingPathSeperators.c
     RtlGetLongestNtPathLength.c
     RtlGetNtProductType.c
+    SecureCrt.c
     RtlGetVersion.c
     RtlTimeToSecondsSince1980.c
     RtlGetProcessHeaps.c

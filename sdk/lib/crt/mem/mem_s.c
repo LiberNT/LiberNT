@@ -27,8 +27,8 @@ crt_errno_t __cdecl memcpy_s(void *dest, crt_size_t destsz, const void *src, crt
 crt_errno_t __cdecl memmove_s(void *dest, crt_size_t destsz, const void *src, crt_size_t count)
 {
     if (count == 0) return 0;
-    if (dest == 0) return CRT_EINVAL;
-    if (src == 0 || destsz < count) { memset(dest, 0, destsz); return (src == 0) ? CRT_EINVAL : CRT_ERANGE; }
+    if (dest == 0 || src == 0) return CRT_EINVAL;
+    if (destsz < count) return CRT_ERANGE;
     memmove(dest, src, count);
     return 0;
 }

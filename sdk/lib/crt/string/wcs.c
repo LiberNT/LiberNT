@@ -1,221 +1,251 @@
 /*
- * PROJECT:         ReactOS CRT library
- * LICENSE:         LGPL - See COPYING in the top level directory
- * FILE:            lib/sdk/crt/string/wcs.c
- * PURPOSE:         wcs* CRT functions
- * PROGRAMMERS:     Wine team
- *                  Ported to ReactOS by Aleksey Bragin (aleksey@reactos.org)
+ * PROJECT:     LiberNT CRT
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Wide string fill, reversal, comparison, search and bounds-checked copy and append
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-/*
- * msvcrt.dll wide-char functions
- *
- * Copyright 1999 Alexandre Julliard
- * Copyright 2000 Jon Griffiths
- *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
- *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
- *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, write to the Free Software
- * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
- */
-#include <precomp.h>
-#include <assert.h>
-#include "wine/unicode.h"
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
 
-/*********************************************************************
- *		_wcsnset (MSVCRT.@)
- */
-wchar_t* CDECL _wcsnset( wchar_t* str, wchar_t c, size_t n )
+#define WCS_TRUNCATE ((size_t)-1)
+
+static
+size_t
+WcsBoundedLength(
+    const wchar_t *String,
+    size_t Limit)
 {
-  wchar_t* ret = str;
-  while ((n-- > 0) && *str) *str++ = c;
-  return ret;
+    size_t Length = 0;
+
+    while (Length < Limit && String[Length] != L'\0')
+        Length++;
+    return Length;
 }
 
-/*********************************************************************
- *		_wcsrev (MSVCRT.@)
- */
-wchar_t* CDECL _wcsrev( wchar_t* str )
+wchar_t *
+__cdecl
+_wcsnset(
+    wchar_t *String,
+    wchar_t Character,
+    size_t Count)
 {
-  wchar_t* ret = str;
-  wchar_t* end = str + strlenW(str) - 1;
-  while (end > str)
-  {
-    wchar_t t = *end;
-    *end--  = *str;
-    *str++  = t;
-  }
-  return ret;
+    size_t Index;
+
+    for (Index = 0; Index < Count && String[Index] != L'\0'; Index++)
+        String[Index] = Character;
+    return String;
 }
 
-/*********************************************************************
- *		wcscoll (MSVCRT.@)
- */
-int CDECL wcscoll( const wchar_t* str1, const wchar_t* str2 )
+wchar_t *
+__cdecl
+_wcsrev(
+    wchar_t *String)
 {
-  /* FIXME: handle collates */
-  return strcmpW( str1, str2 );
+    size_t Head = 0;
+    size_t Tail = WcsBoundedLength(String, WCS_TRUNCATE);
+    wchar_t Character;
+
+    while (Tail > Head + 1)
+    {
+        Tail--;
+        Character = String[Head];
+        String[Head] = String[Tail];
+        String[Tail] = Character;
+        Head++;
+    }
+    return String;
 }
 
-/*********************************************************************
- *		wcspbrk (MSVCRT.@)
- */
-wchar_t* CDECL wcspbrk( const wchar_t* str, const wchar_t* accept )
+int
+__cdecl
+wcscoll(
+    const wchar_t *String1,
+    const wchar_t *String2)
 {
-  const wchar_t* p;
-  while (*str)
-  {
-    for (p = accept; *p; p++) if (*p == *str) return (wchar_t*)str;
-      str++;
-  }
-  return NULL;
-}
-
-/*********************************************************************
- *		wcscpy_s (MSVCRT.@)
- */
-INT CDECL wcscpy_s( wchar_t* wcDest, size_t numElement, const  wchar_t *wcSrc)
-{
-    size_t size = 0;
-
-    if(!wcDest || !numElement)
-        return EINVAL;
-
-    wcDest[0] = 0;
-
-    if(!wcSrc)
+    while (*String1 != L'\0' && *String1 == *String2)
     {
-        return EINVAL;
+        String1++;
+        String2++;
     }
-
-    size = strlenW(wcSrc) + 1;
-
-    if(size > numElement)
-    {
-        return ERANGE;
-    }
-
-    memcpy( wcDest, wcSrc, size*sizeof(WCHAR) );
-
-    return 0;
-}
-
-/******************************************************************
- *		wcsncpy_s (MSVCRT.@)
- */
-INT CDECL wcsncpy_s( wchar_t* wcDest, size_t numElement, const wchar_t *wcSrc,
-                            size_t count )
-{
-    size_t size = 0;
-
-    if (!wcDest || !numElement)
-        return EINVAL;
-
-    wcDest[0] = 0;
-
-    if (!wcSrc)
-    {
-        return EINVAL;
-    }
-
-    size = min(strlenW(wcSrc), count);
-
-    if (size >= numElement)
-    {
-        return ERANGE;
-    }
-
-    memcpy( wcDest, wcSrc, size*sizeof(WCHAR) );
-    wcDest[size] = '\0';
-
-    return 0;
-}
-
-/******************************************************************
- *		wcscat_s (MSVCRT.@)
- *
- */
-INT CDECL wcscat_s(wchar_t* dst, size_t elem, const wchar_t* src)
-{
-    wchar_t* ptr = dst;
-
-    if (!dst || elem == 0) return EINVAL;
-    if (!src)
-    {
-        dst[0] = '\0';
-        return EINVAL;
-    }
-
-    /* seek to end of dst string (or elem if no end of string is found */
-    while (ptr < dst + elem && *ptr != '\0') ptr++;
-    while (ptr < dst + elem)
-    {
-        if ((*ptr++ = *src++) == '\0') return 0;
-    }
-    /* not enough space */
-    dst[0] = '\0';
-    return ERANGE;
-}
-
-/*********************************************************************
- *  wcsncat_s (MSVCRT.@)
- *
- */
-INT CDECL wcsncat_s(wchar_t *dst, size_t elem,
-        const wchar_t *src, size_t count)
-{
-    size_t srclen;
-    wchar_t dststart;
-    INT ret = 0;
-
-    if (!MSVCRT_CHECK_PMT(dst != NULL) || !MSVCRT_CHECK_PMT(elem > 0))
-    {
-        return EINVAL;
-    }
-    if (!MSVCRT_CHECK_PMT(src != NULL || count == 0))
-        return EINVAL;
-    if (count == 0)
+    if (*String1 == *String2)
         return 0;
+    return (*String1 < *String2) ? -1 : 1;
+}
 
-    for (dststart = 0; dststart < elem; dststart++)
-    {
-        if (dst[dststart] == '\0')
-            break;
-    }
-    if (dststart == elem)
-    {
-        MSVCRT_INVALID_PMT("dst[elem] is not NULL terminated\n", EINVAL);
-        return EINVAL;
-    }
+wchar_t *
+__cdecl
+wcspbrk(
+    const wchar_t *String,
+    const wchar_t *Characters)
+{
+    const wchar_t *Candidate;
 
-    if (count == _TRUNCATE)
+    for (; *String != L'\0'; String++)
     {
-        srclen = strlenW(src);
-        if (srclen >= (elem - dststart))
+        for (Candidate = Characters; *Candidate != L'\0'; Candidate++)
         {
-            srclen = elem - dststart - 1;
-            ret = STRUNCATE;
+            if (*Candidate == *String)
+                return (wchar_t *)String;
         }
     }
-    else
-        srclen = min(strlenW(src), count);
-    if (srclen < (elem - dststart))
+    return NULL;
+}
+
+errno_t
+__cdecl
+wcscpy_s(
+    wchar_t *Destination,
+    size_t NumberOfElements,
+    const wchar_t *Source)
+{
+    size_t Length;
+
+    if (Destination == NULL || NumberOfElements == 0)
+        return EINVAL;
+    if (Source == NULL)
     {
-        memcpy(&dst[dststart], src, srclen*sizeof(wchar_t));
-        dst[dststart+srclen] = '\0';
-        return ret;
+        Destination[0] = L'\0';
+        return EINVAL;
     }
-    MSVCRT_INVALID_PMT("dst[elem] is too small", ERANGE);
-    dst[0] = '\0';
+
+    Length = WcsBoundedLength(Source, NumberOfElements);
+    if (Length == NumberOfElements)
+    {
+        Destination[0] = L'\0';
+        return ERANGE;
+    }
+
+    memcpy(Destination, Source, (Length + 1) * sizeof(wchar_t));
+    return 0;
+}
+
+errno_t
+__cdecl
+wcsncpy_s(
+    wchar_t *Destination,
+    size_t NumberOfElements,
+    const wchar_t *Source,
+    size_t Count)
+{
+    size_t Length;
+
+    if (Destination == NULL && NumberOfElements == 0 && Count == 0)
+        return 0;
+    if (Destination == NULL || NumberOfElements == 0)
+        return EINVAL;
+    if (Count == 0)
+    {
+        Destination[0] = L'\0';
+        return 0;
+    }
+    if (Source == NULL)
+    {
+        Destination[0] = L'\0';
+        return EINVAL;
+    }
+
+    Length = WcsBoundedLength(Source, (Count == WCS_TRUNCATE || Count >= NumberOfElements) ? NumberOfElements : Count);
+    if (Length < NumberOfElements)
+    {
+        memcpy(Destination, Source, Length * sizeof(wchar_t));
+        Destination[Length] = L'\0';
+        return 0;
+    }
+
+    if (Count == WCS_TRUNCATE)
+    {
+        memcpy(Destination, Source, (NumberOfElements - 1) * sizeof(wchar_t));
+        Destination[NumberOfElements - 1] = L'\0';
+        return STRUNCATE;
+    }
+
+    Destination[0] = L'\0';
     return ERANGE;
 }
 
+errno_t
+__cdecl
+wcscat_s(
+    wchar_t *Destination,
+    size_t NumberOfElements,
+    const wchar_t *Source)
+{
+    size_t Start;
+    size_t Length;
+
+    if (Destination == NULL || NumberOfElements == 0)
+        return EINVAL;
+    if (Source == NULL)
+    {
+        Destination[0] = L'\0';
+        return EINVAL;
+    }
+
+    Start = WcsBoundedLength(Destination, NumberOfElements);
+    if (Start == NumberOfElements)
+    {
+        Destination[0] = L'\0';
+        return EINVAL;
+    }
+
+    Length = WcsBoundedLength(Source, NumberOfElements - Start);
+    if (Length == NumberOfElements - Start)
+    {
+        Destination[0] = L'\0';
+        return ERANGE;
+    }
+
+    memcpy(&Destination[Start], Source, (Length + 1) * sizeof(wchar_t));
+    return 0;
+}
+
+errno_t
+__cdecl
+wcsncat_s(
+    wchar_t *Destination,
+    size_t NumberOfElements,
+    const wchar_t *Source,
+    size_t Count)
+{
+    size_t Start;
+    size_t Room;
+    size_t Length;
+
+    if (Destination == NULL || NumberOfElements == 0)
+        return EINVAL;
+    if (Source == NULL && Count != 0)
+    {
+        Destination[0] = L'\0';
+        return EINVAL;
+    }
+    if (Count == 0)
+        return 0;
+
+    Start = WcsBoundedLength(Destination, NumberOfElements);
+    if (Start == NumberOfElements)
+    {
+        Destination[0] = L'\0';
+        return EINVAL;
+    }
+
+    Room = NumberOfElements - Start;
+    Length = WcsBoundedLength(Source, (Count == WCS_TRUNCATE || Count >= Room) ? Room : Count);
+    if (Length < Room)
+    {
+        memcpy(&Destination[Start], Source, Length * sizeof(wchar_t));
+        Destination[Start + Length] = L'\0';
+        return 0;
+    }
+
+    if (Count == WCS_TRUNCATE)
+    {
+        memcpy(&Destination[Start], Source, (Room - 1) * sizeof(wchar_t));
+        Destination[NumberOfElements - 1] = L'\0';
+        return STRUNCATE;
+    }
+
+    Destination[0] = L'\0';
+    return ERANGE;
+}

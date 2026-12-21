@@ -41,10 +41,10 @@ static int crt_vsnwprintf_s(crt_wchar_t *buf, crt_size_t size, crt_size_t count,
 }
 
 int __cdecl sprintf_s(char *buf, crt_size_t size, const char *fmt, ...)
-{ va_list ap; int r; va_start(ap, fmt); r = crt_vsnprintf_s(buf, size, CRT_TRUNCATE, fmt, ap); va_end(ap); return r; }
+{ va_list ap; int r; va_start(ap, fmt); r = crt_vsnprintf_s(buf, size, size, fmt, ap); va_end(ap); return r; }
 
 int __cdecl vsprintf_s(char *buf, crt_size_t size, const char *fmt, va_list ap)
-{ return crt_vsnprintf_s(buf, size, CRT_TRUNCATE, fmt, ap); }
+{ return crt_vsnprintf_s(buf, size, size, fmt, ap); }
 
 int __cdecl _snprintf_s(char *buf, crt_size_t size, crt_size_t count, const char *fmt, ...)
 { va_list ap; int r; va_start(ap, fmt); r = crt_vsnprintf_s(buf, size, count, fmt, ap); va_end(ap); return r; }
@@ -53,10 +53,10 @@ int __cdecl _vsnprintf_s(char *buf, crt_size_t size, crt_size_t count, const cha
 { return crt_vsnprintf_s(buf, size, count, fmt, ap); }
 
 int __cdecl swprintf_s(crt_wchar_t *buf, crt_size_t size, const crt_wchar_t *fmt, ...)
-{ va_list ap; int r; va_start(ap, fmt); r = crt_vsnwprintf_s(buf, size, CRT_TRUNCATE, fmt, ap); va_end(ap); return r; }
+{ va_list ap; int r; va_start(ap, fmt); r = crt_vsnwprintf_s(buf, size, size, fmt, ap); va_end(ap); return r; }
 
 int __cdecl vswprintf_s(crt_wchar_t *buf, crt_size_t size, const crt_wchar_t *fmt, va_list ap)
-{ return crt_vsnwprintf_s(buf, size, CRT_TRUNCATE, fmt, ap); }
+{ return crt_vsnwprintf_s(buf, size, size, fmt, ap); }
 
 int __cdecl _snwprintf_s(crt_wchar_t *buf, crt_size_t size, crt_size_t count, const crt_wchar_t *fmt, ...)
 { va_list ap; int r; va_start(ap, fmt); r = crt_vsnwprintf_s(buf, size, count, fmt, ap); va_end(ap); return r; }
