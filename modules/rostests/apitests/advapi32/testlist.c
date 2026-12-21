@@ -97,6 +97,7 @@ extern void func_ServiceProcessIsolation(void);
 extern void func_ServiceControlPipe(void);
 extern void func_ServiceCrash(void);
 extern void func_ServiceDependents(void);
+extern void func_ServiceInitialStatus(void);
 extern void func_ServiceDelayedStart(void);
 extern void func_ServiceDisplay(void);
 extern void func_LsaAccountRights(void);
@@ -228,6 +229,7 @@ const struct test winetest_testlist[] =
     { "ServiceControlPipe", func_ServiceControlPipe },
     { "ServiceCrash", func_ServiceCrash },
     { "ServiceDependents", func_ServiceDependents },
+    { "ServiceInitialStatus", func_ServiceInitialStatus },
     { "ServiceDelayedStart", func_ServiceDelayedStart },
     { "ServiceDisplay", func_ServiceDisplay },
     { "LsaAccountRights", func_LsaAccountRights },
