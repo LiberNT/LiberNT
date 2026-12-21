@@ -439,8 +439,9 @@ W32kGetCachedFormat(
 
 static
 VOID
-W32kFreeCachedData(
-    _In_ _Post_invalid_ PW32K_CLIP_CACHE Cache)
+W32kReleaseCachedData(
+    _In_ PW32K_CLIP_CACHE Cache,
+    _In_ BOOLEAN CallClient)
 {
     W32K_FREE_CACHED_DATA_PARAMS Params;
 
@@ -457,14 +458,33 @@ W32kFreeCachedData(
                                     (Cache->Format == CF_PALETTE) ? W32kGdiTypePalette : W32kGdiTypeBitmap);
             break;
         default:
-            if (Cache->Handle == NULL)
+            if (Cache->Handle == NULL || !CallClient)
                 break;
             Params.Format = Cache->Format;
             Params.Handle = Cache->Handle;
             W32kCallClient(W32kCallbackFreeCachedClipboardData, &Params, sizeof(Params), NULL, NULL);
             break;
     }
-    ExFreePoolWithTag(Cache, W32K_TAG_CLIPBOARD);
+}
+
+static
+VOID
+NTAPI
+W32kDropCachedList(
+    _In_ PVOID Object)
+{
+    PLIST_ENTRY List = Object;
+    PW32K_CLIP_CACHE Cache;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    while (!IsListEmpty(List))
+    {
+        Cache = CONTAINING_RECORD(RemoveHeadList(List), W32K_CLIP_CACHE, Link);
+        /* FIXME: the client data of a cache dropped by a thread that died freeing it stays in its process */
+        W32kReleaseCachedData(Cache, FALSE);
+        ExFreePoolWithTag(Cache, W32K_TAG_CLIPBOARD);
+    }
 }
 
 static
@@ -472,10 +492,20 @@ VOID
 W32kFreeCachedList(
     _Inout_ PLIST_ENTRY List)
 {
+    W32K_POOL_LOCK ListLock;
+    PW32K_CLIP_CACHE Cache;
+
     ASSERT(W32kIsUserLockedExclusive());
 
+    W32kPushReleaseLock(List, W32kDropCachedList, &ListLock);
     while (!IsListEmpty(List))
-        W32kFreeCachedData(CONTAINING_RECORD(RemoveHeadList(List), W32K_CLIP_CACHE, Link));
+    {
+        Cache = CONTAINING_RECORD(List->Flink, W32K_CLIP_CACHE, Link);
+        W32kReleaseCachedData(Cache, TRUE);
+        RemoveEntryList(&Cache->Link);
+        ExFreePoolWithTag(Cache, W32K_TAG_CLIPBOARD);
+    }
+    W32kPopAndFreePoolLock(&ListLock);
 }
 
 static
