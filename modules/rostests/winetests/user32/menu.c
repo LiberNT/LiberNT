@@ -34,11 +34,13 @@
 #include "wine/test.h"
 
 static ATOM atomMenuCheckClass;
+static UINT nccalcsize_count;
 
 static LRESULT WINAPI menu_check_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     switch (msg)
     {
+    case WM_NCCALCSIZE: nccalcsize_count++; break;
     case WM_ENTERMENULOOP:
         /* mark window as having entered menu loop */
         SetWindowLongPtrA(hwnd, GWLP_USERDATA, TRUE);
@@ -326,15 +328,32 @@ static void test_getmenubarinfo(void)
     DestroyWindow(hwnd);
 }
 
+static void invalidate_menu_bar(HWND hwnd, HMENU popup_hmenu)
+{
+    MENUBARINFO info = { .cbSize = sizeof(MENUBARINFO) };
+    HMENU hmenu = GetMenu(hwnd);
+    BOOL ret;
+
+    while (GetMenuItemCount(hmenu) > 0) RemoveMenu(hmenu, 0, MF_BYPOSITION);
+    AppendMenuA(hmenu, MF_STRING, 0, "&Enabled");
+    AppendMenuA(hmenu, MF_STRING | MF_POPUP, (UINT_PTR)popup_hmenu, "Menu");
+    AppendMenuA(hmenu, MF_STRING|MF_DISABLED, 0, "&Disabled");
+    ret = GetMenuBarInfo(hwnd, OBJID_MENU, 1, &info);
+    ok(ret, "GetMenuBarInfo failed\n");
+    ok(IsRectEmpty(&info.rcBar), "got %s\n", wine_dbgstr_rect(&info.rcBar));
+}
+
 static void test_GetMenuItemRect(void)
 {
+    MENUITEMINFOW infoW = { .cbSize = sizeof(MENUITEMINFOW) };
+    MENUBARINFO info = { .cbSize = sizeof(MENUBARINFO) };
     HWND hwnd;
-    HMENU hmenu;
+    HMENU hmenu, tmp;
     HMENU popup_hmenu;
     RECT window_rect;
     RECT item_rect;
     POINT client_top_left;
-    INT caption_height;
+    INT caption_height, item;
     BOOL ret;
 
     hwnd = CreateWindowW((LPCWSTR)MAKEINTATOM(atomMenuCheckClass), NULL, WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, NULL,
@@ -383,6 +402,89 @@ static void test_GetMenuItemRect(void)
     ok(item_rect.bottom == client_top_left.y, "Expect item_rect.bottom %ld == %ld\n", item_rect.bottom,
        client_top_left.y);
 
+    nccalcsize_count = 0;
+    /* GetMenuItemRect recomputes the menu layout */
+    invalidate_menu_bar(hwnd, popup_hmenu);
+    ret = GetMenuItemRect(hwnd, hmenu, 0, &item_rect);
+    ok(ret, "GetMenuItemRect failed\n");
+    ok(!IsRectEmpty(&item_rect), "got %s\n", wine_dbgstr_rect(&item_rect));
+    ret = GetMenuBarInfo(hwnd, OBJID_MENU, 1, &info);
+    ok(ret, "GetMenuBarInfo failed\n");
+    ok(!IsRectEmpty(&info.rcBar), "got %s\n", wine_dbgstr_rect(&info.rcBar));
+
+    invalidate_menu_bar(hwnd, popup_hmenu);
+    ret = GetMenuItemRect(hwnd, hmenu, 1, &item_rect);
+    ok(ret, "GetMenuItemRect failed\n");
+    ok(!IsRectEmpty(&item_rect), "got %s\n", wine_dbgstr_rect(&item_rect));
+    ret = GetMenuBarInfo(hwnd, OBJID_MENU, 1, &info);
+    ok(ret, "GetMenuBarInfo failed\n");
+    ok(!IsRectEmpty(&info.rcBar), "got %s\n", wine_dbgstr_rect(&info.rcBar));
+
+    /* MenuItemFromPoint recomputes the menu layout */
+    invalidate_menu_bar(hwnd, popup_hmenu);
+    item = MenuItemFromPoint(hwnd, hmenu, *(POINT *)&item_rect);
+    ok(item == 1, "MenuItemFromPoint returned %d\n", item);
+    ret = GetMenuBarInfo(hwnd, OBJID_MENU, 1, &info);
+    ok(ret, "GetMenuBarInfo failed\n");
+    ok(!IsRectEmpty(&info.rcBar), "got %s\n", wine_dbgstr_rect(&info.rcBar));
+
+    /* HiliteMenuItem / MF_BYPOSITION recomputes the menu layout */
+    invalidate_menu_bar(hwnd, popup_hmenu);
+    ret = HiliteMenuItem(hwnd, hmenu, 1, MF_HILITE | MF_BYPOSITION);
+    ok(ret, "HiliteMenuItem returned %d\n", ret);
+    ret = GetMenuBarInfo(hwnd, OBJID_MENU, 1, &info);
+    ok(ret, "GetMenuBarInfo failed\n");
+    ok(!IsRectEmpty(&info.rcBar), "got %s\n", wine_dbgstr_rect(&info.rcBar));
+
+    /* HiliteMenuItem / MF_BYCOMMAND recomputes the menu layout */
+    invalidate_menu_bar(hwnd, popup_hmenu);
+    ret = HiliteMenuItem(hwnd, hmenu, (UINT_PTR)popup_hmenu, MF_HILITE | MF_BYCOMMAND);
+    ok(ret, "HiliteMenuItem returned %d\n", ret);
+    ret = GetMenuBarInfo(hwnd, OBJID_MENU, 1, &info);
+    ok(ret, "GetMenuBarInfo failed\n");
+    ok(!IsRectEmpty(&info.rcBar), "got %s\n", wine_dbgstr_rect(&info.rcBar));
+
+    /* misc other menu functions that don't recompute the menu layout */
+    invalidate_menu_bar(hwnd, popup_hmenu);
+
+    item = CheckMenuItem(hmenu, 1, MF_CHECKED | MF_BYPOSITION);
+    ok(!item, "CheckMenuItem returned %d\n", item);
+    item = CheckMenuItem(hmenu, 1, MF_UNCHECKED | MF_BYPOSITION);
+    ok(item & MF_CHECKED, "CheckMenuItem returned %d\n", item);
+    item = CheckMenuItem(hmenu, (UINT_PTR)popup_hmenu, MF_CHECKED | MF_BYCOMMAND);
+    ok(!item, "CheckMenuItem returned %d\n", item);
+    item = CheckMenuItem(hmenu, (UINT_PTR)popup_hmenu, MF_UNCHECKED | MF_BYCOMMAND);
+    ok(item & MF_CHECKED, "CheckMenuItem returned %d\n", item);
+    ret = EnableMenuItem(hmenu, 1, MF_DISABLED | MF_BYPOSITION);
+    ok(!ret, "EnableMenuItem returned %d\n", ret);
+    ret = EnableMenuItem(hmenu, 1, MF_ENABLED | MF_BYPOSITION);
+    ok(ret & MF_DISABLED, "EnableMenuItem returned %d\n", ret);
+    ret = EnableMenuItem(hmenu, (UINT_PTR)popup_hmenu, MF_DISABLED | MF_BYCOMMAND);
+    ok(!ret, "EnableMenuItem returned %d\n", ret);
+    ret = EnableMenuItem(hmenu, (UINT_PTR)popup_hmenu, MF_ENABLED | MF_BYCOMMAND);
+    ok(ret & MF_DISABLED, "EnableMenuItem returned %d\n", ret);
+    item = GetMenuState(hmenu, 1, MF_BYPOSITION);
+    ok(item & MF_POPUP, "got %#x\n", item);
+    item = GetMenuState(hmenu, (UINT_PTR)popup_hmenu, MF_BYCOMMAND);
+    ok(item & MF_POPUP, "got %#x\n", item);
+    ret = GetMenuItemInfoW(hmenu, 1, MF_BYPOSITION, &infoW);
+    ok(ret, "GetMenuItemInfoW returned %d\n", ret);
+    ret = GetMenuItemInfoW(hmenu, (UINT_PTR)popup_hmenu, MF_BYCOMMAND, &infoW);
+    ok(ret, "GetMenuItemInfoW returned %d\n", ret);
+    ret = SetMenuItemInfoW(hmenu, 1, TRUE, &infoW);
+    ok(ret, "SetMenuItemInfoW returned %d\n", ret);
+    ret = SetMenuItemInfoW(hmenu, (UINT_PTR)popup_hmenu, FALSE, &infoW);
+    ok(ret, "SetMenuItemInfoW returned %d\n", ret);
+    tmp = GetSubMenu(hmenu, 1);
+    ok(tmp == popup_hmenu, "got %p\n", tmp);
+    item = GetMenuItemID(hmenu, 2);
+    ok(item == 0, "GetMenuItemID returned %d\n", item);
+
+    ret = GetMenuBarInfo(hwnd, OBJID_MENU, 1, &info);
+    ok(ret, "GetMenuBarInfo failed\n");
+    ok(IsRectEmpty(&info.rcBar), "got %s\n", wine_dbgstr_rect(&info.rcBar));
+
+    ok(!nccalcsize_count, "got %u WM_NCCALCSIZE\n", nccalcsize_count);
     DestroyWindow(hwnd);
 }
 

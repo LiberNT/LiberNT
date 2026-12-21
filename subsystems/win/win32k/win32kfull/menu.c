@@ -1840,6 +1840,38 @@ W32kCalcMenuBarSize(
     }
 }
 
+/* A menu bar a change left without a layout is laid out again where it was; the menu may be gone after the measure callbacks */
+static
+VOID
+W32kUpdateInvalidMenuBarLayout(
+    _Inout_ PW32K_MENU Menu)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Window;
+    RECT Bar;
+    HDC Dc;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(!(Menu->Header.Flags & W32K_USER_OBJECT_DESTROYED));
+
+    if ((Menu->Flags & MF_POPUP) || Menu->Height != 0)
+        return;
+    Window = W32kValidateWindow(Menu->Window);
+    if (Window == NULL)
+        return;
+    Dc = W32kGetDcEx(Window, NULL, DCX_CACHE | DCX_WINDOW);
+    if (Dc == NULL)
+        return;
+    W32kReferenceUserObject(Menu);
+    W32kThreadLock(Window, &Lock);
+    W32kKSelectFont(Dc, W32kGetMenuFont(FALSE));
+    Bar = Menu->ItemsRect;
+    W32kCalcMenuBarSize(Dc, &Bar, Menu, Window);
+    W32kReleaseDc(Dc, FALSE);
+    W32kThreadUnlock(&Lock);
+    W32kDereferenceUserObject(Menu);
+}
+
 UINT
 W32kMenuBarHeight(
     _In_ PW32K_WINDOW Window,
@@ -5315,6 +5347,7 @@ NtUserGetMenuItemRect(
     _In_ UINT ItemPosition,
     _Out_ LPRECT UserRect)
 {
+    PW32K_MENU Menu;
     BOOLEAN Found;
     RECT Rect;
     NTSTATUS Status = STATUS_SUCCESS;
@@ -5324,7 +5357,10 @@ NtUserGetMenuItemRect(
     if (UserRect == NULL)
         return FALSE;
 
-    W32kEnterUserShared();
+    W32kEnterUserExclusive();
+    Menu = W32kValidateMenu(MenuHandle);
+    if (Menu != NULL)
+        W32kUpdateInvalidMenuBarLayout(Menu);
     Found = W32kGetMenuItemRectLocked(Handle, MenuHandle, ItemPosition, &Rect);
     W32kLeaveUser();
     if (!Found)
@@ -5648,8 +5684,13 @@ NtUserMenuItemFromPoint(
 
     Point.x = X;
     Point.y = Y;
-    W32kEnterUserShared();
+    W32kEnterUserExclusive();
     Menu = W32kValidateMenu(MenuHandle);
+    if (Menu != NULL)
+    {
+        W32kUpdateInvalidMenuBarLayout(Menu);
+        Menu = W32kValidateMenu(MenuHandle);
+    }
     if (Menu == NULL)
     {
         W32kLeaveUser();
@@ -6126,6 +6167,11 @@ NtUserHiliteMenuItem(
 
     /* The highlight is a state of the item, set or cleared whether the menu is shown or not; a missing item is no error */
     Menu = W32kFindMenuItem(MenuHandle, Item, Hilite, &Position, 0);
+    if (Menu != NULL)
+    {
+        W32kUpdateInvalidMenuBarLayout(Menu);
+        Menu = W32kFindMenuItem(MenuHandle, Item, Hilite, &Position, 0);
+    }
     if (Menu != NULL && (Menu->Items[Position].State & MF_HILITE) != (Hilite & MF_HILITE))
     {
         Menu->Items[Position].State ^= MF_HILITE;
