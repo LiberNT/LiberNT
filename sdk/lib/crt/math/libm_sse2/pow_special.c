@@ -42,6 +42,7 @@ THE SOFTWARE.
 #define POW_Z_ZERO                  7
 #define POW_Z_DENORMAL              8
 #define POW_Z_INF                   9
+#define POW_Z_DEEPZERO              10
 
 float _powf_special(float x, float y, float z, U32 code)
 {
@@ -134,6 +135,15 @@ double _pow_special(double x, double y, double z, U32 code)
                shared math error reporter suppresses errno for _UNDERFLOW, so
                the zero case sets it here. */
             errno = ERANGE;
+        }
+        break;
+
+    case POW_Z_DEEPZERO:
+        {
+            UT64 zm; zm.f64 = z;
+            /* Windows 11 raises only inexact, without errno, when the pow
+               computation underflows far below the subnormal range. */
+            _handle_error("pow", _FpCodePow, zm.u64, 0, AMD_F_INEXACT, 0, x, y, 2);
         }
         break;
 
