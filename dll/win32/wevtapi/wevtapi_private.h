@@ -27,7 +27,9 @@ enum channel_kind
     CHANNEL_QUERY,
     CHANNEL_EVENT,
     CHANNEL_RENDER_CONTEXT,
-    CHANNEL_PUBLISHER
+    CHANNEL_PUBLISHER,
+    CHANNEL_PUBLISHER_ENUM,
+    CHANNEL_OBJECT_ARRAY
 };
 
 struct channel_handle
@@ -45,12 +47,19 @@ struct channel_handle
     WCHAR *files;
     WCHAR *category_files;
     PRENDER_CONTEXT context;
+    WCHAR *log_name;
+    WCHAR *source;
+    DWORD array;
 };
 
 struct channel_handle *alloc_channel( enum channel_kind kind );
 struct channel_handle *acquire_channel( EVT_HANDLE handle, enum channel_kind kind );
 void release_channel( struct channel_handle *channel );
 EVT_HANDLE register_channel( struct channel_handle *channel );
+DWORD collect_channels( struct channel_path **paths );
+void free_channel_paths( struct channel_path *paths );
+BOOL next_channel_path( EVT_HANDLE handle, enum channel_kind kind, DWORD size, WCHAR *buffer, DWORD *used );
+WCHAR *CopyText( const WCHAR *text );
 DWORD load_message( const WCHAR *files, LANGID language, DWORD id, DWORD flags, WCHAR **args, WCHAR **text );
 
 DWORD

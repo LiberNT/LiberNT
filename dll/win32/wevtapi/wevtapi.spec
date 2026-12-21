@@ -11,9 +11,9 @@
 @ stub EvtGetEventMetadataProperty
 @ stub EvtGetExtendedStatus
 @ stdcall EvtGetLogInfo(ptr long long ptr ptr)
-@ stub EvtGetObjectArrayProperty
-@ stub EvtGetObjectArraySize
-@ stub EvtGetPublisherMetadataProperty
+@ stdcall EvtGetObjectArrayProperty(ptr long long long long ptr ptr)
+@ stdcall EvtGetObjectArraySize(ptr ptr)
+@ stdcall EvtGetPublisherMetadataProperty(ptr long long long ptr ptr)
 @ stdcall EvtGetQueryInfo(ptr long long ptr ptr)
 @ stub EvtIntAssertConfig
 @ stub EvtIntCreateBinXMLFromCustomXML
@@ -28,12 +28,12 @@
 @ stdcall EvtNext(ptr long ptr long long ptr)
 @ stdcall EvtNextChannelPath(ptr long ptr ptr)
 @ stub EvtNextEventMetadata
-@ stub EvtNextPublisherId
+@ stdcall EvtNextPublisherId(ptr long ptr ptr)
 @ stdcall EvtOpenChannelConfig(ptr wstr long)
 @ stdcall EvtOpenChannelEnum(ptr long)
-@ stub EvtOpenEventMetadataEnum
+@ stdcall EvtOpenEventMetadataEnum(ptr long)
 @ stdcall EvtOpenLog(ptr wstr long)
-@ stub EvtOpenPublisherEnum
+@ stdcall EvtOpenPublisherEnum(ptr long)
 @ stdcall EvtOpenPublisherMetadata(ptr wstr wstr long long)
 @ stdcall EvtOpenSession(long ptr long long)
 @ stdcall EvtQuery(ptr wstr wstr long)

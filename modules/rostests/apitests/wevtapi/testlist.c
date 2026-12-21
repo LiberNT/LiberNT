@@ -14,6 +14,7 @@ extern void func_LogInfo(void);
 extern void func_ChannelQuery(void);
 extern void func_EventQuery(void);
 extern void func_EventRender(void);
+extern void func_PublisherEnum(void);
 extern void func_PublisherMessage(void);
 
 const struct test winetest_testlist[] =
@@ -24,6 +25,7 @@ const struct test winetest_testlist[] =
     { "ChannelQuery", func_ChannelQuery },
     { "EventQuery", func_EventQuery },
     { "EventRender", func_EventRender },
+    { "PublisherEnum", func_PublisherEnum },
     { "PublisherMessage", func_PublisherMessage },
     { 0, 0 }
 };
