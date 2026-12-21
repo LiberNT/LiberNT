@@ -128,6 +128,7 @@ START_TEST(Command)
     {
         TestTimeout(Command);
         TestBoolean(Command, L"Prepared");
+        TestBoolean(Command, L"NamedParameters");
 
         hr = CoCreateInstance(&CLSID_Command, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Other);
         ok(hr == S_OK, "Creating another Command returned %#lx\n", hr);

@@ -46,6 +46,7 @@ struct command
     CommandTypeEnum  type;
     LONG             timeout;
     VARIANT_BOOL     prepared;
+    VARIANT_BOOL     named_parameters;
     BSTR             text;
     _Connection     *connection;
 
@@ -867,14 +868,20 @@ static HRESULT WINAPI command_get_Dialect( _Command *iface, BSTR *dialect )
 
 static HRESULT WINAPI command_put_NamedParameters( _Command *iface, VARIANT_BOOL parameters )
 {
-    FIXME( "%p, %d\n", iface, parameters );
-    return E_NOTIMPL;
+    struct command *command = impl_from_Command( iface );
+    TRACE( "%p, %d\n", iface, parameters );
+
+    command->named_parameters = parameters ? VARIANT_TRUE : VARIANT_FALSE;
+    return S_OK;
 }
 
 static HRESULT WINAPI command_get_NamedParameters( _Command *iface, VARIANT_BOOL *parameters )
 {
-    FIXME( "%p, %p\n", iface, parameters );
-    return E_NOTIMPL;
+    struct command *command = impl_from_Command( iface );
+    TRACE( "%p, %p\n", iface, parameters );
+
+    *parameters = command->named_parameters;
+    return S_OK;
 }
 
 static const struct _CommandVtbl command_vtbl =
@@ -978,6 +985,7 @@ HRESULT Command_create( void **obj )
     command->type = adCmdUnknown;
     command->timeout = 30;
     command->prepared = VARIANT_FALSE;
+    command->named_parameters = VARIANT_FALSE;
     command->text = NULL;
     command->connection = NULL;
     list_init(&command->parameters);
