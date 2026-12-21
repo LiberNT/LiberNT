@@ -53,11 +53,9 @@ static int scale_overflowed(double value, int scale, double result, double maxim
 /* The overflow result is built from its bits: INFINITY is computed at run time and rounds to the largest finite value toward zero */
 static double scale_overflow_result(double value)
 {
-    uint64_t bits;
+    uint64_t bits = value < 0.0 ? 0xfff0000000000000ULL : 0x7ff0000000000000ULL;
     double result;
 
-    memcpy(&bits, &value, sizeof(bits));
-    bits = (bits & 0x8000000000000000ULL) | 0x7ff0000000000000ULL;
     memcpy(&result, &bits, sizeof(result));
     return result;
 }
