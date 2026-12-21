@@ -1184,6 +1184,7 @@ typedef union _W32K_SPI_BUFFER
     HIGHCONTRASTW HighContrast;
     SERIALKEYSW SerialKeys;
     AUDIODESCRIPTION AudioDescription;
+    HKL Layout;
     WCHAR Path[MAX_PATH];
 } W32K_SPI_BUFFER, *PW32K_SPI_BUFFER;
 
@@ -1450,6 +1451,15 @@ W32kSystemParametersLocked(
             *OutSize = sizeof(HIGHCONTRASTW);
             return TRUE;
 
+        case SPI_GETDEFAULTINPUTLANG:
+            if (!HasBuffer)
+                return FALSE;
+            Buffer->Layout = W32kDefaultLayoutHandleLocked();
+            if (Buffer->Layout == NULL)
+                return FALSE;
+            *OutSize = sizeof(HKL);
+            return TRUE;
+
         case SPI_GETANIMATION:
             if (!HasBuffer || Buffer->Animation.cbSize != sizeof(ANIMATIONINFO))
                 return FALSE;
@@ -1505,7 +1515,7 @@ W32kSystemParametersLocked(
         return W32kSetValue(Index, Value, Flags);
     }
 
-    /* TODO: the remaining actions, among them the accessibility setters and SPI_GETDEFAULTINPUTLANG */
+    /* TODO: the remaining actions, among them the accessibility setters */
     W32kSetLastError(ERROR_INVALID_SPI_VALUE);
     return FALSE;
 }

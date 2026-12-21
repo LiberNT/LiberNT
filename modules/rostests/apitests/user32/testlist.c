@@ -65,6 +65,7 @@ extern void func_CreateWindowEx(void);
 extern void func_CreateWindowThreadExit(void);
 extern void func_CrossThreadChildDestroy(void);
 extern void func_CrossThreadWindowPos(void);
+extern void func_DefaultInputLang(void);
 extern void func_DefaultWindowMonitor(void);
 extern void func_DeferWindowPos(void);
 extern void func_DefFrameProc(void);
@@ -368,6 +369,7 @@ const struct test winetest_testlist[] =
     { "CreateWindowThreadExit", func_CreateWindowThreadExit },
     { "CrossThreadChildDestroy", func_CrossThreadChildDestroy },
     { "CrossThreadWindowPos", func_CrossThreadWindowPos },
+    { "DefaultInputLang", func_DefaultInputLang },
     { "DefaultWindowMonitor", func_DefaultWindowMonitor },
     { "DeferWindowPos", func_DeferWindowPos },
     { "DefFrameProc", func_DefFrameProc },

@@ -68,6 +68,7 @@ list(APPEND SOURCE
     CreateWindowThreadExit.c
     CrossThreadChildDestroy.c
     CrossThreadWindowPos.c
+    DefaultInputLang.c
     DefaultWindowMonitor.c
     DeferWindowPos.c
     DefFrameProc.c

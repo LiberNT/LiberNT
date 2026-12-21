@@ -4810,6 +4810,17 @@ NTSTATUS WINAPI wow64_NtUserSystemParametersInfo( UINT *args )
 
     switch (action)
     {
+    case SPI_GETDEFAULTINPUTLANG:
+        if (ptr)
+        {
+            HKL hkl = 0;
+
+            if (!NtUserSystemParametersInfo( action, val, &hkl, winini )) return FALSE;
+            *(ULONG *)ptr = PtrToUlong( hkl );
+            return TRUE;
+        }
+        break;
+
     case SPI_GETSERIALKEYS:
         if (ptr)
         {

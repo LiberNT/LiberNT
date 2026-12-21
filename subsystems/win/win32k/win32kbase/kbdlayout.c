@@ -442,6 +442,17 @@ W32kThreadLayout(
     return W32kDefaultLayout;
 }
 
+/* The layout a thread gets before it selects one: the system default input language */
+HKL
+W32kDefaultLayoutHandleLocked(VOID)
+{
+    ASSERT(W32kIsUserLocked());
+
+    if (W32kDefaultLayout == NULL || !W32kDefaultLayout->Loaded)
+        return NULL;
+    return W32kDefaultLayout->Handle;
+}
+
 static
 PW32K_KBD_LAYOUT
 W32kResolveLayout(
