@@ -11,6 +11,7 @@
 #include <ocidl.h>
 
 #define ADO_E_INVALID_ARGUMENT ((HRESULT)0x800a0bb9)
+#define ADO_E_ITEM_NOT_FOUND ((HRESULT)0x800a0cc1)
 
 static const CLSID CLSID_Command = {0x00000507, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 
@@ -49,22 +50,30 @@ Invoke(IDispatch *Object, PWSTR Name, WORD Flags, VARIANT *Args, UINT Count, VAR
 }
 
 static void
-CreateParameter(IDispatch *Command, LONG Direction, LONG Type, VARIANT *Result, HRESULT Expected)
+CreateNamedParameter(IDispatch *Command, PCWSTR Name, LONG Direction, LONG Type, LONG Size,
+                     VARIANT *Result, HRESULT Expected)
 {
     VARIANT Args[5] = {0};
 
     V_VT(&Args[1]) = VT_I4;
+    V_I4(&Args[1]) = Size;
     V_VT(&Args[2]) = VT_I4;
     V_I4(&Args[2]) = Direction;
     V_VT(&Args[3]) = VT_I4;
     V_I4(&Args[3]) = Type;
     V_VT(&Args[4]) = VT_BSTR;
-    V_BSTR(&Args[4]) = SysAllocString(L"Amount");
+    V_BSTR(&Args[4]) = SysAllocString(Name);
     VariantInit(Result);
     Invoke(Command, L"CreateParameter", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), Result, Expected);
     if (SUCCEEDED(Expected))
         ok(V_VT(Result) == VT_DISPATCH && V_DISPATCH(Result), "CreateParameter returned type %u\n", V_VT(Result));
     VariantClear(&Args[4]);
+}
+
+static void
+CreateParameter(IDispatch *Command, LONG Direction, LONG Type, VARIANT *Result, HRESULT Expected)
+{
+    CreateNamedParameter(Command, L"Amount", Direction, Type, 0, Result, Expected);
 }
 
 static void
@@ -197,6 +206,102 @@ TestType(IDispatch *Command, IDispatch *Parameter)
     }
 }
 
+static void
+CheckName(IDispatch *Parameter, PCWSTR Name)
+{
+    VARIANT Value;
+    VariantInit(&Value);
+    Invoke(Parameter, L"Name", DISPATCH_PROPERTYGET, NULL, 0, &Value, S_OK);
+    ok(V_VT(&Value) == VT_BSTR, "Name has type %u\n", V_VT(&Value));
+    if (V_VT(&Value) == VT_BSTR)
+        ok(V_BSTR(&Value) && !lstrcmpW(V_BSTR(&Value), Name), "Name is %s, expected %s\n",
+           wine_dbgstr_w(V_BSTR(&Value)), wine_dbgstr_w(Name));
+    VariantClear(&Value);
+}
+
+static void
+CheckItem(IDispatch *Collection, VARIANT *Index, PCWSTR Name)
+{
+    VARIANT Item;
+    VariantInit(&Item);
+    Invoke(Collection, L"Item", DISPATCH_PROPERTYGET, Index, 1, &Item, Name ? S_OK : ADO_E_ITEM_NOT_FOUND);
+    if (Name)
+    {
+        ok(V_VT(&Item) == VT_DISPATCH && V_DISPATCH(&Item), "Item has type %u\n", V_VT(&Item));
+        if (V_VT(&Item) == VT_DISPATCH && V_DISPATCH(&Item))
+            CheckName(V_DISPATCH(&Item), Name);
+    }
+    VariantClear(&Item);
+}
+
+static void
+TestOrdinals(IDispatch *Collection)
+{
+    static const struct { DOUBLE Value; PCWSTR Name; } Fractions[] = {
+        {-0.6, NULL}, {-0.1, L"Alpha"}, {0.5, L"Alpha"}, {0.6, L"Beta"}, {1.5, L"alpha"}, {2.9, NULL},
+    };
+    VARIANT Index = {0};
+    UINT i;
+
+    V_VT(&Index) = VT_I1;
+    V_I1(&Index) = 1;
+    CheckItem(Collection, &Index, L"Beta");
+    V_VT(&Index) = VT_I2;
+    V_I2(&Index) = 1;
+    CheckItem(Collection, &Index, L"Beta");
+    V_VT(&Index) = VT_I4;
+    V_I4(&Index) = 0;
+    CheckItem(Collection, &Index, L"Alpha");
+    V_I4(&Index) = 2;
+    CheckItem(Collection, &Index, L"alpha");
+    V_I4(&Index) = -1;
+    CheckItem(Collection, &Index, NULL);
+    V_VT(&Index) = VT_I8;
+    V_I8(&Index) = 1;
+    CheckItem(Collection, &Index, sizeof(LONG_PTR) == sizeof(LONGLONG) ? L"Beta" : NULL);
+    V_VT(&Index) = VT_R4;
+    V_R4(&Index) = 1.0f;
+    CheckItem(Collection, &Index, L"Beta");
+    V_VT(&Index) = VT_R8;
+    for (i = 0; i < ARRAY_SIZE(Fractions); ++i)
+    {
+        V_R8(&Index) = Fractions[i].Value;
+        CheckItem(Collection, &Index, Fractions[i].Name);
+    }
+    V_VT(&Index) = VT_UI4;
+    V_UI4(&Index) = 1;
+    CheckItem(Collection, &Index, NULL);
+    V_VT(&Index) = VT_EMPTY;
+    CheckItem(Collection, &Index, NULL);
+}
+
+static void
+TestCollection(IDispatch *Command)
+{
+    static const PCWSTR Names[] = {L"Alpha", L"Beta", L"alpha"};
+    IDispatch *Collection;
+    VARIANT Result, Parameter;
+    UINT i;
+
+    VariantInit(&Result);
+    Invoke(Command, L"Parameters", DISPATCH_PROPERTYGET, NULL, 0, &Result, S_OK);
+    ok(V_VT(&Result) == VT_DISPATCH && V_DISPATCH(&Result), "Parameters has type %u\n", V_VT(&Result));
+    if (V_VT(&Result) == VT_DISPATCH && V_DISPATCH(&Result))
+    {
+        Collection = V_DISPATCH(&Result);
+        for (i = 0; i < ARRAY_SIZE(Names); ++i)
+        {
+            CreateNamedParameter(Command, Names[i], 1, 3, 0, &Parameter, S_OK);
+            if (V_VT(&Parameter) == VT_DISPATCH && V_DISPATCH(&Parameter))
+                Invoke(Collection, L"Append", DISPATCH_METHOD, &Parameter, 1, NULL, S_OK);
+            VariantClear(&Parameter);
+        }
+        CheckLong(Collection, L"Count", ARRAY_SIZE(Names));
+        TestOrdinals(Collection);
+    }
+    VariantClear(&Result);
+}
+
 START_TEST(Parameters)
 {
     VARIANT Parameter;
@@ -221,6 +326,7 @@ START_TEST(Parameters)
             TestType(Command, V_DISPATCH(&Parameter));
         }
         VariantClear(&Parameter);
+        TestCollection(Command);
         IDispatch_Release(Command);
     }
     CoUninitialize();

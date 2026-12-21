@@ -246,10 +246,57 @@ static HRESULT WINAPI parameters_Delete(Parameters *iface, VARIANT index)
     return MAKE_ADO_HRESULT(adErrItemNotFound);
 }
 
+static struct param_item *parameters_find_ordinal(struct command *command, VARIANT *index)
+{
+    struct param_item *item;
+    VARIANT converted;
+    LONG ordinal;
+
+    if (V_VT(index) == VT_I8 && sizeof(LONG_PTR) < sizeof(LONGLONG))
+        return NULL;
+
+    switch (V_VT(index))
+    {
+    case VT_I1:
+    case VT_I2:
+    case VT_I4:
+    case VT_I8:
+    case VT_R4:
+    case VT_R8:
+        VariantInit(&converted);
+        if (FAILED(VariantChangeType(&converted, index, 0, VT_I4)))
+            return NULL;
+        ordinal = V_I4(&converted);
+        break;
+    default:
+        return NULL;
+    }
+
+    if (ordinal < 0)
+        return NULL;
+    LIST_FOR_EACH_ENTRY(item, &command->parameters, struct param_item, entry)
+    {
+        if (!ordinal--)
+            return item;
+    }
+    return NULL;
+}
+
 static HRESULT WINAPI parameters_get_Item(Parameters *iface, VARIANT index, _Parameter **object)
 {
-    FIXME( "%p, %s, %p\n", iface, debugstr_variant(&index), object);
-    return E_NOTIMPL;
+    struct command *command = impl_from_Parameters(iface);
+    struct param_item *item;
+
+    TRACE("%p, %s, %p\n", iface, debugstr_variant(&index), object);
+    if (!object)
+        return E_POINTER;
+    *object = NULL;
+
+    item = parameters_find_ordinal(command, &index);
+    if (!item)
+        return MAKE_ADO_HRESULT(adErrItemNotFound);
+
+    return IDispatch_QueryInterface(item->param, &IID__Parameter, (void **)object);
 }
 
 static const struct ParametersVtbl parameters_vtbl =
