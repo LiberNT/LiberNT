@@ -47,6 +47,7 @@ extern void func_StatusBarResize(void);
 extern void func_SysLinkIdealSize(void);
 extern void func_ButtonIdealFont(void);
 extern void func_DialogButtonHeight(void);
+extern void func_TaskDialogExpando(void);
 extern void func_TaskDialogFont(void);
 extern void func_TaskDialogTitle(void);
 extern void func_TreeViewItemOffset(void);
@@ -108,6 +109,7 @@ const struct test winetest_testlist[] =
     { "SysLinkIdealSize", func_SysLinkIdealSize },
     { "ButtonIdealFont", func_ButtonIdealFont },
     { "DialogButtonHeight", func_DialogButtonHeight },
+    { "TaskDialogExpando", func_TaskDialogExpando },
     { "TaskDialogFont", func_TaskDialogFont },
     { "TaskDialogTitle", func_TaskDialogTitle },
     { "TreeViewItemOffset", func_TreeViewItemOffset },

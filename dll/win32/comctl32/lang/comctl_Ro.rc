@@ -53,6 +53,8 @@ STRINGTABLE
     IDS_BUTTON_OK     "OK"
     IDS_BUTTON_CANCEL "Revocare"
     IDS_BUTTON_CLOSE  "În&chidere"
+    IDS_TD_EXPANDED   "Hide details"
+    IDS_TD_COLLAPSED  "See details"
 }
 
 IDD_PROPSHEET DIALOG 0, 0, 220, 140
