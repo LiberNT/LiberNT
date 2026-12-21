@@ -759,7 +759,11 @@ Retry:
             }
 
             if (dwItem1)
-                pidl1 = SHSimpleIDListFromPathW((LPCWSTR)dwItem1);
+            {
+                pidl1 = wEventId == SHCNE_UPDATEITEM
+                      ? CreateUpdateItemPidl((LPCWSTR)dwItem1)
+                      : SHSimpleIDListFromPathW((LPCWSTR)dwItem1);
+            }
             if (dwItem2)
                 pidl2 = SHSimpleIDListFromPathW((LPCWSTR)dwItem2);
             break;
