@@ -3,30 +3,24 @@
 # PURPOSE:     ACPI PCI interrupt routing host regression test
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
-add_executable(acpi_pci_routing test.c
-    ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/busmgr/acpi_pci_routing.c)
-target_include_directories(acpi_pci_routing BEFORE PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/acpica/include)
-target_compile_options(acpi_pci_routing PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-multichar)
-add_test(NAME acpi.pci_bridge_prt COMMAND acpi_pci_routing)
-
-host_c_test(NAME acpi.debugger_path_type SOURCE t_debugger_path_type.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES)
+set(BUS_DIR ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/routing.h SOURCE ${BUS_DIR}/acpi.c
+    FUNCTIONS LbpValue LbpLittle LbpDescriptor LbpInterrupt LbpLink LbpRootRoutes LbpRoute)
+add_executable(acpi_pci_routing t_routes.c ${CMAKE_CURRENT_BINARY_DIR}/routing.h ${BUS_DIR}/aml.c)
+target_include_directories(acpi_pci_routing PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include ${BUS_DIR})
+target_compile_options(acpi_pci_routing PRIVATE -Wall -Wextra)
+add_test(NAME acpi.pci_routing COMMAND acpi_pci_routing)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_config.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/hal/pciconfig.h
     FUNCTIONS PciHalReadConfig PciHalWriteConfig)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_config.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/pciconfig.c
-    FUNCTIONS AcpiTransferPciConfig AcpiOsReadPciConfiguration AcpiOsWritePciConfiguration)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_ids.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/pciids.c
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_region.h SOURCE ${BUS_DIR}/eval.c FUNCTIONS LbpRegionPci)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_ids.h SOURCE ${BUS_DIR}/pciids.c
     BLOCKS "#define PCI_CAPABILITY_WALK_LIMIT" "#define PCI_CAPABILITY_WALK_LIMIT"
     FUNCTIONS PciIdsReadConfig PciIdsBridgeSubsystem)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/bridge.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/busmgr/pci_root.c
-    FUNCTIONS AcpiReadPciBridgeBuses)
-add_executable(acpi_pci_config t_pci_config.c ${CMAKE_CURRENT_BINARY_DIR}/bridge.h ${CMAKE_CURRENT_BINARY_DIR}/hal_config.h
-    ${CMAKE_CURRENT_BINARY_DIR}/acpi_config.h ${CMAKE_CURRENT_BINARY_DIR}/pci_ids.h)
-target_include_directories(acpi_pci_config PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
-    ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/acpica/include)
-target_compile_options(acpi_pci_config PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-multichar)
+add_executable(acpi_pci_config t_pci_config.c ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/hal_config.h
+    ${CMAKE_CURRENT_BINARY_DIR}/pci_region.h ${CMAKE_CURRENT_BINARY_DIR}/pci_ids.h)
+target_include_directories(acpi_pci_config PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include ${BUS_DIR})
+target_compile_options(acpi_pci_config PRIVATE -Wall -Wextra -Wno-unused-parameter)
 add_test(NAME acpi.pci_config COMMAND acpi_pci_config)
 
 add_executable(acpi_aml t_aml.c ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/aml.c)

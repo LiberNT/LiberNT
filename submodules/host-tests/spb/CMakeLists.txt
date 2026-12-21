@@ -18,5 +18,3 @@ add_executable(spb_tegrai2c_packet t_tegrai2c_packet.c ${CMAKE_CURRENT_BINARY_DI
 target_compile_options(spb_tegrai2c_packet PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
 target_include_directories(spb_tegrai2c_packet PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME spb.tegrai2c_packet COMMAND spb_tegrai2c_packet)
-
-host_c_test(NAME spb.acpi_gsb_region SOURCE t_acpi_gsb_region.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES)

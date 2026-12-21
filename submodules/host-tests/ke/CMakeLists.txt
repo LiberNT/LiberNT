@@ -220,33 +220,6 @@ target_compile_options(ke_arc_system_partition_wait PRIVATE -std=gnu11 -g -Wall 
 target_include_directories(ke_arc_system_partition_wait PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ke.arc_system_partition_wait COMMAND ke_arc_system_partition_wait)
 
-set(KE_ACPI_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_pdo_power_state_states.h SOURCE ${KE_ACPI_SOURCE}/acpica/include/actypes.h
-    BLOCKS "#define ACPI_STATE_UNKNOWN" "#define ACPI_STATE_C0")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_pdo_power_state_bus.h SOURCE ${KE_ACPI_SOURCE}/busmgr/bus.c
-    FUNCTIONS acpi_bus_get_device acpi_bus_get_power_locked acpi_bus_get_power)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_pdo_power_state_pnp.h SOURCE ${KE_ACPI_SOURCE}/pnp.c
-    FUNCTIONS Bus_InitializePdo)
-add_executable(ke_acpi_pdo_power_state t_acpi_pdo_power_state.c ${CMAKE_CURRENT_BINARY_DIR}/acpi_pdo_power_state_states.h
-    ${CMAKE_CURRENT_BINARY_DIR}/acpi_pdo_power_state_bus.h ${CMAKE_CURRENT_BINARY_DIR}/acpi_pdo_power_state_pnp.h)
-target_compile_options(ke_acpi_pdo_power_state PRIVATE -std=gnu11 -w -Werror=implicit-function-declaration
-    -ftrivial-auto-var-init=pattern)
-target_include_directories(ke_acpi_pdo_power_state PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME ke.acpi_pdo_power_state COMMAND ke_acpi_pdo_power_state)
-
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_power_resource_gpio_power.h SOURCE ${KE_ACPI_SOURCE}/busmgr/power.c
-    BLOCKS "struct acpi_power_reference" "}" "struct acpi_power_resource" "}"
-    FUNCTIONS acpi_power_get_context acpi_power_get_state acpi_power_get_list_state acpi_power_on acpi_power_off_device
-              acpi_power_get_inferred_state acpi_power_list_has acpi_power_transition acpi_power_add)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_power_resource_gpio_bus.h SOURCE ${KE_ACPI_SOURCE}/busmgr/bus.c
-    FUNCTIONS acpi_bus_get_device acpi_bus_get_power_locked acpi_bus_get_power acpi_bus_set_power)
-add_executable(ke_acpi_power_resource_gpio t_acpi_power_resource_gpio.c ${CMAKE_CURRENT_BINARY_DIR}/acpi_power_resource_gpio_power.h
-    ${CMAKE_CURRENT_BINARY_DIR}/acpi_power_resource_gpio_bus.h)
-target_compile_options(ke_acpi_power_resource_gpio PRIVATE -std=gnu11 -w -Werror=implicit-function-declaration
-    -ftrivial-auto-var-init=pattern)
-target_include_directories(ke_acpi_power_resource_gpio PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME ke.acpi_power_resource_gpio COMMAND ke_acpi_power_resource_gpio)
-
 add_executable(ke_cmbatt_stack t_cmbatt_stack.c)
 target_compile_options(ke_cmbatt_stack PRIVATE -std=gnu11 -g -Wall)
 add_test(NAME ke.cmbatt_stack COMMAND ke_cmbatt_stack ${REACTOS_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt)

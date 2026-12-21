@@ -310,7 +310,6 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoAcpiIoctl.c
     ntos_io/IoPciPdoPnp.c
     ntos_io/IoRamdiskPnp.c
-    ntos_io/IoAcpiCmosRegion.c
     ntos_io/IoI8042Hook.c
     ntos_io/IoI8042Sync.c
     ntos_io/IoErrorLogEntry.c
@@ -556,7 +555,6 @@ list(APPEND KMTEST_DRV_SOURCE
     win32ss/CddDisplay.c
     ${COMMON_SOURCE}
 
-    ${REACTOS_SOURCE_DIR}/drivers/bus/acpi/cmos_core.c
     ${REACTOS_SOURCE_DIR}/drivers/input/i8042prt/hook_core.c
     ${REACTOS_SOURCE_DIR}/drivers/input/i8042prt/sync_core.c
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/gpuva_core.c
@@ -688,7 +686,6 @@ endif()
 
 add_library(kmtest_drv MODULE ${KMTEST_DRV_SOURCE})
 target_include_directories(kmtest_drv PRIVATE
-    ${REACTOS_SOURCE_DIR}/drivers/bus/acpi
     ${REACTOS_SOURCE_DIR}/drivers/input/i8042prt
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2
