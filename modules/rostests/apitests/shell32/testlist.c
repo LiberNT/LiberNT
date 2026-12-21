@@ -105,6 +105,8 @@ extern void func_RegItemParse(void);
 extern void func_SHAppBarMessage(void);
 extern void func_SHChangeNotify(void);
 extern void func_SHChangeNotifyLocalized(void);
+extern void func_SHChangeNotifyBroker(void);
+extern void func_SHChangeNotifyReject(void);
 extern void func_SHChangeNotifyShortPath(void);
 extern void func_SHChangeNotifyWatch(void);
 extern void func_SHCreateDataObject(void);
@@ -288,6 +290,8 @@ const struct test winetest_testlist[] =
     { "SHAppBarMessage", func_SHAppBarMessage },
     { "SHChangeNotify", func_SHChangeNotify },
     { "SHChangeNotifyLocalized", func_SHChangeNotifyLocalized },
+    { "SHChangeNotifyBroker", func_SHChangeNotifyBroker },
+    { "SHChangeNotifyReject", func_SHChangeNotifyReject },
     { "SHChangeNotifyShortPath", func_SHChangeNotifyShortPath },
     { "SHChangeNotifyWatch", func_SHChangeNotifyWatch },
     { "SHCreateDataObject", func_SHCreateDataObject },
