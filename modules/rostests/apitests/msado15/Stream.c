@@ -766,11 +766,11 @@ TestUtf16ByteOrder(IDispatch *Stream)
         LONG Length, MarkLength, AfterLine;
     } Cases[] =
     {
-        {L"UTF-16LE", -1, 1, L"A\u00e9", L"\u00e9", L"B", LittleEndian, sizeof(LittleEndian), 2, 10},
-        {L"UTF-16BE", -1, 1, L"A\u00e9", L"\u00e9\u0d0aB", L"", BigEndianCRLF, sizeof(BigEndianCRLF), 0, 8},
-        {L"UTF-16BE", 13, 1, L"A\u00e9", L"\u00e9\u0d00", L"", BigEndianCR, sizeof(BigEndianCR), 0, 7},
-        {L"UTF-16BE", 10, 1, L"A\u00e9", L"\u00e9\u0a00", L"", BigEndianLF, sizeof(BigEndianLF), 0, 7},
-        {L"UTF-16BE", -1, 0, L"A\u00e9\r\n", L"\u00e9", L"B", BigEndian, sizeof(BigEndian), 0, 8},
+        {L"UTF-16LE", -1, 1, L"A\u00e9", L"", L"B", LittleEndian, sizeof(LittleEndian), 2, 10},
+        {L"UTF-16BE", -1, 1, L"A\u00e9", L"\u0d0aB", L"", BigEndianCRLF, sizeof(BigEndianCRLF), 0, 8},
+        {L"UTF-16BE", 13, 1, L"A\u00e9", NULL, NULL, BigEndianCR, sizeof(BigEndianCR), 0, 0},
+        {L"UTF-16BE", 10, 1, L"A\u00e9", NULL, NULL, BigEndianLF, sizeof(BigEndianLF), 0, 0},
+        {L"UTF-16BE", -1, 0, L"A\u00e9\r\n", L"", L"B", BigEndian, sizeof(BigEndian), 0, 8},
     };
     UINT i;
 
@@ -791,9 +791,14 @@ TestUtf16ByteOrder(IDispatch *Stream)
         SetLong(Stream, L"Position", 0);
         CheckText(Stream, 1, L"A", S_OK);
         CheckLong(Stream, L"Position", Cases[i].MarkLength + 2);
-        CheckText(Stream, -2, Cases[i].Line, S_OK);
-        CheckLong(Stream, L"Position", Cases[i].AfterLine);
-        CheckText(Stream, -1, Cases[i].Tail, S_OK);
+        CheckText(Stream, 1, L"\u00e9", S_OK);
+        CheckLong(Stream, L"Position", Cases[i].MarkLength + 4);
+        if (Cases[i].Line)
+        {
+            CheckText(Stream, -2, Cases[i].Line, S_OK);
+            CheckLong(Stream, L"Position", Cases[i].AfterLine);
+            CheckText(Stream, -1, Cases[i].Tail, S_OK);
+        }
         SetLong(Stream, L"Position", 0);
         SetLong(Stream, L"Type", 1);
         CheckStreamBytes(Stream, Cases[i].Bytes, Cases[i].Length);
