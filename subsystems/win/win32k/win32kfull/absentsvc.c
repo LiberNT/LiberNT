@@ -33,8 +33,12 @@ NtUserAcquireInteractiveControlBackgroundAccess(VOID)
 
 BOOL
 APIENTRY
-NtUserAddVisualIdentifier(VOID)
+NtUserAddVisualIdentifier(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; pointer, injection and manipulation input is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -105,8 +109,12 @@ NtUserCheckImeShowStatusInThread(VOID)
 
 BOOL
 APIENTRY
-NtUserCheckProcessForClipboardAccess(VOID)
+NtUserCheckProcessForClipboardAccess(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; app container capabilities and session policy is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -186,8 +194,14 @@ NtUserCreateBaseWindow(VOID)
 
 BOOL
 APIENTRY
-NtUserCreateDCompositionHwndTarget(VOID)
+NtUserCreateDCompositionHwndTarget(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; DWM and DirectComposition integration is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -311,8 +325,12 @@ NtUserDestroyActivationObject(VOID)
 
 BOOL
 APIENTRY
-NtUserDestroyDCompositionHwndTarget(VOID)
+NtUserDestroyDCompositionHwndTarget(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DWM and DirectComposition integration is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -410,8 +428,10 @@ NtUserDwmKernelStartup(VOID)
 
 BOOL
 APIENTRY
-NtUserDwmLockScreenUpdates(VOID)
+NtUserDwmLockScreenUpdates(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; DWM and DirectComposition integration is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -419,8 +439,12 @@ NtUserDwmLockScreenUpdates(VOID)
 
 BOOL
 APIENTRY
-NtUserDwmValidateWindow(VOID)
+NtUserDwmValidateWindow(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DWM and DirectComposition integration is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -518,8 +542,12 @@ NtUserForceWindowToDpiForTest(VOID)
 
 BOOL
 APIENTRY
-NtUserFrostCrashedWindow(VOID)
+NtUserFrostCrashedWindow(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; modern shell and core window integration is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -563,8 +591,12 @@ NtUserGetCPD(VOID)
 
 BOOL
 APIENTRY
-NtUserGetClipboardAccessToken(VOID)
+NtUserGetClipboardAccessToken(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; app container capabilities and session policy is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -581,8 +613,12 @@ NtUserGetCurrentDpiInfoForWindow(VOID)
 
 BOOL
 APIENTRY
-NtUserGetDCompositionHwndBitmap(VOID)
+NtUserGetDCompositionHwndBitmap(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DWM and DirectComposition integration is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -770,8 +806,12 @@ NtUserGetPhysicalDeviceRect(VOID)
 
 BOOL
 APIENTRY
-NtUserGetPointerDeviceInputSpace(VOID)
+NtUserGetPointerDeviceInputSpace(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; pointer, injection and manipulation input is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -779,8 +819,12 @@ NtUserGetPointerDeviceInputSpace(VOID)
 
 BOOL
 APIENTRY
-NtUserGetPointerDeviceOrientation(VOID)
+NtUserGetPointerDeviceOrientation(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; pointer, injection and manipulation input is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -788,8 +832,14 @@ NtUserGetPointerDeviceOrientation(VOID)
 
 BOOL
 APIENTRY
-NtUserGetPointerFrameTimes(VOID)
+NtUserGetPointerFrameTimes(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; pointer, injection and manipulation input is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -905,8 +955,10 @@ NtUserGetWOWClass(VOID)
 
 BOOL
 APIENTRY
-NtUserGetWinStationInfo(VOID)
+NtUserGetWinStationInfo(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; remote session support is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -914,8 +966,12 @@ NtUserGetWinStationInfo(VOID)
 
 BOOL
 APIENTRY
-NtUserGetWindowCompositionInfo(VOID)
+NtUserGetWindowCompositionInfo(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DWM and DirectComposition integration is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1004,8 +1060,12 @@ NtUserInitAnsiOem(VOID)
 
 BOOL
 APIENTRY
-NtUserInitializeGenericHidInjection(VOID)
+NtUserInitializeGenericHidInjection(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; pointer, injection and manipulation input is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1013,8 +1073,22 @@ NtUserInitializeGenericHidInjection(VOID)
 
 BOOL
 APIENTRY
-NtUserInitializeInputDeviceInjection(VOID)
+NtUserInitializeInputDeviceInjection(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5,
+    _In_ ULONG_PTR Argument6,
+    _In_ ULONG_PTR Argument7)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
+    UNREFERENCED_PARAMETER(Argument6);
+    UNREFERENCED_PARAMETER(Argument7);
     /* TODO: measure the shape; pointer, injection and manipulation input is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1022,8 +1096,14 @@ NtUserInitializeInputDeviceInjection(VOID)
 
 BOOL
 APIENTRY
-NtUserInjectDeviceInput(VOID)
+NtUserInjectDeviceInput(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; pointer, injection and manipulation input is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1031,8 +1111,14 @@ NtUserInjectDeviceInput(VOID)
 
 BOOL
 APIENTRY
-NtUserInjectGenericHidInput(VOID)
+NtUserInjectGenericHidInput(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; pointer, injection and manipulation input is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1049,8 +1135,12 @@ NtUserInjectGesture(VOID)
 
 BOOL
 APIENTRY
-NtUserInjectKeyboardInput(VOID)
+NtUserInjectKeyboardInput(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; pointer, injection and manipulation input is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1058,8 +1148,12 @@ NtUserInjectKeyboardInput(VOID)
 
 BOOL
 APIENTRY
-NtUserInjectMouseInput(VOID)
+NtUserInjectMouseInput(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; pointer, injection and manipulation input is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1067,8 +1161,14 @@ NtUserInjectMouseInput(VOID)
 
 BOOL
 APIENTRY
-NtUserInjectPointerInput(VOID)
+NtUserInjectPointerInput(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; pointer, injection and manipulation input is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1174,8 +1274,12 @@ NtUserMNDragOver(VOID)
 
 BOOL
 APIENTRY
-NtUserMagControl(VOID)
+NtUserMagControl(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; the magnifier is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1183,8 +1287,16 @@ NtUserMagControl(VOID)
 
 BOOL
 APIENTRY
-NtUserMagGetContextInformation(VOID)
+NtUserMagGetContextInformation(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; the magnifier is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1192,8 +1304,16 @@ NtUserMagGetContextInformation(VOID)
 
 BOOL
 APIENTRY
-NtUserMagSetContextInformation(VOID)
+NtUserMagSetContextInformation(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; the magnifier is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1210,8 +1330,18 @@ NtUserMapDesktopObject(VOID)
 
 BOOL
 APIENTRY
-NtUserMapPointsByVisualIdentifier(VOID)
+NtUserMapPointsByVisualIdentifier(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
     /* TODO: measure the shape; pointer, injection and manipulation input is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1246,8 +1376,12 @@ NtUserNlsKbdSendIMENotification(VOID)
 
 BOOL
 APIENTRY
-NtUserNotifyOverlayWindow(VOID)
+NtUserNotifyOverlayWindow(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DWM and DirectComposition integration is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1264,8 +1398,14 @@ NtUserNotifyProcessCreate(VOID)
 
 BOOL
 APIENTRY
-NtUserPaintMonitor(VOID)
+NtUserPaintMonitor(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; display rotation, per-window DPI and cursor policy is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1363,8 +1503,12 @@ NtUserReassociateQueueEventCompletionPacket(VOID)
 
 BOOL
 APIENTRY
-NtUserRegisterBSDRWindow(VOID)
+NtUserRegisterBSDRWindow(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; modern shell and core window integration is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1399,8 +1543,12 @@ NtUserRegisterEdgy(VOID)
 
 BOOL
 APIENTRY
-NtUserRegisterErrorReportingDialog(VOID)
+NtUserRegisterErrorReportingDialog(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape and the Windows 11 contract */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1435,8 +1583,10 @@ NtUserRegisterManipulationThread(VOID)
 
 BOOL
 APIENTRY
-NtUserRegisterSessionPort(VOID)
+NtUserRegisterSessionPort(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; remote session support is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1624,8 +1774,10 @@ NtUserRemoteThinwireStats(VOID)
 
 BOOL
 APIENTRY
-NtUserRemoveInjectionDevice(VOID)
+NtUserRemoveInjectionDevice(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; pointer, injection and manipulation input is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1633,8 +1785,10 @@ NtUserRemoveInjectionDevice(VOID)
 
 BOOL
 APIENTRY
-NtUserRemoveVisualIdentifier(VOID)
+NtUserRemoveVisualIdentifier(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; pointer, injection and manipulation input is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1651,8 +1805,10 @@ NtUserReportInertia(VOID)
 
 BOOL
 APIENTRY
-NtUserResolveDesktopForWOW(VOID)
+NtUserResolveDesktopForWOW(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape and the Windows 11 contract */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1813,8 +1969,10 @@ NtUserSetCursorIconDataEx(VOID)
 
 BOOL
 APIENTRY
-NtUserSetDesktopColorTransform(VOID)
+NtUserSetDesktopColorTransform(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; DWM and DirectComposition integration is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1849,8 +2007,14 @@ NtUserSetDpiForWindow(VOID)
 
 BOOL
 APIENTRY
-NtUserSetFeatureReportResponse(VOID)
+NtUserSetFeatureReportResponse(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; pointer, injection and manipulation input is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1858,8 +2022,12 @@ NtUserSetFeatureReportResponse(VOID)
 
 BOOL
 APIENTRY
-NtUserSetForegroundRedirectionForActivationObject(VOID)
+NtUserSetForegroundRedirectionForActivationObject(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DWM and DirectComposition integration is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1876,8 +2044,14 @@ NtUserSetForegroundWindowForApplication(VOID)
 
 BOOL
 APIENTRY
-NtUserSetFullscreenMagnifierOffsetsDWMUpdated(VOID)
+NtUserSetFullscreenMagnifierOffsetsDWMUpdated(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; DWM and DirectComposition integration is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1939,8 +2113,10 @@ NtUserSetInteractiveCtrlRotationAngle(VOID)
 
 BOOL
 APIENTRY
-NtUserSetMagnificationDesktopMagnifierOffsetsDWMUpdated(VOID)
+NtUserSetMagnificationDesktopMagnifierOffsetsDWMUpdated(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; DWM and DirectComposition integration is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -1957,8 +2133,12 @@ NtUserSetManipulationInputTarget(VOID)
 
 BOOL
 APIENTRY
-NtUserSetMirrorRendering(VOID)
+NtUserSetMirrorRendering(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DWM and DirectComposition integration is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -2065,8 +2245,12 @@ NtUserSetTargetForResourceBrokering(VOID)
 
 BOOL
 APIENTRY
-NtUserSetThreadInputBlocked(VOID)
+NtUserSetThreadInputBlocked(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; app container capabilities and session policy is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -2128,8 +2312,22 @@ NtUserSetWindowCompositionAttribute(VOID)
 
 BOOL
 APIENTRY
-NtUserSetWindowCompositionTransition(VOID)
+NtUserSetWindowCompositionTransition(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5,
+    _In_ ULONG_PTR Argument6,
+    _In_ ULONG_PTR Argument7)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
+    UNREFERENCED_PARAMETER(Argument6);
+    UNREFERENCED_PARAMETER(Argument7);
     /* TODO: measure the shape; DWM and DirectComposition integration is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -2308,8 +2506,18 @@ NtUserUnregisterUserApiHook(VOID)
 
 BOOL
 APIENTRY
-NtUserUpdateDefaultDesktopThumbnail(VOID)
+NtUserUpdateDefaultDesktopThumbnail(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
     /* TODO: measure the shape; DWM and DirectComposition integration is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
@@ -2335,8 +2543,12 @@ NtUserUpdatePerUserImmEnabling(VOID)
 
 BOOL
 APIENTRY
-NtUserUpdateWindowInputSinkHints(VOID)
+NtUserUpdateWindowInputSinkHints(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DWM and DirectComposition integration is not written */
     W32kSetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;

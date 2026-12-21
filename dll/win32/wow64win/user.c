@@ -6811,7 +6811,7 @@ NTSTATUS WINAPI wow64_NtUserAcquireInteractiveControlBackgroundAccess( UINT *arg
 
 NTSTATUS WINAPI wow64_NtUserAddVisualIdentifier( UINT *args )
 {
-    return NtUserAddVisualIdentifier();
+    return NtUserAddVisualIdentifier( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserAutoPromoteMouseInPointer( UINT *args )
@@ -6851,7 +6851,7 @@ NTSTATUS WINAPI wow64_NtUserCheckImeShowStatusInThread( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserCheckProcessForClipboardAccess( UINT *args )
 {
-    return NtUserCheckProcessForClipboardAccess();
+    return NtUserCheckProcessForClipboardAccess( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserCitSetInfo( UINT *args )
@@ -6896,7 +6896,7 @@ NTSTATUS WINAPI wow64_NtUserCreateBaseWindow( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserCreateDCompositionHwndTarget( UINT *args )
 {
-    return NtUserCreateDCompositionHwndTarget();
+    return NtUserCreateDCompositionHwndTarget( args[0], args[1], args[2] );
 }
 
 NTSTATUS WINAPI wow64_NtUserCreateLocalMemHandle( UINT *args )
@@ -6966,7 +6966,7 @@ NTSTATUS WINAPI wow64_NtUserDestroyActivationObject( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserDestroyDCompositionHwndTarget( UINT *args )
 {
-    return NtUserDestroyDCompositionHwndTarget();
+    return NtUserDestroyDCompositionHwndTarget( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserDestroyPalmRejectionDelayZone( UINT *args )
@@ -7021,12 +7021,12 @@ NTSTATUS WINAPI wow64_NtUserDwmKernelStartup( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserDwmLockScreenUpdates( UINT *args )
 {
-    return NtUserDwmLockScreenUpdates();
+    return NtUserDwmLockScreenUpdates( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtUserDwmValidateWindow( UINT *args )
 {
-    return NtUserDwmValidateWindow();
+    return NtUserDwmValidateWindow( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserDwmWindowNotificationsEnabled( UINT *args )
@@ -7081,7 +7081,7 @@ NTSTATUS WINAPI wow64_NtUserForceWindowToDpiForTest( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserFrostCrashedWindow( UINT *args )
 {
-    return NtUserFrostCrashedWindow();
+    return NtUserFrostCrashedWindow( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserFunctionalizeDisplayConfig( UINT *args )
@@ -7106,7 +7106,7 @@ NTSTATUS WINAPI wow64_NtUserGetCPD( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserGetClipboardAccessToken( UINT *args )
 {
-    return NtUserGetClipboardAccessToken();
+    return NtUserGetClipboardAccessToken( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserGetCurrentDpiInfoForWindow( UINT *args )
@@ -7116,7 +7116,7 @@ NTSTATUS WINAPI wow64_NtUserGetCurrentDpiInfoForWindow( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserGetDCompositionHwndBitmap( UINT *args )
 {
-    return NtUserGetDCompositionHwndBitmap();
+    return NtUserGetDCompositionHwndBitmap( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserGetDManipHookInitFunction( UINT *args )
@@ -7221,17 +7221,17 @@ NTSTATUS WINAPI wow64_NtUserGetPhysicalDeviceRect( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserGetPointerDeviceInputSpace( UINT *args )
 {
-    return NtUserGetPointerDeviceInputSpace();
+    return NtUserGetPointerDeviceInputSpace( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserGetPointerDeviceOrientation( UINT *args )
 {
-    return NtUserGetPointerDeviceOrientation();
+    return NtUserGetPointerDeviceOrientation( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserGetPointerFrameTimes( UINT *args )
 {
-    return NtUserGetPointerFrameTimes();
+    return NtUserGetPointerFrameTimes( args[0], args[1], args[2] );
 }
 
 NTSTATUS WINAPI wow64_NtUserGetPointerIdForPromotion( UINT *args )
@@ -7296,7 +7296,7 @@ NTSTATUS WINAPI wow64_NtUserGetWOWClass( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserGetWinStationInfo( UINT *args )
 {
-    return NtUserGetWinStationInfo();
+    return NtUserGetWinStationInfo( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtUserGetWindowCompositionAttribute( UINT *args )
@@ -7306,7 +7306,7 @@ NTSTATUS WINAPI wow64_NtUserGetWindowCompositionAttribute( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserGetWindowCompositionInfo( UINT *args )
 {
-    return NtUserGetWindowCompositionInfo();
+    return NtUserGetWindowCompositionInfo( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserGetWindowTrackInfoAsync( UINT *args )
@@ -7356,22 +7356,22 @@ NTSTATUS WINAPI wow64_NtUserInitAnsiOem( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserInitializeGenericHidInjection( UINT *args )
 {
-    return NtUserInitializeGenericHidInjection();
+    return NtUserInitializeGenericHidInjection( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserInitializeInputDeviceInjection( UINT *args )
 {
-    return NtUserInitializeInputDeviceInjection();
+    return NtUserInitializeInputDeviceInjection( args[0], args[1], args[2], args[3], args[4], args[5], args[6] );
 }
 
 NTSTATUS WINAPI wow64_NtUserInjectDeviceInput( UINT *args )
 {
-    return NtUserInjectDeviceInput();
+    return NtUserInjectDeviceInput( args[0], args[1], args[2] );
 }
 
 NTSTATUS WINAPI wow64_NtUserInjectGenericHidInput( UINT *args )
 {
-    return NtUserInjectGenericHidInput();
+    return NtUserInjectGenericHidInput( args[0], args[1], args[2] );
 }
 
 NTSTATUS WINAPI wow64_NtUserInjectGesture( UINT *args )
@@ -7381,17 +7381,17 @@ NTSTATUS WINAPI wow64_NtUserInjectGesture( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserInjectKeyboardInput( UINT *args )
 {
-    return NtUserInjectKeyboardInput();
+    return NtUserInjectKeyboardInput( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserInjectMouseInput( UINT *args )
 {
-    return NtUserInjectMouseInput();
+    return NtUserInjectMouseInput( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserInjectPointerInput( UINT *args )
 {
-    return NtUserInjectPointerInput();
+    return NtUserInjectPointerInput( args[0], args[1], args[2] );
 }
 
 NTSTATUS WINAPI wow64_NtUserInjectTouchpadAction( UINT *args )
@@ -7451,17 +7451,17 @@ NTSTATUS WINAPI wow64_NtUserMNDragOver( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserMagControl( UINT *args )
 {
-    return NtUserMagControl();
+    return NtUserMagControl( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserMagGetContextInformation( UINT *args )
 {
-    return NtUserMagGetContextInformation();
+    return NtUserMagGetContextInformation( args[0], args[1], args[2], args[3] );
 }
 
 NTSTATUS WINAPI wow64_NtUserMagSetContextInformation( UINT *args )
 {
-    return NtUserMagSetContextInformation();
+    return NtUserMagSetContextInformation( args[0], args[1], args[2], args[3] );
 }
 
 NTSTATUS WINAPI wow64_NtUserMapDesktopObject( UINT *args )
@@ -7471,7 +7471,7 @@ NTSTATUS WINAPI wow64_NtUserMapDesktopObject( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserMapPointsByVisualIdentifier( UINT *args )
 {
-    return NtUserMapPointsByVisualIdentifier();
+    return NtUserMapPointsByVisualIdentifier( args[0], args[1], args[2], args[3], args[4] );
 }
 
 NTSTATUS WINAPI wow64_NtUserMinInitialize( UINT *args )
@@ -7491,7 +7491,7 @@ NTSTATUS WINAPI wow64_NtUserNlsKbdSendIMENotification( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserNotifyOverlayWindow( UINT *args )
 {
-    return NtUserNotifyOverlayWindow();
+    return NtUserNotifyOverlayWindow( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserNotifyProcessCreate( UINT *args )
@@ -7501,7 +7501,7 @@ NTSTATUS WINAPI wow64_NtUserNotifyProcessCreate( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserPaintMonitor( UINT *args )
 {
-    return NtUserPaintMonitor();
+    return NtUserPaintMonitor( args[0], args[1], args[2] );
 }
 
 NTSTATUS WINAPI wow64_NtUserPostKeyboardInputMessage( UINT *args )
@@ -7556,7 +7556,7 @@ NTSTATUS WINAPI wow64_NtUserReassociateQueueEventCompletionPacket( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserRegisterBSDRWindow( UINT *args )
 {
-    return NtUserRegisterBSDRWindow();
+    return NtUserRegisterBSDRWindow( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserRegisterCoreMessagingEndPoint( UINT *args )
@@ -7576,7 +7576,7 @@ NTSTATUS WINAPI wow64_NtUserRegisterEdgy( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserRegisterErrorReportingDialog( UINT *args )
 {
-    return NtUserRegisterErrorReportingDialog();
+    return NtUserRegisterErrorReportingDialog( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserRegisterForCustomDockTargets( UINT *args )
@@ -7596,7 +7596,7 @@ NTSTATUS WINAPI wow64_NtUserRegisterManipulationThread( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserRegisterSessionPort( UINT *args )
 {
-    return NtUserRegisterSessionPort();
+    return NtUserRegisterSessionPort( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtUserRegisterSiblingFrostWindow( UINT *args )
@@ -7701,12 +7701,12 @@ NTSTATUS WINAPI wow64_NtUserRemoteThinwireStats( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserRemoveInjectionDevice( UINT *args )
 {
-    return NtUserRemoveInjectionDevice();
+    return NtUserRemoveInjectionDevice( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtUserRemoveVisualIdentifier( UINT *args )
 {
-    return NtUserRemoveVisualIdentifier();
+    return NtUserRemoveVisualIdentifier( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtUserReportInertia( UINT *args )
@@ -7716,7 +7716,7 @@ NTSTATUS WINAPI wow64_NtUserReportInertia( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserResolveDesktopForWOW( UINT *args )
 {
-    return NtUserResolveDesktopForWOW();
+    return NtUserResolveDesktopForWOW( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtUserSBGetParms( UINT *args )
@@ -7806,7 +7806,7 @@ NTSTATUS WINAPI wow64_NtUserSetCursorIconDataEx( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserSetDesktopColorTransform( UINT *args )
 {
-    return NtUserSetDesktopColorTransform();
+    return NtUserSetDesktopColorTransform( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtUserSetDesktopVisualInputSink( UINT *args )
@@ -7826,12 +7826,12 @@ NTSTATUS WINAPI wow64_NtUserSetDpiForWindow( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserSetFeatureReportResponse( UINT *args )
 {
-    return NtUserSetFeatureReportResponse();
+    return NtUserSetFeatureReportResponse( args[0], args[1], args[2] );
 }
 
 NTSTATUS WINAPI wow64_NtUserSetForegroundRedirectionForActivationObject( UINT *args )
 {
-    return NtUserSetForegroundRedirectionForActivationObject();
+    return NtUserSetForegroundRedirectionForActivationObject( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserSetForegroundWindowForApplication( UINT *args )
@@ -7841,7 +7841,7 @@ NTSTATUS WINAPI wow64_NtUserSetForegroundWindowForApplication( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserSetFullscreenMagnifierOffsetsDWMUpdated( UINT *args )
 {
-    return NtUserSetFullscreenMagnifierOffsetsDWMUpdated();
+    return NtUserSetFullscreenMagnifierOffsetsDWMUpdated( args[0], args[1], args[2] );
 }
 
 NTSTATUS WINAPI wow64_NtUserSetImeInfoEx( UINT *args )
@@ -7876,7 +7876,7 @@ NTSTATUS WINAPI wow64_NtUserSetInteractiveCtrlRotationAngle( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserSetMagnificationDesktopMagnifierOffsetsDWMUpdated( UINT *args )
 {
-    return NtUserSetMagnificationDesktopMagnifierOffsetsDWMUpdated();
+    return NtUserSetMagnificationDesktopMagnifierOffsetsDWMUpdated( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtUserSetManipulationInputTarget( UINT *args )
@@ -7886,7 +7886,7 @@ NTSTATUS WINAPI wow64_NtUserSetManipulationInputTarget( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserSetMirrorRendering( UINT *args )
 {
-    return NtUserSetMirrorRendering();
+    return NtUserSetMirrorRendering( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserSetModernAppWindow( UINT *args )
@@ -7946,7 +7946,7 @@ NTSTATUS WINAPI wow64_NtUserSetTargetForResourceBrokering( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserSetThreadInputBlocked( UINT *args )
 {
-    return NtUserSetThreadInputBlocked();
+    return NtUserSetThreadInputBlocked( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserSetThreadLayoutHandles( UINT *args )
@@ -7981,7 +7981,7 @@ NTSTATUS WINAPI wow64_NtUserSetWindowCompositionAttribute( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserSetWindowCompositionTransition( UINT *args )
 {
-    return NtUserSetWindowCompositionTransition();
+    return NtUserSetWindowCompositionTransition( args[0], args[1], args[2], args[3], args[4], args[5], args[6] );
 }
 
 NTSTATUS WINAPI wow64_NtUserSetWindowMessageCapability( UINT *args )
@@ -8081,7 +8081,7 @@ NTSTATUS WINAPI wow64_NtUserUnregisterUserApiHook( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserUpdateDefaultDesktopThumbnail( UINT *args )
 {
-    return NtUserUpdateDefaultDesktopThumbnail();
+    return NtUserUpdateDefaultDesktopThumbnail( args[0], args[1], args[2], args[3], args[4] );
 }
 
 NTSTATUS WINAPI wow64_NtUserUpdateInstance( UINT *args )
@@ -8096,7 +8096,7 @@ NTSTATUS WINAPI wow64_NtUserUpdatePerUserImmEnabling( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserUpdateWindowInputSinkHints( UINT *args )
 {
-    return NtUserUpdateWindowInputSinkHints();
+    return NtUserUpdateWindowInputSinkHints( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtUserUpdateWindowTrackingInfo( UINT *args )
@@ -8616,7 +8616,7 @@ NTSTATUS WINAPI wow64_NtHWCursorUpdatePointer( UINT *args )
 
 NTSTATUS WINAPI wow64_NtInputSpaceRegionFromPoint( UINT *args )
 {
-    return NtInputSpaceRegionFromPoint();
+    return NtInputSpaceRegionFromPoint( args[0], args[1], args[2], args[3], args[4] );
 }
 
 NTSTATUS WINAPI wow64_NtIsOneCoreTransformMode( UINT *args )
@@ -8781,7 +8781,7 @@ NTSTATUS WINAPI wow64_NtMITUpdateInputGlobals( UINT *args )
 
 NTSTATUS WINAPI wow64_NtMapVisualRelativePoints( UINT *args )
 {
-    return NtMapVisualRelativePoints();
+    return NtMapVisualRelativePoints( args[0], args[1], args[2], args[3], args[4], args[5], args[6] );
 }
 
 NTSTATUS WINAPI wow64_NtMinGetInputTransform( UINT *args )
@@ -8961,7 +8961,7 @@ NTSTATUS WINAPI wow64_NtQueryCompositionSurfaceStatistics( UINT *args )
 
 NTSTATUS WINAPI wow64_NtRIMAddInputObserver( UINT *args )
 {
-    return NtRIMAddInputObserver();
+    return NtRIMAddInputObserver( args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7] );
 }
 
 NTSTATUS WINAPI wow64_NtRIMAreSiblingDevices( UINT *args )
@@ -8981,27 +8981,27 @@ NTSTATUS WINAPI wow64_NtRIMEnableMonitorMappingForDevice( UINT *args )
 
 NTSTATUS WINAPI wow64_NtRIMFreeInputBuffer( UINT *args )
 {
-    return NtRIMFreeInputBuffer();
+    return NtRIMFreeInputBuffer( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtRIMGetDevicePreparsedData( UINT *args )
 {
-    return NtRIMGetDevicePreparsedData();
+    return NtRIMGetDevicePreparsedData( args[0], args[1], args[2], args[3] );
 }
 
 NTSTATUS WINAPI wow64_NtRIMGetDevicePreparsedDataLockfree( UINT *args )
 {
-    return NtRIMGetDevicePreparsedDataLockfree();
+    return NtRIMGetDevicePreparsedDataLockfree( args[0], args[1], args[2] );
 }
 
 NTSTATUS WINAPI wow64_NtRIMGetDeviceProperties( UINT *args )
 {
-    return NtRIMGetDeviceProperties();
+    return NtRIMGetDeviceProperties( args[0], args[1], args[2] );
 }
 
 NTSTATUS WINAPI wow64_NtRIMGetDevicePropertiesLockfree( UINT *args )
 {
-    return NtRIMGetDevicePropertiesLockfree();
+    return NtRIMGetDevicePropertiesLockfree( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtRIMGetPhysicalDeviceRect( UINT *args )
@@ -9016,17 +9016,17 @@ NTSTATUS WINAPI wow64_NtRIMGetSourceProcessId( UINT *args )
 
 NTSTATUS WINAPI wow64_NtRIMObserveNextInput( UINT *args )
 {
-    return NtRIMObserveNextInput();
+    return NtRIMObserveNextInput( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtRIMOnAsyncPnpWorkNotification( UINT *args )
 {
-    return NtRIMOnAsyncPnpWorkNotification();
+    return NtRIMOnAsyncPnpWorkNotification( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtRIMOnPnpNotification( UINT *args )
 {
-    return NtRIMOnPnpNotification();
+    return NtRIMOnPnpNotification( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtRIMOnTimerNotification( UINT *args )
@@ -9036,22 +9036,22 @@ NTSTATUS WINAPI wow64_NtRIMOnTimerNotification( UINT *args )
 
 NTSTATUS WINAPI wow64_NtRIMQueryDevicePath( UINT *args )
 {
-    return NtRIMQueryDevicePath();
+    return NtRIMQueryDevicePath( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtRIMReadInput( UINT *args )
 {
-    return NtRIMReadInput();
+    return NtRIMReadInput( args[0], args[1], args[2], args[3], args[4], args[5], args[6] );
 }
 
 NTSTATUS WINAPI wow64_NtRIMRegisterForInputEx( UINT *args )
 {
-    return NtRIMRegisterForInputEx();
+    return NtRIMRegisterForInputEx( args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9] );
 }
 
 NTSTATUS WINAPI wow64_NtRIMRemoveInputObserver( UINT *args )
 {
-    return NtRIMRemoveInputObserver();
+    return NtRIMRemoveInputObserver( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtRIMSetDeadzoneRotation( UINT *args )
@@ -9061,7 +9061,7 @@ NTSTATUS WINAPI wow64_NtRIMSetDeadzoneRotation( UINT *args )
 
 NTSTATUS WINAPI wow64_NtRIMSetExtendedDeviceProperty( UINT *args )
 {
-    return NtRIMSetExtendedDeviceProperty();
+    return NtRIMSetExtendedDeviceProperty( args[0], args[1], args[2] );
 }
 
 NTSTATUS WINAPI wow64_NtRIMSetTestModeStatus( UINT *args )
@@ -9071,12 +9071,12 @@ NTSTATUS WINAPI wow64_NtRIMSetTestModeStatus( UINT *args )
 
 NTSTATUS WINAPI wow64_NtRIMUnregisterForInput( UINT *args )
 {
-    return NtRIMUnregisterForInput();
+    return NtRIMUnregisterForInput( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtRIMUpdateInputObserverRegistration( UINT *args )
 {
-    return NtRIMUpdateInputObserverRegistration();
+    return NtRIMUpdateInputObserverRegistration( args[0], args[1], args[2], args[3] );
 }
 
 NTSTATUS WINAPI wow64_NtSetCompositionSurfaceAnalogExclusive( UINT *args )
@@ -9111,7 +9111,7 @@ NTSTATUS WINAPI wow64_NtSetCursorInputSpace( UINT *args )
 
 NTSTATUS WINAPI wow64_NtSetPointerDeviceInputSpace( UINT *args )
 {
-    return NtSetPointerDeviceInputSpace();
+    return NtSetPointerDeviceInputSpace( args[0], args[1], args[2] );
 }
 
 NTSTATUS WINAPI wow64_NtSetShellCursorState( UINT *args )

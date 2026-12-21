@@ -775,8 +775,18 @@ NtHWCursorUpdatePointer(VOID)
 
 NTSTATUS
 APIENTRY
-NtInputSpaceRegionFromPoint(VOID)
+NtInputSpaceRegionFromPoint(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
     /* TODO: measure the shape; composition input sinks and input spaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -1039,8 +1049,22 @@ NtMITUpdateInputGlobals(VOID)
 
 NTSTATUS
 APIENTRY
-NtMapVisualRelativePoints(VOID)
+NtMapVisualRelativePoints(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5,
+    _In_ ULONG_PTR Argument6,
+    _In_ ULONG_PTR Argument7)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
+    UNREFERENCED_PARAMETER(Argument6);
+    UNREFERENCED_PARAMETER(Argument7);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -1327,8 +1351,24 @@ NtQueryCompositionSurfaceStatistics(VOID)
 
 NTSTATUS
 APIENTRY
-NtRIMAddInputObserver(VOID)
+NtRIMAddInputObserver(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5,
+    _In_ ULONG_PTR Argument6,
+    _In_ ULONG_PTR Argument7,
+    _In_ ULONG_PTR Argument8)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
+    UNREFERENCED_PARAMETER(Argument6);
+    UNREFERENCED_PARAMETER(Argument7);
+    UNREFERENCED_PARAMETER(Argument8);
     /* TODO: measure the shape; the raw input manager interface is not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -1359,40 +1399,68 @@ NtRIMEnableMonitorMappingForDevice(VOID)
 
 NTSTATUS
 APIENTRY
-NtRIMFreeInputBuffer(VOID)
+NtRIMFreeInputBuffer(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; the raw input manager interface is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtRIMGetDevicePreparsedData(VOID)
+NtRIMGetDevicePreparsedData(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; the raw input manager interface is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtRIMGetDevicePreparsedDataLockfree(VOID)
+NtRIMGetDevicePreparsedDataLockfree(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; the raw input manager interface is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtRIMGetDeviceProperties(VOID)
+NtRIMGetDeviceProperties(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; the raw input manager interface is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtRIMGetDevicePropertiesLockfree(VOID)
+NtRIMGetDevicePropertiesLockfree(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; the raw input manager interface is not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -1415,24 +1483,30 @@ NtRIMGetSourceProcessId(VOID)
 
 NTSTATUS
 APIENTRY
-NtRIMObserveNextInput(VOID)
+NtRIMObserveNextInput(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the raw input manager interface is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtRIMOnAsyncPnpWorkNotification(VOID)
+NtRIMOnAsyncPnpWorkNotification(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the raw input manager interface is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtRIMOnPnpNotification(VOID)
+NtRIMOnPnpNotification(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the raw input manager interface is not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -1447,32 +1521,72 @@ NtRIMOnTimerNotification(VOID)
 
 NTSTATUS
 APIENTRY
-NtRIMQueryDevicePath(VOID)
+NtRIMQueryDevicePath(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; the raw input manager interface is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtRIMReadInput(VOID)
+NtRIMReadInput(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5,
+    _In_ ULONG_PTR Argument6,
+    _In_ ULONG_PTR Argument7)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
+    UNREFERENCED_PARAMETER(Argument6);
+    UNREFERENCED_PARAMETER(Argument7);
     /* TODO: measure the shape; the raw input manager interface is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtRIMRegisterForInputEx(VOID)
+NtRIMRegisterForInputEx(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5,
+    _In_ ULONG_PTR Argument6,
+    _In_ ULONG_PTR Argument7,
+    _In_ ULONG_PTR Argument8,
+    _In_ ULONG_PTR Argument9,
+    _In_ ULONG_PTR Argument10)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
+    UNREFERENCED_PARAMETER(Argument6);
+    UNREFERENCED_PARAMETER(Argument7);
+    UNREFERENCED_PARAMETER(Argument8);
+    UNREFERENCED_PARAMETER(Argument9);
+    UNREFERENCED_PARAMETER(Argument10);
     /* TODO: measure the shape; the raw input manager interface is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtRIMRemoveInputObserver(VOID)
+NtRIMRemoveInputObserver(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the raw input manager interface is not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -1487,8 +1601,14 @@ NtRIMSetDeadzoneRotation(VOID)
 
 NTSTATUS
 APIENTRY
-NtRIMSetExtendedDeviceProperty(VOID)
+NtRIMSetExtendedDeviceProperty(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; the raw input manager interface is not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -1503,16 +1623,26 @@ NtRIMSetTestModeStatus(VOID)
 
 NTSTATUS
 APIENTRY
-NtRIMUnregisterForInput(VOID)
+NtRIMUnregisterForInput(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the raw input manager interface is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtRIMUpdateInputObserverRegistration(VOID)
+NtRIMUpdateInputObserverRegistration(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; the raw input manager interface is not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -1567,8 +1697,14 @@ NtSetCursorInputSpace(VOID)
 
 NTSTATUS
 APIENTRY
-NtSetPointerDeviceInputSpace(VOID)
+NtSetPointerDeviceInputSpace(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; composition input sinks and input spaces are not written */
     return STATUS_NOT_SUPPORTED;
 }

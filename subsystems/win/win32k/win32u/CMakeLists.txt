@@ -11,6 +11,9 @@ foreach(W32KSVC_LINE IN LISTS W32KSVC_LINES)
     string(STRIP "${W32U_PARAMS}" W32U_PARAMS)
     string(APPEND W32U_SPEC "@ stdcall Nt${CMAKE_MATCH_1}(${W32U_PARAMS})\n")
 endforeach()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/win32u_local.spec)
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/win32u_local.spec W32U_LOCAL_SPEC)
+string(APPEND W32U_SPEC "${W32U_LOCAL_SPEC}")
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/win32u.spec.new "${W32U_SPEC}")
 configure_file(${CMAKE_CURRENT_BINARY_DIR}/win32u.spec.new ${CMAKE_CURRENT_BINARY_DIR}/win32u.spec COPYONLY)
 file(RELATIVE_PATH W32U_SPEC_PATH ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/win32u.spec)
@@ -22,6 +25,7 @@ add_asm_files(win32u_asm sys-stubs.S)
 
 add_library(win32u MODULE
     ${win32u_asm}
+    win32u.c
     ${CMAKE_CURRENT_BINARY_DIR}/win32u.def)
 
 set_target_properties(win32u PROPERTIES LINKER_LANGUAGE "C")

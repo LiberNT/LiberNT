@@ -135,6 +135,25 @@ IsImmersiveProcess(
            (Information[0] == 1 || Information[0] == 2);
 }
 
+static
+BOOL
+User32BandAllowed(
+    _In_ DWORD Band)
+{
+    if (Band > ZBID_MAX || Band == ZBID_IMMERSIVE_RESTRICTED)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    /* FIXME: the window manager is not given the band; the bands above the desktop, which need UIAccess or the immersive broker, are refused here */
+    if (Band > ZBID_DESKTOP)
+    {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    return TRUE;
+}
+
 HWND
 WINAPI
 CreateWindowInBand(
@@ -152,18 +171,49 @@ CreateWindowInBand(
     _In_opt_ LPVOID Parameter,
     _In_ DWORD Band)
 {
-    if (Band > ZBID_MAX || Band == ZBID_IMMERSIVE_RESTRICTED)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
+    if (!User32BandAllowed(Band))
         return NULL;
-    }
-    /* FIXME: the window manager is not given the band; the bands above the desktop, which need UIAccess or the immersive broker, are refused here */
-    if (Band > ZBID_DESKTOP)
-    {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return NULL;
-    }
     return CreateWindowExW(ExStyle, ClassName, WindowName, Style, X, Y, Width, Height, Parent, Menu, Instance, Parameter);
+}
+
+HWND
+WINAPI
+CreateWindowInBandEx(
+    _In_ DWORD ExStyle,
+    _In_opt_ LPCWSTR ClassName,
+    _In_opt_ LPCWSTR WindowName,
+    _In_ DWORD Style,
+    _In_ INT X,
+    _In_ INT Y,
+    _In_ INT Width,
+    _In_ INT Height,
+    _In_opt_ HWND Parent,
+    _In_opt_ HMENU Menu,
+    _In_opt_ HINSTANCE Instance,
+    _In_opt_ LPVOID Parameter,
+    _In_ DWORD Band,
+    _In_ DWORD TypeFlags)
+{
+    /* TODO: the window type flags the last argument carries */
+    UNREFERENCED_PARAMETER(TypeFlags);
+    return CreateWindowInBand(ExStyle, ClassName, WindowName, Style, X, Y, Width, Height, Parent, Menu, Instance,
+                              Parameter, Band);
+}
+
+HDWP
+WINAPI
+DeferWindowPosAndBand(
+    _In_ HDWP DeferHandle,
+    _In_ HWND Window,
+    _In_opt_ HWND InsertAfter,
+    _In_ INT X,
+    _In_ INT Y,
+    _In_ INT Width,
+    _In_ INT Height,
+    _In_ UINT Flags,
+    _In_ DWORD Band)
+{
+    return NtUserDeferWindowPosAndBand(DeferHandle, Window, InsertAfter, X, Y, Width, Height, Flags, Band, 0);
 }
 
 BOOL
@@ -173,3 +223,69 @@ IsThreadDesktopComposited(VOID)
     /* TODO: the composition state of the thread's desktop once the window manager tracks a compositor */
     return FALSE;
 }
+
+HWND
+WINAPI
+GetSendMessageReceiver(
+    _In_ DWORD ThreadId)
+{
+    return NtUserGetSendMessageReceiver(ThreadId);
+}
+
+BOOL
+WINAPI
+GetWinStationInfo(
+    _In_ ULONG_PTR Information)
+{
+    return NtUserGetWinStationInfo(Information);
+}
+
+BOOL
+WINAPI
+NotifyOverlayWindow(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
+{
+    return NtUserNotifyOverlayWindow(Argument1, Argument2);
+}
+
+BOOL
+WINAPI
+RegisterGhostWindow(
+    _In_ HWND GhostWindow,
+    _In_ HWND HungWindow)
+{
+    return NtUserRegisterGhostWindow(GhostWindow, HungWindow);
+}
+
+BOOL
+WINAPI
+DwmLockScreenUpdates(
+    _In_ ULONG_PTR Lock)
+{
+    return NtUserDwmLockScreenUpdates(Lock);
+}
+
+INT
+WINAPI
+SetWindowRgnEx(
+    _In_ HWND Window,
+    _In_opt_ HRGN Region,
+    _In_ BOOL Redraw)
+{
+    return NtUserSetWindowRgnEx(Window, Region, Redraw);
+}
+
+DWORD
+WINAPI
+CreateSystemThreads(
+    _In_opt_ PVOID Parameter)
+{
+    /* TODO: what the thread parameter selects */
+    UNREFERENCED_PARAMETER(Parameter);
+    return NtUserCreateSystemThreads();
+}
+
+/* FIXME: zero-filled; the window manager does not publish its shared information or the client message thunks here */
+DECLSPEC_ALIGN(16) UCHAR User32SharedInfo[576];
+ULONG_PTR User32ScSendMessage[73];
