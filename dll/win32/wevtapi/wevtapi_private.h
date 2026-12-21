@@ -10,12 +10,12 @@
 #include "eventquery.h"
 #include "eventrender.h"
 
+#define EVENT_LOG_KEY L"SYSTEM\\CurrentControlSet\\Services\\EventLog"
+
+typedef struct _CHANNEL_SETTINGS CHANNEL_SETTINGS, *PCHANNEL_SETTINGS;
+
 struct channel_config
 {
-    DWORD isolation;
-    DWORD max_size;
-    DWORD retention;
-    DWORD autobackup;
     WCHAR file[1];
 };
 
@@ -41,6 +41,7 @@ struct channel_handle
     EVT_HANDLE handle;
     struct channel_path *paths;
     struct channel_config *config;
+    PCHANNEL_SETTINGS settings;
     HANDLE log;
     PEVENT_QUERY query;
     EVENTLOGRECORD *record;
@@ -64,6 +65,8 @@ DWORD collect_channels( struct channel_path **paths );
 void free_channel_paths( struct channel_path *paths );
 BOOL next_channel_path( EVT_HANDLE handle, enum channel_kind kind, DWORD size, WCHAR *buffer, DWORD *used );
 WCHAR *CopyText( const WCHAR *text );
+DWORD ReadChannelSettings( HKEY key, const WCHAR *name, struct channel_handle *channel );
+void FreeChannelSettings( PCHANNEL_SETTINGS settings );
 DWORD load_message( const WCHAR *files, LANGID language, DWORD id, DWORD flags, WCHAR **args, WCHAR **text );
 
 DWORD
