@@ -27,6 +27,16 @@ add_executable(hal_acpi_ecam_offset t_acpi_ecam_offset.c ${CMAKE_CURRENT_BINARY_
 target_compile_options(hal_acpi_ecam_offset PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function)
 target_include_directories(hal_acpi_ecam_offset PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME hal.acpi_ecam_offset COMMAND hal_acpi_ecam_offset)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pnp_boot_allocation.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/io/pnpmgr/pnpresource.c
+    FUNCTIONS IopRangeFits IopLastAlignedStart IopPreviousAlignedStart IopRequirementHasSinglePlacement
+              IopDescribeFromRequirement IopAdvanceCandidate IopPickBootSetting IopWindowBeyondReach
+              IopChoicesBeyondReach IopSearchDownward IopSelectAlternativeList IopPickOneDescriptor
+              IopFixupResourceListWithRequirements)
+add_executable(io_pnp_boot_setting_allocation t_pnp_boot_setting_allocation.c
+    ${CMAKE_CURRENT_BINARY_DIR}/pnp_boot_allocation.h)
+target_compile_options(io_pnp_boot_setting_allocation PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function)
+target_include_directories(io_pnp_boot_setting_allocation PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME io.pnp_boot_setting_allocation COMMAND io_pnp_boot_setting_allocation)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/pnp_boot_placement.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/io/pnpmgr/pnpresource.c
     FUNCTIONS IopRangeFits IopLastAlignedStart IopPreviousAlignedStart IopRequirementHasSinglePlacement)
