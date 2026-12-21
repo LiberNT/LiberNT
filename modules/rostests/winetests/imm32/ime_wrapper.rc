@@ -1,0 +1,33 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Version resource of the test input method of the imm32 tests
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <winver.h>
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION    1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEFLAGSMASK  0x3fL
+FILEFLAGS      0x0L
+FILEOS         VOS_NT_WINDOWS32
+FILETYPE       VFT_DRV
+FILESUBTYPE    VFT2_DRV_INPUTMETHOD
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "047F04B0"
+        BEGIN
+            VALUE "FileDescription",  "WineTest IME"
+            VALUE "FileVersion",      "1.0.0.0"
+            VALUE "InternalName",     "ime_wrapper.dll"
+            VALUE "OriginalFilename", "ime_wrapper.dll"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x047F, 0x04B0
+    END
+END
