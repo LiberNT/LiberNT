@@ -993,8 +993,10 @@ BOOL HasNativeDriver(const LUID &Luid)
     return Native;
 }
 
-BOOL IsSoftwareAdapter(const LUID &Luid, const DXGI_ADAPTER_DESC1 &Desc)
+BOOL IsSoftwareAdapter(const LUID &Luid, const DXGI_ADAPTER_DESC1 &Desc, BOOL *RenderSupported = NULL)
 {
+    if (RenderSupported)
+        *RenderSupported = FALSE;
     D3DKMT_OPENADAPTERFROMLUID Open = {};
     Open.AdapterLuid = Luid;
     if (D3DKMTOpenAdapterFromLuid(&Open) >= 0)
@@ -1010,7 +1012,11 @@ BOOL IsSoftwareAdapter(const LUID &Luid, const DXGI_ADAPTER_DESC1 &Desc)
         Close.hAdapter = Open.hAdapter;
         D3DKMTCloseAdapter(&Close);
         if (Status >= 0)
+        {
+            if (RenderSupported)
+                *RenderSupported = Type.RenderSupported != 0;
             return Type.SoftwareDevice != 0;
+        }
     }
     return (Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0 ||
            (Desc.VendorId == 0x1414 && Desc.DeviceId == 0x008c);
@@ -1193,7 +1199,8 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
                 break;
             DXGI_ADAPTER_DESC1 Desc = {};
             Status = Adapter->GetDesc1(&Desc);
-            BOOL IsSoftware = IsSoftwareAdapter(Desc.AdapterLuid, Desc);
+            BOOL RenderSupported;
+            BOOL IsSoftware = IsSoftwareAdapter(Desc.AdapterLuid, Desc, &RenderSupported);
             BOOL OwnsOutput = FALSE;
             BOOL ScansOut = TRUE;
             if (SUCCEEDED(Status) && Desc.VendorId != 0 &&
@@ -1260,6 +1267,13 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
                 }
                 if (Success)
                 {
+                    char Message[192];
+                    _snprintf(Message, sizeof(Message),
+                              "DWM: Direct3D adapter selected: backend=%s id=%04x:%04x luid=%08lx:%08lx level=0x%04x\n",
+                              DwmGpuBackendName(IsSoftware, RenderSupported), Desc.VendorId, Desc.DeviceId,
+                              (ULONG)Desc.AdapterLuid.HighPart, Desc.AdapterLuid.LowPart, (UINT)Obtained);
+                    Message[sizeof(Message) - 1] = 0;
+                    DwmGpuLog(Message);
                     *Selected = Adapter;
                     State.Software = IsSoftware;
                     WideCharToMultiByte(CP_UTF8, 0, Desc.Description, -1, State.Renderer, sizeof(State.Renderer), NULL, NULL);
