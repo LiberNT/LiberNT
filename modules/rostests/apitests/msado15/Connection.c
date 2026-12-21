@@ -18,6 +18,7 @@
 #define ADO_E_OBJECT_OPEN ((HRESULT)0x800a0e79)
 #define ADO_E_FEATURE_NOT_AVAILABLE ((HRESULT)0x800a0cb3)
 #define ADO_E_INVALID_CONNECTION ((HRESULT)0x800a0e7d)
+#define OLEDB_E_ERRORS_OCCURRED ((HRESULT)0x80040e21)
 #define OLEDB_S_ERROR_OCCURRED ((HRESULT)0x00040eda)
 
 static const CLSID CLSID_Command = {0x00000507, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
@@ -594,7 +595,7 @@ static HRESULT WINAPI command_set_props(ICommandProperties *iface, ULONG count, 
     if (RejectProviderTimeout)
     {
         Property->dwStatus = DBPROPSTATUS_NOTSUPPORTED;
-        return (HRESULT)0x80040e21; /* DB_E_ERRORSOCCURRED */
+        return OLEDB_E_ERRORS_OCCURRED;
     }
     Property->dwStatus = DBPROPSTATUS_OK;
     return S_OK;
@@ -653,6 +654,7 @@ CheckCommandConnection(IDispatch *Command, WORD Flags, IDispatch *Input, IDispat
 static void
 ExecuteCommandWithoutRecords(IDispatch *Command, VARIANT *Affected, HRESULT Expected)
 {
+    enum { adCmdText = 1, adExecuteNoRecords = 128 };
     PWSTR Name = L"Execute";
     VARIANT Args[3] = {0};
     DISPPARAMS Params = {Args, NULL, ARRAY_SIZE(Args), 0};
@@ -661,7 +663,7 @@ ExecuteCommandWithoutRecords(IDispatch *Command, VARIANT *Affected, HRESULT Expe
     HRESULT hr;
 
     V_VT(&Args[0]) = VT_I4;
-    V_I4(&Args[0]) = 1 | 128; /* adCmdText | adExecuteNoRecords */
+    V_I4(&Args[0]) = adCmdText | adExecuteNoRecords;
     V_VT(&Args[1]) = VT_ERROR;
     V_ERROR(&Args[1]) = DISP_E_PARAMNOTFOUND;
     V_VT(&Args[2]) = VT_VARIANT | VT_BYREF;
