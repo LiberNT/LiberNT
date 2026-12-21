@@ -13,7 +13,6 @@
 
 static HSZ Service, Topic;
 static LONG Executions;
-static WCHAR Directory[MAX_PATH];
 
 static HDDEDATA CALLBACK
 Handler(UINT Type, UINT Format, HCONV Conversation, HSZ First, HSZ Second, HDDEDATA Data,
@@ -63,15 +62,10 @@ SetDefault(HKEY Key, PCWSTR Name, PCWSTR Value)
     return Error;
 }
 
-static DWORD WINAPI
-OpenDocument(void *Parameter)
+static void
+OpenDocument(PCWSTR Document)
 {
-    PCWSTR Document = Parameter;
     SHELLEXECUTEINFOW Info = { sizeof(Info) };
-    STARTUPINFOW Startup = { sizeof(Startup) };
-    PROCESS_INFORMATION Process;
-    WCHAR Command[MAX_PATH + 32];
-    DWORD Code = ~0u;
     BOOL Success;
 
     Info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NO_CONSOLE | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
@@ -82,30 +76,85 @@ OpenDocument(void *Parameter)
     ok(!Info.hProcess, "Expected no process, got %p\n", Info.hProcess);
     if (Info.hProcess)
         CloseHandle(Info.hProcess);
-    ok(InterlockedCompareExchange(&Executions, 0, 0) == 1, "Expected the first DDE activation\n");
+}
 
-    StringCchPrintfW(Command, _countof(Command), L"cmd.exe /d /c .\\%s", PathFindFileNameW(Document));
+static DWORD
+WaitForActivation(HANDLE Process)
+{
+    const DWORD Timeout = 10000;
+    DWORD Start = GetTickCount(), Elapsed, Result;
+    MSG Message;
+
+    for (;;)
+    {
+        Elapsed = GetTickCount() - Start;
+        if (Elapsed >= Timeout)
+            return WAIT_TIMEOUT;
+        Result = MsgWaitForMultipleObjectsEx(1, &Process, Timeout - Elapsed, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (Result != WAIT_OBJECT_0 + 1)
+            return Result;
+        if (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+    }
+}
+
+static BOOL
+RunActivation(PCSTR Name, PWSTR Command, PCWSTR Directory)
+{
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    DWORD Result, Code;
+    BOOL Success;
+
     Success = CreateProcessW(NULL, Command, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, Directory, &Startup, &Process);
-    ok(Success, "CreateProcessW failed with %lu\n", GetLastError());
+    ok(Success, "CreateProcessW for %s failed with %lu\n", Name, GetLastError());
     if (!Success)
-        return 1;
+        return FALSE;
     CloseHandle(Process.hThread);
-    Success = WaitForSingleObject(Process.hProcess, INFINITE) == WAIT_OBJECT_0 &&
-              GetExitCodeProcess(Process.hProcess, &Code);
+    Result = WaitForActivation(Process.hProcess);
+    if (Result != WAIT_OBJECT_0)
+    {
+        DWORD Error = GetLastError();
+
+        if (!TerminateProcess(Process.hProcess, MAXDWORD))
+            ok(0, "TerminateProcess for %s failed with %lu\n", Name, GetLastError());
+        ok(WaitForSingleObject(Process.hProcess, 5000) == WAIT_OBJECT_0, "%s did not terminate\n", Name);
+        if (Result == WAIT_TIMEOUT)
+            ok(0, "%s timed out during shell activation\n", Name);
+        else
+            ok(0, "%s wait failed with %lu\n", Name, Error);
+        CloseHandle(Process.hProcess);
+        return FALSE;
+    }
+    if (GetExitCodeProcess(Process.hProcess, &Code))
+        ok(Code == 0, "%s returned %lu, expected 0\n", Name, Code);
+    else
+        ok(0, "GetExitCodeProcess for %s failed with %lu\n", Name, GetLastError());
     CloseHandle(Process.hProcess);
-    ok(InterlockedCompareExchange(&Executions, 0, 0) == 2, "Expected the second DDE activation\n");
-    ok(Success && Code == 0, "CMD returned %lu, expected 0\n", Code);
-    return 0;
+    return TRUE;
 }
 
 START_TEST(activation)
 {
-    WCHAR Name[48], Extension[52], Path[MAX_PATH], System[MAX_PATH], Command[MAX_PATH + 32];
+    WCHAR Name[48], Extension[52], Path[MAX_PATH], System[MAX_PATH], Directory[MAX_PATH];
+    WCHAR Self[MAX_PATH], Command[MAX_PATH * 2 + 32];
     HKEY Classes = NULL, Type = NULL, Suffix = NULL;
     DWORD Result, Instance = 0;
     LONG Error;
-    HANDLE File = INVALID_HANDLE_VALUE, Thread;
-    MSG Message;
+    HANDLE File = INVALID_HANDLE_VALUE;
+    PWSTR *Arguments;
+    int Count;
+
+    Arguments = CommandLineToArgvW(GetCommandLineW(), &Count);
+    if (!Arguments)
+        goto failed;
+    if (Count == 4 && !lstrcmpW(Arguments[2], L"shell"))
+    {
+        OpenDocument(Arguments[3]);
+        LocalFree(Arguments);
+        return;
+    }
+    LocalFree(Arguments);
 
     Service = Topic = NULL;
     Executions = 0;
@@ -153,19 +202,18 @@ START_TEST(activation)
     if (!Service || !Topic || !DdeNameService(Instance, Service, 0, DNS_REGISTER))
         goto failed;
 
-    Thread = CreateThread(NULL, 0, OpenDocument, Path, 0, NULL);
-    if (!Thread)
+    Result = GetModuleFileNameW(NULL, Self, _countof(Self));
+    if (!Result || Result >= _countof(Self))
         goto failed;
-    while ((Result = MsgWaitForMultipleObjects(1, &Thread, FALSE, INFINITE, QS_ALLINPUT)) == WAIT_OBJECT_0 + 1)
-    {
-        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
-            DispatchMessageW(&Message);
-    }
-    if (Result != WAIT_OBJECT_0)
-        WaitForSingleObject(Thread, INFINITE);
-    CloseHandle(Thread);
-    if (Result == WAIT_OBJECT_0)
+    StringCchPrintfW(Command, _countof(Command), L"\"%s\" activation shell \"%s\"", Self, Path);
+    if (!RunActivation("ShellExecuteExW helper", Command, Directory))
         goto cleanup;
+    ok(InterlockedCompareExchange(&Executions, 0, 0) == 1, "Expected the first DDE activation\n");
+
+    StringCchPrintfW(Command, _countof(Command), L"cmd.exe /d /c .\\%s", PathFindFileNameW(Path));
+    if (RunActivation("CMD", Command, Directory))
+        ok(InterlockedCompareExchange(&Executions, 0, 0) == 2, "Expected the second DDE activation\n");
+    goto cleanup;
 
 failed:
     ok(0, "Could not exercise the private document handler, last error %lu\n", GetLastError());
