@@ -33,7 +33,9 @@
 #include "wine/debug.h"
 #include "user_private.h"
 
+#ifndef __REACTOS__
 WINE_DEFAULT_DEBUG_CHANNEL(winstation);
+#endif
 
 
 /* callback for enumeration functions */
@@ -384,6 +386,16 @@ BOOL WINAPI SetUserObjectInformationA( HANDLE handle, INT index, LPVOID info, DW
 BOOL WINAPI GetUserObjectSecurity( HANDLE handle, PSECURITY_INFORMATION info,
                                    PSECURITY_DESCRIPTOR sid, DWORD len, LPDWORD needed )
 {
+#ifdef __REACTOS__
+    NTSTATUS status = NtQuerySecurityObject( handle, *info, sid, len, needed );
+
+    if (status)
+    {
+        SetLastError( RtlNtStatusToDosError( status ) );
+        return FALSE;
+    }
+    return TRUE;
+#else
     FIXME( "(%p %p %p len=%ld %p),stub!\n", handle, info, sid, len, needed );
     if (needed)
         *needed = sizeof(SECURITY_DESCRIPTOR);
@@ -393,6 +405,7 @@ BOOL WINAPI GetUserObjectSecurity( HANDLE handle, PSECURITY_INFORMATION info,
         return FALSE;
     }
     return InitializeSecurityDescriptor(sid, SECURITY_DESCRIPTOR_REVISION);
+#endif
 }
 
 /***********************************************************************
@@ -401,6 +414,17 @@ BOOL WINAPI GetUserObjectSecurity( HANDLE handle, PSECURITY_INFORMATION info,
 BOOL WINAPI SetUserObjectSecurity( HANDLE handle, PSECURITY_INFORMATION info,
                                    PSECURITY_DESCRIPTOR sid )
 {
+#ifdef __REACTOS__
+    NTSTATUS status = NtSetSecurityObject( handle, *info, sid );
+
+    if (status)
+    {
+        SetLastError( RtlNtStatusToDosError( status ) );
+        return FALSE;
+    }
+    return TRUE;
+#else
     FIXME( "(%p,%p,%p),stub!\n", handle, info, sid );
     return TRUE;
+#endif
 }

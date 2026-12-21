@@ -324,7 +324,8 @@ TestExplicitDescriptor(
 {
     SECURITY_ATTRIBUTES WinStaAttributes = { sizeof(WinStaAttributes), NULL, FALSE };
     SECURITY_ATTRIBUTES DesktopAttributes = { sizeof(DesktopAttributes), NULL, FALSE };
-    PSECURITY_DESCRIPTOR WinStaDescriptor = NULL, DesktopDescriptor = NULL;
+    PSECURITY_DESCRIPTOR WinStaDescriptor = NULL, DesktopDescriptor = NULL, Replacement = NULL;
+    SECURITY_INFORMATION Info = DACL_SECURITY_INFORMATION;
     WCHAR Sddl[512];
     HWINSTA WinSta;
     HDESK Desktop;
@@ -333,18 +334,27 @@ TestExplicitDescriptor(
        "Cannot build the window station descriptor: %lu\n", GetLastError());
     ok(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;0xf01ff;;;WD)", SDDL_REVISION_1, &DesktopDescriptor, NULL),
        "Cannot build the desktop descriptor: %lu\n", GetLastError());
-    if (WinStaDescriptor == NULL || DesktopDescriptor == NULL)
+    ok(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;0xf037f;;;WD)(A;;0xf037f;;;BA)", SDDL_REVISION_1, &Replacement, NULL),
+       "Cannot build the replacement descriptor: %lu\n", GetLastError());
+    if (WinStaDescriptor == NULL || DesktopDescriptor == NULL || Replacement == NULL)
         return;
     WinStaAttributes.lpSecurityDescriptor = WinStaDescriptor;
     DesktopAttributes.lpSecurityDescriptor = DesktopDescriptor;
 
     SetLastError(0xdeadbeef);
-    WinSta = CreateWindowStationW(L"LiberNTExplicitTest", 0, WINSTA_ALL_ACCESS | READ_CONTROL, &WinStaAttributes);
+    WinSta = CreateWindowStationW(L"LiberNTExplicitTest", 0, WINSTA_ALL_ACCESS | READ_CONTROL | WRITE_DAC, &WinStaAttributes);
     ok(WinSta != NULL, "CreateWindowStationW with a descriptor failed %lu\n", GetLastError());
     if (WinSta != NULL)
     {
         ok(GetSddl(WinSta, DACL_SECURITY_INFORMATION, Sddl, ARRAYSIZE(Sddl)), "Cannot read the window station's DACL: %lu\n", GetLastError());
         ok(!wcscmp(Sddl, L"D:(A;;0xf037f;;;WD)"), "A window station created with a descriptor has %ls\n", Sddl);
+        SetLastError(0xdeadbeef);
+        ok(SetUserObjectSecurity(WinSta, &Info, Replacement), "SetUserObjectSecurity failed %lu\n", GetLastError());
+        ok(GetSddl(WinSta, DACL_SECURITY_INFORMATION, Sddl, ARRAYSIZE(Sddl)), "Cannot read the replaced DACL: %lu\n", GetLastError());
+        ok(!wcscmp(Sddl, L"D:(A;;0xf037f;;;WD)(A;;0xf037f;;;BA)"), "SetUserObjectSecurity left %ls\n", Sddl);
+        SetLastError(0xdeadbeef);
+        ok(!SetUserObjectSecurity(NULL, &Info, Replacement) && GetLastError() == ERROR_INVALID_HANDLE,
+           "SetUserObjectSecurity without a handle: %lu\n", GetLastError());
         ok(SetProcessWindowStation(WinSta), "SetProcessWindowStation failed %lu\n", GetLastError());
         SetLastError(0xdeadbeef);
         Desktop = CreateDesktopW(L"LiberNTExplicitDesk", NULL, NULL, 0, GENERIC_ALL, &DesktopAttributes);
@@ -359,6 +369,7 @@ TestExplicitDescriptor(
         CloseWindowStation(WinSta);
     }
 
+    LocalFree(Replacement);
     LocalFree(DesktopDescriptor);
     LocalFree(WinStaDescriptor);
 }
