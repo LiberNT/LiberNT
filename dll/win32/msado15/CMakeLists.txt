@@ -6,6 +6,7 @@ add_library(msado15 MODULE
     client_cursor.c
     command.c
     connection.c
+    errors.c
     main.c
     recordset.c
     server_cursor.c

@@ -23,6 +23,10 @@
 
 HRESULT Command_create( void ** );
 HRESULT Connection_create( void ** );
+#ifdef __LIBERNT__
+struct Errors;
+HRESULT Errors_create( struct Errors ** );
+#endif
 HRESULT Recordset_create( void ** );
 HRESULT Stream_create( void ** );
 
@@ -33,6 +37,7 @@ typedef enum tid_t {
     ADORecordsetConstruction_tid,
     Command_tid,
     Connection_tid,
+    Errors_tid,
     Field_tid,
     Fields_tid,
     Parameter_tid,

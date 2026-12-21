@@ -63,6 +63,7 @@ struct connection
 #ifdef __LIBERNT__
     IsolationLevelEnum        isolation;
     LONG                      attributes;
+    Errors                    *errors;
 #endif
     IUnknown                 *session;
     BOOL                      dso_initialized;
@@ -115,6 +116,9 @@ static ULONG WINAPI connection_Release( _Connection *iface )
                 IUnknown_Release( connection->cp_connev.sinks[i] );
         }
         _Connection_Close( iface );
+#ifdef __LIBERNT__
+        if (connection->errors) Errors_Release( connection->errors );
+#endif
         free( connection->cp_connev.sinks );
         free( connection->provider );
         free( connection->datasource );
@@ -445,8 +449,27 @@ done:
 
 static HRESULT WINAPI connection_get_Errors( _Connection *iface, Errors **obj )
 {
+#ifdef __LIBERNT__
+    struct connection *connection = impl_from_Connection( iface );
+    HRESULT hr;
+
+    TRACE( "%p, %p\n", iface, obj );
+
+    if (!obj) return E_POINTER;
+    *obj = NULL;
+    if (!connection->errors)
+    {
+        hr = Errors_create( &connection->errors );
+        if (FAILED(hr)) return hr;
+    }
+
+    *obj = connection->errors;
+    Errors_AddRef( *obj );
+    return S_OK;
+#else
     FIXME( "%p, %p\n", iface, obj );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI connection_get_DefaultDatabase( _Connection *iface, BSTR *str )

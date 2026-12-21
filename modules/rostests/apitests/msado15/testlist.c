@@ -11,6 +11,7 @@
 extern void func_Command(void);
 extern void func_Connection(void);
 extern void func_TransactionProperties(void);
+extern void func_ConnectionErrors(void);
 extern void func_Stream(void);
 
 const struct test winetest_testlist[] =
@@ -18,6 +19,7 @@ const struct test winetest_testlist[] =
     { "Command", func_Command },
     { "Connection", func_Connection },
     { "TransactionProperties", func_TransactionProperties },
+    { "ConnectionErrors", func_ConnectionErrors },
     { "Stream", func_Stream },
     { 0, 0 }
 };
