@@ -109,6 +109,7 @@ static DXGI_FORMAT dxgi_format_from_d3dx_pixel_format_id(enum d3dx_pixel_format_
     switch (format)
     {
         case D3DX_PIXEL_FORMAT_R8G8B8A8_UNORM:          return DXGI_FORMAT_R8G8B8A8_UNORM;
+        case D3DX_PIXEL_FORMAT_R8G8B8A8_UNORM_SRGB:     return DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
         case D3DX_PIXEL_FORMAT_B8G8R8A8_UNORM:          return DXGI_FORMAT_B8G8R8A8_UNORM;
         case D3DX_PIXEL_FORMAT_B8G8R8X8_UNORM:          return DXGI_FORMAT_B8G8R8X8_UNORM;
         case D3DX_PIXEL_FORMAT_R10G10B10A2_UNORM:       return DXGI_FORMAT_R10G10B10A2_UNORM;
@@ -147,6 +148,9 @@ static DXGI_FORMAT dxgi_format_from_d3dx_pixel_format_id(enum d3dx_pixel_format_
         case D3DX_PIXEL_FORMAT_B5G6R5_UNORM:
         case D3DX_PIXEL_FORMAT_B5G5R5A1_UNORM:
         case D3DX_PIXEL_FORMAT_B4G4R4A4_UNORM:
+        case D3DX_PIXEL_FORMAT_BC6H_UF16:
+        case D3DX_PIXEL_FORMAT_BC6H_SF16:
+        case D3DX_PIXEL_FORMAT_BC7_UNORM:
             return DXGI_FORMAT_UNKNOWN;
 
         default:
@@ -365,6 +369,16 @@ static HRESULT d3dx10_image_info_from_d3dx_image(D3DX10_IMAGE_INFO *info, struct
         case D3DX_RESOURCE_TYPE_TEXTURE_3D:
             info->ResourceDimension = D3D10_RESOURCE_DIMENSION_TEXTURE3D;
             break;
+
+        case D3DX_RESOURCE_TYPE_UNKNOWN:
+            /* The resource dimension of a DXT10 header is reported as it is. */
+            if (image->image_file_format == D3DX_IMAGE_FILE_FORMAT_DDS_DXT10)
+            {
+                info->ResourceDimension = image->dxt10_resource_dimension;
+                break;
+            }
+            ERR("Unhandled resource type %d.\n", image->resource_type);
+            return E_FAIL;
 
         default:
             ERR("Unhandled resource type %d.\n", image->resource_type);
@@ -685,9 +699,11 @@ HRESULT load_texture_data(const void *data, SIZE_T size, D3DX10_IMAGE_LOAD_INFO 
 
     /* Potentially round up width/height to align with block size. */
     if (!load_info->Width || load_info->Width == D3DX10_FROM_FILE || load_info->Width == D3DX10_DEFAULT)
-        load_info->Width = (img_info.Width + fmt_desc->block_width - 1) & ~(fmt_desc->block_width - 1);
+        load_info->Width = img_info.Width;
     if (!load_info->Height || load_info->Height == D3DX10_FROM_FILE || load_info->Height == D3DX10_DEFAULT)
-        load_info->Height = (img_info.Height + fmt_desc->block_height - 1) & ~(fmt_desc->block_height - 1);
+        load_info->Height = img_info.Height;
+    load_info->Width = (load_info->Width + fmt_desc->block_width - 1) & ~(fmt_desc->block_width - 1);
+    load_info->Height = (load_info->Height + fmt_desc->block_height - 1) & ~(fmt_desc->block_height - 1);
     if (!load_info->Depth || load_info->Depth == D3DX10_FROM_FILE || load_info->Depth == D3DX10_DEFAULT)
         load_info->Depth = img_info.Depth;
 

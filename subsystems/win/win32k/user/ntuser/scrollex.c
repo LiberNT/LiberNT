@@ -726,7 +726,7 @@ NtUserScrollWindowEx(
                               prcUnsafeUpdate ? &rcUpdate : NULL,
                               flags);
 
-   if (prcUnsafeUpdate)
+   if (prcUnsafeUpdate && Result != ERROR)
    {
       _SEH2_TRY
       {

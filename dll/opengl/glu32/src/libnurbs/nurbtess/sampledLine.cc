@@ -72,7 +72,7 @@ sampledLine::sampledLine(Int n_points)
 {
   npoints = n_points;
   points = (Real2*) malloc(sizeof(Real2) * n_points);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!points)
     abort();
 #endif
@@ -88,7 +88,7 @@ sampledLine::sampledLine(Int n_points, Real2 pts[])
   int i;
   npoints = n_points;
   points = (Real2*) malloc(sizeof(Real2) * n_points);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!points)
     abort();
 #endif
@@ -104,7 +104,7 @@ sampledLine::sampledLine(Real pt1[2], Real pt2[2])
 {
   npoints = 2;
   points = (Real2*) malloc(sizeof(Real2) * 2);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!points)
     abort();
 #endif
@@ -166,7 +166,7 @@ void sampledLine::tessellate(Real u_reso, Real v_reso)
   Real du = (points[npoints-1][0] - points[0][0])/n;
   Real dv = (points[npoints-1][1] - points[0][1])/n;
   Real2 *temp = (Real2*) malloc(sizeof(Real2) * (n+1));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!temp)
     abort();
 #endif

@@ -35,7 +35,9 @@ typedef enum _DCOMP_COMMAND
     DCompCommandSetTargetWindow = 0x1002,
     DCompCommandSetSurfaceToken = 0x1003,
     DCompCommandSetFloatArray = 0x1004,
-    DCompCommandSetAnimation = 0x1005
+    DCompCommandSetAnimation = 0x1005,
+    DCompCommandSetSharedHandle = 0x1006,
+    DCompCommandSetInputSink = 0x1007
 } DCOMP_COMMAND;
 
 #define DCOMP_RESOURCE_VISUAL         181u
@@ -46,6 +48,7 @@ typedef enum _DCOMP_COMMAND
 #define DCOMP_RESOURCE_TRANSFORM_3D   0x1005u
 #define DCOMP_RESOURCE_EFFECT_GROUP   0x1006u
 #define DCOMP_RESOURCE_ANIMATION      0x1007u
+#define DCOMP_RESOURCE_SHARED_TARGET  0x1008u
 
 #define DCOMP_REF_VISUAL_CONTENT      1u
 #define DCOMP_REF_VISUAL_CLIP         2u
@@ -131,7 +134,9 @@ typedef enum _DCOMP_MIL_COMMAND
     DCompMilSetTargetWindow = 0x1002,
     DCompMilSetSurfaceToken = 0x1003,
     DCompMilSetFloatArray = 0x1004,
-    DCompMilSetAnimation = 0x1005
+    DCompMilSetAnimation = 0x1005,
+    DCompMilSetSharedToken = 0x1006,
+    DCompMilSetInputSink = 0x1007
 } DCOMP_MIL_COMMAND;
 
 typedef struct _DCOMP_EXTERNAL_BUFFER

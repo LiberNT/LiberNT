@@ -2,33 +2,45 @@
 Signature = "$Windows NT$"
 
 [Apps.amd64]
+FFmpeg.amd64
+LLVMpipe.amd64
 ICU.amd64
 ICU.x86
 VCRedist.x64
 VCRedist.x86
+WineMono.x86
+WebView2.x64
 Chrome.x64
 Firefox.x64
 Steam.x64
+GJI.x64
 
 [Apps.arm64]
 FFmpeg.arm64
+LLVMpipe.arm64
 ICU.arm64
 ICU.x86
 VCRedist.arm64
 VCRedist.x64
 VCRedist.x86
+WineMono.arm64
+WebView2.arm64
 Chrome.arm64
 Firefox.arm64
+GJI.x64
 
 [Apps.riscv64]
 
 [Apps.x86]
 ICU.x86
 VCRedist.x86
+WineMono.x86
+WebView2.x86
 Chrome.x86
 Firefox.x86
 
 [VCRedist.x64]
+DetectVCRuntime = x64
 Name = "Microsoft Visual C++ Redistributable (x64)"
 Url = "https://aka.ms/vc14/vc_redist.x64.exe"
 File = "vc_redist.x64.exe"
@@ -36,8 +48,10 @@ Type = "exe"
 Space = 62
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
+DetectRegistry = "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64", "Installed"
 
 [VCRedist.x86]
+DetectVCRuntime = x86
 Name = "Microsoft Visual C++ Redistributable (x86)"
 Url = "https://aka.ms/vc14/vc_redist.x86.exe"
 File = "vc_redist.x86.exe"
@@ -45,22 +59,74 @@ Type = "exe"
 Space = 20
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
+DetectRegistry = "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x86", "Installed"
+
+[WineMono.x86]
+Name = "Wine Mono 11.3.0 for .NET Framework programs"
+Url = "https://dl.winehq.org/wine/wine-mono/11.3.0/wine-mono-11.3.0-x86.msi"
+File = "wine-mono-11.3.0-x86.msi"
+Type = "msi"
+Space = 420
+Sha256 = "df2dfc1665c2511882e7cabd56eafd0c0a3d94e5a7e86f969277f6c189d418d3"
+Detect = "%10%\mono\mono-2.0\lib\mono\4.5\mscorlib.dll"
+ReplacedBy = NETFramework.x64
+
+[WineMono.arm64]
+Name = "Wine Mono 11.3.0 for .NET Framework programs (ARM64)"
+Url = "https://dl.winehq.org/wine/wine-mono/11.3.0/wine-mono-11.3.0-arm64.msi"
+File = "wine-mono-11.3.0-arm64.msi"
+Type = "msi"
+Space = 450
+Sha256 = "b0c47d374efaf22cbff76cb10488ac2d1627b067e085aef7acec573884120e0f"
+Detect = "%10%\mono\mono-2.0\lib\mono\4.5\mscorlib.dll"
+
+[NETFramework.x64]
+Detect = "%10%\Microsoft.NET\Framework64\v4.0.30319\clr.dll", "%10%\Microsoft.NET\Framework64\v4.0.30319\mscoreei.dll"
+
+[FFmpeg.amd64]
+Name = "FFmpeg codecs for H.264 and AAC (x64)"
+Url = "https://github.com/LiberNT/LiberNT/releases/download/ffmpeg-n8.1.3-1/libernt-ffmpeg-n8.1.3-1-amd64.msi"
+File = "libernt-ffmpeg-n8.1.3-1-amd64.msi"
+Type = "msi"
+Space = 15
+Sha256 = "c84ece4b981a502ee962672a0efa88f5f644ae74a5c92214d095ef84ab559f96"
+Detect = "%11%\avcodec-62.dll"
 
 [FFmpeg.arm64]
 Name = "FFmpeg codecs for H.264 and AAC (ARM64)"
 Url = "https://github.com/LiberNT/LiberNT/releases/download/ffmpeg-n8.1.3-1/libernt-ffmpeg-n8.1.3-1-arm64.msi"
 File = "libernt-ffmpeg-n8.1.3-1-arm64.msi"
 Type = "msi"
-Space = 4
+Space = 10
 Sha256 = "bd5e871ca61186a13684e4e0970720b7fd928f6e5236cbc11d6a9f2fca0bf7aa"
 Detect = "%11%\avcodec-62.dll"
+
+[LLVMpipe.amd64]
+Name = "Software OpenGL, Vulkan and Direct3D 11/12 drivers: LLVMpipe and Lavapipe (x64)"
+Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-5/libernt-mesa-llvmpipe-26.2.2-5-amd64.msi"
+File = "libernt-mesa-llvmpipe-26.2.2-5-amd64.msi"
+Type = "msi"
+Space = 535
+Sha256 = "49f722e9c09e25487a7f20f702c053971b1e73960bd87174cbe92b2969bef5d2"
+Detect = "%11%\mesa_llvmpipe.dll", "%11%\softgpud3d12.dll"
+SoftwareGraphics = yes
+
+[LLVMpipe.arm64]
+Name = "Software OpenGL, Vulkan and Direct3D 11/12 drivers: LLVMpipe and Lavapipe (ARM64)"
+Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-4/libernt-mesa-llvmpipe-26.2.2-4-arm64.msi"
+File = "libernt-mesa-llvmpipe-26.2.2-4-arm64.msi"
+Type = "msi"
+Space = 575
+Sha256 = "2219427e26a2d85877843d0c92c8239e8fa62224db13b6a8b91350781f2965c3"
+Detect = "%11%\mesa_llvmpipe.dll", "%11%\softgpud3d12.dll"
+SoftwareGraphics = yes
 
 [ICU.amd64]
 Name = "ICU Unicode support for .NET and Qt programs (x64)"
 Url = "https://github.com/LiberNT/LiberNT/releases/download/icu-72.1-1/libernt-icu-72.1-1-amd64.msi"
 File = "libernt-icu-72.1-1-amd64.msi"
 Type = "msi"
-Space = 36
+Space = 100
 Sha256 = "7f99053d78c36513efac3df8bc67912e26b0f73bdc74f226cd84a37c6417c2d0"
 Detect = "%10%\3rdParty\ICU-LICENSE"
 
@@ -69,7 +135,7 @@ Name = "ICU Unicode support for .NET and Qt programs (ARM64)"
 Url = "https://github.com/LiberNT/LiberNT/releases/download/icu-72.1-1/libernt-icu-72.1-1-arm64.msi"
 File = "libernt-icu-72.1-1-arm64.msi"
 Type = "msi"
-Space = 36
+Space = 100
 Sha256 = "4d4a8f40b28a75d89f04c15ab3dc1cc7f773f25881bf50e0d3871917e8f1d71e"
 Detect = "%10%\3rdParty\ICU-LICENSE"
 
@@ -78,11 +144,12 @@ Name = "ICU Unicode support for .NET and Qt programs (x86)"
 Url = "https://github.com/LiberNT/LiberNT/releases/download/icu-72.1-1/libernt-icu-72.1-1-i386.msi"
 File = "libernt-icu-72.1-1-i386.msi"
 Type = "msi"
-Space = 36
+Space = 100
 Sha256 = "2f82a946f0d3c7a9650334202be9469eb8d66b13c08e5242a39af7858af6a31a"
 Detect = "%10%\3rdParty\ICU-LICENSE-x86"
 
 [VCRedist.arm64]
+DetectVCRuntime = arm64
 Name = "Microsoft Visual C++ Redistributable (ARM64)"
 Url = "https://aka.ms/vc14/vc_redist.arm64.exe"
 File = "vc_redist.arm64.exe"
@@ -90,6 +157,40 @@ Type = "exe"
 Space = 41
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
+DetectRegistry = "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\arm64", "Installed"
+
+[WebView2.x64]
+Name = "Microsoft Edge WebView2 Runtime (x64)"
+Url = "https://go.microsoft.com/fwlink/?linkid=2124701"
+File = "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+Type = "exe"
+Space = 2048
+Arguments = "/silent /install"
+Signer = "Microsoft Corporation"
+Preselected = no
+DetectVersion32 = "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}", "pv"
+
+[WebView2.arm64]
+Name = "Microsoft Edge WebView2 Runtime (arm64)"
+Url = "https://go.microsoft.com/fwlink/?linkid=2099616"
+File = "MicrosoftEdgeWebView2RuntimeInstallerARM64.exe"
+Type = "exe"
+Space = 2048
+Arguments = "/silent /install"
+Signer = "Microsoft Corporation"
+Preselected = no
+DetectVersion32 = "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}", "pv"
+
+[WebView2.x86]
+Name = "Microsoft Edge WebView2 Runtime (x86)"
+Url = "https://go.microsoft.com/fwlink/?linkid=2099617"
+File = "MicrosoftEdgeWebView2RuntimeInstallerX86.exe"
+Type = "exe"
+Space = 2048
+Arguments = "/silent /install"
+Signer = "Microsoft Corporation"
+Preselected = no
+DetectVersion32 = "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}", "pv"
 
 [Chrome.x64]
 Name = "Google Chrome"
@@ -160,3 +261,14 @@ Space = 10
 Arguments = "/S"
 Signer = "Valve Corp."
 Detect = "%16422%\Steam\steam.exe"
+
+[GJI.x64]
+Name = "Google Japanese Input"
+Url = "https://dl.google.com/tag/s/appguid%%3D%%7BDDCCD2A9-025E-4142-BCEB-F467B88CF830%%7D%%26appname%%3DGoogle%%2520Japanese%%2520Input%%26needsadmin%%3Dtrue%%26ap%%3Dexternal-stable-universal/japanese-ime/GoogleJapaneseInputSetup.exe"
+File = "GoogleJapaneseInputSetup.exe"
+Type = "exe"
+Space = 210
+Arguments = "/silent /install"
+Signer = "Google LLC"
+Detect = "%16426%\Google\Google Japanese Input\GoogleIMEJaConverter.exe"
+Languages = 0411

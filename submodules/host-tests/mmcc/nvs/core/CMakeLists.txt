@@ -23,11 +23,13 @@ set(MM_CORE
     ${NVS_ROOT}/vm/cfg.c
     ${NVS_ROOT}/vm/execwrite.c
     ${NVS_ROOT}/vm/writewatch.c
+    ${NVS_ROOT}/vm/reset.c
     ${NVS_ROOT}/vm/large.c
     ${NVS_ROOT}/vm/awe.c
     ${NVS_ROOT}/vm/rotate.c
     ${NVS_ROOT}/ws/trim.c
     ${NVS_ROOT}/section/section.c
+    ${NVS_ROOT}/section/fixup.c
     ${NVS_ROOT}/sys/sysregion.c
     ${NVS_ROOT}/sys/syspte.c
     ${NVS_ROOT}/sys/kstack.c
@@ -46,11 +48,11 @@ set(CC_ENGINE
     ${CC_ROOT}/engine/copy.c
     ${CC_ROOT}/engine/readahead.c)
 
-set(MM_TESTS mmharness.c t_core.c t_vm.c t_fault_smp.c t_section.c t_noexec.c t_stress.c t_ccmm.c t_ntfile.c t_writeback.c t_ntpaging.c t_vad.c t_sys.c t_proc.c ../machine/machine.c ${CC_ENGINE} ${CC_ROOT}/api/ccclose.c ${CC_ROOT}/backing/mmbacking.c ${NVS_ROOT}/nt/ntfileio.c ${NVS_ROOT}/nt/ntpagingio.c)
+set(MM_TESTS mmharness.c t_core.c t_vm.c t_fault_smp.c t_section.c t_noexec.c t_stress.c t_ccmm.c t_ntfile.c t_writeback.c t_ntpaging.c t_vad.c t_sys.c t_proc.c ../machine/machine.c ${CC_ENGINE} ${CC_ROOT}/api/ccclose.c ${CC_ROOT}/api/ccmap.c ${CC_ROOT}/backing/mmbacking.c ${NVS_ROOT}/nt/ntfileio.c ${NVS_ROOT}/nt/ntpagingio.c)
 list(APPEND MM_TESTS t_async.c t_large.c t_awe.c t_clone.c t_session.c ${NVS_ROOT}/nt/ntsession.c ${CC_ROOT}/api/ccflush.c)
 list(APPEND MM_TESTS ${NVS_ROOT}/nt/ntprotect.c)
 list(APPEND MM_TESTS ${NVS_ROOT}/nt/ntmapping.c ${NVS_ROOT}/nt/nttruncate.c)
-list(APPEND MM_TESTS t_highmem.c)
+list(APPEND MM_TESTS t_highmem.c t_fixup.c t_viewcharge.c t_imagecache.c)
 
 set(LXCORE_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/linux/lxcore)
 set(LXCORE_HOST ${CMAKE_CURRENT_SOURCE_DIR}/../../../lxcore)
@@ -67,7 +69,7 @@ set_source_files_properties(${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c PRO
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../../../rtl/include")
 list(APPEND MM_TESTS ${LXCORE_TESTS} ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c)
 
-set(MM_AREAS pfn pagetable vad vm large awe clone session fault fault_smp paging section image noexec stress ccmm ntfile writeback ntpaging async sys process reclaim highmem lxmm)
+set(MM_AREAS pfn pagetable vad vm large awe clone session fault fault_smp paging section image fixup viewcharge imagecache noexec stress ccmm ntfile writeback ntpaging async sys process reclaim highmem lxmm)
 
 include(${NVS_ROOT}/check-standalone.cmake)
 nvs_assert_standalone(${MM_CORE} ${CC_ENGINE})
@@ -96,6 +98,10 @@ target_compile_options(mm_amd64 PRIVATE -O2)
 
 mm_test_variant(mm_i386 i386 MACHINE_I386 MI_ARCH_PTE_BYTES=4)
 target_compile_options(mm_i386 PRIVATE -O2)
+
+mm_test_variant(mm_arm arm MACHINE_ARM MI_ARCH_PTE_BYTES=4 MI_ARCH_SOFT_RESERVED_BITS=2
+    ARM_LOADER_KSEG0_BASE=0x80000000UL ARM_LOADER_KSEG0_SIZE=0x3C000000UL)
+target_compile_options(mm_arm PRIVATE -O2)
 
 mm_test_variant(mm_amd64_highmem amd64 MACHINE_AMD64 MACHINE_HIGHMEM)
 target_compile_options(mm_amd64_highmem PRIVATE -O2)

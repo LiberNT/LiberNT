@@ -103,6 +103,8 @@ struct allocate_certificate_credentials_params
     BYTE *cert_blob;
     ULONG key_size;
     BYTE *key_blob;
+    ULONG_PTR ncrypt_key;
+    const CERT_CONTEXT *key_cert;
 };
 
 struct create_session_params
@@ -239,13 +241,13 @@ enum schan_funcs
     unix_set_dtls_mtu,
     unix_set_session_target,
     unix_set_dtls_timeouts,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     unix_get_record_iv_size,
 #endif
     unix_funcs_count,
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 NTSTATUS schan_backend_call(enum schan_funcs func, void *params);
 PWSTR SECUR32_AllocWideFromMultiByte(PCSTR str);
 PSTR SECUR32_AllocMultiByteFromWide(PCWSTR str);

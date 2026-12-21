@@ -28,7 +28,7 @@
 #include "wine/debug.h"
 #include "editstr.h"
 #include "rtf.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "undocuser.h"
 #include "riched20.h"
 #endif
@@ -1379,7 +1379,7 @@ static LRESULT RichEditWndProc_common( HWND hwnd, UINT msg, WPARAM wparam,
     {
         int len;
         LONG codepage = unicode ? CP_UNICODE : CP_ACP;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         WCHAR *text;
 
         if (!unicode && lparam && (!strncmp( (char *)lparam, "{\\rtf", 5 ) || !strncmp( (char *)lparam, "{\\urtf", 6 )))
@@ -1569,14 +1569,14 @@ LRESULT WINAPI RichEdit10ANSIWndProc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM
     return RichEditANSIWndProc( hwnd, msg, wparam, lparam );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static WNDPROC re_combobox_proc;
 static WNDPROC re_listbox_proc;
 #endif
 
 static LRESULT WINAPI REComboWndProc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return CallWindowProcW( re_combobox_proc, hwnd, msg, wparam, lparam );
 #else
     /* FIXME: Not implemented */
@@ -1588,7 +1588,7 @@ static LRESULT WINAPI REComboWndProc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM
 
 static LRESULT WINAPI REListWndProc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return CallWindowProcW( re_listbox_proc, hwnd, msg, wparam, lparam );
 #else
     /* FIXME: Not implemented */
@@ -1608,11 +1608,11 @@ LRESULT WINAPI REExtendedRegisterClass( void )
 {
     WNDCLASSW wc;
     UINT result;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WNDCLASSW base;
 #endif
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     FIXME( "semi stub\n" );
 #endif
     wc.cbClsExtra = 0;
@@ -1628,7 +1628,7 @@ LRESULT WINAPI REExtendedRegisterClass( void )
         wc.style = CS_PARENTDC | CS_DBLCLKS | CS_GLOBALCLASS;
         wc.lpfnWndProc = REListWndProc;
         wc.lpszClassName = L"REListBox20W";
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (GetClassInfoW( NULL, L"ListBox", &base ))
         {
             re_listbox_proc = base.lpfnWndProc;
@@ -1645,7 +1645,7 @@ LRESULT WINAPI REExtendedRegisterClass( void )
         wc.style = CS_PARENTDC | CS_DBLCLKS | CS_GLOBALCLASS | CS_VREDRAW | CS_HREDRAW;
         wc.lpfnWndProc = REComboWndProc;
         wc.lpszClassName = L"REComboBox20W";
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (GetClassInfoW( NULL, L"ComboBox", &base ))
         {
             re_combobox_proc = base.lpfnWndProc;
@@ -1683,20 +1683,20 @@ static BOOL register_classes( HINSTANCE instance )
     {
         wcW.lpszClassName = RICHEDIT_CLASS20W;
         if (!RegisterClassW( &wcW )) return FALSE;
-#ifdef __REACTOS__
-        wcW.lpszClassName = L"RICHEDIT50W";
-#else
+#ifndef __LIBERNT__
         wcW.lpszClassName = MSFTEDIT_CLASS;
-#endif
         if (!RegisterClassW( &wcW )) return FALSE;
+#endif
     }
     else
     {
         /* WNDCLASSA/W have the same layout */
         wcW.lpszClassName = (LPCWSTR)"RichEdit20W";
         if (!RegisterClassA( (WNDCLASSA *)&wcW )) return FALSE;
+#ifndef __LIBERNT__
         wcW.lpszClassName = (LPCWSTR)"RichEdit50W";
         if (!RegisterClassA( (WNDCLASSA *)&wcW )) return FALSE;
+#endif
     }
 
     wcA.style = CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW | CS_GLOBALCLASS;
@@ -1710,8 +1710,10 @@ static BOOL register_classes( HINSTANCE instance )
     wcA.lpszMenuName = NULL;
     wcA.lpszClassName = RICHEDIT_CLASS20A;
     if (!RegisterClassA( &wcA )) return FALSE;
+#ifndef __LIBERNT__
     wcA.lpszClassName = "RichEdit50A";
     if (!RegisterClassA( &wcA )) return FALSE;
+#endif
 
     return TRUE;
 }
@@ -1730,9 +1732,13 @@ BOOL WINAPI DllMain( HINSTANCE instance, DWORD reason, void *reserved )
     case DLL_PROCESS_DETACH:
         if (reserved) break;
         UnregisterClassW( RICHEDIT_CLASS20W, 0 );
+#ifndef __LIBERNT__
         UnregisterClassW( MSFTEDIT_CLASS, 0 );
+#endif
         UnregisterClassA( RICHEDIT_CLASS20A, 0 );
+#ifndef __LIBERNT__
         UnregisterClassA( "RichEdit50A", 0 );
+#endif
         if (listbox_registered) UnregisterClassW( L"REListBox20W", 0 );
         if (combobox_registered) UnregisterClassW( L"REComboBox20W", 0 );
         LookupCleanup();

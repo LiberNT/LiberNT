@@ -12,12 +12,13 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateGeometryShaderWithStreamOutput(con
     if (out) *out = NULL;
     if (count > D3D11_SO_STREAM_COUNT * D3D11_SO_OUTPUT_COMPONENT_COUNT
             || (!!entries != !!count) || stride_count > D3D11_SO_BUFFER_SLOT_COUNT
-            || (stride_count && !strides)
+            || (!!stride_count != !!strides)
             || (rasterized_stream != D3D11_SO_NO_RASTERIZED_STREAM && rasterized_stream >= D3D11_SO_STREAM_COUNT))
         return E_INVALIDARG;
     bool fl10 = feature_level < D3D_FEATURE_LEVEL_11_0;
     if (fl10 && (rasterized_stream || stride_count > 1 || (!count && stride_count))) return E_INVALIDARG;
 
+    const UINT component_limit = fl10 ? D3D10_SO_SINGLE_BUFFER_COMPONENT_LIMIT : D3D11_SO_OUTPUT_COMPONENT_COUNT;
     NativeShaderBytecode bytecode;
     HRESULT hr = bytecode.Parse(code, length, ~0u);
     if (FAILED(hr)) return hr;
@@ -53,7 +54,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateGeometryShaderWithStreamOutput(con
         if (used_buffers <= slot) used_buffers = slot + 1;
         ++buffer_entries[slot];
         buffer_bytes[slot] += 4 * entry.ComponentCount;
-        if (buffer_bytes[slot] > D3D11_SO_BUFFER_MAX_STRIDE_IN_BYTES) return E_INVALIDARG;
+        if (buffer_bytes[slot] > 4 * component_limit) return E_INVALIDARG;
         auto &ddi = translated.Data()[i];
         ddi.Stream = entry.Stream;
         ddi.OutputSlot = slot;
@@ -127,15 +128,17 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateGeometryShaderWithStreamOutput(con
         return E_NOTIMPL;
     if (!out) return S_FALSE;
 
+    const UINT stage_outputs = bytecode.signatures.NumOutputSignatureEntries;
+    bytecode.KeepOutputStream(rasterized_stream);
     D3D10DDIARG_STAGE_IO_SIGNATURES signatures = bytecode.signatures;
     D3D11_1DDIARG_STAGE_IO_SIGNATURES modern = bytecode.modern_signatures;
     if (passthrough)
     {
         /* With no GS program the previous stage's outputs are forwarded. */
         signatures.pInputSignature = signatures.pOutputSignature;
-        signatures.NumInputSignatureEntries = signatures.NumOutputSignatureEntries;
+        signatures.NumInputSignatureEntries = stage_outputs;
         modern.pInputSignature = modern.pOutputSignature;
-        modern.NumInputSignatureEntries = modern.NumOutputSignatureEntries;
+        modern.NumInputSignatureEntries = stage_outputs;
     }
     D3D11DDIARG_CREATEGEOMETRYSHADERWITHSTREAMOUTPUT args = {};
     args.pShaderCode = passthrough ? NULL : bytecode.tokens;

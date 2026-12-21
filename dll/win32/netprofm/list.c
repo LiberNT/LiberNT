@@ -38,7 +38,8 @@
 #include "wine/debug.h"
 #include "wine/list.h"
 #include "netprofm_private.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+#include <libernt/netlist.h>
 #include <libernt/nlaprobe.h>
 #endif
 
@@ -55,10 +56,11 @@ struct network
     VARIANT_BOOL         connected_to_internet_v6;
     VARIANT_BOOL         connected_v4;
     VARIANT_BOOL         connected_v6;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IPropertyBag         IPropertyBag_iface;
     DWORD                internet_flags_v4;
     DWORD                internet_flags_v6;
+    SYSTEMTIME           first_seen;
 #endif
 };
 
@@ -76,7 +78,7 @@ struct connection
     VARIANT_BOOL           connected_to_internet_v6;
     VARIANT_BOOL           connected_v4;
     VARIANT_BOOL           connected_v6;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IPropertyBag           IPropertyBag_iface;
     DWORD                  internet_flags_v4;
     DWORD                  internet_flags_v6;
@@ -109,12 +111,13 @@ struct list_manager
     struct connection_point cost_mgr_cp;
     struct connection_point conn_mgr_cp;
     struct connection_point events_cp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HKEY                nla_key;
     HANDLE              nla_event;
     HANDLE              nla_quit;
     HANDLE              nla_thread;
     DWORD               nla_thread_id;
+    LONG                service_started;
 #endif
 };
 
@@ -125,9 +128,37 @@ struct sink_entry
     IUnknown *unk;
 };
 
+#ifdef __LIBERNT__
+static BOOL is_setup_in_progress(void)
+{
+    DWORD value = 0, size = sizeof(value);
+
+    return !RegGetValueW( HKEY_LOCAL_MACHINE, L"SYSTEM\\Setup", L"SystemSetupInProgress", RRF_RT_REG_DWORD, NULL,
+                          &value, &size ) && value;
+}
+
+static void start_list_service( struct list_manager *mgr )
+{
+    IUnknown *unk;
+    HRESULT hr;
+
+    if (InterlockedCompareExchange( &mgr->service_started, 1, 0 )) return;
+    if (is_setup_in_progress()) return;
+
+    hr = CoCreateInstance( &CLSID_NetworkListService, NULL, CLSCTX_LOCAL_SERVER, &IID_IUnknown, (void **)&unk );
+    if (hr == S_OK)
+    {
+        IUnknown_Release( unk );
+        return;
+    }
+    if (hr == CO_E_NOTINITIALIZED) InterlockedExchange( &mgr->service_started, 0 );
+    WARN( "failed to start the network list service, hr %#lx\n", hr );
+}
+#endif
+
 static ULONG network_release_internal( struct network *network );
 static ULONG connection_release_internal( struct connection *connection );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void unwatch_nla_state( struct list_manager *mgr );
 #endif
 
@@ -250,6 +281,10 @@ static HRESULT WINAPI connection_point_Advise(
     if (!sink || !cookie)
         return E_POINTER;
 
+#ifdef __LIBERNT__
+    start_list_service( mgr );
+#endif
+
     hr = IUnknown_QueryInterface( sink, &cp->iid, (void**)&unk );
     if (FAILED(hr))
     {
@@ -364,7 +399,7 @@ static HRESULT WINAPI network_QueryInterface(
         INetwork_AddRef( iface );
         return S_OK;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (IsEqualIID( riid, &IID_IPropertyBag ))
     {
         *obj = &network->IPropertyBag_iface;
@@ -460,7 +495,7 @@ static HRESULT WINAPI network_Invoke(
     return E_NOTIMPL;
 }
 
-static const WCHAR profiles_keyW[] = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\NetworkList\\Profiles";
+static const WCHAR profiles_keyW[] = NETLIST_PROFILES_KEY;
 
 static LONG open_profile_key( const GUID *id, REGSAM access, BOOL create, HKEY *key )
 {
@@ -469,8 +504,8 @@ static LONG open_profile_key( const GUID *id, REGSAM access, BOOL create, HKEY *
               id->Data1, id->Data2, id->Data3, id->Data4[0], id->Data4[1], id->Data4[2], id->Data4[3],
               id->Data4[4], id->Data4[5], id->Data4[6], id->Data4[7] );
     if (create)
-        return RegCreateKeyExW( HKEY_LOCAL_MACHINE, path, 0, NULL, 0, access, NULL, key, NULL );
-    return RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, access, key );
+        return RegCreateKeyExW( HKEY_LOCAL_MACHINE, path, 0, NULL, 0, access | KEY_WOW64_64KEY, NULL, key, NULL );
+    return RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, access | KEY_WOW64_64KEY, key );
 }
 
 static HRESULT read_profile_string( const GUID *id, const WCHAR *value, const WCHAR *fallback, BSTR *ret )
@@ -489,6 +524,27 @@ static HRESULT read_profile_string( const GUID *id, const WCHAR *value, const WC
     if (!buf[0] && fallback) lstrcpynW( buf, fallback, sizeof(buf) / sizeof(buf[0]) );
     if (!(*ret = SysAllocString( buf ))) return E_OUTOFMEMORY;
     return S_OK;
+}
+
+static BOOL read_profile_date( HKEY key, const WCHAR *value, FILETIME *date )
+{
+    SYSTEMTIME time;
+    DWORD type, size = sizeof(time);
+
+    if (RegQueryValueExW( key, value, NULL, &type, (BYTE *)&time, &size ) || type != REG_BINARY || size != sizeof(time))
+        return FALSE;
+    return SystemTimeToFileTime( &time, date );
+}
+
+static BOOL read_profile_dates( const GUID *id, FILETIME *created, FILETIME *connected )
+{
+    BOOL ret;
+    HKEY key;
+
+    if (open_profile_key( id, KEY_QUERY_VALUE, FALSE, &key )) return FALSE;
+    ret = read_profile_date( key, NETLIST_CREATED, created ) && read_profile_date( key, NETLIST_LAST_CONNECTED, connected );
+    RegCloseKey( key );
+    return ret;
 }
 
 static HRESULT write_profile_string( const GUID *id, const WCHAR *value, const WCHAR *str )
@@ -512,7 +568,7 @@ static HRESULT WINAPI network_GetName(
     TRACE( "%p, %p\n", iface, pszNetworkName );
 
     if (!pszNetworkName) return E_POINTER;
-    return read_profile_string( &network->id, L"ProfileName", L"Network", pszNetworkName );
+    return read_profile_string( &network->id, L"ProfileName", NETLIST_DEFAULT_NAME, pszNetworkName );
 }
 
 static HRESULT WINAPI network_SetName(
@@ -599,9 +655,24 @@ static HRESULT WINAPI network_GetTimeCreatedAndConnected(
     DWORD *pdwLowDateTimeConnected,
     DWORD *pdwHighDateTimeConnected )
 {
-    FIXME( "%p, %p, %p, %p, %p\n", iface, pdwLowDateTimeCreated, pdwHighDateTimeCreated,
+    struct network *network = impl_from_INetwork( iface );
+    FILETIME created, connected;
+
+    TRACE( "%p, %p, %p, %p, %p\n", iface, pdwLowDateTimeCreated, pdwHighDateTimeCreated,
         pdwLowDateTimeConnected, pdwHighDateTimeConnected );
-    return E_NOTIMPL;
+
+    if (!pdwLowDateTimeCreated || !pdwHighDateTimeCreated || !pdwLowDateTimeConnected || !pdwHighDateTimeConnected)
+        return E_POINTER;
+    if (!read_profile_dates( &network->id, &created, &connected ))
+    {
+        if (!SystemTimeToFileTime( &network->first_seen, &created )) return HRESULT_FROM_WIN32( GetLastError() );
+        connected = created;
+    }
+    *pdwLowDateTimeCreated = created.dwLowDateTime;
+    *pdwHighDateTimeCreated = created.dwHighDateTime;
+    *pdwLowDateTimeConnected = connected.dwLowDateTime;
+    *pdwHighDateTimeConnected = connected.dwHighDateTime;
+    return S_OK;
 }
 
 static HRESULT WINAPI network_get_IsConnectedToInternet(
@@ -708,7 +779,7 @@ static const struct INetworkVtbl network_vtbl =
     network_SetCategory
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT read_internet_property( LPCOLESTR name, VARIANT *var, DWORD flags_v4, DWORD flags_v6 )
 {
     if (!name || !var) return E_POINTER;
@@ -781,8 +852,9 @@ static struct network *create_network( struct list_manager *mgr, const GUID *id 
     if (!(ret = calloc( 1, sizeof(*ret) ))) return NULL;
 
     ret->INetwork_iface.lpVtbl = &network_vtbl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ret->IPropertyBag_iface.lpVtbl = &network_bag_vtbl;
+    GetLocalTime( &ret->first_seen );
 #endif
     ret->refs = 1;
     ret->id   = *id;
@@ -815,7 +887,7 @@ static ULONG WINAPI cost_manager_Release(
     return INetworkListManager_Release( &mgr->INetworkListManager_iface );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD default_route_interface( NET_IFINDEX *index )
 {
     MIB_IPFORWARD_TABLE2 *table;
@@ -1509,7 +1581,7 @@ static ULONG WINAPI list_manager_Release(
         if (mgr->iface_change) CancelMibChangeNotify2( mgr->iface_change );
         if (mgr->addr_change) CancelMibChangeNotify2( mgr->addr_change );
         if (mgr->route_change) CancelMibChangeNotify2( mgr->route_change );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         unwatch_nla_state( mgr );
 #endif
 
@@ -1617,6 +1689,9 @@ static HRESULT WINAPI list_manager_GetNetworks(
     struct list_manager *mgr = impl_from_INetworkListManager( iface );
 
     TRACE( "%p, %x, %p\n", iface, Flags, ppEnumNetwork );
+#ifdef __LIBERNT__
+    start_list_service( mgr );
+#endif
 
     return create_networks_enum( mgr, Flags, ppEnumNetwork );
 }
@@ -1630,6 +1705,9 @@ static HRESULT WINAPI list_manager_GetNetwork(
     struct network *network;
 
     TRACE( "%p, %s, %p\n", iface, debugstr_guid(&gdNetworkId), ppNetwork );
+#ifdef __LIBERNT__
+    start_list_service( mgr );
+#endif
 
     EnterCriticalSection( &mgr->cs );
     LIST_FOR_EACH_ENTRY( network, &mgr->networks, struct network, entry )
@@ -1654,6 +1732,9 @@ static HRESULT WINAPI list_manager_GetNetworkConnections(
     struct list_manager *mgr = impl_from_INetworkListManager( iface );
 
     TRACE( "%p, %p\n", iface, ppEnum );
+#ifdef __LIBERNT__
+    start_list_service( mgr );
+#endif
     return create_connections_enum( mgr, ppEnum );
 }
 
@@ -1667,6 +1748,9 @@ static HRESULT WINAPI list_manager_GetNetworkConnection(
 
     TRACE( "%p, %s, %p\n", iface, debugstr_guid(&gdNetworkConnectionId),
             ppNetworkConnection );
+#ifdef __LIBERNT__
+    start_list_service( mgr );
+#endif
 
     EnterCriticalSection( &mgr->cs );
     LIST_FOR_EACH_ENTRY( connection, &mgr->connections, struct connection, entry )
@@ -1692,6 +1776,9 @@ static HRESULT WINAPI list_manager_IsConnectedToInternet(
     struct network *network;
 
     TRACE( "%p, %p\n", iface, pbIsConnected );
+#ifdef __LIBERNT__
+    start_list_service( mgr );
+#endif
 
     EnterCriticalSection( &mgr->cs );
     LIST_FOR_EACH_ENTRY( network, &mgr->networks, struct network, entry )
@@ -1717,6 +1804,9 @@ static HRESULT WINAPI list_manager_IsConnected(
     struct network *network;
 
     TRACE( "%p, %p\n", iface, pbIsConnected );
+#ifdef __LIBERNT__
+    start_list_service( mgr );
+#endif
 
     EnterCriticalSection( &mgr->cs );
     LIST_FOR_EACH_ENTRY( network, &mgr->networks, struct network, entry )
@@ -1742,6 +1832,9 @@ static HRESULT WINAPI list_manager_GetConnectivity(
     struct network *network;
 
     TRACE( "%p, %p\n", iface, pConnectivity );
+#ifdef __LIBERNT__
+    start_list_service( mgr );
+#endif
 
     *pConnectivity = NLM_CONNECTIVITY_DISCONNECTED;
 
@@ -1880,7 +1973,7 @@ static HRESULT WINAPI connection_QueryInterface(
     {
         *obj = &connection->INetworkConnectionCost_iface;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (IsEqualIID( riid, &IID_IPropertyBag ))
     {
         *obj = &connection->IPropertyBag_iface;
@@ -2156,7 +2249,7 @@ static const INetworkConnectionCostVtbl connection_cost_vtbl =
     connection_cost_GetDataPlanStatus
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline struct connection *impl_from_connection_IPropertyBag( IPropertyBag *iface )
 {
     return CONTAINING_RECORD( iface, struct connection, IPropertyBag_iface );
@@ -2213,7 +2306,7 @@ static struct connection *create_connection( struct list_manager *mgr, const GUI
 
     ret->INetworkConnection_iface.lpVtbl     = &connection_vtbl;
     ret->INetworkConnectionCost_iface.lpVtbl = &connection_cost_vtbl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ret->IPropertyBag_iface.lpVtbl = &connection_bag_vtbl;
 #endif
     ret->refs = 1;
@@ -2291,7 +2384,7 @@ struct adapter_state
     VARIANT_BOOL connected_to_internet_v6;
     VARIANT_BOOL connected_v4;
     VARIANT_BOOL connected_v6;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD        internet_flags_v4;
     DWORD        internet_flags_v6;
 #endif
@@ -2310,7 +2403,7 @@ static void get_adapter_state( const IP_ADAPTER_ADDRESSES *aa, struct adapter_st
     if (has_ipv4_gateway_address( aa )) state->connected_to_internet_v4 = VARIANT_TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD get_probe_result( const GUID *id, const WCHAR *family )
 {
     WCHAR path[ARRAY_SIZE(NLA_CONNECTIVITY_KEY) + 40] = NLA_CONNECTIVITY_KEY L"\\";
@@ -2539,7 +2632,7 @@ static void update_networks( struct list_manager *mgr, BOOL notify )
     {
         if (!get_adapter_id( aa, &id )) continue;
         get_adapter_state( aa, &state );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         apply_probe_state( &id, &state );
 #endif
 
@@ -2550,7 +2643,7 @@ static void update_networks( struct list_manager *mgr, BOOL notify )
                 network->connected_v6 == state.connected_v6 &&
                 network->connected_to_internet_v4 == state.connected_to_internet_v4 &&
                 network->connected_to_internet_v6 == state.connected_to_internet_v6
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 && network->internet_flags_v4 == state.internet_flags_v4 &&
                 network->internet_flags_v6 == state.internet_flags_v6
 #endif
@@ -2580,7 +2673,7 @@ static void update_networks( struct list_manager *mgr, BOOL notify )
         network->connected_v6 = state.connected_v6;
         network->connected_to_internet_v4 = state.connected_to_internet_v4;
         network->connected_to_internet_v6 = state.connected_to_internet_v6;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         network->internet_flags_v4 = state.internet_flags_v4;
         network->internet_flags_v6 = state.internet_flags_v6;
 #endif
@@ -2591,7 +2684,7 @@ static void update_networks( struct list_manager *mgr, BOOL notify )
             connection->connected_v6 = state.connected_v6;
             connection->connected_to_internet_v4 = state.connected_to_internet_v4;
             connection->connected_to_internet_v6 = state.connected_to_internet_v6;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             connection->internet_flags_v4 = state.internet_flags_v4;
             connection->internet_flags_v6 = state.internet_flags_v6;
 #endif
@@ -2685,7 +2778,7 @@ static void WINAPI route_change_callback( PVOID context, PMIB_IPFORWARD_ROW2 row
     INetworkListManager_Release( &mgr->INetworkListManager_iface );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HMODULE nla_module;
 
 static DWORD WINAPI nla_watch_thread( void *context )
@@ -2780,7 +2873,7 @@ HRESULT list_manager_create( void **obj )
     error = NotifyRouteChange2( AF_UNSPEC, route_change_callback, mgr, FALSE,
                                 &mgr->route_change );
     if (error) WARN( "failed to register route notifications, error %lu\n", error );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     watch_nla_state( mgr );
 #endif
 

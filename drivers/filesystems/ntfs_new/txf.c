@@ -599,6 +599,48 @@ NtfsTxfFullName(_In_ PVolumeContextBlock VolCB,
 
 static
 NTSTATUS
+NtfsTxfCreateFile(_Out_ PHANDLE Handle,
+                  _In_ ACCESS_MASK Access,
+                  _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+                  _In_ ULONG Attributes,
+                  _In_ ULONG Disposition,
+                  _In_ ULONG Options,
+                  _Out_opt_ PULONG_PTR Information)
+{
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS Status;
+
+    ASSERT(ObjectAttributes->Attributes & OBJ_KERNEL_HANDLE);
+    IoStatus.Status = STATUS_SUCCESS;
+    IoStatus.Information = 0;
+    Status = IoCreateFile(Handle,
+                          Access,
+                          ObjectAttributes,
+                          &IoStatus,
+                          NULL,
+                          Attributes,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                          Disposition,
+                          Options | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_FOR_BACKUP_INTENT,
+                          NULL,
+                          0,
+                          CreateFileTypeNone,
+                          NULL,
+                          IO_NO_PARAMETER_CHECKING | IO_STOP_ON_SYMLINK);
+    if (Status == STATUS_STOPPED_ON_SYMLINK)
+    {
+        if (IoStatus.Information)
+            ExFreePool((PVOID)IoStatus.Information);
+        IoStatus.Information = 0;
+        *Handle = NULL;
+    }
+    if (Information)
+        *Information = IoStatus.Information;
+    return Status;
+}
+
+static
+NTSTATUS
 NtfsTxfOpen(_In_ PVolumeContextBlock VolCB,
             _In_ PCUNICODE_STRING Path,
             _In_ ACCESS_MASK Access,
@@ -608,7 +650,6 @@ NtfsTxfOpen(_In_ PVolumeContextBlock VolCB,
             _Out_ PHANDLE Handle)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
-    IO_STATUS_BLOCK IoStatus;
     UNICODE_STRING FullName;
     NTSTATUS Status;
 
@@ -617,17 +658,7 @@ NtfsTxfOpen(_In_ PVolumeContextBlock VolCB,
     if (!NT_SUCCESS(Status))
         return Status;
     InitializeObjectAttributes(&ObjectAttributes, &FullName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    Status = ZwCreateFile(Handle,
-                          Access | SYNCHRONIZE,
-                          &ObjectAttributes,
-                          &IoStatus,
-                          NULL,
-                          Attributes,
-                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                          Disposition,
-                          Options | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_FOR_BACKUP_INTENT,
-                          NULL,
-                          0);
+    Status = NtfsTxfCreateFile(Handle, Access | SYNCHRONIZE, &ObjectAttributes, Attributes, Disposition, Options, NULL);
     NtfsTxfFreeString(&FullName);
     return Status;
 }
@@ -729,26 +760,36 @@ NtfsTxfSetName(_In_ PVolumeContextBlock VolCB,
 {
     PFILE_RENAME_INFORMATION Rename;
     IO_STATUS_BLOCK IoStatus;
-    UNICODE_STRING FullName;
-    HANDLE Handle;
+    UNICODE_STRING Parent, Leaf;
+    HANDLE Handle, ParentHandle;
     ULONG Size;
+    USHORT Index;
     NTSTATUS Status;
 
-    Status = NtfsTxfFullName(VolCB, NewName, &FullName);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    Size = FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) + FullName.Length;
+    Index = NewName->Length / sizeof(WCHAR);
+    while (Index > 0 && NewName->Buffer[Index - 1] != L'\\')
+        Index--;
+    if (Index == 0 || Index == NewName->Length / sizeof(WCHAR))
+        return STATUS_OBJECT_NAME_INVALID;
+    Parent.Buffer = NewName->Buffer;
+    Parent.Length = Parent.MaximumLength = (USHORT)((Index > 1 ? Index - 1 : 1) * sizeof(WCHAR));
+    Leaf.Buffer = NewName->Buffer + Index;
+    Leaf.Length = Leaf.MaximumLength = NewName->Length - Index * sizeof(WCHAR);
+
+    Size = FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) + Leaf.Length;
     Rename = ExAllocatePoolZero(PagedPool, Size, TAG_NTFS_TXF);
     if (!Rename)
-    {
-        NtfsTxfFreeString(&FullName);
         return STATUS_INSUFFICIENT_RESOURCES;
+    Status = NtfsTxfOpen(VolCB, &Parent, FILE_TRAVERSE, 0, FILE_OPEN, FILE_DIRECTORY_FILE, &ParentHandle);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Rename, TAG_NTFS_TXF);
+        return Status;
     }
     Rename->ReplaceIfExists = FALSE;
-    Rename->RootDirectory = NULL;
-    Rename->FileNameLength = FullName.Length;
-    RtlCopyMemory(Rename->FileName, FullName.Buffer, FullName.Length);
-    NtfsTxfFreeString(&FullName);
+    Rename->RootDirectory = ParentHandle;
+    Rename->FileNameLength = Leaf.Length;
+    RtlCopyMemory(Rename->FileName, Leaf.Buffer, Leaf.Length);
 
     Status = NtfsTxfOpen(VolCB, Existing, Link ? FILE_WRITE_ATTRIBUTES : DELETE, 0, FILE_OPEN,
                          FILE_OPEN_REPARSE_POINT, &Handle);
@@ -758,6 +799,7 @@ NtfsTxfSetName(_In_ PVolumeContextBlock VolCB,
                                       Link ? FileLinkInformation : FileRenameInformation);
         ZwClose(Handle);
     }
+    ZwClose(ParentHandle);
     ExFreePoolWithTag(Rename, TAG_NTFS_TXF);
     return Status;
 }
@@ -1199,9 +1241,9 @@ NtfsTxfOpenStaging(_In_ PVolumeContextBlock VolCB,
                    _Out_ PHANDLE Handle)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
-    IO_STATUS_BLOCK IoStatus;
     PSECURITY_DESCRIPTOR Descriptor;
     UNICODE_STRING FullName;
+    ULONG_PTR Information;
     NTSTATUS Status;
 
     *Handle = NULL;
@@ -1215,18 +1257,14 @@ NtfsTxfOpenStaging(_In_ PVolumeContextBlock VolCB,
         return Status;
     }
     InitializeObjectAttributes(&ObjectAttributes, &FullName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, Descriptor);
-    Status = ZwCreateFile(Handle,
-                          FILE_LIST_DIRECTORY | WRITE_DAC | WRITE_OWNER | SYNCHRONIZE,
-                          &ObjectAttributes,
-                          &IoStatus,
-                          NULL,
-                          FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM,
-                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                          Create ? FILE_OPEN_IF : FILE_OPEN,
-                          FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_FOR_BACKUP_INTENT,
-                          NULL,
-                          0);
-    if (NT_SUCCESS(Status) && IoStatus.Information != FILE_CREATED)
+    Status = NtfsTxfCreateFile(Handle,
+                               FILE_LIST_DIRECTORY | WRITE_DAC | WRITE_OWNER | SYNCHRONIZE,
+                               &ObjectAttributes,
+                               FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM,
+                               Create ? FILE_OPEN_IF : FILE_OPEN,
+                               FILE_DIRECTORY_FILE,
+                               &Information);
+    if (NT_SUCCESS(Status) && Information != FILE_CREATED)
     {
         Status = ZwSetSecurityObject(*Handle, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, Descriptor);
         if (!NT_SUCCESS(Status))

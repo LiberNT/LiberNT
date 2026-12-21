@@ -229,12 +229,18 @@ XhciHandleEvent(
         return;
     }
 
-    if (Type != TRB_TRANSFER_EVENT || (Code >= XHCI_CC_STOPPED && Code <= XHCI_CC_STOPPED_SHORT))
+    if (Type != TRB_TRANSFER_EVENT)
         return;
 
     Endpoint = XhciFindEndpoint(Adapter, Event[3] >> TRB_SLOT_SHIFT, (Event[3] >> TRB_ENDPOINT_SHIFT) & 0x1F);
     if (!Endpoint || Endpoint->Done)
         return;
+
+    if (Code >= XHCI_CC_STOPPED && Code <= XHCI_CC_STOPPED_SHORT)
+    {
+        Endpoint->Stopped = TRUE;
+        return;
+    }
 
     if (Pointer != Endpoint->FirstTrb && Pointer != Endpoint->DataTrb && Pointer != Endpoint->LastTrb)
         return;
@@ -292,6 +298,33 @@ XhciProcessRing(
     }
 }
 
+/* The OS stops the endpoints when it takes the controller over and then starts them again. A stopped transfer goes on
+ * only when the controller left its dequeue pointer there; otherwise it never completes and has to be queued again */
+static
+VOID
+XhciCheckStopped(
+    _In_ PUSBNET_ADAPTER Adapter,
+    _Inout_ PUSBNET_ENDPOINT Endpoint)
+{
+    volatile ULONG *Context;
+    ULONG64 Dequeue;
+
+    if (!Endpoint->Stopped || Endpoint->Done || !Endpoint->Dci)
+        return;
+
+    Context = (volatile ULONG *)(Adapter->Device->Context + Endpoint->Dci * Adapter->ContextSize);
+    if ((Context[0] & EP_STATE_MASK) != EP_STATE_RUNNING)
+        return;
+
+    Endpoint->Stopped = FALSE;
+    Dequeue = (Context[2] & ~(ULONG)(USBNET_TRB_SIZE - 1)) | ((ULONG64)Context[3] << 32);
+    if (Dequeue != Endpoint->FirstTrb && Dequeue != Endpoint->LastTrb)
+    {
+        Endpoint->Completion = XHCI_CC_STOPPED;
+        Endpoint->Done = TRUE;
+    }
+}
+
 VOID
 XhciProcessEvents(
     _In_ PUSBNET_ADAPTER Adapter)
@@ -300,6 +333,9 @@ XhciProcessEvents(
     {
         XhciProcessRing(Adapter, Adapter->SharedEvents, Adapter->SharedEventsPhysical,
                         &Adapter->SharedEventDequeue, &Adapter->SharedEventCycle, USBNET_SHARED_INTERRUPTER);
+        XhciCheckStopped(Adapter, &Adapter->BulkIn);
+        XhciCheckStopped(Adapter, &Adapter->BulkOut);
+        XhciCheckStopped(Adapter, &Adapter->Status);
     }
     else
     {
@@ -316,6 +352,9 @@ XhciCommand(
     _In_ ULONG Control)
 {
     ULONG i;
+
+    if (Adapter->HostCommand)
+        return Adapter->HostCommand(Adapter->Host, Pointer, Control, &Adapter->CommandSlot);
 
     if (Adapter->Shared)
         return STATUS_DEVICE_BUSY;
@@ -425,20 +464,21 @@ XhciInitializeEventRing(
     XhciWrite64(Interrupter + XHCI_RT_ERSTBA, XhciPhysical(Erst));
 }
 
+static
 NTSTATUS
-XhciInitialize(
-    _In_ PUSBNET_ADAPTER Adapter)
+XhciReadCapabilities(
+    _In_ PUSBNET_ADAPTER Adapter,
+    _Out_ PULONG HccParams)
 {
     PUCHAR Registers = Adapter->Registers;
-    PUCHAR Operational, Runtime;
-    ULONG Params1, Params2, Capabilities, Value, Port, i;
-    NTSTATUS Status;
+    ULONG Params1, Params2, Capabilities;
 
-    Adapter->Operational = Operational = Registers + (XhciRead(Registers + XHCI_CAP_LENGTH) & 0xFF);
+    Adapter->Operational = Registers + (XhciRead(Registers + XHCI_CAP_LENGTH) & 0xFF);
     Params1 = XhciRead(Registers + XHCI_CAP_HCSPARAMS1);
     Params2 = XhciRead(Registers + XHCI_CAP_HCSPARAMS2);
     Capabilities = XhciRead(Registers + XHCI_CAP_HCCPARAMS1);
-    Adapter->Runtime = Runtime = Registers + (XhciRead(Registers + XHCI_CAP_RTSOFF) & ~0x1F);
+    *HccParams = Capabilities;
+    Adapter->Runtime = Registers + (XhciRead(Registers + XHCI_CAP_RTSOFF) & ~0x1F);
     Adapter->Doorbells = Registers + (XhciRead(Registers + XHCI_CAP_DBOFF) & ~0x3);
     /* FIXME: a controller with more than USBNET_MAX_SLOTS slots leaves the OS that many while it keeps the debugger's MaxSlotsEn */
     Adapter->MaxSlots = min(Params1 & 0xFF, USBNET_MAX_SLOTS);
@@ -451,7 +491,7 @@ XhciInitialize(
         return STATUS_DEVICE_NOT_READY;
 
     if (Adapter->Scratchpads > USBNET_MAX_SCRATCHPAD ||
-        !(XhciRead(Operational + XHCI_OP_PAGESIZE) & XHCI_PAGESIZE_4K))
+        !(XhciRead(Adapter->Operational + XHCI_OP_PAGESIZE) & XHCI_PAGESIZE_4K))
     {
         return STATUS_NOT_SUPPORTED;
     }
@@ -464,6 +504,51 @@ XhciInitialize(
         return STATUS_NOT_SUPPORTED;
     }
 
+    return STATUS_SUCCESS;
+}
+
+/* The OS driver runs the controller: use the second interrupter and leave everything else as it is */
+NTSTATUS
+XhciAttach(
+    _In_ PUSBNET_ADAPTER Adapter,
+    _In_ PULONG64 Dcbaa)
+{
+    ULONG Capabilities;
+    NTSTATUS Status;
+
+    Status = XhciReadCapabilities(Adapter, &Capabilities);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (Adapter->Interrupters <= USBNET_SHARED_INTERRUPTER ||
+        (XhciRead(Adapter->Operational + XHCI_OP_USBSTS) & XHCI_USBSTS_HALTED))
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    Adapter->Dcbaa = Dcbaa;
+    XhciInitializeEventRing(Adapter->Runtime + USBNET_SHARED_INTERRUPTER * XHCI_RT_INTERRUPTER_SIZE,
+                            Adapter->SharedErst, Adapter->SharedEvents, &Adapter->SharedEventsPhysical,
+                            &Adapter->SharedEventDequeue, &Adapter->SharedEventCycle);
+    Adapter->Shared = TRUE;
+    Adapter->Running = TRUE;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+XhciInitialize(
+    _In_ PUSBNET_ADAPTER Adapter)
+{
+    PUCHAR Operational, Runtime;
+    ULONG Capabilities, Value, Port, i;
+    NTSTATUS Status;
+
+    Status = XhciReadCapabilities(Adapter, &Capabilities);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Operational = Adapter->Operational;
+    Runtime = Adapter->Runtime;
     XhciTakeOwnership(Adapter, Capabilities);
     Status = XhciReset(Adapter);
     if (!NT_SUCCESS(Status))
@@ -579,7 +664,7 @@ XhciResetPort(
     ULONG Value, Neutral, i;
 
     *Speed = 0;
-    if (Adapter->Shared)
+    if (Adapter->Shared && !Adapter->HostCommand)
         return STATUS_DEVICE_BUSY;
 
     Value = XhciRead(Register);

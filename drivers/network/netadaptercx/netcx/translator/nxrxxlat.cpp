@@ -424,7 +424,10 @@ NxRxXlat::EcReturnDriverAllocatedBuffers(
 
         netMemoryReturnContextOut->Handle = mdlEx->MdlContext.RxBufferReturnContext;
 
-        mdlEx->NetMemoryMdl->OsOwnedReferenceCount--;
+        if (mdlEx->NetMemoryMdl != nullptr)
+        {
+            mdlEx->NetMemoryMdl->OsOwnedReferenceCount--;
+        }
         MmPrepareMdlForReuse(mdlToReturn);
         m_MdlPool.PushToReturn(mdlEx);
 
@@ -1499,9 +1502,10 @@ NxRxXlat::ValidateFragmentAndInitializeMdl(
                 VirtualAddress->VirtualAddress,
                 Fragment->Capacity);
 
-        // if the memory is wrong, but we're not verifying the driver, we drop the fragment
-        // if the driver is verifying, we still attempt to build the MDL and let it bugcheck        
-        isFragmentValid = isFragmentValid && (subrangeIsValid || m_adapterProperties.DriverIsVerifying);
+        // Verifier can diagnose an invalid range only when a source MDL exists.
+        // Keep the return context below even when dropping the fragment.
+        isFragmentValid = isFragmentValid && nxMemoryMdl != nullptr &&
+            (subrangeIsValid || m_adapterProperties.DriverIsVerifying);
 
         if (isFragmentValid)
         {
@@ -1517,7 +1521,10 @@ NxRxXlat::ValidateFragmentAndInitializeMdl(
 
         mdlEx->MdlContext.RxBufferReturnContext = ReturnContext->Handle;
         mdlEx->NetMemoryMdl = nxMemoryMdl;
-        nxMemoryMdl->OsOwnedReferenceCount++;
+        if (nxMemoryMdl != nullptr)
+        {
+            nxMemoryMdl->OsOwnedReferenceCount++;
+        }
     }
 #if !NETCX_REDIRECTOR    
     else if (!m_MdlPool.IsPreBuilt()) // i.e m_rxBufferAllocationMode == NET_CLIENT_MEMORY_MANAGEMENT_MODE_DRIVER, which only exists in KMDF

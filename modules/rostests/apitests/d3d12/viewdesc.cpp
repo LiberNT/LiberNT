@@ -220,6 +220,8 @@ enum test_resource
     RES_VOLUME_RT,
     RES_LINE_RT,
     RES_D32_ARRAY,
+    RES_D24_CUBE,
+    RES_D24_LINE,
 };
 
 static ID3D12Resource *CreateTestResource(ID3D12Device *device, enum test_resource kind)
@@ -266,6 +268,10 @@ static ID3D12Resource *CreateTestResource(ID3D12Device *device, enum test_resour
         { D3D12_RESOURCE_DIMENSION_TEXTURE1D, 32, 1, 3, 1, DXGI_FORMAT_R8G8B8A8_UNORM,
           D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET },
         { D3D12_RESOURCE_DIMENSION_TEXTURE2D, 16, 16, 3, 1, DXGI_FORMAT_D32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL },
+        { D3D12_RESOURCE_DIMENSION_TEXTURE2D, 16, 16, 6, 1, DXGI_FORMAT_D24_UNORM_S8_UINT,
+          D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL },
+        { D3D12_RESOURCE_DIMENSION_TEXTURE1D, 32, 1, 3, 1, DXGI_FORMAT_D24_UNORM_S8_UINT,
+          D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL },
     };
     D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
     D3D12_RESOURCE_DESC desc = {};
@@ -514,6 +520,34 @@ static void TestShaderResourceViews(void)
           0, 0, ALL, 0, TRUE },
         { "wide stencil plane", RES_D32S8, FALSE, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT, D3D12_SRV_DIMENSION_TEXTURE2D, 0,
           0, 0, ALL, 1, TRUE },
+        { "multisampled depth", RES_D24, FALSE, DXGI_FORMAT_R24_UNORM_X8_TYPELESS,
+          D3D12_SRV_DIMENSION_TEXTURE2DMS, 0, 0, 0, 0, 0, TRUE },
+        { "multisampled stencil", RES_D24, FALSE, DXGI_FORMAT_X24_TYPELESS_G8_UINT,
+          D3D12_SRV_DIMENSION_TEXTURE2DMS, 0, 0, 0, 0, 0, TRUE },
+        { "multisampled array depth", RES_D24_CUBE, FALSE, DXGI_FORMAT_R24_UNORM_X8_TYPELESS,
+          D3D12_SRV_DIMENSION_TEXTURE2DMSARRAY, 0, 0, 0, 0, 6, TRUE },
+        { "multisampled array stencil", RES_D24_CUBE, FALSE, DXGI_FORMAT_X24_TYPELESS_G8_UINT,
+          D3D12_SRV_DIMENSION_TEXTURE2DMSARRAY, 0, 0, 0, 0, 6, TRUE },
+        { "cube depth", RES_D24_CUBE, FALSE, DXGI_FORMAT_R24_UNORM_X8_TYPELESS,
+          D3D12_SRV_DIMENSION_TEXTURECUBE, 0, 0, 0, ALL, 0, TRUE },
+        { "cube stencil", RES_D24_CUBE, FALSE, DXGI_FORMAT_X24_TYPELESS_G8_UINT,
+          D3D12_SRV_DIMENSION_TEXTURECUBE, 0, 0, 0, ALL, 0, TRUE },
+        { "cube array depth", RES_D24_CUBE, FALSE, DXGI_FORMAT_R24_UNORM_X8_TYPELESS,
+          D3D12_SRV_DIMENSION_TEXTURECUBEARRAY, 0, 0, 0, ALL, 1, TRUE },
+        { "cube array stencil", RES_D24_CUBE, FALSE, DXGI_FORMAT_X24_TYPELESS_G8_UINT,
+          D3D12_SRV_DIMENSION_TEXTURECUBEARRAY, 0, 0, 0, ALL, 1, TRUE },
+        { "line depth", RES_D24_LINE, FALSE, DXGI_FORMAT_R24_UNORM_X8_TYPELESS,
+          D3D12_SRV_DIMENSION_TEXTURE1D, 0, 0, 0, ALL, 0, TRUE },
+        { "line stencil", RES_D24_LINE, FALSE, DXGI_FORMAT_X24_TYPELESS_G8_UINT,
+          D3D12_SRV_DIMENSION_TEXTURE1D, 0, 0, 0, ALL, 0, TRUE },
+        { "line array depth", RES_D24_LINE, FALSE, DXGI_FORMAT_R24_UNORM_X8_TYPELESS,
+          D3D12_SRV_DIMENSION_TEXTURE1DARRAY, 0, 0, 0, ALL, 3, TRUE },
+        { "line array stencil", RES_D24_LINE, FALSE, DXGI_FORMAT_X24_TYPELESS_G8_UINT,
+          D3D12_SRV_DIMENSION_TEXTURE1DARRAY, 0, 0, 0, ALL, 3, TRUE },
+        { "wide multisampled stencil", RES_D32S8, FALSE, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT, D3D12_SRV_DIMENSION_TEXTURE2DMS,
+          0, 0, 0, 0, 0, TRUE },
+        { "multisampled depth format", RES_D24, FALSE, DXGI_FORMAT_D24_UNORM_S8_UINT, D3D12_SRV_DIMENSION_TEXTURE2DMS,
+          0, 0, 0, 0, 0, FALSE },
         { "depth as float", RES_D32, FALSE, DXGI_FORMAT_R32_FLOAT, D3D12_SRV_DIMENSION_TEXTURE2D, 0, 0, 0, ALL, 0, TRUE },
         { "depth as uint", RES_D32, FALSE, DXGI_FORMAT_R32_UINT, D3D12_SRV_DIMENSION_TEXTURE2D, 0, 0, 0, ALL, 0, FALSE },
         { "depth as depth", RES_D32, FALSE, DXGI_FORMAT_D32_FLOAT, D3D12_SRV_DIMENSION_TEXTURE2D, 0, 0, 0, ALL, 0, FALSE },
@@ -962,13 +996,17 @@ static void TestAccelerationStructureViews(void)
         const char *name;
         BOOL with_resource;
         UINT offset;
+        DXGI_FORMAT format;
+        UINT mapping;
         BOOL valid;
     }
     tests[] =
     {
-        { "aligned", FALSE, 0x100, TRUE },
-        { "misaligned", FALSE, 0x80, FALSE },
-        { "with resource", TRUE, 0x100, FALSE },
+        { "aligned", FALSE, 0x100, DXGI_FORMAT_UNKNOWN, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, TRUE },
+        { "misaligned", FALSE, 0x80, DXGI_FORMAT_UNKNOWN, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, FALSE },
+        { "with resource", TRUE, 0x100, DXGI_FORMAT_UNKNOWN, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, FALSE },
+        { "with a format", FALSE, 0x100, DXGI_FORMAT_R32_UINT, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, FALSE },
+        { "with a mapping", FALSE, 0x100, DXGI_FORMAT_UNKNOWN, D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(3, 2, 1, 0), FALSE },
     };
     D3D12_FEATURE_DATA_D3D12_OPTIONS5 options = {};
     D3D12_SHADER_RESOURCE_VIEW_DESC desc = {};
@@ -982,7 +1020,8 @@ static void TestAccelerationStructureViews(void)
         raytracing = SUCCEEDED(env.device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options)))
                 && options.RaytracingTier != D3D12_RAYTRACING_TIER_NOT_SUPPORTED;
         desc.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
-        desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        desc.Format = tests[i].format;
+        desc.Shader4ComponentMapping = tests[i].mapping;
         desc.RaytracingAccelerationStructure.Location = env.upload->GetGPUVirtualAddress() + tests[i].offset;
         env.device->CreateShaderResourceView(tests[i].with_resource ? env.upload : NULL, &desc,
                 env.views->GetCPUDescriptorHandleForHeapStart());

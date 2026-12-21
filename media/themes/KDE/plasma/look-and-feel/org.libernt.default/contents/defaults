@@ -1,0 +1,16 @@
+[kdeglobals][General]
+ColorScheme=LiberNT
+font=Segoe UI Variable Text,10
+
+[kdeglobals][KDE]
+widgetStyle=kvantum
+
+[Kvantum/kvantum.kvconfig][General]
+theme=LiberNT
+
+[plasmarc][Theme]
+name=libernt
+
+[kwinrc][org.kde.kdecoration2]
+library=org.kde.kwin.aurorae
+theme=__aurorae__svg__libernt

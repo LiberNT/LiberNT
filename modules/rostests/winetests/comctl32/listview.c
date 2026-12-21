@@ -7957,7 +7957,7 @@ static void test_WM_PAINT(void)
     WNDPROC oldproc;
     LRESULT lr;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     todo = FALSE;
 #endif
 

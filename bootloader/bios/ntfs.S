@@ -39,6 +39,8 @@
 #define VAR_MAP_VCN         0x0574
 #define VAR_MAP_LCN         0x0578
 #define VAR_MAP_LENGTH      0x057C
+#define VAR_SPT             0x0580
+#define VAR_HEADS           0x0584
 #define MOVE_GDT            0x0540
 #define MFT_RUNS            0x0600
 #define MFT_RUNS_MAX        0x01FF
@@ -84,14 +86,7 @@ VbrStart:
     cld
     movb %dl, VAR_DRIVE
 
-    movb $0x41, %ah
-    movw $0x55AA, %bx
-    int $0x13
-    jc VbrDiskError
-    cmpw $0xAA55, %bx
-    jne VbrDiskError
-    testb $0x01, %cl
-    jz VbrDiskError
+    call VbrGeometry
 
     movw BPB_BYTES_PER_SEC, %cx
     movw $VBR_BYTES, %ax
@@ -105,11 +100,42 @@ VbrStart:
     call VbrRead
     jmp VbrStage2
 
+/* Leaves VAR_SPT zero when the drive has the INT 13h extensions, else its CHS geometry there and in VAR_HEADS. */
+VbrGeometry:
+    movb $0x41, %ah
+    movw $0x55AA, %bx
+    movb VAR_DRIVE, %dl
+    int $0x13
+    jc 1f
+    cmpw $0xAA55, %bx
+    jne 1f
+    xorl %eax, %eax
+    testb $0x01, %cl
+    jnz 2f
+1:
+    movb $0x08, %ah
+    movb VAR_DRIVE, %dl
+    int $0x13
+    jc VbrDiskError
+    pushw %ds
+    popw %es
+    movzbl %dh, %eax
+    incw %ax
+    movl %eax, VAR_HEADS
+    movl %ecx, %eax
+    andl $0x3F, %eax
+    jz VbrDiskError
+2:
+    movl %eax, VAR_SPT
+    ret
+
 /* Reads CX sectors at volume sector EAX into ES:BX. */
 VbrRead:
     pushal
-    pushl $0
     addl BPB_HIDDEN, %eax
+    cmpb $0, VAR_SPT
+    jne VbrReadChs
+    pushl $0
     pushl %eax
     pushw %es
     pushw %bx
@@ -124,8 +150,35 @@ VbrRead:
     popal
     ret
 
+VbrReadChs:
+    movw %cx, %bp
+1:
+    pushl %eax
+    xorl %edx, %edx
+    divl VAR_SPT
+    movw %dx, %cx
+    incw %cx
+    xorl %edx, %edx
+    divl VAR_HEADS
+    cmpl $1023, %eax
+    ja VbrDiskError
+    movb %dl, %dh
+    movb %al, %ch
+    shlb $6, %ah
+    orb %ah, %cl
+    movb VAR_DRIVE, %dl
+    movw $0x0201, %ax
+    int $0x13
+    jc VbrDiskError
+    popl %eax
+    incl %eax
+    addb $0x02, %bh
+    decw %bp
+    jnz 1b
+    popal
+    ret
+
 VbrDiskError:
-    /* TODO: read through CHS addressing when the INT 13h extensions are missing */
     movw $A(VbrMessageDisk), %si
     jmp VbrFail
 VbrMissing:
@@ -169,6 +222,7 @@ VbrNameEnd:
 
 /* Sectors 1 to 15 of the volume, the rest of the $Boot file. */
 VbrStage2:
+    call VbrGeometry
     movzbl BPB_SEC_PER_CLUS, %eax
     movl %eax, VAR_SPC
     movzwl BPB_BYTES_PER_SEC, %ecx

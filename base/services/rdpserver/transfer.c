@@ -19,7 +19,9 @@
 #include <errno.h>
 #include <freerdp/server/rdpdr.h>
 #include <winpr/custom-crypto.h>
+#include <winpr/nt.h>
 #include "transfer.h"
+#include "transferfs.h"
 
 #define CHUNK (64 * 1024)
 #define MANIFEST_LIMIT (4 * 1024 * 1024)
@@ -31,6 +33,7 @@ struct RDP_TRANSFER
     HANDLE Stop, Ready, Reply, Thread;
     TRANSFER_LOG Log;
     WCHAR Root[MAX_PATH];
+    HANDLE Token, RootHandle;
     UINT32 Device, File, Status, Length;
     BYTE Data[CHUNK];
     char LastJob[33];
@@ -175,37 +178,30 @@ static BOOL RelativePath(const char *path, WCHAR *wide)
     return FALSE;
 }
 
-/* Create/check every parent below the configured root, refusing reparse
- * points at each component. The test volume is controlled by this server;
- * local administrators are trusted, as with the desktop input channel. */
-static DWORD LocalPath(RDP_TRANSFER *t, const char *relative, WCHAR *path, BOOL mkdirs)
+/* Each component opens below the handle of its parent, so none can be swapped after its check. */
+static DWORD LocalParent(RDP_TRANSFER *t, const char *relative, BOOL mkdirs, WCHAR *name,
+                         HANDLE *parent, const WCHAR **leaf)
 {
-    WCHAR name[MAX_PATH], *p;
-    size_t root = wcslen(t->Root);
-    DWORD attr;
-    if (!RelativePath(relative, name) || root + wcslen(name) + 1 >= MAX_PATH)
-        return ERROR_INVALID_NAME;
-    wcscpy(path, t->Root); wcscat(path, name);
-    for (p = path + 3; *p; ++p)
+    WCHAR *part, *end;
+    HANDLE current = t->RootHandle, next;
+    DWORD status;
+    *parent = NULL;
+    if (!RelativePath(relative, name)) return ERROR_INVALID_NAME;
+    for (part = name; (end = wcschr(part, '\\')); part = end + 1)
     {
-        WCHAR saved;
-        if (*p != '\\') continue;
-        saved = *p; *p = 0;
-        attr = GetFileAttributesW(path);
-        if (attr == INVALID_FILE_ATTRIBUTES && mkdirs && (size_t)(p - path) >= root)
-        {
-            if (!CreateDirectoryW(path, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
-            { DWORD error = GetLastError(); *p = saved; return error; }
-            attr = GetFileAttributesW(path);
-        }
-        *p = saved;
-        if (attr == INVALID_FILE_ATTRIBUTES) return ERROR_PATH_NOT_FOUND;
-        if (!(attr & FILE_ATTRIBUTE_DIRECTORY) || (attr & FILE_ATTRIBUTE_REPARSE_POINT))
-            return ERROR_ACCESS_DENIED;
+        status = OpenBelow(current, part, end - part, FILE_TRAVERSE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           mkdirs ? FILE_OPEN_IF : FILE_OPEN, FILE_DIRECTORY_FILE, &next);
+        if (current != t->RootHandle) CloseHandle(current);
+        if (status) return status;
+        current = next;
     }
-    attr = GetFileAttributesW(path);
-    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT)
-             ? ERROR_ACCESS_DENIED : 0;
+    *parent = current; *leaf = part;
+    return 0;
+}
+
+static void CloseParent(RDP_TRANSFER *t, HANDLE parent)
+{
+    if (parent && parent != t->RootHandle) CloseHandle(parent);
 }
 
 static BOOL HexDigest(WINPR_DIGEST_CTX *hash, char *hex)
@@ -239,34 +235,37 @@ static DWORD PutFile(RDP_TRANSFER *t, const char *source, const char *destinatio
                      UINT64 expectedSize, const char *expectedHash, const char *job, unsigned index,
                      UINT64 *copied, char *actualHash, BOOL *skipped)
 {
-    WCHAR path[MAX_PATH], temp[MAX_PATH], sourceCheck[MAX_PATH], wideJob[33];
-    HANDLE local = INVALID_HANDLE_VALUE;
+    WCHAR name[MAX_PATH], temp[MAX_PATH], sourceCheck[MAX_PATH], wideJob[33];
+    const WCHAR *leaf;
+    HANDLE parent, local = INVALID_HANDLE_VALUE;
     UINT32 remote = 0;
     BOOL remoteOpen = FALSE, owned = FALSE;
     WINPR_DIGEST_CTX *hash = NULL;
     DWORD status, written, closeStatus;
     *copied = 0; *skipped = FALSE;
     if (!RelativePath(source, sourceCheck)) return ERROR_INVALID_NAME;
-    if ((status = LocalPath(t, destination, path, TRUE))) return status;
-    local = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
-                        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-    if (local != INVALID_HANDLE_VALUE)
+    if ((status = LocalParent(t, destination, TRUE, name, &parent, &leaf))) return status;
+    status = OpenBelow(parent, leaf, wcslen(leaf), GENERIC_READ, FILE_SHARE_READ, FILE_OPEN,
+                       FILE_NON_DIRECTORY_FILE | FILE_SEQUENTIAL_ONLY, &local);
+    if (!status)
     {
         status = HashLocal(t, local, copied, actualHash); CloseHandle(local); local = INVALID_HANDLE_VALUE;
         if (!status && *copied == expectedSize && !_stricmp(actualHash, expectedHash))
-        { *skipped = TRUE; return 0; }
+        { *skipped = TRUE; goto done; }
     }
+    else if (status != ERROR_FILE_NOT_FOUND) goto done;
     *copied = 0;
     if (!MultiByteToWideChar(CP_UTF8, 0, job, -1, wideJob, 33) ||
-        wcslen(path) + 56 >= MAX_PATH ||
-        swprintf(temp, MAX_PATH, L"%ls.rdp-%ls-%u.part", path, wideJob, index) < 0)
-        return ERROR_FILENAME_EXCED_RANGE;
+        wcslen(leaf) + 56 >= MAX_PATH ||
+        swprintf(temp, MAX_PATH, L"%ls.rdp-%ls-%u.part", leaf, wideJob, index) < 0)
+    { status = ERROR_FILENAME_EXCED_RANGE; goto done; }
     status = RemoteOpen(t, source, FALSE, &remote);
-    if (status) return status;
+    if (status) goto done;
     remoteOpen = TRUE;
-    /* CREATE_NEW never removes another job's partial data. */
-    local = CreateFileW(temp, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (local == INVALID_HANDLE_VALUE) { status = GetLastError(); goto done; }
+    /* FILE_CREATE never removes another job's partial data. */
+    status = OpenBelow(parent, temp, wcslen(temp), GENERIC_WRITE | DELETE, 0, FILE_CREATE,
+                       FILE_NON_DIRECTORY_FILE, &local);
+    if (status) goto done;
     owned = TRUE;
     hash = winpr_Digest_New();
     if (!hash || !winpr_Digest_Init(hash, WINPR_MD_SHA256)) { status = ERROR_GEN_FAILURE; goto done; }
@@ -289,20 +288,20 @@ static DWORD PutFile(RDP_TRANSFER *t, const char *source, const char *destinatio
     if (*copied != expectedSize || !HexDigest(hash, actualHash) || _stricmp(actualHash, expectedHash))
     { status = ERROR_CRC; goto done; }
     if (!FlushFileBuffers(local)) { status = GetLastError(); goto done; }
-    if (!CloseHandle(local)) { local = INVALID_HANDLE_VALUE; status = GetLastError(); goto done; }
-    local = INVALID_HANDLE_VALUE;
     status = RemoteClose(t, remote); remoteOpen = FALSE;
     if (status) goto done;
-    /* Recheck the destination before publishing the verified file. */
-    if ((status = LocalPath(t, destination, path, FALSE))) goto done;
-    if (!MoveFileExW(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-    { status = GetLastError(); goto done; }
+    if ((status = RenameBelow(local, parent, leaf))) goto done;
     owned = FALSE;
 done:
     if (remoteOpen)
     { closeStatus = RemoteClose(t, remote); if (!status) status = closeStatus; }
+    if (owned)
+    {
+        FILE_DISPOSITION_INFO dispose = { TRUE };
+        SetFileInformationByHandle(local, FileDispositionInfo, &dispose, sizeof(dispose));
+    }
     if (local != INVALID_HANDLE_VALUE) CloseHandle(local);
-    if (owned) DeleteFileW(temp);
+    CloseParent(t, parent);
     winpr_Digest_Free(hash);
     return status;
 }
@@ -310,18 +309,20 @@ done:
 static DWORD GetFile(RDP_TRANSFER *t, const char *source, const char *destination,
                      UINT64 *copied, char *actualHash)
 {
-    WCHAR path[MAX_PATH], check[MAX_PATH];
-    HANDLE local;
+    WCHAR name[MAX_PATH], check[MAX_PATH];
+    const WCHAR *leaf;
+    HANDLE parent, local;
     UINT32 remote = 0;
     DWORD status, count, closeStatus;
     WINPR_DIGEST_CTX *hash;
     BYTE *buffer;
     *copied = 0;
     if (!RelativePath(destination, check)) return ERROR_INVALID_NAME;
-    if ((status = LocalPath(t, source, path, FALSE))) return status;
-    local = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
-                        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-    if (local == INVALID_HANDLE_VALUE) return GetLastError();
+    if ((status = LocalParent(t, source, FALSE, name, &parent, &leaf))) return status;
+    status = OpenBelow(parent, leaf, wcslen(leaf), GENERIC_READ, FILE_SHARE_READ, FILE_OPEN,
+                       FILE_NON_DIRECTORY_FILE | FILE_SEQUENTIAL_ONLY, &local);
+    CloseParent(t, parent);
+    if (status) return status;
     status = RemoteOpen(t, destination, TRUE, &remote);
     if (status) { CloseHandle(local); return status; }
     buffer = malloc(CHUNK); hash = winpr_Digest_New();
@@ -402,7 +403,9 @@ static void RunRequest(RDP_TRANSFER *t, char *request)
         UINT64 expected, copied = 0;
         char hash[65] = "-";
         BOOL skipped = FALSE;
-        WCHAR local[MAX_PATH];
+        WCHAR name[MAX_PATH];
+        const WCHAR *leaf;
+        HANDLE parent, made;
         if (!next) break;
         *next++ = 0;
         for (i = 0; i < 5; ++i)
@@ -428,12 +431,13 @@ static void RunRequest(RDP_TRANSFER *t, char *request)
                     status = GetFile(t, fields[3], fields[4], &copied, hash);
                 else if (!strcmp(fields[0], "MKDIR"))
                 {
-                    status = LocalPath(t, fields[4], local, TRUE);
-                    if (!status && !CreateDirectoryW(local, NULL))
+                    status = LocalParent(t, fields[4], TRUE, name, &parent, &leaf);
+                    if (!status)
                     {
-                        status = GetLastError();
-                        if (status == ERROR_ALREADY_EXISTS &&
-                            (GetFileAttributesW(local) & FILE_ATTRIBUTE_DIRECTORY)) status = 0;
+                        status = OpenBelow(parent, leaf, wcslen(leaf), FILE_TRAVERSE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                           FILE_OPEN_IF, FILE_DIRECTORY_FILE, &made);
+                        if (!status) CloseHandle(made);
+                        CloseParent(t, parent);
                     }
                 }
             }
@@ -471,6 +475,12 @@ static DWORD WINAPI Worker(void *parameter)
     RDP_TRANSFER *t = parameter;
     HANDLE events[] = { t->Stop, t->Ready };
     if (WaitForMultipleObjects(2, events, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) return 0;
+    if (t->Token && !SetThreadToken(NULL, t->Token))
+    { t->Log("File transfer cannot act as the connected user: %lu", GetLastError()); return 0; }
+    t->RootHandle = CreateFileW(t->Root, FILE_TRAVERSE | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                                OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (t->RootHandle == INVALID_HANDLE_VALUE)
+    { t->Log("File transfer root cannot be opened: %lu", GetLastError()); return 0; }
     while (!Stopping(t))
     {
         char *request;
@@ -478,10 +488,11 @@ static DWORD WINAPI Worker(void *parameter)
         if (!status) { RunRequest(t, request); free(request); }
         if (WaitForSingleObject(t->Stop, 1000) != WAIT_TIMEOUT) break;
     }
+    CloseHandle(t->RootHandle);
     return 0;
 }
 
-RDP_TRANSFER *TransferStart(HANDLE vcm, rdpContext *rdp, const WCHAR *root, TRANSFER_LOG log)
+RDP_TRANSFER *TransferAttach(RdpdrServerContext *channel, const WCHAR *root, HANDLE token, TRANSFER_LOG log)
 {
     RDP_TRANSFER *t;
     size_t length = wcslen(root);
@@ -494,9 +505,11 @@ RDP_TRANSFER *TransferStart(HANDLE vcm, rdpContext *rdp, const WCHAR *root, TRAN
     t->Stop = CreateEventW(NULL, TRUE, FALSE, NULL);
     t->Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     t->Reply = CreateEventW(NULL, TRUE, FALSE, NULL);
-    t->Channel = rdpdr_server_context_new(vcm);
-    if (!t->Stop || !t->Ready || !t->Reply || !t->Channel) goto failed;
-    t->Channel->data = t; t->Channel->rdpcontext = rdp;
+    t->Channel = channel;
+    if (!t->Stop || !t->Ready || !t->Reply) goto failed;
+    if (token && !DuplicateTokenEx(token, TOKEN_IMPERSONATE | TOKEN_QUERY, NULL, SecurityImpersonation,
+                                   TokenImpersonation, &t->Token)) goto failed;
+    t->Channel->data = t;
     t->Channel->supported = RDPDR_DTYP_FILESYSTEM;
     t->Channel->OnDriveCreate = DriveAdded; t->Channel->OnDriveDelete = DriveRemoved;
     t->Channel->OnDriveOpenFileComplete = OpenDone; t->Channel->OnDriveReadFileComplete = ReadDone;
@@ -506,17 +519,38 @@ RDP_TRANSFER *TransferStart(HANDLE vcm, rdpContext *rdp, const WCHAR *root, TRAN
     if (!t->Thread) goto failed;
     return t;
 failed:
-    TransferStop(t); return NULL;
+    TransferDetach(t); return NULL;
 }
 
-void TransferStop(RDP_TRANSFER *t)
+void TransferDetach(RDP_TRANSFER *t)
 {
     if (!t) return;
     if (t->Stop) SetEvent(t->Stop);
     if (t->Thread) { WaitForSingleObject(t->Thread, INFINITE); CloseHandle(t->Thread); }
-    if (t->Channel) { t->Channel->Stop(t->Channel); rdpdr_server_context_free(t->Channel); }
+    t->Channel->Stop(t->Channel);
     if (t->Reply) CloseHandle(t->Reply);
     if (t->Ready) CloseHandle(t->Ready);
     if (t->Stop) CloseHandle(t->Stop);
+    if (t->Token) CloseHandle(t->Token);
     free(t);
+}
+
+RDP_TRANSFER *TransferStart(HANDLE vcm, rdpContext *rdp, const WCHAR *root, HANDLE token, TRANSFER_LOG log)
+{
+    RdpdrServerContext *channel = rdpdr_server_context_new(vcm);
+    RDP_TRANSFER *t;
+    if (!channel) return NULL;
+    channel->rdpcontext = rdp;
+    t = TransferAttach(channel, root, token, log);
+    if (!t) rdpdr_server_context_free(channel);
+    return t;
+}
+
+void TransferStop(RDP_TRANSFER *t)
+{
+    RdpdrServerContext *channel;
+    if (!t) return;
+    channel = t->Channel;
+    TransferDetach(t);
+    rdpdr_server_context_free(channel);
 }

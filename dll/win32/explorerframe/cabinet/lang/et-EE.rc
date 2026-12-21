@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Kuva kiirpääs"
     IDS_CAB_TITLE "Failihaldur"
     IDS_CAB_TITLE_FORMAT "%s - Failihaldur"
+    IDS_CAB_HOME "Avaleht"
+    IDS_CAB_PINNED "Kinnitatud"
+    IDS_CAB_LOCATION "Asukoht"
+    IDS_CAB_NEW_FOLDER "Uus kaust"
 END

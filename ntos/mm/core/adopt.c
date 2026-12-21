@@ -18,10 +18,15 @@ MiSpaceAdoptCommon(
     _In_ BOOLEAN IsSystem)
 {
     const MI_ARCH_DESCRIPTOR *Arch = System->Arch;
+    ULONG RootFrames = MiPtRootFrames(Arch);
     PMI_PFN Root;
+    ULONG Index;
 
-    if (!MiPfnTracked(&System->Pfn, RootFrame))
+    if (!MiPfnTracked(&System->Pfn, RootFrame) || !MiPfnTracked(&System->Pfn, RootFrame + RootFrames - 1) ||
+        (RootFrame & (RootFrames - 1)) != 0)
+    {
         return STATUS_INVALID_PARAMETER;
+    }
 
     Root = &System->Pfn.Pfn[RootFrame];
     RtlZeroMemory(Space, sizeof(*Space));
@@ -36,11 +41,14 @@ MiSpaceAdoptCommon(
     MiVadRootInitialize(&Space->AweRoot, 0, System->Pfn.FrameCount - 1);
     MiVadRootInitialize(&Space->CloneRoot, Space->LowestVa >> PAGE_SHIFT, Space->HighestVa >> PAGE_SHIFT);
 
-    if (Root->State == MiPageUnusable)
-        MiPfnMarkInUse(&System->Pfn, RootFrame, 1);
+    for (Index = 0; Index < RootFrames; Index++)
+    {
+        if (Root[Index].State == MiPageUnusable)
+            MiPfnMarkInUse(&System->Pfn, RootFrame + Index, 1);
 
-    MI_ATOMIC_OR8(&Root->Flags, MI_PFN_FLAG_PAGE_TABLE | MI_PFN_FLAG_PINNED);
-    Root->PageTableOwner = Space;
+        MI_ATOMIC_OR8(&Root[Index].Flags, MI_PFN_FLAG_PAGE_TABLE | MI_PFN_FLAG_PINNED);
+        Root[Index].PageTableOwner = Space;
+    }
     return STATUS_SUCCESS;
 }
 
@@ -76,10 +84,13 @@ MiAdoptTable(
     MI_ASSERT(System->Pfn.Pfn[ParentFrame].PageTableOwner == Space);
     MI_ASSERT(MI_PFN_FLAGS(&System->Pfn.Pfn[ParentFrame]) & MI_PFN_FLAG_PAGE_TABLE);
     MI_ASSERT(!(MI_PFN_FLAGS(&System->Pfn.Pfn[Frame]) & MI_PFN_FLAG_PAGE_TABLE));
-    MI_ASSERT(MiArchPteIsValid(MiArchPteRead((PMI_PTE)MiArchMapFrame(ParentFrame) + ParentIndex)));
-    MI_ASSERT(!MiArchPteIsBlock(MiArchPteRead((PMI_PTE)MiArchMapFrame(ParentFrame) + ParentIndex),
+    MI_ASSERT(MiArchPteIsValid(MiArchPteRead(MiPtSlot(Arch, MiArchMapFrame(ParentFrame), (ULONG)Level + 1,
+                                                      ParentIndex))));
+    MI_ASSERT(!MiArchPteIsBlock(MiArchPteRead(MiPtSlot(Arch, MiArchMapFrame(ParentFrame), (ULONG)Level + 1,
+                                                       ParentIndex)),
                                 (ULONG)Level + 1));
-    MI_ASSERT(MiArchPteFrame(MiArchPteRead((PMI_PTE)MiArchMapFrame(ParentFrame) + ParentIndex)) == Frame);
+    MI_ASSERT(MiArchPteFrame(MiArchPteRead(MiPtSlot(Arch, MiArchMapFrame(ParentFrame), (ULONG)Level + 1,
+                                                    ParentIndex))) == Frame);
 
     Table = MiArchMapFrame(Frame);
     Entries = (ULONG)Arch->Level[Level].EntryCount;
@@ -89,7 +100,7 @@ MiAdoptTable(
 
     Entry->PteFrame = ParentFrame;
     Entry->PageTableOwner = Space;
-    Entry->PteAddress = ((ULONG64)ParentFrame << PAGE_SHIFT) + (ULONG64)ParentIndex * sizeof(MI_PTE);
+    Entry->PteAddress = ((ULONG64)ParentFrame << PAGE_SHIFT) + MiPtSlotOffset(Arch, (ULONG)Level + 1, ParentIndex);
     MI_ATOMIC_OR8(&Entry->Flags, MI_PFN_FLAG_PAGE_TABLE | MI_PFN_FLAG_PINNED);
     MI_ATOMIC_ADD64(&Space->PageTablePages, 1);
 
@@ -98,7 +109,7 @@ MiAdoptTable(
 
     for (Index = 0; Index < Entries; Index++)
     {
-        MI_PTE Pte = MiArchPteRead(&Table[Index]);
+        MI_PTE Pte = MiArchPteRead(MiPtSlot(Arch, Table, (ULONG)Level, Index));
         ULONG64 Child = MiArchPteFrame(Pte);
 
         if (!MiArchPteIsValid(Pte) || MiArchPteIsBlock(Pte, (ULONG)Level) || !MiPfnTracked(&System->Pfn, Child))
@@ -202,7 +213,7 @@ MiReserveBootTable(
     Table = MiArchMapFrame(Frame);
     for (Index = 0; Index < Arch->Level[Level].EntryCount && NT_SUCCESS(Status); Index++)
     {
-        MI_PTE Pte = MiArchPteRead(&Table[Index]);
+        MI_PTE Pte = MiArchPteRead(MiPtSlot(Arch, Table, (ULONG)Level, Index));
         ULONG64 Va = Base + (ULONG64)Index * Span;
 
         if (!MiArchPteIsValid(Pte))
@@ -238,7 +249,7 @@ MiSystemAdoptBootMappings(
     /* Where system space is carved below the top level, a top-level entry is too coarse to reserve whole. */
     for (Index = First; Index <= Last; Index++)
     {
-        MI_PTE Pte = MiArchPteRead(&Root[Index]);
+        MI_PTE Pte = MiArchPteRead(MiPtSlot(Arch, Root, (ULONG)Top, Index));
         ULONG64 Base = Arch->SystemAddressStart + (ULONG64)(Index - First) * Span;
         BOOLEAN Table;
 
@@ -390,11 +401,11 @@ MiSystemReserveSessionRange(
         if (Level == Top)
         {
             for (Index = FirstTop; Index <= LastTop; Index++)
-                MI_ASSERT(!MiArchPteIsValid(MiArchPteRead(&Root[Index])));
+                MI_ASSERT(!MiArchPteIsValid(MiArchPteRead(MiPtSlot(Arch, Root, (ULONG)Top, Index))));
         }
         else
         {
-            MI_PTE TopEntry = MiArchPteRead(&Root[FirstTop]);
+            MI_PTE TopEntry = MiArchPteRead(MiPtSlot(Arch, Root, (ULONG)Top, FirstTop));
 
             MI_ASSERT(FirstTop == LastTop);
             if (MiArchPteIsValid(TopEntry) && !MiArchPteIsBlock(TopEntry, (ULONG)Top))
@@ -405,7 +416,7 @@ MiSystemReserveSessionRange(
                      Index <= (ULONG)((System->SessionEnd >> Arch->Level[Level].Shift) & Arch->Level[Level].IndexMask);
                      Index++)
                 {
-                    MI_ASSERT(!MiArchPteIsValid(MiArchPteRead(&Table[Index])));
+                    MI_ASSERT(!MiArchPteIsValid(MiArchPteRead(MiPtSlot(Arch, Table, (ULONG)Level, Index))));
                 }
                 MiArchUnmapFrame(Table);
             }
@@ -433,7 +444,7 @@ MiSystemPopulateTopLevel(
     {
         ULONG Table;
 
-        if (MiArchPteRead(&Root[Index]) != 0)
+        if (MiArchPteRead(MiPtSlot(Arch, Root, (ULONG)Top, Index)) != 0)
             continue;
 
         if (System->SessionEnd > System->SessionStart && MiSessionLevel(Arch) == Top &&
@@ -448,10 +459,10 @@ MiSystemPopulateTopLevel(
             return STATUS_NO_MEMORY;
 
         MiPfnInitializePage(&System->Pfn, Table, ((ULONG64)Space->RootFrame << PAGE_SHIFT) +
-                                                     (ULONG64)Index * sizeof(MI_PTE),
+                                                     MiPtSlotOffset(Arch, (ULONG)Top, Index),
                             Space->RootFrame, 0, MI_PFN_FLAG_PAGE_TABLE | MI_PFN_FLAG_PINNED);
         System->Pfn.Pfn[Table].PageTableOwner = Space;
-        MiArchPteWrite(&Root[Index], MiArchPteMakeTable(Table, 0));
+        MiArchPteWrite(MiPtSlot(Arch, Root, (ULONG)Top, Index), MiArchPteMakeTable(Table, 0));
         MI_ATOMIC_ADD64(&Space->PageTablePages, 1);
     }
 

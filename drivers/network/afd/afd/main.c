@@ -14,6 +14,7 @@
 /* INCLUDES */
 
 #include "afd.h"
+#include <mstcpip.h>
 
 #if DBG
 
@@ -600,11 +601,7 @@ AfdRundownTdi(PAFD_FCB FCB, PFILE_OBJECT FileObject)
         Qelt = CONTAINING_RECORD(QeltEntry, AFD_TDI_OBJECT_QELT, ListEntry);
 
         /* We have to close all pending connections or the listen won't get closed */
-        TdiDisassociateAddressFile(Qelt->Object.Object);
-        ObDereferenceObject(Qelt->Object.Object);
-        ZwClose(Qelt->Object.Handle);
-
-        ExFreePoolWithTag(Qelt, TAG_AFD_ACCEPT_QUEUE);
+        AfdFreeQueuedConnection(Qelt, TRUE);
     }
 
     SocketStateUnlock( FCB );
@@ -765,6 +762,8 @@ AfdCloseSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
     if (FCB->Send.Window)
         ExFreePoolWithTag(FCB->Send.Window, TAG_AFD_DATA_BUFFER);
+    if (FCB->PendingSendWindow)
+        ExFreePoolWithTag(FCB->PendingSendWindow, TAG_AFD_DATA_BUFFER);
 
     if (FCB->AddressFrom)
         ExFreePoolWithTag(FCB->AddressFrom, TAG_AFD_TDI_CONNECTION_INFORMATION);
@@ -1412,6 +1411,30 @@ AfdDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     case IRP_MJ_DEVICE_CONTROL:
     {
         switch( IrpSp->Parameters.DeviceIoControl.IoControlCode ) {
+        case SIO_LOOPBACK_FAST_PATH:
+        {
+            PAFD_FCB FCB = IrpSp->FileObject->FsContext;
+
+            C_ASSERT(METHOD_FROM_CTL_CODE(SIO_LOOPBACK_FAST_PATH) == METHOD_BUFFERED);
+            ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+            if (!SocketAcquireStateLock(FCB))
+                return LostSocket(Irp);
+
+            ASSERT(KeReadStateMutex(&FCB->Mutex) <= 0);
+            if (FCB->CleanedUp || FCB->SharedData.State == SOCKET_STATE_CLOSED)
+                Status = STATUS_FILE_CLOSED;
+            else if ((FCB->Flags & (AFD_ENDPOINT_CONNECTIONLESS | AFD_ENDPOINT_RAW)) ||
+                     FCB->SharedData.State == SOCKET_STATE_CONNECTED)
+                Status = STATUS_NOT_IMPLEMENTED;
+            else if (!IrpSp->Parameters.DeviceIoControl.InputBufferLength || !Irp->AssociatedIrp.SystemBuffer)
+                Status = STATUS_INVALID_PARAMETER;
+            else
+                Status = STATUS_SUCCESS;
+
+            /* Both settings use the normal TCP path so WFP can inspect loopback traffic. */
+            return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+        }
+
         case IOCTL_AFD_BIND:
             return AfdBindSocket( DeviceObject, Irp, IrpSp );
 
@@ -1443,6 +1466,9 @@ AfdDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         case IOCTL_AFD_SEND:
             return AfdConnectedSocketWriteData( DeviceObject, Irp, IrpSp,
                                                 FALSE );
+
+        case IOCTL_AFD_TRANSMIT_FILE:
+            return AfdTransmitFile(DeviceObject, Irp, IrpSp);
 
         case IOCTL_AFD_SEND_DATAGRAM:
             return AfdPacketSocketWriteData( DeviceObject, Irp, IrpSp );

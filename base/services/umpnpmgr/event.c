@@ -568,6 +568,9 @@ ProcessDeviceInstallEvent(
     DPRINT("Device enumerated: %S\n", PnpEvent->InstallDevice.DeviceId);
 
     DeviceIdLength = lstrlenW(PnpEvent->InstallDevice.DeviceId);
+    if (DeviceIdLength && UuidEqual(&PnpEvent->EventGuid, (UUID*)&GUID_DEVICE_ARRIVAL, &RpcStatus))
+        RememberPdoName(PnpEvent->InstallDevice.DeviceId);
+
     if (DeviceIdLength && IsDeviceDoNotInstall(PnpEvent->InstallDevice.DeviceId))
     {
         BroadcastDeviceNodesChanged();

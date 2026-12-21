@@ -13,6 +13,37 @@
 
 #define MB (1024ULL * 1024ULL)
 
+static VOID TestGroupLimits(VOID)
+{
+    static const struct
+    {
+        ULONGLONG Group;
+        BOOLEAN SystemMemory;
+        ULONGLONG Budget;
+        ULONGLONG Reservation;
+    } Cases[] =
+    {
+        {533567488ULL, TRUE, 480210740ULL, 253444557ULL},
+        {1000ULL, TRUE, 900ULL, 475ULL},
+        {1000ULL, FALSE, 850ULL, 450ULL},
+        {65536 * MB, TRUE, 64768 * MB, 32512 * MB},
+        {12288 * MB, FALSE, 11520 * MB, 5888 * MB},
+        {0ULL, TRUE, 0ULL, 0ULL},
+        {0ULL, FALSE, 0ULL, 0ULL},
+        {1ULL, TRUE, 1ULL, 0ULL},
+    };
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Cases); ++Index)
+    {
+        DXGK_RESIDENCY_GROUP_LIMITS Limits;
+
+        DxgkResidencyCoreGroupLimits(Cases[Index].Group, Cases[Index].SystemMemory, &Limits);
+        ok(Limits.Budget == Cases[Index].Budget, "case %lu: budget %I64u\n", Index, Limits.Budget);
+        ok(Limits.Reservation == Cases[Index].Reservation, "case %lu: reservation %I64u\n", Index, Limits.Reservation);
+    }
+}
+
 static VOID TestInitialization(VOID)
 {
     DXGK_RESIDENCY_BUDGET Budget;
@@ -20,7 +51,8 @@ static VOID TestInitialization(VOID)
     { NTSTATUS Observed = DxgkResidencyCoreBudgetInitialize(&Budget, 256 * MB, 512 * MB, 64 * MB); ok_eq_hex(Observed, STATUS_SUCCESS); }
     ok_eq_ulonglong(Budget.Budget, 256 * MB);
     ok_eq_ulonglong(Budget.Maximum, 512 * MB);
-    ok_eq_ulonglong(Budget.Reservation, 64 * MB);
+    ok_eq_ulonglong(Budget.MaximumReservation, 64 * MB);
+    ok_eq_ulonglong(Budget.Reservation, 0ULL);
     ok_eq_ulonglong(Budget.CurrentUsage, 0ULL);
 
     { NTSTATUS Observed = DxgkResidencyCoreBudgetInitialize(&Budget, 256 * MB, 256 * MB, 0); ok_eq_hex(Observed, STATUS_SUCCESS); }
@@ -64,7 +96,8 @@ static VOID TestPressureAndTrim(VOID)
     DXGK_RESIDENCY_BUDGET Budget;
     ULONGLONG BytesToTrim;
 
-    { NTSTATUS Observed = DxgkResidencyCoreBudgetInitialize(&Budget, 100, 150, 20); ok_eq_hex(Observed, STATUS_SUCCESS); }
+    { NTSTATUS Observed = DxgkResidencyCoreBudgetInitialize(&Budget, 100, 150, 140); ok_eq_hex(Observed, STATUS_SUCCESS); }
+    { NTSTATUS Observed = DxgkResidencyCoreBudgetSetReservation(&Budget, 20); ok_eq_hex(Observed, STATUS_SUCCESS); }
     { NTSTATUS Observed = DxgkResidencyCoreBudgetCharge(&Budget, 90); ok_eq_hex(Observed, STATUS_SUCCESS); }
     BytesToTrim = MAXULONGLONG;
     { NTSTATUS Observed = DxgkResidencyCoreBudgetTryCharge(&Budget, 20, FALSE, &BytesToTrim); ok_eq_hex(Observed, STATUS_GRAPHICS_NO_VIDEO_MEMORY); }
@@ -99,7 +132,7 @@ static VOID TestPressureAndTrim(VOID)
 
     { NTSTATUS Observed = DxgkResidencyCoreBudgetSetLimits(&Budget, 120, 150); ok_eq_hex(Observed, STATUS_SUCCESS); }
     { NTSTATUS Observed = DxgkResidencyCoreBudgetSetReservation(&Budget, 140); ok_eq_hex(Observed, STATUS_SUCCESS); }
-    { NTSTATUS Observed = DxgkResidencyCoreBudgetSetReservation(&Budget, 151); ok_eq_hex(Observed, STATUS_INVALID_PARAMETER); }
+    { NTSTATUS Observed = DxgkResidencyCoreBudgetSetReservation(&Budget, 141); ok_eq_hex(Observed, STATUS_INVALID_PARAMETER); }
 }
 
 static VOID TestUninitialized(VOID)
@@ -284,6 +317,7 @@ static VOID TestSegmentBudgetGroup(VOID)
 START_TEST(DxgkResidencyBudget)
 {
     TestSegmentBudgetGroup();
+    TestGroupLimits();
     TestInitialization();
     TestChargeAndRelease();
     TestPressureAndTrim();

@@ -113,7 +113,7 @@ PspUnlinkProcess(
         RemoveEntryList(&Process->ActiveProcessLinks);
         ExReleasePushLockExclusive(&PspActiveProcessLock);
         KeLeaveCriticalRegion();
-        Process->ProcessInserted = FALSE;
+        PspClearProcessFlag(Process, PSF_PROCESS_INSERTED_BIT);
     }
 
     if (Process->UniqueProcessId != NULL)
@@ -238,6 +238,8 @@ PspAllocateProcess(
         }
     }
 
+    Process->Minimal = (Flags & PSP_PROCESS_CREATE_PICO_MASK) != 0;
+
     if (!MmCreateProcessAddressSpace(0, Process, DirectoryTableBase))
     {
         ObDereferenceObject(Process);
@@ -271,7 +273,6 @@ PspAllocateProcess(
     if ((Flags & PSP_PROCESS_CREATE_PICO_MASK) != 0)
     {
         Process->PicoCreated = TRUE;
-        Process->Minimal = TRUE;
         if ((Flags & PSP_PROCESS_CREATE_PICO_CLONE) != 0) Clone = Parent;
     }
     else if (Section == NULL && Parent != NULL && Parent != PsInitialSystemProcess)
@@ -346,7 +347,7 @@ PspInsertProcess(
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&PspActiveProcessLock);
     InsertTailList(&PsActiveProcessHead, &Process->ActiveProcessLinks);
-    Process->ProcessInserted = TRUE;
+    PspSetProcessFlag(Process, PSF_PROCESS_INSERTED_BIT);
     ExReleasePushLockExclusive(&PspActiveProcessLock);
     KeLeaveCriticalRegion();
 

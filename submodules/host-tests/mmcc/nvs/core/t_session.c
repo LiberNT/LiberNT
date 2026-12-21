@@ -401,6 +401,14 @@ SessionSetBeforeAnySession(void)
     CHECK(MiSessionTestAllocations == 0);
 }
 
+static int
+SessionFrameDescending(const void *Left, const void *Right)
+{
+    ULONG A = *(const ULONG *)Left, B = *(const ULONG *)Right;
+
+    return (A < B) - (A > B);
+}
+
 static void
 SessionCreateOutOfFrames(void)
 {
@@ -413,7 +421,7 @@ SessionCreateOutOfFrames(void)
 
     SessionProcessInitialize(&Leader, &Native);
     MiSessionTestCurrent = &Leader;
-    for (Free = 0; Free < 32 && !Created; Free++)
+    for (Free = 0; Free < 32 + System->Arch->SessionTopLevelEntries + MiPtRootFrames(System->Arch) && !Created; Free++)
     {
         ULONG64 Available;
         NTSTATUS Status;
@@ -421,7 +429,11 @@ SessionCreateOutOfFrames(void)
         Count = 0;
         while (Count < RTL_NUMBER_OF(Held) && (Frame = MiPfnAllocatePage(&System->Pfn, 0)) != MI_FRAME_INVALID)
             Held[Count++] = Frame;
+        /* A root wider than a page needs an aligned run: give the lowest frames back first. */
+        qsort(Held, Count, sizeof(Held[0]), SessionFrameDescending);
         CHECK(Count > Free);
+        if (Count <= Free)
+            break;
         for (i = 0; i < Free; i++)
             MiPfnShareDecrement(&System->Pfn, Held[--Count], TRUE);
         Available = MiPfnAvailablePages(&System->Pfn);
@@ -729,7 +741,7 @@ TestSession(void)
 {
     TEST_WORLD World;
 
-    WorldCreate(&World, 256, 1, 1024);
+    WorldCreate(&World, 1024, 1, 1024);
     MiSessionTestSystem = &World.System;
     SessionSpaceRange();
     SessionSetBeforeAnySession();

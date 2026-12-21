@@ -23,13 +23,13 @@
 #include <stdlib.h>
 #include <errno.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define WIN32_NO_STATUS
 #define CRYPT_OID_INFO_HAS_EXTRA_FIELDS
 #endif
 #include "windef.h"
 #include "winbase.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define NTOS_MODE_USER
 #include "ndk/rtlfuncs.h"
 #ifndef ARRAY_SIZE
@@ -47,7 +47,7 @@
 #include "bcrypt.h"
 #include "ncrypt.h"
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "wine/unixlib.h"
 #endif
 #include "wine/debug.h"
@@ -55,7 +55,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(secur32);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define GNUTLS_CALL( func, params ) schan_backend_call( unix_ ## func, params )
 #else
 #define GNUTLS_CALL( func, params ) WINE_UNIX_CALL( unix_ ## func, params )
@@ -304,7 +304,7 @@ static SECURITY_STATUS schan_QueryCredentialsAttributes(
     switch (ulAttribute)
     {
     case SECPKG_ATTR_SUPPORTED_ALGS:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (pBuffer)
         {
             static const ALG_ID algs[] =
@@ -477,17 +477,19 @@ static SECURITY_STATUS get_cert(const void *credentials, CERT_CONTEXT const **ce
         DWORD spec;
         HCRYPTPROV prov;
         BOOL free;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         DWORD size = 0;
 #endif
 
-        if (CryptAcquireCertificatePrivateKey(cert_list[0], CRYPT_ACQUIRE_CACHE_FLAG, NULL, &prov, &spec, &free))
+        if (CryptAcquireCertificatePrivateKey(cert_list[0], CRYPT_ACQUIRE_CACHE_FLAG | CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG,
+                                              NULL, &prov, &spec, &free))
         {
-            if (free) CryptReleaseContext(prov, 0);
+            if (free && spec == CERT_NCRYPT_KEY_SPEC) NCryptFreeObject(prov);
+            else if (free) CryptReleaseContext(prov, 0);
             *cert = cert_list[0];
             status = SEC_E_OK;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else if (!CertGetCertificateContextProperty(cert_list[0], CERT_KEY_PROV_INFO_PROP_ID, NULL, &size) &&
                  !CertGetCertificateContextProperty(cert_list[0], CERT_KEY_CONTEXT_PROP_ID, NULL, &size) &&
                  CryptFindOIDInfo(CRYPT_OID_INFO_OID_KEY,
@@ -552,6 +554,7 @@ static WCHAR *get_key_container_path(const CERT_CONTEXT *ctx)
     if (CertGetCertificateContextProperty(ctx, CERT_KEY_CONTEXT_PROP_ID, &keyctx, &size))
     {
         char *str;
+        if (keyctx.dwKeySpec == CERT_NCRYPT_KEY_SPEC) return NULL;
         if (!CryptGetProvParam(keyctx.hCryptProv, PP_CONTAINER, NULL, &size, 0)) return NULL;
         if (!(str = malloc(size))) return NULL;
         if (!CryptGetProvParam(keyctx.hCryptProv, PP_CONTAINER, (BYTE *)str, &size, 0)) return NULL;
@@ -751,7 +754,17 @@ static BYTE *get_key_blob_ncrypt(const CERT_CONTEXT *ctx, DWORD *size)
     return buf;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+static ULONG_PTR get_ncrypt_key(const CERT_CONTEXT *ctx)
+{
+    CERT_KEY_CONTEXT keyctx;
+    DWORD size = sizeof(keyctx);
+
+    if (!CertGetCertificateContextProperty(ctx, CERT_KEY_CONTEXT_PROP_ID, &keyctx, &size)) return 0;
+    if (keyctx.dwKeySpec != CERT_NCRYPT_KEY_SPEC) return 0;
+    return keyctx.hNCryptKey;
+}
+
 static BYTE *get_key_blob_capi(const CERT_CONTEXT *ctx, DWORD *size)
 {
     CERT_KEY_CONTEXT keyctx;
@@ -796,7 +809,7 @@ static SECURITY_STATUS acquire_credentials_handle(ULONG fCredentialUse,
         const unsigned non_dtls_protocols = (SP_PROT_X_CLIENTS | SP_PROT_X_SERVERS) & ~SP_PROT_DTLS1_X;
 
         status = get_cert(schanCred, &cert);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* A certificate without its private key fails, no certificate at all does not */
         if (status == SEC_E_NO_CREDENTIALS && cert)
             return status;
@@ -835,10 +848,12 @@ static SECURITY_STATUS acquire_credentials_handle(ULONG fCredentialUse,
     creds->credential_use = fCredentialUse;
     creds->enabled_protocols = enabled_protocols;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (cert && !(key_blob = get_key_blob(cert, &key_size))
              && !(key_blob = get_key_blob_capi(cert, &key_size))
-             && !(key_blob = get_key_blob_ncrypt(cert, &key_size))) goto fail;
+             && !(key_blob = get_key_blob_ncrypt(cert, &key_size))
+             && !(params.ncrypt_key = get_ncrypt_key(cert))) goto fail;
+    params.key_cert = cert;
 #else
     if (cert && !(key_blob = get_key_blob(cert, &key_size))
              && !(key_blob = get_key_blob_ncrypt(cert, &key_size))) goto fail;
@@ -919,6 +934,7 @@ static SECURITY_STATUS SEC_ENTRY schan_FreeCredentialsHandle(
     creds = schan_free_handle(phCredential->dwLower, SCHAN_HANDLE_CRED);
     if (!creds) return SEC_E_INVALID_HANDLE;
 
+    /* FIXME: inbound credentials keep their certificate and private key allocated. */
     if (creds->credential_use == SECPKG_CRED_OUTBOUND)
     {
         struct free_certificate_credentials_params params = { creds };
@@ -1649,7 +1665,7 @@ static SECURITY_STATUS SEC_ENTRY schan_EncryptMessage(PCtxtHandle context_handle
 
     data_size = buffer->cbBuffer;
     data = malloc(data_size);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!data)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1770,7 +1786,7 @@ static SECURITY_STATUS SEC_ENTRY schan_DecryptMessage(PCtxtHandle context_handle
     int idx;
     unsigned char *buf_ptr;
     SecBufferDesc input_desc = { 0 };
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SIZE_T header_size;
 #endif
 
@@ -1829,7 +1845,7 @@ static SECURITY_STATUS SEC_ENTRY schan_DecryptMessage(PCtxtHandle context_handle
 
     TRACE("Received %lu bytes\n", received);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     header_size = ctx->header_size;
     if (!is_dtls_context(ctx))
     {
@@ -1869,7 +1885,7 @@ static SECURITY_STATUS SEC_ENTRY schan_DecryptMessage(PCtxtHandle context_handle
             buf_ptr + expected_size, buffer->cbBuffer - expected_size);
 
     buffer->BufferType = SECBUFFER_STREAM_HEADER;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     buffer->cbBuffer = header_size;
 #else
     buffer->cbBuffer = ctx->header_size;
@@ -2026,7 +2042,7 @@ void SECUR32_initSchannelSP(void)
     };
     SecureProvider *provider;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (GNUTLS_CALL( process_attach, NULL ))
 #else
     if (__wine_init_unix_call() || GNUTLS_CALL( process_attach, NULL ))

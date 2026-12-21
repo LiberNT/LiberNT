@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_AsyncSelectThreads(void);
 extern void func_BufferedRecv(void);
 extern void func_EventSelectPending(void);
 extern void func_SocketHandleInherit(void);
@@ -17,6 +18,7 @@ extern void func_MulticastInterface(void);
 extern void func_MulticastLoopback(void);
 extern void func_AcceptNullAddress(void);
 extern void func_Wsock32Options(void);
+extern void func_SocketCreateFails(void);
 extern void func_ReuseDelivery(void);
 extern void func_addresslistsort(void);
 extern void func_afunix(void);
@@ -45,13 +47,17 @@ extern void func_recv(void);
 extern void func_send(void);
 extern void func_sendto_neighbor(void);
 extern void func_tcp_connected_options(void);
+extern void func_tcp_failover(void);
 extern void func_tcp_keepalive(void);
 extern void func_tcp_nodelay(void);
+extern void func_TransmitFile(void);
 extern void func_udp_connreset(void);
 extern void func_udp_queue(void);
 extern void func_udp_quic(void);
 extern void func_WSAAsync(void);
+extern void func_loopback_fast_path(void);
 extern void func_WSAIoctl(void);
+extern void func_tcp_initial_rto(void);
 extern void func_WSARecv(void);
 extern void func_WSASendMsg(void);
 extern void func_WSASendMsgAutoBind(void);
@@ -60,6 +66,7 @@ extern void func_WSAStartup(void);
 
 const struct test winetest_testlist[] =
 {
+    { "AsyncSelectThreads", func_AsyncSelectThreads },
     { "BufferedRecv", func_BufferedRecv },
     { "EventSelectPending", func_EventSelectPending },
     { "SocketHandleInherit", func_SocketHandleInherit },
@@ -75,6 +82,7 @@ const struct test winetest_testlist[] =
     { "MulticastLoopback", func_MulticastLoopback },
     { "AcceptNullAddress", func_AcceptNullAddress },
     { "Wsock32Options", func_Wsock32Options },
+    { "SocketCreateFails", func_SocketCreateFails },
     { "ReuseDelivery", func_ReuseDelivery },
     { "addresslistsort", func_addresslistsort },
     { "afunix", func_afunix },
@@ -103,14 +111,18 @@ const struct test winetest_testlist[] =
     { "send", func_send },
     { "sendto_neighbor", func_sendto_neighbor },
     { "tcp_connected_options", func_tcp_connected_options },
+    { "tcp_failover", func_tcp_failover },
     { "tcp_keepalive", func_tcp_keepalive },
     { "tcp_nodelay", func_tcp_nodelay },
     { "udp_connreset", func_udp_connreset },
     { "udp_queue", func_udp_queue },
     { "udp_quic", func_udp_quic },
     { "WSAAsync", func_WSAAsync },
+    { "loopback_fast_path", func_loopback_fast_path },
     { "WSAIoctl", func_WSAIoctl },
+    { "tcp_initial_rto", func_tcp_initial_rto },
     { "WSARecv", func_WSARecv },
+    { "TransmitFile", func_TransmitFile },
     { "WSASendMsg", func_WSASendMsg },
     { "WSASendMsgAutoBind", func_WSASendMsgAutoBind },
     { "WSABufferArray", func_WSABufferArray },

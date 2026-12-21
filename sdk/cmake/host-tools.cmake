@@ -86,6 +86,12 @@ function(setup_host_tools)
             -DCMAKE_CXX_COMPILER=cl)
     endif()
 
+    if(ENABLE_CCACHE)
+        list(APPEND CMAKE_HOST_TOOLS_EXTRA_ARGS
+            -DCMAKE_C_COMPILER_LAUNCHER:STRING=ccache
+            -DCMAKE_CXX_COMPILER_LAUNCHER:STRING=ccache)
+    endif()
+
     if(HOST_TOOLS_C_COMPILER)
         list(APPEND CMAKE_HOST_TOOLS_EXTRA_ARGS
             -DCMAKE_C_COMPILER:FILEPATH=${HOST_TOOLS_C_COMPILER})
