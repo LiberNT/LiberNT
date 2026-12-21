@@ -11,6 +11,7 @@ list(APPEND SOURCE
     PhysicalMemory.c
     PnPEntity.c
     ProcessCommandLine.c
+    ProcessMethod.c
     Projection.c
     repository.c
     SerialPort.c

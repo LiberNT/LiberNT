@@ -1258,6 +1258,9 @@ static HRESULT WINAPI wbem_services_ExecMethod(
     hr = create_class_object( services->ns, table->name, result, 0, NULL, &obj );
     if (hr != S_OK) goto done;
 
+    hr = WmiCheckMethodTarget( table->name, strMethodName, path->filter != NULL, query->view->result_count );
+    if (hr != S_OK) goto done;
+
     hr = get_method( table, strMethodName, &func );
     if (hr != S_OK) goto done;
 
