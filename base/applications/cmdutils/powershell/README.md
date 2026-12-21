@@ -65,6 +65,9 @@ get PowerShell 7 with their command line translated:
 - `Set-ExecutionPolicy` for `LocalMachine` changes the temporary file; the
   launcher stores the result in the registry when PowerShell exits. A user who
   may not write that key gets a read-only file and the same access error.
+- An administrator's temporary file is in `%SystemRoot%\Temp` and belongs to
+  Administrators, with rights for SYSTEM and Administrators only, because its
+  settings (`PSModulePath` for example) decide what PowerShell runs.
 - A policy under the same key of `HKCU` is passed as `-ExecutionPolicy`, unless
   the command line or `PSExecutionPolicyPreference` sets one. `Get-ExecutionPolicy
   -List` shows it as `Process`.

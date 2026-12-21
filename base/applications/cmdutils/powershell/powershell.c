@@ -12,6 +12,7 @@
 #include <winbase.h>
 #include <winreg.h>
 #include <wincon.h>
+#include <sddl.h>
 #include <strsafe.h>
 #include <conutils.h>
 
@@ -217,12 +218,14 @@ PsCreateSettingsFile(
     _In_ PCWSTR Pwsh)
 {
     WCHAR Folder[MAX_PATH];
+    SECURITY_ATTRIBUTES Attributes = { sizeof(Attributes), NULL, FALSE };
     HANDLE File = INVALID_HANDLE_VALUE;
     HKEY Key;
     PSTR Settings;
     SIZE_T Length;
     DWORD Written;
     DWORD FolderLength;
+    DWORD Error;
     ULONG Index;
     BOOL Success;
 
@@ -246,6 +249,16 @@ PsCreateSettingsFile(
     Settings = PsBuildSettings(Pwsh, &Length);
     if (!Settings)
         return FALSE;
+    /* Closed to everybody else, the same user's programs without administrator rights included. */
+    if (PsMachinePolicyWritable &&
+        !ConvertStringSecurityDescriptorToSecurityDescriptorW(L"O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)", SDDL_REVISION_1,
+                                                              &Attributes.lpSecurityDescriptor, NULL))
+    {
+        DPRINT1("Building the security descriptor failed with %lu\n", GetLastError());
+        HeapFree(GetProcessHeap(), 0, Settings);
+        return FALSE;
+    }
+    ASSERT(!PsMachinePolicyWritable || Attributes.lpSecurityDescriptor);
     for (Index = 0; Index < 100 && File == INVALID_HANDLE_VALUE; Index++)
     {
         if (FAILED(StringCchPrintfW(PsSettingsPath, ARRAYSIZE(PsSettingsPath), L"%spowershell-%lu-%lu.json",
@@ -253,13 +266,15 @@ PsCreateSettingsFile(
         {
             break;
         }
-        File = CreateFileW(PsSettingsPath, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        File = CreateFileW(PsSettingsPath, GENERIC_WRITE, 0, &Attributes, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
         if (File == INVALID_HANDLE_VALUE && GetLastError() != ERROR_FILE_EXISTS)
             break;
     }
+    Error = GetLastError();
+    LocalFree(Attributes.lpSecurityDescriptor);
     if (File == INVALID_HANDLE_VALUE)
     {
-        DPRINT1("Creating %S failed with %lu\n", PsSettingsPath, GetLastError());
+        DPRINT1("Creating %S failed with %lu\n", PsSettingsPath, Error);
         HeapFree(GetProcessHeap(), 0, Settings);
         return FALSE;
     }
