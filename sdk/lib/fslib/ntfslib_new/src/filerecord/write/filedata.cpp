@@ -1804,7 +1804,6 @@ FileRecord::MaterializeWofCompressedData(
     BOOLEAN LogicalHadSparse = FALSE;
     BOOLEAN ReuseLogicalRuns = FALSE;
     BOOLEAN WimBacked;
-    NTSTATUS ReleaseStatus;
     NTSTATUS Status;
 
     if (!Materialized)
@@ -2209,36 +2208,22 @@ FileRecord::MaterializeWofCompressedData(
     *Materialized = TRUE;
     InvalidateWofCompression();
 
-    ReleaseStatus = STATUS_SUCCESS;
     if (OldLogicalRuns &&
         !ReuseLogicalRuns)
     {
-        Status = DiskVolume->ReleaseClusters(
+        (void)DiskVolume->ReleaseClusters(
             OldLogicalRuns);
-        if (!NT_SUCCESS(Status))
-            ReleaseStatus = Status;
     }
     if (OldBackingRuns)
     {
-        Status = DiskVolume->ReleaseClusters(
+        (void)DiskVolume->ReleaseClusters(
             OldBackingRuns);
-        if (!NT_SUCCESS(Status) &&
-            NT_SUCCESS(ReleaseStatus))
-        {
-            ReleaseStatus = Status;
-        }
     }
     if (OldReparseRuns)
     {
-        Status = DiskVolume->ReleaseClusters(
+        (void)DiskVolume->ReleaseClusters(
             OldReparseRuns);
-        if (!NT_SUCCESS(Status) &&
-            NT_SUCCESS(ReleaseStatus))
-        {
-            ReleaseStatus = Status;
-        }
     }
-    Status = ReleaseStatus;
     goto Done;
 
 Restore:
@@ -4300,7 +4285,7 @@ FileRecord::SetZeroData(
     Committed = TRUE;
     if (ReleasedRuns)
     {
-        Status = DiskVolume->ReleaseClusters(
+        (void)DiskVolume->ReleaseClusters(
             ReleasedRuns);
     }
     goto Done;
@@ -5435,7 +5420,7 @@ FileRecord::ResizeSparseData(
     Committed = TRUE;
     if (ReleasedRuns)
     {
-        Status = DiskVolume->ReleaseClusters(
+        (void)DiskVolume->ReleaseClusters(
             ReleasedRuns);
     }
     goto Done;
@@ -5808,7 +5793,7 @@ FileRecord::ResizeNonResidentStream(
         goto Rollback;
 
     if (ReleasedRuns)
-        Status = DiskVolume->ReleaseClusters(
+        (void)DiskVolume->ReleaseClusters(
             ReleasedRuns);
     goto Done;
 
@@ -7009,7 +6994,7 @@ FileRecord::WriteCompressedUnits(_Inout_ PAttribute* Attribute,
     *Attribute = TargetAttribute;
 
     if (OldPhysicalRuns)
-        Status = DiskVolume->ReleaseClusters(OldPhysicalRuns);
+        (void)DiskVolume->ReleaseClusters(OldPhysicalRuns);
     goto Done;
 
 Restore:
@@ -7326,7 +7311,7 @@ FileRecord::ShrinkCompressedUnits(_Inout_ PAttribute* Attribute,
     ClearDataRunCache();
     *Attribute = TargetAttribute;
     if (ReleasedRuns)
-        Status = DiskVolume->ReleaseClusters(ReleasedRuns);
+        (void)DiskVolume->ReleaseClusters(ReleasedRuns);
     goto Done;
 
 Restore:
@@ -8290,7 +8275,7 @@ UpdateRecord:
     AttributeOwner->ClearDataRunCache();
     Committed = TRUE;
     if (OldPhysicalRuns)
-        Status = DiskVolume->ReleaseClusters(OldPhysicalRuns);
+        (void)DiskVolume->ReleaseClusters(OldPhysicalRuns);
     goto Done;
 
 Restore:
