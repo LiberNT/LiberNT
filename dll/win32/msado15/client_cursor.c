@@ -368,48 +368,65 @@ static HRESULT WINAPI rowset_AddRefRows(IRowsetExactScroll *iface, DBCOUNTITEM c
 }
 
 #ifdef __LIBERNT__
-static BOOL integer_conversion(DBTYPE source, DBTYPE target)
+static BOOL is_automation_column_type(DBTYPE type)
 {
-    if (source == DBTYPE_VARIANT)
-        return target == DBTYPE_I4 || target == DBTYPE_UI4;
-    if (source != DBTYPE_I4 && source != DBTYPE_UI4)
+    switch (type)
+    {
+    case DBTYPE_I2:
+    case DBTYPE_I4:
+    case DBTYPE_UI1:
+    case DBTYPE_UI4:
+    case DBTYPE_R8:
+    case DBTYPE_DATE:
+    case DBTYPE_BOOL:
+    case DBTYPE_BSTR:
+        return TRUE;
+    default:
         return FALSE;
-    return target == DBTYPE_I4 || target == DBTYPE_UI4 || target == DBTYPE_VARIANT;
+    }
 }
 
-static DBSTATUS convert_integer(DBTYPE source, DBTYPE target, const void *input, void *output,
+static BOOL column_is_nullable(const DBCOLUMNINFO *column)
+{
+    return column->dwFlags != (DWORD)-1 && (column->dwFlags & DBCOLUMNFLAGS_ISNULLABLE);
+}
+
+static BOOL local_conversion(DBTYPE source, DBTYPE target)
+{
+    if (source == DBTYPE_VARIANT) return is_automation_column_type(target);
+    if (target == DBTYPE_VARIANT) return is_automation_column_type(source);
+    return (source == DBTYPE_I4 || source == DBTYPE_UI4) &&
+           (target == DBTYPE_I4 || target == DBTYPE_UI4);
+}
+
+static DBSTATUS convert_local_value(DBTYPE source, DBTYPE target, const void *input, void *output,
         DBLENGTH capacity, DBSTATUS status, DBLENGTH *length)
 {
-    VARIANT from, value;
+    VARIANT from = {0}, value = {0};
+    DBLENGTH size = target == DBTYPE_VARIANT ? sizeof(value) : dbtype_size(target, 0);
     HRESULT hr;
 
     if (status != DBSTATUS_S_OK) return status;
-    if (capacity < (target == DBTYPE_VARIANT ? sizeof(value) : sizeof(LONG)))
-        return DBSTATUS_E_DATAOVERFLOW;
+    if (capacity < size) return DBSTATUS_E_DATAOVERFLOW;
 
-    VariantInit(&from);
     if (source == DBTYPE_VARIANT)
         memcpy(&from, input, sizeof(from));
     else
     {
-        V_VT(&from) = source == DBTYPE_I4 ? VT_I4 : VT_UI4;
-        memcpy(&V_I4(&from), input, sizeof(LONG));
+        V_VT(&from) = source;
+        memcpy(&V_I8(&from), input, dbtype_size(source, 0));
     }
+    if (V_VT(&from) == VT_NULL) return DBSTATUS_S_ISNULL;
 
     if (target == DBTYPE_VARIANT)
-    {
-        memcpy(output, &from, sizeof(from));
-        *length = sizeof(from);
-        return DBSTATUS_S_OK;
-    }
-
-    VariantInit(&value);
-    hr = VariantChangeType(&value, &from, VARIANT_NOVALUEPROP, target == DBTYPE_I4 ? VT_I4 : VT_UI4);
+        hr = VariantCopy(&value, &from);
+    else
+        hr = VariantChangeType(&value, &from, VARIANT_NOVALUEPROP, target);
     if (hr == DISP_E_OVERFLOW) return DBSTATUS_E_DATAOVERFLOW;
     if (FAILED(hr)) return DBSTATUS_E_CANTCONVERTVALUE;
 
-    memcpy(output, &V_I4(&value), sizeof(LONG));
-    *length = sizeof(LONG);
+    memcpy(output, target == DBTYPE_VARIANT ? (const void *)&value : &V_I8(&value), size);
+    *length = size;
     return DBSTATUS_S_OK;
 }
 #endif
@@ -463,8 +480,8 @@ static HRESULT WINAPI rowset_GetData(IRowsetExactScroll *iface, HROW row, HACCES
             }
         }
 #ifdef __LIBERNT__
-        else if (integer_conversion(rowset->columns[col].wType, accessor->bindings[i].wType))
-            status = convert_integer(rowset->columns[col].wType, accessor->bindings[i].wType,
+        else if (local_conversion(rowset->columns[col].wType, accessor->bindings[i].wType))
+            status = convert_local_value(rowset->columns[col].wType, accessor->bindings[i].wType,
                     val->data, (BYTE *)data + accessor->bindings[i].obValue,
                     accessor->bindings[i].cbMaxLen, val->status, &len);
         else if (!rowset->convert)
@@ -877,8 +894,8 @@ static HRESULT rowset_set_data(struct rowset *rowset, HROW row, struct accessor 
         if (!(accessor->bindings[i].dwPart & DBPART_VALUE))
             status = DBSTATUS_E_BADACCESSOR;
 #ifdef __LIBERNT__
-        else if (integer_conversion(accessor->bindings[i].wType, rowset->columns[col].wType))
-            status = convert_integer(accessor->bindings[i].wType, rowset->columns[col].wType,
+        else if (local_conversion(accessor->bindings[i].wType, rowset->columns[col].wType))
+            status = convert_local_value(accessor->bindings[i].wType, rowset->columns[col].wType,
                     (BYTE *)data + accessor->bindings[i].obValue, next->data,
                     dbtype_size(rowset->columns[col].wType, rowset->columns[col].ulColumnSize),
                     src_status, &len);
@@ -896,6 +913,10 @@ static HRESULT rowset_set_data(struct rowset *rowset, HROW row, struct accessor 
                 WARN("data conversion failed\n");
         }
 
+#ifdef __LIBERNT__
+        if (status == DBSTATUS_S_ISNULL && !column_is_nullable(&rowset->columns[col]))
+            status = DBSTATUS_E_INTEGRITYVIOLATION;
+#endif
         if (accessor->bindings[i].dwPart & DBPART_LENGTH)
             memcpy((BYTE *)data + accessor->bindings[i].obLength, &len, sizeof(len));
         if (accessor->bindings[i].dwPart & DBPART_STATUS)
@@ -965,7 +986,11 @@ static HRESULT WINAPI rowset_change_InsertRow(IRowsetChange *iface, HCHAPTER res
     {
         /* TODO: handle default values */
         val = (struct data *)(rowset->data + rowset->row_cnt * rowset->row_size + rowset->column_off[i]);
+#ifdef __LIBERNT__
+        val->status = column_is_nullable(&rowset->columns[i]) ? DBSTATUS_S_ISNULL : DBSTATUS_E_UNAVAILABLE;
+#else
         val->status = DBSTATUS_E_UNAVAILABLE;
+#endif
     }
 
     if (data)
@@ -1065,7 +1090,7 @@ static HRESULT WINAPI accessor_CreateAccessor(IAccessor *iface, DBACCESSORFLAGS 
 
         if (rgBindings[i].wType != rowset->columns[rgBindings[i].iOrdinal].wType
 #ifdef __LIBERNT__
-                && !integer_conversion(rowset->columns[rgBindings[i].iOrdinal].wType, rgBindings[i].wType)
+                && !local_conversion(rowset->columns[rgBindings[i].iOrdinal].wType, rgBindings[i].wType)
 #endif
                 )
         {

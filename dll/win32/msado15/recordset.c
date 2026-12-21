@@ -771,13 +771,16 @@ static HRESULT WINAPI field_put_Value( Field *iface, VARIANT val )
 #ifdef __LIBERNT__
     if (track_edit)
     {
-        if (SUCCEEDED(hr) && buf.status == DBSTATUS_S_OK) recordset->editmode = adEditInProgress;
+        if (SUCCEEDED(hr) && (buf.status == DBSTATUS_S_OK || buf.status == DBSTATUS_S_ISNULL))
+            recordset->editmode = adEditInProgress;
         else if (recordset->editmode == adEditNone) client_cursor_finish_edit( recordset->row_set, TRUE );
     }
 #endif
     if (FAILED(hr)) return hr;
-    if (buf.status != DBSTATUS_S_OK) return E_FAIL;
-    return S_OK;
+#ifdef __LIBERNT__
+    if (recordset->local_rows && buf.status == DBSTATUS_S_ISNULL) return S_OK;
+#endif
+    return buf.status == DBSTATUS_S_OK ? S_OK : E_FAIL;
 }
 
 static HRESULT WINAPI field_get_Precision( Field *iface, unsigned char *precision )

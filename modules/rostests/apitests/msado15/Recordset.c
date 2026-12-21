@@ -17,6 +17,7 @@
 #define ADO_E_ILLEGAL_OPERATION ((HRESULT)0x800a0c93)
 #define ADO_E_DATA_CONVERSION ((HRESULT)0x800a0d5d)
 #define OLEDB_E_BAD_BOOKMARK ((HRESULT)0x80040e0e)
+#define OLEDB_E_ERRORS_OCCURRED ((HRESULT)0x80040e21)
 
 static const CLSID CLSID_Recordset = {0x00000535, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 
@@ -1183,6 +1184,153 @@ TestCancelEdit(void)
     IDispatch_Release(Recordset);
 }
 
+static HRESULT
+AppendNullableField(IDispatch *Fields, PCWSTR Name, LONG Type, LONG Size)
+{
+    VARIANT Args[4] = {0};
+    HRESULT hr;
+
+    V_VT(&Args[3]) = VT_BSTR;
+    V_BSTR(&Args[3]) = SysAllocString(Name);
+    ok(V_BSTR(&Args[3]) != NULL, "Allocating a field name failed\n");
+    if (!V_BSTR(&Args[3]))
+        return E_OUTOFMEMORY;
+
+    V_VT(&Args[0]) = V_VT(&Args[1]) = V_VT(&Args[2]) = VT_I4;
+    V_I4(&Args[0]) = 32;
+    V_I4(&Args[1]) = Size;
+    V_I4(&Args[2]) = Type;
+    hr = Invoke(Fields, L"Append", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, S_OK);
+    VariantClear(&Args[3]);
+    return hr;
+}
+
+static void
+PutCollectedVariant(IDispatch *Recordset, LONG Column, VARIANT Value, HRESULT Status)
+{
+    VARIANT Args[2] = {0};
+
+    Args[0] = Value;
+    V_VT(&Args[1]) = VT_I4;
+    V_I4(&Args[1]) = Column;
+    Invoke(Recordset, L"Collect", DISPATCH_PROPERTYPUT, Args, ARRAY_SIZE(Args), NULL, Status);
+}
+
+static void
+CheckCollectedVariant(IDispatch *Recordset, LONG Column, VARIANT *Expected)
+{
+    VARIANT Field = {0}, Actual;
+    HRESULT Comparison;
+
+    V_VT(&Field) = VT_I4;
+    V_I4(&Field) = Column;
+    VariantInit(&Actual);
+    Invoke(Recordset, L"Collect", DISPATCH_PROPERTYGET, &Field, 1, &Actual, S_OK);
+    ok(V_VT(&Actual) == V_VT(Expected), "Field %ld returned type %u, expected %u\n",
+       Column, V_VT(&Actual), V_VT(Expected));
+    if (V_VT(&Actual) == V_VT(Expected) && V_VT(&Actual) != VT_NULL)
+    {
+        Comparison = VarCmp(&Actual, Expected, LOCALE_USER_DEFAULT, 0);
+        ok(Comparison == VARCMP_EQ, "Field %ld comparison returned %#lx\n", Column, Comparison);
+    }
+    VariantClear(&Actual);
+}
+
+static void
+TestNullableFields(void)
+{
+    static const struct
+    {
+        PCWSTR Name;
+        LONG Type;
+        LONG Size;
+    } Columns[] = {{L"Units", 2, 2}, {L"Rate", 5, 8}, {L"Available", 11, 2}, {L"Label", 8, 32}, {L"Booked", 7, 8}};
+    IDispatch *Recordset = NewRecordset();
+    VARIANT Fields, Null = {0}, Invalid = {0}, Values[ARRAY_SIZE(Columns)] = {0};
+    HRESULT hr = E_FAIL;
+    UINT Index;
+
+    if (!Recordset)
+        return;
+    PutLong(Recordset, L"CursorLocation", 3, S_OK);
+    PutLong(Recordset, L"LockType", 3, S_OK);
+    VariantInit(&Fields);
+    Invoke(Recordset, L"Fields", DISPATCH_PROPERTYGET, NULL, 0, &Fields, S_OK);
+    if (V_VT(&Fields) == VT_DISPATCH && V_DISPATCH(&Fields))
+    {
+        hr = S_OK;
+        for (Index = 0; SUCCEEDED(hr) && Index < ARRAY_SIZE(Columns); ++Index)
+            hr = AppendNullableField(V_DISPATCH(&Fields), Columns[Index].Name, Columns[Index].Type, Columns[Index].Size);
+    }
+    VariantClear(&Fields);
+
+    if (SUCCEEDED(hr) && SUCCEEDED(Invoke(Recordset, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK)))
+    {
+        Invoke(Recordset, L"AddNew", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        V_VT(&Null) = VT_NULL;
+        for (Index = 0; Index < ARRAY_SIZE(Columns); ++Index)
+            CheckCollectedVariant(Recordset, Index, &Null);
+
+        V_VT(&Values[0]) = VT_I2;
+        V_I2(&Values[0]) = -17;
+        V_VT(&Values[1]) = VT_R8;
+        V_R8(&Values[1]) = 2.25;
+        V_VT(&Values[2]) = VT_BOOL;
+        V_BOOL(&Values[2]) = VARIANT_TRUE;
+        V_VT(&Values[3]) = VT_BSTR;
+        V_BSTR(&Values[3]) = SysAllocString(L"Order \x00e9\x6f22");
+        ok(V_BSTR(&Values[3]) != NULL, "Allocating the label failed\n");
+        V_VT(&Values[4]) = VT_DATE;
+        V_DATE(&Values[4]) = 45100.25;
+        for (Index = 0; Index < ARRAY_SIZE(Columns); ++Index)
+            PutCollectedVariant(Recordset, Index, Values[Index], S_OK);
+        Invoke(Recordset, L"Update", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        for (Index = 0; Index < ARRAY_SIZE(Columns); ++Index)
+            CheckCollectedVariant(Recordset, Index, &Values[Index]);
+
+        V_VT(&Invalid) = VT_I4;
+        V_I4(&Invalid) = 40000;
+        PutCollectedVariant(Recordset, 0, Invalid, OLEDB_E_ERRORS_OCCURRED);
+        CheckCollectedVariant(Recordset, 0, &Values[0]);
+        CheckLong(Recordset, L"EditMode", 0);
+
+        PutCollectedVariant(Recordset, 3, Null, S_OK);
+        CheckCollectedVariant(Recordset, 3, &Null);
+        CheckLong(Recordset, L"EditMode", 1);
+        Invoke(Recordset, L"CancelUpdate", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckCollectedVariant(Recordset, 3, &Values[3]);
+        for (Index = 0; Index < ARRAY_SIZE(Columns); ++Index)
+        {
+            PutCollectedVariant(Recordset, Index, Null, S_OK);
+            CheckCollectedVariant(Recordset, Index, &Null);
+        }
+        Invoke(Recordset, L"Update", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        for (Index = 0; Index < ARRAY_SIZE(Columns); ++Index)
+            CheckCollectedVariant(Recordset, Index, &Null);
+        VariantClear(&Values[3]);
+        Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    }
+    IDispatch_Release(Recordset);
+}
+
+static void
+TestNonNullableField(void)
+{
+    IDispatch *Recordset = OpenNavigationRecordset();
+    VARIANT Null = {0}, Field = {0};
+
+    if (!Recordset)
+        return;
+    V_VT(&Null) = VT_NULL;
+    V_VT(&Field) = VT_I4;
+    AddRow(Recordset, 101);
+    PutCollectedVariant(Recordset, 0, Null, OLEDB_E_ERRORS_OCCURRED);
+    CheckCollectedValue(Recordset, &Field, 101, S_OK);
+    CheckLong(Recordset, L"EditMode", 0);
+    Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -1213,5 +1361,7 @@ START_TEST(RecordsetConfiguration)
     TestStayInSync();
     TestDataMember();
     TestCancelEdit();
+    TestNullableFields();
+    TestNonNullableField();
     CoUninitialize();
 }
