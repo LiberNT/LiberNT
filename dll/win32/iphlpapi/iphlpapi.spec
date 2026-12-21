@@ -101,7 +101,7 @@
 @ stdcall GetInvertedIfStackTable( ptr )
 @ stdcall GetIpAddrTable( ptr ptr long )
 @ stub GetIpAddrTableFromStack
-#@ stub GetIpErrorString
+@ stdcall GetIpErrorString( long ptr ptr )
 @ stdcall GetIpForwardEntry2( ptr )
 @ stdcall GetIpForwardTable( ptr ptr long )
 @ stdcall GetIpForwardTable2( long ptr )
