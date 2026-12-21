@@ -54,6 +54,7 @@ typedef enum _MI_OPERATION_KIND
     MiOperationGet,
     MiOperationEnumerate,
     MiOperationQuery,
+    MiOperationInvoke,
     MiOperationClass,
     MiOperationComplete
 } MI_OPERATION_KIND;
@@ -65,6 +66,9 @@ typedef struct _MI_OPERATION_IMPL
     MI_OPERATION_KIND Kind;
     MI_Char *NameSpace;
     MI_Char *Text;
+    MI_Char *ClassName;
+    MI_Char *Method;
+    MI_Instance *Arguments;
     MI_Result Result;
     MI_Char *ErrorMessage;
     MI_Instance *Details;
@@ -681,7 +685,7 @@ MiInstanceCloneImpl(const MI_INSTANCE_IMPL *Source, MI_INSTANCE_IMPL **Copy)
     return MI_RESULT_OK;
 }
 
-static MI_Type
+MI_Type
 MiTypeFromCim(CIMTYPE Type)
 {
     MI_Type Base;
@@ -882,6 +886,7 @@ MiInstanceFromWbem(IWbemClassObject *Object, MI_CLASS_CACHE *Cache, MI_INSTANCE_
     MI_INSTANCE_IMPL *Instance;
     VARIANT Variant;
     BSTR Name;
+    BSTR Path = NULL;
     CIMTYPE CimType;
     MI_Result Result = MI_RESULT_OK;
 
@@ -903,8 +908,15 @@ MiInstanceFromWbem(IWbemClassObject *Object, MI_CLASS_CACHE *Cache, MI_INSTANCE_
         MiInstance_SetServerName(&Instance->Base, V_BSTR(&Variant));
     VariantClear(&Variant);
 
+    if (SUCCEEDED(IWbemClassObject_Get(Object, L"__RELPATH", 0, &Variant, NULL, NULL)) && V_VT(&Variant) == VT_BSTR)
+    {
+        Path = V_BSTR(&Variant);
+        V_VT(&Variant) = VT_EMPTY;
+    }
+    VariantClear(&Variant);
     if (FAILED(IWbemClassObject_BeginEnumeration(Object, WBEM_FLAG_NONSYSTEM_ONLY)))
     {
+        SysFreeString(Path);
         MiInstance_Delete(&Instance->Base);
         return MI_RESULT_FAILED;
     }
@@ -926,6 +938,8 @@ MiInstanceFromWbem(IWbemClassObject *Object, MI_CLASS_CACHE *Cache, MI_INSTANCE_
             Flags = MI_FLAG_NULL;
             memset(&Owned, 0, sizeof(Owned));
         }
+        if (Path && MiPathHasKey(Path, Name))
+            Flags |= MI_FLAG_KEY;
         Result = MiInstanceAppend(Instance, Name, Type, Flags, &Owned);
         if (Result != MI_RESULT_OK)
             MiValueFree(Type, &Owned);
@@ -933,6 +947,7 @@ MiInstanceFromWbem(IWbemClassObject *Object, MI_CLASS_CACHE *Cache, MI_INSTANCE_
         VariantClear(&Variant);
     }
     IWbemClassObject_EndEnumeration(Object);
+    SysFreeString(Path);
     if (Result != MI_RESULT_OK)
     {
         MiInstance_Delete(&Instance->Base);
@@ -1005,6 +1020,8 @@ MiResultFromHresult(HRESULT Hr)
             return MI_RESULT_INVALID_CLASS;
         case WBEM_E_NOT_FOUND:
             return MI_RESULT_NOT_FOUND;
+        case WBEM_E_TYPE_MISMATCH:
+            return MI_RESULT_TYPE_MISMATCH;
         case WBEM_E_NOT_SUPPORTED:
         case E_NOTIMPL:
             return MI_RESULT_NOT_SUPPORTED;
@@ -1032,6 +1049,10 @@ MiOperationRelease(MI_OPERATION_IMPL *Operation)
     free(Operation->Instances);
     free(Operation->NameSpace);
     free(Operation->Text);
+    free(Operation->ClassName);
+    free(Operation->Method);
+    if (Operation->Arguments)
+        Operation->Arguments->ft->Delete(Operation->Arguments);
     free(Operation->ErrorMessage);
     if (Operation->Details)
         Operation->Details->ft->Delete(Operation->Details);
@@ -1109,6 +1130,41 @@ MiOperationCollect(MI_OPERATION_IMPL *Operation, IEnumWbemClassObject *Enum)
 }
 
 static MI_Result
+MiOperationAddObject(MI_OPERATION_IMPL *Operation, IWbemClassObject *Object)
+{
+    MI_INSTANCE_IMPL *Instance;
+    MI_Result Result = MiInstanceFromWbem(Object, &Operation->Classes, &Instance);
+
+    if (Result == MI_RESULT_OK && (Result = MiOperationAdd(Operation, Instance)) != MI_RESULT_OK)
+        MiInstance_Delete(&Instance->Base);
+    return Result;
+}
+
+static MI_Result
+MiOperationInvokeMethod(MI_OPERATION_IMPL *Operation, IWbemServices *Services)
+{
+    IWbemClassObject *Results;
+    MI_Char *Message;
+    MI_Result Result;
+    HRESULT Hr;
+
+    Hr = MiInvokeMethod(Services, Operation->Text, Operation->ClassName, Operation->Method, Operation->Arguments,
+                        &Message, &Results);
+    if (FAILED(Hr) && Message)
+        Result = MiOperationClientError(Operation, Hr, Message);
+    else if (FAILED(Hr))
+        Result = MiOperationServerError(Operation, Hr, L"ExecMethod");
+    else if (Results)
+        Result = MiOperationAddObject(Operation, Results);
+    else
+        Result = MI_RESULT_OK;
+    if (Results)
+        IWbemClassObject_Release(Results);
+    free(Message);
+    return Result;
+}
+
+static MI_Result
 MiOperationRun(MI_OPERATION_IMPL *Operation, IWbemServices *Services)
 {
     IEnumWbemClassObject *Enum = NULL;
@@ -1117,6 +1173,8 @@ MiOperationRun(MI_OPERATION_IMPL *Operation, IWbemServices *Services)
     MI_Result Result;
     HRESULT Hr;
 
+    if (Operation->Kind == MiOperationInvoke)
+        return MiOperationInvokeMethod(Operation, Services);
     Text = SysAllocString(Operation->Text);
     if (!Text)
         Hr = E_OUTOFMEMORY;
@@ -1233,9 +1291,29 @@ MiOperationThread(void *Context)
     return 0;
 }
 
+typedef struct _MI_METHOD_CALL
+{
+    const MI_Char *ClassName;
+    const MI_Char *Method;
+    const MI_Instance *Arguments;
+} MI_METHOD_CALL;
+
+static BOOL
+MiOperationSetCall(MI_OPERATION_IMPL *Operation, const MI_METHOD_CALL *Call)
+{
+    if (!Call)
+        return TRUE;
+    Operation->ClassName = MiStrDup(Call->ClassName);
+    Operation->Method = MiStrDup(Call->Method);
+    if (Call->Arguments && Call->Arguments->ft->Clone(Call->Arguments, &Operation->Arguments) != MI_RESULT_OK)
+        return FALSE;
+    return Operation->ClassName && Operation->Method;
+}
+
 static void
-MiOperationStart(MI_Session *Session, MI_OPERATION_KIND Kind, const MI_Char *NameSpace, const MI_Char *Text,
-                 MI_Result Result, MI_OperationCallbacks *Callbacks, MI_Operation *Handle)
+MiOperationStartCall(MI_Session *Session, MI_OPERATION_KIND Kind, const MI_Char *NameSpace, const MI_Char *Text,
+                     const MI_METHOD_CALL *Call, MI_Result Result, MI_OperationCallbacks *Callbacks,
+                     MI_Operation *Handle)
 {
     MI_OPERATION_IMPL *Operation;
 
@@ -1259,7 +1337,8 @@ MiOperationStart(MI_Session *Session, MI_OPERATION_KIND Kind, const MI_Char *Nam
             Operation->HasCallbacks = Callbacks->instanceResult != NULL || Callbacks->classResult != NULL;
         }
     }
-    if (!Operation || !Operation->NameSpace || !Operation->Text || !Operation->Done)
+    if (!Operation || !Operation->NameSpace || !Operation->Text || !Operation->Done ||
+        !MiOperationSetCall(Operation, Call))
     {
         if (Operation)
         {
@@ -1277,6 +1356,13 @@ MiOperationStart(MI_Session *Session, MI_OPERATION_KIND Kind, const MI_Char *Nam
     Operation->Thread = CreateThread(NULL, 0, MiOperationThread, Operation, 0, &Operation->ThreadId);
     if (!Operation->Thread)
         MiOperationThread(Operation);
+}
+
+static void
+MiOperationStart(MI_Session *Session, MI_OPERATION_KIND Kind, const MI_Char *NameSpace, const MI_Char *Text,
+                 MI_Result Result, MI_OperationCallbacks *Callbacks, MI_Operation *Handle)
+{
+    MiOperationStartCall(Session, Kind, NameSpace, Text, NULL, Result, Callbacks, Handle);
 }
 
 static MI_OPERATION_IMPL *
@@ -1438,6 +1524,19 @@ MiSession_GetApplication(MI_Session *Session, MI_Application *Application)
     return MI_RESULT_OK;
 }
 
+static BOOL
+MiHasKeys(const MI_INSTANCE_IMPL *Instance)
+{
+    MI_Uint32 i;
+
+    for (i = 0; i < Instance->Count; i++)
+    {
+        if (Instance->Elements[i].Flags & MI_FLAG_KEY)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static MI_Char *
 MiObjectPath(const MI_Instance *Instance)
 {
@@ -1445,9 +1544,11 @@ MiObjectPath(const MI_Instance *Instance)
     SIZE_T Length;
     MI_Char *Path;
     MI_Uint32 i, Keys = 0;
+    BOOL KeysOnly;
 
     if (!Impl || !Impl->ClassName)
         return NULL;
+    KeysOnly = MiHasKeys(Impl);
     Length = wcslen(Impl->ClassName) + 2;
     for (i = 0; i < Impl->Count; i++)
     {
@@ -1465,7 +1566,7 @@ MiObjectPath(const MI_Instance *Instance)
         const MI_ELEMENT *Element = &Impl->Elements[i];
         WCHAR Number[24];
 
-        if (Element->Flags & MI_FLAG_NULL)
+        if ((Element->Flags & MI_FLAG_NULL) || (KeysOnly && !(Element->Flags & MI_FLAG_KEY)))
             continue;
         if (Element->Type == MI_STRING)
         {
@@ -1539,8 +1640,17 @@ MiSession_Invoke(MI_Session *Session, MI_Uint32 Flags, MI_OperationOptions *Opti
                  const MI_Char *ClassName, const MI_Char *MethodName, const MI_Instance *InboundInstance,
                  const MI_Instance *InboundProperties, MI_OperationCallbacks *Callbacks, MI_Operation *Operation)
 {
-    /* TODO: method invocation */
-    MiOperationStart(Session, MiOperationComplete, NameSpace, NULL, MI_RESULT_NOT_SUPPORTED, Callbacks, Operation);
+    MI_METHOD_CALL Call = { ClassName, MethodName, InboundProperties };
+    MI_Char *Path = InboundInstance ? MiObjectPath(InboundInstance) : MiStrDup(ClassName);
+
+    if (!Call.ClassName && InboundInstance)
+        InboundInstance->ft->GetClassName(InboundInstance, &Call.ClassName);
+    if (NameSpace && MethodName && Call.ClassName && Path)
+        MiOperationStartCall(Session, MiOperationInvoke, NameSpace, Path, &Call, MI_RESULT_OK, Callbacks, Operation);
+    else
+        MiOperationStart(Session, MiOperationComplete, NameSpace, NULL, MI_RESULT_INVALID_PARAMETER, Callbacks,
+                         Operation);
+    free(Path);
 }
 
 static void MI_CALL

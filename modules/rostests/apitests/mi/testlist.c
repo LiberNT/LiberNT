@@ -11,6 +11,7 @@
 extern void func_Client(void);
 extern void func_ErrorDetails(void);
 extern void func_LastResult(void);
+extern void func_Method(void);
 extern void func_Reference(void);
 
 const struct test winetest_testlist[] =
@@ -18,6 +19,7 @@ const struct test winetest_testlist[] =
     { "Client", func_Client },
     { "ErrorDetails", func_ErrorDetails },
     { "LastResult", func_LastResult },
+    { "Method", func_Method },
     { "Reference", func_Reference },
     { 0, 0 }
 };

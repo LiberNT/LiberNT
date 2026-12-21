@@ -4,6 +4,7 @@ spec2def(mi.dll mi.spec)
 add_library(mi MODULE
     mi.c
     mierror.c
+    mimethod.c
     mipath.c
     ${CMAKE_CURRENT_BINARY_DIR}/mi.def)
 
