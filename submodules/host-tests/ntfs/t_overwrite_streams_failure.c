@@ -11,7 +11,7 @@
 static VolumeContextBlock Volume;
 static StreamContextBlock Main, Named[3];
 static FileContextBlock File;
-static FileRecordHeader Original;
+static FileRecordHeader Original, Fresh;
 static WCHAR Names[][2] = {L"s", L"t", L"u"};
 static CHAR Content[3], Unnamed;
 
@@ -54,6 +54,48 @@ static VOID CheckAccess(NtfsFileRecord *Record)
     HOST_CHECK(ExIsResourceAcquiredExclusiveLite(&Main.MainResource));
     HOST_CHECK(ExIsResourceAcquiredExclusiveLite(&Main.PagingIoResource));
     HOST_CHECK(ExIsResourceAcquiredExclusiveLite(&Volume.MetadataResource));
+}
+
+PNtfsMasterFileTable NtfsVolumeGetMft(PNtfsVolume DiskVolume)
+{
+    return (PNtfsMasterFileTable)DiskVolume;
+}
+
+NTSTATUS NtfsMasterFileTableGetFileRecordByReference(PNtfsMasterFileTable Mft, ULONGLONG Ref, PNtfsFileRecord *Record)
+{
+    HOST_CHECK(Ref == Main.FileReference);
+    *Record = (PNtfsFileRecord)&Fresh;
+    return STATUS_SUCCESS;
+}
+
+PFileRecordHeader NtfsFileRecordGetHeader(PNtfsFileRecord Record)
+{
+    return (PFileRecordHeader)Record;
+}
+
+NTSTATUS NtfsFileRecordGetBasicInformation(NtfsFileRecord *Record, PNtfsFileBasicInformation Basic)
+{
+    HOST_CHECK(Record == (PNtfsFileRecord)&Fresh);
+    RtlZeroMemory(Basic, sizeof(*Basic));
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NtfsFileRecordRefresh(PNtfsFileRecord Record, PNtfsFileRecord Source)
+{
+    CheckAccess(Record);
+    HOST_CHECK(Source == (PNtfsFileRecord)&Fresh);
+    return STATUS_SUCCESS;
+}
+
+VOID NtfsFileRecordDestroy(PNtfsFileRecord Record)
+{
+    HOST_CHECK(Record == (PNtfsFileRecord)&Fresh);
+}
+
+NTSTATUS NtfsFileRecordDeleteExternalBacking(PNtfsFileRecord Record)
+{
+    CheckAccess(Record);
+    return STATUS_OBJECT_NOT_EXTERNALLY_BACKED;
 }
 
 NTSTATUS NtfsFileRecordQueryDataStreams(NtfsFileRecord *Record, PNtfsDataStreamInformation Streams, PULONG Count)
@@ -125,6 +167,8 @@ static VOID Overwrite(OVERWRITE_CASE Case)
 {
     PVolumeContextBlock VolCB = &Volume;
     PFileContextBlock FileCB = &File;
+    IO_STACK_LOCATION Stack = { 0 };
+    PIO_STACK_LOCATION IrpSp = &Stack;
     ULONG FileAttributes = FILE_ATTRIBUTE_ARCHIVE;
     BOOLEAN StreamsDeleted = FALSE;
     PLIST_ENTRY Bucket = NtfsStreamHashBucket(VolCB, Main.FileReference);
