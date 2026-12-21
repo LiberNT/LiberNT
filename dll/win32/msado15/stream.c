@@ -238,6 +238,7 @@ static HRESULT WINAPI stream_get_LineSeparator( _Stream *iface, LineSeparatorEnu
     struct stream *stream = impl_from_Stream( iface );
     TRACE( "%p, %p\n", stream, sep );
 
+    if (stream->type != adTypeText) return MAKE_ADO_HRESULT( adErrIllegalOperation );
     *sep = stream->sep;
     return S_OK;
 }
@@ -247,6 +248,8 @@ static HRESULT WINAPI stream_put_LineSeparator( _Stream *iface, LineSeparatorEnu
     struct stream *stream = impl_from_Stream( iface );
     TRACE( "%p, %d\n", stream, sep );
 
+    if (sep != adCRLF && sep != adCR && sep != adLF) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (stream->type != adTypeText) return MAKE_ADO_HRESULT( adErrIllegalOperation );
     stream->sep = sep;
     return S_OK;
 }

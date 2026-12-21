@@ -305,6 +305,33 @@ TestMode(IDispatch *Stream)
 }
 
 static void
+CheckPropertyError(IDispatch *Stream, PWSTR Name, HRESULT Expected)
+{
+    VARIANT Result;
+    VariantInit(&Result);
+    Invoke(Stream, Name, DISPATCH_PROPERTYGET, NULL, 0, &Result, Expected);
+    VariantClear(&Result);
+}
+
+static void
+TestLineSeparator(IDispatch *Stream)
+{
+    SetLong(Stream, L"Type", 2);
+    CheckLong(Stream, L"LineSeparator", -1);
+    SetLong(Stream, L"LineSeparator", 10);
+    CheckLong(Stream, L"LineSeparator", 10);
+    PutLong(Stream, L"LineSeparator", 0, ADO_E_INVALID_ARGUMENT);
+    CheckLong(Stream, L"LineSeparator", 10);
+    SetLong(Stream, L"Type", 1);
+    CheckPropertyError(Stream, L"LineSeparator", ADO_E_ILLEGAL_OPERATION);
+    PutLong(Stream, L"LineSeparator", 13, ADO_E_ILLEGAL_OPERATION);
+    PutLong(Stream, L"LineSeparator", 0, ADO_E_INVALID_ARGUMENT);
+    SetLong(Stream, L"Type", 2);
+    CheckLong(Stream, L"LineSeparator", 10);
+    SetLong(Stream, L"LineSeparator", -1);
+}
+
+static void
 CopyTo(IDispatch *Source, IDispatch *Target, LONG Count, HRESULT Expected)
 {
     VARIANT Args[2] = {0};
@@ -453,6 +480,7 @@ START_TEST(Stream)
         TestCopy(Stream);
         TestType(Stream);
         TestMode(Stream);
+        TestLineSeparator(Stream);
         IDispatch_Release(Stream);
     }
     CoUninitialize();
