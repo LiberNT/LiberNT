@@ -9,6 +9,8 @@
 #include <windows.h>
 #include <strsafe.h>
 
+#define HANG_LIMIT 60000
+
 typedef HRESULT (WINAPI *PCREATE_PSEUDO_CONSOLE)(COORD, HANDLE, HANDLE, DWORD, HPCON *);
 typedef void (WINAPI *PCLOSE_PSEUDO_CONSOLE)(HPCON);
 
@@ -61,46 +63,70 @@ ReaderThread(PVOID Parameter)
 }
 
 static BOOL
+StartChild(HPCON Console, PCWSTR Application, PWSTR Command, PWSTR Title, PROCESS_INFORMATION *Process)
+{
+    STARTUPINFOEXW Startup = { { sizeof(Startup) } };
+    SIZE_T Size = 0;
+    BOOL Success;
+
+    Startup.StartupInfo.lpTitle = Title;
+    Startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &Size);
+    Startup.lpAttributeList = HeapAlloc(GetProcessHeap(), 0, Size);
+    Success = Startup.lpAttributeList && InitializeProcThreadAttributeList(Startup.lpAttributeList, 1, 0, &Size);
+    ok(Success, "Creating the attribute list failed with %lu\n", GetLastError());
+    if (Success)
+    {
+        Success = UpdateProcThreadAttribute(Startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, Console,
+                                            sizeof(Console), NULL, NULL) &&
+                  CreateProcessW(Application, Command, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL,
+                                 &Startup.StartupInfo, Process);
+        ok(Success, "Starting %ls failed with %lu\n", Command, GetLastError());
+        DeleteProcThreadAttributeList(Startup.lpAttributeList);
+    }
+    if (Startup.lpAttributeList)
+        HeapFree(GetProcessHeap(), 0, Startup.lpAttributeList);
+    return Success;
+}
+
+static BOOL
 RunProcess(HPCON Console, PCWSTR Application, PCWSTR Program, PWSTR Title, PCWSTR NewTitle, TITLES *Titles)
 {
     SECURITY_ATTRIBUTES Inherit = { sizeof(Inherit), NULL, TRUE };
-    STARTUPINFOEXW Startup = { { sizeof(Startup) } };
     PROCESS_INFORMATION Process;
     WCHAR Command[2 * MAX_PATH];
     HANDLE ReadPipe, WritePipe;
-    SIZE_T Size = 0;
     DWORD ExitCode = 0, Count = 0;
     BOOL Success;
 
     ZeroMemory(Titles, sizeof(*Titles));
-    if (!CreatePipe(&ReadPipe, &WritePipe, &Inherit, sizeof(*Titles)))
+    Success = CreatePipe(&ReadPipe, &WritePipe, &Inherit, sizeof(*Titles));
+    ok(Success, "CreatePipe failed with %lu\n", GetLastError());
+    if (!Success)
         return FALSE;
     SetHandleInformation(ReadPipe, HANDLE_FLAG_INHERIT, 0);
     StringCchPrintfW(Command, ARRAYSIZE(Command), NewTitle ? L"%s PseudoConsoleTitle child %Ix %s" : L"%s PseudoConsoleTitle child %Ix",
                      Program, (ULONG_PTR)WritePipe, NewTitle);
-    InitializeProcThreadAttributeList(NULL, 1, 0, &Size);
-    Startup.lpAttributeList = HeapAlloc(GetProcessHeap(), 0, Size);
-    Startup.StartupInfo.lpTitle = Title;
-    Startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    Success = Startup.lpAttributeList && InitializeProcThreadAttributeList(Startup.lpAttributeList, 1, 0, &Size) &&
-              UpdateProcThreadAttribute(Startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, Console,
-                                        sizeof(Console), NULL, NULL) &&
-              CreateProcessW(Application, Command, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL,
-                             &Startup.StartupInfo, &Process);
-    ok(Success, "Starting %ls failed with %lu\n", Command, GetLastError());
+    Success = StartChild(Console, Application, Command, Title, &Process);
     CloseHandle(WritePipe);
     if (Success)
     {
-        Success = ReadFile(ReadPipe, Titles, sizeof(*Titles), &Count, NULL) && Count == sizeof(*Titles);
-        ok(Success, "Reading the titles failed with %lu\n", GetLastError());
-        WaitForSingleObject(Process.hProcess, INFINITE);
-        GetExitCodeProcess(Process.hProcess, &ExitCode);
-        ok(ExitCode == 45, "The child ended with %lu\n", ExitCode);
+        Success = WaitForSingleObject(Process.hProcess, HANG_LIMIT) == WAIT_OBJECT_0;
+        ok(Success, "The child did not end\n");
+        if (Success)
+        {
+            GetExitCodeProcess(Process.hProcess, &ExitCode);
+            ok(ExitCode == 45, "The child ended with %lu\n", ExitCode);
+            Success = ReadFile(ReadPipe, Titles, sizeof(*Titles), &Count, NULL) && Count == sizeof(*Titles);
+            ok(Success, "Reading the titles failed with %lu\n", GetLastError());
+        }
+        else
+        {
+            TerminateProcess(Process.hProcess, 1);
+        }
         CloseHandle(Process.hThread);
         CloseHandle(Process.hProcess);
-        DeleteProcThreadAttributeList(Startup.lpAttributeList);
     }
-    HeapFree(GetProcessHeap(), 0, Startup.lpAttributeList);
     CloseHandle(ReadPipe);
     return Success;
 }
@@ -115,44 +141,81 @@ CheckTitles(int Line, const TITLES *Titles, PCWSTR Title, PCWSTR Original)
 }
 
 static VOID
-TestTitle(int Line, PCWSTR Application, PCWSTR Program, PWSTR Title, PCWSTR Expected)
+RunCases(int Line, HPCON Console, PCWSTR Application, PCWSTR Program, PWSTR Title, PCWSTR Expected)
 {
-    static READER Reader;
-    HANDLE InputRead, InputWrite, OutputRead, OutputWrite, Thread;
-    COORD Size = { 120, 30 };
     WCHAR Other[] = L"other title";
     TITLES Titles;
+
+    if (RunProcess(Console, Application, Program, Title, NULL, &Titles))
+        CheckTitles(Line, &Titles, Expected, Expected);
+    if (RunProcess(Console, Application, Program, Other, NULL, &Titles))
+        CheckTitles(Line, &Titles, Expected, Expected);
+    if (RunProcess(Console, Application, Program, Title, L"changed", &Titles))
+        CheckTitles(Line, &Titles, L"changed", Expected);
+}
+
+static VOID
+TestTitle(int Line, PCWSTR Application, PCWSTR Program, PWSTR Title, PCWSTR Expected)
+{
+    HANDLE InputRead, InputWrite, OutputRead, OutputWrite, Thread = NULL;
+    COORD Size = { 120, 30 };
+    BOOL Finished = TRUE;
+    READER *Reader;
     HPCON Console;
     HRESULT Result;
 
-    ZeroMemory(&Reader, sizeof(Reader));
-    if (!CreatePipe(&InputRead, &InputWrite, NULL, 0) || !CreatePipe(&OutputRead, &OutputWrite, NULL, 0))
+    if (!CreatePipe(&InputRead, &InputWrite, NULL, 0))
     {
-        ok(FALSE, "CreatePipe failed with %lu\n", GetLastError());
+        ok(FALSE, "Creating the input pipe failed with %lu\n", GetLastError());
+        return;
+    }
+    if (!CreatePipe(&OutputRead, &OutputWrite, NULL, 0))
+    {
+        ok(FALSE, "Creating the output pipe failed with %lu\n", GetLastError());
+        CloseHandle(InputRead);
+        CloseHandle(InputWrite);
         return;
     }
     Result = pCreatePseudoConsole(Size, InputRead, OutputWrite, 0, &Console);
     CloseHandle(InputRead);
     CloseHandle(OutputWrite);
     ok(Result == S_OK, "CreatePseudoConsole returned 0x%08lx\n", Result);
-    if (Result == S_OK)
+
+    Reader = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Reader));
+    if (Result == S_OK && Reader)
     {
-        Reader.Pipe = OutputRead;
-        Thread = CreateThread(NULL, 0, ReaderThread, &Reader, 0, NULL);
-        if (RunProcess(Console, Application, Program, Title, NULL, &Titles))
-            CheckTitles(Line, &Titles, Expected, Expected);
-        if (RunProcess(Console, Application, Program, Other, NULL, &Titles))
-            CheckTitles(Line, &Titles, Expected, Expected);
-        if (RunProcess(Console, Application, Program, Title, L"changed", &Titles))
-            CheckTitles(Line, &Titles, L"changed", Expected);
+        Reader->Pipe = OutputRead;
+        Thread = CreateThread(NULL, 0, ReaderThread, Reader, 0, NULL);
+    }
+    if (Thread)
+    {
+        RunCases(Line, Console, Application, Program, Title, Expected);
         pClosePseudoConsole(Console);
-        WaitForSingleObject(Thread, INFINITE);
+        Finished = WaitForSingleObject(Thread, HANG_LIMIT) == WAIT_OBJECT_0;
+        ok_(__FILE__, Line)(Finished, "The output of the terminal did not end\n");
         CloseHandle(Thread);
-        ok_(__FILE__, Line)(strstr(Reader.Output, "\x1b]0;changed\x07") != NULL, "The terminal did not get the changed title\n");
-        ok_(__FILE__, Line)(strstr(Reader.Output, "other title") == NULL, "The terminal got the title of the second process\n");
+        if (Finished)
+        {
+            ok_(__FILE__, Line)(strstr(Reader->Output, "\x1b]0;changed\x07") != NULL, "The terminal did not get the changed title\n");
+            ok_(__FILE__, Line)(strstr(Reader->Output, "other title") == NULL, "The terminal got the title of the second process\n");
+        }
+    }
+    else if (Result == S_OK)
+    {
+        ok(FALSE, "Starting the reader failed with %lu\n", GetLastError());
+        CloseHandle(OutputRead);
+        OutputRead = NULL;
+        pClosePseudoConsole(Console);
+    }
+
+    if (Finished)
+    {
+        if (OutputRead)
+            CloseHandle(OutputRead);
+        if (Reader)
+            HeapFree(GetProcessHeap(), 0, Reader);
     }
     CloseHandle(InputWrite);
-    CloseHandle(OutputRead);
 }
 
 START_TEST(PseudoConsoleTitle)
