@@ -73,9 +73,10 @@ NtUserSwapMouseButton(
 
     PAGED_CODE();
 
-    /* FIXME: the previous state is read before the update, so two concurrent swaps can both report it */
+    W32kEnterUserExclusive();
     Previous = W32kGetSystemMetric(SM_SWAPBUTTON) != 0;
     W32kSystemParametersInfo(SPI_SETMOUSEBUTTONSWAP, Swap != FALSE, NULL, 0, USER_DEFAULT_SCREEN_DPI);
+    W32kLeaveUser();
     return Previous;
 }
 
