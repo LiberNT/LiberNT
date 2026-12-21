@@ -1457,7 +1457,17 @@ IppMonSubmitDocument(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
              * visible error. The exchange rewinds the document before every
              * attempt, so the bytes leaving the machine are identical. */
             IppMonFreeResponse(Response);
-            Sleep(IppMonBusyDelay(Attempt, GetTickCount() ^ GetCurrentThreadId() ^ (RequestId * 2654435761u)));
+            {
+                DWORD Seed = GetTickCount() ^ GetCurrentThreadId() ^ (RequestId * 2654435761u);
+                DWORD Delay = IppMonBusyDelay(Attempt, Seed);
+
+                while (Delay && !IppMonJobStopRequested(Port))
+                {
+                    DWORD Slice = min(Delay, 100);
+                    Sleep(Slice);
+                    Delay -= Slice;
+                }
+            }
         }
     }
 
