@@ -59,6 +59,7 @@ extern void func_QueryServiceSidType(void);
 extern void func_RegCreateKeyBackupRestore(void);
 extern void func_RegCreateKeyEx(void);
 extern void func_RegCreateKeyTransacted(void);
+extern void func_RegDeleteKeyTransacted(void);
 extern void func_RegDamagedHive(void);
 extern void func_RegDisablePredefinedCache(void);
 extern void func_RegEnumKey(void);
@@ -181,6 +182,7 @@ const struct test winetest_testlist[] =
     { "RegCreateKeyBackupRestore", func_RegCreateKeyBackupRestore },
     { "RegCreateKeyEx", func_RegCreateKeyEx },
     { "RegCreateKeyTransacted", func_RegCreateKeyTransacted },
+    { "RegDeleteKeyTransacted", func_RegDeleteKeyTransacted },
     { "RegDamagedHive", func_RegDamagedHive },
     { "RegDisablePredefinedCache", func_RegDisablePredefinedCache },
     { "RegEnumKey", func_RegEnumKey },
