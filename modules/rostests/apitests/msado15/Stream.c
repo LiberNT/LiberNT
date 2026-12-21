@@ -13,6 +13,7 @@
 #define ADO_E_INVALID_ARGUMENT ((HRESULT)0x800a0bb9)
 #define ADO_E_OPENING_FILE ((HRESULT)0x800a0bba)
 #define ADO_E_WRITE_FILE ((HRESULT)0x800a0bbc)
+#define ADO_E_ILLEGAL_OPERATION ((HRESULT)0x800a0c93)
 #define ADO_E_OBJECT_CLOSED ((HRESULT)0x800a0e78)
 
 static const CLSID CLSID_Stream = {0x00000566, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
@@ -266,6 +267,78 @@ TestWrite(IDispatch *Stream)
 }
 
 static void
+CopyTo(IDispatch *Source, IDispatch *Target, LONG Count, HRESULT Expected)
+{
+    VARIANT Args[2] = {0};
+
+    V_VT(&Args[0]) = VT_I4;
+    V_I4(&Args[0]) = Count;
+    V_VT(&Args[1]) = VT_DISPATCH;
+    V_DISPATCH(&Args[1]) = Target;
+    Invoke(Source, L"CopyTo", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, Expected);
+}
+
+static void
+TestCopy(IDispatch *Source)
+{
+    static const BYTE Initial[] = {0x11, 0x22, 0x33, 0x44};
+    static const BYTE Expected[] = {0x11, 0x42, 0xa5, 0x44};
+    IDispatch *Target;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_Stream, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Target);
+    ok(hr == S_OK, "Target activation returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    SetLong(Source, L"Type", 1);
+    SetLong(Target, L"Type", 1);
+    CopyTo(Source, Target, 1, ADO_E_OBJECT_CLOSED);
+    Invoke(Source, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    WriteBytes(Source, Sample, sizeof(Sample));
+    SetLong(Source, L"Position", 2);
+    CopyTo(Source, Target, 1, ADO_E_INVALID_ARGUMENT);
+    CheckLong(Source, L"Position", 2);
+
+    Invoke(Target, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    WriteBytes(Target, Initial, sizeof(Initial));
+    SetLong(Target, L"Position", 1);
+    CopyTo(Source, Target, -2, ADO_E_INVALID_ARGUMENT);
+    CopyTo(Source, Target, 0, S_OK);
+    CheckLong(Source, L"Position", 2);
+    CheckLong(Target, L"Position", 1);
+    CopyTo(Source, Target, 1, S_OK);
+    CheckLong(Source, L"Position", 3);
+    CheckLong(Target, L"Position", 2);
+    CopyTo(Source, Target, 9, S_OK);
+    CheckLong(Source, L"Position", sizeof(Sample));
+    CheckLong(Target, L"Position", 3);
+    CopyTo(Source, Target, -1, S_OK);
+    CheckLong(Target, L"Position", 3);
+    CheckLong(Target, L"Size", sizeof(Expected));
+    SetLong(Target, L"Position", 0);
+    CheckStreamBytes(Target, Expected, sizeof(Expected));
+
+    SetLong(Source, L"Position", 0);
+    CopyTo(Source, Target, -1, S_OK);
+    CheckLong(Source, L"Position", sizeof(Sample));
+    CheckLong(Target, L"Position", sizeof(Expected) + sizeof(Sample));
+    SetLong(Target, L"Position", sizeof(Expected));
+    CheckStreamBytes(Target, Sample, sizeof(Sample));
+    Invoke(Target, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+
+    SetLong(Target, L"Type", 2);
+    Invoke(Target, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    SetLong(Source, L"Position", 0);
+    CopyTo(Source, Target, 1, ADO_E_ILLEGAL_OPERATION);
+    CheckLong(Source, L"Position", 0);
+    CheckLong(Target, L"Position", 0);
+    Invoke(Target, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    Invoke(Source, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    IDispatch_Release(Target);
+}
+
+static void
 TestLoad(IDispatch *Stream, PCWSTR Existing, PCWSTR Missing)
 {
     static const BYTE Shorter[] = {0x7f, 0xf0};
@@ -339,6 +412,7 @@ START_TEST(Stream)
     {
         TestStream(Stream);
         TestWrite(Stream);
+        TestCopy(Stream);
         IDispatch_Release(Stream);
     }
     CoUninitialize();

@@ -424,8 +424,39 @@ static HRESULT WINAPI stream_SetEOS( _Stream *iface )
 
 static HRESULT WINAPI stream_CopyTo( _Stream *iface, _Stream *dst, ADO_LONGPTR size )
 {
-    FIXME( "%p, %p, %Id\n", iface, dst, size );
-    return E_NOTIMPL;
+    struct stream *stream = impl_from_Stream( iface );
+    ObjectStateEnum dst_state;
+    StreamTypeEnum dst_type;
+    LONG pos, count;
+    VARIANT data;
+    HRESULT hr;
+
+    TRACE( "%p, %p, %Id\n", stream, dst, size );
+
+    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (!dst || size < adReadAll) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (stream->type != adTypeBinary) return E_NOTIMPL;
+
+    hr = _Stream_get_State( dst, &dst_state );
+    if (FAILED( hr )) return hr;
+    if (dst_state == adStateClosed) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    hr = _Stream_get_Type( dst, &dst_type );
+    if (FAILED( hr )) return hr;
+    if (dst_type != adTypeBinary) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+
+    pos = stream->pos;
+    count = stream->size - pos;
+    if (size != adReadAll && size < count) count = size;
+    if (!count) return S_OK;
+
+    VariantInit( &data );
+    hr = create_byte_array( stream->buf + pos, count, &data );
+    if (FAILED( hr )) return hr;
+    hr = _Stream_Write( dst, data );
+    VariantClear( &data );
+    if (SUCCEEDED( hr ) && stream->pos == pos && count <= stream->size - pos)
+        stream->pos = pos + count;
+    return hr;
 }
 
 static HRESULT WINAPI stream_Flush( _Stream *iface )
