@@ -10,6 +10,7 @@ list(APPEND SOURCE
     FormatFromRawValue.c
     MakePath.c
     NameLookup.c
+    NetworkData.c
     ParsePath.c
     ProcessData.c
     ProcessorFrequency.c

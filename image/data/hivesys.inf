@@ -2757,6 +2757,11 @@ HKLM,"SYSTEM\CurrentControlSet\Services\PerfProc\Performance","Open",0x00000000,
 HKLM,"SYSTEM\CurrentControlSet\Services\PerfProc\Performance","Collect",0x00000000,"CollectSysProcessObjectData"
 HKLM,"SYSTEM\CurrentControlSet\Services\PerfProc\Performance","Close",0x00000000,"CloseSysProcessObject"
 HKLM,"SYSTEM\CurrentControlSet\Services\PerfProc\Performance","Object List",0x00000000,"230 232"
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Performance","Library",0x00020000,"%SystemRoot%\System32\perfctrs.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Performance","Open",0x00000000,"OpenTcpIpPerformanceData"
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Performance","Collect",0x00000000,"CollectTcpIpPerformanceData"
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Performance","Close",0x00000000,"CloseTcpIpPerformanceData"
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Performance","Object List",0x00000000,"510 1820"
 
 HKLM,"SYSTEM\CurrentControlSet\Services\PlugPlay","DisplayName",0x00000000,%PLUGPLAY_SERVICE%
 HKLM,"SYSTEM\CurrentControlSet\Services\PlugPlay","Description",0x00000000,%PLUGPLAY_SERVICE_DESCRIPTION%
