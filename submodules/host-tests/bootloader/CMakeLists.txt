@@ -35,6 +35,34 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.bios_disk_chs COMMAND bootloader_bios_disk_chs)
     set_tests_properties(bootloader.bios_disk_chs PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 
+    foreach(writer bootloader_serial_writer bootloader_serial_writer_mirror)
+        add_executable(${writer}
+            t_serial_writer.c
+            ${BOOTLOADER_TEST_ROOT}/bootloader/uefi/serial.c
+            ${BOOTLOADER_TEST_ROOT}/bootloader/arch/x86/comport.c)
+        target_compile_definitions(${writer} PRIVATE UEFI_DIRECT_COM1)
+        target_compile_features(${writer} PRIVATE c_std_11)
+        target_compile_options(${writer} PRIVATE
+            -g -O1 -fshort-wchar -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(${writer} PRIVATE -fsanitize=address,undefined)
+        target_include_directories(${writer} PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/serialenv
+            ${BOOTLOADER_TEST_ROOT}/sdk/include/libernt/edk2)
+    endforeach()
+    target_compile_definitions(bootloader_serial_writer_mirror PRIVATE UEFI_MIRROR_FIRMWARE_SERIAL)
+    add_test(NAME bootloader.serial_writer_mirror COMMAND bootloader_serial_writer_mirror mirror)
+    add_test(NAME bootloader.serial_writer_direct COMMAND bootloader_serial_writer direct)
+    add_test(NAME bootloader.serial_writer_firmware COMMAND bootloader_serial_writer_mirror firmware)
+    add_test(NAME bootloader.serial_writer_mixed COMMAND bootloader_serial_writer mixed)
+    add_test(NAME bootloader.serial_writer_dual_firmware COMMAND bootloader_serial_writer_mirror dual-firmware)
+    add_test(NAME bootloader.serial_writer_silent COMMAND bootloader_serial_writer silent)
+    add_test(NAME bootloader.serial_writer_dual_silent COMMAND bootloader_serial_writer dual-silent)
+    set_tests_properties(bootloader.serial_writer_silent bootloader.serial_writer_dual_silent
+        bootloader.serial_writer_direct bootloader.serial_writer_firmware
+        bootloader.serial_writer_mixed bootloader.serial_writer_dual_firmware
+        bootloader.serial_writer_mirror PROPERTIES
+        TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+
     add_executable(bootloader_tegrafb t_tegrafb.c ${BOOTLOADER_TEST_ROOT}/bootloader/board/tegra/tegrafbcore.c)
     target_compile_features(bootloader_tegrafb PRIVATE c_std_11)
     target_compile_options(bootloader_tegrafb PRIVATE -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
