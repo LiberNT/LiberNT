@@ -587,12 +587,13 @@ struct stream_encoding
 };
 
 static const BYTE stream_unicode_bom[] = {0xff, 0xfe};
+static const BYTE stream_utf16be_bom[] = {0xfe, 0xff};
 static const BYTE stream_utf8_bom[] = {0xef, 0xbb, 0xbf};
-enum { STREAM_UTF16BE = 1201 };
+enum { STREAM_UTF16LE = 1200, STREAM_UTF16BE = 1201 };
 static const struct stream_encoding stream_encodings[] =
 {
-    { L"Unicode",        1200,    sizeof(WCHAR), stream_unicode_bom, sizeof(stream_unicode_bom), FALSE },
-    { L"UTF-16LE",       1200,    sizeof(WCHAR), stream_unicode_bom, sizeof(stream_unicode_bom), FALSE },
+    { L"Unicode",        STREAM_UTF16LE, sizeof(WCHAR), stream_unicode_bom, sizeof(stream_unicode_bom), FALSE },
+    { L"UTF-16LE",       STREAM_UTF16LE, sizeof(WCHAR), stream_unicode_bom, sizeof(stream_unicode_bom), FALSE },
     { L"UTF-16BE",       STREAM_UTF16BE, sizeof(WCHAR), NULL,         0, FALSE },
     { L"UTF-8",          CP_UTF8, 1,             stream_utf8_bom,    sizeof(stream_utf8_bom),    FALSE },
     { L"Windows-1250",   1250,    1,             NULL,               0, FALSE },
@@ -631,6 +632,20 @@ static BOOL stream_has_bom( const struct stream_encoding *encoding, const BYTE *
 {
     return data && encoding->bom_size && size >= encoding->bom_size &&
            !memcmp( data, encoding->bom, encoding->bom_size );
+}
+
+static void stream_swap_utf16( BYTE *out, const BYTE *in, LONG size )
+{
+    LONG i;
+
+    for (i = 0; i + 1 < size; i += sizeof(WCHAR))
+    {
+        BYTE first = in[i];
+
+        out[i] = in[i + 1];
+        out[i + 1] = first;
+    }
+    if (i < size) out[i] = in[i];
 }
 #endif
 
@@ -678,6 +693,10 @@ static HRESULT WINAPI stream_LoadFromFile( _Stream *iface, BSTR filename )
     CloseHandle( file );
 
 #ifdef __LIBERNT__
+    if (SUCCEEDED( hr ) && encoding && encoding->codepage == STREAM_UTF16LE &&
+        size.QuadPart >= (LONG)sizeof(stream_utf16be_bom) && !memcmp( buffer, stream_utf16be_bom, sizeof(stream_utf16be_bom) ))
+        stream_swap_utf16( buffer, buffer, (LONG)size.QuadPart );
+
     if (SUCCEEDED( hr ) && encoding && encoding->bom_size && !stream_has_bom( encoding, buffer, (LONG)size.QuadPart ))
     {
         if (size.QuadPart > LONG_MAX - encoding->bom_size) hr = E_OUTOFMEMORY;
@@ -771,17 +790,6 @@ static LONG stream_dbcs_prefix( UINT codepage, const BYTE *text, LONG size, LONG
         --units;
     }
     return bytes;
-}
-
-static void stream_swap_utf16( BYTE *out, const BYTE *in, LONG size )
-{
-    LONG i;
-
-    for (i = 0; i < size; i += sizeof(WCHAR))
-    {
-        out[i] = in[i + 1];
-        out[i + 1] = in[i];
-    }
 }
 
 static HRESULT stream_decode_text( const struct stream_encoding *encoding, const BYTE *data, LONG size,

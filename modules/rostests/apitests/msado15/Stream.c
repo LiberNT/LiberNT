@@ -908,6 +908,52 @@ TestLoadText(IDispatch *Stream)
 }
 
 static void
+TestLoadMarkedUtf16(IDispatch *Stream)
+{
+    static const BYTE LittleEndian[] = {0xff, 0xfe, 'A', 0, 0xe9, 0};
+    static const BYTE BigEndian[] = {0xfe, 0xff, 0, 'A', 0, 0xe9};
+    static const BYTE LittleEndianOdd[] = {0xff, 0xfe, 'A', 0, 0xe9, 0, 0x42};
+    static const BYTE BigEndianOdd[] = {0xfe, 0xff, 0, 'A', 0, 0xe9, 0x42};
+    static const struct
+    {
+        PCWSTR Charset, Text;
+        const BYTE *Input, *Output;
+        LONG Length;
+    } Cases[] =
+    {
+        {L"Unicode", L"A\u00e9", BigEndian, LittleEndian, sizeof(BigEndian)},
+        {L"UTF-16LE", L"A\u00e9", BigEndian, LittleEndian, sizeof(BigEndian)},
+        {L"UTF-16BE", L"\ufeffA\u00e9", BigEndian, BigEndian, sizeof(BigEndian)},
+        {L"UTF-16LE", NULL, BigEndianOdd, LittleEndianOdd, sizeof(BigEndianOdd)},
+        {L"UTF-16LE", L"", BigEndian, LittleEndian, 2},
+    };
+    WCHAR Path[MAX_PATH];
+    UINT i;
+
+    if (!MakeTempFile(Path))
+        return;
+    SetLong(Stream, L"Type", 2);
+    for (i = 0; i < ARRAY_SIZE(Cases); ++i)
+    {
+        winetest_push_context("loading charset %s", wine_dbgstr_w(Cases[i].Charset));
+        WriteFixture(Path, Cases[i].Input, Cases[i].Length);
+        SetCharset(Stream, Cases[i].Charset, S_OK);
+        Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        FileOperation(Stream, L"LoadFromFile", Path, 0, S_OK);
+        CheckLong(Stream, L"Position", 0);
+        CheckLong(Stream, L"Size", Cases[i].Length);
+        if (Cases[i].Text)
+            CheckText(Stream, -1, Cases[i].Text, S_OK);
+        FileOperation(Stream, L"SaveToFile", Path, 2, S_OK);
+        CheckFile(Path, Cases[i].Output, Cases[i].Length);
+        Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        winetest_pop_context();
+    }
+    DeleteFileW(Path);
+    SetCharset(Stream, L"Unicode", S_OK);
+}
+
+static void
 CopyTo(IDispatch *Source, IDispatch *Target, LONG Count, HRESULT Expected)
 {
     VARIANT Args[2] = {0};
@@ -1122,6 +1168,7 @@ START_TEST(Stream)
         TestUtf16ByteOrder(Stream);
         TestSaveText(Stream);
         TestLoadText(Stream);
+        TestLoadMarkedUtf16(Stream);
         TestCopyText(Stream);
         IDispatch_Release(Stream);
     }
