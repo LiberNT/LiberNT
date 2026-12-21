@@ -5,8 +5,10 @@ include_directories(
     ${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys/lsass)
 
 add_rpc_files(server
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/dssetup.idl
     ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/lsa.idl)
+
+add_rpc_file(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/dssetup.idl
+    ACF ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/dssetup.acf)
 spec2def(lsasrv.dll lsasrv.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE

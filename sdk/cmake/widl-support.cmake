@@ -201,7 +201,7 @@ function(add_rpc_file __type __idl_file)
         # We generate the two files in two passes because WIDL accepts only one custom file name as output
         COMMAND native-widl ${INCLUDES} ${DEFINES} ${IDL_FLAGS} ${__additional_flags} ${__server_client} -o ${CMAKE_CURRENT_BINARY_DIR}/${__name}.c -H ${__name}.h ${__idl_file}
         COMMAND native-widl ${INCLUDES} ${DEFINES} ${IDL_FLAGS} ${__additional_flags} -h -o ${CMAKE_CURRENT_BINARY_DIR}/${__name}.h ${__idl_file}
-        DEPENDS ${__idl_file} ${__idl_includes} native-widl
+        DEPENDS ${__idl_file} ${__idl_includes} ${__args_ACF} native-widl
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 endfunction()
 
