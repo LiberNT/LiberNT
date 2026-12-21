@@ -111,11 +111,11 @@ FileOperation(IDispatch *Stream, PWSTR Name, PCWSTR Path, LONG Option, HRESULT E
 static const BYTE Sample[] = {0x41, 0, 0x42, 0xa5};
 
 static void
-WriteBinary(IDispatch *Stream, const BYTE *Data, ULONG Length, HRESULT Expected)
+WriteBinary(IDispatch *Stream, const BYTE *Data, ULONG Length, LONG LowerBound, HRESULT Expected)
 {
     VARIANT Buffer = {0};
     BYTE *Bytes;
-    SAFEARRAY *Array = SafeArrayCreateVector(VT_UI1, 0, Length);
+    SAFEARRAY *Array = SafeArrayCreateVector(VT_UI1, LowerBound, Length);
     HRESULT hr;
 
     ok(Array != NULL, "Cannot allocate the sample array\n");
@@ -142,7 +142,7 @@ WriteBinary(IDispatch *Stream, const BYTE *Data, ULONG Length, HRESULT Expected)
 static void
 WriteBytes(IDispatch *Stream, const BYTE *Data, ULONG Length)
 {
-    WriteBinary(Stream, Data, Length, S_OK);
+    WriteBinary(Stream, Data, Length, 0, S_OK);
 }
 
 static void
@@ -255,7 +255,7 @@ TestWrite(IDispatch *Stream)
     CheckLong(Stream, L"Position", 3);
     CheckLong(Stream, L"Size", sizeof(Sample));
     SetLong(Stream, L"Position", sizeof(Sample));
-    WriteBytes(Stream, Overwrite, sizeof(Overwrite));
+    WriteBinary(Stream, Overwrite, sizeof(Overwrite), 5, S_OK);
     CheckLong(Stream, L"Position", sizeof(Expected));
     CheckLong(Stream, L"Size", sizeof(Expected));
     SetLong(Stream, L"Position", 0);
@@ -376,7 +376,7 @@ TestBinaryAccess(IDispatch *Stream)
     SetLong(Stream, L"Type", 1);
     SetLong(Stream, L"Mode", 5);
     Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
-    WriteBinary(Stream, Sample, sizeof(Sample), ADO_E_ILLEGAL_OPERATION);
+    WriteBinary(Stream, Sample, sizeof(Sample), 0, ADO_E_ILLEGAL_OPERATION);
     FileOperation(Stream, L"LoadFromFile", File, 0, ADO_E_ILLEGAL_OPERATION);
     CheckLong(Stream, L"Size", 0);
     FileOperation(Stream, L"SaveToFile", File, 2, S_OK);
@@ -925,6 +925,22 @@ TestLoad(IDispatch *Stream, PCWSTR Existing, PCWSTR Missing)
 }
 
 static void
+TestOpenStreamFiles(IDispatch *Stream, PCWSTR Existing, PCWSTR New)
+{
+    if (FAILED(Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK)))
+        return;
+    Invoke(Stream, L"Flush", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    Invoke(Stream, L"Cancel", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Stream, L"Size", 0);
+    CheckLong(Stream, L"Position", 0);
+    Invoke(Stream, L"SetEOS", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Stream, L"Size", 0);
+    TestSave(Stream, Existing, New);
+    TestLoad(Stream, Existing, New);
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+}
+
+static void
 TestStream(IDispatch *Stream)
 {
     WCHAR Existing[MAX_PATH], New[MAX_PATH];
@@ -943,18 +959,7 @@ TestStream(IDispatch *Stream)
     Invoke(Stream, L"Cancel", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
     Invoke(Stream, L"SetEOS", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
     SetLong(Stream, L"Type", 1);
-    if (FAILED(Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK)))
-        goto cleanup;
-    Invoke(Stream, L"Flush", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
-    Invoke(Stream, L"Cancel", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
-    CheckLong(Stream, L"Size", 0);
-    CheckLong(Stream, L"Position", 0);
-    Invoke(Stream, L"SetEOS", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
-    CheckLong(Stream, L"Size", 0);
-    TestSave(Stream, Existing, New);
-    TestLoad(Stream, Existing, New);
-    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
-cleanup:
+    TestOpenStreamFiles(Stream, Existing, New);
     DeleteFileW(Existing);
     DeleteFileW(New);
 }
