@@ -8,154 +8,47 @@
 #include <stdarg.h>
 #include <wchar.h>
 #include "eventdoc.h"
+#include "tagreader.h"
 
 #define NDEBUG
 #include <libernt/debug.h>
 
-typedef enum _TAG_KIND
-{
-    TagOpen,
-    TagEmpty,
-    TagClose
-} TAG_KIND;
+#define FILE_PREFIX        L"file://"
+#define FILE_PREFIX_LENGTH (ARRAYSIZE(FILE_PREFIX) - 1)
 
-typedef struct _TAG
+typedef struct _RULE_TAG
 {
-    TAG_KIND Kind;
-    PCWSTR Name;
-    ULONG Length;
+    TAG Tag;
     PWSTR Path;
-} TAG, *PTAG;
+} RULE_TAG, *PRULE_TAG;
 
 typedef struct _RULE_PARSER
 {
-    PCWSTR Text;
+    TAG_READER Reader;
     PCWSTR Path;
+    BOOL File;
     BOOL Tolerate;
     ULONG Group;
     PQUERY_RULE *Tail;
 } RULE_PARSER, *PRULE_PARSER;
 
-static BOOL
-IsSpace(WCHAR Char)
-{
-    return Char == L' ' || Char == L'\t' || Char == L'\r' || Char == L'\n';
-}
-
-static VOID
-SkipSpace(PRULE_PARSER Parser)
-{
-    while (IsSpace(*Parser->Text))
-        Parser->Text++;
-}
-
-static BOOL
-StartsWith(PCWSTR Text, PCWSTR Prefix)
-{
-    return wcsncmp(Text, Prefix, wcslen(Prefix)) == 0;
-}
-
 static DWORD
-SkipMarkup(PRULE_PARSER Parser, PCWSTR End)
+SetRuleAttribute(
+    _In_ const TAG *Tag,
+    _Inout_opt_ PVOID Context,
+    _In_reads_(NameLength) PCWSTR Name,
+    _In_ ULONG NameLength,
+    _In_reads_(ValueLength) PCWSTR Value,
+    _In_ ULONG ValueLength)
 {
-    PCWSTR Found = wcsstr(Parser->Text, End);
-
-    if (Found == NULL)
-        return ERROR_EVT_MALFORMED_XML_TEXT;
-    Parser->Text = Found + wcslen(End);
-    return ERROR_SUCCESS;
-}
-
-static DWORD
-SkipMisc(PRULE_PARSER Parser)
-{
-    DWORD Error;
-
-    for (;;)
-    {
-        SkipSpace(Parser);
-        if (!StartsWith(Parser->Text, L"<!--"))
-            return ERROR_SUCCESS;
-        Error = SkipMarkup(Parser, L"-->");
-        if (Error != ERROR_SUCCESS)
-            return Error;
-    }
-}
-
-static PWSTR
-CopyText(PCWSTR Text, SIZE_T Length)
-{
-    PWSTR Copy = HeapAlloc(GetProcessHeap(), 0, (Length + 1) * sizeof(WCHAR));
-
-    if (Copy != NULL)
-    {
-        CopyMemory(Copy, Text, Length * sizeof(WCHAR));
-        Copy[Length] = UNICODE_NULL;
-    }
-    return Copy;
-}
-
-static DWORD
-DecodeText(PCWSTR Text, SIZE_T Length, PWSTR *Decoded)
-{
-    static const struct { PCWSTR Name; WCHAR Char; } Entities[] =
-    {
-        { L"&amp;", L'&' }, { L"&lt;", L'<' }, { L"&gt;", L'>' }, { L"&quot;", L'"' }, { L"&apos;", L'\'' }
-    };
-    const PCWSTR End = Text + Length;
-    PWSTR Out;
+    const BOOL Query = IsTagName(Tag->Name, Tag->Length, L"Query");
+    const BOOL Rule = IsTagName(Tag->Name, Tag->Length, L"Select") || IsTagName(Tag->Name, Tag->Length, L"Suppress");
+    PRULE_TAG RuleTag = Context;
     ULONG i;
 
-    *Decoded = Out = CopyText(Text, Length);
-    if (Out == NULL)
-        return ERROR_OUTOFMEMORY;
-    while (Text < End)
-    {
-        if (*Text != L'&')
-        {
-            *Out++ = *Text++;
-            continue;
-        }
-        for (i = 0; i < ARRAYSIZE(Entities) && !StartsWith(Text, Entities[i].Name); i++)
-            ;
-        if (i == ARRAYSIZE(Entities))
-        {
-            HeapFree(GetProcessHeap(), 0, *Decoded);
-            *Decoded = NULL;
-            return Text[1] == L'#' ? ERROR_EVT_INVALID_QUERY : ERROR_EVT_MALFORMED_XML_TEXT;
-        }
-        *Out++ = Entities[i].Char;
-        Text += wcslen(Entities[i].Name);
-    }
-    ASSERT(Text == End);
-    *Out = UNICODE_NULL;
-    return ERROR_SUCCESS;
-}
+    ASSERT(RuleTag != NULL);
 
-static ULONG
-MeasureName(PCWSTR Text)
-{
-    ULONG Length = 0;
-
-    while (Text[Length] != UNICODE_NULL && !IsSpace(Text[Length]) && wcschr(L"=/><\"'&", Text[Length]) == NULL)
-        Length++;
-    return Length;
-}
-
-static BOOL
-IsName(PCWSTR Name, ULONG Length, PCWSTR Expected)
-{
-    return wcslen(Expected) == Length && wcsncmp(Name, Expected, Length) == 0;
-}
-
-static DWORD
-SetAttribute(PTAG Tag, PCWSTR Name, ULONG NameLength, PCWSTR Value, ULONG ValueLength)
-{
-    const BOOL Query = IsName(Tag->Name, Tag->Length, L"Query");
-    const BOOL Rule = IsName(Tag->Name, Tag->Length, L"Select") || IsName(Tag->Name, Tag->Length, L"Suppress");
-    ULONG i;
-
-    if (Query && IsName(Name, NameLength, L"Id"))
+    if (Query && IsTagName(Name, NameLength, L"Id"))
     {
         for (i = 0; i < ValueLength; i++)
         {
@@ -164,57 +57,15 @@ SetAttribute(PTAG Tag, PCWSTR Name, ULONG NameLength, PCWSTR Value, ULONG ValueL
         }
         return ValueLength != 0 ? ERROR_SUCCESS : ERROR_EVT_INVALID_QUERY;
     }
-    if ((!Query && !Rule) || !IsName(Name, NameLength, L"Path"))
+    if ((!Query && !Rule) || !IsTagName(Name, NameLength, L"Path"))
         return ERROR_EVT_INVALID_QUERY;
-    if (Tag->Path != NULL)
+    if (RuleTag->Path != NULL)
         return ERROR_EVT_MALFORMED_XML_TEXT;
-    return DecodeText(Value, ValueLength, &Tag->Path);
-}
-
-static DWORD
-ReadAttributes(PRULE_PARSER Parser, PTAG Tag)
-{
-    PCWSTR Name, Value, End;
-    ULONG Length;
-    DWORD Error;
-
-    for (;;)
-    {
-        SkipSpace(Parser);
-        if (*Parser->Text == L'>')
-        {
-            Parser->Text++;
-            return ERROR_SUCCESS;
-        }
-        if (Tag->Kind != TagClose && StartsWith(Parser->Text, L"/>"))
-        {
-            Parser->Text += 2;
-            Tag->Kind = TagEmpty;
-            return ERROR_SUCCESS;
-        }
-        Name = Parser->Text;
-        Length = MeasureName(Name);
-        Parser->Text += Length;
-        SkipSpace(Parser);
-        if (Tag->Kind == TagClose || Length == 0 || *Parser->Text != L'=')
-            return ERROR_EVT_MALFORMED_XML_TEXT;
-        Parser->Text++;
-        SkipSpace(Parser);
-        Value = Parser->Text + 1;
-        if (*Parser->Text != L'"' && *Parser->Text != L'\'')
-            return ERROR_EVT_MALFORMED_XML_TEXT;
-        End = wcschr(Value, *Parser->Text);
-        if (End == NULL)
-            return ERROR_EVT_MALFORMED_XML_TEXT;
-        Error = SetAttribute(Tag, Name, Length, Value, End - Value);
-        if (Error != ERROR_SUCCESS)
-            return Error;
-        Parser->Text = End + 1;
-    }
+    return DecodeTagText(Value, ValueLength, &RuleTag->Path);
 }
 
 static VOID
-FreeTag(PTAG Tag)
+FreeRuleTag(PRULE_TAG Tag)
 {
     if (Tag->Path != NULL)
         HeapFree(GetProcessHeap(), 0, Tag->Path);
@@ -222,46 +73,21 @@ FreeTag(PTAG Tag)
 }
 
 static DWORD
-ReadTag(PRULE_PARSER Parser, PTAG Tag)
+ReadRuleTag(PRULE_PARSER Parser, PRULE_TAG Tag)
 {
     DWORD Error;
 
-    ZeroMemory(Tag, sizeof(*Tag));
-    Error = SkipMisc(Parser);
+    Tag->Path = NULL;
+    Error = ReadTag(&Parser->Reader, &Tag->Tag, Tag);
     if (Error != ERROR_SUCCESS)
-        return Error;
-    if (*Parser->Text == UNICODE_NULL)
-        return ERROR_EVT_MALFORMED_XML_TEXT;
-    if (*Parser->Text != L'<' || Parser->Text[1] == L'!' || Parser->Text[1] == L'?')
-        return ERROR_EVT_INVALID_QUERY;
-    Parser->Text++;
-    if (*Parser->Text == L'/')
-    {
-        Parser->Text++;
-        Tag->Kind = TagClose;
-    }
-    Tag->Name = Parser->Text;
-    Tag->Length = MeasureName(Tag->Name);
-    if (Tag->Length == 0)
-        return ERROR_EVT_MALFORMED_XML_TEXT;
-    Parser->Text += Tag->Length;
-    Error = ReadAttributes(Parser, Tag);
-    if (Error != ERROR_SUCCESS)
-        FreeTag(Tag);
+        FreeRuleTag(Tag);
     return Error;
-}
-
-static DWORD
-CheckClose(const TAG *Tag, PCWSTR Name)
-{
-    ASSERT(Tag->Kind == TagClose);
-
-    return IsName(Tag->Name, Tag->Length, Name) ? ERROR_SUCCESS : ERROR_EVT_MALFORMED_XML_TEXT;
 }
 
 static DWORD
 AddRule(PRULE_PARSER Parser, PCWSTR Channel, PCWSTR Text, BOOL Suppress)
 {
+    const BOOL Marked = Channel != Parser->Path && _wcsnicmp(Channel, FILE_PREFIX, FILE_PREFIX_LENGTH) == 0;
     PQUERY_RULE Rule;
     DWORD Error;
 
@@ -273,7 +99,9 @@ AddRule(PRULE_PARSER Parser, PCWSTR Channel, PCWSTR Text, BOOL Suppress)
     Parser->Tail = &Rule->Next;
     Rule->Group = Parser->Group;
     Rule->Suppress = Suppress;
-    Rule->Channel = CopyText(Channel, wcslen(Channel));
+    Rule->File = Marked || (Parser->File && Channel == Parser->Path);
+    Rule->PathOffset = Marked ? FILE_PREFIX_LENGTH : 0;
+    Rule->Channel = CopyTagText(Channel, wcslen(Channel));
     if (Rule->Channel == NULL)
         return ERROR_OUTOFMEMORY;
     Error = CompileEventFilter(Text, &Rule->Filter);
@@ -284,30 +112,33 @@ AddRule(PRULE_PARSER Parser, PCWSTR Channel, PCWSTR Text, BOOL Suppress)
 }
 
 static DWORD
-ReadRule(PRULE_PARSER Parser, const TAG *Query, const TAG *Tag, BOOL Suppress)
+ReadRule(PRULE_PARSER Parser, const RULE_TAG *Query, const RULE_TAG *Tag, BOOL Suppress)
 {
-    PCWSTR Start = Parser->Text, Channel = Tag->Path;
+    PCWSTR Start = Parser->Reader.Text, Channel = Tag->Path;
     PWSTR Text;
     DWORD Error;
-    TAG Close;
+    RULE_TAG Close;
 
     if (Channel == NULL)
         Channel = Query->Path != NULL ? Query->Path : Parser->Path;
-    if (Tag->Kind != TagOpen || Channel == NULL || *Channel == UNICODE_NULL)
+    if (Tag->Tag.Kind != TagOpen || Channel == NULL || *Channel == UNICODE_NULL)
         return ERROR_EVT_INVALID_QUERY;
-    Parser->Text = wcschr(Start, L'<');
-    if (Parser->Text == NULL)
+    Parser->Reader.Text = wcschr(Start, L'<');
+    if (Parser->Reader.Text == NULL)
         return ERROR_EVT_MALFORMED_XML_TEXT;
-    if (Parser->Text == Start && Start[1] == L'/')
+    if (Parser->Reader.Text == Start && Start[1] == L'/')
         return ERROR_INVALID_PARAMETER;
-    Error = DecodeText(Start, Parser->Text - Start, &Text);
+    Error = DecodeTagText(Start, Parser->Reader.Text - Start, &Text);
     if (Error != ERROR_SUCCESS)
         return Error;
-    Error = ReadTag(Parser, &Close);
+    Error = ReadRuleTag(Parser, &Close);
     if (Error == ERROR_SUCCESS)
     {
-        Error = Close.Kind == TagClose ? CheckClose(&Close, Suppress ? L"Suppress" : L"Select") : ERROR_EVT_INVALID_QUERY;
-        FreeTag(&Close);
+        if (Close.Tag.Kind == TagClose)
+            Error = CheckCloseTag(&Close.Tag, Suppress ? L"Suppress" : L"Select");
+        else
+            Error = ERROR_EVT_INVALID_QUERY;
+        FreeRuleTag(&Close);
     }
     if (Error == ERROR_SUCCESS)
         Error = AddRule(Parser, Channel, Text, Suppress);
@@ -316,33 +147,33 @@ ReadRule(PRULE_PARSER Parser, const TAG *Query, const TAG *Tag, BOOL Suppress)
 }
 
 static DWORD
-ReadQuery(PRULE_PARSER Parser, const TAG *Query)
+ReadQuery(PRULE_PARSER Parser, const RULE_TAG *Query)
 {
     BOOL Suppress, Selected = FALSE, Closed = FALSE;
     DWORD Error;
-    TAG Tag;
+    RULE_TAG Tag;
 
-    if (Query->Kind != TagOpen || !IsName(Query->Name, Query->Length, L"Query"))
+    if (Query->Tag.Kind != TagOpen || !IsTagName(Query->Tag.Name, Query->Tag.Length, L"Query"))
         return ERROR_EVT_INVALID_QUERY;
     while (!Closed)
     {
-        Error = ReadTag(Parser, &Tag);
+        Error = ReadRuleTag(Parser, &Tag);
         if (Error != ERROR_SUCCESS)
             return Error;
-        Suppress = IsName(Tag.Name, Tag.Length, L"Suppress");
-        if (Tag.Kind == TagClose)
+        Suppress = IsTagName(Tag.Tag.Name, Tag.Tag.Length, L"Suppress");
+        if (Tag.Tag.Kind == TagClose)
         {
             Closed = TRUE;
-            Error = CheckClose(&Tag, L"Query");
+            Error = CheckCloseTag(&Tag.Tag, L"Query");
         }
-        else if (Suppress || IsName(Tag.Name, Tag.Length, L"Select"))
+        else if (Suppress || IsTagName(Tag.Tag.Name, Tag.Tag.Length, L"Select"))
         {
             Error = ReadRule(Parser, Query, &Tag, Suppress);
             Selected = Selected || !Suppress;
         }
         else
             Error = ERROR_EVT_INVALID_QUERY;
-        FreeTag(&Tag);
+        FreeRuleTag(&Tag);
         if (Error != ERROR_SUCCESS)
             return Error;
     }
@@ -354,37 +185,29 @@ ReadQueryList(PRULE_PARSER Parser)
 {
     BOOL Closed = FALSE;
     DWORD Error;
-    TAG Tag;
+    RULE_TAG Tag;
 
-    SkipSpace(Parser);
-    if (StartsWith(Parser->Text, L"<?xml"))
-    {
-        Error = SkipMarkup(Parser, L"?>");
-        if (Error != ERROR_SUCCESS)
-            return Error;
-    }
-    Error = ReadTag(Parser, &Tag);
+    Tag.Path = NULL;
+    Error = ReadFirstTag(&Parser->Reader, &Tag.Tag, &Tag);
+    FreeRuleTag(&Tag);
     if (Error != ERROR_SUCCESS)
         return Error;
-    ASSERT(Tag.Path == NULL);
-    if (Tag.Kind != TagOpen || !IsName(Tag.Name, Tag.Length, L"QueryList"))
+    if (Tag.Tag.Kind != TagOpen || !IsTagName(Tag.Tag.Name, Tag.Tag.Length, L"QueryList"))
         return ERROR_EVT_INVALID_QUERY;
     while (!Closed)
     {
-        Error = ReadTag(Parser, &Tag);
+        Error = ReadRuleTag(Parser, &Tag);
         if (Error != ERROR_SUCCESS)
             return Error;
-        Closed = Tag.Kind == TagClose;
-        Error = Closed ? CheckClose(&Tag, L"QueryList") : ReadQuery(Parser, &Tag);
-        FreeTag(&Tag);
+        Closed = Tag.Tag.Kind == TagClose;
+        Error = Closed ? CheckCloseTag(&Tag.Tag, L"QueryList") : ReadQuery(Parser, &Tag);
+        FreeRuleTag(&Tag);
         if (Error != ERROR_SUCCESS)
             return Error;
         if (!Closed)
             Parser->Group++;
     }
-    Error = SkipMisc(Parser);
-    if (Error == ERROR_SUCCESS && *Parser->Text != UNICODE_NULL)
-        Error = ERROR_EVT_MALFORMED_XML_TEXT;
+    Error = CheckLastTag(&Parser->Reader);
     if (Error == ERROR_SUCCESS && Parser->Group == 0)
         Error = ERROR_INVALID_PARAMETER;
     return Error;
@@ -394,20 +217,25 @@ DWORD
 ParseQueryRules(
     _In_opt_ PCWSTR Path,
     _In_opt_ PCWSTR Text,
+    _In_ BOOL File,
     _In_ BOOL Tolerate,
     _Outptr_result_maybenull_ PQUERY_RULE *Rules)
 {
-    RULE_PARSER Parser = { Text != NULL ? Text : L"*", Path, Tolerate, 0, Rules };
+    RULE_PARSER Parser = { { Text != NULL ? Text : L"*", ERROR_EVT_INVALID_QUERY, SetRuleAttribute }, Path, File, Tolerate, 0,
+                           Rules };
     DWORD Error;
 
     *Rules = NULL;
-    SkipSpace(&Parser);
-    if (*Parser.Text == L'<')
+    while (IsTagSpace(*Parser.Reader.Text))
+        Parser.Reader.Text++;
+    if (*Parser.Reader.Text == L'<')
         Error = ReadQueryList(&Parser);
+    else if (File && Path != NULL && *Path == UNICODE_NULL)
+        Error = ERROR_INVALID_PARAMETER;
     else if (Path == NULL || *Path == UNICODE_NULL)
         Error = ERROR_EVT_INVALID_CHANNEL_PATH;
     else
-        Error = AddRule(&Parser, Path, Parser.Text, FALSE);
+        Error = AddRule(&Parser, Path, Parser.Reader.Text, FALSE);
     if (Error != ERROR_SUCCESS)
     {
         FreeQueryRules(*Rules);

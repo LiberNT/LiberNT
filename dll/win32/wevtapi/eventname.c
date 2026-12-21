@@ -8,6 +8,7 @@
 #include <stdarg.h>
 #include <wchar.h>
 #include "wevtapi_private.h"
+#include "logfile.h"
 #include <winmeta.h>
 
 #define NDEBUG
@@ -155,7 +156,7 @@ RenderEventWithNames(
         return GetLastError();
     if (Message != NULL)
         TrimName(Message);
-    Error = CreateEventDocument(Record, (PCWSTR)((const BYTE *)Record + Record->Length), &Document);
+    Error = CreateEventDocument(Record, GetEventChannel(Record), &Document);
     for (i = 0; Error == ERROR_SUCCESS && i < ARRAYSIZE(Kinds); i++)
     {
         Error = GetEventName(Publisher, Record, Kinds[i], &Names[i], &Length);
