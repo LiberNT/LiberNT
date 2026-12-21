@@ -1364,19 +1364,11 @@ ScmDeleteServiceRecord(PSERVICE lpService)
     DPRINT("Done\n");
 }
 
-DWORD
-Int_EnumDependentServicesW(HKEY hServicesKey,
-                           PSERVICE lpService,
-                           DWORD dwServiceState,
-                           PSERVICE *lpServices,
-                           LPDWORD pcbBytesNeeded,
-                           LPDWORD lpServicesReturned);
-
 DWORD ScmDeleteService(PSERVICE lpService)
 {
     DWORD dwError;
-    DWORD pcbBytesNeeded = 0;
-    DWORD dwServicesReturned = 0;
+    PSERVICE *lpDependents;
+    DWORD dwDependents;
     HKEY hServicesKey;
 
     ASSERT(lpService->RefCount == 0);
@@ -1393,16 +1385,14 @@ DWORD ScmDeleteService(PSERVICE lpService)
         return dwError;
     }
 
-    /* Call the function with NULL, just to get bytes we need */
-    Int_EnumDependentServicesW(hServicesKey,
-                               lpService,
-                               SERVICE_ACTIVE,
-                               NULL,
-                               &pcbBytesNeeded,
-                               &dwServicesReturned);
-
-    /* If pcbBytesNeeded returned a value then there are services running that are dependent on this service */
-    if (pcbBytesNeeded)
+    dwError = ScmGetDependentServices(lpService, SERVICE_ACTIVE, &lpDependents, &dwDependents);
+    if (dwError != ERROR_SUCCESS)
+    {
+        RegCloseKey(hServicesKey);
+        return dwError;
+    }
+    HeapFree(GetProcessHeap(), 0, lpDependents);
+    if (dwDependents != 0)
     {
         DPRINT1("Deletion failed due to running dependencies\n");
         RegCloseKey(hServicesKey);
