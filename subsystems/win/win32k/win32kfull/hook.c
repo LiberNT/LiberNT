@@ -236,6 +236,7 @@ W32kCallHookHere(
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
     PW32K_QUEUE Queue = W32kThreadQueue(W32Thread);
     PW32K_HOOK_PARAMS Params;
+    W32K_POOL_LOCK ParamsLock;
     PW32K_HOOK Previous;
     BOOLEAN Remote = (Hook->Thread->Process != W32Thread->Process) && Hook->Module.Length != 0;
     SIZE_T ModuleChars = Remote ? Hook->Module.Length / sizeof(WCHAR) : 0;
@@ -277,12 +278,13 @@ W32kCallHookHere(
     Hook->Calls++;
     Previous = Queue->CurrentHook;
     Queue->CurrentHook = Hook;
+    W32kPushPoolLock(Params, W32K_TAG_HOOK, &ParamsLock);
     Status = W32kCallClient(W32kCallbackWindowsHook, Params, (ULONG)Total, &Output, &OutputLength);
     ASSERT(W32kThreadQueue(W32Thread) == Queue);
     Queue->CurrentHook = Previous;
     W32kEndHookCall(Hook);
     W32kDereferenceUserObject(Hook);
-    ExFreePoolWithTag(Params, W32K_TAG_HOOK);
+    W32kPopAndFreePoolLock(&ParamsLock);
 
     if (NT_SUCCESS(Status) && Output != NULL && OutputLength >= sizeof(LRESULT))
     {

@@ -209,6 +209,7 @@ W32kDestroyThreadState(
     if (W32kFullCallbacks.ThreadExit != NULL)
         W32kFullCallbacks.ThreadExit(W32Thread);
     ASSERT(W32Thread->ThreadLocks == NULL);
+    ASSERT(W32Thread->PoolLocks == NULL);
     W32kReleaseThreadLayout(W32Thread);
     ASSERT(W32Thread->KeyboardLayout == NULL);
     W32kDestroyProcessUserObjects(W32Thread);

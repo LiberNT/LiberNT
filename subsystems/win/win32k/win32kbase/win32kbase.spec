@@ -19,6 +19,8 @@
 @ stdcall W32kThreadLock(ptr ptr)
 @ stdcall W32kThreadUnlock(ptr)
 @ stdcall W32kCleanupThreadLocks(ptr)
+@ stdcall W32kPushPoolLock(ptr long ptr)
+@ stdcall W32kPopAndFreePoolLock(ptr)
 @ stdcall W32kDestroyUserObject(ptr)
 @ stdcall W32kCountUserObjects(ptr)
 @ stdcall W32kQueryUserHandleOwner(ptr ptr ptr)

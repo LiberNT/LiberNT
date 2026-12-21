@@ -511,6 +511,7 @@ W32kCallWindowProc(
     _In_ ULONG Mapping)
 {
     W32K_THREAD_LOCK WindowLock;
+    W32K_POOL_LOCK BufferLock;
     PW32K_QUEUE Queue;
     PUCHAR Buffer;
     PUCHAR Reply;
@@ -567,7 +568,7 @@ W32kCallWindowProc(
         }
     }
 
-    /* FIXME: a thread that exits inside the callback leaks this buffer; Windows frees such pool per thread */
+    W32kPushPoolLock(Buffer, W32K_TAG_CALLBACK, &BufferLock);
     W32kThreadLock(Window, &WindowLock);
     Queue->RecursionCount++;
     Status = W32kCallClient(W32kCallbackWinProc, Buffer, (ULONG)(Offset + Packed), &Output, &OutputLength);
@@ -595,7 +596,7 @@ W32kCallWindowProc(
 
     W32kThreadUnlock(&WindowLock);
     W32kFreePlacedData(Placed);
-    ExFreePoolWithTag(Buffer, W32K_TAG_CALLBACK);
+    W32kPopAndFreePoolLock(&BufferLock);
     return Result;
 }
 

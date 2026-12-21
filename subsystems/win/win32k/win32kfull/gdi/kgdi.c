@@ -165,6 +165,7 @@ W32kKDrawText(
 {
     PW32K_DRAW_TEXT_PARAMS Params;
     W32K_DRAW_TEXT_RESULT Result;
+    W32K_POOL_LOCK ParamsLock;
     ULONG OutputLength;
     PVOID Output;
     ULONG Size;
@@ -186,9 +187,10 @@ W32kKDrawText(
     Params->Flags = Flags;
     if (Count != 0)
         RtlCopyMemory(Params->String, String, (SIZE_T)Count * sizeof(WCHAR));
+    W32kPushPoolLock(Params, W32K_TAG_KGDI, &ParamsLock);
     Status = W32kCallClient(W32kCallbackDrawText, Params, Size, &Output, &OutputLength);
     ASSERT(W32kIsUserLockedExclusive());
-    ExFreePoolWithTag(Params, W32K_TAG_KGDI);
+    W32kPopAndFreePoolLock(&ParamsLock);
     if (!NT_SUCCESS(Status) || Output == NULL || OutputLength != sizeof(Result))
         return 0;
     _SEH2_TRY

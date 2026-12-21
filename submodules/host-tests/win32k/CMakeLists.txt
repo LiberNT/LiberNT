@@ -13,3 +13,4 @@ host_c_test(NAME win32k.dib_section SOURCE t_dib_section.c COMPONENT win32kfull 
 host_c_test(NAME win32k.select_bitmap SOURCE t_select_bitmap.c COMPONENT win32kfull SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/region.c ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/gdi/xform.c)
 host_c_test(NAME win32k.uipi_integrity SOURCE t_uipi_integrity.c COMPONENT win32kfull)
 host_c_test(NAME win32k.eng_semaphore SOURCE t_eng_semaphore.c COMPONENT win32kbase)
+host_c_test(NAME win32k.callback_thread_exit SOURCE t_callback_thread_exit.c COMPONENT win32kfull SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/threadlock.c)

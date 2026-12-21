@@ -174,6 +174,7 @@ W32kCallWinEventProc(
 {
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
     PW32K_WIN_EVENT_PARAMS Params;
+    W32K_POOL_LOCK ParamsLock;
     BOOLEAN Remote;
     SIZE_T ModuleChars;
     SIZE_T Size;
@@ -199,8 +200,9 @@ W32kCallWinEventProc(
     if (Remote)
         RtlCopyMemory(Params->Module, Hook->Module.Buffer, Hook->Module.Length);
     Params->Module[ModuleChars] = UNICODE_NULL;
+    W32kPushPoolLock(Params, W32K_TAG_HOOK, &ParamsLock);
     W32kCallClient(W32kCallbackWinEventHook, Params, (ULONG)Size, NULL, NULL);
-    ExFreePoolWithTag(Params, W32K_TAG_HOOK);
+    W32kPopAndFreePoolLock(&ParamsLock);
 }
 
 static
