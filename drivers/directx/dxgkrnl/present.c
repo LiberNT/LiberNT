@@ -6425,7 +6425,6 @@ DxgkpWaitOutResetForFlip(
     }
 }
 
-/* Another device's engine reset closes the driver for a while: wait for it with nothing held. */
 static NTSTATUS
 DxgkpBuildMmioFlip(
     _In_ PDXGKRNL_ADAPTER Adapter,

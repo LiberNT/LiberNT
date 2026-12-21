@@ -2552,6 +2552,33 @@ GpuVaBeginFlush(
     return Status;
 }
 
+static NTSTATUS
+GpuVaHoldAddressSpace(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_PROCESS Process,
+    _In_ BOOLEAN PagingProcessInit,
+    _Inout_ PBOOLEAN Held)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Process != NULL);
+    ASSERT(Held != NULL);
+    if (*Held ||
+        PagingProcessInit ||
+        !Adapter->GpuMmuCapsValid ||
+        !Adapter->GpuMmuCaps.PageTableUpdateRequireAddressSpaceIdle ||
+        (Adapter->PagingSystemDevice != NULL && Adapter->PagingSystemDevice->ProcessRecord == Process))
+    {
+        return STATUS_SUCCESS;
+    }
+
+    Status = VidSchIdleAddressSpace(Adapter, Process);
+    *Held = NT_SUCCESS(Status);
+    return Status;
+}
+
 /*
  * DxgkGpuVaFlushPageTableUpdates
  *
@@ -2707,23 +2734,15 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
         TableCapacity = Process->GpuVaPageTableCount != 0 ? GpuVaSnapshotCapacity(Process) : 0;
         ExReleaseFastMutex(&Process->GpuVaLock);
 
-        if (Adapter->GpuMmuCapsValid &&
-            Adapter->GpuMmuCaps.PageTableUpdateRequireAddressSpaceIdle &&
-            !PagingProcessInit &&
-            (Adapter->PagingSystemDevice == NULL || Adapter->PagingSystemDevice->ProcessRecord != Process))
-        {
-            Status = VidSchIdleAddressSpace(Adapter, Process);
-            if (!NT_SUCCESS(Status))
-                goto Complete;
-            AddressSpaceHeld = TRUE;
-        }
-
-        if (TableCapacity == 0 ||
-            (SIZE_T)TableCapacity > MAXULONG_PTR / sizeof(*Tables))
+        Status = GpuVaHoldAddressSpace(Adapter, Process, PagingProcessInit, &AddressSpaceHeld);
+        if (NT_SUCCESS(Status) &&
+            (TableCapacity == 0 ||
+             (SIZE_T)TableCapacity > MAXULONG_PTR / sizeof(*Tables)))
         {
             Status = STATUS_DATA_ERROR;
-            goto Complete;
         }
+        if (!NT_SUCCESS(Status))
+            goto Complete;
         Tables = ExAllocatePoolWithTag(
             NonPagedPool,
             (SIZE_T)TableCapacity * sizeof(*Tables),

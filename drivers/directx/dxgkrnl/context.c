@@ -71,7 +71,6 @@ static BOOLEAN DxgkProcessNotifyRegistered = FALSE;
 static FAST_MUTEX DxgkProcessListLock;
 static LIST_ENTRY DxgkProcessListHead;
 
-/* ExitProcess ends the other threads first; only a terminating thread is past opening anything. */
 BOOLEAN
 DxgkIsProcessExiting(
     _In_ PEPROCESS Process)

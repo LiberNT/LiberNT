@@ -67,7 +67,6 @@ DxgkBeginKmdTransactionPastMonitorPower(PDXGKRNL_ADAPTER CallAdapter)
     return Begin();
 }
 
-/* The reset of another program's engine ends while the caller waits */
 BOOLEAN
 DxgkBeginKmdTransactionAcrossEngineReset(PDXGKRNL_ADAPTER CallAdapter)
 {

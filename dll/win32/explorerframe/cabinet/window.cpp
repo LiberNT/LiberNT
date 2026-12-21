@@ -221,6 +221,7 @@ CCabinetWindow::CCabinetWindow() :
 
 CCabinetWindow::~CCabinetWindow()
 {
+    RevokeNavigationPinDrop();
     SignalReady();
     for (UINT i = 0; i < _countof(m_WindowIcons); i++)
     {
@@ -2745,7 +2746,10 @@ CCabinetWindow::CreateNavigationPane()
         CabinetPalette palette;
 
         if (tree)
+        {
             SetWindowSubclass(tree, NavigationGlassProc, 0, (DWORD_PTR)this);
+            RegisterNavigationPinDrop(tree);
+        }
         ApplyNavigationTitles();
         CabinetGetPalette(&palette);
         SetNavigationBackground(GlassNavigation() ? GlassKey() : palette.Band);
@@ -5913,6 +5917,7 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             CloseTab(0);
             return 0;
         case WM_DESTROY:
+            RevokeNavigationPinDrop();
             for (int i = 0; i < m_TabCount; i++)
                 RevokeTab(&m_Tabs[i]);
             CancelSelectionSize();
