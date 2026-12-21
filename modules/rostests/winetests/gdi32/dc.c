@@ -81,6 +81,18 @@ static void test_dc_values(void)
     ok( extra == 123, "initial extra %d\n", extra );
 
     SetLastError(0xdeadbeef);
+    extra = GetTextCharacterExtra(ULongToHandle(0xdeadbeef));
+    ok( extra == 0x80000000, "Unexpected value %d\n", extra );
+    todo_wine
+    ok(GetLastError() == 0xdeadbeef, "GetLastError() = %lu\n", GetLastError());
+
+    SetLastError(0xdeadbeef);
+    extra = SetTextCharacterExtra(ULongToHandle(0xdeadbeef), 123);
+    ok( extra == 0x80000000, "Unexpected value %d\n", extra );
+    todo_wine
+    ok(GetLastError() == ERROR_INVALID_PARAMETER, "GetLastError() = %lu\n", GetLastError());
+
+    SetLastError(0xdeadbeef);
     attr = SetBkMode(ULongToHandle(0xdeadbeef), OPAQUE);
     ok(!attr, "attr = %x\n", attr);
     ok(GetLastError() == ERROR_INVALID_HANDLE, "GetLastError() = %lu\n", GetLastError());
