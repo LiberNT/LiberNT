@@ -285,6 +285,7 @@ list(APPEND SOURCE
     UiStateDefault.c
     UncoveredWindow.c
     UnpumpedWindow.c
+    UpdateRectMapping.c
     UpdateRegion.c
     UserExportTable.c
     UserHandleGrantAccess.c

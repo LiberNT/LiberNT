@@ -1465,6 +1465,48 @@ NtUserGetUpdateRgn(
     return Result;
 }
 
+static
+VOID
+W32kUpdateRectToLogical(
+    _In_ PW32K_WINDOW Window,
+    _Inout_ PRECT Rect)
+{
+    W32K_DC_ATTR Attr;
+    POINT Points[2];
+    XFORM World;
+    BOOLEAN Read;
+    PW32K_DC Dc;
+    HDC Handle;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Window->Dce != NULL);
+
+    Handle = W32kGetDcEx(Window, NULL, W32K_DCX_USESTYLE);
+    if (Handle == NULL)
+        return;
+    Dc = W32kLockDcQuiet(Handle);
+    if (Dc != NULL)
+    {
+        Read = W32kDcReadAttr(Dc, &Attr);
+        World = Dc->World;
+        W32kUnlockDc(Dc);
+        /* Mirroring the rectangle is the window's, so the transform leaves the DC layout out */
+        Attr.Layout &= ~LAYOUT_RTL;
+        Points[0].x = Rect->left;
+        Points[0].y = Rect->top;
+        Points[1].x = Rect->right;
+        Points[1].y = Rect->bottom;
+        if (Read && W32kDcDeviceToLogical(&Attr, &World, Points, 2))
+        {
+            Rect->left = Points[0].x;
+            Rect->top = Points[0].y;
+            Rect->right = Points[1].x;
+            Rect->bottom = Points[1].y;
+        }
+    }
+    W32kReleaseDc(Handle, FALSE);
+}
+
 BOOL
 NTAPI
 NtUserGetUpdateRect(
@@ -1501,8 +1543,11 @@ NtUserGetUpdateRect(
     }
     Rect = Update.Extents;
     if (W32kRgnComplexity(&Update) != NULLREGION)
-        /* FIXME: the rectangle is in client device units; Windows maps it through the window DC to logical units */
+    {
         W32kOffsetRect(&Rect, -Window->ClientRect.left, -Window->ClientRect.top);
+        if (Window->Dce != NULL)
+            W32kUpdateRectToLogical(Window, &Rect);
+    }
     else
         RtlZeroMemory(&Rect, sizeof(Rect));
     NeedErase = !(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) && W32kSendErase(Window, Flags, &Update, NULL, NULL);

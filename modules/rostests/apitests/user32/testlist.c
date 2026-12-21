@@ -290,6 +290,7 @@ extern void func_TrackPopupMenuPlacement(void);
 extern void func_UiStateDefault(void);
 extern void func_UncoveredWindow(void);
 extern void func_UnpumpedWindow(void);
+extern void func_UpdateRectMapping(void);
 extern void func_UpdateRegion(void);
 extern void func_UserExportTable(void);
 extern void func_UserHandleGrantAccess(void);
@@ -597,6 +598,7 @@ const struct test winetest_testlist[] =
     { "UiStateDefault", func_UiStateDefault },
     { "UncoveredWindow", func_UncoveredWindow },
     { "UnpumpedWindow", func_UnpumpedWindow },
+    { "UpdateRectMapping", func_UpdateRectMapping },
     { "UpdateRegion", func_UpdateRegion },
     { "UserExportTable", func_UserExportTable },
     { "UserHandleGrantAccess", func_UserHandleGrantAccess },
