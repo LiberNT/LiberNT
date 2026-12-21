@@ -20,6 +20,7 @@ list(APPEND SOURCE
     GetTcpStatistics.c
     GetUdpStatistics.c
     IcmpEchoTimeChange.c
+    IcmpReplyData.c
     IcmpRequestFlags.c
     IfPacketCounters.c
     icmp.c
