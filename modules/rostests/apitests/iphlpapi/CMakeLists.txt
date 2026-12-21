@@ -3,6 +3,7 @@ list(APPEND SOURCE
     AdapterMulticastList.c
     AdapterPacketFilter.c
     AdapterStart.c
+    AdapterGateways.c
     DeleteIpForwardEntry.c
     GetBestRoute.c
     GetExtendedTcpTable.c

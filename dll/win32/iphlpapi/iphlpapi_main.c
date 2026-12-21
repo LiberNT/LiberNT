@@ -1154,7 +1154,11 @@ static DWORD gateway_and_prefix_addresses_alloc( IP_ADAPTER_ADDRESSES *aa, ULONG
                 memset( &sockaddr, 0, sizeof(sockaddr) );
                 if (family == AF_INET)
                 {
+#ifdef __LIBERNT__
+                    if (key4->next_hop.s_addr != 0 && !key4->prefix_len)
+#else
                     if (key4->next_hop.s_addr != 0)
+#endif
                     {
                         sockaddr.si_family = family;
                         sockaddr.Ipv4.sin_addr = key4->next_hop;
@@ -1163,7 +1167,11 @@ static DWORD gateway_and_prefix_addresses_alloc( IP_ADAPTER_ADDRESSES *aa, ULONG
                 else
                 {
                     static const IN6_ADDR zero;
+#ifdef __LIBERNT__
+                    if (memcmp( &key6->next_hop, &zero, sizeof(zero) ) && !key6->prefix_len)
+#else
                     if (memcmp( &key6->next_hop, &zero, sizeof(zero) ))
+#endif
                     {
                         sockaddr.si_family = family;
                         sockaddr.Ipv6.sin6_addr = key6->next_hop;
