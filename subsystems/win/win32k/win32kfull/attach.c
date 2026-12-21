@@ -315,7 +315,7 @@ W32kDetachThreads(
     for (Link = W32kAttachments.Flink; Link != &W32kAttachments; Link = Link->Flink)
     {
         Attach = CONTAINING_RECORD(Link, W32K_ATTACH, Link);
-        if (Attach->From == From && Attach->To == To)
+        if ((Attach->From == From && Attach->To == To) || (Attach->From == To && Attach->To == From))
             break;
         Attach = NULL;
     }
