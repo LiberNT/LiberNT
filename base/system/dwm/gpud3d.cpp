@@ -2977,7 +2977,7 @@ FinishPrepare(void)
 }
 
 /* The pipelines a frame can draw with */
-static const struct
+static const struct FramePipeline
 {
     Shader Program;
     BlendMode Blend;
@@ -3025,6 +3025,87 @@ static const struct
     {DwmShaderChrome, BlendPremultiplied, FALSE, TRUE, FALSE},
 };
 
+static void SetFramePipelineConstants(Constants &Data, const FramePipeline &Pipeline, const Texture &Image)
+{
+    const FLOAT Width = (FLOAT)Image.Width, Height = (FLOAT)Image.Height;
+    SetRectangle(Data, 0, 0, Image.Width, Image.Height);
+    Data.SourceSize[0] = Width;
+    Data.SourceSize[1] = Height;
+    Data.SourceSize[2] = 1.0f;
+    if ((Pipeline.Source || Pipeline.Backdrop) && Pipeline.Program != DwmShaderShadow)
+        SetSampleExtent(Data, Image, Image.Width, Image.Height);
+
+    switch (Pipeline.Program)
+    {
+        case DwmShaderSolid:
+            Data.Brush[3] = 1.0f;
+            break;
+        case DwmShaderCopy:
+        case DwmShaderWindow:
+            Data.SourceScale[0] = Data.SourceScale[1] = 1.0f;
+            Data.Extra[3] = Pipeline.Blend == BlendPremultiplied;
+            break;
+        case DwmShaderFilter:
+        case DwmShaderFilterInner:
+            BuildWeights(1, Data);
+            Data.Filter[0] = 1.0f / Width;
+            Data.Flags[0] = Pipeline.Program == DwmShaderFilter;
+            break;
+        case DwmShaderKawase:
+            Data.Filter[0] = 0.5f / Width;
+            Data.Filter[1] = 0.5f / Height;
+            Data.Filter[2] = (FLOAT)DwmKawaseTaps(TRUE, Data.Taps);
+            break;
+        case DwmShaderProgressive:
+            Data.Extra[0] = Height;
+            Data.Extra[1] = 1.0f;
+            break;
+        case DwmShaderVisual:
+            Data.WorldMatrix[0] = Data.WorldMatrix[5] = Data.WorldMatrix[10] = Data.WorldMatrix[15] = 1.0f;
+            if (Pipeline.Source)
+            {
+                Data.SourceScale[0] = Data.SourceScale[1] = 1.0f;
+                Data.Extra[3] = 1.0f;
+            }
+            else
+            {
+                Data.Flags[0] = 2.0f;
+                Data.Flags[2] = (FLOAT)Pipeline.Backdrop;
+                Data.Extra[1] = 1.0f;
+                if (Pipeline.Backdrop)
+                {
+                    Data.ClientRect[2] = Width;
+                    Data.ClientRect[3] = Height;
+                }
+                else
+                    Data.Brush[3] = 1.0f;
+            }
+            break;
+        case DwmShaderBackdrop:
+        case DwmShaderBackdropPlain:
+            Data.ClientRect[0] = Data.ClientRect[2] = Width * 0.5f;
+            Data.ClientRect[1] = Data.ClientRect[3] = Height * 0.5f;
+            Data.Extra[1] = Data.Extra[3] = 1.0f;
+            if (Pipeline.Source)
+            {
+                Data.CaptureRect[2] = 1.0f / Width;
+                Data.CaptureRect[3] = 1.0f / Height;
+                Data.Brush[3] = Pipeline.Program == DwmShaderBackdrop ? 0.5f : 0.0f;
+            }
+            else
+                Data.Brush[3] = 1.0f;
+            break;
+        case DwmShaderBorder:
+        case DwmShaderChrome:
+            Data.ClientRect[2] = Width;
+            Data.ClientRect[3] = Height;
+            Data.Brush[3] = 1.0f;
+            break;
+        default:
+            break;
+    }
+}
+
 /* A software renderer builds the code of a pipeline when the pipeline first draws, which would hold up the frame */
 static BOOL DrawFramePipelines(void)
 {
@@ -3039,9 +3120,7 @@ static BOOL DrawFramePipelines(void)
         const RECT Clip = {0, 0, 1, 1};
         ID3D11ShaderResourceView *Source = FramePipelines[Index].Program == DwmShaderShadow ? Table.View : Image.View;
 
-        SetRectangle(Data, 0, 0, Width, Height);
-        SetSampleExtent(Data, Image, Width, Height);
-        Data.SourceScale[0] = Data.SourceScale[1] = 1.0f;
+        SetFramePipelineConstants(Data, FramePipelines[Index], Image);
         Success = Draw(Target, FramePipelines[Index].Program, Clip, Data, FramePipelines[Index].Source ? Source : NULL,
                        FramePipelines[Index].Backdrop ? Image.View : NULL, FramePipelines[Index].Blend == BlendAlpha,
                        FramePipelines[Index].Blend == BlendPremultiplied, NULL,
