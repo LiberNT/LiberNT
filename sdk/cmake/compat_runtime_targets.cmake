@@ -309,6 +309,7 @@ set(COMPAT_RUNTIME_MODULES
     opengl32
     pdh
     perfos
+    perfproc
     photometadatahandler
     portabledevicetypes
     powrprof

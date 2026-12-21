@@ -10,6 +10,7 @@ list(APPEND SOURCE
     MakePath.c
     NameLookup.c
     ParsePath.c
+    ProcessData.c
     ProcessorFrequency.c
     Statistics.c
     testlist.c)
