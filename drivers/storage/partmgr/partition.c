@@ -979,7 +979,9 @@ PartitionHandleDataSetAttributes(
 
         rangesOffset = max((ULONG)sizeof(*attributes),
                            attributes->ParameterBlockOffset + attributes->ParameterBlockLength);
-        rangesOffset = ALIGN_UP_BY(rangesOffset, sizeof(ULONGLONG));
+        if (rangesOffset > MAXULONG - sizeof(DEVICE_DATA_SET_RANGE) - (sizeof(ULONGLONG) - 1))
+            return STATUS_INTEGER_OVERFLOW;
+        rangesOffset = (ULONG)ALIGN_UP_BY(rangesOffset, sizeof(ULONGLONG));
         translatedLength = rangesOffset + sizeof(DEVICE_DATA_SET_RANGE);
     }
     else

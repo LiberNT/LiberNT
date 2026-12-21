@@ -6052,7 +6052,7 @@ Arguments:
     // which means senseBufferSize needs to ULONG aligned
     // Please note we will use original buffersize for padding later
     //
-    senseBufferSize = ALIGN_UP_BY(ioLogMessageContextHeader->SenseDataSize, sizeof(ULONG));
+    senseBufferSize = (ULONG)ALIGN_UP_BY(ioLogMessageContextHeader->SenseDataSize, sizeof(ULONG));
 
     logEntrySize = FIELD_OFFSET( IO_ERROR_LOG_PACKET, DumpData ) + sizeof(ULONG) + senseBufferSize;
 
@@ -6086,7 +6086,7 @@ Arguments:
                 //
                 // Decrease the sensebuffersize further, if needed, to keep senseBufferSize ULONG aligned
                 //
-                senseBufferSize = ALIGN_DOWN_BY(senseBufferSize, sizeof(ULONG));
+                senseBufferSize = (ULONG)ALIGN_DOWN_BY(senseBufferSize, sizeof(ULONG));
 
             } else {
                 senseBufferSize = 0;
@@ -8912,7 +8912,7 @@ ClassDeviceHwFirmwareDownloadProcess(
         //
         // Allocate buffer aligns to ImagePayloadAlignment to accommodate the alignment requirement.
         //
-        bufferSize = ALIGN_UP_BY(firmwareDownload->BufferSize, fdoExtension->FunctionSupportInfo->HwFirmwareInfo->ImagePayloadAlignment);
+        bufferSize = (ULONG)ALIGN_UP_BY(firmwareDownload->BufferSize, fdoExtension->FunctionSupportInfo->HwFirmwareInfo->ImagePayloadAlignment);
 
         //
         // We're done accessing HwFirmwareInfo at this point so we can release
