@@ -45,6 +45,21 @@ static const struct { uint64_t x, y, r32, r64; int fp32, fp64, en32, en64; int x
     { 0xc000000000000000ULL, 0x43e0000000000000ULL, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34, 1, 0 },  /* pow(-2,2^63) overflow control */
 };
 
+static const struct { int fn; uint64_t x, y, z, r32, r64; int fp32, fp64, en32, en64; } rows2[] = {
+    { 0, 0x4000000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(2,1e65) */
+    { 0, 0x4000000000000000ULL, 0x46c8a6e32246c99cULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(2,1e33) */
+    { 0, 0xc000000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(-2,1e65) */
+    { 0, 0x3ff8000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(1.5,1e65) */
+    { 0, 0x3fe0000000000000ULL, 0xcd6e62c4e38ff872ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(0.5,-1e65) */
+    { 0, 0x4000000000000000ULL, 0x4090000000000000ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(2,1024) */
+    { 0, 0x4000000000000000ULL, 0x4090cc0000000000ULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 34, 34 },  /* pow(2,1075) */
+    { 1, 0x7e37e43c8800759cULL, 0x7e37e43c8800759cULL, 0, 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 5, 5, 0, 0 },  /* fma(1e300,1e300,0) */
+    { 1, 0x01a56e1fc2f8f359ULL, 0x01a56e1fc2f8f359ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 3, 0, 0 },  /* fma(1e-300,1e-300,0) */
+    { 1, 0x01b01297d23ab683ULL, 0x01b01297d23ab683ULL, 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 3, 0, 0 },  /* fma(1.5e-300,1.5e-300,0) */
+    { 1, 0x000730d67819e8d2ULL, 0x000730d67819e8d2ULL, 0x000730d67819e8d2ULL, 0x000730d67819e8d2ULL, 0x000730d67819e8d2ULL, 3, 3, 0, 0 },  /* fma(1e-308,1e-308,1e-308) */
+};
+
+
 static double narrowf(float f)
 {
     volatile float r = f;
@@ -604,5 +619,28 @@ START_TEST(fpflags)
         ok(fp == wantfp,
            "fpflags pow-huge row %d: fp %x want %x\n",
            (int)i, fp, wantfp);
+    }
+    for (i = 0; i < sizeof(rows2)/sizeof(rows2[0]); i++)
+    {
+        double x, y, z, r;
+        uint64_t rb, want;
+        int fp, en, wantfp, wanten;
+        memcpy(&x, &rows2[i].x, 8);
+        memcpy(&y, &rows2[i].y, 8);
+        memcpy(&z, &rows2[i].z, 8);
+        errno = 0; feclearexcept(FE_ALL_EXCEPT);
+        r = rows2[i].fn == 0 ? pow(x, y) : fma(x, y, z);
+        fp = (int)fetestexcept(FE_ALL_EXCEPT);
+        en = errno;
+        memcpy(&rb, &r, 8);
+#ifdef _M_IX86
+        want = rows2[i].r32; wantfp = rows2[i].fp32; wanten = rows2[i].en32;
+#else
+        want = rows2[i].r64; wantfp = rows2[i].fp64; wanten = rows2[i].en64;
+#endif
+        ok(rb == want && fp == wantfp && en == wanten,
+           "fpflags row2 %d fn=%d: bits %llx want %llx fp %x want %x errno %d want %d\n",
+           (int)i, rows2[i].fn, (unsigned long long)rb,
+           (unsigned long long)want, fp, wantfp, en, wanten);
     }
 }
