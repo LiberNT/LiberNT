@@ -3262,6 +3262,7 @@ W32kSelectMenuItem(
     W32K_MENU_ITEM Item;
     BOOLEAN MenuBar;
     UINT Position;
+    RECT Bar;
     HDC Dc;
 
     ASSERT(W32kIsUserLockedExclusive());
@@ -3291,7 +3292,15 @@ W32kSelectMenuItem(
         W32kThreadLock(Owner, &OwnerLock);
     W32kKSelectFont(Dc, W32kGetMenuFont(FALSE));
 
-    if (Menu->FocusedItem != W32K_NO_SELECTED_ITEM && W32kMenuItemValid(Menu, Menu->FocusedItem))
+    /* A menu bar a change left without a layout, rebuilt in WM_INITMENU for one, is laid out before it is drawn */
+    if (MenuBar && Menu->Height == 0)
+    {
+        Bar = Menu->ItemsRect;
+        W32kCalcMenuBarSize(Dc, &Bar, Menu, Window);
+    }
+
+    if (!(Menu->Header.Flags & W32K_USER_OBJECT_DESTROYED) && Menu->FocusedItem != W32K_NO_SELECTED_ITEM &&
+        W32kMenuItemValid(Menu, Menu->FocusedItem))
     {
         Menu->Items[Menu->FocusedItem].State &= ~(MF_HILITE | MF_MOUSESELECT);
         W32kDrawMenuItem(Window, Menu, Owner, Dc, Menu->FocusedItem, MenuBar, ODA_SELECT);
