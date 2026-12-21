@@ -42,6 +42,9 @@
 #include "ndrtypes.h"
 
 #include "wine/debug.h"
+#ifdef __LIBERNT__
+#include "wine/exception.h"
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(ole);
 
@@ -451,6 +454,110 @@ typedef struct _NDR_MEMORY_LIST
 
 #define MEML_MAGIC  ('M' << 24 | 'E' << 16 | 'M' << 8 | 'L')
 
+#ifdef __LIBERNT__
+struct NDR_ALLOC_ALL_NODES_CONTEXT
+{
+    unsigned char *DataEnd;
+    unsigned char *Base;
+    unsigned char *Cursor;
+    ULONG Zero;
+};
+
+C_ASSERT(sizeof(struct NDR_ALLOC_ALL_NODES_CONTEXT) == 4 * sizeof(void *));
+
+typedef struct _NDR_AAN_MEASURE_ENTRY
+{
+    void *Block;
+    SIZE_T Size;
+} NDR_AAN_MEASURE_ENTRY;
+
+typedef struct _NDR_ALLOC_ALL_NODES_STATE
+{
+    ULONG Magic;
+    ULONG Flags;
+    struct NDR_ALLOC_ALL_NODES_CONTEXT *Arena;
+    NDR_AAN_MEASURE_ENTRY *Measure;
+    ULONG MeasureCount;
+    ULONG MeasureCapacity;
+    SIZE_T MeasureReserve;
+    void *MemoryListBefore;
+    void *AllocAllNodesContextBefore;
+} NDR_ALLOC_ALL_NODES_STATE;
+
+#define NDR_AAN_STATE_MAGIC 0x4e414143
+#define NDR_AAN_MEASURING   0x00000001
+#define NDR_AAN_ACTIVE      0x00000002
+
+static inline NDR_ALLOC_ALL_NODES_STATE *ndr_aan_state(PMIDL_STUB_MESSAGE pStubMsg)
+{
+    NDR_ALLOC_ALL_NODES_STATE *state =
+        (NDR_ALLOC_ALL_NODES_STATE *)pStubMsg->pAllocAllNodesContext;
+    return state && state->Magic == NDR_AAN_STATE_MAGIC ? state : NULL;
+}
+
+static inline BOOL ndr_aan_engaged(PMIDL_STUB_MESSAGE pStubMsg)
+{
+    return ndr_aan_state(pStubMsg) != NULL;
+}
+
+static void *ndr_aan_measure_allocate(NDR_ALLOC_ALL_NODES_STATE *state, SIZE_T len)
+{
+    void *block;
+
+    if (state->MeasureCount == state->MeasureCapacity)
+    {
+        ULONG capacity = state->MeasureCapacity ? state->MeasureCapacity * 2 : 16;
+        NDR_AAN_MEASURE_ENTRY *entries;
+
+        if (capacity < state->MeasureCapacity ||
+            capacity > (ULONG)-1 / sizeof(*entries))
+        {
+            RpcRaiseException(RPC_X_BAD_STUB_DATA);
+        }
+        if (state->Measure)
+            entries = HeapReAlloc(GetProcessHeap(), 0, state->Measure,
+                                  capacity * sizeof(*entries));
+        else
+            entries = HeapAlloc(GetProcessHeap(), 0, capacity * sizeof(*entries));
+        if (!entries)
+            RpcRaiseException(RPC_X_NO_MEMORY);
+        state->Measure = entries;
+        state->MeasureCapacity = capacity;
+    }
+
+    block = HeapAlloc(GetProcessHeap(), 0, len ? len : 1);
+    if (!block)
+        RpcRaiseException(RPC_X_NO_MEMORY);
+    state->Measure[state->MeasureCount].Block = block;
+    state->Measure[state->MeasureCount].Size = len;
+    state->MeasureCount++;
+    return block;
+}
+
+static void *ndr_aan_carve(NDR_ALLOC_ALL_NODES_STATE *state, SIZE_T len)
+{
+    struct NDR_ALLOC_ALL_NODES_CONTEXT *arena = state->Arena;
+    unsigned char *base = arena->Base;
+    unsigned char *limit = (unsigned char *)arena;
+    SIZE_T offset = arena->Cursor - base;
+    SIZE_T capacity = limit - base;
+    unsigned char *memory;
+
+    offset = (offset + sizeof(void *) - 1) & ~(SIZE_T)(sizeof(void *) - 1);
+    if (offset > capacity || len > capacity - offset)
+    {
+        ERR("allocate(all_nodes) arena overflow: offset %Id len %Id capacity %Id\n",
+            offset, len, capacity);
+        RpcRaiseException(RPC_X_BAD_STUB_DATA);
+    }
+
+    memory = base + offset;
+    arena->Cursor = memory + len;
+    TRACE("carving %Id bytes at %p from all-nodes arena %p\n", len, memory, base);
+    return memory;
+}
+#endif /* __LIBERNT__ */
+
 /***********************************************************************
  *            NdrAllocate [RPCRT4.@]
  *
@@ -474,6 +581,17 @@ void * WINAPI NdrAllocate(MIDL_STUB_MESSAGE *pStubMsg, SIZE_T len)
     SIZE_T adjusted_len;
     void *p;
     NDR_MEMORY_LIST *mem_list;
+#ifdef __LIBERNT__
+    NDR_ALLOC_ALL_NODES_STATE *aan_state = ndr_aan_state(pStubMsg);
+
+    if (aan_state)
+    {
+        if (aan_state->Flags & NDR_AAN_MEASURING)
+            return ndr_aan_measure_allocate(aan_state, len);
+        if (aan_state->Flags & NDR_AAN_ACTIVE)
+            return ndr_aan_carve(aan_state, len);
+    }
+#endif
 
     aligned_len = (len + 7) & ~7;
     adjusted_len = aligned_len + sizeof(NDR_MEMORY_LIST);
@@ -511,6 +629,245 @@ static void NdrFree(MIDL_STUB_MESSAGE *pStubMsg, unsigned char *Pointer)
 
     pStubMsg->pfnFree(Pointer);
 }
+
+#ifdef __LIBERNT__
+static void PointerUnmarshall(PMIDL_STUB_MESSAGE pStubMsg,
+                              unsigned char *Buffer,
+                              unsigned char **pPointer,
+                              unsigned char *pSrcPointer,
+                              PFORMAT_STRING pFormat,
+                              unsigned char fMustAlloc);
+
+static PFULL_PTR_XLAT_TABLES ndr_aan_clone_full_pointer_tables(PFULL_PTR_XLAT_TABLES source)
+{
+    PFULL_PTR_XLAT_TABLES clone;
+    ULONG entries = source->RefIdToPointer.NumberOfEntries;
+    ULONG buckets = source->PointerToRefId.NumberOfBuckets;
+    ULONG i;
+
+    clone = calloc(1, sizeof(*clone));
+    if (!clone)
+        RpcRaiseException(RPC_X_NO_MEMORY);
+
+    clone->RefIdToPointer.XlatTable = calloc(entries ? entries : 1, sizeof(void *));
+    clone->RefIdToPointer.StateTable = calloc(entries ? entries : 1, sizeof(unsigned char));
+    clone->PointerToRefId.XlatTable = calloc(buckets ? buckets : 1, sizeof(FULL_PTR_TO_REFID_ELEMENT *));
+    if (!clone->RefIdToPointer.XlatTable || !clone->RefIdToPointer.StateTable ||
+        !clone->PointerToRefId.XlatTable)
+    {
+        free(clone->RefIdToPointer.XlatTable);
+        free(clone->RefIdToPointer.StateTable);
+        free(clone->PointerToRefId.XlatTable);
+        free(clone);
+        RpcRaiseException(RPC_X_NO_MEMORY);
+    }
+
+    clone->RefIdToPointer.NumberOfEntries = entries;
+    clone->PointerToRefId.NumberOfBuckets = buckets;
+    clone->PointerToRefId.HashMask = source->PointerToRefId.HashMask;
+    clone->NextRefId = source->NextRefId;
+    clone->XlatSide = source->XlatSide;
+
+    if (entries)
+    {
+        memcpy(clone->RefIdToPointer.XlatTable, source->RefIdToPointer.XlatTable,
+               entries * sizeof(void *));
+        memcpy(clone->RefIdToPointer.StateTable, source->RefIdToPointer.StateTable,
+               entries * sizeof(unsigned char));
+    }
+
+    for (i = 0; i < buckets; i++)
+    {
+        PFULL_PTR_TO_REFID_ELEMENT source_entry = source->PointerToRefId.XlatTable[i];
+        PFULL_PTR_TO_REFID_ELEMENT *clone_tail = &clone->PointerToRefId.XlatTable[i];
+
+        for (; source_entry; source_entry = source_entry->Next)
+        {
+            PFULL_PTR_TO_REFID_ELEMENT clone_entry = malloc(sizeof(*clone_entry));
+            if (!clone_entry)
+            {
+                NdrFullPointerXlatFree(clone);
+                RpcRaiseException(RPC_X_NO_MEMORY);
+            }
+            *clone_entry = *source_entry;
+            clone_entry->Next = NULL;
+            *clone_tail = clone_entry;
+            clone_tail = &clone_entry->Next;
+        }
+    }
+
+    return clone;
+}
+
+typedef struct _NDR_AAN_MEASURE_FINALLY
+{
+    unsigned char *WirePosition;
+    unsigned char *Snapshot;
+    SIZE_T SnapshotLength;
+    NDR_ALLOC_ALL_NODES_STATE *Measure;
+    PFULL_PTR_XLAT_TABLES FullPointerTables;
+} NDR_AAN_MEASURE_FINALLY;
+
+static void CALLBACK ndr_aan_measure_finally(BOOL normal, void *arg)
+{
+    NDR_AAN_MEASURE_FINALLY *ctx = arg;
+    ULONG i;
+
+    if (ctx->Snapshot)
+    {
+        memcpy(ctx->WirePosition, ctx->Snapshot, ctx->SnapshotLength);
+        HeapFree(GetProcessHeap(), 0, ctx->Snapshot);
+    }
+    if (ctx->Measure)
+    {
+        for (i = 0; i < ctx->Measure->MeasureCount; i++)
+            HeapFree(GetProcessHeap(), 0, ctx->Measure->Measure[i].Block);
+        if (ctx->Measure->Measure)
+            HeapFree(GetProcessHeap(), 0, ctx->Measure->Measure);
+        ctx->Measure->Magic = 0;
+    }
+    if (ctx->FullPointerTables)
+        NdrFullPointerXlatFree(ctx->FullPointerTables);
+}
+
+static SIZE_T ndr_aan_measure_graph(PMIDL_STUB_MESSAGE pStubMsg,
+                                    unsigned char *Buffer,
+                                    PFORMAT_STRING pFormat,
+                                    unsigned char fMustAlloc,
+                                    SIZE_T *VisibleEnd)
+{
+    MIDL_STUB_MESSAGE trial;
+    NDR_ALLOC_ALL_NODES_STATE measure;
+    NDR_AAN_MEASURE_FINALLY finally_ctx;
+    unsigned char *trial_root = NULL;
+    SIZE_T payload_end = 0;
+    ULONG i;
+
+    if (!pStubMsg->BufferEnd || pStubMsg->BufferEnd < Buffer)
+        RpcRaiseException(RPC_X_BAD_STUB_DATA);
+
+    memset(&measure, 0, sizeof(measure));
+    measure.Magic = NDR_AAN_STATE_MAGIC;
+    measure.Flags = NDR_AAN_MEASURING;
+
+    memset(&finally_ctx, 0, sizeof(finally_ctx));
+    finally_ctx.WirePosition = Buffer;
+    finally_ctx.SnapshotLength = pStubMsg->BufferEnd - Buffer;
+    finally_ctx.Snapshot = HeapAlloc(GetProcessHeap(), 0,
+                                     finally_ctx.SnapshotLength ? finally_ctx.SnapshotLength : 1);
+    if (!finally_ctx.Snapshot)
+        RpcRaiseException(RPC_X_NO_MEMORY);
+    memcpy(finally_ctx.Snapshot, Buffer, finally_ctx.SnapshotLength);
+    finally_ctx.Measure = &measure;
+
+    trial = *pStubMsg;
+    trial.pAllocAllNodesContext = (struct NDR_ALLOC_ALL_NODES_CONTEXT *)&measure;
+
+    __TRY
+    {
+        if (trial.FullPtrXlatTables)
+        {
+            trial.FullPtrXlatTables = ndr_aan_clone_full_pointer_tables(trial.FullPtrXlatTables);
+            finally_ctx.FullPointerTables = trial.FullPtrXlatTables;
+        }
+        PointerUnmarshall(&trial, Buffer, &trial_root, NULL, pFormat, fMustAlloc);
+        if (!measure.MeasureCount)
+        {
+            ERR("non-NULL allocate(all_nodes) graph allocated nothing\n");
+            RpcRaiseException(RPC_X_BAD_STUB_DATA);
+        }
+        for (i = 0; i < measure.MeasureCount; i++)
+        {
+            payload_end = (payload_end + sizeof(void *) - 1) & ~(SIZE_T)(sizeof(void *) - 1);
+            if (measure.Measure[i].Size > (SIZE_T)-1 - payload_end)
+                RpcRaiseException(RPC_X_BAD_STUB_DATA);
+            payload_end += measure.Measure[i].Size;
+        }
+    }
+    __FINALLY_CTX(ndr_aan_measure_finally, &finally_ctx)
+
+    if (measure.MeasureReserve > (SIZE_T)-1 - payload_end)
+        RpcRaiseException(RPC_X_BAD_STUB_DATA);
+    *VisibleEnd = payload_end;
+    return payload_end + measure.MeasureReserve;
+}
+
+static NDR_ALLOC_ALL_NODES_STATE *ndr_aan_begin(PMIDL_STUB_MESSAGE pStubMsg,
+                                                unsigned char *Buffer,
+                                                PFORMAT_STRING pFormat,
+                                                unsigned char fMustAlloc)
+{
+    NDR_ALLOC_ALL_NODES_STATE *state;
+    struct NDR_ALLOC_ALL_NODES_CONTEXT *arena;
+    unsigned char *base;
+    SIZE_T payload_end;
+    SIZE_T capacity_end;
+    SIZE_T allocation_len;
+    SIZE_T context_offset;
+    void *memory_list_before;
+
+    capacity_end = ndr_aan_measure_graph(pStubMsg, Buffer, pFormat, fMustAlloc, &payload_end);
+    if (capacity_end > (SIZE_T)-1 - sizeof(*arena) - 7)
+        RpcRaiseException(RPC_X_BAD_STUB_DATA);
+
+    allocation_len = capacity_end + sizeof(*arena);
+    memory_list_before = pStubMsg->pMemoryList;
+    base = NdrAllocate(pStubMsg, allocation_len);
+
+    state = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*state));
+    if (!state)
+    {
+        pStubMsg->pMemoryList = memory_list_before;
+        pStubMsg->pfnFree(base);
+        RpcRaiseException(RPC_X_NO_MEMORY);
+    }
+
+    context_offset = (capacity_end + 7) & ~(SIZE_T)7;
+    arena = (struct NDR_ALLOC_ALL_NODES_CONTEXT *)(base + context_offset);
+    arena->DataEnd = base + payload_end;
+    arena->Base = base;
+    arena->Cursor = base;
+    arena->Zero = 0;
+
+    state->Magic = NDR_AAN_STATE_MAGIC;
+    state->Flags = NDR_AAN_ACTIVE;
+    state->Arena = arena;
+    state->MemoryListBefore = memory_list_before;
+    state->AllocAllNodesContextBefore = pStubMsg->pAllocAllNodesContext;
+    pStubMsg->pAllocAllNodesContext = (struct NDR_ALLOC_ALL_NODES_CONTEXT *)state;
+    return state;
+}
+
+static void ndr_aan_end(PMIDL_STUB_MESSAGE pStubMsg,
+                        NDR_ALLOC_ALL_NODES_STATE *state,
+                        BOOL normal)
+{
+    struct NDR_ALLOC_ALL_NODES_CONTEXT *arena = state->Arena;
+
+    pStubMsg->pAllocAllNodesContext = state->AllocAllNodesContextBefore;
+    if (normal)
+        arena->Cursor = (unsigned char *)arena;
+    else
+    {
+        pStubMsg->pMemoryList = state->MemoryListBefore;
+        pStubMsg->pfnFree(arena->Base);
+    }
+    state->Magic = 0;
+    HeapFree(GetProcessHeap(), 0, state);
+}
+
+typedef struct _NDR_AAN_UNMARSHALL_FINALLY
+{
+    PMIDL_STUB_MESSAGE StubMsg;
+    NDR_ALLOC_ALL_NODES_STATE *State;
+} NDR_AAN_UNMARSHALL_FINALLY;
+
+static void CALLBACK ndr_aan_unmarshall_finally(BOOL normal, void *arg)
+{
+    NDR_AAN_UNMARSHALL_FINALLY *ctx = arg;
+    ndr_aan_end(ctx->StubMsg, ctx->State, normal);
+}
+#endif /* __LIBERNT__ */
 
 static inline BOOL IsConformanceOrVariancePresent(PFORMAT_STRING pFormat)
 {
@@ -931,8 +1288,13 @@ static void PointerMarshall(PMIDL_STUB_MESSAGE pStubMsg,
  * fMustAlloc seems to determine whether we can allocate from the buffer (if we
  * are on the server side). It's ignored here, since we can't allocate a pointer
  * from the buffer. */
+#ifdef __LIBERNT__
+static void PointerUnmarshallRaw(PMIDL_STUB_MESSAGE pStubMsg,
+                              unsigned char *Buffer,
+#else
 static void PointerUnmarshall(PMIDL_STUB_MESSAGE pStubMsg,
                               unsigned char *Buffer,
+#endif
                               unsigned char **pPointer,
                               unsigned char *pSrcPointer,
                               PFORMAT_STRING pFormat,
@@ -943,12 +1305,20 @@ static void PointerUnmarshall(PMIDL_STUB_MESSAGE pStubMsg,
   NDR_UNMARSHALL m;
   DWORD pointer_id = 0;
   BOOL pointer_needs_unmarshaling, need_alloc = FALSE, inner_must_alloc = FALSE;
+#ifdef __LIBERNT__
+  BOOL reuse_existing;
+#endif
 
   TRACE("(%p,%p,%p,%p,%p,%d)\n", pStubMsg, Buffer, pPointer, pSrcPointer, pFormat, fMustAlloc);
   TRACE("type=0x%x, attr=", type); dump_pointer_attr(attr);
   pFormat += 2;
   if (attr & FC_SIMPLE_POINTER) desc = pFormat;
   else desc = pFormat + *(const SHORT*)pFormat;
+
+#ifdef __LIBERNT__
+  if (attr & FC_ALLOCATE_ALL_NODES)
+    inner_must_alloc = TRUE;
+#endif
 
   switch (type) {
   case FC_RP: /* ref pointer (always non-null) */
@@ -996,13 +1366,20 @@ static void PointerUnmarshall(PMIDL_STUB_MESSAGE pStubMsg,
 
   if (pointer_needs_unmarshaling) {
     unsigned char **current_ptr = pPointer;
+#ifdef __LIBERNT__
+    reuse_existing = !ndr_aan_engaged(pStubMsg);
+#endif
     if (pStubMsg->IsClient) {
       TRACE("client\n");
       /* Try to use the existing (source) pointer to unmarshall the data into
        * so that [in, out] or [out, ref] parameters behave correctly. If the
        * source pointer is NULL and we are not dereferencing, we must force the
        * inner marshalling routine to allocate, since otherwise it will crash. */
+#ifdef __LIBERNT__
+      if (pSrcPointer && reuse_existing)
+#else
       if (pSrcPointer)
+#endif
       {
         TRACE("setting *pPointer to %p\n", pSrcPointer);
         *pPointer = pSrcPointer;
@@ -1019,7 +1396,11 @@ static void PointerUnmarshall(PMIDL_STUB_MESSAGE pStubMsg,
        * pointer, or use a pointer to the buffer. */
       if (attr & FC_POINTER_DEREF)
       {
+#ifdef __LIBERNT__
+        if (pSrcPointer && (attr & FC_ALLOCED_ON_STACK) && reuse_existing)
+#else
         if (pSrcPointer && (attr & FC_ALLOCED_ON_STACK))
+#endif
           *pPointer = pSrcPointer;
         else
           need_alloc = TRUE;
@@ -1028,8 +1409,10 @@ static void PointerUnmarshall(PMIDL_STUB_MESSAGE pStubMsg,
         *pPointer = NULL;
     }
 
+#ifndef __LIBERNT__
     if (attr & FC_ALLOCATE_ALL_NODES)
         FIXME("FC_ALLOCATE_ALL_NODES not implemented\n");
+#endif
 
     if (attr & FC_POINTER_DEREF) {
       if (need_alloc)
@@ -1049,6 +1432,63 @@ static void PointerUnmarshall(PMIDL_STUB_MESSAGE pStubMsg,
 
   TRACE("pointer=%p\n", *pPointer);
 }
+
+
+#ifdef __LIBERNT__
+static void PointerUnmarshall(PMIDL_STUB_MESSAGE pStubMsg,
+                              unsigned char *Buffer,
+                              unsigned char **pPointer,
+                              unsigned char *pSrcPointer,
+                              PFORMAT_STRING pFormat,
+                              unsigned char fMustAlloc)
+{
+  unsigned type = pFormat[0], attr = pFormat[1];
+  NDR_ALLOC_ALL_NODES_STATE *aan_state;
+  NDR_AAN_UNMARSHALL_FINALLY aan_finally;
+
+  if (!pStubMsg->IsClient || !(attr & FC_ALLOCATE_ALL_NODES) || ndr_aan_state(pStubMsg))
+  {
+    PointerUnmarshallRaw(pStubMsg, Buffer, pPointer, pSrcPointer, pFormat, fMustAlloc);
+    return;
+  }
+
+  if (type == FC_UP || type == FC_OP)
+  {
+    if (!NDR_LOCAL_UINT32_READ(Buffer))
+    {
+      PointerUnmarshallRaw(pStubMsg, Buffer, pPointer, pSrcPointer, pFormat, fMustAlloc);
+      return;
+    }
+  }
+  else if (type == FC_FP)
+  {
+    ULONG ref_id = NDR_LOCAL_UINT32_READ(Buffer);
+    PFULL_PTR_XLAT_TABLES xlat_tables = pStubMsg->FullPtrXlatTables;
+
+    if (!ref_id || (xlat_tables &&
+                    ref_id < xlat_tables->RefIdToPointer.NumberOfEntries &&
+                    (xlat_tables->RefIdToPointer.StateTable[ref_id] & 1)))
+    {
+      PointerUnmarshallRaw(pStubMsg, Buffer, pPointer, pSrcPointer, pFormat, fMustAlloc);
+      return;
+    }
+  }
+  else if (type != FC_RP)
+  {
+    PointerUnmarshallRaw(pStubMsg, Buffer, pPointer, pSrcPointer, pFormat, fMustAlloc);
+    return;
+  }
+
+  aan_state = ndr_aan_begin(pStubMsg, Buffer, pFormat, fMustAlloc);
+  aan_finally.StubMsg = pStubMsg;
+  aan_finally.State = aan_state;
+  __TRY
+  {
+    PointerUnmarshallRaw(pStubMsg, Buffer, pPointer, pSrcPointer, pFormat, fMustAlloc);
+  }
+  __FINALLY_CTX(ndr_aan_unmarshall_finally, &aan_finally)
+}
+#endif /* __LIBERNT__ */
 
 /***********************************************************************
  *           PointerBufferSize [internal]
@@ -1200,7 +1640,15 @@ static void PointerFree(PMIDL_STUB_MESSAGE pStubMsg,
   }
 
   m = NdrFreer[*desc & NDR_TABLE_MASK];
+#ifdef __LIBERNT__
+  if ((attr & FC_ALLOCATE_ALL_NODES) == 0 ||
+      (!pStubMsg->IsClient && pStubMsg->fInFree))
+  {
+    if (m) m(pStubMsg, current_pointer, desc);
+  }
+#else
   if (m) m(pStubMsg, current_pointer, desc);
+#endif
 
   /* this check stops us from trying to free buffer memory. we don't have to
    * worry about clients, since they won't call this function.
@@ -2704,15 +3152,10 @@ unsigned char *  WINAPI NdrNonConformantStringUnmarshall(PMIDL_STUB_MESSAGE pStu
 
   validate_string_data(pStubMsg, bufsize, esize);
 
-#ifdef __LIBERNT__
-  if (!*ppMemory)
-    *ppMemory = NdrAllocate(pStubMsg, memsize);
-#else
   if (!fMustAlloc && !*ppMemory)
     fMustAlloc = TRUE;
   if (fMustAlloc)
     *ppMemory = NdrAllocate(pStubMsg, memsize);
-#endif
 
   safe_copy_from_buffer(pStubMsg, *ppMemory, bufsize);
 
@@ -5927,6 +6370,39 @@ static unsigned char *union_arm_marshall(PMIDL_STUB_MESSAGE pStubMsg, unsigned c
     return NULL;
 }
 
+#ifdef __LIBERNT__
+static SIZE_T union_arm_fixed_memory_size(PMIDL_STUB_MESSAGE pStubMsg,
+                                           ULONG discriminant,
+                                           PFORMAT_STRING pFormat)
+{
+    unsigned short type;
+    PFORMAT_STRING desc;
+
+    pFormat += 2;
+    pFormat = get_arm_offset_from_union_arm_selector(pStubMsg, discriminant, pFormat);
+    if (!pFormat)
+        return 0;
+
+    type = *(const unsigned short *)pFormat;
+    if ((type & 0xff00) == 0x8000)
+        return 0;
+
+    desc = pFormat + *(const SHORT *)pFormat;
+    switch (*desc)
+    {
+    case FC_STRUCT:
+    case FC_PSTRUCT:
+    case FC_CSTRUCT:
+    case FC_CPSTRUCT:
+    case FC_CVSTRUCT:
+    case FC_BOGUS_STRUCT:
+        return *(const unsigned short *)(desc + 2);
+    default:
+        return 0;
+    }
+}
+#endif /* __LIBERNT__ */
+
 static unsigned char *union_arm_unmarshall(PMIDL_STUB_MESSAGE pStubMsg,
                                 unsigned char **ppMemory,
                                 ULONG discriminant,
@@ -6209,6 +6685,20 @@ unsigned char *  WINAPI NdrEncapsulatedUnionUnmarshall(PMIDL_STUB_MESSAGE pStubM
     TRACE("got switch value 0x%lx\n", switch_value);
 
     size = *(const unsigned short*)pFormat + increment;
+#ifdef __LIBERNT__
+    {
+        NDR_ALLOC_ALL_NODES_STATE *aan_state = ndr_aan_state(pStubMsg);
+
+        if (aan_state && (aan_state->Flags & NDR_AAN_MEASURING))
+        {
+            SIZE_T reserve = union_arm_fixed_memory_size(pStubMsg, switch_value, pFormat);
+
+            if (reserve > (SIZE_T)-1 - aan_state->MeasureReserve)
+                RpcRaiseException(RPC_X_BAD_STUB_DATA);
+            aan_state->MeasureReserve += reserve;
+        }
+    }
+#endif
     if (!fMustAlloc && !*ppMemory)
         fMustAlloc = TRUE;
     if (fMustAlloc)
@@ -6396,6 +6886,21 @@ unsigned char *  WINAPI NdrNonEncapsulatedUnionUnmarshall(PMIDL_STUB_MESSAGE pSt
     pFormat += *(const SHORT*)pFormat;
 
     size = *(const unsigned short*)pFormat;
+
+#ifdef __LIBERNT__
+    {
+        NDR_ALLOC_ALL_NODES_STATE *aan_state = ndr_aan_state(pStubMsg);
+
+        if (aan_state && (aan_state->Flags & NDR_AAN_MEASURING))
+        {
+            SIZE_T reserve = union_arm_fixed_memory_size(pStubMsg, discriminant, pFormat);
+
+            if (reserve > (SIZE_T)-1 - aan_state->MeasureReserve)
+                RpcRaiseException(RPC_X_BAD_STUB_DATA);
+            aan_state->MeasureReserve += reserve;
+        }
+    }
+#endif
 
     if (!fMustAlloc && !*ppMemory)
         fMustAlloc = TRUE;
@@ -6841,6 +7346,7 @@ static unsigned char *WINAPI NdrBaseTypeUnmarshall(
 {
     TRACE("pStubMsg: %p, ppMemory: %p, type: 0x%02x, fMustAlloc: %s\n", pStubMsg, ppMemory, *pFormat, fMustAlloc ? "true" : "false");
 
+#ifdef __LIBERNT__
 #define BASE_TYPE_UNMARSHALL(type) do { \
         align_pointer(&pStubMsg->Buffer, sizeof(type)); \
         if (!fMustAlloc && !pStubMsg->IsClient && !*ppMemory) \
@@ -6857,6 +7363,24 @@ static unsigned char *WINAPI NdrBaseTypeUnmarshall(
             safe_copy_from_buffer(pStubMsg, *ppMemory, sizeof(type)); \
         } \
     } while (0)
+#else
+#define BASE_TYPE_UNMARSHALL(type) do { \
+        align_pointer(&pStubMsg->Buffer, sizeof(type)); \
+        if (!fMustAlloc && !pStubMsg->IsClient && !*ppMemory) \
+        { \
+            *ppMemory = pStubMsg->Buffer; \
+            TRACE("*ppMemory: %p\n", *ppMemory); \
+            safe_buffer_increment(pStubMsg, sizeof(type)); \
+        } \
+        else \
+        {  \
+            if (fMustAlloc) \
+                *ppMemory = NdrAllocate(pStubMsg, sizeof(type)); \
+            TRACE("*ppMemory: %p\n", *ppMemory); \
+            safe_copy_from_buffer(pStubMsg, *ppMemory, sizeof(type)); \
+        } \
+    } while (0)
+#endif
 
     switch(*pFormat)
     {
