@@ -93,6 +93,8 @@ CheckMissingItem(IDispatch *Errors, VARIANT Key)
     VariantClear(&Value);
 }
 
+static void TestEmptyEnumerator(IDispatch *Errors);
+
 static void
 TestEmptyErrors(void)
 {
@@ -147,7 +149,52 @@ TestEmptyErrors(void)
 
     CheckCount(Errors, 0);
     Invoke(Errors, L"Clear", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    TestEmptyEnumerator(Errors);
     IDispatch_Release(Errors);
+}
+
+static void
+TestEmptyEnumerator(IDispatch *Errors)
+{
+    DISPPARAMS Params = {0};
+    IEnumVARIANT *Enumerator = NULL, *Clone = NULL;
+    VARIANT Object, Value;
+    ULONG Fetched = 99;
+    HRESULT hr;
+
+    VariantInit(&Object);
+    hr = IDispatch_Invoke(Errors, DISPID_NEWENUM, &IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_METHOD | DISPATCH_PROPERTYGET,
+                          &Params, &Object, NULL, NULL);
+    ok(hr == S_OK, "Requesting the enumerator returned %#lx\n", hr);
+    ok(V_VT(&Object) == VT_UNKNOWN && V_UNKNOWN(&Object), "_NewEnum returned type %u\n", V_VT(&Object));
+    if (SUCCEEDED(hr) && V_VT(&Object) == VT_UNKNOWN && V_UNKNOWN(&Object))
+    {
+        hr = IUnknown_QueryInterface(V_UNKNOWN(&Object), &IID_IEnumVARIANT, (void **)&Enumerator);
+        ok(hr == S_OK, "Enumerator QueryInterface returned %#lx\n", hr);
+    }
+    VariantClear(&Object);
+    if (!Enumerator)
+        return;
+
+    VariantInit(&Value);
+    hr = IEnumVARIANT_Next(Enumerator, 1, &Value, &Fetched);
+    ok(hr == S_FALSE && Fetched == 0, "Next returned %#lx and %lu items\n", hr, Fetched);
+    VariantClear(&Value);
+    hr = IEnumVARIANT_Skip(Enumerator, 1);
+    ok(hr == S_FALSE, "Skip returned %#lx\n", hr);
+    hr = IEnumVARIANT_Reset(Enumerator);
+    ok(hr == S_OK, "Reset returned %#lx\n", hr);
+    hr = IEnumVARIANT_Clone(Enumerator, &Clone);
+    ok(hr == S_OK && Clone, "Clone returned %#lx and %p\n", hr, Clone);
+    IEnumVARIANT_Release(Enumerator);
+    if (Clone)
+    {
+        Fetched = 99;
+        hr = IEnumVARIANT_Next(Clone, 1, &Value, &Fetched);
+        ok(hr == S_FALSE && Fetched == 0, "Clone Next returned %#lx and %lu items\n", hr, Fetched);
+        VariantClear(&Value);
+        IEnumVARIANT_Release(Clone);
+    }
 }
 
 START_TEST(ConnectionErrors)

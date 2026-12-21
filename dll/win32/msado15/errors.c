@@ -10,6 +10,7 @@
 #include "oledb.h"
 #include "msado15_backcompat.h"
 #include "msado15_private.h"
+#include <stdlib.h>
 
 struct errors
 {
@@ -104,11 +105,103 @@ static HRESULT WINAPI errors_get_Count( Errors *iface, LONG *count )
     return S_OK;
 }
 
+struct errors_enum
+{
+    IEnumVARIANT iface;
+    LONG refs;
+};
+
+static struct errors_enum *impl_from_IEnumVARIANT( IEnumVARIANT *iface )
+{
+    return CONTAINING_RECORD( iface, struct errors_enum, iface );
+}
+
+static HRESULT create_errors_enum( IEnumVARIANT **out );
+
+static HRESULT WINAPI errors_enum_QueryInterface( IEnumVARIANT *iface, REFIID iid, void **obj )
+{
+    if (!obj) return E_POINTER;
+    *obj = NULL;
+
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IEnumVARIANT))
+        return E_NOINTERFACE;
+
+    IEnumVARIANT_AddRef( iface );
+    *obj = iface;
+    return S_OK;
+}
+
+static ULONG WINAPI errors_enum_AddRef( IEnumVARIANT *iface )
+{
+    return InterlockedIncrement( &impl_from_IEnumVARIANT(iface)->refs );
+}
+
+static ULONG WINAPI errors_enum_Release( IEnumVARIANT *iface )
+{
+    struct errors_enum *enumerator = impl_from_IEnumVARIANT( iface );
+    LONG refs = InterlockedDecrement( &enumerator->refs );
+
+    if (!refs) free( enumerator );
+    return refs;
+}
+
+static HRESULT WINAPI errors_enum_Next( IEnumVARIANT *iface, ULONG requested, VARIANT *values, ULONG *fetched )
+{
+    if (fetched) *fetched = 0;
+    if (requested && (!values || (requested != 1 && !fetched))) return E_POINTER;
+    return requested ? S_FALSE : S_OK;
+}
+
+static HRESULT WINAPI errors_enum_Skip( IEnumVARIANT *iface, ULONG count )
+{
+    return count ? S_FALSE : S_OK;
+}
+
+static HRESULT WINAPI errors_enum_Reset( IEnumVARIANT *iface )
+{
+    return S_OK;
+}
+
+static HRESULT WINAPI errors_enum_Clone( IEnumVARIANT *iface, IEnumVARIANT **out )
+{
+    return create_errors_enum( out );
+}
+
+static const IEnumVARIANTVtbl errors_enum_vtbl =
+{
+    errors_enum_QueryInterface,
+    errors_enum_AddRef,
+    errors_enum_Release,
+    errors_enum_Next,
+    errors_enum_Skip,
+    errors_enum_Reset,
+    errors_enum_Clone
+};
+
+static HRESULT create_errors_enum( IEnumVARIANT **out )
+{
+    struct errors_enum *enumerator;
+
+    if (!out) return E_POINTER;
+    *out = NULL;
+    enumerator = malloc( sizeof(*enumerator) );
+    if (!enumerator) return E_OUTOFMEMORY;
+    enumerator->iface.lpVtbl = &errors_enum_vtbl;
+    enumerator->refs = 1;
+    *out = &enumerator->iface;
+    return S_OK;
+}
+
 static HRESULT WINAPI errors_NewEnum( Errors *iface, IUnknown **enumerator )
 {
+    IEnumVARIANT *child;
+    HRESULT hr;
+
     if (!enumerator) return E_POINTER;
     *enumerator = NULL;
-    return E_NOTIMPL;
+    hr = create_errors_enum( &child );
+    if (SUCCEEDED(hr)) *enumerator = (IUnknown *)child;
+    return hr;
 }
 
 static HRESULT WINAPI errors_Refresh( Errors *iface )
