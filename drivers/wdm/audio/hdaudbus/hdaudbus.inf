@@ -21,7 +21,7 @@ hdaudbus.sys = 1
 HdAudBus.CopyList = 12
 
 [Manufacturer]
-%LiberNT% = HdAudBus,NTamd64,NTx86,NTarm64
+%LiberNT% = HdAudBus,NTamd64,NTx86,NTarm64,NTloongarch64
 
 [ControlFlags]
 ExcludeFromSelect = *
@@ -71,6 +71,9 @@ ExcludeFromSelect = *
 %HdAudio.DeviceDesc% = HdAudBus_Device, PCI\VEN_8086&DEV_E428&CC_0401 ; Intel Panther Lake
 
 [HdAudBus.NTarm64]
+%HdAudio.DeviceDesc% = HdAudBus_Device, PCI\CC_0403
+
+[HdAudBus.NTloongarch64]
 %HdAudio.DeviceDesc% = HdAudBus_Device, PCI\CC_0403
 
 [HdAudBus_Device]

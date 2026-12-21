@@ -14,9 +14,17 @@ NTSTATUS HDA_WaitForTransfer(
 	LARGE_INTEGER Timeout;
 	Timeout.QuadPart = -10LL * 1000LL * 1000LL * (LONGLONG)Count;
 	ULONG TransferredCount;
+	const bool Poll = HDAIsLs7a(fdoCtx);
+	const ULONGLONG Deadline = Poll ? KeQueryInterruptTime() + (ULONGLONG)(-Timeout.QuadPart) : 0;
+	ULONG Attempts = 0;
 	for (;;) {
-		status = KeWaitForSingleObject(&fdoCtx->rirb.xferEvent[codecAddr], Executive, KernelMode, FALSE, &Timeout);
-		KeClearEvent(&fdoCtx->rirb.xferEvent[codecAddr]);
+		if (Poll) {
+			HDAFlushRIRB(fdoCtx);
+			status = KeQueryInterruptTime() >= Deadline ? STATUS_TIMEOUT : STATUS_SUCCESS;
+		} else {
+			status = KeWaitForSingleObject(&fdoCtx->rirb.xferEvent[codecAddr], Executive, KernelMode, FALSE, &Timeout);
+			KeClearEvent(&fdoCtx->rirb.xferEvent[codecAddr]);
+		}
 
 		SklHdAudBusPrint(DEBUG_LEVEL_VERBOSE, DBG_IOCTL, "%s wait status: 0x%x!\n", __func__, status);
 
@@ -34,8 +42,18 @@ NTSTATUS HDA_WaitForTransfer(
 		}
 		WdfInterruptReleaseLock(fdoCtx->Interrupt);
 
-		if (TransferredCount == Count || status == STATUS_TIMEOUT)
+		if (TransferredCount == Count) {
+			status = STATUS_SUCCESS;
 			break;
+		}
+		if (status == STATUS_TIMEOUT)
+			break;
+		if (Poll) {
+			if (Attempts++ < 10)
+				KeStallExecutionProcessor(5);
+			else
+				mdelay(1);
+		}
 	}
 
 	if (TransferredCount < Count) {

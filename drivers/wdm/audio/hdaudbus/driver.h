@@ -50,6 +50,7 @@ extern "C" {
 #define VEN_VMWARE 0x15AD
 
 #include "regfuncs.h"
+#include "ls7a.h"
 
 NTSTATUS HDA_WaitForTransfer(
 	PFDO_CONTEXT fdoCtx,
