@@ -18,6 +18,7 @@
 #define ADO_E_DATA_CONVERSION ((HRESULT)0x800a0d5d)
 #define OLEDB_E_BAD_BOOKMARK ((HRESULT)0x80040e0e)
 #define OLEDB_E_ERRORS_OCCURRED ((HRESULT)0x80040e21)
+#define OLEDB_E_DELETED_ROW ((HRESULT)0x80040e23)
 
 static const CLSID CLSID_Recordset = {0x00000535, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 
@@ -1404,6 +1405,126 @@ TestNonNullableField(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+TestDeleteCurrentRow(void)
+{
+    IDispatch *Recordset = NewRecordset();
+    VARIANT Bookmark = {0}, Result = {0}, Arg = {0};
+    VARIANT Field = {0};
+
+    if (!Recordset)
+        return;
+
+    Invoke(Recordset, L"Delete", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
+    PutLong(Recordset, L"CursorLocation", 3, S_OK);
+    PutLong(Recordset, L"LockType", 3, S_OK);
+    PutLong(Recordset, L"CacheSize", 3, S_OK);
+    if (!OpenRecordset(Recordset, NULL, 0))
+        goto done;
+
+    Invoke(Recordset, L"Delete", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_NO_CURRENT_RECORD);
+    V_VT(&Arg) = VT_I4;
+    V_I4(&Arg) = 2;
+    Invoke(Recordset, L"Delete", DISPATCH_METHOD, &Arg, 1, NULL, ADO_E_ILLEGAL_OPERATION);
+    V_I4(&Arg) = -1;
+    Invoke(Recordset, L"Delete", DISPATCH_METHOD, &Arg, 1, NULL, ADO_E_INVALID_ARGUMENT);
+
+    AddRow(Recordset, 101);
+    AddRow(Recordset, 102);
+    AddRow(Recordset, 103);
+    Invoke(Recordset, L"MoveFirst", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    Invoke(Recordset, L"Bookmark", DISPATCH_PROPERTYGET, NULL, 0, &Bookmark, S_OK);
+    V_I4(&Arg) = 111;
+    PutCollectedVariant(Recordset, 0, Arg, S_OK);
+    Invoke(Recordset, L"Delete", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+
+    CheckLong(Recordset, L"RecordCount", 2);
+    CheckLong(Recordset, L"Status", 0x40000);
+    CheckLong(Recordset, L"EditMode", 0);
+    CheckBoolean(Recordset, L"BOF", VARIANT_FALSE);
+    CheckBoolean(Recordset, L"EOF", VARIANT_FALSE);
+    Invoke(Recordset, L"AbsolutePosition", DISPATCH_PROPERTYGET, NULL, 0, &Result, OLEDB_E_DELETED_ROW);
+    VariantClear(&Result);
+    Invoke(Recordset, L"Bookmark", DISPATCH_PROPERTYGET, NULL, 0, &Result, OLEDB_E_DELETED_ROW);
+    VariantClear(&Result);
+    V_VT(&Field) = VT_I4;
+    V_I4(&Field) = 0;
+    CheckCollectedValue(Recordset, &Field, 0, OLEDB_E_DELETED_ROW);
+    Invoke(Recordset, L"Delete", DISPATCH_METHOD, NULL, 0, NULL, OLEDB_E_DELETED_ROW);
+    Invoke(Recordset, L"Update", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    Invoke(Recordset, L"CancelUpdate", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"Status", 0x40000);
+    Invoke(Recordset, L"AddNew", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", 3);
+    Invoke(Recordset, L"CancelUpdate", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"RecordCount", 2);
+    CheckBoolean(Recordset, L"BOF", VARIANT_TRUE);
+    CheckBoolean(Recordset, L"EOF", VARIANT_TRUE);
+
+    if (V_VT(&Bookmark) != VT_EMPTY)
+        Invoke(Recordset, L"Bookmark", DISPATCH_PROPERTYPUT, &Bookmark, 1, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", 1);
+    CheckCollectedValue(Recordset, &Field, 102, S_OK);
+    Invoke(Recordset, L"MoveLast", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", 2);
+    CheckCollectedValue(Recordset, &Field, 103, S_OK);
+
+    Invoke(Recordset, L"Delete", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    Invoke(Recordset, L"MoveNext", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckBoolean(Recordset, L"EOF", VARIANT_TRUE);
+    Invoke(Recordset, L"MovePrevious", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 102, S_OK);
+    Invoke(Recordset, L"Delete", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"RecordCount", 0);
+    Invoke(Recordset, L"MoveNext", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", -3);
+
+    AddRow(Recordset, 104);
+    CheckLong(Recordset, L"RecordCount", 1);
+    CheckCollectedValue(Recordset, &Field, 104, S_OK);
+
+done:
+    VariantClear(&Bookmark);
+    IDispatch_Release(Recordset);
+}
+
+static void
+TestDeleteAndAppend(void)
+{
+    IDispatch *Recordset = OpenNavigationRecordset();
+    VARIANT Field = {0}, Live = {0}, Deleted = {0};
+    LONG Row;
+
+    if (!Recordset) return;
+    V_VT(&Field) = VT_I4;
+    for (Row = 101; Row <= 108; ++Row)
+        AddRow(Recordset, Row);
+    Invoke(Recordset, L"Bookmark", DISPATCH_PROPERTYGET, NULL, 0, &Live, S_OK);
+    PutLong(Recordset, L"AbsolutePosition", 4, S_OK);
+    CheckCollectedValue(Recordset, &Field, 104, S_OK);
+    Invoke(Recordset, L"Bookmark", DISPATCH_PROPERTYGET, NULL, 0, &Deleted, S_OK);
+    Invoke(Recordset, L"Delete", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    Invoke(Recordset, L"MovePrevious", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 102, S_OK);
+
+    AddRow(Recordset, 109);
+    CheckLong(Recordset, L"RecordCount", 8);
+    Invoke(Recordset, L"Bookmark", DISPATCH_PROPERTYPUT, &Live, 1, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", 7);
+    CheckCollectedValue(Recordset, &Field, 108, S_OK);
+    Invoke(Recordset, L"Bookmark", DISPATCH_PROPERTYPUT, &Deleted, 1, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", 4);
+    CheckCollectedValue(Recordset, &Field, 105, S_OK);
+    Invoke(Recordset, L"MoveLast", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 109, S_OK);
+    Invoke(Recordset, L"Delete", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    Invoke(Recordset, L"MovePrevious", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 108, S_OK);
+    VariantClear(&Deleted);
+    VariantClear(&Live);
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -1421,6 +1542,8 @@ START_TEST(RecordsetConfiguration)
     TestSeekPosition();
     TestAbsolutePage();
     TestRecordStatus();
+    TestDeleteCurrentRow();
+    TestDeleteAndAppend();
     TestEditMode();
     TestGetRows();
     TestEmptyMoves();

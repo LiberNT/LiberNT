@@ -173,11 +173,22 @@ static inline BOOL cache_is_empty( struct recordset *recordset )
     return !recordset->cache.fetched;
 }
 
+#ifdef __LIBERNT__
+static BOOL current_row_deleted( const struct recordset *recordset )
+{
+    return recordset->local_rows && recordset->current_row &&
+            client_cursor_row_deleted( recordset->row_set, recordset->current_row );
+}
+#endif
+
 static HRESULT update_current_row( struct recordset *recordset )
 {
     VARIANT missing;
 
     if ( !recordset->current_row ) return S_OK;
+#ifdef __LIBERNT__
+    if (current_row_deleted( recordset )) return S_OK;
+#endif
 
     V_VT( &missing ) = VT_ERROR;
     V_ERROR( &missing ) = DISP_E_PARAMNOTFOUND;
@@ -343,6 +354,7 @@ static HRESULT cache_fetch( struct recordset *recordset, BOOL forward, DBROWOFFS
     if (fetch)
     {
         DBCOUNTITEM count;
+        BOOL deleted = current_row_deleted( recordset );
         VARIANT_BOOL b;
         HROW row = 0;
 
@@ -420,7 +432,7 @@ static HRESULT cache_fetch( struct recordset *recordset, BOOL forward, DBROWOFFS
             if (!recordset->is_eof && forward)
             {
                 recordset->is_eof = VARIANT_TRUE;
-                if (!row) recordset->is_bof = VARIANT_TRUE;
+                if (!row && !deleted) recordset->is_bof = VARIANT_TRUE;
                 return S_OK;
             }
             if (!recordset->is_bof && !forward)
@@ -2790,8 +2802,12 @@ static HRESULT WINAPI recordset_AddNew( _Recordset *iface, VARIANT field_list, V
 #ifdef __LIBERNT__
     if (recordset->local_rows && recordset->lock_type == adLockOptimistic && V_VT(&field_list) == VT_ERROR)
     {
-        hr = recordset_get_AbsolutePosition( iface, &origin );
-        if (FAILED(hr)) return hr;
+        if (current_row_deleted( recordset )) origin = adPosUnknown;
+        else
+        {
+            hr = recordset_get_AbsolutePosition( iface, &origin );
+            if (FAILED(hr)) return hr;
+        }
     }
 #endif
     cache_release( recordset );
@@ -2910,8 +2926,49 @@ static HRESULT WINAPI recordset_Close( _Recordset *iface )
 
 static HRESULT WINAPI recordset_Delete( _Recordset *iface, AffectEnum affect_records )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    VARIANT bookmark = {0};
+    HROW row;
+    HRESULT hr;
+
+    TRACE( "%p, %u\n", recordset, affect_records );
+
+    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (!recordset->local_rows || recordset->lock_type != adLockOptimistic)
+        return E_NOTIMPL;
+    if (affect_records < adAffectCurrent || affect_records > adAffectAllChapters)
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (affect_records != adAffectCurrent) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+    if (!recordset->current_row && !recordset->is_bof && !recordset->is_eof)
+    {
+        hr = cache_get( recordset, TRUE );
+        if (FAILED(hr)) return hr;
+    }
+    if (!recordset->current_row) return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
+
+    row = recordset->current_row;
+    hr = get_bookmark( recordset, row, &bookmark );
+    if (SUCCEEDED(hr))
+        hr = client_cursor_delete_row( recordset->row_set, row );
+    if (FAILED(hr))
+    {
+        VariantClear( &bookmark );
+        return hr;
+    }
+
+    cache_release( recordset );
+    recordset->cache.dir = 0;
+    recordset->current_row = row;
+    recordset->editmode = adEditNone;
+    recordset->add_origin = 0;
+    VariantClear( &recordset->bookmark );
+    recordset->bookmark = bookmark;
+    return S_OK;
+#else
     FIXME( "%p, %u\n", iface, affect_records );
     return E_NOTIMPL;
+#endif
 }
 
 #ifdef __LIBERNT__
@@ -3804,7 +3861,7 @@ static HRESULT WINAPI recordset_get_Status( _Recordset *iface, LONG *status )
     if (FAILED(hr)) return hr;
     if (recordset->lock_type == adLockBatchOptimistic) return E_NOTIMPL;
 
-    *status = adRecOK;
+    *status = current_row_deleted( recordset ) ? adRecDBDeleted : adRecOK;
     return S_OK;
 #else
     FIXME( "%p, %p\n", iface, status );
