@@ -74,12 +74,14 @@ struct _EVENT_FILTER
 
 typedef struct _PARSER
 {
+    PCWSTR Start;
     PCWSTR Text;
     ULONG Depth;
     DWORD Error;
 } PARSER, *PPARSER;
 
 static PTERM ParseOr(PPARSER Parser);
+static BOOL IsNameChar(WCHAR Char, BOOL First);
 static BOOL MatchTerm(const TERM *Term, const EVENT_NODE *Nodes, ULONG Position);
 
 static PVOID
@@ -124,11 +126,36 @@ FreeTerm(PTERM Term)
 }
 
 static BOOL
-Fail(PPARSER Parser)
+FailWith(PPARSER Parser, DWORD Reason, LONG Position)
 {
     if (Parser->Error == ERROR_SUCCESS)
+    {
         Parser->Error = ERROR_EVT_INVALID_QUERY;
+        SetQueryStatus(Reason, Position);
+    }
     return FALSE;
+}
+
+static BOOL
+FollowsOperand(const PARSER *Parser)
+{
+    PCWSTR Text = Parser->Text;
+
+    while (Text != Parser->Start && wcschr(L" \t\r\n", Text[-1]) != NULL)
+        Text--;
+    return Text != Parser->Start && (IsNameChar(Text[-1], FALSE) || wcschr(L"])*'\"", Text[-1]) != NULL);
+}
+
+static BOOL
+Fail(PPARSER Parser)
+{
+    static const WCHAR Known[] = L"()[]=<>!*/@,.|+-$:'\"";
+    const WCHAR Char = *Parser->Text;
+    LONG Position = Parser->Text - Parser->Start;
+
+    if (Char != UNICODE_NULL && (IsNameChar(Char, FALSE) || wcschr(Known, Char) != NULL || FollowsOperand(Parser)))
+        Position++;
+    return FailWith(Parser, ERROR_EVT_FILTER_PARSEERR, Position);
 }
 
 static VOID
@@ -151,7 +178,11 @@ Accept(PPARSER Parser, WCHAR Char)
 static BOOL
 IsNameChar(WCHAR Char, BOOL First)
 {
-    if ((Char >= L'a' && Char <= L'z') || (Char >= L'A' && Char <= L'Z') || Char == L'_' || Char >= 0x80)
+    WORD Type;
+
+    if (Char >= 0x80)
+        return GetStringTypeW(CT_CTYPE1, &Char, 1, &Type) && (Type & (C1_ALPHA | C1_DIGIT));
+    if ((Char >= L'a' && Char <= L'z') || (Char >= L'A' && Char <= L'Z') || Char == L'_')
         return TRUE;
     return !First && ((Char >= L'0' && Char <= L'9') || Char == L'-' || Char == L'.' || Char == L':');
 }
@@ -239,12 +270,24 @@ ParseLiteral(PPARSER Parser, PLITERAL Literal)
     {
         End = wcschr(Parser->Text + 1, Quote);
         if (End == NULL)
+        {
+            Parser->Text += wcslen(Parser->Text);
             return Fail(Parser);
+        }
         Literal->Text = CopyText(Parser, Parser->Text + 1, End - Parser->Text - 1);
         Parser->Text = End + 1;
         return Literal->Text != NULL;
     }
-    if (!ReadNumber(&Parser->Text, Literal) || IsNameChar(*Parser->Text, FALSE))
+    if (IsNameChar(Quote, TRUE))
+        return FailWith(Parser, ERROR_EVT_FILTER_INVARG, 0);
+    End = Parser->Text;
+    if (!ReadNumber(&Parser->Text, Literal))
+    {
+        if (Literal->Number != 0 || *End == L'0')
+            return FailWith(Parser, ERROR_EVT_FILTER_UNSUPPORTEDOP, 0);
+        return Fail(Parser);
+    }
+    if (IsNameChar(*Parser->Text, FALSE))
         return Fail(Parser);
     return TRUE;
 }
@@ -259,7 +302,7 @@ ParseComparison(PPARSER Parser, PTERM Term)
     {
         if (*Parser->Text++ != L'=')
         {
-            Parser->Text--;
+            Parser->Text -= 2;
             return Fail(Parser);
         }
         Term->Compare = CompareNotEqual;
@@ -319,6 +362,8 @@ ParseSteps(PPARSER Parser, PSTEP *Steps)
     do
     {
         SkipSpace(Parser);
+        if (*Parser->Text == L'.' || (*Parser->Text == L'/' && Parser->Text[1] != UNICODE_NULL))
+            return FailWith(Parser, ERROR_EVT_FILTER_UNSUPPORTEDOP, 0);
         Step = Allocate(Parser, sizeof(*Step));
         if (Step == NULL)
             return FALSE;
@@ -347,6 +392,27 @@ ParseSteps(PPARSER Parser, PSTEP *Steps)
 }
 
 static BOOL
+IsUnsupportedFunction(PPARSER Parser)
+{
+    static const PCWSTR Names[] =
+    {
+        L"boolean", L"ceiling", L"comment", L"concat", L"contains", L"count", L"floor", L"id", L"lang", L"last",
+        L"local-name", L"name", L"namespace-uri", L"node", L"normalize-space", L"not", L"number",
+        L"processing-instruction", L"round", L"starts-with", L"string", L"string-length", L"substring",
+        L"substring-after", L"substring-before", L"sum", L"text", L"translate"
+    };
+    const ULONG Length = MeasureName(Parser->Text);
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Names); i++)
+    {
+        if (wcslen(Names[i]) == Length && wcsncmp(Names[i], Parser->Text, Length) == 0)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL
 ParseFunction(PPARSER Parser, PTERM Term)
 {
     if (AcceptWord(Parser, L"position"))
@@ -355,6 +421,8 @@ ParseFunction(PPARSER Parser, PTERM Term)
         Term->Kind = TermBand;
     else if (AcceptWord(Parser, L"timediff"))
         Term->Kind = TermTimeDiff;
+    else if (IsUnsupportedFunction(Parser))
+        return FailWith(Parser, ERROR_EVT_FILTER_UNSUPPORTEDOP, 0);
     else
         return Fail(Parser);
 
@@ -368,7 +436,7 @@ ParseFunction(PPARSER Parser, PTERM Term)
             return Fail(Parser);
     }
     else if (Term->Kind == TermBand)
-        return Fail(Parser);
+        return *Parser->Text == L')' ? FailWith(Parser, ERROR_EVT_FILTER_INVARG, 0) : Fail(Parser);
     if (!Accept(Parser, L')') || !ParseComparison(Parser, Term))
         return Fail(Parser);
     if (Term->Kind != TermBand && Term->Compare == CompareNone)
@@ -477,19 +545,27 @@ CompileEventFilter(
     _In_ PCWSTR Text,
     _Outptr_ PEVENT_FILTER *Filter)
 {
-    PARSER Parser = { Text, 0, ERROR_SUCCESS };
+    PARSER Parser = { Text, Text, 0, ERROR_SUCCESS };
     PEVENT_FILTER New;
 
     ASSERT(Text != NULL);
 
     *Filter = NULL;
+    SkipSpace(&Parser);
+    if (*Parser.Text == UNICODE_NULL)
+        return ERROR_EVT_INVALID_QUERY;
     New = Allocate(&Parser, sizeof(*New));
     if (New == NULL)
         return ERROR_OUTOFMEMORY;
     New->Term = ParseOr(&Parser);
     SkipSpace(&Parser);
     if (New->Term != NULL && *Parser.Text != UNICODE_NULL)
-        Fail(&Parser);
+    {
+        if (wcschr(L"]),", *Parser.Text) != NULL)
+            FailWith(&Parser, ERROR_EVT_FILTER_PARSEERR, -1);
+        else
+            Fail(&Parser);
+    }
     if (Parser.Error != ERROR_SUCCESS)
     {
         FreeEventFilter(New);
