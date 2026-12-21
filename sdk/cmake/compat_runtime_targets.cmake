@@ -195,7 +195,6 @@ set(COMPAT_RUNTIME_MODULES
     lz32
     magnification
     mapi32
-    mbedtls
     mciavi32
     mcicda
     mciqtz32
