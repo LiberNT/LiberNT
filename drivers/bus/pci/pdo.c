@@ -7089,19 +7089,12 @@ PdoPlatformPowerDown(
     ULONG Reached = 0;
     NTSTATUS Status;
 
-    ASSERT(Device != NULL);
+    ASSERT(Device != NULL && !Device->IsDebuggingDevice);
+    ASSERT(DeviceExtension->D3ColdWorkItem != NULL);
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     PAGED_CODE();
 
     DeviceExtension->D3ColdLastTransition = LastDStateTransitionD3hot;
-    if (Device->IsDebuggingDevice)
-        return;
-
-    if (DeviceExtension->D3ColdWorkItem == NULL)
-        DeviceExtension->D3ColdWorkItem = IoAllocateWorkItem(DeviceExtension->Common.DeviceObject);
-    if (DeviceExtension->D3ColdWorkItem == NULL)
-        return;
-
     if (DeviceExtension->D3ColdEnabled && ShutdownType == PowerActionNone)
         Flags |= ACPI_PCI_SET_POWER_FLAG_D3COLD;
 
@@ -7285,27 +7278,35 @@ PdoPowerControl(
                 }
                 else
                 {
+                    BOOLEAN PlatformPower = NewState == PowerDeviceD3 && DeviceExtension->PciDevice &&
+                                            !DeviceExtension->PciDevice->IsDebuggingDevice;
+
+                    /* This request or the return to D0 may need the work item: without it the device stays as it is */
+                    if (PlatformPower && DeviceExtension->D3ColdWorkItem == NULL)
+                    {
+                        DeviceExtension->D3ColdWorkItem = IoAllocateWorkItem(DeviceObject);
+                        if (DeviceExtension->D3ColdWorkItem == NULL)
+                        {
+                            Status = STATUS_INSUFFICIENT_RESOURCES;
+                            break;
+                        }
+                    }
+
                     /* Transitioning to Dx (D1/D2/D3): save config then set PM level */
                     if (DeviceExtension->PciDevice)
                     {
                         PciSaveDeviceConfig(DeviceExtension->PciDevice);
                         PciSaveMsiState(DeviceExtension);
                         PciSetPowerLevel(DeviceExtension->PciDevice, NewState);
-                        if (NewState == PowerDeviceD3 && !DeviceExtension->PciDevice->IsDebuggingDevice)
+                        if (PlatformPower)
                         {
                             if (KeGetCurrentIrql() > PASSIVE_LEVEL)
                             {
-                                if (DeviceExtension->D3ColdWorkItem != NULL)
-                                {
-                                    IoMarkIrpPending(Irp);
-                                    IoQueueWorkItem(DeviceExtension->D3ColdWorkItem, PdoPlatformPowerDownWorker, DelayedWorkQueue, Irp);
-                                    return STATUS_PENDING;
-                                }
+                                IoMarkIrpPending(Irp);
+                                IoQueueWorkItem(DeviceExtension->D3ColdWorkItem, PdoPlatformPowerDownWorker, DelayedWorkQueue, Irp);
+                                return STATUS_PENDING;
                             }
-                            else
-                            {
-                                PdoPlatformPowerDown(DeviceExtension, IrpSp->Parameters.Power.ShutdownType);
-                            }
+                            PdoPlatformPowerDown(DeviceExtension, IrpSp->Parameters.Power.ShutdownType);
                         }
                     }
                     Status = STATUS_SUCCESS;

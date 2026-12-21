@@ -105,6 +105,7 @@ struct acpi_device
     int IsResource;
     int InitialOn;
     int Ps0Calls, Ps3Calls;
+    int DswFails, OffFailures;
 };
 
 static int OnCalls, OffCalls;
@@ -134,28 +135,40 @@ static ACPI_STATUS AcpiEvaluateObject(ACPI_HANDLE h, const char *Name, void *Arg
             return AE_OK;
         }
         if (!strcmp(Name, "_ON")) { OnCalls++; return AE_OK; }
-        if (!strcmp(Name, "_OFF")) { OffCalls++; return AE_OK; }
+        if (!strcmp(Name, "_OFF"))
+        {
+            OffCalls++;
+            if (h->OffFailures == 0) return AE_OK;
+            h->OffFailures--;
+            return AE_ERROR;
+        }
         return AE_NOT_FOUND;
     }
     if (!Name) return AE_NOT_FOUND;
     if (!strcmp(Name, "_PS0")) { h->Ps0Calls++; return AE_OK; }
     if (!strcmp(Name, "_PS3")) { h->Ps3Calls++; return AE_OK; }
+    if (!strcmp(Name, "_DSW") && h->DswFails) return AE_ERROR;
     return AE_NOT_FOUND;
 }
 
 #include "acpi_power_d3hot_power.h"
 #include "acpi_power_d3hot_bus.h"
 
-static struct acpi_device Resource, DevA, DevB;
+static struct acpi_device Resource, WakeResource, DevA, DevB;
+
+static void InitPowerResource(struct acpi_device *r, const char *Name, int InitialOn)
+{
+    memset(r, 0, sizeof(*r));
+    r->handle = r;
+    r->IsResource = 1;
+    r->InitialOn = InitialOn;
+    strcpy(r->pnp.bus_id, Name);
+    ASSERT(acpi_power_add(r) == 0);
+}
 
 static void InitResource(int InitialOn)
 {
-    memset(&Resource, 0, sizeof(Resource));
-    Resource.handle = &Resource;
-    Resource.IsResource = 1;
-    Resource.InitialOn = InitialOn;
-    strcpy(Resource.pnp.bus_id, "PWRS");
-    ASSERT(acpi_power_add(&Resource) == 0);
+    InitPowerResource(&Resource, "PWRS", InitialOn);
 }
 
 static void InitDevice(struct acpi_device *d, const char *Name, int HasPr3, int HasWake)
@@ -329,6 +342,73 @@ static int InitialOffResourceInfersD3HotAndRunsPs0OnD0(void)
     return !MutexDepth;
 }
 
+static int FailedWakeArmIsReleasedByDisable(void)
+{
+    InitResource(0);
+    InitDevice(&DevA, "NHI0", 1, 1);
+    DevA.DswFails = 1;
+    Resource.OffFailures = 1;
+    if (!acpi_enable_wakeup_device_power(&DevA, 4)) return 0;
+    if (OnCalls != 1 || OffCalls != 1 || DevA.wakeup.flags.valid || DevA.wakeup.prepare_count != 0 ||
+        Resource.power.state != ACPI_STATE_D0)
+    {
+        printf("  failed arm: on=%d off=%d valid=%d count=%d res=%d\n", OnCalls, OffCalls,
+               DevA.wakeup.flags.valid, DevA.wakeup.prepare_count, Resource.power.state);
+        return 0;
+    }
+    if (acpi_disable_wakeup_device_power(&DevA) || OffCalls != 2 || Resource.power.state != ACPI_STATE_D3_HOT)
+    {
+        printf("  disable after a failed arm left PWRS on (off=%d res=%d)\n", OffCalls, Resource.power.state);
+        return 0;
+    }
+    if (acpi_disable_wakeup_device_power(&DevA) || OffCalls != 2)
+    {
+        printf("  second disable ran _OFF again (off=%d)\n", OffCalls);
+        return 0;
+    }
+    return !MutexDepth;
+}
+
+static int FailedWakeArmKeepsStatePowerResourceOn(void)
+{
+    InitResource(1);
+    InitDevice(&DevA, "NHI0", 1, 1);
+    if (acpi_bus_set_power(DevA.handle, ACPI_STATE_D0)) return 0;
+    DevA.DswFails = 1;
+    if (!acpi_enable_wakeup_device_power(&DevA, 4)) return 0;
+    acpi_disable_wakeup_device_power(&DevA);
+    if (OffCalls != 0 || Resource.power.state != ACPI_STATE_D0)
+    {
+        printf("  cleanup of a failed arm turned off PWRS in D0 (off=%d res=%d)\n", OffCalls, Resource.power.state);
+        return 0;
+    }
+    return !MutexDepth;
+}
+
+static int FailedWakeReleaseContinuesAndCanBeRetried(void)
+{
+    InitResource(0);
+    InitPowerResource(&WakeResource, "PWRW", 0);
+    InitDevice(&DevA, "NHI0", 1, 1);
+    DevA.wakeup.resources.count = 2;
+    DevA.wakeup.resources.handles[1] = &WakeResource;
+    if (acpi_enable_wakeup_device_power(&DevA, 4)) return 0;
+    Resource.OffFailures = 1;
+    if (!acpi_disable_wakeup_device_power(&DevA)) return 0;
+    if (Resource.power.state != ACPI_STATE_D0 || WakeResource.power.state != ACPI_STATE_D3_HOT)
+    {
+        printf("  failed _OFF of PWRS stopped the release (PWRS=%d PWRW=%d)\n", Resource.power.state,
+               WakeResource.power.state);
+        return 0;
+    }
+    if (acpi_disable_wakeup_device_power(&DevA) || OffCalls != 3 || Resource.power.state != ACPI_STATE_D3_HOT)
+    {
+        printf("  retry left PWRS on (off=%d res=%d)\n", OffCalls, Resource.power.state);
+        return 0;
+    }
+    return !MutexDepth;
+}
+
 static int Cases, Failures;
 static int WaitForCase(pid_t Child)
 {
@@ -364,6 +444,9 @@ int main(void)
     Case("entering D3cold keeps resource on while wakeup is armed", D3ColdKeepsWakePowerResourceOn);
     Case("repeated D0/D3hot transitions do not leak power resource references", RepeatedTransitionsDoNotLeak);
     Case("initial off resource infers D3hot and runs _ON + _PS0 on D0", InitialOffResourceInfersD3HotAndRunsPs0OnD0);
+    Case("disabling wakeup after a failed arm releases a resource whose _OFF failed", FailedWakeArmIsReleasedByDisable);
+    Case("cleaning up a failed arm keeps a resource the device state references on", FailedWakeArmKeepsStatePowerResourceOn);
+    Case("a failed _OFF does not stop the wake release and can be retried", FailedWakeReleaseContinuesAndCanBeRetried);
     printf("%d cases, %d failures\n", Cases, Failures);
     return Failures != 0;
 }

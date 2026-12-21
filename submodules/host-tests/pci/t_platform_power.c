@@ -30,6 +30,7 @@
 #define PAGED_CODE() ASSERT(CurrentIrql <= 1)
 #define STATUS_SUCCESS ((NTSTATUS)0x00000000)
 #define STATUS_PENDING ((NTSTATUS)0x00000103)
+#define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009A)
 #define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BB)
 #define STATUS_NOT_FOUND ((NTSTATUS)0xC0000225)
 #define NT_SUCCESS(s) ((s) >= 0)
@@ -129,6 +130,7 @@ static NTSTATUS AcpiReturnStatus;
 static ULONG AcpiReturnReached;
 static int AcpiCalls;
 static int WorkItemAllocs;
+static BOOLEAN WorkItemAllocFails;
 static PIO_WORKITEM QueuedWorkItem;
 static PIO_WORKITEM_ROUTINE QueuedRoutine;
 static PVOID QueuedContext;
@@ -160,6 +162,7 @@ static PIO_WORKITEM IoAllocateWorkItem(PDEVICE_OBJECT Dev)
     UNREFERENCED_PARAMETER(Dev);
     ASSERT(CurrentIrql <= DISPATCH_LEVEL);
     WorkItemAllocs++;
+    if (WorkItemAllocFails) return NULL;
     return calloc(1, sizeof(IO_WORKITEM));
 }
 static VOID IoQueueWorkItem(PIO_WORKITEM WorkItem, PIO_WORKITEM_ROUTINE Routine, int QueueType, PVOID Context)
@@ -237,6 +240,8 @@ static void Setup(BOOLEAN D3ColdEnabled, BOOLEAN IsDebug, BOOLEAN PreallocWorkIt
     CurrentIrql = PASSIVE_LEVEL;
     EventCount = 0;
     AcpiCalls = 0;
+    WorkItemAllocs = 0;
+    WorkItemAllocFails = FALSE;
     LastAcpiState = 99;
     LastAcpiFlags = 99;
     AcpiReturnStatus = STATUS_SUCCESS;
@@ -387,6 +392,46 @@ static int DispatchLevelD3AndD0DeferToWorkItem(void)
     return 1;
 }
 
+static int D3WithoutWorkItemFailsInD0(KIRQL Irql)
+{
+    NTSTATUS Status;
+    IRP Irp;
+
+    Setup(FALSE, FALSE, FALSE);
+    WorkItemAllocFails = TRUE;
+    CurrentIrql = Irql;
+    Status = SendDevicePower(PowerDeviceD3, PowerActionNone, &Irp);
+    if (Status != STATUS_INSUFFICIENT_RESOURCES || Irp.IoStatus.Status != Status || Irp.Pending || !Irp.Completed ||
+        !Irp.StartedNext || WorkItemAllocs == 0 || AcpiCalls != 0 || EventCount != 0 || Ext.PlatformPoweredDown ||
+        Ext.Common.DevicePowerState != PowerDeviceD0 || ReportedPowerState != PowerDeviceUnspecified)
+    {
+        printf("  D3 without a work item at IRQL %d: status=0x%x acpi=%d events=%d state=%d reported=%d\n", Irql,
+               (unsigned)Status, AcpiCalls, EventCount, Ext.Common.DevicePowerState, ReportedPowerState);
+        return 0;
+    }
+
+    WorkItemAllocFails = FALSE;
+    Status = SendDevicePower(PowerDeviceD3, PowerActionNone, &Irp);
+    if (Irql > PASSIVE_LEVEL)
+    {
+        if (Status != STATUS_PENDING || QueuedRoutine == NULL)
+            return 0;
+        CurrentIrql = PASSIVE_LEVEL;
+        QueuedRoutine(QueuedDevice, QueuedContext);
+    }
+    if (!Irp.Completed || Irp.IoStatus.Status != STATUS_SUCCESS || AcpiCalls != 1 || !Ext.PlatformPoweredDown ||
+        Ext.Common.DevicePowerState != PowerDeviceD3 || ReportedPowerState != PowerDeviceD3)
+    {
+        printf("  retried D3 at IRQL %d: done=%d acpi=%d down=%d state=%d\n", Irql, Irp.Completed, AcpiCalls,
+               Ext.PlatformPoweredDown, Ext.Common.DevicePowerState);
+        return 0;
+    }
+    return 1;
+}
+
+static int DispatchLevelD3WithoutWorkItemFails(void) { return D3WithoutWorkItemFailsInD0(DISPATCH_LEVEL); }
+static int PassiveLevelD3WithoutWorkItemFails(void) { return D3WithoutWorkItemFailsInD0(PASSIVE_LEVEL); }
+
 static int DebugDeviceSkipsPlatformPower(void)
 {
     IRP Irp;
@@ -445,6 +490,8 @@ int main(void)
     Case("shutdown D3 runs ACPI D3hot without the D3cold flag even when D3cold is enabled", ShutdownRunsD3HotWithoutD3ColdFlag);
     Case("runtime D3 with D3cold enabled requests D3cold and recovers on D0", RuntimeD3ColdEnabledRequestsD3Cold);
     Case("D3 and D0 at DISPATCH_LEVEL defer ACPI transitions to the work item", DispatchLevelD3AndD0DeferToWorkItem);
+    Case("D3 at DISPATCH_LEVEL without a work item fails and leaves the device in D0", DispatchLevelD3WithoutWorkItemFails);
+    Case("D3 at PASSIVE_LEVEL without a work item fails and leaves the device in D0", PassiveLevelD3WithoutWorkItemFails);
     Case("debugging device skips ACPI platform power down", DebugDeviceSkipsPlatformPower);
     Case("device without ACPI node leaves PlatformPoweredDown false", NonAcpiDeviceLeavesPlatformPoweredDownFalse);
     printf("%d cases, %d failures\n", Cases, Failures);

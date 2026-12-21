@@ -452,10 +452,14 @@ int acpi_disable_wakeup_device_power(struct acpi_device *dev)
 	unsigned int i;
 	int err = 0;
 
-	if (!dev || !dev->wakeup.flags.valid)
+	if (!dev)
 		return -1;
 
 	KeWaitForSingleObject(&dev->power_lock, Executive, KernelMode, FALSE, NULL);
+
+	/* A failed arm or release clears the valid flag but may leave resources on: only release those */
+	if (!dev->wakeup.flags.valid)
+		goto release;
 
 	if (--dev->wakeup.prepare_count > 0)
 		goto out;
@@ -471,7 +475,8 @@ int acpi_disable_wakeup_device_power(struct acpi_device *dev)
 	if (err)
 		goto out;
 
-	/* Close power resource */
+ release:
+	/* Close every power resource even if one fails; a failed one keeps its reference for the next call */
 	for (i = 0; i < dev->wakeup.resources.count; i++) {
 		int ret = acpi_power_off_device(
 				dev->wakeup.resources.handles[i], dev, TRUE);
@@ -479,7 +484,6 @@ int acpi_disable_wakeup_device_power(struct acpi_device *dev)
 			DPRINT("Transition power state\n");
 			dev->wakeup.flags.valid = 0;
 			err = -1;
-			goto out;
 		}
 	}
 
