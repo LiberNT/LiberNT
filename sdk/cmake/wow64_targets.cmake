@@ -136,6 +136,7 @@ set(WOW64_I386_EXECUTABLES
     userinit
     utilman
     werfault
+    wevtutil
     wglgears_runner
     where
     whoami
