@@ -211,6 +211,7 @@ typedef struct _DISKENTRY
 //    ULONG Checksum;
 
     ULONG DiskNumber;
+    BOOLEAN HasScsiAddress;
     USHORT Port;
     USHORT PathId;
     USHORT TargetId;

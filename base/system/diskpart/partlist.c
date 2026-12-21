@@ -1139,6 +1139,7 @@ AddDiskToList(
     DISK_GEOMETRY DiskGeometry;
     GET_LENGTH_INFORMATION LengthInfo;
     SCSI_ADDRESS ScsiAddress;
+    BOOLEAN HasScsiAddress;
     PDISKENTRY DiskEntry;
     IO_STATUS_BLOCK Iosb;
     NTSTATUS Status;
@@ -1173,20 +1174,18 @@ AddDiskToList(
         return;
     }
 
-    Status = NtDeviceIoControlFile(FileHandle,
-                                   NULL,
-                                   NULL,
-                                   NULL,
-                                   &Iosb,
-                                   IOCTL_SCSI_GET_ADDRESS,
-                                   NULL,
-                                   0,
-                                   &ScsiAddress,
-                                   sizeof(SCSI_ADDRESS));
-    if (!NT_SUCCESS(Status))
-    {
-        return;
-    }
+    /* Only SCSI disks have an address. An SD or eMMC disk answers with an
+     * error and must stay in the list, with no address to report. */
+    HasScsiAddress = NT_SUCCESS(NtDeviceIoControlFile(FileHandle,
+                                                      NULL,
+                                                      NULL,
+                                                      NULL,
+                                                      &Iosb,
+                                                      IOCTL_SCSI_GET_ADDRESS,
+                                                      NULL,
+                                                      0,
+                                                      &ScsiAddress,
+                                                      sizeof(SCSI_ADDRESS)));
 
     PBYTE pBuffer = NULL;
 
@@ -1462,12 +1461,20 @@ AddDiskToList(
     DPRINT("CylinderAlignment: %lu\n", DiskEntry->CylinderAlignment);
 
     DiskEntry->DiskNumber = DiskNumber;
-    DiskEntry->Port = ScsiAddress.PortNumber;
-    DiskEntry->PathId = ScsiAddress.PathId;
-    DiskEntry->TargetId = ScsiAddress.TargetId;
-    DiskEntry->Lun = ScsiAddress.Lun;
+    DiskEntry->HasScsiAddress = HasScsiAddress;
+    if (HasScsiAddress)
+    {
+        DiskEntry->Port = ScsiAddress.PortNumber;
+        DiskEntry->PathId = ScsiAddress.PathId;
+        DiskEntry->TargetId = ScsiAddress.TargetId;
+        DiskEntry->Lun = ScsiAddress.Lun;
 
-    GetDriverName(DiskEntry);
+        GetDriverName(DiskEntry);
+    }
+    else
+    {
+        DPRINT1("Disk %lu reports no SCSI address (SD or eMMC).\n", DiskNumber);
+    }
 
     InsertAscendingList(&DiskListHead, DiskEntry, DISKENTRY, ListEntry, DiskNumber);
 
@@ -1620,6 +1627,10 @@ CreatePartitionList(VOID)
             AddDiskToList(FileHandle, DiskNumber);
 
             NtClose(FileHandle);
+        }
+        else
+        {
+            DPRINT1("Opening %S failed, status=%lx\n", Buffer, Status);
         }
     }
 
