@@ -357,6 +357,7 @@ static ICommandText MockCommand;
 static ICommandProperties MockCommandProperties;
 static BOOL EnableCommandProvider;
 static ULONG CreateCommandCalls;
+static LONG ProviderCommandRefs;
 static IGetDataSource MockGetSource;
 static IPersist MockPersist;
 
@@ -482,17 +483,18 @@ static HRESULT WINAPI command_qi(ICommandText *iface, REFIID iid, void **out)
         *out = &MockCommand;
     else if (IsEqualIID(iid, &IID_ICommandProperties)) *out = &MockCommandProperties;
     else return E_NOINTERFACE;
+    InterlockedIncrement(&ProviderCommandRefs);
     return S_OK;
 }
 
 static ULONG WINAPI command_addref(ICommandText *iface)
 {
-    return 2;
+    return InterlockedIncrement(&ProviderCommandRefs);
 }
 
 static ULONG WINAPI command_release(ICommandText *iface)
 {
-    return 1;
+    return InterlockedDecrement(&ProviderCommandRefs);
 }
 
 static HRESULT WINAPI command_props_qi(ICommandProperties *iface, REFIID iid, void **out)
@@ -627,6 +629,7 @@ CheckCommandProvider(IDispatch *Connection)
     EnableCommandProvider = TRUE;
     CheckCommandConnection(Command, DISPATCH_PROPERTYPUTREF, Connection, NULL, S_OK);
     CheckCommandConnection(Command, DISPATCH_PROPERTYGET, NULL, Connection, S_OK);
+    ok(ProviderCommandRefs > 0, "Bound provider command was released\n");
     CheckCommandConnection(Command, DISPATCH_PROPERTYPUT, Connection, NULL, S_OK);
     CheckCommandConnection(Command, DISPATCH_PROPERTYGET, NULL, Connection, S_OK);
     ok(CreateCommandCalls == 2, "Supported provider created %lu commands\n", CreateCommandCalls);
@@ -643,6 +646,7 @@ CheckCommandProvider(IDispatch *Connection)
     EnableCommandProvider = FALSE;
     CheckCommandConnection(Command, DISPATCH_PROPERTYPUTREF, Connection, NULL, ADO_E_FEATURE_NOT_AVAILABLE);
     CheckCommandConnection(Command, DISPATCH_PROPERTYGET, NULL, NULL, S_OK);
+    ok(!ProviderCommandRefs, "Failed reassignment left %ld provider references\n", ProviderCommandRefs);
 
     EnableCommandProvider = TRUE;
     CheckCommandConnection(Command, DISPATCH_PROPERTYPUT, Connection, NULL, S_OK);
@@ -650,8 +654,11 @@ CheckCommandProvider(IDispatch *Connection)
     ok(CreateCommandCalls == 3, "Supported provider created %lu commands after reassignment\n", CreateCommandCalls);
     CheckCommandConnection(Command, DISPATCH_PROPERTYPUTREF, NULL, NULL, S_OK);
     CheckCommandConnection(Command, DISPATCH_PROPERTYGET, NULL, NULL, S_OK);
+    ok(!ProviderCommandRefs, "Clearing the connection left %ld provider references\n", ProviderCommandRefs);
 
+    CheckCommandConnection(Command, DISPATCH_PROPERTYPUTREF, Connection, NULL, S_OK);
     IDispatch_Release(Command);
+    ok(!ProviderCommandRefs, "Releasing the command left %ld provider references\n", ProviderCommandRefs);
     EnableCommandProvider = FALSE;
 }
 

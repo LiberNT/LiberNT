@@ -52,6 +52,7 @@ struct command
     BSTR             dialect;
     BSTR             name;
     IUnknown        *stream;
+    ICommand        *provider_command;
 #endif
     _Connection     *connection;
 
@@ -306,6 +307,19 @@ static ULONG WINAPI command_AddRef( _Command *iface )
     return InterlockedIncrement( &command->ref );
 }
 
+#ifdef __LIBERNT__
+static void command_bind_provider( struct command *command, _Connection *connection, ICommand *provider )
+{
+    _Connection *previous_connection = command->connection;
+    ICommand *previous_provider = command->provider_command;
+
+    command->connection = connection;
+    command->provider_command = provider;
+    if (previous_provider) ICommand_Release(previous_provider);
+    if (previous_connection) _Connection_Release(previous_connection);
+}
+#endif
+
 static ULONG WINAPI command_Release( _Command *iface )
 {
     struct command *command = impl_from_Command( iface );
@@ -323,13 +337,14 @@ static ULONG WINAPI command_Release( _Command *iface )
             free(para);
         }
 
-        if (command->connection) _Connection_Release(command->connection);
 #ifdef __LIBERNT__
+        command_bind_provider(command, NULL, NULL);
         SysFreeString(command->dialect);
         SysFreeString(command->name);
         if (command->stream) IUnknown_Release(command->stream);
         SysFreeString(command->text);
 #else
+        if (command->connection) _Connection_Release(command->connection);
         free( command->text );
 #endif
         free( command );
@@ -409,7 +424,7 @@ static HRESULT WINAPI command_get_ActiveConnection( _Command *iface, _Connection
 }
 
 #ifdef __LIBERNT__
-static HRESULT command_check_provider( _Connection *connection )
+static HRESULT command_create_provider( _Connection *connection, ICommand **provider )
 {
     ADOConnectionConstruction15 *construct;
     IDBCreateCommand *factory;
@@ -430,8 +445,13 @@ static HRESULT command_check_provider( _Connection *connection )
 
     hr = IDBCreateCommand_CreateCommand( factory, NULL, &IID_ICommand, &provider_command );
     IDBCreateCommand_Release( factory );
-    if (provider_command) IUnknown_Release( provider_command );
-    else if (SUCCEEDED(hr)) return E_UNEXPECTED;
+    if (FAILED(hr))
+    {
+        if (provider_command) IUnknown_Release(provider_command);
+        return hr;
+    }
+    if (!provider_command) return E_UNEXPECTED;
+    *provider = (ICommand *)provider_command;
     return hr;
 }
 #endif
@@ -440,7 +460,7 @@ static HRESULT WINAPI command_putref_ActiveConnection( _Command *iface, _Connect
 {
     struct command *command = impl_from_Command( iface );
 #ifdef __LIBERNT__
-    _Connection *previous;
+    ICommand *provider = NULL;
     HRESULT hr = S_OK;
 #endif
 
@@ -454,13 +474,11 @@ static HRESULT WINAPI command_putref_ActiveConnection( _Command *iface, _Connect
         hr = _Connection_get_State(connection, &state);
         if (FAILED(hr)) return hr;
         if (!(state & adStateOpen)) return MAKE_ADO_HRESULT(adErrInvalidConnection);
-        hr = command_check_provider( connection );
+        hr = command_create_provider( connection, &provider );
         if (FAILED(hr)) connection = NULL;
         else _Connection_AddRef(connection);
     }
-    previous = command->connection;
-    command->connection = connection;
-    if (previous) _Connection_Release(previous);
+    command_bind_provider(command, connection, provider);
     return hr;
 #else
     if (command->connection) _Connection_Release(command->connection);
@@ -1287,6 +1305,7 @@ HRESULT Command_create( void **obj )
     command->dialect = NULL;
     command->name = NULL;
     command->stream = NULL;
+    command->provider_command = NULL;
 #endif
     command->connection = NULL;
     list_init(&command->parameters);
