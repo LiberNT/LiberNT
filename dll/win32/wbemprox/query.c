@@ -1114,7 +1114,12 @@ static BSTR build_relpath( const struct view *view, UINT table_index, UINT resul
     if (view->proplist) return NULL;
 
     if (!(class = SysAllocString( view->table[table_index]->name ))) return NULL;
-    if (!view->result_count || !(num_keys = count_key_columns( table ))) return class;
+    if (!view->result_count) return class;
+    if (!(num_keys = count_key_columns( table )))
+    {
+        SysFreeString( class );
+        return WmiKeylessPath( table->name );
+    }
     if (!(proplist = build_proplist( table, view->result[result_index], num_keys, &len ))) goto done;
 
     len += lstrlenW( L"%s.%s" ) + SysStringLen( class );

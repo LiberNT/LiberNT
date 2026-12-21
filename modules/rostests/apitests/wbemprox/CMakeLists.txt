@@ -8,6 +8,7 @@ list(APPEND SOURCE
     InstanceEvent.c
     Marshal.c
     MarshalObject.c
+    ObjectPath.c
     PhysicalMemory.c
     PnPEntity.c
     ProcessCommandLine.c
