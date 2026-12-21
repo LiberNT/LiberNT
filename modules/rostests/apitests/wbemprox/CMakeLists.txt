@@ -15,6 +15,7 @@ list(APPEND SOURCE
     ProcessCommandLine.c
     ProcessMethod.c
     Projection.c
+    RegistryMethod.c
     repository.c
     SerialPort.c
     StatusText.c

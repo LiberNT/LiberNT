@@ -24,6 +24,7 @@ extern void func_ProcessCommandLine(void);
 extern void func_ProcessMethod(void);
 extern void func_ProcessorStatus(void);
 extern void func_Projection(void);
+extern void func_RegistryMethod(void);
 extern void func_Repository(void);
 extern void func_SerialPort(void);
 extern void func_StatusText(void);
@@ -47,6 +48,7 @@ const struct test winetest_testlist[] =
     { "ProcessMethod", func_ProcessMethod },
     { "ProcessorStatus", func_ProcessorStatus },
     { "Projection", func_Projection },
+    { "RegistryMethod", func_RegistryMethod },
     { "Repository", func_Repository },
     { "SerialPort", func_SerialPort },
     { "StatusText", func_StatusText },
