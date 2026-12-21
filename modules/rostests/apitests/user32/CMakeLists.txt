@@ -40,6 +40,7 @@ list(APPEND SOURCE
     FrameMetrics.c
     ComboBox.c
     ControlColorOtherThread.c
+    CopyDataHook.c
     CopyImage.c
     CopyImage_Icon.c
     CursorDisplayChange.c

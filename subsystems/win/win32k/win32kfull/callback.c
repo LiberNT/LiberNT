@@ -317,7 +317,7 @@ W32kPack(
                 CopyData->lpData = (PVOID)W32K_INLINE_POINTER;
                 return;
             }
-            /* FIXME: only W32kCallWindowProc places data above W32K_INLINE_COPYDATA bytes; hooks get none */
+            /* Data above W32K_INLINE_COPYDATA bytes is placed in the receiving process by the caller */
             CopyData->lpData = NULL;
             return;
         case CB_GETLBTEXT:

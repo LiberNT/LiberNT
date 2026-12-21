@@ -37,6 +37,7 @@ extern void func_CompositorWindows(void);
 extern void func_ConsoleControl(void);
 extern void func_ComboBox(void);
 extern void func_ControlColorOtherThread(void);
+extern void func_CopyDataHook(void);
 extern void func_CopyImage(void);
 extern void func_CopyImage_Icon(void);
 extern void func_CursorDisplayChange(void);
@@ -346,6 +347,7 @@ const struct test winetest_testlist[] =
     { "ConsoleControl", func_ConsoleControl },
     { "ComboBox", func_ComboBox },
     { "ControlColorOtherThread", func_ControlColorOtherThread },
+    { "CopyDataHook", func_CopyDataHook },
     { "CopyImage", func_CopyImage },
     { "CopyImage_Icon", func_CopyImage_Icon },
     { "CursorDisplayChange", func_CursorDisplayChange },
