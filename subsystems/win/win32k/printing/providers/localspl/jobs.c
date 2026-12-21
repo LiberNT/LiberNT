@@ -7,6 +7,20 @@
 
 #include "precomp.h"
 
+static PLOCAL_JOB
+AllocateJobWithEvent(void)
+{
+    PLOCAL_JOB pJob = DllAllocSplMem(sizeof(LOCAL_JOB));
+    if (!pJob) return NULL;
+    pJob->hStateChange = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!pJob->hStateChange)
+    {
+        DllFreeSplMem(pJob);
+        return NULL;
+    }
+    return pJob;
+}
+
 // Global Variables
 SKIPLIST GlobalJobList;
 
@@ -270,7 +284,7 @@ CreateJob(PLOCAL_PRINTER_HANDLE pPrinterHandle)
     TRACE("CreateJob(%p)\n", pPrinterHandle);
 
     // Create a new job.
-    pJob = DllAllocSplMem(sizeof(LOCAL_JOB));
+    pJob = AllocateJobWithEvent();
     if (!pJob)
     {
         dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
@@ -362,7 +376,10 @@ CreateJob(PLOCAL_PRINTER_HANDLE pPrinterHandle)
 
 Cleanup:
     if (pJob)
+    {
+        if (pJob->hStateChange) CloseHandle(pJob->hStateChange);
         DllFreeSplMem(pJob);
+    }
 
     if (pwszMachineName)
         RpcStringFreeW(&pwszMachineName);
@@ -1039,6 +1056,7 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
             LONG lPreviousStatus;
 
             lPreviousStatus = InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_DELETING);
+            SetEvent(pJob->hStateChange);
             if (!(lPreviousStatus & JOB_STATUS_DELETING))
                 NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, NOTIFY_JOB_STATUS);
 
@@ -1054,7 +1072,10 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
             if (Command == JOB_CONTROL_PAUSE)
                 lPreviousStatus = InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PAUSED);
             else
+            {
                 lPreviousStatus = InterlockedAnd((PLONG)&pJob->dwStatus, ~JOB_STATUS_PAUSED);
+                SetEvent(pJob->hStateChange);
+            }
 
             if ((Command == JOB_CONTROL_PAUSE && !(lPreviousStatus & JOB_STATUS_PAUSED)) ||
                 (Command == JOB_CONTROL_RESUME && (lPreviousStatus & JOB_STATUS_PAUSED)))
@@ -1322,7 +1343,7 @@ ReadJobShadowFile(PCWSTR pwszFilePath)
     }
 
     // Create a new job structure and copy over the relevant fields.
-    pJob = DllAllocSplMem(sizeof(LOCAL_JOB));
+    pJob = AllocateJobWithEvent();
     if (!pJob)
     {
         ERR("DllAllocSplMem failed for file \"%S\"!\n", pwszFilePath);
@@ -1571,6 +1592,8 @@ FreeJob(PLOCAL_JOB pJob)
 
     if (pJob->pwszStatus)
         DllFreeSplStr(pJob->pwszStatus);
+
+    CloseHandle(pJob->hStateChange);
 
     // Finally free the job structure itself.
     DllFreeSplMem(pJob);

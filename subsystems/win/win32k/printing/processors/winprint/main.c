@@ -55,6 +55,8 @@ ClosePrintProcessor(HANDLE hPrintProcessor)
     if (pHandle->pwszPrinterPort)
         DllFreeSplStr(pHandle->pwszPrinterPort);
 
+    CloseHandle(pHandle->hStateChange);
+
     // Finally free the WINSPOOL_HANDLE structure itself.
     DllFreeSplMem(pHandle);
     dwErrorCode = ERROR_SUCCESS;
@@ -80,6 +82,7 @@ ControlPrintProcessor(HANDLE hPrintProcessor, DWORD Command)
     if (Command == JOB_CONTROL_CANCEL || Command == JOB_CONTROL_DELETE)
     {
         InterlockedExchange(&pHandle->lCancelled, 1);
+        SetEvent(pHandle->hStateChange);
         return TRUE;
     }
 
@@ -92,6 +95,7 @@ ControlPrintProcessor(HANDLE hPrintProcessor, DWORD Command)
     if (Command == JOB_CONTROL_RESUME)
     {
         InterlockedExchange(&pHandle->lPaused, 0);
+        SetEvent(pHandle->hStateChange);
         return TRUE;
     }
 
@@ -229,6 +233,21 @@ OpenPrintProcessor(PWSTR pPrinterName, PPRINTPROCESSOROPENDATA pPrintProcessorOp
     // Create a new WINPRINT_HANDLE structure and fill the relevant fields.
     pHandle = DllAllocSplMem(sizeof(WINPRINT_HANDLE));
 
+    if (!pHandle)
+    {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+
+    pHandle->hStateChange = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!pHandle->hStateChange)
+    {
+        dwErrorCode = GetLastError();
+        DllFreeSplMem(pHandle);
+        SetLastError(dwErrorCode);
+        return NULL;
+    }
+
     // Check what datatype was given.
     if (_wcsicmp(pPrintProcessorOpenData->pDatatype, L"RAW") == 0)
     {
@@ -254,7 +273,10 @@ OpenPrintProcessor(PWSTR pPrinterName, PPRINTPROCESSOROPENDATA pPrintProcessorOp
 
 Cleanup:
     if (pHandle)
+    {
+        if (pHandle->hStateChange) CloseHandle(pHandle->hStateChange);
         DllFreeSplMem(pHandle);
+    }
 
     SetLastError(dwErrorCode);
     return hReturnValue;

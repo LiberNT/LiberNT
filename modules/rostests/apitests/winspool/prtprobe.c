@@ -75,12 +75,20 @@ static BOOL
 prtp_WatchJob(HANDLE hPrinter, DWORD dwJobId, DWORD dwTimeoutMs, char* pszChain, size_t cbChain, DWORD* pdwLastStatus, long* plElapsedMs)
 {
     DWORD dwStart = GetTickCount();
+    HANDLE hChange = FindFirstPrinterChangeNotification(hPrinter, PRINTER_CHANGE_JOB, 0, NULL);
+    BOOL Result = FALSE;
     DWORD dwLastReported = 0xFFFFFFFF;
     char* pszEnd = pszChain;
     size_t cbLeft = cbChain;
 
     pszChain[0] = 0;
     *pdwLastStatus = 0;
+
+    if (hChange == INVALID_HANDLE_VALUE)
+    {
+        *plElapsedMs = -1;
+        return FALSE;
+    }
 
     for (;;)
     {
@@ -115,20 +123,29 @@ prtp_WatchJob(HANDLE hPrinter, DWORD dwJobId, DWORD dwTimeoutMs, char* pszChain,
             if (Error != ERROR_INVALID_PARAMETER && Error != ERROR_FILE_NOT_FOUND)
             {
                 *plElapsedMs = -1;
-                return FALSE;
+                break;
             }
             *plElapsedMs = (long)(GetTickCount() - dwStart);
-            return TRUE;
+            Result = TRUE;
+            break;
         }
 
-        if ((long)(GetTickCount() - dwStart) > (long)dwTimeoutMs)
+        DWORD dwElapsed = GetTickCount() - dwStart;
+        if (dwElapsed >= dwTimeoutMs)
         {
             *plElapsedMs = -1;
-            return FALSE;
+            break;
         }
 
-        Sleep(PRTP_POLL_MS);
+        if (WaitForSingleObject(hChange, dwTimeoutMs - dwElapsed) != WAIT_OBJECT_0 ||
+            !FindNextPrinterChangeNotification(hChange, NULL, NULL, NULL))
+        {
+            *plElapsedMs = -1;
+            break;
+        }
     }
+    FindClosePrinterChangeNotification(hChange);
+    return Result;
 }
 
 static long long

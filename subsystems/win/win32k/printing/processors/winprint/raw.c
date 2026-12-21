@@ -78,7 +78,7 @@ PrintRawJob(PWINPRINT_HANDLE pHandle, PWSTR pwszPrinterAndJob)
     while (ReadPrinter(hPrintJob, pBuffer, cbReadBuffer, &cbRead) && cbRead)
     {
         while (pHandle->lPaused && !pHandle->lCancelled)
-            Sleep(100);
+            WaitForSingleObject(pHandle->hStateChange, INFINITE);
         if (pHandle->lCancelled)
             break;
 

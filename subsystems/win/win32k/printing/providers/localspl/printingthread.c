@@ -100,7 +100,7 @@ PrintingThreadProc(PLOCAL_JOB pJob)
 
     while ((InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) &
             (JOB_STATUS_PAUSED | JOB_STATUS_DELETING)) == JOB_STATUS_PAUSED)
-        Sleep(100);
+        WaitForSingleObject(pJob->hStateChange, INFINITE);
 
     if (InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) & JOB_STATUS_DELETING)
         return CancelBeforePrinting(pJob, hPrintProcessor, pwszPrinterPort, OpenData.JobId);
