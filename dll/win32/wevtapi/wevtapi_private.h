@@ -88,3 +88,7 @@ RenderEventWithNames(
     _In_ const EVENTLOGRECORD *Record,
     _In_opt_ PWSTR Message,
     _Outptr_ PWSTR *Text);
+
+DWORD
+CheckPublisherFile(
+    _In_opt_ PCWSTR Path);
