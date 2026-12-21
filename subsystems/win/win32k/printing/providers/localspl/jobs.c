@@ -365,7 +365,6 @@ _CheckJobAccess(PLOCAL_JOB pJob, ACCESS_MASK DesiredAccess)
     return bReturnValue;
 }
 
-
 /**
  * @name _EqualStrings
  *
@@ -962,7 +961,6 @@ Cleanup:
     SetLastError(dwErrorCode);
     return (dwErrorCode == ERROR_SUCCESS);
 }
-
 
 static void
 _LocalGetJobLevel1(PLOCAL_JOB pJob, PJOB_INFO_1W* ppJobInfo, PBYTE* ppJobInfoEnd, PDWORD pcbNeeded)

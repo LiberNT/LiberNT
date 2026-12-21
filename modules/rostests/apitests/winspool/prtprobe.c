@@ -24,8 +24,6 @@
 #include "prtfixture.h"
 #include "rawpdf.h"
 
-/* NUMCOPIES (GetDeviceCaps index 18 per the Windows SDK) is missing from
- * LiberNT's wingdi.h; recorded as a defect in the P0 evidence. */
 #ifndef NUMCOPIES
 #define NUMCOPIES 18
 #endif
@@ -66,8 +64,6 @@ prtp_mark(const char* pszName)
     fflush(stdout);
 }
 
-/* ------------------------------------------------------------------ helpers */
-
 static BOOL
 prtp_GetDefaultPrinterName(PWSTR pwszName, DWORD* pcch)
 {
@@ -75,10 +71,6 @@ prtp_GetDefaultPrinterName(PWSTR pwszName, DWORD* pcch)
     return GetDefaultPrinterW(pwszName, pcch);
 }
 
-/* Poll the queue until the job vanishes (spooler deletes completed jobs in the
- * default configuration) or the timeout expires. Records every status change
- * as a dot-separated hex chain in pszChain. Returns the last status seen and
- * whether the job vanished. */
 static BOOL
 prtp_WatchJob(HANDLE hPrinter, DWORD dwJobId, DWORD dwTimeoutMs, char* pszChain, size_t cbChain, DWORD* pdwLastStatus, long* plElapsedMs)
 {
@@ -119,13 +111,19 @@ prtp_WatchJob(HANDLE hPrinter, DWORD dwJobId, DWORD dwTimeoutMs, char* pszChain,
 
         if (!bThere)
         {
+            DWORD Error = GetLastError();
+            if (Error != ERROR_INVALID_PARAMETER && Error != ERROR_FILE_NOT_FOUND)
+            {
+                *plElapsedMs = -1;
+                return FALSE;
+            }
             *plElapsedMs = (long)(GetTickCount() - dwStart);
-            return TRUE;    /* vanished: spooler considers it finished */
+            return TRUE;
         }
 
         if ((long)(GetTickCount() - dwStart) > (long)dwTimeoutMs)
         {
-            *plElapsedMs = (long)(GetTickCount() - dwStart);
+            *plElapsedMs = -1;
             return FALSE;
         }
 
@@ -143,7 +141,6 @@ prtp_FileSize(PCWSTR pwszPath)
     return ((long long)data.nFileSizeHigh << 32) | data.nFileSizeLow;
 }
 
-/* Read up to cbBuf bytes at the start and end of the file for the metadata record */
 static void
 prtp_FileDigestLite(PCWSTR pwszPath, const char* pszKeyPrefix)
 {
@@ -189,15 +186,12 @@ prtp_FileDigestLite(PCWSTR pwszPath, const char* pszKeyPrefix)
     CloseHandle(hFile);
 }
 
-/* -------------------------------------------------------------- enumeration */
-
 static void
 prtp_EnumPrinterDetailed(PCWSTR pwszPrinter)
 {
     HANDLE hPrinter = NULL;
     DWORD cbNeeded = 0;
     DWORD i;
-    char szKey[96];
 
     prtp_mark("printer-detail-begin");
     prtp_wline("detail.printer", pwszPrinter);
@@ -210,7 +204,6 @@ prtp_EnumPrinterDetailed(PCWSTR pwszPrinter)
     }
     prtp_line("detail.openprinter", "ok");
 
-    /* Level 2: the full configuration line */
     GetPrinterW(hPrinter, 2, NULL, 0, &cbNeeded);
     if (cbNeeded)
     {
@@ -259,7 +252,6 @@ prtp_EnumPrinterDetailed(PCWSTR pwszPrinter)
             HeapFree(GetProcessHeap(), 0, pb);
     }
 
-    /* Driver info level 2: which binary is registered */
     cbNeeded = 0;
     GetPrinterDriverW(hPrinter, NULL, 2, NULL, 0, &cbNeeded);
     if (cbNeeded)
@@ -289,7 +281,6 @@ prtp_EnumPrinterDetailed(PCWSTR pwszPrinter)
     ClosePrinter(hPrinter);
     prtp_mark("printer-detail-end");
     (void)i;
-    (void)szKey;
 }
 
 static int
@@ -303,7 +294,6 @@ cmd_enum(void)
 
     prtp_mark("enum-begin");
 
-    /* Spooler service state: the first boundary of the printing pipeline */
     {
         SC_HANDLE hScm;
         SC_HANDLE hSvc;
@@ -354,7 +344,6 @@ cmd_enum(void)
         }
     }
 
-    /* Default printer */
     cchDefault = _countof(wszDefault);
     SetLastError(0);
     if (GetDefaultPrinterW(wszDefault, &cchDefault))
@@ -362,7 +351,6 @@ cmd_enum(void)
     else
         prtp_line("enum.defaultprinter", "fail gle=%lu", GetLastError());
 
-    /* Queue enumeration at several levels, local + name-null */
     for (iLevel = 0; iLevel < _countof(adwLevels); iLevel++)
     {
         DWORD dwLevel = adwLevels[iLevel];
@@ -430,7 +418,6 @@ cmd_enum(void)
         HeapFree(GetProcessHeap(), 0, pb);
     }
 
-    /* Same enumeration with PRINTER_ENUM_LOCAL|PRINTER_ENUM_CONNECTIONS combined */
     cbNeeded = 0;
     cReturned = 0;
     EnumPrintersW(PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS, NULL, 2, NULL, 0, &cbNeeded, &cReturned);
@@ -449,7 +436,6 @@ cmd_enum(void)
         }
     }
 
-    /* Ports, processors, datatypes */
     cbNeeded = 0;
     cReturned = 0;
     EnumPortsW(NULL, 1, NULL, 0, &cbNeeded, &cReturned);
@@ -537,7 +523,6 @@ cmd_enum(void)
             HeapFree(GetProcessHeap(), 0, pb);
     }
 
-    /* Detailed dump of the default queue */
     cchDefault = _countof(wszDefault);
     if (GetDefaultPrinterW(wszDefault, &cchDefault))
         prtp_EnumPrinterDetailed(wszDefault);
@@ -547,10 +532,20 @@ cmd_enum(void)
     return 0;
 }
 
-/* ------------------------------------------------------------- GDI printing */
+static int
+prtp_CloseGdi(HANDLE hPrinter, HDC hdc, int rc)
+{
+    if (hPrinter)
+        ClosePrinter(hPrinter);
+    if (hdc)
+    {
+        if (!DeleteDC(hdc))
+            prtp_line("gdi.deletedc", "fail gle=%lu", GetLastError());
+    }
+    prtp_mark("gdi-end");
+    return rc;
+}
 
-/* Print the two-page fixture through a GDI device context.
- * Records every step's return code and watches the job to completion. */
 static int
 cmd_gdi(PCWSTR pwszPrinter, PCWSTR pwszOutFile, WORD wPaper, SHORT sOrient, PCWSTR pwszTag)
 {
@@ -585,12 +580,11 @@ cmd_gdi(PCWSTR pwszPrinter, PCWSTR pwszOutFile, WORD wPaper, SHORT sOrient, PCWS
         pdm = &dm;
     }
 
-    /* Device capability record before printing */
     SetLastError(0);
     hdc = CreateDCW(NULL, pwszPrinter, NULL, pdm);
     prtp_line("gdi.createdc", "%s gle=%lu", hdc ? "ok" : "fail", GetLastError());
     if (!hdc)
-        goto Cleanup;
+        return prtp_CloseGdi(hPrinter, hdc, rc);
 
     iDevCaps[0] = GetDeviceCaps(hdc, HORZRES);
     iDevCaps[1] = GetDeviceCaps(hdc, VERTRES);
@@ -631,7 +625,7 @@ cmd_gdi(PCWSTR pwszPrinter, PCWSTR pwszOutFile, WORD wPaper, SHORT sOrient, PCWS
     iJob = StartDocW(hdc, &di);
     prtp_line("gdi.startdoc", "%d gle=%lu", iJob, GetLastError());
     if (iJob <= 0)
-        goto Cleanup;
+        return prtp_CloseGdi(hPrinter, hdc, rc);
     prtp_line("gdi.jobid", "%d", iJob);
 
     SetLastError(0);
@@ -645,7 +639,6 @@ cmd_gdi(PCWSTR pwszPrinter, PCWSTR pwszOutFile, WORD wPaper, SHORT sOrient, PCWS
 
     prtp_line("gdi.enddoc", "%d gle=%lu", EndDoc(hdc), GetLastError());
 
-    /* Watch the job through the spooler */
     if (OpenPrinterW((LPWSTR)pwszPrinter, &hPrinter, NULL))
     {
         szChain[0] = 0;
@@ -658,7 +651,6 @@ cmd_gdi(PCWSTR pwszPrinter, PCWSTR pwszOutFile, WORD wPaper, SHORT sOrient, PCWS
     else
         prtp_line("gdi.jobwatch", "openprinter-fail gle=%lu", GetLastError());
 
-    /* Artifact record */
     llSize = prtp_FileSize(pwszOutFile);
     prtp_line("gdi.outfile.size", "%lld", llSize);
     if (llSize > 0)
@@ -666,20 +658,19 @@ cmd_gdi(PCWSTR pwszPrinter, PCWSTR pwszOutFile, WORD wPaper, SHORT sOrient, PCWS
 
     rc = 0;
 
-Cleanup:
-    if (hPrinter)
-        ClosePrinter(hPrinter);
-    if (hdc)
-    {
-        if (!DeleteDC(hdc))
-            prtp_line("gdi.deletedc", "fail gle=%lu", GetLastError());
-    }
-    prtp_mark("gdi-end");
-    (void)szKey;
-    return rc;
+    return prtp_CloseGdi(hPrinter, hdc, rc);
 }
 
-/* ---------------------------------------------------------- RAW passthrough */
+static int
+prtp_CloseRaw(HANDLE hPrinter, PBYTE pbPdf, int rc)
+{
+    if (hPrinter)
+        ClosePrinter(hPrinter);
+    if (pbPdf)
+        HeapFree(GetProcessHeap(), 0, pbPdf);
+    prtp_mark("raw-end");
+    return rc;
+}
 
 static int
 cmd_raw(PCWSTR pwszPrinter, PCWSTR pwszOutFile, PCWSTR pwszRefFile)
@@ -709,9 +700,8 @@ cmd_raw(PCWSTR pwszPrinter, PCWSTR pwszOutFile, PCWSTR pwszRefFile)
     cbPdf = RawPdf_Build(&pbPdf);
     prtp_line("raw.refpdf.size", "%lu", cbPdf);
     if (!cbPdf)
-        goto Cleanup;
+        return prtp_CloseRaw(hPrinter, pbPdf, rc);
 
-    /* Save the reference bytes for the host-side byte comparison */
     hRef = CreateFileW(pwszRefFile, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     if (hRef != INVALID_HANDLE_VALUE)
     {
@@ -724,7 +714,7 @@ cmd_raw(PCWSTR pwszPrinter, PCWSTR pwszOutFile, PCWSTR pwszRefFile)
     if (!OpenPrinterW((LPWSTR)pwszPrinter, &hPrinter, NULL))
     {
         prtp_line("raw.openprinter", "fail gle=%lu", GetLastError());
-        goto Cleanup;
+        return prtp_CloseRaw(hPrinter, pbPdf, rc);
     }
     prtp_line("raw.openprinter", "ok");
 
@@ -736,10 +726,8 @@ cmd_raw(PCWSTR pwszPrinter, PCWSTR pwszOutFile, PCWSTR pwszRefFile)
     dwJobId = StartDocPrinterW(hPrinter, 1, (LPBYTE)&di1);
     prtp_line("raw.startdocprinter", "%lu gle=%lu", dwJobId, GetLastError());
     if (!dwJobId)
-        goto Cleanup;
+        return prtp_CloseRaw(hPrinter, pbPdf, rc);
 
-    /* Write the PDF in odd-sized chunks, so a partial-write or reassembly bug
-     * is visible in the output bytes */
     cbOff = 0;
     uChunk = 0;
     while (cbOff < cbPdf)
@@ -784,20 +772,9 @@ cmd_raw(PCWSTR pwszPrinter, PCWSTR pwszOutFile, PCWSTR pwszRefFile)
     if (!bWriteFail && llSize == (long long)cbPdf)
         rc = 0;
 
-Cleanup:
-    if (hPrinter)
-        ClosePrinter(hPrinter);
-    if (pbPdf)
-        HeapFree(GetProcessHeap(), 0, pbPdf);
-    prtp_mark("raw-end");
-    return rc;
+    return prtp_CloseRaw(hPrinter, pbPdf, rc);
 }
 
-/* ------------------------------------------------------------- cancellation */
-
-/* Probe 1: abort while still spooling (before EndDocPrinter).
- * Probe 2: pause the queue, submit the job, cancel it with SetJob, resume.
- * Both record the exact API results and the artifact outcome. */
 static int
 cmd_cancel(PCWSTR pwszPrinter, PCWSTR pwszOutDir)
 {
@@ -819,7 +796,6 @@ cmd_cancel(PCWSTR pwszPrinter, PCWSTR pwszOutDir)
         return 1;
     }
 
-    /* --- probe 1: AbortPrinter mid-spool --- */
     StringCchPrintfW(wszPath, _countof(wszPath), L"%s\\cancel-abort.pdf", pwszOutDir);
     DeleteFileW(wszPath);
 
@@ -846,18 +822,22 @@ cmd_cancel(PCWSTR pwszPrinter, PCWSTR pwszOutDir)
         SetLastError(0);
         prtp_line("cancel.abort.abortprinter", "%d gle=%lu", AbortPrinter(hPrinter), GetLastError());
 
-        /* EndDocPrinter must now fail: the document no longer exists */
         SetLastError(0);
         prtp_line("cancel.abort.enddoc-after-abort", "%d gle=%lu", EndDocPrinter(hPrinter), GetLastError());
 
-        Sleep(2000);
+        {
+            DWORD Status;
+            long Elapsed;
+            char Chain[128];
+            BOOL Gone = prtp_WatchJob(hPrinter, dwJobId, PRTP_WAIT_MS, Chain, sizeof(Chain), &Status, &Elapsed);
+            prtp_line("cancel.abort.vanished", "%d", Gone);
+        }
         llSize = prtp_FileSize(wszPath);
         prtp_line("cancel.abort.outfile.size", "%lld", llSize);
         if (llSize > 0)
             prtp_FileDigestLite(wszPath, "cancel.abort.outfile");
     }
 
-    /* --- probe 2: pause, submit, cancel, resume --- */
     SetLastError(0);
     bPauseOk = SetPrinterW(hPrinter, 0, NULL, PRINTER_CONTROL_PAUSE);
     prtp_line("cancel.pause.setprinter", "%d gle=%lu", (int)bPauseOk, GetLastError());
@@ -888,13 +868,10 @@ cmd_cancel(PCWSTR pwszPrinter, PCWSTR pwszOutDir)
         }
         prtp_line("cancel.setjob.enddoc", "%d gle=%lu", EndDocPrinter(hPrinter), GetLastError());
 
-        /* The job is spooled but cannot print while paused (if pause worked).
-         * Cancel it now. */
         SetLastError(0);
         prtp_line("cancel.setjob.canceljob", "%d gle=%lu",
                   SetJobW(hPrinter, dwJobId, 0, NULL, JOB_CONTROL_CANCEL), GetLastError());
 
-        /* Resume; the cancelled job must never reach the port */
         if (bPauseOk)
         {
             BOOL Resumed = SetPrinterW(hPrinter, 0, NULL, PRINTER_CONTROL_RESUME);
@@ -922,18 +899,13 @@ cmd_cancel(PCWSTR pwszPrinter, PCWSTR pwszOutDir)
     return 0;
 }
 
-/* --------------------------------------------------------------- refusals */
-
-/* Submit tiny RAW jobs to output paths that must be refused, recording how the
- * failure surfaces: at StartDocPrinter, at WritePrinter/EndDocPrinter, or
- * asynchronously in the job status. */
 static int
 cmd_refuse(PCWSTR pwszPrinter, BOOL bIncludeNoOutput)
 {
     static const struct
     {
         PCWSTR pwszName;
-        PCWSTR pwszPath;    /* NULL means no output file at all */
+        PCWSTR pwszPath;
     } Cases[] =
     {
         { L"dir-as-file", L"SEP_DIR" },
@@ -976,7 +948,7 @@ cmd_refuse(PCWSTR pwszPrinter, BOOL bIncludeNoOutput)
         else if (wcsncmp(Cases[i].pwszPath, L"SEP_DIR", 7) == 0)
         {
             if (wcscmp(Cases[i].pwszPath, L"SEP_DIR") == 0)
-                lstrcpyW(wszPath, wszTemp);     /* the directory itself as output path */
+                lstrcpyW(wszPath, wszTemp);
             else
                 StringCchPrintfW(wszPath, _countof(wszPath), L"%s%s", wszTemp, Cases[i].pwszPath + 8);
             pwszOut = wszPath;
@@ -1003,8 +975,6 @@ cmd_refuse(PCWSTR pwszPrinter, BOOL bIncludeNoOutput)
         SetLastError(0);
         prtp_line(szKey, "%d gle=%lu", EndDocPrinter(hPrinter), GetLastError());
 
-        /* The write to the port happens asynchronously in the printing thread;
-         * watch how the job ends */
         szChain[0] = 0;
         snprintf(szKey, sizeof(szKey), "refuse.%ls.jobwatch", Cases[i].pwszName);
         prtp_line(szKey, "vanished=%d elapsedms=%ld laststatus=0x%lx",
@@ -1018,8 +988,6 @@ cmd_refuse(PCWSTR pwszPrinter, BOOL bIncludeNoOutput)
     prtp_mark("refuse-end");
     return 0;
 }
-
-/* ----------------------------------------------------------------- DEVMODE */
 
 static int
 cmd_devmode(PCWSTR pwszPrinter)
@@ -1036,7 +1004,6 @@ cmd_devmode(PCWSTR pwszPrinter)
         return 1;
     }
 
-    /* Default devmode size and content */
     SetLastError(0);
     lRet = DocumentPropertiesW(NULL, hPrinter, (LPWSTR)pwszPrinter, NULL, NULL, 0);
     prtp_line("devmode.sizequery", "%ld gle=%lu", lRet, GetLastError());
@@ -1073,7 +1040,6 @@ cmd_devmode(PCWSTR pwszPrinter)
             HeapFree(GetProcessHeap(), 0, pdm);
     }
 
-    /* DeviceCapabilities: paper sizes and names the driver advertises */
     {
         DWORD cPapers;
         LPWORD pwPapers;
@@ -1100,7 +1066,6 @@ cmd_devmode(PCWSTR pwszPrinter)
             }
         }
 
-        /* Paper dimensions in tenths of mm */
         {
             LPPOINT pPts;
             DWORD cSizes = DeviceCapabilitiesW(pwszPrinter, NULL, DC_PAPERSIZE, NULL, NULL);
@@ -1133,8 +1098,6 @@ cmd_devmode(PCWSTR pwszPrinter)
     prtp_mark("devmode-end");
     return 0;
 }
-
-/* -------------------------------------------------------------------- main */
 
 static void
 usage(void)

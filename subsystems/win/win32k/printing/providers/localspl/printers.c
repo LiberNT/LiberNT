@@ -89,7 +89,6 @@ static const WCHAR wszDeletedPrintersKeyPath[] =
     L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\DeletedPrinters";
 static ULONG ulNextDeletedPrinterKey;
 
-
 /**
  * @name _PrinterListCompareRoutine
  *
@@ -2307,6 +2306,30 @@ _LocalDiscardStartedDoc(PLOCAL_PRINTER_HANDLE pPrinterHandle)
     pPrinterHandle->bStartedDoc = FALSE;
 }
 
+static BOOL
+IsOutputPathValid(PCWSTR Path)
+{
+    DWORD Attributes;
+    WCHAR Parent[MAX_PATH];
+    PWSTR Slash;
+
+    if (!Path || wcslen(Path) >= ARRAYSIZE(Parent))
+        return TRUE;
+
+    wcscpy(Parent, Path);
+    Slash = wcsrchr(Parent, L'\\');
+    if (Slash && Slash != Parent)
+    {
+        *Slash = 0;
+        Attributes = GetFileAttributesW(Parent);
+        if (Attributes == INVALID_FILE_ATTRIBUTES || !(Attributes & FILE_ATTRIBUTE_DIRECTORY))
+            return FALSE;
+    }
+
+    Attributes = GetFileAttributesW(Path);
+    return Attributes == INVALID_FILE_ATTRIBUTES || !(Attributes & FILE_ATTRIBUTE_DIRECTORY);
+}
+
 DWORD WINAPI
 LocalStartDocPrinter(HANDLE hPrinter, DWORD Level, PBYTE pDocInfo)
 {
@@ -2398,40 +2421,10 @@ LocalStartDocPrinter(HANDLE hPrinter, DWORD Level, PBYTE pDocInfo)
         goto Cleanup;
     }
 
-    /* An explicit output file is validated now, not when the job reaches the
-     * port: Windows 11 refuses a job to an unwritable destination right here
-     * with ERROR_PATH_NOT_FOUND, and the caller must not be left believing in
-     * a print that can never appear. The destination is unwritable when its
-     * parent directory does not exist or when the target itself is a
-     * directory. */
-    if (pDocInfo1->pOutputFile)
+    if (!IsOutputPathValid(pDocInfo1->pOutputFile))
     {
-        DWORD dwAttr;
-        WCHAR wszParent[MAX_PATH];
-        PWSTR pwszSlash;
-
-        if (wcslen(pDocInfo1->pOutputFile) < MAX_PATH)
-        {
-            wcscpy(wszParent, pDocInfo1->pOutputFile);
-            pwszSlash = wcsrchr(wszParent, L'\\');
-            if (pwszSlash && pwszSlash != wszParent)
-            {
-                *pwszSlash = 0;
-                dwAttr = GetFileAttributesW(wszParent);
-                if (dwAttr == INVALID_FILE_ATTRIBUTES || !(dwAttr & FILE_ATTRIBUTE_DIRECTORY))
-                {
-                    dwErrorCode = ERROR_PATH_NOT_FOUND;
-                    goto Cleanup;
-                }
-            }
-
-            dwAttr = GetFileAttributesW(pDocInfo1->pOutputFile);
-            if (dwAttr != INVALID_FILE_ATTRIBUTES && (dwAttr & FILE_ATTRIBUTE_DIRECTORY))
-            {
-                dwErrorCode = ERROR_PATH_NOT_FOUND;
-                goto Cleanup;
-            }
-        }
+        SetLastError(ERROR_PATH_NOT_FOUND);
+        return 0;
     }
 
     // All requirements are met - create a new job.
