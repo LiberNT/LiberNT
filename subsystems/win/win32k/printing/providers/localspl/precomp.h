@@ -188,6 +188,7 @@ struct _LOCAL_JOB
  */
 struct _LOCAL_PRINTER_HANDLE
 {
+    ACCESS_MASK DesiredAccess;
     UINT bStartedDoc : 1;                       /** Whether StartDocPrinter has already been called. */
     UINT bJobHandle : 1;                        /** Whether this handle was opened for an existing print job. */
     HANDLE hSPLFile;                            /** Handle to an opened SPL file for Printer Job handles. */
@@ -375,6 +376,7 @@ extern SKIPLIST PrinterList;
 extern CRITICAL_SECTION PrinterListLock;
 BOOL InitializePrinterList(void);
 HANDLE WINAPI LocalAddPrinter(LPWSTR pName, DWORD Level, LPBYTE pPrinter);
+BOOL WINAPI LocalSetPrinter(HANDLE hPrinter, DWORD Level, PBYTE pPrinter, DWORD Command);
 BOOL WINAPI LocalDeletePrinter(HANDLE hPrinter);
 VOID ReferencePrinter(PLOCAL_PRINTER pPrinter);
 VOID ReleasePrinter(PLOCAL_PRINTER pPrinter);

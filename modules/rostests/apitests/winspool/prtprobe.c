@@ -806,13 +806,14 @@ cmd_cancel(PCWSTR pwszPrinter, PCWSTR pwszOutDir)
     DWORD dwJobId;
     WCHAR wszPath[MAX_PATH];
     long long llSize;
-    DWORD cbNeeded;
+    PRINTER_DEFAULTSW Defaults = {0};
     BOOL bPauseOk = FALSE;
     int i;
 
+    Defaults.DesiredAccess = PRINTER_ACCESS_ADMINISTER | PRINTER_ACCESS_USE;
     prtp_mark("cancel-begin");
 
-    if (!OpenPrinterW((LPWSTR)pwszPrinter, &hPrinter, NULL))
+    if (!OpenPrinterW((LPWSTR)pwszPrinter, &hPrinter, &Defaults))
     {
         prtp_line("cancel.openprinter", "fail gle=%lu", GetLastError());
         return 1;
@@ -857,26 +858,9 @@ cmd_cancel(PCWSTR pwszPrinter, PCWSTR pwszOutDir)
     }
 
     /* --- probe 2: pause, submit, cancel, resume --- */
-    cbNeeded = 0;
-    GetPrinterW(hPrinter, 2, NULL, 0, &cbNeeded);
-    if (cbNeeded)
-    {
-        PBYTE pb = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, cbNeeded + sizeof(PRINTER_INFO_2W));
-
-        if (pb && GetPrinterW(hPrinter, 2, pb, cbNeeded, &cbNeeded))
-        {
-            PPRINTER_INFO_2W pi2 = (PPRINTER_INFO_2W)pb;
-
-            pi2->pSecurityDescriptor = NULL;
-            SetLastError(0);
-            bPauseOk = SetPrinterW(hPrinter, 2, pb, PRINTER_CONTROL_PAUSE);
-            prtp_line("cancel.pause.setprinter", "%d gle=%lu", (int)bPauseOk, GetLastError());
-        }
-        else if (!pb)
-            prtp_line("cancel.pause", "alloc fail");
-        else
-            prtp_line("cancel.pause.getprinter", "fail gle=%lu", GetLastError());
-    }
+    SetLastError(0);
+    bPauseOk = SetPrinterW(hPrinter, 0, NULL, PRINTER_CONTROL_PAUSE);
+    prtp_line("cancel.pause.setprinter", "%d gle=%lu", (int)bPauseOk, GetLastError());
 
     StringCchPrintfW(wszPath, _countof(wszPath), L"%s\\cancel-setjob.pdf", pwszOutDir);
     DeleteFileW(wszPath);
@@ -913,21 +897,9 @@ cmd_cancel(PCWSTR pwszPrinter, PCWSTR pwszOutDir)
         /* Resume; the cancelled job must never reach the port */
         if (bPauseOk)
         {
-            cbNeeded = 0;
-            GetPrinterW(hPrinter, 2, NULL, 0, &cbNeeded);
-            if (cbNeeded)
-            {
-                PBYTE pb2 = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, cbNeeded + sizeof(PRINTER_INFO_2W));
-
-                if (pb2 && GetPrinterW(hPrinter, 2, pb2, cbNeeded, &cbNeeded))
-                {
-                    ((PPRINTER_INFO_2W)pb2)->pSecurityDescriptor = NULL;
-                    prtp_line("cancel.resume", "%d gle=%lu",
-                              SetPrinterW(hPrinter, 2, pb2, PRINTER_CONTROL_RESUME), GetLastError());
-                }
-                if (pb2)
-                    HeapFree(GetProcessHeap(), 0, pb2);
-            }
+            BOOL Resumed = SetPrinterW(hPrinter, 0, NULL, PRINTER_CONTROL_RESUME);
+            prtp_line("cancel.resume", "%d gle=%lu", Resumed, GetLastError());
+            bPauseOk = !Resumed;
         }
 
         szChain[0] = 0;
@@ -942,6 +914,8 @@ cmd_cancel(PCWSTR pwszPrinter, PCWSTR pwszOutDir)
             prtp_FileDigestLite(wszPath, "cancel.setjob.outfile");
     }
 
+    if (bPauseOk)
+        SetPrinterW(hPrinter, 0, NULL, PRINTER_CONTROL_RESUME);
     ClosePrinter(hPrinter);
     prtp_mark("cancel-end");
     (void)i;

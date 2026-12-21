@@ -1762,6 +1762,7 @@ _LocalOpenPrinterHandle(PWSTR pwszPrinterName, PWSTR pwszJobParameter, PHANDLE p
 
     pPrinterHandle->hSPLFile = INVALID_HANDLE_VALUE;
     pPrinterHandle->pPrinter = pPrinter;
+    pPrinterHandle->DesiredAccess = pDefault ? pDefault->DesiredAccess : PRINTER_ACCESS_USE;
 
     // Check if a datatype was given.
     if (pDefault && pDefault->pDatatype)
@@ -2797,5 +2798,59 @@ LocalClosePrinter(HANDLE hPrinter)
     FIXME("LocalClosePrinter 2\n");
     DllFreeSplMem(pHandle);
     FIXME("LocalClosePrinter 3\n");
+    return TRUE;
+}
+
+BOOL WINAPI
+LocalSetPrinter(HANDLE hPrinter, DWORD Level, PBYTE Info, DWORD Command)
+{
+    PLOCAL_HANDLE Handle = (PLOCAL_HANDLE)hPrinter;
+    PLOCAL_PRINTER_HANDLE Open;
+    PLOCAL_PRINTER Printer;
+    BYTE Admin[SECURITY_MAX_SID_SIZE];
+    DWORD Size = sizeof(Admin);
+    DWORD Previous;
+    BOOL Member;
+
+    if (!Handle || Handle->HandleType != HandleType_Printer)
+    {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    if (Level || Info || (Command != PRINTER_CONTROL_PAUSE && Command != PRINTER_CONTROL_RESUME))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    Open = (PLOCAL_PRINTER_HANDLE)Handle->pSpecificHandle;
+    if (!CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, Admin, &Size) ||
+        !CheckTokenMembership(NULL, Admin, &Member))
+        return FALSE;
+    if (!Member || Open->bJobHandle ||
+        !(Open->DesiredAccess & (PRINTER_ACCESS_ADMINISTER | GENERIC_ALL)))
+    {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+
+    Printer = Open->pPrinter;
+    EnterCriticalSection(&PrinterListLock);
+    if (Printer->bDeletePending)
+    {
+        LeaveCriticalSection(&PrinterListLock);
+        SetLastError(ERROR_PRINTER_DELETED);
+        return FALSE;
+    }
+
+    Previous = Printer->dwStatus;
+    if (Command == PRINTER_CONTROL_PAUSE)
+        Printer->dwStatus |= PRINTER_STATUS_PAUSED;
+    else
+        Printer->dwStatus &= ~PRINTER_STATUS_PAUSED;
+    LeaveCriticalSection(&PrinterListLock);
+
+    if (!!(Previous & PRINTER_STATUS_PAUSED) != (Command == PRINTER_CONTROL_PAUSE))
+        NotifyChange(PRINTER_CHANGE_SET_PRINTER, Printer, NOTIFY_FIELD(PRINTER_NOTIFY_FIELD_STATUS), NULL, 0);
     return TRUE;
 }

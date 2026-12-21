@@ -1137,6 +1137,40 @@ Cleanup:
         HeapFree(GetProcessHeap(), 0, pbPdf);
 }
 
+static void
+Ipp4_TestQueuePause(void)
+{
+    PRINTER_DEFAULTSW Defaults = {0};
+    PRINTER_INFO_6 Info;
+    DWORD Needed;
+    HANDLE Printer;
+
+    Defaults.DesiredAccess = PRINTER_ACCESS_USE;
+    if (!OpenPrinterW((PWSTR)IPP4_QUEUE_A, &Printer, &Defaults))
+    {
+        ok(0, "open use handle failed %lu\n", GetLastError());
+        return;
+    }
+    SetLastError(0);
+    ok(!SetPrinterW(Printer, 0, NULL, PRINTER_CONTROL_PAUSE) && GetLastError() == ERROR_ACCESS_DENIED,
+       "a use-only handle must not pause the queue, error %lu\n", GetLastError());
+    ClosePrinter(Printer);
+
+    Defaults.DesiredAccess |= PRINTER_ACCESS_ADMINISTER;
+    if (!OpenPrinterW((PWSTR)IPP4_QUEUE_A, &Printer, &Defaults))
+    {
+        ok(0, "open administer handle failed %lu\n", GetLastError());
+        return;
+    }
+    ok(SetPrinterW(Printer, 0, NULL, PRINTER_CONTROL_PAUSE), "pause failed %lu\n", GetLastError());
+    ok(GetPrinterW(Printer, 6, (PBYTE)&Info, sizeof(Info), &Needed) &&
+       (Info.dwStatus & PRINTER_STATUS_PAUSED), "queue did not pause\n");
+    ok(SetPrinterW(Printer, 0, NULL, PRINTER_CONTROL_RESUME), "resume failed %lu\n", GetLastError());
+    ok(GetPrinterW(Printer, 6, (PBYTE)&Info, sizeof(Info), &Needed) &&
+       !(Info.dwStatus & PRINTER_STATUS_PAUSED), "queue did not resume\n");
+    ClosePrinter(Printer);
+}
+
 START_TEST(IppJobLifetime)
 {
     MONITOR_INFO_2W MonitorInfo;
@@ -1207,6 +1241,7 @@ START_TEST(IppJobLifetime)
     else
         skip("IPPTEST_OFFLINE_URI is not set\n");
 
+    Ipp4_TestQueuePause();
     Ipp4_TestCancelBeforeTransfer(wszGoodUri, dwNonce);
     Ipp4_TestDisconnectedHandle(IPP4_QUEUE_A, dwNonce);
     if (wszSlowUri[0])

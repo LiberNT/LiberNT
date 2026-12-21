@@ -428,6 +428,12 @@ SetPrinterW(HANDLE hPrinter, DWORD Level, PBYTE pPrinter, DWORD Command)
         return FALSE;
     }
 
+    if (!pHandle->pPrintProvider->PrintProvider.fpSetPrinter)
+    {
+        SetLastError(ERROR_INVALID_FUNCTION);
+        return FALSE;
+    }
+
     return pHandle->pPrintProvider->PrintProvider.fpSetPrinter( pHandle->hPrinter, Level, pPrinter, Command );
 }
 

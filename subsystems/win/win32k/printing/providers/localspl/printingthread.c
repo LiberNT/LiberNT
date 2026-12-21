@@ -97,16 +97,6 @@ PrintingThreadProc(PLOCAL_JOB pJob)
         goto Cleanup;
     }
 
-    /* A job paused before its printing started waits here. Cancellation
-     * breaks the wait; resuming lets it print.  Read the status with an
-     * interlocked operation: writers update it interlocked, and a plain load
-     * has no ordering guarantees on weakly ordered architectures. */
-    while ((InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) & JOB_STATUS_PAUSED) &&
-           !JobDeleteRequested(pJob))
-    {
-        Sleep(100);
-    }
-
     if (JobDeleteRequested(pJob))
     {
         dwErrorCode = ERROR_PRINT_CANCELLED;
@@ -136,6 +126,14 @@ PrintingThreadProc(PLOCAL_JOB pJob)
      * section is recursive, so JobDeleteRequested can reacquire it for its
      * own pinning check. */
     EnterCriticalSection(&PrinterListLock);
+    while (!JobDeleteRequested(pJob) &&
+           ((pJob->pPrinter->dwStatus & PRINTER_STATUS_PAUSED) ||
+            (InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) & JOB_STATUS_PAUSED)))
+    {
+        LeaveCriticalSection(&PrinterListLock);
+        Sleep(100);
+        EnterCriticalSection(&PrinterListLock);
+    }
     if (JobDeleteRequested(pJob))
     {
         LeaveCriticalSection(&PrinterListLock);
