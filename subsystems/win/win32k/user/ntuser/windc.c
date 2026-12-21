@@ -127,7 +127,7 @@ DceAllocDCE(PWND Window OPTIONAL, DCE_TYPE Type)
   pDce->pwndOrg  = Window;
   pDce->pwndClip = Window;
   pDce->hrgnClip = NULL;
-  pDce->hrgnClipPublic = NULL;
+  pDce->prgnClip = NULL;
   pDce->hrgnSavedVis = NULL;
   pDce->ppiOwner = NULL;
   pDce->CompositionDcState = COMPOSITION_DC_NONE;
@@ -217,9 +217,40 @@ DceSetDrawable( PWND Window OPTIONAL,
 }
 
 
+static VOID
+DceFreeClipCopy(PDCE Dce)
+{
+   if (Dce->prgnClip)
+   {
+      REGION_Delete(Dce->prgnClip);
+      Dce->prgnClip = NULL;
+   }
+}
+
+static VOID
+DceCaptureClip(PDCE Dce)
+{
+   PREGION Clip;
+
+   DceFreeClipCopy(Dce);
+   if (!Dce->hrgnClip)
+      return;
+
+   /* A different process can change the z-order while this DC is painting. */
+   Clip = REGION_LockRgn(Dce->hrgnClip);
+   if (Clip)
+   {
+      Dce->prgnClip = IntSysCreateRectpRgn(0, 0, 0, 0);
+      if (Dce->prgnClip && !REGION_bCopy(Dce->prgnClip, Clip))
+         DceFreeClipCopy(Dce);
+      REGION_UnlockRgn(Clip);
+   }
+}
+
 static VOID FASTCALL
 DceDeleteClipRgn(DCE* Dce)
 {
+   DceFreeClipCopy(Dce);
    Dce->DCXFlags &= ~(DCX_EXCLUDERGN | DCX_INTERSECTRGN);
 
    if (Dce->DCXFlags & DCX_KEEPCLIPRGN )
@@ -338,32 +369,18 @@ DceUpdateVisRgn(DCE *Dce, PWND Window, ULONG Flags)
    }
 
 noparent:
-   if (Flags & DCX_INTERSECTRGN)
+   if ((Flags & DCX_INTERSECTRGN) || ((Flags & DCX_EXCLUDERGN) && Dce->hrgnClip))
    {
-      PREGION RgnClip = NULL;
+      INT Mode = (Flags & DCX_INTERSECTRGN) ? RGN_AND : RGN_DIFF;
 
-      if (Dce->hrgnClip != NULL)
-          RgnClip = REGION_LockRgn(Dce->hrgnClip);
-
-      if (RgnClip)
+      if (!Dce->prgnClip || !RgnVisible ||
+          IntGdiCombineRgn(RgnVisible, RgnVisible, Dce->prgnClip, Mode) == ERROR)
       {
-         IntGdiCombineRgn(RgnVisible, RgnVisible, RgnClip, RGN_AND);
-         REGION_UnlockRgn(RgnClip);
+         if (RgnVisible)
+            REGION_SetRectRgn(RgnVisible, 0, 0, 0, 0);
+         else
+            RgnVisible = IntSysCreateRectpRgn(0, 0, 0, 0);
       }
-      else
-      {
-         if (RgnVisible != NULL)
-         {
-            REGION_Delete(RgnVisible);
-         }
-         RgnVisible = IntSysCreateRectpRgn(0, 0, 0, 0);
-      }
-   }
-   else if ((Flags & DCX_EXCLUDERGN) && Dce->hrgnClip != NULL)
-   {
-       PREGION RgnClip = REGION_LockRgn(Dce->hrgnClip);
-       IntGdiCombineRgn(RgnVisible, RgnVisible, RgnClip, RGN_DIFF);
-       REGION_UnlockRgn(RgnClip);
    }
 
    Dce->DCXFlags &= ~DCX_DCEDIRTY;
@@ -668,6 +685,7 @@ UserGetDCEx(PWND Wnd OPTIONAL, HANDLE ClipRegion, ULONG Flags)
          if (bUpdateVisRgn)
          {
             Dce->DCXFlags &= ~(DCX_INTERSECTRGN | DCX_EXCLUDERGN | DCX_KEEPCLIPRGN);
+            DceFreeClipCopy(Dce);
             Dce->hrgnClip = NULL;
          }
          Dce->hwndCurrent = UserHMGetHandle(Wnd);
@@ -759,6 +777,9 @@ UserGetDCEx(PWND Wnd OPTIONAL, HANDLE ClipRegion, ULONG Flags)
       bUpdateVisRgn = TRUE;
    }
 
+   if (ClipRegion && (Flags & (DCX_INTERSECTRGN | DCX_EXCLUDERGN)))
+      DceCaptureClip(Dce);
+
    if (IntGdiSetHookFlags(Dce->hDC, DCHF_VALIDATEVISRGN)) bUpdateVisRgn = TRUE;
 
    DceSetDrawable(Wnd, Dce->hDC, Flags, UpdateClipOrigin);
@@ -841,6 +862,7 @@ DceFreeDCE(PDCE pdce, BOOLEAN Force)
 
   if (!Hit) IntGdiDeleteDC(pdce->hDC, TRUE);
 
+  DceFreeClipCopy(pdce);
   if (pdce->hrgnClip && !(pdce->DCXFlags & DCX_KEEPCLIPRGN))
   {
       GreDeleteObject(pdce->hrgnClip);
@@ -1149,6 +1171,7 @@ DceEmptyCache(VOID)
    {
       pDCE = CONTAINING_RECORD(RemoveHeadList(&LEDce), DCE, List);
       ASSERT(pDCE->CompositionDcState == COMPOSITION_DC_NONE);
+      DceFreeClipCopy(pDCE);
       ExFreePoolWithTag(pDCE, USERTAG_DCE);
       DCECount--;
    }
@@ -1211,12 +1234,6 @@ DceResetActiveDCEs(PWND Window)
             bForeign = TRUE;
          }
          bRedirected = !!(dc->fs & DC_REDIRECTION);
-         if (!bRedirected && bForeign)
-         {
-            /* TODO: move the origin and clip of a direct DC owned by another process */
-            DC_UnlockDc(dc);
-            continue;
-         }
          if (bRedirected)
          {
             RECTL rcOld = dc->erclWindow;
@@ -1261,15 +1278,16 @@ DceResetActiveDCEs(PWND Window)
                   the window; only the RAO region needs a rebuild */
                dc->fs |= DC_DIRTY_RAO;
             }
-            if (NULL != pDCE->hrgnClip)
-            {
+            if (pDCE->prgnClip)
+               REGION_bOffsetRgn(pDCE->prgnClip, DeltaX, DeltaY);
+            if (!bForeign && pDCE->hrgnClip)
                NtGdiOffsetRgn(pDCE->hrgnClip, DeltaX, DeltaY);
-            }
          }
          DC_UnlockDc(dc);
 
          DceUpdateVisRgn(pDCE, CurrentWindow, pDCE->DCXFlags);
-         IntGdiSetHookFlags(pDCE->hDC, DCHF_VALIDATEVISRGN);
+         if (!bForeign)
+            IntGdiSetHookFlags(pDCE->hDC, DCHF_VALIDATEVISRGN);
       }
    }
 }
