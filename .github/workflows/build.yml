@@ -203,8 +203,11 @@ jobs:
         if-no-files-found: error
         retention-days: 1
 
+    # FIXME: SignPath refuses every request ("Invalid URL for GitHub API"); the images stay unsigned until it signs again
     - name: Sign the files with SignPath
+      id: signpath
       if: ${{ env.SIGNPATH == 'true' }}
+      continue-on-error: true
       uses: signpath/github-action-submit-signing-request@v2
       with:
         api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -217,11 +220,11 @@ jobs:
         output-artifact-directory: ${{runner.temp}}/signed
 
     - name: Put the signed files in the build tree
-      if: ${{ env.SIGNPATH == 'true' }}
+      if: ${{ env.SIGNPATH == 'true' && steps.signpath.outcome == 'success' }}
       run: find ${{steps.configure.outputs.outdir}} -name '*.effective.lst' -print0 | xargs -0 python3 sdk/tools/codesign_image.py --import "$RUNNER_TEMP/signed" --root ${{steps.configure.outputs.outdir}}
 
     - name: Rebuild the images with the signed files
-      if: ${{ env.SIGNPATH == 'true' }}
+      if: ${{ env.SIGNPATH == 'true' && steps.signpath.outcome == 'success' }}
       run: |
         . "$HOME/.local/opt/rosbe/rosbe-env.sh"
         ninja -C ${{steps.configure.outputs.outdir}} $IMAGE_TARGETS -k0
