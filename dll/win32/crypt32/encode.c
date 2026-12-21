@@ -399,6 +399,27 @@ static BOOL WINAPI CRYPT_AsnEncodeAlgorithmIdWithNullParams(
     return ret;
 }
 
+#ifdef __LIBERNT__
+static BOOL WINAPI CRYPT_AsnEncodeAlgorithmIdentifier(DWORD dwCertEncodingType,
+ LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags,
+ PCRYPT_ENCODE_PARA pEncodePara, BYTE *pbEncoded, DWORD *pcbEncoded)
+{
+    const CRYPT_ALGORITHM_IDENTIFIER *algo = pvStructInfo;
+    struct AsnEncodeSequenceItem item = { algo->pszObjId, CRYPT_AsnEncodeOid, 0 };
+
+    if (algo->pszObjId && !*algo->pszObjId)
+    {
+        SetLastError(E_INVALIDARG);
+        return FALSE;
+    }
+    if (!algo->pszObjId && !algo->Parameters.cbData)
+        return CRYPT_AsnEncodeSequence(dwCertEncodingType, &item, 1, dwFlags, pEncodePara, pbEncoded,
+         pcbEncoded);
+    return CRYPT_AsnEncodeAlgorithmIdWithNullParams(dwCertEncodingType, lpszStructType, pvStructInfo,
+     dwFlags, pEncodePara, pbEncoded, pcbEncoded);
+}
+#endif
+
 static BOOL WINAPI CRYPT_AsnEncodeAlgorithmId(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags,
  PCRYPT_ENCODE_PARA pEncodePara, BYTE *pbEncoded, DWORD *pcbEncoded)
@@ -4551,59 +4572,6 @@ BOOL CRYPT_AsnEncodeCMSSignedInfo(CRYPT_SIGNED_INFO *signedInfo, void *pvData,
      items, cItem, 0, NULL, pvData, pcbData);
 }
 
-static BOOL WINAPI CRYPT_AsnEncodeRecipientInfo(DWORD dwCertEncodingType,
- LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags,
- PCRYPT_ENCODE_PARA pEncodePara, BYTE *pbEncoded, DWORD *pcbEncoded)
-{
-    const CMSG_KEY_TRANS_RECIPIENT_INFO *info = pvStructInfo;
-    struct AsnEncodeSequenceItem items[] = {
-     { &info->dwVersion, CRYPT_AsnEncodeInt, 0 },
-     { &info->RecipientId.IssuerSerialNumber,
-       CRYPT_AsnEncodeIssuerSerialNumber, 0 },
-     { &info->KeyEncryptionAlgorithm,
-       CRYPT_AsnEncodeAlgorithmIdWithNullParams, 0 },
-     { &info->EncryptedKey, CRYPT_AsnEncodeOctets, 0 },
-    };
-
-    return CRYPT_AsnEncodeSequence(dwCertEncodingType, items,
-     ARRAY_SIZE(items), dwFlags, pEncodePara, pbEncoded, pcbEncoded);
-}
-
-static BOOL WINAPI CRYPT_AsnEncodeEncryptedContentInfo(DWORD dwCertEncodingType,
- LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags,
- PCRYPT_ENCODE_PARA pEncodePara, BYTE *pbEncoded, DWORD *pcbEncoded)
-{
-    const CRYPT_ENCRYPTED_CONTENT_INFO *info = pvStructInfo;
-    struct AsnEncodeTagSwappedItem swapped = { ASN_CONTEXT | 0,
-     &info->encryptedContent, CRYPT_AsnEncodeOctets };
-    struct AsnEncodeSequenceItem items[] = {
-     { info->contentType, CRYPT_AsnEncodeOid, 0 },
-     { &info->contentEncryptionAlgorithm,
-       CRYPT_AsnEncodeAlgorithmIdWithNullParams, 0 },
-     { &swapped, CRYPT_AsnEncodeSwapTag, 0 },
-    };
-
-    return CRYPT_AsnEncodeSequence(dwCertEncodingType, items,
-     ARRAY_SIZE(items), dwFlags, pEncodePara, pbEncoded, pcbEncoded);
-}
-
-BOOL CRYPT_AsnEncodePKCSEnvelopedData(const CRYPT_ENVELOPED_DATA *envelopedData,
- void *pvData, DWORD *pcbData)
-{
-    struct DERSetDescriptor recipientInfosSet = { envelopedData->cRecipientInfo,
-     envelopedData->rgRecipientInfo, sizeof(CMSG_KEY_TRANS_RECIPIENT_INFO), 0,
-     CRYPT_AsnEncodeRecipientInfo };
-    struct AsnEncodeSequenceItem items[] = {
-     { &envelopedData->version, CRYPT_AsnEncodeInt, 0 },
-     { &recipientInfosSet, CRYPT_DEREncodeItemsAsSet, 0 },
-     { &envelopedData->encryptedContentInfo,
-       CRYPT_AsnEncodeEncryptedContentInfo, 0 },
-    };
-
-    return CRYPT_AsnEncodeSequence(X509_ASN_ENCODING, items,
-     ARRAY_SIZE(items), 0, NULL, pvData, pcbData);
-}
-
 static BOOL WINAPI CRYPT_AsnEncodeCertId(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags,
  PCRYPT_ENCODE_PARA pEncodePara, BYTE *pbEncoded, DWORD *pcbEncoded)
@@ -5079,6 +5047,9 @@ static CryptEncodeObjectExFunc CRYPT_GetBuiltinEncoder(DWORD dwCertEncodingType,
         case LOWORD(X509_OBJECT_IDENTIFIER):
             encodeFunc = CRYPT_AsnEncodeObjectIdentifier;
             break;
+        case LOWORD(X509_ALGORITHM_IDENTIFIER):
+            encodeFunc = CRYPT_AsnEncodeAlgorithmIdentifier;
+            break;
         case LOWORD(PKCS_RSA_PRIVATE_KEY):
             encodeFunc = CRYPT_AsnEncodeRsaPrivKey;
             break;
@@ -5468,6 +5439,9 @@ BOOL WINAPI CryptExportPublicKeyInfoEx(HCRYPTPROV_OR_NCRYPT_KEY_HANDLE hCryptPro
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+
+    if (CryptExportStoredPublicKey(hCryptProv, pInfo, pcbInfo, &ret))
+        return ret;
 
     if (pszPublicKeyObjId)
     {

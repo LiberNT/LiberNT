@@ -2907,6 +2907,54 @@ static BOOL CRYPT_AsnDecodePubKeyInfoInternal(const BYTE *pbEncoded,
     return ret;
 }
 
+#ifdef __LIBERNT__
+static BOOL WINAPI CRYPT_AsnDecodeAlgorithmIdentifier(DWORD dwCertEncodingType,
+ LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags,
+ PCRYPT_DECODE_PARA pDecodePara, void *pvStructInfo, DWORD *pcbStructInfo)
+{
+    BOOL ret = TRUE;
+
+    __TRY
+    {
+        DWORD bytesNeeded = 0;
+
+        if (cbEncoded >= 2 && pbEncoded[0] == ASN_SEQUENCE && !pbEncoded[1])
+        {
+            SetLastError(CRYPT_E_ASN1_EOD);
+            ret = FALSE;
+        }
+        else if ((ret = CRYPT_AsnDecodeAlgorithmId(pbEncoded, cbEncoded,
+         dwFlags & ~CRYPT_DECODE_ALLOC_FLAG, NULL, &bytesNeeded, NULL)))
+        {
+            if (!pvStructInfo)
+                *pcbStructInfo = bytesNeeded;
+            else if ((ret = CRYPT_DecodeEnsureSpace(dwFlags, pDecodePara,
+             pvStructInfo, pcbStructInfo, bytesNeeded)))
+            {
+                CRYPT_ALGORITHM_IDENTIFIER *info;
+
+                if (dwFlags & CRYPT_DECODE_ALLOC_FLAG)
+                    pvStructInfo = *(BYTE **)pvStructInfo;
+                info = pvStructInfo;
+                info->pszObjId = (LPSTR)(info + 1);
+                ret = CRYPT_AsnDecodeAlgorithmId(pbEncoded, cbEncoded,
+                 dwFlags & ~CRYPT_DECODE_ALLOC_FLAG, pvStructInfo,
+                 &bytesNeeded, NULL);
+                if (!ret && (dwFlags & CRYPT_DECODE_ALLOC_FLAG))
+                    CRYPT_FreeSpace(pDecodePara, info);
+            }
+        }
+    }
+    __EXCEPT_PAGE_FAULT
+    {
+        SetLastError(STATUS_ACCESS_VIOLATION);
+        ret = FALSE;
+    }
+    __ENDTRY
+    return ret;
+}
+#endif
+
 static BOOL WINAPI CRYPT_AsnDecodePubKeyInfo(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags,
  PCRYPT_DECODE_PARA pDecodePara, void *pvStructInfo, DWORD *pcbStructInfo)
@@ -6095,124 +6143,6 @@ BOOL CRYPT_AsnDecodeCMSSignedInfo(const BYTE *pbEncoded, DWORD cbEncoded,
     return ret;
 }
 
-static BOOL CRYPT_AsnDecodeRecipientInfo(const BYTE *pbEncoded, DWORD cbEncoded,
- DWORD dwFlags, void *pvStructInfo, DWORD *pcbStructInfo, DWORD *pcbDecoded)
-{
-    BOOL ret;
-    CMSG_KEY_TRANS_RECIPIENT_INFO *info = pvStructInfo;
-    struct AsnDecodeSequenceItem items[] = {
-     { ASN_INTEGER, offsetof(CMSG_KEY_TRANS_RECIPIENT_INFO, dwVersion),
-       CRYPT_AsnDecodeIntInternal, sizeof(DWORD), FALSE, FALSE, 0, 0 },
-     { ASN_SEQUENCEOF, offsetof(CMSG_KEY_TRANS_RECIPIENT_INFO,
-       RecipientId.IssuerSerialNumber), CRYPT_AsnDecodeIssuerSerialNumber,
-       sizeof(CERT_ISSUER_SERIAL_NUMBER), FALSE, TRUE,
-       offsetof(CMSG_KEY_TRANS_RECIPIENT_INFO,
-       RecipientId.IssuerSerialNumber.Issuer.pbData), 0 },
-     { ASN_SEQUENCEOF, offsetof(CMSG_KEY_TRANS_RECIPIENT_INFO,
-       KeyEncryptionAlgorithm), CRYPT_AsnDecodeAlgorithmId,
-       sizeof(CRYPT_ALGORITHM_IDENTIFIER), FALSE, TRUE,
-       offsetof(CMSG_KEY_TRANS_RECIPIENT_INFO,
-       KeyEncryptionAlgorithm.pszObjId), 0 },
-     { ASN_OCTETSTRING, offsetof(CMSG_KEY_TRANS_RECIPIENT_INFO, EncryptedKey),
-       CRYPT_AsnDecodeOctets, sizeof(CRYPT_DATA_BLOB), FALSE, TRUE,
-       offsetof(CMSG_KEY_TRANS_RECIPIENT_INFO, EncryptedKey.pbData), 0 },
-    };
-
-    TRACE("%p, %ld, %08lx, %p, %ld, %p\n", pbEncoded, cbEncoded, dwFlags,
-     pvStructInfo, *pcbStructInfo, pcbDecoded);
-
-    ret = CRYPT_AsnDecodeSequence(items, ARRAY_SIZE(items),
-     pbEncoded, cbEncoded, dwFlags, NULL, pvStructInfo, pcbStructInfo,
-     pcbDecoded, info ? info->RecipientId.IssuerSerialNumber.Issuer.pbData :
-     NULL);
-    if (info)
-        info->RecipientId.dwIdChoice = CERT_ID_ISSUER_SERIAL_NUMBER;
-    TRACE("returning %d\n", ret);
-    return ret;
-}
-
-static BOOL CRYPT_DecodeRecipientInfoArray(const BYTE *pbEncoded,
- DWORD cbEncoded, DWORD dwFlags, void *pvStructInfo, DWORD *pcbStructInfo,
- DWORD *pcbDecoded)
-{
-    BOOL ret;
-    struct AsnArrayDescriptor arrayDesc = { ASN_CONSTRUCTOR | ASN_SETOF,
-     offsetof(CRYPT_ENVELOPED_DATA, cRecipientInfo),
-     offsetof(CRYPT_ENVELOPED_DATA, rgRecipientInfo),
-     MEMBERSIZE(CRYPT_ENVELOPED_DATA, cRecipientInfo, encryptedContentInfo),
-     CRYPT_AsnDecodeRecipientInfo, sizeof(CMSG_KEY_TRANS_RECIPIENT_INFO), TRUE,
-     offsetof(CMSG_KEY_TRANS_RECIPIENT_INFO,
-     RecipientId.IssuerSerialNumber.Issuer.pbData) };
-
-    TRACE("%p, %ld, %08lx, %p, %ld, %p\n", pbEncoded, cbEncoded, dwFlags,
-     pvStructInfo, *pcbStructInfo, pcbDecoded);
-
-    ret = CRYPT_AsnDecodeArray(&arrayDesc, pbEncoded, cbEncoded,
-     dwFlags, NULL, pvStructInfo, pcbStructInfo, pcbDecoded);
-    TRACE("returning %d\n", ret);
-    return ret;
-}
-
-static BOOL CRYPT_AsnDecodeEncryptedContentInfo(const BYTE *pbEncoded,
- DWORD cbEncoded, DWORD dwFlags, void *pvStructInfo, DWORD *pcbStructInfo,
- DWORD *pcbDecoded)
-{
-    BOOL ret;
-    CRYPT_ENCRYPTED_CONTENT_INFO *info = pvStructInfo;
-    struct AsnDecodeSequenceItem items[] = {
-     { ASN_OBJECTIDENTIFIER, offsetof(CRYPT_ENCRYPTED_CONTENT_INFO,
-       contentType), CRYPT_AsnDecodeOidInternal, sizeof(LPSTR),
-       FALSE, TRUE, offsetof(CRYPT_ENCRYPTED_CONTENT_INFO,
-       contentType), 0 },
-     { ASN_SEQUENCEOF, offsetof(CRYPT_ENCRYPTED_CONTENT_INFO,
-       contentEncryptionAlgorithm), CRYPT_AsnDecodeAlgorithmId,
-       sizeof(CRYPT_ALGORITHM_IDENTIFIER), FALSE, TRUE,
-       offsetof(CRYPT_ENCRYPTED_CONTENT_INFO,
-       contentEncryptionAlgorithm.pszObjId), 0 },
-     { ASN_CONTEXT | 0, offsetof(CRYPT_ENCRYPTED_CONTENT_INFO,
-       encryptedContent), CRYPT_AsnDecodeOctets,
-       sizeof(CRYPT_DATA_BLOB), TRUE, TRUE,
-       offsetof(CRYPT_ENCRYPTED_CONTENT_INFO, encryptedContent.pbData) },
-    };
-
-    TRACE("%p, %ld, %08lx, %p, %ld, %p\n", pbEncoded, cbEncoded, dwFlags,
-     pvStructInfo, *pcbStructInfo, pcbDecoded);
-
-    ret = CRYPT_AsnDecodeSequence(items, ARRAY_SIZE(items),
-     pbEncoded, cbEncoded, dwFlags, NULL, pvStructInfo, pcbStructInfo,
-     pcbDecoded, info ? info->contentType : NULL);
-    TRACE("returning %d\n", ret);
-    return ret;
-}
-
-BOOL CRYPT_AsnDecodePKCSEnvelopedData(const BYTE *pbEncoded, DWORD cbEncoded,
- DWORD dwFlags, PCRYPT_DECODE_PARA pDecodePara,
- CRYPT_ENVELOPED_DATA *envelopedData, DWORD *pcbEnvelopedData)
-{
-    BOOL ret;
-    struct AsnDecodeSequenceItem items[] = {
-     { ASN_INTEGER, offsetof(CRYPT_ENVELOPED_DATA, version),
-       CRYPT_AsnDecodeIntInternal, sizeof(DWORD), FALSE, FALSE, 0, 0 },
-     { ASN_CONSTRUCTOR | ASN_SETOF, offsetof(CRYPT_ENVELOPED_DATA,
-       cRecipientInfo), CRYPT_DecodeRecipientInfoArray,
-       MEMBERSIZE(CRYPT_ENVELOPED_DATA, cRecipientInfo, encryptedContentInfo),
-       FALSE, TRUE, offsetof(CRYPT_ENVELOPED_DATA, rgRecipientInfo), 0 },
-     { ASN_SEQUENCEOF, offsetof(CRYPT_ENVELOPED_DATA, encryptedContentInfo),
-       CRYPT_AsnDecodeEncryptedContentInfo,
-       sizeof(CRYPT_ENCRYPTED_CONTENT_INFO), FALSE, TRUE,
-       offsetof(CRYPT_ENVELOPED_DATA, encryptedContentInfo.contentType), 0 },
-    };
-
-    TRACE("%p, %ld, %08lx, %p, %p, %p\n", pbEncoded, cbEncoded, dwFlags,
-     pDecodePara, envelopedData, pcbEnvelopedData);
-
-    ret = CRYPT_AsnDecodeSequence(items, ARRAY_SIZE(items),
-     pbEncoded, cbEncoded, dwFlags, pDecodePara, envelopedData,
-     pcbEnvelopedData, NULL, NULL);
-    TRACE("returning %d\n", ret);
-    return ret;
-}
-
 static BOOL WINAPI CRYPT_AsnDecodeObjectIdentifier(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags,
  CRYPT_DECODE_PARA *pDecodePara, void *pvStructInfo, DWORD *pcbStructInfo)
@@ -7070,6 +7000,11 @@ static CryptDecodeObjectExFunc CRYPT_GetBuiltinDecoder(DWORD dwCertEncodingType,
         case LOWORD(X509_ECC_SIGNATURE):
             decodeFunc = CRYPT_AsnDecodeEccSignature;
             break;
+#ifdef __LIBERNT__
+        case LOWORD(X509_ALGORITHM_IDENTIFIER):
+            decodeFunc = CRYPT_AsnDecodeAlgorithmIdentifier;
+            break;
+#endif
         case LOWORD(CNG_RSA_PUBLIC_KEY_BLOB):
             decodeFunc = CRYPT_AsnDecodeRsaPubKey_Bcrypt;
             break;
