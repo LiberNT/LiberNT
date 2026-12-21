@@ -165,6 +165,9 @@ MiFreeClassCache(MI_CLASS_CACHE *Cache)
     assert(Cache->Count <= ARRAYSIZE(Cache->Classes));
     for (i = 0; i < Cache->Count; i++)
         Cache->Classes[i]->ft->Delete(Cache->Classes[i]);
+    for (i = 0; i < Cache->SchemaCount; i++)
+        Cache->Schemas[i]->ft->Delete(Cache->Schemas[i]);
+    free(Cache->Schemas);
     memset(Cache, 0, sizeof(*Cache));
 }
 

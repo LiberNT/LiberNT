@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    ClassInfo.c
     Client.c
     common.c
     ErrorDetails.c

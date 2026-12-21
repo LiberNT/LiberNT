@@ -11,6 +11,8 @@
 
 MI_Type MiTypeFromCim(CIMTYPE Type);
 MI_Instance *MiCreateInstance(const MI_Char *ClassName);
+void MiValueFree(MI_Type Type, MI_Value *Value);
+BOOL MiValueFromVariant(MI_Type Type, VARIANT *Variant, MI_Value *Value);
 
 MI_Char *MiStatusText(HRESULT Status);
 MI_Instance *MiCreateClientError(HRESULT Status, MI_Result Result, const MI_Char *Message);
@@ -22,10 +24,14 @@ typedef struct _MI_CLASS_CACHE
     IWbemServices *Services;
     MI_Uint32 Count;
     MI_Instance *Classes[16];
+    MI_Uint32 SchemaCount;
+    MI_Class **Schemas;
 } MI_CLASS_CACHE;
 
 MI_Instance *MiReadClass(MI_CLASS_CACHE *Cache, const MI_Char *ClassName);
 void MiFreeClassCache(MI_CLASS_CACHE *Cache);
+HRESULT MiClassFromWbem(MI_CLASS_CACHE *Cache, IWbemClassObject *Object, MI_Class **Result);
+HRESULT MiFindClass(MI_CLASS_CACHE *Cache, const MI_Char *Name, MI_Class **Result);
 MI_Instance *MiInstanceFromPath(MI_CLASS_CACHE *Cache, const MI_Char *Path, const MI_Char *NameSpace);
 BOOL MiPathHasKey(const MI_Char *RelativePath, const MI_Char *Name);
 
