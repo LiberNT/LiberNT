@@ -1097,6 +1097,7 @@ IopFixupResourceListWithRequirements(
     ULONG Alternative;
     ULONG Choice;
     ULONG Count;
+    ULONG Pass;
     ULONG Size;
     ULONG Index;
     ULONG Next;
@@ -1108,87 +1109,97 @@ IopFixupResourceListWithRequirements(
     if (RequirementsList == NULL) return STATUS_INVALID_PARAMETER;
     if (RequirementsList->AlternativeLists == 0) return STATUS_SUCCESS;
 
-    for (Alternative = 0;
-         Alternative < RequirementsList->AlternativeLists;
-         Alternative++)
+    /*
+     * First try every alternative list with the normal conflict rules, so a
+     * free alternative wins over keeping a fixed boot address. Only when no
+     * list has a free placement, retry the fixed firmware settings (a single
+     * descriptor with one legal placement) with boot conflicts allowed.
+     */
+    for (Pass = 0; Pass < 2; Pass++)
     {
-        List = IopSelectAlternativeList(RequirementsList, Alternative);
-
-        Size = (ULONG)(FIELD_OFFSET(CM_RESOURCE_LIST, List) +
-                       FIELD_OFFSET(CM_FULL_RESOURCE_DESCRIPTOR,
-                                    PartialResourceList.PartialDescriptors) +
-                       List->Count * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR));
-
-        Allocated = ExAllocatePoolZero(PagedPool, Size, TAG_IO_RESOURCE);
-        if (Allocated == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-        Allocated->Count = 1;
-        Allocated->List[0].InterfaceType = RequirementsList->InterfaceType;
-        Allocated->List[0].BusNumber = RequirementsList->BusNumber;
-        Allocated->List[0].PartialResourceList.Version = 1;
-        Allocated->List[0].PartialResourceList.Revision = 1;
-        Allocated->List[0].PartialResourceList.Count = List->Count;
-
-        Partial =
-            Allocated->List[0].PartialResourceList.PartialDescriptors;
-
-        Status = STATUS_SUCCESS;
-        Count = 0;
-
-        for (Index = 0; Index < List->Count; Index = Next)
+        for (Alternative = 0;
+             Alternative < RequirementsList->AlternativeLists;
+             Alternative++)
         {
-            /* A descriptor and the alternatives after it describe one resource */
-            Next = Index + 1;
-            while (Next < List->Count &&
-                   (List->Descriptors[Next].Option & IO_RESOURCE_ALTERNATIVE))
+            List = IopSelectAlternativeList(RequirementsList, Alternative);
+
+            Size = (ULONG)(FIELD_OFFSET(CM_RESOURCE_LIST, List) +
+                           FIELD_OFFSET(CM_FULL_RESOURCE_DESCRIPTOR,
+                                        PartialResourceList.PartialDescriptors) +
+                           List->Count * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR));
+
+            Allocated = ExAllocatePoolZero(PagedPool, Size, TAG_IO_RESOURCE);
+            if (Allocated == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+            Allocated->Count = 1;
+            Allocated->List[0].InterfaceType = RequirementsList->InterfaceType;
+            Allocated->List[0].BusNumber = RequirementsList->BusNumber;
+            Allocated->List[0].PartialResourceList.Version = 1;
+            Allocated->List[0].PartialResourceList.Revision = 1;
+            Allocated->List[0].PartialResourceList.Count = List->Count;
+
+            Partial =
+                Allocated->List[0].PartialResourceList.PartialDescriptors;
+
+            Status = STATUS_SUCCESS;
+            Count = 0;
+
+            for (Index = 0; Index < List->Count; Index = Next)
             {
-                Next++;
+                /* A descriptor and the alternatives after it describe one resource */
+                Next = Index + 1;
+                while (Next < List->Count &&
+                       (List->Descriptors[Next].Option & IO_RESOURCE_ALTERNATIVE))
+                {
+                    Next++;
+                }
+
+                if (List->Descriptors[Index].Type == CmResourceTypeConfigData) continue;
+
+                if (IopChoicesBeyondReach(List, Index, Next)) continue;
+
+                Status = STATUS_CONFLICTING_ADDRESSES;
+                for (Choice = Index; Choice < Next && !NT_SUCCESS(Status); Choice++)
+                {
+                    Status = IopPickOneDescriptor(&List->Descriptors[Choice],
+                                                  DeviceNode,
+                                                  Claimant,
+                                                  Partial,
+                                                  Count,
+                                                  FALSE,
+                                                  &Partial[Count]);
+                }
+
+                /* A fixed firmware setting with no alternate range keeps its boot address even when it overlaps another device's boot setting; flexible settings above move instead */
+                if (!NT_SUCCESS(Status) && Pass == 1 &&
+                    Next == Index + 1 &&
+                    IopRequirementHasSinglePlacement(&List->Descriptors[Index]))
+                {
+                    Status = IopPickOneDescriptor(&List->Descriptors[Index],
+                                                  DeviceNode,
+                                                  Claimant,
+                                                  Partial,
+                                                  Count,
+                                                  TRUE,
+                                                  &Partial[Count]);
+                }
+
+                if (!NT_SUCCESS(Status)) break;
+
+                Count++;
             }
 
-            if (List->Descriptors[Index].Type == CmResourceTypeConfigData) continue;
+            Allocated->List[0].PartialResourceList.Count = Count;
 
-            if (IopChoicesBeyondReach(List, Index, Next)) continue;
-
-            Status = STATUS_CONFLICTING_ADDRESSES;
-            for (Choice = Index; Choice < Next && !NT_SUCCESS(Status); Choice++)
+            if (NT_SUCCESS(Status))
             {
-                Status = IopPickOneDescriptor(&List->Descriptors[Choice],
-                                              DeviceNode,
-                                              Claimant,
-                                              Partial,
-                                              Count,
-                                              FALSE,
-                                              &Partial[Count]);
+                *ResourceList = Allocated;
+                return STATUS_SUCCESS;
             }
 
-            /* A fixed firmware setting with no alternate range keeps its boot address even when it overlaps another device's boot setting; flexible settings above move instead */
-            if (!NT_SUCCESS(Status) && Next == Index + 1 &&
-                IopRequirementHasSinglePlacement(&List->Descriptors[Index]))
-            {
-                Status = IopPickOneDescriptor(&List->Descriptors[Index],
-                                              DeviceNode,
-                                              Claimant,
-                                              Partial,
-                                              Count,
-                                              TRUE,
-                                              &Partial[Count]);
-            }
-
-            if (!NT_SUCCESS(Status)) break;
-
-            Count++;
+            IopReleaseMessageTokens(Allocated);
+            ExFreePoolWithTag(Allocated, TAG_IO_RESOURCE);
         }
-
-        Allocated->List[0].PartialResourceList.Count = Count;
-
-        if (NT_SUCCESS(Status))
-        {
-            *ResourceList = Allocated;
-            return STATUS_SUCCESS;
-        }
-
-        IopReleaseMessageTokens(Allocated);
-        ExFreePoolWithTag(Allocated, TAG_IO_RESOURCE);
     }
 
     return Status;
