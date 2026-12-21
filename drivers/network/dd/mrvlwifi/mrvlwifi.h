@@ -195,6 +195,7 @@ typedef struct _MRVL_ADAPTER
     UCHAR ConnectedBssid[MRVL_ADDRESS_LENGTH];
     UCHAR ConnectedChannel;
     LONG ConnectedRssi;
+    ULONG64 LinkSpeed;
     PNDIS_OID_REQUEST PendingConnect;
     LONG64 TxOkCount;
     LONG64 TxErrCount;

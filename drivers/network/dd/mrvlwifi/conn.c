@@ -10,7 +10,6 @@
 #define NDEBUG
 #include <debug.h>
 
-#define MRVL_LINK_SPEED_BPS         54000000ULL
 #define MRVL_ASSOC_REQ_FIXED_LEN    4
 static const UCHAR MrvlZeroBssid[MRVL_ADDRESS_LENGTH] = { 0 };
 
@@ -29,6 +28,11 @@ MrvlIndicateLinkState(
     _In_ BOOLEAN Connected)
 {
     NDIS_LINK_STATE LinkState;
+    ULONG64 LinkSpeed;
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    LinkSpeed = Adapter->LinkSpeed;
+    NdisReleaseSpinLock(&Adapter->Lock);
 
     RtlZeroMemory(&LinkState, sizeof(LinkState));
     LinkState.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
@@ -36,8 +40,8 @@ MrvlIndicateLinkState(
     LinkState.Header.Size = sizeof(LinkState);
     LinkState.MediaConnectState = Connected ? MediaConnectStateConnected : MediaConnectStateDisconnected;
     LinkState.MediaDuplexState = MediaDuplexStateFull;
-    LinkState.XmitLinkSpeed = Connected ? MRVL_LINK_SPEED_BPS : NDIS_LINK_SPEED_UNKNOWN;
-    LinkState.RcvLinkSpeed = Connected ? MRVL_LINK_SPEED_BPS : NDIS_LINK_SPEED_UNKNOWN;
+    LinkState.XmitLinkSpeed = Connected ? LinkSpeed : NDIS_LINK_SPEED_UNKNOWN;
+    LinkState.RcvLinkSpeed = Connected ? LinkSpeed : NDIS_LINK_SPEED_UNKNOWN;
     MrvlIndicateDot11Status(Adapter, NDIS_STATUS_LINK_STATE, &LinkState, sizeof(LinkState));
 }
 
@@ -223,12 +227,14 @@ MrvlConnectBuildAssoc(
     _In_reads_bytes_opt_(RsnLength) const UCHAR *RsnIe,
     _In_ ULONG RsnLength,
     _Out_writes_bytes_(MRVL_CMD_MAX_BODY) PUCHAR Body,
-    _Out_ PULONG BodyLength)
+    _Out_ PULONG BodyLength,
+    _Out_ PULONG64 LinkSpeed)
 {
     UCHAR HtCap[MRVL_HT_CAP_LENGTH];
     BOOLEAN Ht;
 
     Ht = NT_SUCCESS(MrvlAssocBuildHtCap(Adapter->FwCapInfo, Adapter->Dot11nDevCap, Adapter->DevMcsSupport, HtCap));
+    *LinkSpeed = MrvlAssocLinkSpeed(Bss, RsnIe, RsnLength, Ht ? HtCap : NULL);
     return MrvlAssocBuild(Body, MRVL_CMD_MAX_BODY, Bss, RsnIe, RsnLength, Ht ? HtCap : NULL, BodyLength);
 }
 
@@ -255,6 +261,7 @@ MrvlConnectWorker(
     ULONG MulticastCipher;
     ULONG IeLength;
     ULONG Count;
+    ULONG64 LinkSpeed = 0;
     USHORT Capability;
     USHORT FwStatus;
     USHORT Aid;
@@ -315,7 +322,7 @@ MrvlConnectWorker(
     }
 
     MrvlIndicateAssocStart(Adapter, Bss);
-    Status = MrvlConnectBuildAssoc(Adapter, Bss, Secure ? Rsn : NULL, RsnLength, Body, &BodyLength);
+    Status = MrvlConnectBuildAssoc(Adapter, Bss, Secure ? Rsn : NULL, RsnLength, Body, &BodyLength, &LinkSpeed);
     if (NT_SUCCESS(Status))
     {
         DPRINT("MRVL: associating with %02x:%02x:%02x:%02x:%02x:%02x channel %u (%s)\n",
@@ -342,6 +349,7 @@ MrvlConnectWorker(
     RtlCopyMemory(Adapter->ConnectedBssid, Bss->Bssid, MRVL_ADDRESS_LENGTH);
     Adapter->ConnectedChannel = Bss->Channel;
     Adapter->ConnectedRssi = Bss->RssiDbm;
+    Adapter->LinkSpeed = LinkSpeed;
     Adapter->Associated = TRUE;
     NdisReleaseSpinLock(&Adapter->Lock);
 

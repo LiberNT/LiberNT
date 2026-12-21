@@ -38,6 +38,7 @@ typedef unsigned short USHORT, *PUSHORT;
 typedef unsigned int ULONG, *PULONG;
 typedef long long LONGLONG;
 typedef unsigned long long ULONGLONG;
+typedef unsigned long long ULONG64, *PULONG64;
 typedef int LONG;
 typedef int NTSTATUS;
 typedef int BOOLEAN, *PBOOLEAN;

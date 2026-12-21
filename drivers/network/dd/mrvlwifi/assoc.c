@@ -8,6 +8,7 @@
 #include "mrvlwifi.h"
 
 static const UCHAR MrvlAssocCardRates[] = MRVL_SCAN_RATES_INIT;
+static const USHORT MrvlAssocHtRate20[8] = { 65, 130, 195, 260, 390, 520, 585, 650 };
 
 static
 VOID
@@ -176,6 +177,47 @@ MrvlAssocBssHasIe(
 }
 
 static
+const UCHAR *
+MrvlAssocBssIe(
+    _In_ const MRVL_BSS_ENTRY *Bss,
+    _In_ UCHAR Id,
+    _In_ ULONG MinLength)
+{
+    ULONG Offset = 0;
+
+    while (Bss->IeLength - Offset >= 2)
+    {
+        ULONG ElementLength = Bss->Ie[Offset + 1];
+
+        if (ElementLength > Bss->IeLength - Offset - 2)
+        {
+            break;
+        }
+        if (Bss->Ie[Offset] == Id)
+        {
+            return ElementLength >= MinLength ? Bss->Ie + Offset + 2 : NULL;
+        }
+        Offset += 2 + ElementLength;
+    }
+    return NULL;
+}
+
+static
+BOOLEAN
+MrvlAssocUseHt(
+    _In_ const MRVL_BSS_ENTRY *Bss,
+    _In_reads_bytes_opt_(RsnLength) const UCHAR *RsnIe,
+    _In_ ULONG RsnLength,
+    _In_reads_bytes_opt_(MRVL_HT_CAP_LENGTH) const UCHAR *HtCap)
+{
+    return HtCap != NULL &&
+           MrvlAssocBssHasIe(Bss, MRVL_IE_VENDOR, TRUE) &&
+           MrvlAssocBssHasIe(Bss, MRVL_IE_HT_CAPABILITIES, FALSE) &&
+           (RsnLength == 0 || (RsnLength > MRVL_RSN_PAIRWISE_SUITE_OFFSET &&
+                               RsnIe[MRVL_RSN_PAIRWISE_SUITE_OFFSET] == MRVL_RSN_SUITE_CCMP));
+}
+
+static
 ULONG
 MrvlAssocCommonRates(
     _In_ const MRVL_BSS_ENTRY *Bss,
@@ -262,9 +304,8 @@ MrvlAssocBuild(
         Needed += MRVL_TLV_HDR_LEN + RsnLength - 2;
     }
     Wmm = MrvlAssocBssHasIe(Bss, MRVL_IE_VENDOR, TRUE);
-    Ht = Wmm && HtCap != NULL && MrvlAssocBssHasIe(Bss, MRVL_IE_HT_CAPABILITIES, FALSE) &&
-         (RsnLength == 0 || (RsnLength > MRVL_RSN_PAIRWISE_SUITE_OFFSET &&
-                             RsnIe[MRVL_RSN_PAIRWISE_SUITE_OFFSET] == MRVL_RSN_SUITE_CCMP));
+    Ht = MrvlAssocUseHt(Bss, RsnIe, RsnLength, HtCap);
+    ASSERT(!Ht || Wmm);
     if (Ht)
     {
         Needed += MRVL_TLV_HDR_LEN + MRVL_HT_CAP_LENGTH;
@@ -347,6 +388,51 @@ MrvlAssocBuild(
     ASSERT(Offset == Needed);
     *Length = Offset;
     return STATUS_SUCCESS;
+}
+
+ULONG64
+MrvlAssocLinkSpeed(
+    _In_ const MRVL_BSS_ENTRY *Bss,
+    _In_reads_bytes_opt_(RsnLength) const UCHAR *RsnIe,
+    _In_ ULONG RsnLength,
+    _In_reads_bytes_opt_(MRVL_HT_CAP_LENGTH) const UCHAR *HtCap)
+{
+    UCHAR Rates[MRVL_ASSOC_MAX_RATES];
+    const UCHAR *ApHtCap;
+    ULONG64 Best = 0;
+    ULONG Count;
+    ULONG i;
+
+    ASSERT(Bss != NULL);
+    ASSERT(Bss->IeLength <= MRVL_BSS_MAX_IE_LENGTH);
+    ASSERT(RsnLength == 0 || RsnIe != NULL);
+
+    ApHtCap = MrvlAssocUseHt(Bss, RsnIe, RsnLength, HtCap) ?
+              MrvlAssocBssIe(Bss, MRVL_IE_HT_CAPABILITIES, MRVL_HT_CAP_LENGTH) : NULL;
+    if (ApHtCap != NULL)
+    {
+        for (i = 0; i < MRVL_HT_MCS_RX_MASK_MAX * 8; i++)
+        {
+            UCHAR Bit = (UCHAR)(1 << (i % 8));
+
+            if ((HtCap[MRVL_HT_MCS_OFFSET + i / 8] & ApHtCap[MRVL_HT_MCS_OFFSET + i / 8] & Bit) != 0)
+            {
+                Best = max(Best, (ULONG64)MrvlAssocHtRate20[i % 8] * (i / 8 + 1) * 100000);
+            }
+        }
+        if (Best != 0)
+        {
+            return Best;
+        }
+    }
+
+    Count = MrvlAssocCommonRates(Bss, Rates);
+    ASSERT(Count <= MRVL_ASSOC_MAX_RATES);
+    for (i = 0; i < Count; i++)
+    {
+        Best = max(Best, (ULONG64)(Rates[i] & 0x7F) * 500000);
+    }
+    return Best;
 }
 
 NTSTATUS

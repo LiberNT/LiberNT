@@ -144,6 +144,7 @@ typedef struct _MRVL_ADAPTER
     ULONG PendingAddbaCount;
     UCHAR PendingDelba;
     UCHAR PendingDelbaPeer[MRVL_BA_MAX_TID][MRVL_ADDRESS_LENGTH];
+    ULONG64 LinkSpeed;
 } MRVL_ADAPTER, *PMRVL_ADAPTER;
 
 static __thread int CmdLockDepth;
@@ -191,6 +192,7 @@ static LONG KeReleaseMutex(KMUTEX *M, BOOLEAN Wait)
 
 /* Recorded side effects */
 static ULONG Disassociations, LinkUps, LinkDowns, Wakes, Commands, QueueCalls;
+static ULONG64 LastXmitSpeed, LastRcvSpeed;
 static ULONG LastReason;
 static int DisassociatedAfterReset;
 static UCHAR LastMac[6];
@@ -224,6 +226,8 @@ static VOID MrvlIndicateDot11Status(PMRVL_ADAPTER A, NDIS_STATUS Code, PVOID Buf
     {
         NDIS_LINK_STATE *L = Buffer;
         CHECK(Size == sizeof(*L));
+        LastXmitSpeed = L->XmitLinkSpeed;
+        LastRcvSpeed = L->RcvLinkSpeed;
         if (L->MediaConnectState == MediaConnectStateConnected)
             LinkUps++;
         else
@@ -507,6 +511,26 @@ static void TestConnect(void)
 
 /* Keys: CCMP and TKIP reach the firmware as KEY_MATERIAL, anything else is refused before a command is sent, and a
  * firmware failure is returned. */
+/* The link state reports the association's rate, not a fixed 54 Mbit/s; a link down reports an unknown speed. */
+static void TestLinkSpeed(void)
+{
+    Reset(TRUE);
+    Adapter.LinkSpeed = 130000000;
+    MrvlIndicateLinkState(&Adapter, TRUE);
+    CHECK(LinkUps == 1);
+    CHECK(LastXmitSpeed == 130000000);
+    CHECK(LastRcvSpeed == 130000000);
+
+    Adapter.LinkSpeed = 11000000;
+    MrvlIndicateLinkState(&Adapter, TRUE);
+    CHECK(LastXmitSpeed == 11000000 && LastRcvSpeed == 11000000);
+
+    MrvlIndicateLinkState(&Adapter, FALSE);
+    CHECK(LinkDowns == 1);
+    CHECK(LastXmitSpeed == NDIS_LINK_SPEED_UNKNOWN && LastRcvSpeed == NDIS_LINK_SPEED_UNKNOWN);
+    CHECK(Adapter.Lock.Held == 0);
+}
+
 static void TestKeys(void)
 {
     UCHAR Key[32];
@@ -898,6 +922,7 @@ int main(void)
     TestEvents();
     TestDisconnect();
     TestConnect();
+    TestLinkSpeed();
     TestKeys();
     TestReset();
     TestResetAfterEvent();

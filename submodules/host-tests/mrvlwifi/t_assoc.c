@@ -13,6 +13,7 @@
 
 #define RtlFillMemory(d, n, v) memset((d), (v), (n))
 #define RtlEqualMemory(a, b, n) (memcmp((a), (b), (n)) == 0)
+#define max(a, b) ((a) > (b) ? (a) : (b))
 
 static const UCHAR MrvlAssocCardRates[] = MRVL_SCAN_RATES_INIT;
 #include "mrvlwifi_assoc_code.h"
@@ -82,6 +83,7 @@ static void TestConnectWiring(void)
     static MRVL_ADAPTER Adapter;
     UCHAR Buf[MRVL_CMD_MAX_BODY], Ht[MRVL_HT_CAP_LENGTH];
     ULONG Len;
+    ULONG64 Speed;
 
     memset(&Bss, 0, sizeof(Bss));
     Bss.Channel = 6;
@@ -95,14 +97,75 @@ static void TestConnectWiring(void)
     Adapter.Dot11nDevCap = 0x25830033;
     Adapter.DevMcsSupport = 0x22;
     Len = 0;
-    CHECK(MrvlConnectBuildAssoc(&Adapter, &Bss, NULL, 0, Buf, &Len) == STATUS_SUCCESS);
+    Speed = 0;
+    CHECK(MrvlConnectBuildAssoc(&Adapter, &Bss, NULL, 0, Buf, &Len, &Speed) == STATUS_SUCCESS);
     CHECK(Len == BASE_LEN + 41);
+    CHECK(Speed == 130000000ULL);
     CHECK(Le16(Buf + BASE_LEN) == 45 && memcmp(Buf + BASE_LEN + 4, Ht, sizeof(Ht)) == 0);
 
     /* Firmware without 11n: WMM only. */
     Adapter.FwCapInfo = 0x00000FA3 & ~(1UL << 11);
-    CHECK(MrvlConnectBuildAssoc(&Adapter, &Bss, NULL, 0, Buf, &Len) == STATUS_SUCCESS);
+    CHECK(MrvlConnectBuildAssoc(&Adapter, &Bss, NULL, 0, Buf, &Len, &Speed) == STATUS_SUCCESS);
     CHECK(Len == BASE_LEN + 11 && Le16(Buf + BASE_LEN) == 221);
+    CHECK(Speed == 54000000ULL);
+}
+
+/* Highest rate both sides support: HT MCS at 20 MHz with the 800 ns guard interval (IEEE 802.11-2012 tables 20-30
+ * to 20-33), else the highest common legacy rate in 500 kbit/s units. */
+static void TestLinkSpeed(void)
+{
+    static MRVL_BSS_ENTRY Bss;
+    static const UCHAR Rates11b[] = { 1, 4, 0x82, 0x84, 0x8B, 0x96 };
+    UCHAR Ht2[MRVL_HT_CAP_LENGTH], Ht1[MRVL_HT_CAP_LENGTH], Rsn[64], ApHt[sizeof(HtIe)];
+    ULONG RsnLen;
+
+    memset(&Bss, 0, sizeof(Bss));
+    Bss.Channel = 6;
+    Bss.SsidLength = 3;
+    memcpy(Bss.Ssid, "abc", 3);
+    CHECK(MrvlAssocBuildHtCap(0x00000FA3, 0x25830033, 0x22, Ht2) == STATUS_SUCCESS);
+    CHECK(MrvlAssocBuildHtCap(0x00000FA3, 0x25830033, 0x11, Ht1) == STATUS_SUCCESS);
+
+    /* 2x2 card and a 2-stream HT AP: MCS 15, 130 Mbit/s, what Windows RT reports on the same AP. */
+    SetIes(&Bss, HtIe, sizeof(HtIe), WmmParamIe, sizeof(WmmParamIe), NULL, 0);
+    CHECK(MrvlAssocLinkSpeed(&Bss, NULL, 0, Ht2) == 130000000ULL);
+    CHECK(MrvlAssocLinkSpeed(&Bss, NULL, 0, Ht1) == 65000000ULL);
+
+    /* A 1-stream AP caps the 2x2 card at MCS 7; a 3-stream AP does not raise it past MCS 15. */
+    memcpy(ApHt, HtIe, sizeof(HtIe));
+    ApHt[2 + 4] = 0;
+    SetIes(&Bss, ApHt, sizeof(ApHt), WmmParamIe, sizeof(WmmParamIe), NULL, 0);
+    CHECK(MrvlAssocLinkSpeed(&Bss, NULL, 0, Ht2) == 65000000ULL);
+    ApHt[2 + 4] = 0x01;
+    SetIes(&Bss, ApHt, sizeof(ApHt), WmmParamIe, sizeof(WmmParamIe), NULL, 0);
+    CHECK(MrvlAssocLinkSpeed(&Bss, NULL, 0, Ht2) == 65000000ULL);
+    ApHt[2 + 4] = 0xFF;
+    ApHt[2 + 5] = 0xFF;
+    SetIes(&Bss, ApHt, sizeof(ApHt), WmmParamIe, sizeof(WmmParamIe), NULL, 0);
+    CHECK(MrvlAssocLinkSpeed(&Bss, NULL, 0, Ht2) == 130000000ULL);
+
+    /* No HT association (no WMM, no card HT, a TKIP pairwise cipher or a truncated HT element): 54 Mbit/s. */
+    SetIes(&Bss, HtIe, sizeof(HtIe), NULL, 0, NULL, 0);
+    CHECK(MrvlAssocLinkSpeed(&Bss, NULL, 0, Ht2) == 54000000ULL);
+    SetIes(&Bss, HtIe, sizeof(HtIe), WmmParamIe, sizeof(WmmParamIe), NULL, 0);
+    CHECK(MrvlAssocLinkSpeed(&Bss, NULL, 0, NULL) == 54000000ULL);
+    CHECK(MrvlAssocBuildRsnIe(Rsn, sizeof(Rsn), 2, 2, 2, &RsnLen) == STATUS_SUCCESS);
+    CHECK(MrvlAssocLinkSpeed(&Bss, Rsn, RsnLen, Ht2) == 54000000ULL);
+    CHECK(MrvlAssocBuildRsnIe(Rsn, sizeof(Rsn), 4, 4, 2, &RsnLen) == STATUS_SUCCESS);
+    CHECK(MrvlAssocLinkSpeed(&Bss, Rsn, RsnLen, Ht2) == 130000000ULL);
+    memcpy(ApHt, HtIe, sizeof(HtIe));
+    ApHt[1] = 4;
+    SetIes(&Bss, WmmParamIe, sizeof(WmmParamIe), ApHt, 6, NULL, 0);
+    CHECK(MrvlAssocLinkSpeed(&Bss, NULL, 0, Ht2) == 54000000ULL);
+
+    /* An 11b AP: 11 Mbit/s. */
+    memcpy(Bss.Ie, Rates11b, sizeof(Rates11b));
+    Bss.IeLength = sizeof(Rates11b);
+    CHECK(MrvlAssocLinkSpeed(&Bss, NULL, 0, Ht2) == 11000000ULL);
+
+    /* No common rate at all. */
+    Bss.IeLength = 0;
+    CHECK(MrvlAssocLinkSpeed(&Bss, NULL, 0, Ht2) == 0);
 }
 
 static void TestHtWmm(void)
@@ -290,6 +353,7 @@ int main(void)
     TestHtCap();
     TestHtWmm();
     TestConnectWiring();
+    TestLinkSpeed();
 
     printf("%d checks, %d failures\n", Checks, Failures);
     return Failures ? 1 : 0;

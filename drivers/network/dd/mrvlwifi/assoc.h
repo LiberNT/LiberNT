@@ -86,6 +86,13 @@ MrvlAssocBuild(
     _In_reads_bytes_opt_(MRVL_HT_CAP_LENGTH) const UCHAR *HtCap,
     _Out_ PULONG Length);
 
+ULONG64
+MrvlAssocLinkSpeed(
+    _In_ const MRVL_BSS_ENTRY *Bss,
+    _In_reads_bytes_opt_(RsnLength) const UCHAR *RsnIe,
+    _In_ ULONG RsnLength,
+    _In_reads_bytes_opt_(MRVL_HT_CAP_LENGTH) const UCHAR *HtCap);
+
 NTSTATUS
 MrvlAssocParse(
     _In_reads_bytes_(Length) const UCHAR *Body,

@@ -32,7 +32,9 @@ target_include_directories(mrvlwifi_scan PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${R
 add_test(NAME mrvlwifi.scan COMMAND mrvlwifi_scan)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_assoc_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/assoc.c
-    FUNCTIONS MrvlAssocPutLe16 MrvlAssocGetLe16 MrvlAssocBuildRsnIe MrvlAssocCardHasRate MrvlAssocBuildHtCap MrvlAssocBssHasIe MrvlAssocCommonRates MrvlAssocBuild MrvlAssocParse)
+    BLOCKS "static const USHORT MrvlAssocHtRate20" "static const USHORT MrvlAssocHtRate20"
+    FUNCTIONS MrvlAssocPutLe16 MrvlAssocGetLe16 MrvlAssocBuildRsnIe MrvlAssocCardHasRate MrvlAssocBuildHtCap MrvlAssocBssHasIe
+    MrvlAssocBssIe MrvlAssocUseHt MrvlAssocCommonRates MrvlAssocBuild MrvlAssocLinkSpeed MrvlAssocParse)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_assoc_conn.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/conn.c
     FUNCTIONS MrvlConnectBuildAssoc)
 add_executable(mrvlwifi_assoc t_assoc.c ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_assoc_code.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_assoc_conn.h)
@@ -71,7 +73,6 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_frame.h SOURCE ${REACTOS_
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_key.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/key.c
     FUNCTIONS MrvlKeyPutLe16 MrvlKeyBuild)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_conn.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/conn.c
-    BLOCKS "#define MRVL_LINK_SPEED_BPS" "#define MRVL_LINK_SPEED_BPS"
     FUNCTIONS MrvlIndicateLinkState MrvlIndicateDisassociation MrvlConnectRequest MrvlDisconnectRequest MrvlConnectionLost MrvlSetKey)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_io.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/io.c
     FUNCTIONS MrvlIoReorderUpdated MrvlIoResetReorderLocked MrvlIoResetReorder MrvlIoHandleBlockAckEvent MrvlIoHandleEvent

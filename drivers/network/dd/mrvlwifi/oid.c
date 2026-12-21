@@ -11,7 +11,6 @@
 #define MRVL_VENDOR_ID          0x00000200
 #define MRVL_VENDOR_DESCRIPTION "Marvell Avastar 88W8797 SDIO WiFi Adapter"
 #define MRVL_DRIVER_VERSION     0x00010000
-#define MRVL_LINK_SPEED_100BPS  540000
 
 static const DOT11_DATA_RATE_MAPPING_ENTRY MrvlDataRateMappings[] =
 {
@@ -150,6 +149,19 @@ MrvlOidQueryList(
 }
 
 static
+ULONG
+MrvlLinkSpeed100Bps(
+    _In_ PMRVL_ADAPTER Adapter)
+{
+    ULONG64 LinkSpeed;
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    LinkSpeed = Adapter->Associated ? Adapter->LinkSpeed : 0;
+    NdisReleaseSpinLock(&Adapter->Lock);
+    return (ULONG)(LinkSpeed / 100);
+}
+
+static
 NDIS_STATUS
 MrvlOidQuery(
     _In_ PMRVL_ADAPTER Adapter,
@@ -200,7 +212,7 @@ MrvlOidQuery(
         case OID_GEN_MAXIMUM_LOOKAHEAD:
             return MrvlOidQueryUlong(Request, DOT11_MAX_PDU_SIZE);
         case OID_GEN_LINK_SPEED:
-            return MrvlOidQueryUlong(Request, MrvlIsAssociated(Adapter) ? MRVL_LINK_SPEED_100BPS : 0);
+            return MrvlOidQueryUlong(Request, MrvlLinkSpeed100Bps(Adapter));
         case OID_GEN_MEDIA_CONNECT_STATUS:
             return MrvlOidQueryUlong(Request, MrvlIsAssociated(Adapter) ? MediaConnectStateConnected : MediaConnectStateDisconnected);
         case OID_GEN_MAXIMUM_SEND_PACKETS:
