@@ -16,12 +16,14 @@ typedef LONG (WINAPI *FN_RegOpenKeyTransactedA)(HKEY, LPCSTR, DWORD, REGSAM, PHK
 typedef HANDLE (WINAPI *FN_CreateTransaction)(LPSECURITY_ATTRIBUTES, LPGUID, DWORD, DWORD, DWORD, DWORD, LPWSTR);
 typedef BOOL (WINAPI *FN_RollbackTransaction)(HANDLE);
 typedef NTSTATUS (NTAPI *FN_NtOpenKeyTransacted)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, HANDLE);
+typedef NTSTATUS (NTAPI *FN_NtCreateKeyTransacted)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, ULONG, PUNICODE_STRING, ULONG, HANDLE, PULONG);
 
 static FN_RegOpenKeyTransactedW pRegOpenKeyTransactedW;
 static FN_RegOpenKeyTransactedA pRegOpenKeyTransactedA;
 static FN_CreateTransaction pCreateTransaction;
 static FN_RollbackTransaction pRollbackTransaction;
 static FN_NtOpenKeyTransacted pNtOpenKeyTransacted;
+static FN_NtCreateKeyTransacted pNtCreateKeyTransacted;
 
 static void
 Test_Parameters(HANDLE hTransaction)
@@ -111,6 +113,9 @@ Test_NtStatus(void)
     OBJECT_ATTRIBUTES ObjectAttributes;
     HANDLE hKey;
     NTSTATUS Status;
+    BOOL IsWow64 = FALSE;
+
+    IsWow64Process(GetCurrentProcess(), &IsWow64);
 
     if (!pNtOpenKeyTransacted)
     {
@@ -128,7 +133,18 @@ Test_NtStatus(void)
     hKey = (HANDLE)1;
     Status = pNtOpenKeyTransacted(&hKey, KEY_READ, &ObjectAttributes, INVALID_HANDLE_VALUE);
     ok(Status == STATUS_OBJECT_TYPE_MISMATCH, "invalid transaction: status 0x%08lx\n", Status);
-    ok(hKey == (HANDLE)1, "invalid transaction: handle %p\n", hKey);
+    ok(hKey == (IsWow64 ? NULL : (HANDLE)1), "invalid transaction: handle %p\n", hKey);
+
+    if (!pNtCreateKeyTransacted)
+    {
+        skip("ntdll!NtCreateKeyTransacted is missing\n");
+        return;
+    }
+
+    hKey = (HANDLE)1;
+    Status = pNtCreateKeyTransacted(&hKey, KEY_READ, &ObjectAttributes, 0, NULL, 0, NULL, NULL);
+    ok(Status == STATUS_INVALID_HANDLE, "create, NULL transaction: status 0x%08lx\n", Status);
+    ok(hKey == (HANDLE)1, "create, NULL transaction: handle %p\n", hKey);
 }
 
 static void
@@ -187,6 +203,7 @@ START_TEST(RegOpenKeyTransacted)
     pRegOpenKeyTransactedW = (FN_RegOpenKeyTransactedW)GetProcAddress(hAdvapi32, "RegOpenKeyTransactedW");
     pRegOpenKeyTransactedA = (FN_RegOpenKeyTransactedA)GetProcAddress(hAdvapi32, "RegOpenKeyTransactedA");
     pNtOpenKeyTransacted = (FN_NtOpenKeyTransacted)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtOpenKeyTransacted");
+    pNtCreateKeyTransacted = (FN_NtCreateKeyTransacted)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtCreateKeyTransacted");
     ok(pRegOpenKeyTransactedW != NULL, "advapi32!RegOpenKeyTransactedW is missing\n");
     ok(pRegOpenKeyTransactedA != NULL, "advapi32!RegOpenKeyTransactedA is missing\n");
     ok(hKtm != NULL, "ktmw32.dll failed to load, error %lu\n", GetLastError());
