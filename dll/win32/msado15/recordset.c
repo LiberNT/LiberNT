@@ -4159,13 +4159,112 @@ static HRESULT WINAPI recordset_get_StayInSync( _Recordset *iface, VARIANT_BOOL 
     return E_NOTIMPL;
 }
 
+#ifdef __LIBERNT__
+static HRESULT format_recordset_rows( SAFEARRAY *rows, BSTR column_delimiter, BSTR row_delimiter,
+        BSTR null_expr, BSTR *string )
+{
+    const WCHAR *column = column_delimiter, *row = row_delimiter;
+    UINT column_len = SysStringLen( column_delimiter ), row_len = SysStringLen( row_delimiter );
+    UINT null_len = SysStringLen( null_expr ), cell_len;
+    ULONG columns = rows->rgsabound[1].cElements, row_count = rows->rgsabound[0].cElements;
+    SIZE_T count = (SIZE_T)columns * row_count, i;
+    VARIANT *cells;
+    ULONGLONG length;
+    BSTR cell;
+    WCHAR *output;
+    HRESULT hr;
+
+    if (!column_len)
+    {
+        column = L"\t";
+        column_len = 1;
+    }
+    if (!row_len)
+    {
+        row = L"\r";
+        row_len = 1;
+    }
+    hr = SafeArrayAccessData( rows, (void **)&cells );
+    if (FAILED(hr)) return hr;
+
+    length = (ULONGLONG)(count - row_count) * column_len + (ULONGLONG)row_count * row_len;
+    for (i = 0; i < count && length <= UINT_MAX / sizeof(WCHAR); ++i)
+    {
+        if (V_VT(&cells[i]) == VT_NULL)
+            length += null_len;
+        else
+        {
+            hr = VariantChangeType( &cells[i], &cells[i], VARIANT_NOVALUEPROP, VT_BSTR );
+            if (FAILED(hr)) break;
+            length += SysStringLen( V_BSTR(&cells[i]) );
+        }
+    }
+    if (SUCCEEDED(hr))
+    {
+        if (length > UINT_MAX / sizeof(WCHAR)) hr = E_OUTOFMEMORY;
+        else
+        {
+            *string = SysAllocStringLen( NULL, (UINT)length );
+            if (!*string) hr = E_OUTOFMEMORY;
+        }
+    }
+    if (SUCCEEDED(hr))
+    {
+        output = *string;
+        for (i = 0; i < count; ++i)
+        {
+            cell = V_VT(&cells[i]) == VT_NULL ? null_expr : V_BSTR(&cells[i]);
+            cell_len = SysStringLen( cell );
+            if (cell_len)
+            {
+                memcpy( output, cell, cell_len * sizeof(WCHAR) );
+                output += cell_len;
+            }
+            if ((i + 1) % columns)
+            {
+                memcpy( output, column, column_len * sizeof(WCHAR) );
+                output += column_len;
+            }
+            else
+            {
+                memcpy( output, row, row_len * sizeof(WCHAR) );
+                output += row_len;
+            }
+        }
+    }
+    SafeArrayUnaccessData( rows );
+    return hr;
+}
+#endif
+
 static HRESULT WINAPI recordset_GetString( _Recordset *iface, StringFormatEnum string_format, LONG num_rows,
                                            BSTR column_delimiter, BSTR row_delimiter, BSTR null_expr,
                                            BSTR *ret_string )
 {
+#ifdef __LIBERNT__
+    VARIANT missing = {0}, rows;
+    HRESULT hr;
+
+    TRACE( "%p, %u, %ld, %s, %s, %s, %p\n", iface, string_format, num_rows, debugstr_w(column_delimiter),
+           debugstr_w(row_delimiter), debugstr_w(null_expr), ret_string );
+
+    if (!ret_string) return E_INVALIDARG;
+    *ret_string = NULL;
+    if (string_format != adClipString) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+
+    V_VT(&missing) = VT_ERROR;
+    V_ERROR(&missing) = DISP_E_PARAMNOTFOUND;
+    VariantInit( &rows );
+    hr = recordset_GetRows( iface, num_rows, missing, missing, &rows );
+    if (SUCCEEDED(hr))
+        hr = format_recordset_rows( V_ARRAY(&rows), column_delimiter, row_delimiter, null_expr, ret_string );
+    VariantClear( &rows );
+    return hr;
+#else
     FIXME( "%p, %u, %ld, %s, %s, %s, %p\n", iface, string_format, num_rows, debugstr_w(column_delimiter),
            debugstr_w(row_delimiter), debugstr_w(null_expr), ret_string );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_get_DataMember( _Recordset *iface, BSTR *data_member )

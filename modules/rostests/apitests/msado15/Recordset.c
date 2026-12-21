@@ -800,6 +800,90 @@ TestMoveWithinCache(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+CheckGetString(IDispatch *Recordset, VARIANT *Args, UINT Count, PCWSTR Expected)
+{
+    VARIANT Result;
+
+    VariantInit(&Result);
+    Invoke(Recordset, L"GetString", DISPATCH_METHOD, Args, Count, &Result, S_OK);
+    ok(V_VT(&Result) == VT_BSTR, "GetString returned type %u\n", V_VT(&Result));
+    if (V_VT(&Result) == VT_BSTR)
+        ok(V_BSTR(&Result) && !wcscmp(V_BSTR(&Result), Expected),
+           "GetString returned %s, expected %s\n", wine_dbgstr_w(V_BSTR(&Result)), wine_dbgstr_w(Expected));
+    VariantClear(&Result);
+}
+
+static void
+TestGetString(void)
+{
+    static const PCWSTR AdditionalFields[] = {L"Amount"};
+    IDispatch *Recordset = NewRecordset();
+    VARIANT Args[5] = {0}, Amount[2] = {0};
+    LONG Index;
+
+    if (!Recordset)
+        return;
+    PutLong(Recordset, L"CursorLocation", 3, S_OK);
+    PutLong(Recordset, L"LockType", 3, S_OK);
+    if (!OpenRecordset(Recordset, AdditionalFields, ARRAY_SIZE(AdditionalFields)))
+    {
+        IDispatch_Release(Recordset);
+        return;
+    }
+    Invoke(Recordset, L"GetString", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_NO_CURRENT_RECORD);
+
+    V_VT(&Amount[0]) = VT_I4;
+    V_VT(&Amount[1]) = VT_I4;
+    V_I4(&Amount[1]) = 1;
+    for (Index = 1; Index <= 3; ++Index)
+    {
+        AddRow(Recordset, 100 + Index);
+        V_I4(&Amount[0]) = 200 + Index;
+        Invoke(Recordset, L"Collect", DISPATCH_PROPERTYPUT, Amount, ARRAY_SIZE(Amount), NULL, S_OK);
+        Invoke(Recordset, L"Update", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    }
+
+    Invoke(Recordset, L"MoveFirst", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckGetString(Recordset, NULL, 0, L"101\t201\r102\t202\r103\t203\r");
+    CheckLong(Recordset, L"AbsolutePosition", -3);
+    Invoke(Recordset, L"GetString", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_NO_CURRENT_RECORD);
+
+    Invoke(Recordset, L"MoveFirst", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    V_VT(&Args[4]) = VT_I4;
+    V_I4(&Args[4]) = 0;
+    V_VT(&Args[3]) = VT_I4;
+    V_I4(&Args[3]) = 1;
+    Invoke(Recordset, L"GetString", DISPATCH_METHOD, &Args[3], 2, NULL, ADO_E_INVALID_ARGUMENT);
+    V_I4(&Args[4]) = 2;
+    V_I4(&Args[3]) = 0;
+    Invoke(Recordset, L"GetString", DISPATCH_METHOD, &Args[3], 2, NULL, ADO_E_ILLEGAL_OPERATION);
+    CheckLong(Recordset, L"AbsolutePosition", 1);
+
+    V_I4(&Args[3]) = 2;
+    CheckGetString(Recordset, &Args[3], 2, L"101\t201\r102\t202\r");
+    CheckLong(Recordset, L"AbsolutePosition", 3);
+    V_VT(&Args[0]) = VT_BSTR;
+    V_BSTR(&Args[0]) = SysAllocString(L"empty");
+    V_VT(&Args[1]) = VT_BSTR;
+    V_BSTR(&Args[1]) = SysAllocString(L";");
+    V_VT(&Args[2]) = VT_BSTR;
+    V_BSTR(&Args[2]) = SysAllocString(L"|");
+    ok(V_BSTR(&Args[0]) && V_BSTR(&Args[1]) && V_BSTR(&Args[2]), "Allocating GetString arguments failed\n");
+    if (V_BSTR(&Args[0]) && V_BSTR(&Args[1]) && V_BSTR(&Args[2]))
+    {
+        V_I4(&Args[3]) = 5;
+        CheckGetString(Recordset, Args, ARRAY_SIZE(Args), L"103|203;");
+        CheckLong(Recordset, L"AbsolutePosition", -3);
+    }
+    VariantClear(&Args[0]);
+    VariantClear(&Args[1]);
+    VariantClear(&Args[2]);
+    Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    Invoke(Recordset, L"GetString", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -823,5 +907,6 @@ START_TEST(RecordsetConfiguration)
     TestMoveAfterAddNew();
     TestRelativeMove();
     TestMoveWithinCache();
+    TestGetString();
     CoUninitialize();
 }
