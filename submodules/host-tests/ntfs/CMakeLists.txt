@@ -5,6 +5,13 @@
 
 find_program(NTFS_TEST_CXX NAMES c++ clang++ g++)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/lazy_flush.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new/env/km/km.cpp
+    FUNCTIONS NtfsCacheFlushSome NtfsCacheLazyWorker)
+add_executable(ntfs_lazy_flush t_lazy_flush.c ${CMAKE_CURRENT_BINARY_DIR}/lazy_flush.h)
+target_include_directories(ntfs_lazy_flush PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ntfs.lazy_flush COMMAND ntfs_lazy_flush)
+
 host_c_test(NAME ntfs.write_stamp SOURCE t_write_stamp.c COMPONENT ntfs)
 host_c_test(NAME ntfs.device_control SOURCE t_device_control.c COMPONENT ntfs)
 host_c_test(NAME ntfs.basic_archive SOURCE t_basic_archive.c COMPONENT ntfs)
