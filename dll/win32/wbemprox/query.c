@@ -1301,6 +1301,10 @@ VARTYPE to_vartype( CIMTYPE type )
 
     case CIM_REAL32:    return VT_R4;
 
+#ifdef __LIBERNT__
+    case CIM_OBJECT:    return VT_UNKNOWN;
+#endif
+
     default:
         ERR( "unhandled type %lu\n", type );
         break;
@@ -1519,6 +1523,9 @@ HRESULT get_propval( const struct view *view, UINT index, const WCHAR *name, VAR
         if ((table->columns[column].type & COL_FLAG_NULLABLE) && val == WBEMPROX_NULL_UINT8)
             vartype = VT_NULL;
         break;
+    case CIM_OBJECT:
+        vartype = VT_NULL;
+        break;
     case CIM_SINT8:
     case CIM_SINT16:
     case CIM_SINT32:
@@ -1653,6 +1660,12 @@ HRESULT to_longlong( VARIANT *var, LONGLONG *val, CIMTYPE *type )
         *val = V_UI4( var );
         *type = CIM_UINT32;
         break;
+#ifdef __LIBERNT__
+    case VT_UNKNOWN:
+        *val = (INT_PTR)V_UNKNOWN( var );
+        *type = CIM_OBJECT;
+        break;
+#endif
     case VT_NULL:
         *val = 0;
         break;

@@ -79,6 +79,10 @@ UINT get_type_size( CIMTYPE type )
         return sizeof(WCHAR *);
     case CIM_REAL32:
         return sizeof(FLOAT);
+#ifdef __LIBERNT__
+    case CIM_OBJECT:
+        return sizeof(IUnknown *);
+#endif
     default:
         ERR( "unhandled type %lu\n", type );
         break;
@@ -154,6 +158,11 @@ HRESULT get_value( const struct table *table, UINT row, UINT column, LONGLONG *v
     case CIM_REAL32:
         memcpy( val, ptr, sizeof(FLOAT) );
         break;
+#ifdef __LIBERNT__
+    case CIM_OBJECT:
+        *val = (INT_PTR)*(IUnknown * const *)ptr;
+        break;
+#endif
     default:
         ERR("invalid column type %u\n", table->columns[column].type & COL_TYPE_MASK);
         *val = 0;

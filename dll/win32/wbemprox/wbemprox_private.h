@@ -157,6 +157,9 @@ struct field
         LONGLONG ival;
         WCHAR *sval;
         struct array *aval;
+#ifdef __LIBERNT__
+        IUnknown *object;
+#endif
     } u;
 };
 
@@ -308,6 +311,52 @@ HRESULT WmiCreateMethodResult(enum wbm_namespace Namespace, const WCHAR *Class, 
 BOOL WmiIsSingleton(const WCHAR *Class);
 BSTR WmiKeylessPath(const WCHAR *Class);
 HRESULT WmiCheckMethodTarget(const WCHAR *Class, const WCHAR *Method, BOOL HasKeys, UINT Objects);
+typedef struct _WMI_PROCESS
+{
+    WCHAR *Name;
+    LONGLONG CreationTime;
+    UINT64 KernelTime;
+    UINT64 UserTime;
+    UINT32 Id;
+    UINT32 ParentId;
+    UINT32 Priority;
+    UINT32 Threads;
+    UINT32 Handles;
+    UINT32 SessionId;
+    UINT32 PageFaults;
+    UINT32 PageFileUsage;
+    UINT32 PeakPageFileUsage;
+    UINT32 PeakWorkingSetSize;
+    UINT32 MinimumWorkingSetSize;
+    UINT32 MaximumWorkingSetSize;
+    UINT32 QuotaPagedPoolUsage;
+    UINT32 QuotaPeakPagedPoolUsage;
+    UINT32 QuotaNonPagedPoolUsage;
+    UINT32 QuotaPeakNonPagedPoolUsage;
+    UINT64 WorkingSetSize;
+    UINT64 VirtualSize;
+    UINT64 PeakVirtualSize;
+    UINT64 PrivatePageCount;
+    UINT64 ReadOperationCount;
+    UINT64 WriteOperationCount;
+    UINT64 OtherOperationCount;
+    UINT64 ReadTransferCount;
+    UINT64 WriteTransferCount;
+    UINT64 OtherTransferCount;
+} WMI_PROCESS;
+
+WMI_PROCESS *WmiListProcesses(ULONG *Count);
+void WmiFreeProcesses(WMI_PROCESS *Processes, ULONG Count);
+WCHAR *WmiFormatTime(LONGLONG Time);
+typedef struct _WMI_STARTUP
+{
+    STARTUPINFOW Info;
+    DWORD Flags;
+    WCHAR *Environment;
+} WMI_STARTUP;
+
+UINT32 WmiReadStartup(const VARIANT *Value, WMI_STARTUP *Startup);
+void WmiFreeStartup(WMI_STARTUP *Startup);
 HRESULT process_create(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
 HRESULT reg_create_key(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
 HRESULT reg_enum_key(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
