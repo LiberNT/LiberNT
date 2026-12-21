@@ -8,10 +8,12 @@ endif()
 file(GLOB _rdpclient_apitest_rc_deps ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/lang/*.rc)
 add_rc_deps(rdpclient_apitest.rc ${_rdpclient_apitest_rc_deps} ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/rdpclient.exe.manifest)
 add_executable(rdpclient_apitest banner.c ClientCertificate.c ClientChannels.c ClientCommandLine.c ClientDefaults.c ClientDevices.c
-    ClientDriveFile.c ClientFile.c ClientH264.c ClientPublisher.c ClientSession.c ClientSignature.c ClientWarning.c testlist.c
+    ClientDisconnect.c ClientDriveFile.c ClientFile.c ClientH264.c ClientPublisher.c ClientSession.c ClientSignature.c
+    ClientWarning.c testlist.c
     rdpclient_apitest.rc
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/certificate.c
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/client.c
+    ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/disconnect.c
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/glyph.cpp
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/publisher.c
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/signature.c
@@ -35,5 +37,5 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     target_link_libraries(rdpclient_apitest libgcc_eh)
 endif()
 set_module_type(rdpclient_apitest win32cui)
-add_importlibs(rdpclient_apitest advapi32 bcrypt comctl32 comdlg32 credui crypt32 cryptui dbghelp dwmapi gdi32 gdiplus imm32 msimg32 ncrypt ole32 rpcrt4 shell32 shlwapi user32 uxtheme winhttp winmm ws2_32 msvcrt kernel32 ntdll)
+add_importlibs(rdpclient_apitest advapi32 bcrypt comctl32 comdlg32 credui crypt32 cryptui dbghelp dwmapi gdi32 gdiplus imm32 msimg32 ncrypt ole32 oleaut32 rpcrt4 shell32 shlwapi user32 uxtheme winhttp winmm ws2_32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET rdpclient_apitest)

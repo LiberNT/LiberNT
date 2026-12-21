@@ -58,6 +58,7 @@ typedef struct DIALOG
     int SizeCount;
     HANDLE H264Worker;
     BOOL H264Enable;
+    const RDPCLIENT_DISCONNECT *Disconnect;
 } DIALOG;
 
 static const struct
@@ -1128,6 +1129,8 @@ static INT_PTR CALLBACK ConnectProc(HWND window, UINT message, WPARAM wParam, LP
         dialog->Expanded = dialog->Path[0] != L'\0';
         LoadPages(dialog);
         Layout(dialog);
+        if (dialog->Disconnect)
+            PostMessageW(window, WM_APP + 2, 0, 0);
         return TRUE;
     case WM_PAINT:
         PaintBanner(dialog, window);
@@ -1137,6 +1140,9 @@ static INT_PTR CALLBACK ConnectProc(HWND window, UINT message, WPARAM wParam, LP
         return TRUE;
     case WM_APP + 1:
         H264Changed(dialog, (DWORD)wParam);
+        return TRUE;
+    case WM_APP + 2:
+        RdpClientShowDisconnect(dialog->Instance, window, dialog->Disconnect);
         return TRUE;
     case WM_NOTIFY:
         if (((NMHDR *)lParam)->idFrom == IDC_TABS && ((NMHDR *)lParam)->code == TCN_SELCHANGE)
@@ -1184,7 +1190,8 @@ static INT_PTR CALLBACK ConnectProc(HWND window, UINT message, WPARAM wParam, LP
     return FALSE;
 }
 
-INT_PTR RdpClientConnectDialog(HINSTANCE instance, rdpFile **file, WCHAR *path, size_t count)
+INT_PTR RdpClientConnectDialog(HINSTANCE instance, rdpFile **file, WCHAR *path, size_t count,
+                               const RDPCLIENT_DISCONNECT *disconnect)
 {
     INITCOMMONCONTROLSEX controls = { sizeof(controls), ICC_TAB_CLASSES | ICC_BAR_CLASSES | ICC_TREEVIEW_CLASSES |
                                                                  ICC_LINK_CLASS };
@@ -1197,6 +1204,7 @@ INT_PTR RdpClientConnectDialog(HINSTANCE instance, rdpFile **file, WCHAR *path, 
     dialog.File = *file;
     dialog.Path = path;
     dialog.PathCount = count;
+    dialog.Disconnect = disconnect;
     InitCommonControlsEx(&controls);
     if (!RdpClientGlyphsStart())
         return -1;

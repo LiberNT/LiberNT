@@ -16,6 +16,7 @@
 #include "certificate.h"
 #include "client.h"
 #include "dialog.h"
+#include "disconnect.h"
 #include "publisher.h"
 #include "resource.h"
 #include "store.h"
@@ -49,15 +50,28 @@ static char **Utf8Arguments(int *argc)
     return argv;
 }
 
-static int Connect(rdpContext *context)
+static void SetHost(rdpSettings *settings, RDPCLIENT_DISCONNECT *disconnect)
+{
+    const char *host = freerdp_settings_get_string(settings, FreeRDP_ServerHostname);
+    if (!host || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, host, -1, disconnect->Host,
+                                      ARRAYSIZE(disconnect->Host)))
+        disconnect->Host[0] = L'\0';
+}
+
+static int Connect(rdpContext *context, RDPCLIENT_DISCONNECT *disconnect, BOOL *show)
 {
     DWORD code = 1;
     HANDLE thread;
+    BOOL connected;
     if (freerdp_client_start(context) != 0) return 1;
     thread = freerdp_client_get_thread(context);
     if (thread && WaitForSingleObject(thread, INFINITE) == WAIT_OBJECT_0 && !GetExitCodeThread(thread, &code))
         code = 1;
+    GetSystemTime(&disconnect->Time);
+    connected = ((wfContext *)context)->hwnd != NULL;
     if (freerdp_client_stop(context) != 0) return 1;
+    SetHost(context->settings, disconnect);
+    *show = RdpClientDisconnectCode(code, connected, disconnect);
     return (int)code;
 }
 
@@ -149,39 +163,13 @@ static BOOL SetTitle(HINSTANCE instance, rdpSettings *settings, RDPCLIENT_MODE m
     return result;
 }
 
-INT WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR commandLine, int show)
+static int Session(HINSTANCE instance, RDPCLIENT_MODE mode, rdpFile *file, int argc, char **argv, const WCHAR *path,
+                   RDPCLIENT_DISCONNECT *disconnect, BOOL *show)
 {
     RDP_CLIENT_ENTRY_POINTS entry = {0};
-    rdpContext *context = NULL;
-    rdpFile *file = NULL;
-    WCHAR path[MAX_PATH] = L"";
-    RDPCLIENT_MODE mode;
-    const char *name;
-    char **argv;
-    int argc = 0, total, status, result = 1;
-
-    UNREFERENCED_PARAMETER(previous);
-    UNREFERENCED_PARAMETER(commandLine);
-    UNREFERENCED_PARAMETER(show);
-
-    if (!RdpClientRestrictLibraries()) return 1;
-    argv = Utf8Arguments(&argc);
-    if (!argv)
-        return 1;
-    total = argc;
-    mode = RdpClientMode(&argc, argv, &name);
-    if (mode != RdpClientConnect)
-    {
-        HideOwnConsole();
-        file = EditFile(instance, name, path, ARRAYSIZE(path));
-        if (!file || RdpClientConnectDialog(instance, &file, path, ARRAYSIZE(path)) != IDOK)
-        {
-            result = file ? 0 : 1;
-            goto done;
-        }
-    }
-    else if (!RdpClientHasFile(argc, argv) && RdpClientDefaultFile(path, ARRAYSIZE(path)))
-        file = RdpClientReadFile(path);
+    rdpContext *context;
+    int status, result = 1;
+    *show = FALSE;
     RdpClientEntry(&entry);
     context = freerdp_client_context_new(&entry);
     if (!context || !RdpClientUseCertificateDialog(context) || !RdpClientPrepareSettings(context->settings) ||
@@ -202,10 +190,52 @@ INT WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR commandLine, in
     if (RdpClientCompleteSettings(context->settings) && SetTitle(instance, context->settings, mode, argc, argv, path))
     {
         AddDefaultSettings(context->settings);
-        result = Connect(context);
+        result = Connect(context, disconnect, show);
     }
 done:
     freerdp_client_context_free(context);
+    return result;
+}
+
+INT WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR commandLine, int show)
+{
+    RDPCLIENT_DISCONNECT disconnect;
+    rdpFile *file = NULL;
+    WCHAR path[MAX_PATH] = L"";
+    RDPCLIENT_MODE mode;
+    const char *name;
+    char **argv;
+    int argc = 0, total, result = 1;
+    BOOL failed = FALSE;
+
+    UNREFERENCED_PARAMETER(previous);
+    UNREFERENCED_PARAMETER(commandLine);
+    UNREFERENCED_PARAMETER(show);
+
+    if (!RdpClientRestrictLibraries()) return 1;
+    argv = Utf8Arguments(&argc);
+    if (!argv)
+        return 1;
+    total = argc;
+    ZeroMemory(&disconnect, sizeof(disconnect));
+    mode = RdpClientMode(&argc, argv, &name);
+    if (mode != RdpClientConnect)
+    {
+        HideOwnConsole();
+        file = EditFile(instance, name, path, ARRAYSIZE(path));
+        while (file && RdpClientConnectDialog(instance, &file, path, ARRAYSIZE(path),
+                                              failed ? &disconnect : NULL) == IDOK)
+            Session(instance, mode, file, argc, argv, path, &disconnect, &failed);
+        result = file ? 0 : 1;
+    }
+    else
+    {
+        if (!RdpClientHasFile(argc, argv) && RdpClientDefaultFile(path, ARRAYSIZE(path)))
+            file = RdpClientReadFile(path);
+        result = Session(instance, mode, file, argc, argv, path, &disconnect, &failed);
+        if (failed)
+            RdpClientShowDisconnect(instance, NULL, &disconnect);
+    }
     freerdp_client_rdp_file_free(file);
     FreeArguments(argv, total);
     return result;

@@ -20,7 +20,9 @@ HICON RdpClientGlyphColor(LPCWSTR name, int size, COLORREF color);
 
 #ifndef __cplusplus
 #include <freerdp/client/file.h>
-INT_PTR RdpClientConnectDialog(HINSTANCE instance, rdpFile **file, WCHAR *path, size_t count);
+#include "disconnect.h"
+INT_PTR RdpClientConnectDialog(HINSTANCE instance, rdpFile **file, WCHAR *path, size_t count,
+                               const RDPCLIENT_DISCONNECT *disconnect);
 #endif
 
 #ifdef __cplusplus
