@@ -8,8 +8,10 @@
 #pragma once
 
 #include <windows.h>
+#include <wincrypt.h>
 #include <freerdp/settings.h>
 #include <freerdp/client/file.h>
+#include "signature.h"
 
 #define RDPCLIENT_RESOURCE_DRIVES 0x1
 #define RDPCLIENT_RESOURCE_PORTS 0x2
@@ -22,6 +24,11 @@
 DWORD RdpClientFileResources(const rdpFile *file);
 BOOL RdpClientFileTrusted(const char *host, DWORD resources);
 BOOL RdpClientTrustFile(const char *host, DWORD resources);
-BOOL RdpClientPublisherPrompt(HINSTANCE instance, HWND owner, const char *host, DWORD *resources, BOOL *remember);
+BOOL RdpClientPublisherTrusted(PCCERT_CONTEXT signer, DWORD resources);
+BOOL RdpClientTrustPublisher(PCCERT_CONTEXT signer, DWORD resources);
+BOOL RdpClientPublisherPrompt(HINSTANCE instance, HWND owner, const char *host, PCCERT_CONTEXT signer, DWORD *resources,
+                              BOOL *remember);
 BOOL RdpClientDropResources(rdpSettings *settings, DWORD resources);
-BOOL RdpClientCheckPublisher(HINSTANCE instance, rdpSettings *settings, const rdpFile *file);
+RDPCLIENT_SIGNATURE RdpClientReadSignature(const WCHAR *path, PCCERT_CONTEXT *signer);
+void RdpClientShowCorrupt(HINSTANCE instance, HWND owner);
+BOOL RdpClientCheckPublisher(HINSTANCE instance, rdpSettings *settings, const rdpFile *file, PCCERT_CONTEXT signer);

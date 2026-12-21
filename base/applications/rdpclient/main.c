@@ -87,7 +87,17 @@ static BOOL CheckPublisher(HINSTANCE instance, rdpSettings *settings, const char
 {
     WCHAR *path = RdpClientWide(name);
     rdpFile *file = path ? RdpClientReadFile(path) : NULL;
-    BOOL result = file && RdpClientCheckPublisher(instance, settings, file);
+    PCCERT_CONTEXT signer = NULL;
+    BOOL result = FALSE;
+    if (file)
+    {
+        if (RdpClientReadSignature(path, &signer) == RdpClientCorruptFile)
+            RdpClientShowCorrupt(instance, NULL);
+        else
+            result = RdpClientCheckPublisher(instance, settings, file, signer);
+    }
+    if (signer)
+        CertFreeCertificateContext(signer);
     if (path && !file)
         ShowReadError(instance, path);
     freerdp_client_rdp_file_free(file);

@@ -210,10 +210,11 @@ FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL "", IDC_PUB_BANNER, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE | NOT WS_VISIBLE, 8, 5, 24, 24
     LTEXT "このリモート接続の発行元を識別できません。接続しますか?", IDC_PUB_HEADER, 38, 12, 334, 10, SS_NOPREFIX
-    LTEXT "このリモート接続によりローカル コンピューターまたはリモート コンピューターに問題が起きる可能性があります。接続元がわかっているか、またはこの接続を以前も使用したことがある場合のみ接続してください。", -1, 8, 42, 364, 18, SS_NOPREFIX
+    LTEXT "このリモート接続によりローカル コンピューターまたはリモート コンピューターに問題が起きる可能性があります。接続元がわかっているか、またはこの接続を以前も使用したことがある場合のみ接続してください。", IDC_PUB_TEXT, 8, 42, 364, 18, SS_NOPREFIX
     CONTROL "", IDC_PUB_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 8, 68, 32, 32
     LTEXT "発行元:", -1, 46, 70, 80, 8, SS_NOPREFIX
-    LTEXT "不明な発行元", -1, 130, 70, 242, 8, SS_NOPREFIX
+    LTEXT "不明な発行元", IDC_PUB_PUBLISHER, 130, 70, 242, 8, SS_NOPREFIX
+    CONTROL "", IDC_PUB_PUBLISHER_LINK, "SysLink", WS_TABSTOP | NOT WS_VISIBLE, 130, 70, 242, 8
     LTEXT "種類:", -1, 46, 84, 80, 8, SS_NOPREFIX
     LTEXT "リモート デスクトップ接続", -1, 130, 84, 242, 8, SS_NOPREFIX
     LTEXT "リモート コンピューター:", -1, 46, 98, 80, 8, SS_NOPREFIX
@@ -239,6 +240,10 @@ STRINGTABLE
 BEGIN
     IDS_PUB_SHOW "詳細の表示"
     IDS_PUB_HIDE "詳細の非表示"
+    IDS_PUB_SIGNED_HEADER "このリモート接続の発行元を信頼しますか?"
+    IDS_PUB_SIGNED_TEXT "このリモート接続によりローカル コンピューターまたはリモート コンピューターに問題が起きる可能性があります。発行元が信頼できることを確認してから接続してください。"
+    IDS_PUB_SIGNED_REMEMBER "この発行元からのリモート接続について今後確認しない(&O)"
+    IDS_PUB_CORRUPT "この RDP ファイルは破損しています。リモート接続を開始できません。"
 END
 
 STRINGTABLE

@@ -11,6 +11,8 @@
 #include <freerdp/channels/audin.h>
 #include <freerdp/channels/location.h>
 #include <freerdp/channels/rdpdr.h>
+#include <commctrl.h>
+#include <cryptuiapi.h>
 #include "certificate.h"
 #include "client.h"
 #include "dialog.h"
@@ -19,6 +21,8 @@
 #include "store.h"
 
 #define PUBLISHER_KEY L"Software\\Microsoft\\Terminal Server Client\\LocalDevices"
+#define BYPASS_KEY L"Software\\Microsoft\\Terminal Server Client\\PublisherBypassList"
+#define THUMBPRINT_SIZE 20
 #define PUBLISHER_COLUMNS 2
 
 static const struct
@@ -39,6 +43,7 @@ typedef struct PUBLISHER_PROMPT
 {
     HINSTANCE Instance;
     const char *Host;
+    PCCERT_CONTEXT Signer;
     DWORD Resources;
     BOOL Remember;
     BOOL Expanded;
@@ -79,43 +84,82 @@ DWORD RdpClientFileResources(const rdpFile *file)
     return resources;
 }
 
-BOOL RdpClientFileTrusted(const char *host, DWORD resources)
+static BOOL StoredCovers(const WCHAR *path, const WCHAR *name, DWORD resources)
 {
-    WCHAR *name;
     HKEY key;
     DWORD stored = 0, type = REG_NONE, size = sizeof(stored);
-    LSTATUS error;
-    assert(host);
-    name = RdpClientWide(host);
-    if (!name)
-        return FALSE;
-    error = RegOpenKeyExW(HKEY_CURRENT_USER, PUBLISHER_KEY, 0, KEY_QUERY_VALUE, &key);
+    LSTATUS error = RegOpenKeyExW(HKEY_CURRENT_USER, path, 0, KEY_QUERY_VALUE, &key);
     if (error == ERROR_SUCCESS)
     {
         error = RegQueryValueExW(key, name, NULL, &type, (BYTE *)&stored, &size);
         RegCloseKey(key);
     }
-    free(name);
     return error == ERROR_SUCCESS && type == REG_DWORD && size == sizeof(stored) && !(resources & ~stored);
 }
 
-BOOL RdpClientTrustFile(const char *host, DWORD resources)
+static BOOL Store(const WCHAR *path, const WCHAR *name, DWORD resources)
 {
-    WCHAR *name;
     HKEY key;
-    LSTATUS error;
-    assert(host);
-    name = RdpClientWide(host);
-    if (!name)
-        return FALSE;
-    error = RegCreateKeyExW(HKEY_CURRENT_USER, PUBLISHER_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL);
+    LSTATUS error = RegCreateKeyExW(HKEY_CURRENT_USER, path, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL);
     if (error == ERROR_SUCCESS)
     {
         error = RegSetValueExW(key, name, 0, REG_DWORD, (const BYTE *)&resources, sizeof(resources));
         RegCloseKey(key);
     }
-    free(name);
     return error == ERROR_SUCCESS;
+}
+
+BOOL RdpClientFileTrusted(const char *host, DWORD resources)
+{
+    WCHAR *name;
+    BOOL trusted;
+    assert(host);
+    name = RdpClientWide(host);
+    if (!name)
+        return FALSE;
+    trusted = StoredCovers(PUBLISHER_KEY, name, resources);
+    free(name);
+    return trusted;
+}
+
+BOOL RdpClientTrustFile(const char *host, DWORD resources)
+{
+    WCHAR *name;
+    BOOL stored;
+    assert(host);
+    name = RdpClientWide(host);
+    if (!name)
+        return FALSE;
+    stored = Store(PUBLISHER_KEY, name, resources);
+    free(name);
+    return stored;
+}
+
+static BOOL BypassName(PCCERT_CONTEXT signer, WCHAR *name, size_t count)
+{
+    BYTE hash[THUMBPRINT_SIZE];
+    DWORD size = sizeof(hash);
+    size_t i;
+    assert(signer);
+    assert(count >= THUMBPRINT_SIZE * 2 + 3);
+    if (!CertGetCertificateContextProperty(signer, CERT_SHA1_HASH_PROP_ID, hash, &size) || size != sizeof(hash))
+        return FALSE;
+    for (i = 0; i < sizeof(hash); ++i)
+        _snwprintf(name + i * 2, 3, L"%02X", hash[i]);
+    wcscpy(name + sizeof(hash) * 2, L"00");
+    return TRUE;
+}
+
+BOOL RdpClientPublisherTrusted(PCCERT_CONTEXT signer, DWORD resources)
+{
+    WCHAR name[THUMBPRINT_SIZE * 2 + 3];
+    return BypassName(signer, name, ARRAYSIZE(name)) && StoredCovers(BYPASS_KEY, name, resources);
+}
+
+BOOL RdpClientTrustPublisher(PCCERT_CONTEXT signer, DWORD resources)
+{
+    WCHAR name[THUMBPRINT_SIZE * 2 + 3];
+    return BypassName(signer, name, ARRAYSIZE(name)) && Store(BYPASS_KEY, name, resources);
 }
 
 static RECT ChildRect(HWND window, int id)
@@ -212,6 +256,34 @@ static void ShowDetails(HWND window, PUBLISHER_PROMPT *prompt, BOOL expanded)
     InvalidateRect(window, NULL, TRUE);
 }
 
+static void InitSigner(HWND window, PUBLISHER_PROMPT *prompt)
+{
+    static const struct
+    {
+        int Control;
+        UINT Text;
+    } Texts[] = {
+        { IDC_PUB_HEADER, IDS_PUB_SIGNED_HEADER },
+        { IDC_PUB_TEXT, IDS_PUB_SIGNED_TEXT },
+        { IDC_PUB_REMEMBER, IDS_PUB_SIGNED_REMEMBER },
+    };
+    WCHAR text[512], name[256], link[ARRAYSIZE(name) + 8];
+    size_t i;
+    assert(prompt->Signer);
+    for (i = 0; i < ARRAYSIZE(Texts); ++i)
+    {
+        if (LoadStringW(prompt->Instance, Texts[i].Text, text, ARRAYSIZE(text)))
+            SetDlgItemTextW(window, Texts[i].Control, text);
+    }
+    if (!CertGetNameStringW(prompt->Signer, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, NULL, name, ARRAYSIZE(name)))
+        name[0] = L'\0';
+    _snwprintf(link, ARRAYSIZE(link), L"<a>%ls</a>", name);
+    link[ARRAYSIZE(link) - 1] = L'\0';
+    SetDlgItemTextW(window, IDC_PUB_PUBLISHER_LINK, link);
+    Show(window, IDC_PUB_PUBLISHER, FALSE);
+    Show(window, IDC_PUB_PUBLISHER_LINK, TRUE);
+}
+
 static void InitPrompt(HWND window, PUBLISHER_PROMPT *prompt)
 {
     HDC dc = GetDC(window);
@@ -226,13 +298,16 @@ static void InitPrompt(HWND window, PUBLISHER_PROMPT *prompt)
         SendMessageW(window, WM_SETICON, ICON_BIG, (LPARAM)icon);
         SendMessageW(window, WM_SETICON, ICON_SMALL, (LPARAM)icon);
     }
-    prompt->Icons[0] = RdpClientGlyph(L"shield_error_24_regular", size);
+    prompt->Icons[0] = prompt->Signer ? RdpClientGlyphColor(L"shield_20_filled", size, RGB(0xFF, 0xFF, 0xFF))
+                                      : RdpClientGlyph(L"shield_error_24_regular", size);
     prompt->Icons[1] = (HICON)LoadImageW(prompt->Instance, MAKEINTRESOURCEW(IDI_RDPCLIENT), IMAGE_ICON, size, size, 0);
     SetIcon(window, IDC_PUB_BANNER, prompt->Icons[0]);
     SetIcon(window, IDC_PUB_ICON, prompt->Icons[1]);
     if (host)
         SetDlgItemTextW(window, IDC_PUB_HOST, host);
     free(host);
+    if (prompt->Signer)
+        InitSigner(window, prompt);
     LayoutResources(window, prompt);
     prompt->Delta = ChildRect(window, IDC_PUB_DETAILS).top - ChildRect(window, IDC_PUB_TOP_LINE).top;
     prompt->Expanded = TRUE;
@@ -266,15 +341,26 @@ static INT_PTR CALLBACK PromptProc(HWND window, UINT message, WPARAM wParam, LPA
         InitPrompt(window, prompt);
         return FALSE;
     case WM_PAINT:
-        RdpClientPaintBanner(window, IDC_PUB_BANNER);
+        if (prompt && prompt->Signer)
+            RdpClientPaintBanner(window, IDC_PUB_BANNER, RDPCLIENT_BANNER_TRUSTED_LEFT, RDPCLIENT_BANNER_TRUSTED_RIGHT);
+        else
+            RdpClientPaintBanner(window, IDC_PUB_BANNER, RDPCLIENT_BANNER_WARNING_LEFT, RDPCLIENT_BANNER_WARNING_RIGHT);
         return TRUE;
     case WM_CTLCOLORSTATIC:
         id = GetDlgCtrlID((HWND)lParam);
         if (id != IDC_PUB_BANNER && id != IDC_PUB_HEADER)
             return FALSE;
         SetBkMode((HDC)wParam, TRANSPARENT);
-        SetTextColor((HDC)wParam, RGB(0, 0, 0));
+        SetTextColor((HDC)wParam, prompt && prompt->Signer ? RGB(0xFF, 0xFF, 0xFF) : RGB(0, 0, 0));
         return (INT_PTR)GetStockObject(NULL_BRUSH);
+    case WM_NOTIFY:
+        if (prompt && prompt->Signer && ((NMHDR *)lParam)->idFrom == IDC_PUB_PUBLISHER_LINK &&
+            (((NMHDR *)lParam)->code == NM_CLICK || ((NMHDR *)lParam)->code == NM_RETURN))
+        {
+            CryptUIDlgViewContext(CERT_STORE_CERTIFICATE_CONTEXT, (void *)prompt->Signer, window, NULL, 0, NULL);
+            return TRUE;
+        }
+        break;
     case WM_COMMAND:
         if (!prompt)
             break;
@@ -295,8 +381,10 @@ static INT_PTR CALLBACK PromptProc(HWND window, UINT message, WPARAM wParam, LPA
     return FALSE;
 }
 
-BOOL RdpClientPublisherPrompt(HINSTANCE instance, HWND owner, const char *host, DWORD *resources, BOOL *remember)
+BOOL RdpClientPublisherPrompt(HINSTANCE instance, HWND owner, const char *host, PCCERT_CONTEXT signer, DWORD *resources,
+                              BOOL *remember)
 {
+    INITCOMMONCONTROLSEX controls = { sizeof(controls), ICC_LINK_CLASS };
     PUBLISHER_PROMPT prompt;
     INT_PTR result = -1;
     size_t i;
@@ -306,7 +394,9 @@ BOOL RdpClientPublisherPrompt(HINSTANCE instance, HWND owner, const char *host, 
     ZeroMemory(&prompt, sizeof(prompt));
     prompt.Instance = instance;
     prompt.Host = host;
+    prompt.Signer = signer;
     prompt.Resources = *resources;
+    InitCommonControlsEx(&controls);
     if (RdpClientGlyphsStart())
     {
         result = DialogBoxParamW(instance, MAKEINTRESOURCEW(IDD_PUBLISHER), owner, PromptProc, (LPARAM)&prompt);
@@ -358,7 +448,40 @@ BOOL RdpClientDropResources(rdpSettings *settings, DWORD resources)
     return !(resources & RDPCLIENT_RESOURCE_LOCATION) || DropChannel(settings, LOCATION_CHANNEL_NAME);
 }
 
-BOOL RdpClientCheckPublisher(HINSTANCE instance, rdpSettings *settings, const rdpFile *file)
+RDPCLIENT_SIGNATURE RdpClientReadSignature(const WCHAR *path, PCCERT_CONTEXT *signer)
+{
+    RDPCLIENT_SIGNATURE result = RdpClientUnsigned;
+    LARGE_INTEGER size;
+    DWORD read = 0;
+    BYTE *data = NULL;
+    HANDLE handle;
+    assert(path);
+    assert(signer);
+    *signer = NULL;
+    handle = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (handle == INVALID_HANDLE_VALUE)
+        return RdpClientUnsigned;
+    if (GetFileSizeEx(handle, &size) && size.QuadPart >= 0 && size.QuadPart <= MAXDWORD)
+    {
+        data = malloc(size.QuadPart ? (size_t)size.QuadPart : 1);
+        if (data && ReadFile(handle, data, (DWORD)size.QuadPart, &read, NULL) && read == (DWORD)size.QuadPart)
+            result = RdpClientFileSignature(data, read, NULL, NULL, signer);
+    }
+    CloseHandle(handle);
+    free(data);
+    return result;
+}
+
+void RdpClientShowCorrupt(HINSTANCE instance, HWND owner)
+{
+    WCHAR text[256], title[256];
+    if (!LoadStringW(instance, IDS_PUB_CORRUPT, text, ARRAYSIZE(text)) ||
+        !LoadStringW(instance, IDS_TITLE, title, ARRAYSIZE(title)))
+        return;
+    MessageBoxW(owner, text, title, MB_OK | MB_ICONERROR);
+}
+
+BOOL RdpClientCheckPublisher(HINSTANCE instance, rdpSettings *settings, const rdpFile *file, PCCERT_CONTEXT signer)
 {
     const char *host;
     DWORD asked, allowed;
@@ -369,14 +492,18 @@ BOOL RdpClientCheckPublisher(HINSTANCE instance, rdpSettings *settings, const rd
     if (!host)
         return FALSE;
     asked = RdpClientFileResources(file);
-    /* FIXME: signed files are not verified and get the warning for an unknown publisher */
-    if (RdpClientFileTrusted(host, asked))
+    if (signer ? RdpClientPublisherTrusted(signer, asked) : RdpClientFileTrusted(host, asked))
         return TRUE;
     allowed = asked;
-    if (!RdpClientPublisherPrompt(instance, NULL, host, &allowed, &remember))
+    if (!RdpClientPublisherPrompt(instance, NULL, host, signer, &allowed, &remember))
         return FALSE;
     assert(!(allowed & ~asked));
     if (remember)
-        RdpClientTrustFile(host, allowed);
+    {
+        if (signer)
+            RdpClientTrustPublisher(signer, allowed);
+        else
+            RdpClientTrustFile(host, allowed);
+    }
     return RdpClientDropResources(settings, asked & ~allowed);
 }

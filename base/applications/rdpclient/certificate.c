@@ -305,7 +305,7 @@ static void DrawBannerIcon(HWND window, HDC dc, int banner)
                bitmap.bmWidth, bitmap.bmWidth, 0, NULL, DI_NORMAL);
 }
 
-void RdpClientPaintBanner(HWND window, int icon)
+void RdpClientPaintBanner(HWND window, int icon, COLORREF left, COLORREF right)
 {
     PAINTSTRUCT paint;
     RECT client, banner = { 0, 0, 0, CERT_BANNER_HEIGHT };
@@ -318,15 +318,15 @@ void RdpClientPaintBanner(HWND window, int icon)
     MapDialogRect(window, &banner);
     vertices[0].x = 0;
     vertices[0].y = 0;
-    vertices[0].Red = 0xF200;
-    vertices[0].Green = 0xB100;
-    vertices[0].Blue = 0x0000;
+    vertices[0].Red = (COLOR16)(GetRValue(left) << 8);
+    vertices[0].Green = (COLOR16)(GetGValue(left) << 8);
+    vertices[0].Blue = (COLOR16)(GetBValue(left) << 8);
     vertices[0].Alpha = 0;
     vertices[1].x = client.right;
     vertices[1].y = banner.bottom;
-    vertices[1].Red = 0xFF00;
-    vertices[1].Green = 0xCE00;
-    vertices[1].Blue = 0x4A00;
+    vertices[1].Red = (COLOR16)(GetRValue(right) << 8);
+    vertices[1].Green = (COLOR16)(GetGValue(right) << 8);
+    vertices[1].Blue = (COLOR16)(GetBValue(right) << 8);
     vertices[1].Alpha = 0;
     GradientFill(dc, vertices, ARRAYSIZE(vertices), &gradient, 1, GRADIENT_FILL_RECT_H);
     DrawBannerIcon(window, dc, icon);
@@ -346,7 +346,7 @@ static INT_PTR CALLBACK PromptProc(HWND window, UINT message, WPARAM wParam, LPA
         InitPrompt(window, prompt);
         return FALSE;
     case WM_PAINT:
-        RdpClientPaintBanner(window, IDC_CERT_BANNER);
+        RdpClientPaintBanner(window, IDC_CERT_BANNER, RDPCLIENT_BANNER_WARNING_LEFT, RDPCLIENT_BANNER_WARNING_RIGHT);
         return TRUE;
     case WM_CTLCOLORSTATIC:
         id = GetDlgCtrlID((HWND)lParam);

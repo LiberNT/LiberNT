@@ -29,4 +29,9 @@ DWORD RdpClientVerifyChangedCertificate(freerdp *instance, const char *host, UIN
                                         const char *oldSubject, const char *oldIssuer, const char *oldFingerprint,
                                         DWORD flags);
 BOOL RdpClientUseCertificateDialog(rdpContext *context);
-void RdpClientPaintBanner(HWND window, int icon);
+#define RDPCLIENT_BANNER_WARNING_LEFT RGB(0xF2, 0xB1, 0x00)
+#define RDPCLIENT_BANNER_WARNING_RIGHT RGB(0xFF, 0xCE, 0x4A)
+#define RDPCLIENT_BANNER_TRUSTED_LEFT RGB(0x04, 0x50, 0x82)
+#define RDPCLIENT_BANNER_TRUSTED_RIGHT RGB(0x1C, 0x78, 0x85)
+
+void RdpClientPaintBanner(HWND window, int icon, COLORREF left, COLORREF right);

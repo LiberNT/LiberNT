@@ -16,6 +16,7 @@ extern "C" {
 BOOL RdpClientGlyphsStart(void);
 void RdpClientGlyphsStop(void);
 HICON RdpClientGlyph(LPCWSTR name, int size);
+HICON RdpClientGlyphColor(LPCWSTR name, int size, COLORREF color);
 
 #ifndef __cplusplus
 #include <freerdp/client/file.h>

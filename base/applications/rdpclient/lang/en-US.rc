@@ -210,10 +210,11 @@ FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL "", IDC_PUB_BANNER, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE | NOT WS_VISIBLE, 8, 5, 24, 24
     LTEXT "The publisher of this remote connection can't be identified. Do you want to connect anyway?", IDC_PUB_HEADER, 38, 12, 334, 10, SS_NOPREFIX
-    LTEXT "This remote connection could harm your local or remote computer. Do not connect unless you know where this connection came from or have used it before.", -1, 8, 42, 364, 18, SS_NOPREFIX
+    LTEXT "This remote connection could harm your local or remote computer. Do not connect unless you know where this connection came from or have used it before.", IDC_PUB_TEXT, 8, 42, 364, 18, SS_NOPREFIX
     CONTROL "", IDC_PUB_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 8, 68, 32, 32
     LTEXT "Publisher:", -1, 46, 70, 80, 8, SS_NOPREFIX
-    LTEXT "Unknown publisher", -1, 130, 70, 242, 8, SS_NOPREFIX
+    LTEXT "Unknown publisher", IDC_PUB_PUBLISHER, 130, 70, 242, 8, SS_NOPREFIX
+    CONTROL "", IDC_PUB_PUBLISHER_LINK, "SysLink", WS_TABSTOP | NOT WS_VISIBLE, 130, 70, 242, 8
     LTEXT "Type:", -1, 46, 84, 80, 8, SS_NOPREFIX
     LTEXT "Remote Desktop Connection", -1, 130, 84, 242, 8, SS_NOPREFIX
     LTEXT "Remote computer:", -1, 46, 98, 80, 8, SS_NOPREFIX
@@ -239,6 +240,10 @@ STRINGTABLE
 BEGIN
     IDS_PUB_SHOW "Show Details"
     IDS_PUB_HIDE "Hide Details"
+    IDS_PUB_SIGNED_HEADER "Do you trust the publisher of this remote connection?"
+    IDS_PUB_SIGNED_TEXT "This remote connection could harm your local or remote computer. Make sure that you trust the publisher before you connect."
+    IDS_PUB_SIGNED_REMEMBER "D&on't ask me again for remote connections from this publisher"
+    IDS_PUB_CORRUPT "This RDP file is corrupted. The remote connection cannot be started."
 END
 
 STRINGTABLE

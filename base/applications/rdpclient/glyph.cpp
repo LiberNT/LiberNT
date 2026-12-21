@@ -22,3 +22,8 @@ extern "C" HICON RdpClientGlyph(LPCWSTR name, int size)
 {
     return ShellFrame::CreateGlyphIcon(name, size, GetSysColor(COLOR_WINDOWTEXT));
 }
+
+extern "C" HICON RdpClientGlyphColor(LPCWSTR name, int size, COLORREF color)
+{
+    return ShellFrame::CreateGlyphIcon(name, size, color);
+}

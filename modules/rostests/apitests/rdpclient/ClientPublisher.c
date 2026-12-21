@@ -19,6 +19,8 @@
 #define TEST_HOST "rdpclient-test.invalid"
 #define TEST_VALUE L"rdpclient-test.invalid"
 #define DEVICES_KEY L"Software\\Microsoft\\Terminal Server Client\\LocalDevices"
+#define BYPASS_KEY L"Software\\Microsoft\\Terminal Server Client\\PublisherBypassList"
+#define SIGNER_VALUE L"453006936D8BEA94B20F33810FFCC724E543B65900"
 #define HEAD "full address:s:192.168.0.50:13390\r\nusername:s:rdpnla\r\n"
 #define NONE "redirectclipboard:i:0\r\nredirectprinters:i:0\r\n"
 #define ALL                                                                                                            \
@@ -37,6 +39,14 @@ typedef struct SEEN
 {
     LONG Shown;
     WCHAR Host[128];
+    WCHAR Header[128];
+    WCHAR Remember[128];
+    WCHAR Link[128];
+    BOOL PublisherVisible;
+    BOOL Captured;
+    COLORREF IconCorner;
+    COLORREF BesideIcon;
+    BOOL LinkVisible;
     WCHAR Collapsed[64];
     WCHAR Expanded[64];
     LRESULT DefaultId;
@@ -47,17 +57,17 @@ typedef struct SEEN
     int CollapsedHeight;
     int ExpandedHeight;
     int HiddenHeight;
-    BOOL Captured;
-    COLORREF IconCorner;
-    COLORREF BesideIcon;
 } SEEN;
 
 static const int Boxes[] = { IDC_PUB_DRIVES,  IDC_PUB_PORTS,      IDC_PUB_CLIPBOARD, IDC_PUB_DEVICES,
                              IDC_PUB_PRINTERS, IDC_PUB_MICROPHONE, IDC_PUB_LOCATION };
 
+extern const char RdpClientTestSigner[];
+
 static ACTION Action;
 static SEEN Seen;
 static HHOOK Hook;
+
 
 static BOOL Visible(HWND window, int id)
 {
@@ -81,6 +91,11 @@ static void Record(HWND window)
     RECT rect;
     size_t i;
     GetDlgItemTextW(window, IDC_PUB_HOST, Seen.Host, ARRAYSIZE(Seen.Host));
+    GetDlgItemTextW(window, IDC_PUB_HEADER, Seen.Header, ARRAYSIZE(Seen.Header));
+    GetDlgItemTextW(window, IDC_PUB_REMEMBER, Seen.Remember, ARRAYSIZE(Seen.Remember));
+    GetDlgItemTextW(window, IDC_PUB_PUBLISHER_LINK, Seen.Link, ARRAYSIZE(Seen.Link));
+    Seen.PublisherVisible = Visible(window, IDC_PUB_PUBLISHER);
+    Seen.LinkVisible = Visible(window, IDC_PUB_PUBLISHER_LINK);
     GetDlgItemTextW(window, IDC_PUB_DETAILS, Seen.Collapsed, ARRAYSIZE(Seen.Collapsed));
     Seen.DefaultId = SendMessageW(window, DM_GETDEFID, 0, 0);
     Seen.CollapsedHeight = Height(window);
@@ -135,6 +150,33 @@ static LRESULT CALLBACK CbtProc(int code, WPARAM wParam, LPARAM lParam)
     return CallNextHookEx(Hook, code, wParam, lParam);
 }
 
+static PCCERT_CONTEXT Signer(void)
+{
+    BYTE certificate[1024];
+    DWORD size = sizeof(certificate);
+    if (!CryptStringToBinaryA(RdpClientTestSigner, 0, CRYPT_STRING_BASE64, certificate, &size, NULL, NULL))
+        return NULL;
+    return CertCreateCertificateContext(X509_ASN_ENCODING, certificate, size);
+}
+
+static void ForgetSigner(void)
+{
+    LSTATUS error = RegDeleteKeyValueW(HKEY_CURRENT_USER, BYPASS_KEY, SIGNER_VALUE);
+    ok(error == ERROR_SUCCESS || error == ERROR_FILE_NOT_FOUND, "RegDeleteKeyValue failed %ld\n", error);
+}
+
+static LSTATUS StoredSigner(DWORD *value, DWORD *type)
+{
+    DWORD size = sizeof(*value);
+    HKEY key;
+    LSTATUS error = RegOpenKeyExW(HKEY_CURRENT_USER, BYPASS_KEY, 0, KEY_QUERY_VALUE, &key);
+    if (error != ERROR_SUCCESS)
+        return error;
+    error = RegQueryValueExW(key, SIGNER_VALUE, NULL, type, (BYTE *)value, &size);
+    RegCloseKey(key);
+    return error;
+}
+
 static void Expect(ACTION action)
 {
     Action = action;
@@ -143,7 +185,7 @@ static void Expect(ACTION action)
 
 static void ExpectString(const WCHAR *text, UINT id)
 {
-    WCHAR expected[128];
+    WCHAR expected[256];
     ok(LoadStringW(GetModuleHandleW(NULL), id, expected, ARRAYSIZE(expected)) > 0, "String %u is missing\n", id);
     ok(!wcscmp(text, expected), "The dialog shows %ls, not %ls\n", text, expected);
 }
@@ -251,7 +293,7 @@ static void TestPrompt(void)
     Expect(ActionChoose);
     resources = 0x8e7;
     remember = FALSE;
-    ok(RdpClientPublisherPrompt(instance, NULL, "192.0.2.1", &resources, &remember), "Connect returned FALSE\n");
+    ok(RdpClientPublisherPrompt(instance, NULL, "192.0.2.1", NULL, &resources, &remember), "Connect returned FALSE\n");
     ok(Seen.Shown == 1, "The dialog was shown %ld times\n", Seen.Shown);
     ok(resources == 0x8e6, "Unticking drives left 0x%lx\n", resources);
     ok(remember, "The check box was not returned\n");
@@ -283,7 +325,7 @@ static void TestPrompt(void)
     Expect(ActionConnect);
     resources = 0x45;
     remember = TRUE;
-    ok(RdpClientPublisherPrompt(instance, NULL, "192.0.2.1", &resources, &remember), "Connect returned FALSE\n");
+    ok(RdpClientPublisherPrompt(instance, NULL, "192.0.2.1", NULL, &resources, &remember), "Connect returned FALSE\n");
     ok(resources == 0x45, "Connect changed the resources to 0x%lx\n", resources);
     ok(!remember, "The check box was returned without being ticked\n");
     three = Seen;
@@ -303,7 +345,7 @@ static void TestPrompt(void)
 
     Expect(ActionCancel);
     resources = 0x2;
-    ok(!RdpClientPublisherPrompt(instance, NULL, "192.0.2.1", &resources, &remember), "Cancel returned TRUE\n");
+    ok(!RdpClientPublisherPrompt(instance, NULL, "192.0.2.1", NULL, &resources, &remember), "Cancel returned TRUE\n");
     ports = Seen;
     ok(ports.Visible[1] && ports.Position[1].x == all.Position[0].x && ports.Position[1].y == all.Position[0].y,
        "Ports are %d at %ld,%ld\n", ports.Visible[1], ports.Position[1].x, ports.Position[1].y);
@@ -312,7 +354,7 @@ static void TestPrompt(void)
 
     Expect(ActionCancel);
     resources = 0x84;
-    ok(!RdpClientPublisherPrompt(instance, NULL, "192.0.2.1", &resources, &remember), "Cancel returned TRUE\n");
+    ok(!RdpClientPublisherPrompt(instance, NULL, "192.0.2.1", NULL, &resources, &remember), "Cancel returned TRUE\n");
     two = Seen;
     ok(two.Position[2].x == all.Position[0].x && two.Position[2].y == all.Position[0].y,
        "The clipboard is at %ld,%ld\n", two.Position[2].x, two.Position[2].y);
@@ -355,7 +397,7 @@ static void TestCheck(void)
     if (context)
     {
         Expect(ActionChoose);
-        ok(RdpClientCheckPublisher(instance, context->settings, all), "Connect returned FALSE\n");
+        ok(RdpClientCheckPublisher(instance, context->settings, all, NULL), "Connect returned FALSE\n");
         ok(Seen.Shown == 1, "The dialog was shown %ld times\n", Seen.Shown);
         ok(!wcscmp(Seen.Host, TEST_VALUE), "The remote computer is %ls\n", Seen.Host);
         ok(Stored(&value, &type) == ERROR_SUCCESS && type == REG_DWORD && value == 0x8e6,
@@ -376,7 +418,7 @@ static void TestCheck(void)
     if (context)
     {
         Expect(ActionCancel);
-        ok(RdpClientCheckPublisher(instance, context->settings, clipboard), "A stored computer was refused\n");
+        ok(RdpClientCheckPublisher(instance, context->settings, clipboard, NULL), "A stored computer was refused\n");
         ok(Seen.Shown == 0, "The dialog was shown %ld times for a stored computer\n", Seen.Shown);
         freerdp_client_context_free(context);
     }
@@ -386,7 +428,7 @@ static void TestCheck(void)
     if (context)
     {
         Expect(ActionConnect);
-        ok(RdpClientCheckPublisher(instance, context->settings, all), "Connect returned FALSE\n");
+        ok(RdpClientCheckPublisher(instance, context->settings, all, NULL), "Connect returned FALSE\n");
         ok(Seen.Shown == 1, "The dialog was shown %ld times for more resources\n", Seen.Shown);
         ok(Stored(&value, &type) == ERROR_SUCCESS && value == 0x4, "Connect without the check box stored 0x%lx\n",
            value);
@@ -400,7 +442,7 @@ static void TestCheck(void)
     if (context)
     {
         Expect(ActionCancel);
-        ok(!RdpClientCheckPublisher(instance, context->settings, all), "Cancel returned TRUE\n");
+        ok(!RdpClientCheckPublisher(instance, context->settings, all, NULL), "Cancel returned TRUE\n");
         ok(Seen.Shown == 1, "The dialog was shown %ld times\n", Seen.Shown);
         freerdp_client_context_free(context);
     }
@@ -411,18 +453,152 @@ done:
     freerdp_client_rdp_file_free(clipboard);
 }
 
+static BOOL WriteText(const WCHAR *path, const char *text)
+{
+    DWORD written = 0;
+    HANDLE handle = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    BOOL result;
+    if (handle == INVALID_HANDLE_VALUE)
+        return FALSE;
+    result = WriteFile(handle, text, (DWORD)strlen(text), &written, NULL) && written == strlen(text);
+    CloseHandle(handle);
+    return result;
+}
+
+static void TestReadSignature(void)
+{
+    static const struct
+    {
+        const char *Text;
+        RDPCLIENT_SIGNATURE Expected;
+    } Files[] = {
+        { HEAD "redirectdrives:i:1\r\n", RdpClientUnsigned },
+        { HEAD "redirectdrives:i:1\r\nsignscope:s:Full Address\r\nsignature:s:AQABAAEAAAA=\r\n", RdpClientCorruptFile },
+        { HEAD "signscope:s:Full Address\r\nsignature:s:AQABAAEAAAA=\r\n", RdpClientUnsigned },
+    };
+    WCHAR directory[MAX_PATH], path[MAX_PATH];
+    PCCERT_CONTEXT signer;
+    size_t i;
+    ok(GetTempPathW(ARRAYSIZE(directory), directory) && GetTempFileNameW(directory, L"rdp", 0, path),
+       "No temporary file: %lu\n", GetLastError());
+    for (i = 0; i < ARRAYSIZE(Files); ++i)
+    {
+        ok(WriteText(path, Files[i].Text), "File %Iu could not be written\n", i);
+        signer = (PCCERT_CONTEXT)1;
+        ok(RdpClientReadSignature(path, &signer) == Files[i].Expected, "File %Iu is not %d\n", i, Files[i].Expected);
+        ok(signer == NULL, "File %Iu has signer %p\n", i, signer);
+    }
+    DeleteFileW(path);
+    wcscat(path, L".missing");
+    signer = (PCCERT_CONTEXT)1;
+    ok(RdpClientReadSignature(path, &signer) == RdpClientUnsigned && !signer, "A missing file is not unsigned\n");
+}
+
+static void TestPublisherTrust(PCCERT_CONTEXT signer)
+{
+    DWORD value = 0, type = REG_NONE;
+    ForgetSigner();
+    ok(!RdpClientPublisherTrusted(signer, 0), "A publisher without a value is trusted\n");
+    ok(RdpClientTrustPublisher(signer, 0x44), "RdpClientTrustPublisher failed\n");
+    ok(StoredSigner(&value, &type) == ERROR_SUCCESS, "The value %ls was not stored\n", SIGNER_VALUE);
+    ok(type == REG_DWORD && value == 0x44, "The value is 0x%lx of type %lu\n", value, type);
+    ok(RdpClientPublisherTrusted(signer, 0x4), "The clipboard is not trusted\n");
+    ok(RdpClientPublisherTrusted(signer, 0x44), "The stored resources are not trusted\n");
+    ok(!RdpClientPublisherTrusted(signer, 0x45), "More than the stored resources are trusted\n");
+    ok(!RdpClientFileTrusted(TEST_HOST, 0x4), "The publisher value trusts a computer\n");
+    ForgetSigner();
+}
+
+static void TestSignedPrompt(PCCERT_CONTEXT signer)
+{
+    HINSTANCE instance = GetModuleHandleW(NULL);
+    rdpFile *file = ReadText(HEAD "redirectclipboard:i:1\r\nredirectprinters:i:1\r\ndrivestoredirect:s:*\r\n");
+    DWORD resources = 0x45, value = 0, type = REG_NONE;
+    BOOL remember = FALSE;
+    WCHAR signedHeader[128];
+    rdpContext *context;
+
+    Expect(ActionCancel);
+    ok(!RdpClientPublisherPrompt(instance, NULL, "192.0.2.1", NULL, &resources, &remember), "Cancel returned TRUE\n");
+    ok(LoadStringW(instance, IDS_PUB_SIGNED_HEADER, signedHeader, ARRAYSIZE(signedHeader)) > 0, "No signed header\n");
+    ok(Seen.Header[0] && wcscmp(Seen.Header, signedHeader), "The unsigned header is %ls\n", Seen.Header);
+    ok(Seen.PublisherVisible && !Seen.LinkVisible, "Unsigned: publisher %d, link %d\n", Seen.PublisherVisible,
+       Seen.LinkVisible);
+
+    Expect(ActionCancel);
+    ok(!RdpClientPublisherPrompt(instance, NULL, "192.0.2.1", signer, &resources, &remember), "Cancel returned TRUE\n");
+    ExpectString(Seen.Header, IDS_PUB_SIGNED_HEADER);
+    ExpectString(Seen.Remember, IDS_PUB_SIGNED_REMEMBER);
+    ok(!Seen.PublisherVisible && Seen.LinkVisible, "Signed: publisher %d, link %d\n", Seen.PublisherVisible,
+       Seen.LinkVisible);
+    ok(!wcscmp(Seen.Link, L"<a>LiberNT RDP Sign Test</a>"), "The publisher is %ls\n", Seen.Link);
+    ExpectBanner(Seen.IconCorner, Seen.BesideIcon);
+    ok(Seen.Visible[0] && Seen.Visible[2] && Seen.Visible[4], "The signed dialog lists %d %d %d\n", Seen.Visible[0],
+       Seen.Visible[2], Seen.Visible[4]);
+
+    ok(file != NULL, "The file could not be read\n");
+    if (!file)
+        return;
+    ForgetSigner();
+    Forget();
+    context = NewContext(file);
+    if (context)
+    {
+        Expect(ActionChoose);
+        ok(RdpClientCheckPublisher(instance, context->settings, file, signer), "Connect returned FALSE\n");
+        ok(Seen.Shown == 1, "The dialog was shown %ld times\n", Seen.Shown);
+        ok(StoredSigner(&value, &type) == ERROR_SUCCESS && type == REG_DWORD && value == 0x44,
+           "The publisher value is 0x%lx of type %lu\n", value, type);
+        ok(Stored(&value, &type) == ERROR_FILE_NOT_FOUND, "The computer was stored for a signed file\n");
+        freerdp_client_context_free(context);
+    }
+    freerdp_client_rdp_file_free(file);
+
+    file = ReadText(HEAD "redirectclipboard:i:1\r\nredirectprinters:i:0\r\n");
+    context = file ? NewContext(file) : NULL;
+    if (context)
+    {
+        Expect(ActionCancel);
+        ok(RdpClientCheckPublisher(instance, context->settings, file, signer), "A stored publisher was refused\n");
+        ok(Seen.Shown == 0, "The dialog was shown %ld times for a stored publisher\n", Seen.Shown);
+        freerdp_client_context_free(context);
+    }
+    freerdp_client_rdp_file_free(file);
+
+    file = ReadText(HEAD "redirectclipboard:i:1\r\nredirectprinters:i:0\r\n");
+    context = file ? NewContext(file) : NULL;
+    if (context)
+    {
+        Expect(ActionCancel);
+        ok(!RdpClientCheckPublisher(instance, context->settings, file, NULL), "Cancel returned TRUE\n");
+        ok(Seen.Shown == 1, "The publisher value let an unsigned file through\n");
+        freerdp_client_context_free(context);
+    }
+    freerdp_client_rdp_file_free(file);
+    ForgetSigner();
+}
+
 START_TEST(ClientPublisher)
 {
+    PCCERT_CONTEXT signer = Signer();
+    ok(signer != NULL, "The test signer could not be decoded\n");
     TestResources();
     TestTrust();
+    TestReadSignature();
+    if (signer)
+        TestPublisherTrust(signer);
     Hook = SetWindowsHookExW(WH_CBT, CbtProc, NULL, GetCurrentThreadId());
     ok(Hook != NULL, "SetWindowsHookEx failed: %lu\n", GetLastError());
     if (Hook && BannerHooksStart())
     {
         TestPrompt();
         TestCheck();
+        if (signer)
+            TestSignedPrompt(signer);
     }
-    BannerHooksStop();
     if (Hook)
         UnhookWindowsHookEx(Hook);
+    BannerHooksStop();
+    if (signer)
+        CertFreeCertificateContext(signer);
 }
