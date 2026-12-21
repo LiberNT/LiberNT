@@ -951,10 +951,15 @@ EVT_HANDLE WINAPI EvtOpenPublisherMetadata(EVT_HANDLE session, const WCHAR *sour
     struct channel_handle *publisher;
     DWORD error;
 
-    if (flags || session || file)
+    if (flags || session)
     {
-        if (flags) SetLastError( ERROR_INVALID_PARAMETER );
-        else SetLastError( session ? ERROR_INVALID_HANDLE : ERROR_CALL_NOT_IMPLEMENTED );
+        SetLastError( flags ? ERROR_INVALID_PARAMETER : ERROR_INVALID_HANDLE );
+        return NULL;
+    }
+    error = CheckPublisherFile( file );
+    if (error)
+    {
+        SetLastError( error );
         return NULL;
     }
     publisher = alloc_channel( CHANNEL_PUBLISHER );
