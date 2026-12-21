@@ -37,12 +37,24 @@ WINE_DEFAULT_DEBUG_CHANNEL(msado15);
 
 struct connection;
 
+#ifdef __LIBERNT__
+struct connection_sink
+{
+    IUnknown *iface;
+    BOOL dispatch;
+};
+#endif
+
 struct connection_point
 {
     IConnectionPoint   IConnectionPoint_iface;
     struct connection *conn;
     const IID         *riid;
+#ifdef __LIBERNT__
+    struct connection_sink *sinks;
+#else
     IUnknown          **sinks;
+#endif
     ULONG              sinks_size;
 };
 
@@ -145,6 +157,46 @@ static void connection_disconnect( struct connection *connection )
 
     connection->state = adStateClosed;
 }
+
+static HRESULT notify_disconnect( struct connection *connection )
+{
+    enum { DISPID_CONNECTION_DISCONNECT = 8 };
+    static const IID null_iid;
+    struct connection_point *point = &connection->cp_connev;
+    _Connection *iface = &connection->Connection_iface;
+    HRESULT hr = S_OK;
+    ULONG i;
+
+    _Connection_AddRef( iface );
+    for (i = 0; i < point->sinks_size && SUCCEEDED(hr); ++i)
+    {
+        struct connection_sink sink = point->sinks[i];
+
+        if (!sink.iface) continue;
+        IUnknown_AddRef( sink.iface );
+        if (sink.dispatch)
+        {
+            LONG status = adStatusOK;
+            VARIANT args[2] = {0};
+            DISPPARAMS params = {args, NULL, ARRAY_SIZE(args), 0};
+
+            V_VT(&args[0]) = VT_UNKNOWN;
+            V_UNKNOWN(&args[0]) = (IUnknown *)iface;
+            V_VT(&args[1]) = VT_I4 | VT_BYREF;
+            V_I4REF(&args[1]) = &status;
+            hr = IDispatch_Invoke( (IDispatch *)sink.iface, DISPID_CONNECTION_DISCONNECT, &null_iid,
+                                   LOCALE_SYSTEM_DEFAULT, DISPATCH_METHOD, &params, NULL, NULL, NULL );
+        }
+        else
+        {
+            EventStatusEnum status = adStatusOK;
+            hr = ConnectionEventsVt_Disconnect( (ConnectionEventsVt *)sink.iface, &status, iface );
+        }
+        IUnknown_Release( sink.iface );
+    }
+    _Connection_Release( iface );
+    return FAILED(hr) ? hr : S_OK;
+}
 #endif
 
 static ULONG WINAPI connection_Release( _Connection *iface )
@@ -157,8 +209,13 @@ static ULONG WINAPI connection_Release( _Connection *iface )
         TRACE( "destroying %p\n", connection );
         for (i = 0; i < connection->cp_connev.sinks_size; ++i)
         {
+#ifdef __LIBERNT__
+            if (connection->cp_connev.sinks[i].iface)
+                IUnknown_Release( connection->cp_connev.sinks[i].iface );
+#else
             if (connection->cp_connev.sinks[i])
                 IUnknown_Release( connection->cp_connev.sinks[i] );
+#endif
         }
 #ifdef __LIBERNT__
         connection_disconnect( connection );
@@ -351,6 +408,7 @@ static HRESULT WINAPI connection_Close( _Connection *iface )
 #ifdef __LIBERNT__
     if (connection->transaction_level) return MAKE_ADO_HRESULT( adErrInTransaction );
     connection_disconnect( connection );
+    return notify_disconnect( connection );
 #else
     if (connection->session)
     {
@@ -365,8 +423,8 @@ static HRESULT WINAPI connection_Close( _Connection *iface )
         connection->dso = NULL;
     }
     connection->state = adStateClosed;
-#endif
     return S_OK;
+#endif
 }
 
 #ifdef __LIBERNT__
@@ -1196,18 +1254,90 @@ static ULONG WINAPI connpoint_Release( IConnectionPoint *iface )
 static HRESULT WINAPI connpoint_GetConnectionInterface( IConnectionPoint *iface, IID *iid )
 {
     struct connection_point *connpoint = impl_from_IConnectionPoint( iface );
+#ifdef __LIBERNT__
+    if (!iid) return E_POINTER;
+    *iid = *connpoint->riid;
+    return S_OK;
+#else
     FIXME( "%p, %p\n", connpoint, iid );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI connpoint_GetConnectionPointContainer( IConnectionPoint *iface,
         IConnectionPointContainer **container )
 {
     struct connection_point *connpoint = impl_from_IConnectionPoint( iface );
+#ifdef __LIBERNT__
+    if (!container) return E_POINTER;
+    *container = &connpoint->conn->IConnectionPointContainer_iface;
+    IConnectionPointContainer_AddRef( *container );
+    return S_OK;
+#else
     FIXME( "%p, %p\n", connpoint, container );
     return E_NOTIMPL;
+#endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT WINAPI connpoint_Advise( IConnectionPoint *iface, IUnknown *unk_sink, DWORD *cookie )
+{
+    struct connection_point *point = impl_from_IConnectionPoint( iface );
+    struct connection_sink sink = {0};
+    ULONG index;
+    SIZE_T size;
+    HRESULT hr;
+
+    TRACE( "%p, %p, %p\n", iface, unk_sink, cookie );
+
+    if (!unk_sink || !cookie) return E_FAIL;
+    *cookie = 0;
+    hr = IUnknown_QueryInterface( unk_sink, &IID_ConnectionEventsVt, (void **)&sink.iface );
+    if (FAILED(hr))
+    {
+        hr = IUnknown_QueryInterface( unk_sink, &DIID_ConnectionEvents, (void **)&sink.iface );
+        if (FAILED(hr)) return E_FAIL;
+        sink.dispatch = TRUE;
+    }
+
+    for (index = 0; index < point->sinks_size; ++index)
+        if (!point->sinks[index].iface) break;
+    if (index == point->sinks_size)
+    {
+        struct connection_sink *sinks = NULL;
+
+        size = point->sinks_size ? (SIZE_T)point->sinks_size * 2 : 1;
+        if (size > point->sinks_size && size <= MAXDWORD && size <= SIZE_MAX / sizeof(*sinks))
+            sinks = realloc( point->sinks, size * sizeof(*sinks) );
+        if (!sinks)
+        {
+            IUnknown_Release( sink.iface );
+            return E_OUTOFMEMORY;
+        }
+        memset( sinks + index, 0, (size - index) * sizeof(*sinks) );
+        point->sinks = sinks;
+        point->sinks_size = size;
+    }
+    point->sinks[index] = sink;
+    *cookie = index + 1;
+    return S_OK;
+}
+
+static HRESULT WINAPI connpoint_Unadvise( IConnectionPoint *iface, DWORD cookie )
+{
+    struct connection_point *point = impl_from_IConnectionPoint( iface );
+    IUnknown *sink;
+
+    TRACE( "%p, %lu\n", iface, cookie );
+    if (!cookie || cookie > point->sinks_size) return E_FAIL;
+    sink = point->sinks[cookie - 1].iface;
+    if (!sink) return E_FAIL;
+
+    point->sinks[cookie - 1].iface = NULL;
+    IUnknown_Release( sink );
+    return S_OK;
+}
+#else
 static HRESULT WINAPI connpoint_Advise( IConnectionPoint *iface, IUnknown *unk_sink,
         DWORD *cookie )
 {
@@ -1269,6 +1399,7 @@ static HRESULT WINAPI connpoint_Unadvise( IConnectionPoint *iface, DWORD cookie 
     connpoint->sinks[cookie - 1] = NULL;
     return S_OK;
 }
+#endif
 
 static HRESULT WINAPI connpoint_EnumConnections( IConnectionPoint *iface,
         IEnumConnections **points )

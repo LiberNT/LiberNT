@@ -870,15 +870,11 @@ static IGetDataSource MockGetSource = {&source_vtbl};
 static IPersist MockPersist = {&persist_vtbl};
 static ISupportErrorInfo MockSupport = {&support_vtbl};
 
-static IDispatch *
-NewProviderConnection(void)
+static HRESULT
+WrapProviderConnection(IDispatch *Connection)
 {
-    IDispatch *Connection = NewConnection();
     ProbeConstruction *Construction;
     HRESULT hr;
-
-    if (!Connection)
-        return NULL;
 
     hr = IDispatch_QueryInterface(Connection, &IID_ProbeConstruction, (void **)&Construction);
     ok(hr == S_OK, "Connection construction returned %#lx\n", hr);
@@ -888,7 +884,15 @@ NewProviderConnection(void)
         ok(hr == S_OK, "Wrapping the data source and session returned %#lx\n", hr);
         Construction->lpVtbl->Release(Construction);
     }
-    if (FAILED(hr))
+    return hr;
+}
+
+static IDispatch *
+NewProviderConnection(void)
+{
+    IDispatch *Connection = NewConnection();
+
+    if (Connection && FAILED(WrapProviderConnection(Connection)))
     {
         IDispatch_Release(Connection);
         return NULL;
@@ -1330,6 +1334,255 @@ TestProviderSchemaRowset(void)
     EnableMockSchema = FALSE;
 }
 
+static const IID ConnectionEventsIid = {0x00000400,0,0x10,{0x80,0,0,0xaa,0,0x6d,0x2e,0xa4}};
+static const IID ConnectionEventsVtIid = {0x00000402,0,0x10,{0x80,0,0,0xaa,0,0x6d,0x2e,0xa4}};
+
+struct disconnect_sink
+{
+    IDispatch iface;
+    ULONG refs, calls;
+    IDispatch *connection;
+    IConnectionPoint *point;
+    DWORD cookie, *remove_cookie;
+    struct disconnect_sink *add_sink;
+    HRESULT response;
+    BOOL unwanted;
+};
+
+static void
+CheckDisconnect(IDispatch *Connection, IUnknown *Sender, LONG *Status)
+{
+    IUnknown *actual = NULL, *expected = NULL;
+    HRESULT hr;
+
+    ok(Status && *Status == 1, "Unexpected Disconnect status\n");
+    ok(Sender != NULL, "Disconnect did not supply its connection\n");
+    if (Sender)
+    {
+        hr = IUnknown_QueryInterface(Sender, &IID_IUnknown, (void **)&actual);
+        ok(hr == S_OK, "Sender identity returned %#lx\n", hr);
+        hr = IDispatch_QueryInterface(Connection, &IID_IUnknown, (void **)&expected);
+        ok(hr == S_OK && actual == expected, "Disconnect reported a different connection\n");
+        if (actual) IUnknown_Release(actual);
+        if (expected) IUnknown_Release(expected);
+    }
+    CheckErrorLong(Connection, L"State", 0);
+}
+
+static HRESULT WINAPI sink_query(IDispatch *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IDispatch) &&
+        !IsEqualIID(iid, &ConnectionEventsIid)) return E_NOINTERFACE;
+    *out = iface;
+    IDispatch_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI sink_addref(IDispatch *iface)
+{
+    return ++CONTAINING_RECORD(iface, struct disconnect_sink, iface)->refs;
+}
+
+static ULONG WINAPI sink_release(IDispatch *iface)
+{
+    return --CONTAINING_RECORD(iface, struct disconnect_sink, iface)->refs;
+}
+
+static HRESULT WINAPI sink_type_count(IDispatch *iface, UINT *count) { return E_NOTIMPL; }
+static HRESULT WINAPI sink_type_info(IDispatch *iface, UINT index, LCID locale, ITypeInfo **out) { return E_NOTIMPL; }
+
+static HRESULT WINAPI sink_get_ids(IDispatch *iface, REFIID iid, LPOLESTR *names, UINT count, LCID locale, DISPID *ids)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI sink_invoke(IDispatch *iface, DISPID id, REFIID iid, LCID locale, WORD flags, DISPPARAMS *params,
+                                  VARIANT *result, EXCEPINFO *exception, UINT *arg_error)
+{
+    struct disconnect_sink *sink = CONTAINING_RECORD(iface, struct disconnect_sink, iface);
+    HRESULT hr;
+
+    ok(id == 8 && flags == DISPATCH_METHOD && IsEqualIID(iid, &IID_NULL),
+       "Unexpected notice %ld, flags %#x\n", id, flags);
+    if (id != 8) return S_OK;
+    ++sink->calls;
+    ok(params->cArgs == 2 && !params->cNamedArgs, "Unexpected Disconnect argument count %u\n", params->cArgs);
+    if (params->cArgs == 2)
+    {
+        VARIANT *args = params->rgvarg;
+
+        ok(V_VT(&args[0]) == VT_UNKNOWN && V_VT(&args[1]) == (VT_I4 | VT_BYREF),
+           "Disconnect argument types are %u and %u\n", V_VT(&args[0]), V_VT(&args[1]));
+        if (V_VT(&args[0]) == VT_UNKNOWN && V_VT(&args[1]) == (VT_I4 | VT_BYREF))
+        {
+            CheckDisconnect(sink->connection, V_UNKNOWN(&args[0]), V_I4REF(&args[1]));
+            if (sink->unwanted && V_I4REF(&args[1])) *V_I4REF(&args[1]) = 5;
+        }
+    }
+    if (sink->remove_cookie && *sink->remove_cookie)
+    {
+        hr = IConnectionPoint_Unadvise(sink->point, *sink->remove_cookie);
+        ok(hr == S_OK, "Unadvise during Disconnect returned %#lx\n", hr);
+        if (SUCCEEDED(hr)) *sink->remove_cookie = 0;
+    }
+    if (sink->add_sink && !sink->add_sink->cookie)
+    {
+        hr = IConnectionPoint_Advise(sink->point, (IUnknown *)&sink->add_sink->iface, &sink->add_sink->cookie);
+        ok(hr == S_OK, "Advise during Disconnect returned %#lx\n", hr);
+    }
+    return sink->response;
+}
+
+static IDispatchVtbl disconnect_sink_vtbl =
+{
+    sink_query, sink_addref, sink_release, sink_type_count, sink_type_info, sink_get_ids, sink_invoke
+};
+
+static IConnectionPoint *
+FindConnectionEvents(IDispatch *Connection)
+{
+    IConnectionPointContainer *container, *owner = NULL;
+    IConnectionPoint *point = NULL;
+    HRESULT hr;
+    IID iid;
+
+    hr = IDispatch_QueryInterface(Connection, &IID_IConnectionPointContainer, (void **)&container);
+    ok(hr == S_OK, "Querying the connection point container returned %#lx\n", hr);
+    if (FAILED(hr)) return NULL;
+
+    hr = IConnectionPointContainer_FindConnectionPoint(container, &ConnectionEventsIid, &point);
+    ok(hr == S_OK && point, "Finding connection events returned %#lx\n", hr);
+    if (point)
+    {
+        hr = IConnectionPoint_GetConnectionInterface(point, &iid);
+        ok(hr == S_OK && IsEqualIID(&iid, &ConnectionEventsIid), "Unexpected connection point interface %#lx\n", hr);
+        hr = IConnectionPoint_GetConnectionPointContainer(point, &owner);
+        ok(hr == S_OK && owner == container, "Unexpected connection point owner %#lx\n", hr);
+        if (owner) IConnectionPointContainer_Release(owner);
+    }
+    IConnectionPointContainer_Release(container);
+    return point;
+}
+
+enum DisconnectMode { DisconnectBoth, DisconnectFail, DisconnectUnwanted, DisconnectRemoveSelf,
+                      DisconnectRemoveOther, DisconnectAddOther };
+
+static void
+TestDisconnect(enum DisconnectMode Mode)
+{
+    struct disconnect_sink first = {{&disconnect_sink_vtbl}, 1}, second = {{&disconnect_sink_vtbl}, 1};
+    IDispatch *connection = NewProviderConnection();
+    IConnectionPoint *point;
+    ULONG second_calls = Mode == DisconnectFail || Mode == DisconnectRemoveOther ? 0 : 1;
+    HRESULT hr;
+
+    if (!connection) return;
+    point = FindConnectionEvents(connection);
+    if (!point) goto done;
+
+    first.connection = second.connection = connection;
+    first.point = point;
+    first.response = Mode == DisconnectFail ? E_FAIL : S_OK;
+    first.unwanted = Mode == DisconnectUnwanted;
+    if (Mode == DisconnectRemoveSelf) first.remove_cookie = &first.cookie;
+    if (Mode == DisconnectRemoveOther) first.remove_cookie = &second.cookie;
+    if (Mode == DisconnectAddOther) first.add_sink = &second;
+    hr = IConnectionPoint_Advise(point, (IUnknown *)&first.iface, &first.cookie);
+    ok(hr == S_OK && first.cookie, "Advising the first event sink returned %#lx, cookie %lu\n", hr, first.cookie);
+    if (Mode != DisconnectAddOther)
+    {
+        hr = IConnectionPoint_Advise(point, (IUnknown *)&second.iface, &second.cookie);
+        ok(hr == S_OK && second.cookie, "Advising the second event sink returned %#lx, cookie %lu\n", hr, second.cookie);
+    }
+
+    Invoke(connection, L"Close", DISPATCH_METHOD, NULL, 0, NULL, first.response);
+    ok(first.calls == 1 && second.calls == second_calls, "Close notified %lu and %lu times\n", first.calls, second.calls);
+    Invoke(connection, L"Close", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
+    ok(first.calls == 1 && second.calls == second_calls,
+       "Close on a closed connection notified %lu and %lu times\n", first.calls, second.calls);
+
+    if (SUCCEEDED(WrapProviderConnection(connection)))
+    {
+        Invoke(connection, L"Close", DISPATCH_METHOD, NULL, 0, NULL, first.response);
+        ok(first.calls == (Mode == DisconnectRemoveSelf ? 1 : 2) && second.calls == 2 * second_calls,
+           "Close after reopening notified %lu and %lu times\n", first.calls, second.calls);
+    }
+    if (first.cookie) IConnectionPoint_Unadvise(point, first.cookie);
+    if (second.cookie) IConnectionPoint_Unadvise(point, second.cookie);
+    IConnectionPoint_Release(point);
+
+done:
+    IDispatch_Release(connection);
+    ok(first.refs == 1 && second.refs == 1, "Event sinks retained %lu and %lu references\n", first.refs, second.refs);
+}
+
+struct vtable_sink
+{
+    IUnknown iface;
+    ULONG refs, calls;
+    IDispatch *connection;
+};
+
+static HRESULT WINAPI events_vt_query(IUnknown *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &ConnectionEventsVtIid)) return E_NOINTERFACE;
+    *out = iface;
+    IUnknown_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI events_vt_addref(IUnknown *iface)
+{
+    return ++CONTAINING_RECORD(iface, struct vtable_sink, iface)->refs;
+}
+
+static ULONG WINAPI events_vt_release(IUnknown *iface)
+{
+    return --CONTAINING_RECORD(iface, struct vtable_sink, iface)->refs;
+}
+
+static HRESULT WINAPI events_vt_disconnect(IUnknown *iface, LONG *Status, IUnknown *Connection)
+{
+    struct vtable_sink *sink = CONTAINING_RECORD(iface, struct vtable_sink, iface);
+
+    ++sink->calls;
+    CheckDisconnect(sink->connection, Connection, Status);
+    return S_OK;
+}
+
+static struct
+{
+    IUnknownVtbl base;
+    void *other_events[8];
+    HRESULT (WINAPI *disconnect)(IUnknown *, LONG *, IUnknown *);
+} events_vt = {{events_vt_query, events_vt_addref, events_vt_release}, {NULL}, events_vt_disconnect};
+
+static void
+TestDisconnectVtable(void)
+{
+    struct vtable_sink sink = {{&events_vt.base}, 1};
+    IConnectionPoint *point;
+    DWORD cookie = 0;
+    HRESULT hr;
+
+    sink.connection = NewProviderConnection();
+    if (!sink.connection) return;
+    point = FindConnectionEvents(sink.connection);
+    if (point)
+    {
+        hr = IConnectionPoint_Advise(point, &sink.iface, &cookie);
+        ok(hr == S_OK && cookie, "Advising the vtable sink returned %#lx, cookie %lu\n", hr, cookie);
+        Invoke(sink.connection, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        ok(sink.calls == 1, "Close notified the vtable sink %lu times\n", sink.calls);
+        if (cookie) IConnectionPoint_Unadvise(point, cookie);
+        IConnectionPoint_Release(point);
+    }
+    IDispatch_Release(sink.connection);
+    ok(sink.refs == 1, "Vtable event sink retained %lu references\n", sink.refs);
+}
+
 START_TEST(ConnectionErrors)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -1355,5 +1608,12 @@ START_TEST(ConnectionErrors)
     TestProviderTransactions();
     TestProviderSchemas();
     TestProviderSchemaRowset();
+    for (enum DisconnectMode mode = DisconnectBoth; mode <= DisconnectAddOther; ++mode)
+    {
+        winetest_push_context("Disconnect mode %d", mode);
+        TestDisconnect(mode);
+        winetest_pop_context();
+    }
+    TestDisconnectVtable();
     CoUninitialize();
 }
