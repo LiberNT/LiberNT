@@ -163,10 +163,28 @@ struct channel_handle *acquire_channel( EVT_HANDLE handle, enum channel_kind kin
     return channel;
 }
 
-void release_channel( struct channel_handle *channel )
+void free_channel_paths( struct channel_path *paths )
 {
     struct channel_path *path;
 
+    while ((path = paths))
+    {
+        paths = path->next;
+        HeapFree( GetProcessHeap(), 0, path );
+    }
+}
+
+WCHAR *CopyText( const WCHAR *text )
+{
+    const SIZE_T size = (wcslen( text ) + 1) * sizeof(WCHAR);
+    WCHAR *copy = HeapAlloc( GetProcessHeap(), 0, size );
+
+    if (copy) memcpy( copy, text, size );
+    return copy;
+}
+
+void release_channel( struct channel_handle *channel )
+{
     if (InterlockedDecrement( &channel->refs )) return;
     if (channel->log) CloseEventLog( channel->log );
     CloseEventQuery( channel->query );
@@ -175,17 +193,15 @@ void release_channel( struct channel_handle *channel )
     if (channel->files) HeapFree( GetProcessHeap(), 0, channel->files );
     if (channel->record) HeapFree( GetProcessHeap(), 0, channel->record );
     if (channel->config) HeapFree( GetProcessHeap(), 0, channel->config );
-    while ((path = channel->paths))
-    {
-        channel->paths = path->next;
-        HeapFree( GetProcessHeap(), 0, path );
-    }
+    if (channel->log_name) HeapFree( GetProcessHeap(), 0, channel->log_name );
+    if (channel->source) HeapFree( GetProcessHeap(), 0, channel->source );
+    free_channel_paths( channel->paths );
     HeapFree( GetProcessHeap(), 0, channel );
 }
 
-static DWORD collect_channels( struct channel_handle *enumerator )
+DWORD collect_channels( struct channel_path **paths )
 {
-    struct channel_path **tail = &enumerator->paths, *path;
+    struct channel_path **tail = paths, *path;
     WCHAR name[256];
     DWORD index, len, error;
     HKEY key;
@@ -235,7 +251,7 @@ EVT_HANDLE WINAPI EvtOpenChannelEnum(EVT_HANDLE session, DWORD flags)
     }
     enumerator = alloc_channel( CHANNEL_ENUM );
     if (!enumerator) return NULL;
-    error = collect_channels( enumerator );
+    error = collect_channels( &enumerator->paths );
     if (error)
     {
         release_channel( enumerator );
@@ -246,15 +262,15 @@ EVT_HANDLE WINAPI EvtOpenChannelEnum(EVT_HANDLE session, DWORD flags)
     return register_channel( enumerator );
 }
 
-BOOL WINAPI EvtNextChannelPath(EVT_HANDLE channel_enum, DWORD buffer_len, WCHAR *buffer, DWORD *used)
+BOOL next_channel_path( EVT_HANDLE handle, enum channel_kind kind, DWORD buffer_len, WCHAR *buffer, DWORD *used )
 {
     struct channel_handle *enumerator;
     struct channel_path *path = NULL;
     DWORD length = 0, error;
 
     AcquireSRWLockExclusive( &channel_lock );
-    enumerator = *find_channel_locked( channel_enum );
-    if (!enumerator || enumerator->kind != CHANNEL_ENUM) error = ERROR_INVALID_HANDLE;
+    enumerator = *find_channel_locked( handle );
+    if (!enumerator || enumerator->kind != kind) error = ERROR_INVALID_HANDLE;
     else if (!used || (buffer_len && !buffer)) error = ERROR_INVALID_PARAMETER;
     else if (!enumerator->paths) error = ERROR_NO_MORE_ITEMS;
     else
@@ -278,6 +294,11 @@ BOOL WINAPI EvtNextChannelPath(EVT_HANDLE channel_enum, DWORD buffer_len, WCHAR 
     if (length) *used = length;
     SetLastError( error );
     return !error;
+}
+
+BOOL WINAPI EvtNextChannelPath(EVT_HANDLE channel_enum, DWORD buffer_len, WCHAR *buffer, DWORD *used)
+{
+    return next_channel_path( channel_enum, CHANNEL_ENUM, buffer_len, buffer, used );
 }
 
 static DWORD read_log_dword( HKEY key, const WCHAR *name, DWORD fallback, DWORD *value )
@@ -601,7 +622,7 @@ EVT_HANDLE WINAPI EvtQuery(EVT_HANDLE session, const WCHAR *path, const WCHAR *f
 
     channel = alloc_channel( CHANNEL_QUERY );
     if (!channel) return NULL;
-    error = collect_channels( channel );
+    error = collect_channels( &channel->paths );
     if (!error) error = OpenEventQuery( channel->paths, path, filter, flags, &channel->query );
     if (error)
     {
@@ -943,6 +964,25 @@ static DWORD read_message_files( HKEY key, const WCHAR *source, const WCHAR *val
     return ERROR_SUCCESS;
 }
 
+static DWORD open_source( HKEY log, const WCHAR *name, const WCHAR *source, struct channel_handle *publisher )
+{
+    const BOOL own = !wcsicmp( name, source );
+    DWORD error;
+    HKEY key;
+
+    error = RegOpenKeyExW( log, own ? NULL : source, 0, KEY_QUERY_VALUE, &key );
+    if (error) return error;
+    error = read_message_files( key, NULL, L"EventMessageFile", &publisher->files );
+    if (error == ERROR_FILE_NOT_FOUND) error = ERROR_SUCCESS;
+    if (!error) error = read_message_files( key, NULL, L"CategoryMessageFile", &publisher->category_files );
+    if (error == ERROR_FILE_NOT_FOUND) error = ERROR_SUCCESS;
+    RegCloseKey( key );
+    if (error) return error;
+    publisher->log_name = CopyText( name );
+    publisher->source = CopyText( own ? L"" : source );
+    return publisher->log_name && publisher->source ? ERROR_SUCCESS : ERROR_OUTOFMEMORY;
+}
+
 static DWORD find_publisher( const WCHAR *source, struct channel_handle *publisher )
 {
     const struct channel_path *path;
@@ -952,7 +992,7 @@ static DWORD find_publisher( const WCHAR *source, struct channel_handle *publish
     if (!source || !*source) return ERROR_SUCCESS;
     if (wcschr( source, '\\' )) return ERROR_FILE_NOT_FOUND;
 
-    error = collect_channels( publisher );
+    error = collect_channels( &publisher->paths );
     if (error) return error;
     error = RegOpenKeyExW( HKEY_LOCAL_MACHINE, eventlog, 0, KEY_ENUMERATE_SUB_KEYS, &root );
     if (error) return error;
@@ -962,12 +1002,7 @@ static DWORD find_publisher( const WCHAR *source, struct channel_handle *publish
         error = RegOpenKeyExW( root, path->name, 0, KEY_QUERY_VALUE, &key );
         if (!error)
         {
-            error = read_message_files( key, source, L"EventMessageFile", &publisher->files );
-            if (!error)
-            {
-                error = read_message_files( key, source, L"CategoryMessageFile", &publisher->category_files );
-                if (error == ERROR_FILE_NOT_FOUND) error = ERROR_SUCCESS;
-            }
+            error = open_source( key, path->name, source, publisher );
             RegCloseKey( key );
         }
         if (error != ERROR_FILE_NOT_FOUND) break;

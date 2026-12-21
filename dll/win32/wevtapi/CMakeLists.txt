@@ -10,6 +10,7 @@ list(APPEND SOURCE
     eventname.c
     eventquery.c
     eventrender.c
+    publisher.c
     queryrules.c
     ${CMAKE_CURRENT_BINARY_DIR}/eventlevels.rc
     ${CMAKE_CURRENT_BINARY_DIR}/wevtapi_stubs.c
