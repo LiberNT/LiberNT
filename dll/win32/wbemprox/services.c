@@ -979,6 +979,9 @@ static HRESULT WINAPI wbem_services_CreateInstanceEnum(
 {
     static LONG warned_flags;
     struct wbem_services *services = impl_from_IWbemServices( iface );
+#ifdef __LIBERNT__
+    struct table base;
+#endif
     struct path *path;
     HRESULT hr;
 
@@ -1000,6 +1003,11 @@ static HRESULT WINAPI wbem_services_CreateInstanceEnum(
     hr = parse_path( strClass, &path );
     if (hr != S_OK) return hr;
 
+#ifdef __LIBERNT__
+    if (lFlags & WBEM_FLAG_SHALLOW && WmiGetAbstractClass( services->ns, path->class, &base ))
+        hr = WmiCreateEmptyEnum( services->ns, base.name, ppEnum );
+    else
+#endif
     hr = create_instance_enum( services->ns, path, ppEnum );
     free_path( path );
     return hr;
@@ -1037,9 +1045,12 @@ static HRESULT WINAPI wbem_services_ExecQuery(
         HRESULT hr = WmiBuiltinNamespaceEnum( wbemprox_namespace_name( services->ns ), L"ExecQuery", strQuery, lFlags,
                                               ppEnum, &handled );
         if (handled) return hr;
+        hr = exec_query( services->ns, strQuery, ppEnum );
+        return hr == S_OK && !(lFlags & WBEM_FLAG_RETURN_IMMEDIATELY) ? WmiCheckQuery( ppEnum ) : hr;
     }
-#endif
+#else
     return exec_query( services->ns, strQuery, ppEnum );
+#endif
 }
 
 static void async_exec_query( struct async_header *hdr )

@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     ClassDefinition.c
     ClassEnum.c
+    BaseClass.c
     DiskPartition.c
     common.c
     decoupled.c
@@ -21,6 +22,7 @@ list(APPEND SOURCE
     RegistryMethod.c
     repository.c
     SerialPort.c
+    ServiceProperty.c
     StatusText.c
     testlist.c
     USBHub.c)

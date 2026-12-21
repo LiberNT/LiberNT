@@ -30,6 +30,9 @@ static const struct
     { NULL, L"NumberOfBlocks" },
     { L"Win32_PerfRawData_Counters_ThermalZoneInformation", NULL },
     { L"Win32_ProcessStartup", NULL },
+    { L"CIM_USBDevice", NULL },
+    { L"CIM_USBHub", NULL },
+    { L"Win32_Perf", NULL },
     { L"Win32_USBHub", L"ClassCode" },
     { L"Win32_USBHub", L"CurrentAlternateSettings" },
     { L"Win32_USBHub", L"CurrentConfigValue" },
@@ -273,6 +276,12 @@ WmiIsMarkedReadable(const WCHAR *Class, const WCHAR *Property)
     return TRUE;
 }
 
+static BOOL
+WmiHasQualifier(IWbemQualifierSet *Qualifiers, const WCHAR *Name)
+{
+    return IWbemQualifierSet_Get(Qualifiers, Name, 0, NULL, NULL) == S_OK;
+}
+
 static HRESULT
 WmiAddProperty(const WCHAR *Class, const struct column *Column, IWbemClassObject *Object)
 {
@@ -285,7 +294,7 @@ WmiAddProperty(const WCHAR *Class, const struct column *Column, IWbemClassObject
     hr = IWbemClassObject_GetPropertyQualifierSet(Object, Column->name, &Qualifiers);
     if (FAILED(hr))
         return hr;
-    if (Column->type & COL_FLAG_KEY)
+    if ((Column->type & COL_FLAG_KEY) && !WmiHasQualifier(Qualifiers, L"key"))
         hr = WmiPutTrue(Qualifiers, L"key", WMI_FIXED_FLAVOR);
     /* TODO: the write qualifier, once providers store changed instances */
     if (SUCCEEDED(hr) && WmiIsMarkedReadable(Class, Column->name))
@@ -295,15 +304,32 @@ WmiAddProperty(const WCHAR *Class, const struct column *Column, IWbemClassObject
 }
 
 static HRESULT
+WmiCreateBuiltinClass(enum wbm_namespace Namespace, const WCHAR *Superclass, IWbemClassObject **Result)
+{
+    IWbemClassObject *Parent;
+    HRESULT hr;
+
+    if (!Superclass)
+        return WmiObjectCreateClass(Result);
+    hr = WmiGetBuiltinClass(Namespace, Superclass, &Parent);
+    if (FAILED(hr))
+        return hr;
+    hr = IWbemClassObject_SpawnDerivedClass(Parent, 0, Result);
+    IWbemClassObject_Release(Parent);
+    return hr;
+}
+
+static HRESULT
 WmiBuildClass(enum wbm_namespace Namespace, const struct table *Table, IWbemClassObject **Result)
 {
     IWbemQualifierSet *Qualifiers;
     IWbemClassObject *Object;
+    struct table Abstract;
     HRESULT hr;
     UINT i;
 
     *Result = NULL;
-    hr = WmiObjectCreateClass(&Object);
+    hr = WmiCreateBuiltinClass(Namespace, WmiGetSuperclass(Namespace, Table->name), &Object);
     if (FAILED(hr))
         return hr;
     hr = WmiPutText(Object, L"__CLASS", Table->name);
@@ -311,7 +337,7 @@ WmiBuildClass(enum wbm_namespace Namespace, const struct table *Table, IWbemClas
         hr = IWbemClassObject_GetQualifierSet(Object, &Qualifiers);
     if (SUCCEEDED(hr))
     {
-        if (_wcsicmp(Table->name, L"Win32_ProcessStartup"))
+        if (!WmiGetAbstractClass(Namespace, Table->name, &Abstract) && _wcsicmp(Table->name, L"Win32_ProcessStartup"))
             hr = WmiPutTrue(Qualifiers, L"dynamic", WBEM_FLAVOR_FLAG_PROPAGATE_TO_INSTANCE);
         else
             hr = WmiPutTrue(Qualifiers, L"Abstract", WBEM_FLAVOR_NOT_OVERRIDABLE);
@@ -348,6 +374,7 @@ HRESULT
 WmiGetBuiltinClass(enum wbm_namespace Namespace, const WCHAR *Class, IWbemClassObject **Result)
 {
     const struct table *Table = NULL;
+    struct table Abstract;
 
     *Result = NULL;
     if (!WmiIsListedClass(Class))
@@ -357,7 +384,33 @@ WmiGetBuiltinClass(enum wbm_namespace Namespace, const WCHAR *Class, IWbemClassO
         if (!_wcsicmp(Table->name, Class))
             return WmiBuildClass(Namespace, Table, Result);
     }
+    if (WmiGetAbstractClass(Namespace, Class, &Abstract))
+        return WmiBuildClass(Namespace, &Abstract, Result);
     return WBEM_E_NOT_FOUND;
+}
+
+static BOOL
+WmiIsSelectedClass(enum wbm_namespace Namespace, const WCHAR *Class, const WCHAR *Superclass, LONG Flags)
+{
+    const WCHAR *Parent = WmiGetSuperclass(Namespace, Class);
+
+    if (!WmiIsListedClass(Class))
+        return FALSE;
+    if (!Superclass || !*Superclass)
+        return !Parent || !(Flags & WBEM_FLAG_SHALLOW);
+    if (!Parent)
+        return FALSE;
+    return (Flags & WBEM_FLAG_SHALLOW) ? !_wcsicmp(Parent, Superclass) : WmiIsKindOf(Namespace, Parent, Superclass);
+}
+
+static HRESULT
+WmiAppendClass(enum wbm_namespace Namespace, const struct table *Table, ULONG *Count, IWbemClassObject ***Classes)
+{
+    IWbemClassObject *Object;
+    HRESULT hr;
+
+    hr = WmiBuildClass(Namespace, Table, &Object);
+    return SUCCEEDED(hr) ? WmiAppendObject(Count, Classes, Object) : hr;
 }
 
 HRESULT
@@ -366,29 +419,36 @@ WmiListClasses(enum wbm_namespace Namespace, const WCHAR *Superclass, LONG Flags
 {
     const BOOL All = !Superclass || !*Superclass;
     const struct table *Table = NULL;
+    struct table Abstract;
+    const WCHAR *Class;
+    ULONG Index = 0;
     HRESULT hr;
 
     hr = WmiRepoEnumClasses(wbemprox_namespace_name(Namespace), Superclass, !(Flags & WBEM_FLAG_SHALLOW), Count,
                             Classes);
     if (hr == WBEM_E_INVALID_CLASS && !All && WmiIsListedClass(Superclass))
     {
-        while ((Table = get_next_builtin_table(Namespace, Table)))
+        if (WmiGetAbstractClass(Namespace, Superclass, &Abstract))
+            hr = S_OK;
+        while (hr != S_OK && (Table = get_next_builtin_table(Namespace, Table)))
         {
             if (!_wcsicmp(Table->name, Superclass))
                 return S_OK;
         }
     }
-    if (FAILED(hr) || !All)
-        return hr;
+    Table = NULL;
     while (SUCCEEDED(hr) && (Table = get_next_builtin_table(Namespace, Table)))
     {
-        IWbemClassObject *Object;
-
-        if (!WmiIsListedClass(Table->name))
-            continue;
-        hr = WmiBuildClass(Namespace, Table, &Object);
-        if (SUCCEEDED(hr))
-            hr = WmiAppendObject(Count, Classes, Object);
+        if (WmiIsSelectedClass(Namespace, Table->name, Superclass, Flags))
+            hr = WmiAppendClass(Namespace, Table, Count, Classes);
+    }
+    while (SUCCEEDED(hr) && (Class = WmiNextAbstractClass(Namespace, &Index)))
+    {
+        if (WmiGetAbstractClass(Namespace, Class, &Abstract) &&
+            WmiIsSelectedClass(Namespace, Class, Superclass, Flags))
+        {
+            hr = WmiAppendClass(Namespace, &Abstract, Count, Classes);
+        }
     }
     if (FAILED(hr))
     {

@@ -111,6 +111,7 @@ struct column
 
 enum fill_status
 {
+    FILL_STATUS_INVALID_QUERY = -2,
     FILL_STATUS_FAILED = -1,
     FILL_STATUS_UNFILTERED,
     FILL_STATUS_FILTERED
@@ -181,6 +182,8 @@ enum view_type
 {
     VIEW_TYPE_SELECT,
     VIEW_TYPE_ASSOCIATORS,
+    VIEW_TYPE_REFERENCES,
+    VIEW_TYPE_BASE_CLASS,
 };
 
 struct view
@@ -228,6 +231,19 @@ HRESULT create_view( enum view_type, enum wbm_namespace, const WCHAR *, const st
                      const struct property *, const struct expr *, struct view ** );
 void destroy_view( struct view * );
 HRESULT execute_view( struct view * );
+HRESULT append_table( struct view *, struct table * );
+HRESULT WmiExecuteAssociation(struct view *View);
+HRESULT WmiExecuteBaseClass(struct view *View);
+HRESULT WmiCheckQuery(IEnumWbemClassObject **Enum);
+HRESULT WmiCreateEmptyEnum(enum wbm_namespace Namespace, const WCHAR *Class, IEnumWbemClassObject **Result);
+HRESULT WmiAppendViewRow(struct view *View, const struct view *Source, UINT Index);
+HRESULT WmiCompareReference(const WCHAR *Reference, const WCHAR *Text, BOOL *Same);
+const WCHAR *WmiGetSuperclass(enum wbm_namespace Namespace, const WCHAR *Class);
+const WCHAR *WmiGetDynasty(enum wbm_namespace Namespace, const WCHAR *Class);
+HRESULT WmiGetDerivation(enum wbm_namespace Namespace, const WCHAR *Class, SAFEARRAY **Result);
+BOOL WmiIsKindOf(enum wbm_namespace Namespace, const WCHAR *Class, const WCHAR *Ancestor);
+BOOL WmiGetAbstractClass(enum wbm_namespace Namespace, const WCHAR *Class, struct table *Table);
+const WCHAR *WmiNextAbstractClass(enum wbm_namespace Namespace, ULONG *Index);
 struct table *get_view_table( const struct view *, UINT );
 void init_table_list( void );
 void free_dynamic_tables( void );
@@ -348,6 +364,42 @@ typedef struct _WMI_PROCESS
 WMI_PROCESS *WmiListProcesses(ULONG *Count);
 void WmiFreeProcesses(WMI_PROCESS *Processes, ULONG Count);
 WCHAR *WmiFormatTime(LONGLONG Time);
+typedef struct _WMI_SERVICE
+{
+    WCHAR *Name;
+    WCHAR *DisplayName;
+    WCHAR *Description;
+    WCHAR *Path;
+    WCHAR *Account;
+    WCHAR *Dependencies;
+    const WCHAR *Type;
+    const WCHAR *StartMode;
+    const WCHAR *ErrorControl;
+    const WCHAR *State;
+    UINT32 ExitCode;
+    UINT32 SpecificExitCode;
+    UINT32 CheckPoint;
+    UINT32 WaitHint;
+    UINT32 ProcessId;
+    UINT32 TagId;
+    BOOL AcceptPause;
+    BOOL AcceptStop;
+    BOOL Started;
+    BOOL Delayed;
+    BOOL Interactive;
+} WMI_SERVICE;
+
+WMI_SERVICE *WmiListServices(BOOL Drivers, ULONG *Count);
+void WmiFreeServices(WMI_SERVICE *Services, ULONG Count);
+typedef struct _WMI_PAIR
+{
+    WCHAR *First;
+    WCHAR *Second;
+} WMI_PAIR;
+
+WMI_PAIR *WmiListServiceDependencies(ULONG *Count);
+WMI_PAIR *WmiListAdapterSettings(ULONG *Count);
+void WmiFreePairs(WMI_PAIR *Pairs, ULONG Count);
 typedef struct _WMI_STARTUP
 {
     STARTUPINFOW Info;
