@@ -227,6 +227,8 @@ static HRESULT WINAPI stream_put_Type( _Stream *iface, StreamTypeEnum type )
     struct stream *stream = impl_from_Stream( iface );
     TRACE( "%p, %u\n", stream, type );
 
+    if (type != adTypeBinary && type != adTypeText) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (stream->pos) return MAKE_ADO_HRESULT( adErrIllegalOperation );
     stream->type = type;
     return S_OK;
 }

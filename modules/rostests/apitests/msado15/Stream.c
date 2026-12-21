@@ -267,6 +267,25 @@ TestWrite(IDispatch *Stream)
 }
 
 static void
+TestType(IDispatch *Stream)
+{
+    SetLong(Stream, L"Type", 2);
+    CheckLong(Stream, L"Type", 2);
+    SetLong(Stream, L"Type", 1);
+    PutLong(Stream, L"Type", 3, ADO_E_INVALID_ARGUMENT);
+    CheckLong(Stream, L"Type", 1);
+    Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    WriteBytes(Stream, Sample, sizeof(Sample));
+    PutLong(Stream, L"Type", 1, ADO_E_ILLEGAL_OPERATION);
+    PutLong(Stream, L"Type", 2, ADO_E_ILLEGAL_OPERATION);
+    CheckLong(Stream, L"Type", 1);
+    SetLong(Stream, L"Position", 0);
+    SetLong(Stream, L"Type", 2);
+    CheckLong(Stream, L"Type", 2);
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+}
+
+static void
 CopyTo(IDispatch *Source, IDispatch *Target, LONG Count, HRESULT Expected)
 {
     VARIANT Args[2] = {0};
@@ -413,6 +432,7 @@ START_TEST(Stream)
         TestStream(Stream);
         TestWrite(Stream);
         TestCopy(Stream);
+        TestType(Stream);
         IDispatch_Release(Stream);
     }
     CoUninitialize();
