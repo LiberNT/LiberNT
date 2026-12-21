@@ -73,6 +73,7 @@ list(APPEND SOURCE
     DefaultWindowMonitor.c
     DeferWindowPos.c
     DefFrameProc.c
+    DefWindowProcForward.c
     DefWindowProcNull.c
     DefWindowProcRoot.c
     DeskWallpaper.c

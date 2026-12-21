@@ -70,6 +70,7 @@ extern void func_DefaultInputLang(void);
 extern void func_DefaultWindowMonitor(void);
 extern void func_DeferWindowPos(void);
 extern void func_DefFrameProc(void);
+extern void func_DefWindowProcForward(void);
 extern void func_DefWindowProcNull(void);
 extern void func_DefWindowProcRoot(void);
 extern void func_DeskWallpaper(void);
@@ -375,6 +376,7 @@ const struct test winetest_testlist[] =
     { "DefaultWindowMonitor", func_DefaultWindowMonitor },
     { "DeferWindowPos", func_DeferWindowPos },
     { "DefFrameProc", func_DefFrameProc },
+    { "DefWindowProcForward", func_DefWindowProcForward },
     { "DefWindowProcNull", func_DefWindowProcNull },
     { "DefWindowProcRoot", func_DefWindowProcRoot },
     { "DeskWallpaper", func_DeskWallpaper },

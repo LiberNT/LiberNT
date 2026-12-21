@@ -1553,6 +1553,81 @@ W32kDefPrint(
     return 1;
 }
 
+static
+PW32K_WINDOW
+W32kDefGetParent(
+    _In_ PW32K_WINDOW Window)
+{
+    if (Window->Style & WS_POPUP)
+        return Window->Owner;
+    if (Window->Style & WS_CHILD)
+        return Window->Parent;
+    return NULL;
+}
+
+static
+LRESULT
+W32kDefSendTo(
+    _In_opt_ PW32K_WINDOW Target,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _In_ BOOLEAN KernelLParam)
+{
+    W32K_THREAD_LOCK Lock;
+    LRESULT Result;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Target == NULL || (Target->Flags & W32K_WINDOW_DESKTOP))
+        return 0;
+    W32kThreadLock(Target, &Lock);
+    Result = W32kSendMessage(Target, Message, WParam, LParam, KernelLParam);
+    W32kThreadUnlock(&Lock);
+    return Result;
+}
+
+/* The IME messages go to the default IME window of the window's thread, except from the IME's own windows */
+static
+LRESULT
+W32kDefSendToImeWindow(
+    _In_ PW32K_WINDOW Window,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    PW32K_WINDOW ImeWindow;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    ImeWindow = W32kValidateWindow(W32kDefaultImeWindow(Window->Thread));
+    if (ImeWindow == NULL || ImeWindow == Window || ImeWindow == W32kDefGetParent(Window))
+        return 0;
+    return W32kDefSendTo(ImeWindow, Message, WParam, LParam, FALSE);
+}
+
+/* WM_SETREDRAW only sets or clears WS_VISIBLE: the window stays where it is on the screen */
+static
+VOID
+W32kDefSetRedraw(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ BOOLEAN Redraw)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Redraw)
+    {
+        Window->Style |= WS_VISIBLE;
+    }
+    else
+    {
+        W32kRedrawWindow(Window, NULL, RDW_ALLCHILDREN | RDW_VALIDATE);
+        Window->Style &= ~WS_VISIBLE;
+    }
+    W32kUpdateWindowView(Window);
+    W32kInvalidateDces();
+}
+
 LRESULT
 W32kDefWindowProc(
     _Inout_ PW32K_WINDOW Window,
@@ -1853,6 +1928,31 @@ W32kDefWindowProc(
 
         case WM_NCRBUTTONUP:
             return 0;
+
+        case WM_SETREDRAW:
+            W32kDefSetRedraw(Window, WParam != 0);
+            return 0;
+
+        case WM_MOUSEWHEEL:
+        case WM_MOUSEHWHEEL:
+            if (Window->Style & WS_CHILD)
+                return W32kDefSendTo(Window->Parent, Message, WParam, LParam, FALSE);
+            return 0;
+
+        case WM_HELP:
+            W32kDefSendTo(W32kDefGetParent(Window), WM_HELP, WParam, LParam, KernelLParam);
+            return 0;
+
+        case WM_VKEYTOITEM:
+        case WM_CHARTOITEM:
+            return -1;
+
+        case WM_IME_SETCONTEXT:
+        case WM_IME_COMPOSITION:
+        case WM_IME_STARTCOMPOSITION:
+        case WM_IME_ENDCOMPOSITION:
+        case WM_IME_NOTIFY:
+            return W32kDefSendToImeWindow(Window, Message, WParam, LParam);
 
         case WM_APPCOMMAND:
             if ((Window->Style & WS_CHILD) && Window->Parent != NULL)
