@@ -848,6 +848,79 @@ CopyTo(IDispatch *Source, IDispatch *Target, LONG Count, HRESULT Expected)
 }
 
 static void
+TestLocalTextPosition(IDispatch *Stream)
+{
+    static const struct
+    {
+        PCWSTR Charset;
+        LONG Size;
+    } Cases[] = {{L"Unicode", 10}, {L"UTF-8", 8}, {L"Windows-1252", 4}};
+    static const WCHAR SampleText[] = L"A\x00e9" L"BC";
+    UINT Index;
+
+    SetLong(Stream, L"Type", 2);
+    for (Index = 0; Index < ARRAY_SIZE(Cases); ++Index)
+    {
+        SetCharset(Stream, Cases[Index].Charset, S_OK);
+        Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        WriteText(Stream, SampleText, 0, S_OK);
+        CheckLong(Stream, L"Size", Cases[Index].Size);
+        SetLong(Stream, L"Position", 1);
+        PutLong(Stream, L"Position", Cases[Index].Size + 1, E_INVALIDARG);
+        CheckLong(Stream, L"Position", 1);
+        CheckLong(Stream, L"Size", Cases[Index].Size);
+        SetLong(Stream, L"Position", Cases[Index].Size);
+        CheckLong(Stream, L"Position", Cases[Index].Size);
+        SetLong(Stream, L"Position", 0);
+        CheckText(Stream, -1, SampleText, S_OK);
+        Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    }
+    SetCharset(Stream, L"Unicode", S_OK);
+}
+
+static void
+TestCopyToSelf(IDispatch *Stream)
+{
+    static const LONG Counts[] = {0, 1, -1};
+    static const WCHAR SampleText[] = L"A\x00e9" L"BC";
+    UINT Index;
+
+    SetLong(Stream, L"Type", 1);
+    CopyTo(Stream, Stream, 1, S_OK);
+    Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    WriteBytes(Stream, Sample, sizeof(Sample));
+    SetLong(Stream, L"Position", 1);
+    CopyTo(Stream, Stream, -2, S_OK);
+    CheckLong(Stream, L"Position", 1);
+    for (Index = 0; Index < ARRAY_SIZE(Counts); ++Index)
+    {
+        SetLong(Stream, L"Position", 1);
+        CopyTo(Stream, Stream, Counts[Index], S_OK);
+        CheckLong(Stream, L"Position", 1);
+        CheckLong(Stream, L"Size", sizeof(Sample));
+    }
+    SetLong(Stream, L"Position", 0);
+    CheckStreamBytes(Stream, Sample, sizeof(Sample));
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+
+    SetLong(Stream, L"Type", 2);
+    SetCharset(Stream, L"UTF-8", S_OK);
+    Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    WriteText(Stream, SampleText, 0, S_OK);
+    for (Index = 0; Index < ARRAY_SIZE(Counts); ++Index)
+    {
+        SetLong(Stream, L"Position", 0);
+        CopyTo(Stream, Stream, Counts[Index], S_OK);
+        CheckLong(Stream, L"Position", 0);
+        CheckLong(Stream, L"Size", 8);
+    }
+    SetLong(Stream, L"Position", 0);
+    CheckText(Stream, -1, SampleText, S_OK);
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    SetCharset(Stream, L"Unicode", S_OK);
+}
+
+static void
 TestCopyText(IDispatch *Source)
 {
     static const BYTE Raw[] = {0xff, 0xfe, 'i', 'l'};
@@ -1050,6 +1123,8 @@ START_TEST(Stream)
         TestUtf8IncompleteTail(Stream);
         TestLoadText(Stream);
         TestCopyText(Stream);
+        TestLocalTextPosition(Stream);
+        TestCopyToSelf(Stream);
         IDispatch_Release(Stream);
     }
     CoUninitialize();

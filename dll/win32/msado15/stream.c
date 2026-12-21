@@ -205,12 +205,16 @@ static HRESULT WINAPI stream_put_Position( _Stream *iface, ADO_LONGPTR pos )
 
     if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
     if (pos < 0) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#ifdef __LIBERNT__
+    if (pos > stream->size) return E_INVALIDARG;
+#else
     if (pos > stream->size)
     {
         if (stream->type == adTypeBinary) return E_INVALIDARG;
         WARN("Resizing stream buffer currently not supported\n");
         return MAKE_ADO_HRESULT( adErrObjectNotSet );
     }
+#endif
 
     stream->pos = pos;
     return S_OK;
@@ -498,6 +502,9 @@ static HRESULT WINAPI stream_CopyTo( _Stream *iface, _Stream *dst, ADO_LONGPTR s
 
     TRACE( "%p, %p, %Id\n", stream, dst, size );
 
+#ifdef __LIBERNT__
+    if (dst == iface) return S_OK;
+#endif
     if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
     if (!dst || size < adReadAll) return MAKE_ADO_HRESULT( adErrInvalidArgument );
 #ifndef __LIBERNT__
