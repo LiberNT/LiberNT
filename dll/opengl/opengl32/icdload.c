@@ -1068,10 +1068,9 @@ wglPresentToRedirectionSurface(HDC hdc, PWGL_PRESENTTOREDIRECTIONSURFACE_CB Argu
     NTSTATUS Status;
     UINT Index;
 
-    if (hdc == NULL || Arguments == NULL ||
-        Arguments->Version != WGL_PRESENTTOREDIRECTIONSURFACE_CB_VERSION ||
-        Arguments->hContext == 0 || Arguments->hSource == 0 ||
-        Arguments->BroadcastContextCount > WGL_MAX_BROADCAST_CONTEXT)
+    if (hdc == NULL || Arguments == NULL || Arguments->hSource == 0 ||
+        Arguments->BroadcastContextCount > WGL_MAX_BROADCAST_CONTEXT ||
+        (Arguments->PrivateDriverDataSize != 0 && Arguments->PrivateDriverData == NULL))
     {
         return FALSE;
     }
