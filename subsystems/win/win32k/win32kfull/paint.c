@@ -1644,13 +1644,12 @@ NtUserPrintWindow(
 {
     W32K_THREAD_LOCK WindowLock;
     PW32K_WINDOW Window;
-    LPARAM Print;
+    const RECT *Area;
+    LONG Width, Height;
+    HDC WindowDc;
 
     PAGED_CODE();
 
-    Print = PRF_CHILDREN | PRF_ERASEBKGND | PRF_OWNED | PRF_CLIENT;
-    if (!(Flags & PW_CLIENTONLY))
-        Print |= PRF_NONCLIENT;
     W32kEnterUserExclusive();
     Window = W32kValidateWindow(Handle);
     if (Window == NULL)
@@ -1659,9 +1658,37 @@ NtUserPrintWindow(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
+    if (Flags & ~(PW_CLIENTONLY | PW_RENDERFULLCONTENT))
+    {
+        W32kLeaveUser();
+        /* FIXME: the last error of an unknown flag stands in until measured */
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
     /* TODO: PW_RENDERFULLCONTENT, the composed content of the window, once windows have redirection surfaces */
     W32kThreadLock(Window, &WindowLock);
-    W32kSendMessage(Window, WM_PRINT, (WPARAM)Dc, Print, FALSE);
+    Area = (Flags & PW_CLIENTONLY) ? &Window->ClientRect : &Window->WindowRect;
+    Width = Area->right - Area->left;
+    Height = Area->bottom - Area->top;
+    ASSERT(Width >= 0);
+    ASSERT(Height >= 0);
+    /* The window paints itself and its image is copied: it never gets WM_PRINT, and a hidden window prints black */
+    if (W32kIsWindowShown(Window))
+    {
+        W32kRedrawWindow(Window, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        WindowDc = W32kWindowAlive(Window) ?
+            W32kGetDcEx(Window, NULL, (Flags & PW_CLIENTONLY) ? W32K_DCX_USESTYLE : (W32K_DCX_USESTYLE | DCX_WINDOW)) : NULL;
+        if (WindowDc != NULL)
+        {
+            /* FIXME: the parts of the window that other windows cover are copied from the screen until windows have redirection surfaces */
+            NtGdiBitBlt(Dc, 0, 0, Width, Height, WindowDc, 0, 0, SRCCOPY, 0, 0);
+            W32kReleaseDc(WindowDc, FALSE);
+        }
+    }
+    else
+    {
+        NtGdiPatBlt(Dc, 0, 0, Width, Height, BLACKNESS);
+    }
     W32kThreadUnlock(&WindowLock);
     W32kLeaveUser();
     return TRUE;
