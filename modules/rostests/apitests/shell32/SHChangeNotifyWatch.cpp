@@ -218,7 +218,6 @@ ShortPathWndProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM lParam)
     HANDLE Lock = SHChangeNotification_Lock((HANDLE)wParam, (DWORD)lParam, &Pidls, &Event);
     if (Lock)
     {
-        // Windows can preserve the alias spelling in the delivered PIDL.
         if (Event == SHCNE_UPDATEITEM && Pidls[0] && ILIsEqual(Pidls[0], s_UpdateItem))
             s_MatchedUpdate = TRUE;
         SHChangeNotification_Unlock(Lock);
@@ -240,8 +239,6 @@ START_TEST(SHChangeNotifyShortPath)
     WNDCLASSW wc = {};
     DWORD Length;
 
-    // Use an existing folder with a short parent even when new 8.3 names
-    // are disabled on the temporary volume. Do not modify either folder.
     if (!GetShellWindow() ||
         SHGetFolderPathW(NULL, CSIDL_PROGRAM_FILES_COMMON, NULL, SHGFP_TYPE_CURRENT, Item) != S_OK ||
         FAILED(StringCchCopyW(Parent, MAX_PATH, Item)) || !PathRemoveFileSpecW(Parent))
