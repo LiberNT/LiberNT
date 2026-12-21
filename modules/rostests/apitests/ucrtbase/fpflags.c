@@ -29,6 +29,13 @@ static const struct { uint64_t x, y, r32, r64; int fp32, fp64, en32, en64; } row
     { 0x3fe0000000000000ULL, 0x4090c80000000000ULL, 0x1, 0x1, 0, 3, 0, 0 },  /* pow(0.5,1074) exact min subnormal control */
 };
 
+static const struct { uint64_t x, y, r32, r64; int fp32, fp64, en32, en64; } rows_powhuge[] = {
+    { 0x3fe0000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0, 3, 0, 0, 0 },  /* pow(0.5,1e65) */
+    { 0x3fe0000000000000ULL, 0x46c8a6e32246c99cULL, 0, 0, 3, 0, 0, 0 },  /* pow(0.5,1e33) */
+    { 0x3fe8000000000000ULL, 0x4d6e62c4e38ff872ULL, 0, 0, 3, 0, 0, 0 },  /* pow(0.75,1e65) */
+    { 0x4000000000000000ULL, 0xcd6e62c4e38ff872ULL, 0, 0, 3, 0, 0, 0 },  /* pow(2,-1e65) */
+};
+
 static double narrowf(float f)
 {
     volatile float r = f;
@@ -551,6 +558,28 @@ START_TEST(fpflags)
 #endif
         ok(rb == want && fp == wantfp && en == wanten,
            "fpflags pow row %d: bits %llx want %llx fp %x want %x errno %d want %d\n",
+           (int)i, (unsigned long long)rb,
+           (unsigned long long)want, fp, wantfp, en, wanten);
+    }
+    for (i = 0; i < sizeof(rows_powhuge)/sizeof(rows_powhuge[0]); i++)
+    {
+        double x, y, r;
+        uint64_t rb, want;
+        int fp, en, wantfp, wanten;
+        memcpy(&x, &rows_powhuge[i].x, 8);
+        memcpy(&y, &rows_powhuge[i].y, 8);
+        errno = 0; feclearexcept(FE_ALL_EXCEPT);
+        r = pow(x, y);
+        fp = (int)fetestexcept(FE_ALL_EXCEPT);
+        en = errno;
+        memcpy(&rb, &r, 8);
+#ifdef _M_IX86
+        want = rows_powhuge[i].r32; wantfp = rows_powhuge[i].fp32; wanten = rows_powhuge[i].en32;
+#else
+        want = rows_powhuge[i].r64; wantfp = rows_powhuge[i].fp64; wanten = rows_powhuge[i].en64;
+#endif
+        ok(rb == want && fp == wantfp && en == wanten,
+           "fpflags pow-huge row %d: bits %llx want %llx fp %x want %x errno %d want %d\n",
            (int)i, (unsigned long long)rb,
            (unsigned long long)want, fp, wantfp, en, wanten);
     }
