@@ -170,8 +170,8 @@ W32kUpdateWindowView(
     W32kOffsetRect(&View->WindowRect, -OriginX, -OriginY);
     W32kOffsetRect(&View->ClientRect, -OriginX, -OriginY);
     View->TextLength = Window->Text.Length / sizeof(WCHAR);
-    View->Dpi = USER_DEFAULT_SCREEN_DPI;
-    View->DpiContext = W32K_DPI_CONTEXT_UNAWARE;
+    View->Dpi = W32kWindowDpiLocked(Window);
+    View->DpiContext = W32kWindowDpiContext(Window);
     View->WindowExtra = Window->Class != NULL ? Window->Class->WindowExtra : 0;
     View->DialogControlDpiBehavior = Window->DialogControlDpiBehavior;
 }
@@ -614,6 +614,7 @@ W32kCreateServerWindow(
 
     Window->Flags |= Flags | W32K_WINDOW_UNICODE | W32K_WINDOW_NCCREATED;
     Window->ServerProc = ServerProc;
+    Window->DpiContext = W32K_DPI_CONTEXT_PER_MONITOR_AWARE;
     Window->Style = WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
     Window->WindowRect = *Rect;
     Window->ClientRect = *Rect;
@@ -1063,6 +1064,10 @@ W32kCreateWindowLocked(
 
     Window->Parent = Parent;
     Window->Owner = Owner;
+    if (Parent->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE))
+        Window->DpiContext = W32kThreadDpiContext(W32Thread);
+    else
+        Window->DpiContext = W32kWindowDpiContext(Parent);
     Window->Style = Create->style & ~WS_VISIBLE;
     Window->ExStyle = Create->dwExStyle & ~WS_EX_LAYERED;
     Window->Instance = (ULONG_PTR)Create->hInstance;
@@ -2289,6 +2294,12 @@ NtUserSetParent(
     {
         W32kLeaveUser();
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return NULL;
+    }
+    if (!(Parent->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)) && !W32kSameDpiAwareness(Window, Parent))
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_STATE);
         return NULL;
     }
     /* FIXME: the error Windows gives for a parent on another desktop is not confirmed */

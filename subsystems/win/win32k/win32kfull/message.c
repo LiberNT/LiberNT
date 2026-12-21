@@ -2666,7 +2666,7 @@ W32kCallWindowProcParams(
     Params.LParam = LParam;
     Params.Ansi = Ansi;
     Params.Mapping = W32K_WMCHAR_MAP_CALLWINDOWPROC;
-    Params.DpiContext = W32K_DPI_CONTEXT_UNAWARE;
+    Params.DpiContext = W32kWindowDpiContext(W32kValidateWindow(Handle));
     Both = W32kResolveProc(Params.Func, &Params.ProcA, &Params.ProcW);
     UNREFERENCED_PARAMETER(Both);
     Params.AnsiDst = Ansi;

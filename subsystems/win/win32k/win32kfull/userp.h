@@ -93,6 +93,7 @@ NTKERNELAPI PPEB NTAPI PsGetProcessPeb(_In_ PEPROCESS Process);
 #define W32K_FNID_BUILTIN 0x8000
 
 #define W32K_DPI_CONTEXT_UNAWARE 0x00006010UL
+#define W32K_DPI_CONTEXT_PER_MONITOR_AWARE 0x00000012UL
 
 typedef struct _W32K_DCE W32K_DCE, *PW32K_DCE;
 
@@ -198,6 +199,7 @@ struct _W32K_WINDOW
     USHORT FeedbackEnabled;
     ULONG TouchFlags;
     ULONG DialogControlDpiBehavior;
+    ULONG DpiContext;
     UCHAR GestureConfigured;
     UCHAR GestureFlags[W32K_GESTURE_COUNT];
     ULONG BehaviorFlags;
@@ -639,6 +641,12 @@ BOOL W32kReplaceSystemCursor(_Inout_ struct _W32K_CURSOR *System, _In_ HCURSOR S
 
 /* syscursor.c */
 VOID W32kLoadSystemCursors(VOID);
+
+/* dpi.c */
+ULONG W32kThreadDpiContext(_In_ PW32K_THREAD W32Thread);
+ULONG W32kWindowDpiContext(_In_opt_ PW32K_WINDOW Window);
+ULONG W32kWindowDpiLocked(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kSameDpiAwareness(_In_ PW32K_WINDOW Window, _In_ PW32K_WINDOW Other);
 
 /* window.c */
 NTSTATUS W32kInitializeWindows(VOID);

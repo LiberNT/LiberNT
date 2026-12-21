@@ -35,6 +35,9 @@
 
 C_ASSERT(W32K_DPI_AWARENESS(W32K_DPI_CONTEXT_UNAWARE) == DPI_AWARENESS_UNAWARE);
 C_ASSERT(W32K_DPI_VALUE(W32K_DPI_CONTEXT_UNAWARE) == USER_DEFAULT_SCREEN_DPI);
+C_ASSERT(W32K_DPI_AWARENESS(W32K_DPI_CONTEXT_PER_MONITOR_AWARE) == DPI_AWARENESS_PER_MONITOR_AWARE);
+C_ASSERT(W32K_DPI_VERSION(W32K_DPI_CONTEXT_PER_MONITOR_AWARE) == 1);
+C_ASSERT(W32K_DPI_VALUE(W32K_DPI_CONTEXT_PER_MONITOR_AWARE) == 0);
 
 static
 BOOLEAN
@@ -72,7 +75,6 @@ W32kProcessDpiContext(
     return FullProcess->DpiContext;
 }
 
-static
 ULONG
 W32kThreadDpiContext(
     _In_ PW32K_THREAD W32Thread)
@@ -99,6 +101,43 @@ W32kThreadDpiContext(
     if (Context == 0)
         Context = W32kProcessDpiContext(W32kFullProcess(W32Thread->Process));
     return Context;
+}
+
+ULONG
+W32kWindowDpiContext(
+    _In_opt_ PW32K_WINDOW Window)
+{
+    ASSERT(W32kIsUserLocked());
+
+    if (Window == NULL || Window->DpiContext == 0)
+        return W32K_DPI_CONTEXT_UNAWARE;
+    return Window->DpiContext;
+}
+
+ULONG
+W32kWindowDpiLocked(
+    _In_ PW32K_WINDOW Window)
+{
+    ULONG Context = W32kWindowDpiContext(Window);
+
+    switch (W32K_DPI_AWARENESS(Context))
+    {
+        case DPI_AWARENESS_UNAWARE:
+            return USER_DEFAULT_SCREEN_DPI;
+        case DPI_AWARENESS_SYSTEM_AWARE:
+            return W32K_DPI_VALUE(Context);
+        default:
+            /* FIXME: a per-monitor aware window takes the DPI of the monitor it is on; the system DPI stands in */
+            return W32kGetMonitorDpiLocked(NULL);
+    }
+}
+
+BOOLEAN
+W32kSameDpiAwareness(
+    _In_ PW32K_WINDOW Window,
+    _In_ PW32K_WINDOW Other)
+{
+    return W32K_DPI_AWARENESS(W32kWindowDpiContext(Window)) == W32K_DPI_AWARENESS(W32kWindowDpiContext(Other));
 }
 
 static
@@ -442,8 +481,7 @@ NtUserEnableNonClientDpiScaling(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
-    /* FIXME: the awareness of the window is the one of the thread creating it, as windows keep none yet */
-    Context = (Window->Thread == W32Thread) ? W32kThreadDpiContext(W32Thread) : 0;
+    Context = (Window->Thread == W32Thread) ? W32kWindowDpiContext(Window) : 0;
     if (Context == 0 || (Window->Style & WS_CHILD) ||
         W32K_DPI_AWARENESS(Context) != DPI_AWARENESS_PER_MONITOR_AWARE || W32K_DPI_VERSION(Context) != 1)
     {

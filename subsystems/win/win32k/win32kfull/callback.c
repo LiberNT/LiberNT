@@ -105,7 +105,7 @@ W32kInitWinProcParams(
     Params->LParam = LParam;
     Params->Ansi = Ansi;
     Params->Mapping = Mapping;
-    Params->DpiContext = W32K_DPI_CONTEXT_UNAWARE;
+    Params->DpiContext = W32kWindowDpiContext(Window);
 
     Both = W32kResolveProc(Params->Func, &Params->ProcA, &Params->ProcW);
     Params->AnsiDst = Both ? Ansi : !(Window->Flags & W32K_WINDOW_UNICODE);
