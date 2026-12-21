@@ -634,10 +634,60 @@ static HRESULT WINAPI parameter_get_Type(_Parameter *iface, DataTypeEnum *data_t
     return S_OK;
 }
 
+static BOOL valid_parameter_type(DataTypeEnum type)
+{
+    switch (type & ~adArray)
+    {
+    case adTinyInt:
+    case adSmallInt:
+    case adInteger:
+    case adBigInt:
+    case adUnsignedTinyInt:
+    case adUnsignedSmallInt:
+    case adUnsignedInt:
+    case adUnsignedBigInt:
+    case adSingle:
+    case adDouble:
+    case adCurrency:
+    case adDecimal:
+    case adNumeric:
+    case adBoolean:
+    case adError:
+    case adUserDefined:
+    case adVariant:
+    case adIDispatch:
+    case adIUnknown:
+    case adGUID:
+    case adDate:
+    case adDBDate:
+    case adDBTime:
+    case adDBTimeStamp:
+    case adBSTR:
+    case adChar:
+    case adVarChar:
+    case adLongVarChar:
+    case adWChar:
+    case adVarWChar:
+    case adLongVarWChar:
+    case adBinary:
+    case adVarBinary:
+    case adLongVarBinary:
+    case adChapter:
+    case adFileTime:
+    case adPropVariant:
+    case adVarNumeric:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
 static HRESULT WINAPI parameter_put_Type(_Parameter *iface, DataTypeEnum data_type)
 {
     struct parameter *parameter = impl_from_Parameter( iface );
     TRACE("%p, %d\n", parameter, data_type);
+    if (!valid_parameter_type(data_type))
+        return MAKE_ADO_HRESULT(adErrInvalidArgument);
     parameter->datatype = data_type;
     return S_OK;
 }
@@ -782,7 +832,10 @@ static HRESULT WINAPI command_CreateParameter( _Command *iface, BSTR name, DataT
     TRACE( "%p, %s, %d, %d, %Id, %s, %p\n", iface, debugstr_w(name), type, direction, size,
                     debugstr_variant(&value), obj );
 
-    if (!valid_parameter_direction(direction)) return MAKE_ADO_HRESULT(adErrInvalidArgument);
+    if (!valid_parameter_direction(direction) ||
+        (type != adEmpty && !valid_parameter_type(type)))
+        return MAKE_ADO_HRESULT(adErrInvalidArgument);
+
     if (!(parameter = malloc( sizeof(*parameter) ))) return E_OUTOFMEMORY;
     parameter->Parameter_iface.lpVtbl = &parameter_vtbl;
     parameter->ref = 1;

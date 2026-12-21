@@ -164,6 +164,39 @@ TestDirection(IDispatch *Command, IDispatch *Parameter)
     }
 }
 
+static void
+TestType(IDispatch *Command, IDispatch *Parameter)
+{
+    static const LONG Types[] = {
+        16, 2, 3, 20, 17, 18, 19, 21, 4, 5, 6, 14, 131, 11, 10, 132, 12, 9, 13, 72,
+        7, 133, 134, 135, 8, 129, 200, 201, 130, 202, 203, 128, 204, 205, 136, 64, 138, 139,
+        0x2003, 0x2081,
+    };
+    static const LONG InvalidTypes[] = {0x2000, 10000, -1};
+    VARIANT Created;
+    UINT i;
+
+    CheckLong(Parameter, L"Type", 131);
+    for (i = 0; i < ARRAY_SIZE(Types); ++i)
+    {
+        SetLong(Parameter, L"Type", Types[i], S_OK);
+        CheckLong(Parameter, L"Type", Types[i]);
+    }
+    SetLong(Parameter, L"Type", 0, ADO_E_INVALID_ARGUMENT);
+    CheckLong(Parameter, L"Type", 0x2081);
+    CreateParameter(Command, 1, 0, &Created, S_OK);
+    if (V_VT(&Created) == VT_DISPATCH && V_DISPATCH(&Created))
+        CheckLong(V_DISPATCH(&Created), L"Type", 0);
+    VariantClear(&Created);
+    for (i = 0; i < ARRAY_SIZE(InvalidTypes); ++i)
+    {
+        SetLong(Parameter, L"Type", InvalidTypes[i], ADO_E_INVALID_ARGUMENT);
+        CheckLong(Parameter, L"Type", 0x2081);
+        CreateParameter(Command, 1, InvalidTypes[i], &Created, ADO_E_INVALID_ARGUMENT);
+        VariantClear(&Created);
+    }
+}
+
 START_TEST(Parameters)
 {
     VARIANT Parameter;
@@ -185,6 +218,7 @@ START_TEST(Parameters)
             TestByte(V_DISPATCH(&Parameter), L"NumericScale");
             TestAttributes(V_DISPATCH(&Parameter));
             TestDirection(Command, V_DISPATCH(&Parameter));
+            TestType(Command, V_DISPATCH(&Parameter));
         }
         VariantClear(&Parameter);
         IDispatch_Release(Command);
