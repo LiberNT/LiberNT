@@ -1070,7 +1070,8 @@ EHCI_SetTdiHostMode(IN PEHCI_EXTENSION EhciExtension)
 
     ASSERT(EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT);
 
-    UsbModeReg = (PULONG)((ULONG_PTR)EhciExtension->OperationalRegs + EHCI_TDI_USBMODE);
+    UsbModeReg = (PULONG)((ULONG_PTR)EhciExtension->OperationalRegs +
+                          EHCI_TdiUsbModeOffset((EhciExtension->Flags & EHCI_FLAGS_TDI_HOSTPC) != 0));
     UsbMode = READ_REGISTER_ULONG(UsbModeReg);
     UsbMode = (UsbMode & ~EHCI_TDI_USBMODE_CM_MASK) | EHCI_TDI_USBMODE_CM_HOST;
     WRITE_REGISTER_ULONG(UsbModeReg, UsbMode);
@@ -1362,10 +1363,14 @@ EHCI_StartController(IN PVOID ehciExtension,
     EhciExtension->FrameLengthAdjustment = Fladj;
     DPRINT_EHCI("EHCI_StartController: PCI FLADJ=0x%02x\n", Fladj);
 
+    EhciExtension->Flags &= ~(EHCI_FLAGS_INTEGRATED_TT | EHCI_FLAGS_TDI_HOSTPC);
     if (Resources->Reserved & USBPORT_RES_INTEGRATED_TT)
+    {
         EhciExtension->Flags |= EHCI_FLAGS_INTEGRATED_TT;
-    else
-        EhciExtension->Flags &= ~EHCI_FLAGS_INTEGRATED_TT;
+        if (EHCI_TdiHasHostPc(READ_REGISTER_ULONG(&CapabilityRegisters->CapParameters.AsULONG)))
+            EhciExtension->Flags |= EHCI_FLAGS_TDI_HOSTPC;
+    }
+    ASSERT(!(EhciExtension->Flags & EHCI_FLAGS_TDI_HOSTPC) || (EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT));
 
     EHCI_GetRegistryParameters(EhciExtension);
 

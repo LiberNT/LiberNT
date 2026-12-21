@@ -1448,11 +1448,6 @@ KiSystemServiceHandler(
     _In_ PVOID Arguments)
 {
     PKTHREAD Thread;
-    PKSERVICE_TABLE_DESCRIPTOR DescriptorTable;
-    ULONG Id, Offset, StackBytes;
-    NTSTATUS Status;
-    PVOID Handler;
-    ULONG SystemCallNumber = TrapFrame->Eax;
 
     Thread = KeGetCurrentThread();
 
@@ -1486,6 +1481,26 @@ KiSystemServiceHandler(
 
     _enable();
 
+    KiSystemServiceDispatch(TrapFrame, Arguments);
+}
+
+DECLSPEC_NORETURN
+VOID
+FASTCALL
+KiSystemServiceDispatch(
+    _In_ PKTRAP_FRAME TrapFrame,
+    _In_ PVOID Arguments)
+{
+    PKTHREAD Thread = KeGetCurrentThread();
+    PKSERVICE_TABLE_DESCRIPTOR DescriptorTable;
+    ULONG Id, Offset, StackBytes;
+    NTSTATUS Status;
+    PVOID Handler;
+    ULONG SystemCallNumber = TrapFrame->Eax;
+
+    ASSERT(Thread->TrapFrame == TrapFrame);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
     Offset = (SystemCallNumber >> SERVICE_TABLE_SHIFT) & SERVICE_TABLE_MASK;
     Id = SystemCallNumber & SERVICE_NUMBER_MASK;
 
@@ -1518,28 +1533,13 @@ KiSystemServiceHandler(
 
     if (__builtin_expect(Id >= DescriptorTable->Limit, 0))
     {
-        if (!(Offset & SERVICE_TABLE_TEST))
+        if (!(Offset & SERVICE_TABLE_TEST) || Thread->GuiThread)
         {
             Status = STATUS_INVALID_SYSTEM_SERVICE;
             goto ExitCall;
         }
 
-        Status = KiConvertToGuiThread();
-
-        TrapFrame = *(volatile PVOID*)&Thread->TrapFrame;
-        DescriptorTable = (PVOID)(*(volatile ULONG_PTR*)&Thread->ServiceTable + Offset);
-
-        if (!NT_SUCCESS(Status))
-        {
-            Status = KiGetGuiServiceFailureStatus(Id);
-            goto ExitCall;
-        }
-
-        if (Id >= DescriptorTable->Limit)
-        {
-            Status = STATUS_INVALID_SYSTEM_SERVICE;
-            goto ExitCall;
-        }
+        KiConvertToGuiThread(TrapFrame, Arguments);
     }
 
     if (__builtin_expect(Offset & SERVICE_TABLE_TEST, 0))
@@ -1572,6 +1572,21 @@ ExitCall:
     Thread->TrapFrame = (PKTRAP_FRAME)TrapFrame->Edx;
 
     KiServiceExit(TrapFrame, Status);
+}
+
+DECLSPEC_NORETURN
+VOID
+FASTCALL
+KiGuiConversionFailure(
+    _In_ PKTRAP_FRAME TrapFrame)
+{
+    PKTHREAD Thread = KeGetCurrentThread();
+
+    ASSERT(Thread->TrapFrame == TrapFrame);
+
+    Thread->TrapFrame = (PKTRAP_FRAME)TrapFrame->Edx;
+
+    KiServiceExit(TrapFrame, KiGetGuiServiceFailureStatus(TrapFrame->Eax & SERVICE_NUMBER_MASK));
 }
 
 VOID

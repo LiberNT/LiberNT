@@ -9,6 +9,7 @@ extern void func_gui(void);
 extern void func_guiagreements(void);
 extern void func_guiinstalllock(void);
 extern void func_guiuninstall(void);
+extern void func_guiunregistered(void);
 extern void func_guiupdate(void);
 extern void func_inno(void);
 extern void func_installlock(void);
@@ -31,6 +32,7 @@ const struct test winetest_testlist[] =
     { "guiagreements", func_guiagreements },
     { "guiinstalllock", func_guiinstalllock },
     { "guiuninstall", func_guiuninstall },
+    { "guiunregistered", func_guiunregistered },
     { "guiupdate", func_guiupdate },
     { "inno", func_inno },
     { "installlock", func_installlock },

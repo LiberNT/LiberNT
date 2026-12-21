@@ -665,7 +665,7 @@ static BOOL match_profile( PENUMTYPEW rec, PPROFILEHEADER hdr )
     }
     if (rec->dwFields & ET_DEVICECLASS)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         TRACE( "ET_DEVICECLASS: %s\n", debugstr_fourcc(rec->dwDeviceClass) );
         if (rec->dwDeviceClass != hdr->phClass) return FALSE;
 #else
@@ -882,7 +882,7 @@ exit:
  *  Success: TRUE
  *  Failure: FALSE
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_icc_profile( const WCHAR *name )
 {
     const WCHAR *ext = wcsrchr( name, '.' );
@@ -1547,7 +1547,7 @@ BOOL WINAPI WcsGetUsePerUserProfiles( const WCHAR* name, DWORD class, BOOL* use_
 /******************************************************************************
  * WcsEnumColorProfilesSize               [MSCMS.@]
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL wcs_valid_enum( WCS_PROFILE_MANAGEMENT_SCOPE scope, const ENUMTYPEW *record )
 {
     return (scope == WCS_PROFILE_MANAGEMENT_SCOPE_SYSTEM_WIDE || scope == WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER) &&
@@ -1600,7 +1600,7 @@ BOOL WINAPI WcsEnumColorProfilesSize( WCS_PROFILE_MANAGEMENT_SCOPE scope, ENUMTY
 /******************************************************************************
  * WcsGetDefaultColorProfile         [MSCMS.@]
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HKEY wcs_open_default_key( WCS_PROFILE_MANAGEMENT_SCOPE scope, PCWSTR device_name, BOOL create )
 {
     WCHAR path[MAX_PATH];
@@ -1732,7 +1732,7 @@ BOOL WINAPI WcsGetDefaultColorProfile( WCS_PROFILE_MANAGEMENT_SCOPE scope, PCWST
 /******************************************************************************
  * WcsGetDefaultColorProfileSize     [MSCMS.@]
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI WcsGetDefaultColorProfileSize( WCS_PROFILE_MANAGEMENT_SCOPE scope, PCWSTR device_name,
                                            COLORPROFILETYPE type, COLORPROFILESUBTYPE subtype,
                                            DWORD profile_id, PDWORD profile_size)

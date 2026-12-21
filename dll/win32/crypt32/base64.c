@@ -299,7 +299,7 @@ static BOOL BinaryToHexRawA(const BYTE *bin, DWORD nbin, DWORD flags, char *str,
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL binary_to_hexW(const BYTE *bin, DWORD nbin, DWORD flags, LPWSTR str, DWORD *nstr);
 static BOOL binary_to_hex_dumpW(const BYTE *bin, DWORD nbin, DWORD flags, LPWSTR str, DWORD *nstr);
 
@@ -375,7 +375,7 @@ BOOL WINAPI CryptBinaryToStringA(const BYTE *pbBinary,
     case CRYPT_STRING_HEXRAW:
         encoder = BinaryToHexRawA;
         break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case CRYPT_STRING_HEX:
     case CRYPT_STRING_HEXASCII:
     case CRYPT_STRING_HEXADDR:
@@ -394,7 +394,7 @@ BOOL WINAPI CryptBinaryToStringA(const BYTE *pbBinary,
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!cbBinary && (encoder == BinaryToHexRawA || encoder == binary_to_hex_formatA))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -700,7 +700,7 @@ static BOOL binary_to_hexW(const BYTE *bin, DWORD nbin, DWORD flags, LPWSTR str,
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD hex_dump_emit(WCHAR *str, DWORD pos, WCHAR c)
 {
     if (str)
@@ -817,7 +817,7 @@ BOOL WINAPI CryptBinaryToStringW(const BYTE *pbBinary,
     case CRYPT_STRING_HEX:
         encoder = binary_to_hexW;
         break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case CRYPT_STRING_HEXASCII:
     case CRYPT_STRING_HEXADDR:
     case CRYPT_STRING_HEXASCIIADDR:
@@ -834,7 +834,7 @@ BOOL WINAPI CryptBinaryToStringW(const BYTE *pbBinary,
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!cbBinary && (encoder == BinaryToHexRawW || encoder == binary_to_hexW || encoder == binary_to_hex_dumpW))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -957,7 +957,7 @@ invalid:
     return ERROR_INVALID_DATA;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL Base64StrictTail(const void *pszString, BOOL wide, DWORD cchString)
 {
     BOOL padding = FALSE;
@@ -1204,7 +1204,7 @@ static LONG string_to_hex(const void* str, BOOL wide, DWORD len, BYTE *hex, DWOR
         do
         {
             c = wchar_from_str(wide, &str, &len);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         } while (is_hex_string_special_char(c));
 #else
         } while (c == '-' || c == ',');
@@ -1238,7 +1238,7 @@ static LONG string_to_hexA(const char *str, DWORD len, BYTE *hex, DWORD *hex_len
     return string_to_hex(str, FALSE, len, hex, hex_len, skipped, ret_flags);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static WCHAR hex_dump_char(const void *str, BOOL wide, DWORD index)
 {
     return wide ? ((const WCHAR *)str)[index] : (WCHAR)(BYTE)((const char *)str)[index];
@@ -1436,7 +1436,7 @@ BOOL WINAPI CryptStringToBinaryA(LPCSTR pszString,
         return FALSE;
     }
     /* Only the bottom byte contains valid types */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (dwFlags & ~(CRYPT_STRING_STRICT | 0xf))
 #else
     if (dwFlags & 0xfffffff0)
@@ -1445,7 +1445,7 @@ BOOL WINAPI CryptStringToBinaryA(LPCSTR pszString,
         SetLastError(ERROR_INVALID_DATA);
         return FALSE;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     switch (dwFlags & 0xf)
 #else
     switch (dwFlags)
@@ -1475,7 +1475,7 @@ BOOL WINAPI CryptStringToBinaryA(LPCSTR pszString,
     case CRYPT_STRING_HEX:
         decoder = string_to_hexA;
         break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case CRYPT_STRING_HEXRAW:
         decoder = string_to_hexrawA;
         break;
@@ -1504,7 +1504,7 @@ BOOL WINAPI CryptStringToBinaryA(LPCSTR pszString,
     }
     if (!cchString)
         cchString = strlen(pszString);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((dwFlags & CRYPT_STRING_STRICT) && (dwFlags & 0xf) == CRYPT_STRING_BASE64 &&
         !Base64StrictTail(pszString, FALSE, cchString))
     {
@@ -1672,7 +1672,7 @@ static LONG string_to_hexW(const WCHAR *str, DWORD len, BYTE *hex, DWORD *hex_le
     return string_to_hex(str, TRUE, len, hex, hex_len, skipped, ret_flags);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static LONG string_to_hexrawW(const WCHAR *str, DWORD len, BYTE *hex, DWORD *hex_len, DWORD *skipped, DWORD *ret_flags)
 {
     LONG ret = string_to_hex(str, TRUE, len, hex, hex_len, skipped, ret_flags);
@@ -1723,7 +1723,7 @@ BOOL WINAPI CryptStringToBinaryW(LPCWSTR pszString,
         return FALSE;
     }
     /* Only the bottom byte contains valid types */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (dwFlags & ~(CRYPT_STRING_STRICT | 0xf))
 #else
     if (dwFlags & 0xfffffff0)
@@ -1732,7 +1732,7 @@ BOOL WINAPI CryptStringToBinaryW(LPCWSTR pszString,
         SetLastError(ERROR_INVALID_DATA);
         return FALSE;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     switch (dwFlags & 0xf)
 #else
     switch (dwFlags)
@@ -1762,7 +1762,7 @@ BOOL WINAPI CryptStringToBinaryW(LPCWSTR pszString,
     case CRYPT_STRING_HEX:
         decoder = string_to_hexW;
         break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case CRYPT_STRING_HEXRAW:
         decoder = string_to_hexrawW;
         break;
@@ -1791,7 +1791,7 @@ BOOL WINAPI CryptStringToBinaryW(LPCWSTR pszString,
     }
     if (!cchString)
         cchString = lstrlenW(pszString);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((dwFlags & CRYPT_STRING_STRICT) && (dwFlags & 0xf) == CRYPT_STRING_BASE64 &&
         !Base64StrictTail(pszString, TRUE, cchString))
     {

@@ -205,17 +205,8 @@
 #define ROUND_DOWN(a,b)      (((a)/(b))*(b))
 #endif
 
-//
-// PAGE_SIZE definition
-//
-#ifndef PAGE_SIZE
-#if defined(TARGET_i386) || defined(TARGET_amd64) || \
-    defined(TARGET_arm)  || defined(TARGET_arm64) || defined(TARGET_riscv64) || \
-    defined(TARGET_ppc)
-#define PAGE_SIZE 0x1000
-#else
-#error Local PAGE_SIZE definition required when built as host
-#endif
+#if defined(CMLIB_HOST) && !defined(PAGE_SIZE)
+#define PAGE_SIZE HBLOCK_SIZE
 #endif
 
 #define TAG_CM             '  MC'
@@ -283,6 +274,7 @@ typedef ULONG CM_CHECK_REGISTRY_STATUS;
 #define CM_CHECK_REGISTRY_CORRUPT_LEAF_ON_ROOT         37
 #define CM_CHECK_REGISTRY_CORRUPT_LEAF_SIGNATURE       38
 #define CM_CHECK_REGISTRY_CORRUPT_KEY_INDEX_SIGNATURE  39
+#define CM_CHECK_REGISTRY_BAD_KEY_NODE_FLAGS           40
 
 //
 // Check Registry success macro

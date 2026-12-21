@@ -152,7 +152,7 @@ DxgkpCreateHandle(
     {
         Status = STATUS_DELETE_PENDING;
     }
-    else if (PsGetProcessExitStatus(OwnerProcess) != STATUS_PENDING)
+    else if (DxgkIsProcessExiting(OwnerProcess))
     {
         Status = STATUS_PROCESS_IS_TERMINATING;
     }
@@ -170,9 +170,10 @@ DxgkpCreateHandle(
     Entry->Handle = DxgkpAllocateHandleLocked(Type);
     InsertTailList(&DxgkHandleTableHead, &Entry->ListEntry);
     InsertTailList(DxgkpHandleHashHead(Entry->Handle), &Entry->HashEntry);
+    /* Once the lock drops, the object can be destroyed and the entry released */
+    *OutHandle = Entry->Handle;
     ExReleaseFastMutex(&DxgkHandleTableLock);
 
-    *OutHandle = Entry->Handle;
     return STATUS_SUCCESS;
 }
 

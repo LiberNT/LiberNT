@@ -17,7 +17,7 @@
 extern "C" {
 #endif
 
-#if defined( MAC ) || defined( _MAC ) || defined(__powerpc__) && !defined(__REACTOS__)
+#if defined( MAC ) || defined( _MAC ) || defined(__powerpc__) && !defined(__LIBERNT__)
     #define __RPC_MAC__
     #define __RPC_WIN32__
     #pragma pack(push, 2)

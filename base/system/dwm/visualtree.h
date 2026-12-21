@@ -55,6 +55,8 @@ typedef struct _DWM_VISUAL_SURFACE_DESC
     ULONG Height;
     ULONG Format;
     ULONG Flags;
+    ULONG SourceWidth;
+    ULONG SourceHeight;
 } DWM_VISUAL_SURFACE_DESC;
 
 BOOL DwmVisualTreePull(ULONGLONG *OutBatchSeq, BOOL *OutTreeChanged, BOOL *OutAnimating);

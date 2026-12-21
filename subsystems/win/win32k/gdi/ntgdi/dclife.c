@@ -268,10 +268,10 @@ DC_vInitDc(
 	pdc->dcattr.ptlViewportOrg.y = 0;
 	pdc->dcattr.szlViewportExt.cx = 1;
 	pdc->dcattr.szlViewportExt.cy = 1;
-    pdc->dcattr.szlVirtualDevicePixel.cx = ppdev->gdiinfo.ulHorzRes;
-    pdc->dcattr.szlVirtualDevicePixel.cy = ppdev->gdiinfo.ulVertRes;
-    pdc->dcattr.szlVirtualDeviceMm.cx = ppdev->gdiinfo.ulHorzSize;
-    pdc->dcattr.szlVirtualDeviceMm.cy = ppdev->gdiinfo.ulVertSize;
+    pdc->dcattr.szlVirtualDevicePixel.cx = 0;
+    pdc->dcattr.szlVirtualDevicePixel.cy = 0;
+    pdc->dcattr.szlVirtualDeviceMm.cx = 0;
+    pdc->dcattr.szlVirtualDeviceMm.cy = 0;
     pdc->dcattr.szlVirtualDeviceSize.cx = 0;
     pdc->dcattr.szlVirtualDeviceSize.cy = 0;
 
@@ -534,6 +534,9 @@ DC_vUpdateDC(PDC pdc)
 
     /* Mark EBRUSHOBJs as dirty */
     pdc->pdcattr->ulDirty_ |= DIRTY_DEFAULT ;
+
+    /* The new surface can be smaller than the region the DC was given for the old one */
+    CLIPPING_UpdateGCRegion(pdc);
 }
 
 /* Prepare a blit for up to 2 DCs */
@@ -741,12 +744,28 @@ GreOpenDCW(
     PPDEVOBJ ppdev;
     PDC pdc;
     HDC hdc;
+    GDILOOBJTYPE eDcObjType = GDILoObjType_LO_DC_TYPE;
 
     DPRINT("GreOpenDCW(%S, iType=%lu)\n",
            pustrDevice ? pustrDevice->Buffer : NULL, iType);
 
-    /* Get a PDEVOBJ for the device */
-    ppdev = EngpGetPDEV(pustrDevice);
+    if (!bDisplay)
+    {
+        if (!pustrDevice || !pdmInit || !hspool)
+        {
+            EngSetLastError(ERROR_INVALID_PARAMETER);
+            return NULL;
+        }
+
+        ppdev = PDEVOBJ_pCreatePrinterPDEV(pustrDevice, pdmInit, pustrLogAddr, hspool, iType == DCTYPE_DIRECT);
+        eDcObjType = GDILoObjType_LO_ALTDC_TYPE;
+    }
+    else
+    {
+        /* Get a PDEVOBJ for the device */
+        ppdev = EngpGetPDEV(pustrDevice);
+    }
+
     if (!ppdev)
     {
         DPRINT1("Didn't find a suitable PDEV\n");
@@ -755,7 +774,7 @@ GreOpenDCW(
 
     DPRINT("GreOpenDCW - ppdev = %p\n", ppdev);
 
-    pdc = DC_AllocDcWithHandle(GDILoObjType_LO_DC_TYPE);
+    pdc = DC_AllocDcWithHandle(eDcObjType);
     if (!pdc)
     {
         DPRINT1("Could not Allocate a DC\n");
@@ -809,12 +828,16 @@ NtGdiOpenDCW(
 {
     UNICODE_STRING ustrDevice;
     UNICODE_STRING ustrCaptured;
-    WCHAR awcDevice[CCHDEVICENAME];
+    UNICODE_STRING ustrLogAddr;
+    WCHAR awcDevice[MAX_PATH];
+    WCHAR awcLogAddr[MAX_PATH];
     PVOID dhpdev;
     HDC hdc;
     WORD dmSize, dmDriverExtra;
     DWORD Size;
     DEVMODEW * _SEH2_VOLATILE pdmAllocated = NULL;
+
+    RtlInitEmptyUnicodeString(&ustrLogAddr, awcLogAddr, sizeof(awcLogAddr));
 
     /* Only if a devicename is given, we need any data */
     if (pustrDevice)
@@ -853,6 +876,14 @@ NtGdiOpenDCW(
             if (pUMdhpdev)
             {
                 ProbeForWrite(pUMdhpdev, sizeof(HANDLE), 1);
+            }
+
+            if (!bDisplay && pustrLogAddr)
+            {
+                ProbeForRead(pustrLogAddr, sizeof(UNICODE_STRING), 1);
+                ustrCaptured = *pustrLogAddr;
+                ProbeForRead(ustrCaptured.Buffer, ustrCaptured.Length, 1);
+                RtlCopyUnicodeString(&ustrLogAddr, &ustrCaptured);
             }
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
@@ -893,7 +924,7 @@ NtGdiOpenDCW(
     /* Call the internal function */
     hdc = GreOpenDCW(pustrDevice ? &ustrDevice : NULL,
                      pdmAllocated,
-                     NULL, // FIXME: pwszLogAddress
+                     (!bDisplay && ustrLogAddr.Length) ? &ustrLogAddr : NULL,
                      iType ? DCTYPE_INFO : DCTYPE_DIRECT,
                      bDisplay,
                      hspool,

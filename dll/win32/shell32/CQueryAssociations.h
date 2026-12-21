@@ -9,6 +9,7 @@ private:
     HKEY hkeySource;
     HKEY hkeyProgID;
     BOOL bByExeName;
+    BOOL bUserChoice;
 
     HRESULT GetValue(HKEY hkey, const WCHAR *name, void **data, DWORD *data_size);
     HRESULT GetCommand(const WCHAR *extra, WCHAR **command);

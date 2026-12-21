@@ -57,6 +57,7 @@
 #define TAG_AFD_TDI_CONNECTION_INFORMATION 'cTfA'
 #define TAG_AFD_WSA_BUFFER                 'bWfA'
 #define TAG_AFD_TDI_IRP_CONTEXT            'iTfA'
+#define TAG_AFD_TRANSMIT                   'mTfA'
 
 #define AFD_CMSG32_HEADER_LENGTH (3 * sizeof(ULONG))
 
@@ -288,6 +289,8 @@ typedef struct _AFD_FCB {
     AFD_IN_FLIGHT_REQUEST ConnectIrp, ListenIrp, ReceiveIrp, SendIrp, DisconnectIrp;
     PIO_WORKITEM ReceiveWorkItem;
     AFD_DATA_WINDOW Send, Recv;
+    PCHAR PendingSendWindow;
+    UINT PendingSendWindowSize;
     UINT ReceiveWindowAllocationSize, PendingReceiveWindowSize, ReportedReceiveWindowSize;
     KMUTEX Mutex;
     PKEVENT TdiRundownEvent;
@@ -405,6 +408,7 @@ AfdGetPeerName( PDEVICE_OBJECT DeviceObject, PIRP Irp,
                 PIO_STACK_LOCATION IrpSp );
 
 /* listen.c */
+VOID AfdFreeQueuedConnection( PAFD_TDI_OBJECT_QELT Qelt, BOOLEAN CloseConnection );
 NTSTATUS AfdSuperAccept( PDEVICE_OBJECT DeviceObject, PIRP Irp,
                          PIO_STACK_LOCATION IrpSp );
 VOID AfdSuperAcceptRelease( PIRP Irp );
@@ -490,6 +494,14 @@ VOID KillSelectsForFCB( PAFD_DEVICE_EXTENSION DeviceExt,
 VOID ZeroEvents( PAFD_HANDLE HandleArray,
 		 UINT HandleCount );
 BOOLEAN SignalSocket(PAFD_ACTIVE_POLL Poll OPTIONAL, PIRP _Irp OPTIONAL, PAFD_POLL_INFO PollReq OPTIONAL, NTSTATUS Status, BOOLEAN CancelOwner);
+
+NTSTATUS AfdSetSendWindowSize(PAFD_FCB FCB, ULONG Size);
+
+/* transmit.c */
+
+NTSTATUS NTAPI
+AfdTransmitFile(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp);
+VOID AfdApplySendWindow(PAFD_FCB FCB);
 
 /* write.c */
 

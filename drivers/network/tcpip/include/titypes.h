@@ -127,6 +127,8 @@ typedef struct _ADDRESS_FILE {
     UINT DF;                              /* Don't fragment */
     UINT BCast;                           /* Receive broadcast packets */
     UINT HeaderIncl;                      /* Include header in RawIP packets */
+    UCHAR IpOptionsSize;                  /* Size of IpOptions, a multiple of 4 */
+    UCHAR IpOptions[IPv4_MAX_HEADER_SIZE - sizeof(IPv4_HEADER)]; /* IPv4 options of RawIP packets */
     ULONG MulticastInterface;             /* IPv4 address or network-order interface index */
     UCHAR MulticastTTL;
     BOOLEAN MulticastLoop;
@@ -163,6 +165,7 @@ typedef struct _ADDRESS_FILE {
     ULONG PendingKeepAliveInterval;
     BOOLEAN PendingKeepAliveCountSet;
     ULONG PendingKeepAliveCount;
+    ULONG InitialRto;
     BOOLEAN PendingNoDelaySet;
     BOOLEAN PendingNoDelay;
     struct _CONNECTION_ENDPOINT *Listener;
@@ -282,6 +285,7 @@ typedef struct _CONNECTION_ENDPOINT {
     ERESOURCE Resource;         /* The lock protecting this structure */
     PVOID ClientContext;        /* Pointer to client context information */
     PADDRESS_FILE AddressFile;  /* Associated address file object (NULL if none) */
+    volatile ULONG InitialRto;
 
     /* Requests */
     LIST_ENTRY ConnectRequest; /* Queued connect requests */
@@ -307,6 +311,8 @@ typedef struct _CONNECTION_ENDPOINT {
     volatile LONG PendingRecvCredit;
     volatile LONG CreditFlushQueued;
     ULONG64 WfpEndpointId;
+    LIST_ENTRY WfpInjectQueue;
+    BOOLEAN WfpSendFinHeld;
 
     struct _CONNECTION_ENDPOINT *Next; /* Next connection in address file list */
 } CONNECTION_ENDPOINT, *PCONNECTION_ENDPOINT;

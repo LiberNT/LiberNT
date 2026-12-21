@@ -34,16 +34,21 @@ static LRESULT CALLBACK HookWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-static BOOL IsReportedDestroyed(HWND hwnd)
+static BOOL IsReported(WPARAM Code, HWND hwnd)
 {
     UINT i;
 
     for (i = 0; i < g_cShell; i++)
     {
-        if (g_ShellCode[i] == HSHELL_WINDOWDESTROYED && g_ShellWnd[i] == hwnd)
+        if (g_ShellCode[i] == Code && g_ShellWnd[i] == hwnd)
             return TRUE;
     }
     return FALSE;
+}
+
+static BOOL IsReportedDestroyed(HWND hwnd)
+{
+    return IsReported(HSHELL_WINDOWDESTROYED, hwnd);
 }
 
 static HWND CreateTestWindow(DWORD dwExStyle, DWORD dwStyle, HWND hwndParent)
@@ -101,6 +106,208 @@ static void TestDestroy(const char *pszName, DWORD dwExStyle, DWORD dwStyle, BOO
         DestroyWindow(hwndOwner);
         StartOver();
     }
+}
+
+static void TestCreate(const char *pszName, DWORD dwExStyle, DWORD dwStyle, BOOL fExpected)
+{
+    HWND hwnd = CreateTestWindow(dwExStyle, dwStyle, NULL);
+
+    if (!hwnd)
+        return;
+    WaitForShell();
+    ok(IsReported(HSHELL_WINDOWCREATED, hwnd) == fExpected, "%s: the shell was %s that the window is created\n",
+       pszName, fExpected ? "not told" : "told");
+    g_cShell = 0;
+    DestroyWindow(hwnd);
+    StartOver();
+}
+
+static HWND CreateOwner(DWORD dwExStyle, DWORD dwStyle)
+{
+    HWND hwnd = CreateTestWindow(dwExStyle, dwStyle, NULL);
+
+    StartOver();
+    return hwnd;
+}
+
+static void CheckShown(const char *pszName, const char *pszStep, WPARAM Code, HWND hwnd, BOOL fExpected)
+{
+    WaitForShell();
+    ok(IsReported(Code, hwnd) == fExpected, "%s, %s: the shell was %s\n", pszName, pszStep,
+       fExpected ? "not told" : "told");
+    g_cShell = 0;
+}
+
+static void TestOwned(const char *pszName, DWORD dwOwnerExStyle, DWORD dwOwnerStyle)
+{
+    HWND hwndOwner, hwnd;
+
+    hwndOwner = CreateOwner(dwOwnerExStyle, dwOwnerStyle);
+    if (!hwndOwner)
+        return;
+    hwnd = CreateTestWindow(0, WS_OVERLAPPEDWINDOW, hwndOwner);
+    if (hwnd)
+    {
+        DestroyWindow(hwnd);
+        CheckShown(pszName, "destroyed never shown", HSHELL_WINDOWDESTROYED, hwnd, FALSE);
+    }
+    hwnd = CreateTestWindow(0, WS_OVERLAPPEDWINDOW | WS_VISIBLE, hwndOwner);
+    if (hwnd)
+    {
+        CheckShown(pszName, "created", HSHELL_WINDOWCREATED, hwnd, FALSE);
+        ShowWindow(hwnd, SW_HIDE);
+        CheckShown(pszName, "hidden", HSHELL_WINDOWDESTROYED, hwnd, FALSE);
+        ShowWindow(hwnd, SW_SHOWNA);
+        CheckShown(pszName, "shown again", HSHELL_WINDOWCREATED, hwnd, FALSE);
+        DestroyWindow(hwnd);
+        CheckShown(pszName, "destroyed", HSHELL_WINDOWDESTROYED, hwnd, FALSE);
+    }
+    DestroyWindow(hwndOwner);
+    StartOver();
+}
+
+static void ChangeWindows(HWND *phwndNever, HWND *phwnd)
+{
+    *phwndNever = CreateTestWindow(0, WS_OVERLAPPEDWINDOW, NULL);
+    if (*phwndNever)
+        DestroyWindow(*phwndNever);
+    *phwnd = CreateTestWindow(0, WS_OVERLAPPEDWINDOW | WS_VISIBLE, NULL);
+    if (*phwnd)
+    {
+        ShowWindow(*phwnd, SW_HIDE);
+        ShowWindow(*phwnd, SW_SHOWNA);
+        DestroyWindow(*phwnd);
+    }
+}
+
+static void CheckNothingTold(const char *pszName, HWND hwndNever, HWND hwnd)
+{
+    WaitForShell();
+    ok(!IsReported(HSHELL_WINDOWDESTROYED, hwndNever), "%s: the shell was told of a window never shown\n", pszName);
+    ok(!IsReported(HSHELL_WINDOWCREATED, hwnd), "%s: the shell was told of a created window\n", pszName);
+    ok(!IsReported(HSHELL_WINDOWDESTROYED, hwnd), "%s: the shell was told of a destroyed window\n", pszName);
+    g_cShell = 0;
+}
+
+static void TestNotHidingMinimized(const MINIMIZEDMETRICS *pHiding)
+{
+    MINIMIZEDMETRICS mm = *pHiding;
+    HWND hwndNever, hwnd;
+
+    mm.iArrange &= ~ARW_HIDE;
+    ok(SystemParametersInfoW(SPI_SETMINIMIZEDMETRICS, sizeof(mm), &mm, 0), "SPI_SETMINIMIZEDMETRICS failed\n");
+    ChangeWindows(&hwndNever, &hwnd);
+    mm = *pHiding;
+    ok(SystemParametersInfoW(SPI_SETMINIMIZEDMETRICS, sizeof(mm), &mm, 0), "SPI_SETMINIMIZEDMETRICS failed\n");
+    CheckNothingTold("minimized windows shown", hwndNever, hwnd);
+}
+
+static void TestNoTaskman(void)
+{
+    HWND hwndTaskman = GetTaskmanWindow(), hwndNever, hwnd;
+
+    ok(hwndTaskman != NULL, "no taskman window\n");
+    SetTaskmanWindow(NULL);
+    ok(GetTaskmanWindow() == NULL, "the taskman window was not cleared\n");
+    ChangeWindows(&hwndNever, &hwnd);
+    SetTaskmanWindow(hwndTaskman);
+    ok(GetTaskmanWindow() == hwndTaskman, "the taskman window was not restored\n");
+    CheckNothingTold("no taskman window", hwndNever, hwnd);
+}
+
+static DWORD WINAPI SetTaskmanThread(LPVOID pParam)
+{
+    SetLastError(0xdeadbeef);
+    if (SetTaskmanWindow((HWND)pParam))
+        return 0;
+    return GetLastError();
+}
+
+static DWORD SetTaskmanInProcess(HWND hwnd)
+{
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    char szCommand[MAX_PATH + 64];
+    char **argv;
+    DWORD dwExit = 0xdeadbeef;
+
+    winetest_get_mainargs(&argv);
+    sprintf(szCommand, "\"%s\" ShellHookDestroy taskman %Iu", argv[0], (UINT_PTR)hwnd);
+    if (!CreateProcessA(NULL, szCommand, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+    {
+        skip("cannot start the child process, error %lu\n", GetLastError());
+        return dwExit;
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    GetExitCodeProcess(pi.hProcess, &dwExit);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return dwExit;
+}
+
+static void CheckTaskmanSet(const char *pszName, HWND hwnd, BOOL fExpected, DWORD dwError, HWND hwndExpected)
+{
+    ULONG_PTR Ret;
+
+    SetLastError(0xdeadbeef);
+    Ret = (ULONG_PTR)SetTaskmanWindow(hwnd);
+    ok(Ret == (ULONG_PTR)fExpected, "%s: SetTaskmanWindow returned %Iu\n", pszName, (UINT_PTR)Ret);
+    ok(GetLastError() == dwError, "%s: error %lu, expected %lu\n", pszName, GetLastError(), dwError);
+    ok(GetTaskmanWindow() == hwndExpected, "%s: taskman window %p, expected %p\n", pszName, GetTaskmanWindow(),
+       hwndExpected);
+}
+
+static void TestTaskmanReplace(void)
+{
+    HWND hwndSaved = GetTaskmanWindow(), hwndA, hwndB, hwndGone;
+    HANDLE hThread;
+    DWORD dwExit = 0xdeadbeef;
+
+    hwndA = CreateTestWindow(WS_EX_TOOLWINDOW, WS_POPUP, NULL);
+    hwndB = CreateTestWindow(WS_EX_TOOLWINDOW, WS_POPUP, NULL);
+    hwndGone = CreateTestWindow(WS_EX_TOOLWINDOW, WS_POPUP, NULL);
+    if (!hwndA || !hwndB || !hwndGone)
+        return;
+    DestroyWindow(hwndGone);
+
+    CheckTaskmanSet("clear", NULL, TRUE, 0xdeadbeef, NULL);
+    CheckTaskmanSet("destroyed window", hwndGone, FALSE, ERROR_INVALID_WINDOW_HANDLE, NULL);
+    CheckTaskmanSet("first window", hwndA, TRUE, 0xdeadbeef, hwndA);
+    CheckTaskmanSet("second window", hwndB, FALSE, ERROR_ACCESS_DENIED, hwndA);
+    CheckTaskmanSet("same window again", hwndA, FALSE, ERROR_ACCESS_DENIED, hwndA);
+
+    hThread = CreateThread(NULL, 0, SetTaskmanThread, hwndB, 0, NULL);
+    ok(hThread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (hThread)
+    {
+        WaitForSingleObject(hThread, INFINITE);
+        GetExitCodeThread(hThread, &dwExit);
+        CloseHandle(hThread);
+        ok(dwExit == ERROR_ACCESS_DENIED, "another thread: error %lu\n", dwExit);
+    }
+    ok(GetTaskmanWindow() == hwndA, "another thread: taskman window %p\n", GetTaskmanWindow());
+    dwExit = SetTaskmanInProcess(hwndB);
+    ok(dwExit == ERROR_ACCESS_DENIED, "another process: error %lu\n", dwExit);
+    ok(GetTaskmanWindow() == hwndA, "another process: taskman window %p\n", GetTaskmanWindow());
+
+    DestroyWindow(hwndA);
+    ok(GetTaskmanWindow() == NULL, "the destroyed taskman window is still %p\n", GetTaskmanWindow());
+    CheckTaskmanSet("after the first window is destroyed", hwndB, TRUE, 0xdeadbeef, hwndB);
+
+    SetTaskmanWindow(NULL);
+    SetTaskmanWindow(hwndSaved);
+    ok(GetTaskmanWindow() == hwndSaved, "the taskman window was not restored\n");
+    DestroyWindow(hwndB);
+}
+
+static void TestEligibility(const MINIMIZEDMETRICS *pHiding)
+{
+    TestOwned("owned by a visible window", 0, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+    TestOwned("owned by a hidden window", 0, WS_OVERLAPPEDWINDOW);
+    TestOwned("owned by a visible tool window", WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+    TestOwned("owned by a hidden tool window", WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW);
+    TestNotHidingMinimized(pHiding);
+    TestNoTaskman();
 }
 
 static void TestHidden(void)
@@ -193,9 +400,18 @@ static void TestProcessExit(const char *pszName, const char *pszMode)
 START_TEST(ShellHookDestroy)
 {
     WNDCLASSW wc = { 0 };
-    HWND hwndHook, hwndParent, hwnd;
+    MINIMIZEDMETRICS mm = { sizeof(mm) };
+    INT iArrange;
+    HWND hwndHook, hwndParent, hwnd, hwndTaskman = NULL;
     char **argv;
 
+    if (winetest_get_mainargs(&argv) >= 4 && !strcmp(argv[2], "taskman"))
+    {
+        HWND hwndChild = (HWND)(ULONG_PTR)_strtoui64(argv[3], NULL, 10);
+
+        SetLastError(0xdeadbeef);
+        ExitProcess(SetTaskmanWindow(hwndChild) ? 0 : GetLastError());
+    }
     if (winetest_get_mainargs(&argv) >= 3)
         RunChild(!strcmp(argv[2], "shown"));
 
@@ -215,6 +431,21 @@ START_TEST(ShellHookDestroy)
             DestroyWindow(hwndHook);
         return;
     }
+    ok(SystemParametersInfoW(SPI_GETMINIMIZEDMETRICS, sizeof(mm), &mm, 0), "SPI_GETMINIMIZEDMETRICS failed\n");
+    iArrange = mm.iArrange;
+    if (!(iArrange & ARW_HIDE))
+    {
+        mm.iArrange |= ARW_HIDE;
+        ok(SystemParametersInfoW(SPI_SETMINIMIZEDMETRICS, sizeof(mm), &mm, 0), "SPI_SETMINIMIZEDMETRICS failed\n");
+    }
+    if (!GetTaskmanWindow())
+    {
+        hwndTaskman = CreateWindowExW(WS_EX_TOOLWINDOW, g_ClassName, L"", WS_POPUP, 0, 0, 1, 1, NULL, NULL,
+                                      wc.hInstance, NULL);
+        ok(hwndTaskman != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
+        SetTaskmanWindow(hwndTaskman);
+        ok(GetTaskmanWindow() == hwndTaskman, "SetTaskmanWindow failed\n");
+    }
     StartOver();
 
     TestDestroy("visible", 0, WS_OVERLAPPEDWINDOW | WS_VISIBLE, FALSE, TRUE);
@@ -226,6 +457,13 @@ START_TEST(ShellHookDestroy)
     TestDestroy("tool window", WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW | WS_VISIBLE, FALSE, FALSE);
     TestDestroy("tool window never shown", WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, FALSE, FALSE);
     TestDestroy("window with an owner, never shown", 0, WS_POPUP | WS_CAPTION, TRUE, FALSE);
+    TestDestroy("no-activate window", WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW | WS_VISIBLE, FALSE, FALSE);
+    TestDestroy("no-activate window never shown", WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW, FALSE, FALSE);
+    TestDestroy("no-activate app window", WS_EX_NOACTIVATE | WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW | WS_VISIBLE, FALSE,
+                TRUE);
+    TestCreate("visible window", 0, WS_OVERLAPPEDWINDOW | WS_VISIBLE, TRUE);
+    TestCreate("no-activate window", WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW | WS_VISIBLE, FALSE);
+    TestCreate("no-activate app window", WS_EX_NOACTIVATE | WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW | WS_VISIBLE, TRUE);
 
     hwndParent = CreateTestWindow(0, WS_OVERLAPPEDWINDOW | WS_VISIBLE, NULL);
     StartOver();
@@ -248,7 +486,16 @@ START_TEST(ShellHookDestroy)
 
     TestProcessExit("process exit, WS_VISIBLE cleared in the style", "shown");
     TestProcessExit("process exit, never shown", "hidden");
+    TestEligibility(&mm);
+    TestTaskmanReplace();
 
     DeregisterShellHookWindow(hwndHook);
     DestroyWindow(hwndHook);
+    if (hwndTaskman)
+        DestroyWindow(hwndTaskman);
+    if (!(iArrange & ARW_HIDE))
+    {
+        mm.iArrange = iArrange;
+        SystemParametersInfoW(SPI_SETMINIMIZEDMETRICS, sizeof(mm), &mm, 0);
+    }
 }

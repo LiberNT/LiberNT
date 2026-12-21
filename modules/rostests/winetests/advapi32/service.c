@@ -2663,7 +2663,7 @@ static void test_servicenotify(SC_HANDLE scm_handle, const char *servicename)
     dr = pNotifyServiceStatusChangeW(svc, SERVICE_NOTIFY_STOPPED | SERVICE_NOTIFY_RUNNING, &data.notify);
     ok(dr == ERROR_SUCCESS, "NotifyServiceStatusChangeW failed: %lu\n", dr);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     dr = SleepEx(10000, TRUE);
 #else
     dr = SleepEx(100, TRUE);
@@ -2681,7 +2681,7 @@ static void test_servicenotify(SC_HANDLE scm_handle, const char *servicename)
     dr = pNotifyServiceStatusChangeW(svc, SERVICE_NOTIFY_STOPPED | SERVICE_NOTIFY_RUNNING, &data.notify);
     ok(dr == ERROR_SUCCESS, "NotifyServiceStatusChangeW failed: %lu\n", dr);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     dr = SleepEx(10000, TRUE);
 #else
     dr = SleepEx(100, TRUE);
@@ -2707,7 +2707,7 @@ static void test_servicenotify(SC_HANDLE scm_handle, const char *servicename)
     ok(dr == ERROR_ALREADY_REGISTERED || !dr /* Win8+ */, "wrong error %lu\n", dr);
     if (!dr)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         dr = SleepEx(10000, TRUE);
 #else
         dr = SleepEx(100, TRUE);
@@ -2739,7 +2739,7 @@ static void test_servicenotify(SC_HANDLE scm_handle, const char *servicename)
     br = ControlService(svc, SERVICE_CONTROL_STOP, &status);
     ok(br, "ControlService failed: %lu\n", GetLastError());
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     dr = dr2 = 0;
     while (!(data.was_called && data2.was_called) && SleepEx(10000, TRUE) == WAIT_IO_COMPLETION)
         dr = WAIT_IO_COMPLETION;

@@ -874,9 +874,8 @@ static DWORD WINAPI ThreadDesktopWindowThread(PVOID Param)
         ok(Desktop != Context->InputDesktopWindow, "GetDesktopWindow returned the input desktop's window %p\n", Desktop);
         CheckScreenDcWindow("thread on the created desktop", Desktop);
         ok(GetWindowRect(Desktop, &Rect), "GetWindowRect failed: %lu\n", GetLastError());
-        ok(Rect.left == GetSystemMetrics(SM_XVIRTUALSCREEN) && Rect.top == GetSystemMetrics(SM_YVIRTUALSCREEN) &&
-           Rect.right - Rect.left == GetSystemMetrics(SM_CXVIRTUALSCREEN) && Rect.bottom - Rect.top == GetSystemMetrics(SM_CYVIRTUALSCREEN),
-           "desktop window rectangle (%ld,%ld)-(%ld,%ld), expected the virtual screen\n", Rect.left, Rect.top, Rect.right, Rect.bottom);
+        ok(Rect.left == 0 && Rect.top == 0 && Rect.right == GetSystemMetrics(SM_CXSCREEN) && Rect.bottom == GetSystemMetrics(SM_CYSCREEN),
+           "desktop window rectangle (%ld,%ld)-(%ld,%ld), expected the main display\n", Rect.left, Rect.top, Rect.right, Rect.bottom);
         Context->Window = CreateWindowExW(0, L"STATIC", ThreadDesktopWindowTitle, WS_POPUP | SS_NOTIFY, 0, 0, 10, 10, NULL, NULL, NULL, NULL);
         ok(Context->Window != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
         if (Context->Window != NULL)
@@ -977,8 +976,31 @@ static ACCESS_MASK GrantedAccess(HANDLE Handle)
 
 static void Test_OpenDesktopAccess(void)
 {
+    static const struct
+    {
+        ACCESS_MASK Desired;
+        BOOL Inherit;
+    } Tests[] =
+    {
+        { 0, FALSE },
+        { 0, TRUE },
+        { DESKTOP_READOBJECTS, FALSE },
+        { DESKTOP_READOBJECTS, TRUE },
+        { DESKTOP_CREATEWINDOW, FALSE },
+        { DESKTOP_CREATEWINDOW, TRUE },
+        { DESKTOP_CREATEMENU, FALSE },
+        { DESKTOP_HOOKCONTROL, FALSE },
+        { DESKTOP_ENUMERATE, FALSE },
+        { DESKTOP_ENUMERATE, TRUE },
+        { DESKTOP_WRITEOBJECTS, FALSE },
+        { DESKTOP_SWITCHDESKTOP, FALSE },
+        { READ_CONTROL, FALSE },
+        { DESKTOP_ENUMERATE | DESKTOP_CREATEWINDOW, FALSE },
+    };
     WCHAR Name[MAX_PATH];
     HDESK Opened;
+    ACCESS_MASK Granted;
+    UINT i;
 
     if (!GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME, Name, sizeof(Name), NULL))
     {
@@ -986,19 +1008,15 @@ static void Test_OpenDesktopAccess(void)
         return;
     }
 
-    Opened = OpenDesktopW(Name, 0, FALSE, DESKTOP_ENUMERATE);
-    ok(Opened != NULL, "OpenDesktopW(%S) failed: %lu\n", Name, GetLastError());
-    if (Opened)
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
     {
-        ok(GrantedAccess(Opened) == DESKTOP_ENUMERATE, "OpenDesktopW granted 0x%lx\n", GrantedAccess(Opened));
-        CloseDesktop(Opened);
-    }
-
-    Opened = OpenDesktopW(Name, 0, FALSE, DESKTOP_READOBJECTS);
-    ok(Opened != NULL, "OpenDesktopW(%S) failed: %lu\n", Name, GetLastError());
-    if (Opened)
-    {
-        ok(GrantedAccess(Opened) == DESKTOP_READOBJECTS, "OpenDesktopW granted 0x%lx\n", GrantedAccess(Opened));
+        Opened = OpenDesktopW(Name, 0, Tests[i].Inherit, Tests[i].Desired);
+        ok(Opened != NULL, "%u: OpenDesktopW(%S) failed: %lu\n", i, Name, GetLastError());
+        if (!Opened)
+            continue;
+        Granted = GrantedAccess(Opened);
+        ok(Granted == (Tests[i].Desired | DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS),
+           "%u: OpenDesktopW(0x%lx) granted 0x%lx\n", i, Tests[i].Desired, Granted);
         CloseDesktop(Opened);
     }
 }

@@ -61,6 +61,14 @@ enum DwmGpuShader
     DwmShaderBackdrop,
     DwmShaderChrome,
     DwmShaderBorder,
+    DwmShaderCopyPlain,
+    DwmShaderWindowPlain,
+    DwmShaderWindowOpaque,
+    DwmShaderKawase,
+    DwmShaderProgressive,
+    DwmShaderFilterInner,
+    DwmShaderPictureLayer,
+    DwmShaderBackdropPlain,
     DwmShaderCount
 };
 
@@ -73,7 +81,7 @@ struct DwmGpuBlurResult
 };
 
 BOOL DwmGpuInternalIsActive(void);
-BOOL DwmGpuInternalIsSoftware(void);
+BOOL DwmGpuInternalCapturingSnapshot(void);
 LONG DwmGpuInternalCanvasWidth(void);
 LONG DwmGpuInternalCanvasHeight(void);
 DwmGpuTexture *DwmGpuInternalCanvas(void);
@@ -100,7 +108,7 @@ BOOL DwmGpuInternalDraw(DwmGpuTexture &Target, DwmGpuShader Program, const RECT 
                         BOOL Blend = FALSE, BOOL Premultiplied = FALSE,
                         ID3D11ShaderResourceView *Aux = NULL,
                         ID3D11BlendState *BlendOverride = NULL);
-BOOL DwmGpuInternalFilterCapture(const RECT &Bounds, ULONG Radius, DwmGpuBlurResult *Out);
+BOOL DwmGpuInternalFilterCapture(const RECT &Bounds, ULONG Radius, const RECT *Shown, DwmGpuBlurResult *Out);
 BOOL DwmBackdropRenderSolidBands(DwmGpuTexture &Canvas,
                                  LONGLONG Left, LONGLONG Top,
                                  LONG Width, LONG Height,

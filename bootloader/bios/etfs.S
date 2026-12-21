@@ -29,6 +29,8 @@
 #define VAR_TICK            0x0518
 #define VAR_DOT             0x051C
 #define VAR_SHIFT           0x0520
+#define VAR_SPT             0x0524
+#define VAR_HEADS           0x0528
 #define MOVE_GDT            0x0530
 #define BDA_TICKS           0x046C
 #define NAME_LENGTH         (EtfsNameEnd - EtfsName)
@@ -60,8 +62,9 @@ EtfsSetup:
 EtfsStart:
     movb %dl, VAR_DRIVE
     movb %cl, VAR_SHIFT
+    movl $0, VAR_SPT
     testb %cl, %cl
-    jnz EtfsFromCd
+    jnz EtfsFromDisk
     cmpb $HARD_DISK, %dl
     je EtfsFromCd
     call EtfsHardDiskBootable
@@ -260,6 +263,8 @@ EtfsRead:
     movb VAR_SHIFT, %cl
     shll %cl, %eax
     shlw %cl, %dx
+    cmpl $0, VAR_SPT
+    jne EtfsReadChs
     pushl $0
     pushl %eax
     pushw %es
@@ -274,6 +279,59 @@ EtfsRead:
     addw $0x10, %sp
     popal
     ret
+
+EtfsReadChs:
+    movl %eax, %edi
+    movw %dx, %bp
+1:
+    movl %edi, %eax
+    xorl %edx, %edx
+    divl VAR_SPT
+    movw %dx, %cx
+    incw %cx
+    xorl %edx, %edx
+    divl VAR_HEADS
+    cmpl $1023, %eax
+    ja EtfsDiskError
+    movb %dl, %dh
+    movb %al, %ch
+    shlb $6, %ah
+    orb %ah, %cl
+    movb VAR_DRIVE, %dl
+    movw $0x0201, %ax
+    int $0x13
+    jc EtfsDiskError
+    incl %edi
+    addw $0x200, %bx
+    decw %bp
+    jnz 1b
+    popal
+    ret
+
+/* Started from a disk: VAR_SPT and VAR_HEADS get its CHS geometry when it lacks the INT 13h extensions. */
+EtfsFromDisk:
+    movb $0x41, %ah
+    movw $0x55AA, %bx
+    int $0x13
+    jc 1f
+    cmpw $0xAA55, %bx
+    jne 1f
+    testb $0x01, %cl
+    jnz EtfsFromCd
+1:
+    movb $0x08, %ah
+    movb VAR_DRIVE, %dl
+    int $0x13
+    jc EtfsDiskError
+    andl $0x3F, %ecx
+    jz EtfsDiskError
+    movl %ecx, VAR_SPT
+    movzbl %dh, %ecx
+    incw %cx
+    movl %ecx, VAR_HEADS
+    pushw %ds
+    popw %es
+    jmp EtfsFromCd
 
 EtfsBadMedium:
 EtfsDiskError:

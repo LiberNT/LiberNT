@@ -114,6 +114,57 @@ Pump(
     }
 }
 
+/* An animation's end value holds once its duration has passed since the commit was consumed. */
+static void
+PumpPastAnimationEnd(
+    _In_ const LARGE_INTEGER *Consumed,
+    _In_ double Seconds)
+{
+    LARGE_INTEGER Frequency, Now;
+    LONGLONG End;
+    MSG Message;
+
+    QueryPerformanceFrequency(&Frequency);
+    End = Consumed->QuadPart + (LONGLONG)(Seconds * (double)Frequency.QuadPart);
+    for (;;)
+    {
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&Message);
+            DispatchMessageW(&Message);
+        }
+        QueryPerformanceCounter(&Now);
+        if (Now.QuadPart > End)
+            return;
+        MsgWaitForMultipleObjects(0, NULL, FALSE,
+                                  (DWORD)((End - Now.QuadPart) * 1000 / Frequency.QuadPart) + 1,
+                                  QS_ALLINPUT);
+    }
+}
+
+/* An animation's end state, waited for with a hang guard only. */
+static COLORREF
+WaitScreenColor(
+    _In_ HWND Window,
+    _In_ int X,
+    _In_ int Y,
+    _In_ int R,
+    _In_ int G,
+    _In_ int B,
+    _In_ int Tol)
+{
+    DWORD Start = GetTickCount();
+    COLORREF Color;
+
+    for (;;)
+    {
+        Color = ScreenPixel(Window, X, Y);
+        if (ColorNear(Color, R, G, B, Tol) || GetTickCount() - Start >= 10000)
+            return Color;
+        Pump(20);
+    }
+}
+
 static HRESULT
 CreateCompSwapChain(
     _In_ IDXGIFactory2 *Factory,
@@ -387,11 +438,12 @@ START_TEST(visual_tree_transforms_clip_anim)
     IDXGISwapChain1 *RedChain = NULL, *GreenChain = NULL;
     IDCompositionDevice *Comp = NULL;
     IDCompositionTarget *Target = NULL;
-    IDCompositionVisual *Root = NULL, *VClip = NULL, *VScale = NULL, *VEffect = NULL, *VAnim = NULL;
+    IDCompositionVisual *Root = NULL, *VClip = NULL, *VScale = NULL, *VEffect = NULL, *VAnim = NULL, *VJump = NULL;
     IDCompositionRectangleClip *Clip = NULL;
     IDCompositionScaleTransform *Scale = NULL;
     IDCompositionEffectGroup *Effect = NULL;
-    IDCompositionAnimation *Anim = NULL;
+    IDCompositionAnimation *Anim = NULL, *JumpAnim = NULL;
+    LARGE_INTEGER Consumed;
     HWND Backdrop = NULL, Host = NULL;
     HRESULT hr;
 
@@ -461,6 +513,8 @@ START_TEST(visual_tree_transforms_clip_anim)
     if (SUCCEEDED(hr)) hr = IDCompositionDevice_CreateScaleTransform(Comp, &Scale);
     if (SUCCEEDED(hr)) hr = IDCompositionDevice_CreateEffectGroup(Comp, &Effect);
     if (SUCCEEDED(hr)) hr = IDCompositionDevice_CreateAnimation(Comp, &Anim);
+    if (SUCCEEDED(hr)) hr = IDCompositionDevice_CreateVisual(Comp, &VJump);
+    if (SUCCEEDED(hr)) hr = IDCompositionDevice_CreateAnimation(Comp, &JumpAnim);
     ok(hr == S_OK, "DComp object creation failed, hr %#lx\n", hr);
     if (FAILED(hr))
         goto cleanup;
@@ -505,16 +559,26 @@ START_TEST(visual_tree_transforms_clip_anim)
     IDCompositionVisual_SetOffsetY(VAnim, 130.0f);
     IDCompositionVisual_SetOffsetXAnimation(VAnim, Anim);
 
+    /* 5. Animation holding x = 10 until it ends at 0.30s on x = 140, at y = 185 */
+    IDCompositionAnimation_AddCubic(JumpAnim, 0.0, 10.0f, 0.0f, 0.0f, 0.0f);
+    IDCompositionAnimation_End(JumpAnim, 0.30, 140.0f);
+    IDCompositionVisual_SetContent(VJump, (IUnknown *)GreenChain);
+    IDCompositionVisual_SetOffsetY(VJump, 185.0f);
+    IDCompositionVisual_SetOffsetXAnimation(VJump, JumpAnim);
+
     IDCompositionVisual_AddVisual(Root, VClip, FALSE, NULL);
     IDCompositionVisual_AddVisual(Root, VScale, TRUE, VClip);
     IDCompositionVisual_AddVisual(Root, VEffect, TRUE, VScale);
     IDCompositionVisual_AddVisual(Root, VAnim, TRUE, VEffect);
+    IDCompositionVisual_AddVisual(Root, VJump, TRUE, VAnim);
     IDCompositionTarget_SetRoot(Target, Root);
 
     hr = IDCompositionDevice_Commit(Comp);
     ok(hr == S_OK, "Commit failed, hr %#lx\n", hr);
     IDCompositionDevice_WaitForCommitCompletion(Comp);
+    QueryPerformanceCounter(&Consumed);
     Pump(650);
+    PumpPastAnimationEnd(&Consumed, 0.30);
 
     {
         COLORREF ClipCenter = ScreenPixel(Host, 50, 50);
@@ -523,6 +587,8 @@ START_TEST(visual_tree_transforms_clip_anim)
         COLORREF OpacityPx = ScreenPixel(Host, 250, 50);
         COLORREF AnimEndPx = ScreenPixel(Host, 160, 150);
         COLORREF AnimStartPx = ScreenPixel(Host, 25, 150);
+        COLORREF JumpEndPx = ScreenPixel(Host, 160, 200);
+        COLORREF JumpStartPx = ScreenPixel(Host, 25, 200);
 
         ok(ColorNear(ClipCenter, 255, 0, 0, 32), "Rounded clip center should be Red, got %#lx\n", ClipCenter);
         ok(ColorNear(ClipCorner, 0, 0, 240, 32), "Rounded clip corner should be clipped to Blue, got %#lx\n", ClipCorner);
@@ -530,6 +596,8 @@ START_TEST(visual_tree_transforms_clip_anim)
         ok(ColorNear(OpacityPx, 128, 0, 120, 36), "0.5 opacity Red over Blue should blend (~128,0,120), got %#lx\n", OpacityPx);
         ok(ColorNear(AnimEndPx, 0, 255, 0, 32), "Animated visual end pos should be Green, got %#lx\n", AnimEndPx);
         ok(ColorNear(AnimStartPx, 0, 0, 240, 32), "Animated visual start pos should now be Blue, got %#lx\n", AnimStartPx);
+        ok(ColorNear(JumpEndPx, 0, 255, 0, 32), "Animation end value should be shown, got %#lx\n", JumpEndPx);
+        ok(ColorNear(JumpStartPx, 0, 0, 240, 32), "Animation held value should be gone, got %#lx\n", JumpStartPx);
     }
 
     {
@@ -550,8 +618,8 @@ START_TEST(visual_tree_transforms_clip_anim)
             Pump(450);
 
             {
+                COLORREF ShrunkFar = WaitScreenColor(Host, 175, 75, 0, 0, 240, 32);
                 COLORREF ShrunkNear = ScreenPixel(Host, 120, 20);
-                COLORREF ShrunkFar = ScreenPixel(Host, 175, 75);
                 ok(ColorNear(ShrunkNear, 0, 255, 0, 32), "Shrunk 0.5x visual near corner should be Green, got %#lx\n", ShrunkNear);
                 ok(ColorNear(ShrunkFar, 0, 0, 240, 32), "Shrunk 0.5x visual far corner should now be Blue, got %#lx\n", ShrunkFar);
             }
@@ -566,7 +634,7 @@ START_TEST(visual_tree_transforms_clip_anim)
             Pump(250);
 
             {
-                COLORREF RestoredFar = ScreenPixel(Host, 175, 75);
+                COLORREF RestoredFar = WaitScreenColor(Host, 175, 75, 0, 255, 0, 32);
                 ok(ColorNear(RestoredFar, 0, 255, 0, 32), "Static override 2x visual far corner should be Green again, got %#lx\n", RestoredFar);
             }
             IDCompositionAnimation_Release(ScaleAnim);
@@ -610,8 +678,8 @@ START_TEST(visual_tree_transforms_clip_anim)
             Pump(450);
 
             {
-                COLORREF RotCorner = ScreenPixel(Host, 111, 11);
-                COLORREF RotTopApex = ScreenPixel(Host, 130, 6);
+                COLORREF RotCorner = WaitScreenColor(Host, 111, 11, 0, 0, 240, 32);
+                COLORREF RotTopApex = WaitScreenColor(Host, 130, 6, 0, 255, 0, 32);
                 ok(ColorNear(RotCorner, 0, 0, 240, 32), "45-deg rotated visual old corner should be Blue, got %#lx\n", RotCorner);
                 ok(ColorNear(RotTopApex, 0, 255, 0, 32), "45-deg rotated visual diamond apex should be Green, got %#lx\n", RotTopApex);
             }
@@ -623,7 +691,7 @@ START_TEST(visual_tree_transforms_clip_anim)
             IDCompositionDevice_WaitForCommitCompletion(Comp);
             Pump(250);
             {
-                COLORREF ShiftedPx = ScreenPixel(Host, 120, 65);
+                COLORREF ShiftedPx = WaitScreenColor(Host, 120, 65, 0, 255, 0, 32);
                 ok(ColorNear(ShiftedPx, 0, 255, 0, 32), "Dynamic TransformGroup shifted visual should be Green, got %#lx\n", ShiftedPx);
             }
 
@@ -635,8 +703,8 @@ START_TEST(visual_tree_transforms_clip_anim)
             IDCompositionDevice_WaitForCommitCompletion(Comp);
             Pump(250);
             {
-                COLORREF FullRedShifted = ScreenPixel(Host, 250, 50);
-                COLORREF OldLeftEdge = ScreenPixel(Host, 215, 50);
+                COLORREF FullRedShifted = WaitScreenColor(Host, 250, 50, 255, 0, 0, 32);
+                COLORREF OldLeftEdge = WaitScreenColor(Host, 215, 50, 0, 0, 240, 32);
                 ok(ColorNear(FullRedShifted, 255, 0, 0, 32), "SetEffect(transform) should clear old EffectGroup 0.5 opacity, got %#lx\n", FullRedShifted);
                 ok(ColorNear(OldLeftEdge, 0, 0, 240, 32), "SetEffect(transform) should shift visual right by 20px, got %#lx\n", OldLeftEdge);
             }
@@ -646,7 +714,7 @@ START_TEST(visual_tree_transforms_clip_anim)
             IDCompositionDevice_WaitForCommitCompletion(Comp);
             Pump(200);
             {
-                COLORREF RestoredLeftEdge = ScreenPixel(Host, 215, 50);
+                COLORREF RestoredLeftEdge = WaitScreenColor(Host, 215, 50, 255, 0, 0, 32);
                 ok(ColorNear(RestoredLeftEdge, 255, 0, 0, 32), "SetEffect(NULL) should clear effect transform, got %#lx\n", RestoredLeftEdge);
             }
 
@@ -685,10 +753,12 @@ START_TEST(visual_tree_transforms_clip_anim)
 
 cleanup:
     if (Anim) IDCompositionAnimation_Release(Anim);
+    if (JumpAnim) IDCompositionAnimation_Release(JumpAnim);
     if (Effect) IDCompositionEffectGroup_Release(Effect);
     if (Scale) IDCompositionScaleTransform_Release(Scale);
     if (Clip) IDCompositionRectangleClip_Release(Clip);
     if (VAnim) IDCompositionVisual_Release(VAnim);
+    if (VJump) IDCompositionVisual_Release(VJump);
     if (VEffect) IDCompositionVisual_Release(VEffect);
     if (VScale) IDCompositionVisual_Release(VScale);
     if (VClip) IDCompositionVisual_Release(VClip);

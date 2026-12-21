@@ -109,7 +109,7 @@ static void Test_CopyUnderPressure(void)
     }
 
     ok(WriteFailures == 0, "%lu of %lu writes failed, the first with 0x%lx after %Iu bytes\n",
-       WriteFailures, Round, WriteStatus, WriteDone);
+       WriteFailures, Round, WriteStatus, (size_t)WriteDone);
     ok(ReadFailures == 0, "%lu of %lu reads failed or differed, the first with 0x%lx\n", ReadFailures, Written, ReadStatus);
     ok(Written != 0, "no write was made\n");
 

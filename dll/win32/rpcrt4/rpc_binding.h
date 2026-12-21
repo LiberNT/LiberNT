@@ -48,7 +48,7 @@ typedef struct _RpcAuthInfo
    * takes an NT auth identity */
   SEC_WINNT_AUTH_IDENTITY_W *nt_identity;
   LPWSTR server_principal_name;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   ULONG AuthzSvc;
 #endif
 } RpcAuthInfo;
@@ -88,6 +88,12 @@ typedef struct _RpcConnection
   struct list conn_pool_entry;
   ULONG assoc_group_id; /* association group returned during binding */
   RPC_ASYNC_STATE *async_state;
+  RPC_NOTIFICATION_TYPES async_notification_type;
+  RPC_ASYNC_NOTIFICATION_INFO async_notification;
+  RPC_STATUS async_status; /* RPC_S_ASYNC_CALL_PENDING until the call is answered */
+  BOOL async_cancelled; /* the call is gone, only its answer is awaited */
+  RPC_MESSAGE async_reply; /* valid once the call is answered */
+  BOOL async_reusable; /* the server can take another call after this answer */
   struct _RpcAssoc *assoc; /* association this connection is part of */
 
   /* server-only */
@@ -144,7 +150,7 @@ typedef struct _RpcBinding
   RpcAuthInfo *AuthInfo;
   RpcQualityOfService *QOS;
   LPWSTR CookieAuth;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   unsigned int ComTimeout;
   ULONG_PTR Options[RPC_C_OPT_MAX_OPTIONS];
 #endif
@@ -267,9 +273,11 @@ RPC_STATUS RpcTransport_ParseTopOfTower(const unsigned char *tower_data, size_t 
 void RPCRT4_SetThreadCurrentConnection(RpcConnection *Connection);
 void RPCRT4_SetThreadCurrentCallHandle(RpcBinding *Binding);
 RpcBinding *RPCRT4_GetThreadCurrentCallHandle(void);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL RPCRT4_IsClientLocal(RpcConnection *Connection);
 void RPCRT4_PushThreadContextHandle(NDR_SCONTEXT SContext, BOOL locked);
+BOOL RPCRT4_IsThreadContextHandleLocked(NDR_SCONTEXT SContext);
+struct context_handle_list *RPCRT4_ExchangeThreadContextHandles(struct context_handle_list *handles);
 BOOL RPCRT4_RemoveThreadContextHandle(NDR_SCONTEXT SContext);
 NDR_SCONTEXT RPCRT4_PopThreadContextHandle(BOOL *locked);
 #else

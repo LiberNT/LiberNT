@@ -284,3 +284,205 @@ START_TEST(DismountWrite)
     TestDismountWrite(Volume, Path);
     DeleteFileW(Path);
 }
+
+#define REMOUNT_LENGTH 4096
+
+static BOOL
+FillFile(_In_ HANDLE File, _In_ BYTE Value)
+{
+    BYTE Data[REMOUNT_LENGTH];
+    DWORD Bytes;
+
+    memset(Data, Value, sizeof(Data));
+    return SetFilePointer(File, 0, NULL, FILE_BEGIN) == 0 &&
+           WriteFile(File, Data, sizeof(Data), &Bytes, NULL) && Bytes == sizeof(Data);
+}
+
+static ULONG
+CountByte(_In_ HANDLE File, _In_ BYTE Value)
+{
+    BYTE Data[REMOUNT_LENGTH];
+    DWORD Bytes = 0;
+    ULONG Count = 0, Index;
+
+    if (SetFilePointer(File, 0, NULL, FILE_BEGIN) != 0 || !ReadFile(File, Data, sizeof(Data), &Bytes, NULL))
+        return 0;
+    for (Index = 0; Index < Bytes; Index++)
+        Count += (Data[Index] == Value);
+    return Count;
+}
+
+START_TEST(DismountRemountWrite)
+{
+    WCHAR Path[MAX_PATH];
+    HANDLE Volume, File, Fresh;
+    BYTE Data[16];
+    DWORD Bytes, Error;
+    BOOL Dismounted, Done;
+
+    if (!FindTestVolume())
+    {
+        skip("no NTFS volume labelled %ls\n", TEST_VOLUME_LABEL);
+        return;
+    }
+    if (!GetTempFileNameW(VolumeRoot, L"rmt", 0, Path))
+    {
+        ok(FALSE, "creating test file failed: %lu\n", GetLastError());
+        return;
+    }
+    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                       OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "opening test file failed: %lu\n", GetLastError());
+    Volume = CreateFileW(VolumeDevice, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                         NULL, OPEN_EXISTING, 0, NULL);
+    ok(Volume != INVALID_HANDLE_VALUE, "opening test volume failed: %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE || Volume == INVALID_HANDLE_VALUE)
+    {
+        if (File != INVALID_HANDLE_VALUE)
+            CloseHandle(File);
+        if (Volume != INVALID_HANDLE_VALUE)
+            CloseHandle(Volume);
+        DeleteFileW(Path);
+        return;
+    }
+    ok(FillFile(File, 0x41), "writing the original data failed: %lu\n", GetLastError());
+    ok(FlushFileBuffers(File), "flushing the original data failed: %lu\n", GetLastError());
+
+    Dismounted = DeviceIoControl(Volume, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0, &Bytes, NULL);
+    ok(Dismounted, "dismount failed: %lu\n", GetLastError());
+
+    SetLastError(0xdeadbeef);
+    Fresh = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    Error = GetLastError();
+    ok(Fresh == INVALID_HANDLE_VALUE, "the volume was mounted again while the dismounting handle was open\n");
+    ok(Error == ERROR_NOT_READY, "opening the file before the dismounting handle closed failed with %lu\n", Error);
+    if (Fresh != INVALID_HANDLE_VALUE)
+        CloseHandle(Fresh);
+    CloseHandle(Volume);
+
+    Fresh = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    ok(Fresh != INVALID_HANDLE_VALUE, "opening the file on the remounted volume failed: %lu\n", GetLastError());
+
+    SetLastError(0xdeadbeef);
+    Done = FillFile(File, 0x42);
+    Error = GetLastError();
+    ok(!Done, "old handle wrote to the remounted volume\n");
+    ok(Error == ERROR_NOT_READY, "old handle write failed with %lu\n", Error);
+    SetLastError(0xdeadbeef);
+    Done = SetFilePointer(File, 0, NULL, FILE_BEGIN) == 0 && ReadFile(File, Data, sizeof(Data), &Bytes, NULL);
+    Error = GetLastError();
+    ok(!Done, "old handle read from the remounted volume\n");
+    ok(Error == ERROR_NOT_READY, "old handle read failed with %lu\n", Error);
+
+    if (Fresh != INVALID_HANDLE_VALUE)
+    {
+        ok(CountByte(Fresh, 0x41) == REMOUNT_LENGTH, "the remounted volume lost the original data\n");
+        ok(CountByte(Fresh, 0x42) == 0, "the old handle's data reached the remounted volume\n");
+        CloseHandle(Fresh);
+    }
+    CloseHandle(File);
+    ok(DeleteFileW(Path), "deleting test file failed: %lu\n", GetLastError());
+}
+
+static BOOL
+SignalRemovalReady(_In_ PCWSTR ControlPath)
+{
+    HANDLE Control;
+    DWORD Bytes;
+    BYTE Marker = '1';
+    BOOL Written;
+
+    Control = CreateFileW(ControlPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                          OPEN_EXISTING, FILE_FLAG_WRITE_THROUGH, NULL);
+    if (Control == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Written = WriteFile(Control, &Marker, sizeof(Marker), &Bytes, NULL) &&
+              Bytes == sizeof(Marker) && FlushFileBuffers(Control);
+    CloseHandle(Control);
+    return Written;
+}
+
+START_TEST(SurpriseRemovalWrite)
+{
+    WCHAR ControlPath[MAX_PATH], Path[MAX_PATH];
+    HANDLE File, Volume = INVALID_HANDLE_VALUE;
+    DWORD Length, Bytes, Error, Attempt;
+    BYTE Block[4096] = {0x41};
+    BOOL Ready, Done, Removed = FALSE;
+
+    Length = GetEnvironmentVariableW(L"NTFS_REMOVE_CONTROL", ControlPath, ARRAYSIZE(ControlPath));
+    if (!Length || Length >= ARRAYSIZE(ControlPath) || !FindTestVolume())
+    {
+        skip("Requires a disposable NTFSTEST volume and an external removal controller.\n");
+        return;
+    }
+    if (Length < 3 || ControlPath[1] != L':' || ControlPath[2] != L'\\' || !_wcsnicmp(ControlPath, VolumeRoot, 2))
+    {
+        skip("NTFS_REMOVE_CONTROL must name an existing control file on a separate drive.\n");
+        return;
+    }
+
+    if (!GetTempFileNameW(VolumeRoot, L"rmv", 0, Path))
+    {
+        ok(0, "Creating the test file failed: %lu\n", GetLastError());
+        return;
+    }
+    File = CreateFileW(Path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                       NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        ok(0, "Opening the test file failed: %lu\n", GetLastError());
+        DeleteFileW(Path);
+        return;
+    }
+    Ready = WriteFile(File, Block, sizeof(Block), &Bytes, NULL) && Bytes == sizeof(Block) &&
+            FlushFileBuffers(File) && SetFilePointer(File, 0, NULL, FILE_BEGIN) == 0;
+    ok(Ready, "Priming the cached file failed: %lu\n", GetLastError());
+    if (!Ready)
+        goto Cleanup;
+
+    Volume = CreateFileW(VolumeDevice, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                         NULL, OPEN_EXISTING, 0, NULL);
+    Ready = Volume != INVALID_HANDLE_VALUE &&
+            DeviceIoControl(Volume, FSCTL_IS_VOLUME_MOUNTED, NULL, 0, NULL, 0, &Bytes, NULL);
+    ok(Ready, "Initial mount query failed: %lu\n", GetLastError());
+    if (!Ready)
+        goto Cleanup;
+
+    Ready = SignalRemovalReady(ControlPath);
+    ok(Ready, "Signalling removal readiness failed: %lu\n", GetLastError());
+    if (!Ready)
+        goto Cleanup;
+    trace("Waiting for the test volume to disappear\n");
+    for (Attempt = 0; Attempt < 300; ++Attempt)
+    {
+        if (!DeviceIoControl(Volume, FSCTL_IS_VOLUME_MOUNTED, NULL, 0, NULL, 0, &Bytes, NULL))
+        {
+            Error = GetLastError();
+            trace("Mount query after removal returned %lu\n", Error);
+            Removed = Error == ERROR_NOT_READY || Error == ERROR_DEVICE_NOT_CONNECTED;
+            break;
+        }
+        Sleep(100);
+    }
+    ok(Removed, "Driver did not confirm volume removal.\n");
+    if (Removed)
+    {
+        Block[0] = 0x42;
+        Bytes = 0;
+        SetLastError(ERROR_SUCCESS);
+        Done = WriteFile(File, Block, sizeof(Block), &Bytes, NULL);
+        Error = GetLastError();
+        trace("Buffered write returned %d, error %lu, bytes %lu\n", Done, Error, Bytes);
+        ok(!Done, "Old handle write after removal succeeded, %lu bytes, error %lu\n", Bytes, Error);
+        ok(Bytes == 0, "Old handle write after removal reported %lu bytes\n", Bytes);
+        ok(Error == ERROR_NOT_READY, "Old handle write after removal failed with error %lu, expected %lu\n",
+           Error, (DWORD)ERROR_NOT_READY);
+    }
+Cleanup:
+    if (Volume != INVALID_HANDLE_VALUE)
+        CloseHandle(Volume);
+    CloseHandle(File);
+    if (!Removed)
+        DeleteFileW(Path);
+}

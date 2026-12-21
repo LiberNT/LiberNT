@@ -371,18 +371,24 @@ InbvAcquireDisplayOwnership(VOID)
     InbvSetDisplayOwnership(TRUE);
 }
 
+/* The boot screen is finished and kept for whoever puts it up next */
+static
+VOID
+InbvFinishBootScreen(VOID)
+{
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL) return;
+
+    InbvGopLogoStop();
+    InbvGopClearStatus();
+    InbvGopCaptureScreen();
+}
+
 VOID
 NTAPI
 InbvNotifyDisplayOwnershipLost(
     _In_ INBV_RESET_DISPLAY_PARAMETERS Callback)
 {
-    /* The boot screen is finished and kept for whoever puts it up next */
-    if (KeGetCurrentIrql() == PASSIVE_LEVEL)
-    {
-        InbvGopLogoStop();
-        InbvGopClearStatus();
-        InbvGopCaptureScreen();
-    }
+    InbvFinishBootScreen();
 
     InbvAcquireLock();
 
@@ -392,11 +398,35 @@ InbvNotifyDisplayOwnershipLost(
     InbvReleaseLock();
 }
 
+/* Says how to take the display back. The boot screen keeps it only while nobody took it. */
+VOID
+NTAPI
+InbvSetResetDisplayRoutine(
+    _In_ INBV_RESET_DISPLAY_PARAMETERS Callback)
+{
+    BOOLEAN DisplayOwned;
+
+    ASSERT(Callback != NULL);
+
+    InbvFinishBootScreen();
+
+    InbvAcquireLock();
+
+    InbvResetDisplayCallback = Callback;
+    DisplayOwned = InbvCheckDisplayOwnership();
+    if (DisplayOwned) InbvSetDisplayOwnership(TRUE);
+    ASSERT(InbvCheckDisplayOwnership() == DisplayOwned);
+
+    InbvReleaseLock();
+}
+
 VOID
 NTAPI
 InbvNotifyDisplayOwnershipChange(
     _In_ BOOLEAN DisplayOwned)
 {
+    if (!DisplayOwned) InbvFinishBootScreen();
+
     InbvAcquireLock();
     InbvSetDisplayOwnership(DisplayOwned);
     InbvReleaseLock();
@@ -783,6 +813,41 @@ InbvSetVirtualFrameBuffer(
 
 NTSTATUS
 NTAPI
+InbvStartMemoryDisplay(
+    _In_ ULONG Width,
+    _In_ ULONG Height)
+{
+    static LONG Started;
+    LONG WasStarted;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if ((Width == 0) || (Height == 0)) return STATUS_INVALID_PARAMETER;
+    if (InbvBootDriverInstalled) return STATUS_ALREADY_INITIALIZED;
+
+    WasStarted = InterlockedCompareExchange(&Started, 1, 0);
+    ASSERT((WasStarted == 0) || (WasStarted == 1));
+    if (WasStarted != 0) return STATUS_ALREADY_INITIALIZED;
+
+    if (!VidInitializeMemory(Width, Height))
+    {
+        WasStarted = InterlockedExchange(&Started, 0);
+        ASSERT(WasStarted == 1);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    InbvAcquireLock();
+    ASSERT(!InbvBootDriverInstalled);
+    ASSERT(InbvDisplayState == INBV_DISPLAY_STATE_LOST);
+    InbvBootDriverInstalled = TRUE;
+    InbvDisplayStringEnabled = TRUE;
+    InbvReleaseLock();
+
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
 InbvSetDisplayWriteRoutine(
     _In_opt_ PVID_DISPLAY_WRITE_ROUTINE Routine)
 {
@@ -860,7 +925,7 @@ NtDisplayString(
 
     Oem.Length = 0;
     Oem.MaximumLength = 0;
-    Oem.Buffer = ExAllocatePoolZero(PagedPool, Length, INBV_TAG);
+    Oem.Buffer = ExAllocatePoolZero(NonPagedPool, Length, INBV_TAG);
 
     if (Oem.Buffer == NULL)
     {

@@ -46,7 +46,10 @@ typedef struct _RTLP_SRWLOCK_BUCKET
 static RTLP_SRWLOCK_BUCKET RtlpSrwLockBuckets[RTLP_SRWLOCK_BUCKET_COUNT];
 
 #define RTLP_SRWLOCK_BACKOFF_SLOTS  32
-#define RTLP_SRWLOCK_BACKOFF_MAX    13
+
+#define RTLP_SRWLOCK_CAS_WINDOW_FIRST   64
+#define RTLP_SRWLOCK_CAS_WINDOW_LAST    8192
+#define RTLP_SRWLOCK_CAS_WINDOW_CYCLES  10
 
 #define RTLP_SRWLOCK_TURN_LEVELS    11
 #define RTLP_SRWLOCK_TURN_CLAIM     4
@@ -58,7 +61,6 @@ static RTLP_SRWLOCK_BUCKET RtlpSrwLockBuckets[RTLP_SRWLOCK_BUCKET_COUNT];
 
 typedef struct DECLSPEC_ALIGN(128) _RTLP_SRWLOCK_BACKOFF
 {
-    volatile LONG Level;
     volatile LONG TurnLevel;
     volatile LONG TurnClaim;
     volatile LONG TurnLook;
@@ -136,35 +138,23 @@ RtlpSrwBackoffSlot(VOID)
 static
 VOID
 RtlpSrwCasBackoff(
-    _Inout_ PULONG Failures)
+    _Inout_ PULONG Window)
 {
-    PRTLP_SRWLOCK_BACKOFF Slot = RtlpSrwBackoffSlot();
-    LONG Level = Slot->Level;
-    ULONG Window = 64u << min((ULONG)Level + *Failures, (ULONG)RTLP_SRWLOCK_BACKOFF_MAX);
-    ULONG Seed = (ULONG)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueThread * 2654435761u + *Failures * 40503u;
-    ULONG Pause = Window / 2 + (Seed >> 7) % (Window / 2);
-    ULONG Index;
+    ULONG CyclesPerYield = SharedUserData->CyclesPerYield;
+    ULONG Seed, Pause, Index;
 
-    ASSERT(Level >= 0 && Level <= RTLP_SRWLOCK_BACKOFF_MAX);
+    if (RtlpSrwSpinLimit() == 0)
+        return;
+
+    *Window = *Window == 0 ? RTLP_SRWLOCK_CAS_WINDOW_FIRST : min(*Window * 2, RTLP_SRWLOCK_CAS_WINDOW_LAST);
+    ASSERT(*Window >= RTLP_SRWLOCK_CAS_WINDOW_FIRST);
+    ASSERT((*Window & (*Window - 1)) == 0);
+    ASSERT(CyclesPerYield != 0);
+
+    Seed = (ULONG)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueThread * 2654435761u + *Window * 40503u;
+    Pause = (*Window + ((Seed >> 7) & (*Window - 1))) * RTLP_SRWLOCK_CAS_WINDOW_CYCLES / CyclesPerYield;
     for (Index = 0; Index < Pause; Index++)
         YieldProcessor();
-    if (*Failures == 0 && Level < RTLP_SRWLOCK_BACKOFF_MAX)
-        Slot->Level = Level + 1;
-    (*Failures)++;
-}
-
-static
-VOID
-RtlpSrwBackoffSettle(
-    _In_ ULONG Failures)
-{
-    PRTLP_SRWLOCK_BACKOFF Slot;
-
-    if (Failures != 0)
-        return;
-    Slot = RtlpSrwBackoffSlot();
-    if (Slot->Level > 0)
-        Slot->Level = Slot->Level - 1;
 }
 
 static
@@ -352,6 +342,16 @@ RtlpSrwWait(
     RTLP_SRWLOCK_WAITER Waiter;
     LONG_PTR Value;
 
+    /* The other threads have ended, maybe one of them with the bucket locked, so the word can't change anymore */
+    if (RtlpWaitCouldDeadlock())
+    {
+        if (!RtlpSrwMustWait(RtlpSrwRead(SRWLock), Exclusive))
+            return;
+        NtTerminateProcess(NtCurrentProcess(), STATUS_THREAD_IS_TERMINATING);
+        ASSERT(FALSE);
+        return;
+    }
+
     Waiter.Lock = SRWLock;
     Waiter.ThreadId = NtCurrentTeb()->ClientId.UniqueThread;
     Waiter.NextWake = NULL;
@@ -394,6 +394,17 @@ RtlpSrwReleaseContended(
     BOOLEAN WakeShared = FALSE;
     BOOLEAN Remaining = FALSE;
     LONG_PTR Previous;
+
+    /* The waiters have ended with their stacks, and one of them may have left the bucket locked */
+    if (RtlpWaitCouldDeadlock())
+    {
+        if (Owned != 0)
+        {
+            Previous = (LONG_PTR)InterlockedExchangePointer(&SRWLock->Ptr, NULL);
+            ASSERT(Previous == (Owned | RTL_SRWLOCK_CONTENDED));
+        }
+        return;
+    }
 
     RtlpSrwLockBucket(Bucket);
     if (Owned != 0 && RtlpSrwRead(SRWLock) != (Owned | RTL_SRWLOCK_CONTENDED))
@@ -633,7 +644,7 @@ RtlpSrwAcquireExclusiveSlow(
     _Inout_ PRTL_SRWLOCK SRWLock)
 {
     ULONG Limit = RtlpSrwSpinLimit();
-    ULONG Spun = 0, Spins = 0, Failures = 0;
+    ULONG Spun = 0, Spins = 0, Window = 0;
     LONG_PTR Value = RtlpSrwRead(SRWLock), Previous;
 
     for (;;)
@@ -643,11 +654,8 @@ RtlpSrwAcquireExclusiveSlow(
             ASSERT((Value & ~RTL_SRWLOCK_CONTENDED) == 0);
             Previous = RtlpSrwCompareExchange(SRWLock, Value | RTL_SRWLOCK_OWNED, Value);
             if (Previous == Value)
-            {
-                RtlpSrwBackoffSettle(Failures);
                 return;
-            }
-            RtlpSrwCasBackoff(&Failures);
+            RtlpSrwCasBackoff(&Window);
             Value = RtlpSrwRead(SRWLock);
             continue;
         }

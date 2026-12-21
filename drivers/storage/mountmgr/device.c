@@ -270,6 +270,12 @@ MountMgrCreatePoint(IN PDEVICE_EXTENSION DeviceExtension,
         return STATUS_INVALID_PARAMETER;
     }
 
+    /* The name gets a longer prefix and a terminator later, and its length has to stay a USHORT */
+    if ((Point->SymbolicLinkNameLength & 1) || Point->SymbolicLinkNameLength > MAXSHORT)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
     /* Get all the strings and call the worker */
     SymbolicName.Length = Point->SymbolicLinkNameLength;
     SymbolicName.MaximumLength = Point->SymbolicLinkNameLength;
@@ -824,7 +830,7 @@ MountMgrQueryDosVolumePath(IN PDEVICE_EXTENSION DeviceExtension,
     PMOUNTMGR_TARGET_NAME Target;
     PMOUNTMGR_VOLUME_PATHS Output;
     PWSTR DeviceString, OldBuffer;
-    USHORT DeviceLength, OldLength;
+    ULONG DeviceLength, OldLength;
     PDEVICE_INFORMATION DeviceInformation;
     PSYMLINK_INFORMATION SymlinkInformation;
     PASSOCIATED_DEVICE_ENTRY AssociatedDevice;
@@ -902,6 +908,16 @@ MountMgrQueryDosVolumePath(IN PDEVICE_EXTENSION DeviceExtension,
         OldLength = DeviceLength;
         OldBuffer = DeviceString;
         DeviceLength += AssociatedDevice->String.Length;
+        if (DeviceLength + 2 * sizeof(WCHAR) > UNICODE_STRING_MAX_BYTES)
+        {
+            if (OldBuffer)
+            {
+                FreePool(OldBuffer);
+            }
+
+            return STATUS_INTEGER_OVERFLOW;
+        }
+
         DeviceString = AllocatePool(DeviceLength);
         if (!DeviceString)
         {
@@ -1051,13 +1067,21 @@ MountMgrValidateBackPointer(IN PASSOCIATED_DEVICE_ENTRY AssociatedDeviceEntry,
     OBJECT_ATTRIBUTES ObjectAttributes;
     UNICODE_STRING FullName, SubstituteName;
     PSYMLINK_INFORMATION SymlinkInformation;
+    ULONG FullNameLength;
 
     /* Initialize & allocate a string big enough to contain our complete mount point name */
+    FullNameLength = (ULONG)AssociatedDeviceEntry->String.Length
+                     + AssociatedDeviceEntry->DeviceInformation->DeviceName.Length
+                     + sizeof(WCHAR)
+                     + sizeof(UNICODE_NULL);
+    if (FullNameLength > UNICODE_STRING_MAX_BYTES)
+    {
+        *Invalid = TRUE;
+        return STATUS_SUCCESS;
+    }
+
     FullName.Length = 0;
-    FullName.MaximumLength = AssociatedDeviceEntry->String.Length
-                             + AssociatedDeviceEntry->DeviceInformation->DeviceName.Length
-                             + sizeof(WCHAR)
-                             + sizeof(UNICODE_NULL);
+    FullName.MaximumLength = (USHORT)FullNameLength;
     FullName.Buffer = AllocatePool(FullName.MaximumLength);
     if (!FullName.Buffer)
     {
@@ -1658,6 +1682,12 @@ MountMgrVolumeArrivalNotification(IN PDEVICE_EXTENSION DeviceExtension,
         return STATUS_INVALID_PARAMETER;
     }
 
+    /* The name gets a terminator later, and its length has to stay a USHORT */
+    if ((Target->DeviceNameLength & 1) || Target->DeviceNameLength > MAXSHORT)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
     SymbolicName.Length =
     SymbolicName.MaximumLength = Target->DeviceNameLength;
     SymbolicName.Buffer = Target->DeviceName;
@@ -1682,6 +1712,7 @@ MountMgrQueryPoints(IN PDEVICE_EXTENSION DeviceExtension,
                     IN PIRP Irp)
 {
     NTSTATUS Status;
+    ULONG InputLength;
     PIO_STACK_LOCATION Stack;
     PMOUNTDEV_UNIQUE_ID UniqueId;
     PMOUNTMGR_MOUNT_POINT MountPoint;
@@ -1731,8 +1762,10 @@ MountMgrQueryPoints(IN PDEVICE_EXTENSION DeviceExtension,
     }
 
     /* We can't go beyond */
-    if (((ULONG)MountPoint->SymbolicLinkNameLength + MountPoint->UniqueIdLength +
-        MountPoint->DeviceNameLength) > Stack->Parameters.DeviceIoControl.InputBufferLength)
+    InputLength = Stack->Parameters.DeviceIoControl.InputBufferLength;
+    if ((ULONGLONG)MountPoint->SymbolicLinkNameOffset + MountPoint->SymbolicLinkNameLength > InputLength ||
+        (ULONGLONG)MountPoint->UniqueIdOffset + MountPoint->UniqueIdLength > InputLength ||
+        (ULONGLONG)MountPoint->DeviceNameOffset + MountPoint->DeviceNameLength > InputLength)
     {
         return STATUS_INVALID_PARAMETER;
     }
@@ -1890,10 +1923,11 @@ MountMgrDeletePoints(IN PDEVICE_EXTENSION DeviceExtension,
         if (Link == 0 && !CreateNoDrive)
         {
             /* Then, delete everything */
-            UniqueId = AllocatePool(MountPoints->MountPoints[Link].UniqueIdLength);
+            UniqueId = AllocatePool(MountPoints->MountPoints[Link].UniqueIdLength + sizeof(MOUNTDEV_UNIQUE_ID));
             if (UniqueId)
             {
-                RtlCopyMemory(UniqueId,
+                UniqueId->UniqueIdLength = MountPoints->MountPoints[Link].UniqueIdLength;
+                RtlCopyMemory(UniqueId->UniqueId,
                               (PMOUNTDEV_UNIQUE_ID)((ULONG_PTR)MountPoints + MountPoints->MountPoints[Link].UniqueIdOffset),
                               MountPoints->MountPoints[Link].UniqueIdLength);
 
@@ -2122,6 +2156,12 @@ MountMgrVolumeMountPointChanged(IN PDEVICE_EXTENSION DeviceExtension,
 
     if (!NT_SUCCESS(Status))
     {
+        goto Cleanup;
+    }
+
+    if (FileNameInfo->FileNameLength > UNICODE_STRING_MAX_BYTES - sizeof(UNICODE_NULL))
+    {
+        Status = STATUS_NAME_TOO_LONG;
         goto Cleanup;
     }
 
@@ -2398,21 +2438,23 @@ MountMgrVolumeMountPointCreated(IN PDEVICE_EXTENSION DeviceExtension,
         RtlCopyMemory((PVOID)((ULONG_PTR)DatabaseEntry + sizeof(DATABASE_ENTRY)), TargetVolumeName.Buffer, DatabaseEntry->SymbolicNameLength);
         RtlCopyMemory((PVOID)((ULONG_PTR)DatabaseEntry + DatabaseEntry->UniqueIdOffset), UniqueId->UniqueId, UniqueId->UniqueIdLength);
 
+        /* And now, allocate an Unique ID item */
+        UniqueIdReplicate = AllocatePool(sizeof(UNIQUE_ID_REPLICATE));
+        if (UniqueIdReplicate == NULL)
+        {
+            FreePool(DatabaseEntry);
+            FreePool(UniqueId);
+            FreePool(SourceSymbolicName.Buffer);
+            CloseRemoteDatabase(RemoteDatabase);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+
         /* And write it down */
         Status = AddRemoteDatabaseEntry(RemoteDatabase, DatabaseEntry);
         FreePool(DatabaseEntry);
         if (!NT_SUCCESS(Status))
         {
-            FreePool(UniqueId);
-            FreePool(SourceSymbolicName.Buffer);
-            CloseRemoteDatabase(RemoteDatabase);
-            return Status;
-        }
-
-        /* And now, allocate an Unique ID item */
-        UniqueIdReplicate = AllocatePool(sizeof(UNIQUE_ID_REPLICATE));
-        if (UniqueIdReplicate == NULL)
-        {
+            FreePool(UniqueIdReplicate);
             FreePool(UniqueId);
             FreePool(SourceSymbolicName.Buffer);
             CloseRemoteDatabase(RemoteDatabase);
@@ -2729,29 +2771,26 @@ MountMgrDeviceControl(IN PDEVICE_OBJECT DeviceObject,
             break;
 
         case IOCTL_MOUNTMGR_VOLUME_MOUNT_POINT_CREATED:
-            MmpReleaseDeviceLock(DeviceExtension);
-
-            LockStatus = WaitForRemoteDatabaseSemaphore(DeviceExtension);
-            MmpAcquireDeviceLock(DeviceExtension);
-            Status = MountMgrVolumeMountPointCreated(DeviceExtension, Irp, LockStatus);
-            if (NT_SUCCESS(LockStatus))
-            {
-                ReleaseRemoteDatabaseSemaphore(DeviceExtension);
-            }
-
-            break;
-
         case IOCTL_MOUNTMGR_VOLUME_MOUNT_POINT_DELETED:
             MmpReleaseDeviceLock(DeviceExtension);
-
             LockStatus = WaitForRemoteDatabaseSemaphore(DeviceExtension);
             MmpAcquireDeviceLock(DeviceExtension);
-            Status = MountMgrVolumeMountPointDeleted(DeviceExtension, Irp, LockStatus);
-            if (NT_SUCCESS(LockStatus))
+            if (!NT_SUCCESS(LockStatus))
             {
-                ReleaseRemoteDatabaseSemaphore(DeviceExtension);
+                Status = LockStatus;
+                break;
             }
 
+            if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_MOUNTMGR_VOLUME_MOUNT_POINT_CREATED)
+            {
+                Status = MountMgrVolumeMountPointCreated(DeviceExtension, Irp, LockStatus);
+            }
+            else
+            {
+                Status = MountMgrVolumeMountPointDeleted(DeviceExtension, Irp, LockStatus);
+            }
+
+            ReleaseRemoteDatabaseSemaphore(DeviceExtension);
             break;
 
         case IOCTL_MOUNTMGR_CHANGE_NOTIFY:

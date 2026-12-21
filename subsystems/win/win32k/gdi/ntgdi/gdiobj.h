@@ -19,12 +19,19 @@ typedef struct _GDI_HANDLE_TABLE
   GDI_TABLE_ENTRY Entries[GDI_HANDLE_COUNT];
   DEVCAPS         DevCaps;                 // Device Capabilities.
   FLONG           flDeviceUniq;            // Device settings uniqueness.
-  PVOID           pvLangPack;              // Language Pack.
+  ULONG           aulReserved1[3];
+  ULONG           ulAdapterUniq;           // Adapter population uniqueness.
+  ULONG           aulReserved2[3];
   CFONT           cfPublic[GDI_CFONT_MAX]; // Public Fonts.
   DWORD           dwCFCount;
 
 
 } GDI_HANDLE_TABLE, *PGDI_HANDLE_TABLE;
+
+#ifdef _WIN64
+C_ASSERT(FIELD_OFFSET(GDI_HANDLE_TABLE, flDeviceUniq) == 0x180090);
+C_ASSERT(FIELD_OFFSET(GDI_HANDLE_TABLE, ulAdapterUniq) == 0x1800a0);
+#endif
 
 extern PGDI_HANDLE_TABLE GdiHandleTable;
 

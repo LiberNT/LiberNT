@@ -514,7 +514,8 @@ Lookup(PNtfsVolume Volume,
 static int
 ProbeReparseLookup(PNtfsVolume Volume,
                    const char* Path,
-                   bool OpenFinal)
+                   bool OpenFinal,
+                   const char* ExpectedPath)
 {
     std::vector<WCHAR> NtfsPath;
     PNtfsFileRecord File = NULL;
@@ -531,14 +532,31 @@ ProbeReparseLookup(PNtfsVolume Volume,
     ULONG QueryLength =
         (ULONG)(NtfsPath.size() - 1);
     NtfsPath.back() = L'X';
-    Status =
-        NtfsMasterFileTableGetFileRecordFromQueryEx(
-            NtfsVolumeGetMft(Volume),
-            NtfsPath.data(),
-            QueryLength,
-            OpenFinal,
-            &RemainingNameLength,
-            &File);
+    auto Lookup = ExpectedPath
+        ? NtfsMasterFileTableGetFileRecordFromQueryCanonical
+        : NtfsMasterFileTableGetFileRecordFromQueryEx;
+    Status = Lookup(NtfsVolumeGetMft(Volume),
+                    NtfsPath.data(),
+                    QueryLength,
+                    OpenFinal,
+                    &RemainingNameLength,
+                    &File);
+    if (ExpectedPath)
+    {
+        std::vector<WCHAR> Expected;
+        if (!Utf8ToNtfsPath(ExpectedPath, Expected))
+        {
+            NtfsFileRecordDestroy(File);
+            return 1;
+        }
+        Expected.back() = L'X';
+        if (NtfsPath != Expected)
+        {
+            fprintf(stderr, "Unexpected path after lookup of %s, expected %s\n", Path, ExpectedPath);
+            NtfsFileRecordDestroy(File);
+            return 1;
+        }
+    }
     printf("0x%08" PRIx32 " %u %u\n",
            (uint32_t)Status,
            RemainingNameLength,
@@ -547,6 +565,8 @@ ProbeReparseLookup(PNtfsVolume Volume,
                     MFTRecordNumber
                : 0);
     NtfsFileRecordDestroy(File);
+    if (ExpectedPath && Status == STATUS_NOT_FOUND)
+        return 0;
     return Status == STATUS_REPARSE ||
            NT_SUCCESS(Status)
         ? 0
@@ -8403,7 +8423,7 @@ main(int Argc, char** Argv)
     {
         bool OpenFinal;
 
-        if (First + 4 != Argc ||
+        if ((First + 4 != Argc && First + 5 != Argc) ||
             (strcmp(Argv[First + 3], "0") != 0 &&
              strcmp(Argv[First + 3], "1") != 0))
         {
@@ -8421,7 +8441,8 @@ main(int Argc, char** Argv)
         Result = ProbeReparseLookup(
             State.Volume,
             Argv[First + 2],
-            OpenFinal);
+            OpenFinal,
+            First + 5 == Argc ? Argv[First + 4] : nullptr);
         CloseImage(&State);
         return Result;
     }
