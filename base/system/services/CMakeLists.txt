@@ -11,6 +11,7 @@ list(APPEND SOURCE
     config.c
     database.c
     dependents.c
+    delayedstart.c
     driver.c
     failure.c
     groupdb.c
