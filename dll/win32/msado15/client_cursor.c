@@ -26,6 +26,7 @@
 #include "msdaguid.h"
 
 #include "wine/debug.h"
+#include "msado15_private.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(msado15);
 
@@ -223,6 +224,35 @@ static ULONG WINAPI rowset_AddRef(IRowsetExactScroll *iface)
     return refs;
 }
 
+static void rowset_clear_row(struct rowset *rowset, int index)
+{
+    BYTE *row = rowset->data + (SIZE_T)index * rowset->row_size;
+    int i;
+
+    for (i = 0; i < rowset->columns_cnt; ++i)
+    {
+        struct data *value = (struct data *)(row + rowset->column_off[i]);
+
+        if (value->status == DBSTATUS_S_OK || value->status == DBSTATUS_S_TRUNCATED)
+            dbtype_free(rowset->columns[i].wType, value->data);
+    }
+}
+
+#ifdef __LIBERNT__
+HRESULT client_cursor_discard_last(IRowset *iface, HROW row)
+{
+    struct rowset *rowset = impl_from_IRowsetExactScroll((IRowsetExactScroll *)iface);
+
+    if (!row || row != rowset->row_cnt) return DB_E_BADROWHANDLE;
+
+    --rowset->row_cnt;
+    rowset_clear_row(rowset, rowset->row_cnt);
+    memset(rowset->data + (SIZE_T)rowset->row_cnt * rowset->row_size, 0, rowset->row_size);
+    if (rowset->index > rowset->row_cnt) rowset->index = rowset->row_cnt;
+    return S_OK;
+}
+#endif
+
 static ULONG WINAPI rowset_Release(IRowsetExactScroll *iface)
 {
     struct rowset *rowset = impl_from_IRowsetExactScroll(iface);
@@ -232,21 +262,13 @@ static ULONG WINAPI rowset_Release(IRowsetExactScroll *iface)
 
     if (!refs)
     {
-        int i, j;
+        int i;
 
         TRACE("destroying %p\n", rowset);
 
         if (rowset->convert) IDataConvert_Release(rowset->convert);
 
-        for (i = 0; i < rowset->row_cnt; i++)
-        {
-            for (j = 0; j < rowset->columns_cnt; j++)
-            {
-                struct data *data = (struct data *)(rowset->data +
-                        i * rowset->row_size + rowset->column_off[j]);
-                dbtype_free(rowset->columns[j].wType, data->data);
-            }
-        }
+        for (i = 0; i < rowset->row_cnt; ++i) rowset_clear_row(rowset, i);
         free(rowset->data);
 
         CoTaskMemFree(rowset->columns);

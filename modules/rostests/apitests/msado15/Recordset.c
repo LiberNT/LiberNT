@@ -884,6 +884,71 @@ TestGetString(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+TestCancelAddNew(void)
+{
+    IDispatch *Recordset = NewRecordset();
+    VARIANT Field = {0};
+
+    if (!Recordset)
+        return;
+    V_VT(&Field) = VT_I4;
+    Invoke(Recordset, L"CancelUpdate", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
+    PutLong(Recordset, L"CursorLocation", 3, S_OK);
+    PutLong(Recordset, L"LockType", 3, S_OK);
+    if (OpenRecordset(Recordset, NULL, 0))
+    {
+        Invoke(Recordset, L"CancelUpdate", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_NO_CURRENT_RECORD);
+        Invoke(Recordset, L"AddNew", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckLong(Recordset, L"RecordCount", 1);
+        CheckLong(Recordset, L"EditMode", 2);
+        Invoke(Recordset, L"CancelUpdate", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckLong(Recordset, L"RecordCount", 0);
+        CheckLong(Recordset, L"AbsolutePosition", -1);
+        CheckPropertyError(Recordset, L"EditMode", ADO_E_NO_CURRENT_RECORD);
+        CheckCollectedValue(Recordset, &Field, 0, ADO_E_NO_CURRENT_RECORD);
+
+        AddRow(Recordset, 101);
+        AddRow(Recordset, 102);
+        AddRow(Recordset, 103);
+        Invoke(Recordset, L"MoveFirst", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        Invoke(Recordset, L"AddNew", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckLong(Recordset, L"RecordCount", 4);
+        CheckLong(Recordset, L"EditMode", 2);
+        Invoke(Recordset, L"CancelUpdate", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckLong(Recordset, L"RecordCount", 3);
+        CheckLong(Recordset, L"AbsolutePosition", 1);
+        CheckLong(Recordset, L"EditMode", 0);
+        CheckCollectedValue(Recordset, &Field, 101, S_OK);
+        Invoke(Recordset, L"MoveNext", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckCollectedValue(Recordset, &Field, 102, S_OK);
+
+        Invoke(Recordset, L"AddNew", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        Invoke(Recordset, L"Update", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        Invoke(Recordset, L"CancelUpdate", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckLong(Recordset, L"RecordCount", 4);
+        CheckLong(Recordset, L"AbsolutePosition", 4);
+        CheckLong(Recordset, L"EditMode", 0);
+
+        Invoke(Recordset, L"MoveNext", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        Invoke(Recordset, L"AddNew", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        Invoke(Recordset, L"CancelUpdate", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckLong(Recordset, L"RecordCount", 4);
+        CheckLong(Recordset, L"AbsolutePosition", -1);
+        CheckCollectedValue(Recordset, &Field, 0, ADO_E_NO_CURRENT_RECORD);
+        Invoke(Recordset, L"MoveFirst", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckCollectedValue(Recordset, &Field, 101, S_OK);
+        Invoke(Recordset, L"MovePrevious", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        Invoke(Recordset, L"AddNew", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        Invoke(Recordset, L"CancelUpdate", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckLong(Recordset, L"RecordCount", 4);
+        CheckLong(Recordset, L"AbsolutePosition", -1);
+        CheckCollectedValue(Recordset, &Field, 0, ADO_E_NO_CURRENT_RECORD);
+        Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    }
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -908,5 +973,6 @@ START_TEST(RecordsetConfiguration)
     TestRelativeMove();
     TestMoveWithinCache();
     TestGetString();
+    TestCancelAddNew();
     CoUninitialize();
 }

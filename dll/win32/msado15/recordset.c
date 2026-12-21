@@ -139,6 +139,8 @@ struct recordset
     ADO_LONGPTR        max_records;
 #ifdef __LIBERNT__
     LONG               page_size;
+    BOOL               local_rows;
+    PositionEnum_Param add_origin;
 #endif
 
     struct rb_tree     hacc_cache;
@@ -1747,6 +1749,11 @@ static void close_recordset( struct recordset *recordset )
 
     cache_release( recordset );
     recordset->is_bof = recordset->is_eof = VARIANT_FALSE;
+#ifdef __LIBERNT__
+    recordset->local_rows = FALSE;
+    recordset->add_origin = 0;
+    recordset->editmode = adEditNone;
+#endif
 
     rb_destroy( &recordset->hacc_cache, free_hacc, recordset );
 
@@ -2550,6 +2557,9 @@ static HRESULT WINAPI recordset_AddNew( _Recordset *iface, VARIANT field_list, V
     HACCESSOR hacc;
     HRESULT hr;
     void *data;
+#ifdef __LIBERNT__
+    PositionEnum_Param origin = 0;
+#endif
 
     TRACE( "%p, %s, %s\n", recordset, debugstr_variant(&field_list), debugstr_variant(&values) );
 
@@ -2577,6 +2587,13 @@ static HRESULT WINAPI recordset_AddNew( _Recordset *iface, VARIANT field_list, V
 
     hr = update_current_row( recordset );
     if (FAILED(hr)) return hr;
+#ifdef __LIBERNT__
+    if (recordset->local_rows && recordset->lock_type == adLockOptimistic && V_VT(&field_list) == VT_ERROR)
+    {
+        hr = recordset_get_AbsolutePosition( iface, &origin );
+        if (FAILED(hr)) return hr;
+    }
+#endif
     cache_release( recordset );
 
     hr = get_accessor( recordset, &field_list, &hacc );
@@ -2598,12 +2615,33 @@ static HRESULT WINAPI recordset_AddNew( _Recordset *iface, VARIANT field_list, V
 
 #ifdef __LIBERNT__
     cache_inserted_row( recordset );
+    recordset->add_origin = origin;
     recordset->editmode = V_VT(&field_list) == VT_ERROR ? adEditAdd : adEditNone;
 #else
     recordset->editmode = adEditAdd;
 #endif
     return S_OK;
 }
+
+#ifdef __LIBERNT__
+static HRESULT cancel_local_insert( struct recordset *recordset )
+{
+    PositionEnum_Param origin = recordset->add_origin;
+    HRESULT hr;
+
+    hr = client_cursor_discard_last( recordset->row_set, recordset->current_row );
+    if (FAILED(hr)) return hr;
+
+    cache_release( recordset );
+    recordset->add_origin = 0;
+    recordset->editmode = adEditNone;
+    if (origin > 0) return seek_recordset( recordset, origin - 1, FALSE );
+
+    set_cache_boundary( recordset, FALSE );
+    recordset->is_bof = recordset->is_eof = VARIANT_TRUE;
+    return S_OK;
+}
+#endif
 
 static HRESULT WINAPI recordset_CancelUpdate( _Recordset *iface )
 {
@@ -2618,6 +2656,9 @@ static HRESULT WINAPI recordset_CancelUpdate( _Recordset *iface )
 
     if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
     if (!recordset->current_row) return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
+#ifdef __LIBERNT__
+    if (recordset->add_origin) return cancel_local_insert( recordset );
+#endif
 
     if (!recordset->rowset_update)
     {
@@ -3247,6 +3288,9 @@ static HRESULT WINAPI recordset_Open( _Recordset *iface, VARIANT source, VARIANT
             return hr;
 
         hr = ADORecordsetConstruction_put_Rowset(&recordset->ADORecordsetConstruction_iface, rowset);
+#ifdef __LIBERNT__
+        if (SUCCEEDED(hr)) recordset->local_rows = TRUE;
+#endif
         IUnknown_Release(rowset);
         return hr;
     }
@@ -3374,6 +3418,7 @@ static HRESULT WINAPI recordset_Update( _Recordset *iface, VARIANT fields, VARIA
     {
 #ifdef __LIBERNT__
         recordset->editmode = adEditNone;
+        recordset->add_origin = 0;
 #endif
         return S_OK;
     }
