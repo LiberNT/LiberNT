@@ -46,7 +46,6 @@
 
 // This message is implemented by the broker window which lives in the context of the client
 #define WM_BROKER_NOTIFICATION (WM_USER + 1) /* 0x401 */
-#define WM_BROKER_DESTROY (WM_USER + 2)
 
 #define DWORD_ALIGNMENT(offset) \
     ((((offset) + sizeof(DWORD) - 1) / sizeof(DWORD)) * sizeof(DWORD))
@@ -90,24 +89,6 @@ typedef struct HANDBAG
 #define DELITICKET_MAGIC 0xDEADFACE
 #define REGENTRY_MAGIC 0xB0B32D1E
 #define HANDBAG_MAGIC 0xFACEB00C
-
-// A rejection can clear the reply ID. Keep the previous ID for rollback.
-inline ULONG
-SubmitChangeNotifyWatch(HWND hwndServer, DWORD dwOwnerPID, HANDLE hRegEntry,
-                        LPREGENTRY entry, ULONG nRegID, HWND hwndBroker)
-{
-    BOOL accepted = entry && SendMessageW(hwndServer, CN_REGISTER, (WPARAM)hRegEntry, dwOwnerPID);
-    if (!accepted)
-    {
-        if (nRegID != INVALID_REG_ID)
-            SendMessageW(hwndServer, CN_UNREGISTER, nRegID, 0);
-        else if (hwndBroker)
-            DestroyWindow(hwndBroker);
-        return INVALID_REG_ID;
-    }
-
-    return entry->nRegID;
-}
 
 HRESULT CChangeNotifyServer_CreateInstance(REFIID riid, void **ppv);
 

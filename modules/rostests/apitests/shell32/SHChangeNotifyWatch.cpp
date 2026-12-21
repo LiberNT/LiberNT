@@ -9,6 +9,7 @@
 #include <strsafe.h>
 #include <atlwin.h>
 #include "../../../../dll/win32/shell32/shelldesktop/CChangeNotifyServer.h"
+#include "../../../../dll/win32/shell32/notifyregistration.h"
 
 #define WATCH_DIRS      4
 #define WATCH_FILES     8
@@ -257,9 +258,6 @@ START_TEST(SHChangeNotifyBroker)
             if (!Id)
                 break;
             ok(SHChangeNotifyDeregister(Id), "Deregistration %u failed\n", i);
-            // The server sends teardown before replying to deregistration.
-            // PeekMessage dispatches pending sent messages before retrieving
-            // this marker. Leave unrelated posted messages alone.
             const UINT Marker = WM_APP + 2;
             MSG Msg;
             BOOL Synced = PostMessageW(hwnd, Marker, 0, 0) &&
@@ -269,8 +267,6 @@ START_TEST(SHChangeNotifyBroker)
                 break;
 
             UINT Count = BrokerWindowCount();
-            // Windows can retain one reusable WorkerW for multiple folders.
-            // Measure growth after the first two-folder registration.
             if (i == 0)
             {
                 Baseline = Count;
@@ -288,7 +284,6 @@ START_TEST(SHChangeNotifyBroker)
     ILFree(const_cast<LPITEMIDLIST>(Entries[1].pidl));
 }
 
-// A local server makes rejection deterministic without modifying the desktop.
 struct RejectServer
 {
     UINT RejectAt, Requests, Rollbacks;
@@ -303,13 +298,11 @@ RejectProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM lParam)
     if (Server && Msg == CN_REGISTER)
     {
         ++Server->Requests;
-        // Both windows run on this thread, so no cross-process mapping is needed.
         LPREGENTRY Entry = reinterpret_cast<LPREGENTRY>(wParam);
         ok(Entry->nRegID == Server->ActiveId, "Unexpected request ID %u\n", Entry->nRegID);
         BOOL Accept = Server->Requests < Server->RejectAt;
         if (Accept)
             Server->ActiveId = 123;
-        // Match OnRegister on storage failure, including loss of the reply ID.
         Entry->nRegID = Accept ? Server->ActiveId : INVALID_REG_ID;
         return Accept;
     }
