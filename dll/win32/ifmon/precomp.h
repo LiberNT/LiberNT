@@ -50,4 +50,7 @@ DWORD
 WINAPI
 RegisterWlanHelper(VOID);
 
+DWORD
+ShowIpInterfaces(ADDRESS_FAMILY Family);
+
 #endif /* PRECOMP_H */

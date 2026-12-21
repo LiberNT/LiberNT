@@ -983,14 +983,21 @@ Ipv6CompareInterfaces(const void *Left, const void *Right)
 
 static
 PMIB_IPINTERFACE_TABLE
-Ipv6GetInterfaces(VOID)
+IpGetInterfaces(ADDRESS_FAMILY Family)
 {
     PMIB_IPINTERFACE_TABLE Table = NULL;
 
-    if (GetIpInterfaceTable(AF_INET6, &Table) != ERROR_SUCCESS)
+    if (GetIpInterfaceTable(Family, &Table) != ERROR_SUCCESS)
         return NULL;
     qsort(Table->Table, Table->NumEntries, sizeof(Table->Table[0]), Ipv6CompareInterfaces);
     return Table;
+}
+
+static
+PMIB_IPINTERFACE_TABLE
+Ipv6GetInterfaces(VOID)
+{
+    return IpGetInterfaces(AF_INET6);
 }
 
 static
@@ -1130,13 +1137,10 @@ Ipv6ShowRoute(LPCWSTR pwszMachine, LPWSTR *argv, DWORD dwCurrentIndex, DWORD dwA
     return ERROR_SUCCESS;
 }
 
-static
 DWORD
-WINAPI
-Ipv6ShowInterfaces(LPCWSTR pwszMachine, LPWSTR *argv, DWORD dwCurrentIndex, DWORD dwArgCount,
-                   DWORD dwFlags, LPCVOID pvData, BOOL *pbDone)
+ShowIpInterfaces(ADDRESS_FAMILY Family)
 {
-    PMIB_IPINTERFACE_TABLE Interfaces = Ipv6GetInterfaces();
+    PMIB_IPINTERFACE_TABLE Interfaces = IpGetInterfaces(Family);
     PIP_ADAPTER_ADDRESSES pList;
     WCHAR Name[256], Line[512];
     ULONG i;
@@ -1161,6 +1165,15 @@ Ipv6ShowInterfaces(LPCWSTR pwszMachine, LPWSTR *argv, DWORD dwCurrentIndex, DWOR
         HeapFree(GetProcessHeap(), 0, pList);
     FreeMibTable(Interfaces);
     return ERROR_SUCCESS;
+}
+
+static
+DWORD
+WINAPI
+Ipv6ShowInterfaces(LPCWSTR pwszMachine, LPWSTR *argv, DWORD dwCurrentIndex, DWORD dwArgCount,
+                   DWORD dwFlags, LPCVOID pvData, BOOL *pbDone)
+{
+    return ShowIpInterfaces(AF_INET6);
 }
 
 static
