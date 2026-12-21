@@ -408,11 +408,40 @@ static HRESULT WINAPI command_get_ActiveConnection( _Command *iface, _Connection
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static HRESULT command_check_provider( _Connection *connection )
+{
+    ADOConnectionConstruction15 *construct;
+    IDBCreateCommand *factory;
+    IUnknown *session, *provider_command = NULL;
+    HRESULT hr;
+
+    hr = _Connection_QueryInterface( connection, &IID_ADOConnectionConstruction15, (void **)&construct );
+    if (FAILED(hr)) return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
+
+    hr = ADOConnectionConstruction15_get_Session( construct, &session );
+    ADOConnectionConstruction15_Release( construct );
+    if (FAILED(hr)) return hr;
+    if (!session) return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
+
+    hr = IUnknown_QueryInterface( session, &IID_IDBCreateCommand, (void **)&factory );
+    IUnknown_Release( session );
+    if (FAILED(hr)) return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
+
+    hr = IDBCreateCommand_CreateCommand( factory, NULL, &IID_ICommand, &provider_command );
+    IDBCreateCommand_Release( factory );
+    if (provider_command) IUnknown_Release( provider_command );
+    else if (SUCCEEDED(hr)) return E_UNEXPECTED;
+    return hr;
+}
+#endif
+
 static HRESULT WINAPI command_putref_ActiveConnection( _Command *iface, _Connection *connection )
 {
     struct command *command = impl_from_Command( iface );
 #ifdef __LIBERNT__
-    _Connection *previous = command->connection;
+    _Connection *previous;
+    HRESULT hr = S_OK;
 #endif
 
     TRACE( "%p, %p\n", iface, connection );
@@ -421,20 +450,24 @@ static HRESULT WINAPI command_putref_ActiveConnection( _Command *iface, _Connect
     if (connection)
     {
         LONG state;
-        HRESULT hr = _Connection_get_State(connection, &state);
 
+        hr = _Connection_get_State(connection, &state);
         if (FAILED(hr)) return hr;
         if (!(state & adStateOpen)) return MAKE_ADO_HRESULT(adErrInvalidConnection);
-        _Connection_AddRef(connection);
+        hr = command_check_provider( connection );
+        if (FAILED(hr)) connection = NULL;
+        else _Connection_AddRef(connection);
     }
+    previous = command->connection;
     command->connection = connection;
     if (previous) _Connection_Release(previous);
+    return hr;
 #else
     if (command->connection) _Connection_Release(command->connection);
     command->connection = connection;
     if (command->connection) _Connection_AddRef(command->connection);
-#endif
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI command_put_ActiveConnection( _Command *iface, VARIANT connection )
