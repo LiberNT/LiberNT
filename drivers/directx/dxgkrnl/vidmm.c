@@ -3471,7 +3471,7 @@ DxgkVidMmValidateSharedResourceOwner(
     if (InterlockedCompareExchange(&Resource->Destroying, 0, 0) != 0 ||
         InterlockedCompareExchange(&Resource->CloseUncertain, 0, 0) != 0 ||
         InterlockedCompareExchange(&Resource->DestroyFailureUncertain, 0, 0) != 0 ||
-        !Resource->Shareable || Resource->NtSecuritySharing ||
+        !Resource->Shareable ||
         Resource->GlobalShareHandle != GlobalShare ||
         Resource->BackingResource != NULL || Resource->Device == NULL ||
         Resource->AllocationCount == 0 ||

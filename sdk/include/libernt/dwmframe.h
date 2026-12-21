@@ -733,6 +733,8 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
 #define DWM_DX_PUBLISH_SOURCE_REGION 0x00000010u
 /* A flip chain: a hidden window keeps the frame and shows it once it is visible. */
 #define DWM_DX_PUBLISH_FLIP          0x00000020u
+/* GlobalShare holds the producer's NT handle to an NT-shared resource. */
+#define DWM_DX_PUBLISH_NT_HANDLE     0x00000040u
 
 #define DWM_DX_UPDATE_PREMULTIPLIED 0x00000100u
 #define DWM_DX_UPDATE_CANCEL     0x80000000u
@@ -799,6 +801,8 @@ typedef struct _DWM_DX_SURFACE_EXCHANGE
 #define DWM_DCOMP_SURFACE_DESTROYED      0x00000004u
 #define DWM_DCOMP_SURFACE_STRAIGHT_ALPHA 0x00000008u
 #define DWM_DCOMP_SURFACE_CLEAR          0x00000010u
+/* GlobalShare holds the producer's NT handle to an NT-shared resource. */
+#define DWM_DCOMP_SURFACE_NT_HANDLE      0x00000020u
 
 typedef struct _DWM_DCOMP_EXCHANGE
 {

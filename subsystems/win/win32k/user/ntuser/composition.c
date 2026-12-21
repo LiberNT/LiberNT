@@ -6246,6 +6246,21 @@ IntCompositionCancelWindowBltTarget(
     return IntCompositionCancelGdiUpdate(Entry, UpdateId);
 }
 
+static VOID
+IntCompositionWriteDxExchange(_Out_ PDWM_DX_SURFACE_EXCHANGE User,
+                              _In_ const DWM_DX_SURFACE_EXCHANGE *Request,
+                              _In_ ULONG ProducerNtHandle)
+{
+    DWM_DX_SURFACE_EXCHANGE Output = *Request;
+
+    if (ProducerNtHandle != 0)
+    {
+        Output.GlobalShare = ProducerNtHandle;
+        Output.Flags |= DWM_DX_PUBLISH_NT_HANDLE;
+    }
+    *User = Output;
+}
+
 NTSTATUS
 IntCompositionDwmDxSurface(_In_ PVOID pUser)
 {
@@ -6254,6 +6269,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
     PWND SourceWnd = NULL;
     PWND TopWnd = NULL;
     PPROCESSINFO ProcessInfo;
+    ULONG ProducerNtHandle = 0;
     NTSTATUS Status = STATUS_SUCCESS;
 
     _SEH2_TRY
@@ -6388,6 +6404,22 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
         Entry->Redirect.DxProcess != ProcessInfo->peProcess)
     {
         return STATUS_ACCESS_DENIED;
+    }
+
+    if (Request.Flags & DWM_DX_PUBLISH_NT_HANDLE)
+    {
+        if ((Request.Action != DWM_DX_SURFACE_PUBLISH && Request.Action != DWM_DX_SURFACE_UNREGISTER &&
+             Request.Action != DWM_DX_SURFACE_PLACE && Request.Action != DWM_DX_SURFACE_ISSUE) ||
+            Request.GlobalShare == 0)
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+        ProducerNtHandle = Request.GlobalShare;
+        Status = WddmBridgeResolveSharedResourceNtHandle(ULongToHandle(ProducerNtHandle), &Request.GlobalShare);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        ASSERT(Request.GlobalShare != 0);
+        Request.Flags &= ~DWM_DX_PUBLISH_NT_HANDLE;
     }
 
     switch (Request.Action)
@@ -6530,7 +6562,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                  * the complete result is copied and then committed below. */
                 _SEH2_TRY
                 {
-                    *(PDWM_DX_SURFACE_EXCHANGE)pUser = Request;
+                    IntCompositionWriteDxExchange(pUser, &Request, ProducerNtHandle);
                 }
                 _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
                 {
@@ -6855,7 +6887,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
 CopyOutput:
     _SEH2_TRY
     {
-        *(PDWM_DX_SURFACE_EXCHANGE)pUser = Request;
+        IntCompositionWriteDxExchange(pUser, &Request, ProducerNtHandle);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
