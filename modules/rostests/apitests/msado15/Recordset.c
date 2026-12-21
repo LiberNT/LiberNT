@@ -13,6 +13,7 @@
 #define ADO_E_INVALID_ARGUMENT ((HRESULT)0x800a0bb9)
 #define ADO_E_OBJECT_CLOSED ((HRESULT)0x800a0e78)
 #define ADO_E_OBJECT_OPEN ((HRESULT)0x800a0e79)
+#define ADO_E_NO_CURRENT_RECORD ((HRESULT)0x800a0bcd)
 
 static const CLSID CLSID_Recordset = {0x00000535, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 
@@ -254,6 +255,62 @@ TestAddRows(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+CheckCollectedValue(IDispatch *Recordset, VARIANT *Field, LONG Expected, HRESULT Status)
+{
+    VARIANT Value;
+    VariantInit(&Value);
+    Invoke(Recordset, L"Collect", DISPATCH_PROPERTYGET, Field, 1, &Value, Status);
+    if (SUCCEEDED(Status))
+    {
+        ok(V_VT(&Value) == VT_I4, "Collect returned type %u\n", V_VT(&Value));
+        if (V_VT(&Value) == VT_I4)
+            ok(V_I4(&Value) == Expected, "Collect returned %ld, expected %ld\n", V_I4(&Value), Expected);
+    }
+    VariantClear(&Value);
+}
+
+static void
+TestCollect(void)
+{
+    VARIANT Args[2] = {0}, Ordinal = {0};
+    IDispatch *Recordset = NewRecordset();
+
+    if (!Recordset)
+        return;
+    V_VT(&Args[1]) = VT_BSTR;
+    V_BSTR(&Args[1]) = SysAllocString(L"OrderId");
+    ok(V_BSTR(&Args[1]) != NULL, "Allocating the field name failed\n");
+    if (V_BSTR(&Args[1]))
+    {
+        CheckCollectedValue(Recordset, &Args[1], 0, ADO_E_OBJECT_CLOSED);
+        PutLong(Recordset, L"CursorLocation", 3, S_OK);
+        PutLong(Recordset, L"LockType", 3, S_OK);
+        if (OpenRecordset(Recordset))
+        {
+            CheckCollectedValue(Recordset, &Args[1], 0, ADO_E_NO_CURRENT_RECORD);
+            AddRow(Recordset, 101);
+            AddRow(Recordset, 102);
+            Invoke(Recordset, L"MoveFirst", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+            CheckCollectedValue(Recordset, &Args[1], 101, S_OK);
+            V_VT(&Ordinal) = VT_I4;
+            V_I4(&Ordinal) = 0;
+            CheckCollectedValue(Recordset, &Ordinal, 101, S_OK);
+            V_VT(&Args[0]) = VT_I4;
+            V_I4(&Args[0]) = 201;
+            Invoke(Recordset, L"Collect", DISPATCH_PROPERTYPUT, Args, ARRAY_SIZE(Args), NULL, S_OK);
+            Invoke(Recordset, L"Update", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+            Invoke(Recordset, L"MoveNext", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+            CheckCollectedValue(Recordset, &Args[1], 102, S_OK);
+            Invoke(Recordset, L"MoveFirst", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+            CheckCollectedValue(Recordset, &Args[1], 201, S_OK);
+            Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        }
+    }
+    VariantClear(&Args[1]);
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -265,5 +322,6 @@ START_TEST(RecordsetConfiguration)
     TestPageSize();
     TestPageCount();
     TestAddRows();
+    TestCollect();
     CoUninitialize();
 }

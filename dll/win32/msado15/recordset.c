@@ -1539,6 +1539,9 @@ static HRESULT map_index( struct fields *fields, VARIANT *index, ULONG *ret )
         return MAKE_ADO_HRESULT(adErrItemNotFound);
     }
 
+#ifdef __LIBERNT__
+    if (!V_BSTR(index)) return MAKE_ADO_HRESULT( adErrItemNotFound );
+#endif
     hash = get_hash( V_BSTR(index) );
     for (i = 0; i < fields->count; i++)
     {
@@ -3338,14 +3341,46 @@ static HRESULT WINAPI recordset_Supports( _Recordset *iface, CursorOptionEnum cu
 
 static HRESULT WINAPI recordset_get_Collect( _Recordset *iface, VARIANT index, VARIANT *var )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    Field *field;
+    HRESULT hr;
+
+    TRACE( "%p, %s, %p\n", recordset, debugstr_variant(&index), var );
+
+    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    hr = fields_get_Item( &recordset->fields.Fields_iface, index, &field );
+    if (hr != S_OK) return hr;
+
+    hr = Field_get_Value( field, var );
+    Field_Release( field );
+    return hr;
+#else
     FIXME( "%p, %s, %p\n", iface, debugstr_variant(&index), var );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_put_Collect( _Recordset *iface, VARIANT index, VARIANT var )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    Field *field;
+    HRESULT hr;
+
+    TRACE( "%p, %s, %s\n", recordset, debugstr_variant(&index), debugstr_variant(&var) );
+
+    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    hr = fields_get_Item( &recordset->fields.Fields_iface, index, &field );
+    if (hr != S_OK) return hr;
+
+    hr = Field_put_Value( field, var );
+    Field_Release( field );
+    return hr;
+#else
     FIXME( "%p, %s, %s\n", iface, debugstr_variant(&index), debugstr_variant(&var) );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_get_MarshalOptions( _Recordset *iface, MarshalOptionsEnum *options )
