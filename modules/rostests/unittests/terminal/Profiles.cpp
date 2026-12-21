@@ -160,14 +160,17 @@ static void TestMerge(void)
         ok(settings.Profiles[1].Name == L"Windows PowerShell", "profile 1 is %ls\n", settings.Profiles[1].Name.c_str());
         ok(settings.Profiles[1].CommandLine == L"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
            "Windows PowerShell runs %ls\n", settings.Profiles[1].CommandLine.c_str());
+        ok(settings.Profiles[1].AutoDiscovered, "Windows PowerShell was not marked as discovered\n");
         ok(settings.Profiles[2].Name == L"PowerShell", "profile 2 is %ls\n", settings.Profiles[2].Name.c_str());
         ok(settings.Profiles[2].CommandLine == quoted, "PowerShell runs %ls\n", settings.Profiles[2].CommandLine.c_str());
         ok(settings.Profiles[2].StartingDirectory == L"%USERPROFILE%", "PowerShell starts in %ls\n",
            settings.Profiles[2].StartingDirectory.c_str());
         ok(settings.Profiles[2].ColorScheme == L"LiberNT Dark", "PowerShell uses %ls\n",
            settings.Profiles[2].ColorScheme.c_str());
+        ok(settings.Profiles[2].AutoDiscovered, "PowerShell was not marked as discovered\n");
         ok(settings.Profiles[3].Name == L"Ubuntu" && settings.Profiles[3].StartingDirectory.empty(),
            "profile 3 is %ls in %ls\n", settings.Profiles[3].Name.c_str(), settings.Profiles[3].StartingDirectory.c_str());
+        ok(settings.Profiles[3].AutoDiscovered, "Ubuntu was not marked as discovered\n");
     }
     ok(settings.DefaultProfile == L"Work", "the default profile became %ls\n", settings.DefaultProfile.c_str());
     ok(settings.Profiles[0].CommandLine == L"work.exe" && settings.Profiles[0].StartingDirectory == L"D:\\Work",
@@ -232,6 +235,60 @@ static void TestMerge(void)
     ok(settings.Profiles[0].CommandLine == L"C:\\Gone\\pwsh.exe", "a profile changed with no pwsh installed\n");
 }
 
+static void TestPersistence(void)
+{
+    const std::wstring pwsh = Base + L"\\Native\\7\\pwsh.exe";
+    DetectedPrograms found, none;
+    Profile existing = Named(L"Work", L"work.exe");
+    Settings settings;
+    WCHAR tempFile[MAX_PATH];
+
+    found.PowerShell = pwsh;
+    settings.DefaultProfile = existing.Name;
+    settings.Profiles.push_back(existing);
+    if (!GetTempFileNameW(Base.c_str(), L"lnt", 0, tempFile))
+    {
+        skip("unable to create a temporary settings file\n");
+        return;
+    }
+
+    ok(SettingsStore::SaveToPath(tempFile, settings, NULL), "could not save the initial settings\n");
+    settings = SettingsStore::LoadFromPath(tempFile, found, NULL);
+    ok(settings.FindProfile(L"PowerShell") != NULL, "the installed profile is missing\n");
+    settings.CopyOnSelect = true;
+    ok(SettingsStore::SaveToPath(tempFile, settings, NULL), "could not save the edited settings\n");
+    settings = SettingsStore::LoadFromPath(tempFile, found, NULL);
+    ok(settings.FindProfile(L"PowerShell") != NULL, "the installed profile disappeared after saving\n");
+    ok(settings.CopyOnSelect, "the unrelated setting did not survive reload\n");
+    settings = SettingsStore::LoadFromPath(tempFile, none, NULL);
+    ok(settings.FindProfile(L"PowerShell") == NULL, "the discovered profile persisted after uninstalling\n");
+    ok(settings.FindProfile(L"Work") != NULL, "the saved Work profile is missing\n");
+
+    settings = SettingsStore::LoadFromPath(tempFile, found, NULL);
+    for (size_t i = 0; i < settings.Profiles.size(); i++)
+    {
+        if (!_wcsicmp(settings.Profiles[i].Name.c_str(), L"PowerShell"))
+        {
+            settings.Profiles.erase(settings.Profiles.begin() + i);
+            break;
+        }
+    }
+    ok(SettingsStore::SaveToPath(tempFile, settings, NULL), "could not save the removed profile\n");
+    settings = SettingsStore::LoadFromPath(tempFile, found, NULL);
+    ok(settings.FindProfile(L"PowerShell") == NULL, "the removed discovered profile came back\n");
+
+    Profile custom = Named(L"PowerShell", L"custom.exe -NoLogo");
+
+    custom.Hidden = true;
+    settings.Profiles.push_back(custom);
+    ok(SettingsStore::SaveToPath(tempFile, settings, NULL), "could not save the custom profile\n");
+    settings = SettingsStore::LoadFromPath(tempFile, none, NULL);
+    const Profile *saved = settings.FindProfile(L"PowerShell");
+    ok(saved && saved->Hidden && saved->CommandLine == custom.CommandLine,
+       "the custom PowerShell profile did not survive reload\n");
+    DeleteFileW(tempFile);
+}
+
 static void TestSchemes(void)
 {
     Settings settings = SettingsStore::Defaults();
@@ -268,6 +325,7 @@ START_TEST(Profiles)
     TestFindPowerShell();
     TestRoots();
     TestMerge();
+    TestPersistence();
     TestSchemes();
     RemoveTree(Base);
 }
