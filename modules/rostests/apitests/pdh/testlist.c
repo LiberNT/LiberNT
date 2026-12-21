@@ -12,6 +12,7 @@ extern void func_CounterData(void);
 extern void func_CounterSamples(void);
 extern void func_DataSource(void);
 extern void func_Defaults(void);
+extern void func_DiskData(void);
 extern void func_EnumObjectItems(void);
 extern void func_ExpandPath(void);
 extern void func_FormatFromRawValue(void);
@@ -26,6 +27,7 @@ const struct test winetest_testlist[] =
     { "CounterSamples", func_CounterSamples },
     { "DataSource", func_DataSource },
     { "Defaults", func_Defaults },
+    { "DiskData", func_DiskData },
     { "EnumObjectItems", func_EnumObjectItems },
     { "ExpandPath", func_ExpandPath },
     { "FormatFromRawValue", func_FormatFromRawValue },
