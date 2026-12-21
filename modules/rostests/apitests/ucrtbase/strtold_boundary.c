@@ -13,10 +13,6 @@
 #include <string.h>
 #include <wchar.h>
 
-/* long double follows MSVC semantics (same range as double); the conversion
-   result is compared through a double cast exactly like numeric_float does,
-   which is lossless because the conversion itself computes double precision */
-
 typedef struct _STRTOLD_CASE
 {
     const char *Name;
