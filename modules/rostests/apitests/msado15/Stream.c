@@ -742,6 +742,59 @@ TestDoubleByteText(IDispatch *Stream)
 }
 
 static void
+TestUtf16ByteOrder(IDispatch *Stream)
+{
+    static const BYTE LittleEndian[] = {0xff, 0xfe, 'A', 0, 0xe9, 0, '\r', 0, '\n', 0, 'B', 0};
+    static const BYTE BigEndian[] = {0, 'A', 0, 0xe9, 0, '\r', 0, '\n', 0, 'B'};
+    static const BYTE BigEndianCRLF[] = {0, 'A', 0, 0xe9, '\r', '\n', 0, 'B'};
+    static const BYTE BigEndianCR[] = {0, 'A', 0, 0xe9, '\r', 0, 'B'};
+    static const BYTE BigEndianLF[] = {0, 'A', 0, 0xe9, '\n', 0, 'B'};
+    static const struct
+    {
+        PCWSTR Charset;
+        LONG Separator, WriteOption;
+        PCWSTR Input, Line, Tail;
+        const BYTE *Bytes;
+        LONG Length, MarkLength, AfterLine;
+    } Cases[] =
+    {
+        {L"UTF-16LE", -1, 1, L"A\u00e9", L"\u00e9", L"B", LittleEndian, sizeof(LittleEndian), 2, 10},
+        {L"UTF-16BE", -1, 1, L"A\u00e9", L"\u00e9\u0d0aB", L"", BigEndianCRLF, sizeof(BigEndianCRLF), 0, 8},
+        {L"UTF-16BE", 13, 1, L"A\u00e9", L"\u00e9\u0d00", L"", BigEndianCR, sizeof(BigEndianCR), 0, 7},
+        {L"UTF-16BE", 10, 1, L"A\u00e9", L"\u00e9\u0a00", L"", BigEndianLF, sizeof(BigEndianLF), 0, 7},
+        {L"UTF-16BE", -1, 0, L"A\u00e9\r\n", L"\u00e9", L"B", BigEndian, sizeof(BigEndian), 0, 8},
+    };
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); ++i)
+    {
+        winetest_push_context("charset %s, separator %ld, write option %ld", wine_dbgstr_w(Cases[i].Charset),
+                              Cases[i].Separator, Cases[i].WriteOption);
+        SetLong(Stream, L"Type", 2);
+        SetCharset(Stream, Cases[i].Charset, S_OK);
+        SetLong(Stream, L"LineSeparator", Cases[i].Separator);
+        Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        WriteText(Stream, L"", 0, S_OK);
+        CheckLong(Stream, L"Position", Cases[i].MarkLength);
+        WriteText(Stream, Cases[i].Input, Cases[i].WriteOption, S_OK);
+        WriteText(Stream, L"B", 0, S_OK);
+        CheckLong(Stream, L"Size", Cases[i].Length);
+
+        SetLong(Stream, L"Position", 0);
+        CheckText(Stream, 1, L"A", S_OK);
+        CheckLong(Stream, L"Position", Cases[i].MarkLength + 2);
+        CheckText(Stream, -2, Cases[i].Line, S_OK);
+        CheckLong(Stream, L"Position", Cases[i].AfterLine);
+        CheckText(Stream, -1, Cases[i].Tail, S_OK);
+        SetLong(Stream, L"Position", 0);
+        SetLong(Stream, L"Type", 1);
+        CheckStreamBytes(Stream, Cases[i].Bytes, Cases[i].Length);
+        Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        winetest_pop_context();
+    }
+}
+
+static void
 TestSaveText(IDispatch *Stream)
 {
     static const BYTE Unicode[] = {0xff, 0xfe, 'A', 0, 0xe9, 0, '\r', 0, '\n', 0};
@@ -1050,6 +1103,7 @@ START_TEST(Stream)
         TestSkipLine(Stream);
         TestNarrowText(Stream);
         TestDoubleByteText(Stream);
+        TestUtf16ByteOrder(Stream);
         TestSaveText(Stream);
         TestLoadText(Stream);
         TestCopyText(Stream);
