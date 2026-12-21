@@ -9,14 +9,13 @@
 #include <stdio.h>
 #include <wchar.h>
 #include "eventrender.h"
+#include "textwriter.h"
 #include <sddl.h>
 
 #define NDEBUG
 #include <libernt/debug.h>
 
 #define EVENT_NAMESPACE     L"http://schemas.microsoft.com/win/2004/08/events/event"
-#define FIRST_TEXT_LENGTH   1024
-#define MAX_TEXT_LENGTH     0x1000000
 
 struct _RENDER_CONTEXT
 {
@@ -24,86 +23,6 @@ struct _RENDER_CONTEXT
     DWORD Count;
     PEVENT_FILTER Paths[ANYSIZE_ARRAY];
 };
-
-typedef struct _TEXT_WRITER
-{
-    PWSTR Text;
-    SIZE_T Length;
-    SIZE_T Capacity;
-    DWORD Error;
-} TEXT_WRITER, *PTEXT_WRITER;
-
-static VOID
-Append(PTEXT_WRITER Writer, PCWSTR Text, SIZE_T Length)
-{
-    SIZE_T Capacity = Writer->Capacity;
-    PWSTR New;
-
-    if (Writer->Error != ERROR_SUCCESS)
-        return;
-    if (Length >= MAX_TEXT_LENGTH || Writer->Length + Length >= MAX_TEXT_LENGTH)
-    {
-        Writer->Error = ERROR_ARITHMETIC_OVERFLOW;
-        return;
-    }
-    while (Writer->Length + Length + 1 > Capacity)
-        Capacity = Capacity != 0 ? Capacity * 2 : FIRST_TEXT_LENGTH;
-    if (Capacity != Writer->Capacity)
-    {
-        New = HeapAlloc(GetProcessHeap(), 0, Capacity * sizeof(WCHAR));
-        if (New == NULL)
-        {
-            Writer->Error = ERROR_OUTOFMEMORY;
-            return;
-        }
-        if (Writer->Text != NULL)
-        {
-            CopyMemory(New, Writer->Text, Writer->Length * sizeof(WCHAR));
-            HeapFree(GetProcessHeap(), 0, Writer->Text);
-        }
-        Writer->Text = New;
-        Writer->Capacity = Capacity;
-    }
-    CopyMemory(Writer->Text + Writer->Length, Text, Length * sizeof(WCHAR));
-    Writer->Length += Length;
-    Writer->Text[Writer->Length] = UNICODE_NULL;
-    ASSERT(Writer->Length < Writer->Capacity);
-}
-
-static VOID
-AppendText(PTEXT_WRITER Writer, PCWSTR Text)
-{
-    Append(Writer, Text, wcslen(Text));
-}
-
-static VOID
-AppendEscaped(PTEXT_WRITER Writer, PCWSTR Text, BOOL Attribute)
-{
-    PCWSTR Start = Text, Escape;
-
-    for (; ; Text++)
-    {
-        if (*Text == L'&')
-            Escape = L"&amp;";
-        else if (*Text == L'<')
-            Escape = L"&lt;";
-        else if (*Text == L'>')
-            Escape = L"&gt;";
-        else if (*Text == L'\'' && Attribute)
-            Escape = L"&apos;";
-        else if (*Text != UNICODE_NULL && *Text < L' ' && *Text != L'\t' && *Text != L'\r' && *Text != L'\n')
-            Escape = L"_";
-        else if (*Text == UNICODE_NULL)
-            Escape = NULL;
-        else
-            continue;
-        Append(Writer, Start, Text - Start);
-        if (Escape == NULL)
-            return;
-        AppendText(Writer, Escape);
-        Start = Text + 1;
-    }
-}
 
 static VOID
 AppendTime(PTEXT_WRITER Writer, ULONGLONG Time)
@@ -132,7 +51,7 @@ AppendBinary(PTEXT_WRITER Writer, const BYTE *Data, DWORD Length)
     {
         Text[0] = Digits[*Data >> 4];
         Text[1] = Digits[*Data & 15];
-        Append(Writer, Text, ARRAYSIZE(Text));
+        AppendCharacters(Writer, Text, ARRAYSIZE(Text));
     }
 }
 

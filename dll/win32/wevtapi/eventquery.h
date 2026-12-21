@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "bookmark.h"
 #include "eventdoc.h"
 
 struct channel_path
@@ -34,7 +35,16 @@ OpenEventQuery(
 DWORD
 ReadQueryEvent(
     _Inout_ PEVENT_QUERY Query,
-    _Outptr_ EVENTLOGRECORD **Event);
+    _Outptr_ EVENTLOGRECORD **Event,
+    _Outptr_opt_ PBOOKMARK *Bookmark);
+
+DWORD
+SeekEventQuery(
+    _Inout_ PEVENT_QUERY Query,
+    _In_ INT64 Offset,
+    _In_opt_ const BOOKMARK *Bookmark,
+    _In_ DWORD Origin,
+    _In_ BOOL Strict);
 
 DWORD
 GetEventQueryProperty(

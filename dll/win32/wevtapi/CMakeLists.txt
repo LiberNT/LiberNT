@@ -7,6 +7,8 @@ spec2def(wevtapi.dll wevtapi.spec ADD_IMPORTLIB)
 list(APPEND SOURCE
     main.c
     archive.c
+    bookmark.c
+    bookmarkapi.c
     eventdoc.c
     eventfilter.c
     eventname.c
@@ -17,6 +19,7 @@ list(APPEND SOURCE
     publisher.c
     queryrules.c
     tagreader.c
+    textwriter.c
     ${CMAKE_CURRENT_BINARY_DIR}/eventlevels.rc
     ${CMAKE_CURRENT_BINARY_DIR}/wevtapi_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/wevtapi.def)

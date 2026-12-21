@@ -29,7 +29,8 @@ enum channel_kind
     CHANNEL_RENDER_CONTEXT,
     CHANNEL_PUBLISHER,
     CHANNEL_PUBLISHER_ENUM,
-    CHANNEL_OBJECT_ARRAY
+    CHANNEL_OBJECT_ARRAY,
+    CHANNEL_BOOKMARK
 };
 
 struct channel_handle
@@ -43,6 +44,7 @@ struct channel_handle
     HANDLE log;
     PEVENT_QUERY query;
     EVENTLOGRECORD *record;
+    PBOOKMARK bookmark;
     LANGID language;
     WCHAR *files;
     WCHAR *category_files;
@@ -55,6 +57,7 @@ struct channel_handle
 struct channel_handle *alloc_channel( enum channel_kind kind );
 struct channel_handle *acquire_channel( EVT_HANDLE handle, enum channel_kind kind );
 void release_channel( struct channel_handle *channel );
+PBOOKMARK AcquireHandleBookmark( struct channel_handle *channel );
 EVT_HANDLE register_channel( struct channel_handle *channel );
 DWORD validate_channel_path( const WCHAR *path );
 DWORD collect_channels( struct channel_path **paths );

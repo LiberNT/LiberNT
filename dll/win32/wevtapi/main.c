@@ -193,6 +193,8 @@ void release_channel( struct channel_handle *channel )
     if (channel->category_files) HeapFree( GetProcessHeap(), 0, channel->category_files );
     if (channel->files) HeapFree( GetProcessHeap(), 0, channel->files );
     if (channel->record) HeapFree( GetProcessHeap(), 0, channel->record );
+    ReleaseBookmark( channel->bookmark );
+    FreeChannelSettings( channel->settings );
     if (channel->config) HeapFree( GetProcessHeap(), 0, channel->config );
     if (channel->log_name) HeapFree( GetProcessHeap(), 0, channel->log_name );
     if (channel->source) HeapFree( GetProcessHeap(), 0, channel->source );
@@ -724,7 +726,7 @@ static DWORD next_event( struct channel_handle *channel, EVT_HANDLE *result )
 
     event = alloc_channel( CHANNEL_EVENT );
     if (!event) return ERROR_OUTOFMEMORY;
-    error = ReadQueryEvent( channel->query, &event->record );
+    error = ReadQueryEvent( channel->query, &event->record, &event->bookmark );
     if (error)
     {
         release_channel( event );
@@ -769,6 +771,7 @@ BOOL WINAPI EvtNext(EVT_HANDLE result_set, DWORD size, EVT_HANDLE *array, DWORD 
 }
 
 #endif
+#if !defined(__LIBERNT__) && !defined(__REACTOS__)
 BOOL WINAPI EvtExportLog(EVT_HANDLE session, const WCHAR *path, const WCHAR *query, const WCHAR *file, DWORD flags)
 {
     FIXME("(%p %s %s %s %#lx) stub!\n", session, debugstr_w(path), debugstr_w(query), debugstr_w(file), flags);
@@ -783,6 +786,7 @@ EVT_HANDLE WINAPI EvtCreateBookmark(const WCHAR *bookmark_xml)
     return NULL;
 }
 
+#endif
 #if defined(__LIBERNT__) || defined(__REACTOS__)
 EVT_HANDLE WINAPI EvtCreateRenderContext(DWORD pathcount, const WCHAR **paths, DWORD flags)
 {
@@ -889,19 +893,39 @@ static DWORD render_system( const EVENTLOGRECORD *record, DWORD size, BYTE *buff
     return size < offset ? ERROR_INSUFFICIENT_BUFFER : ERROR_SUCCESS;
 }
 
-static DWORD render_xml( const EVENT_DOCUMENT *document, DWORD size, void *buffer, DWORD *used, DWORD *count )
+static DWORD store_text( WCHAR *text, DWORD size, void *buffer, DWORD *used, DWORD *count )
 {
-    WCHAR *text;
-    DWORD error;
+    DWORD error = ERROR_SUCCESS;
 
-    error = RenderEventXml( document, NULL, &text );
-    if (error) return error;
     *used = (wcslen( text ) + 1) * sizeof(WCHAR);
     if (count) *count = 1;
     if (size < *used) error = ERROR_INSUFFICIENT_BUFFER;
     else memcpy( buffer, text, *used );
     HeapFree( GetProcessHeap(), 0, text );
     return error;
+}
+
+static DWORD render_xml( const EVENT_DOCUMENT *document, DWORD size, void *buffer, DWORD *used, DWORD *count )
+{
+    WCHAR *text;
+    DWORD error = RenderEventXml( document, NULL, &text );
+
+    return error ? error : store_text( text, size, buffer, used, count );
+}
+
+static DWORD RenderBookmarkHandle( EVT_HANDLE handle, DWORD size, void *buffer, DWORD *used, DWORD *count )
+{
+    struct channel_handle *channel = acquire_channel( handle, CHANNEL_BOOKMARK );
+    PBOOKMARK bookmark;
+    WCHAR *text;
+    DWORD error;
+
+    if (!channel) return ERROR_INVALID_HANDLE;
+    bookmark = AcquireHandleBookmark( channel );
+    release_channel( channel );
+    error = RenderBookmark( bookmark, &text );
+    ReleaseBookmark( bookmark );
+    return error ? error : store_text( text, size, buffer, used, count );
 }
 
 static DWORD render_event( const struct channel_handle *renderer, const EVENTLOGRECORD *record, DWORD size, void *buffer,
@@ -932,8 +956,9 @@ BOOL WINAPI EvtRender(EVT_HANDLE context, EVT_HANDLE fragment, DWORD flags, DWOR
     }
     if (flags == EvtRenderBookmark)
     {
-        SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-        return FALSE;
+        error = RenderBookmarkHandle( fragment, size, buffer, used, count );
+        SetLastError( error );
+        return !error;
     }
     if (flags == EvtRenderEventValues)
     {

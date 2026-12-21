@@ -8,6 +8,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_Bookmark(void);
 extern void func_ChannelEnum(void);
 extern void func_ChannelConfig(void);
 extern void func_LogFile(void);
@@ -20,6 +21,7 @@ extern void func_PublisherMessage(void);
 
 const struct test winetest_testlist[] =
 {
+    { "Bookmark", func_Bookmark },
     { "ChannelEnum", func_ChannelEnum },
     { "ChannelConfig", func_ChannelConfig },
     { "LogFile", func_LogFile },
