@@ -612,6 +612,7 @@ static const struct stream_encoding stream_encodings[] =
     { L"US-ASCII",       20127,   1,             NULL,               0, FALSE },
     { L"IBM437",         437,     1,             NULL,               0, FALSE },
     { L"Windows-874",    874,     1,             NULL,               0, FALSE },
+    { L"TIS-620",        874,     1,             NULL,               0, FALSE },
     { L"Shift_JIS",      932,     1,             NULL,               0, TRUE },
     { L"GB2312",         936,     1,             NULL,               0, TRUE },
     { L"Big5",           950,     1,             NULL,               0, TRUE },

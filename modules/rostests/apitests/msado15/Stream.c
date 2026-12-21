@@ -652,6 +652,9 @@ TestNarrowText(IDispatch *Stream)
         {L"US-ASCII", 0x00e9, L'e', {'A', 'e', '\r', '\n', 'B'}, 5, 0},
         {L"IBM437", 0x00e9, 0x00e9, {'A', 0x82, '\r', '\n', 'B'}, 5, 0},
         {L"Windows-874", 0x0e01, 0x0e01, {'A', 0xa1, '\r', '\n', 'B'}, 5, 0},
+        {L"Windows-874", 0x20ac, 0x20ac, {'A', 0x80, '\r', '\n', 'B'}, 5, 0},
+        {L"TIS-620", 0x0e01, 0x0e01, {'A', 0xa1, '\r', '\n', 'B'}, 5, 0},
+        {L"TIS-620", 0x20ac, 0x20ac, {'A', 0x80, '\r', '\n', 'B'}, 5, 0},
     };
     UINT Index;
 
