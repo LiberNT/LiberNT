@@ -6,6 +6,7 @@ list(APPEND SOURCE
     LastResult.c
     Method.c
     Reference.c
+    Subscription.c
     testlist.c)
 
 add_executable(mi_apitest ${SOURCE})
