@@ -8,7 +8,6 @@
 #include "terminal.h"
 
 #include <algorithm>
-#include <utility>
 
 #define SETTINGS_CLASS L"LiberNT.TerminalSettings"
 #define PAGE_CLASS L"LiberNT.TerminalSettingsPage"
@@ -491,11 +490,11 @@ SettingsWindow::StoreProfile()
     if (!profile || m_Loading)
         return;
 
-    const auto update = [profile](auto &field, auto value)
+    const auto update = [profile](auto &field, const auto &value)
     {
         if (field != value)
         {
-            field = std::move(value);
+            field = value;
             profile->AutoDiscovered = false;
         }
     };

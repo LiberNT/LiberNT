@@ -211,11 +211,11 @@ std::wstring FindInstalledPowerShell()
         executable = std::wstring(directory) + L"\\PowerShell\\7\\pwsh.exe";
     CoTaskMemFree(directory);
     if (executable.empty())
-        return {};
+        return std::wstring();
 
     DWORD attributes = GetFileAttributesW(executable.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY))
-        return {};
+        return std::wstring();
     return executable;
 }
 
