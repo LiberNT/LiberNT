@@ -380,7 +380,6 @@ START_TEST(lowio_create)
     if (!Length || Length >= ARRAY_SIZE(Original))
         return;
     Length = GetTempPathA(ARRAY_SIZE(Temp), Temp);
-    /* Reserve space for the directory name. */
     ok(Length && Length + 30 < sizeof(Temp), "Invalid temp path length %lu\n", Length);
     if (!Length || Length + 30 >= sizeof(Temp))
         return;
