@@ -25,51 +25,43 @@
 #include <winbase.h>
 #include <wingdi.h>
 
-/* Per-mille geometry of the fixture, in thousandths of the page width/height.
- * These constants are part of the output contract: the host-side verifier
- * uses the same values. */
-#define PRTF_BORDER_INSET_PM    50   /* border inset from each edge, per-mille of the smaller dimension */
-#define PRTF_CORNER_MARK_PM     20   /* corner mark square size, per-mille of the smaller dimension */
-#define PRTF_NONCE_X_PM        100   /* nonce text left edge, per-mille of width */
-#define PRTF_NONCE_Y_PM        100   /* nonce text top edge, per-mille of height */
-#define PRTF_NONCE_HEIGHT_PM    30   /* nonce font height, per-mille of height */
-#define PRTF_ARROW_CX_PM       500   /* orientation arrow center x, per-mille of width */
-#define PRTF_ARROW_CY_PM       350   /* orientation arrow center y, per-mille of height */
-#define PRTF_ARROW_W_PM        200   /* arrow bounding box width, per-mille of width */
-#define PRTF_ARROW_H_PM        150   /* arrow bounding box height, per-mille of height */
-#define PRTF_PATCH_Y_PM        700   /* RGB patch row top edge, per-mille of height */
-#define PRTF_PATCH_W_PM         80   /* RGB patch square width, per-mille of width */
-#define PRTF_PATCH_H_PM         60   /* RGB patch square height, per-mille of height */
-#define PRTF_PATCH_R_X_PM      200   /* red patch left edge, per-mille of width */
-#define PRTF_PATCH_G_X_PM      400   /* green patch left edge, per-mille of width */
-#define PRTF_PATCH_B_X_PM      600   /* blue patch left edge, per-mille of width */
-#define PRTF_DIAG_INSET_PM      50   /* diagonal endpoints inset, page 2 */
-#define PRTF_BITMAP_X_PM       350   /* bitmap left edge, page 2 */
-#define PRTF_BITMAP_Y_PM       350   /* bitmap top edge, page 2 */
-#define PRTF_BITMAP_W_PM       300   /* bitmap width, page 2 */
-#define PRTF_BITMAP_H_PM       300   /* bitmap height, page 2 */
-#define PRTF_UNI_X_PM          100   /* non-ASCII text left edge, page 2 */
-#define PRTF_UNI_Y_PM          750   /* non-ASCII text top edge, page 2 */
-#define PRTF_UNI_HEIGHT_PM      25   /* non-ASCII font height, page 2 */
+#define PRTF_BORDER_INSET_PM    50
+#define PRTF_CORNER_MARK_PM     20
+#define PRTF_NONCE_X_PM        100
+#define PRTF_NONCE_Y_PM        100
+#define PRTF_NONCE_HEIGHT_PM    30
+#define PRTF_ARROW_CX_PM       500
+#define PRTF_ARROW_CY_PM       350
+#define PRTF_ARROW_W_PM        200
+#define PRTF_ARROW_H_PM        150
+#define PRTF_PATCH_Y_PM        700
+#define PRTF_PATCH_W_PM         80
+#define PRTF_PATCH_H_PM         60
+#define PRTF_PATCH_R_X_PM      200
+#define PRTF_PATCH_G_X_PM      400
+#define PRTF_PATCH_B_X_PM      600
+#define PRTF_DIAG_INSET_PM      50
+#define PRTF_BITMAP_X_PM       350
+#define PRTF_BITMAP_Y_PM       350
+#define PRTF_BITMAP_W_PM       300
+#define PRTF_BITMAP_H_PM       300
+#define PRTF_UNI_X_PM          100
+#define PRTF_UNI_Y_PM          750
+#define PRTF_UNI_HEIGHT_PM      25
 
-#define PRTF_BITMAP_CELLS        8   /* checkerboard cells per axis in the generated bitmap */
+#define PRTF_BITMAP_CELLS        8
 #define PRTF_FONT_FACE         L"Courier New"
 
 typedef struct _PRTF_PAGE_INFO
 {
-    int cxWidth;        /* device pixels per page width as drawn */
-    int cyHeight;       /* device pixels per page height as drawn */
+    int cxWidth;
+    int cyHeight;
     int xDpi;
     int yDpi;
 } PRTF_PAGE_INFO;
 
-/* Render fixture page 1 or 2 into the printer DC between StartPage and EndPage.
- * nonce is the per-page unique string drawn into the page. */
 BOOL PrtFixture_RenderPage1(HDC hdc, PCWSTR pwszNonce);
 BOOL PrtFixture_RenderPage2(HDC hdc, PCWSTR pwszNonce);
 void PrtFixture_QueryPageInfo(HDC hdc, PRTF_PAGE_INFO* pInfo);
 
-/* Fill a DEVMODEW for a fixture print job: paper size (DMPAPER_A4/DMPAPER_LETTER
- * or 0 to leave the default) and orientation (DMORIENT_PORTRAIT/DMORIENT_LANDSCAPE
- * or 0 to leave the default). The caller passes a zeroed DEVMODEW of full size. */
 void PrtFixture_SetupDevmode(PDEVMODEW pdm, WORD wPaperSize, SHORT sOrientation);

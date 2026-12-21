@@ -55,13 +55,19 @@ PrtContract_WatchJob(HANDLE hPrinter, DWORD dwJobId, DWORD dwTimeoutMs,
 
         if (!bThere)
         {
+            DWORD Error = GetLastError();
+            if (Error != ERROR_INVALID_PARAMETER && Error != ERROR_FILE_NOT_FOUND)
+            {
+                *plElapsedMs = -1;
+                return FALSE;
+            }
             *plElapsedMs = (long)(GetTickCount() - dwStart);
             return TRUE;
         }
 
         if ((long)(GetTickCount() - dwStart) > (long)dwTimeoutMs)
         {
-            *plElapsedMs = (long)(GetTickCount() - dwStart);
+            *plElapsedMs = -1;
             return FALSE;
         }
 
@@ -118,10 +124,6 @@ PrtContract_ReadFile(PCWSTR pwszPath, DWORD* pcb)
     return pb;
 }
 
-/* The structural verifier is deliberately simple and independent: it does not
- * use any PDF library. It tokenizes raw bytes for object markers, so it is a
- * smoke check at guest level; host-side rasterization performs the geometric
- * verification. */
 static const BYTE*
 PrtContract_MemMem(const BYTE* pbHay, DWORD cbHay, const char* pszNeedle, DWORD cbNeedle)
 {
@@ -176,8 +178,6 @@ PrtContract_PdfVerifyStructure(const BYTE* pbPdf, DWORD cbPdf,
     if (!pbPdf || cbPdf < 16 || memcmp(pbPdf, "%PDF-", 5))
         return FALSE;
 
-    /* Count "/Type /Page" occurrences not followed by an 's' — object-type
-     * markers, not page references. Tolerant of whitespace variants. */
     {
         DWORD i;
         DWORD cMarker = 0;
@@ -192,7 +192,7 @@ PrtContract_PdfVerifyStructure(const BYTE* pbPdf, DWORD cbPdf,
                     j++;
                 if (j + 5 <= cbPdf && !memcmp(pbPdf + j, "/Page", 5))
                 {
-                    /* "/Pages" is the page tree, not a page */
+
                     if (j + 6 <= cbPdf && pbPdf[j + 5] != 's')
                         cMarker++;
                 }
@@ -206,13 +206,6 @@ PrtContract_PdfVerifyStructure(const BYTE* pbPdf, DWORD cbPdf,
 
     *pnPages = (int)cTypePage;
 
-    /* Lexical validation with stream skipping: outside stream data, the
-     * keywords obj/endobj/endstream/stream must be followed by whitespace, a
-     * delimiter or EOF — never immediately by a letter or digit. A writer
-     * that drops the terminator of its output lines fuses keywords with the
-     * following object numbers ("endobj1 0 obj"), which no PDF reader can
-     * parse; binary stream content is excluded so random image bytes cannot
-     * produce false positives. */
     {
         static const char* const apszKeywords[] = { " obj", "endobj", "endstream" };
         DWORD i;
@@ -221,8 +214,7 @@ PrtContract_PdfVerifyStructure(const BYTE* pbPdf, DWORD cbPdf,
 
         for (i = 0; i + 8 < cbPdf; i++)
         {
-            /* Track stream boundaries first: everything between the newline
-             * after a stream keyword and the endstream keyword is binary data. */
+
             if (!bInStream && i + 7 <= cbPdf && !memcmp(pbPdf + i, "stream\n", 7) &&
                 !(i >= 3 && !memcmp(pbPdf + i - 3, "end", 3)))
             {
@@ -251,8 +243,6 @@ PrtContract_PdfVerifyStructure(const BYTE* pbPdf, DWORD cbPdf,
             }
         }
 
-        /* The document must end at the EOF marker with nothing but whitespace
-         * behind it. */
         {
             const BYTE* pbTail = pbPdf + cbPdf - (cbPdf < 1024 ? cbPdf : 1024);
             DWORD cbTail = cbPdf < 1024 ? cbPdf : 1024;
@@ -278,7 +268,6 @@ PrtContract_PdfVerifyStructure(const BYTE* pbPdf, DWORD cbPdf,
         }
     }
 
-    /* First MediaBox */
     pbMediaBox = PrtContract_MemMem(pbPdf, cbPdf, "/MediaBox", 9);
     if (pbMediaBox)
     {
@@ -331,7 +320,6 @@ PrtContract_PdfVerifyStructure(const BYTE* pbPdf, DWORD cbPdf,
         *plMediaBoxHeightMilliPt = (long)((adBox[3] - adBox[1]) * 1000.0 + 0.5);
     }
 
-    /* A structurally parseable PDF has at least one page object and a trailer */
     if (!cTypePage || !PrtContract_MemMem(pbPdf, cbPdf, "trailer", 7))
         return FALSE;
     (void)cTypePages;

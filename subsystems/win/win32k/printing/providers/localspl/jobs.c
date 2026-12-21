@@ -39,7 +39,6 @@ static DWORD dwJobInfo2Offsets[] = {
     MAXDWORD
 };
 
-
 /**
  * @name _EqualStrings
  *
@@ -447,7 +446,6 @@ Cleanup:
     SetLastError(dwErrorCode);
     return (dwErrorCode == ERROR_SUCCESS);
 }
-
 
 static void
 _LocalGetJobLevel1(PLOCAL_JOB pJob, PJOB_INFO_1W* ppJobInfo, PBYTE* ppJobInfoEnd, PDWORD pcbNeeded)
@@ -1040,13 +1038,6 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
             HANDLE hPrintProcessor;
             LONG lPreviousStatus;
 
-            /* Mark the job as deleting first: the printing thread checks this
-             * flag right after publishing its print processor handle, so a
-             * cancellation cannot pass both checkpoints unnoticed. If the job
-             * is already being printed, signal its print processor; the copy
-             * loop then unwinds and the job is freed through the normal port
-             * completion path. A job that has not started printing yet is
-             * reclaimed by its printing thread at startup. */
             lPreviousStatus = InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_DELETING);
             if (!(lPreviousStatus & JOB_STATUS_DELETING))
                 NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, NOTIFY_JOB_STATUS);
@@ -1555,11 +1546,6 @@ FreeJob(PLOCAL_JOB pJob)
     pJob->dwStatus |= JOB_STATUS_DELETED;
     NotifyChange(PRINTER_CHANGE_DELETE_JOB | PRINTER_CHANGE_SET_PRINTER, pJob->pPrinter, NOTIFY_JOB_COUNT, pJob, NOTIFY_JOB_STATUS);
 
-    /* Delete the spool artifacts of the job. Once the job object is gone they
-     * are orphaned for good: jobs that are merely waiting for an operator,
-     * such as jobs in the error state, are never freed. This also covers the
-     * cancellation paths, where the printing thread no longer reaches its own
-     * spool file deletion. */
     pwszSHDFile = DllAllocSplMem(GetJobFilePath(L"SHD", 0, NULL));
     if (pwszSHDFile && GetJobFilePath(L"SHD", pJob->dwJobID, pwszSHDFile))
     {

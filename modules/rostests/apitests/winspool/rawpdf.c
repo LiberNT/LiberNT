@@ -85,8 +85,6 @@ RawPdf_Build(PBYTE* ppBuf)
     if (!w.pbBuf)
         return 0;
 
-    /* Object layout: 1 catalog, 2 pages, 3 page1, 4 content1, 5 page2,
-     * 6 content2, 7 font */
     bOk &= RawPdf_WriteStr(&w, "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
 
     bOk &= RawPdf_BeginObject(&w, 1);

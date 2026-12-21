@@ -14,27 +14,14 @@
 #include <wingdi.h>
 #include <winspool.h>
 
-/* Watch a print job until it leaves the queue or the timeout expires.
- * Returns TRUE when the job vanished (the spooler deletes finished jobs in the
- * default configuration). *pdwLastStatus receives the last JOB_STATUS bits seen,
- * *plElapsedMs the watch duration. When pszChain is non-NULL it receives the
- * dot-separated hex sequence of distinct statuses observed. */
 BOOL PrtContract_WatchJob(HANDLE hPrinter, DWORD dwJobId, DWORD dwTimeoutMs,
                           DWORD* pdwLastStatus, long* plElapsedMs,
                           char* pszChain, size_t cbChain);
 
-/* File size or -1 when the file does not exist / cannot be queried. */
 long long PrtContract_FileSize(PCWSTR pwszPath);
 
-/* Read an entire file into a heap buffer (HeapFree by the caller). */
 PBYTE PrtContract_ReadFile(PCWSTR pwszPath, DWORD* pcb);
 
-/* Minimal independent PDF structural verification, independent of any producer
- * library: scans the document bytes for object markers.
- * Fills *pnPages with the page count deduced from page object type markers
- * (excluding the page-tree node), and the two output box parameters with
- * the first MediaBox dimensions found (in PDF points, scaled x1000).
- * Returns FALSE when the bytes do not look like a parseable PDF at all. */
 BOOL PrtContract_PdfVerifyStructure(const BYTE* pbPdf, DWORD cbPdf,
                                     int* pnPages,
                                     long* plMediaBoxWidthMilliPt,
