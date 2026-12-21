@@ -66,6 +66,44 @@ W32kDragQueryTarget(
     return Result;
 }
 
+typedef struct _W32K_DRAG_STATE
+{
+    PW32K_INPUT_QUEUE Input;
+    PW32K_WINDOW Window;
+    PW32K_USER_OBJECT Previous;
+} W32K_DRAG_STATE, *PW32K_DRAG_STATE;
+
+/* A queue the thread left while a message was sent belongs to the threads still on it */
+static
+VOID
+NTAPI
+W32kEndDrag(
+    _In_ PVOID Object)
+{
+    PW32K_DRAG_STATE State = Object;
+    PW32K_INPUT_QUEUE Input = State->Input;
+    PW32K_USER_OBJECT Previous = State->Previous;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Input != NULL);
+
+    if (Input->Threads > 0)
+    {
+        if ((PW32K_WINDOW)Input->Capture == State->Window)
+        {
+            /* A dying thread gives up the capture without calling user mode */
+            if (PsIsThreadTerminating(PsGetCurrentThread()))
+                W32kSetQueueWindow(&Input->Capture, NULL);
+            else
+                W32kSetCaptureLocked(Input, NULL);
+        }
+        Input->CursorLevel--;
+        W32kSetCursorObjectLocked(Input, Previous != NULL && !(Previous->Flags & W32K_USER_OBJECT_DESTROYED) ? Previous : NULL);
+    }
+    if (Previous != NULL)
+        W32kDereferenceUserObject(Previous);
+}
+
 static
 VOID
 W32kDragSetTarget(
@@ -92,6 +130,8 @@ NtUserDragObject(
     _In_opt_ HCURSOR Cursor)
 {
     W32K_POOL_LOCK InputLock;
+    W32K_POOL_LOCK DragLock;
+    W32K_DRAG_STATE DragState;
     W32K_THREAD_LOCK ScopeLock;
     W32K_THREAD_LOCK WindowLock;
     W32K_THREAD_LOCK TargetLock;
@@ -146,6 +186,10 @@ NtUserDragObject(
         W32kSetCursorObjectLocked(Input, Current);
     W32kSetCaptureLocked(Input, Window);
     Input->CursorLevel++;
+    DragState.Input = Input;
+    DragState.Window = Window;
+    DragState.Previous = Previous;
+    W32kPushReleaseLock(&DragState, W32kEndDrag, &DragLock);
 
     while (W32kWindowAlive(Window) && W32kWindowAlive(Scope))
     {
@@ -188,16 +232,7 @@ NtUserDragObject(
         }
     }
 
-    /* A queue the thread left while a message was sent belongs to the threads still on it */
-    if (Input->Threads > 0)
-    {
-        if ((PW32K_WINDOW)Input->Capture == Window)
-            W32kSetCaptureLocked(Input, NULL);
-        Input->CursorLevel--;
-        W32kSetCursorObjectLocked(Input, Previous != NULL && !(Previous->Flags & W32K_USER_OBJECT_DESTROYED) ? Previous : NULL);
-    }
-    if (Previous != NULL)
-        W32kDereferenceUserObject(Previous);
+    W32kPopAndFreePoolLock(&DragLock);
 
     /* The object is dropped only on a target that accepted it when the button went up */
     if (Released && Droppable)
