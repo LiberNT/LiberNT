@@ -174,19 +174,21 @@ static void free_menu_name( struct client_menu_name *name )
 static ULONG_PTR set_menu_nameW( HWND hwnd, INT offset, ULONG_PTR newval )
 {
     struct client_menu_name menu_name;
+    ULONG_PTR ret;
     if (!alloc_menu_nameW( &menu_name, (const WCHAR *)newval )) return 0;
-    NtUserSetClassLongPtr( hwnd, offset, (ULONG_PTR)&menu_name, FALSE );
+    ret = NtUserSetClassLongPtr( hwnd, offset, (ULONG_PTR)&menu_name, FALSE );
     free_menu_name( &menu_name );
-    return 0;
+    return ret;
 }
 
 static ULONG_PTR set_menu_nameA( HWND hwnd, INT offset, ULONG_PTR newval )
 {
     struct client_menu_name menu_name;
+    ULONG_PTR ret;
     if (!alloc_menu_nameA( &menu_name, (const char *)newval )) return 0;
-    NtUserSetClassLongPtr( hwnd, offset, (ULONG_PTR)&menu_name, TRUE );
+    ret = NtUserSetClassLongPtr( hwnd, offset, (ULONG_PTR)&menu_name, TRUE );
     free_menu_name( &menu_name );
-    return 0;
+    return ret;
 }
 
 void get_class_version( UNICODE_STRING *name, UNICODE_STRING *version, BOOL load )
