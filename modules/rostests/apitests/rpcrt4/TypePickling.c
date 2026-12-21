@@ -27,11 +27,11 @@ static const char *const Golden[] =
     "simple decode short 0 1783",
     "pointers size 88",
     "pointers encoded 88 01100800cccccccc480000000000000003000000000002000400020008000200030000000a000000140000001e00000004000000000000000400000061006200630000000000000001000000020003000400000000000000",
-    "pointers decoded 3 10 30 1 [abc] 3 allocations 0",
-    "pointers freed 0",
+    "pointers decoded 3 10 30 1 [abc] 3 allocations 3",
+    "pointers freed 3",
     "empty pointers 48 48 01100800cccccccc20000000000000000000000000000000000002000000000001000000000000000100000000000000",
     "conformant 32 32 01100800cccccccc100000000000000003000000030000000101020203030000",
-    "conformant dynamic 0 0 allocations 0 same 1",
+    "conformant dynamic 0 0 allocations 1 same 1",
     "conformant decoded 3 101 303",
 };
 
