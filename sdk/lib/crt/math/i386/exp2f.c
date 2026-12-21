@@ -3,6 +3,12 @@
  * LICENSE:     MIT (https://spdx.org/licenses/MIT)
  * PURPOSE:     i386 implementation of exp2f, measured against Windows 11 WoW64
  * COPYRIGHT:   Copyright 2026 LiberNT Contributors
+ *
+ * Derived from the in-tree common implementation sdk/lib/crt/math/exp2f.c,
+ * which is original MIT-licensed LiberNT CRT code; no third-party source is
+ * incorporated. This copy adds the x87-divergent behavior measured black-box
+ * on Windows 11 WoW64 and lives in the i386 architecture layer so the common
+ * file stays byte-identical to the shared implementation.
  */
 
 #include <math.h>
