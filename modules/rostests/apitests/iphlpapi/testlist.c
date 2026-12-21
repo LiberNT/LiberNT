@@ -27,6 +27,7 @@ extern void func_IcmpRequestFlags(void);
 extern void func_icmp(void);
 extern void func_icmp_echo(void);
 extern void func_icmp6_echo(void);
+extern void func_IcmpReplyData(void);
 extern void func_IcmpReplyFlags(void);
 extern void func_InitializeIpInterfaceEntry(void);
 extern void func_IpRenewAddress(void);
@@ -67,6 +68,7 @@ const struct test winetest_testlist[] =
     { "icmp",                       func_icmp },
     { "icmp_echo",                  func_icmp_echo },
     { "icmp6_echo",                 func_icmp6_echo },
+    { "IcmpReplyData", func_IcmpReplyData },
     { "IcmpReplyFlags",             func_IcmpReplyFlags },
     { "InitializeIpInterfaceEntry", func_InitializeIpInterfaceEntry },
     { "IpRenewAddress",            func_IpRenewAddress },
