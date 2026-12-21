@@ -9,20 +9,20 @@ void hdac_stream_start(PHDAC_STREAM stream) {
 	/* set stripe control */
 	if (stream->stripe) {
 		UINT8 stripe_ctl = 1;
-		stream_update8(stream, SD_CTL_3B, SD_CTL_STRIPE_MASK,
+		HDAUpdateStreamControl(stream, HDA_REG_SD_CTL_3B, SD_CTL_STRIPE_MASK,
 			stripe_ctl);
 	}
 
 	/* set DMA start and interrupt mask */
-	stream_update8(stream, SD_CTL, 0, SD_CTL_DMA_START | SD_INT_MASK);
+	HDAUpdateStreamControl(stream, HDA_REG_SD_CTL, 0, SD_CTL_DMA_START | SD_INT_MASK);
 	stream->running = TRUE;
 }
 
 void hdac_stream_clear(PHDAC_STREAM stream) {
-	stream_update8(stream, SD_CTL, SD_CTL_DMA_START | SD_INT_MASK, 0);
+	HDAUpdateStreamControl(stream, HDA_REG_SD_CTL, SD_CTL_DMA_START | SD_INT_MASK, 0);
 	stream_write8(stream, SD_STS, SD_INT_MASK); /* to be sure */
 	if (stream->stripe)
-		stream_update8(stream, SD_CTL_3B, SD_CTL_STRIPE_MASK, 0);
+		HDAUpdateStreamControl(stream, HDA_REG_SD_CTL_3B, SD_CTL_STRIPE_MASK, 0);
 
 	stream->running = FALSE;
 }
@@ -37,25 +37,24 @@ void hdac_stream_stop(PHDAC_STREAM stream) {
 void hdac_stream_reset(PHDAC_STREAM stream) {
 	hdac_stream_clear(stream);
 
-	stream_update8(stream, SD_CTL, 0, SD_CTL_STREAM_RESET);
+	HDAUpdateStreamControl(stream, HDA_REG_SD_CTL, 0, SD_CTL_STREAM_RESET);
 	KeStallExecutionProcessor(3);
 	int timeout = 300;
 
 	UCHAR val;
 	do {
-		val = stream_read8(stream, SD_CTL) & SD_CTL_STREAM_RESET;
+		val = HDAReadStreamControl(stream) & SD_CTL_STREAM_RESET;
 		if (val)
 			break;
 	} while (--timeout);
 
-	val &= ~SD_CTL_STREAM_RESET;
-	stream_write8(stream, SD_CTL, val);
+	HDAUpdateStreamControl(stream, HDA_REG_SD_CTL, SD_CTL_STREAM_RESET, 0);
 	KeStallExecutionProcessor(3);
 
 	timeout = 300;
 	/* waiting for hardware to report that the stream is out of reset */
 	do {
-		val = stream_read8(stream, SD_CTL) & SD_CTL_STREAM_RESET;
+		val = HDAReadStreamControl(stream) & SD_CTL_STREAM_RESET;
 		if (!val)
 			break;
 	} while (--timeout);
@@ -142,7 +141,7 @@ void hdac_stream_setup(PHDAC_STREAM stream) {
 
 	UINT val;
 	/* program the stream_tag */
-	val = stream_read32(stream, SD_CTL);
+	val = stream_read32(stream, SD_CTL) & 0x00ffffff;
 	val = (val & ~SD_CTL_STREAM_TAG_MASK) |
 		(stream->streamTag << SD_CTL_STREAM_TAG_SHIFT);
 	stream_write32(stream, SD_CTL, val);
@@ -172,7 +171,7 @@ void hdac_stream_setup(PHDAC_STREAM stream) {
 	}
 
 	/* set the interrupt enable bits in the descriptor control register */
-	stream_update32(stream, SD_CTL, 0, SD_INT_MASK);
+	HDAUpdateStreamControl(stream, HDA_REG_SD_CTL, 0, SD_INT_MASK);
 
 	stream->fifoSize = stream_read16(stream, SD_FIFOSIZE) + 1;
 }

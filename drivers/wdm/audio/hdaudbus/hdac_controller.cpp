@@ -140,13 +140,14 @@ void HDAInitRirb(PFDO_CONTEXT fdoCtx) {
 
 	//Set WP and RP
 	fdoCtx->rirb.rp = 0;
+	fdoCtx->rirb.wp = 0;
 	hda_write16(fdoCtx, RIRBWP, HDA_RIRBWP_RST);
 
 	//Set interrupt threshold
 	hda_write16(fdoCtx, RINTCNT, 1);
 
 	//Enable Received response reporting
-	hda_write8(fdoCtx, RIRBCTL, HDA_RBCTL_IRQ_EN);
+	hda_write8(fdoCtx, RIRBCTL, HDAIsLs7a(fdoCtx) ? 0 : HDA_RBCTL_IRQ_EN);
 }
 
 void HDAStartCorb(PFDO_CONTEXT fdoCtx) {
@@ -319,7 +320,7 @@ NTSTATUS RunSingleHDACmd(PFDO_CONTEXT fdoCtx, ULONG val, ULONG* res) {
 
 #define HDA_RIRB_EX_UNSOL_EV	(1<<4)
 
-static void HDAFlushRIRB(PFDO_CONTEXT fdoCtx) {
+void HDAFlushRIRB(PFDO_CONTEXT fdoCtx) {
 	UINT16 wp, addr;
 
 	WdfInterruptAcquireLock(fdoCtx->Interrupt);
@@ -331,11 +332,13 @@ static void HDAFlushRIRB(PFDO_CONTEXT fdoCtx) {
 		return;
 	}
 
+	wp &= HDA_MAX_RIRB_ENTRIES - 1;
 	if (wp == fdoCtx->rirb.wp) {
 		WdfInterruptReleaseLock(fdoCtx->Interrupt);
 		return;
 	}
 	fdoCtx->rirb.wp = wp;
+	KeMemoryBarrier();
 
 	while (fdoCtx->rirb.rp != fdoCtx->rirb.wp) {
 		fdoCtx->rirb.rp++;

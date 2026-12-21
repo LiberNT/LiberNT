@@ -23,3 +23,11 @@ host_c_test(NAME audio.hdaudio_levels SOURCE t_hdaudio_levels.cpp COMPONENT hdau
 host_c_test(NAME audio.hdaudbus_striping SOURCE t_hdaudbus_striping.cpp COMPONENT hdaudbus)
 host_c_test(NAME audio.hdaudbus_device_information SOURCE t_hdaudbus_device_information.cpp COMPONENT hdaudbus)
 host_c_test(NAME audio.hdaudbus_control_memory SOURCE t_hdaudbus_control_memory.cpp COMPONENT hdaudbus)
+
+set(HdaBus ${REACTOS_HOST_SOURCE_ROOT}/drivers/wdm/audio/hdaudbus)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/ls7a_stream.h SOURCE ${HdaBus}/hdac_stream.cpp
+    FUNCTIONS hdac_stream_clear hdac_stream_reset)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/ls7a_wait.h SOURCE ${HdaBus}/hdaudio.cpp FUNCTIONS HDA_WaitForTransfer)
+add_executable(ls7a_hda t_ls7a_hda.cpp ${CMAKE_CURRENT_BINARY_DIR}/ls7a_stream.h ${CMAKE_CURRENT_BINARY_DIR}/ls7a_wait.h)
+target_include_directories(ls7a_hda PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HdaBus})
+add_test(NAME audio.ls7a_hda COMMAND ls7a_hda)

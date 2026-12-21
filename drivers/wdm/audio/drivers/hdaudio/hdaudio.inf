@@ -21,7 +21,7 @@ hdaudio.sys = 1
 HdAudModel.CopyList = 12
 
 [Manufacturer]
-%Generic% = HdAudio,NTamd64,NTx86,NTarm64
+%Generic% = HdAudio,NTamd64,NTx86,NTarm64,NTloongarch64
 
 [HdAudio.NTamd64]
 %HdAudio.DeviceDesc% = HdAudModel, HDAUDIO\FUNC_01
@@ -30,6 +30,9 @@ HdAudModel.CopyList = 12
 %HdAudio.DeviceDesc% = HdAudModel, HDAUDIO\FUNC_01
 
 [HdAudio.NTarm64]
+%HdAudio.DeviceDesc% = HdAudModel, HDAUDIO\FUNC_01
+
+[HdAudio.NTloongarch64]
 %HdAudio.DeviceDesc% = HdAudModel, HDAUDIO\FUNC_01
 
 [HdAudModel]
