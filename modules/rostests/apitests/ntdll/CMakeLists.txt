@@ -105,6 +105,7 @@ list(APPEND SOURCE
     Breakpoint.c
     BusyProcessorInterrupts.c
     ExceptionLoaderList.c
+    ExceptionTrapFlag.c
     FastFail.c
     load_notifications.c
     LegacyDisplayDrivers.c
