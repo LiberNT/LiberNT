@@ -130,6 +130,7 @@ W32kWindowFromPointLocked(
 {
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
     W32K_THREAD_LOCK Lock;
+    W32K_POOL_LOCK HandlesLock;
     PW32K_WINDOW Window;
     HWND *Handles;
     HWND Result = NULL;
@@ -153,6 +154,7 @@ W32kWindowFromPointLocked(
     }
     Filled = W32kHitWalk(Scope, Point, Handles, Count);
     ASSERT(Filled == Count);
+    W32kPushPoolLock(Handles, W32K_TAG_HWND_LIST, &HandlesLock);
 
     for (Index = 0; Index < Count; Index++)
     {
@@ -182,7 +184,7 @@ W32kWindowFromPointLocked(
             break;
         }
     }
-    ExFreePoolWithTag(Handles, W32K_TAG_HWND_LIST);
+    W32kPopAndFreePoolLock(&HandlesLock);
     return Result;
 }
 

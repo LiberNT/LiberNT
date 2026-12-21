@@ -22,3 +22,4 @@ host_c_test(NAME win32k.swap_mouse_button SOURCE t_swap_mouse_button.c COMPONENT
 host_c_test(NAME win32k.menu_thread_exit SOURCE t_menu_thread_exit.c COMPONENT win32kfull SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/threadlock.c)
 host_c_test(NAME win32k.drag_thread_exit SOURCE t_drag_thread_exit.c COMPONENT win32kfull SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/input.c ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/threadlock.c)
 host_c_test(NAME win32k.low_level_hook_thread_exit SOURCE t_low_level_hook_thread_exit.c COMPONENT win32kfull SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/threadlock.c)
+host_c_test(NAME win32k.hit_test_thread_exit SOURCE t_hit_test_thread_exit.c COMPONENT win32kfull SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/threadlock.c)
