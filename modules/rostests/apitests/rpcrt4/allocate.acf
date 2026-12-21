@@ -1,0 +1,14 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     ACF allocate attributes for allocate(all_nodes) tests
+ * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ */
+
+interface AllocateAllNodes
+{
+    typedef [allocate(all_nodes)] PALLOC_ROOT;
+    typedef [allocate(all_nodes)] PALLOC_DOMAIN_LIST;
+    typedef [allocate(all_nodes)] PALLOC_INFO;
+    typedef [allocate(all_nodes)] PALLOC_ENCAPSULATED_INFO;
+}

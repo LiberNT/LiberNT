@@ -11,6 +11,7 @@
 #include <midles.h>
 #include <pseh/pseh2.h>
 #include "pickle_c.h"
+#include "AllocTracker.h"
 
 /* Each line is what Windows 11 produced for the same calls and formatting */
 static const char *const Golden[] =
@@ -36,16 +37,34 @@ static const char *const Golden[] =
 };
 
 static ULONG GoldenIndex, Allocations, Releases;
+static volatile LONG AllocationFailureThreadId;
+
+VOID RpcTestAllocFailNext(DWORD ThreadId)
+{
+    InterlockedExchange(&AllocationFailureThreadId, (LONG)ThreadId);
+}
+
+VOID RpcTestAllocFailClear(VOID)
+{
+    InterlockedExchange(&AllocationFailureThreadId, 0);
+}
 
 void __RPC_FAR *__RPC_USER MIDL_user_allocate(SIZE_T Size)
 {
+    void *Block;
+
+    if ((DWORD)InterlockedCompareExchange(&AllocationFailureThreadId, 0, (LONG)GetCurrentThreadId()) == GetCurrentThreadId())
+        return NULL;
     Allocations++;
-    return HeapAlloc(GetProcessHeap(), 0, Size);
+    Block = HeapAlloc(GetProcessHeap(), 0, Size);
+    RpcTestAllocTrackAllocation(Block, Size);
+    return Block;
 }
 
 void __RPC_USER MIDL_user_free(void __RPC_FAR *Block)
 {
     Releases++;
+    RpcTestAllocTrackRelease(Block);
     HeapFree(GetProcessHeap(), 0, Block);
 }
 
