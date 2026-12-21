@@ -25,9 +25,7 @@ endif()
 if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
     # The HAL is part of the kernel.
     add_definitions(-D_NTHALDLL_)
-endif()
-
-if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
+    set(_hal_generic_dir ${REACTOS_SOURCE_DIR}/ntos/hal/generic)
     set(_arm_hal_common_dir ${REACTOS_SOURCE_DIR}/ntos/hal/armcommon)
     set(_arm_hal_arch_dir ${REACTOS_SOURCE_DIR}/ntos/hal/${ARCH})
     set(_arm_hal_sources
@@ -40,7 +38,6 @@ if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
         ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/efi.c
         ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/fdtpnp.c
         ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/inttarget.c
-        ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/memory.c
         ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/misc.c
         ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/secondary.c
         ${REACTOS_SOURCE_DIR}/hal/arch/common/generic/sysinfo_stubs.c
@@ -75,6 +72,7 @@ if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
         ${_arm_hal_common_dir}/gic
         ${REACTOS_SOURCE_DIR}/hal/arch/common/include
         ${REACTOS_BINARY_DIR}/hal/arch/common)
+    list(APPEND _arm_hal_sources ${_hal_generic_dir}/memory.c)
     set_source_files_properties(${_arm_hal_common_dir}/acpi/halacpi.c PROPERTIES
         OBJECT_DEPENDS "${REACTOS_BINARY_DIR}/hal/arch/common/pci_classes.h;${REACTOS_BINARY_DIR}/hal/arch/common/pci_vendors.h")
 endif()

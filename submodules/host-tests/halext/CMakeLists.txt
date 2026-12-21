@@ -96,3 +96,18 @@ target_compile_options(halext_real_time_clock PRIVATE -std=gnu11 -g -Wall -Wextr
 target_link_options(halext_real_time_clock PRIVATE -fsanitize=address,undefined)
 target_include_directories(halext_real_time_clock PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME halext.real_time_clock COMMAND halext_real_time_clock)
+
+set(HAL_GENERIC ${REACTOS_HOST_SOURCE_ROOT}/ntos/hal/generic)
+
+function(hal_generic_test name)
+    list(TRANSFORM ARGN PREPEND "${CMAKE_CURRENT_BINARY_DIR}/")
+    add_executable(halext_${name} t_${name}.c ${ARGN})
+    target_include_directories(halext_${name} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    target_compile_options(halext_${name} PRIVATE -Wall -Wextra -UNDEBUG -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(halext_${name} PRIVATE -fsanitize=address,undefined)
+    add_test(NAME halext.${name} COMMAND halext_${name})
+endfunction()
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_memory.h SOURCE ${HAL_GENERIC}/memory.c
+    FUNCTIONS HalpAllocPhysicalMemory)
+hal_generic_test(memory hal_memory.h)
