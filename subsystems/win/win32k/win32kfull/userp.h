@@ -89,6 +89,8 @@ NTKERNELAPI PPEB NTAPI PsGetProcessPeb(_In_ PEPROCESS Process);
 
 #define W32K_FNID_DESKTOP 0x029D
 #define W32K_FNID_MESSAGE 0x02A7
+/* The FNID user32 gives a window its builtin control procedure runs for: the procedure index with this bit */
+#define W32K_FNID_BUILTIN 0x8000
 
 #define W32K_DPI_CONTEXT_UNAWARE 0x00006010UL
 
@@ -926,6 +928,8 @@ HMENU W32kGetSystemMenu(_Inout_ PW32K_WINDOW Window, _In_ BOOLEAN Revert);
 UINT W32kGetMenuState(_In_opt_ HMENU Handle, _In_ UINT Id, _In_ UINT Flags);
 UINT W32kMenuBarHeight(_In_ PW32K_WINDOW Window, _In_ LONG Width, _In_ LONG OriginX, _In_ LONG OriginY);
 UINT W32kDrawMenuBarTemp(_In_ PW32K_WINDOW Window, _In_ HDC Dc, _Inout_ PRECT Rect, _In_opt_ HMENU Handle, _In_opt_ HFONT Font);
+PCWSTR W32kBuiltinClassName(_In_ ULONG Fnid);
+BOOLEAN W32kSetWindowFnidLocked(_Inout_ PW32K_WINDOW Window, _In_ WORD Fnid);
 LRESULT W32kPopupMenuProc(_Inout_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi);
 LRESULT W32kScrollBarProc(_Inout_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi);
 VOID W32kFreeWindowScroll(_Inout_ PW32K_WINDOW Window);

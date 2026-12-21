@@ -37,6 +37,22 @@ static const W32K_BUILTIN_CLASS W32kBuiltinClasses[] =
     { L"Edit", CS_DBLCLKS | CS_PARENTDC, W32kProcEdit, sizeof(ULONGLONG), 0 },
 };
 
+PCWSTR
+W32kBuiltinClassName(
+    _In_ ULONG Fnid)
+{
+    ULONG Index;
+
+    if (!(Fnid & W32K_FNID_BUILTIN))
+        return NULL;
+    for (Index = 0; Index < RTL_NUMBER_OF(W32kBuiltinClasses); Index++)
+    {
+        if ((ULONG)W32kBuiltinClasses[Index].ProcIndex == (Fnid & ~W32K_FNID_BUILTIN))
+            return W32kBuiltinClasses[Index].Name;
+    }
+    return NULL;
+}
+
 static
 PW32K_CLASS
 W32kAllocateClass(
@@ -947,18 +963,24 @@ NtUserGetClassName(
     _Inout_ PUNICODE_STRING UserName)
 {
     WCHAR Buffer[W32K_MAX_ATOM_LENGTH + 1];
+    PCWSTR Builtin = NULL;
     PW32K_WINDOW Window;
-    RTL_ATOM Atom;
+    RTL_ATOM Atom = 0;
     ULONG Length;
 
     PAGED_CODE();
-    /* TODO: Real asks for the class a control superclasses */
-    UNREFERENCED_PARAMETER(Real);
 
     W32kEnterUserShared();
     Window = W32kValidateWindow(Handle);
-    Atom = (Window != NULL) ? Window->Class->Atom : 0;
+    if (Window != NULL)
+    {
+        if (Real)
+            Builtin = W32kBuiltinClassName(Window->Fnid);
+        Atom = Window->Class->Atom;
+    }
     W32kLeaveUser();
+    if (Builtin != NULL)
+        return W32kReturnName(UserName, Builtin, (ULONG)wcslen(Builtin));
     if (Atom == 0)
         return 0;
 

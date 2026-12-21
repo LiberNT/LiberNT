@@ -336,7 +336,6 @@ W32kAllocateWindow(
         InsertTailList(&W32kThreadQueue(W32Thread)->Windows, &Window->ThreadLink);
     }
 
-    Window->Fnid = Class->Fnid;
     Window->WindowProc = Class->WindowProc;
     Window->ProcIndex = Class->ProcIndex;
     if (Class->ProcIndex != W32K_NO_CLIENT_PROC ? !Ansi : !(Class->Flags & W32K_CLASS_ANSI))
@@ -2457,6 +2456,24 @@ NtUserBuildPropList(
     return Status;
 }
 
+/* The builtin control a window's procedure belongs to, as user32 names it; a window keeps the first one */
+BOOLEAN
+W32kSetWindowFnidLocked(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ WORD Fnid)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32kBuiltinClassName(Fnid) != NULL);
+
+    if (Window->Fnid == Fnid)
+        return TRUE;
+    if (Window->Fnid != 0)
+        return FALSE;
+    Window->Fnid = Fnid;
+    W32kUpdateWindowView(Window);
+    return TRUE;
+}
+
 BOOL
 NTAPI
 NtUserSetWindowFNID(
@@ -2464,8 +2481,15 @@ NtUserSetWindowFNID(
     _In_ WORD Fnid)
 {
     PW32K_WINDOW Window;
+    BOOL Result;
 
     PAGED_CODE();
+
+    if (W32kBuiltinClassName(Fnid) == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
 
     W32kEnterUserExclusive();
     Window = W32kValidateWindow(Handle);
@@ -2482,10 +2506,11 @@ NtUserSetWindowFNID(
         W32kSetLastError(ERROR_ACCESS_DENIED);
         return FALSE;
     }
-    Window->Fnid = Fnid;
-    W32kUpdateWindowView(Window);
+    Result = W32kSetWindowFnidLocked(Window, Fnid);
     W32kLeaveUser();
-    return TRUE;
+    if (!Result)
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+    return Result;
 }
 
 HANDLE

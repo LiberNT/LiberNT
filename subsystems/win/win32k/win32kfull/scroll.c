@@ -1736,6 +1736,7 @@ W32kScrollBarProc(
         case WM_CREATE:
             if (LParam == 0 || !NT_SUCCESS(W32kScrollCopyIn(&Create, LParam, sizeof(Create))))
                 return 0;
+            W32kSetWindowFnidLocked(Window, W32K_FNID_BUILTIN | W32kProcScrollBar);
             W32kCreateScrollBar(Window, &Create);
             return 0;
 

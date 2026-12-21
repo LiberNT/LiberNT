@@ -2658,6 +2658,8 @@ LRESULT ListBoxWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
     HEADCOMBO *lphc = NULL;
     LRESULT ret;
 
+    if (msg == WM_CREATE || msg == WM_NCCREATE) NtUserSetWindowFNID( hwnd, MAKE_FNID(NTUSER_WNDPROC_LISTBOX) );
+
     if (!descr)
     {
         if (!IsWindow(hwnd)) return 0;

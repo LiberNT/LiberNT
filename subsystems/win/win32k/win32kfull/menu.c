@@ -2994,6 +2994,10 @@ W32kPopupMenuProc(
         case MN_GETHMENU:
             return (LRESULT)W32kPopupWindowMenu(Window);
 
+        case WM_NCCREATE:
+            W32kSetWindowFnidLocked(Window, W32K_FNID_BUILTIN | W32kProcMenu);
+            return W32kDefWindowProc(Window, Message, WParam, LParam, Ansi, FALSE);
+
         default:
             return W32kDefWindowProc(Window, Message, WParam, LParam, Ansi, FALSE);
     }

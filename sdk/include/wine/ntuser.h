@@ -518,6 +518,8 @@ enum ntuser_client_procs
 
 #define NTUSER_NB_WORKERS 11
 
+#define MAKE_FNID(index) ((WORD)(0x8000 | (index)))
+
 /* 64-bit pointers are used on all platforms */
 typedef WNDPROC ntuser_client_func_ptr[sizeof(UINT64) / sizeof(void *)];
 
