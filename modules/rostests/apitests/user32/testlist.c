@@ -273,6 +273,7 @@ extern void func_SwitchToThisWindow(void);
 extern void func_SwissCapsLock(void);
 extern void func_SystemParametersInfo(void);
 extern void func_SystemTimerDispatch(void);
+extern void func_SystemTimerExports(void);
 extern void func_WorkAreaMaximized(void);
 extern void func_TopmostBand(void);
 extern void func_SystemMenu(void);
@@ -576,6 +577,7 @@ const struct test winetest_testlist[] =
     { "SwissCapsLock", func_SwissCapsLock },
     { "SystemParametersInfo", func_SystemParametersInfo },
     { "SystemTimerDispatch", func_SystemTimerDispatch },
+    { "SystemTimerExports", func_SystemTimerExports },
     { "WorkAreaMaximized", func_WorkAreaMaximized },
     { "TopmostBand", func_TopmostBand },
     { "TrackMouseEvent", func_TrackMouseEvent },

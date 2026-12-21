@@ -272,6 +272,7 @@ list(APPEND SOURCE
     TopmostBand.c
     SystemParametersInfo.c
     SystemTimerDispatch.c
+    SystemTimerExports.c
     WorkAreaMaximized.c
     TrackMouseEvent.c
     TrackPopupMenuEx.c

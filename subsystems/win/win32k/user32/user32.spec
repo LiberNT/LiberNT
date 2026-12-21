@@ -1022,7 +1022,6 @@
 @ stdcall GetShellChangeNotifyWindow()
 @ stdcall InternalGetWindowIcon(ptr long) NtUserInternalGetWindowIcon
 @ stdcall IsWindowRedirectedForPrint(long)
-@ stdcall KillSystemTimer(long long) NtUserKillSystemTimer
 @ stdcall LoadKeyboardLayoutEx(long wstr long)
 @ stdcall LoadLocalFonts()
 @ stub LoadRemoteFonts
@@ -1052,7 +1051,6 @@
 @ stdcall SetShellWindowEx(long long) NtUserSetShellWindowEx
 @ stdcall SetSysColorsTemp(ptr ptr long)
 @ stdcall SetSystemMenu(long long) NtUserSetSystemMenu
-@ stdcall SetSystemTimer(long long long ptr)
 @ stdcall SetTaskmanWindow(long) NtUserSetTaskmanWindow
 @ stdcall SetWindowCompositionAttribute(ptr ptr)
 @ stdcall SetWindowStationUser(ptr ptr ptr long) NtUserSetWindowStationUser
