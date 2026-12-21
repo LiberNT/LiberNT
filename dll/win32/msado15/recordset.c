@@ -2230,6 +2230,10 @@ static HRESULT WINAPI recordset_put_MaxRecords( _Recordset *iface, ADO_LONGPTR m
     struct recordset *recordset = impl_from_Recordset( iface );
     TRACE( "%p, %Id\n", iface, max_records );
 
+#ifdef __LIBERNT__
+    if (recordset->state == adStateOpen) return MAKE_ADO_HRESULT( adErrObjectOpen );
+    if (max_records < 0) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#endif
     recordset->max_records = max_records;
     return S_OK;
 }

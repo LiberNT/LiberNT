@@ -138,6 +138,29 @@ TestCursorType(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+TestMaxRecords(void)
+{
+    IDispatch *Recordset = NewRecordset();
+    if (!Recordset)
+        return;
+    CheckLong(Recordset, L"MaxRecords", 0);
+    PutLong(Recordset, L"MaxRecords", 4, S_OK);
+    PutLong(Recordset, L"MaxRecords", -1, ADO_E_INVALID_ARGUMENT);
+    CheckLong(Recordset, L"MaxRecords", 4);
+    PutLong(Recordset, L"MaxRecords", 0, S_OK);
+    PutLong(Recordset, L"CursorLocation", 3, S_OK);
+    if (OpenRecordset(Recordset))
+    {
+        PutLong(Recordset, L"MaxRecords", 6, ADO_E_OBJECT_OPEN);
+        CheckLong(Recordset, L"MaxRecords", 0);
+        Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        PutLong(Recordset, L"MaxRecords", 6, S_OK);
+        CheckLong(Recordset, L"MaxRecords", 6);
+    }
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -145,5 +168,6 @@ START_TEST(RecordsetConfiguration)
     if (FAILED(hr))
         return;
     TestCursorType();
+    TestMaxRecords();
     CoUninitialize();
 }
