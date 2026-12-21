@@ -366,6 +366,28 @@ WaitForFolderIcon(HWND Window)
     return NULL;
 }
 
+static BOOL
+DetachCallerIcon(HWND Window, DWORD ThreadId, HICON Caller)
+{
+    DWORD_PTR Result;
+
+    if (GetWindowThreadProcessId(Window, NULL) != ThreadId)
+        return TRUE;
+
+    /* A timed-out query is not evidence that the icon slot is empty. */
+    if (!SendMessageTimeoutW(Window, WM_GETICON, ICON_SMALL, 0,
+                             SMTO_ABORTIFHUNG, 3000, &Result))
+        return FALSE;
+    if ((HICON)Result != Caller)
+        return TRUE;
+
+    if (!SendMessageTimeoutW(Window, WM_SETICON, ICON_SMALL, 0,
+                             SMTO_ABORTIFHUNG, 3000, &Result))
+        return FALSE;
+    return SendMessageTimeoutW(Window, WM_GETICON, ICON_SMALL, 0,
+                               SMTO_ABORTIFHUNG, 3000, &Result) && (HICON)Result != Caller;
+}
+
 START_TEST(FolderIcons)
 {
     WCHAR Temp[MAX_PATH], Folder[MAX_PATH], Name[64], Title[MAX_PATH];
@@ -373,7 +395,8 @@ START_TEST(FolderIcons)
     HICON Small = NULL, Large = NULL, Caller = NULL;
     DWORD_PTR Result;
     HANDLE Thread;
-    DWORD Wait, Length;
+    DWORD Wait, Length, ThreadId;
+    BOOL Posted;
     INT Try;
 
     StringCchPrintfW(Name, ARRAYSIZE(Name), L"FolderIcons-%lu-%lu", GetCurrentProcessId(), GetTickCount());
@@ -400,7 +423,8 @@ START_TEST(FolderIcons)
     ok(Window != NULL, "The test folder did not open\n");
     if (Window)
     {
-        Thread = OpenThread(SYNCHRONIZE, FALSE, GetWindowThreadProcessId(Window, NULL));
+        ThreadId = GetWindowThreadProcessId(Window, NULL);
+        Thread = OpenThread(SYNCHRONIZE, FALSE, ThreadId);
         if (!WaitForFolderNavigation(Window))
         {
             ok(FALSE, "Initial folder navigation did not complete\n");
@@ -444,11 +468,25 @@ START_TEST(FolderIcons)
 
 CloseFolder:
         /* The folder object is released after the window's message loop exits. */
-        PostMessageW(Window, WM_CLOSE, 0, 0);
-        Wait = Thread ? WaitForSingleObject(Thread, 10000) : WAIT_FAILED;
+        Posted = PostMessageW(Window, WM_CLOSE, 0, 0);
+        ok(Posted, "Cannot post WM_CLOSE, error %lu\n", GetLastError());
+        Wait = Posted && Thread ? WaitForSingleObject(Thread, 10000) : WAIT_FAILED;
         if (Thread)
             CloseHandle(Thread);
-        ok(Wait == WAIT_OBJECT_0, "Folder thread wait returned %#lx\n", Wait);
+        if (Posted)
+            ok(Wait == WAIT_OBJECT_0, "Folder thread wait returned %#lx\n", Wait);
+        if (Wait != WAIT_OBJECT_0)
+        {
+            if (Caller)
+            {
+                BOOL Detached = DetachCallerIcon(Window, ThreadId, Caller);
+                ok(Detached, "Cannot confirm caller icon removal\n");
+                if (Detached)
+                    DestroyIcon(Caller);
+            }
+            goto Cleanup;
+        }
+
         if (Caller)
         {
             ok(IsLiveIcon(Caller), "Folder destroyed the caller icon on close\n");
@@ -458,5 +496,7 @@ CloseFolder:
             ok(!IsLiveIcon(Small), "Small folder icon %p survived close\n", Small);
         ok(!IsLiveIcon(Large), "Large folder icon %p survived close\n", Large);
     }
+
+Cleanup:
     RemoveDirectoryW(Folder);
 }
