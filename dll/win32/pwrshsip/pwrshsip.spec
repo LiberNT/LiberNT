@@ -1,0 +1,8 @@
+@ stdcall -private DllRegisterServer()
+@ stdcall -private DllUnregisterServer()
+@ stdcall PsCreateHash(ptr ptr ptr)
+@ stdcall PsDelSignature(ptr long)
+@ stdcall PsGetSignature(ptr ptr long ptr ptr)
+@ stdcall PsIsMyFileType(wstr ptr)
+@ stdcall PsPutSignature(ptr long ptr long ptr)
+@ stdcall PsVerifyHash(ptr ptr)

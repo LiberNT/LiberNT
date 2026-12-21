@@ -323,6 +323,7 @@ set(COMPAT_RUNTIME_MODULES
     profapi
     propsys
     psapi
+    pwrshsip
     qasf
     qcap
     qedit
