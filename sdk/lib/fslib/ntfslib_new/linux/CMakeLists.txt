@@ -322,6 +322,16 @@ if(BUILD_TESTING AND NTFSLIB_BUILD_FUSE)
         add_test(NAME ntfslib_linux_many_streams COMMAND /bin/sh
             "${CMAKE_CURRENT_LIST_DIR}/tests/fresh_volume_test.sh" "$<TARGET_FILE:ntfslib_fuse>"
             "$<TARGET_FILE:ntfslib_many_streams_test>" "${MKNTFS_EXECUTABLE}")
+        add_executable(ntfslib_split_compensation_test tests/split_compensation.cpp)
+        target_compile_features(ntfslib_split_compensation_test PRIVATE cxx_std_17)
+        target_include_directories(ntfslib_split_compensation_test PRIVATE
+        target_link_libraries(ntfslib_split_compensation_test PRIVATE ntfslib_linux)
+        target_link_options(ntfslib_split_compensation_test PRIVATE
+            -Wl,--wrap=NtfsAllocatePoolWithTag)
+        add_test(NAME ntfslib_linux_split_compensation COMMAND /bin/sh
+            "${CMAKE_CURRENT_LIST_DIR}/tests/split_compensation.sh" "$<TARGET_FILE:ntfslib_fuse>"
+            "$<TARGET_FILE:ntfslib_split_compensation_test>" "${MKNTFS_EXECUTABLE}")
+            ntfslib_linux_split_compensation
     endif()
     find_program(XXD_EXECUTABLE NAMES xxd)
     find_library(WIM_LIBRARY NAMES wim libwim.so.15)

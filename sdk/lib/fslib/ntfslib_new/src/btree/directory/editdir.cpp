@@ -1970,6 +1970,63 @@ ReadIndexNode(
     return Status;
 }
 
+typedef struct _SPLIT_UNDO_LEVEL
+{
+    PUCHAR Image;
+    ULONGLONG NodeVcn;
+    ULONGLONG RightVcn;
+    BOOLEAN RestoreNode;
+    BOOLEAN ReleaseRight;
+} SPLIT_UNDO_LEVEL, *PSPLIT_UNDO_LEVEL;
+
+static void
+CompensateSplitUndoLevels(
+    _In_ PVolume DiskVolume,
+    _In_ PFileRecord DirectoryFile,
+    _In_ PCWSTR IndexName,
+    _In_ ULONG RecordSize,
+    _In_ ULONGLONG AllocationUnit,
+    _In_opt_ PSPLIT_UNDO_LEVEL Levels,
+    _In_ ULONG LevelCount)
+{
+    ASSERT(LevelCount == 0 || Levels);
+
+    while (LevelCount)
+    {
+        PSPLIT_UNDO_LEVEL Level;
+
+        LevelCount--;
+        Level = &Levels[LevelCount];
+        ASSERT(Level->Image);
+        ASSERT(reinterpret_cast<PIndexBuffer>(Level->Image)->VCN ==
+               Level->NodeVcn);
+        ASSERT(!Level->ReleaseRight ||
+               Level->RightVcn != ~(ULONGLONG)0);
+        if (Level->RestoreNode)
+        {
+            (void)WriteIndexNode(
+                DiskVolume,
+                DirectoryFile,
+                IndexName,
+                Level->NodeVcn,
+                AllocationUnit,
+                RecordSize,
+                Level->Image);
+        }
+        if (Level->ReleaseRight)
+        {
+            (void)SetIndexRecordBitmapBit(
+                DiskVolume,
+                DirectoryFile,
+                IndexName,
+                RecordSize,
+                AllocationUnit,
+                Level->RightVcn,
+                FALSE);
+        }
+    }
+}
+
 /*
  * Ascends the recorded descent path after a node overflow. Each level
  * splits around its median, publishes the right node, and retries the
@@ -1994,16 +2051,45 @@ Directory::SplitAndPromote(
 {
     PIndexEntry Pending = FirstPending;
     PIndexEntry Promoted = NULL;
+    PSPLIT_UNDO_LEVEL UndoLevels = NULL;
+    PUCHAR UndoImages = NULL;
     PUCHAR Scratch = NULL;
     PUCHAR SideImage = NULL;
     ULONG PendingLength = FirstPendingLength;
     ULONG InsertionOffset =
         LeafInsertionOffset;
     ULONG ScratchCapacity;
+    ULONG UndoImageBytes;
+    ULONG UndoCount = 0;
     ULONG Level = PathDepth;
     BOOLEAN Retarget = FALSE;
     ULONGLONG RetargetVcn = 0;
     NTSTATUS Status;
+
+    ASSERT(PathDepth != 0);
+    if (!PathDepth ||
+        !RecordSize ||
+        PathDepth > MAXULONG / sizeof(*UndoLevels) ||
+        RecordSize > MAXULONG / PathDepth ||
+        RecordSize > MAXULONG - (MAXUSHORT + 1))
+    {
+        return STATUS_FILE_CORRUPT_ERROR;
+    }
+
+    UndoImageBytes = RecordSize * PathDepth;
+    UndoLevels =
+        new(PagedPool, TAG_BTREE)
+            SPLIT_UNDO_LEVEL[PathDepth];
+    UndoImages =
+        new(PagedPool, TAG_BTREE)
+            UCHAR[UndoImageBytes];
+    if (!UndoLevels || !UndoImages)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Done;
+    }
+    RtlZeroMemory(UndoLevels,
+                  PathDepth * sizeof(*UndoLevels));
 
     /* One node's entry list (<= RecordSize) plus one pending entry. */
     ScratchCapacity =
@@ -2027,6 +2113,7 @@ Directory::SplitAndPromote(
                 NodeImage);
         PIndexNodeHeader Header =
             &NodeBuffer->IndexHeader;
+        PSPLIT_UNDO_LEVEL Undo;
         ULONGLONG NodeVcn =
             PathVcns[Level - 1];
         ULONGLONG NewVcn;
@@ -2035,6 +2122,7 @@ Directory::SplitAndPromote(
         ULONG LeftBytes;
         ULONG MedianOffset;
         ULONG MedianLength;
+        ULONG UndoIndex = PathDepth - Level;
         BOOLEAN Internal;
 
         if (Header->TotalIndexSize -
@@ -2055,6 +2143,25 @@ Directory::SplitAndPromote(
             &ListBytes);
         if (!NT_SUCCESS(Status))
             goto Done;
+
+        ASSERT(NodeBuffer->VCN == NodeVcn);
+        ASSERT(UndoIndex < PathDepth);
+        ASSERT(UndoIndex == UndoCount);
+        Undo = &UndoLevels[UndoIndex];
+        ASSERT(!Undo->Image);
+        ASSERT(!Undo->RestoreNode);
+        ASSERT(!Undo->ReleaseRight);
+        Undo->Image =
+            UndoImages + (size_t)UndoIndex * RecordSize;
+        RtlCopyMemory(Undo->Image,
+                      NodeImage,
+                      RecordSize);
+        Undo->NodeVcn = NodeVcn;
+        Undo->RightVcn = ~(ULONGLONG)0;
+        Undo->RestoreNode = FALSE;
+        Undo->ReleaseRight = FALSE;
+        UndoCount++;
+
         Internal =
             !!(Header->Flags &
                NTFS_INDEX_HEADER_LARGE);
@@ -2071,6 +2178,8 @@ Directory::SplitAndPromote(
             Header->TotalIndexSize =
                 Header->IndexOffset +
                 ListBytes;
+            ASSERT(Undo == &UndoLevels[UndoCount - 1]);
+            Undo->RestoreNode = TRUE;
             Status = WriteIndexNode(
                 DiskVolume,
                 DirectoryFile,
@@ -2140,6 +2249,9 @@ Directory::SplitAndPromote(
             TRUE);
         if (!NT_SUCCESS(Status))
             goto Done;
+        ASSERT(Undo == &UndoLevels[UndoCount - 1]);
+        Undo->RightVcn = NewVcn;
+        Undo->ReleaseRight = TRUE;
 
         Status = BuildPromotedEntry(
             Scratch + MedianOffset,
@@ -2169,6 +2281,8 @@ Directory::SplitAndPromote(
                 : 0);
         if (!NT_SUCCESS(Status))
             goto Done;
+        ASSERT(Undo == &UndoLevels[UndoCount - 1]);
+        Undo->RestoreNode = TRUE;
         Status = WriteIndexNode(
             DiskVolume,
             DirectoryFile,
@@ -2304,12 +2418,26 @@ Directory::SplitAndPromote(
     }
 
 Done:
+    ASSERT(UndoCount <= PathDepth);
+    if (!NT_SUCCESS(Status))
+    {
+        CompensateSplitUndoLevels(
+            DiskVolume,
+            DirectoryFile,
+            IndexName,
+            RecordSize,
+            AllocationUnit,
+            UndoLevels,
+            UndoCount);
+    }
     if (Pending && Pending != FirstPending)
         NtfsFreePool(Pending);
     if (Promoted)
         NtfsFreePool(Promoted);
     delete[] SideImage;
     delete[] Scratch;
+    delete[] UndoImages;
+    delete[] UndoLevels;
     return Status;
 }
 
