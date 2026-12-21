@@ -92,6 +92,98 @@ static void TestWriteFile(void)
     freerdp_client_rdp_file_free(file);
 }
 
+static void TestWriteAllKeys(void)
+{
+    static const char Expected[] =
+        "screen mode id:i:2\r\n"
+        "use multimon:i:0\r\n"
+        "desktopwidth:i:800\r\n"
+        "desktopheight:i:600\r\n"
+        "session bpp:i:32\r\n"
+        "winposstr:s:0,3,0,0,800,600\r\n"
+        "compression:i:1\r\n"
+        "keyboardhook:i:2\r\n"
+        "audiocapturemode:i:0\r\n"
+        "videoplaybackmode:i:1\r\n"
+        "connection type:i:7\r\n"
+        "networkautodetect:i:1\r\n"
+        "bandwidthautodetect:i:1\r\n"
+        "displayconnectionbar:i:1\r\n"
+        "enableworkspacereconnect:i:0\r\n"
+        "remoteappmousemoveinject:i:1\r\n"
+        "disable wallpaper:i:0\r\n"
+        "allow font smoothing:i:0\r\n"
+        "allow desktop composition:i:0\r\n"
+        "disable full window drag:i:1\r\n"
+        "disable menu anims:i:1\r\n"
+        "disable themes:i:0\r\n"
+        "disable cursor setting:i:0\r\n"
+        "bitmapcachepersistenable:i:1\r\n"
+        "full address:s:alpha\r\n"
+        "audiomode:i:2\r\n"
+        "redirectprinters:i:1\r\n"
+        "redirectlocation:i:0\r\n"
+        "redirectcomports:i:0\r\n"
+        "redirectsmartcards:i:1\r\n"
+        "redirectwebauthn:i:1\r\n"
+        "redirectclipboard:i:1\r\n"
+        "redirectposdevices:i:0\r\n"
+        "autoreconnection enabled:i:1\r\n"
+        "authentication level:i:2\r\n"
+        "prompt for credentials:i:0\r\n"
+        "negotiate security layer:i:1\r\n"
+        "remoteapplicationmode:i:0\r\n"
+        "alternate shell:s:\r\n"
+        "shell working directory:s:\r\n"
+        "gatewayhostname:s:\r\n"
+        "gatewayusagemethod:i:4\r\n"
+        "gatewaycredentialssource:i:4\r\n"
+        "gatewayprofileusagemethod:i:0\r\n"
+        "promptcredentialonce:i:0\r\n"
+        "gatewaybrokeringtype:i:0\r\n"
+        "use redirection server name:i:0\r\n"
+        "rdgiskdcproxy:i:0\r\n"
+        "kdcproxyname:s:\r\n"
+        "enablerdsaadauth:i:0\r\n";
+    WCHAR folder[MAX_PATH], path[MAX_PATH];
+    rdpFile *file = RdpClientReadFile(NULL);
+    char *text = NULL;
+    BYTE *data = NULL;
+    DWORD size = 0, read = 0;
+    HANDLE handle;
+    if (!file || !TemporaryFolder(folder, ARRAYSIZE(folder), L"keys"))
+    {
+        skip("Cannot prepare the file\n");
+        freerdp_client_rdp_file_free(file);
+        return;
+    }
+    _snwprintf(path, ARRAYSIZE(path), L"%ls\\saved.rdp", folder);
+    ok(freerdp_client_rdp_file_set_string_option(file, "full address", "alpha") != 0, "Cannot set the address\n");
+    ok(freerdp_client_rdp_file_set_integer_option(file, "audiomode", 2) != 0, "Cannot set the audio mode\n");
+    ok(RdpClientWriteFile(file, path, FALSE), "Writing the file failed\n");
+    handle = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (handle != INVALID_HANDLE_VALUE)
+    {
+        size = GetFileSize(handle, NULL);
+        data = size != INVALID_FILE_SIZE ? malloc(size + sizeof(WCHAR)) : NULL;
+        if (!data || !ReadFile(handle, data, size, &read, NULL))
+            read = 0;
+        CloseHandle(handle);
+    }
+    ok(read == size && size > 2 && data[0] == 0xFF && data[1] == 0xFE, "The file does not start with a UTF-16 mark\n");
+    if (read == size && size > 2 && !(size % sizeof(WCHAR)))
+    {
+        ((WCHAR *)data)[size / sizeof(WCHAR)] = L'\0';
+        text = RdpClientUtf8((const WCHAR *)data + 1);
+    }
+    ok(text && !strcmp(text, Expected), "The file holds:\n%s\n", text ? text : "(nothing)");
+    free(text);
+    free(data);
+    DeleteFileW(path);
+    RemoveDirectoryW(folder);
+    freerdp_client_rdp_file_free(file);
+}
+
 static void TestRecent(void)
 {
     WCHAR saved[RDPCLIENT_RECENT_MAX][RDPCLIENT_NAME_MAX], names[RDPCLIENT_RECENT_MAX][RDPCLIENT_NAME_MAX];
@@ -141,5 +233,6 @@ START_TEST(ClientFile)
     TestDefaultFile();
     TestWriteToMissingFolder();
     TestWriteFile();
+    TestWriteAllKeys();
     TestRecent();
 }

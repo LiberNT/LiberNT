@@ -100,7 +100,7 @@ static rdpFile *EditFile(HINSTANCE instance, const char *name, WCHAR *path, size
     if (!file && path[0])
         ShowReadError(instance, path);
     if (!file && !path[0])
-        file = freerdp_client_rdp_file_new();
+        file = RdpClientReadFile(NULL);
     return file;
 }
 
