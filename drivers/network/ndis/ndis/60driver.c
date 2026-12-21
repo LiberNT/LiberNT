@@ -1328,6 +1328,14 @@ Ndis6DispatchPnp(
     {
         case IRP_MN_START_DEVICE:
         {
+            /* A start can reach a started adapter with another resource set (IRP_MN_START_DEVICE documentation) */
+            if (Ext != NULL && Ext->Initialized)
+            {
+                Ndis6CallMiniportHaltEx(Adapter, NdisHaltDeviceStopped);
+                Ext->Initialized = FALSE;
+            }
+            ASSERT(Ext == NULL || !Ext->Initialized);
+
             /* MiniportStartDevice removes any private resources that the
              * optional post-bus FilterResourceRequirements callback added.
              * Windows invokes it before the START reaches lower drivers. */
