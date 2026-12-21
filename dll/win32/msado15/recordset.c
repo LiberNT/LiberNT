@@ -2908,7 +2908,15 @@ static HRESULT WINAPI recordset_MoveFirst( _Recordset *iface )
     }
 
     recordset->is_bof = recordset->is_eof = VARIANT_FALSE;
-    return cache_get( recordset, TRUE );
+    hr = cache_get( recordset, TRUE );
+#ifdef __LIBERNT__
+    if (SUCCEEDED(hr) && !recordset->current_row)
+    {
+        recordset->is_bof = recordset->is_eof = VARIANT_TRUE;
+        return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
+    }
+#endif
+    return hr;
 }
 
 static HRESULT WINAPI recordset_MoveLast( _Recordset *iface )
@@ -2937,7 +2945,15 @@ static HRESULT WINAPI recordset_MoveLast( _Recordset *iface )
     }
 
     recordset->is_bof = recordset->is_eof = VARIANT_FALSE;
-    return cache_get( recordset, FALSE );
+    hr = cache_get( recordset, FALSE );
+#ifdef __LIBERNT__
+    if (SUCCEEDED(hr) && !recordset->current_row)
+    {
+        recordset->is_bof = recordset->is_eof = VARIANT_TRUE;
+        return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
+    }
+#endif
+    return hr;
 }
 
 static inline void add_bool_prop(DBPROPSET *propset, DWORD options, DBPROPID id, BOOL b)

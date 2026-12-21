@@ -628,6 +628,21 @@ TestGetRows(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+TestEmptyMoves(void)
+{
+    IDispatch *Recordset = OpenNavigationRecordset();
+
+    if (!Recordset)
+        return;
+    Invoke(Recordset, L"MoveFirst", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_NO_CURRENT_RECORD);
+    CheckLong(Recordset, L"AbsolutePosition", -1);
+    Invoke(Recordset, L"MoveLast", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_NO_CURRENT_RECORD);
+    CheckLong(Recordset, L"AbsolutePosition", -1);
+    Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -646,5 +661,6 @@ START_TEST(RecordsetConfiguration)
     TestRecordStatus();
     TestEditMode();
     TestGetRows();
+    TestEmptyMoves();
     CoUninitialize();
 }
