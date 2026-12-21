@@ -12,6 +12,7 @@
 #include <limits.h>
 
 #define ADO_E_INVALID_ARGUMENT ((HRESULT)0x800a0bb9)
+#define ADO_E_ILLEGAL_OPERATION ((HRESULT)0x800a0c93)
 
 static const CLSID CLSID_Connection = {0x00000514, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 static const IID IID_Connection15 = {0x00000515, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
@@ -226,6 +227,25 @@ CheckCursorLocation(IDispatch *Connection)
     }
 }
 
+static void
+CheckMode(IDispatch *Connection)
+{
+    static const LONG Invalid[] = {32, 64, 128, -1, 0x400000, 0x400001, 0x10000000};
+    UINT i;
+
+    CheckLong(Connection, L"Mode", 0);
+    for (i = 0; i <= 31; ++i)
+    {
+        SetLong(Connection, L"Mode", i, S_OK);
+        CheckLong(Connection, L"Mode", i);
+    }
+    for (i = 0; i < ARRAYSIZE(Invalid); ++i)
+    {
+        SetLong(Connection, L"Mode", Invalid[i], ADO_E_ILLEGAL_OPERATION);
+        CheckLong(Connection, L"Mode", 31);
+    }
+}
+
 START_TEST(ConnectionConfiguration)
 {
     IDispatch *Connection = NULL, *Other = NULL;
@@ -241,6 +261,7 @@ START_TEST(ConnectionConfiguration)
     if (Connection)
     {
         CheckTimeouts(Connection);
+        CheckMode(Connection);
         CheckCursorLocation(Connection);
         IDispatch_Release(Connection);
     }
@@ -252,6 +273,7 @@ START_TEST(ConnectionConfiguration)
         CheckLong(Other, L"CommandTimeout", 30);
         CheckLong(Other, L"ConnectionTimeout", 15);
         CheckLong(Other, L"CursorLocation", 2);
+        CheckLong(Other, L"Mode", 0);
         IDispatch_Release(Other);
     }
     CoUninitialize();

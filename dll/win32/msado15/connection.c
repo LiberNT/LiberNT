@@ -575,6 +575,9 @@ static HRESULT WINAPI connection_put_Mode( _Connection *iface, ConnectModeEnum m
 
     TRACE( "%p, %u\n", iface, mode );
 
+    if (connection->state != adStateClosed) return MAKE_ADO_HRESULT( adErrObjectOpen );
+    if (mode & ~(adModeReadWrite | adModeShareExclusive | adModeShareDenyNone))
+        return MAKE_ADO_HRESULT( adErrIllegalOperation );
     connection->mode = mode;
     return S_OK;
 }
