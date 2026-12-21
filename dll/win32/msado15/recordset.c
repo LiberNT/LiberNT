@@ -2104,6 +2104,11 @@ static HRESULT WINAPI recordset_GetIDsOfNames( _Recordset *iface, REFIID riid, L
 static HRESULT WINAPI recordset_Invoke( _Recordset *iface, DISPID member, REFIID riid, LCID lcid, WORD flags,
                                          DISPPARAMS *params, VARIANT *result, EXCEPINFO *excep_info, UINT *arg_err )
 {
+#ifdef __LIBERNT__
+    enum { DISPID_RECORDSET_ABSOLUTE_POSITION = 0x3e8, DISPID_RECORDSET_MAX_RECORDS = 0x3f1,
+           DISPID_RECORDSET_RECORD_COUNT = 0x3f2, DISPID_RECORDSET_ABSOLUTE_PAGE = 0x417,
+           DISPID_RECORDSET_PAGE_COUNT = 0x41a };
+#endif
     struct recordset *recordset = impl_from_Recordset( iface );
     HRESULT hr;
     ITypeInfo *typeinfo;
@@ -2119,6 +2124,23 @@ static HRESULT WINAPI recordset_Invoke( _Recordset *iface, DISPID member, REFIID
         ITypeInfo_Release(typeinfo);
     }
 
+#ifdef __LIBERNT__
+    if (SUCCEEDED(hr) && (flags & DISPATCH_PROPERTYGET) && result && V_VT(result) == VT_I8 &&
+        (LONG)V_I8(result) == V_I8(result))
+    {
+        switch (member)
+        {
+        case DISPID_RECORDSET_ABSOLUTE_POSITION:
+        case DISPID_RECORDSET_ABSOLUTE_PAGE:
+        case DISPID_RECORDSET_MAX_RECORDS:
+        case DISPID_RECORDSET_RECORD_COUNT:
+        case DISPID_RECORDSET_PAGE_COUNT:
+            return VariantChangeType(result, result, 0, VT_I4);
+        default:
+            break;
+        }
+    }
+#endif
     return hr;
 }
 

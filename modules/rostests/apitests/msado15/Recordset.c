@@ -57,10 +57,14 @@ Invoke(IDispatch *Object, PWSTR Name, WORD Flags, VARIANT *Args, UINT Count, VAR
 static void
 CheckLong(IDispatch *Object, PWSTR Name, LONG Expected)
 {
+    BOOL IsRecordsetCount = !wcscmp(Name, L"AbsolutePosition") || !wcscmp(Name, L"AbsolutePage") ||
+                           !wcscmp(Name, L"MaxRecords") || !wcscmp(Name, L"RecordCount") ||
+                           !wcscmp(Name, L"PageCount");
     VARIANT Result;
     VariantInit(&Result);
     Invoke(Object, Name, DISPATCH_PROPERTYGET, NULL, 0, &Result, S_OK);
-    ok(V_VT(&Result) == VT_I4 || V_VT(&Result) == VT_I8, "%s returned type %u\n", wine_dbgstr_w(Name), V_VT(&Result));
+    ok(V_VT(&Result) == VT_I4 || (!IsRecordsetCount && V_VT(&Result) == VT_I8),
+       "%s returned type %u\n", wine_dbgstr_w(Name), V_VT(&Result));
     if (V_VT(&Result) == VT_I4)
         ok(V_I4(&Result) == Expected, "%s is %ld, expected %ld\n", wine_dbgstr_w(Name), V_I4(&Result), Expected);
     else if (V_VT(&Result) == VT_I8)
