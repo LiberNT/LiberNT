@@ -60,9 +60,6 @@ typedef [switch_type(DSROLE_PRIMARY_DOMAIN_INFO_LEVEL)] union _DSROLER_PRIMARY_D
     version(0.0),
     pointer_default(unique),
     endpoint("ncacn_np:[\\pipe\\lsarpc]")
-#ifndef __midl
-    ,explicit_handle
-#endif
 ]
 interface dssetup
 {

@@ -5,9 +5,11 @@ include_directories(
     ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys/lsass)
 
 add_rpc_files(server
-    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/dssetup.idl
     ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/lsa.idl)
 add_custom_target(lsasrv_lsa_s_header DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/lsa_s.h)
+
+add_rpc_file(server ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/dssetup.idl
+    ACF ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/dssetup.acf)
 spec2def(lsasrv.dll lsasrv.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
