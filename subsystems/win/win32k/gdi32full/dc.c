@@ -2707,6 +2707,7 @@ INT WINAPI SetICMMode( HDC hdc, INT mode )
     if (!(dc_attr = get_dc_attr( hdc ))) return 0;
     if (mode == ICM_QUERY) return dc_attr->icm_mode;
     if (mode != ICM_ON && mode != ICM_OFF && mode != ICM_DONE_OUTSIDEDC) return 0;
+    if (mode != ICM_DONE_OUTSIDEDC && dc_attr->emf && !EMFDC_SetICMMode( dc_attr, mode )) return 0;
     return NtGdiSetIcmMode( hdc, ICM_SET_MODE, mode );
 }
 
