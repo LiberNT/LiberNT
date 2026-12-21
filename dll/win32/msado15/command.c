@@ -50,6 +50,7 @@ struct command
     BSTR             text;
 #ifdef __LIBERNT__
     BSTR             dialect;
+    BSTR             name;
     IUnknown        *stream;
 #endif
     _Connection     *connection;
@@ -325,6 +326,7 @@ static ULONG WINAPI command_Release( _Command *iface )
         if (command->connection) _Connection_Release(command->connection);
 #ifdef __LIBERNT__
         SysFreeString(command->dialect);
+        SysFreeString(command->name);
         if (command->stream) IUnknown_Release(command->stream);
         SysFreeString(command->text);
 #else
@@ -954,14 +956,80 @@ static HRESULT WINAPI command_get_CommandType( _Command *iface, CommandTypeEnum 
 
 static HRESULT WINAPI command_get_Name(_Command *iface, BSTR *name)
 {
+#ifdef __LIBERNT__
+    struct command *command = impl_from_Command(iface);
+
+    TRACE("%p, %p\n", command, name);
+    if (!name) return E_POINTER;
+    *name = NULL;
+    if (command->name)
+    {
+        *name = SysAllocStringLen(command->name, SysStringLen(command->name));
+        if (!*name) return E_OUTOFMEMORY;
+    }
+    return S_OK;
+#else
     FIXME( "%p, %p\n", iface, name );
     return E_NOTIMPL;
+#endif
 }
+
+#ifdef __LIBERNT__
+static HRESULT validate_command_name(BSTR name, UINT length)
+{
+    static const WCHAR *const dispatch_names[] =
+    {
+        L"QueryInterface", L"AddRef", L"Release", L"GetTypeInfoCount", L"GetTypeInfo", L"GetIDsOfNames", L"Invoke"
+    };
+    ITypeInfo *typeinfo;
+    DISPID id;
+    HRESULT hr;
+    UINT i;
+
+    if (!length) return MAKE_ADO_HRESULT(adErrInvalidArgument);
+    for (i = 0; i < length; ++i)
+    {
+        WCHAR ch = name[i];
+
+        if (ch >= 0x80 || ch == '_' || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+            (i && ch >= '0' && ch <= '9'))
+            continue;
+        return MAKE_ADO_HRESULT(adErrInvalidArgument);
+    }
+
+    for (i = 0; i < ARRAY_SIZE(dispatch_names); ++i)
+        if (CompareStringOrdinal(name, -1, dispatch_names[i], -1, TRUE) == CSTR_EQUAL)
+            return MAKE_ADO_HRESULT(adErrInvalidArgument);
+
+    hr = get_typeinfo(Connection_tid, &typeinfo);
+    if (FAILED(hr)) return hr;
+    hr = ITypeInfo_GetIDsOfNames(typeinfo, &name, 1, &id);
+    ITypeInfo_Release(typeinfo);
+    if (SUCCEEDED(hr)) return MAKE_ADO_HRESULT(adErrInvalidArgument);
+    return hr == DISP_E_UNKNOWNNAME || hr == TYPE_E_ELEMENTNOTFOUND ? S_OK : hr;
+}
+#endif
 
 static HRESULT WINAPI command_put_Name( _Command *iface, BSTR name )
 {
+#ifdef __LIBERNT__
+    struct command *command = impl_from_Command(iface);
+    UINT length = SysStringLen(name);
+    BSTR copy;
+    HRESULT hr;
+
+    TRACE("%p, %s\n", command, debugstr_w(name));
+    hr = validate_command_name(name, length);
+    if (FAILED(hr)) return hr;
+    copy = SysAllocStringLen(name, length);
+    if (!copy) return E_OUTOFMEMORY;
+    SysFreeString(command->name);
+    command->name = copy;
+    return S_OK;
+#else
     FIXME( "%p, %s\n", iface, debugstr_w(name) );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI command_get_State( _Command *iface, LONG *state )
@@ -1184,6 +1252,7 @@ HRESULT Command_create( void **obj )
     command->text = NULL;
 #ifdef __LIBERNT__
     command->dialect = NULL;
+    command->name = NULL;
     command->stream = NULL;
 #endif
     command->connection = NULL;

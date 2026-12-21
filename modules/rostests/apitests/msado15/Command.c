@@ -386,6 +386,43 @@ TestExecute(IDispatch *Command)
     VariantClear(&Affected);
 }
 
+static void
+TestCommandName(IDispatch *Command)
+{
+    static const WCHAR UnicodeName[] = L"\x0416Query9";
+    static const WCHAR Embedded[] = L"Good\0Bad";
+    static const PCWSTR Rejected[] =
+    {
+        L"9start", L"Query One", L"query.one", L"connectionstring", L"OpenSchema", L"GetTypeInfo", L"", NULL
+    };
+    VARIANT Arg = {0};
+    UINT Index;
+
+    CheckString(Command, L"Name", NULL);
+    PutString(Command, L"Name", L"_name", S_OK);
+    CheckString(Command, L"Name", L"_name");
+    PutString(Command, L"Name", L"CommandText", S_OK);
+    CheckString(Command, L"Name", L"CommandText");
+    PutString(Command, L"Name", UnicodeName, S_OK);
+    CheckString(Command, L"Name", UnicodeName);
+
+    for (Index = 0; Index < ARRAY_SIZE(Rejected); ++Index)
+    {
+        PutString(Command, L"Name", Rejected[Index], ADO_E_INVALID_ARGUMENT);
+        CheckString(Command, L"Name", UnicodeName);
+    }
+
+    V_VT(&Arg) = VT_BSTR;
+    V_BSTR(&Arg) = SysAllocStringLen(Embedded, ARRAY_SIZE(Embedded) - 1);
+    ok(V_BSTR(&Arg) != NULL, "Failed to allocate a name with an embedded NUL\n");
+    if (V_BSTR(&Arg))
+    {
+        InvokeCommand(Command, L"Name", DISPATCH_PROPERTYPUT, &Arg, NULL, ADO_E_INVALID_ARGUMENT);
+        CheckString(Command, L"Name", UnicodeName);
+        VariantClear(&Arg);
+    }
+}
+
 START_TEST(Command)
 {
     IDispatch *Command, *Other;
@@ -410,6 +447,7 @@ START_TEST(Command)
         TestCommandType(Command);
         TestActiveConnection(Command);
         TestExecute(Command);
+        TestCommandName(Command);
         InvokeCommand(Command, L"Cancel", DISPATCH_METHOD, NULL, NULL, S_OK);
         CheckLong(Command, L"State", 0);
         CheckLong(Command, L"CommandTimeout", LONG_MAX);
@@ -419,6 +457,7 @@ START_TEST(Command)
         if (SUCCEEDED(hr))
         {
             CheckLong(Other, L"CommandTimeout", 30);
+            CheckString(Other, L"Name", NULL);
             IDispatch_Release(Other);
         }
         IDispatch_Release(Command);
