@@ -1027,6 +1027,44 @@ TestMarshalOptions(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+CheckBoolean(IDispatch *Recordset, PWSTR Name, VARIANT_BOOL Expected)
+{
+    VARIANT Result;
+
+    VariantInit(&Result);
+    Invoke(Recordset, Name, DISPATCH_PROPERTYGET, NULL, 0, &Result, S_OK);
+    ok(V_VT(&Result) == VT_BOOL, "%s returned type %u\n", wine_dbgstr_w(Name), V_VT(&Result));
+    if (V_VT(&Result) == VT_BOOL)
+        ok(V_BOOL(&Result) == Expected, "%s returned %d, expected %d\n",
+           wine_dbgstr_w(Name), V_BOOL(&Result), Expected);
+    VariantClear(&Result);
+}
+
+static void
+TestStayInSync(void)
+{
+    IDispatch *Recordset = NewRecordset();
+
+    if (!Recordset)
+        return;
+
+    CheckBoolean(Recordset, L"StayInSync", VARIANT_TRUE);
+    PutLong(Recordset, L"StayInSync", 0, S_OK);
+    CheckBoolean(Recordset, L"StayInSync", VARIANT_FALSE);
+    PutLong(Recordset, L"CursorLocation", 3, S_OK);
+    if (OpenRecordset(Recordset, NULL, 0))
+    {
+        CheckBoolean(Recordset, L"StayInSync", VARIANT_FALSE);
+        PutLong(Recordset, L"StayInSync", -1, S_OK);
+        CheckBoolean(Recordset, L"StayInSync", VARIANT_TRUE);
+        PutLong(Recordset, L"StayInSync", 0, S_OK);
+        Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckBoolean(Recordset, L"StayInSync", VARIANT_FALSE);
+    }
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -1054,5 +1092,6 @@ START_TEST(RecordsetConfiguration)
     TestCancelAddNew();
     TestCompareBookmarks();
     TestMarshalOptions();
+    TestStayInSync();
     CoUninitialize();
 }

@@ -141,6 +141,7 @@ struct recordset
     LONG               page_size;
     BOOL               local_rows;
     MarshalOptionsEnum marshal_options;
+    VARIANT_BOOL       stay_in_sync;
     PositionEnum_Param add_origin;
 #endif
 
@@ -4218,14 +4219,33 @@ static HRESULT WINAPI recordset_get_ActiveCommand( _Recordset *iface, IDispatch 
 
 static HRESULT WINAPI recordset_put_StayInSync( _Recordset *iface, VARIANT_BOOL stay_in_sync )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+
+    TRACE( "%p, %d\n", iface, stay_in_sync );
+
+    recordset->stay_in_sync = stay_in_sync ? VARIANT_TRUE : VARIANT_FALSE;
+    return S_OK;
+#else
     FIXME( "%p, %d\n", iface, stay_in_sync );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_get_StayInSync( _Recordset *iface, VARIANT_BOOL *stay_in_sync )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+
+    TRACE( "%p, %p\n", iface, stay_in_sync );
+
+    if (!stay_in_sync) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    *stay_in_sync = recordset->stay_in_sync;
+    return S_OK;
+#else
     FIXME( "%p, %p\n", iface, stay_in_sync );
     return E_NOTIMPL;
+#endif
 }
 
 #ifdef __LIBERNT__
@@ -5077,6 +5097,7 @@ HRESULT Recordset_create( void **obj )
     recordset->cursor_type = adOpenForwardOnly;
 #ifdef __LIBERNT__
     recordset->page_size = 10;
+    recordset->stay_in_sync = VARIANT_TRUE;
 #endif
     recordset->lock_type = adLockReadOnly;
     recordset->row_set = NULL;
