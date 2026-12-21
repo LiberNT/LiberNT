@@ -216,35 +216,6 @@ static HRESULT WINAPI parameters_Append(Parameters *iface, IDispatch *object)
     return S_OK;
 }
 
-static HRESULT WINAPI parameters_Delete(Parameters *iface, VARIANT index)
-{
-    struct command *command = impl_from_Parameters( iface );
-    struct param_item *para;
-    int cnt = 0;
-
-    TRACE( "%p, %s\n", iface, debugstr_variant(&index));
-
-    if (V_VT(&index) != VT_I4)
-    {
-        FIXME("Unsupported index type %d\n", V_VT(&index));
-        return E_NOTIMPL;
-    }
-
-    LIST_FOR_EACH_ENTRY(para, &command->parameters, struct param_item, entry)
-    {
-        if(cnt == V_I4(&index))
-        {
-            list_remove(&para->entry);
-            if (para->param)
-                IDispatch_Release(para->param);
-            free(para);
-            return S_OK;
-        }
-        cnt++;
-    }
-
-    return MAKE_ADO_HRESULT(adErrItemNotFound);
-}
 
 static struct param_item *parameters_find_ordinal(struct command *command, VARIANT *index)
 {
@@ -285,10 +256,12 @@ static struct param_item *parameters_find_ordinal(struct command *command, VARIA
 static struct param_item *parameters_find_item(struct command *command, VARIANT *index)
 {
     struct param_item *item;
-    BSTR wanted = V_BSTR(index);
+    BSTR wanted;
 
     if (V_VT(index) != VT_BSTR)
         return parameters_find_ordinal(command, index);
+
+    wanted = V_BSTR(index);
 
     LIST_FOR_EACH_ENTRY_REV(item, &command->parameters, struct param_item, entry)
     {
@@ -307,6 +280,22 @@ static struct param_item *parameters_find_item(struct command *command, VARIANT 
             return item;
     }
     return NULL;
+}
+
+static HRESULT WINAPI parameters_Delete(Parameters *iface, VARIANT index)
+{
+    struct command *command = impl_from_Parameters(iface);
+    struct param_item *item;
+
+    TRACE("%p, %s\n", iface, debugstr_variant(&index));
+    item = parameters_find_item(command, &index);
+    if (!item)
+        return MAKE_ADO_HRESULT(adErrItemNotFound);
+
+    list_remove(&item->entry);
+    IDispatch_Release(item->param);
+    free(item);
+    return S_OK;
 }
 
 static HRESULT WINAPI parameters_get_Item(Parameters *iface, VARIANT index, _Parameter **object)

@@ -286,6 +286,28 @@ CheckNamedItem(IDispatch *Collection, PCWSTR IndexName, PCWSTR Expected)
 }
 
 static void
+TestDelete(IDispatch *Collection)
+{
+    VARIANT Index = {0};
+
+    V_VT(&Index) = VT_BSTR;
+    V_BSTR(&Index) = SysAllocString(L"ALPHA");
+    Invoke(Collection, L"Delete", DISPATCH_METHOD, &Index, 1, NULL, S_OK);
+    CheckLong(Collection, L"Count", 2);
+    CheckNamedItem(Collection, L"alpha", L"Alpha");
+    Invoke(Collection, L"Delete", DISPATCH_METHOD, &Index, 1, NULL, S_OK);
+    CheckNamedItem(Collection, L"alpha", NULL);
+    Invoke(Collection, L"Delete", DISPATCH_METHOD, &Index, 1, NULL, ADO_E_ITEM_NOT_FOUND);
+    VariantClear(&Index);
+
+    V_VT(&Index) = VT_I2;
+    V_I2(&Index) = 0;
+    CheckItem(Collection, &Index, L"Beta");
+    Invoke(Collection, L"Delete", DISPATCH_METHOD, &Index, 1, NULL, S_OK);
+    CheckLong(Collection, L"Count", 0);
+}
+
+static void
 TestCollection(IDispatch *Command)
 {
     static const PCWSTR Names[] = {L"Alpha", L"Beta", L"alpha"};
@@ -312,6 +334,7 @@ TestCollection(IDispatch *Command)
         CheckNamedItem(Collection, L"ALPHA", L"alpha");
         CheckNamedItem(Collection, L"0", NULL);
         CheckNamedItem(Collection, L"missing", NULL);
+        TestDelete(Collection);
     }
     VariantClear(&Result);
 }
