@@ -481,6 +481,9 @@ RtlNumberOfSetBits(
     BITMAP_INDEX BitCount = 0;
     ULONG Shift;
 
+    if (BitMapHeader->SizeOfBitMap == 0)
+        return 0;
+
     Byte = (PUCHAR)BitMapHeader->Buffer;
     MaxByte = Byte + BitMapHeader->SizeOfBitMap / 8;
 

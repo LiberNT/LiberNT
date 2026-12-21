@@ -283,6 +283,9 @@ Test_RtlNumberOfSetBits(void)
     RTL_BITMAP BitMapHeader;
     ULONG *Buffer;
 
+    RtlInitializeBitMap(&BitMapHeader, NULL, 0);
+    ok_int(RtlNumberOfSetBits(&BitMapHeader), 0);
+
     Buffer = AllocateGuarded(2 * sizeof(*Buffer));
     Buffer[0] = 0xff00ff0f;
     Buffer[1] = 0x3F303F30;
