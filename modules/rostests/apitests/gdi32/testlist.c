@@ -125,6 +125,7 @@ extern void func_SymbolFont(void);
 extern void func_TextTransform(void);
 extern void func_TransparentBlt(void);
 extern void func_TypoMetrics(void);
+extern void func_UserStylePen(void);
 
 const struct test winetest_testlist[] =
 {
@@ -251,6 +252,7 @@ const struct test winetest_testlist[] =
     { "TextTransform", func_TextTransform },
     { "TransparentBlt", func_TransparentBlt },
     { "TypoMetrics", func_TypoMetrics },
+    { "UserStylePen", func_UserStylePen },
 
     { 0, 0 }
 };

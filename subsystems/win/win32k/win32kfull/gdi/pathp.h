@@ -52,6 +52,8 @@ typedef struct _W32K_PEN_INFO
     COLORREF Color;
     BOOLEAN Null;
     BOOLEAN Wide;
+    ULONG StyleCount;
+    ULONG StyleEntries[16];
 } W32K_PEN_INFO, *PW32K_PEN_INFO;
 
 static inline

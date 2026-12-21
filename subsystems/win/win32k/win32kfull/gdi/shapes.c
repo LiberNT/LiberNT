@@ -81,6 +81,10 @@ W32kPenInfo(
         Info->Type = Pen->Width > 1 ? PS_GEOMETRIC : PS_COSMETIC;
     Info->Null = (Pen->Style & PS_STYLE_MASK) == PS_NULL || Pen->Brush.lbStyle == BS_NULL;
     Info->Color = (Pen->Flags & W32K_PEN_DC) ? Context->Attr.PenColor : Pen->Brush.lbColor;
+    C_ASSERT(sizeof(Info->StyleEntries) == sizeof(Pen->StyleEntries));
+    ASSERT(Pen->StyleCount <= RTL_NUMBER_OF(Pen->StyleEntries));
+    Info->StyleCount = min(Pen->StyleCount, (ULONG)RTL_NUMBER_OF(Info->StyleEntries));
+    RtlCopyMemory(Info->StyleEntries, Pen->StyleEntries, Info->StyleCount * sizeof(ULONG));
     if (Info->Type == PS_COSMETIC || Pen->Width == 0)
     {
         Info->Width = 1;
@@ -204,13 +208,13 @@ W32kFillGdiPath(
     return Result;
 }
 
-#define W32K_COSMETIC_STYLE_MAX 6
+#define W32K_COSMETIC_STYLE_MAX 16
 
-/* The predefined cosmetic styles in style steps */
+/* The cosmetic styles in style steps: the predefined ones, or the entries of a user style */
 static
 ULONG
 W32kCosmeticStyle(
-    _In_ ULONG PenStyle,
+    _In_ const W32K_PEN_INFO *Pen,
     _Out_writes_(W32K_COSMETIC_STYLE_MAX) FLOAT_LONG *Style)
 {
     static const LONG Dash[] = { 6, 2 };
@@ -221,8 +225,15 @@ W32kCosmeticStyle(
     ULONG Count;
     ULONG Index;
 
-    switch (PenStyle & PS_STYLE_MASK)
+    C_ASSERT(RTL_FIELD_SIZE(W32K_PEN_INFO, StyleEntries) / sizeof(ULONG) == W32K_COSMETIC_STYLE_MAX);
+
+    switch (Pen->Style & PS_STYLE_MASK)
     {
+        case PS_USERSTYLE:
+            ASSERT(Pen->StyleCount <= W32K_COSMETIC_STYLE_MAX);
+            for (Index = 0; Index < Pen->StyleCount; Index++)
+                Style[Index].l = (LONG)Pen->StyleEntries[Index];
+            return Pen->StyleCount;
         case PS_DASH:
             Lengths = Dash;
             Count = RTL_NUMBER_OF(Dash);
@@ -271,7 +282,7 @@ W32kStrokeGdiPath(
     Attributes.iEndCap = ENDCAP_ROUND;
     Attributes.elWidth.l = 1;
     if (Pen->Type == PS_COSMETIC)
-        Count = W32kCosmeticStyle(Pen->Style, Style);
+        Count = W32kCosmeticStyle(Pen, Style);
     if ((Pen->Style & PS_STYLE_MASK) == PS_ALTERNATE)
     {
         Attributes.fl |= LA_ALTERNATE;
@@ -284,7 +295,7 @@ W32kStrokeGdiPath(
     }
     else if ((Pen->Style & PS_STYLE_MASK) != PS_SOLID && (Pen->Style & PS_STYLE_MASK) != PS_INSIDEFRAME)
     {
-        /* FIXME: user-styled cosmetic pens and styled one-pixel geometric pens are drawn solid */
+        /* FIXME: styled one-pixel geometric pens are drawn solid */
     }
     if (Path.RecordCount != 0 && Gap != NULL && (Attributes.fl & (LA_ALTERNATE | LA_STYLED)))
     {

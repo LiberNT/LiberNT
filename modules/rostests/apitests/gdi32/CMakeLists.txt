@@ -119,7 +119,8 @@ list(APPEND SOURCE
     SymbolFont.c
     TextTransform.c
     TransparentBlt.c
-    TypoMetrics.c)
+    TypoMetrics.c
+    UserStylePen.c)
 
 list(APPEND PCH_SKIP_SOURCE
     ArabicJoining.c
