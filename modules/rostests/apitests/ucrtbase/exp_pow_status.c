@@ -36,6 +36,13 @@
 #define D_EIGHT   0x4020000000000000ULL
 #define D_M1030   0xc090180000000000ULL
 #define D_2M1030  0x0000100000000000ULL
+#define D_M7445   0xc087410000000000ULL  /* -744.5 */
+#define D_M7440   0xc087400000000000ULL  /* -744.0 */
+#define D_EXP_DENTH 0xc0874046dfefd9d0ULL /* exp denormal threshold */
+#define D_EXP_DENT1 0xc0874046dfefd9cfULL /* one ulp below it */
+#define D_EXP_MINTH 0xc0874910d52d3051ULL /* exp zero threshold */
+#define D_EXP_MINP1 0xc0874910d52d3052ULL /* one ulp past it */
+#define D_M7452   0xc087493333333333ULL  /* -745.2 */
 #define D_HALF    0x3fe0000000000000ULL
 #define D_Y1477_3125 0x4097154000000000ULL
 #define D_Y1477_375  0x4097158000000000ULL
@@ -106,6 +113,13 @@ static const ROW Rows[] =
     { Exp,   "exp(snan)",       D_SNAN,  0,       D_QNAN,  ERRNO_KEPT, 0 },
     { Exp,   "exp(710)",        D_710,   0,       D_INF,   ERANGE,     _SW_OVERFLOW | _SW_INEXACT },
     { Exp,   "exp(709.78)",     D_70978, 0,       D_E70978, ERRNO_KEPT, _SW_INEXACT },
+    { Exp,   "exp(-744.5)",     D_M7445, 0,       D_TINY,  ERRNO_KEPT, 0 },
+    { Exp,   "exp(-744.0)",     D_M7440, 0,       0x2,     ERRNO_KEPT, _SW_DENORMAL | _SW_UNDERFLOW | _SW_INEXACT },
+    { Exp,   "exp(den-thresh)", D_EXP_DENTH, 0,   0x2,     ERRNO_KEPT, _SW_DENORMAL | _SW_UNDERFLOW | _SW_INEXACT },
+    { Exp,   "exp(den-thresh-1)", D_EXP_DENT1, 0, 0x2,     ERRNO_KEPT, _SW_DENORMAL | _SW_UNDERFLOW | _SW_INEXACT },
+    { Exp,   "exp(zero-thresh)", D_EXP_MINTH, 0,  D_TINY,  ERRNO_KEPT, 0 },
+    { Exp,   "exp(zero-thresh+1)", D_EXP_MINP1, 0, D_ZERO, ERRNO_KEPT, _SW_UNDERFLOW | _SW_INEXACT },
+    { Exp,   "exp(-745.2)",     D_M7452, 0,       D_ZERO,  ERRNO_KEPT, _SW_UNDERFLOW | _SW_INEXACT },
     { ExpF,  "expf(qnan)",      F_QNAN,  0,       F_QNAN,  ERRNO_KEPT, 0 },
     { ExpF,  "expf(-qnan)",     F_NQNAN, 0,       F_NQNAN, ERRNO_KEPT, 0 },
     { ExpF,  "expf(snan)",      F_SNAN,  0,       F_QNAN,  ERRNO_KEPT, 0 },
