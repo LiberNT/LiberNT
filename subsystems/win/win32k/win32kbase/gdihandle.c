@@ -652,6 +652,7 @@ W32kMapGdiSharedMemory(
     ASSERT(W32kGdiSharedSection != NULL);
 
     Peb32 = PsGetProcessWow64Process(Process);
+    ASSERT(Peb32 == NULL || (ULONG_PTR)Peb32 < (ULONG_PTR)MM_USER_PROBE_ADDRESS);
     Status = MmMapViewOfSection(W32kGdiSharedSection, Process, &Base, Peb32 != NULL ? 1 : 0, 0, NULL, &ViewSize,
                                 ViewUnmap, 0, PAGE_READONLY);
     if (!NT_SUCCESS(Status))

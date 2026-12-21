@@ -186,14 +186,14 @@ NTAPI
 PsGetProcessWow64Process(
     _In_ PEPROCESS Process)
 {
-    return Process->WoW64Process;
+    return PsGetProcessPeb32(Process);
 }
 
 PVOID
 NTAPI
 PsGetCurrentProcessWow64Process(VOID)
 {
-    return PsGetCurrentProcess()->WoW64Process;
+    return PsGetProcessPeb32(PsGetCurrentProcess());
 }
 
 PVOID

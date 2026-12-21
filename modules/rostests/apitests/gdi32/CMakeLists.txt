@@ -44,6 +44,7 @@ list(APPEND SOURCE
     GdiApiSetHost.c
     GdiBatch.c
     GdiHandleExtension.c
+    GdiSharedHandleTable.c
     FrameRgn.c
     GdiConvertBitmap.c
     GdiConvertBrush.c
