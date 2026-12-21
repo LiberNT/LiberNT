@@ -169,6 +169,7 @@ extern void func_RecentDocs(void);
 extern void func_RunFileDlg(void);
 extern void func_PreviewHandler(void);
 extern void func_QuickAccessPin(void);
+extern void func_QuickAccessPins(void);
 
 const struct test winetest_testlist[] =
 {
@@ -183,6 +184,7 @@ const struct test winetest_testlist[] =
     { "RunFileDlg", func_RunFileDlg },
     { "PreviewHandler", func_PreviewHandler },
     { "QuickAccessPin", func_QuickAccessPin },
+    { "QuickAccessPins", func_QuickAccessPins },
     { "WindowPropertyStore", func_WindowPropertyStore },
     { "StartButtonExplorerMenu", func_StartButtonExplorerMenu },
     { "ShellMergeMenusBitmap", func_ShellMergeMenusBitmap },
