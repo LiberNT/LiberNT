@@ -108,6 +108,8 @@ PsFindPwsh(
     _Out_writes_z_(PathLength) PWSTR Path,
     _In_ DWORD PathLength)
 {
+    PWSTR PathList;
+    DWORD PathListLength;
     DWORD Length;
 
     if (PsFindInstalledPwsh(Path, PathLength) ||
@@ -117,7 +119,19 @@ PsFindPwsh(
         return TRUE;
     }
 
-    Length = SearchPathW(NULL, L"pwsh.exe", NULL, PathLength, Path, NULL);
+    /* Without a path of its own, SearchPathW also looks in the current folder, where anybody may have put a pwsh.exe. */
+    PathListLength = GetEnvironmentVariableW(L"Path", NULL, 0);
+    if (!PathListLength)
+        return FALSE;
+    PathList = HeapAlloc(GetProcessHeap(), 0, PathListLength * sizeof(WCHAR));
+    if (!PathList)
+        return FALSE;
+    Length = GetEnvironmentVariableW(L"Path", PathList, PathListLength);
+    if (Length && Length < PathListLength)
+        Length = SearchPathW(PathList, L"pwsh.exe", NULL, PathLength, Path, NULL);
+    else
+        Length = 0;
+    HeapFree(GetProcessHeap(), 0, PathList);
     return Length != 0 && Length < PathLength;
 }
 

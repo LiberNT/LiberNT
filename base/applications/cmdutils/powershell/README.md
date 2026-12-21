@@ -46,7 +46,8 @@ get PowerShell 7 with their command line translated:
 - It runs the PowerShell 7 of its own bitness, found under
   `HKLM\SOFTWARE\Microsoft\PowerShellCore\InstalledVersions` in its own
   registry view. Without one it takes `pwsh.exe` from the App Paths key, which
-  both views share, then from the Path: a 32-bit `powershell.exe` runs the
+  both views share, then from the folders of the Path, never from the current
+  folder: a 32-bit `powershell.exe` runs the
   64-bit PowerShell 7 only when no 32-bit one is installed. With no PowerShell
   7 at all, it prints that PowerShell 7 is needed and exits with 1.
 - The Windows PowerShell 5.1 parameters and their abbreviations are mapped to

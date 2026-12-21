@@ -528,6 +528,27 @@ static void test_machine_policy(void)
     RegCloseKey(key);
 }
 
+/* A pwsh.exe in the current folder may be anybody's program. */
+static void test_planted_engine(void)
+{
+    static char output[256];
+    WCHAR planted[MAX_PATH], folder[MAX_PATH], self[MAX_PATH];
+    DWORD exit_code = 0xdeadbeef;
+    BOOL ret;
+
+    GetModuleFileNameW(NULL, self, ARRAYSIZE(self));
+    StringCchPrintfW(planted, ARRAYSIZE(planted), L"%s\\pwsh.exe", s_dir);
+    ok(CopyFileW(self, planted, FALSE), "CopyFileW failed with %lu\n", GetLastError());
+    GetCurrentDirectoryW(ARRAYSIZE(folder), folder);
+    ok(SetCurrentDirectoryW(s_dir), "SetCurrentDirectoryW failed with %lu\n", GetLastError());
+    ret = run_powershell(L"-NoProfile -Command \"exit 3\"", NULL, &exit_code, output, sizeof(output));
+    ok(ret, "powershell.exe did not run, error %lu\n", GetLastError());
+    ok(!output[0], "The pwsh.exe of the current folder ran: %s\n", output);
+    ok(exit_code == 1, "The exit code is %lu\n", exit_code);
+    SetCurrentDirectoryW(folder);
+    delete_file(L"pwsh.exe");
+}
+
 /* Without a 32-bit PowerShell 7 the 32-bit launcher has only the 64-bit one to run. */
 static BOOL has_32bit_engine(void)
 {
@@ -728,7 +749,10 @@ START_TEST(launcher)
         return;
     }
     if (!engine_runs() && !pwsh_installed())
+    {
+        test_planted_engine();
         skip("PowerShell 7 is not installed\n");
+    }
     else
     {
         static void (*const tests[])(void) =
