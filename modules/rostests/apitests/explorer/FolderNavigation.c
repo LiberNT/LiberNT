@@ -5,10 +5,12 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#define COBJMACROS
 #include <apitest.h>
 #include <windows.h>
 #include <commctrl.h>
 #include <shellapi.h>
+#include <exdisp.h>
 #include <strsafe.h>
 
 #define FOLDER_NAME L"lntnav"
@@ -279,6 +281,91 @@ GetFolderIcon(HWND Window, WPARAM Kind)
     return (HICON)Result;
 }
 
+static BOOL
+FolderNavigationComplete(IShellWindows *Windows, HWND Window)
+{
+    LONG Count, Index;
+    VARIANT Item;
+
+    if (FAILED(IShellWindows_get_Count(Windows, &Count)))
+        return FALSE;
+    VariantInit(&Item);
+    V_VT(&Item) = VT_I4;
+    for (Index = 0; Index < Count; ++Index)
+    {
+        IDispatch *Dispatch = NULL;
+        IWebBrowser2 *Browser;
+        SHANDLE_PTR Handle;
+        READYSTATE State;
+        BOOL Ready;
+
+        V_I4(&Item) = Index;
+        if (FAILED(IShellWindows_Item(Windows, Item, &Dispatch)) || !Dispatch)
+            continue;
+        if (FAILED(IDispatch_QueryInterface(Dispatch, &IID_IWebBrowser2, (void **)&Browser)))
+        {
+            IDispatch_Release(Dispatch);
+            continue;
+        }
+        IDispatch_Release(Dispatch);
+        Ready = IWebBrowser2_get_HWND(Browser, &Handle) == S_OK && (HWND)Handle == Window &&
+                IWebBrowser2_get_ReadyState(Browser, &State) == S_OK && State == READYSTATE_COMPLETE;
+        IWebBrowser2_Release(Browser);
+        if (Ready)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL
+WaitForFolderNavigation(HWND Window)
+{
+    IShellWindows *Windows;
+    BOOL Ready = FALSE;
+    DWORD Start = GetTickCount();
+
+    /* On LiberNT the caption is assigned after OnCreate has set both icons.
+     * Windows can publish the caption before the initial navigation finishes. */
+    if (is_reactos())
+        return TRUE;
+    if (FAILED(CoInitialize(NULL)))
+        return FALSE;
+    if (SUCCEEDED(CoCreateInstance(&CLSID_ShellWindows, NULL, CLSCTX_LOCAL_SERVER,
+                                   &IID_IShellWindows, (void **)&Windows)))
+    {
+        do
+        {
+            Ready = FolderNavigationComplete(Windows, Window);
+            if (!Ready)
+                Sleep(20);
+        } while (!Ready && GetTickCount() - Start < 5000);
+        IShellWindows_Release(Windows);
+    }
+    CoUninitialize();
+    return Ready;
+}
+
+static HICON
+WaitForFolderIcon(HWND Window)
+{
+    DWORD Start = GetTickCount();
+    DWORD Elapsed;
+    DWORD_PTR Result;
+
+    /* UpdateWindowIcon sets ICON_BIG last. Windows 11 can leave ICON_SMALL
+     * unset, so wait for a usable large icon before changing either slot. */
+    while ((Elapsed = GetTickCount() - Start) < 3000)
+    {
+        if (!SendMessageTimeoutW(Window, WM_GETICON, ICON_BIG, 0,
+                                 SMTO_ABORTIFHUNG, 3000 - Elapsed, &Result))
+            break;
+        if (IsLiveIcon((HICON)Result))
+            return (HICON)Result;
+        Sleep(10);
+    }
+    return NULL;
+}
+
 START_TEST(FolderIcons)
 {
     WCHAR Temp[MAX_PATH], Folder[MAX_PATH], Name[64], Title[MAX_PATH];
@@ -314,26 +401,28 @@ START_TEST(FolderIcons)
     if (Window)
     {
         Thread = OpenThread(SYNCHRONIZE, FALSE, GetWindowThreadProcessId(Window, NULL));
+        if (!WaitForFolderNavigation(Window))
+        {
+            ok(FALSE, "Initial folder navigation did not complete\n");
+            goto CloseFolder;
+        }
+        Large = WaitForFolderIcon(Window);
+        ok(Large != NULL, "Initial folder icon setup timed out\n");
+        if (!Large)
+            goto CloseFolder;
         Small = GetFolderIcon(Window, ICON_SMALL);
-        Large = GetFolderIcon(Window, ICON_BIG);
         /* Windows 11 can return a non-icon value for ICON_SMALL. */
         if (!IsLiveIcon(Small))
             trace("No live initial small icon (%p)\n", Small);
-        ok(IsLiveIcon(Large), "Missing large folder icon\n");
 
         Caller = CopyIcon(LoadIcon(NULL, IDI_INFORMATION));
         ok(Caller != NULL, "Cannot copy the caller icon\n");
         if (Caller)
         {
-            BOOL Installed = FALSE;
-            /* Explorer can finish setting the initial icon after showing the window. */
-            for (Try = 0; Try < 3 && !Installed; ++Try)
-            {
-                if (!SendMessageTimeoutW(Window, WM_SETICON, ICON_SMALL, (LPARAM)Caller,
-                                         SMTO_ABORTIFHUNG, 3000, &Result))
-                    break;
+            BOOL Installed = SendMessageTimeoutW(Window, WM_SETICON, ICON_SMALL, (LPARAM)Caller,
+                                                 SMTO_ABORTIFHUNG, 3000, &Result) != 0;
+            if (Installed)
                 Installed = GetFolderIcon(Window, ICON_SMALL) == Caller;
-            }
             ok(Installed, "Could not install the caller icon\n");
             if (Installed)
             {
@@ -353,6 +442,7 @@ START_TEST(FolderIcons)
             }
         }
 
+CloseFolder:
         /* The folder object is released after the window's message loop exits. */
         PostMessageW(Window, WM_CLOSE, 0, 0);
         Wait = Thread ? WaitForSingleObject(Thread, 10000) : WAIT_FAILED;
