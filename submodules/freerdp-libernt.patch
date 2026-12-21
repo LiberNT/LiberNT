@@ -271,7 +271,7 @@ diff -ruN a/client/Windows/wf_client.c b/client/Windows/wf_client.c
 diff -ruN a/client/Windows/wf_event.c b/client/Windows/wf_event.c
 --- a/client/Windows/wf_event.c
 +++ b/client/Windows/wf_event.c
-@@ -54,16 +54,114 @@
+@@ -54,16 +54,118 @@
  static BOOL g_flipping_out = FALSE;
  
  static BOOL g_keystates[256] = WINPR_C_ARRAY_INIT;
@@ -377,6 +377,10 @@ diff -ruN a/client/Windows/wf_event.c b/client/Windows/wf_event.c
 +	if (wf_event_grabs_keyboard(hook, wfc->fullscreen))
 +		return FALSE;
 +
++	/* Like mstsc, Alt+Space opens the local window menu in a window */
++	if (wParam == VK_SPACE && (Msg == WM_SYSKEYDOWN || Msg == WM_SYSKEYUP || Msg == WM_SYSCHAR))
++		return FALSE;
++
 +	if (Msg == WM_SYSCHAR)
 +		return TRUE;
 +
@@ -388,7 +392,7 @@ diff -ruN a/client/Windows/wf_event.c b/client/Windows/wf_event.c
  }
  
  LRESULT CALLBACK wf_ll_kbd_proc(int nCode, WPARAM wParam, LPARAM lParam)
-@@ -71,9 +169,7 @@
+@@ -71,9 +173,7 @@
  	DWORD ext_proc_id = 0;
  
  	wfContext* wfc = nullptr;
@@ -398,7 +402,7 @@ diff -ruN a/client/Windows/wf_event.c b/client/Windows/wf_event.c
  	PKBDLLHOOKSTRUCT p;
  
  	DEBUG_KBD("Low-level keyboard hook, hWnd %X nCode %X wParam %X", g_focus_hWnd, nCode, wParam);
-@@ -118,80 +214,20 @@
+@@ -118,80 +218,20 @@
  				if (!wfc || !p)
  					return 1;
  
@@ -489,7 +493,7 @@ diff -ruN a/client/Windows/wf_event.c b/client/Windows/wf_event.c
  					return 1;
  
  				break;
-@@ -722,6 +758,14 @@
+@@ -722,6 +762,14 @@
  				SetScrollInfo(wfc->hwnd, SB_VERT, &si, TRUE);
  			}
  			break;

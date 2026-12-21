@@ -179,6 +179,60 @@ static void TestKeyboard(void)
     ok(wf_event_grabs_keyboard(2, TRUE), "Full screen key combinations stay local in full screen\n");
 }
 
+static BOOL KeyMenu;
+
+static LRESULT CALLBACK SessionProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (message == WM_SYSCOMMAND && (wParam & 0xFFF0) == SC_KEYMENU)
+    {
+        KeyMenu = TRUE;
+        return 0;
+    }
+    if (message == WM_SYSKEYDOWN || message == WM_SYSKEYUP || message == WM_SYSCHAR)
+        return wf_event_proc(hwnd, message, wParam, lParam);
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+static void ExpectKeyMenu(HWND hwnd, WCHAR character, BOOL expected)
+{
+    KeyMenu = FALSE;
+    SendMessageW(hwnd, WM_SYSCHAR, character, 0x20000001 | (MapVirtualKeyW(VkKeyScanW(character) & 0xFF, MAPVK_VK_TO_VSC) << 16));
+    ok(KeyMenu == expected, "Alt+%lc %s the window menu\n", character, KeyMenu ? "opens" : "does not open");
+}
+
+static void TestAltSpace(void)
+{
+    RDP_CLIENT_ENTRY_POINTS entryPoints = { 0 };
+    WNDCLASSW windowClass = { 0 };
+    rdpContext *context;
+    HWND hwnd;
+
+    RdpClientEntry(&entryPoints);
+    context = freerdp_client_context_new(&entryPoints);
+    ok(context != NULL, "freerdp_client_context_new failed\n");
+    if (!context)
+        return;
+    ok(freerdp_settings_set_uint32(context->settings, FreeRDP_KeyboardHook, KEYBOARD_HOOK_FULLSCREEN_ONLY),
+       "Cannot set the keyboard hook\n");
+    windowClass.lpfnWndProc = SessionProc;
+    windowClass.hInstance = GetModuleHandleW(NULL);
+    windowClass.lpszClassName = L"RdpClientSessionTest";
+    RegisterClassW(&windowClass);
+    hwnd = CreateWindowW(windowClass.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, 200, 200, NULL, NULL,
+                         windowClass.hInstance, NULL);
+    ok(hwnd != NULL, "CreateWindowW failed with %lu\n", GetLastError());
+    if (hwnd)
+    {
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)context);
+        ExpectKeyMenu(hwnd, L' ', TRUE);
+        ExpectKeyMenu(hwnd, L'x', FALSE);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        DestroyWindow(hwnd);
+    }
+    UnregisterClassW(windowClass.lpszClassName, windowClass.hInstance);
+    freerdp_client_context_free(context);
+}
+
 static void TestCtrlAlt(void)
 {
     ok(!wf_event_ctrl_alt_down(), "Ctrl+Alt is down before any key\n");
@@ -212,4 +266,5 @@ START_TEST(ClientSession)
     TestSize();
     TestKeyboard();
     TestCtrlAlt();
+    TestAltSpace();
 }
