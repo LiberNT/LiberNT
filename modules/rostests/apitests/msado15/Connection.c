@@ -358,6 +358,9 @@ static ICommandProperties MockCommandProperties;
 static BOOL EnableCommandProvider;
 static ULONG CreateCommandCalls;
 static LONG ProviderCommandRefs;
+static ULONG SetCommandTextCalls, ExecuteCommandCalls;
+static PCWSTR ExpectedCommandText;
+static HRESULT ProviderExecuteResult;
 static IGetDataSource MockGetSource;
 static IPersist MockPersist;
 
@@ -528,7 +531,13 @@ static HRESULT WINAPI command_cancel(ICommandText *iface)
 static HRESULT WINAPI command_execute(ICommandText *iface, IUnknown *outer, REFIID iid, DBPARAMS *params,
                                     DBROWCOUNT *affected, IUnknown **rowset)
 {
-    return E_NOTIMPL;
+    ++ExecuteCommandCalls;
+    ok(!outer && !params, "Provider Execute received an outer object or parameters\n");
+    ok(IsEqualIID(iid, &IID_NULL), "Provider Execute requested %s\n", wine_dbgstr_guid(iid));
+    ok(affected && rowset, "Provider Execute omitted an output argument\n");
+    if (affected) *affected = 7;
+    if (rowset) *rowset = NULL;
+    return ProviderExecuteResult;
 }
 
 static HRESULT WINAPI command_get_session(ICommandText *iface, REFIID iid, IUnknown **out)
@@ -543,6 +552,12 @@ static HRESULT WINAPI command_get_text(ICommandText *iface, GUID *dialect, OLECH
 
 static HRESULT WINAPI command_set_text(ICommandText *iface, REFGUID dialect, const OLECHAR *text)
 {
+    static const GUID DefaultDialect = {0xc8b521fb, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+
+    ++SetCommandTextCalls;
+    ok(IsEqualGUID(dialect, &DefaultDialect), "SetCommandText dialect was %s\n", wine_dbgstr_guid(dialect));
+    ok(ExpectedCommandText ? text && !wcscmp(text, ExpectedCommandText) : !text,
+       "SetCommandText received %s, expected %s\n", wine_dbgstr_w(text), wine_dbgstr_w(ExpectedCommandText));
     return S_OK;
 }
 
@@ -610,6 +625,63 @@ CheckCommandConnection(IDispatch *Command, WORD Flags, IDispatch *Input, IDispat
 }
 
 static void
+ExecuteCommandWithoutRecords(IDispatch *Command, VARIANT *Affected, HRESULT Expected)
+{
+    PWSTR Name = L"Execute";
+    VARIANT Args[3] = {0};
+    DISPPARAMS Params = {Args, NULL, ARRAY_SIZE(Args), 0};
+    EXCEPINFO Exception = {0};
+    DISPID Id;
+    HRESULT hr;
+
+    V_VT(&Args[0]) = VT_I4;
+    V_I4(&Args[0]) = 1 | 128; /* adCmdText | adExecuteNoRecords */
+    V_VT(&Args[1]) = VT_ERROR;
+    V_ERROR(&Args[1]) = DISP_E_PARAMNOTFOUND;
+    V_VT(&Args[2]) = VT_VARIANT | VT_BYREF;
+    V_VARIANTREF(&Args[2]) = Affected;
+    hr = IDispatch_GetIDsOfNames(Command, &IID_NULL, &Name, 1, LOCALE_USER_DEFAULT, &Id);
+    ok(hr == S_OK, "Finding Execute returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IDispatch_Invoke(Command, Id, &IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_METHOD, &Params, NULL, &Exception, NULL);
+    CheckPropertyResult(Name, hr, Expected, &Exception);
+}
+
+static void
+CheckCommandProviderExecute(IDispatch *Command)
+{
+    static const HRESULT ProviderError = (HRESULT)0x80040e14;
+    VARIANT Affected = {0};
+    ULONG Created = CreateCommandCalls;
+
+    SetCommandTextCalls = ExecuteCommandCalls = 0;
+    ExpectedCommandText = NULL;
+    ProviderExecuteResult = S_OK;
+    ExecuteCommandWithoutRecords(Command, &Affected, S_OK);
+    ok(V_VT(&Affected) == VT_I4 && V_I4(&Affected) == 7, "Expected seven affected rows, got type %u value %ld\n",
+       V_VT(&Affected), V_I4(&Affected));
+
+    ExpectedCommandText = L"SELECT 1";
+    SetString(Command, L"CommandText", ExpectedCommandText, S_OK);
+    ExecuteCommandWithoutRecords(Command, &Affected, S_OK);
+    ok(V_VT(&Affected) == VT_I4 && V_I4(&Affected) == 7, "Expected seven affected rows, got type %u value %ld\n",
+       V_VT(&Affected), V_I4(&Affected));
+
+    V_I4(&Affected) = 42;
+    ProviderExecuteResult = ProviderError;
+    ExecuteCommandWithoutRecords(Command, &Affected, ProviderError);
+    ok(V_VT(&Affected) == VT_I4 && V_I4(&Affected) == 42, "Failed Execute changed the affected row count\n");
+    ok(SetCommandTextCalls == 2, "SetCommandText ran %lu times, expected twice\n", SetCommandTextCalls);
+    ok(ExecuteCommandCalls == 3, "Provider Execute ran %lu times, expected three\n", ExecuteCommandCalls);
+    ok(CreateCommandCalls == Created, "Execute created another provider command\n");
+
+    ProviderExecuteResult = S_OK;
+    ExpectedCommandText = NULL;
+    VariantClear(&Affected);
+}
+
+static void
 CheckCommandProvider(IDispatch *Connection)
 {
     IDispatch *Command = NULL, *Closed = NULL;
@@ -652,6 +724,7 @@ CheckCommandProvider(IDispatch *Connection)
     CheckCommandConnection(Command, DISPATCH_PROPERTYPUT, Connection, NULL, S_OK);
     CheckCommandConnection(Command, DISPATCH_PROPERTYGET, NULL, Connection, S_OK);
     ok(CreateCommandCalls == 3, "Supported provider created %lu commands after reassignment\n", CreateCommandCalls);
+    CheckCommandProviderExecute(Command);
     CheckCommandConnection(Command, DISPATCH_PROPERTYPUTREF, NULL, NULL, S_OK);
     CheckCommandConnection(Command, DISPATCH_PROPERTYGET, NULL, NULL, S_OK);
     ok(!ProviderCommandRefs, "Clearing the connection left %ld provider references\n", ProviderCommandRefs);

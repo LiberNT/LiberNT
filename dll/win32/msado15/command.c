@@ -50,9 +50,11 @@ struct command
     BSTR             text;
 #ifdef __LIBERNT__
     BSTR             dialect;
+    GUID             dialect_id;
     BSTR             name;
     IUnknown        *stream;
     ICommand        *provider_command;
+    BOOL             provider_text_current;
     struct list     connection_entry;
 #endif
     _Connection     *connection;
@@ -318,6 +320,7 @@ static void command_bind_provider( struct command *command, _Connection *connect
     list_init(&command->connection_entry);
     command->connection = connection;
     command->provider_command = provider;
+    command->provider_text_current = FALSE;
     if (connection) connection_add_command(connection, &command->connection_entry);
     if (previous_provider) ICommand_Release(previous_provider);
     if (previous_connection) _Connection_Release(previous_connection);
@@ -583,6 +586,7 @@ static HRESULT WINAPI command_put_CommandText( _Command *iface, BSTR text )
     }
     SysFreeString(command->text);
     command->text = source;
+    command->provider_text_current = FALSE;
     if (command->stream)
     {
         IUnknown *stream = command->stream;
@@ -648,6 +652,61 @@ static BOOL is_valid_command_type(CommandTypeEnum type)
         return FALSE;
     }
 }
+
+static HRESULT command_update_provider_text( struct command *command, ICommand *provider )
+{
+    GUID dialect = command->dialect_id;
+    ICommandText *command_text;
+    BSTR text = NULL;
+    HRESULT hr;
+
+    if (command->provider_text_current) return S_OK;
+    if (SysStringLen(command->text))
+    {
+        text = SysAllocStringLen(command->text, SysStringLen(command->text));
+        if (!text) return E_OUTOFMEMORY;
+    }
+
+    command->provider_text_current = TRUE;
+    hr = ICommand_QueryInterface(provider, &IID_ICommandText, (void **)&command_text);
+    if (SUCCEEDED(hr))
+    {
+        hr = ICommandText_SetCommandText(command_text, &dialect, text);
+        ICommandText_Release(command_text);
+    }
+    SysFreeString(text);
+    if (FAILED(hr) && command->provider_command == provider) command->provider_text_current = FALSE;
+    return hr;
+}
+
+static HRESULT command_execute_without_records( struct command *command, VARIANT *affected )
+{
+    static const IID null_iid;
+    ICommand *provider = command->provider_command;
+    IUnknown *rowset = NULL;
+    DBROWCOUNT rows = -1;
+    HRESULT hr;
+
+    if (!provider) return MAKE_ADO_HRESULT(adErrInvalidConnection);
+    ICommand_AddRef(provider);
+    hr = command_update_provider_text(command, provider);
+    if (SUCCEEDED(hr))
+    {
+        if (command->provider_command == provider)
+            hr = ICommand_Execute(provider, NULL, &null_iid, NULL, &rows, &rowset);
+        else
+            hr = MAKE_ADO_HRESULT(adErrInvalidConnection);
+    }
+    if (rowset) IUnknown_Release(rowset);
+    ICommand_Release(provider);
+    if (FAILED(hr)) return hr;
+    if (affected)
+    {
+        V_VT(affected) = VT_I4;
+        V_I4(affected) = (LONG)rows;
+    }
+    return S_OK;
+}
 #endif
 
 static HRESULT WINAPI command_Execute( _Command *iface, VARIANT *affected, VARIANT *parameters,
@@ -656,7 +715,8 @@ static HRESULT WINAPI command_Execute( _Command *iface, VARIANT *affected, VARIA
 #ifdef __LIBERNT__
     const LONG command_mask = adCmdText | adCmdTable | adCmdStoredProc | adCmdUnknown;
     const LONG mode_mask = adExecuteNoRecords | adExecuteStream | adExecuteRecord;
-    const LONG option_mask = command_mask | mode_mask | adAsyncExecute | adAsyncFetch | adAsyncFetchNonBlocking;
+    const LONG async_mask = adAsyncExecute | adAsyncFetch | adAsyncFetchNonBlocking;
+    const LONG option_mask = command_mask | mode_mask | async_mask;
     struct command *command = impl_from_Command(iface);
     LONG state;
     HRESULT hr;
@@ -677,6 +737,16 @@ static HRESULT WINAPI command_Execute( _Command *iface, VARIANT *affected, VARIA
     hr = _Connection_get_State(command->connection, &state);
     if (FAILED(hr)) return hr;
     if (!(state & adStateOpen)) return MAKE_ADO_HRESULT(adErrInvalidConnection);
+    if (options != adOptionUnspecified && (options & mode_mask) == adExecuteNoRecords && !(options & async_mask) &&
+            !command->stream && !command->prepared && list_empty(&command->parameters) &&
+            (!parameters || V_VT(parameters) == VT_EMPTY ||
+             (V_VT(parameters) == VT_ERROR && V_ERROR(parameters) == DISP_E_PARAMNOTFOUND)))
+    {
+        LONG type = options & command_mask;
+
+        if (!type) type = command->type;
+        if (type == adCmdText || type == adCmdUnknown) return command_execute_without_records(command, affected);
+    }
 #endif
     FIXME( "%p, %p, %p, %ld, %p\n", iface, affected, parameters, options, recordset );
     return E_NOTIMPL;
@@ -1128,6 +1198,7 @@ static HRESULT WINAPI command_putref_CommandStream( _Command *iface, IUnknown *s
     command->stream = stream;
     SysFreeString(command->text);
     command->text = NULL;
+    command->provider_text_current = FALSE;
     if (previous) IUnknown_Release(previous);
     return S_OK;
 #else
@@ -1175,6 +1246,8 @@ static HRESULT WINAPI command_put_Dialect( _Command *iface, BSTR dialect )
     if (!copy) return E_OUTOFMEMORY;
     SysFreeString(command->dialect);
     command->dialect = copy;
+    command->dialect_id = guid;
+    command->provider_text_current = FALSE;
     return S_OK;
 #else
     FIXME( "%p, %s\n", iface, debugstr_w(dialect) );
@@ -1322,9 +1395,11 @@ HRESULT Command_create( void **obj )
     command->text = NULL;
 #ifdef __LIBERNT__
     command->dialect = NULL;
+    command->dialect_id = DBGUID_DEFAULT;
     command->name = NULL;
     command->stream = NULL;
     command->provider_command = NULL;
+    command->provider_text_current = FALSE;
     list_init(&command->connection_entry);
 #endif
     command->connection = NULL;
