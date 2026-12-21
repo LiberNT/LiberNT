@@ -412,7 +412,7 @@ SmpTerminate(
      * In case the Parameters array has at least 2 elements,
      * use Parameters[1] that contains the actual failure code,
      * instead of what NtRaiseHardError() returned. */
-    if (ParameterCount >= 2) Status = Parameters[1];
+    if (ParameterCount >= 2) Status = (NTSTATUS)Parameters[1];
     return NtTerminateProcess(NtCurrentProcess(), Status);
 }
 

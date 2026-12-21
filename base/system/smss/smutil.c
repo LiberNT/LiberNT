@@ -197,7 +197,7 @@ SmpParseToken(IN PUNICODE_STRING Input,
         }
 
         /* Now compute how long this token is, and loop until the next char */
-        TokenLength = (ULONG_PTR)pp - (ULONG_PTR)p;
+        TokenLength = (ULONG)((ULONG_PTR)pp - (ULONG_PTR)p);
         while (Length < InputLength)
         {
             if (*pp > L' ') break;
