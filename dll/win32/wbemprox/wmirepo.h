@@ -116,6 +116,7 @@ typedef struct _WMI_WATCH WMI_WATCH;
 typedef HRESULT (*WMI_WATCH_ENUMERATE)(ULONG_PTR Context, const WCHAR *Class, IEnumWbemClassObject **Enum);
 
 HRESULT WmiCheckInstanceEventQuery(const WCHAR *Text);
+HRESULT WmiCheckEventQuery(IWbemServices *Services, const WCHAR *Language, const WCHAR *Text);
 HRESULT WmiWatchCreate(const WCHAR *Namespace, const WCHAR *Text, WMI_WATCH_ENUMERATE Enumerate, ULONG_PTR Context,
                        IWbemObjectSink *Sink, WMI_WATCH **Watch);
 BOOL WmiWatchReportsTo(const WMI_WATCH *Watch, const IWbemObjectSink *Sink);

@@ -10,6 +10,7 @@
 
 extern void func_ClassDefinition(void);
 extern void func_Decoupled(void);
+extern void func_EventQueryError(void);
 extern void func_Firmware(void);
 extern void func_InstanceEvent(void);
 extern void func_Marshal(void);
@@ -29,6 +30,7 @@ const struct test winetest_testlist[] =
 {
     { "ClassDefinition", func_ClassDefinition },
     { "Decoupled", func_Decoupled },
+    { "EventQueryError", func_EventQueryError },
     { "Firmware", func_Firmware },
     { "InstanceEvent", func_InstanceEvent },
     { "Marshal", func_Marshal },
