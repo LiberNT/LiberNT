@@ -73,21 +73,49 @@ static void FreshProcess(PCWSTR Name, GEOID Country, LANGID Language, BOOL Initi
     CloseHandle(Info.hProcess);
 }
 
-static HWND FindFormat(HWND Window, PCWSTR Label)
-{
-    HWND Combo = NULL;
-    while ((Combo = FindWindowExW(Window, Combo, L"ComboBox", NULL)))
-    {
-        if (SendMessageW(Combo, CB_FINDSTRINGEXACT, -1, (LPARAM)Label) != CB_ERR)
-            return Combo;
-    }
-    return NULL;
-}
-
 static HWND Dialog;
 static HWND Watched;
 static BOOL Destroyed;
 static HANDLE SettingsProcess;
+
+static BOOL ReadCombo(HWND Combo, UINT Message, LPARAM Param, ULONGLONG End, int *Value)
+{
+    DWORD_PTR Result;
+    ULONGLONG Now = GetTickCount64();
+
+    if (Now >= End || !SendMessageTimeoutW(Combo, Message, Message == CB_FINDSTRINGEXACT ? -1 : 0, Param,
+                                          SMTO_ABORTIFHUNG, (DWORD)(End - Now), &Result))
+        return FALSE;
+    *Value = (int)Result;
+    return *Value >= 0;
+}
+
+static HWND FindFormat(HWND Window, PCWSTR Label, int *Count, int *Target, int *Selection)
+{
+    ULONGLONG End = GetTickCount64() + LIMIT;
+    HWND Combo;
+    int Items, Index;
+
+    /* Rebuild destroys the old controls before filling the replacement list.
+     * A failed send to a disappearing control can look like item zero. */
+    do
+    {
+        Combo = NULL;
+        while ((Combo = FindWindowExW(Window, Combo, L"ComboBox", NULL)))
+        {
+            if (ReadCombo(Combo, CB_GETCOUNT, 0, End, &Items) && (!*Count || Items == *Count) &&
+                ReadCombo(Combo, CB_FINDSTRINGEXACT, (LPARAM)Label, End, &Index) &&
+                Index < Items && (!*Count || Index == *Target) &&
+                ReadCombo(Combo, CB_GETCURSEL, 0, End, Selection) && *Selection < Items)
+            {
+                *Count = Items;
+                *Target = Index;
+                return Combo;
+            }
+        }
+    } while (GetTickCount64() < End && WaitForSingleObject(SettingsProcess, 10) == WAIT_TIMEOUT);
+    return NULL;
+}
 
 static void CALLBACK OnEvent(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child,
                              DWORD Thread, DWORD Time)
@@ -187,7 +215,7 @@ static void ExercisePicker(void)
     PROCESS_INFORMATION Info;
     HWND Window = NULL, Combo, Menu;
     HWINEVENTHOOK Hook = NULL;
-    int Initial, Target, Count, Paged, Restored;
+    int Initial, Target = 0, Count = 0, Paged, Restored;
     RECT Bounds;
     MONITORINFO Monitor = { sizeof(Monitor) };
     GEOID Country = GetUserGeoID(GEOCLASS_NATION);
@@ -207,6 +235,7 @@ static void ExercisePicker(void)
         ok(FALSE, "Settings launch failed: %lu\n", GetLastError());
         return;
     }
+    SettingsProcess = Info.hProcess;
     WaitForInputIdle(Info.hProcess, LIMIT);
     Window = FindWindowW(L"LiberNTSettingsWindow", NULL);
     if (!Window || !GetWindowThreadProcessId(Window, &Pid) || Pid != Info.dwProcessId)
@@ -216,14 +245,11 @@ static void ExercisePicker(void)
         goto done;
     }
     GetLocaleInfoEx(L"en-MY", LOCALE_SLOCALIZEDDISPLAYNAME, Label, _countof(Label));
-    Combo = FindFormat(Window, Label);
+    Combo = FindFormat(Window, Label, &Count, &Target, &Initial);
     ok(Combo != NULL, "No regional format picker for en-MY\n");
     if (!Combo)
         goto done;
-    Initial = SendMessageW(Combo, CB_GETCURSEL, 0, 0);
-    Target = SendMessageW(Combo, CB_FINDSTRINGEXACT, -1, (LPARAM)Label);
-    Count = SendMessageW(Combo, CB_GETCOUNT, 0, 0);
-    if (Target == Initial || Target < 0 || Initial < 0)
+    if (Target == Initial)
     {
         skip("Use a disposable profile with a different starting format\n");
         goto done;
@@ -247,7 +273,6 @@ static void ExercisePicker(void)
     ok(SendMessageW(Combo, CB_GETCURSEL, 0, 0) == 0, "Page Up did not return to first entry\n");
     SendMessageW(Combo, WM_KEYDOWN, VK_ESCAPE, 0);
     ok(SendMessageW(Combo, CB_GETCURSEL, 0, 0) == Initial, "Escape changed the committed format\n");
-    SettingsProcess = Info.hProcess;
     Hook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW, NULL, OnEvent,
                            Info.dwProcessId, 0, WINEVENT_OUTOFCONTEXT);
     if (!Hook || !FailPick(Combo, Target))
@@ -255,25 +280,26 @@ static void ExercisePicker(void)
         ok(FALSE, "Could not exercise failed write\n");
         goto done;
     }
-    Combo = FindFormat(Window, Label);
-    ok(Combo && SendMessageW(Combo, CB_GETCURSEL, 0, 0) == Initial, "Failed choice still displayed\n");
+    Combo = FindFormat(Window, Label, &Count, &Target, &Restored);
+    ok(Combo && Restored == Initial, "Failed choice still displayed\n");
     Watched = Combo;
     Destroyed = FALSE;
     PostMessageW(Dialog, WM_COMMAND, IDOK, 0);
+    if (!Combo)
+        goto done;
     ok(WaitForEvent(FALSE), "Selector did not reload after the error dialog\n");
-    Combo = FindFormat(Window, Label);
+    Combo = FindFormat(Window, Label, &Count, &Target, &Restored);
     if (!Combo)
     {
         ok(FALSE, "Missing selector after failed write\n");
         goto done;
     }
-    Restored = SendMessageW(Combo, CB_GETCURSEL, 0, 0);
     ok(Restored == Initial, "Saved choice was not restored: initial %d, restored %d, target %d\n",
        Initial, Restored, Target);
     Pick(Combo, Target);
     ok(WaitForEvent(FALSE), "Retry did not rebuild Settings\n");
-    Combo = FindFormat(Window, Label);
-    ok(Combo && SendMessageW(Combo, CB_GETCURSEL, 0, 0) == Target, "Retry did not select en-MY\n");
+    Combo = FindFormat(Window, Label, &Count, &Target, &Restored);
+    ok(Combo && Restored == Target, "Retry did not select en-MY\n");
     FreshProcess(L"en-MY", Country, Language, FALSE);
 done:
     if (Hook)
