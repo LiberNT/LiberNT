@@ -91,6 +91,7 @@ NtUserDragObject(
     _In_ ULONG_PTR Data,
     _In_opt_ HCURSOR Cursor)
 {
+    W32K_POOL_LOCK InputLock;
     W32K_THREAD_LOCK ScopeLock;
     W32K_THREAD_LOCK WindowLock;
     W32K_THREAD_LOCK TargetLock;
@@ -134,7 +135,7 @@ NtUserDragObject(
     Drop.wFmt = Format;
     Drop.dwData = Data;
 
-    W32kLockInputQueue(Input);
+    W32kLockInputQueue(Input, &InputLock);
     W32kThreadLock(Scope, &ScopeLock);
     W32kThreadLock(Window, &WindowLock);
     Previous = Input->Cursor;
@@ -212,7 +213,7 @@ NtUserDragObject(
         W32kThreadUnlock(&TargetLock);
     W32kThreadUnlock(&WindowLock);
     W32kThreadUnlock(&ScopeLock);
-    W32kUnlockInputQueue(Input);
+    W32kUnlockInputQueue(&InputLock);
     W32kLeaveUser();
     return Result;
 }

@@ -90,23 +90,14 @@ W32kReleaseInputQueue(
         W32kFreeInputQueue(Queue);
 }
 
+static
 VOID
 NTAPI
-W32kLockInputQueue(
-    _Inout_ PW32K_INPUT_QUEUE Queue)
+W32kReleaseInputQueueLock(
+    _In_ PVOID Object)
 {
-    ASSERT(W32kIsUserLockedExclusive());
-    ASSERT(Queue != NULL);
-    ASSERT(Queue->Locks >= 0);
+    PW32K_INPUT_QUEUE Queue = Object;
 
-    Queue->Locks++;
-}
-
-VOID
-NTAPI
-W32kUnlockInputQueue(
-    _Inout_ PW32K_INPUT_QUEUE Queue)
-{
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Queue != NULL);
@@ -115,6 +106,32 @@ W32kUnlockInputQueue(
     Queue->Locks--;
     if (Queue->Locks == 0 && Queue->Threads == 0)
         W32kFreeInputQueue(Queue);
+}
+
+VOID
+NTAPI
+W32kLockInputQueue(
+    _Inout_ PW32K_INPUT_QUEUE Queue,
+    _Out_ PW32K_POOL_LOCK Lock)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Queue != NULL);
+    ASSERT(Queue->Locks >= 0);
+
+    Queue->Locks++;
+    W32kPushReleaseLock(Queue, W32kReleaseInputQueueLock, Lock);
+}
+
+VOID
+NTAPI
+W32kUnlockInputQueue(
+    _Inout_ PW32K_POOL_LOCK Lock)
+{
+    PAGED_CODE();
+    ASSERT(Lock != NULL);
+    ASSERT(Lock->Release == W32kReleaseInputQueueLock);
+
+    W32kPopAndFreePoolLock(Lock);
 }
 
 VOID

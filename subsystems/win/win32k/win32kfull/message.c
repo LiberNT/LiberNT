@@ -1403,12 +1403,28 @@ W32kMouseFilterInRange(
 }
 
 static
+VOID
+NTAPI
+W32kReleaseHookedInput(
+    _In_ PVOID Object)
+{
+    PW32K_INPUT_MESSAGE Entry = Object;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Entry->Busy);
+
+    Entry->Busy = FALSE;
+}
+
+static
 BOOLEAN
 W32kInputHookDiscards(
     _Inout_ PW32K_QUEUE Queue,
     _Inout_ PW32K_INPUT_MESSAGE Entry,
     _In_ UINT Flags)
 {
+    W32K_POOL_LOCK InputLock;
+    W32K_POOL_LOCK EntryLock;
     PW32K_INPUT_QUEUE Input = Queue->Input;
     INT Code = (Flags & PM_REMOVE) ? HC_ACTION : HC_NOREMOVE;
     MOUSEHOOKSTRUCTEX Mouse;
@@ -1424,7 +1440,8 @@ W32kInputHookDiscards(
         return FALSE;
 
     Entry->Busy = TRUE;
-    W32kLockInputQueue(Input);
+    W32kLockInputQueue(Input, &InputLock);
+    W32kPushReleaseLock(Entry, W32kReleaseHookedInput, &EntryLock);
     if (Entry->WakeBit == QS_KEY)
     {
         Result = W32kCallHooks(WH_KEYBOARD, Code, Entry->Message.wParam, Entry->Message.lParam, NULL, 0, NULL, 0);
@@ -1446,9 +1463,8 @@ W32kInputHookDiscards(
             Mouse.mouseData = (DWORD)(Entry->Message.wParam & 0xffff0000);
         Result = W32kCallHooks(WH_MOUSE, Code, Message, (LPARAM)&Mouse, &Mouse, sizeof(Mouse), NULL, 0);
     }
-    W32kUnlockInputQueue(Input);
-    ASSERT(Entry->Busy);
-    Entry->Busy = FALSE;
+    W32kPopAndFreePoolLock(&EntryLock);
+    W32kUnlockInputQueue(&InputLock);
 
     if (!Entry->Dead && Result == 0)
         return FALSE;

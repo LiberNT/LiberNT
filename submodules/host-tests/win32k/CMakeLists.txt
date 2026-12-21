@@ -16,3 +16,4 @@ host_c_test(NAME win32k.eng_semaphore SOURCE t_eng_semaphore.c COMPONENT win32kb
 host_c_test(NAME win32k.callback_thread_exit SOURCE t_callback_thread_exit.c COMPONENT win32kfull SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/threadlock.c)
 host_c_test(NAME win32k.wndproc_hook_thread_exit SOURCE t_wndproc_hook_thread_exit.c COMPONENT win32kfull SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/threadlock.c)
 host_c_test(NAME win32k.winevent_thread_exit SOURCE t_winevent_thread_exit.c COMPONENT win32kfull SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/threadlock.c)
+host_c_test(NAME win32k.input_hook_thread_exit SOURCE t_input_hook_thread_exit.c COMPONENT win32kfull SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/input.c ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/threadlock.c)

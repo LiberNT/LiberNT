@@ -641,15 +641,16 @@ W32kTranslateMouseInput(
     _Inout_ PW32K_QUEUE Queue,
     _Inout_ PW32K_INPUT_MESSAGE Entry)
 {
+    W32K_POOL_LOCK InputLock;
     PW32K_INPUT_QUEUE Input = Queue->Input;
     BOOLEAN Result;
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Input != NULL);
 
-    W32kLockInputQueue(Input);
+    W32kLockInputQueue(Input, &InputLock);
     Result = W32kTranslateInputLocked(Queue, Input, Entry);
-    W32kUnlockInputQueue(Input);
+    W32kUnlockInputQueue(&InputLock);
     return Result;
 }
 

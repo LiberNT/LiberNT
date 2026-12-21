@@ -438,11 +438,12 @@ W32kSetFocusWindow(
     _Inout_ PW32K_INPUT_QUEUE Input,
     _In_opt_ PW32K_WINDOW Window)
 {
+    W32K_POOL_LOCK InputLock;
     HWND Previous;
 
-    W32kLockInputQueue(Input);
+    W32kLockInputQueue(Input, &InputLock);
     Previous = W32kSetFocusWindowLocked(Input, Window);
-    W32kUnlockInputQueue(Input);
+    W32kUnlockInputQueue(&InputLock);
     return Previous;
 }
 
@@ -621,11 +622,12 @@ W32kActivateLocked(
     _In_ DWORD OtherThreadId,
     _Out_opt_ HWND *PreviousHandle)
 {
+    W32K_POOL_LOCK InputLock;
     BOOLEAN Result;
 
-    W32kLockInputQueue(Input);
+    W32kLockInputQueue(Input, &InputLock);
     Result = W32kActivateInputLocked(Input, Window, Mouse, Focus, OtherThreadId, PreviousHandle);
-    W32kUnlockInputQueue(Input);
+    W32kUnlockInputQueue(&InputLock);
     return Result;
 }
 
@@ -985,15 +987,16 @@ VOID
 W32kRevertFocus(
     _In_ PW32K_WINDOW Window)
 {
+    W32K_POOL_LOCK InputLock;
     PW32K_INPUT_QUEUE Input = W32kWindowInput(Window);
 
     ASSERT(W32kIsUserLockedExclusive());
 
     if (Input == NULL || Input != W32kThreadInput(W32kGetCurrentThread()))
         return;
-    W32kLockInputQueue(Input);
+    W32kLockInputQueue(Input, &InputLock);
     W32kRevertInputFocus(Input, Window);
-    W32kUnlockInputQueue(Input);
+    W32kUnlockInputQueue(&InputLock);
 }
 
 VOID
@@ -1107,6 +1110,7 @@ HWND
 W32kSetFocus(
     _In_opt_ PW32K_WINDOW Window)
 {
+    W32K_POOL_LOCK InputLock;
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
     PW32K_INPUT_QUEUE Input = W32kThreadInput(W32Thread);
     HWND Previous;
@@ -1114,9 +1118,9 @@ W32kSetFocus(
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Input != NULL);
 
-    W32kLockInputQueue(Input);
+    W32kLockInputQueue(Input, &InputLock);
     Previous = W32kSetInputFocus(W32Thread, Input, Window);
-    W32kUnlockInputQueue(Input);
+    W32kUnlockInputQueue(&InputLock);
     return Previous;
 }
 
@@ -1846,6 +1850,7 @@ VOID
 APIENTRY
 NtUserZapActiveAndFocus(VOID)
 {
+    W32K_POOL_LOCK InputLock;
     PW32K_THREAD W32Thread;
     PW32K_INPUT_QUEUE Input;
 
@@ -1854,10 +1859,10 @@ NtUserZapActiveAndFocus(VOID)
     Input = W32kEnterCurrentInput(&W32Thread);
     if (Input == NULL)
         return;
-    W32kLockInputQueue(Input);
+    W32kLockInputQueue(Input, &InputLock);
     W32kSetQueueWindow(&Input->Active, NULL);
     W32kSetQueueWindow(&Input->Focus, NULL);
-    W32kUnlockInputQueue(Input);
+    W32kUnlockInputQueue(&InputLock);
     W32kLeaveUser();
 }
 
