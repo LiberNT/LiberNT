@@ -23,6 +23,7 @@ endif()
 
 option(HOST_TEST_MMCC "Build native memory-manager and cache-manager tests" ON)
 option(HOST_TEST_KE "Build native kernel executive tests" ON)
+option(HOST_TEST_CMFLUSHER "Build native registry lazy flusher tests" ON)
 option(HOST_TEST_NTDLL "Build native NT loader and runtime tests" ON)
 option(HOST_TEST_RTL "Build native kernel runtime library tests" ON)
 option(HOST_TEST_FSRTL "Build native file system runtime library tests" ON)
@@ -385,6 +386,10 @@ if(BUILD_TESTING AND HOST_TEST_I8042)
 endif()
 if(BUILD_TESTING AND HOST_TEST_KE)
     add_subdirectory(ke)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_CMFLUSHER)
+    add_subdirectory(cmflusher)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MMCC)
