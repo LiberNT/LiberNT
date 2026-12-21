@@ -1,0 +1,297 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The title of a console's first connection is queued before any request of a later connection
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "drivers/base/condrv/condrv.c"
+#include <hostrt.h>
+
+#define MARKER 0x4d41524b
+
+typedef struct _CLIENT
+{
+    ULONGLONG Process;
+    FILE_OBJECT File;
+    union
+    {
+        FILE_FULL_EA_INFORMATION Ea;
+        UCHAR Buffer[sizeof(FILE_FULL_EA_INFORMATION) + sizeof(CONDRV_CONNECT_EA_NAME) + sizeof(CONDRV_CONNECT_MESSAGE)];
+    } Message;
+} CLIENT, *PCLIENT;
+
+static CLIENT First, Second;
+static FILE_OBJECT ServerFileObject, ConsoleFileObject;
+static CD_FILE ConsoleFile;
+static PCD_SERVER Server;
+static PEPROCESS CurrentProcess;
+static VOID (*OnRelease)(VOID);
+static VOID (*OnWait)(VOID);
+static NTSTATUS SecondStatus;
+
+KIRQL ExAcquireSpinLockExclusive(PEX_SPIN_LOCK SpinLock)
+{
+    HOST_CHECK_MSG(*SpinLock == 0, "the lock was taken while held");
+    *SpinLock = 1;
+    return KfRaiseIrql(DISPATCH_LEVEL);
+}
+
+VOID ExReleaseSpinLockExclusive(PEX_SPIN_LOCK SpinLock, KIRQL OldIrql)
+{
+    VOID (*Hook)(VOID) = OnRelease;
+
+    *SpinLock = 0;
+    KeLowerIrql(OldIrql);
+    OnRelease = NULL;
+    if (Hook)
+        Hook();
+}
+
+KIRQL ExAcquireSpinLockShared(PEX_SPIN_LOCK SpinLock)
+{
+    return ExAcquireSpinLockExclusive(SpinLock);
+}
+
+VOID ExReleaseSpinLockShared(PEX_SPIN_LOCK SpinLock, KIRQL OldIrql)
+{
+    *SpinLock = 0;
+    KeLowerIrql(OldIrql);
+}
+
+PEPROCESS NTAPI PsGetCurrentProcess(VOID)
+{
+    return CurrentProcess;
+}
+
+NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE WaitMode, BOOLEAN Alertable,
+                                     PLARGE_INTEGER Timeout)
+{
+    VOID (*Hook)(VOID) = OnWait;
+
+    OnWait = NULL;
+    if (Hook)
+        Hook();
+    if (!((PKEVENT)Object)->Header.SignalState)
+        HostFail("a connection waits for a server that never answers");
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS Create(PCLIENT Client, PCWSTR Title)
+{
+    static ACCESS_STATE AccessState;
+    static IO_SECURITY_CONTEXT Security = { NULL, &AccessState, 0, 0 };
+    PFILE_FULL_EA_INFORMATION Ea = &Client->Message.Ea;
+    PEPROCESS Previous = CurrentProcess;
+    PCONDRV_CONNECT_MESSAGE Message;
+    PIO_STACK_LOCATION Stack;
+    NTSTATUS Status;
+    PIRP Irp = HostAllocateIrp(1);
+
+    Stack = IoGetCurrentIrpStackLocation(Irp);
+    RtlZeroMemory(&Client->File, sizeof(Client->File));
+    Client->File.RelatedFileObject = &ConsoleFileObject;
+    RtlInitUnicodeString(&Client->File.FileName, L"Connection");
+    Stack->FileObject = &Client->File;
+    Stack->Parameters.Create.SecurityContext = &Security;
+    if (Title)
+    {
+        Ea->NextEntryOffset = 0;
+        Ea->EaNameLength = sizeof(CONDRV_CONNECT_EA_NAME) - 1;
+        Ea->EaValueLength = sizeof(CONDRV_CONNECT_MESSAGE);
+        RtlCopyMemory(Ea->EaName, CONDRV_CONNECT_EA_NAME, sizeof(CONDRV_CONNECT_EA_NAME));
+        Message = (PCONDRV_CONNECT_MESSAGE)(Ea->EaName + sizeof(CONDRV_CONNECT_EA_NAME));
+        RtlZeroMemory(Message, sizeof(*Message));
+        Message->TitleLength = (USHORT)(wcslen(Title) * sizeof(WCHAR));
+        RtlCopyMemory(Message->Title, Title, Message->TitleLength);
+        Irp->AssociatedIrp.SystemBuffer = Ea;
+        Stack->Parameters.Create.EaLength = sizeof(Client->Message);
+    }
+    CurrentProcess = (PEPROCESS)&Client->Process;
+    Status = CdDispatchCreate(NULL, Irp);
+    CurrentProcess = Previous;
+    return Status;
+}
+
+static VOID Start(BOOLEAN Legacy)
+{
+    ULONG i;
+
+    CdLock = 0;
+    InitializeListHead(&CdProcessList);
+    for (i = 0; i < CD_PROCESS_BUCKETS; i++)
+        InitializeListHead(&CdProcessHash[i]);
+    Server = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Server), CD_TAG);
+    RtlZeroMemory(Server, sizeof(*Server));
+    InitializeListHead(&Server->Queue);
+    InitializeListHead(&Server->ReadQueue);
+    InitializeListHead(&Server->ReadIoIrps);
+    InitializeListHead(&Server->Pending);
+    Server->FileObject = &ServerFileObject;
+    Server->Legacy = Legacy;
+    RtlZeroMemory(&ConsoleFile, sizeof(ConsoleFile));
+    ConsoleFile.Type = CdFileConsole;
+    ConsoleFile.Console = CdCreateConsole(Server);
+    HOST_CHECK(ConsoleFile.Console != NULL);
+    ConsoleFileObject.FsContext = &ConsoleFile;
+    SecondStatus = STATUS_PENDING;
+}
+
+static VOID QueueMarker(VOID)
+{
+    PCD_REQUEST Request = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Request), CD_TAG);
+
+    RtlZeroMemory(Request, sizeof(*Request));
+    Request->Code = MARKER;
+    InsertTailList(&Server->Queue, &Request->Entry);
+}
+
+static VOID AttachSecond(VOID)
+{
+    SecondStatus = Create(&Second, L"second");
+    QueueMarker();
+}
+
+static VOID StartLegacy(VOID)
+{
+    CdStartLegacyServer(Server);
+    QueueMarker();
+}
+
+static VOID StartWindows(VOID)
+{
+    PCD_REQUEST Request = CONTAINING_RECORD(Server->Queue.Flink, CD_REQUEST, Entry);
+    IO_STACK_LOCATION Stack = { 0 };
+    DEVICE_OBJECT Device;
+
+    Stack.FileObject = &ServerFileObject;
+    Stack.DeviceObject = &Device;
+    HOST_CHECK(CdWinStartServer(Server, &Stack, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(Request->Code == CD_IO_CONNECT);
+    RemoveEntryList(&Request->Entry);
+    CdFinishFastRequest(Request, STATUS_SUCCESS, 0);
+}
+
+static VOID RefuseFirst(VOID)
+{
+    PCD_REQUEST Request = CONTAINING_RECORD(Server->Queue.Flink, CD_REQUEST, Entry);
+
+    HOST_CHECK(Request->Code == CD_IO_CONNECT);
+    RemoveEntryList(&Request->Entry);
+    CdFinishFastRequest(Request, STATUS_ACCESS_DENIED, 0);
+}
+
+static VOID Disconnect(VOID)
+{
+    CD_DEFERRED Deferred;
+
+    CdInitDeferred(&Deferred);
+    CdDisconnectServer(Server, &Deferred);
+}
+
+static BOOLEAN TakeTitle(PCWSTR Title)
+{
+    PCD_REQUEST Request;
+    BOOLEAN Match;
+
+    if (IsListEmpty(&Server->Queue))
+        return FALSE;
+    Request = CONTAINING_RECORD(Server->Queue.Flink, CD_REQUEST, Entry);
+    if (Request->Code != IOCTL_CONDRV_INIT_TITLE)
+        return FALSE;
+    Match = Request->InSize == wcslen(Title) * sizeof(WCHAR) && RtlEqualMemory(Request->InData, Title, Request->InSize);
+    RemoveEntryList(&Request->Entry);
+    CdFreeRequest(Request);
+    return Match;
+}
+
+static BOOLEAN TakeMarker(VOID)
+{
+    PCD_REQUEST Request;
+
+    if (IsListEmpty(&Server->Queue))
+        return FALSE;
+    Request = CONTAINING_RECORD(Server->Queue.Flink, CD_REQUEST, Entry);
+    if (Request->Code != MARKER)
+        return FALSE;
+    RemoveEntryList(&Request->Entry);
+    CdFreeRequest(Request);
+    return TRUE;
+}
+
+static VOID Finish(PCSTR Case)
+{
+    PCLIENT Clients[] = { &First, &Second };
+    CD_DEFERRED Deferred;
+    ULONG i;
+
+    CdInitDeferred(&Deferred);
+    Disconnect();
+    for (i = 0; i < ARRAYSIZE(Clients); i++)
+    {
+        PCD_FILE File = Clients[i]->File.FsContext;
+
+        if (!File)
+            continue;
+        CdReleaseFile(&Clients[i]->File, File, &Deferred);
+        CdFreeFile(File);
+        Clients[i]->File.FsContext = NULL;
+    }
+    CdDereferenceConsole(ConsoleFile.Console, &Deferred);
+    while (!IsListEmpty(&Deferred.Processes))
+        ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&Deferred.Processes), CD_DEFERRED_PROCESS, Entry), CD_TAG);
+    if (Server->WorkItem)
+        IoFreeWorkItem(Server->WorkItem);
+    ExFreePoolWithTag(Server, CD_TAG);
+    HOST_CHECK_MSG(HostPoolAllocations == HostPoolFrees, "%s: %u allocations, %u frees", Case, HostPoolAllocations, HostPoolFrees);
+}
+
+int main(void)
+{
+    Start(TRUE);
+    OnRelease = AttachSecond;
+    HOST_CHECK(Create(&First, L"first") == STATUS_SUCCESS);
+    HOST_CHECK(SecondStatus == STATUS_SUCCESS);
+    HOST_CHECK_MSG(TakeTitle(L"first"), "a later connection's request is ahead of the first title");
+    HOST_CHECK(TakeMarker());
+    HOST_CHECK_MSG(IsListEmpty(&Server->Queue), "a second title was queued");
+    Finish("legacy server");
+
+    Start(FALSE);
+    OnWait = StartLegacy;
+    HOST_CHECK(Create(&First, L"first") == STATUS_SUCCESS);
+    HOST_CHECK_MSG(TakeTitle(L"first"), "a request sent once the server became legacy is ahead of the first title");
+    HOST_CHECK(TakeMarker());
+    HOST_CHECK(IsListEmpty(&Server->Queue));
+    Finish("server that becomes legacy");
+
+    Start(FALSE);
+    OnRelease = StartLegacy;
+    HOST_CHECK_MSG(Create(&First, L"first") == STATUS_SUCCESS, "a connection failed because its server became legacy");
+    HOST_CHECK_MSG(TakeTitle(L"first"), "a request sent once the server became legacy is ahead of the first title");
+    HOST_CHECK(TakeMarker());
+    HOST_CHECK(IsListEmpty(&Server->Queue));
+    Finish("server that becomes legacy before the wait");
+
+    Start(FALSE);
+    OnWait = StartWindows;
+    HOST_CHECK(Create(&First, L"first") == STATUS_SUCCESS);
+    HOST_CHECK_MSG(IsListEmpty(&Server->Queue), "a server of the Windows protocol got a title request");
+    Finish("server of the Windows protocol");
+
+    Start(FALSE);
+    OnWait = RefuseFirst;
+    HOST_CHECK(Create(&First, L"first") == STATUS_ACCESS_DENIED);
+    OnWait = StartLegacy;
+    HOST_CHECK(Create(&Second, L"second") == STATUS_SUCCESS);
+    HOST_CHECK_MSG(TakeTitle(L"second"), "a refused connection kept the title from the next one");
+    HOST_CHECK(TakeMarker());
+    HOST_CHECK(IsListEmpty(&Server->Queue));
+    Finish("refused connection");
+
+    Start(FALSE);
+    OnWait = Disconnect;
+    HOST_CHECK(Create(&First, L"first") == STATUS_PIPE_DISCONNECTED);
+    Finish("server that goes away");
+    return HOST_CHECK_DONE();
+}
