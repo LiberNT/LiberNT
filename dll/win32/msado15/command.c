@@ -20,7 +20,9 @@
 #include "winbase.h"
 #define COBJMACROS
 #include "objbase.h"
+#ifdef __LIBERNT__
 #include "oledb.h"
+#endif
 #include "msdasc.h"
 #include "msado15_backcompat.h"
 
@@ -35,7 +37,11 @@ struct param_item
 {
     struct list entry;
 
+#ifdef __LIBERNT__
     _Parameter *param;
+#else
+    IDispatch *param;
+#endif
 };
 
 struct command
@@ -62,9 +68,11 @@ struct parameter
     BSTR name;
     DataTypeEnum datatype;
     ParameterDirectionEnum direction;
+#ifdef __LIBERNT__
     BYTE precision;
     BYTE scale;
     LONG attributes;
+#endif
     ADO_LONGPTR size;
     VARIANT value;
 };
@@ -188,6 +196,7 @@ static HRESULT WINAPI parameters_get_Count(Parameters *iface, LONG *count)
     return S_OK;
 }
 
+#ifdef __LIBERNT__
 struct parameters_enum
 {
     IEnumVARIANT iface;
@@ -519,6 +528,72 @@ static HRESULT WINAPI parameters_get_Item(Parameters *iface, VARIANT index, _Par
     return S_OK;
 }
 
+#else
+static HRESULT WINAPI parameters__NewEnum(Parameters *iface, IUnknown **object)
+{
+    FIXME( "%p, %p\n", iface, object);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI parameters_Refresh(Parameters *iface)
+{
+    FIXME( "%p\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI parameters_Append(Parameters *iface, IDispatch *object)
+{
+    struct command *command = impl_from_Parameters( iface );
+    struct param_item *param;
+
+    TRACE( "%p, %p\n", iface, object);
+
+    if (!(param = calloc(1, sizeof(*param))))
+        return E_OUTOFMEMORY;
+    param->param = object;
+    IDispatch_AddRef(object);
+
+    list_add_tail(&command->parameters, &param->entry);
+    return S_OK;
+}
+
+static HRESULT WINAPI parameters_Delete(Parameters *iface, VARIANT index)
+{
+    struct command *command = impl_from_Parameters( iface );
+    struct param_item *para;
+    int cnt = 0;
+
+    TRACE( "%p, %s\n", iface, debugstr_variant(&index));
+
+    if (V_VT(&index) != VT_I4)
+    {
+        FIXME("Unsupported index type %d\n", V_VT(&index));
+        return E_NOTIMPL;
+    }
+
+    LIST_FOR_EACH_ENTRY(para, &command->parameters, struct param_item, entry)
+    {
+        if(cnt == V_I4(&index))
+        {
+            list_remove(&para->entry);
+            if (para->param)
+                IDispatch_Release(para->param);
+            free(para);
+            return S_OK;
+        }
+        cnt++;
+    }
+
+    return MAKE_ADO_HRESULT(adErrItemNotFound);
+}
+
+static HRESULT WINAPI parameters_get_Item(Parameters *iface, VARIANT index, _Parameter **object)
+{
+    FIXME( "%p, %s, %p\n", iface, debugstr_variant(&index), object);
+    return E_NOTIMPL;
+}
+
+#endif
 static const struct ParametersVtbl parameters_vtbl =
 {
     parameters_QueryInterface,
@@ -584,7 +659,12 @@ static ULONG WINAPI command_Release( _Command *iface )
         LIST_FOR_EACH_ENTRY_SAFE(para, para2, &command->parameters, struct param_item, entry)
         {
             list_remove(&para->entry);
+#ifdef __LIBERNT__
             _Parameter_Release(para->param);
+#else
+            if (para->param)
+                IDispatch_Release(para->param);
+#endif
             free(para);
         }
 
@@ -900,6 +980,7 @@ static HRESULT WINAPI parameter_get_Type(_Parameter *iface, DataTypeEnum *data_t
     return S_OK;
 }
 
+#ifdef __LIBERNT__
 static BOOL valid_parameter_type(DataTypeEnum type)
 {
     switch (type & ~adArray)
@@ -948,27 +1029,34 @@ static BOOL valid_parameter_type(DataTypeEnum type)
     }
 }
 
+#endif
 static HRESULT WINAPI parameter_put_Type(_Parameter *iface, DataTypeEnum data_type)
 {
     struct parameter *parameter = impl_from_Parameter( iface );
     TRACE("%p, %d\n", parameter, data_type);
+#ifdef __LIBERNT__
     if (!valid_parameter_type(data_type))
         return MAKE_ADO_HRESULT(adErrInvalidArgument);
+#endif
     parameter->datatype = data_type;
     return S_OK;
 }
 
+#ifdef __LIBERNT__
 static BOOL valid_parameter_direction(ParameterDirectionEnum direction)
 {
     return direction >= adParamInput && direction <= adParamReturnValue;
 }
 
+#endif
 static HRESULT WINAPI parameter_put_Direction(_Parameter *iface, ParameterDirectionEnum direction)
 {
     struct parameter *parameter = impl_from_Parameter( iface );
     TRACE("%p, %d\n", parameter, direction);
+#ifdef __LIBERNT__
     if (!valid_parameter_direction(direction))
         return MAKE_ADO_HRESULT(adErrInvalidArgument);
+#endif
     parameter->direction = direction;
     return S_OK;
 }
@@ -984,37 +1072,57 @@ static HRESULT WINAPI parameter_get_Direction(_Parameter *iface, ParameterDirect
 static HRESULT WINAPI parameter_put_Precision(_Parameter *iface, unsigned char precision)
 {
     struct parameter *parameter = impl_from_Parameter( iface );
+#ifdef __LIBERNT__
     TRACE("%p, %u\n", parameter, precision);
 
     parameter->precision = precision;
     return S_OK;
+#else
+    FIXME("%p, %d\n", parameter, precision);
+    return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI parameter_get_Precision(_Parameter *iface, unsigned char *precision)
 {
     struct parameter *parameter = impl_from_Parameter( iface );
+#ifdef __LIBERNT__
     TRACE("%p, %p\n", parameter, precision);
 
     *precision = parameter->precision;
     return S_OK;
+#else
+    FIXME("%p, %p\n", parameter, precision);
+    return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI parameter_put_NumericScale(_Parameter *iface, unsigned char scale)
 {
     struct parameter *parameter = impl_from_Parameter( iface );
+#ifdef __LIBERNT__
     TRACE("%p, %u\n", parameter, scale);
 
     parameter->scale = scale;
     return S_OK;
+#else
+    FIXME("%p, %d\n", parameter, scale);
+    return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI parameter_get_NumericScale(_Parameter *iface, unsigned char *scale)
 {
     struct parameter *parameter = impl_from_Parameter( iface );
+#ifdef __LIBERNT__
     TRACE("%p, %p\n", parameter, scale);
 
     *scale = parameter->scale;
     return S_OK;
+#else
+    FIXME("%p, %p\n", parameter, scale);
+    return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI parameter_put_Size(_Parameter *iface, ADO_LONGPTR size)
@@ -1043,22 +1151,34 @@ static HRESULT WINAPI parameter_AppendChunk(_Parameter *iface, VARIANT val)
 static HRESULT WINAPI parameter_get_Attributes(_Parameter *iface, LONG *attrs)
 {
     struct parameter *parameter = impl_from_Parameter( iface );
+#ifdef __LIBERNT__
     TRACE("%p, %p\n", parameter, attrs);
 
     *attrs = parameter->attributes;
     return S_OK;
+#else
+    FIXME("%p, %p\n", parameter, attrs);
+    return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI parameter_put_Attributes(_Parameter *iface, LONG attrs)
 {
+#ifdef __LIBERNT__
     const LONG allowed = DBPARAMFLAGS_ISSIGNED | DBPARAMFLAGS_ISNULLABLE | DBPARAMFLAGS_ISLONG;
+#endif
     struct parameter *parameter = impl_from_Parameter( iface );
+#ifdef __LIBERNT__
     TRACE("%p, %ld\n", parameter, attrs);
 
     if (attrs & ~allowed)
         return MAKE_ADO_HRESULT(adErrInvalidArgument);
     parameter->attributes = attrs;
     return S_OK;
+#else
+    FIXME("%p, %ld\n", parameter, attrs);
+    return E_NOTIMPL;
+#endif
 }
 
 static const _ParameterVtbl parameter_vtbl =
@@ -1098,19 +1218,23 @@ static HRESULT WINAPI command_CreateParameter( _Command *iface, BSTR name, DataT
     TRACE( "%p, %s, %d, %d, %Id, %s, %p\n", iface, debugstr_w(name), type, direction, size,
                     debugstr_variant(&value), obj );
 
+#ifdef __LIBERNT__
     if (!valid_parameter_direction(direction) ||
         (type != adEmpty && !valid_parameter_type(type)))
         return MAKE_ADO_HRESULT(adErrInvalidArgument);
 
+#endif
     if (!(parameter = malloc( sizeof(*parameter) ))) return E_OUTOFMEMORY;
     parameter->Parameter_iface.lpVtbl = &parameter_vtbl;
     parameter->ref = 1;
     parameter->name = SysAllocString(name);
     parameter->datatype = type;
     parameter->direction = direction;
+#ifdef __LIBERNT__
     parameter->precision = 0;
     parameter->scale = 0;
     parameter->attributes = 0;
+#endif
     parameter->size = size;
     VariantInit(&parameter->value);
     VariantCopy(&parameter->value, &value);
