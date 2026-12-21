@@ -67,6 +67,7 @@ list(APPEND SOURCE
     GetDIBColorTable.c
     GetDIBits.c
     GetDIBitsCorePal.c
+    GetDIBitsDdbDepth.c
     GetDeviceCapsDpi.c
     GetFontResourceInfoW.c
     GetGlyphIndices.c

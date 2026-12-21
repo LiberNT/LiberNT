@@ -482,7 +482,8 @@ W32kGetDIBits(
     _Inout_ PBITMAPINFO User,
     _In_ ULONG UserSize,
     _In_ const BITMAPINFOHEADER *UserHeader,
-    _In_ UINT ColorUse)
+    _In_ UINT ColorUse,
+    _In_ ULONG DisplayBitsPixel)
 {
     W32K_DIB_INFO Dst, Src;
     W32K_DRAW Draw;
@@ -519,6 +520,13 @@ W32kGetDIBits(
         return Result;
     }
     if (!W32kValidGetFormat(&Dst.Info.bmiHeader, Lines, Bits != NULL))
+    {
+        W32kDrawEnd(&Draw);
+        return 0;
+    }
+    /* Through a raster display DC only 1 and 32 bpp DDBs are read, and 8 bpp ones in an 8 bpp mode */
+    if (!Bitmap->Dib.Present && DisplayBitsPixel != 0 && Bitmap->Info.bmBitsPixel != 1 &&
+        Bitmap->Info.bmBitsPixel != 32 && !(Bitmap->Info.bmBitsPixel == 8 && DisplayBitsPixel == 8))
     {
         W32kDrawEnd(&Draw);
         return 0;
@@ -695,6 +703,7 @@ NtGdiGetDIBitsInternal(
     BITMAPINFOHEADER Header;
     PW32K_PALETTE Palette;
     PW32K_BITMAP Bitmap;
+    ULONG DisplayBitsPixel;
     ULONG UserSize;
     INT Result;
     PW32K_DC Dc;
@@ -710,6 +719,9 @@ NtGdiGetDIBitsInternal(
     Palette = Dc->Palette;
     ASSERT(Palette != NULL);
     InterlockedIncrement(&Palette->Header.References);
+    DisplayBitsPixel = 0;
+    if (W32kDcGetDeviceCaps(Dc, TECHNOLOGY) == DT_RASDISPLAY)
+        DisplayBitsPixel = (ULONG)W32kDcGetDeviceCaps(Dc, BITSPIXEL);
     W32kUnlockDc(Dc);
 
     Result = 0;
@@ -719,7 +731,8 @@ NtGdiGetDIBitsInternal(
         Bitmap = W32kReferenceBitmap(hbm);
         if (Bitmap != NULL)
         {
-            Result = W32kGetDIBits(Bitmap, Palette, iStartScan, cScans, pBits, pbmi, UserSize, &Header, iUsage);
+            Result = W32kGetDIBits(Bitmap, Palette, iStartScan, cScans, pBits, pbmi, UserSize, &Header, iUsage,
+                                   DisplayBitsPixel);
             W32kDereferenceGdiObject(Bitmap);
         }
     }

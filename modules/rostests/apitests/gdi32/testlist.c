@@ -68,6 +68,7 @@ extern void func_GetCurrentObject(void);
 extern void func_GetDIBColorTable(void);
 extern void func_GetDIBits(void);
 extern void func_GetDIBitsCorePal(void);
+extern void func_GetDIBitsDdbDepth(void);
 extern void func_GetDeviceCapsDpi(void);
 extern void func_GetFontResourceInfoW(void);
 extern void func_GetGlyphIndices(void);
@@ -193,6 +194,7 @@ const struct test winetest_testlist[] =
     { "GetDIBColorTable", func_GetDIBColorTable },
     { "GetDIBits", func_GetDIBits },
     { "GetDIBitsCorePal", func_GetDIBitsCorePal },
+    { "GetDIBitsDdbDepth", func_GetDIBitsDdbDepth },
     { "GetDeviceCapsDpi", func_GetDeviceCapsDpi },
     { "GetFontResourceInfoW", func_GetFontResourceInfoW },
     { "GetGlyphIndices", func_GetGlyphIndices },
