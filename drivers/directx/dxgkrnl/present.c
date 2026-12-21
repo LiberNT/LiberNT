@@ -6267,9 +6267,10 @@ DxgkpDeliverMpoPostPresent(
 
 /* Runs on the presenting thread, like DXGCONTEXT::SubmitPresent: a miniport pairs Present with what that thread armed just before it. */
 static NTSTATUS
-DxgkpBuildMmioFlip(
+DxgkpBuildMmioFlipOnce(
     _In_ PDXGKRNL_ADAPTER Adapter,
-    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry,
+    _Out_ PBOOLEAN RefusedByReset)
 {
     DXGKARG_PRESENT PresentArgs;
     DXGK_ALLOCATIONLIST AllocationList[DXGK_PRESENT_MAX_INDEX + 1];
@@ -6283,6 +6284,7 @@ DxgkpBuildMmioFlip(
     NTSTATUS Status;
 
     PAGED_CODE();
+    *RefusedByReset = FALSE;
     if (Allocation == NULL || Entry->hDestination != 0 ||
         Allocation->MiniportHandle == NULL ||
         Allocation->PrimaryVidPnSourceId != Entry->VidPnSourceId ||
@@ -6352,6 +6354,7 @@ DxgkpBuildMmioFlip(
     if (!DxgkBeginKmdTransaction(Adapter))
     {
         Status = STATUS_DELETE_PENDING;
+        *RefusedByReset = TRUE;
         goto Cleanup;
     }
     KmdTransaction = TRUE;
@@ -6379,11 +6382,79 @@ Cleanup:
     return Status;
 }
 
+static VOID
+DxgkpDestroyMmioFlipBinding(
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
+{
+    NTSTATUS Status;
+
+    if (Entry->MmioFlipBinding == NULL)
+        return;
+    Status = DxgkVidMmDestroyPresentBinding(Entry->Device, Entry->MmioFlipBinding);
+    Entry->MmioFlipBinding = NULL;
+    if (!NT_SUCCESS(Status))
+        DXGKRNL_WARN("DxgkpDestroyMmioFlipBinding: binding teardown deferred 0x%08lX\n", Status);
+}
+
+static BOOLEAN
+DxgkpWaitOutResetForFlip(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PRESENT_ENTRY Entry,
+    _Inout_ PBOOLEAN RetriedOpen)
+{
+    PAGED_CODE();
+    ASSERT(Entry->Device != NULL);
+    if (InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) == 0)
+    {
+        if (*RetriedOpen)
+            return FALSE;
+        *RetriedOpen = TRUE;
+        return TRUE;
+    }
+    *RetriedOpen = FALSE;
+    for (;;)
+    {
+        if (InterlockedCompareExchange(&Adapter->VBlankResetActive, 0, 0) != 0 ||
+            InterlockedCompareExchange(&Adapter->PresentQueueStopping, 0, 0) != 0 ||
+            !DxgkWaitOutKmdReset(Adapter, Entry->Device))
+        {
+            return FALSE;
+        }
+        if (InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) == 0)
+            return TRUE;
+    }
+}
+
+/* Another device's engine reset closes the driver for a while: wait for it with nothing held. */
 static NTSTATUS
-DxgkpExecuteMmioFlip(
+DxgkpBuildMmioFlip(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
+{
+    BOOLEAN RefusedByReset;
+    BOOLEAN RetriedOpen = FALSE;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    for (;;)
+    {
+        Status = DxgkpBuildMmioFlipOnce(Adapter, Entry, &RefusedByReset);
+        if (!RefusedByReset)
+            return Status;
+        ASSERT(Status == STATUS_DELETE_PENDING);
+        if (Entry->SourceOpenBindingReference == NULL)
+            DxgkpDestroyMmioFlipBinding(Entry);
+        if (!DxgkpWaitOutResetForFlip(Adapter, Entry, &RetriedOpen))
+            return Status;
+    }
+}
+
+static NTSTATUS
+DxgkpExecuteMmioFlipOnce(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_ PDXGKRNL_PRESENT_QUEUE Queue,
-    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry,
+    _Out_ PBOOLEAN RefusedByReset)
 {
     DXGK_ALLOCATIONLIST SourcePin;
     DXGKP_MMIO_FLIP_CALL FlipCall;
@@ -6423,6 +6494,7 @@ DxgkpExecuteMmioFlip(
     NTSTATUS Status;
 
     PAGED_CODE();
+    *RefusedByReset = FALSE;
     if (Queue->VidPnSourceId >= RTL_NUMBER_OF(Adapter->VsyncSamples) ||
         Allocation == NULL || Entry->hDestination != 0 ||
         Allocation->MiniportHandle == NULL ||
@@ -6510,6 +6582,10 @@ DxgkpExecuteMmioFlip(
     if (!DxgkBeginKmdTransaction(Adapter))
     {
         Status = STATUS_DELETE_PENDING;
+        ASSERT(Entry->MmioFlipBinding == NULL);
+        Entry->MmioFlipBinding = Binding;
+        Binding = NULL;
+        *RefusedByReset = TRUE;
         goto Cleanup;
     }
     KmdTransaction = TRUE;
@@ -6808,6 +6884,31 @@ Cleanup:
     DxgkpReleaseUnconfirmedFlipList(&DisplacedFlips);
     DxgkpDeliverMpoPostPresent(Adapter, Queue);
     return Status;
+}
+
+static NTSTATUS
+DxgkpExecuteMmioFlip(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_PRESENT_QUEUE Queue,
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
+{
+    BOOLEAN RefusedByReset;
+    BOOLEAN RetriedOpen = FALSE;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    for (;;)
+    {
+        Status = DxgkpExecuteMmioFlipOnce(Adapter, Queue, Entry, &RefusedByReset);
+        if (!RefusedByReset)
+            return Status;
+        ASSERT(Status == STATUS_DELETE_PENDING);
+        if (!DxgkpWaitOutResetForFlip(Adapter, Entry, &RetriedOpen))
+        {
+            DxgkpDestroyMmioFlipBinding(Entry);
+            return Status;
+        }
+    }
 }
 
 static VOID

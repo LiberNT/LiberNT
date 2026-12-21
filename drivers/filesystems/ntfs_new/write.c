@@ -407,6 +407,7 @@ NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
     BOOLEAN WriteToEof = (BOOLEAN)(ByteOffset->HighPart == -1 && ByteOffset->LowPart == FILE_WRITE_TO_END_OF_FILE);
     LARGE_INTEGER Offset = *ByteOffset;
     LONGLONG EndOffset;
+    LONGLONG OldSize;
     NTFS_CACHED_GROWTH Growth;
     BOOLEAN Handled = FALSE;
     BOOLEAN Extending;
@@ -429,6 +430,7 @@ NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
         ExAcquireResourceSharedLite(NtfsGetMainResource(FileCB), TRUE);
     }
     EndOffset = Offset.QuadPart + Length;
+    OldSize = Header->FileSize.QuadPart;
     Extending = EndOffset > Header->ValidDataLength.QuadPart;
     if (Extending)
     {
@@ -436,6 +438,7 @@ NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
         {
             ExReleaseResourceLite(NtfsGetMainResource(FileCB));
             ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
+            OldSize = Header->FileSize.QuadPart;
         }
         ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
         if (!FileCB->StreamCB ||
@@ -508,6 +511,8 @@ NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
     }
 
     KeLeaveCriticalRegion();
+    if (Handled && NT_SUCCESS(*Status))
+        NtfsUsnPostChange(VolCB, FileCB, NtfsUsnWriteReason(FileCB, Offset.QuadPart, Length, OldSize), NULL);
     return Handled;
 }
 
@@ -841,6 +846,9 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     NTSTATUS PromotionFlushStatus = STATUS_SUCCESS;
     BOOLEAN WriteThrough;
     PEX_RUNDOWN_REF WriteRef = NULL;
+    LONGLONG UsnOldSize = 0;
+    ULONG UsnReason = 0;
+    BOOLEAN ViewFlush = FALSE;
 
     IrpSp = IoGetCurrentIrpStackLocation(Irp);
 
@@ -981,6 +989,10 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     /* Paging I/O is serviced while a caller may already hold MainResource,
      * so it synchronizes on PagingIoResource instead. */
     PagingIo = BooleanFlagOn(Irp->Flags, IRP_PAGING_IO);
+    /* A paging write outside the lazy and modified page writers, with the file not held, flushes a mapped view */
+    ViewFlush = PagingIo && IoGetTopLevelIrp() == NULL && !FileCB->PagingFileOpen &&
+                !ExIsResourceAcquiredSharedLite(NtfsGetMainResource(FileCB));
+    /* FIXME: pages of a mapped view written by the modified page writer post no change journal reason */
     KeEnterCriticalRegion();
     if (PagingIo)
         ExAcquireResourceSharedLite(NtfsGetPagingIoResource(FileCB), TRUE);
@@ -991,6 +1003,9 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     ASSERT(!PagingIo || ByteOffset.QuadPart >= 0);
     if (!PagingIo && ByteOffset.HighPart == -1 && ByteOffset.LowPart == FILE_WRITE_TO_END_OF_FILE)
         ByteOffset.QuadPart = NtfsGetCommonFcbHeader(FileCB)->FileSize.QuadPart;
+    if (!PagingIo)
+        ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
+    UsnOldSize = NtfsGetCommonFcbHeader(FileCB)->FileSize.QuadPart;
 
     if (PagingIo)
     {
@@ -1148,6 +1163,8 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             if (NT_SUCCESS(Status))
             {
                 InterlockedOr((volatile LONG *)&FileObj->Flags, FO_FILE_MODIFIED);
+                if (ViewFlush)
+                    UsnReason = NtfsUsnWriteReason(FileCB, ByteOffset.QuadPart, Length, UsnOldSize);
                 if (!PagingIo && BooleanFlagOn(FileObj->Flags, FO_SYNCHRONOUS_IO))
                     FileObj->CurrentByteOffset.QuadPart = ByteOffset.QuadPart + Length;
             }
@@ -1270,6 +1287,8 @@ WriteDone:
             if (!PagingIo && (FileObj->Flags & FO_SYNCHRONOUS_IO))
                 FileObj->CurrentByteOffset.QuadPart = ByteOffset.QuadPart + Length;
             Irp->IoStatus.Information = Length;
+            if (!PagingIo || ViewFlush)
+                UsnReason = NtfsUsnWriteReason(FileCB, ByteOffset.QuadPart, Length, UsnOldSize);
         }
     }
     else
@@ -1292,6 +1311,8 @@ Complete:
 
     if (!NT_SUCCESS(Status))
         Irp->IoStatus.Information = 0;
+    if (NT_SUCCESS(Status) && UsnReason)
+        NtfsUsnPostChange(VolCB, FileCB, UsnReason, NULL);
     if (WriteRef)
         ExReleaseRundownProtection(WriteRef);
     Irp->IoStatus.Status = Status;

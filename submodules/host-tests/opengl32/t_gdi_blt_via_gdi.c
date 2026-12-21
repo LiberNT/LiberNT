@@ -1,0 +1,122 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     A framed window told to blit through GDI is presented by the ICD without a redirection surface
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "../../../dll/opengl/opengl32/icdload.c"
+
+#include <stdio.h>
+
+#define WINDOW ((HWND)(ULONG_PTR)0x1234)
+#define DC ((HDC)(ULONG_PTR)0x5678)
+#define SHARE ((HANDLE)(ULONG_PTR)77)
+
+static HRESULT SurfaceResult;
+static struct ICD_Data Icd;
+static struct wgl_dc_data DcData;
+static ULONG GetCalls, UpdateCalls, PresentCalls;
+static DWORD LastGetFlags, LastUpdateFlags;
+static WGL_PRESENTBUFFERS LastPresent;
+static int Checks, Failures;
+
+#define CHECK(Condition) \
+    do { ++Checks; if (!(Condition)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #Condition); ++Failures; } } while (0)
+
+int ros_dbg_log(enum __wine_debug_class Class, struct __wine_debug_channel *Channel, const char *File, const char *Function, const int Line, const char *Format, ...) { return 0; }
+DWORD WINAPI GetLastError(VOID) { return ERROR_SUCCESS; }
+HWND WINAPI WindowFromDC(HDC hdc) { return hdc == DC ? WINDOW : NULL; }
+BOOL WINAPI GetWindowRect(HWND hWnd, LPRECT Rect) { SetRect(Rect, 100, 100, 420, 340); return TRUE; }
+BOOL WINAPI ClientToScreen(HWND hWnd, LPPOINT Point) { Point->x += 108; Point->y += 131; return TRUE; }
+BOOL WINAPI GetClientRect(HWND hWnd, LPRECT Rect) { SetRect(Rect, 0, 0, 304, 201); return TRUE; }
+BOOL WINAPI SetRect(LPRECT Rect, int Left, int Top, int Right, int Bottom) { Rect->left = Left; Rect->top = Top; Rect->right = Right; Rect->bottom = Bottom; return TRUE; }
+BOOL WINAPI OffsetRect(LPRECT Rect, int Dx, int Dy) { Rect->left += Dx; Rect->right += Dx; Rect->top += Dy; Rect->bottom += Dy; return TRUE; }
+BOOL WINAPI IsRectEmpty(const RECT *Rect) { return Rect->left >= Rect->right || Rect->top >= Rect->bottom; }
+BOOL WINAPI IsIconic(HWND hWnd) { return FALSE; }
+BOOL WINAPI IsWindowVisible(HWND hWnd) { return TRUE; }
+HANDLE WINAPI GetPropW(HWND hWnd, LPCWSTR String) { return NULL; }
+BOOL WINAPI InitOnceExecuteOnce(PINIT_ONCE InitOnce, PINIT_ONCE_FN InitFn, PVOID Parameter, PVOID *Context) { return TRUE; }
+struct wgl_dc_data *IntGetDcData(HDC hdc) { return hdc == DC ? &DcData : NULL; }
+
+static HRESULT WINAPI
+GetSurface(HWND Window, LUID Luid, HMONITOR Monitor, DWORD Flags, UINT *Format, HANDLE *Surface, ULONGLONG *UpdateId)
+{
+    ++GetCalls;
+    LastGetFlags = Flags;
+    *Format = 0;
+    *Surface = NULL;
+    *UpdateId = 0;
+    if (SurfaceResult == DWM_S_GDI_REDIRECTION_SURFACE)
+    {
+        *Format = D3DDDIFMT_A8R8G8B8;
+        *Surface = SHARE;
+        *UpdateId = 9;
+    }
+    return SurfaceResult;
+}
+
+static HRESULT WINAPI
+UpdateSurface(HWND Window, ULONGLONG UpdateId, DWORD Flags, HMONITOR Monitor, const RECT *UpdateRect)
+{
+    ++UpdateCalls;
+    LastUpdateFlags = Flags;
+    return S_OK;
+}
+
+static BOOL WINAPI
+Present(HDC hdc, PWGL_PRESENTBUFFERS Data)
+{
+    ++PresentCalls;
+    LastPresent = *Data;
+    return TRUE;
+}
+
+static BOOL
+Swap(HRESULT Result)
+{
+    WGL_PRESENTBUFFERS_CB Callback;
+
+    RtlZeroMemory(&Callback, sizeof(Callback));
+    Callback.Version = 2;
+    Callback.AdapterLuid.LowPart = 0x100;
+    Callback.PrivateData = &Callback;
+    SetRect(&Callback.UpdateRect, 0, 0, 304, 201);
+    SurfaceResult = Result;
+    GetCalls = UpdateCalls = PresentCalls = 0;
+    RtlZeroMemory(&LastPresent, sizeof(LastPresent));
+    return wglPresentBuffers(DC, &Callback);
+}
+
+int main(void)
+{
+    BOOL Presented;
+
+    Icd.DrvPresentBuffers = Present;
+    DcData.icd_data = &Icd;
+    DwmDxGetWindowSharedSurface = GetSurface;
+    DwmDxUpdateWindowSharedSurface = UpdateSurface;
+
+    Presented = Swap(DWM_S_GDI_REDIRECTION_SURFACE_BLT_VIA_GDI);
+    CHECK(Presented);
+    CHECK(GetCalls == 1);
+    CHECK((LastGetFlags & DWM_DX_REDIRECTION_GDI_SURFACE) != 0);
+    CHECK(PresentCalls == 1);
+    CHECK(LastPresent.hSurface == NULL);
+    CHECK(LastPresent.PresentToken == 0);
+    CHECK(LastPresent.AdapterLuid.LowPart == 0x100);
+    CHECK(LastPresent.PrivateData != NULL);
+    CHECK(UpdateCalls == 0);
+    CHECK(Icd.PreferGpuSurface == 0);
+
+    Presented = Swap(DWM_S_GDI_REDIRECTION_SURFACE);
+    CHECK(Presented);
+    CHECK(PresentCalls == 1);
+    CHECK(LastPresent.hSurface == SHARE);
+    CHECK(LastPresent.PresentToken == 9);
+    CHECK(UpdateCalls == 1);
+    CHECK((LastUpdateFlags & DWM_DX_UPDATE_CANCEL) == 0);
+
+    printf("%s: %d checks, %d failures\n", __FILE__, Checks, Failures);
+    return Failures != 0;
+}

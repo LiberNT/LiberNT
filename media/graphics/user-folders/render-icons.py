@@ -56,7 +56,7 @@ SCREENS = {
     "computer": {16: (2, 3, 14, 11), 22: (1, 2, 21, 16), 24: (2, 3, 22, 17), 32: (3, 5, 29, 22), 48: (4, 6, 44, 34), 64: (6, 9, 58, 44)},
 }
 ON_SCREEN = (
-    ("computer", "com.github.stsdc.monitor", ("base/applications/taskmgr/res/taskmgr.ico", "base/applications/taskmgr11/res/taskmgr11.ico")),
+    ("computer", "com.github.stsdc.monitor", ("base/applications/taskmgr/res/taskmgr11.ico",)),
 )
 FLUENT = (
     ("input-mouse", ("dll/win32/setupapi/res/2.ico",)),

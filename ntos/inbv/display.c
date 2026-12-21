@@ -813,6 +813,41 @@ InbvSetVirtualFrameBuffer(
 
 NTSTATUS
 NTAPI
+InbvStartMemoryDisplay(
+    _In_ ULONG Width,
+    _In_ ULONG Height)
+{
+    static LONG Started;
+    LONG WasStarted;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if ((Width == 0) || (Height == 0)) return STATUS_INVALID_PARAMETER;
+    if (InbvBootDriverInstalled) return STATUS_ALREADY_INITIALIZED;
+
+    WasStarted = InterlockedCompareExchange(&Started, 1, 0);
+    ASSERT((WasStarted == 0) || (WasStarted == 1));
+    if (WasStarted != 0) return STATUS_ALREADY_INITIALIZED;
+
+    if (!VidInitializeMemory(Width, Height))
+    {
+        WasStarted = InterlockedExchange(&Started, 0);
+        ASSERT(WasStarted == 1);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    InbvAcquireLock();
+    ASSERT(!InbvBootDriverInstalled);
+    ASSERT(InbvDisplayState == INBV_DISPLAY_STATE_LOST);
+    InbvBootDriverInstalled = TRUE;
+    InbvDisplayStringEnabled = TRUE;
+    InbvReleaseLock();
+
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
 InbvSetDisplayWriteRoutine(
     _In_opt_ PVID_DISPLAY_WRITE_ROUTINE Routine)
 {

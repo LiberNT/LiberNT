@@ -469,7 +469,7 @@ DxgkPagingOperationSupported(
  * miniport prepared them for whenever the adapter declares a non-zero paging
  * node.  An operation that names a node explicitly keeps it.
  */
-static ULONG
+ULONG
 DxgkpPagingNode(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ ULONG RequestedNode)

@@ -1987,6 +1987,53 @@ UINT WINAPI MsiEnableLogA( DWORD dwLogMode, const char *szLogFile, DWORD attribu
     return r;
 }
 
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+static SRWLOCK log_lock = SRWLOCK_INIT;
+static DWORD log_mode, log_attributes;
+
+UINT msi_get_log_settings( WCHAR **path, DWORD *mode, DWORD *attributes )
+{
+    UINT ret = ERROR_SUCCESS;
+
+    AcquireSRWLockShared( &log_lock );
+    *path = NULL;
+    if (gszLogFile && !(*path = wcsdup( gszLogFile ))) ret = ERROR_OUTOFMEMORY;
+    *mode = log_mode;
+    *attributes = log_attributes;
+    ReleaseSRWLockShared( &log_lock );
+    return ret;
+}
+
+UINT WINAPI MsiEnableLogW( DWORD dwLogMode, const WCHAR *szLogFile, DWORD attributes )
+{
+    WCHAR *path = NULL, *old;
+    DWORD len, size;
+
+    TRACE( "%#lx, %s, %#lx\n", dwLogMode, debugstr_w(szLogFile), attributes );
+
+    if (szLogFile)
+    {
+        if (!dwLogMode) return ERROR_INVALID_PARAMETER;
+        if (!(size = GetFullPathNameW( szLogFile, 0, NULL, NULL ))) return ERROR_OPEN_FAILED;
+        if (!(path = malloc( size * sizeof(WCHAR) ))) return ERROR_OUTOFMEMORY;
+        len = GetFullPathNameW( szLogFile, size, path, NULL );
+        if (!len || len >= size)
+        {
+            free( path );
+            return ERROR_OPEN_FAILED;
+        }
+    }
+
+    AcquireSRWLockExclusive( &log_lock );
+    old = gszLogFile;
+    gszLogFile = path;
+    log_mode = dwLogMode;
+    log_attributes = attributes;
+    ReleaseSRWLockExclusive( &log_lock );
+    free( old );
+    return ERROR_SUCCESS;
+}
+#else
 UINT WINAPI MsiEnableLogW( DWORD dwLogMode, const WCHAR *szLogFile, DWORD attributes )
 {
     TRACE( "%#lx, %s, %#lx\n", dwLogMode, debugstr_w(szLogFile), attributes );
@@ -2011,6 +2058,7 @@ UINT WINAPI MsiEnableLogW( DWORD dwLogMode, const WCHAR *szLogFile, DWORD attrib
 
     return ERROR_SUCCESS;
 }
+#endif
 
 UINT WINAPI MsiEnumComponentCostsA( MSIHANDLE handle, const char *component, DWORD index, INSTALLSTATE state,
                                     char *drive, DWORD *buflen, int *cost, int *temp )
