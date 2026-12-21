@@ -632,6 +632,7 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
         InitializeListHead(&VolCB->LinkHash[Index]);
     InitializeListHead(&VolCB->NotifyList);
     FsRtlNotifyInitializeSync(&VolCB->NotifySync);
+    NtfsUsnInitializeVolume(VolCB);
     FsRtlInitializeTunnelCache(&VolCB->Tunnel);
     FSDeviceObject->Vpb = Vpb;
 
@@ -1311,37 +1312,15 @@ NtfsCopyCachedRecordName(_In_ PVolumeContextBlock VolCB,
     return Name;
 }
 
-static
-BOOLEAN
-NtfsCachedRecordIsUnder(_In_ PNtfsCachedRecord Entry,
-                        _In_reads_(Length) PCWSTR Directory,
-                        _In_ USHORT Length)
-{
-    USHORT Index;
-
-    if (Entry->Length <= Length || Entry->Name[Length] != L'\\')
-        return FALSE;
-    for (Index = 0; Index < Length; Index++)
-    {
-        if (RtlUpcaseUnicodeChar(Entry->Name[Index]) != RtlUpcaseUnicodeChar(Directory[Index]))
-            return FALSE;
-    }
-    return TRUE;
-}
-
 VOID
-NtfsEvictCachedRecordsUnder(_In_ PVolumeContextBlock VolCB,
-                            _In_reads_(Length) PCWSTR Directory,
-                            _In_ USHORT Length)
+NtfsEvictAllCachedRecords(_In_ PVolumeContextBlock VolCB)
 {
     PLIST_ENTRY Entry;
     PLIST_ENTRY Next;
     LIST_ENTRY DoomedList;
 
-    if (!VolCB || !Directory || !Length)
+    if (!VolCB)
         return;
-    while (Length > 1 && Directory[Length - 1] == L'\\')
-        Length--;
 
     InitializeListHead(&DoomedList);
     ExAcquireFastMutex(&VolCB->RecordCacheMutex);
@@ -1350,8 +1329,8 @@ NtfsEvictCachedRecordsUnder(_In_ PVolumeContextBlock VolCB,
         PNtfsCachedRecord Candidate = CONTAINING_RECORD(Entry, NtfsCachedRecord, Link);
 
         Next = Entry->Flink;
-        if (!NtfsCachedRecordIsUnder(Candidate, Directory, Length))
-            continue;
+        ASSERT(!Candidate->Evicted);
+        ASSERT(VolCB->RecordCacheCount > 0);
         RemoveEntryList(&Candidate->Link);
         RemoveEntryList(&Candidate->HashLink);
         VolCB->RecordCacheCount--;
@@ -1363,6 +1342,7 @@ NtfsEvictCachedRecordsUnder(_In_ PVolumeContextBlock VolCB,
             InsertTailList(&DoomedList, &Candidate->Link);
         }
     }
+    ASSERT(VolCB->RecordCacheCount == 0);
     ExReleaseFastMutex(&VolCB->RecordCacheMutex);
 
     while (!IsListEmpty(&DoomedList))

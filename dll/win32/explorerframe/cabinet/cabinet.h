@@ -189,6 +189,9 @@ private:
     BOOL AppendNavigationRoot(IShellItem *item, SHCONTF flags);
     UINT QueryNavigationPins(IShellItem **pins, UINT limit);
     void WatchPins();
+    UINT QueryNavigationDrives(IShellItem **drives, UINT limit);
+    void ReloadNavigationDrives(IShellItem *changed);
+    void WatchDrives();
     void SetNavigationBackground(COLORREF color);
     void SyncNavigationPane();
     void WatchFolder();
@@ -313,6 +316,8 @@ private:
     UINT m_PinStart;
     UINT m_PinnedCount;
     UINT m_LocationStart;
+    UINT m_DriveOffset;
+    UINT m_DriveCount;
     BOOL m_QuickAccess;
     BOOL m_NavigationSpec;
     HTREEITEM m_NavigationHot;
@@ -327,6 +332,7 @@ private:
     IPreviewHandler *m_PreviewHandler;
     HBITMAP m_PreviewBitmap;
     PIDLIST_ABSOLUTE m_PreviewPidl;
+    HICON m_WindowIcons[2];
     HICON m_DetailsIconHandle;
     HBITMAP m_DetailsBitmap;
     BOOL m_InHistoryNavigation;
@@ -335,6 +341,7 @@ private:
     BOOL m_ClosePending;
     ULONG m_ChangeNotify;
     ULONG m_PinNotify;
+    ULONG m_DriveNotify;
     BOOL m_NavigationVisible;
     IExplorerBrowser *m_SearchBrowser;
     WCHAR m_SearchQuery[MAX_PATH];

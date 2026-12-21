@@ -6956,7 +6956,6 @@ DxgkpEscapeCaptured(
             if (pEscape->PrivateDriverDataSize !=
                     sizeof(D3DDDI_DRIVERESCAPE_CPUEVENTUSAGE) ||
                 (pEscape->Flags.Value & ~AllowedFlags.Value) != 0 ||
-                EscDevice == NULL ||
                 pEscape->hContext != 0)
             {
                 Status = STATUS_INVALID_PARAMETER;
@@ -6982,6 +6981,24 @@ DxgkpEscapeCaptured(
                          &KmdCpuEvent);
             if (!NT_SUCCESS(Status))
                 goto Cleanup;
+            ASSERT(CpuEventSyncObject != NULL);
+            ASSERT(CpuEventSyncObject->Device != NULL);
+            ASSERT(EscDevice == NULL || CpuEventSyncObject->Device == EscDevice);
+            if (EscDevice == NULL)
+            {
+                if (CpuEventSyncObject->Device->Adapter != Adapter ||
+                    !DxgkReferenceDevice(CpuEventSyncObject->Device))
+                {
+                    Status = STATUS_INVALID_PARAMETER;
+                    goto Cleanup;
+                }
+                EscDevice = CpuEventSyncObject->Device;
+                if (!DxgkpDeviceExecutionActive(EscDevice))
+                {
+                    Status = STATUS_DEVICE_REMOVED;
+                    goto Cleanup;
+                }
+            }
             CpuEventUsage->hKmdCpuEvent =
                 (UINT64)(ULONG_PTR)KmdCpuEvent;
         }
@@ -7120,7 +7137,7 @@ DxgkpEscapeCaptured(
     }
     else
     {
-        if (!DxgkAcquireMiniportCallback(Adapter))
+        if (!DxgkAcquireMiniportCallbackAcrossReset(Adapter, EscDevice))
         {
             Status = STATUS_DELETE_PENDING;
             goto Cleanup;
@@ -11308,7 +11325,7 @@ DxgkSetProcessSchedulingPriorityClass(
     ExAcquireFastMutex(&DxgkProcessPriorityLock);
     /* Process cleanup takes this same lock after ExitStatus is published.
      * A racing setter must not recreate a record after that cleanup. */
-    if (PsGetProcessExitStatus(Process) != STATUS_PENDING)
+    if (DxgkIsProcessExiting(Process))
     {
         ExReleaseFastMutex(&DxgkProcessPriorityLock);
         if (Referenced)
@@ -11944,7 +11961,7 @@ DxgkSubmitCommand(
      * through VidMm. The scheduler pins an existing command mapping when
      * present, but an absent mapping must not reject that driver contract. */
 
-    if (!DxgkBeginKmdTransactionPastMonitorPower(Adapter))
+    if (!DxgkBeginKmdTransactionAcrossReset(Adapter, Device))
     {
         DxgkDereferenceContext(Context);
         return STATUS_DELETE_PENDING;
@@ -11983,6 +12000,11 @@ DxgkSubmitCommand(
                              Context,
                              Deadline,
                              &KmdTransaction);
+                if (Status == STATUS_DELETE_PENDING && !KmdTransaction && InterlockedCompareExchange(&Context->Destroying, 0, 0) == 0 && DxgkBeginKmdTransactionAcrossReset(Adapter, Device))
+                {
+                    KmdTransaction = TRUE;
+                    Status = STATUS_SUCCESS;
+                }
                 if (!NT_SUCCESS(Status) && Status != STATUS_DEVICE_BUSY)
                     break;
                 RoomStatus = VidSchPolicySubmitRoomStatus(DxgkpDeviceExecutionActive(Device),
@@ -11998,7 +12020,7 @@ DxgkSubmitCommand(
                     ASSERT(!KmdTransaction);
                     Deadline = KeQueryInterruptTime() +
                                (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL;
-                    if (!DxgkBeginKmdTransactionPastMonitorPower(Adapter))
+                    if (!DxgkBeginKmdTransactionAcrossReset(Adapter, Device))
                     {
                         Status = STATUS_DELETE_PENDING;
                         break;
@@ -12037,7 +12059,7 @@ DxgkSubmitCommand(
                 KmdTransaction = FALSE;
                 Slice.QuadPart = -(LONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000LL;
                 (VOID)KeWaitForSingleObject(&Adapter->FenceProgressEvent, Executive, KernelMode, FALSE, &Slice);
-                if (!DxgkBeginKmdTransactionPastMonitorPower(Adapter))
+                if (!DxgkBeginKmdTransactionAcrossReset(Adapter, Device))
                 {
                     Status = STATUS_DELETE_PENDING;
                     break;
@@ -14234,14 +14256,6 @@ DxgkpDispatchBufferedIoctlWorker(
                 DxgkDereferenceContext(VirtualContext);
                 return STATUS_INVALID_PARAMETER;
             }
-            /*
-             * hFenceObject orders the update against the context's work: it
-             * runs once the fence reaches FenceValue (unless DoNotWait), and
-             * on completion the fence is signalled with FenceValue + 1.  The
-             * update is applied on the CPU here, so the wait and the signal
-             * are made on the CPU timeline as well.  A FenceValue with no
-             * fence names nothing to wait on or signal.
-             */
             if (pUpdate->hFenceObject == 0 && pUpdate->FenceValue != 0)
             {
                 DxgkDereferenceContext(VirtualContext);
@@ -14255,24 +14269,6 @@ DxgkpDispatchBufferedIoctlWorker(
                     DxgkDereferenceContext(VirtualContext);
                     return STATUS_INVALID_PARAMETER;
                 }
-                if (!pUpdate->Flags.DoNotWait)
-                {
-                    D3DKMT_WAITFORSYNCHRONIZATIONOBJECTFROMCPU Wait;
-                    D3DKMT_HANDLE WaitHandle = pUpdate->hFenceObject;
-                    UINT64 WaitValue = pUpdate->FenceValue;
-
-                    RtlZeroMemory(&Wait, sizeof(Wait));
-                    Wait.hDevice = pUpdate->hDevice;
-                    Wait.ObjectCount = 1;
-                    Wait.ObjectHandleArray = &WaitHandle;
-                    Wait.FenceValueArray = &WaitValue;
-                    Status = DxgkWaitForSynchronizationObjectFromCpu(&Wait, KernelMode, ExGetPreviousMode());
-                    if (!NT_SUCCESS(Status) || Status == STATUS_USER_APC)
-                    {
-                        DxgkDereferenceContext(VirtualContext);
-                        return Status;
-                    }
-                }
             }
 
             OperationsSize = sizeof(*Operations) * (SIZE_T)pUpdate->NumOperations;
@@ -14284,31 +14280,8 @@ DxgkpDispatchBufferedIoctlWorker(
             }
 
             Status = DxgkpCopyFromUserBuffer(Operations, pUpdate->Operations, OperationsSize, EmbeddedBufferMode);
-
             if (NT_SUCCESS(Status))
-            {
-                Status = DxgkGpuVaApplyUpdate(Adapter, Device->ProcessRecord, Operations, pUpdate->NumOperations);
-                {
-                    NTSTATUS FlushStatus = DxgkGpuVaFlushPageTableUpdates(Device->ProcessRecord);
-
-                    if (NT_SUCCESS(Status) && !NT_SUCCESS(FlushStatus))
-                        Status = FlushStatus;
-                }
-            }
-            /* The mappings are in place; tell the fence. */
-            if (NT_SUCCESS(Status) && pUpdate->hFenceObject != 0)
-            {
-                D3DKMT_SIGNALSYNCHRONIZATIONOBJECTFROMCPU Signal;
-                D3DKMT_HANDLE SignalHandle = pUpdate->hFenceObject;
-                UINT64 SignalValue = pUpdate->FenceValue + 1;
-
-                RtlZeroMemory(&Signal, sizeof(Signal));
-                Signal.hDevice = pUpdate->hDevice;
-                Signal.ObjectCount = 1;
-                Signal.ObjectHandleArray = &SignalHandle;
-                Signal.FenceValueArray = &SignalValue;
-                Status = DxgkSignalSynchronizationObjectFromCpu(&Signal, KernelMode);
-            }
+                Status = DxgkGpuVaSubmitUpdate(Device, VirtualContext, pUpdate->hFenceObject, pUpdate->FenceValue, pUpdate->Flags.DoNotWait != 0, Operations, pUpdate->NumOperations, ExGetPreviousMode());
             ExFreePoolWithTag(Operations, TAG_DXGK_GPUVA);
             DxgkDereferenceContext(VirtualContext);
             return Status;

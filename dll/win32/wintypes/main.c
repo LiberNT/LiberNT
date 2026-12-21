@@ -16,8 +16,14 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+#include <float.h>
+#endif
 #include "initguid.h"
 #include "private.h"
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+#include "property_marshaler.h"
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(wintypes);
 
@@ -521,6 +527,9 @@ struct property_value
     PropertyType type;
     unsigned int value_size;
     void *value;
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+    IUnknown *marshaler;
+#endif
     LONG ref;
 };
 
@@ -633,12 +642,19 @@ static HRESULT STDMETHODCALLTYPE property_value_QueryInterface(IPropertyValue *i
 
     if (IsEqualIID(riid, &IID_IUnknown)
         || IsEqualIID(riid, &IID_IInspectable)
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+        || IsEqualIID(riid, &IID_IAgileObject)
+#endif
         || IsEqualIID(riid, &IID_IPropertyValue))
     {
         IPropertyValue_AddRef(iface);
         *out = &impl->IPropertyValue_iface;
         return S_OK;
     }
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+    else if (IsEqualIID(riid, &IID_IMarshal))
+        return query_property_marshaler((IUnknown *)iface, &impl->marshaler, riid, out);
+#endif
     else if (IsEqualIID(riid, &IID_IReference_BYTE) && impl->type == PropertyType_UInt8)
     {
         IReference_BYTE_AddRef(&impl->irefs.byte_iface);
@@ -760,6 +776,10 @@ static ULONG STDMETHODCALLTYPE property_value_Release(IPropertyValue *iface)
 
     if (!refcount)
     {
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+        if (impl->marshaler)
+            IUnknown_Release(impl->marshaler);
+#endif
         if (impl->value)
         {
             if (impl->type == PropertyType_String)
@@ -790,8 +810,47 @@ static HRESULT STDMETHODCALLTYPE property_value_GetIids(IPropertyValue *iface, U
 
 static HRESULT STDMETHODCALLTYPE property_value_GetRuntimeClassName(IPropertyValue *iface, HSTRING *class_name)
 {
+#ifdef __LIBERNT__
+    struct property_value *impl = impl_from_IPropertyValue(iface);
+    const WCHAR *name;
+
+    if (!class_name)
+        return E_POINTER;
+
+    switch (impl->type)
+    {
+#define PROPERTY_NAME(type, text) \
+    case PropertyType_##type: name = L"Windows.Foundation.IReference`1<" text L">"; break; \
+    case PropertyType_##type##Array: name = L"Windows.Foundation.IReferenceArray`1<" text L">"; break
+    PROPERTY_NAME(UInt8, L"UInt8");
+    PROPERTY_NAME(Int16, L"Int16");
+    PROPERTY_NAME(UInt16, L"UInt16");
+    PROPERTY_NAME(Int32, L"Int32");
+    PROPERTY_NAME(UInt32, L"UInt32");
+    PROPERTY_NAME(Int64, L"Int64");
+    PROPERTY_NAME(UInt64, L"UInt64");
+    PROPERTY_NAME(Single, L"Single");
+    PROPERTY_NAME(Double, L"Double");
+    PROPERTY_NAME(Char16, L"Char16");
+    PROPERTY_NAME(Boolean, L"Boolean");
+    PROPERTY_NAME(String, L"String");
+    PROPERTY_NAME(DateTime, L"Windows.Foundation.DateTime");
+    PROPERTY_NAME(TimeSpan, L"Windows.Foundation.TimeSpan");
+    PROPERTY_NAME(Guid, L"Guid");
+    PROPERTY_NAME(Point, L"Windows.Foundation.Point");
+    PROPERTY_NAME(Size, L"Windows.Foundation.Size");
+    PROPERTY_NAME(Rect, L"Windows.Foundation.Rect");
+#undef PROPERTY_NAME
+    default:
+        *class_name = NULL;
+        return E_NOTIMPL;
+    }
+
+    return WindowsCreateString(name, wcslen(name), class_name);
+#else
     FIXME("iface %p, class_name %p stub!\n", iface, class_name);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT STDMETHODCALLTYPE property_value_GetTrustLevel(IPropertyValue *iface, TrustLevel *trust_level)
@@ -869,11 +928,64 @@ static HRESULT STDMETHODCALLTYPE property_value_GetSingle(IPropertyValue *iface,
     return property_value_get_primitive(PropertyType_Single);
 }
 
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+static BOOL integer_fits_double(UINT64 magnitude)
+{
+    C_ASSERT(FLT_RADIX == 2);
+    C_ASSERT(DBL_MANT_DIG < 64);
+
+    while (magnitude >> DBL_MANT_DIG)
+    {
+        if (magnitude & 1)
+            return FALSE;
+        magnitude >>= 1;
+    }
+    return TRUE;
+}
+
+static HRESULT STDMETHODCALLTYPE property_value_GetDouble(IPropertyValue *iface, DOUBLE *value)
+{
+    const struct property_value *impl = impl_from_IPropertyValue(iface);
+    INT64 signed_value;
+    UINT64 unsigned_value;
+
+    TRACE("iface %p, value %p.\n", iface, value);
+    if (!value)
+        return E_POINTER;
+
+    *value = 0.0;
+    switch (impl->type)
+    {
+    case PropertyType_UInt8:  *value = *(const BYTE *)impl->value; break;
+    case PropertyType_Int16:  *value = *(const INT16 *)impl->value; break;
+    case PropertyType_UInt16: *value = *(const UINT16 *)impl->value; break;
+    case PropertyType_Int32:  *value = *(const INT32 *)impl->value; break;
+    case PropertyType_UInt32: *value = *(const UINT32 *)impl->value; break;
+    case PropertyType_Int64:
+        signed_value = *(const INT64 *)impl->value;
+        if (!integer_fits_double(signed_value < 0 ? 0 - (UINT64)signed_value : (UINT64)signed_value))
+            return DISP_E_OVERFLOW;
+        *value = (DOUBLE)signed_value;
+        break;
+    case PropertyType_UInt64:
+        unsigned_value = *(const UINT64 *)impl->value;
+        if (!integer_fits_double(unsigned_value))
+            return DISP_E_OVERFLOW;
+        *value = (DOUBLE)unsigned_value;
+        break;
+    case PropertyType_Single: *value = *(const FLOAT *)impl->value; break;
+    case PropertyType_Double: memcpy(value, impl->value, sizeof(*value)); break;
+    default: return TYPE_E_TYPEMISMATCH;
+    }
+    return S_OK;
+}
+#else
 static HRESULT STDMETHODCALLTYPE property_value_GetDouble(IPropertyValue *iface, DOUBLE *value)
 {
     TRACE("iface %p, value %p.\n", iface, value);
     return property_value_get_primitive(PropertyType_Double);
 }
+#endif
 
 static HRESULT STDMETHODCALLTYPE property_value_GetChar16(IPropertyValue *iface, WCHAR *value)
 {

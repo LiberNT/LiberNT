@@ -34,9 +34,20 @@ extern void func_SparseVolumeFlag(void);
 extern void func_WriteTime(void);
 extern void func_DirectoryTime(void);
 extern void func_ArchiveAttribute(void);
+extern void func_SettableAttributes(void);
+extern void func_ShortNameCreation(void);
+extern void func_VolumeDisplay(void);
 extern void func_ShortNameDelete(void);
 extern void func_ShortNameReplace(void);
 extern void func_ShortNameReuse(void);
+extern void func_ShortNameMove(void);
+extern void func_UsnJournalLifecycle(void);
+extern void func_UsnJournalMapped(void);
+extern void func_UsnJournalRecords(void);
+extern void func_UsnJournalFileData(void);
+extern void func_UsnJournalPage(void);
+extern void func_UsnJournalWait(void);
+extern void func_UsnJournalMetadata(void);
 extern void func_StreamAfterChange(void);
 
 const struct test winetest_testlist[] =
@@ -67,9 +78,20 @@ const struct test winetest_testlist[] =
     { "WriteTime", func_WriteTime },
     { "DirectoryTime", func_DirectoryTime },
     { "ArchiveAttribute", func_ArchiveAttribute },
+    { "SettableAttributes", func_SettableAttributes },
+    { "ShortNameCreation", func_ShortNameCreation },
+    { "VolumeDisplay", func_VolumeDisplay },
     { "ShortNameDelete", func_ShortNameDelete },
     { "ShortNameReplace", func_ShortNameReplace },
     { "ShortNameReuse", func_ShortNameReuse },
+    { "ShortNameMove", func_ShortNameMove },
+    { "UsnJournalLifecycle", func_UsnJournalLifecycle },
+    { "UsnJournalMapped", func_UsnJournalMapped },
+    { "UsnJournalRecords", func_UsnJournalRecords },
+    { "UsnJournalFileData", func_UsnJournalFileData },
+    { "UsnJournalPage", func_UsnJournalPage },
+    { "UsnJournalWait", func_UsnJournalWait },
+    { "UsnJournalMetadata", func_UsnJournalMetadata },
     { "StreamAfterChange", func_StreamAfterChange },
     { 0, 0 }
 };

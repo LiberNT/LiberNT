@@ -34,6 +34,13 @@ NTAPI
 VidInitialize(
     _In_ BOOLEAN SetMode);
 
+/* Draws into memory only, as 32-bit X8R8G8B8, for a display write routine to show */
+BOOLEAN
+NTAPI
+VidInitializeMemory(
+    _In_ ULONG Width,
+    _In_ ULONG Height);
+
 BOOLEAN
 NTAPI
 VidQueryDisplayInfo(_Out_ PVID_DISPLAY_INFO DisplayInfo);

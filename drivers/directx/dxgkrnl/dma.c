@@ -938,6 +938,7 @@ DxgkpOpenWindowBltShare(
     _Inout_ PDXGKRNL_DEVICE Device,
     _In_ ULONG GlobalShare)
 {
+    D3DKMT_QUERYRESOURCEINFO Query;
     D3DKMT_OPENRESOURCE Open;
     D3DDDI_OPENALLOCATIONINFO Info;
     PVOID RuntimeData = NULL;
@@ -945,14 +946,24 @@ DxgkpOpenWindowBltShare(
     PVOID TotalData = NULL;
     NTSTATUS Status;
 
+    ASSERT(Device != NULL);
+    ASSERT(GlobalShare != 0);
+    RtlZeroMemory(&Query, sizeof(Query));
+    Query.hDevice = Device->Handle;
+    Query.hGlobalShare = GlobalShare;
+    Status = DxgkQueryResourceInfo(&Query);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Query.NumAllocations != 1)
+        return STATUS_NOT_SUPPORTED;
+
     RtlZeroMemory(&Open, sizeof(Open));
     Open.hDevice = Device->Handle;
     Open.hGlobalShare = GlobalShare;
-    Status = DxgkOpenResource(&Open);
-    if (Status != STATUS_BUFFER_TOO_SMALL)
-        return NT_SUCCESS(Status) ? STATUS_INVALID_PARAMETER : Status;
-    if (Open.NumAllocations != 1)
-        return STATUS_NOT_SUPPORTED;
+    Open.NumAllocations = Query.NumAllocations;
+    Open.PrivateRuntimeDataSize = Query.PrivateRuntimeDataSize;
+    Open.ResourcePrivateDriverDataSize = Query.ResourcePrivateDriverDataSize;
+    Open.TotalPrivateDriverDataBufferSize = Query.TotalPrivateDriverDataSize;
 
     if (Open.PrivateRuntimeDataSize != 0)
         RuntimeData = ExAllocatePoolWithTag(NonPagedPool, Open.PrivateRuntimeDataSize, TAG_DXGK_PRESENT);

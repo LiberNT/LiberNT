@@ -33,6 +33,7 @@
 #define WM_CABINET_CHANGED (WM_APP + 2)
 #define WM_CABINET_FOCUSVIEW (WM_APP + 3)
 #define WM_CABINET_PINS (WM_APP + 5)
+#define WM_CABINET_DRIVES (WM_APP + 6)
 #define CABINET_QUICK_ACCESS L"shell:::{679F85CB-0220-4080-B29B-5540CC05AAB6}"
 #define IDT_CABINET_STATUS 1
 #define IDT_CABINET_SEARCH 2
@@ -180,6 +181,8 @@ CCabinetWindow::CCabinetWindow() :
     m_PinStart(0),
     m_PinnedCount(0),
     m_LocationStart(0),
+    m_DriveOffset(0),
+    m_DriveCount(0),
     m_QuickAccess(TRUE),
     m_NavigationSpec(FALSE),
     m_NavigationHot(NULL),
@@ -191,6 +194,7 @@ CCabinetWindow::CCabinetWindow() :
     m_PreviewHandler(NULL),
     m_PreviewBitmap(NULL),
     m_PreviewPidl(NULL),
+    m_WindowIcons(),
     m_DetailsIconHandle(NULL),
     m_DetailsBitmap(NULL),
     m_InHistoryNavigation(FALSE),
@@ -199,6 +203,7 @@ CCabinetWindow::CCabinetWindow() :
     m_ClosePending(FALSE),
     m_ChangeNotify(0),
     m_PinNotify(0),
+    m_DriveNotify(0),
     m_NavigationVisible(TRUE),
     m_SearchBrowser(NULL),
     m_SearchPathCount(0),
@@ -217,6 +222,11 @@ CCabinetWindow::CCabinetWindow() :
 CCabinetWindow::~CCabinetWindow()
 {
     SignalReady();
+    for (UINT i = 0; i < _countof(m_WindowIcons); i++)
+    {
+        if (m_WindowIcons[i])
+            DestroyIcon(m_WindowIcons[i]);
+    }
     CancelSelectionSize();
     ClearPreview();
     if (m_DetailsIconHandle)
@@ -712,7 +722,9 @@ CCabinetWindow::UpdateWindowIcon()
 
         if (FAILED(SHGetStockIconInfo(SIID_FOLDER, SHGSI_ICON | Icons[i].Size, &icon)))
             continue;
-        previous = (HICON)SendMessageW(m_hwnd, WM_SETICON, Icons[i].Kind, (LPARAM)icon.hIcon);
+        previous = m_WindowIcons[i];
+        m_WindowIcons[i] = icon.hIcon;
+        SendMessageW(m_hwnd, WM_SETICON, Icons[i].Kind, (LPARAM)icon.hIcon);
         if (previous)
             DestroyIcon(previous);
     }
@@ -2467,13 +2479,39 @@ CCabinetWindow::QueryNavigationPins(IShellItem **pins, UINT limit)
     return count;
 }
 
+UINT
+CCabinetWindow::QueryNavigationDrives(IShellItem **drives, UINT limit)
+{
+    WCHAR root[] = L"A:\\";
+    DWORD mask;
+    UINT count = 0;
+
+    for (mask = GetLogicalDrives(); mask && count < limit; mask &= mask - 1)
+    {
+        UINT type;
+        DWORD bit = mask & (0 - mask);
+
+        root[0] = L'A';
+        while (bit > 1)
+        {
+            root[0]++;
+            bit >>= 1;
+        }
+        type = GetDriveTypeW(root);
+        if (m_NavigationSpec ? type != DRIVE_FIXED && type != DRIVE_REMOVABLE && type != DRIVE_CDROM
+                             : type != DRIVE_REMOVABLE)
+            continue;
+        if (SUCCEEDED(SHCreateItemFromParsingName(root, NULL, IID_PPV_ARG(IShellItem, &drives[count]))))
+            count++;
+    }
+    return count;
+}
+
 void
 CCabinetWindow::LoadNavigationRoots()
 {
     IShellItem *item, *pins[_countof(m_NavigationRoots)];
     SHCONTF expand = m_Spec ? 0 : SHCONTF_FOLDERS;
-    WCHAR root[] = L"A:\\";
-    DWORD drives;
     UINT count;
 
     m_QuickAccess = QuickAccessEnabled();
@@ -2497,24 +2535,13 @@ CCabinetWindow::LoadNavigationRoots()
     m_LocationStart = m_NavigationRootCount;
     if (SUCCEEDED(SHGetKnownFolderItem(FOLDERID_ComputerFolder, KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &item))))
         AppendNavigationRoot(item, expand);
-    for (drives = GetLogicalDrives(); drives && m_NavigationRootCount + 2 < _countof(m_NavigationRoots);
-         drives &= drives - 1)
-    {
-        UINT type;
-        DWORD bit = drives & (0 - drives);
-
-        root[0] = L'A';
-        while (bit > 1)
-        {
-            root[0]++;
-            bit >>= 1;
-        }
-        type = GetDriveTypeW(root);
-        if (m_Spec ? type != DRIVE_FIXED && type != DRIVE_REMOVABLE && type != DRIVE_CDROM : type != DRIVE_REMOVABLE)
-            continue;
-        if (SUCCEEDED(SHCreateItemFromParsingName(root, NULL, IID_PPV_ARG(IShellItem, &item))))
-            AppendNavigationRoot(item, expand);
-    }
+    m_DriveOffset = m_NavigationRootCount - m_LocationStart;
+    count = m_NavigationRootCount + 2 < _countof(m_NavigationRoots)
+                ? QueryNavigationDrives(pins, _countof(m_NavigationRoots) - m_NavigationRootCount - 2)
+                : 0;
+    for (UINT i = 0; i < count; i++)
+        AppendNavigationRoot(pins[i], expand);
+    m_DriveCount = m_NavigationRootCount - m_LocationStart - m_DriveOffset;
     if (SUCCEEDED(SHGetKnownFolderItem(FOLDERID_NetworkFolder, KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &item))))
         AppendNavigationRoot(item, expand);
     if (m_Spec &&
@@ -2586,6 +2613,87 @@ CCabinetWindow::ReloadNavigationPins()
 }
 
 void
+CCabinetWindow::ReloadNavigationDrives(IShellItem *changed)
+{
+    IShellItem *drives[_countof(m_NavigationRoots)];
+    SHCONTF expand = m_NavigationSpec ? 0 : SHCONTF_FOLDERS;
+    UINT start = m_LocationStart + m_DriveOffset, count;
+
+    if (!m_Navigation || start + m_DriveCount > m_NavigationRootCount)
+        return;
+    count = QueryNavigationDrives(drives, _countof(m_NavigationRoots) - (m_NavigationRootCount - m_DriveCount));
+
+    /* Both lists are in letter order. The notified letter may now point to a different volume. */
+    UINT index = start;
+    for (UINT i = start; i < start + m_DriveCount; i++)
+    {
+        IShellItem *old = m_NavigationRoots[i];
+        int order;
+        UINT j = 0;
+
+        if (changed && SUCCEEDED(old->Compare(changed, SICHINT_CANONICAL, &order)) && order)
+        {
+            for (; j < count; j++)
+            {
+                if (drives[j] && SUCCEEDED(old->Compare(drives[j], SICHINT_CANONICAL, &order)) && !order)
+                {
+                    drives[j]->Release();
+                    drives[j] = NULL;
+                    m_NavigationRoots[index++] = old;
+                    break;
+                }
+            }
+            if (j < count)
+                continue;
+        }
+        m_Navigation->RemoveRoot(old);
+        old->Release();
+    }
+    MoveMemory(&m_NavigationRoots[index], &m_NavigationRoots[start + m_DriveCount],
+               (m_NavigationRootCount - start - m_DriveCount) * sizeof(m_NavigationRoots[0]));
+    m_NavigationRootCount -= start + m_DriveCount - index;
+    m_DriveCount = index - start;
+    m_NavigationHot = NULL;
+    index = start;
+    for (UINT i = 0; i < count; i++)
+    {
+        if (!drives[i])
+        {
+            index++;
+            continue;
+        }
+        if (FAILED(m_Navigation->InsertRoot((int)index, drives[i], expand, NSTCRS_VISIBLE, NULL)))
+        {
+            drives[i]->Release();
+            continue;
+        }
+        MoveMemory(&m_NavigationRoots[index + 1], &m_NavigationRoots[index],
+                   (m_NavigationRootCount - index) * sizeof(m_NavigationRoots[0]));
+        m_NavigationRoots[index++] = drives[i];
+        m_NavigationRootCount++;
+        m_DriveCount++;
+    }
+    ClearNavigationIcons();
+    ApplyNavigationTitles();
+    SyncNavigationPane();
+}
+
+void
+CCabinetWindow::WatchDrives()
+{
+    SHChangeNotifyEntry entry;
+    PIDLIST_ABSOLUTE pidl = NULL;
+
+    if (m_DriveNotify || FAILED(SHGetFolderLocation(NULL, CSIDL_DESKTOP, NULL, 0, &pidl)))
+        return;
+    entry.pidl = pidl;
+    entry.fRecursive = TRUE;
+    m_DriveNotify = SHChangeNotifyRegister(m_hwnd, SHCNRF_ShellLevel | SHCNRF_InterruptLevel | SHCNRF_NewDelivery,
+                                           SHCNE_DRIVEADD | SHCNE_DRIVEREMOVED, WM_CABINET_DRIVES, 1, &entry);
+    ILFree(pidl);
+}
+
+void
 CCabinetWindow::WatchPins()
 {
     SHChangeNotifyEntry entry;
@@ -2618,6 +2726,7 @@ CCabinetWindow::CreateNavigationPane()
         return;
     }
     m_Navigation->SetTheme(L"Explorer");
+    WatchDrives();
     LoadNavigationRoots();
     WatchPins();
     if (SUCCEEDED(CabinetNavigation_Create(this, &events)))
@@ -5667,6 +5776,23 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_CABINET_PINS:
             ReloadNavigationPins();
             return 0;
+        case WM_CABINET_DRIVES:
+        {
+            PIDLIST_ABSOLUTE *pidls;
+            IShellItem *changed = NULL;
+            HANDLE lock = SHChangeNotification_Lock((HANDLE)wParam, (DWORD)lParam, &pidls, NULL);
+
+            if (lock)
+            {
+                if (pidls && pidls[0])
+                    SHCreateItemFromIDList(pidls[0], IID_PPV_ARG(IShellItem, &changed));
+                SHChangeNotification_Unlock(lock);
+            }
+            ReloadNavigationDrives(changed);
+            if (changed)
+                changed->Release();
+            return 0;
+        }
         case WM_TIMER:
             if (wParam == IDT_CABINET_SELECTION_SIZE)
             {
@@ -5797,6 +5923,9 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             if (m_PinNotify)
                 SHChangeNotifyDeregister(m_PinNotify);
             m_PinNotify = 0;
+            if (m_DriveNotify)
+                SHChangeNotifyDeregister(m_DriveNotify);
+            m_DriveNotify = 0;
             if (m_Navigation)
             {
                 m_Navigation->Release();

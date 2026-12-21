@@ -609,6 +609,9 @@ static const struct column col_processor[] =
     { L"ProcessorId",               CIM_STRING|COL_FLAG_DYNAMIC },
     { L"ProcessorType",             CIM_UINT16 },
     { L"Revision",                  CIM_UINT16 },
+#ifdef __LIBERNT__
+    { L"Status",                    CIM_STRING },
+#endif
     { L"UniqueId",                  CIM_STRING },
     { L"Version",                   CIM_STRING|COL_FLAG_DYNAMIC },
 };
@@ -1520,6 +1523,9 @@ struct record_processor
     const WCHAR *processor_id;
     UINT16       processortype;
     UINT16       revision;
+#ifdef __LIBERNT__
+    const WCHAR *status;
+#endif
     const WCHAR *unique_id;
     const WCHAR *version;
 };
@@ -2192,6 +2198,12 @@ struct smbios_memarray
     BYTE                 location;
     BYTE                 use;
     BYTE                 error_correction;
+#ifdef __LIBERNT__
+    DWORD                maximum_capacity;
+    WORD                 error_handle;
+    WORD                 device_count;
+    UINT64               extended_maximum_capacity;
+#endif
 };
 
 struct smbios_processor
@@ -6022,6 +6034,53 @@ static enum fill_status fill_pagefileusage( struct table *table, const struct ex
     return status;
 }
 
+#ifdef __LIBERNT__
+static enum fill_status fill_physicalmemoryarray( struct table *table, const struct expr *cond )
+{
+    enum fill_status status = FILL_STATUS_UNFILTERED;
+    const struct smbios_memarray *array;
+    struct record_physicalmemoryarray *rec;
+    UINT len, index = 0, row = 0;
+    char *buf;
+
+    table->num_rows = 0;
+    if (!(len = GetSystemFirmwareTable( RSMB, 0, NULL, 0 ))) return status;
+    if (!(buf = malloc( len ))) return FILL_STATUS_FAILED;
+    if (GetSystemFirmwareTable( RSMB, 0, buf, len ) != len)
+    {
+        free( buf );
+        return FILL_STATUS_FAILED;
+    }
+
+    while ((array = (const struct smbios_memarray *)find_smbios_entry( SMBIOS_TYPE_MEMARRAY, index++, buf, len )))
+    {
+        if (array->hdr.length < offsetof(struct smbios_memarray, extended_maximum_capacity)) continue;
+        if (!resize_table( table, row + 1, sizeof(*rec) ))
+        {
+            free( buf );
+            return FILL_STATUS_FAILED;
+        }
+
+        rec = (struct record_physicalmemoryarray *)(table->data + row * sizeof(*rec));
+        rec->caption = rec->name = L"Physical Memory Array";
+        rec->memoryerrorcorrection = array->error_correction;
+        if (array->maximum_capacity == 0x80000000)
+        {
+            /* Windows 11 returns the extended SMBIOS value in bytes, despite the WMI qualifier. */
+            rec->max_capacity = 0;
+            rec->max_capacity_ex = array->hdr.length >= sizeof(*array) ? array->extended_maximum_capacity : 0;
+        }
+        else
+            rec->max_capacity_ex = rec->max_capacity = array->maximum_capacity;
+
+        if (!match_row( table, row, cond, &status )) free_row_values( table, row );
+        else row++;
+    }
+    free( buf );
+    table->num_rows = row;
+    return status;
+}
+#else
 static UINT16 get_physicalmemoryarray_errorcorrection(void)
 {
     const struct smbios_header *hdr;
@@ -6063,6 +6122,7 @@ static enum fill_status fill_physicalmemoryarray( struct table *table, const str
     table->num_rows = row;
     return status;
 }
+#endif
 
 static WCHAR *get_reg_value( HKEY key, const WCHAR *value )
 {
@@ -6090,6 +6150,22 @@ static WCHAR *build_pnp_device_id( const WCHAR *class, const WCHAR *product, con
     if (ret) swprintf( ret, len, fmt, class, product, instance );
     return ret;
 }
+
+#ifdef __LIBERNT__
+static void get_pnp_class( HKEY key, struct record_pnpentity *entity )
+{
+    WCHAR text[MAX_GUID_STRING_LEN], name[MAX_CLASS_NAME_LEN];
+    DWORD size = sizeof(text);
+    GUID guid;
+
+    entity->class_guid = NULL;
+    entity->pnp_class = NULL;
+    if (RegGetValueW( key, NULL, L"ClassGUID", RRF_RT_REG_SZ, NULL, text, &size )) return;
+    entity->class_guid = wcsdup( wcslwr( text ) );
+    if (SUCCEEDED(IIDFromString( text, &guid )) && SetupDiClassNameFromGuidW( &guid, name, ARRAY_SIZE(name), NULL ))
+        entity->pnp_class = wcsdup( name );
+}
+#endif
 
 static struct record_pnpentity *get_pnp_entities( UINT *count )
 {
@@ -6122,16 +6198,16 @@ static struct record_pnpentity *get_pnp_entities( UINT *count )
 #ifdef __LIBERNT__
                             if (!(ret[i].caption = get_reg_value( key_instance, L"FriendlyName" )))
                                 ret[i].caption = get_reg_value( key_instance, L"DeviceDesc" );
+                            get_pnp_class( key_instance, &ret[i] );
 #else
                             ret[i].caption = get_reg_value( key_instance, L"DeviceDesc" );
-#endif
                             ret[i].class_guid = wcslwr( get_reg_value( key_instance, L"ClassGUID" ) );
+#endif
                             ret[i].device_id = wcsupr( build_pnp_device_id( class, product, instance ) );
 #ifdef __LIBERNT__
                             ret[i].description = get_reg_value( key_instance, L"DeviceDesc" );
                             ret[i].manufacturer = get_reg_value( key_instance, L"Mfg" );
                             ret[i].name = ret[i].caption ? wcsdup( ret[i].caption ) : NULL;
-                            ret[i].pnp_class = get_reg_value( key_instance, L"Class" );
                             ret[i].pnp_device_id = ret[i].device_id ? wcsdup( ret[i].device_id ) : NULL;
 #else
                             ret[i].manufacturer = L"The Wine Project";
@@ -6583,6 +6659,7 @@ static enum fill_status fill_processor_without_smbios( struct table *table, cons
     rec->processor_id           = wcsdup( L"0000000000000000" );
     rec->processortype          = 3;
     rec->revision               = info->ProcessorRevision;
+    rec->status                 = L"OK";
     rec->unique_id              = NULL;
     rec->version                = wcsdup( version );
 
@@ -6647,7 +6724,12 @@ static enum fill_status fill_processor( struct table *table, const struct expr *
         rec->addresswidth           = (proc->characteristics & 4) ? 64 : 32;
         rec->architecture           = info.ProcessorArchitecture;
         rec->caption                = get_processor_caption( i );
+#ifdef __LIBERNT__
+        rec->cpu_status             = proc->status & 7;
+        rec->status                 = L"OK";
+#else
         rec->cpu_status             = proc->status;
+#endif
         rec->currentclockspeed      = get_processor_currentclockspeed( i );
         rec->datawidth              = rec->addresswidth;
         rec->description            = get_processor_caption( i );

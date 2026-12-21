@@ -152,7 +152,7 @@ DxgkpCreateHandle(
     {
         Status = STATUS_DELETE_PENDING;
     }
-    else if (PsGetProcessExitStatus(OwnerProcess) != STATUS_PENDING)
+    else if (DxgkIsProcessExiting(OwnerProcess))
     {
         Status = STATUS_PROCESS_IS_TERMINATING;
     }
