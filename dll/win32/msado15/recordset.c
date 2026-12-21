@@ -294,10 +294,18 @@ static void release_bookmark_data( VARIANT *bookmark )
         SafeArrayUnlock(V_ARRAY(bookmark));
 }
 
-static HRESULT cache_get( struct recordset *recordset, BOOL forward )
+static void set_cache_boundary( struct recordset *recordset, BOOL at_end )
+{
+    VariantClear( &recordset->bookmark );
+    V_VT( &recordset->bookmark ) = VT_R8;
+    V_R8( &recordset->bookmark ) = at_end ? INFINITY : -INFINITY;
+}
+
+static HRESULT cache_fetch( struct recordset *recordset, BOOL forward, DBROWOFFSET initial_offset )
 {
     int dir = forward ? 1 : -1;
-    LONG off, fetch = 0;
+    DBROWOFFSET off;
+    LONG fetch = 0;
     HRESULT hr;
 
     hr = update_current_row( recordset );
@@ -305,7 +313,7 @@ static HRESULT cache_get( struct recordset *recordset, BOOL forward )
 
     if (!recordset->cache.dir)
     {
-        off = 0;
+        off = initial_offset;
         fetch = dir * recordset->cache.size;
     }
     else if (recordset->cache.dir == dir)
@@ -366,13 +374,14 @@ static HRESULT cache_get( struct recordset *recordset, BOOL forward )
             if (hr == DB_E_BADSTARTPOSITION)
             {
                 count = 0;
-                hr  = S_OK;
+                hr = S_OK;
+#ifdef __LIBERNT__
+                set_cache_boundary( recordset, forward );
+#endif
             }
             else if (hr == DB_S_ENDOFROWSET)
             {
-                VariantClear(&recordset->bookmark);
-                V_VT(&recordset->bookmark) = VT_R8;
-                V_R8(&recordset->bookmark) = dir * INFINITY;
+                set_cache_boundary( recordset, forward );
             }
             else if (SUCCEEDED(hr))
             {
@@ -430,6 +439,11 @@ static HRESULT cache_get( struct recordset *recordset, BOOL forward )
     else
         recordset->current_row = recordset->cache.rows[--recordset->cache.pos];
     return S_OK;
+}
+
+static HRESULT cache_get( struct recordset *recordset, BOOL forward )
+{
+    return cache_fetch( recordset, forward, 0 );
 }
 
 static ULONG WINAPI field_AddRef( Field *iface )
@@ -1974,10 +1988,56 @@ static HRESULT WINAPI recordset_get_AbsolutePosition( _Recordset *iface, Positio
 #endif
 }
 
+#ifdef __LIBERNT__
+static HRESULT get_seek_row_count( struct recordset *recordset, PositionEnum_Param requested, DBCOUNTITEM *rows )
+{
+    IRowsetExactScroll *scroll;
+    HRESULT hr;
+
+    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (requested < 1) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (!recordset->bookmark_hacc) return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
+    scroll = get_exact_scroll( recordset );
+    if (!scroll) return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
+
+    hr = IRowsetExactScroll_GetExactPosition( scroll, 0, 0, NULL, NULL, rows );
+    if (FAILED(hr)) return hr;
+    if (hr != S_OK) return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
+    if (!*rows) return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
+    return S_OK;
+}
+
+static HRESULT seek_recordset( struct recordset *recordset, DBROWOFFSET offset, BOOL past_end )
+{
+    HRESULT hr = update_current_row( recordset );
+    if (FAILED(hr)) return hr;
+
+    cache_release( recordset );
+    set_cache_boundary( recordset, past_end );
+    recordset->is_bof = VARIANT_FALSE;
+    recordset->is_eof = past_end ? VARIANT_TRUE : VARIANT_FALSE;
+    if (past_end) return S_OK;
+    return cache_fetch( recordset, TRUE, offset );
+}
+#endif
+
 static HRESULT WINAPI recordset_put_AbsolutePosition( _Recordset *iface, PositionEnum_Param pos )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    DBCOUNTITEM rows;
+    HRESULT hr;
+
+    TRACE( "%p, %Id\n", recordset, pos );
+
+    hr = get_seek_row_count( recordset, pos, &rows );
+    if (FAILED(hr)) return hr;
+    if ((DBCOUNTITEM)pos > rows) return seek_recordset( recordset, 0, TRUE );
+    return seek_recordset( recordset, pos - 1, FALSE );
+#else
     FIXME( "%p, %Id\n", iface, pos );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_putref_ActiveConnection( _Recordset *iface, IDispatch *connection )

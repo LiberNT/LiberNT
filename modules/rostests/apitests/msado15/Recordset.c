@@ -361,6 +361,45 @@ TestAbsolutePosition(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+TestSeekPosition(void)
+{
+    IDispatch *Recordset = OpenNavigationRecordset();
+    VARIANT Field = {0};
+
+    if (!Recordset)
+        return;
+    V_VT(&Field) = VT_I4;
+    PutLong(Recordset, L"AbsolutePosition", 0, ADO_E_INVALID_ARGUMENT);
+    PutLong(Recordset, L"AbsolutePosition", 1, ADO_E_NO_CURRENT_RECORD);
+    CheckLong(Recordset, L"AbsolutePosition", -1);
+    PopulateNavigationRecordset(Recordset);
+
+    PutLong(Recordset, L"AbsolutePosition", 3, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", 3);
+    CheckCollectedValue(Recordset, &Field, 103, S_OK);
+    Invoke(Recordset, L"MoveNext", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", 4);
+    CheckCollectedValue(Recordset, &Field, 104, S_OK);
+
+    PutLong(Recordset, L"AbsolutePosition", -2, ADO_E_INVALID_ARGUMENT);
+    CheckLong(Recordset, L"AbsolutePosition", 4);
+    PutLong(Recordset, L"AbsolutePosition", 6, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", -3);
+    CheckCollectedValue(Recordset, &Field, 0, ADO_E_NO_CURRENT_RECORD);
+    Invoke(Recordset, L"MovePrevious", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 105, S_OK);
+
+    PutLong(Recordset, L"AbsolutePosition", 1, S_OK);
+    Invoke(Recordset, L"MovePrevious", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", -2);
+    Invoke(Recordset, L"MoveNext", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 101, S_OK);
+    Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    PutLong(Recordset, L"AbsolutePosition", 1, ADO_E_OBJECT_CLOSED);
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -374,5 +413,6 @@ START_TEST(RecordsetConfiguration)
     TestAddRows();
     TestCollect();
     TestAbsolutePosition();
+    TestSeekPosition();
     CoUninitialize();
 }
