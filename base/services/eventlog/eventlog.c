@@ -293,7 +293,7 @@ ServiceMain(DWORD argc,
 }
 
 
-static PLOGFILE
+PLOGFILE
 LoadLogFile(HKEY hKey, PWSTR LogName)
 {
     DWORD MaxValueLen, ValueLen, Type, ExpandedLen;
