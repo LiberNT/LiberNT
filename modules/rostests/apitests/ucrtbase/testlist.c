@@ -38,6 +38,7 @@ extern void func_stdio_format_in(void);
 extern void func_stdio_fdopen(void);
 extern void func_stdio_fdopen_append(void);
 extern void func_stdio_fdopen_translation(void);
+extern void func_printfa(void);
 extern void func_stdio_wformat_out(void);
 extern void func_stdio_wformat_in(void);
 extern void func_stdio_vformat_in(void);
@@ -815,6 +816,7 @@ const struct test winetest_testlist[] =
     { "filetime_futime", func_filetime_futime },
     { "stdio_format_out", func_stdio_format_out },
     { "stdio_format_in", func_stdio_format_in },
+    { "printfa", func_printfa },
     { "stdio_wformat_out", func_stdio_wformat_out },
     { "stdio_wformat_in", func_stdio_wformat_in },
     { "stdio_vformat_in", func_stdio_vformat_in },
