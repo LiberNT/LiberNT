@@ -249,6 +249,20 @@ target_compile_options(ke_acpi_power_resource_gpio PRIVATE -std=gnu11 -w -Werror
 target_include_directories(ke_acpi_power_resource_gpio PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ke.acpi_power_resource_gpio COMMAND ke_acpi_power_resource_gpio)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_power_d3hot_power.h SOURCE ${KE_ACPI_SOURCE}/busmgr/power.c
+    BLOCKS "struct acpi_power_reference" "}" "struct acpi_power_resource" "}"
+    FUNCTIONS acpi_power_get_context acpi_power_get_state acpi_power_get_list_state acpi_power_on acpi_power_off_device
+              acpi_device_sleep_wake acpi_enable_wakeup_device_power acpi_disable_wakeup_device_power
+              acpi_power_get_inferred_state acpi_power_list_has acpi_power_transition acpi_power_add)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_power_d3hot_bus.h SOURCE ${KE_ACPI_SOURCE}/busmgr/bus.c
+    FUNCTIONS acpi_bus_get_device acpi_bus_get_power_locked acpi_bus_get_power acpi_bus_set_power)
+add_executable(ke_acpi_power_d3hot t_acpi_power_d3hot.c ${CMAKE_CURRENT_BINARY_DIR}/acpi_power_d3hot_power.h
+    ${CMAKE_CURRENT_BINARY_DIR}/acpi_power_d3hot_bus.h)
+target_compile_options(ke_acpi_power_d3hot PRIVATE -std=gnu11 -w -Werror=implicit-function-declaration
+    -ftrivial-auto-var-init=pattern)
+target_include_directories(ke_acpi_power_d3hot PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.acpi_power_d3hot COMMAND ke_acpi_power_d3hot)
+
 add_executable(ke_cmbatt_stack t_cmbatt_stack.c)
 target_compile_options(ke_cmbatt_stack PRIVATE -std=gnu11 -g -Wall)
 add_test(NAME ke.cmbatt_stack COMMAND ke_cmbatt_stack ${REACTOS_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt)

@@ -5806,6 +5806,9 @@ PdoStartDevice(
                                           PreviousPowerState != PowerDeviceD0 ? ACPI_PCI_SET_POWER_FLAG_FORCE : 0, NULL);
         if (!NT_SUCCESS(AcpiPowerStatus) && AcpiPowerStatus != STATUS_NOT_FOUND && AcpiPowerStatus != STATUS_NOT_SUPPORTED)
             DPRINT1("PCI PDO: ACPI D0 transition failed for %u:%02x:%02x.%u (0x%08lx)\n", Segment, (UCHAR)DeviceExtension->PciDevice->BusNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.DeviceNumber, DeviceExtension->PciDevice->SlotNumber.u.bits.FunctionNumber, AcpiPowerStatus);
+        DeviceExtension->PlatformPoweredDown = FALSE;
+        if (DeviceExtension->D3ColdWorkItem == NULL)
+            DeviceExtension->D3ColdWorkItem = IoAllocateWorkItem(DeviceObject);
     }
     if (PciGetPowerLevel(DeviceExtension->PciDevice) != PowerDeviceD0)
     {
@@ -6265,8 +6268,15 @@ PdoPowerDownForRemove(
 
     PciSetPowerLevel(Device, PowerDeviceD3);
     Status = PciAcpiSetPower(PciPdoGetSegment(DeviceExtension), Device->BusNumber, Device->SlotNumber.u.bits.DeviceNumber, Device->SlotNumber.u.bits.FunctionNumber, PowerDeviceD3 - PowerDeviceD0, 0, NULL);
-    if (!NT_SUCCESS(Status) && Status != STATUS_NOT_FOUND && Status != STATUS_NOT_SUPPORTED)
+    if (NT_SUCCESS(Status))
+    {
+        DeviceExtension->PlatformPoweredDown = TRUE;
+        DeviceExtension->D3ColdLastTransition = LastDStateTransitionD3hot;
+    }
+    else if (Status != STATUS_NOT_FOUND && Status != STATUS_NOT_SUPPORTED)
+    {
         DPRINT1("PCI PDO: ACPI D3 transition failed for %u:%02x:%02x.%u (0x%08lx)\n", PciPdoGetSegment(DeviceExtension), (UCHAR)Device->BusNumber, Device->SlotNumber.u.bits.DeviceNumber, Device->SlotNumber.u.bits.FunctionNumber, Status);
+    }
 
     DeviceExtension->Common.DevicePowerState = PowerDeviceD3;
     State.DeviceState = PowerDeviceD3;
@@ -7075,14 +7085,16 @@ PdoPlatformPowerDown(
     _In_ POWER_ACTION ShutdownType)
 {
     PPCI_DEVICE Device = DeviceExtension->PciDevice;
-    ULONG Reached;
+    ULONG Flags = 0;
+    ULONG Reached = 0;
     NTSTATUS Status;
 
+    ASSERT(Device != NULL);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     PAGED_CODE();
 
     DeviceExtension->D3ColdLastTransition = LastDStateTransitionD3hot;
-    /* TODO: run the platform D3hot transition (_PS3, _PR0 release) when D3cold is not enabled */
-    if (!DeviceExtension->D3ColdEnabled || ShutdownType != PowerActionNone || Device->IsDebuggingDevice)
+    if (Device->IsDebuggingDevice)
         return;
 
     if (DeviceExtension->D3ColdWorkItem == NULL)
@@ -7090,8 +7102,11 @@ PdoPlatformPowerDown(
     if (DeviceExtension->D3ColdWorkItem == NULL)
         return;
 
+    if (DeviceExtension->D3ColdEnabled && ShutdownType == PowerActionNone)
+        Flags |= ACPI_PCI_SET_POWER_FLAG_D3COLD;
+
     Status = PciAcpiSetPower(PciPdoGetSegment(DeviceExtension), Device->BusNumber, Device->SlotNumber.u.bits.DeviceNumber, Device->SlotNumber.u.bits.FunctionNumber,
-                             PowerDeviceD3 - PowerDeviceD0, ACPI_PCI_SET_POWER_FLAG_D3COLD, &Reached);
+                             PowerDeviceD3 - PowerDeviceD0, Flags, &Reached);
     if (!NT_SUCCESS(Status))
     {
         if (Status != STATUS_NOT_FOUND && Status != STATUS_NOT_SUPPORTED)
@@ -7115,6 +7130,8 @@ PdoPlatformPowerUp(
     NTSTATUS Status;
     ULONG Waited;
 
+    ASSERT(Device != NULL);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     PAGED_CODE();
 
     DeviceExtension->PlatformPoweredDown = FALSE;
@@ -7177,12 +7194,36 @@ PdoEnterD0(
 static
 VOID
 NTAPI
+PdoPlatformPowerDownWorker(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PPDO_DEVICE_EXTENSION DeviceExtension = (PPDO_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
+    PIRP Irp = (PIRP)Context;
+    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(DeviceExtension->PciDevice != NULL);
+
+    PdoPlatformPowerDown(DeviceExtension, IrpSp->Parameters.Power.ShutdownType);
+    DeviceExtension->Common.DevicePowerState = PowerDeviceD3;
+    PoSetPowerState(DeviceObject, DevicePowerState, IrpSp->Parameters.Power.State);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    PoStartNextPowerIrp(Irp);
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
+static
+VOID
+NTAPI
 PdoPlatformPowerUpWorker(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_opt_ PVOID Context)
 {
     PPDO_DEVICE_EXTENSION DeviceExtension = (PPDO_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
     PIRP Irp = (PIRP)Context;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
     PdoEnterD0(DeviceExtension);
     DeviceExtension->Common.DevicePowerState = PowerDeviceD0;
@@ -7234,6 +7275,7 @@ PdoPowerControl(
                 {
                     if (DeviceExtension->PlatformPoweredDown && KeGetCurrentIrql() > PASSIVE_LEVEL)
                     {
+                        ASSERT(DeviceExtension->D3ColdWorkItem != NULL);
                         IoMarkIrpPending(Irp);
                         IoQueueWorkItem(DeviceExtension->D3ColdWorkItem, PdoPlatformPowerUpWorker, DelayedWorkQueue, Irp);
                         return STATUS_PENDING;
@@ -7249,8 +7291,22 @@ PdoPowerControl(
                         PciSaveDeviceConfig(DeviceExtension->PciDevice);
                         PciSaveMsiState(DeviceExtension);
                         PciSetPowerLevel(DeviceExtension->PciDevice, NewState);
-                        if (NewState == PowerDeviceD3)
-                            PdoPlatformPowerDown(DeviceExtension, IrpSp->Parameters.Power.ShutdownType);
+                        if (NewState == PowerDeviceD3 && !DeviceExtension->PciDevice->IsDebuggingDevice)
+                        {
+                            if (KeGetCurrentIrql() > PASSIVE_LEVEL)
+                            {
+                                if (DeviceExtension->D3ColdWorkItem != NULL)
+                                {
+                                    IoMarkIrpPending(Irp);
+                                    IoQueueWorkItem(DeviceExtension->D3ColdWorkItem, PdoPlatformPowerDownWorker, DelayedWorkQueue, Irp);
+                                    return STATUS_PENDING;
+                                }
+                            }
+                            else
+                            {
+                                PdoPlatformPowerDown(DeviceExtension, IrpSp->Parameters.Power.ShutdownType);
+                            }
+                        }
                     }
                     Status = STATUS_SUCCESS;
                 }
