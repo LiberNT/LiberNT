@@ -65,12 +65,18 @@ CheckLong(IDispatch *Stream, PWSTR Name, LONG Expected)
 }
 
 static void
-SetLong(IDispatch *Stream, PWSTR Name, LONG Value)
+PutLong(IDispatch *Stream, PWSTR Name, LONG Value, HRESULT Expected)
 {
     VARIANT Arg = {0};
     V_VT(&Arg) = VT_I4;
     V_I4(&Arg) = Value;
-    Invoke(Stream, Name, DISPATCH_PROPERTYPUT, &Arg, 1, NULL, S_OK);
+    Invoke(Stream, Name, DISPATCH_PROPERTYPUT, &Arg, 1, NULL, Expected);
+}
+
+static void
+SetLong(IDispatch *Stream, PWSTR Name, LONG Value)
+{
+    PutLong(Stream, Name, Value, S_OK);
 }
 
 static BOOL
@@ -246,6 +252,16 @@ TestWrite(IDispatch *Stream)
     CheckLong(Stream, L"Size", sizeof(Expected));
     SetLong(Stream, L"Position", 0);
     CheckStreamBytes(Stream, Expected, sizeof(Expected));
+    PutLong(Stream, L"Position", sizeof(Expected) + 2, E_INVALIDARG);
+    CheckLong(Stream, L"Position", sizeof(Expected));
+    CheckLong(Stream, L"Size", sizeof(Expected));
+    SetLong(Stream, L"Position", 1);
+    Invoke(Stream, L"SetEOS", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    PutLong(Stream, L"Position", 3, E_INVALIDARG);
+    CheckLong(Stream, L"Position", 1);
+    CheckLong(Stream, L"Size", 1);
+    SetLong(Stream, L"Position", 0);
+    CheckStreamBytes(Stream, Expected, 1);
     Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
 }
 

@@ -204,6 +204,7 @@ static HRESULT WINAPI stream_put_Position( _Stream *iface, ADO_LONGPTR pos )
     if (pos < 0) return MAKE_ADO_HRESULT( adErrInvalidArgument );
     if (pos > stream->size)
     {
+        if (stream->type == adTypeBinary) return E_INVALIDARG;
         WARN("Resizing stream buffer currently not supported\n");
         return MAKE_ADO_HRESULT( adErrObjectNotSet );
     }
