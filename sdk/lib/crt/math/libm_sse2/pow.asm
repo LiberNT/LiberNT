@@ -52,6 +52,7 @@ __flag_x_neg_y_notint           DD 00000006
 __flag_z_zero                   DD 00000007
 __flag_z_denormal               DD 00000008
 __flag_z_inf                    DD 00000009
+__flag_z_deepzero               DD 00000010
 
 ALIGN 16
    
@@ -713,6 +714,8 @@ __real_p65536                   DQ 40f0000000000000h    ; 65536
                                 DQ 0
 __real_m68800                   DQ 0c0f0cc0000000000h   ; -68800
                                 DQ 0
+__real_m94560                   DQ 0c0f7160000000000h   ; -94560
+                                DQ 0
 __real_64_by_log2               DQ 40571547652b82feh    ; 64/ln(2)
                                 DQ 0
 __real_log2_by_64_head          DQ 3f862e42f0000000h    ; log2_by_64_head
@@ -996,6 +999,8 @@ Lpow_sse2_log_x_continue:
     comisd      xmm7, QWORD PTR __real_p65536
     ja          Lpow_sse2_process_result_inf
 
+    comisd      xmm7, QWORD PTR __real_m94560
+    jbe         Lpow_sse2_process_result_deepzero
     comisd      xmm7, QWORD PTR __real_m68800
     jbe         Lpow_sse2_process_result_zero
 
@@ -1128,6 +1133,17 @@ Lpow_sse2_process_denormal_tiny:
     movsd       xmm0, QWORD PTR __real_smallest_denormal
     orpd        xmm0, XMMWORD PTR [negate_result+rsp]
     jmp         Lpow_sse2_z_denormal
+
+ALIGN 16
+Lpow_sse2_process_result_deepzero:
+    mov         r11, QWORD PTR __real_zero
+    or          r11, QWORD PTR [negate_result+rsp]
+    movsd       xmm0, QWORD PTR [save_x+rsp]
+    movsd       xmm1, QWORD PTR [save_y+rsp]
+    movd        xmm2, r11
+    mov         r9d, DWORD PTR __flag_z_deepzero
+    call        fname_special
+    jmp         Lpow_sse2_final_check
 
 ALIGN 16
 Lpow_sse2_process_result_zero:
@@ -1797,6 +1813,8 @@ Lpow_fma3_log_x_continue:
     vcomisd      xmm7, QWORD PTR __real_p65536
     ja           Lpow_fma3_process_result_inf
 
+    vcomisd      xmm7, QWORD PTR __real_m94560
+    jbe          Lpow_fma3_process_result_deepzero
     vcomisd      xmm7, QWORD PTR __real_m68800
     jbe          Lpow_fma3_process_result_zero
 
@@ -1937,6 +1955,17 @@ Lpow_fma3_process_denormal_tiny:
     vmovsd       xmm0, QWORD PTR __real_smallest_denormal
     vorpd        xmm0, xmm0, XMMWORD PTR [negate_result+rsp]
     jmp          Lpow_fma3_z_denormal
+
+ALIGN 16
+Lpow_fma3_process_result_deepzero:
+    mov          r11, QWORD PTR __real_zero
+    or           r11, QWORD PTR [negate_result+rsp]
+    vmovsd       xmm0, QWORD PTR [save_x+rsp]
+    vmovsd       xmm1, QWORD PTR [save_y+rsp]
+    vmovq        xmm2, r11
+    mov          r9d, DWORD PTR __flag_z_deepzero
+    call         fname_special
+    jmp          Lpow_fma3_final_check
 
 ALIGN 16
 Lpow_fma3_process_result_zero:
