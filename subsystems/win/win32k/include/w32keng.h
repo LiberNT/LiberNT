@@ -216,10 +216,10 @@ W32KBASEAPI ULONG NTAPI W32kEngPaletteToRgb(_In_ PW32K_PALETTE Palette, _In_ ULO
 W32KBASEAPI ULONG NTAPI W32kEngPaletteFromRgb(_In_ PW32K_PALETTE Palette, _In_ COLORREF Rgb);
 W32KBASEAPI BOOLEAN NTAPI W32kEngIntersectRect(_Out_ PRECTL Result, _In_ const RECTL *First, _In_ const RECTL *Second);
 W32KBASEAPI VOID NTAPI W32kEngInitClip(_Out_ PW32K_CLIP Clip, _In_ const RECTL *Bounds);
-W32KBASEAPI VOID NTAPI W32kEngInitXlate(_Out_ PW32K_XLATE Xlate, _In_opt_ PW32K_PALETTE Source, _In_opt_ PW32K_PALETTE Destination);
 W32KBASEAPI BOOLEAN NTAPI W32kEngInitLineStyle(_In_opt_ SURFOBJ *Surface, _In_ const LINEATTRS *LineAttributes, _Out_ PW32K_LINE_STYLE Style);
 W32KBASEAPI ULONG NTAPI W32kEngLineStyleAdvance(_In_ const W32K_LINE_STYLE *Style, _In_ LONGLONG Ax, _In_ LONGLONG Ay);
 W32KBASEAPI LONG NTAPI W32kEngLineStyleState(_In_ const W32K_LINE_STYLE *Style);
+W32KBASEAPI VOID NTAPI W32kEngInitXlate(_Out_ PW32K_XLATE Xlate, _In_opt_ PW32K_PALETTE Source, _In_opt_ PW32K_PALETTE Destination);
 W32KBASEAPI PW32K_PALETTE NTAPI W32kEngReferencePalette(_In_opt_ HPALETTE Palette);
 W32KBASEAPI ULONG NTAPI W32kEngBrushColor(_In_opt_ BRUSHOBJ *Brush, _In_opt_ const POINTL *Origin, _In_ LONG X, _In_ LONG Y);
 W32KBASEAPI PW32K_PDEV NTAPI W32kGetPrimaryPdev(VOID);
