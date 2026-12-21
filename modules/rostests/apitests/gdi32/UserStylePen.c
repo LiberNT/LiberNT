@@ -61,7 +61,8 @@ START_TEST(UserStylePen)
     DrawUserStyleLine(hdc, OPAQUE);
     GdiFlush();
     ok(Bits[LINE_WIDTH + 2] == 0, "With an opaque background the dash is 0x%06lx\n", Bits[LINE_WIDTH + 2]);
-    ok(Bits[LINE_WIDTH + 7] == 0x00FF0000, "With an opaque background the gap is 0x%06lx\n", Bits[LINE_WIDTH + 7]);
+    ok(Bits[LINE_WIDTH + 7] == 0x00FFFFFF, "With an opaque background the gap of an extended pen is 0x%06lx\n",
+       Bits[LINE_WIDTH + 7]);
 
     SelectObject(hdc, Old);
     DeleteObject(hbm);
