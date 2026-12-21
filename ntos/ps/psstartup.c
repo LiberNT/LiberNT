@@ -300,6 +300,20 @@ PspAdoptIdleProcess(VOID)
  * one of its own, and the booting thread becomes its first thread.
  */
 CODE_SEG("INIT")
+VOID
+NTAPI
+PspMoveSystemCreateTime(
+    _In_ LONGLONG Difference)
+{
+    ASSERT(PsInitialSystemProcess != NULL);
+    ASSERT(PsIdleProcess->CreateTime.QuadPart == PsInitialSystemProcess->CreateTime.QuadPart);
+
+    PsInitialSystemProcess->CreateTime.QuadPart += Difference;
+    PsIdleProcess->CreateTime = PsInitialSystemProcess->CreateTime;
+
+    ASSERT(PsInitialSystemProcess->CreateTime.QuadPart >= KeBootTime.QuadPart);
+}
+
 static
 BOOLEAN
 PspBuildSystemProcess(VOID)
@@ -357,6 +371,7 @@ PspBuildSystemProcess(VOID)
     Process->DefaultHardErrorProcessing = SEM_FAILCRITICALERRORS;
     RtlCopyMemory(Process->ImageFileName, "System", sizeof("System"));
     KeQuerySystemTime(&Process->CreateTime);
+    PsIdleProcess->CreateTime = Process->CreateTime;
     ASSERT(PspProcessSequenceNumber == 1);
     Process->SequenceNumber = (ULONGLONG)PspProcessSequenceNumber;
 

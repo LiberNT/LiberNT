@@ -349,6 +349,7 @@ list(APPEND SOURCE
     StackProbe.c
     SystemInfo.c
     SystemProcessAccess.c
+    SystemProcessCounters.c
     SystemProcessProtection.c
     SystemProcessExtension.c
     SystemProcessNames.c
