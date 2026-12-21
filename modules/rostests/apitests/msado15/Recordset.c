@@ -14,6 +14,7 @@
 #define ADO_E_OBJECT_CLOSED ((HRESULT)0x800a0e78)
 #define ADO_E_OBJECT_OPEN ((HRESULT)0x800a0e79)
 #define ADO_E_NO_CURRENT_RECORD ((HRESULT)0x800a0bcd)
+#define ADO_E_ILLEGAL_OPERATION ((HRESULT)0x800a0c93)
 
 static const CLSID CLSID_Recordset = {0x00000535, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 
@@ -81,10 +82,31 @@ NewRecordset(void)
     return Recordset;
 }
 
-static BOOL
-OpenRecordset(IDispatch *Recordset)
+static HRESULT
+AppendInteger(IDispatch *Fields, PCWSTR Name)
 {
-    VARIANT Fields, Args[3] = {0};
+    VARIANT Args[3] = {0};
+    HRESULT hr;
+
+    V_VT(&Args[2]) = VT_BSTR;
+    V_BSTR(&Args[2]) = SysAllocString(Name);
+    ok(V_BSTR(&Args[2]) != NULL, "Allocating the field name failed\n");
+    if (!V_BSTR(&Args[2]))
+        return E_OUTOFMEMORY;
+
+    V_VT(&Args[1]) = VT_I4;
+    V_I4(&Args[1]) = 3;
+    V_VT(&Args[0]) = VT_I4;
+    V_I4(&Args[0]) = sizeof(LONG);
+    hr = Invoke(Fields, L"Append", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, S_OK);
+    VariantClear(&Args[2]);
+    return hr;
+}
+
+static BOOL
+OpenRecordset(IDispatch *Recordset, PCWSTR AdditionalField)
+{
+    VARIANT Fields;
     HRESULT hr;
 
     VariantInit(&Fields);
@@ -95,20 +117,9 @@ OpenRecordset(IDispatch *Recordset)
         VariantClear(&Fields);
         return FALSE;
     }
-    V_VT(&Args[2]) = VT_BSTR;
-    V_BSTR(&Args[2]) = SysAllocString(L"OrderId");
-    ok(V_BSTR(&Args[2]) != NULL, "Allocating the field name failed\n");
-    if (!V_BSTR(&Args[2]))
-    {
-        VariantClear(&Fields);
-        return FALSE;
-    }
-    V_VT(&Args[1]) = VT_I4;
-    V_I4(&Args[1]) = 3;
-    V_VT(&Args[0]) = VT_I4;
-    V_I4(&Args[0]) = sizeof(LONG);
-    hr = Invoke(V_DISPATCH(&Fields), L"Append", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, S_OK);
-    VariantClear(&Args[2]);
+    hr = AppendInteger(V_DISPATCH(&Fields), L"OrderId");
+    if (SUCCEEDED(hr) && AdditionalField)
+        hr = AppendInteger(V_DISPATCH(&Fields), AdditionalField);
     VariantClear(&Fields);
     if (FAILED(hr))
         return FALSE;
@@ -128,7 +139,7 @@ TestCursorType(void)
     PutLong(Recordset, L"CursorType", 3, S_OK);
     CheckLong(Recordset, L"CursorType", 3);
     PutLong(Recordset, L"CursorLocation", 3, S_OK);
-    if (OpenRecordset(Recordset))
+    if (OpenRecordset(Recordset, NULL))
     {
         CheckLong(Recordset, L"CursorType", 3);
         PutLong(Recordset, L"CursorType", 0, ADO_E_OBJECT_OPEN);
@@ -151,7 +162,7 @@ TestMaxRecords(void)
     CheckLong(Recordset, L"MaxRecords", 4);
     PutLong(Recordset, L"MaxRecords", 0, S_OK);
     PutLong(Recordset, L"CursorLocation", 3, S_OK);
-    if (OpenRecordset(Recordset))
+    if (OpenRecordset(Recordset, NULL))
     {
         PutLong(Recordset, L"MaxRecords", 6, ADO_E_OBJECT_OPEN);
         CheckLong(Recordset, L"MaxRecords", 0);
@@ -183,7 +194,7 @@ TestPageSize(void)
     PutLong(Recordset, L"PageSize", -1, ADO_E_INVALID_ARGUMENT);
     CheckLong(Recordset, L"PageSize", 2);
     PutLong(Recordset, L"CursorLocation", 3, S_OK);
-    if (OpenRecordset(Recordset))
+    if (OpenRecordset(Recordset, NULL))
     {
         CheckLong(Recordset, L"PageSize", 2);
         PutLong(Recordset, L"PageSize", 3, S_OK);
@@ -204,7 +215,7 @@ TestPageCount(void)
     PutLong(Recordset, L"CursorLocation", 3, S_OK);
     PutLong(Recordset, L"LockType", 3, S_OK);
     PutLong(Recordset, L"PageSize", 2, S_OK);
-    if (OpenRecordset(Recordset))
+    if (OpenRecordset(Recordset, NULL))
     {
         CheckLong(Recordset, L"PageCount", 0);
         for (Index = 1; Index <= 5; Index++)
@@ -243,7 +254,7 @@ TestAddRows(void)
         return;
     PutLong(Recordset, L"CursorLocation", 3, S_OK);
     PutLong(Recordset, L"LockType", 3, S_OK);
-    if (OpenRecordset(Recordset))
+    if (OpenRecordset(Recordset, NULL))
     {
         AddRow(Recordset, 101);
         CheckLong(Recordset, L"RecordCount", 1);
@@ -286,7 +297,7 @@ TestCollect(void)
         CheckCollectedValue(Recordset, &Args[1], 0, ADO_E_OBJECT_CLOSED);
         PutLong(Recordset, L"CursorLocation", 3, S_OK);
         PutLong(Recordset, L"LockType", 3, S_OK);
-        if (OpenRecordset(Recordset))
+        if (OpenRecordset(Recordset, NULL))
         {
             CheckCollectedValue(Recordset, &Args[1], 0, ADO_E_NO_CURRENT_RECORD);
             AddRow(Recordset, 101);
@@ -321,7 +332,7 @@ OpenNavigationRecordset(void)
     PutLong(Recordset, L"CursorLocation", 3, S_OK);
     PutLong(Recordset, L"LockType", 3, S_OK);
     PutLong(Recordset, L"CacheSize", 3, S_OK);
-    if (OpenRecordset(Recordset))
+    if (OpenRecordset(Recordset, NULL))
         return Recordset;
     IDispatch_Release(Recordset);
     return NULL;
@@ -487,6 +498,136 @@ TestEditMode(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+CheckRows(IDispatch *Recordset, VARIANT *Args, UINT ArgCount, LONG Columns, LONG Rows, const LONG *Expected)
+{
+    VARIANT Result, Value;
+    SAFEARRAY *Array;
+    LONG Lower, Upper, Index[2];
+    HRESULT hr;
+    UINT Dim;
+
+    VariantInit(&Result);
+    Invoke(Recordset, L"GetRows", DISPATCH_METHOD, Args, ArgCount, &Result, S_OK);
+    ok(V_VT(&Result) == (VT_ARRAY | VT_VARIANT), "GetRows returned type %u\n", V_VT(&Result));
+    Array = V_VT(&Result) == (VT_ARRAY | VT_VARIANT) ? V_ARRAY(&Result) : NULL;
+    ok(Array && SafeArrayGetDim(Array) == 2, "GetRows must return a two-dimensional array\n");
+    if (Array && SafeArrayGetDim(Array) == 2)
+    {
+        for (Dim = 1; Dim <= 2; ++Dim)
+        {
+            Lower = Upper = -1;
+            hr = SafeArrayGetLBound(Array, Dim, &Lower);
+            ok(hr == S_OK && Lower == 0, "Dimension %u lower bound returned %#lx and %ld\n", Dim, hr, Lower);
+            hr = SafeArrayGetUBound(Array, Dim, &Upper);
+            ok(hr == S_OK && Upper == (Dim == 1 ? Columns : Rows) - 1,
+               "Dimension %u upper bound returned %#lx and %ld\n", Dim, hr, Upper);
+        }
+        for (Index[1] = 0; Index[1] < Rows; ++Index[1])
+        {
+            for (Index[0] = 0; Index[0] < Columns; ++Index[0])
+            {
+                VariantInit(&Value);
+                hr = SafeArrayGetElement(Array, Index, &Value);
+                ok(hr == S_OK && V_VT(&Value) == VT_I4, "Element (%ld, %ld) returned %#lx and type %u\n",
+                   Index[0], Index[1], hr, V_VT(&Value));
+                if (SUCCEEDED(hr) && V_VT(&Value) == VT_I4)
+                    ok(V_I4(&Value) == Expected[Index[1] * Columns + Index[0]],
+                       "Element (%ld, %ld) is %ld\n", Index[0], Index[1], V_I4(&Value));
+                VariantClear(&Value);
+            }
+        }
+    }
+    VariantClear(&Result);
+}
+
+static void
+TestGetRows(void)
+{
+    static const LONG FirstRows[] = {101, 201, 102, 202};
+    static const LONG LastRow[] = {120};
+    IDispatch *Recordset = NewRecordset();
+    VARIANT Args[3] = {0}, Column = {0};
+    SAFEARRAY *Selection;
+    LONG Index, Remaining[36];
+
+    if (!Recordset)
+        return;
+    PutLong(Recordset, L"CursorLocation", 3, S_OK);
+    PutLong(Recordset, L"LockType", 3, S_OK);
+    PutLong(Recordset, L"CacheSize", 3, S_OK);
+    if (!OpenRecordset(Recordset, L"Amount"))
+    {
+        IDispatch_Release(Recordset);
+        return;
+    }
+
+    V_VT(&Args[2]) = VT_I4;
+    V_I4(&Args[2]) = -1;
+    Invoke(Recordset, L"GetRows", DISPATCH_METHOD, &Args[2], 1, NULL, ADO_E_NO_CURRENT_RECORD);
+    V_VT(&Args[0]) = VT_I4;
+    V_VT(&Args[1]) = VT_I4;
+    V_I4(&Args[1]) = 1;
+    for (Index = 1; Index <= 20; ++Index)
+    {
+        AddRow(Recordset, 100 + Index);
+        V_I4(&Args[0]) = 200 + Index;
+        Invoke(Recordset, L"Collect", DISPATCH_PROPERTYPUT, Args, 2, NULL, S_OK);
+        Invoke(Recordset, L"Update", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    }
+
+    Invoke(Recordset, L"MoveFirst", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    V_I4(&Args[2]) = 0;
+    Invoke(Recordset, L"GetRows", DISPATCH_METHOD, &Args[2], 1, NULL, ADO_E_ILLEGAL_OPERATION);
+    CheckLong(Recordset, L"AbsolutePosition", 1);
+    V_I4(&Args[2]) = 2;
+    CheckRows(Recordset, &Args[2], 1, 2, 2, FirstRows);
+    CheckLong(Recordset, L"AbsolutePosition", 3);
+
+    Selection = SafeArrayCreateVector(VT_VARIANT, 0, 2);
+    ok(Selection != NULL, "Allocating the field selection failed\n");
+    if (Selection)
+    {
+        V_VT(&Column) = VT_I4;
+        Index = 0;
+        V_I4(&Column) = 1;
+        ok(SafeArrayPutElement(Selection, &Index, &Column) == S_OK, "Cannot select the Amount field\n");
+        Index = 1;
+        V_I4(&Column) = 0;
+        ok(SafeArrayPutElement(Selection, &Index, &Column) == S_OK, "Cannot select the OrderId field\n");
+        V_VT(&Args[0]) = VT_ARRAY | VT_VARIANT;
+        V_ARRAY(&Args[0]) = Selection;
+        V_VT(&Args[1]) = VT_ERROR;
+        V_ERROR(&Args[1]) = DISP_E_PARAMNOTFOUND;
+        V_I4(&Args[2]) = 36;
+        for (Index = 0; Index < 18; ++Index)
+        {
+            Remaining[2 * (SIZE_T)Index] = 203 + Index;
+            Remaining[2 * (SIZE_T)Index + 1] = 103 + Index;
+        }
+        CheckRows(Recordset, Args, 3, 2, 18, Remaining);
+        VariantClear(&Args[0]);
+        CheckLong(Recordset, L"AbsolutePosition", -3);
+        Invoke(Recordset, L"GetRows", DISPATCH_METHOD, &Args[2], 1, NULL, ADO_E_NO_CURRENT_RECORD);
+    }
+
+    V_VT(&Args[0]) = VT_BSTR;
+    V_BSTR(&Args[0]) = SysAllocString(L"OrderId");
+    ok(V_BSTR(&Args[0]) != NULL, "Allocating the field name failed\n");
+    if (V_BSTR(&Args[0]))
+    {
+        V_VT(&Args[1]) = VT_I4;
+        V_I4(&Args[1]) = 2;
+        V_I4(&Args[2]) = 1;
+        CheckRows(Recordset, Args, 3, 1, 1, LastRow);
+        CheckLong(Recordset, L"AbsolutePosition", -3);
+    }
+    VariantClear(&Args[0]);
+    Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    Invoke(Recordset, L"GetRows", DISPATCH_METHOD, &Args[2], 1, NULL, ADO_E_OBJECT_CLOSED);
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -504,5 +645,6 @@ START_TEST(RecordsetConfiguration)
     TestAbsolutePage();
     TestRecordStatus();
     TestEditMode();
+    TestGetRows();
     CoUninitialize();
 }

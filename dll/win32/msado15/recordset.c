@@ -2638,10 +2638,208 @@ static HRESULT WINAPI recordset_Delete( _Recordset *iface, AffectEnum affect_rec
     return E_NOTIMPL;
 }
 
+#ifdef __LIBERNT__
+enum
+{
+    adGetRowsRest = -1,
+    adBookmarkCurrent = 0,
+    adBookmarkFirst = 1,
+    adBookmarkLast = 2
+};
+
+static BOOL is_missing_argument( const VARIANT *value )
+{
+    return V_VT(value) == VT_ERROR && V_ERROR(value) == DISP_E_PARAMNOTFOUND;
+}
+
+static HRESULT get_rows_start( _Recordset *iface, VARIANT *start )
+{
+    LONG bookmark;
+
+    if (is_missing_argument( start )) return S_OK;
+    if (V_VT(start) == VT_I2) bookmark = V_I2(start);
+    else if (V_VT(start) == VT_I4) bookmark = V_I4(start);
+    else return recordset_put_Bookmark( iface, *start );
+
+    switch (bookmark)
+    {
+    case adBookmarkCurrent:
+        return S_OK;
+    case adBookmarkFirst:
+        return _Recordset_MoveFirst( iface );
+    case adBookmarkLast:
+        return _Recordset_MoveLast( iface );
+    default:
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    }
+}
+
+static HRESULT select_row_fields( struct fields *fields, VARIANT *argument, ULONG **selection, ULONG *count )
+{
+    VARIANT *indexes = argument;
+    SAFEARRAY *array = NULL;
+    ULONG *columns, i;
+    HRESULT hr;
+
+    hr = init_fields( fields );
+    if (FAILED(hr)) return hr;
+    if (is_missing_argument( argument ))
+    {
+        *count = fields->count;
+        *selection = NULL;
+        return S_OK;
+    }
+
+    *count = 1;
+    if (V_VT(argument) & VT_ARRAY)
+    {
+        if (V_VT(argument) != (VT_ARRAY | VT_VARIANT)) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+        array = V_ARRAY(argument);
+        if (!array || SafeArrayGetDim(array) != 1) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+        *count = array->rgsabound[0].cElements;
+        if (!*count) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    }
+
+    columns = calloc( *count, sizeof(*columns) );
+    if (!columns) return E_OUTOFMEMORY;
+
+    if (array)
+    {
+        hr = SafeArrayAccessData( array, (void **)&indexes );
+        if (FAILED(hr))
+        {
+            free( columns );
+            return hr;
+        }
+    }
+    for (i = 0; i < *count; ++i)
+    {
+        hr = map_index( fields, &indexes[i], &columns[i] );
+        if (FAILED(hr)) break;
+    }
+    if (array) SafeArrayUnaccessData( array );
+    if (FAILED(hr))
+    {
+        free( columns );
+        return hr;
+    }
+    *selection = columns;
+    return S_OK;
+}
+
+static HRESULT copy_current_row( struct recordset *recordset, SAFEARRAY *result, const ULONG *selection,
+        ULONG count, LONG row )
+{
+    LONG index[2] = { 0, row };
+    HRESULT hr = S_OK;
+    ULONG i;
+
+    for (i = 0; i < count; ++i)
+    {
+        struct field *field = recordset->fields.field[selection ? selection[i] : i];
+        VARIANT value;
+
+        VariantInit( &value );
+        hr = Field_get_Value( &field->Field_iface, &value );
+        if (SUCCEEDED(hr))
+        {
+            if (V_VT(&value) == VT_EMPTY && field->type == adInteger)
+            {
+                V_VT(&value) = VT_I4;
+                V_I4(&value) = 0;
+            }
+            index[0] = i;
+            hr = SafeArrayPutElement( result, index, &value );
+        }
+        VariantClear( &value );
+        if (FAILED(hr)) break;
+    }
+    return hr;
+}
+
+static HRESULT read_recordset_rows( struct recordset *recordset, LONG requested, VARIANT *start,
+        const ULONG *selection, ULONG columns, VARIANT *result )
+{
+    SAFEARRAYBOUND bounds[2] = {{ columns, 0 }, { 0, 0 }};
+    ULONG max_rows, count = 0;
+    SAFEARRAY *array;
+    HRESULT hr;
+
+    hr = get_rows_start( &recordset->Recordset_iface, start );
+    if (FAILED(hr)) return hr;
+    if (!recordset->current_row && !recordset->is_eof && !recordset->is_bof)
+    {
+        hr = cache_get( recordset, TRUE );
+        if (FAILED(hr)) return hr;
+    }
+    if (!recordset->current_row) return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
+
+    if (!columns) return MAKE_ADO_HRESULT( adErrItemNotFound );
+    max_rows = ULONG_MAX / sizeof(VARIANT) / columns;
+    if (requested != adGetRowsRest) max_rows = min( max_rows, (ULONG)requested );
+    if (!max_rows) return E_OUTOFMEMORY;
+    bounds[1].cElements = min( max_rows, 16 );
+    array = SafeArrayCreate( VT_VARIANT, 2, bounds );
+    if (!array) return E_OUTOFMEMORY;
+
+    while (recordset->current_row && (requested == adGetRowsRest || count < (ULONG)requested))
+    {
+        if (count == bounds[1].cElements)
+        {
+            if (count == max_rows)
+            {
+                hr = E_OUTOFMEMORY;
+                break;
+            }
+            bounds[1].cElements = count + min( count, max_rows - count );
+            hr = SafeArrayRedim( array, &bounds[1] );
+            if (FAILED(hr)) break;
+        }
+
+        hr = copy_current_row( recordset, array, selection, columns, count );
+        if (FAILED(hr)) break;
+        ++count;
+        hr = cache_get( recordset, TRUE );
+        if (FAILED(hr)) break;
+    }
+    if (SUCCEEDED(hr) && count != bounds[1].cElements)
+    {
+        bounds[1].cElements = count;
+        hr = SafeArrayRedim( array, &bounds[1] );
+    }
+
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy( array );
+        return hr;
+    }
+    V_VT(result) = VT_ARRAY | VT_VARIANT;
+    V_ARRAY(result) = array;
+    return S_OK;
+}
+#endif
+
 static HRESULT WINAPI recordset_GetRows( _Recordset *iface, LONG rows, VARIANT start, VARIANT fields, VARIANT *var )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    ULONG *selection, count;
+    HRESULT hr;
+
+    TRACE( "%p, %ld, %s, %s, %p\n", recordset, rows, debugstr_variant(&start), debugstr_variant(&fields), var );
+
+    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (rows < adGetRowsRest || !rows) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+    if (!var) return E_INVALIDARG;
+    hr = select_row_fields( &recordset->fields, &fields, &selection, &count );
+    if (FAILED(hr)) return hr;
+    hr = read_recordset_rows( recordset, rows, &start, selection, count, var );
+    free( selection );
+    return hr;
+#else
     FIXME( "%p, %ld, %s, %s, %p\n", iface, rows, debugstr_variant(&start), debugstr_variant(&fields), var );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_Move( _Recordset *iface, ADO_LONGPTR num_records, VARIANT start )
