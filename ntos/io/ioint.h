@@ -146,6 +146,12 @@ extern BOOLEAN IopSystemDriversInitialized;
 
 VOID
 IopCompleteSystemStart(VOID);
+
+VOID
+PiQueueSystemStart(VOID);
+
+VOID
+IopReinitializeLoadedDrivers(VOID);
 extern ANSI_STRING IoArcBootDeviceName;
 extern ANSI_STRING IoArcHalDeviceName;
 extern PCHAR IoLoaderArcBootDeviceName;
@@ -405,10 +411,8 @@ VOID IopEnsureDeviceDriverKey(_In_ HANDLE InstanceKey);
 
 extern LIST_ENTRY DriverReinitListHead;
 extern KSPIN_LOCK DriverReinitListLock;
-extern PLIST_ENTRY DriverReinitTailEntry;
 extern LIST_ENTRY DriverBootReinitListHead;
 extern KSPIN_LOCK DriverBootReinitListLock;
-extern PLIST_ENTRY DriverBootReinitTailEntry;
 
 /* drvinit.c */
 

@@ -925,9 +925,6 @@ IoInitSystem(
     InitializeListHead(&IopDeviceActionRequestList);
     InitializeListHead(&IopDeviceInterfaceListHead);
 
-    DriverReinitTailEntry = NULL;
-    DriverBootReinitTailEntry = NULL;
-
     KeInitializeGuardedMutex(&IopDeviceInterfaceLock);
 
     ExInitializeResourceLite(&IopDatabaseResource);

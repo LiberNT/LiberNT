@@ -1,22 +1,35 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The system start drivers load before their devices start, and the boot does not wait for the devices
+ * PURPOSE:     The devices start beside the boot, and the drivers are called back after them, each registration once
  * COPYRIGHT:   Copyright 2026 LiberNT
+ *
+ * The boot thread, the device action worker and the reinitialization lists are the real ones. A wait runs the work
+ * that is queued, as another thread would: an event that is still not set then would never be.
  */
 
 #include "ntos/io/iomgr/drvinit.c"
+#undef NDEBUG
+#define IopLoadDriverForPnp LoadDriverForPnp
+#include "ntos/io/iomgr/drvobj.c"
+#undef IopLoadDriverForPnp
+#undef NDEBUG
+#include "ntos/io/pnpmgr/pnpstate.c"
 #include <hostrt.h>
+#include <pthread.h>
+#include <semaphore.h>
 
-VOID IopCompleteSystemStart(VOID) __attribute__((weak));
+VOID IopReinitializeLoadedDrivers(VOID) __attribute__((weak));
 
 static struct _DEVICE_NODE RootNode;
 static DEVICE_OBJECT RootDevice;
+static struct { DRIVER_OBJECT Object; EXTENDED_DRIVER_EXTENSION Extension; } Early, Late;
 PDEVICE_NODE IopRootDeviceNode = &RootNode;
+LIST_ENTRY IopDeviceActionRequestList = { &IopDeviceActionRequestList, &IopDeviceActionRequestList };
 
-static int Loads, Queued, Waited, Reinitialized, FlagAtReinitialization;
-static int LoadsAtFirstAction = -1;
-static DEVICE_ACTION Actions[4];
+static int Loads, Enumerations, LoadsAtEnumeration = -1, Unanswered, LateCalls, AgainCalls, OtherCalls;
+static ULONG AgainCounts[4];
+static BOOLEAN Overlap;
 
 NTSTATUS ZwOpenKey(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes)
 {
@@ -78,6 +91,9 @@ NTSTATUS IopLoadDriverForPnp(HANDLE ServiceHandle, PDRIVER_OBJECT *DriverObject)
     (void)ServiceHandle;
     *DriverObject = NULL;
     Loads++;
+
+    /* The last allocation of the boot thread before it queues the start of the devices */
+    HostPoolFailAfter = 0;
     return STATUS_SUCCESS;
 }
 
@@ -86,58 +102,165 @@ VOID NTAPI IopBootLog(PUNICODE_STRING DriverName, BOOLEAN Success)
     HOST_CHECK(DriverName->Length == sizeof(WCHAR) && Success);
 }
 
-static void Record(DEVICE_ACTION Action)
+PDEVICE_NODE FASTCALL IopGetDeviceNode(PDEVICE_OBJECT DeviceObject)
 {
-    if (LoadsAtFirstAction < 0)
-        LoadsAtFirstAction = Loads;
-    if (Queued < (int)RTL_NUMBER_OF(Actions))
-        Actions[Queued] = Action;
-    Queued++;
+    HOST_CHECK(DeviceObject == &RootDevice);
+    return &RootNode;
 }
 
-NTSTATUS PiPerformSyncDeviceAction(PDEVICE_OBJECT DeviceObject, DEVICE_ACTION Action)
+BOOLEAN PiHasDispatchedRequests(VOID)
 {
-    (void)DeviceObject;
-    Waited++;
-    Record(Action);
+    return FALSE;
+}
+
+/* The end of a walk over the device tree */
+NTSTATUS IopQueueDeviceInstallEvent(const GUID *EventGuid, PUNICODE_STRING InstancePath)
+{
+    if (LoadsAtEnumeration < 0)
+        LoadsAtEnumeration = Loads;
+    Enumerations++;
     return STATUS_SUCCESS;
 }
 
-VOID PiQueueDeviceAction(PDEVICE_OBJECT DeviceObject, DEVICE_ACTION Action, PKEVENT CompletionEvent, NTSTATUS *CompletionStatus)
+NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {
-    HOST_CHECK(DeviceObject == &RootDevice);
-    HOST_CHECK(CompletionEvent == NULL && CompletionStatus == NULL);
-    Record(Action);
+    PKEVENT Event = Object;
+
+    if (Event->Header.SignalState == 0)
+        HostRunWorkItems();
+    if (Event->Header.SignalState == 0)
+        Unanswered++;
+    return STATUS_SUCCESS;
 }
 
-VOID NTAPI IopReinitializeDrivers(VOID)
+static VOID NTAPI LateRoutine(PDRIVER_OBJECT DriverObject, PVOID Context, ULONG Count)
 {
-    Reinitialized++;
-    FlagAtReinitialization = IopSystemDriversInitialized;
+    HOST_CHECK(Count == 1);
+    LateCalls++;
+}
+
+/* Another driver loads while the boot pass is here, and this one needs the device tree */
+static VOID NTAPI EarlyRoutine(PDRIVER_OBJECT DriverObject, PVOID Context, ULONG Count)
+{
+    int Before = Enumerations;
+
+    HOST_CHECK_MSG(Before >= 1, "a driver is called back before the devices have started");
+    IoRegisterDriverReinitialization(&Late.Object, LateRoutine, NULL);
+    if (IopReinitializeLoadedDrivers)
+        IopReinitializeLoadedDrivers();
+    else if (IopSystemDriversInitialized)
+        IopReinitializeDrivers();
+
+    PiPerformSyncDeviceAction(&RootDevice, PiActionEnumDeviceTree);
+    HOST_CHECK_MSG(Enumerations == Before + 1, "the device action of a routine is not done");
+}
+
+static VOID NTAPI OtherRoutine(PDRIVER_OBJECT DriverObject, PVOID Context, ULONG Count)
+{
+    OtherCalls++;
+}
+
+/* Registers itself again; a second pass runs beside this one while the routine is here */
+static VOID NTAPI AgainRoutine(PDRIVER_OBJECT DriverObject, PVOID Context, ULONG Count)
+{
+    if (AgainCalls < (int)RTL_NUMBER_OF(AgainCounts))
+        AgainCounts[AgainCalls] = Count;
+    AgainCalls++;
+    if (AgainCalls < 4)
+        IoRegisterDriverReinitialization(DriverObject, AgainRoutine, NULL);
+    if (Overlap)
+    {
+        Overlap = FALSE;
+        IoRegisterDriverReinitialization(&Late.Object, OtherRoutine, NULL);
+        IopReinitializeDrivers();
+        IoRegisterDriverReinitialization(&Late.Object, OtherRoutine, NULL);
+    }
+}
+
+static sem_t SecondInside, SecondGo;
+static pthread_t First, Second, NewestThread;
+static int NewestCalls;
+
+static VOID NTAPI NewestRoutine(PDRIVER_OBJECT DriverObject, PVOID Context, ULONG Count)
+{
+    NewestCalls++;
+    NewestThread = pthread_self();
+}
+
+/* Keeps the second pass here until the first one has ended */
+static VOID NTAPI MiddleRoutine(PDRIVER_OBJECT DriverObject, PVOID Context, ULONG Count)
+{
+    if (pthread_equal(pthread_self(), First))
+        return;
+    sem_post(&SecondInside);
+    sem_wait(&SecondGo);
+}
+
+static void *SecondPass(void *Context)
+{
+    IopReinitializeDrivers();
+    return NULL;
+}
+
+/* While the first pass is here, a second one begins that also has two newer registrations to run */
+static VOID NTAPI OldestRoutine(PDRIVER_OBJECT DriverObject, PVOID Context, ULONG Count)
+{
+    IoRegisterDriverReinitialization(&Late.Object, MiddleRoutine, NULL);
+    IoRegisterDriverReinitialization(&Late.Object, NewestRoutine, NULL);
+    HOST_CHECK(pthread_create(&Second, NULL, SecondPass, NULL) == 0);
+    sem_wait(&SecondInside);
 }
 
 int main(void)
 {
+    InitializeListHead(&DriverReinitListHead);
+    InitializeListHead(&DriverBootReinitListHead);
     RootNode.PhysicalDeviceObject = &RootDevice;
+    RootNode.State = DeviceNodeStarted;
+    Early.Object.DriverExtension = (PDRIVER_EXTENSION)&Early.Extension;
+    Late.Object.DriverExtension = (PDRIVER_EXTENSION)&Late.Extension;
+    IoRegisterDriverReinitialization(&Early.Object, EarlyRoutine, NULL);
+
+    /* No pool is left when the boot thread queues the start */
     IopInitializeSystemDrivers();
+    HostPoolFailAfter = -1;
+    HOST_CHECK(PnPBootDriversInitialized && Loads == 1);
+    HOST_CHECK_MSG(HostWaitCalls == 0 && Unanswered == 0, "the boot waits for the devices");
+    HOST_CHECK_MSG(Enumerations == 0 && !IopSystemDriversInitialized, "the devices start in the boot thread");
 
-    HOST_CHECK(PnPBootDriversInitialized);
-    HOST_CHECK(Loads == 1);
-    HOST_CHECK_MSG(LoadsAtFirstAction == 1, "the devices start before the system start drivers are loaded");
-    HOST_CHECK_MSG(Waited == 0, "the boot waits for the devices");
-    HOST_CHECK(Queued == 2 && Actions[0] == PiActionEnumDeviceTree);
-    HOST_CHECK_MSG(Actions[1] != PiActionEnumDeviceTree, "nothing follows the start of the devices");
+    HostRunWorkItems();
+    HOST_CHECK_MSG(LoadsAtEnumeration == 1, "the devices start before the system start drivers are loaded, or never");
+    HOST_CHECK_MSG(Unanswered == 0, "a routine waits for a device action that nobody runs");
+    HOST_CHECK(IopSystemDriversInitialized && Early.Extension.Count == 1);
+    HOST_CHECK_MSG(LateCalls == 1, "a driver that loads beside the boot pass is called back %d times", LateCalls);
+    HOST_CHECK(IsListEmpty(&DriverReinitListHead) && !IopDeviceActionInProgress);
 
-    /* The drivers are called back after the devices, not by the thread that boots */
-    HOST_CHECK(Reinitialized == 0 && !IopSystemDriversInitialized);
-    HOST_CHECK(IopCompleteSystemStart != NULL);
-    if (IopCompleteSystemStart != NULL)
-    {
-        IopCompleteSystemStart();
-        HOST_CHECK(Reinitialized == 1 && IopSystemDriversInitialized);
+    /* Two passes at once: each takes what was registered before it began */
+    Overlap = TRUE;
+    IoRegisterDriverReinitialization(&Early.Object, AgainRoutine, NULL);
+    IopReinitializeDrivers();
+    HOST_CHECK_MSG(AgainCalls == 2, "the routine that registers itself again runs %d times in two passes", AgainCalls);
+    HOST_CHECK(AgainCounts[0] == 2 && AgainCounts[1] == 3);
+    HOST_CHECK_MSG(OtherCalls == 1, "a pass takes a registration that is newer than itself");
+    IopReinitializeDrivers();
+    HOST_CHECK(AgainCalls == 3 && OtherCalls == 2);
 
-        /* A driver that loads beside the pass must find the flag set, or nobody calls it back */
-        HOST_CHECK(FlagAtReinitialization);
-    }
+    /* An unload in the middle of the list */
+    IoRegisterDriverReinitialization(&Late.Object, OtherRoutine, NULL);
+    IopRemoveDriverReinitialization(&Early.Object);
+    IopReinitializeDrivers();
+    HOST_CHECK(AgainCalls == 3 && OtherCalls == 3 && IsListEmpty(&DriverReinitListHead));
+
+    /* The second pass is in a routine when the first goes on */
+    sem_init(&SecondInside, 0, 0);
+    sem_init(&SecondGo, 0, 0);
+    First = pthread_self();
+    IoRegisterDriverReinitialization(&Early.Object, OldestRoutine, NULL);
+    IopReinitializeDrivers();
+    HOST_CHECK_MSG(NewestCalls == 0, "the first pass takes what was registered after it began");
+    sem_post(&SecondGo);
+    pthread_join(Second, NULL);
+    HOST_CHECK(NewestCalls == 1 && pthread_equal(NewestThread, Second));
+    HOST_CHECK(IsListEmpty(&DriverReinitListHead));
     return HOST_CHECK_DONE();
 }

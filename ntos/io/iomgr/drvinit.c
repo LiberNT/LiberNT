@@ -869,17 +869,35 @@ IopInitializeBootDrivers(VOID)
     IopReinitializeBootDrivers();
 }
 
-/* Runs on the device action worker, once the devices found at boot have been started */
+static WORK_QUEUE_ITEM IopSystemReinitWorkItem;
+
+static
+VOID
+NTAPI
+IopReinitializeSystemDrivers(
+    _In_opt_ PVOID Context)
+{
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(Context);
+    ASSERT(!IopSystemDriversInitialized);
+
+    IopReinitializeDrivers();
+
+    /* From here on a load runs its own list; the second pass takes what a load has left before */
+    WriteBooleanRelease(&IopSystemDriversInitialized, TRUE);
+    KeMemoryBarrier();
+    IopReinitializeDrivers();
+}
+
+/* The routines get a thread of their own: one may wait for a device action, and the thread of those is the caller */
 VOID
 IopCompleteSystemStart(VOID)
 {
     PAGED_CODE();
     ASSERT(!IopSystemDriversInitialized);
 
-    /* From here on a load runs its own list; one that came before this is on the list that runs now */
-    IopSystemDriversInitialized = TRUE;
-
-    IopReinitializeDrivers();
+    ExInitializeWorkItem(&IopSystemReinitWorkItem, IopReinitializeSystemDrivers, NULL);
+    ExQueueWorkItem(&IopSystemReinitWorkItem, DelayedWorkQueue);
 }
 
 static
@@ -1020,6 +1038,5 @@ IopInitializeSystemDrivers(VOID)
 
     IopLoadSystemStartDrivers();
 
-    PiQueueDeviceAction(IopRootDeviceNode->PhysicalDeviceObject, PiActionEnumDeviceTree, NULL, NULL);
-    PiQueueDeviceAction(IopRootDeviceNode->PhysicalDeviceObject, PiActionCompleteSystemStart, NULL, NULL);
+    PiQueueSystemStart();
 }
