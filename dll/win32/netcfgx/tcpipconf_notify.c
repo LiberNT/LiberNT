@@ -1,8 +1,10 @@
 #include "precomp.h"
 
 #include <winnls.h>
-#include <winsock.h>
+#include <winsock2.h>
+#include <ws2ipdef.h>
 #include <iphlpapi.h>
+#include <netioapi.h>
 #include <dhcpcsdk.h>
 #include <dhcpcapi.h>
 
@@ -4603,6 +4605,7 @@ INetCfgComponentControl_fnApplyPnpChanges(
             if (pAdapter->NewGw)
             {
                 MIB_IPFORWARDROW RouterMib;
+                MIB_IPINTERFACE_ROW Interface;
                 ZeroMemory(&RouterMib, sizeof(MIB_IPFORWARDROW));
 
                 RouterMib.dwForwardMetric1 = 1;
@@ -4611,7 +4614,14 @@ INetCfgComponentControl_fnApplyPnpChanges(
 
                 //TODO
                 // add multiple gw addresses when required
-                CreateIpForwardEntry(&RouterMib);
+                InitializeIpInterfaceEntry(&Interface);
+                Interface.Family = AF_INET;
+                Interface.InterfaceIndex = pAdapter->Index;
+                if (GetIpInterfaceEntry(&Interface) == NO_ERROR)
+                {
+                    RouterMib.dwForwardMetric1 += Interface.Metric;
+                    CreateIpForwardEntry(&RouterMib);
+                }
             }
         }
 

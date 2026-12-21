@@ -249,6 +249,66 @@ static VOID TestDirectMetric(DWORD IfIndex)
     ok(Error == NO_ERROR, "Deleting the direct host route returned %lu\n", Error);
 }
 
+static VOID TestCreateMetric(const MIB_IPFORWARDROW *Best)
+{
+    MIB_IPINTERFACE_ROW Iface = {0};
+    MIB_IPFORWARDROW Route = {0};
+    MIB_IPFORWARD_ROW2 Row;
+    DWORD Metric = 0;
+    DWORD Error;
+
+    Iface.Family = AF_INET;
+    Iface.InterfaceIndex = Best->dwForwardIfIndex;
+    Error = GetIpInterfaceEntry(&Iface);
+    ok(Error == NO_ERROR, "Getting the interface metric returned %lu\n", Error);
+    if (Error) return;
+
+    Route.dwForwardDest = inet_addr("198.51.100.237");
+    Route.dwForwardMask = INADDR_NONE;
+    Route.dwForwardIfIndex = Best->dwForwardIfIndex;
+    Route.dwForwardNextHop = Best->dwForwardNextHop;
+    Route.dwForwardProto = MIB_IPPROTO_NETMGMT;
+    Route.dwForwardType = MIB_IPROUTE_TYPE_INDIRECT;
+    Route.dwForwardMetric1 = Iface.Metric + 3;
+    Error = CreateIpForwardEntry(&Route);
+    ok(Error == NO_ERROR, "Creating a route with the combined metric returned %lu\n", Error);
+    if (Error) return;
+
+    ok(FindRoute(&Route, &Metric, NULL) && Metric == Iface.Metric + 3,
+       "Created route metric is %lu, expected %lu\n", Metric, Iface.Metric + 3);
+    InitializeIpForwardEntry(&Row);
+    Row.InterfaceIndex = Route.dwForwardIfIndex;
+    Row.DestinationPrefix.Prefix.Ipv4.sin_family = AF_INET;
+    Row.DestinationPrefix.Prefix.Ipv4.sin_addr.s_addr = Route.dwForwardDest;
+    Row.DestinationPrefix.PrefixLength = 32;
+    Row.NextHop.Ipv4.sin_family = AF_INET;
+    Row.NextHop.Ipv4.sin_addr.s_addr = Route.dwForwardNextHop;
+    Error = GetIpForwardEntry2(&Row);
+    ok(Error == NO_ERROR && Row.Metric == 3, "Raw metric of the created route is %lu, status %lu\n", Row.Metric, Error);
+    Error = DeleteIpForwardEntry(&Route);
+    ok(Error == NO_ERROR, "Deleting the created route returned %lu\n", Error);
+
+    if (Iface.Metric)
+    {
+        Route.dwForwardMetric1 = Iface.Metric - 1;
+        Error = CreateIpForwardEntry(&Route);
+        ok(Error == ERROR_BAD_ARGUMENTS, "Creating a route below the interface cost returned %lu\n", Error);
+        if (Error == NO_ERROR)
+        {
+            ok(FindRoute(&Route, &Metric, NULL), "The route below the interface cost is missing\n");
+            trace("The route below the interface cost has metric %lu, interface %lu\n", Metric, Iface.Metric);
+            DeleteIpForwardEntry(&Route);
+        }
+    }
+
+    Route.dwForwardIfIndex = 0x7FFFFFF0;
+    Route.dwForwardMetric1 = Iface.Metric + 3;
+    Error = CreateIpForwardEntry(&Route);
+    ok(Error == ERROR_FILE_NOT_FOUND, "Creating a route on an unknown interface returned %lu\n", Error);
+    if (Error == NO_ERROR)
+        DeleteIpForwardEntry(&Route);
+}
+
 START_TEST(DeleteIpForwardEntry)
 {
     MIB_IPFORWARDROW Best, Route = {0};
@@ -294,4 +354,5 @@ START_TEST(DeleteIpForwardEntry)
 
     TestMaskedRoutes(&Best);
     TestDirectMetric(Best.dwForwardIfIndex);
+    TestCreateMetric(&Best);
 }
