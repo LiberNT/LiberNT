@@ -31,6 +31,8 @@ KDPC CmpEnableLazyFlushDpc;
 
 static BOOLEAN CmpFlusherStarted = FALSE;
 static LONG CmpLazyWorkItemActive = 0;
+static ULONG CmpNextHealthyHive;
+static BOOLEAN CmpReserveRetry;
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -50,6 +52,8 @@ CmpDoFlushNextHive(
     PLIST_ENTRY Entry;
     PCMHIVE Hive = NULL;
     PCMHIVE Candidate;
+    ULONG Position = 0;
+    ULONG HealthyPosition = 0;
     PCMHIVE FailedHive = NULL;
     NTSTATUS Status;
 
@@ -65,6 +69,7 @@ CmpDoFlushNextHive(
          Entry != &CmpHiveListHead;
          Entry = Entry->Flink)
     {
+        Position++;
         Candidate = CONTAINING_RECORD(Entry, CMHIVE, HiveList);
 
         if (Candidate->Hive.HiveFlags & HIVE_VOLATILE) continue;
@@ -76,11 +81,18 @@ CmpDoFlushNextHive(
             continue;
         }
 
-        Hive = Candidate;
-        break;
+        if (Hive == NULL || (HealthyPosition <= CmpNextHealthyHive && Position > CmpNextHealthyHive))
+        {
+            Hive = Candidate;
+            HealthyPosition = Position;
+        }
+        if (ForceFlush || (!CmpReserveRetry && HealthyPosition > CmpNextHealthyHive)) break;
     }
 
-    if (Hive == NULL) Hive = FailedHive;
+    if (Hive == NULL || (CmpReserveRetry && FailedHive != NULL))
+        Hive = FailedHive;
+    else if (!ForceFlush)
+        CmpNextHealthyHive = HealthyPosition;
     if (Hive != NULL) CmpReferenceHive(Hive);
 
     ExReleasePushLockShared(&CmpHiveListHeadLock);
@@ -152,6 +164,7 @@ CmpLazyFlushWorker(
 
     while (Flushed < CmpLazyFlushHiveCount)
     {
+        CmpReserveRetry = Flushed + 1 == CmpLazyFlushHiveCount;
         if (!CmpDoFlushNextHive(FALSE, &Error, NULL)) break;
         Flushed++;
         if (Error) break;
