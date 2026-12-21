@@ -3113,14 +3113,42 @@ static HRESULT WINAPI recordset_Update( _Recordset *iface, VARIANT fields, VARIA
 
 static HRESULT WINAPI recordset_get_AbsolutePage( _Recordset *iface, PositionEnum_Param *pos )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    HRESULT hr;
+
+    TRACE( "%p, %p\n", recordset, pos );
+
+    hr = recordset_get_AbsolutePosition( iface, pos );
+    if (SUCCEEDED(hr) && *pos > 0)
+        *pos = 1 + (*pos - 1) / recordset->page_size;
+    return hr;
+#else
     FIXME( "%p, %p\n", iface, pos );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_put_AbsolutePage( _Recordset *iface, PositionEnum_Param pos )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    DBCOUNTITEM rows, offset;
+    HRESULT hr;
+
+    TRACE( "%p, %Id\n", recordset, pos );
+
+    hr = get_seek_row_count( recordset, pos, &rows );
+    if (FAILED(hr)) return hr;
+    if ((DBCOUNTITEM)(pos - 1) > (rows - 1) / recordset->page_size)
+        return seek_recordset( recordset, 0, TRUE );
+    offset = (DBCOUNTITEM)(pos - 1) * recordset->page_size;
+    if (offset > (DBCOUNTITEM)MAXLONG_PTR) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    return seek_recordset( recordset, offset, FALSE );
+#else
     FIXME( "%p, %Id\n", iface, pos );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_get_EditMode( _Recordset *iface, EditModeEnum *mode )

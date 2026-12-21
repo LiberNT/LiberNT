@@ -400,6 +400,50 @@ TestSeekPosition(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+TestAbsolutePage(void)
+{
+    IDispatch *Recordset = OpenNavigationRecordset();
+    VARIANT Field = {0};
+
+    if (!Recordset)
+        return;
+    V_VT(&Field) = VT_I4;
+    PutLong(Recordset, L"PageSize", 2, S_OK);
+    CheckLong(Recordset, L"AbsolutePage", -1);
+    PutLong(Recordset, L"AbsolutePage", 1, ADO_E_NO_CURRENT_RECORD);
+    PopulateNavigationRecordset(Recordset);
+
+    PutLong(Recordset, L"AbsolutePage", 2, S_OK);
+    CheckLong(Recordset, L"AbsolutePage", 2);
+    CheckLong(Recordset, L"AbsolutePosition", 3);
+    CheckCollectedValue(Recordset, &Field, 103, S_OK);
+    Invoke(Recordset, L"MoveNext", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePage", 2);
+    CheckCollectedValue(Recordset, &Field, 104, S_OK);
+    PutLong(Recordset, L"AbsolutePage", 0, ADO_E_INVALID_ARGUMENT);
+    CheckLong(Recordset, L"AbsolutePosition", 4);
+
+    PutLong(Recordset, L"AbsolutePage", 3, S_OK);
+    CheckLong(Recordset, L"AbsolutePage", 3);
+    CheckCollectedValue(Recordset, &Field, 105, S_OK);
+    PutLong(Recordset, L"PageSize", 3, S_OK);
+    CheckLong(Recordset, L"AbsolutePage", 2);
+    PutLong(Recordset, L"AbsolutePage", 3, S_OK);
+    CheckLong(Recordset, L"AbsolutePage", -3);
+    Invoke(Recordset, L"MovePrevious", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 105, S_OK);
+    CheckLong(Recordset, L"AbsolutePage", 2);
+
+    Invoke(Recordset, L"MoveFirst", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    Invoke(Recordset, L"MovePrevious", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePage", -2);
+    Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckPropertyError(Recordset, L"AbsolutePage", ADO_E_OBJECT_CLOSED);
+    PutLong(Recordset, L"AbsolutePage", 1, ADO_E_OBJECT_CLOSED);
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -414,5 +458,6 @@ START_TEST(RecordsetConfiguration)
     TestCollect();
     TestAbsolutePosition();
     TestSeekPosition();
+    TestAbsolutePage();
     CoUninitialize();
 }
