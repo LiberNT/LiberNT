@@ -37,6 +37,7 @@ extern void func_ComboBox(void);
 extern void func_ControlColorOtherThread(void);
 extern void func_CopyImage(void);
 extern void func_CopyImage_Icon(void);
+extern void func_CopyImage_DataFile(void);
 extern void func_CursorDisplayChange(void);
 extern void func_CursorPresentation(void);
 extern void func_CreateDialog(void);
@@ -321,6 +322,7 @@ const struct test winetest_testlist[] =
     { "ControlColorOtherThread", func_ControlColorOtherThread },
     { "CopyImage", func_CopyImage },
     { "CopyImage_Icon", func_CopyImage_Icon },
+    { "CopyImage_DataFile", func_CopyImage_DataFile },
     { "CursorDisplayChange", func_CursorDisplayChange },
     { "CursorPresentation", func_CursorPresentation },
     { "CreateDialog", func_CreateDialog },

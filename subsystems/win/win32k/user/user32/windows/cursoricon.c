@@ -2714,6 +2714,37 @@ done:
 }
 
 static
+HMODULE
+CURSORICON_GetDataFileModule(
+    _In_ PCWSTR Digits)
+{
+    MEMORY_BASIC_INFORMATION Information;
+    ULONG_PTR Value = 0;
+    SIZE_T Count;
+
+    for (Count = 0; Count < 2 * sizeof(ULONG_PTR); Count++)
+    {
+        WCHAR Digit = Digits[Count];
+
+        if (Digit >= L'0' && Digit <= L'9')
+            Value = (Value << 4) | (Digit - L'0');
+        else if (Digit >= L'A' && Digit <= L'F')
+            Value = (Value << 4) | (Digit - L'A' + 10);
+        else
+            return NULL;
+    }
+    if (Digits[Count] || !LDR_IS_RESOURCE(Value))
+        return NULL;
+    if (!VirtualQuery((PVOID)(Value & ~(ULONG_PTR)3), &Information, sizeof(Information)) ||
+        Information.State != MEM_COMMIT ||
+        Information.AllocationBase != (PVOID)(Value & ~(ULONG_PTR)3))
+    {
+        return NULL;
+    }
+    return (HMODULE)Value;
+}
+
+static
 HICON
 CURSORICON_CopyImage(
   _In_  HICON hicon,
@@ -2741,6 +2772,7 @@ CURSORICON_CopyImage(
         /* Get the icon module/resource names */
         UNICODE_STRING ustrModule = {0};
         UNICODE_STRING ustrRsrc = {0};
+        PCURICON_OBJECT CurIcon;
         HMODULE hModule;
 
         ustrModule.MaximumLength = 0;
@@ -2799,6 +2831,27 @@ CURSORICON_CopyImage(
 
         TRACE("Got module %wZ, resource %p (%S).\n", &ustrModule,
             ustrRsrc.Buffer, IS_INTRESOURCE(ustrRsrc.Buffer) ? L"" : ustrRsrc.Buffer);
+
+        /* FIXME: the WoW64 user32 cannot read the cursor object and reloads private icons too */
+        CurIcon = ValidateHandle(hicon, TYPE_CURSOR);
+        if (CurIcon && !(CurIcon->CURSORF_flags & CURSORF_LRSHARED))
+        {
+            SetLastError(ERROR_INVALID_PARAMETER);
+            goto leave;
+        }
+
+        if (ustrModule.Buffer[0] == 1)
+        {
+            hModule = CURSORICON_GetDataFileModule(ustrModule.Buffer + 1);
+            if (!hModule)
+            {
+                SetLastError(ERROR_INVALID_PARAMETER);
+                goto leave;
+            }
+            ret = CURSORICON_LoadImageW(hModule, ustrRsrc.Buffer, cxDesired, cyDesired,
+                                        fuFlags & (LR_DEFAULTSIZE | LR_SHARED), bIcon);
+            goto leave;
+        }
 
         /* Get the module handle or load the module */
         hModule = LoadLibraryExW(ustrModule.Buffer, NULL, /* NT6+: LOAD_LIBRARY_AS_IMAGE_RESOURCE | */ LOAD_LIBRARY_AS_DATAFILE);

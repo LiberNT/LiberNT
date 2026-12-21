@@ -1307,6 +1307,44 @@ typedef struct tagCURSORDATA
 #define CURSORF_LINKED       0x0100
 #define CURSORF_CURRENT      0x0200
 
+typedef struct _CURICON_OBJECT
+{
+    PROCMARKHEAD head;
+    struct _CURICON_OBJECT* pcurNext;
+    UNICODE_STRING strName;
+    USHORT atomModName;
+    USHORT rt;
+    ULONG CURSORF_flags;
+    SHORT xHotspot;
+    SHORT yHotspot;
+    HBITMAP hbmMask;
+    HBITMAP hbmColor;
+    HBITMAP hbmAlpha;
+    RECT rcBounds;
+    HBITMAP hbmUserAlpha;
+    ULONG bpp;
+    ULONG cx;
+    ULONG cy;
+} CURICON_OBJECT, *PCURICON_OBJECT;
+
+typedef struct tagACON
+{
+    PROCMARKHEAD head;
+    struct _CURICON_OBJECT* pcurNext;
+    UNICODE_STRING strName;
+    USHORT atomModName;
+    USHORT rt;
+    ULONG CURSORF_flags;
+    UINT cpcur;
+    UINT cicur;
+    PCURICON_OBJECT * aspcur;
+    DWORD * aicur;
+    INT * ajifRate;
+    UINT iicur;
+} ACON, *PACON;
+
+C_ASSERT(FIELD_OFFSET(ACON, cpcur) == FIELD_OFFSET(CURICON_OBJECT, xHotspot));
+
 /* Flags for dwCompatFlags2 */
 #define COMPAT_FLAG_2_CICERO_DISABLED 2
 

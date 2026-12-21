@@ -6,44 +6,6 @@
 #define CURSORF_USER_MASK \
     (CURSORF_FROMRESOURCE | CURSORF_LRSHARED | CURSORF_ACON)
 
-typedef struct _CURICON_OBJECT
-{
-    PROCMARKHEAD head;
-    struct _CURICON_OBJECT* pcurNext;
-    UNICODE_STRING strName;
-    USHORT atomModName;
-    USHORT rt;
-    ULONG CURSORF_flags;
-    SHORT xHotspot;
-    SHORT yHotspot;
-    HBITMAP hbmMask;
-    HBITMAP hbmColor;
-    HBITMAP hbmAlpha;
-    RECT rcBounds;
-    HBITMAP hbmUserAlpha;
-    ULONG bpp;
-    ULONG cx;
-    ULONG cy;
-} CURICON_OBJECT, *PCURICON_OBJECT;
-
-typedef struct tagACON
-{
-    PROCMARKHEAD head;
-    struct _CURICON_OBJECT* pcurNext;
-    UNICODE_STRING strName;
-    USHORT atomModName;
-    USHORT rt;
-    ULONG CURSORF_flags;
-    UINT cpcur;
-    UINT cicur;
-    PCURICON_OBJECT * aspcur;
-    DWORD * aicur;
-    INT * ajifRate;
-    UINT iicur;
-} ACON, *PACON;
-
-C_ASSERT(FIELD_OFFSET(ACON, cpcur) == FIELD_OFFSET(CURICON_OBJECT, xHotspot));
-
 BOOLEAN
 IntDestroyCurIconObject(
     _In_ PVOID Object);
