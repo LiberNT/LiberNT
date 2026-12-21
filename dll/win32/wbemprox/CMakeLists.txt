@@ -31,6 +31,7 @@ list(APPEND SOURCE
     wmiprocess.c
     wmiprocesslist.c
     wmiservicelist.c
+    wminet.c
     wmireference.c
     wmiregistry.c
     wmisingleton.c

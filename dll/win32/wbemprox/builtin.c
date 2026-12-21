@@ -10196,7 +10196,11 @@ builtin_namespaces[WBEMPROX_NAMESPACE_LAST] =
 {
     {L"cimv2", cimv2_builtin_classes, ARRAY_SIZE(cimv2_builtin_classes)},
     {L"Microsoft\\Windows\\Storage", win_storage_builtin_classes, ARRAY_SIZE(win_storage_builtin_classes)},
+#ifdef __LIBERNT__
+    {L"StandardCimv2", WmiNetClasses, WMI_NET_CLASS_COUNT},
+#else
     {L"StandardCimv2", NULL, 0},
+#endif
     {L"wmi", wmi_builtin_classes, ARRAY_SIZE(wmi_builtin_classes)},
 };
 
