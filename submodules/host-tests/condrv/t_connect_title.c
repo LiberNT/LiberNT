@@ -26,12 +26,18 @@ static FILE_OBJECT ServerFileObject, ConsoleFileObject;
 static CD_FILE ConsoleFile;
 static PCD_SERVER Server;
 static PEPROCESS CurrentProcess;
+static VOID (*OnAcquire)(VOID);
 static VOID (*OnRelease)(VOID);
 static VOID (*OnWait)(VOID);
 static NTSTATUS SecondStatus;
 
 KIRQL ExAcquireSpinLockExclusive(PEX_SPIN_LOCK SpinLock)
 {
+    VOID (*Hook)(VOID) = OnAcquire;
+
+    OnAcquire = NULL;
+    if (Hook)
+        Hook();
     HOST_CHECK_MSG(*SpinLock == 0, "the lock was taken while held");
     *SpinLock = 1;
     return KfRaiseIrql(DISPATCH_LEVEL);
@@ -156,6 +162,29 @@ static VOID StartLegacy(VOID)
 {
     CdStartLegacyServer(Server);
     QueueMarker();
+}
+
+static VOID FailRequest(VOID)
+{
+    HostPoolFailAfter = 0;
+}
+
+static VOID StartLegacyFailRequest(VOID)
+{
+    StartLegacy();
+    FailRequest();
+}
+
+static VOID RecoverStartLegacy(VOID)
+{
+    HostPoolFailAfter = -1;
+    StartLegacy();
+}
+
+static VOID FailRequestStartLegacy(VOID)
+{
+    FailRequest();
+    OnAcquire = RecoverStartLegacy;
 }
 
 static VOID StartWindows(VOID)
@@ -288,6 +317,38 @@ int main(void)
     HOST_CHECK(TakeMarker());
     HOST_CHECK(IsListEmpty(&Server->Queue));
     Finish("refused connection");
+
+    Start(FALSE);
+    OnRelease = StartLegacyFailRequest;
+    HOST_CHECK_MSG(Create(&First, L"first") == STATUS_SUCCESS, "a connection to a legacy server needed a request");
+    HostPoolFailAfter = -1;
+    HOST_CHECK(TakeTitle(L"first"));
+    HOST_CHECK(TakeMarker());
+    HOST_CHECK(Create(&Second, L"second") == STATUS_SUCCESS);
+    HOST_CHECK(IsListEmpty(&Server->Queue));
+    Finish("no memory after the server became legacy");
+
+    Start(FALSE);
+    OnRelease = FailRequestStartLegacy;
+    HOST_CHECK_MSG(Create(&First, L"first") == STATUS_SUCCESS, "a connection failed after its title was sent");
+    HostPoolFailAfter = -1;
+    HOST_CHECK(OnAcquire == NULL);
+    HOST_CHECK(TakeTitle(L"first"));
+    HOST_CHECK(TakeMarker());
+    HOST_CHECK(IsListEmpty(&Server->Queue));
+    Finish("no memory before the server became legacy");
+
+    Start(FALSE);
+    OnRelease = FailRequest;
+    HOST_CHECK(Create(&First, L"first") == STATUS_NO_MEMORY);
+    HostPoolFailAfter = -1;
+    HOST_CHECK(IsListEmpty(&Server->Queue));
+    OnWait = StartLegacy;
+    HOST_CHECK(Create(&Second, L"second") == STATUS_SUCCESS);
+    HOST_CHECK_MSG(TakeTitle(L"second"), "a failed connection kept the title from the next one");
+    HOST_CHECK(TakeMarker());
+    HOST_CHECK(IsListEmpty(&Server->Queue));
+    Finish("no memory");
 
     Start(FALSE);
     OnWait = Disconnect;
