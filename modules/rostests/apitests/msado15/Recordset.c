@@ -1065,6 +1065,63 @@ TestStayInSync(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+CheckDataMember(IDispatch *Recordset, PCWSTR Expected)
+{
+    VARIANT Result;
+    UINT Length = (UINT)wcslen(Expected);
+
+    VariantInit(&Result);
+    Invoke(Recordset, L"DataMember", DISPATCH_PROPERTYGET, NULL, 0, &Result, S_OK);
+    ok(V_VT(&Result) == VT_BSTR, "DataMember returned type %u\n", V_VT(&Result));
+    if (V_VT(&Result) == VT_BSTR)
+    {
+        ok(SysStringLen(V_BSTR(&Result)) == Length &&
+           (!Length || !memcmp(V_BSTR(&Result), Expected, Length * sizeof(WCHAR))),
+           "DataMember returned %s, expected %s\n", wine_dbgstr_w(V_BSTR(&Result)), wine_dbgstr_w(Expected));
+    }
+    VariantClear(&Result);
+}
+
+static void
+TestDataMember(void)
+{
+    IDispatch *Recordset = NewRecordset();
+    VARIANT Name = {0};
+
+    if (!Recordset)
+        return;
+    CheckDataMember(Recordset, L"");
+    V_VT(&Name) = VT_BSTR;
+    V_BSTR(&Name) = SysAllocString(L"Orders");
+    ok(V_BSTR(&Name) != NULL, "Allocating a member name failed\n");
+    if (V_BSTR(&Name))
+    {
+        Invoke(Recordset, L"DataMember", DISPATCH_PROPERTYPUT, &Name, 1, NULL, S_OK);
+        VariantClear(&Name);
+        CheckDataMember(Recordset, L"Orders");
+        PutLong(Recordset, L"CursorLocation", 3, S_OK);
+        if (OpenRecordset(Recordset, NULL, 0))
+        {
+            V_VT(&Name) = VT_BSTR;
+            Invoke(Recordset, L"DataMember", DISPATCH_PROPERTYPUT, &Name, 1, NULL, ADO_E_OBJECT_OPEN);
+            CheckDataMember(Recordset, L"Orders");
+            Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+            CheckDataMember(Recordset, L"Orders");
+        }
+        V_VT(&Name) = VT_BSTR;
+        V_BSTR(&Name) = SysAllocString(L"");
+        ok(V_BSTR(&Name) != NULL, "Allocating an empty member name failed\n");
+        if (V_BSTR(&Name))
+        {
+            Invoke(Recordset, L"DataMember", DISPATCH_PROPERTYPUT, &Name, 1, NULL, S_OK);
+            CheckDataMember(Recordset, L"");
+        }
+    }
+    VariantClear(&Name);
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -1093,5 +1150,6 @@ START_TEST(RecordsetConfiguration)
     TestCompareBookmarks();
     TestMarshalOptions();
     TestStayInSync();
+    TestDataMember();
     CoUninitialize();
 }

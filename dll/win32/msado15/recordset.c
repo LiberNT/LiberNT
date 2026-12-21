@@ -142,6 +142,7 @@ struct recordset
     BOOL               local_rows;
     MarshalOptionsEnum marshal_options;
     VARIANT_BOOL       stay_in_sync;
+    BSTR               data_member;
     PositionEnum_Param add_origin;
 #endif
 
@@ -1839,6 +1840,9 @@ static ULONG WINAPI recordset_Release( _Recordset *iface )
         TRACE( "destroying %p\n", recordset );
         close_recordset( recordset );
         if (recordset->active_connection) _Connection_Release( recordset->active_connection );
+#ifdef __LIBERNT__
+        SysFreeString( recordset->data_member );
+#endif
         free( recordset->fields.field );
         free( recordset->cache.rows );
         free( recordset );
@@ -4358,14 +4362,47 @@ static HRESULT WINAPI recordset_GetString( _Recordset *iface, StringFormatEnum s
 
 static HRESULT WINAPI recordset_get_DataMember( _Recordset *iface, BSTR *data_member )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+
+    TRACE( "%p, %p\n", iface, data_member );
+
+    if (!data_member) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (!recordset->data_member)
+    {
+        *data_member = NULL;
+        return S_OK;
+    }
+    *data_member = SysAllocStringLen( recordset->data_member, SysStringLen(recordset->data_member) );
+    return *data_member ? S_OK : E_OUTOFMEMORY;
+#else
     FIXME( "%p, %p\n", iface, data_member );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_put_DataMember( _Recordset *iface, BSTR data_member )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    BSTR copy = NULL;
+
+    TRACE( "%p, %s\n", iface, debugstr_w(data_member) );
+
+    if (recordset->state != adStateClosed) return MAKE_ADO_HRESULT( adErrObjectOpen );
+    if (data_member)
+    {
+        copy = SysAllocStringLen( data_member, SysStringLen(data_member) );
+        if (!copy) return E_OUTOFMEMORY;
+    }
+
+    SysFreeString( recordset->data_member );
+    recordset->data_member = copy;
+    return S_OK;
+#else
     FIXME( "%p, %s\n", iface, debugstr_w(data_member) );
     return E_NOTIMPL;
+#endif
 }
 
 #ifdef __LIBERNT__
