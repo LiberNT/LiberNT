@@ -299,6 +299,7 @@ static void release_bookmark_data( VARIANT *bookmark )
         SafeArrayUnlock(V_ARRAY(bookmark));
 }
 
+#ifdef __LIBERNT__
 static void set_cache_boundary( struct recordset *recordset, BOOL at_end )
 {
     VariantClear( &recordset->bookmark );
@@ -380,9 +381,7 @@ static HRESULT cache_fetch( struct recordset *recordset, BOOL forward, DBROWOFFS
             {
                 count = 0;
                 hr = S_OK;
-#ifdef __LIBERNT__
                 set_cache_boundary( recordset, forward );
-#endif
             }
             else if (hr == DB_S_ENDOFROWSET)
             {
@@ -443,12 +442,8 @@ static HRESULT cache_fetch( struct recordset *recordset, BOOL forward, DBROWOFFS
         recordset->current_row = recordset->cache.rows[recordset->cache.pos++];
     else
     {
-#ifdef __LIBERNT__
         recordset->cache.pos--;
         recordset->current_row = recordset->cache.rows[recordset->cache.pos - 1];
-#else
-        recordset->current_row = recordset->cache.rows[--recordset->cache.pos];
-#endif
     }
     return S_OK;
 }
@@ -457,6 +452,147 @@ static HRESULT cache_get( struct recordset *recordset, BOOL forward )
 {
     return cache_fetch( recordset, forward, 0 );
 }
+
+#else
+static HRESULT cache_get( struct recordset *recordset, BOOL forward )
+{
+    int dir = forward ? 1 : -1;
+    LONG off, fetch = 0;
+    HRESULT hr;
+
+    hr = update_current_row( recordset );
+    if (FAILED(hr)) return hr;
+
+    if (!recordset->cache.dir)
+    {
+        off = 0;
+        fetch = dir * recordset->cache.size;
+    }
+    else if (recordset->cache.dir == dir)
+    {
+        if (recordset->cache.pos + 1 > recordset->cache.fetched)
+        {
+            off = 0;
+            if (recordset->bookmark_hacc) off += dir;
+            fetch = dir * recordset->cache.size;
+        }
+    }
+    else
+    {
+        if (recordset->cache.pos -1 <= 0)
+        {
+            off = dir * recordset->cache.fetched;
+            fetch = dir * recordset->cache.size;
+        }
+    }
+
+    if (fetch)
+    {
+        DBCOUNTITEM count;
+        VARIANT_BOOL b;
+        HROW row = 0;
+
+        if (!cache_is_empty( recordset ) &&
+                SUCCEEDED(_Recordset_Supports(&recordset->Recordset_iface, adHoldRecords, &b)) && b &&
+                SUCCEEDED(IRowset_AddRefRows(recordset->row_set, 1, &recordset->current_row, NULL, NULL)))
+        {
+            row = recordset->current_row;
+        }
+        cache_release( recordset );
+        recordset->current_row = row;
+
+        if (recordset->bookmark_hacc)
+        {
+            const BYTE *data;
+            DBBKMARK len;
+            int int_buf;
+
+            hr = get_bookmark_data(&recordset->bookmark, &data, &len, &int_buf);
+            if (FAILED(hr)) return hr;
+            if (!forward && len == 1 && *data == DBBMK_FIRST) off -= 2;
+            else if (forward && len == 1 && *data == DBBMK_LAST) off += 2;
+
+            if (!data)
+            {
+                hr = IRowset_GetNextRows(recordset->row_set, 0, off, fetch, &count, &recordset->cache.rows);
+            }
+            else
+            {
+                hr = IRowsetLocate_GetRowsAt(recordset->rowset_locate, 0, 0, len, data,
+                        off, fetch, &count, &recordset->cache.rows);
+            }
+            release_bookmark_data(&recordset->bookmark);
+
+            if (hr == DB_E_BADSTARTPOSITION)
+            {
+                count = 0;
+                hr  = S_OK;
+            }
+            else if (hr == DB_S_ENDOFROWSET)
+            {
+                VariantClear(&recordset->bookmark);
+                V_VT(&recordset->bookmark) = VT_R8;
+                V_R8(&recordset->bookmark) = dir * INFINITY;
+            }
+            else if (SUCCEEDED(hr))
+            {
+                VARIANT tmp;
+
+                hr = get_bookmark(recordset, recordset->cache.rows[count - 1], &tmp);
+                if (FAILED(hr))
+                {
+                    cache_release( recordset );
+                    recordset->current_row = row;
+                    return hr;
+                }
+
+                VariantClear(&recordset->bookmark);
+                recordset->bookmark = tmp;
+            }
+        }
+        else
+        {
+            hr = IRowset_GetNextRows(recordset->row_set, 0, off, fetch, &count, &recordset->cache.rows);
+        }
+        if (FAILED(hr)) return hr;
+
+        if (recordset->current_row)
+        {
+            IRowset_ReleaseRows(recordset->row_set, 1, &recordset->current_row, NULL, NULL, NULL);
+            recordset->current_row = 0;
+        }
+
+        if (!count)
+        {
+            if (!recordset->is_eof && forward)
+            {
+                recordset->is_eof = VARIANT_TRUE;
+                if (!row) recordset->is_bof = VARIANT_TRUE;
+                return S_OK;
+            }
+            if (!recordset->is_bof && !forward)
+            {
+                recordset->is_bof = VARIANT_TRUE;
+                return S_OK;
+            }
+            return MAKE_ADO_HRESULT(adErrNoCurrentRecord);
+        }
+
+
+        recordset->cache.pos = 0;
+        recordset->cache.fetched = count;
+        recordset->cache.dir = dir;
+    }
+
+    recordset->is_bof = recordset->is_eof = VARIANT_FALSE;
+    if (dir == recordset->cache.dir)
+        recordset->current_row = recordset->cache.rows[recordset->cache.pos++];
+    else
+        recordset->current_row = recordset->cache.rows[--recordset->cache.pos];
+    return S_OK;
+}
+
+#endif
 
 static ULONG WINAPI field_AddRef( Field *iface )
 {
@@ -779,8 +915,11 @@ static HRESULT WINAPI field_put_Value( Field *iface, VARIANT val )
     if (FAILED(hr)) return hr;
 #ifdef __LIBERNT__
     if (recordset->local_rows && buf.status == DBSTATUS_S_ISNULL) return S_OK;
-#endif
     return buf.status == DBSTATUS_S_OK ? S_OK : E_FAIL;
+#else
+    if (buf.status != DBSTATUS_S_OK) return E_FAIL;
+    return S_OK;
+#endif
 }
 
 static HRESULT WINAPI field_get_Precision( Field *iface, unsigned char *precision )
@@ -1969,6 +2108,7 @@ static HRESULT WINAPI recordset_get_Properties( _Recordset *iface, Properties **
     return E_NOTIMPL;
 }
 
+#ifdef __LIBERNT__
 static IRowsetExactScroll *get_exact_scroll( struct recordset *recordset )
 {
     if (!recordset->rowset_es)
@@ -1980,6 +2120,7 @@ static IRowsetExactScroll *get_exact_scroll( struct recordset *recordset )
     }
     return recordset->rowset_es == NO_INTERFACE ? NULL : recordset->rowset_es;
 }
+#endif
 
 static HRESULT WINAPI recordset_get_AbsolutePosition( _Recordset *iface, PositionEnum_Param *pos )
 {
@@ -2419,7 +2560,9 @@ static HRESULT WINAPI recordset_put_MaxRecords( _Recordset *iface, ADO_LONGPTR m
 static HRESULT WINAPI recordset_get_RecordCount( _Recordset *iface, ADO_LONGPTR *count )
 {
     struct recordset *recordset = impl_from_Recordset( iface );
+#ifdef __LIBERNT__
     IRowsetExactScroll *scroll;
+#endif
     DBCOUNTITEM rows;
     HRESULT hr;
 
@@ -2429,10 +2572,24 @@ static HRESULT WINAPI recordset_get_RecordCount( _Recordset *iface, ADO_LONGPTR 
 
     if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
 
+#ifdef __LIBERNT__
     scroll = get_exact_scroll( recordset );
     if (!scroll) return S_OK;
 
     hr = IRowsetExactScroll_GetExactPosition( scroll, 0, 0, 0, 0, &rows );
+#else
+    if (!recordset->rowset_es)
+    {
+        hr = IUnknown_QueryInterface( recordset->row_set, &IID_IRowsetExactScroll,
+                (void**)&recordset->rowset_es );
+        if (FAILED(hr) || !recordset->rowset_es)
+            recordset->rowset_es = NO_INTERFACE;
+    }
+    if (recordset->rowset_es == NO_INTERFACE)
+        return S_OK;
+
+    hr = IRowsetExactScroll_GetExactPosition( recordset->rowset_es, 0, 0, 0, 0, &rows );
+#endif
     if (SUCCEEDED(hr))
         *count = rows;
     return S_OK;
@@ -3053,15 +3210,17 @@ static HRESULT WINAPI recordset_MoveFirst( _Recordset *iface )
     }
 
     recordset->is_bof = recordset->is_eof = VARIANT_FALSE;
-    hr = cache_get( recordset, TRUE );
 #ifdef __LIBERNT__
+    hr = cache_get( recordset, TRUE );
     if (SUCCEEDED(hr) && !recordset->current_row)
     {
         recordset->is_bof = recordset->is_eof = VARIANT_TRUE;
         return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
     }
-#endif
     return hr;
+#else
+    return cache_get( recordset, TRUE );
+#endif
 }
 
 static HRESULT WINAPI recordset_MoveLast( _Recordset *iface )
@@ -3090,15 +3249,17 @@ static HRESULT WINAPI recordset_MoveLast( _Recordset *iface )
     }
 
     recordset->is_bof = recordset->is_eof = VARIANT_FALSE;
-    hr = cache_get( recordset, FALSE );
 #ifdef __LIBERNT__
+    hr = cache_get( recordset, FALSE );
     if (SUCCEEDED(hr) && !recordset->current_row)
     {
         recordset->is_bof = recordset->is_eof = VARIANT_TRUE;
         return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
     }
-#endif
     return hr;
+#else
+    return cache_get( recordset, FALSE );
+#endif
 }
 
 static inline void add_bool_prop(DBPROPSET *propset, DWORD options, DBPROPID id, BOOL b)
@@ -3460,15 +3621,18 @@ static HRESULT WINAPI recordset_Update( _Recordset *iface, VARIANT fields, VARIA
         if (FAILED(hr) || !recordset->rowset_update)
             recordset->rowset_update = NO_INTERFACE;
     }
+#ifdef __LIBERNT__
     if (recordset->rowset_update == NO_INTERFACE)
     {
-#ifdef __LIBERNT__
         if (recordset->local_rows) client_cursor_finish_edit( recordset->row_set, TRUE );
         recordset->editmode = adEditNone;
         recordset->add_origin = 0;
-#endif
         return S_OK;
     }
+#else
+    if (recordset->rowset_update == NO_INTERFACE)
+        return S_OK;
+#endif
 
     hr = IRowsetUpdate_GetRowStatus( recordset->rowset_update, 0,
             1, &recordset->current_row, &pending_status );
