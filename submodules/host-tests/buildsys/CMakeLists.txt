@@ -87,3 +87,13 @@ if(BUILDSYS_NINJA AND BUILDSYS_LLVM_AR)
                 -DNINJA=${BUILDSYS_NINJA} -DARCHIVER=${BUILDSYS_LLVM_AR}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/export_sdk_libraries.cmake)
 endif()
+
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME buildsys.elf2pe COMMAND ${Python3_EXECUTABLE}
+        ${REACTOS_HOST_SOURCE_ROOT}/sdk/tools/elf2pe/elf2pe_selftest.py)
+endif()
+if(Python3_Interpreter_FOUND AND NOT "$ENV{LA64_PREFIX}" STREQUAL "")
+    add_test(NAME buildsys.def2elf COMMAND ${CMAKE_COMMAND} -E env "LA64_PREFIX=$ENV{LA64_PREFIX}"
+        ${Python3_EXECUTABLE} ${REACTOS_HOST_SOURCE_ROOT}/sdk/tools/def2elf/def2elf_selftest.py)
+endif()
