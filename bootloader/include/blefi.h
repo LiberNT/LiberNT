@@ -51,9 +51,6 @@ VOID
 UefiSerialPutChar(
     _In_ UCHAR Character);
 
-VOID
-UefiSerialEnableFirmwareWrites(VOID);
-
 ULONG
 UdpLogOpen(VOID);
 
