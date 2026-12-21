@@ -91,12 +91,6 @@ Used Version: 9.0.1
 License: SGI-B-2.0 (https://spdx.org/licenses/SGI-B-2.0.html)
 URL: https://gitlab.freedesktop.org/mesa/glu, ftp://ftp.freedesktop.org/pub/mesa/glu/
 
-Title: ACPICA
-Path: drivers/bus/acpi/acpica
-Used Version: 20260930
-License: GPL-2.0 (https://spdx.org/licenses/GPL-2.0.html)
-URL: https://acpica.org/
-
 Title: Linux i915 VBT, PCI ID and register definitions (data only)
 Path: drivers/directx/hdgfx/core
 Used Version: Linux mainline 21a7f44fd (intel_vbt_defs.h, include/drm/intel/pciids.h, i915_cmd_parser.c)
