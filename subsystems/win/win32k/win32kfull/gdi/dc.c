@@ -1270,6 +1270,68 @@ NtGdiSelectFont(
     return Result;
 }
 
+static
+BOOLEAN
+W32kIsDefaultBitmap(
+    _In_ const W32K_BITMAP *Bitmap)
+{
+    return W32K_GDI_HANDLE_INDEX(Bitmap->Surface.Header.Handle) == W32K_GDI_FIRST_STOCK_HANDLE + W32K_DEFAULT_BITMAP;
+}
+
+/* Selects a bitmap into a locked memory DC; the DC takes the caller's reference and the caller drops the one of *Previous */
+static
+BOOLEAN
+W32kSelectBitmapLocked(
+    _Inout_ PW32K_DC Dc,
+    _In_ PW32K_BITMAP Bitmap,
+    _Out_ PW32K_BITMAP *Previous)
+{
+    W32K_DC_ATTR Attr;
+    PW32K_BITMAP Replaced;
+    ULONG DeviceBits;
+    LONG Selections;
+    PVOID Selected;
+
+    ASSERT(Dc->Kind == W32kDcMemory);
+    ASSERT(Dc->Bitmap != NULL);
+    ASSERT(Bitmap != Dc->Bitmap);
+
+    *Previous = NULL;
+    DeviceBits = Dc->Pdev != NULL ? Dc->Pdev->GdiInfo.cBitsPixel * Dc->Pdev->GdiInfo.cPlanes : 32;
+    if (!Bitmap->Dib.Present && Bitmap->Palette == NULL && Bitmap->Info.bmBitsPixel != 1 &&
+        Bitmap->Info.bmBitsPixel != DeviceBits)
+    {
+        return FALSE;
+    }
+    if (W32kIsDefaultBitmap(Bitmap))
+    {
+        Selections = InterlockedIncrement(&Bitmap->SelectCount);
+        ASSERT(Selections > 0);
+    }
+    else if (InterlockedCompareExchange(&Bitmap->SelectCount, 1, 0) != 0)
+    {
+        return FALSE;
+    }
+    else
+    {
+        Selected = InterlockedExchangePointer((PVOID *)&Bitmap->SelectedDc, Dc->Header.Handle);
+        ASSERT(Selected == NULL);
+    }
+
+    Replaced = Dc->Bitmap;
+    Dc->Bitmap = Bitmap;
+    Dc->Surface = &Bitmap->Surface;
+    W32kDcResetVisible(Dc);
+    W32kDcReadAttr(Dc, &Attr);
+    Attr.VisRect = Dc->Vis.Extents;
+    W32kDcWriteAttr(Dc, &Attr);
+    InterlockedCompareExchangePointer((PVOID *)&Replaced->SelectedDc, NULL, Dc->Header.Handle);
+    Selections = InterlockedDecrement(&Replaced->SelectCount);
+    ASSERT(Selections >= 0);
+    *Previous = Replaced;
+    return TRUE;
+}
+
 HGDIOBJ
 APIENTRY
 NtGdiSelectBitmap(
@@ -1279,10 +1341,6 @@ NtGdiSelectBitmap(
     PW32K_BITMAP Bitmap, Previous;
     HGDIOBJ Result;
     PW32K_DC Dc;
-    W32K_DC_ATTR Attr;
-    ULONG DeviceBits;
-    LONG Selections;
-    PVOID Selected;
 
     Bitmap = W32kReferenceBitmap(BitmapHandle);
     if (Bitmap == NULL)
@@ -1306,48 +1364,19 @@ NtGdiSelectBitmap(
         W32kDereferenceGdiObject(Bitmap);
         return Result;
     }
-
-    DeviceBits = Dc->Pdev != NULL ? Dc->Pdev->GdiInfo.cBitsPixel * Dc->Pdev->GdiInfo.cPlanes : 32;
-    if (!Bitmap->Dib.Present && Bitmap->Palette == NULL && Bitmap->Info.bmBitsPixel != 1 &&
-        Bitmap->Info.bmBitsPixel != DeviceBits)
+    if (!W32kSelectBitmapLocked(Dc, Bitmap, &Previous))
     {
         W32kUnlockDc(Dc);
         W32kDereferenceGdiObject(Bitmap);
         return NULL;
     }
-    if (W32K_GDI_HANDLE_INDEX(BitmapHandle) == W32K_GDI_FIRST_STOCK_HANDLE + W32K_DEFAULT_BITMAP)
-    {
-        Selections = InterlockedIncrement(&Bitmap->SelectCount);
-        ASSERT(Selections > 0);
-    }
-    else if (InterlockedCompareExchange(&Bitmap->SelectCount, 1, 0) != 0)
-    {
-        W32kUnlockDc(Dc);
-        W32kDereferenceGdiObject(Bitmap);
-        return NULL;
-    }
-    else
-    {
-        Selected = InterlockedExchangePointer((PVOID *)&Bitmap->SelectedDc, Dc->Header.Handle);
-        ASSERT(Selected == NULL);
-    }
-
-    Previous = Dc->Bitmap;
-    Dc->Bitmap = Bitmap;
-    Dc->Surface = &Bitmap->Surface;
-    W32kDcResetVisible(Dc);
-    W32kDcReadAttr(Dc, &Attr);
-    Attr.VisRect = Dc->Vis.Extents;
-    W32kDcWriteAttr(Dc, &Attr);
+    ASSERT(Previous != NULL);
     if (Dc->HasClip)
     {
         W32kRgnFree(&Dc->Clip);
         Dc->HasClip = FALSE;
     }
     Result = W32kStockAwareHandle(&Previous->Surface.Header);
-    InterlockedCompareExchangePointer((PVOID *)&Previous->SelectedDc, NULL, Dc->Header.Handle);
-    Selections = InterlockedDecrement(&Previous->SelectCount);
-    ASSERT(Selections >= 0);
     W32kUnlockDc(Dc);
     W32kDereferenceGdiObject(Previous);
     return Result;
@@ -2223,6 +2252,8 @@ NtGdiRestoreDC(
     PW32K_DC_SAVE Save;
     W32K_DC_ATTR Attr;
     PVOID Previous;
+    PW32K_BITMAP Bitmap = NULL;
+    PW32K_BITMAP Replaced = NULL;
     PW32K_DC Dc;
 
     Dc = W32kLockDc(Handle);
@@ -2263,7 +2294,13 @@ NtGdiRestoreDC(
     Dc->Palette = Save->Palette;
     Save->Palette = Previous;
     Dc->World = Save->World;
-    /* TODO: restore the bitmap selected when the state was saved */
+    /* The saved bitmap comes back only while its handle lives and no other DC selected it, as a reselection by handle would */
+    if (Dc->Kind == W32kDcMemory && Save->Bitmap != NULL && Save->Bitmap != Dc->Bitmap)
+    {
+        Bitmap = W32kReferenceBitmap(Save->Bitmap->Surface.Header.Handle);
+        if (Bitmap == Save->Bitmap && W32kSelectBitmapLocked(Dc, Bitmap, &Replaced))
+            Bitmap = NULL;
+    }
 
     W32kRgnFree(&Dc->Clip);
     Dc->Clip = Save->Clip;
@@ -2280,6 +2317,10 @@ NtGdiRestoreDC(
     Dc->RaoDirty = TRUE;
     W32kUnlockDc(Dc);
 
+    if (Bitmap != NULL)
+        W32kDereferenceGdiObject(Bitmap);
+    if (Replaced != NULL)
+        W32kDereferenceGdiObject(Replaced);
     W32kFreeSave(Save);
     return TRUE;
 }
