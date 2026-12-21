@@ -605,6 +605,11 @@ SeLocateProcessImageName(
     ((PSECURITY_SUBJECT_CONTEXT) SubjectContext)->ClientToken :     \
     ((PSECURITY_SUBJECT_CONTEXT) SubjectContext)->PrimaryToken )
 
+#if defined(__ELF__) && !defined(_NTSYSTEM_)
+extern PSE_EXPORTS *__imp_SeExports;
+#define SeExports (*__imp_SeExports)
+#else
 extern NTKERNELAPI PSE_EXPORTS SeExports;
+#endif
 
 $endif (_NTIFS_)

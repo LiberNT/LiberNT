@@ -20,7 +20,9 @@
 #endif
 
 #pragma section(".kmdfclassbind$b", read, write)
+#if !defined(__ELF__)
 #pragma comment(linker, "/include:" WDFCX_SYMBOL_PREFIX "_SPBCx_BIND_INFO")
+#endif
 
 PVOID SpbDriverGlobals;
 PVOID SpbFunctions[13];

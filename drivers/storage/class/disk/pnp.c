@@ -33,6 +33,9 @@ Revision History:
 
 #ifndef __LIBERNT__
 extern PULONG InitSafeBootMode;
+#elif defined(__ELF__)
+extern PULONG __imp_InitSafeBootMode;
+#define InitSafeBootMode (*__imp_InitSafeBootMode)
 #else
 extern NTSYSAPI ULONG InitSafeBootMode;
 #endif

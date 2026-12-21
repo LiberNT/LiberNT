@@ -105,10 +105,12 @@ extern ULONG FxObjectsInfoCount;
 //
 // Prevent compiler/linker/BBT from optimizing the global variable away
 //
+#if !defined(__ELF__)
 #if defined(_M_IX86)
 #pragma comment(linker, "/include:_FxObjectsInfoCount")
 #else
 #pragma comment(linker, "/include:FxObjectsInfoCount")
+#endif
 #endif
 
 

@@ -65,4 +65,6 @@ extern "C" void __cdecl __main(void)
 _CRTALLOC(".CRT$XCU") _PVFV __scrt_gnu_main = __main;
 #endif
 
+#ifndef __ELF__
 #pragma comment(linker, "/merge:.CRT=.rdata")
+#endif
