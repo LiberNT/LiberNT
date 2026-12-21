@@ -549,6 +549,40 @@ TestUnicode(IDispatch *Stream)
 }
 
 static void
+TestTextLines(IDispatch *Stream)
+{
+    static const LONG Separators[] = {-1, 10, 13};
+    UINT Index;
+    LONG Size, LineEnd;
+
+    SetLong(Stream, L"Type", 2);
+    SetCharset(Stream, L"Unicode", S_OK);
+    for (Index = 0; Index < ARRAY_SIZE(Separators); Index++)
+    {
+        LineEnd = Separators[Index] == -1 ? 4 : 2;
+        Size = 2 + 4 + 2 * LineEnd + 10;
+        SetLong(Stream, L"LineSeparator", Separators[Index]);
+        Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckText(Stream, -2, L"", S_OK);
+        WriteText(Stream, L"A\x00e9", 1, S_OK);
+        WriteText(Stream, L"", 1, S_OK);
+        WriteText(Stream, L"B\rC\nD", 0, S_OK);
+        CheckLong(Stream, L"Size", Size);
+        SetLong(Stream, L"Position", 0);
+        CheckText(Stream, 1, L"A", S_OK);
+        CheckText(Stream, -2, L"\x00e9", S_OK);
+        CheckLong(Stream, L"Position", 6 + LineEnd);
+        CheckText(Stream, -2, L"", S_OK);
+        CheckLong(Stream, L"Position", 6 + 2 * LineEnd);
+        CheckText(Stream, -1, L"B\rC\nD", S_OK);
+        CheckLong(Stream, L"Position", Size);
+        CheckText(Stream, -2, L"", S_OK);
+        Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    }
+    SetLong(Stream, L"LineSeparator", -1);
+}
+
+static void
 CopyTo(IDispatch *Source, IDispatch *Target, LONG Count, HRESULT Expected)
 {
     VARIANT Args[2] = {0};
@@ -702,6 +736,7 @@ START_TEST(Stream)
         TestLineSeparator(Stream);
         TestCharset(Stream);
         TestUnicode(Stream);
+        TestTextLines(Stream);
         IDispatch_Release(Stream);
     }
     CoUninitialize();

@@ -596,6 +596,18 @@ static BOOL stream_uses_unicode( const struct stream *stream )
     return !stream->charset || !_wcsicmp( stream->charset, L"Unicode" );
 }
 
+static UINT stream_line_separator( const struct stream *stream, WCHAR separator[2] )
+{
+    if (stream->sep == adCRLF)
+    {
+        separator[0] = '\r';
+        separator[1] = '\n';
+        return 2;
+    }
+    separator[0] = stream->sep;
+    return 1;
+}
+
 static LONG stream_text_offset( const struct stream *stream )
 {
     if (!stream->pos && stream->size >= sizeof(stream_unicode_bom) &&
@@ -603,33 +615,56 @@ static LONG stream_text_offset( const struct stream *stream )
         return sizeof(stream_unicode_bom);
     return stream->pos;
 }
+
+static HRESULT stream_read_text( struct stream *stream, LONG len, BSTR *ret )
+{
+    LONG pos, remaining, consumed;
+    WCHAR separator[2];
+    UINT separator_len;
+    BSTR str;
+
+    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (stream->type != adTypeText) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+    if (len < adReadLine) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (!stream_uses_unicode( stream )) return E_NOTIMPL;
+
+    pos = stream_text_offset( stream );
+    remaining = (stream->size - pos) / sizeof(WCHAR);
+    if (len == adReadLine)
+    {
+        separator_len = stream_line_separator( stream, separator );
+        for (len = 0; remaining - len >= (LONG)separator_len; len++)
+            if (!memcmp( stream->buf + pos + len * sizeof(WCHAR), separator,
+                         separator_len * sizeof(WCHAR) )) break;
+        if (remaining - len >= (LONG)separator_len)
+            consumed = len + separator_len;
+        else
+            len = consumed = remaining;
+    }
+    else
+    {
+        len = len == adReadAll ? remaining : min( len, remaining );
+        consumed = len;
+    }
+
+    if (ret)
+    {
+        str = SysAllocStringLen( NULL, len );
+        if (!str) return E_OUTOFMEMORY;
+        if (len) memcpy( str, stream->buf + pos, len * sizeof(WCHAR) );
+        *ret = str;
+    }
+    stream->pos = pos + consumed * sizeof(WCHAR);
+    return S_OK;
+}
 #endif
 
 static HRESULT WINAPI stream_ReadText( _Stream *iface, LONG len, BSTR *ret )
 {
     struct stream *stream = impl_from_Stream( iface );
 #ifdef __LIBERNT__
-    LONG pos, remaining;
-    BSTR str;
-
     TRACE( "%p, %ld, %p\n", stream, len, ret );
-
-    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
-    if (stream->type != adTypeText) return MAKE_ADO_HRESULT( adErrIllegalOperation );
-    if (len < adReadLine) return MAKE_ADO_HRESULT( adErrInvalidArgument );
-    if (len == adReadLine || !stream_uses_unicode( stream )) return E_NOTIMPL;
-
-    pos = stream_text_offset( stream );
-    remaining = (stream->size - pos) / sizeof(WCHAR);
-    if (len == adReadAll) len = remaining;
-    else len = min( len, remaining );
-
-    str = SysAllocStringLen( NULL, len );
-    if (!str) return E_OUTOFMEMORY;
-    if (len) memcpy( str, stream->buf + pos, len * sizeof(WCHAR) );
-    stream->pos = pos + len * sizeof(WCHAR);
-    *ret = str;
-    return S_OK;
+    return stream_read_text( stream, len, ret );
 #else
     BSTR str;
 
@@ -667,7 +702,8 @@ static HRESULT WINAPI stream_WriteText( _Stream *iface, BSTR data, StreamWriteEn
     struct stream *stream = impl_from_Stream( iface );
 #ifdef __LIBERNT__
     LONG pos, end;
-    UINT len;
+    UINT len, separator_len = 0, available;
+    WCHAR separator[2];
     BOOL new_stream;
     HRESULT hr;
 
@@ -677,17 +713,21 @@ static HRESULT WINAPI stream_WriteText( _Stream *iface, BSTR data, StreamWriteEn
     if (stream->type != adTypeText) return MAKE_ADO_HRESULT( adErrIllegalOperation );
     if (options != adWriteChar && options != adWriteLine) return MAKE_ADO_HRESULT( adErrInvalidArgument );
     if (!stream_can_write( stream )) return STG_E_ACCESSDENIED;
-    if (options == adWriteLine || !stream_uses_unicode( stream )) return E_NOTIMPL;
+    if (!stream_uses_unicode( stream )) return E_NOTIMPL;
+    if (options == adWriteLine) separator_len = stream_line_separator( stream, separator );
 
     new_stream = !stream->size;
     pos = new_stream ? sizeof(stream_unicode_bom) : stream_text_offset( stream );
     len = SysStringLen( data );
-    if (len > (LONG_MAX - pos) / sizeof(WCHAR)) return E_OUTOFMEMORY;
-    end = pos + len * sizeof(WCHAR);
+    available = (LONG_MAX - pos) / sizeof(WCHAR);
+    if (separator_len > available || len > available - separator_len) return E_OUTOFMEMORY;
+    end = pos + (len + separator_len) * sizeof(WCHAR);
     hr = resize_buffer( stream, max( stream->size, end ) );
     if (FAILED( hr )) return hr;
     if (new_stream) memcpy( stream->buf, &stream_unicode_bom, sizeof(stream_unicode_bom) );
     if (len) memcpy( stream->buf + pos, data, len * sizeof(WCHAR) );
+    if (separator_len) memcpy( stream->buf + pos + len * sizeof(WCHAR), separator,
+                               separator_len * sizeof(WCHAR) );
     stream->pos = end;
     return S_OK;
 #else
