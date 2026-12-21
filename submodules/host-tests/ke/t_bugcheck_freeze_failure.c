@@ -31,7 +31,7 @@ HAL_PRIVATE_DISPATCH HalPrivateDispatchTable = { .HalHaltSystem = Halt };
 static KIPCR Pcr[2];
 static KTHREAD Threads[2];
 static ULONG Halts, Freezes, Thaws, PortLocks, PortUnlocks, Reports, TimeSlips;
-static BOOLEAN SimulateFailure, FailWhileReporting;
+static BOOLEAN SimulateFailure, FailWhileReporting, ReportHandled;
 static sigjmp_buf Halted;
 
 static VOID NTAPI Halt(VOID)
@@ -72,7 +72,7 @@ BOOLEAN NTAPI KdpReportExceptionStateChange(PEXCEPTION_RECORD ExceptionRecord, P
     Reports++;
     if (FailWhileReporting)
         KiSetFreezeFailure();
-    return FALSE;
+    return ReportHandled;
 }
 
 BOOLEAN NTAPI KeInsertQueueDpc(PRKDPC Dpc, PVOID SystemArgument1, PVOID SystemArgument2)
@@ -94,7 +94,7 @@ static VOID Reset(ULONG Cpu, BOOLEAN Failed)
     KdEnteredDebugger = FALSE;
     KdDebuggerEnabled = TRUE;
     Halts = Freezes = Thaws = PortLocks = PortUnlocks = Reports = TimeSlips = 0;
-    SimulateFailure = FailWhileReporting = FALSE;
+    SimulateFailure = FailWhileReporting = ReportHandled = FALSE;
 }
 
 int main(void)
@@ -149,8 +149,10 @@ int main(void)
     Reset(0, TRUE);
     KeThawExecution(TRUE);
     HOST_CHECK(Halts == 0 && Thaws == 0);
+
+    /* Its breakpoints go to the handlers of the stop: claiming one without moving past it would run it for ever */
     Reset(0, TRUE);
-    HOST_CHECK(KdpReport(NULL, NULL, NULL, NULL, KernelMode, FALSE) == TRUE);
+    HOST_CHECK(KdpReport(NULL, NULL, NULL, NULL, KernelMode, FALSE) == FALSE);
     HOST_CHECK(Reports == 0 && Freezes == 0 && PortLocks == 0 && TimeSlips == 0);
 
     /* A freeze that fails on the way in leaves the port alone */
@@ -160,13 +162,16 @@ int main(void)
     HOST_CHECK(Freezes == 1 && KiHasFreezeFailure() && PortLocks == 0 && !KdEnteredDebugger);
     Reset(0, FALSE);
     SimulateFailure = TRUE;
-    HOST_CHECK(KdpReport(NULL, NULL, NULL, NULL, KernelMode, FALSE) == TRUE);
+    HOST_CHECK(KdpReport(NULL, NULL, NULL, NULL, KernelMode, FALSE) == FALSE);
     HOST_CHECK(Freezes == 1 && Reports == 0 && PortLocks == 0 && TimeSlips == 0);
 
-    /* A freeze that fails while the owner of the stop reports: nothing is let go and no time slip is told */
+    /* A freeze that fails while the owner of the stop reports: nothing is let go, no time slip is told, and the answer counts */
+    Reset(0, FALSE);
+    FailWhileReporting = ReportHandled = TRUE;
+    HOST_CHECK(KdpReport(NULL, NULL, NULL, NULL, KernelMode, FALSE) == TRUE);
     Reset(0, FALSE);
     FailWhileReporting = TRUE;
-    HOST_CHECK(KdpReport(NULL, NULL, NULL, NULL, KernelMode, FALSE) == TRUE);
+    HOST_CHECK(KdpReport(NULL, NULL, NULL, NULL, KernelMode, FALSE) == FALSE);
     HOST_CHECK_MSG(Freezes == 1 && Reports == 1 && PortLocks == 1 && PortUnlocks == 0 && Thaws == 0 && TimeSlips == 0,
                    "%u reports, %u/%u port, %u thaws, %u time slips", Reports, PortLocks, PortUnlocks, Thaws, TimeSlips);
 
