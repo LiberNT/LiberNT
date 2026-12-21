@@ -2521,21 +2521,38 @@ fail:
     return name;
 }
 
-static int add_font_resource( const WCHAR *str, DWORD flags, void *dv )
+static BOOL get_system_dir_font_path( WCHAR *path, UINT count, const WCHAR *str )
+{
+    UINT len = GetSystemDirectoryW( path, count );
+
+    if (!len || len >= count || wcslen( str ) >= count - len - 1) return FALSE;
+    path[len++] = '\\';
+    wcscpy( path + len, str );
+    return TRUE;
+}
+
+static int add_font_file( const WCHAR *path, DWORD flags, void *dv )
 {
     UNICODE_STRING nt_name;
     int ret;
 
-    if (!RtlDosPathNameToNtPathName_U( str, &nt_name, NULL, NULL )) return 0;
+    if (!RtlDosPathNameToNtPathName_U( path, &nt_name, NULL, NULL )) return 0;
     ret = NtGdiAddFontResourceW( nt_name.Buffer, nt_name.Length / sizeof(WCHAR) + 1,
                                  1, flags, 0, dv );
     RtlFreeUnicodeString( &nt_name );
-    if (!ret && !wcschr( str, '\\' ))
-    {
-        /* try as system font */
-        ret = NtGdiAddFontResourceW( str, lstrlenW( str ) + 1, 1, flags, 0, dv );
-    }
     return ret;
+}
+
+static int add_font_resource( const WCHAR *str, DWORD flags, void *dv )
+{
+    WCHAR path[MAX_PATH];
+    int ret;
+
+    if (wcschr( str, '\\' )) return add_font_file( str, flags, dv );
+    if ((ret = NtGdiAddFontResourceW( str, wcslen( str ) + 1, 1, flags, 0, dv ))) return ret;
+    if ((ret = add_font_file( str, flags, dv ))) return ret;
+    if (!get_system_dir_font_path( path, ARRAY_SIZE(path), str )) return 0;
+    return add_font_file( path, flags, dv );
 }
 
 /***********************************************************************
@@ -2556,21 +2573,28 @@ INT WINAPI AddFontResourceExW( const WCHAR *str, DWORD flags, void *dv )
     return ret;
 }
 
-static int remove_font_resource( const WCHAR *str, DWORD flags, void *dv )
+static int remove_font_file( const WCHAR *path, DWORD flags, void *dv )
 {
     UNICODE_STRING nt_name;
     int ret;
 
-    if (!RtlDosPathNameToNtPathName_U( str, &nt_name, NULL, NULL )) return 0;
+    if (!RtlDosPathNameToNtPathName_U( path, &nt_name, NULL, NULL )) return 0;
     ret = NtGdiRemoveFontResourceW( nt_name.Buffer, nt_name.Length / sizeof(WCHAR) + 1,
-                                 1, flags, 0, dv );
+                                    1, flags, 0, dv );
     RtlFreeUnicodeString( &nt_name );
-    if (!ret && !wcschr( str, '\\' ))
-    {
-        /* try as system font */
-        ret = NtGdiRemoveFontResourceW( str, lstrlenW( str ) + 1, 1, flags, 0, dv );
-    }
     return ret;
+}
+
+static int remove_font_resource( const WCHAR *str, DWORD flags, void *dv )
+{
+    WCHAR path[MAX_PATH];
+    int ret;
+
+    if (wcschr( str, '\\' )) return remove_font_file( str, flags, dv );
+    if ((ret = NtGdiRemoveFontResourceW( str, wcslen( str ) + 1, 1, flags, 0, dv ))) return ret;
+    if ((ret = remove_font_file( str, flags, dv ))) return ret;
+    if (!get_system_dir_font_path( path, ARRAY_SIZE(path), str )) return 0;
+    return remove_font_file( path, flags, dv );
 }
 
 /***********************************************************************
