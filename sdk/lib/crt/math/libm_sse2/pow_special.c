@@ -133,8 +133,13 @@ double _pow_special(double x, double y, double z, U32 code)
             /* Windows 11 sets ERANGE when the pow computation underflows all the
                way to zero, but not when it produces a nonzero subnormal. The
                shared math error reporter suppresses errno for _UNDERFLOW, so
-               the zero case sets it here. */
+               the zero case sets it here. The behavior is amd64-specific:
+               Windows WoW64 pow never sets errno in the underflow direction,
+               and the i386 composition routes its zero exits through this same
+               special handler. */
+#if !defined(_M_IX86) && !defined(__i386__)
             errno = ERANGE;
+#endif
         }
         break;
 
