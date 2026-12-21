@@ -332,6 +332,7 @@ W32kClientGetWindowLong(
         return 0;
     if (Offset >= 0)
     {
+        /* FIXME: the extra bytes a builtin control keeps its state in stay readable once its procedure has run; Windows refuses them with ERROR_INVALID_INDEX */
         W32kClientReadExtra(View + 1, View->WindowExtra, Offset, Size, &Value);
         return Value;
     }

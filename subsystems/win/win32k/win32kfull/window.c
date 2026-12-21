@@ -1360,6 +1360,7 @@ W32kSetWindowLongLocked(
             W32kSetLastError(ERROR_INVALID_INDEX);
             return 0;
         }
+        /* FIXME: the extra bytes a builtin control keeps its state in stay writable once its procedure has run; Windows refuses them with ERROR_INVALID_INDEX */
         RtlCopyMemory(&Previous, (PUCHAR)(Window->View + 1) + Offset, Size);
         RtlCopyMemory((PUCHAR)(Window->View + 1) + Offset, &Value, Size);
         return Previous;
