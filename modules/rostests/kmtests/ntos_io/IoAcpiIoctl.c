@@ -7,6 +7,7 @@
 
 #include <kmt_test.h>
 #include <acpiioct.h>
+#include <libernt/drivers/acpi/acpipci.h>
 #include <poclass.h>
 
 #define NDEBUG
@@ -327,6 +328,74 @@ TestComplexHeader(VOID)
     ok(Status == STATUS_INFO_LENGTH_MISMATCH, "complex of four bytes: status=%lx\n", Status);
 }
 
+/* The LiberNT bus interface takes an explicit PCI location. A request on
+ * the PDO itself must always address that PDO, even with an empty location. */
+static VOID
+TestPciLocation(ULONG Address)
+{
+    struct
+    {
+        ACPI_PCI_EVAL_INPUT_BUFFER Header;
+        ACPI_EVAL_INPUT_BUFFER Method;
+    } Request = {0};
+    ACPI_EVAL_OUTPUT_BUFFER Result;
+    PDEVICE_OBJECT Original = Target, Interface, Pdo;
+    PFILE_OBJECT File;
+    UNICODE_STRING Name;
+    PWSTR Paths = NULL;
+    ULONG Length, Bus;
+    ULONG_PTR Information;
+    NTSTATUS Status;
+
+    Status = IoGetDeviceInterfaces(&GUID_ACPI_PCI_INTERFACE, NULL, 0, &Paths);
+    if (!NT_SUCCESS(Status) || !Paths || !*Paths)
+    {
+        if (Paths)
+            ExFreePool(Paths);
+        skip(0, "LiberNT ACPI PCI interface unavailable\n");
+        return;
+    }
+    RtlInitUnicodeString(&Name, Paths);
+    Status = IoGetDeviceObjectPointer(&Name, FILE_READ_DATA | FILE_WRITE_DATA, &File, &Interface);
+    ExFreePool(Paths);
+    ok(NT_SUCCESS(Status), "ACPI PCI open: %lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    Request.Header.Signature = ACPI_PCI_EVAL_INPUT_BUFFER_SIGNATURE;
+    Request.Header.TotalSize = sizeof(Request);
+    Request.Header.InputBufferOffset = sizeof(Request.Header);
+    Request.Header.InputBufferSize = sizeof(Request.Method);
+    Request.Method.Signature = ACPI_EVAL_INPUT_BUFFER_SIGNATURE;
+    Request.Method.MethodNameAsUlong = 'RDA_';
+    RtlZeroMemory(&Result, sizeof(Result));
+    Status = Send(IOCTL_ACPI_EVAL_METHOD_FOR_PCI, &Request, sizeof(Request), &Result, sizeof(Result), &Information);
+    ok(NT_SUCCESS(Status) && Result.Count == 1 && Result.Argument[0].Argument == Address,
+       "PCI PDO _ADR: %lx value %lx expected %lx\n", Status, Result.Argument[0].Argument, Address);
+
+    Pdo = IoGetDeviceAttachmentBaseRef(Original);
+    Status = IoGetDeviceProperty(Pdo, DevicePropertyBusNumber, sizeof(Bus), &Bus, &Length);
+    ObDereferenceObject(Pdo);
+    ok(NT_SUCCESS(Status), "PCI bus number: %lx\n", Status);
+    if (NT_SUCCESS(Status))
+    {
+        Target = Interface;
+        Request.Header.Segment = Bus >> 8;
+        Request.Header.Bus = Bus & 0xff;
+        Request.Header.Device = Address >> 16;
+        Request.Header.Function = Address & 0xffff;
+        RtlZeroMemory(&Result, sizeof(Result));
+        Status = Send(IOCTL_ACPI_EVAL_METHOD_FOR_PCI, &Request, sizeof(Request), &Result, sizeof(Result), &Information);
+        ok(NT_SUCCESS(Status) && Result.Count == 1 && Result.Argument[0].Argument == Address,
+           "PCI interface _ADR: %lx value %lx expected %lx\n", Status, Result.Argument[0].Argument, Address);
+        Request.Header.Device = PCI_MAX_DEVICES;
+        Status = Send(IOCTL_ACPI_EVAL_METHOD_FOR_PCI, &Request, sizeof(Request), &Result, sizeof(Result), &Information);
+        ok(!NT_SUCCESS(Status) && !Information, "invalid PCI slot: %lx, %Iu bytes\n", Status, Information);
+        Target = Original;
+    }
+    ObDereferenceObject(File);
+}
+
 START_TEST(IoAcpiIoctl)
 {
     UCHAR Buffer[1024], Second[1024];
@@ -358,6 +427,7 @@ START_TEST(IoAcpiIoctl)
     if (!skip(Target != NULL, "no PCI function with an ACPI namespace node\n"))
     {
         TestComplexHeader();
+        TestPciLocation(Address);
 
         RtlFillMemory(Buffer, sizeof(Buffer), 0xEE);
         Status = Enumerate(ACPI_ENUM_CHILDREN_INPUT_BUFFER_SIGNATURE, ENUM_CHILDREN_IMMEDIATE_ONLY, NULL,

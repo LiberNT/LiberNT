@@ -41,6 +41,18 @@ add_executable(acpi_bus_dma t_dma.c ${CMAKE_CURRENT_BINARY_DIR}/bus_dma.h)
 target_include_directories(acpi_bus_dma PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME acpi.bus_dma COMMAND acpi_bus_dma)
 
+# Standalone host builds have no PE images to inspect.
+if(REACTOS_BINARY_DIR AND EXISTS "${REACTOS_BINARY_DIR}/build.ninja")
+    find_program(ACPI_OBJDUMP llvm-objdump)
+    find_program(ACPI_PYTHON python3)
+    if(ACPI_OBJDUMP AND ACPI_PYTHON)
+        add_test(NAME acpi.bus_shims COMMAND ${ACPI_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/check_shims.py
+            ${REACTOS_BINARY_DIR} ${ACPI_OBJDUMP} ${CMAKE_MAKE_PROGRAM})
+        set_tests_properties(acpi.bus_shims PROPERTIES REQUIRED_FILES
+            "${REACTOS_BINARY_DIR}/ntos/ntoskrnl.exe;${REACTOS_BINARY_DIR}/drivers/bus/pci/pci.sys;${REACTOS_BINARY_DIR}/drivers/bus/acpi/acpi.sys")
+    endif()
+endif()
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_pci.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/pci.c
     FUNCTIONS LbpConfig LbpProbeBar LbpPciResources)
 add_executable(acpi_bus_resources t_resources.c ${CMAKE_CURRENT_BINARY_DIR}/bus_pci.h)

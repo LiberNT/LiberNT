@@ -1,17 +1,17 @@
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Host regression tests of the ACPICA interpreter the ACPI driver links
+# PURPOSE:     Host regression tests for the standalone ACPICA reference library
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 set(ACPICA_DIR ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/acpica)
-set(ACPI_DRIVER_LISTS ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/CMakeLists.txt)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ACPI_DRIVER_LISTS})
-file(STRINGS ${ACPI_DRIVER_LISTS} ACPI_DRIVER_LINES REGEX "^[ \t]*acpica/[a-z]+/[a-z0-9]+\\.c\\)?$")
-set(ACPICA_HOST_SOURCES "")
-foreach(Line IN LISTS ACPI_DRIVER_LINES)
-    string(REGEX REPLACE "^[ \t]*(acpica/[a-z]+/[a-z0-9]+\\.c)\\)?$" "\\1" Line "${Line}")
-    list(APPEND ACPICA_HOST_SOURCES ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/${Line})
+# This standalone interpreter is only used by these host regression tests.
+# Its source selection is independent of the OS build and its bus drivers.
+set(ACPICA_HOST_SOURCES)
+foreach(Component dispatcher events executer hardware namespace parser resources tables utilities)
+    file(GLOB ComponentSources CONFIGURE_DEPENDS "${ACPICA_DIR}/${Component}/*.c")
+    list(APPEND ACPICA_HOST_SOURCES ${ComponentSources})
 endforeach()
+list(FILTER ACPICA_HOST_SOURCES EXCLUDE REGEX "/(exdump|nsdump|nsdumpdv|rsdump|rsdumpinfo|utclib|utdebug|utprint|utresdecode|utuuid)[.]c$")
 add_library(acpica_host STATIC ${ACPICA_HOST_SOURCES})
 target_include_directories(acpica_host PUBLIC ${ACPICA_DIR}/include)
 target_compile_definitions(acpica_host PUBLIC ACPI_USE_LOCAL_CACHE ASSERT=assert)

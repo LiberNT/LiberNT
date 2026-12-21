@@ -1,2 +1,2 @@
-@ cdecl DeRegisterOpRegionHandler(ptr ptr)
-@ cdecl RegisterOpRegionHandler(ptr long long ptr ptr long ptr)
+@ cdecl DeRegisterOpRegionHandler(ptr ptr) ntoskrnl.LntAcpiDeRegisterOpRegionHandler
+@ cdecl RegisterOpRegionHandler(ptr long long ptr ptr long ptr) ntoskrnl.LntAcpiRegisterOpRegionHandler
