@@ -1214,7 +1214,7 @@ DwmComposeLoop(HANDLE hStopEvent)
         goto Cleanup;
     }
     if (InitializeResult == DWM_GPU_INITIALIZE_READY)
-        DwmLog("DWM: Direct3D composition enabled; GPU copy to scanout\n");
+        DwmLog("DWM: Direct3D composition enabled\n");
 
     if (DwmSettingsRead(&Settings.Effects) != ERROR_SUCCESS)
         DwmLog("DWM: could not read effect preferences\n");
@@ -1322,7 +1322,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             }
             if (InitializeResult == DWM_GPU_INITIALIZE_READY)
             {
-                DwmLog(prepared ? "DWM: Direct3D composition enabled; GPU copy to scanout\n"
+                DwmLog(prepared ? "DWM: Direct3D composition enabled\n"
                                 : "DWM: Direct3D compositor available again\n");
                 forceFull = TRUE;
                 g_lastFrameQpc = 0;
