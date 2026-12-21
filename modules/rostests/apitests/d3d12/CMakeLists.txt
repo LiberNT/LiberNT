@@ -77,6 +77,7 @@ list(APPEND SOURCE
     sampling.cpp sampling_lod.cpp
     shaderops.cpp so_stages.cpp
     shaders.cpp
+    removed_calls.cpp
     stablepower.cpp
     swapchain.cpp
     swapformat.cpp

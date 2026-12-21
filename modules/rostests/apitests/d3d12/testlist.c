@@ -87,6 +87,7 @@ extern void func_depth_rules(void);
 extern void func_shared_shapes(void);
 extern void func_hull_index(void);
 extern void func_sharedfence(void);
+extern void func_removed_calls(void);
 extern void func_stablepower(void);
 extern void func_swapchain(void);
 extern void func_swapformat(void);
@@ -197,6 +198,7 @@ const struct test winetest_testlist[] =
     { "shared_shapes", func_shared_shapes },
     { "hull_index", func_hull_index },
     { "sharedfence", func_sharedfence },
+    { "removed_calls", func_removed_calls },
     { "stablepower", func_stablepower },
     { "swapchain", func_swapchain },
     { "swapformat", func_swapformat },
