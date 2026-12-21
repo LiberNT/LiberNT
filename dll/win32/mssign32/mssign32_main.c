@@ -524,6 +524,7 @@ static HRESULT signer_open_subject(SIGNER_SUBJECT_INFO *subject, void *sip_data,
 
 static void signer_close_subject(struct signer_subject *s)
 {
+    if (s->info.hProv) CryptReleaseContext(s->info.hProv, 0);
     if (s->close) CloseHandle(s->file);
 }
 
@@ -621,6 +622,8 @@ static HRESULT signer_sign(DWORD flags, SIGNER_SUBJECT_INFO *subject, SIGNER_CER
 
     s.info.DigestAlgorithm.pszObjId = (char *)hash_oid;
     s.info.dwFlags = flags;
+    if (!CryptAcquireContextW(&s.info.hProv, NULL, MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES, CRYPT_VERIFYCONTEXT))
+        goto error;
     if (!signer_get_content(&s.sip, &s.info, &inner_oid, &content, &content_len, &decoded))
         goto error;
 
