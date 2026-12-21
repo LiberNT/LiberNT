@@ -352,6 +352,7 @@ KMT_TESTFUNC Test_PcMidi;
 KMT_TESTFUNC Test_PcPorts;
 KMT_TESTFUNC Test_PcAdapter;
 KMT_TESTFUNC Test_PcForward;
+KMT_TESTFUNC Test_PcStart;
 KMT_TESTFUNC Test_PcResources;
 KMT_TESTFUNC Test_PcServiceGroup;
 KMT_TESTFUNC Test_PcTime;
@@ -981,6 +982,7 @@ const KMT_TEST TestList[] =
     { "PcPorts",                            Test_PcPorts },
     { "PcAdapter",                          Test_PcAdapter },
     { "PcForward",                          Test_PcForward },
+    { "PcStart",                            Test_PcStart },
     { "PcResources",                        Test_PcResources },
     { "PcServiceGroup",                     Test_PcServiceGroup },
     { "PcTime",                             Test_PcTime },
