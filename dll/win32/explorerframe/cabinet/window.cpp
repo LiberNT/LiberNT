@@ -194,6 +194,7 @@ CCabinetWindow::CCabinetWindow() :
     m_PreviewHandler(NULL),
     m_PreviewBitmap(NULL),
     m_PreviewPidl(NULL),
+    m_WindowIcons(),
     m_DetailsIconHandle(NULL),
     m_DetailsBitmap(NULL),
     m_InHistoryNavigation(FALSE),
@@ -221,6 +222,11 @@ CCabinetWindow::CCabinetWindow() :
 CCabinetWindow::~CCabinetWindow()
 {
     SignalReady();
+    for (UINT i = 0; i < _countof(m_WindowIcons); i++)
+    {
+        if (m_WindowIcons[i])
+            DestroyIcon(m_WindowIcons[i]);
+    }
     CancelSelectionSize();
     ClearPreview();
     if (m_DetailsIconHandle)
@@ -716,7 +722,9 @@ CCabinetWindow::UpdateWindowIcon()
 
         if (FAILED(SHGetStockIconInfo(SIID_FOLDER, SHGSI_ICON | Icons[i].Size, &icon)))
             continue;
-        previous = (HICON)SendMessageW(m_hwnd, WM_SETICON, Icons[i].Kind, (LPARAM)icon.hIcon);
+        previous = m_WindowIcons[i];
+        m_WindowIcons[i] = icon.hIcon;
+        SendMessageW(m_hwnd, WM_SETICON, Icons[i].Kind, (LPARAM)icon.hIcon);
         if (previous)
             DestroyIcon(previous);
     }

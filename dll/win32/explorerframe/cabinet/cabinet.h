@@ -332,6 +332,7 @@ private:
     IPreviewHandler *m_PreviewHandler;
     HBITMAP m_PreviewBitmap;
     PIDLIST_ABSOLUTE m_PreviewPidl;
+    HICON m_WindowIcons[2];
     HICON m_DetailsIconHandle;
     HBITMAP m_DetailsBitmap;
     BOOL m_InHistoryNavigation;
