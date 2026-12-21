@@ -7,6 +7,7 @@
 
 #include <apitest.h>
 #include <windows.h>
+#include <sddl.h>
 #include <strsafe.h>
 
 static WCHAR s_dir[MAX_PATH];
@@ -528,6 +529,59 @@ static void test_machine_policy(void)
     RegCloseKey(key);
 }
 
+/* Windows PowerShell 5.1 keeps its settings in the registry and has no such file. */
+static void test_settings_file(void)
+{
+    static char output[1024];
+    PSECURITY_DESCRIPTOR descriptor;
+    ACL_SIZE_INFORMATION information;
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    BOOL present = FALSE, defaulted, ret;
+    ACCESS_ALLOWED_ACE *ace;
+    DWORD exit_code = 0xdeadbeef, revision, index;
+    PSID owner = NULL;
+    PACL dacl = NULL;
+    PSTR end;
+
+    if (!is_administrator())
+    {
+        skip("The protected settings file needs an administrator\n");
+        return;
+    }
+    ret = run_powershell(L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"$a = [Environment]::GetCommandLineArgs(); "
+                         L"$i = [Array]::IndexOf($a, '-SettingsFile'); if ($i -lt 0) { 'none' } else { (Get-Acl $a[$i + 1]).Sddl }\"",
+                         NULL, &exit_code, output, sizeof(output));
+    ok(ret && exit_code == 0, "Reading the security of the settings file failed with %lu\n", exit_code);
+    if ((end = strpbrk(output, "\r\n")) != NULL)
+        *end = 0;
+    if (!strcmp(output, "none"))
+    {
+        skip("This PowerShell has no settings file\n");
+        return;
+    }
+    ret = ConvertStringSecurityDescriptorToSecurityDescriptorA(output, SDDL_REVISION_1, &descriptor, NULL);
+    ok(ret, "'%s' is not a security descriptor, error %lu\n", output, GetLastError());
+    if (!ret)
+        return;
+    ret = GetSecurityDescriptorOwner(descriptor, &owner, &defaulted);
+    ok(ret && owner && IsWellKnownSid(owner, WinBuiltinAdministratorsSid), "The owner is not Administrators: %s\n", output);
+    ret = GetSecurityDescriptorControl(descriptor, &control, &revision);
+    ok(ret && (control & SE_DACL_PROTECTED), "The file inherits rights from its folder: %s\n", output);
+    ret = GetSecurityDescriptorDacl(descriptor, &present, &dacl, &defaulted);
+    ok(ret && present && dacl, "The file has no DACL: %s\n", output);
+    if (dacl && GetAclInformation(dacl, &information, sizeof(information), AclSizeInformation))
+    {
+        for (index = 0; index < information.AceCount; index++)
+        {
+            ret = GetAce(dacl, index, (PVOID *)&ace);
+            ok(ret && ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE &&
+               (IsWellKnownSid(&ace->SidStart, WinBuiltinAdministratorsSid) || IsWellKnownSid(&ace->SidStart, WinLocalSystemSid)),
+               "Entry %lu gives rights to somebody else: %s\n", index, output);
+        }
+    }
+    LocalFree(descriptor);
+}
+
 /* A pwsh.exe in the current folder may be anybody's program. */
 static void test_planted_engine(void)
 {
@@ -758,7 +812,7 @@ START_TEST(launcher)
         static void (*const tests[])(void) =
         {
             test_command_line, test_streams, test_native_commands, test_arguments,
-            test_script_files, test_execution_policy, test_machine_policy, test_other_view
+            test_script_files, test_execution_policy, test_machine_policy, test_settings_file, test_other_view
         };
 
         for (index = 0; index < ARRAYSIZE(tests) && !s_reader_stuck; index++)
