@@ -696,6 +696,32 @@ static LONG stream_text_offset( const struct stream *stream, const struct stream
     return stream->pos;
 }
 
+static LONG stream_utf8_trim_incomplete_tail( const BYTE *text, LONG size )
+{
+    LONG start = size - 1, length, width;
+    const BYTE *tail;
+    BYTE lead, second;
+
+    while (start >= 0 && size - start <= 3 && (text[start] & 0xc0) == 0x80)
+        --start;
+    if (start < 0 || size - start >= 4) return size;
+
+    tail = text + start;
+    lead = tail[0];
+    length = size - start;
+    if (lead < 0xc2 || lead > 0xf4) return size;
+    width = lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+    if (length >= width) return size;
+    if (length > 1)
+    {
+        second = tail[1];
+        if ((lead == 0xe0 && second < 0xa0) || (lead == 0xed && second >= 0xa0) ||
+            (lead == 0xf0 && second < 0x90) || (lead == 0xf4 && second >= 0x90))
+            return size;
+    }
+    return start;
+}
+
 static LONG stream_utf8_prefix( const BYTE *text, LONG size, LONG units, BOOL *split_pair )
 {
     LONG bytes = 0;
@@ -719,11 +745,10 @@ static LONG stream_utf8_prefix( const BYTE *text, LONG size, LONG units, BOOL *s
 }
 
 static HRESULT stream_decode_text( const struct stream_encoding *encoding, const BYTE *data, LONG size,
-                                   LONG limit, BSTR *ret )
+                                   LONG limit, DWORD flags, BSTR *ret )
 {
     LONG chars;
     BSTR text;
-    DWORD flags = encoding->codepage == CP_UTF8 ? MB_ERR_INVALID_CHARS : 0;
 
     if (encoding->unit_size == sizeof(WCHAR)) chars = size / sizeof(WCHAR);
     else if (!size) chars = 0;
@@ -795,7 +820,16 @@ static HRESULT stream_read_text( struct stream *stream, LONG len, BSTR *ret )
 
     if (ret)
     {
-        hr = stream_decode_text( encoding, data, bytes, len, ret );
+        DWORD flags = encoding->codepage == CP_UTF8 ? MB_ERR_INVALID_CHARS : 0;
+
+        if (flags && len < 0 && bytes && bytes == remaining)
+        {
+            LONG complete = stream_utf8_trim_incomplete_tail( data, bytes );
+
+            if (complete) bytes = complete;
+            else flags = 0;
+        }
+        hr = stream_decode_text( encoding, data, bytes, len, flags, ret );
         if (FAILED( hr ))
         {
             if (hr == E_INVALIDARG && encoding->codepage == CP_UTF8) stream->pos = pos + consumed;

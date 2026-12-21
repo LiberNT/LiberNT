@@ -723,6 +723,62 @@ TestSaveText(IDispatch *Stream)
 }
 
 static void
+TestUtf8IncompleteTail(IDispatch *Stream)
+{
+    static const struct
+    {
+        BYTE Bytes[8];
+        LONG Size;
+        PCWSTR Text;
+    } Cases[] =
+    {
+        {{0xef, 0xbb, 0xbf, 'A', 0xc2}, 5, L"A"},
+        {{0xef, 0xbb, 0xbf, 'A', 0xe2, 0x82}, 6, L"A"},
+        {{0xef, 0xbb, 0xbf, 'A', 0xf0, 0x9f, 0x98}, 7, L"A"},
+        {{0xef, 0xbb, 0xbf, 0xe2, 0x82}, 5, L"\xfffd"},
+        {{0xef, 0xbb, 0xbf, 'A', 0xe2, 0x82, 0xac}, 7, L"A\x20ac"},
+        {{0xef, 0xbb, 0xbf, 'A', 0xf0, 0x9f, 0x98, 0x83}, 8, L"A\xd83d\xde03"},
+    };
+    WCHAR Path[MAX_PATH];
+    UINT i;
+
+    if (!MakeTempFile(Path))
+        return;
+    SetLong(Stream, L"Type", 2);
+    SetCharset(Stream, L"UTF-8", S_OK);
+    SetLong(Stream, L"LineSeparator", -1);
+    for (i = 0; i < ARRAY_SIZE(Cases); ++i)
+    {
+        winetest_push_context("UTF-8 tail case %u", i);
+        SetLong(Stream, L"Type", 2);
+        Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        WriteFixture(Path, Cases[i].Bytes, Cases[i].Size);
+        FileOperation(Stream, L"LoadFromFile", Path, 0, S_OK);
+        CheckLong(Stream, L"Size", Cases[i].Size);
+        CheckText(Stream, -1, Cases[i].Text, S_OK);
+        CheckLong(Stream, L"Position", Cases[i].Size);
+        SetLong(Stream, L"Position", 0);
+        CheckText(Stream, -2, Cases[i].Text, S_OK);
+        CheckLong(Stream, L"Position", Cases[i].Size);
+        if (i == 1)
+        {
+            SetLong(Stream, L"Position", 0);
+            CheckText(Stream, 1, L"A", S_OK);
+            CheckText(Stream, 1, NULL, E_INVALIDARG);
+            CheckLong(Stream, L"Position", Cases[i].Size);
+        }
+        SetLong(Stream, L"Position", 0);
+        SetLong(Stream, L"Type", 1);
+        CheckStreamBytes(Stream, Cases[i].Bytes, Cases[i].Size);
+        Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        winetest_pop_context();
+    }
+    SetLong(Stream, L"Type", 2);
+    SetCharset(Stream, L"Unicode", S_OK);
+    DeleteFileW(Path);
+}
+
+static void
 TestLoadText(IDispatch *Stream)
 {
     static const BYTE Unicode[] = {0xff, 0xfe, 'F', 0, '\r', 0, '\n', 0, 0xe9, 0};
@@ -991,6 +1047,7 @@ START_TEST(Stream)
         TestSkipLine(Stream);
         TestNarrowText(Stream);
         TestSaveText(Stream);
+        TestUtf8IncompleteTail(Stream);
         TestLoadText(Stream);
         TestCopyText(Stream);
         IDispatch_Release(Stream);
