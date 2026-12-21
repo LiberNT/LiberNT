@@ -294,11 +294,6 @@ PspAdoptIdleProcess(VOID)
     InsertTailList(&PsIdleProcess->ThreadListHead, &Thread->ThreadListEntry);
 }
 
-/*
- * The system process owns every kernel thread. Its address space is the one
- * the kernel already runs in, so it is handed that space rather than given
- * one of its own, and the booting thread becomes its first thread.
- */
 CODE_SEG("INIT")
 VOID
 NTAPI
@@ -314,6 +309,12 @@ PspMoveSystemCreateTime(
     ASSERT(PsInitialSystemProcess->CreateTime.QuadPart >= KeBootTime.QuadPart);
 }
 
+/*
+ * The system process owns every kernel thread. Its address space is the one
+ * the kernel already runs in, so it is handed that space rather than given
+ * one of its own, and the booting thread becomes its first thread.
+ */
+CODE_SEG("INIT")
 static
 BOOLEAN
 PspBuildSystemProcess(VOID)
