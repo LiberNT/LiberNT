@@ -700,6 +700,77 @@ TestMoveAfterAddNew(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+MoveBy(IDispatch *Recordset, LONG Count, const VARIANT *Start, HRESULT Expected)
+{
+    VARIANT Args[2] = {0};
+    UINT Index = 0;
+
+    if (Start)
+        Args[Index++] = *Start;
+    V_VT(&Args[Index]) = VT_I4;
+    V_I4(&Args[Index]) = Count;
+    Invoke(Recordset, L"Move", DISPATCH_METHOD, Args, Index + 1, NULL, Expected);
+}
+
+static void
+TestRelativeMove(void)
+{
+    IDispatch *Recordset = OpenNavigationRecordset();
+    VARIANT Start = {0}, Bookmark, Field = {0};
+
+    if (!Recordset)
+        return;
+    V_VT(&Field) = VT_I4;
+    MoveBy(Recordset, 0, NULL, ADO_E_NO_CURRENT_RECORD);
+    PopulateNavigationRecordset(Recordset);
+    Invoke(Recordset, L"MoveFirst", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    MoveBy(Recordset, 2, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 103, S_OK);
+    MoveBy(Recordset, 0, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", 3);
+    MoveBy(Recordset, -9, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", -2);
+    MoveBy(Recordset, -1, NULL, ADO_E_NO_CURRENT_RECORD);
+    MoveBy(Recordset, 1, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 101, S_OK);
+    MoveBy(Recordset, 9, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", -3);
+    MoveBy(Recordset, 0, NULL, ADO_E_NO_CURRENT_RECORD);
+    MoveBy(Recordset, 1, NULL, ADO_E_NO_CURRENT_RECORD);
+    MoveBy(Recordset, -1, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 105, S_OK);
+
+    Invoke(Recordset, L"MoveFirst", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    MoveBy(Recordset, -1, NULL, S_OK);
+    MoveBy(Recordset, 0, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", -1);
+    MoveBy(Recordset, -1, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 105, S_OK);
+
+    V_VT(&Start) = VT_I4;
+    V_I4(&Start) = 1;
+    MoveBy(Recordset, 0, &Start, S_OK);
+    CheckCollectedValue(Recordset, &Field, 101, S_OK);
+    MoveBy(Recordset, 3, &Start, S_OK);
+    CheckCollectedValue(Recordset, &Field, 104, S_OK);
+    V_I4(&Start) = 2;
+    MoveBy(Recordset, -1, &Start, S_OK);
+    CheckCollectedValue(Recordset, &Field, 104, S_OK);
+
+    VariantInit(&Bookmark);
+    if (SUCCEEDED(Invoke(Recordset, L"Bookmark", DISPATCH_PROPERTYGET, NULL, 0, &Bookmark, S_OK)))
+    {
+        Invoke(Recordset, L"MoveFirst", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        MoveBy(Recordset, -1, &Bookmark, S_OK);
+        CheckCollectedValue(Recordset, &Field, 103, S_OK);
+    }
+    VariantClear(&Bookmark);
+    Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    MoveBy(Recordset, 1, NULL, ADO_E_OBJECT_CLOSED);
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -721,5 +792,6 @@ START_TEST(RecordsetConfiguration)
     TestEmptyMoves();
     TestFieldOrder();
     TestMoveAfterAddNew();
+    TestRelativeMove();
     CoUninitialize();
 }

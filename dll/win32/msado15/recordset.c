@@ -2674,7 +2674,7 @@ static BOOL is_missing_argument( const VARIANT *value )
     return V_VT(value) == VT_ERROR && V_ERROR(value) == DISP_E_PARAMNOTFOUND;
 }
 
-static HRESULT get_rows_start( _Recordset *iface, VARIANT *start )
+static HRESULT select_recordset_start( _Recordset *iface, VARIANT *start )
 {
     LONG bookmark;
 
@@ -2787,7 +2787,7 @@ static HRESULT read_recordset_rows( struct recordset *recordset, LONG requested,
     SAFEARRAY *array;
     HRESULT hr;
 
-    hr = get_rows_start( &recordset->Recordset_iface, start );
+    hr = select_recordset_start( &recordset->Recordset_iface, start );
     if (FAILED(hr)) return hr;
     if (!recordset->current_row && !recordset->is_eof && !recordset->is_bof)
     {
@@ -2866,8 +2866,42 @@ static HRESULT WINAPI recordset_GetRows( _Recordset *iface, LONG rows, VARIANT s
 
 static HRESULT WINAPI recordset_Move( _Recordset *iface, ADO_LONGPTR num_records, VARIANT start )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    BOOL forward = num_records > 0;
+    HRESULT hr;
+
+    TRACE( "%p, %Id, %s\n", recordset, num_records, debugstr_variant(&start) );
+
+    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    hr = select_recordset_start( iface, &start );
+    if (FAILED(hr)) return hr;
+
+    if (!recordset->current_row && !recordset->is_eof && !recordset->is_bof)
+    {
+        hr = cache_get( recordset, TRUE );
+        if (FAILED(hr)) return hr;
+    }
+    if ((num_records >= 0 && recordset->is_eof) ||
+            (num_records < 0 && recordset->is_bof && !recordset->is_eof))
+        return MAKE_ADO_HRESULT( adErrNoCurrentRecord );
+
+    if (!num_records && recordset->is_bof)
+    {
+        set_cache_boundary( recordset, TRUE );
+        recordset->is_eof = VARIANT_TRUE;
+    }
+    while (num_records)
+    {
+        hr = cache_get( recordset, forward );
+        if (FAILED(hr) || recordset->is_bof || recordset->is_eof) return hr;
+        num_records += forward ? -1 : 1;
+    }
+    return S_OK;
+#else
     FIXME( "%p, %Id, %s\n", iface, num_records, debugstr_variant(&start) );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_MoveNext( _Recordset *iface )
