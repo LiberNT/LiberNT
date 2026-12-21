@@ -117,11 +117,9 @@ static HRESULT connection_get_transaction( struct connection *connection, ITrans
     if (hr == E_NOINTERFACE) return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
     return hr;
 }
-#endif
 
 static void connection_disconnect( struct connection *connection )
 {
-#ifdef __LIBERNT__
     ITransactionLocal *transaction;
 
     if (connection->transaction_level && SUCCEEDED(connection_get_transaction( connection, &transaction )))
@@ -132,7 +130,6 @@ static void connection_disconnect( struct connection *connection )
         ITransactionLocal_Release( transaction );
     }
     connection->transaction_level = 0;
-#endif
     if (connection->session)
     {
         IUnknown_Release( connection->session );
@@ -148,6 +145,7 @@ static void connection_disconnect( struct connection *connection )
 
     connection->state = adStateClosed;
 }
+#endif
 
 static ULONG WINAPI connection_Release( _Connection *iface )
 {
@@ -162,9 +160,11 @@ static ULONG WINAPI connection_Release( _Connection *iface )
             if (connection->cp_connev.sinks[i])
                 IUnknown_Release( connection->cp_connev.sinks[i] );
         }
-        connection_disconnect( connection );
 #ifdef __LIBERNT__
+        connection_disconnect( connection );
         if (connection->errors) Errors_Release( connection->errors );
+#else
+        _Connection_Close( iface );
 #endif
         free( connection->cp_connev.sinks );
         free( connection->provider );
@@ -350,8 +350,22 @@ static HRESULT WINAPI connection_Close( _Connection *iface )
     if (connection->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
 #ifdef __LIBERNT__
     if (connection->transaction_level) return MAKE_ADO_HRESULT( adErrInTransaction );
-#endif
     connection_disconnect( connection );
+#else
+    if (connection->session)
+    {
+        IUnknown_Release( connection->session );
+        connection->session = NULL;
+    }
+    if (connection->dso)
+    {
+        if (connection->dso_initialized)
+            IDBInitialize_Uninitialize( connection->dso );
+        IDBInitialize_Release( connection->dso );
+        connection->dso = NULL;
+    }
+    connection->state = adStateClosed;
+#endif
     return S_OK;
 }
 
@@ -535,12 +549,15 @@ static HRESULT WINAPI connection_Open( _Connection *iface, BSTR connect_str, BST
     if (connection->state == adStateOpen) return MAKE_ADO_HRESULT( adErrObjectOpen );
     if (!connect_str) return E_FAIL;
 
+#ifdef __LIBERNT__
     hr = CoCreateInstance( &CLSID_MSDAINITIALIZE, NULL, CLSCTX_INPROC_SERVER, &IID_IDataInitialize,
                            (void **)&datainit );
-#ifdef __LIBERNT__
     if (hr == REGDB_E_CLASSNOTREG) return MAKE_ADO_HRESULT( adErrProviderNotFound );
-#endif
     if (hr != S_OK) return hr;
+#else
+    if ((hr = CoCreateInstance( &CLSID_MSDAINITIALIZE, NULL, CLSCTX_INPROC_SERVER, &IID_IDataInitialize,
+                                (void **)&datainit )) != S_OK) return hr;
+#endif
     hr = IDataInitialize_GetDataSource( datainit, NULL, CLSCTX_INPROC_SERVER, connect_str,
                                         &IID_IDBInitialize, (IUnknown **)&dso);
     IDataInitialize_Release( datainit );

@@ -2,9 +2,10 @@
  * PROJECT:     LiberNT ActiveX Data Objects
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     ADO Connection error collection
- * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#ifdef __LIBERNT__
 #define COBJMACROS
 #include "objbase.h"
 #include "oledb.h"
@@ -555,3 +556,4 @@ HRESULT Errors_record( Errors *iface, HRESULT result, IErrorInfo *info )
     first = impl_from_Error(items[0])->number;
     return FAILED(first) ? first : result;
 }
+#endif

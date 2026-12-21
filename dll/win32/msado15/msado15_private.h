@@ -38,8 +38,10 @@ typedef enum tid_t {
     ADORecordsetConstruction_tid,
     Command_tid,
     Connection_tid,
+#ifdef __LIBERNT__
     Error_tid,
     Errors_tid,
+#endif
     Field_tid,
     Fields_tid,
     Parameter_tid,

@@ -143,8 +143,10 @@ static REFIID tid_ids[] = {
     &IID_ADORecordsetConstruction,
     &IID__Command,
     &IID__Connection,
+#ifdef __LIBERNT__
     &IID_Error,
     &IID_Errors,
+#endif
     &IID_Field,
     &IID_Fields,
     &IID__Parameter,
