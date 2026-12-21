@@ -1491,6 +1491,68 @@ W32kDefSysChar(
     return 0;
 }
 
+/* WM_PRINT draws through the window's own messages; each shown child prints clipped to its window rectangle */
+static
+LRESULT
+W32kDefPrint(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ HDC Dc,
+    _In_ LPARAM Flags)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Child;
+    HWND *Children = NULL;
+    POINT Origin;
+    HRGN Saved;
+    ULONG Count;
+    ULONG Index;
+    INT HadClip;
+    RECT Rect;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if ((Flags & PRF_CHECKVISIBLE) && !W32kIsWindowShown(Window))
+        return 0;
+    /* TODO: PRF_NONCLIENT, the frame drawn into the DC with the client part moved to its place, and PRF_OWNED */
+    if (Flags & PRF_ERASEBKGND)
+        W32kSendMessage(Window, WM_ERASEBKGND, (WPARAM)Dc, 0, FALSE);
+    if (!(Flags & PRF_CLIENT) || !W32kWindowAlive(Window))
+        return 1;
+    W32kSendMessage(Window, WM_PRINTCLIENT, (WPARAM)Dc, Flags, FALSE);
+    if (!(Flags & PRF_CHILDREN) || !W32kWindowAlive(Window))
+        return 1;
+
+    Saved = NtGdiCreateRectRgn(0, 0, 0, 0);
+    if (Saved == NULL)
+        return 1;
+    Count = W32kSnapshotChildren(Window, &Children);
+    for (Index = 0; Index < Count && W32kWindowAlive(Window); Index++)
+    {
+        Child = W32kValidateWindow(Children[Index]);
+        if (!W32kWindowAlive(Child) || Child->Parent != Window || !(Child->Style & WS_VISIBLE))
+            continue;
+        Rect = Child->WindowRect;
+        W32kScreenToClientRect(Window, &Rect);
+        HadClip = NtGdiGetRandomRgn(Dc, Saved, 1);
+        NtGdiIntersectClipRect(Dc, Rect.left, Rect.top, Rect.right, Rect.bottom);
+        if (!W32kKSetViewportOrg(Dc, 0, 0, &Origin))
+            break;
+        W32kKSetViewportOrg(Dc, Origin.x + Rect.left, Origin.y + Rect.top, NULL);
+        W32kThreadLock(Child, &Lock);
+        W32kSendMessage(Child, WM_PRINT, (WPARAM)Dc, PRF_NONCLIENT | PRF_CLIENT | PRF_ERASEBKGND | PRF_CHILDREN, FALSE);
+        W32kThreadUnlock(&Lock);
+        W32kKSetViewportOrg(Dc, Origin.x, Origin.y, NULL);
+        if (HadClip == 0)
+            NtGdiExtSelectClipRgn(Dc, NULL, RGN_COPY);
+        else if (HadClip == 1)
+            NtGdiExtSelectClipRgn(Dc, Saved, RGN_COPY);
+    }
+    if (Children != NULL)
+        ExFreePoolWithTag(Children, W32K_TAG_MESSAGE);
+    NtGdiDeleteObjectApp(Saved);
+    return 1;
+}
+
 LRESULT
 W32kDefWindowProc(
     _Inout_ PW32K_WINDOW Window,
@@ -1757,6 +1819,17 @@ W32kDefWindowProc(
         case WM_SYNCPAINT:
             W32kRedrawWindow(Window, NULL, RDW_ERASENOW | RDW_ERASE | RDW_ALLCHILDREN);
             return 0;
+
+        case WM_PRINT:
+        {
+            W32K_THREAD_LOCK WindowLock;
+            LRESULT Result;
+
+            W32kThreadLock(Window, &WindowLock);
+            Result = W32kDefPrint(Window, (HDC)WParam, LParam);
+            W32kThreadUnlock(&WindowLock);
+            return Result;
+        }
 
         case WM_SETCURSOR:
             return W32kDefSetCursor(Window, WParam, LParam);
