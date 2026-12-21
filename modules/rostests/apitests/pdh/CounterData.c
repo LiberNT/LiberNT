@@ -207,6 +207,84 @@ TestInfo(VOID)
 }
 
 static VOID
+TestFixedInfo(VOID)
+{
+    static const PCWSTR Paths[] =
+    {
+        L"\\System\\System Up Time",
+        L"\\Processor(_Total)\\% Processor Time",
+        L"\\Processor(_Total#3)\\% Processor Time",
+    };
+    typedef PDH_STATUS (WINAPI *PFN_GET_INFO)(PDH_HCOUNTER, BOOLEAN, LPDWORD, PPDH_COUNTER_INFO_W);
+    static const PFN_GET_INFO GetInfo[] = { PdhGetCounterInfoW, (PFN_GET_INFO)PdhGetCounterInfoA };
+    PDH_COUNTER_INFO_W *Info = (PDH_COUNTER_INFO_W *)Buffer;
+    const DWORD Fixed = sizeof(*Info);
+    DWORD Size, Needed, Flags, i;
+    PDH_HCOUNTER Counter;
+    PDH_STATUS Status;
+    PDH_HQUERY Query;
+
+    Status = PdhOpenQueryW(NULL, 5, &Query);
+    ok(Status == ERROR_SUCCESS, "status 0x%lx\n", Status);
+    for (i = 0; i < ARRAYSIZE(Paths); i++)
+    {
+        Counter = AddCounter(Query, Paths[i]);
+        for (Flags = 0; Flags < 4; Flags++)
+        {
+            const PFN_GET_INFO Get = GetInfo[Flags & 1];
+            const BOOLEAN Text = (Flags & 2) != 0;
+            const DWORD Refused[] = { 1, Fixed - 1, Fixed, Fixed + 1, sizeof(Buffer) };
+            const DWORD Small[] = { 0, 1, Fixed - 1, Fixed + 1 };
+            DWORD j;
+
+            Needed = 0;
+            Status = Get(Counter, Text, &Needed, NULL);
+            ok(Status == PDH_MORE_DATA, "%ls, flags %lu: status 0x%lx\n", Paths[i], Flags, Status);
+            ok(Needed > Fixed + 1, "%ls, flags %lu: size %lu\n", Paths[i], Flags, Needed);
+            for (j = 0; j < ARRAYSIZE(Refused); j++)
+            {
+                Size = Refused[j];
+                Status = Get(Counter, Text, &Size, NULL);
+                ok(Status == PDH_INVALID_ARGUMENT, "%ls, flags %lu, size %lu: status 0x%lx\n", Paths[i], Flags,
+                   Refused[j], Status);
+                ok(Size == Refused[j], "%ls, flags %lu, size %lu: returned %lu\n", Paths[i], Flags, Refused[j], Size);
+            }
+            for (j = 0; j < ARRAYSIZE(Small); j++)
+            {
+                Size = Small[j];
+                Status = Get(Counter, Text, &Size, Info);
+                ok(Status == PDH_MORE_DATA, "%ls, flags %lu, size %lu: status 0x%lx\n", Paths[i], Flags, Small[j], Status);
+                ok(Size == Needed, "%ls, flags %lu, size %lu: returned %lu\n", Paths[i], Flags, Small[j], Size);
+            }
+            Size = Fixed;
+            memset(Buffer, 0xCC, 1024);
+            Status = Get(Counter, Text, &Size, Info);
+            ok(Status == ERROR_SUCCESS, "%ls, flags %lu: status 0x%lx\n", Paths[i], Flags, Status);
+            ok(Size == Fixed, "%ls, flags %lu: size %lu\n", Paths[i], Flags, Size);
+            ok(Buffer[Fixed] == 0xCC, "%ls, flags %lu: the end was overwritten\n", Paths[i], Flags);
+            if (Status != ERROR_SUCCESS)
+                continue;
+            ok(Info->dwLength == 0, "%ls, flags %lu: length %lu\n", Paths[i], Flags, Info->dwLength);
+            ok(Info->dwType != 0, "%ls, flags %lu: no type\n", Paths[i], Flags);
+            ok(Info->CVersion == 0x10001, "%ls, flags %lu: version 0x%lx\n", Paths[i], Flags, Info->CVersion);
+            ok(Info->dwUserData == 7, "%ls, flags %lu: user data %lu\n", Paths[i], Flags, (ULONG)Info->dwUserData);
+            ok(Info->dwQueryUserData == 5, "%ls, flags %lu: query user data %lu\n", Paths[i], Flags,
+               (ULONG)Info->dwQueryUserData);
+            ok(Info->dwInstanceIndex == 0, "%ls, flags %lu: index %lu\n", Paths[i], Flags, Info->dwInstanceIndex);
+            ok(Info->szFullPath == NULL, "%ls, flags %lu: path %p\n", Paths[i], Flags, Info->szFullPath);
+            ok(Info->szMachineName == NULL, "%ls, flags %lu: machine %p\n", Paths[i], Flags, Info->szMachineName);
+            ok(Info->szObjectName == NULL, "%ls, flags %lu: object %p\n", Paths[i], Flags, Info->szObjectName);
+            ok(Info->szInstanceName == NULL, "%ls, flags %lu: instance %p\n", Paths[i], Flags, Info->szInstanceName);
+            ok(Info->szParentInstance == NULL, "%ls, flags %lu: parent %p\n", Paths[i], Flags, Info->szParentInstance);
+            ok(Info->szCounterName == NULL, "%ls, flags %lu: counter %p\n", Paths[i], Flags, Info->szCounterName);
+            ok(Info->szExplainText == NULL, "%ls, flags %lu: explain text %p\n", Paths[i], Flags, Info->szExplainText);
+        }
+        PdhRemoveCounter(Counter);
+    }
+    PdhCloseQuery(Query);
+}
+
+static VOID
 CheckRaw(
     _In_ PDH_HCOUNTER Counter,
     _In_ PCWSTR Path,
@@ -626,6 +704,7 @@ START_TEST(CounterData)
     ok(GetComputerNameW(ComputerName + 2, &Size), "error %lu\n", GetLastError());
     TestPaths();
     TestInfo();
+    TestFixedInfo();
     TestValues();
     TestArrays();
     TestLists();
