@@ -129,6 +129,9 @@ static HRESULT WINAPI stream_GetIDsOfNames( _Stream *iface, REFIID riid, LPOLEST
 static HRESULT WINAPI stream_Invoke( _Stream *iface, DISPID member, REFIID riid, LCID lcid, WORD flags,
                                      DISPPARAMS *params, VARIANT *result, EXCEPINFO *excep_info, UINT *arg_err )
 {
+#ifdef __LIBERNT__
+    enum { DISPID_STREAM_SIZE = 1, DISPID_STREAM_POSITION = 3 };
+#endif
     struct stream *stream = impl_from_Stream( iface );
     HRESULT hr;
     ITypeInfo *typeinfo;
@@ -144,6 +147,11 @@ static HRESULT WINAPI stream_Invoke( _Stream *iface, DISPID member, REFIID riid,
         ITypeInfo_Release(typeinfo);
     }
 
+#ifdef __LIBERNT__
+    if (SUCCEEDED(hr) && (flags & DISPATCH_PROPERTYGET) && result && V_VT(result) == VT_I8 &&
+            (member == DISPID_STREAM_SIZE || member == DISPID_STREAM_POSITION))
+        return VariantChangeType(result, result, 0, VT_I4);
+#endif
     return hr;
 }
 

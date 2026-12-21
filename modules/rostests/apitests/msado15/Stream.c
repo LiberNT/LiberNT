@@ -55,10 +55,12 @@ Invoke(IDispatch *Stream, PWSTR Name, WORD Flags, VARIANT *Args, UINT Count, VAR
 static void
 CheckLong(IDispatch *Stream, PWSTR Name, LONG Expected)
 {
+    BOOL ByteCount = !wcscmp(Name, L"Size") || !wcscmp(Name, L"Position");
     VARIANT Result;
     VariantInit(&Result);
     Invoke(Stream, Name, DISPATCH_PROPERTYGET, NULL, 0, &Result, S_OK);
-    ok(V_VT(&Result) == VT_I4 || V_VT(&Result) == VT_I8, "%s has type %u\n", wine_dbgstr_w(Name), V_VT(&Result));
+    ok(V_VT(&Result) == VT_I4 || (!ByteCount && V_VT(&Result) == VT_I8),
+       "%s has type %u\n", wine_dbgstr_w(Name), V_VT(&Result));
     if (V_VT(&Result) == VT_I4)
         ok(V_I4(&Result) == Expected, "%s is %ld, expected %ld\n", wine_dbgstr_w(Name), V_I4(&Result), Expected);
     else if (V_VT(&Result) == VT_I8)
