@@ -30,6 +30,7 @@ static VOID (*OnAcquire)(VOID);
 static VOID (*OnRelease)(VOID);
 static VOID (*OnWait)(VOID);
 static NTSTATUS SecondStatus;
+static LONG FailAllocation = -1;
 
 KIRQL ExAcquireSpinLockExclusive(PEX_SPIN_LOCK SpinLock)
 {
@@ -114,6 +115,8 @@ static NTSTATUS Create(PCLIENT Client, PCWSTR Title)
         Stack->Parameters.Create.EaLength = sizeof(Client->Message);
     }
     CurrentProcess = (PEPROCESS)&Client->Process;
+    HostPoolFailAfter = FailAllocation;
+    FailAllocation = -1;
     Status = CdDispatchCreate(NULL, Irp);
     CurrentProcess = Previous;
     return Status;
@@ -275,6 +278,45 @@ static VOID Finish(PCSTR Case)
     HOST_CHECK_MSG(HostPoolAllocations == HostPoolFrees, "%s: %u allocations, %u frees", Case, HostPoolAllocations, HostPoolFrees);
 }
 
+static VOID StartLegacyOnly(VOID)
+{
+    CdStartLegacyServer(Server);
+}
+
+static VOID TestEachAllocation(BOOLEAN Legacy)
+{
+    NTSTATUS Status;
+    BOOLEAN Failed;
+    LONG i = 0;
+
+    do
+    {
+        Start(Legacy);
+        OnWait = Legacy ? NULL : StartLegacyOnly;
+        FailAllocation = i;
+        Status = Create(&First, L"first");
+        Failed = HostPoolFailAfter == -1;
+        HostPoolFailAfter = -1;
+        if (NT_SUCCESS(Status))
+        {
+            HOST_CHECK_MSG(TakeTitle(L"first"), "legacy %u, allocation %d: a connection succeeded without its title", Legacy, i);
+        }
+        else
+        {
+            HOST_CHECK(Failed && Status == STATUS_NO_MEMORY);
+            HOST_CHECK(IsListEmpty(&Server->Queue));
+            OnWait = Legacy ? NULL : StartLegacyOnly;
+            HOST_CHECK(Create(&Second, L"second") == STATUS_SUCCESS);
+            HOST_CHECK_MSG(TakeTitle(L"second"), "legacy %u, allocation %d: the next connection gave no title", Legacy, i);
+        }
+        HOST_CHECK(OnWait == NULL);
+        HOST_CHECK(IsListEmpty(&Server->Queue));
+        Finish("each allocation");
+        i++;
+    } while (Failed);
+    HOST_CHECK_MSG(i > 3, "legacy %u: only %d allocations were tried", Legacy, i);
+}
+
 int main(void)
 {
     Start(TRUE);
@@ -354,5 +396,8 @@ int main(void)
     OnWait = Disconnect;
     HOST_CHECK(Create(&First, L"first") == STATUS_PIPE_DISCONNECTED);
     Finish("server that goes away");
+
+    TestEachAllocation(TRUE);
+    TestEachAllocation(FALSE);
     return HOST_CHECK_DONE();
 }
