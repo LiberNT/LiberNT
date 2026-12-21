@@ -461,6 +461,22 @@ static const IID *ProviderErrorIid;
 static IErrorInfo MockErrorInfo;
 static IErrorRecords MockRecords;
 
+static const IID SqlErrorInfoIid = {0x0c733a74,0x2a1c,0x11ce,{0xad,0xe5,0x00,0xaa,0x00,0x44,0x77,0x3d}};
+
+struct ISQLErrorInfo
+{
+    const struct ISQLErrorInfoVtbl *lpVtbl;
+};
+
+static enum SqlErrorMode
+{
+    SqlErrorWithState,
+    SqlErrorFailed,
+    SqlErrorWithoutState
+} ProviderSqlErrorMode;
+static const LONG ProviderSqlNativeError = -207;
+static const WCHAR ProviderSqlState[] = L"42S22";
+
 static HRESULT mock_error_query(REFIID iid, void **out)
 {
     *out = NULL;
@@ -535,9 +551,38 @@ static HRESULT WINAPI records_basic(IErrorRecords *iface, ULONG index, ERRORINFO
     return S_OK;
 }
 
+static HRESULT WINAPI sql_error_query(ISQLErrorInfo *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &SqlErrorInfoIid)) return E_NOINTERFACE;
+    *out = iface;
+    return S_OK;
+}
+
+static ULONG WINAPI sql_error_addref(ISQLErrorInfo *iface) { return 2; }
+static ULONG WINAPI sql_error_release(ISQLErrorInfo *iface) { return 1; }
+
+static HRESULT WINAPI sql_error_get_info(ISQLErrorInfo *iface, BSTR *state, LONG *native)
+{
+    *state = NULL;
+    *native = ProviderSqlNativeError;
+    if (ProviderSqlErrorMode == SqlErrorFailed) return E_FAIL;
+    if (ProviderSqlErrorMode == SqlErrorWithoutState) return S_OK;
+    *state = SysAllocString(ProviderSqlState);
+    return *state ? S_OK : E_OUTOFMEMORY;
+}
+
+static const struct ISQLErrorInfoVtbl sql_error_vtbl =
+{
+    sql_error_query, sql_error_addref, sql_error_release, sql_error_get_info
+};
+static ISQLErrorInfo MockSqlError = {&sql_error_vtbl};
+
 static HRESULT WINAPI records_custom(IErrorRecords *iface, ULONG index, REFIID iid, IUnknown **out)
 {
     *out = NULL;
+    if (!index && IsEqualIID(iid, &SqlErrorInfoIid))
+        return sql_error_query(&MockSqlError, iid, (void **)out);
     return S_OK;
 }
 
@@ -858,7 +903,8 @@ CheckProviderText(IDispatch *Error, PWSTR Property, PCWSTR Expected)
 
     VariantInit(&Value);
     Invoke(Error, Property, DISPATCH_PROPERTYGET, NULL, 0, &Value, S_OK);
-    ok(V_VT(&Value) == VT_BSTR && V_BSTR(&Value) && !wcscmp(V_BSTR(&Value), Expected),
+    ok(V_VT(&Value) == VT_BSTR &&
+       (Expected ? V_BSTR(&Value) && !wcscmp(V_BSTR(&Value), Expected) : !V_BSTR(&Value)),
        "%s returned a different provider string\n", wine_dbgstr_w(Property));
     VariantClear(&Value);
 }
@@ -970,7 +1016,7 @@ CheckErrorLong(IDispatch *Error, PWSTR Property, LONG Expected)
 }
 
 static void
-TestProviderErrorRecords(void)
+TestProviderErrorRecords(enum SqlErrorMode SqlMode)
 {
     IDispatch *Connection = NewProviderConnection(), *Errors;
     VARIANT Args[3] = {0}, Index = {0}, Item = {0};
@@ -993,6 +1039,7 @@ TestProviderErrorRecords(void)
         ok(V_BSTR(&Args[2]) != NULL, "Allocating the command text failed\n");
         if (V_BSTR(&Args[2]))
         {
+            ProviderSqlErrorMode = SqlMode;
             UseProviderRecords = TRUE;
             Invoke(Connection, L"Execute", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, ProviderRecords[1].Result);
             UseProviderRecords = FALSE;
@@ -1002,6 +1049,14 @@ TestProviderErrorRecords(void)
             for (i = 0; i < ARRAY_SIZE(ProviderRecords); ++i)
             {
                 ULONG record = ARRAY_SIZE(ProviderRecords) - i - 1;
+                LONG native = ProviderRecords[record].Native;
+                PCWSTR state = NULL;
+
+                if (!record && SqlMode != SqlErrorFailed)
+                {
+                    native = ProviderSqlNativeError;
+                    if (SqlMode == SqlErrorWithState) state = ProviderSqlState;
+                }
 
                 V_I4(&Index) = i;
                 Invoke(Errors, L"Item", DISPATCH_PROPERTYGET, &Index, 1, &Item, S_OK);
@@ -1009,7 +1064,8 @@ TestProviderErrorRecords(void)
                 if (V_VT(&Item) == VT_DISPATCH && V_DISPATCH(&Item))
                 {
                     CheckErrorLong(V_DISPATCH(&Item), L"Number", ProviderRecords[record].Result);
-                    CheckErrorLong(V_DISPATCH(&Item), L"NativeError", ProviderRecords[record].Native);
+                    CheckErrorLong(V_DISPATCH(&Item), L"NativeError", native);
+                    CheckProviderText(V_DISPATCH(&Item), L"SQLState", state);
                     CheckProviderText(V_DISPATCH(&Item), L"Description", ProviderRecords[record].Description);
                 }
                 VariantClear(&Item);
@@ -1287,7 +1343,15 @@ START_TEST(ConnectionErrors)
     TestClosedTransactions();
     TestIdleCancel();
     TestProviderDiagnostics();
-    TestProviderErrorRecords();
+    winetest_push_context("SQL state and native error");
+    TestProviderErrorRecords(SqlErrorWithState);
+    winetest_pop_context();
+    winetest_push_context("failed SQL error lookup");
+    TestProviderErrorRecords(SqlErrorFailed);
+    winetest_pop_context();
+    winetest_push_context("native error without SQL state");
+    TestProviderErrorRecords(SqlErrorWithoutState);
+    winetest_pop_context();
     TestProviderTransactions();
     TestProviderSchemas();
     TestProviderSchemaRowset();

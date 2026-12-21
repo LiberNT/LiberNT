@@ -14,6 +14,15 @@
 #include <limits.h>
 #include <stdlib.h>
 
+enum { DISPID_ERROR_SQL_STATE = 0x60020005 };
+
+static const IID sql_error_info_iid = {0x0c733a74,0x2a1c,0x11ce,{0xad,0xe5,0x00,0xaa,0x00,0x44,0x77,0x3d}};
+
+struct ISQLErrorInfo
+{
+    const struct ISQLErrorInfoVtbl *lpVtbl;
+};
+
 struct errors
 {
     Errors iface;
@@ -28,6 +37,7 @@ struct provider_error
     LONG refs;
     HRESULT number;
     LONG native_error;
+    BSTR sql_state;
     IErrorInfo *info;
 };
 
@@ -61,6 +71,7 @@ static ULONG WINAPI error_Release( Error *iface )
     if (!refs)
     {
         IErrorInfo_Release( error->info );
+        SysFreeString( error->sql_state );
         free( error );
     }
     return refs;
@@ -119,7 +130,15 @@ static HRESULT WINAPI error_GetIDsOfNames( Error *iface, REFIID iid, LPOLESTR *n
 static HRESULT WINAPI error_Invoke( Error *iface, DISPID id, REFIID iid, LCID lcid, WORD flags,
         DISPPARAMS *params, VARIANT *result, EXCEPINFO *exception, UINT *arg_error )
 {
-    return invoke( Error_tid, iface, id, iid, flags, params, result, exception, arg_error );
+    HRESULT hr = invoke( Error_tid, iface, id, iid, flags, params, result, exception, arg_error );
+
+    if (SUCCEEDED(hr) && id == DISPID_ERROR_SQL_STATE && result && V_VT(result) == VT_BSTR &&
+            !impl_from_Error(iface)->sql_state)
+    {
+        SysFreeString( V_BSTR(result) );
+        V_BSTR(result) = NULL;
+    }
+    return hr;
 }
 
 static HRESULT WINAPI error_get_Number( Error *iface, LONG *number )
@@ -160,8 +179,11 @@ static HRESULT WINAPI error_get_HelpContext( Error *iface, LONG *context )
 
 static HRESULT WINAPI error_get_SQLState( Error *iface, BSTR *sql_state )
 {
+    BSTR value = impl_from_Error(iface)->sql_state;
+
     if (!sql_state) return E_POINTER;
-    *sql_state = NULL;
+    *sql_state = value ? SysAllocStringLen( value, SysStringLen(value) ) : NULL;
+    if (value && !*sql_state) return E_OUTOFMEMORY;
     return S_OK;
 }
 
@@ -485,6 +507,26 @@ HRESULT Errors_create( Errors **out )
     return S_OK;
 }
 
+static void read_sql_error( IErrorRecords *records, ULONG index, struct provider_error *error )
+{
+    ISQLErrorInfo *sql_info = NULL;
+    BSTR sql_state = NULL;
+    LONG native_error = error->native_error;
+    HRESULT hr;
+
+    hr = IErrorRecords_GetCustomErrorObject( records, index, &sql_error_info_iid, (IUnknown **)&sql_info );
+    if (!sql_info) return;
+    if (SUCCEEDED(hr)) hr = sql_info->lpVtbl->GetSQLInfo( sql_info, &sql_state, &native_error );
+    sql_info->lpVtbl->Release( sql_info );
+    if (SUCCEEDED(hr))
+    {
+        error->sql_state = sql_state;
+        error->native_error = native_error;
+    }
+    else
+        SysFreeString( sql_state );
+}
+
 static Error *read_provider_record( IErrorRecords *records, ULONG index )
 {
     ERRORINFO basic;
@@ -497,6 +539,7 @@ static Error *read_provider_record( IErrorRecords *records, ULONG index )
 
     error = create_provider_error( basic.hrError, basic.dwMinor, info );
     IErrorInfo_Release( info );
+    if (error) read_sql_error( records, index, impl_from_Error(error) );
     return error;
 }
 
