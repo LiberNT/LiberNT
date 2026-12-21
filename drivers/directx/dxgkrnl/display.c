@@ -660,7 +660,6 @@ DxgkpSessionMayUseAdapter(
     BOOLEAN May;
 
     PAGED_CODE();
-    ASSERT(SessionId != 0);
 
     *ForNewSession = FALSE;
     InstanceId = DxgkpAdapterInstanceId(Adapter);
@@ -670,6 +669,9 @@ DxgkpSessionMayUseAdapter(
     Tail = DxgkpRemoteDisplayTail(InstanceId);
     if (Tail == NULL)
         May = Console == 0 || Console == SessionId;
+    /* TODO: a remote display adapter asked for by session 0; refused */
+    else if (SessionId == 0)
+        May = FALSE;
     else if (_wcsnicmp(Tail, NewSession, RTL_NUMBER_OF(NewSession) - 1) == 0 &&
              (Tail[RTL_NUMBER_OF(NewSession) - 1] == UNICODE_NULL || Tail[RTL_NUMBER_OF(NewSession) - 1] == L'_'))
     {
@@ -714,8 +716,6 @@ DxgkpUseAdapterInSession(
         return STATUS_SUCCESS;
     }
 
-    if (SessionId == 0)
-        return STATUS_SUCCESS;
     May = DxgkpSessionMayUseAdapter(Adapter, SessionId, &ForNewSession);
 
     KeAcquireSpinLock(&g_DisplayWin32kProcessLock, &OldIrql);

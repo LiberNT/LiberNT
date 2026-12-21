@@ -14,6 +14,33 @@ static DXGKP_SOURCE_DISPLAY Display;
 static UCHAR PhysicalDevice[0x100];
 
 static LONG Forwarded;
+static ULONG CurrentSession;
+
+const DEVPROPKEY DEVPKEY_Device_InstanceId = { { 0x78c34fc8, 0x104a, 0x4aca, { 0x9e, 0xa4, 0x52, 0x4d, 0x52, 0x99, 0x6e, 0x57 } }, 256 };
+
+ULONG
+PsGetCurrentProcessSessionId(VOID)
+{
+    return CurrentSession;
+}
+
+NTSTATUS
+IoGetDevicePropertyData(PDEVICE_OBJECT Pdo, CONST DEVPROPKEY *PropertyKey, LCID Lcid, ULONG Flags, ULONG Size, PVOID Data,
+                        PULONG RequiredSize, PDEVPROPTYPE Type)
+{
+    /* A physical display adapter on the PCI bus */
+    static const WCHAR InstanceId[] = L"PCI\\VEN_1234&DEV_1111&SUBSYS_11001AF4&REV_02\\3&267A616A&0&10";
+
+    (void)Lcid; (void)Flags;
+    HOST_CHECK(Pdo == (PDEVICE_OBJECT)PhysicalDevice);
+    HOST_CHECK(memcmp(PropertyKey, &DEVPKEY_Device_InstanceId, sizeof(DEVPROPKEY)) == 0);
+    *RequiredSize = sizeof(InstanceId);
+    *Type = DEVPROP_TYPE_STRING;
+    if (Size < sizeof(InstanceId))
+        return STATUS_BUFFER_TOO_SMALL;
+    RtlCopyMemory(Data, InstanceId, sizeof(InstanceId));
+    return STATUS_SUCCESS;
+}
 
 NTSTATUS
 DxgkpDispatchBufferedIoctl(PIRP Irp, PIO_STACK_LOCATION Stack)
@@ -154,6 +181,41 @@ CheckInitRefused(BOOLEAN Primary)
     HOST_CHECK(Callbacks.pPhysDeviceObject == NULL);
 }
 
+static VOID
+UseInSession(BOOLEAN Primary, ULONG Session, BOOL Enable)
+{
+    const char *Device = Primary ? "the primary" : "a source";
+    VIDEO_DEVICE_SESSION_STATUS SessionStatus;
+    IO_STATUS_BLOCK Result;
+
+    /* The engine's session request: internal, kernel mode, IOCTL 0x23202B, one 8-byte structure in and out */
+    CurrentSession = Session;
+    SessionStatus.bEnable = Enable;
+    SessionStatus.bSuccess = FALSE;
+    Result = Send(Primary, NewRequest(IRP_MJ_INTERNAL_DEVICE_CONTROL, KernelMode, 0x23202B, &SessionStatus,
+                                      sizeof(SessionStatus), sizeof(SessionStatus)));
+    HOST_CHECK_MSG(Result.Status == STATUS_SUCCESS, "%s answers session %lu's request with 0x%08X", Device, Session, Result.Status);
+    HOST_CHECK(Result.Information == sizeof(SessionStatus));
+    HOST_CHECK(SessionStatus.bEnable == Enable);
+    HOST_CHECK_MSG(SessionStatus.bSuccess == TRUE, "%s refuses session %lu %s the device", Device, Session, Enable ? "the use of" : "the release of");
+}
+
+static VOID
+CheckUseInSession(BOOLEAN Primary)
+{
+    PULONG Owner = Primary ? &Bridge.UseSessionId : &Display.UseSessionId;
+
+    *Owner = MAXULONG;
+    UseInSession(Primary, 0, TRUE);
+    HOST_CHECK(*Owner == 0);
+    UseInSession(Primary, 0, FALSE);
+    HOST_CHECK(*Owner == MAXULONG);
+    UseInSession(Primary, 1, TRUE);
+    HOST_CHECK(*Owner == 1);
+    *Owner = MAXULONG;
+    CurrentSession = 0;
+}
+
 int
 main(void)
 {
@@ -174,5 +236,7 @@ main(void)
     CheckInit(FALSE);
     CheckAdapterQuery(TRUE);
     CheckAdapterQuery(FALSE);
+    CheckUseInSession(TRUE);
+    CheckUseInSession(FALSE);
     return HOST_CHECK_DONE();
 }
