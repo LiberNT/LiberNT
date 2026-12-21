@@ -1114,10 +1114,7 @@ NtUserEnableMouseInPointer(
     }
     W32kLeaveUser();
     if (!Result)
-    {
-        /* FIXME: the last error of a refused change is not measured yet; ERROR_ACCESS_DENIED stands in */
         W32kSetLastError(ERROR_ACCESS_DENIED);
-    }
     return Result;
 }
 
