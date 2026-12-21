@@ -8,16 +8,16 @@
 #include "ntos/inbv/display.c"
 #include <hostrt.h>
 
-static BOOLEAN VideoInitializes = TRUE;
-static ULONG VideoStarts, VideoWidth, VideoHeight;
+static NTSTATUS VideoStatus = STATUS_SUCCESS;
+static ULONG VideoStarts;
+static PVOID VideoSurface;
 static PVID_DISPLAY_WRITE_ROUTINE VideoWriteRoutine;
 
-BOOLEAN NTAPI VidInitializeMemory(ULONG Width, ULONG Height)
+NTSTATUS NTAPI VidSetVirtualFrameBuffer(PVOID Buffer)
 {
     VideoStarts++;
-    VideoWidth = Width;
-    VideoHeight = Height;
-    return VideoInitializes;
+    VideoSurface = Buffer;
+    return VideoStatus;
 }
 
 BOOLEAN NTAPI VidQueryFrameBufferInfo(PLOADER_PARAMETER_FRAMEBUFFER FrameBuffer)
@@ -37,33 +37,46 @@ static VOID NTAPI Write(PVOID Pixels, ULONG Stride, ULONG Left, ULONG Top, ULONG
 
 int main(void)
 {
+    static UCHAR Buffer[VID_MEMORY_DISPLAY_SIZE], OtherBuffer[VID_MEMORY_DISPLAY_SIZE];
+    INBV_VIRTUAL_FRAME_BUFFER Surface = { Buffer, sizeof(Buffer) };
+    INBV_VIRTUAL_FRAME_BUFFER Other = { OtherBuffer, sizeof(OtherBuffer) };
+    INBV_VIRTUAL_FRAME_BUFFER Small = { Buffer, sizeof(Buffer) - 1 };
+    INBV_VIRTUAL_FRAME_BUFFER Empty = { NULL, sizeof(Buffer) };
     LOADER_PARAMETER_FRAMEBUFFER FrameBuffer;
     NTSTATUS Status;
 
     HOST_CHECK_MSG(InbvSetDisplayWriteRoutine(Write) == STATUS_DEVICE_NOT_READY, "a write routine was taken with no boot video driver");
 
-    Status = InbvStartMemoryDisplay(0, 768);
-    HOST_CHECK_MSG(Status == STATUS_INVALID_PARAMETER && VideoStarts == 0, "an empty memory display was started: 0x%08x", Status);
+    Status = InbvSetVirtualFrameBuffer(NULL);
+    HOST_CHECK_MSG(Status == STATUS_DEVICE_NOT_READY && VideoStarts == 0, "no surface started a memory display: 0x%08x", Status);
+    Status = InbvSetVirtualFrameBuffer(&Empty);
+    HOST_CHECK_MSG(Status == STATUS_INVALID_PARAMETER && VideoStarts == 0, "an empty surface started a memory display: 0x%08x", Status);
+    Status = InbvSetVirtualFrameBuffer(&Small);
+    HOST_CHECK_MSG(Status == STATUS_BUFFER_TOO_SMALL && VideoStarts == 0, "a small surface started a memory display: 0x%08x", Status);
 
-    VideoInitializes = FALSE;
-    Status = InbvStartMemoryDisplay(1024, 768);
+    InbvGopFrameBufferValid = TRUE;
+    Status = InbvSetVirtualFrameBuffer(&Surface);
+    HOST_CHECK_MSG(Status == STATUS_DEVICE_NOT_READY && VideoStarts == 0, "a memory display replaced a firmware screen: 0x%08x", Status);
+    InbvGopFrameBufferValid = FALSE;
+
+    VideoStatus = STATUS_UNSUCCESSFUL;
+    Status = InbvSetVirtualFrameBuffer(&Surface);
     HOST_CHECK_MSG(Status == STATUS_UNSUCCESSFUL, "a failed memory display was reported as 0x%08x", Status);
     HOST_CHECK_MSG(!InbvIsBootDriverInstalled(), "a failed memory display counts as a boot video driver");
 
-    VideoInitializes = TRUE;
+    VideoStatus = STATUS_SUCCESS;
     VideoStarts = 0;
-    Status = InbvStartMemoryDisplay(1024, 768);
+    Status = InbvSetVirtualFrameBuffer(&Surface);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "the memory display did not start after a failure: 0x%08x", Status);
-    HOST_CHECK_MSG(VideoStarts == 1 && VideoWidth == 1024 && VideoHeight == 768,
-                   "the boot video driver started %u times at %ux%u", VideoStarts, VideoWidth, VideoHeight);
+    HOST_CHECK_MSG(VideoStarts == 1 && VideoSurface == Buffer, "the boot video driver started %u times", VideoStarts);
     HOST_CHECK_MSG(InbvIsBootDriverInstalled(), "the memory display is not a boot video driver");
     HOST_CHECK_MSG(!InbvCheckDisplayOwnership(), "the memory display took the screen from the display driver");
     HOST_CHECK_MSG(!InbvGetGopFrameBufferInfo(&FrameBuffer), "the memory display passes for a firmware screen");
-
-    Status = InbvStartMemoryDisplay(1024, 768);
-    HOST_CHECK_MSG(Status == STATUS_ALREADY_INITIALIZED && VideoStarts == 1, "a second memory display was started: 0x%08x", Status);
-
     HOST_CHECK_MSG(InbvSetDisplayWriteRoutine(Write) == STATUS_SUCCESS && VideoWriteRoutine == Write,
                    "the memory display takes no write routine");
+
+    Status = InbvSetVirtualFrameBuffer(&Other);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS && VideoStarts == 2 && VideoSurface == OtherBuffer,
+                   "a running boot video driver did not take another frame buffer: 0x%08x", Status);
     return HOST_CHECK_DONE();
 }

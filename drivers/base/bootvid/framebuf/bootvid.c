@@ -19,7 +19,6 @@
 
 #define TAG_BOOTVID_BACKBUFFER 'bdiV'
 #define TAG_BOOTVID_FRONTBUFFER 'fdiV'
-#define TAG_BOOTVID_MEMORY 'mdiV'
 
 /* A front buffer index no palette entry uses: the screen may show anything there */
 #define FRONT_UNKNOWN 0xFF
@@ -92,6 +91,9 @@ NTAPI
 VidSetVirtualFrameBuffer(
     _In_opt_ PVOID VirtualFrameBuffer)
 {
+    if (BackBuffer == NULL)
+        return VidpStartMemoryDisplay(VirtualFrameBuffer);
+
     InterlockedExchangePointer((PVOID volatile *)&FrameBufferStart,
                                VirtualFrameBuffer != NULL ?
                                    VirtualFrameBuffer :
@@ -934,11 +936,10 @@ CompactFontPixelHeight(
 
 /* PUBLIC FUNCTIONS **********************************************************/
 
-static BOOLEAN
-VidpInitialize(
-    _In_ BOOLEAN SetMode,
-    _In_ ULONG MemoryWidth,
-    _In_ ULONG MemoryHeight)
+BOOLEAN
+NTAPI
+VidInitialize(
+    _In_ BOOLEAN SetMode)
 {
     PHYSICAL_ADDRESS FrameBuffer;
     PHYSICAL_ADDRESS VramAddress;
@@ -951,44 +952,19 @@ VidpInitialize(
     ULONG LogicalWidth, LogicalHeight, ScrollWidth;
     ULONG CompactPixelHeight, CompactCellHeight;
     SIZE_T BackBufferHeight, CompactBackBufferSize, TilesSize;
-    PVOID MemorySurface = NULL;
-    const BOOLEAN Memory = (MemoryWidth != 0);
     NTSTATUS Status;
 
-    ASSERT((MemoryWidth == 0) == (MemoryHeight == 0));
-
-    if (Memory)
+    /* Find boot-time framebuffer display information from the LoaderBlock */
+    Status = VidpFindDisplay(&VramAddress,
+                             &VramSize,
+                             &VideoConfigData,
+                             &MonitorConfigData,
+                             &Interface,
+                             &BusNumber);
+    if (!NT_SUCCESS(Status))
     {
-        ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-        ASSERT(BackBuffer == NULL);
-        ASSERT(MemoryWidth <= MAXULONG / sizeof(ULONG));
-
-        RtlZeroMemory(&VideoConfigData, sizeof(VideoConfigData));
-        RtlZeroMemory(&MonitorConfigData, sizeof(MonitorConfigData));
-        VideoConfigData.ScreenWidth = VideoConfigData.LogicalWidth = MemoryWidth;
-        VideoConfigData.ScreenHeight = VideoConfigData.LogicalHeight = MemoryHeight;
-        VideoConfigData.PixelsPerScanLine = MemoryWidth;
-        VideoConfigData.BitsPerPixel = 32;
-        VideoConfigData.Rotation = LoaderFramebufferRotationIdentity;
-        VramAddress.QuadPart = 0;
-        VramSize = (MemoryHeight <= MAXULONG / (MemoryWidth * sizeof(ULONG))) ? MemoryHeight * MemoryWidth * sizeof(ULONG) : 0;
-        Interface = Internal;
-        BusNumber = 0;
-    }
-    else
-    {
-        /* Find boot-time framebuffer display information from the LoaderBlock */
-        Status = FindBootDisplay(&VramAddress,
-                                 &VramSize,
-                                 &VideoConfigData,
-                                 &MonitorConfigData,
-                                 &Interface,
-                                 &BusNumber);
-        if (!NT_SUCCESS(Status))
-        {
-            DPRINT1("Boot framebuffer does not exist!\n");
-            return FALSE;
-        }
+        DPRINT1("Boot framebuffer does not exist!\n");
+        return FALSE;
     }
 
     /* The VRAM address must be page-aligned */
@@ -1164,33 +1140,19 @@ VidpInitialize(
     /* Translate the framebuffer from bus-relative to physical address */
     PHYSICAL_ADDRESS TranslatedAddress;
     ULONG AddressSpace = 0; /* MMIO space */
-    ULONG MappedSize = 0;
-    PVOID FrameBufferBase = NULL;
-    if (Memory)
-    {
-        MemorySurface = ExAllocatePoolZero(NonPagedPoolNx, FrameBufferSize, TAG_BOOTVID_MEMORY);
-        if (!MemorySurface)
-        {
-            DPRINT1("Could not allocate a %lu-byte memory display\n", FrameBufferSize);
-            goto Failure;
-        }
-        FrameBufferStart = (ULONG_PTR)MemorySurface;
-        PhysicalFrameBufferStart = FrameBufferStart;
-        RtlZeroMemory(&VidpFrameBufferInfo, sizeof(VidpFrameBufferInfo));
-        goto AllocateBackBuffer;
-    }
-
-    if (!BootTranslateBusAddress(Interface,
-                                 BusNumber,
-                                 FrameBuffer,
-                                 &AddressSpace,
-                                 &TranslatedAddress))
+    if (!VidpTranslateDisplayAddress(Interface,
+                                     BusNumber,
+                                     FrameBuffer,
+                                     &AddressSpace,
+                                     &TranslatedAddress))
     {
         DPRINT1("Could not translate framebuffer bus address 0x%I64X\n", FrameBuffer.QuadPart);
         return FALSE;
     }
 
     /* Map it into system space if necessary */
+    ULONG MappedSize = 0;
+    PVOID FrameBufferBase = NULL;
     if (AddressSpace == 0)
     {
         /* Calculate page-aligned address and size for MmMapIoSpace() */
@@ -1235,7 +1197,6 @@ VidpInitialize(
     VidpFrameBufferInfo.Dpi = Dpi;
 
 
-AllocateBackBuffer:
     /*
      * Reserve off-screen area for the backbuffer that contains
      * 8-bit indexed color screen image, plus preserved row data.
@@ -1317,33 +1278,7 @@ Failure:
     if (FrameBufferBase && (AddressSpace == 0))
         MmUnmapIoSpace(FrameBufferBase, MappedSize);
 
-    if (MemorySurface)
-    {
-        FrameBufferStart = PhysicalFrameBufferStart = 0;
-        ExFreePoolWithTag(MemorySurface, TAG_BOOTVID_MEMORY);
-    }
-
     return FALSE;
-}
-
-BOOLEAN
-NTAPI
-VidInitialize(
-    _In_ BOOLEAN SetMode)
-{
-    return VidpInitialize(SetMode, 0, 0);
-}
-
-BOOLEAN
-NTAPI
-VidInitializeMemory(
-    _In_ ULONG Width,
-    _In_ ULONG Height)
-{
-    if ((Width == 0) || (Height == 0) || (BackBuffer != NULL))
-        return FALSE;
-
-    return VidpInitialize(FALSE, Width, Height);
 }
 
 BOOLEAN

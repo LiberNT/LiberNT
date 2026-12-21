@@ -136,6 +136,7 @@ extern void func_mbsconv_to_wide(void);
 extern void func_mbsconv_wctomb(void);
 extern void func_iswxdigit(void);
 extern void func_fmod_special(void);
+extern void func_float_legacy(void);
 extern void func__wctomb_l(void);
 extern void func_mbstowcs_s(void);
 extern void func__isnan(void);
@@ -198,6 +199,7 @@ extern void func__ismbbkana_l(void);
 extern void func_wcsrtombs_s(void);
 extern void func_exp2_range(void);
 extern void func_exp_pow_status(void);
+extern void func_fpflags(void);
 extern void func_nan_domain_status(void);
 extern void func_strspn(void);
 extern void func_mbrtoc16(void);
@@ -508,6 +510,7 @@ const struct test winetest_testlist[] =
     { "mbsconv_wctomb", func_mbsconv_wctomb },
     { "iswxdigit", func_iswxdigit },
     { "fmod_special", func_fmod_special },
+    { "float_legacy", func_float_legacy },
     { "_wctomb_l", func__wctomb_l },
     { "mbstowcs_s", func_mbstowcs_s },
     { "_isnan", func__isnan },
@@ -570,6 +573,7 @@ const struct test winetest_testlist[] =
     { "wcsrtombs_s", func_wcsrtombs_s },
     { "exp2_range", func_exp2_range },
     { "exp_pow_status", func_exp_pow_status },
+    { "fpflags", func_fpflags },
     { "nan_domain_status", func_nan_domain_status },
     { "strspn", func_strspn },
     { "mbrtoc16", func_mbrtoc16 },

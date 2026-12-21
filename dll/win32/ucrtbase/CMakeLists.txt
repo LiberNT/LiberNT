@@ -16,6 +16,7 @@ add_compile_definitions(
 add_library(ucrtbase SHARED
     complex.c
     printf.c
+    scalbf.c
     stubs.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/acosh.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/acoshf.c
@@ -59,6 +60,24 @@ set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/remainderf.c
     PROPERTIES COMPILE_DEFINITIONS "REMAINDERF_DOMAIN_NAN=${remainderf_domain_nan}")
 
 set_source_files_properties(complex.c PROPERTIES COMPILE_OPTIONS "-fno-builtin")
+
+if(ARCH STREQUAL "i386")
+    set(fp_strict_options "-ffp-contract=off;-msse2;-mfpmath=sse")
+else()
+    set(fp_strict_options "-ffp-contract=off")
+endif()
+foreach(fp_strict erf.c erff.c expm1.c expm1f.c asinh.c)
+    set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/${fp_strict}
+        PROPERTIES COMPILE_OPTIONS "${fp_strict_options}")
+endforeach()
+
+if(ARCH STREQUAL "i386")
+    set(expm1f_narrow_only_limit 709.782712893384)
+else()
+    set(expm1f_narrow_only_limit 0.0)
+endif()
+set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/expm1f.c
+    PROPERTIES COMPILE_DEFINITIONS "EXPM1F_NARROW_ONLY_LIMIT=${expm1f_narrow_only_limit}")
 if(ARCH STREQUAL "amd64")
     target_sources(ucrtbase PRIVATE
         amd64/fabs.c
