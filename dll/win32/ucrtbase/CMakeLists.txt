@@ -16,6 +16,7 @@ add_compile_definitions(
 add_library(ucrtbase SHARED
     complex.c
     printf.c
+    scalbf.c
     stubs.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/acosh.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/acoshf.c
