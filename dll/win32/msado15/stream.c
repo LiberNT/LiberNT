@@ -500,8 +500,11 @@ static HRESULT WINAPI stream_WriteText( _Stream *iface, BSTR data, StreamWriteEn
 
 static HRESULT WINAPI stream_Cancel( _Stream *iface )
 {
-    FIXME( "%p\n", iface );
-    return E_NOTIMPL;
+    struct stream *stream = impl_from_Stream( iface );
+    TRACE( "%p\n", iface );
+
+    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    return S_OK;
 }
 
 static const struct _StreamVtbl stream_vtbl =
