@@ -9,6 +9,7 @@
 #include <apitest.h>
 
 extern void func_ClassDefinition(void);
+extern void func_ClassEnum(void);
 extern void func_Decoupled(void);
 extern void func_EventQueryError(void);
 extern void func_Firmware(void);
@@ -31,6 +32,7 @@ extern void func_USBHub(void);
 const struct test winetest_testlist[] =
 {
     { "ClassDefinition", func_ClassDefinition },
+    { "ClassEnum", func_ClassEnum },
     { "Decoupled", func_Decoupled },
     { "EventQueryError", func_EventQueryError },
     { "Firmware", func_Firmware },

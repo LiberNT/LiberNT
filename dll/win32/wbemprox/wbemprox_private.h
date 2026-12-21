@@ -295,6 +295,16 @@ HRESULT WbemQualifierSet_create(enum wbm_namespace, const WCHAR *, const WCHAR *
 HRESULT process_get_owner(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
 HRESULT process_get_owner_sid(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
 HRESULT process_terminate(IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out);
+unsigned int get_access_mask( IWbemContext * );
+const WCHAR *wbemprox_namespace_name( enum wbm_namespace );
+const struct table *get_next_builtin_table( enum wbm_namespace, const struct table * );
+HRESULT WmiGetBuiltinClass(enum wbm_namespace Namespace, const WCHAR *Class, IWbemClassObject **Result);
+HRESULT WmiListClasses(enum wbm_namespace Namespace, const WCHAR *Superclass, LONG Flags, ULONG *Count,
+                       IWbemClassObject ***Classes);
+HRESULT WmiCompleteMethodResult(enum wbm_namespace Namespace, const WCHAR *Class, const WCHAR *Method,
+                                IWbemClassObject **Result);
+HRESULT WmiCreateMethodResult(enum wbm_namespace Namespace, const WCHAR *Class, const WCHAR *Method,
+                              IWbemClassObject **Result);
 BOOL WmiIsSingleton(const WCHAR *Class);
 BSTR WmiKeylessPath(const WCHAR *Class);
 HRESULT WmiCheckMethodTarget(const WCHAR *Class, const WCHAR *Method, BOOL HasKeys, UINT Objects);

@@ -99,6 +99,9 @@ HRESULT WmiRepoDeleteInstance(const WCHAR *Namespace, const WMI_PATH *Path);
 HRESULT WmiRepoEnumInstances(const WCHAR *Namespace, const WCHAR *Class, BOOL Deep, ULONG *Count,
                              IWbemClassObject ***Instances);
 HRESULT WmiRepoSystemClass(const WCHAR *Namespace, const WCHAR *Class, IWbemClassObject **Object);
+void WmiPlaceObject(IWbemClassObject *Object, const WCHAR *Namespace);
+HRESULT WmiAppendObject(ULONG *Count, IWbemClassObject ***Objects, IWbemClassObject *Object);
+HRESULT WmiDeliver(IWbemObjectSink *Sink, HRESULT Status, ULONG Count, IWbemClassObject **Objects);
 void WmiFreeObjects(ULONG Count, IWbemClassObject **Objects);
 WCHAR *WmiFullNamespace(const WCHAR *Namespace);
 

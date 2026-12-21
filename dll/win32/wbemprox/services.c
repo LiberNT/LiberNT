@@ -217,7 +217,7 @@ static HRESULT queue_async( struct async_header *async )
 #ifdef __LIBERNT__
 #include "wmirepo.h"
 
-static const WCHAR *wbemprox_namespace_name( enum wbm_namespace ns )
+const WCHAR *wbemprox_namespace_name( enum wbm_namespace ns )
 {
     switch (ns)
     {
@@ -723,6 +723,17 @@ HRESULT get_object( enum wbm_namespace ns, const WCHAR *object_path, IWbemClassO
     hr = parse_path( object_path, &path );
     if (hr != S_OK) return hr;
 
+#ifdef __LIBERNT__
+    if (!path->filter && !path->singleton)
+    {
+        hr = WmiGetBuiltinClass( ns, path->class, obj );
+        if (hr != WBEM_E_NOT_FOUND || wcsncmp( path->class, L"__", 2 ))
+        {
+            free_path( path );
+            return hr;
+        }
+    }
+#endif
     hr = create_instance_enum( ns, path, &iter );
     if (hr != S_OK)
     {
@@ -865,8 +876,18 @@ static HRESULT WINAPI wbem_services_CreateClassEnum(
     IWbemContext *pCtx,
     IEnumWbemClassObject **ppEnum )
 {
-    FIXME("\n");
-    return WBEM_E_FAILED;
+    struct wbem_services *services = impl_from_IWbemServices( iface );
+    IWbemClassObject **classes;
+    ULONG count;
+    HRESULT hr;
+
+    TRACE( "%p, %s, %#lx, %p, %p\n", iface, debugstr_w(strSuperclass), lFlags, pCtx, ppEnum );
+
+    if (!ppEnum) return WBEM_E_INVALID_PARAMETER;
+    *ppEnum = NULL;
+    hr = WmiListClasses( services->ns, strSuperclass, lFlags, &count, &classes );
+    if (FAILED( hr )) return hr;
+    return WmiEnumCreate( count, classes, ppEnum );
 }
 
 static HRESULT WINAPI wbem_services_CreateClassEnumAsync(
@@ -876,8 +897,18 @@ static HRESULT WINAPI wbem_services_CreateClassEnumAsync(
     IWbemContext *pCtx,
     IWbemObjectSink *pResponseHandler )
 {
-    FIXME("\n");
-    return WBEM_E_FAILED;
+    struct wbem_services *services = impl_from_IWbemServices( iface );
+    IWbemClassObject **classes = NULL;
+    ULONG count = 0;
+    HRESULT hr;
+
+    TRACE( "%p, %s, %#lx, %p, %p\n", iface, debugstr_w(strSuperclass), lFlags, pCtx, pResponseHandler );
+
+    if (!pResponseHandler) return WBEM_E_INVALID_PARAMETER;
+    hr = WmiListClasses( services->ns, strSuperclass, lFlags, &count, &classes );
+    hr = WmiDeliver( pResponseHandler, hr, count, classes );
+    WmiFreeObjects( count, classes );
+    return hr;
 }
 
 static HRESULT WINAPI wbem_services_PutInstance(
@@ -1274,6 +1305,9 @@ static HRESULT WINAPI wbem_services_ExecMethod(
     if (hr != S_OK) goto done;
 
     hr = func( obj, context ? context : services->context, pInParams, ppOutParams );
+#ifdef __LIBERNT__
+    if (hr == S_OK && ppOutParams) hr = WmiCompleteMethodResult( services->ns, table->name, strMethodName, ppOutParams );
+#endif
 
 done:
     if (result) IEnumWbemClassObject_Release( result );

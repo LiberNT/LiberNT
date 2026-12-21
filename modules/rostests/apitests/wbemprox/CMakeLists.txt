@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     ClassDefinition.c
+    ClassEnum.c
     common.c
     decoupled.c
     EventQueryError.c
