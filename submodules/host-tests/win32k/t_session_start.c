@@ -49,10 +49,161 @@ PEPROCESS NTAPI PsGetCurrentProcess(VOID) { return (PEPROCESS)CsrProcess; }
 ULONG NTAPI PsGetCurrentProcessSessionId(VOID) { return 0; }
 NTSTATUS WddmBridgeInit(VOID) { return STATUS_UNSUCCESSFUL; }
 
+typedef struct _HOST_SID
+{
+    UCHAR Revision;
+    UCHAR SubAuthorityCount;
+    SID_IDENTIFIER_AUTHORITY IdentifierAuthority;
+    ULONG SubAuthority[2];
+} HOST_SID;
+
+static HOST_SID WorldSid = { SID_REVISION, 1, SECURITY_WORLD_SID_AUTHORITY, { SECURITY_WORLD_RID } };
+static HOST_SID RestrictedSid = { SID_REVISION, 1, SECURITY_NT_AUTHORITY, { SECURITY_RESTRICTED_CODE_RID } };
+static HOST_SID AdminsSid = { SID_REVISION, 2, SECURITY_NT_AUTHORITY,
+                              { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS } };
+static SE_EXPORTS HostExports;
+PSE_EXPORTS SeExports = &HostExports;
+
+ULONG NTAPI RtlLengthSid(PSID Sid)
+{
+    return FIELD_OFFSET(SID, SubAuthority) + ((PISID)Sid)->SubAuthorityCount * sizeof(ULONG);
+}
+
+BOOLEAN NTAPI RtlValidSid(PSID Sid)
+{
+    return Sid != NULL && ((PISID)Sid)->Revision == SID_REVISION &&
+           ((PISID)Sid)->SubAuthorityCount <= SID_MAX_SUB_AUTHORITIES;
+}
+
+static BOOLEAN SidEqual(PSID Left, PSID Right)
+{
+    return RtlLengthSid(Left) == RtlLengthSid(Right) && memcmp(Left, Right, RtlLengthSid(Left)) == 0;
+}
+
+NTSTATUS NTAPI RtlCreateAcl(PACL Acl, ULONG Length, ULONG Revision)
+{
+    if (Length < sizeof(ACL))
+        return STATUS_BUFFER_TOO_SMALL;
+    RtlZeroMemory(Acl, sizeof(ACL));
+    Acl->AclRevision = (UCHAR)Revision;
+    Acl->AclSize = (USHORT)Length;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI RtlAddAccessAllowedAceEx(PACL Acl, ULONG Revision, ULONG Flags, ACCESS_MASK Mask, PSID Sid)
+{
+    PUCHAR Next = (PUCHAR)(Acl + 1);
+    PACCESS_ALLOWED_ACE Ace;
+    ULONG Size = FIELD_OFFSET(ACCESS_ALLOWED_ACE, SidStart) + RtlLengthSid(Sid);
+    USHORT Index;
+
+    (VOID)Revision;
+    for (Index = 0; Index < Acl->AceCount; Index++)
+        Next += ((PACE_HEADER)Next)->AceSize;
+    if ((ULONG)(Next - (PUCHAR)Acl) + Size > Acl->AclSize)
+        return STATUS_ALLOTTED_SPACE_EXCEEDED;
+
+    Ace = (PACCESS_ALLOWED_ACE)Next;
+    Ace->Header.AceType = ACCESS_ALLOWED_ACE_TYPE;
+    Ace->Header.AceFlags = (UCHAR)Flags;
+    Ace->Header.AceSize = (USHORT)Size;
+    Ace->Mask = Mask;
+    memcpy(&Ace->SidStart, Sid, RtlLengthSid(Sid));
+    Acl->AceCount++;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI RtlCreateSecurityDescriptor(PSECURITY_DESCRIPTOR Descriptor, ULONG Revision)
+{
+    RtlZeroMemory(Descriptor, sizeof(SECURITY_DESCRIPTOR));
+    ((PISECURITY_DESCRIPTOR)Descriptor)->Revision = (UCHAR)Revision;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI RtlSetOwnerSecurityDescriptor(PSECURITY_DESCRIPTOR Descriptor, PSID Owner, BOOLEAN Defaulted)
+{
+    HOST_CHECK(!Defaulted);
+    ((PISECURITY_DESCRIPTOR)Descriptor)->Owner = Owner;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI RtlSetDaclSecurityDescriptor(PSECURITY_DESCRIPTOR Descriptor, BOOLEAN Present, PACL Dacl, BOOLEAN Defaulted)
+{
+    HOST_CHECK(Present);
+    HOST_CHECK(!Defaulted);
+    ((PISECURITY_DESCRIPTOR)Descriptor)->Dacl = Dacl;
+    ((PISECURITY_DESCRIPTOR)Descriptor)->Control |= SE_DACL_PRESENT;
+    return STATUS_SUCCESS;
+}
+
+typedef struct _EXPECTED_ACE
+{
+    UCHAR Flags;
+    ACCESS_MASK Mask;
+    PSID Sid;
+} EXPECTED_ACE;
+
+static ULONG DirectoryCount;
+static BOOLEAN DirectorySecured;
+
+/* The descriptor Windows 11 gives the window stations directory:
+ * O:BAD:(A;CINPIO;0xf037f;;;WD)(A;CINPIO;0xf037f;;;RC)(A;OIIO;GA;;;WD)(A;OIIO;GA;;;RC)(A;;CCLC;;;BA)(A;;DC;;;WD)(A;;DC;;;RC) */
+static VOID CheckWindowStationsDescriptor(PISECURITY_DESCRIPTOR Descriptor)
+{
+    const EXPECTED_ACE Expected[] =
+    {
+        { CONTAINER_INHERIT_ACE | NO_PROPAGATE_INHERIT_ACE | INHERIT_ONLY_ACE, 0xf037f, &WorldSid },
+        { CONTAINER_INHERIT_ACE | NO_PROPAGATE_INHERIT_ACE | INHERIT_ONLY_ACE, 0xf037f, &RestrictedSid },
+        { OBJECT_INHERIT_ACE | INHERIT_ONLY_ACE, GENERIC_ALL, &WorldSid },
+        { OBJECT_INHERIT_ACE | INHERIT_ONLY_ACE, GENERIC_ALL, &RestrictedSid },
+        { 0, DIRECTORY_QUERY | DIRECTORY_CREATE_OBJECT, &AdminsSid },
+        { 0, DIRECTORY_TRAVERSE, &WorldSid },
+        { 0, DIRECTORY_TRAVERSE, &RestrictedSid },
+    };
+    PUCHAR Next;
+    PACCESS_ALLOWED_ACE Ace;
+    ULONG Index;
+
+    HOST_CHECK_MSG(Descriptor != NULL, "the window stations directory is created without a descriptor");
+    if (Descriptor == NULL)
+        return;
+    HOST_CHECK(Descriptor->Owner != NULL && SidEqual(Descriptor->Owner, &AdminsSid));
+    HOST_CHECK((Descriptor->Control & SE_DACL_PRESENT) != 0);
+    HOST_CHECK(Descriptor->Dacl != NULL);
+    if (Descriptor->Dacl == NULL)
+        return;
+    HOST_CHECK_MSG(Descriptor->Dacl->AceCount == RTL_NUMBER_OF(Expected), "the DACL has %u entries",
+                   (unsigned)Descriptor->Dacl->AceCount);
+    if (Descriptor->Dacl->AceCount != RTL_NUMBER_OF(Expected))
+        return;
+
+    Next = (PUCHAR)(Descriptor->Dacl + 1);
+    for (Index = 0; Index < RTL_NUMBER_OF(Expected); Index++)
+    {
+        Ace = (PACCESS_ALLOWED_ACE)Next;
+        HOST_CHECK_MSG(Ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE, "entry %u is of type %u", (unsigned)Index,
+                       (unsigned)Ace->Header.AceType);
+        HOST_CHECK_MSG(Ace->Header.AceFlags == Expected[Index].Flags, "entry %u has the flags %#x", (unsigned)Index,
+                       (unsigned)Ace->Header.AceFlags);
+        HOST_CHECK_MSG(Ace->Mask == Expected[Index].Mask, "entry %u grants %#x", (unsigned)Index, (unsigned)Ace->Mask);
+        HOST_CHECK_MSG(SidEqual(&Ace->SidStart, Expected[Index].Sid), "entry %u names another account", (unsigned)Index);
+        Next += Ace->Header.AceSize;
+    }
+    DirectorySecured = TRUE;
+}
+
 NTSTATUS NTAPI ZwCreateDirectoryObject(PHANDLE Directory, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes)
 {
+    static const UNICODE_STRING WindowStations = RTL_CONSTANT_STRING(L"\\Windows\\WindowStations");
+
     (VOID)Access;
-    (VOID)Attributes;
+    DirectoryCount++;
+    HOST_CHECK(Attributes != NULL && Attributes->ObjectName != NULL);
+    if (Attributes != NULL && Attributes->ObjectName != NULL &&
+        RtlEqualUnicodeString(Attributes->ObjectName, &WindowStations, TRUE))
+    {
+        CheckWindowStationsDescriptor(Attributes->SecurityDescriptor);
+    }
     *Directory = (HANDLE)(ULONG_PTR)0x100;
     return STATUS_SUCCESS;
 }
@@ -89,6 +240,11 @@ LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object)
 
 static VOID ResetSession(VOID)
 {
+    HostExports.SeWorldSid = &WorldSid;
+    HostExports.SeRestrictedSid = &RestrictedSid;
+    HostExports.SeAliasAdminsSid = &AdminsSid;
+    DirectoryCount = 0;
+    DirectorySecured = FALSE;
     RtlZeroMemory(&W32kSession, sizeof(W32kSession));
     RtlZeroMemory(&CsrW32Process, sizeof(CsrW32Process));
     RtlZeroMemory(References, sizeof(References));
@@ -122,6 +278,11 @@ int main(void)
     HOST_CHECK(Outstanding == 2);
     HOST_CHECK((CsrW32Process.Flags & W32K_PROCESS_CSRSS) != 0);
     HOST_CHECK(LockDepth == 0);
+
+    /* Session 0 keeps its window stations in \Windows\WindowStations, secured as Windows 11 secures it */
+    HOST_CHECK_MSG(DirectoryCount == 1, "%u directories were created", (unsigned)DirectoryCount);
+    HOST_CHECK(DirectorySecured);
+    HOST_CHECK(W32kSession.WindowStationsDirectory != NULL);
 
     /* The session is started once */
     ReferenceCount = 0;

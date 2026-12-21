@@ -101,7 +101,11 @@ static HANDLE get_winstations_dir_handle(void)
         swprintf( buffer, ARRAY_SIZE(buffer), L"\\Sessions\\%u\\Windows\\WindowStations", NtCurrentTeb()->Peb->SessionId );
         RtlInitUnicodeString( &str, buffer );
         InitializeObjectAttributes( &attr, &str, 0, 0, NULL );
+#ifdef __REACTOS__
+        NtOpenDirectoryObject( &dir, DIRECTORY_TRAVERSE, &attr );
+#else
         NtOpenDirectoryObject( &dir, DIRECTORY_CREATE_OBJECT | DIRECTORY_TRAVERSE, &attr );
+#endif
         if (InterlockedCompareExchangePointer( &handle, dir, 0 ) != 0) /* someone beat us here */
             CloseHandle( dir );
     }
@@ -313,7 +317,11 @@ HDESK open_winstation_desktop( HWINSTA hwinsta, LPCWSTR name, DWORD flags, BOOL 
  */
 HDESK WINAPI OpenDesktopW( LPCWSTR name, DWORD flags, BOOL inherit, ACCESS_MASK access )
 {
+#ifdef __REACTOS__
+    return open_winstation_desktop( NtUserGetProcessWindowStation(), name, flags, inherit, access );
+#else
     return open_winstation_desktop( NULL, name, flags, inherit, access );
+#endif
 }
 
 

@@ -6,6 +6,7 @@
  */
 
 #include "w32kbasep.h"
+#include <ndk/sefuncs.h>
 #include <pseh/pseh2.h>
 
 #define NDEBUG
@@ -25,6 +26,14 @@ static GENERIC_MAPPING W32kDesktopMapping =
     DESKTOP_CREATEMENU | DESKTOP_CREATEWINDOW | DESKTOP_ENUMERATE | DESKTOP_HOOKCONTROL |
         DESKTOP_JOURNALPLAYBACK | DESKTOP_JOURNALRECORD | DESKTOP_READOBJECTS | DESKTOP_SWITCHDESKTOP |
         DESKTOP_WRITEOBJECTS | STANDARD_RIGHTS_REQUIRED
+};
+
+static GENERIC_MAPPING W32kWindowStationMapping =
+{
+    WINSTA_ENUMDESKTOPS | WINSTA_ENUMERATE | WINSTA_READATTRIBUTES | WINSTA_READSCREEN | STANDARD_RIGHTS_READ,
+    WINSTA_ACCESSCLIPBOARD | WINSTA_CREATEDESKTOP | WINSTA_WRITEATTRIBUTES | STANDARD_RIGHTS_WRITE,
+    WINSTA_ACCESSGLOBALATOMS | WINSTA_EXITWINDOWS | STANDARD_RIGHTS_EXECUTE,
+    WINSTA_ALL_ACCESS | STANDARD_RIGHTS_REQUIRED
 };
 
 static
@@ -322,40 +331,246 @@ W32kDesktopDelete(
     return STATUS_SUCCESS;
 }
 
-HWINSTA
-NTAPI
-NtUserCreateWindowStation(
+static
+NTSTATUS
+W32kCaptureDescriptor(
     _In_ POBJECT_ATTRIBUTES ObjectAttributes,
-    _In_ ACCESS_MASK DesiredAccess,
-    _In_ ULONG Reserved3,
-    _In_ ULONG Reserved4,
-    _In_ ULONG Reserved5,
-    _In_ ULONG Reserved6,
-    _In_ ULONG Reserved7)
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Outptr_result_maybenull_ PSECURITY_DESCRIPTOR *Descriptor)
 {
-    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
-    PW32K_WINSTA WindowStation;
-    POBJECT_NAME_INFORMATION NameInfo;
-    UNICODE_STRING Component;
-    HANDLE Handle;
-    ULONG Length;
+    PSECURITY_DESCRIPTOR Supplied = NULL;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    *Descriptor = NULL;
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode)
+            ProbeForRead(ObjectAttributes, sizeof(*ObjectAttributes), sizeof(ULONG));
+        Supplied = ObjectAttributes->SecurityDescriptor;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status) || Supplied == NULL)
+        return Status;
+    return SeCaptureSecurityDescriptor(Supplied, PreviousMode, PagedPool, TRUE, Descriptor);
+}
+
+static
+NTSTATUS
+W32kAssignChildDescriptor(
+    _In_ PVOID Parent,
+    _In_opt_ PSECURITY_DESCRIPTOR Explicit,
+    _In_ BOOLEAN IsContainer,
+    _In_ PGENERIC_MAPPING Mapping,
+    _Outptr_ PSECURITY_DESCRIPTOR *Descriptor)
+{
+    SECURITY_SUBJECT_CONTEXT Subject;
+    PSECURITY_DESCRIPTOR ParentDescriptor;
+    BOOLEAN MemoryAllocated;
     NTSTATUS Status;
 
     PAGED_CODE();
-    /* TODO: the last five arguments of the Windows service are not taken */
-    UNREFERENCED_PARAMETER(Reserved3);
-    UNREFERENCED_PARAMETER(Reserved4);
-    UNREFERENCED_PARAMETER(Reserved5);
-    UNREFERENCED_PARAMETER(Reserved6);
-    UNREFERENCED_PARAMETER(Reserved7);
 
-    Status = ObCreateObject(PreviousMode, ExWindowStationObjectType, ObjectAttributes, PreviousMode, NULL,
-                            sizeof(W32K_WINSTA), 0, 0, (PVOID *)&WindowStation);
+    *Descriptor = NULL;
+    Status = ObGetObjectSecurity(Parent, &ParentDescriptor, &MemoryAllocated);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    SeCaptureSubjectContext(&Subject);
+    Status = SeAssignSecurity(ParentDescriptor, Explicit, Descriptor, IsContainer, &Subject, Mapping, PagedPool);
+    SeReleaseSubjectContext(&Subject);
+    ObReleaseObjectSecurity(ParentDescriptor, MemoryAllocated);
+    ASSERT(!NT_SUCCESS(Status) || *Descriptor != NULL);
+    return Status;
+}
+
+static
+BOOLEAN
+W32kIsSingleComponent(
+    _In_ PCUNICODE_STRING Name)
+{
+    USHORT Index;
+
+    if (Name->Length == 0)
+        return FALSE;
+    for (Index = 0; Index < Name->Length / sizeof(WCHAR); Index++)
+    {
+        if (Name->Buffer[Index] == OBJ_NAME_PATH_SEPARATOR)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static
+BOOLEAN
+W32kNameIsInDirectory(
+    _In_ PVOID Directory,
+    _In_ PCUNICODE_STRING Name,
+    _Out_ PUNICODE_STRING Component)
+{
+    POBJECT_NAME_INFORMATION DirectoryName;
+    UNICODE_STRING Parent;
+    ULONG Length = 0;
+    BOOLEAN Inside = FALSE;
+
+    PAGED_CODE();
+
+    RtlZeroMemory(Component, sizeof(*Component));
+    W32kLastNameComponent(Name, Component);
+    if (Component->Length == 0 || Component->Buffer == Name->Buffer)
+        return FALSE;
+
+    Parent.Buffer = Name->Buffer;
+    Parent.Length = (USHORT)((Component->Buffer - Name->Buffer - 1) * sizeof(WCHAR));
+    Parent.MaximumLength = Parent.Length;
+
+    ObQueryNameString(Directory, NULL, 0, &Length);
+    if (Length == 0)
+        return FALSE;
+    DirectoryName = ExAllocatePoolWithTag(PagedPool, Length, W32K_TAG_NAME);
+    if (DirectoryName == NULL)
+        return FALSE;
+    if (NT_SUCCESS(ObQueryNameString(Directory, DirectoryName, Length, &Length)))
+        Inside = RtlEqualUnicodeString(&Parent, &DirectoryName->Name, TRUE);
+    ExFreePoolWithTag(DirectoryName, W32K_TAG_NAME);
+    return Inside;
+}
+
+/* Captures the name of a window station the caller wants in the session's
+ * own directory; any other target leaves Component without a buffer. */
+static
+NTSTATUS
+W32kCaptureWindowStationTarget(
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Out_ PULONG Attributes,
+    _Out_ PUNICODE_STRING Component)
+{
+    UNICODE_STRING Captured;
+    UNICODE_STRING Name = { 0 };
+    UNICODE_STRING Last;
+    PUNICODE_STRING ObjectName = NULL;
+    HANDLE Root = NULL;
+    PVOID Directory;
+    PVOID RootObject;
+    BOOLEAN Inside;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    RtlZeroMemory(Component, sizeof(*Component));
+    *Attributes = 0;
+    if (W32kSession.WindowStationsDirectory == NULL)
+        return STATUS_SUCCESS;
+
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode)
+            ProbeForRead(ObjectAttributes, sizeof(*ObjectAttributes), sizeof(ULONG));
+        if (ObjectAttributes->Length != sizeof(*ObjectAttributes))
+            _SEH2_YIELD(return STATUS_INVALID_PARAMETER);
+
+        Root = ObjectAttributes->RootDirectory;
+        *Attributes = ObjectAttributes->Attributes;
+        ObjectName = ObjectAttributes->ObjectName;
+        if (ObjectName != NULL)
+        {
+            if (PreviousMode != KernelMode)
+                ProbeForRead(ObjectName, sizeof(*ObjectName), sizeof(ULONG));
+            Captured = *ObjectName;
+            if (Captured.Length != 0 && Captured.Length % sizeof(WCHAR) == 0 &&
+                Captured.Length <= Captured.MaximumLength)
+            {
+                if (PreviousMode != KernelMode)
+                    ProbeForRead(Captured.Buffer, Captured.Length, sizeof(WCHAR));
+                Name.Buffer = ExAllocatePoolWithTag(PagedPool, Captured.Length, W32K_TAG_NAME);
+                if (Name.Buffer == NULL)
+                    _SEH2_YIELD(return STATUS_NO_MEMORY);
+                RtlCopyMemory(Name.Buffer, Captured.Buffer, Captured.Length);
+                Name.Length = Captured.Length;
+                Name.MaximumLength = Captured.Length;
+            }
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status) || Name.Buffer == NULL)
+    {
+        if (Name.Buffer != NULL)
+            ExFreePoolWithTag(Name.Buffer, W32K_TAG_NAME);
+        return Status;
+    }
+
+    Status = ObReferenceObjectByHandle(W32kSession.WindowStationsDirectory, 0, NULL, KernelMode, &Directory, NULL);
     if (!NT_SUCCESS(Status))
     {
-        W32kSetLastNtError(Status);
-        return NULL;
+        ExFreePoolWithTag(Name.Buffer, W32K_TAG_NAME);
+        return Status;
     }
+
+    if (Root != NULL)
+    {
+        Inside = FALSE;
+        if (NT_SUCCESS(ObReferenceObjectByHandle(Root, 0, NULL, PreviousMode, &RootObject, NULL)))
+        {
+            Inside = (RootObject == Directory) && W32kIsSingleComponent(&Name);
+            ObDereferenceObject(RootObject);
+        }
+        Last = Name;
+    }
+    else
+    {
+        Inside = W32kNameIsInDirectory(Directory, &Name, &Last);
+    }
+    ObDereferenceObject(Directory);
+
+    if (!Inside)
+    {
+        ExFreePoolWithTag(Name.Buffer, W32K_TAG_NAME);
+        return STATUS_SUCCESS;
+    }
+
+    ASSERT(Last.Length != 0);
+    ASSERT(Last.Buffer >= Name.Buffer);
+    ASSERT(Last.Buffer + Last.Length / sizeof(WCHAR) == Name.Buffer + Name.Length / sizeof(WCHAR));
+    RtlMoveMemory(Name.Buffer, Last.Buffer, Last.Length);
+    Name.Length = Last.Length;
+    *Component = Name;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+W32kCreateWindowStationObject(
+    _In_ KPROCESSOR_MODE ProbeMode,
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_ ACCESS_MASK DesiredAccess,
+    _Out_ PHANDLE Handle)
+{
+    PW32K_WINSTA WindowStation;
+    POBJECT_NAME_INFORMATION NameInfo;
+    UNICODE_STRING Component;
+    ULONG Length;
+    NTSTATUS InsertStatus;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *Handle = NULL;
+    Status = ObCreateObject(ProbeMode, ExWindowStationObjectType, ObjectAttributes, ProbeMode, NULL,
+                            sizeof(W32K_WINSTA), 0, 0, (PVOID *)&WindowStation);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     RtlZeroMemory(WindowStation, sizeof(*WindowStation));
     WindowStation->SessionId = W32kSession.SessionId;
@@ -365,23 +580,22 @@ NtUserCreateWindowStation(
     if (!NT_SUCCESS(Status))
     {
         ObDereferenceObject(WindowStation);
-        W32kSetLastNtError(Status);
-        return NULL;
+        return Status;
     }
 
     ObReferenceObject(WindowStation);
-    Status = ObInsertObject(WindowStation, NULL, DesiredAccess, 0, NULL, &Handle);
-    if (!NT_SUCCESS(Status))
+    InsertStatus = ObInsertObject(WindowStation, NULL, DesiredAccess, 0, NULL, Handle);
+    if (!NT_SUCCESS(InsertStatus))
     {
         ObDereferenceObject(WindowStation);
-        W32kSetLastNtError(Status);
-        return NULL;
+        *Handle = NULL;
+        return InsertStatus;
     }
 
-    if (Status != STATUS_OBJECT_NAME_EXISTS)
+    if (InsertStatus != STATUS_OBJECT_NAME_EXISTS)
     {
         Length = 0;
-        Status = ObQueryNameString(WindowStation, NULL, 0, &Length);
+        ObQueryNameString(WindowStation, NULL, 0, &Length);
         NameInfo = (Length != 0) ? ExAllocatePoolWithTag(PagedPool, Length, W32K_TAG_NAME) : NULL;
         if (NameInfo != NULL)
         {
@@ -403,6 +617,146 @@ NtUserCreateWindowStation(
     }
 
     ObDereferenceObject(WindowStation);
+    return InsertStatus;
+}
+
+static
+NTSTATUS
+W32kOpenSessionWindowStation(
+    _In_ PUNICODE_STRING Component,
+    _In_ ULONG Attributes,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Out_ PHANDLE Handle)
+{
+    OBJECT_ATTRIBUTES KernelAttributes;
+    HANDLE KernelHandle;
+    PVOID WindowStation;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *Handle = NULL;
+    InitializeObjectAttributes(&KernelAttributes, Component, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                               W32kSession.WindowStationsDirectory, NULL);
+    Status = ObOpenObjectByName(&KernelAttributes, ExWindowStationObjectType, KernelMode, NULL, 0, NULL,
+                                &KernelHandle);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = ObReferenceObjectByHandle(KernelHandle, 0, ExWindowStationObjectType, KernelMode, &WindowStation, NULL);
+    ZwClose(KernelHandle);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = ObOpenObjectByPointer(WindowStation, Attributes & OBJ_INHERIT, NULL, DesiredAccess,
+                                   ExWindowStationObjectType, PreviousMode, Handle);
+    ObDereferenceObject(WindowStation);
+    return Status;
+}
+
+/* The window manager creates the window stations of its own directory, which
+ * callers may not create objects in, as containers of the directory. */
+static
+NTSTATUS
+W32kCreateSessionWindowStation(
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _In_ ULONG Attributes,
+    _In_ PUNICODE_STRING Component,
+    _In_ ACCESS_MASK DesiredAccess,
+    _Out_ PHANDLE Handle)
+{
+    OBJECT_ATTRIBUTES KernelAttributes;
+    PSECURITY_DESCRIPTOR Captured;
+    PSECURITY_DESCRIPTOR Assigned = NULL;
+    PVOID Directory;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(W32kIsSingleComponent(Component));
+
+    *Handle = NULL;
+    Status = W32kCaptureDescriptor(ObjectAttributes, PreviousMode, &Captured);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = ObReferenceObjectByHandle(W32kSession.WindowStationsDirectory, 0, NULL, KernelMode, &Directory, NULL);
+    if (NT_SUCCESS(Status))
+    {
+        Status = W32kAssignChildDescriptor(Directory, Captured, TRUE, &W32kWindowStationMapping, &Assigned);
+        ObDereferenceObject(Directory);
+    }
+    if (Captured != NULL)
+        SeReleaseSecurityDescriptor(Captured, PreviousMode, TRUE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (Attributes & OBJ_OPENIF)
+    {
+        Status = W32kOpenSessionWindowStation(Component, Attributes, DesiredAccess, PreviousMode, Handle);
+        if (Status != STATUS_OBJECT_NAME_NOT_FOUND)
+        {
+            SeDeassignSecurity(&Assigned);
+            return NT_SUCCESS(Status) ? STATUS_OBJECT_NAME_EXISTS : Status;
+        }
+    }
+
+    InitializeObjectAttributes(&KernelAttributes, Component, Attributes & (OBJ_INHERIT | OBJ_CASE_INSENSITIVE),
+                               W32kSession.WindowStationsDirectory, Assigned);
+    Status = W32kCreateWindowStationObject(KernelMode, &KernelAttributes, DesiredAccess, Handle);
+    if (Status == STATUS_OBJECT_NAME_COLLISION && (Attributes & OBJ_OPENIF))
+    {
+        Status = W32kOpenSessionWindowStation(Component, Attributes, DesiredAccess, PreviousMode, Handle);
+        if (NT_SUCCESS(Status))
+            Status = STATUS_OBJECT_NAME_EXISTS;
+    }
+    SeDeassignSecurity(&Assigned);
+    return Status;
+}
+
+HWINSTA
+NTAPI
+NtUserCreateWindowStation(
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ ULONG Reserved3,
+    _In_ ULONG Reserved4,
+    _In_ ULONG Reserved5,
+    _In_ ULONG Reserved6,
+    _In_ ULONG Reserved7)
+{
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    UNICODE_STRING Component;
+    HANDLE Handle;
+    ULONG Attributes;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    /* TODO: the last five arguments of the Windows service are not taken */
+    UNREFERENCED_PARAMETER(Reserved3);
+    UNREFERENCED_PARAMETER(Reserved4);
+    UNREFERENCED_PARAMETER(Reserved5);
+    UNREFERENCED_PARAMETER(Reserved6);
+    UNREFERENCED_PARAMETER(Reserved7);
+
+    Status = W32kCaptureWindowStationTarget(ObjectAttributes, PreviousMode, &Attributes, &Component);
+    if (NT_SUCCESS(Status) && Component.Buffer != NULL)
+    {
+        Status = W32kCreateSessionWindowStation(ObjectAttributes, PreviousMode, Attributes, &Component,
+                                                DesiredAccess, &Handle);
+        ExFreePoolWithTag(Component.Buffer, W32K_TAG_NAME);
+    }
+    else if (NT_SUCCESS(Status))
+    {
+        /* FIXME: a window station outside the session's directory is created with the caller's own rights */
+        Status = W32kCreateWindowStationObject(PreviousMode, ObjectAttributes, DesiredAccess, &Handle);
+    }
+
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return NULL;
+    }
     return (HWINSTA)Handle;
 }
 
@@ -616,6 +970,8 @@ NtUserCreateDesktopEx(
     PW32K_WINSTA WindowStation;
     PW32K_DESKTOP Desktop;
     PW32K_DESKTOP Existing;
+    PSECURITY_DESCRIPTOR Captured;
+    PSECURITY_DESCRIPTOR Assigned;
     UNICODE_STRING Name;
     HANDLE RootDirectory;
     HANDLE Handle;
@@ -664,10 +1020,25 @@ NtUserCreateDesktopEx(
         return (HDESK)Handle;
     }
 
-    /* FIXME: the caller's security descriptor is not applied; the desktop takes the type's default */
-    InitializeObjectAttributes(&KernelAttributes, NULL, Attributes & OBJ_INHERIT, NULL, NULL);
+    Status = W32kCaptureDescriptor(ObjectAttributes, PreviousMode, &Captured);
+    if (NT_SUCCESS(Status))
+    {
+        Status = W32kAssignChildDescriptor(WindowStation, Captured, FALSE, &W32kDesktopMapping, &Assigned);
+        if (Captured != NULL)
+            SeReleaseSecurityDescriptor(Captured, PreviousMode, TRUE);
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Name.Buffer, W32K_TAG_NAME);
+        ObDereferenceObject(WindowStation);
+        W32kSetLastNtError(Status);
+        return NULL;
+    }
+
+    InitializeObjectAttributes(&KernelAttributes, NULL, Attributes & OBJ_INHERIT, NULL, Assigned);
     Status = ObCreateObject(KernelMode, ExDesktopObjectType, &KernelAttributes, PreviousMode, NULL,
                             sizeof(W32K_DESKTOP), 0, 0, (PVOID *)&Desktop);
+    SeDeassignSecurity(&Assigned);
     if (!NT_SUCCESS(Status))
     {
         ExFreePoolWithTag(Name.Buffer, W32K_TAG_NAME);
@@ -849,12 +1220,21 @@ NtUserGetThreadDesktop(
         if (!ObFindHandleForObject(PsGetCurrentProcess(), Desktop, ExDesktopObjectType, NULL, &Handle))
             Handle = NULL;
         ObDereferenceObject(Desktop);
+        if (Handle == NULL)
+        {
+            ObDereferenceObject(Thread);
+            W32kSetLastError(ERROR_ACCESS_DENIED);
+            return NULL;
+        }
     }
 
     ObDereferenceObject(Thread);
 
     if (Handle == NULL)
+    {
+        /* FIXME: the error for a thread without a desktop is not measured */
         W32kSetLastError(ERROR_INVALID_HANDLE);
+    }
 
     return (HDESK)Handle;
 }
@@ -1163,14 +1543,6 @@ W32kWindowStationFullState(
 
     return &WindowStation->FullState;
 }
-
-static GENERIC_MAPPING W32kWindowStationMapping =
-{
-    WINSTA_ENUMDESKTOPS | WINSTA_ENUMERATE | WINSTA_READATTRIBUTES | WINSTA_READSCREEN | STANDARD_RIGHTS_READ,
-    WINSTA_ACCESSCLIPBOARD | WINSTA_CREATEDESKTOP | WINSTA_WRITEATTRIBUTES | STANDARD_RIGHTS_WRITE,
-    WINSTA_ACCESSGLOBALATOMS | WINSTA_EXITWINDOWS | STANDARD_RIGHTS_EXECUTE,
-    WINSTA_ALL_ACCESS | STANDARD_RIGHTS_REQUIRED
-};
 
 typedef struct _W32K_NAME_BUILDER
 {
