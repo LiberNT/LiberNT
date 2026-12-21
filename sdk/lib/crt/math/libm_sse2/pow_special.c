@@ -136,8 +136,10 @@ double _pow_special(double x, double y, double z, U32 code)
                the zero case sets it here. The behavior is amd64-specific:
                Windows WoW64 pow never sets errno in the underflow direction,
                and the i386 composition routes its zero exits through this same
-               special handler. */
-#if !defined(_M_IX86) && !defined(__i386__)
+               special handler. The write compiles out of the static CRT:
+               libcntpr has no errno, exactly why the shared reporter guards
+               its own write with _LIBCNT_. */
+#if !defined(_M_IX86) && !defined(__i386__) && !defined(_LIBCNT_)
             errno = ERANGE;
 #endif
         }
