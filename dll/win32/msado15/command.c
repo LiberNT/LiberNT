@@ -188,10 +188,157 @@ static HRESULT WINAPI parameters_get_Count(Parameters *iface, LONG *count)
     return S_OK;
 }
 
+struct parameters_enum
+{
+    IEnumVARIANT iface;
+    LONG refs;
+    Parameters *collection;
+    ULONG position;
+};
+
+static struct parameters_enum *impl_from_parameters_enum(IEnumVARIANT *iface)
+{
+    return CONTAINING_RECORD(iface, struct parameters_enum, iface);
+}
+
+static HRESULT create_parameters_enum(Parameters *collection, ULONG position, IEnumVARIANT **out);
+
+static HRESULT WINAPI parameters_enum_QueryInterface(IEnumVARIANT *iface, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IEnumVARIANT))
+        return E_NOINTERFACE;
+
+    IEnumVARIANT_AddRef(iface);
+    *out = iface;
+    return S_OK;
+}
+
+static ULONG WINAPI parameters_enum_AddRef(IEnumVARIANT *iface)
+{
+    return InterlockedIncrement(&impl_from_parameters_enum(iface)->refs);
+}
+
+static ULONG WINAPI parameters_enum_Release(IEnumVARIANT *iface)
+{
+    struct parameters_enum *enumerator = impl_from_parameters_enum(iface);
+    LONG refs = InterlockedDecrement(&enumerator->refs);
+
+    if (!refs)
+    {
+        Parameters_Release(enumerator->collection);
+        free(enumerator);
+    }
+    return refs;
+}
+
+static struct list *parameters_enum_entry(const struct list *entries, ULONG position)
+{
+    struct list *entry = list_head(entries);
+    ULONG i;
+
+    for (i = 0; entry && i < position; ++i)
+        entry = list_next(entries, entry);
+    return entry;
+}
+
+static HRESULT WINAPI parameters_enum_Next(IEnumVARIANT *iface, ULONG requested, VARIANT *values, ULONG *fetched)
+{
+    struct parameters_enum *enumerator = impl_from_parameters_enum(iface);
+    const struct list *entries = &impl_from_Parameters(enumerator->collection)->parameters;
+    struct list *entry;
+    ULONG count = 0;
+
+    if (fetched) *fetched = 0;
+    if (!requested) return S_OK;
+    if (!values || (requested != 1 && !fetched)) return E_POINTER;
+
+    for (entry = parameters_enum_entry(entries, enumerator->position); entry && count < requested;
+         entry = list_next(entries, entry))
+    {
+        _Parameter *parameter = LIST_ENTRY(entry, struct param_item, entry)->param;
+
+        _Parameter_AddRef(parameter);
+        VariantInit(&values[count]);
+        V_VT(&values[count]) = VT_DISPATCH;
+        V_DISPATCH(&values[count]) = (IDispatch *)parameter;
+        ++count;
+    }
+    enumerator->position += count;
+    if (fetched) *fetched = count;
+    return count == requested ? S_OK : S_FALSE;
+}
+
+static HRESULT WINAPI parameters_enum_Skip(IEnumVARIANT *iface, ULONG requested)
+{
+    struct parameters_enum *enumerator = impl_from_parameters_enum(iface);
+    const struct list *entries = &impl_from_Parameters(enumerator->collection)->parameters;
+    struct list *entry;
+    ULONG count = 0;
+
+    if (!requested) return S_OK;
+    for (entry = parameters_enum_entry(entries, enumerator->position); entry && count < requested;
+         entry = list_next(entries, entry))
+        ++count;
+
+    enumerator->position += count;
+    return count == requested ? S_OK : S_FALSE;
+}
+
+static HRESULT WINAPI parameters_enum_Reset(IEnumVARIANT *iface)
+{
+    impl_from_parameters_enum(iface)->position = 0;
+    return S_OK;
+}
+
+static HRESULT WINAPI parameters_enum_Clone(IEnumVARIANT *iface, IEnumVARIANT **out)
+{
+    struct parameters_enum *enumerator = impl_from_parameters_enum(iface);
+
+    return create_parameters_enum(enumerator->collection, enumerator->position, out);
+}
+
+static const IEnumVARIANTVtbl parameters_enum_vtbl =
+{
+    parameters_enum_QueryInterface,
+    parameters_enum_AddRef,
+    parameters_enum_Release,
+    parameters_enum_Next,
+    parameters_enum_Skip,
+    parameters_enum_Reset,
+    parameters_enum_Clone
+};
+
+static HRESULT create_parameters_enum(Parameters *collection, ULONG position, IEnumVARIANT **out)
+{
+    struct parameters_enum *enumerator;
+
+    if (!out) return E_POINTER;
+    *out = NULL;
+
+    enumerator = malloc(sizeof(*enumerator));
+    if (!enumerator) return E_OUTOFMEMORY;
+
+    enumerator->iface.lpVtbl = &parameters_enum_vtbl;
+    enumerator->refs = 1;
+    enumerator->collection = collection;
+    enumerator->position = position;
+    Parameters_AddRef(collection);
+    *out = &enumerator->iface;
+    return S_OK;
+}
+
 static HRESULT WINAPI parameters__NewEnum(Parameters *iface, IUnknown **object)
 {
-    FIXME( "%p, %p\n", iface, object);
-    return E_NOTIMPL;
+    IEnumVARIANT *enumerator;
+    HRESULT hr;
+
+    if (!object) return E_POINTER;
+    *object = NULL;
+    hr = create_parameters_enum(iface, 0, &enumerator);
+    if (SUCCEEDED(hr)) *object = (IUnknown *)enumerator;
+    return hr;
 }
 
 static HRESULT WINAPI parameters_Refresh(Parameters *iface)

@@ -373,6 +373,125 @@ TestCollection(IDispatch *Command)
     VariantClear(&Result);
 }
 
+static IEnumVARIANT *
+GetEnumerator(IDispatch *Collection)
+{
+    IEnumVARIANT *Enumerator = NULL;
+    VARIANT Result = {0};
+    DISPPARAMS Params = {0};
+    HRESULT hr;
+
+    hr = IDispatch_Invoke(Collection, DISPID_NEWENUM, &IID_NULL, LOCALE_USER_DEFAULT,
+                         DISPATCH_METHOD | DISPATCH_PROPERTYGET, &Params, &Result, NULL, NULL);
+    ok(hr == S_OK, "_NewEnum returned %#lx\n", hr);
+    ok(V_VT(&Result) == VT_UNKNOWN && V_UNKNOWN(&Result),
+       "_NewEnum returned type %u\n", V_VT(&Result));
+    if (V_VT(&Result) == VT_UNKNOWN && V_UNKNOWN(&Result))
+    {
+        hr = IUnknown_QueryInterface(V_UNKNOWN(&Result), &IID_IEnumVARIANT, (void **)&Enumerator);
+        ok(hr == S_OK, "Enumerator query returned %#lx\n", hr);
+    }
+    VariantClear(&Result);
+    return Enumerator;
+}
+
+static void
+AppendNamedParameter(IDispatch *Command, IDispatch *Collection, PCWSTR Name)
+{
+    VARIANT Parameter;
+
+    CreateNamedParameter(Command, Name, 1, 3, 0, &Parameter, S_OK);
+    if (V_VT(&Parameter) == VT_DISPATCH && V_DISPATCH(&Parameter))
+        Invoke(Collection, L"Append", DISPATCH_METHOD, &Parameter, 1, NULL, S_OK);
+    VariantClear(&Parameter);
+}
+
+static void
+CheckEnumeration(IEnumVARIANT *Enumerator, ULONG Requested, ULONG Expected, const PCWSTR *Names)
+{
+    VARIANT Items[3] = {{0}};
+    ULONG Count = 0, i;
+    HRESULT hr;
+
+    hr = IEnumVARIANT_Next(Enumerator, Requested, Items, &Count);
+    ok(hr == (Requested == Expected ? S_OK : S_FALSE), "Next returned %#lx\n", hr);
+    ok(Count == Expected, "Next fetched %lu, expected %lu\n", Count, Expected);
+    for (i = 0; i < min(Count, Expected); ++i)
+    {
+        ok(V_VT(&Items[i]) == VT_DISPATCH && V_DISPATCH(&Items[i]),
+           "Enumerated item %lu has type %u\n", i, V_VT(&Items[i]));
+        if (V_VT(&Items[i]) == VT_DISPATCH && V_DISPATCH(&Items[i]))
+            CheckName(V_DISPATCH(&Items[i]), Names[i]);
+    }
+    for (i = 0; i < ARRAY_SIZE(Items); ++i)
+        VariantClear(&Items[i]);
+}
+
+static void
+TestEnumeration(void)
+{
+    static const PCWSTR InitialNames[] = {L"alpha", L"beta", L"gamma"};
+    static const PCWSTR UpdatedNames[] = {L"alpha", L"gamma", L"delta"};
+    IEnumVARIANT *Enumerator = NULL, *Clone = NULL;
+    IDispatch *Command, *Collection;
+    VARIANT Result = {0}, Index = {0};
+    HRESULT hr;
+    UINT i;
+
+    hr = CoCreateInstance(&CLSID_Command, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Command);
+    ok(hr == S_OK, "Command activation returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    Invoke(Command, L"Parameters", DISPATCH_PROPERTYGET, NULL, 0, &Result, S_OK);
+    if (V_VT(&Result) != VT_DISPATCH || !V_DISPATCH(&Result))
+    {
+        ok(0, "Parameters returned type %u\n", V_VT(&Result));
+        VariantClear(&Result);
+        IDispatch_Release(Command);
+        return;
+    }
+    Collection = V_DISPATCH(&Result);
+    Enumerator = GetEnumerator(Collection);
+    if (Enumerator)
+    {
+        CheckEnumeration(Enumerator, 1, 0, NULL);
+        for (i = 0; i < ARRAY_SIZE(InitialNames); ++i)
+            AppendNamedParameter(Command, Collection, InitialNames[i]);
+        CheckEnumeration(Enumerator, 3, 3, InitialNames);
+        hr = IEnumVARIANT_Reset(Enumerator);
+        ok(hr == S_OK, "Reset returned %#lx\n", hr);
+        CheckEnumeration(Enumerator, 1, 1, InitialNames);
+        hr = IEnumVARIANT_Clone(Enumerator, &Clone);
+        ok(hr == S_OK && Clone, "Clone returned %#lx, %p\n", hr, Clone);
+
+        V_VT(&Index) = VT_I4;
+        V_I4(&Index) = 1;
+        Invoke(Collection, L"Delete", DISPATCH_METHOD, &Index, 1, NULL, S_OK);
+        AppendNamedParameter(Command, Collection, UpdatedNames[2]);
+        CheckEnumeration(Enumerator, 3, 2, UpdatedNames + 1);
+        hr = IEnumVARIANT_Reset(Enumerator);
+        ok(hr == S_OK, "Reset returned %#lx\n", hr);
+    }
+    VariantClear(&Result);
+    IDispatch_Release(Command);
+
+    if (Clone)
+    {
+        CheckEnumeration(Clone, 3, 2, UpdatedNames + 1);
+        IEnumVARIANT_Release(Clone);
+    }
+    if (Enumerator)
+    {
+        hr = IEnumVARIANT_Skip(Enumerator, 1);
+        ok(hr == S_OK, "Skip returned %#lx\n", hr);
+        CheckEnumeration(Enumerator, 3, 2, UpdatedNames + 1);
+        hr = IEnumVARIANT_Skip(Enumerator, 1);
+        ok(hr == S_FALSE, "Skip at the end returned %#lx\n", hr);
+        IEnumVARIANT_Release(Enumerator);
+    }
+}
+
 START_TEST(Parameters)
 {
     VARIANT Parameter;
@@ -400,5 +519,6 @@ START_TEST(Parameters)
         TestCollection(Command);
         IDispatch_Release(Command);
     }
+    TestEnumeration();
     CoUninitialize();
 }
