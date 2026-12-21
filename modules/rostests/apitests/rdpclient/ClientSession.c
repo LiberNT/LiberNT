@@ -258,6 +258,55 @@ static void TestCtrlAlt(void)
     wf_event_track_key('E', 0x12, FALSE);
 }
 
+static void ExpectKeySync(const BYTE *keyState, UINT downIndex, UINT32 toggles)
+{
+    static const UINT8 Codes[] = { 0x0F, 0x2A, 0x36, 0x1D, 0x1D, 0x0F, 0x38, 0x0F, 0x38, 0x0F };
+    static const UINT16 Extended[] = { 0, 0, 0, 0, KBD_FLAGS_EXTENDED, 0, 0, 0, KBD_FLAGS_EXTENDED, 0 };
+    wfKeySync events[ARRAYSIZE(Codes) + 1];
+    UINT32 toggleFlags = 0xFFFF;
+    size_t count;
+
+    memset(events, 0xCC, sizeof(events));
+    count = wf_event_key_sync(keyState, events, ARRAYSIZE(events), &toggleFlags);
+    ok(count == ARRAYSIZE(Codes), "The key sync has %Iu events\n", count);
+    ok(toggleFlags == toggles, "The toggle flags are 0x%x, expected 0x%x\n", toggleFlags, toggles);
+    for (UINT i = 0; i < ARRAYSIZE(Codes) && i < count; i++)
+    {
+        UINT16 flags = Extended[i] | (i == downIndex ? 0 : KBD_FLAGS_RELEASE);
+        ok(events[i].code == Codes[i] && events[i].flags == flags, "Event %u is 0x%x with flags 0x%x, expected 0x%x with 0x%x\n",
+           i, events[i].code, events[i].flags, Codes[i], flags);
+    }
+    ok(events[ARRAYSIZE(Codes)].code == 0xCC, "The key sync wrote past its events\n");
+}
+
+static void TestKeySync(void)
+{
+    BYTE keyState[256] = { 0 };
+    wfKeySync event;
+    UINT32 toggleFlags;
+
+    ExpectKeySync(keyState, ~0u, 0);
+    keyState[VK_MENU] = keyState[VK_LMENU] = 0x80;
+    ExpectKeySync(keyState, 6, 0);
+    keyState[VK_MENU] = keyState[VK_LMENU] = 0;
+    keyState[VK_CONTROL] = keyState[VK_RCONTROL] = 0x80;
+    ExpectKeySync(keyState, 4, 0);
+    keyState[VK_CONTROL] = keyState[VK_RCONTROL] = 0;
+    keyState[VK_RMENU] = 0x80;
+    ExpectKeySync(keyState, 8, 0);
+    keyState[VK_RMENU] = 0;
+    keyState[VK_NUMLOCK] = 0x80;
+    ExpectKeySync(keyState, ~0u, 0);
+    keyState[VK_NUMLOCK] = 0x01;
+    keyState[VK_CAPITAL] = 0x81;
+    keyState[VK_SCROLL] = 0x01;
+    keyState[VK_KANA] = 0x01;
+    ExpectKeySync(keyState, ~0u, KBD_SYNC_NUM_LOCK | KBD_SYNC_CAPS_LOCK | KBD_SYNC_SCROLL_LOCK | KBD_SYNC_KANA_LOCK);
+    memset(&event, 0xCC, sizeof(event));
+    ok(wf_event_key_sync(keyState, &event, 0, &toggleFlags) == 10 && event.code == 0xCC,
+       "The key sync wrote into an empty buffer\n");
+}
+
 START_TEST(ClientSession)
 {
     TestTitle();
@@ -267,4 +316,5 @@ START_TEST(ClientSession)
     TestKeyboard();
     TestCtrlAlt();
     TestAltSpace();
+    TestKeySync();
 }

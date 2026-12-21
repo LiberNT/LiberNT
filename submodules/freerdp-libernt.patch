@@ -271,7 +271,7 @@ diff -ruN a/client/Windows/wf_client.c b/client/Windows/wf_client.c
 diff -ruN a/client/Windows/wf_event.c b/client/Windows/wf_event.c
 --- a/client/Windows/wf_event.c
 +++ b/client/Windows/wf_event.c
-@@ -54,16 +54,118 @@
+@@ -54,26 +54,189 @@
  static BOOL g_flipping_out = FALSE;
  
  static BOOL g_keystates[256] = WINPR_C_ARRAY_INIT;
@@ -369,6 +369,69 @@ diff -ruN a/client/Windows/wf_event.c b/client/Windows/wf_event.c
 +	return TRUE;
 +}
 +
++size_t wf_event_key_sync(const BYTE* keyState, wfKeySync* events, size_t count, UINT32* toggleFlags)
++{
++	static const struct
++	{
++		BYTE vk;
++		UINT8 code;
++		UINT16 flags;
++	} keys[] = {
++		{ 0, 0x0F, 0 },
++		{ VK_LSHIFT, 0x2A, 0 },
++		{ VK_RSHIFT, 0x36, 0 },
++		{ VK_LCONTROL, 0x1D, 0 },
++		{ VK_RCONTROL, 0x1D, KBD_FLAGS_EXTENDED },
++		{ 0, 0x0F, 0 },
++		{ VK_LMENU, 0x38, 0 },
++		{ 0, 0x0F, 0 },
++		{ VK_RMENU, 0x38, KBD_FLAGS_EXTENDED },
++		{ 0, 0x0F, 0 },
++	};
++
++	WINPR_ASSERT(keyState);
++	WINPR_ASSERT(events || count == 0);
++	WINPR_ASSERT(toggleFlags);
++
++	*toggleFlags = 0;
++	if (keyState[VK_SCROLL] & 1)
++		*toggleFlags |= KBD_SYNC_SCROLL_LOCK;
++	if (keyState[VK_NUMLOCK] & 1)
++		*toggleFlags |= KBD_SYNC_NUM_LOCK;
++	if (keyState[VK_CAPITAL] & 1)
++		*toggleFlags |= KBD_SYNC_CAPS_LOCK;
++	if (keyState[VK_KANA] & 1)
++		*toggleFlags |= KBD_SYNC_KANA_LOCK;
++
++	for (size_t i = 0; i < ARRAYSIZE(keys) && i < count; i++)
++	{
++		const BOOL down = keys[i].vk && (keyState[keys[i].vk] & 0x80);
++		events[i].code = keys[i].code;
++		events[i].flags = keys[i].flags | (down ? 0 : KBD_FLAGS_RELEASE);
++	}
++	return ARRAYSIZE(keys);
++}
++
++static void wf_event_sync_keys(wfContext* wfc)
++{
++	rdpInput* input = wfc->common.context.input;
++	BYTE keyState[256] = WINPR_C_ARRAY_INIT;
++	wfKeySync events[16] = WINPR_C_ARRAY_INIT;
++	UINT32 toggleFlags = 0;
++
++	if (!GetKeyboardState(keyState))
++		return;
++
++	const size_t count = wf_event_key_sync(keyState, events, ARRAYSIZE(events), &toggleFlags);
++	WINPR_ASSERT(count > 0);
++	WINPR_ASSERT(count <= ARRAYSIZE(events));
++
++	(void)freerdp_input_send_keyboard_event(input, events[0].flags, events[0].code);
++	(void)freerdp_input_send_synchronize_event(input, toggleFlags);
++	for (size_t i = 1; i < count; i++)
++		(void)freerdp_input_send_keyboard_event(input, events[i].flags, events[i].code);
+ }
+ 
 +static BOOL wf_event_window_key(wfContext* wfc, UINT Msg, WPARAM wParam, LPARAM lParam)
 +{
 +	const UINT32 hook =
@@ -389,10 +452,10 @@ diff -ruN a/client/Windows/wf_event.c b/client/Windows/wf_event.c
 +	                        Msg == WM_KEYDOWN, (lParam & (1 << 30)) != 0,
 +	                        GetKeyState(VK_MENU) < 0 && GetKeyState(VK_CONTROL) < 0);
 +	return TRUE;
- }
- 
++}
++
  LRESULT CALLBACK wf_ll_kbd_proc(int nCode, WPARAM wParam, LPARAM lParam)
-@@ -71,9 +173,7 @@
+ {
  	DWORD ext_proc_id = 0;
  
  	wfContext* wfc = nullptr;
@@ -402,7 +465,7 @@ diff -ruN a/client/Windows/wf_event.c b/client/Windows/wf_event.c
  	PKBDLLHOOKSTRUCT p;
  
  	DEBUG_KBD("Low-level keyboard hook, hWnd %X nCode %X wParam %X", g_focus_hWnd, nCode, wParam);
-@@ -118,80 +218,20 @@
+@@ -118,80 +281,20 @@
  				if (!wfc || !p)
  					return 1;
  
@@ -493,11 +556,10 @@ diff -ruN a/client/Windows/wf_event.c b/client/Windows/wf_event.c
  					return 1;
  
  				break;
-@@ -722,6 +762,14 @@
- 				SetScrollInfo(wfc->hwnd, SB_VERT, &si, TRUE);
+@@ -723,6 +826,21 @@
  			}
  			break;
-+
+ 
 +			case WM_KEYDOWN:
 +			case WM_KEYUP:
 +			case WM_SYSKEYDOWN:
@@ -505,13 +567,21 @@ diff -ruN a/client/Windows/wf_event.c b/client/Windows/wf_event.c
 +			case WM_SYSCHAR:
 +				processed = wf_event_window_key(wfc, Msg, wParam, lParam);
 +				break;
- 
++
++			/* Like mstsc, resend the key state around the window menu, whose loop takes the key ups */
++			case WM_ENTERMENULOOP:
++			case WM_EXITMENULOOP:
++				wf_event_sync_keys(wfc);
++				processed = FALSE;
++				break;
++
  			case WM_SYSCOMMAND:
  			{
+ 				if (wParam == SYSCOMMAND_ID_SMARTSIZING)
 diff -ruN a/client/Windows/wf_event.h b/client/Windows/wf_event.h
 --- a/client/Windows/wf_event.h
 +++ b/client/Windows/wf_event.h
-@@ -27,6 +27,9 @@
+@@ -27,7 +27,18 @@
  
  LRESULT CALLBACK wf_ll_kbd_proc(int nCode, WPARAM wParam, LPARAM lParam);
  LRESULT CALLBACK wf_event_proc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam);
@@ -519,8 +589,17 @@ diff -ruN a/client/Windows/wf_event.h b/client/Windows/wf_event.h
 +BOOL wf_event_track_key(DWORD vkCode, DWORD scanCode, BOOL down);
 +BOOL wf_event_ctrl_alt_down(void);
  
++typedef struct
++{
++	UINT16 flags;
++	UINT8 code;
++} wfKeySync;
++
++size_t wf_event_key_sync(const BYTE* keyState, wfKeySync* events, size_t count, UINT32* toggleFlags);
++
  void wf_event_focus_in(wfContext* wfc);
  
+ BOOL wf_keyboard_set_indicators(rdpContext* context, UINT16 led_flags);
 diff -ruN a/client/Windows/wf_floatbar.c b/client/Windows/wf_floatbar.c
 --- a/client/Windows/wf_floatbar.c
 +++ b/client/Windows/wf_floatbar.c
