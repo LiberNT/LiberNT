@@ -18924,8 +18924,6 @@ DxgkpAddDeviceRegistered(
     KeInitializeSpinLock(&Adapter->CommittedMultisampleLock);
     KeInitializeSpinLock(&Adapter->AdvancedColorLock);
     KeInitializeMutex(&Adapter->CddPresentMutex, 0);
-    KeInitializeMutex(&Adapter->GdiBltTextureMutex, 0);
-    InitializeListHead(&Adapter->GdiBltTextureList);
     KeInitializeSpinLock(&Adapter->SubmitDmaLock);
     KeInitializeSpinLock(&Adapter->DmaBufferCacheLock);
     KeInitializeSpinLock(&Adapter->TdrHistoryLock);

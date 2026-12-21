@@ -1000,7 +1000,6 @@ DxgkpResolveWindowBltDestination(
     _Inout_ PDXGKRNL_PRESENT_ENTRY Entry,
     _Out_ PDXGKRNL_WINDOW_BLT_TARGET Target)
 {
-    PDXGKRNL_GDI_BLT_TEXTURE GdiBltTexture = NULL;
     RECT Destination;
     ULONG Share = 0;
     BOOLEAN Visible;
@@ -1025,12 +1024,8 @@ DxgkpResolveWindowBltDestination(
     }
     else
     {
+        /* FIXME: Windows presents into a device-owned STAGINGSURFACE and copies it through GDI; the Blt targets the CPU-visible staging redirection surface itself */
         Share = Target->GlobalShare;
-        Status = DxgkReferenceGdiBltTexture(Adapter, Target->GlobalShare, &GdiBltTexture);
-        if (NT_SUCCESS(Status))
-            Share = GdiBltTexture->TextureShare;
-        else if (Status == STATUS_NOT_SUPPORTED)
-            Status = STATUS_SUCCESS; /* FIXME: without GDI hardware acceleration the Blt targets the CPU-visible staging surface itself */
     }
     if (Visible && NT_SUCCESS(Status))
     {
@@ -1058,16 +1053,9 @@ DxgkpResolveWindowBltDestination(
     }
 
     if (NT_SUCCESS(Status))
-    {
         Entry->DstRect = Destination;
-        Entry->GdiBltTexture = GdiBltTexture;
-    }
     else
-    {
-        if (GdiBltTexture != NULL)
-            DxgkDereferenceGdiBltTexture(GdiBltTexture);
         DxgkCancelWindowBltTarget(Entry->Window, Target->UpdateId);
-    }
     return Status;
 }
 
@@ -1681,26 +1669,14 @@ DxgkpPresent(
     if (Entry.DestinationAllocation != NULL)
     {
         PDXGKVMM_ALLOCATION Redirected = Entry.DestinationAllocation;
-        PDXGKVMM_ALLOCATION Staging = NULL;
         ULONG_PTR SurfaceHandle;
         D3DKMT_HANDLE RedirectedShare = 0;
 
-        /* A GDI blt texture stands in for the window's staging redirection surface. */
-        if (Entry.GdiBltTexture != NULL &&
-            NT_SUCCESS(DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)Entry.GdiBltTexture->StagingAllocation,
-                                                    Adapter, NULL, &Staging)))
-        {
-            Redirected = Staging;
-        }
         SurfaceHandle = (ULONG_PTR)InterlockedCompareExchangePointer(
             (PVOID volatile *)&Redirected->RedirectionSurfaceHandle,
             NULL, NULL);
-        if (Entry.GdiBltTexture != NULL && Staging == NULL)
-            SurfaceHandle = 0;
         if (SurfaceHandle != 0 && Redirected->Resource != NULL)
             RedirectedShare = Redirected->Resource->GlobalShareHandle;
-        if (Staging != NULL)
-            DxgkVidMmDereferenceAllocation(Staging);
         if (SurfaceHandle != 0)
         {
             if (Entry.Type != DxgkPresentTypeBlt || RedirectedShare == 0 ||
