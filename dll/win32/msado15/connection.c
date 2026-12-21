@@ -326,14 +326,15 @@ static HRESULT connection_ensure_errors( struct connection *connection )
     return Errors_create( &connection->errors );
 }
 
-static void connection_capture_error( struct connection *connection, HRESULT result )
+static HRESULT connection_capture_error( struct connection *connection, HRESULT result )
 {
     IErrorInfo *info;
 
-    if (GetErrorInfo( 0, &info ) != S_OK) return;
-    if (SUCCEEDED(connection_ensure_errors( connection ))) Errors_record( connection->errors, result, info );
+    if (GetErrorInfo( 0, &info ) != S_OK) return result;
+    if (SUCCEEDED(connection_ensure_errors( connection ))) result = Errors_record( connection->errors, result, info );
     SetErrorInfo( 0, info );
     IErrorInfo_Release( info );
+    return result;
 }
 #endif
 
@@ -376,7 +377,7 @@ static HRESULT WINAPI connection_Execute( _Connection *iface, BSTR command, VARI
 #endif
     hr = _Recordset_Open(recordset, source, active, adOpenDynamic, adLockPessimistic, 0);
 #ifdef __LIBERNT__
-    if (FAILED(hr)) connection_capture_error( connection, hr );
+    if (FAILED(hr)) hr = connection_capture_error( connection, hr );
 #endif
     VariantClear(&active);
     if (FAILED(hr))

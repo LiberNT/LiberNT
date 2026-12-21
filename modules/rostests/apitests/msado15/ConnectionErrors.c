@@ -403,23 +403,161 @@ static HRESULT WINAPI props_set(IDBProperties *iface, ULONG count, DBPROPSET set
     return S_OK;
 }
 
+static HRESULT create_mock_error_info(REFIID iid, PCWSTR description, IErrorInfo **out)
+{
+    ICreateErrorInfo *create;
+    HRESULT hr = CreateErrorInfo(&create);
+
+    *out = NULL;
+    if (FAILED(hr)) return hr;
+
+    ICreateErrorInfo_SetGUID(create, iid);
+    ICreateErrorInfo_SetSource(create, L"LiberNT API test provider");
+    ICreateErrorInfo_SetDescription(create, (LPOLESTR)description);
+    hr = ICreateErrorInfo_QueryInterface(create, &IID_IErrorInfo, (void **)out);
+    ICreateErrorInfo_Release(create);
+    return hr;
+}
+
+static const struct
+{
+    HRESULT Result;
+    LONG Native;
+    PCWSTR Description;
+} ProviderRecords[] = {
+    {OLEDB_E_ERRORS_IN_COMMAND, 105, L"The requested operation could not be completed."},
+    {(HRESULT)0x80040e30, 91, L"The provider rejected the supplied type."},
+};
+
+static BOOL UseProviderRecords;
+static const IID *ProviderErrorIid;
+static IErrorInfo MockErrorInfo;
+static IErrorRecords MockRecords;
+
+static HRESULT mock_error_query(REFIID iid, void **out)
+{
+    *out = NULL;
+    if (IsEqualIID(iid, &IID_IErrorRecords))
+        *out = &MockRecords;
+    else if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_IErrorInfo))
+        *out = &MockErrorInfo;
+    else
+        return E_NOINTERFACE;
+    return S_OK;
+}
+
+static HRESULT WINAPI error_info_query(IErrorInfo *iface, REFIID iid, void **out)
+{
+    return mock_error_query(iid, out);
+}
+
+static ULONG WINAPI error_info_addref(IErrorInfo *iface) { return 2; }
+static ULONG WINAPI error_info_release(IErrorInfo *iface) { return 1; }
+
+static HRESULT WINAPI error_info_guid(IErrorInfo *iface, GUID *guid)
+{
+    *guid = *ProviderErrorIid;
+    return S_OK;
+}
+
+static HRESULT WINAPI error_info_source(IErrorInfo *iface, BSTR *source)
+{
+    *source = SysAllocString(L"LiberNT API test provider");
+    return *source ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT WINAPI error_info_description(IErrorInfo *iface, BSTR *description)
+{
+    *description = SysAllocString(ProviderRecords[0].Description);
+    return *description ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT WINAPI error_info_help_file(IErrorInfo *iface, BSTR *help_file)
+{
+    *help_file = NULL;
+    return S_OK;
+}
+
+static HRESULT WINAPI error_info_help_context(IErrorInfo *iface, DWORD *help_context)
+{
+    *help_context = 0;
+    return S_OK;
+}
+
+static HRESULT WINAPI records_query(IErrorRecords *iface, REFIID iid, void **out)
+{
+    return mock_error_query(iid, out);
+}
+
+static ULONG WINAPI records_addref(IErrorRecords *iface) { return 2; }
+static ULONG WINAPI records_release(IErrorRecords *iface) { return 1; }
+
+static HRESULT WINAPI records_add(IErrorRecords *iface, ERRORINFO *info, DWORD lookup, DISPPARAMS *parameters,
+                                  IUnknown *custom, DWORD dynamic)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI records_basic(IErrorRecords *iface, ULONG index, ERRORINFO *info)
+{
+    if (index >= ARRAY_SIZE(ProviderRecords)) return (HRESULT)0x80040e42;
+    ZeroMemory(info, sizeof(*info));
+    info->iid = *ProviderErrorIid;
+    info->hrError = ProviderRecords[index].Result;
+    info->dwMinor = ProviderRecords[index].Native;
+    return S_OK;
+}
+
+static HRESULT WINAPI records_custom(IErrorRecords *iface, ULONG index, REFIID iid, IUnknown **out)
+{
+    *out = NULL;
+    return S_OK;
+}
+
+static HRESULT WINAPI records_info(IErrorRecords *iface, ULONG index, LCID locale, IErrorInfo **out)
+{
+    if (index >= ARRAY_SIZE(ProviderRecords)) return (HRESULT)0x80040e42;
+    return create_mock_error_info(ProviderErrorIid, ProviderRecords[index].Description, out);
+}
+
+static HRESULT WINAPI records_parameters(IErrorRecords *iface, ULONG index, DISPPARAMS *params)
+{
+    ZeroMemory(params, sizeof(*params));
+    return S_OK;
+}
+
+static HRESULT WINAPI records_count(IErrorRecords *iface, ULONG *count)
+{
+    *count = ARRAY_SIZE(ProviderRecords);
+    return S_OK;
+}
+
+static IErrorInfoVtbl error_info_vtbl =
+{
+    error_info_query, error_info_addref, error_info_release, error_info_guid, error_info_source,
+    error_info_description, error_info_help_file, error_info_help_context
+};
+static IErrorRecordsVtbl records_vtbl =
+{
+    records_query, records_addref, records_release, records_add, records_basic, records_custom,
+    records_info, records_parameters, records_count
+};
+static IErrorInfo MockErrorInfo = {&error_info_vtbl};
+static IErrorRecords MockRecords = {&records_vtbl};
+
 static HRESULT mock_provider_error(REFIID iid)
 {
-    ICreateErrorInfo *Create;
-    IErrorInfo *Info;
-    HRESULT hr;
-    if (SUCCEEDED(CreateErrorInfo(&Create)))
+    IErrorInfo *info;
+
+    if (UseProviderRecords)
     {
-        ICreateErrorInfo_SetGUID(Create, iid);
-        ICreateErrorInfo_SetSource(Create, L"LiberNT API test provider");
-        ICreateErrorInfo_SetDescription(Create, L"The requested operation could not be completed.");
-        hr = ICreateErrorInfo_QueryInterface(Create, &IID_IErrorInfo, (void **)&Info);
-        if (SUCCEEDED(hr))
-        {
-            SetErrorInfo(0, Info);
-            IErrorInfo_Release(Info);
-        }
-        ICreateErrorInfo_Release(Create);
+        ProviderErrorIid = iid;
+        SetErrorInfo(0, &MockErrorInfo);
+    }
+    else if (SUCCEEDED(create_mock_error_info(iid, ProviderRecords[0].Description, &info)))
+    {
+        SetErrorInfo(0, info);
+        IErrorInfo_Release(info);
     }
     return OLEDB_E_ERRORS_IN_COMMAND;
 }
@@ -585,6 +723,91 @@ TestProviderDiagnostics(void)
     IDispatch_Release(Connection);
 }
 
+static void
+CheckErrorLong(IDispatch *Error, PWSTR Property, LONG Expected)
+{
+    VARIANT Value = {0};
+
+    Invoke(Error, Property, DISPATCH_PROPERTYGET, NULL, 0, &Value, S_OK);
+    ok(V_VT(&Value) == VT_I4 && V_I4(&Value) == Expected, "%s returned type %u and value %#lx\n",
+       wine_dbgstr_w(Property), V_VT(&Value), V_I4(&Value));
+    VariantClear(&Value);
+}
+
+static void
+TestProviderErrorRecords(void)
+{
+    IDispatch *Connection = NewConnection(), *Errors;
+    ProbeConstruction *Construction;
+    VARIANT Args[3] = {0}, Index = {0}, Item = {0};
+    IEnumVARIANT *Enumerator;
+    HRESULT hr;
+    ULONG i, Fetched;
+
+    if (!Connection)
+        return;
+
+    hr = IDispatch_QueryInterface(Connection, &IID_ProbeConstruction, (void **)&Construction);
+    ok(hr == S_OK, "Connection construction returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = Construction->lpVtbl->Wrap(Construction, (IUnknown *)&MockInit, (IUnknown *)&MockRowset);
+        ok(hr == S_OK, "Wrapping the data source and session returned %#lx\n", hr);
+        Construction->lpVtbl->Release(Construction);
+    }
+    Errors = SUCCEEDED(hr) ? ReadErrors(Connection) : NULL;
+    if (Errors)
+    {
+        V_VT(&Args[0]) = VT_I4;
+        V_I4(&Args[0]) = 1;
+        V_VT(&Args[1]) = VT_ERROR;
+        V_ERROR(&Args[1]) = DISP_E_PARAMNOTFOUND;
+        V_VT(&Args[2]) = VT_BSTR;
+        V_BSTR(&Args[2]) = SysAllocString(L"SELECT 1");
+        ok(V_BSTR(&Args[2]) != NULL, "Allocating the command text failed\n");
+        if (V_BSTR(&Args[2]))
+        {
+            UseProviderRecords = TRUE;
+            Invoke(Connection, L"Execute", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, ProviderRecords[1].Result);
+            UseProviderRecords = FALSE;
+            CheckCount(Errors, ARRAY_SIZE(ProviderRecords));
+            Enumerator = GetEnum(Errors);
+            V_VT(&Index) = VT_I4;
+            for (i = 0; i < ARRAY_SIZE(ProviderRecords); ++i)
+            {
+                ULONG record = ARRAY_SIZE(ProviderRecords) - i - 1;
+
+                V_I4(&Index) = i;
+                Invoke(Errors, L"Item", DISPATCH_PROPERTYGET, &Index, 1, &Item, S_OK);
+                ok(V_VT(&Item) == VT_DISPATCH && V_DISPATCH(&Item), "Error %lu returned type %u\n", i, V_VT(&Item));
+                if (V_VT(&Item) == VT_DISPATCH && V_DISPATCH(&Item))
+                {
+                    CheckErrorLong(V_DISPATCH(&Item), L"Number", ProviderRecords[record].Result);
+                    CheckErrorLong(V_DISPATCH(&Item), L"NativeError", ProviderRecords[record].Native);
+                    CheckProviderText(V_DISPATCH(&Item), L"Description", ProviderRecords[record].Description);
+                }
+                VariantClear(&Item);
+                if (Enumerator)
+                {
+                    Fetched = 0;
+                    hr = IEnumVARIANT_Next(Enumerator, 1, &Item, &Fetched);
+                    ok(hr == S_OK && Fetched == 1 && V_VT(&Item) == VT_DISPATCH && V_DISPATCH(&Item),
+                       "Enumerating error %lu returned %#lx, %lu, type %u\n", i, hr, Fetched, V_VT(&Item));
+                    if (V_VT(&Item) == VT_DISPATCH && V_DISPATCH(&Item))
+                        CheckErrorLong(V_DISPATCH(&Item), L"Number", ProviderRecords[record].Result);
+                    VariantClear(&Item);
+                }
+            }
+            if (Enumerator) IEnumVARIANT_Release(Enumerator);
+            Invoke(Errors, L"Clear", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+            CheckCount(Errors, 0);
+        }
+        VariantClear(&Args[2]);
+        IDispatch_Release(Errors);
+    }
+    IDispatch_Release(Connection);
+}
+
 START_TEST(ConnectionErrors)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -598,5 +821,6 @@ START_TEST(ConnectionErrors)
     TestClosedTransactions();
     TestIdleCancel();
     TestProviderDiagnostics();
+    TestProviderErrorRecords();
     CoUninitialize();
 }

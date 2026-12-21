@@ -10,13 +10,15 @@
 #include "oledb.h"
 #include "msado15_backcompat.h"
 #include "msado15_private.h"
+#include <limits.h>
 #include <stdlib.h>
 
 struct errors
 {
     Errors iface;
     LONG refs;
-    Error *item;
+    ULONG count;
+    Error **items;
 };
 
 struct provider_error
@@ -24,6 +26,7 @@ struct provider_error
     Error iface;
     LONG refs;
     HRESULT number;
+    LONG native_error;
     IErrorInfo *info;
 };
 
@@ -164,7 +167,7 @@ static HRESULT WINAPI error_get_SQLState( Error *iface, BSTR *sql_state )
 static HRESULT WINAPI error_get_NativeError( Error *iface, LONG *native_error )
 {
     if (!native_error) return E_POINTER;
-    *native_error = 0;
+    *native_error = impl_from_Error(iface)->native_error;
     return S_OK;
 }
 
@@ -186,7 +189,7 @@ static const ErrorVtbl error_vtbl =
     error_get_NativeError
 };
 
-static Error *create_provider_error( HRESULT number, IErrorInfo *info )
+static Error *create_provider_error( HRESULT number, LONG native_error, IErrorInfo *info )
 {
     struct provider_error *error = calloc( 1, sizeof(*error) );
 
@@ -194,9 +197,18 @@ static Error *create_provider_error( HRESULT number, IErrorInfo *info )
     error->iface.lpVtbl = &error_vtbl;
     error->refs = 1;
     error->number = number;
+    error->native_error = native_error;
     error->info = info;
     IErrorInfo_AddRef( info );
     return &error->iface;
+}
+
+static void release_errors( Error **items, ULONG count )
+{
+    ULONG i;
+
+    for (i = 0; i < count; ++i) Error_Release( items[i] );
+    free( (void *)items );
 }
 
 static struct errors *impl_from_Errors( Errors *iface )
@@ -232,7 +244,7 @@ static ULONG WINAPI errors_Release( Errors *iface )
 
     if (!refs)
     {
-        if (errors->item) Error_Release( errors->item );
+        release_errors( errors->items, errors->count );
         free( errors );
     }
     return refs;
@@ -268,7 +280,7 @@ static HRESULT WINAPI errors_Invoke( Errors *iface, DISPID id, REFIID iid, LCID 
 static HRESULT WINAPI errors_get_Count( Errors *iface, LONG *count )
 {
     if (!count) return E_POINTER;
-    *count = !!impl_from_Errors(iface)->item;
+    *count = impl_from_Errors(iface)->count;
     return S_OK;
 }
 
@@ -277,7 +289,7 @@ struct errors_enum
     IEnumVARIANT iface;
     LONG refs;
     Errors *source;
-    BOOL consumed;
+    ULONG position;
 };
 
 static struct errors_enum *impl_from_IEnumVARIANT( IEnumVARIANT *iface )
@@ -285,7 +297,7 @@ static struct errors_enum *impl_from_IEnumVARIANT( IEnumVARIANT *iface )
     return CONTAINING_RECORD( iface, struct errors_enum, iface );
 }
 
-static HRESULT create_errors_enum( Errors *source, BOOL consumed, IEnumVARIANT **out );
+static HRESULT create_errors_enum( Errors *source, ULONG position, IEnumVARIANT **out );
 
 static HRESULT WINAPI errors_enum_QueryInterface( IEnumVARIANT *iface, REFIID iid, void **obj )
 {
@@ -322,34 +334,42 @@ static HRESULT WINAPI errors_enum_Next( IEnumVARIANT *iface, ULONG requested, VA
 {
     struct errors_enum *enumerator = impl_from_IEnumVARIANT( iface );
     struct errors *errors = impl_from_Errors( enumerator->source );
+    ULONG count, i;
+
     if (fetched) *fetched = 0;
     if (!requested) return S_OK;
     if (!values || (requested != 1 && !fetched)) return E_POINTER;
-    if (enumerator->consumed || !errors->item) return S_FALSE;
+    if (enumerator->position >= errors->count) return S_FALSE;
 
-    VariantInit( values );
-    V_VT(values) = VT_DISPATCH;
-    V_DISPATCH(values) = (IDispatch *)errors->item;
-    Error_AddRef( errors->item );
-    enumerator->consumed = TRUE;
-    if (fetched) *fetched = 1;
-    return requested == 1 ? S_OK : S_FALSE;
+    count = min( requested, errors->count - enumerator->position );
+    for (i = 0; i < count; ++i)
+    {
+        Error *item = errors->items[enumerator->position + i];
+
+        VariantInit( &values[i] );
+        V_VT(&values[i]) = VT_DISPATCH;
+        V_DISPATCH(&values[i]) = (IDispatch *)item;
+        Error_AddRef( item );
+    }
+    enumerator->position += count;
+    if (fetched) *fetched = count;
+    return count == requested ? S_OK : S_FALSE;
 }
 
 static HRESULT WINAPI errors_enum_Skip( IEnumVARIANT *iface, ULONG requested )
 {
     struct errors_enum *enumerator = impl_from_IEnumVARIANT( iface );
+    ULONG size = impl_from_Errors(enumerator->source)->count;
+    ULONG count = 0;
 
-    if (!requested) return S_OK;
-    if (enumerator->consumed || !impl_from_Errors(enumerator->source)->item) return S_FALSE;
-
-    enumerator->consumed = TRUE;
-    return requested == 1 ? S_OK : S_FALSE;
+    if (enumerator->position < size) count = min( requested, size - enumerator->position );
+    enumerator->position += count;
+    return count == requested ? S_OK : S_FALSE;
 }
 
 static HRESULT WINAPI errors_enum_Reset( IEnumVARIANT *iface )
 {
-    impl_from_IEnumVARIANT(iface)->consumed = FALSE;
+    impl_from_IEnumVARIANT(iface)->position = 0;
     return S_OK;
 }
 
@@ -357,7 +377,7 @@ static HRESULT WINAPI errors_enum_Clone( IEnumVARIANT *iface, IEnumVARIANT **out
 {
     struct errors_enum *enumerator = impl_from_IEnumVARIANT( iface );
 
-    return create_errors_enum( enumerator->source, enumerator->consumed, out );
+    return create_errors_enum( enumerator->source, enumerator->position, out );
 }
 
 static const IEnumVARIANTVtbl errors_enum_vtbl =
@@ -371,7 +391,7 @@ static const IEnumVARIANTVtbl errors_enum_vtbl =
     errors_enum_Clone
 };
 
-static HRESULT create_errors_enum( Errors *source, BOOL consumed, IEnumVARIANT **out )
+static HRESULT create_errors_enum( Errors *source, ULONG position, IEnumVARIANT **out )
 {
     struct errors_enum *enumerator;
 
@@ -382,7 +402,7 @@ static HRESULT create_errors_enum( Errors *source, BOOL consumed, IEnumVARIANT *
     enumerator->iface.lpVtbl = &errors_enum_vtbl;
     enumerator->refs = 1;
     enumerator->source = source;
-    enumerator->consumed = consumed;
+    enumerator->position = position;
     Errors_AddRef( source );
     *out = &enumerator->iface;
     return S_OK;
@@ -395,7 +415,7 @@ static HRESULT WINAPI errors_NewEnum( Errors *iface, IUnknown **enumerator )
 
     if (!enumerator) return E_POINTER;
     *enumerator = NULL;
-    hr = create_errors_enum( iface, FALSE, &child );
+    hr = create_errors_enum( iface, 0, &child );
     if (SUCCEEDED(hr)) *enumerator = (IUnknown *)child;
     return hr;
 }
@@ -409,15 +429,17 @@ static HRESULT WINAPI errors_get_Item( Errors *iface, VARIANT index, Error **err
 {
     struct errors *errors = impl_from_Errors( iface );
     VARIANT ordinal = {0};
+    LONG i;
 
     if (!error) return E_POINTER;
     *error = NULL;
-    if (!errors->item || V_VT(&index) == VT_EMPTY || V_VT(&index) == VT_NULL ||
+    if (!errors->count || V_VT(&index) == VT_EMPTY || V_VT(&index) == VT_NULL ||
         FAILED(VariantChangeType( &ordinal, &index, VARIANT_NOVALUEPROP, VT_I4 )))
         return MAKE_ADO_HRESULT( adErrItemNotFound );
-    if (V_I4(&ordinal)) return MAKE_ADO_HRESULT( adErrItemNotFound );
+    i = V_I4(&ordinal);
+    if (i < 0 || (ULONG)i >= errors->count) return MAKE_ADO_HRESULT( adErrItemNotFound );
 
-    *error = errors->item;
+    *error = errors->items[i];
     Error_AddRef( *error );
     return S_OK;
 }
@@ -425,11 +447,12 @@ static HRESULT WINAPI errors_get_Item( Errors *iface, VARIANT index, Error **err
 static HRESULT WINAPI errors_Clear( Errors *iface )
 {
     struct errors *errors = impl_from_Errors( iface );
+    Error **items = errors->items;
+    ULONG count = errors->count;
 
-    Error *item = errors->item;
-
-    errors->item = NULL;
-    if (item) Error_Release( item );
+    errors->items = NULL;
+    errors->count = 0;
+    release_errors( items, count );
     return S_OK;
 }
 
@@ -461,14 +484,74 @@ HRESULT Errors_create( Errors **out )
     return S_OK;
 }
 
+static Error *read_provider_record( IErrorRecords *records, ULONG index )
+{
+    ERRORINFO basic;
+    IErrorInfo *info;
+    Error *error;
+
+    if (FAILED(IErrorRecords_GetBasicErrorInfo( records, index, &basic ))) return NULL;
+    if (FAILED(IErrorRecords_GetErrorInfo( records, index, GetUserDefaultLCID(), &info )) || !info)
+        return NULL;
+
+    error = create_provider_error( basic.hrError, basic.dwMinor, info );
+    IErrorInfo_Release( info );
+    return error;
+}
+
+static Error **read_provider_records( IErrorInfo *info, ULONG *size )
+{
+    IErrorRecords *records;
+    Error **items = NULL;
+    ULONG count, i;
+
+    if (FAILED(IErrorInfo_QueryInterface( info, &IID_IErrorRecords, (void **)&records )) || !records)
+        return NULL;
+    if (SUCCEEDED(IErrorRecords_GetRecordCount( records, &count )) && count && count <= LONG_MAX)
+        items = (Error **)calloc( count, sizeof(*items) );
+
+    if (items)
+    {
+        for (i = 0; i < count; ++i)
+        {
+            items[i] = read_provider_record( records, count - i - 1 );
+            if (!items[i])
+            {
+                release_errors( items, i );
+                items = NULL;
+                break;
+            }
+        }
+        if (items) *size = count;
+    }
+    IErrorRecords_Release( records );
+    return items;
+}
+
 HRESULT Errors_record( Errors *iface, HRESULT result, IErrorInfo *info )
 {
     struct errors *errors = impl_from_Errors( iface );
-    Error *item = create_provider_error( result, info );
+    ULONG count;
+    HRESULT first;
+    Error **items = read_provider_records( info, &count );
 
-    if (!item) return E_OUTOFMEMORY;
+    if (!items)
+    {
+        items = (Error **)malloc( sizeof(*items) );
+        if (!items) return result;
+
+        items[0] = create_provider_error( result, 0, info );
+        if (!items[0])
+        {
+            free( (void *)items );
+            return result;
+        }
+        count = 1;
+    }
 
     Errors_Clear( iface );
-    errors->item = item;
-    return S_OK;
+    errors->items = items;
+    errors->count = count;
+    first = impl_from_Error(items[0])->number;
+    return FAILED(first) ? first : result;
 }
