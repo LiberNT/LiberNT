@@ -14,6 +14,7 @@ list(APPEND SOURCE
     EditCreateNotify.c
     EditImeContext.c
     imagelist.c
+    ListBoxScrollTimer.c
     ListViewActivate.c
     ListViewEmptyMarkup.c
     ListViewArrangeScroll.c

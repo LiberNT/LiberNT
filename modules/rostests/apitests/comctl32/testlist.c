@@ -15,6 +15,7 @@ extern void func_ImageListApi(void);
 extern void func_ImageListResize(void);
 extern void func_ImageListResizeEdges(void);
 extern void func_ImageListStatistics(void);
+extern void func_ListBoxScrollTimer(void);
 extern void func_ListViewActivate(void);
 extern void func_ListViewEmptyMarkup(void);
 extern void func_ListViewArrangeScroll(void);
@@ -76,6 +77,7 @@ const struct test winetest_testlist[] =
     { "ImageListResize", func_ImageListResize },
     { "ImageListResizeEdges", func_ImageListResizeEdges },
     { "ImageListStatistics", func_ImageListStatistics },
+    { "ListBoxScrollTimer", func_ListBoxScrollTimer },
     { "ListViewActivate", func_ListViewActivate },
     { "ListViewEmptyMarkup", func_ListViewEmptyMarkup },
     { "ListViewArrangeScroll", func_ListViewArrangeScroll },

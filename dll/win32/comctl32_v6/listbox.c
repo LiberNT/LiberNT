@@ -46,6 +46,9 @@ WINE_DEFAULT_DEBUG_CHANNEL(listbox);
 #define LB_TIMER_ID  2
 #ifdef __REACTOS__
 #define LB_SEARCH_TIMER_ID  3
+/* user32 exports no system timer calls, so the list box timers are window timers */
+#define SetSystemTimer SetTimer
+#define KillSystemTimer KillTimer
 #endif
 
 /* flag listbox changed while setredraw false - internal style */
@@ -3189,14 +3192,18 @@ static LRESULT CALLBACK LISTBOX_WindowProc( HWND hwnd, UINT msg, WPARAM wParam, 
     case WM_CHAR:
         return LISTBOX_HandleChar( descr, wParam );
 
-    case WM_SYSTIMER:
 #ifdef __REACTOS__
+    case WM_TIMER:
         if (wParam == LB_SEARCH_TIMER_ID)
         {
             KillSystemTimer( descr->self, LB_SEARCH_TIMER_ID );
             descr->search_len = 0;
             return 0;
         }
+        if (wParam != LB_TIMER_ID)
+            break;
+#else
+    case WM_SYSTIMER:
 #endif
         return LISTBOX_HandleSystemTimer( descr );
     case WM_ERASEBKGND:
