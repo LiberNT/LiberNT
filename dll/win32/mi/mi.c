@@ -68,6 +68,7 @@ typedef struct _MI_OPERATION_IMPL
     MI_Result Result;
     MI_Char *ErrorMessage;
     MI_Instance *Details;
+    MI_CLASS_CACHE Classes;
     MI_OperationCallbacks Callbacks;
     BOOL HasCallbacks;
     MI_Operation *Handle;
@@ -759,8 +760,11 @@ MiParseDatetime(const WCHAR *Text, MI_Datetime *Datetime)
     return Ok;
 }
 
+static BOOL MiEmbeddedFromVariant(MI_Type Type, VARIANT *Variant, const MI_Char *NameSpace, MI_CLASS_CACHE *Cache,
+                                  MI_Instance **Out);
+
 static BOOL
-MiScalarFromVariant(MI_Type Type, VARIANT *Variant, void *Out)
+MiScalarFromVariant(MI_Type Type, VARIANT *Variant, const MI_Char *NameSpace, MI_CLASS_CACHE *Cache, void *Out)
 {
     VARIANT Converted;
     BOOL Ok = TRUE;
@@ -772,6 +776,8 @@ MiScalarFromVariant(MI_Type Type, VARIANT *Variant, void *Out)
         *(MI_Char **)Out = MiStrDup(V_BSTR(Variant) ? V_BSTR(Variant) : L"");
         return *(MI_Char **)Out != NULL;
     }
+    if (Type == MI_INSTANCE || Type == MI_REFERENCE)
+        return MiEmbeddedFromVariant(Type, Variant, NameSpace, Cache, Out);
     if (Type == MI_DATETIME)
         return V_VT(Variant) == VT_BSTR && MiParseDatetime(V_BSTR(Variant), (MI_Datetime *)Out);
     if ((Type == MI_UINT64 || Type == MI_SINT64) && V_VT(Variant) == VT_BSTR)
@@ -822,7 +828,8 @@ MiScalarFromVariant(MI_Type Type, VARIANT *Variant, void *Out)
 }
 
 static BOOL
-MiArrayFromVariant(MI_Type Type, VARIANT *Variant, MI_Value *Value)
+MiArrayFromVariant(MI_Type Type, VARIANT *Variant, const MI_Char *NameSpace, MI_CLASS_CACHE *Cache,
+                   MI_Value *Value)
 {
     MI_Type Scalar = (MI_Type)(Type & ~MI_ARRAY);
     SAFEARRAY *Array;
@@ -854,7 +861,7 @@ MiArrayFromVariant(MI_Type Type, VARIANT *Variant, MI_Value *Value)
         }
         else if (FAILED(SafeArrayGetElement(Array, &Index, &V_I8(&Item))))
             break;
-        if (!MiScalarFromVariant(Scalar, &Item, (BYTE *)Value->array.data + i * Size))
+        if (!MiScalarFromVariant(Scalar, &Item, NameSpace, Cache, (BYTE *)Value->array.data + i * Size))
         {
             VariantClear(&Item);
             break;
@@ -870,7 +877,7 @@ MiArrayFromVariant(MI_Type Type, VARIANT *Variant, MI_Value *Value)
 }
 
 static MI_Result
-MiInstanceFromWbem(IWbemClassObject *Object, MI_INSTANCE_IMPL **Out)
+MiInstanceFromWbem(IWbemClassObject *Object, MI_CLASS_CACHE *Cache, MI_INSTANCE_IMPL **Out)
 {
     MI_INSTANCE_IMPL *Instance;
     VARIANT Variant;
@@ -909,14 +916,12 @@ MiInstanceFromWbem(IWbemClassObject *Object, MI_INSTANCE_IMPL **Out)
         MI_Value Owned;
 
         memset(&Owned, 0, sizeof(Owned));
-        if (V_VT(&Variant) == VT_NULL || V_VT(&Variant) == VT_EMPTY || Type == MI_REFERENCE ||
-            Type == MI_INSTANCE || Type == MI_REFERENCEA || Type == MI_INSTANCEA)
+        if (V_VT(&Variant) == VT_NULL || V_VT(&Variant) == VT_EMPTY)
         {
-            /* FIXME: references and embedded objects are reported as null values */
             Flags = MI_FLAG_NULL;
         }
-        else if (MiIsArray(Type) ? !MiArrayFromVariant(Type, &Variant, &Owned)
-                                 : !MiScalarFromVariant(Type, &Variant, &Owned))
+        else if (MiIsArray(Type) ? !MiArrayFromVariant(Type, &Variant, Instance->NameSpace, Cache, &Owned)
+                                 : !MiScalarFromVariant(Type, &Variant, Instance->NameSpace, Cache, &Owned))
         {
             Flags = MI_FLAG_NULL;
             memset(&Owned, 0, sizeof(Owned));
@@ -935,6 +940,49 @@ MiInstanceFromWbem(IWbemClassObject *Object, MI_INSTANCE_IMPL **Out)
     }
     *Out = Instance;
     return MI_RESULT_OK;
+}
+
+static BOOL
+MiEmbeddedFromVariant(MI_Type Type, VARIANT *Variant, const MI_Char *NameSpace, MI_CLASS_CACHE *Cache,
+                                  MI_Instance **Out)
+{
+    MI_INSTANCE_IMPL *Instance;
+    IWbemClassObject *Object;
+
+    *Out = NULL;
+    if (Type == MI_REFERENCE)
+    {
+        if (V_VT(Variant) == VT_BSTR && V_BSTR(Variant))
+            *Out = MiInstanceFromPath(Cache, V_BSTR(Variant), NameSpace);
+        return *Out != NULL;
+    }
+    if (V_VT(Variant) != VT_UNKNOWN || !V_UNKNOWN(Variant) ||
+        FAILED(IUnknown_QueryInterface(V_UNKNOWN(Variant), &IID_IWbemClassObject, (void **)&Object)))
+    {
+        return FALSE;
+    }
+    if (MiInstanceFromWbem(Object, Cache, &Instance) == MI_RESULT_OK)
+        *Out = &Instance->Base;
+    IWbemClassObject_Release(Object);
+    return *Out != NULL;
+}
+
+MI_Instance *
+MiReadClass(MI_CLASS_CACHE *Cache, const MI_Char *ClassName)
+{
+    MI_INSTANCE_IMPL *Instance = NULL;
+    IWbemClassObject *Object = NULL;
+    BSTR Path;
+
+    if (!Cache->Services || !(Path = SysAllocString(ClassName)))
+        return NULL;
+    if (SUCCEEDED(IWbemServices_GetObject(Cache->Services, Path, 0, NULL, &Object, NULL)))
+    {
+        MiInstanceFromWbem(Object, Cache, &Instance);
+        IWbemClassObject_Release(Object);
+    }
+    SysFreeString(Path);
+    return Instance ? &Instance->Base : NULL;
 }
 
 static MI_Result
@@ -1051,7 +1099,7 @@ MiOperationCollect(MI_OPERATION_IMPL *Operation, IEnumWbemClassObject *Enum)
         {
             MI_INSTANCE_IMPL *Instance;
 
-            Result = MiInstanceFromWbem(Object, &Instance);
+            Result = MiInstanceFromWbem(Object, &Operation->Classes, &Instance);
             if (Result == MI_RESULT_OK && (Result = MiOperationAdd(Operation, Instance)) != MI_RESULT_OK)
                 MiInstance_Delete(&Instance->Base);
         }
@@ -1061,34 +1109,13 @@ MiOperationCollect(MI_OPERATION_IMPL *Operation, IEnumWbemClassObject *Enum)
 }
 
 static MI_Result
-MiOperationExecute(MI_OPERATION_IMPL *Operation)
+MiOperationRun(MI_OPERATION_IMPL *Operation, IWbemServices *Services)
 {
-    IWbemLocator *Locator = NULL;
-    IWbemServices *Services = NULL;
     IEnumWbemClassObject *Enum = NULL;
     IWbemClassObject *Object = NULL;
-    BSTR NameSpace, Text = NULL, Language = NULL;
+    BSTR Text, Language = NULL;
     MI_Result Result;
     HRESULT Hr;
-    WCHAR *p;
-
-    if (Operation->Kind == MiOperationComplete || Operation->Kind == MiOperationClass)
-        return Operation->Result;
-    for (p = Operation->NameSpace; *p; p++)
-    {
-        if (*p == '/')
-            *p = '\\';
-    }
-    Hr = CoCreateInstance(&CLSID_WbemLocator, NULL, CLSCTX_INPROC_SERVER, &IID_IWbemLocator, (void **)&Locator);
-    if (FAILED(Hr))
-        return MiOperationClientError(Operation, Hr, NULL);
-    NameSpace = SysAllocString(Operation->NameSpace);
-    Hr = NameSpace ? IWbemLocator_ConnectServer(Locator, NameSpace, NULL, NULL, NULL, 0, NULL, NULL, &Services)
-                   : E_OUTOFMEMORY;
-    SysFreeString(NameSpace);
-    IWbemLocator_Release(Locator);
-    if (FAILED(Hr))
-        return MiOperationClientError(Operation, Hr, NULL);
 
     Text = SysAllocString(Operation->Text);
     if (!Text)
@@ -1114,7 +1141,7 @@ MiOperationExecute(MI_OPERATION_IMPL *Operation)
     {
         MI_INSTANCE_IMPL *Instance;
 
-        Result = MiInstanceFromWbem(Object, &Instance);
+        Result = MiInstanceFromWbem(Object, &Operation->Classes, &Instance);
         if (Result == MI_RESULT_OK && (Result = MiOperationAdd(Operation, Instance)) != MI_RESULT_OK)
             MiInstance_Delete(&Instance->Base);
     }
@@ -1122,9 +1149,43 @@ MiOperationExecute(MI_OPERATION_IMPL *Operation)
         IWbemClassObject_Release(Object);
     if (Enum)
         IEnumWbemClassObject_Release(Enum);
-    IWbemServices_Release(Services);
     SysFreeString(Text);
     SysFreeString(Language);
+    return Result;
+}
+
+static MI_Result
+MiOperationExecute(MI_OPERATION_IMPL *Operation)
+{
+    IWbemLocator *Locator = NULL;
+    IWbemServices *Services = NULL;
+    BSTR NameSpace;
+    MI_Result Result;
+    HRESULT Hr;
+    WCHAR *p;
+
+    if (Operation->Kind == MiOperationComplete || Operation->Kind == MiOperationClass)
+        return Operation->Result;
+    for (p = Operation->NameSpace; *p; p++)
+    {
+        if (*p == '/')
+            *p = '\\';
+    }
+    Hr = CoCreateInstance(&CLSID_WbemLocator, NULL, CLSCTX_INPROC_SERVER, &IID_IWbemLocator, (void **)&Locator);
+    if (FAILED(Hr))
+        return MiOperationClientError(Operation, Hr, NULL);
+    NameSpace = SysAllocString(Operation->NameSpace);
+    Hr = NameSpace ? IWbemLocator_ConnectServer(Locator, NameSpace, NULL, NULL, NULL, 0, NULL, NULL, &Services)
+                   : E_OUTOFMEMORY;
+    SysFreeString(NameSpace);
+    IWbemLocator_Release(Locator);
+    if (FAILED(Hr))
+        return MiOperationClientError(Operation, Hr, NULL);
+
+    Operation->Classes.Services = Services;
+    Result = MiOperationRun(Operation, Services);
+    MiFreeClassCache(&Operation->Classes);
+    IWbemServices_Release(Services);
     return Result;
 }
 

@@ -4,6 +4,7 @@ list(APPEND SOURCE
     common.c
     ErrorDetails.c
     LastResult.c
+    Reference.c
     testlist.c)
 
 add_executable(mi_apitest ${SOURCE})
