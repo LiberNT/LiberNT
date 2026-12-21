@@ -326,8 +326,10 @@ static ULONG WINAPI command_Release( _Command *iface )
 #ifdef __LIBERNT__
         SysFreeString(command->dialect);
         if (command->stream) IUnknown_Release(command->stream);
-#endif
+        SysFreeString(command->text);
+#else
         free( command->text );
+#endif
         free( command );
     }
     return ref;
@@ -428,7 +430,15 @@ static HRESULT WINAPI command_get_CommandText( _Command *iface, BSTR *text )
 
     TRACE( "%p, %p\n", command, text );
 
+#ifdef __LIBERNT__
+    if (command->text)
+    {
+        cmd_text = SysAllocStringLen(command->text, SysStringLen(command->text));
+        if (!cmd_text) return E_OUTOFMEMORY;
+    }
+#else
     if (command->text && !(cmd_text = SysAllocString( command->text ))) return E_OUTOFMEMORY;
+#endif
     *text = cmd_text;
     return S_OK;
 }
@@ -436,20 +446,32 @@ static HRESULT WINAPI command_get_CommandText( _Command *iface, BSTR *text )
 static HRESULT WINAPI command_put_CommandText( _Command *iface, BSTR text )
 {
     struct command *command = impl_from_Command( iface );
+#ifdef __LIBERNT__
+    BSTR source = NULL;
+#else
     WCHAR *source = NULL;
+#endif
 
     TRACE( "%p, %s\n", command, debugstr_w( text ) );
 
-    if (text && !(source = wcsdup( text ))) return E_OUTOFMEMORY;
-    free( command->text );
-    command->text = source;
 #ifdef __LIBERNT__
+    if (text)
+    {
+        source = SysAllocStringLen(text, SysStringLen(text));
+        if (!source) return E_OUTOFMEMORY;
+    }
+    SysFreeString(command->text);
+    command->text = source;
     if (command->stream)
     {
         IUnknown *stream = command->stream;
         command->stream = NULL;
         IUnknown_Release(stream);
     }
+#else
+    if (text && !(source = wcsdup( text ))) return E_OUTOFMEMORY;
+    free( command->text );
+    command->text = source;
 #endif
     return S_OK;
 }
@@ -870,7 +892,7 @@ static HRESULT WINAPI command_putref_CommandStream( _Command *iface, IUnknown *s
     TRACE("%p, %p\n", command, stream);
     if (stream) IUnknown_AddRef(stream);
     command->stream = stream;
-    free(command->text);
+    SysFreeString(command->text);
     command->text = NULL;
     if (previous) IUnknown_Release(previous);
     return S_OK;
@@ -900,15 +922,22 @@ static HRESULT WINAPI command_get_CommandStream( _Command *iface, VARIANT *strea
 static HRESULT WINAPI command_put_Dialect( _Command *iface, BSTR dialect )
 {
 #ifdef __LIBERNT__
+    enum { guid_length = 38 };
     struct command *command = impl_from_Command(iface);
+    WCHAR guid_text[guid_length + 1];
     GUID guid;
     BSTR copy;
+    UINT length = SysStringLen(dialect);
 
     TRACE("%p, %s\n", command, debugstr_w(dialect));
-    if (SysStringLen(dialect) != 38 || FAILED(IIDFromString(dialect, &guid)))
+    if (length < guid_length || dialect[0] != '{' || dialect[guid_length - 1] != '}')
+        return MAKE_ADO_HRESULT(adErrInvalidArgument);
+    memcpy(guid_text, dialect, guid_length * sizeof(WCHAR));
+    guid_text[guid_length] = 0;
+    if (FAILED(IIDFromString(guid_text, &guid)))
         return MAKE_ADO_HRESULT(adErrInvalidArgument);
 
-    copy = SysAllocString(dialect);
+    copy = SysAllocStringLen(dialect, length);
     if (!copy) return E_OUTOFMEMORY;
     SysFreeString(command->dialect);
     command->dialect = copy;
@@ -927,7 +956,8 @@ static HRESULT WINAPI command_get_Dialect( _Command *iface, BSTR *dialect )
 
     TRACE("%p, %p\n", command, dialect);
     if (!dialect) return E_POINTER;
-    *dialect = SysAllocString(command->dialect ? command->dialect : default_dialect);
+    *dialect = command->dialect ? SysAllocStringLen(command->dialect, SysStringLen(command->dialect))
+                               : SysAllocString(default_dialect);
     return *dialect ? S_OK : E_OUTOFMEMORY;
 #else
     FIXME( "%p, %p\n", iface, dialect );

@@ -114,7 +114,7 @@ TestBoolean(IDispatch *Command, PWSTR Name)
 }
 
 static void
-CheckString(IDispatch *Command, PWSTR Name, PCWSTR Expected)
+CheckStringLen(IDispatch *Command, PWSTR Name, PCWSTR Expected, UINT Length)
 {
     VARIANT Result = {0};
 
@@ -123,10 +123,16 @@ CheckString(IDispatch *Command, PWSTR Name, PCWSTR Expected)
     if (V_VT(&Result) == VT_BSTR)
     {
         BSTR Text = V_BSTR(&Result);
-        ok(Expected ? Text && !wcscmp(Text, Expected) : !Text,
+        ok(SysStringLen(Text) == Length && (!Expected || (Text && !memcmp(Text, Expected, Length * sizeof(WCHAR)))),
            "%s is %s, expected %s\n", wine_dbgstr_w(Name), wine_dbgstr_w(Text), wine_dbgstr_w(Expected));
     }
     VariantClear(&Result);
+}
+
+static void
+CheckString(IDispatch *Command, PWSTR Name, PCWSTR Expected)
+{
+    CheckStringLen(Command, Name, Expected, Expected ? wcslen(Expected) : 0);
 }
 
 static void
@@ -151,6 +157,9 @@ TestDialect(IDispatch *Command)
 {
     static const WCHAR Default[] = L"{C8B521FB-5CF3-11CE-ADE5-00AA0044773D}";
     static const WCHAR Dialect[] = L"{5d531cb2-e6ed-11d2-b252-00c04f681b71}";
+    static const WCHAR WithSuffix[] = L"{5d531cb2-e6ed-11d2-b252-00c04f681b71} suffix";
+    static const WCHAR Embedded[] = L"{5d531cb2-e6ed-11d2-b252-00c04f681b71}\0suffix";
+    VARIANT Arg = {0};
 
     CheckString(Command, L"Dialect", Default);
     PutString(Command, L"Dialect", Dialect, S_OK);
@@ -160,6 +169,18 @@ TestDialect(IDispatch *Command)
     PutString(Command, L"Dialect", L"", ADO_E_INVALID_ARGUMENT);
     PutString(Command, L"Dialect", NULL, ADO_E_INVALID_ARGUMENT);
     CheckString(Command, L"Dialect", Dialect);
+    PutString(Command, L"Dialect", WithSuffix, S_OK);
+    CheckString(Command, L"Dialect", WithSuffix);
+
+    V_VT(&Arg) = VT_BSTR;
+    V_BSTR(&Arg) = SysAllocStringLen(Embedded, ARRAY_SIZE(Embedded) - 1);
+    ok(V_BSTR(&Arg) != NULL, "Failed to allocate a dialect with a suffix\n");
+    if (V_BSTR(&Arg))
+    {
+        InvokeCommand(Command, L"Dialect", DISPATCH_PROPERTYPUT, &Arg, NULL, S_OK);
+        CheckStringLen(Command, L"Dialect", Embedded, ARRAY_SIZE(Embedded) - 1);
+        VariantClear(&Arg);
+    }
 }
 
 static void
@@ -207,6 +228,30 @@ TestCommandStream(IDispatch *Command)
     IUnknown_Release(Stream);
 }
 
+static void
+TestCommandText(IDispatch *Command)
+{
+    static const WCHAR Text[] = L"A\0B";
+    VARIANT Arg = {0};
+
+    CheckString(Command, L"CommandText", NULL);
+    PutString(Command, L"CommandText", L"", S_OK);
+    CheckString(Command, L"CommandText", L"");
+
+    V_VT(&Arg) = VT_BSTR;
+    V_BSTR(&Arg) = SysAllocStringLen(Text, ARRAY_SIZE(Text) - 1);
+    ok(V_BSTR(&Arg) != NULL, "Failed to allocate command text\n");
+    if (V_BSTR(&Arg))
+    {
+        InvokeCommand(Command, L"CommandText", DISPATCH_PROPERTYPUT, &Arg, NULL, S_OK);
+        CheckStringLen(Command, L"CommandText", Text, ARRAY_SIZE(Text) - 1);
+        VariantClear(&Arg);
+    }
+
+    PutString(Command, L"CommandText", NULL, S_OK);
+    CheckString(Command, L"CommandText", NULL);
+}
+
 START_TEST(Command)
 {
     IDispatch *Command, *Other;
@@ -227,6 +272,7 @@ START_TEST(Command)
         TestBoolean(Command, L"NamedParameters");
         TestDialect(Command);
         TestCommandStream(Command);
+        TestCommandText(Command);
         InvokeCommand(Command, L"Cancel", DISPATCH_METHOD, NULL, NULL, S_OK);
         CheckLong(Command, L"State", 0);
         CheckLong(Command, L"CommandTimeout", LONG_MAX);
