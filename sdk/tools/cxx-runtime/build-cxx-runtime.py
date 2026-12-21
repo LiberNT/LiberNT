@@ -18,6 +18,8 @@ TARGETS = {
     ('arm64', False): ('aarch64-w64-mingw32', 'aarch64', 'aarch64', '-marm64x',
                        ['-DCOMPILER_RT_HAS_AARCH64_SME=OFF']),
     ('arm', False): ('arm-w64-mingw32', 'arm', 'arm', '', []),
+    ('loongarch64', False): ('loongarch64-w64-mingw32-elf', 'loongarch64', 'loongarch64',
+                             '-march=loongarch64 -mtune=loongarch64 -mabi=lp64d -fshort-wchar -mno-relax', []),
     ('riscv64', False): ('riscv64-w64-mingw32', 'riscv64', 'riscv64',
                          '-march=rv64gc -mabi=lp64 -mcmodel=medany -mno-relax', []),
     ('ppc', False): ('powerpcle-w64-mingw32', 'ppc', 'powerpcle', '-mcpu=604 -D_PPC_',

@@ -39,6 +39,10 @@ else()
     add_compile_options(-U_USE_PSEH3)
 endif()
 
+if(ARCH STREQUAL "loongarch64")
+    set(USE_DUMMY_PSEH 1)
+endif()
+
 if(NOT DEFINED USE_DUMMY_PSEH)
     set(USE_DUMMY_PSEH 0)
 endif()
@@ -185,6 +189,13 @@ elseif(ARCH STREQUAL "arm64")
     if(NOT ARM64EC_RUNTIME)
         add_compile_options("$<$<NOT:$<COMPILE_LANGUAGE:ASM>>:-moutline-atomics>")
     endif()
+elseif(ARCH STREQUAL "loongarch64")
+    add_compile_options(-mabi=lp64d -fno-builtin -fshort-wchar)
+    if(CMAKE_C_COMPILER_TARGET STREQUAL "loongarch64-unknown-elf")
+        add_compile_options(-Wshorten-64-to-32 -Werror=shorten-64-to-32)
+    endif()
+    add_compile_options(-Wno-unknown-attributes)
+    add_compile_options("$<$<NOT:$<COMPILE_LANGUAGE:ASM>>:-fno-builtin-memcpy;-fno-builtin-memmove;-fno-builtin-memset>")
 elseif(ARCH STREQUAL "riscv64")
     add_compile_options(-mabi=lp64 -mcmodel=medany -mno-relax)
     add_compile_options("$<$<NOT:$<COMPILE_LANGUAGE:ASM>>:-fno-builtin-memcpy;-fno-builtin-memmove;-fno-builtin-memset>")
@@ -229,6 +240,8 @@ elseif(ARCH STREQUAL "arm64")
     endif()
 elseif(ARCH STREQUAL "riscv64")
     set(LLVM_DLLTOOL_MACHINE riscv64)
+elseif(ARCH STREQUAL "loongarch64")
+    set(LLVM_DLLTOOL_MACHINE loongarch64)
 elseif(ARCH STREQUAL "ppc")
     set(LLVM_DLLTOOL_MACHINE ppc)
 endif()
@@ -296,6 +309,19 @@ else()
     set(CMAKE_RC_CREATE_SHARED_LIBRARY "<CMAKE_C_COMPILER> -shared -Wl,--start-group ${CMAKE_C_FLAGS} <CMAKE_SHARED_LIBRARY_C_FLAGS> <LINK_FLAGS> ${_pdb_name_flags} -o <TARGET> <OBJECTS> <LINK_LIBRARIES> -Wl,--end-group")
 endif()
 
+if(ARCH STREQUAL "loongarch64")
+    find_program(REACTOS_LA64_PYTHON NAMES python3 REQUIRED)
+    set(_reactos_la64_link "${REACTOS_LA64_PYTHON} ${REACTOS_SOURCE_DIR}/sdk/cmake/loongarch64_link.py")
+    set(CMAKE_C_LINK_EXECUTABLE "${_reactos_la64_link} exe <TARGET> <OBJECTS> <LINK_LIBRARIES> <LINK_FLAGS>")
+    set(CMAKE_CXX_LINK_EXECUTABLE "${_reactos_la64_link} exe <TARGET> <OBJECTS> <LINK_LIBRARIES> <LINK_FLAGS>")
+    set(CMAKE_C_CREATE_SHARED_LIBRARY "${_reactos_la64_link} dll <TARGET> <OBJECTS> <LINK_LIBRARIES> <LINK_FLAGS>")
+    set(CMAKE_CXX_CREATE_SHARED_LIBRARY "${_reactos_la64_link} dll <TARGET> <OBJECTS> <LINK_LIBRARIES> <LINK_FLAGS>")
+    set(CMAKE_C_CREATE_SHARED_MODULE "${_reactos_la64_link} dll <TARGET> <OBJECTS> <LINK_LIBRARIES> <LINK_FLAGS>")
+    set(CMAKE_CXX_CREATE_SHARED_MODULE "${_reactos_la64_link} dll <TARGET> <OBJECTS> <LINK_LIBRARIES> <LINK_FLAGS>")
+    set(CMAKE_RC_CREATE_SHARED_LIBRARY "${_reactos_la64_link} dll <TARGET> <OBJECTS> <LINK_LIBRARIES> <LINK_FLAGS>")
+    set(CMAKE_RC_CREATE_SHARED_MODULE "${_reactos_la64_link} dll <TARGET> <OBJECTS> <LINK_LIBRARIES> <LINK_FLAGS>")
+endif()
+
 set(CMAKE_C_CREATE_SHARED_MODULE ${CMAKE_C_CREATE_SHARED_LIBRARY})
 set(CMAKE_CXX_CREATE_SHARED_MODULE ${CMAKE_CXX_CREATE_SHARED_LIBRARY})
 set(CMAKE_RC_CREATE_SHARED_MODULE ${CMAKE_RC_CREATE_SHARED_LIBRARY})
@@ -310,17 +336,20 @@ set(CMAKE_CXX_COMPILE_OBJECT "<CMAKE_CXX_COMPILER> <DEFINES>${_reactos_cppstl_pr
 set(CMAKE_ASM_COMPILE_OBJECT "<CMAKE_ASM_COMPILER> ${_compress_debug_sections_flag} -x assembler-with-cpp -o <OBJECT> -I${REACTOS_SOURCE_DIR}/sdk/include/asm -I${REACTOS_BINARY_DIR}/sdk/include/asm <INCLUDES> <FLAGS> <DEFINES> -D__ASM__ -c <SOURCE>")
 
 set(_rc_target_flag)
+set(_rc_format coff)
 set(RC_PREPROCESSOR_TARGET "--preprocessor-arg=--target=${CMAKE_C_COMPILER_TARGET}")
 if(ARCH STREQUAL "i386")
     set(_rc_target_flag "--target=pe-i386")
 elseif(ARCH STREQUAL "amd64")
     set(_rc_target_flag "--target=pe-x86-64")
+elseif(ARCH STREQUAL "loongarch64")
+    set(_rc_format res)
 else()
     set(_rc_target_flag "--target=${CMAKE_C_COMPILER_TARGET}")
 endif()
 
 find_program(RCDEPS_PYTHON_EXECUTABLE NAMES python3 python REQUIRED NO_CMAKE_FIND_ROOT_PATH)
-set(CMAKE_RC_COMPILE_OBJECT "<CMAKE_RC_COMPILER> ${_rc_target_flag} -O coff <INCLUDES> <FLAGS> -DRC_INVOKED -D__WIN32__=1 -D__FLAT__=1 ${I18N_DEFS} <DEFINES> <SOURCE> <OBJECT>"
+set(CMAKE_RC_COMPILE_OBJECT "<CMAKE_RC_COMPILER> ${_rc_target_flag} -O ${_rc_format} <INCLUDES> <FLAGS> -DRC_INVOKED -D__WIN32__=1 -D__FLAT__=1 ${I18N_DEFS} <DEFINES> <SOURCE> <OBJECT>"
     "\"${RCDEPS_PYTHON_EXECUTABLE}\" \"${REACTOS_SOURCE_DIR}/sdk/tools/rcdeps.py\" <OBJECT> <SOURCE> <INCLUDES>")
 
 if(CMAKE_HOST_WIN32)
@@ -360,6 +389,15 @@ function(set_image_base MODULE IMAGE_BASE)
 endfunction()
 
 function(set_module_type_toolchain MODULE TYPE)
+    if(ARCH STREQUAL "loongarch64")
+        if(NOT TYPE IN_LIST KERNEL_MODULE_TYPES)
+            target_compile_options(${MODULE} PRIVATE "$<$<COMPILE_LANGUAGE:C>:-fblocks;-D_USE_LA64_USER_PSEH>")
+        endif()
+        set_property(TARGET ${MODULE} APPEND PROPERTY LINK_DEPENDS
+            "${REACTOS_SOURCE_DIR}/sdk/cmake/loongarch64_link.py"
+            "${REACTOS_SOURCE_DIR}/sdk/tools/elf2pe/elf2pe.py")
+    endif()
+
     # Set the PE image version numbers from the NT OS version ReactOS is based on
     target_link_options(${MODULE} PRIVATE
         -Wl,--major-image-version,${_NT_MAJOR} -Wl,--minor-image-version,0${_NT_MINOR} -Wl,--major-os-version,${_NT_MAJOR} -Wl,--minor-os-version,0${_NT_MINOR})
@@ -495,14 +533,26 @@ function(generate_import_lib _libname _dllname _spec_file __version_arg __dbg_ar
         COMMAND native-spec2def ${__version_arg} ${__dbg_arg} -n=${_dllname} -a=${ARCH2} ${ARGN} --implib -d=${CMAKE_CURRENT_BINARY_DIR}/${_libname}_implib.def ${CMAKE_CURRENT_SOURCE_DIR}/${_spec_file}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${_spec_file} native-spec2def)
 
-    # llvm-dlltool uses short flags: -d (def), -k (kill-at), -l (output-lib), -m (machine)
     set(LIBRARY_PRIVATE_DIR ${CMAKE_CURRENT_BINARY_DIR}${CMAKE_FILES_DIRECTORY}/${_libname}.dir)
-    add_custom_command(
-        OUTPUT ${LIBRARY_PRIVATE_DIR}/${_libname}.a
-        COMMAND ${CMAKE_COMMAND} -E rm -f ${LIBRARY_PRIVATE_DIR}/${_libname}.a
-        COMMAND ${CMAKE_DLLTOOL} -d ${CMAKE_CURRENT_BINARY_DIR}/${_libname}_implib.def -k -l ${_libname}.a -m ${LLVM_DLLTOOL_MACHINE} -t ${_libname}
-        DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/${_libname}_implib.def
-        WORKING_DIRECTORY ${LIBRARY_PRIVATE_DIR})
+    if(ARCH STREQUAL "loongarch64")
+        # llvm-dlltool has no LoongArch64 machine, and LoongArch64 images are
+        # linked as ELF and assembled into a PE32+ file afterwards, so the
+        # import library is an ELF archive of thunks rather than a COFF one.
+        add_custom_command(
+            OUTPUT ${LIBRARY_PRIVATE_DIR}/${_libname}.a
+            COMMAND ${CMAKE_COMMAND} -E rm -f ${LIBRARY_PRIVATE_DIR}/${_libname}.a
+            COMMAND ${REACTOS_LA64_PYTHON} ${REACTOS_SOURCE_DIR}/sdk/tools/def2elf/def2elf.py -d ${CMAKE_CURRENT_BINARY_DIR}/${_libname}_implib.def -o ${_libname}.a --ar ${CMAKE_AR}
+            DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/${_libname}_implib.def ${REACTOS_SOURCE_DIR}/sdk/tools/def2elf/def2elf.py
+            WORKING_DIRECTORY ${LIBRARY_PRIVATE_DIR})
+    else()
+        # llvm-dlltool uses short flags: -d (def), -k (kill-at), -l (output-lib), -m (machine)
+        add_custom_command(
+            OUTPUT ${LIBRARY_PRIVATE_DIR}/${_libname}.a
+            COMMAND ${CMAKE_COMMAND} -E rm -f ${LIBRARY_PRIVATE_DIR}/${_libname}.a
+            COMMAND ${CMAKE_DLLTOOL} -d ${CMAKE_CURRENT_BINARY_DIR}/${_libname}_implib.def -k -l ${_libname}.a -m ${LLVM_DLLTOOL_MACHINE} -t ${_libname}
+            DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/${_libname}_implib.def
+            WORKING_DIRECTORY ${LIBRARY_PRIVATE_DIR})
+    endif()
 
     add_custom_target(${_libname}_implib_target DEPENDS ${LIBRARY_PRIVATE_DIR}/${_libname}.a)
 
@@ -515,11 +565,18 @@ function(generate_import_lib _libname _dllname _spec_file __version_arg __dbg_ar
         OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${_libname}_thunks.def
         COMMAND native-spec2def ${__version_arg} ${__dbg_arg} -n=${_dllname} -a=${ARCH2} ${ARGN} --implib --thunk-imports -d=${CMAKE_CURRENT_BINARY_DIR}/${_libname}_thunks.def ${CMAKE_CURRENT_SOURCE_DIR}/${_spec_file}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${_spec_file} native-spec2def)
+    if(ARCH STREQUAL "loongarch64")
+        set(_thunk_tool ${REACTOS_SOURCE_DIR}/sdk/tools/def2elf/def2elf.py)
+        set(_thunk_command ${REACTOS_LA64_PYTHON} ${_thunk_tool} -d ${CMAKE_CURRENT_BINARY_DIR}/${_libname}_thunks.def -o ${_libname}_thunks.a --ar ${CMAKE_AR})
+    else()
+        set(_thunk_tool ${CMAKE_DLLTOOL})
+        set(_thunk_command ${CMAKE_DLLTOOL} -d ${CMAKE_CURRENT_BINARY_DIR}/${_libname}_thunks.def -l ${_libname}_thunks.a -m ${LLVM_DLLTOOL_MACHINE} -t ${_libname}_thunks)
+    endif()
     add_custom_command(
         OUTPUT ${LIBRARY_PRIVATE_DIR}/${_libname}_thunks.a
         COMMAND ${CMAKE_COMMAND} -E rm -f ${LIBRARY_PRIVATE_DIR}/${_libname}_thunks.a
-        COMMAND ${CMAKE_DLLTOOL} -d ${CMAKE_CURRENT_BINARY_DIR}/${_libname}_thunks.def -l ${_libname}_thunks.a -m ${LLVM_DLLTOOL_MACHINE} -t ${_libname}_thunks
-        DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/${_libname}_thunks.def
+        COMMAND ${_thunk_command}
+        DEPENDS ${_thunk_tool} ${CMAKE_CURRENT_BINARY_DIR}/${_libname}_thunks.def
         WORKING_DIRECTORY ${LIBRARY_PRIVATE_DIR})
     add_custom_target(${_libname}_thunks_implib_target DEPENDS ${LIBRARY_PRIVATE_DIR}/${_libname}_thunks.a)
     _add_library(${_libname}_thunks STATIC IMPORTED GLOBAL)
@@ -727,6 +784,8 @@ elseif(ARCH STREQUAL "arm64")
     set(_clang_builtins_name libclang_rt.builtins-aarch64.a)
 elseif(ARCH STREQUAL "riscv64")
     set(_clang_builtins_name libclang_rt.builtins-riscv64.a)
+elseif(ARCH STREQUAL "loongarch64")
+    set(_clang_builtins_name libclang_rt.builtins-loongarch64.a)
 elseif(ARCH STREQUAL "ppc")
     set(_clang_builtins_name libclang_rt.builtins-powerpcle.a)
 else()
@@ -769,7 +828,12 @@ target_link_libraries(libunwind INTERFACE libkernel32 libntdll)
 
 add_library(libsupc++ STATIC IMPORTED GLOBAL)
 set_target_properties(libsupc++ PROPERTIES IMPORTED_LOCATION ${_llvm_libcxxabi})
-target_link_libraries(libsupc++ INTERFACE libunwind ${_llvm_libcxx} oldnames libucrtbase)
+target_link_libraries(libsupc++ INTERFACE libunwind ${_llvm_libcxx})
+if(ARCH STREQUAL "loongarch64")
+    target_link_libraries(libsupc++ INTERFACE "$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,ucrtbase>>:oldnames;libucrtbase>")
+else()
+    target_link_libraries(libsupc++ INTERFACE oldnames libucrtbase)
+endif()
 if(ARM64EC_RUNTIME)
     target_link_libraries(libsupc++ INTERFACE chpe)
 endif()

@@ -13,6 +13,7 @@
 
 #include <typedefs.h>
 #include <infhost.h>
+#include <libernt/processorarch.h>
 
 #define DATABASE_KEY "SYSTEM\\DriverDatabase"
 #define SERVICES_KEY "SYSTEM\\CurrentControlSet\\Services"
@@ -1460,6 +1461,8 @@ ArchitectureNumber(const char *Name)
         return 12;
     if (Equal(Name, "riscv64"))
         return 15;
+    if (Equal(Name, "loongarch64"))
+        return PROCESSOR_ARCHITECTURE_LOONGARCH;
     fprintf(stderr, "mkdrvdb: unknown architecture %s\n", Name);
     exit(1);
 }
