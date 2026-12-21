@@ -654,6 +654,7 @@ VOID W32kLoadSystemCursors(VOID);
 
 /* dpi.c */
 ULONG W32kThreadDpiContext(_In_ PW32K_THREAD W32Thread);
+BOOLEAN W32kCurrentThreadDpiUnaware(VOID);
 ULONG W32kWindowDpiContext(_In_opt_ PW32K_WINDOW Window);
 ULONG W32kWindowDpiLocked(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kSameDpiAwareness(_In_ PW32K_WINDOW Window, _In_ PW32K_WINDOW Other);

@@ -2892,12 +2892,17 @@ NtGdiGetDeviceCaps(
     _In_ INT Index)
 {
     PW32K_DC Dc;
+    BOOLEAN Unaware = FALSE;
     INT Result;
 
+    if (Index == LOGPIXELSX || Index == LOGPIXELSY)
+        Unaware = W32kCurrentThreadDpiUnaware();
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
         return 0;
     Result = W32kDcGetDeviceCaps(Dc, Index);
+    if (Unaware && W32kDcGetDeviceCaps(Dc, TECHNOLOGY) == DT_RASDISPLAY)
+        Result = USER_DEFAULT_SCREEN_DPI;
     W32kUnlockDc(Dc);
     return Result;
 }

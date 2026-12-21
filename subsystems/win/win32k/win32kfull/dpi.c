@@ -103,6 +103,23 @@ W32kThreadDpiContext(
     return Context;
 }
 
+/* A DPI unaware thread sees the logical pixels of a display at the default DPI */
+BOOLEAN
+W32kCurrentThreadDpiUnaware(VOID)
+{
+    PW32K_THREAD W32Thread;
+    BOOLEAN Unaware = FALSE;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    W32Thread = W32kGetCurrentThread();
+    if (W32Thread != NULL)
+        Unaware = (W32K_DPI_AWARENESS(W32kThreadDpiContext(W32Thread)) == DPI_AWARENESS_UNAWARE);
+    W32kLeaveUser();
+    return Unaware;
+}
+
 ULONG
 W32kWindowDpiContext(
     _In_opt_ PW32K_WINDOW Window)
