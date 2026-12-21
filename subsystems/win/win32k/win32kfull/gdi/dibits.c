@@ -531,12 +531,6 @@ W32kGetDIBits(
         W32kDrawEnd(&Draw);
         return 0;
     }
-    /* TODO: the color table of a 4 or 8 bpp DDB; such bitmaps cannot be read */
-    if (!Bitmap->Dib.Present && Bitmap->Palette == NULL && (Bitmap->Info.bmBitsPixel == 4 || Bitmap->Info.bmBitsPixel == 8))
-    {
-        W32kDrawEnd(&Draw);
-        return 0;
-    }
 
     if (Bits != NULL)
     {

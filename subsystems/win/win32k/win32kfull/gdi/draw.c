@@ -7,6 +7,7 @@
 
 #define _ENGINE_EXPORT_
 #include "draw.h"
+#include "dibinfo.h"
 
 typedef struct _W32K_POLYPATBLT
 {
@@ -49,6 +50,24 @@ static SURFOBJ W32kHatchSurfaces[W32K_HATCH_COUNT] =
     W32K_HATCH_SURFACE(HS_DIAGCROSS),
 };
 
+/* A 4 or 8 bpp DDB has no color table of its own: its indices are those of the default color table */
+static
+HPALETTE
+W32kCreateIndexedDdbPalette(
+    _In_ ULONG BitCount)
+{
+    W32K_DIB_INFO Info;
+
+    ASSERT(BitCount == 4 || BitCount == 8);
+
+    RtlZeroMemory(&Info.Info.bmiHeader, sizeof(Info.Info.bmiHeader));
+    Info.Info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    Info.Info.bmiHeader.biBitCount = (WORD)BitCount;
+    Info.Info.bmiHeader.biClrUsed = 1UL << BitCount;
+    RtlCopyMemory(Info.Info.bmiColors, W32kDefaultColorTable(BitCount), Info.Info.bmiHeader.biClrUsed * sizeof(RGBQUAD));
+    return W32kCreateDibPalette(&Info.Info, NULL);
+}
+
 static
 PW32K_PALETTE
 W32kDrawSurfacePalette(
@@ -71,6 +90,14 @@ W32kDrawSurfacePalette(
         if (Draw->Referenced != NULL)
             return Draw->Referenced;
     }
+    if (Bitmap != NULL && !Bitmap->Dib.Present && (Bitmap->Info.bmBitsPixel == 4 || Bitmap->Info.bmBitsPixel == 8))
+    {
+        ASSERT(Draw->Created == NULL);
+        Draw->Created = W32kCreateIndexedDdbPalette(Bitmap->Info.bmBitsPixel);
+        Draw->Referenced = W32kEngReferencePalette(Draw->Created);
+        if (Draw->Referenced != NULL)
+            return Draw->Referenced;
+    }
     RtlZeroMemory(&Draw->Local, sizeof(Draw->Local));
     Palette->Entries = Entries;
     switch (Draw->Surface->iBitmapFormat)
@@ -90,7 +117,7 @@ W32kDrawSurfacePalette(
             break;
         case BMF_4BPP:
         case BMF_8BPP:
-            /* TODO: the color table of a DIB section and the system palette of an indexed DDB */
+            /* TODO: the system palette of an indexed device surface */
             Palette->Mode = PAL_INDEXED;
             Palette->Count = 2;
             Entries[0] = RGB(0, 0, 0);
@@ -494,6 +521,9 @@ W32kDrawEnd(
     if (Draw->Referenced != NULL)
         W32kDereferenceGdiObject(Draw->Referenced);
     Draw->Referenced = NULL;
+    if (Draw->Created != NULL)
+        EngDeletePalette(Draw->Created);
+    Draw->Created = NULL;
     W32kDrawReleaseLimit(Draw);
     Draw->Active = FALSE;
 }

@@ -26,6 +26,7 @@ typedef struct _W32K_DRAW
     W32K_CLIP Clip;
     PW32K_PALETTE Palette;
     PW32K_PALETTE Referenced;
+    HPALETTE Created;
     RECTL Drawn;
     BOOLEAN Active;
     BOOLEAN Limited;
