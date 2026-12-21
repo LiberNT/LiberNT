@@ -25,6 +25,7 @@ list(APPEND SOURCE
     eng/engpal.c
     eng/engpath.c
     eng/engsurf.c
+    eng/engsys.c
     eng/ldev.c
     eng/pdev.c
     dxgk/d3dkmt_stubs.c

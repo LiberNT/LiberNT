@@ -159,7 +159,6 @@ CLIPOBJ_cEnumStart(
     Clip->Direction = Direction;
     if (Type != CT_RECTANGLES)
     {
-        /* TODO: enumeration as trapezoids (CT_TRAPEZOIDS) */
         Clip->Next = Clip->Count;
         return 0;
     }
@@ -265,13 +264,60 @@ W32kEngClipContains(
     return FALSE;
 }
 
+static
+BOOL
+W32kEngAddRectFigure(
+    _Inout_ PATHOBJ *PathObj,
+    _In_ const RECTL *Rect)
+{
+    POINTFIX Start;
+    POINTFIX Corners[3];
+
+    Start.x = LTOFX(Rect->left);
+    Start.y = LTOFX(Rect->top);
+    Corners[0].x = LTOFX(Rect->right);
+    Corners[0].y = LTOFX(Rect->top);
+    Corners[1].x = LTOFX(Rect->right);
+    Corners[1].y = LTOFX(Rect->bottom);
+    Corners[2].x = LTOFX(Rect->left);
+    Corners[2].y = LTOFX(Rect->bottom);
+    return PATHOBJ_bMoveTo(PathObj, Start) && PATHOBJ_bPolyLineTo(PathObj, Corners, ARRAYSIZE(Corners)) && PATHOBJ_bCloseFigure(PathObj);
+}
+
+/* One closed figure per rectangle of the region; the caller frees the path with EngDeletePath */
 ENGAPI
 PATHOBJ *
 APIENTRY
 CLIPOBJ_ppoGetPath(
     _In_ CLIPOBJ *ClipObj)
 {
-    UNREFERENCED_PARAMETER(ClipObj);
-    /* TODO: the outline of a clip region as a path */
-    return NULL;
+    PW32K_CLIP Clip;
+    PATHOBJ *PathObj;
+    BOOL Result = TRUE;
+    ULONG Index;
+
+    PAGED_CODE();
+
+    if (ClipObj == NULL || ClipObj->iDComplexity == DC_TRIVIAL)
+        return NULL;
+    Clip = W32K_CLIP_OF(ClipObj);
+    PathObj = EngCreatePath();
+    if (PathObj == NULL)
+        return NULL;
+    if (ClipObj->iDComplexity == DC_RECT)
+    {
+        Result = W32kEngAddRectFigure(PathObj, &ClipObj->rclBounds);
+    }
+    else
+    {
+        ASSERT(Clip->Count == 0 || Clip->Rects != NULL);
+        for (Index = 0; Result && Index < Clip->Count; Index++)
+            Result = W32kEngAddRectFigure(PathObj, &Clip->Rects[Index]);
+    }
+    if (!Result)
+    {
+        EngDeletePath(PathObj);
+        return NULL;
+    }
+    return PathObj;
 }

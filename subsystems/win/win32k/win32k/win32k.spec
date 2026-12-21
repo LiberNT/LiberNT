@@ -19,6 +19,38 @@
 @ stdcall EngQueryPerformanceFrequency(ptr) win32kbase.EngQueryPerformanceFrequency
 @ stdcall EngGetLastError() win32kbase.EngGetLastError
 @ stdcall EngSetLastError(long) win32kbase.EngSetLastError
+@ stdcall EngCreateEvent(ptr) win32kbase.EngCreateEvent
+@ stdcall EngDeleteEvent(ptr) win32kbase.EngDeleteEvent
+@ stdcall EngMapEvent(ptr ptr ptr ptr ptr) win32kbase.EngMapEvent
+@ stdcall EngUnmapEvent(ptr) win32kbase.EngUnmapEvent
+@ stdcall EngWaitForSingleObject(ptr ptr) win32kbase.EngWaitForSingleObject
+@ stdcall EngSetEvent(ptr) win32kbase.EngSetEvent
+@ stdcall EngClearEvent(ptr) win32kbase.EngClearEvent
+@ stdcall EngReadStateEvent(ptr) win32kbase.EngReadStateEvent
+@ stdcall EngCreateFastMutex() win32kbase.EngCreateFastMutex
+@ stdcall EngDeleteFastMutex(ptr) win32kbase.EngDeleteFastMutex
+@ stdcall EngAcquireFastMutex(ptr) win32kbase.EngAcquireFastMutex
+@ stdcall EngReleaseFastMutex(ptr) win32kbase.EngReleaseFastMutex
+@ stdcall EngInitializeSafeSemaphore(ptr) win32kbase.EngInitializeSafeSemaphore
+@ stdcall EngDeleteSafeSemaphore(ptr) win32kbase.EngDeleteSafeSemaphore
+@ stdcall EngMulDiv(long long long) win32kbase.EngMulDiv
+@ stdcall EngSort(ptr long long ptr) win32kbase.EngSort
+@ stdcall EngDebugBreak() win32kbase.EngDebugBreak
+@ stdcall EngDebugPrint(str str ptr) win32kbase.EngDebugPrint
+@ stdcall EngBugCheckEx(long ptr ptr ptr ptr) win32kbase.EngBugCheckEx
+@ stdcall EngQueryLocalTime(ptr) win32kbase.EngQueryLocalTime
+@ stdcall EngGetCurrentCodePage(ptr ptr) win32kbase.EngGetCurrentCodePage
+@ stdcall EngMultiByteToUnicodeN(ptr long ptr ptr long) win32kbase.EngMultiByteToUnicodeN
+@ stdcall EngUnicodeToMultiByteN(ptr long ptr ptr long) win32kbase.EngUnicodeToMultiByteN
+@ stdcall EngMultiByteToWideChar(long ptr long ptr long) win32kbase.EngMultiByteToWideChar
+@ stdcall EngWideCharToMultiByte(long ptr long ptr long) win32kbase.EngWideCharToMultiByte
+@ stdcall EngProbeForRead(ptr ptr long) win32kbase.EngProbeForRead
+@ stdcall EngProbeForReadAndWrite(ptr ptr long) win32kbase.EngProbeForReadAndWrite
+@ stdcall EngSecureMem(ptr long) win32kbase.EngSecureMem
+@ stdcall EngUnsecureMem(ptr) win32kbase.EngUnsecureMem
+@ stdcall EngSaveFloatingPointState(ptr long) win32kbase.EngSaveFloatingPointState
+@ stdcall EngRestoreFloatingPointState(ptr) win32kbase.EngRestoreFloatingPointState
+@ stdcall EngQuerySystemAttribute(long ptr) win32kbase.EngQuerySystemAttribute
 @ stdcall EngCreateBitmap(int64 long long long ptr) win32kbase.EngCreateBitmap
 @ stdcall EngCreateDeviceSurface(ptr int64 long) win32kbase.EngCreateDeviceSurface
 @ stdcall EngCreateDeviceBitmap(ptr int64 long) win32kbase.EngCreateDeviceBitmap
@@ -52,6 +84,12 @@
 @ stdcall PATHOBJ_vGetBounds(ptr ptr) win32kbase.PATHOBJ_vGetBounds
 @ stdcall PATHOBJ_vEnumStartClipLines(ptr ptr ptr ptr) win32kbase.PATHOBJ_vEnumStartClipLines
 @ stdcall PATHOBJ_bEnumClipLines(ptr long ptr) win32kbase.PATHOBJ_bEnumClipLines
+@ stdcall EngCreatePath() win32kbase.EngCreatePath
+@ stdcall EngDeletePath(ptr) win32kbase.EngDeletePath
+@ stdcall PATHOBJ_bMoveTo(ptr int64) win32kbase.PATHOBJ_bMoveTo
+@ stdcall PATHOBJ_bPolyLineTo(ptr ptr long) win32kbase.PATHOBJ_bPolyLineTo
+@ stdcall PATHOBJ_bPolyBezierTo(ptr ptr long) win32kbase.PATHOBJ_bPolyBezierTo
+@ stdcall PATHOBJ_bCloseFigure(ptr) win32kbase.PATHOBJ_bCloseFigure
 @ stdcall W32kWddmHandOverEngineInterface() win32kbase.W32kWddmHandOverEngineInterface
 @ stdcall W32kWddmHandOverDisplayProcess() win32kbase.W32kWddmHandOverDisplayProcess
 @ stdcall EngLineTo(ptr ptr ptr long long long long ptr long) win32kfull.EngLineTo

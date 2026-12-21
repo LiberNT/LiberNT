@@ -20,6 +20,7 @@ typedef struct _W32K_SURFACE
     FLONG SurfaceFlags;
     PVOID OwnedBits;
     SIZE_T OwnedSize;
+    PEPROCESS UserBitsProcess;
     PW32K_PDEV Pdev;
     PW32K_GDI_CLEANUP BitmapCleanup;
 } W32K_SURFACE, *PW32K_SURFACE;
@@ -102,6 +103,11 @@ typedef struct _W32K_PATH
     ULONG RecordCount;
     ULONG Next;
     RECTFX Bounds;
+    ULONG PointCapacity;
+    ULONG RecordCapacity;
+    ULONG FigureStart;
+    BOOLEAN FigureOpen;
+    BOOLEAN EngineOwned;
 } W32K_PATH, *PW32K_PATH;
 
 #define W32K_PATH_OF(ppo) CONTAINING_RECORD((ppo), W32K_PATH, PathObj)

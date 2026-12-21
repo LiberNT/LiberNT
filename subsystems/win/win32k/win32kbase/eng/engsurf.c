@@ -138,6 +138,50 @@ W32kEngPutPixel(
 }
 
 static
+PVOID
+W32kEngAllocateUserBits(
+    _In_ SIZE_T Size)
+{
+    PVOID Base = NULL;
+    SIZE_T RegionSize = Size;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Size != 0);
+
+    if (PsGetCurrentProcess() == PsInitialSystemProcess)
+        return NULL;
+    Status = ZwAllocateVirtualMemory(NtCurrentProcess(), &Base, 0, &RegionSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!NT_SUCCESS(Status))
+        return NULL;
+    ASSERT(Base != NULL);
+    ASSERT(RegionSize >= Size);
+    return Base;
+}
+
+static
+VOID
+W32kEngFreeUserBits(
+    _In_ PEPROCESS Process,
+    _In_ PVOID Bits)
+{
+    KAPC_STATE ApcState;
+    SIZE_T RegionSize = 0;
+    PVOID Base = Bits;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Bits != NULL);
+
+    KeStackAttachProcess(Process, &ApcState);
+    Status = ZwFreeVirtualMemory(NtCurrentProcess(), &Base, &RegionSize, MEM_RELEASE);
+    KeUnstackDetachProcess(&ApcState);
+    if (!NT_SUCCESS(Status))
+        DPRINT("Freeing the user bits %p of an exited process: 0x%lx\n", Bits, Status);
+    ObDereferenceObject(Process);
+}
+
+static
 VOID
 NTAPI
 W32kEngCleanupSurface(
@@ -150,6 +194,13 @@ W32kEngCleanupSurface(
     if (Surface->BitmapCleanup != NULL)
     {
         Surface->BitmapCleanup(Object);
+        return;
+    }
+    if (Surface->OwnedBits != NULL && Surface->UserBitsProcess != NULL)
+    {
+        W32kEngFreeUserBits(Surface->UserBitsProcess, Surface->OwnedBits);
+        Surface->OwnedBits = NULL;
+        Surface->UserBitsProcess = NULL;
         return;
     }
     if (Surface->OwnedBits != NULL)
@@ -205,6 +256,7 @@ W32kEngCreateSurface(
     PW32K_SURFACE Surface;
     PVOID Owned = NULL;
     SIZE_T OwnedSize = 0;
+    PEPROCESS UserProcess = NULL;
     HANDLE Handle;
     ULONG Stride;
     LONG Delta;
@@ -218,18 +270,21 @@ W32kEngCreateSurface(
     {
         if (Bits == NULL)
         {
-            if (Flags & BMF_USERMEM)
-            {
-                /* TODO: bitmaps in the memory of the calling process (BMF_USERMEM) */
-                return NULL;
-            }
             Stride = W32kEngStride(Format, Size.cx);
             OwnedSize = (SIZE_T)Stride * (SIZE_T)Size.cy;
             if (Stride == 0 && Size.cx != 0)
                 return NULL;
             if ((Size.cy != 0 && OwnedSize / (SIZE_T)Size.cy != Stride) || OwnedSize > MAXULONG)
                 return NULL;
-            if (OwnedSize != 0)
+            if (OwnedSize != 0 && (Flags & BMF_USERMEM))
+            {
+                Owned = W32kEngAllocateUserBits(OwnedSize);
+                if (Owned == NULL)
+                    return NULL;
+                UserProcess = PsGetCurrentProcess();
+                ObReferenceObject(UserProcess);
+            }
+            else if (OwnedSize != 0)
             {
                 Owned = ExAllocatePoolWithTag(PagedPool, OwnedSize, W32K_TAG_SURFACE);
                 if (Owned == NULL)
@@ -256,13 +311,16 @@ W32kEngCreateSurface(
     Surface = W32kCreateGdiObject(W32kGdiTypeSurface, sizeof(W32K_SURFACE), W32K_GDI_CREATE_PUBLIC, &Handle);
     if (Surface == NULL)
     {
-        if (Owned != NULL)
+        if (UserProcess != NULL)
+            W32kEngFreeUserBits(UserProcess, Owned);
+        else if (Owned != NULL)
             ExFreePoolWithTag(Owned, W32K_TAG_SURFACE);
         return NULL;
     }
 
     Surface->OwnedBits = Owned;
     Surface->OwnedSize = OwnedSize;
+    Surface->UserBitsProcess = UserProcess;
     Surface->SurfObj.dhsurf = DeviceSurface;
     Surface->SurfObj.hsurf = (HSURF)Handle;
     Surface->SurfObj.sizlBitmap = Size;
