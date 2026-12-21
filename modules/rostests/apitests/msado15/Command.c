@@ -112,6 +112,55 @@ TestBoolean(IDispatch *Command, PWSTR Name)
     }
 }
 
+static void
+CheckString(IDispatch *Command, PWSTR Name, PCWSTR Expected)
+{
+    VARIANT Result = {0};
+
+    InvokeCommand(Command, Name, DISPATCH_PROPERTYGET, NULL, &Result, S_OK);
+    ok(V_VT(&Result) == VT_BSTR, "%s has type %u\n", wine_dbgstr_w(Name), V_VT(&Result));
+    if (V_VT(&Result) == VT_BSTR)
+    {
+        BSTR Text = V_BSTR(&Result);
+        ok(Expected ? Text && !wcscmp(Text, Expected) : !Text,
+           "%s is %s, expected %s\n", wine_dbgstr_w(Name), wine_dbgstr_w(Text), wine_dbgstr_w(Expected));
+    }
+    VariantClear(&Result);
+}
+
+static void
+PutString(IDispatch *Command, PWSTR Name, PCWSTR Value, HRESULT Expected)
+{
+    VARIANT Arg = {0};
+
+    V_VT(&Arg) = VT_BSTR;
+    V_BSTR(&Arg) = SysAllocString(Value);
+    if (Value)
+    {
+        ok(V_BSTR(&Arg) != NULL, "Failed to allocate %s\n", wine_dbgstr_w(Value));
+        if (!V_BSTR(&Arg))
+            return;
+    }
+    InvokeCommand(Command, Name, DISPATCH_PROPERTYPUT, &Arg, NULL, Expected);
+    VariantClear(&Arg);
+}
+
+static void
+TestDialect(IDispatch *Command)
+{
+    static const WCHAR Default[] = L"{C8B521FB-5CF3-11CE-ADE5-00AA0044773D}";
+    static const WCHAR Dialect[] = L"{5d531cb2-e6ed-11d2-b252-00c04f681b71}";
+
+    CheckString(Command, L"Dialect", Default);
+    PutString(Command, L"Dialect", Dialect, S_OK);
+    CheckString(Command, L"Dialect", Dialect);
+    PutString(Command, L"Dialect", L"not a guid", ADO_E_INVALID_ARGUMENT);
+    PutString(Command, L"Dialect", L"5d531cb2-e6ed-11d2-b252-00c04f681b71", ADO_E_INVALID_ARGUMENT);
+    PutString(Command, L"Dialect", L"", ADO_E_INVALID_ARGUMENT);
+    PutString(Command, L"Dialect", NULL, ADO_E_INVALID_ARGUMENT);
+    CheckString(Command, L"Dialect", Dialect);
+}
+
 START_TEST(Command)
 {
     IDispatch *Command, *Other;
@@ -130,6 +179,7 @@ START_TEST(Command)
         TestTimeout(Command);
         TestBoolean(Command, L"Prepared");
         TestBoolean(Command, L"NamedParameters");
+        TestDialect(Command);
         InvokeCommand(Command, L"Cancel", DISPATCH_METHOD, NULL, NULL, S_OK);
         CheckLong(Command, L"State", 0);
         CheckLong(Command, L"CommandTimeout", LONG_MAX);

@@ -48,6 +48,9 @@ struct command
     VARIANT_BOOL     prepared;
     VARIANT_BOOL     named_parameters;
     BSTR             text;
+#ifdef __LIBERNT__
+    BSTR             dialect;
+#endif
     _Connection     *connection;
 
     struct list parameters;
@@ -319,6 +322,9 @@ static ULONG WINAPI command_Release( _Command *iface )
         }
 
         if (command->connection) _Connection_Release(command->connection);
+#ifdef __LIBERNT__
+        SysFreeString(command->dialect);
+#endif
         free( command->text );
         free( command );
     }
@@ -859,14 +865,40 @@ static HRESULT WINAPI command_get_CommandStream( _Command *iface, VARIANT *strea
 
 static HRESULT WINAPI command_put_Dialect( _Command *iface, BSTR dialect )
 {
+#ifdef __LIBERNT__
+    struct command *command = impl_from_Command(iface);
+    GUID guid;
+    BSTR copy;
+
+    TRACE("%p, %s\n", command, debugstr_w(dialect));
+    if (SysStringLen(dialect) != 38 || FAILED(IIDFromString(dialect, &guid)))
+        return MAKE_ADO_HRESULT(adErrInvalidArgument);
+
+    copy = SysAllocString(dialect);
+    if (!copy) return E_OUTOFMEMORY;
+    SysFreeString(command->dialect);
+    command->dialect = copy;
+    return S_OK;
+#else
     FIXME( "%p, %s\n", iface, debugstr_w(dialect) );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI command_get_Dialect( _Command *iface, BSTR *dialect )
 {
+#ifdef __LIBERNT__
+    static const WCHAR default_dialect[] = L"{C8B521FB-5CF3-11CE-ADE5-00AA0044773D}";
+    struct command *command = impl_from_Command(iface);
+
+    TRACE("%p, %p\n", command, dialect);
+    if (!dialect) return E_POINTER;
+    *dialect = SysAllocString(command->dialect ? command->dialect : default_dialect);
+    return *dialect ? S_OK : E_OUTOFMEMORY;
+#else
     FIXME( "%p, %p\n", iface, dialect );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI command_put_NamedParameters( _Command *iface, VARIANT_BOOL parameters )
@@ -990,6 +1022,9 @@ HRESULT Command_create( void **obj )
     command->prepared = VARIANT_FALSE;
     command->named_parameters = VARIANT_FALSE;
     command->text = NULL;
+#ifdef __LIBERNT__
+    command->dialect = NULL;
+#endif
     command->connection = NULL;
     list_init(&command->parameters);
     command->ref = 1;
