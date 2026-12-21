@@ -33,3 +33,11 @@ host_extract("${overwrite_streams}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/drivers/
            "        ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB)")
 host_c_test(NAME ntfs.overwrite_streams_failure SOURCE t_overwrite_streams_failure.c COMPONENT ntfs
     SOURCES "${overwrite_streams}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
+
+set(oplock "${CMAKE_CURRENT_BINARY_DIR}/oplock.h")
+host_extract("${oplock}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/apitests/ntfs/OverwriteAttributes.c"
+    BLOCKS "typedef struct _OVERWRITE_RACE" "} OVERWRITE_RACE"
+           "typedef struct _OVERWRITE_BREAK_TEST" "} OVERWRITE_BREAK_TEST"
+    FUNCTIONS TestAttributeDuringBreak)
+host_c_test(NAME ntfs.overwrite_break_fixture SOURCE t_overwrite_break.c DEFINES _POSIX_C_SOURCE=200809L
+    SOURCES "${oplock}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")

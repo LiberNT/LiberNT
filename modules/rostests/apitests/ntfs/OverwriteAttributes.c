@@ -283,10 +283,10 @@ TestAttributeDuringBreak(ULONG Index, const OVERWRITE_BREAK_TEST *Test)
     OVERLAPPED Overlapped = { 0 };
     FILE_BASIC_INFORMATION Basic;
     IO_STATUS_BLOCK Io;
-    HANDLE Holder, Thread;
+    HANDLE Holder, Thread = NULL, Objects[2];
     NTSTATUS Status;
     DWORD Bytes, Wait, Error;
-    BOOL Requested;
+    BOOL Requested, Changed = FALSE, Notified = FALSE;
 
     if (!RtlDosPathNameToNtPathName_U(Item, &Name, NULL, NULL))
     {
@@ -318,34 +318,63 @@ TestAttributeDuringBreak(ULONG Index, const OVERWRITE_BREAK_TEST *Test)
     Error = GetLastError();
     ok(!Requested && Error == ERROR_IO_PENDING, "break %lu: the batch oplock was not granted: %d %lu\n", Index,
        Requested, Error);
+    if (Requested || Error != ERROR_IO_PENDING)
+        goto ReleaseHolder;
+
     Race.Name = &Name;
     Race.Status = STATUS_PENDING;
-    Thread = (!Requested && Error == ERROR_IO_PENDING) ? CreateThread(NULL, 0, OverwriteDuringBreak, &Race, 0, NULL)
-                                                       : NULL;
-    if (Thread)
-    {
-        Wait = WaitForSingleObject(Overlapped.hEvent, 30000);
-        ok(Wait == WAIT_OBJECT_0, "break %lu: the overwrite did not break the oplock: %lu\n", Index, Wait);
-        ok(InterlockedCompareExchange((volatile LONG *)&Race.Status, 0, 0) == STATUS_PENDING,
-           "break %lu: the overwrite ended before the break was acknowledged: 0x%lx\n", Index, Race.Status);
-        Status = NtQueryInformationFile(Holder, &Io, &Basic, sizeof(Basic), FileBasicInformation);
-        ok(Status == STATUS_SUCCESS, "break %lu: the attributes were not read: 0x%lx\n", Index, Status);
-        Basic.CreationTime.QuadPart = 0;
-        Basic.LastAccessTime.QuadPart = 0;
-        Basic.LastWriteTime.QuadPart = 0;
-        Basic.ChangeTime.QuadPart = 0;
-        Basic.FileAttributes |= Test->Set;
-        Status = NtSetInformationFile(Holder, &Io, &Basic, sizeof(Basic), FileBasicInformation);
-        ok(Status == STATUS_SUCCESS, "break %lu: the holder did not set 0x%lx: 0x%lx\n", Index, Test->Set, Status);
-    }
+    Thread = CreateThread(NULL, 0, OverwriteDuringBreak, &Race, 0, NULL);
+    ok(Thread != NULL, "break %lu: the overwrite worker was not created: %lu\n", Index, GetLastError());
+    if (!Thread)
+        goto ReleaseHolder;
+
+    Objects[0] = Overlapped.hEvent;
+    Objects[1] = Thread;
+    Wait = WaitForMultipleObjects(ARRAYSIZE(Objects), Objects, FALSE, INFINITE);
+    ok(Wait == WAIT_OBJECT_0, "break %lu: the overwrite did not break the oplock: %lu\n", Index, Wait);
+    if (Wait != WAIT_OBJECT_0)
+        goto ReleaseHolder;
+    Notified = GetOverlappedResult(Holder, &Overlapped, &Bytes, FALSE);
+    ok(Notified, "break %lu: the oplock request failed: %lu\n", Index, GetLastError());
+    if (!Notified)
+        goto ReleaseHolder;
+    Status = InterlockedCompareExchange((volatile LONG *)&Race.Status, 0, 0);
+    ok(Status == STATUS_PENDING, "break %lu: the overwrite ended before acknowledgement: 0x%lx\n", Index, Status);
+    if (Status != STATUS_PENDING)
+        goto ReleaseHolder;
+
+    Status = NtQueryInformationFile(Holder, &Io, &Basic, sizeof(Basic), FileBasicInformation);
+    ok(Status == STATUS_SUCCESS, "break %lu: the attributes were not read: 0x%lx\n", Index, Status);
+    if (Status != STATUS_SUCCESS)
+        goto ReleaseHolder;
+    Basic.CreationTime.QuadPart = 0;
+    Basic.LastAccessTime.QuadPart = 0;
+    Basic.LastWriteTime.QuadPart = 0;
+    Basic.ChangeTime.QuadPart = 0;
+    Basic.FileAttributes |= Test->Set;
+    Status = NtSetInformationFile(Holder, &Io, &Basic, sizeof(Basic), FileBasicInformation);
+    ok(Status == STATUS_SUCCESS, "break %lu: the holder did not set 0x%lx: 0x%lx\n", Index, Test->Set, Status);
+    Changed = Status == STATUS_SUCCESS;
+
+ReleaseHolder:
     CloseHandle(Holder);
     if (Thread)
     {
-        Wait = WaitForSingleObject(Thread, 30000);
+        Wait = WaitForSingleObject(Thread, INFINITE);
         ok(Wait == WAIT_OBJECT_0, "break %lu: the overwrite did not finish: %lu\n", Index, Wait);
+        if (Wait != WAIT_OBJECT_0 && NtWaitForSingleObject(Thread, FALSE, NULL) != STATUS_SUCCESS)
+            ExitProcess(1);
         CloseHandle(Thread);
-        ok(Race.Status == Test->Status, "break %lu: status 0x%lx\n", Index, Race.Status);
-        CheckItem("break", Index, NT_SUCCESS(Race.Status), Test->After);
+        if (Changed && Wait == WAIT_OBJECT_0)
+        {
+            ok(Race.Status == Test->Status, "break %lu: status 0x%lx\n", Index, Race.Status);
+            CheckItem("break", Index, NT_SUCCESS(Race.Status), Test->After);
+        }
+    }
+    if (!Requested && Error == ERROR_IO_PENDING && !Notified &&
+        NtWaitForSingleObject(Overlapped.hEvent, FALSE, NULL) != STATUS_SUCCESS)
+    {
+        ExitProcess(1);
     }
     CloseHandle(Overlapped.hEvent);
     RtlFreeUnicodeString(&Name);
