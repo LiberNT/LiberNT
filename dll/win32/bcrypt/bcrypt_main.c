@@ -32,8 +32,10 @@
 #include "ncrypt.h"
 
 #include "symcrypt.h"
+#ifdef __LIBERNT__
 #include "rsaencrypt.h"
 #include "rsalegacy.h"
+#endif
 #include "wine/debug.h"
 #ifdef __LIBERNT__
 #include "wine/list.h"
@@ -2278,7 +2280,11 @@ static NTSTATUS decrypt_symmetric( struct key *key, const UCHAR *input, ULONG in
     return STATUS_NOT_SUPPORTED;
 }
 
+#ifdef __LIBERNT__
 const SYMCRYPT_HASH *get_hash_from_str( const WCHAR *str )
+#else
+static const SYMCRYPT_HASH *get_hash_from_str( const WCHAR *str )
+#endif
 {
     if (!str) return NULL;
     if (!wcscmp( str, BCRYPT_MD5_ALGORITHM ))    return SymCryptMd5Algorithm;
@@ -2289,6 +2295,57 @@ const SYMCRYPT_HASH *get_hash_from_str( const WCHAR *str )
 
     FIXME( "unhandled algorithm %s\n", debugstr_w(str) );
     return NULL;
+#ifndef __LIBERNT__
+}
+
+static NTSTATUS decrypt_rsa( const struct key *key, const UCHAR *input, ULONG input_len, const void *padding,
+                             UCHAR *output, ULONG output_len, ULONG *ret_len, ULONG flags )
+{
+    SIZE_T size = len_from_bitlen( key->a.bitlen );
+
+    if (!flags || flags == BCRYPT_PAD_NONE)
+    {
+        if (input_len % size) return STATUS_INVALID_PARAMETER;
+
+        *ret_len = size;
+        if (output_len < size)
+        {
+            if (output) return STATUS_BUFFER_TOO_SMALL;
+            return STATUS_SUCCESS;
+        }
+#ifdef __LIBERNT__
+        output_len = size;
+#endif
+        if (SymCryptRsaRawDecrypt( key->a.rsa.handle, input, input_len, SYMCRYPT_NUMBER_FORMAT_MSB_FIRST, 0, output,
+                                   output_len )) return STATUS_INTERNAL_ERROR;
+    }
+    else if (flags == BCRYPT_PAD_PKCS1)
+    {
+        if (SymCryptRsaPkcs1Decrypt( key->a.rsa.handle, input, input_len, SYMCRYPT_NUMBER_FORMAT_MSB_FIRST, 0, output,
+                                     output_len, &size )) return STATUS_INTERNAL_ERROR;
+        *ret_len = size;
+    }
+    else if (flags == BCRYPT_PAD_OAEP)
+    {
+        const BCRYPT_OAEP_PADDING_INFO *pad = padding;
+        const SYMCRYPT_HASH *hash_desc;
+
+        if (!pad) return STATUS_INVALID_PARAMETER;
+        hash_desc = get_hash_from_str( pad->pszAlgId );
+
+        if (SymCryptRsaOaepDecrypt( key->a.rsa.handle, input, input_len, SYMCRYPT_NUMBER_FORMAT_MSB_FIRST, hash_desc,
+                                    pad->pbLabel, pad->cbLabel, 0, output, output_len, &size ))
+            return STATUS_INTERNAL_ERROR;
+        *ret_len = size;
+    }
+    else
+    {
+        FIXME( "unsupported flags %#lx", flags );
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    return STATUS_SUCCESS;
+#endif
 }
 
 NTSTATUS WINAPI BCryptDecrypt( BCRYPT_KEY_HANDLE handle, UCHAR *input, ULONG input_len, void *padding, UCHAR *iv,
@@ -2317,9 +2374,13 @@ NTSTATUS WINAPI BCryptDecrypt( BCRYPT_KEY_HANDLE handle, UCHAR *input, ULONG inp
         if (key->alg_id != ALG_ID_RSA) return STATUS_NOT_SUPPORTED;
         if (!(key->flags & KEY_FLAG_FINALIZED)) return STATUS_INVALID_HANDLE;
 
+#ifdef __LIBERNT__
         const RSA_REQUEST request = { key->a.rsa.handle, len_from_bitlen( key->a.bitlen ), input, input_len, output,
                                       output_len, padding, flags };
         status = RsaDecryptData( &request, ret_len );
+#else
+        status = decrypt_rsa( key, input, input_len, padding, output, output_len, ret_len, flags );
+#endif
     }
     return status;
 }
@@ -2595,6 +2656,68 @@ static NTSTATUS encrypt_symmetric( struct key *key, const UCHAR *input, ULONG in
     return STATUS_NOT_SUPPORTED;
 }
 
+#ifndef __LIBERNT__
+static NTSTATUS encrypt_rsa( const struct key *key, const UCHAR *input, ULONG input_len, const void *padding,
+                             UCHAR *output, ULONG output_len, ULONG *ret_len, ULONG flags )
+{
+    SIZE_T size = len_from_bitlen( key->a.bitlen );
+
+    *ret_len = size;
+    if (output_len < size)
+    {
+        if (output) return STATUS_BUFFER_TOO_SMALL;
+        return STATUS_SUCCESS;
+    }
+#ifdef __LIBERNT__
+    output_len = size;
+#endif
+
+    if (!flags || flags == BCRYPT_PAD_NONE)
+    {
+        if (input_len % size) return STATUS_INVALID_PARAMETER;
+
+        if (SymCryptRsaRawEncrypt( key->a.rsa.handle, input, input_len, SYMCRYPT_NUMBER_FORMAT_MSB_FIRST, 0, output,
+                                   output_len )) return STATUS_INTERNAL_ERROR;
+    }
+    else if (flags == BCRYPT_PAD_PKCS1)
+    {
+#ifdef __LIBERNT__
+        if (SymCryptRsaPkcs1Encrypt( key->a.rsa.handle, input, input_len, 0, SYMCRYPT_NUMBER_FORMAT_MSB_FIRST, output,
+                                     output_len, &size )) return STATUS_INTERNAL_ERROR;
+#else
+        if (SymCryptRsaPkcs1Encrypt( key->a.rsa.handle, input, input_len, SYMCRYPT_NUMBER_FORMAT_MSB_FIRST, 0, output,
+                                     output_len, &size )) return STATUS_INTERNAL_ERROR;
+#endif
+        *ret_len = size;
+    }
+    else if (flags == BCRYPT_PAD_OAEP)
+    {
+        const BCRYPT_OAEP_PADDING_INFO *pad = padding;
+        const SYMCRYPT_HASH *hash_desc = SymCryptSha1Algorithm;
+        const BYTE *label = NULL;
+        SIZE_T label_len = 0;
+
+        if (pad)
+        {
+            hash_desc = get_hash_from_str( pad->pszAlgId );
+            label = pad->pbLabel;
+            label_len = pad->cbLabel;
+        }
+        if (SymCryptRsaOaepEncrypt( key->a.rsa.handle, input, input_len, hash_desc, label, label_len, 0,
+                                    SYMCRYPT_NUMBER_FORMAT_MSB_FIRST, output, output_len, &size ))
+            return STATUS_INTERNAL_ERROR;
+        *ret_len = size;
+    }
+    else
+    {
+        FIXME( "unsupported flags %#lx", flags );
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    return STATUS_SUCCESS;
+}
+
+#endif
 NTSTATUS WINAPI BCryptEncrypt( BCRYPT_KEY_HANDLE handle, UCHAR *input, ULONG input_len, void *padding, UCHAR *iv,
                                ULONG iv_len, UCHAR *output, ULONG output_len, ULONG *ret_len, ULONG flags )
 {
@@ -2621,9 +2744,13 @@ NTSTATUS WINAPI BCryptEncrypt( BCRYPT_KEY_HANDLE handle, UCHAR *input, ULONG inp
         if (key->alg_id != ALG_ID_RSA) return STATUS_NOT_SUPPORTED;
         if (!(key->flags & KEY_FLAG_FINALIZED)) return STATUS_INVALID_HANDLE;
 
+#ifdef __LIBERNT__
         const RSA_REQUEST request = { key->a.rsa.handle, len_from_bitlen( key->a.bitlen ), input, input_len, output,
                                       output_len, padding, flags };
         status = RsaEncryptData( &request, ret_len );
+#else
+        status = encrypt_rsa( key, input, input_len, padding, output, output_len, ret_len, flags );
+#endif
     }
     return status;
 }
@@ -3012,7 +3139,11 @@ static NTSTATUS export_dh_key( const struct key *key, UCHAR *output, ULONG outpu
 }
 
 static NTSTATUS export_asymmetric_key( const struct key *key, const WCHAR *type, UCHAR *output, ULONG output_len,
+#ifdef __LIBERNT__
                                        ULONG flags, ULONG *ret_len )
+#else
+                                       ULONG *ret_len )
+#endif
 {
     if (!(key->flags & KEY_FLAG_FINALIZED)) return STATUS_INVALID_HANDLE;
 
@@ -3052,6 +3183,7 @@ static NTSTATUS export_asymmetric_key( const struct key *key, const WCHAR *type,
     {
         return export_rsa_key( key, output, output_len, 0, ret_len );
     }
+#ifdef __LIBERNT__
     else if (!wcscmp( type, LEGACY_RSAPUBLIC_BLOB ) || !wcscmp( type, LEGACY_RSAPRIVATE_BLOB ))
     {
         BOOL private = !wcscmp( type, LEGACY_RSAPRIVATE_BLOB );
@@ -3060,6 +3192,7 @@ static NTSTATUS export_asymmetric_key( const struct key *key, const WCHAR *type,
         if (flags || (private && !(key->flags & KEY_FLAG_PRIVATE))) return STATUS_INVALID_PARAMETER;
         return RsaExportLegacyKey( key->a.rsa.handle, private, output, output_len, ret_len );
     }
+#endif
     else if (!wcscmp( type, LEGACY_DSA_V2_PRIVATE_BLOB ))
     {
         return export_legacy_dsa_key( key, output, output_len, KEY_EXPORT_FLAG_PRIVATE, ret_len );
@@ -3086,7 +3219,11 @@ NTSTATUS WINAPI BCryptExportKey( BCRYPT_KEY_HANDLE export_key_handle, BCRYPT_KEY
     if (encrypt_key_handle && !(encrypt_key = get_key_object( encrypt_key_handle ))) return STATUS_INVALID_HANDLE;
 
     if (is_symmetric_key( key )) return export_symmetric_key( key, encrypt_key, type, output, output_len, size );
+#ifdef __LIBERNT__
     return export_asymmetric_key( key, type, output, output_len, flags, size );
+#else
+    return export_asymmetric_key( key, type, output, output_len, size );
+#endif
 }
 
 static NTSTATUS alloc_rsa_key( struct key *key, ULONG bitlen )
