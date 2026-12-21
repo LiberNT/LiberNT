@@ -2525,13 +2525,14 @@ Return Value:
 
                     NT_ASSERT( Wait );
 
+                    PIRP MdlIrp = Irp;
                     CcPrepareMdlWrite( FileObject,
                                        &StartingByte,
                                        ByteCount,
-                                       &Irp->MdlAddress,
-                                       &Irp->IoStatus );
+                                       &MdlIrp->MdlAddress,
+                                       &MdlIrp->IoStatus );
 
-                    Status = Irp->IoStatus.Status;
+                    Status = MdlIrp->IoStatus.Status;
 
                     try_return( Status );
                 }

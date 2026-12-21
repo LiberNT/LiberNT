@@ -4963,7 +4963,7 @@ Return Value:
 
             if (PrefetchPages > FAT_PREFETCH_PAGE_COUNT) {
 
-                PrefetchPages = ALIGN_UP_BY(Page, FAT_PREFETCH_PAGE_COUNT) - Page;
+                PrefetchPages = (ULONG)(ALIGN_UP_BY(Page, FAT_PREFETCH_PAGE_COUNT) - Page);
             }
 
 #if (NTDDI_VERSION >= NTDDI_WIN8)
