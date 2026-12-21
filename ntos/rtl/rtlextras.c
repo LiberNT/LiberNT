@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Kernel
  * LICENSE:     See COPYING in the top-level directory
- * PURPOSE:     Correlation vector, placeholder, non-volatile memory, persisted state and deployment state routines
+ * PURPOSE:     Correlation vector, placeholder, non-volatile memory and deployment state routines
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -443,41 +443,6 @@ RtlWriteNonVolatileMemory(
     return RtlFlushNonVolatileMemory(NvToken, NvDestination, Size,
                                      (Mode == WRITE_NV_MEMORY_FLAG_FLUSH && (Flags & WRITE_NV_MEMORY_FLAG_NO_DRAIN)) ?
                                      FLUSH_NV_MEMORY_IN_FLAG_NO_DRAIN : 0);
-}
-
-NTSTATUS
-NTAPI
-RtlGetPersistedStateLocation(
-    _In_ PCWSTR SourceID,
-    _In_opt_ PCWSTR CustomValue,
-    _In_opt_ PCWSTR DefaultPath,
-    _In_ STATE_LOCATION_TYPE StateLocationType,
-    _Out_writes_bytes_to_opt_(BufferLengthIn, *BufferLengthOut) PWCHAR TargetPath,
-    _In_ ULONG BufferLengthIn,
-    _Out_opt_ PULONG BufferLengthOut)
-{
-    PCWSTR Path = DefaultPath;
-    SIZE_T Bytes;
-
-    UNREFERENCED_PARAMETER(SourceID);
-    UNREFERENCED_PARAMETER(CustomValue);
-
-    if (BufferLengthOut != NULL)
-        *BufferLengthOut = 0;
-    if (StateLocationType != LocationTypeRegistry && StateLocationType != LocationTypeFileSystem)
-        return STATUS_INVALID_PARAMETER;
-    if (Path == NULL)
-        return STATUS_NOT_FOUND;
-    /* TODO: the state separation redirection map is not consulted; the default location is returned */
-    Bytes = (wcslen(Path) + 1) * sizeof(WCHAR);
-    if (Bytes > MAXULONG)
-        return STATUS_INVALID_PARAMETER;
-    if (BufferLengthOut != NULL)
-        *BufferLengthOut = (ULONG)Bytes;
-    if (TargetPath == NULL || BufferLengthIn < Bytes)
-        return STATUS_BUFFER_OVERFLOW;
-    RtlCopyMemory(TargetPath, Path, Bytes);
-    return STATUS_SUCCESS;
 }
 
 OS_DEPLOYEMENT_STATE_VALUES

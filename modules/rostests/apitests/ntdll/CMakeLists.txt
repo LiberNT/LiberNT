@@ -281,6 +281,7 @@ list(APPEND SOURCE
     RtlGetLongestNtPathLength.c
     RtlGetActiveConsoleId.c
     RtlGetNtProductType.c
+    RtlGetPersistedStateLocation.c
     RtlStrongEnumerationHashTable.c
     SecureCrt.c
     RtlGetVersion.c
@@ -315,6 +316,7 @@ list(APPEND SOURCE
     RtlpApplyLengthFunction.c
     RtlpEnsureBufferSize.c
     RtlQueryEnvironmentVariable.c
+    RtlQueryPackageClaims.c
     RtlQueryRegistryValues.c
     RtlQueryEnvironmentVariable_U.c
     RtlQueryTimeZoneInfo.c

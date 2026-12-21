@@ -259,6 +259,7 @@ extern void func_RtlGetLengthWithoutTrailingPathSeperators(void);
 extern void func_RtlGetLongestNtPathLength(void);
 extern void func_RtlGetActiveConsoleId(void);
 extern void func_RtlGetNtProductType(void);
+extern void func_RtlGetPersistedStateLocation(void);
 extern void func_RtlStrongEnumerationHashTable(void);
 extern void func_SecureCrt(void);
 extern void func_RtlGetVersion(void);
@@ -307,6 +308,7 @@ extern void func_RtlpApplyLengthFunction(void);
 extern void func_RtlpEnsureBufferSize(void);
 extern void func_RtlQueryEnvironmentVariable(void);
 extern void func_RtlQueryEnvironmentVariable_U(void);
+extern void func_RtlQueryPackageClaims(void);
 extern void func_RtlQueryRegistryValues(void);
 extern void func_RtlQueryTimeZoneInformation(void);
 extern void func_RtlSecondsSince1980ToTime(void);
@@ -631,6 +633,7 @@ const struct test winetest_testlist[] =
     { "RtlGetLongestNtPathLength",      func_RtlGetLongestNtPathLength },
     { "RtlGetActiveConsoleId",          func_RtlGetActiveConsoleId },
     { "RtlGetNtProductType",            func_RtlGetNtProductType },
+    { "RtlGetPersistedStateLocation",   func_RtlGetPersistedStateLocation },
     { "RtlStrongEnumerationHashTable",  func_RtlStrongEnumerationHashTable },
     { "SecureCrt",                      func_SecureCrt },
     { "RtlGetVersion",                  func_RtlGetVersion },
@@ -679,6 +682,7 @@ const struct test winetest_testlist[] =
     { "RtlpEnsureBufferSize",           func_RtlpEnsureBufferSize },
     { "RtlQueryEnvironmentVariable",    func_RtlQueryEnvironmentVariable },
     { "RtlQueryEnvironmentVariable_U",  func_RtlQueryEnvironmentVariable_U },
+    { "RtlQueryPackageClaims",          func_RtlQueryPackageClaims },
     { "RtlQueryRegistryValues",         func_RtlQueryRegistryValues },
     { "RtlQueryTimeZoneInformation",    func_RtlQueryTimeZoneInformation },
     { "RtlSecondsSince1980ToTime", func_RtlSecondsSince1980ToTime },

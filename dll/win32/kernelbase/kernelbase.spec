@@ -521,6 +521,7 @@
 @ stdcall -thunk -version=0x602+ GetPackagePathByFullName(wstr ptr wstr) kernel32.GetPackagePathByFullName
 @ stdcall -thunk -version=0x602+ GetPackagesByPackageFamily(wstr ptr ptr ptr ptr) kernel32.GetPackagesByPackageFamily
 @ stdcall -thunk -version=0x601+ GetPerformanceInfo(ptr long) kernel32.K32GetPerformanceInfo
+@ stdcall GetPersistedRegistryLocationW(wstr wstr ptr long ptr)
 @ stdcall -thunk -version=0x600+ GetPhysicallyInstalledSystemMemory(ptr) kernel32.GetPhysicallyInstalledSystemMemory
 @ stdcall -thunk GetPriorityClass(long) kernel32.GetPriorityClass
 @ stdcall GetPrivateObjectSecurity(ptr long ptr long ptr)

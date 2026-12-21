@@ -136,6 +136,7 @@ extern void func_GetLocaleInfo(void);
 extern void func_GetLocaleKeyboardProfiles(void);
 extern void func_GetBinaryType(void);
 extern void func_GetModuleFileName(void);
+extern void func_GetPersistedRegistryLocationW(void);
 extern void func_GetNumberOfConsoleMouseButtons(void);
 extern void func_GetNumaNodeProcessorMaskEx(void);
 extern void func_GetOsSafeBootMode(void);
@@ -470,6 +471,7 @@ const struct test winetest_testlist[] =
     { "GetLocaleKeyboardProfiles",   func_GetLocaleKeyboardProfiles },
     { "GetBinaryType",               func_GetBinaryType },
     { "GetModuleFileName",           func_GetModuleFileName },
+    { "GetPersistedRegistryLocationW", func_GetPersistedRegistryLocationW },
     { "GetNumberOfConsoleMouseButtons",  func_GetNumberOfConsoleMouseButtons },
     { "GetNumaNodeProcessorMaskEx",  func_GetNumaNodeProcessorMaskEx },
     { "GetOsSafeBootMode",           func_GetOsSafeBootMode },

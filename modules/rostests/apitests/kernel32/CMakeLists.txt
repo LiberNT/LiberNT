@@ -142,6 +142,7 @@ list(APPEND SOURCE
     GetLocaleInfo.c
     GetBinaryType.c
     GetModuleFileName.c
+    GetPersistedRegistryLocationW.c
     GetNumberOfConsoleMouseButtons.c
     GetNumaNodeProcessorMaskEx.c
     GetOsSafeBootMode.c

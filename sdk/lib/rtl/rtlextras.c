@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Runtime Library
  * LICENSE:     See COPYING in the top-level directory
- * PURPOSE:     Counted string, integer parsing, bitmap, hash table, AVL table, decompression and security descriptor routines
+ * PURPOSE:     Counted string, integer parsing, bitmap, hash table, AVL table, decompression, security descriptor and persisted state routines
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -18,6 +18,13 @@ BOOLEAN NTAPI RtlInitEnumerationHashTable(_In_ PRTL_DYNAMIC_HASH_TABLE HashTable
 PRTL_DYNAMIC_HASH_TABLE_ENTRY NTAPI RtlEnumerateEntryHashTable(_In_ PRTL_DYNAMIC_HASH_TABLE HashTable, _Inout_ PRTL_DYNAMIC_HASH_TABLE_ENUMERATOR Enumerator);
 VOID NTAPI RtlEndEnumerationHashTable(_In_ PRTL_DYNAMIC_HASH_TABLE HashTable, _Inout_ PRTL_DYNAMIC_HASH_TABLE_ENUMERATOR Enumerator);
 NTSTATUS NTAPI RtlDecompressFragment(_In_ USHORT Format, _Out_ PUCHAR Uncompressed, _In_ ULONG UncompressedSize, _In_ PUCHAR Compressed, _In_ ULONG CompressedSize, _In_ ULONG Offset, _Out_ PULONG FinalSize, _In_ PVOID WorkSpace);
+
+typedef enum _STATE_LOCATION_TYPE
+{
+    LocationTypeRegistry,
+    LocationTypeFileSystem,
+    LocationTypeMaximum
+} STATE_LOCATION_TYPE;
 
 NTSTATUS
 NTAPI
@@ -452,4 +459,40 @@ RtlReplaceSidInSd(
     if (NT_SUCCESS(Status) && Present && Sacl != NULL)
         RtlpReplaceSidsInAcl(Sacl, OldSid, NewSid, NumChanges);
     return Status;
+}
+
+NTSTATUS
+NTAPI
+RtlGetPersistedStateLocation(
+    _In_opt_ PCWSTR SourceID,
+    _In_opt_ PCWSTR CustomValue,
+    _In_opt_ PCWSTR DefaultPath,
+    _In_ STATE_LOCATION_TYPE StateLocationType,
+    _Out_writes_bytes_to_opt_(BufferLengthIn, *BufferLengthOut) PWCHAR TargetPath,
+    _In_ ULONG BufferLengthIn,
+    _Out_opt_ PULONG BufferLengthOut)
+{
+    SIZE_T Bytes;
+
+    UNREFERENCED_PARAMETER(SourceID);
+    UNREFERENCED_PARAMETER(CustomValue);
+    PAGED_CODE_RTL();
+
+    if (StateLocationType != LocationTypeRegistry && StateLocationType != LocationTypeFileSystem)
+        return STATUS_INVALID_PARAMETER_3;
+    /* TODO: the redirection map of the state-separated editions; every source keeps its default location */
+    if (DefaultPath == NULL)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+
+    Bytes = (wcslen(DefaultPath) + 1) * sizeof(WCHAR);
+    if (Bytes > MAXULONG)
+        return STATUS_INVALID_PARAMETER;
+    if (BufferLengthOut != NULL)
+        *BufferLengthOut = (ULONG)Bytes;
+    if (TargetPath == NULL || BufferLengthIn < Bytes)
+        return STATUS_BUFFER_OVERFLOW;
+
+    RtlCopyMemory(TargetPath, DefaultPath, Bytes);
+    ASSERT(TargetPath[Bytes / sizeof(WCHAR) - 1] == UNICODE_NULL);
+    return STATUS_SUCCESS;
 }
