@@ -101,6 +101,7 @@ list(APPEND SOURCE
     ServiceArgs.c
     ServiceCrash.c
     ServiceDependents.c
+    ServiceDelayedStart.c
     ServiceControlDuringStart.c
     ServiceProcessAccess.c
     ServiceProcessIsolation.c

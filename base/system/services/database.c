@@ -3040,20 +3040,16 @@ ScmIsDelayedAutoStart(
     _In_ PSERVICE Service)
 {
     HKEY hServiceKey;
-    DWORD dwValue = 0;
-    DWORD dwSize = sizeof(dwValue);
-    DWORD dwType;
+    BOOL bDelayed;
 
     if (Service->dwStartType != SERVICE_AUTO_START ||
         !(Service->Status.dwServiceType & SERVICE_WIN32))
         return FALSE;
     if (ScmOpenServiceKey(Service->lpServiceName, KEY_READ, &hServiceKey) != ERROR_SUCCESS)
         return FALSE;
-    if (RegQueryValueExW(hServiceKey, L"DelayedAutostart", NULL, &dwType, (LPBYTE)&dwValue, &dwSize) != ERROR_SUCCESS ||
-        dwType != REG_DWORD)
-        dwValue = 0;
+    bDelayed = ScmReadDelayedAutoStart(hServiceKey);
     RegCloseKey(hServiceKey);
-    return dwValue != 0;
+    return bDelayed;
 }
 
 

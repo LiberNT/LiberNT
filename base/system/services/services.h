@@ -212,6 +212,19 @@ ScmGetDependentServices(
     _In_ DWORD ServiceState,
     _Outptr_result_maybenull_ PSERVICE **Services,
     _Out_ PDWORD ServiceCount);
+BOOL
+ScmReadDelayedAutoStart(
+    _In_ HKEY ServiceKey);
+DWORD
+ScmSetDelayedAutoStart(
+    _In_ HKEY ServiceKey,
+    _In_opt_ const SERVICE_DELAYED_AUTO_START_INFO *Info);
+DWORD
+ScmQueryDelayedAutoStart(
+    _In_ HKEY ServiceKey,
+    _Out_writes_bytes_opt_(BufferSize) LPBYTE Buffer,
+    _In_ DWORD BufferSize,
+    _Out_ LPDWORD BytesNeeded);
 VOID ScmLoadSystemProfile(VOID);
 VOID ScmAutoShutdownServices(VOID);
 DWORD ScmStartService(PSERVICE Service,
