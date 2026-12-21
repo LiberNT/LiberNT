@@ -319,6 +319,24 @@ static HRESULT WINAPI connection_Close( _Connection *iface )
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static HRESULT connection_ensure_errors( struct connection *connection )
+{
+    if (connection->errors) return S_OK;
+    return Errors_create( &connection->errors );
+}
+
+static void connection_capture_error( struct connection *connection, HRESULT result )
+{
+    IErrorInfo *info;
+
+    if (GetErrorInfo( 0, &info ) != S_OK) return;
+    if (SUCCEEDED(connection_ensure_errors( connection ))) Errors_record( connection->errors, result, info );
+    SetErrorInfo( 0, info );
+    IErrorInfo_Release( info );
+}
+#endif
+
 static HRESULT WINAPI connection_Execute( _Connection *iface, BSTR command, VARIANT *records_affected,
                                           LONG options, _Recordset **record_set )
 {
@@ -353,7 +371,13 @@ static HRESULT WINAPI connection_Execute( _Connection *iface, BSTR command, VARI
     V_VT(&active) = VT_DISPATCH;
     V_DISPATCH(&active) = dispatch;
 
+#ifdef __LIBERNT__
+    SetErrorInfo( 0, NULL );
+#endif
     hr = _Recordset_Open(recordset, source, active, adOpenDynamic, adLockPessimistic, 0);
+#ifdef __LIBERNT__
+    if (FAILED(hr)) connection_capture_error( connection, hr );
+#endif
     VariantClear(&active);
     if (FAILED(hr))
     {
@@ -473,11 +497,8 @@ static HRESULT WINAPI connection_get_Errors( _Connection *iface, Errors **obj )
 
     if (!obj) return E_POINTER;
     *obj = NULL;
-    if (!connection->errors)
-    {
-        hr = Errors_create( &connection->errors );
-        if (FAILED(hr)) return hr;
-    }
+    hr = connection_ensure_errors( connection );
+    if (FAILED(hr)) return hr;
 
     *obj = connection->errors;
     Errors_AddRef( *obj );

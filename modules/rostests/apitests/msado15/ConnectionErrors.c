@@ -8,10 +8,14 @@
 #define COBJMACROS
 #include <apitest.h>
 #include <ole2.h>
+#include <oledb.h>
+#include <ocidl.h>
 
 #define ADO_E_ITEM_NOT_FOUND ((HRESULT)0x800a0cc1)
 #define ADO_E_OBJECT_CLOSED ((HRESULT)0x800a0e78)
 #define ADO_E_PROVIDER_NOT_FOUND ((HRESULT)0x800a0e7a)
+#define OLEDB_E_ERRORS_IN_COMMAND ((HRESULT)0x80040e14)
+#define OLEDB_S_ERROR_OCCURRED ((HRESULT)0x00040eda)
 
 static const CLSID CLSID_Connection = {0x00000514, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 
@@ -154,13 +158,12 @@ TestEmptyErrors(void)
     IDispatch_Release(Errors);
 }
 
-static void
-TestEmptyEnumerator(IDispatch *Errors)
+static IEnumVARIANT *
+GetEnum(IDispatch *Errors)
 {
     DISPPARAMS Params = {0};
-    IEnumVARIANT *Enumerator = NULL, *Clone = NULL;
-    VARIANT Object, Value;
-    ULONG Fetched = 99;
+    IEnumVARIANT *Enumerator = NULL;
+    VARIANT Object;
     HRESULT hr;
 
     VariantInit(&Object);
@@ -174,6 +177,17 @@ TestEmptyEnumerator(IDispatch *Errors)
         ok(hr == S_OK, "Enumerator QueryInterface returned %#lx\n", hr);
     }
     VariantClear(&Object);
+    return Enumerator;
+}
+
+static void
+TestEmptyEnumerator(IDispatch *Errors)
+{
+    IEnumVARIANT *Enumerator = GetEnum(Errors), *Clone = NULL;
+    VARIANT Value;
+    ULONG Fetched = 99;
+    HRESULT hr;
+
     if (!Enumerator)
         return;
 
@@ -265,6 +279,312 @@ TestIdleCancel(void)
     IDispatch_Release(Connection);
 }
 
+typedef struct ProbeConstruction ProbeConstruction;
+typedef struct
+{
+    HRESULT (WINAPI *QueryInterface)(ProbeConstruction *, REFIID, void **);
+    ULONG (WINAPI *AddRef)(ProbeConstruction *);
+    ULONG (WINAPI *Release)(ProbeConstruction *);
+    HRESULT (WINAPI *GetDSO)(ProbeConstruction *, IUnknown **);
+    HRESULT (WINAPI *GetSession)(ProbeConstruction *, IUnknown **);
+    HRESULT (WINAPI *Wrap)(ProbeConstruction *, IUnknown *, IUnknown *);
+} ProbeConstructionVtbl;
+struct ProbeConstruction
+{
+    const ProbeConstructionVtbl *lpVtbl;
+};
+static const IID IID_ProbeConstruction = {0x00000516, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
+static const CLSID CLSID_ProbeProvider = {0x69d51182, 0x4fd3, 0x41a6, {0x91, 0xa3, 0xfd, 0xd3, 0x8a, 0x27, 0xbd, 0xa8}};
+
+static IDBInitialize MockInit;
+static IDBProperties MockProps;
+static IOpenRowset MockRowset;
+static IDBCreateCommand MockCreateCommand;
+static IGetDataSource MockGetSource;
+static IPersist MockPersist;
+static ISupportErrorInfo MockSupport;
+
+static HRESULT mock_qi(REFIID iid, void **out)
+{
+    *out = NULL;
+    if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_IDBInitialize)) *out = &MockInit;
+    else if (IsEqualIID(iid, &IID_IDBProperties)) *out = &MockProps;
+    else if (IsEqualIID(iid, &IID_IOpenRowset)) *out = &MockRowset;
+    else if (IsEqualIID(iid, &IID_IDBCreateCommand)) *out = &MockCreateCommand;
+    else if (IsEqualIID(iid, &IID_IGetDataSource)) *out = &MockGetSource;
+    else if (IsEqualIID(iid, &IID_IPersist)) *out = &MockPersist;
+    else if (IsEqualIID(iid, &IID_ISupportErrorInfo)) *out = &MockSupport;
+    else return E_NOINTERFACE;
+    return S_OK;
+}
+
+#define MOCK_IUNKNOWN(name, type) \
+static HRESULT WINAPI name##_qi(type *iface, REFIID iid, void **out) \
+{ \
+    return mock_qi(iid, out); \
+} \
+static ULONG WINAPI name##_addref(type *iface) \
+{ \
+    return 2; \
+} \
+static ULONG WINAPI name##_release(type *iface) \
+{ \
+    return 1; \
+}
+
+MOCK_IUNKNOWN(init, IDBInitialize)
+MOCK_IUNKNOWN(props, IDBProperties)
+MOCK_IUNKNOWN(rowset, IOpenRowset)
+MOCK_IUNKNOWN(cmd, IDBCreateCommand)
+MOCK_IUNKNOWN(source, IGetDataSource)
+MOCK_IUNKNOWN(persist, IPersist)
+MOCK_IUNKNOWN(support, ISupportErrorInfo)
+
+static HRESULT WINAPI init_noop(IDBInitialize *iface)
+{
+    return S_OK;
+}
+
+static HRESULT WINAPI props_get(IDBProperties *iface, ULONG count, const DBPROPIDSET ids[],
+                                ULONG *output_count, DBPROPSET **out)
+{
+    ULONG i, j;
+    HRESULT status = S_OK;
+    *output_count = 0;
+    *out = NULL;
+    if (!count) return S_OK;
+    *out = CoTaskMemAlloc(count * sizeof(**out));
+    if (!*out) return E_OUTOFMEMORY;
+    ZeroMemory(*out, count * sizeof(**out));
+    for (i = 0; i < count; i++)
+    {
+        ULONG n = ids[i].cPropertyIDs;
+        (*out)[i].guidPropertySet = ids[i].guidPropertySet;
+        if (n)
+        {
+            (*out)[i].rgProperties = CoTaskMemAlloc(n * sizeof(DBPROP));
+            if (!(*out)[i].rgProperties)
+            {
+                for (j = 0; j < i; j++) CoTaskMemFree((*out)[j].rgProperties);
+                CoTaskMemFree(*out);
+                *out = NULL;
+                return E_OUTOFMEMORY;
+            }
+            ZeroMemory((*out)[i].rgProperties, n * sizeof(DBPROP));
+        }
+        (*out)[i].cProperties = n;
+        for (j = 0; j < n; j++)
+        {
+            DBPROP *Property = &(*out)[i].rgProperties[j];
+            Property->dwPropertyID = ids[i].rgPropertyIDs[j];
+            Property->dwStatus = DBPROPSTATUS_NOTSUPPORTED;
+            status = OLEDB_S_ERROR_OCCURRED;
+        }
+    }
+    *output_count = count;
+    return status;
+}
+
+static HRESULT WINAPI props_info(IDBProperties *iface, ULONG count, const DBPROPIDSET ids[],
+                                 ULONG *out_count, DBPROPINFOSET **sets, OLECHAR **desc)
+{
+    *out_count = 0;
+    *sets = NULL;
+    *desc = NULL;
+    return S_OK;
+}
+
+static HRESULT WINAPI props_set(IDBProperties *iface, ULONG count, DBPROPSET sets[])
+{
+    ULONG i, j;
+    for (i = 0; i < count; i++)
+        for (j = 0; j < sets[i].cProperties; j++)
+            sets[i].rgProperties[j].dwStatus = DBPROPSTATUS_OK;
+    return S_OK;
+}
+
+static HRESULT mock_provider_error(REFIID iid)
+{
+    ICreateErrorInfo *Create;
+    IErrorInfo *Info;
+    HRESULT hr;
+    if (SUCCEEDED(CreateErrorInfo(&Create)))
+    {
+        ICreateErrorInfo_SetGUID(Create, iid);
+        ICreateErrorInfo_SetSource(Create, L"LiberNT API test provider");
+        ICreateErrorInfo_SetDescription(Create, L"The requested operation could not be completed.");
+        hr = ICreateErrorInfo_QueryInterface(Create, &IID_IErrorInfo, (void **)&Info);
+        if (SUCCEEDED(hr))
+        {
+            SetErrorInfo(0, Info);
+            IErrorInfo_Release(Info);
+        }
+        ICreateErrorInfo_Release(Create);
+    }
+    return OLEDB_E_ERRORS_IN_COMMAND;
+}
+
+static HRESULT WINAPI rowset_open(IOpenRowset *iface, IUnknown *outer, DBID *table, DBID *index,
+                                  REFIID iid, ULONG count, DBPROPSET sets[], IUnknown **out)
+{
+    if (out) *out = NULL;
+    return mock_provider_error(&IID_IOpenRowset);
+}
+
+static HRESULT WINAPI cmd_create(IDBCreateCommand *iface, IUnknown *outer, REFIID iid, IUnknown **out)
+{
+    if (out) *out = NULL;
+    return mock_provider_error(&IID_IDBCreateCommand);
+}
+
+static HRESULT WINAPI source_get(IGetDataSource *iface, REFIID iid, IUnknown **out)
+{
+    return mock_qi(iid, (void **)out);
+}
+
+static HRESULT WINAPI persist_get(IPersist *iface, CLSID *id)
+{
+    *id = CLSID_ProbeProvider;
+    return S_OK;
+}
+
+static HRESULT WINAPI support_check(ISupportErrorInfo *iface, REFIID iid)
+{
+    return IsEqualIID(iid, &IID_IOpenRowset) || IsEqualIID(iid, &IID_IDBCreateCommand) ? S_OK : S_FALSE;
+}
+
+static IDBInitializeVtbl init_vtbl = {init_qi, init_addref, init_release, init_noop, init_noop};
+static IDBPropertiesVtbl props_vtbl = {props_qi, props_addref, props_release, props_get, props_info, props_set};
+static IOpenRowsetVtbl rowset_vtbl = {rowset_qi, rowset_addref, rowset_release, rowset_open};
+static IDBCreateCommandVtbl cmd_vtbl = {cmd_qi, cmd_addref, cmd_release, cmd_create};
+static IGetDataSourceVtbl source_vtbl = {source_qi, source_addref, source_release, source_get};
+static IPersistVtbl persist_vtbl = {persist_qi, persist_addref, persist_release, persist_get};
+static ISupportErrorInfoVtbl support_vtbl = {support_qi, support_addref, support_release, support_check};
+static IDBInitialize MockInit = {&init_vtbl};
+static IDBProperties MockProps = {&props_vtbl};
+static IOpenRowset MockRowset = {&rowset_vtbl};
+static IDBCreateCommand MockCreateCommand = {&cmd_vtbl};
+static IGetDataSource MockGetSource = {&source_vtbl};
+static IPersist MockPersist = {&persist_vtbl};
+static ISupportErrorInfo MockSupport = {&support_vtbl};
+
+static void
+CheckProviderText(IDispatch *Error, PWSTR Property, PCWSTR Expected)
+{
+    VARIANT Value;
+
+    VariantInit(&Value);
+    Invoke(Error, Property, DISPATCH_PROPERTYGET, NULL, 0, &Value, S_OK);
+    ok(V_VT(&Value) == VT_BSTR && V_BSTR(&Value) && !wcscmp(V_BSTR(&Value), Expected),
+       "%s returned a different provider string\n", wine_dbgstr_w(Property));
+    VariantClear(&Value);
+}
+
+static void
+CheckProviderError(IDispatch *Error)
+{
+    VARIANT Number;
+
+    VariantInit(&Number);
+    Invoke(Error, L"Number", DISPATCH_PROPERTYGET, NULL, 0, &Number, S_OK);
+    ok(V_VT(&Number) == VT_I4 && V_I4(&Number) == OLEDB_E_ERRORS_IN_COMMAND, "Wrong error number\n");
+    VariantClear(&Number);
+    CheckProviderText(Error, L"Description", L"The requested operation could not be completed.");
+    CheckProviderText(Error, L"Source", L"LiberNT API test provider");
+}
+
+static void
+CheckEnumeratedError(IDispatch *Errors)
+{
+    IEnumVARIANT *Enumerator = GetEnum(Errors);
+    VARIANT Item = {0};
+    ULONG Fetched = 0;
+    HRESULT hr;
+
+    if (!Enumerator)
+        return;
+
+    hr = IEnumVARIANT_Next(Enumerator, 1, &Item, &Fetched);
+    ok(hr == S_OK && Fetched == 1, "Next returned %#lx and %lu items\n", hr, Fetched);
+    ok(V_VT(&Item) == VT_DISPATCH && V_DISPATCH(&Item), "Enumerated error has type %u\n", V_VT(&Item));
+    if (V_VT(&Item) == VT_DISPATCH && V_DISPATCH(&Item))
+        CheckProviderError(V_DISPATCH(&Item));
+    VariantClear(&Item);
+    hr = IEnumVARIANT_Next(Enumerator, 1, &Item, &Fetched);
+    ok(hr == S_FALSE && Fetched == 0, "Next at the end returned %#lx and %lu items\n", hr, Fetched);
+    VariantClear(&Item);
+    IEnumVARIANT_Release(Enumerator);
+}
+
+static void
+TestProviderDiagnostics(void)
+{
+    IDispatch *Connection = NewConnection(), *Errors;
+    ProbeConstruction *Construction = NULL;
+    VARIANT Args[3] = {0}, Item = {0};
+    HRESULT hr;
+
+    if (!Connection)
+        return;
+
+    hr = IDispatch_QueryInterface(Connection, &IID_ProbeConstruction, (void **)&Construction);
+    ok(hr == S_OK, "Connection construction returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = Construction->lpVtbl->Wrap(Construction, (IUnknown *)&MockInit, (IUnknown *)&MockRowset);
+        ok(hr == S_OK, "Wrapping the data source and session returned %#lx\n", hr);
+        Construction->lpVtbl->Release(Construction);
+    }
+    Errors = SUCCEEDED(hr) ? ReadErrors(Connection) : NULL;
+    if (Errors)
+    {
+        winetest_push_context("before executing");
+        CheckCount(Errors, 0);
+        winetest_pop_context();
+        V_VT(&Args[0]) = VT_I4;
+        V_I4(&Args[0]) = 1;
+        V_VT(&Args[1]) = VT_ERROR;
+        V_ERROR(&Args[1]) = DISP_E_PARAMNOTFOUND;
+        V_VT(&Args[2]) = VT_BSTR;
+        V_BSTR(&Args[2]) = SysAllocString(L"SELECT 1");
+        ok(V_BSTR(&Args[2]) != NULL, "Allocating the command text failed\n");
+        if (V_BSTR(&Args[2]))
+        {
+            VARIANT Index = {0};
+
+            Invoke(Connection, L"Execute", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, OLEDB_E_ERRORS_IN_COMMAND);
+            CheckCount(Errors, 1);
+
+            V_VT(&Index) = VT_I4;
+            Invoke(Errors, L"Item", DISPATCH_PROPERTYGET, &Index, 1, &Item, S_OK);
+            ok(V_VT(&Item) == VT_DISPATCH && V_DISPATCH(&Item), "Item returned type %u\n", V_VT(&Item));
+            if (V_VT(&Item) == VT_DISPATCH && V_DISPATCH(&Item))
+                CheckProviderError(V_DISPATCH(&Item));
+
+            CheckEnumeratedError(Errors);
+            Invoke(Errors, L"Clear", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+            winetest_push_context("after clearing Errors");
+            CheckCount(Errors, 0);
+            winetest_pop_context();
+            if (V_VT(&Item) == VT_DISPATCH && V_DISPATCH(&Item))
+                CheckProviderError(V_DISPATCH(&Item));
+
+            Invoke(Connection, L"Execute", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, OLEDB_E_ERRORS_IN_COMMAND);
+            CheckCount(Errors, 1);
+            Invoke(Connection, L"Execute", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, OLEDB_E_ERRORS_IN_COMMAND);
+            CheckCount(Errors, 1);
+            Invoke(Connection, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+            winetest_push_context("after closing");
+            CheckCount(Errors, 1);
+            winetest_pop_context();
+        }
+        VariantClear(&Args[2]);
+        VariantClear(&Item);
+        IDispatch_Release(Errors);
+    }
+    IDispatch_Release(Connection);
+}
+
 START_TEST(ConnectionErrors)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -277,5 +597,6 @@ START_TEST(ConnectionErrors)
     TestMissingProvider();
     TestClosedTransactions();
     TestIdleCancel();
+    TestProviderDiagnostics();
     CoUninitialize();
 }
