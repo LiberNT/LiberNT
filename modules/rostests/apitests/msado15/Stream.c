@@ -111,7 +111,7 @@ FileOperation(IDispatch *Stream, PWSTR Name, PCWSTR Path, LONG Option, HRESULT E
 static const BYTE Sample[] = {0x41, 0, 0x42, 0xa5};
 
 static void
-WriteBytes(IDispatch *Stream, const BYTE *Data, ULONG Length)
+WriteBinary(IDispatch *Stream, const BYTE *Data, ULONG Length, HRESULT Expected)
 {
     VARIANT Buffer = {0};
     BYTE *Bytes;
@@ -135,8 +135,14 @@ WriteBytes(IDispatch *Stream, const BYTE *Data, ULONG Length)
     }
     V_VT(&Buffer) = VT_ARRAY | VT_UI1;
     V_ARRAY(&Buffer) = Array;
-    Invoke(Stream, L"Write", DISPATCH_METHOD, &Buffer, 1, NULL, S_OK);
+    Invoke(Stream, L"Write", DISPATCH_METHOD, &Buffer, 1, NULL, Expected);
     VariantClear(&Buffer);
+}
+
+static void
+WriteBytes(IDispatch *Stream, const BYTE *Data, ULONG Length)
+{
+    WriteBinary(Stream, Data, Length, S_OK);
 }
 
 static void
@@ -359,6 +365,44 @@ CheckPropertyError(IDispatch *Stream, PWSTR Name, HRESULT Expected)
 }
 
 static void
+TestBinaryAccess(IDispatch *Stream)
+{
+    WCHAR File[MAX_PATH];
+    VARIANT Arg = {0}, Result;
+
+    if (!MakeTempFile(File))
+        return;
+    WriteFixture(File, Sample, sizeof(Sample));
+    SetLong(Stream, L"Type", 1);
+    SetLong(Stream, L"Mode", 5);
+    Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    WriteBinary(Stream, Sample, sizeof(Sample), ADO_E_ILLEGAL_OPERATION);
+    FileOperation(Stream, L"LoadFromFile", File, 0, ADO_E_ILLEGAL_OPERATION);
+    CheckLong(Stream, L"Size", 0);
+    FileOperation(Stream, L"SaveToFile", File, 2, S_OK);
+    CheckFile(File, NULL, 0);
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+
+    WriteFixture(File, Sample, sizeof(Sample));
+    SetLong(Stream, L"Mode", 2);
+    Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    FileOperation(Stream, L"LoadFromFile", File, 0, S_OK);
+    CheckLong(Stream, L"Size", sizeof(Sample));
+    V_VT(&Arg) = VT_I4;
+    V_I4(&Arg) = -1;
+    VariantInit(&Result);
+    Invoke(Stream, L"Read", DISPATCH_METHOD, &Arg, 1, &Result, ADO_E_ILLEGAL_OPERATION);
+    VariantClear(&Result);
+    WriteBytes(Stream, Sample, sizeof(Sample));
+    FileOperation(Stream, L"SaveToFile", File, 2, ADO_E_ILLEGAL_OPERATION);
+    CheckFile(File, Sample, sizeof(Sample));
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    SetLong(Stream, L"Mode", 0);
+    SetLong(Stream, L"Type", 2);
+    DeleteFileW(File);
+}
+
+static void
 TestLineSeparator(IDispatch *Stream)
 {
     SetLong(Stream, L"Type", 2);
@@ -572,6 +616,7 @@ START_TEST(Stream)
         TestType(Stream);
         TestMode(Stream);
         TestOpen(Stream);
+        TestBinaryAccess(Stream);
         TestLineSeparator(Stream);
         TestCharset(Stream);
         IDispatch_Release(Stream);

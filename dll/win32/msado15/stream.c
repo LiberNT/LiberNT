@@ -339,6 +339,18 @@ static HRESULT create_byte_array( BYTE *data, LONG len, VARIANT *ret )
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static BOOL stream_can_read( const struct stream *stream )
+{
+    return (stream->mode & adModeReadWrite) != adModeWrite;
+}
+
+static BOOL stream_can_write( const struct stream *stream )
+{
+    return (stream->mode & adModeReadWrite) != adModeRead;
+}
+#endif
+
 static HRESULT WINAPI stream_Read( _Stream *iface, LONG size, VARIANT *val )
 {
     struct stream *stream = impl_from_Stream( iface );
@@ -349,6 +361,9 @@ static HRESULT WINAPI stream_Read( _Stream *iface, LONG size, VARIANT *val )
     if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
     if (stream->type != adTypeBinary) return MAKE_ADO_HRESULT( adErrIllegalOperation );
     if (size < adReadAll) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#ifdef __LIBERNT__
+    if (!stream_can_read( stream )) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+#endif
 
     if (size == adReadAll) size = stream->size - stream->pos;
     else size = min( size, stream->size - stream->pos );
@@ -423,6 +438,9 @@ static HRESULT WINAPI stream_Write( _Stream *iface, VARIANT buf )
     if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
     if (stream->type != adTypeBinary) return MAKE_ADO_HRESULT( adErrIllegalOperation );
     if (V_VT( &buf ) != (VT_ARRAY | VT_UI1)) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#ifdef __LIBERNT__
+    if (!stream_can_write( stream )) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+#endif
     array = V_ARRAY( &buf );
     if (!array || SafeArrayGetDim( array ) != 1) return MAKE_ADO_HRESULT( adErrInvalidArgument );
     size = array->rgsabound[0].cElements;
@@ -511,6 +529,9 @@ static HRESULT WINAPI stream_SaveToFile( _Stream *iface, BSTR filename, SaveOpti
     else if (options == adSaveCreateOverWrite) disposition = CREATE_ALWAYS;
     else return MAKE_ADO_HRESULT( adErrInvalidArgument );
     if (stream->type != adTypeBinary) return E_NOTIMPL;
+#ifdef __LIBERNT__
+    if (!stream_can_read( stream )) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+#endif
 
     stream->pos = 0;
     file = CreateFileW( filename, GENERIC_WRITE, 0, NULL, disposition, FILE_ATTRIBUTE_NORMAL, NULL );
@@ -535,6 +556,9 @@ static HRESULT WINAPI stream_LoadFromFile( _Stream *iface, BSTR filename )
 
     if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
     if (stream->type != adTypeBinary) return E_NOTIMPL;
+#ifdef __LIBERNT__
+    if (!stream_can_write( stream )) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+#endif
 
     stream->pos = 0;
     file = CreateFileW( filename, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
