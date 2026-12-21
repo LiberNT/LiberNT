@@ -396,6 +396,75 @@ TestPciLocation(ULONG Address)
     ObDereferenceObject(File);
 }
 
+static
+VOID
+TestConversions(VOID)
+{
+    static const struct
+    {
+        CHAR Name[5];
+        NTSTATUS Status;
+        USHORT Type;
+        USHORT Length;
+        UCHAR Data[16];
+    } Cases[] = {
+        {"TBUF", STATUS_SUCCESS, ACPI_METHOD_ARGUMENT_BUFFER, 8, {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88}},
+        {"TSTR", STATUS_SUCCESS, ACPI_METHOD_ARGUMENT_BUFFER, 3, "ab"},
+        {"TEND", STATUS_SUCCESS, ACPI_METHOD_ARGUMENT_BUFFER, 1, {0}},
+        {"TCOP", STATUS_SUCCESS, ACPI_METHOD_ARGUMENT_BUFFER, 2, {0x61, 0x62}},
+        {"TNUM", STATUS_SUCCESS, ACPI_METHOD_ARGUMENT_STRING, 5, "0x1B"},
+        {"THEX", STATUS_SUCCESS, ACPI_METHOD_ARGUMENT_STRING, 15, "0x00,0x0F,0xF0"},
+        {"TNUL", STATUS_SUCCESS, ACPI_METHOD_ARGUMENT_STRING, 2, "a"},
+        {"TZER", STATUS_SUCCESS, ACPI_METHOD_ARGUMENT_STRING, 2, "a"},
+        {"TALL", STATUS_SUCCESS, ACPI_METHOD_ARGUMENT_STRING, 4, "a\0c"},
+        {"TWID", STATUS_SUCCESS, ACPI_METHOD_ARGUMENT_STRING, 2, "a"},
+        {"TEMT", STATUS_SUCCESS, ACPI_METHOD_ARGUMENT_STRING, 1, ""},
+        {"TBAD", STATUS_ACPI_FATAL, 0, 0, {0}},
+        {"TOOB", STATUS_ACPI_FATAL, 0, 0, {0}},
+        {"TARG", STATUS_ACPI_INVALID_ARGTYPE, 0, 0, {0}},
+        {"TSIZ", STATUS_ACPI_INVALID_ARGTYPE, 0, 0, {0}},
+        {"TTYP", STATUS_SUCCESS, ACPI_METHOD_ARGUMENT_INTEGER, 8, {3}},
+        {"TRES", STATUS_SUCCESS, ACPI_METHOD_ARGUMENT_INTEGER, 8, {2}},
+        {"TDST", STATUS_SUCCESS, ACPI_METHOD_ARGUMENT_INTEGER, 8, {0}},
+        {"TMTH", STATUS_SUCCESS, ACPI_METHOD_ARGUMENT_INTEGER, 8, {8}}
+    };
+    ACPI_EVAL_INPUT_BUFFER_EX Input = {0};
+    ULONG Buffer[16];
+    PACPI_EVAL_OUTPUT_BUFFER Output = (PVOID)Buffer;
+    PACPI_METHOD_ARGUMENT Arg = Output->Argument;
+    ULONG_PTR Information;
+    NTSTATUS Status;
+    ULONG I, Size;
+
+    Input.Signature = ACPI_EVAL_INPUT_BUFFER_SIGNATURE_EX;
+    RtlCopyMemory(Input.MethodName, "LBTS", 5);
+    RtlZeroMemory(Buffer, sizeof(Buffer));
+    Status = Send(IOCTL_ACPI_EVAL_METHOD_EX, &Input, sizeof(Input), Buffer, sizeof(Buffer), &Information);
+    if (skip(Status == STATUS_SUCCESS && Information >= FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument[0].Data) + sizeof("LiberNT AML test") &&
+             Arg->Type == ACPI_METHOD_ARGUMENT_STRING && Arg->DataLength == sizeof("LiberNT AML test") &&
+             !memcmp(Arg->Data, "LiberNT AML test", sizeof("LiberNT AML test")), "IoAcpiConversions SSDT absent\n"))
+        return;
+
+    for (I = 0; I < RTL_NUMBER_OF(Cases); ++I)
+    {
+        RtlCopyMemory(Input.MethodName, Cases[I].Name, sizeof(Cases[I].Name));
+        RtlZeroMemory(Buffer, sizeof(Buffer));
+        Status = Send(IOCTL_ACPI_EVAL_METHOD_EX, &Input, sizeof(Input), Buffer, sizeof(Buffer), &Information);
+        ok(Status == Cases[I].Status, "%s status %lx expected %lx\n", Cases[I].Name, Status, Cases[I].Status);
+        if (!NT_SUCCESS(Cases[I].Status))
+        {
+            ok(!Information, "%s returned %Iu bytes on failure\n", Cases[I].Name, Information);
+            continue;
+        }
+        Size = FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument) + ACPI_METHOD_ARGUMENT_LENGTH(Cases[I].Length);
+        ok(Information == Size && Output->Length == Size && Output->Count == 1 &&
+           Output->Signature == ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE, "%s invalid output, %Iu bytes\n", Cases[I].Name, Information);
+        ok(Arg->Type == Cases[I].Type && Arg->DataLength == Cases[I].Length &&
+           !memcmp(Arg->Data, Cases[I].Data, Cases[I].Length), "%s type %u length %u or data mismatch\n",
+           Cases[I].Name, Arg->Type, Arg->DataLength);
+    }
+}
+
 START_TEST(IoAcpiIoctl)
 {
     UCHAR Buffer[1024], Second[1024];
@@ -829,6 +898,7 @@ START_TEST(IoAcpiIoctl)
     Large = ExAllocatePoolWithTag(NonPagedPool, 0x10000, 'tpcA');
     if (!skip(Target != NULL && Large != NULL, "no device with an interrupt routing package\n"))
     {
+        TestConversions();
         RtlZeroMemory(&InputEx, sizeof(InputEx));
         InputEx.Signature = ACPI_EVAL_INPUT_BUFFER_SIGNATURE_EX;
         RtlStringCbCopyA(InputEx.MethodName, sizeof(InputEx.MethodName), "_PRT");

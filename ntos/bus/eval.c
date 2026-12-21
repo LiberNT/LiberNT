@@ -365,7 +365,7 @@ LbpArgument(AML_VALUE *Value, ULONG Width, PUCHAR Buffer, PULONG Size, ULONG Dep
             break;
         case AmlReference:
             Type = ACPI_METHOD_ARGUMENT_STRING;
-            Length = (ULONG)AmlFormatPath(Value->Object, Path, sizeof(Path));
+            Length = (ULONG)AmlFormatReference(Value, Path, sizeof(Path));
             if (!Length)
                 return STATUS_NAME_TOO_LONG;
             Data = Path;
@@ -565,7 +565,13 @@ LbpEvaluate(AML_CONTEXT *Context, AML_NODE *Scope, BOOLEAN Extended, PUCHAR Inpu
     if (!Parent)
         return STATUS_OBJECT_PATH_INVALID;
     if (!AmlEvaluate(Context, Method, Args, Count, &Result))
+    {
+        if (Context->Error == AmlFatal)
+            return STATUS_ACPI_FATAL;
+        if (Context->Error == AmlInvalidArgType)
+            return STATUS_ACPI_INVALID_ARGTYPE;
         return STATUS_ACPI_INVALID_DATA;
+    }
     return LbpOutput(&Result, Extended, Output, Out, Information);
 }
 

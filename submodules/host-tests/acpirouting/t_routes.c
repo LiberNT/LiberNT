@@ -61,7 +61,7 @@ int main(void)
     uint8_t Template[] = {0x22, 0x00, 0x08, 0x79, 0};
     AML_NODE Root = {0}, Table = {0}, Link = {0}, Crs = {0};
     AML_CONTEXT Context = {0};
-    AML_VALUE Fields[4] = {0}, Rows[2] = {0};
+    AML_VALUE Fields[4] = {0}, Rows[2] = {0}, Value = {0};
     BUS_DEVICE Bus = {&Root, 0, 3};
     HAL_ACPI_PCI_ROUTE_ENTRY *Old;
     ULONG Count = 0, Gsi = 0;
@@ -81,6 +81,9 @@ int main(void)
     Fields[0].Number = 0x5ffff;
     Fields[1].Number = 1;
     Fields[3].Number = 303;
+    HOST_CHECK(!AmlEvaluate(&Context, &Table, NULL, 0, &Value));
+    HOST_CHECK(!Context.Depth && !LbpRoutes && !Count && !Updates);
+    Rows[1].Items = Fields;
     HOST_CHECK(LbpRootRoutes(&Context, &Bus, &LbpRoutes, &Count) == STATUS_SUCCESS);
     HOST_CHECK(Count == 1 && Updates == 1);
     Old = LbpRoutes;

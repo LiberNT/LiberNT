@@ -35,6 +35,26 @@ TestMethod(AML_CONTEXT *Context)
 }
 
 static void
+TestLocalBuffer(AML_CONTEXT *Context)
+{
+    static const uint8_t Method[] = {
+        0x14,25,'M','A','S','K',1,
+        0x70,0x68,0x60,0x70,0,0x88,0x60,0,0,
+        0x70,0x60,0x5b,0x31,0xa4,0x82,0x99,0x60,0,0
+    };
+    uint8_t Bytes[] = {1, 4};
+    AML_VALUE Arg = {AmlBuffer, sizeof(Bytes), {.Bytes = Bytes}}, Value = {0};
+    AML_NODE *Node;
+
+    ok(AmlLoad(Context, Method, sizeof(Method)), "Cannot load MASK\n");
+    Node = AmlChild(Context->Root, "MASK");
+    ok(Node != NULL, "Missing MASK\n");
+    ok(AmlEvaluate(Context, Node, &Arg, 1, &Value), "MASK execution failed\n");
+    ok(Value.Kind == AmlInteger && Value.Number == 11, "Unexpected bit position\n");
+    ok(Bytes[0] == 1 && Bytes[1] == 4, "Local write changed the method argument\n");
+}
+
+static void
 TestResources(AML_CONTEXT *Context)
 {
     /* Name (RBUF, ResourceTemplate () { Memory32Fixed (...) }), returned by _CRS. */
@@ -57,6 +77,35 @@ TestResources(AML_CONTEXT *Context)
 }
 
 static void
+TestFirmwareObjects(AML_CONTEXT *Context)
+{
+    static const uint8_t Table[] = {
+        8,'_','P','R','T',0x12,12,1,0x12,9,4,0,1,'L','N','K','0',0,
+        0x5b,0x82,5,'L','N','K','0',
+        0x14,43,'B','I','T','S',1,
+        8,'B','U','F','0',0x11,6,0x0a,3,0xff,0,0xcc,
+        0x5b,0x13,'B','U','F','0',0x0a,5,0x0a,14,'D','A','T','0',
+        0x70,0x68,'D','A','T','0',0xa4,'B','U','F','0'
+    };
+    AML_VALUE Arg = {AmlInteger, 0, {0x1234}}, Result = {0};
+    AML_NODE *Link, *Method;
+
+    ok(AmlLoad(Context, Table, sizeof(Table)), "Cannot load forward reference\n");
+    Link = AmlChild(Context->Root, "LNK0");
+    ok(Link && Link->Value.Kind == AmlDevice, "Missing interrupt link\n");
+    ok(AmlEvaluate(Context, AmlChild(Context->Root, "_PRT"), NULL, 0, &Result), "Cannot evaluate _PRT\n");
+    ok(Result.Kind == AmlPackage && Result.Size == 1 && Result.Items[0].Kind == AmlPackage &&
+       Result.Items[0].Size == 4 && Result.Items[0].Items[2].Kind == AmlReference &&
+       Result.Items[0].Items[2].Object == Link, "Incorrect interrupt source\n");
+
+    Method = AmlChild(Context->Root, "BITS");
+    ok(AmlEvaluate(Context, Method, &Arg, 1, &Result), "Cannot set buffer field\n");
+    ok(Result.Kind == AmlBuffer && Result.Size == 3 && Result.Bytes[0] == 0x9f &&
+       Result.Bytes[1] == 0x46 && Result.Bytes[2] == 0xca, "Unaligned write damaged resource bits\n");
+    ok(!AmlChild(Context->Root, "BUF0") && !AmlChild(Context->Root, "DAT0"), "Private name escaped\n");
+}
+
+static void
 Run(void (*Test)(AML_CONTEXT *))
 {
     AML_CONTEXT Context = {0};
@@ -73,11 +122,13 @@ Run(void (*Test)(AML_CONTEXT *))
 START_TEST(AmlMethods)
 {
     Run(TestMethod);
+    Run(TestLocalBuffer);
 }
 
 START_TEST(AmlResources)
 {
     Run(TestResources);
+    Run(TestFirmwareObjects);
 }
 
 const struct test winetest_testlist[] =

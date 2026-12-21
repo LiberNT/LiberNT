@@ -7,6 +7,12 @@
 
 #include "aml.h"
 #include <string.h>
+#ifdef _NTOSKRNL_
+#include <ntifs.h>
+#else
+#include <assert.h>
+#define ASSERT assert
+#endif
 
 typedef struct
 {
@@ -189,6 +195,21 @@ AmlFormatPath(const AML_NODE *Node, char *Buffer, size_t Size)
     return Size - Start;
 }
 
+size_t
+AmlFormatReference(const AML_VALUE *Value, char *Buffer, size_t Size)
+{
+    ASSERT(Value->Kind == AmlReference);
+    if (!Value->Size)
+        return AmlFormatPath(Value->Object, Buffer, Size);
+
+    ASSERT(Value->Size == sizeof(Value->Object->Name));
+    if (!Value->Object || Size <= sizeof(Value->Object->Name))
+        return 0;
+    memcpy(Buffer, Value->Object->Name, sizeof(Value->Object->Name));
+    Buffer[sizeof(Value->Object->Name)] = 0;
+    return sizeof(Value->Object->Name) + 1;
+}
+
 static AML_NODE *
 AmlNew(AML_CONTEXT *Context, AML_NODE *Scope, const char *Name)
 {
@@ -206,76 +227,216 @@ AmlNew(AML_CONTEXT *Context, AML_NODE *Scope, const char *Name)
     return Node;
 }
 
-static AML_NODE *
-AmlName(AML_FRAME *Frame, AML_STREAM *Stream, int Create)
+typedef struct _AML_PATH
 {
-    AML_NODE *Scope = Frame->Scope, *Node = NULL;
-    const char *Name;
-    unsigned Count = 1, Search = !Create;
+    AML_NODE *Scope;
+    const char *Segments;
+    unsigned Count, Search;
+} AML_PATH;
+
+static int
+AmlParsePath(AML_FRAME *Frame, AML_STREAM *Stream, AML_PATH *Path, int Create)
+{
+    unsigned I;
+    Path->Scope = Frame->Scope;
+    Path->Search = !Create;
+    Path->Count = 1;
 
     if (Stream->At == Stream->End)
-        return NULL;
+        return 0;
     if (*Stream->At == 0x5c)
     {
-        Scope = Frame->Context->Root;
+        Path->Scope = Frame->Context->Root;
         Stream->At++;
-        Search = 0;
+        Path->Search = 0;
     }
     else while (Stream->At < Stream->End && *Stream->At == '^')
     {
-        if (!Scope->Parent)
-            return NULL;
-        Scope = Scope->Parent;
+        if (!Path->Scope->Parent)
+            return 0;
+        Path->Scope = Path->Scope->Parent;
         Stream->At++;
-        Search = 0;
+        Path->Search = 0;
     }
     if (Stream->At == Stream->End)
-        return NULL;
+        return 0;
     if (*Stream->At == 0)
     {
         Stream->At++;
-        return Scope;
+        Path->Count = 0;
+        Path->Search = 0;
     }
-    if (*Stream->At == 0x2e)
+    else if (*Stream->At == 0x2e)
     {
-        Count = 2;
+        Path->Count = 2;
+        Path->Search = 0;
         Stream->At++;
     }
     else if (*Stream->At == 0x2f)
     {
         ++Stream->At;
         if (Stream->At == Stream->End)
-            return NULL;
-        Count = *Stream->At++;
-        if (!Count)
-            return NULL;
+            return 0;
+        Path->Count = *Stream->At++;
+        if (!Path->Count)
+            return 0;
+        Path->Search = 0;
     }
-    if ((size_t)(Stream->End - Stream->At) < (size_t)Count * 4)
-        return NULL;
-    if (Count > 1)
-        Search = 0;
-    while (Count--)
+    if ((size_t)(Stream->End - Stream->At) < (size_t)Path->Count * 4)
+        return 0;
+    Path->Segments = (const char *)Stream->At;
+    for (I = 0; I < Path->Count; I++)
     {
         if (!AmlValidName(Stream->At))
-            return NULL;
-        Name = (const char *)Stream->At;
+            return 0;
         Stream->At += 4;
-        Node = Search ? AmlChild(&Frame->Private, Name) : NULL;
-        while (!Node)
+    }
+    if (Path->Search && AmlChild(&Frame->Private, Path->Segments))
+    {
+        Path->Scope = &Frame->Private;
+        Path->Search = 0;
+    }
+    return 1;
+}
+
+static AML_NODE *
+AmlLookup(AML_CONTEXT *Context, const AML_PATH *Path, int Create)
+{
+    AML_NODE *Scope = Path->Scope, *Node;
+    size_t I;
+
+    ASSERT(!Path->Search || Path->Count == 1);
+    for (I = 0; I < Path->Count; I++)
+    {
+        const char *Name = Path->Segments + I * 4;
+        for (;;)
         {
             Node = AmlChild(Scope, Name);
-            if (Node || !Search || !Scope->Parent)
+            if (Node || !Path->Search || !Scope->Parent)
                 break;
             Scope = Scope->Parent;
         }
         if (!Node && Create)
-            Node = AmlNew(Frame->Context, Scope, Name);
+            Node = AmlNew(Context, Scope, Name);
         if (!Node)
             return NULL;
         Scope = Node;
-        Node = NULL;
     }
     return Scope;
+}
+
+static AML_NODE *
+AmlName(AML_FRAME *Frame, AML_STREAM *Stream, int Create)
+{
+    AML_PATH Path;
+    if (!AmlParsePath(Frame, Stream, &Path, Create))
+        return NULL;
+    return AmlLookup(Frame->Context, &Path, Create);
+}
+
+static AML_NODE *
+AmlDeclare(AML_FRAME *Frame, AML_STREAM *Stream, int Load)
+{
+    AML_NODE *Scope = Load ? Frame->Scope : &Frame->Private;
+    const char *Name = (const char *)Stream->At;
+
+    if (Stream->End - Stream->At < 4 || !AmlValidName(Stream->At) || AmlChild(Scope, Name))
+        return NULL;
+    Stream->At += 4;
+    return AmlNew(Frame->Context, Scope, Name);
+}
+
+static int
+AmlPackageElement(AML_FRAME *Frame, AML_STREAM *Stream, AML_VALUE *Value)
+{
+    AML_CONTEXT *Context = Frame->Context;
+    unsigned Op = *Stream->At;
+
+    if (AmlLead(Op) || Op == 0x5c || Op == '^' || Op == 0x2e || Op == 0x2f)
+    {
+        if (!Context->Budget)
+            return 0;
+        --Context->Budget;
+        Value->Kind = AmlPending;
+        Value->Path = AmlAllocate(Context, sizeof(AML_PATH));
+        return Value->Path && AmlParsePath(Frame, Stream, Value->Path, 0) && Value->Path->Count;
+    }
+    if (Op != 0 && Op != 1 && Op != 0xff && (Op < 0x0a || Op > 0x0e) && (Op < 0x11 || Op > 0x13))
+        return 0;
+    return AmlTerm(Frame, Stream, Value);
+}
+
+static int
+AmlResolve(AML_CONTEXT *Context, const AML_VALUE *Element, AML_VALUE *Result)
+{
+    AML_NODE *Node;
+
+    if (Element->Kind != AmlPending)
+    {
+        *Result = *Element;
+        return 1;
+    }
+    Node = AmlLookup(Context, Element->Path, 0);
+    if (!Node || Node->Value.Kind == AmlEmpty)
+        return 0;
+    if (Node->Value.Kind == AmlField)
+        return AmlCall(Context, Node, NULL, 0, Result);
+    if (Node->Value.Kind == AmlInteger || Node->Value.Kind == AmlString ||
+        Node->Value.Kind == AmlBuffer || Node->Value.Kind == AmlPackage)
+        *Result = Node->Value;
+    else
+    {
+        Result->Kind = AmlReference;
+        Result->Size = 0;
+        Result->Object = Node;
+    }
+    return 1;
+}
+
+static int
+AmlExportPackage(AML_CONTEXT *Context, AML_VALUE *Value)
+{
+    AML_VALUE *Items = Value->Items, *Copy = NULL, Item;
+    unsigned I;
+
+    ASSERT(Value->Kind == AmlPackage);
+    if (!AmlEnter(Context))
+        return 0;
+    if ((Value->Size && !Items) || Value->Size > Context->Budget)
+        goto Fail;
+    Context->Budget -= Value->Size;
+    for (I = 0; I < Value->Size; I++)
+    {
+        if (!AmlResolve(Context, Items + I, &Item))
+            goto Fail;
+        if (Item.Kind == AmlReference && Items[I].Kind == AmlPending && Items[I].Path->Search)
+        {
+            ASSERT(Items[I].Path->Count == 1);
+            ASSERT(Item.Object != NULL);
+            Item.Size = sizeof(Item.Object->Name);
+        }
+        if (Item.Kind == AmlPackage && !AmlExportPackage(Context, &Item))
+            goto Fail;
+        if (Items[I].Kind == AmlPending || (Item.Kind == AmlPackage && Items[I].Items != Item.Items))
+        {
+            if (!Copy)
+            {
+                Copy = AmlAllocate(Context, Value->Size * sizeof(*Copy));
+                if (!Copy)
+                    goto Fail;
+                memcpy(Copy, Items, Value->Size * sizeof(*Copy));
+            }
+            Copy[I] = Item;
+        }
+    }
+    if (Copy)
+        Value->Items = Copy;
+    --Context->Depth;
+    return 1;
+
+Fail:
+    --Context->Depth;
+    return 0;
 }
 
 static AML_VALUE
@@ -295,56 +456,130 @@ AmlNumber(AML_FRAME *Frame, AML_STREAM *Stream, uint64_t *Number)
     return 1;
 }
 
+#define AML_FIELD_BUFFER 0x100
+
+static void
+AmlTransferBits(uint8_t *Bytes, unsigned Size, unsigned Position, unsigned Shift, unsigned Bits,
+                int Write, uint64_t *Word)
+{
+    while (Bits)
+    {
+        unsigned Index = Position / 8;
+        unsigned Bit = Position & 7;
+        unsigned Take = Bits < 8 - Bit ? Bits : 8 - Bit;
+        uint64_t Mask = (1u << Take) - 1;
+
+        ASSERT(Shift + Take <= 64);
+        if (Write)
+        {
+            uint64_t Part = Index < Size ? (Bytes[Index] >> Bit) & Mask : 0;
+            *Word = (*Word & ~(Mask << Shift)) | (Part << Shift);
+        }
+        else
+        {
+            ASSERT(Index < Size);
+            Bytes[Index] |= (uint8_t)(((*Word >> Shift) & Mask) << Bit);
+        }
+        Position += Take;
+        Shift += Take;
+        Bits -= Take;
+    }
+}
+
 static int
-AmlFieldAccess(AML_CONTEXT *Context, AML_NODE *Field, int Write, uint64_t *Data)
+AmlFieldAccess(AML_CONTEXT *Context, AML_NODE *Field, int Write, AML_VALUE *Value)
 {
     AML_NODE *Region = Field->Value.Object;
-    unsigned Width = Field->Value.Size, Shift = Field->Address & 7;
-    uint64_t Offset = Field->Address / 8, Word = 0, Mask;
-    unsigned Bytes = 1, Index;
+    unsigned Width = Field->Value.Size, Access = Field->Flags & 15, Update = Field->Flags & 0x60;
+    unsigned Size, Unit, UnitBits, Shift, Count, Bits, Position, I;
+    uint64_t Offset, Word;
+    uint8_t Integer[8] = {0}, *Bytes;
 
-    if (!Width || Width > 64 - Shift || !Region)
+    ASSERT(Field->Value.Kind == AmlField);
+    if (!Region || !Width || Access > 4 || Update == 0x60)
         return 0;
-    while (Bytes * 8 < Width + Shift)
-        Bytes *= 2;
-    if (Region->Value.Kind == AmlRegion && (Field->Flags & 15))
+    if (Region->Value.Kind == AmlRegion)
     {
-        unsigned Access = Field->Flags & 15;
-        if (Access > 4)
-            return 0;
-        Bytes = 1u << (Access - 1);
-        Shift += (unsigned)(Offset % Bytes) * 8;
-        Offset &= ~(uint64_t)(Bytes - 1);
-        if (Width + Shift > Bytes * 8)
+        if (!Context->Access)
             return 0;
     }
-    if (Bytes > Region->Value.Size || Offset > Region->Value.Size - Bytes)
+    else if (Region->Value.Kind != AmlBuffer)
         return 0;
-    Mask = (Width == 64 ? UINT64_MAX : ((uint64_t)1 << Width) - 1) << Shift;
-    if (Region->Value.Kind == AmlBuffer)
+    Unit = Access ? 1u << (Access - 1) : 1;
+    UnitBits = Unit * 8;
+    Offset = (Field->Address / 8) & ~(uint64_t)(Unit - 1);
+    Shift = (unsigned)(Field->Address % UnitBits);
+    Count = (unsigned)(((uint64_t)Width + Shift + UnitBits - 1) / UnitBits);
+    if (Offset > Region->Value.Size || Count > (Region->Value.Size - Offset) / Unit ||
+        Count > Context->Budget)
+        return 0;
+    Context->Budget -= Count;
+
+    if (!Write)
     {
-        for (Index = 0; Index < Bytes; Index++)
-            Word |= (uint64_t)Region->Value.Bytes[Offset + Index] << (8 * Index);
+        *Value = AmlInt(0);
+        if (Width > 64 || (Field->Flags & AML_FIELD_BUFFER))
+        {
+            Value->Kind = AmlBuffer;
+            Value->Size = (Width - 1) / 8 + 1;
+            Value->Bytes = AmlAllocate(Context, Value->Size);
+            if (!Value->Bytes)
+                return 0;
+        }
     }
-    else if (Region->Value.Kind == AmlRegion && Context->Access)
+    if (Value->Kind == AmlInteger)
     {
-        if (Write && (Field->Flags & 0x60))
-            Word = (Field->Flags & 0x60) == 0x20 ? UINT64_MAX : 0;
-        else if ((!Write || Width != Bytes * 8) && !Context->Access(Region, Offset, Bytes, 0, &Word))
-            return 0;
+        Bytes = Integer;
+        Size = sizeof(Integer);
+        if (Write)
+            for (I = 0; I < Size; ++I)
+                Integer[I] = (uint8_t)(Value->Number >> (8 * I));
+    }
+    else if (Value->Kind == AmlBuffer)
+    {
+        Bytes = Value->Bytes;
+        Size = Value->Size;
     }
     else
         return 0;
-    if (!Write)
+
+    Position = 0;
+    while (Position < Width)
     {
-        *Data = (Word & Mask) >> Shift;
-        return 1;
+        Bits = UnitBits - Shift;
+        if (Bits > Width - Position)
+            Bits = Width - Position;
+        ASSERT(Bits > 0);
+        ASSERT(Offset + Unit <= Region->Value.Size);
+        Word = 0;
+        if (Region->Value.Kind == AmlBuffer)
+        {
+            ASSERT(Unit == 1);
+            Word = Region->Value.Bytes[Offset];
+        }
+        else if (!Write || (Bits != UnitBits && !Update))
+        {
+            if (!Context->Access(Region, Offset, Unit, 0, &Word))
+                return 0;
+        }
+        else if (Update == 0x20)
+            Word = UINT64_MAX >> (64 - UnitBits);
+        AmlTransferBits(Bytes, Size, Position, Shift, Bits, Write, &Word);
+        if (Write)
+        {
+            if (Region->Value.Kind == AmlBuffer)
+                Region->Value.Bytes[Offset] = (uint8_t)Word;
+            else if (!Context->Access(Region, Offset, Unit, 1, &Word))
+                return 0;
+        }
+        Position += Bits;
+        Offset += Unit;
+        Shift = 0;
     }
-    Word = (Word & ~Mask) | ((*Data << Shift) & Mask);
-    if (Region->Value.Kind == AmlRegion)
-        return Context->Access(Region, Offset, Bytes, 1, &Word);
-    for (Index = 0; Index < Bytes; Index++)
-        Region->Value.Bytes[Offset + Index] = (uint8_t)(Word >> (8 * Index));
+    ASSERT(Position == Width);
+    if (!Write && Value->Kind == AmlInteger)
+        for (I = 0; I < Size; ++I)
+            Value->Number |= (uint64_t)Integer[I] << (8 * I);
     return 1;
 }
 
@@ -371,12 +606,18 @@ AmlTarget(AML_FRAME *Frame, AML_STREAM *Stream, AML_TARGET *Target)
     if (Op == 0x88)
     {
         Stream->At++;
+        if (Stream->At == Stream->End)
+            return 0;
+        Op = *Stream->At;
         if (!AmlTerm(Frame, Stream, &Value) || !AmlNumber(Frame, Stream, &Index) ||
             Index >= Value.Size || Stream->At == Stream->End || *Stream->At != 0)
             return 0;
         Stream->At++;
         if (Value.Kind == AmlPackage)
+        {
+            Target->Local = Op >= 0x60 && Op <= 0x67;
             Target->Slot = &Value.Items[Index];
+        }
         else if (Value.Kind == AmlBuffer)
             Target->Byte = &Value.Bytes[Index];
         else
@@ -396,25 +637,309 @@ AmlTarget(AML_FRAME *Frame, AML_STREAM *Stream, AML_TARGET *Target)
 }
 
 static int
+AmlCopyLocal(AML_CONTEXT *Context, AML_VALUE *Value)
+{
+    AML_VALUE *Items;
+    uint8_t *Bytes;
+    unsigned I;
+
+    if (Value->Kind == AmlBuffer && Value->Size)
+    {
+        Bytes = AmlAllocate(Context, Value->Size);
+        if (!Bytes)
+            return 0;
+        memcpy(Bytes, Value->Bytes, Value->Size);
+        Value->Bytes = Bytes;
+    }
+    if (Value->Kind != AmlPackage || !Value->Size)
+        return 1;
+    if (!Value->Items || !AmlEnter(Context))
+        return 0;
+    ASSERT(Context->Depth != 0);
+    if (Value->Size > Context->Budget)
+        goto Fail;
+    Context->Budget -= Value->Size;
+    Items = AmlAllocate(Context, Value->Size * sizeof(*Items));
+    if (!Items)
+        goto Fail;
+    for (I = 0; I < Value->Size; ++I)
+    {
+        Items[I] = Value->Items[I];
+        if (!AmlCopyLocal(Context, Items + I))
+            goto Fail;
+    }
+    Value->Items = Items;
+    --Context->Depth;
+    return 1;
+
+Fail:
+    --Context->Depth;
+    return 0;
+}
+
+static int
+AmlWrite(AML_CONTEXT *Context, const AML_TARGET *Target, AML_VALUE Value)
+{
+    if (Target->Field)
+        return AmlFieldAccess(Context, Target->Field, 1, &Value);
+    if (!Target->Local && Value.Kind != AmlInteger)
+        return 0;
+    if (Target->Byte)
+        *Target->Byte = (uint8_t)Value.Number;
+    if (Target->Slot)
+    {
+        if (Target->Local && !AmlCopyLocal(Context, &Value))
+            return 0;
+        *Target->Slot = Value;
+    }
+    return 1;
+}
+
+static int
 AmlStore(AML_FRAME *Frame, AML_STREAM *Stream, AML_VALUE Value)
 {
     AML_TARGET Target;
-    if (!AmlTarget(Frame, Stream, &Target))
+    if (Stream->End - Stream->At >= 2 && Stream->At[0] == 0x5b && Stream->At[1] == 0x31)
+    {
+        Stream->At += 2;
+        return 1;
+    }
+    return AmlTarget(Frame, Stream, &Target) && AmlWrite(Frame->Context, &Target, Value);
+}
+
+static int
+AmlObjectType(AML_FRAME *Frame, AML_STREAM *Stream, uint64_t *Type)
+{
+    const AML_VALUE *Value;
+    AML_NODE *Node;
+    unsigned Op;
+
+    if (Stream->At == Stream->End)
         return 0;
-    if (Target.Field)
-        return Value.Kind == AmlInteger && AmlFieldAccess(Frame->Context, Target.Field, 1, &Value.Number);
-    if (Target.Byte)
+    Op = *Stream->At;
+    if (Op >= 0x60 && Op <= 0x6e)
     {
-        if (Value.Kind != AmlInteger)
-            return 0;
-        *Target.Byte = (uint8_t)Value.Number;
+        Stream->At++;
+        Value = &Frame->Slots[Op - 0x60];
+        if (Value->Kind == AmlReference && Value->Object)
+            Value = &Value->Object->Value;
     }
-    if (Target.Slot)
+    else if (Stream->End - Stream->At >= 2 && Op == 0x5b && Stream->At[1] == 0x31)
     {
-        if (!Target.Local && Value.Kind != AmlInteger)
-            return 0;
-        *Target.Slot = Value;
+        Stream->At += 2;
+        *Type = 16;
+        return 1;
     }
+    else
+    {
+        Node = AmlName(Frame, Stream, 0);
+        if (!Node)
+            return 0;
+        Value = &Node->Value;
+    }
+    switch (Value->Kind)
+    {
+        case AmlEmpty:     *Type = 0; break;
+        case AmlInteger:   *Type = 1; break;
+        case AmlString:    *Type = 2; break;
+        case AmlBuffer:    *Type = 3; break;
+        case AmlPackage:   *Type = 4; break;
+        case AmlField:
+            ASSERT(Value->Object != NULL);
+            *Type = Value->Object->Value.Kind == AmlBuffer ? 14 : 5;
+            break;
+        case AmlDevice:    *Type = 6; break;
+        case AmlEvent:     *Type = 7; break;
+        case AmlMethod:    *Type = 8; break;
+        case AmlMutex:     *Type = 9; break;
+        case AmlRegion:    *Type = 10; break;
+        case AmlPower:     *Type = 11; break;
+        case AmlThermal:   *Type = 13; break;
+        default: return 0;
+    }
+    return 1;
+}
+
+static int
+AmlToBuffer(AML_CONTEXT *Context, const AML_VALUE *Source, AML_VALUE *Result)
+{
+    unsigned I;
+
+    if (Source->Kind == AmlBuffer)
+    {
+        *Result = *Source;
+        return 1;
+    }
+    if (Source->Kind != AmlInteger && Source->Kind != AmlString)
+    {
+        Context->Error = AmlInvalidArgType;
+        return 0;
+    }
+    if (Source->Kind == AmlString && (!Source->Size || !Source->Bytes || Source->Bytes[Source->Size - 1]))
+        return 0;
+    Result->Kind = AmlBuffer;
+    Result->Size = Source->Kind == AmlInteger ? sizeof(Source->Number) : Source->Size;
+    Result->Bytes = AmlAllocate(Context, Result->Size);
+    if (!Result->Bytes)
+        return 0;
+    if (Source->Kind == AmlInteger)
+    {
+        for (I = 0; I < sizeof(Source->Number); ++I)
+            Result->Bytes[I] = (uint8_t)(Source->Number >> (8 * I));
+    }
+    else
+    {
+        ASSERT(Result->Size != 0);
+        memcpy(Result->Bytes, Source->Bytes, Result->Size);
+    }
+    return 1;
+}
+
+static int
+AmlToString(AML_CONTEXT *Context, const AML_VALUE *Source, uint64_t Length, AML_VALUE *Result)
+{
+    uint32_t Count = Length == UINT64_MAX ? 0 : (uint32_t)Length;
+    const uint8_t *End;
+
+    if (Source->Kind != AmlBuffer)
+    {
+        Context->Error = AmlInvalidArgType;
+        return 0;
+    }
+    if (Source->Size && !Source->Bytes)
+        return 0;
+    if (!Count && Source->Size)
+    {
+        End = memchr(Source->Bytes, 0, Source->Size);
+        if (!End)
+        {
+            Context->Error = AmlFatal;
+            return 0;
+        }
+        Count = (uint32_t)(End - Source->Bytes);
+    }
+    if (Count > Source->Size || Count == UINT32_MAX)
+    {
+        Context->Error = AmlFatal;
+        return 0;
+    }
+    ASSERT(Count <= Source->Size);
+    Result->Kind = AmlString;
+    Result->Size = Count + 1;
+    Result->Bytes = AmlAllocate(Context, Result->Size);
+    if (!Result->Bytes)
+        return 0;
+    if (Count)
+        memcpy(Result->Bytes, Source->Bytes, Count);
+    ASSERT(!Result->Bytes[Count]);
+    return 1;
+}
+
+static int
+AmlToInteger(const AML_VALUE *Source, uint64_t *Number)
+{
+    uint64_t Result = 0;
+    unsigned I = 0, Base = 10, Digit;
+
+    if (Source->Kind == AmlInteger)
+    {
+        *Number = Source->Number;
+        return 1;
+    }
+    if (Source->Kind == AmlBuffer)
+    {
+        AML_STREAM Bytes;
+        if (!Source->Size)
+            return 0;
+        Bytes.At = Source->Bytes;
+        Bytes.End = Bytes.At + Source->Size;
+        return AmlRead(&Bytes, Source->Size < 8 ? Source->Size : 8, Number);
+    }
+    if (Source->Kind != AmlString || Source->Size < 2)
+        return 0;
+    if (Source->Bytes[0] == '0' && (Source->Bytes[1] == 'x' || Source->Bytes[1] == 'X'))
+    {
+        I = 2;
+        Base = 16;
+    }
+    if (I >= Source->Size - 1)
+        return 0;
+    for (; I < Source->Size - 1; ++I)
+    {
+        unsigned Ch = Source->Bytes[I];
+        if (Ch >= '0' && Ch <= '9')
+            Digit = Ch - '0';
+        else if (Base == 16 && Ch >= 'a' && Ch <= 'f')
+            Digit = Ch - 'a' + 10;
+        else if (Base == 16 && Ch >= 'A' && Ch <= 'F')
+            Digit = Ch - 'A' + 10;
+        else
+            return 0;
+        if (Result > (UINT64_MAX - Digit) / Base)
+            return 0;
+        Result = Result * Base + Digit;
+    }
+    *Number = Result;
+    return 1;
+}
+
+static int
+AmlFormatNumber(AML_CONTEXT *Context, const AML_VALUE *Source, unsigned Base, AML_VALUE *Result)
+{
+    static const char Digits[] = "0123456789ABCDEF";
+    unsigned Count, I, Capacity, Used = 0;
+    uint8_t *Bytes;
+
+    ASSERT(Base == 10 || Base == 16);
+    if (Source->Kind == AmlString)
+    {
+        *Result = *Source;
+        return 1;
+    }
+    if (Source->Kind == AmlInteger)
+    {
+        Count = 1;
+        Capacity = 21;
+    }
+    else if (Source->Kind == AmlBuffer && Source->Size <= 0x100000)
+    {
+        Count = Source->Size;
+        Capacity = Count * (Base == 16 ? 5 : 4) + 1;
+    }
+    else
+        return 0;
+    Bytes = AmlAllocate(Context, Capacity);
+    if (!Bytes)
+        return 0;
+    for (I = 0; I < Count; ++I)
+    {
+        uint64_t Number = Source->Kind == AmlInteger ? Source->Number : Source->Bytes[I];
+        uint8_t Reverse[20];
+        unsigned Length = 0;
+
+        if (I)
+            Bytes[Used++] = ',';
+        if (Base == 16)
+        {
+            Bytes[Used++] = '0';
+            Bytes[Used++] = 'x';
+            if (Source->Kind == AmlBuffer && Number < 16)
+                Bytes[Used++] = '0';
+        }
+        do
+        {
+            ASSERT(Length < sizeof(Reverse));
+            Reverse[Length++] = Digits[Number % Base];
+            Number /= Base;
+        } while (Number);
+        ASSERT(Used + Length < Capacity);
+        while (Length)
+            Bytes[Used++] = Reverse[--Length];
+    }
+    Bytes[Used++] = 0;
+    Result->Kind = AmlString;
+    Result->Size = Used;
+    Result->Bytes = Bytes;
     return 1;
 }
 
@@ -434,7 +959,7 @@ AmlOperand(AML_FRAME *Frame, AML_STREAM *Stream, AML_VALUE *Value)
     if (Op >= 0x60 && Op <= 0x6e)
     {
         *Value = Frame->Slots[Op - 0x60];
-        return Value->Kind != AmlEmpty;
+        return Value->Kind != AmlEmpty || (Op <= 0x67 && Value == &Frame->Return);
     }
     *Value = AmlInt(0);
     switch (Op)
@@ -491,10 +1016,39 @@ AmlOperand(AML_FRAME *Frame, AML_STREAM *Stream, AML_VALUE *Value)
                 return 0;
             for (I = 0; I < A && Body.At < Body.End; I++)
             {
-                if (!AmlTerm(Frame, &Body, &Value->Items[I]))
+                if (!AmlPackageElement(Frame, &Body, &Value->Items[I]))
                     return 0;
             }
             return Body.At == Body.End;
+        case 0x5b:
+            if (Stream->At == Stream->End)
+                return 0;
+            Op = *Stream->At++;
+            if ((Op != 0x28 && Op != 0x29) || !AmlNumber(Frame, Stream, &A))
+                return 0;
+            if (Op == 0x28)
+            {
+                for (I = 0; I < 16; ++I)
+                {
+                    B = A >> 60;
+                    if (B > 9)
+                        return 0;
+                    C = C * 10 + B;
+                    A <<= 4;
+                }
+            }
+            else
+            {
+                for (I = 0; A && I < 64; I += 4)
+                {
+                    C |= (A % 10) << I;
+                    A /= 10;
+                }
+                if (A)
+                    return 0;
+            }
+            Value->Number = C;
+            return AmlStore(Frame, Stream, *Value);
         case 0x70:
             return AmlTerm(Frame, Stream, Value) && AmlStore(Frame, Stream, *Value);
         case 0x72:
@@ -545,29 +1099,64 @@ AmlOperand(AML_FRAME *Frame, AML_STREAM *Stream, AML_VALUE *Value)
         case 0x75:
         case 0x76:
         {
-            AML_STREAM Dest = *Stream;
+            AML_TARGET Target;
+            if (!AmlTarget(Frame, Stream, &Target))
+                return 0;
+            if (Target.Field)
+            {
+                if (!AmlFieldAccess(Context, Target.Field, 0, &Left))
+                    return 0;
+            }
+            else if (!Target.Slot || !AmlResolve(Context, Target.Slot, &Left))
+                return 0;
+            if (Left.Kind != AmlInteger)
+                return 0;
+            Value->Number = Op == 0x75 ? Left.Number + 1 : Left.Number - 1;
+            return AmlWrite(Context, &Target, *Value);
+        }
+        case 0x81:
+        case 0x82:
             if (!AmlNumber(Frame, Stream, &A))
                 return 0;
-            Value->Number = Op == 0x75 ? A + 1 : A - 1;
-            return AmlStore(Frame, &Dest, *Value) && Dest.At == Stream->At;
-        }
+            if (A)
+            {
+                if (Op == 0x82)
+                    A &= 0 - A;
+                while (A)
+                {
+                    ++Value->Number;
+                    A >>= 1;
+                }
+            }
+            return AmlStore(Frame, Stream, *Value);
         case 0x83:
             return AmlTerm(Frame, Stream, Value);
         case 0x87:
             if (!AmlTerm(Frame, Stream, &Left))
                 return 0;
+            if (Left.Kind != AmlString && Left.Kind != AmlBuffer && Left.Kind != AmlPackage)
+            {
+                Context->Error = AmlInvalidArgType;
+                return 0;
+            }
+            ASSERT(Left.Kind != AmlString || Left.Size != 0);
             Value->Number = Left.Size - (Left.Kind == AmlString);
             return 1;
         case 0x88:
             if (!AmlTerm(Frame, Stream, &Left) || !AmlNumber(Frame, Stream, &A) || A >= Left.Size)
                 return 0;
             if (Left.Kind == AmlPackage)
-                *Value = Left.Items[A];
+            {
+                if (!AmlResolve(Context, Left.Items + A, Value) || Value->Kind == AmlEmpty)
+                    return 0;
+            }
             else if (Left.Kind == AmlBuffer || Left.Kind == AmlString)
                 Value->Number = Left.Bytes[A];
             else
                 return 0;
             return AmlStore(Frame, Stream, *Value);
+        case 0x8e:
+            return AmlObjectType(Frame, Stream, &Value->Number);
         case 0x90:
         case 0x91:
         case 0x92:
@@ -579,8 +1168,17 @@ AmlOperand(AML_FRAME *Frame, AML_STREAM *Stream, AML_VALUE *Value)
             Right = AmlInt(0);
             if (Op != 0x92 && !AmlTerm(Frame, Stream, &Right))
                 return 0;
-            if (Op == 0x93 && (Left.Kind == AmlBuffer || Left.Kind == AmlString))
-                C = Right.Kind == Left.Kind && Left.Size == Right.Size && !memcmp(Left.Bytes, Right.Bytes, Left.Size);
+            if (Op >= 0x93 && (Left.Kind == AmlBuffer || Left.Kind == AmlString))
+            {
+                int Order;
+                if (Right.Kind != Left.Kind)
+                    return Op == 0x93;
+                Count = Left.Size < Right.Size ? Left.Size : Right.Size;
+                Order = Count ? memcmp(Left.Bytes, Right.Bytes, Count) : 0;
+                if (!Order)
+                    Order = (Left.Size > Right.Size) - (Left.Size < Right.Size);
+                C = Op == 0x93 ? Order == 0 : Op == 0x94 ? Order > 0 : Order < 0;
+            }
             else
             {
                 if (Left.Kind != AmlInteger || Right.Kind != AmlInteger)
@@ -600,6 +1198,42 @@ AmlOperand(AML_FRAME *Frame, AML_STREAM *Stream, AML_VALUE *Value)
             }
             Value->Number = C ? UINT64_MAX : 0;
             return 1;
+        case 0x96:
+            return AmlTerm(Frame, Stream, &Left) && AmlToBuffer(Context, &Left, Value) &&
+                   AmlStore(Frame, Stream, *Value);
+        case 0x97:
+        case 0x98:
+            return AmlTerm(Frame, Stream, &Left) &&
+                   AmlFormatNumber(Context, &Left, Op == 0x97 ? 10 : 16, Value) &&
+                   AmlStore(Frame, Stream, *Value);
+        case 0x99:
+            return AmlTerm(Frame, Stream, &Left) && AmlToInteger(&Left, &Value->Number) &&
+                   AmlStore(Frame, Stream, *Value);
+        case 0x9c:
+            if (!AmlTerm(Frame, Stream, &Left) || !AmlNumber(Frame, Stream, &A) ||
+                !AmlToString(Context, &Left, A, Value))
+                return 0;
+            /* Windows 11 clears an explicit Local target but returns the string to the enclosing expression. */
+            if (Stream->At != Stream->End && *Stream->At >= 0x60 && *Stream->At <= 0x67)
+                return AmlStore(Frame, Stream, (AML_VALUE){0});
+            return AmlStore(Frame, Stream, *Value);
+        case 0x9e:
+            if (!AmlTerm(Frame, Stream, &Left) || (Left.Kind != AmlString && Left.Kind != AmlBuffer) ||
+                !AmlNumber(Frame, Stream, &A) || !AmlNumber(Frame, Stream, &B))
+                return 0;
+            ASSERT(Left.Kind != AmlString || Left.Size != 0);
+            Count = Left.Size - (Left.Kind == AmlString);
+            Count = A < Count ? Count - (unsigned)A : 0;
+            if (B < Count)
+                Count = (unsigned)B;
+            Value->Kind = Left.Kind;
+            Value->Size = Count + (Left.Kind == AmlString);
+            Value->Bytes = AmlAllocate(Context, (size_t)Count + 1);
+            if (!Value->Bytes)
+                return 0;
+            if (Count)
+                memcpy(Value->Bytes, Left.Bytes + (size_t)A, Count);
+            return AmlStore(Frame, Stream, *Value);
         default:
             Stream->At--;
             Node = AmlName(Frame, Stream, 0);
@@ -647,9 +1281,11 @@ AmlFields(AML_FRAME *Frame, AML_STREAM Body)
     uint32_t Bits, Offset = 0;
     unsigned Flags;
 
-    if (!Region || Body.At == Body.End)
+    if (!Region || Region->Value.Kind != AmlRegion || Body.At == Body.End)
         return 0;
     Flags = *Body.At++;
+    if ((Flags & 0x80) || (Flags & 0x60) == 0x60 || (Flags & 15) > 5)
+        return 0;
     while (Body.At < Body.End)
     {
         Node = NULL;
@@ -658,7 +1294,7 @@ AmlFields(AML_FRAME *Frame, AML_STREAM Body)
         else if (*Body.At == 1 || *Body.At == 3)
         {
             unsigned Size = *Body.At == 1 ? 3 : 4;
-            if ((unsigned)(Body.End - Body.At) < Size)
+            if ((unsigned)(Body.End - Body.At) < Size || (Body.At[1] & 15) > 5)
                 return 0;
             Flags = (Flags & 0xf0) | (Body.At[1] & 15);
             Body.At += Size;
@@ -666,8 +1302,8 @@ AmlFields(AML_FRAME *Frame, AML_STREAM Body)
         }
         else
         {
-            Node = AmlName(Frame, &Body, 1);
-            if (!Node || Node->Value.Kind != AmlEmpty)
+            Node = AmlDeclare(Frame, &Body, 1);
+            if (!Node)
                 return 0;
         }
         if (!AmlLength(&Body, &Bits) || Bits > UINT32_MAX - Offset)
@@ -711,7 +1347,7 @@ AmlStatements(AML_FRAME *Frame, AML_STREAM Code, int Load)
         switch (Op)
         {
             case 0x08:
-                Node = Load ? AmlName(Frame, &Code, 1) : NULL;
+                Node = Load ? AmlName(Frame, &Code, 1) : AmlDeclare(Frame, &Code, 0);
                 if (!Node || Node->Value.Kind != AmlEmpty ||
                     !AmlTerm(Frame, &Code, &Node->Value))
                     goto Fail;
@@ -786,23 +1422,38 @@ AmlStatements(AML_FRAME *Frame, AML_STREAM Code, int Load)
             case 0x8c:
             case 0x8d:
             case 0x8f:
-                Width = Op == 0x8a ? 32 : Op == 0x8b ? 16 : Op == 0x8c ? 8 : Op == 0x8d ? 1 : 64;
-                if (!AmlTerm(Frame, &Code, &Value) || Value.Kind != AmlBuffer || !AmlNumber(Frame, &Code, &A) ||
-                    A > UINT32_MAX || Code.End - Code.At < 4 || !AmlValidName(Code.At))
+            case 0x5b13:
+                if (!AmlTerm(Frame, &Code, &Value) || Value.Kind != AmlBuffer || !AmlNumber(Frame, &Code, &A))
                     goto Fail;
-                if (Width != 1)
-                    A *= 8;
-                if (A + Width > (uint64_t)Value.Size * 8)
+                if (Op == 0x5b13)
+                {
+                    if (!AmlNumber(Frame, &Code, &B) || !B || B > UINT32_MAX)
+                        goto Fail;
+                    Width = (unsigned)B;
+                }
+                else
+                {
+                    Width = Op == 0x8a ? 32 : Op == 0x8b ? 16 : Op == 0x8c ? 8 : Op == 0x8d ? 1 : 64;
+                    if (Width != 1)
+                    {
+                        if (A >= Value.Size)
+                            goto Fail;
+                        A *= 8;
+                    }
+                }
+                if (A >= (uint64_t)Value.Size * 8 || Width > (uint64_t)Value.Size * 8 - A)
                     goto Fail;
-                Node = AmlNew(Context, Load ? Frame->Scope : &Frame->Private, (const char *)Code.At);
+                Node = AmlDeclare(Frame, &Code, Load);
+                if (!Node)
+                    goto Fail;
                 Parent = AmlAllocate(Context, sizeof(*Parent));
-                if (!Node || !Parent)
+                if (!Parent)
                     goto Fail;
-                Code.At += 4;
                 Parent->Value = Value;
                 Node->Value.Kind = AmlField;
                 Node->Value.Object = Parent;
                 Node->Value.Size = Width;
+                Node->Flags = Op == 0x5b13 ? AML_FIELD_BUFFER : 0;
                 Node->Address = A;
                 break;
             case 0x15:
@@ -880,10 +1531,7 @@ AmlCall(AML_CONTEXT *Context, AML_NODE *Node, const AML_VALUE *Args, unsigned Co
     AML_STREAM Body;
 
     if (Node->Value.Kind == AmlField)
-    {
-        *Result = AmlInt(0);
-        return !Count && AmlFieldAccess(Context, Node, 0, &Result->Number);
-    }
+        return !Count && AmlFieldAccess(Context, Node, 0, Result);
     if (Node->Value.Kind != AmlMethod)
     {
         *Result = Node->Value;
@@ -919,6 +1567,7 @@ AmlLoad(AML_CONTEXT *Context, const uint8_t *Code, size_t Length)
         return 0;
     Context->Budget = 1000000;
     Context->Fault = NULL;
+    Context->Error = AmlNoError;
     Frame.Context = Context;
     Frame.Scope = Context->Root;
     Body.At = Code;
@@ -929,9 +1578,12 @@ AmlLoad(AML_CONTEXT *Context, const uint8_t *Code, size_t Length)
 int
 AmlEvaluate(AML_CONTEXT *Context, AML_NODE *Node, const AML_VALUE *Args, unsigned Count, AML_VALUE *Result)
 {
+    Context->Error = AmlNoError;
     if (!Node || Count > 7 || (Count && !Args) || !Result)
         return 0;
     Context->Budget = 100000;
     Context->Fault = NULL;
-    return AmlCall(Context, Node, Args, Count, Result);
+    if (!AmlCall(Context, Node, Args, Count, Result))
+        return 0;
+    return Result->Kind != AmlPackage || AmlExportPackage(Context, Result);
 }

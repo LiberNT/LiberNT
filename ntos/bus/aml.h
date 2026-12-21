@@ -18,8 +18,13 @@ typedef enum
 {
     AmlEmpty, AmlInteger, AmlString, AmlBuffer, AmlPackage, AmlReference,
     AmlScope, AmlDevice, AmlProcessor, AmlThermal, AmlPower, AmlMethod,
-    AmlRegion, AmlField, AmlMutex, AmlEvent
+    AmlRegion, AmlField, AmlMutex, AmlEvent, AmlPending
 } AML_KIND;
+
+typedef enum
+{
+    AmlNoError, AmlInvalidArgType, AmlFatal
+} AML_ERROR;
 
 struct _AML_VALUE
 {
@@ -31,6 +36,7 @@ struct _AML_VALUE
         uint8_t *Bytes;
         AML_VALUE *Items;
         AML_NODE *Object;
+        struct _AML_PATH *Path;
     };
 };
 
@@ -52,6 +58,7 @@ struct _AML_CONTEXT
     int (*StackAvailable)(void);
     AML_NODE *Root;
     const uint8_t *Fault;
+    AML_ERROR Error;
     uint32_t Budget;
     unsigned Depth;
 };
@@ -59,5 +66,6 @@ struct _AML_CONTEXT
 AML_NODE *AmlChild(AML_NODE *Scope, const char *Name);
 AML_NODE *AmlPath(AML_NODE *Scope, const char *Path, size_t Length);
 size_t AmlFormatPath(const AML_NODE *Node, char *Buffer, size_t Size);
+size_t AmlFormatReference(const AML_VALUE *Value, char *Buffer, size_t Size);
 int AmlLoad(AML_CONTEXT *Context, const uint8_t *Code, size_t Length);
 int AmlEvaluate(AML_CONTEXT *Context, AML_NODE *Node, const AML_VALUE *Args, unsigned Count, AML_VALUE *Result);
