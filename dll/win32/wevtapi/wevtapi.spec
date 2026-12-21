@@ -7,7 +7,7 @@
 @ stdcall EvtExportLog(ptr wstr wstr wstr long)
 @ stdcall EvtFormatMessage(ptr ptr long long ptr long long ptr ptr)
 @ stdcall EvtGetChannelConfigProperty(ptr long long long ptr ptr)
-@ stub EvtGetEventInfo
+@ stdcall EvtGetEventInfo(ptr long long ptr ptr)
 @ stub EvtGetEventMetadataProperty
 @ stub EvtGetExtendedStatus
 @ stdcall EvtGetLogInfo(ptr long long ptr ptr)
