@@ -4324,10 +4324,47 @@ static HRESULT WINAPI recordset_put_DataMember( _Recordset *iface, BSTR data_mem
     return E_NOTIMPL;
 }
 
+#ifdef __LIBERNT__
+static HRESULT find_local_bookmark( IRowsetExactScroll *scroll, double value, DBCOUNTITEM *position )
+{
+    int key;
+
+    if (!(value >= 1 && value < (double)INT_MAX + 1)) return DB_E_BADBOOKMARK;
+    key = value;
+    return IRowsetExactScroll_GetExactPosition( scroll, 0, sizeof(key), (const BYTE *)&key, position, NULL );
+}
+#endif
+
 static HRESULT WINAPI recordset_CompareBookmarks( _Recordset *iface, VARIANT bookmark1, VARIANT bookmark2, CompareEnum *compare )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    DBCOUNTITEM left, right;
+    IRowsetExactScroll *scroll;
+    HRESULT hr;
+
+    TRACE( "%p, %s, %s, %p\n", iface, debugstr_variant(&bookmark1), debugstr_variant(&bookmark2), compare );
+
+    if (!compare) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (!recordset->local_rows) return E_NOTIMPL;
+    if (V_VT(&bookmark1) != VT_R8 || V_VT(&bookmark2) != VT_R8)
+        return MAKE_ADO_HRESULT( adErrDataConversion );
+
+    scroll = get_exact_scroll( recordset );
+    if (!scroll) return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
+    hr = find_local_bookmark( scroll, V_R8(&bookmark1), &left );
+    if (hr != S_OK) return hr;
+    hr = find_local_bookmark( scroll, V_R8(&bookmark2), &right );
+    if (hr != S_OK) return hr;
+
+    if (left == right) *compare = adCompareEqual;
+    else *compare = left < right ? adCompareLessThan : adCompareGreaterThan;
+    return S_OK;
+#else
     FIXME( "%p, %s, %s, %p\n", iface, debugstr_variant(&bookmark1), debugstr_variant(&bookmark2), compare );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_Clone( _Recordset *iface, LockTypeEnum lock_type, _Recordset **obj )

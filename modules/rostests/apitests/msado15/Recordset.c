@@ -15,6 +15,8 @@
 #define ADO_E_OBJECT_OPEN ((HRESULT)0x800a0e79)
 #define ADO_E_NO_CURRENT_RECORD ((HRESULT)0x800a0bcd)
 #define ADO_E_ILLEGAL_OPERATION ((HRESULT)0x800a0c93)
+#define ADO_E_DATA_CONVERSION ((HRESULT)0x800a0d5d)
+#define OLEDB_E_BAD_BOOKMARK ((HRESULT)0x80040e0e)
 
 static const CLSID CLSID_Recordset = {0x00000535, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 
@@ -949,6 +951,56 @@ TestCancelAddNew(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+CheckBookmarkComparison(IDispatch *Recordset, VARIANT Left, VARIANT Right, LONG Expected, HRESULT Status)
+{
+    VARIANT Args[2], Result;
+
+    Args[0] = Right;
+    Args[1] = Left;
+    VariantInit(&Result);
+    Invoke(Recordset, L"CompareBookmarks", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), &Result, Status);
+    if (SUCCEEDED(Status))
+    {
+        ok(V_VT(&Result) == VT_I4, "CompareBookmarks returned type %u\n", V_VT(&Result));
+        if (V_VT(&Result) == VT_I4)
+            ok(V_I4(&Result) == Expected, "CompareBookmarks returned %ld, expected %ld\n",
+               V_I4(&Result), Expected);
+    }
+    VariantClear(&Result);
+}
+
+static void
+TestCompareBookmarks(void)
+{
+    IDispatch *Recordset = OpenNavigationRecordset();
+    VARIANT First = {0}, Last = {0}, Value = {0}, Field = {0};
+
+    if (!Recordset)
+        return;
+
+    AddRow(Recordset, 101);
+    Invoke(Recordset, L"Bookmark", DISPATCH_PROPERTYGET, NULL, 0, &First, S_OK);
+    AddRow(Recordset, 102);
+    Invoke(Recordset, L"Bookmark", DISPATCH_PROPERTYGET, NULL, 0, &Last, S_OK);
+    CheckBookmarkComparison(Recordset, First, Last, 0, S_OK);
+    CheckBookmarkComparison(Recordset, Last, First, 2, S_OK);
+    CheckBookmarkComparison(Recordset, First, First, 1, S_OK);
+    CheckBookmarkComparison(Recordset, Value, First, 0, ADO_E_DATA_CONVERSION);
+    V_VT(&Value) = VT_R8;
+    V_R8(&Value) = 800;
+    CheckBookmarkComparison(Recordset, First, Value, 0, OLEDB_E_BAD_BOOKMARK);
+    V_R8(&Value) = 1.5;
+    CheckBookmarkComparison(Recordset, First, Value, 1, S_OK);
+    V_VT(&Field) = VT_I4;
+    CheckCollectedValue(Recordset, &Field, 102, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", 2);
+    VariantClear(&First);
+    VariantClear(&Last);
+    Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -974,5 +1026,6 @@ START_TEST(RecordsetConfiguration)
     TestMoveWithinCache();
     TestGetString();
     TestCancelAddNew();
+    TestCompareBookmarks();
     CoUninitialize();
 }
