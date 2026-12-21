@@ -246,7 +246,6 @@ W32kIsGroupBox(
     return NT_SUCCESS(W32kLookupClassAtom(&Name, &Atom)) && Atom == Window->Class->Atom;
 }
 
-static
 HWND
 W32kChildWindowFromPointLocked(
     _In_ PW32K_WINDOW Parent,

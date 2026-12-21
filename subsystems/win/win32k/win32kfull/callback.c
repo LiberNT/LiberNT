@@ -169,6 +169,13 @@ W32kPackedSize(
         case WM_HELP:
             Size = sizeof(HELPINFO);
             break;
+        case W32K_WM_DROPOBJECT:
+        case W32K_WM_QUERYDROPOBJECT:
+        case W32K_WM_DRAGLOOP:
+        case W32K_WM_DRAGSELECT:
+        case W32K_WM_DRAGMOVE:
+            Size = sizeof(DROPSTRUCT);
+            break;
         case SBM_SETSCROLLINFO:
         case SBM_GETSCROLLINFO:
             Size = sizeof(SCROLLINFO);
@@ -321,6 +328,13 @@ W32kCopyPackedResult(
         case WM_NEXTMENU:
             Copy = sizeof(MDINEXTMENU);
             break;
+        case W32K_WM_DROPOBJECT:
+        case W32K_WM_QUERYDROPOBJECT:
+        case W32K_WM_DRAGLOOP:
+        case W32K_WM_DRAGSELECT:
+        case W32K_WM_DRAGMOVE:
+            Copy = sizeof(DROPSTRUCT);
+            break;
         case SBM_GETSCROLLINFO:
             Copy = sizeof(SCROLLINFO);
             break;
@@ -468,6 +482,12 @@ W32kKernelLParamSize(
             return sizeof(MDINEXTMENU);
         case WM_HELP:
             return sizeof(HELPINFO);
+        case W32K_WM_DROPOBJECT:
+        case W32K_WM_QUERYDROPOBJECT:
+        case W32K_WM_DRAGLOOP:
+        case W32K_WM_DRAGSELECT:
+        case W32K_WM_DRAGMOVE:
+            return sizeof(DROPSTRUCT);
         case SBM_SETSCROLLINFO:
         case SBM_GETSCROLLINFO:
             return sizeof(SCROLLINFO);

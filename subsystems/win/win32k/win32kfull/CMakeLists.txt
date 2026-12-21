@@ -7,10 +7,12 @@ add_library(win32kfull MODULE
     callback.c
     absentcore.c
     absentsvc.c
+    sound.c
     caret.c
     class.c
     clipboard.c
     ddesec.c
+    dragobj.c
     menu.c
     defwnd.c
     nonclient.c

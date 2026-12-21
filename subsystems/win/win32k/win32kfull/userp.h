@@ -236,6 +236,13 @@ struct _W32K_WINDOW
 /* Not in the SDK: the taskbar sends it to show the system menu of a window of another process */
 #define W32K_WM_POPUPSYSTEMMENU 0x0313
 
+/* Not in the SDK: the object drag messages of DragObject, values from Wine's winuser.rh */
+#define W32K_WM_DROPOBJECT 0x022A
+#define W32K_WM_QUERYDROPOBJECT 0x022B
+#define W32K_WM_DRAGLOOP 0x022D
+#define W32K_WM_DRAGSELECT 0x022E
+#define W32K_WM_DRAGMOVE 0x022F
+
 /* Wine's WM_IME_INTERNAL, which its imm32 handles in the default IME window */
 #define W32K_WM_IME_INTERNAL 0x0287
 #define W32K_IME_INTERNAL_ACTIVATE 0x17
@@ -837,6 +844,7 @@ BOOLEAN W32kSetForegroundWindowLocked(_In_ PW32K_WINDOW Window, _In_ BOOLEAN Mou
 BOOLEAN W32kIsPointInWindow(_In_ PW32K_WINDOW Window, _In_ POINT Point);
 VOID W32kParentOrigin(_In_ PW32K_WINDOW Window, _Out_ PLONG X, _Out_ PLONG Y);
 HWND W32kWindowFromPointLocked(_In_ PW32K_WINDOW Scope, _In_ POINT Point, _Out_ PLONG HitTest, _In_ BOOLEAN SendHitTest);
+HWND W32kChildWindowFromPointLocked(_In_ PW32K_WINDOW Parent, _In_ POINT Point, _In_ UINT Flags, _In_ BOOLEAN Real);
 VOID W32kFreeWindowRegion(_Inout_ PW32K_WINDOW Window);
 BOOLEAN W32kIsUpdateLocked(_In_ PW32K_WINDOW Window);
 VOID W32kUpdateLockWindowGone(_In_ PW32K_WINDOW Window);
