@@ -11,10 +11,10 @@
     Author = 'LiberNT'
     CompanyName = 'LiberNT'
     Copyright = 'Copyright 2026 LiberNT'
-    NestedModules = @('MSFT_NetIPAddress.cdxml', 'MSFT_NetIPInterface.cdxml', 'MSFT_NetRoute.cdxml', 'MSFT_NetNeighbor.cdxml', 'MSFT_NetTCPConnection.cdxml', 'MSFT_NetUDPEndpoint.cdxml')
+    NestedModules = @('MSFT_NetIPAddress.cdxml', 'MSFT_NetIPInterface.cdxml', 'MSFT_NetRoute.cdxml', 'MSFT_NetNeighbor.cdxml', 'MSFT_NetTCPConnection.cdxml', 'MSFT_NetUDPEndpoint.cdxml', 'NetTCPIP.psm1')
     TypesToProcess = @('NetTCPIP.Types.ps1xml')
-    FormatsToProcess = @('NetTCPIP.Format.ps1xml')
-    FunctionsToExport = @('Get-NetIPAddress', 'Get-NetIPInterface', 'Get-NetRoute', 'Get-NetNeighbor', 'Get-NetTCPConnection', 'Get-NetUDPEndpoint')
+    FormatsToProcess = @('NetTCPIP.Format.ps1xml', 'NetTCPIP.Scripts.Format.ps1xml')
+    FunctionsToExport = @('Get-NetIPAddress', 'Get-NetIPInterface', 'Get-NetRoute', 'Get-NetNeighbor', 'Get-NetTCPConnection', 'Get-NetUDPEndpoint', 'Get-NetIPConfiguration', 'Test-NetConnection')
     CmdletsToExport = @()
     AliasesToExport = @()
 }

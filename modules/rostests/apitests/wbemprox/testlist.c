@@ -19,6 +19,7 @@ extern void func_InstanceEvent(void);
 extern void func_Marshal(void);
 extern void func_MarshalObject(void);
 extern void func_NetClass(void);
+extern void func_NetModules(void);
 extern void func_ObjectPath(void);
 extern void func_PhysicalMemory(void);
 extern void func_PhysicalMemoryArray(void);
@@ -49,6 +50,7 @@ const struct test winetest_testlist[] =
     { "Marshal", func_Marshal },
     { "MarshalObject", func_MarshalObject },
     { "NetClass", func_NetClass },
+    { "NetModules", func_NetModules },
     { "ObjectPath", func_ObjectPath },
     { "PhysicalMemory", func_PhysicalMemory },
     { "PhysicalMemoryArray", func_PhysicalMemoryArray },

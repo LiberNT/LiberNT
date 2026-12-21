@@ -11,10 +11,10 @@
     Author = 'LiberNT'
     CompanyName = 'LiberNT'
     Copyright = 'Copyright 2026 LiberNT'
-    NestedModules = @('MSFT_DNSClientServerAddress.cdxml')
-    TypesToProcess = @('DnsClient.Types.ps1xml')
-    FormatsToProcess = @('DnsClient.Format.ps1xml')
+    NestedModules = @('MSFT_DNSClientServerAddress.cdxml', 'DnsClient.psm1')
+    TypesToProcess = @('DnsClient.Types.ps1xml', 'DnsClient.Resolve.Types.ps1xml')
+    FormatsToProcess = @('DnsClient.Format.ps1xml', 'DnsClient.Resolve.Format.ps1xml')
     FunctionsToExport = @('Get-DnsClientServerAddress')
-    CmdletsToExport = @()
+    CmdletsToExport = @('Resolve-DnsName')
     AliasesToExport = @()
 }
