@@ -247,7 +247,7 @@ AcpiExReadDataFromField (
      *
      * Note: Field.length is in bits.
      */
-    BufferLength = (ACPI_SIZE) ACPI_ROUND_BITS_UP_TO_BYTES (
+    BufferLength = (UINT32) ACPI_ROUND_BITS_UP_TO_BYTES (
         ObjDesc->Field.BitLength);
 
     if (BufferLength > AcpiGbl_IntegerByteWidth ||
@@ -306,7 +306,7 @@ AcpiExReadDataFromField (
             goto Exit;
         }
 
-        BufferLength = (ACPI_SIZE) ACPI_ROUND_BITS_UP_TO_BYTES (
+        BufferLength = (UINT32) ACPI_ROUND_BITS_UP_TO_BYTES (
             ObjDesc->Field.BitLength);
         if (ObjDesc->Field.BaseByteOffset + BufferLength >
             ObjDesc->Field.RegionObj->Region.Length)
@@ -453,7 +453,7 @@ AcpiExWriteDataToField (
          * Ensure the field access does not exceed the bounds of the
          * InternalPccBuffer.
          */
-        DataLength = (ACPI_SIZE) ACPI_ROUND_BITS_UP_TO_BYTES (
+        DataLength = (UINT32) ACPI_ROUND_BITS_UP_TO_BYTES (
             ObjDesc->Field.BitLength);
 
         if (!ObjDesc->Field.RegionObj->Field.InternalPccBuffer)
