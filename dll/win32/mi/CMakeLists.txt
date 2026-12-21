@@ -3,6 +3,7 @@ spec2def(mi.dll mi.spec)
 
 add_library(mi MODULE
     mi.c
+    miassoc.c
     miclass.c
     mierror.c
     mimethod.c

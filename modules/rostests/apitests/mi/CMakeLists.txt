@@ -1,11 +1,13 @@
 
 list(APPEND SOURCE
+    Association.c
     ClassInfo.c
     Client.c
     common.c
     ErrorDetails.c
     LastResult.c
     Method.c
+    OperationStart.c
     Reference.c
     Subscription.c
     testlist.c)

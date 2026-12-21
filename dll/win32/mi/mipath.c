@@ -220,7 +220,7 @@ MiInstanceFromPath(MI_CLASS_CACHE *Cache, const MI_Char *Path, const MI_Char *Na
 {
     const MI_Char *Class = Path, *End, *Keys;
     const MI_Instance *Template;
-    MI_Char *Text, *Server = NULL, *Space = NULL;
+    MI_Char *Text, *Position, *Server = NULL, *Space = NULL;
     MI_Instance *Instance;
     MI_Result Result = MI_RESULT_OK;
 
@@ -235,6 +235,11 @@ MiInstanceFromPath(MI_CLASS_CACHE *Cache, const MI_Char *Path, const MI_Char *Na
         Class = Colon + 1;
         if (!Server || !Space)
             Result = MI_RESULT_SERVER_LIMITS_EXCEEDED;
+        for (Position = Space; Position && *Position; Position++)
+        {
+            if (*Position == '\\')
+                *Position = '/';
+        }
     }
     End = Class + wcscspn(Class, L".=");
     Keys = *End == '.' ? End + 1 : L"";
