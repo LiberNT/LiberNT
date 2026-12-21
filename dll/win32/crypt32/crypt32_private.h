@@ -99,27 +99,26 @@ typedef struct _CRYPT_DIGESTED_DATA
 BOOL CRYPT_AsnEncodePKCSDigestedData(const CRYPT_DIGESTED_DATA *digestedData,
  void *pvData, DWORD *pcbData);
 
-typedef struct _CRYPT_ENCRYPTED_CONTENT_INFO
-{
-    LPSTR                      contentType;
-    CRYPT_ALGORITHM_IDENTIFIER contentEncryptionAlgorithm;
-    CRYPT_DATA_BLOB            encryptedContent;
-} CRYPT_ENCRYPTED_CONTENT_INFO;
+BOOL CryptSignHashWithKey(HCRYPTPROV_OR_NCRYPT_KEY_HANDLE Key, DWORD KeySpec, HCRYPTHASH Hash, BYTE *Signature,
+                          DWORD *Size);
+HCRYPTPROV CryptGetHashProvider(HCRYPTPROV_OR_NCRYPT_KEY_HANDLE Key, ALG_ID Algorithm);
+void CryptReleaseSigningKey(HCRYPTPROV_OR_NCRYPT_KEY_HANDLE Key);
+BOOL CryptExportStoredPublicKey(HCRYPTPROV_OR_NCRYPT_KEY_HANDLE Key, CERT_PUBLIC_KEY_INFO *Info, DWORD *Size,
+                                BOOL *Success);
 
-typedef struct _CRYPT_ENVELOPED_DATA
-{
-    DWORD                          version;
-    DWORD                          cRecipientInfo;
-    PCMSG_KEY_TRANS_RECIPIENT_INFO rgRecipientInfo;
-    CRYPT_ENCRYPTED_CONTENT_INFO   encryptedContentInfo;
-} CRYPT_ENVELOPED_DATA;
+BOOL CertGetKeySpec(PCCERT_CONTEXT Context, void *Data, DWORD *Size);
+BOOL CertSetKeySpec(PCCERT_CONTEXT Context, const DWORD *KeySpec);
 
-BOOL CRYPT_AsnEncodePKCSEnvelopedData(const CRYPT_ENVELOPED_DATA *envelopedData,
- void *pvData, DWORD *pcbData);
+typedef struct _CMS_ENVELOPE CMS_ENVELOPE;
 
-BOOL CRYPT_AsnDecodePKCSEnvelopedData(const BYTE *pbEncoded, DWORD cbEncoded,
- DWORD dwFlags, PCRYPT_DECODE_PARA pDecodePara,
- CRYPT_ENVELOPED_DATA *envelopedData, DWORD *pcbEnvelopedData);
+DWORD CmsEnvelopeCreate(const void *EncodeInfo, LPCSTR InnerType, CMS_ENVELOPE **Result);
+DWORD CmsEnvelopeEncrypt(CMS_ENVELOPE *Envelope, const BYTE *Data, DWORD Size);
+DWORD CmsEnvelopeEncode(const CMS_ENVELOPE *Envelope, BOOL Bare, void *Data, DWORD *DataSize);
+DWORD CmsEnvelopeDecode(const BYTE *Data, DWORD Size, CMS_ENVELOPE **Result);
+DWORD CmsEnvelopeSetContent(CMS_ENVELOPE *Envelope, const BYTE *Data, DWORD Size);
+DWORD CmsEnvelopeDecrypt(CMS_ENVELOPE *Envelope, const CMSG_CTRL_DECRYPT_PARA *Parameters);
+DWORD CmsEnvelopeGetParam(const CMS_ENVELOPE *Envelope, DWORD Parameter, DWORD Index, void *Data, DWORD *DataSize);
+void CmsEnvelopeFree(CMS_ENVELOPE *Envelope);
 
 typedef struct _CRYPT_SIGNED_INFO
 {
@@ -528,6 +527,9 @@ struct export_cert_store_params
     BYTE        *pfx_data;
     DWORD       *pfx_size;
 };
+
+PCCERT_CONTEXT CertFindBySearchType(HCERTSTORE Store, DWORD Encoding, DWORD Flags, DWORD Type,
+ const void *Parameter, PCCERT_CONTEXT Previous);
 
 enum unix_funcs
 {

@@ -2,8 +2,12 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_AlgorithmIdentifier(void);
 extern void func_CertControlStore(void);
 extern void func_CertEnumSystemStoreLocation(void);
+extern void func_CertFind(void);
+extern void func_CertKeySpec(void);
+extern void func_CmsEnvelope(void);
 extern void func_CertSystemStores(void);
 extern void func_CertImplicitProperties(void);
 extern void func_CertUpdateStore(void);
@@ -24,6 +28,7 @@ extern void func_NameToStr(void);
 extern void func_OtherName(void);
 extern void func_RevocationTimeout(void);
 extern void func_RootProgram(void);
+extern void func_StoredKeySign(void);
 extern void func_StrToName(void);
 extern void func_SystemStoreCa(void);
 extern void func_SerializedStore(void);
@@ -35,8 +40,12 @@ extern void func_SystemStoreReadOnly(void);
 extern void func_MessageKeys(void);
 const struct test winetest_testlist[] =
 {
+    { "AlgorithmIdentifier", func_AlgorithmIdentifier },
     { "CertControlStore", func_CertControlStore },
     { "CertEnumSystemStoreLocation", func_CertEnumSystemStoreLocation },
+    { "CertFind", func_CertFind },
+    { "CertKeySpec", func_CertKeySpec },
+    { "CmsEnvelope", func_CmsEnvelope },
     { "CertSystemStores", func_CertSystemStores },
     { "CertImplicitProperties", func_CertImplicitProperties },
     { "CertUpdateStore", func_CertUpdateStore },
@@ -57,6 +66,7 @@ const struct test winetest_testlist[] =
     { "OtherName", func_OtherName },
     { "RevocationTimeout", func_RevocationTimeout },
     { "RootProgram", func_RootProgram },
+    { "StoredKeySign", func_StoredKeySign },
     { "StrToName", func_StrToName },
     { "SystemStoreCa", func_SystemStoreCa },
     { "SerializedStore", func_SerializedStore },

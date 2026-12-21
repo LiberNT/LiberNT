@@ -771,6 +771,9 @@ BOOL WINAPI CertGetCertificateContextProperty(PCCERT_CONTEXT pCertContext,
         }
         break;
     }
+    case CERT_KEY_SPEC_PROP_ID:
+        ret = CertGetKeySpec(pCertContext, pvData, pcbData);
+        break;
     case CERT_NCRYPT_KEY_HANDLE_PROP_ID:
     {
         CERT_KEY_CONTEXT keyContext;
@@ -900,6 +903,7 @@ static BOOL CertContext_SetProperty(cert_t *cert, DWORD dwPropId,
         case CERT_SUBJECT_PUBLIC_KEY_MD5_HASH_PROP_ID:
         case CERT_ENROLLMENT_PROP_ID:
         case CERT_CROSS_CERT_DIST_POINTS_PROP_ID:
+        case CERT_SUBJECT_INFO_ACCESS_PROP_ID:
         case CERT_OCSP_RESPONSE_PROP_ID:
         case CERT_RENEWAL_PROP_ID:
 #ifdef __LIBERNT__
@@ -983,6 +987,9 @@ static BOOL CertContext_SetProperty(cert_t *cert, DWORD dwPropId,
              0, &keyContext);
             break;
         }
+        case CERT_KEY_SPEC_PROP_ID:
+            ret = CertSetKeySpec(&cert->ctx, pvData);
+            break;
         case CERT_NCRYPT_KEY_HANDLE_PROP_ID:
         {
             CERT_KEY_CONTEXT keyContext;
@@ -2131,7 +2138,11 @@ PCCERT_CONTEXT WINAPI CertFindCertificateInStore(HCERTSTORE hCertStore,
         compare = compare_cert_by_signature_hash;
         break;
     default:
-        FIXME("find type %08lx unimplemented\n", dwType);
+        ret = CertFindBySearchType(hCertStore, dwCertEncodingType, dwFlags, dwType,
+         pvPara, pPrevCertContext);
+        if (!ret)
+            SetLastError(CRYPT_E_NOT_FOUND);
+        return ret;
     }
 
     if (find)
@@ -2388,92 +2399,6 @@ PCERT_RDN_ATTR WINAPI CertFindRDNAttr(LPCSTR pszObjId, PCERT_NAME_INFO pName)
     return ret;
 }
 
-static BOOL find_matching_rdn_attr(DWORD dwFlags, const CERT_NAME_INFO *name,
- const CERT_RDN_ATTR *attr)
-{
-    DWORD i, j;
-    BOOL match = FALSE;
-
-    for (i = 0; !match && i < name->cRDN; i++)
-    {
-        for (j = 0; j < name->rgRDN[i].cRDNAttr; j++)
-        {
-            if (!strcmp(name->rgRDN[i].rgRDNAttr[j].pszObjId,
-             attr->pszObjId) &&
-             name->rgRDN[i].rgRDNAttr[j].dwValueType ==
-             attr->dwValueType)
-            {
-                if (dwFlags & CERT_UNICODE_IS_RDN_ATTRS_FLAG)
-                {
-                    LPCWSTR nameStr =
-                     (LPCWSTR)name->rgRDN[i].rgRDNAttr[j].Value.pbData;
-                    LPCWSTR attrStr = (LPCWSTR)attr->Value.pbData;
-
-                    if (attr->Value.cbData !=
-                     name->rgRDN[i].rgRDNAttr[j].Value.cbData)
-                        match = FALSE;
-                    else if (dwFlags & CERT_CASE_INSENSITIVE_IS_RDN_ATTRS_FLAG)
-                        match = !wcsnicmp(nameStr, attrStr,
-                         attr->Value.cbData / sizeof(WCHAR));
-                    else
-                        match = !wcsncmp(nameStr, attrStr,
-                         attr->Value.cbData / sizeof(WCHAR));
-                    TRACE("%s : %s => %d\n",
-                     debugstr_wn(nameStr, attr->Value.cbData / sizeof(WCHAR)),
-                     debugstr_wn(attrStr, attr->Value.cbData / sizeof(WCHAR)),
-                     match);
-                }
-                else
-                {
-                    LPCSTR nameStr =
-                     (LPCSTR)name->rgRDN[i].rgRDNAttr[j].Value.pbData;
-                    LPCSTR attrStr = (LPCSTR)attr->Value.pbData;
-
-                    if (attr->Value.cbData !=
-                     name->rgRDN[i].rgRDNAttr[j].Value.cbData)
-                        match = FALSE;
-                    else if (dwFlags & CERT_CASE_INSENSITIVE_IS_RDN_ATTRS_FLAG)
-                        match = !_strnicmp(nameStr, attrStr,
-                         attr->Value.cbData);
-                    else
-                        match = !strncmp(nameStr, attrStr, attr->Value.cbData);
-                    TRACE("%s : %s => %d\n",
-                     debugstr_an(nameStr, attr->Value.cbData),
-                     debugstr_an(attrStr, attr->Value.cbData), match);
-                }
-            }
-        }
-    }
-    return match;
-}
-
-BOOL WINAPI CertIsRDNAttrsInCertificateName(DWORD dwCertEncodingType,
- DWORD dwFlags, PCERT_NAME_BLOB pCertName, PCERT_RDN pRDN)
-{
-    CERT_NAME_INFO *name;
-    LPCSTR type;
-    DWORD size;
-    BOOL ret;
-
-    TRACE("(%08lx, %08lx, %p, %p)\n", dwCertEncodingType, dwFlags, pCertName,
-     pRDN);
-
-    type = dwFlags & CERT_UNICODE_IS_RDN_ATTRS_FLAG ? X509_UNICODE_NAME :
-     X509_NAME;
-    if ((ret = CryptDecodeObjectEx(dwCertEncodingType, type, pCertName->pbData,
-     pCertName->cbData, CRYPT_DECODE_ALLOC_FLAG, NULL, &name, &size)))
-    {
-        DWORD i;
-
-        for (i = 0; ret && i < pRDN->cRDNAttr; i++)
-            ret = find_matching_rdn_attr(dwFlags, name, &pRDN->rgRDNAttr[i]);
-        if (!ret)
-            SetLastError(CRYPT_E_NO_MATCH);
-        LocalFree(name);
-    }
-    return ret;
-}
-
 LONG WINAPI CertVerifyTimeValidity(LPFILETIME pTimeToVerify,
  PCERT_INFO pCertInfo)
 {
@@ -2718,14 +2643,15 @@ BOOL WINAPI CryptSignCertificate(HCRYPTPROV_OR_NCRYPT_KEY_HANDLE hCryptProv,
         }
         else
         {
-            ret = CryptCreateHash(hCryptProv, info->Algid, 0, 0, &hHash);
+            ret = CryptCreateHash(CryptGetHashProvider(hCryptProv, info->Algid),
+             info->Algid, 0, 0, &hHash);
             if (ret)
             {
                 ret = CryptHashData(hHash, pbEncodedToBeSigned,
                  cbEncodedToBeSigned, 0);
                 if (ret)
-                    ret = CryptSignHashW(hHash, dwKeySpec, NULL, 0, pbSignature,
-                     pcbSignature);
+                    ret = CryptSignHashWithKey(hCryptProv, dwKeySpec, hHash,
+                     pbSignature, pcbSignature);
                 CryptDestroyHash(hHash);
             }
         }
@@ -4071,7 +3997,7 @@ PCCERT_CONTEXT WINAPI CertCreateSelfSignCertificate(HCRYPTPROV_OR_NCRYPT_KEY_HAN
             BYTE serial[16];
             CRYPT_DATA_BLOB serialBlob = { sizeof(serial), serial };
 
-            CryptGenRandom(hProv, sizeof(serial), serial);
+            CryptGenRandom(CryptGetHashProvider(hProv, 0), sizeof(serial), serial);
             CRYPT_MakeCertInfo(&info, &serialBlob, pSubjectIssuerBlob,
              pSignatureAlgorithm, pStartTime, pEndTime, pubKey, pExtensions);
             ret = CryptEncodeObjectEx(X509_ASN_ENCODING, X509_CERT_TO_BE_SIGNED,
