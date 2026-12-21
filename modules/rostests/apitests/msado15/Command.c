@@ -130,6 +130,9 @@ START_TEST(Command)
         TestTimeout(Command);
         TestBoolean(Command, L"Prepared");
         TestBoolean(Command, L"NamedParameters");
+        InvokeCommand(Command, L"Cancel", DISPATCH_METHOD, NULL, NULL, S_OK);
+        CheckLong(Command, L"State", 0);
+        CheckLong(Command, L"CommandTimeout", LONG_MAX);
 
         hr = CoCreateInstance(&CLSID_Command, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Other);
         ok(hr == S_OK, "Creating another Command returned %#lx\n", hr);

@@ -840,8 +840,9 @@ static HRESULT WINAPI command_get_State( _Command *iface, LONG *state )
 
 static HRESULT WINAPI command_Cancel( _Command *iface )
 {
-    FIXME( "%p\n", iface );
-    return E_NOTIMPL;
+    TRACE( "%p\n", iface );
+
+    return S_OK;
 }
 
 static HRESULT WINAPI command_putref_CommandStream( _Command *iface, IUnknown *stream )
