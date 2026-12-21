@@ -1,15 +1,25 @@
+/*
+ * PROJECT:     LiberNT File Compare Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Resource identifiers
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 #pragma once
 
-#define IDS_USAGE               1000
-#define IDS_NO_DIFFERENCE       1001
-#define IDS_LONGER_THAN         1002
-#define IDS_COMPARING           1003
-#define IDS_OUT_OF_MEMORY       1004
-#define IDS_CANNOT_READ         1005
-#define IDS_INVALID_SWITCH      1006
-#define IDS_CANNOT_OPEN         1007
-#define IDS_NEEDS_FILES         1008
-#define IDS_CANT_USE_WILDCARD   1009
-#define IDS_DIFFERENT           1010
-#define IDS_TOO_LARGE           1011
-#define IDS_RESYNC_FAILED       1012
+#define IDS_HELP            100
+#define IDS_INCOMPATIBLE    101
+#define IDS_INVALID_SWITCH  102
+#define IDS_INSUFFICIENT    103
+#define IDS_COMPARING       104
+#define IDS_CANT_OPEN       105
+#define IDS_CANT_EXPAND     106
+#define IDS_NO_DIFFERENCES  107
+#define IDS_CAPTION         108
+#define IDS_BLOCK_END       109
+#define IDS_LONGER          110
+#define IDS_RESYNC_FAILED   111
+#define IDS_CANT_READ       112
+#define IDS_DOTS            113
+#define IDS_OUT_OF_MEMORY   114
+#define IDS_OFFLINE_SKIPPED 115

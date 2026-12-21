@@ -72,6 +72,35 @@ GetInfString(
 }
 
 static BOOL
+IsInstalledVersion32(_In_ PCWSTR Path, _In_ PCWSTR Value)
+{
+    WCHAR Version[64];
+    DWORD Size = sizeof(Version);
+    PCWSTR p = Version;
+    ULONG Part;
+    BOOL Nonzero = FALSE;
+
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, Path, Value, RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY,
+                     NULL, Version, &Size) != ERROR_SUCCESS)
+        return FALSE;
+
+    for (Part = 0; Part < 4; Part++)
+    {
+        if (Part && *p++ != L'.')
+            return FALSE;
+        if (*p < L'0' || *p > L'9')
+            return FALSE;
+        do
+        {
+            if (*p != L'0')
+                Nonzero = TRUE;
+            p++;
+        } while (*p >= L'0' && *p <= L'9');
+    }
+    return Nonzero && !*p;
+}
+
+static BOOL
 IsOobeAppPresent(
     _In_ HINF hInf,
     _In_ PCWSTR Section)
@@ -124,6 +153,13 @@ IsOobeAppPresent(
                         GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES; ++Index);
         if (Index > SetupGetFieldCount(&Context) && Index > 1)
             return TRUE;
+    }
+
+    if (SetupFindFirstLineW(hInf, Section, L"DetectVersion32", &Context))
+    {
+        return SetupGetStringFieldW(&Context, 1, Path, ARRAYSIZE(Path), NULL) &&
+               SetupGetStringFieldW(&Context, 2, Value, ARRAYSIZE(Value), NULL) &&
+               IsInstalledVersion32(Path, Value);
     }
 
     if (!SetupFindFirstLineW(hInf, Section, L"DetectRegistry", &Context) ||
@@ -235,6 +271,11 @@ LoadOobeApps(
                 continue;
             }
             GetInfString(hInf, AppSection, L"Arguments", App->Arguments, ARRAYSIZE(App->Arguments));
+            if (GetInfString(hInf, AppSection, L"Requires", App->Requires, ARRAYSIZE(App->Requires)) &&
+                IsOobeAppPresent(hInf, App->Requires))
+            {
+                App->Requires[0] = UNICODE_NULL;
+            }
             GetInfString(hInf, AppSection, L"Extract", App->Extract, ARRAYSIZE(App->Extract));
             GetInfString(hInf, AppSection, L"Package", App->Package, ARRAYSIZE(App->Package));
             GetInfString(hInf, AppSection, L"WindowsLicense", App->WindowsLicense, ARRAYSIZE(App->WindowsLicense));
@@ -295,6 +336,8 @@ LoadOobeApps(
 
     SetupCloseInfFile(hInf);
     *Apps = Items;
+    Count = DropOobeAppsWithoutRequirement(Items, Count);
+    SelectOobeAppRequirements(Items, Count);
     return Count;
 }
 
@@ -434,6 +477,67 @@ ClearRivalApps(
     }
 }
 
+static INT
+FindAppItem(
+    _In_ HWND hList,
+    _In_ const OOBE_APP* App)
+{
+    INT iItem, Items = ListView_GetItemCount(hList);
+    LVITEMW Item;
+
+    for (iItem = 0; iItem < Items; iItem++)
+    {
+        ZeroMemory(&Item, sizeof(Item));
+        Item.mask = LVIF_PARAM;
+        Item.iItem = iItem;
+        if (ListView_GetItem(hList, &Item) && (ULONG)Item.lParam < OobeAppCount && &OobeApps[Item.lParam] == App)
+            return iItem;
+    }
+    return -1;
+}
+
+static VOID
+CheckRequiredApp(
+    _In_ HWND hList,
+    _In_ ULONG Chosen)
+{
+    POOBE_APP Required;
+    INT iItem;
+
+    if (Chosen >= OobeAppCount)
+        return;
+    Required = FindOobeAppRequirement(OobeApps, OobeAppCount, &OobeApps[Chosen]);
+    if (!Required || Required->Present)
+        return;
+    iItem = FindAppItem(hList, Required);
+    if (iItem >= 0 && !ListView_GetCheckState(hList, iItem))
+        ListView_SetCheckState(hList, iItem, TRUE);
+}
+
+static VOID
+ClearDependentApps(
+    _In_ HWND hList,
+    _In_ ULONG Cleared)
+{
+    INT iItem, Items = ListView_GetItemCount(hList);
+    LVITEMW Item;
+
+    if (Cleared >= OobeAppCount || OobeApps[Cleared].Present)
+        return;
+    for (iItem = 0; iItem < Items; iItem++)
+    {
+        ZeroMemory(&Item, sizeof(Item));
+        Item.mask = LVIF_PARAM;
+        Item.iItem = iItem;
+        if (ListView_GetItem(hList, &Item) && (ULONG)Item.lParam < OobeAppCount &&
+            FindOobeAppRequirement(OobeApps, OobeAppCount, &OobeApps[Item.lParam]) == &OobeApps[Cleared] &&
+            ListView_GetCheckState(hList, iItem))
+        {
+            ListView_SetCheckState(hList, iItem, FALSE);
+        }
+    }
+}
+
 static ULONG
 GetSelectedSpace(
     _In_ HWND hList)
@@ -505,6 +609,13 @@ AppsPageProc(
                     (Change->uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2))
                 {
                     ClearRivalApps(hList, (ULONG)Change->lParam);
+                    CheckRequiredApp(hList, (ULONG)Change->lParam);
+                }
+                else if ((Change->uChanged & LVIF_STATE) &&
+                         (Change->uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(1) &&
+                         (Change->uOldState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2))
+                {
+                    ClearDependentApps(hList, (ULONG)Change->lParam);
                 }
                 ShowAppSpace(hwndDlg);
             }
@@ -543,6 +654,7 @@ AppsPageProc(
                 if ((ULONG)Item.lParam < OobeAppCount)
                     OobeApps[Item.lParam].Selected = ListView_GetCheckState(hList, iItem);
             }
+            SelectOobeAppRequirements(OobeApps, OobeAppCount);
             if (IsSoftwareGraphicsCleared(OobeApps, OobeAppCount) &&
                 SetupMessage(GetParent(hwndDlg), TD_WARNING_ICON, TDCBF_YES_BUTTON | TDCBF_NO_BUTTON, IDNO,
                              MAKEINTRESOURCEW(IDS_OOBE_NO_SOFTGPU), MAKEINTRESOURCEW(IDS_OOBE_NO_SOFTGPU_TEXT)) != IDYES)
@@ -882,9 +994,17 @@ InstallMsi(
     _In_ POOBE_APP App,
     _In_ PCWSTR Path)
 {
+    WCHAR Properties[ARRAYSIZE(App->Arguments) + 64];
+
+    if (FAILED(StringCchPrintfW(Properties, ARRAYSIZE(Properties), App->Arguments[0] ? L"%s %s" : L"%s",
+                                App->Present ? L"REBOOT=ReallySuppress REINSTALL=ALL REINSTALLMODE=amus"
+                                             : L"REBOOT=ReallySuppress",
+                                App->Arguments)))
+    {
+        return ERROR_BUFFER_OVERFLOW;
+    }
     MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
-    return MsiInstallProductW(Path, App->Present ? L"REBOOT=ReallySuppress REINSTALL=ALL REINSTALLMODE=amus"
-                                                 : L"REBOOT=ReallySuppress");
+    return MsiInstallProductW(Path, Properties);
 }
 
 /* Windows Installer keeps both packages registered otherwise, and the runtime's own files would mix. */
@@ -1135,7 +1255,15 @@ OobeQueueInstall(
     POOBE_APP Substitute;
     DWORD Error;
 
-    Error = InstallDownloadedOobeApp(App, Oobe->Notify);
+    if (IsOobeAppRequirementMet(Oobe->Apps, Oobe->Count, App))
+    {
+        Error = InstallDownloadedOobeApp(App, Oobe->Notify);
+    }
+    else
+    {
+        DPRINT1("Component %S is not installed because %S was not\n", App->Name, App->Requires);
+        Error = App->Result = ERROR_INSTALL_PREREQUISITE_FAILED;
+    }
     if (Error == ERROR_SUCCESS)
         return ERROR_SUCCESS;
     Substitute = FindOobeAppSubstitute(Oobe->Apps, Oobe->Count, App);
@@ -1165,7 +1293,9 @@ InstallOobeApps(
     PKGQ_CALLBACKS Callbacks = { 0 };
     OOBE_QUEUE_CONTEXT Context;
     PPKGQ_QUEUE Queue;
-    ULONG Index, Chosen = 0;
+    ULONG Index, Slot, Chosen = 0;
+    POOBE_APP Required;
+    BOOLEAN Added;
     DWORD Error;
 
     PkgqCacheCleanup(PKGQ_CACHE_KEEP_DAYS);
@@ -1177,7 +1307,7 @@ InstallOobeApps(
         return ERROR_NOT_ENOUGH_MEMORY;
     for (Index = 0; Index < Count; Index++)
     {
-        if (UnattendedOnly ? Apps[Index].Unattended : Apps[Index].Selected)
+        if (IsOobeAppChosen(Apps, Count, Index, UnattendedOnly))
             Context.Map[Chosen++] = Index;
     }
 
@@ -1190,6 +1320,19 @@ InstallOobeApps(
     {
         HeapFree(ProcessHeap, 0, Context.Map);
         return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    for (Index = 0; Index < Chosen; Index++)
+    {
+        Required = FindOobeAppRequirement(Apps, Count, &Apps[Context.Map[Index]]);
+        for (Slot = 0; Required && Slot < Chosen; Slot++)
+        {
+            if (&Apps[Context.Map[Slot]] != Required)
+                continue;
+            Added = PkgqRequire(Queue, Index, Slot);
+            ASSERT(Added);
+            DBG_UNREFERENCED_LOCAL_VARIABLE(Added);
+            break;
+        }
     }
     Error = PkgqRun(Queue);
     for (Index = 0; Index < Chosen; Index++)

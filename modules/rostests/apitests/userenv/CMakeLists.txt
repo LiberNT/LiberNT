@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     CreateEnvironmentBlock.c
+    CriticalPolicySection.c
     DeleteProfile.c
     DeleteProfileDeep.c
     GetProfileDirs.c

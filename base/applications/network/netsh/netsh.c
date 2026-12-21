@@ -1,8 +1,9 @@
 /*
- * PROJECT:    ReactOS NetSh
- * LICENSE:    GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:    Network Shell main file
- * COPYRIGHT:  Copyright 2023 Eric Kohl <eric.kohl@reactos.org>
+ * PROJECT:     LiberNT Network Shell
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Entry point and the helper API of netsh.exe
+ * COPYRIGHT:   Copyright 2023 Eric Kohl <eric.kohl@reactos.org>
+ *              Copyright 2026 LiberNT
  */
 
 /* INCLUDES *******************************************************************/
@@ -375,6 +376,23 @@ MatchEnumTag(
     return ERROR_NOT_FOUND;
 }
 
+static
+DWORD
+FindTag(
+    _In_ PCWSTR Name,
+    _In_ const TAG_TYPE *Tags,
+    _In_ DWORD TagCount)
+{
+    DWORD Index;
+
+    for (Index = 0; Index < TagCount; Index++)
+    {
+        if (MatchToken(Name, Tags[Index].pwszTag))
+            return Index;
+    }
+    return (DWORD)-1;
+}
+
 DWORD
 WINAPI
 MatchTagsInCmdLine(
@@ -386,65 +404,50 @@ MatchTagsInCmdLine(
     _In_ DWORD dwTagCount,
     _Out_ DWORD *pdwTagType)
 {
-    PWSTR pszEqual;
-    DWORD i, j, dwTagLength;
+    DWORD Index, Tag;
 
-    DPRINT1("MatchTagsInCmdLine(%p %p %lu %lu %p %lu %p)\n",
-            hModule, ppwcArguments, dwCurrentIndex, dwArgCount,
-            pttTags, dwTagCount, pdwTagType);
-
-    /* Identify tagged arguments (tag=value) */
-    for (i = dwCurrentIndex; i < dwArgCount; i++)
+    ASSERT(dwCurrentIndex <= dwArgCount);
+    for (Index = dwCurrentIndex; Index < dwArgCount; Index++)
     {
-        DPRINT("Argument %lu: %S\n", i, ppwcArguments[i]);
-        pdwTagType[i - dwCurrentIndex] = (DWORD)-1;
+        PWSTR Equal = wcschr(ppwcArguments[Index], L'=');
 
-        /* Skip arguments that do not have a tag */
-        pszEqual = wcschr(ppwcArguments[i], L'=');
-        if (pszEqual == NULL)
+        pdwTagType[Index - dwCurrentIndex] = (DWORD)-1;
+        if (Equal == NULL)
             continue;
 
-        dwTagLength = pszEqual - ppwcArguments[i];
-        DPRINT("Tag length %lu\n", dwTagLength);
-        DPRINT("Value length %lu\n", wcslen(pszEqual + 1));
-
-        pdwTagType[i - dwCurrentIndex] = (DWORD)-1;
-        for (j = 0; j < dwTagCount; j++)
+        *Equal = UNICODE_NULL;
+        Tag = Equal != ppwcArguments[Index] ? FindTag(ppwcArguments[Index], pttTags, dwTagCount) : (DWORD)-1;
+        if (Tag == (DWORD)-1)
         {
-            DPRINT("Test tag %S -- %S\n", pttTags[j].pwszTag, ppwcArguments[i]);
-            if ((wcslen(pttTags[j].pwszTag) == dwTagLength) &&
-                (_wcsnicmp(ppwcArguments[i], pttTags[j].pwszTag, dwTagLength) == 0))
-            {
-                DPRINT("Found tag %S\n", pttTags[j].pwszTag);
-                pttTags[j].bPresent = TRUE;
-                pdwTagType[i - dwCurrentIndex] = j;
+            PrintError(NULL, ERROR_INVALID_OPTION_TAG, ppwcArguments[Index]);
+            *Equal = L'=';
+            return ERROR_INVALID_SYNTAX;
+        }
+        *Equal = L'=';
+        if (pttTags[Tag].bPresent && !(pttTags[Tag].dwRequired & NS_REQ_ALLOW_MULTIPLE))
+        {
+            PrintError(NULL, ERROR_TAG_ALREADY_PRESENT);
+            return ERROR_TAG_ALREADY_PRESENT;
+        }
+        pttTags[Tag].bPresent = TRUE;
+        pdwTagType[Index - dwCurrentIndex] = Tag;
+        MoveMemory(ppwcArguments[Index], Equal + 1, (wcslen(Equal + 1) + 1) * sizeof(WCHAR));
+    }
 
-                /* Remove the tag name from the argument */
-                wcscpy(ppwcArguments[i], pszEqual + 1);
+    for (Index = dwCurrentIndex; Index < dwArgCount; Index++)
+    {
+        if (pdwTagType[Index - dwCurrentIndex] != (DWORD)-1)
+            continue;
+        for (Tag = 0; Tag < dwTagCount; Tag++)
+        {
+            if (!pttTags[Tag].bPresent)
+            {
+                pttTags[Tag].bPresent = TRUE;
+                pdwTagType[Index - dwCurrentIndex] = Tag;
                 break;
             }
         }
     }
-
-    /* Identify un-tagged arguments (value) */
-    for (i = dwCurrentIndex; i < dwArgCount; i++)
-    {
-        if (pdwTagType[i - dwCurrentIndex] != (DWORD)-1)
-            continue;
-
-        for (j = 0; j < dwTagCount; j++)
-        {
-            DPRINT("Test tag %S\n", pttTags[j].pwszTag);
-            if (pttTags[j].bPresent == FALSE)
-            {
-                DPRINT("Found tag %S\n", pttTags[j].pwszTag);
-                pttTags[j].bPresent = TRUE;
-                pdwTagType[i - dwCurrentIndex] = j;
-                break;
-            }
-        }
-    }
-
     return ERROR_SUCCESS;
 }
 
@@ -454,12 +457,9 @@ MatchToken(
     _In_ LPCWSTR pwszUserToken,
     _In_ LPCWSTR pwszCmdToken)
 {
-    DPRINT("MatchToken(%S %S)\n", pwszUserToken, pwszCmdToken);
-
-    if ((pwszUserToken == NULL) || (pwszCmdToken == NULL))
+    if (pwszUserToken == NULL || pwszCmdToken == NULL)
         return FALSE;
-
-    return (_wcsnicmp(pwszUserToken, pwszCmdToken, wcslen(pwszUserToken)) == 0) ? TRUE : FALSE;
+    return _wcsnicmp(pwszUserToken, pwszCmdToken, wcslen(pwszUserToken)) == 0;
 }
 
 DWORD
@@ -557,45 +557,31 @@ PreprocessCommand(
     _In_ DWORD dwMaxArgs,
     _Out_ DWORD *pdwTagType)
 {
-    DWORD i;
-    DWORD dwError = ERROR_SUCCESS;
+    DWORD Count, Index, Error;
 
-    DPRINT("PreprocessCommand()\n");
-
-    if ((ppwcArguments == NULL) || (pttTags == NULL) || (pdwTagType == NULL))
+    if (ppwcArguments == NULL || dwCurrentIndex > dwArgCount || (dwTagCount != 0 && pttTags == NULL))
+        return ERROR_INVALID_PARAMETER;
+    Count = dwArgCount - dwCurrentIndex;
+    if (Count != 0 && pdwTagType == NULL)
         return ERROR_INVALID_PARAMETER;
 
-    if (((dwArgCount - dwCurrentIndex) < dwMinArgs) || ((dwArgCount - dwCurrentIndex) > dwMaxArgs))
+    for (Index = 0; Index < dwTagCount; Index++)
+        pttTags[Index].bPresent = FALSE;
+    if (Count != 0)
+    {
+        Error = MatchTagsInCmdLine(hModule, ppwcArguments, dwCurrentIndex, dwArgCount, pttTags, dwTagCount,
+                                   pdwTagType);
+        if (Error != ERROR_SUCCESS)
+            return Error;
+    }
+    if (Count < dwMinArgs || Count > dwMaxArgs)
         return ERROR_INVALID_SYNTAX;
-
-    for (i = 0; i < dwTagCount; i++)
+    for (Index = 0; Index < dwTagCount; Index++)
     {
-        pttTags[i].bPresent = FALSE;
-    }
-
-    if ((dwArgCount - dwCurrentIndex) > 0)
-    {
-        dwError = MatchTagsInCmdLine(hModule,
-                                     ppwcArguments,
-                                     dwCurrentIndex,
-                                     dwArgCount,
-                                     pttTags,
-                                     dwTagCount,
-                                     pdwTagType);
-        if (dwError != ERROR_SUCCESS)
-        {
-            return dwError;
-        }
-    }
-
-    /* Fail, if a required tag is missing */
-    for (i = 0; i < dwTagCount; i++)
-    {
-        if ((pttTags[i].dwRequired & NS_REQ_PRESENT) && (pttTags[i].bPresent == FALSE))
+        if ((pttTags[Index].dwRequired & NS_REQ_PRESENT) && !pttTags[Index].bPresent)
             return ERROR_INVALID_SYNTAX;
     }
-
-    return 0;
+    return ERROR_SUCCESS;
 }
 
 DWORD

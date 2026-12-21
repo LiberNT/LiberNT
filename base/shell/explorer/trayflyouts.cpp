@@ -11696,6 +11696,7 @@ enum
 #define TFY_QSHIT_EZFOCUS   0x401
 #define TFY_QSHIT_EZDARK    0x403
 #define TFY_QSHIT_EZMEDIA   0x410
+#define TFY_QSHIT_EZOUTPUT  0x420
 
 enum
 {
@@ -11711,6 +11712,7 @@ enum
 #define TFY_PANE_LINKS 4
 
 #define TFY_TIMER_QSTHEME   0x51
+#define TFY_TIMER_EZMEDIA   0x59
 
 struct TFYQSTILE
 {
@@ -11902,6 +11904,8 @@ public:
     HFONT m_hFontEzStrong;
     HFONT m_hFontEzMini;
     WCHAR m_szEzDevice[128];
+    CAtlArray<TFYAUDIODEV> m_EzOutputs;
+    SIZE_T m_iEzOutputTop, m_cEzOutputRows;
     RECT m_rcEzConn, m_rcEzSide, m_rcEzFocus, m_rcEzEdit, m_rcEzMedia;
     RECT m_rcEzRow[3], m_rcEzOrb[3], m_rcEzMini[2], m_rcEzMediaBtn[3];
 
@@ -11913,7 +11917,8 @@ public:
                               m_iHot(TFY_QSHIT_NONE), m_iPressed(TFY_QSHIT_NONE), m_bTracking(FALSE),
                               m_bPane(FALSE), m_iPaneSlider(-1), m_hFontPaneTitle(NULL), m_hFontPane(NULL),
                               m_hFontPaneSmall(NULL), m_bEarzu(FALSE), m_bEzMedia(FALSE), m_hFontEzTitle(NULL),
-                              m_hFontEzBody(NULL), m_hFontEzStrong(NULL), m_hFontEzMini(NULL)
+                              m_hFontEzBody(NULL), m_hFontEzStrong(NULL), m_hFontEzMini(NULL),
+                              m_iEzOutputTop(0), m_cEzOutputRows(0)
     {
         ZeroMemory(&m_Ez, sizeof(m_Ez));
         ZeroMemory(&m_EzMedia, sizeof(m_EzMedia));
@@ -12097,8 +12102,33 @@ public:
 
     VOID LayoutEarzu()
     {
+        MONITORINFO mi;
+        SIZE_T cOutputs = m_EzOutputs.GetCount(), cFit = 0;
+
+        LayoutEarzuRows(0);
+        mi.cbSize = sizeof(mi);
+        if (cOutputs && GetMonitorInfoW(MonitorFromRect(&m_rcAnchor, MONITOR_DEFAULTTONEAREST), &mi))
+        {
+            int cyFree = mi.rcWork.bottom - mi.rcWork.top - ShellScaleForDpi(4) - ShellScaleForDpi(12) - m_size.cy;
+            if (cyFree >= Sc(36))
+                cFit = min((SIZE_T)(cyFree / Sc(36)), cOutputs);
+        }
+        if (!cFit)
+        {
+            m_EzOutputs.SetCount(0);
+            m_iEzOutputTop = 0;
+            return;
+        }
+        m_iEzOutputTop = min(m_iEzOutputTop, cOutputs - cFit);
+        LayoutEarzuRows(cFit);
+    }
+
+    VOID LayoutEarzuRows(SIZE_T cRows)
+    {
         int pad = Sc(12), gap = Sc(8), w = Sc(384), colW = (w - 2 * pad - gap) / 2, y;
 
+        ASSERT(cRows <= m_EzOutputs.GetCount());
+        m_cEzOutputRows = cRows;
         m_size.cx = w;
         SetRect(&m_rcEzConn, pad, pad, pad + colW, pad + Sc(150));
         SetRect(&m_rcEzSide, m_rcEzConn.right + gap, pad, w - pad, pad + Sc(150));
@@ -12130,13 +12160,16 @@ public:
                     m_rcBrightSlider.bottom);
             y = m_rcBright.bottom + gap;
         }
-        SetRect(&m_rcSound, pad, y, w - pad, y + Sc(80));
-        SetRect(&m_rcSoundTitle, m_rcSound.left + Sc(12), m_rcSound.top + Sc(10), m_rcSound.right - Sc(12),
-                m_rcSound.top + Sc(28));
+        SetRect(&m_rcSound, pad, y, w - pad, y + Sc(80) + (int)m_cEzOutputRows * Sc(36));
+        SetRect(&m_rcSoundTitle, m_rcSound.left + Sc(12), m_rcSound.top + Sc(10),
+                m_rcSound.right - Sc(12) - (m_pDevice ? Sc(20) : 0), m_rcSound.top + Sc(28));
         SetRect(&m_rcSlider, m_rcSound.left + Sc(12), m_rcSound.top + Sc(36), m_rcSound.right - Sc(12),
                 m_rcSound.top + Sc(68));
         SetRect(&m_rcMute, m_rcSlider.left, m_rcSlider.top, m_rcSlider.left + Sc(32), m_rcSlider.bottom);
         SetRectEmpty(&m_rcSoundMore);
+        if (m_pDevice)
+            SetRect(&m_rcSoundMore, (m_rcSound.left + m_rcSound.right) / 2, m_rcSound.top + Sc(4),
+                    m_rcSound.right - Sc(6), m_rcSound.top + Sc(34));
         y = m_rcSound.bottom + gap;
         SetRectEmpty(&m_rcEzMedia);
         ZeroMemory(m_rcEzMediaBtn, sizeof(m_rcEzMediaBtn));
@@ -12181,8 +12214,16 @@ public:
         TfyEarzuGlass(m_hWnd, &m_PlasmaStyle, &m_Ez, m_size);
     }
 
+    VOID EzOutputRect(SIZE_T i, RECT *prc) const
+    {
+        SetRect(prc, m_rcSound.left + Sc(6), m_rcSound.top + Sc(74) + (int)i * Sc(36), m_rcSound.right - Sc(6),
+                m_rcSound.top + Sc(110) + (int)i * Sc(36));
+    }
+
     int HitTestEarzu(POINT pt)
     {
+        RECT rc;
+
         if (PtInRect(&m_rcEzOrb[0], pt))
             return 0;
         if (PtInRect(&m_rcEzRow[0], pt))
@@ -12197,8 +12238,17 @@ public:
             return TFY_QSHIT_EZDARK;
         if (m_nBrightness >= 0 && PtInRect(&m_rcBrightSlider, pt))
             return TFY_QSHIT_BRIGHTNESS;
+        if (PtInRect(&m_rcSoundMore, pt))
+            return TFY_QSHIT_SOUNDMORE;
         if (PtInRect(&m_rcSlider, pt))
             return TFY_QSHIT_SLIDER;
+        ASSERT(m_iEzOutputTop + m_cEzOutputRows <= m_EzOutputs.GetCount());
+        for (SIZE_T iRow = 0; iRow < m_cEzOutputRows; iRow++)
+        {
+            EzOutputRect(iRow, &rc);
+            if (PtInRect(&rc, pt))
+                return TFY_QSHIT_EZOUTPUT + (int)(m_iEzOutputTop + iRow);
+        }
         for (int i = 0; i < 3 && m_bEzMedia; i++)
         {
             if (PtInRect(&m_rcEzMediaBtn[i], pt))
@@ -12271,16 +12321,21 @@ public:
     VOID EzSliderCard(ShellFrame::Canvas &canvas, const RECT &rcCard, const RECT &rcTitle, const RECT &rcSlider,
                       LPCWSTR pszTitle, LPCWSTR pszValue, LPCWSTR pszValueGlyph, int nPercent, LPCWSTR pszGlyph)
     {
-        RECT rcValue = { rcTitle.left, rcTitle.top + Sc(1), rcTitle.right, rcTitle.top + Sc(17) };
+        BOOL bValueGlyph = pszValueGlyph && pszValue[0];
+        SIZE sizeTitle = canvas.MeasureText(pszTitle, m_hFontEzTitle);
+        RECT rcValue = { rcTitle.left + sizeTitle.cx + Sc(12) + (bValueGlyph ? Sc(18) : 0), rcTitle.top + Sc(1),
+                         rcTitle.right, rcTitle.top + Sc(17) };
 
         EzCard(canvas, rcCard, FALSE);
         canvas.Text(pszTitle, rcTitle, m_hFontEzTitle, m_Ez.Text1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        canvas.Text(pszValue, rcValue, m_hFont, m_Ez.Text2, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        if (pszValueGlyph && pszValue[0])
+        if (rcValue.left < rcValue.right)
+            canvas.Text(pszValue, rcValue, m_hFont, m_Ez.Text2, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        if (bValueGlyph && rcValue.left < rcValue.right)
         {
             SIZE size = canvas.MeasureText(pszValue, m_hFont);
-            RECT rcGlyph = { rcValue.right - size.cx - Sc(4) - Sc(14), rcValue.top + Sc(1),
-                             rcValue.right - size.cx - Sc(4), rcValue.top + Sc(15) };
+            LONG cx = min(size.cx, rcValue.right - rcValue.left);
+            RECT rcGlyph = { rcValue.right - cx - Sc(4) - Sc(14), rcValue.top + Sc(1), rcValue.right - cx - Sc(4),
+                             rcValue.top + Sc(15) };
 
             canvas.Icon(pszValueGlyph, rcGlyph, m_Ez.Text2);
         }
@@ -12374,6 +12429,48 @@ public:
         EzSliderCard(canvas, m_rcSound, m_rcSoundTitle, m_rcSlider, L"Sound", szValue,
                      m_szEzDevice[0] ? L"headphones_20_regular" : NULL, m_bMute ? 0 : m_nMaster,
                      (m_bMute || m_nMaster == 0) ? L"speaker_mute_20_filled" : L"speaker_2_20_filled");
+        if (m_pDevice)
+        {
+            SetRect(&rc, m_rcSound.right - Sc(12) - Sc(16), m_rcSoundTitle.top + Sc(1), m_rcSound.right - Sc(12),
+                    m_rcSoundTitle.top + Sc(17));
+            canvas.Icon(m_EzOutputs.GetCount() ? L"chevron_up_16_regular" : L"chevron_down_16_regular", rc,
+                        m_iHot == TFY_QSHIT_SOUNDMORE ? m_Ez.Text1 : m_Ez.Text2);
+        }
+        ASSERT(m_iEzOutputTop + m_cEzOutputRows <= m_EzOutputs.GetCount());
+        for (SIZE_T iRow = 0; iRow < m_cEzOutputRows; iRow++)
+        {
+            SIZE_T i = m_iEzOutputTop + iRow;
+            const TFYAUDIODEV &Device = m_EzOutputs[i];
+            RECT rcRow, rcName;
+            int cy;
+
+            EzOutputRect(iRow, &rcRow);
+            cy = (rcRow.top + rcRow.bottom) / 2;
+            EzSubtle(canvas, rcRow, TFY_QSHIT_EZOUTPUT + (int)i, m_Ez.Tile, FALSE);
+            SetRect(&rc, rcRow.left + Sc(10), cy - Sc(10), rcRow.left + Sc(30), cy + Sc(10));
+            canvas.Icon(L"speaker_2_20_regular", rc, Device.bDefault ? m_Ez.Text1 : m_Ez.Text2);
+            SetRect(&rcName, rcRow.left + Sc(40), rcRow.top, rcRow.right - Sc(36), rcRow.bottom);
+            canvas.Text(Device.szName, rcName, m_hFont, Device.bDefault ? m_Ez.Text1 : m_Ez.Text2,
+                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            if (Device.bDefault)
+            {
+                SetRect(&rc, rcRow.right - Sc(30), cy - Sc(10), rcRow.right - Sc(10), cy + Sc(10));
+                canvas.Icon(L"checkmark_20_regular", rc, m_Ez.Accent);
+            }
+        }
+        if (m_cEzOutputRows && m_cEzOutputRows < m_EzOutputs.GetCount())
+        {
+            RECT rcFirst, rcLast;
+            int cyList, cyThumb, yThumb;
+
+            EzOutputRect(0, &rcFirst);
+            EzOutputRect(m_cEzOutputRows - 1, &rcLast);
+            cyList = rcLast.bottom - rcFirst.top;
+            cyThumb = max(Sc(16), (int)(cyList * m_cEzOutputRows / m_EzOutputs.GetCount()));
+            yThumb = rcFirst.top + (int)((cyList - cyThumb) * m_iEzOutputTop / (m_EzOutputs.GetCount() - m_cEzOutputRows));
+            SetRect(&rc, rcFirst.right - Sc(4), yThumb, rcFirst.right - Sc(1), yThumb + cyThumb);
+            canvas.FillRound(rc, (float)Sc(1), m_Ez.Text2);
+        }
 
         if (m_bEzMedia)
         {
@@ -12493,6 +12590,92 @@ public:
         InvalidateRect(NULL, FALSE);
     }
 
+    VOID RefreshEzMedia()
+    {
+        BOOL bHad = m_bEzMedia;
+
+        m_bEzMedia = TfyMediaQuery(&m_EzMedia);
+        if (m_bEzMedia != bHad)
+            EzResize();
+        InvalidateRect(NULL, FALSE);
+    }
+
+    VOID EzResize()
+    {
+        Layout();
+        SetWindowPos(NULL, 0, 0, m_size.cx, m_size.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        Reposition();
+        if (m_PlasmaStyle)
+            ShellPlasmaShadow(m_hWnd, m_PlasmaStyle, m_size.cx, m_size.cy, ShellScaleForDpi(96), LNT_FRAME_BORDER_ALL);
+        InvalidateRect(NULL, FALSE);
+    }
+
+    VOID EzToggleOutputs()
+    {
+        ASSERT(m_pEnum != NULL);
+        if (m_EzOutputs.GetCount())
+            m_EzOutputs.SetCount(0);
+        else
+            TfyEnumRenderDevices(m_pEnum, m_EzOutputs);
+        m_iEzOutputTop = 0;
+        m_iHot = TFY_QSHIT_NONE;
+        EzResize();
+    }
+
+    BOOL EzScrollOutputs(POINT pt, int nDelta)
+    {
+        RECT rcFirst, rcLast, rcList;
+
+        if (!m_bEarzu || !m_cEzOutputRows || m_cEzOutputRows >= m_EzOutputs.GetCount())
+            return FALSE;
+        EzOutputRect(0, &rcFirst);
+        EzOutputRect(m_cEzOutputRows - 1, &rcLast);
+        SetRect(&rcList, rcFirst.left, rcFirst.top, rcFirst.right, rcLast.bottom);
+        if (!PtInRect(&rcList, pt))
+            return FALSE;
+        if (nDelta < 0 && m_iEzOutputTop + m_cEzOutputRows < m_EzOutputs.GetCount())
+            m_iEzOutputTop++;
+        else if (nDelta > 0 && m_iEzOutputTop > 0)
+            m_iEzOutputTop--;
+        ASSERT(m_iEzOutputTop + m_cEzOutputRows <= m_EzOutputs.GetCount());
+        m_iHot = TFY_QSHIT_NONE;
+        InvalidateRect(NULL, FALSE);
+        return TRUE;
+    }
+
+    VOID EzSelectOutput(SIZE_T i)
+    {
+        CComPtr<IMMDevice> pDevice;
+        CComPtr<IAudioEndpointVolume> pVolume;
+        DWORD dwState = 0;
+        float fLevel = 0.0f;
+        BOOL bMute = FALSE;
+
+        ASSERT(i < m_EzOutputs.GetCount());
+        ASSERT(m_pEnum != NULL);
+        const TFYAUDIODEV Device = m_EzOutputs[i];
+
+        m_EzOutputs.SetCount(0);
+        m_iEzOutputTop = 0;
+        m_iHot = TFY_QSHIT_NONE;
+        if (SUCCEEDED(m_pEnum->GetDevice(Device.szId, &pDevice)) && SUCCEEDED(pDevice->GetState(&dwState)) &&
+            dwState == DEVICE_STATE_ACTIVE &&
+            SUCCEEDED(pDevice->Activate(IID_IAudioEndpointVolume, CLSCTX_INPROC_SERVER, NULL, (void **)&pVolume)) &&
+            SUCCEEDED(pVolume->GetMasterVolumeLevelScalar(&fLevel)) && SUCCEEDED(pVolume->GetMute(&bMute)) &&
+            TrayAudio_SetDefaultDevice(Device.szId, FALSE))
+        {
+            m_pDevice = pDevice;
+            m_pEndpointVolume = pVolume;
+            m_bComVolume = TRUE;
+            m_nMaster = (int)(fLevel * 100.0f + 0.5f);
+            m_bMute = bMute;
+            InterlockedExchange(&g_TfyAudioPercent, m_nMaster);
+            InterlockedExchange(&g_TfyAudioMute, m_bMute);
+            TfyGetDeviceFriendlyName(pDevice, m_szEzDevice, _countof(m_szEzDevice));
+        }
+        EzResize();
+    }
+
     VOID Reposition()
     {
         POINT pt;
@@ -12530,6 +12713,7 @@ public:
         {
             StartMenu2_GetEarzuPalette(&m_Ez);
             m_bEzMedia = TfyMediaQuery(&m_EzMedia);
+            m_EzOutputs.SetCount(0);
             if (!m_hFontEzTitle)
                 m_hFontEzTitle = TfyCreateFont(13, FW_SEMIBOLD);
             if (!m_hFontEzBody)
@@ -12574,6 +12758,8 @@ public:
             RedrawWindow(NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
         }
         SetTimer(TFY_TIMER_AUDIOLOAD, (m_bEarzu ? TFY_EZ_OPEN_MS : TFY_ANIM_OPEN_MS) + TFY_ANIM_INTERVAL, NULL);
+        if (m_bEarzu)
+            SetTimer(TFY_TIMER_EZMEDIA, 1000, NULL);
         ::InvalidateRect(m_hwndOwner, NULL, FALSE);
         if (!m_bPane && !m_bEarzu)
         {
@@ -13515,6 +13701,17 @@ public:
 
             ::PostMessageW(m_EzMedia.hwndSession, WM_APPCOMMAND, (WPARAM)m_hWnd,
                            MAKELPARAM(0, FAPPCOMMAND_MOUSE | s_Commands[iHit - TFY_QSHIT_EZMEDIA]));
+            SetTimer(TFY_TIMER_EZMEDIA, 300, NULL);
+            return 0;
+        }
+        if (m_bEarzu && iHit == TFY_QSHIT_SOUNDMORE)
+        {
+            EzToggleOutputs();
+            return 0;
+        }
+        if (m_bEarzu && iHit >= TFY_QSHIT_EZOUTPUT && iHit < TFY_QSHIT_EZOUTPUT + (int)m_EzOutputs.GetCount())
+        {
+            EzSelectOutput((SIZE_T)(iHit - TFY_QSHIT_EZOUTPUT));
             return 0;
         }
         if (iHit >= 0 && iHit < (int)m_cTiles)
@@ -13546,6 +13743,11 @@ public:
     LRESULT OnMouseWheel(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         int nDelta = GET_WHEEL_DELTA_WPARAM(wParam);
+        POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+
+        ScreenToClient(&pt);
+        if (EzScrollOutputs(pt, nDelta))
+            return 0;
         ApplyVolume(m_nMaster + (nDelta > 0 ? 2 : -2));
         return 0;
     }
@@ -13591,6 +13793,15 @@ public:
                 LoadState();
             return 0;
         }
+        if (wParam == TFY_TIMER_EZMEDIA)
+        {
+            if (m_bEarzu && m_AnimPhase != TFY_CLOSE)
+            {
+                SetTimer(TFY_TIMER_EZMEDIA, 1000, NULL);
+                RefreshEzMedia();
+            }
+            return 0;
+        }
         HandleFlyoutAnimation(m_hWnd, wParam);
         return 0;
     }
@@ -13614,6 +13825,7 @@ public:
         KillTimer(TFY_TIMER_ANIM);
         KillTimer(TFY_TIMER_AUDIOLOAD);
         KillTimer(TFY_TIMER_QSTHEME);
+        KillTimer(TFY_TIMER_EZMEDIA);
         TrayMediaCard_Close();
         if (m_hFont)
         {

@@ -1,0 +1,98 @@
+# PowerShell on LiberNT
+
+LiberNT runs PowerShell scripts with PowerShell 7, the open-source .NET
+edition. It has no Windows PowerShell 5.1: that edition needs the .NET
+Framework 4.x, which LiberNT does not ship. Three pieces make PowerShell 7
+work in the places Windows 11 programs expect Windows PowerShell.
+
+## Installing PowerShell 7
+
+The first-boot component list offers *PowerShell 7*, the 7.6 LTS release
+from the PowerShell project, for the architecture of the system: x64 on
+amd64, ARM64 on arm64 and x86 on i386. It is ticked by default and is not
+part of an unattended install. The entries are in
+`base/setup/libernt/oobeapps.inf`; each one pins the installer by its URL and
+SHA-256.
+
+PowerShell 7 uses ICU for its culture data: without ICU it fails as soon as
+it formats a date, sorts text or compares strings by culture. Its entry
+therefore names the ICU component of the same architecture in `Requires`:
+
+- Ticking PowerShell ticks ICU. Unticking ICU unticks PowerShell. An ICU that
+  is already installed is left alone.
+- The package queue installs ICU before PowerShell, even when the
+  PowerShell download finishes first (`PkgqRequire`).
+- If ICU fails or is cancelled, PowerShell is not installed and its row
+  reports `ERROR_INSTALL_PREREQUISITE_FAILED`.
+- A component whose requirement is not offered on the system is not listed.
+
+The installer runs with these properties:
+
+| Property | Why |
+|---|---|
+| `PWRSHPLUGIN_VERSION=6.3.9600.16383` | The installer refuses to run unless it finds `pwrshplugin.dll` of Windows PowerShell remoting, which LiberNT does not have. The property passes the version it looks for. |
+| `USE_MU=0 ENABLE_MU=0` | Do not opt the system into Microsoft Update for PowerShell updates. |
+
+`ADD_PATH` and `REGISTER_MANIFEST` keep their defaults, so `pwsh` is on the
+system Path and its event log manifest is registered.
+
+## Windows PowerShell launcher
+
+`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` is a small
+launcher (this folder). Programs and installers that run `powershell.exe`
+get PowerShell 7 with their command line translated:
+
+- It finds `pwsh.exe` from its App Paths key in either registry view, then
+  on the Path. Without it, it prints that PowerShell 7 is needed and exits
+  with 1.
+- The Windows PowerShell 5.1 parameters and their abbreviations are mapped to
+  the PowerShell 7 ones. `-Version` is ignored. `-PSConsoleFile` is refused,
+  as are a `-File` without a `.ps1` file, a `-EncodedCommand` that is not
+  Base64 and an unknown `-ExecutionPolicy`, with the exit code Windows
+  PowerShell uses.
+- Unless the command line or `PSExecutionPolicyPreference` sets one, it
+  passes the execution policy that Windows PowerShell keeps under
+  `HKCU` and `HKLM\SOFTWARE\Microsoft\PowerShell\1\ShellIds\Microsoft.PowerShell`,
+  which PowerShell 7 does not read. With no policy set, scripts are
+  `Restricted`, as on Windows 11.
+
+## Terminal
+
+Terminal adds a *PowerShell* profile when it finds `pwsh.exe` under
+`PowerShell\<major>` in `%ProgramW6432%`, `%ProgramFiles%`,
+`%ProgramFiles(x86)%` or `%ProgramFiles(Arm)%`: the newest release, or the
+newest preview when no release is installed. It does the same for *Windows
+PowerShell* and *Ubuntu*. Profiles are added to an existing `settings.json`
+too, and the names Terminal added are kept in `generatedProfiles`, so a
+profile the user deleted does not come back; a hidden one stays hidden. When
+PowerShell moves to another folder, a *PowerShell* profile that runs a
+`pwsh.exe` that no longer exists is pointed at the new one, keeping its
+arguments. The *Campbell* and *Campbell Powershell* color schemes have the
+values of Windows Terminal.
+
+Terminal and the console host speak win32-input-mode (private mode 9001),
+as Windows Terminal and ConPTY do. The console host requests it at startup
+and after a reset; Terminal then sends every key as a key-down and a key-up
+record with its virtual key, scan code, character, modifier state and repeat
+count. PowerShell 7's line editor reads those records, so keys such as
+Ctrl+Space, Shift+Enter and the key-up events reach it. A program that reads
+in virtual terminal input mode still gets the VT sequences, and a terminal
+that does not know the mode keeps sending text as before.
+
+## Limits
+
+- Windows PowerShell 5.1 itself, its .NET Framework modules and the
+  `powershell_ise.exe` editor are not available.
+- PowerShell remoting over WinRM is not available.
+- Updates of PowerShell 7 come from new LiberNT component entries, not from
+  Microsoft Update.
+
+## Tests
+
+| What | Test |
+|---|---|
+| Launcher command lines | `submodules/host-tests/powershell`, `powershell_apitest` |
+| Component requirements and PowerShell entries | `submodules/host-tests/setup/t_component_requires.c`, `submodules/host-tests/oobeapps` |
+| Install order in the package queue | `pkgqueue_unittest` (`PkgqCore`, `PkgqRun`) |
+| Terminal profiles and schemes | `terminal_unittest Profiles` |
+| win32-input-mode | `submodules/host-tests/conhost`, `terminal_unittest Win32Input`, `kernel32_apitest PseudoConsoleWin32Input` |

@@ -5465,10 +5465,7 @@ DxgkpPointerBridgeSupported(
         return FALSE;
     }
 
-    if (!DxgkAcquireMiniportCallback(Adapter))
-        return FALSE;
-    Status = DxgkpQueryDriverCaps(Adapter, Caps);
-    DxgkReleaseMiniportCallback(Adapter);
+    Status = DxgkpGetDriverCaps(Adapter, Caps);
 
     if (!NT_SUCCESS(Status) ||
         !Caps->PointerCaps.Color ||

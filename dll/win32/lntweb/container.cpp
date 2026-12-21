@@ -9,6 +9,7 @@
 
 #include <objbase.h>
 #include <shlwapi.h>
+#include <wininet.h>
 #include <wincodec.h>
 #include <lunasvg.h>
 #include <litehtml/el_body.h>
@@ -122,6 +123,15 @@ Container::~Container()
 std::string
 ResolveUrl(const std::string &Reference, const std::string &Base)
 {
+    if (!_strnicmp(Base.c_str(), "file:", 5))
+    {
+        WCHAR Combined[INTERNET_MAX_URL_LENGTH];
+        DWORD Length = ARRAYSIZE(Combined);
+
+        if (FAILED(UrlCombineW(Utf8ToWide(Base).c_str(), Utf8ToWide(Reference).c_str(), Combined, &Length, 0)))
+            return {};
+        return WideToUtf8(Combined);
+    }
     litehtml::url BaseUrl(Base);
     litehtml::url Relative(Reference);
     return litehtml::resolve(BaseUrl, Relative).str();
@@ -131,6 +141,23 @@ std::string
 Container::Resolve(const std::string &Reference, const std::string &Base) const
 {
     return ResolveUrl(Reference, Base.empty() ? m_BaseUrl : Base);
+}
+
+static std::wstring
+FileDirectory(const std::string &Url)
+{
+    WCHAR Path[MAX_PATH];
+    DWORD Length = ARRAYSIZE(Path);
+
+    if (_strnicmp(Url.c_str(), "file:", 5) != 0 || PathCreateFromUrlW(Utf8ToWide(Url).c_str(), Path, &Length, 0) != S_OK ||
+        PathGetDriveNumberW(Path) < 0 || Path[2] != L'\\' || !PathRemoveFileSpecW(Path))
+        return {};
+    return Path;
+}
+
+Resources::Resources(const LNTWEB_HOST &Host, const std::string &DocumentUrl)
+    : m_Host(Host), m_FileDirectory(FileDirectory(DocumentUrl))
+{
 }
 
 Resources::~Resources()
@@ -327,8 +354,11 @@ Resources::Fetch(const std::string &Url, std::string &Data)
     SIZE_T Length = 0;
     bool Fetched;
 
-    if (!m_Host.Fetch || Url.find(':') == std::string::npos || Url.compare(0, 5, "file:") == 0 ||
+    if (!m_Host.Fetch || Url.find(':') == std::string::npos ||
         Url.compare(0, 6, "about:") == 0 || Url.compare(0, 5, "data:") == 0 || Url.compare(0, 11, "javascript:") == 0)
+        return false;
+    if (!_strnicmp(Url.c_str(), "file:", 5) &&
+        (m_FileDirectory.empty() || CompareStringOrdinal(m_FileDirectory.c_str(), -1, FileDirectory(Url).c_str(), -1, TRUE) != CSTR_EQUAL))
         return false;
     AcquireSRWLockShared(&m_Lock);
     auto Cached = m_Data.find(Url);

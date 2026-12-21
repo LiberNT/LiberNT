@@ -565,6 +565,7 @@ void CAppBarManager::OnAppBarSetState(_In_ UINT uState)
 
     SetAutoHideState(!!(uState & ABS_AUTOHIDE));
     UpdateAlwaysOnTop(!!(uState & ABS_ALWAYSONTOP));
+    g_TaskbarSettings.Save();
 }
 
 // WM_COPYDATA TABDMC_APPBAR

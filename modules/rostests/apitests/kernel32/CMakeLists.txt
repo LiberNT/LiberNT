@@ -67,6 +67,7 @@ list(APPEND SOURCE
     ConsoleHostStart.c
     ConsoleInputSignal.c
     ConsoleManifestVersion.c
+    ConsoleNotConsoleHandle.c
     ConsoleRepaintRate.c
     ConsoleRequestStress.c
     ConsoleServerProtocol.c
@@ -91,6 +92,7 @@ list(APPEND SOURCE
     CreateDirectoryReparse.c
     CreateDirectoryRoot.c
     CreateFileDirectory.c
+    CreateFileTruncate.c
     CreateProcess.c
     CreateProcessProtection.c
     FatFileSecurity.c
@@ -112,6 +114,7 @@ list(APPEND SOURCE
     ProcessorAffinity.c
     ProcessorGroups.c
     CreateSymbolicLink.c
+    CreateSymbolicLinkDevMode.c
     dosdev.c
     ExportStubs.c
     DirectoryEntryUpdates.c
@@ -180,6 +183,7 @@ list(APPEND SOURCE
     LockFileClose.c
     LockFileEx.c
     OpenFileByIdRename.c
+    OpenFileModes.c
     LoaderLock.c
     PagingFileOpen.c
     ProcessMitigationPolicy.c
@@ -231,9 +235,11 @@ list(APPEND SOURCE
     ProcessPreferredUILanguages.c
     PseudoConsoleCtrlC.c
     PseudoConsoleDuplexPipe.c
+    PseudoConsoleLifetime.c
     PseudoConsoleNamedPipe.c
     PseudoConsoleVtInput.c
     PseudoConsoleVtOutput.c
+    PseudoConsoleWin32Input.c
     PssSnapshot.c
     PssWalk.c
     PrivMoveFileIdentityW.c

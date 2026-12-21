@@ -631,6 +631,7 @@ void CheckRollbackDriver(PNtfsVolume Disk, PNtfsFileRecord Record, LONGLONG Size
     static StreamContextBlock Stream = {};
     static FileContextBlock File = {};
     static FILE_OBJECT Object = {};
+    static DEVICE_OBJECT Device = {};
     if (!Failed)
     {
         InitializeEmptyLists(Volume);
@@ -644,6 +645,7 @@ void CheckRollbackDriver(PNtfsVolume Disk, PNtfsFileRecord Record, LONGLONG Size
         File.RequestedType = TypeData;
         Object.FsContext = &Stream;
         Object.FsContext2 = &File;
+        Device.DeviceExtension = &Volume;
     }
     Check(File.FileRec == Record && Volume.DiskVolume == Disk, "rollback changed the open record");
 
@@ -657,7 +659,7 @@ void CheckRollbackDriver(PNtfsVolume Disk, PNtfsFileRecord Record, LONGLONG Size
     LARGE_INTEGER Offset = {};
     IO_STATUS_BLOCK IoStatus = {};
     UCHAR Byte = 0;
-    Check(NtfsFastIoRead(&Object, &Offset, 1, TRUE, 0, &Byte, &IoStatus, nullptr),
+    Check(NtfsFastIoRead(&Object, &Offset, 1, TRUE, 0, &Byte, &IoStatus, &Device),
           "fast read did not complete across rollback");
     Check(CopyReadCalls == 1 && Byte == (Failed ? 0 : 'x') &&
           IoStatus.Status == Expected && IoStatus.Information == (Failed ? 0 : 1),
