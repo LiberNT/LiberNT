@@ -774,22 +774,110 @@ static HRESULT WINAPI connection_get_State( _Connection *iface, LONG *state )
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static HRESULT connection_schema_guid(SchemaEnum schema, VARIANT schema_id, GUID *guid)
+{
+    if (schema == adSchemaProviderSpecific)
+    {
+        if (V_VT(&schema_id) != VT_BSTR || SysStringLen(V_BSTR(&schema_id)) != 38 ||
+            FAILED(IIDFromString(V_BSTR(&schema_id), guid)))
+            return MAKE_ADO_HRESULT(adErrInvalidArgument);
+        return S_OK;
+    }
+
+    if (V_VT(&schema_id) != VT_ERROR || V_ERROR(&schema_id) != DISP_E_PARAMNOTFOUND ||
+        schema < adSchemaAsserts || schema > adSchemaSets)
+        return MAKE_ADO_HRESULT(adErrInvalidArgument);
+
+    switch (schema)
+    {
+    case adSchemaTables: *guid = DBSCHEMA_TABLES; return S_OK;
+    case adSchemaColumns: *guid = DBSCHEMA_COLUMNS; return S_OK;
+    case adSchemaProviderTypes: *guid = DBSCHEMA_PROVIDER_TYPES; return S_OK;
+    default: return E_NOTIMPL;
+    }
+}
+
+static HRESULT connection_get_schema_rowset(struct connection *connection, SchemaEnum schema,
+                                            VARIANT restrictions, VARIANT schema_id, IUnknown **rowset)
+{
+    IDBSchemaRowset *schema_rowset;
+    VARIANT *values = NULL;
+    SAFEARRAY *array = NULL;
+    ULONG count = 0;
+    GUID guid;
+    HRESULT hr;
+
+    if (connection->errors) Errors_Clear(connection->errors);
+    if (connection->state == adStateClosed) return MAKE_ADO_HRESULT(adErrObjectClosed);
+
+    hr = connection_schema_guid(schema, schema_id, &guid);
+    if (FAILED(hr)) return hr;
+
+    if (V_VT(&restrictions) == (VT_ARRAY | VT_VARIANT))
+    {
+        array = V_ARRAY(&restrictions);
+        if (!array || SafeArrayGetDim(array) != 1) return MAKE_ADO_HRESULT(adErrInvalidArgument);
+        count = array->rgsabound[0].cElements;
+    }
+    else if (V_VT(&restrictions) != VT_ERROR || V_ERROR(&restrictions) != DISP_E_PARAMNOTFOUND)
+    {
+        count = 1;
+        values = &restrictions;
+    }
+
+    hr = IUnknown_QueryInterface(connection->session, &IID_IDBSchemaRowset, (void **)&schema_rowset);
+    if (FAILED(hr)) return MAKE_ADO_HRESULT(adErrFeatureNotAvailable);
+
+    if (array && count)
+    {
+        hr = SafeArrayAccessData(array, (void **)&values);
+        if (FAILED(hr))
+        {
+            IDBSchemaRowset_Release(schema_rowset);
+            return hr;
+        }
+    }
+
+    SetErrorInfo(0, NULL);
+    hr = IDBSchemaRowset_GetRowset(schema_rowset, NULL, &guid, count, values, &IID_IUnknown, 0, NULL, rowset);
+    if (FAILED(hr)) hr = connection_capture_error(connection, hr);
+    if (array && count) SafeArrayUnaccessData(array);
+    IDBSchemaRowset_Release(schema_rowset);
+    return hr;
+}
+#endif
+
 static HRESULT WINAPI connection_OpenSchema( _Connection *iface, SchemaEnum schema, VARIANT restrictions,
                                              VARIANT schema_id, _Recordset **record_set )
 {
     struct connection *connection = impl_from_Connection( iface );
     ADORecordsetConstruction *construct;
+#ifdef __LIBERNT__
+    _Recordset *recordset;
+    VARIANT conn;
+    IUnknown *rowset;
+#else
     IDBSchemaRowset *schema_rowset;
     _Recordset *recordset;
     VARIANT *restr, conn;
     ULONG restr_count;
     IUnknown *rowset;
     const GUID *guid;
+#endif
     HRESULT hr;
 
     TRACE( "%p, %d, %s, %s, %p\n", iface, schema, debugstr_variant(&restrictions),
            debugstr_variant(&schema_id), record_set );
 
+#ifdef __LIBERNT__
+    if (!record_set) return E_POINTER;
+    *record_set = NULL;
+    rowset = NULL;
+    hr = connection_get_schema_rowset(connection, schema, restrictions, schema_id, &rowset);
+    if (FAILED(hr)) return hr;
+    if (!rowset) return E_UNEXPECTED;
+#else
     if (connection->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
     if (V_VT(&schema_id) != VT_ERROR || V_ERROR(&schema_id) != DISP_E_PARAMNOTFOUND)
     {
@@ -847,6 +935,7 @@ static HRESULT WINAPI connection_OpenSchema( _Connection *iface, SchemaEnum sche
     if (restr) SafeArrayUnaccessData( V_ARRAY(&restrictions) );
     IDBSchemaRowset_Release( schema_rowset );
     if (FAILED(hr)) return hr;
+#endif
 
     hr = Recordset_create( (void **)&recordset );
     if (FAILED(hr))
@@ -857,6 +946,9 @@ static HRESULT WINAPI connection_OpenSchema( _Connection *iface, SchemaEnum sche
 
     V_VT(&conn) = VT_DISPATCH;
     V_DISPATCH(&conn) = (IDispatch *)iface;
+#ifdef __LIBERNT__
+    _Recordset_put_CursorType(recordset, adOpenStatic);
+#endif
     hr = _Recordset_put_ActiveConnection( recordset, conn );
 
     if (SUCCEEDED(hr))
@@ -867,6 +959,9 @@ static HRESULT WINAPI connection_OpenSchema( _Connection *iface, SchemaEnum sche
         ADORecordsetConstruction_Release( construct );
     }
     IUnknown_Release( rowset );
+#ifdef __LIBERNT__
+    if (FAILED(hr)) _Recordset_Release(recordset);
+#endif
     if (FAILED(hr)) return hr;
 
     *record_set = recordset;

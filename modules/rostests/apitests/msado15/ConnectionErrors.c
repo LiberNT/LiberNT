@@ -6,6 +6,7 @@
  */
 
 #define COBJMACROS
+#define DBINITCONSTANTS
 #include <apitest.h>
 #include <ole2.h>
 #include <oledb.h>
@@ -16,6 +17,7 @@
 #define ADO_E_PROVIDER_NOT_FOUND ((HRESULT)0x800a0e7a)
 #define ADO_E_FEATURE_NOT_AVAILABLE ((HRESULT)0x800a0cb3)
 #define ADO_E_IN_TRANSACTION ((HRESULT)0x800a0cae)
+#define ADO_E_INVALID_ARGUMENT ((HRESULT)0x800a0bb9)
 #define OLEDB_E_ERRORS_IN_COMMAND ((HRESULT)0x80040e14)
 #define OLEDB_S_ERROR_OCCURRED ((HRESULT)0x00040eda)
 
@@ -304,6 +306,13 @@ static const IID IID_ProbeConstruction = {0x00000516, 0, 0x10, {0x80, 0, 0, 0xaa
 static const CLSID CLSID_ProbeProvider = {0x69d51182, 0x4fd3, 0x41a6, {0x91, 0xa3, 0xfd, 0xd3, 0x8a, 0x27, 0xbd, 0xa8}};
 
 static IDBInitialize MockInit;
+static IDBSchemaRowset MockSchema;
+static const GUID ProviderSchema = {0x96f0805e, 0xd8ca, 0x4ef3, {0x98, 0x2c, 0x84, 0x6f, 0x45, 0x78, 0xd8, 0xbf}};
+static BOOL EnableMockSchema;
+static ULONG SchemaCalls, SchemaRestrictionCount;
+static const GUID *ExpectedSchema;
+static VARTYPE SchemaFirstType;
+static PCWSTR SchemaLastName;
 static IDBProperties MockProps;
 static IOpenRowset MockRowset;
 static IDBCreateCommand MockCreateCommand;
@@ -320,6 +329,7 @@ static HRESULT mock_qi(REFIID iid, void **out)
     *out = NULL;
     if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_IDBInitialize)) *out = &MockInit;
     else if (IsEqualIID(iid, &IID_IDBProperties)) *out = &MockProps;
+    else if (EnableMockSchema && IsEqualIID(iid, &IID_IDBSchemaRowset)) *out = &MockSchema;
     else if (IsEqualIID(iid, &IID_IOpenRowset)) *out = &MockRowset;
     else if (IsEqualIID(iid, &IID_IDBCreateCommand)) *out = &MockCreateCommand;
     else if (IsEqualIID(iid, &IID_IGetDataSource)) *out = &MockGetSource;
@@ -353,6 +363,7 @@ MOCK_IUNKNOWN(source, IGetDataSource)
 MOCK_IUNKNOWN(persist, IPersist)
 MOCK_IUNKNOWN(support, ISupportErrorInfo)
 MOCK_IUNKNOWN(transaction, ITransactionLocal)
+MOCK_IUNKNOWN(schema, IDBSchemaRowset)
 
 static HRESULT WINAPI init_noop(IDBInitialize *iface)
 {
@@ -651,6 +662,37 @@ static ITransactionLocalVtbl transaction_vtbl =
     transaction_info, transaction_options, transaction_start
 };
 static ITransactionLocal MockTransaction = {&transaction_vtbl};
+
+static HRESULT WINAPI schema_get(IDBSchemaRowset *iface, IUnknown *outer, REFGUID schema, ULONG count,
+                                 const VARIANT values[], REFIID iid, ULONG property_count, DBPROPSET sets[],
+                                 IUnknown **rowset)
+{
+    ++SchemaCalls;
+    *rowset = NULL;
+    ok(ExpectedSchema && IsEqualGUID(schema, ExpectedSchema), "Unexpected schema %s\n", wine_dbgstr_guid(schema));
+    ok(IsEqualIID(iid, &IID_IUnknown), "Unexpected schema rowset IID %s\n", wine_dbgstr_guid(iid));
+    ok(count == SchemaRestrictionCount, "Got %lu restrictions, expected %lu\n", count, SchemaRestrictionCount);
+    ok(!property_count, "Got %lu rowset property sets\n", property_count);
+    if (count && values)
+    {
+        ok(V_VT(&values[0]) == SchemaFirstType, "First restriction has type %u\n", V_VT(&values[0]));
+        if (SchemaLastName)
+            ok(V_VT(&values[count - 1]) == VT_BSTR && V_BSTR(&values[count - 1]) &&
+               !wcscmp(V_BSTR(&values[count - 1]), SchemaLastName), "Unexpected last restriction\n");
+    }
+    return mock_provider_error(&IID_IDBSchemaRowset);
+}
+
+static HRESULT WINAPI schema_list(IDBSchemaRowset *iface, ULONG *count, GUID **schemas, ULONG **support)
+{
+    *count = 0;
+    *schemas = NULL;
+    *support = NULL;
+    return E_NOTIMPL;
+}
+
+static IDBSchemaRowsetVtbl schema_vtbl = {schema_qi, schema_addref, schema_release, schema_get, schema_list};
+static IDBSchemaRowset MockSchema = {&schema_vtbl};
 
 static IDBInitializeVtbl init_vtbl = {init_qi, init_addref, init_release, init_noop, init_noop};
 static IDBPropertiesVtbl props_vtbl = {props_qi, props_addref, props_release, props_get, props_info, props_set};
@@ -953,6 +995,99 @@ TestProviderTransactions(void)
     EnableMockTransactions = FALSE;
 }
 
+static void
+CheckOpenSchema(IDispatch *Connection, IDispatch *Errors, LONG Schema, VARIANT Criteria, VARIANT Id,
+                const GUID *Guid, HRESULT Expected)
+{
+    VARIANT Args[3] = {Id, Criteria, {0}};
+
+    V_VT(&Args[2]) = VT_I4;
+    V_I4(&Args[2]) = Schema;
+    SchemaCalls = 0;
+    ExpectedSchema = Guid;
+    Invoke(Connection, L"OpenSchema", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, Expected);
+    ok(SchemaCalls == (Guid ? 1 : 0), "OpenSchema %ld called the provider %lu times\n", Schema, SchemaCalls);
+    if (Errors)
+        CheckCount(Errors, Guid ? 1 : 0);
+}
+
+static void
+TestProviderSchemas(void)
+{
+    VARIANT Missing = {0}, Id = {0}, Criteria = {0}, Field = {0};
+    IDispatch *Connection, *Errors;
+    SAFEARRAYBOUND Shape[] = {{2, 0}, {2, 0}};
+    LONG Index = 6;
+
+    EnableMockSchema = TRUE;
+    Connection = NewProviderConnection();
+    if (!Connection)
+    {
+        EnableMockSchema = FALSE;
+        return;
+    }
+
+    Errors = ReadErrors(Connection);
+    V_VT(&Missing) = VT_ERROR;
+    V_ERROR(&Missing) = DISP_E_PARAMNOTFOUND;
+    CheckOpenSchema(Connection, Errors, 20, Missing, Missing, &DBSCHEMA_TABLES, OLEDB_E_ERRORS_IN_COMMAND);
+    CheckOpenSchema(Connection, Errors, 4, Missing, Missing, &DBSCHEMA_COLUMNS, OLEDB_E_ERRORS_IN_COMMAND);
+    CheckOpenSchema(Connection, Errors, 22, Missing, Missing, &DBSCHEMA_PROVIDER_TYPES, OLEDB_E_ERRORS_IN_COMMAND);
+    CheckOpenSchema(Connection, Errors, 999, Missing, Missing, NULL, ADO_E_INVALID_ARGUMENT);
+    CheckOpenSchema(Connection, Errors, -1, Missing, Missing, NULL, ADO_E_INVALID_ARGUMENT);
+
+    V_VT(&Id) = VT_BSTR;
+    V_BSTR(&Id) = SysAllocString(L"{96F0805E-D8CA-4EF3-982C-846F4578D8BF}");
+    ok(V_BSTR(&Id) != NULL, "Allocating the schema GUID failed\n");
+    if (V_BSTR(&Id))
+    {
+        CheckOpenSchema(Connection, Errors, -1, Missing, Id, &ProviderSchema, OLEDB_E_ERRORS_IN_COMMAND);
+        CheckOpenSchema(Connection, Errors, 4, Missing, Id, NULL, ADO_E_INVALID_ARGUMENT);
+    }
+    VariantClear(&Id);
+
+    V_VT(&Criteria) = VT_I4;
+    V_I4(&Criteria) = 3;
+    SchemaRestrictionCount = 1;
+    SchemaFirstType = VT_I4;
+    CheckOpenSchema(Connection, Errors, 20, Criteria, Missing, &DBSCHEMA_TABLES, OLEDB_E_ERRORS_IN_COMMAND);
+
+    V_VT(&Criteria) = VT_ARRAY | VT_VARIANT;
+    V_ARRAY(&Criteria) = SafeArrayCreateVector(VT_VARIANT, 4, 3);
+    V_VT(&Field) = VT_BSTR;
+    V_BSTR(&Field) = SysAllocString(L"SAMPLE_TABLE");
+    ok(V_ARRAY(&Criteria) && V_BSTR(&Field), "Allocating schema restrictions failed\n");
+    if (V_ARRAY(&Criteria) && V_BSTR(&Field))
+    {
+        HRESULT hr = SafeArrayPutElement(V_ARRAY(&Criteria), &Index, &Field);
+        ok(hr == S_OK, "Writing a restriction returned %#lx\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            SchemaRestrictionCount = 3;
+            SchemaFirstType = VT_EMPTY;
+            SchemaLastName = V_BSTR(&Field);
+            CheckOpenSchema(Connection, Errors, 4, Criteria, Missing, &DBSCHEMA_COLUMNS, OLEDB_E_ERRORS_IN_COMMAND);
+            SchemaLastName = NULL;
+        }
+    }
+    VariantClear(&Field);
+    ok(VariantClear(&Criteria) == S_OK, "The restrictions array remained locked\n");
+
+    V_VT(&Criteria) = VT_ARRAY | VT_VARIANT;
+    V_ARRAY(&Criteria) = SafeArrayCreate(VT_VARIANT, ARRAY_SIZE(Shape), Shape);
+    ok(V_ARRAY(&Criteria) != NULL, "Allocating a two-dimensional criteria array failed\n");
+    if (V_ARRAY(&Criteria))
+        CheckOpenSchema(Connection, Errors, 20, Criteria, Missing, NULL, ADO_E_INVALID_ARGUMENT);
+    VariantClear(&Criteria);
+
+    Invoke(Connection, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckOpenSchema(Connection, Errors, 20, Missing, Missing, NULL, ADO_E_OBJECT_CLOSED);
+    if (Errors)
+        IDispatch_Release(Errors);
+    IDispatch_Release(Connection);
+    EnableMockSchema = FALSE;
+}
+
 START_TEST(ConnectionErrors)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -968,5 +1103,6 @@ START_TEST(ConnectionErrors)
     TestProviderDiagnostics();
     TestProviderErrorRecords();
     TestProviderTransactions();
+    TestProviderSchemas();
     CoUninitialize();
 }
