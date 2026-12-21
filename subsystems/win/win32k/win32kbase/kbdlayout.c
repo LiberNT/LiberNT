@@ -1007,8 +1007,8 @@ NtUserToUnicodeEx(
     Copy = (Result < 0) ? 1 : Result;
     if (Copy > Count)
         Copy = Count;
-    if (Copy == 0)
-        return (Count == 0) ? 0 : Result;
+    if (Count == 0)
+        return 0;
     _SEH2_TRY
     {
         ProbeForWrite(Buffer, min(Copy + 1, Count) * sizeof(WCHAR), sizeof(WCHAR));
