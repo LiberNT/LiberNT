@@ -1001,6 +1001,32 @@ TestCompareBookmarks(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+TestMarshalOptions(void)
+{
+    IDispatch *Recordset = NewRecordset();
+
+    if (!Recordset)
+        return;
+
+    CheckLong(Recordset, L"MarshalOptions", 0);
+    PutLong(Recordset, L"MarshalOptions", 1, ADO_E_OBJECT_CLOSED);
+    PutLong(Recordset, L"MarshalOptions", -1, ADO_E_OBJECT_CLOSED);
+    PutLong(Recordset, L"CursorLocation", 3, S_OK);
+    if (OpenRecordset(Recordset, NULL, 0))
+    {
+        CheckLong(Recordset, L"MarshalOptions", 0);
+        PutLong(Recordset, L"MarshalOptions", -1, ADO_E_INVALID_ARGUMENT);
+        PutLong(Recordset, L"MarshalOptions", 1, S_OK);
+        CheckLong(Recordset, L"MarshalOptions", 1);
+        PutLong(Recordset, L"MarshalOptions", 2, ADO_E_INVALID_ARGUMENT);
+        CheckLong(Recordset, L"MarshalOptions", 1);
+        Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+        CheckLong(Recordset, L"MarshalOptions", 1);
+    }
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -1027,5 +1053,6 @@ START_TEST(RecordsetConfiguration)
     TestGetString();
     TestCancelAddNew();
     TestCompareBookmarks();
+    TestMarshalOptions();
     CoUninitialize();
 }

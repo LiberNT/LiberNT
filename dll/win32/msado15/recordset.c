@@ -140,6 +140,7 @@ struct recordset
 #ifdef __LIBERNT__
     LONG               page_size;
     BOOL               local_rows;
+    MarshalOptionsEnum marshal_options;
     PositionEnum_Param add_origin;
 #endif
 
@@ -3873,14 +3874,37 @@ static HRESULT WINAPI recordset_put_Collect( _Recordset *iface, VARIANT index, V
 
 static HRESULT WINAPI recordset_get_MarshalOptions( _Recordset *iface, MarshalOptionsEnum *options )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+
+    TRACE( "%p, %p\n", iface, options );
+
+    if (!options) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    *options = recordset->marshal_options;
+    return S_OK;
+#else
     FIXME( "%p, %p\n", iface, options );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_put_MarshalOptions( _Recordset *iface, MarshalOptionsEnum options )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+
+    TRACE( "%p, %u\n", iface, options );
+
+    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (options != adMarshalAll && options != adMarshalModifiedOnly)
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
+
+    recordset->marshal_options = options;
+    return S_OK;
+#else
     FIXME( "%p, %u\n", iface, options );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT parse_criteria( const WCHAR **str, BSTR *col, DBCOMPAREOP *op, BSTR *val )
