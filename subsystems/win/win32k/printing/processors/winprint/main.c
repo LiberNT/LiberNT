@@ -13,7 +13,6 @@ static PCWSTR _pwszDatatypes[] = {
     0
 };
 
-
 /**
  * @name ClosePrintProcessor
  *
@@ -65,21 +64,6 @@ Cleanup:
     return (dwErrorCode == ERROR_SUCCESS);
 }
 
-/**
- * @name ControlPrintProcessor
- *
- * Controls the job currently printed through this Print Processor handle.
- *
- * @param hPrintProcessor
- * The return value of a previous successful OpenPrintProcessor call.
- *
- * @param Command
- * JOB_CONTROL_CANCEL cancels the job: the copy loop of PrintRawJob stops at
- * the next chunk boundary and the job ends without completing the document.
- *
- * @return
- * TRUE if the command was accepted, FALSE otherwise.
- */
 BOOL WINAPI
 ControlPrintProcessor(HANDLE hPrintProcessor, DWORD Command)
 {
@@ -200,7 +184,6 @@ EnumPrintProcessorDatatypesW(PWSTR pName, PWSTR pPrintProcessorName, DWORD Level
     *pcReturned = dwDatatypeCount;
     return TRUE;
 }
-
 
 DWORD WINAPI
 GetPrintProcessorCapabilities(PWSTR pValueName, DWORD dwAttributes, PBYTE pData, DWORD nSize, PDWORD pcbNeeded)
