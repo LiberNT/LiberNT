@@ -58,7 +58,6 @@ PsFindPwshInView(
     return GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES;
 }
 
-/* App Paths is one key for both views, so only the installed versions tell a 32-bit PowerShell from a 64-bit one. */
 static BOOL
 PsFindInstalledPwsh(
     _Out_writes_z_(PathLength) PWSTR Path,
@@ -176,7 +175,6 @@ PsReadFile(
     return Data;
 }
 
-/* The settings PowerShell 7 was installed with, or an empty object when they cannot be read, with the machine policy of Windows PowerShell. */
 static PSTR
 PsBuildSettings(
     _In_ PCWSTR Pwsh,
@@ -212,7 +210,6 @@ PsBuildSettings(
     return Settings;
 }
 
-/* A user who may not change the machine policy gets a read-only file, so that Set-ExecutionPolicy fails as it does on Windows. */
 static BOOL
 PsCreateSettingsFile(
     _In_ PCWSTR Pwsh)
@@ -249,7 +246,6 @@ PsCreateSettingsFile(
     Settings = PsBuildSettings(Pwsh, &Length);
     if (!Settings)
         return FALSE;
-    /* Closed to everybody else, the same user's programs without administrator rights included. */
     if (PsMachinePolicyWritable &&
         !ConvertStringSecurityDescriptorToSecurityDescriptorW(L"O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)", SDDL_REVISION_1,
                                                               &Attributes.lpSecurityDescriptor, NULL))
@@ -293,7 +289,6 @@ PsCreateSettingsFile(
     return TRUE;
 }
 
-/* Set-ExecutionPolicy changed the settings file: keep the policy where Windows PowerShell keeps it. */
 static VOID
 PsCloseSettingsFile(VOID)
 {

@@ -529,7 +529,6 @@ static void test_machine_policy(void)
     RegCloseKey(key);
 }
 
-/* Windows PowerShell 5.1 keeps its settings in the registry and has no such file. */
 static void test_settings_file(void)
 {
     static char output[1024];
@@ -582,7 +581,6 @@ static void test_settings_file(void)
     LocalFree(descriptor);
 }
 
-/* A pwsh.exe in the current folder may be anybody's program. */
 static void test_planted_engine(void)
 {
     static char output[256];
@@ -603,7 +601,6 @@ static void test_planted_engine(void)
     delete_file(L"pwsh.exe");
 }
 
-/* Without a 32-bit PowerShell 7 the 32-bit launcher has only the 64-bit one to run. */
 static BOOL has_32bit_engine(void)
 {
     static const WCHAR app_path[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\pwsh.exe";
