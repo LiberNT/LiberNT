@@ -360,7 +360,7 @@ ExpQueryProcessInformation(
          */
         NameOffset = (ULONG)sizeof(SYSTEM_PROCESS_INFORMATION) +
                      ThreadCount * ThreadSize + ExtensionSize;
-        Needed = ALIGN_UP_BY(NameOffset + NameLength + (ULONG)sizeof(WCHAR),
+        Needed = (ULONG)ALIGN_UP_BY(NameOffset + NameLength + (ULONG)sizeof(WCHAR),
                              sizeof(ULONG_PTR));
 
         if ((Buffer == NULL) || (Used + Needed > Length))
