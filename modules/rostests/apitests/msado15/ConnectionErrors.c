@@ -641,9 +641,143 @@ static HRESULT WINAPI rowset_open(IOpenRowset *iface, IUnknown *outer, DBID *tab
     return mock_provider_error(&IID_IOpenRowset);
 }
 
+static BOOL EnableActionCommand, ActionCommandErrorInfo;
+static PCWSTR ActionCommandText;
+static HRESULT ActionTextResult, ActionExecuteResult;
+static ULONG ActionCreates, ActionWrites, ActionExecutes, ActionTimeouts;
+static ULONG ActionRefs = 1;
+static ICommandText ActionCommand;
+static ICommandProperties ActionProperties;
+static ISupportErrorInfo ActionErrorSupport;
+
+static HRESULT WINAPI action_query(ICommandText *iface, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out = NULL;
+    if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_ICommand) || IsEqualIID(iid, &IID_ICommandText))
+        *out = iface;
+    else if (IsEqualIID(iid, &IID_ICommandProperties))
+        *out = &ActionProperties;
+    else if (IsEqualIID(iid, &IID_ISupportErrorInfo))
+        *out = &ActionErrorSupport;
+    else
+        return E_NOINTERFACE;
+    ++ActionRefs;
+    return S_OK;
+}
+
+static ULONG WINAPI action_addref(ICommandText *iface) { return ++ActionRefs; }
+static ULONG WINAPI action_release(ICommandText *iface) { return --ActionRefs; }
+static HRESULT WINAPI action_cancel(ICommandText *iface) { return S_OK; }
+
+static HRESULT WINAPI action_execute(ICommandText *iface, IUnknown *outer, REFIID iid, DBPARAMS *params,
+                                     DBROWCOUNT *affected, IUnknown **rowset)
+{
+    ++ActionExecutes;
+    ok(!outer && !params && IsEqualIID(iid, &IID_NULL), "Unexpected action command inputs for IID %s\n",
+       wine_dbgstr_guid(iid));
+    ok(affected && rowset, "Missing provider output pointers\n");
+    if (affected) *affected = 7;
+    if (rowset) *rowset = NULL;
+    if (ActionCommandErrorInfo) mock_provider_error(&IID_ICommand);
+    return ActionExecuteResult;
+}
+
+static HRESULT WINAPI action_session(ICommandText *iface, REFIID iid, IUnknown **out)
+{
+    return mock_qi(iid, (void **)out);
+}
+
+static HRESULT WINAPI action_get_text(ICommandText *iface, GUID *dialect, LPOLESTR *text)
+{
+    *text = NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI action_set_text(ICommandText *iface, REFGUID dialect, LPCOLESTR text)
+{
+    ++ActionWrites;
+    ok(IsEqualGUID(dialect, &DBGUID_DEFAULT), "Unexpected dialect %s\n", wine_dbgstr_guid(dialect));
+    ok(ActionCommandText ? text && !wcscmp(text, ActionCommandText) : !text,
+       "Unexpected provider text %s\n", wine_dbgstr_w(text));
+    return ActionTextResult;
+}
+
+static ICommandTextVtbl action_vtbl =
+{
+    action_query, action_addref, action_release, action_cancel,
+    action_execute, action_session, action_get_text, action_set_text
+};
+static ICommandText ActionCommand = {&action_vtbl};
+
+static HRESULT WINAPI action_properties_query(ICommandProperties *iface, REFIID iid, void **out)
+{
+    return action_query(&ActionCommand, iid, out);
+}
+
+static ULONG WINAPI action_properties_addref(ICommandProperties *iface) { return action_addref(&ActionCommand); }
+static ULONG WINAPI action_properties_release(ICommandProperties *iface) { return action_release(&ActionCommand); }
+
+static HRESULT WINAPI action_properties_get(ICommandProperties *iface, ULONG count, const DBPROPIDSET ids[],
+                                            ULONG *out_count, DBPROPSET **out)
+{
+    return props_get(&MockProps, count, ids, out_count, out);
+}
+
+static HRESULT WINAPI action_properties_set(ICommandProperties *iface, ULONG count, DBPROPSET sets[])
+{
+    DBPROP *property;
+
+    ok(count == 1 && IsEqualGUID(&sets[0].guidPropertySet, &DBPROPSET_ROWSET) && sets[0].cProperties == 1,
+       "Unexpected command property sets\n");
+    if (count == 1 && sets[0].cProperties == 1)
+    {
+        property = &sets[0].rgProperties[0];
+        ok(property->dwPropertyID == DBPROP_COMMANDTIMEOUT && property->dwOptions == DBPROPOPTIONS_OPTIONAL,
+           "Unexpected timeout property ID %lu or option %lu\n", property->dwPropertyID, property->dwOptions);
+        ok(V_VT(&property->vValue) == VT_I4 && V_I4(&property->vValue) == (ActionTimeouts ? 7 : 30),
+           "Provider timeout has type %u and value %ld\n", V_VT(&property->vValue), V_I4(&property->vValue));
+        ++ActionTimeouts;
+    }
+    return props_set(&MockProps, count, sets);
+}
+
+static ICommandPropertiesVtbl action_properties_vtbl =
+{
+    action_properties_query, action_properties_addref, action_properties_release,
+    action_properties_get, action_properties_set
+};
+static ICommandProperties ActionProperties = {&action_properties_vtbl};
+
+static HRESULT WINAPI action_support_query(ISupportErrorInfo *iface, REFIID iid, void **out)
+{
+    return action_query(&ActionCommand, iid, out);
+}
+
+static ULONG WINAPI action_support_addref(ISupportErrorInfo *iface) { return action_addref(&ActionCommand); }
+static ULONG WINAPI action_support_release(ISupportErrorInfo *iface) { return action_release(&ActionCommand); }
+
+static HRESULT WINAPI action_support_check(ISupportErrorInfo *iface, REFIID iid)
+{
+    return S_OK;
+}
+
+static ISupportErrorInfoVtbl action_support_vtbl =
+{
+    action_support_query, action_support_addref, action_support_release, action_support_check
+};
+static ISupportErrorInfo ActionErrorSupport = {&action_support_vtbl};
+
 static HRESULT WINAPI cmd_create(IDBCreateCommand *iface, IUnknown *outer, REFIID iid, IUnknown **out)
 {
     if (out) *out = NULL;
+    if (EnableActionCommand)
+    {
+        ++ActionCreates;
+        ok(!outer && IsEqualIID(iid, &IID_ICommand), "Creating the provider command requested IID %s\n",
+           wine_dbgstr_guid(iid));
+        return action_query(&ActionCommand, iid, (void **)out);
+    }
     return mock_provider_error(&IID_IDBCreateCommand);
 }
 
@@ -1583,6 +1717,100 @@ TestDisconnectVtable(void)
     ok(sink.refs == 1, "Vtable event sink retained %lu references\n", sink.refs);
 }
 
+static void
+TestExecuteWithoutRecords(void)
+{
+    static const WCHAR update_text[] = L"UPDATE Sample SET Item = 1";
+    static const struct
+    {
+        LONG options;
+        BOOL null_text, publish_error;
+        HRESULT set_text, provider, result, error_number;
+        ULONG creates, writes, executes;
+    } cases[] =
+    {
+        {0x81, FALSE, FALSE, S_OK, E_FAIL, E_FAIL, E_FAIL, 1, 1, 1},
+        {0x81, FALSE, FALSE, S_OK, S_OK, S_OK, S_OK, 1, 1, 1},
+        {0x80, TRUE, FALSE, S_OK, S_OK, S_OK, S_OK, 1, 1, 1},
+        {0x84, FALSE, FALSE, S_OK, S_OK, S_OK, S_OK, 1, 1, 1},
+        {0x88, FALSE, TRUE, S_OK, OLEDB_S_ERROR_OCCURRED, S_OK, OLEDB_S_ERROR_OCCURRED, 1, 1, 1},
+        {0x81, FALSE, TRUE, S_OK, S_FALSE, S_OK, S_FALSE, 1, 1, 1},
+        {0x81, FALSE, TRUE, S_OK, E_FAIL, E_FAIL, E_FAIL, 1, 1, 1},
+        {0x81, FALSE, FALSE, E_FAIL, S_OK, E_FAIL, E_FAIL, 1, 1, 0},
+        {0x91, FALSE, FALSE, S_OK, S_OK, ADO_E_FEATURE_NOT_AVAILABLE, S_OK, 1, 0, 0},
+        {0xa1, FALSE, FALSE, S_OK, S_OK, ADO_E_INVALID_ARGUMENT, S_OK, 1, 0, 0},
+        {0x82, FALSE, FALSE, S_OK, S_OK, ADO_E_INVALID_ARGUMENT, S_OK, 0, 0, 0},
+        {0x481, FALSE, FALSE, S_OK, S_OK, ADO_E_INVALID_ARGUMENT, S_OK, 0, 0, 0},
+    };
+    IDispatch *connection = NewProviderConnection(), *errors;
+    VARIANT timeout = {0};
+    UINT i;
+
+    if (!connection) return;
+    errors = ReadErrors(connection);
+    if (!errors)
+    {
+        IDispatch_Release(connection);
+        return;
+    }
+    V_VT(&timeout) = VT_I4;
+    V_I4(&timeout) = 7;
+    Invoke(connection, L"CommandTimeout", DISPATCH_PROPERTYPUT, &timeout, 1, NULL, S_OK);
+    EnableActionCommand = TRUE;
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        VARIANT args[3] = {0}, affected = {0}, result = {0}, item = {0}, index = {0};
+
+        winetest_push_context("Execute without records case %u", i);
+        ActionCommandText = cases[i].null_text ? NULL : update_text;
+        ActionTextResult = cases[i].set_text;
+        ActionExecuteResult = cases[i].provider;
+        ActionCommandErrorInfo = cases[i].publish_error;
+        ActionCreates = ActionWrites = ActionExecutes = ActionTimeouts = 0;
+        V_VT(&args[0]) = VT_I4;
+        V_I4(&args[0]) = cases[i].options;
+        V_VT(&args[1]) = VT_VARIANT | VT_BYREF;
+        V_VARIANTREF(&args[1]) = &affected;
+        V_VT(&affected) = VT_I4;
+        V_I4(&affected) = 42;
+        V_VT(&args[2]) = VT_BSTR;
+        V_BSTR(&args[2]) = SysAllocString(ActionCommandText);
+        Invoke(connection, L"Execute", DISPATCH_METHOD, args, ARRAY_SIZE(args), &result, cases[i].result);
+        ok(V_VT(&affected) == VT_I4 && V_I4(&affected) == (SUCCEEDED(cases[i].result) ? 7 : 42),
+           "Execute affected rows returned type %u and value %ld\n", V_VT(&affected), V_I4(&affected));
+        if (SUCCEEDED(cases[i].result))
+            ok(V_VT(&result) == VT_DISPATCH && !V_DISPATCH(&result), "Execute returned a recordset, type %u\n",
+               V_VT(&result));
+        ok(ActionCreates == cases[i].creates && ActionWrites == cases[i].writes &&
+           ActionExecutes == cases[i].executes && ActionTimeouts == 2 * cases[i].creates,
+           "Create, text, execute and timeout calls were %lu, %lu, %lu and %lu\n",
+           ActionCreates, ActionWrites, ActionExecutes, ActionTimeouts);
+        ok(ActionRefs == 1, "The provider command retained %lu references\n", ActionRefs);
+
+        CheckCount(errors, cases[i].error_number != S_OK);
+        if (cases[i].error_number != S_OK)
+        {
+            V_VT(&index) = VT_I4;
+            Invoke(errors, L"Item", DISPATCH_PROPERTYGET, &index, 1, &item, S_OK);
+            if (V_VT(&item) == VT_DISPATCH && V_DISPATCH(&item))
+            {
+                CheckErrorLong(V_DISPATCH(&item), L"Number", cases[i].error_number);
+                CheckErrorLong(V_DISPATCH(&item), L"NativeError", cases[i].publish_error ? 0 : cases[i].error_number);
+                CheckProviderText(V_DISPATCH(&item), L"Source",
+                                  cases[i].publish_error ? L"LiberNT API test provider" : L"Provider");
+            }
+        }
+        VariantClear(&item);
+        VariantClear(&args[2]);
+        VariantClear(&affected);
+        VariantClear(&result);
+        winetest_pop_context();
+    }
+    EnableActionCommand = ActionCommandErrorInfo = FALSE;
+    IDispatch_Release(errors);
+    IDispatch_Release(connection);
+}
+
 START_TEST(ConnectionErrors)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -1608,6 +1836,7 @@ START_TEST(ConnectionErrors)
     TestProviderTransactions();
     TestProviderSchemas();
     TestProviderSchemaRowset();
+    TestExecuteWithoutRecords();
     for (enum DisconnectMode mode = DisconnectBoth; mode <= DisconnectAddOther; ++mode)
     {
         winetest_push_context("Disconnect mode %d", mode);

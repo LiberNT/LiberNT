@@ -226,6 +226,34 @@ static Error *create_provider_error( HRESULT number, LONG native_error, IErrorIn
     return &error->iface;
 }
 
+static Error *create_provider_error_from_result( HRESULT result )
+{
+    ICreateErrorInfo *create;
+    IErrorInfo *info;
+    Error *error = NULL;
+    WCHAR *message = NULL;
+    DWORD length;
+
+    if (FAILED(CreateErrorInfo( &create ))) return NULL;
+    ICreateErrorInfo_SetSource( create, L"Provider" );
+    length = FormatMessageW( FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
+                             FORMAT_MESSAGE_IGNORE_INSERTS, NULL, result, 0, (WCHAR *)&message, 0, NULL );
+    if (length)
+    {
+        while (length && (message[length - 1] == '\r' || message[length - 1] == '\n')) --length;
+        message[length] = 0;
+        ICreateErrorInfo_SetDescription( create, message );
+        LocalFree( message );
+    }
+    if (SUCCEEDED(ICreateErrorInfo_QueryInterface( create, &IID_IErrorInfo, (void **)&info )))
+    {
+        error = create_provider_error( result, result, info );
+        IErrorInfo_Release( info );
+    }
+    ICreateErrorInfo_Release( create );
+    return error;
+}
+
 static void release_errors( Error **items, ULONG count )
 {
     ULONG i;
@@ -577,14 +605,14 @@ HRESULT Errors_record( Errors *iface, HRESULT result, IErrorInfo *info )
     struct errors *errors = impl_from_Errors( iface );
     ULONG count;
     HRESULT first;
-    Error **items = read_provider_records( info, &count );
+    Error **items = info ? read_provider_records( info, &count ) : NULL;
 
     if (!items)
     {
         items = (Error **)malloc( sizeof(*items) );
         if (!items) return result;
 
-        items[0] = create_provider_error( result, 0, info );
+        items[0] = info ? create_provider_error( result, 0, info ) : create_provider_error_from_result( result );
         if (!items[0])
         {
             free( (void *)items );

@@ -434,15 +434,106 @@ static HRESULT connection_ensure_errors( struct connection *connection )
     return Errors_create( &connection->errors );
 }
 
-static HRESULT connection_capture_error( struct connection *connection, HRESULT result )
+static HRESULT connection_capture_error( struct connection *connection, HRESULT result, BOOL synthesize )
 {
-    IErrorInfo *info;
+    IErrorInfo *info = NULL;
 
-    if (GetErrorInfo( 0, &info ) != S_OK) return result;
-    if (SUCCEEDED(connection_ensure_errors( connection ))) result = Errors_record( connection->errors, result, info );
-    SetErrorInfo( 0, info );
-    IErrorInfo_Release( info );
+    if (GetErrorInfo( 0, &info ) != S_OK && (!synthesize || SUCCEEDED(result))) return result;
+    if (SUCCEEDED(connection_ensure_errors( connection )))
+    {
+        HRESULT reported = Errors_record( connection->errors, result, info );
+        if (FAILED(result)) result = reported;
+    }
+    if (info)
+    {
+        SetErrorInfo( 0, info );
+        IErrorInfo_Release( info );
+    }
     return result;
+}
+
+static HRESULT connection_execute_without_records( struct connection *connection, BSTR command,
+        VARIANT *affected, LONG options )
+{
+    static const IID null_iid;
+    const LONG async_options = adAsyncExecute | adAsyncFetch | adAsyncFetchNonBlocking;
+    const LONG command_types = adCmdText | adCmdStoredProc | adCmdUnknown;
+    LONG command_type = options & command_types;
+    ICommandProperties *properties = NULL;
+    ICommandText *text = NULL;
+    ICommand *provider = NULL;
+    IUnknown *session = connection->session, *rowset = NULL;
+    IDBCreateCommand *factory = NULL;
+    DBROWCOUNT rows = -1;
+    DBPROP prop = {0};
+    DBPROPSET set = {&prop, 1, DBPROPSET_ROWSET};
+    HRESULT hr;
+
+    if (connection->errors) Errors_Clear( connection->errors );
+    SetErrorInfo( 0, NULL );
+    if ((options & ~(command_types | async_options | adExecuteNoRecords)) ||
+            (command_type && (command_type & (command_type - 1))))
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (!session) return MAKE_ADO_HRESULT( adErrFeatureNotAvailable );
+
+    IUnknown_AddRef( session );
+    hr = IUnknown_QueryInterface( session, &IID_IDBCreateCommand, (void **)&factory );
+    if (FAILED(hr)) goto report;
+
+    hr = IDBCreateCommand_CreateCommand( factory, NULL, &IID_ICommand, (IUnknown **)&provider );
+    if (FAILED(hr)) goto report;
+    if (!provider)
+    {
+        hr = E_UNEXPECTED;
+        goto report;
+    }
+    hr = ICommand_QueryInterface( provider, &IID_ICommandProperties, (void **)&properties );
+    if (FAILED(hr)) goto report;
+    prop.dwPropertyID = DBPROP_COMMANDTIMEOUT;
+    prop.dwOptions = DBPROPOPTIONS_OPTIONAL;
+    prop.colid = DB_NULLID;
+    V_VT(&prop.vValue) = VT_I4;
+    V_I4(&prop.vValue) = 30;
+    hr = ICommandProperties_SetProperties( properties, 1, &set );
+    if (FAILED(hr)) goto report;
+    prop.dwStatus = 0;
+    V_I4(&prop.vValue) = connection->timeout;
+    hr = ICommandProperties_SetProperties( properties, 1, &set );
+    if (FAILED(hr)) goto report;
+    if (options & async_options)
+    {
+        hr = MAKE_ADO_HRESULT( (options & (adAsyncFetch | adAsyncFetchNonBlocking)) ?
+                               adErrInvalidArgument : adErrFeatureNotAvailable );
+        goto release;
+    }
+
+    hr = ICommand_QueryInterface( provider, &IID_ICommandText, (void **)&text );
+    if (FAILED(hr)) goto report;
+    hr = ICommandText_SetCommandText( text, &DBGUID_DEFAULT, SysStringLen(command) ? command : NULL );
+    if (FAILED(hr)) goto report;
+    if (connection->state == adStateClosed || connection->session != session)
+    {
+        hr = MAKE_ADO_HRESULT( adErrObjectClosed );
+        goto release;
+    }
+    hr = ICommand_Execute( provider, NULL, &null_iid, NULL, &rows, &rowset );
+
+report:
+    hr = connection_capture_error( connection, hr, TRUE );
+release:
+    if (rowset) IUnknown_Release( rowset );
+    if (text) ICommandText_Release( text );
+    if (properties) ICommandProperties_Release( properties );
+    if (provider) ICommand_Release( provider );
+    if (factory) IDBCreateCommand_Release( factory );
+    IUnknown_Release( session );
+    if (FAILED(hr)) return hr;
+    if (affected)
+    {
+        V_VT(affected) = VT_I4;
+        V_I4(affected) = (LONG)rows;
+    }
+    return S_OK;
 }
 #endif
 
@@ -458,6 +549,13 @@ static HRESULT WINAPI connection_Execute( _Connection *iface, BSTR command, VARI
     FIXME( "%p, %s, %p, 0x%08lx, %p Semi-stub\n", iface, debugstr_w(command), records_affected, options, record_set );
 
     if (connection->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+#ifdef __LIBERNT__
+    if (options != adOptionUnspecified && (options & adExecuteNoRecords))
+    {
+        if (record_set) *record_set = NULL;
+        return connection_execute_without_records( connection, command, records_affected, options );
+    }
+#endif
 
     hr = Recordset_create( (void**)&recordset);
     if (FAILED(hr))
@@ -485,7 +583,7 @@ static HRESULT WINAPI connection_Execute( _Connection *iface, BSTR command, VARI
 #endif
     hr = _Recordset_Open(recordset, source, active, adOpenDynamic, adLockPessimistic, 0);
 #ifdef __LIBERNT__
-    if (FAILED(hr)) hr = connection_capture_error( connection, hr );
+    if (FAILED(hr)) hr = connection_capture_error( connection, hr, FALSE );
 #endif
     VariantClear(&active);
     if (FAILED(hr))
@@ -527,7 +625,7 @@ static HRESULT WINAPI connection_BeginTrans( _Connection *iface, LONG *transacti
         *transaction_level = level;
         connection->transaction_level = level;
     }
-    else hr = connection_capture_error( connection, hr );
+    else hr = connection_capture_error( connection, hr, FALSE );
     ITransactionLocal_Release( transaction );
     return hr;
 }
@@ -552,7 +650,7 @@ static HRESULT connection_finish_transaction( struct connection *connection, BOO
         hr = ITransactionLocal_Abort( transaction, NULL, retaining, FALSE );
     }
 
-    if (FAILED(hr)) hr = connection_capture_error( connection, hr );
+    if (FAILED(hr)) hr = connection_capture_error( connection, hr, FALSE );
     else if (!retaining && connection->transaction_level) --connection->transaction_level;
     ITransactionLocal_Release( transaction );
     return hr;
@@ -954,7 +1052,7 @@ static HRESULT connection_get_schema_rowset(struct connection *connection, Schem
 
     SetErrorInfo(0, NULL);
     hr = IDBSchemaRowset_GetRowset(schema_rowset, NULL, &guid, count, values, &IID_IUnknown, 0, NULL, rowset);
-    if (FAILED(hr)) hr = connection_capture_error(connection, hr);
+    if (FAILED(hr)) hr = connection_capture_error(connection, hr, FALSE);
     if (array && count) SafeArrayUnaccessData(array);
     IDBSchemaRowset_Release(schema_rowset);
     return hr;
