@@ -6279,102 +6279,8 @@ static void fontcollection_add_replacements(struct dwrite_fontcollection *collec
     RegCloseKey(hkey);
 }
 
-#ifdef __LIBERNT__
-static const IDWriteFontFileStreamVtbl localfontfilestreamvtbl;
-static const IDWriteFontFileStreamVtbl inmemoryfilestreamvtbl;
-DWORD WINAPI K32GetMappedFileNameW(HANDLE, void *, WCHAR *, DWORD);
-
-static BOOL mapped_font_path(IDWriteFontFileStream *stream, WCHAR *path, DWORD count)
-{
-    const void *data;
-    void *context;
-    DWORD len;
-
-    if (FAILED(IDWriteFontFileStream_ReadFileFragment(stream, &data, 0, 1, &context)))
-        return FALSE;
-    len = K32GetMappedFileNameW(GetCurrentProcess(), (void *)data, path, count);
-    IDWriteFontFileStream_ReleaseFileFragment(stream, context);
-    return len && len < count;
-}
-
-static BOOL is_mapped_system_font(IDWriteFontFile *file)
-{
-    static const WCHAR * const files[] =
-    {
-        L"\\Fonts\\selawk.ttf", L"\\Fonts\\selawkb.ttf", L"\\Fonts\\selawkl.ttf",
-        L"\\Fonts\\selawksb.ttf", L"\\Fonts\\selawksl.ttf"
-    };
-    static const WCHAR system_image[] = L"\\System32\\ntdll.dll";
-    WCHAR path[MAX_PATH], image[MAX_PATH];
-    IDWriteFontFileStream *stream;
-    BOOL mapped;
-    DWORD len, i;
-
-    if (FAILED(get_filestream_from_file(file, &stream)))
-        return FALSE;
-    mapped = stream->lpVtbl != &localfontfilestreamvtbl && stream->lpVtbl != &inmemoryfilestreamvtbl &&
-            mapped_font_path(stream, path, ARRAY_SIZE(path));
-    IDWriteFontFileStream_Release(stream);
-    if (!mapped)
-        return FALSE;
-
-    len = K32GetMappedFileNameW(GetCurrentProcess(), GetModuleHandleW(L"ntdll.dll"), image, ARRAY_SIZE(image));
-    if (len < ARRAY_SIZE(system_image) || len >= ARRAY_SIZE(image))
-        return FALSE;
-    len -= ARRAY_SIZE(system_image) - 1;
-    if (wcsicmp(image + len, system_image) || wcsnicmp(path, image, len))
-        return FALSE;
-    for (i = 0; i < ARRAY_SIZE(files); ++i)
-    {
-        if (!wcsicmp(path + len, files[i]))
-            return TRUE;
-    }
-    return FALSE;
-}
-
-static void inherit_system_alias(IDWriteFontCollection3 *iface)
-{
-    struct dwrite_fontcollection *collection = impl_from_IDWriteFontCollection3(iface);
-    struct dwrite_fontfamily_data *family, *fallback;
-    struct dwrite_fontcollection *source;
-    IDWriteFontCollection3 *system;
-    IDWriteLocalizedStrings *alias;
-    UINT32 index;
-
-    if (collection->count != 1 || collection->set.count != 1 ||
-            !localizedstrings_contains(collection->family_data[0]->familyname, L"Selawik") ||
-            !is_mapped_system_font(collection->set.entries[0]->file))
-        return;
-
-    if (FAILED(IDWriteFactory7_GetSystemFontCollection(collection->factory, FALSE,
-            DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE, &system)))
-        return;
-
-    family = collection->family_data[0];
-    source = impl_from_IDWriteFontCollection3(system);
-    index = collection_find_family(source, L"Selawik");
-    if (index != ~0u)
-    {
-        fallback = source->family_data[index];
-        if (fallback->system_alias)
-        {
-            family->system_alias = fallback->system_alias;
-            IDWriteLocalizedStrings_AddRef(family->system_alias);
-        }
-    }
-    else if (!source->count && SUCCEEDED(create_localizedstrings(&alias)))
-    {
-        if (SUCCEEDED(add_localizedstring(alias, L"en-US", L"Segoe UI")))
-            family->system_alias = alias;
-        else
-            IDWriteLocalizedStrings_Release(alias);
-    }
-    IDWriteFontCollection3_Release(system);
-}
-#endif
-
 HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerator *enumerator,
-        BOOL keyless, IDWriteFontCollection3 **ret)
+        IDWriteFontCollection3 **ret)
 {
     struct fontfile_enum {
         struct list entry;
@@ -6437,11 +6343,6 @@ HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerat
     if (SUCCEEDED(hr))
         hr = create_font_collection_from_set(factory, fontset, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE, FALSE,
                  &IID_IDWriteFontCollection3, (void **)ret);
-
-#ifdef __LIBERNT__
-    if (SUCCEEDED(hr) && keyless)
-        inherit_system_alias(*ret);
-#endif
 
     LIST_FOR_EACH_ENTRY_SAFE(fileenum, fileenum2, &scannedfiles, struct fontfile_enum, entry)
     {

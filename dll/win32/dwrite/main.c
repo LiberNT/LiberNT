@@ -1109,7 +1109,7 @@ static HRESULT WINAPI dwritefactory_CreateCustomFontCollection(IDWriteFactory7 *
     if (FAILED(hr))
         return hr;
 
-    hr = create_font_collection(iface, enumerator, !key && !key_size, (IDWriteFontCollection3 **)collection);
+    hr = create_font_collection(iface, enumerator, (IDWriteFontCollection3 **)collection);
     IDWriteFontFileEnumerator_Release(enumerator);
     return hr;
 }

@@ -172,7 +172,7 @@ done:
 struct mapped_font
 {
     IDWriteFontFileLoader loader;
-    IDWriteFontCollectionLoader broker;
+    IDWriteFontCollectionLoader collection_loader;
     IDWriteFontFileEnumerator enumerator;
     IDWriteFontFileStream stream;
     IDWriteFontFile *file;
@@ -202,7 +202,7 @@ static HRESULT WINAPI field##_query(type *iface, REFIID iid, void **out) \
 }
 
 METHODS(IDWriteFontFileLoader, loader)
-METHODS(IDWriteFontCollectionLoader, broker)
+METHODS(IDWriteFontCollectionLoader, collection_loader)
 METHODS(IDWriteFontFileEnumerator, enumerator)
 METHODS(IDWriteFontFileStream, stream)
 
@@ -243,7 +243,7 @@ static HRESULT WINAPI open_stream(IDWriteFontFileLoader *iface, const void *key,
 static HRESULT WINAPI open_family(IDWriteFontCollectionLoader *iface, IDWriteFactory *factory,
         const void *key, UINT32 size, IDWriteFontFileEnumerator **enumerator)
 {
-    struct mapped_font *font = OWNER(broker);
+    struct mapped_font *font = OWNER(collection_loader);
     font->current = FALSE;
     *enumerator = &font->enumerator;
     IDWriteFontFileEnumerator_AddRef(*enumerator);
@@ -267,27 +267,26 @@ static HRESULT WINAPI current_file(IDWriteFontFileEnumerator *iface, IDWriteFont
 
 static IDWriteFontFileLoaderVtbl loader_vtbl =
     {loader_query, loader_addref, loader_release, open_stream};
-static IDWriteFontCollectionLoaderVtbl broker_vtbl =
-    {broker_query, broker_addref, broker_release, open_family};
+static IDWriteFontCollectionLoaderVtbl collection_loader_vtbl =
+    {collection_loader_query, collection_loader_addref, collection_loader_release, open_family};
 static IDWriteFontFileEnumeratorVtbl enum_vtbl =
     {enumerator_query, enumerator_addref, enumerator_release, move_next, current_file};
 static IDWriteFontFileStreamVtbl stream_vtbl =
     {stream_query, stream_addref, stream_release, read_fragment, release_fragment, file_size, write_time};
 
-static void check_mapping(const WCHAR *path, BOOL installed, BOOL direct_first, BOOL keyed)
+static void check_mapping(const WCHAR *path, BOOL direct_first, BOOL keyed)
 {
-    struct mapped_font mapped = {{&loader_vtbl}, {&broker_vtbl}, {&enum_vtbl}, {&stream_vtbl}};
+    struct mapped_font mapped = {{&loader_vtbl}, {&collection_loader_vtbl}, {&enum_vtbl}, {&stream_vtbl}};
     IDWriteFactory *factory = NULL;
     IDWriteFontCollection *custom = NULL, *system = NULL;
     IDWriteFontFamily *family = NULL;
     IDWriteLocalizedStrings *names = NULL;
     IDWriteFont *font = NULL;
-    IDWriteFontFace *direct = NULL, *brokered = NULL, *again = NULL;
+    IDWriteFontFace *direct = NULL, *collection_face = NULL, *again = NULL;
     HANDLE file, mapping = NULL;
     LARGE_INTEGER size;
-    BOOL found, has_selawik, registered = FALSE, collection_registered = FALSE;
-    UINT32 segoe, selawik, key = 0;
-    const WCHAR *expected;
+    BOOL found, registered = FALSE, collection_registered = FALSE;
+    UINT32 index, key = 0;
 
     file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     if (file == INVALID_HANDLE_VALUE)
@@ -307,43 +306,43 @@ static void check_mapping(const WCHAR *path, BOOL installed, BOOL direct_first, 
     mapped.size = size.QuadPart;
     REQUIRE(DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, &IID_IDWriteFactory, (IUnknown **)&factory));
     REQUIRE(IDWriteFactory_GetSystemFontCollection(factory, &system, FALSE));
-    REQUIRE(IDWriteFontCollection_FindFamilyName(system, L"Segoe UI", &segoe, &found));
-    REQUIRE(IDWriteFontCollection_FindFamilyName(system, L"Selawik", &selawik, &has_selawik));
-    expected = !keyed && installed && found && has_selawik && segoe == selawik ? L"Segoe UI" : L"Selawik";
-    trace("Mapping %ls, direct first %d, keyed %d, expected %ls\n", path, direct_first, keyed, expected);
+    REQUIRE(IDWriteFontCollection_FindFamilyName(system, L"Segoe UI", &index, &found));
+    trace("Private mapping %ls, direct first %d, keyed %d\n", path, direct_first, keyed);
 
     REQUIRE(IDWriteFactory_RegisterFontFileLoader(factory, &mapped.loader));
     registered = TRUE;
-    REQUIRE(IDWriteFactory_RegisterFontCollectionLoader(factory, &mapped.broker));
+    REQUIRE(IDWriteFactory_RegisterFontCollectionLoader(factory, &mapped.collection_loader));
     collection_registered = TRUE;
     REQUIRE(IDWriteFactory_CreateCustomFontFileReference(factory, &key, sizeof(key),
             &mapped.loader, &mapped.file));
     if (direct_first)
         REQUIRE(IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1,
                 &mapped.file, 0, DWRITE_FONT_SIMULATIONS_NONE, &direct));
-    REQUIRE(IDWriteFactory_CreateCustomFontCollection(factory, &mapped.broker,
+    REQUIRE(IDWriteFactory_CreateCustomFontCollection(factory, &mapped.collection_loader,
             keyed ? &key : NULL, keyed ? sizeof(key) : 0, &custom));
+    REQUIRE(IDWriteFontCollection_FindFamilyName(custom, L"Segoe UI", &index, &found));
+    ok(!found, "Unexpected Segoe UI fallback in mapped private collection\n");
     REQUIRE(IDWriteFontCollection_GetFontFamily(custom, 0, &family));
     REQUIRE(IDWriteFontFamily_GetFamilyNames(family, &names));
-    check_name(names, expected, "broker family");
+    check_name(names, L"Selawik", "private collection family");
     REQUIRE(IDWriteFontFamily_GetFont(family, 0, &font));
-    REQUIRE(IDWriteFont_CreateFontFace(font, &brokered));
+    REQUIRE(IDWriteFont_CreateFontFace(font, &collection_face));
     if (!direct_first)
         REQUIRE(IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1,
                 &mapped.file, 0, DWRITE_FONT_SIMULATIONS_NONE, &direct));
     check_face(direct, L"Selawik", "private mapping");
-    check_face(brokered, expected, "broker mapping");
+    check_face(collection_face, L"Selawik", "private collection face");
     REQUIRE(IDWriteFont_CreateFontFace(font, &again));
-    check_face(again, expected, "broker cache hit");
+    check_face(again, L"Selawik", "private collection cache hit");
     DROP(again);
     again = NULL;
     REQUIRE(IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1,
             &mapped.file, 0, DWRITE_FONT_SIMULATIONS_NONE, &again));
     check_face(again, L"Selawik", "private cache hit");
 done:
-    DROP(again); DROP(direct); DROP(brokered); DROP(font); DROP(names); DROP(family);
+    DROP(again); DROP(direct); DROP(collection_face); DROP(font); DROP(names); DROP(family);
     DROP(custom); DROP(mapped.file);
-    if (collection_registered) IDWriteFactory_UnregisterFontCollectionLoader(factory, &mapped.broker);
+    if (collection_registered) IDWriteFactory_UnregisterFontCollectionLoader(factory, &mapped.collection_loader);
     if (registered) IDWriteFactory_UnregisterFontFileLoader(factory, &mapped.loader);
     DROP(system); DROP(factory);
     if (mapped.data) UnmapViewOfFile(mapped.data);
@@ -358,13 +357,13 @@ START_TEST(FontFamilySubstitution)
     if (length && length <= MAX_PATH - ARRAY_SIZE(L"\\Fonts\\selawk.ttf"))
     {
         lstrcatW(path, L"\\Fonts\\selawk.ttf");
-        check_mapping(path, TRUE, FALSE, FALSE);
-        check_mapping(path, TRUE, TRUE, FALSE);
-        check_mapping(path, TRUE, FALSE, TRUE);
-        check_mapping(path, TRUE, TRUE, TRUE);
+        check_mapping(path, FALSE, FALSE);
+        check_mapping(path, TRUE, FALSE);
+        check_mapping(path, FALSE, TRUE);
+        check_mapping(path, TRUE, TRUE);
     }
-    check_mapping(L"selawk.ttf", FALSE, FALSE, FALSE);
-    check_mapping(L"selawk.ttf", FALSE, TRUE, FALSE);
+    check_mapping(L"selawk.ttf", FALSE, FALSE);
+    check_mapping(L"selawk.ttf", TRUE, FALSE);
     run_order(FALSE);
     run_order(TRUE);
 }
