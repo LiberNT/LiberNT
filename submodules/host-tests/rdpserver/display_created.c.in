@@ -1,0 +1,103 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Check which broker display requests trigger driver installation
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+
+typedef void VOID;
+typedef void *HANDLE, *HSWDEVICE, *HDEVINFO, *PVOID;
+typedef int32_t LONG, HRESULT;
+typedef uint32_t DWORD, ULONG;
+typedef unsigned char BYTE;
+typedef wchar_t WCHAR;
+typedef const WCHAR *PCWSTR;
+typedef struct { DWORD cbSize; } SP_DEVINFO_DATA;
+#define WINAPI
+#define MAX_DEVICE_ID_LEN 200
+#define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define SUCCEEDED(hr) ((hr) >= 0)
+#define E_UNEXPECTED (-1)
+#define INVALID_HANDLE_VALUE ((void *)(intptr_t)-1)
+#define DN_STARTED 8u
+#define CM_PROB_FAILED_INSTALL 28
+#define CR_SUCCESS 0
+#define REG_MULTI_SZ 7
+#define SPDRP_HARDWAREID 1
+
+static const WCHAR instanceId[] = L"SWD\\RemoteDisplayEnum\\Test";
+static const WCHAR matching[] = L"RdpVdd_RemoteDisplay\0";
+static const WCHAR other[] = L"RdpVdd_RemoteDisplayX";
+static const WCHAR *hardwareId;
+static ULONG deviceStatus, deviceProblem;
+static int installs, signaled, destroyed, badOrder;
+
+#define InterlockedDecrement(p) (--*(p))
+#define SwDeviceClose(h) ((void)(h))
+#define CloseHandle(h) ((void)(h))
+#define HeapFree(heap, flags, ptr) ((void)(ptr))
+#define SetEvent(h) ((void)++signaled)
+#define lstrcpynW(dst, src, count) wcscpy(dst, src)
+#define SetupDiCreateDeviceInfoList(c, h) ((HDEVINFO)&deviceStatus)
+#define SetupDiOpenDeviceInfoW(set, name, h, flags, data) (wcscmp(name, instanceId) == 0)
+#define CM_Get_DevNode_Status(s, p, dev, flags) ReadStatus(s, p)
+#define SetupDiGetDeviceRegistryPropertyW(set, dev, key, type, data, len, size) \
+    ReadHardwareId(type, data, len, size)
+#define DiInstallDevice(h, set, dev, info, flags, reboot) Install(set, dev)
+#define SetupDiDestroyDeviceInfoList(set) ((void)++destroyed)
+#define Log(...) ((void)0)
+
+int ReadStatus(ULONG *status, ULONG *problem)
+{
+    *status = deviceStatus;
+    *problem = deviceProblem;
+    return CR_SUCCESS;
+}
+
+int ReadHardwareId(DWORD *type, BYTE *data, size_t capacity, DWORD *size)
+{
+    *type = REG_MULTI_SZ;
+    *size = sizeof(matching);
+    if (capacity < *size) return 0;
+    memcpy(data, hardwareId, *size);
+    return 1;
+}
+
+int Install(HDEVINFO set, SP_DEVINFO_DATA *device)
+{
+    if (signaled || destroyed || set != &deviceStatus || device->cbSize != sizeof(*device)) badOrder = 1;
+    ++installs;
+    return 1;
+}
+
+@implementation@
+
+static int Check(const char *name, HRESULT result, ULONG status, ULONG problem, const WCHAR *id, int expected)
+{
+    DISPLAY_CREATION creation = {0};
+    creation.References = 2;
+    deviceStatus = status;
+    deviceProblem = problem;
+    hardwareId = id;
+    installs = signaled = destroyed = badOrder = 0;
+    DisplayCreated(NULL, result, &creation, instanceId);
+    if (installs == expected && !badOrder && signaled == 1 && creation.References == 1 &&
+        creation.Result == result && (!expected || destroyed == 1))
+        return 0;
+    fprintf(stderr, "%s (problem %u): expected %d installs, got %d, signaled %d\n",
+            name, (unsigned)deviceProblem, expected, installs, signaled);
+    return 1;
+}
+
+int main(void)
+{
+    int failures = Check("missing driver", 0, 0, CM_PROB_FAILED_INSTALL, matching, 1);
+    failures += Check("started", 0, DN_STARTED, CM_PROB_FAILED_INSTALL, matching, 0);
+    failures += Check("other problem", 0, 0, 10, matching, 0);
+    failures += Check("other hardware", 0, 0, CM_PROB_FAILED_INSTALL, other, 0);
+    failures += Check("creation failed", -1, 0, CM_PROB_FAILED_INSTALL, matching, 0);
+    return failures;
+}
