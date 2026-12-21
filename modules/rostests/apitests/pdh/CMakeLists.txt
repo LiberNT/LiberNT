@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    CounterData.c
     CounterSamples.c
     DataSource.c
     Defaults.c
