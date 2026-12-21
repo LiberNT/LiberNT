@@ -486,6 +486,7 @@ typedef struct _W32K_FULL_PROCESS
     LIST_ENTRY Link;
     LIST_ENTRY Classes;
     BOOLEAN BuiltinsRegistered;
+    BOOLEAN CursorSet;
     W32K_CLIENT_PFNS Pfns;
     LIST_ENTRY RawInputLink;
     PRAWINPUTDEVICE RawInputDevices;

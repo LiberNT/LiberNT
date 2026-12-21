@@ -115,6 +115,21 @@ W32kEnterInputQueue(
     return W32kThreadQueue(*W32Thread)->Input;
 }
 
+/* Until a process sets a cursor, GetCursor gives it the wait cursor */
+static
+VOID
+W32kNoteCursorSet(
+    _In_opt_ PW32K_THREAD W32Thread)
+{
+    PW32K_FULL_PROCESS FullProcess;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    FullProcess = (W32Thread != NULL) ? W32kFullProcess(W32Thread->Process) : NULL;
+    if (FullProcess != NULL)
+        FullProcess->CursorSet = TRUE;
+}
+
 VOID
 W32kSetCursorObjectLocked(
     _Inout_ PW32K_INPUT_QUEUE Input,
@@ -125,6 +140,7 @@ W32kSetCursorObjectLocked(
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
+    W32kNoteCursorSet(W32kGetCurrentThread());
     Previous = W32kSetQueueCursor(Input, Cursor);
     ASSERT(Input->Cursor == Cursor);
     if (Previous != NULL)
@@ -144,6 +160,7 @@ NtUserSetCursor(
     Input = W32kEnterInputQueue(&W32Thread);
     if (Input == NULL)
         return NULL;
+    W32kNoteCursorSet(W32Thread);
     if (Handle != NULL)
     {
         Cursor = W32kValidateUserHandle(Handle, W32kUserCursor);
@@ -172,6 +189,8 @@ HCURSOR
 APIENTRY
 NtUserGetCursor(VOID)
 {
+    PW32K_FULL_PROCESS FullProcess;
+    PW32K_USER_OBJECT Wait;
     PW32K_THREAD W32Thread;
     PW32K_INPUT_QUEUE Input;
     HCURSOR Result;
@@ -179,7 +198,16 @@ NtUserGetCursor(VOID)
     Input = W32kEnterInputQueue(&W32Thread);
     if (Input == NULL)
         return NULL;
-    Result = Input->Cursor != NULL ? (HCURSOR)Input->Cursor->Handle : NULL;
+    FullProcess = W32kFullProcess(W32Thread->Process);
+    if (FullProcess != NULL && !FullProcess->CursorSet)
+    {
+        Wait = W32kGetSystemCursor(W32kSystemCursorWait);
+        Result = (Wait != NULL) ? (HCURSOR)Wait->Handle : NULL;
+    }
+    else
+    {
+        Result = Input->Cursor != NULL ? (HCURSOR)Input->Cursor->Handle : NULL;
+    }
     W32kLeaveUser();
     return Result;
 }
