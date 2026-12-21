@@ -17,6 +17,22 @@
 #define MAX_KEY_NAME_LENGTH 256
 #define NO_VALUE            0xffffffff
 
+/* TODO: read the publishers that EvtArchiveExportedLog stored beside the log */
+DWORD
+CheckPublisherFile(PCWSTR Path)
+{
+    DWORD Attributes;
+
+    if (Path == NULL)
+        return ERROR_SUCCESS;
+    if (*Path == UNICODE_NULL)
+        return ERROR_INVALID_PARAMETER;
+    Attributes = GetFileAttributesW(Path);
+    if (Attributes == INVALID_FILE_ATTRIBUTES)
+        return GetLastError();
+    return (Attributes & FILE_ATTRIBUTE_DIRECTORY) ? ERROR_INVALID_PARAMETER : ERROR_SUCCESS;
+}
+
 static DWORD
 AddPublisher(struct channel_path **Paths, PCWSTR Name, DWORD Length)
 {
