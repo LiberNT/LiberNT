@@ -168,6 +168,31 @@ EngAcquireSemaphoreShared(
 }
 
 ENGAPI
+BOOL
+APIENTRY
+EngAcquireSemaphoreSharedNoWait(
+    _Inout_ HSEMAPHORE Semaphore)
+{
+    ASSERT(Semaphore != NULL);
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    KeEnterCriticalRegion();
+    if (ExAcquireResourceSharedLite((PERESOURCE)Semaphore, FALSE))
+        return TRUE;
+    KeLeaveCriticalRegion();
+    return FALSE;
+}
+
+ENGAPI
+BOOL
+APIENTRY
+EngIsSemaphoreSharedByCurrentThread(
+    _In_ HSEMAPHORE Semaphore)
+{
+    ASSERT(Semaphore != NULL);
+    return ExIsResourceAcquiredSharedLite((PERESOURCE)Semaphore) != 0;
+}
+
+ENGAPI
 VOID
 APIENTRY
 EngReleaseSemaphore(

@@ -7,9 +7,11 @@
 @ stdcall EngAcquireSemaphore(ptr) win32kbase.EngAcquireSemaphore
 @ stdcall EngAcquireSemaphoreNoWait(ptr) win32kbase.EngAcquireSemaphoreNoWait
 @ stdcall EngAcquireSemaphoreShared(ptr) win32kbase.EngAcquireSemaphoreShared
+@ stdcall EngAcquireSemaphoreSharedNoWait(ptr) win32kbase.EngAcquireSemaphoreSharedNoWait
 @ stdcall EngReleaseSemaphore(ptr) win32kbase.EngReleaseSemaphore
 @ stdcall EngIsSemaphoreOwned(ptr) win32kbase.EngIsSemaphoreOwned
 @ stdcall EngIsSemaphoreOwnedByCurrentThread(ptr) win32kbase.EngIsSemaphoreOwnedByCurrentThread
+@ stdcall EngIsSemaphoreSharedByCurrentThread(ptr) win32kbase.EngIsSemaphoreSharedByCurrentThread
 @ stdcall EngDeviceIoControl(ptr long ptr long ptr long ptr) win32kbase.EngDeviceIoControl
 @ stdcall EngGetCurrentProcessId() win32kbase.EngGetCurrentProcessId
 @ stdcall EngGetCurrentThreadId() win32kbase.EngGetCurrentThreadId
