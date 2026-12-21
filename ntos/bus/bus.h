@@ -15,6 +15,7 @@
 #include <libernt/hal/pciconfig.h>
 #include <libernt/drivers/acpi/acpisystem.h>
 #include <libernt/drivers/acpi/acpipci.h>
+#include <libernt/drivers/acpigpio.h>
 #include "aml.h"
 #include <debug.h>
 
@@ -38,6 +39,8 @@ struct _BUS_DEVICE
     LIST_ENTRY Children, Link;
     UNICODE_STRING Interface, SystemInterface;
     AML_NODE *Node;
+    PACPI_GPIO_REGION_ACCESS GpioAccess;
+    PVOID GpioContext;
     USHORT Segment;
     ULONG BusNumber, LastBus, Address;
     PCI_SLOT_NUMBER SlotNumber;
@@ -73,5 +76,8 @@ NTSTATUS LbpTableControl(PIRP Irp);
 PVOID LbpFirmwareTable(ULONG Index);
 VOID LbpBindFunction(PBUS_DEVICE Device);
 VOID LbpUnbindFunction(PBUS_DEVICE Device);
+NTSTATUS NTAPI LbpGpioConnect(PVOID Context, PACPI_GPIO_REGION_ACCESS Access, PVOID AccessContext);
+VOID NTAPI LbpGpioDisconnect(PVOID Context);
+VOID LbpDetachNode(PBUS_DEVICE Device);
 VOID LbpInitializeAml(VOID);
 PBUS_DEVICE LbpOurDevice(PDEVICE_OBJECT Object);

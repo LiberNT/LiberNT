@@ -234,6 +234,12 @@ typedef struct _AML_PATH
     unsigned Count, Search;
 } AML_PATH;
 
+typedef struct _AML_CONNECTION
+{
+    AML_VALUE Resource;
+    uint32_t Start;
+} AML_CONNECTION;
+
 static int
 AmlParsePath(AML_FRAME *Frame, AML_STREAM *Stream, AML_PATH *Path, int Create)
 {
@@ -486,6 +492,66 @@ AmlTransferBits(uint8_t *Bytes, unsigned Size, unsigned Position, unsigned Shift
     }
 }
 
+static unsigned
+AmlWord(const uint8_t *Data)
+{
+    return Data[0] | ((unsigned)Data[1] << 8);
+}
+
+static int
+AmlConnectedField(AML_CONTEXT *Context, AML_NODE *Field, int Write, AML_VALUE *Value)
+{
+    AML_CONNECTION *Connection = Field->Connection;
+    AML_NODE *Region = Field->Value.Object, *Controller, *Template;
+    const AML_VALUE *Resource;
+    const uint8_t *Data;
+    unsigned Length, Pins, Source, End, Index, Width = Field->Value.Size;
+    uint64_t Bits, Mask;
+
+    if (!Connection || Field->Address < Connection->Start)
+        return 0;
+    Resource = &Connection->Resource;
+    if (Resource->Kind == AmlPending)
+    {
+        Template = AmlLookup(Context, Resource->Path, 0);
+        if (!Template)
+            return 0;
+        Resource = &Template->Value;
+    }
+    Data = Resource->Bytes;
+    if (Resource->Kind != AmlBuffer || !Data || Resource->Size < 3)
+        return 0;
+    Length = 3 + AmlWord(Data + 1);
+    if (Length > Resource->Size)
+        return 0;
+    if (!Context->Gpio || Region->Space != 8 || Length < 23 || Data[0] != 0x8c ||
+        Data[3] != 1 || Data[4] != 1 || (Field->Flags & 15) != 1 || Width > 64)
+        return 0;
+    Pins = AmlWord(Data + 14);
+    Source = AmlWord(Data + 17);
+    End = AmlWord(Data + 19);
+    if (!End)
+        End = Length;
+    if (Pins < 23 || Pins >= Source || ((Source - Pins) & 1) || Source >= End ||
+        End > Length || AmlWord(Data + 21) > Length - End || Data[End - 1])
+        return 0;
+    Index = (unsigned)(Field->Address - Connection->Start);
+    Pins = (Source - Pins) / 2;
+    if (Index >= Pins || Width > Pins - Index || Field->Address >= (uint64_t)Region->Value.Size * 8 ||
+        Width > (uint64_t)Region->Value.Size * 8 - Field->Address || (Write && Value->Kind != AmlInteger))
+        return 0;
+    Controller = AmlPath(Region->Parent, (const char *)Data + Source, End - Source - 1);
+    if (!Controller || Controller->Value.Kind != AmlDevice)
+        return 0;
+    Mask = Width == 64 ? UINT64_MAX : (UINT64_C(1) << Width) - 1;
+    Bits = Write ? Value->Number & Mask : 0;
+    if (!Context->Gpio(Controller, Data, Length, Index, Width, Write, &Bits))
+        return 0;
+    if (!Write)
+        *Value = AmlInt(Bits & Mask);
+    return 1;
+}
+
 static int
 AmlFieldAccess(AML_CONTEXT *Context, AML_NODE *Field, int Write, AML_VALUE *Value)
 {
@@ -496,7 +562,11 @@ AmlFieldAccess(AML_CONTEXT *Context, AML_NODE *Field, int Write, AML_VALUE *Valu
     uint8_t Integer[8] = {0}, *Bytes;
 
     ASSERT(Field->Value.Kind == AmlField);
-    if (!Region || !Width || Access > 4 || Update == 0x60)
+    if (!Region || !Width || Update == 0x60)
+        return 0;
+    if (Region->Value.Kind == AmlRegion && (Region->Space == 8 || Region->Space == 9))
+        return AmlConnectedField(Context, Field, Write, Value);
+    if (Access > 4)
         return 0;
     if (Region->Value.Kind == AmlRegion)
     {
@@ -1278,6 +1348,7 @@ static int
 AmlFields(AML_FRAME *Frame, AML_STREAM Body)
 {
     AML_NODE *Region = AmlName(Frame, &Body, 0), *Node;
+    AML_CONNECTION *Connection = NULL;
     uint32_t Bits, Offset = 0;
     unsigned Flags;
 
@@ -1291,6 +1362,19 @@ AmlFields(AML_FRAME *Frame, AML_STREAM Body)
         Node = NULL;
         if (*Body.At == 0)
             Body.At++;
+        else if (*Body.At == 2)
+        {
+            Body.At++;
+            if (Body.At == Body.End || (Region->Space != 8 && Region->Space != 9))
+                return 0;
+            Connection = AmlAllocate(Frame->Context, sizeof(*Connection));
+            if (!Connection || !AmlPackageElement(Frame, &Body, &Connection->Resource))
+                return 0;
+            if (Connection->Resource.Kind != AmlBuffer && Connection->Resource.Kind != AmlPending)
+                return 0;
+            Connection->Start = Offset;
+            continue;
+        }
         else if (*Body.At == 1 || *Body.At == 3)
         {
             unsigned Size = *Body.At == 1 ? 3 : 4;
@@ -1315,6 +1399,7 @@ AmlFields(AML_FRAME *Frame, AML_STREAM Body)
             Node->Value.Object = Region;
             Node->Address = Offset;
             Node->Flags = Flags;
+            Node->Connection = Connection;
         }
         Offset += Bits;
     }
@@ -1415,6 +1500,13 @@ AmlStatements(AML_FRAME *Frame, AML_STREAM Code, int Load)
                 break;
             case 0x5b81:
                 if (!Load || !AmlBody(&Code, &Body) || !AmlFields(Frame, Body))
+                    goto Fail;
+                break;
+            case 0x86:
+                Node = AmlName(Frame, &Code, 0);
+                if (Load || !Node || (Node->Value.Kind != AmlDevice && Node->Value.Kind != AmlProcessor &&
+                    Node->Value.Kind != AmlThermal) || !AmlNumber(Frame, &Code, &A) ||
+                    !Context->Notify || !Context->Notify(Context, Node, A))
                     goto Fail;
                 break;
             case 0x8a:

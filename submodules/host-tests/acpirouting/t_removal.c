@@ -151,6 +151,12 @@ IoReleaseRemoveLockAndWait(int *Lock, PIRP Irp)
 }
 
 static void
+LbpDetachNode(PBUS_DEVICE Device)
+{
+    HOST_CHECK(Device->Node && !Device->Pci && Bus.Lock.OwnerThread);
+}
+
+static void
 RemoveEntryList(LINK *Entry)
 {
     HOST_CHECK(Bus.Lock.OwnerThread && !AmlHeld);

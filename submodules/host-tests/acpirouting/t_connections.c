@@ -1,0 +1,177 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Exercise firmware connections and notifications in the NTOS AML interpreter
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "aml.h"
+#include <hostcheck.h>
+#include <string.h>
+#include "forward_connection_aml.h"
+#include "gpio_events_aml.h"
+
+unsigned int HostChecks, HostCheckFailures;
+static uint64_t Heap[16384];
+static size_t Used;
+static AML_CONTEXT Context;
+static AML_NODE *Controller;
+static unsigned Transfers, Notifications;
+static int Reject;
+
+static void *
+Allocate(void *Unused, size_t Size)
+{
+    size_t Offset = Used;
+    (void)Unused;
+    if (Size > sizeof(Heap) - Offset)
+        return NULL;
+    Used += (Size + 7) & ~(size_t)7;
+    return (uint8_t *)Heap + Offset;
+}
+
+typedef void VOID, *PVOID;
+typedef uint64_t ULONG64;
+typedef int32_t NTSTATUS;
+#include <psdk/ntstatus.h>
+typedef NTSTATUS (*PACPI_GPIO_REGION_ACCESS)(PVOID, int, const uint8_t *, unsigned, unsigned, unsigned, ULONG64 *);
+typedef struct
+{
+    AML_NODE *Node;
+    PACPI_GPIO_REGION_ACCESS GpioAccess;
+    PVOID GpioContext;
+    int Pci, Fdo;
+} BUS_DEVICE, *PBUS_DEVICE;
+static struct { int OwnerThread; } LbpAmlMutex;
+
+#define NTAPI
+#define ASSERT HOST_CHECK
+#define PAGED_CODE() ((void)0)
+#define KeGetCurrentThread() 1
+#define NT_SUCCESS(s) ((s) >= 0)
+#define LbpAcquireAml() do { HOST_CHECK(!LbpAmlMutex.OwnerThread); LbpAmlMutex.OwnerThread = 1; } while (0)
+#define LbpReleaseAml() do { HOST_CHECK(LbpAmlMutex.OwnerThread); LbpAmlMutex.OwnerThread = 0; } while (0)
+#include "gpio_binding.h"
+
+static NTSTATUS
+Gpio(PVOID Node, int Write, const uint8_t *Data, unsigned Size, unsigned Index, unsigned Count, ULONG64 *Bits)
+{
+    HOST_CHECK(Node == Controller);
+    HOST_CHECK(Size >= 25 && Data[0] == 0x8c && Data[4] == 1 && Size == 3u + Data[1]);
+    HOST_CHECK(Count == 1 && Index < 2 && !Write);
+    ++Transfers;
+    *Bits = Data[23 + 2 * Index] & 1;
+    return Reject ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
+}
+
+static int
+Notify(AML_CONTEXT *Interpreter, AML_NODE *Node, uint64_t Code)
+{
+    HOST_CHECK(Interpreter == &Context);
+    HOST_CHECK(Node == AmlPath(Context.Root, "\\_SB.LID", 8));
+    HOST_CHECK(Code == 0x80);
+    ++Notifications;
+    return !Reject;
+}
+
+static int
+Run(const char *Name, uint64_t Expected)
+{
+    AML_VALUE Value = {0};
+    int Success;
+
+    LbpAcquireAml();
+    Success = AmlEvaluate(&Context, AmlChild(Controller, Name), NULL, 0, &Value);
+    LbpReleaseAml();
+
+    HOST_CHECK(!Context.Depth);
+    return Success && Value.Kind == AmlInteger && Value.Number == Expected;
+}
+
+static void
+TestConnections(void)
+{
+    static const char *Names[] = {"RBKW", "RLID", "RLI2", "RAIR"};
+    BUS_DEVICE Device = {0};
+    AML_NODE *Template;
+    uint8_t *Data;
+    unsigned I;
+    int Loaded = AmlLoad(&Context, ForwardConnectionAml + 36, sizeof(ForwardConnectionAml) - 36);
+
+    HOST_CHECK(Loaded);
+    if (!Loaded)
+        return;
+    Controller = AmlPath(Context.Root, "\\_SB.GPIO", 9);
+    HOST_CHECK(Controller != NULL);
+    if (!Controller)
+        return;
+    Context.Gpio = LbpGpioAccess;
+    Device.Node = Controller;
+    Controller->Binding = &Device;
+    HOST_CHECK(!Run("RLID", 1) && !Transfers);
+    HOST_CHECK(LbpGpioConnect(&Device, NULL, NULL) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(LbpGpioConnect(&Device, Gpio, Controller) == STATUS_SUCCESS);
+    HOST_CHECK(LbpGpioConnect(&Device, Gpio, NULL) == STATUS_OBJECT_NAME_COLLISION);
+    for (I = 0; I < 4; ++I)
+        HOST_CHECK_MSG(Run(Names[I], I == 1), "%s", Names[I]);
+    HOST_CHECK(!Run("RMIS", 0) && Transfers == 4);
+    Reject = 1;
+    HOST_CHECK(!Run("RLID", 1) && Transfers == 5);
+    Reject = 0;
+    Template = AmlPath(Context.Root, "\\_SB.LID.GMOD", 13);
+    HOST_CHECK(Template && Template->Value.Kind == AmlBuffer);
+    if (!Template || Template->Value.Kind != AmlBuffer)
+        return;
+    Data = Template->Value.Bytes;
+    for (I = 0; I < 37; ++I)
+    {
+        Template->Value.Size = I;
+        HOST_CHECK(!Run("RLID", 1) && Transfers == 5);
+    }
+    Template->Value.Size = 39;
+    Data[14] = 28;
+    HOST_CHECK(!Run("RLID", 1) && Transfers == 5);
+    Data[14] = 23;
+    Data[17] = 25;
+    HOST_CHECK(!Run("RLI2", 0) && Transfers == 5);
+    Data[17] = 27;
+    HOST_CHECK(Run("RLID", 1) && Transfers == 6);
+    LbpGpioDisconnect(&Device);
+    HOST_CHECK(!Run("RLID", 1) && Transfers == 6);
+    HOST_CHECK(LbpGpioConnect(&Device, Gpio, Controller) == STATUS_SUCCESS);
+    LbpDetachNode(&Device);
+    HOST_CHECK(!Controller->Binding && !Device.GpioAccess && !Device.GpioContext);
+    HOST_CHECK(LbpGpioConnect(&Device, Gpio, Controller) == STATUS_NO_SUCH_DEVICE);
+    HOST_CHECK(!Run("RLID", 1) && Transfers == 6);
+}
+
+static void
+TestEvents(void)
+{
+    AML_VALUE Value;
+    int Loaded = AmlLoad(&Context, GpioEventsAml + 36, sizeof(GpioEventsAml) - 36);
+
+    HOST_CHECK(Loaded);
+    if (!Loaded)
+        return;
+    Controller = AmlPath(Context.Root, "\\_SB.GPIO", 9);
+    HOST_CHECK(Controller != NULL);
+    Context.Notify = Notify;
+    HOST_CHECK(AmlEvaluate(&Context, AmlChild(Controller, "_E59"), NULL, 0, &Value));
+    HOST_CHECK(Run("LIDB", 1) && Run("EV59", 1) && Notifications == 1);
+    Reject = 1;
+    HOST_CHECK(!AmlEvaluate(&Context, AmlChild(Controller, "_E59"), NULL, 0, &Value));
+    HOST_CHECK(!Context.Depth && Notifications == 2);
+}
+
+int main(int argc, char **argv)
+{
+    Context.Allocate = Allocate;
+    if (argc == 2 && !strcmp(argv[1], "gpio"))
+        TestConnections();
+    else if (argc == 2 && !strcmp(argv[1], "events"))
+        TestEvents();
+    else
+        return 2;
+    return HOST_CHECK_DONE();
+}

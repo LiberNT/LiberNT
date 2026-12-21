@@ -6,6 +6,8 @@
  */
 
 #include "bus.h"
+#include <initguid.h>
+#include <libernt/drivers/acpigpio.h>
 
 static DRIVER_ADD_DEVICE LbpAddAcpi;
 static DRIVER_ADD_DEVICE LbpAddPci;
@@ -148,6 +150,8 @@ LbpDeleteChild(PBUS_DEVICE Child)
     ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
     if (Child->Pci && Child->Node)
         LbpUnbindFunction(Child);
+    if (!Child->Pci && Child->Node)
+        LbpDetachNode(Child);
     RemoveEntryList(&Child->Link);
     LbpCleanup(Child);
     IoDeleteDevice(Child->Self);
@@ -496,6 +500,23 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
             *Information = (ULONG_PTR)Bus;
             return STATUS_SUCCESS;
         case IRP_MN_QUERY_INTERFACE:
+            if (!Device->Pci && Device->Node &&
+                IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_ACPI_GPIO_REGION_INTERFACE))
+            {
+                PACPI_GPIO_REGION_INTERFACE Gpio = (PVOID)Stack->Parameters.QueryInterface.Interface;
+                if (!Gpio || Stack->Parameters.QueryInterface.Size < sizeof(*Gpio) ||
+                    Stack->Parameters.QueryInterface.Version != ACPI_GPIO_REGION_INTERFACE_VERSION)
+                    return STATUS_NOT_SUPPORTED;
+                Gpio->Size = sizeof(*Gpio);
+                Gpio->Version = ACPI_GPIO_REGION_INTERFACE_VERSION;
+                Gpio->Context = Device;
+                Gpio->InterfaceReference = LbpReference;
+                Gpio->InterfaceDereference = LbpDereference;
+                Gpio->Connect = LbpGpioConnect;
+                Gpio->Disconnect = LbpGpioDisconnect;
+                LbpReference(Device);
+                return STATUS_SUCCESS;
+            }
             if (!IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_BUS_INTERFACE_STANDARD))
                 break;
             Interface = (PBUS_INTERFACE_STANDARD)Stack->Parameters.QueryInterface.Interface;

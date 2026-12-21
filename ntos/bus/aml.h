@@ -48,6 +48,8 @@ struct _AML_NODE
     uint64_t Address;
     uint32_t Flags;
     uint8_t Space;
+    struct _AML_CONNECTION *Connection;
+    void *Binding;
 };
 
 struct _AML_CONTEXT
@@ -55,6 +57,8 @@ struct _AML_CONTEXT
     void *Heap;
     void *(*Allocate)(void *, size_t);
     int (*Access)(AML_NODE *, uint64_t, unsigned, int, uint64_t *);
+    int (*Gpio)(AML_NODE *, const uint8_t *, unsigned, unsigned, unsigned, int, uint64_t *);
+    int (*Notify)(AML_CONTEXT *, AML_NODE *, uint64_t);
     int (*StackAvailable)(void);
     AML_NODE *Root;
     const uint8_t *Fault;

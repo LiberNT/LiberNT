@@ -41,6 +41,76 @@ LbpReleaseAml(VOID)
     KeReleaseMutex(&LbpAmlMutex, FALSE);
 }
 
+NTSTATUS NTAPI
+LbpGpioConnect(PVOID Context, PACPI_GPIO_REGION_ACCESS Access, PVOID AccessContext)
+{
+    PBUS_DEVICE Device = Context;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+    if (!Device || !Access)
+        return STATUS_INVALID_PARAMETER;
+    LbpAcquireAml();
+    if (!Device->Node || Device->Node->Binding != Device)
+        Status = STATUS_NO_SUCH_DEVICE;
+    else if (Device->GpioAccess)
+        Status = STATUS_OBJECT_NAME_COLLISION;
+    else
+    {
+        Device->GpioContext = AccessContext;
+        Device->GpioAccess = Access;
+    }
+    LbpReleaseAml();
+    return Status;
+}
+
+VOID NTAPI
+LbpGpioDisconnect(PVOID Context)
+{
+    PBUS_DEVICE Device = Context;
+
+    PAGED_CODE();
+    ASSERT(Device != NULL);
+    LbpAcquireAml();
+    Device->GpioAccess = NULL;
+    Device->GpioContext = NULL;
+    LbpReleaseAml();
+}
+
+VOID
+LbpDetachNode(PBUS_DEVICE Device)
+{
+    PAGED_CODE();
+    ASSERT(!Device->Pci && !Device->Fdo);
+    LbpAcquireAml();
+    if (Device->Node->Binding == Device)
+        Device->Node->Binding = NULL;
+    Device->GpioAccess = NULL;
+    Device->GpioContext = NULL;
+    LbpReleaseAml();
+}
+
+static int
+LbpGpioAccess(AML_NODE *Node, const uint8_t *Data, unsigned Size, unsigned Index, unsigned Count, int Write, uint64_t *Bits)
+{
+    PBUS_DEVICE Device;
+    ULONG64 Value = *Bits;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    ASSERT(Count > 0 && Count <= 64);
+    Device = Node->Binding;
+    if (!Device || !Device->GpioAccess)
+        return 0;
+    ASSERT(Device->Node == Node);
+    Status = Device->GpioAccess(Device->GpioContext, Write != 0, Data, Size, Index, Count, &Value);
+    if (!NT_SUCCESS(Status))
+        return 0;
+    *Bits = Value;
+    return 1;
+}
+
 static PVOID
 LbpAllocate(PVOID Opaque, size_t Size)
 {
@@ -94,6 +164,7 @@ LbpOpenContext(AML_CONTEXT *Context, BUS_HEAP *Heap)
     Context->Allocate = LbpAllocate;
     Context->StackAvailable = LbpStackAvailable;
     Context->Access = LbpAccessRegion;
+    Context->Gpio = LbpGpioAccess;
     Context->Root = LbpNamespace;
 }
 
@@ -154,6 +225,7 @@ LbpLoadNamespace(VOID)
         return STATUS_SUCCESS;
     LbpOpenContext(&Context, &LbpNamespaceHeap);
     Context.Access = NULL;
+    Context.Gpio = NULL;
     for (Pass = 0; Pass < 2; Pass++)
     {
         for (Index = 0; (Header = LbpFirmwareTable(Index)) != NULL; ++Index)
@@ -532,7 +604,9 @@ LbpFirmwareDevice(PBUS_DEVICE Bus, AML_NODE *Node, AML_CONTEXT *Context, HAL_ACP
     Status = LbpCreateChild(Bus, &Device);
     if (!NT_SUCCESS(Status))
         return Status;
+    ASSERT(!Node->Binding);
     Device->Node = Node;
+    Node->Binding = Device;
     RtlCopyMemory(Device->Hardware, Hardware, sizeof(Hardware));
     if (LbpValue(Context, Node, "_CID", &Value))
         LbpId(&Value, Device->Compatible, RTL_NUMBER_OF(Device->Compatible), TRUE);
