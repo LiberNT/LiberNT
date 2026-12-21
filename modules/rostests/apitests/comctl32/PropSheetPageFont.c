@@ -84,13 +84,67 @@ static void PumpMessages(void)
     }
 }
 
+static void CheckPagePlacement(HWND Sheet, HWND PageWindow, const PAGE_FONT *Font, BOOL Wizard)
+{
+    HWND Container;
+    RECT PageRect, Expected, Area;
+    BOOL Measured;
+
+    Measured = GetWindowRect(PageWindow, &PageRect);
+    ok(Measured, "%s: GetWindowRect failed: %lu\n", Font->Name, GetLastError());
+    if (!Measured)
+        return;
+    MapWindowPoints(NULL, Sheet, (POINT *)&PageRect, 2);
+    SetRect(&Expected, 0, 0, PAGE_WIDTH, PAGE_HEIGHT);
+    Measured = MapDialogRect((Font->Style & DS_SETFONT) ? PageWindow : Sheet, &Expected);
+    ok(Measured, "%s: MapDialogRect failed: %lu\n", Font->Name, GetLastError());
+    if (!Measured)
+        return;
+    ok(PageRect.right - PageRect.left == Expected.right && PageRect.bottom - PageRect.top == Expected.bottom,
+       "%s: the page is %ldx%ld, its template is %ldx%ld\n", Font->Name,
+       PageRect.right - PageRect.left, PageRect.bottom - PageRect.top, Expected.right, Expected.bottom);
+
+    if (Wizard)
+    {
+        RECT Line;
+
+        Container = GetDlgItem(Sheet, IDC_SUNKEN_LINE);
+        ok(Container != NULL, "%s: the wizard has no line above its buttons\n", Font->Name);
+        if (!Container)
+            return;
+        Measured = GetClientRect(Sheet, &Area) && GetWindowRect(Container, &Line);
+        ok(Measured, "%s: the wizard could not be measured: %lu\n", Font->Name, GetLastError());
+        if (!Measured)
+            return;
+        MapWindowPoints(NULL, Sheet, (POINT *)&Line, 2);
+        Area.bottom = Line.top;
+    }
+    else
+    {
+        Container = PropSheet_GetTabControl(Sheet);
+        ok(Container != NULL, "%s: the sheet has no tab control\n", Font->Name);
+        if (!Container)
+            return;
+        Measured = GetClientRect(Container, &Area);
+        ok(Measured, "%s: GetClientRect failed on the tab control: %lu\n", Font->Name, GetLastError());
+        if (!Measured)
+            return;
+        TabCtrl_AdjustRect(Container, FALSE, &Area);
+        MapWindowPoints(Container, Sheet, (POINT *)&Area, 2);
+    }
+    ok(PageRect.left >= Area.left && PageRect.top >= Area.top &&
+       PageRect.right <= Area.right && PageRect.bottom <= Area.bottom,
+       "%s: the page (%ld,%ld)-(%ld,%ld) is outside the page area (%ld,%ld)-(%ld,%ld)\n", Font->Name,
+       PageRect.left, PageRect.top, PageRect.right, PageRect.bottom,
+       Area.left, Area.top, Area.right, Area.bottom);
+}
+
 static void TestPageFont(const PAGE_FONT *Font, BOOL Wizard)
 {
     WORD Template[128];
     PROPSHEETPAGEW Page;
     PROPSHEETHEADERW Header;
-    HWND Sheet, PageWindow, Container;
-    RECT PageRect, Expected, Area;
+    HWND Sheet, PageWindow;
 
     ZeroMemory(Template, sizeof(Template));
     BuildTemplate(Template, Font);
@@ -124,59 +178,8 @@ static void TestPageFont(const PAGE_FONT *Font, BOOL Wizard)
     PageWindow = PropSheet_GetCurrentPageHwnd(Sheet);
     ok(PageWindow != NULL, "%s: the sheet has no page\n", Font->Name);
     if (PageWindow)
-    {
-        BOOL Measured;
+        CheckPagePlacement(Sheet, PageWindow, Font, Wizard);
 
-        Measured = GetWindowRect(PageWindow, &PageRect);
-        ok(Measured, "%s: GetWindowRect failed: %lu\n", Font->Name, GetLastError());
-        if (!Measured)
-            goto Done;
-        MapWindowPoints(NULL, Sheet, (POINT *)&PageRect, 2);
-        SetRect(&Expected, 0, 0, PAGE_WIDTH, PAGE_HEIGHT);
-        Measured = MapDialogRect((Font->Style & DS_SETFONT) ? PageWindow : Sheet, &Expected);
-        ok(Measured, "%s: MapDialogRect failed: %lu\n", Font->Name, GetLastError());
-        if (!Measured)
-            goto Done;
-        ok(PageRect.right - PageRect.left == Expected.right && PageRect.bottom - PageRect.top == Expected.bottom,
-           "%s: the page is %ldx%ld, its template is %ldx%ld\n", Font->Name,
-           PageRect.right - PageRect.left, PageRect.bottom - PageRect.top, Expected.right, Expected.bottom);
-
-        if (Wizard)
-        {
-            RECT Line;
-
-            Container = GetDlgItem(Sheet, IDC_SUNKEN_LINE);
-            ok(Container != NULL, "%s: the wizard has no line above its buttons\n", Font->Name);
-            if (!Container)
-                goto Done;
-            Measured = GetClientRect(Sheet, &Area) && GetWindowRect(Container, &Line);
-            ok(Measured, "%s: the wizard could not be measured: %lu\n", Font->Name, GetLastError());
-            if (!Measured)
-                goto Done;
-            MapWindowPoints(NULL, Sheet, (POINT *)&Line, 2);
-            Area.bottom = Line.top;
-        }
-        else
-        {
-            Container = PropSheet_GetTabControl(Sheet);
-            ok(Container != NULL, "%s: the sheet has no tab control\n", Font->Name);
-            if (!Container)
-                goto Done;
-            Measured = GetClientRect(Container, &Area);
-            ok(Measured, "%s: GetClientRect failed on the tab control: %lu\n", Font->Name, GetLastError());
-            if (!Measured)
-                goto Done;
-            TabCtrl_AdjustRect(Container, FALSE, &Area);
-            MapWindowPoints(Container, Sheet, (POINT *)&Area, 2);
-        }
-        ok(PageRect.left >= Area.left && PageRect.top >= Area.top &&
-           PageRect.right <= Area.right && PageRect.bottom <= Area.bottom,
-           "%s: the page (%ld,%ld)-(%ld,%ld) is outside the page area (%ld,%ld)-(%ld,%ld)\n", Font->Name,
-           PageRect.left, PageRect.top, PageRect.right, PageRect.bottom,
-           Area.left, Area.top, Area.right, Area.bottom);
-    }
-
-Done:
     DestroyWindow(Sheet);
     PumpMessages();
 }
