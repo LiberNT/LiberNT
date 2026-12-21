@@ -1388,7 +1388,7 @@ W32kSetWindowLongLocked(
                 Window->ExStyle = W32kFixExStyle(Window->Style, StyleChange.styleNew);
                 /* Clearing WS_EX_LAYERED drops the layered attributes */
                 if (!(Window->ExStyle & WS_EX_LAYERED))
-                    Window->Flags &= ~W32K_WINDOW_LAYERED_INFO;
+                    Window->Flags &= ~(W32K_WINDOW_LAYERED_INFO | W32K_WINDOW_LAYERED_DRAWN);
             }
             W32kUpdateWindowView(Window);
             W32kInvalidateDces();

@@ -252,6 +252,7 @@ NtUserSetLayeredWindowAttributes(
     Window->LayeredKey = Key;
     Window->LayeredFlags = Flags;
     Window->Flags |= W32K_WINDOW_LAYERED_INFO;
+    Window->Flags &= ~W32K_WINDOW_LAYERED_DRAWN;
     /* TODO: blend the layered window with its alpha and color key once windows have redirection surfaces */
     if (!WasLayered)
         W32kRedrawWindow(Window, NULL, RDW_ALLCHILDREN | RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
@@ -880,6 +881,8 @@ NtUserUpdateLayeredWindow(
         Swp &= ~SWP_NOSIZE;
     }
     W32kThreadLock(Window, &WindowLock);
+    if (SourceDc != NULL)
+        Window->Flags |= W32K_WINDOW_LAYERED_DRAWN;
     Moved = (Swp & (SWP_NOMOVE | SWP_NOSIZE)) != (SWP_NOMOVE | SWP_NOSIZE);
     if (Moved)
         Result = W32kSetWindowPos(Window, NULL, Rect.left, Rect.top, Rect.right - Rect.left, Rect.bottom - Rect.top,

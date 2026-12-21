@@ -231,6 +231,7 @@ struct _W32K_WINDOW
 #define W32K_WINDOW_TOUCHPAD_CAPABLE 0x04000000UL
 #define W32K_WINDOW_INTERCEPT 0x08000000UL
 #define W32K_WINDOW_CLOAKED_NOTIFY 0x10000000UL
+#define W32K_WINDOW_LAYERED_DRAWN 0x40000000UL
 
 /* Not in the SDK: sent at the end of a move or size loop, wParam TRUE unless the window is minimized */
 #define W32K_WM_SETVISIBLE 0x0009

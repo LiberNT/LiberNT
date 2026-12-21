@@ -1145,7 +1145,7 @@ W32kExposeWindowPos(
         W32kCropChildrenUpdate(Window, NULL);
     }
 
-    if (!(SwpFlags & SWP_NOREDRAW))
+    if (!(SwpFlags & SWP_NOREDRAW) && !(Window->Flags & W32K_WINDOW_LAYERED_DRAWN))
     {
         W32kRgnInitialize(&Exposed);
         if (RectChanged)
