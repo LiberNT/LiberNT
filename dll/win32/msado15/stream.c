@@ -588,9 +588,49 @@ static HRESULT WINAPI stream_LoadFromFile( _Stream *iface, BSTR filename )
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static const WCHAR stream_unicode_bom = 0xfeff;
+
+static BOOL stream_uses_unicode( const struct stream *stream )
+{
+    return !stream->charset || !_wcsicmp( stream->charset, L"Unicode" );
+}
+
+static LONG stream_text_offset( const struct stream *stream )
+{
+    if (!stream->pos && stream->size >= sizeof(stream_unicode_bom) &&
+        !memcmp( stream->buf, &stream_unicode_bom, sizeof(stream_unicode_bom) ))
+        return sizeof(stream_unicode_bom);
+    return stream->pos;
+}
+#endif
+
 static HRESULT WINAPI stream_ReadText( _Stream *iface, LONG len, BSTR *ret )
 {
     struct stream *stream = impl_from_Stream( iface );
+#ifdef __LIBERNT__
+    LONG pos, remaining;
+    BSTR str;
+
+    TRACE( "%p, %ld, %p\n", stream, len, ret );
+
+    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (stream->type != adTypeText) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+    if (len < adReadLine) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (len == adReadLine || !stream_uses_unicode( stream )) return E_NOTIMPL;
+
+    pos = stream_text_offset( stream );
+    remaining = (stream->size - pos) / sizeof(WCHAR);
+    if (len == adReadAll) len = remaining;
+    else len = min( len, remaining );
+
+    str = SysAllocStringLen( NULL, len );
+    if (!str) return E_OUTOFMEMORY;
+    if (len) memcpy( str, stream->buf + pos, len * sizeof(WCHAR) );
+    stream->pos = pos + len * sizeof(WCHAR);
+    *ret = str;
+    return S_OK;
+#else
     BSTR str;
 
     TRACE( "%p, %ld, %p\n", stream, len, ret );
@@ -619,11 +659,38 @@ static HRESULT WINAPI stream_ReadText( _Stream *iface, LONG len, BSTR *ret )
 
     *ret = str;
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI stream_WriteText( _Stream *iface, BSTR data, StreamWriteEnum options )
 {
     struct stream *stream = impl_from_Stream( iface );
+#ifdef __LIBERNT__
+    LONG pos, end;
+    UINT len;
+    BOOL new_stream;
+    HRESULT hr;
+
+    TRACE( "%p, %s, %u\n", stream, debugstr_w(data), options );
+
+    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (stream->type != adTypeText) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+    if (options != adWriteChar && options != adWriteLine) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (!stream_can_write( stream )) return STG_E_ACCESSDENIED;
+    if (options == adWriteLine || !stream_uses_unicode( stream )) return E_NOTIMPL;
+
+    new_stream = !stream->size;
+    pos = new_stream ? sizeof(stream_unicode_bom) : stream_text_offset( stream );
+    len = SysStringLen( data );
+    if (len > (LONG_MAX - pos) / sizeof(WCHAR)) return E_OUTOFMEMORY;
+    end = pos + len * sizeof(WCHAR);
+    hr = resize_buffer( stream, max( stream->size, end ) );
+    if (FAILED( hr )) return hr;
+    if (new_stream) memcpy( stream->buf, &stream_unicode_bom, sizeof(stream_unicode_bom) );
+    if (len) memcpy( stream->buf + pos, data, len * sizeof(WCHAR) );
+    stream->pos = end;
+    return S_OK;
+#else
     HRESULT hr;
     LONG size;
 
@@ -648,6 +715,7 @@ static HRESULT WINAPI stream_WriteText( _Stream *iface, BSTR data, StreamWriteEn
     stream->pos += size;
 
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI stream_Cancel( _Stream *iface )

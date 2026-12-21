@@ -467,6 +467,88 @@ TestCharset(IDispatch *Stream)
 }
 
 static void
+WriteText(IDispatch *Stream, PCWSTR Text, LONG Option, HRESULT Expected)
+{
+    VARIANT Args[2] = {0};
+
+    V_VT(&Args[0]) = VT_I4;
+    V_I4(&Args[0]) = Option;
+    V_VT(&Args[1]) = VT_BSTR;
+    V_BSTR(&Args[1]) = SysAllocString(Text);
+    ok(V_BSTR(&Args[1]) != NULL, "Allocating stream text failed\n");
+    if (V_BSTR(&Args[1]))
+        Invoke(Stream, L"WriteText", DISPATCH_METHOD, Args, ARRAY_SIZE(Args), NULL, Expected);
+    VariantClear(&Args[1]);
+}
+
+static void
+CheckText(IDispatch *Stream, LONG Count, PCWSTR Expected, HRESULT ExpectedHr)
+{
+    VARIANT Arg = {0}, Result;
+
+    V_VT(&Arg) = VT_I4;
+    V_I4(&Arg) = Count;
+    VariantInit(&Result);
+    Invoke(Stream, L"ReadText", DISPATCH_METHOD, &Arg, 1, &Result, ExpectedHr);
+    if (SUCCEEDED(ExpectedHr))
+    {
+        ok(V_VT(&Result) == VT_BSTR, "ReadText returned type %u\n", V_VT(&Result));
+        if (V_VT(&Result) == VT_BSTR)
+        {
+            ok(SysStringLen(V_BSTR(&Result)) == lstrlenW(Expected),
+               "ReadText returned %u characters\n", SysStringLen(V_BSTR(&Result)));
+            ok(!lstrcmpW(V_BSTR(&Result), Expected), "ReadText returned %s, expected %s\n",
+               wine_dbgstr_w(V_BSTR(&Result)), wine_dbgstr_w(Expected));
+        }
+    }
+    VariantClear(&Result);
+}
+
+static void
+TestUnicode(IDispatch *Stream)
+{
+    static const BYTE Expected[] = {0xff, 0xfe, 'Z', 0, 'X', 0, 'c', 0, 'd', 0};
+
+    SetLong(Stream, L"Type", 2);
+    SetCharset(Stream, L"unicode", S_OK);
+    CheckText(Stream, -1, NULL, ADO_E_OBJECT_CLOSED);
+    WriteText(Stream, L"A", 0, ADO_E_OBJECT_CLOSED);
+    Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckText(Stream, -1, L"", S_OK);
+    CheckLong(Stream, L"Position", 0);
+    WriteText(Stream, L"", 0, S_OK);
+    CheckLong(Stream, L"Size", 2);
+    CheckLong(Stream, L"Position", 2);
+    WriteText(Stream, L"Abcd", 0, S_OK);
+    CheckLong(Stream, L"Position", sizeof(Expected));
+    SetLong(Stream, L"Position", 4);
+    WriteText(Stream, L"X", 0, S_OK);
+    SetLong(Stream, L"Position", 0);
+    WriteText(Stream, L"Z", 0, S_OK);
+    CheckLong(Stream, L"Position", 4);
+    CheckLong(Stream, L"Size", sizeof(Expected));
+    WriteText(Stream, L"unused", 2, ADO_E_INVALID_ARGUMENT);
+    CheckText(Stream, -1, L"Xcd", S_OK);
+    CheckText(Stream, -1, L"", S_OK);
+
+    SetLong(Stream, L"Position", 0);
+    CheckText(Stream, -3, NULL, ADO_E_INVALID_ARGUMENT);
+    CheckLong(Stream, L"Position", 0);
+    CheckText(Stream, 0, L"", S_OK);
+    CheckLong(Stream, L"Position", 2);
+    SetLong(Stream, L"Position", 0);
+    CheckText(Stream, 1, L"Z", S_OK);
+    CheckLong(Stream, L"Position", 4);
+    SetLong(Stream, L"Position", 0);
+    SetLong(Stream, L"Type", 1);
+    CheckText(Stream, -1, NULL, ADO_E_ILLEGAL_OPERATION);
+    WriteText(Stream, L"A", 0, ADO_E_ILLEGAL_OPERATION);
+    CheckStreamBytes(Stream, Expected, sizeof(Expected));
+    Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    SetLong(Stream, L"Type", 2);
+}
+
+static void
 CopyTo(IDispatch *Source, IDispatch *Target, LONG Count, HRESULT Expected)
 {
     VARIANT Args[2] = {0};
@@ -619,6 +701,7 @@ START_TEST(Stream)
         TestBinaryAccess(Stream);
         TestLineSeparator(Stream);
         TestCharset(Stream);
+        TestUnicode(Stream);
         IDispatch_Release(Stream);
     }
     CoUninitialize();
