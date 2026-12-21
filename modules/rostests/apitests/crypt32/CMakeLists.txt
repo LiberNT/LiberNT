@@ -26,6 +26,7 @@ list(APPEND SOURCE
     MessageKeys.c
     NameToStr.c
     OtherName.c
+    PfxKeySpec.c
     RevocationTimeout.c
     RootProgram.c
     SerializedStore.c

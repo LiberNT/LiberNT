@@ -32,7 +32,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(crypt);
 
-static HCRYPTPROV import_key( cert_store_data_t data, DWORD flags )
+static HCRYPTPROV import_key( cert_store_data_t data, DWORD flags, DWORD *key_spec )
 {
     HCRYPTPROV prov = 0;
     HCRYPTKEY cryptkey;
@@ -68,6 +68,7 @@ static HCRYPTPROV import_key( cert_store_data_t data, DWORD flags )
         CryptMemFree( key );
         goto done;
     }
+    *key_spec = ((BLOBHEADER *)key)->aiKeyAlg == CALG_RSA_SIGN ? AT_SIGNATURE : AT_KEYEXCHANGE;
     CryptDestroyKey( cryptkey );
     CryptMemFree( key );
 
@@ -155,12 +156,12 @@ static BOOL set_ncrypt_key_property( const void *ctx, NCRYPT_KEY_HANDLE key, con
     return CertSetCertificateContextProperty( ctx, CERT_KEY_PROV_INFO_PROP_ID, 0, &prov_info );
 }
 
-static BOOL set_key_context( const void *ctx, HCRYPTPROV prov )
+static BOOL set_key_context( const void *ctx, HCRYPTPROV prov, DWORD key_spec )
 {
     CERT_KEY_CONTEXT key_ctx;
     key_ctx.cbSize     = sizeof(key_ctx);
     key_ctx.hCryptProv = prov;
-    key_ctx.dwKeySpec  = AT_KEYEXCHANGE;
+    key_ctx.dwKeySpec  = key_spec;
     return CertSetCertificateContextProperty( ctx, CERT_KEY_CONTEXT_PROP_ID, 0, &key_ctx );
 }
 
@@ -181,7 +182,7 @@ static WCHAR *get_provider_property( HCRYPTPROV prov, DWORD prop_id, DWORD *len 
     return ret;
 }
 
-static BOOL set_key_prov_info( const void *ctx, HCRYPTPROV prov )
+static BOOL set_key_prov_info( const void *ctx, HCRYPTPROV prov, DWORD key_spec )
 {
     CRYPT_KEY_PROV_INFO *prov_info;
     DWORD size, len_container, len_name;
@@ -215,8 +216,7 @@ static BOOL set_key_prov_info( const void *ctx, HCRYPTPROV prov )
     prov_info->dwFlags     = 0;
     prov_info->cProvParam  = 0;
     prov_info->rgProvParam = NULL;
-    size = sizeof(prov_info->dwKeySpec);
-    CryptGetProvParam( prov, PP_KEYSPEC, (BYTE *)&prov_info->dwKeySpec, &size, 0 );
+    prov_info->dwKeySpec   = key_spec;
 
     ret = CertSetCertificateContextProperty( ctx, CERT_KEY_PROV_INFO_PROP_ID, 0, prov_info );
 
@@ -263,18 +263,18 @@ static BOOL cert_has_public_key( const CERT_CONTEXT *ctx, const BYTE *key, DWORD
     return !pub->cUnusedBits && pub->cbData == len && !memcmp( pub->pbData, key, len );
 }
 
-static BOOL set_key_property( const void *ctx, HCRYPTPROV prov, NCRYPT_KEY_HANDLE ncrypt_key, const WCHAR *key_name,
-                              DWORD flags )
+static BOOL set_key_property( const void *ctx, HCRYPTPROV prov, DWORD key_spec, NCRYPT_KEY_HANDLE ncrypt_key,
+                              const WCHAR *key_name, DWORD flags )
 {
     if (ncrypt_key) return set_ncrypt_key_property( ctx, ncrypt_key, key_name );
     if (!prov) return TRUE;
-    if (flags & PKCS12_NO_PERSIST_KEY) return set_key_context( ctx, prov );
-    return set_key_prov_info( ctx, prov );
+    if (flags & PKCS12_NO_PERSIST_KEY) return set_key_context( ctx, prov, key_spec );
+    return set_key_prov_info( ctx, prov, key_spec );
 }
 
 HCERTSTORE WINAPI PFXImportCertStore( CRYPT_DATA_BLOB *pfx, const WCHAR *password, DWORD flags )
 {
-    DWORD i = 0, size, public_key_len = 0;
+    DWORD i = 0, size, public_key_len = 0, key_spec = 0;
     unsigned int key_count = 0;
     BYTE *public_key = NULL;
     HCERTSTORE store = NULL;
@@ -300,7 +300,7 @@ HCERTSTORE WINAPI PFXImportCertStore( CRYPT_DATA_BLOB *pfx, const WCHAR *passwor
     if (key_count)
     {
         if (flags & PKCS12_ALWAYS_CNG_KSP) ncrypt_key = import_key_cng( data, flags, &key_name );
-        else prov = import_key( data, flags );
+        else prov = import_key( data, flags, &key_spec );
         if ((!prov && !ncrypt_key) || !(public_key = get_public_key( data, &public_key_len ))) goto error;
     }
 
@@ -327,7 +327,7 @@ HCERTSTORE WINAPI PFXImportCertStore( CRYPT_DATA_BLOB *pfx, const WCHAR *passwor
             goto error;
         }
         if (public_key && cert_has_public_key( ctx, public_key, public_key_len ) &&
-            !set_key_property( ctx, prov, ncrypt_key, key_name, flags ))
+            !set_key_property( ctx, prov, key_spec, ncrypt_key, key_name, flags ))
         {
             WARN( "failed to set key property %08lx\n", GetLastError() );
             CertFreeCertificateContext( ctx );
