@@ -2519,6 +2519,23 @@ static HRESULT get_accessor( struct recordset *recordset, VARIANT *fields, HACCE
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static void cache_inserted_row( struct recordset *recordset )
+{
+    VARIANT bookmark;
+
+    if (!recordset->bookmark_hacc || !recordset->cache.rows || !recordset->current_row) return;
+
+    VariantInit( &bookmark );
+    if (FAILED(get_bookmark( recordset, recordset->current_row, &bookmark ))) return;
+
+    VariantClear( &recordset->bookmark );
+    recordset->bookmark = bookmark;
+    recordset->cache.rows[0] = recordset->current_row;
+    recordset->cache.pos = recordset->cache.fetched = recordset->cache.dir = 1;
+}
+#endif
+
 static HRESULT WINAPI recordset_AddNew( _Recordset *iface, VARIANT field_list, VARIANT values )
 {
     struct recordset *recordset = impl_from_Recordset( iface );
@@ -2573,6 +2590,7 @@ static HRESULT WINAPI recordset_AddNew( _Recordset *iface, VARIANT field_list, V
     recordset->is_bof = recordset->is_eof = FALSE;
 
 #ifdef __LIBERNT__
+    cache_inserted_row( recordset );
     recordset->editmode = V_VT(&field_list) == VT_ERROR ? adEditAdd : adEditNone;
 #else
     recordset->editmode = adEditAdd;

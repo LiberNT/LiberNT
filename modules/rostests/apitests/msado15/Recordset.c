@@ -679,6 +679,27 @@ TestFieldOrder(void)
     IDispatch_Release(Recordset);
 }
 
+static void
+TestMoveAfterAddNew(void)
+{
+    IDispatch *Recordset = OpenNavigationRecordset();
+    VARIANT Field = {0};
+
+    if (!Recordset)
+        return;
+    V_VT(&Field) = VT_I4;
+    PopulateNavigationRecordset(Recordset);
+    CheckCollectedValue(Recordset, &Field, 105, S_OK);
+    Invoke(Recordset, L"MovePrevious", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 104, S_OK);
+    Invoke(Recordset, L"MoveNext", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckCollectedValue(Recordset, &Field, 105, S_OK);
+    Invoke(Recordset, L"MoveNext", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", -3);
+    Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -699,5 +720,6 @@ START_TEST(RecordsetConfiguration)
     TestGetRows();
     TestEmptyMoves();
     TestFieldOrder();
+    TestMoveAfterAddNew();
     CoUninitialize();
 }
