@@ -454,12 +454,22 @@ static HRESULT WINAPI connection_get_Errors( _Connection *iface, Errors **obj )
 
 static HRESULT WINAPI connection_get_DefaultDatabase( _Connection *iface, BSTR *str )
 {
+    struct connection *connection = impl_from_Connection( iface );
+
+    if (connection->state == adStateClosed)
+    {
+        if (str) *str = NULL;
+        return MAKE_ADO_HRESULT( adErrObjectClosed );
+    }
     FIXME( "%p, %p\n", iface, str );
     return E_NOTIMPL;
 }
 
 static HRESULT WINAPI connection_put_DefaultDatabase( _Connection *iface, BSTR str )
 {
+    struct connection *connection = impl_from_Connection( iface );
+
+    if (connection->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
     FIXME( "%p, %s\n", iface, debugstr_w(str) );
     return E_NOTIMPL;
 }

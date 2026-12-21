@@ -13,6 +13,7 @@
 
 #define ADO_E_INVALID_ARGUMENT ((HRESULT)0x800a0bb9)
 #define ADO_E_ILLEGAL_OPERATION ((HRESULT)0x800a0c93)
+#define ADO_E_OBJECT_CLOSED ((HRESULT)0x800a0e78)
 
 static const CLSID CLSID_Connection = {0x00000514, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 static const IID IID_Connection15 = {0x00000515, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
@@ -302,6 +303,16 @@ CheckProvider(IDispatch *Connection)
     CheckString(Connection, L"Provider", L"MSDASQL.1", S_OK);
 }
 
+static void
+CheckDefaultDatabase(IDispatch *Connection)
+{
+    CheckString(Connection, L"DefaultDatabase", NULL, ADO_E_OBJECT_CLOSED);
+    SetString(Connection, L"DefaultDatabase", L"LaneA", ADO_E_OBJECT_CLOSED);
+    SetString(Connection, L"DefaultDatabase", L"", ADO_E_OBJECT_CLOSED);
+    SetString(Connection, L"DefaultDatabase", NULL, ADO_E_OBJECT_CLOSED);
+    CheckString(Connection, L"DefaultDatabase", NULL, ADO_E_OBJECT_CLOSED);
+}
+
 START_TEST(ConnectionConfiguration)
 {
     IDispatch *Connection = NULL, *Other = NULL;
@@ -317,6 +328,7 @@ START_TEST(ConnectionConfiguration)
     if (Connection)
     {
         CheckTimeouts(Connection);
+        CheckDefaultDatabase(Connection);
         CheckProvider(Connection);
         CheckMode(Connection);
         CheckCursorLocation(Connection);
