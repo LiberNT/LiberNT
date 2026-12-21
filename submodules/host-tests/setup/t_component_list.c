@@ -7,7 +7,6 @@
 
 #include "setuphost.h"
 #include "base/setup/libernt/apps.c"
-#include "base/setup/libernt/applang.c"
 #include "componentlist.h"
 
 #define CHECK(e) do { Checks++; if (!(e)) { Failures++; printf("line %d: check failed: %s\n", __LINE__, #e); } } while (0)
