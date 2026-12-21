@@ -28,3 +28,9 @@ target_include_directories(acpi_pci_config PRIVATE ${CMAKE_CURRENT_BINARY_DIR} $
     ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/acpica/include)
 target_compile_options(acpi_pci_config PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-multichar)
 add_test(NAME acpi.pci_config COMMAND acpi_pci_config)
+
+add_executable(acpi_aml t_aml.c ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/aml.c)
+target_include_directories(acpi_aml PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus)
+target_compile_options(acpi_aml PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(acpi_aml PRIVATE -fsanitize=address,undefined)
+add_test(NAME acpi.aml COMMAND acpi_aml)
