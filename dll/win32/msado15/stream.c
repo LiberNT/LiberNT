@@ -17,6 +17,7 @@
  */
 
 #include <stdarg.h>
+#include <limits.h>
 #include "windef.h"
 #include "winbase.h"
 #define COBJMACROS
@@ -452,8 +453,44 @@ static HRESULT WINAPI stream_SaveToFile( _Stream *iface, BSTR filename, SaveOpti
 
 static HRESULT WINAPI stream_LoadFromFile( _Stream *iface, BSTR filename )
 {
-    FIXME( "%p, %s\n", iface, debugstr_w(filename) );
-    return E_NOTIMPL;
+    struct stream *stream = impl_from_Stream( iface );
+    HRESULT hr = S_OK;
+    LARGE_INTEGER size;
+    BYTE *buffer = NULL;
+    DWORD read;
+    HANDLE file;
+
+    TRACE( "%p, %s\n", iface, debugstr_w(filename) );
+
+    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (stream->type != adTypeBinary) return E_NOTIMPL;
+
+    stream->pos = 0;
+    file = CreateFileW( filename, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
+    if (file == INVALID_HANDLE_VALUE) return MAKE_ADO_HRESULT( adErrOpeningFile );
+
+    if (!GetFileSizeEx( file, &size ))
+        hr = MAKE_ADO_HRESULT( adErrReadFile );
+    else if (size.QuadPart > LONG_MAX)
+        hr = E_OUTOFMEMORY;
+    else if (size.QuadPart)
+    {
+        buffer = malloc( (SIZE_T)size.QuadPart );
+        if (!buffer) hr = E_OUTOFMEMORY;
+        else if (!ReadFile( file, buffer, (DWORD)size.QuadPart, &read, NULL ) || read != (DWORD)size.QuadPart)
+            hr = MAKE_ADO_HRESULT( adErrReadFile );
+    }
+    CloseHandle( file );
+
+    if (FAILED(hr))
+    {
+        free( buffer );
+        return hr;
+    }
+    free( stream->buf );
+    stream->buf = buffer;
+    stream->size = stream->allocated = (LONG)size.QuadPart;
+    return S_OK;
 }
 
 static HRESULT WINAPI stream_ReadText( _Stream *iface, LONG len, BSTR *ret )

@@ -186,6 +186,64 @@ TestSave(IDispatch *Stream, PCWSTR Existing, PCWSTR New)
 }
 
 static void
+CheckStreamBytes(IDispatch *Stream, const BYTE *Expected, LONG Length)
+{
+    VARIANT Arg = {0}, Value;
+    SAFEARRAY *Array;
+    LONG Lower, Upper;
+    BYTE *Bytes;
+    HRESULT hr;
+
+    V_VT(&Arg) = VT_I4;
+    V_I4(&Arg) = -1;
+    VariantInit(&Value);
+    Invoke(Stream, L"Read", DISPATCH_METHOD, &Arg, 1, &Value, S_OK);
+    ok(V_VT(&Value) == (VT_ARRAY | VT_UI1), "Read returned type %u\n", V_VT(&Value));
+    Array = V_VT(&Value) == (VT_ARRAY | VT_UI1) ? V_ARRAY(&Value) : NULL;
+    if (Array)
+    {
+        if (SUCCEEDED(SafeArrayGetLBound(Array, 1, &Lower)) &&
+            SUCCEEDED(SafeArrayGetUBound(Array, 1, &Upper)))
+        {
+            ok(Upper - Lower + 1 == Length, "Read returned %ld bytes\n", Upper - Lower + 1);
+            hr = SafeArrayAccessData(Array, (void **)&Bytes);
+            ok(hr == S_OK, "SafeArrayAccessData returned %#lx\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                if (Upper - Lower + 1 == Length)
+                    ok(!memcmp(Bytes, Expected, Length), "The stream contains different bytes\n");
+                SafeArrayUnaccessData(Array);
+            }
+        }
+    }
+    VariantClear(&Value);
+}
+
+static void
+TestLoad(IDispatch *Stream, PCWSTR Existing, PCWSTR Missing)
+{
+    static const BYTE Shorter[] = {0x7f, 0xf0};
+
+    DeleteFileW(Missing);
+    SetLong(Stream, L"Position", 1);
+    FileOperation(Stream, L"LoadFromFile", Missing, 0, ADO_E_OPENING_FILE);
+    CheckLong(Stream, L"Position", 0);
+    CheckLong(Stream, L"Size", sizeof(Sample));
+    CheckStreamBytes(Stream, Sample, sizeof(Sample));
+
+    WriteFixture(Existing, Shorter, sizeof(Shorter));
+    FileOperation(Stream, L"LoadFromFile", Existing, 0, S_OK);
+    CheckLong(Stream, L"Size", sizeof(Shorter));
+    CheckLong(Stream, L"Position", 0);
+    CheckStreamBytes(Stream, Shorter, sizeof(Shorter));
+
+    SetLong(Stream, L"Position", 0);
+    Invoke(Stream, L"SetEOS", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    FileOperation(Stream, L"SaveToFile", Existing, 2, S_OK);
+    CheckFile(Existing, NULL, 0);
+}
+
+static void
 TestStream(IDispatch *Stream)
 {
     WCHAR Existing[MAX_PATH], New[MAX_PATH];
@@ -199,6 +257,7 @@ TestStream(IDispatch *Stream)
     }
     DeleteFileW(New);
     FileOperation(Stream, L"SaveToFile", New, 2, ADO_E_OBJECT_CLOSED);
+    FileOperation(Stream, L"LoadFromFile", Existing, 0, ADO_E_OBJECT_CLOSED);
     Invoke(Stream, L"Flush", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
     Invoke(Stream, L"Cancel", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
     Invoke(Stream, L"SetEOS", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
@@ -212,6 +271,7 @@ TestStream(IDispatch *Stream)
     Invoke(Stream, L"SetEOS", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
     CheckLong(Stream, L"Size", 0);
     TestSave(Stream, Existing, New);
+    TestLoad(Stream, Existing, New);
     Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
 cleanup:
     DeleteFileW(Existing);
