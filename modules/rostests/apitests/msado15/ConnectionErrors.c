@@ -11,6 +11,7 @@
 
 #define ADO_E_ITEM_NOT_FOUND ((HRESULT)0x800a0cc1)
 #define ADO_E_OBJECT_CLOSED ((HRESULT)0x800a0e78)
+#define ADO_E_PROVIDER_NOT_FOUND ((HRESULT)0x800a0e7a)
 
 static const CLSID CLSID_Connection = {0x00000514, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 
@@ -197,6 +198,36 @@ TestEmptyEnumerator(IDispatch *Errors)
     }
 }
 
+static void
+TestMissingProvider(void)
+{
+    IDispatch *Connection = NewConnection(), *Errors;
+    VARIANT Source, State;
+
+    if (!Connection)
+        return;
+
+    VariantInit(&Source);
+    V_VT(&Source) = VT_BSTR;
+    V_BSTR(&Source) = SysAllocString(L"Provider=LiberNT_Probe_No_Provider;");
+    ok(V_BSTR(&Source) != NULL, "Allocating the provider name failed\n");
+    if (V_BSTR(&Source))
+        Invoke(Connection, L"Open", DISPATCH_METHOD, &Source, 1, NULL, ADO_E_PROVIDER_NOT_FOUND);
+    VariantClear(&Source);
+
+    VariantInit(&State);
+    Invoke(Connection, L"State", DISPATCH_PROPERTYGET, NULL, 0, &State, S_OK);
+    ok(V_VT(&State) == VT_I4 && V_I4(&State) == 0, "The failed open did not leave the connection closed\n");
+    VariantClear(&State);
+    Errors = ReadErrors(Connection);
+    if (Errors)
+    {
+        CheckCount(Errors, 0);
+        IDispatch_Release(Errors);
+    }
+    IDispatch_Release(Connection);
+}
+
 START_TEST(ConnectionErrors)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -206,5 +237,6 @@ START_TEST(ConnectionErrors)
         return;
 
     TestEmptyErrors();
+    TestMissingProvider();
     CoUninitialize();
 }

@@ -412,11 +412,18 @@ static HRESULT WINAPI connection_Open( _Connection *iface, BSTR connect_str, BST
     if (connection->state == adStateOpen) return MAKE_ADO_HRESULT( adErrObjectOpen );
     if (!connect_str) return E_FAIL;
 
-    if ((hr = CoCreateInstance( &CLSID_MSDAINITIALIZE, NULL, CLSCTX_INPROC_SERVER, &IID_IDataInitialize,
-                                (void **)&datainit )) != S_OK) return hr;
+    hr = CoCreateInstance( &CLSID_MSDAINITIALIZE, NULL, CLSCTX_INPROC_SERVER, &IID_IDataInitialize,
+                           (void **)&datainit );
+#ifdef __LIBERNT__
+    if (hr == REGDB_E_CLASSNOTREG) return MAKE_ADO_HRESULT( adErrProviderNotFound );
+#endif
+    if (hr != S_OK) return hr;
     hr = IDataInitialize_GetDataSource( datainit, NULL, CLSCTX_INPROC_SERVER, connect_str,
                                         &IID_IDBInitialize, (IUnknown **)&dso);
     IDataInitialize_Release( datainit );
+#ifdef __LIBERNT__
+    if (hr == REGDB_E_CLASSNOTREG || hr == CO_E_CLASSSTRING) hr = MAKE_ADO_HRESULT( adErrProviderNotFound );
+#endif
     if (hr != S_OK) goto done;
 
     if ((hr = IDBInitialize_Initialize( dso )) != S_OK) goto done;
