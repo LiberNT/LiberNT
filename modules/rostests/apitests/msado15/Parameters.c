@@ -112,7 +112,10 @@ START_TEST(Parameters)
     {
         CreateParameter(Command, 1, 131, &Parameter, S_OK);
         if (V_VT(&Parameter) == VT_DISPATCH && V_DISPATCH(&Parameter))
+        {
             TestByte(V_DISPATCH(&Parameter), L"Precision");
+            TestByte(V_DISPATCH(&Parameter), L"NumericScale");
+        }
         VariantClear(&Parameter);
         IDispatch_Release(Command);
     }
