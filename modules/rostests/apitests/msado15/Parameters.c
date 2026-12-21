@@ -708,26 +708,21 @@ CheckChunkMatrix(IDispatch *Parameter, LONG SecondLower, LONG SecondUpper, const
 }
 
 static void
-TestChunkArgumentShapes(IDispatch *Command)
+CheckChunkArgumentShapes(IDispatch *Command, IDispatch *object)
 {
     static const BYTE matrix[] = {'a', 0, 'b', 0, 'c', 0};
     static const BYTE suffix[] = {'X', 'Y'};
     static const BYTE combined[] = {'a', 0, 'b', 'X', 'Y', 0, 0, 0, 0, 0};
     SAFEARRAYBOUND bounds[] = {{2, 3}, {3, -2}};
-    VARIANT parameter, binary, arg = {0}, source = {0};
+    VARIANT binary, arg = {0}, source = {0};
     SAFEARRAY *array;
-    IDispatch *object;
     BSTR text;
     void *data;
     HRESULT hr;
 
-    CreateNamedParameter(Command, L"Payload", 1, 203, 0, &parameter, S_OK);
-    if (V_VT(&parameter) != VT_DISPATCH || !V_DISPATCH(&parameter)) goto done;
-    object = V_DISPATCH(&parameter);
-
     text = SysAllocString(L"u");
     ok(text != NULL, "Allocating the referenced string failed\n");
-    if (!text) goto done;
+    if (!text) return;
     V_VT(&arg) = VT_BSTR | VT_BYREF;
     V_BSTRREF(&arg) = &text;
     Invoke(object, L"AppendChunk", DISPATCH_METHOD, &arg, 1, NULL, S_OK);
@@ -781,8 +776,16 @@ TestChunkArgumentShapes(IDispatch *Command)
         }
         SafeArrayDestroy(array);
     }
+}
 
-done:
+static void
+TestChunkArgumentShapes(IDispatch *Command)
+{
+    VARIANT parameter;
+
+    CreateNamedParameter(Command, L"Payload", 1, 203, 0, &parameter, S_OK);
+    if (V_VT(&parameter) == VT_DISPATCH && V_DISPATCH(&parameter))
+        CheckChunkArgumentShapes(Command, V_DISPATCH(&parameter));
     VariantClear(&parameter);
 }
 
@@ -935,7 +938,7 @@ CheckNamedParameterSize(IDispatch *Command, DISPID CreateId, DISPID NameId,
 }
 
 static void
-TestParameterCreationSize(IDispatch *Command)
+CheckParameterCreationSize(IDispatch *Command, BSTR Name, BSTR OversizedString)
 {
     static const LONG Limits[] = {-MAXLONG - 1, MAXLONG};
     PWSTR Names[] = {L"CreateParameter", L"Size", L"Value"};
@@ -949,7 +952,7 @@ TestParameterCreationSize(IDispatch *Command)
     V_I4(&Args[2]) = 1;
     V_I4(&Args[3]) = 3;
     V_VT(&Args[4]) = VT_BSTR;
-    V_BSTR(&Args[4]) = SysAllocString(L"Amount");
+    V_BSTR(&Args[4]) = Name;
     V_VT(&Sizes[0]) = V_VT(&Sizes[1]) = VT_I8;
     V_I8(&Sizes[0]) = Oversized;
     V_I8(&Sizes[1]) = -Oversized - 1;
@@ -958,10 +961,7 @@ TestParameterCreationSize(IDispatch *Command)
     V_VT(&Sizes[3]) = VT_R8;
     V_R8(&Sizes[3]) = (double)Oversized;
     V_VT(&Sizes[4]) = VT_BSTR;
-    V_BSTR(&Sizes[4]) = SysAllocString(L"2147483648");
-    ok(V_BSTR(&Args[4]) && V_BSTR(&Sizes[4]), "Allocating CreateParameter arguments failed\n");
-    if (!V_BSTR(&Args[4]) || !V_BSTR(&Sizes[4]))
-        goto done;
+    V_BSTR(&Sizes[4]) = OversizedString;
 
     for (i = 0; i < ARRAY_SIZE(Sizes); ++i)
     {
@@ -1019,10 +1019,18 @@ TestParameterCreationSize(IDispatch *Command)
         VariantClear(&Parameter);
     }
     VariantClear(&Args[3]);
+}
 
-done:
-    VariantClear(&Args[4]);
-    VariantClear(&Sizes[4]);
+static void
+TestParameterCreationSize(IDispatch *Command)
+{
+    BSTR Name = SysAllocString(L"Amount"), OversizedString = SysAllocString(L"2147483648");
+
+    ok(Name && OversizedString, "Allocating CreateParameter arguments failed\n");
+    if (Name && OversizedString)
+        CheckParameterCreationSize(Command, Name, OversizedString);
+    SysFreeString(OversizedString);
+    SysFreeString(Name);
 }
 
 static void

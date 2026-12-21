@@ -711,33 +711,31 @@ static HRESULT WINAPI command_GetIDsOfNames( _Command *iface, REFIID riid, LPOLE
 }
 
 #ifdef __LIBERNT__
-enum { DISPID_COMMAND_CREATE_PARAMETER = 0x6003000a };
+enum { DISPID_COMMAND_CREATE_PARAMETER = 0x6003000a, CREATE_PARAMETER_ARG_COUNT = 5 };
+static const VARTYPE create_parameter_arg_types[] = {VT_BSTR, VT_I4, VT_I4, VT_I4};
 
-static HRESULT invoke_create_parameter(ITypeInfo *typeinfo, _Command *iface, WORD flags, DISPPARAMS *params,
-                                       VARIANT *result, EXCEPINFO *excep_info, UINT *arg_err)
+static HRESULT normalize_create_parameter_args(const DISPPARAMS *params, VARIANT *args, VARIANT *converted,
+                                               EXCEPINFO *excep_info, UINT *arg_err)
 {
-    static const VARTYPE types[] = {VT_BSTR, VT_I4, VT_I4, VT_I4};
-    VARIANT args[5], converted[ARRAY_SIZE(types)] = {0};
-    UINT indices[ARRAY_SIZE(args)], i, next, named = 0;
-    DISPPARAMS normalized;
+    UINT indices[CREATE_PARAMETER_ARG_COUNT], i, next, named = 0;
     HRESULT hr;
 
-    if (!params || !params->cArgs || params->cArgs > ARRAY_SIZE(args) || !params->rgvarg ||
+    if (!params || !params->cArgs || params->cArgs > CREATE_PARAMETER_ARG_COUNT || !params->rgvarg ||
         params->cNamedArgs > params->cArgs || (params->cNamedArgs && !params->rgdispidNamedArgs))
-        goto invoke;
+        return S_FALSE;
 
     for (i = 0; i < params->cNamedArgs; ++i)
     {
         DISPID id = params->rgdispidNamedArgs[i];
 
-        if ((UINT)id >= ARRAY_SIZE(args) || (named & (1u << id)))
-            goto invoke;
+        if ((UINT)id >= CREATE_PARAMETER_ARG_COUNT || (named & (1u << id)))
+            return S_FALSE;
         indices[id] = i;
         named |= 1u << id;
     }
     memcpy(args, params->rgvarg, params->cArgs * sizeof(*args));
     next = params->cArgs;
-    for (i = 0; i < ARRAY_SIZE(types); ++i)
+    for (i = 0; i < ARRAY_SIZE(create_parameter_arg_types); ++i)
     {
         VARIANT *arg;
         UINT index;
@@ -750,9 +748,9 @@ static HRESULT invoke_create_parameter(ITypeInfo *typeinfo, _Command *iface, WOR
             continue;
 
         arg = &args[index];
-        if (V_VT(arg) == types[i] || (V_VT(arg) == VT_ERROR && V_ERROR(arg) == DISP_E_PARAMNOTFOUND))
+        if (V_VT(arg) == create_parameter_arg_types[i] || (V_VT(arg) == VT_ERROR && V_ERROR(arg) == DISP_E_PARAMNOTFOUND))
             continue;
-        hr = VariantChangeType(&converted[i], arg, 0, types[i]);
+        hr = VariantChangeType(&converted[i], arg, 0, create_parameter_arg_types[i]);
         if (FAILED(hr))
         {
             if (params->cNamedArgs)
@@ -768,24 +766,38 @@ static HRESULT invoke_create_parameter(ITypeInfo *typeinfo, _Command *iface, WOR
                 }
                 hr = DISP_E_EXCEPTION;
             }
-            goto done;
+            return hr;
         }
         *arg = converted[i];
     }
-    normalized = *params;
-    normalized.rgvarg = args;
-    params = &normalized;
+    return S_OK;
+}
 
-invoke:
-    hr = ITypeInfo_Invoke(typeinfo, iface, DISPID_COMMAND_CREATE_PARAMETER, flags, params,
-                          result, excep_info, arg_err);
-    if (hr == DISP_E_EXCEPTION && result && V_VT(result) == VT_EMPTY)
+static HRESULT invoke_create_parameter(ITypeInfo *typeinfo, _Command *iface, WORD flags, DISPPARAMS *params,
+                                       VARIANT *result, EXCEPINFO *excep_info, UINT *arg_err)
+{
+    VARIANT args[CREATE_PARAMETER_ARG_COUNT], converted[ARRAY_SIZE(create_parameter_arg_types)] = {0};
+    DISPPARAMS normalized;
+    HRESULT hr;
+    UINT i;
+
+    hr = normalize_create_parameter_args(params, args, converted, excep_info, arg_err);
+    if (SUCCEEDED(hr))
     {
-        V_VT(result) = VT_DISPATCH;
-        V_DISPATCH(result) = NULL;
+        if (hr == S_OK)
+        {
+            normalized = *params;
+            normalized.rgvarg = args;
+            params = &normalized;
+        }
+        hr = ITypeInfo_Invoke(typeinfo, iface, DISPID_COMMAND_CREATE_PARAMETER, flags, params,
+                              result, excep_info, arg_err);
+        if (hr == DISP_E_EXCEPTION && result && V_VT(result) == VT_EMPTY)
+        {
+            V_VT(result) = VT_DISPATCH;
+            V_DISPATCH(result) = NULL;
+        }
     }
-
-done:
     for (i = 0; i < ARRAY_SIZE(converted); ++i)
         VariantClear(&converted[i]);
     return hr;
@@ -1439,34 +1451,36 @@ static UINT parameter_value_length(DataTypeEnum type, const VARIANT *value)
     }
 }
 
-static HRESULT parameter_set_value(struct parameter *parameter, const VARIANT *source)
+static HRESULT parameter_convert_value(VARTYPE type, const VARIANT *source, VARIANT *input, VARIANT *value)
 {
     struct parameter_chunk prefix = {0}, suffix = {0};
-    VARTYPE type = parameter_value_type(parameter->datatype);
-    VARIANT input = {0}, value = {0};
     HRESULT hr;
 
     if (V_ISBYREF(source))
     {
-        hr = VariantCopyInd(&input, source);
-        if (FAILED(hr)) goto done;
-        source = &input;
+        hr = VariantCopyInd(input, source);
+        if (FAILED(hr)) return hr;
+        source = input;
     }
     if (V_VT(source) == VT_EMPTY || V_VT(source) == VT_NULL || type == VT_VARIANT || V_VT(source) == type)
-        hr = VariantCopy(&value, source);
-    else if (type == (VT_ARRAY | VT_UI1) && V_VT(source) == VT_BSTR)
+        return VariantCopy(value, source);
+    if (type == (VT_ARRAY | VT_UI1) && V_VT(source) == VT_BSTR)
     {
         hr = parameter_chunk_view(source, &suffix);
-        if (SUCCEEDED(hr)) hr = parameter_join_chunks(&prefix, &suffix, TRUE, &value);
+        if (FAILED(hr)) return hr;
+        return parameter_join_chunks(&prefix, &suffix, TRUE, value);
     }
-    else if (type == (VT_ARRAY | VT_UI1))
-        hr = DISP_E_TYPEMISMATCH;
-    else if (type == VT_ILLEGAL)
-        hr = DISP_E_BADVARTYPE;
-    else
-        hr = VariantChangeType(&value, source, VARIANT_NOVALUEPROP, type);
+    if (type == (VT_ARRAY | VT_UI1)) return DISP_E_TYPEMISMATCH;
+    if (type == VT_ILLEGAL) return DISP_E_BADVARTYPE;
+    return VariantChangeType(value, source, VARIANT_NOVALUEPROP, type);
+}
 
-done:
+static HRESULT parameter_set_value(struct parameter *parameter, const VARIANT *source)
+{
+    VARIANT input = {0}, value = {0};
+    HRESULT hr;
+
+    hr = parameter_convert_value(parameter_value_type(parameter->datatype), source, &input, &value);
     VariantClear(&input);
     if (SUCCEEDED(hr)) hr = VariantClear(&parameter->value);
     if (FAILED(hr))
@@ -1481,29 +1495,16 @@ done:
 }
 #endif
 
-static HRESULT WINAPI parameter_AppendChunk(_Parameter *iface, VARIANT val)
-{
-    struct parameter *parameter = impl_from_Parameter( iface );
 #ifdef __LIBERNT__
-    struct parameter_chunk prefix = {0}, suffix = {0};
-    VARIANT input = {0}, converted = {0}, value = {0};
-    const VARIANT *source = &val;
+static HRESULT parameter_build_chunk(struct parameter *parameter, const VARIANT *source, struct parameter_chunk *prefix,
+                                     struct parameter_chunk *suffix, VARIANT *converted, VARIANT *value)
+{
     VARIANT *previous = &parameter->value;
     BOOL binary;
     HRESULT hr;
 
-    TRACE("%p, %s\n", parameter, debugstr_variant(&val));
-    if (V_ISBYREF(&val))
-    {
-        hr = VariantCopyInd(&input, &val);
-        if (FAILED(hr)) goto done;
-        source = &input;
-    }
     if (V_VT(source) != VT_BSTR && V_VT(source) != (VT_ARRAY | VT_UI1))
-    {
-        hr = MAKE_ADO_HRESULT(adErrInvalidArgument);
-        goto done;
-    }
+        return MAKE_ADO_HRESULT(adErrInvalidArgument);
     switch (parameter->datatype)
     {
     case adBinary:
@@ -1521,31 +1522,44 @@ static HRESULT WINAPI parameter_AppendChunk(_Parameter *iface, VARIANT val)
         binary = FALSE;
         break;
     default:
-        hr = MAKE_ADO_HRESULT(adErrIllegalOperation);
-        goto done;
+        return MAKE_ADO_HRESULT(adErrIllegalOperation);
     }
 
-    hr = parameter_chunk_view(source, &suffix);
-    if (FAILED(hr)) goto done;
-    if (!suffix.size)
-    {
-        hr = MAKE_ADO_HRESULT(adErrInvalidArgument);
-        goto done;
-    }
+    hr = parameter_chunk_view(source, suffix);
+    if (FAILED(hr)) return hr;
+    if (!suffix->size) return MAKE_ADO_HRESULT(adErrInvalidArgument);
     if (V_VT(previous) != VT_EMPTY && V_VT(previous) != VT_NULL)
     {
         if (!binary && V_VT(previous) != VT_BSTR && V_VT(previous) != (VT_ARRAY | VT_UI1))
         {
-            hr = VariantChangeType(&converted, previous, VARIANT_NOVALUEPROP, VT_BSTR);
-            if (FAILED(hr)) goto done;
-            previous = &converted;
+            hr = VariantChangeType(converted, previous, VARIANT_NOVALUEPROP, VT_BSTR);
+            if (FAILED(hr)) return hr;
+            previous = converted;
         }
-        hr = parameter_chunk_view(previous, &prefix);
-        if (FAILED(hr)) goto done;
+        hr = parameter_chunk_view(previous, prefix);
+        if (FAILED(hr)) return hr;
     }
-    hr = parameter_join_chunks(&prefix, &suffix, binary, &value);
+    return parameter_join_chunks(prefix, suffix, binary, value);
+}
+#endif
 
-done:
+static HRESULT WINAPI parameter_AppendChunk(_Parameter *iface, VARIANT val)
+{
+    struct parameter *parameter = impl_from_Parameter( iface );
+#ifdef __LIBERNT__
+    struct parameter_chunk prefix = {0}, suffix = {0};
+    VARIANT input = {0}, converted = {0}, value = {0};
+    const VARIANT *source = &val;
+    HRESULT hr = S_OK;
+
+    TRACE("%p, %s\n", parameter, debugstr_variant(&val));
+    if (V_ISBYREF(&val))
+    {
+        hr = VariantCopyInd(&input, &val);
+        source = &input;
+    }
+    if (SUCCEEDED(hr)) hr = parameter_build_chunk(parameter, source, &prefix, &suffix, &converted, &value);
+
     if (prefix.array) SafeArrayUnaccessData(prefix.array);
     if (suffix.array) SafeArrayUnaccessData(suffix.array);
     VariantClear(&input);
