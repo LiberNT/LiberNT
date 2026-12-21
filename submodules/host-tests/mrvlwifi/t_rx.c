@@ -374,6 +374,38 @@ static void TestUnalignedIoPortReadsSingly(void)
     CHECK(DataCount == 2);
 }
 
+/* Data ports carry up to 4 KiB (mwifiex MWIFIEX_RX_DATA_BUF_SIZE): a 3839-byte A-MSDU with its headers needs more
+ * than the 2312 bytes of a command or event on the control port. */
+static void TestLargeDataPort(void)
+{
+    MRVL_ADAPTER A;
+
+    Reset(&A, 1);
+    Ready(1, 4 + 19 + 3839);
+    Ready(2, 200);
+    CHECK(Drain(&A) == STATUS_SUCCESS);
+    CHECK(Reads == 1);
+    CHECK(ReadLength[0] == 4096 + 256);
+    CHECK(DataCount == 2);
+    CHECK(DataPort[0] == 1 && DataLength[0] == 4096);
+
+    Reset(&A, 1);
+    Ready(1, 4096);
+    CHECK(Drain(&A) == STATUS_SUCCESS);
+    CHECK(DataCount == 1 && DataLength[0] == 4096);
+
+    Reset(&A, 1);
+    Ready(1, 4097);
+    CHECK(Drain(&A) == STATUS_DEVICE_PROTOCOL_ERROR);
+    CHECK(Reads == 0 && DataCount == 0);
+
+    Reset(&A, 1);
+    Ready(MRVL_CTRL_PORT, MRVL_FW_UPLD_SIZE + 1);
+    PortType[MRVL_CTRL_PORT] = MRVL_SDIO_TYPE_EVENT;
+    CHECK(Drain(&A) == STATUS_DEVICE_PROTOCOL_ERROR);
+    CHECK(Reads == 0 && EventCount == 0);
+}
+
 static void TestAggrHelpers(void)
 {
     MRVL_RX_AGGR G;
@@ -424,6 +456,7 @@ int main(void)
     TestReadFailure();
     TestNonDataDropped();
     TestUnalignedIoPortReadsSingly();
+    TestLargeDataPort();
     printf("mrvlwifi rx: %d checks, %d failures\n", Checks, Failures);
     return Failures != 0;
 }

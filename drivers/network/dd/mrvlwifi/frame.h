@@ -60,6 +60,16 @@ MrvlFrameParseRx(
     _Out_ PMRVL_RX_INFO Info);
 
 NTSTATUS
+MrvlFrameAmsduNext(
+    _In_reads_bytes_(Length) const UCHAR *Packet,
+    _In_ ULONG Length,
+    _In_reads_bytes_(MRVL_ADDRESS_LENGTH) const UCHAR *Bssid,
+    _Inout_ PULONG Offset,
+    _Out_writes_bytes_opt_(BufferLength) PUCHAR Buffer,
+    _In_ ULONG BufferLength,
+    _Out_ PULONG FrameLength);
+
+NTSTATUS
 MrvlFrameRxPd(
     _In_reads_bytes_(Length) const UCHAR *Packet,
     _In_ ULONG Length,

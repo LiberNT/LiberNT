@@ -26,6 +26,7 @@
 #define MRVL_RX_AGGR_MAX_PACKETS    8
 #define MRVL_RX_AGGR_PORT_SPAN      8
 #define MRVL_RX_AGGR_BUFFER_SIZE    16384
+#define MRVL_RX_DATA_MAX            4096
 #define MRVL_RX_AGGR_ADDR_MASK      0x1FFF
 
 typedef struct _MRVL_PORTS

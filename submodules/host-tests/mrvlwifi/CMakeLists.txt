@@ -48,7 +48,7 @@ target_include_directories(mrvlwifi_key PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${RE
 add_test(NAME mrvlwifi.key COMMAND mrvlwifi_key)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_frame_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/frame.c
-    FUNCTIONS MrvlFramePutLe16 MrvlFrameGetLe16 MrvlFrameBuildTx MrvlFrameParseRx MrvlFrameRxPd MrvlEventParse)
+    FUNCTIONS MrvlFramePutLe16 MrvlFrameGetLe16 MrvlFrameBuildTx MrvlFrameRxBody MrvlFrameParseRx MrvlFrameRxPd MrvlEventParse)
 add_executable(mrvlwifi_frame t_frame.c ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_frame_code.h)
 target_compile_options(mrvlwifi_frame PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
 target_include_directories(mrvlwifi_frame PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi)
@@ -136,3 +136,12 @@ add_executable(mrvlwifi_rx t_rx.c ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_rx_port.h
 target_compile_options(mrvlwifi_rx PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
 target_include_directories(mrvlwifi_rx PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi)
 add_test(NAME mrvlwifi.rx COMMAND mrvlwifi_rx)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_rxdata_frame.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/frame.c
+    FUNCTIONS MrvlFrameGetLe16 MrvlFrameRxBody MrvlFrameParseRx MrvlFrameAmsduNext MrvlFrameRxPd)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_rxdata_io.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/io.c
+    FUNCTIONS MrvlIoDeliverRx MrvlIoRxNbl MrvlIoHandleAmsdu MrvlIoHandleData)
+add_executable(mrvlwifi_rxdata t_rxdata.c ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_rxdata_frame.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_rxdata_io.h)
+target_compile_options(mrvlwifi_rxdata PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
+target_include_directories(mrvlwifi_rxdata PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi)
+add_test(NAME mrvlwifi.rxdata COMMAND mrvlwifi_rxdata)

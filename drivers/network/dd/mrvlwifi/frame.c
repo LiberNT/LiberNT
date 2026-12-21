@@ -88,33 +88,25 @@ MrvlFrameBuildTx(
     return STATUS_SUCCESS;
 }
 
+static
 NTSTATUS
-MrvlFrameParseRx(
+MrvlFrameRxBody(
     _In_reads_bytes_(Length) const UCHAR *Packet,
     _In_ ULONG Length,
-    _In_reads_bytes_(MRVL_ADDRESS_LENGTH) const UCHAR *Bssid,
-    _Out_writes_bytes_(BufferLength) PUCHAR Buffer,
-    _In_ ULONG BufferLength,
-    _Out_ PULONG FrameLength,
-    _Out_ PMRVL_RX_INFO Info)
+    _Out_ const UCHAR **Body,
+    _Out_ PULONG BodyLength)
 {
     const UCHAR *Pd;
-    const UCHAR *Eth;
     ULONG PacketLength;
     ULONG PdOffset;
     ULONG PdLength;
-    ULONG PayloadOffset;
-    ULONG PayloadLength;
-    ULONG Total;
 
     ASSERT(Packet != NULL);
-    ASSERT(Bssid != NULL);
-    ASSERT(Buffer != NULL);
-    ASSERT(FrameLength != NULL);
-    ASSERT(Info != NULL);
+    ASSERT(Body != NULL);
+    ASSERT(BodyLength != NULL);
 
-    *FrameLength = 0;
-    Info->Rate = 0;
+    *Body = NULL;
+    *BodyLength = 0;
 
     if (Length < MRVL_SDIO_HDR_LEN + MRVL_RXPD_LEN)
     {
@@ -138,9 +130,45 @@ MrvlFrameParseRx(
     {
         return STATUS_DEVICE_PROTOCOL_ERROR;
     }
-    Info->Rate = Pd[11];
 
-    Eth = Pd + PdOffset;
+    *Body = Pd + PdOffset;
+    *BodyLength = PdLength;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+MrvlFrameParseRx(
+    _In_reads_bytes_(Length) const UCHAR *Packet,
+    _In_ ULONG Length,
+    _In_reads_bytes_(MRVL_ADDRESS_LENGTH) const UCHAR *Bssid,
+    _Out_writes_bytes_(BufferLength) PUCHAR Buffer,
+    _In_ ULONG BufferLength,
+    _Out_ PULONG FrameLength,
+    _Out_ PMRVL_RX_INFO Info)
+{
+    const UCHAR *Eth;
+    ULONG PdLength;
+    ULONG PayloadOffset;
+    ULONG PayloadLength;
+    ULONG Total;
+    NTSTATUS Status;
+
+    ASSERT(Packet != NULL);
+    ASSERT(Bssid != NULL);
+    ASSERT(Buffer != NULL);
+    ASSERT(FrameLength != NULL);
+    ASSERT(Info != NULL);
+
+    *FrameLength = 0;
+    Info->Rate = 0;
+
+    Status = MrvlFrameRxBody(Packet, Length, &Eth, &PdLength);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+    Info->Rate = Packet[MRVL_SDIO_HDR_LEN + 11];
+
     if (PdLength >= MRVL_ETH_HDR_LEN + MRVL_SNAP_LEN &&
         Eth[14] == 0xAA && Eth[15] == 0xAA && Eth[16] == 0x03)
     {
@@ -188,6 +216,85 @@ MrvlFrameParseRx(
     RtlCopyMemory(Buffer + MRVL_DOT11_HDR_LEN + MRVL_SNAP_LEN, Eth + PayloadOffset, PayloadLength);
 
     *FrameLength = Total;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+MrvlFrameAmsduNext(
+    _In_reads_bytes_(Length) const UCHAR *Packet,
+    _In_ ULONG Length,
+    _In_reads_bytes_(MRVL_ADDRESS_LENGTH) const UCHAR *Bssid,
+    _Inout_ PULONG Offset,
+    _Out_writes_bytes_opt_(BufferLength) PUCHAR Buffer,
+    _In_ ULONG BufferLength,
+    _Out_ PULONG FrameLength)
+{
+    static const UCHAR Rfc1042[MRVL_ADDRESS_LENGTH] = { 0xAA, 0xAA, 0x03, 0x00, 0x00, 0x00 };
+    const UCHAR *Body;
+    const UCHAR *Subframe;
+    ULONG BodyLength;
+    ULONG MsduLength;
+    ULONG End;
+    NTSTATUS Status;
+
+    ASSERT(Packet != NULL);
+    ASSERT(Bssid != NULL);
+    ASSERT(Offset != NULL);
+    ASSERT(FrameLength != NULL);
+
+    *FrameLength = 0;
+
+    Status = MrvlFrameRxBody(Packet, Length, &Body, &BodyLength);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+    if (*Offset > BodyLength)
+    {
+        return STATUS_DEVICE_PROTOCOL_ERROR;
+    }
+    if (*Offset == BodyLength)
+    {
+        return *Offset == 0 ? STATUS_DEVICE_PROTOCOL_ERROR : STATUS_NO_MORE_ENTRIES;
+    }
+    if (BodyLength - *Offset < MRVL_ETH_HDR_LEN)
+    {
+        return STATUS_DEVICE_PROTOCOL_ERROR;
+    }
+
+    Subframe = Body + *Offset;
+    MsduLength = (Subframe[12] << 8) | Subframe[13];
+    if (MsduLength == 0 ||
+        MsduLength > MRVL_SNAP_LEN + MRVL_ETH_MAX_PAYLOAD ||
+        MsduLength > BodyLength - *Offset - MRVL_ETH_HDR_LEN)
+    {
+        return STATUS_DEVICE_PROTOCOL_ERROR;
+    }
+    /* An A-MSDU whose first DA reads as an LLC/SNAP header is a plain MSDU forged into one (FragAttacks). */
+    if (*Offset == 0 && RtlEqualMemory(Subframe, Rfc1042, sizeof(Rfc1042)))
+    {
+        return STATUS_DEVICE_PROTOCOL_ERROR;
+    }
+
+    if (Buffer != NULL)
+    {
+        if (BufferLength < MRVL_DOT11_HDR_LEN + MsduLength)
+        {
+            return STATUS_BUFFER_TOO_SMALL;
+        }
+        RtlZeroMemory(Buffer, MRVL_DOT11_HDR_LEN);
+        Buffer[0] = MRVL_DOT11_FC0_DATA;
+        Buffer[1] = MRVL_DOT11_FC1_FROMDS;
+        RtlCopyMemory(Buffer + 4, Subframe, MRVL_ADDRESS_LENGTH);
+        RtlCopyMemory(Buffer + 10, Bssid, MRVL_ADDRESS_LENGTH);
+        RtlCopyMemory(Buffer + 16, Subframe + MRVL_ADDRESS_LENGTH, MRVL_ADDRESS_LENGTH);
+        RtlCopyMemory(Buffer + MRVL_DOT11_HDR_LEN, Subframe + MRVL_ETH_HDR_LEN, MsduLength);
+    }
+
+    End = *Offset + MRVL_ETH_HDR_LEN + MsduLength;
+    ASSERT(End <= BodyLength);
+    *Offset = min((End + 3) & ~3UL, BodyLength);
+    *FrameLength = MRVL_DOT11_HDR_LEN + MsduLength;
     return STATUS_SUCCESS;
 }
 

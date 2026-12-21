@@ -6,6 +6,7 @@
  */
 #include "t_pre.h"
 
+#define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
 #define MRVL_SDIO_TYPE_DATA 0
 #define MRVL_SDIO_TYPE_CMD 1
 #define MRVL_SDIO_TYPE_EVENT 3

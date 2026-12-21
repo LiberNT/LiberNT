@@ -239,6 +239,111 @@ MrvlIoDiscardRx(
 }
 
 static
+PNET_BUFFER_LIST
+MrvlIoRxNbl(
+    _Inout_ PMRVL_ADAPTER Adapter,
+    _In_ PMRVL_RX_BUF Rb,
+    _In_ ULONG FrameLength,
+    _In_ LONG Rssi)
+{
+    PNET_BUFFER_LIST Nbl;
+
+    ASSERT(Rb != NULL);
+    ASSERT(FrameLength != 0);
+    ASSERT(FrameLength <= sizeof(Rb->Frame));
+
+    Rb->Mdl = IoAllocateMdl(Rb->Frame, FrameLength, FALSE, FALSE, NULL);
+    if (Rb->Mdl == NULL)
+    {
+        MrvlFree(Rb);
+        return NULL;
+    }
+    MmBuildMdlForNonPagedPool(Rb->Mdl);
+    Nbl = NdisAllocateNetBufferAndNetBufferList(Adapter->RxNblPool, 0, 0, Rb->Mdl, 0, FrameLength);
+    if (Nbl == NULL)
+    {
+        IoFreeMdl(Rb->Mdl);
+        MrvlFree(Rb);
+        return NULL;
+    }
+
+    Rb->Context.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
+    Rb->Context.Header.Revision = DOT11_EXTSTA_RECV_CONTEXT_REVISION_1;
+    Rb->Context.Header.Size = sizeof(Rb->Context);
+    Rb->Context.uChCenterFrequency = 0;
+    Rb->Context.usNumberOfMPDUsReceived = 1;
+    Rb->Context.lRSSI = Rssi;
+    Nbl->MiniportReserved[0] = Rb;
+    Nbl->SourceHandle = Adapter->MiniportAdapterHandle;
+    NET_BUFFER_LIST_STATUS(Nbl) = NDIS_STATUS_SUCCESS;
+    NET_BUFFER_LIST_NEXT_NBL(Nbl) = NULL;
+    NET_BUFFER_LIST_INFO(Nbl, MediaSpecificInformation) = &Rb->Context;
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    ASSERT(Adapter->OutstandingRx >= 0);
+    if (Adapter->OutstandingRx++ == 0)
+    {
+        KeResetEvent(&Adapter->RxDrained);
+    }
+    NdisReleaseSpinLock(&Adapter->Lock);
+    return Nbl;
+}
+
+static
+VOID
+MrvlIoHandleAmsdu(
+    _Inout_ PMRVL_ADAPTER Adapter,
+    _In_reads_bytes_(Length) const UCHAR *Packet,
+    _In_ ULONG Length,
+    _In_reads_bytes_(MRVL_ADDRESS_LENGTH) const UCHAR *Bssid,
+    _In_ LONG Rssi)
+{
+    PMRVL_RX_BUF Rb;
+    PNET_BUFFER_LIST Nbl;
+    ULONG FrameLength;
+    ULONG Offset = 0;
+    ULONG Count = 0;
+    ULONG i;
+    NTSTATUS Status;
+
+    ASSERT(MRVL_CMD_LOCK_HELD(Adapter));
+
+    while ((Status = MrvlFrameAmsduNext(Packet, Length, Bssid, &Offset, NULL, 0, &FrameLength)) == STATUS_SUCCESS)
+    {
+        Count++;
+    }
+    if (Status != STATUS_NO_MORE_ENTRIES)
+    {
+        DPRINT1("MRVL: bad A-MSDU packet (0x%08lx)\n", Status);
+        return;
+    }
+    ASSERT(Count != 0);
+
+    Offset = 0;
+    for (i = 0; i < Count; i++)
+    {
+        Rb = MrvlAllocate(sizeof(*Rb));
+        if (Rb == NULL)
+        {
+            return;
+        }
+        Status = MrvlFrameAmsduNext(Packet, Length, Bssid, &Offset, Rb->Frame, sizeof(Rb->Frame), &FrameLength);
+        ASSERT(Status == STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+        {
+            MrvlFree(Rb);
+            return;
+        }
+        Nbl = MrvlIoRxNbl(Adapter, Rb, FrameLength, Rssi);
+        if (Nbl == NULL)
+        {
+            return;
+        }
+        MrvlIoDeliverRx(Adapter, Nbl);
+    }
+}
+
+static
 VOID
 MrvlIoHandleData(
     _Inout_ PMRVL_ADAPTER Adapter,
@@ -281,8 +386,7 @@ MrvlIoHandleData(
     }
     if (Pd.PktType == MRVL_RX_PKT_TYPE_AMSDU)
     {
-        /* TODO: deaggregate A-MSDU packets */
-        DPRINT1("MRVL: A-MSDU packet dropped\n");
+        MrvlIoHandleAmsdu(Adapter, Packet, Length, Bssid, Rssi);
         return;
     }
 
@@ -299,39 +403,11 @@ MrvlIoHandleData(
         return;
     }
 
-    Rb->Mdl = IoAllocateMdl(Rb->Frame, FrameLength, FALSE, FALSE, NULL);
-    if (Rb->Mdl == NULL)
-    {
-        MrvlFree(Rb);
-        return;
-    }
-    MmBuildMdlForNonPagedPool(Rb->Mdl);
-    Nbl = NdisAllocateNetBufferAndNetBufferList(Adapter->RxNblPool, 0, 0, Rb->Mdl, 0, FrameLength);
+    Nbl = MrvlIoRxNbl(Adapter, Rb, FrameLength, Rssi);
     if (Nbl == NULL)
     {
-        IoFreeMdl(Rb->Mdl);
-        MrvlFree(Rb);
         return;
     }
-
-    Rb->Context.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
-    Rb->Context.Header.Revision = DOT11_EXTSTA_RECV_CONTEXT_REVISION_1;
-    Rb->Context.Header.Size = sizeof(Rb->Context);
-    Rb->Context.uChCenterFrequency = 0;
-    Rb->Context.usNumberOfMPDUsReceived = 1;
-    Rb->Context.lRSSI = Rssi;
-    Nbl->MiniportReserved[0] = Rb;
-    Nbl->SourceHandle = Adapter->MiniportAdapterHandle;
-    NET_BUFFER_LIST_STATUS(Nbl) = NDIS_STATUS_SUCCESS;
-    NET_BUFFER_LIST_NEXT_NBL(Nbl) = NULL;
-    NET_BUFFER_LIST_INFO(Nbl, MediaSpecificInformation) = &Rb->Context;
-
-    NdisAcquireSpinLock(&Adapter->Lock);
-    if (Adapter->OutstandingRx++ == 0)
-    {
-        KeResetEvent(&Adapter->RxDrained);
-    }
-    NdisReleaseSpinLock(&Adapter->Lock);
 
     if ((Rb->Frame[4] & 0x01) == 0)
     {
@@ -352,9 +428,10 @@ MrvlIoPortLength(
     _Out_ PULONG Length)
 {
     ULONG ReadLength = MrvlPortsRdLength(Adapter->MpRegs, Port);
+    ULONG MaxLength = Port == MRVL_CTRL_PORT ? MRVL_FW_UPLD_SIZE : MRVL_RX_DATA_MAX;
 
     *Length = 0;
-    if (ReadLength <= MRVL_SDIO_HDR_LEN || ReadLength > MRVL_FW_UPLD_SIZE)
+    if (ReadLength <= MRVL_SDIO_HDR_LEN || ReadLength > MaxLength)
     {
         DPRINT1("MRVL: port %lu length %lu out of range\n", Port, ReadLength);
         return STATUS_DEVICE_PROTOCOL_ERROR;
