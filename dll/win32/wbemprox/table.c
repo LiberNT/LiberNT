@@ -263,6 +263,11 @@ HRESULT set_value( const struct table *table, UINT row, UINT column, LONGLONG va
     case CIM_STRING:
         *(WCHAR **)ptr = (WCHAR *)(INT_PTR)val;
         break;
+#ifdef __LIBERNT__
+    case CIM_BOOLEAN:
+        *(int *)ptr = val;
+        break;
+#endif
     case CIM_SINT8:
         *(INT8 *)ptr = val;
         break;

@@ -373,6 +373,10 @@ typedef struct _WMI_PROCESS
 WMI_PROCESS *WmiListProcesses(ULONG *Count);
 void WmiFreeProcesses(WMI_PROCESS *Processes, ULONG Count);
 WCHAR *WmiFormatTime(LONGLONG Time);
+
+#define WMI_NET_CLASS_COUNT 8
+extern struct table WmiNetClasses[WMI_NET_CLASS_COUNT];
+
 typedef struct _WMI_SERVICE
 {
     WCHAR *Name;
