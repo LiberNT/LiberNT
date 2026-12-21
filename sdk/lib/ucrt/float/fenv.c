@@ -578,6 +578,8 @@ static void fenv_hw_reset(void)
 
 #endif
 
+#elif defined(UCRT_FENV_HW_HEADER)
+#include UCRT_FENV_HW_HEADER
 #else
 #error Unsupported architecture
 #endif

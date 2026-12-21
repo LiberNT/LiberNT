@@ -23,6 +23,7 @@ list(APPEND RTL_WINE_SOURCE
     timerqueue.c
     threadpool.c
 )
+set_property(SOURCE actctx.c APPEND PROPERTY COMPILE_DEFINITIONS RTL_ACTCTX_ARCH=L"${WINARCH}")
 set_source_files_properties(threadpool.c PROPERTIES
     COMPILE_DEFINITIONS __WINESRC__
     SKIP_PRECOMPILE_HEADERS ON)
@@ -197,6 +198,21 @@ elseif(ARCH STREQUAL "riscv64")
         riscv64/dispatch.c
         riscv64/unwind.c
         riscv64/slist.c)
+elseif(ARCH STREQUAL "loongarch64")
+    # LoongArch64 has no 128-bit compare-and-exchange, so the sequenced-list
+    # primitives live in their own lock-bit based implementation.
+    list(REMOVE_ITEM SOURCE slist.c)
+    list(APPEND ASM_SOURCE
+        loongarch64/context_asm.S
+        loongarch64/raise.S)
+    list(APPEND SOURCE
+        bitmap64.c
+        byteswap.c
+        dynfntbl.c
+        mem.c
+        loongarch64/context.c
+        loongarch64/dispatch.c
+        loongarch64/slist.c)
 elseif(ARCH STREQUAL "ppc")
     list(APPEND ASM_SOURCE
         ppc/context_asm.S)
