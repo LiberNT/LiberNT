@@ -475,6 +475,7 @@ W32kCallWndProcHooks(
     CWPSTRUCT *Cwp;
     PUCHAR Buffer;
     PVOID Placed = NULL;
+    W32K_POOL_LOCK BufferLock;
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Id == WH_CALLWNDPROC || Id == WH_CALLWNDPROCRET);
@@ -518,9 +519,10 @@ W32kCallWndProcHooks(
         return;
     }
     /* TODO: the data of a message sent with a user-mode pointer is passed as that pointer, which only a hook of the same process can read */
+    W32kPushPoolLock(Buffer, W32K_TAG_HOOK, &BufferLock);
     W32kCallHooks(Id, HC_ACTION, OtherThread ? 1 : 0, (LPARAM)Buffer, Buffer, (ULONG)(Offset + Packed), NULL, 0);
     W32kFreePlacedData(Placed);
-    ExFreePoolWithTag(Buffer, W32K_TAG_HOOK);
+    W32kPopAndFreePoolLock(&BufferLock);
 }
 
 VOID
