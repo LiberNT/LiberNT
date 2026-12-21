@@ -244,9 +244,14 @@ static const struct column col_diskdrivetodiskpartition[] =
 };
 static const struct column col_diskpartition[] =
 {
+#ifdef __LIBERNT__
+    { L"BlockSize",      CIM_UINT64 },
+#endif
     { L"Bootable",       CIM_BOOLEAN },
     { L"BootPartition",  CIM_BOOLEAN },
 #ifdef __LIBERNT__
+    { L"Caption",        CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"Description",    CIM_STRING|COL_FLAG_DYNAMIC },
     { L"DeviceID",       CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
 #else
     { L"DeviceId",       CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
@@ -255,6 +260,7 @@ static const struct column col_diskpartition[] =
     { L"Index",          CIM_UINT32 },
 #ifdef __LIBERNT__
     { L"Name",           CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"NumberOfBlocks", CIM_UINT64 },
 #endif
     { L"PNPDeviceID",    CIM_STRING|COL_FLAG_DYNAMIC },
 #ifdef __LIBERNT__
@@ -1243,13 +1249,21 @@ struct record_diskdrivetodiskpartition
 };
 struct record_diskpartition
 {
+#ifdef __LIBERNT__
+    UINT64       blocksize;
+#endif
     int          bootable;
     int          bootpartition;
+#ifdef __LIBERNT__
+    const WCHAR *caption;
+    const WCHAR *description;
+#endif
     const WCHAR *device_id;
     UINT32       diskindex;
     UINT32       index;
 #ifdef __LIBERNT__
     const WCHAR *name;
+    UINT64       numberofblocks;
 #endif
     const WCHAR *pnpdevice_id;
 #ifdef __LIBERNT__
@@ -4496,13 +4510,17 @@ static enum fill_status fill_diskpartition( struct table *table, const struct ex
 
             swprintf( device_id, ARRAY_SIZE( device_id ), L"Disk #%u, Partition #%u", disks[d].number, i );
             rec = (struct record_diskpartition *)(table->data + offset);
+            rec->blocksize        = disks[d].bytes_per_sector;
             rec->bootable         = parts[i].bootable ? -1 : 0;
             rec->bootpartition    = parts[i].bootable ? -1 : 0;
             rec->device_id        = wcsdup( device_id );
+            rec->caption          = wcsdup( device_id );
+            rec->description      = wcsdup( parts[i].type );
             rec->diskindex        = disks[d].number;
             rec->index            = i;
             rec->name             = wcsdup( device_id );
             rec->pnpdevice_id     = wcsdup( device_id );
+            rec->numberofblocks   = parts[i].size / disks[d].bytes_per_sector;
             rec->primarypartition = parts[i].primary ? -1 : 0;
             rec->size             = parts[i].size;
             rec->startingoffset   = parts[i].offset;

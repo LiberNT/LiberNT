@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     ClassDefinition.c
     ClassEnum.c
+    DiskPartition.c
     common.c
     decoupled.c
     EventQueryError.c
