@@ -117,6 +117,7 @@ extern void func_TraceGuids(void);
 extern void func_UserHiveAccess(void);
 
 extern void func_AuditPolicy(void);
+extern void func_DefaultEnvironment(void);
 extern void func_EventAccess(void);
 extern void func_InstallTraceGuids(void);
 extern void func_ServiceDynamic(void);
@@ -241,6 +242,7 @@ const struct test winetest_testlist[] =
     { "TraceGuids", func_TraceGuids },
     { "UserHiveAccess", func_UserHiveAccess },
     { "AuditPolicy", func_AuditPolicy },
+    { "DefaultEnvironment", func_DefaultEnvironment },
     { "EventAccess", func_EventAccess },
     { "InstallTraceGuids", func_InstallTraceGuids },
     { "ServiceDynamic", func_ServiceDynamic },
