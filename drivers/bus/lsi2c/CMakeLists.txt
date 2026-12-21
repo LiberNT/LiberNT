@@ -1,0 +1,6 @@
+add_library(lsi2c MODULE lsi2c.c transfer.c lsi2c.rc)
+set_module_type(lsi2c kmdfdriver)
+target_link_libraries(lsi2c spbcxstubs libcntpr ${PSEH_LIB})
+add_importlibs(lsi2c ntoskrnl hal)
+add_cd_file(TARGET lsi2c DESTINATION reactos/system32/drivers FOR all)
+add_driver_inf(lsi2c lsi2c.inf)
