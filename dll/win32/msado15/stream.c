@@ -427,8 +427,27 @@ static HRESULT WINAPI stream_Flush( _Stream *iface )
 
 static HRESULT WINAPI stream_SaveToFile( _Stream *iface, BSTR filename, SaveOptionsEnum options )
 {
-    FIXME( "%p, %s, %u\n", iface, debugstr_w(filename), options );
-    return E_NOTIMPL;
+    struct stream *stream = impl_from_Stream( iface );
+    DWORD disposition, written;
+    HRESULT hr = S_OK;
+    HANDLE file;
+
+    TRACE( "%p, %s, %u\n", iface, debugstr_w(filename), options );
+
+    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (options == adSaveCreateNotExist) disposition = CREATE_NEW;
+    else if (options == adSaveCreateOverWrite) disposition = CREATE_ALWAYS;
+    else return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (stream->type != adTypeBinary) return E_NOTIMPL;
+
+    stream->pos = 0;
+    file = CreateFileW( filename, GENERIC_WRITE, 0, NULL, disposition, FILE_ATTRIBUTE_NORMAL, NULL );
+    if (file == INVALID_HANDLE_VALUE) return MAKE_ADO_HRESULT( adErrWriteFile );
+    if (stream->size &&
+        (!WriteFile( file, stream->buf, stream->size, &written, NULL ) || written != (DWORD)stream->size))
+        hr = MAKE_ADO_HRESULT( adErrWriteFile );
+    CloseHandle( file );
+    return hr;
 }
 
 static HRESULT WINAPI stream_LoadFromFile( _Stream *iface, BSTR filename )

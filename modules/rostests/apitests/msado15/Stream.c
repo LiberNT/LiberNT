@@ -73,22 +73,149 @@ SetLong(IDispatch *Stream, PWSTR Name, LONG Value)
     Invoke(Stream, Name, DISPATCH_PROPERTYPUT, &Arg, 1, NULL, S_OK);
 }
 
+static BOOL
+MakeTempFile(PWSTR Path)
+{
+    WCHAR Temp[MAX_PATH];
+    DWORD Length = GetTempPathW(ARRAY_SIZE(Temp), Temp);
+    BOOL Ready = Length && Length < ARRAY_SIZE(Temp) && GetTempFileNameW(Temp, L"LAA", 0, Path);
+    ok(Ready, "Creating a temporary file failed %lu\n", GetLastError());
+    return Ready;
+}
+
+static void
+FileOperation(IDispatch *Stream, PWSTR Name, PCWSTR Path, LONG Option, HRESULT Expected)
+{
+    VARIANT Args[2] = {0};
+    UINT Index = !lstrcmpW(Name, L"SaveToFile");
+
+    V_VT(&Args[Index]) = VT_BSTR;
+    V_BSTR(&Args[Index]) = SysAllocString(Path);
+    if (Index)
+    {
+        V_VT(&Args[0]) = VT_I4;
+        V_I4(&Args[0]) = Option;
+    }
+    Invoke(Stream, Name, DISPATCH_METHOD, Args, Index + 1, NULL, Expected);
+    VariantClear(&Args[Index]);
+}
+
+static const BYTE Sample[] = {0x41, 0, 0x42, 0xa5};
+
+static void
+WriteSample(IDispatch *Stream)
+{
+    VARIANT Buffer = {0};
+    BYTE *Bytes;
+    SAFEARRAY *Array = SafeArrayCreateVector(VT_UI1, 0, ARRAY_SIZE(Sample));
+    HRESULT hr;
+
+    ok(Array != NULL, "Cannot allocate the sample array\n");
+    if (!Array)
+        return;
+    hr = SafeArrayAccessData(Array, (void **)&Bytes);
+    ok(hr == S_OK, "SafeArrayAccessData returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        memcpy(Bytes, Sample, sizeof(Sample));
+        SafeArrayUnaccessData(Array);
+        V_VT(&Buffer) = VT_ARRAY | VT_UI1;
+        V_ARRAY(&Buffer) = Array;
+        Invoke(Stream, L"Write", DISPATCH_METHOD, &Buffer, 1, NULL, S_OK);
+    }
+    SafeArrayDestroy(Array);
+}
+
+static void
+WriteFixture(PCWSTR Path, const BYTE *Bytes, DWORD Length)
+{
+    HANDLE File;
+    DWORD Written = 0;
+    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "CreateFile failed %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+    ok(WriteFile(File, Bytes, Length, &Written, NULL) && Written == Length, "WriteFile failed %lu\n", GetLastError());
+    CloseHandle(File);
+}
+
+static void
+CheckFile(PCWSTR Path, const BYTE *Expected, DWORD Length)
+{
+    BYTE Buffer[16];
+    HANDLE File;
+    DWORD Read = 0;
+    BOOL Success;
+
+    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Cannot open the saved file, error %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+    Success = ReadFile(File, Buffer, sizeof(Buffer), &Read, NULL);
+    ok(Success, "Cannot read the saved file, error %lu\n", GetLastError());
+    ok(Read == Length, "The file contains %lu bytes, expected %lu\n", Read, Length);
+    if (Success && Read == Length && Length)
+        ok(!memcmp(Buffer, Expected, Length), "The file contains different bytes\n");
+    CloseHandle(File);
+}
+
+static void
+TestSave(IDispatch *Stream, PCWSTR Existing, PCWSTR New)
+{
+    static const BYTE Larger[] = {1, 2, 3, 4, 5, 6};
+
+    WriteFixture(Existing, Larger, sizeof(Larger));
+    WriteSample(Stream);
+    SetLong(Stream, L"Position", 2);
+    FileOperation(Stream, L"SaveToFile", New, 0, ADO_E_INVALID_ARGUMENT);
+    FileOperation(Stream, L"SaveToFile", New, 3, ADO_E_INVALID_ARGUMENT);
+    CheckLong(Stream, L"Position", 2);
+    FileOperation(Stream, L"SaveToFile", Existing, 1, ADO_E_WRITE_FILE);
+    CheckLong(Stream, L"Position", 0);
+    CheckFile(Existing, Larger, sizeof(Larger));
+
+    SetLong(Stream, L"Position", 2);
+    FileOperation(Stream, L"SaveToFile", New, 1, S_OK);
+    CheckLong(Stream, L"Position", 0);
+    CheckFile(New, Sample, sizeof(Sample));
+    SetLong(Stream, L"Position", 2);
+    FileOperation(Stream, L"SaveToFile", Existing, 2, S_OK);
+    CheckLong(Stream, L"Position", 0);
+    CheckLong(Stream, L"Size", sizeof(Sample));
+    CheckFile(Existing, Sample, sizeof(Sample));
+}
+
 static void
 TestStream(IDispatch *Stream)
 {
+    WCHAR Existing[MAX_PATH], New[MAX_PATH];
+
+    if (!MakeTempFile(Existing))
+        return;
+    if (!MakeTempFile(New))
+    {
+        DeleteFileW(Existing);
+        return;
+    }
+    DeleteFileW(New);
+    FileOperation(Stream, L"SaveToFile", New, 2, ADO_E_OBJECT_CLOSED);
     Invoke(Stream, L"Flush", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
     Invoke(Stream, L"Cancel", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
     Invoke(Stream, L"SetEOS", DISPATCH_METHOD, NULL, 0, NULL, ADO_E_OBJECT_CLOSED);
     SetLong(Stream, L"Type", 1);
     if (FAILED(Invoke(Stream, L"Open", DISPATCH_METHOD, NULL, 0, NULL, S_OK)))
-        return;
+        goto cleanup;
     Invoke(Stream, L"Flush", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
     Invoke(Stream, L"Cancel", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
     CheckLong(Stream, L"Size", 0);
     CheckLong(Stream, L"Position", 0);
     Invoke(Stream, L"SetEOS", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
     CheckLong(Stream, L"Size", 0);
+    TestSave(Stream, Existing, New);
     Invoke(Stream, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+cleanup:
+    DeleteFileW(Existing);
+    DeleteFileW(New);
 }
 
 START_TEST(Stream)
