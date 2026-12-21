@@ -108,9 +108,13 @@ function(hal_generic_test name)
     add_test(NAME halext.${name} COMMAND halext_${name})
 endfunction()
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_name_types.h SOURCE ${HAL_GENERIC}/pci/names.h
+    BLOCKS "typedef struct _HALP_PCI_NAMES" "} HALP_PCI_NAMES;")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_names.h SOURCE ${HAL_GENERIC}/pci/names.c
+    FUNCTIONS HalpPciFindName HalpPciLookupNames)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/efi_call.h SOURCE ${HAL_GENERIC}/firmware.c
     FUNCTIONS HalpArchCallEfiRuntime)
-hal_generic_test(firmware efi_call.h)
+hal_generic_test(firmware pci_name_types.h pci_names.h efi_call.h)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_memory.h SOURCE ${HAL_GENERIC}/memory.c
     FUNCTIONS HalpAllocPhysicalMemory)

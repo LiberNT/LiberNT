@@ -61,6 +61,7 @@ if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
         ${_arm_hal_common_dir}/gic/gicv2.c
         ${_arm_hal_common_dir}/gic/gicv3.c
         ${_hal_generic_dir}/acpi/tables.c
+        ${_hal_generic_dir}/pci/names.c
         ${_arm_hal_common_dir}/pciconfig.c)
     if(ARCH STREQUAL "arm")
         list(APPEND _arm_hal_sources ${_arm_hal_arch_dir}/firmware.c)
@@ -77,7 +78,7 @@ if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
         ${REACTOS_SOURCE_DIR}/hal/arch/common/include
         ${REACTOS_BINARY_DIR}/hal/arch/common)
     list(APPEND _arm_hal_sources ${_hal_generic_dir}/memory.c)
-    set_source_files_properties(${_arm_hal_common_dir}/acpi/halacpi.c PROPERTIES
+    set_source_files_properties(${_hal_generic_dir}/pci/names.c PROPERTIES
         OBJECT_DEPENDS "${REACTOS_BINARY_DIR}/hal/arch/common/pci_classes.h;${REACTOS_BINARY_DIR}/hal/arch/common/pci_vendors.h")
 endif()
 

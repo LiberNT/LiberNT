@@ -22,6 +22,7 @@
 #define NDEBUG
 #include <debug.h>
 #include "../devtree.h"
+#include "../../generic/pci/names.h"
 
 extern VOID HalpPciLogEcamCoverage(VOID);
 
@@ -1350,11 +1351,6 @@ HalpPciDescribeGsi(
 #define HalpPhase0GetPciDataByOffset HalpPhase0GetPciDataByOffsetArm64
 #define HalpPhase0SetPciDataByOffset HalpPhase0SetPciDataByOffsetArm64
 
-/* These includes provide the PCI device/vendor lookup tables */
-#define NEWLINE "\n"
-#include "pci_classes.h"
-#include "pci_vendors.h"
-
 CODE_SEG("INIT")
 static
 VOID
@@ -1659,165 +1655,30 @@ HalpDebugPciDumpBusAcpi(
     IN PCI_SLOT_NUMBER PciSlot,
     IN PPCI_COMMON_CONFIG PciData)
 {
-    PCHAR p, ClassName, Boundary, SubClassName, VendorName, ProductName, SubVendorName;
-    UCHAR HeaderType;
-    ULONG Length;
-    CHAR LookupString[16] = "";
-    CHAR bSubClassName[64] = "Unknown";
-    CHAR bVendorName[64] = "";
-    CHAR bProductName[128] = "Unknown device";
-    CHAR bSubVendorName[128] = "Unknown";
-    BOOLEAN HasSubsystemIds;
-    ULONG b;
-    ULONG OriginalBar, PciBar;
+    HALP_PCI_NAMES Names;
+    UCHAR HeaderType = PciData->HeaderType & ~PCI_MULTIFUNCTION;
+    ULONG b, OriginalBar, PciBar;
 
-    HeaderType = (PciData->HeaderType & ~PCI_MULTIFUNCTION);
-    HasSubsystemIds = TRUE;
-
-    /* Isolate the class name */
-    sprintf(LookupString, "C %02x  ", PciData->BaseClass);
-    ClassName = strstr((PCHAR)ClassTable, LookupString);
-    if (ClassName)
-    {
-        /* Isolate the subclass name */
-        ClassName += strlen("C 00  ");
-        Boundary = strstr(ClassName, NEWLINE "C ");
-        sprintf(LookupString, NEWLINE "\t%02x  ", PciData->SubClass);
-        SubClassName = strstr(ClassName, LookupString);
-        if (Boundary && SubClassName > Boundary)
-        {
-            SubClassName = NULL;
-        }
-        if (!SubClassName)
-        {
-            SubClassName = ClassName;
-        }
-        else
-        {
-            SubClassName += strlen(NEWLINE "\t00  ");
-        }
-        /* Copy the subclass into our buffer */
-        p = strpbrk(SubClassName, NEWLINE);
-        if (p)
-        {
-            Length = p - SubClassName;
-            Length = min(Length, sizeof(bSubClassName) - 1);
-            strncpy(bSubClassName, SubClassName, Length);
-            bSubClassName[Length] = '\0';
-        }
-    }
-
-    /* Isolate the vendor name */
-    sprintf(LookupString, NEWLINE "%04x  ", PciData->VendorID);
-    VendorName = strstr((PCHAR)VendorTable, LookupString);
-    if (VendorName)
-    {
-        /* Copy the vendor name into our buffer */
-        VendorName += strlen(NEWLINE "0000  ");
-        p = strpbrk(VendorName, NEWLINE);
-        if (p)
-        {
-            Length = p - VendorName;
-            Length = min(Length, sizeof(bVendorName) - 1);
-            strncpy(bVendorName, VendorName, Length);
-            bVendorName[Length] = '\0';
-            p += strlen(NEWLINE);
-            while (*p == '\t' || *p == '#')
-            {
-                p = strpbrk(p, NEWLINE);
-                if (!p) break;
-                p += strlen(NEWLINE);
-            }
-            Boundary = p;
-
-            /* Isolate the product name */
-            sprintf(LookupString, "\t%04x  ", PciData->DeviceID);
-            ProductName = strstr(VendorName, LookupString);
-            if (Boundary && ProductName >= Boundary)
-            {
-                ProductName = NULL;
-            }
-            if (ProductName)
-            {
-                /* Copy the product name into our buffer */
-                ProductName += strlen("\t0000  ");
-                p = strpbrk(ProductName, NEWLINE);
-                if (p)
-                {
-                    Length = p - ProductName;
-                    Length = min(Length, sizeof(bProductName) - 1);
-                    strncpy(bProductName, ProductName, Length);
-                    bProductName[Length] = '\0';
-                    p += strlen(NEWLINE);
-                    while ((*p == '\t' && *(p + 1) == '\t') || *p == '#')
-                    {
-                        p = strpbrk(p, NEWLINE);
-                        if (!p) break;
-                        p += strlen(NEWLINE);
-                    }
-                    Boundary = p;
-            SubVendorName = NULL;
-
-            if (HeaderType == PCI_DEVICE_TYPE)
-            {
-                if ((PciData->u.type0.SubVendorID == 0) &&
-                    (PciData->u.type0.SubSystemID == 0))
-                {
-                    HasSubsystemIds = FALSE;
-                }
-
-                /* Isolate the subvendor and subsystem name */
-                if (HasSubsystemIds)
-                {
-                    sprintf(LookupString,
-                            "\t\t%04x %04x  ",
-                            PciData->u.type0.SubVendorID,
-                            PciData->u.type0.SubSystemID);
-                    SubVendorName = strstr(ProductName, LookupString);
-                    if (Boundary && SubVendorName >= Boundary)
-                    {
-                        SubVendorName = NULL;
-                    }
-                }
-            }
-            if (SubVendorName)
-            {
-                /* Copy the subvendor name into our buffer */
-                        SubVendorName += strlen("\t\t0000 0000  ");
-                        p = strpbrk(SubVendorName, NEWLINE);
-                        if (p)
-                        {
-                            Length = p - SubVendorName;
-                            Length = min(Length, sizeof(bSubVendorName) - 1);
-                            strncpy(bSubVendorName, SubVendorName, Length);
-                            bSubVendorName[Length] = '\0';
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /* Print out the device information */
+    HalpPciLookupNames(PciData, &Names);
     DbgPrint("%02x:%02x.%x %s [%02x%02x]: %s %s [%04x:%04x] (rev %02x)\n",
              BusNumber,
              PciSlot.u.bits.DeviceNumber,
              PciSlot.u.bits.FunctionNumber,
-             bSubClassName,
+             Names.Class,
              PciData->BaseClass,
              PciData->SubClass,
-             bVendorName,
-             bProductName,
+             Names.Vendor,
+             Names.Product,
              PciData->VendorID,
              PciData->DeviceID,
              PciData->RevisionID);
 
     if (HeaderType == PCI_DEVICE_TYPE)
     {
-        if (HasSubsystemIds)
+        if (PciData->u.type0.SubVendorID || PciData->u.type0.SubSystemID)
         {
             DbgPrint("\tSubsystem: %s [%04x:%04x]\n",
-                     bSubVendorName,
+                     Names.Subsystem,
                      PciData->u.type0.SubVendorID,
                      PciData->u.type0.SubSystemID);
         }
