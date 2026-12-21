@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A thread that dies inside a WH_CALLWNDPROC hook frees the buffers of the hook call when it is cleaned up
+ * PURPOSE:     A thread that dies inside a WH_CALLWNDPROC hook frees the buffers and ends the hook call when it is cleaned up
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -133,6 +133,8 @@ static VOID TestThreadDeathInHook(VOID)
     HOST_CHECK_MSG(Thread.PoolLocks == NULL, "the thread cleanup leaves pool locks behind");
     HOST_CHECK_MSG(HookFrees == 2, "a thread that dies in a WH_CALLWNDPROC hook frees %lu of the 2 buffers of the call",
                    (unsigned long)HookFrees);
+    HOST_CHECK_MSG(Hook.Calls == 0, "a thread that dies in a hook leaves the hook in %ld calls", (long)Hook.Calls);
+    HOST_CHECK_MSG(References == 0, "a thread that dies in a hook keeps %ld hook references", (long)References);
 }
 
 int main(void)

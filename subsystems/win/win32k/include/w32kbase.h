@@ -102,12 +102,15 @@ typedef struct _W32K_THREAD_LOCK
     PVOID Object;
 } W32K_THREAD_LOCK, *PW32K_THREAD_LOCK;
 
-/* Pool a thread holds across a call to user mode; it is freed when the thread dies inside the call */
+typedef VOID (NTAPI *PW32K_LOCK_RELEASE)(_In_ PVOID Object);
+
+/* Pool or state a thread holds across a call to user mode; it is freed or released when the thread dies inside the call */
 typedef struct _W32K_POOL_LOCK
 {
     struct _W32K_POOL_LOCK *Next;
     PVOID Pool;
     ULONG Tag;
+    PW32K_LOCK_RELEASE Release;
 } W32K_POOL_LOCK, *PW32K_POOL_LOCK;
 
 typedef struct _W32K_KBD_LAYOUT *PW32K_KBD_LAYOUT;
@@ -183,6 +186,7 @@ W32KBASEAPI VOID NTAPI W32kThreadLock(_In_ PVOID Object, _Out_ PW32K_THREAD_LOCK
 W32KBASEAPI VOID NTAPI W32kThreadUnlock(_Inout_ PW32K_THREAD_LOCK Lock);
 W32KBASEAPI VOID NTAPI W32kCleanupThreadLocks(_Inout_ PW32K_THREAD W32Thread);
 W32KBASEAPI VOID NTAPI W32kPushPoolLock(_In_ PVOID Pool, _In_ ULONG Tag, _Out_ PW32K_POOL_LOCK Lock);
+W32KBASEAPI VOID NTAPI W32kPushReleaseLock(_In_ PVOID Object, _In_ PW32K_LOCK_RELEASE Release, _Out_ PW32K_POOL_LOCK Lock);
 W32KBASEAPI VOID NTAPI W32kPopAndFreePoolLock(_Inout_ PW32K_POOL_LOCK Lock);
 W32KBASEAPI VOID NTAPI W32kDestroyUserObject(_In_ PVOID Object);
 W32KBASEAPI ULONG NTAPI W32kCountUserObjects(_In_opt_ PEPROCESS Process);

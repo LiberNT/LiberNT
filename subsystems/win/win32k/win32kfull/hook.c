@@ -221,6 +221,20 @@ W32kEndHookCall(
 }
 
 static
+VOID
+NTAPI
+W32kReleaseHookCall(
+    _In_ PVOID Object)
+{
+    PW32K_HOOK Hook = Object;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kEndHookCall(Hook);
+    W32kDereferenceUserObject(Hook);
+}
+
+static
 LRESULT
 W32kCallHookHere(
     _Inout_ PW32K_HOOK Hook,
@@ -237,6 +251,7 @@ W32kCallHookHere(
     PW32K_QUEUE Queue = W32kThreadQueue(W32Thread);
     PW32K_HOOK_PARAMS Params;
     W32K_POOL_LOCK ParamsLock;
+    W32K_POOL_LOCK HookLock;
     PW32K_HOOK Previous;
     BOOLEAN Remote = (Hook->Thread->Process != W32Thread->Process) && Hook->Module.Length != 0;
     SIZE_T ModuleChars = Remote ? Hook->Module.Length / sizeof(WCHAR) : 0;
@@ -279,11 +294,11 @@ W32kCallHookHere(
     Previous = Queue->CurrentHook;
     Queue->CurrentHook = Hook;
     W32kPushPoolLock(Params, W32K_TAG_HOOK, &ParamsLock);
+    W32kPushReleaseLock(Hook, W32kReleaseHookCall, &HookLock);
     Status = W32kCallClient(W32kCallbackWindowsHook, Params, (ULONG)Total, &Output, &OutputLength);
     ASSERT(W32kThreadQueue(W32Thread) == Queue);
     Queue->CurrentHook = Previous;
-    W32kEndHookCall(Hook);
-    W32kDereferenceUserObject(Hook);
+    W32kPopAndFreePoolLock(&HookLock);
     W32kPopAndFreePoolLock(&ParamsLock);
 
     if (NT_SUCCESS(Status) && Output != NULL && OutputLength >= sizeof(LRESULT))

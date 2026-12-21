@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Win32k
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Thread locks: user object references and pool a thread releases when it dies
+ * PURPOSE:     Thread locks: user object references, and pool and state a thread releases when it dies
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -66,6 +66,7 @@ W32kPushPoolLock(
 
     Lock->Pool = Pool;
     Lock->Tag = Tag;
+    Lock->Release = NULL;
     Lock->Next = NULL;
     if (W32Thread == NULL)
         return;
@@ -76,11 +77,50 @@ W32kPushPoolLock(
 
 VOID
 NTAPI
+W32kPushReleaseLock(
+    _In_ PVOID Object,
+    _In_ PW32K_LOCK_RELEASE Release,
+    _Out_ PW32K_POOL_LOCK Lock)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+
+    ASSERT(Object != NULL);
+    ASSERT(Release != NULL);
+    ASSERT(Lock != NULL);
+
+    Lock->Pool = Object;
+    Lock->Tag = 0;
+    Lock->Release = Release;
+    Lock->Next = NULL;
+    if (W32Thread == NULL)
+        return;
+    ASSERT(W32Thread->PoolLocks != Lock);
+    Lock->Next = W32Thread->PoolLocks;
+    W32Thread->PoolLocks = Lock;
+}
+
+static
+VOID
+W32kFreePoolLock(
+    _Inout_ PW32K_POOL_LOCK Lock)
+{
+    PVOID Pool = Lock->Pool;
+
+    ASSERT(Pool != NULL);
+    Lock->Pool = NULL;
+    Lock->Next = NULL;
+    if (Lock->Release != NULL)
+        Lock->Release(Pool);
+    else
+        ExFreePoolWithTag(Pool, Lock->Tag);
+}
+
+VOID
+NTAPI
 W32kPopAndFreePoolLock(
     _Inout_ PW32K_POOL_LOCK Lock)
 {
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
-    PVOID Pool;
 
     ASSERT(Lock != NULL);
     ASSERT(Lock->Pool != NULL);
@@ -90,10 +130,7 @@ W32kPopAndFreePoolLock(
         ASSERT(W32Thread->PoolLocks == Lock);
         W32Thread->PoolLocks = Lock->Next;
     }
-    Pool = Lock->Pool;
-    Lock->Pool = NULL;
-    Lock->Next = NULL;
-    ExFreePoolWithTag(Pool, Lock->Tag);
+    W32kFreePoolLock(Lock);
 }
 
 VOID
@@ -120,7 +157,6 @@ W32kCleanupThreadLocks(
     {
         ASSERT(PoolLock->Pool != NULL);
         W32Thread->PoolLocks = PoolLock->Next;
-        ExFreePoolWithTag(PoolLock->Pool, PoolLock->Tag);
-        PoolLock->Pool = NULL;
+        W32kFreePoolLock(PoolLock);
     }
 }
