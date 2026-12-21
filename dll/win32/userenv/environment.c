@@ -119,7 +119,6 @@ IsInSystemPath(LPCWSTR System,
 {
     SIZE_T Found;
 
-    /* Windows compares case-sensitively and lets the system folder have one more trailing backslash */
     while (*System)
     {
         Found = wcscspn(System, L";");
@@ -139,6 +138,123 @@ IsInSystemPath(LPCWSTR System,
 
 
 static
+PWSTR
+ExpandValue(PWSTR Environment,
+            LPCWSTR lpValue)
+{
+    NTSTATUS Status;
+    UNICODE_STRING Source, Expanded = { 0 };
+    ULONG Length = 0;
+
+    Status = RtlInitUnicodeStringEx(&Source, lpValue);
+    if (NT_SUCCESS(Status))
+        Status = RtlExpandEnvironmentStrings_U(Environment, &Source, &Expanded, &Length);
+    if ((!NT_SUCCESS(Status) && Status != STATUS_BUFFER_TOO_SMALL) || Length > UNICODE_STRING_MAX_BYTES)
+    {
+        DPRINT1("The value could not be expanded (Status %lx)\n", Status);
+        return NULL;
+    }
+
+    Expanded.Buffer = LocalAlloc(LPTR, Length + sizeof(WCHAR));
+    if (Expanded.Buffer == NULL)
+        return NULL;
+    Expanded.MaximumLength = (USHORT)Length;
+
+    Status = RtlExpandEnvironmentStrings_U(Environment, &Source, &Expanded, &Length);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("RtlExpandEnvironmentStrings_U() failed (Status %lx)\n", Status);
+        LocalFree(Expanded.Buffer);
+        return NULL;
+    }
+    ASSERT(Expanded.Length <= Expanded.MaximumLength);
+
+    return Expanded.Buffer;
+}
+
+
+static
+PWSTR
+QueryVariable(PWSTR Environment,
+              PUNICODE_STRING Name)
+{
+    NTSTATUS Status;
+    UNICODE_STRING Value = { 0 };
+
+    Status = RtlQueryEnvironmentVariable_U(Environment, Name, &Value);
+    if (Status != STATUS_BUFFER_TOO_SMALL && Status != STATUS_VARIABLE_NOT_FOUND && !NT_SUCCESS(Status))
+        return NULL;
+    if (Value.Length > UNICODE_STRING_MAX_BYTES - sizeof(WCHAR))
+        return NULL;
+
+    Value.MaximumLength = Value.Length + sizeof(WCHAR);
+    Value.Buffer = LocalAlloc(LPTR, Value.MaximumLength);
+    if (Value.Buffer == NULL || Value.Length == 0)
+        return Value.Buffer;
+
+    Status = RtlQueryEnvironmentVariable_U(Environment, Name, &Value);
+    if (!NT_SUCCESS(Status))
+    {
+        LocalFree(Value.Buffer);
+        return NULL;
+    }
+
+    return Value.Buffer;
+}
+
+
+static
+PWSTR
+JoinUserPath(LPCWSTR System,
+             LPCWSTR User)
+{
+    PWSTR Joined;
+    SIZE_T Length, Used, Room;
+
+    Used = wcslen(System);
+    Room = Used + wcslen(User) + 2;
+    if (Room * sizeof(WCHAR) > UNICODE_STRING_MAX_BYTES)
+    {
+        DPRINT1("The user Path is too long to append\n");
+        return NULL;
+    }
+
+    Joined = LocalAlloc(LPTR, Room * sizeof(WCHAR));
+    if (Joined == NULL)
+        return NULL;
+
+    if (Used == 0)
+    {
+        wcscpy(Joined, User);
+        return Joined;
+    }
+
+    wcscpy(Joined, System);
+    if (*User && Joined[Used - 1] != L';')
+        Joined[Used++] = L';';
+
+    while (*User)
+    {
+        Length = wcscspn(User, L";");
+        if (!IsInSystemPath(System, User, Length))
+        {
+            if (Joined[Used - 1] != L';')
+                Joined[Used++] = L';';
+            RtlCopyMemory(&Joined[Used], User, Length * sizeof(WCHAR));
+            Used += Length;
+            ASSERT(Used < Room);
+        }
+
+        User += Length;
+        if (*User)
+            User++;
+    }
+
+    return Joined;
+}
+
+
+static
 BOOL
 AppendUserPath(PWSTR* Environment,
                LPWSTR lpName,
@@ -146,105 +262,36 @@ AppendUserPath(PWSTR* Environment,
                BOOL bExpand)
 {
     NTSTATUS Status;
-    UNICODE_STRING Name, Value = { 0 }, Source, Expanded = { 0 };
-    PWSTR Joined = NULL;
-    SIZE_T Length, Used, Room;
-    ULONG ExpandedLength = 0;
+    UNICODE_STRING Name, Value;
+    PWSTR Expanded = NULL, System, Joined = NULL;
 
     if (bExpand)
     {
-        Status = RtlInitUnicodeStringEx(&Source, lpValue);
-        if (NT_SUCCESS(Status))
-            Status = RtlExpandEnvironmentStrings_U(*Environment, &Source, &Expanded, &ExpandedLength);
-        if ((!NT_SUCCESS(Status) && Status != STATUS_BUFFER_TOO_SMALL) || ExpandedLength > UNICODE_STRING_MAX_BYTES)
-        {
-            DPRINT1("%S could not be expanded (Status %lx)\n", lpName, Status);
+        Expanded = ExpandValue(*Environment, lpValue);
+        if (Expanded == NULL)
             return FALSE;
-        }
-
-        Expanded.Buffer = LocalAlloc(LPTR, ExpandedLength + sizeof(WCHAR));
-        if (Expanded.Buffer == NULL)
-            return FALSE;
-        Expanded.MaximumLength = (USHORT)ExpandedLength;
-
-        Status = RtlExpandEnvironmentStrings_U(*Environment, &Source, &Expanded, &ExpandedLength);
-        if (!NT_SUCCESS(Status))
-        {
-            DPRINT1("RtlExpandEnvironmentStrings_U() failed (Status %lx)\n", Status);
-            goto Cleanup;
-        }
-        ASSERT(Expanded.Length <= Expanded.MaximumLength);
-        lpValue = Expanded.Buffer;
+        lpValue = Expanded;
     }
 
     RtlInitUnicodeString(&Name, lpName);
-    Status = RtlQueryEnvironmentVariable_U(*Environment, &Name, &Value);
-    if (Status != STATUS_BUFFER_TOO_SMALL && Status != STATUS_VARIABLE_NOT_FOUND && !NT_SUCCESS(Status))
-        goto Cleanup;
+    System = QueryVariable(*Environment, &Name);
+    if (System != NULL)
+        Joined = JoinUserPath(System, lpValue);
+    LocalFree(System);
+    LocalFree(Expanded);
+    if (Joined == NULL)
+        return FALSE;
 
-    Room = Value.Length / sizeof(WCHAR) + wcslen(lpValue) + 2;
-    if (Room * sizeof(WCHAR) > UNICODE_STRING_MAX_BYTES)
-    {
-        DPRINT1("%S is too long to append\n", lpName);
-        Status = STATUS_NAME_TOO_LONG;
-        goto Cleanup;
-    }
-
-    Value.MaximumLength = Value.Length + sizeof(WCHAR);
-    Value.Buffer = LocalAlloc(LPTR, Value.MaximumLength);
-    Joined = LocalAlloc(LPTR, Room * sizeof(WCHAR));
-    if (Value.Buffer == NULL || Joined == NULL)
-    {
-        Status = STATUS_NO_MEMORY;
-        goto Cleanup;
-    }
-
-    if (Value.Length != 0)
-    {
-        Status = RtlQueryEnvironmentVariable_U(*Environment, &Name, &Value);
-        if (!NT_SUCCESS(Status))
-            goto Cleanup;
-    }
-
-    Used = wcslen(Value.Buffer);
-    if (Used == 0)
-    {
-        wcscpy(Joined, lpValue);
-    }
-    else
-    {
-        wcscpy(Joined, Value.Buffer);
-        if (*lpValue && Joined[Used - 1] != L';')
-            Joined[Used++] = L';';
-
-        while (*lpValue)
-        {
-            Length = wcscspn(lpValue, L";");
-            if (!IsInSystemPath(Value.Buffer, lpValue, Length))
-            {
-                if (Joined[Used - 1] != L';')
-                    Joined[Used++] = L';';
-                RtlCopyMemory(&Joined[Used], lpValue, Length * sizeof(WCHAR));
-                Used += Length;
-                ASSERT(Used < Room);
-            }
-
-            lpValue += Length;
-            if (*lpValue)
-                lpValue++;
-        }
-    }
-
-    RtlInitUnicodeString(&Source, Joined);
-    Status = RtlSetEnvironmentVariable(Environment, &Name, &Source);
-    if (!NT_SUCCESS(Status))
-        DPRINT1("RtlSetEnvironmentVariable() failed (Status %lx)\n", Status);
-
-Cleanup:
+    RtlInitUnicodeString(&Value, Joined);
+    Status = RtlSetEnvironmentVariable(Environment, &Name, &Value);
     LocalFree(Joined);
-    LocalFree(Value.Buffer);
-    LocalFree(Expanded.Buffer);
-    return NT_SUCCESS(Status);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("RtlSetEnvironmentVariable() failed (Status %lx)\n", Status);
+        return FALSE;
+    }
+
+    return TRUE;
 }
 
 

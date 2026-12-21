@@ -54,6 +54,16 @@ static BOOL GetPath(HANDLE Token, PWSTR Buffer, SIZE_T Length)
     return SUCCEEDED(hr);
 }
 
+#define SYSTEM_FOLDER L"C:\\lntsys"
+
+typedef struct _SAVED_PATH
+{
+    HKEY Key;
+    PBYTE Data;
+    DWORD Type;
+    DWORD Size;
+} SAVED_PATH;
+
 static WCHAR System[4096];
 
 static void CheckPath(HKEY Key, HANDLE Token, DWORD Type, PCWSTR Value, PCWSTR Expected)
@@ -71,7 +81,62 @@ static void CheckPath(HKEY Key, HANDLE Token, DWORD Type, PCWSTR Value, PCWSTR E
         ok(!wcscmp(Path + Length, Expected), "type %lu, %ls: %ls follows, expected %ls\n", Type, Value, Path + Length, Expected);
 }
 
-static void Test_JoinedPath(HKEY Key, HANDLE Token)
+static BOOL SavePath(HKEY Key, SAVED_PATH *Saved)
+{
+    LSTATUS Error;
+
+    ZeroMemory(Saved, sizeof(*Saved));
+    Saved->Key = Key;
+    Error = RegQueryValueExW(Key, L"Path", NULL, &Saved->Type, NULL, &Saved->Size);
+    if (Error == ERROR_FILE_NOT_FOUND)
+        return TRUE;
+    ok(Error == ERROR_SUCCESS, "error %ld\n", Error);
+    if (Error != ERROR_SUCCESS)
+        return FALSE;
+
+    Saved->Data = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Saved->Size + sizeof(WCHAR));
+    Error = Saved->Data ? RegQueryValueExW(Key, L"Path", NULL, &Saved->Type, Saved->Data, &Saved->Size) : ERROR_NOT_ENOUGH_MEMORY;
+    ok(Error == ERROR_SUCCESS, "error %ld\n", Error);
+    if (Error == ERROR_SUCCESS)
+        return TRUE;
+    HeapFree(GetProcessHeap(), 0, Saved->Data);
+    return FALSE;
+}
+
+static void RestorePath(SAVED_PATH *Saved)
+{
+    LSTATUS Error;
+
+    if (Saved->Data)
+        Error = RegSetValueExW(Saved->Key, L"Path", 0, Saved->Type, Saved->Data, Saved->Size);
+    else
+        Error = RegDeleteValueW(Saved->Key, L"Path");
+    ok(Error == ERROR_SUCCESS || (!Saved->Data && Error == ERROR_FILE_NOT_FOUND), "error %ld\n", Error);
+    HeapFree(GetProcessHeap(), 0, Saved->Data);
+}
+
+static BOOL AddSystemFolder(const SAVED_PATH *Saved)
+{
+    static WCHAR Value[4096];
+    PCWSTR Path = (PCWSTR)Saved->Data;
+    SIZE_T Length;
+    LSTATUS Error;
+    HRESULT hr;
+
+    ok(Path != NULL, "no system Path\n");
+    if (!Path)
+        return FALSE;
+    Length = wcslen(Path);
+    hr = StringCchPrintfW(Value, _countof(Value), L"%s%s" SYSTEM_FOLDER L"\\", Path, Length && Path[Length - 1] != L';' ? L";" : L"");
+    ok(hr == S_OK, "hr 0x%lx\n", hr);
+    if (hr != S_OK)
+        return FALSE;
+    Error = RegSetValueExW(Saved->Key, L"Path", 0, Saved->Type, (const BYTE *)Value, (DWORD)((wcslen(Value) + 1) * sizeof(WCHAR)));
+    ok(Error == ERROR_SUCCESS, "error %ld\n", Error);
+    return Error == ERROR_SUCCESS;
+}
+
+static void Test_JoinedPath(HKEY Key, HANDLE Token, BOOL HasSystemFolder)
 {
     static WCHAR Value[4096], Expected[4096];
     static const struct { PCWSTR Value, Expected; } Plain[] =
@@ -89,9 +154,8 @@ static void Test_JoinedPath(HKEY Key, HANDLE Token)
         { L"C:\\lnta;C:\\lnta", L";C:\\lnta;C:\\lnta" },
         { L"%USERPROFILE%\\lntpath;", L";%USERPROFILE%\\lntpath" },
     };
-    WCHAR Profile[MAX_PATH], Fill[701], Folder[MAX_PATH];
+    WCHAR Profile[MAX_PATH], Fill[701];
     DWORD Length = _countof(Profile);
-    PWSTR Element, Next;
     LSTATUS Error;
     ULONG i;
     BOOL Ret;
@@ -125,37 +189,21 @@ static void Test_JoinedPath(HKEY Key, HANDLE Token)
     CheckPath(Key, Token, REG_SZ, Value, L";C:\\lnta;C:\\lntb");
     CheckPath(Key, Token, REG_SZ, System, L";");
 
-    for (Element = System; Element; Element = Next ? Next + 1 : NULL)
-    {
-        Next = wcschr(Element, L';');
-        Length = (DWORD)(Next ? Next - Element : wcslen(Element));
-        if (Length > 3 && Element[Length - 1] == L'\\')
-            break;
-    }
-    ok(Element != NULL, "no system folder ends in a backslash: %ls\n", System);
-    if (Element)
-    {
-        StringCchCopyNW(Folder, _countof(Folder), Element, Length - 1);
-        StringCchPrintfW(Value, _countof(Value), L"%s;C:\\lntb", Folder);
-        CheckPath(Key, Token, REG_SZ, Value, L";C:\\lntb");
-        StringCchPrintfW(Value, _countof(Value), L"%s\\\\;C:\\lntb", Folder);
-        StringCchPrintfW(Expected, _countof(Expected), L";%s\\\\;C:\\lntb", Folder);
-        CheckPath(Key, Token, REG_SZ, Value, Expected);
-        Folder[0] ^= L'a' ^ L'A';
-        StringCchPrintfW(Value, _countof(Value), L"%s\\;C:\\lntb", Folder);
-        StringCchPrintfW(Expected, _countof(Expected), L";%s\\;C:\\lntb", Folder);
-        CheckPath(Key, Token, REG_SZ, Value, Expected);
-    }
+    if (!HasSystemFolder)
+        return;
+    CheckPath(Key, Token, REG_SZ, SYSTEM_FOLDER L"\\;C:\\lntb", L";C:\\lntb");
+    CheckPath(Key, Token, REG_SZ, SYSTEM_FOLDER L";C:\\lntb", L";C:\\lntb");
+    CheckPath(Key, Token, REG_SZ, SYSTEM_FOLDER L"\\\\;C:\\lntb", L";" SYSTEM_FOLDER L"\\\\;C:\\lntb");
+    CheckPath(Key, Token, REG_SZ, L"C:\\LNTSYS\\;C:\\lntb", L";C:\\LNTSYS\\;C:\\lntb");
 }
 
 START_TEST(UserPath)
 {
-    PBYTE Saved = NULL;
-    DWORD Type, Size = 0;
-    LSTATUS Error, SavedError;
+    SAVED_PATH SavedUser, SavedSystem;
+    HKEY Key, SystemKey;
+    BOOL Ret, HasSystemFolder = FALSE;
+    LSTATUS Error;
     HANDLE Token;
-    HKEY Key;
-    BOOL Ret;
 
     Test_DefaultPath();
 
@@ -165,29 +213,34 @@ START_TEST(UserPath)
         return;
     Error = RegOpenKeyExW(HKEY_CURRENT_USER, L"Environment", 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Key);
     ok(Error == ERROR_SUCCESS, "error %ld\n", Error);
-    if (Error != ERROR_SUCCESS)
+    if (Error != ERROR_SUCCESS || !SavePath(Key, &SavedUser))
     {
+        if (Error == ERROR_SUCCESS)
+            RegCloseKey(Key);
         CloseHandle(Token);
         return;
     }
 
-    SavedError = RegQueryValueExW(Key, L"Path", NULL, &Type, NULL, &Size);
-    if (SavedError == ERROR_SUCCESS)
+    Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", 0,
+                          KEY_QUERY_VALUE | KEY_SET_VALUE, &SystemKey);
+    ok(Error == ERROR_SUCCESS || Error == ERROR_ACCESS_DENIED, "error %ld\n", Error);
+    if (Error != ERROR_SUCCESS)
     {
-        Saved = HeapAlloc(GetProcessHeap(), 0, Size);
-        SavedError = Saved ? RegQueryValueExW(Key, L"Path", NULL, &Type, Saved, &Size) : ERROR_NOT_ENOUGH_MEMORY;
+        skip("the system Path can only be changed by an administrator\n");
+        Test_JoinedPath(Key, Token, FALSE);
     }
-    ok(SavedError == ERROR_SUCCESS || SavedError == ERROR_FILE_NOT_FOUND, "error %ld\n", SavedError);
-    if (SavedError == ERROR_SUCCESS || SavedError == ERROR_FILE_NOT_FOUND)
+    else
     {
-        Test_JoinedPath(Key, Token);
-        if (SavedError == ERROR_SUCCESS)
-            Error = RegSetValueExW(Key, L"Path", 0, Type, Saved, Size);
-        else
-            Error = RegDeleteValueW(Key, L"Path");
-        ok(Error == ERROR_SUCCESS, "error %ld\n", Error);
+        if (SavePath(SystemKey, &SavedSystem))
+        {
+            HasSystemFolder = AddSystemFolder(&SavedSystem);
+            Test_JoinedPath(Key, Token, HasSystemFolder);
+            RestorePath(&SavedSystem);
+        }
+        RegCloseKey(SystemKey);
     }
-    HeapFree(GetProcessHeap(), 0, Saved);
+
+    RestorePath(&SavedUser);
     RegCloseKey(Key);
     CloseHandle(Token);
 }
