@@ -1090,11 +1090,18 @@ MiOperationExecute(MI_OPERATION_IMPL *Operation)
     return Result;
 }
 
+static BOOL
+MiOperationIsLast(const MI_OPERATION_IMPL *Operation, MI_Uint32 Index)
+{
+    return Index + 1 == Operation->Count && Operation->Result == MI_RESULT_OK;
+}
+
 static DWORD WINAPI
 MiOperationThread(void *Context)
 {
     MI_OPERATION_IMPL *Operation = Context;
     HRESULT Init = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    MI_Boolean More = MI_TRUE;
     MI_Uint32 i;
 
     Operation->Result = MiOperationExecute(Operation);
@@ -1112,12 +1119,14 @@ MiOperationThread(void *Context)
     {
         for (i = 0; i < Operation->Count && !Operation->Cancelled; i++)
         {
+            More = !MiOperationIsLast(Operation, i);
             Operation->Callbacks.instanceResult(Operation->Handle, Operation->Callbacks.callbackContext,
-                                                &Operation->Instances[i]->Base, MI_TRUE, MI_RESULT_OK, NULL, NULL,
+                                                &Operation->Instances[i]->Base, More, MI_RESULT_OK, NULL, NULL,
                                                 NULL);
         }
-        Operation->Callbacks.instanceResult(Operation->Handle, Operation->Callbacks.callbackContext, NULL, MI_FALSE,
-                                            Operation->Result, Operation->ErrorMessage, NULL, NULL);
+        if (More)
+            Operation->Callbacks.instanceResult(Operation->Handle, Operation->Callbacks.callbackContext, NULL,
+                                                MI_FALSE, Operation->Result, Operation->ErrorMessage, NULL, NULL);
     }
     SetEvent(Operation->Done);
     MiOperationRelease(Operation);
@@ -1230,9 +1239,10 @@ MiOperation_GetInstance(MI_Operation *Handle, const MI_Instance **Instance, MI_B
         *ErrorMessage = NULL;
     if (Operation->Next < Operation->Count)
     {
-        *Instance = &Operation->Instances[Operation->Next++]->Base;
+        *Instance = &Operation->Instances[Operation->Next]->Base;
         if (MoreResults)
-            *MoreResults = MI_TRUE;
+            *MoreResults = !MiOperationIsLast(Operation, Operation->Next);
+        Operation->Next++;
         if (Result)
             *Result = MI_RESULT_OK;
         return MI_RESULT_OK;

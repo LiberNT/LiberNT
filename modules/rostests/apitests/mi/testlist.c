@@ -9,9 +9,11 @@
 #include <apitest.h>
 
 extern void func_Client(void);
+extern void func_LastResult(void);
 
 const struct test winetest_testlist[] =
 {
     { "Client", func_Client },
+    { "LastResult", func_LastResult },
     { 0, 0 }
 };
