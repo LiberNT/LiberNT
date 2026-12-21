@@ -39,7 +39,9 @@ set_source_files_properties(client/firmware.c PROPERTIES COMPILE_DEFINITIONS NTD
 
 add_definitions(-D_KERNEL32_)
 include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys)
-spec2def(kernel32.dll kernel32.spec ADD_IMPORTLIB)
+include(${REACTOS_SOURCE_DIR}/sdk/cmake/wow64guest.cmake)
+wow64_guest_spec(KERNEL32_SPEC kernel32.spec)
+spec2def(kernel32.dll ${KERNEL32_SPEC} ADD_IMPORTLIB)
 
 add_library(kernel32_shared
     client/shared_utils.c
@@ -232,6 +234,7 @@ endif()
 add_dependencies(kernel32 psdk errcodes asm)
 add_cd_file(TARGET kernel32 DESTINATION reactos/system32 FOR all)
 
+wow64_guest_transition(kernel32)
 if(WOW64_I386_RUNTIME AND ARCH STREQUAL "i386")
     target_compile_definitions(kernel32 PRIVATE WOW64_I386_RUNTIME)
 endif()

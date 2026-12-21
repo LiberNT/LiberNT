@@ -52,6 +52,7 @@ extern void func_FileStatInformation(void);
 extern void func_arm64_chpe(void);
 extern void func_arm64ec_stack_probe(void);
 extern void func_wow64_startup(void);
+extern void func_Wow64Transition(void);
 extern void func_wow64_native_process(void);
 extern void func_KnownDlls(void);
 extern void func_LdrBaseAddressIndex(void);
@@ -608,6 +609,7 @@ const struct test winetest_testlist[] =
     { "RtlCurrentTransaction",          func_RtlCurrentTransaction },
     { "RtlDebugInformation",            func_RtlDebugInformation },
     { "wow64_startup",                  func_wow64_startup },
+    { "Wow64Transition",                func_Wow64Transition },
     { "wow64_native_process",           func_wow64_native_process },
     { "RtlDeleteAce",                   func_RtlDeleteAce },
     { "RtlDetermineDosPathNameType",    func_RtlDetermineDosPathNameType },

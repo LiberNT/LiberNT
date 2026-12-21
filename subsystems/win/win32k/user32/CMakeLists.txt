@@ -1,7 +1,9 @@
 
 include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/libpng)
 
-spec2def(user32.dll user32.spec ADD_IMPORTLIB)
+include(${REACTOS_SOURCE_DIR}/sdk/cmake/wow64guest.cmake)
+wow64_guest_spec(USER32_SPEC user32.spec)
+spec2def(user32.dll ${USER32_SPEC} ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     button.c
@@ -53,6 +55,7 @@ add_library(user32 MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/user32.def)
 
 set_module_type(user32 win32dll UNICODE ENTRYPOINT DllMain 12)
+wow64_guest_transition(user32)
 set_wine_module(user32)
 target_compile_definitions(user32 PRIVATE __WINESRC__ _USER32_ _W32KCLIENT_)
 target_link_libraries(user32 w32kclient wine uuid ${PSEH_LIB} oldnames)

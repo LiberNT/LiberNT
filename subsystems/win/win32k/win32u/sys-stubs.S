@@ -5,7 +5,11 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#if defined(_M_IX86) && defined(WOW64_I386_RUNTIME)
+#include <wow64syscalls.inc>
+#else
 #include <syscalls.inc>
+#endif
 
 #define W32KSVC(Name, Args, Provider, Failure, Kind) STUB_U Name, Args
 

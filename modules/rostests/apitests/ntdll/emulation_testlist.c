@@ -6,6 +6,7 @@ extern void func_arm64_chpe(void);
 extern void func_arm64ec_stack_probe(void);
 extern void func_wow64_startup(void);
 extern void func_Wow64AddressLimit(void);
+extern void func_Wow64Transition(void);
 extern void func_LdrFindResource_U(void);
 extern void func_LdrLoadDll(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
@@ -22,6 +23,7 @@ const struct test winetest_testlist[] =
     { "arm64ec_stack_probe", func_arm64ec_stack_probe },
     { "wow64_startup", func_wow64_startup },
     { "Wow64AddressLimit", func_Wow64AddressLimit },
+    { "Wow64Transition", func_Wow64Transition },
     { "LdrFindResource_U", func_LdrFindResource_U },
     { "LdrLoadDll", func_LdrLoadDll },
 #if defined(_M_IX86) || defined(_M_AMD64)

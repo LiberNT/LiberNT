@@ -1,5 +1,7 @@
 
-spec2def(ntdll.dll def/ntdll.spec ADD_IMPORTLIB)
+include(${REACTOS_SOURCE_DIR}/sdk/cmake/wow64guest.cmake)
+wow64_guest_spec(NTDLL_SPEC def/ntdll.spec)
+spec2def(ntdll.dll ${NTDLL_SPEC} ADD_IMPORTLIB)
 spec2def(ntdll_chpe.dll chpebridge.spec ADD_IMPORTLIB)
 
 # Link GCC stack protector lib
