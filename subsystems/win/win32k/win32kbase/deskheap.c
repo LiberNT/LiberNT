@@ -290,5 +290,4 @@ W32kPublishClientInfo(
         NOTHING;
     }
     _SEH2_END;
-    /* TODO: the 32-bit TEB of a WoW64 thread */
 }

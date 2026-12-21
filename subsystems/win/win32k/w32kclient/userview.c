@@ -36,7 +36,7 @@ static
 const W32K_CLIENT_INFO *
 W32kClientInfo(VOID)
 {
-    return (const W32K_CLIENT_INFO *)((const UCHAR *)NtCurrentTeb()->Win32ClientInfo + W32K_CLIENT_INFO_OFFSET);
+    return (const W32K_CLIENT_INFO *)((const UCHAR *)NtUserGetThreadInfo() + W32K_CLIENT_INFO_OFFSET);
 }
 
 static
