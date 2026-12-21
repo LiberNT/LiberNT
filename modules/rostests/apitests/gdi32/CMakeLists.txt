@@ -32,6 +32,7 @@ list(APPEND SOURCE
     EnumFontFamilies.c
     FontFolder.c
     FontLinkBaseline.c
+    FontSmoothingType.c
     ExcludeClipRect.c
     ExtCreatePen.c
     ExtCreateRegion.c

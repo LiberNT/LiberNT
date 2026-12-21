@@ -3334,7 +3334,8 @@ IntGetFontRenderMode(LOGFONTW *logfont)
     default:
         if (!gspv.bFontSmoothing)
             return FT_RENDER_MODE_MONO;
-        if (gspv.uiFontSmoothingType == FE_FONTSMOOTHINGCLEARTYPE)
+        if (gspv.uiFontSmoothingType == FE_FONTSMOOTHINGCLEARTYPE ||
+            gspv.uiFontSmoothingType == (FE_FONTSMOOTHINGSTANDARD | FE_FONTSMOOTHINGCLEARTYPE))
             return FT_RENDER_MODE_LCD;
         return FT_RENDER_MODE_NORMAL;
     }
