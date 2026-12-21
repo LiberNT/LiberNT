@@ -17,8 +17,12 @@
  */
 
 #include <stdarg.h>
+#include <limits.h>
 #include "windef.h"
 #include "winbase.h"
+#ifdef __LIBERNT__
+#include "winnls.h"
+#endif
 #define COBJMACROS
 #include "objbase.h"
 #include "msdasc.h"
@@ -181,7 +185,9 @@ static HRESULT resize_buffer( struct stream *stream, LONG size )
     if (stream->allocated < size)
     {
         BYTE *tmp;
-        LONG new_size = max( size, stream->allocated * 2 );
+        LONG new_size = size;
+        if (stream->allocated <= LONG_MAX / 2)
+            new_size = max( size, stream->allocated * 2 );
         if (!(tmp = realloc( stream->buf, new_size ))) return E_OUTOFMEMORY;
         memset( tmp + stream->allocated, 0, new_size - stream->allocated );
         stream->buf = tmp;
@@ -201,6 +207,7 @@ static HRESULT WINAPI stream_put_Position( _Stream *iface, ADO_LONGPTR pos )
     if (pos < 0) return MAKE_ADO_HRESULT( adErrInvalidArgument );
     if (pos > stream->size)
     {
+        if (stream->type == adTypeBinary) return E_INVALIDARG;
         WARN("Resizing stream buffer currently not supported\n");
         return MAKE_ADO_HRESULT( adErrObjectNotSet );
     }
@@ -223,6 +230,8 @@ static HRESULT WINAPI stream_put_Type( _Stream *iface, StreamTypeEnum type )
     struct stream *stream = impl_from_Stream( iface );
     TRACE( "%p, %u\n", stream, type );
 
+    if (type != adTypeBinary && type != adTypeText) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (stream->pos) return MAKE_ADO_HRESULT( adErrIllegalOperation );
     stream->type = type;
     return S_OK;
 }
@@ -232,6 +241,7 @@ static HRESULT WINAPI stream_get_LineSeparator( _Stream *iface, LineSeparatorEnu
     struct stream *stream = impl_from_Stream( iface );
     TRACE( "%p, %p\n", stream, sep );
 
+    if (stream->type != adTypeText) return MAKE_ADO_HRESULT( adErrIllegalOperation );
     *sep = stream->sep;
     return S_OK;
 }
@@ -241,6 +251,8 @@ static HRESULT WINAPI stream_put_LineSeparator( _Stream *iface, LineSeparatorEnu
     struct stream *stream = impl_from_Stream( iface );
     TRACE( "%p, %d\n", stream, sep );
 
+    if (sep != adCRLF && sep != adCR && sep != adLF) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (stream->type != adTypeText) return MAKE_ADO_HRESULT( adErrIllegalOperation );
     stream->sep = sep;
     return S_OK;
 }
@@ -268,6 +280,9 @@ static HRESULT WINAPI stream_put_Mode( _Stream *iface, ConnectModeEnum mode )
     struct stream *stream = impl_from_Stream( iface );
     TRACE( "%p, %u\n", stream, mode );
 
+    if (stream->state == adStateOpen) return MAKE_ADO_HRESULT( adErrObjectOpen );
+    if (mode & ~(adModeReadWrite | adModeShareExclusive | adModeShareDenyNone | adModeRecursive))
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
     stream->mode = mode;
     return S_OK;
 }
@@ -280,6 +295,7 @@ static HRESULT WINAPI stream_get_Charset( _Stream *iface, BSTR *charset )
 
     TRACE( "%p, %p\n", stream, charset );
 
+    if (stream->type != adTypeText) return MAKE_ADO_HRESULT( adErrIllegalOperation );
     if (!(dst = SysAllocString( src ))) return E_OUTOFMEMORY;
     *charset = dst;
     return S_OK;
@@ -292,6 +308,8 @@ static HRESULT WINAPI stream_put_Charset( _Stream *iface, BSTR charset )
 
     TRACE( "%p, %s\n", stream, debugstr_w(charset) );
 
+    if (!SysStringLen( charset )) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (stream->type != adTypeText || stream->pos) return MAKE_ADO_HRESULT( adErrIllegalOperation );
     if (!(str = wcsdup( charset ))) return E_OUTOFMEMORY;
     free( stream->charset );
     stream->charset = str;
@@ -324,6 +342,18 @@ static HRESULT create_byte_array( BYTE *data, LONG len, VARIANT *ret )
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static BOOL stream_can_read( const struct stream *stream )
+{
+    return (stream->mode & adModeReadWrite) != adModeWrite;
+}
+
+static BOOL stream_can_write( const struct stream *stream )
+{
+    return (stream->mode & adModeReadWrite) != adModeRead;
+}
+#endif
+
 static HRESULT WINAPI stream_Read( _Stream *iface, LONG size, VARIANT *val )
 {
     struct stream *stream = impl_from_Stream( iface );
@@ -334,6 +364,9 @@ static HRESULT WINAPI stream_Read( _Stream *iface, LONG size, VARIANT *val )
     if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
     if (stream->type != adTypeBinary) return MAKE_ADO_HRESULT( adErrIllegalOperation );
     if (size < adReadAll) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#ifdef __LIBERNT__
+    if (!stream_can_read( stream )) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+#endif
 
     if (size == adReadAll) size = stream->size - stream->pos;
     else size = min( size, stream->size - stream->pos );
@@ -350,6 +383,24 @@ static HRESULT WINAPI stream_Open( _Stream *iface, VARIANT src, ConnectModeEnum 
     FIXME( "%p, %s, %u, %d, %s, %p\n", stream, debugstr_variant(&src), mode, options, debugstr_w(username), password );
 
     if (stream->state == adStateOpen) return MAKE_ADO_HRESULT( adErrObjectOpen );
+
+#ifdef __LIBERNT__
+    switch (V_VT( &src ))
+    {
+    case VT_ERROR:
+        if (V_ERROR( &src ) != DISP_E_PARAMNOTFOUND || mode != adModeUnknown || options != adOpenStreamUnspecified)
+            return MAKE_ADO_HRESULT( adErrInvalidArgument );
+        break;
+    case VT_EMPTY:
+    case VT_NULL:
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    case VT_BSTR:
+        if (!SysStringLen( V_BSTR( &src ) )) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+        break;
+    default:
+        break;
+    }
+#endif
 
     stream->state = adStateOpen;
     return S_OK;
@@ -371,16 +422,12 @@ static HRESULT WINAPI stream_Close( _Stream *iface )
     return S_OK;
 }
 
-static HRESULT WINAPI stream_SkipLine( _Stream *iface )
-{
-    FIXME( "%p\n", iface );
-    return E_NOTIMPL;
-}
-
 static HRESULT WINAPI stream_Write( _Stream *iface, VARIANT buf )
 {
     struct stream *stream = impl_from_Stream( iface );
-    LONG bound, i;
+    SAFEARRAY *array;
+    ULONG size;
+    BYTE *data;
     HRESULT hr;
 
     TRACE( "%p, %s\n", stream, debugstr_variant(&buf) );
@@ -388,16 +435,25 @@ static HRESULT WINAPI stream_Write( _Stream *iface, VARIANT buf )
     if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
     if (stream->type != adTypeBinary) return MAKE_ADO_HRESULT( adErrIllegalOperation );
     if (V_VT( &buf ) != (VT_ARRAY | VT_UI1)) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#ifdef __LIBERNT__
+    if (!stream_can_write( stream )) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+#endif
+    array = V_ARRAY( &buf );
+    if (!array || SafeArrayGetDim( array ) != 1) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    size = array->rgsabound[0].cElements;
+    if (size > (ULONG)(LONG_MAX - stream->pos)) return E_OUTOFMEMORY;
+    if (!size) return S_OK;
 
-    if ((hr = SafeArrayGetUBound( V_ARRAY( &buf ), 1, &bound )) != S_OK) return hr;
-    if ((hr = resize_buffer( stream, stream->size + bound + 1 )) != S_OK) return hr;
-
-    for (i = 0; i <= bound; i++)
+    hr = SafeArrayAccessData( array, (void **)&data );
+    if (FAILED( hr )) return hr;
+    hr = resize_buffer( stream, max( stream->size, stream->pos + (LONG)size ) );
+    if (SUCCEEDED( hr ))
     {
-        if ((hr = SafeArrayGetElement( V_ARRAY( &buf ), &i, &stream->buf[stream->pos++] )) != S_OK) return hr;
+        memcpy( stream->buf + stream->pos, data, size );
+        stream->pos += size;
     }
-
-    return S_OK;
+    SafeArrayUnaccessData( array );
+    return hr;
 }
 
 static HRESULT WINAPI stream_SetEOS( _Stream *iface )
@@ -406,36 +462,359 @@ static HRESULT WINAPI stream_SetEOS( _Stream *iface )
 
     TRACE( "%p\n", stream );
 
+    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
     return resize_buffer( stream, stream->pos );
 }
 
+#ifdef __LIBERNT__
+static HRESULT stream_read_text( struct stream *stream, LONG len, BSTR *ret );
+
+static HRESULT stream_copy_text( struct stream *stream, _Stream *dst, ADO_LONGPTR size )
+{
+    LONG pos = stream->pos, next_pos;
+    BSTR text;
+    HRESULT hr;
+
+    if (!size) return S_OK;
+    hr = stream_read_text( stream, size > LONG_MAX ? adReadAll : size, &text );
+    if (FAILED( hr )) return hr;
+    next_pos = stream->pos;
+    stream->pos = pos;
+    if (SysStringLen( text )) hr = _Stream_WriteText( dst, text, adWriteChar );
+    SysFreeString( text );
+    if (SUCCEEDED( hr ) && stream->pos == pos && next_pos <= stream->size) stream->pos = next_pos;
+    return hr;
+}
+#endif
+
 static HRESULT WINAPI stream_CopyTo( _Stream *iface, _Stream *dst, ADO_LONGPTR size )
 {
-    FIXME( "%p, %p, %Id\n", iface, dst, size );
-    return E_NOTIMPL;
+    struct stream *stream = impl_from_Stream( iface );
+    ObjectStateEnum dst_state;
+    StreamTypeEnum dst_type;
+    LONG pos, count;
+    VARIANT data;
+    HRESULT hr;
+
+    TRACE( "%p, %p, %Id\n", stream, dst, size );
+
+    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (!dst || size < adReadAll) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#ifndef __LIBERNT__
+    if (stream->type != adTypeBinary) return E_NOTIMPL;
+#endif
+
+    hr = _Stream_get_State( dst, &dst_state );
+    if (FAILED( hr )) return hr;
+    if (dst_state == adStateClosed) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    hr = _Stream_get_Type( dst, &dst_type );
+    if (FAILED( hr )) return hr;
+#ifdef __LIBERNT__
+    if (stream->type == adTypeText && dst_type == adTypeText) return stream_copy_text( stream, dst, size );
+#endif
+    if (dst_type != adTypeBinary) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+
+    pos = stream->pos;
+    count = stream->size - pos;
+    if (size != adReadAll && size < count) count = size;
+    if (!count) return S_OK;
+
+    VariantInit( &data );
+    hr = create_byte_array( stream->buf + pos, count, &data );
+    if (FAILED( hr )) return hr;
+    hr = _Stream_Write( dst, data );
+    VariantClear( &data );
+    if (SUCCEEDED( hr ) && stream->pos == pos && count <= stream->size - pos)
+        stream->pos = pos + count;
+    return hr;
 }
 
 static HRESULT WINAPI stream_Flush( _Stream *iface )
 {
-    FIXME( "%p\n", iface );
-    return E_NOTIMPL;
+    struct stream *stream = impl_from_Stream( iface );
+    TRACE( "%p\n", iface );
+
+    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    return S_OK;
 }
 
 static HRESULT WINAPI stream_SaveToFile( _Stream *iface, BSTR filename, SaveOptionsEnum options )
 {
-    FIXME( "%p, %s, %u\n", iface, debugstr_w(filename), options );
-    return E_NOTIMPL;
+    struct stream *stream = impl_from_Stream( iface );
+    DWORD disposition, written;
+    HRESULT hr = S_OK;
+    HANDLE file;
+
+    TRACE( "%p, %s, %u\n", iface, debugstr_w(filename), options );
+
+    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (options == adSaveCreateNotExist) disposition = CREATE_NEW;
+    else if (options == adSaveCreateOverWrite) disposition = CREATE_ALWAYS;
+    else return MAKE_ADO_HRESULT( adErrInvalidArgument );
+#ifdef __LIBERNT__
+    if (!stream_can_read( stream )) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+#else
+    if (stream->type != adTypeBinary) return E_NOTIMPL;
+#endif
+
+    stream->pos = 0;
+    file = CreateFileW( filename, GENERIC_WRITE, 0, NULL, disposition, FILE_ATTRIBUTE_NORMAL, NULL );
+    if (file == INVALID_HANDLE_VALUE) return MAKE_ADO_HRESULT( adErrWriteFile );
+    if (stream->size &&
+        (!WriteFile( file, stream->buf, stream->size, &written, NULL ) || written != (DWORD)stream->size))
+        hr = MAKE_ADO_HRESULT( adErrWriteFile );
+    CloseHandle( file );
+    return hr;
 }
+
+#ifdef __LIBERNT__
+struct stream_encoding
+{
+    const WCHAR *name;
+    UINT codepage;
+    LONG unit_size;
+    const BYTE *bom;
+    LONG bom_size;
+};
+
+static const BYTE stream_unicode_bom[] = {0xff, 0xfe};
+static const BYTE stream_utf8_bom[] = {0xef, 0xbb, 0xbf};
+static const struct stream_encoding stream_encodings[] =
+{
+    { L"Unicode",      1200,    sizeof(WCHAR), stream_unicode_bom, sizeof(stream_unicode_bom) },
+    { L"UTF-8",        CP_UTF8, 1,             stream_utf8_bom,    sizeof(stream_utf8_bom) },
+    { L"Windows-1252", 1252,    1,             NULL,               0 },
+};
+
+static const struct stream_encoding *stream_get_encoding( const struct stream *stream )
+{
+    if (!stream->charset) return &stream_encodings[0];
+    for (UINT i = 0; i < ARRAY_SIZE(stream_encodings); i++)
+        if (!_wcsicmp( stream->charset, stream_encodings[i].name )) return &stream_encodings[i];
+    return NULL;
+}
+
+static BOOL stream_has_bom( const struct stream_encoding *encoding, const BYTE *data, LONG size )
+{
+    return data && encoding->bom_size && size >= encoding->bom_size &&
+           !memcmp( data, encoding->bom, encoding->bom_size );
+}
+#endif
 
 static HRESULT WINAPI stream_LoadFromFile( _Stream *iface, BSTR filename )
 {
-    FIXME( "%p, %s\n", iface, debugstr_w(filename) );
-    return E_NOTIMPL;
+    struct stream *stream = impl_from_Stream( iface );
+#ifdef __LIBERNT__
+    const struct stream_encoding *encoding = NULL;
+#endif
+    HRESULT hr = S_OK;
+    LARGE_INTEGER size;
+    BYTE *buffer = NULL;
+    DWORD read;
+    HANDLE file;
+
+    TRACE( "%p, %s\n", iface, debugstr_w(filename) );
+
+    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+#ifdef __LIBERNT__
+    if (!stream_can_write( stream )) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+    if (stream->type == adTypeText)
+    {
+        encoding = stream_get_encoding( stream );
+        if (!encoding) return E_NOTIMPL;
+    }
+#else
+    if (stream->type != adTypeBinary) return E_NOTIMPL;
+#endif
+
+    stream->pos = 0;
+    file = CreateFileW( filename, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
+    if (file == INVALID_HANDLE_VALUE) return MAKE_ADO_HRESULT( adErrOpeningFile );
+
+    if (!GetFileSizeEx( file, &size ))
+        hr = MAKE_ADO_HRESULT( adErrReadFile );
+    else if (size.QuadPart > LONG_MAX)
+        hr = E_OUTOFMEMORY;
+    else if (size.QuadPart)
+    {
+        buffer = malloc( (SIZE_T)size.QuadPart );
+        if (!buffer) hr = E_OUTOFMEMORY;
+        else if (!ReadFile( file, buffer, (DWORD)size.QuadPart, &read, NULL ) || read != (DWORD)size.QuadPart)
+            hr = MAKE_ADO_HRESULT( adErrReadFile );
+    }
+    CloseHandle( file );
+
+#ifdef __LIBERNT__
+    if (SUCCEEDED( hr ) && encoding && encoding->bom_size && !stream_has_bom( encoding, buffer, (LONG)size.QuadPart ))
+    {
+        if (size.QuadPart > LONG_MAX - encoding->bom_size) hr = E_OUTOFMEMORY;
+        else
+        {
+            BYTE *prefixed = realloc( buffer, (SIZE_T)size.QuadPart + encoding->bom_size );
+            if (!prefixed) hr = E_OUTOFMEMORY;
+            else
+            {
+                buffer = prefixed;
+                if (size.QuadPart) memmove( buffer + encoding->bom_size, buffer, (SIZE_T)size.QuadPart );
+                memcpy( buffer, encoding->bom, encoding->bom_size );
+                size.QuadPart += encoding->bom_size;
+            }
+        }
+    }
+#endif
+
+    if (FAILED(hr))
+    {
+        free( buffer );
+        return hr;
+    }
+    free( stream->buf );
+    stream->buf = buffer;
+    stream->size = stream->allocated = (LONG)size.QuadPart;
+    return S_OK;
 }
+
+#ifdef __LIBERNT__
+static LONG stream_line_separator( const struct stream *stream, const struct stream_encoding *encoding,
+                                   BYTE separator[4] )
+{
+    memset( separator, 0, 4 );
+    if (stream->sep == adCRLF)
+    {
+        separator[0] = '\r';
+        separator[encoding->unit_size] = '\n';
+        return 2 * encoding->unit_size;
+    }
+    separator[0] = stream->sep;
+    return encoding->unit_size;
+}
+
+static LONG stream_text_offset( const struct stream *stream, const struct stream_encoding *encoding )
+{
+    if (!stream->pos && stream_has_bom( encoding, stream->buf, stream->size ))
+        return encoding->bom_size;
+    return stream->pos;
+}
+
+static LONG stream_utf8_prefix( const BYTE *text, LONG size, LONG units, BOOL *split_pair )
+{
+    LONG bytes = 0;
+
+    while (bytes < size && units > 0)
+    {
+        BYTE lead = text[bytes];
+        LONG width;
+
+        if (lead < 0x80) width = 1;
+        else if (lead < 0xe0) width = 2;
+        else if (lead < 0xf0) width = 3;
+        else width = 4;
+        if (width > size - bytes) return size;
+
+        bytes += width;
+        units -= width == 4 ? 2 : 1;
+    }
+    *split_pair = units < 0;
+    return bytes;
+}
+
+static HRESULT stream_decode_text( const struct stream_encoding *encoding, const BYTE *data, LONG size,
+                                   LONG limit, BSTR *ret )
+{
+    LONG chars;
+    BSTR text;
+    DWORD flags = encoding->codepage == CP_UTF8 ? MB_ERR_INVALID_CHARS : 0;
+
+    if (encoding->unit_size == sizeof(WCHAR)) chars = size / sizeof(WCHAR);
+    else if (!size) chars = 0;
+    else
+    {
+        chars = MultiByteToWideChar( encoding->codepage, flags, (const char *)data, size, NULL, 0 );
+        if (!chars) return E_INVALIDARG;
+    }
+
+    text = SysAllocStringLen( NULL, chars );
+    if (!text) return E_OUTOFMEMORY;
+    if (size)
+    {
+        if (encoding->unit_size == sizeof(WCHAR)) memcpy( text, data, size );
+        else if (!MultiByteToWideChar( encoding->codepage, flags, (const char *)data, size, text, chars ))
+        {
+            SysFreeString( text );
+            return E_INVALIDARG;
+        }
+    }
+    if (limit >= 0 && limit < chars)
+    {
+        BSTR prefix = SysAllocStringLen( text, limit );
+        SysFreeString( text );
+        if (!prefix) return E_OUTOFMEMORY;
+        text = prefix;
+    }
+    *ret = text;
+    return S_OK;
+}
+
+static HRESULT stream_read_text( struct stream *stream, LONG len, BSTR *ret )
+{
+    const struct stream_encoding *encoding;
+    const BYTE *data;
+    LONG pos, remaining, bytes, consumed;
+    BOOL split_pair = FALSE;
+    HRESULT hr;
+
+    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (stream->type != adTypeText) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+    if (len < adReadLine) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (!ret && !stream_can_read( stream )) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+    encoding = stream_get_encoding( stream );
+    if (!encoding) return E_NOTIMPL;
+
+    pos = stream_text_offset( stream, encoding );
+    remaining = stream->size - pos;
+    remaining -= remaining % encoding->unit_size;
+    data = remaining ? stream->buf + pos : NULL;
+    if (!remaining) bytes = consumed = 0;
+    else if (len == adReadLine)
+    {
+        BYTE separator[4];
+        LONG separator_size = stream_line_separator( stream, encoding, separator );
+
+        for (bytes = 0; remaining - bytes >= separator_size; bytes += encoding->unit_size)
+            if (!memcmp( data + bytes, separator, separator_size )) break;
+        if (remaining - bytes >= separator_size) consumed = bytes + separator_size;
+        else bytes = consumed = remaining;
+    }
+    else
+    {
+        if (len == adReadAll) bytes = remaining;
+        else if (encoding->codepage == CP_UTF8) bytes = stream_utf8_prefix( data, remaining, len, &split_pair );
+        else bytes = min( len, remaining / encoding->unit_size ) * encoding->unit_size;
+        consumed = bytes;
+    }
+
+    if (ret)
+    {
+        hr = stream_decode_text( encoding, data, bytes, len, ret );
+        if (FAILED( hr ))
+        {
+            if (hr == E_INVALIDARG && encoding->codepage == CP_UTF8) stream->pos = pos + consumed;
+            return hr;
+        }
+        if (split_pair) consumed--;
+    }
+    stream->pos = pos + consumed;
+    return S_OK;
+}
+#endif
 
 static HRESULT WINAPI stream_ReadText( _Stream *iface, LONG len, BSTR *ret )
 {
     struct stream *stream = impl_from_Stream( iface );
+#ifdef __LIBERNT__
+    TRACE( "%p, %ld, %p\n", stream, len, ret );
+    return stream_read_text( stream, len, ret );
+#else
     BSTR str;
 
     TRACE( "%p, %ld, %p\n", stream, len, ret );
@@ -464,11 +843,81 @@ static HRESULT WINAPI stream_ReadText( _Stream *iface, LONG len, BSTR *ret )
 
     *ret = str;
     return S_OK;
+#endif
+}
+
+static HRESULT WINAPI stream_SkipLine( _Stream *iface )
+{
+#ifdef __LIBERNT__
+    struct stream *stream = impl_from_Stream( iface );
+
+    TRACE( "%p\n", stream );
+    return stream_read_text( stream, adReadLine, NULL );
+#else
+    FIXME( "%p\n", iface );
+    return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI stream_WriteText( _Stream *iface, BSTR data, StreamWriteEnum options )
 {
     struct stream *stream = impl_from_Stream( iface );
+#ifdef __LIBERNT__
+    const struct stream_encoding *encoding;
+    BYTE *temp = NULL, separator[4];
+    const BYTE *bytes = (const BYTE *)data;
+    LONG pos, size, end, separator_size = 0;
+    UINT len;
+    BOOL new_stream;
+    HRESULT hr;
+
+    TRACE( "%p, %s, %u\n", stream, debugstr_w(data), options );
+
+    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    if (stream->type != adTypeText) return MAKE_ADO_HRESULT( adErrIllegalOperation );
+    if (options != adWriteChar && options != adWriteLine) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (!stream_can_write( stream )) return STG_E_ACCESSDENIED;
+    encoding = stream_get_encoding( stream );
+    if (!encoding) return E_NOTIMPL;
+    if (options == adWriteLine) separator_size = stream_line_separator( stream, encoding, separator );
+
+    new_stream = !stream->size;
+    pos = new_stream ? encoding->bom_size : stream_text_offset( stream, encoding );
+    len = SysStringLen( data );
+    if (len > LONG_MAX / encoding->unit_size) return E_OUTOFMEMORY;
+    if (encoding->unit_size == sizeof(WCHAR)) size = len * sizeof(WCHAR);
+    else if (!len) size = 0;
+    else
+    {
+        size = WideCharToMultiByte( encoding->codepage, 0, data, len, NULL, 0, NULL, NULL );
+        if (!size) return E_INVALIDARG;
+    }
+    if (separator_size > LONG_MAX - pos || size > LONG_MAX - pos - separator_size) return E_OUTOFMEMORY;
+
+    if (size && encoding->unit_size == 1)
+    {
+        temp = malloc( size );
+        if (!temp) return E_OUTOFMEMORY;
+        if (!WideCharToMultiByte( encoding->codepage, 0, data, len, (char *)temp, size, NULL, NULL ))
+        {
+            free( temp );
+            return E_INVALIDARG;
+        }
+        bytes = temp;
+    }
+
+    end = pos + size + separator_size;
+    hr = resize_buffer( stream, max( stream->size, end ) );
+    if (SUCCEEDED( hr ))
+    {
+        if (new_stream && encoding->bom_size) memcpy( stream->buf, encoding->bom, encoding->bom_size );
+        if (size) memcpy( stream->buf + pos, bytes, size );
+        if (separator_size) memcpy( stream->buf + pos + size, separator, separator_size );
+        stream->pos = end;
+    }
+    free( temp );
+    return hr;
+#else
     HRESULT hr;
     LONG size;
 
@@ -493,12 +942,16 @@ static HRESULT WINAPI stream_WriteText( _Stream *iface, BSTR data, StreamWriteEn
     stream->pos += size;
 
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI stream_Cancel( _Stream *iface )
 {
-    FIXME( "%p\n", iface );
-    return E_NOTIMPL;
+    struct stream *stream = impl_from_Stream( iface );
+    TRACE( "%p\n", iface );
+
+    if (stream->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+    return S_OK;
 }
 
 static const struct _StreamVtbl stream_vtbl =

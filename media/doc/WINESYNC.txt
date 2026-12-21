@@ -35,6 +35,7 @@ sdk/include/dxsdk/dpaddr.h      # Synced to Wine-11.23
 sdk/include/dxsdk/dplay8.h      # Synced to Wine-11.23
 sdk/include/dxsdk/dplobby8.h    # Synced to Wine-11.23
 sdk/include/dxsdk/dvoice.h      # Synced to Wine-11.23
+sdk/include/psdk/atlthunk.h     # Synced to Wine-11.14
 sdk/include/psdk/gamingtcui.h   # Synced to Wine-11.23
 sdk/include/psdk/msasn1.h       # Synced to Wine-11.13-83-ge8781e7c8d0
 sdk/include/psdk/rpcproxy.h     # Synced to Wine-11.14
@@ -166,6 +167,7 @@ dll/win32/appxdeploymentclient # Synced to Wine-11.13
 dll/win32/atl                 # Synced to Wine-11.14
 dll/win32/atl80               # Synced to Wine-11.14
 dll/win32/atl100              # Synced to Wine-11.14
+dll/win32/atlthunk            # Synced to Wine-11.14
 dll/win32/avifil32            # Synced to Wine-11.14
 dll/win32/concrt140             # Synced to Wine-11.14
 dll/win32/gameinput             # Synced to Wine-11.23

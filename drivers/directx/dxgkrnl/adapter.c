@@ -133,12 +133,6 @@ NTAPI
 InbvSetResetDisplayRoutine(
     _In_ INBV_RESET_DISPLAY_PARAMETERS Callback);
 
-NTSTATUS
-NTAPI
-InbvStartMemoryDisplay(
-    _In_ ULONG Width,
-    _In_ ULONG Height);
-
 /* ========================================================================
  * POST (boot) display ownership
  *
@@ -160,9 +154,6 @@ static PDXGKRNL_ADAPTER g_PostDisplayOwnerAdapter = NULL;
 static PVOID g_BootScreenCopy;
 static volatile LONG g_BootScreenDetached;
 static volatile LONG g_StopScreenInMemory;
-
-#define DXGK_STOP_SCREEN_MEMORY_WIDTH 1024
-#define DXGK_STOP_SCREEN_MEMORY_HEIGHT 768
 
 BOOLEAN
 DxgkBootScreenDrawsToCopy(VOID)
@@ -873,6 +864,7 @@ static VOID
 DxgkpStartStopScreenSurface(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
+    INBV_VIRTUAL_FRAME_BUFFER Surface;
     NTSTATUS Status;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
@@ -888,15 +880,26 @@ DxgkpStartStopScreenSurface(
         return;
     }
 
-    Status = InbvStartMemoryDisplay(DXGK_STOP_SCREEN_MEMORY_WIDTH, DXGK_STOP_SCREEN_MEMORY_HEIGHT);
+    Surface.Size = VID_MEMORY_DISPLAY_SIZE;
+    Surface.Buffer = ExAllocatePoolZero(NonPagedPoolNx, Surface.Size, TAG_DXGK_DISPLAY);
+    if (Surface.Buffer == NULL)
+    {
+        DXGKRNL_WARN("DxgkpStartStopScreenSurface: no memory for a stop screen surface\n");
+        return;
+    }
+
+    Status = InbvSetVirtualFrameBuffer(&Surface);
     if (NT_SUCCESS(Status))
     {
         InterlockedExchange(&g_StopScreenInMemory, 1);
         DXGKRNL_WARN("DxgkpStartStopScreenSurface: adapter %p draws the stop screen in memory, %ux%u\n",
-                     Adapter, DXGK_STOP_SCREEN_MEMORY_WIDTH, DXGK_STOP_SCREEN_MEMORY_HEIGHT);
+                     Adapter, VID_MEMORY_DISPLAY_WIDTH, VID_MEMORY_DISPLAY_HEIGHT);
     }
     else
+    {
+        ExFreePoolWithTag(Surface.Buffer, TAG_DXGK_DISPLAY);
         DXGKRNL_WARN("DxgkpStartStopScreenSurface: no stop screen surface without a firmware screen: 0x%08lX\n", Status);
+    }
 }
 
 static VOID
@@ -1536,9 +1539,9 @@ DxgkpStartStopScreen(
     RtlZeroMemory(&Fb, sizeof(Fb));
     if (!InbvGetGopFrameBufferInfo(&Fb) && InterlockedCompareExchange(&g_StopScreenInMemory, 0, 0) != 0)
     {
-        Fb.HorizontalResolution = DXGK_STOP_SCREEN_MEMORY_WIDTH;
-        Fb.VerticalResolution = DXGK_STOP_SCREEN_MEMORY_HEIGHT;
-        Fb.PixelsPerScanLine = DXGK_STOP_SCREEN_MEMORY_WIDTH;
+        Fb.HorizontalResolution = VID_MEMORY_DISPLAY_WIDTH;
+        Fb.VerticalResolution = VID_MEMORY_DISPLAY_HEIGHT;
+        Fb.PixelsPerScanLine = VID_MEMORY_DISPLAY_WIDTH;
         Fb.PixelFormat = 32;
         Fb.RedMask = 0x00FF0000;
         Fb.GreenMask = 0x0000FF00;
@@ -18924,8 +18927,6 @@ DxgkpAddDeviceRegistered(
     KeInitializeSpinLock(&Adapter->CommittedMultisampleLock);
     KeInitializeSpinLock(&Adapter->AdvancedColorLock);
     KeInitializeMutex(&Adapter->CddPresentMutex, 0);
-    KeInitializeMutex(&Adapter->GdiBltTextureMutex, 0);
-    InitializeListHead(&Adapter->GdiBltTextureList);
     KeInitializeSpinLock(&Adapter->SubmitDmaLock);
     KeInitializeSpinLock(&Adapter->DmaBufferCacheLock);
     KeInitializeSpinLock(&Adapter->TdrHistoryLock);

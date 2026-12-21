@@ -7,6 +7,7 @@
 
 #define COBJMACROS
 #include <apitest.h>
+#include <float.h>
 #include <initguid.h>
 #include <d3d11.h>
 #include <d2d1_1.h>
@@ -54,6 +55,77 @@ static void TestFormats(ID2D1RenderTarget *Target, const char *Name)
                   D2D1_RENDER_TARGET_USAGE_NONE), "%s: straight alpha is supported\n", Name);
 }
 
+static void CheckFlush(ID2D1RenderTarget *Target, const char *Phase, HRESULT Expected,
+                       D2D1_TAG ExpectedTag1, D2D1_TAG ExpectedTag2)
+{
+    D2D1_TAG tag1 = 0xaaaaaaaa, tag2 = 0xbbbbbbbb;
+    HRESULT hr = ID2D1RenderTarget_Flush(Target, &tag1, &tag2);
+
+    ok(hr == Expected && tag1 == ExpectedTag1 && tag2 == ExpectedTag2,
+       "%s: Flush returned %#lx and tags %I64x, %I64x, expected %#lx and tags %I64x, %I64x.\n",
+       Phase, hr, tag1, tag2, Expected, ExpectedTag1, ExpectedTag2);
+}
+
+static void TestFlushErrorRecovery(ID2D1RenderTarget *Target)
+{
+    static const D2D1_COLOR_F white = {1.0f, 1.0f, 1.0f, 1.0f};
+    D2D1_TAG tag1, tag2;
+    HRESULT hr;
+
+    ID2D1RenderTarget_SetTags(Target, 0x11, 0x22);
+    CheckFlush(Target, "outside a draw", D2DERR_WRONG_STATE, 0x11, 0x22);
+    ID2D1RenderTarget_BeginDraw(Target);
+    ID2D1RenderTarget_Clear(Target, &white);
+    CheckFlush(Target, "valid drawing", S_OK, 0, 0);
+    ID2D1RenderTarget_SetTags(Target, 0x33, 0x44);
+    ID2D1RenderTarget_PopLayer(Target);
+    ID2D1RenderTarget_SetTags(Target, 0x55, 0x66);
+    ID2D1RenderTarget_PopLayer(Target);
+    CheckFlush(Target, "two unbalanced pops", D2DERR_PUSH_POP_UNBALANCED, 0x33, 0x44);
+    CheckFlush(Target, "second flush after unbalanced pop", S_OK, 0, 0);
+    ID2D1RenderTarget_Clear(Target, &white);
+    tag1 = tag2 = 0xffffffff;
+    hr = ID2D1RenderTarget_EndDraw(Target, &tag1, &tag2);
+    ok(hr == S_OK && !tag1 && !tag2, "EndDraw after a failed flush returned %#lx and tags %I64x, %I64x.\n",
+       hr, tag1, tag2);
+    CheckFlush(Target, "after EndDraw", D2DERR_WRONG_STATE, 0x55, 0x66);
+
+    ID2D1RenderTarget_BeginDraw(Target);
+    ID2D1RenderTarget_SetTags(Target, 0x77, 0x88);
+    ID2D1RenderTarget_PopLayer(Target);
+    ID2D1RenderTarget_SetTags(Target, 0x99, 0xaa);
+    ID2D1RenderTarget_PopLayer(Target);
+    tag1 = tag2 = 0xffffffff;
+    hr = ID2D1RenderTarget_EndDraw(Target, &tag1, &tag2);
+    ok(hr == D2DERR_PUSH_POP_UNBALANCED && tag1 == 0x77 && tag2 == 0x88,
+       "EndDraw after two unbalanced pops returned %#lx and tags %I64x, %I64x.\n", hr, tag1, tag2);
+    CheckFlush(Target, "after a failed EndDraw", D2DERR_WRONG_STATE, 0x99, 0xaa);
+}
+
+static void TestContextLayerFlush(ID2D1DeviceContext *Context)
+{
+    static const D2D1_LAYER_PARAMETERS1 layer = {
+        {-FLT_MAX, -FLT_MAX, FLT_MAX, FLT_MAX}, NULL, D2D1_ANTIALIAS_MODE_ALIASED,
+        {{{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f}}}, 1.0f, NULL, D2D1_LAYER_OPTIONS1_NONE,
+    };
+    ID2D1RenderTarget *target = (ID2D1RenderTarget *)Context;
+    D2D1_TAG tag1, tag2;
+    HRESULT hr;
+
+    ID2D1DeviceContext_BeginDraw(Context);
+    ID2D1DeviceContext_SetTags(Context, 0x77, 0x88);
+    ID2D1DeviceContext_PushLayer(Context, &layer, NULL);
+    ID2D1DeviceContext_SetTags(Context, 0x99, 0xaa);
+    CheckFlush(target, "while a layer is active", S_OK, 0, 0);
+    ID2D1DeviceContext_PopLayer(Context);
+    CheckFlush(target, "after closing the layer", S_OK, 0, 0);
+    ok_hr(ID2D1DeviceContext_Flush(Context, NULL, NULL), S_OK);
+    tag1 = tag2 = 0xffffffff;
+    hr = ID2D1DeviceContext_EndDraw(Context, &tag1, &tag2);
+    ok(hr == S_OK && !tag1 && !tag2, "EndDraw with a balanced layer returned %#lx and tags %I64x, %I64x.\n",
+       hr, tag1, tag2);
+}
+
 static void TestDeviceContext(ID2D1Factory1 *Factory, IDXGIDevice *DxgiDevice)
 {
     D2D1_BITMAP_PROPERTIES1 BitmapProps = { { DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED }, 96.0f,
@@ -82,6 +154,8 @@ static void TestDeviceContext(ID2D1Factory1 *Factory, IDXGIDevice *DxgiDevice)
         {
             ID2D1DeviceContext_SetTarget(Context, (ID2D1Image *)Bitmap);
             TestFormats((ID2D1RenderTarget *)Context, "device context");
+            TestFlushErrorRecovery((ID2D1RenderTarget *)Context);
+            TestContextLayerFlush(Context);
             ID2D1DeviceContext_SetTarget(Context, NULL);
             ID2D1Bitmap1_Release(Bitmap);
         }
@@ -129,6 +203,31 @@ static void TestSurfaceTarget(ID2D1Factory1 *Factory, ID3D11Device *D3dDevice)
     ID3D11Texture2D_Release(Texture);
 }
 
+static void TestRenderTargetLayerFlush(ID2D1RenderTarget *Target)
+{
+    static const D2D1_LAYER_PARAMETERS parameters = {
+        {-FLT_MAX, -FLT_MAX, FLT_MAX, FLT_MAX}, NULL, D2D1_ANTIALIAS_MODE_ALIASED,
+        {{{1.0f, 0.0f, 0.0f, 1.0f, 0.0f}}}, 1.0f, NULL, D2D1_LAYER_OPTIONS_NONE,
+    };
+    ID2D1Layer *layer = NULL;
+    D2D1_TAG tag1, tag2;
+    HRESULT hr;
+
+    hr = ID2D1RenderTarget_CreateLayer(Target, NULL, &layer);
+    ok(hr == S_OK && layer, "Cannot create a WIC target layer, hr %#lx.\n", hr);
+    if (!layer)
+        return;
+    ID2D1RenderTarget_BeginDraw(Target);
+    ID2D1RenderTarget_PushLayer(Target, &parameters, layer);
+    CheckFlush(Target, "while a WIC target layer is active", S_OK, 0, 0);
+    ID2D1RenderTarget_PopLayer(Target);
+    tag1 = tag2 = 0xffffffff;
+    hr = ID2D1RenderTarget_EndDraw(Target, &tag1, &tag2);
+    ok(hr == S_OK && !tag1 && !tag2,
+       "EndDraw with a balanced WIC layer returned %#lx and tags %I64x, %I64x.\n", hr, tag1, tag2);
+    ID2D1Layer_Release(layer);
+}
+
 static void TestWicTarget(ID2D1Factory1 *Factory)
 {
     D2D1_RENDER_TARGET_PROPERTIES Props = Template;
@@ -149,6 +248,8 @@ static void TestWicTarget(ID2D1Factory1 *Factory)
     {
         TestTypes(Target, "software WIC target", FALSE);
         TestFormats(Target, "software WIC target");
+        TestFlushErrorRecovery(Target);
+        TestRenderTargetLayerFlush(Target);
         ID2D1RenderTarget_Release(Target);
     }
     if (Bitmap)

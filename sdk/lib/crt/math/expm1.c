@@ -137,7 +137,11 @@ double __cdecl expm1(double x)
 		if (sign) {
 			if (x < u_threshold)
 				__acrt_report_math_error(_UNDERFLOW, "exp", x, 0, 0, 0);
-			return -1;
+			{
+				double z = exp(x);
+				z -= 1.0;
+				return z;
+			}
 		}
 		if (x > o_threshold) {
 			y = x * 0x1p1023;
@@ -166,9 +170,21 @@ double __cdecl expm1(double x)
 		}
 		x = hi-lo;
 		c = (hi-x)-lo;
-	} else if (hx < 0x3c900000) {  /* |x| < 2**-54, return x */
-		if (hx < 0x00100000)
-			FORCE_EVAL((float)x);
+	} else if (hx < 0x3c900000) {  /* |x| < 2**-54 */
+		if (x != 0.0) {
+			double P, Q;
+			P = x*2.59766943573417e-06 + 0.00011305370687423614;
+			Q = 0.0006049978699162782 - x*1.757061517257875e-05;
+			P = P*x + 0.0010906679297077834;
+			Q = Q*x - 0.009560331104590007;
+			P = P*x + 0.027845649093295143;
+			Q = Q*x + 0.08520625381341307;
+			P = P*x + 0.03926190614812718;
+			Q = Q*x - 0.4226874406169659;
+			P = P*x + 0.9238986935301859;
+			Q = Q*x + 0.9238986935301859;
+			return x*(P/Q);
+		}
 		return x;
 	} else
 		k = 0;

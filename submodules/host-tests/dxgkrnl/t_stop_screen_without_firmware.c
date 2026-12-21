@@ -14,7 +14,7 @@
 
 static BOOLEAN BootDriverInstalled;
 static ULONG MemoryDisplayStarts;
-static ULONG MemoryWidth, MemoryHeight;
+static NTSTATUS StartStatus = STATUS_UNSUCCESSFUL;
 static PVID_DISPLAY_WRITE_ROUTINE WriteRoutine;
 static ULONG EnabledTarget = MAXULONG;
 static ULONG Writes, WrittenX, WrittenY, WrittenWidth, WrittenPixel;
@@ -39,13 +39,12 @@ BOOLEAN NTAPI InbvGetGopPciLocation(PULONG Segment, PULONG Bus, PULONG Address)
     return FALSE;
 }
 
-NTSTATUS NTAPI InbvStartMemoryDisplay(ULONG Width, ULONG Height)
+NTSTATUS NTAPI InbvSetVirtualFrameBuffer(PINBV_VIRTUAL_FRAME_BUFFER Surface)
 {
-    if (BootDriverInstalled)
-        return STATUS_ALREADY_INITIALIZED;
+    HOST_CHECK(!BootDriverInstalled && Surface != NULL && Surface->Buffer != NULL && Surface->Size == VID_MEMORY_DISPLAY_SIZE);
+    if (!NT_SUCCESS(StartStatus))
+        return StartStatus;
     MemoryDisplayStarts++;
-    MemoryWidth = Width;
-    MemoryHeight = Height;
     BootDriverInstalled = TRUE;
     return STATUS_SUCCESS;
 }
@@ -99,9 +98,13 @@ int main(void)
     Adapter.CommittedTargetCount = 1;
 
     DxgkpSetPostDisplayOwner(&Adapter);
+    HOST_CHECK_MSG(g_StopScreenInMemory == 0, "a memory display that did not start counts as the stop screen surface");
+    HOST_CHECK_MSG(HostPoolAllocations == HostPoolFrees, "a memory display that did not start keeps its surface");
+
+    StartStatus = STATUS_SUCCESS;
+    g_PostDisplayOwnerAdapter = NULL;
+    DxgkpSetPostDisplayOwner(&Adapter);
     HOST_CHECK_MSG(MemoryDisplayStarts == 1, "taking the display without a firmware screen left the stop screen nothing to draw on");
-    HOST_CHECK_MSG(MemoryWidth >= 640 && MemoryHeight >= 480 && MemoryWidth <= DISPLAY_WIDTH && MemoryHeight <= DISPLAY_HEIGHT,
-                   "the stop screen is drawn at %ux%u", MemoryWidth, MemoryHeight);
 
     DxgkpBugCheckCallback(NULL, 0);
     HOST_CHECK_MSG(EnabledTarget == 4357, "the stop screen was put on target %u", EnabledTarget);
@@ -111,7 +114,7 @@ int main(void)
 
     WriteRoutine((PVOID)Pixels, sizeof(Pixels), 0, 0, RTL_NUMBER_OF(Pixels), 1);
     HOST_CHECK_MSG(Writes == 1, "one stop screen row made %u writes", Writes);
-    HOST_CHECK_MSG(WrittenX == (DISPLAY_WIDTH - MemoryWidth) / 2 && WrittenY == (DISPLAY_HEIGHT - MemoryHeight) / 2,
+    HOST_CHECK_MSG(WrittenX == (DISPLAY_WIDTH - VID_MEMORY_DISPLAY_WIDTH) / 2 && WrittenY == (DISPLAY_HEIGHT - VID_MEMORY_DISPLAY_HEIGHT) / 2,
                    "the stop screen starts at %u,%u", WrittenX, WrittenY);
     HOST_CHECK_MSG(WrittenWidth == RTL_NUMBER_OF(Pixels), "a row of %u pixels was written", WrittenWidth);
     HOST_CHECK_MSG(WrittenPixel == 0x00336699, "the stop screen color became %06x", WrittenPixel);

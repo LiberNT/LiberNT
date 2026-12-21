@@ -43,6 +43,7 @@ HRESULT Native12Fence::Initialize(UINT64 initial_value, D3D12_FENCE_FLAGS creati
     if (!device->kernel_callbacks.pfnCreateSynchronizationObject2Cb) return E_NOINTERFACE;
     D3DDDICB_CREATESYNCHRONIZATIONOBJECT2 create = {};
     create.Info.Type = D3DDDI_MONITORED_FENCE;
+    create.Info.Flags.NoGPUAccess = 1;
     create.Info.MonitoredFence.InitialFenceValue = initial_value;
     create.Info.MonitoredFence.EngineAffinity = 1;
     /* TODO: D3D12_FENCE_FLAG_SHARED_CROSS_ADAPTER fences on another adapter */

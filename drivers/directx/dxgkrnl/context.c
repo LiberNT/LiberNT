@@ -71,7 +71,6 @@ static BOOLEAN DxgkProcessNotifyRegistered = FALSE;
 static FAST_MUTEX DxgkProcessListLock;
 static LIST_ENTRY DxgkProcessListHead;
 
-/* ExitProcess ends the other threads first; only a terminating thread is past opening anything. */
 BOOLEAN
 DxgkIsProcessExiting(
     _In_ PEPROCESS Process)
@@ -2793,7 +2792,6 @@ DxgkCleanupAdapterDevices(
     Adapter->CddPrimaryBindingHandle = 0;
     Adapter->CddBindingGeneration = 0;
     DxgkpForgetCddCapture(Adapter);
-    DxgkForgetGdiBltTextures(Adapter);
     (VOID)KeWaitForSingleObject(&Adapter->AdapterMutex, Executive, KernelMode, FALSE, NULL);
     while (!IsListEmpty(&Adapter->DeviceListHead))
     {

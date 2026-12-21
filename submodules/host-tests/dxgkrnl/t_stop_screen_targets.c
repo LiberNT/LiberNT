@@ -43,10 +43,9 @@ BOOLEAN NTAPI InbvGetGopPciLocation(PULONG Segment, PULONG Bus, PULONG Address)
     return FALSE;
 }
 
-NTSTATUS NTAPI InbvStartMemoryDisplay(ULONG Width, ULONG Height)
+NTSTATUS NTAPI InbvSetVirtualFrameBuffer(PINBV_VIRTUAL_FRAME_BUFFER Surface)
 {
-    if (BootDriverInstalled)
-        return STATUS_ALREADY_INITIALIZED;
+    HOST_CHECK(!BootDriverInstalled && Surface != NULL && Surface->Buffer != NULL && Surface->Size == VID_MEMORY_DISPLAY_SIZE);
     MemoryDisplayStarts++;
     BootDriverInstalled = TRUE;
     return STATUS_SUCCESS;
