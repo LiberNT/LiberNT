@@ -553,6 +553,8 @@ static HRESULT WINAPI connection_put_CursorLocation( _Connection *iface, CursorL
 
     TRACE( "%p, %u\n", iface, cursor_loc );
 
+    if (cursor_loc < adUseNone || cursor_loc > adUseClient)
+        return MAKE_ADO_HRESULT( adErrInvalidArgument );
     connection->location = cursor_loc;
     return S_OK;
 }

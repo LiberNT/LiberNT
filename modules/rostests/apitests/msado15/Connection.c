@@ -207,6 +207,25 @@ CheckTimeouts(IDispatch *Connection)
     }
 }
 
+static void
+CheckCursorLocation(IDispatch *Connection)
+{
+    UINT i;
+    static const LONG Invalid[] = {0, 4, -1, 16};
+
+    CheckLong(Connection, L"CursorLocation", 2);
+    for (i = 1; i <= 3; ++i)
+    {
+        SetLong(Connection, L"CursorLocation", i, S_OK);
+        CheckLong(Connection, L"CursorLocation", i);
+    }
+    for (i = 0; i < ARRAYSIZE(Invalid); ++i)
+    {
+        SetLong(Connection, L"CursorLocation", Invalid[i], ADO_E_INVALID_ARGUMENT);
+        CheckLong(Connection, L"CursorLocation", 3);
+    }
+}
+
 START_TEST(ConnectionConfiguration)
 {
     IDispatch *Connection = NULL, *Other = NULL;
@@ -222,6 +241,7 @@ START_TEST(ConnectionConfiguration)
     if (Connection)
     {
         CheckTimeouts(Connection);
+        CheckCursorLocation(Connection);
         IDispatch_Release(Connection);
     }
 
@@ -231,6 +251,7 @@ START_TEST(ConnectionConfiguration)
     {
         CheckLong(Other, L"CommandTimeout", 30);
         CheckLong(Other, L"ConnectionTimeout", 15);
+        CheckLong(Other, L"CursorLocation", 2);
         IDispatch_Release(Other);
     }
     CoUninitialize();
