@@ -262,6 +262,7 @@ void destroy_array( struct array *array, CIMTYPE type )
     free( array );
 }
 
+#ifdef __LIBERNT__
 static void clear_field( struct field *field )
 {
     if (field->type == CIM_STRING || field->type == CIM_DATETIME || field->type == CIM_REFERENCE) free( field->u.sval );
@@ -273,6 +274,7 @@ static void clear_field( struct field *field )
     field->u.ival = 0;
 }
 
+#endif
 static void destroy_record( struct record *record )
 {
     UINT i;
@@ -280,7 +282,17 @@ static void destroy_record( struct record *record )
     if (!record) return;
     release_table( record->table );
     for (i = 0; i < record->count; i++)
+#ifdef __LIBERNT__
         clear_field( &record->fields[i] );
+#else
+    {
+        if (record->fields[i].type == CIM_STRING ||
+            record->fields[i].type == CIM_DATETIME ||
+            record->fields[i].type == CIM_REFERENCE) free( record->fields[i].u.sval );
+        else if (record->fields[i].type & CIM_FLAG_ARRAY)
+            destroy_array( record->fields[i].u.aval, record->fields[i].type & CIM_TYPE_MASK );
+    }
+#endif
     free( record->fields );
     free( record );
 }

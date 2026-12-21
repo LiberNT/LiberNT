@@ -456,6 +456,7 @@ struct table *create_table( enum wbm_namespace ns, const WCHAR *name )
     return NULL;
 }
 
+#ifdef __LIBERNT__
 const struct table *get_next_builtin_table( enum wbm_namespace ns, const struct table *prev )
 {
     const struct table *ret = NULL;
@@ -478,6 +479,7 @@ const struct table *get_next_builtin_table( enum wbm_namespace ns, const struct 
     return ret;
 }
 
+#endif
 BOOL add_table( enum wbm_namespace ns, struct table *table )
 {
     struct table *iter;
