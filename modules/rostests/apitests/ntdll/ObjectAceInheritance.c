@@ -73,6 +73,36 @@ static const INHERITANCE_CASE Cases[] =
         { { 0x03, 0x000f000f, SidWorld } },
         { { 0x00, 0x000f0003, SidWorld } }
     },
+    {
+        L"D:(A;;GA;;;WD)(A;OICI;GA;;;CO)",
+        { { 0x00, 0x000f000f, SidObjectOwner }, { 0x0b, 0x000f000f, SidCreatorOwner } },
+        { { 0x00, 0x000f0003, SidObjectOwner } }
+    },
+    {
+        L"D:(A;;GA;;;WD)(A;OICIIO;0xf000f;;;CO)",
+        { { 0x00, 0x000f000f, SidObjectOwner }, { 0x0b, 0x000f000f, SidCreatorOwner } },
+        { { 0x00, 0x000f0003, SidObjectOwner } }
+    },
+    {
+        L"D:(A;;GA;;;WD)(A;OICIIO;0xf000f;;;WD)",
+        { { 0x03, 0x000f000f, SidWorld } },
+        { { 0x00, 0x000f0003, SidWorld } }
+    },
+    {
+        L"D:(A;;GA;;;WD)(A;CI;0xf000f;;;CO)",
+        { { 0x00, 0x000f000f, SidObjectOwner }, { 0x0a, 0x000f000f, SidCreatorOwner } },
+        { { 0 } }
+    },
+    {
+        L"D:(A;;GA;;;WD)(A;OICINP;0xf000f;;;CO)",
+        { { 0x00, 0x000f000f, SidObjectOwner } },
+        { { 0 } }
+    },
+    {
+        L"D:(A;OICI;0x1f000f;;;WD)",
+        { { 0x03, 0x000f000f, SidWorld } },
+        { { 0 } }
+    },
 };
 
 static
@@ -153,6 +183,37 @@ CheckDacl(
     }
 }
 
+static
+VOID
+TestExplicitMasks(VOID)
+{
+    static const EXPECTED_ACE Expected[MAX_ACES] = { { 0x00, 0x000f000f, SidWorld }, { 0x0b, 0x001f000f, SidWorld } };
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    PSECURITY_DESCRIPTOR Descriptor;
+    HANDLE Directory;
+    NTSTATUS Status;
+    BOOL Ret;
+
+    Ret = ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;0x1f000f;;;WD)(A;OICIIO;0x1f000f;;;WD)",
+                                                               SDDL_REVISION_1, &Descriptor, NULL);
+    ok(Ret, "The descriptor was not converted: %lu\n", GetLastError());
+    if (!Ret)
+        return;
+
+    InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, Descriptor);
+    Status = NtCreateDirectoryObject(&Directory, DIRECTORY_ALL_ACCESS, &ObjectAttributes);
+    ok(Status == STATUS_SUCCESS, "The directory was not created: 0x%lx\n", Status);
+    if (NT_SUCCESS(Status))
+    {
+        CheckDacl(Directory, Expected, 0, "created directory");
+        Status = NtSetSecurityObject(Directory, DACL_SECURITY_INFORMATION, Descriptor);
+        ok(Status == STATUS_SUCCESS, "The descriptor was not set: 0x%lx\n", Status);
+        CheckDacl(Directory, Expected, 0, "changed directory");
+        NtClose(Directory);
+    }
+    LocalFree(Descriptor);
+}
+
 START_TEST(ObjectAceInheritance)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
@@ -217,4 +278,6 @@ START_TEST(ObjectAceInheritance)
 
         NtClose(Root);
     }
+
+    TestExplicitMasks();
 }
