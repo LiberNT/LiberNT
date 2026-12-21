@@ -89,7 +89,6 @@ RunFault(PBYTE Code, BOOL Step)
         if (Seen[i].Code == EXCEPTION_ACCESS_VIOLATION)
         {
             ok(Seen[i].Address == (ULONG_PTR)Code + FAULT_OFFSET, "Step %d: fault at %p\n", Step, (PVOID)Seen[i].Address);
-            /* WoW64 reports the fault without the trap flag */
             ok(((Seen[i].EFlags & TRAP_FLAG) == 0) == IsWow64, "Step %d: fault EFlags 0x%lx\n", Step, Seen[i].EFlags);
         }
         else
