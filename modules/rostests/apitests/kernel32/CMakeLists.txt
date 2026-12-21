@@ -318,6 +318,7 @@ list(APPEND SOURCE
     WerRegisterFile.c
     WerRegistration.c
     WerReporting.c
+    UnknownLocale.c
     WideCharToMultiByte.c
     WorkingSetPressure.c
     WinSaferRestrictions.c

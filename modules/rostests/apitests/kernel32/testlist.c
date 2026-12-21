@@ -317,6 +317,7 @@ extern void func_WerCrashPrompt(void);
 extern void func_WerCrashReport(void);
 extern void func_WerHangReport(void);
 extern void func_WerReport(void);
+extern void func_UnknownLocale(void);
 extern void func_WideCharToMultiByte(void);
 extern void func_WorkingSetPressure(void);
 extern void func_WinSaferRestrictions(void);
@@ -654,6 +655,7 @@ const struct test winetest_testlist[] =
     { "WerCrashReport",              func_WerCrashReport },
     { "WerHangReport",               func_WerHangReport },
     { "WerReport",                   func_WerReport },
+    { "UnknownLocale", func_UnknownLocale },
     { "WideCharToMultiByte",         func_WideCharToMultiByte },
     { "WorkingSetPressure",          func_WorkingSetPressure },
     { "WinSaferRestrictions",        func_WinSaferRestrictions },

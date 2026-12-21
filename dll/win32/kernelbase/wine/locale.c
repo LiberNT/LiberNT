@@ -36,6 +36,7 @@
 #include "winuser.h"
 #include "winternl.h"
 #include "kernelbase.h"
+#include "../UnknownLocale.h"
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(nls);
@@ -661,7 +662,22 @@ static const struct geo_id *find_geo_name_entry( const WCHAR *name )
 }
 
 
-static const NLS_LOCALE_DATA *get_locale_by_name( const WCHAR *name, LCID *lcid )
+static const NLS_LOCALE_DATA *get_unknown_locale_data( const UNKNOWN_LOCALE *unknown )
+{
+    WCHAR name[UNKNOWN_LOCALE_CANDIDATE_LENGTH];
+    const NLS_LOCALE_LCNAME_INDEX *entry;
+    UINT i;
+
+    for (i = 0; i < UNKNOWN_LOCALE_CANDIDATES; i++)
+    {
+        if (!GetUnknownLocaleCandidate( unknown, i, name )) continue;
+        if ((entry = find_lcname_entry( name ))) return get_locale_data( entry->idx );
+    }
+    return get_locale_data( find_lcname_entry( LOCALE_NAME_INVARIANT )->idx );
+}
+
+
+static const NLS_LOCALE_DATA *get_known_locale_by_name( const WCHAR *name, LCID *lcid )
 {
     const NLS_LOCALE_LCNAME_INDEX *entry;
 
@@ -681,12 +697,24 @@ static const NLS_LOCALE_DATA *get_locale_by_name( const WCHAR *name, LCID *lcid 
 }
 
 
+static const NLS_LOCALE_DATA *get_locale_by_name( const WCHAR *name, LCID *lcid )
+{
+    const NLS_LOCALE_DATA *locale = get_known_locale_by_name( name, lcid );
+    UNKNOWN_LOCALE unknown;
+
+    if (locale || !ParseUnknownLocaleName( name, &unknown )) return locale;
+    *lcid = LOCALE_CUSTOM_UNSPECIFIED;
+    return get_unknown_locale_data( &unknown );
+}
+
+
 static const struct sortguid *get_language_sort( const WCHAR *name )
 {
     const NLS_LOCALE_LCNAME_INDEX *entry;
     const NLS_LOCALE_DATA *locale;
     WCHAR guidstr[39];
     const struct sortguid *ret;
+    UNKNOWN_LOCALE unknown;
     UNICODE_STRING str;
     LCID lcid;
     GUID guid;
@@ -703,7 +731,9 @@ static const struct sortguid *get_language_sort( const WCHAR *name )
         name = locale_strings + system_locale->sname + 1;
     }
 
-    if (!(entry = find_lcname_entry( name )))
+    if (!(entry = find_lcname_entry( name )) && ParseUnknownLocaleName( name, &unknown ))
+        entry = find_lcname_entry( locale_strings + get_unknown_locale_data( &unknown )->sname + 1 );
+    if (!entry)
     {
         WARN( "unknown locale %s\n", debugstr_w(name) );
         SetLastError( ERROR_INVALID_PARAMETER );
@@ -727,7 +757,7 @@ static const struct sortguid *get_language_sort( const WCHAR *name )
             }
             if (!name[0]) break;
             name = locale_strings + (SORTIDFROMLCID( lcid ) ? locale->sname : locale->sparent) + 1;
-            if (!(locale = get_locale_by_name( name, &lcid ))) break;
+            if (!(locale = get_known_locale_by_name( name, &lcid ))) break;
         }
         RegCloseKey( key );
     }
@@ -1636,6 +1666,38 @@ static int get_locale_info( const NLS_LOCALE_DATA *locale, LCID lcid, LCTYPE typ
 }
 
 
+static int get_unknown_locale_info( const UNKNOWN_LOCALE *unknown, const NLS_LOCALE_DATA *locale,
+                                    LCTYPE type, WCHAR *buffer, int len )
+{
+    const struct geo_id *geo = unknown->Region[0] ? find_geo_name_entry( unknown->Region ) : NULL;
+    WCHAR text[UNKNOWN_LOCALE_TEXT_LENGTH];
+    UNKNOWN_LOCALE_REGION region = { 0 };
+    ULONG number;
+
+    type |= LOCALE_NOUSEROVERRIDE;
+    region.HasLanguageData = locale->ilanguage != LOCALE_INVARIANT;
+    region.HasRegionData = region.HasLanguageData && locale->inotneutral && unknown->Region[0] &&
+                           !wcscmp( unknown->Region, locale_strings + locale->siso3166ctryname + 1 );
+    if (geo)
+    {
+        region.GeoId = geo->id;
+        region.DialCode = geo->dialcode;
+        if (geo->currsymbol[0]) region.CurrencySymbol = geo->currsymbol;
+        if (geo->currcode[0]) region.CurrencyCode = geo->currcode;
+    }
+
+    switch (GetUnknownLocaleValue( unknown, &region, type, text, &number ))
+    {
+    case UnknownLocaleString:
+        return locale_return_data( text, wcslen( text ) + 1, type, buffer, len );
+    case UnknownLocaleNumber:
+        return locale_return_number( number, type, buffer, len );
+    default:
+        return get_locale_info( locale, LOCALE_CUSTOM_UNSPECIFIED, type, buffer, len );
+    }
+}
+
+
 #ifdef __LIBERNT__
 struct japanese_era
 {
@@ -2109,7 +2171,7 @@ void init_locale( HMODULE module )
     if (!(user_locale = NlsValidateLocale( &user_lcid, 0 )))
     {
         if (GetEnvironmentVariableW( L"WINEUSERLOCALE", bufferW, ARRAY_SIZE(bufferW) ))
-            user_locale = get_locale_by_name( bufferW, &user_lcid );
+            user_locale = get_known_locale_by_name( bufferW, &user_lcid );
         if (!user_locale) user_locale = system_locale;
     }
     user_lcid = user_locale->ilanguage;
@@ -6480,7 +6542,8 @@ INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoW( LCID lcid, LCTYPE lctype, WCHAR *bu
 INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoEx( const WCHAR *name, LCTYPE info, WCHAR *buffer, INT len )
 {
     LCID lcid;
-    const NLS_LOCALE_DATA *locale = get_locale_by_name( name, &lcid );
+    const NLS_LOCALE_DATA *locale = get_known_locale_by_name( name, &lcid );
+    UNKNOWN_LOCALE unknown;
 
     TRACE( "%s 0x%lx %p %d\n", debugstr_w(name), info, buffer, len );
 
@@ -6491,6 +6554,8 @@ INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoEx( const WCHAR *name, LCTYPE info, WC
         return 0;
     }
 #endif
+    if (!locale && ParseUnknownLocaleName( name, &unknown ))
+        return get_unknown_locale_info( &unknown, get_unknown_locale_data( &unknown ), info, buffer, len );
     if (!locale)
     {
         SetLastError( ERROR_INVALID_PARAMETER );
@@ -7170,8 +7235,10 @@ BOOL WINAPI DECLSPEC_HOTPATCH IsValidLocale( LCID lcid, DWORD flags )
  */
 BOOL WINAPI DECLSPEC_HOTPATCH IsValidLocaleName( const WCHAR *locale )
 {
+    UNKNOWN_LOCALE unknown;
+
     if (locale == LOCALE_NAME_USER_DEFAULT) return FALSE;
-    return !!find_lcname_entry( locale );
+    return find_lcname_entry( locale ) || ParseUnknownLocaleName( locale, &unknown );
 }
 
 /******************************************************************************
@@ -7440,7 +7507,7 @@ LCID WINAPI DECLSPEC_HOTPATCH LocaleNameToLCID( const WCHAR *name, DWORD flags )
         SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
     }
-    if (!(flags & LOCALE_ALLOW_NEUTRAL_NAMES) && !locale->inotneutral)
+    if (!(flags & LOCALE_ALLOW_NEUTRAL_NAMES) && !locale->inotneutral && lcid != LOCALE_CUSTOM_UNSPECIFIED)
         lcid = locale->idefaultlanguage;
     return lcid;
 }
@@ -7531,7 +7598,7 @@ INT WINAPI DECLSPEC_HOTPATCH ResolveLocaleName( LPCWSTR name, LPWSTR buffer, INT
 {
     LCID lcid;
     UINT pos, datalen;
-    const NLS_LOCALE_DATA *locale = get_locale_by_name( name, &lcid );
+    const NLS_LOCALE_DATA *locale = get_known_locale_by_name( name, &lcid );
 
     if (!locale)
     {
@@ -7549,7 +7616,7 @@ INT WINAPI DECLSPEC_HOTPATCH ResolveLocaleName( LPCWSTR name, LPWSTR buffer, INT
             for (p = tmp + wcslen(tmp) - 1; p >= tmp; p--) if (*p == '-' || *p == '_') break;
             if (p <= tmp) break;
             *p = 0;
-            locale = get_locale_by_name( tmp, &lcid );
+            locale = get_known_locale_by_name( tmp, &lcid );
         }
     }
 
