@@ -368,7 +368,7 @@ WheaConfigureErrorSource(
 {
     if (SourceType >= WheaErrSrcTypeMax || SourceType >= 32 || Configuration == NULL)
         return STATUS_INVALID_PARAMETER;
-    if (InterlockedOr((volatile LONG *)&WheapConfiguredTypes, 1UL << SourceType) & (1UL << SourceType))
+    if (InterlockedOr((volatile LONG *)&WheapConfiguredTypes, 1U << SourceType) & (1U << SourceType))
         return STATUS_UNSUCCESSFUL;
     /* TODO: no platform error source exists to hand the configuration callbacks to */
     return STATUS_SUCCESS;
@@ -381,7 +381,7 @@ WheaUnconfigureErrorSource(
 {
     if (SourceType >= WheaErrSrcTypeMax || SourceType >= 32)
         return STATUS_INVALID_PARAMETER;
-    InterlockedAnd((volatile LONG *)&WheapConfiguredTypes, ~(1UL << SourceType));
+    InterlockedAnd((volatile LONG *)&WheapConfiguredTypes, ~(1U << SourceType));
     return STATUS_UNSUCCESSFUL;
 }
 
