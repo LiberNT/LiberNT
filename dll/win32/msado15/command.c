@@ -247,6 +247,15 @@ static HRESULT WINAPI parameters_Append(Parameters *iface, IDispatch *object)
     if (FAILED(hr))
         return hr;
 
+    LIST_FOR_EACH_ENTRY(item, &command->parameters, struct param_item, entry)
+    {
+        if (item->param == parameter)
+        {
+            _Parameter_Release(parameter);
+            return MAKE_ADO_HRESULT(adErrObjectInCollection);
+        }
+    }
+
     hr = validate_parameter_for_append(parameter);
     if (SUCCEEDED(hr))
     {

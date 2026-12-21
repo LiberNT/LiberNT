@@ -13,6 +13,7 @@
 #define ADO_E_INVALID_ARGUMENT ((HRESULT)0x800a0bb9)
 #define ADO_E_ITEM_NOT_FOUND ((HRESULT)0x800a0cc1)
 #define ADO_E_INVALID_PARAM_INFO ((HRESULT)0x800a0e7c)
+#define ADO_E_OBJECT_IN_COLLECTION ((HRESULT)0x800a0d27)
 
 static const CLSID CLSID_Command = {0x00000507, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 
@@ -325,7 +326,11 @@ TestAppend(IDispatch *Command, IDispatch *Collection)
     {
         CreateNamedParameter(Command, L"Extra", 1, Cases[i].Type, Cases[i].Size, &Parameter, S_OK);
         if (V_VT(&Parameter) == VT_DISPATCH && V_DISPATCH(&Parameter))
+        {
             Invoke(Collection, L"Append", DISPATCH_METHOD, &Parameter, 1, NULL, Cases[i].Status);
+            if (SUCCEEDED(Cases[i].Status))
+                Invoke(Collection, L"Append", DISPATCH_METHOD, &Parameter, 1, NULL, ADO_E_OBJECT_IN_COLLECTION);
+        }
         if (SUCCEEDED(Cases[i].Status))
             ++Count;
         CheckLong(Collection, L"Count", Count);
