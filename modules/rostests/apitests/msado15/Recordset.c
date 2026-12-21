@@ -311,6 +311,56 @@ TestCollect(void)
     IDispatch_Release(Recordset);
 }
 
+static IDispatch *
+OpenNavigationRecordset(void)
+{
+    IDispatch *Recordset = NewRecordset();
+
+    if (!Recordset)
+        return NULL;
+    PutLong(Recordset, L"CursorLocation", 3, S_OK);
+    PutLong(Recordset, L"LockType", 3, S_OK);
+    PutLong(Recordset, L"CacheSize", 3, S_OK);
+    if (OpenRecordset(Recordset))
+        return Recordset;
+    IDispatch_Release(Recordset);
+    return NULL;
+}
+
+static void
+PopulateNavigationRecordset(IDispatch *Recordset)
+{
+    LONG Index;
+    for (Index = 1; Index <= 5; ++Index)
+        AddRow(Recordset, 100 + Index);
+    Invoke(Recordset, L"Update", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+}
+
+static void
+TestAbsolutePosition(void)
+{
+    IDispatch *Recordset = OpenNavigationRecordset();
+
+    if (!Recordset)
+        return;
+    CheckLong(Recordset, L"AbsolutePosition", -1);
+    PopulateNavigationRecordset(Recordset);
+    Invoke(Recordset, L"MoveFirst", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", 1);
+    Invoke(Recordset, L"MoveNext", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", 2);
+    Invoke(Recordset, L"MoveLast", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", 5);
+    Invoke(Recordset, L"MoveNext", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", -3);
+    Invoke(Recordset, L"MoveFirst", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    Invoke(Recordset, L"MovePrevious", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckLong(Recordset, L"AbsolutePosition", -2);
+    Invoke(Recordset, L"Close", DISPATCH_METHOD, NULL, 0, NULL, S_OK);
+    CheckPropertyError(Recordset, L"AbsolutePosition", ADO_E_OBJECT_CLOSED);
+    IDispatch_Release(Recordset);
+}
+
 START_TEST(RecordsetConfiguration)
 {
     HRESULT hr = CoInitialize(NULL);
@@ -323,5 +373,6 @@ START_TEST(RecordsetConfiguration)
     TestPageCount();
     TestAddRows();
     TestCollect();
+    TestAbsolutePosition();
     CoUninitialize();
 }

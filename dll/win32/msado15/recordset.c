@@ -1909,10 +1909,69 @@ static HRESULT WINAPI recordset_get_Properties( _Recordset *iface, Properties **
     return E_NOTIMPL;
 }
 
+static IRowsetExactScroll *get_exact_scroll( struct recordset *recordset )
+{
+    if (!recordset->rowset_es)
+    {
+        HRESULT hr = IUnknown_QueryInterface( recordset->row_set, &IID_IRowsetExactScroll,
+                (void **)&recordset->rowset_es );
+        if (FAILED(hr) || !recordset->rowset_es)
+            recordset->rowset_es = NO_INTERFACE;
+    }
+    return recordset->rowset_es == NO_INTERFACE ? NULL : recordset->rowset_es;
+}
+
 static HRESULT WINAPI recordset_get_AbsolutePosition( _Recordset *iface, PositionEnum_Param *pos )
 {
+#ifdef __LIBERNT__
+    struct recordset *recordset = impl_from_Recordset( iface );
+    IRowsetExactScroll *scroll;
+    VARIANT bookmark;
+    const BYTE *data;
+    DBBKMARK len;
+    DBCOUNTITEM ordinal;
+    int buffer;
+    HRESULT hr;
+
+    TRACE( "%p, %p\n", recordset, pos );
+
+    if (!pos) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
+
+    *pos = adPosUnknown;
+    if (recordset->cursor_location != adUseClient && recordset->cursor_type == adOpenForwardOnly)
+        return S_OK;
+    if (!recordset->is_eof && !recordset->is_bof && !recordset->current_row)
+    {
+        hr = cache_get( recordset, TRUE );
+        if (FAILED(hr)) return hr;
+    }
+    if (!recordset->current_row)
+    {
+        if (recordset->is_bof && !recordset->is_eof) *pos = adPosBOF;
+        else if (recordset->is_eof && !recordset->is_bof) *pos = adPosEOF;
+        return S_OK;
+    }
+
+    if (!recordset->bookmark_hacc) return S_OK;
+    scroll = get_exact_scroll( recordset );
+    if (!scroll) return S_OK;
+    VariantInit( &bookmark );
+    hr = get_bookmark( recordset, recordset->current_row, &bookmark );
+    if (FAILED(hr)) return hr;
+    hr = get_bookmark_data( &bookmark, &data, &len, &buffer );
+    if (SUCCEEDED(hr))
+    {
+        hr = IRowsetExactScroll_GetExactPosition( scroll, 0, len, data, &ordinal, NULL );
+        release_bookmark_data( &bookmark );
+        if (hr == S_OK && ordinal && ordinal <= (DBCOUNTITEM)MAXLONG_PTR) *pos = ordinal;
+    }
+    VariantClear( &bookmark );
+    return hr;
+#else
     FIXME( "%p, %p\n", iface, pos );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI recordset_put_AbsolutePosition( _Recordset *iface, PositionEnum_Param pos )
@@ -2247,6 +2306,7 @@ static HRESULT WINAPI recordset_put_MaxRecords( _Recordset *iface, ADO_LONGPTR m
 static HRESULT WINAPI recordset_get_RecordCount( _Recordset *iface, ADO_LONGPTR *count )
 {
     struct recordset *recordset = impl_from_Recordset( iface );
+    IRowsetExactScroll *scroll;
     DBCOUNTITEM rows;
     HRESULT hr;
 
@@ -2256,17 +2316,10 @@ static HRESULT WINAPI recordset_get_RecordCount( _Recordset *iface, ADO_LONGPTR 
 
     if (recordset->state == adStateClosed) return MAKE_ADO_HRESULT( adErrObjectClosed );
 
-    if (!recordset->rowset_es)
-    {
-        hr = IUnknown_QueryInterface( recordset->row_set, &IID_IRowsetExactScroll,
-                (void**)&recordset->rowset_es );
-        if (FAILED(hr) || !recordset->rowset_es)
-            recordset->rowset_es = NO_INTERFACE;
-    }
-    if (recordset->rowset_es == NO_INTERFACE)
-        return S_OK;
+    scroll = get_exact_scroll( recordset );
+    if (!scroll) return S_OK;
 
-    hr = IRowsetExactScroll_GetExactPosition( recordset->rowset_es, 0, 0, 0, 0, &rows );
+    hr = IRowsetExactScroll_GetExactPosition( scroll, 0, 0, 0, 0, &rows );
     if (SUCCEEDED(hr))
         *count = rows;
     return S_OK;

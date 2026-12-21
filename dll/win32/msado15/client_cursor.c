@@ -584,7 +584,19 @@ static HRESULT WINAPI rowset_GetExactPosition(IRowsetExactScroll *iface, HCHAPTE
 
     TRACE("%p, %Id, %Iu, %p, %p, %p\n", rowset, chapter, bookmark_cnt, bookmarks, position, rows);
 
+#ifdef __LIBERNT__
+    if (position)
+    {
+        int ordinal;
+
+        if (bookmark_cnt != sizeof(ordinal) || !bookmarks) return DB_E_BADBOOKMARK;
+        memcpy(&ordinal, bookmarks, sizeof(ordinal));
+        if (ordinal < 1 || ordinal > rowset->row_cnt) return DB_E_BADBOOKMARK;
+        *position = ordinal;
+    }
+#else
     if (position) FIXME("not setting position\n");
+#endif
     if (rows) *rows = rowset->row_cnt;
     return S_OK;
 }
