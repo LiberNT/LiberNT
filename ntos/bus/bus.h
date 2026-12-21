@@ -33,7 +33,7 @@ struct _BUS_DEVICE
 {
     PDEVICE_OBJECT Self, Lower, Physical;
     PBUS_DEVICE Parent, Bridge, NextFunction;
-    BOOLEAN Fdo, Pci, Started, Removed;
+    BOOLEAN Fdo, Pci, Started, Absent, Reported, Missing;
     IO_REMOVE_LOCK RemoveLock;
     KMUTEX Lock;
     LIST_ENTRY Children, Link;

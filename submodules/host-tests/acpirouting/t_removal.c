@@ -39,7 +39,7 @@ typedef struct _BUS_DEVICE
     INTERFACE Interface, SystemInterface;
     void *Resources, *Node;
     int Fdo, Pci, RemoveLock, Deleted, References;
-    int PowerCalls, CurrentState, Removing;
+    int PowerCalls, CurrentState, Removing, Started, Reported, Missing;
 } BUS_DEVICE, *PBUS_DEVICE, *PDEVICE_OBJECT;
 typedef struct
 {
@@ -113,7 +113,7 @@ PoSetPowerState(PDEVICE_OBJECT Device, int Type, POWER_STATE State)
 static void
 AcquireBus(MUTEX *Lock)
 {
-    HOST_CHECK(Lock == &Bus.Lock && !Lock->OwnerThread && !AmlHeld);
+    HOST_CHECK(!Lock->OwnerThread && !AmlHeld);
     HOST_CHECK(Bus.References > 0);
     Lock->OwnerThread = KeGetCurrentThread();
 }
@@ -121,7 +121,7 @@ AcquireBus(MUTEX *Lock)
 static void
 ReleaseBus(MUTEX *Lock)
 {
-    HOST_CHECK(Lock == &Bus.Lock && Lock->OwnerThread == KeGetCurrentThread());
+    HOST_CHECK(Lock->OwnerThread == KeGetCurrentThread());
     HOST_CHECK(Bus.References > 0 && !AmlHeld);
     Lock->OwnerThread = 0;
 }
@@ -211,7 +211,7 @@ Complete(PIRP Irp)
 {
     HOST_CHECK(!Irp->Completed && !Irp->Child->RemoveLock);
     if (Irp->Stack.MajorFunction == IRP_MJ_PNP)
-        HOST_CHECK(Irp->IoStatus.Status == STATUS_SUCCESS && Irp->Child->Deleted);
+        HOST_CHECK(Irp->IoStatus.Status == STATUS_SUCCESS && (Irp->Child->Deleted || Irp->Child->Reported));
     HOST_CHECK(!Bus.Lock.OwnerThread && !AmlHeld);
     Irp->Completed = 1;
 }
@@ -289,7 +289,9 @@ TestPower(void)
 static void
 TestRemoval(void)
 {
-    BUS_DEVICE First = {0}, Middle = {0}, Last = {0}, Acpi = {0};
+    BUS_DEVICE First = {0}, Middle = {0}, Last = {0}, Acpi = {0}, Orphan = {0};
+    IRP Present = {.Child = &Acpi, .Stack = {.MajorFunction = IRP_MJ_PNP, .MinorFunction = IRP_MN_REMOVE_DEVICE}};
+    NTSTATUS Status;
     LINK *Head = &Bus.Children;
 
     Bus.Pci = 1;
@@ -311,7 +313,19 @@ TestRemoval(void)
 
     Bus.Pci = 0;
     Attach(&Acpi);
+    Acpi.Reported = Acpi.Started = 1;
+    Status = LbpDispatch(&Acpi, &Present);
+    HOST_CHECK(Status == STATUS_SUCCESS && Present.Completed);
+    HOST_CHECK(!Acpi.Deleted && !Acpi.Started && Bus.References == 1 && !Acpi.RemoveLock);
+    HOST_CHECK(Head->Flink == &Acpi.Link && Head->Blink == &Acpi.Link);
+    if (Acpi.Deleted)
+        return;
+    HOST_CHECK(!Acpi.Lock.OwnerThread && !Bus.Lock.OwnerThread);
+    Acpi.Missing = 1;
     Remove(&Acpi);
+    Attach(&Orphan);
+    Orphan.Reported = Bus.Missing = 1;
+    Remove(&Orphan);
     HOST_CHECK(!LbpFunctions && !Bus.References && Head->Flink == Head && Head->Blink == Head);
 }
 

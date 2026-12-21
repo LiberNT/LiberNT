@@ -19,7 +19,7 @@ typedef uint32_t ULONG;
 typedef uint64_t ULONGLONG;
 typedef struct { ULONG Count; PDEVICE_OBJECT Objects[1]; } DEVICE_RELATIONS, *PDEVICE_RELATIONS;
 typedef struct _LIST { struct _LIST *Flink; } LIST, *PLIST_ENTRY;
-typedef struct { LIST Link, Children; int Fdo, Lock; PDEVICE_OBJECT Self; } BUS_DEVICE, *PBUS_DEVICE;
+typedef struct { LIST Link, Children; int Fdo, Lock, Pci, Absent, Reported, Missing; PDEVICE_OBJECT Self; } BUS_DEVICE, *PBUS_DEVICE;
 typedef struct { struct { ULONG_PTR Information; } IoStatus; } IRP, *PIRP;
 
 #define ASSERT(x) do { if (!(x)) { fprintf(stderr, "%d: %s\n", __LINE__, #x); exit(1); } } while (0)
@@ -27,6 +27,9 @@ typedef struct { struct { ULONG_PTR Information; } IoStatus; } IRP, *PIRP;
 #define CONTAINING_RECORD(p,t,m) ((t *)((char *)(p) - offsetof(t,m)))
 #define MAXULONG UINT32_MAX
 #define MAXULONG_PTR UINTPTR_MAX
+#define NT_SUCCESS(s) ((s) == STATUS_SUCCESS)
+#define TRUE 1
+#define LbpRefreshAcpi(Device) STATUS_SUCCESS
 #define PAGED_CODE() ((void)0)
 #define KeWaitForSingleObject(lock,...) do { ASSERT(!*(lock)); *(lock) = 1; } while (0)
 #define KeReleaseMutex(lock,...) do { ASSERT(*(lock)); *(lock) = 0; } while (0)
@@ -71,6 +74,23 @@ int main(void)
     Result = (PDEVICE_RELATIONS)Irp.IoStatus.Information;
     ASSERT(Result->Count == 2 && Result->Objects[0] == &Existing && Result->Objects[1] == &Added);
     ASSERT(!Bus.Lock && Existing == 1 && Added == 1);
+    free(Result);
+    ASSERT(Child.Reported && !Child.Missing);
+    Child.Absent = 1;
+    Irp.IoStatus.Information = 0;
+    Fail = 1;
+    ASSERT(LbpRelations(&Bus, &Irp) == STATUS_INSUFFICIENT_RESOURCES);
+    ASSERT(!Bus.Lock && Child.Reported && !Child.Missing && Added == 1);
+    Fail = 0;
+    ASSERT(LbpRelations(&Bus, &Irp) == STATUS_SUCCESS);
+    Result = (PDEVICE_RELATIONS)Irp.IoStatus.Information;
+    ASSERT(Result->Count == 0 && Child.Missing && Added == 1);
+    free(Result);
+    Child.Absent = 0;
+    Irp.IoStatus.Information = 0;
+    ASSERT(LbpRelations(&Bus, &Irp) == STATUS_SUCCESS);
+    Result = (PDEVICE_RELATIONS)Irp.IoStatus.Information;
+    ASSERT(Result->Count == 0 && Child.Missing && Added == 1);
     free(Result);
     Irp.IoStatus.Information = 0;
     ASSERT(LbpRelations(&Child, &Irp) == STATUS_SUCCESS);

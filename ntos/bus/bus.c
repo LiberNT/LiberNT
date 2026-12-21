@@ -218,7 +218,11 @@ LbpRelations(PBUS_DEVICE Device, PIRP Irp)
         Count++;
     else
         for (Link = Device->Children.Flink; Link != &Device->Children; Link = Link->Flink)
-            Count++;
+        {
+            PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+            if (!Child->Absent && !Child->Missing)
+                Count++;
+        }
     if (Count > MAXULONG || Count > (MAXULONG_PTR - FIELD_OFFSET(DEVICE_RELATIONS, Objects)) / sizeof(PDEVICE_OBJECT))
     {
         KeReleaseMutex(&Device->Lock, FALSE);
@@ -244,8 +248,16 @@ LbpRelations(PBUS_DEVICE Device, PIRP Irp)
             for (Link = Device->Children.Flink; Link != &Device->Children; Link = Link->Flink)
             {
                 PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+                if (Child->Absent || Child->Missing)
+                {
+                    if (Child->Reported)
+                        Child->Missing = TRUE;
+                    continue;
+                }
+                ASSERT(List->Count < Count);
                 ObReferenceObject(Child->Self);
                 List->Objects[List->Count++] = Child->Self;
+                Child->Reported = TRUE;
             }
         }
         ASSERT(List->Count == Count);
@@ -574,10 +586,32 @@ LbpRemove(PBUS_DEVICE Device, PIRP Irp)
     PBUS_DEVICE Bus = Device->Parent;
 
     PAGED_CODE();
+    if (!Device->Fdo)
+    {
+        BOOLEAN Retain;
+        KeWaitForSingleObject(&Bus->Lock, Executive, KernelMode, FALSE, NULL);
+        Retain = Device->Reported && !Device->Missing && !Bus->Missing;
+        if (!Retain)
+            Device->Missing = TRUE;
+        KeReleaseMutex(&Bus->Lock, FALSE);
+        if (Retain)
+        {
+            KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+            Device->Started = FALSE;
+            if (Device->Interface.Buffer)
+                (void)IoSetDeviceInterfaceState(&Device->Interface, FALSE);
+            KeReleaseMutex(&Device->Lock, FALSE);
+            IoReleaseRemoveLock(&Device->RemoveLock, Irp);
+            return LbpComplete(Irp, STATUS_SUCCESS);
+        }
+    }
     IoReleaseRemoveLockAndWait(&Device->RemoveLock, Irp);
     Irp->IoStatus.Status = STATUS_SUCCESS;
     if (Device->Fdo)
     {
+        KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+        Device->Missing = TRUE;
+        KeReleaseMutex(&Device->Lock, FALSE);
         IoSkipCurrentIrpStackLocation(Irp);
         Status = IoCallDriver(Device->Lower, Irp);
         IoDetachDevice(Device->Lower);
@@ -609,7 +643,14 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
     {
         if (Stack->MinorFunction == IRP_MN_REMOVE_DEVICE)
             return LbpRemove(Device, Irp);
-        if (Stack->MinorFunction == IRP_MN_START_DEVICE)
+        if (Device->Fdo && Stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL)
+        {
+            KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+            Device->Missing = TRUE;
+            KeReleaseMutex(&Device->Lock, FALSE);
+            Forward = TRUE;
+        }
+        else if (Stack->MinorFunction == IRP_MN_START_DEVICE)
             Status = LbpStart(Device, Irp);
         else if (!Device->Fdo)
             Status = LbpPdo(Device, Irp, Stack);
