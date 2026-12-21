@@ -350,7 +350,13 @@ main(
         return 2;
 
     BOOLEAN Mirror = strcmp(argv[1], "mirror") == 0;
-    if (Mirror || strcmp(argv[1], "mixed") == 0 || strcmp(argv[1], "dual-firmware") == 0)
+    BOOLEAN Silent = strcmp(argv[1], "silent") == 0 || strcmp(argv[1], "dual-silent") == 0;
+    if (Silent)
+    {
+        PortCount = strcmp(argv[1], "dual-silent") == 0 ? 2 : 1;
+        CpInitializeFails = TRUE;
+    }
+    else if (Mirror || strcmp(argv[1], "mixed") == 0 || strcmp(argv[1], "dual-firmware") == 0)
     {
         PortCount = 2;
         CpInitializeFails = strcmp(argv[1], "dual-firmware") == 0;
@@ -385,6 +391,19 @@ main(
     }
 
     WriteThroughBootPaths();
+
+    if (Silent)
+    {
+        FwDebugAnnounce("test", FALSE);
+        if (CpInitializeCalls != 1 || CpPutByteCalls || DirectLength ||
+            FirmwareWriteCalls || FirmwareLength || SecondLength ||
+            ConfigureCalls[0] || ConfigureCalls[1])
+        {
+            fprintf(stderr, "unexpected serial activity after failed COM1 probe\n");
+            return 1;
+        }
+        return 0;
+    }
 
     if (PortCount == 2)
     {

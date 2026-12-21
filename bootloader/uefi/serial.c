@@ -145,8 +145,10 @@ UefiSerialProbe(VOID)
 
     /* Leave slow firmware ports alone unless required or explicitly selected. */
     Direct = FwArchHasDirectSerial();
+#ifndef UEFI_DIRECT_COM1
     if (!Direct)
         UefiSerialEnableFirmwareWrites();
+#endif
 
     if (!EFI_ERROR(BootServices->LocateHandleBuffer(ByProtocol, &UefiSerialIoGuid, NULL, &Count, &Handles)))
     {
@@ -558,6 +560,10 @@ FwDebugAnnounce(
                         (ULONG)(GlobalSystemTable->Hdr.Revision >> 16),
                         (ULONG)(GlobalSystemTable->Hdr.Revision & 0xFFFF));
     FwDebugPrint(Line);
+#ifdef UEFI_DIRECT_COM1
+    BootLogWrite(Direct ? "COM1 probe succeeded\n" : "COM1 probe failed\n");
+    BootLogWrite(UefiSerialFirmwareWrites ? "SerialIo enabled\n" : "SerialIo disabled\n");
+#endif
     if (UefiSerialCount == 0)
         FwDebugPrint("No firmware serial port\n");
 
