@@ -28,6 +28,7 @@
 #if defined(__LIBERNT__) || defined(__REACTOS__)
 #include "winmeta.h"
 #include "wine/winternl.h"
+#include "eventquery.h"
 #endif
 #include "wine/debug.h"
 
@@ -104,13 +105,6 @@ EVT_HANDLE WINAPI EvtSubscribe(EVT_HANDLE Session, HANDLE SignalEvent, LPCWSTR C
 }
 
 #if defined(__LIBERNT__) || defined(__REACTOS__)
-struct channel_path
-{
-    struct channel_path *next;
-    DWORD length;
-    WCHAR name[1];
-};
-
 struct channel_config
 {
     DWORD isolation;
@@ -131,17 +125,6 @@ enum channel_kind
     CHANNEL_PUBLISHER
 };
 
-struct event_query
-{
-    SRWLOCK lock;
-    struct channel_path *name;
-    DWORD flags;
-    BYTE *data;
-    DWORD size;
-    DWORD bytes;
-    DWORD offset;
-};
-
 struct channel_handle
 {
     LONG refs;
@@ -151,7 +134,7 @@ struct channel_handle
     struct channel_path *paths;
     struct channel_config *config;
     HANDLE log;
-    struct event_query *query;
+    PEVENT_QUERY query;
     EVENTLOGRECORD *record;
     LANGID language;
     WCHAR *files;
@@ -221,11 +204,7 @@ static void release_channel( struct channel_handle *channel )
 
     if (InterlockedDecrement( &channel->refs )) return;
     if (channel->log) CloseEventLog( channel->log );
-    if (channel->query)
-    {
-        if (channel->query->data) HeapFree( GetProcessHeap(), 0, channel->query->data );
-        HeapFree( GetProcessHeap(), 0, channel->query );
-    }
+    CloseEventQuery( channel->query );
     if (channel->files) HeapFree( GetProcessHeap(), 0, channel->files );
     if (channel->record) HeapFree( GetProcessHeap(), 0, channel->record );
     if (channel->config) HeapFree( GetProcessHeap(), 0, channel->config );
@@ -639,8 +618,6 @@ EVT_HANDLE WINAPI EvtQuery(EVT_HANDLE session, const WCHAR *path, const WCHAR *f
 {
     const DWORD directions = EvtQueryForwardDirection | EvtQueryReverseDirection;
     struct channel_handle *channel;
-    struct channel_path *name;
-    struct event_query *query;
     DWORD error;
 
     if (session)
@@ -654,58 +631,24 @@ EVT_HANDLE WINAPI EvtQuery(EVT_HANDLE session, const WCHAR *path, const WCHAR *f
         SetLastError( ERROR_INVALID_PARAMETER );
         return NULL;
     }
-    error = validate_channel_path( path );
-    if (error)
-    {
-        SetLastError( error );
-        return NULL;
-    }
-    if (filter && wcscmp( filter, L"*" ) != 0)
-    {
-        SetLastError( *filter ? ERROR_CALL_NOT_IMPLEMENTED : ERROR_EVT_INVALID_QUERY );
-        return NULL;
-    }
 
     channel = alloc_channel( CHANNEL_QUERY );
     if (!channel) return NULL;
     error = collect_channels( channel );
-    if (error) goto failed;
-    for (name = channel->paths; name; name = name->next)
-        if (!wcsicmp( name->name, path )) break;
-    if (!name)
+    if (!error) error = OpenEventQuery( channel->paths, path, filter, flags, &channel->query );
+    if (error)
     {
-        error = ERROR_EVT_CHANNEL_NOT_FOUND;
-        goto failed;
-    }
-    channel->query = query = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*query) );
-    if (!query)
-    {
-        error = ERROR_OUTOFMEMORY;
-        goto failed;
-    }
-    InitializeSRWLock( &query->lock );
-    query->name = name;
-    query->flags = EVENTLOG_SEQUENTIAL_READ;
-    query->flags |= (flags & EvtQueryReverseDirection) ? EVENTLOG_BACKWARDS_READ : EVENTLOG_FORWARDS_READ;
-    channel->log = OpenEventLogW( NULL, name->name );
-    if (!channel->log)
-    {
-        error = GetLastError();
-        goto failed;
+        release_channel( channel );
+        SetLastError( error );
+        return NULL;
     }
     return register_channel( channel );
-
-failed:
-    release_channel( channel );
-    SetLastError( error );
-    return NULL;
 }
 
 BOOL WINAPI EvtGetQueryInfo(EVT_HANDLE handle, EVT_QUERY_PROPERTY_ID id, DWORD size, EVT_VARIANT *buffer, DWORD *used)
 {
     struct channel_handle *channel;
-    const struct channel_path *name;
-    DWORD required, error;
+    DWORD error;
 
     if ((unsigned int)id >= EvtQueryPropertyIdEND || !used || (size && !buffer))
     {
@@ -714,28 +657,7 @@ BOOL WINAPI EvtGetQueryInfo(EVT_HANDLE handle, EVT_QUERY_PROPERTY_ID id, DWORD s
     }
     channel = acquire_channel( handle, CHANNEL_QUERY );
     if (!channel) return FALSE;
-    name = channel->query->name;
-    required = sizeof(*buffer) + (id == EvtQueryNames ? sizeof(WCHAR *) + name->length * sizeof(WCHAR) : sizeof(DWORD));
-    *used = required;
-    if (size < required) error = ERROR_INSUFFICIENT_BUFFER;
-    else
-    {
-        buffer->Count = 1;
-        if (id == EvtQueryNames)
-        {
-            buffer->Type = EvtVarTypeString | EVT_VARIANT_TYPE_ARRAY;
-            buffer->StringArr = (WCHAR **)(buffer + 1);
-            buffer->StringArr[0] = (WCHAR *)(buffer->StringArr + 1);
-            memcpy( buffer->StringArr[0], name->name, name->length * sizeof(WCHAR) );
-        }
-        else
-        {
-            buffer->Type = EvtVarTypeUInt32 | EVT_VARIANT_TYPE_ARRAY;
-            buffer->UInt32Arr = (UINT32 *)(buffer + 1);
-            buffer->UInt32Arr[0] = ERROR_SUCCESS;
-        }
-        error = ERROR_SUCCESS;
-    }
+    error = GetEventQueryProperty( channel->query, id, size, buffer, used );
     release_channel( channel );
     SetLastError( error );
     return !error;
@@ -797,65 +719,19 @@ BOOL WINAPI EvtClose(EVT_HANDLE handle)
 }
 
 #if defined(__LIBERNT__) || defined(__REACTOS__)
-static DWORD read_event_batch( HANDLE log, struct event_query *query )
-{
-    DWORD error, needed, bytes, size = query->size;
-    BYTE *data;
-
-    if (!size) size = 0x10000;
-    for (;;)
-    {
-        if (size != query->size)
-        {
-            data = HeapAlloc( GetProcessHeap(), 0, size );
-            if (!data) return ERROR_OUTOFMEMORY;
-            if (query->data) HeapFree( GetProcessHeap(), 0, query->data );
-            query->data = data;
-            query->size = size;
-        }
-        if (ReadEventLogW( log, query->flags, 0, query->data, query->size, &bytes, &needed )) break;
-        error = GetLastError();
-        if (error == ERROR_HANDLE_EOF) return ERROR_NO_MORE_ITEMS;
-        if (error != ERROR_INSUFFICIENT_BUFFER || needed <= size || needed > 0x7ffff) return error;
-        size = needed;
-    }
-    if (!bytes) return ERROR_NO_MORE_ITEMS;
-    if (bytes > query->size) return ERROR_INVALID_DATA;
-    query->offset = 0;
-    query->bytes = bytes;
-    return ERROR_SUCCESS;
-}
-
 static DWORD next_event( struct channel_handle *channel, EVT_HANDLE *result )
 {
-    struct event_query *query = channel->query;
     struct channel_handle *event;
-    const EVENTLOGRECORD *record;
-    DWORD error, remaining, name_size;
+    DWORD error;
 
-    if (query->offset == query->bytes)
-    {
-        error = read_event_batch( channel->log, query );
-        if (error) return error;
-    }
-    remaining = query->bytes - query->offset;
-    record = (const EVENTLOGRECORD *)(query->data + query->offset);
-    if (remaining < sizeof(*record) || record->Length < sizeof(*record) + 2 * sizeof(WCHAR) + sizeof(DWORD) ||
-        record->Length > remaining || (record->Length % sizeof(DWORD))) return ERROR_INVALID_DATA;
-
-    name_size = query->name->length * sizeof(WCHAR);
-    if (record->Length > MAXDWORD - name_size) return ERROR_INVALID_DATA;
     event = alloc_channel( CHANNEL_EVENT );
     if (!event) return ERROR_OUTOFMEMORY;
-    event->record = HeapAlloc( GetProcessHeap(), 0, record->Length + name_size );
-    if (!event->record)
+    error = ReadQueryEvent( channel->query, &event->record );
+    if (error)
     {
         release_channel( event );
-        return ERROR_OUTOFMEMORY;
+        return error;
     }
-    memcpy( event->record, record, record->Length );
-    memcpy( (BYTE *)event->record + record->Length, query->name->name, name_size );
-    query->offset += record->Length;
     *result = register_channel( event );
     return ERROR_SUCCESS;
 }
@@ -876,9 +752,7 @@ BOOL WINAPI EvtNext(EVT_HANDLE result_set, DWORD size, EVT_HANDLE *array, DWORD 
     {
         EVT_HANDLE event;
 
-        AcquireSRWLockExclusive( &channel->query->lock );
         error = next_event( channel, &event );
-        ReleaseSRWLockExclusive( &channel->query->lock );
         if (error) break;
         array[count++] = event;
     }
