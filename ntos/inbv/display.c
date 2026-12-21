@@ -781,6 +781,43 @@ InbvQueryBgrtInfo(
     return TRUE;
 }
 
+static
+NTSTATUS
+InbvStartMemoryDisplay(
+    _In_opt_ PINBV_VIRTUAL_FRAME_BUFFER VirtualFrameBuffer)
+{
+    static LONG Started;
+    LONG WasStarted;
+    NTSTATUS Status;
+
+    if (VirtualFrameBuffer == NULL || InbvGopFrameBufferValid) return STATUS_DEVICE_NOT_READY;
+    if (VirtualFrameBuffer->Buffer == NULL) return STATUS_INVALID_PARAMETER;
+    if (VirtualFrameBuffer->Size < VID_MEMORY_DISPLAY_SIZE) return STATUS_BUFFER_TOO_SMALL;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    WasStarted = InterlockedCompareExchange(&Started, 1, 0);
+    ASSERT((WasStarted == 0) || (WasStarted == 1));
+    if (WasStarted != 0) return STATUS_ALREADY_INITIALIZED;
+
+    Status = VidSetVirtualFrameBuffer(VirtualFrameBuffer->Buffer);
+    if (!NT_SUCCESS(Status))
+    {
+        WasStarted = InterlockedExchange(&Started, 0);
+        ASSERT(WasStarted == 1);
+        return Status;
+    }
+
+    InbvAcquireLock();
+    ASSERT(!InbvBootDriverInstalled);
+    ASSERT(InbvDisplayState == INBV_DISPLAY_STATE_LOST);
+    InbvBootDriverInstalled = TRUE;
+    InbvDisplayStringEnabled = TRUE;
+    InbvReleaseLock();
+
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 InbvSetVirtualFrameBuffer(
@@ -790,7 +827,7 @@ InbvSetVirtualFrameBuffer(
     PVOID Buffer = NULL;
     NTSTATUS Status;
 
-    if (!InbvBootDriverInstalled) return STATUS_DEVICE_NOT_READY;
+    if (!InbvBootDriverInstalled) return InbvStartMemoryDisplay(VirtualFrameBuffer);
 
     if (VirtualFrameBuffer != NULL)
     {
@@ -809,41 +846,6 @@ InbvSetVirtualFrameBuffer(
     InbvReleaseLock();
 
     return Status;
-}
-
-NTSTATUS
-NTAPI
-InbvStartMemoryDisplay(
-    _In_ ULONG Width,
-    _In_ ULONG Height)
-{
-    static LONG Started;
-    LONG WasStarted;
-
-    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-
-    if ((Width == 0) || (Height == 0)) return STATUS_INVALID_PARAMETER;
-    if (InbvBootDriverInstalled) return STATUS_ALREADY_INITIALIZED;
-
-    WasStarted = InterlockedCompareExchange(&Started, 1, 0);
-    ASSERT((WasStarted == 0) || (WasStarted == 1));
-    if (WasStarted != 0) return STATUS_ALREADY_INITIALIZED;
-
-    if (!VidInitializeMemory(Width, Height))
-    {
-        WasStarted = InterlockedExchange(&Started, 0);
-        ASSERT(WasStarted == 1);
-        return STATUS_UNSUCCESSFUL;
-    }
-
-    InbvAcquireLock();
-    ASSERT(!InbvBootDriverInstalled);
-    ASSERT(InbvDisplayState == INBV_DISPLAY_STATE_LOST);
-    InbvBootDriverInstalled = TRUE;
-    InbvDisplayStringEnabled = TRUE;
-    InbvReleaseLock();
-
-    return STATUS_SUCCESS;
 }
 
 NTSTATUS

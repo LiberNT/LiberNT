@@ -414,7 +414,6 @@ OslUsesFrameBufferVideo(
 {
     ASSERT(LoaderBlock != NULL);
 
-    /* UEFI has no legacy VGA screen to fall back on: without a frame buffer the boot screen is drawn in memory */
     return (FrameBufferData != NULL) || (LoaderBlock->FirmwareInformation.FirmwareTypeEfi != 0);
 }
 
