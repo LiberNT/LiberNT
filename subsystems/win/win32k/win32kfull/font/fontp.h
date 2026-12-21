@@ -20,6 +20,7 @@
 #include <wine/rbtree.h>
 #include "../../include/fontbackend.h"
 #include "../../include/w32kumfd.h"
+#include "../../include/w32kdwm.h"
 
 #ifndef CP_ACP
 #define CP_ACP 0
@@ -340,6 +341,8 @@ VOID W32kUmfdThreadExit(_In_ PETHREAD Thread);
 INT W32kUmfdAddMemoryFont(_In_reads_bytes_(Size) const VOID *Data, _In_ SIZE_T Size, _In_ UINT Flags,
                           _Out_ PULONG MemoryId);
 VOID W32kUmfdRemoveMemoryFont(_In_ ULONG MemoryId);
+BOOLEAN W32kMemoryFontOwned(_In_ ULONG MemoryId);
+ULONG W32kProcessMemoryFont(_In_ HANDLE ProcessId);
 INT W32kUmfdEscape(_In_ INT InputSize, _In_reads_bytes_opt_(InputSize) PCSTR Input, _In_ INT OutputSize,
                    _Out_writes_bytes_opt_(OutputSize) PSTR Output);
 VOID W32kFontHostRegistered(VOID);
@@ -384,4 +387,5 @@ BOOL GreGetFontFileInfo(DWORD instance_id, DWORD file_index, struct font_fileinf
 BOOL GreGetCharWidthInfo(HDC hdc, struct char_width_info *info);
 UINT font_init(void);
 void release_gdi_font(struct gdi_font *font);
-extern ERESOURCE font_lock;
+ERESOURCE *W32kFontLockOf(VOID);
+#define font_lock (*W32kFontLockOf())

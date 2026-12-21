@@ -25,12 +25,20 @@
 #include <winuser.h>
 #include <pseh/pseh2.h>
 
+#include <libernt/lntspi.h>
 #include "../include/w32kbase.h"
 #include "../include/w32kfull.h"
 #include "screen.h"
+#include "fullsess.h"
 
 #ifndef STARTF_USESHOWWINDOW
 #define STARTF_USESHOWWINDOW 0x00000001
+#endif
+#ifndef STARTF_USESIZE
+#define STARTF_USESIZE 0x00000002
+#endif
+#ifndef STARTF_USEPOSITION
+#define STARTF_USEPOSITION 0x00000004
 #endif
 /* Wine user32 passes its private scroll flags through to the services */
 #ifndef SIF_RETURNPREV
@@ -61,6 +69,7 @@
 #define W32K_TAG_WINDOW_REGION 'gR3W'
 #define W32K_TAG_IME_HOTKEY 'hI3W'
 #define W32K_TAG_GHOST 'hG3W'
+#define W32K_TAG_COMPOSE 'oC3W'
 
 #define W32K_MAX_CLASS_EXTRA 40
 #define W32K_MAX_WINDOW_EXTRA 0x10000
@@ -70,6 +79,10 @@
 #define W32K_SYSTEM_TIMER_FLAG 0x40000000UL
 #define W32K_SYSTEM_TIMER_CARET 0xFFFF
 #define W32K_SYSTEM_TIMER_TRACK_MOUSE 0xFFFA
+/* FIXME: the id Windows gives its window flash timer is not measured */
+#define W32K_SYSTEM_TIMER_FLASH 0xFFF9
+/* FIXME: the id Windows gives its MNS_AUTODISMISS timer is not measured */
+#define W32K_SYSTEM_TIMER_MENU_DISMISS 0xFFF8
 
 #ifndef MAXINTATOM
 #define MAXINTATOM 0xC000
@@ -96,6 +109,8 @@ NTKERNELAPI PPEB NTAPI PsGetProcessPeb(_In_ PEPROCESS Process);
 #define W32K_DPI_CONTEXT_PER_MONITOR_AWARE 0x00000012UL
 
 typedef struct _W32K_DCE W32K_DCE, *PW32K_DCE;
+typedef struct _W32K_REDIRECTION W32K_REDIRECTION, *PW32K_REDIRECTION;
+typedef struct _W32K_SURFACE W32K_SURFACE, *PW32K_SURFACE;
 
 typedef struct _W32K_CLASS
 {
@@ -103,6 +118,7 @@ typedef struct _W32K_CLASS
     PW32K_PROCESS Owner;
     RTL_ATOM Atom;
     USHORT Flags;
+    USHORT NameOffset;
     ULONG Style;
     LONG ClassExtra;
     LONG WindowExtra;
@@ -112,6 +128,7 @@ typedef struct _W32K_CLASS
     ULONG Fnid;
     ULONG_PTR Icon;
     ULONG_PTR IconSmall;
+    ULONG_PTR SystemIconSmall;
     ULONG_PTR Cursor;
     ULONG_PTR Background;
     ULONG_PTR MenuNameA;
@@ -179,14 +196,18 @@ struct _W32K_WINDOW
     ULONG PaintFlags;
     HICON Icon;
     HICON SmallIcon;
+    HICON SystemSmallIcon;
     PW32K_RGN WindowRegion;
     COLORREF LayeredKey;
     ULONG LayeredFlags;
     BYTE LayeredAlpha;
     ULONG ContextHelpId;
     ULONG DisplayAffinity;
+    ULONG FlashFlags;
+    UINT FlashCount;
     PW32K_SCROLL_VIEW Scroll;
     HANDLE InputContext;
+    HWND LastActivePopup;
     PW32K_UIPI_FILTER MessageFilter;
     PWSTR BlockReason;
     LIST_ENTRY TooltipDismissLink;
@@ -206,6 +227,30 @@ struct _W32K_WINDOW
     ULONG Band;
     ULONG ClientState;
     HWND InheritMonitor;
+    PW32K_REDIRECTION Redirection;
+    /* The composition attributes the window keeps itself: the accent policy and the dark mode colors */
+    ULONG AccentPolicy[4];
+    BOOLEAN DarkModeColors;
+    ULONG CornerStyle;
+    ULONG BackdropType;
+    /* The flags an error reporting component registered the window with as its dialog */
+    ULONG ErrorReportingDialog;
+    HWND ModernAppWindow;
+    DWORD AppImeLevel;
+    struct _W32K_MAG_CONTEXT *MagContexts;
+    LIST_ENTRY VisualIdLink;
+    LUID VisualId;
+    BOOLEAN HasVisualId;
+    ULONG ForcedDpi;
+    HWND CoreWindowHost;
+    DWORD CoreWindowRole;
+    HWND BridgeChild;
+    PVOID EdgyListener;
+    DWORD EdgyLocation;
+    UCHAR DCompTargets;
+    BOOLEAN LayoutUpdating;
+    HWND DelegateTarget;
+    HWND HandwritingTarget;
 };
 
 #define W32K_BEHAVIOR_CHILD_NOACTIVATE 0x00000001UL
@@ -219,6 +264,10 @@ struct _W32K_WINDOW
 #define W32K_BEHAVIOR_DPI_CHANGES_DEFERRED 0x00000100UL
 #define W32K_BEHAVIOR_MODERN_KEYBOARD_INTERCEPT 0x00000200UL
 #define W32K_BEHAVIOR_MESSAGE_BOX 0x00000400UL
+#define W32K_BEHAVIOR_IMMERSIVE_OWNER_DISABLED 0x00000800UL
+#define W32K_BEHAVIOR_MIRROR_RENDERING 0x00001000UL
+#define W32K_BEHAVIOR_OVERLAY 0x00002000UL
+#define W32K_BEHAVIOR_CUSTOM_DOCK_TARGETS 0x00004000UL
 
 #define W32K_WINDOW_KERNEL_DESTROYED 0x00010000UL
 #define W32K_WINDOW_NCCREATED 0x00020000UL
@@ -233,6 +282,7 @@ struct _W32K_WINDOW
 #define W32K_WINDOW_TOUCHPAD_CAPABLE 0x04000000UL
 #define W32K_WINDOW_INTERCEPT 0x08000000UL
 #define W32K_WINDOW_CLOAKED_NOTIFY 0x10000000UL
+#define W32K_WINDOW_PAINT_HID_CARET 0x20000000UL
 #define W32K_WINDOW_LAYERED_DRAWN 0x40000000UL
 
 /* Not in the SDK: sent at the end of a move or size loop, wParam TRUE unless the window is minimized */
@@ -252,6 +302,8 @@ struct _W32K_WINDOW
 #define W32K_WM_IME_INTERNAL 0x0287
 #define W32K_IME_INTERNAL_ACTIVATE 0x17
 #define W32K_IME_INTERNAL_DEACTIVATE 0x18
+#define W32K_IME_INTERNAL_HKL_ACTIVATE 0x19
+#define W32K_IME_INTERNAL_HKL_DEACTIVATE 0x20
 
 /* DCX_USESTYLE is not in the SDK: GetDC and GetWindowDC take the clipping flags from the window style */
 #define W32K_DCX_USESTYLE 0x00010000UL
@@ -282,6 +334,11 @@ typedef struct _W32K_POSTED_MESSAGE
     LIST_ENTRY Link;
     MSG Message;
     LPARAM ExtraInfo;
+    PUCHAR DdeData;
+    ULONG DdeSize;
+    BOOLEAN DdePacked;
+    BOOLEAN Busy;
+    BOOLEAN Dropped;
 } W32K_POSTED_MESSAGE, *PW32K_POSTED_MESSAGE;
 
 typedef struct _W32K_INPUT_MESSAGE
@@ -379,6 +436,8 @@ typedef struct _W32K_MENU_STATE
     BOOLEAN Exit;
     BOOLEAN SysKey;
     BOOLEAN F10Key;
+    BOOLEAN Popup;
+    BOOLEAN SystemMenu;
 } W32K_MENU_STATE, *PW32K_MENU_STATE;
 
 /* The scroll bar the thread tracks with the mouse */
@@ -413,6 +472,7 @@ struct _W32K_QUEUE
     ULONG ChangedMask;
     BOOLEAN QuitPosted;
     BOOLEAN Exiting;
+    BOOLEAN WindowsPublished;
     INT QuitCode;
     ULONG PaintCount;
     ULONG_PTR NextTimerId;
@@ -423,6 +483,9 @@ struct _W32K_QUEUE
     INPUT_MESSAGE_SOURCE MessageSource;
     INPUT_MESSAGE_SOURCE SendMessageSource;
     WCHAR PacketChar;
+    ULONG AltNumpadValue;
+    UCHAR AltNumpadDigits;
+    BOOLEAN AltNumpadAnsi;
     MSG LastClick;
     struct _W32K_HOOK *CurrentHook;
     PVOID CurrentRawInput;
@@ -448,16 +511,27 @@ struct _W32K_QUEUE
     LIST_ENTRY DispatchNotifications;
     ULONG StateFlags;
     ULONG SystemThreadFlags;
+    ULONG LastReadTime;
+    ULONG MessagePumpHooks;
+    ULONG QueueMergeSetting;
+    ULONG TsfEventState;
+    BOOLEAN WaitForQueueAttach;
+    BOOLEAN InputBlocked;
+    BOOLEAN IamAccess;
 };
 
 #define W32K_QS_EVENT 0x2000UL
+/* IsHungAppWindow: a thread that has not read its queue for 5 seconds and is not waiting for input is hung */
+#define W32K_HUNG_APP_TIMEOUT 5000
 
 typedef enum _W32K_QUEUE_EVENT_TYPE
 {
     W32kQueueEventDeactivate,
     W32kQueueEventActivate,
     W32kQueueEventShowWindow,
-    W32kQueueEventDestroyImeWindow
+    W32kQueueEventDestroyImeWindow,
+    W32kQueueEventActivateShown,
+    W32kQueueEventSetWindowPos
 } W32K_QUEUE_EVENT_TYPE;
 
 typedef struct _W32K_QUEUE_EVENT
@@ -467,6 +541,7 @@ typedef struct _W32K_QUEUE_EVENT
     HWND Window;
     DWORD OtherThreadId;
     INT ShowCommand;
+    WINDOWPOS Position;
 } W32K_QUEUE_EVENT, *PW32K_QUEUE_EVENT;
 
 typedef struct _W32K_FULL_DESKTOP
@@ -510,6 +585,9 @@ typedef struct _W32K_FULL_PROCESS
     PW32K_PROCESS_IDLE Idle;
     ULONG StartupFlags;
     USHORT StartupShow;
+    BOOLEAN StartupCaptured;
+    POINT StartupPosition;
+    SIZE StartupSize;
     ULONG DpiContext;
     BOOLEAN ImeDisabled;
     BOOLEAN MouseInPointerSet;
@@ -520,8 +598,20 @@ typedef struct _W32K_FULL_PROCESS
     ORIENTATION_PREFERENCE OrientationPreference;
     BOOLEAN RestrictionExempt;
     struct _W32K_TOUCH_INJECTION *TouchInjection;
+    struct _W32K_SYNTHETIC_POINTER *SyntheticPointers;
+    ULONG_PTR SyntheticPointerSerial;
     ULONG WheelRouting;
     ULONG InteractionFlags;
+    ULONG ApiHookGeneration;
+    BOOLEAN ApiHookLoaded;
+    BOOLEAN ApiHookLoading;
+    BOOLEAN MmcssEnabled;
+    BOOLEAN WindowFilteringDisabled;
+    BOOLEAN UIAccessZorder;
+    BOOLEAN MouseInPointerAutoPromote;
+    BOOLEAN MouseInPointerPromote;
+    BOOLEAN NumpadTranslationForced;
+    ULONG LpkEntryPoints;
 } W32K_FULL_PROCESS, *PW32K_FULL_PROCESS;
 
 /* An entry of the property list user32 reads through NtUserBuildPropList */
@@ -548,10 +638,12 @@ typedef struct _W32K_RAW_INPUT
 {
     W32K_USER_OBJECT Header;
     RAWINPUTHEADER Head;
+    /* A HID input carries its reports past the end of the union */
     union
     {
         RAWKEYBOARD Keyboard;
         RAWMOUSE Mouse;
+        RAWHID Hid;
     } Data;
 } W32K_RAW_INPUT, *PW32K_RAW_INPUT;
 
@@ -563,10 +655,21 @@ C_ASSERT(W32kUserWindow == W32K_USER_TYPE_WINDOW);
 C_ASSERT(W32kUserMenu == W32K_USER_TYPE_MENU);
 
 VOID W32kFreeWindowHotKeys(_In_ PW32K_WINDOW Window);
+LRESULT W32kSetWindowHotKeyLocked(_In_ PW32K_WINDOW Window, _In_ WPARAM WParam);
+LRESULT W32kGetWindowHotKeyLocked(_In_ PW32K_WINDOW Window);
+PW32K_WINDOW W32kFindLogonNotifyWindow(VOID);
+BOOLEAN W32kIsLogonProcess(_In_ PEPROCESS Process);
+BOOLEAN W32kDispatchHotKeyLocked(_In_ UCHAR VirtualKey, _In_ UINT Modifiers, _In_ BOOLEAN Repeat);
 NTSTATUS W32kInitializeGdiObjects(VOID);
 NTSTATUS W32kInitializeDcs(VOID);
 NTSTATUS W32kFontInitialize(VOID);
 VOID NTAPI W32kFontSmoothingChanged(_In_ ULONG Smoothing, _In_ ULONG Type, _In_ ULONG Orientation);
+VOID NTAPI W32kKeyboardLayoutChanged(_In_ PW32K_THREAD W32Thread, _In_ HKL Layout, _In_ BOOLEAN Activated, _In_ BOOLEAN TellShell);
+VOID NTAPI W32kKeyboardLayoutLeaving(_In_ PW32K_THREAD W32Thread, _In_opt_ HKL Layout);
+VOID NTAPI W32kWallpaperChanged(_In_ const W32K_WALLPAPER_SETTINGS *Settings, _In_ BOOLEAN Load, _In_ UINT Flags);
+BOOL W32kPaintWallpaperLocked(_In_ HDC Dc);
+BOOL translate_charset_info(_In_ DWORD *Source, _Out_ CHARSETINFO *Charset, _In_ DWORD Flags);
+NTSYSAPI extern USHORT NlsAnsiCodePage;
 BOOL W32kFillDcBackground(_In_ HDC Handle, _In_opt_ const RECT *Device, _In_ ULONG_PTR Background);
 VOID W32kUmfdThreadExit(_In_ PETHREAD Thread);
 NTSTATUS W32kCreateSystemColorObjects(VOID);
@@ -575,8 +678,10 @@ HBRUSH W32kGetGrayBrush(VOID);
 VOID W32kGdiProcessExit(_In_ PW32K_PROCESS W32Process);
 VOID W32kFreeThreadHotKeys(_In_ PW32K_THREAD W32Thread);
 
-extern PRTL_ATOM_TABLE W32kUserAtomTable;
-extern LIST_ENTRY W32kSystemClasses;
+PRTL_ATOM_TABLE *W32kUserAtomTableOf(VOID);
+#define W32kUserAtomTable (*W32kUserAtomTableOf())
+LIST_ENTRY *W32kSystemClassesOf(VOID);
+#define W32kSystemClasses (*W32kSystemClassesOf())
 
 FORCEINLINE
 PW32K_QUEUE
@@ -648,9 +753,28 @@ struct _W32K_CURSOR;
 NTSTATUS W32kInitializeCursors(VOID);
 BOOLEAN W32kAdoptSystemCursor(_Inout_ struct _W32K_CURSOR *Cursor);
 BOOL W32kReplaceSystemCursor(_Inout_ struct _W32K_CURSOR *System, _In_ HCURSOR SourceHandle);
+BOOLEAN W32kGetCursorImage(_In_ PVOID Cursor, _In_ UINT Step, _Out_ PW32K_CURSOR_FRAME Image, _Out_ PULONG Delay, _Out_ PUINT Steps);
+PVOID W32kCursorForDpi(_In_opt_ PVOID Cursor, _In_ UINT Dpi);
+
+/* apihook.c */
+BOOLEAN W32kLoadUserApiHook(_In_ PW32K_THREAD W32Thread);
+VOID W32kApiHookProcessExit(_In_ PW32K_PROCESS W32Process);
+
+/* screenptr.c */
+VOID W32kRefreshScreenPointer(_In_ BOOLEAN ShapeChanged);
+VOID NTAPI W32kScreenPointerMoved(_In_ BOOLEAN DisplayChanged);
+VOID W32kStepScreenPointer(VOID);
+PKTIMER W32kScreenPointerTimer(VOID);
+VOID W32kSetPointerComposed(_In_ BOOLEAN Composed);
+VOID W32kSetSoftwarePointer(_In_ BOOLEAN Software);
+BOOLEAN W32kAnnounceSoftwarePointer(VOID);
+VOID W32kGetComposedPointer(_Out_ PHANDLE Cursor, _Out_ PULONG Step);
 
 /* syscursor.c */
 VOID W32kLoadSystemCursors(VOID);
+VOID W32kLoadSystemIcons(VOID);
+HICON W32kSystemWindowIcon(VOID);
+VOID NTAPI W32kCursorSchemeChanged(_In_ BOOLEAN DefaultUser);
 
 /* dpi.c */
 ULONG W32kThreadDpiContext(_In_ PW32K_THREAD W32Thread);
@@ -667,11 +791,16 @@ PW32K_WINDOW W32kValidateWindow(_In_opt_ HWND Handle);
 NTSTATUS W32kCreateDesktopWindows(_Inout_ PW32K_DESKTOP Desktop);
 VOID W32kDestroyDesktopWindows(_Inout_ PW32K_DESKTOP Desktop);
 VOID W32kDestroyThreadWindows(_Inout_ PW32K_THREAD W32Thread);
+BOOLEAN NTAPI W32kThreadHoldsDesktop(_In_ PW32K_THREAD W32Thread);
+VOID NTAPI W32kThreadDesktopChanged(_In_ PW32K_THREAD W32Thread);
+VOID NTAPI W32kInputDesktopSwitched(_In_ PW32K_DESKTOP Desktop);
+VOID NTAPI W32kDesktopDisplayChanged(_In_ PW32K_DESKTOP Desktop, _In_ ULONG BitsPerPixel, _In_ ULONG Width, _In_ ULONG Height);
 BOOLEAN W32kDestroyWindow(_Inout_ PW32K_WINDOW Window);
 VOID W32kUpdateWindowView(_In_ PW32K_WINDOW Window);
 VOID W32kLinkWindow(_Inout_ PW32K_WINDOW Window, _In_ PW32K_WINDOW Parent, _In_opt_ HWND InsertAfter);
 PW32K_WINDOW W32kGetDesktopWindow(_In_ PW32K_DESKTOP Desktop);
 HWND NTAPI W32kTopLevelWindow(_In_ HWND Handle);
+BOOLEAN NTAPI W32kWindowScreenRect(_In_ HWND Handle, _Out_ PRECT Rect);
 BOOLEAN W32kIsChildOf(_In_ PW32K_WINDOW Window, _In_ PW32K_WINDOW Parent);
 LRESULT NTAPI W32kDesktopServerProc(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam);
 LRESULT NTAPI W32kMessageServerProc(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam);
@@ -679,9 +808,17 @@ BOOLEAN W32kSetWindowText(_Inout_ PW32K_WINDOW Window, _In_opt_ PCUNICODE_STRING
 
 /* winpos.c */
 BOOLEAN W32kSetWindowPos(_Inout_ PW32K_WINDOW Window, _In_opt_ HWND InsertAfter, _In_ INT X, _In_ INT Y, _In_ INT Width, _In_ INT Height, _In_ UINT Flags);
+BOOLEAN W32kPostWindowPosEvent(_In_ PW32K_WINDOW Window, _In_ const WINDOWPOS *Position);
 BOOLEAN W32kShowWindow(_Inout_ PW32K_WINDOW Window, _In_ INT Command);
+HWND W32kSetParentLocked(_Inout_ PW32K_WINDOW Window, _In_opt_ HWND ParentHandle);
+VOID W32kFlashTimerExpired(_Inout_ PW32K_WINDOW Window);
+VOID W32kStopFlashOnForeground(_Inout_ PW32K_WINDOW Window);
+VOID W32kFlashTaskButton(_Inout_ PW32K_WINDOW Window);
+BOOLEAN W32kIsThreadHung(_In_ PW32K_THREAD W32Thread);
+VOID NTAPI W32kKeyboardIndicatorsChanged(_In_ USHORT Indicators);
 MINMAXINFO W32kGetMinMaxInfo(_Inout_ PW32K_WINDOW Window);
 UINT W32kMinMaximize(_Inout_ PW32K_WINDOW Window, _In_ UINT Command, _Out_ PRECT Rect);
+VOID NTAPI W32kRefitMaximizedWindows(_In_ PW32K_DESKTOP Desktop);
 VOID W32kGetWindowPlacementLocked(_Inout_ PW32K_WINDOW Window, _Out_ PWINDOWPLACEMENT Placement);
 VOID W32kGetWindowParentRect(_In_ PW32K_WINDOW Window, _Out_ PRECT Rect);
 BOOLEAN W32kIsWindowShown(_In_ PW32K_WINDOW Window);
@@ -701,13 +838,46 @@ BOOLEAN NTAPI W32kDeleteDce(_In_ HDC Handle);
 HDC W32kGetDcEx(_In_ PW32K_WINDOW Window, _In_opt_ HRGN ClipRegion, _In_ ULONG Flags);
 BOOLEAN W32kReleaseDc(_In_ HDC Handle, _In_ BOOLEAN EndPaint);
 BOOLEAN W32kGetWindowVisibleRegion(_In_ PW32K_WINDOW Window, _In_ ULONG Flags, _Out_ PW32K_RGN Region);
+VOID W32kChangeRedirectionParentInDces(_In_ PW32K_WINDOW TopLevel);
+VOID W32kReleaseRedirectedDces(_In_ PW32K_SURFACE Surface);
+
+/* redirect.c */
+PW32K_WINDOW W32kRedirectionTopLevel(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kIsComposedTopLevel(_In_ PW32K_WINDOW TopLevel);
+HANDLE W32kGetPropertyByName(_In_ PW32K_WINDOW Window, _In_ PCWSTR Name);
+VOID W32kCompositionWindowChanged(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kPrintComposedWindow(_In_ PW32K_WINDOW Window, _In_ HDC Target, _In_ BOOLEAN ClientOnly);
+VOID W32kPrepareScreenRead(_In_opt_ HDC Source);
+BOOLEAN W32kIsScreenDc(_In_opt_ HDC Handle);
+BOOLEAN W32kIsRedirectedTopLevel(_In_ PW32K_WINDOW TopLevel);
+PW32K_REDIRECTION W32kCreateOrGetRedirectionBitmap(_Inout_ PW32K_WINDOW TopLevel);
+PW32K_SURFACE W32kRedirectionSurface(_In_ PW32K_REDIRECTION Redirection);
+VOID W32kCleanupWindowRedirection(_Inout_ PW32K_WINDOW Window);
+
+/* lntspi.c */
+const LNTSCROLLMETRICS *W32kLntScrollMetrics(VOID);
+const LNTWINDOWSHADOW *W32kLntWindowShadow(VOID);
+BOOLEAN NTAPI W32kPrivateSystemParameter(_In_ UINT Action, _Inout_updates_bytes_(Size) PVOID Buffer, _In_ ULONG Size);
+
+/* compose.c */
+BOOLEAN W32kIsCompositorAttached(VOID);
+BOOLEAN W32kIsCompositorCaller(VOID);
+VOID W32kFreeMagContexts(_Inout_ PW32K_WINDOW Window);
+VOID W32kForgetVisualIdentifier(_Inout_ PW32K_WINDOW Window);
+VOID W32kDestroyWindowPalmZones(_In_ PW32K_WINDOW Window);
+INT W32kDwmEscape(_In_ INT InputSize, _In_reads_bytes_opt_(InputSize) const char *Input);
+VOID W32kComposeProcessExit(_In_ PEPROCESS Process);
+VOID W32kCompositionDesktopChanged(VOID);
+VOID W32kCompositionWindowHiding(_In_ PW32K_WINDOW Window);
 
 /* paint.c */
 VOID W32kRedrawWindow(_Inout_ PW32K_WINDOW Window, _In_opt_ const W32K_RGN *Region, _In_ ULONG Flags);
+VOID NTAPI W32kSysColorsSet(_In_ PW32K_DESKTOP Desktop);
+VOID NTAPI W32kSettingChanged(_In_ PW32K_DESKTOP Desktop, _In_ UINT Action, _In_ PCWSTR Area);
 PW32K_WINDOW W32kFindWindowToRepaint(_In_ PW32K_THREAD W32Thread, _In_opt_ HWND Parent);
 PW32K_WINDOW W32kFindChildToRepaint(_In_ PW32K_WINDOW Parent, _In_ PW32K_THREAD W32Thread);
 HDC W32kBeginPaint(_Inout_ PW32K_WINDOW Window, _Out_ PPAINTSTRUCT Paint);
-VOID W32kEndPaint(_In_opt_ HDC Dc);
+VOID W32kEndPaint(_Inout_ PW32K_WINDOW Window, _In_opt_ HDC Dc);
 VOID W32kPaintAfterDispatch(_Inout_ PW32K_WINDOW Window);
 VOID W32kFreeWindowPaint(_Inout_ PW32K_WINDOW Window);
 VOID W32kValidateWindowTree(_Inout_ PW32K_WINDOW Window);
@@ -718,9 +888,12 @@ NTSTATUS W32kCreateQueue(_Inout_ PW32K_THREAD W32Thread);
 VOID W32kDestroyQueue(_Inout_ PW32K_THREAD W32Thread);
 LRESULT W32kSendMessage(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam);
 BOOLEAN W32kPostMessage(_In_ PW32K_QUEUE Queue, _In_opt_ HWND Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
+NTSTATUS W32kPostDdeMessage(_In_ PW32K_QUEUE Queue, _In_ HWND Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam,
+                            _In_reads_bytes_opt_(Size) PVOID UserData, _In_ ULONG Size);
 UINT_PTR W32kSetSystemTimer(_In_ HWND Window, _In_ UINT_PTR Id, _In_ UINT Elapse);
 BOOL W32kKillSystemTimer(_In_ HWND Window, _In_ UINT_PTR Id);
 BOOLEAN W32kSendNotifyMessage(_In_ HWND Handle, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
+VOID W32kSendNotifyDesktop(_In_ PW32K_DESKTOP Desktop, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
 LRESULT W32kSendMessageTimeout(_In_ HWND Handle, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ UINT Flags, _In_ UINT Timeout, _Out_opt_ PBOOLEAN Success);
 VOID W32kWakeQueue(_Inout_ PW32K_QUEUE Queue, _In_ ULONG Bits);
 VOID W32kInitializeCompletions(_Out_ PW32K_QUEUE Queue);
@@ -758,12 +931,14 @@ NTSTATUS W32kSendHookRequest(_Inout_ PW32K_QUEUE Receiver, _In_ PVOID Hook, _In_
 /* hook.c */
 VOID W32kInitializeHooks(VOID);
 VOID W32kFreeThreadHooks(_In_ PW32K_THREAD W32Thread);
+BOOLEAN W32kThreadOwnsHooks(_In_ PW32K_THREAD W32Thread);
 VOID W32kInitializeWinEvents(VOID);
 VOID W32kFreeThreadWinEvents(_In_ PW32K_THREAD W32Thread);
 VOID W32kRunWinEventRequest(_In_ PVOID Object, _In_reads_bytes_(Size) PVOID Data, _In_ ULONG Size);
 VOID W32kNotifyWinEvent(_In_ DWORD Event, _In_opt_ PW32K_WINDOW Window, _In_ LONG ObjectId, _In_ LONG ChildId);
 VOID W32kReleaseProcessIdle(_In_ PW32K_PROCESS_IDLE Idle);
 PW32K_FULL_PROCESS W32kLookupFullProcess(_In_ PEPROCESS Process);
+PW32K_FULL_PROCESS W32kNextFullProcess(_In_opt_ PW32K_FULL_PROCESS Previous);
 VOID W32kSetThreadIdle(_In_ PW32K_THREAD W32Thread);
 ULONG W32kModifyStartupFlags(_Inout_ PW32K_FULL_PROCESS FullProcess, _In_ ULONG Mask, _In_ ULONG Flags);
 BOOLEAN W32kIsShellWindow(_In_ PW32K_WINDOW Window);
@@ -776,10 +951,13 @@ VOID W32kImeWindowGone(_In_ PW32K_WINDOW Window);
 VOID W32kDestroyQueueImeWindow(_Inout_ PW32K_QUEUE Queue, _In_ HWND Handle);
 HWND W32kDefaultImeWindow(_In_opt_ PW32K_THREAD W32Thread);
 VOID W32kSendImeInternal(_In_ PW32K_WINDOW Window, _In_ WPARAM Code);
+VOID W32kSendImeLayout(_In_ PW32K_THREAD W32Thread, _In_ WPARAM Code, _In_opt_ HKL Layout);
 BOOLEAN W32kPostQueueImeDestroy(_In_ PW32K_THREAD W32Thread, _In_ HWND ImeWindow);
 VOID W32kShellWindowGone(_In_ PW32K_WINDOW Window);
 VOID W32kShellThreadWindowGone(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kIsTaskWindow(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kIsFullScreenWindow(_In_ PW32K_WINDOW Window);
+VOID W32kShellNotifyActivated(_In_ PW32K_WINDOW Window);
 VOID W32kShellNotify(_In_ PW32K_WINDOW Window, _In_ INT Code, _In_ WPARAM HookWParam, _In_ LPARAM HookLParam,
                      _In_ LPARAM WindowLParam, _In_ BOOLEAN HighBit);
 
@@ -800,12 +978,17 @@ BOOLEAN W32kInputBlocked(_In_ BOOLEAN Injected);
 VOID W32kBlockInputThreadExit(_In_ PW32K_THREAD W32Thread);
 VOID W32kForegroundBoostWindowGone(_In_ PW32K_WINDOW Window);
 ULONG W32kQueryProcessIntegrity(_In_ PEPROCESS Process);
+BOOLEAN W32kMenuDragHitTest(_In_ POINT Point, _Out_ HMENU *MenuHandle, _Out_ PUINT Position, _Out_ HWND *Owner, _Out_ PUINT Style);
 BOOLEAN W32kMessageFilterAllows(_In_opt_ PW32K_THREAD Sender, _In_ PW32K_WINDOW Window, _In_ UINT Message);
+BOOLEAN W32kIsLowerIntegrity(_In_ PW32K_THREAD W32Thread, _In_ PW32K_THREAD Other);
+BOOLEAN W32kThreadMessageFilterAllows(_In_opt_ PW32K_THREAD Sender, _In_ PW32K_THREAD Receiver, _In_ UINT Message);
+BOOLEAN W32kInjectedInputAllowed(_In_ PW32K_WINDOW Window);
 VOID W32kFreeUipiFilter(_Inout_ PW32K_UIPI_FILTER *Filter);
 VOID W32kShutdownBlockWindowGone(_Inout_ PW32K_WINDOW Window);
 VOID W32kTooltipDismissWindowGone(_Inout_ PW32K_WINDOW Window);
 VOID W32kGhostWindowGone(_In_ PW32K_WINDOW Window);
 VOID W32kPointerTargetWindowGone(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kProcessHasUIAccess(_In_ PEPROCESS Process);
 VOID W32kTooltipDismissKey(_In_ UCHAR Vk, _In_ BOOLEAN Up, _In_ BOOLEAN Repeat);
 BOOLEAN W32kIsHooked(_In_ INT Id);
 LRESULT W32kCallHooks(_In_ INT Id, _In_ INT Code, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_reads_bytes_opt_(Size) PVOID Data, _In_ ULONG Size, _Out_writes_bytes_opt_(ReplySize) PVOID Reply, _In_ ULONG ReplySize);
@@ -818,15 +1001,19 @@ VOID W32kReleaseHookRequest(_In_ PVOID Object);
 VOID W32kInitializeRawInput(VOID);
 BOOLEAN W32kRawKeyboardReceiver(_In_ PW32K_PROCESS W32Process);
 BOOLEAN W32kDeliverRawInput(_In_ DWORD Type, _In_opt_ HANDLE Device, _In_reads_bytes_(Size) const VOID *Data, _In_ ULONG Size, _In_ DWORD Time);
+BOOLEAN W32kRemoveRawInjection(_In_opt_ HANDLE Handle);
+VOID W32kRawInjectionProcessExit(_In_ PW32K_PROCESS W32Process);
+VOID W32kRimProcessExit(_In_ PW32K_PROCESS W32Process);
+VOID W32kDeliverRawHid(_In_ USHORT Page, _In_ USHORT Usage, _In_ HANDLE Device, _In_reads_bytes_(Size) const RAWHID *Data, _In_ ULONG Size, _In_ DWORD Time);
 VOID W32kReleaseRawInput(_In_opt_ PVOID RawInput);
 VOID W32kSetCurrentRawInput(_Inout_ PW32K_QUEUE Queue, _In_opt_ PVOID RawInput);
 VOID W32kRawInputProcessExit(_Inout_ PW32K_FULL_PROCESS FullProcess);
-VOID W32kNotifyRawDevice(_In_ HANDLE Device, _In_ USHORT Usage, _In_ WPARAM Change);
+VOID W32kNotifyRawDevice(_In_ HANDLE Device, _In_ USHORT Page, _In_ USHORT Usage, _In_ WPARAM Change);
 
 /* caret.c */
 VOID W32kToggleCaret(_In_ PW32K_WINDOW Window);
 VOID W32kShowWindowCaret(_In_ PW32K_WINDOW Window);
-VOID W32kHideWindowCaret(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kHideWindowCaret(_In_ PW32K_WINDOW Window);
 VOID W32kResetQueueCaret(_Inout_ PW32K_INPUT_QUEUE Input);
 VOID W32kMoveQueueCaret(_Inout_ PW32K_INPUT_QUEUE From, _Inout_ PW32K_INPUT_QUEUE To);
 
@@ -851,6 +1038,7 @@ VOID W32kPostRawDeviceArrivals(_In_ PW32K_WINDOW Target, _In_ const RAWINPUTDEVI
 
 /* attach.c */
 VOID W32kDetachExitingThread(_In_ PW32K_THREAD W32Thread);
+BOOLEAN W32kJoinChildInput(_In_ PW32K_WINDOW Window, _In_ PW32K_WINDOW Parent);
 
 /* focus.c */
 PW32K_INPUT_QUEUE W32kThreadInput(_In_opt_ PW32K_THREAD W32Thread);
@@ -865,9 +1053,21 @@ HWND W32kSetFocus(_In_opt_ PW32K_WINDOW Window);
 VOID W32kActivateOtherWindow(_In_ PW32K_WINDOW Window);
 VOID W32kActivateShownWindow(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kSetForegroundWindowLocked(_In_ PW32K_WINDOW Window, _In_ BOOLEAN Mouse);
+BOOLEAN W32kThreadInMenuLoop(_In_opt_ PW32K_THREAD W32Thread);
+ULONG W32kThreadMenuModes(_In_opt_ PW32K_THREAD W32Thread);
 BOOLEAN W32kIsPointInWindow(_In_ PW32K_WINDOW Window, _In_ POINT Point);
-VOID W32kParentOrigin(_In_ PW32K_WINDOW Window, _Out_ PLONG X, _Out_ PLONG Y);
+VOID W32kClientToScreenPoint(_In_opt_ PW32K_WINDOW Window, _Inout_ PPOINT Point);
+VOID W32kScreenToClientPoint(_In_opt_ PW32K_WINDOW Window, _Inout_ PPOINT Point);
+VOID W32kClientToScreenRect(_In_opt_ PW32K_WINDOW Window, _Inout_ PRECT Rect);
+VOID W32kScreenToClientRect(_In_opt_ PW32K_WINDOW Window, _Inout_ PRECT Rect);
+VOID W32kClientToScreenRgn(_In_opt_ PW32K_WINDOW Window, _Inout_ PW32K_RGN Region);
+VOID W32kScreenToClientRgn(_In_opt_ PW32K_WINDOW Window, _Inout_ PW32K_RGN Region);
+VOID W32kParentToScreenRect(_In_ PW32K_WINDOW Window, _Inout_ PRECT Rect);
+VOID W32kMirrorClientRect(_In_ PW32K_WINDOW Window, _Inout_ PRECT Rect);
+VOID W32kMirrorClientRgn(_In_ PW32K_WINDOW Window, _Inout_ PW32K_RGN Region);
+VOID W32kScreenToParentRect(_In_ PW32K_WINDOW Window, _Inout_ PRECT Rect);
 HWND W32kWindowFromPointLocked(_In_ PW32K_WINDOW Scope, _In_ POINT Point, _Out_ PLONG HitTest, _In_ BOOLEAN SendHitTest);
+HWND W32kWindowFromPointBelowLocked(_In_ PW32K_WINDOW Scope, _In_ POINT Point, _In_ PW32K_WINDOW Window, _Out_ PLONG HitTest);
 HWND W32kChildWindowFromPointLocked(_In_ PW32K_WINDOW Parent, _In_ POINT Point, _In_ UINT Flags, _In_ BOOLEAN Real);
 VOID W32kFreeWindowRegion(_Inout_ PW32K_WINDOW Window);
 BOOLEAN W32kIsUpdateLocked(_In_ PW32K_WINDOW Window);
@@ -885,9 +1085,10 @@ PW32K_WINDOW W32kRootWindow(_In_ PW32K_WINDOW Window);
 
 /* callback.c */
 LRESULT W32kCallWindowProc(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _In_ BOOLEAN KernelLParam, _In_ ULONG Mapping);
+LRESULT W32kCallClientProc(_In_ ULONG_PTR Proc, _In_opt_ HWND Handle, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
 VOID W32kInitWinProcParams(_Out_ PW32K_WIN_PROC_PARAMS Params, _In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _In_ ULONG Mapping);
 BOOLEAN W32kResolveProc(_In_ ULONG_PTR Func, _Out_ PULONG_PTR ProcA, _Out_ PULONG_PTR ProcW);
-SIZE_T W32kKernelLParamSize(_In_ UINT Message, _In_ WPARAM WParam);
+SIZE_T W32kKernelLParamSize(_In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
 SIZE_T W32kPackedSize(_In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _Out_ PSIZE_T ReplySize);
 VOID W32kPack(_Out_writes_bytes_(Size) PUCHAR Buffer, _In_ SIZE_T Size, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
 
@@ -934,8 +1135,10 @@ BOOL W32kDrawIcon(_In_ HDC Dc, _In_ INT X, _In_ INT Y, _In_ HICON Handle, _In_ I
 BOOLEAN W32kWindowHasMenu(_In_ PW32K_WINDOW Window);
 BOOL W32kDrawRectEdge(_In_ HDC Dc, _Inout_ PRECT Rect, _In_ UINT Type, _In_ UINT Flags, _In_ UINT Width);
 VOID W32kGetSysPopupPos(_In_ PW32K_WINDOW Window, _Out_ PRECT Rect);
+HICON W32kLoadDefaultWindowIcon(VOID);
 HICON W32kDefaultWindowIcon(VOID);
 HICON W32kNcIcon(_In_ PW32K_WINDOW Window, _In_ BOOLEAN LoadDefault);
+VOID W32kNcInsideRect(_In_ PW32K_WINDOW Window, _Out_ PRECT Rect);
 BOOLEAN W32kDrawNcSysButton(_In_ PW32K_WINDOW Window, _In_ HDC Dc, _In_ BOOLEAN Down);
 HBRUSH W32kCreate55AABrush(VOID);
 HBRUSH W32kDefControlColor(_In_ HDC Dc, _In_ UINT Type);
@@ -951,6 +1154,10 @@ VOID W32kNcCalcClientRect(_In_ PW32K_WINDOW Window, _In_ BOOLEAN ClientCoordinat
 LRESULT W32kDefNcHitTest(_In_ PW32K_WINDOW Window, _In_ POINT Point);
 HICON W32kGetWindowIcon(_In_ PW32K_WINDOW Window, _In_ WPARAM Type);
 HICON W32kSetWindowIcon(_Inout_ PW32K_WINDOW Window, _In_ WPARAM Type, _In_opt_ HICON Icon);
+VOID W32kFreeWindowIcons(_Inout_ PW32K_WINDOW Window);
+VOID W32kDestroySystemIcon(_In_opt_ HICON Icon);
+HICON W32kCopySmallIcon(_In_ HICON Big);
+ULONG_PTR W32kClassSmallIcon(_In_ PW32K_CLASS Class);
 
 /* Menu bars (menu.c) */
 HMENU W32kWindowMenuHandle(_In_ PW32K_WINDOW Window);
@@ -980,9 +1187,16 @@ BOOL NTAPI NtUserCreateCaret(_In_ HWND Handle, _In_opt_ HBITMAP Bitmap, _In_ INT
 BOOL NTAPI NtUserSetCaretPos(_In_ INT X, _In_ INT Y);
 BOOL NTAPI NtUserDestroyCaret(VOID);
 BOOL NTAPI NtUserEnableWindow(_In_ HWND Handle, _In_ BOOL Enable);
+BOOL NTAPI NtUserSetProp(_In_ HWND Handle, _In_ PCWSTR UserString, _In_opt_ HANDLE Data);
+HANDLE NTAPI NtUserGetProp(_In_ HWND Handle, _In_ PCWSTR UserString);
+BOOL NTAPI NtUserRegisterHotKey(_In_opt_ HWND Window, _In_ INT Id, _In_ UINT Modifiers, _In_ UINT VirtualKey);
+BOOL NTAPI NtUserSetWindowPos(_In_ HWND Handle, _In_opt_ HWND InsertAfter, _In_ INT X, _In_ INT Y, _In_ INT Width, _In_ INT Height, _In_ UINT Flags);
 VOID W32kTrackMouseMenuBar(_In_ PW32K_WINDOW Window, _In_ INT HitTest, _In_ INT X, _In_ INT Y);
 VOID W32kTrackKeyboardMenuBar(_In_ PW32K_WINDOW Window, _In_ WPARAM WParam, _In_ WCHAR Character);
-INT W32kTrackPopupMenu(_In_ HMENU Handle, _In_ UINT Flags, _In_ INT X, _In_ INT Y, _In_ HWND OwnerHandle);
+INT W32kTrackPopupMenu(_In_ HMENU Handle, _In_ UINT Flags, _In_ INT X, _In_ INT Y, _In_ HWND OwnerHandle,
+                       _In_opt_ const RECT *Exclude);
+VOID W32kCalculatePopupPosition(_In_ const POINT *Anchor, _In_ const SIZE *Size, _In_ UINT Flags,
+                                _In_opt_ const RECT *Exclude, _Out_ PRECT Position);
 VOID W32kEndMenuForWindow(_In_ PW32K_WINDOW Window);
 VOID W32kEndMenuIfActive(_In_ HWND Handle);
 HMENU W32kActiveMenu(VOID);
@@ -999,8 +1213,9 @@ BOOL APIENTRY NtGdiBitBlt(_In_ HDC TargetHandle, _In_ INT TargetX, _In_ INT Targ
 BOOL APIENTRY NtGdiAlphaBlend(_In_ HDC TargetHandle, _In_ LONG TargetX, _In_ LONG TargetY, _In_ LONG TargetWidth, _In_ LONG TargetHeight, _In_ HDC SourceHandle, _In_ LONG SourceX, _In_ LONG SourceY, _In_ LONG SourceWidth, _In_ LONG SourceHeight, _In_ BLENDFUNCTION Function, _In_opt_ HANDLE ColorTransform);
 BOOL APIENTRY NtGdiTransparentBlt(_In_ HDC TargetHandle, _In_ INT TargetX, _In_ INT TargetY, _In_ INT TargetWidth, _In_ INT TargetHeight, _In_ HDC SourceHandle, _In_ INT SourceX, _In_ INT SourceY, _In_ INT SourceWidth, _In_ INT SourceHeight, _In_ COLORREF TransparentColor);
 HDC NTAPI NtUserGetDCEx(_In_opt_ HWND WindowHandle, _In_opt_ HANDLE ClipRegion, _In_ ULONG Flags);
-INT NTAPI NtUserReleaseDC(_In_opt_ HWND WindowHandle, _In_ HDC Handle);
+INT NTAPI NtUserReleaseDC(_In_ HDC Handle);
 W32KBASEAPI BOOL APIENTRY NtGdiDeleteObjectApp(_In_ HANDLE Object);
+W32KBASEAPI BOOL APIENTRY NtGdiMakeObjectXferable(_In_ HANDLE Handle, _In_ DWORD ProcessId);
 HBRUSH APIENTRY NtGdiCreateSolidBrush(_In_ COLORREF Color, _In_opt_ HBRUSH Reuse);
 HPEN APIENTRY NtGdiCreatePen(_In_ INT Style, _In_ INT Width, _In_ COLORREF Color, _In_opt_ HBRUSH Brush);
 INT APIENTRY NtGdiSaveDC(_In_ HDC Handle);

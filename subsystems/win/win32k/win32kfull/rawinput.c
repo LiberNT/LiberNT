@@ -12,7 +12,15 @@
 #define W32K_RAW_ALIGN(Size) (((Size) + sizeof(ULONGLONG) - 1) & ~(sizeof(ULONGLONG) - 1))
 
 /* The processes that hold at least one registration */
-static LIST_ENTRY W32kRawInputProcesses;
+typedef struct _W32K_RAW_INPUT_SESSION
+{
+    LIST_ENTRY W32kRawInputProcesses;
+} W32K_RAW_INPUT_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kRawInputSession, W32K_RAW_INPUT_SESSION, NULL);
+
+#define W32kRawInputSessionOf() W32K_FULL_SESSION(W32kRawInputSession, W32K_RAW_INPUT_SESSION)
+#define W32kRawInputProcesses (W32kRawInputSessionOf()->W32kRawInputProcesses)
 
 VOID
 W32kInitializeRawInput(VOID)
@@ -69,6 +77,7 @@ static
 PW32K_WINDOW
 W32kRawInputReceiver(
     _In_ PW32K_FULL_PROCESS FullProcess,
+    _In_ USHORT Page,
     _In_ USHORT Usage,
     _In_opt_ PW32K_PROCESS Foreground,
     _In_opt_ PW32K_INPUT_QUEUE ForegroundInput,
@@ -83,7 +92,7 @@ W32kRawInputReceiver(
 
     *Code = RIM_INPUTSINK;
     *NoLegacy = FALSE;
-    Registration = W32kFindRegistration(FullProcess, W32K_RAW_USAGE_PAGE_GENERIC, Usage);
+    Registration = W32kFindRegistration(FullProcess, Page, Usage);
     if (Registration == NULL)
         return NULL;
 
@@ -110,11 +119,12 @@ static
 BOOLEAN
 W32kForegroundRegistered(
     _In_opt_ PW32K_PROCESS Foreground,
+    _In_ USHORT Page,
     _In_ USHORT Usage)
 {
     PW32K_FULL_PROCESS FullProcess = (Foreground != NULL) ? W32kFullProcess(Foreground) : NULL;
 
-    return FullProcess != NULL && W32kFindRegistration(FullProcess, W32K_RAW_USAGE_PAGE_GENERIC, Usage) != NULL;
+    return FullProcess != NULL && W32kFindRegistration(FullProcess, Page, Usage) != NULL;
 }
 
 BOOLEAN
@@ -132,8 +142,10 @@ W32kRawKeyboardReceiver(
     if (FullProcess == NULL || FullProcess->RawInputCount == 0)
         return FALSE;
     Foreground = W32kForegroundProcess(&ForegroundInput);
-    return W32kRawInputReceiver(FullProcess, W32K_RAW_USAGE_KEYBOARD, Foreground, ForegroundInput,
-                                W32kForegroundRegistered(Foreground, W32K_RAW_USAGE_KEYBOARD), &Code, &NoLegacy) != NULL;
+    return W32kRawInputReceiver(FullProcess, W32K_RAW_USAGE_PAGE_GENERIC, W32K_RAW_USAGE_KEYBOARD, Foreground,
+                                ForegroundInput,
+                                W32kForegroundRegistered(Foreground, W32K_RAW_USAGE_PAGE_GENERIC, W32K_RAW_USAGE_KEYBOARD),
+                                &Code, &NoLegacy) != NULL;
 }
 
 static
@@ -153,12 +165,14 @@ W32kPostRawInput(
     POINT Point;
 
     ASSERT(W32kIsUserLockedExclusive());
-    ASSERT(Size <= sizeof(RawInput->Data));
+    ASSERT(Type == RIM_TYPEHID || Size <= sizeof(RawInput->Data));
+    ASSERT(Size <= MAXULONG - FIELD_OFFSET(W32K_RAW_INPUT, Data));
     ASSERT(Code == RIM_INPUT || Code == RIM_INPUTSINK);
 
     if (W32kWindowInput(Target) == NULL)
         return;
-    RawInput = W32kCreateUserObject(W32kUserRawInput, sizeof(*RawInput), Target->Thread, &Handle);
+    RawInput = W32kCreateUserObject(W32kUserRawInput, max(sizeof(*RawInput), FIELD_OFFSET(W32K_RAW_INPUT, Data) + Size),
+                                    Target->Thread, &Handle);
     if (RawInput == NULL)
         return;
     RawInput->Head.dwType = Type;
@@ -179,15 +193,17 @@ W32kPostRawInput(
     Entry->RawInput = RawInput;
 }
 
+static
 BOOLEAN
-W32kDeliverRawInput(
+W32kDeliverRawInputUsage(
     _In_ DWORD Type,
+    _In_ USHORT Page,
+    _In_ USHORT Usage,
     _In_opt_ HANDLE Device,
     _In_reads_bytes_(Size) const VOID *Data,
     _In_ ULONG Size,
     _In_ DWORD Time)
 {
-    USHORT Usage = (Type == RIM_TYPEKEYBOARD) ? W32K_RAW_USAGE_KEYBOARD : W32K_RAW_USAGE_MOUSE;
     PW32K_INPUT_QUEUE ForegroundInput;
     PW32K_FULL_PROCESS FullProcess;
     PW32K_PROCESS Foreground;
@@ -199,18 +215,18 @@ W32kDeliverRawInput(
     WPARAM Code;
 
     ASSERT(W32kIsUserLockedExclusive());
-    ASSERT(Type == RIM_TYPEKEYBOARD || Type == RIM_TYPEMOUSE);
+    ASSERT(Type == RIM_TYPEKEYBOARD || Type == RIM_TYPEMOUSE || Type == RIM_TYPEHID);
 
     if (IsListEmpty(&W32kRawInputProcesses))
         return FALSE;
     Foreground = W32kForegroundProcess(&ForegroundInput);
-    ForegroundRegistered = W32kForegroundRegistered(Foreground, Usage);
+    ForegroundRegistered = W32kForegroundRegistered(Foreground, Page, Usage);
     for (Link = W32kRawInputProcesses.Flink; Link != &W32kRawInputProcesses; Link = Link->Flink)
     {
         FullProcess = CONTAINING_RECORD(Link, W32K_FULL_PROCESS, RawInputLink);
         ASSERT(FullProcess->RawInputCount != 0);
-        Target = W32kRawInputReceiver(FullProcess, Usage, Foreground, ForegroundInput, ForegroundRegistered, &Code,
-                                      &Suppress);
+        Target = W32kRawInputReceiver(FullProcess, Page, Usage, Foreground, ForegroundInput, ForegroundRegistered,
+                                      &Code, &Suppress);
         if (Target == NULL)
             continue;
         if (Suppress)
@@ -218,6 +234,37 @@ W32kDeliverRawInput(
         W32kPostRawInput(Target, Type, Device, Code, Data, Size, Time);
     }
     return NoLegacy;
+}
+
+BOOLEAN
+W32kDeliverRawInput(
+    _In_ DWORD Type,
+    _In_opt_ HANDLE Device,
+    _In_reads_bytes_(Size) const VOID *Data,
+    _In_ ULONG Size,
+    _In_ DWORD Time)
+{
+    ASSERT(Type == RIM_TYPEKEYBOARD || Type == RIM_TYPEMOUSE);
+
+    return W32kDeliverRawInputUsage(Type, W32K_RAW_USAGE_PAGE_GENERIC,
+                                    (Type == RIM_TYPEKEYBOARD) ? W32K_RAW_USAGE_KEYBOARD : W32K_RAW_USAGE_MOUSE, Device,
+                                    Data, Size, Time);
+}
+
+/* RIDEV_NOLEGACY means nothing to a HID collection: it has no legacy messages */
+VOID
+W32kDeliverRawHid(
+    _In_ USHORT Page,
+    _In_ USHORT Usage,
+    _In_ HANDLE Device,
+    _In_reads_bytes_(Size) const RAWHID *Data,
+    _In_ ULONG Size,
+    _In_ DWORD Time)
+{
+    ASSERT(Size >= FIELD_OFFSET(RAWHID, bRawData));
+    ASSERT(Size - FIELD_OFFSET(RAWHID, bRawData) == (ULONGLONG)Data->dwSizeHid * Data->dwCount);
+
+    W32kDeliverRawInputUsage(RIM_TYPEHID, Page, Usage, Device, Data, Size, Time);
 }
 
 VOID
@@ -370,7 +417,20 @@ W32kCheckRegistration(
         return ERROR_INVALID_PARAMETER;
     if (Device->hwndTarget != NULL && W32kValidateWindow(Device->hwndTarget) == NULL)
         return ERROR_INVALID_PARAMETER;
-    /* TODO: the flag combinations the documentation restricts: RIDEV_PAGEONLY with a usage, RIDEV_NOLEGACY, RIDEV_APPKEYS and RIDEV_CAPTUREMOUSE outside the mouse and keyboard */
+    /* FIXME: the last error of the combinations the RAWINPUTDEVICE documentation forbids stands in until measured */
+    if ((Device->dwFlags & RIDEV_EXMODEMASK) == RIDEV_PAGEONLY && Device->usUsage != 0)
+        return ERROR_INVALID_PARAMETER;
+    /* RIDEV_CAPTUREMOUSE and RIDEV_NOHOTKEYS share a bit: it needs RIDEV_NOLEGACY only for a mouse */
+    if (Device->usUsagePage == W32K_RAW_USAGE_PAGE_GENERIC && Device->usUsage == W32K_RAW_USAGE_MOUSE &&
+        (Device->dwFlags & RIDEV_CAPTUREMOUSE) && (Device->dwFlags & RIDEV_EXMODEMASK) != RIDEV_NOLEGACY)
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+    if (Device->usUsagePage == W32K_RAW_USAGE_PAGE_GENERIC && Device->usUsage == W32K_RAW_USAGE_KEYBOARD &&
+        (Device->dwFlags & RIDEV_APPKEYS) && (Device->dwFlags & RIDEV_EXMODEMASK) != RIDEV_NOLEGACY)
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
     /* TODO: a target window of another process */
     return ERROR_SUCCESS;
 }
@@ -579,12 +639,11 @@ NtUserGetRawInputData(
 {
     PW32K_RAW_INPUT RawInput;
     NTSTATUS Status = STATUS_SUCCESS;
-    BYTE Copy[sizeof(RAWINPUT)];
+    PUCHAR Copy = NULL;
     UINT Capacity = 0;
     UINT Needed;
 
     PAGED_CODE();
-    C_ASSERT(sizeof(Copy) >= FIELD_OFFSET(RAWINPUT, data) + sizeof(RawInput->Data));
 
     if (HeaderSize != sizeof(RAWINPUTHEADER) || (Command != RID_INPUT && Command != RID_HEADER))
     {
@@ -621,11 +680,24 @@ NtUserGetRawInputData(
         return (UINT)-1;
     }
     Needed = (Command == RID_HEADER) ? sizeof(RAWINPUTHEADER) : RawInput->Head.dwSize;
-    ASSERT(Needed <= sizeof(Copy));
-    RtlCopyMemory(Copy, &RawInput->Head, sizeof(RAWINPUTHEADER));
-    RtlCopyMemory(Copy + FIELD_OFFSET(RAWINPUT, data), &RawInput->Data, sizeof(RawInput->Data));
+    ASSERT(Needed >= sizeof(RAWINPUTHEADER));
+    if (Data != NULL && Capacity >= Needed)
+    {
+        Copy = ExAllocatePoolZero(PagedPool, Needed, W32K_TAG_RAW_INPUT);
+        if (Copy != NULL)
+        {
+            RtlCopyMemory(Copy, &RawInput->Head, sizeof(RAWINPUTHEADER));
+            RtlCopyMemory(Copy + FIELD_OFFSET(RAWINPUT, data), &RawInput->Data, Needed - FIELD_OFFSET(RAWINPUT, data));
+        }
+    }
     W32kLeaveUser();
+    C_ASSERT(FIELD_OFFSET(RAWINPUT, data) == sizeof(RAWINPUTHEADER));
 
+    if (Data != NULL && Capacity >= Needed && Copy == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return (UINT)-1;
+    }
     _SEH2_TRY
     {
         if (Data == NULL)
@@ -633,7 +705,7 @@ NtUserGetRawInputData(
             ProbeForWrite(Size, sizeof(*Size), sizeof(ULONG));
             *Size = Needed;
         }
-        else if (Capacity >= Needed)
+        else if (Copy != NULL)
         {
             ProbeForWrite(Data, Needed, sizeof(ULONG));
             RtlCopyMemory(Data, Copy, Needed);
@@ -644,6 +716,8 @@ NtUserGetRawInputData(
         Status = _SEH2_GetExceptionCode();
     }
     _SEH2_END;
+    if (Copy != NULL)
+        ExFreePoolWithTag(Copy, W32K_TAG_RAW_INPUT);
     if (!NT_SUCCESS(Status))
     {
         W32kSetLastNtError(Status);
@@ -744,7 +818,7 @@ NtUserGetRawInputBuffer(
     while (Data != NULL && Entry != NULL)
     {
         RawInput = Entry->RawInput;
-        ASSERT(RawInput->Head.dwSize <= sizeof(RAWINPUT));
+        ASSERT(RawInput->Head.dwSize >= sizeof(RAWINPUTHEADER));
         if (Copy == NULL || Offset > Capacity || Capacity - Offset < RawInput->Head.dwSize)
             break;
         RtlCopyMemory(Copy + Offset, &RawInput->Head, sizeof(RAWINPUTHEADER));
@@ -797,6 +871,7 @@ NtUserGetRawInputBuffer(
 VOID
 W32kNotifyRawDevice(
     _In_ HANDLE Device,
+    _In_ USHORT Page,
     _In_ USHORT Usage,
     _In_ WPARAM Change)
 {
@@ -811,7 +886,7 @@ W32kNotifyRawDevice(
     for (Link = W32kRawInputProcesses.Flink; Link != &W32kRawInputProcesses; Link = Link->Flink)
     {
         FullProcess = CONTAINING_RECORD(Link, W32K_FULL_PROCESS, RawInputLink);
-        Registration = W32kFindRegistration(FullProcess, W32K_RAW_USAGE_PAGE_GENERIC, Usage);
+        Registration = W32kFindRegistration(FullProcess, Page, Usage);
         if (Registration == NULL || !(Registration->dwFlags & RIDEV_DEVNOTIFY))
             continue;
         Target = W32kValidateWindow(Registration->hwndTarget);

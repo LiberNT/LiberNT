@@ -376,9 +376,19 @@ W32kInitializeGdiObjects(VOID)
     return STATUS_SUCCESS;
 }
 
-static PW32K_GDI_BRUSH W32kSystemBrushes[W32K_SYSTEM_COLOR_COUNT];
-static PW32K_GDI_PEN W32kSystemPens[W32K_SYSTEM_COLOR_COUNT];
-static HBRUSH W32kGrayBrush;
+typedef struct _W32K_SYSTEM_OBJECT_SESSION
+{
+    PW32K_GDI_BRUSH W32kSystemBrushes[W32K_SYSTEM_COLOR_COUNT];
+    PW32K_GDI_PEN W32kSystemPens[W32K_SYSTEM_COLOR_COUNT];
+    HBRUSH W32kGrayBrush;
+} W32K_SYSTEM_OBJECT_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kSystemObjectSession, W32K_SYSTEM_OBJECT_SESSION, NULL);
+
+#define W32kSystemObjectSessionOf() W32K_FULL_SESSION(W32kSystemObjectSession, W32K_SYSTEM_OBJECT_SESSION)
+#define W32kSystemBrushes (W32kSystemObjectSessionOf()->W32kSystemBrushes)
+#define W32kSystemPens (W32kSystemObjectSessionOf()->W32kSystemPens)
+#define W32kGrayBrush (W32kSystemObjectSessionOf()->W32kGrayBrush)
 
 static
 NTSTATUS

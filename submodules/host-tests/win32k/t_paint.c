@@ -268,6 +268,8 @@ BOOLEAN W32kReleaseDc(HDC Dc, BOOLEAN EndPaint)
     return TRUE;
 }
 
+BOOLEAN W32kIsComposedTopLevel(PW32K_WINDOW TopLevel) { (VOID)TopLevel; return FALSE; }
+
 BOOLEAN W32kGetWindowVisibleRegion(PW32K_WINDOW Window, ULONG Flags, PW32K_RGN Region)
 {
     (VOID)Flags;

@@ -13,10 +13,12 @@ list(APPEND SOURCE
     region.c
     sysparams.c
     monitor.c
+    power.c
     dispconfig.c
     usrhandle.c
     threadlock.c
     winsta.c
+    activation.c
     dcomp/dcomposition.c
     dcomp/inputsink.c
     eng/engblt.c
@@ -31,6 +33,7 @@ list(APPEND SOURCE
     dxgk/d3dkmt_stubs.c
     dxgk/dxgk_handover.c
     dxgk/dxgkeng.c
+    dxgk/mpo.c
     dxgk/ntgdi_dxg.c
     dxgk/ntgdi_services.c
     dxgk/wddm_bridge.c)
@@ -46,7 +49,7 @@ target_compile_definitions(win32kbase PRIVATE
 
 set_module_type(win32kbase kernelmodedriver)
 target_link_libraries(win32kbase ${PSEH_LIB} libcntpr)
-add_importlibs(win32kbase watchdog ntoskrnl hal)
+add_importlibs(win32kbase win32k watchdog ntoskrnl hal)
 add_dependencies(win32kbase bugcodes xdk)
 add_cd_file(TARGET win32kbase DESTINATION reactos/system32 FOR all)
 add_registry_inf(win32kbase_reg.inf)

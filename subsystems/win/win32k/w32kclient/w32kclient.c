@@ -20,6 +20,9 @@
 #include <w32kshared.h>
 #include "w32kclientp.h"
 
+/* LastSystemRITEventTickCount of KUSER_SHARED_DATA (offset 0x2e4 in ntddk.h), which win32k sets on each input event */
+#define W32K_SHARED_LAST_INPUT_TICK ((volatile const ULONG *)((ULONG_PTR)0x7FFE0000 + 0x2E4))
+
 C_ASSERT(sizeof(GDI_HANDLE_ENTRY) == sizeof(W32K_GDI_HANDLE_ENTRY));
 C_ASSERT(FIELD_OFFSET(GDI_HANDLE_ENTRY, Object) == FIELD_OFFSET(W32K_GDI_HANDLE_ENTRY, Object));
 C_ASSERT(FIELD_OFFSET(GDI_HANDLE_ENTRY, Owner) == FIELD_OFFSET(W32K_GDI_HANDLE_ENTRY, Owner));
@@ -100,8 +103,9 @@ NtUserCallNoParam(
     case NtUserCallNoParam_GetDialogBaseUnits:
         System = W32kClientSystemInfo();
         return System != NULL ? *(volatile const ULONG *)&System->DialogBaseUnits : 0;
-    case NtUserCallNoParam_DisplayModeChanged:
     case NtUserCallNoParam_GetLastInputTime:
+        return *W32K_SHARED_LAST_INPUT_TICK;
+    case NtUserCallNoParam_DisplayModeChanged:
         /* TODO: read the answer from the session's shared window state once the window manager publishes it */
         return 0;
     case NtUserExitingThread:
@@ -510,7 +514,7 @@ NtGdiGetDeviceGammaRamp(
     UNREFERENCED_PARAMETER(hdc);
     UNREFERENCED_PARAMETER(Ramp);
 
-    /* TODO: return the ramp last set on the display of the DC */
+    /* TODO: the ramp of the DC's display, which gdi32full reads through mscms InternalGetAppliedGDIGammaRamp (the adapter of the DC, then DisplayConfigGetDeviceInfo) */
     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     return FALSE;
 }
@@ -524,7 +528,7 @@ NtGdiSetDeviceGammaRamp(
     UNREFERENCED_PARAMETER(hdc);
     UNREFERENCED_PARAMETER(Ramp);
 
-    /* TODO: open the adapter of the DC and set the ramp with D3DKMTSetGammaRamp */
+    /* TODO: the ramp gdi32full sets through mscms InternalSetDeviceGDIGammaRamp (the adapter of the DC, then DisplayConfigSetDeviceInfo), which outlasts the process */
     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     return FALSE;
 }

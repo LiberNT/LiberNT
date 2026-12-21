@@ -7,7 +7,10 @@
 
 #include "subsystems/win/win32k/win32kfull/hook.c"
 #include <hostrt.h>
+#include "session.h"
 #include <setjmp.h>
+
+static const PCW32K_SESSION_PART HostFullParts[] = { &W32kHookSessionPart };
 
 static LONG LockDepth;
 static LONG RemoteReferences;
@@ -35,6 +38,7 @@ BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return &Thread; }
 NTSTATUS W32kEnsureThreadState(PW32K_THREAD Target) { HOST_CHECK(Target == &Thread); return STATUS_SUCCESS; }
+ULONG NTAPI W32kGetLowLevelHooksTimeout(VOID) { return 300; }
 HANDLE NTAPI PsGetThreadId(PETHREAD Target) { (VOID)Target; return (HANDLE)(ULONG_PTR)0x44; }
 HANDLE NTAPI PsGetThreadProcessId(PETHREAD Target) { (VOID)Target; return (HANDLE)(ULONG_PTR)0x40; }
 
@@ -106,6 +110,7 @@ int main(void)
 {
     ULONG Index;
 
+    HostSessionState.FullState = HOST_SESSION_AREA(HostFullParts);
     for (Index = 0; Index < W32K_HOOK_COUNT; Index++)
         InitializeListHead(&W32kHookLists[Index]);
     InitializeListHead(&W32kEndedTargetHooks);

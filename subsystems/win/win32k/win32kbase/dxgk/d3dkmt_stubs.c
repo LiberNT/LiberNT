@@ -41,6 +41,9 @@ struct _D3DKMT_SETFSEBLOCK;
 extern NTKERNELAPI PVOID MmHighestUserAddress;
 
 C_ASSERT(sizeof(RXGK_CREATECONTEXTVIRTUAL_PACKET) == RXGK_CREATECONTEXTVIRTUAL_PACKET_V1_SIZE);
+C_ASSERT(sizeof(RXGK_SHAREOBJECTS_PACKET) == RXGK_SHAREOBJECTS_PACKET_V3_SIZE);
+C_ASSERT(sizeof(RXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET) == RXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET_V1_SIZE);
+C_ASSERT(sizeof(RXGK_OPENSHAREDBUNDLE_PACKET) == RXGK_OPENSHAREDBUNDLE_PACKET_V1_SIZE);
 C_ASSERT(FIELD_OFFSET(RXGK_CREATECONTEXTVIRTUAL_PACKET, Size) == 0);
 C_ASSERT(FIELD_OFFSET(RXGK_CREATECONTEXTVIRTUAL_PACKET, Version) == 4);
 C_ASSERT(FIELD_OFFSET(RXGK_CREATECONTEXTVIRTUAL_PACKET, DeviceHandle) == 8);
@@ -2790,6 +2793,8 @@ D3DKMTGetDeviceState(
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x165, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_CHECKOCCLUSION \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x169, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_D3DKMT_CHECKEXCLUSIVEOWNERSHIP \
+    CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x16A, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_CREATEOVERLAY \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x1A0, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_DESTROYOVERLAY \
@@ -2853,6 +2858,20 @@ D3DKMTCheckOcclusion(
     _In_ CONST D3DKMT_CHECKOCCLUSION *pData)
 {
     return WddmBridgeCaptureFixedIoctl(IOCTL_D3DKMT_CHECKOCCLUSION, (PVOID)pData, sizeof(*pData), FALSE);
+}
+
+BOOLEAN
+WddmBridgeCheckExclusiveOwnership(VOID)
+{
+    ULONG Owned = 0;
+    ULONG_PTR Information = 0;
+    NTSTATUS Status;
+
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_CHECKEXCLUSIVEOWNERSHIP, NULL, 0, &Owned, sizeof(Owned), &Information);
+    if (!NT_SUCCESS(Status) || Information != sizeof(Owned))
+        return FALSE;
+    ASSERT(Owned <= 1);
+    return Owned != 0;
 }
 
 NTSTATUS
@@ -5399,6 +5418,327 @@ WddmBridgeOpenSharedBundle(
     return STATUS_SUCCESS;
 }
 
+static VOID
+WddmBridgeCloseSharedBundle(
+    _In_ CONST D3DKMT_OPENRESOURCEFROMNTHANDLE *Open)
+{
+    D3DKMT_DESTROYSYNCHRONIZATIONOBJECT SyncObject;
+    D3DKMT_DESTROYKEYEDMUTEX KeyedMutex;
+    WDDM_BRIDGE_TRUSTED_BUFFER Trusted;
+    NTSTATUS Status;
+
+    ASSERT((PVOID)Open > MmHighestUserAddress);
+    ASSERT((Open->hKeyedMutex == 0) == (Open->hSyncObject == 0));
+    if (Open->hSyncObject != 0)
+    {
+        SyncObject.hSyncObject = Open->hSyncObject;
+        WddmBridgeTrustKernelBuffer(&Trusted, &SyncObject, sizeof(SyncObject));
+        Status = D3DKMTDestroySynchronizationObject(&SyncObject);
+        WddmBridgeDistrustKernelBuffer(&Trusted);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("D3DKMT: destroying shared synchronization object 0x%X failed with 0x%08lX\n", SyncObject.hSyncObject, Status);
+    }
+    if (Open->hKeyedMutex != 0)
+    {
+        KeyedMutex.hKeyedMutex = Open->hKeyedMutex;
+        WddmBridgeTrustKernelBuffer(&Trusted, &KeyedMutex, sizeof(KeyedMutex));
+        Status = D3DKMTDestroyKeyedMutex(&KeyedMutex);
+        WddmBridgeDistrustKernelBuffer(&Trusted);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("D3DKMT: destroying shared keyed mutex 0x%X failed with 0x%08lX\n", KeyedMutex.hKeyedMutex, Status);
+    }
+}
+
+/* The global share handle a secured NT handle stands for never reaches the caller; it only feeds the share-handle open and query */
+static NTSTATUS
+WddmBridgeResolveSharedResource(
+    _In_ HANDLE NtHandle,
+    _Out_ D3DKMT_HANDLE *GlobalShare)
+{
+    RXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET Packet;
+    ULONG_PTR Information = 0;
+    NTSTATUS Status;
+
+    ASSERT(NtHandle != NULL);
+    ASSERT(GlobalShare != NULL);
+
+    *GlobalShare = 0;
+    RtlZeroMemory(&Packet, sizeof(Packet));
+    Packet.Size = RXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET_V1_SIZE;
+    Packet.Version = RXGK_WDDM_PACKET_VERSION_1;
+    Packet.NtHandle = (ULONGLONG)(ULONG_PTR)NtHandle;
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_RXGK_RESOLVESHAREDRESOURCENTHANDLE, &Packet, sizeof(Packet), &Packet, sizeof(Packet), &Information);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Information != sizeof(Packet) || Packet.GlobalShareHandle == 0)
+        return STATUS_INFO_LENGTH_MISMATCH;
+    *GlobalShare = Packet.GlobalShareHandle;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+APIENTRY
+D3DKMTOpenResourceFromNtHandle(
+    _Inout_ D3DKMT_OPENRESOURCEFROMNTHANDLE *pData)
+{
+    D3DKMT_OPENRESOURCEFROMNTHANDLE Captured;
+    D3DKMT_OPENRESOURCE OpenResource;
+    D3DKMT_HANDLE GlobalShare;
+    WDDM_BRIDGE_TRUSTED_BUFFER Trusted;
+    NTSTATUS Status;
+
+    if (pData == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeCopyFrom(&Captured, pData, sizeof(Captured)));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Captured.hDevice == 0 || Captured.hNtHandle == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeProbeForWrite(pData, sizeof(*pData)));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = WddmBridgeResolveSharedResource(Captured.hNtHandle, &GlobalShare);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlZeroMemory(&OpenResource, sizeof(OpenResource));
+    OpenResource.hDevice = Captured.hDevice;
+    OpenResource.hGlobalShare = GlobalShare;
+    OpenResource.NumAllocations = Captured.NumAllocations;
+    OpenResource.pOpenAllocationInfo2 = Captured.pOpenAllocationInfo2;
+    OpenResource.pPrivateRuntimeData = Captured.pPrivateRuntimeData;
+    OpenResource.PrivateRuntimeDataSize = Captured.PrivateRuntimeDataSize;
+    OpenResource.pResourcePrivateDriverData = Captured.pResourcePrivateDriverData;
+    OpenResource.ResourcePrivateDriverDataSize = Captured.ResourcePrivateDriverDataSize;
+    OpenResource.pTotalPrivateDriverDataBuffer = Captured.pTotalPrivateDriverDataBuffer;
+    OpenResource.TotalPrivateDriverDataBufferSize = Captured.TotalPrivateDriverDataBufferSize;
+
+    Status = WddmBridgeOpenSharedBundle(&Captured);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    WddmBridgeTrustKernelBuffer(&Trusted, &OpenResource, sizeof(OpenResource));
+    Status = D3dkmtBridgeOpenResourceEntries2(&OpenResource);
+    WddmBridgeDistrustKernelBuffer(&Trusted);
+    if (!NT_SUCCESS(Status))
+    {
+        WddmBridgeCloseSharedBundle(&Captured);
+        return Status;
+    }
+    ASSERT(OpenResource.hResource != 0);
+
+    Captured.NumAllocations = OpenResource.NumAllocations;
+    Captured.PrivateRuntimeDataSize = OpenResource.PrivateRuntimeDataSize;
+    Captured.ResourcePrivateDriverDataSize = OpenResource.ResourcePrivateDriverDataSize;
+    Captured.TotalPrivateDriverDataBufferSize = OpenResource.TotalPrivateDriverDataBufferSize;
+    Captured.hResource = OpenResource.hResource;
+    return WddmBridgeRejectBadBuffer(WddmBridgeSafeCopyTo(pData, &Captured, sizeof(Captured)));
+}
+
+NTSTATUS
+APIENTRY
+D3DKMTQueryResourceInfoFromNtHandle(
+    _Inout_ D3DKMT_QUERYRESOURCEINFOFROMNTHANDLE *pData)
+{
+    D3DKMT_QUERYRESOURCEINFOFROMNTHANDLE Captured;
+    D3DKMT_QUERYRESOURCEINFO Query;
+    D3DKMT_HANDLE GlobalShare;
+    WDDM_BRIDGE_TRUSTED_BUFFER Trusted;
+    NTSTATUS Status;
+
+    if (pData == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeCopyFrom(&Captured, pData, sizeof(Captured)));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Captured.hDevice == 0 || Captured.hNtHandle == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeProbeForWrite(pData, sizeof(*pData)));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = WddmBridgeResolveSharedResource(Captured.hNtHandle, &GlobalShare);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlZeroMemory(&Query, sizeof(Query));
+    Query.hDevice = Captured.hDevice;
+    Query.hGlobalShare = GlobalShare;
+    Query.pPrivateRuntimeData = Captured.pPrivateRuntimeData;
+    Query.PrivateRuntimeDataSize = Captured.PrivateRuntimeDataSize;
+    WddmBridgeTrustKernelBuffer(&Trusted, &Query, sizeof(Query));
+    Status = D3DKMTQueryResourceInfo(&Query);
+    WddmBridgeDistrustKernelBuffer(&Trusted);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Captured.PrivateRuntimeDataSize = Query.PrivateRuntimeDataSize;
+    Captured.TotalPrivateDriverDataSize = Query.TotalPrivateDriverDataSize;
+    Captured.ResourcePrivateDriverDataSize = Query.ResourcePrivateDriverDataSize;
+    Captured.NumAllocations = Query.NumAllocations;
+    return WddmBridgeRejectBadBuffer(WddmBridgeSafeCopyTo(pData, &Captured, sizeof(Captured)));
+}
+
+static NTSTATUS
+WddmBridgeCaptureShareName(
+    _In_ PCUNICODE_STRING UserName,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Out_ PUNICODE_STRING Name)
+{
+    UNICODE_STRING Captured;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    RtlZeroMemory(Name, sizeof(*Name));
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode)
+            ProbeForRead(UserName, sizeof(*UserName), sizeof(ULONG));
+        Captured = *UserName;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Captured.Length % sizeof(WCHAR) != 0 || Captured.Length > Captured.MaximumLength)
+        return STATUS_INVALID_PARAMETER;
+    if (Captured.Length == 0)
+        return STATUS_SUCCESS;
+
+    Name->Buffer = ExAllocatePoolWithTag(PagedPool, Captured.Length, TAG_WDDM_BRIDGE);
+    if (Name->Buffer == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode)
+            ProbeForRead(Captured.Buffer, Captured.Length, sizeof(WCHAR));
+        RtlCopyMemory(Name->Buffer, Captured.Buffer, Captured.Length);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Name->Buffer, TAG_WDDM_BRIDGE);
+        Name->Buffer = NULL;
+        return Status;
+    }
+    Name->Length = Captured.Length;
+    Name->MaximumLength = Captured.Length;
+    return STATUS_SUCCESS;
+}
+
+/* dxgkrnl validates the attributes and the objects and inserts the handle into the caller's table; the name and descriptor it reads are captured copies */
+NTSTATUS
+APIENTRY
+D3DKMTShareObjects(
+    _In_range_(1, D3DKMT_MAX_OBJECTS_PER_HANDLE) UINT cObjects,
+    _In_reads_(cObjects) CONST D3DKMT_HANDLE *hObjects,
+    _In_ POBJECT_ATTRIBUTES pObjectAttributes,
+    _In_ DWORD dwDesiredAccess,
+    _Out_ HANDLE *phSharedNtHandle)
+{
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    RXGK_SHAREOBJECTS_PACKET Packet;
+    OBJECT_ATTRIBUTES Attributes;
+    PSECURITY_DESCRIPTOR SecurityDescriptor = NULL;
+    UNICODE_STRING Name;
+    BOOLEAN Named = FALSE;
+    HANDLE Shared;
+    ULONG_PTR Information = 0;
+    NTSTATUS Status = STATUS_SUCCESS;
+    UINT Index;
+
+    if (cObjects == 0 || cObjects > D3DKMT_MAX_OBJECTS_PER_HANDLE || hObjects == NULL ||
+        pObjectAttributes == NULL || phSharedNtHandle == NULL)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    RtlZeroMemory(&Packet, sizeof(Packet));
+    RtlZeroMemory(&Name, sizeof(Name));
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode)
+        {
+            ProbeForRead(hObjects, cObjects * sizeof(*hObjects), sizeof(ULONG));
+            ProbeForRead(pObjectAttributes, sizeof(*pObjectAttributes), sizeof(ULONG));
+            ProbeForWrite(phSharedNtHandle, sizeof(*phSharedNtHandle), sizeof(ULONG));
+        }
+        for (Index = 0; Index < cObjects; Index++)
+            Packet.ObjectHandles[Index] = hObjects[Index];
+        Attributes = *pObjectAttributes;
+        *phSharedNtHandle = NULL;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Attributes.Length != sizeof(Attributes))
+        return STATUS_INVALID_PARAMETER;
+
+    if (Attributes.ObjectName != NULL)
+    {
+        Status = WddmBridgeCaptureShareName(Attributes.ObjectName, PreviousMode, &Name);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        Named = TRUE;
+    }
+    if (Attributes.SecurityDescriptor != NULL)
+    {
+        Status = SeCaptureSecurityDescriptor(Attributes.SecurityDescriptor, PreviousMode, PagedPool, TRUE, &SecurityDescriptor);
+        if (!NT_SUCCESS(Status))
+        {
+            if (Name.Buffer != NULL)
+                ExFreePoolWithTag(Name.Buffer, TAG_WDDM_BRIDGE);
+            return Status;
+        }
+    }
+
+    Packet.Size = RXGK_SHAREOBJECTS_PACKET_V3_SIZE;
+    Packet.Version = RXGK_SHAREOBJECTS_PACKET_VERSION_3;
+    Packet.ObjectCount = cObjects;
+    Packet.DesiredAccess = dwDesiredAccess;
+    Packet.ObjectAttributesPresent = 1;
+    Packet.Attributes = Attributes.Attributes;
+    Packet.SecurityDescriptor = (ULONGLONG)(ULONG_PTR)SecurityDescriptor;
+    Packet.RootDirectory = (ULONGLONG)(ULONG_PTR)Attributes.RootDirectory;
+    Packet.ObjectName = Named ? (ULONGLONG)(ULONG_PTR)&Name : 0;
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_SHAREOBJECTS, &Packet, sizeof(Packet), &Packet, sizeof(Packet), &Information);
+    if (SecurityDescriptor != NULL)
+        SeReleaseSecurityDescriptor(SecurityDescriptor, PreviousMode, TRUE);
+    if (Name.Buffer != NULL)
+        ExFreePoolWithTag(Name.Buffer, TAG_WDDM_BRIDGE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Packet.SharedNtHandle == 0 || Packet.SharedNtHandle > (ULONGLONG)(ULONG_PTR)-1)
+        return STATUS_INFO_LENGTH_MISMATCH;
+    Shared = (HANDLE)(ULONG_PTR)Packet.SharedNtHandle;
+    if (Information != RXGK_SHAREOBJECTS_PACKET_V3_SIZE)
+    {
+        ZwClose(Shared);
+        return STATUS_INFO_LENGTH_MISMATCH;
+    }
+
+    _SEH2_TRY
+    {
+        *phSharedNtHandle = Shared;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+        ZwClose(Shared);
+    return Status;
+}
+
 NTSTATUS
 APIENTRY
 D3DKMTDestroyKeyedMutex(
@@ -6845,6 +7185,192 @@ D3DKMTExtractBundleObject(_Inout_ D3DKMT_EXTRACTBUNDLEOBJECT *pData)
     ObDereferenceObject(Object);
     /* TODO: DxgkSharedBundleObject; no bundle can be created, so every valid handle names another object type */
     return STATUS_OBJECT_TYPE_MISMATCH;
+}
+
+NTSTATUS
+NTAPI
+NtDxgkCreateTrackedWorkload(
+    _Inout_ D3DKMT_CREATETRACKEDWORKLOAD *pData)
+{
+    D3DKMT_CREATETRACKEDWORKLOAD Captured;
+    D3DKMT_HANDLE *Contexts;
+    SIZE_T ContextsSize;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = WddmBridgeSafeCopyFrom(&Captured, pData, sizeof(Captured));
+    if (!NT_SUCCESS(Status))
+        return WddmBridgeRejectBadBuffer(Status);
+    if (Captured.cbSize != sizeof(Captured) || Captured.ContextCount == 0 ||
+        Captured.DeadlineType > D3DKMT_TRACKEDWORKLOADDEADLINETYPE_VBLANK ||
+        Captured.Policy > D3DKMT_TRACKEDWORKLOADPOLICY_HIGH_SPEED)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    Status = WddmBridgeCaptureArray(Captured.ContextArray, Captured.ContextCount, sizeof(*Contexts),
+                                    D3DKMT_BRIDGE_MAX_ALLOCATIONS, TRUE, FALSE, (PVOID *)&Contexts, &ContextsSize);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT(Contexts != NULL);
+    ASSERT(ContextsSize == Captured.ContextCount * sizeof(*Contexts));
+    Status = D3dkmtSendPublicOperation(RxgkPublicCheckTrackedWorkloadContexts, 0, 0, 0, Captured.ContextCount,
+                                       (ULONGLONG)(ULONG_PTR)Contexts, 0, NULL);
+    ExFreePoolWithTag(Contexts, TAG_WDDM_BRIDGE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    /* TODO: tracked workload objects and their power-level monitor; a driver that tracks workloads gets none yet */
+    return STATUS_NOT_SUPPORTED;
+}
+
+/* No tracked workload can be created yet, so no handle names one */
+static NTSTATUS
+D3dkmtTrackedWorkloadRequest(
+    _In_ CONST VOID *pData,
+    _Out_writes_bytes_(Size) PVOID Captured,
+    _In_ ULONG Size)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Size >= sizeof(ULONG) + sizeof(D3DKMT_HANDLE));
+
+    Status = WddmBridgeSafeCopyFrom(Captured, pData, Size);
+    if (!NT_SUCCESS(Status))
+        return WddmBridgeRejectBadBuffer(Status);
+    if (*(PULONG)Captured != Size)
+        return STATUS_INVALID_PARAMETER;
+    /* TODO: look the tracked workload up once workloads can be created */
+    return STATUS_INVALID_PARAMETER;
+}
+
+NTSTATUS
+NTAPI
+NtDxgkDestroyTrackedWorkload(
+    _In_ D3DKMT_DESTROYTRACKEDWORKLOAD *pData)
+{
+    D3DKMT_DESTROYTRACKEDWORKLOAD Captured;
+
+    PAGED_CODE();
+    return D3dkmtTrackedWorkloadRequest(pData, &Captured, sizeof(Captured));
+}
+
+NTSTATUS
+NTAPI
+NtDxgkUpdateTrackedWorkload(
+    _Inout_ D3DKMT_UPDATETRACKEDWORKLOAD *pData)
+{
+    D3DKMT_UPDATETRACKEDWORKLOAD Captured;
+
+    PAGED_CODE();
+    return D3dkmtTrackedWorkloadRequest(pData, &Captured, sizeof(Captured));
+}
+
+NTSTATUS
+NTAPI
+NtDxgkGetAvailableTrackedWorkloadIndex(
+    _Inout_ D3DKMT_GETAVAILABLETRACKEDWORKLOADINDEX *pData)
+{
+    D3DKMT_GETAVAILABLETRACKEDWORKLOADINDEX Captured;
+
+    PAGED_CODE();
+    return D3dkmtTrackedWorkloadRequest(pData, &Captured, sizeof(Captured));
+}
+
+NTSTATUS
+NTAPI
+NtDxgkGetTrackedWorkloadStatistics(
+    _Inout_ D3DKMT_GETTRACKEDWORKLOADSTATISTICS *pData)
+{
+    D3DKMT_GETTRACKEDWORKLOADSTATISTICS Captured;
+
+    PAGED_CODE();
+    return D3dkmtTrackedWorkloadRequest(pData, &Captured, sizeof(Captured));
+}
+
+NTSTATUS
+NTAPI
+NtDxgkResetTrackedWorkloadStatistics(
+    _In_ D3DKMT_RESETTRACKEDWORKLOADSTATISTICS *pData)
+{
+    D3DKMT_RESETTRACKEDWORKLOADSTATISTICS Captured;
+
+    PAGED_CODE();
+    return D3dkmtTrackedWorkloadRequest(pData, &Captured, sizeof(Captured));
+}
+
+static NTSTATUS
+D3dkmtSendResourcePin(
+    _In_ RXGK_PUBLIC_OPERATION Operation,
+    _In_ D3DKMT_HANDLE hDevice,
+    _In_ D3DKMT_HANDLE hPagingQueue,
+    _In_ UINT ResourceCount,
+    _In_opt_ CONST D3DKMT_HANDLE *UserResources,
+    _In_ UINT Flags,
+    _Out_ PULONGLONG PagingFence)
+{
+    RXGK_PUBLIC_OPERATION_PACKET Result;
+    D3DKMT_HANDLE *Resources;
+    SIZE_T ResourcesSize;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *PagingFence = 0;
+    if (ResourceCount == 0)
+        return STATUS_INVALID_PARAMETER;
+    Status = WddmBridgeCaptureArray(UserResources, ResourceCount, sizeof(*Resources), D3DKMT_BRIDGE_MAX_ALLOCATIONS, TRUE,
+                                    FALSE, (PVOID *)&Resources, &ResourcesSize);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT(Resources != NULL);
+    ASSERT(ResourcesSize == ResourceCount * sizeof(*Resources));
+    Status = D3dkmtSendPublicOperation(Operation, hDevice, hPagingQueue, Flags, ResourceCount,
+                                       (ULONGLONG)(ULONG_PTR)Resources, 0, &Result);
+    ExFreePoolWithTag(Resources, TAG_WDDM_BRIDGE);
+    if (NT_SUCCESS(Status))
+        *PagingFence = Result.Value0;
+    return Status;
+}
+
+/* FIXME: the flags are passed through unchecked; which bits Windows refuses is not measured */
+NTSTATUS
+NTAPI
+NtDxgkPinResources(
+    _Inout_ D3DKMT_PINRESOURCES *pData)
+{
+    D3DKMT_PINRESOURCES Captured;
+    ULONGLONG PagingFence;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = WddmBridgeSafeCopyFrom(&Captured, pData, sizeof(Captured));
+    if (!NT_SUCCESS(Status))
+        return WddmBridgeRejectBadBuffer(Status);
+    Status = D3dkmtSendResourcePin(RxgkPublicPinResources, Captured.hDevice, Captured.hPagingQueue, Captured.ResourceCount,
+                                   Captured.pResourceList, Captured.Flags.Value, &PagingFence);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return WddmBridgeSafeCopyTo(&pData->PagingFence, &PagingFence, sizeof(PagingFence));
+}
+
+NTSTATUS
+NTAPI
+NtDxgkUnpinResources(
+    _In_ CONST D3DKMT_UNPINRESOURCES *pData)
+{
+    D3DKMT_UNPINRESOURCES Captured;
+    ULONGLONG PagingFence;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = WddmBridgeSafeCopyFrom(&Captured, pData, sizeof(Captured));
+    if (!NT_SUCCESS(Status))
+        return WddmBridgeRejectBadBuffer(Status);
+    return D3dkmtSendResourcePin(RxgkPublicUnpinResources, Captured.hDevice, 0, Captured.ResourceCount,
+                                 Captured.pResourceList, 0, &PagingFence);
 }
 
 NTSTATUS

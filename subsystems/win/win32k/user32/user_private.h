@@ -29,6 +29,7 @@
 #include "shlobj.h"
 #include "winreg.h"
 #include "winnls.h"
+#include "apihook.h"
 
 #define GET_WORD(ptr)  (*(const WORD *)(ptr))
 #define GET_DWORD(ptr) (*(const DWORD *)(ptr))
@@ -44,6 +45,8 @@ struct wm_char_mapping_data
 };
 
 extern HMODULE user32_module;
+extern LONG timerproc_exceptions;
+extern HBITMAP load_wallpaper_bitmap( const WCHAR *path, UINT winini );
 
 extern NTSTATUS post_dde_message( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, DWORD dest_tid );
 extern BOOL unpack_dde_message( HWND hwnd, UINT message, WPARAM *wparam, LPARAM *lparam,
@@ -79,6 +82,7 @@ extern INT_PTR WINPROC_CallDlgProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
 extern INT_PTR WINPROC_CallDlgProcW( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam );
 extern void winproc_init(void);
 extern LRESULT dispatch_win_proc_params( struct win_proc_params *params );
+extern LRESULT deliver_win_proc_params( struct win_proc_params *params );
 
 extern DWORD get_app_version(void);
 

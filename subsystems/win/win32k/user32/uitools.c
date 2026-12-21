@@ -1216,7 +1216,7 @@ static BOOL UITOOLS95_DrawFrameMenu(HDC dc, LPRECT r, UINT uFlags)
 /**********************************************************************
  *          DrawFrameControl  (USER32.@)
  */
-BOOL WINAPI DrawFrameControl( HDC hdc, LPRECT rc, UINT uType,
+BOOL WINAPI RealDrawFrameControl( HDC hdc, LPRECT rc, UINT uType,
                                   UINT uState )
 {
     switch(uType)

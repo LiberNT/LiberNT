@@ -79,7 +79,6 @@ extern LRESULT ScrollBarWndProc_common(HWND,UINT,WPARAM,LPARAM,BOOL);
 extern LRESULT StaticWndProc_common(HWND,UINT,WPARAM,LPARAM,BOOL);
 
 /* desktop */
-extern BOOL update_wallpaper( const WCHAR *wallpaper, const WCHAR *pattern );
 
 /* nonclient area */
 extern LRESULT NC_HandleSysCommand( HWND hwnd, WPARAM wParam, LPARAM lParam );

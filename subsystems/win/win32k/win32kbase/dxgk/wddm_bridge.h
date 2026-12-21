@@ -41,6 +41,8 @@ typedef struct _WDDM_BRIDGE_TRUSTED_BUFFER
 VOID WddmBridgeTrustKernelBuffer(_Out_ PWDDM_BRIDGE_TRUSTED_BUFFER Trusted, _In_reads_bytes_(Size) CONST VOID *Buffer, _In_ SIZE_T Size);
 VOID WddmBridgeDistrustKernelBuffer(_Inout_ PWDDM_BRIDGE_TRUSTED_BUFFER Trusted);
 NTSTATUS WddmBridgeOpenSharedBundle(_Inout_ D3DKMT_OPENRESOURCEFROMNTHANDLE *Open);
+BOOLEAN  WddmBridgeCheckExclusiveOwnership(VOID);
+BOOLEAN NTAPI W32kGetWindowDisplayName(_In_ HWND Window, _Out_writes_(Count) PWCHAR Device, _In_ ULONG Count);
 
 ULONG_PTR
 NTAPI
@@ -71,6 +73,12 @@ WddmBridgeSendIoctlWithInformation(
     _Out_opt_ PULONG_PTR Information);
 
 NTSTATUS
+NTAPI
+W32kValidateDxShareOwner(
+    _In_ const LUID *AdapterLuid,
+    _In_ ULONG GlobalShare);
+
+NTSTATUS
 WddmBridgeValidateSharedResourceOwner(
     _In_ const LUID *AdapterLuid,
     _In_ ULONG GlobalShare);
@@ -99,6 +107,25 @@ WddmBridgeSetCompositorSourceOwner(
 
 NTSTATUS
 WddmBridgeRegisterDwmProcess(VOID);
+
+NTSTATUS
+NTAPI
+W32kQueryDisplaySource(
+    _In_ PCWSTR DeviceName,
+    _Out_ LUID *AdapterLuid,
+    _Out_ ULONG *VidPnSourceId);
+
+NTSTATUS
+NTAPI
+W32kSetCompositorSourceOwner(
+    _In_ const LUID *AdapterLuid,
+    _In_ ULONG VidPnSourceId,
+    _In_ HANDLE ProcessId,
+    _In_ ULONG_PTR Window,
+    _In_ ULONGLONG Generation,
+    _In_ ULONG Width,
+    _In_ ULONG Height,
+    _In_ BOOLEAN Claim);
 
 NTSTATUS
 D3dkmtBridgeOpenResourceEntries2(

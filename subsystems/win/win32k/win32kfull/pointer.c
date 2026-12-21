@@ -202,6 +202,18 @@ NtUserGetPointerType(
 
 BOOL
 NTAPI
+NtUserGetPointerProprietaryId(
+    _In_ UINT32 PointerId,
+    _Out_ GUID *UserId)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(UserId);
+    return W32kNoPointer(PointerId);
+}
+
+BOOL
+NTAPI
 NtUserGetPointerCursorId(
     _In_ UINT32 PointerId,
     _Out_ UINT32 *UserCursorId)
@@ -412,4 +424,156 @@ NtUserSetMaxTouchpadSensitivity(
     Queue->MaxTouchpadSensitivity = MaxSensitivity != FALSE;
     W32kLeaveUser();
     return TRUE;
+}
+
+/* FIXME: the first argument of these device queries is taken as the pointer device handle; their shapes are not measured */
+BOOL
+NTAPI
+NtUserGetPointerDeviceOrientation(
+    _In_ HANDLE Device,
+    _Out_ PULONG UserOrientation)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(UserOrientation);
+    return W32kNoPointerDevice(Device);
+}
+
+BOOL
+NTAPI
+NtUserGetPointerDeviceInputSpace(
+    _In_ HANDLE Device,
+    _Out_ PVOID UserInputSpace)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(UserInputSpace);
+    return W32kNoPointerDevice(Device);
+}
+
+BOOL
+NTAPI
+NtUserGetExtendedPointerDeviceProperty(
+    _In_ HANDLE Device,
+    _Inout_ PVOID UserProperty)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(UserProperty);
+    return W32kNoPointerDevice(Device);
+}
+
+BOOL
+NTAPI
+NtUserGetPhysicalDeviceRect(
+    _In_ HANDLE Device,
+    _Out_ RECT *UserRect)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(UserRect);
+    return W32kNoPointerDevice(Device);
+}
+
+NTSTATUS
+NTAPI
+NtSetPointerDeviceInputSpace(
+    _In_ HANDLE Device,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Device);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    return STATUS_INVALID_PARAMETER;
+}
+
+/* FIXME: the first argument of these pointer requests is taken as the pointer id; their shapes are not measured */
+BOOL
+NTAPI
+NtUserGetPointerFrameTimes(
+    _In_ UINT32 PointerId,
+    _Inout_ UINT32 *UserCount,
+    _Out_opt_ PVOID UserTimes)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(UserCount);
+    UNREFERENCED_PARAMETER(UserTimes);
+    return W32kNoPointer(PointerId);
+}
+
+BOOL
+NTAPI
+NtUserPromotePointer(
+    _In_ UINT32 PointerId,
+    _In_ ULONG Flags)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Flags);
+    return W32kNoPointer(PointerId);
+}
+
+BOOL
+NTAPI
+NtUserStopAndEndInertia(
+    _In_ UINT32 PointerId,
+    _In_opt_ PVOID Context)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Context);
+    return W32kNoPointer(PointerId);
+}
+
+BOOL
+NTAPI
+NtUserSetManipulationInputTarget(
+    _In_ UINT32 PointerId,
+    _In_ UINT32 Target,
+    _Out_opt_ UINT32 *UserResult,
+    _In_opt_ PVOID Context,
+    _Out_opt_ PVOID UserFrameTimes,
+    _In_ BOOL Flag)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Target);
+    UNREFERENCED_PARAMETER(UserResult);
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(UserFrameTimes);
+    UNREFERENCED_PARAMETER(Flag);
+    return W32kNoPointer(PointerId);
+}
+
+BOOL
+NTAPI
+NtUserHidePointerContactVisualization(
+    _In_ UINT32 PointerId)
+{
+    PAGED_CODE();
+
+    return W32kNoPointer(PointerId);
+}
+
+/* With no pointer device there is no pointer to promote: no id, and no primary pointer to drag */
+UINT32
+NTAPI
+NtUserGetPointerIdForPromotion(VOID)
+{
+    PAGED_CODE();
+
+    return 0;
+}
+
+BOOL
+NTAPI
+NtUserPromotePrimaryPointerToDrag(VOID)
+{
+    PAGED_CODE();
+
+    return W32kNoPointer(0);
 }

@@ -15,104 +15,168 @@
 
 NTSTATUS
 APIENTRY
-NtBindCompositionSurface(VOID)
+NtBindCompositionSurface(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5,
+    _In_ ULONG_PTR Argument6)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
+    UNREFERENCED_PARAMETER(Argument6);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtCompositionSetDropTarget(VOID)
+NtCompositionInputThread(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    /* TODO: measure the shape; composition input is not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+APIENTRY
+NtCompositionSetDropTarget(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
+{
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtCompositorNotifyExitWindows(VOID)
+NtConfigureInputSpace(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
-    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtConfigureInputSpace(VOID)
-{
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; composition input sinks and input spaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtConfirmCompositionSurfaceIndependentFlipEntry(VOID)
+NtConfirmCompositionSurfaceIndependentFlipEntry(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtCreateImplicitCompositionInputSink(VOID)
+NtDCompositionAddCrossDeviceVisualChild(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5,
+    _In_ ULONG_PTR Argument6,
+    _In_ ULONG_PTR Argument7)
 {
-    /* TODO: measure the shape; composition input sinks and input spaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDCompositionAddCrossDeviceVisualChild(VOID)
-{
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
+    UNREFERENCED_PARAMETER(Argument6);
+    UNREFERENCED_PARAMETER(Argument7);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionBeginFrame(VOID)
+NtDCompositionBeginFrame(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionBoostCompositorClock(VOID)
+NtDCompositionCommitSynchronizationObject(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionCommitSynchronizationObject(VOID)
+NtDCompositionConfirmFrame(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionConfirmFrame(VOID)
+NtDCompositionConnectPipe(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionConnectPipe(VOID)
+NtDCompositionCreateAndBindSharedSection(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
-    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDCompositionCreateAndBindSharedSection(VOID)
-{
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -127,224 +191,292 @@ NtDCompositionCreateBufferCollection(VOID)
 
 NTSTATUS
 APIENTRY
-NtDCompositionCreateSharedResourceHandle(VOID)
+NtDCompositionCreateSharedResourceHandle(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionCreateSynchronizationObject(VOID)
+NtDCompositionCreateSynchronizationObject(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionDuplicateHandleToProcess(VOID)
+NtDCompositionDuplicateHandleToProcess(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionDuplicateSwapchainHandleToDwm(VOID)
+NtDCompositionDuplicateSwapchainHandleToDwm(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionEnableMMCSS(VOID)
+NtDCompositionGetBatchId(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionGetBatchId(VOID)
+NtDCompositionGetChannels(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionGetChannels(VOID)
+NtDCompositionGetConnectionBatch(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionGetConnectionBatch(VOID)
+NtDCompositionGetDeletedResources(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionGetDeletedResources(VOID)
+NtDCompositionGetFrameIdFromBatchId(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionGetFrameId(VOID)
+NtDCompositionGetFrameLegacyTokens(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionGetFrameIdFromBatchId(VOID)
+NtDCompositionGetFrameStatistics(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionGetFrameLegacyTokens(VOID)
+NtDCompositionGetFrameSurfaceUpdates(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionGetFrameStatistics(VOID)
+NtDCompositionNotifySuperWetInkWork(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionGetFrameSurfaceUpdates(VOID)
+NtDCompositionRegisterThumbnailVisual(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5,
+    _In_ ULONG_PTR Argument6,
+    _In_ ULONG_PTR Argument7,
+    _In_ ULONG_PTR Argument8,
+    _In_ ULONG_PTR Argument9)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
+    UNREFERENCED_PARAMETER(Argument6);
+    UNREFERENCED_PARAMETER(Argument7);
+    UNREFERENCED_PARAMETER(Argument8);
+    UNREFERENCED_PARAMETER(Argument9);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionGetStatistics(VOID)
+NtDCompositionRegisterVirtualDesktopVisual(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionGetTargetStatistics(VOID)
+NtDCompositionRemoveCrossDeviceVisualChild(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionNotifySuperWetInkWork(VOID)
+NtDCompositionSendDwmLpcMessage(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionRegisterThumbnailVisual(VOID)
+NtDCompositionSetBlurredWallpaperSurface(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionRegisterVirtualDesktopVisual(VOID)
+NtDCompositionSetChannelConnectionId(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionReleaseAllResources(VOID)
+NtDCompositionSetChildRootVisual(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionRemoveCrossDeviceVisualChild(VOID)
+NtDCompositionSuspendAnimations(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
-    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDCompositionSendDwmLpcMessage(VOID)
-{
-    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDCompositionSetBlurredWallpaperSurface(VOID)
-{
-    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDCompositionSetChannelCommitCompletionEvent(VOID)
-{
-    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDCompositionSetChannelConnectionId(VOID)
-{
-    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDCompositionSetChildRootVisual(VOID)
-{
-    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDCompositionSetDebugCounter(VOID)
-{
-    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDCompositionSuspendAnimations(VOID)
-{
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -359,88 +491,68 @@ NtDCompositionSyncWait(VOID)
 
 NTSTATUS
 APIENTRY
-NtDCompositionSynchronize(VOID)
+NtDCompositionSynchronize(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionTelemetrySetApplicationId(VOID)
+NtDCompositionUpdatePointerCapture(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionUpdatePointerCapture(VOID)
+NtDesktopCaptureBits(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5,
+    _In_ ULONG_PTR Argument6,
+    _In_ ULONG_PTR Argument7,
+    _In_ ULONG_PTR Argument8)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
+    UNREFERENCED_PARAMETER(Argument6);
+    UNREFERENCED_PARAMETER(Argument7);
+    UNREFERENCED_PARAMETER(Argument8);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDCompositionWaitForChannel(VOID)
+NtDxgkCheckSinglePlaneForMultiPlaneOverlaySupport(
+    _In_ ULONG_PTR Argument1)
 {
-    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDCompositionWaitForCompositorClock(VOID)
-{
-    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDesktopCaptureBits(VOID)
-{
-    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDuplicateCompositionInputSink(VOID)
-{
-    /* TODO: measure the shape; composition input sinks and input spaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDxgkCheckSinglePlaneForMultiPlaneOverlaySupport(VOID)
-{
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; this dxgkrnl service is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDxgkCreateTrackedWorkload(VOID)
+NtDxgkDispMgrOperation(
+    _In_ ULONG_PTR Argument1)
 {
-    /* TODO: measure the shape; dxgkrnl tracked workloads are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDxgkDestroyTrackedWorkload(VOID)
-{
-    /* TODO: measure the shape; dxgkrnl tracked workloads are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDxgkDispMgrOperation(VOID)
-{
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the display manager is not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -471,97 +583,61 @@ NtDxgkDisplayMuxSwitchPrepare(VOID)
 
 NTSTATUS
 APIENTRY
-NtDxgkDisplayPortOperation(VOID)
+NtDxgkDisplayPortOperation(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the display manager is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDxgkDuplicateHandle(VOID)
+NtDxgkDuplicateHandle(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; this dxgkrnl service is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDxgkEnumProcesses(VOID)
+NtDxgkEnumProcesses(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; this dxgkrnl service is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDxgkGetAvailableTrackedWorkloadIndex(VOID)
+NtDxgkGetProcessList(
+    _In_ ULONG_PTR Argument1)
 {
-    /* TODO: measure the shape; dxgkrnl tracked workloads are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDxgkGetProcessList(VOID)
-{
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; this dxgkrnl service is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDxgkGetProperties(VOID)
+NtDxgkGetProperties(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; this dxgkrnl service is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtDxgkGetTrackedWorkloadStatistics(VOID)
+NtDxgkSetProperties(
+    _In_ ULONG_PTR Argument1)
 {
-    /* TODO: measure the shape; dxgkrnl tracked workloads are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDxgkPinResources(VOID)
-{
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; this dxgkrnl service is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDxgkResetTrackedWorkloadStatistics(VOID)
-{
-    /* TODO: measure the shape; dxgkrnl tracked workloads are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDxgkSetProperties(VOID)
-{
-    /* TODO: measure the shape; this dxgkrnl service is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDxgkUnpinResources(VOID)
-{
-    /* TODO: measure the shape; this dxgkrnl service is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtDxgkUpdateTrackedWorkload(VOID)
-{
-    /* TODO: measure the shape; dxgkrnl tracked workloads are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
@@ -583,192 +659,320 @@ NtDxgkVailDisconnect(VOID)
 
 NTSTATUS
 APIENTRY
-NtDxgkVailPromoteCompositionSurface(VOID)
+NtDxgkVailPromoteCompositionSurface(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; VAIL is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtEnableOneCoreTransformMode(VOID)
+NtFlipObjectAddContent(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
-    /* TODO: measure the shape; composition input sinks and input spaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtFlipObjectAddContent(VOID)
-{
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectAddPoolBuffer(VOID)
+NtFlipObjectAddPoolBuffer(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5,
+    _In_ ULONG_PTR Argument6)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
+    UNREFERENCED_PARAMETER(Argument6);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectConsumerAcquirePresent(VOID)
+NtFlipObjectConsumerAcquirePresent(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectConsumerAdjustUsageReference(VOID)
+NtFlipObjectConsumerAdjustUsageReference(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectConsumerBeginProcessPresent(VOID)
+NtFlipObjectConsumerBeginProcessPresent(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectConsumerEndProcessPresent(VOID)
+NtFlipObjectConsumerEndProcessPresent(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectConsumerPostMessage(VOID)
+NtFlipObjectConsumerPostMessage(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectConsumerQueryBufferInfo(VOID)
+NtFlipObjectConsumerQueryBufferInfo(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectCreate(VOID)
+NtFlipObjectCreate(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectDisconnectEndpoint(VOID)
+NtFlipObjectDisconnectEndpoint(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectEnablePresentStatisticsType(VOID)
+NtFlipObjectEnablePresentStatisticsType(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectOpen(VOID)
+NtFlipObjectOpen(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectPresentCancel(VOID)
+NtFlipObjectPresentCancel(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectQueryBufferAvailableEvent(VOID)
+NtFlipObjectQueryBufferAvailableEvent(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectQueryEndpointConnected(VOID)
+NtFlipObjectQueryEndpointConnected(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectQueryLostEvent(VOID)
+NtFlipObjectQueryLostEvent(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectQueryNextMessageToProducer(VOID)
+NtFlipObjectQueryNextMessageToProducer(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectReadNextMessageToProducer(VOID)
+NtFlipObjectReadNextMessageToProducer(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectRemoveContent(VOID)
+NtFlipObjectRemoveContent(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectRemovePoolBuffer(VOID)
+NtFlipObjectRemovePoolBuffer(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtFlipObjectSetContent(VOID)
+NtFlipObjectSetContent(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
     /* TODO: measure the shape; flip objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtHWCursorUpdatePointer(VOID)
+NtHWCursorUpdatePointer(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; hardware and shell cursor state is not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -793,16 +997,12 @@ NtInputSpaceRegionFromPoint(
 
 NTSTATUS
 APIENTRY
-NtIsOneCoreTransformMode(VOID)
+NtKSTInitialize(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
-    /* TODO: measure the shape; composition input sinks and input spaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtKSTInitialize(VOID)
-{
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -817,32 +1017,46 @@ NtKSTWait(VOID)
 
 NTSTATUS
 APIENTRY
-NtMITAccessibilityTimerNotification(VOID)
+NtMITAccessibilityTimerNotification(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtMITActivateInputProcessing(VOID)
+NtMITActivateInputProcessing(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtMITConfigureVirtualTouchpad(VOID)
+NtMITConfigureVirtualTouchpad(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtMITCoreMsgKOpenConnectionTo(VOID)
+NtMITCoreMsgKOpenConnectionTo(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -865,16 +1079,22 @@ NtMITDisableMouseIntercept(VOID)
 
 NTSTATUS
 APIENTRY
-NtMITDispatchCompletion(VOID)
+NtMITDispatchCompletion(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtMITEnableMouseIntercept(VOID)
+NtMITEnableMouseIntercept(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -889,144 +1109,180 @@ NtMITGetCursorUpdateHandle(VOID)
 
 NTSTATUS
 APIENTRY
-NtMITInitMinuserThread(VOID)
+NtMITInitMinuserThread(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtMITMinuserSetInputTransformOffset(VOID)
+NtMITMinuserWindowDestroyed(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtMITMinuserWindowDestroyed(VOID)
+NtMITPostMouseInputMessage(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtMITPostMouseInputMessage(VOID)
+NtMITPostThreadEventMessage(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtMITPostThreadEventMessage(VOID)
+NtMITPostWindowEventMessage(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtMITPostWindowEventMessage(VOID)
+NtMITSetInputCallbacks(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtMITPrepareReceiveInputMessage(VOID)
+NtMITSetInputDelegationMode(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtMITPrepareSendInputMessage(VOID)
+NtMITSetInputObservationState(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtMITProcessDelegateCapturedPointers(VOID)
+NtMITSetKeyboardInputRoutingPolicy(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtMITSetInputCallbacks(VOID)
+NtMITSetKeyboardOverriderState(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtMITSetInputDelegationMode(VOID)
+NtMITSetLastInputRecipient(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtMITSetInputObservationState(VOID)
+NtMITSynthesizeKeyboardInput(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtMITSetKeyboardInputRoutingPolicy(VOID)
+NtMITSynthesizeMouseInput(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtMITSetKeyboardOverriderState(VOID)
+NtMITSynthesizeTouchInput(
+    _In_ ULONG_PTR Argument1)
 {
-    /* TODO: measure the shape; the modern input thread is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtMITSetLastInputRecipient(VOID)
-{
-    /* TODO: measure the shape; the modern input thread is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtMITSynthesizeKeyboardInput(VOID)
-{
-    /* TODO: measure the shape; the modern input thread is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtMITSynthesizeMouseInput(VOID)
-{
-    /* TODO: measure the shape; the modern input thread is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtMITSynthesizeTouchInput(VOID)
-{
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -1041,8 +1297,18 @@ NtMITUninitMinuserThread(VOID)
 
 NTSTATUS
 APIENTRY
-NtMITUpdateInputGlobals(VOID)
+NtMITUpdateInputGlobals(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
     /* TODO: measure the shape; the modern input thread is not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -1071,287 +1337,197 @@ NtMapVisualRelativePoints(
 
 NTSTATUS
 APIENTRY
-NtMinGetInputTransform(VOID)
+NtNotifyPresentToCompositionSurface(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
-    /* TODO: measure the shape; the modern input thread is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtMinInteropCoreMessagingWithInput(VOID)
-{
-    /* TODO: measure the shape; the modern input thread is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtMinQPeekForInput(VOID)
-{
-    /* TODO: measure the shape; the modern input thread is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtMinQSuspendInputProcessing(VOID)
-{
-    /* TODO: measure the shape; the modern input thread is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtMinQUpdateWakeMask(VOID)
-{
-    /* TODO: measure the shape; the modern input thread is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtModerncoreBeginLayoutUpdate(VOID)
-{
-    /* TODO: measure the shape; Moderncore window targets are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtModerncoreCreateDCompositionHwndTarget(VOID)
-{
-    /* TODO: measure the shape; Moderncore window targets are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtModerncoreCreateGDIHwndTarget(VOID)
-{
-    /* TODO: measure the shape; Moderncore window targets are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtModerncoreDestroyDCompositionHwndTarget(VOID)
-{
-    /* TODO: measure the shape; Moderncore window targets are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtModerncoreDestroyGDIHwndTarget(VOID)
-{
-    /* TODO: measure the shape; Moderncore window targets are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtModerncoreEnableResizeLayoutSynchronization(VOID)
-{
-    /* TODO: measure the shape; Moderncore window targets are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtModerncoreGetNavigationWindowVisual(VOID)
-{
-    /* TODO: measure the shape; Moderncore window targets are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtModerncoreGetResizeDCompositionSynchronizationObject(VOID)
-{
-    /* TODO: measure the shape; Moderncore window targets are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtModerncoreGetWindowContentVisual(VOID)
-{
-    /* TODO: measure the shape; Moderncore window targets are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtModerncoreIdleTimerThread(VOID)
-{
-    /* TODO: measure the shape; Moderncore window targets are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtModerncoreIsResizeLayoutSynchronizationEnabled(VOID)
-{
-    /* TODO: measure the shape; Moderncore window targets are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtModerncoreProcessConnect(VOID)
-{
-    /* TODO: measure the shape; Moderncore window targets are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtModerncoreRegisterEnhancedNavigationWindowHandle(VOID)
-{
-    /* TODO: measure the shape; Moderncore window targets are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtModerncoreRegisterNavigationWindowHandle(VOID)
-{
-    /* TODO: measure the shape; Moderncore window targets are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtModerncoreSetNavigationServiceSid(VOID)
-{
-    /* TODO: measure the shape; Moderncore window targets are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtModerncoreUnregisterNavigationWindowHandle(VOID)
-{
-    /* TODO: measure the shape; Moderncore window targets are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtNotifyPresentToCompositionSurface(VOID)
-{
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtOpenCompositionSurfaceDirtyRegion(VOID)
+NtOpenCompositionSurfaceDirtyRegion(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtOpenCompositionSurfaceRealizationInfo(VOID)
+NtOpenCompositionSurfaceRealizationInfo(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtOpenCompositionSurfaceSectionInfo(VOID)
+NtOpenCompositionSurfaceSectionInfo(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtQueryCompositionInputIsImplicit(VOID)
+NtQueryCompositionInputQueueAndTransform(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; composition input sinks and input spaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtQueryCompositionInputQueueAndTransform(VOID)
+NtQueryCompositionSurfaceBinding(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
-    /* TODO: measure the shape; composition input sinks and input spaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtQueryCompositionInputSink(VOID)
-{
-    /* TODO: measure the shape; composition input sinks and input spaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtQueryCompositionInputSinkLuid(VOID)
-{
-    /* TODO: measure the shape; composition input sinks and input spaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtQueryCompositionInputSinkViewId(VOID)
-{
-    /* TODO: measure the shape; composition input sinks and input spaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtQueryCompositionSurfaceBinding(VOID)
-{
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtQueryCompositionSurfaceFrameRate(VOID)
+NtQueryCompositionSurfaceFrameRate(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtQueryCompositionSurfaceHDRMetaData(VOID)
+NtQueryCompositionSurfaceHDRMetaData(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtQueryCompositionSurfaceRenderingRealization(VOID)
+NtQueryCompositionSurfaceRenderingRealization(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtQueryCompositionSurfaceStatistics(VOID)
+NtQueryCompositionSurfaceStatistics(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtRIMAddInputObserver(
+NtSetCompositionSurfaceAnalogExclusive(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
+{
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+APIENTRY
+NtSetCompositionSurfaceBufferUsage(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5)
+{
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
+    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+APIENTRY
+NtSetCompositionSurfaceDirectFlipState(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
+{
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
+    return STATUS_NOT_SUPPORTED;
+}
+
+NTSTATUS
+APIENTRY
+NtSetCompositionSurfaceIndependentFlipInfo(
     _In_ ULONG_PTR Argument1,
     _In_ ULONG_PTR Argument2,
     _In_ ULONG_PTR Argument3,
@@ -1369,65 +1545,13 @@ NtRIMAddInputObserver(
     UNREFERENCED_PARAMETER(Argument6);
     UNREFERENCED_PARAMETER(Argument7);
     UNREFERENCED_PARAMETER(Argument8);
-    /* TODO: measure the shape; the raw input manager interface is not written */
+    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtRIMAreSiblingDevices(VOID)
-{
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMDeviceIoControl(VOID)
-{
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMEnableMonitorMappingForDevice(VOID)
-{
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMFreeInputBuffer(
-    _In_ ULONG_PTR Argument1,
-    _In_ ULONG_PTR Argument2)
-{
-    UNREFERENCED_PARAMETER(Argument1);
-    UNREFERENCED_PARAMETER(Argument2);
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMGetDevicePreparsedData(
-    _In_ ULONG_PTR Argument1,
-    _In_ ULONG_PTR Argument2,
-    _In_ ULONG_PTR Argument3,
-    _In_ ULONG_PTR Argument4)
-{
-    UNREFERENCED_PARAMETER(Argument1);
-    UNREFERENCED_PARAMETER(Argument2);
-    UNREFERENCED_PARAMETER(Argument3);
-    UNREFERENCED_PARAMETER(Argument4);
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMGetDevicePreparsedDataLockfree(
+NtSetCompositionSurfaceStatistics(
     _In_ ULONG_PTR Argument1,
     _In_ ULONG_PTR Argument2,
     _In_ ULONG_PTR Argument3)
@@ -1435,269 +1559,25 @@ NtRIMGetDevicePreparsedDataLockfree(
     UNREFERENCED_PARAMETER(Argument1);
     UNREFERENCED_PARAMETER(Argument2);
     UNREFERENCED_PARAMETER(Argument3);
-    /* TODO: measure the shape; the raw input manager interface is not written */
+    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtRIMGetDeviceProperties(
-    _In_ ULONG_PTR Argument1,
-    _In_ ULONG_PTR Argument2,
-    _In_ ULONG_PTR Argument3)
-{
-    UNREFERENCED_PARAMETER(Argument1);
-    UNREFERENCED_PARAMETER(Argument2);
-    UNREFERENCED_PARAMETER(Argument3);
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMGetDevicePropertiesLockfree(
+NtSetCursorInputSpace(
     _In_ ULONG_PTR Argument1,
     _In_ ULONG_PTR Argument2)
 {
     UNREFERENCED_PARAMETER(Argument1);
     UNREFERENCED_PARAMETER(Argument2);
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMGetPhysicalDeviceRect(VOID)
-{
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMGetSourceProcessId(VOID)
-{
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMObserveNextInput(
-    _In_ ULONG_PTR Argument1)
-{
-    UNREFERENCED_PARAMETER(Argument1);
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMOnAsyncPnpWorkNotification(
-    _In_ ULONG_PTR Argument1)
-{
-    UNREFERENCED_PARAMETER(Argument1);
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMOnPnpNotification(
-    _In_ ULONG_PTR Argument1)
-{
-    UNREFERENCED_PARAMETER(Argument1);
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMOnTimerNotification(VOID)
-{
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMQueryDevicePath(
-    _In_ ULONG_PTR Argument1,
-    _In_ ULONG_PTR Argument2)
-{
-    UNREFERENCED_PARAMETER(Argument1);
-    UNREFERENCED_PARAMETER(Argument2);
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMReadInput(
-    _In_ ULONG_PTR Argument1,
-    _In_ ULONG_PTR Argument2,
-    _In_ ULONG_PTR Argument3,
-    _In_ ULONG_PTR Argument4,
-    _In_ ULONG_PTR Argument5,
-    _In_ ULONG_PTR Argument6,
-    _In_ ULONG_PTR Argument7)
-{
-    UNREFERENCED_PARAMETER(Argument1);
-    UNREFERENCED_PARAMETER(Argument2);
-    UNREFERENCED_PARAMETER(Argument3);
-    UNREFERENCED_PARAMETER(Argument4);
-    UNREFERENCED_PARAMETER(Argument5);
-    UNREFERENCED_PARAMETER(Argument6);
-    UNREFERENCED_PARAMETER(Argument7);
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMRegisterForInputEx(
-    _In_ ULONG_PTR Argument1,
-    _In_ ULONG_PTR Argument2,
-    _In_ ULONG_PTR Argument3,
-    _In_ ULONG_PTR Argument4,
-    _In_ ULONG_PTR Argument5,
-    _In_ ULONG_PTR Argument6,
-    _In_ ULONG_PTR Argument7,
-    _In_ ULONG_PTR Argument8,
-    _In_ ULONG_PTR Argument9,
-    _In_ ULONG_PTR Argument10)
-{
-    UNREFERENCED_PARAMETER(Argument1);
-    UNREFERENCED_PARAMETER(Argument2);
-    UNREFERENCED_PARAMETER(Argument3);
-    UNREFERENCED_PARAMETER(Argument4);
-    UNREFERENCED_PARAMETER(Argument5);
-    UNREFERENCED_PARAMETER(Argument6);
-    UNREFERENCED_PARAMETER(Argument7);
-    UNREFERENCED_PARAMETER(Argument8);
-    UNREFERENCED_PARAMETER(Argument9);
-    UNREFERENCED_PARAMETER(Argument10);
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMRemoveInputObserver(
-    _In_ ULONG_PTR Argument1)
-{
-    UNREFERENCED_PARAMETER(Argument1);
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMSetDeadzoneRotation(VOID)
-{
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMSetExtendedDeviceProperty(
-    _In_ ULONG_PTR Argument1,
-    _In_ ULONG_PTR Argument2,
-    _In_ ULONG_PTR Argument3)
-{
-    UNREFERENCED_PARAMETER(Argument1);
-    UNREFERENCED_PARAMETER(Argument2);
-    UNREFERENCED_PARAMETER(Argument3);
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMSetTestModeStatus(VOID)
-{
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMUnregisterForInput(
-    _In_ ULONG_PTR Argument1)
-{
-    UNREFERENCED_PARAMETER(Argument1);
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtRIMUpdateInputObserverRegistration(
-    _In_ ULONG_PTR Argument1,
-    _In_ ULONG_PTR Argument2,
-    _In_ ULONG_PTR Argument3,
-    _In_ ULONG_PTR Argument4)
-{
-    UNREFERENCED_PARAMETER(Argument1);
-    UNREFERENCED_PARAMETER(Argument2);
-    UNREFERENCED_PARAMETER(Argument3);
-    UNREFERENCED_PARAMETER(Argument4);
-    /* TODO: measure the shape; the raw input manager interface is not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtSetCompositionSurfaceAnalogExclusive(VOID)
-{
-    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtSetCompositionSurfaceBufferUsage(VOID)
-{
-    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtSetCompositionSurfaceDirectFlipState(VOID)
-{
-    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtSetCompositionSurfaceIndependentFlipInfo(VOID)
-{
-    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtSetCompositionSurfaceStatistics(VOID)
-{
-    /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtSetCursorInputSpace(VOID)
-{
     /* TODO: measure the shape; composition input sinks and input spaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtSetPointerDeviceInputSpace(
+NtSetShellCursorState(
     _In_ ULONG_PTR Argument1,
     _In_ ULONG_PTR Argument2,
     _In_ ULONG_PTR Argument3)
@@ -1705,14 +1585,6 @@ NtSetPointerDeviceInputSpace(
     UNREFERENCED_PARAMETER(Argument1);
     UNREFERENCED_PARAMETER(Argument2);
     UNREFERENCED_PARAMETER(Argument3);
-    /* TODO: measure the shape; composition input sinks and input spaces are not written */
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-APIENTRY
-NtSetShellCursorState(VOID)
-{
     /* TODO: measure the shape; hardware and shell cursor state is not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -1727,88 +1599,176 @@ NtTokenManagerConfirmOutstandingAnalogToken(VOID)
 
 NTSTATUS
 APIENTRY
-NtTokenManagerCreateCompositionTokenHandle(VOID)
+NtTokenManagerCreateCompositionTokenHandle(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5,
+    _In_ ULONG_PTR Argument6)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
+    UNREFERENCED_PARAMETER(Argument6);
     /* TODO: measure the shape; the composition token manager is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtTokenManagerCreateFlipObjectReturnTokenHandle(VOID)
+NtTokenManagerCreateFlipObjectReturnTokenHandle(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: measure the shape; the composition token manager is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtTokenManagerCreateFlipObjectTokenHandle(VOID)
+NtTokenManagerCreateFlipObjectTokenHandle(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5,
+    _In_ ULONG_PTR Argument6,
+    _In_ ULONG_PTR Argument7,
+    _In_ ULONG_PTR Argument8,
+    _In_ ULONG_PTR Argument9)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
+    UNREFERENCED_PARAMETER(Argument6);
+    UNREFERENCED_PARAMETER(Argument7);
+    UNREFERENCED_PARAMETER(Argument8);
+    UNREFERENCED_PARAMETER(Argument9);
     /* TODO: measure the shape; the composition token manager is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtTokenManagerGetAnalogExclusiveSurfaceUpdates(VOID)
+NtTokenManagerGetAnalogExclusiveSurfaceUpdates(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
     /* TODO: measure the shape; the composition token manager is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtTokenManagerGetAnalogExclusiveTokenEvent(VOID)
+NtTokenManagerGetAnalogExclusiveTokenEvent(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the composition token manager is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtTokenManagerOpenSectionAndEvents(VOID)
+NtTokenManagerOpenSectionAndEvents(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
     /* TODO: measure the shape; the composition token manager is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtTokenManagerThread(VOID)
+NtTokenManagerThread(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the composition token manager is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtUnBindCompositionSurface(VOID)
+NtUnBindCompositionSurface(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtUpdateInputSinkTransforms(VOID)
+NtUpdateInputSinkTransforms(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; composition input sinks and input spaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtValidateCompositionSurfaceHandle(VOID)
+NtValidateCompositionSurfaceHandle(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 APIENTRY
-NtVisualCaptureBits(VOID)
+NtVisualCaptureBits(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5,
+    _In_ ULONG_PTR Argument6,
+    _In_ ULONG_PTR Argument7,
+    _In_ ULONG_PTR Argument8,
+    _In_ ULONG_PTR Argument9)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
+    UNREFERENCED_PARAMETER(Argument6);
+    UNREFERENCED_PARAMETER(Argument7);
+    UNREFERENCED_PARAMETER(Argument8);
+    UNREFERENCED_PARAMETER(Argument9);
     /* TODO: measure the shape; DirectComposition and composition surfaces are not written */
     return STATUS_NOT_SUPPORTED;
 }

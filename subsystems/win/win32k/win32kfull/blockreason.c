@@ -102,13 +102,16 @@ BOOL
 NTAPI
 NtUserShutdownBlockReasonCreate(
     _In_ HWND Handle,
-    _In_opt_ PCWSTR UserReason)
+    _In_opt_ PCWSTR UserReason,
+    _In_ ULONG_PTR Argument3)
 {
     PW32K_WINDOW Window;
     PWSTR Reason = NULL;
     NTSTATUS Status;
 
     PAGED_CODE();
+    /* FIXME: the third argument is not measured and is ignored */
+    UNREFERENCED_PARAMETER(Argument3);
 
     if (UserReason != NULL)
     {

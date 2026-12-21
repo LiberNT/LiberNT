@@ -134,6 +134,7 @@ W32kDefSetText(
     _In_ BOOLEAN Ansi,
     _In_ BOOLEAN Kernel)
 {
+    W32K_THREAD_LOCK Lock;
     UNICODE_STRING Text;
     BOOLEAN Done;
 
@@ -141,10 +142,16 @@ W32kDefSetText(
         return FALSE;
     Done = W32kSetWindowText(Window, Text.Buffer != NULL ? &Text : NULL);
     W32kFreeText(&Text);
-    if (Done && W32kIsTaskWindow(Window))
+    if (!Done)
+        return FALSE;
+    W32kThreadLock(Window, &Lock);
+    if (W32kIsTaskWindow(Window))
         W32kShellNotifyWindow(Window, HSHELL_REDRAW, FALSE, FALSE);
-    /* TODO: repaint the caption of a WS_CAPTION window */
-    return Done;
+    /* A window with a caption has it drawn again with the new text */
+    if (W32kWindowAlive(Window) && (Window->Style & (WS_CAPTION | WS_VISIBLE)) == (WS_CAPTION | WS_VISIBLE))
+        W32kSendMessage(Window, WM_NCPAINT, 1, 0, FALSE);
+    W32kThreadUnlock(&Lock);
+    return TRUE;
 }
 
 static
@@ -297,8 +304,6 @@ W32kDefWindowPosChanged(
 {
     UINT Flags = 0;
     RECT Client;
-    LONG OriginX = 0;
-    LONG OriginY = 0;
     NTSTATUS Status = STATUS_SUCCESS;
 
     _SEH2_TRY
@@ -315,13 +320,8 @@ W32kDefWindowPosChanged(
     if (!NT_SUCCESS(Status))
         return 0;
 
-    if (Window->Parent != NULL)
-    {
-        OriginX = Window->Parent->ClientRect.left;
-        OriginY = Window->Parent->ClientRect.top;
-    }
     Client = Window->ClientRect;
-    W32kOffsetRect(&Client, -OriginX, -OriginY);
+    W32kScreenToParentRect(Window, &Client);
 
     if (!(Flags & W32K_SWP_NOCLIENTMOVE))
     {
@@ -372,7 +372,7 @@ W32kDefTrackSystemMenu(
 
     Menu = W32kGetSystemMenu(Window, FALSE);
     if (Menu != NULL && W32kWindowAlive(Window))
-        W32kTrackPopupMenu(Menu, TPM_LEFTBUTTON | TPM_RIGHTBUTTON, X, Y, Handle);
+        W32kTrackPopupMenu(Menu, TPM_LEFTBUTTON | TPM_RIGHTBUTTON, X, Y, Handle, NULL);
 }
 
 static
@@ -463,8 +463,7 @@ static
 VOID
 W32kDefDrawMovingFrame(
     _In_ HDC Dc,
-    _In_ LONG OriginX,
-    _In_ LONG OriginY,
+    _In_ PW32K_WINDOW Window,
     _In_ const RECT *Screen,
     _In_ BOOLEAN ThickFrame)
 {
@@ -473,7 +472,7 @@ W32kDefDrawMovingFrame(
     LONG Width;
     LONG Height;
 
-    W32kOffsetRect(&Rect, -OriginX, -OriginY);
+    W32kScreenToParentRect(Window, &Rect);
     if (ThickFrame)
     {
         Width = W32kGetSystemMetric(SM_CXFRAME);
@@ -630,13 +629,11 @@ VOID
 W32kDefSetSizeMovePos(
     _Inout_ PW32K_WINDOW Window,
     _In_ const RECT *Screen,
-    _In_ LONG OriginX,
-    _In_ LONG OriginY,
     _In_ UINT HitTest)
 {
     RECT Rect = *Screen;
 
-    W32kOffsetRect(&Rect, -OriginX, -OriginY);
+    W32kScreenToParentRect(Window, &Rect);
     W32kSetWindowPos(Window, HWND_TOP, Rect.left, Rect.top, Rect.right - Rect.left, Rect.bottom - Rect.top,
                      HitTest == HTCAPTION ? SWP_NOSIZE : 0);
 }
@@ -668,8 +665,6 @@ W32kDefSizeMove(
     POINT Capture;
     POINT Point;
     MINMAXINFO MinMax;
-    LONG OriginX;
-    LONG OriginY;
     LONG Dx;
     LONG Dy;
     HDC Dc = NULL;
@@ -728,8 +723,6 @@ W32kDefSizeMove(
     }
     W32kGetWindowParentRect(Window, &Original);
     Sizing = Window->WindowRect;
-    OriginX = Sizing.left - Original.left;
-    OriginY = Sizing.top - Original.top;
     if ((Style & WS_CHILD) && Window->Parent != NULL)
     {
         Parent = Window->Parent;
@@ -826,7 +819,7 @@ W32kDefSizeMove(
         {
             Moved = TRUE;
             if (Dc != NULL)
-                W32kDefDrawMovingFrame(Dc, OriginX, OriginY, &Sizing, ThickFrame);
+                W32kDefDrawMovingFrame(Dc, Window, &Sizing, ThickFrame);
         }
         if (Message.message == WM_KEYDOWN)
         {
@@ -835,7 +828,7 @@ W32kDefSizeMove(
         }
 
         if (Dc != NULL)
-            W32kDefDrawMovingFrame(Dc, OriginX, OriginY, &Sizing, ThickFrame);
+            W32kDefDrawMovingFrame(Dc, Window, &Sizing, ThickFrame);
         if (HitTest == HTCAPTION || HitTest == HTBORDER)
             W32kOffsetRect(&Sizing, Dx, Dy);
         if (W32kDefOnLeftBorder(HitTest))
@@ -860,13 +853,13 @@ W32kDefSizeMove(
         if (!W32kWindowAlive(Window))
             break;
         if (Dc != NULL)
-            W32kDefDrawMovingFrame(Dc, OriginX, OriginY, &Sizing, ThickFrame);
+            W32kDefDrawMovingFrame(Dc, Window, &Sizing, ThickFrame);
         else
-            W32kDefSetSizeMovePos(Window, &Sizing, OriginX, OriginY, HitTest);
+            W32kDefSetSizeMovePos(Window, &Sizing, HitTest);
     }
 
     if (Moved && Dc != NULL && W32kWindowAlive(Window))
-        W32kDefDrawMovingFrame(Dc, OriginX, OriginY, &Sizing, ThickFrame);
+        W32kDefDrawMovingFrame(Dc, Window, &Sizing, ThickFrame);
     if ((PW32K_WINDOW)Input->MoveSize == Window || (PW32K_WINDOW)Input->Capture == Window)
         W32kSetCaptureModeLocked(Input, NULL, GUI_INMOVESIZE);
     if (Dc != NULL)
@@ -880,7 +873,7 @@ W32kDefSizeMove(
     }
 
     Rect = Sizing;
-    W32kOffsetRect(&Rect, -OriginX, -OriginY);
+    W32kScreenToParentRect(Window, &Rect);
     if (W32kIsHooked(WH_CBT) &&
         W32kCallHooks(WH_CBT, HCBT_MOVESIZE, (WPARAM)W32kWindowHandle(Window), (LPARAM)&Rect, &Rect, sizeof(Rect),
                       NULL, 0) != 0)
@@ -896,7 +889,7 @@ W32kDefSizeMove(
         if (!Escaped)
         {
             if (!DragFull)
-                W32kDefSetSizeMovePos(Window, &Sizing, OriginX, OriginY, HitTest);
+                W32kDefSetSizeMovePos(Window, &Sizing, HitTest);
         }
         else if (DragFull)
         {
@@ -1112,7 +1105,6 @@ W32kDefSetCursor(
     PW32K_WINDOW Parent;
     PW32K_WINDOW Target;
     LRESULT Result;
-    WORD Message;
 
     ASSERT(W32kIsUserLockedExclusive());
 
@@ -1136,12 +1128,6 @@ W32kDefSetCursor(
     switch ((SHORT)LOWORD(LParam))
     {
         case HTERROR:
-            Message = HIWORD(LParam);
-            if (Message == WM_LBUTTONDOWN || Message == WM_MBUTTONDOWN || Message == WM_RBUTTONDOWN ||
-                Message == WM_XBUTTONDOWN)
-            {
-                /* TODO: MessageBeep(0) for a click on HTERROR */
-            }
             break;
 
         case HTCLIENT:
@@ -1347,14 +1333,33 @@ W32kDefSysCommand(
         }
 
         case SC_HOTKEY:
+        {
+            PW32K_WINDOW Target = W32kValidateWindow((HWND)LParam);
+            PW32K_WINDOW Popup;
+
+            if (Target == NULL)
+                break;
+            /* The window's last active popup when there is one, else the window */
+            Popup = (Target->LastActivePopup != NULL) ? W32kValidateWindow(Target->LastActivePopup) : NULL;
+            if (Popup != NULL && (Popup->Style & WS_VISIBLE) && !(Popup->Style & WS_DISABLED))
+                Target = Popup;
+            W32kSetForegroundWindowLocked(Target, FALSE);
+            break;
+        }
+
         case SC_ARRANGE:
         case SC_NEXTWINDOW:
         case SC_PREVWINDOW:
-            /* TODO: SC_HOTKEY, SC_ARRANGE and the window switches */
+            /* TODO: SC_ARRANGE and the window switches */
+            break;
+
+        case SC_TASKLIST:
+            /* TODO: Ctrl+Esc raising SC_TASKLIST */
+            W32kShellNotify(Window, HSHELL_TASKMAN, 0, 0, 0, FALSE);
             break;
 
         default:
-            /* SC_TASKLIST, SC_SCREENSAVE and the commands of the application go back to user32 */
+            /* SC_SCREENSAVE and the commands of the application go back to user32 */
             Result = 1;
             break;
     }
@@ -1484,11 +1489,39 @@ W32kDefSysChar(
         else
             W32kSendMessage(Window, WM_SYSCOMMAND, SC_KEYMENU, Character, FALSE);
     }
-    else if (WParam != L'\x1b')
-    {
-        /* TODO: MessageBeep(0) for a system character that is no menu key */
-    }
     return 0;
+}
+
+static
+VOID
+W32kDefInputLangChange(
+    _In_ PW32K_WINDOW Window,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Child;
+    W32K_POOL_LOCK ChildrenLock;
+    HWND *Children = NULL;
+    ULONG Count;
+    ULONG Index;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Count = W32kSnapshotChildren(Window, &Children, &ChildrenLock);
+    for (Index = 0; Index < Count; Index++)
+    {
+        Child = W32kValidateWindow(Children[Index]);
+        if (!W32kWindowAlive(Child) || Child->Parent != Window)
+            continue;
+        W32kThreadLock(Child, &Lock);
+        W32kSendMessage(Child, WM_INPUTLANGCHANGE, WParam, LParam, FALSE);
+        W32kThreadUnlock(&Lock);
+        if (!W32kWindowAlive(Window))
+            break;
+    }
+    if (Children != NULL)
+        W32kFreeSnapshot(Children, &ChildrenLock);
 }
 
 /* The client part of WM_PRINT, drawn through the window's own messages; each shown child prints clipped to its window rectangle */
@@ -1738,6 +1771,12 @@ W32kDefWindowProc(
         case WM_GETICON:
             return (LRESULT)W32kGetWindowIcon(Window, WParam);
 
+        case WM_SETHOTKEY:
+            return W32kSetWindowHotKeyLocked(Window, WParam);
+
+        case WM_GETHOTKEY:
+            return W32kGetWindowHotKeyLocked(Window);
+
         case WM_WINDOWPOSCHANGED:
             if (LParam == 0)
                 return 0;
@@ -1793,11 +1832,7 @@ W32kDefWindowProc(
         case WM_RBUTTONUP:
             Point.x = (SHORT)LOWORD(LParam);
             Point.y = (SHORT)HIWORD(LParam);
-            if (Window->ExStyle & WS_EX_LAYOUTRTL)
-                Point.x = Window->ClientRect.right - 1 - Point.x;
-            else
-                Point.x += Window->ClientRect.left;
-            Point.y += Window->ClientRect.top;
+            W32kClientToScreenPoint(Window, &Point);
             W32kSendMessage(Window, WM_CONTEXTMENU, (WPARAM)W32kWindowHandle(Window), MAKELPARAM(Point.x, Point.y), FALSE);
             return 0;
 
@@ -1937,9 +1972,15 @@ W32kDefWindowProc(
 
             W32kThreadLock(Window, &WindowLock);
             Dc = W32kBeginPaint(Window, &Paint);
-            /* TODO: draw the class icon centered in the client area of a minimized window */
+            if (Dc != NULL && (Window->Style & WS_MINIMIZE) && Window->Class->Icon != 0)
+            {
+                W32kDrawIcon(Dc,
+                             (Window->ClientRect.right - Window->ClientRect.left - W32kGetSystemMetric(SM_CXICON)) / 2,
+                             (Window->ClientRect.bottom - Window->ClientRect.top - W32kGetSystemMetric(SM_CYICON)) / 2,
+                             (HICON)Window->Class->Icon, 0, 0, 0, NULL, DI_NORMAL | DI_DEFAULTSIZE);
+            }
             if (Dc != NULL)
-                W32kEndPaint(Dc);
+                W32kEndPaint(Window, Dc);
             W32kThreadUnlock(&WindowLock);
             return 0;
         }
@@ -2019,6 +2060,15 @@ W32kDefWindowProc(
             if (HIWORD(WParam) == XBUTTON1 || HIWORD(WParam) == XBUTTON2)
                 W32kSendMessage(Window, WM_APPCOMMAND, (WPARAM)W32kWindowHandle(Window),
                                 MAKELPARAM(LOWORD(WParam), FAPPCOMMAND_MOUSE | HIWORD(WParam)), FALSE);
+            return 0;
+
+        case WM_INPUTLANGCHANGEREQUEST:
+            if (W32kGetCurrentThread() != NULL)
+                W32kActivateKeyboardLayoutLocked(W32kGetCurrentThread(), (HKL)LParam, 0);
+            return 0;
+
+        case WM_INPUTLANGCHANGE:
+            W32kDefInputLangChange(Window, WParam, LParam);
             return 0;
 
         case WM_CTLCOLORMSGBOX:

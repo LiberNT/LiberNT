@@ -7,8 +7,28 @@
 
 #include "userp.h"
 
-static LIST_ENTRY W32kTooltipDismissList = { &W32kTooltipDismissList, &W32kTooltipDismissList };
-static BOOLEAN W32kControlAlone;
+typedef struct _W32K_TOOLTIP_SESSION
+{
+    LIST_ENTRY W32kTooltipDismissList;
+    BOOLEAN W32kControlAlone;
+} W32K_TOOLTIP_SESSION;
+
+static
+VOID
+NTAPI
+W32kInitializeTooltipSession(
+    _Inout_ PVOID Part)
+{
+    W32K_TOOLTIP_SESSION *Session = Part;
+
+    InitializeListHead(&Session->W32kTooltipDismissList);
+}
+
+W32K_DEFINE_SESSION_PART(W32kTooltipSession, W32K_TOOLTIP_SESSION, W32kInitializeTooltipSession);
+
+#define W32kTooltipSessionOf() W32K_FULL_SESSION(W32kTooltipSession, W32K_TOOLTIP_SESSION)
+#define W32kTooltipDismissList (W32kTooltipSessionOf()->W32kTooltipDismissList)
+#define W32kControlAlone (W32kTooltipSessionOf()->W32kControlAlone)
 
 static
 VOID

@@ -6,15 +6,19 @@ add_library(win32kfull MODULE
     logon.c
     callback.c
     absentcore.c
-    absentsvc.c
     sound.c
     caret.c
     class.c
     clipboard.c
+    clipdata.c
     ddesec.c
     dragobj.c
+    dwmint.c
+    magnify.c
     menu.c
+    menudrag.c
     defwnd.c
+    deskobj.c
     nonclient.c
     cursor.c
     fgboost.c
@@ -28,12 +32,21 @@ add_library(win32kfull MODULE
     tooltip.c
     feedback.c
     pointer.c
+    power.c
     procset.c
     ptrtarget.c
     touch.c
     touchinj.c
     coremsg.c
     restrict.c
+    palmzone.c
+    privsvc.c
+    legacy.c
+    delegate.c
+    compwnd.c
+    inputsvc.c
+    shellwin.c
+    visualid.c
     winaction.c
     wndquery.c
     thrdquery.c
@@ -44,21 +57,38 @@ add_library(win32kfull MODULE
     mouse.c
     rawinput.c
     rit.c
+    remote.c
+    rim.c
+    sysreg.c
     syscursor.c
     hotkey.c
     message.c
     marshal.c
     screen.c
     spi.c
+    wallpaper.c
     window.c
     dce.c
+    redirect.c
+    compclock.c
+    compose.c
+    dxpub.c
+    dwmattr.c
+    gpuout.c
+    frameattr.c
+    dwmread.c
+    lntspi.c
+    screenptr.c
+    apihook.c
     paint.c
     winpos.c
     winevent.c
     shellwnd.c
     dpi.c
     imc.c
+    iam.c
     imehotkey.c
+    interactive.c
     winattr.c
     hittest.c
     scroll.c
@@ -96,5 +126,5 @@ add_library(win32kfull MODULE
 
 set_module_type(win32kfull kernelmodedriver)
 target_link_libraries(win32kfull libcntpr)
-add_importlibs(win32kfull win32kbase ntoskrnl hal)
+add_importlibs(win32kfull win32kbase win32k hidparse ntoskrnl hal)
 add_cd_file(TARGET win32kfull DESTINATION reactos/system32 FOR all)

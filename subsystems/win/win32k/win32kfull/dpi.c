@@ -137,6 +137,8 @@ W32kWindowDpiLocked(
 {
     ULONG Context = W32kWindowDpiContext(Window);
 
+    if (Window->ForcedDpi != 0)
+        return Window->ForcedDpi;
     switch (W32K_DPI_AWARENESS(Context))
     {
         case DPI_AWARENESS_UNAWARE:

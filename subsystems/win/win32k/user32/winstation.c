@@ -384,7 +384,19 @@ BOOL WINAPI GetUserObjectInformationA( HANDLE handle, INT index, LPVOID info, DW
  */
 BOOL WINAPI SetUserObjectInformationA( HANDLE handle, INT index, LPVOID info, DWORD len )
 {
-    return NtUserSetObjectInformation( handle, index, info, len );
+    return SetUserObjectInformationW( handle, index, info, len );
+}
+
+
+/***********************************************************************
+ *              SetUserObjectInformationW   (USER32.@)
+ */
+BOOL WINAPI SetUserObjectInformationW( HANDLE handle, INT index, LPVOID info, DWORD len )
+{
+    if (!NtUserSetObjectInformation( handle, index, info, len )) return FALSE;
+    if (index == UOI_TIMERPROC_EXCEPTION_SUPPRESSION)
+        InterlockedExchange( &timerproc_exceptions, !*(volatile BOOL *)info );
+    return TRUE;
 }
 
 

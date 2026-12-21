@@ -7,8 +7,11 @@
 
 #include "subsystems/win/win32k/win32kfull/dce.c"
 #include <hostrt.h>
+#include "session.h"
 #include <stdlib.h>
 #include <string.h>
+
+static const PCW32K_SESSION_PART HostFullParts[] = { &W32kDceSessionPart };
 
 #define MAX_OBJECTS 64
 #define MAX_WINDOWS 16
@@ -165,13 +168,21 @@ PW32K_DC W32kCreateDc(W32K_DC_KIND Kind, PW32K_PDEV Pdev, BOOLEAN Public, HDC *H
     return &Fake->Dc;
 }
 
-VOID W32kSetDcVisibleRegion(PW32K_DC Dc, const W32K_RGN *Vis, const RECT *Device)
+VOID W32kRedirectDc(PW32K_DC Dc, PW32K_SURFACE Surface, const W32K_RGN *Vis, const RECT *Device)
 {
     PFAKE_DC Fake = CONTAINING_RECORD(Dc, FAKE_DC, Dc);
 
+    HOST_CHECK(Surface == NULL);
+    HOST_CHECK(Vis != NULL);
     HOST_CHECK(W32kRgnCopy(&Fake->Vis, Vis));
     Fake->Device = *Device;
 }
+
+PW32K_WINDOW W32kRedirectionTopLevel(PW32K_WINDOW Window) { (VOID)Window; return NULL; }
+BOOLEAN W32kIsRedirectedTopLevel(PW32K_WINDOW TopLevel) { (VOID)TopLevel; return FALSE; }
+PW32K_REDIRECTION W32kCreateOrGetRedirectionBitmap(PW32K_WINDOW TopLevel) { (VOID)TopLevel; return NULL; }
+PW32K_SURFACE W32kRedirectionSurface(PW32K_REDIRECTION Redirection) { (VOID)Redirection; return NULL; }
+BOOLEAN W32kIsDcRedirectedTo(PW32K_DC Dc, PW32K_SURFACE Surface) { (VOID)Dc; (VOID)Surface; return FALSE; }
 
 BOOLEAN W32kSetDcOwner(PW32K_DC Dc, BOOLEAN Current)
 {
@@ -294,13 +305,13 @@ static VOID TestCacheDc(VOID)
     Fake = FakeDcOf(Dc);
     HOST_CHECK(Fake->Current && Fake->Enabled);
     HOST_CHECK(NtUserWindowFromDC(Dc) == W32kWindowHandle(&Top1));
-    HOST_CHECK(NtUserReleaseDC(W32kWindowHandle(&Top1), Dc));
+    HOST_CHECK(NtUserReleaseDC(Dc));
     HOST_CHECK_MSG(NtUserWindowFromDC(Dc) == NULL, "a released cache DC still names its window");
     HOST_CHECK_MSG(Fake->Resets == 1, "a released cache DC keeps its attributes (%lu resets)", (unsigned long)Fake->Resets);
     HOST_CHECK_MSG(!Fake->Enabled, "a released cache DC is still enabled");
     HOST_CHECK_MSG(!Fake->Current, "a released cache DC stays owned by the process");
-    HOST_CHECK_MSG(!NtUserReleaseDC(W32kWindowHandle(&Top1), Dc), "a second ReleaseDC of a cache DC succeeds");
-    HOST_CHECK_MSG(!NtUserReleaseDC(W32kWindowHandle(&Top1), NULL), "ReleaseDC of a NULL DC succeeds");
+    HOST_CHECK_MSG(!NtUserReleaseDC(Dc), "a second ReleaseDC of a cache DC succeeds");
+    HOST_CHECK_MSG(!NtUserReleaseDC(NULL), "ReleaseDC of a NULL DC succeeds");
     HOST_CHECK(LockDepth == 0);
 
     Dc = NtUserGetDCEx(W32kWindowHandle(&Top1), NULL, W32K_DCX_USESTYLE | DCX_NORESETATTRS);
@@ -308,9 +319,9 @@ static VOID TestCacheDc(VOID)
     HOST_CHECK_MSG(Dc != NULL && Dc2 != NULL && Dc != Dc2, "two cache DCs in use share a handle");
     Fake = FakeDcOf(Dc);
     Fake->Resets = 0;
-    HOST_CHECK(NtUserReleaseDC(W32kWindowHandle(&Top1), Dc));
+    HOST_CHECK(NtUserReleaseDC(Dc));
     HOST_CHECK_MSG(Fake->Resets == 0, "DCX_NORESETATTRS does not keep the attributes");
-    HOST_CHECK_MSG(NtUserReleaseDC(W32kWindowHandle(&OwnWindow), Dc2), "ReleaseDC with another window fails");
+    HOST_CHECK_MSG(NtUserReleaseDC(Dc2), "the second cache DC is not released");
 
     Dc3 = NtUserGetDC(NULL);
     HOST_CHECK(Dc3 != NULL);
@@ -318,7 +329,7 @@ static VOID TestCacheDc(VOID)
     HOST_CHECK_MSG(VisContains(Dc3, 150, 150) && VisContains(Dc3, 999, 799) && !VisContains(Dc3, 1000, 800),
                    "the screen DC does not cover the desktop");
     HOST_CHECK(FakeDcOf(Dc3)->Device.left == 0 && FakeDcOf(Dc3)->Device.right == 1000);
-    HOST_CHECK(NtUserReleaseDC(NULL, Dc3));
+    HOST_CHECK(NtUserReleaseDC(Dc3));
     HOST_CHECK(NtUserGetDCEx((HWND)(ULONG_PTR)0x7777, NULL, 0) == NULL && LastError == ERROR_INVALID_WINDOW_HANDLE);
 }
 
@@ -331,24 +342,24 @@ static VOID TestOwnAndClassDc(VOID)
     Again = NtUserGetDC(W32kWindowHandle(&OwnWindow));
     HOST_CHECK_MSG(Dc != NULL && Dc == Again, "a CS_OWNDC window does not keep its DC");
     Fake = FakeDcOf(Dc);
-    HOST_CHECK(NtUserReleaseDC(W32kWindowHandle(&OwnWindow), Dc));
-    HOST_CHECK_MSG(NtUserReleaseDC(W32kWindowHandle(&OwnWindow), Dc), "a second ReleaseDC of a private DC fails");
+    HOST_CHECK(NtUserReleaseDC(Dc));
+    HOST_CHECK_MSG(NtUserReleaseDC(Dc), "a second ReleaseDC of a private DC fails");
     HOST_CHECK(NtUserWindowFromDC(Dc) == W32kWindowHandle(&OwnWindow));
     HOST_CHECK_MSG(Fake->Resets == 0 && Fake->Enabled && Fake->Current, "a private DC is reset or disabled");
     Window = NtUserGetWindowDC(W32kWindowHandle(&OwnWindow));
     HOST_CHECK_MSG(Window != NULL && Window != Dc, "GetWindowDC of a CS_OWNDC window returns its private DC");
-    HOST_CHECK(NtUserReleaseDC(W32kWindowHandle(&OwnWindow), Window));
+    HOST_CHECK(NtUserReleaseDC(Window));
 
     Other = NtUserGetDC(W32kWindowHandle(&OtherOwn));
     HOST_CHECK(Other != NULL && OtherOwn.Dce == NULL);
-    HOST_CHECK(NtUserReleaseDC(W32kWindowHandle(&OtherOwn), Other));
+    HOST_CHECK(NtUserReleaseDC(Other));
 
     Dc = NtUserGetDC(W32kWindowHandle(&ClassWindow1));
     Again = NtUserGetDC(W32kWindowHandle(&ClassWindow2));
     HOST_CHECK_MSG(Dc != NULL && Dc == Again, "two windows of a CS_CLASSDC class get different DCs");
     HOST_CHECK(NtUserWindowFromDC(Dc) == W32kWindowHandle(&ClassWindow2));
-    HOST_CHECK(NtUserReleaseDC(W32kWindowHandle(&ClassWindow1), Dc));
-    HOST_CHECK(NtUserReleaseDC(W32kWindowHandle(&ClassWindow1), Dc));
+    HOST_CHECK(NtUserReleaseDC(Dc));
+    HOST_CHECK(NtUserReleaseDC(Dc));
     HOST_CHECK(NtUserWindowFromDC(Dc) == W32kWindowHandle(&ClassWindow2));
     HOST_CHECK(FakeDcOf(Dc)->Device.left == 800);
 }
@@ -362,13 +373,13 @@ static VOID TestClipRegions(VOID)
     Dc = NtUserGetDCEx(W32kWindowHandle(&Top1), Region, DCX_INTERSECTRGN | W32K_DCX_USESTYLE);
     HOST_CHECK(VisInside(Dc, 330, 120, 340, 130) && VisContains(Dc, 335, 125));
     HOST_CHECK(RegionLive(Region));
-    NtUserReleaseDC(W32kWindowHandle(&Top1), Dc);
+    NtUserReleaseDC(Dc);
     HOST_CHECK_MSG(!RegionLive(Region), "a cache DC keeps its clip region after ReleaseDC");
 
     Region = MakeRegion(610, 110, 620, 120);
     Dc = NtUserGetDCEx(W32kWindowHandle(&OwnWindow), Region, DCX_INTERSECTRGN | W32K_DCX_USESTYLE);
     HOST_CHECK(VisInside(Dc, 610, 110, 620, 120));
-    NtUserReleaseDC(W32kWindowHandle(&OwnWindow), Dc);
+    NtUserReleaseDC(Dc);
     HOST_CHECK_MSG(RegionLive(Region), "ReleaseDC deletes the clip region of a private DC");
     HOST_CHECK(VisInside(Dc, 610, 110, 620, 120));
     HOST_CHECK(NtUserGetDCEx(W32kWindowHandle(&OwnWindow), NULL, W32K_DCX_USESTYLE) == Dc);
@@ -405,13 +416,13 @@ static VOID TestVisibleRegions(VOID)
 
     Sibling = NtUserGetDC(W32kWindowHandle(&ChildB));
     HOST_CHECK_MSG(VisContains(Sibling, 210, 210) && VisContains(Sibling, 250, 250), "a child without WS_CLIPSIBLINGS is clipped");
-    NtUserReleaseDC(NULL, Sibling);
+    NtUserReleaseDC(Sibling);
     Sibling = NtUserGetDCEx(W32kWindowHandle(&ChildB), NULL, DCX_CLIPSIBLINGS);
     HOST_CHECK_MSG(!VisContains(Sibling, 210, 210) && VisContains(Sibling, 250, 250), "DCX_CLIPSIBLINGS keeps the sibling above");
-    NtUserReleaseDC(NULL, Sibling);
+    NtUserReleaseDC(Sibling);
     Sibling = NtUserGetDC(W32kWindowHandle(&ChildA));
     HOST_CHECK_MSG(VisContains(Sibling, 210, 210), "a sibling below clips the window above");
-    NtUserReleaseDC(NULL, Sibling);
+    NtUserReleaseDC(Sibling);
 
     ParentClip = NtUserGetDC(W32kWindowHandle(&ChildC));
     HOST_CHECK(FakeDcOf(ParentClip)->Device.left == 400);
@@ -419,8 +430,8 @@ static VOID TestVisibleRegions(VOID)
                    "a CS_PARENTDC window does not get its parent's client area");
     Parent = NtUserGetDC(W32kWindowHandle(&Top1));
     HOST_CHECK(memcmp(&FakeDcOf(ParentClip)->Vis.Extents, &FakeDcOf(Parent)->Vis.Extents, sizeof(RECT)) == 0);
-    NtUserReleaseDC(NULL, Parent);
-    NtUserReleaseDC(NULL, ParentClip);
+    NtUserReleaseDC(Parent);
+    NtUserReleaseDC(ParentClip);
 
     Top1.Style &= ~WS_VISIBLE;
     W32kEnterUserExclusive();
@@ -433,8 +444,8 @@ static VOID TestVisibleRegions(VOID)
     W32kInvalidateDces();
     W32kLeaveUser();
     HOST_CHECK(VisContains(Dc, 115, 115));
-    NtUserReleaseDC(NULL, Dc);
-    NtUserReleaseDC(NULL, Window);
+    NtUserReleaseDC(Dc);
+    NtUserReleaseDC(Window);
 }
 
 static VOID TestDeleteAndTeardown(VOID)
@@ -478,7 +489,7 @@ static VOID TestDeleteAndTeardown(VOID)
     HOST_CHECK_MSG(!FakeDcOf(Own)->Live && OwnWindow.Dce == NULL, "a destroyed CS_OWNDC window keeps its DC");
     HOST_CHECK_MSG(!RegionLive(Region), "a destroyed private DC keeps its clip region");
     HOST_CHECK_MSG(FakeDcOf(Class)->Live && NtUserWindowFromDC(Class) == NULL, "a class DC follows a destroyed window");
-    HOST_CHECK(!NtUserReleaseDC(NULL, Class));
+    HOST_CHECK(!NtUserReleaseDC(Class));
     W32kEnterUserExclusive();
     W32kFreeClassDce(&ClassDcClass);
     W32kLeaveUser();
@@ -496,6 +507,7 @@ static VOID TestDeleteAndTeardown(VOID)
 
 int main(void)
 {
+    HostSessionState.FullState = HOST_SESSION_AREA(HostFullParts);
     Setup();
     TestCacheDc();
     TestOwnAndClassDc();

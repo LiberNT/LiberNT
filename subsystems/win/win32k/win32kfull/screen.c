@@ -16,11 +16,14 @@ W32kGetScreenRect(
 
     Rect->left = 0;
     Rect->top = 0;
-    if (Pdev != NULL && Pdev->GdiInfo.ulHorzRes != 0 && Pdev->GdiInfo.ulVertRes != 0)
+    if (Pdev != NULL)
     {
+        W32kAcquireDynamicModeChangeLockShared();
         Rect->right = (LONG)Pdev->GdiInfo.ulHorzRes;
         Rect->bottom = (LONG)Pdev->GdiInfo.ulVertRes;
-        return;
+        W32kReleaseDynamicModeChangeLockShared();
+        if (Rect->right != 0 && Rect->bottom != 0)
+            return;
     }
 
     /* FIXME: no display yet; the desktop takes the default mode size until one starts */

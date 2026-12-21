@@ -10,8 +10,17 @@
 
 #define W32K_TAG_DESKTOP_VIEW 'vK3W'
 
-static RTL_BITMAP W32kDesktopIds;
-static ULONG W32kDesktopIdBits[W32K_MAX_DESKTOPS / 32];
+typedef struct _W32K_DESKTOP_ID_SESSION
+{
+    RTL_BITMAP W32kDesktopIds;
+    ULONG W32kDesktopIdBits[W32K_MAX_DESKTOPS / 32];
+} W32K_DESKTOP_ID_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kDesktopIdSession, W32K_DESKTOP_ID_SESSION, NULL);
+
+#define W32kDesktopIdSessionOf() W32K_BASE_SESSION(W32kDesktopIdSession, W32K_DESKTOP_ID_SESSION)
+#define W32kDesktopIds (W32kDesktopIdSessionOf()->W32kDesktopIds)
+#define W32kDesktopIdBits (W32kDesktopIdSessionOf()->W32kDesktopIdBits)
 
 NTSTATUS
 W32kInitializeDesktopHeaps(VOID)

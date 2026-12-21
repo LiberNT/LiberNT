@@ -3186,6 +3186,8 @@ static LRESULT EDIT_WM_Char(EDITSTATE *es, WCHAR c)
 	if (es->bCaptureState)
 		return 1;
 
+	/* SPI_SETMOUSEVANISH: the pointer hides while the user types */
+	NtUserHideCursorNoCapture();
 	control = NtUserGetKeyState(VK_CONTROL) & 0x8000;
 
 	switch (c) {

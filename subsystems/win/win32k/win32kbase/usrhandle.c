@@ -24,13 +24,28 @@ typedef struct _W32K_USER_ENTRY
 #define W32K_USER_TABLE_INITIAL 0x400UL
 #define W32K_USER_FREE_END ((ULONG_PTR)0)
 
-static PW32K_USER_ENTRY W32kUserEntries;
-static ULONG W32kUserCapacity;
-static ULONG W32kUserUsed;
-static ULONG_PTR W32kUserFreeHead;
-static ULONG W32kUserLive;
-static PVOID W32kUserSharedSection;
-static PW32K_USER_SHARED_MEMORY W32kUserShared;
+typedef struct _W32K_USER_HANDLE_SESSION
+{
+    PW32K_USER_ENTRY W32kUserEntries;
+    ULONG W32kUserCapacity;
+    ULONG W32kUserUsed;
+    ULONG_PTR W32kUserFreeHead;
+    ULONG W32kUserLive;
+    PVOID W32kUserSharedSection;
+    PW32K_USER_SHARED_MEMORY W32kUserShared;
+} W32K_USER_HANDLE_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kUserHandleSession, W32K_USER_HANDLE_SESSION, NULL);
+
+#define W32kUserHandleSessionOf() W32K_BASE_SESSION(W32kUserHandleSession, W32K_USER_HANDLE_SESSION)
+#define W32kUserEntries (W32kUserHandleSessionOf()->W32kUserEntries)
+#define W32kUserCapacity (W32kUserHandleSessionOf()->W32kUserCapacity)
+#define W32kUserUsed (W32kUserHandleSessionOf()->W32kUserUsed)
+#define W32kUserFreeHead (W32kUserHandleSessionOf()->W32kUserFreeHead)
+#define W32kUserLive (W32kUserHandleSessionOf()->W32kUserLive)
+#define W32kUserSharedSection (W32kUserHandleSessionOf()->W32kUserSharedSection)
+#define W32kUserShared (W32kUserHandleSessionOf()->W32kUserShared)
+
 static PW32K_USER_CLEANUP W32kUserCleanups[W32kUserTypeCount];
 
 C_ASSERT(W32K_USER_HANDLE_LIMIT <= W32K_USER_MAX_HANDLE_COUNT);
@@ -388,6 +403,44 @@ W32kLookupUserEntry(
     return Entry;
 }
 
+NTSTATUS
+NTAPI
+W32kMapUserObjectView(
+    _In_opt_ HANDLE Handle,
+    _Out_ PVOID *ClientAddress)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_USER_HANDLE_ENTRY Shared;
+    PW32K_USER_ENTRY Entry;
+    PVOID Base;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(ClientAddress != NULL);
+
+    *ClientAddress = NULL;
+    Entry = W32kLookupUserEntry(Handle);
+    if (Entry == NULL || !W32kIsUserObjectAccessible(Entry->Object->Handle, W32kUserEntryOwnerProcess(Entry)))
+        return STATUS_INVALID_HANDLE;
+
+    Shared = &W32kUserShared->Handles[W32K_USER_HANDLE_INDEX(Entry->Object->Handle)];
+    ASSERT((Shared->DesktopId == 0) == (Shared->HeapOffset == 0));
+    /* FIXME: an object on a desktop the thread is not on is refused; whether its heap is mapped instead is not measured */
+    if (Shared->HeapOffset == 0 || W32Thread == NULL || W32Thread->Desktop == NULL ||
+        Shared->DesktopId != (USHORT)W32Thread->Desktop->DesktopId)
+    {
+        return STATUS_INVALID_HANDLE;
+    }
+
+    Status = W32kMapDesktopView(W32Thread->Process, W32Thread->Desktop, &Base);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT(Shared->HeapOffset < W32Thread->Desktop->HeapSize);
+    *ClientAddress = (PUCHAR)Base + Shared->HeapOffset;
+    return STATUS_SUCCESS;
+}
+
 PVOID
 NTAPI
 W32kValidateUserHandle(
@@ -492,7 +545,9 @@ W32kRegisterUserCleanup(
     PAGED_CODE();
     ASSERT(Type > W32kUserFree);
     ASSERT(Type < W32kUserTypeCount);
-    ASSERT(W32kUserCleanups[Type] == NULL);
+    ASSERT(Cleanup != NULL);
+    /* Every session registers the same routine of the one image */
+    ASSERT(W32kUserCleanups[Type] == NULL || W32kUserCleanups[Type] == Cleanup);
 
     W32kUserCleanups[Type] = Cleanup;
 }

@@ -1,6 +1,7 @@
 spec2def(dcomp.dll dcomp.spec ADD_IMPORTLIB)
 
 add_library(dcomp MODULE
+    clock.c
     device.c
     version.rc
     ${CMAKE_CURRENT_BINARY_DIR}/dcomp.def

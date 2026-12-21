@@ -12,7 +12,7 @@
  * built from this header, and W32K_CONTRACT_VERSION changes whenever any of it
  * does, so a mismatched pair refuses to connect instead of misreading.
  */
-#define W32K_CONTRACT_VERSION 0x00010000UL
+#define W32K_CONTRACT_VERSION 0x00010002UL
 
 #define W32K_FIRST_SERVICE 0x1000
 
@@ -44,6 +44,10 @@ typedef enum _W32K_CALLBACK
     W32kCallbackDragDropDrag,
     W32kCallbackDragDropDrop,
     W32kCallbackDragDropPost,
+    W32kCallbackLoadWallpaper,
+    W32kCallbackLoadCursorFile,
+    W32kCallbackLoadApiHookModule,
+    W32kCallbackRimDeviceChange,
     W32kCallbackCount
 } W32K_CALLBACK;
 
@@ -244,6 +248,43 @@ typedef struct _W32K_LOAD_IMAGE_PARAMS
     UINT Flags;
 } W32K_LOAD_IMAGE_PARAMS, *PW32K_LOAD_IMAGE_PARAMS;
 
+/* The wallpaper callback block: the image file user32 decodes into a device bitmap, and the SPIF flags of the request */
+typedef struct _W32K_LOAD_WALLPAPER_PARAMS
+{
+    UINT Flags;
+    WCHAR Path[MAX_PATH];
+} W32K_LOAD_WALLPAPER_PARAMS, *PW32K_LOAD_WALLPAPER_PARAMS;
+
+/* The cursor scheme callback block: the file of one system cursor, or the OCR_ resource of user32 when it is empty */
+typedef struct _W32K_LOAD_CURSOR_FILE_PARAMS
+{
+    UINT Id;
+    WCHAR Path[MAX_PATH];
+} W32K_LOAD_CURSOR_FILE_PARAMS, *PW32K_LOAD_CURSOR_FILE_PARAMS;
+
+/* The user API hook callback block: the module and the initialization routine the process loads, both empty to unload it */
+typedef struct _W32K_LOAD_API_HOOK_MODULE_PARAMS
+{
+    WCHAR Module[MAX_PATH];
+    WCHAR Function[MAX_PATH];
+} W32K_LOAD_API_HOOK_MODULE_PARAMS, *PW32K_LOAD_API_HOOK_MODULE_PARAMS;
+
+/* The raw input manager callback block: one device change for the callback a reader registered */
+typedef struct _W32K_RIM_DEVICE_CHANGE_PARAMS
+{
+    UINT64 Callback;
+    UINT64 Rim;
+    UINT64 Device;
+    UINT64 Context;
+    DWORD Identity;
+    DWORD Code;
+    DWORD DeviceType;
+    DWORD InputType;
+    USHORT Usage;
+    USHORT UsagePage;
+} W32K_RIM_DEVICE_CHANGE_PARAMS, *PW32K_RIM_DEVICE_CHANGE_PARAMS;
+C_ASSERT(sizeof(W32K_RIM_DEVICE_CHANGE_PARAMS) == 56);
+
 /* Wine's struct ntuser_name_list: the names NtUserBuildNameList returns, each terminated, the list by an empty one */
 typedef struct _W32K_NAME_LIST
 {
@@ -430,6 +471,40 @@ typedef struct _W32K_MENU_VIEW
     ULONGLONG Background;
     ULONGLONG MenuData;
 } W32K_MENU_VIEW, *PW32K_MENU_VIEW;
+
+/* Wine's struct post_dde_message_params */
+typedef struct _W32K_POST_DDE_PARAMS
+{
+    HWND Window;
+    UINT Message;
+    WPARAM WParam;
+    LPARAM LParam;
+    DWORD DestinationThreadId;
+} W32K_POST_DDE_PARAMS, *PW32K_POST_DDE_PARAMS;
+
+/* Wine's struct post_dde_message_call_params */
+typedef struct _W32K_POST_DDE_CALL_PARAMS
+{
+    PVOID Data;
+    UINT Size;
+    DWORD DestinationThreadId;
+} W32K_POST_DDE_CALL_PARAMS, *PW32K_POST_DDE_CALL_PARAMS;
+
+/* Wine's struct unpack_dde_message_params and unpack_dde_message_result */
+typedef struct _W32K_UNPACK_DDE_PARAMS
+{
+    HWND Window;
+    UINT Message;
+    WPARAM WParam;
+    LPARAM LParam;
+    UCHAR Data[ANYSIZE_ARRAY];
+} W32K_UNPACK_DDE_PARAMS, *PW32K_UNPACK_DDE_PARAMS;
+
+typedef struct _W32K_UNPACK_DDE_RESULT
+{
+    WPARAM WParam;
+    LPARAM LParam;
+} W32K_UNPACK_DDE_RESULT, *PW32K_UNPACK_DDE_RESULT;
 
 /* Wine's struct client_menu_name */
 typedef struct _W32K_CLIENT_MENU_NAME
@@ -709,6 +784,7 @@ typedef struct _W32K_WINDOW_VIEW
     ULONG SystemSubMenu;
     ULONG ScrollOffset;
     ULONG DialogControlDpiBehavior;
+    RECT ScreenNormalRect;
 } W32K_WINDOW_VIEW, *PW32K_WINDOW_VIEW;
 
 #define W32K_WINDOW_UNICODE 0x00000001UL
@@ -716,6 +792,7 @@ typedef struct _W32K_WINDOW_VIEW
 #define W32K_WINDOW_SERVER_PROC 0x00000004UL
 #define W32K_WINDOW_DESKTOP 0x00000008UL
 #define W32K_WINDOW_MESSAGE 0x00000010UL
+#define W32K_WINDOW_VIEW_NCACTIVE 0x00000020UL
 
 /* USER handles: index in the low word, reuse count in the high word */
 #define W32K_USER_HANDLE_INDEX(Handle) ((ULONG)((ULONG_PTR)(Handle) & 0xFFFF))

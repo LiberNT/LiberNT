@@ -369,8 +369,8 @@ W32kScrollFixCaret(
     {
         if (!(Flags & SW_SCROLLCHILDREN) || !W32kIsChildOf(Caret, Window))
             return NULL;
-        W32kOffsetRect(&Mapped, Caret->ClientRect.left - Window->ClientRect.left,
-                       Caret->ClientRect.top - Window->ClientRect.top);
+        W32kClientToScreenRect(Caret, &Mapped);
+        W32kScreenToClientRect(Window, &Mapped);
     }
 
     if (!W32kScrollIntersectRect(&Rect, Scroll, &Mapped))
@@ -407,7 +407,7 @@ W32kScrollChildren(
         if (!W32kWindowAlive(Child) || Child->Parent != Window)
             continue;
         Rect = Child->WindowRect;
-        W32kOffsetRect(&Rect, -Window->ClientRect.left, -Window->ClientRect.top);
+        W32kScreenToParentRect(Child, &Rect);
         if (Scroll != NULL && !W32kScrollIntersectRect(&Dummy, &Rect, Scroll))
             continue;
         W32kThreadLock(Child, &Lock);
@@ -446,7 +446,9 @@ W32kScrollWindowLocked(
     POINT CaretPosition = { 0, 0 };
     RECT Client;
     RECT Clip;
+    RECT InternalClip;
     RECT Box;
+    INT InternalDx;
     ULONG RedrawFlags;
     ULONG DcFlags = 0;
     INT Result = NULLREGION;
@@ -469,6 +471,10 @@ W32kScrollWindowLocked(
         Clip = Client;
     if (Scroll != NULL)
         W32kScrollIntersectRect(&Client, &Client, Scroll);
+    /* The update regions keep unmirrored client offsets; the rectangles and the DC are in the caller's coordinates */
+    InternalClip = Clip;
+    W32kMirrorClientRect(Window, &InternalClip);
+    InternalDx = (Window->ExStyle & WS_EX_LAYOUTRTL) ? -Dx : Dx;
 
     W32kRgnInitialize(&Local);
     W32kRgnInitialize(&Saved);
@@ -506,8 +512,8 @@ W32kScrollWindowLocked(
         {
             if (!OwnRegion)
                 HasSaved = W32kRgnCopy(&Saved, &Temp);
-            W32kRgnOffset(&Temp, Dx, Dy);
-            W32kRgnCombineRect(&Temp, &Temp, &Clip, RGN_AND);
+            W32kRgnOffset(&Temp, InternalDx, Dy);
+            W32kRgnCombineRect(&Temp, &Temp, &InternalClip, RGN_AND);
             if (HasSaved)
                 W32kRgnCombine(&Saved, &Saved, &Temp, RGN_OR);
             W32kRedrawWindow(Window, &Temp, RedrawFlags);
@@ -517,8 +523,6 @@ W32kScrollWindowLocked(
             {
                 W32kRgnSetRect(&Temp, Client.left + Dx, Client.top + Dy, Client.right + Dx, Client.bottom + Dy);
                 W32kRgnCombineRect(&Temp, &Temp, &Clip, RGN_AND);
-                if (Region != NULL)
-                    W32kRgnCombine(Region, Region, &Temp, RGN_OR);
                 if (UpdateRect != NULL && W32kRgnComplexity(&Temp) != NULLREGION)
                 {
                     Box = Temp.Extents;
@@ -534,6 +538,9 @@ W32kScrollWindowLocked(
                         UpdateRect->bottom = max(UpdateRect->bottom, Box.bottom);
                     }
                 }
+                W32kMirrorClientRgn(Window, &Temp);
+                if (Region != NULL)
+                    W32kRgnCombine(Region, Region, &Temp, RGN_OR);
                 if (HasSaved)
                     W32kRgnCombine(&Saved, &Saved, &Temp, RGN_OR);
             }
@@ -616,6 +623,8 @@ NtUserScrollWindowEx(
     W32kThreadLock(Window, &Lock);
     Result = W32kScrollWindowLocked(Window, Dx, Dy, Scroll, Clip, (UpdateRegion != NULL) ? &Update : NULL,
                                     (UserUpdate != NULL) ? &UpdateRect : NULL, Flags);
+    if (UpdateRegion != NULL)
+        W32kMirrorClientRgn(Window, &Update);
     W32kThreadUnlock(&Lock);
     W32kLeaveUser();
 

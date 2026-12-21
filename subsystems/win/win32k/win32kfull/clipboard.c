@@ -74,6 +74,18 @@ W32kFindClipboard(
 
 static
 PW32K_CLIPBOARD
+W32kCallerClipboard(
+    _In_opt_ PW32K_PROCESS W32Process)
+{
+    ASSERT(W32kIsUserLocked());
+
+    if (W32Process == NULL || W32Process->WindowStation == NULL || !W32kHasWindowStationAccess(WINSTA_ACCESSCLIPBOARD))
+        return NULL;
+    return W32kFindClipboard(W32Process->WindowStation);
+}
+
+static
+PW32K_CLIPBOARD
 W32kProcessClipboard(VOID)
 {
     PW32K_PROCESS W32Process = W32kGetCurrentProcess();
@@ -82,8 +94,7 @@ W32kProcessClipboard(VOID)
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    /* TODO: the WINSTA_ACCESSCLIPBOARD right of the process on its window station */
-    if (W32Process == NULL || W32Process->WindowStation == NULL)
+    if (W32Process == NULL || W32Process->WindowStation == NULL || !W32kHasWindowStationAccess(WINSTA_ACCESSCLIPBOARD))
     {
         W32kSetLastError(ERROR_ACCESS_DENIED);
         return NULL;
@@ -437,6 +448,21 @@ W32kGetCachedFormat(
     return NULL;
 }
 
+/* A bitmap or palette the clipboard holds survives DeleteObject, which reports success, until the clipboard frees it */
+static
+VOID
+W32kProtectCachedObject(
+    _In_ PW32K_CLIP_CACHE Cache,
+    _In_ BOOLEAN Protect)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Cache->Handle == NULL || (Cache->Format != CF_BITMAP && Cache->Format != CF_PALETTE))
+        return;
+    W32kMarkGdiUndeletable(Cache->Handle, (Cache->Format == CF_PALETTE) ? W32kGdiTypePalette : W32kGdiTypeBitmap,
+                           Protect);
+}
+
 static
 VOID
 W32kReleaseCachedData(
@@ -452,10 +478,10 @@ W32kReleaseCachedData(
         case CF_BITMAP:
         case CF_PALETTE:
         case CF_DSPBITMAP:
-            /* TODO: cached bitmaps and palettes are system objects that DeleteObject refuses until they are freed here */
-            if (Cache->Handle != NULL)
-                W32kDeleteGdiHandle(Cache->Handle,
-                                    (Cache->Format == CF_PALETTE) ? W32kGdiTypePalette : W32kGdiTypeBitmap);
+            if (Cache->Handle == NULL)
+                break;
+            W32kProtectCachedObject(Cache, FALSE);
+            W32kDeleteGdiHandle(Cache->Handle, (Cache->Format == CF_PALETTE) ? W32kGdiTypePalette : W32kGdiTypeBitmap);
             break;
         default:
             if (Cache->Handle == NULL || !CallClient)
@@ -666,6 +692,13 @@ NtUserEmptyClipboard(VOID)
 
     PAGED_CODE();
 
+    if (W32kIsJobRestricted(JOB_OBJECT_UILIMIT_WRITECLIPBOARD))
+    {
+        /* FIXME: the last error of a call the job restricts stands in until measured */
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+
     InitializeListHead(&FreeList);
     W32kEnterUserExclusive();
     Clipboard = W32kProcessClipboard();
@@ -705,8 +738,7 @@ NtUserCountClipboardFormats(VOID)
 
     W32kEnterUserShared();
     W32Process = W32kGetCurrentProcess();
-    Clipboard = (W32Process != NULL && W32Process->WindowStation != NULL) ?
-                    W32kFindClipboard(W32Process->WindowStation) : NULL;
+    Clipboard = W32kCallerClipboard(W32Process);
     if (Clipboard != NULL)
         Count = (INT)Clipboard->FormatCount;
     W32kLeaveUser();
@@ -723,8 +755,7 @@ W32kFormatAvailable(
 
     ASSERT(W32kIsUserLocked());
 
-    Clipboard = (W32Process != NULL && W32Process->WindowStation != NULL) ?
-                    W32kFindClipboard(W32Process->WindowStation) : NULL;
+    Clipboard = W32kCallerClipboard(W32Process);
     return Clipboard != NULL && W32kGetFormat(Clipboard, Format) != NULL;
 }
 
@@ -771,8 +802,7 @@ NtUserGetUpdatedClipboardFormats(
 
     W32kEnterUserShared();
     W32Process = W32kGetCurrentProcess();
-    Clipboard = (W32Process != NULL && W32Process->WindowStation != NULL) ?
-                    W32kFindClipboard(W32Process->WindowStation) : NULL;
+    Clipboard = W32kCallerClipboard(W32Process);
     if (Clipboard != NULL)
         Count = Clipboard->FormatCount;
     if (Formats != NULL && Count != 0 && Count <= Size)
@@ -895,8 +925,7 @@ W32kClipboardInfo(
 
     W32kEnterUserShared();
     W32Process = W32kGetCurrentProcess();
-    Clipboard = (W32Process != NULL && W32Process->WindowStation != NULL) ?
-                    W32kFindClipboard(W32Process->WindowStation) : NULL;
+    Clipboard = W32kCallerClipboard(W32Process);
     if (Clipboard != NULL)
     {
         switch (Field)
@@ -1187,6 +1216,13 @@ NtUserSetClipboardData(
 
     PAGED_CODE();
 
+    if (W32kIsJobRestricted(JOB_OBJECT_UILIMIT_WRITECLIPBOARD))
+    {
+        /* FIXME: the last error of a call the job restricts stands in until measured */
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+
     _SEH2_TRY
     {
         ProbeForRead(UserParams, sizeof(*UserParams), sizeof(ULONG_PTR));
@@ -1227,10 +1263,15 @@ NtUserSetClipboardData(
     if (Params.CacheOnly)
     {
         Cache = W32kGetCachedFormat(FullProcess, FormatId);
-        if (Cache != NULL && Cache->Seqno == Params.Seqno)
+        if (Cache != NULL && Cache->Seqno == Params.Seqno && Cache->Handle == NULL)
+        {
             Cache->Handle = Data;
+            W32kProtectCachedObject(Cache, TRUE);
+        }
         else
+        {
             Status = STATUS_UNSUCCESSFUL;
+        }
         W32kLeaveUser();
         return Status;
     }
@@ -1292,9 +1333,9 @@ NtUserSetClipboardData(
     }
     if (Cache != NULL)
     {
-        /* TODO: CF_BITMAP and CF_PALETTE handles become system objects while the cache holds them */
         Cache->Seqno = Format->Seqno;
         InsertTailList(&FullProcess->ClipboardCache, &Cache->Link);
+        W32kProtectCachedObject(Cache, TRUE);
     }
     W32kFreeCachedList(&FreeList);
     W32kLeaveUser();
@@ -1420,6 +1461,13 @@ NtUserGetClipboardData(
     UINT Seqno;
 
     PAGED_CODE();
+
+    if (W32kIsJobRestricted(JOB_OBJECT_UILIMIT_READCLIPBOARD))
+    {
+        /* FIXME: the last error of a call the job restricts stands in until measured */
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
 
     _SEH2_TRY
     {
@@ -1564,8 +1612,7 @@ NtUserGetClipboardMetadata(
     Result.Version = 1;
     W32kEnterUserShared();
     W32Process = W32kGetCurrentProcess();
-    Clipboard = (W32Process != NULL && W32Process->WindowStation != NULL) ?
-                    W32kFindClipboard(W32Process->WindowStation) : NULL;
+    Clipboard = W32kCallerClipboard(W32Process);
     Format = (Clipboard != NULL && FormatId != 0) ? W32kGetFormat(Clipboard, FormatId) : NULL;
     if (Format != NULL)
     {

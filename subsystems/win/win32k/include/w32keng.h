@@ -23,6 +23,7 @@ typedef struct _W32K_SURFACE
     PEPROCESS UserBitsProcess;
     PW32K_PDEV Pdev;
     PW32K_GDI_CLEANUP BitmapCleanup;
+    PVOID Redirection;
 } W32K_SURFACE, *PW32K_SURFACE;
 
 #define W32K_SURFACE_OF(pso) CONTAINING_RECORD((pso), W32K_SURFACE, SurfObj)
@@ -177,8 +178,8 @@ typedef struct _W32K_DRIVER
 {
     LIST_ENTRY Link;
     UNICODE_STRING Name;
-    PVOID ImageBase;
-    PVOID SectionPointer;
+    PFILE_OBJECT FileObject;
+    PDEVICE_OBJECT DeviceObject;
     ULONG Version;
     ULONG References;
     PFN Functions[INDEX_LAST];
@@ -203,6 +204,7 @@ typedef struct _W32K_PDEV
     DEVMODEW DevMode;
     HSEMAPHORE Lock;
     W32K_POINTER Pointer;
+    ULONG ModeGeneration;
     BOOLEAN Enabled;
 } W32K_PDEV;
 
@@ -225,6 +227,8 @@ W32KBASEAPI PW32K_PALETTE NTAPI W32kEngReferencePalette(_In_opt_ HPALETTE Palett
 W32KBASEAPI ULONG NTAPI W32kEngBrushColor(_In_opt_ BRUSHOBJ *Brush, _In_opt_ const POINTL *Origin, _In_ LONG X, _In_ LONG Y);
 W32KBASEAPI BOOLEAN NTAPI W32kEngBrushTransparent(_In_opt_ BRUSHOBJ *Brush, _In_opt_ const POINTL *Origin, _In_ LONG X, _In_ LONG Y);
 W32KBASEAPI PW32K_PDEV NTAPI W32kGetPrimaryPdev(VOID);
+W32KBASEAPI VOID NTAPI W32kAcquireDynamicModeChangeLockShared(VOID);
+W32KBASEAPI VOID NTAPI W32kReleaseDynamicModeChangeLockShared(VOID);
 W32KBASEAPI PW32K_PDEV NTAPI W32kGetDisplayPdev(_In_opt_ PCUNICODE_STRING Name);
 W32KBASEAPI VOID NTAPI W32kEngFlushSurface(_In_ SURFOBJ *Surface, _In_opt_ RECTL *Bounds);
 W32KBASEAPI BOOL NTAPI W32kEngSurfaceBitBlt(_Inout_ SURFOBJ *Target, _In_opt_ SURFOBJ *Source, _In_opt_ SURFOBJ *Mask, _In_opt_ CLIPOBJ *Clip, _In_opt_ XLATEOBJ *Xlate, _In_ RECTL *TargetRect, _In_opt_ POINTL *SourcePoint, _In_opt_ POINTL *MaskPoint, _In_opt_ BRUSHOBJ *Brush, _In_opt_ POINTL *BrushOrigin, _In_ ROP4 Rop4);

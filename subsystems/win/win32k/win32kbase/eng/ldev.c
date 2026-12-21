@@ -1,16 +1,26 @@
 /*
  * PROJECT:     LiberNT Win32k
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Loading of the GDI display drivers into the session
+ * PURPOSE:     Loading of the GDI display drivers a session uses
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "engp.h"
+#include "../../include/w32kcdd.h"
 
 #define W32K_TAG_DRIVER 'dK3W'
 
-static LIST_ENTRY W32kDrivers;
-static ERESOURCE W32kDriverLock;
+typedef struct _W32K_DRIVER_SESSION
+{
+    LIST_ENTRY W32kDrivers;
+    ERESOURCE W32kDriverLock;
+} W32K_DRIVER_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kDriverSession, W32K_DRIVER_SESSION, NULL);
+
+#define W32kDriverSessionOf() W32K_BASE_SESSION(W32kDriverSession, W32K_DRIVER_SESSION)
+#define W32kDrivers (W32kDriverSessionOf()->W32kDrivers)
+#define W32kDriverLock (W32kDriverSessionOf()->W32kDriverLock)
 
 NTSTATUS
 W32kInitializeDisplayDrivers(VOID)
@@ -42,29 +52,116 @@ W32kReleaseDriverLock(VOID)
 }
 
 static
-VOID
-W32kUnloadImage(
-    _In_ PVOID SectionPointer)
+NTSTATUS
+W32kQueryDisplayDriverEntry(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Out_ PFN_DrvEnableDriver *EnableDriver)
 {
+    IO_STATUS_BLOCK IoStatus;
+    PFN_DrvEnableDriver Entry = NULL;
+    KEVENT Event;
+    NTSTATUS Status;
+    PIRP Irp;
+
+    PAGED_CODE();
+    ASSERT(DeviceObject != NULL);
+    *EnableDriver = NULL;
+
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    Irp = IoBuildDeviceIoControlRequest(IOCTL_GDI_DISPLAY_DRIVER_ENTRY, DeviceObject, NULL, 0, &Entry, sizeof(Entry),
+                                        TRUE, &Event, &IoStatus);
+    if (Irp == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = IoCallDriver(DeviceObject, Irp);
+    if (Status == STATUS_PENDING)
+    {
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = IoStatus.Status;
+    }
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (IoStatus.Information != sizeof(Entry) || Entry == NULL)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    *EnableDriver = Entry;
+    return STATUS_SUCCESS;
+}
+
+/* The display driver is a demand-start driver: loaded once for every session, never unloaded */
+static
+NTSTATUS
+W32kStartDisplayDriver(
+    _In_ PCUNICODE_STRING Name,
+    _Inout_ PW32K_DRIVER Driver,
+    _Out_ PFN_DrvEnableDriver *EnableDriver)
+{
+    WCHAR PathBuffer[MAX_PATH];
+    UNICODE_STRING Path;
     NTSTATUS Status;
 
     PAGED_CODE();
-    Status = ZwSetSystemInformation(SystemUnloadGdiDriverInformation, &SectionPointer, sizeof(SectionPointer));
+    ASSERT(Driver->FileObject == NULL && Driver->DeviceObject == NULL);
+
+    RtlInitEmptyUnicodeString(&Path, PathBuffer, sizeof(PathBuffer));
+    Status = RtlUnicodeStringPrintf(&Path, L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\%wZ", Name);
     if (!NT_SUCCESS(Status))
-        DPRINT1("win32kbase: the display driver image did not unload: 0x%08lx\n", Status);
+        return Status;
+
+    Status = ZwLoadDriver(&Path);
+    if (!NT_SUCCESS(Status) && Status != STATUS_IMAGE_ALREADY_LOADED)
+    {
+        DPRINT1("win32kbase: the display driver %wZ did not load: 0x%08lx\n", &Path, Status);
+        return Status;
+    }
+
+    RtlInitEmptyUnicodeString(&Path, PathBuffer, sizeof(PathBuffer));
+    Status = RtlUnicodeStringPrintf(&Path, L"\\Device\\%wZ", Name);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = IoGetDeviceObjectPointer(&Path, FILE_READ_DATA, &Driver->FileObject, &Driver->DeviceObject);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("win32kbase: the display driver device %wZ did not open: 0x%08lx\n", &Path, Status);
+        Driver->FileObject = NULL;
+        Driver->DeviceObject = NULL;
+        return Status;
+    }
+
+    Status = W32kQueryDisplayDriverEntry(Driver->DeviceObject, EnableDriver);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("win32kbase: the display driver %wZ gave no entry: 0x%08lx\n", Name, Status);
+        ObDereferenceObject(Driver->FileObject);
+        Driver->FileObject = NULL;
+        Driver->DeviceObject = NULL;
+    }
+    return Status;
+}
+
+static
+VOID
+W32kStopDisplayDriver(
+    _Inout_ PW32K_DRIVER Driver)
+{
+    PAGED_CODE();
+    ASSERT(Driver->FileObject != NULL);
+
+    ObDereferenceObject(Driver->FileObject);
+    Driver->FileObject = NULL;
+    Driver->DeviceObject = NULL;
 }
 
 PW32K_DRIVER
 W32kLoadDisplayDriver(
     _In_ PCUNICODE_STRING Name)
 {
-    SYSTEM_GDI_DRIVER_INFORMATION Information;
     PFN_DrvEnableDriver EnableDriver;
     DRVENABLEDATA Enable;
     PW32K_DRIVER Driver;
     PLIST_ENTRY Link;
-    WCHAR PathBuffer[MAX_PATH];
-    UNICODE_STRING Path;
     NTSTATUS Status;
     ULONG Index;
 
@@ -83,45 +180,32 @@ W32kLoadDisplayDriver(
         }
     }
 
-    RtlInitEmptyUnicodeString(&Path, PathBuffer, sizeof(PathBuffer));
-    Status = RtlUnicodeStringPrintf(&Path, L"\\SystemRoot\\System32\\%wZ.dll", Name);
-    if (!NT_SUCCESS(Status))
-    {
-        W32kReleaseDriverLock();
-        return NULL;
-    }
-
-    RtlZeroMemory(&Information, sizeof(Information));
-    Information.DriverName = Path;
-    Status = ZwSetSystemInformation(SystemLoadGdiDriverInformation, &Information, sizeof(Information));
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("win32kbase: the display driver %wZ did not load: 0x%08lx\n", &Path, Status);
-        W32kReleaseDriverLock();
-        return NULL;
-    }
-
     Driver = ExAllocatePoolZero(PagedPool, sizeof(W32K_DRIVER) + Name->Length, W32K_TAG_DRIVER);
     if (Driver == NULL)
     {
-        W32kUnloadImage(Information.SectionPointer);
         W32kReleaseDriverLock();
         return NULL;
     }
     Driver->Name.Buffer = (PWCH)(Driver + 1);
     Driver->Name.MaximumLength = Name->Length;
     RtlCopyUnicodeString(&Driver->Name, Name);
-    Driver->ImageBase = Information.ImageAddress;
-    Driver->SectionPointer = Information.SectionPointer;
     Driver->References = 1;
 
+    Status = W32kStartDisplayDriver(Name, Driver, &EnableDriver);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Driver, W32K_TAG_DRIVER);
+        W32kReleaseDriverLock();
+        return NULL;
+    }
+    ASSERT(EnableDriver != NULL);
+
     RtlZeroMemory(&Enable, sizeof(Enable));
-    EnableDriver = (PFN_DrvEnableDriver)Information.EntryPoint;
-    if (EnableDriver == NULL || !EnableDriver(DDI_DRIVER_VERSION_NT5_01_SP1, sizeof(Enable), &Enable) ||
+    if (!EnableDriver(DDI_DRIVER_VERSION_NT5_01_SP1, sizeof(Enable), &Enable) ||
         Enable.iDriverVersion < DDI_DRIVER_VERSION_NT5 || Enable.pdrvfn == NULL)
     {
-        DPRINT1("win32kbase: the display driver %wZ refused to start\n", &Path);
-        W32kUnloadImage(Information.SectionPointer);
+        DPRINT1("win32kbase: the display driver %wZ refused to start\n", Name);
+        W32kStopDisplayDriver(Driver);
         ExFreePoolWithTag(Driver, W32K_TAG_DRIVER);
         W32kReleaseDriverLock();
         return NULL;
@@ -138,8 +222,8 @@ W32kLoadDisplayDriver(
         Driver->Functions[INDEX_DrvDisablePDEV] == NULL || Driver->Functions[INDEX_DrvEnableSurface] == NULL ||
         Driver->Functions[INDEX_DrvDisableSurface] == NULL)
     {
-        DPRINT1("win32kbase: the display driver %wZ lacks a required function\n", &Path);
-        W32kUnloadImage(Information.SectionPointer);
+        DPRINT1("win32kbase: the display driver %wZ lacks a required function\n", Name);
+        W32kStopDisplayDriver(Driver);
         ExFreePoolWithTag(Driver, W32K_TAG_DRIVER);
         W32kReleaseDriverLock();
         return NULL;
@@ -155,7 +239,7 @@ W32kReleaseDisplayDriver(
     _In_ PW32K_DRIVER Driver)
 {
     PFN_DrvDisableDriver DisableDriver;
-    PVOID Section = NULL;
+    BOOLEAN Last = FALSE;
 
     PAGED_CODE();
     ASSERT(Driver != NULL);
@@ -165,15 +249,15 @@ W32kReleaseDisplayDriver(
     if (--Driver->References == 0)
     {
         RemoveEntryList(&Driver->Link);
-        Section = Driver->SectionPointer;
+        Last = TRUE;
     }
     W32kReleaseDriverLock();
-    if (Section == NULL)
+    if (!Last)
         return;
 
     DisableDriver = (PFN_DrvDisableDriver)Driver->Functions[INDEX_DrvDisableDriver];
     if (DisableDriver != NULL)
         DisableDriver();
-    W32kUnloadImage(Section);
+    W32kStopDisplayDriver(Driver);
     ExFreePoolWithTag(Driver, W32K_TAG_DRIVER);
 }

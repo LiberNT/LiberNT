@@ -6,10 +6,14 @@
  */
 
 #include "../w32kbasep.h"
+#include "../dxgk/wddm_bridge.h"
 #include <pseh/pseh2.h>
 #include <libernt/dwmframe.h>
 #include <libernt/dcompbatch.h>
 #include <libernt/ntdcomp.h>
+
+#define NDEBUG
+#include <debug.h>
 
 #define DCOMP_TAG 'pmCD'
 #define DCOMP_MAX_REFS 4
@@ -199,6 +203,7 @@ typedef struct _DCOMP_CHANNEL
     DCOMP_BATCH *OpenBatch;
     DCOMP_BATCH *CloseBatch;
     PKEVENT Event;
+    PKEVENT CommitCompletionEvent;
     ULONGLONG OpenGeneration;
 } DCOMP_CHANNEL;
 
@@ -211,9 +216,57 @@ typedef struct _DCOMP_PROCESS
     ULONG_PTR ConnectionIdentifier;
 } DCOMP_PROCESS;
 
-/* This lock protects identifiers and references, never section mapping or
- * destruction. USER may precede it during compositor/process teardown. */
-static ULONG_PTR g_DCompLock;
+typedef struct _W32K_DCOMP_SESSION
+{
+    /* This lock protects identifiers and references, never section mapping or
+     * destruction. USER may precede it during compositor/process teardown. */
+    ULONG_PTR g_DCompLock;
+    /* This lock is taken last: USER, g_DCompLock and the resource lock of a channel may all precede it */
+    LIST_ENTRY g_DCompInputSinks;
+    LIST_ENTRY g_DCompInputTables;
+    ULONG_PTR g_DCompInputLock;
+    ULONGLONG g_DCompInputSinkId;
+    LIST_ENTRY g_DCompConnections;
+    LIST_ENTRY g_DCompTargets;
+    LIST_ENTRY g_DCompSurfaces;
+    /* TODO: set by the compositor attach of the composition engine, which is not ported yet; no process connects until then */
+    PEPROCESS g_DCompCompositor;
+    UINT g_NextTargetBindingId;
+    ULONGLONG g_NextSurfaceToken;
+    ULONGLONG g_NextSurfaceUpdateId;
+} W32K_DCOMP_SESSION;
+
+static
+VOID
+NTAPI
+W32kInitializeDCompSession(
+    _Inout_ PVOID Part)
+{
+    W32K_DCOMP_SESSION *Session = Part;
+
+    InitializeListHead(&Session->g_DCompInputSinks);
+    InitializeListHead(&Session->g_DCompInputTables);
+    InitializeListHead(&Session->g_DCompConnections);
+    InitializeListHead(&Session->g_DCompTargets);
+    InitializeListHead(&Session->g_DCompSurfaces);
+}
+
+W32K_DEFINE_SESSION_PART(W32kDCompSession, W32K_DCOMP_SESSION, W32kInitializeDCompSession);
+
+#define W32kDCompSessionOf() W32K_BASE_SESSION(W32kDCompSession, W32K_DCOMP_SESSION)
+#define g_DCompLock (W32kDCompSessionOf()->g_DCompLock)
+#define g_DCompInputSinks (W32kDCompSessionOf()->g_DCompInputSinks)
+#define g_DCompInputTables (W32kDCompSessionOf()->g_DCompInputTables)
+#define g_DCompInputLock (W32kDCompSessionOf()->g_DCompInputLock)
+#define g_DCompInputSinkId (W32kDCompSessionOf()->g_DCompInputSinkId)
+#define g_DCompConnections (W32kDCompSessionOf()->g_DCompConnections)
+#define g_DCompTargets (W32kDCompSessionOf()->g_DCompTargets)
+#define g_DCompSurfaces (W32kDCompSessionOf()->g_DCompSurfaces)
+#define g_DCompCompositor (W32kDCompSessionOf()->g_DCompCompositor)
+#define g_NextTargetBindingId (W32kDCompSessionOf()->g_NextTargetBindingId)
+#define g_NextSurfaceToken (W32kDCompSessionOf()->g_NextSurfaceToken)
+#define g_NextSurfaceUpdateId (W32kDCompSessionOf()->g_NextSurfaceUpdateId)
+
 /* A sink that visuals refer to. The compositor only knows its identifier. */
 typedef struct _DCOMP_INPUT_SINK
 {
@@ -235,20 +288,7 @@ typedef struct _DCOMP_INPUT_TABLE
     } Items[ANYSIZE_ARRAY];
 } DCOMP_INPUT_TABLE;
 
-/* This lock is taken last: USER, g_DCompLock and the resource lock of a channel may all precede it */
-static LIST_ENTRY g_DCompInputSinks = {&g_DCompInputSinks, &g_DCompInputSinks};
-static LIST_ENTRY g_DCompInputTables = {&g_DCompInputTables, &g_DCompInputTables};
-static ULONG_PTR g_DCompInputLock;
-static ULONGLONG g_DCompInputSinkId;
 
-static LIST_ENTRY g_DCompConnections = {&g_DCompConnections, &g_DCompConnections};
-static LIST_ENTRY g_DCompTargets = {&g_DCompTargets, &g_DCompTargets};
-static LIST_ENTRY g_DCompSurfaces = {&g_DCompSurfaces, &g_DCompSurfaces};
-/* TODO: set by the compositor attach of the composition engine, which is not ported yet; no process connects until then */
-static PEPROCESS g_DCompCompositor;
-static UINT g_NextTargetBindingId = 0;
-static ULONGLONG g_NextSurfaceToken = 0;
-static ULONGLONG g_NextSurfaceUpdateId = 0;
 
 static VOID DCompDestroyResources(DCOMP_CHANNEL *Channel);
 static VOID DCompDereferenceConnection(DCOMP_CONNECTION *Connection);
@@ -341,6 +381,8 @@ DCompBatchReturn(DXGK_COMPOSITION_BATCH_LIST *Interface, BOOLEAN Discard)
              * from rendering or presentation completion. */
             Batch->Producer->ReturnedCommitId = Batch->CommitId;
             KeSetEvent(Batch->Producer->Event, IO_NO_INCREMENT, FALSE);
+            if (Batch->Producer->CommitCompletionEvent != NULL)
+                KeSetEvent(Batch->Producer->CommitCompletionEvent, IO_NO_INCREMENT, FALSE);
         }
         Batch->Producer = NULL;
     }
@@ -651,6 +693,8 @@ DCompDereferenceChannel(DCOMP_CHANNEL *Channel)
         DCompFreeBatch(Channel->CloseBatch);
     if (Channel->Event != NULL)
         ObDereferenceObject(Channel->Event);
+    if (Channel->CommitCompletionEvent != NULL)
+        ObDereferenceObject(Channel->CommitCompletionEvent);
     DCompDestroyResources(Channel);
     if (Channel->UserView != NULL)
         MmUnmapViewOfSection(Channel->Process, Channel->UserView);
@@ -800,6 +844,7 @@ NTAPI
 W32kSetCompositor(_In_opt_ PEPROCESS Process)
 {
     PEPROCESS Previous;
+    NTSTATUS Status;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
@@ -808,6 +853,13 @@ W32kSetCompositor(_In_opt_ PEPROCESS Process)
     g_DCompCompositor = Process;
     if (Previous != NULL && Previous != Process)
         W32kDCompositionDisconnectProcess(Previous);
+    if (Process != NULL && Process != Previous)
+    {
+        ASSERT(Process == PsGetCurrentProcess());
+        Status = WddmBridgeRegisterDwmProcess();
+        if (!NT_SUCCESS(Status))
+            DPRINT1("Registering the compositor with the graphics kernel failed: 0x%lx\n", Status);
+    }
 }
 
 LONG NTAPI
@@ -3637,6 +3689,52 @@ W32kDCompositionHasInputRegions(VOID)
     return !IsListEmpty(&g_DCompInputTables);
 }
 
+/* The sink of the topmost visual at a point of the client area; a visual without a sink hides the ones below */
+BOOLEAN
+NTAPI
+W32kDCompositionInputSinkLuidFromPoint(
+    _In_ HWND Window,
+    _In_ BOOLEAN Topmost,
+    _In_ LONG X,
+    _In_ LONG Y,
+    _Out_ PLUID Luid)
+{
+    ULONG SessionId = PsGetCurrentProcessSessionId(), Index;
+    BOOLEAN Found = FALSE;
+    BOOLEAN HasSink = FALSE;
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+
+    RtlZeroMemory(Luid, sizeof(*Luid));
+    DCompLockInput();
+    for (Entry = g_DCompInputTables.Flink; Entry != &g_DCompInputTables && !Found; Entry = Entry->Flink)
+    {
+        const DCOMP_INPUT_TABLE *Table = CONTAINING_RECORD(Entry, DCOMP_INPUT_TABLE, Entry);
+
+        if (Table->SessionId != SessionId)
+            continue;
+        for (Index = 0; Index < Table->Count && !Found; ++Index)
+        {
+            const DWM_DCOMP_INPUT_REGION *Region = &Table->Items[Index].Region;
+
+            if (Region->Window != (ULONG_PTR)Window || (Region->Topmost != 0) != Topmost ||
+                !DCompInputRegionContains(Region, (LONGLONG)X * DWM_DCOMP_INPUT_SCALE, (LONGLONG)Y * DWM_DCOMP_INPUT_SCALE))
+            {
+                continue;
+            }
+            Found = TRUE;
+            if (Table->Items[Index].Sink != NULL)
+            {
+                W32kInputSinkLuid(Table->Items[Index].Sink, Luid);
+                HasSink = TRUE;
+            }
+        }
+    }
+    DCompUnlockInput();
+    return HasSink;
+}
+
 /* Finds the topmost visual at a point of the client area. It may be one without a sink, that hides others from input. */
 BOOLEAN
 NTAPI
@@ -3766,4 +3864,102 @@ W32kDCompositionCall(_In_ PVOID pUser)
     _SEH2_END;
 
     return Status;
+}
+
+/* FIXME: the second argument is taken as the commit to wait for, 0 meaning the last one published; its meaning is not measured */
+NTSTATUS
+NTAPI
+NtDCompositionWaitForChannel(
+    _In_ UINT Identifier,
+    _In_ UINT CommitId)
+{
+    DWM_DCOMP_EXCHANGE Request;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(!W32kIsUserLocked());
+
+    RtlZeroMemory(&Request, sizeof(Request));
+    Request.StructSize = sizeof(Request);
+    Request.Op = DWM_DCOMP_OP_WAIT_CHANNEL;
+    Request.ChannelId = Identifier;
+    Request.CommitId = CommitId;
+    W32kEnterUserExclusive();
+    Status = DCompOpWaitChannel(&Request);
+    W32kLeaveUser();
+    return Status;
+}
+
+/* FIXME: the second argument is not measured and is ignored; every resource the channel names is released at its next commit */
+NTSTATUS
+NTAPI
+NtDCompositionReleaseAllResources(
+    _In_ UINT Identifier,
+    _In_ ULONG_PTR Argument)
+{
+    DCOMP_RESOURCE_ENTRY *Entry;
+    DCOMP_CHANNEL *Channel;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Argument);
+
+    Channel = DCompReferenceChannel(Identifier);
+    if (Channel == NULL)
+        return W32kGetCurrentProcess() != NULL ? STATUS_ACCESS_DENIED : STATUS_UNSUCCESSFUL;
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&Channel->ResourceLock);
+    while (NT_SUCCESS(Status) &&
+           (Entry = (DCOMP_RESOURCE_ENTRY *)RtlEnumerateGenericTableAvl(&Channel->ResourceTable, TRUE)) != NULL)
+    {
+        Status = DCompReleaseResource(Channel, Entry->Identifier);
+        ASSERT(NT_SUCCESS(Status));
+    }
+    ASSERT(RtlNumberGenericTableElementsAvl(&Channel->ResourceTable) == 0);
+    ExReleasePushLockExclusive(&Channel->ResourceLock);
+    KeLeaveCriticalRegion();
+    DCompDereferenceChannel(Channel);
+    return Status;
+}
+
+/* FIXME: the third argument is not measured and is ignored; the event is set each time a commit of the channel comes back */
+NTSTATUS
+NTAPI
+NtDCompositionSetChannelCommitCompletionEvent(
+    _In_ UINT Identifier,
+    _In_opt_ HANDLE EventHandle,
+    _In_ ULONG_PTR Argument)
+{
+    DCOMP_CHANNEL *Channel;
+    PKEVENT Previous;
+    PKEVENT Event = NULL;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Argument);
+
+    if (EventHandle != NULL)
+    {
+        Status = ObReferenceObjectByHandle(EventHandle, EVENT_MODIFY_STATE, *ExEventObjectType, UserMode,
+                                           (PVOID *)&Event, NULL);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    Channel = DCompReferenceChannel(Identifier);
+    if (Channel == NULL)
+    {
+        if (Event != NULL)
+            ObDereferenceObject(Event);
+        return W32kGetCurrentProcess() != NULL ? STATUS_ACCESS_DENIED : STATUS_UNSUCCESSFUL;
+    }
+    DCompLock();
+    Previous = Channel->CommitCompletionEvent;
+    Channel->CommitCompletionEvent = Event;
+    DCompUnlock();
+    if (Previous != NULL)
+        ObDereferenceObject(Previous);
+    DCompDereferenceChannel(Channel);
+    return STATUS_SUCCESS;
 }

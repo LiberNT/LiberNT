@@ -7,6 +7,9 @@
 
 #include "subsystems/win/win32k/win32kbase/monitor.c"
 #include <hostrt.h>
+#include "session.h"
+
+static const PCW32K_SESSION_PART HostBaseParts[] = { &W32kMonitorSessionPart, &W32kPhysicalMonitorSessionPart };
 #include <stdlib.h>
 #include <string.h>
 
@@ -265,6 +268,7 @@ static VOID TestEnumerate(VOID)
 
 int main(void)
 {
+    HostSessionState.UserState = HOST_SESSION_AREA(HostBaseParts);
     SetupPdevs();
     TestLayout();
     TestPick();

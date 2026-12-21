@@ -36,6 +36,24 @@ NtUserSystemParametersInfoForDpi(
     return W32kSystemParametersInfo(Action, Param, Buffer, Flags, Dpi);
 }
 
+/* SPIF_SENDCHANGE: every top-level window learns of the change with the action and the area of the setting */
+VOID
+NTAPI
+W32kSettingChanged(
+    _In_ PW32K_DESKTOP Desktop,
+    _In_ UINT Action,
+    _In_ PCWSTR Area)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Area != NULL);
+
+    if (W32kGetCurrentThread() == NULL)
+        return;
+    /* FIXME: the message is sent without waiting for each window to handle it */
+    W32kSendNotifyDesktop(Desktop, WM_SETTINGCHANGE, Action, (LPARAM)Area);
+}
+
 BOOL
 APIENTRY
 NtUserUpdatePerUserSystemParameters(
@@ -43,7 +61,7 @@ NtUserUpdatePerUserSystemParameters(
 {
     PAGED_CODE();
 
-    /* TODO: the keyboard indicators, the input settings and the accessibility features of the user */
+    /* TODO: the input settings and the accessibility features of the user */
     W32kReloadSystemParameters(!Enable);
     return TRUE;
 }
@@ -60,7 +78,7 @@ NtUserSoundSentry(VOID)
     Sentry.cbSize = sizeof(Sentry);
     if (!W32kSystemParametersInfo(SPI_GETSOUNDSENTRY, sizeof(Sentry), &Sentry, 0, USER_DEFAULT_SCREEN_DPI))
         return FALSE;
-    /* TODO: the visual signal of SSF_SOUNDSENTRYON; the SOUNDSENTRY effects (iWindowsEffect, iFSTextEffect, iFSGrafEffect) are not kept, so none is drawn */
+    /* TODO: the visual signal of SSF_SOUNDSENTRYON: the iWindowsEffect flash of the title bar, window or display */
     return TRUE;
 }
 
@@ -92,4 +110,32 @@ NtUserSetDoubleClickTime(
     else if (Interval > 5000)
         Interval = 5000;
     return W32kSystemParametersInfo(SPI_SETDOUBLECLICKTIME, Interval, NULL, 0, USER_DEFAULT_SCREEN_DPI);
+}
+
+INT
+APIENTRY
+NtUserScaleSystemMetricForDPIWithoutCache(
+    _In_ INT Index,
+    _In_ UINT Dpi)
+{
+    INT Metric;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Metric = W32kGetSystemMetricForDpi(Index, Dpi);
+    W32kLeaveUser();
+    return Metric;
+}
+
+/* Every DPI-dependent metric is computed when it is asked for, so there is no cache to fill */
+BOOL
+APIENTRY
+NtUserEnsureDpiDepSysMetCacheForPlateau(
+    _In_ UINT Dpi)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Dpi);
+    return TRUE;
 }

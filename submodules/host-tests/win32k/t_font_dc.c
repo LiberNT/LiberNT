@@ -9,6 +9,34 @@
 #include <hostrt.h>
 #include <stdlib.h>
 #include <string.h>
+#include "session.h"
+
+W32K_DECLARE_SESSION_PART(W32kFontKeySession);
+W32K_DECLARE_SESSION_PART(W32kFontRenderSession);
+W32K_DECLARE_SESSION_PART(W32kFontDefaultSession);
+W32K_DECLARE_SESSION_PART(W32kFontSubstSession);
+W32K_DECLARE_SESSION_PART(W32kFontFamilySession);
+W32K_DECLARE_SESSION_PART(W32kFontLinkSession);
+W32K_DECLARE_SESSION_PART(W32kFontHandleSession);
+W32K_DECLARE_SESSION_PART(W32kFontCacheSession);
+W32K_DECLARE_SESSION_PART(W32kFontCookieSession);
+W32K_DECLARE_SESSION_PART(W32kFontLoadSession);
+W32K_DECLARE_SESSION_PART(W32kUmfdSession);
+
+static const PCW32K_SESSION_PART HostFullParts[] =
+{
+    &W32kFontKeySessionPart,
+    &W32kFontRenderSessionPart,
+    &W32kFontDefaultSessionPart,
+    &W32kFontSubstSessionPart,
+    &W32kFontFamilySessionPart,
+    &W32kFontLinkSessionPart,
+    &W32kFontHandleSessionPart,
+    &W32kFontCacheSessionPart,
+    &W32kFontCookieSessionPart,
+    &W32kFontLoadSessionPart,
+    &W32kUmfdSessionPart,
+};
 
 #define FAKE_DC_HANDLE ((HANDLE)(ULONG_PTR)0x00010040)
 #define FAKE_FONT_HANDLE ((HANDLE)(ULONG_PTR)0x000A0050)
@@ -112,6 +140,7 @@ PW32K_GDI_FONT W32kReferenceFont(HFONT Handle)
 
 KPROCESSOR_MODE NTAPI ExGetPreviousMode(VOID) { return KernelMode; }
 VOID NTAPI W32kSetLastError(ULONG Error) { (VOID)Error; }
+VOID W32kCompositionSurfaceDrawn(SURFOBJ *Surface, const RECTL *Drawn) { (VOID)Surface; (VOID)Drawn; }
 VOID W32kResetDcBounds(PRECT Bounds) { RtlZeroMemory(Bounds, sizeof(*Bounds)); }
 
 static PW32K_DC CreateDisplayDc(HDC *Handle)
@@ -178,6 +207,7 @@ static VOID TestNestedEntryReusesDc(VOID)
 
 int main(void)
 {
+    HostSessionState.FullState = HOST_SESSION_AREA(HostFullParts);
     HOST_CHECK(NT_SUCCESS(W32kFontInitialize()));
     TestRealizeHoldsOneLock();
     TestNestedEntryReusesDc();

@@ -28,6 +28,13 @@
 
 #define W32K_TAG_CURSOR 'rC3W'
 
+typedef struct _W32K_DPI_CURSOR
+{
+    struct _W32K_DPI_CURSOR *Next;
+    UINT Dpi;
+    struct _W32K_CURSOR *Cursor;
+} W32K_DPI_CURSOR, *PW32K_DPI_CURSOR;
+
 typedef struct _W32K_CURSOR
 {
     W32K_USER_OBJECT Header;
@@ -40,6 +47,9 @@ typedef struct _W32K_CURSOR
     BOOLEAN IsIcon;
     BOOLEAN IsAni;
     BOOLEAN Initialized;
+    BOOLEAN DpiLinked;
+    UINT Dpi;
+    PW32K_DPI_CURSOR DpiCursors;
     ULONG Delay;
     W32K_CURSOR_FRAME Frame;
     ULONG NumFrames;
@@ -59,7 +69,15 @@ typedef struct _W32K_CURSOR_DATA
     DWORD *FrameRates;
 } W32K_CURSOR_DATA, *PW32K_CURSOR_DATA;
 
-static LIST_ENTRY W32kIconCache;
+typedef struct _W32K_ICON_CACHE_SESSION
+{
+    LIST_ENTRY W32kIconCache;
+} W32K_ICON_CACHE_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kIconCacheSession, W32K_ICON_CACHE_SESSION, NULL);
+
+#define W32kIconCacheSessionOf() W32K_FULL_SESSION(W32kIconCacheSession, W32K_ICON_CACHE_SESSION)
+#define W32kIconCache (W32kIconCacheSessionOf()->W32kIconCache)
 
 static
 VOID
@@ -301,6 +319,32 @@ W32kCursorFrame(
     return W32kValidateCursor(Cursor->Frames[Step]);
 }
 
+/* The image of one step of a cursor and how long that step shows, in jiffies */
+BOOLEAN
+W32kGetCursorImage(
+    _In_ PVOID Object,
+    _In_ UINT Step,
+    _Out_ PW32K_CURSOR_FRAME Image,
+    _Out_ PULONG Delay,
+    _Out_ PUINT Steps)
+{
+    PW32K_CURSOR Cursor = Object;
+    PW32K_CURSOR Frame;
+
+    ASSERT(W32kIsUserLocked());
+    ASSERT(Cursor != NULL);
+
+    *Steps = Cursor->IsAni ? Cursor->NumSteps : 1;
+    *Delay = 0;
+    RtlZeroMemory(Image, sizeof(*Image));
+    Frame = W32kCursorFrame(Cursor, Step);
+    if (Frame == NULL || !Frame->Initialized || Frame->IsAni || Frame->Frame.Mask == NULL)
+        return FALSE;
+    *Image = Frame->Frame;
+    *Delay = Cursor->IsAni ? Frame->Delay : 0;
+    return TRUE;
+}
+
 static
 HBITMAP
 W32kAdoptFrameBitmap(
@@ -382,6 +426,7 @@ W32kCursorCleanup(
     _Inout_ PW32K_USER_OBJECT Object)
 {
     PW32K_CURSOR Cursor = CONTAINING_RECORD(Object, W32K_CURSOR, Header);
+    PW32K_DPI_CURSOR Link;
     PW32K_CURSOR Frame;
     ULONG Step, Other;
 
@@ -390,6 +435,15 @@ W32kCursorCleanup(
 
     if (Cursor->Cached)
         RemoveEntryList(&Cursor->CacheLink);
+    while (Cursor->DpiCursors != NULL)
+    {
+        Link = Cursor->DpiCursors;
+        Cursor->DpiCursors = Link->Next;
+        ASSERT(Link->Cursor != NULL && Link->Cursor->DpiLinked);
+        W32kDestroyUserObject(Link->Cursor);
+        W32kDereferenceUserObject(Link->Cursor);
+        ExFreePoolWithTag(Link, W32K_TAG_CURSOR);
+    }
     if (!Cursor->IsAni)
     {
         W32kDeleteFrameBitmaps(&Cursor->Frame);
@@ -527,13 +581,14 @@ W32kSetCursorData(
     return TRUE;
 }
 
+static
 BOOL
-APIENTRY
-NtUserSetCursorIconData(
+W32kSetCursorIconData(
     _In_ HCURSOR Handle,
     _In_opt_ PUNICODE_STRING Module,
     _In_opt_ PUNICODE_STRING ResName,
-    _In_ PW32K_CURSOR_DESC Desc)
+    _In_ PW32K_CURSOR_DESC Desc,
+    _In_ UINT Dpi)
 {
     W32K_CURSOR_DATA Data;
     UNICODE_STRING ModuleCopy, ResCopy;
@@ -573,6 +628,7 @@ NtUserSetCursorIconData(
     ASSERT(Cursor->ResName == NULL);
     Cursor->Module = ModuleCopy;
     Cursor->ResName = Resource;
+    Cursor->Dpi = Dpi;
     Result = W32kSetCursorData(Cursor, &Data, 0);
     if (Result && (Data.Flags & LR_SHARED))
     {
@@ -587,6 +643,165 @@ NtUserSetCursorIconData(
     W32kLeaveUser();
     W32kFreeCursorData(&Data);
     return Result;
+}
+
+BOOL
+APIENTRY
+NtUserSetCursorIconData(
+    _In_ HCURSOR Handle,
+    _In_opt_ PUNICODE_STRING Module,
+    _In_opt_ PUNICODE_STRING ResName,
+    _In_ PW32K_CURSOR_DESC Desc)
+{
+    return W32kSetCursorIconData(Handle, Module, ResName, Desc, 0);
+}
+
+/* FIXME: the fifth argument is taken as the DPI the images were made for until measured */
+BOOL
+APIENTRY
+NtUserSetCursorIconDataEx(
+    _In_ HCURSOR Handle,
+    _In_opt_ PUNICODE_STRING Module,
+    _In_opt_ PUNICODE_STRING ResName,
+    _In_ PW32K_CURSOR_DESC Desc,
+    _In_ UINT Dpi)
+{
+    return W32kSetCursorIconData(Handle, Module, ResName, Desc, Dpi);
+}
+
+/* The cursor the screen shows for a cursor: the variant linked for the DPI of the display, else the cursor itself */
+PVOID
+W32kCursorForDpi(
+    _In_opt_ PVOID Object,
+    _In_ UINT Dpi)
+{
+    PW32K_CURSOR Cursor = Object;
+    PW32K_DPI_CURSOR Link;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (Cursor == NULL || Cursor->Dpi == Dpi)
+        return Cursor;
+    for (Link = Cursor->DpiCursors; Link != NULL; Link = Link->Next)
+    {
+        ASSERT(Link->Cursor->DpiLinked);
+        if (Link->Dpi == Dpi && !(Link->Cursor->Header.Flags & W32K_USER_OBJECT_DESTROYED))
+            return Link->Cursor;
+    }
+    return Cursor;
+}
+
+/* user32 makes a cursor for each DPI it needs and links each one to the cursor it scales */
+BOOL
+APIENTRY
+NtUserLinkDpiCursor(
+    _In_ HCURSOR Handle,
+    _In_ HCURSOR DpiHandle,
+    _In_ UINT Dpi)
+{
+    PW32K_PROCESS Process = W32kGetCurrentProcess();
+    PW32K_DPI_CURSOR Link, New;
+    PW32K_CURSOR Cursor, Variant, Old = NULL;
+
+    PAGED_CODE();
+
+    if (Dpi == 0)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    New = ExAllocatePoolZero(PagedPool, sizeof(*New), W32K_TAG_CURSOR);
+    if (New == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+
+    W32kEnterUserExclusive();
+    Cursor = W32kValidateCursor(Handle);
+    Variant = W32kValidateCursor(DpiHandle);
+    /* FIXME: the last error of a refused link stands in until measured */
+    if (Cursor == NULL || Variant == NULL || Cursor == Variant || Cursor->Header.Owner != Process ||
+        Variant->Header.Owner != Process || !Variant->Initialized || Cursor->DpiLinked || Variant->DpiLinked ||
+        Variant->DpiCursors != NULL)
+    {
+        W32kLeaveUser();
+        ExFreePoolWithTag(New, W32K_TAG_CURSOR);
+        W32kSetLastError(ERROR_INVALID_CURSOR_HANDLE);
+        return FALSE;
+    }
+    for (Link = Cursor->DpiCursors; Link != NULL; Link = Link->Next)
+    {
+        if (Link->Dpi == Dpi)
+            break;
+    }
+    W32kReferenceUserObject(Variant);
+    Variant->DpiLinked = TRUE;
+    if (Link != NULL)
+    {
+        Old = Link->Cursor;
+        Link->Cursor = Variant;
+    }
+    else
+    {
+        New->Dpi = Dpi;
+        New->Cursor = Variant;
+        New->Next = Cursor->DpiCursors;
+        Cursor->DpiCursors = New;
+        New = NULL;
+    }
+    if (Old != NULL)
+    {
+        ASSERT(Old != Variant);
+        W32kDestroyUserObject(Old);
+        W32kDereferenceUserObject(Old);
+    }
+    W32kRefreshScreenPointer(FALSE);
+    W32kLeaveUser();
+    if (New != NULL)
+        ExFreePoolWithTag(New, W32K_TAG_CURSOR);
+    return TRUE;
+}
+
+/* FIXME: the shape, an array of sizes and its count, stands in until measured */
+BOOL
+APIENTRY
+NtUserGetRequiredCursorSizes(
+    _Out_writes_opt_(*UserCount) PUINT UserSizes,
+    _Inout_ PUINT UserCount)
+{
+    UINT Count = 0;
+    UINT Size;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    /* TODO: the CursorBaseSize of the cursor scheme, and one size for each DPI once the displays have their own */
+    Size = (UINT)W32kGetSystemMetric(SM_CXCURSOR) * W32kGetMonitorDpiLocked(NULL) / USER_DEFAULT_SCREEN_DPI;
+    W32kLeaveUser();
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserCount, sizeof(*UserCount), sizeof(UINT));
+        Count = *UserCount;
+        *UserCount = 1;
+        if (UserSizes != NULL && Count >= 1)
+        {
+            ProbeForWrite(UserSizes, sizeof(*UserSizes), sizeof(UINT));
+            UserSizes[0] = Size;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    if (UserSizes != NULL && Count < 1)
+    {
+        W32kSetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 HICON
@@ -951,7 +1166,6 @@ W32kDrawIcon(
     ASSERT(W32kIsUserLocked());
 
     RtlZeroMemory(&Frame, sizeof(Frame));
-    /* TODO: DI_NOMIRROR on a mirrored DC */
     Cursor = W32kValidateCursor(Handle);
     Current = Cursor != NULL ? W32kCursorFrame(Cursor, Step) : NULL;
     if (Current == NULL || Current->Frame.Width == 0 || Current->Frame.Width > MAXLONG ||
@@ -994,10 +1208,15 @@ NtUserDrawIconEx(
     _In_ INT Height,
     _In_ UINT Step,
     _In_opt_ HBRUSH Brush,
-    _In_ UINT Flags)
+    _In_ UINT Flags,
+    _In_ ULONG_PTR Argument10,
+    _In_ ULONG_PTR Argument11)
 {
     BOOL Result;
 
+    /* FIXME: the tenth and eleventh arguments are not measured and are ignored */
+    UNREFERENCED_PARAMETER(Argument10);
+    UNREFERENCED_PARAMETER(Argument11);
     W32kEnterUserShared();
     Result = W32kDrawIcon(Dc, X, Y, Handle, Width, Height, Step, Brush, Flags);
     W32kLeaveUser();

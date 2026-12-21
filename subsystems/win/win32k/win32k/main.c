@@ -16,6 +16,8 @@
 
 #include "../include/w32kbase.h"
 #include "../include/w32kfull.h"
+#include "../include/w32ksession.h"
+#include "w32ksessp.h"
 #include "w32kparams.h"
 
 #define NDEBUG
@@ -29,6 +31,7 @@
 #include "../include/w32ksvc.h"
 #undef W32KSVC
 
+/* FIXME: what a service no desktop module provides returns is not measured; these are the failures of each kind */
 #define W32K_DEFINE_STUBS(Args) \
     ULONG_PTR NTAPI W32kLASTERRORStub##Args(W32K_PARAMS_##Args) \
     { \
@@ -84,6 +87,70 @@ static const PCSTR W32kServiceNames[W32kServiceCount] =
 #include "../include/w32ksvc.h"
 #undef W32KSVC
 
+static BOOLEAN W32kSystemStarted;
+
+static
+NTSTATUS
+W32kStartSystem(VOID)
+{
+    PAGED_CODE();
+    ASSERT(!W32kSystemStarted);
+
+    W32kBaseSetServiceTable(W32kServiceTable, W32kArgumentTable, W32kServiceNames, W32kServiceCount);
+    if (!KeAddSystemServiceTable(W32kServiceTable, NULL, W32kServiceCount, W32kArgumentTable, 1))
+        return STATUS_UNSUCCESSFUL;
+
+    if (!PsEstablishWin32Callouts(W32kBaseCalloutDispatch, NULL))
+        return STATUS_UNSUCCESSFUL;
+
+    W32kSystemStarted = TRUE;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+W32kStartSession(
+    _In_ PDRIVER_OBJECT DriverObject)
+{
+    PW32K_SESSION_STATE State;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (W32kSessionHasState())
+        return STATUS_SUCCESS;
+
+    Status = W32kCreateSessionState(&State);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("win32k: the session has no slot: 0x%08lx\n", Status);
+        return Status;
+    }
+
+    /* FIXME: a session whose window manager fails to start keeps the state it allocated */
+    Status = W32kBaseInitialize();
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("win32k: the base driver failed to start: 0x%08lx\n", Status);
+        return Status;
+    }
+    ASSERT(State->UserState != NULL);
+
+    Status = W32kFullInitialize(DriverObject);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("win32k: the full driver failed to start: 0x%08lx\n", Status);
+        return Status;
+    }
+    ASSERT(State->FullState != NULL);
+
+    if (W32kSystemStarted)
+        return STATUS_SUCCESS;
+
+    return W32kStartSystem();
+}
+
+/* Every session enters here, in the one image the first session loaded */
 NTSTATUS
 NTAPI
 DriverEntry(
@@ -95,27 +162,8 @@ DriverEntry(
     PAGED_CODE();
     UNREFERENCED_PARAMETER(RegistryPath);
 
-    Status = W32kBaseInitialize();
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("win32k: the base driver failed to start: 0x%08lx\n", Status);
-        return Status;
-    }
-
-    Status = W32kFullInitialize(DriverObject);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("win32k: the full driver failed to start: 0x%08lx\n", Status);
-        return Status;
-    }
-
-    W32kBaseSetServiceTable(W32kServiceTable, W32kArgumentTable, W32kServiceNames, W32kServiceCount);
-
-    if (!KeAddSystemServiceTable(W32kServiceTable, NULL, W32kServiceCount, W32kArgumentTable, 1))
-        return STATUS_UNSUCCESSFUL;
-
-    if (!PsEstablishWin32Callouts(W32kBaseCalloutDispatch, NULL))
-        return STATUS_UNSUCCESSFUL;
-
-    return STATUS_SUCCESS;
+    W32kLockSessions();
+    Status = W32kStartSession(DriverObject);
+    W32kUnlockSessions();
+    return Status;
 }

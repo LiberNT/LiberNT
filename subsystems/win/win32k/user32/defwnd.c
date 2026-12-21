@@ -84,7 +84,7 @@ static void default_ime_compositionA( HWND hwnd, WPARAM wparam, LPARAM lparam )
  *
  * See DefWindowProcW.
  */
-LRESULT WINAPI DefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
+LRESULT WINAPI RealDefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
 {
     LRESULT result = 0;
     HWND full_handle;
@@ -146,7 +146,7 @@ LRESULT WINAPI DefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
  *  RETURNS
  *     Return value is dependent upon the message.
 */
-LRESULT WINAPI DefWindowProcW(
+LRESULT WINAPI RealDefWindowProcW(
     HWND hwnd,      /* [in] window procedure receiving message */
     UINT msg,       /* [in] message identifier */
     WPARAM wParam,  /* [in] first message parameter */
@@ -197,4 +197,20 @@ LRESULT WINAPI DefWindowProcW(
     }
     SPY_ExitMessage( SPY_RESULT_DEFWND, hwnd, msg, result, wParam, lParam );
     return result;
+}
+
+LRESULT WINAPI DefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
+{
+    LRESULT result;
+
+    if (UserApiHookDefWindowProc( hwnd, msg, wParam, lParam, FALSE, &result )) return result;
+    return RealDefWindowProcA( hwnd, msg, wParam, lParam );
+}
+
+LRESULT WINAPI DefWindowProcW( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
+{
+    LRESULT result;
+
+    if (UserApiHookDefWindowProc( hwnd, msg, wParam, lParam, TRUE, &result )) return result;
+    return RealDefWindowProcW( hwnd, msg, wParam, lParam );
 }

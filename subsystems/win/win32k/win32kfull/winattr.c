@@ -7,7 +7,15 @@
 
 #include "userp.h"
 
-static PW32K_WINDOW W32kLockedUpdateWindow;
+typedef struct _W32K_UPDATE_LOCK_SESSION
+{
+    PW32K_WINDOW W32kLockedUpdateWindow;
+} W32K_UPDATE_LOCK_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kUpdateLockSession, W32K_UPDATE_LOCK_SESSION, NULL);
+
+#define W32kUpdateLockSessionOf() W32K_FULL_SESSION(W32kUpdateLockSession, W32K_UPDATE_LOCK_SESSION)
+#define W32kLockedUpdateWindow (W32kUpdateLockSessionOf()->W32kLockedUpdateWindow)
 
 static
 BOOLEAN
@@ -103,6 +111,7 @@ NtUserSetWindowRgn(
     W32kFreeWindowRegion(Window);
     Window->WindowRegion = Region;
     W32kInvalidateDces();
+    W32kCompositionWindowChanged(Window);
 
     Flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | W32K_SWP_NOCLIENTSIZE |
             W32K_SWP_NOCLIENTMOVE;
@@ -364,13 +373,21 @@ NtUserGetWindowCompositionAttribute(
     ULONG Required;
     RECT Bounds = { 0 };
     RECT Caption;
+    BOOLEAN DarkModeColors = FALSE;
+    ULONG CornerStyle = 0;
+    ULONG BackdropType = 0;
 
     PAGED_CODE();
 
     W32kEnterUserShared();
     Window = W32kValidateWindow(Handle);
     if (Window != NULL)
+    {
         Bounds = Window->WindowRect;
+        DarkModeColors = Window->DarkModeColors;
+        CornerStyle = Window->CornerStyle;
+        BackdropType = Window->BackdropType;
+    }
     W32kLeaveUser();
     if (Window == NULL)
     {
@@ -431,6 +448,15 @@ NtUserGetWindowCompositionAttribute(
             case 12:
                 RtlZeroMemory((PULONG)Request.Data + 1, 4 * sizeof(ULONG));
                 break;
+            case 26:
+                *(PULONG)Request.Data = DarkModeColors;
+                break;
+            case 27:
+                *(PULONG)Request.Data = CornerStyle;
+                break;
+            case 30:
+                *(PULONG)Request.Data = BackdropType;
+                break;
             default:
                 *(PULONG)Request.Data = Request.Attribute == 1 || Request.Attribute == 21;
                 break;
@@ -446,6 +472,101 @@ NtUserGetWindowCompositionAttribute(
         W32kSetLastError(ERROR_NOACCESS);
         return FALSE;
     }
+    return TRUE;
+}
+
+/* The window keeps its accent policy and dark mode colors; the other attributes are kept for the compositor */
+BOOL
+APIENTRY
+NtUserSetWindowCompositionAttribute(
+    _In_ HWND Handle,
+    _In_ PVOID UserRequest)
+{
+    W32K_COMPOSITION_REQUEST Request;
+    NTSTATUS Status = STATUS_SUCCESS;
+    PW32K_WINDOW Window;
+    ULONG Value[5];
+    BOOLEAN SetOnly;
+    ULONG Required;
+
+    PAGED_CODE();
+    C_ASSERT(sizeof(Value) >= sizeof(RECT));
+
+    _SEH2_TRY
+    {
+        ProbeForRead(UserRequest, sizeof(Request), sizeof(ULONG_PTR));
+        Request = *(const W32K_COMPOSITION_REQUEST *)UserRequest;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastError(ERROR_NOACCESS);
+        return FALSE;
+    }
+
+    Required = W32kCompositionAttributeSize(Request.Attribute, &SetOnly);
+    if (Required == 0 || Request.Data == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (Request.DataSize < Required)
+    {
+        W32kSetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    ASSERT(Required <= sizeof(Value));
+    RtlZeroMemory(Value, sizeof(Value));
+    _SEH2_TRY
+    {
+        ProbeForRead(Request.Data, Required, sizeof(ULONG));
+        RtlCopyMemory(Value, Request.Data, Required);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastError(ERROR_NOACCESS);
+        return FALSE;
+    }
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    /* FIXME: which attributes another process may set, and which ones only the compositor reports, are not measured */
+    switch (Request.Attribute)
+    {
+        case 19:
+            RtlCopyMemory(Window->AccentPolicy, Value, sizeof(Window->AccentPolicy));
+            break;
+        case 26:
+            Window->DarkModeColors = (Value[0] != 0);
+            break;
+        case 27:
+            Window->CornerStyle = Value[0];
+            break;
+        case 30:
+            Window->BackdropType = Value[0];
+            break;
+        default:
+            /* TODO: the attributes the compositor applies, which it does not read from the window yet */
+            break;
+    }
+    /* TODO: the compositor draws no accent, dark mode colors, corners or backdrop from these yet */
+    W32kCompositionWindowChanged(Window);
+    W32kLeaveUser();
     return TRUE;
 }
 
@@ -538,16 +659,177 @@ NtUserSetWindowDisplayAffinity(
     return TRUE;
 }
 
+/* One flash: the taskbar button, then the caption, of a window flashed with Flags; FLASHW_STOP restores it */
+static
+BOOL
+W32kFlashWindowStep(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ DWORD Flags)
+{
+    WPARAM Active;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if ((Flags & FLASHW_TRAY) && W32kIsTaskWindow(Window))
+        W32kShellNotifyWindow(Window, HSHELL_REDRAW, TRUE, TRUE);
+    if (Window->Style & WS_MINIMIZE)
+    {
+        /* The window repaints when its own thread reads its queue: a flash from another thread never waits on it */
+        W32kRedrawWindow(Window, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
+        if (W32kWindowAlive(Window))
+        {
+            if ((Flags & FLASHW_CAPTION) && !(Window->Flags & W32K_WINDOW_NCACTIVATED))
+                Window->Flags |= W32K_WINDOW_NCACTIVATED;
+            else if (Flags == 0)
+                Window->Flags &= ~W32K_WINDOW_NCACTIVATED;
+            W32kUpdateWindowView(Window);
+        }
+        return TRUE;
+    }
+    if (Flags != 0)
+        Active = !(Window->Flags & W32K_WINDOW_NCACTIVATED);
+    else
+        Active = (W32kGetForegroundWindow() == Window);
+    /* FIXME: Windows returns FALSE for a FLASHW_TIMER flash of a hidden window, which this state does not give */
+    if (Flags == 0 || (Flags & FLASHW_CAPTION))
+        W32kSendNotifyMessage(W32kWindowHandle(Window), WM_NCACTIVATE, Active, 0);
+    return (BOOL)Active;
+}
+
+/* FLASHW_STOP, the end of uCount flashes and the foreground reached by a FLASHW_TIMERNOFG window */
+static
+VOID
+W32kStopFlash(
+    _Inout_ PW32K_WINDOW Window)
+{
+    DWORD Flags = Window->FlashFlags;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Flags == 0)
+        return;
+    Window->FlashFlags = 0;
+    Window->FlashCount = 0;
+    W32kKillSystemTimer(W32kWindowHandle(Window), W32K_SYSTEM_TIMER_FLASH);
+    if ((Flags & FLASHW_TRAY) && W32kIsTaskWindow(Window))
+        W32kShellNotifyWindow(Window, HSHELL_REDRAW, TRUE, FALSE);
+}
+
+static
+BOOLEAN
+W32kFlashUntilForeground(
+    _In_ DWORD Flags)
+{
+    return (Flags & FLASHW_TIMERNOFG) == FLASHW_TIMERNOFG;
+}
+
+VOID
+W32kFlashTimerExpired(
+    _Inout_ PW32K_WINDOW Window)
+{
+    W32K_THREAD_LOCK Lock;
+    DWORD Flags = Window->FlashFlags;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Flags == 0)
+    {
+        W32kKillSystemTimer(W32kWindowHandle(Window), W32K_SYSTEM_TIMER_FLASH);
+        return;
+    }
+    if (W32kFlashUntilForeground(Flags) && W32kGetForegroundWindow() == Window)
+    {
+        W32kThreadLock(Window, &Lock);
+        W32kStopFlash(Window);
+        W32kFlashWindowStep(Window, FLASHW_STOP);
+        W32kThreadUnlock(&Lock);
+        return;
+    }
+    if (!(Flags & FLASHW_TIMER))
+    {
+        ASSERT(Window->FlashCount != 0);
+        Window->FlashCount--;
+    }
+    W32kThreadLock(Window, &Lock);
+    W32kFlashWindowStep(Window, Flags & FLASHW_ALL);
+    /* After its last flash the window stays as the flash left it until it is flashed with FLASHW_STOP */
+    if (W32kWindowAlive(Window) && !(Window->FlashFlags & FLASHW_TIMER) && Window->FlashCount == 0)
+    {
+        Window->FlashFlags = 0;
+        W32kKillSystemTimer(W32kWindowHandle(Window), W32K_SYSTEM_TIMER_FLASH);
+    }
+    W32kThreadUnlock(&Lock);
+}
+
+/* A window flashed until it comes to the foreground stops when it does */
+VOID
+W32kStopFlashOnForeground(
+    _Inout_ PW32K_WINDOW Window)
+{
+    W32K_THREAD_LOCK Lock;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (!W32kFlashUntilForeground(Window->FlashFlags))
+        return;
+    W32kThreadLock(Window, &Lock);
+    W32kStopFlash(Window);
+    W32kFlashWindowStep(Window, FLASHW_STOP);
+    W32kThreadUnlock(&Lock);
+}
+
+static
+BOOL
+W32kFlashWindowLocked(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ DWORD Flags,
+    _In_ UINT Count,
+    _In_ DWORD Timeout)
+{
+    W32K_THREAD_LOCK Lock;
+    BOOL Result;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kThreadLock(Window, &Lock);
+    W32kStopFlash(Window);
+    Result = W32kFlashWindowStep(Window, Flags);
+    /* The call itself is the first of the uCount flashes; FLASHW_TIMER flashes until FLASHW_STOP or the foreground */
+    /* FIXME: a flash is counted as one change of the caption until a Windows run counts them */
+    if (W32kWindowAlive(Window) && (Flags & FLASHW_ALL) != 0 && ((Flags & FLASHW_TIMER) || Count > 1))
+    {
+        Window->FlashFlags = Flags;
+        Window->FlashCount = (Flags & FLASHW_TIMER) ? 0 : Count - 1;
+        if (W32kSetSystemTimer(W32kWindowHandle(Window), W32K_SYSTEM_TIMER_FLASH,
+                               (Timeout != 0) ? Timeout : W32kGetCaretBlinkTime()) == 0)
+        {
+            Window->FlashFlags = 0;
+            Window->FlashCount = 0;
+        }
+    }
+    W32kThreadUnlock(&Lock);
+    return Result;
+}
+
+/* SetForegroundWindow refused: the taskbar button flashes SPI_GETFOREGROUNDFLASHCOUNT times */
+VOID
+W32kFlashTaskButton(
+    _Inout_ PW32K_WINDOW Window)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32kWindowAlive(Window) && W32kIsTaskWindow(Window))
+        W32kFlashWindowLocked(Window, FLASHW_TRAY, W32kGetSystemParameterLocked(SPI_GETFOREGROUNDFLASHCOUNT), 0);
+}
+
 BOOL
 NTAPI
 NtUserFlashWindowEx(
     _In_ PFLASHWINFO UserInfo)
 {
     NTSTATUS Status = STATUS_SUCCESS;
-    W32K_THREAD_LOCK Lock;
     PW32K_WINDOW Window;
     FLASHWINFO Info;
-    WPARAM Active;
     BOOL Result;
 
     PAGED_CODE();
@@ -586,33 +868,7 @@ NtUserFlashWindowEx(
         W32kLeaveUser();
         return FALSE;
     }
-    /* TODO: FLASHW_TIMER, FLASHW_TIMERNOFG, uCount and dwTimeout */
-    W32kThreadLock(Window, &Lock);
-    if ((Info.dwFlags & FLASHW_TRAY) && W32kIsTaskWindow(Window))
-        W32kShellNotifyWindow(Window, HSHELL_REDRAW, TRUE, TRUE);
-    if (Window->Style & WS_MINIMIZE)
-    {
-        W32kRedrawWindow(Window, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_FRAME);
-        if (W32kWindowAlive(Window))
-        {
-            if ((Info.dwFlags & FLASHW_CAPTION) && !(Window->Flags & W32K_WINDOW_NCACTIVATED))
-                Window->Flags |= W32K_WINDOW_NCACTIVATED;
-            else if (Info.dwFlags == 0)
-                Window->Flags &= ~W32K_WINDOW_NCACTIVATED;
-        }
-        Result = TRUE;
-    }
-    else
-    {
-        if (Info.dwFlags != 0)
-            Active = !(Window->Flags & W32K_WINDOW_NCACTIVATED);
-        else
-            Active = (W32kGetForegroundWindow() == Window);
-        if (Info.dwFlags == 0 || (Info.dwFlags & FLASHW_CAPTION))
-            W32kSendMessage(Window, WM_NCACTIVATE, Active, 0, FALSE);
-        Result = (BOOL)Active;
-    }
-    W32kThreadUnlock(&Lock);
+    Result = W32kFlashWindowLocked(Window, Info.dwFlags, Info.uCount, Info.dwTimeout);
     W32kLeaveUser();
     return Result;
 }
@@ -781,7 +1037,7 @@ NtUserUpdateLayeredWindow(
 {
     UINT Swp = SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW;
     BLENDFUNCTION Blend = { AC_SRC_OVER, 0, 0xFF, 0 };
-    POINT Target = { 0 }, Source = { 0 }, Origin;
+    POINT Target = { 0 }, Source = { 0 };
     W32K_THREAD_LOCK WindowLock;
     RECT Rect, Dirty = { 0 };
     PW32K_WINDOW Window;
@@ -853,9 +1109,8 @@ NtUserUpdateLayeredWindow(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    W32kParentOrigin(Window, &Origin.x, &Origin.y);
     Rect = Window->WindowRect;
-    W32kOffsetRect(&Rect, -Origin.x, -Origin.y);
+    W32kScreenToParentRect(Window, &Rect);
     if (UserTarget != NULL)
     {
         W32kOffsetRect(&Rect, Target.x - Rect.left, Target.y - Rect.top);
@@ -917,7 +1172,7 @@ NtUserUpdateLayeredWindow(
     else
         Result = NtGdiBitBlt(WindowDc, Rect.left, Rect.top, Rect.right - Rect.left, Rect.bottom - Rect.top, SourceDc,
                              Rect.left + Source.x, Rect.top + Source.y, SRCCOPY, 0, 0);
-    NtUserReleaseDC(Handle, WindowDc);
+    NtUserReleaseDC(WindowDc);
     return Result;
 }
 

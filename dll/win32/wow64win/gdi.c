@@ -4925,7 +4925,13 @@ NTSTATUS WINAPI wow64_NtGdiGetMonitorID( UINT *args )
 
 NTSTATUS WINAPI wow64_NtGdiFullscreenControl( UINT *args )
 {
-    return NtGdiFullscreenControl();
+    ULONG command = get_ulong( &args );
+    void *input = get_ptr( &args );
+    DWORD input_length = get_ulong( &args );
+    void *output = get_ptr( &args );
+    ULONG *output_length = get_ptr( &args );
+
+    return NtGdiFullscreenControl( command, input, input_length, output, output_length );
 }
 
 NTSTATUS WINAPI wow64_NtGdiHLSurfGetInformation( UINT *args )
@@ -4981,107 +4987,107 @@ NTSTATUS WINAPI wow64_NtGdiGetPhysicalMonitorFromTarget( UINT *args )
 
 NTSTATUS WINAPI wow64_NtGdiDdDDICacheHybridQueryValue( UINT *args )
 {
-    return NtGdiDdDDICacheHybridQueryValue();
+    return NtGdiDdDDICacheHybridQueryValue( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIGetCachedHybridQueryValue( UINT *args )
 {
-    return NtGdiDdDDIGetCachedHybridQueryValue();
+    return NtGdiDdDDIGetCachedHybridQueryValue( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIDDisplayEnum( UINT *args )
 {
-    return NtGdiDdDDIDDisplayEnum();
+    return NtGdiDdDDIDDisplayEnum( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIDispMgrCreate( UINT *args )
 {
-    return NtGdiDdDDIDispMgrCreate();
+    return NtGdiDdDDIDispMgrCreate( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIDispMgrSourceOperation( UINT *args )
 {
-    return NtGdiDdDDIDispMgrSourceOperation();
+    return NtGdiDdDDIDispMgrSourceOperation( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIDispMgrTargetOperation( UINT *args )
 {
-    return NtGdiDdDDIDispMgrTargetOperation();
+    return NtGdiDdDDIDispMgrTargetOperation( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIGetMemoryBudgetTarget( UINT *args )
 {
-    return NtGdiDdDDIGetMemoryBudgetTarget();
+    return NtGdiDdDDIGetMemoryBudgetTarget( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDISetMemoryBudgetTarget( UINT *args )
 {
-    return NtGdiDdDDISetMemoryBudgetTarget();
+    return NtGdiDdDDISetMemoryBudgetTarget( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIGetProcessSchedulingPriorityBand( UINT *args )
 {
-    return NtGdiDdDDIGetProcessSchedulingPriorityBand();
+    return NtGdiDdDDIGetProcessSchedulingPriorityBand( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDISetProcessSchedulingPriorityBand( UINT *args )
 {
-    return NtGdiDdDDISetProcessSchedulingPriorityBand();
+    return NtGdiDdDDISetProcessSchedulingPriorityBand( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIGetYieldPercentage( UINT *args )
 {
-    return NtGdiDdDDIGetYieldPercentage();
+    return NtGdiDdDDIGetYieldPercentage( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDISetYieldPercentage( UINT *args )
 {
-    return NtGdiDdDDISetYieldPercentage();
+    return NtGdiDdDDISetYieldPercentage( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIGetSharedResourceAdapterLuidFlipManager( UINT *args )
 {
-    return NtGdiDdDDIGetSharedResourceAdapterLuidFlipManager();
+    return NtGdiDdDDIGetSharedResourceAdapterLuidFlipManager( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIGetSwapChainSurfacePhysicalAddress( UINT *args )
 {
-    return NtGdiDdDDIGetSwapChainSurfacePhysicalAddress();
+    return NtGdiDdDDIGetSwapChainSurfacePhysicalAddress( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDINetDispGetNextChunkInfo( UINT *args )
 {
-    return NtGdiDdDDINetDispGetNextChunkInfo();
+    return NtGdiDdDDINetDispGetNextChunkInfo( args[0], args[1], args[2], args[3], args[4], args[5], args[6] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDINetDispQueryMiracastDisplayDeviceStatus( UINT *args )
 {
-    return NtGdiDdDDINetDispQueryMiracastDisplayDeviceStatus();
+    return NtGdiDdDDINetDispQueryMiracastDisplayDeviceStatus( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDINetDispQueryMiracastDisplayDeviceSupport( UINT *args )
 {
-    return NtGdiDdDDINetDispQueryMiracastDisplayDeviceSupport();
+    return NtGdiDdDDINetDispQueryMiracastDisplayDeviceSupport( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDINetDispStartMiracastDisplayDevice( UINT *args )
 {
-    return NtGdiDdDDINetDispStartMiracastDisplayDevice();
+    return NtGdiDdDDINetDispStartMiracastDisplayDevice( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDINetDispStopMiracastDisplayDevice( UINT *args )
 {
-    return NtGdiDdDDINetDispStopMiracastDisplayDevice();
+    return NtGdiDdDDINetDispStopMiracastDisplayDevice( args[0], args[1] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIOpenBundleObjectNtHandleFromName( UINT *args )
 {
-    return NtGdiDdDDIOpenBundleObjectNtHandleFromName();
+    return NtGdiDdDDIOpenBundleObjectNtHandleFromName( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDISetProcessDeviceRemovalSupport( UINT *args )
 {
-    return NtGdiDdDDISetProcessDeviceRemovalSupport();
+    return NtGdiDdDDISetProcessDeviceRemovalSupport( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDISetStereoEnabled( UINT *args )

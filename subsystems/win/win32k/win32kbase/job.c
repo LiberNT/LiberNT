@@ -11,7 +11,7 @@
 #define W32K_JOB_GRANTS_INITIAL 8UL
 #define W32K_JOB_NO_GRANT MAXULONG
 
-/* TODO: the restrictions other than JOB_OBJECT_UILIMIT_HANDLES (desktops, display settings, exit, global atoms, clipboard, system parameters) */
+/* TODO: JOB_OBJECT_UILIMIT_GLOBALATOMS, an atom table of the job's own, and JOB_OBJECT_UILIMIT_EXITWINDOWS */
 /* FIXME: a job is matched to a process through its innermost job only, so the restrictions of an enclosing job are missed */
 
 typedef struct _W32K_JOB
@@ -24,9 +24,30 @@ typedef struct _W32K_JOB
     PHANDLE Grants;
 } W32K_JOB, *PW32K_JOB;
 
-static LIST_ENTRY W32kJobs = { &W32kJobs, &W32kJobs };
-static ULONG_PTR W32kJobLock;
-static volatile LONG W32kJobCount;
+typedef struct _W32K_JOB_SESSION
+{
+    LIST_ENTRY W32kJobs;
+    ULONG_PTR W32kJobLock;
+    volatile LONG W32kJobCount;
+} W32K_JOB_SESSION;
+
+static
+VOID
+NTAPI
+W32kInitializeJobSession(
+    _Inout_ PVOID Part)
+{
+    W32K_JOB_SESSION *Session = Part;
+
+    InitializeListHead(&Session->W32kJobs);
+}
+
+W32K_DEFINE_SESSION_PART(W32kJobSession, W32K_JOB_SESSION, W32kInitializeJobSession);
+
+#define W32kJobSessionOf() W32K_BASE_SESSION(W32kJobSession, W32K_JOB_SESSION)
+#define W32kJobs (W32kJobSessionOf()->W32kJobs)
+#define W32kJobLock (W32kJobSessionOf()->W32kJobLock)
+#define W32kJobCount (W32kJobSessionOf()->W32kJobCount)
 
 C_ASSERT(W32K_USER_HANDLE_LIMIT <= MAXULONG / 2);
 
@@ -158,6 +179,35 @@ W32kJobCallout(
             ASSERT(FALSE);
             return STATUS_INVALID_PARAMETER;
     }
+}
+
+/* Whether the job of the calling process carries one of the JOB_OBJECT_UILIMIT_* restrictions */
+BOOLEAN
+NTAPI
+W32kIsJobRestricted(
+    _In_ ULONG Restriction)
+{
+    PW32K_JOB W32Job;
+    PEJOB Job;
+    BOOLEAN Restricted;
+
+    PAGED_CODE();
+    ASSERT(Restriction != 0);
+    ASSERT((Restriction & (Restriction - 1)) == 0);
+
+    if (ReadAcquire(&W32kJobCount) == 0)
+        return FALSE;
+    Job = PsGetProcessJob(PsGetCurrentProcess());
+    if (Job == NULL)
+        return FALSE;
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockShared(&W32kJobLock);
+    W32Job = W32kFindJobLocked(Job);
+    Restricted = W32Job != NULL && (W32Job->Restrictions & Restriction) != 0;
+    ExReleasePushLockShared(&W32kJobLock);
+    KeLeaveCriticalRegion();
+    return Restricted;
 }
 
 /* FIXME: an object with no owner stays usable by every process of a job that restricts handles until measured */

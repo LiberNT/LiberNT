@@ -284,7 +284,9 @@ W32kClientCallHwnd(
     case NtUserCallHwnd_GetWindowDpiAwarenessContext:
         return View->DpiContext;
     case NtUserCallHwnd_GetLastActivePopup:
-        return View->LastActivePopup != 0 ? View->LastActivePopup : HandleToUlong(Window);
+        if (View->Owner != 0 || View->LastActivePopup == 0)
+            return HandleToUlong(Window);
+        return View->LastActivePopup;
     case NtUserCallHwnd_GetWindowInputContext:
         return View->InputContext;
     case NtUserCallHwnd_GetDialogInfo:
@@ -419,6 +421,37 @@ W32kClientGetClassLong(
     }
 }
 
+/* GW_ENABLEDPOPUP: the first enabled popup the window owns, in GW_HWNDNEXT order from the top, else the window */
+static
+HWND
+W32kClientEnabledPopup(
+    HWND Window,
+    const W32K_WINDOW_VIEW *View)
+{
+    const W32K_WINDOW_VIEW *Desktop;
+    const W32K_WINDOW_VIEW *Popup;
+    HWND Handle;
+    ULONG Depth = 0;
+
+    if (View->Style & WS_CHILD)
+        return Window;
+    Desktop = W32kClientWindowView(UlongToHandle(View->Parent));
+    if (Desktop == NULL)
+        return Window;
+    /* FIXME: hidden popups are passed over, which the GetWindow documentation does not say */
+    for (Handle = UlongToHandle(Desktop->FirstChild); Handle != NULL && Depth++ < 0x10000;
+         Handle = UlongToHandle(Popup->Next))
+    {
+        Popup = W32kClientWindowView(Handle);
+        if (Popup == NULL)
+            break;
+        if (UlongToHandle(Popup->Owner) == Window && (Popup->Style & WS_POPUP) &&
+            (Popup->Style & (WS_VISIBLE | WS_DISABLED)) == WS_VISIBLE)
+            return Handle;
+    }
+    return Window;
+}
+
 static
 HWND
 W32kClientGetRelative(
@@ -444,8 +477,9 @@ W32kClientGetRelative(
         if (Parent == NULL)
             return Window;
         return UlongToHandle(Relation == GW_HWNDFIRST ? Parent->FirstChild : Parent->LastChild);
+    case GW_ENABLEDPOPUP:
+        return W32kClientEnabledPopup(Window, View);
     default:
-        /* TODO: GW_ENABLEDPOPUP needs the enabled owned popups */
         return NULL;
     }
 }
@@ -472,18 +506,22 @@ static
 BOOL
 W32kClientOrigin(
     HWND Window,
-    PPOINT Origin)
+    PPOINT Origin,
+    PBOOL Mirrored)
 {
     const W32K_WINDOW_VIEW *View;
 
     Origin->x = 0;
     Origin->y = 0;
+    *Mirrored = FALSE;
     if (Window == NULL)
         return TRUE;
     View = W32kClientValidView(Window);
     if (View == NULL)
         return FALSE;
-    Origin->x = View->ScreenClientRect.left;
+    /* The client coordinates of a WS_EX_LAYOUTRTL window run leftwards from the right edge of its client area */
+    *Mirrored = (View->ExStyle & WS_EX_LAYOUTRTL) != 0;
+    Origin->x = *Mirrored ? View->ScreenClientRect.right : View->ScreenClientRect.left;
     Origin->y = View->ScreenClientRect.top;
     return TRUE;
 }
@@ -567,6 +605,10 @@ W32kClientCallHwndParam(
     POINT *Point;
     POINT From;
     POINT To;
+    POINT Offset;
+    BOOL MirroredFrom;
+    BOOL MirroredTo;
+    LONG Swap;
     UINT Index;
 
     *Handled = TRUE;
@@ -579,8 +621,7 @@ W32kClientCallHwndParam(
         View = W32kClientValidView(Window);
         if (View != NULL)
         {
-            /* TODO: the normal placement rectangle of a minimized window */
-            Rect = View->ScreenWindowRect;
+            Rect = (View->Style & WS_MINIMIZE) ? View->ScreenNormalRect : View->ScreenWindowRect;
             return W32kClientMonitorFromRect(&Rect, (DWORD)Parameter);
         }
         if (!(Parameter & (MONITOR_DEFAULTTOPRIMARY | MONITOR_DEFAULTTONEAREST)))
@@ -661,31 +702,42 @@ W32kClientCallHwndParam(
     case NtUserCallHwndParam_ClientToScreen:
     case NtUserCallHwndParam_ScreenToClient:
         Point = (POINT *)Parameter;
-        if (Point == NULL || Window == NULL || !W32kClientOrigin(Window, &From))
+        if (Point == NULL || Window == NULL || !W32kClientOrigin(Window, &From, &MirroredFrom))
             return FALSE;
-        /* TODO: mirrored (WS_EX_LAYOUTRTL) windows */
-        if (Code == NtUserCallHwndParam_ClientToScreen)
-        {
+        if (MirroredFrom)
+            Point->x = From.x - Point->x;
+        else if (Code == NtUserCallHwndParam_ClientToScreen)
             Point->x += From.x;
-            Point->y += From.y;
-        }
         else
-        {
             Point->x -= From.x;
+        if (Code == NtUserCallHwndParam_ClientToScreen)
+            Point->y += From.y;
+        else
             Point->y -= From.y;
-        }
         return TRUE;
 
     case NtUserCallHwndParam_MapWindowPoints:
         Map = (const struct map_window_points_params *)Parameter;
-        if (Map == NULL || !W32kClientOrigin(Window, &From) || !W32kClientOrigin(Map->hwnd_to, &To))
+        if (Map == NULL || !W32kClientOrigin(Window, &From, &MirroredFrom) ||
+            !W32kClientOrigin(Map->hwnd_to, &To, &MirroredTo))
             return 0;
+        Offset.x = MirroredFrom ? To.x - From.x : From.x - To.x;
+        Offset.y = From.y - To.y;
         for (Index = 0; Index < Map->count; Index++)
         {
-            Map->points[Index].x += From.x - To.x;
-            Map->points[Index].y += From.y - To.y;
+            Map->points[Index].x += Offset.x;
+            Map->points[Index].y += Offset.y;
+            if (MirroredFrom != MirroredTo)
+                Map->points[Index].x = -Map->points[Index].x;
         }
-        return MAKELONG(LOWORD(From.x - To.x), LOWORD(From.y - To.y));
+        /* Two points between a mirrored and an unmirrored window are a rectangle, whose left and right swap */
+        if (MirroredFrom != MirroredTo && Map->count == 2)
+        {
+            Swap = Map->points[0].x;
+            Map->points[0].x = Map->points[1].x;
+            Map->points[1].x = Swap;
+        }
+        return MAKELONG(LOWORD(Offset.x), LOWORD(Offset.y));
 
     case NtUserCallHwndParam_GetWindowInfo:
         WindowInfo = (WINDOWINFO *)Parameter;
@@ -697,8 +749,7 @@ W32kClientCallHwndParam(
         WindowInfo->rcClient = View->ScreenClientRect;
         WindowInfo->dwStyle = View->Style;
         WindowInfo->dwExStyle = View->ExStyle;
-        /* TODO: WS_ACTIVECAPTION once activation is tracked */
-        WindowInfo->dwWindowStatus = 0;
+        WindowInfo->dwWindowStatus = (View->Flags & W32K_WINDOW_VIEW_NCACTIVE) ? WS_ACTIVECAPTION : 0;
         WindowInfo->cxWindowBorders = View->ScreenClientRect.left - View->ScreenWindowRect.left;
         WindowInfo->cyWindowBorders = View->ScreenWindowRect.bottom - View->ScreenClientRect.bottom;
         WindowInfo->atomWindowType = Class != NULL ? Class->Atom : 0;

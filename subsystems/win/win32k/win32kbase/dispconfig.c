@@ -93,13 +93,19 @@ W32kCaptureDisplayConfig(
 {
     PW32K_DISPLAY_CONFIG Config;
     PW32K_DISPLAY_PATH Path;
+    BOOLEAN OnInputDesktop;
     ULONG Index;
     NTSTATUS Status;
 
     PAGED_CODE();
 
     *Result = NULL;
-    /* TODO: ERROR_ACCESS_DENIED for a caller that is not on the console session's input desktop */
+    W32kEnterUserShared();
+    OnInputDesktop = W32kIsOnInputDesktop();
+    W32kLeaveUser();
+    /* FIXME: a remote session is taken as any session that does not own the console; the remote display protocol does not mark one */
+    if (!OnInputDesktop || PsGetCurrentProcessSessionId() != RtlGetActiveConsoleId())
+        return ERROR_ACCESS_DENIED;
     Config = ExAllocatePoolWithTag(PagedPool, sizeof(*Config), W32K_TAG_DISPLAY_CONFIG);
     if (Config == NULL)
         return ERROR_GEN_FAILURE;
@@ -754,6 +760,7 @@ NtUserDisplayConfigGetDeviceInfo(
     PW32K_DISPLAY_CONFIG Config;
     W32K_DISPLAY_PACKET Packet;
     ULONG Size;
+    LONG Error;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -762,8 +769,9 @@ NtUserDisplayConfigGetDeviceInfo(
     if (!NT_SUCCESS(Status))
         return Status;
     ASSERT(Size >= sizeof(Packet.Header));
-    if (W32kCaptureDisplayConfig(&Config) != ERROR_SUCCESS)
-        return STATUS_NOT_SUPPORTED;
+    Error = W32kCaptureDisplayConfig(&Config);
+    if (Error != ERROR_SUCCESS)
+        return (Error == ERROR_ACCESS_DENIED) ? STATUS_ACCESS_DENIED : STATUS_NOT_SUPPORTED;
     Status = W32kGetDisplayDeviceInfo(Config, &Packet);
     W32kFreeDisplayConfig(Config);
     if (!NT_SUCCESS(Status))
@@ -792,6 +800,7 @@ NtUserDisplayConfigSetDeviceInfo(
     W32K_DISPLAY_PACKET Packet;
     BOOLEAN Found;
     ULONG Size;
+    LONG Error;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -800,8 +809,9 @@ NtUserDisplayConfigSetDeviceInfo(
     if (!NT_SUCCESS(Status))
         return Status;
     ASSERT(Size >= sizeof(Packet.Header));
-    if (W32kCaptureDisplayConfig(&Config) != ERROR_SUCCESS)
-        return STATUS_NOT_SUPPORTED;
+    Error = W32kCaptureDisplayConfig(&Config);
+    if (Error != ERROR_SUCCESS)
+        return (Error == ERROR_ACCESS_DENIED) ? STATUS_ACCESS_DENIED : STATUS_NOT_SUPPORTED;
     if ((LONG)Packet.Header.type == DISPLAYCONFIG_DEVICE_INFO_SET_SOURCE_DPI_SCALE)
         Found = W32kFindDisplaySource(Config, &Packet.Header.adapterId, Packet.Header.id) != NULL;
     else
@@ -1118,12 +1128,13 @@ NtUserSetDisplayConfig(
 
     if (Flags & SDC_USE_SUPPLIED_DISPLAY_CONFIG)
     {
-        /* TODO: SDC_FORCE_MODE_ENUMERATION, SDC_NO_OPTIMIZATION and SDC_VIRTUAL_REFRESH_RATE_AWARE */
+        /* TODO: SDC_FORCE_MODE_ENUMERATION and SDC_VIRTUAL_REFRESH_RATE_AWARE */
         Error = W32kCaptureSuppliedConfig(Config, PathCount, UserPaths, ModeCount, UserModes, Flags, Request);
         if (Error == ERROR_SUCCESS)
             Error = W32kSetSuppliedConfig(Config, Request, CDS_TEST);
         if (Error == ERROR_SUCCESS && (Flags & SDC_APPLY))
-            Error = W32kSetSuppliedConfig(Config, Request, (Flags & SDC_SAVE_TO_DATABASE) ? CDS_UPDATEREGISTRY : 0);
+            Error = W32kSetSuppliedConfig(Config, Request, ((Flags & SDC_SAVE_TO_DATABASE) ? CDS_UPDATEREGISTRY : 0) |
+                                                           ((Flags & SDC_NO_OPTIMIZATION) ? CDS_RESET : 0));
     }
     else
     {
@@ -1139,7 +1150,7 @@ NtUserSetDisplayConfig(
         }
         /* FIXME: the database of a topology is the registry mode of each display */
         if (Error == ERROR_SUCCESS && (Flags & SDC_APPLY))
-            Error = W32kDisplayChangeError(W32kChangeDisplayMode(&Empty, NULL, 0));
+            Error = W32kDisplayChangeError(W32kChangeDisplayMode(&Empty, NULL, (Flags & SDC_NO_OPTIMIZATION) ? CDS_RESET : 0));
     }
 
     ExFreePoolWithTag(Request, W32K_TAG_DISPLAY_CONFIG);

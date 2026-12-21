@@ -714,16 +714,11 @@ W32kCreateSessionWindowStation(
     return Status;
 }
 
+static
 HWINSTA
-NTAPI
-NtUserCreateWindowStation(
+W32kCreateWindowStationService(
     _In_ POBJECT_ATTRIBUTES ObjectAttributes,
-    _In_ ACCESS_MASK DesiredAccess,
-    _In_ ULONG Reserved3,
-    _In_ ULONG Reserved4,
-    _In_ ULONG Reserved5,
-    _In_ ULONG Reserved6,
-    _In_ ULONG Reserved7)
+    _In_ ACCESS_MASK DesiredAccess)
 {
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     UNICODE_STRING Component;
@@ -732,12 +727,6 @@ NtUserCreateWindowStation(
     NTSTATUS Status;
 
     PAGED_CODE();
-    /* TODO: the last five arguments of the Windows service are not taken */
-    UNREFERENCED_PARAMETER(Reserved3);
-    UNREFERENCED_PARAMETER(Reserved4);
-    UNREFERENCED_PARAMETER(Reserved5);
-    UNREFERENCED_PARAMETER(Reserved6);
-    UNREFERENCED_PARAMETER(Reserved7);
 
     Status = W32kCaptureWindowStationTarget(ObjectAttributes, PreviousMode, &Attributes, &Component);
     if (NT_SUCCESS(Status) && Component.Buffer != NULL)
@@ -758,6 +747,54 @@ NtUserCreateWindowStation(
         return NULL;
     }
     return (HWINSTA)Handle;
+}
+
+HWINSTA
+NTAPI
+NtUserCreateWindowStation(
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ ULONG Reserved3,
+    _In_ ULONG Reserved4,
+    _In_ ULONG Reserved5,
+    _In_ ULONG Reserved6,
+    _In_ ULONG Reserved7,
+    _In_ ULONG Reserved8)
+{
+    PAGED_CODE();
+    /* TODO: the last six arguments of the Windows service are not taken */
+    UNREFERENCED_PARAMETER(Reserved3);
+    UNREFERENCED_PARAMETER(Reserved4);
+    UNREFERENCED_PARAMETER(Reserved5);
+    UNREFERENCED_PARAMETER(Reserved6);
+    UNREFERENCED_PARAMETER(Reserved7);
+    UNREFERENCED_PARAMETER(Reserved8);
+    return W32kCreateWindowStationService(ObjectAttributes, DesiredAccess);
+}
+
+/* TODO: the last seven arguments of the Windows service are not taken */
+HWINSTA
+NTAPI
+NtUserCreateWindowStationEx(
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ ULONG Reserved3,
+    _In_ ULONG Reserved4,
+    _In_ ULONG Reserved5,
+    _In_ ULONG Reserved6,
+    _In_ ULONG Reserved7,
+    _In_ ULONG Reserved8,
+    _In_ ULONG Reserved9)
+{
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(Reserved3);
+    UNREFERENCED_PARAMETER(Reserved4);
+    UNREFERENCED_PARAMETER(Reserved5);
+    UNREFERENCED_PARAMETER(Reserved6);
+    UNREFERENCED_PARAMETER(Reserved7);
+    UNREFERENCED_PARAMETER(Reserved8);
+    UNREFERENCED_PARAMETER(Reserved9);
+    return W32kCreateWindowStationService(ObjectAttributes, DesiredAccess);
 }
 
 HWINSTA
@@ -840,6 +877,7 @@ NTAPI
 NtUserSetProcessWindowStation(
     _In_ HWINSTA WindowStationHandle)
 {
+    OBJECT_HANDLE_INFORMATION HandleInformation;
     PW32K_PROCESS W32Process;
     PW32K_WINSTA WindowStation;
     PW32K_WINSTA Previous;
@@ -855,7 +893,7 @@ NtUserSetProcessWindowStation(
     }
 
     Status = ObReferenceObjectByHandle(WindowStationHandle, 0, ExWindowStationObjectType, ExGetPreviousMode(),
-                                       (PVOID *)&WindowStation, NULL);
+                                       (PVOID *)&WindowStation, &HandleInformation);
     if (!NT_SUCCESS(Status))
     {
         W32kSetLastNtError(Status);
@@ -866,6 +904,7 @@ NtUserSetProcessWindowStation(
     Previous = W32Process->WindowStation;
     W32Process->WindowStation = WindowStation;
     W32Process->WindowStationHandle = WindowStationHandle;
+    W32Process->WindowStationAccess = HandleInformation.GrantedAccess;
     PsSetProcessWindowStation(PsGetCurrentProcess(), WindowStationHandle);
     W32kLeaveUser();
 
@@ -982,6 +1021,13 @@ NtUserCreateDesktopEx(
     /* TODO: a desktop on its own display device and mode */
     UNREFERENCED_PARAMETER(Device);
     UNREFERENCED_PARAMETER(DevMode);
+
+    if (W32kIsJobRestricted(JOB_OBJECT_UILIMIT_DESKTOP))
+    {
+        /* FIXME: the last error of a call the job restricts stands in until measured */
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
 
     Status = W32kCaptureDesktopName(ObjectAttributes, PreviousMode, &RootDirectory, &Attributes, &Name);
     if (!NT_SUCCESS(Status))
@@ -1317,6 +1363,56 @@ W32kReadStartupDesktop(
     _SEH2_END;
 }
 
+static
+ACCESS_MASK
+W32kHandleGrantedAccess(
+    _In_ HANDLE Handle,
+    _In_ POBJECT_TYPE Type)
+{
+    OBJECT_HANDLE_INFORMATION HandleInformation;
+    PVOID Object;
+
+    PAGED_CODE();
+
+    if (!NT_SUCCESS(ObReferenceObjectByHandle(Handle, 0, Type, UserMode, &Object, &HandleInformation)))
+        return 0;
+    ObDereferenceObject(Object);
+    return HandleInformation.GrantedAccess;
+}
+
+BOOLEAN
+NTAPI
+W32kHasWindowStationAccess(
+    _In_ ACCESS_MASK Access)
+{
+    PW32K_PROCESS W32Process = W32kGetCurrentProcess();
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+    ASSERT(Access != 0);
+
+    if (W32Process == NULL)
+        return FALSE;
+    /* FIXME: csrss has no window station and passes; whether Windows lets it stands in until measured */
+    if (W32Process->Flags & W32K_PROCESS_CSRSS)
+        return TRUE;
+    if (W32Process->WindowStation == NULL)
+        return FALSE;
+    return (W32Process->WindowStationAccess & Access) == Access;
+}
+
+BOOLEAN
+NTAPI
+W32kIsOnInputDesktop(VOID)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    return W32Thread != NULL && W32Thread->Desktop != NULL && W32Thread->Desktop == W32kGetInputDesktop();
+}
+
 VOID
 W32kConnectThreadDesktop(
     _Inout_ PW32K_THREAD W32Thread)
@@ -1327,6 +1423,7 @@ W32kConnectThreadDesktop(
     PW32K_WINSTA WindowStation = NULL;
     PW32K_DESKTOP Desktop;
     HANDLE WindowStationHandle = NULL, DesktopHandle;
+    ACCESS_MASK Access;
     PWCHAR Separator;
     NTSTATUS Status;
 
@@ -1381,12 +1478,14 @@ W32kConnectThreadDesktop(
         if (!NT_SUCCESS(Status))
             return;
 
+        Access = W32kHandleGrantedAccess(WindowStationHandle, ExWindowStationObjectType);
         W32kEnterUserExclusive();
         if (W32Process->WindowStation == NULL)
         {
             ObReferenceObject(WindowStation);
             W32Process->WindowStation = WindowStation;
             W32Process->WindowStationHandle = WindowStationHandle;
+            W32Process->WindowStationAccess = Access;
             PsSetProcessWindowStation(PsGetCurrentProcess(), WindowStationHandle);
             WindowStationHandle = NULL;
         }
@@ -1456,12 +1555,21 @@ NtUserSetThreadDesktop(
         return FALSE;
     }
 
-    /* TODO: refuse the change while the thread owns windows or hooks on its current desktop */
     W32kEnterUserExclusive();
     Previous = W32Thread->Desktop;
+    if (Previous != NULL && Previous != Desktop && W32kFullCallbacks.ThreadHoldsDesktop != NULL &&
+        W32kFullCallbacks.ThreadHoldsDesktop(W32Thread))
+    {
+        W32kLeaveUser();
+        ObDereferenceObject(Desktop);
+        W32kSetLastError(ERROR_BUSY);
+        return FALSE;
+    }
     W32Thread->Desktop = Desktop;
     W32Thread->DesktopHandle = DesktopHandle;
     W32kPublishClientInfo(W32Thread);
+    if (Previous != Desktop && W32kFullCallbacks.ThreadDesktopChanged != NULL)
+        W32kFullCallbacks.ThreadDesktopChanged(W32Thread);
     W32kLeaveUser();
 
     if (Previous != NULL)
@@ -1473,13 +1581,25 @@ NtUserSetThreadDesktop(
 BOOL
 NTAPI
 NtUserSwitchDesktop(
-    _In_ HDESK DesktopHandle)
+    _In_ HDESK DesktopHandle,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3)
 {
     PW32K_DESKTOP Desktop;
     PW32K_DESKTOP Previous;
     NTSTATUS Status;
 
     PAGED_CODE();
+    /* FIXME: the second and third arguments are not measured and are ignored */
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+
+    if (W32kIsJobRestricted(JOB_OBJECT_UILIMIT_DESKTOP))
+    {
+        /* FIXME: the last error of a call the job restricts stands in until measured */
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
 
     Status = ObReferenceObjectByHandle(DesktopHandle, DESKTOP_SWITCHDESKTOP, ExDesktopObjectType,
                                        ExGetPreviousMode(), (PVOID *)&Desktop, NULL);
@@ -1500,9 +1620,11 @@ NtUserSwitchDesktop(
         return FALSE;
     }
 
-    /* TODO: repaint the display for the new input desktop and move the input to it */
+    /* TODO: move the input to the new input desktop: its foreground window, focus and cursor clip */
     Previous = W32kSession.InputDesktop;
     W32kSession.InputDesktop = Desktop;
+    if (Previous != Desktop && W32kFullCallbacks.InputDesktopSwitched != NULL)
+        W32kFullCallbacks.InputDesktopSwitched(Desktop);
     W32kLeaveUser();
 
     if (Previous != NULL)
@@ -1542,6 +1664,18 @@ W32kWindowStationFullState(
     ASSERT(WindowStation != NULL);
 
     return &WindowStation->FullState;
+}
+
+/* The global atom table of the window station, which GlobalAddAtom and window property names share */
+PVOID
+NTAPI
+W32kWindowStationAtomTable(
+    _In_ PW32K_WINSTA WindowStation)
+{
+    ASSERT(W32kIsUserLocked());
+    ASSERT(WindowStation != NULL);
+
+    return WindowStation->AtomTable;
 }
 
 typedef struct _W32K_NAME_BUILDER
@@ -1881,6 +2015,23 @@ W32kSetWindowStationUser(
     return STATUS_SUCCESS;
 }
 
+VOID
+NTAPI
+W32kQueryWindowStationLogon(
+    _In_ PW32K_WINSTA WindowStation,
+    _Out_ PBOOLEAN UserLoggedOn,
+    _Out_ PBOOLEAN Locked)
+{
+    ASSERT(W32kIsUserLocked());
+    ASSERT(WindowStation != NULL);
+    ASSERT(UserLoggedOn != NULL);
+    ASSERT(Locked != NULL);
+
+    *UserLoggedOn = WindowStation->UserLuid.LowPart != 0 || WindowStation->UserLuid.HighPart != 0;
+    *Locked = (WindowStation->Flags & W32K_WINSTA_LOCKED) != 0;
+    ASSERT(!(WindowStation->Flags & W32K_WINSTA_LOCKED) || WindowStation->LockProcessId != NULL);
+}
+
 BOOL
 NTAPI
 NtUserGetObjectInformation(
@@ -1987,7 +2138,6 @@ NtUserGetObjectInformation(
             break;
 
         default:
-            /* TODO: UOI_TIMERPROC_EXCEPTION_SUPPRESSION */
             Status = STATUS_INVALID_PARAMETER;
             break;
     }
@@ -2026,6 +2176,52 @@ NtUserGetObjectInformation(
     return Result;
 }
 
+static
+BOOL
+W32kSetTimerProcExceptionSuppression(
+    _In_ HANDLE Handle,
+    _In_reads_bytes_opt_(Length) PVOID UserInfo,
+    _In_ DWORD Length)
+{
+    PW32K_PROCESS W32Process;
+    BOOL Suppress;
+
+    PAGED_CODE();
+
+    /* FIXME: the last errors of a refused call stand in until measured */
+    if (Handle != NtCurrentProcess() || UserInfo == NULL || Length != sizeof(BOOL))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    _SEH2_TRY
+    {
+        ProbeForRead(UserInfo, sizeof(BOOL), sizeof(UCHAR));
+        Suppress = *(volatile BOOL *)UserInfo;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+
+    W32kEnterUserExclusive();
+    W32Process = W32kGetCurrentProcess();
+    if (W32Process == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (Suppress)
+        W32Process->Flags &= ~W32K_PROCESS_TIMERPROC_EXCEPTIONS;
+    else
+        W32Process->Flags |= W32K_PROCESS_TIMERPROC_EXCEPTIONS;
+    W32kLeaveUser();
+    return TRUE;
+}
+
 BOOL
 NTAPI
 NtUserSetObjectInformation(
@@ -2042,9 +2238,10 @@ NtUserSetObjectInformation(
 
     PAGED_CODE();
 
+    if (Index == UOI_TIMERPROC_EXCEPTION_SUPPRESSION)
+        return W32kSetTimerProcExceptionSuppression(Handle, UserInfo, Length);
     if (Index != UOI_FLAGS || UserInfo == NULL || Length < sizeof(Flags))
     {
-        /* TODO: UOI_TIMERPROC_EXCEPTION_SUPPRESSION on the current process */
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }

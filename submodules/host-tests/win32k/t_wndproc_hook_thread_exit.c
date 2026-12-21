@@ -7,7 +7,10 @@
 
 #include "subsystems/win/win32k/win32kfull/hook.c"
 #include <hostrt.h>
+#include "session.h"
 #include <setjmp.h>
+
+static const PCW32K_SESSION_PART HostFullParts[] = { &W32kHookSessionPart };
 
 static LONG LockDepth;
 static LONG References;
@@ -77,6 +80,7 @@ static VOID Setup(VOID)
 {
     ULONG Index;
 
+    HostSessionState.FullState = HOST_SESSION_AREA(HostFullParts);
     for (Index = 0; Index < W32K_HOOK_COUNT; Index++)
         InitializeListHead(&W32kHookLists[Index]);
     InitializeListHead(&W32kEndedTargetHooks);

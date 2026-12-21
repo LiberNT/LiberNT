@@ -14,7 +14,26 @@ typedef struct _W32K_GHOST
     PW32K_WINDOW Ghost;
 } W32K_GHOST, *PW32K_GHOST;
 
-static LIST_ENTRY W32kGhosts = { &W32kGhosts, &W32kGhosts };
+typedef struct _W32K_GHOST_SESSION
+{
+    LIST_ENTRY W32kGhosts;
+} W32K_GHOST_SESSION;
+
+static
+VOID
+NTAPI
+W32kInitializeGhostSession(
+    _Inout_ PVOID Part)
+{
+    W32K_GHOST_SESSION *Session = Part;
+
+    InitializeListHead(&Session->W32kGhosts);
+}
+
+W32K_DEFINE_SESSION_PART(W32kGhostSession, W32K_GHOST_SESSION, W32kInitializeGhostSession);
+
+#define W32kGhostSessionOf() W32K_FULL_SESSION(W32kGhostSession, W32K_GHOST_SESSION)
+#define W32kGhosts (W32kGhostSessionOf()->W32kGhosts)
 
 static
 PW32K_GHOST
@@ -171,4 +190,93 @@ NtUserHungWindowFromGhostWindow(
     PAGED_CODE();
 
     return W32kGhostPartner(GhostHandle, FALSE);
+}
+
+/* A crashed window is frosted by a window of the calling thread, or keeps the frost it already has */
+static
+PW32K_WINDOW
+W32kFrostWindowLocked(
+    _In_ HWND CrashedHandle,
+    _In_ HWND FrostHandle,
+    _Out_ PW32K_WINDOW *Frost)
+{
+    PW32K_WINDOW Crashed;
+    PW32K_GHOST Entry;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Crashed = W32kValidateWindow(CrashedHandle);
+    *Frost = W32kValidateWindow(FrostHandle);
+    if (Crashed == NULL || *Frost == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return NULL;
+    }
+    if (Crashed == *Frost || !W32kIsGhostCandidate(Crashed) || !W32kIsGhostCandidate(*Frost) ||
+        (*Frost)->Thread != W32kGetCurrentThread())
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    Entry = W32kFindGhost(Crashed, NULL);
+    if (Entry != NULL)
+        return Entry->Ghost;
+    if (W32kFindGhost(NULL, *Frost) != NULL || W32kFindGhost(NULL, Crashed) != NULL ||
+        W32kFindGhost(*Frost, NULL) != NULL)
+    {
+        W32kSetLastError(ERROR_ALREADY_EXISTS);
+        return NULL;
+    }
+    Entry = ExAllocatePoolZero(PagedPool, sizeof(*Entry), W32K_TAG_GHOST);
+    if (Entry == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    Entry->Hung = Crashed;
+    Entry->Ghost = *Frost;
+    InsertTailList(&W32kGhosts, &Entry->Link);
+    return *Frost;
+}
+
+/* FIXME: what the frosted window takes over and what the call returns are not measured: it stands in as a ghost does */
+HWND
+APIENTRY
+NtUserFrostCrashedWindow(
+    _In_ HWND CrashedHandle,
+    _In_ HWND FrostHandle)
+{
+    PW32K_WINDOW Frost, Paired;
+    HWND Result = NULL;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Paired = W32kFrostWindowLocked(CrashedHandle, FrostHandle, &Frost);
+    if (Paired != NULL)
+        Result = W32kWindowHandle(Paired);
+    W32kLeaveUser();
+    return Result;
+}
+
+/* FIXME: which argument names the sibling and which its frost window is not measured: the first stands for the crashed sibling */
+BOOL
+APIENTRY
+NtUserRegisterSiblingFrostWindow(
+    _In_ HWND SiblingHandle,
+    _In_ HWND FrostHandle)
+{
+    PW32K_WINDOW Frost, Paired;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Paired = W32kFrostWindowLocked(SiblingHandle, FrostHandle, &Frost);
+    if (Paired != NULL && Paired != Frost)
+    {
+        W32kSetLastError(ERROR_ALREADY_EXISTS);
+        Paired = NULL;
+    }
+    W32kLeaveUser();
+    return Paired != NULL;
 }

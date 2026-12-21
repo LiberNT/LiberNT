@@ -7,7 +7,10 @@
 
 #include "subsystems/win/win32k/win32kfull/winevent.c"
 #include <hostrt.h>
+#include "session.h"
 #include <setjmp.h>
+
+static const PCW32K_SESSION_PART HostFullParts[] = { &W32kWinEventSessionPart };
 
 static LONG LockDepth;
 static LONG References;
@@ -88,6 +91,7 @@ static VOID LinkHook(VOID)
 
 static VOID Setup(VOID)
 {
+    HostSessionState.FullState = HOST_SESSION_AREA(HostFullParts);
     Thread.Process = &Process;
     Thread.Desktop = &Desktop;
 }

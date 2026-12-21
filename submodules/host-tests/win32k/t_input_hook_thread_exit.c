@@ -7,7 +7,12 @@
 
 #include "subsystems/win/win32k/win32kfull/message.c"
 #include <hostrt.h>
+#include "session.h"
 #include <setjmp.h>
+
+W32K_DECLARE_SESSION_PART(W32kInputSession);
+
+static const PCW32K_SESSION_PART HostBaseParts[] = { &W32kInputSessionPart };
 
 static LONG LockDepth;
 static ULONG Callbacks;
@@ -58,6 +63,7 @@ W32kCallHooks(INT Id, INT Code, WPARAM WParam, LPARAM LParam, PVOID Data, ULONG 
 
 static VOID Setup(VOID)
 {
+    HostSessionState.UserState = HOST_SESSION_AREA(HostBaseParts);
     Input = ExAllocatePoolZero(PagedPool, sizeof(*Input), 'tsoH');
     HOST_CHECK(Input != NULL);
     Input->Threads = 1;

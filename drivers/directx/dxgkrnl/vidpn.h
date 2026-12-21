@@ -234,6 +234,9 @@ DxgkVidPnQueryExclusiveOwnership(
     _Out_ D3DKMT_VIDPNSOURCEOWNER_TYPE *OwnerType);
 #endif
 
+BOOLEAN
+DxgkVidPnHasExclusiveOwner(VOID);
+
 NTSTATUS NTAPI DxgkpSetVidPnSourceOwnerWithFlagsAndAccessMode(_In_ D3DKMT_SETVIDPNSOURCEOWNER *SetVidPnSourceOwner, _In_ UINT OwnerFlags, _In_ KPROCESSOR_MODE EmbeddedBufferMode);
 
 /* ========================================================================

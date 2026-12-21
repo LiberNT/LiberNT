@@ -251,7 +251,7 @@ NtUserInitialize(
     }
     W32kSession.WindowStationsDirectory = Directory;
 
-    /* TODO: power requests and media changes are not signalled through the session's events */
+    /* TODO: media changes are not signalled through the session's event */
     W32kStartDisplay(W32Process);
 
     /* TODO: the desktop thread of the session */

@@ -181,9 +181,22 @@ DxgkEngDispatchNtGdiDdDDI(
         case 296: return (ULONG_PTR)D3DKMTWaitForVerticalBlankEvent2((PVOID)Argument0);
         case 183: return (ULONG_PTR)D3DKMTGetProcessSchedulingPriorityClass((HANDLE)Argument0, (D3DKMT_SCHEDULINGPRIORITYCLASS *)Argument1);
         case 267: return (ULONG_PTR)D3DKMTSetProcessSchedulingPriorityClass((HANDLE)Argument0, (D3DKMT_SCHEDULINGPRIORITYCLASS)Argument1);
+        case 119: return (ULONG_PTR)WddmBridgeCheckExclusiveOwnership();
+        case 121: return (ULONG_PTR)D3DKMTCheckMultiPlaneOverlaySupport((PVOID)Argument0);
+        case 122: return (ULONG_PTR)D3DKMTCheckMultiPlaneOverlaySupport2((PVOID)Argument0);
+        case 123: return (ULONG_PTR)D3DKMTCheckMultiPlaneOverlaySupport3((PVOID)Argument0);
+        case 176: return (ULONG_PTR)D3DKMTGetMultiPlaneOverlayCaps((PVOID)Argument0);
+        case 216: return (ULONG_PTR)D3DKMTOpenResourceFromNtHandle((PVOID)Argument0);
+        case 222: return (ULONG_PTR)D3DKMTOutputDuplGetFrameInfo((PVOID)Argument0);
+        case 223: return (ULONG_PTR)D3DKMTOutputDuplGetMetaData((PVOID)Argument0);
+        case 224: return (ULONG_PTR)D3DKMTOutputDuplGetPointerShapeData((PVOID)Argument0);
+        case 226: return (ULONG_PTR)D3DKMTOutputDuplReleaseFrame((PVOID)Argument0);
+        case 242: return (ULONG_PTR)D3DKMTQueryResourceInfoFromNtHandle((PVOID)Argument0);
+        case 244: return (ULONG_PTR)D3DKMTQueryVidPnExclusiveOwnership((PVOID)Argument0);
+        case 275: return (ULONG_PTR)D3DKMTShareObjects((UINT)Argument0, (CONST D3DKMT_HANDLE *)Argument1, (POBJECT_ATTRIBUTES)Argument2, (DWORD)Argument3, (HANDLE *)Argument4);
 
         default:
-            /* TODO: the capture of CheckExclusiveOwnership CheckMultiPlaneOverlaySupport CheckMultiPlaneOverlaySupport2 CheckMultiPlaneOverlaySupport3 GetMultiPlaneOverlayCaps OpenResourceFromNtHandle OutputDuplGetFrameInfo OutputDuplGetMetaData OutputDuplGetPointerShapeData OutputDuplPresent OutputDuplReleaseFrame PresentMultiPlaneOverlay PresentMultiPlaneOverlay2 PresentMultiPlaneOverlay3 QueryResourceInfoFromNtHandle QueryVidPnExclusiveOwnership ShareObjects */
+            /* TODO: OutputDuplPresent PresentMultiPlaneOverlay PresentMultiPlaneOverlay2 PresentMultiPlaneOverlay3 */
             DPRINT1("DxgkEngDispatchNtGdiDdDDI: operation %lu is not implemented\n", NativeOrdinal);
             return (ULONG_PTR)STATUS_NOT_IMPLEMENTED;
     }

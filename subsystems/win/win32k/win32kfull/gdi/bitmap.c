@@ -397,8 +397,6 @@ W32kOpenCapturedDibSource(
     if (Format == 0 || ImageSize == 0)
         return FALSE;
     W32kDibBitfields(&Source->Info.Info, Bitfields);
-    if (Header->biCompression == BI_BITFIELDS && (Bitfields[0] == 0 || Bitfields[1] == 0 || Bitfields[2] == 0))
-        return FALSE;
 
     Source->Bits = ExAllocatePoolWithTag(PagedPool, ImageSize, W32K_TAG_GDIFULL);
     if (Source->Bits == NULL)

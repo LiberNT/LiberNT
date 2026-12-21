@@ -600,10 +600,10 @@ DwmPointerSelectPath(HDC hdcScreen)
 {
     LONG Hardware = 1;
 
-    if (!DwmPointerDeviceChanged(&g_pointer, DwmGpuComposeSupportsPointer()))
-        return;
-    g_pointer.Composed =
-        ExtEscape(hdcScreen, CDD_ESCAPE_HW_POINTER, 0, NULL, sizeof(Hardware), (LPSTR)&Hardware) > 0 && !Hardware;
+    if (DwmPointerDeviceChanged(&g_pointer, DwmGpuComposeSupportsPointer()))
+        g_pointer.NoHardware =
+            ExtEscape(hdcScreen, CDD_ESCAPE_HW_POINTER, 0, NULL, sizeof(Hardware), (LPSTR)&Hardware) > 0 && !Hardware;
+    g_pointer.Composed = DwmPointerComposed(&g_pointer);
 }
 
 static BOOL
@@ -697,8 +697,13 @@ DwmPointerUpdate(HDC hdcScreen, const DWM_FRAME_HEADER *Frame)
     BOOL ImageChanged = DwmPointerImageChanged(&g_pointer, Frame->PointerHandle, Frame->PointerStep,
                                                DwmGpuComposeHasPointerImage());
 
+    g_pointer.Software = Frame->PointerSoftware != 0;
     if (!g_pointer.Composed)
-        return FALSE;
+    {
+        /* A pointer the compositor stopped drawing is erased by one more frame */
+        SetRectEmpty(&g_pointer.Rect);
+        return !IsRectEmpty(&g_pointer.Drawn);
+    }
     if (ImageChanged)
     {
         g_pointer.Handle = Frame->PointerHandle;
@@ -1725,7 +1730,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                                        (LONGLONG)hdr->ContentB - g_originY);
                     }
                 }
-                if (g_pointer.Composed)
+                if (g_pointer.Composed || !IsRectEmpty(&g_pointer.Drawn))
                 {
                     DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
                                    ARRAYSIZE(damageParts), &damageOverflow,

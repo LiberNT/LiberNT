@@ -7,6 +7,9 @@
 
 #include "subsystems/win/win32k/win32kbase/sysparams.c"
 #include <hostrt.h>
+#include "session.h"
+
+static const PCW32K_SESSION_PART HostBaseParts[] = { &W32kSysParamSessionPart };
 #include <stdio.h>
 #include <string.h>
 
@@ -19,6 +22,14 @@ static RECT PrimaryRect = { 0, 0, 1280, 720 };
 static RECT PrimaryWork = { 0, 0, 1280, 720 };
 static ULONG ColorCallbacks;
 static COLORREF CallbackWindowColor;
+static BOOLEAN JobRestricted;
+static UINT PrivateAction;
+static ULONG PrivateSize;
+static BOOLEAN PrivateLocked;
+static BOOLEAN PrivateAnswer;
+static LNTWINDOWSHADOW PrivateShadow;
+static LNTMENUARROW ArrowSetting;
+static LNTMENUGLASS GlassSetting;
 
 VOID NTAPI W32kEnterUserExclusive(VOID) { LockDepth++; }
 VOID NTAPI W32kEnterUserShared(VOID) { LockDepth++; }
@@ -56,6 +67,12 @@ VOID W32kPublishMonitorsLocked(PW32K_USER_SYSTEM_INFO System)
     System->WorkArea = PrimaryWork;
 }
 KPROCESSOR_MODE NTAPI ExGetPreviousMode(VOID) { return KernelMode; }
+
+BOOLEAN NTAPI W32kIsJobRestricted(ULONG Restriction)
+{
+    HOST_CHECK(Restriction == JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS);
+    return JobRestricted;
+}
 
 typedef struct _FAKE_VALUE
 {
@@ -446,20 +463,105 @@ static VOID TestColors(VOID)
     HOST_CHECK(Shared.Colors[COLOR_3DDKSHADOW] == RGB(64, 64, 64));
 
     Before = ColorCallbacks;
-    HOST_CHECK(NtUserSetSysColors(1, &Index, &Color));
+    HOST_CHECK(NtUserSetSysColors(1, &Index, &Color, 0));
     HOST_CHECK(LockDepth == 0);
     HOST_CHECK(Shared.Colors[COLOR_WINDOW] == RGB(1, 2, 3));
     HOST_CHECK(ColorCallbacks == Before + 1 && CallbackWindowColor == RGB(1, 2, 3));
-    HOST_CHECK_MSG(!NtUserSetSysColors(0, &Index, &Color), "a count of 0 succeeds");
+    HOST_CHECK_MSG(!NtUserSetSysColors(0, &Index, &Color, 0), "a count of 0 succeeds");
     Index = 99;
-    HOST_CHECK_MSG(NtUserSetSysColors(1, &Index, &Color), "an index outside the colours fails the call");
+    HOST_CHECK_MSG(NtUserSetSysColors(1, &Index, &Color, 0), "an index outside the colours fails the call");
     HOST_CHECK(Shared.Colors[COLOR_WINDOW] == RGB(1, 2, 3));
     HOST_CHECK(Lookup(L"Control Panel\\Colors", L"Window") != NULL &&
                wcscmp((const WCHAR *)Lookup(L"Control Panel\\Colors", L"Window")->Data, L"bad") == 0);
 }
 
+static BOOLEAN NTAPI PrivateParameter(UINT Action, PVOID Buffer, ULONG Size)
+{
+    PrivateAction = Action;
+    PrivateSize = Size;
+    PrivateLocked = LockDepth == 1;
+    if (!PrivateAnswer)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (Action == SPI_SETLNTWINDOWSHADOW)
+        RtlCopyMemory(&PrivateShadow, Buffer, sizeof(PrivateShadow));
+    else if (Action == SPI_GETLNTWINDOWSHADOW)
+        RtlCopyMemory(Buffer, &PrivateShadow, sizeof(PrivateShadow));
+    return TRUE;
+}
+
+static VOID TestPrivateRange(VOID)
+{
+    static const struct
+    {
+        UINT Action;
+        PVOID Buffer;
+        ULONG Size;
+    } Sizes[] =
+    {
+        { SPI_GETLNTMENUARROW, &ArrowSetting, sizeof(LNTMENUARROW) },
+        { SPI_SETLNTMENUARROW, &ArrowSetting, sizeof(LNTMENUARROW) },
+        { SPI_GETLNTMENUGLASS, &GlassSetting, sizeof(LNTMENUGLASS) },
+        { SPI_SETLNTMENUGLASS, &GlassSetting, sizeof(LNTMENUGLASS) },
+        { SPI_GETLNTMENUMETRICS, &GlassSetting, sizeof(LNTMENUMETRICS) },
+        { SPI_SETLNTMENUMETRICS, &GlassSetting, sizeof(LNTMENUMETRICS) },
+        { SPI_GETLNTSCROLLMETRICS, &GlassSetting, sizeof(LNTSCROLLMETRICS) },
+        { SPI_SETLNTSCROLLMETRICS, &GlassSetting, sizeof(LNTSCROLLMETRICS) },
+    };
+    LONG Outstanding = (LONG)(HostPoolAllocations - HostPoolFrees);
+    LNTWINDOWSHADOW Shadow;
+    ULONG Index;
+
+    HOST_CHECK_MSG(!Spi(SPI_GETLNTWINDOWSHADOW, 0, &Shadow, 0) && LastError == ERROR_INVALID_SPI_VALUE,
+                   "a theme setting answers with no window manager");
+    W32kFullCallbacks.PrivateSystemParameter = PrivateParameter;
+    PrivateAnswer = TRUE;
+
+    RtlZeroMemory(&Shadow, sizeof(Shadow));
+    Shadow.cbSize = sizeof(Shadow);
+    Shadow.Active[0].uBlur = 90;
+    HOST_CHECK(Spi(SPI_SETLNTWINDOWSHADOW, 0, &Shadow, 0));
+    HOST_CHECK_MSG(PrivateAction == SPI_SETLNTWINDOWSHADOW && PrivateSize == sizeof(Shadow) && PrivateLocked,
+                   "the window manager gets action 0x%x with %lu bytes", PrivateAction, (unsigned long)PrivateSize);
+    HOST_CHECK_MSG(PrivateShadow.Active[0].uBlur == 90, "the theme setting is not captured");
+    RtlFillMemory(&Shadow, sizeof(Shadow), 0xCC);
+    HOST_CHECK(Spi(SPI_GETLNTWINDOWSHADOW, 0, &Shadow, 0));
+    HOST_CHECK_MSG(Shadow.Active[0].uBlur == 90 && Shadow.cbSize == sizeof(Shadow), "the theme setting is not copied back");
+
+    PrivateAnswer = FALSE;
+    RtlFillMemory(&Shadow, sizeof(Shadow), 0xCC);
+    HOST_CHECK(!Spi(SPI_GETLNTWINDOWSHADOW, 0, &Shadow, 0) && LastError == ERROR_INVALID_PARAMETER);
+    HOST_CHECK_MSG(Shadow.cbSize == 0xCCCCCCCC, "a refused read writes the caller's buffer");
+    PrivateAnswer = TRUE;
+
+    PrivateAction = 0;
+    HOST_CHECK(!Spi(SPI_GETLNTWINDOWSHADOW, 0, NULL, 0) && LastError == ERROR_INVALID_PARAMETER);
+    HOST_CHECK(!Spi(SPI_LNT_LAST, 0, &Shadow, 0) && LastError == ERROR_INVALID_SPI_VALUE);
+    HOST_CHECK_MSG(PrivateAction == 0, "the window manager gets a call without a structure or of an unknown action");
+    JobRestricted = TRUE;
+    HOST_CHECK_MSG(!Spi(SPI_SETLNTWINDOWSHADOW, 0, &Shadow, 0) && LastError == ERROR_ACCESS_DENIED && PrivateAction == 0,
+                   "a restricted job changes a theme setting");
+    HOST_CHECK_MSG(Spi(SPI_GETLNTWINDOWSHADOW, 0, &Shadow, 0) && PrivateAction == SPI_GETLNTWINDOWSHADOW,
+                   "a restricted job cannot read a theme setting");
+    JobRestricted = FALSE;
+
+    for (Index = 0; Index < ARRAYSIZE(Sizes); Index++)
+    {
+        PrivateSize = 0;
+        HOST_CHECK(Spi(Sizes[Index].Action, 0, Sizes[Index].Buffer, 0));
+        HOST_CHECK_MSG(PrivateAction == Sizes[Index].Action && PrivateSize == Sizes[Index].Size,
+                       "action 0x%x reaches the window manager with %lu bytes instead of %lu", Sizes[Index].Action,
+                       (unsigned long)PrivateSize, (unsigned long)Sizes[Index].Size);
+    }
+    HOST_CHECK_MSG((LONG)(HostPoolAllocations - HostPoolFrees) == Outstanding, "the theme setting buffers leak");
+    W32kFullCallbacks.PrivateSystemParameter = NULL;
+}
+
 int main(void)
 {
+    HostSessionState.UserState = HOST_SESSION_AREA(HostBaseParts);
     W32kFullCallbacks.SysColorsChanged = ColorsChanged;
     Seed();
     W32kReloadSystemParameters(FALSE);
@@ -471,5 +573,6 @@ int main(void)
     TestValueSources();
     TestStructures();
     TestColors();
+    TestPrivateRange();
     return HOST_CHECK_DONE();
 }

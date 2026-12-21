@@ -121,10 +121,12 @@ W32kHitWalk(
     return Count + 1;
 }
 
+static
 HWND
-W32kWindowFromPointLocked(
+W32kWindowFromPointWorker(
     _In_ PW32K_WINDOW Scope,
     _In_ POINT Point,
+    _In_opt_ PW32K_WINDOW Below,
     _Out_ PLONG HitTest,
     _In_ BOOLEAN SendHitTest)
 {
@@ -156,7 +158,14 @@ W32kWindowFromPointLocked(
     ASSERT(Filled == Count);
     W32kPushPoolLock(Handles, W32K_TAG_HWND_LIST, &HandlesLock);
 
-    for (Index = 0; Index < Count; Index++)
+    Index = 0;
+    if (Below != NULL)
+    {
+        while (Index < Count && Handles[Index] != W32kWindowHandle(Below))
+            Index++;
+        Index++;
+    }
+    for (; Index < Count; Index++)
     {
         Window = W32kValidateWindow(Handles[Index]);
         if (!W32kWindowAlive(Window))
@@ -186,6 +195,28 @@ W32kWindowFromPointLocked(
     }
     W32kPopAndFreePoolLock(&HandlesLock);
     return Result;
+}
+
+HWND
+W32kWindowFromPointLocked(
+    _In_ PW32K_WINDOW Scope,
+    _In_ POINT Point,
+    _Out_ PLONG HitTest,
+    _In_ BOOLEAN SendHitTest)
+{
+    return W32kWindowFromPointWorker(Scope, Point, NULL, HitTest, SendHitTest);
+}
+
+/* The window under the point below Window, for a window that answered HTTRANSPARENT; NULL when Window is not under the point */
+HWND
+W32kWindowFromPointBelowLocked(
+    _In_ PW32K_WINDOW Scope,
+    _In_ POINT Point,
+    _In_ PW32K_WINDOW Window,
+    _Out_ PLONG HitTest)
+{
+    ASSERT(Window != NULL);
+    return W32kWindowFromPointWorker(Scope, Point, Window, HitTest, TRUE);
 }
 
 static
@@ -269,8 +300,8 @@ W32kChildWindowFromPointLocked(
     Client.bottom = Parent->ClientRect.bottom - Parent->ClientRect.top;
     if (!W32kHitPointInRect(&Client, Point))
         return NULL;
-    Screen.x = Point.x + Parent->ClientRect.left;
-    Screen.y = Point.y + Parent->ClientRect.top;
+    Screen = Point;
+    W32kClientToScreenPoint(Parent, &Screen);
 
     for (Link = Parent->Children.Flink; Link != &Parent->Children; Link = Link->Flink)
     {
@@ -346,4 +377,163 @@ NtUserRealChildWindowFromPoint(
         Result = W32kChildWindowFromPointLocked(Parent, Point, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT, TRUE);
     W32kLeaveUser();
     return Result;
+}
+
+/* FIXME: the arguments are not measured: the window, a point in screen coordinates and a topmost flag stand in for the first four */
+BOOL
+APIENTRY
+NtUserCompositionInputSinkLuidFromPoint(
+    _In_ HWND Handle,
+    _In_ LONG X,
+    _In_ LONG Y,
+    _In_ DWORD Topmost,
+    _Out_ PLUID UserLuid)
+{
+    PW32K_WINDOW Window;
+    POINT Point;
+    LUID Luid;
+    BOOLEAN Found;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    Point.x = X;
+    Point.y = Y;
+    W32kScreenToClientPoint(Window, &Point);
+    W32kLeaveUser();
+
+    Found = W32kDCompositionInputSinkLuidFromPoint(Handle, Topmost != 0, Point.x, Point.y, &Luid);
+    if (!Found)
+    {
+        W32kSetLastError(ERROR_NOT_FOUND);
+        return FALSE;
+    }
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserLuid, sizeof(*UserLuid), sizeof(ULONG));
+        *UserLuid = Luid;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static
+BOOL
+W32kNoInputTransform(
+    _In_opt_ HWND Handle)
+{
+    PW32K_WINDOW Window = NULL;
+
+    if (Handle != NULL)
+    {
+        W32kEnterUserShared();
+        Window = W32kValidateWindow(Handle);
+        W32kLeaveUser();
+        if (Window == NULL)
+        {
+            W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+            return FALSE;
+        }
+    }
+    W32kSetLastError(ERROR_INVALID_FUNCTION);
+    return FALSE;
+}
+
+/* TODO: points moved between the coordinate spaces of input transforms; there are none, so nothing is moved */
+BOOL
+APIENTRY
+NtUserTransformPoint(
+    _In_opt_ HWND Handle,
+    _Inout_ PPOINT Point,
+    _In_ DWORD From,
+    _In_ DWORD To)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Point);
+    UNREFERENCED_PARAMETER(From);
+    UNREFERENCED_PARAMETER(To);
+    return W32kNoInputTransform(Handle);
+}
+
+/* TODO: rectangles moved between the coordinate spaces of input transforms; there are none, so nothing is moved */
+BOOL
+APIENTRY
+NtUserTransformRect(
+    _In_opt_ HWND Handle,
+    _Inout_ PRECT Rect,
+    _In_ DWORD From,
+    _In_ DWORD To)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Rect);
+    UNREFERENCED_PARAMETER(From);
+    UNREFERENCED_PARAMETER(To);
+    return W32kNoInputTransform(Handle);
+}
+
+/* TODO: the mapping of a monitor into the uniform coordinate space; there is no uniform space */
+BOOL
+APIENTRY
+NtUserGetUniformSpaceMapping(
+    _In_opt_ HMONITOR Monitor,
+    _Out_opt_ PVOID Mapping)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Monitor);
+    UNREFERENCED_PARAMETER(Mapping);
+    return W32kNoInputTransform(NULL);
+}
+
+/* TODO: the himetric scale of the monitor under a pixel; the scale is not computed */
+BOOL
+APIENTRY
+NtUserGetHimetricScaleFactorFromPixelLocation(
+    _In_ LONG X,
+    _In_ LONG Y,
+    _In_opt_ HWND Handle,
+    _Out_opt_ PVOID ScaleX,
+    _Out_opt_ PVOID ScaleY)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(X);
+    UNREFERENCED_PARAMETER(Y);
+    UNREFERENCED_PARAMETER(ScaleX);
+    UNREFERENCED_PARAMETER(ScaleY);
+    return W32kNoInputTransform(Handle);
+}
+
+/* TODO: the view instance of the input sink under a point; sinks carry no view instance */
+BOOL
+APIENTRY
+NtUserCompositionInputSinkViewInstanceIdFromPoint(
+    _In_ PPOINT Point,
+    _Out_opt_ PULONGLONG ViewInstanceId)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Point);
+    UNREFERENCED_PARAMETER(ViewInstanceId);
+    W32kSetLastError(ERROR_NOT_FOUND);
+    return FALSE;
 }

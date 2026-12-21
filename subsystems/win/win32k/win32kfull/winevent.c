@@ -43,7 +43,15 @@ typedef struct _W32K_WIN_EVENT_HOOK
     PW32K_DESKTOP Desktop;
 } W32K_WIN_EVENT_HOOK, *PW32K_WIN_EVENT_HOOK;
 
-static LIST_ENTRY W32kWinEventHooks;
+typedef struct _W32K_WIN_EVENT_SESSION
+{
+    LIST_ENTRY W32kWinEventHooks;
+} W32K_WIN_EVENT_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kWinEventSession, W32K_WIN_EVENT_SESSION, NULL);
+
+#define W32kWinEventSessionOf() W32K_FULL_SESSION(W32kWinEventSession, W32K_WIN_EVENT_SESSION)
+#define W32kWinEventHooks (W32kWinEventSessionOf()->W32kWinEventHooks)
 
 static
 VOID

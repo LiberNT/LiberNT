@@ -227,6 +227,7 @@ W32kApplyWindowActionLocked(
         else
         {
             Window->NormalRect = Action->normalRect;
+            W32kUpdateWindowView(Window);
         }
     }
     if (Action->kinds & WAK_POSITION)

@@ -7,7 +7,10 @@
 
 #include "subsystems/win/win32k/win32kfull/menu.c"
 #include <hostrt.h>
+#include "session.h"
 #include <setjmp.h>
+
+static const PCW32K_SESSION_PART HostFullParts[] = { &W32kMenuMetricSessionPart };
 
 #define MENU_HANDLE ((HMENU)(ULONG_PTR)0x10050)
 #define TEST_DC ((HDC)(ULONG_PTR)0x10060)
@@ -110,6 +113,7 @@ LRESULT W32kSendMessage(PW32K_WINDOW Target, UINT Message, WPARAM WParam, LPARAM
 
 static VOID Setup(VOID)
 {
+    HostSessionState.FullState = HOST_SESSION_AREA(HostFullParts);
     Window.Header.Handle = (HANDLE)(ULONG_PTR)0x10020;
     Window.Thread = &Thread;
     Window.Id = (ULONG_PTR)MENU_HANDLE;

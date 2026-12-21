@@ -1,0 +1,1548 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     The compositor of the session: its attach, the frames it pulls and the surfaces it reads
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "userp.h"
+#include "composep.h"
+#include <ndk/lpctypes.h>
+
+static
+VOID
+NTAPI
+W32kInitializeComposeSession(
+    _Inout_ PVOID Part)
+{
+    PW32K_COMPOSE_SESSION State = Part;
+
+    InitializeListHead(&State->Redirections);
+    InitializeListHead(&State->Publications);
+    InitializeListHead(&State->Reads);
+    InitializeListHead(&State->ScreenReads);
+    ExInitializePushLock(&State->DamageLock);
+    State->NextGeneration = 1;
+}
+
+W32K_DEFINE_SESSION_PART(W32kComposeSession, W32K_COMPOSE_SESSION, W32kInitializeComposeSession);
+
+PW32K_COMPOSE_SESSION
+W32kComposeState(VOID)
+{
+    return W32K_FULL_SESSION(W32kComposeSession, W32K_COMPOSE_SESSION);
+}
+
+VOID
+W32kLockDamage(
+    _Inout_ PW32K_COMPOSE_SESSION State)
+{
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusiveEx(&State->DamageLock, 0);
+}
+
+VOID
+W32kUnlockDamage(
+    _Inout_ PW32K_COMPOSE_SESSION State)
+{
+    ExReleasePushLockExclusiveEx(&State->DamageLock, 0);
+    KeLeaveCriticalRegion();
+}
+
+VOID
+W32kAddDamageLocked(
+    _Inout_ PW32K_COMPOSE_SESSION State,
+    _In_opt_ const RECTL *Rect,
+    _In_ BOOLEAN Full)
+{
+    ASSERT(KeAreApcsDisabled());
+
+    if (State->Compositor == NULL)
+        return;
+    if (Rect != NULL)
+        W32kUnionRectl(&State->Damage, Rect);
+    if (Full)
+        State->FullDamage = TRUE;
+    State->Damaged = TRUE;
+    ASSERT(State->Wake != NULL);
+    KeSetEvent(State->Wake, IO_NO_INCREMENT, FALSE);
+}
+
+BOOLEAN
+W32kIsCompositorCaller(VOID)
+{
+    ASSERT(W32kIsUserLocked());
+    return W32kComposeState()->Compositor != NULL && W32kComposeState()->Compositor == PsGetCurrentProcess();
+}
+
+BOOLEAN
+W32kIsCompositorAttached(VOID)
+{
+    ASSERT(W32kIsUserLocked());
+    return W32kComposeState()->Compositor != NULL;
+}
+
+static
+PW32K_PRESENT_GATE
+W32kReferencePresentGateLocked(
+    _Inout_ PW32K_COMPOSE_SESSION State)
+{
+    PW32K_PRESENT_GATE Gate = State->Gate;
+    LONG References;
+
+    ASSERT(KeAreApcsDisabled());
+
+    if (Gate == NULL)
+    {
+        Gate = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Gate), W32K_TAG_COMPOSE);
+        if (Gate == NULL)
+            return NULL;
+        Gate->References = 1;
+        KeInitializeEvent(&Gate->Event, NotificationEvent, FALSE);
+        State->Gate = Gate;
+    }
+    References = InterlockedIncrement(&Gate->References);
+    ASSERT(References > 1);
+    return Gate;
+}
+
+static
+VOID
+W32kDereferencePresentGate(
+    _Inout_ PW32K_PRESENT_GATE Gate)
+{
+    LONG References = InterlockedDecrement(&Gate->References);
+
+    ASSERT(References >= 0);
+    if (References == 0)
+        ExFreePoolWithTag(Gate, W32K_TAG_COMPOSE);
+}
+
+static
+VOID
+W32kOpenPresentGate(
+    _In_opt_ PW32K_PRESENT_GATE Gate)
+{
+    if (Gate == NULL)
+        return;
+    KeSetEvent(&Gate->Event, IO_NO_INCREMENT, FALSE);
+    W32kDereferencePresentGate(Gate);
+}
+
+static
+BOOLEAN
+W32kIsDwmImage(VOID)
+{
+    static const UNICODE_STRING Suffix = RTL_CONSTANT_STRING(L"\\System32\\dwm.exe");
+    UNICODE_STRING SystemRoot;
+    UNICODE_STRING Head;
+    UNICODE_STRING Tail;
+    PUNICODE_STRING Image;
+    ULONG Length = 0;
+    BOOLEAN Match = FALSE;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = ZwQueryInformationProcess(NtCurrentProcess(), ProcessImageFileNameWin32, NULL, 0, &Length);
+    if (Status != STATUS_INFO_LENGTH_MISMATCH || Length < sizeof(UNICODE_STRING) || Length > 0x10000)
+        return FALSE;
+    Image = ExAllocatePoolWithTag(PagedPool, Length, W32K_TAG_COMPOSE);
+    if (Image == NULL)
+        return FALSE;
+    Status = ZwQueryInformationProcess(NtCurrentProcess(), ProcessImageFileNameWin32, Image, Length, &Length);
+    RtlInitUnicodeString(&SystemRoot, SharedUserData->NtSystemRoot);
+    if (NT_SUCCESS(Status) && Image->Buffer != NULL && Image->Length <= Image->MaximumLength &&
+        Image->Length == SystemRoot.Length + Suffix.Length)
+    {
+        ASSERT((Image->Length & 1) == 0);
+        Head.Length = Head.MaximumLength = SystemRoot.Length;
+        Head.Buffer = Image->Buffer;
+        Tail.Length = Tail.MaximumLength = Suffix.Length;
+        Tail.Buffer = (PWCH)((PUCHAR)Image->Buffer + SystemRoot.Length);
+        Match = RtlEqualUnicodeString(&Head, &SystemRoot, TRUE) && RtlEqualUnicodeString(&Tail, &Suffix, TRUE);
+    }
+    ExFreePoolWithTag(Image, W32K_TAG_COMPOSE);
+    return Match;
+}
+
+static
+VOID
+W32kRedrawComposedDesktop(VOID)
+{
+    PW32K_DESKTOP Desktop;
+    PW32K_WINDOW DesktopWindow;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kInvalidateDces();
+    Desktop = W32kGetInputDesktop();
+    DesktopWindow = Desktop != NULL ? W32kGetDesktopWindow(Desktop) : NULL;
+    if (DesktopWindow != NULL)
+        W32kRedrawWindow(DesktopWindow, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+}
+
+static
+VOID
+W32kDetachCompositor(
+    _Inout_ PW32K_COMPOSE_SESSION State)
+{
+    PW32K_PRESENT_GATE Gate;
+    PW32K_PRESENT_GATE PulledGate;
+    PEPROCESS Process;
+    PKEVENT Wake;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(State->Compositor != NULL);
+
+    while (!IsListEmpty(&State->Redirections))
+        W32kDeleteRedirection(State, CONTAINING_RECORD(State->Redirections.Flink, W32K_REDIRECTION, Link));
+    W32kDrainDxPublications(State, FALSE);
+    W32kFailWindowReads(State);
+    W32kFailScreenReads(State);
+    W32kSetPointerComposed(FALSE);
+    State->ClosedCount = 0;
+
+    W32kLockDamage(State);
+    Process = State->Compositor;
+    Wake = State->Wake;
+    Gate = State->Gate;
+    PulledGate = State->PulledGate;
+    State->Compositor = NULL;
+    State->Wake = NULL;
+    State->Gate = NULL;
+    State->PulledGate = NULL;
+    State->Damaged = FALSE;
+    State->FullDamage = FALSE;
+    State->Occluded = FALSE;
+    RtlZeroMemory(&State->Damage, sizeof(State->Damage));
+    W32kUnlockDamage(State);
+
+    State->FrameCount = 0;
+    RtlZeroMemory(&State->FrameScreen, sizeof(State->FrameScreen));
+    if (State->RedirectionStarted != NULL)
+        KeClearEvent(State->RedirectionStarted);
+    W32kOpenPresentGate(Gate);
+    W32kOpenPresentGate(PulledGate);
+    W32kSetCompositor(NULL);
+    W32kRedrawComposedDesktop();
+    ObDereferenceObject(Wake);
+    ObDereferenceObject(Process);
+}
+
+static
+NTSTATUS
+W32kCreateWakeEvent(
+    _Out_ PHANDLE Handle,
+    _Out_ PKEVENT *Event)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *Handle = NULL;
+    *Event = NULL;
+    InitializeObjectAttributes(&Attributes, NULL, 0, NULL, NULL);
+    Status = ZwCreateEvent(Handle, EVENT_ALL_ACCESS, &Attributes, SynchronizationEvent, FALSE);
+    if (!NT_SUCCESS(Status))
+    {
+        *Handle = NULL;
+        return Status;
+    }
+    Status = ObReferenceObjectByHandle(*Handle, EVENT_MODIFY_STATE, *ExEventObjectType, KernelMode, (PVOID *)Event,
+                                       NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        ZwClose(*Handle);
+        *Handle = NULL;
+        *Event = NULL;
+    }
+    return Status;
+}
+
+static
+NTSTATUS
+W32kDwmAttachRequest(
+    _In_ PVOID User)
+{
+    PW32K_COMPOSE_SESSION State;
+    PEPROCESS Process = PsGetCurrentProcess();
+    DWM_ATTACH Request;
+    HANDLE Handle = NULL;
+    PKEVENT Event = NULL;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(User, sizeof(Request), sizeof(ULONG));
+        Request = *(volatile DWM_ATTACH *)User;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    if (Request.Attach > 1)
+        return STATUS_INVALID_PARAMETER;
+    W32kReleaseGpuOutputs(W32kComposeState());
+    if (Request.Attach != 0)
+    {
+        /* FIXME: Windows names its compositor by the security identifier of its token, this takes the image */
+        if (PsGetProcessWow64Process(Process) != NULL || !W32kIsDwmImage())
+            return STATUS_ACCESS_DENIED;
+        Status = W32kCreateWakeEvent(&Handle, &Event);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
+    W32kEnterUserExclusive();
+    State = W32kComposeState();
+    if (State->Compositor != NULL && State->Compositor != Process)
+    {
+        Status = STATUS_ACCESS_DENIED;
+    }
+    else
+    {
+        if (State->Compositor != NULL)
+            W32kDetachCompositor(State);
+        ASSERT(State->Compositor == NULL);
+        if (Request.Attach != 0)
+        {
+            ASSERT(Event != NULL);
+            ObReferenceObject(Process);
+            W32kLockDamage(State);
+            State->Compositor = Process;
+            State->Wake = Event;
+            Event = NULL;
+            W32kAddDamageLocked(State, NULL, TRUE);
+            W32kUnlockDamage(State);
+            W32kSetCompositor(Process);
+            W32kRedrawComposedDesktop();
+            if (State->RedirectionStarted != NULL)
+                KeSetEvent(State->RedirectionStarted, IO_NO_INCREMENT, FALSE);
+        }
+    }
+    W32kLeaveUser();
+
+    if (Event != NULL)
+        ObDereferenceObject(Event);
+    if (!NT_SUCCESS(Status))
+    {
+        if (Handle != NULL)
+            ZwClose(Handle);
+        return Status;
+    }
+
+    _SEH2_TRY
+    {
+        ((volatile DWM_ATTACH *)User)->hWake = Handle;
+        ((volatile DWM_ATTACH *)User)->hVblank = NULL;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status) && Handle != NULL)
+    {
+        W32kEnterUserExclusive();
+        State = W32kComposeState();
+        if (State->Compositor == Process)
+            W32kDetachCompositor(State);
+        W32kLeaveUser();
+        ZwClose(Handle);
+    }
+    return Status;
+}
+
+static
+ULONG
+W32kBgrxColorKey(
+    _In_ COLORREF Key)
+{
+    return ((ULONG)GetRValue(Key) << 16) | ((ULONG)GetGValue(Key) << 8) | (ULONG)GetBValue(Key);
+}
+
+static
+BOOLEAN
+W32kIsFrameWindow(
+    _In_ PW32K_COMPOSE_SESSION State,
+    _In_ PW32K_WINDOW Window)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (!(Window->Style & WS_VISIBLE) || (Window->Style & WS_MINIMIZE))
+        return FALSE;
+    if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+        return FALSE;
+    if (Window->Thread != NULL && Window->Thread->Process->Process == State->Compositor)
+        return FALSE;
+    return Window->WindowRect.right > Window->WindowRect.left && Window->WindowRect.bottom > Window->WindowRect.top;
+}
+
+static
+VOID
+W32kFillFrameWindow(
+    _In_ PW32K_REDIRECTION Redirection,
+    _In_ BOOLEAN Damaged,
+    _Out_ PDWM_WIN Out)
+{
+    PW32K_WINDOW Window = Redirection->Window;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlZeroMemory(Out, sizeof(*Out));
+    Out->x = Window->WindowRect.left;
+    Out->y = Window->WindowRect.top;
+    Out->cx = Window->WindowRect.right - Window->WindowRect.left;
+    Out->cy = Window->WindowRect.bottom - Window->WindowRect.top;
+    Out->SurfaceId = Redirection->SurfaceId;
+    Out->Generation = Redirection->Generation;
+    Out->Stride = Redirection->Stride;
+    Out->Damaged = Damaged;
+    Out->Alpha = 255;
+    if (Window->ExStyle & WS_EX_LAYERED)
+    {
+        if (Window->LayeredFlags & LWA_ALPHA)
+        {
+            Out->Alpha = Window->LayeredAlpha;
+            Out->LayerFlags |= DWM_LWA_ALPHA;
+        }
+        if (Window->LayeredFlags & LWA_COLORKEY)
+        {
+            Out->ColorKey = W32kBgrxColorKey(Window->LayeredKey);
+            Out->LayerFlags |= DWM_LWA_COLORKEY;
+        }
+    }
+    Out->BaseUpdateId = Redirection->UpdateId;
+    Out->BasePreviousUpdateId = Redirection->PreviousUpdateId;
+    Out->BaseDirtyRect = Redirection->PublishedDirty;
+    Out->BaseWidth = (ULONG)Redirection->Width;
+    Out->BaseHeight = (ULONG)Redirection->Height;
+    Out->BasePitch = Redirection->Stride;
+    Out->BaseFormat = DWM_DX_FORMAT_B8G8R8A8_UNORM;
+    Out->ClientX = Window->ClientRect.left - Window->WindowRect.left;
+    Out->ClientY = Window->ClientRect.top - Window->WindowRect.top;
+    Out->ClientWidth = Window->ClientRect.right - Window->ClientRect.left;
+    Out->ClientHeight = Window->ClientRect.bottom - Window->ClientRect.top;
+    Out->WindowHandle = (ULONGLONG)(ULONG_PTR)W32kWindowHandle(Window);
+    Out->DCompTargetFlags = W32kDCompositionQueryWindowTargets(W32kWindowHandle(Window));
+    /* TODO: the open, minimize and maximize animations */
+}
+
+static
+BOOLEAN
+W32kHasFrameContent(
+    _In_ PW32K_REDIRECTION Redirection)
+{
+    if (Redirection->Generation != 0)
+        return Redirection->UpdateId != 0 || W32kHasDxContent(Redirection);
+    return (Redirection->Window->ExStyle & WS_EX_NOREDIRECTIONBITMAP) || W32kHasDxContent(Redirection);
+}
+
+static
+VOID
+W32kFrameShadowLayer(
+    _Out_ PDWM_SHADOW_LAYER Out,
+    _In_ const LNTSHADOWLAYER *Layer)
+{
+    ASSERT(Layer->iOffsetY >= -LNT_SHADOW_OFFSET_MAX && Layer->iOffsetY <= LNT_SHADOW_OFFSET_MAX);
+    ASSERT(Layer->uBlur <= LNT_SHADOW_BLUR_MAX);
+    ASSERT(Layer->uAlpha <= 255);
+
+    Out->OffsetY = Layer->iOffsetY;
+    Out->Blur = Layer->uBlur;
+    Out->Alpha = Layer->uAlpha;
+}
+
+static
+PW32K_WINDOW
+W32kComposedDesktopWindow(VOID)
+{
+    PW32K_DESKTOP Desktop = W32kGetInputDesktop();
+
+    return Desktop != NULL ? W32kGetDesktopWindow(Desktop) : NULL;
+}
+
+static
+BOOLEAN
+W32kHoldRuns(
+    _In_ PW32K_WINDOW Desktop,
+    _In_ PCWSTR Name)
+{
+    ULONG Start = (ULONG)(ULONG_PTR)W32kGetPropertyByName(Desktop, Name);
+
+    /* The owner's clock can run a tick ahead of this one: a start up to one hold length ahead counts as held */
+    return Start != 0 && W32kGetTickCount() - Start + DWM_COMPOSITION_HOLD_MS < 2 * DWM_COMPOSITION_HOLD_MS;
+}
+
+/* The theme and the shell hold the composition while they lay out again: nothing is presented meanwhile */
+static
+BOOLEAN
+W32kCompositionHeld(
+    _In_ PW32K_WINDOW Desktop)
+{
+    ASSERT(W32kIsUserLocked());
+    ASSERT(Desktop->Flags & W32K_WINDOW_DESKTOP);
+
+    if (W32kComposeState()->UpdatesLocker != NULL)
+        return TRUE;
+    return W32kHoldRuns(Desktop, DWM_PROP_COMPOSITION_HOLD) || W32kHoldRuns(Desktop, DWM_PROP_SHELL_HOLD);
+}
+
+VOID
+W32kCompositionDesktopChanged(VOID)
+{
+    PW32K_COMPOSE_SESSION State = W32kComposeState();
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kLockDamage(State);
+    W32kAddDamageLocked(State, NULL, TRUE);
+    W32kUnlockDamage(State);
+}
+
+/* A captioned top-level window that hides leaves its last frame to the compositor for the theme's close transition */
+VOID
+W32kCompositionWindowHiding(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_COMPOSE_SESSION State = W32kComposeState();
+    PW32K_REDIRECTION Redirection = Window->Redirection;
+    PDWM_CLOSED_WINDOW Closed;
+    PW32K_WINDOW Desktop = Window->Parent;
+    ULONG_PTR Close;
+    ULONG Units;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(State->ClosedCount <= DWM_MAX_CLOSED_WINDOWS);
+
+    if (State->Compositor == NULL || Redirection == NULL || State->ClosedCount == DWM_MAX_CLOSED_WINDOWS)
+        return;
+    ASSERT(Redirection->Window == Window);
+    if (!(Window->Style & WS_VISIBLE) || (Window->Style & (WS_CHILD | WS_MINIMIZE)) ||
+        (Window->Style & WS_CAPTION) != WS_CAPTION || (Window->ExStyle & WS_EX_TOOLWINDOW))
+    {
+        return;
+    }
+    if (Desktop == NULL || !(Desktop->Flags & W32K_WINDOW_DESKTOP) || !W32kIsRedirectedTopLevel(Window) ||
+        !W32kHasFrameContent(Redirection) || W32kGetPropertyByName(Window, DWM_PROP_TRANSITIONS_DISABLED) != NULL)
+    {
+        return;
+    }
+    /* FIXME: only the documented switch of all animations turns the close transition off, not the minimize animation one */
+    if (W32kGetSystemParameterLocked(SPI_GETCLIENTAREAANIMATION) == 0)
+        return;
+    Close = (ULONG_PTR)W32kGetPropertyByName(Desktop, DWM_PROP_CLOSE_TRANSITION);
+    Units = (ULONG)(Close >> 10) & 0xFFu;
+    if ((Close & 0x3FFu) == 0 || (Close & 0x3FFu) > 1000 || Units == 0)
+        return;
+
+    Closed = &State->Closed[State->ClosedCount++];
+    Closed->SurfaceId = Redirection->SurfaceId;
+    Closed->Generation = Redirection->Generation;
+    Closed->Transition = ((ULONG)Close & ~(0xFFu << 10)) |
+                         (DwmScaleTransitionUnits(Units, (ULONG_PTR)W32kGetPropertyByName(Desktop, DWM_PROP_ANIMATION_SCALE)) << 10);
+    Closed->Curve = (ULONG)(ULONG_PTR)W32kGetPropertyByName(Desktop, DWM_PROP_CLOSE_TRANSITION_CURVE);
+    W32kLockDamage(State);
+    W32kAddDamageLocked(State, NULL, FALSE);
+    W32kUnlockDamage(State);
+}
+
+static
+BOOLEAN
+W32kTakeRedirectionDirty(
+    _Inout_ PW32K_COMPOSE_SESSION State,
+    _Inout_ PW32K_REDIRECTION Redirection)
+{
+    RECTL Dirty;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kLockDamage(State);
+    Dirty = Redirection->Dirty;
+    RtlZeroMemory(&Redirection->Dirty, sizeof(Redirection->Dirty));
+    W32kUnlockDamage(State);
+
+    if (Dirty.left >= Dirty.right || Dirty.top >= Dirty.bottom)
+        return FALSE;
+    ASSERT(Dirty.left >= 0 && Dirty.top >= 0);
+    ASSERT(Dirty.right <= Redirection->Width && Dirty.bottom <= Redirection->Height);
+    State->NextUpdateId++;
+    ASSERT(State->NextUpdateId != 0);
+    Redirection->PreviousUpdateId = Redirection->UpdateId;
+    Redirection->UpdateId = State->NextUpdateId;
+    Redirection->PublishedDirty = Dirty;
+    return TRUE;
+}
+
+static
+VOID
+W32kScreenRectl(
+    _In_ const RECT *Rect,
+    _Out_ PRECTL Out)
+{
+    Out->left = Rect->left;
+    Out->top = Rect->top;
+    Out->right = Rect->right;
+    Out->bottom = Rect->bottom;
+}
+
+static
+NTSTATUS
+W32kBuildFrame(
+    _Inout_ PW32K_COMPOSE_SESSION State,
+    _Out_ PDWM_FRAME_HEADER Frame,
+    _Out_writes_(DWM_MAX_WINDOWS) PDWM_WIN Windows,
+    _Out_writes_(DWM_MAX_BLUR_RECTS) PRECTL BlurRects,
+    _Out_writes_(DWM_MAX_SHAPE_RECTS) PRECTL ShapeRects)
+{
+    PW32K_WINDOW Stack[DWM_MAX_WINDOWS];
+    PW32K_PRESENT_GATE PulledGate;
+    PW32K_REDIRECTION Redirection;
+    PW32K_WINDOW DesktopWindow;
+    PW32K_DESKTOP Desktop;
+    PW32K_WINDOW Window;
+    PLIST_ENTRY Entry;
+    PLIST_ENTRY Next;
+    PW32K_PDEV Pdev;
+    BOOLEAN Reordered;
+    BOOLEAN Damaged;
+    BOOLEAN Full;
+    RECTL Damage;
+    RECTL Rect;
+    SIZEL Screen;
+    ULONG ShapeCount = 0;
+    ULONG BlurCount = 0;
+    const LNTWINDOWSHADOW *Shadow;
+    ULONG Stacked = 0;
+    ULONG Count = 0;
+    ULONG Index;
+    POINT Cursor;
+    HANDLE PointerHandle;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(State->Compositor == PsGetCurrentProcess());
+
+    Desktop = W32kGetInputDesktop();
+    DesktopWindow = Desktop != NULL ? W32kGetDesktopWindow(Desktop) : NULL;
+    Pdev = W32kGetPrimaryPdev();
+    if (DesktopWindow == NULL || Pdev == NULL)
+        return STATUS_DEVICE_NOT_READY;
+    Screen.cx = 0;
+    Screen.cy = 0;
+    W32kAcquireDynamicModeChangeLockShared();
+    if (Pdev->PrimarySurface != NULL)
+        Screen = Pdev->PrimarySurface->SurfObj.sizlBitmap;
+    W32kReleaseDynamicModeChangeLockShared();
+    if (Screen.cx <= 0 || Screen.cy <= 0)
+        return STATUS_DEVICE_NOT_READY;
+
+    RtlZeroMemory(Frame, sizeof(*Frame));
+    RtlZeroMemory(&Damage, sizeof(Damage));
+    Frame->Magic = DWM_FRAME_MAGIC;
+    Frame->BufBytes = DWM_FRAME_BYTES;
+    Frame->ScreenW = (ULONG)Screen.cx;
+    Frame->ScreenH = (ULONG)Screen.cy;
+    Frame->WinArrayBase = DWM_WINARRAY_BASE;
+    Frame->BlurRectArrayBase = DWM_BLURRECTARRAY_BASE;
+    Frame->ShapeRectArrayBase = DWM_SHAPERECTARRAY_BASE;
+    if (W32kCompositionHeld(DesktopWindow))
+    {
+        Frame->Held = 1;
+        Frame->IdleRetryMs = W32K_HOLD_RETRY_MS;
+        W32kFillFrameScreenRead(State, Frame);
+        return STATUS_SUCCESS;
+    }
+    Frame->Displays = 1;
+    Frame->DCompPending = W32kDCompositionHasPending();
+    W32kFillFrameRead(State, Frame);
+    W32kGetCursorPosition(&Cursor);
+    Frame->PointerX = Cursor.x;
+    Frame->PointerY = Cursor.y;
+    W32kGetComposedPointer(&PointerHandle, &Frame->PointerStep);
+    Frame->PointerHandle = (ULONGLONG)(ULONG_PTR)PointerHandle;
+    Frame->GlassClip = W32kGetPropertyByName(DesktopWindow, DWM_PROP_GLASS_CLIP) != NULL;
+    Frame->CloseProgress = (ULONG)(ULONG_PTR)W32kGetPropertyByName(DesktopWindow, DWM_PROP_CLOSE_TRANSITION_PROGRESS);
+    ASSERT(State->ClosedCount <= DWM_MAX_CLOSED_WINDOWS);
+    Frame->ClosedCount = State->ClosedCount;
+    RtlCopyMemory(Frame->Closed, State->Closed, State->ClosedCount * sizeof(DWM_CLOSED_WINDOW));
+    State->ClosedCount = 0;
+    Shadow = W32kLntWindowShadow();
+    C_ASSERT(ARRAYSIZE(Frame->Shadow) == 2 * LNT_SHADOW_LAYERS);
+    for (Index = 0; Index < LNT_SHADOW_LAYERS; Index++)
+    {
+        W32kFrameShadowLayer(&Frame->Shadow[Index], &Shadow->Active[Index]);
+        W32kFrameShadowLayer(&Frame->Shadow[LNT_SHADOW_LAYERS + Index], &Shadow->Inactive[Index]);
+    }
+    /* TODO: a desktop on several displays */
+
+    W32kDrainDxPublications(State, TRUE);
+    for (Entry = State->Redirections.Flink; Entry != &State->Redirections; Entry = Next)
+    {
+        Next = Entry->Flink;
+        Redirection = CONTAINING_RECORD(Entry, W32K_REDIRECTION, Link);
+        if (W32kRedirectionTopLevel(Redirection->Window) != Redirection->Window ||
+            !W32kIsComposedTopLevel(Redirection->Window))
+        {
+            W32kDeleteRedirection(State, Redirection);
+        }
+    }
+
+    W32kLockDamage(State);
+    Full = State->FullDamage;
+    Damage = State->Damage;
+    State->FullDamage = FALSE;
+    State->Damaged = FALSE;
+    RtlZeroMemory(&State->Damage, sizeof(State->Damage));
+    PulledGate = State->PulledGate;
+    State->PulledGate = State->Gate;
+    State->Gate = NULL;
+    W32kUnlockDamage(State);
+    W32kOpenPresentGate(PulledGate);
+
+    if (State->FrameScreen.cx != Screen.cx || State->FrameScreen.cy != Screen.cy)
+    {
+        Full = TRUE;
+        State->FrameScreen = Screen;
+    }
+
+
+    for (Entry = DesktopWindow->Children.Flink;
+         Entry != &DesktopWindow->Children && Stacked < DWM_MAX_WINDOWS;
+         Entry = Entry->Flink)
+    {
+        Window = CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink);
+        if (Window->Redirection != NULL && W32kIsFrameWindow(State, Window))
+            Stack[Stacked++] = Window;
+    }
+
+    State->FrameSequence++;
+    W32kClockFrameStarted(State, Pdev);
+    Reordered = FALSE;
+    for (Index = Stacked; Index-- != 0;)
+    {
+        Redirection = Stack[Index]->Redirection;
+        ASSERT(Redirection != NULL);
+        ASSERT(Redirection->Window == Stack[Index]);
+        Damaged = W32kTakeRedirectionDirty(State, Redirection);
+        if (!W32kHasFrameContent(Redirection))
+            continue;
+        ASSERT(Count < DWM_MAX_WINDOWS);
+        Window = Redirection->Window;
+        if (Redirection->WholeDamaged)
+        {
+            Redirection->WholeDamaged = FALSE;
+            W32kScreenRectl(&Window->WindowRect, &Rect);
+            W32kUnionRectl(&Damage, &Rect);
+            Damaged = TRUE;
+        }
+        else if (Damaged)
+        {
+            Rect = Redirection->PublishedDirty;
+            Rect.left += Window->WindowRect.left;
+            Rect.top += Window->WindowRect.top;
+            Rect.right += Window->WindowRect.left;
+            Rect.bottom += Window->WindowRect.top;
+            W32kUnionRectl(&Damage, &Rect);
+        }
+        if (!Redirection->Shown || !RtlEqualMemory(&Redirection->ShownRect, &Window->WindowRect, sizeof(RECT)))
+        {
+            if (Redirection->Shown)
+            {
+                W32kScreenRectl(&Redirection->ShownRect, &Rect);
+                W32kUnionRectl(&Damage, &Rect);
+            }
+            W32kScreenRectl(&Window->WindowRect, &Rect);
+            W32kUnionRectl(&Damage, &Rect);
+            Damaged = TRUE;
+        }
+        if (Count >= State->FrameCount || State->FrameSurfaces[Count] != Redirection->SurfaceId ||
+            State->FrameGenerations[Count] != Redirection->Generation)
+        {
+            Reordered = TRUE;
+        }
+        Redirection->Shown = TRUE;
+        Redirection->ShownRect = Window->WindowRect;
+        Redirection->FrameSequence = State->FrameSequence;
+        W32kFillFrameWindow(Redirection, Damaged, &Windows[Count]);
+        W32kFillFrameDx(State, Redirection, &Windows[Count]);
+        W32kFillFrameBlur(Redirection, &Windows[Count], BlurRects, &BlurCount);
+        W32kFillFrameShape(Redirection, &Windows[Count], ShapeRects, &ShapeCount);
+        W32kFillFrameAttributes(Redirection, &Windows[Count]);
+        State->FrameSurfaces[Count] = Redirection->SurfaceId;
+        State->FrameGenerations[Count] = Redirection->Generation;
+        Count++;
+    }
+    if (Count != State->FrameCount)
+        Reordered = TRUE;
+    State->FrameCount = Count;
+
+    for (Entry = State->Redirections.Flink; Entry != &State->Redirections; Entry = Entry->Flink)
+    {
+        Redirection = CONTAINING_RECORD(Entry, W32K_REDIRECTION, Link);
+        if (Redirection->FrameSequence == State->FrameSequence || !Redirection->Shown)
+            continue;
+        W32kScreenRectl(&Redirection->ShownRect, &Rect);
+        W32kUnionRectl(&Damage, &Rect);
+        Redirection->Shown = FALSE;
+    }
+    if (Reordered)
+    {
+        for (Index = 0; Index < Count; Index++)
+        {
+            Rect.left = Windows[Index].x;
+            Rect.top = Windows[Index].y;
+            Rect.right = Windows[Index].x + Windows[Index].cx;
+            Rect.bottom = Windows[Index].y + Windows[Index].cy;
+            W32kUnionRectl(&Damage, &Rect);
+        }
+    }
+
+    if (Full)
+    {
+        Damage.left = 0;
+        Damage.top = 0;
+        Damage.right = Screen.cx;
+        Damage.bottom = Screen.cy;
+    }
+    ASSERT(BlurCount <= DWM_MAX_BLUR_RECTS);
+    ASSERT(ShapeCount <= DWM_MAX_SHAPE_RECTS);
+    Frame->Count = Count;
+    Frame->BlurRectCount = BlurCount;
+    Frame->ShapeRectCount = ShapeCount;
+    Frame->FullDamage = Full;
+    Frame->Dirty = Full || (Damage.left < Damage.right && Damage.top < Damage.bottom) || Frame->ClosedCount != 0;
+    W32kFillFrameScreenRead(State, Frame);
+    Frame->DmgL = Damage.left;
+    Frame->DmgT = Damage.top;
+    Frame->DmgR = Damage.right;
+    Frame->DmgB = Damage.bottom;
+    Frame->ContentL = Damage.left;
+    Frame->ContentT = Damage.top;
+    Frame->ContentR = Damage.right;
+    Frame->ContentB = Damage.bottom;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+W32kDwmGetFrameRequest(
+    _In_ PVOID User)
+{
+    PW32K_COMPOSE_SESSION State;
+    DWM_FRAME_HEADER Input;
+    DWM_FRAME_HEADER Frame;
+    PRECTL ShapeRects;
+    PRECTL BlurRects;
+    PDWM_WIN Windows;
+    NTSTATUS Status;
+    SIZE_T Bytes;
+
+    PAGED_CODE();
+
+    _SEH2_TRY
+    {
+        ProbeForRead(User, sizeof(Input), sizeof(ULONG));
+        Input = *(volatile DWM_FRAME_HEADER *)User;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    if (Input.Magic != DWM_FRAME_MAGIC)
+        return STATUS_INVALID_PARAMETER;
+    if (Input.BufBytes < DWM_FRAME_BYTES)
+        return STATUS_BUFFER_TOO_SMALL;
+
+    C_ASSERT(DWM_BLURRECTARRAY_BASE == DWM_WINARRAY_BASE + DWM_MAX_WINDOWS * sizeof(DWM_WIN));
+    C_ASSERT(DWM_SHAPERECTARRAY_BASE == DWM_BLURRECTARRAY_BASE + DWM_MAX_BLUR_RECTS * sizeof(RECTL));
+    Windows = ExAllocatePoolZero(PagedPool, DWM_FRAME_BYTES - DWM_WINARRAY_BASE, W32K_TAG_COMPOSE);
+    if (Windows == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    BlurRects = (PRECTL)((PUCHAR)Windows + DWM_BLURRECTARRAY_BASE - DWM_WINARRAY_BASE);
+    ShapeRects = (PRECTL)((PUCHAR)Windows + DWM_SHAPERECTARRAY_BASE - DWM_WINARRAY_BASE);
+
+    W32kEnterUserExclusive();
+    State = W32kComposeState();
+    if (State->Compositor != PsGetCurrentProcess())
+    {
+        Status = STATUS_ACCESS_DENIED;
+    }
+    else
+    {
+        W32kTakeScreenReadInput(State, Input.ScreenMirror != 0, Input.ScreenReadServed);
+        W32kSetPointerComposed(Input.PointerComposed != 0);
+        Status = W32kBuildFrame(State, &Frame, Windows, BlurRects, ShapeRects);
+        if (NT_SUCCESS(Status))
+            Frame.PointerSoftware = W32kAnnounceSoftwarePointer();
+    }
+    W32kLeaveUser();
+
+    if (NT_SUCCESS(Status))
+    {
+        ASSERT(Frame.Count <= DWM_MAX_WINDOWS);
+        ASSERT(Frame.BlurRectCount <= DWM_MAX_BLUR_RECTS);
+        ASSERT(Frame.ShapeRectCount <= DWM_MAX_SHAPE_RECTS);
+        Frame.BufBytes = Input.BufBytes;
+        Bytes = DWM_WINARRAY_BASE + Frame.Count * sizeof(DWM_WIN);
+        if (Frame.BlurRectCount != 0)
+            Bytes = DWM_BLURRECTARRAY_BASE + Frame.BlurRectCount * sizeof(RECTL);
+        if (Frame.ShapeRectCount != 0)
+            Bytes = DWM_SHAPERECTARRAY_BASE + Frame.ShapeRectCount * sizeof(RECTL);
+        _SEH2_TRY
+        {
+            ProbeForWrite(User, Bytes, sizeof(ULONG));
+            RtlCopyMemory((PUCHAR)User + DWM_WINARRAY_BASE, Windows, Frame.Count * sizeof(DWM_WIN));
+            RtlCopyMemory((PUCHAR)User + DWM_BLURRECTARRAY_BASE, BlurRects, Frame.BlurRectCount * sizeof(RECTL));
+            RtlCopyMemory((PUCHAR)User + DWM_SHAPERECTARRAY_BASE, ShapeRects, Frame.ShapeRectCount * sizeof(RECTL));
+            RtlCopyMemory(User, &Frame, sizeof(Frame));
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+    }
+    ExFreePoolWithTag(Windows, W32K_TAG_COMPOSE);
+    return Status;
+}
+
+static
+NTSTATUS
+W32kDwmOpenSurfaceRequest(
+    _In_ PVOID User)
+{
+    PW32K_COMPOSE_SESSION State;
+    PW32K_REDIRECTION Redirection;
+    DWM_OPEN_SURFACE Request;
+    PVOID Section = NULL;
+    HANDLE Handle = NULL;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(User, sizeof(Request), sizeof(ULONG));
+        Request = *(volatile DWM_OPEN_SURFACE *)User;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    if (Request.SurfaceId >= DWM_MAX_SURFACES || Request.Generation == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    W32kEnterUserShared();
+    State = W32kComposeState();
+    if (State->Compositor != PsGetCurrentProcess())
+    {
+        W32kLeaveUser();
+        return STATUS_ACCESS_DENIED;
+    }
+    Redirection = State->Surfaces[Request.SurfaceId];
+    if (Redirection != NULL && Redirection->Generation == Request.Generation)
+        Section = Redirection->Section;
+    else if (Redirection != NULL && Redirection->RetiredSection != NULL &&
+             Redirection->RetiredGeneration == Request.Generation)
+        Section = Redirection->RetiredSection;
+    if (Section != NULL)
+        ObReferenceObject(Section);
+    W32kLeaveUser();
+    if (Section == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    Status = ObOpenObjectByPointer(Section, 0, NULL, SECTION_MAP_READ, MmSectionObjectType, UserMode, &Handle);
+    ObDereferenceObject(Section);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    _SEH2_TRY
+    {
+        ((volatile DWM_OPEN_SURFACE *)User)->hSection = Handle;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status))
+        ObCloseHandle(Handle, UserMode);
+    return Status;
+}
+
+static
+NTSTATUS
+W32kDwmPresentedRequest(
+    _In_ ULONG_PTR Presented)
+{
+    PW32K_COMPOSE_SESSION State;
+    PW32K_PRESENT_GATE Gate;
+
+    PAGED_CODE();
+
+    if (Presented != DWM_PRESENTED_FRAME && Presented != DWM_PRESENTED_OCCLUDED)
+        return STATUS_INVALID_PARAMETER;
+
+    W32kEnterUserShared();
+    State = W32kComposeState();
+    if (State->Compositor != PsGetCurrentProcess())
+    {
+        W32kLeaveUser();
+        return STATUS_ACCESS_DENIED;
+    }
+    W32kLockDamage(State);
+    State->Occluded = Presented == DWM_PRESENTED_OCCLUDED;
+    if (Presented == DWM_PRESENTED_FRAME)
+        W32kClockFramePresented(State);
+    Gate = State->PulledGate;
+    State->PulledGate = NULL;
+    W32kUnlockDamage(State);
+    W32kLeaveUser();
+    W32kOpenPresentGate(Gate);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+W32kDwmFlushRequest(VOID)
+{
+    PW32K_COMPOSE_SESSION State;
+    PW32K_REDIRECTION Redirection;
+    PW32K_PRESENT_GATE Gate = NULL;
+    PEPROCESS Process = PsGetCurrentProcess();
+    PW32K_WINDOW Desktop;
+    PW32K_WINDOW Window;
+    PLIST_ENTRY Entry;
+    BOOLEAN Pending = FALSE;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    State = W32kComposeState();
+    if (State->Compositor == NULL || State->Compositor == Process)
+    {
+        W32kLeaveUser();
+        return STATUS_SUCCESS;
+    }
+    Desktop = W32kComposedDesktopWindow();
+    if (Desktop != NULL && W32kCompositionHeld(Desktop))
+    {
+        W32kLeaveUser();
+        return STATUS_SUCCESS;
+    }
+    W32kLockDamage(State);
+    for (Entry = State->Redirections.Flink; Entry != &State->Redirections && !Pending; Entry = Entry->Flink)
+    {
+        Redirection = CONTAINING_RECORD(Entry, W32K_REDIRECTION, Link);
+        Window = Redirection->Window;
+        if (Window->Thread != NULL && Window->Thread->Process->Process == Process &&
+            Redirection->Dirty.left < Redirection->Dirty.right && Redirection->Dirty.top < Redirection->Dirty.bottom)
+        {
+            Pending = TRUE;
+        }
+    }
+    if (Pending)
+    {
+        Gate = W32kReferencePresentGateLocked(State);
+        W32kAddDamageLocked(State, NULL, FALSE);
+    }
+    W32kUnlockDamage(State);
+    W32kLeaveUser();
+
+    if (!Pending)
+        return STATUS_SUCCESS;
+    if (Gate == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    /* TODO: whether DwmFlush gives up on a compositor that stays attached but stops presenting */
+    Status = KeWaitForSingleObject(&Gate->Event, UserRequest, UserMode, FALSE, NULL);
+    W32kDereferencePresentGate(Gate);
+    return Status == STATUS_WAIT_0 ? STATUS_SUCCESS : Status;
+}
+
+NTSTATUS
+W32kWaitForComposedScreen(VOID)
+{
+    PW32K_COMPOSE_SESSION State;
+    PW32K_PRESENT_GATE Gate = NULL;
+    PW32K_WINDOW Desktop;
+    BOOLEAN Pending;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    State = W32kComposeState();
+    if (State->Compositor == NULL || State->Compositor == PsGetCurrentProcess())
+    {
+        W32kLeaveUser();
+        return STATUS_SUCCESS;
+    }
+    Desktop = W32kComposedDesktopWindow();
+    if (Desktop != NULL && W32kCompositionHeld(Desktop))
+    {
+        W32kLeaveUser();
+        return STATUS_SUCCESS;
+    }
+    W32kLockDamage(State);
+    Pending = State->Damaged;
+    if (Pending)
+    {
+        Gate = W32kReferencePresentGateLocked(State);
+        W32kAddDamageLocked(State, NULL, FALSE);
+    }
+    W32kUnlockDamage(State);
+    W32kLeaveUser();
+
+    if (!Pending)
+        return STATUS_SUCCESS;
+    if (Gate == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Status = KeWaitForSingleObject(&Gate->Event, UserRequest, UserMode, FALSE, NULL);
+    W32kDereferencePresentGate(Gate);
+    return Status == STATUS_WAIT_0 ? STATUS_SUCCESS : Status;
+}
+
+/* The requests an application makes have one layout in a 32-bit and a 64-bit process */
+C_ASSERT(sizeof(DWM_BLUR_REQUEST) == 32);
+C_ASSERT(FIELD_OFFSET(DWM_BLUR_REQUEST, Window) == 8);
+C_ASSERT(FIELD_OFFSET(DWM_BLUR_REQUEST, Region) == 16);
+C_ASSERT(FIELD_OFFSET(DWM_BLUR_REQUEST, TransitionOnMaximized) == 28);
+C_ASSERT(sizeof(DWM_DX_SURFACE_EXCHANGE) == 136);
+C_ASSERT(FIELD_OFFSET(DWM_DX_SURFACE_EXCHANGE, Window) == 8);
+C_ASSERT(FIELD_OFFSET(DWM_DX_SURFACE_EXCHANGE, Info) == 40);
+C_ASSERT(FIELD_OFFSET(DWM_DX_SURFACE_EXCHANGE, ReadyEvent) == 64);
+C_ASSERT(FIELD_OFFSET(DWM_DX_SURFACE_EXCHANGE, UpdateId) == 72);
+C_ASSERT(FIELD_OFFSET(DWM_DX_SURFACE_EXCHANGE, SourceHeight) == 132);
+C_ASSERT(sizeof(DWM_DCOMP_EXCHANGE) == 136);
+C_ASSERT(FIELD_OFFSET(DWM_DCOMP_EXCHANGE, Window) == 24);
+C_ASSERT(FIELD_OFFSET(DWM_DCOMP_EXCHANGE, AdapterLuid) == 40);
+C_ASSERT(FIELD_OFFSET(DWM_DCOMP_EXCHANGE, UpdateId) == 56);
+C_ASSERT(FIELD_OFFSET(DWM_DCOMP_EXCHANGE, Info) == 72);
+C_ASSERT(FIELD_OFFSET(DWM_DCOMP_EXCHANGE, Buffer) == 96);
+C_ASSERT(FIELD_OFFSET(DWM_DCOMP_EXCHANGE, BatchSeq) == 112);
+C_ASSERT(FIELD_OFFSET(DWM_DCOMP_EXCHANGE, SourceHeight) == 132);
+
+INT
+W32kDwmEscape(
+    _In_ INT InputSize,
+    _In_reads_bytes_opt_(InputSize) const char *Input)
+{
+    W32K_DWM_CALL Call;
+    PVOID Param;
+
+    PAGED_CODE();
+    ASSERT(!W32kIsUserLocked());
+
+    if (Input == NULL || InputSize != (INT)sizeof(Call))
+        return STATUS_INVALID_PARAMETER;
+    _SEH2_TRY
+    {
+        ProbeForRead(Input, sizeof(Call), sizeof(ULONG));
+        Call = *(volatile W32K_DWM_CALL *)Input;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    if (Call.Reserved != 0 || Call.Param > (ULONGLONG)MAXULONG_PTR)
+        return STATUS_INVALID_PARAMETER;
+    Param = (PVOID)(ULONG_PTR)Call.Param;
+
+    switch (Call.Routine)
+    {
+        case W32kDwmAttach:
+            return W32kDwmAttachRequest(Param);
+        case W32kDwmGetFrame:
+            return W32kDwmGetFrameRequest(Param);
+        case W32kDwmIsEnabled:
+        {
+            BOOLEAN Attached;
+
+            W32kEnterUserShared();
+            Attached = W32kIsCompositorAttached();
+            W32kLeaveUser();
+            return Attached ? 1 : 0;
+        }
+        case W32kDwmOpenSurface:
+            return W32kDwmOpenSurfaceRequest(Param);
+        case W32kDwmPresented:
+            return W32kDwmPresentedRequest((ULONG_PTR)Param);
+        case W32kDwmFlush:
+            return W32kDwmFlushRequest();
+        case W32kDwmDComposition:
+            return W32kDCompositionCall(Param);
+        case W32kDwmDxSurface:
+            return W32kDwmDxSurfaceRequest(Param);
+        case W32kDwmSetBlur:
+            return W32kDwmSetBlurRequest(Param);
+        case W32kDwmSetGpuOutput:
+            return W32kDwmSetGpuOutputRequest(Param);
+        case W32kDwmChrome:
+            return W32kDwmChromeRequest(Param);
+        default:
+            return STATUS_INVALID_PARAMETER;
+    }
+}
+
+VOID
+W32kComposeProcessExit(
+    _In_ PEPROCESS Process)
+{
+    PW32K_COMPOSE_SESSION State = W32kComposeState();
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (State->Compositor == Process)
+        W32kDetachCompositor(State);
+    ASSERT(State->Compositor != Process);
+    if (State->UpdatesLocker == Process)
+    {
+        State->UpdatesLocker = NULL;
+        ObDereferenceObject(Process);
+        W32kCompositionDesktopChanged();
+    }
+    if (State->SessionPortOwner == Process)
+    {
+        ASSERT(State->SessionPort != NULL);
+        ObDereferenceObject(State->SessionPort);
+        State->SessionPort = NULL;
+        State->SessionPortOwner = NULL;
+    }
+}
+
+/* TODO: the messages the window manager sends to the compositor's session port; nothing is sent yet */
+BOOL
+APIENTRY
+NtUserRegisterSessionPort(
+    _In_ HANDLE Port)
+{
+    PW32K_COMPOSE_SESSION State;
+    PVOID Previous;
+    PVOID Object;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!W32kIsDwmImage())
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    Status = ObReferenceObjectByHandle(Port, 0, LpcPortObjectType, UserMode, &Object, NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    State = W32kComposeState();
+    Previous = State->SessionPort;
+    State->SessionPort = Object;
+    State->SessionPortOwner = PsGetCurrentProcess();
+    W32kLeaveUser();
+    if (Previous != NULL)
+        ObDereferenceObject(Previous);
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserUnregisterSessionPort(VOID)
+{
+    PW32K_COMPOSE_SESSION State;
+    PVOID Previous;
+
+    PAGED_CODE();
+
+    if (!W32kIsDwmImage())
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    State = W32kComposeState();
+    Previous = State->SessionPort;
+    State->SessionPort = NULL;
+    State->SessionPortOwner = NULL;
+    W32kLeaveUser();
+    if (Previous != NULL)
+        ObDereferenceObject(Previous);
+    return TRUE;
+}
+
+/* A session event object the window manager keeps for its lifetime */
+PKEVENT
+W32kComposeEventLocked(
+    _Inout_ PKEVENT *Slot,
+    _In_ BOOLEAN Signalled)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    PKEVENT Event;
+    HANDLE Handle;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (*Slot != NULL)
+        return *Slot;
+    /* TODO: the session events are not released when the session ends */
+    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateEvent(&Handle, EVENT_ALL_ACCESS, &Attributes, NotificationEvent, Signalled);
+    if (!NT_SUCCESS(Status))
+        return NULL;
+    Status = ObReferenceObjectByHandle(Handle, EVENT_ALL_ACCESS, *ExEventObjectType, KernelMode, (PVOID *)&Event, NULL);
+    ZwClose(Handle);
+    if (!NT_SUCCESS(Status))
+        return NULL;
+    *Slot = Event;
+    return Event;
+}
+
+/* FIXME: Windows names its compositor by the security identifier of its token; the image stands in, as for the attach */
+BOOL
+APIENTRY
+NtUserDwmKernelStartup(VOID)
+{
+    PAGED_CODE();
+
+    if (!W32kIsDwmImage())
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    /* FIXME: starting the kernel side does not attach the compositor; it attaches through its frame escape */
+    W32kComposeState()->KernelStarted = TRUE;
+    W32kLeaveUser();
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserDwmKernelShutdown(VOID)
+{
+    PW32K_COMPOSE_SESSION State;
+
+    PAGED_CODE();
+
+    if (!W32kIsDwmImage())
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    State = W32kComposeState();
+    State->KernelStarted = FALSE;
+    if (State->Compositor == PsGetCurrentProcess())
+        W32kDetachCompositor(State);
+    W32kLeaveUser();
+    return TRUE;
+}
+
+/* FIXME: whether the lock counts, and who may take it, are not measured: one process holds it at a time */
+BOOL
+APIENTRY
+NtUserDwmLockScreenUpdates(
+    _In_ BOOL Lock)
+{
+    PW32K_COMPOSE_SESSION State;
+    PEPROCESS Process = PsGetCurrentProcess();
+    PEPROCESS Previous = NULL;
+    BOOL Result = TRUE;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    State = W32kComposeState();
+    if (Lock)
+    {
+        if (State->UpdatesLocker == NULL)
+        {
+            ObReferenceObject(Process);
+            State->UpdatesLocker = Process;
+        }
+        else if (State->UpdatesLocker != Process)
+        {
+            Result = FALSE;
+        }
+    }
+    else if (State->UpdatesLocker == Process)
+    {
+        Previous = Process;
+        State->UpdatesLocker = NULL;
+        W32kCompositionDesktopChanged();
+    }
+    else
+    {
+        Result = FALSE;
+    }
+    W32kLeaveUser();
+    if (Previous != NULL)
+        ObDereferenceObject(Previous);
+    if (!Result)
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+    return Result;
+}
+
+BOOL
+APIENTRY
+NtUserSignalRedirectionStartComplete(VOID)
+{
+    PKEVENT Event;
+
+    PAGED_CODE();
+
+    if (!W32kIsDwmImage())
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    Event = W32kComposeEventLocked(&W32kComposeState()->RedirectionStarted, FALSE);
+    if (Event != NULL)
+        KeSetEvent(Event, IO_NO_INCREMENT, FALSE);
+    W32kLeaveUser();
+    if (Event == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* The caller waits, alertable, until the compositor redirects the windows; it is redirecting already when attached */
+BOOL
+APIENTRY
+NtUserWaitForRedirectionStartComplete(VOID)
+{
+    PW32K_COMPOSE_SESSION State;
+    PKEVENT Event;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    State = W32kComposeState();
+    Event = W32kComposeEventLocked(&State->RedirectionStarted, State->Compositor != NULL);
+    if (Event != NULL)
+        ObReferenceObject(Event);
+    W32kLeaveUser();
+    if (Event == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    /* FIXME: whether the wait is alertable and what an alert returns are not measured */
+    Status = KeWaitForSingleObject(Event, UserRequest, UserMode, TRUE, NULL);
+    ObDereferenceObject(Event);
+    if (Status != STATUS_SUCCESS)
+    {
+        W32kSetLastError(RtlNtStatusToDosError(Status));
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* The event the compositor of a remote session waits on for its client's occlusion */
+HANDLE
+APIENTRY
+NtUserDwmGetRemoteSessionOcclusionEvent(VOID)
+{
+    PKEVENT Event;
+    HANDLE Handle = NULL;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Event = W32kComposeEventLocked(&W32kComposeState()->RemoteOcclusion, FALSE);
+    if (Event != NULL)
+        ObReferenceObject(Event);
+    W32kLeaveUser();
+    if (Event == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    /* FIXME: the access the handle grants is not measured: the caller may only wait on it */
+    Status = ObOpenObjectByPointer(Event, 0, NULL, SYNCHRONIZE, *ExEventObjectType, UserMode, &Handle);
+    ObDereferenceObject(Event);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastError(RtlNtStatusToDosError(Status));
+        return NULL;
+    }
+    return Handle;
+}
+
+BOOL
+APIENTRY
+NtUserDwmGetRemoteSessionOcclusionState(VOID)
+{
+    PAGED_CODE();
+
+    /* TODO: a remote session's client reporting that it is minimized or covered; no session is occluded until then */
+    return FALSE;
+}
+
+/* TODO: the compositor's threads are not scheduled through the multimedia class scheduler; the request is kept */
+BOOL
+APIENTRY
+NtUserEnableSessionForMMCSS(
+    _In_ BOOL Enable)
+{
+    PAGED_CODE();
+
+    /* FIXME: the callers allowed besides the compositor and the last error are not measured */
+    if (!W32kIsDwmImage())
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    W32kComposeState()->MmcssSession = Enable != FALSE;
+    W32kLeaveUser();
+    return TRUE;
+}
+
+/* TODO: the opt-in of a process does not reach the compositor's scheduling; it is kept for the process */
+NTSTATUS
+APIENTRY
+NtDCompositionEnableMMCSS(
+    _In_ BOOL Enable)
+{
+    PW32K_PROCESS W32Process;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    W32Process = W32kGetCurrentProcess();
+    if (W32Process == NULL || W32kFullProcess(W32Process) == NULL)
+    {
+        W32kLeaveUser();
+        return STATUS_ACCESS_DENIED;
+    }
+    W32kFullProcess(W32Process)->MmcssEnabled = Enable != FALSE;
+    W32kLeaveUser();
+    return STATUS_SUCCESS;
+}

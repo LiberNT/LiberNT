@@ -835,6 +835,17 @@ WddmBridgeValidateSharedResourceOwner(
 }
 
 NTSTATUS
+NTAPI
+W32kValidateDxShareOwner(
+    _In_ const LUID *AdapterLuid,
+    _In_ ULONG GlobalShare)
+{
+    PAGED_CODE();
+
+    return WddmBridgeValidateSharedResourceOwner(AdapterLuid, GlobalShare);
+}
+
+NTSTATUS
 WddmBridgeSetCompositorSourceOwner(
     _In_ const LUID *AdapterLuid,
     _In_ ULONG VidPnSourceId,
@@ -868,6 +879,36 @@ WddmBridgeSetCompositorSourceOwner(
     Packet.Height = Claim ? Height : 0;
     return WddmBridgeSendIoctl(IOCTL_RXGK_SETCOMPOSITORSOURCEOWNER,
                                &Packet, sizeof(Packet), NULL, 0);
+}
+
+NTSTATUS
+NTAPI
+W32kQueryDisplaySource(
+    _In_ PCWSTR DeviceName,
+    _Out_ LUID *AdapterLuid,
+    _Out_ ULONG *VidPnSourceId)
+{
+    PAGED_CODE();
+
+    return WddmBridgeQueryDisplaySource(DeviceName, AdapterLuid, VidPnSourceId);
+}
+
+NTSTATUS
+NTAPI
+W32kSetCompositorSourceOwner(
+    _In_ const LUID *AdapterLuid,
+    _In_ ULONG VidPnSourceId,
+    _In_ HANDLE ProcessId,
+    _In_ ULONG_PTR Window,
+    _In_ ULONGLONG Generation,
+    _In_ ULONG Width,
+    _In_ ULONG Height,
+    _In_ BOOLEAN Claim)
+{
+    PAGED_CODE();
+
+    return WddmBridgeSetCompositorSourceOwner(AdapterLuid, VidPnSourceId, ProcessId, Window, Generation, Width, Height,
+                                              Claim);
 }
 
 NTSTATUS

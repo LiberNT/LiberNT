@@ -178,10 +178,6 @@ EngCreatePalette(
                 return NULL;
             break;
         case PAL_BITFIELDS:
-            if ((Red | Green | Blue) == 0 || (Red & Green) != 0 || (Red & Blue) != 0 || (Green & Blue) != 0)
-                return NULL;
-            Count = 0;
-            break;
         case PAL_RGB:
         case PAL_BGR:
             Count = 0;

@@ -23,6 +23,7 @@
 #define W32K_TAG_ENGINE 'eK3W'
 
 ULONG W32kQueryDisplayPdevs(_Out_writes_to_(Count, return) PW32K_PDEV *Pdevs, _In_ ULONG Count);
+LONG W32kEngChangePdevMode(_Inout_ PW32K_PDEV Pdev, _In_ const DEVMODEW *Mode);
 
 typedef struct _W32K_DISPLAY_PATH
 {

@@ -18,9 +18,30 @@ typedef struct _W32K_FOREGROUND_BOOST
     PEPROCESS Processes[W32K_MAX_FOREGROUND_BOOST];
 } W32K_FOREGROUND_BOOST, *PW32K_FOREGROUND_BOOST;
 
-static LIST_ENTRY W32kForegroundBoosts = { &W32kForegroundBoosts, &W32kForegroundBoosts };
-static PEPROCESS W32kBoosted[W32K_MAX_FOREGROUND_BOOST + 1];
-static ULONG W32kBoostedCount;
+typedef struct _W32K_FOREGROUND_BOOST_SESSION
+{
+    LIST_ENTRY W32kForegroundBoosts;
+    PEPROCESS W32kBoosted[W32K_MAX_FOREGROUND_BOOST + 1];
+    ULONG W32kBoostedCount;
+} W32K_FOREGROUND_BOOST_SESSION;
+
+static
+VOID
+NTAPI
+W32kInitializeForegroundBoostSession(
+    _Inout_ PVOID Part)
+{
+    W32K_FOREGROUND_BOOST_SESSION *Session = Part;
+
+    InitializeListHead(&Session->W32kForegroundBoosts);
+}
+
+W32K_DEFINE_SESSION_PART(W32kForegroundBoostSession, W32K_FOREGROUND_BOOST_SESSION, W32kInitializeForegroundBoostSession);
+
+#define W32kForegroundBoostSessionOf() W32K_FULL_SESSION(W32kForegroundBoostSession, W32K_FOREGROUND_BOOST_SESSION)
+#define W32kForegroundBoosts (W32kForegroundBoostSessionOf()->W32kForegroundBoosts)
+#define W32kBoosted (W32kForegroundBoostSessionOf()->W32kBoosted)
+#define W32kBoostedCount (W32kForegroundBoostSessionOf()->W32kBoostedCount)
 
 static
 PW32K_FOREGROUND_BOOST

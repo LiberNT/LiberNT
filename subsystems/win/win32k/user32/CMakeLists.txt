@@ -39,6 +39,7 @@ list(APPEND SOURCE
     text.c
     uitools.c
     user_main.c
+    wallpaper.c
     win.c
     winhelp.c
     winproc.c
@@ -46,6 +47,8 @@ list(APPEND SOURCE
     wsprintf.c
     console.c
     lntexports.c
+    svcshape.c
+    apihook.c
     stubs.c)
 
 add_library(user32 MODULE

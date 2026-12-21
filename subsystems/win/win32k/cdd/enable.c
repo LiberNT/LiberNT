@@ -6,6 +6,8 @@
  */
 
 #include "cdd.h"
+#include <wdmsec.h>
+#include "../include/w32kcdd.h"
 
 static VOID
 RcddDeleteDisplayLocks(
@@ -92,9 +94,9 @@ static const DRVFN gaRcddDriverFunctions[] =
 /*
  * RcddEnableDriver
  *
- * The driver's entry point (the PE AddressOfEntryPoint). win32k's loader
- * (EngFindImageProcAddress "DrvEnableDriver" -> pGdiDriverInfo->EntryPoint)
- * calls this to obtain the DDI version and the function table.
+ * The GDI entry point. win32k's loader gets its address from the request
+ * IOCTL_GDI_DISPLAY_DRIVER_ENTRY to \Device\Cdd and calls it to obtain the
+ * DDI version and the function table.
  */
 BOOL APIENTRY
 RcddEnableDriver(
@@ -111,6 +113,91 @@ RcddEnableDriver(
    pded->c = RTL_NUMBER_OF(gaRcddDriverFunctions);
    pded->pdrvfn = (DRVFN *)gaRcddDriverFunctions;
    return TRUE;
+}
+
+static const GUID GUID_CDD_DRIVER_CLASS = { 0xa57f9624, 0x6c8d, 0x4d54, { 0x9a, 0x7e, 0x42, 0x54, 0xcc, 0xe9, 0x42, 0xec } };
+
+static DRIVER_DISPATCH RcddDispatchOpenClose;
+static DRIVER_DISPATCH RcddDispatchInternalControl;
+
+static NTSTATUS NTAPI
+RcddDispatchOpenClose(
+   PDEVICE_OBJECT DeviceObject,
+   PIRP Irp)
+{
+   UNREFERENCED_PARAMETER(DeviceObject);
+
+   Irp->IoStatus.Status = STATUS_SUCCESS;
+   Irp->IoStatus.Information = 0;
+   IoCompleteRequest(Irp, IO_NO_INCREMENT);
+   return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI
+RcddDispatchInternalControl(
+   PDEVICE_OBJECT DeviceObject,
+   PIRP Irp)
+{
+   PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+   NTSTATUS Status;
+
+   UNREFERENCED_PARAMETER(DeviceObject);
+   ASSERT(Stack->MajorFunction == IRP_MJ_INTERNAL_DEVICE_CONTROL);
+
+   Irp->IoStatus.Information = 0;
+   if (Stack->Parameters.DeviceIoControl.IoControlCode != IOCTL_GDI_DISPLAY_DRIVER_ENTRY ||
+       Irp->RequestorMode != KernelMode)
+   {
+      Status = STATUS_INVALID_DEVICE_REQUEST;
+   }
+   else if (Irp->UserBuffer == NULL ||
+            Stack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(PFN_DrvEnableDriver))
+   {
+      Status = STATUS_BUFFER_TOO_SMALL;
+   }
+   else
+   {
+      *(PFN_DrvEnableDriver *)Irp->UserBuffer = RcddEnableDriver;
+      Irp->IoStatus.Information = sizeof(PFN_DrvEnableDriver);
+      Status = STATUS_SUCCESS;
+   }
+
+   Irp->IoStatus.Status = Status;
+   IoCompleteRequest(Irp, IO_NO_INCREMENT);
+   return Status;
+}
+
+/*
+ * DriverEntry
+ *
+ * The window manager loads cdd as a demand-start driver, once for every
+ * session, and asks its device for the GDI entry point.
+ */
+NTSTATUS NTAPI
+DriverEntry(
+   PDRIVER_OBJECT DriverObject,
+   PUNICODE_STRING RegistryPath)
+{
+   UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\Cdd");
+   PDEVICE_OBJECT DeviceObject;
+   NTSTATUS Status;
+
+   PAGED_CODE();
+   UNREFERENCED_PARAMETER(RegistryPath);
+   ASSERT(DriverObject != NULL);
+
+   DriverObject->MajorFunction[IRP_MJ_CREATE] = RcddDispatchOpenClose;
+   DriverObject->MajorFunction[IRP_MJ_CLOSE] = RcddDispatchOpenClose;
+   DriverObject->MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = RcddDispatchInternalControl;
+
+   RcddDxgkInitialize();
+   Status = IoCreateDeviceSecure(DriverObject, 0, &Name, FILE_DEVICE_UNKNOWN, FILE_DEVICE_SECURE_OPEN, FALSE,
+                                 &SDDL_DEVOBJ_KERNEL_ONLY, &GUID_CDD_DRIVER_CLASS, &DeviceObject);
+   if (!NT_SUCCESS(Status))
+      return Status;
+
+   DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
+   return STATUS_SUCCESS;
 }
 
 /*

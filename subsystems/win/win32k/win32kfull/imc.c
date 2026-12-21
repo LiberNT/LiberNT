@@ -26,7 +26,8 @@
 #define W32K_INPUT_CONTEXT_CLIENT_PTR 0
 #define W32K_INPUT_CONTEXT_THREAD_ID 1
 
-/* IACE_DEFAULT and IACE_IGNORENOCONTEXT of imm.h */
+/* IACE_CHILDREN, IACE_DEFAULT and IACE_IGNORENOCONTEXT of imm.h */
+#define W32K_IACE_CHILDREN 0x0001
 #define W32K_IACE_DEFAULT 0x0010
 #define W32K_IACE_IGNORENOCONTEXT 0x0020
 
@@ -316,6 +317,44 @@ NtUserQueryInputContext(
     return Result;
 }
 
+/* The window after Window in a depth-first walk of Root's descendants, the order of EnumChildWindows */
+static
+PW32K_WINDOW
+W32kNextDescendant(
+    _In_ PW32K_WINDOW Root,
+    _In_ PW32K_WINDOW Window)
+{
+    ASSERT(W32kIsUserLocked());
+
+    if (!IsListEmpty(&Window->Children))
+        return CONTAINING_RECORD(Window->Children.Flink, W32K_WINDOW, SiblingLink);
+    while (Window != Root)
+    {
+        ASSERT(Window->Parent != NULL);
+        if (Window->SiblingLink.Flink != &Window->Parent->Children)
+            return CONTAINING_RECORD(Window->SiblingLink.Flink, W32K_WINDOW, SiblingLink);
+        Window = Window->Parent;
+    }
+    return NULL;
+}
+
+static
+BOOLEAN
+W32kAssociateWindowContext(
+    _Inout_ PW32K_WINDOW Window,
+    _In_opt_ HANDLE Handle,
+    _In_ PW32K_QUEUE Queue)
+{
+    BOOLEAN FocusChanged;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    FocusChanged = Window->InputContext != Handle && Queue->Input != NULL && Queue->Input->Focus == (PVOID)Window;
+    Window->InputContext = Handle;
+    W32kUpdateWindowView(Window);
+    return FocusChanged;
+}
+
 UINT
 NTAPI
 NtUserAssociateInputContext(
@@ -325,7 +364,7 @@ NtUserAssociateInputContext(
 {
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
     PW32K_INPUT_CONTEXT Context;
-    PW32K_WINDOW Window;
+    PW32K_WINDOW Window, Child;
     PW32K_QUEUE Queue;
     UINT Result = W32K_AICR_OK;
 
@@ -333,11 +372,8 @@ NtUserAssociateInputContext(
 
     if (W32Thread == NULL)
         return W32K_AICR_FAILED;
-    if (Flags != 0 && Flags != W32K_IACE_IGNORENOCONTEXT && Flags != W32K_IACE_DEFAULT)
-    {
-        /* TODO: IACE_CHILDREN */
+    if (Flags != 0 && Flags != W32K_IACE_IGNORENOCONTEXT && Flags != W32K_IACE_DEFAULT && Flags != W32K_IACE_CHILDREN)
         return W32K_AICR_FAILED;
-    }
 
     W32kEnterUserExclusive();
     if (!NT_SUCCESS(W32kEnsureThreadState(W32Thread)))
@@ -374,12 +410,22 @@ NtUserAssociateInputContext(
         return W32K_AICR_FAILED;
     }
 
-    if (Flags != W32K_IACE_IGNORENOCONTEXT || Window->InputContext != NULL)
+    if (Flags == W32K_IACE_CHILDREN)
     {
-        if (Window->InputContext != Handle && Queue->Input != NULL && Queue->Input->Focus == (PVOID)Window)
+        /* Only the descendants take the context; those of other threads keep theirs */
+        for (Child = W32kNextDescendant(Window, Window); Child != NULL; Child = W32kNextDescendant(Window, Child))
+        {
+            ASSERT(Child != Window);
+            if (Child->Thread != W32Thread)
+                continue;
+            if (W32kAssociateWindowContext(Child, Handle, Queue))
+                Result = W32K_AICR_FOCUS_CHANGED;
+        }
+    }
+    else if (Flags != W32K_IACE_IGNORENOCONTEXT || Window->InputContext != NULL)
+    {
+        if (W32kAssociateWindowContext(Window, Handle, Queue))
             Result = W32K_AICR_FOCUS_CHANGED;
-        Window->InputContext = Handle;
-        W32kUpdateWindowView(Window);
     }
     W32kLeaveUser();
     return Result;
@@ -630,6 +676,28 @@ W32kSendImeInternal(
         return;
     W32kThreadLock(ImeWindow, &Lock);
     W32kSendMessage(ImeWindow, W32K_WM_IME_INTERNAL, Code, (LPARAM)HandleToULong(W32kWindowHandle(Window)), FALSE);
+    W32kThreadUnlock(&Lock);
+}
+
+/* Tell imm32 in the default IME window of the current thread that the thread leaves or takes a keyboard layout */
+VOID
+W32kSendImeLayout(
+    _In_ PW32K_THREAD W32Thread,
+    _In_ WPARAM Code,
+    _In_opt_ HKL Layout)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW ImeWindow;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32Thread == W32kGetCurrentThread());
+    ASSERT(Code == W32K_IME_INTERNAL_HKL_ACTIVATE || Code == W32K_IME_INTERNAL_HKL_DEACTIVATE);
+
+    ImeWindow = W32kValidateWindow(W32kDefaultImeWindow(W32Thread));
+    if (ImeWindow == NULL)
+        return;
+    W32kThreadLock(ImeWindow, &Lock);
+    W32kSendMessage(ImeWindow, W32K_WM_IME_INTERNAL, Code, (LPARAM)HandleToULong(Layout), FALSE);
     W32kThreadUnlock(&Lock);
 }
 

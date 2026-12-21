@@ -565,7 +565,7 @@ static LRESULT dispatch_send_message( struct win_proc_params *params, WPARAM wpa
     thread_info->msg_source = msg_source_unavailable;
     SPY_EnterMessage( SPY_SENDMESSAGE, params->hwnd, params->msg, params->wparam, params->lparam );
 
-    retval = dispatch_win_proc_params( params );
+    retval = deliver_win_proc_params( params );
 
     SPY_ExitMessage( SPY_RESULT_OK, params->hwnd, params->msg, retval, params->wparam, params->lparam );
     thread_info->msg_source = prev_source;
@@ -802,8 +802,37 @@ static LRESULT dispatch_message( const MSG *msg, BOOL ansi )
                             &params, NtUserGetDispatchParams, ansi )) return 0;
 
     SPY_EnterMessage( SPY_DISPATCHMESSAGE, msg->hwnd, msg->message, msg->wParam, msg->lParam );
-    retval = dispatch_win_proc_params( &params );
+    retval = deliver_win_proc_params( &params );
     SPY_ExitMessage( SPY_RESULT_OK, msg->hwnd, msg->message, retval, msg->wParam, msg->lParam );
+    return retval;
+}
+
+
+LONG timerproc_exceptions;
+
+static LRESULT call_timer_proc( const MSG *msg, BOOL ansi )
+{
+    LRESULT retval = 0;
+
+    if (!NtUserValidateTimerCallback( msg->lParam )) return 0;
+    if (InterlockedCompareExchange( &timerproc_exceptions, 0, 0 ))
+    {
+        if (ansi)
+            return CallWindowProcA( (WNDPROC)msg->lParam, msg->hwnd, msg->message, msg->wParam, GetTickCount() );
+        return CallWindowProcW( (WNDPROC)msg->lParam, msg->hwnd, msg->message, msg->wParam, GetTickCount() );
+    }
+    __TRY
+    {
+        if (ansi)
+            retval = CallWindowProcA( (WNDPROC)msg->lParam, msg->hwnd, msg->message, msg->wParam, GetTickCount() );
+        else
+            retval = CallWindowProcW( (WNDPROC)msg->lParam, msg->hwnd, msg->message, msg->wParam, GetTickCount() );
+    }
+    __EXCEPT_ALL
+    {
+        retval = 0;
+    }
+    __ENDTRY
     return retval;
 }
 
@@ -815,23 +844,9 @@ static LRESULT dispatch_message( const MSG *msg, BOOL ansi )
  */
 LRESULT WINAPI DECLSPEC_HOTPATCH DispatchMessageA( const MSG* msg )
 {
-    LRESULT retval;
-
       /* Process timer messages */
     if (msg->lParam && msg->message == WM_TIMER)
-    {
-        __TRY
-        {
-            retval = CallWindowProcA( (WNDPROC)msg->lParam, msg->hwnd,
-                                      msg->message, msg->wParam, GetTickCount() );
-        }
-        __EXCEPT_ALL
-        {
-            retval = 0;
-        }
-        __ENDTRY
-        return retval;
-    }
+        return call_timer_proc( msg, TRUE );
 
     /* whenever possible, avoid using NtUserDispatchMessage to make the call unwindable */
     if (msg->message != WM_SYSTIMER && msg->message != WM_PAINT)
@@ -865,25 +880,11 @@ LRESULT WINAPI DECLSPEC_HOTPATCH DispatchMessageA( const MSG* msg )
  */
 LRESULT WINAPI DECLSPEC_HOTPATCH DispatchMessageW( const MSG* msg )
 {
-    LRESULT retval;
-
       /* Process timer messages */
     if ((msg->message == WM_TIMER) || (msg->message == WM_SYSTIMER))
     {
         if (msg->lParam)
-        {
-            __TRY
-            {
-                retval = CallWindowProcW( (WNDPROC)msg->lParam, msg->hwnd,
-                                          msg->message, msg->wParam, GetTickCount() );
-            }
-            __EXCEPT_ALL
-            {
-                retval = 0;
-            }
-            __ENDTRY
-            return retval;
-        }
+            return call_timer_proc( msg, FALSE );
     }
 
     /* whenever possible, avoid using NtUserDispatchMessage to make the call unwindable */

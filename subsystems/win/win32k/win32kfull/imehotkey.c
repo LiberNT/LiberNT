@@ -24,9 +24,30 @@ typedef struct _W32K_IME_HOTKEY
     HKL Layout;
 } W32K_IME_HOTKEY, *PW32K_IME_HOTKEY;
 
-static LIST_ENTRY W32kImeHotKeys = { &W32kImeHotKeys, &W32kImeHotKeys };
-/* FIXME: the status window setting starts shown instead of being read from the user's Input Method settings */
-static BOOL W32kImeShowStatus = TRUE;
+typedef struct _W32K_IME_HOTKEY_SESSION
+{
+    LIST_ENTRY W32kImeHotKeys;
+    /* FIXME: the status window setting starts shown instead of being read from the user's Input Method settings */
+    BOOL W32kImeShowStatus;
+} W32K_IME_HOTKEY_SESSION;
+
+static
+VOID
+NTAPI
+W32kInitializeImeHotKeySession(
+    _Inout_ PVOID Part)
+{
+    W32K_IME_HOTKEY_SESSION *Session = Part;
+
+    InitializeListHead(&Session->W32kImeHotKeys);
+    Session->W32kImeShowStatus = TRUE;
+}
+
+W32K_DEFINE_SESSION_PART(W32kImeHotKeySession, W32K_IME_HOTKEY_SESSION, W32kInitializeImeHotKeySession);
+
+#define W32kImeHotKeySessionOf() W32K_FULL_SESSION(W32kImeHotKeySession, W32K_IME_HOTKEY_SESSION)
+#define W32kImeHotKeys (W32kImeHotKeySessionOf()->W32kImeHotKeys)
+#define W32kImeShowStatus (W32kImeHotKeySessionOf()->W32kImeShowStatus)
 
 static
 BOOLEAN
@@ -262,13 +283,16 @@ VOID
 NTAPI
 NtUserNotifyIMEStatus(
     _In_ HWND Handle,
-    _In_ UINT Status)
+    _In_ UINT Status,
+    _In_ DWORD Mode)
 {
     PW32K_WINDOW Window;
 
     PAGED_CODE();
 
     UNREFERENCED_PARAMETER(Status);
+    /* FIXME: the meaning of the third argument is not measured */
+    UNREFERENCED_PARAMETER(Mode);
 
     W32kEnterUserShared();
     Window = W32kValidateWindow(Handle);
@@ -276,4 +300,171 @@ NtUserNotifyIMEStatus(
     W32kLeaveUser();
     if (Window == NULL)
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+}
+
+/* TODO: the per-user IMM state user32 asks to refresh; IMM stays off for every user (SM_IMMENABLED 0) */
+BOOL
+APIENTRY
+NtUserUpdatePerUserImmEnabling(VOID)
+{
+    PAGED_CODE();
+    return TRUE;
+}
+
+/* The IME window of a thread is owned by the top-level window of the focus it serves, so it stays above it */
+BOOL
+APIENTRY
+NtUserSetImeOwnerWindow(
+    _In_ HWND ImeHandle,
+    _In_opt_ HWND OwnerHandle)
+{
+    PW32K_WINDOW Current;
+    PW32K_WINDOW Owner = NULL;
+    PW32K_WINDOW Ime;
+    HWND TopLevel;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Ime = W32kValidateWindow(ImeHandle);
+    if (Ime == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    /* FIXME: whether the IME window of another thread may be given an owner is not measured; it is refused */
+    if (Ime->Thread != W32kGetCurrentThread())
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    if (OwnerHandle != NULL)
+    {
+        TopLevel = W32kTopLevelWindow(OwnerHandle);
+        Owner = (TopLevel != NULL) ? W32kValidateWindow(TopLevel) : NULL;
+        if (Owner == NULL)
+        {
+            W32kLeaveUser();
+            W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+            return FALSE;
+        }
+        for (Current = Owner; Current != NULL; Current = Current->Owner)
+        {
+            if (Current == Ime)
+            {
+                W32kLeaveUser();
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
+                return FALSE;
+            }
+        }
+    }
+    Ime->Owner = Owner;
+    W32kUpdateWindowView(Ime);
+    W32kLeaveUser();
+    return TRUE;
+}
+
+/* TODO: showing or hiding the status windows of the thread's IME windows; the setting is only reported */
+BOOL
+APIENTRY
+NtUserCheckImeShowStatusInThread(
+    _In_ HWND Handle)
+{
+    PW32K_WINDOW Window;
+    BOOL Show;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (Window->Thread != W32kGetCurrentThread())
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    Show = W32kImeShowStatus;
+    W32kLeaveUser();
+    return Show;
+}
+
+/* TODO: the IME information the window station keeps for each keyboard layout; no layout has an IME, so every query fails */
+BOOL
+APIENTRY
+NtUserGetImeInfoEx(
+    _Inout_ PVOID ImeInfo,
+    _In_ DWORD InfoClass)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(InfoClass);
+    if (ImeInfo == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    W32kSetLastError(ERROR_NOT_FOUND);
+    return FALSE;
+}
+
+/* TODO: the IME information the window station keeps for each keyboard layout; its layout is not measured, so none is stored */
+BOOL
+APIENTRY
+NtUserSetImeInfoEx(
+    _In_ PVOID ImeInfo)
+{
+    PAGED_CODE();
+
+    if (ImeInfo == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    W32kSetLastError(ERROR_NOT_FOUND);
+    return FALSE;
+}
+
+/* FIXME: the arguments are not measured: the open state and the conversion mode a keyboard layout reports stand in */
+BOOL
+APIENTRY
+NtUserNlsKbdSendIMENotification(
+    _In_ DWORD Open,
+    _In_ DWORD Conversion)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Open);
+    UNREFERENCED_PARAMETER(Conversion);
+    /* TODO: telling the IME of the focus thread; no IME is loaded for a keyboard layout */
+    return TRUE;
+}
+
+/* FIXME: the arguments are not measured: the layout and the previous layout of the calling thread stand in */
+BOOL
+APIENTRY
+NtUserSetThreadLayoutHandles(
+    _In_opt_ HKL Layout,
+    _In_opt_ HKL Previous)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Layout);
+    UNREFERENCED_PARAMETER(Previous);
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    /* TODO: the layout handles a thread keeps apart from its active keyboard layout */
+    return TRUE;
 }

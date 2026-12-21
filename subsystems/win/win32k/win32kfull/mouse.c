@@ -86,12 +86,14 @@ static
 WORD
 W32kMouseKeyFlags(VOID)
 {
+    BOOLEAN Swapped = W32kGetSystemMetric(SM_SWAPBUTTON) != 0;
     WORD Flags = 0;
 
+    /* The asynchronous state keeps the physical buttons, the messages carry the logical ones */
     if (W32kIsAsyncKeyDown(VK_LBUTTON))
-        Flags |= MK_LBUTTON;
+        Flags |= Swapped ? MK_RBUTTON : MK_LBUTTON;
     if (W32kIsAsyncKeyDown(VK_RBUTTON))
-        Flags |= MK_RBUTTON;
+        Flags |= Swapped ? MK_LBUTTON : MK_RBUTTON;
     if (W32kIsAsyncKeyDown(VK_SHIFT))
         Flags |= MK_SHIFT;
     if (W32kIsAsyncKeyDown(VK_CONTROL))
@@ -106,8 +108,17 @@ W32kMouseKeyFlags(VOID)
 }
 
 /* The last 64 cursor positions of mouse moves, newest at W32kCursorHistoryLatest, as GetMouseMovePointsEx reads them */
-static MOUSEMOVEPOINT W32kCursorHistory[64];
-static ULONG W32kCursorHistoryLatest;
+typedef struct _W32K_CURSOR_HISTORY_SESSION
+{
+    MOUSEMOVEPOINT W32kCursorHistory[64];
+    ULONG W32kCursorHistoryLatest;
+} W32K_CURSOR_HISTORY_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kCursorHistorySession, W32K_CURSOR_HISTORY_SESSION, NULL);
+
+#define W32kCursorHistorySessionOf() W32K_FULL_SESSION(W32kCursorHistorySession, W32K_CURSOR_HISTORY_SESSION)
+#define W32kCursorHistory (W32kCursorHistorySessionOf()->W32kCursorHistory)
+#define W32kCursorHistoryLatest (W32kCursorHistorySessionOf()->W32kCursorHistoryLatest)
 
 static
 VOID
@@ -150,6 +161,10 @@ W32kPostMouseMove(
         return;
     Input = W32kWindowInput(Target);
     if (Input == NULL)
+        return;
+    W32kSetPointerQueue(Input);
+    W32kRefreshScreenPointer(FALSE);
+    if (Source->originId == IMO_INJECTED && !W32kInjectedInputAllowed(Target))
         return;
     if (Coalesce && !IsListEmpty(&Input->Messages))
     {
@@ -315,6 +330,11 @@ W32kMouseEvent(
     BOOLEAN Injected = (Device == NULL);
     INPUT_MESSAGE_SOURCE Source = { IMDT_MOUSE, Injected ? IMO_INJECTED : IMO_HARDWARE };
     BOOLEAN NoLegacy;
+    BOOLEAN Swapped;
+    UINT LeftDown;
+    UINT LeftUp;
+    UINT RightDown;
+    UINT RightUp;
     RAWMOUSE Converted;
     LONG Width;
     LONG Height;
@@ -332,8 +352,16 @@ W32kMouseEvent(
     }
     NoLegacy = W32kDeliverRawInput(RIM_TYPEMOUSE, Device, Raw, sizeof(*Raw), Time);
 
-    /* TODO: the last input time for GetLastInputInfo */
-    /* TODO: SwapMouseButton exchanges the left and right buttons */
+    W32kUpdateLastInputTime();
+    /* FIXME: injected mouse input ends the cursor suppression as device input does until measured */
+    W32kMouseInputShowsCursor();
+    W32kRefreshScreenPointer(FALSE);
+    /* SwapMouseButton: the physical left button sends the right button messages and the other way round */
+    Swapped = W32kGetSystemMetric(SM_SWAPBUTTON) != 0;
+    LeftDown = Swapped ? WM_RBUTTONDOWN : WM_LBUTTONDOWN;
+    LeftUp = Swapped ? WM_RBUTTONUP : WM_LBUTTONUP;
+    RightDown = Swapped ? WM_LBUTTONDOWN : WM_RBUTTONDOWN;
+    RightUp = Swapped ? WM_LBUTTONUP : WM_RBUTTONUP;
     if (Flags & MOUSEEVENTF_MOVE)
     {
         W32kGetCursorPosition(&Point);
@@ -371,14 +399,14 @@ W32kMouseEvent(
                 W32kPostMouseMove(Desktop, Point, Time, Mouse->dwExtraInfo, !(Flags & MOUSEEVENTF_MOVE_NOCOALESCE), &Source);
         }
     }
-    if ((Flags & MOUSEEVENTF_LEFTDOWN) && !W32kMouseHookBlocks(WM_LBUTTONDOWN, NULL, 0, Time, Mouse->dwExtraInfo, Injected))
-        W32kMouseButton(Desktop, NoLegacy, VK_LBUTTON, TRUE, WM_LBUTTONDOWN, 0, Time, Mouse->dwExtraInfo, &Source);
-    if ((Flags & MOUSEEVENTF_LEFTUP) && !W32kMouseHookBlocks(WM_LBUTTONUP, NULL, 0, Time, Mouse->dwExtraInfo, Injected))
-        W32kMouseButton(Desktop, NoLegacy, VK_LBUTTON, FALSE, WM_LBUTTONUP, 0, Time, Mouse->dwExtraInfo, &Source);
-    if ((Flags & MOUSEEVENTF_RIGHTDOWN) && !W32kMouseHookBlocks(WM_RBUTTONDOWN, NULL, 0, Time, Mouse->dwExtraInfo, Injected))
-        W32kMouseButton(Desktop, NoLegacy, VK_RBUTTON, TRUE, WM_RBUTTONDOWN, 0, Time, Mouse->dwExtraInfo, &Source);
-    if ((Flags & MOUSEEVENTF_RIGHTUP) && !W32kMouseHookBlocks(WM_RBUTTONUP, NULL, 0, Time, Mouse->dwExtraInfo, Injected))
-        W32kMouseButton(Desktop, NoLegacy, VK_RBUTTON, FALSE, WM_RBUTTONUP, 0, Time, Mouse->dwExtraInfo, &Source);
+    if ((Flags & MOUSEEVENTF_LEFTDOWN) && !W32kMouseHookBlocks(LeftDown, NULL, 0, Time, Mouse->dwExtraInfo, Injected))
+        W32kMouseButton(Desktop, NoLegacy, VK_LBUTTON, TRUE, LeftDown, 0, Time, Mouse->dwExtraInfo, &Source);
+    if ((Flags & MOUSEEVENTF_LEFTUP) && !W32kMouseHookBlocks(LeftUp, NULL, 0, Time, Mouse->dwExtraInfo, Injected))
+        W32kMouseButton(Desktop, NoLegacy, VK_LBUTTON, FALSE, LeftUp, 0, Time, Mouse->dwExtraInfo, &Source);
+    if ((Flags & MOUSEEVENTF_RIGHTDOWN) && !W32kMouseHookBlocks(RightDown, NULL, 0, Time, Mouse->dwExtraInfo, Injected))
+        W32kMouseButton(Desktop, NoLegacy, VK_RBUTTON, TRUE, RightDown, 0, Time, Mouse->dwExtraInfo, &Source);
+    if ((Flags & MOUSEEVENTF_RIGHTUP) && !W32kMouseHookBlocks(RightUp, NULL, 0, Time, Mouse->dwExtraInfo, Injected))
+        W32kMouseButton(Desktop, NoLegacy, VK_RBUTTON, FALSE, RightUp, 0, Time, Mouse->dwExtraInfo, &Source);
     if ((Flags & MOUSEEVENTF_MIDDLEDOWN) && !W32kMouseHookBlocks(WM_MBUTTONDOWN, NULL, 0, Time, Mouse->dwExtraInfo, Injected))
         W32kMouseButton(Desktop, NoLegacy, VK_MBUTTON, TRUE, WM_MBUTTONDOWN, 0, Time, Mouse->dwExtraInfo, &Source);
     if ((Flags & MOUSEEVENTF_MIDDLEUP) && !W32kMouseHookBlocks(WM_MBUTTONUP, NULL, 0, Time, Mouse->dwExtraInfo, Injected))
@@ -410,12 +438,16 @@ W32kPromotedTouchEvent(
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
     PW32K_DESKTOP Desktop = W32Thread != NULL ? W32Thread->Desktop : W32kGetInputDesktop();
     INPUT_MESSAGE_SOURCE Source = { IMDT_TOUCH, IMO_INJECTED };
+    UCHAR Primary;
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT((Buttons & ~(MOUSEEVENTF_LEFTDOWN | MOUSEEVENTF_LEFTUP)) == 0);
 
     if (W32kInputBlocked(TRUE))
         return;
+    /* TODO: the EnableCursorSuppression policy value that keeps the cursor shown under touch */
+    W32kSetCursorSuppressed(TRUE);
+    W32kRefreshScreenPointer(FALSE);
     if (Move)
     {
         W32kClampCursorPosition(&Point);
@@ -426,12 +458,14 @@ W32kPromotedTouchEvent(
             W32kPostMouseMove(Desktop, Point, Time, W32K_TOUCH_PROMOTED_EXTRA_INFO, TRUE, &Source);
         }
     }
+    /* FIXME: the button a touch contact presses with swapped mouse buttons is not measured; it is the primary one here */
+    Primary = (W32kGetSystemMetric(SM_SWAPBUTTON) != 0) ? VK_RBUTTON : VK_LBUTTON;
     if ((Buttons & MOUSEEVENTF_LEFTDOWN) &&
         !W32kMouseHookBlocks(WM_LBUTTONDOWN, NULL, 0, Time, W32K_TOUCH_PROMOTED_EXTRA_INFO, TRUE))
-        W32kMouseButton(Desktop, FALSE, VK_LBUTTON, TRUE, WM_LBUTTONDOWN, 0, Time, W32K_TOUCH_PROMOTED_EXTRA_INFO, &Source);
+        W32kMouseButton(Desktop, FALSE, Primary, TRUE, WM_LBUTTONDOWN, 0, Time, W32K_TOUCH_PROMOTED_EXTRA_INFO, &Source);
     if ((Buttons & MOUSEEVENTF_LEFTUP) &&
         !W32kMouseHookBlocks(WM_LBUTTONUP, NULL, 0, Time, W32K_TOUCH_PROMOTED_EXTRA_INFO, TRUE))
-        W32kMouseButton(Desktop, FALSE, VK_LBUTTON, FALSE, WM_LBUTTONUP, 0, Time, W32K_TOUCH_PROMOTED_EXTRA_INFO, &Source);
+        W32kMouseButton(Desktop, FALSE, Primary, FALSE, WM_LBUTTONUP, 0, Time, W32K_TOUCH_PROMOTED_EXTRA_INFO, &Source);
 }
 
 static
@@ -557,9 +591,12 @@ W32kTranslateInputLocked(
     W32K_THREAD_LOCK WindowLock;
     W32K_POOL_LOCK BusyLock;
     PW32K_WINDOW Window;
+    PW32K_WINDOW Below;
     BOOLEAN Eat = FALSE;
+    LONG BelowHitTest;
     LONG HitTest;
     UINT Message;
+    POINT Client;
     MSG Raw;
 
     ASSERT(W32kIsUserLockedExclusive());
@@ -597,9 +634,31 @@ W32kTranslateInputLocked(
         W32kThreadUnlock(&WindowLock);
         return FALSE;
     }
-    /* FIXME: HTTRANSPARENT does not pass the message to the window below; it is taken as HTCLIENT */
     if (HitTest == HTTRANSPARENT)
-        HitTest = HTCLIENT;
+    {
+        Below = W32kValidateWindow(W32kWindowFromPointBelowLocked(W32kGetDesktopWindow(Window->Desktop), Raw.pt,
+                                                                  Window, &BelowHitTest));
+        if (Entry->Dead || !W32kWindowAlive(Window))
+        {
+            W32kFinishMouseTranslation(Entry, Window, TRUE, &BusyLock);
+            W32kThreadUnlock(&WindowLock);
+            return FALSE;
+        }
+        if (W32kWindowAlive(Below) && Below->Thread == Queue->Thread)
+        {
+            W32kThreadUnlock(&WindowLock);
+            Window = Below;
+            W32kThreadLock(Window, &WindowLock);
+            Raw.hwnd = W32kWindowHandle(Window);
+            Entry->Message.hwnd = Raw.hwnd;
+            HitTest = BelowHitTest;
+        }
+        else
+        {
+            /* FIXME: a window of another thread below a transparent one does not get the message; the transparent window takes it in its client area */
+            HitTest = HTCLIENT;
+        }
+    }
 
     Message = Raw.message;
     if (W32kIsButtonDown(Raw.message) && HitTest != HTERROR)
@@ -627,9 +686,10 @@ W32kTranslateInputLocked(
     }
     else if (HitTest == HTCLIENT)
     {
+        Client = Raw.pt;
+        W32kScreenToClientPoint(Window, &Client);
         Entry->Message.message = Message;
-        Entry->Message.lParam = MAKELPARAM((WORD)(Raw.pt.x - Window->ClientRect.left),
-                                           (WORD)(Raw.pt.y - Window->ClientRect.top));
+        Entry->Message.lParam = MAKELPARAM((WORD)Client.x, (WORD)Client.y);
     }
     else
     {
@@ -687,8 +747,14 @@ NtUserSetCursorPos(
 {
     PAGED_CODE();
 
-    /* TODO: refuse a caller without WINSTA_WRITEATTRIBUTES or whose desktop is not the input desktop */
     W32kEnterUserExclusive();
+    /* FIXME: the last error of a refused caller stands in until measured */
+    if (!W32kHasWindowStationAccess(WINSTA_WRITEATTRIBUTES) || !W32kIsOnInputDesktop())
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
     W32kSetCursorPosLocked(X, Y);
     W32kLeaveUser();
     return TRUE;
@@ -809,6 +875,7 @@ W32kUpdateMouseTracking(
     HWND Under;
     LONG HitTest;
     POINT Position;
+    POINT Client;
     LONG HoverWidth;
     LONG HoverHeight;
 
@@ -845,10 +912,10 @@ W32kUpdateMouseTracking(
         }
         else
         {
+            Client = Position;
+            W32kScreenToClientPoint(Track, &Client);
             if (HitTest == HTCLIENT)
-                W32kTrackPost(Track, WM_MOUSEHOVER, W32kMouseKeyFlags(),
-                                      MAKELPARAM((WORD)(Position.x - Track->ClientRect.left),
-                                                 (WORD)(Position.y - Track->ClientRect.top)));
+                W32kTrackPost(Track, WM_MOUSEHOVER, W32kMouseKeyFlags(), MAKELPARAM((WORD)Client.x, (WORD)Client.y));
             else if (Tracking->dwFlags & TME_NONCLIENT)
                 W32kTrackPost(Track, WM_NCMOUSEHOVER, (WPARAM)HitTest,
                                       MAKELPARAM((WORD)Position.x, (WORD)Position.y));
@@ -1123,6 +1190,58 @@ NtUserEnableMouseInPointer(
     if (!Result)
         W32kSetLastError(ERROR_ACCESS_DENIED);
     return Result;
+}
+
+/* FIXME: what the promotion switches change in mouse delivery is not measured; the process keeps them */
+static
+BOOL
+W32kSetMouseInPointerPromotion(
+    _In_ BOOLEAN Automatic,
+    _In_ BOOL Enable)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_FULL_PROCESS FullProcess;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    Status = W32kEnsureThreadState(W32Thread);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kLeaveUser();
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    FullProcess = W32kFullProcess(W32Thread->Process);
+    ASSERT(FullProcess != NULL);
+    if (Automatic)
+        FullProcess->MouseInPointerAutoPromote = Enable != FALSE;
+    else
+        FullProcess->MouseInPointerPromote = Enable != FALSE;
+    W32kLeaveUser();
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserAutoPromoteMouseInPointer(
+    _In_ BOOL Enable)
+{
+    return W32kSetMouseInPointerPromotion(TRUE, Enable);
+}
+
+BOOL
+APIENTRY
+NtUserPromoteMouseInPointer(
+    _In_ BOOL Enable)
+{
+    return W32kSetMouseInPointerPromotion(FALSE, Enable);
 }
 
 BOOL

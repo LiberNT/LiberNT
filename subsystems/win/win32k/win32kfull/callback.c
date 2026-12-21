@@ -601,13 +601,71 @@ W32kCallWindowProc(
     return Result;
 }
 
+/* Calls a procedure of the client that belongs to no window, with no message data to marshal */
+LRESULT
+W32kCallClientProc(
+    _In_ ULONG_PTR Proc,
+    _In_opt_ HWND Handle,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    W32K_WIN_PROC_PARAMS Params;
+    PW32K_QUEUE Queue;
+    PVOID Output;
+    ULONG OutputLength;
+    LRESULT Result = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Proc != 0);
+    ASSERT(W32kGetCurrentThread() != NULL);
+
+    Queue = W32kThreadQueue(W32kGetCurrentThread());
+    ASSERT(Queue != NULL);
+    if (Queue->RecursionCount > W32K_MAX_WINPROC_RECURSION)
+        return 0;
+
+    RtlZeroMemory(&Params, sizeof(Params));
+    Params.Func = Proc;
+    Params.Window = Handle;
+    Params.Message = Message;
+    Params.WParam = WParam;
+    Params.LParam = LParam;
+    Params.Mapping = W32K_WMCHAR_MAP_CALLWINDOWPROC;
+    Params.DpiContext = W32kWindowDpiContext(Handle != NULL ? W32kValidateWindow(Handle) : NULL);
+    W32kResolveProc(Params.Func, &Params.ProcA, &Params.ProcW);
+
+    Queue->RecursionCount++;
+    Status = W32kCallClient(W32kCallbackWinProc, &Params, sizeof(Params), &Output, &OutputLength);
+    Queue->RecursionCount--;
+    if (NT_SUCCESS(Status) && Output != NULL && OutputLength >= sizeof(LRESULT))
+    {
+        _SEH2_TRY
+        {
+            ProbeForRead(Output, sizeof(LRESULT), sizeof(UCHAR));
+            Result = *(LRESULT *)Output;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Result = 0;
+        }
+        _SEH2_END;
+    }
+    return Result;
+}
+
 SIZE_T
 W32kKernelLParamSize(
     _In_ UINT Message,
-    _In_ WPARAM WParam)
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
 {
     switch (Message)
     {
+        case WM_SETTINGCHANGE:
+            return W32kStringBytes((PCWSTR)LParam);
         case WM_NCCALCSIZE:
             return WParam ? sizeof(NCCALCSIZE_PARAMS) + sizeof(WINDOWPOS) : sizeof(RECT);
         case WM_GETMINMAXINFO:

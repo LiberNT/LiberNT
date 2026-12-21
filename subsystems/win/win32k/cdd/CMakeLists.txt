@@ -14,9 +14,9 @@ add_library(cdd MODULE
     ${SOURCE}
     cdd.rc)
 
-set_module_type(cdd kerneldll ENTRYPOINT RcddEnableDriver 12)
+set_module_type(cdd kerneldll ENTRYPOINT DriverEntry 8)
 add_pch(cdd cdd.h SOURCE)
-target_link_libraries(cdd libcntpr)
+target_link_libraries(cdd wdmsec libcntpr)
 add_importlibs(cdd win32k ntoskrnl hal)
 add_dependencies(cdd psdk)
 add_cd_file(TARGET cdd DESTINATION reactos/system32 FOR all)

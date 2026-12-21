@@ -26,8 +26,17 @@ extern const struct gdi_dc_funcs font_driver;
 
 static char W32kFontDebugSlots[W32K_FONT_DEBUG_SLOTS][W32K_FONT_DEBUG_CHARS];
 static LONG W32kFontDebugNext;
-static LONG W32kFontLoadState;
-static KEVENT W32kFontLoadedEvent;
+typedef struct _W32K_FONT_LOAD_SESSION
+{
+    LONG W32kFontLoadState;
+    KEVENT W32kFontLoadedEvent;
+} W32K_FONT_LOAD_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kFontLoadSession, W32K_FONT_LOAD_SESSION, NULL);
+
+#define W32kFontLoadSessionOf() W32K_FULL_SESSION(W32kFontLoadSession, W32K_FONT_LOAD_SESSION)
+#define W32kFontLoadState (W32kFontLoadSessionOf()->W32kFontLoadState)
+#define W32kFontLoadedEvent (W32kFontLoadSessionOf()->W32kFontLoadedEvent)
 
 PVOID
 W32kFontAlloc(
@@ -318,6 +327,19 @@ W32kFontEnsureLoaded(VOID)
     ASSERT(State == W32K_FONT_LOADING || State == W32K_FONT_LOADED);
     if (State == W32K_FONT_LOADING)
         KeWaitForSingleObject(&W32kFontLoadedEvent, Executive, KernelMode, FALSE, NULL);
+}
+
+/* FIXME: the remote form, which LoadRemoteFonts asks for, loads the same fonts as the local one */
+NTSTATUS
+APIENTRY
+NtUserLW_LoadFonts(
+    _In_ BOOL Remote)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Remote);
+    W32kFontEnsureLoaded();
+    return STATUS_SUCCESS;
 }
 
 static

@@ -30,8 +30,8 @@ W32kDragQueryTarget(
         return FALSE;
 
     Screen = Drop->ptDrop;
-    Point.x = Screen.x - Window->ClientRect.left;
-    Point.y = Screen.y - Window->ClientRect.top;
+    Point = Screen;
+    W32kScreenToClientPoint(Window, &Point);
     Handle = W32kChildWindowFromPointLocked(Window, Point, CWP_SKIPINVISIBLE, FALSE);
     if (Handle == NULL)
         return FALSE;

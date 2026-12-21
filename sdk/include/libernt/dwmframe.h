@@ -303,6 +303,7 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_WINDOW_NC_SHADOW 0x80000000u
 
 /* Private window properties shared by UXTheme, win32k and the compositor. */
+#define DWM_PROP_PREFIX               L"LiberNT.Dwm."
 #define DWM_PROP_SYSTEM_BACKDROP_TYPE L"LiberNT.Dwm.SystemBackdropType"
 #define DWM_PROP_UXTHEME_BACKDROP_TYPE L"LiberNT.Dwm.UxthemeBackdropType"
 #define DWM_PROP_BACKDROP_OPACITY     L"LiberNT.Dwm.BackdropOpacity"
@@ -316,6 +317,7 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_PROP_TEXT_COLOR           L"LiberNT.Dwm.TextColor"
 #define DWM_PROP_MICA_EFFECT          L"LiberNT.Dwm.MicaEffect"
 #define DWM_PROP_NC_RTL_LAYOUT        L"LiberNT.Dwm.NcRtlLayout"
+#define DWM_PROP_IMMERSIVE_DARK_MODE  L"LiberNT.Dwm.ImmersiveDarkMode"
 #define DWM_PROP_BACKDROP_NC_EXTEND   L"LiberNT.Dwm.BackdropNcExtend"
 #define DWM_PROP_BACKDROP_NC_EXTEND_LEFT L"LiberNT.Dwm.BackdropNcExtendLeft"
 #define DWM_PROP_BACKDROP_NC_EXTEND_RIGHT L"LiberNT.Dwm.BackdropNcExtendRight"
@@ -399,6 +401,8 @@ DwmScaleBlur(ULONG Radius, ULONG_PTR Scale)
 #define DWM_PROP_CLOSE_TRANSITION     L"LiberNT.Dwm.CloseTransition"
 #define DWM_PROP_CLOSE_TRANSITION_CURVE L"LiberNT.Dwm.CloseTransitionCurve"
 #define DWM_PROP_CLOSE_TRANSITION_PROGRESS L"LiberNT.Dwm.CloseTransitionProgress"
+/* On a window: DWMWA_TRANSITIONS_FORCEDISABLED, non-zero = no transition */
+#define DWM_PROP_TRANSITIONS_DISABLED L"LiberNT.Dwm.TransitionsDisabled"
 #define DWM_PROP_OPEN_TRANSITION_CURVE L"LiberNT.Dwm.OpenTransitionCurve"
 #define DWM_TRANSITION_CURVE(X1, Y1, X2, Y2) \
     ((((ULONG)(X1) & 0xFFu) << 24) | (((ULONG)(Y1) & 0xFFu) << 16) | (((ULONG)(X2) & 0xFFu) << 8) | ((ULONG)(Y2) & 0xFFu))
@@ -637,6 +641,7 @@ typedef struct _DWM_FRAME_HEADER
     ULONGLONG ChromeRequest;
     ULONGLONG ChromeWindow;
     ULONG Displays;           /* out: displays the desktop is on, each of a duplicated group */
+    ULONG PointerSoftware;    /* out: draw the pointer into frames even with a hardware pointer */
 } DWM_FRAME_HEADER, *PDWM_FRAME_HEADER;
 
 #define DWM_DEFERRED_RETRY_MS 200

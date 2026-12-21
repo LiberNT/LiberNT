@@ -24,6 +24,7 @@
 #include "controls.h"
 #include "imm.h"
 #include "immdev.h"
+#include "rimext.h"
 #include "wine/debug.h"
 
 
@@ -193,6 +194,71 @@ static NTSTATUS WINAPI User32DragDropPost( void *args, ULONG size )
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS WINAPI User32LoadWallpaper( void *args, ULONG size )
+{
+    const struct load_wallpaper_params *params = args;
+    WCHAR path[MAX_PATH];
+    HBITMAP ret;
+
+    if (size < sizeof(*params)) return STATUS_INVALID_PARAMETER;
+    memcpy( path, params->path, sizeof(path) );
+    path[MAX_PATH - 1] = 0;
+    ret = load_wallpaper_bitmap( path, params->flags );
+    if (!ret) return STATUS_NO_MEMORY;
+    return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
+}
+
+static NTSTATUS WINAPI User32LoadCursorFile( void *args, ULONG size )
+{
+    const struct load_cursor_file_params *params = args;
+    WCHAR path[MAX_PATH], source[MAX_PATH];
+    HCURSOR ret = 0;
+    DWORD len;
+
+    if (size < sizeof(*params)) return STATUS_INVALID_PARAMETER;
+    memcpy( source, params->path, sizeof(source) );
+    source[MAX_PATH - 1] = 0;
+    /* TODO: the CursorBaseSize of the scheme sizes the cursors */
+    if (source[0])
+    {
+        len = ExpandEnvironmentStringsW( source, path, ARRAY_SIZE(path) );
+        if (len && len <= ARRAY_SIZE(path))
+            ret = LoadImageW( 0, path, IMAGE_CURSOR, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE );
+    }
+    if (!ret) ret = LoadImageW( 0, MAKEINTRESOURCEW( params->id ), IMAGE_CURSOR, 0, 0, LR_DEFAULTSIZE );
+    if (!ret) return STATUS_NO_MEMORY;
+    return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
+}
+
+static NTSTATUS WINAPI User32LoadApiHookModule( void *args, ULONG size )
+{
+    const struct load_api_hook_module_params *params = args;
+    WCHAR module[MAX_PATH], function[MAX_PATH];
+    BOOL ret;
+
+    if (size < sizeof(*params)) return STATUS_INVALID_PARAMETER;
+    memcpy( module, params->module, sizeof(module) );
+    memcpy( function, params->function, sizeof(function) );
+    module[MAX_PATH - 1] = 0;
+    function[MAX_PATH - 1] = 0;
+    ret = UserApiHookLoadModule( module, function );
+    return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
+}
+
+static NTSTATUS WINAPI User32RimDeviceChange( void *args, ULONG size )
+{
+    const struct rim_device_change_params *params = args;
+    RIMDEVCHANGECALLBACKPROC callback;
+    BOOL ret;
+
+    if (size < sizeof(*params)) return STATUS_INVALID_PARAMETER;
+    callback = (RIMDEVCHANGECALLBACKPROC)(ULONG_PTR)params->callback;
+    ret = callback( (HANDLE)(ULONG_PTR)params->rim, (HANDLE)(ULONG_PTR)params->device, params->identity,
+                    params->code, params->device_type, params->input_type, params->usage, params->usage_page,
+                    (void *)(ULONG_PTR)params->context );
+    return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
+}
+
 static KERNEL_CALLBACK_PROC kernel_callback_table[NtUserCallCount] =
 {
 #define USER32_CALLBACK_ENTRY(name) User32##name,
@@ -265,6 +331,7 @@ BOOL WINAPI DllMain( HINSTANCE inst, DWORD reason, LPVOID reserved )
  */
 BOOL WINAPI ExitWindowsEx( UINT flags, DWORD reason )
 {
+    /* FIXME: runs wineboot, which LiberNT does not ship; the request belongs to the user server of csrss */
     WCHAR app[MAX_PATH];
     WCHAR cmdline[MAX_PATH + 64];
     PROCESS_INFORMATION pi;
@@ -303,9 +370,7 @@ BOOL WINAPI ExitWindowsEx( UINT flags, DWORD reason )
  */
 BOOL WINAPI LockWorkStation(void)
 {
-    TRACE(": stub\n");
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-    return FALSE;
+    return NtUserLockWorkStation();
 }
 
 /***********************************************************************

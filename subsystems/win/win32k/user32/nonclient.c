@@ -61,10 +61,6 @@ LRESULT NC_HandleSysCommand( HWND hwnd, WPARAM wParam, LPARAM lParam )
 
     switch (wParam & 0xfff0)
     {
-    case SC_TASKLIST:
-        WinExec( "taskman.exe", SW_SHOWNORMAL );
-        break;
-
     case SC_SCREENSAVE:
         if (wParam == SC_ABOUTWINE)
         {

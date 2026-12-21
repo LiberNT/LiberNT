@@ -6,19 +6,85 @@
  */
 
 #include "w32kbasep.h"
+#include <ntddkbd.h>
 
 #define W32K_TAG_INPUT_QUEUE 'qI3W'
 
-static PW32K_USER_OBJECT W32kSystemCursors[W32kSystemCursorCount];
-static PW32K_USER_OBJECT W32kScreenCursor;
-static PW32K_INPUT_QUEUE W32kForegroundInput;
-static UCHAR W32kAsyncKeyState[256];
-static POINT W32kCursorPosition;
-static BOOLEAN W32kCursorPositionSet;
-static RECT W32kCursorClip;
-static BOOLEAN W32kCursorClipped;
+typedef struct _W32K_INPUT_SESSION
+{
+    PW32K_USER_OBJECT W32kSystemCursors[W32kSystemCursorCount];
+    PW32K_USER_OBJECT W32kScreenCursor;
+    BOOLEAN W32kScreenCursorShown;
+    BOOLEAN W32kMousePointing;
+    BOOLEAN W32kSystemCursorHidden;
+    BOOLEAN W32kCursorVanished;
+    BOOLEAN W32kMouseKeepsSuppression;
+    PW32K_INPUT_QUEUE W32kPointerQueue;
+    PW32K_INPUT_QUEUE W32kForegroundInput;
+    UCHAR W32kAsyncKeyState[256];
+    POINT W32kCursorPosition;
+    BOOLEAN W32kCursorPositionSet;
+    RECT W32kCursorClip;
+    BOOLEAN W32kCursorClipped;
+    RECT W32kCursorLock;
+    BOOLEAN W32kCursorLocked;
+    ULONG W32kLastInputTime;
+    USHORT W32kKeyboardIndicators;
+    BOOLEAN W32kOneCoreTransformMode;
+} W32K_INPUT_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kInputSession, W32K_INPUT_SESSION, NULL);
+
+#define W32kInputSessionOf() W32K_BASE_SESSION(W32kInputSession, W32K_INPUT_SESSION)
+#define W32kSystemCursors (W32kInputSessionOf()->W32kSystemCursors)
+#define W32kScreenCursor (W32kInputSessionOf()->W32kScreenCursor)
+#define W32kScreenCursorShown (W32kInputSessionOf()->W32kScreenCursorShown)
+#define W32kMousePointing (W32kInputSessionOf()->W32kMousePointing)
+#define W32kSystemCursorHidden (W32kInputSessionOf()->W32kSystemCursorHidden)
+#define W32kCursorVanished (W32kInputSessionOf()->W32kCursorVanished)
+#define W32kMouseKeepsSuppression (W32kInputSessionOf()->W32kMouseKeepsSuppression)
+#define W32kPointerQueue (W32kInputSessionOf()->W32kPointerQueue)
+#define W32kForegroundInput (W32kInputSessionOf()->W32kForegroundInput)
+#define W32kAsyncKeyState (W32kInputSessionOf()->W32kAsyncKeyState)
+#define W32kCursorPosition (W32kInputSessionOf()->W32kCursorPosition)
+#define W32kCursorPositionSet (W32kInputSessionOf()->W32kCursorPositionSet)
+#define W32kCursorClip (W32kInputSessionOf()->W32kCursorClip)
+#define W32kCursorClipped (W32kInputSessionOf()->W32kCursorClipped)
+#define W32kCursorLock (W32kInputSessionOf()->W32kCursorLock)
+#define W32kCursorLocked (W32kInputSessionOf()->W32kCursorLocked)
+#define W32kLastInputTime (W32kInputSessionOf()->W32kLastInputTime)
+#define W32kKeyboardIndicators (W32kInputSessionOf()->W32kKeyboardIndicators)
+
+#define W32K_LOCK_INDICATORS (KEYBOARD_CAPS_LOCK_ON | KEYBOARD_NUM_LOCK_ON | KEYBOARD_SCROLL_LOCK_ON)
 
 #define W32K_KEY_PRESSED 0x01
+
+/* The tick of the last keyboard or mouse event, which GetLastInputInfo reads from KUSER_SHARED_DATA */
+VOID
+NTAPI
+W32kUpdateLastInputTime(VOID)
+{
+    ULARGE_INTEGER Ticks;
+    ULONG Tick;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Ticks.QuadPart = SharedUserData->TickCountQuad;
+    Tick = (ULONG)((Ticks.QuadPart * SharedUserData->TickCountMultiplier) >> 24);
+    W32kLastInputTime = Tick;
+    /* FIXME: every session writes the one system-wide LastSystemRITEventTickCount */
+    RtlSetSystemGlobalData(GlobalDataIdLastSystemRITEventTickCount, &Tick, sizeof(Tick));
+}
+
+ULONG
+NTAPI
+W32kGetLastInputTime(VOID)
+{
+    ASSERT(W32kIsUserLocked());
+
+    return W32kLastInputTime;
+}
 
 PW32K_INPUT_QUEUE
 NTAPI
@@ -34,6 +100,13 @@ W32kAllocInputQueue(VOID)
         return NULL;
     Queue->Threads = 1;
     InitializeListHead(&Queue->Messages);
+    /* A new queue starts with the lock keys as the keyboard shows them */
+    if (W32kKeyboardIndicators & KEYBOARD_CAPS_LOCK_ON)
+        Queue->KeyState[VK_CAPITAL] |= W32K_KEY_TOGGLED;
+    if (W32kKeyboardIndicators & KEYBOARD_NUM_LOCK_ON)
+        Queue->KeyState[VK_NUMLOCK] |= W32K_KEY_TOGGLED;
+    if (W32kKeyboardIndicators & KEYBOARD_SCROLL_LOCK_ON)
+        Queue->KeyState[VK_SCROLL] |= W32K_KEY_TOGGLED;
     Queue->CursorLevel = W32kGetSystemMetric(SM_MOUSEPRESENT) ? 0 : -1;
     Queue->Cursor = W32kSystemCursors[W32kSystemCursorWait];
     if (Queue->Cursor != NULL)
@@ -59,6 +132,8 @@ W32kFreeInputQueue(
     W32kSetQueueWindow(&Queue->Caret.Window, NULL);
     if (W32kForegroundInput == Queue)
         W32kForegroundInput = NULL;
+    if (W32kPointerQueue == Queue)
+        W32kPointerQueue = NULL;
     if (Queue->Cursor != NULL)
         W32kDereferenceUserObject(Queue->Cursor);
     ExFreePoolWithTag(Queue, W32K_TAG_INPUT_QUEUE);
@@ -86,6 +161,8 @@ W32kReleaseInputQueue(
     ASSERT(IsListEmpty(&Queue->Messages));
     if (W32kForegroundInput == Queue)
         W32kForegroundInput = NULL;
+    if (W32kPointerQueue == Queue)
+        W32kPointerQueue = NULL;
     if (Queue->Locks == 0)
         W32kFreeInputQueue(Queue);
 }
@@ -217,7 +294,6 @@ W32kInstallSystemCursor(
     ASSERT(Header->Owner == NULL);
     ASSERT(!(Header->Flags & W32K_USER_OBJECT_DESTROYED));
 
-    /* TODO: SetSystemCursor replaces the contents of an installed system cursor */
     if (W32kSystemCursors[Index] != NULL)
         return FALSE;
     W32kReferenceUserObject(Header);
@@ -226,8 +302,131 @@ W32kInstallSystemCursor(
     {
         W32kReferenceUserObject(Header);
         W32kScreenCursor = Header;
+        W32kScreenCursorShown = TRUE;
     }
     return TRUE;
+}
+
+/* The queue of the window the pointer is over, or of the window capturing it, owns the screen cursor */
+VOID
+NTAPI
+W32kSetPointerQueue(
+    _In_opt_ PW32K_INPUT_QUEUE Queue)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Queue == NULL || Queue->Threads > 0);
+    W32kPointerQueue = Queue;
+}
+
+PW32K_INPUT_QUEUE
+NTAPI
+W32kGetPointerQueue(VOID)
+{
+    ASSERT(W32kIsUserLocked());
+    return W32kPointerQueue;
+}
+
+/* Touch and pen input suppress the cursor until the mouse is used again */
+VOID
+NTAPI
+W32kSetCursorSuppressed(
+    _In_ BOOLEAN Suppressed)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    W32kMousePointing = !Suppressed;
+}
+
+/* Mouse input shows the pointer again: it ends the touch suppression and the vanishing while typing */
+VOID
+NTAPI
+W32kMouseInputShowsCursor(VOID)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kCursorVanished = FALSE;
+    if (!W32kMouseKeepsSuppression)
+        W32kMousePointing = TRUE;
+}
+
+/* FIXME: what mouse input does to the suppression while EnableMouseInputForCursorSuppression turned it off is not measured: it keeps the cursor suppressed */
+VOID
+NTAPI
+W32kEnableMouseForCursorSuppression(
+    _In_ BOOLEAN Enable)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kMouseKeepsSuppression = !Enable;
+}
+
+/* ShowSystemCursor: one state for the whole session, kept without a count, whatever the show counts of the queues */
+BOOLEAN
+NTAPI
+W32kSetSystemCursorShown(
+    _In_ BOOLEAN Shown)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32kSystemCursorHidden == !Shown)
+        return FALSE;
+    W32kSystemCursorHidden = !Shown;
+    return TRUE;
+}
+
+/* The pointer hidden while the user types, until the mouse moves again */
+BOOLEAN
+NTAPI
+W32kSetCursorVanished(
+    _In_ BOOLEAN Vanished)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32kCursorVanished == Vanished)
+        return FALSE;
+    W32kCursorVanished = Vanished;
+    return TRUE;
+}
+
+/* The screen takes the cursor and show count of the queue that owns the pointer; before any input it keeps the arrow */
+BOOLEAN
+NTAPI
+W32kUpdateScreenCursor(VOID)
+{
+    PW32K_INPUT_QUEUE Owner = W32kPointerQueue;
+    PW32K_USER_OBJECT Previous = W32kScreenCursor;
+    PW32K_USER_OBJECT Cursor;
+    BOOLEAN Shown;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Owner == NULL)
+        return FALSE;
+    ASSERT(Owner->Threads > 0);
+    Cursor = Owner->Cursor;
+    Shown = Owner->CursorLevel >= 0 && Cursor != NULL;
+    if (Cursor == Previous && Shown == W32kScreenCursorShown)
+        return FALSE;
+    if (Cursor != NULL)
+        W32kReferenceUserObject(Cursor);
+    W32kScreenCursor = Cursor;
+    W32kScreenCursorShown = Shown;
+    if (Previous != NULL)
+        W32kDereferenceUserObject(Previous);
+    ASSERT(!W32kScreenCursorShown || W32kScreenCursor != NULL);
+    return TRUE;
+}
+
+/* The cursor the screen draws: NULL while it is hidden, suppressed or vanished while typing */
+PVOID
+NTAPI
+W32kGetDrawnCursor(VOID)
+{
+    ASSERT(W32kIsUserLocked());
+    ASSERT(!W32kScreenCursorShown || W32kScreenCursor != NULL);
+
+    if (!W32kMousePointing || !W32kScreenCursorShown || W32kSystemCursorHidden || W32kCursorVanished)
+        return NULL;
+    return W32kScreenCursor;
 }
 
 VOID
@@ -239,8 +438,12 @@ W32kGetCursorState(
 {
     ASSERT(W32kIsUserLocked());
 
-    /* TODO: mouse input from the raw input thread shows the cursor */
-    *Flags = CURSOR_SUPPRESSED;
+    if (!W32kMousePointing)
+        *Flags = CURSOR_SUPPRESSED;
+    else
+        *Flags = W32kScreenCursorShown ? CURSOR_SHOWING : 0;
+    /* FIXME: a hidden cursor reports the cursor of the queue that owns the pointer until measured */
+    /* FIXME: the flags while ShowSystemCursor hides the cursor or typing made it vanish are not measured; they follow the queue */
     *Cursor = W32kScreenCursor != NULL ? W32kScreenCursor->Handle : NULL;
     W32kGetCursorPosition(Position);
 }
@@ -288,6 +491,9 @@ W32kGetCursorBounds(
         *Bounds = W32kCursorClip;
     else
         W32kGetScreenBounds(Bounds);
+    /* FIXME: how a locked cursor combines with the ClipCursor rectangle is not measured: the lock wins where they do not meet */
+    if (W32kCursorLocked && !W32kIntersectRect(Bounds, Bounds, &W32kCursorLock))
+        *Bounds = W32kCursorLock;
 }
 
 VOID
@@ -348,7 +554,52 @@ W32kSetCursorPosition(
     W32kCursorPositionSet = TRUE;
     ASSERT(X >= Bounds.left && X < Bounds.right);
     ASSERT(Y >= Bounds.top && Y < Bounds.bottom);
-    return Previous.x != X || Previous.y != Y;
+    if (Previous.x == X && Previous.y == Y)
+        return FALSE;
+    if (W32kFullCallbacks.PointerMoved != NULL)
+        W32kFullCallbacks.PointerMoved(FALSE);
+    return TRUE;
+}
+
+/* After a display change the clip rectangle and the pointer stay on the screen */
+VOID
+W32kFitCursorToScreen(VOID)
+{
+    POINT Position;
+    RECT Screen;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kGetScreenBounds(&Screen);
+    if (W32kCursorClipped && !W32kIntersectRect(&W32kCursorClip, &W32kCursorClip, &Screen))
+        W32kCursorClipped = FALSE;
+    if (W32kCursorLocked && !W32kIntersectRect(&W32kCursorLock, &W32kCursorLock, &Screen))
+        W32kCursorLocked = FALSE;
+    W32kGetCursorPosition(&Position);
+    W32kSetCursorPosition(Position.x, Position.y);
+    if (W32kFullCallbacks.PointerMoved != NULL)
+        W32kFullCallbacks.PointerMoved(TRUE);
+}
+
+/* LockCursor: a confinement the ClipCursor calls of applications do not lift; NULL ends it */
+VOID
+NTAPI
+W32kLockCursorPosition(
+    _In_opt_ const RECT *Rect)
+{
+    POINT Position;
+    RECT Screen;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Rect == NULL || (Rect->left <= Rect->right && Rect->top <= Rect->bottom));
+
+    W32kGetScreenBounds(&Screen);
+    if (Rect == NULL || !W32kIntersectRect(&W32kCursorLock, Rect, &Screen))
+        W32kCursorLocked = FALSE;
+    else
+        W32kCursorLocked = TRUE;
+    W32kGetCursorPosition(&Position);
+    W32kSetCursorPosition(Position.x, Position.y);
 }
 
 BOOL
@@ -382,8 +633,14 @@ NtUserClipCursor(
         }
     }
 
-    /* TODO: refuse a caller without WINSTA_WRITEATTRIBUTES or whose desktop is not the input desktop */
     W32kEnterUserExclusive();
+    /* FIXME: the last error of a refused caller stands in until measured */
+    if (!W32kHasWindowStationAccess(WINSTA_WRITEATTRIBUTES))
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
     W32kGetScreenBounds(&Screen);
     if (UserRect == NULL || !W32kIntersectRect(&Rect, &Rect, &Screen))
     {
@@ -412,6 +669,13 @@ NtUserGetClipCursor(
     if (UserRect == NULL)
         return FALSE;
     W32kEnterUserShared();
+    /* FIXME: the last error of a refused caller stands in until measured */
+    if (!W32kHasWindowStationAccess(WINSTA_READATTRIBUTES))
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
     W32kGetCursorBounds(&Rect);
     W32kLeaveUser();
     _SEH2_TRY
@@ -498,9 +762,16 @@ W32kUpdateAsyncKeyState(
     _In_ UCHAR Specific,
     _In_ BOOLEAN Down)
 {
+    USHORT Indicator;
+
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Specific == 0 || Vk == VK_SHIFT || Vk == VK_CONTROL || Vk == VK_MENU);
 
+    /* A lock key toggles its keyboard light when it goes down, injected keys included */
+    Indicator = (Vk == VK_CAPITAL) ? KEYBOARD_CAPS_LOCK_ON : (Vk == VK_NUMLOCK) ? KEYBOARD_NUM_LOCK_ON :
+                (Vk == VK_SCROLL) ? KEYBOARD_SCROLL_LOCK_ON : 0;
+    if (Down && Indicator != 0 && !(W32kAsyncKeyState[Vk] & W32K_KEY_DOWN))
+        W32kSetKeyboardIndicators(W32kKeyboardIndicators ^ Indicator);
     if (Down)
     {
         W32kAsyncKeyState[Vk] |= W32K_KEY_PRESSED;
@@ -508,6 +779,31 @@ W32kUpdateAsyncKeyState(
             W32kAsyncKeyState[Specific] |= W32K_KEY_PRESSED;
     }
     W32kUpdateKeyPair(W32kAsyncKeyState, Vk, Specific, Down, 0);
+}
+
+/* The Caps Lock, Num Lock and Scroll Lock state of the session, as KEYBOARD_*_LOCK_ON flags */
+USHORT
+NTAPI
+W32kGetKeyboardIndicators(VOID)
+{
+    ASSERT(W32kIsUserLocked());
+
+    return W32kKeyboardIndicators;
+}
+
+VOID
+NTAPI
+W32kSetKeyboardIndicators(
+    _In_ USHORT Indicators)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Indicators &= W32K_LOCK_INDICATORS;
+    if (Indicators == W32kKeyboardIndicators)
+        return;
+    W32kKeyboardIndicators = Indicators;
+    if (W32kFullCallbacks.KeyboardIndicatorsChanged != NULL)
+        W32kFullCallbacks.KeyboardIndicatorsChanged(Indicators);
 }
 
 BOOLEAN
@@ -622,4 +918,34 @@ W32kUpdateKeyStateForMessage(
         return;
     W32kUpdateKeyPair(Queue->KeyState, Vk, W32kSpecificKey(Vk, (USHORT)((LParam >> 16) & 0xff), (LParam & 0x01000000) != 0),
                       Down, W32K_KEY_TOGGLED);
+}
+
+/* FIXME: which callers may switch the session to OneCore input transforms, and what the mode changes, are not measured */
+NTSTATUS
+APIENTRY
+NtEnableOneCoreTransformMode(VOID)
+{
+    PAGED_CODE();
+
+    if (!SeSinglePrivilegeCheck(SeExports->SeTcbPrivilege, UserMode))
+        return STATUS_ACCESS_DENIED;
+    W32kEnterUserExclusive();
+    W32kInputSessionOf()->W32kOneCoreTransformMode = TRUE;
+    W32kLeaveUser();
+    return STATUS_SUCCESS;
+}
+
+/* The answer is the mode itself: TRUE once the session takes OneCore input transforms */
+NTSTATUS
+APIENTRY
+NtIsOneCoreTransformMode(VOID)
+{
+    BOOLEAN Enabled;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Enabled = W32kInputSessionOf()->W32kOneCoreTransformMode;
+    W32kLeaveUser();
+    return (NTSTATUS)Enabled;
 }

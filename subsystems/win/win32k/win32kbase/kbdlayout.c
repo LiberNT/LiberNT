@@ -7,6 +7,7 @@
 
 #include "w32kbasep.h"
 #include <ndk/kbd.h>
+#include <ntddkbd.h>
 
 #define W32K_TAG_KBD_FILE 'fK3W'
 #define W32K_TAG_KBD_LAYOUT 'lK3W'
@@ -31,8 +32,28 @@ typedef struct _W32K_KBD_LAYOUT
     PKBDTABLES Tables;
 } W32K_KBD_LAYOUT;
 
-static LIST_ENTRY W32kLayouts = { &W32kLayouts, &W32kLayouts };
-static PW32K_KBD_LAYOUT W32kDefaultLayout;
+typedef struct _W32K_LAYOUT_SESSION
+{
+    LIST_ENTRY W32kLayouts;
+    PW32K_KBD_LAYOUT W32kDefaultLayout;
+} W32K_LAYOUT_SESSION;
+
+static
+VOID
+NTAPI
+W32kInitializeLayoutSession(
+    _Inout_ PVOID Part)
+{
+    W32K_LAYOUT_SESSION *Session = Part;
+
+    InitializeListHead(&Session->W32kLayouts);
+}
+
+W32K_DEFINE_SESSION_PART(W32kLayoutSession, W32K_LAYOUT_SESSION, W32kInitializeLayoutSession);
+
+#define W32kLayoutSessionOf() W32K_BASE_SESSION(W32kLayoutSession, W32K_LAYOUT_SESSION)
+#define W32kLayouts (W32kLayoutSessionOf()->W32kLayouts)
+#define W32kDefaultLayout (W32kLayoutSessionOf()->W32kDefaultLayout)
 
 static
 BOOLEAN
@@ -465,6 +486,36 @@ W32kResolveLayout(
 
 static
 VOID
+W32kNotifyLayoutChanged(
+    _In_ PW32K_THREAD W32Thread,
+    _In_ HKL Layout,
+    _In_ BOOLEAN Activated,
+    _In_ BOOLEAN TellShell)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Activated || TellShell);
+
+    if (W32kFullCallbacks.KeyboardLayoutChanged != NULL)
+        W32kFullCallbacks.KeyboardLayoutChanged(W32Thread, Layout, Activated, TellShell);
+}
+
+/* imm32 hears of the layout the thread leaves before the switch; the callback can leave the user lock */
+static
+VOID
+W32kNotifyLayoutLeaving(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_KBD_LAYOUT Current;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Current = W32kThreadLayout(W32Thread);
+    if (W32kFullCallbacks.KeyboardLayoutLeaving != NULL)
+        W32kFullCallbacks.KeyboardLayoutLeaving(W32Thread, (Current != NULL) ? Current->Handle : NULL);
+}
+
+static
+VOID
 W32kSetThreadLayout(
     _Inout_ PW32K_THREAD W32Thread,
     _In_opt_ PW32K_KBD_LAYOUT Layout)
@@ -479,6 +530,42 @@ W32kSetThreadLayout(
     W32Thread->DeadChar = 0;
     if (Previous != NULL)
         W32kDereferenceLayout(Previous);
+}
+
+/* KLF_SETFORPROCESS: the other threads of the process take the layout too, without WM_INPUTLANGCHANGE */
+static
+VOID
+W32kSetProcessLayout(
+    _In_ PW32K_THREAD W32Thread,
+    _In_ PW32K_KBD_LAYOUT Layout)
+{
+    PW32K_THREAD Other;
+    PLIST_ENTRY Entry;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Layout->Loaded);
+
+    /* FIXME: a thread the process starts later takes the default layout, not the process's */
+    for (Entry = W32Thread->Process->Threads.Flink; Entry != &W32Thread->Process->Threads; Entry = Entry->Flink)
+    {
+        Other = CONTAINING_RECORD(Entry, W32K_THREAD, ProcessLink);
+        ASSERT(Other->Process == W32Thread->Process);
+        if (Other != W32Thread)
+            W32kSetThreadLayout(Other, Layout);
+    }
+}
+
+/* KLF_REORDER moves the layout to the head of the list; without it the circular list only rotates */
+static
+VOID
+W32kMoveLayoutToHead(
+    _Inout_ PW32K_KBD_LAYOUT Layout)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Layout->Loaded);
+
+    RemoveEntryList(&Layout->Link);
+    InsertHeadList(&W32kLayouts, &Layout->Link);
 }
 
 VOID
@@ -730,9 +817,10 @@ W32kToUnicode(
     return W32kTranslateKey(Layout, &W32Thread->DeadChar, VirtualKey, Scan, State, Buffer, Flags);
 }
 
+/* The layout's entry for a scan code: the virtual key with its KBDEXT, KBDNUMPAD and other attribute bits */
 static
-UCHAR
-W32kScanToVk(
+USHORT
+W32kScanToFlaggedVk(
     _In_ PKBDTABLES Tables,
     _In_ UINT Scan)
 {
@@ -744,7 +832,7 @@ W32kScanToVk(
     else if ((Scan & 0xff00) == 0xe100)
         Table = Tables->pVSCtoVK_E1;
     else if (Code != 0 && Code < Tables->bMaxVSCtoVK)
-        return ((UCHAR)Tables->pusVSCtoVK[Code] == W32K_KBD_NONE) ? 0 : (UCHAR)Tables->pusVSCtoVK[Code];
+        return ((UCHAR)Tables->pusVSCtoVK[Code] == W32K_KBD_NONE) ? 0 : Tables->pusVSCtoVK[Code];
     else
         return 0;
 
@@ -753,9 +841,53 @@ W32kScanToVk(
     for (; Table->Vsc != 0; Table++)
     {
         if (Table->Vsc == Code)
-            return (UCHAR)Table->Vk;
+            return Table->Vk;
     }
     return 0;
+}
+
+static
+UCHAR
+W32kScanToVk(
+    _In_ PKBDTABLES Tables,
+    _In_ UINT Scan)
+{
+    return (UCHAR)W32kScanToFlaggedVk(Tables, Scan);
+}
+
+/* The digit a KBDNUMPAD key gives with Num Lock on, as the layout tables pair them */
+static
+UCHAR
+W32kNumPadVk(
+    _In_ UCHAR Vk)
+{
+    switch (Vk)
+    {
+        case VK_INSERT:
+            return VK_NUMPAD0;
+        case VK_END:
+            return VK_NUMPAD1;
+        case VK_DOWN:
+            return VK_NUMPAD2;
+        case VK_NEXT:
+            return VK_NUMPAD3;
+        case VK_LEFT:
+            return VK_NUMPAD4;
+        case VK_CLEAR:
+            return VK_NUMPAD5;
+        case VK_RIGHT:
+            return VK_NUMPAD6;
+        case VK_HOME:
+            return VK_NUMPAD7;
+        case VK_UP:
+            return VK_NUMPAD8;
+        case VK_PRIOR:
+            return VK_NUMPAD9;
+        case VK_DELETE:
+            return VK_DECIMAL;
+        default:
+            return Vk;
+    }
 }
 
 UCHAR
@@ -766,13 +898,19 @@ W32kVkFromScan(
     _In_ BOOLEAN Extended)
 {
     PW32K_KBD_LAYOUT Layout;
+    USHORT Flagged;
 
     ASSERT(W32kIsUserLocked());
 
     Layout = W32kThreadLayout(W32Thread);
     if (Layout == NULL)
         return 0;
-    return W32kScanToVk(Layout->Tables, Extended ? (0xe000 | (Scan & 0xff)) : (Scan & 0xff));
+    Flagged = W32kScanToFlaggedVk(Layout->Tables, Extended ? (0xe000 | (Scan & 0xff)) : (Scan & 0xff));
+    /* With Num Lock on and no Shift held the number pad keys give their digits */
+    /* FIXME: Shift with Num Lock on gives the navigation key without the Shift release and press Windows sends around it */
+    if ((Flagged & KBDNUMPAD) && (W32kGetKeyboardIndicators() & KEYBOARD_NUM_LOCK_ON) && !W32kIsAsyncKeyDown(VK_SHIFT))
+        return W32kNumPadVk((UCHAR)Flagged);
+    return (UCHAR)Flagged;
 }
 
 static
@@ -907,6 +1045,7 @@ W32kKeyName(
     _Out_writes_(2) PWCHAR Single)
 {
     const VSC_LPWSTR *Names;
+    LPWSTR *DeadNames;
     BOOLEAN Extended = (LParam & W32K_KBD_EXTENDED) != 0;
     UCHAR Code = (UCHAR)(LParam >> 16);
     UINT Char;
@@ -929,7 +1068,15 @@ W32kKeyName(
     Char = (Vk != 0) ? W32kVkToChar(Tables, Vk) : 0;
     if (Char == 0)
         return NULL;
-    /* TODO: dead keys take their names from pKeyNamesDead */
+    /* Each dead key name starts with the dead character it names */
+    if (Char & 0x80000000)
+    {
+        for (DeadNames = Tables->pKeyNamesDead; DeadNames != NULL && *DeadNames != NULL; DeadNames++)
+        {
+            if ((*DeadNames)[0] == (WCHAR)Char && (*DeadNames)[1] != UNICODE_NULL)
+                return *DeadNames + 1;
+        }
+    }
     Single[0] = (WCHAR)Char;
     Single[1] = UNICODE_NULL;
     return Single;
@@ -1034,12 +1181,15 @@ APIENTRY
 NtUserMapVirtualKeyEx(
     _In_ UINT Code,
     _In_ UINT Type,
-    _In_opt_ HKL Handle)
+    _In_opt_ HKL Handle,
+    _In_ ULONG_PTR Argument4)
 {
     PW32K_KBD_LAYOUT Layout;
     UINT Result = 0;
 
     PAGED_CODE();
+    /* FIXME: the fourth argument is not measured and is ignored */
+    UNREFERENCED_PARAMETER(Argument4);
 
     W32kEnterUserShared();
     Layout = W32kResolveLayout(Handle);
@@ -1074,12 +1224,15 @@ SHORT
 APIENTRY
 NtUserVkKeyScanEx(
     _In_ WCHAR Char,
-    _In_opt_ HKL Handle)
+    _In_opt_ HKL Handle,
+    _In_ ULONG_PTR Argument3)
 {
     PW32K_KBD_LAYOUT Layout;
     SHORT Result = -1;
 
     PAGED_CODE();
+    /* FIXME: the third argument is not measured and is ignored */
+    UNREFERENCED_PARAMETER(Argument3);
 
     W32kEnterUserShared();
     Layout = W32kResolveLayout(Handle);
@@ -1145,6 +1298,7 @@ APIENTRY
 NtUserLoadKeyboardLayoutEx(
     _In_ HANDLE File,
     _In_ DWORD TableOffset,
+    _In_ DWORD NlsTableOffset,
     _In_opt_ PVOID TableMulti,
     _In_opt_ HKL Unload,
     _In_ PUNICODE_STRING Klid,
@@ -1159,11 +1313,16 @@ NtUserLoadKeyboardLayoutEx(
     PUCHAR Data = NULL;
     ULONG Size = 0;
     NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Loaded = FALSE;
+    BOOLEAN Activated = FALSE;
     HKL Result;
 
     PAGED_CODE();
+    /* FIXME: the position of the second table offset among the arguments is not measured */
+    /* TODO: the NLS table at NlsTableOffset */
+    UNREFERENCED_PARAMETER(NlsTableOffset);
     UNREFERENCED_PARAMETER(TableMulti);
-    /* TODO: replacing the layout named by Unload, and KLF_REPLACELANG, KLF_NOTELLSHELL and KLF_SETFORPROCESS */
+    /* TODO: replacing the layout named by Unload, and KLF_REPLACELANG */
     UNREFERENCED_PARAMETER(Unload);
 
     _SEH2_TRY
@@ -1238,17 +1397,31 @@ NtUserLoadKeyboardLayoutEx(
         InsertTailList(&W32kLayouts, &Layout->Link);
         Existing = Layout;
         Layout = NULL;
+        Loaded = TRUE;
     }
     if (Existing != NULL)
     {
+        W32kReferenceLayout(Existing);
         if (W32kDefaultLayout == NULL)
         {
             W32kReferenceLayout(Existing);
             W32kDefaultLayout = Existing;
         }
-        if (Flags & KLF_ACTIVATE)
-            W32kSetThreadLayout(W32Thread, Existing);
+        if (Flags & KLF_REORDER)
+            W32kMoveLayoutToHead(Existing);
+        if ((Flags & (KLF_ACTIVATE | KLF_REORDER)) && W32kThreadLayout(W32Thread) != Existing)
+        {
+            W32kNotifyLayoutLeaving(W32Thread);
+            if (Existing->Loaded && W32kThreadLayout(W32Thread) != Existing)
+            {
+                W32kSetThreadLayout(W32Thread, Existing);
+                Activated = TRUE;
+            }
+        }
+        if (Existing->Loaded && (Flags & KLF_SETFORPROCESS) && (Flags & (KLF_ACTIVATE | KLF_REORDER)))
+            W32kSetProcessLayout(W32Thread, Existing);
         Result = Existing->Handle;
+        W32kDereferenceLayout(Existing);
     }
     else
     {
@@ -1260,28 +1433,28 @@ NtUserLoadKeyboardLayoutEx(
         Layout->Loaded = FALSE;
         W32kDereferenceLayout(Layout);
     }
+    if (Activated || (Loaded && !(Flags & KLF_NOTELLSHELL)))
+        W32kNotifyLayoutChanged(W32Thread, Result, Activated, (Loaded || Activated) && !(Flags & KLF_NOTELLSHELL));
     W32kLeaveUser();
     return Result;
 }
 
 HKL
-APIENTRY
-NtUserActivateKeyboardLayout(
+NTAPI
+W32kActivateKeyboardLayoutLocked(
+    _In_ PW32K_THREAD W32Thread,
     _In_ HKL Handle,
     _In_ UINT Flags)
 {
     PW32K_KBD_LAYOUT Current;
     PW32K_KBD_LAYOUT Layout;
-    PW32K_THREAD W32Thread;
     PLIST_ENTRY Entry;
     HKL Previous = NULL;
 
     PAGED_CODE();
-    /* TODO: KLF_SETFORPROCESS, KLF_REORDER and WM_INPUTLANGCHANGE */
-    UNREFERENCED_PARAMETER(Flags);
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32Thread != NULL);
 
-    if (!W32kEnterCurrentThread(&W32Thread))
-        return NULL;
     Current = W32kThreadLayout(W32Thread);
     if (Handle == (HKL)HKL_NEXT || Handle == (HKL)HKL_PREV)
     {
@@ -1301,12 +1474,46 @@ NtUserActivateKeyboardLayout(
     if (Layout == NULL)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    Previous = (Current != NULL) ? Current->Handle : NULL;
+    if (Flags & KLF_REORDER)
+        W32kMoveLayoutToHead(Layout);
+    W32kReferenceLayout(Layout);
+    if (Layout != Current)
+        W32kNotifyLayoutLeaving(W32Thread);
+    if (!Layout->Loaded)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        Previous = NULL;
     }
     else
     {
-        Previous = (Current != NULL) ? Current->Handle : NULL;
+        Current = W32kThreadLayout(W32Thread);
+        if (Flags & KLF_SETFORPROCESS)
+            W32kSetProcessLayout(W32Thread, Layout);
         W32kSetThreadLayout(W32Thread, Layout);
+        if (Layout != Current)
+            W32kNotifyLayoutChanged(W32Thread, Layout->Handle, TRUE, TRUE);
     }
+    W32kDereferenceLayout(Layout);
+    return Previous;
+}
+
+HKL
+APIENTRY
+NtUserActivateKeyboardLayout(
+    _In_ HKL Handle,
+    _In_ UINT Flags)
+{
+    PW32K_THREAD W32Thread;
+    HKL Previous;
+
+    PAGED_CODE();
+
+    if (!W32kEnterCurrentThread(&W32Thread))
+        return NULL;
+    Previous = W32kActivateKeyboardLayoutLocked(W32Thread, Handle, Flags);
     W32kLeaveUser();
     return Previous;
 }

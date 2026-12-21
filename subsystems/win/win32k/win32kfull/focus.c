@@ -35,12 +35,38 @@ typedef struct _W32K_PROCESS_MARK
     LONGLONG CreateTime;
 } W32K_PROCESS_MARK, *PW32K_PROCESS_MARK;
 
-static LIST_ENTRY W32kConsoleForegroundGrants = { &W32kConsoleForegroundGrants, &W32kConsoleForegroundGrants };
-static LIST_ENTRY W32kLaunchForegroundGrants = { &W32kLaunchForegroundGrants, &W32kLaunchForegroundGrants };
-static W32K_PROCESS_MARK W32kAllowedForeground;
-static BOOLEAN W32kAllowAnyForeground;
-static W32K_PROCESS_MARK W32kLastInputProcess;
-static W32K_PROCESS_MARK W32kForegroundLock;
+typedef struct _W32K_FOREGROUND_SESSION
+{
+    LIST_ENTRY W32kConsoleForegroundGrants;
+    LIST_ENTRY W32kLaunchForegroundGrants;
+    W32K_PROCESS_MARK W32kAllowedForeground;
+    BOOLEAN W32kAllowAnyForeground;
+    W32K_PROCESS_MARK W32kLastInputProcess;
+    W32K_PROCESS_MARK W32kForegroundLock;
+    HWND W32kFallbackForeground;
+} W32K_FOREGROUND_SESSION;
+
+static
+VOID
+NTAPI
+W32kInitializeForegroundSession(
+    _Inout_ PVOID Part)
+{
+    W32K_FOREGROUND_SESSION *Session = Part;
+
+    InitializeListHead(&Session->W32kConsoleForegroundGrants);
+    InitializeListHead(&Session->W32kLaunchForegroundGrants);
+}
+
+W32K_DEFINE_SESSION_PART(W32kForegroundSession, W32K_FOREGROUND_SESSION, W32kInitializeForegroundSession);
+
+#define W32kForegroundSessionOf() W32K_FULL_SESSION(W32kForegroundSession, W32K_FOREGROUND_SESSION)
+#define W32kConsoleForegroundGrants (W32kForegroundSessionOf()->W32kConsoleForegroundGrants)
+#define W32kLaunchForegroundGrants (W32kForegroundSessionOf()->W32kLaunchForegroundGrants)
+#define W32kAllowedForeground (W32kForegroundSessionOf()->W32kAllowedForeground)
+#define W32kAllowAnyForeground (W32kForegroundSessionOf()->W32kAllowAnyForeground)
+#define W32kLastInputProcess (W32kForegroundSessionOf()->W32kLastInputProcess)
+#define W32kForegroundLock (W32kForegroundSessionOf()->W32kForegroundLock)
 
 BOOLEAN NTAPI PsIsProcessBeingDebugged(_In_ PEPROCESS Process);
 
@@ -317,7 +343,6 @@ W32kMaySetForeground(
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(W32Thread->Process != NULL);
 
-    /* TODO: the foreground lock time-out and active menus refuse the change */
     Process = W32Thread->Process->Process;
     if (Foreground == NULL || Foreground->Active == NULL)
         return TRUE;
@@ -331,6 +356,9 @@ W32kMaySetForeground(
     ForegroundProcess = Window->Thread->Process->Process;
     if (W32kIsMarkedProcess(&W32kForegroundLock, ForegroundProcess))
         return FALSE;
+    /* No other process takes the foreground while the foreground thread runs a menu */
+    if (W32kThreadInMenuLoop(Window->Thread))
+        return FALSE;
     if (ForegroundProcess == Process)
         return TRUE;
     if (W32kAllowAnyForeground || W32kIsMarkedProcess(&W32kAllowedForeground, Process))
@@ -338,6 +366,9 @@ W32kMaySetForeground(
     if (W32kIsMarkedProcess(&W32kLastInputProcess, Process))
         return TRUE;
     if (PsIsProcessBeingDebugged(Process) || PsIsProcessBeingDebugged(ForegroundProcess))
+        return TRUE;
+    /* SPI_SETFOREGROUNDLOCKTIMEOUT: past this time after the last input any process may take the foreground */
+    if (W32kGetTickCount() - W32kGetLastInputTime() >= W32kGetSystemParameterLocked(SPI_GETFOREGROUNDLOCKTIMEOUT))
         return TRUE;
     Grant = W32kGetLaunchGrant(Process, ForegroundProcess, 0);
     if (Grant != NULL && Grant->Allowed)
@@ -482,6 +513,29 @@ W32kCbtSetFocusAllowed(
                          0, NULL, 0) == 0;
 }
 
+/* GetLastActivePopup: the window and each of its owners remember the window activated last among them */
+static
+VOID
+W32kRecordLastActivePopup(
+    _In_opt_ PW32K_WINDOW Window)
+{
+    PW32K_WINDOW Owner;
+    HWND Handle;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window == NULL)
+        return;
+    Handle = W32kWindowHandle(Window);
+    for (Owner = Window; Owner != NULL; Owner = Owner->Owner)
+    {
+        if (Owner->LastActivePopup == Handle)
+            continue;
+        Owner->LastActivePopup = Handle;
+        W32kUpdateWindowView(Owner);
+    }
+}
+
 static
 BOOLEAN
 W32kActivateInputLocked(
@@ -570,18 +624,23 @@ W32kActivateInputLocked(
     NewThreadId = W32kThreadId(NewThread);
     Desktop = (W32Thread != NULL) ? W32Thread->Desktop : NULL;
     W32kSetQueueWindow(&Input->Active, Window);
+    W32kRecordLastActivePopup(Window);
     W32kUpdateForegroundBoost();
     Previous = NULL;
     if (W32kWindowAlive(Window) && Window == W32kGetForegroundWindow())
     {
         W32kNotifyWinEvent(EVENT_SYSTEM_FOREGROUND, Window, OBJID_WINDOW, 0);
-        /* FIXME: a full-screen window is not reported as HSHELL_RUDEAPPACTIVATED */
         if (W32kWindowAlive(Window) && W32kIsTaskWindow(Window))
-            W32kShellNotifyWindow(Window, HSHELL_WINDOWACTIVATED, FALSE, FALSE);
+            W32kShellNotifyActivated(Window);
     }
 
-    /* TODO: bring the activated window to the top of the Z order */
     /* TODO: WM_QUERYNEWPALETTE to the activated window and WM_PALETTEISCHANGING to the others */
+    /* The system places the active window at the top of the Z order, before WM_ACTIVATEAPP */
+    if (W32kWindowAlive(Window))
+    {
+        /* FIXME: Windows raises the activated window itself without SWP_NOACTIVATE */
+        W32kSetWindowPos(Window, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+    }
     if (OldThread != NewThread && Desktop != NULL)
     {
         if (OldThread != NULL)
@@ -598,6 +657,8 @@ W32kActivateInputLocked(
                             MAKEWPARAM(Mouse ? WA_CLICKACTIVE : WA_ACTIVE,
                                        (Window->Style & WS_MINIMIZE) ? W32K_ACTIVATE_MINIMIZED : 0),
                             (LPARAM)OldHandle, FALSE);
+        if (W32kWindowAlive(Window) && Window == W32kGetForegroundWindow())
+            W32kStopFlashOnForeground(Window);
     }
 
     if (Focus && (PW32K_WINDOW)Input->Active == Window)
@@ -646,6 +707,7 @@ W32kPostQueueEvent(
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Type == W32kQueueEventDeactivate || Window != NULL);
     ASSERT(Type != W32kQueueEventShowWindow);
+    ASSERT(Type != W32kQueueEventSetWindowPos);
 
     if (Queue == NULL || Queue->Exiting)
         return FALSE;
@@ -713,6 +775,29 @@ W32kProcessQueueEvents(
         else if (Event->Type == W32kQueueEventDestroyImeWindow)
         {
             W32kDestroyQueueImeWindow(Queue, Event->Window);
+        }
+        else if (Event->Type == W32kQueueEventSetWindowPos)
+        {
+            Window = W32kValidateWindow(Event->Window);
+            if (W32kWindowAlive(Window) && Window->Thread == Queue->Thread &&
+                !(Window->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)))
+            {
+                W32kThreadLock(Window, &Lock);
+                W32kSetWindowPos(Window, Event->Position.hwndInsertAfter, Event->Position.x, Event->Position.y,
+                                 Event->Position.cx, Event->Position.cy, Event->Position.flags & ~SWP_ASYNCWINDOWPOS);
+                W32kThreadUnlock(&Lock);
+            }
+        }
+        else if (Event->Type == W32kQueueEventActivateShown)
+        {
+            Window = W32kValidateWindow(Event->Window);
+            if (W32kWindowAlive(Window) && Window->Thread == Queue->Thread && (Window->Style & WS_VISIBLE) &&
+                (Window->Style & (WS_POPUP | WS_CHILD)) != WS_CHILD)
+            {
+                W32kThreadLock(Window, &Lock);
+                W32kActivateShownWindow(Window);
+                W32kThreadUnlock(&Lock);
+            }
         }
         else if (Event->Type == W32kQueueEventShowWindow)
         {
@@ -801,6 +886,20 @@ W32kSetForegroundLocked(
     return W32kActivateLocked(Input, Window, Mouse, TRUE, PreviousThreadId, NULL);
 }
 
+/* A window that may not take the foreground has its taskbar button flashed instead */
+static
+VOID
+W32kFlashRefusedForeground(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_WINDOW Root = W32kRootWindow(Window);
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Root != NULL)
+        W32kFlashTaskButton(Root);
+}
+
 static
 BOOLEAN
 W32kActivateTopLevel(
@@ -815,7 +914,7 @@ W32kActivateTopLevel(
 
     if (W32kCanSetForeground(W32Thread))
         return W32kSetForegroundLocked(W32Thread, Window, Mouse);
-    /* TODO: flash the taskbar button of a window that may not take the foreground */
+    W32kFlashRefusedForeground(Window);
     return W32kActivateLocked(Input, Window, Mouse, TRUE, 0, NULL);
 }
 
@@ -887,12 +986,19 @@ W32kActivateOtherWindow(
     if (Input == NULL || (PW32K_WINDOW)Input->Active != Window)
         return;
     Other = W32kFindWindowToActivate(Window);
+    Foreground = W32kGetForegroundWindow();
     if (Other != NULL && W32kWindowInput(Other) != Input)
     {
-        /* TODO: activate a window of another input queue through that queue */
+        /* The foreground the window held passes to the other queue; otherwise only this queue goes inactive */
+        if (Foreground == NULL || Foreground == Window)
+        {
+            W32kSetForegroundOtherQueue(Other);
+            if ((PW32K_WINDOW)Input->Active == Window)
+                W32kActivateLocked(Input, NULL, FALSE, TRUE, 0, NULL);
+            return;
+        }
         Other = NULL;
     }
-    Foreground = W32kGetForegroundWindow();
     if (Foreground == NULL || Foreground == Window)
         W32kSetForegroundLocked(W32Thread, Other, FALSE);
     else
@@ -909,13 +1015,15 @@ W32kActivateShownWindow(
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT((Window->Style & (WS_CHILD | WS_POPUP)) != WS_CHILD);
 
-    if (W32Thread == NULL || Window->Thread == NULL || W32kWindowInput(Window) != W32kThreadInput(W32Thread))
+    if (Window->Thread == NULL || (Window->Style & WS_MINIMIZE))
+        return;
+    /* The thread of another input queue activates the window itself, with its own foreground rights */
+    if (W32Thread == NULL || W32kWindowInput(Window) != W32kThreadInput(W32Thread))
     {
-        /* TODO: activating a window of another input queue goes through that queue */
+        W32kPostQueueEvent(Window->Thread, W32kQueueEventActivateShown, W32kWindowHandle(Window), 0);
         return;
     }
-    if (!(Window->Style & WS_MINIMIZE))
-        W32kActivateTopLevel(W32Thread, Window, FALSE);
+    W32kActivateTopLevel(W32Thread, Window, FALSE);
 }
 
 BOOLEAN
@@ -939,6 +1047,33 @@ W32kPostShowWindowEvent(
     Event->Type = W32kQueueEventShowWindow;
     Event->Window = W32kWindowHandle(Window);
     Event->ShowCommand = Command;
+    InsertTailList(&Queue->Events, &Event->Link);
+    W32kWakeQueue(Queue, W32K_QS_EVENT);
+    return TRUE;
+}
+
+BOOLEAN
+W32kPostWindowPosEvent(
+    _In_ PW32K_WINDOW Window,
+    _In_ const WINDOWPOS *Position)
+{
+    PW32K_QUEUE Queue;
+    PW32K_QUEUE_EVENT Event;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Position->hwnd == W32kWindowHandle(Window));
+
+    if (!W32kWindowAlive(Window) || Window->Thread == NULL)
+        return FALSE;
+    Queue = W32kThreadQueue(Window->Thread);
+    if (Queue == NULL || Queue->Exiting)
+        return FALSE;
+    Event = ExAllocatePoolZero(PagedPool, sizeof(*Event), W32K_TAG_QUEUE_EVENT);
+    if (Event == NULL)
+        return FALSE;
+    Event->Type = W32kQueueEventSetWindowPos;
+    Event->Window = Position->hwnd;
+    Event->Position = *Position;
     InsertTailList(&Queue->Events, &Event->Link);
     W32kWakeQueue(Queue, W32K_QS_EVENT);
     return TRUE;
@@ -1354,7 +1489,7 @@ NtUserSetForegroundWindow(
     }
     if (!W32kCanSetForeground(W32Thread))
     {
-        /* TODO: flash the taskbar button of a window that may not take the foreground */
+        W32kFlashRefusedForeground(Window);
         W32kLeaveUser();
         return FALSE;
     }
@@ -1369,6 +1504,82 @@ NtUserSetForegroundWindow(
     }
     W32kLeaveUser();
     return Result;
+}
+
+/* FIXME: what the application form changes in the foreground rules is not measured; SetForegroundWindow's rules apply */
+BOOL
+APIENTRY
+NtUserSetForegroundWindowForApplication(
+    _In_ HWND Handle)
+{
+    PAGED_CODE();
+    return NtUserSetForegroundWindow(Handle);
+}
+
+/* FIXME: the broker rights that let a broker hand the foreground over are not measured; SetForegroundWindow's rules apply */
+BOOL
+APIENTRY
+NtUserSetBrokeredForeground(
+    _In_ HWND Handle)
+{
+    PAGED_CODE();
+    return NtUserSetForegroundWindow(Handle);
+}
+
+/* FIXME: the argument is not measured: a process id stands in, and the rules of SetForegroundWindow for the calling thread answer */
+BOOL
+APIENTRY
+NtUserCanBrokerForceForeground(
+    _In_ DWORD ProcessId)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    BOOLEAN Result;
+
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(ProcessId);
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    Result = W32kMaySetForeground(W32Thread, FALSE);
+    W32kLeaveUser();
+    return Result;
+}
+
+/* TODO: the fallback window takes the foreground when the foreground window goes away; it is only kept */
+/* FIXME: the arguments are not measured: the window and whether it is set or cleared stand in */
+BOOL
+APIENTRY
+NtUserSetFallbackForeground(
+    _In_opt_ HWND Handle,
+    _In_ BOOL Set)
+{
+    W32K_FOREGROUND_SESSION *Session;
+    PW32K_WINDOW Window = NULL;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    if (Handle != NULL)
+    {
+        Window = W32kValidateWindow(Handle);
+        if (Window == NULL)
+        {
+            W32kLeaveUser();
+            W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+            return FALSE;
+        }
+    }
+    Session = W32kForegroundSessionOf();
+    if (Set && Window != NULL)
+        Session->W32kFallbackForeground = Handle;
+    else if (Handle == NULL || Session->W32kFallbackForeground == Handle)
+        Session->W32kFallbackForeground = NULL;
+    W32kLeaveUser();
+    return TRUE;
 }
 
 HWND
@@ -1597,10 +1808,10 @@ NtUserGetGUIThreadInfo(
         Info.hwndMenuOwner = W32kWindowHandle((PW32K_WINDOW)Input->MenuOwner);
         Info.hwndMoveSize = W32kWindowHandle((PW32K_WINDOW)Input->MoveSize);
         if (Input->MenuOwner != NULL)
-            Info.flags |= GUI_INMENUMODE;
+            Info.flags |= GUI_INMENUMODE | W32kThreadMenuModes(((PW32K_WINDOW)Input->MenuOwner)->Thread);
         if (Input->MoveSize != NULL)
             Info.flags |= GUI_INMOVESIZE;
-        /* TODO: GUI_POPUPMENUMODE and GUI_SYSTEMMENUMODE of the menu being tracked */
+        /* TODO: whether a drop-down menu of the menu bar sets GUI_POPUPMENUMODE too */
         if (Input->Caret.Window != NULL)
         {
             Info.hwndCaret = W32kWindowHandle((PW32K_WINDOW)Input->Caret.Window);
@@ -1902,4 +2113,49 @@ NtUserSetProcessLaunchForegroundPolicy(
     if (Policy == 0)
         return TRUE;
     return NtUserAllowSetForegroundWindow(ProcessId);
+}
+
+/* The creator's launch right is recorded when the process is created instead of when it first asks */
+/* FIXME: what Data and Flags carry and who may notify are not measured; SeTcbPrivilege stands in for the creating server */
+/* FIXME: the creator process stands in for the parent thread */
+BOOL
+APIENTRY
+NtUserNotifyProcessCreate(
+    _In_ DWORD ProcessId,
+    _In_ DWORD ParentThreadId,
+    _In_ DWORD Data,
+    _In_ DWORD Flags)
+{
+    PW32K_INPUT_QUEUE Foreground;
+    PW32K_WINDOW Window;
+    PEPROCESS Process;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(ParentThreadId);
+    UNREFERENCED_PARAMETER(Data);
+    UNREFERENCED_PARAMETER(Flags);
+    if (!SeSinglePrivilegeCheck(SeExports->SeTcbPrivilege, UserMode))
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    Status = PsLookupProcessByProcessId(UlongToHandle(ProcessId), &Process);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    Foreground = W32kGetForegroundInputQueue();
+    if (Foreground != NULL && Foreground->Active != NULL)
+    {
+        Window = (PW32K_WINDOW)Foreground->Active;
+        if (Window->Thread != NULL)
+            (VOID)W32kGetLaunchGrant(Process, Window->Thread->Process->Process, 0);
+    }
+    W32kLeaveUser();
+    ObDereferenceObject(Process);
+    return TRUE;
 }

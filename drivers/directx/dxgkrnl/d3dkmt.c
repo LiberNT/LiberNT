@@ -12291,6 +12291,122 @@ Cleanup:
 }
 #endif
 
+static BOOLEAN
+DxgkpNodeSupportsTrackedWorkload(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG NodeOrdinal)
+{
+    DXGK_NODEMETADATA Metadata;
+    BOOLEAN Supported;
+
+    PAGED_CODE();
+
+    if (DXGK_CB_FULL(Adapter, DxgkDdiGetNodeMetadata) == NULL ||
+        DXGK_CB_FULL(Adapter, DxgkDdiSetTrackedWorkloadPowerLevel) == NULL)
+    {
+        return FALSE;
+    }
+    if (!DxgkAcquireKmdCall(Adapter))
+        return FALSE;
+    RtlZeroMemory(&Metadata, sizeof(Metadata));
+    Supported = NT_SUCCESS(DXGK_CB_FULL(Adapter, DxgkDdiGetNodeMetadata)(Adapter->MiniportDeviceContext, NodeOrdinal,
+                                                                         &Metadata)) &&
+                Metadata.Flags.SupportTrackedWorkload;
+    DxgkReleaseKmdCall(Adapter);
+    return Supported;
+}
+
+/* Every context of a tracked workload is the caller's, on one device, on a node whose driver tracks workloads */
+static NTSTATUS
+DxgkpCheckTrackedWorkloadContexts(
+    _In_reads_(Count) CONST D3DKMT_HANDLE *Contexts,
+    _In_ ULONG Count)
+{
+    PDXGKRNL_CONTEXT First = NULL;
+    PDXGKRNL_CONTEXT Context;
+    PDXGKRNL_ADAPTER Adapter;
+    PDXGKRNL_DEVICE Device;
+    BOOLEAN Supported = TRUE;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(Contexts != NULL);
+    ASSERT(Count != 0);
+
+    for (Index = 0; Index < Count && NT_SUCCESS(Status); ++Index)
+    {
+        Status = DxgkReferenceContextByHandle(Contexts[Index], PsGetCurrentProcess(), &Adapter, &Device, &Context);
+        if (!NT_SUCCESS(Status))
+        {
+            Status = STATUS_INVALID_PARAMETER;
+            break;
+        }
+        ASSERT(Context->Device == Device);
+        if (First != NULL && First->Device != Device)
+            Status = STATUS_INVALID_PARAMETER;
+        else if (Supported)
+            Supported = DxgkpNodeSupportsTrackedWorkload(Adapter, Context->NodeOrdinal);
+        if (First == NULL)
+            First = Context;
+        else
+            DxgkDereferenceContext(Context);
+    }
+    if (First != NULL)
+        DxgkDereferenceContext(First);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return Supported ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+}
+
+/* FIXME: resources are not pinned; vidmm keeps them where it placed them and no paging work is queued */
+static NTSTATUS
+DxgkpPinResources(
+    _In_ D3DKMT_HANDLE DeviceHandle,
+    _In_ D3DKMT_HANDLE PagingQueueHandle,
+    _In_reads_(Count) CONST D3DKMT_HANDLE *Resources,
+    _In_ ULONG Count,
+    _Out_opt_ PULONGLONG PagingFence)
+{
+    PDXGKRNL_PAGING_QUEUE Queue = NULL;
+    PDXGKRNL_ADAPTER QueueAdapter;
+    PDXGKRNL_DEVICE QueueDevice = NULL;
+    PDXGKVMM_RESOURCE Resource;
+    PDXGKRNL_DEVICE Device;
+    NTSTATUS Status;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(Resources != NULL);
+    ASSERT(Count != 0);
+
+    Status = DxgkpValidateDeviceHandleForIoctl(DeviceHandle, NULL, &Device);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    for (Index = 0; Index < Count && NT_SUCCESS(Status); ++Index)
+    {
+        Status = DxgkVidMmReferenceResource(Resources[Index], FALSE, Device, &Resource);
+        if (NT_SUCCESS(Status))
+            DxgkVidMmDereferenceResource(Resource);
+    }
+    if (NT_SUCCESS(Status) && PagingFence != NULL && PagingQueueHandle != 0)
+    {
+        Status = DxgkpReferencePagingQueueForPaging(PagingQueueHandle, PsGetCurrentProcess(), &QueueAdapter, &QueueDevice,
+                                                   &Queue);
+        if (NT_SUCCESS(Status) && QueueDevice != Device)
+            Status = STATUS_INVALID_PARAMETER;
+        if (NT_SUCCESS(Status))
+            *PagingFence = DxgkPagingFenceQueueCoreQueryCommitted(&Queue->FenceQueue);
+        if (Queue != NULL)
+        {
+            DxgkpDereferencePagingQueue(Queue);
+            DxgkDereferenceDevice(QueueDevice);
+        }
+    }
+    DxgkDereferenceDevice(Device);
+    return Status;
+}
+
 static NTSTATUS
 DxgkpDispatchPublicOperation(_Inout_ PRXGK_PUBLIC_OPERATION_PACKET Packet)
 {
@@ -12300,7 +12416,7 @@ DxgkpDispatchPublicOperation(_Inout_ PRXGK_PUBLIC_OPERATION_PACKET Packet)
 #endif
     NTSTATUS Status;
 
-    if (Packet == NULL || Packet->Size != sizeof(*Packet) || Packet->Version != RXGK_WDDM_PACKET_VERSION_1 || Packet->Reserved != 0 || Packet->Operation < RxgkPublicAdjustFullscreenGamma || Packet->Operation > RxgkPublicCancelPresents)
+    if (Packet == NULL || Packet->Size != sizeof(*Packet) || Packet->Version != RXGK_WDDM_PACKET_VERSION_1 || Packet->Reserved != 0 || Packet->Operation < RxgkPublicAdjustFullscreenGamma || Packet->Operation > RxgkPublicUnpinResources)
         return STATUS_INVALID_PARAMETER;
 
     switch ((RXGK_PUBLIC_OPERATION)Packet->Operation)
@@ -12350,6 +12466,26 @@ DxgkpDispatchPublicOperation(_Inout_ PRXGK_PUBLIC_OPERATION_PACKET Packet)
             DxgkDereferenceDevice(Device);
             /* TODO: composition surfaces; until they exist no LUID names one, and Windows 11 refuses an unknown surface */
             return STATUS_INVALID_PARAMETER;
+        }
+
+        case RxgkPublicCheckTrackedWorkloadContexts:
+            if (Packet->Pointer0 == 0 || Packet->DataSize == 0)
+                return STATUS_INVALID_PARAMETER;
+            return DxgkpCheckTrackedWorkloadContexts((CONST D3DKMT_HANDLE *)(ULONG_PTR)Packet->Pointer0, Packet->DataSize);
+
+        case RxgkPublicPinResources:
+        case RxgkPublicUnpinResources:
+        {
+            ULONGLONG PagingFence = 0;
+
+            if (Packet->Pointer0 == 0 || Packet->DataSize == 0)
+                return STATUS_INVALID_PARAMETER;
+            Status = DxgkpPinResources(Packet->Handle0, Packet->Handle1, (CONST D3DKMT_HANDLE *)(ULONG_PTR)Packet->Pointer0,
+                                       Packet->DataSize,
+                                       Packet->Operation == RxgkPublicPinResources ? &PagingFence : NULL);
+            if (NT_SUCCESS(Status))
+                Packet->Value0 = PagingFence;
+            return Status;
         }
 
         case RxgkPublicOpenNtHandleFromName:
@@ -14619,7 +14755,11 @@ DxgkpDispatchBufferedIoctlWorker(
 
         case IOCTL_D3DKMT_CHECKEXCLUSIVEOWNERSHIP:
         {
-            return STATUS_NOT_SUPPORTED;
+            if (OutputLength < sizeof(ULONG) || SystemBuffer == NULL)
+                return STATUS_BUFFER_TOO_SMALL;
+            *(PULONG)SystemBuffer = DxgkVidPnHasExclusiveOwner() ? 1 : 0;
+            KmtRequest->Information = sizeof(ULONG);
+            return STATUS_SUCCESS;
         }
 
         case IOCTL_D3DKMT_WAITFORIDLE:

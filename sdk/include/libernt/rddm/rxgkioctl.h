@@ -159,7 +159,10 @@ typedef enum _RXGK_PUBLIC_OPERATION
     RxgkPublicOpenNtHandleFromName,
     RxgkPublicOpenSyncObjectNtHandleFromName,
     RxgkPublicSharedPrimaryUnLockNotification,
-    RxgkPublicCancelPresents
+    RxgkPublicCancelPresents,
+    RxgkPublicCheckTrackedWorkloadContexts,
+    RxgkPublicPinResources,
+    RxgkPublicUnpinResources
 } RXGK_PUBLIC_OPERATION;
 
 typedef enum _RXGK_OUTPUTDUPL_OPERATION

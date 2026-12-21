@@ -13,8 +13,30 @@
 #define W32K_KEY_TRANSITION 0x80000000
 
 /* Set once Alt combined with another key into a system key: releasing Alt is then a plain key-up */
-static BOOLEAN W32kAltCombination;
-static PW32K_THREAD W32kInputBlocker;
+typedef struct _W32K_KEYBOARD_SESSION
+{
+    BOOLEAN W32kAltCombination;
+    PW32K_THREAD W32kInputBlocker;
+    UCHAR W32kSasModifiers;
+} W32K_KEYBOARD_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kKeyboardSession, W32K_KEYBOARD_SESSION, NULL);
+
+#define W32kKeyboardSessionOf() W32K_FULL_SESSION(W32kKeyboardSession, W32K_KEYBOARD_SESSION)
+#define W32kAltCombination (W32kKeyboardSessionOf()->W32kAltCombination)
+#define W32kInputBlocker (W32kKeyboardSessionOf()->W32kInputBlocker)
+#define W32kSasModifiers (W32kKeyboardSessionOf()->W32kSasModifiers)
+
+/* The physical Ctrl and Alt keys, by their scan code set 1 codes: tracked apart from the key state, which a blocked input leaves untouched */
+#define W32K_SAS_LCONTROL 0x01
+#define W32K_SAS_RCONTROL 0x02
+#define W32K_SAS_LALT 0x04
+#define W32K_SAS_RALT 0x08
+#define W32K_SAS_CONTROL (W32K_SAS_LCONTROL | W32K_SAS_RCONTROL)
+#define W32K_SAS_ALT (W32K_SAS_LALT | W32K_SAS_RALT)
+#define W32K_SCAN_CONTROL 0x1D
+#define W32K_SCAN_ALT 0x38
+#define W32K_SCAN_DELETE 0x53
 
 BOOLEAN
 W32kInputBlocked(
@@ -24,6 +46,38 @@ W32kInputBlocked(
     if (W32kInputBlocker == NULL)
         return FALSE;
     return !Injected || W32kGetCurrentThread() != W32kInputBlocker;
+}
+
+static
+BOOLEAN
+W32kTrackSecureAttention(
+    _In_ const KEYBDINPUT *Key)
+{
+    BOOLEAN Up = (Key->dwFlags & KEYEVENTF_KEYUP) != 0;
+    BOOLEAN Extended = (Key->dwFlags & KEYEVENTF_EXTENDEDKEY) != 0;
+    UCHAR Bit;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Key->dwFlags & KEYEVENTF_SCANCODE);
+
+    switch (Key->wScan)
+    {
+        case W32K_SCAN_CONTROL:
+            Bit = Extended ? W32K_SAS_RCONTROL : W32K_SAS_LCONTROL;
+            break;
+        case W32K_SCAN_ALT:
+            Bit = Extended ? W32K_SAS_RALT : W32K_SAS_LALT;
+            break;
+        case W32K_SCAN_DELETE:
+            return !Up && (W32kSasModifiers & W32K_SAS_CONTROL) && (W32kSasModifiers & W32K_SAS_ALT);
+        default:
+            return FALSE;
+    }
+    if (Up)
+        W32kSasModifiers &= (UCHAR)~Bit;
+    else
+        W32kSasModifiers |= Bit;
+    return FALSE;
 }
 
 VOID
@@ -81,6 +135,8 @@ W32kPostInputMessage(
 
     if (Queue->Exiting)
         return NULL;
+    if (Source != NULL && Source->originId == IMO_INJECTED && !W32kInjectedInputAllowed(Window))
+        return NULL;
     Entry = ExAllocatePoolZero(PagedPool, sizeof(*Entry), W32K_TAG_INPUT_MESSAGE);
     if (Entry == NULL)
         return NULL;
@@ -103,6 +159,23 @@ W32kPostInputMessage(
     InsertTailList(&Input->Messages, &Entry->Link);
     W32kWakeQueue(Queue, WakeBit);
     return Entry;
+}
+
+static
+UINT
+W32kHotKeyModifiers(VOID)
+{
+    UINT Modifiers = 0;
+
+    if (W32kIsAsyncKeyDown(VK_MENU))
+        Modifiers |= MOD_ALT;
+    if (W32kIsAsyncKeyDown(VK_CONTROL))
+        Modifiers |= MOD_CONTROL;
+    if (W32kIsAsyncKeyDown(VK_SHIFT))
+        Modifiers |= MOD_SHIFT;
+    if (W32kIsAsyncKeyDown(VK_LWIN) || W32kIsAsyncKeyDown(VK_RWIN))
+        Modifiers |= MOD_WIN;
+    return Modifiers;
 }
 
 static
@@ -224,7 +297,9 @@ W32kKeyEvent(
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    /* FIXME: Ctrl+Alt+Del does not lift a BlockInput block */
+    /* TODO: the hard error message box lifts a BlockInput block too */
+    if (Device != NULL && (Key->dwFlags & KEYEVENTF_SCANCODE) && W32kTrackSecureAttention(Key))
+        W32kInputBlocker = NULL;
     if (W32kInputBlocked(Device == NULL))
         return;
     Target = W32kKeyTarget(&System);
@@ -238,7 +313,6 @@ W32kKeyEvent(
     else
     {
         if (Key->dwFlags & KEYEVENTF_SCANCODE)
-            /* TODO: number pad keys (KBDNUMPAD) take their VK_NUMPAD codes while Num Lock is on */
             Vk = W32kGenericKey(W32kVkFromScan((Target != NULL) ? Target->Thread : NULL, Scan, Extended));
         else
             Vk = W32kGenericKey((UCHAR)Key->wVk);
@@ -258,10 +332,13 @@ W32kKeyEvent(
         W32kUpdateAsyncKeyState(Vk, Specific, !Up);
         W32kTooltipDismissKey(Vk, Up, Previous);
     }
+    W32kUpdateLastInputTime();
+    /* TODO: RIDEV_NOHOTKEYS of the foreground application's raw input registration */
+    if (!Unicode && !Up && W32kDispatchHotKeyLocked(Vk, W32kHotKeyModifiers(), Previous))
+        return;
     if (NoLegacy)
         return;
-    /* TODO: hot keys and the secure attention sequence see the event first */
-    /* TODO: the last input time for GetLastInputInfo */
+    /* TODO: the secure attention sequence sees the event first */
 
     Target = W32kKeyTarget(&System);
 
@@ -376,6 +453,66 @@ W32kRemoveInputMessages(
     }
 }
 
+/* The digit of a number pad key by its scan code, whatever Num Lock gives it as a virtual key */
+static
+INT
+W32kAltNumpadDigit(
+    _In_ const MSG *Message)
+{
+    if (Message->lParam & W32K_KEY_EXTENDED)
+        return -1;
+    switch ((Message->lParam >> 16) & 0xff)
+    {
+        case 0x52:
+            return 0;
+        case 0x4F:
+            return 1;
+        case 0x50:
+            return 2;
+        case 0x51:
+            return 3;
+        case 0x4B:
+            return 4;
+        case 0x4C:
+            return 5;
+        case 0x4D:
+            return 6;
+        case 0x47:
+            return 7;
+        case 0x48:
+            return 8;
+        case 0x49:
+            return 9;
+        default:
+            return -1;
+    }
+}
+
+/* Alt released after number pad digits: the character of that code, from the Windows code page after a leading 0, else the OEM one */
+static
+VOID
+W32kPostAltNumpadChar(
+    _Inout_ PW32K_QUEUE Queue,
+    _In_ PW32K_QUEUE Target,
+    _In_ const MSG *Message)
+{
+    /* FIXME: a code past 255 keeps its low byte until a Windows run shows what it gives */
+    CHAR Byte = (CHAR)(Queue->AltNumpadValue & 0xff);
+    WCHAR Char = UNICODE_NULL;
+    NTSTATUS Status;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Queue->AltNumpadDigits != 0);
+
+    /* FIXME: the code pages are the system ones, not those of the thread's input language */
+    if (Queue->AltNumpadAnsi)
+        Status = RtlMultiByteToUnicodeN(&Char, sizeof(Char), NULL, &Byte, sizeof(Byte));
+    else
+        Status = RtlOemToUnicodeN(&Char, sizeof(Char), NULL, &Byte, sizeof(Byte));
+    if (NT_SUCCESS(Status) && Char != UNICODE_NULL)
+        W32kPostMessage(Target, Message->hwnd, WM_CHAR, Char, Message->lParam);
+}
+
 BOOLEAN
 W32kTranslateKeyMessage(
     _In_ const MSG *Message)
@@ -388,6 +525,7 @@ W32kTranslateKeyMessage(
     BOOLEAN System;
     INT Count;
     INT Index;
+    INT Digit;
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Message->message >= WM_KEYFIRST && Message->message <= WM_SYSKEYUP);
@@ -398,19 +536,45 @@ W32kTranslateKeyMessage(
     Window = W32kValidateWindow(Message->hwnd);
     if (Queue == NULL || Window == NULL)
         return FALSE;
-    if (Message->message == WM_KEYUP || Message->message == WM_SYSKEYUP)
-        return TRUE;
     Target = (Window->Thread != NULL) ? W32kThreadQueue(Window->Thread) : NULL;
+    if (Message->message == WM_KEYUP || Message->message == WM_SYSKEYUP)
+    {
+        if (Message->wParam == VK_MENU)
+        {
+            if (Queue->AltNumpadDigits != 0 && Target != NULL)
+                W32kPostAltNumpadChar(Queue, Target, Message);
+            Queue->AltNumpadValue = 0;
+            Queue->AltNumpadDigits = 0;
+        }
+        return TRUE;
+    }
     if (Target == NULL)
         return TRUE;
     System = (Message->message == WM_SYSKEYDOWN);
+
+    /* Alt held while number pad digits are typed composes a character by its code: the digits give no WM_SYSCHAR */
+    Digit = (System && (Message->lParam & W32K_KEY_CONTEXT)) ? W32kAltNumpadDigit(Message) : -1;
+    if (Digit >= 0)
+    {
+        if (Queue->AltNumpadDigits == 0)
+            Queue->AltNumpadAnsi = (Digit == 0);
+        Queue->AltNumpadValue = Queue->AltNumpadValue * 10 + (ULONG)Digit;
+        if (Queue->AltNumpadDigits < MAXUCHAR)
+            Queue->AltNumpadDigits++;
+        return TRUE;
+    }
+    /* Any other key but a modifier ends the composition */
+    if (Message->wParam != VK_MENU && Message->wParam != VK_SHIFT && Message->wParam != VK_CONTROL)
+    {
+        Queue->AltNumpadValue = 0;
+        Queue->AltNumpadDigits = 0;
+    }
 
     if (Message->wParam == VK_PACKET)
     {
         W32kPostMessage(Target, Message->hwnd, System ? WM_SYSCHAR : WM_CHAR, Queue->PacketChar, Message->lParam);
         return TRUE;
     }
-    /* TODO: Alt with the number pad composes a character by its code */
     Count = W32kToUnicode(W32Thread, (UINT)Message->wParam, (UINT)((Message->lParam >> 16) & 0xff),
                           Queue->Input->KeyState, Chars, 0);
     if (Count < 0)
@@ -452,7 +616,7 @@ NtUserSendInput(
         W32kSetLastError(ERROR_ACCESS_DENIED);
         return 0;
     }
-    /* TODO: refuse input to a desktop that is not the input desktop and to windows of a higher integrity level */
+    /* TODO: refuse input from a thread whose desktop is not the input desktop */
     for (Index = 0; Index < Count; Index++)
     {
         _SEH2_TRY
@@ -492,6 +656,90 @@ NtUserSendInput(
     return Count;
 }
 
+/* The input injector's InjectedInputKeyboardInfo and InjectedInputMouseInfo have the layouts and flags of KEYBDINPUT and MOUSEINPUT */
+static
+BOOL
+W32kInjectInputArray(
+    _In_ const VOID *Inputs,
+    _In_ UINT32 Count,
+    _In_ BOOLEAN Keyboard)
+{
+    KEYBDINPUT Key;
+    MOUSEINPUT Mouse;
+    NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Blocked;
+    UINT32 Index;
+
+    PAGED_CODE();
+
+    if (Inputs == NULL || Count == 0)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    W32kEnterUserShared();
+    Blocked = W32kInputBlocked(TRUE);
+    W32kLeaveUser();
+    if (Blocked)
+    {
+        /* FIXME: the last error of input blocked by another thread is not measured yet; ERROR_ACCESS_DENIED stands in */
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    /* FIXME: the inputInjectionBrokered right of the caller and the time offset of each entry are not measured; the time is taken as SendInput takes it */
+    for (Index = 0; Index < Count; Index++)
+    {
+        _SEH2_TRY
+        {
+            if (Keyboard)
+            {
+                ProbeForRead((const KEYBDINPUT *)Inputs + Index, sizeof(Key), sizeof(ULONG));
+                Key = ((const KEYBDINPUT *)Inputs)[Index];
+            }
+            else
+            {
+                ProbeForRead((const MOUSEINPUT *)Inputs + Index, sizeof(Mouse), sizeof(ULONG));
+                Mouse = ((const MOUSEINPUT *)Inputs)[Index];
+            }
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+        if (!NT_SUCCESS(Status))
+        {
+            W32kSetLastNtError(Status);
+            return FALSE;
+        }
+        W32kEnterUserExclusive();
+        if (Keyboard)
+            W32kKeyEvent(&Key, NULL, 0);
+        else
+            W32kMouseEvent(&Mouse, NULL, NULL);
+        W32kLeaveUser();
+    }
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserInjectKeyboardInput(
+    _In_reads_(Count) const KEYBDINPUT *Inputs,
+    _In_ UINT32 Count)
+{
+    return W32kInjectInputArray(Inputs, Count, TRUE);
+}
+
+BOOL
+APIENTRY
+NtUserInjectMouseInput(
+    _In_reads_(Count) const MOUSEINPUT *Inputs,
+    _In_ UINT32 Count)
+{
+    return W32kInjectInputArray(Inputs, Count, FALSE);
+}
+
 SHORT
 APIENTRY
 NtUserGetKeyState(
@@ -516,20 +764,47 @@ NtUserGetKeyState(
     return State;
 }
 
+/* The keys of another process's foreground thread are read only through a desktop handle granting hooks or journal records */
+static
+BOOLEAN
+W32kMayReadForegroundKeys(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_WINDOW Foreground = W32kGetForegroundWindow();
+    OBJECT_HANDLE_INFORMATION Information;
+    PVOID Desktop;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    if (Foreground == NULL || Foreground->Thread == NULL || Foreground->Thread->Process == W32Thread->Process)
+        return TRUE;
+    if (W32Thread->DesktopHandle == NULL ||
+        !NT_SUCCESS(ObReferenceObjectByHandle(W32Thread->DesktopHandle, 0, ExDesktopObjectType, UserMode, &Desktop,
+                                              &Information)))
+        return FALSE;
+    ObDereferenceObject(Desktop);
+    return (Information.GrantedAccess & (DESKTOP_HOOKCONTROL | DESKTOP_JOURNALRECORD)) != 0;
+}
+
 SHORT
 APIENTRY
 NtUserGetAsyncKeyState(
     _In_ INT Vk)
 {
-    SHORT State;
+    PW32K_THREAD W32Thread;
+    SHORT State = 0;
 
     PAGED_CODE();
 
     if (Vk < 0 || Vk > 0xff)
         return 0;
-    /* TODO: a thread whose desktop is not the input desktop reads 0 */
     W32kEnterUserExclusive();
-    State = W32kGetAsyncKeyState((UCHAR)Vk);
+    W32Thread = W32kGetCurrentThread();
+    /* A thread whose desktop is not the input desktop reads no key */
+    if (W32Thread != NULL && W32Thread->Desktop != NULL && W32Thread->Desktop == W32kGetInputDesktop() &&
+        W32kMayReadForegroundKeys(W32Thread))
+        State = W32kGetAsyncKeyState((UCHAR)Vk);
     W32kLeaveUser();
     return State;
 }

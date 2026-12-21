@@ -14,8 +14,28 @@ typedef struct _W32K_ATTACH
     PW32K_THREAD To;
 } W32K_ATTACH, *PW32K_ATTACH;
 
-static LIST_ENTRY W32kAttachments = { &W32kAttachments, &W32kAttachments };
-static ULONG W32kAttachmentCount;
+typedef struct _W32K_ATTACH_SESSION
+{
+    LIST_ENTRY W32kAttachments;
+    ULONG W32kAttachmentCount;
+} W32K_ATTACH_SESSION;
+
+static
+VOID
+NTAPI
+W32kInitializeAttachSession(
+    _Inout_ PVOID Part)
+{
+    W32K_ATTACH_SESSION *Session = Part;
+
+    InitializeListHead(&Session->W32kAttachments);
+}
+
+W32K_DEFINE_SESSION_PART(W32kAttachSession, W32K_ATTACH_SESSION, W32kInitializeAttachSession);
+
+#define W32kAttachSessionOf() W32K_FULL_SESSION(W32kAttachSession, W32K_ATTACH_SESSION)
+#define W32kAttachments (W32kAttachSessionOf()->W32kAttachments)
+#define W32kAttachmentCount (W32kAttachSessionOf()->W32kAttachmentCount)
 
 static
 PW32K_INPUT_QUEUE
@@ -343,6 +363,33 @@ W32kDetachThreads(
     return TRUE;
 }
 
+/* A child of a window of another thread shares the input of that thread, as Wine's server joins them */
+BOOLEAN
+W32kJoinChildInput(
+    _In_ PW32K_WINDOW Window,
+    _In_ PW32K_WINDOW Parent)
+{
+    PW32K_THREAD From = Window->Thread;
+    PW32K_THREAD To = Parent->Thread;
+    PW32K_QUEUE FromQueue;
+    PW32K_QUEUE ToQueue;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (!(Window->Style & WS_CHILD) || (Parent->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)))
+        return TRUE;
+    if (From == NULL || To == NULL || From == To || From->Desktop != To->Desktop)
+        return TRUE;
+    FromQueue = W32kThreadQueue(From);
+    ToQueue = W32kThreadQueue(To);
+    if (FromQueue == NULL || ToQueue == NULL || FromQueue->Exiting || ToQueue->Exiting)
+        return TRUE;
+    if (FromQueue->Input == ToQueue->Input)
+        return TRUE;
+    /* FIXME: the join lasts until AttachThreadInput undoes it or a thread ends; when Windows ends it is not measured */
+    return W32kAttachThreads(From, To);
+}
+
 VOID
 W32kDetachExitingThread(
     _In_ PW32K_THREAD W32Thread)
@@ -420,10 +467,8 @@ NtUserAttachThreadInput(
         From = PsGetThreadWin32Thread(Thread);
     if (!PsIsThreadTerminating(ThreadTo))
         To = PsGetThreadWin32Thread(ThreadTo);
-    /* TODO: refuse while a journal record hook is installed */
-    /* TODO: a thread that has made only GDI calls has no queue yet and is refused */
-    if (From == NULL || To == NULL || From == To || W32kThreadQueue(From) == NULL ||
-        W32kThreadQueue(To) == NULL || W32kThreadQueue(From)->Exiting || W32kThreadQueue(To)->Exiting)
+    if (From == NULL || To == NULL || From == To || !NT_SUCCESS(W32kEnsureThreadState(From)) ||
+        !NT_SUCCESS(W32kEnsureThreadState(To)) || W32kThreadQueue(From)->Exiting || W32kThreadQueue(To)->Exiting)
         W32kSetLastError(ERROR_INVALID_PARAMETER);
     else if (From->Desktop != To->Desktop)
         W32kSetLastError(ERROR_ACCESS_DENIED);
@@ -436,4 +481,132 @@ NtUserAttachThreadInput(
     ObDereferenceObject(ThreadTo);
     ObDereferenceObject(Thread);
     return Result;
+}
+
+/* FIXME: what a thread that waits for queue attaches waits for is not measured; the queue keeps the switch */
+BOOL
+APIENTRY
+NtUserSetWaitForQueueAttach(
+    _In_ BOOL Wait)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    Status = W32kEnsureThreadState(W32Thread);
+    if (NT_SUCCESS(Status))
+        W32kThreadQueue(W32Thread)->WaitForQueueAttach = Wait != FALSE;
+    W32kLeaveUser();
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* FIXME: the argument shape and what the merge settings select are not measured; a thread of the caller's process keeps the value */
+BOOL
+APIENTRY
+NtUserSetThreadQueueMergeSetting(
+    _In_ DWORD ThreadId,
+    _In_ DWORD Setting)
+{
+    PETHREAD Thread = NULL;
+    PW32K_THREAD Target = NULL;
+    BOOL Result = FALSE;
+
+    PAGED_CODE();
+
+    if (!NT_SUCCESS(W32kLookupSessionThread(ThreadId, &Thread)))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    if (!PsIsThreadTerminating(Thread))
+        Target = PsGetThreadWin32Thread(Thread);
+    if (Target == NULL || !NT_SUCCESS(W32kEnsureThreadState(Target)))
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+    else if (PsGetThreadProcess(Thread) != PsGetCurrentProcess())
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+    else
+    {
+        W32kThreadQueue(Target)->QueueMergeSetting = Setting;
+        Result = TRUE;
+    }
+    W32kLeaveUser();
+    ObDereferenceObject(Thread);
+    return Result;
+}
+
+/* FIXME: the argument shape and the input a blocked thread stops receiving are not measured; the queue keeps the switch */
+BOOL
+APIENTRY
+NtUserSetThreadInputBlocked(
+    _In_ DWORD ThreadId,
+    _In_ BOOL Blocked)
+{
+    PETHREAD Thread = NULL;
+    PW32K_THREAD Target = NULL;
+    BOOL Result = FALSE;
+
+    PAGED_CODE();
+
+    if (!NT_SUCCESS(W32kLookupSessionThread(ThreadId, &Thread)))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    if (!PsIsThreadTerminating(Thread))
+        Target = PsGetThreadWin32Thread(Thread);
+    if (Target == NULL || !NT_SUCCESS(W32kEnsureThreadState(Target)))
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+    else if (PsGetThreadProcess(Thread) != PsGetCurrentProcess())
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+    else
+    {
+        W32kThreadQueue(Target)->InputBlocked = Blocked != FALSE;
+        Result = TRUE;
+    }
+    W32kLeaveUser();
+    ObDereferenceObject(Thread);
+    return Result;
+}
+
+/* FIXME: the TSF event state bits are not measured; the calling thread's queue keeps them */
+BOOL
+APIENTRY
+NtUserSetTSFEventState(
+    _In_ DWORD State)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    Status = W32kEnsureThreadState(W32Thread);
+    if (NT_SUCCESS(Status))
+        W32kThreadQueue(W32Thread)->TsfEventState = State;
+    W32kLeaveUser();
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    return TRUE;
 }

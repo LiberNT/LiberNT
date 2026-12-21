@@ -1018,11 +1018,13 @@ HIMC WINAPI ImmAssociateContext( HWND hwnd, HIMC new_himc )
     return ret == AICR_FAILED ? 0 : old_himc;
 }
 
+#ifndef __REACTOS__
 static BOOL CALLBACK enum_associate_context( HWND hwnd, LPARAM lparam )
 {
     ImmAssociateContext( hwnd, (HIMC)lparam );
     return TRUE;
 }
+#endif
 
 /***********************************************************************
  *              ImmAssociateContextEx (IMM32.@)
@@ -1036,11 +1038,29 @@ BOOL WINAPI ImmAssociateContextEx( HWND hwnd, HIMC new_himc, DWORD flags )
 
     if (!hwnd) return FALSE;
 
+#ifdef __REACTOS__
+    /* win32k gives the context to the descendants of hwnd, so the focus window is the one that may change */
+    if (flags == IACE_CHILDREN)
+    {
+        HWND focus = GetFocus();
+
+        old_himc = focus ? NtUserGetWindowInputContext( focus ) : 0;
+        ret = NtUserAssociateInputContext( hwnd, new_himc, flags );
+        if (ret == AICR_FOCUS_CHANGED && focus)
+        {
+            ImmSetActiveContext( focus, old_himc, FALSE );
+            ImmSetActiveContext( focus, new_himc, TRUE );
+            set_ime_ui_window_himc( new_himc );
+        }
+        return ret != AICR_FAILED;
+    }
+#else
     if (flags == IACE_CHILDREN)
     {
         EnumChildWindows( hwnd, enum_associate_context, (LPARAM)new_himc );
         return TRUE;
     }
+#endif
 
     old_himc = NtUserGetWindowInputContext( hwnd );
     ret = NtUserAssociateInputContext( hwnd, new_himc, flags );

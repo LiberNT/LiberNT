@@ -7,6 +7,7 @@
 
 #include <ntifs.h>
 #include "cdd.h"
+#include "../include/w32ksession.h"
 #include <d3dkmthk.h>
 
 #include <debug.h>
@@ -195,7 +196,6 @@ typedef struct _RCDD_DXGK_ADAPTER
 
 static FAST_MUTEX gRcddDxgkLock;
 static LONG gRcddDxgkLockState;
-static PRCDD_DXGK_ADAPTER gRcddDxgkAdapter;
 
 /* FIXME: the graphics kernel does not call these back on the display-only path; their behaviour is INFO_NEEDED */
 static VOID __cdecl RcddDxgkAddD3DDirtyRgn(PVOID Context, const RECT *Rect)
@@ -437,6 +437,7 @@ RcddDxgkGetAdapter(
    HANDLE hDriver)
 {
    const VOID *EngineInterface;
+   PW32K_SESSION_STATE State;
    PRCDD_DXGK_ADAPTER Adapter;
 
    PAGED_CODE();
@@ -446,10 +447,16 @@ RcddDxgkGetAdapter(
    if (EngineInterface == NULL)
       return NULL;
 
+   /* Each session opens the adapter in its own CSRSS, and keeps it in its session state */
+   State = W32GetSessionState();
+   ASSERT(State != NULL);
+   if (State == NULL)
+      return NULL;
+
    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
    KeEnterCriticalRegion();
    ExAcquireFastMutexUnsafe(&gRcddDxgkLock);
-   Adapter = gRcddDxgkAdapter;
+   Adapter = State->CddState;
    if (Adapter == NULL)
    {
       RCDD_DXGK_CALL_CONTEXT Call;
@@ -459,7 +466,7 @@ RcddDxgkGetAdapter(
          Adapter = RcddDxgkCreateAdapter(hDriver, EngineInterface);
          RcddDxgkLeaveDisplayProcess(&Call);
       }
-      gRcddDxgkAdapter = Adapter;
+      State->CddState = Adapter;
    }
    /* TODO: one display device per graphics kernel adapter; further devices share the first */
    ExReleaseFastMutexUnsafe(&gRcddDxgkLock);

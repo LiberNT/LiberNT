@@ -149,6 +149,8 @@ typedef struct _W32K_DC
     PW32K_GDI_PROCESS AttrOwner;
     W32K_DC_ATTR KernelAttr;
     PW32K_SURFACE Surface;
+    PW32K_SURFACE Redirection;
+    ULONG ModeGeneration;
     PW32K_BITMAP Bitmap;
     PW32K_GDI_BRUSH Brush;
     PW32K_GDI_PEN Pen;
@@ -183,6 +185,7 @@ typedef struct _W32K_DC
 #define W32K_RANDOM_RGN_MIRROR_RTL 0x80000000
 
 #define W32K_DC_DISABLED 0x00000001UL
+#define W32K_DC_MODE_LOCKED 0x00000002UL
 
 #define W32K_DEFAULT_BITMAP (STOCK_LAST + 2)
 C_ASSERT(STOCK_LAST + 6 == W32K_GDI_STOCK_COUNT);
@@ -206,6 +209,8 @@ typedef struct _W32K_ICON_FRAME
     LONG Height;
 } W32K_ICON_FRAME, *PW32K_ICON_FRAME;
 
+BOOLEAN W32kGetDcSurfaceBounds(_In_ HDC Handle, _Out_ PRECT Bounds);
+BOOL W32kDrawBitmapOnSurface(_In_ HDC Handle, _In_ PW32K_BITMAP Bitmap, _In_ const RECT *Target, _In_ const RECT *Source);
 BOOL W32kDrawIconFrame(_In_ HDC Handle, _In_ INT X, _In_ INT Y, _In_ INT Width, _In_ INT Height, _In_ const W32K_ICON_FRAME *Frame, _In_opt_ PW32K_GDI_BRUSH Brush, _In_ UINT Flags);
 PVOID W32kReferenceStock(_In_ ULONG Index);
 VOID W32kFreeDibBits(_Inout_ PW32K_BITMAP Bitmap);
@@ -217,6 +222,10 @@ VOID W32kSetDcVisibleRegion(_Inout_ PW32K_DC Dc, _In_opt_ const W32K_RGN *Vis, _
 BOOLEAN W32kSetDcOwner(_Inout_ PW32K_DC Dc, _In_ BOOLEAN Current);
 VOID W32kResetDc(_Inout_ PW32K_DC Dc);
 VOID W32kEnableDc(_Inout_ PW32K_DC Dc, _In_ BOOLEAN Enable);
+VOID W32kSetDcLayout(_Inout_ PW32K_DC Dc, _In_ DWORD Layout);
+VOID W32kRedirectDc(_Inout_ PW32K_DC Dc, _In_opt_ PW32K_SURFACE Surface, _In_opt_ const W32K_RGN *Vis, _In_ const RECT *Device);
+BOOLEAN W32kIsDcRedirectedTo(_In_ PW32K_DC Dc, _In_ PW32K_SURFACE Surface);
+VOID W32kCompositionSurfaceDrawn(_In_ SURFOBJ *Surface, _In_ const RECTL *Drawn);
 INT W32kGetAppClipBox(_In_ HDC Handle, _Out_ PRECT Result, _Out_opt_ PRECT VisRect);
 INT W32kSelectDcClipRegion(_In_ HDC Handle, _In_opt_ const W32K_RGN *Region, _In_ INT Mode);
 const W32K_RGN *W32kDcClipRegion(_Inout_ PW32K_DC Dc);
@@ -251,6 +260,7 @@ ULONG W32kLogicalPaletteCount(_In_ PW32K_PALETTE Palette);
 PW32K_PALETTE W32kReferenceDcPalette(_In_opt_ HDC Handle);
 const RGBQUAD *W32kDefaultColorTable(_In_ UINT BitCount);
 HGDIOBJ GreSelectFont(HDC hdc, HGDIOBJ handle);
+void GreRemoveProcessMemoryFonts(HANDLE process_id);
 BOOL GreExtTextOutW(HDC hdc, INT x, INT y, UINT flags, const RECT *lprect, const WCHAR *str, UINT count,
                     const INT *lpDx, DWORD cp);
 BOOL GreGetTextExtentExW(HDC hdc, const WCHAR *str, INT count, INT max_ext, INT *nfit, INT *dxs, SIZE *size,

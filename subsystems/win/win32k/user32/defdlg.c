@@ -420,10 +420,16 @@ static LRESULT USER_DefDlgProcW( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
 
 LRESULT WINAPI USER_DefDlgProc( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, BOOL unicode )
 {
+    USER_API_HOOK_CALL call;
+    LRESULT result = 0;
+
+    if (UserApiHookBeginProc( &call, TRUE, hwnd, msg, wParam, lParam, &result )) return result;
     if (unicode)
-        return USER_DefDlgProcW( hwnd, msg, wParam, lParam );
+        result = USER_DefDlgProcW( hwnd, msg, wParam, lParam );
     else
-        return USER_DefDlgProcA( hwnd, msg, wParam, lParam );
+        result = USER_DefDlgProcA( hwnd, msg, wParam, lParam );
+    UserApiHookEndProc( &call, hwnd, msg, wParam, lParam, &result );
+    return result;
 }
 
 /***********************************************************************

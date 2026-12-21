@@ -7,7 +7,12 @@
 
 #include "subsystems/win/win32k/win32kfull/dragobj.c"
 #include <hostrt.h>
+#include "session.h"
 #include <setjmp.h>
+
+W32K_DECLARE_SESSION_PART(W32kInputSession);
+
+static const PCW32K_SESSION_PART HostBaseParts[] = { &W32kInputSessionPart };
 
 static LONG LockDepth;
 static LONG References[3];
@@ -132,6 +137,7 @@ static DECLSPEC_NOINLINE VOID DragBelowPad(VOID)
 
 int main(void)
 {
+    HostSessionState.UserState = HOST_SESSION_AREA(HostBaseParts);
     Input.Threads = 1;
     InitializeListHead(&Input.Messages);
     Input.Cursor = &OldCursor;

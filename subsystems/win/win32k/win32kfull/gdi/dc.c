@@ -169,6 +169,7 @@ W32kGdiProcessExit(
     if (GdiProcess == NULL)
         return;
     ASSERT(!GdiProcess->Exited);
+    GreRemoveProcessMemoryFonts(PsGetProcessId(W32Process->Process));
     GdiProcess->Exited = TRUE;
     W32kReleaseGdiProcess(GdiProcess);
 }
@@ -361,6 +362,11 @@ W32kCleanupDc(
     W32kFreeGdiPath(Dc->Path);
     Dc->Path = NULL;
 
+    if (Dc->Redirection != NULL)
+    {
+        W32kDereferenceGdiObject(Dc->Redirection);
+        Dc->Redirection = NULL;
+    }
     if (Dc->Bitmap != NULL)
     {
         InterlockedCompareExchangePointer((PVOID *)&Dc->Bitmap->SelectedDc, NULL, Dc->Header.Handle);
@@ -412,6 +418,55 @@ W32kDcResetVisible(
     Dc->Origin.x = 0;
     Dc->Origin.y = 0;
     Dc->RaoDirty = TRUE;
+}
+
+/* A DC of a display whose mode changed draws on the new primary, its visible region cut to it */
+static
+VOID
+W32kDcFollowMode(
+    _Inout_ PW32K_DC Dc)
+{
+    PW32K_PDEV Pdev = Dc->Pdev;
+    W32K_RGN Cut;
+    SURFOBJ *Surface;
+    RECT Bounds;
+
+    ASSERT(Pdev != NULL);
+    ASSERT(Dc->Flags & W32K_DC_MODE_LOCKED);
+
+    if (Dc->ModeGeneration == Pdev->ModeGeneration)
+        return;
+    Dc->ModeGeneration = Pdev->ModeGeneration;
+    if (Dc->Kind != W32kDcDisplay || Dc->Redirection != NULL)
+        return;
+    ASSERT(Pdev->PrimarySurface != NULL);
+    Dc->Surface = Pdev->PrimarySurface;
+    Surface = &Dc->Surface->SurfObj;
+    Bounds.left = 0;
+    Bounds.top = 0;
+    Bounds.right = Surface->sizlBitmap.cx;
+    Bounds.bottom = Surface->sizlBitmap.cy;
+    W32kRgnInitialize(&Cut);
+    if (!W32kRgnCombineRect(&Cut, &Dc->Vis, &Bounds, RGN_AND) || !W32kRgnCopy(&Dc->Vis, &Cut))
+        W32kRgnSetRect(&Dc->Vis, 0, 0, 0, 0);
+    W32kRgnFree(&Cut);
+    Dc->RaoDirty = TRUE;
+}
+
+/* A DC of a display PDEV, or compatible with one, keeps the mode it reads until it is unlocked */
+static
+VOID
+W32kDcEnterMode(
+    _Inout_ PW32K_DC Dc)
+{
+    ASSERT(Dc->Lock != 0);
+    ASSERT(!(Dc->Flags & W32K_DC_MODE_LOCKED));
+
+    if (Dc->Pdev == NULL)
+        return;
+    W32kAcquireDynamicModeChangeLockShared();
+    Dc->Flags |= W32K_DC_MODE_LOCKED;
+    W32kDcFollowMode(Dc);
 }
 
 static
@@ -468,6 +523,11 @@ W32kCreateDcOfType(
     Dc->Font = W32kReferenceStock(SYSTEM_FONT);
     Dc->Palette = W32kReferenceStock(DEFAULT_PALETTE);
     W32kXformIdentity(&Dc->World);
+    if (Pdev != NULL)
+    {
+        W32kAcquireDynamicModeChangeLockShared();
+        Dc->ModeGeneration = Pdev->ModeGeneration;
+    }
     if (Kind == W32kDcMemory)
     {
         Dc->Bitmap = W32kReferenceStock(W32K_DEFAULT_BITMAP);
@@ -480,6 +540,8 @@ W32kCreateDcOfType(
         Dc->Surface = Pdev->PrimarySurface;
     }
     W32kDcResetVisible(Dc);
+    if (Pdev != NULL)
+        W32kReleaseDynamicModeChangeLockShared();
 
     W32kDefaultColorAdjustment(&Dc->ColorAdjustment);
     W32kDefaultDcAttr(&Attr, (HDC)Object);
@@ -555,6 +617,7 @@ W32kLockDcQuiet(
         W32kDereferenceGdiObject(Dc);
         return NULL;
     }
+    W32kDcEnterMode(Dc);
     return Dc;
 }
 
@@ -567,6 +630,21 @@ W32kLockDc(
     if (Dc == NULL)
         W32kSetLastError(ERROR_INVALID_HANDLE);
     return Dc;
+}
+
+BOOLEAN
+W32kIsScreenDc(
+    _In_opt_ HDC Handle)
+{
+    PW32K_DC Dc = W32kLockDcQuiet(Handle);
+    BOOLEAN Screen;
+
+    if (Dc == NULL)
+        return FALSE;
+    Screen = Dc->Kind == W32kDcDisplay && Dc->Pdev != NULL && Dc->Surface != NULL &&
+             Dc->Surface == Dc->Pdev->PrimarySurface;
+    W32kUnlockDc(Dc);
+    return Screen;
 }
 
 static
@@ -582,6 +660,7 @@ W32kLockReferencedDc(
         KeLeaveCriticalRegion();
         return FALSE;
     }
+    W32kDcEnterMode(Dc);
     return TRUE;
 }
 
@@ -673,23 +752,27 @@ VOID
 W32kUnlockDc(
     _In_ PW32K_DC Dc)
 {
+    if (Dc->Flags & W32K_DC_MODE_LOCKED)
+    {
+        Dc->Flags &= ~W32K_DC_MODE_LOCKED;
+        W32kReleaseDynamicModeChangeLockShared();
+    }
     ExReleasePushLockExclusiveEx(&Dc->Lock, 0);
     KeLeaveCriticalRegion();
     W32kDereferenceGdiObject(Dc);
 }
 
+static
 VOID
-W32kSetDcVisibleRegion(
+W32kSetDcVisibleRegionLocked(
     _Inout_ PW32K_DC Dc,
     _In_opt_ const W32K_RGN *Vis,
     _In_ const RECT *Device)
 {
     W32K_DC_ATTR Attr;
 
-    PAGED_CODE();
+    ASSERT(Dc->Lock != 0);
 
-    KeEnterCriticalRegion();
-    ExAcquirePushLockExclusiveEx(&Dc->Lock, 0);
     if (Vis == NULL || !W32kRgnCopy(&Dc->Vis, Vis))
         W32kRgnSetRect(&Dc->Vis, 0, 0, 0, 0);
     Dc->Origin.x = Device->left;
@@ -698,9 +781,102 @@ W32kSetDcVisibleRegion(
     W32kDcReadAttr(Dc, &Attr);
     Attr.VisRect = *Device;
     W32kDcWriteAttr(Dc, &Attr);
+}
+
+VOID
+W32kSetDcVisibleRegion(
+    _Inout_ PW32K_DC Dc,
+    _In_opt_ const W32K_RGN *Vis,
+    _In_ const RECT *Device)
+{
+    PAGED_CODE();
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusiveEx(&Dc->Lock, 0);
+    W32kSetDcVisibleRegionLocked(Dc, Vis, Device);
     ExReleasePushLockExclusiveEx(&Dc->Lock, 0);
     KeLeaveCriticalRegion();
     InterlockedIncrement(&W32kVisRgnUniqueness);
+}
+
+VOID
+W32kRedirectDc(
+    _Inout_ PW32K_DC Dc,
+    _In_opt_ PW32K_SURFACE Surface,
+    _In_opt_ const W32K_RGN *Vis,
+    _In_ const RECT *Device)
+{
+    PW32K_SURFACE Referenced = NULL;
+    PW32K_SURFACE Previous;
+
+    PAGED_CODE();
+    ASSERT(Dc->Kind == W32kDcDisplay);
+
+    if (Surface != NULL)
+    {
+        Referenced = W32kReferenceGdiHandle(Surface->Header.Handle, W32kGdiTypeSurface);
+        ASSERT(Referenced == NULL || Referenced == Surface);
+        if (Referenced == NULL)
+            Vis = NULL;
+    }
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusiveEx(&Dc->Lock, 0);
+    Previous = Dc->Redirection;
+    Dc->Redirection = Referenced;
+    if (Referenced != NULL)
+    {
+        Dc->Surface = Referenced;
+    }
+    else if (Previous != NULL)
+    {
+        Dc->Surface = NULL;
+        if (Dc->Pdev != NULL)
+        {
+            W32kAcquireDynamicModeChangeLockShared();
+            Dc->Surface = Dc->Pdev->PrimarySurface;
+            Dc->ModeGeneration = Dc->Pdev->ModeGeneration;
+            W32kReleaseDynamicModeChangeLockShared();
+        }
+    }
+    W32kSetDcVisibleRegionLocked(Dc, Vis, Device);
+    ExReleasePushLockExclusiveEx(&Dc->Lock, 0);
+    KeLeaveCriticalRegion();
+    InterlockedIncrement(&W32kVisRgnUniqueness);
+
+    if (Previous != NULL)
+        W32kDereferenceGdiObject(Previous);
+}
+
+BOOLEAN
+W32kIsDcRedirectedTo(
+    _In_ PW32K_DC Dc,
+    _In_ PW32K_SURFACE Surface)
+{
+    return Dc->Redirection == Surface;
+}
+
+VOID
+W32kSetDcLayout(
+    _Inout_ PW32K_DC Dc,
+    _In_ DWORD Layout)
+{
+    W32K_DC_ATTR Attr;
+
+    PAGED_CODE();
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusiveEx(&Dc->Lock, 0);
+    W32kDcReadAttr(Dc, &Attr);
+    if (Attr.Layout != Layout)
+    {
+        Attr.Layout = Layout;
+        if (Layout & LAYOUT_RTL)
+            Attr.MapMode = MM_ANISOTROPIC;
+        W32kDcWriteAttr(Dc, &Attr);
+    }
+    ExReleasePushLockExclusiveEx(&Dc->Lock, 0);
+    KeLeaveCriticalRegion();
 }
 
 VOID
@@ -1413,8 +1589,8 @@ NtGdiGetDCObject(
         case W32kGdiTypeBitmap << 16:
             if (Dc->Bitmap != NULL)
                 Object = &Dc->Bitmap->Surface.Header;
-            else
-                Object = Stock = W32kGetStockGdiObject(W32K_DEFAULT_BITMAP);
+            else if (Dc->Surface != NULL && Dc->Surface->Header.Handle != NULL)
+                Object = &Dc->Surface->Header;
             break;
         case W32kGdiTypePalette << 16:
             Object = &Dc->Palette->Header;
@@ -3185,13 +3361,22 @@ NtGdiGetMonitorID(
     return FALSE;
 }
 
-BOOL
+NTSTATUS
 APIENTRY
-NtGdiFullscreenControl(VOID)
+NtGdiFullscreenControl(
+    _In_ ULONG Command,
+    _In_reads_bytes_opt_(InputLength) PVOID Input,
+    _In_ DWORD InputLength,
+    _Out_writes_bytes_opt_(*OutputLength) PVOID Output,
+    _Inout_opt_ PULONG OutputLength)
 {
-    /* TODO: measure the shape; full-screen text mode does not exist on WDDM */
-    W32kSetLastError(ERROR_NOT_SUPPORTED);
-    return FALSE;
+    UNREFERENCED_PARAMETER(Command);
+    UNREFERENCED_PARAMETER(Input);
+    UNREFERENCED_PARAMETER(InputLength);
+    UNREFERENCED_PARAMETER(Output);
+    UNREFERENCED_PARAMETER(OutputLength);
+    /* TODO: full-screen text mode does not exist on WDDM */
+    return STATUS_NOT_SUPPORTED;
 }
 
 /* TODO: the logical surfaces of redirected windows and the full-screen sprites of DWM */

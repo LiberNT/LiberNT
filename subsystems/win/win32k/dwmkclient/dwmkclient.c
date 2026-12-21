@@ -9,27 +9,40 @@
 #define WIN32_NO_STATUS
 #include <windef.h>
 #include <winbase.h>
+#include <wingdi.h>
 #include <winternl.h>
+#include <wine/ntgdi.h>
 #include <libernt/dwmframe.h>
+#include "../include/w32kdwm.h"
 
-NTSTATUS
+static
+LONG
+DwmKmCall(
+    _In_ W32K_DWM_ROUTINE Routine,
+    _In_ ULONG_PTR Param)
+{
+    W32K_DWM_CALL Call;
+
+    Call.Routine = (ULONG)Routine;
+    Call.Reserved = 0;
+    Call.Param = (ULONGLONG)Param;
+    return NtGdiExtEscape(NULL, NULL, 0, W32K_DWM_ESCAPE, (INT)sizeof(Call), (const char *)&Call, 0, NULL);
+}
+
+LONG
 NTAPI
 DwmKmAttach(
     _In_ ULONG_PTR Param)
 {
-    /* TODO: carry the request to win32kfull once its composition is ported; there is no compositor until then */
-    UNREFERENCED_PARAMETER(Param);
-    return STATUS_NOT_IMPLEMENTED;
+    return DwmKmCall(W32kDwmAttach, Param);
 }
 
-NTSTATUS
+LONG
 NTAPI
 DwmKmGetFrame(
     _In_ ULONG_PTR Param)
 {
-    /* TODO: carry the request to win32kfull once its composition is ported; there is no compositor until then */
-    UNREFERENCED_PARAMETER(Param);
-    return STATUS_NOT_IMPLEMENTED;
+    return DwmKmCall(W32kDwmGetFrame, Param);
 }
 
 BOOL
@@ -37,87 +50,69 @@ NTAPI
 DwmKmIsEnabled(
     _In_ ULONG_PTR Param)
 {
-    /* TODO: ask win32kfull whether a compositor is attached once its composition is ported; none is until then */
-    UNREFERENCED_PARAMETER(Param);
-    return FALSE;
+    return DwmKmCall(W32kDwmIsEnabled, Param) > 0;
 }
 
-NTSTATUS
+LONG
 NTAPI
 DwmKmOpenSurface(
     _In_ ULONG_PTR Param)
 {
-    /* TODO: carry the request to win32kfull once its composition is ported; there is no compositor until then */
-    UNREFERENCED_PARAMETER(Param);
-    return STATUS_NOT_IMPLEMENTED;
+    return DwmKmCall(W32kDwmOpenSurface, Param);
 }
 
-NTSTATUS
+LONG
 NTAPI
 DwmKmDxSurface(
     _In_ ULONG_PTR Param)
 {
-    /* TODO: carry the request to win32kfull once its composition is ported; there is no compositor until then */
-    UNREFERENCED_PARAMETER(Param);
-    return STATUS_NOT_IMPLEMENTED;
+    return DwmKmCall(W32kDwmDxSurface, Param);
 }
 
-NTSTATUS
+LONG
 NTAPI
 DwmKmSetBlur(
     _In_ ULONG_PTR Param)
 {
-    /* TODO: carry the request to win32kfull once its composition is ported; there is no compositor until then */
-    UNREFERENCED_PARAMETER(Param);
-    return STATUS_NOT_IMPLEMENTED;
+    return DwmKmCall(W32kDwmSetBlur, Param);
 }
 
-NTSTATUS
+LONG
 NTAPI
 DwmKmSetGpuOutput(
     _In_ ULONG_PTR Param)
 {
-    /* TODO: carry the request to win32kfull once its composition is ported; there is no compositor until then */
-    UNREFERENCED_PARAMETER(Param);
-    return STATUS_NOT_IMPLEMENTED;
+    return DwmKmCall(W32kDwmSetGpuOutput, Param);
 }
 
-NTSTATUS
+LONG
 NTAPI
 DwmKmFlush(
     _In_ ULONG_PTR Param)
 {
-    /* TODO: carry the request to win32kfull once its composition is ported; there is no compositor until then */
-    UNREFERENCED_PARAMETER(Param);
-    return STATUS_NOT_IMPLEMENTED;
+    return DwmKmCall(W32kDwmFlush, Param);
 }
 
-NTSTATUS
+LONG
 NTAPI
 DwmKmPresented(
     _In_ ULONG_PTR Param)
 {
-    /* TODO: carry the request to win32kfull once its composition is ported; there is no compositor until then */
-    UNREFERENCED_PARAMETER(Param);
-    return STATUS_NOT_IMPLEMENTED;
+    return DwmKmCall(W32kDwmPresented, Param);
 }
 
-NTSTATUS
+LONG
 NTAPI
 DwmKmDComposition(
     _In_ ULONG_PTR Param)
 {
-    /* TODO: carry the request to W32kDCompositionCall in win32kbase once the compositor attach is ported; there is no compositor until then */
-    UNREFERENCED_PARAMETER(Param);
-    return STATUS_NOT_IMPLEMENTED;
+    return DwmKmCall(W32kDwmDComposition, Param);
 }
 
-NTSTATUS
+LONG
 NTAPI
 DwmKmChrome(
     _In_ ULONG_PTR Param)
 {
-    /* TODO: carry the request to win32kfull once its composition is ported; there is no compositor until then */
-    UNREFERENCED_PARAMETER(Param);
-    return STATUS_NOT_IMPLEMENTED;
+    return DwmKmCall(W32kDwmChrome, Param);
 }

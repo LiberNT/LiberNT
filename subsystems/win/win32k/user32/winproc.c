@@ -730,6 +730,19 @@ LRESULT dispatch_win_proc_params( struct win_proc_params *params )
     return result;
 }
 
+/* a message delivered to a window, as opposed to CallWindowProc: the user API hook sees it around the procedure */
+LRESULT deliver_win_proc_params( struct win_proc_params *params )
+{
+    USER_API_HOOK_CALL call;
+    LRESULT result = 0;
+
+    if (UserApiHookBeginProc( &call, FALSE, params->hwnd, params->msg, params->wparam, params->lparam, &result ))
+        return result;
+    result = dispatch_win_proc_params( params );
+    UserApiHookEndProc( &call, params->hwnd, params->msg, params->wparam, params->lparam, &result );
+    return result;
+}
+
 static size_t string_size( const void *str, BOOL ansi )
 {
     return ansi ? strlen( str ) + 1 : (wcslen( str ) + 1) * sizeof(WCHAR);
@@ -824,7 +837,7 @@ NTSTATUS WINAPI User32CallWinProc( void *args, ULONG size )
                         buffer, params->ansi );
     }
 
-    result = dispatch_win_proc_params( params );
+    result = deliver_win_proc_params( params );
 
     if (packed_size)
     {

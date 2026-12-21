@@ -646,9 +646,16 @@ HRESULT WINAPI DwmQueryThumbnailSourceSize(HTHUMBNAIL thumbnail, SIZE *size)
  */
 HRESULT WINAPI DwmEnableMMCSS(BOOL enableMMCSS)
 {
-    FIXME("(%d) stub\n", enableMMCSS);
+    HRESULT (WINAPI *pDwmEnableMMCSS)(BOOL);
+    HMODULE dcomp = LoadLibraryW(L"dcomp.dll");
+    HRESULT hr;
 
-    return S_OK;
+    if (!dcomp)
+        return HRESULT_FROM_WIN32(GetLastError());
+    pDwmEnableMMCSS = (void *)GetProcAddress(dcomp, "DwmEnableMMCSS");
+    hr = pDwmEnableMMCSS ? pDwmEnableMMCSS(enableMMCSS) : HRESULT_FROM_WIN32(GetLastError());
+    FreeLibrary(dcomp);
+    return hr;
 }
 
 /**********************************************************************

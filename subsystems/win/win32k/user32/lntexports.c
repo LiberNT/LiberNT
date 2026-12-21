@@ -10,6 +10,7 @@
 #include "user_private.h"
 #include "winternl.h"
 #include "wine/exception.h"
+#include "rimext.h"
 
 #define ZBID_DESKTOP 1
 #define ZBID_IMMERSIVE_RESTRICTED 15
@@ -261,7 +262,7 @@ RegisterGhostWindow(
 BOOL
 WINAPI
 DwmLockScreenUpdates(
-    _In_ ULONG_PTR Lock)
+    _In_ BOOL Lock)
 {
     return NtUserDwmLockScreenUpdates(Lock);
 }
@@ -289,3 +290,20 @@ CreateSystemThreads(
 /* FIXME: zero-filled; the window manager does not publish its shared information or the client message thunks here */
 DECLSPEC_ALIGN(16) UCHAR User32SharedInfo[576];
 ULONG_PTR User32ScSendMessage[73];
+
+NTSTATUS
+WINAPI
+RIMRegisterForInput(
+    _In_ DWORD InputTypes,
+    _In_opt_ PUNICODE_STRING DeviceName,
+    _In_opt_ DWORD UsageCount,
+    _In_reads_opt_(UsageCount) RIM_USAGE_AND_PAGE *Usages,
+    _In_ HANDLE PnpEvent,
+    _In_opt_ HANDLE Timer,
+    _In_opt_ PVOID Context,
+    _In_opt_ RIMDEVCHANGECALLBACKPROC Callback,
+    _Out_ PHANDLE Handle)
+{
+    return NtRIMRegisterForInputEx(InputTypes, DeviceName, UsageCount, Usages, PnpEvent, Timer, NULL, Context,
+                                   Callback, Handle);
+}

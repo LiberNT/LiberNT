@@ -23,10 +23,12 @@
 
 NTSTATUS NTAPI NtUserInitialize(_In_ HANDLE PowerRequestEvent, _In_ HANDLE MediaChangeEvent);
 NTSTATUS NTAPI NtUserCreateSystemThreads(VOID);
+BOOL NTAPI NtUserUserPowerCalloutWorker(VOID);
 BOOL WINAPI ClientThreadSetup(VOID);
 
 static HANDLE UserPowerRequestEvent;
 static HANDLE UserMediaChangeEvent;
+/* TODO: the ExitWindowsEx, EndTask, cancel-shutdown and logon APIs of the user server; until then no logoff or shutdown request reaches Winlogon */
 static PCSR_API_ROUTINE UserServerApiDispatchTable[1];
 static BOOLEAN UserServerApiValidTable[1];
 
@@ -51,21 +53,56 @@ UserSystemThread(
     return (DWORD)Status;
 }
 
+/* The window manager signals the power request event for each request it queues; the event is reset before the queue is read */
+static
+DWORD
+WINAPI
+UserPowerThread(
+    _In_ PVOID Parameter)
+{
+    NTSTATUS Status;
+
+    UNREFERENCED_PARAMETER(Parameter);
+
+    for (;;)
+    {
+        Status = NtWaitForSingleObject(UserPowerRequestEvent, FALSE, NULL);
+        if (!NT_SUCCESS(Status))
+            break;
+        NtResetEvent(UserPowerRequestEvent, NULL);
+        if (!NtUserUserPowerCalloutWorker())
+            DbgPrint("winsrv: the power requests were refused\n");
+    }
+    DbgPrint("winsrv: the power thread stops: 0x%08lx\n", Status);
+    RtlExitUserThread(Status);
+    return (DWORD)Status;
+}
+
 static
 VOID
-UserStartSystemThreads(VOID)
+UserStartThread(
+    _In_ PTHREAD_START_ROUTINE Routine,
+    _In_ PCSTR Name)
 {
     CLIENT_ID ClientId;
     HANDLE Thread;
     NTSTATUS Status;
 
-    Status = RtlCreateUserThread(NtCurrentProcess(), NULL, FALSE, 0, 0, 0, UserSystemThread, NULL, &Thread, &ClientId);
+    Status = RtlCreateUserThread(NtCurrentProcess(), NULL, FALSE, 0, 0, 0, Routine, NULL, &Thread, &ClientId);
     if (!NT_SUCCESS(Status))
     {
-        DbgPrint("winsrv: no raw input thread: 0x%08lx\n", Status);
+        DbgPrint("winsrv: no %s thread: 0x%08lx\n", Name, Status);
         return;
     }
     NtClose(Thread);
+}
+
+static
+VOID
+UserStartSystemThreads(VOID)
+{
+    UserStartThread(UserSystemThread, "raw input");
+    UserStartThread(UserPowerThread, "power");
 }
 
 CSR_SERVER_DLL_INIT(UserServerDllInitialization)

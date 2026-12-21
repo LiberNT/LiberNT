@@ -10,7 +10,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-PRTL_ATOM_TABLE W32kUserAtomTable;
+#include "session.h"
+
+static const PCW32K_SESSION_PART HostFullParts[] = { &W32kSystemClassSessionPart };
+static PRTL_ATOM_TABLE HostAtomTable;
+
+PRTL_ATOM_TABLE *W32kUserAtomTableOf(VOID)
+{
+    return &HostAtomTable;
+}
 
 static LONG LockDepth;
 static ULONG Callbacks;
@@ -68,6 +76,7 @@ int main(void)
     static W32K_THREAD Thread;
     NTSTATUS Status;
 
+    HostSessionState.FullState = HOST_SESSION_AREA(HostFullParts);
     InitializeListHead(&FullProcess.Classes);
     FullProcess.Pfns.Initialized = TRUE;
     FullProcess.Pfns.User32 = 0x7FF800000000ULL;

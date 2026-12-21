@@ -22,7 +22,15 @@
 
 #include "fontp.h"
 
-static HKEY wine_fonts_key;
+typedef struct _W32K_FONT_KEY_SESSION
+{
+    HKEY wine_fonts_key;
+} W32K_FONT_KEY_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kFontKeySession, W32K_FONT_KEY_SESSION, NULL);
+
+#define W32kFontKeySessionOf() W32K_FULL_SESSION(W32kFontKeySession, W32K_FONT_KEY_SESSION)
+#define wine_fonts_key (W32kFontKeySessionOf()->wine_fonts_key)
 
 static inline struct font_physdev *get_font_dev( PHYSDEV dev )
 {
@@ -138,10 +146,34 @@ static const WCHAR font_substitutes_keyW[] =
     '\\','F','o','n','t','S','u','b','s','t','i','t','u','t','e','s'
 };
 
-static UINT font_smoothing = GGO_BITMAP;
-static UINT subpixel_orientation = GGO_GRAY4_BITMAP;
-static BOOL antialias_fakes = TRUE;
-static struct font_gamma_ramp font_gamma_ramp;
+typedef struct _W32K_FONT_RENDER_SESSION
+{
+    UINT font_smoothing;
+    UINT subpixel_orientation;
+    BOOL antialias_fakes;
+    struct font_gamma_ramp GammaRamp;
+} W32K_FONT_RENDER_SESSION;
+
+static
+VOID
+NTAPI
+W32kInitializeFontRenderSession(
+    _Inout_ PVOID Part)
+{
+    W32K_FONT_RENDER_SESSION *Session = Part;
+
+    Session->font_smoothing = GGO_BITMAP;
+    Session->subpixel_orientation = GGO_GRAY4_BITMAP;
+    Session->antialias_fakes = TRUE;
+}
+
+W32K_DEFINE_SESSION_PART(W32kFontRenderSession, W32K_FONT_RENDER_SESSION, W32kInitializeFontRenderSession);
+
+#define W32kFontRenderSessionOf() W32K_FULL_SESSION(W32kFontRenderSession, W32K_FONT_RENDER_SESSION)
+#define font_smoothing (W32kFontRenderSessionOf()->font_smoothing)
+#define subpixel_orientation (W32kFontRenderSessionOf()->subpixel_orientation)
+#define antialias_fakes (W32kFontRenderSessionOf()->antialias_fakes)
+#define W32kFontGammaRamp (W32kFontRenderSessionOf()->GammaRamp)
 
 
 
@@ -254,11 +286,27 @@ static const char * const default_sans_list[3] =
     "Liberation Sans",
     "Bitstream Vera Sans"
 };
-static WCHAR ff_roman_default[LF_FACESIZE];
-static WCHAR ff_modern_default[LF_FACESIZE];
-static WCHAR ff_swiss_default[LF_FACESIZE];
+typedef struct _W32K_FONT_DEFAULT_SESSION
+{
+    WCHAR ff_roman_default[LF_FACESIZE];
+    WCHAR ff_modern_default[LF_FACESIZE];
+    WCHAR ff_swiss_default[LF_FACESIZE];
+    ERESOURCE FontLock;
+} W32K_FONT_DEFAULT_SESSION;
 
-ERESOURCE font_lock;
+W32K_DEFINE_SESSION_PART(W32kFontDefaultSession, W32K_FONT_DEFAULT_SESSION, NULL);
+
+#define W32kFontDefaultSessionOf() W32K_FULL_SESSION(W32kFontDefaultSession, W32K_FONT_DEFAULT_SESSION)
+#define ff_roman_default (W32kFontDefaultSessionOf()->ff_roman_default)
+#define ff_modern_default (W32kFontDefaultSessionOf()->ff_modern_default)
+#define ff_swiss_default (W32kFontDefaultSessionOf()->ff_swiss_default)
+
+ERESOURCE *
+W32kFontLockOf(VOID)
+{
+    return &W32kFontDefaultSessionOf()->FontLock;
+}
+
 
 #ifdef WORDS_BIGENDIAN
 #define GET_BE_WORD(x) (x)
@@ -470,7 +518,26 @@ struct gdi_font_subst
     WCHAR       names[1];
 };
 
-static struct list font_subst_list = LIST_INIT(font_subst_list);
+typedef struct _W32K_FONT_SUBST_SESSION
+{
+    struct list font_subst_list;
+} W32K_FONT_SUBST_SESSION;
+
+static
+VOID
+NTAPI
+W32kInitializeFontSubstSession(
+    _Inout_ PVOID Part)
+{
+    W32K_FONT_SUBST_SESSION *Session = Part;
+
+    list_init(&Session->font_subst_list);
+}
+
+W32K_DEFINE_SESSION_PART(W32kFontSubstSession, W32K_FONT_SUBST_SESSION, W32kInitializeFontSubstSession);
+
+#define W32kFontSubstSessionOf() W32K_FULL_SESSION(W32kFontSubstSession, W32K_FONT_SUBST_SESSION)
+#define font_subst_list (W32kFontSubstSessionOf()->font_subst_list)
 
 static inline WCHAR *get_subst_to_name( struct gdi_font_subst *subst )
 {
@@ -601,9 +668,32 @@ static int face_full_name_compare( const void *key, const struct wine_rb_entry *
     return facename_compare( (const WCHAR *)key, face->full_name, LF_FULLFACESIZE - 1 );
 }
 
-static struct wine_rb_tree family_name_tree = { family_name_compare };
-static struct wine_rb_tree family_second_name_tree = { family_second_name_compare };
-static struct wine_rb_tree face_full_name_tree = { face_full_name_compare };
+typedef struct _W32K_FONT_FAMILY_SESSION
+{
+    struct wine_rb_tree family_name_tree;
+    struct wine_rb_tree family_second_name_tree;
+    struct wine_rb_tree face_full_name_tree;
+} W32K_FONT_FAMILY_SESSION;
+
+static
+VOID
+NTAPI
+W32kInitializeFontFamilySession(
+    _Inout_ PVOID Part)
+{
+    W32K_FONT_FAMILY_SESSION *Session = Part;
+
+    wine_rb_init(&Session->family_name_tree, family_name_compare);
+    wine_rb_init(&Session->family_second_name_tree, family_second_name_compare);
+    wine_rb_init(&Session->face_full_name_tree, face_full_name_compare);
+}
+
+W32K_DEFINE_SESSION_PART(W32kFontFamilySession, W32K_FONT_FAMILY_SESSION, W32kInitializeFontFamilySession);
+
+#define W32kFontFamilySessionOf() W32K_FULL_SESSION(W32kFontFamilySession, W32K_FONT_FAMILY_SESSION)
+#define family_name_tree (W32kFontFamilySessionOf()->family_name_tree)
+#define family_second_name_tree (W32kFontFamilySessionOf()->family_second_name_tree)
+#define face_full_name_tree (W32kFontFamilySessionOf()->face_full_name_tree)
 
 static int face_is_in_full_name_tree( const struct gdi_font_face *face )
 {
@@ -1001,7 +1091,26 @@ struct gdi_font_link_entry
     WCHAR                  family_name[LF_FACESIZE];
 };
 
-static struct list font_links = LIST_INIT(font_links);
+typedef struct _W32K_FONT_LINK_SESSION
+{
+    struct list font_links;
+} W32K_FONT_LINK_SESSION;
+
+static
+VOID
+NTAPI
+W32kInitializeFontLinkSession(
+    _Inout_ PVOID Part)
+{
+    W32K_FONT_LINK_SESSION *Session = Part;
+
+    list_init(&Session->font_links);
+}
+
+W32K_DEFINE_SESSION_PART(W32kFontLinkSession, W32K_FONT_LINK_SESSION, W32kInitializeFontLinkSession);
+
+#define W32kFontLinkSessionOf() W32K_FULL_SESSION(W32kFontLinkSession, W32K_FONT_LINK_SESSION)
+#define font_links (W32kFontLinkSessionOf()->font_links)
 
 static struct gdi_font_link *find_gdi_font_link( const WCHAR *name )
 {
@@ -1280,10 +1389,16 @@ found:
 
 /* font matching */
 
+static BOOL is_memory_face( const struct gdi_font_face *face )
+{
+    return !face->file && face->data_ptr;
+}
+
 static BOOL can_select_face( const struct gdi_font_face *face, FONTSIGNATURE fs, BOOL can_use_bitmap )
 {
     struct gdi_font_link *font_link;
 
+    if (is_memory_face( face ) && !W32kMemoryFontOwned( (ULONG)(ULONG_PTR)face->data_ptr )) return FALSE;
     if (!face->scalable && !can_use_bitmap) return FALSE;
     if (!fs.fsCsb[0]) return TRUE;
     if (fs.fsCsb[0] & face->fs.fsCsb[0]) return TRUE;
@@ -1470,9 +1585,30 @@ struct font_handle_entry
     WORD generation; /* generation count for reusing handle values */
 };
 
-static struct font_handle_entry font_handles[MAX_FONT_HANDLES];
-static struct font_handle_entry *next_free;
-static struct font_handle_entry *next_unused = font_handles;
+typedef struct _W32K_FONT_HANDLE_SESSION
+{
+    struct font_handle_entry font_handles[MAX_FONT_HANDLES];
+    struct font_handle_entry *next_free;
+    struct font_handle_entry *next_unused;
+} W32K_FONT_HANDLE_SESSION;
+
+static
+VOID
+NTAPI
+W32kInitializeFontHandleSession(
+    _Inout_ PVOID Part)
+{
+    W32K_FONT_HANDLE_SESSION *Session = Part;
+
+    Session->next_unused = Session->font_handles;
+}
+
+W32K_DEFINE_SESSION_PART(W32kFontHandleSession, W32K_FONT_HANDLE_SESSION, W32kInitializeFontHandleSession);
+
+#define W32kFontHandleSessionOf() W32K_FULL_SESSION(W32kFontHandleSession, W32K_FONT_HANDLE_SESSION)
+#define font_handles (W32kFontHandleSessionOf()->font_handles)
+#define next_free (W32kFontHandleSessionOf()->next_free)
+#define next_unused (W32kFontHandleSessionOf()->next_unused)
 
 static struct font_handle_entry *handle_entry( unsigned int handle )
 {
@@ -1951,9 +2087,31 @@ static void create_child_font_list( struct gdi_font *font )
 
 /* font cache */
 
-static struct list gdi_font_list = LIST_INIT( gdi_font_list );
-static struct list unused_gdi_font_list = LIST_INIT( unused_gdi_font_list );
-static unsigned int unused_font_count;
+typedef struct _W32K_FONT_CACHE_SESSION
+{
+    struct list gdi_font_list;
+    struct list unused_gdi_font_list;
+    unsigned int unused_font_count;
+} W32K_FONT_CACHE_SESSION;
+
+static
+VOID
+NTAPI
+W32kInitializeFontCacheSession(
+    _Inout_ PVOID Part)
+{
+    W32K_FONT_CACHE_SESSION *Session = Part;
+
+    list_init(&Session->gdi_font_list);
+    list_init(&Session->unused_gdi_font_list);
+}
+
+W32K_DEFINE_SESSION_PART(W32kFontCacheSession, W32K_FONT_CACHE_SESSION, W32kInitializeFontCacheSession);
+
+#define W32kFontCacheSessionOf() W32K_FULL_SESSION(W32kFontCacheSession, W32K_FONT_CACHE_SESSION)
+#define gdi_font_list (W32kFontCacheSessionOf()->gdi_font_list)
+#define unused_gdi_font_list (W32kFontCacheSessionOf()->unused_gdi_font_list)
+#define unused_font_count (W32kFontCacheSessionOf()->unused_font_count)
 #define UNUSED_CACHE_SIZE 10
 
 static BOOL fontcmp( const struct gdi_font *font, DWORD hash, const LOGFONTW *lf,
@@ -2343,6 +2501,7 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
             if (!family_matches(family, face_name)) continue;
             LIST_FOR_EACH_ENTRY( face, get_family_face_list(family), struct gdi_font_face, entry )
             {
+                if (is_memory_face( face )) continue;
                 if (!face_matches( family->family_name, face, face_name )) continue;
                 if (!enum_face_charsets( family, face, enum_charsets, count, proc, lparam, orig_name ))
                     return FALSE; /* enum_face_charsets() unlocked font_lock */
@@ -2354,7 +2513,9 @@ static BOOL font_EnumFonts( PHYSDEV dev, LOGFONTW *lf, font_enum_proc proc, LPAR
         TRACE( "charset %d\n", charset );
         WINE_RB_FOR_EACH_ENTRY( family, &family_name_tree, struct gdi_font_family, name_entry )
         {
-            face = LIST_ENTRY( list_head(get_family_face_list(family)), struct gdi_font_face, entry );
+            LIST_FOR_EACH_ENTRY( face, get_family_face_list(family), struct gdi_font_face, entry )
+                if (!is_memory_face( face )) break;
+            if (&face->entry == get_family_face_list(family)) continue;
             if (!enum_face_charsets( family, face, enum_charsets, count, proc, lparam, NULL ))
                 return FALSE; /* enum_face_charsets() unlocked font_lock */
 	}
@@ -3432,8 +3593,8 @@ static UINT init_font_options(void)
     {
         for (i = 0; i < 256; i++)
         {
-            font_gamma_ramp.encode[i] = pow( i / 255., 1000. / gamma ) * 255. + .5;
-            font_gamma_ramp.decode[i] = pow( i / 255., gamma / 1000. ) * 255. + .5;
+            W32kFontGammaRamp.encode[i] = pow( i / 255., 1000. / gamma ) * 255. + .5;
+            W32kFontGammaRamp.decode[i] = pow( i / 255., gamma / 1000. ) * 255. + .5;
         }
     }
 
@@ -3444,8 +3605,8 @@ static UINT init_font_options(void)
     }
     if (!dpi) dpi = 96;
 
-    font_gamma_ramp.gamma = gamma;
-    TRACE( "gamma %d screen dpi %u\n", font_gamma_ramp.gamma, dpi );
+    W32kFontGammaRamp.gamma = gamma;
+    TRACE( "gamma %d screen dpi %u\n", W32kFontGammaRamp.gamma, dpi );
     return dpi;
 }
 
@@ -3665,7 +3826,7 @@ HGDIOBJ GreSelectFont( HDC hdc, HGDIOBJ handle )
     if (!dc) return 0;
     update_font_code_page( dc, handle );
     if (dc->font_gamma_ramp == NULL)
-        dc->font_gamma_ramp = &font_gamma_ramp;
+        dc->font_gamma_ramp = &W32kFontGammaRamp;
     release_dc_ptr( dc );
     return handle;
 }
@@ -4943,7 +5104,15 @@ ULONG GreMakeFontDir( DWORD embed, BYTE *buffer, UINT size, const WCHAR *path, U
 /***********************************************************************
  *           NtGdiAddFontResourceW    (win32u.@)
  */
-static volatile LONG public_font_cookie;
+typedef struct _W32K_FONT_COOKIE_SESSION
+{
+    volatile LONG public_font_cookie;
+} W32K_FONT_COOKIE_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kFontCookieSession, W32K_FONT_COOKIE_SESSION, NULL);
+
+#define W32kFontCookieSessionOf() W32K_FULL_SESSION(W32kFontCookieSession, W32K_FONT_COOKIE_SESSION)
+#define public_font_cookie (W32kFontCookieSessionOf()->public_font_cookie)
 
 INT GreAddFontResourceW( const WCHAR *str, ULONG size, ULONG files, DWORD flags,
                                   DWORD tid, void *dv )
@@ -4978,7 +5147,6 @@ HANDLE GreAddFontMemResourceEx( void *ptr, DWORD size, void *dv, ULONG dv_size, 
 
     *count = 0;
     if (!font_funcs) return NULL;
-    /* FIXME: memory fonts are enumerable and shared by every process, and stay after their process exits */
     W32kFontLock( &font_lock );
     num_fonts = W32kUmfdAddMemoryFont( ptr, size, ADDFONT_ALLOW_BITMAP | ADDFONT_ADD_RESOURCE, &memory_id );
     W32kFontUnlock( &font_lock );
@@ -4987,15 +5155,12 @@ HANDLE GreAddFontMemResourceEx( void *ptr, DWORD size, void *dv, ULONG dv_size, 
     return (HANDLE)(ULONG_PTR)memory_id;
 }
 
-BOOL GreRemoveFontMemResourceEx( HANDLE handle )
+static int remove_memory_font_faces( ULONG memory_id )
 {
     struct gdi_font_family *family, *family_next;
     struct gdi_font_face *face, *face_next;
-    ULONG memory_id = (ULONG)(ULONG_PTR)handle;
     int count = 0;
 
-    if (!font_funcs || !memory_id || (ULONG_PTR)handle != memory_id) return FALSE;
-    W32kFontLock( &font_lock );
     WINE_RB_FOR_EACH_ENTRY_DESTRUCTOR( family, family_next, &family_name_tree, struct gdi_font_family, name_entry )
     {
         family->refcount++;
@@ -5007,9 +5172,34 @@ BOOL GreRemoveFontMemResourceEx( HANDLE handle )
         }
         release_family( family );
     }
-    if (count) W32kUmfdRemoveMemoryFont( memory_id );
+    return count;
+}
+
+BOOL GreRemoveFontMemResourceEx( HANDLE handle )
+{
+    ULONG memory_id = (ULONG)(ULONG_PTR)handle;
+    int count = 0;
+
+    if (!font_funcs || !memory_id || (ULONG_PTR)handle != memory_id) return FALSE;
+    W32kFontLock( &font_lock );
+    if (W32kMemoryFontOwned( memory_id ) && (count = remove_memory_font_faces( memory_id )))
+        W32kUmfdRemoveMemoryFont( memory_id );
     W32kFontUnlock( &font_lock );
     return count != 0;
+}
+
+void GreRemoveProcessMemoryFonts( HANDLE process_id )
+{
+    ULONG memory_id;
+
+    if (!font_funcs) return;
+    W32kFontLock( &font_lock );
+    while ((memory_id = W32kProcessMemoryFont( process_id )))
+    {
+        remove_memory_font_faces( memory_id );
+        W32kUmfdRemoveMemoryFont( memory_id );
+    }
+    W32kFontUnlock( &font_lock );
 }
 
 /***********************************************************************

@@ -15,6 +15,66 @@ static const USHORT W32kSystemCursorIds[] = {
 
 C_ASSERT(RTL_NUMBER_OF(W32kSystemCursorIds) == W32kSystemCursorCount);
 
+/* The Control Panel\Cursors value of each system cursor */
+static const PCWSTR W32kSystemCursorSchemeNames[] = {
+    L"Arrow", L"IBeam", L"Wait", L"Crosshair", L"UpArrow", L"SizeNWSE", L"SizeNESW",
+    L"SizeWE", L"SizeNS", L"SizeAll", L"No", L"AppStarting", L"Help", L"Hand",
+};
+
+C_ASSERT(RTL_NUMBER_OF(W32kSystemCursorSchemeNames) == W32kSystemCursorCount);
+
+#define W32K_TAG_CURSOR_SCHEME 'sC3W'
+
+typedef struct _W32K_SYSTEM_ICON_SESSION
+{
+    PW32K_USER_OBJECT WindowIcon;
+} W32K_SYSTEM_ICON_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kSystemIconSession, W32K_SYSTEM_ICON_SESSION, NULL);
+
+#define W32kSystemIconSessionOf() W32K_FULL_SESSION(W32kSystemIconSession, W32K_SYSTEM_ICON_SESSION)
+
+/* The small icon of a window that has none, owned by the session */
+HICON
+W32kSystemWindowIcon(VOID)
+{
+    PW32K_USER_OBJECT Icon;
+
+    ASSERT(W32kIsUserLocked());
+
+    Icon = W32kSystemIconSessionOf()->WindowIcon;
+    if (Icon == NULL)
+        return NULL;
+    ASSERT(Icon->Owner == NULL);
+    ASSERT(!(Icon->Flags & W32K_USER_OBJECT_DESTROYED));
+    ASSERT(Icon->References > 0);
+    return (HICON)Icon->Handle;
+}
+
+VOID
+W32kLoadSystemIcons(VOID)
+{
+    W32K_SYSTEM_ICON_SESSION *Session;
+    PW32K_USER_OBJECT Icon;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    /* TODO: reload the system window icon when the small icon size changes */
+    if (W32kSystemIconSessionOf()->WindowIcon != NULL)
+        return;
+    Icon = W32kValidateUserHandle(W32kLoadDefaultWindowIcon(), W32kUserCursor);
+    ASSERT(W32kIsUserLockedExclusive());
+    Session = W32kSystemIconSessionOf();
+    if (Icon == NULL || Session->WindowIcon != NULL)
+        return;
+    if (!W32kAdoptSystemCursor((struct _W32K_CURSOR *)Icon))
+        return;
+    ASSERT(Icon->Owner == NULL);
+    W32kReferenceUserObject(Icon);
+    Session->WindowIcon = Icon;
+}
+
 VOID
 W32kLoadSystemCursors(VOID)
 {
@@ -58,6 +118,77 @@ W32kLoadSystemCursors(VOID)
     }
 }
 
+static
+HCURSOR
+W32kLoadSchemeCursor(
+    _In_ UINT Id,
+    _In_reads_(MAX_PATH) PCWSTR Path)
+{
+    W32K_LOAD_CURSOR_FILE_PARAMS Params;
+    PVOID Output;
+    HANDLE Handle;
+    ULONG OutputLength;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlZeroMemory(&Params, sizeof(Params));
+    Params.Id = Id;
+    RtlStringCchCopyW(Params.Path, MAX_PATH, Path);
+    Status = W32kCallClient(W32kCallbackLoadCursorFile, &Params, sizeof(Params), &Output, &OutputLength);
+    ASSERT(W32kIsUserLockedExclusive());
+    if (!NT_SUCCESS(Status) || Output == NULL || OutputLength < sizeof(HANDLE))
+        return NULL;
+    _SEH2_TRY
+    {
+        ProbeForRead(Output, sizeof(HANDLE), sizeof(UCHAR));
+        Handle = *(volatile HANDLE *)Output;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Handle = NULL;
+    }
+    _SEH2_END;
+    return (HCURSOR)Handle;
+}
+
+/* SPI_SETCURSORS and the logon reload: each system cursor takes the shape of its file in the user's cursor scheme */
+VOID
+NTAPI
+W32kCursorSchemeChanged(
+    _In_ BOOLEAN DefaultUser)
+{
+    PVOID System;
+    HCURSOR Handle;
+    PWCHAR Paths;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32kGetCurrentThread() == NULL)
+        return;
+    Paths = ExAllocatePoolZero(PagedPool, sizeof(WCHAR) * MAX_PATH * W32kSystemCursorCount, W32K_TAG_CURSOR_SCHEME);
+    if (Paths == NULL)
+        return;
+    W32kQueryCursorScheme(DefaultUser, W32kSystemCursorCount, W32kSystemCursorSchemeNames, Paths);
+    for (Index = 0; Index < W32kSystemCursorCount; Index++)
+    {
+        if (W32kGetSystemCursor((W32K_SYSTEM_CURSOR)Index) == NULL)
+            continue;
+        Handle = W32kLoadSchemeCursor(W32kSystemCursorIds[Index], &Paths[Index * MAX_PATH]);
+        if (Handle == NULL)
+            continue;
+        System = W32kGetSystemCursor((W32K_SYSTEM_CURSOR)Index);
+        if (System == NULL || W32kValidateUserHandle(Handle, W32kUserCursor) == NULL)
+            continue;
+        W32kReplaceSystemCursor(System, Handle);
+    }
+    ExFreePoolWithTag(Paths, W32K_TAG_CURSOR_SCHEME);
+    W32kRefreshScreenPointer(TRUE);
+}
+
 BOOL
 APIENTRY
 NtUserSetSystemCursor(
@@ -90,8 +221,9 @@ NtUserSetSystemCursor(
         W32kSetLastError(ERROR_INVALID_CURSOR_HANDLE);
         return FALSE;
     }
-    /* TODO: a change the screen shows at once, once the pointer is drawn */
     Result = W32kReplaceSystemCursor(System, Handle);
+    if (Result)
+        W32kRefreshScreenPointer(TRUE);
     W32kLeaveUser();
     return Result;
 }
@@ -113,6 +245,22 @@ W32kEnterInputQueue(
     ASSERT(W32kThreadQueue(*W32Thread) != NULL);
     ASSERT(W32kThreadQueue(*W32Thread)->Input != NULL);
     return W32kThreadQueue(*W32Thread)->Input;
+}
+
+BOOL
+APIENTRY
+NtUserLoadCursorsAndIcons(VOID)
+{
+    PW32K_THREAD W32Thread;
+
+    PAGED_CODE();
+
+    if (W32kEnterInputQueue(&W32Thread) == NULL)
+        return FALSE;
+    W32kLoadSystemCursors();
+    W32kLoadSystemIcons();
+    W32kLeaveUser();
+    return TRUE;
 }
 
 /* Until a process sets a cursor, GetCursor gives it the wait cursor */
@@ -145,6 +293,8 @@ W32kSetCursorObjectLocked(
     ASSERT(Input->Cursor == Cursor);
     if (Previous != NULL)
         W32kDereferenceUserObject(Previous);
+    if (W32kGetPointerQueue() == Input)
+        W32kRefreshScreenPointer(FALSE);
 }
 
 HCURSOR
@@ -171,7 +321,6 @@ NtUserSetCursor(
             return NULL;
         }
     }
-    /* TODO: the screen shows the cursor of the queue the pointer is over, once input routes the pointer */
     Previous = W32kSetQueueCursor(Input, Cursor);
     ASSERT(Input->Cursor == Cursor);
     if (Previous != NULL)
@@ -181,6 +330,8 @@ NtUserSetCursor(
             Result = (HCURSOR)Previous->Handle;
         W32kDereferenceUserObject(Previous);
     }
+    if (W32kGetPointerQueue() == Input)
+        W32kRefreshScreenPointer(FALSE);
     W32kLeaveUser();
     return Result;
 }
@@ -224,9 +375,10 @@ NtUserShowCursor(
     Input = W32kEnterInputQueue(&W32Thread);
     if (Input == NULL)
         return 0;
-    /* TODO: hide or show the pointer when this queue owns it */
     Input->CursorLevel += Show ? 1 : -1;
     Result = Input->CursorLevel;
+    if (W32kGetPointerQueue() == Input)
+        W32kRefreshScreenPointer(FALSE);
     W32kLeaveUser();
     return Result;
 }
@@ -300,12 +452,16 @@ NtUserGetCursorInfo(
 BOOL
 APIENTRY
 NtUserGetCursorPos(
-    _Out_ LPPOINT User)
+    _Out_ LPPOINT User,
+    _In_ DWORD Mode)
 {
     POINT Position;
     HANDLE Cursor;
     ULONG Flags;
+    BOOLEAN Allowed;
 
+    /* FIXME: the values of Mode are not measured; the position is always the one the cursor state keeps */
+    UNREFERENCED_PARAMETER(Mode);
     _SEH2_TRY
     {
         ProbeForWrite(User, sizeof(*User), sizeof(LONG));
@@ -316,6 +472,15 @@ NtUserGetCursorPos(
         _SEH2_YIELD(return FALSE);
     }
     _SEH2_END;
+    W32kEnterUserShared();
+    Allowed = W32kHasWindowStationAccess(WINSTA_READATTRIBUTES) && W32kIsOnInputDesktop();
+    W32kLeaveUser();
+    if (!Allowed)
+    {
+        /* FIXME: the last error of a refused caller stands in until measured */
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
     if (!W32kReadCursorState(&Flags, &Cursor, &Position))
         return FALSE;
     _SEH2_TRY
@@ -329,5 +494,138 @@ NtUserGetCursorPos(
         _SEH2_YIELD(return FALSE);
     }
     _SEH2_END;
+    return TRUE;
+}
+
+/* ShowSystemCursor and MagShowSystemCursor: no reference count, the last call decides */
+BOOL
+APIENTRY
+NtUserShowSystemCursor(
+    _In_ BOOL Show)
+{
+    PAGED_CODE();
+
+    if (W32kGetCurrentThread() == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    /* FIXME: the right Windows 11 requires of the caller is not measured; a thread of the input desktop stands in */
+    if (!W32kIsOnInputDesktop())
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    if (W32kSetSystemCursorShown(Show != FALSE))
+        W32kRefreshScreenPointer(FALSE);
+    W32kLeaveUser();
+    return TRUE;
+}
+
+/* Hide pointer while typing (SPI_SETMOUSEVANISH): the pointer goes until the mouse is used, unless the mouse is captured */
+BOOL
+APIENTRY
+NtUserHideCursorNoCapture(VOID)
+{
+    PW32K_INPUT_QUEUE Input;
+    PW32K_THREAD W32Thread;
+    BOOL Hidden = FALSE;
+
+    PAGED_CODE();
+
+    Input = W32kEnterInputQueue(&W32Thread);
+    if (Input == NULL)
+        return FALSE;
+    /* FIXME: a typing thread whose queue is not the foreground queue leaves the pointer shown until measured */
+    if (W32kGetSystemParameterLocked(SPI_GETMOUSEVANISH) != 0 && Input->Capture == NULL &&
+        W32kGetForegroundInputQueue() == Input)
+    {
+        Hidden = TRUE;
+        if (W32kSetCursorVanished(TRUE))
+            W32kRefreshScreenPointer(FALSE);
+    }
+    W32kLeaveUser();
+    return Hidden;
+}
+
+BOOL
+APIENTRY
+NtUserEnableMouseInputForCursorSuppression(
+    _In_ BOOL Enable)
+{
+    PAGED_CODE();
+
+    if (W32kGetCurrentThread() == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    /* FIXME: the right Windows 11 requires of the caller is not measured */
+    W32kEnableMouseForCursorSuppression(Enable != FALSE);
+    W32kLeaveUser();
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserEnableSoftwareCursorForScreenCapture(
+    _In_ BOOL Enable)
+{
+    PAGED_CODE();
+
+    if (W32kGetCurrentThread() == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    /* FIXME: the right Windows 11 requires of the caller is not measured, nor whether the request ends with the process that made it */
+    W32kSetSoftwarePointer(Enable != FALSE);
+    W32kLeaveUser();
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserLockCursor(
+    _In_opt_ const RECT *UserRect)
+{
+    RECT Rect;
+
+    PAGED_CODE();
+
+    if (UserRect != NULL)
+    {
+        _SEH2_TRY
+        {
+            ProbeForRead(UserRect, sizeof(*UserRect), sizeof(ULONG));
+            Rect = *UserRect;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            W32kSetLastNtError(_SEH2_GetExceptionCode());
+            _SEH2_YIELD(return FALSE);
+        }
+        _SEH2_END;
+        if (Rect.left > Rect.right || Rect.top > Rect.bottom)
+        {
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+    }
+
+    W32kEnterUserExclusive();
+    /* FIXME: the right Windows 11 requires of the caller is not measured; the ClipCursor right stands in */
+    if (!W32kHasWindowStationAccess(WINSTA_WRITEATTRIBUTES))
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kLockCursorPosition(UserRect != NULL ? &Rect : NULL);
+    W32kLeaveUser();
     return TRUE;
 }

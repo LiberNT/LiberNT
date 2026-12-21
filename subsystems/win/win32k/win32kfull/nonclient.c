@@ -283,7 +283,6 @@ W32kDrawRectEdge(
 }
 
 /* The window rectangle without the frame, relative to the window */
-static
 VOID
 W32kNcInsideRect(
     _In_ PW32K_WINDOW Window,
@@ -407,7 +406,7 @@ W32kCallImageClient(
 }
 
 HICON
-W32kDefaultWindowIcon(VOID)
+W32kLoadDefaultWindowIcon(VOID)
 {
     W32K_LOAD_IMAGE_PARAMS Params;
 
@@ -420,6 +419,17 @@ W32kDefaultWindowIcon(VOID)
     Params.Height = W32kGetSystemMetric(SM_CYSMICON);
     Params.Flags = LR_DEFAULTCOLOR | LR_SHARED;
     return (HICON)W32kCallImageClient(W32kCallbackLoadImage, &Params, sizeof(Params));
+}
+
+HICON
+W32kDefaultWindowIcon(VOID)
+{
+    HICON Icon;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Icon = W32kSystemWindowIcon();
+    return Icon != NULL ? Icon : W32kLoadDefaultWindowIcon();
 }
 
 HICON
@@ -455,7 +465,7 @@ NtUserInternalGetWindowIcon(
         case ICON_SMALL2:
             Icon = Window->SmallIcon;
             if (Icon == NULL && Window->Class != NULL)
-                Icon = (HICON)Window->Class->IconSmall;
+                Icon = (HICON)W32kClassSmallIcon(Window->Class);
             if (Icon == NULL && Window->Class != NULL)
                 Icon = (HICON)Window->Class->Icon;
             break;
@@ -484,7 +494,7 @@ NtUserInternalGetWindowIcon(
     return Icon;
 }
 
-/* The icon of the caption: the window's, then its class's, then the default one; the default one calls user32 */
+/* The icon of the caption: the window's, then its class's, then the default one; the default one calls user32 until the session has its own */
 HICON
 W32kNcIcon(
     _In_ PW32K_WINDOW Window,
@@ -494,13 +504,15 @@ W32kNcIcon(
 
     Icon = Window->SmallIcon;
     if (Icon == NULL)
+        Icon = Window->SystemSmallIcon;
+    if (Icon == NULL)
         Icon = Window->Icon;
     if (Icon == NULL && Window->Class != NULL)
-        Icon = (HICON)Window->Class->IconSmall;
+        Icon = (HICON)W32kClassSmallIcon(Window->Class);
     if (Icon == NULL && Window->Class != NULL)
         Icon = (HICON)Window->Class->Icon;
-    if (Icon == NULL && LoadDefault && !(Window->ExStyle & WS_EX_DLGMODALFRAME))
-        Icon = W32kDefaultWindowIcon();
+    if (Icon == NULL && !(Window->ExStyle & WS_EX_DLGMODALFRAME))
+        Icon = LoadDefault ? W32kDefaultWindowIcon() : W32kSystemWindowIcon();
     return Icon;
 }
 
@@ -1322,12 +1334,13 @@ W32kDefNcActivate(
     _In_ WPARAM WParam,
     _In_ LPARAM LParam)
 {
+    ASSERT(W32kIsUserLockedExclusive());
+
     if (WParam)
         Window->Flags |= W32K_WINDOW_NCACTIVATED;
     else
         Window->Flags &= ~W32K_WINDOW_NCACTIVATED;
-
-    ASSERT(W32kIsUserLockedExclusive());
+    W32kUpdateWindowView(Window);
 
     /* Windows repaints the frame unless lParam is -1, which Outlook relies on */
     if (LParam != -1)
@@ -1567,11 +1580,100 @@ W32kGetWindowIcon(
         case ICON_BIG:
             return Window->Icon;
         case ICON_SMALL2:
-            /* TODO: the small copy of the big icon Windows makes for ICON_SMALL2 when no small icon is set */
-            return Window->SmallIcon;
+            return Window->SmallIcon != NULL ? Window->SmallIcon : Window->SystemSmallIcon;
         default:
             return NULL;
     }
+}
+
+VOID
+W32kDestroySystemIcon(
+    _In_opt_ HICON Icon)
+{
+    PVOID Cursor;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Icon == NULL)
+        return;
+    Cursor = W32kValidateUserHandle(Icon, W32kUserCursor);
+    if (Cursor != NULL)
+        W32kDestroyUserObject(Cursor);
+}
+
+/* The small icon the system makes from a big icon; the user lock is left during the copy */
+HICON
+W32kCopySmallIcon(
+    _In_ HICON Big)
+{
+    W32K_COPY_IMAGE_PARAMS Copy;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Big != NULL);
+
+    RtlZeroMemory(&Copy, sizeof(Copy));
+    Copy.Image = Big;
+    Copy.Type = IMAGE_ICON;
+    /* TODO: remaking the system small icons when the small icon size changes */
+    Copy.Width = W32kGetSystemMetric(SM_CXSMICON);
+    Copy.Height = W32kGetSystemMetric(SM_CYSMICON);
+    /* FIXME: the copy flags are not measured; the copy is scaled from the image of the big icon */
+    Copy.Flags = LR_DEFAULTCOLOR;
+    return (HICON)W32kCallImageClient(W32kCallbackCopyImage, &Copy, sizeof(Copy));
+}
+
+static
+VOID
+W32kDestroySystemSmallIcon(
+    _Inout_ PW32K_WINDOW Window)
+{
+    HICON Icon = Window->SystemSmallIcon;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Window->SystemSmallIcon = NULL;
+    W32kDestroySystemIcon(Icon);
+}
+
+/* The small icon the system makes from the big icon of a window that has no small icon of its own */
+static
+VOID
+W32kCreateSystemSmallIcon(
+    _Inout_ PW32K_WINDOW Window)
+{
+    W32K_THREAD_LOCK Lock;
+    HICON Big = Window->Icon;
+    HICON Small;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Window->SystemSmallIcon == NULL);
+
+    if (Big == NULL || Window->SmallIcon != NULL)
+        return;
+    W32kThreadLock(Window, &Lock);
+    Small = W32kCopySmallIcon(Big);
+    if (Small != NULL)
+    {
+        if (W32kWindowAlive(Window) && Window->Icon == Big && Window->SmallIcon == NULL &&
+            Window->SystemSmallIcon == NULL)
+        {
+            Window->SystemSmallIcon = Small;
+        }
+        else
+        {
+            W32kDestroySystemIcon(Small);
+        }
+    }
+    W32kThreadUnlock(&Lock);
+}
+
+VOID
+W32kFreeWindowIcons(
+    _Inout_ PW32K_WINDOW Window)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kDestroySystemSmallIcon(Window);
 }
 
 HICON
@@ -1595,8 +1697,10 @@ W32kSetWindowIcon(
             Window->Icon = Icon;
             break;
         default:
-            break;
+            return NULL;
     }
+    W32kDestroySystemSmallIcon(Window);
+    W32kCreateSystemSmallIcon(Window);
     return Previous;
 }
 

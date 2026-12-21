@@ -113,7 +113,7 @@
 @ stdcall CreateMenu() NtUserCreateMenu
 @ stdcall CreatePopupMenu() NtUserCreatePopupMenu
 @ stdcall CreateSyntheticPointerDevice(long long long)
-@ stdcall CreateSyntheticPointerDevice2(ptr)
+@ stdcall CreateSyntheticPointerDevice2(ptr) NtUserCreateSyntheticPointerDevice2
 @ stdcall CreateSystemThreads(ptr)
 @ stdcall CreateWindowExA(long str str long long long long long long long long ptr)
 @ stdcall CreateWindowExW(long wstr wstr long long long long long long long long ptr)
@@ -176,7 +176,7 @@
 @ stdcall DestroyIcon(long)
 @ stdcall DestroyMenu(long) NtUserDestroyMenu
 @ stdcall DestroyReasons(ptr)
-@ stdcall DestroySyntheticPointerDevice(ptr)
+@ stdcall DestroySyntheticPointerDevice(ptr) NtUserRemoveInjectionDevice
 @ stdcall DestroyWindow(long) NtUserDestroyWindow
 @ stdcall DialogBoxIndirectParamA(long ptr long ptr long)
 @ stdcall DialogBoxIndirectParamW(long ptr long ptr long)
@@ -201,13 +201,13 @@
 @ stdcall DragDetect(long int64)
 @ stdcall DragObject(long long long long long) NtUserDragObject
 @ stdcall DrawAnimatedRects(ptr long ptr ptr) NtUserDrawAnimatedRects
-@ stdcall DrawCaption(long long ptr long) NtUserDrawCaption
+@ stdcall DrawCaption(long long ptr long)
 @ stdcall DrawEdge(long ptr long long)
 @ stdcall DrawFocusRect(long ptr)
 @ stdcall DrawFrame(ptr ptr ptr ptr)
 @ stdcall DrawFrameControl(long ptr long long)
 @ stdcall DrawIcon(long long long long)
-@ stdcall DrawIconEx(long long long long long long long long long) NtUserDrawIconEx
+@ stdcall DrawIconEx(long long long long long long long long long)
 @ stdcall DrawMenuBar(long) NtUserDrawMenuBar
 @ stdcall DrawStateA(long long ptr long long long long long long long)
 @ stdcall DrawStateW(long long ptr long long long long long long long)
@@ -221,7 +221,7 @@
 @ stdcall DwmGetRemoteSessionOcclusionState() NtUserDwmGetRemoteSessionOcclusionState
 @ stdcall DwmKernelShutdown() NtUserDwmKernelShutdown
 @ stdcall DwmKernelStartup() NtUserDwmKernelStartup
-@ stdcall DwmLockScreenUpdates(ptr)
+@ stdcall DwmLockScreenUpdates(long)
 @ stdcall DwmValidateWindow(ptr ptr) NtUserDwmValidateWindow
 @ stdcall EditWndProc(long long long long) EditWndProcA
 @ stdcall EmptyClipboard() NtUserEmptyClipboard
@@ -229,7 +229,7 @@
 @ stdcall EnableMouseInPointer(long) NtUserEnableMouseInPointer
 @ stdcall EnableNonClientDpiScaling(long) NtUserEnableNonClientDpiScaling
 @ stdcall EnableOneCoreTransformMode() NtEnableOneCoreTransformMode
-@ stdcall EnableScrollBar(long long long) NtUserEnableScrollBar
+@ stdcall EnableScrollBar(long long long)
 @ stdcall EnableSessionForMMCSS(ptr)
 @ stdcall EnableWindow(long long) NtUserEnableWindow
 @ stdcall EndDeferWindowPos(long)
@@ -402,20 +402,20 @@
 @ stdcall GetPointerDeviceRects(ptr ptr ptr) NtUserGetPointerDeviceRects
 @ stdcall GetPointerDevices(ptr ptr) NtUserGetPointerDevices
 @ stdcall GetPointerFrameArrivalTimes(long long ptr)
-@ stdcall GetPointerFrameInfo(ptr ptr ptr)
-@ stdcall GetPointerFrameInfoHistory(ptr ptr ptr ptr)
-@ stdcall GetPointerFramePenInfo(ptr ptr ptr)
-@ stdcall GetPointerFramePenInfoHistory(ptr ptr ptr ptr)
+@ stdcall GetPointerFrameInfo(long ptr ptr)
+@ stdcall GetPointerFrameInfoHistory(long ptr ptr ptr)
+@ stdcall GetPointerFramePenInfo(long ptr ptr)
+@ stdcall GetPointerFramePenInfoHistory(long ptr ptr ptr)
 @ stdcall GetPointerFrameTimes(ptr ptr ptr) NtUserGetPointerFrameTimes
-@ stdcall GetPointerFrameTouchInfo(ptr ptr ptr)
-@ stdcall GetPointerFrameTouchInfoHistory(ptr ptr ptr ptr)
+@ stdcall GetPointerFrameTouchInfo(long ptr ptr)
+@ stdcall GetPointerFrameTouchInfoHistory(long ptr ptr ptr)
 @ stdcall GetPointerFrameTouchpadInfo(ptr ptr ptr)
 @ stdcall GetPointerFrameTouchpadInfoHistory(ptr ptr ptr ptr)
 @ stdcall GetPointerInfo(long ptr)
-@ stdcall GetPointerInfoHistory(ptr ptr ptr)
+@ stdcall GetPointerInfoHistory(long ptr ptr)
 @ stdcall GetPointerInputTransform(long long ptr) NtUserGetPointerInputTransform
 @ stdcall GetPointerPenInfo(long ptr)
-@ stdcall GetPointerPenInfoHistory(ptr ptr ptr)
+@ stdcall GetPointerPenInfoHistory(long ptr ptr)
 @ stdcall GetPointerTouchInfo(long ptr)
 @ stdcall GetPointerTouchInfoHistory(long ptr ptr)
 @ stdcall GetPointerTouchpadInfo(ptr ptr)
@@ -514,19 +514,19 @@
 @ stdcall InheritWindowMonitor(ptr ptr) NtUserInheritWindowMonitor
 @ stdcall InitDManipHook()
 @ stdcall InitializeGenericHidInjection(ptr ptr) NtUserInitializeGenericHidInjection
-@ stdcall InitializeInputDeviceInjection(ptr ptr ptr ptr ptr ptr ptr) NtUserInitializeInputDeviceInjection
+@ stdcall InitializeInputDeviceInjection(long long ptr long ptr long ptr) NtUserInitializeInputDeviceInjection
 @ stdcall InitializeLpkHooks(ptr)
 @ stdcall InitializePointerDeviceInjection(ptr ptr ptr ptr ptr) NtUserInitializePointerDeviceInjection
 @ stdcall InitializePointerDeviceInjectionEx(ptr ptr ptr ptr ptr ptr) NtUserInitializePointerDeviceInjectionEx
 @ stdcall InitializeTouchInjection(long long) NtUserInitializeTouchInjection
-@ stdcall InjectDeviceInput(ptr ptr ptr) NtUserInjectDeviceInput
-@ stdcall InjectGenericHidInput(ptr ptr ptr) NtUserInjectGenericHidInput
-@ stdcall InjectKeyboardInput(ptr ptr) NtUserInjectKeyboardInput
-@ stdcall InjectMouseInput(ptr ptr) NtUserInjectMouseInput
+@ stdcall InjectDeviceInput(ptr ptr long) NtUserInjectDeviceInput
+@ stdcall InjectGenericHidInput(ptr ptr long) NtUserInjectGenericHidInput
+@ stdcall InjectKeyboardInput(ptr long) NtUserInjectKeyboardInput
+@ stdcall InjectMouseInput(ptr long) NtUserInjectMouseInput
 @ stdcall InjectPointerInput(ptr ptr ptr) NtUserInjectPointerInput
-@ stdcall InjectSyntheticPointerInput(ptr ptr ptr)
+@ stdcall InjectSyntheticPointerInput(ptr ptr long) NtUserInjectPointerInput
 @ stdcall InjectTouchInput(long ptr) NtUserInjectTouchInput
-@ stdcall InjectTouchpadAction(ptr ptr)
+@ stdcall InjectTouchpadAction(ptr long) NtUserInjectTouchpadAction
 @ stdcall InputSpaceRegionFromPoint(ptr ptr ptr ptr ptr) NtInputSpaceRegionFromPoint
 @ stdcall InSendMessage()
 @ stdcall InSendMessageEx(ptr)
@@ -614,7 +614,7 @@
 @ stdcall MapPointsByVisualIdentifier(ptr ptr ptr ptr ptr) NtUserMapPointsByVisualIdentifier
 @ stdcall MapVirtualKeyA(long long)
 @ stdcall MapVirtualKeyExA(long long long)
-@ stdcall MapVirtualKeyExW(long long long) NtUserMapVirtualKeyEx
+@ stdcall MapVirtualKeyExW(long long long)
 @ stdcall MapVirtualKeyW(long long)
 @ stdcall MapVisualRelativePoints(ptr ptr ptr ptr ptr ptr ptr) NtMapVisualRelativePoints
 @ stdcall MapWindowPoints(long long ptr long)
@@ -698,7 +698,7 @@
 @ stdcall RegisterDeviceNotificationA(long ptr long)
 @ stdcall RegisterDeviceNotificationW(long ptr long)
 @ stdcall RegisterDManipHook() NtUserRegisterDManipHook
-@ stdcall RegisterErrorReportingDialog(ptr ptr) NtUserRegisterErrorReportingDialog
+@ stdcall RegisterErrorReportingDialog(ptr long) NtUserRegisterErrorReportingDialog
 @ stdcall RegisterForTooltipDismissNotification(ptr long) NtUserRegisterForTooltipDismissNotification
 @ stdcall RegisterFrostWindow(ptr ptr)
 @ stdcall RegisterGhostWindow(ptr ptr)
@@ -721,7 +721,7 @@
 @ stdcall RegisterWindowMessageA(str)
 @ stdcall RegisterWindowMessageW(wstr)
 @ stdcall ReleaseCapture() NtUserReleaseCapture
-@ stdcall ReleaseDC(long long) NtUserReleaseDC
+@ stdcall ReleaseDC(long long)
 @ stdcall ReleaseDwmHitTestWaiters()
 @ stdcall RemoveClipboardFormatListener(long) NtUserRemoveClipboardFormatListener
 @ stdcall RemoveInjectionDevice(ptr) NtUserRemoveInjectionDevice
@@ -737,30 +737,30 @@
 @ stdcall ReportWindowContentInertia(ptr ptr)
 @ stdcall ResolveDesktopForWOW(ptr) NtUserResolveDesktopForWOW
 @ stdcall ReuseDDElParam(long long long long long)
-@ stdcall RIMAddInputObserver(ptr ptr ptr ptr ptr ptr ptr ptr) NtRIMAddInputObserver
-@ stdcall RIMAreSiblingDevices(ptr ptr ptr)
-@ stdcall RIMDeviceIoControl(ptr ptr ptr ptr ptr ptr ptr ptr ptr)
-@ stdcall RIMEnableMonitorMappingForDevice(ptr ptr ptr)
+@ stdcall RIMAddInputObserver(ptr long ptr long long long long ptr) NtRIMAddInputObserver
+@ stdcall RIMAreSiblingDevices(ptr ptr ptr) NtRIMAreSiblingDevices
+@ stdcall RIMDeviceIoControl(ptr ptr long ptr long ptr long ptr long) NtRIMDeviceIoControl
+@ stdcall RIMEnableMonitorMappingForDevice(ptr ptr ptr) NtRIMEnableMonitorMappingForDevice
 @ stdcall RIMFreeInputBuffer(ptr ptr) NtRIMFreeInputBuffer
 @ stdcall RIMGetDevicePreparsedData(ptr ptr ptr ptr) NtRIMGetDevicePreparsedData
 @ stdcall RIMGetDevicePreparsedDataLockfree(ptr ptr ptr) NtRIMGetDevicePreparsedDataLockfree
 @ stdcall RIMGetDeviceProperties(ptr ptr ptr) NtRIMGetDeviceProperties
 @ stdcall RIMGetDevicePropertiesLockfree(ptr ptr) NtRIMGetDevicePropertiesLockfree
-@ stdcall RIMGetPhysicalDeviceRect(ptr ptr ptr)
-@ stdcall RIMGetSourceProcessId(ptr ptr ptr)
+@ stdcall RIMGetPhysicalDeviceRect(ptr ptr ptr) NtRIMGetPhysicalDeviceRect
+@ stdcall RIMGetSourceProcessId(ptr ptr ptr) NtRIMGetSourceProcessId
 @ stdcall RIMObserveNextInput(ptr) NtRIMObserveNextInput
 @ stdcall RIMOnAsyncPnpWorkNotification(ptr) NtRIMOnAsyncPnpWorkNotification
 @ stdcall RIMOnPnpNotification(ptr) NtRIMOnPnpNotification
-@ stdcall RIMOnTimerNotification(ptr)
+@ stdcall RIMOnTimerNotification(ptr) NtRIMOnTimerNotification
 @ stdcall RIMQueryDevicePath(ptr ptr) NtRIMQueryDevicePath
-@ stdcall RIMReadInput(ptr ptr ptr ptr ptr ptr ptr) NtRIMReadInput
-@ stdcall RIMRegisterForInput(ptr ptr ptr ptr ptr ptr ptr ptr ptr)
-@ stdcall RIMRegisterForInputEx(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) NtRIMRegisterForInputEx
+@ stdcall RIMReadInput(ptr ptr long ptr ptr ptr ptr) NtRIMReadInput
+@ stdcall RIMRegisterForInput(long ptr long ptr ptr ptr ptr ptr ptr)
+@ stdcall RIMRegisterForInputEx(long ptr long ptr ptr ptr ptr ptr ptr ptr) NtRIMRegisterForInputEx
 @ stdcall RIMRemoveInputObserver(ptr) NtRIMRemoveInputObserver
-@ stdcall RIMSetExtendedDeviceProperty(ptr ptr ptr) NtRIMSetExtendedDeviceProperty
-@ stdcall RIMSetTestModeStatus(ptr)
+@ stdcall RIMSetExtendedDeviceProperty(ptr ptr long) NtRIMSetExtendedDeviceProperty
+@ stdcall RIMSetTestModeStatus(long) NtRIMSetTestModeStatus
 @ stdcall RIMUnregisterForInput(ptr) NtRIMUnregisterForInput
-@ stdcall RIMUpdateInputObserverRegistration(ptr ptr ptr ptr) NtRIMUpdateInputObserverRegistration
+@ stdcall RIMUpdateInputObserverRegistration(ptr long ptr long) NtRIMUpdateInputObserverRegistration
 @ stdcall ScreenToClient(long ptr)
 @ stdcall ScrollDC(long long long ptr ptr long ptr) NtUserScrollDC
 @ stdcall ScrollWindow(long long long ptr ptr)
@@ -804,7 +804,7 @@
 @ stdcall SetDlgItemTextA(long long str)
 @ stdcall SetDlgItemTextW(long long wstr)
 @ stdcall SetDoubleClickTime(long) NtUserSetDoubleClickTime
-@ stdcall SetFeatureReportResponse(ptr ptr ptr) NtUserSetFeatureReportResponse
+@ stdcall SetFeatureReportResponse(ptr ptr long) NtUserSetFeatureReportResponse
 @ stdcall SetFocus(long) NtUserSetFocus
 @ stdcall SetForegroundRedirectionForActivationObject(ptr ptr) NtUserSetForegroundRedirectionForActivationObject
 @ stdcall SetForegroundWindow(long) NtUserSetForegroundWindow
@@ -819,7 +819,7 @@
 @ stdcall SetMagnificationDesktopSamplingMode(ptr)
 @ stdcall SetMagnificationLensCtxInformation(ptr ptr ptr ptr) NtUserMagSetContextInformation
 @ stdcall SetMaxTouchpadSensitivity(long) NtUserSetMaxTouchpadSensitivity
-@ stdcall SetMenu(long long) NtUserSetMenu
+@ stdcall SetMenu(long long)
 @ stdcall SetMenuContextHelpId(long long) NtUserSetMenuContextHelpId
 @ stdcall SetMenuDefaultItem(long long long) NtUserSetMenuDefaultItem
 @ stdcall SetMenuInfo(long ptr)
@@ -842,11 +842,11 @@
 @ stdcall SetPropW(long wstr long)
 @ stdcall SetRect(ptr long long long long)
 @ stdcall SetRectEmpty(ptr)
-@ stdcall SetScrollInfo(long long ptr long) NtUserSetScrollInfo
+@ stdcall SetScrollInfo(long long ptr long)
 @ stdcall SetScrollPos(long long long long)
 @ stdcall SetScrollRange(long long long long long)
 @ stdcall SetShellWindow(long)
-@ stdcall SetSysColors(long ptr ptr) NtUserSetSysColors
+@ stdcall SetSysColors(long ptr ptr)
 @ stdcall SetSystemCursor(long long) NtUserSetSystemCursor
 @ stdcall SetThreadCursorCreationScaling(long) User32SetThreadCursorCreationScaling
 @ stdcall SetThreadDesktop(long) NtUserSetThreadDesktop
@@ -855,7 +855,7 @@
 @ stdcall SetThreadInputBlocked(ptr ptr) NtUserSetThreadInputBlocked
 @ stdcall SetTimer(long long long ptr)
 @ stdcall SetUserObjectInformationA(long long ptr long)
-@ stdcall SetUserObjectInformationW(long long ptr long) NtUserSetObjectInformation
+@ stdcall SetUserObjectInformationW(long long ptr long)
 @ stdcall SetUserObjectSecurity(long ptr ptr)
 @ stdcall SetWindowBand(ptr ptr ptr) NtUserSetWindowBand
 @ stdcall SetWindowCompositionTransition(ptr ptr ptr ptr ptr ptr ptr) NtUserSetWindowCompositionTransition
@@ -868,7 +868,7 @@
 @ stdcall SetWindowLongW(long long long)
 @ stdcall SetWindowPlacement(long ptr) NtUserSetWindowPlacement
 @ stdcall SetWindowPos(long long long long long long long) NtUserSetWindowPos
-@ stdcall SetWindowRgn(long long long) NtUserSetWindowRgn
+@ stdcall SetWindowRgn(long long long)
 @ stdcall SetWindowRgnEx(ptr ptr ptr)
 @ stdcall SetWindowsHookA(long ptr)
 @ stdcall SetWindowsHookExA(long long long long)
@@ -885,10 +885,10 @@
 @ stdcall ShowCursor(long) NtUserShowCursor
 @ stdcall ShowOwnedPopups(long long) NtUserShowOwnedPopups
 @ stdcall ShowScrollBar(long long long) NtUserShowScrollBar
-@ stdcall ShowSystemCursor(ptr)
+@ stdcall ShowSystemCursor(long) NtUserShowSystemCursor
 @ stdcall ShowWindow(long long) NtUserShowWindow
 @ stdcall ShowWindowAsync(long long) NtUserShowWindowAsync
-@ stdcall ShutdownBlockReasonCreate(long wstr) NtUserShutdownBlockReasonCreate
+@ stdcall ShutdownBlockReasonCreate(long wstr)
 @ stdcall ShutdownBlockReasonDestroy(ptr) NtUserShutdownReasonDestroy
 @ stdcall ShutdownBlockReasonQuery(ptr ptr ptr) NtUserShutdownBlockReasonQuery
 @ stdcall SignalRedirectionStartComplete() NtUserSignalRedirectionStartComplete
@@ -897,7 +897,7 @@
 @ stdcall SoundSentry() NtUserSoundSentry
 @ stdcall SubtractRect(ptr ptr ptr)
 @ stdcall SwapMouseButton(long) NtUserSwapMouseButton
-@ stdcall SwitchDesktop(long) NtUserSwitchDesktop
+@ stdcall SwitchDesktop(long)
 @ stdcall SwitchDesktopWithFade(ptr ptr ptr)
 @ stdcall SwitchToThisWindow(long long) NtUserSwitchToThisWindow
 @ stdcall SystemParametersInfoA(long long ptr long)
@@ -949,7 +949,7 @@
 @ stdcall ValidateRgn(long long) NtUserValidateRgn
 @ stdcall VkKeyScanA(long)
 @ stdcall VkKeyScanExA(long long)
-@ stdcall VkKeyScanExW(long long) NtUserVkKeyScanEx
+@ stdcall VkKeyScanExW(long long)
 @ stdcall VkKeyScanW(long)
 @ varargs VRipOutput() User32CheckedOutput
 @ varargs VTagOutput() User32CheckedOutput
@@ -993,7 +993,7 @@
 2516 stub -noname DelegateCapturePointers
 2517 stub -noname GetTouchValidationStatus
 2518 stub @
-2519 stub -noname EnableMouseInputForCursorSuppression
+2519 stdcall -noname EnableMouseInputForCursorSuppression(long) NtUserEnableMouseInputForCursorSuppression
 2520 stdcall -noname IsMouseInputEnabled() NtUserIsMouseInputEnabled
 2521 stdcall GetProcessUIContextInformation(ptr ptr)
 2522 stub -noname SetBrokeredForeground
@@ -1062,12 +1062,12 @@
 2592 stub -noname SetInteractiveControlFocus
 2593 stub -noname InteractiveControlQueryUsage
 2594 stub -noname SetInteractiveCtrlRotationAngle
-2595 stdcall -noname SetProcessInteractionFlags(long long) NtUserSetProcessInteractionFlags
+2595 stdcall -noname SetProcessInteractionFlags(long long)
 2597 stub -noname CitSetInfo
 2598 stub @
 2599 stub @
 2600 stub -noname ForceEnableNumpadTranslation
-2606 stub -noname EnableSoftwareCursorForScreenCapture
+2606 stdcall -noname EnableSoftwareCursorForScreenCapture(long) NtUserEnableSoftwareCursorForScreenCapture
 2608 stub -noname ProcessInkFeedbackCommand
 2609 stub -noname GetInteractiveCtrlSupportedWaveforms
 2610 stub -noname CompositionInputSinkViewInstanceIdFromPoint
@@ -1179,7 +1179,7 @@
 @ stdcall RegisterServicesProcess(long)
 @ stdcall RegisterSystemThread(long long)
 @ stdcall RegisterTasklist(long)
-@ stdcall RegisterUserApiHook(ptr ptr)
+@ stdcall RegisterUserApiHook(ptr)
 @ stdcall ScrollChildren(long long long long)
 @ stub SetCursorContents
 @ stdcall SetInternalWindowPos(long long ptr ptr) NtUserSetInternalWindowPos
@@ -1192,7 +1192,7 @@
 @ stdcall SetSysColorsTemp(ptr ptr long)
 @ stdcall SetSystemMenu(long long) NtUserSetSystemMenu
 @ stdcall SetTaskmanWindow(long) NtUserSetTaskmanWindow
-@ stdcall SetWindowCompositionAttribute(ptr ptr)
+@ stdcall SetWindowCompositionAttribute(ptr ptr) NtUserSetWindowCompositionAttribute
 @ stdcall SetWindowStationUser(ptr ptr ptr long) NtUserSetWindowStationUser
 @ stub ShowStartGlass
 @ stdcall UnlockWindowStation(ptr) NtUserUnlockWindowStation

@@ -1118,6 +1118,41 @@ DxgkVidPnQueryExclusiveOwnership(
 }
 #endif
 
+/* FIXME: an emulated owner is not counted as exclusive; the owner types the check counts are not measured */
+BOOLEAN
+DxgkVidPnHasExclusiveOwner(VOID)
+{
+    PLIST_ENTRY Entry;
+    PDXGKP_SOURCE_OWNER_ADAPTER_STATE State;
+    PDXGKP_VIDPN_SOURCE_OWNER Owner;
+    ULONG Source;
+    BOOLEAN Owned = FALSE;
+
+    PAGED_CODE();
+
+    DxgkpEnsureSourceOwnerMutex();
+    ExAcquireFastMutex(&g_SourceOwnerMutex);
+    for (Entry = g_SourceOwnerAdapterList.Flink; Entry != &g_SourceOwnerAdapterList && !Owned; Entry = Entry->Flink)
+    {
+        State = CONTAINING_RECORD(Entry, DXGKP_SOURCE_OWNER_ADAPTER_STATE, Entry);
+        if (State->Adapter == NULL)
+            continue;
+        for (Source = 0; Source < DXGKP_MAX_SOURCES; Source++)
+        {
+            Owner = &State->Owners[Source];
+            if (Owner->OwnerDevice != NULL &&
+                InterlockedCompareExchange(&Owner->OwnerDevice->Destroying, 0, 0) == 0 &&
+                (Owner->OwnerType == D3DKMT_VIDPNSOURCEOWNER_EXCLUSIVE || Owner->OwnerType == D3DKMT_VIDPNSOURCEOWNER_EXCLUSIVEGDI))
+            {
+                Owned = TRUE;
+                break;
+            }
+        }
+    }
+    ExReleaseFastMutex(&g_SourceOwnerMutex);
+    return Owned;
+}
+
 /* ========================================================================
  * Handle validation helpers
  * ====================================================================== */

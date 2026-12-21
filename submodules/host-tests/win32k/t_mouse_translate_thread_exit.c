@@ -7,7 +7,12 @@
 
 #include "subsystems/win/win32k/win32kfull/mouse.c"
 #include <hostrt.h>
+#include "session.h"
 #include <setjmp.h>
+
+W32K_DECLARE_SESSION_PART(W32kInputSession);
+
+static const PCW32K_SESSION_PART HostBaseParts[] = { &W32kInputSessionPart };
 
 static LONG LockDepth;
 static LONG References;
@@ -138,6 +143,7 @@ static VOID TestThreadDeathInHitTest(VOID)
 
 int main(void)
 {
+    HostSessionState.UserState = HOST_SESSION_AREA(HostBaseParts);
     Input = ExAllocatePoolZero(PagedPool, sizeof(*Input), 'tsoH');
     HOST_CHECK(Input != NULL);
     Input->Threads = 1;

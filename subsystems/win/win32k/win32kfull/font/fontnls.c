@@ -21,11 +21,22 @@ static CPTABLEINFO W32kFontUtf8Table = { CP_UTF8 };
 static CPTABLEINFO W32kFontTables[W32K_FONT_CODE_PAGES];
 static PVOID W32kFontTableData[W32K_FONT_CODE_PAGES];
 static ERESOURCE W32kFontNlsLock;
+static BOOLEAN W32kFontNlsReady;
 
+/* The code page tables serve every session; the session driver entry starts one session at a time */
 NTSTATUS
 W32kFontNlsInitialize(VOID)
 {
-    return ExInitializeResourceLite(&W32kFontNlsLock);
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    if (W32kFontNlsReady)
+        return STATUS_SUCCESS;
+
+    Status = ExInitializeResourceLite(&W32kFontNlsLock);
+    if (NT_SUCCESS(Status))
+        W32kFontNlsReady = TRUE;
+    return Status;
 }
 
 static

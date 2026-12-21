@@ -7,7 +7,20 @@
 
 #include "userp.h"
 
-LIST_ENTRY W32kSystemClasses;
+typedef struct _W32K_SYSTEM_CLASS_SESSION
+{
+    LIST_ENTRY SystemClasses;
+} W32K_SYSTEM_CLASS_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kSystemClassSession, W32K_SYSTEM_CLASS_SESSION, NULL);
+
+#define W32kSystemClassSessionOf() W32K_FULL_SESSION(W32kSystemClassSession, W32K_SYSTEM_CLASS_SESSION)
+
+LIST_ENTRY *
+W32kSystemClassesOf(VOID)
+{
+    return &W32kSystemClassSessionOf()->SystemClasses;
+}
 
 #define W32K_MAX_ATOM_LENGTH 255
 
@@ -72,6 +85,13 @@ W32kAllocateClass(
     return Class;
 }
 
+ULONG_PTR
+W32kClassSmallIcon(
+    _In_ PW32K_CLASS Class)
+{
+    return Class->IconSmall != 0 ? Class->IconSmall : Class->SystemIconSmall;
+}
+
 static
 VOID
 W32kFillClassView(
@@ -89,7 +109,7 @@ W32kFillClassView(
     View->MenuNameA = Class->MenuNameA;
     View->MenuNameW = Class->MenuNameW;
     View->Icon = (ULONG)Class->Icon;
-    View->IconSmall = (ULONG)Class->IconSmall;
+    View->IconSmall = (ULONG)W32kClassSmallIcon(Class);
     View->Cursor = (ULONG)Class->Cursor;
     View->Fnid = Class->Fnid;
     View->Background = Class->Background;
@@ -175,6 +195,48 @@ W32kReleaseClassViewsOn(
 
 static
 VOID
+W32kDestroyClassSmallIcon(
+    _Inout_ PW32K_CLASS Class)
+{
+    HICON Icon = (HICON)Class->SystemIconSmall;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Class->SystemIconSmall = 0;
+    W32kDestroySystemIcon(Icon);
+}
+
+/* The small icon the system makes from the class icon of a class that has no small icon of its own */
+static
+VOID
+W32kCreateClassSmallIcon(
+    _Inout_ PW32K_CLASS Class)
+{
+    ULONG_PTR Big = Class->Icon;
+    HICON Small;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Big == 0 || Class->IconSmall != 0 || Class->SystemIconSmall != 0)
+        return;
+    /* FIXME: the window count pins the class across the copy, so an UnregisterClass meanwhile fails with ERROR_CLASS_HAS_WINDOWS */
+    Class->Windows++;
+    Small = W32kCopySmallIcon((HICON)Big);
+    ASSERT(Class->Windows > 0);
+    Class->Windows--;
+    if (Small == NULL)
+        return;
+    if (Class->Icon != Big || Class->IconSmall != 0 || Class->SystemIconSmall != 0)
+    {
+        W32kDestroySystemIcon(Small);
+        return;
+    }
+    Class->SystemIconSmall = (ULONG_PTR)Small;
+    W32kUpdateClassViews(Class);
+}
+
+static
+VOID
 W32kFreeClass(
     _Inout_ PW32K_CLASS Class)
 {
@@ -183,6 +245,7 @@ W32kFreeClass(
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Class->Windows == 0);
 
+    W32kDestroyClassSmallIcon(Class);
     W32kFreeClassDce(Class);
     W32kReleaseClassViewsOn(Class, NULL);
     ASSERT(IsListEmpty(&Class->Views));
@@ -192,7 +255,6 @@ W32kFreeClass(
         Status = RtlDeleteAtomFromAtomTable(W32kUserAtomTable, Class->Atom);
         ASSERT(NT_SUCCESS(Status));
     }
-    /* TODO: delete a background brush the class owns once GDI brushes exist */
     ExFreePoolWithTag(Class, W32K_TAG_CLASS);
 }
 
@@ -200,6 +262,7 @@ VOID
 W32kReleaseDesktopClassViews(
     _In_ PW32K_DESKTOP Desktop)
 {
+    PW32K_FULL_PROCESS FullProcess;
     PLIST_ENTRY Entry;
 
     PAGED_CODE();
@@ -207,7 +270,11 @@ W32kReleaseDesktopClassViews(
 
     for (Entry = W32kSystemClasses.Flink; Entry != &W32kSystemClasses; Entry = Entry->Flink)
         W32kReleaseClassViewsOn(CONTAINING_RECORD(Entry, W32K_CLASS, Link), Desktop);
-    /* TODO: the views of process classes on a desktop deleted while those processes still run */
+    for (FullProcess = W32kNextFullProcess(NULL); FullProcess != NULL; FullProcess = W32kNextFullProcess(FullProcess))
+    {
+        for (Entry = FullProcess->Classes.Flink; Entry != &FullProcess->Classes; Entry = Entry->Flink)
+            W32kReleaseClassViewsOn(CONTAINING_RECORD(Entry, W32K_CLASS, Link), Desktop);
+    }
 }
 
 VOID
@@ -379,8 +446,6 @@ W32kRegisterClassLocked(
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(FullProcess != NULL);
-    /* TODO: the base name after a version prefix, for GetClassName of a versioned class */
-    UNREFERENCED_PARAMETER(NameOffset);
 
     if (WndClass->cbClsExtra < 0 || WndClass->cbClsExtra > 4096 || WndClass->cbWndExtra < 0 ||
         WndClass->cbWndExtra > 4096)
@@ -441,6 +506,8 @@ W32kRegisterClassLocked(
     Class->Owner = W32Process;
     Class->Atom = Atom;
     Class->Flags = (Local ? W32K_CLASS_LOCAL : 0) | (Builtin ? W32K_CLASS_BUILTIN : 0) | (Ansi ? W32K_CLASS_ANSI : 0);
+    if (NameOffset < Name->Length / sizeof(WCHAR))
+        Class->NameOffset = (USHORT)NameOffset;
     Class->Style = WndClass->style;
     Class->WindowExtra = WndClass->cbWndExtra;
     Class->Instance = Instance;
@@ -475,9 +542,10 @@ W32kRegisterClassLocked(
             }
         }
     }
-    /* TODO: CopyImage of hIcon into an internal small icon when hIconSm is NULL */
 
     W32kInsertClass(&FullProcess->Classes, Class);
+    if (!Builtin)
+        W32kCreateClassSmallIcon(Class);
     return Atom;
 }
 
@@ -488,6 +556,9 @@ W32kEnsureBuiltinClasses(
     PW32K_FULL_PROCESS FullProcess;
     UNICODE_STRING Name;
     WNDCLASSEXW WndClass;
+    PW32K_USER_OBJECT Arrow;
+    PW32K_USER_OBJECT IBeam;
+    PW32K_USER_OBJECT Cursor;
     PVOID Result;
     ULONG ResultLength;
     ULONG Index;
@@ -500,8 +571,13 @@ W32kEnsureBuiltinClasses(
         return STATUS_SUCCESS;
 
     FullProcess->BuiltinsRegistered = TRUE;
+    W32kLoadSystemCursors();
+    W32kLoadSystemIcons();
+    Arrow = W32kGetSystemCursor(W32kSystemCursorArrow);
+    IBeam = W32kGetSystemCursor(W32kSystemCursorIBeam);
     for (Index = 0; Index < RTL_NUMBER_OF(W32kBuiltinClasses); Index++)
     {
+        Cursor = (W32kBuiltinClasses[Index].ProcIndex == W32kProcEdit) ? IBeam : Arrow;
         RtlZeroMemory(&WndClass, sizeof(WndClass));
         WndClass.cbSize = sizeof(WndClass);
         WndClass.style = W32kBuiltinClasses[Index].Style;
@@ -509,14 +585,13 @@ W32kEnsureBuiltinClasses(
         WndClass.hInstance = (HINSTANCE)FullProcess->Pfns.User32;
         WndClass.hbrBackground = (HBRUSH)W32kBuiltinClasses[Index].Background;
         WndClass.lpfnWndProc = (WNDPROC)W32K_BUILTIN_WINPROC(W32kBuiltinClasses[Index].ProcIndex);
-        /* TODO: the class cursors, IDC_ARROW and IDC_IBEAM through the LoadImage callback */
+        WndClass.hCursor = (Cursor != NULL) ? (HCURSOR)Cursor->Handle : NULL;
         RtlInitUnicodeString(&Name, W32kBuiltinClasses[Index].Name);
         W32kRegisterClassLocked(W32Thread->Process, &WndClass, &Name, 0, NULL, 1, FALSE);
     }
 
     W32kCallClient(W32kCallbackInitBuiltinClasses, NULL, 0, &Result, &ResultLength);
     ASSERT(W32kIsUserLockedExclusive());
-    W32kLoadSystemCursors();
     return STATUS_SUCCESS;
 }
 
@@ -673,7 +748,7 @@ NtUserGetClassInfoEx(
     WndClass.hInstance = (FullProcess->Pfns.Initialized && (ULONG_PTR)Instance == FullProcess->Pfns.User32) ?
                          NULL : Instance;
     WndClass.hIcon = (HICON)Class->Icon;
-    WndClass.hIconSm = (HICON)Class->IconSmall;
+    WndClass.hIconSm = (HICON)W32kClassSmallIcon(Class);
     WndClass.hCursor = (HCURSOR)Class->Cursor;
     WndClass.hbrBackground = (HBRUSH)Class->Background;
     WndClass.lpszMenuName = Ansi ? (LPCWSTR)Class->MenuNameA : (LPCWSTR)Class->MenuNameW;
@@ -732,6 +807,7 @@ NtUserUnregisterClass(
     PW32K_THREAD W32Thread;
     PW32K_FULL_PROCESS FullProcess;
     PW32K_CLASS Class = NULL;
+    ULONG_PTR Background;
     RTL_ATOM Atom;
     NTSTATUS Status;
 
@@ -773,8 +849,13 @@ NtUserUnregisterClass(
     MenuName.NameA = (PCHAR)Class->MenuNameA;
     MenuName.NameW = (PWCHAR)Class->MenuNameW;
     MenuName.NameUS = (PUNICODE_STRING)Class->MenuNameUS;
+    Background = Class->Background;
     W32kFreeClass(Class);
     W32kLeaveUser();
+
+    /* The class background brush is the system's to delete; a system colour index is not a brush */
+    if (Background > (ULONG_PTR)(COLOR_MENUBAR + 1))
+        NtGdiDeleteObjectApp((HANDLE)Background);
 
     if (UserMenuName != NULL)
     {
@@ -965,6 +1046,7 @@ NtUserGetClassName(
     WCHAR Buffer[W32K_MAX_ATOM_LENGTH + 1];
     PCWSTR Builtin = NULL;
     PW32K_WINDOW Window;
+    ULONG Offset = 0;
     RTL_ATOM Atom = 0;
     ULONG Length;
 
@@ -977,6 +1059,7 @@ NtUserGetClassName(
         if (Real)
             Builtin = W32kBuiltinClassName(Window->Fnid);
         Atom = Window->Class->Atom;
+        Offset = Window->Class->NameOffset;
     }
     W32kLeaveUser();
     if (Builtin != NULL)
@@ -987,7 +1070,29 @@ NtUserGetClassName(
     Length = W32kQueryAtomName(Atom, Buffer);
     if (Length == 0)
         return 0;
-    return W32kReturnName(UserName, Buffer, Length);
+    if (Offset >= Length)
+        Offset = 0;
+    return W32kReturnName(UserName, Buffer + Offset, Length - Offset);
+}
+
+static
+VOID
+W32kSwapClassMenuName(
+    _Inout_ PW32K_CLASS Class,
+    _Inout_ PW32K_CLIENT_MENU_NAME MenuName)
+{
+    W32K_CLIENT_MENU_NAME Previous;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Previous.NameA = (PCHAR)Class->MenuNameA;
+    Previous.NameW = (PWCHAR)Class->MenuNameW;
+    Previous.NameUS = (PUNICODE_STRING)Class->MenuNameUS;
+    Class->MenuNameA = (ULONG_PTR)MenuName->NameA;
+    Class->MenuNameW = (ULONG_PTR)MenuName->NameW;
+    Class->MenuNameUS = (ULONG_PTR)MenuName->NameUS;
+    *MenuName = Previous;
+    W32kUpdateClassViews(Class);
 }
 
 static
@@ -1037,10 +1142,12 @@ W32kSetClassLongLocked(
         case GCLP_HICON:
             Previous = Class->Icon;
             Class->Icon = Value;
+            W32kDestroyClassSmallIcon(Class);
             break;
         case GCLP_HICONSM:
             Previous = Class->IconSmall;
             Class->IconSmall = Value;
+            W32kDestroyClassSmallIcon(Class);
             break;
         case GCLP_HCURSOR:
             Previous = Class->Cursor;
@@ -1050,10 +1157,6 @@ W32kSetClassLongLocked(
             Previous = Class->Background;
             Class->Background = Value;
             break;
-        case GCLP_MENUNAME:
-            /* TODO: GCLP_MENUNAME, which user32 resolves into client_menu_name first */
-            W32kSetLastError(ERROR_INVALID_INDEX);
-            return 0;
         case GCLP_WNDPROC:
             FullProcess = Class->Owner != NULL ? W32kFullProcess(Class->Owner) : NULL;
             Previous = Class->WindowProc;
@@ -1084,10 +1187,35 @@ W32kSetClassLongService(
     _In_ ULONG Size,
     _In_ BOOL Ansi)
 {
+    W32K_CLIENT_MENU_NAME MenuName;
+    PW32K_CLIENT_MENU_NAME UserMenuName = NULL;
     PW32K_WINDOW Window;
+    PW32K_CLASS Class;
     ULONG_PTR Previous = 0;
+    NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE();
+
+    /* user32 hands GCLP_MENUNAME over as its client menu names and frees the ones it gets back */
+    if (Offset == GCLP_MENUNAME)
+    {
+        UserMenuName = (PW32K_CLIENT_MENU_NAME)Value;
+        _SEH2_TRY
+        {
+            ProbeForWrite(UserMenuName, sizeof(*UserMenuName), sizeof(ULONG_PTR));
+            MenuName = *UserMenuName;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+        if (!NT_SUCCESS(Status))
+        {
+            W32kSetLastNtError(Status);
+            return 0;
+        }
+    }
 
     W32kEnterUserExclusive();
     Window = W32kValidateWindow(Handle);
@@ -1103,7 +1231,27 @@ W32kSetClassLongService(
         W32kSetLastError(ERROR_ACCESS_DENIED);
         return 0;
     }
-    Previous = W32kSetClassLongLocked(Window->Class, Offset, Value, Size, Ansi != FALSE);
+    Class = Window->Class;
+    if (UserMenuName != NULL)
+    {
+        W32kSwapClassMenuName(Class, &MenuName);
+        W32kLeaveUser();
+        Previous = 0;
+        _SEH2_TRY
+        {
+            *UserMenuName = MenuName;
+            Previous = Ansi ? (ULONG_PTR)MenuName.NameA : (ULONG_PTR)MenuName.NameW;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            W32kSetLastNtError(_SEH2_GetExceptionCode());
+        }
+        _SEH2_END;
+        return Previous;
+    }
+    Previous = W32kSetClassLongLocked(Class, Offset, Value, Size, Ansi != FALSE);
+    if (Offset == GCLP_HICON || Offset == GCLP_HICONSM)
+        W32kCreateClassSmallIcon(Class);
     W32kLeaveUser();
     return Previous;
 }
@@ -1176,7 +1324,7 @@ NtUserGetClassIcoCur(
         if (Index == GCLP_HICON)
             Value = Window->Class->Icon;
         else if (Index == GCLP_HICONSM)
-            Value = Window->Class->IconSmall;
+            Value = W32kClassSmallIcon(Window->Class);
         else
             Value = Window->Class->Cursor;
     }

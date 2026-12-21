@@ -27,7 +27,15 @@ struct _W32K_DCE
     BOOLEAN InUse;
 };
 
-static LIST_ENTRY W32kDces;
+typedef struct _W32K_DCE_SESSION
+{
+    LIST_ENTRY W32kDces;
+} W32K_DCE_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kDceSession, W32K_DCE_SESSION, NULL);
+
+#define W32kDceSessionOf() W32K_FULL_SESSION(W32kDceSession, W32K_DCE_SESSION)
+#define W32kDces (W32kDceSessionOf()->W32kDces)
 
 VOID
 W32kInitializeDces(VOID)
@@ -144,6 +152,7 @@ BOOLEAN
 W32kComputeVisibleRegion(
     _In_ PW32K_WINDOW Window,
     _In_ ULONG Flags,
+    _In_ BOOLEAN Redirected,
     _Inout_ PW32K_RGN Region)
 {
     PW32K_WINDOW Current;
@@ -157,6 +166,9 @@ W32kComputeVisibleRegion(
         Flags &= ~DCX_CLIPSIBLINGS;
     W32kRgnSetRect(Region, 0, 0, 0, 0);
     if (!W32kIsDceWindowVisible(Window))
+        return TRUE;
+    /* FIXME: until the first SwitchDesktop every desktop draws; which desktop Windows shows then is not measured */
+    if (W32kGetInputDesktop() != NULL && Window->Desktop != W32kGetInputDesktop())
         return TRUE;
     /* Nothing of a window under LockWindowUpdate reaches the screen, except through DCX_LOCKWINDOWUPDATE */
     if (!(Flags & DCX_LOCKWINDOWUPDATE) && W32kIsUpdateLocked(Window))
@@ -186,7 +198,8 @@ W32kComputeVisibleRegion(
     while (Current->Parent != NULL && W32kRgnComplexity(Region) != NULLREGION)
     {
         Parent = Current->Parent;
-        /* FIXME: Windows 11 renders each top-level window into its own redirection surface; until then DCs draw on the primary surface and clip the top-level windows above them */
+        if (Redirected && W32kIsDesktop(Parent))
+            break;
         if ((ClipSiblings || W32kIsDesktop(Parent)) && !W32kClipChildWindows(Parent, Current, Region))
             return FALSE;
         if (W32kIsDesktop(Parent))
@@ -222,21 +235,53 @@ W32kDceDeviceRect(
 }
 
 static
+PW32K_SURFACE
+W32kDceRedirection(
+    _In_ PW32K_DCE Dce,
+    _Out_ PPOINT Origin)
+{
+    PW32K_REDIRECTION Redirection;
+    PW32K_WINDOW TopLevel;
+    PW32K_SURFACE Surface;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Origin->x = 0;
+    Origin->y = 0;
+    TopLevel = W32kRedirectionTopLevel(Dce->Window);
+    if (TopLevel == NULL)
+        return NULL;
+    Redirection = W32kCreateOrGetRedirectionBitmap(TopLevel);
+    if (Redirection == NULL)
+        return NULL;
+    Surface = W32kRedirectionSurface(Redirection);
+    /* FIXME: GDI drawing into a WS_EX_NOREDIRECTIONBITMAP window reaches the primary surface instead of nowhere */
+    if (Surface == NULL)
+        return NULL;
+    Origin->x = TopLevel->WindowRect.left;
+    Origin->y = TopLevel->WindowRect.top;
+    return Surface;
+}
+
+static
 VOID
 W32kUpdateDceVisibleRegion(
     _Inout_ PW32K_DCE Dce)
 {
+    PW32K_SURFACE Surface;
     W32K_RGN Region;
     W32K_RGN Clip;
     RECT Device;
+    POINT Origin;
     BOOLEAN Valid;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Dce->Window != NULL);
 
+    Surface = W32kDceRedirection(Dce, &Origin);
     W32kRgnInitialize(&Region);
-    Valid = W32kComputeVisibleRegion(Dce->Window, Dce->Flags, &Region);
+    Valid = W32kComputeVisibleRegion(Dce->Window, Dce->Flags, Surface != NULL, &Region);
     if (Valid && (Dce->Flags & W32K_DCX_REGION_FLAGS))
     {
         W32kRgnInitialize(&Clip);
@@ -253,7 +298,12 @@ W32kUpdateDceVisibleRegion(
     if (!Valid)
         W32kRgnSetRect(&Region, 0, 0, 0, 0);
     W32kDceDeviceRect(Dce, &Device);
-    W32kSetDcVisibleRegion(Dce->Dc, &Region, &Device);
+    if (Surface != NULL)
+    {
+        W32kRgnOffset(&Region, -Origin.x, -Origin.y);
+        W32kOffsetRect(&Device, -Origin.x, -Origin.y);
+    }
+    W32kRedirectDc(Dce->Dc, Surface, &Region, &Device);
     W32kRgnFree(&Region);
 }
 
@@ -265,6 +315,49 @@ W32kIsDceActive(
     if (Dce->Window == NULL)
         return FALSE;
     return !(Dce->Flags & DCX_CACHE) || Dce->InUse;
+}
+
+VOID
+W32kChangeRedirectionParentInDces(
+    _In_ PW32K_WINDOW TopLevel)
+{
+    PLIST_ENTRY Entry;
+    PW32K_DCE Dce;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(TopLevel->Redirection != NULL);
+
+    for (Entry = W32kDces.Flink; Entry != &W32kDces; Entry = Entry->Flink)
+    {
+        Dce = CONTAINING_RECORD(Entry, W32K_DCE, Link);
+        if (W32kIsDceActive(Dce) && W32kRedirectionTopLevel(Dce->Window) == TopLevel)
+            W32kUpdateDceVisibleRegion(Dce);
+    }
+}
+
+VOID
+W32kReleaseRedirectedDces(
+    _In_ PW32K_SURFACE Surface)
+{
+    PLIST_ENTRY Entry;
+    PW32K_DCE Dce;
+    RECT Device;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Entry = W32kDces.Flink; Entry != &W32kDces; Entry = Entry->Flink)
+    {
+        Dce = CONTAINING_RECORD(Entry, W32K_DCE, Link);
+        if (!W32kIsDcRedirectedTo(Dce->Dc, Surface))
+            continue;
+        if (Dce->Window != NULL)
+            W32kDceDeviceRect(Dce, &Device);
+        else
+            RtlZeroMemory(&Device, sizeof(Device));
+        W32kRedirectDc(Dce->Dc, NULL, NULL, &Device);
+    }
 }
 
 VOID
@@ -588,7 +681,10 @@ W32kGetDcEx(
     if ((Flags & W32K_DCX_REGION_FLAGS) && !W32kSetDceClip(Dce, ClipRegion, Flags))
         Flags &= ~W32K_DCX_REGION_FLAGS;
 
-    /* TODO: SetLayout(LAYOUT_RTL) on the DC of a WS_EX_LAYOUTRTL window */
+    if (Window->ExStyle & WS_EX_LAYOUTRTL)
+        W32kSetDcLayout(Dce->Dc, LAYOUT_RTL);
+    else if (Dce->Flags & DCX_CACHE)
+        W32kSetDcLayout(Dce->Dc, 0);
     Dce->Window = Window;
     Dce->Flags = (Dce->Flags & ~W32K_DCX_USER_FLAGS) | (Flags & W32K_DCX_USER_FLAGS);
     W32kUpdateDceVisibleRegion(Dce);
@@ -792,11 +888,14 @@ W32kGetWindowVisibleRegion(
     _In_ ULONG Flags,
     _Out_ PW32K_RGN Region)
 {
+    PW32K_WINDOW TopLevel;
+
     PAGED_CODE();
     ASSERT(W32kIsUserLocked());
 
+    TopLevel = W32kRedirectionTopLevel(Window);
     W32kRgnInitialize(Region);
-    if (W32kComputeVisibleRegion(Window, Flags, Region))
+    if (W32kComputeVisibleRegion(Window, Flags, TopLevel != NULL && W32kIsRedirectedTopLevel(TopLevel), Region))
         return TRUE;
     W32kRgnFree(Region);
     return FALSE;
@@ -805,13 +904,11 @@ W32kGetWindowVisibleRegion(
 INT
 NTAPI
 NtUserReleaseDC(
-    _In_opt_ HWND WindowHandle,
     _In_ HDC Handle)
 {
     BOOLEAN Result;
 
     PAGED_CODE();
-    UNREFERENCED_PARAMETER(WindowHandle);
 
     W32kEnterUserExclusive();
     Result = W32kReleaseDc(Handle, FALSE);

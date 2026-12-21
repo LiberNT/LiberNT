@@ -26,12 +26,26 @@
 #include <ntstrsafe.h>
 
 #include "../include/w32kbase.h"
+#include "../include/w32ksession.h"
+
+FORCEINLINE
+PVOID
+W32kBaseSessionArea(VOID)
+{
+    PVOID Area = W32GetUserSessionState();
+
+    ASSERT(Area != NULL);
+    return Area;
+}
+
+#define W32K_BASE_SESSION(Name, Type) W32K_SESSION_PART_OF(W32kBaseSessionArea(), Name, Type)
 
 VOID W32kReleaseThreadLayout(_Inout_ PW32K_THREAD W32Thread);
 HKL W32kDefaultLayoutHandleLocked(VOID);
 VOID W32kDCompositionProcessExit(_Inout_ PW32K_PROCESS ProcessInfo);
 NTSTATUS W32kReferenceInputSink(_In_ HANDLE SinkHandle, _Outptr_ PVOID *Sink);
 HWND W32kInputSinkMouseWindow(_In_ PVOID Object);
+VOID W32kInputSinkLuid(_In_ PVOID Object, _Out_ PLUID Luid);
 
 #define W32K_TAG_PROCESS 'pK3W'
 #define W32K_TAG_THREAD 'tK3W'
@@ -84,9 +98,12 @@ typedef struct _W32K_SESSION
     HANDLE WindowStationsDirectory;
     PKEVENT PowerRequestEvent;
     PKEVENT MediaChangeEvent;
+    FAST_MUTEX PowerRequestLock;
+    LIST_ENTRY PowerRequests;
 } W32K_SESSION, *PW32K_SESSION;
 
-extern W32K_SESSION W32kSession;
+PW32K_SESSION W32kCurrentSession(VOID);
+#define W32kSession (*W32kCurrentSession())
 extern W32K_FULL_CALLBACKS W32kFullCallbacks;
 
 FORCEINLINE
@@ -100,10 +117,12 @@ W32kIsHandleValue(
 }
 
 NTSTATUS W32kInitializeUserHandles(VOID);
+NTSTATUS W32kPowerEventCallout(_In_ PW32_POWER_EVENT_CALLOUT Parameters);
 NTSTATUS W32kInitializeGdiHandles(VOID);
 NTSTATUS W32kEngInitialize(VOID);
 NTSTATUS W32kStartDisplayDevices(VOID);
 VOID W32kDestroyProcessUserObjects(_In_ PVOID Owner);
+VOID W32kReleaseProcessPhysicalMonitors(_In_ HANDLE ProcessId);
 NTSTATUS NTAPI W32kJobCallout(_In_ PW32_JOB_CALLOUT Parameters);
 BOOLEAN W32kIsUserObjectAccessible(_In_ HANDLE Handle, _In_opt_ PEPROCESS OwnerProcess);
 VOID W32kDestroyProcessGdiObjects(_In_ HANDLE ProcessId);
@@ -118,11 +137,15 @@ VOID W32kPublishClientInfo(_In_ PW32K_THREAD W32Thread);
 VOID W32kConnectThreadDesktop(_Inout_ PW32K_THREAD W32Thread);
 PW32K_USER_SYSTEM_INFO W32kGetSharedSystemInfo(VOID);
 VOID W32kPublishSystemInfo(VOID);
+VOID W32kFitCursorToScreen(VOID);
 ULONG W32kGetSystemDpi(VOID);
 NTSTATUS W32kCreateMonitors(VOID);
 ULONG W32kGetMonitorCountLocked(VOID);
+BOOLEAN NTAPI W32kGetWindowDisplayName(_In_ HWND Window, _Out_writes_(Count) PWCHAR Device, _In_ ULONG Count);
 BOOLEAN W32kGetPrimaryMonitorLocked(_Out_ PRECT Monitor, _Out_ PRECT Work);
 BOOLEAN W32kSetMonitorWorkAreaLocked(_In_ const RECT *Work);
+ULONG W32kSnapshotDisplayDesktopsLocked(_Outptr_result_maybenull_ PW32K_DESKTOP **Desktops, _Out_ PW32K_DESKTOP *Fallback);
+VOID W32kReleaseDisplayDesktops(_In_opt_ PW32K_DESKTOP *Desktops, _In_ ULONG Count, _In_ PW32K_DESKTOP *Fallback);
 VOID W32kPublishMonitorsLocked(_Inout_ PW32K_USER_SYSTEM_INFO System);
 NTKERNELAPI PPEB NTAPI PsGetProcessPeb(_In_ PEPROCESS Process);
 

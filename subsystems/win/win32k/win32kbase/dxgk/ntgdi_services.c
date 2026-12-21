@@ -10,6 +10,7 @@
 #include <pseh/pseh2.h>
 #include <d3dkmthk.h>
 #include <libernt/rddm/rxgkinterface.h>
+#include <libernt/rddm/rxgkioctl.h>
 #include "wddm_bridge.h"
 
 #define W32K_DXG_SERVICE(Name) \
@@ -212,168 +213,226 @@ W32K_DXGK_SERVICE(SubmitPresentToHwQueue)
 
 NTSTATUS
 NTAPI
-NtGdiDdDDICacheHybridQueryValue(VOID)
+NtGdiDdDDICacheHybridQueryValue(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the hybrid query value cache is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDIGetCachedHybridQueryValue(VOID)
+NtGdiDdDDIGetCachedHybridQueryValue(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the hybrid query value cache is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDIDDisplayEnum(VOID)
+NtGdiDdDDIDDisplayEnum(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the DDisplay enumeration is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDIDispMgrCreate(VOID)
+NtGdiDdDDIDispMgrCreate(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the display manager is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDIDispMgrSourceOperation(VOID)
+NtGdiDdDDIDispMgrSourceOperation(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the display manager is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDIDispMgrTargetOperation(VOID)
+NtGdiDdDDIDispMgrTargetOperation(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the display manager is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDIGetMemoryBudgetTarget(VOID)
+NtGdiDdDDIGetMemoryBudgetTarget(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; memory budget targets are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDISetMemoryBudgetTarget(VOID)
+NtGdiDdDDISetMemoryBudgetTarget(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; memory budget targets are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDIGetProcessSchedulingPriorityBand(VOID)
+NtGdiDdDDIGetProcessSchedulingPriorityBand(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; scheduling priority bands are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDISetProcessSchedulingPriorityBand(VOID)
+NtGdiDdDDISetProcessSchedulingPriorityBand(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; scheduling priority bands are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDIGetYieldPercentage(VOID)
+NtGdiDdDDIGetYieldPercentage(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the yield percentage is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDISetYieldPercentage(VOID)
+NtGdiDdDDISetYieldPercentage(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the yield percentage is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDIGetSharedResourceAdapterLuidFlipManager(VOID)
+NtGdiDdDDIGetSharedResourceAdapterLuidFlipManager(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; the flip manager is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDIGetSwapChainSurfacePhysicalAddress(VOID)
+NtGdiDdDDIGetSwapChainSurfacePhysicalAddress(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; swap chain surface addresses are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDINetDispGetNextChunkInfo(VOID)
+NtGdiDdDDINetDispGetNextChunkInfo(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2,
+    _In_ ULONG_PTR Argument3,
+    _In_ ULONG_PTR Argument4,
+    _In_ ULONG_PTR Argument5,
+    _In_ ULONG_PTR Argument6,
+    _In_ ULONG_PTR Argument7)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
+    UNREFERENCED_PARAMETER(Argument4);
+    UNREFERENCED_PARAMETER(Argument5);
+    UNREFERENCED_PARAMETER(Argument6);
+    UNREFERENCED_PARAMETER(Argument7);
     /* TODO: measure the shape; Miracast is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDINetDispQueryMiracastDisplayDeviceStatus(VOID)
+NtGdiDdDDINetDispQueryMiracastDisplayDeviceStatus(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; Miracast is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDINetDispQueryMiracastDisplayDeviceSupport(VOID)
+NtGdiDdDDINetDispQueryMiracastDisplayDeviceSupport(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; Miracast is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDINetDispStartMiracastDisplayDevice(VOID)
+NtGdiDdDDINetDispStartMiracastDisplayDevice(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; Miracast is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDINetDispStopMiracastDisplayDevice(VOID)
+NtGdiDdDDINetDispStopMiracastDisplayDevice(
+    _In_ ULONG_PTR Argument1,
+    _In_ ULONG_PTR Argument2)
 {
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     /* TODO: measure the shape; Miracast is not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDIOpenBundleObjectNtHandleFromName(VOID)
+NtGdiDdDDIOpenBundleObjectNtHandleFromName(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; bundle objects are not written */
     return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
 NTAPI
-NtGdiDdDDISetProcessDeviceRemovalSupport(VOID)
+NtGdiDdDDISetProcessDeviceRemovalSupport(
+    _In_ ULONG_PTR Argument1)
 {
+    UNREFERENCED_PARAMETER(Argument1);
     /* TODO: measure the shape; device removal support is not written */
     return STATUS_NOT_SUPPORTED;
 }
@@ -426,6 +485,8 @@ NtGdiDdDDISetStereoEnabled(
     return STATUS_SUCCESS;
 }
 
+W32K_DXG_SERVICE(OpenResourceFromNtHandle)
+W32K_DXG_SERVICE(QueryResourceInfoFromNtHandle)
 W32K_DXG_SERVICE(OutputDuplGetFrameInfo)
 W32K_DXG_SERVICE(OutputDuplGetMetaData)
 W32K_DXG_SERVICE(OutputDuplGetPointerShapeData)
@@ -439,29 +500,142 @@ W32K_DXG_SERVICE(OutputDuplReleaseFrame)
         return STATUS_NOT_SUPPORTED; \
     }
 
-/* TODO: the bridge requests of the multiplane overlay services */
-W32K_DXG_SERVICE_ABSENT(CheckMultiPlaneOverlaySupport)
-W32K_DXG_SERVICE_ABSENT(CheckMultiPlaneOverlaySupport2)
-W32K_DXG_SERVICE_ABSENT(CheckMultiPlaneOverlaySupport3)
-W32K_DXG_SERVICE_ABSENT(GetMultiPlaneOverlayCaps)
+W32K_DXG_SERVICE(CheckMultiPlaneOverlaySupport)
+W32K_DXG_SERVICE(CheckMultiPlaneOverlaySupport2)
+W32K_DXG_SERVICE(CheckMultiPlaneOverlaySupport3)
+W32K_DXG_SERVICE(GetMultiPlaneOverlayCaps)
+/* TODO: the multiplane overlay presents, once the compositor registers its output window: the layer 0 plane is that output, flipped with the planes above it */
 W32K_DXG_SERVICE_ABSENT(PresentMultiPlaneOverlay)
 W32K_DXG_SERVICE_ABSENT(PresentMultiPlaneOverlay2)
 W32K_DXG_SERVICE_ABSENT(PresentMultiPlaneOverlay3)
 /* TODO: the bridge request of the output duplication present */
 W32K_DXG_SERVICE_ABSENT(OutputDuplPresent)
-/* TODO: the bridge requests that resolve shared resource NT handles for OpenResourceFromNtHandle and QueryResourceInfoFromNtHandle */
-W32K_DXG_SERVICE_ABSENT(OpenResourceFromNtHandle)
-W32K_DXG_SERVICE_ABSENT(QueryResourceInfoFromNtHandle)
-/* TODO: the IOCTL_D3DKMT_QUERYVIDPNEXCLUSIVEOWNERSHIP request with the referenced process and the source under the window */
-W32K_DXG_SERVICE_ABSENT(QueryVidPnExclusiveOwnership)
+C_ASSERT(sizeof(RXGK_QUERYVIDPNEXCLUSIVEOWNERSHIP_PACKET) == RXGK_QUERYVIDPNEXCLUSIVEOWNERSHIP_PACKET_V1_SIZE);
+
+static
+NTSTATUS
+W32kQueryDisplayExclusiveOwner(
+    _In_ PEPROCESS Process,
+    _Inout_ D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME *Open,
+    _Inout_ D3DKMT_QUERYVIDPNEXCLUSIVEOWNERSHIP *Data)
+{
+    RXGK_QUERYVIDPNEXCLUSIVEOWNERSHIP_PACKET Packet;
+    D3DKMT_CLOSEADAPTER Close;
+    WDDM_BRIDGE_TRUSTED_BUFFER Trusted;
+    ULONG_PTR Information = 0;
+    NTSTATUS CloseStatus;
+    NTSTATUS Status;
+
+    ASSERT(Open->DeviceName[0] != UNICODE_NULL);
+
+    WddmBridgeTrustKernelBuffer(&Trusted, Open, sizeof(*Open));
+    Status = D3DKMTOpenAdapterFromGdiDisplayName(Open);
+    WddmBridgeDistrustKernelBuffer(&Trusted);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT(Open->hAdapter != 0);
+
+    RtlZeroMemory(&Packet, sizeof(Packet));
+    Packet.Size = RXGK_QUERYVIDPNEXCLUSIVEOWNERSHIP_PACKET_V1_SIZE;
+    Packet.Version = RXGK_WDDM_PACKET_VERSION_1;
+    Packet.ProcessId = (ULONGLONG)(ULONG_PTR)PsGetProcessId(Process);
+    Packet.QueryVidPnSourceId = Open->VidPnSourceId;
+    Packet.QueryAdapterLuidLowPart = Open->AdapterLuid.LowPart;
+    Packet.QueryAdapterLuidHighPart = Open->AdapterLuid.HighPart;
+    Packet.ResultVidPnSourceId = D3DDDI_ID_UNINITIALIZED;
+    Packet.OwnerType = D3DKMT_VIDPNSOURCEOWNER_UNOWNED;
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_QUERYVIDPNEXCLUSIVEOWNERSHIP, &Packet, sizeof(Packet), &Packet, sizeof(Packet), &Information);
+    if (NT_SUCCESS(Status) && Information != sizeof(Packet))
+        Status = STATUS_INFO_LENGTH_MISMATCH;
+    if (NT_SUCCESS(Status))
+    {
+        Data->VidPnSourceId = Packet.ResultVidPnSourceId;
+        Data->AdapterLuid.LowPart = Packet.ResultAdapterLuidLowPart;
+        Data->AdapterLuid.HighPart = Packet.ResultAdapterLuidHighPart;
+        Data->OwnerType = (D3DKMT_VIDPNSOURCEOWNER_TYPE)Packet.OwnerType;
+    }
+
+    Close.hAdapter = Open->hAdapter;
+    WddmBridgeTrustKernelBuffer(&Trusted, &Close, sizeof(Close));
+    CloseStatus = D3DKMTCloseAdapter(&Close);
+    WddmBridgeDistrustKernelBuffer(&Trusted);
+    ASSERT(NT_SUCCESS(CloseStatus));
+    return Status;
+}
+
+/* A handle that names no window succeeds and leaves the outputs as they were; a window no display holds reports no owner */
+NTSTATUS
+APIENTRY
+D3DKMTQueryVidPnExclusiveOwnership(
+    _Inout_ D3DKMT_QUERYVIDPNEXCLUSIVEOWNERSHIP *UserData)
+{
+    D3DKMT_QUERYVIDPNEXCLUSIVEOWNERSHIP Data;
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open;
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    PEPROCESS Process;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    if (UserData == NULL)
+        return STATUS_INVALID_PARAMETER;
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode)
+            ProbeForRead(UserData, sizeof(*UserData), sizeof(ULONG));
+        RtlCopyMemory(&Data, UserData, sizeof(Data));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = ObReferenceObjectByHandle(Data.hProcess, PROCESS_QUERY_LIMITED_INFORMATION, *PsProcessType, PreviousMode, (PVOID *)&Process, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    RtlZeroMemory(&Open, sizeof(Open));
+    if (!W32kGetWindowDisplayName(Data.hWindow, Open.DeviceName, RTL_NUMBER_OF(Open.DeviceName)))
+    {
+        ObDereferenceObject(Process);
+        return STATUS_SUCCESS;
+    }
+
+    Data.VidPnSourceId = D3DDDI_ID_UNINITIALIZED;
+    RtlZeroMemory(&Data.AdapterLuid, sizeof(Data.AdapterLuid));
+    Data.OwnerType = D3DKMT_VIDPNSOURCEOWNER_UNOWNED;
+    if (Open.DeviceName[0] != UNICODE_NULL)
+        Status = W32kQueryDisplayExclusiveOwner(Process, &Open, &Data);
+    ObDereferenceObject(Process);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode)
+            ProbeForWrite(UserData, sizeof(*UserData), sizeof(ULONG));
+        UserData->VidPnSourceId = Data.VidPnSourceId;
+        UserData->AdapterLuid = Data.AdapterLuid;
+        UserData->OwnerType = Data.OwnerType;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    return Status;
+}
+
+W32K_DXG_SERVICE(QueryVidPnExclusiveOwnership)
 
 BOOLEAN
 NTAPI
 NtGdiDdDDICheckExclusiveOwnership(VOID)
 {
     PAGED_CODE();
-    /* FIXME: dxgkrnl is not asked for the exclusive owners; no owner is reported */
-    return FALSE;
+    return WddmBridgeCheckExclusiveOwnership();
 }
 
 NTSTATUS
@@ -474,11 +648,5 @@ NtGdiDdDDIShareObjects(
     _Out_ HANDLE *SharedNtHandle)
 {
     PAGED_CODE();
-    /* TODO: the IOCTL_D3DKMT_SHAREOBJECTS request with the captured object attributes */
-    UNREFERENCED_PARAMETER(ObjectCount);
-    UNREFERENCED_PARAMETER(Objects);
-    UNREFERENCED_PARAMETER(ObjectAttributes);
-    UNREFERENCED_PARAMETER(DesiredAccess);
-    UNREFERENCED_PARAMETER(SharedNtHandle);
-    return STATUS_NOT_SUPPORTED;
+    return D3DKMTShareObjects(ObjectCount, Objects, ObjectAttributes, DesiredAccess, SharedNtHandle);
 }

@@ -87,8 +87,13 @@ VOID
 W32kResetQueueCaret(
     _Inout_ PW32K_INPUT_QUEUE Input)
 {
+    PW32K_WINDOW Window = (PW32K_WINDOW)Input->Caret.Window;
+
     ASSERT(W32kIsUserLockedExclusive());
 
+    /* A caret destroyed while its window paints is not shown again by EndPaint */
+    if (Window != NULL)
+        Window->Flags &= ~W32K_WINDOW_PAINT_HID_CARET;
     W32kSetQueueWindow(&Input->Caret.Window, NULL);
     Input->Caret.Bitmap = NULL;
     RtlZeroMemory(&Input->Caret.Rect, sizeof(Input->Caret.Rect));
@@ -443,14 +448,16 @@ W32kShowWindowCaret(
         W32kShowQueueCaret(Input);
 }
 
-VOID
+BOOLEAN
 W32kHideWindowCaret(
     _In_ PW32K_WINDOW Window)
 {
     PW32K_INPUT_QUEUE Input = W32kWindowCaretInput(Window);
 
-    if (Input != NULL)
-        W32kHideQueueCaret(Input);
+    if (Input == NULL)
+        return FALSE;
+    W32kHideQueueCaret(Input);
+    return TRUE;
 }
 
 BOOLEAN
@@ -525,8 +532,14 @@ NtUserSetCaretBlinkTime(
 
     PAGED_CODE();
 
-    /* TODO: the WINSTA_WRITEATTRIBUTES right of the caller on its window station */
     W32kEnterUserExclusive();
+    /* FIXME: the last error of a refused caller stands in until measured */
+    if (!W32kHasWindowStationAccess(WINSTA_WRITEATTRIBUTES))
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
     W32kSetCaretBlinkTime(Time);
     Input = W32kCallerInput();
     if (Input != NULL && Input->Caret.Window != NULL && Input->Caret.Hide == 0 &&

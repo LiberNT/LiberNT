@@ -303,10 +303,10 @@ CheckCapabilities(VOID)
     HOST_CHECK(GdiInfo.ulNumColors == (ULONG)-1);
     HOST_CHECK_MSG(GdiInfo.ulLogPixelsX == 96 && GdiInfo.ulLogPixelsY == 96, "a display has %u x %u logical pixels per inch",
                    GdiInfo.ulLogPixelsX, GdiInfo.ulLogPixelsY);
-    HorzSize = (1920 * 254 + 96 * 5) / (96 * 10);
-    VertSize = (1080 * 254 + 96 * 5) / (96 * 10);
-    HOST_CHECK_MSG(GdiInfo.ulHorzSize == HorzSize && GdiInfo.ulVertSize == VertSize, "a size of %u x %u mm, expected %u x %u",
-                   GdiInfo.ulHorzSize, GdiInfo.ulVertSize, HorzSize, VertSize);
+    HorzSize = (ULONG)-(LONG)((1920 * 25400 + 96 / 2) / 96);
+    VertSize = (ULONG)-(LONG)((1080 * 25400 + 96 / 2) / 96);
+    HOST_CHECK_MSG(GdiInfo.ulHorzSize == HorzSize && GdiInfo.ulVertSize == VertSize, "a size of %d x %d um, expected %d x %d",
+                   -(LONG)GdiInfo.ulHorzSize, -(LONG)GdiInfo.ulVertSize, -(LONG)HorzSize, -(LONG)VertSize);
     HOST_CHECK_MSG(GdiInfo.ulPanningHorzRes == 0 && GdiInfo.ulPanningVertRes == 0, "the panning resolution %u x %u is set",
                    GdiInfo.ulPanningHorzRes, GdiInfo.ulPanningVertRes);
     HOST_CHECK(GdiInfo.xPanningAlignment == 0 && GdiInfo.yPanningAlignment == 0);
@@ -340,7 +340,7 @@ CheckCapabilities(VOID)
     HOST_CHECK(Enable(&DevMode, &Pdev, &GdiInfo, &DevInfo));
     HOST_CHECK_MSG(GdiInfo.ulLogPixelsX == 144 && GdiInfo.ulLogPixelsY == 144, "the system resolution gives %u logical pixels",
                    GdiInfo.ulLogPixelsX);
-    HOST_CHECK(GdiInfo.ulHorzSize == (1920 * 254 + 144 * 5) / (144 * 10));
+    HOST_CHECK(GdiInfo.ulHorzSize == (ULONG)-(LONG)((1920 * 25400 + 144 / 2) / 144));
     HOST_CHECK(DevInfo.flGraphicsCaps == GCAPS_ASYNCMOVE);
 
     RtlZeroMemory(&Capabilities, sizeof(Capabilities));

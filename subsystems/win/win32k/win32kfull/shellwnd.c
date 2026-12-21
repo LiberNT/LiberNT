@@ -28,8 +28,28 @@ typedef struct _W32K_SHELL_HOOK_WINDOW
     PW32K_WINDOW Window;
 } W32K_SHELL_HOOK_WINDOW, *PW32K_SHELL_HOOK_WINDOW;
 
-static LIST_ENTRY W32kShellHookWindows = { &W32kShellHookWindows, &W32kShellHookWindows };
-static RTL_ATOM W32kShellHookMessage;
+typedef struct _W32K_SHELL_HOOK_SESSION
+{
+    LIST_ENTRY W32kShellHookWindows;
+    RTL_ATOM W32kShellHookMessage;
+} W32K_SHELL_HOOK_SESSION;
+
+static
+VOID
+NTAPI
+W32kInitializeShellHookSession(
+    _Inout_ PVOID Part)
+{
+    W32K_SHELL_HOOK_SESSION *Session = Part;
+
+    InitializeListHead(&Session->W32kShellHookWindows);
+}
+
+W32K_DEFINE_SESSION_PART(W32kShellHookSession, W32K_SHELL_HOOK_SESSION, W32kInitializeShellHookSession);
+
+#define W32kShellHookSessionOf() W32K_FULL_SESSION(W32kShellHookSession, W32K_SHELL_HOOK_SESSION)
+#define W32kShellHookWindows (W32kShellHookSessionOf()->W32kShellHookWindows)
+#define W32kShellHookMessage (W32kShellHookSessionOf()->W32kShellHookMessage)
 
 static
 PW32K_SHELL_HOOK_WINDOW
@@ -66,6 +86,35 @@ W32kIsTaskWindow(
         return FALSE;
     /* TODO: a window or owner without 4.0 compatibility takes the 3.1 path instead of the owner test */
     return Window->Owner == NULL;
+}
+
+/* FIXME: full screen is a visible window covering its monitor; the test Windows applies is not measured */
+BOOLEAN
+W32kIsFullScreenWindow(
+    _In_ PW32K_WINDOW Window)
+{
+    RECT Monitor;
+    RECT Work;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (!(Window->Style & WS_VISIBLE) || (Window->Style & WS_MINIMIZE))
+        return FALSE;
+    W32kGetMonitorRectsLocked(&Window->WindowRect, MONITOR_DEFAULTTONEAREST, &Monitor, &Work);
+    return Window->WindowRect.left <= Monitor.left && Window->WindowRect.top <= Monitor.top &&
+           Window->WindowRect.right >= Monitor.right && Window->WindowRect.bottom >= Monitor.bottom;
+}
+
+VOID
+W32kShellNotifyActivated(
+    _In_ PW32K_WINDOW Window)
+{
+    BOOLEAN FullScreen;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    FullScreen = W32kIsFullScreenWindow(Window);
+    W32kShellNotifyWindow(Window, HSHELL_WINDOWACTIVATED, FullScreen, FullScreen);
 }
 
 static
@@ -114,6 +163,80 @@ W32kShellNotify(
     W32kThreadLock(Window, &Lock);
     W32kCallHooks(WH_SHELL, Code, HookWParam, HookLParam, NULL, 0, NULL, 0);
     W32kThreadUnlock(&Lock);
+}
+
+static
+PW32K_WINDOW
+W32kLayoutChangeWindow(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_INPUT_QUEUE Input;
+    PW32K_WINDOW Window;
+
+    ASSERT(W32kIsUserLocked());
+
+    Input = W32kThreadInput(W32Thread);
+    if (Input == NULL)
+        return NULL;
+    Window = (PW32K_WINDOW)Input->Focus;
+    if (W32kWindowAlive(Window) && Window->Thread == W32Thread)
+        return Window;
+    Window = (PW32K_WINDOW)Input->Active;
+    if (W32kWindowAlive(Window) && Window->Thread == W32Thread)
+        return Window;
+    return NULL;
+}
+
+/* FIXME: the shell hook reports the window that gets WM_INPUTLANGCHANGE; which window Windows reports is not measured */
+VOID
+NTAPI
+W32kKeyboardLayoutChanged(
+    _In_ PW32K_THREAD W32Thread,
+    _In_ HKL Layout,
+    _In_ BOOLEAN Activated,
+    _In_ BOOLEAN TellShell)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Window;
+    CHARSETINFO Charset;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32Thread != NULL);
+
+    Window = W32kLayoutChangeWindow(W32Thread);
+    if (Window != NULL)
+        W32kThreadLock(Window, &Lock);
+    if (Activated && W32Thread == W32kGetCurrentThread())
+        W32kSendImeLayout(W32Thread, W32K_IME_INTERNAL_HKL_ACTIVATE, Layout);
+    if (Activated && Window != NULL && W32kWindowAlive(Window) && W32Thread == W32kGetCurrentThread())
+    {
+        RtlZeroMemory(&Charset, sizeof(Charset));
+        /* FIXME: the charset of the system ANSI code page stands in for the one of the layout's language */
+        translate_charset_info((DWORD *)(ULONG_PTR)NlsAnsiCodePage, &Charset, TCI_SRCCODEPAGE);
+        W32kSendMessage(Window, WM_INPUTLANGCHANGE, Charset.ciCharset, (LPARAM)Layout, FALSE);
+    }
+    if (TellShell)
+    {
+        W32kCallHooks(WH_SHELL, HSHELL_LANGUAGE, (WPARAM)W32kWindowHandle(W32kWindowAlive(Window) ? Window : NULL),
+                      (LPARAM)Layout, NULL, 0, NULL, 0);
+    }
+    if (Window != NULL)
+        W32kThreadUnlock(&Lock);
+}
+
+VOID
+NTAPI
+W32kKeyboardLayoutLeaving(
+    _In_ PW32K_THREAD W32Thread,
+    _In_opt_ HKL Layout)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32Thread != NULL);
+
+    if (W32Thread == W32kGetCurrentThread())
+        W32kSendImeLayout(W32Thread, W32K_IME_INTERNAL_HKL_DEACTIVATE, Layout);
 }
 
 /* An exiting thread can no longer run shell hooks, so its task windows are only reported to the shell hook windows */

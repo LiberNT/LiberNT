@@ -23,7 +23,12 @@ typedef struct _REFERENCE
     KPROCESSOR_MODE Mode;
 } REFERENCE;
 
-W32K_SESSION W32kSession;
+static W32K_SESSION HostSession;
+
+PW32K_SESSION W32kCurrentSession(VOID)
+{
+    return &HostSession;
+}
 W32K_FULL_CALLBACKS W32kFullCallbacks;
 
 static OBJECT_TYPE EventType;

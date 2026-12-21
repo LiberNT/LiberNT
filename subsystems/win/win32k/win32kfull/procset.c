@@ -48,12 +48,15 @@ DWORD
 APIENTRY
 NtUserSetProcessInteractionFlags(
     _In_ DWORD Flags,
-    _In_ DWORD Mask)
+    _In_ DWORD Mask,
+    _In_ ULONG_PTR Argument3)
 {
     PW32K_FULL_PROCESS FullProcess;
     DWORD Previous = 0;
 
     PAGED_CODE();
+    /* FIXME: the third argument is not measured and is ignored */
+    UNREFERENCED_PARAMETER(Argument3);
 
     W32kEnterUserExclusive();
     FullProcess = W32kCurrentFullProcessLocked();
@@ -103,13 +106,11 @@ NtUserInheritWindowMonitor(
 VOID
 APIENTRY
 NtUserRegisterSystemThread(
-    _In_ DWORD Flags,
-    _In_ DWORD Reserved)
+    _In_ DWORD Flags)
 {
     PW32K_THREAD W32Thread;
 
     PAGED_CODE();
-    UNREFERENCED_PARAMETER(Reserved);
 
     W32Thread = W32kGetCurrentThread();
     if (W32Thread == NULL)

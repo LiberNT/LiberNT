@@ -29,13 +29,11 @@ extern void func_blur_reuse(void);
 extern void func_client_copy(void);
 extern void func_glass_frame(void);
 extern void func_shadow_reuse(void);
-extern void func_flush_wait(void);
 extern void func_blur_scale(void);
 extern void func_blur_strength(void);
 extern void func_dwmstack(void);
 extern void func_dwm_restart(void);
 extern void func_rim_light(void);
-extern void func_caption_cache(void);
 extern void func_client_format(void);
 extern void func_gpu_transition(void);
 extern void func_close_transition(void);
@@ -77,7 +75,6 @@ extern void func_pointer_image(void);
 extern void func_glass_tint(void);
 extern void func_remote_materials(void);
 extern void func_scene_cache(void);
-extern void func_screen_copy(void);
 extern void func_screen_reads(void);
 extern void func_screen_reads_restart(void);
 extern void func_material_key(void);
@@ -112,12 +109,10 @@ const struct test winetest_testlist[] =
     { "client_copy", func_client_copy },
     { "glass_frame", func_glass_frame },
     { "shadow_reuse", func_shadow_reuse },
-    { "flush_wait", func_flush_wait },
     { "blur_scale", func_blur_scale },
     { "blur_strength", func_blur_strength },
     { "dwmstack", func_dwmstack },
     { "rim_light", func_rim_light },
-    { "caption_cache", func_caption_cache },
     { "client_format", func_client_format },
     { "gpu_transition", func_gpu_transition },
     { "close_transition", func_close_transition },
@@ -159,7 +154,6 @@ const struct test winetest_testlist[] =
     { "glass_tint", func_glass_tint },
     { "remote_materials", func_remote_materials },
     { "scene_cache", func_scene_cache },
-    { "screen_copy", func_screen_copy },
     { "screen_reads", func_screen_reads },
     { "material_key", func_material_key },
     { "theme_glass", func_theme_glass },

@@ -183,6 +183,55 @@ W32kMessageFilterAllows(
     return W32kFilterContains(Receiver->MessageFilter, Message) || W32kFilterContains(Window->MessageFilter, Message);
 }
 
+BOOLEAN
+W32kIsLowerIntegrity(
+    _In_ PW32K_THREAD W32Thread,
+    _In_ PW32K_THREAD Other)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    if (W32Thread->Process == Other->Process)
+        return FALSE;
+    return W32kThreadIntegrity(W32Thread) < W32kThreadIntegrity(Other);
+}
+
+/* A message a lower integrity process posts to a thread reaches it only through the filter of the thread's process */
+BOOLEAN
+W32kThreadMessageFilterAllows(
+    _In_opt_ PW32K_THREAD Sender,
+    _In_ PW32K_THREAD Receiver,
+    _In_ UINT Message)
+{
+    PW32K_FULL_PROCESS FullProcess;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    if (Sender == NULL || !W32kIsLowerIntegrity(Sender, Receiver))
+        return TRUE;
+    /* FIXME: every message below WM_USER passes, not only the system messages that must */
+    if (Message < WM_USER)
+        return TRUE;
+    FullProcess = W32kFullProcess(Receiver->Process);
+    return FullProcess != NULL && W32kFilterContains(FullProcess->MessageFilter, Message);
+}
+
+/* Input the current thread injects reaches a window of higher integrity only when its process has UI access */
+BOOLEAN
+W32kInjectedInputAllowed(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_THREAD Injector = W32kGetCurrentThread();
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    if (Injector == NULL || Window->Thread == NULL || !W32kIsLowerIntegrity(Injector, Window->Thread))
+        return TRUE;
+    return W32kProcessHasUIAccess(Injector->Process->Process);
+}
+
 static
 BOOLEAN
 W32kMayChangeMessageFilter(
@@ -369,6 +418,52 @@ NtUserChangeWindowMessageFilterEx(
             W32kSetLastNtError(Status);
             return FALSE;
         }
+    }
+    return TRUE;
+}
+
+/* FIXME: the argument shape is not measured; a process reaches another of equal or lower integrity, or with UIAccess */
+BOOL
+APIENTRY
+NtUserCheckAccessForIntegrityLevel(
+    _In_ DWORD SourceProcessId,
+    _In_ DWORD TargetProcessId,
+    _Out_ PBOOL UserAllowed)
+{
+    PEPROCESS Source = NULL;
+    PEPROCESS Target = NULL;
+    NTSTATUS Status;
+    BOOL Allowed;
+
+    PAGED_CODE();
+
+    Status = PsLookupProcessByProcessId(ULongToHandle(SourceProcessId), &Source);
+    if (NT_SUCCESS(Status))
+        Status = PsLookupProcessByProcessId(ULongToHandle(TargetProcessId), &Target);
+    if (!NT_SUCCESS(Status))
+    {
+        if (Source != NULL)
+            ObDereferenceObject(Source);
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    Allowed = W32kQueryProcessIntegrity(Source) >= W32kQueryProcessIntegrity(Target) || W32kProcessHasUIAccess(Source);
+    ObDereferenceObject(Target);
+    ObDereferenceObject(Source);
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserAllowed, sizeof(*UserAllowed), sizeof(ULONG));
+        *UserAllowed = Allowed;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastError(ERROR_NOACCESS);
+        return FALSE;
     }
     return TRUE;
 }

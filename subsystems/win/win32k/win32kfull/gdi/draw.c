@@ -510,6 +510,7 @@ W32kDrawEnd(
     {
         Draw->Surface->iUniq++;
         W32kEngFlushSurface(Draw->Surface, &Draw->Drawn);
+        W32kCompositionSurfaceDrawn(Draw->Surface, &Draw->Drawn);
         if (Draw->Dc != NULL && Draw->Dc->BoundsEnabled && !Draw->GeometryBounds)
         {
             Draw->Dc->Bounds.left = min(Draw->Dc->Bounds.left, Draw->Drawn.left - Draw->Dc->Origin.x);

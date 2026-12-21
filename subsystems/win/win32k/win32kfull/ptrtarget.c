@@ -9,7 +9,6 @@
 
 C_ASSERT(PT_TOUCHPAD - PT_TOUCH + 1 == RTL_NUMBER_OF(((PW32K_FULL_DESKTOP)NULL)->PointerTargets));
 
-static
 BOOLEAN
 W32kProcessHasUIAccess(
     _In_ PEPROCESS Process)

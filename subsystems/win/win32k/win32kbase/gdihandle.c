@@ -25,18 +25,35 @@ typedef struct _W32K_GDI_ENTRY
 #define W32K_GDI_ENTRY_DELETED 0x01
 #define W32K_GDI_ENTRY_STOCK 0x02
 #define W32K_GDI_ENTRY_SYSTEM 0x04
+#define W32K_GDI_ENTRY_UNDELETABLE 0x08
 
 #define W32K_GDI_TABLE_INITIAL 0x400UL
 #define W32K_GDI_FREE_END ((ULONG_PTR)0)
 
-static ULONG_PTR W32kGdiLock;
-static PW32K_GDI_ENTRY W32kGdiEntries;
-static ULONG W32kGdiCapacity;
-static ULONG W32kGdiUsed;
-static ULONG_PTR W32kGdiFreeHead;
-static ULONG W32kGdiLive;
-static PVOID W32kGdiSharedSection;
-static PW32K_GDI_SHARED_MEMORY W32kGdiShared;
+typedef struct _W32K_GDI_HANDLE_SESSION
+{
+    ULONG_PTR W32kGdiLock;
+    PW32K_GDI_ENTRY W32kGdiEntries;
+    ULONG W32kGdiCapacity;
+    ULONG W32kGdiUsed;
+    ULONG_PTR W32kGdiFreeHead;
+    ULONG W32kGdiLive;
+    PVOID W32kGdiSharedSection;
+    PW32K_GDI_SHARED_MEMORY W32kGdiShared;
+} W32K_GDI_HANDLE_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kGdiHandleSession, W32K_GDI_HANDLE_SESSION, NULL);
+
+#define W32kGdiHandleSessionOf() W32K_BASE_SESSION(W32kGdiHandleSession, W32K_GDI_HANDLE_SESSION)
+#define W32kGdiLock (W32kGdiHandleSessionOf()->W32kGdiLock)
+#define W32kGdiEntries (W32kGdiHandleSessionOf()->W32kGdiEntries)
+#define W32kGdiCapacity (W32kGdiHandleSessionOf()->W32kGdiCapacity)
+#define W32kGdiUsed (W32kGdiHandleSessionOf()->W32kGdiUsed)
+#define W32kGdiFreeHead (W32kGdiHandleSessionOf()->W32kGdiFreeHead)
+#define W32kGdiLive (W32kGdiHandleSessionOf()->W32kGdiLive)
+#define W32kGdiSharedSection (W32kGdiHandleSessionOf()->W32kGdiSharedSection)
+#define W32kGdiShared (W32kGdiHandleSessionOf()->W32kGdiShared)
+
 static PW32K_GDI_CLEANUP W32kGdiCleanup[W32kGdiTypeMax + 1];
 
 C_ASSERT(W32K_GDI_HANDLE_LIMIT <= 0x10000UL);
@@ -533,8 +550,9 @@ W32kRegisterGdiCleanup(
     ASSERT(W32kIsGdiType(Type));
     ASSERT(Cleanup != NULL);
 
+    /* Every session registers the same routine of the one image */
     Previous = InterlockedCompareExchangePointer((PVOID volatile *)&W32kGdiCleanup[Type], (PVOID)Cleanup, NULL);
-    ASSERT(Previous == NULL);
+    ASSERT(Previous == NULL || Previous == (PVOID)Cleanup);
 }
 
 BOOLEAN
@@ -565,6 +583,11 @@ W32kDeleteGdiHandle(
         W32kReleaseGdiExclusive();
         return TRUE;
     }
+    if (Entry->Flags & W32K_GDI_ENTRY_UNDELETABLE)
+    {
+        W32kReleaseGdiExclusive();
+        return TRUE;
+    }
 
     Object = Entry->Object;
     Entry->Flags |= W32K_GDI_ENTRY_DELETED;
@@ -573,6 +596,36 @@ W32kDeleteGdiHandle(
 
     W32kDereferenceGdiObject(Object);
     return TRUE;
+}
+
+/* An undeletable object outlives DeleteObject, which still reports success, until its holder marks it deletable */
+BOOLEAN
+NTAPI
+W32kMarkGdiUndeletable(
+    _In_ HANDLE Handle,
+    _In_ W32K_GDI_TYPE Type,
+    _In_ BOOLEAN Undeletable)
+{
+    PW32K_GDI_ENTRY Entry;
+    BOOLEAN Done = FALSE;
+
+    PAGED_CODE();
+    ASSERT(W32kIsGdiType(Type));
+
+    if ((ULONG_PTR)Handle & W32K_GDI_HANDLE_STOCK)
+        return FALSE;
+    W32kAcquireGdiExclusive();
+    Entry = W32kLookupGdiEntry(Handle, Type);
+    if (Entry != NULL && !(Entry->Flags & (W32K_GDI_ENTRY_STOCK | W32K_GDI_ENTRY_SYSTEM)))
+    {
+        if (Undeletable)
+            Entry->Flags |= W32K_GDI_ENTRY_UNDELETABLE;
+        else
+            Entry->Flags &= ~W32K_GDI_ENTRY_UNDELETABLE;
+        Done = TRUE;
+    }
+    W32kReleaseGdiExclusive();
+    return Done;
 }
 
 ULONG

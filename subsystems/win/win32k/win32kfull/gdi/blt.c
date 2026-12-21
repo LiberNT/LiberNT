@@ -235,6 +235,7 @@ W32kStretchBlt(
     Rop &= ~W32K_ROP_FLAGS;
     if (!W32kRop3UsesSource((Rop >> 16) & 0xFF))
         return NtGdiPatBlt(TargetHandle, TargetX, TargetY, TargetWidth, TargetHeight, Rop);
+    W32kPrepareScreenRead(SourceHandle);
     if (!W32kLockDcPair(TargetHandle, SourceHandle, &TargetDc, &SourceDc))
         return FALSE;
     if (!W32kDrawBegin(TargetDc, &Target, NULL))
@@ -416,6 +417,7 @@ NtGdiGetPixel(
     POINT Point;
     PW32K_DC Dc;
 
+    W32kPrepareScreenRead(hdc);
     Dc = W32kLockDc(hdc);
     if (Dc == NULL)
         return CLR_INVALID;
@@ -777,6 +779,22 @@ NtGdiSetDIBitsToDeviceInternal(
     return Lines;
 }
 
+/* Per-pixel alpha needs a 32 bpp source laid out as blue, green, red and alpha bytes */
+static
+BOOLEAN
+W32kAlphaSourceFormat(
+    _In_ const W32K_DRAW *Source)
+{
+    const W32K_PALETTE *Palette = Source->Palette;
+
+    if (Source->Surface->iBitmapFormat != BMF_32BPP)
+        return FALSE;
+    if (Palette == NULL || Palette->Mode == PAL_BGR)
+        return TRUE;
+    return Palette->Mode == PAL_BITFIELDS && Palette->Red == 0x00FF0000 && Palette->Green == 0x0000FF00 &&
+           Palette->Blue == 0x000000FF;
+}
+
 static
 BOOL
 W32kAlphaBlendSurfaceLocked(
@@ -794,7 +812,7 @@ W32kAlphaBlendSurfaceLocked(
     ASSERT(Dst.height != 0);
     ASSERT(Src.width != 0);
     ASSERT(Src.height != 0);
-    if ((Function.AlphaFormat & AC_SRC_ALPHA) && Source->Surface->iBitmapFormat != BMF_32BPP)
+    if ((Function.AlphaFormat & AC_SRC_ALPHA) && !W32kAlphaSourceFormat(Source))
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -862,6 +880,9 @@ NtGdiAlphaBlend(
     BOOL Result = TRUE;
 
     UNREFERENCED_PARAMETER(ColorTransform);
+    if (SourceHandle == NULL)
+        return FALSE;
+    W32kPrepareScreenRead(SourceHandle);
     if (!W32kLockDcPair(TargetHandle, SourceHandle, &TargetDc, &SourceDc))
         return FALSE;
     if (!W32kDrawBegin(TargetDc, &Target, NULL))
@@ -961,6 +982,85 @@ W32kDrawIconAlpha(
     return Result;
 }
 
+/* The bounds of what a DC draws, in surface coordinates */
+BOOLEAN
+W32kGetDcSurfaceBounds(
+    _In_ HDC Handle,
+    _Out_ PRECT Bounds)
+{
+    W32K_DRAW Target;
+    PW32K_DC Dc;
+    BOOLEAN Result = FALSE;
+
+    RtlZeroMemory(Bounds, sizeof(*Bounds));
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    if (W32kDrawBegin(Dc, &Target, NULL))
+    {
+        *Bounds = W32kDcClipRegion(Dc)->Extents;
+        Result = Bounds->left < Bounds->right && Bounds->top < Bounds->bottom;
+        W32kDrawEnd(&Target);
+    }
+    W32kUnlockDc(Dc);
+    return Result;
+}
+
+/* Copies a rectangle of a bitmap onto a rectangle of the DC's surface, stretched and clipped by the DC */
+BOOL
+W32kDrawBitmapOnSurface(
+    _In_ HDC Handle,
+    _In_ PW32K_BITMAP Bitmap,
+    _In_ const RECT *Target,
+    _In_ const RECT *Source)
+{
+    W32K_DRAW Draw, SourceDraw;
+    W32K_BLT_COORDS Dst, Src;
+    W32K_XLATE Xlate;
+    PW32K_DC Dc;
+    BOOL Result = TRUE;
+
+    ASSERT(Target->left <= Target->right);
+    ASSERT(Target->top <= Target->bottom);
+    ASSERT(Source->left <= Source->right);
+    ASSERT(Source->top <= Source->bottom);
+
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    if (!W32kDrawBegin(Dc, &Draw, NULL))
+    {
+        W32kUnlockDc(Dc);
+        return TRUE;
+    }
+    /* FIXME: a stretched wallpaper is sampled, not halftoned */
+    Draw.Attr.StretchBltMode = COLORONCOLOR;
+    RtlZeroMemory(&Dst, sizeof(Dst));
+    Dst.x = Target->left;
+    Dst.y = Target->top;
+    Dst.width = Target->right - Target->left;
+    Dst.height = Target->bottom - Target->top;
+    if (Dst.width != 0 && Dst.height != 0 && W32kBltTargetVisible(&Draw, &Dst))
+    {
+        W32kDrawBeginBitmap(Bitmap, &SourceDraw);
+        RtlZeroMemory(&Src, sizeof(Src));
+        Src.x = Source->left;
+        Src.y = Source->top;
+        Src.width = Source->right - Source->left;
+        Src.height = Source->bottom - Source->top;
+        if (Src.width != 0 && Src.height != 0 && W32kBltSourceVisible(&SourceDraw, &Src))
+        {
+            W32kDrawInitXlate(&Draw, &SourceDraw, &Xlate);
+            Result = W32kBltSurfaceLocked(&Draw, SourceDraw.Surface, NULL, NULL, &Xlate, &Dst, &Src,
+                                          (ROP4)((((SRCCOPY >> 16) & 0xFF) << 8) | ((SRCCOPY >> 16) & 0xFF)));
+        }
+        W32kDrawEnd(&SourceDraw);
+    }
+    W32kDrawEnd(&Draw);
+    W32kUnlockDc(Dc);
+    return Result;
+}
+
 BOOL
 W32kDrawIconFrame(
     _In_ HDC Handle,
@@ -993,6 +1093,8 @@ W32kDrawIconFrame(
     Target.Attr.TextColor = RGB(0, 0, 0);
     Target.Attr.BackgroundColor = RGB(0xFF, 0xFF, 0xFF);
     Target.Attr.StretchBltMode = COLORONCOLOR;
+    if (Flags & DI_NOMIRROR)
+        Target.Attr.Layout |= LAYOUT_BITMAPORIENTATIONPRESERVED;
     W32kBltLogicalToSurface(&Target, X, Y, Width, Height, &Dst);
     if (Dst.width == 0 || Dst.height == 0 || !W32kBltTargetVisible(&Target, &Dst))
     {
@@ -1180,6 +1282,7 @@ NtGdiMaskBlt(
         Background = Foreground;
     }
 
+    W32kPrepareScreenRead(SourceHandle);
     if (!W32kLockDcPair(TargetHandle, SourceHandle, &TargetDc, &SourceDc))
     {
         if (Mask != NULL)
@@ -1258,6 +1361,7 @@ NtGdiTransparentBlt(
         return FALSE;
     }
     W32kDereferenceGdiObject(Probe);
+    W32kPrepareScreenRead(SourceHandle);
     if (!W32kLockDcPair(TargetHandle, SourceHandle, &TargetDc, &SourceDc))
         return FALSE;
     if (!W32kDrawBegin(TargetDc, &Target, NULL))
@@ -1542,6 +1646,7 @@ NtGdiPlgBlt(
         }
     }
 
+    W32kPrepareScreenRead(SourceHandle);
     if (!W32kLockDcPair(TargetHandle, SourceHandle, &TargetDc, &SourceDc))
     {
         if (Mask != NULL)

@@ -12,9 +12,100 @@
 #define NDEBUG
 #include <debug.h>
 
-W32K_SESSION W32kSession;
+#define W32K_TAG_BASE_SESSION 'SB3W'
 
-static volatile LONG W32kBaseStarted;
+typedef struct _W32K_SESSION_BLOCK
+{
+    W32K_SESSION Session;
+} W32K_SESSION_BLOCK;
+
+W32K_DEFINE_SESSION_PART(W32kSessionBlock, W32K_SESSION_BLOCK, NULL);
+
+W32K_DECLARE_SESSION_PART(W32kUserHandleSession);
+W32K_DECLARE_SESSION_PART(W32kInputSession);
+W32K_DECLARE_SESSION_PART(W32kPdevSession);
+W32K_DECLARE_SESSION_PART(W32kDriverSession);
+W32K_DECLARE_SESSION_PART(W32kJobSession);
+W32K_DECLARE_SESSION_PART(W32kMonitorSession);
+W32K_DECLARE_SESSION_PART(W32kPhysicalMonitorSession);
+W32K_DECLARE_SESSION_PART(W32kDesktopIdSession);
+W32K_DECLARE_SESSION_PART(W32kLayoutSession);
+W32K_DECLARE_SESSION_PART(W32kGdiHandleSession);
+W32K_DECLARE_SESSION_PART(W32kSysParamSession);
+W32K_DECLARE_SESSION_PART(W32kDCompSession);
+
+static const PCW32K_SESSION_PART W32kBaseSessionParts[] =
+{
+    &W32kSessionBlockPart,
+    &W32kUserHandleSessionPart,
+    &W32kInputSessionPart,
+    &W32kPdevSessionPart,
+    &W32kDriverSessionPart,
+    &W32kJobSessionPart,
+    &W32kMonitorSessionPart,
+    &W32kPhysicalMonitorSessionPart,
+    &W32kDesktopIdSessionPart,
+    &W32kLayoutSessionPart,
+    &W32kGdiHandleSessionPart,
+    &W32kSysParamSessionPart,
+    &W32kDCompSessionPart,
+};
+
+static ULONG W32kBaseSessionSize;
+
+PW32K_SESSION
+W32kCurrentSession(VOID)
+{
+    return &W32K_BASE_SESSION(W32kSessionBlock, W32K_SESSION_BLOCK)->Session;
+}
+
+/* The first call lays the parts out; the session driver entry makes every call one at a time */
+NTSTATUS
+NTAPI
+W32kCreateSessionArea(
+    _In_reads_(Count) const PCW32K_SESSION_PART *Parts,
+    _In_ ULONG Count,
+    _Inout_ PULONG Size,
+    _In_ ULONG Tag,
+    _Outptr_ PVOID *Created)
+{
+    ULONG Offset;
+    ULONG Index;
+    PVOID Area;
+
+    PAGED_CODE();
+    ASSERT(Parts != NULL && Count != 0);
+    ASSERT(Size != NULL && Created != NULL);
+    *Created = NULL;
+
+    if (*Size == 0)
+    {
+        Offset = 0;
+        for (Index = 0; Index < Count; Index++)
+        {
+            ASSERT(Parts[Index]->Size != 0 && Parts[Index]->Offset != NULL);
+            ASSERT(Parts[Index]->Size <= MAXULONG - MEMORY_ALLOCATION_ALIGNMENT - Offset);
+            *Parts[Index]->Offset = Offset;
+            Offset += (ULONG)ALIGN_UP_BY(Parts[Index]->Size, MEMORY_ALLOCATION_ALIGNMENT);
+        }
+        *Size = Offset;
+    }
+    ASSERT(*Size != 0);
+
+    Area = ExAllocatePoolZero(NonPagedPoolNx, *Size, Tag);
+    if (Area == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        ASSERT(*Parts[Index]->Offset + Parts[Index]->Size <= *Size);
+        if (Parts[Index]->Initialize != NULL)
+            Parts[Index]->Initialize((PUCHAR)Area + *Parts[Index]->Offset);
+    }
+
+    *Created = Area;
+    return STATUS_SUCCESS;
+}
 
 NTSTATUS
 NTAPI
@@ -35,13 +126,19 @@ W32kRegisterFullCallbacks(
     _In_ const W32K_FULL_CALLBACKS *Callbacks)
 {
     PAGED_CODE();
-    ASSERT(W32kFullCallbacks.ThreadExit == NULL);
     ASSERT(Callbacks->ThreadExit != NULL);
     ASSERT(Callbacks->ProcessExit != NULL);
     ASSERT(Callbacks->DesktopCreate != NULL);
     ASSERT(Callbacks->DesktopDelete != NULL);
     ASSERT(Callbacks->WindowStationDelete != NULL);
     ASSERT(Callbacks->TopLevelWindow != NULL);
+
+    /* Every session registers the same table */
+    if (W32kFullCallbacks.ThreadExit != NULL)
+    {
+        ASSERT(RtlEqualMemory(&W32kFullCallbacks, Callbacks, sizeof(*Callbacks)));
+        return;
+    }
 
     W32kFullCallbacks = *Callbacks;
 }
@@ -58,20 +155,32 @@ NTSTATUS
 NTAPI
 W32kBaseInitialize(VOID)
 {
+    PW32K_SESSION_STATE State;
+    PVOID Area;
     NTSTATUS Status;
-    LONG Started;
 
     PAGED_CODE();
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
-    Started = InterlockedCompareExchange(&W32kBaseStarted, 1, 0);
-    if (Started != 0)
-        return STATUS_SUCCESS;
+    State = W32GetSessionState();
+    ASSERT(State != NULL);
+    if (State == NULL)
+        return STATUS_INVALID_PARAMETER;
+    ASSERT(State->UserState == NULL);
 
-    W32kSession.SessionId = PsGetCurrentProcessSessionId();
+    Status = W32kCreateSessionArea(W32kBaseSessionParts, RTL_NUMBER_OF(W32kBaseSessionParts), &W32kBaseSessionSize,
+                                   W32K_TAG_BASE_SESSION, &Area);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    WritePointerRelease((PVOID volatile *)&State->UserState, Area);
+    ASSERT(W32kBaseSessionArea() == Area);
+
+    W32kSession.SessionId = State->SessionId;
     Status = ExInitializeResourceLite(&W32kSession.UserLock);
     if (!NT_SUCCESS(Status))
         return Status;
+    ExInitializeFastMutex(&W32kSession.PowerRequestLock);
+    InitializeListHead(&W32kSession.PowerRequests);
 
     Status = W32kInitializeUserHandles();
     if (!NT_SUCCESS(Status))
@@ -149,8 +258,7 @@ W32kBaseCalloutDispatch(
             return W32kWindowStationOpen(Parameters);
 
         case W32CalloutPowerEvent:
-            /* TODO: power events are not handled */
-            return STATUS_SUCCESS;
+            return W32kPowerEventCallout(Parameters);
 
         case W32CalloutBatchFlush:
             return STATUS_SUCCESS;

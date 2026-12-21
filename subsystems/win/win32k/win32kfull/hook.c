@@ -9,8 +9,6 @@
 
 #define W32K_HOOK_COUNT (WH_MAX - WH_MIN + 1)
 #define W32K_HOOK_LIST(Id) (&W32kHookLists[(Id) - WH_MIN])
-/* TODO: the LowLevelHooksTimeout value of the user's Control Panel\Desktop key; the documented maximum is used */
-#define W32K_LOW_LEVEL_HOOK_TIMEOUT 1000
 
 typedef struct _W32K_HOOK
 {
@@ -30,8 +28,17 @@ typedef struct _W32K_HOOK
     PW32K_DESKTOP Desktop;
 } W32K_HOOK, *PW32K_HOOK;
 
-static LIST_ENTRY W32kHookLists[W32K_HOOK_COUNT];
-static LIST_ENTRY W32kEndedTargetHooks;
+typedef struct _W32K_HOOK_SESSION
+{
+    LIST_ENTRY W32kHookLists[W32K_HOOK_COUNT];
+    LIST_ENTRY W32kEndedTargetHooks;
+} W32K_HOOK_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kHookSession, W32K_HOOK_SESSION, NULL);
+
+#define W32kHookSessionOf() W32K_FULL_SESSION(W32kHookSession, W32K_HOOK_SESSION)
+#define W32kHookLists (W32kHookSessionOf()->W32kHookLists)
+#define W32kEndedTargetHooks (W32kHookSessionOf()->W32kEndedTargetHooks)
 
 static
 BOOLEAN
@@ -90,7 +97,8 @@ W32kHookApplies(
     if (Hook->Id == WH_KEYBOARD_LL && W32kRawKeyboardReceiver(Hook->Thread->Process))
         return FALSE;
     if (Global)
-        return Hook->Desktop == W32Thread->Desktop;
+        return Hook->Desktop == W32Thread->Desktop &&
+               (W32kIsLowLevelHook(Hook->Id) || !W32kIsLowerIntegrity(Hook->Thread, W32Thread));
     return Hook->Target == W32Thread;
 }
 
@@ -373,11 +381,34 @@ W32kCallHook(
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
     PW32K_QUEUE Owner = W32kThreadQueue(Hook->Thread);
     W32K_THREAD_LOCK HookLock;
+    W32K_THREAD_LOCK DebugLock;
+    DEBUGHOOKINFO Debug;
     LRESULT Result = 0;
     NTSTATUS Status;
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(!Hook->Unhooked);
+
+    /* WH_DEBUG runs before every other hook procedure, and a nonzero answer keeps that procedure from being called */
+    if (Hook->Id != WH_DEBUG && W32kIsHooked(WH_DEBUG))
+    {
+        Debug.idThread = HandleToUlong(PsGetCurrentThreadId());
+        /* FIXME: idThreadInstaller is the thread that installed the hook about to run until a Windows run tells which */
+        Debug.idThreadInstaller = HandleToUlong(PsGetThreadId(Hook->Thread->Thread));
+        Debug.lParam = LParam;
+        Debug.wParam = WParam;
+        Debug.code = Code;
+        W32kThreadLock(Hook, &DebugLock);
+        Result = W32kCallHooks(WH_DEBUG, HC_ACTION, (WPARAM)Hook->Id, (LPARAM)&Debug, &Debug, sizeof(Debug), NULL, 0);
+        if (Result != 0 || Hook->Unhooked)
+        {
+            /* FIXME: a hook the debug hook refuses gives 0 without calling the rest of its chain */
+            W32kThreadUnlock(&DebugLock);
+            return 0;
+        }
+        W32kThreadUnlock(&DebugLock);
+        Result = 0;
+    }
 
     if (!W32kIsLowLevelHook(Hook->Id) || Hook->Thread == W32Thread)
     {
@@ -392,7 +423,7 @@ W32kCallHook(
     if (!NT_SUCCESS(Status) || Owner == NULL || Owner->Exiting)
         return W32kCallNextHook(Hook, Code, WParam, LParam, Data, Size, DataUnicode, NULL, 0);
     W32kThreadLock(Hook, &HookLock);
-    Status = W32kSendHookRequest(Owner, Hook, Code, WParam, Data, Size, W32K_LOW_LEVEL_HOOK_TIMEOUT, &Result);
+    Status = W32kSendHookRequest(Owner, Hook, Code, WParam, Data, Size, W32kGetLowLevelHooksTimeout(), &Result);
     if (Status == STATUS_TIMEOUT && !Hook->Unhooked)
     {
         /* A low-level hook that does not answer in time is removed and the event goes to the next hook */
@@ -535,11 +566,33 @@ W32kCallWndProcHooks(
         ExFreePoolWithTag(Buffer, W32K_TAG_HOOK);
         return;
     }
-    /* TODO: the data of a message sent with a user-mode pointer is passed as that pointer, which only a hook of the same process can read */
     W32kPushPoolLock(Buffer, W32K_TAG_HOOK, &BufferLock);
     W32kCallHooks(Id, HC_ACTION, OtherThread ? 1 : 0, (LPARAM)Buffer, Buffer, (ULONG)(Offset + Packed), NULL, 0);
     W32kPopAndFreePoolLock(&BufferLock);
     W32kFreePlacedData(Placed, &PlacedLock);
+}
+
+BOOLEAN
+W32kThreadOwnsHooks(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PLIST_ENTRY Link;
+    PW32K_HOOK Hook;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Index = 0; Index < W32K_HOOK_COUNT; Index++)
+    {
+        for (Link = W32kHookLists[Index].Flink; Link != &W32kHookLists[Index]; Link = Link->Flink)
+        {
+            Hook = CONTAINING_RECORD(Link, W32K_HOOK, Link);
+            if (Hook->Thread == W32Thread && !Hook->Unhooked)
+                return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 VOID
@@ -712,7 +765,10 @@ NtUserSetWindowsHookEx(
     if (Error == ERROR_SUCCESS && Instance == NULL && !W32kIsLowLevelHook(Id) &&
         (Target == NULL || Target->Process != W32Thread->Process))
         Error = ERROR_HOOK_NEEDS_HMOD;
-    /* TODO: a hook for a thread of another desktop, and the UIPI check of the target */
+    /* FIXME: the last error of a thread hook refused by UIPI is not measured yet; ERROR_ACCESS_DENIED stands in */
+    if (Error == ERROR_SUCCESS && Target != NULL && W32kIsLowerIntegrity(W32Thread, Target))
+        Error = ERROR_ACCESS_DENIED;
+    /* TODO: a hook for a thread of another desktop */
     if (Error != ERROR_SUCCESS)
     {
         W32kLeaveUser();
@@ -741,7 +797,6 @@ NtUserSetWindowsHookEx(
     Hook->Target = Target;
     Hook->Desktop = (Target == NULL) ? W32Thread->Desktop : NULL;
     InsertHeadList(W32K_HOOK_LIST(Id), &Hook->Link);
-    /* TODO: calls of the WH_SHELL, WH_FOREGROUNDIDLE and WH_DEBUG hooks, and the HCBT_MOVESIZE, HCBT_SYSCOMMAND, HCBT_KEYSKIPPED, HCBT_CLICKSKIPPED and HCBT_QS codes */
     W32kLeaveUser();
     return (HHOOK)Handle;
 }
@@ -870,6 +925,84 @@ NtUserCallMsgFilter(
     return Result;
 }
 
+/* The low-level hook structures a 32-bit process hands back to CallNextHookEx: the winuser.h layouts with a 32-bit ULONG_PTR */
+typedef struct _W32K_KBDLLHOOKSTRUCT32
+{
+    DWORD vkCode;
+    DWORD scanCode;
+    DWORD flags;
+    DWORD time;
+    ULONG dwExtraInfo;
+} W32K_KBDLLHOOKSTRUCT32;
+
+typedef struct _W32K_MSLLHOOKSTRUCT32
+{
+    POINT pt;
+    DWORD mouseData;
+    DWORD flags;
+    DWORD time;
+    ULONG dwExtraInfo;
+} W32K_MSLLHOOKSTRUCT32;
+
+C_ASSERT(sizeof(W32K_KBDLLHOOKSTRUCT32) == 20);
+C_ASSERT(sizeof(W32K_MSLLHOOKSTRUCT32) == 24);
+
+static
+NTSTATUS
+W32kCaptureLowLevelHookData(
+    _In_ INT Id,
+    _In_ LPARAM LParam,
+    _Out_ PKBDLLHOOKSTRUCT Keyboard,
+    _Out_ PMSLLHOOKSTRUCT Mouse)
+{
+    BOOLEAN Wow64 = PsGetProcessWow64Process(PsGetCurrentProcess()) != NULL;
+    W32K_KBDLLHOOKSTRUCT32 Keyboard32;
+    W32K_MSLLHOOKSTRUCT32 Mouse32;
+
+    PAGED_CODE();
+    ASSERT(Id == WH_KEYBOARD_LL || Id == WH_MOUSE_LL);
+
+    _SEH2_TRY
+    {
+        if (Id == WH_KEYBOARD_LL && Wow64)
+        {
+            ProbeForRead((PVOID)LParam, sizeof(Keyboard32), sizeof(ULONG));
+            RtlCopyMemory(&Keyboard32, (PVOID)LParam, sizeof(Keyboard32));
+            Keyboard->vkCode = Keyboard32.vkCode;
+            Keyboard->scanCode = Keyboard32.scanCode;
+            Keyboard->flags = Keyboard32.flags;
+            Keyboard->time = Keyboard32.time;
+            Keyboard->dwExtraInfo = Keyboard32.dwExtraInfo;
+        }
+        else if (Id == WH_KEYBOARD_LL)
+        {
+            ProbeForRead((PVOID)LParam, sizeof(*Keyboard), sizeof(ULONG));
+            RtlCopyMemory(Keyboard, (PVOID)LParam, sizeof(*Keyboard));
+        }
+        else if (Wow64)
+        {
+            ProbeForRead((PVOID)LParam, sizeof(Mouse32), sizeof(ULONG));
+            RtlCopyMemory(&Mouse32, (PVOID)LParam, sizeof(Mouse32));
+            Mouse->pt = Mouse32.pt;
+            Mouse->mouseData = Mouse32.mouseData;
+            Mouse->flags = Mouse32.flags;
+            Mouse->time = Mouse32.time;
+            Mouse->dwExtraInfo = Mouse32.dwExtraInfo;
+        }
+        else
+        {
+            ProbeForRead((PVOID)LParam, sizeof(*Mouse), sizeof(ULONG));
+            RtlCopyMemory(Mouse, (PVOID)LParam, sizeof(*Mouse));
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+    return STATUS_SUCCESS;
+}
+
 LRESULT
 APIENTRY
 NtUserCallNextHookEx(
@@ -906,21 +1039,9 @@ NtUserCallNextHookEx(
         Size = sizeof(Data.Keyboard);
     else if (Current->Id == WH_MOUSE_LL)
         Size = sizeof(Data.Mouse);
+    RtlZeroMemory(&Data, sizeof(Data));
     if (Size != 0)
-    {
-        _SEH2_TRY
-        {
-            ProbeForRead((PVOID)LParam, Size, sizeof(ULONG));
-            RtlCopyMemory(&Data, (PVOID)LParam, Size);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            Status = _SEH2_GetExceptionCode();
-        }
-        _SEH2_END;
-    }
-    /* TODO: the data of the other hook types is passed on as the caller's pointer, so only a hook of the same process can read it */
-    /* TODO: a WoW64 caller passes the 32-bit layouts of KBDLLHOOKSTRUCT and MSLLHOOKSTRUCT */
+        Status = W32kCaptureLowLevelHookData(Current->Id, LParam, &Data.Keyboard, &Data.Mouse);
     if (!NT_SUCCESS(Status))
         Result = 0;
     else

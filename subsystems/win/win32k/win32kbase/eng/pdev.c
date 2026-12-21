@@ -11,8 +11,19 @@
 #define W32K_DISPLAY_DRIVER L"cdd"
 #define W32K_MAX_DISPLAY_DEVICES 16
 
-static LIST_ENTRY W32kPdevs;
-static PW32K_PDEV W32kPrimaryPdev;
+typedef struct _W32K_PDEV_SESSION
+{
+    LIST_ENTRY W32kPdevs;
+    PW32K_PDEV W32kPrimaryPdev;
+    HSEMAPHORE W32kModeChangeLock;
+} W32K_PDEV_SESSION;
+
+W32K_DEFINE_SESSION_PART(W32kPdevSession, W32K_PDEV_SESSION, NULL);
+
+#define W32kPdevSessionOf() W32K_BASE_SESSION(W32kPdevSession, W32K_PDEV_SESSION)
+#define W32kPdevs (W32kPdevSessionOf()->W32kPdevs)
+#define W32kPrimaryPdev (W32kPdevSessionOf()->W32kPrimaryPdev)
+#define W32kModeChangeLock (W32kPdevSessionOf()->W32kModeChangeLock)
 
 NTSTATUS W32kInitializeDisplayDrivers(VOID);
 PW32K_DRIVER W32kLoadDisplayDriver(_In_ PCUNICODE_STRING Name);
@@ -24,8 +35,31 @@ W32kEngInitialize(VOID)
 {
     PAGED_CODE();
     InitializeListHead(&W32kPdevs);
+    W32kModeChangeLock = EngCreateSemaphore();
+    if (W32kModeChangeLock == NULL)
+        return STATUS_NO_MEMORY;
     W32kEngInitializeSurfaces();
     return W32kInitializeDisplayDrivers();
+}
+
+/* Held shared by every user of a display PDEV's mode, its primary and its palette; a mode change holds it exclusive */
+VOID
+NTAPI
+W32kAcquireDynamicModeChangeLockShared(VOID)
+{
+    PAGED_CODE();
+    ASSERT(W32kModeChangeLock != NULL);
+    EngAcquireSemaphoreShared(W32kModeChangeLock);
+}
+
+VOID
+NTAPI
+W32kReleaseDynamicModeChangeLockShared(VOID)
+{
+    PAGED_CODE();
+    ASSERT(W32kModeChangeLock != NULL);
+    ASSERT(EngIsSemaphoreSharedByCurrentThread(W32kModeChangeLock));
+    EngReleaseSemaphore(W32kModeChangeLock);
 }
 
 static
@@ -173,6 +207,136 @@ W32kCreatePdev(
     Pdev->Enabled = TRUE;
     *Result = Pdev;
     return STATUS_SUCCESS;
+}
+
+/* Undoes a new mode the driver enabled, the old mode's PDEV going back to the HDEV */
+static
+VOID
+W32kEngDiscardMode(
+    _Inout_ PW32K_PDEV Pdev,
+    _In_ DHPDEV OldDriverPdev,
+    _In_ DHPDEV NewDriverPdev,
+    _In_opt_ SURFOBJ *NewSurface)
+{
+    PFN_DrvAssertMode AssertMode = (PFN_DrvAssertMode)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvAssertMode);
+
+    PAGED_CODE();
+    ASSERT(NewDriverPdev != NULL);
+    ASSERT(NewDriverPdev != OldDriverPdev);
+
+    if (NewSurface != NULL)
+    {
+        EngUnlockSurface(NewSurface);
+        ((PFN_DrvDisableSurface)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvDisableSurface))(NewDriverPdev);
+    }
+    Pdev->DriverPdev = OldDriverPdev;
+    ((PFN_DrvDisablePDEV)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvDisablePDEV))(NewDriverPdev);
+    /* FIXME: an old mode the driver does not take back leaves the display as the driver has it */
+    if (AssertMode != NULL && !AssertMode(OldDriverPdev, TRUE))
+        DPRINT1("win32kbase: %wZ did not take its mode back\n", &Pdev->DeviceName);
+}
+
+/*
+ * The dynamic mode change of the display driver interface: the old mode is
+ * asserted off, the driver enables a PDEV and a primary for the new mode under
+ * the same HDEV, and the old ones are disabled once the new ones stand.
+ */
+LONG
+W32kEngChangePdevMode(
+    _Inout_ PW32K_PDEV Pdev,
+    _In_ const DEVMODEW *Mode)
+{
+    PFN_DrvAssertMode AssertMode = (PFN_DrvAssertMode)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvAssertMode);
+    PFN_DrvResetPDEV ResetPdev = (PFN_DrvResetPDEV)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvResetPDEV);
+    PFN_DrvMovePointer MovePointer = (PFN_DrvMovePointer)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvMovePointer);
+    HSURF Patterns[HS_DDI_MAX];
+    WCHAR DisplayName[32];
+    DHPDEV OldDriverPdev;
+    DHPDEV NewDriverPdev;
+    HSURF NewPrimary;
+    SURFOBJ *NewSurface = NULL;
+    PW32K_SURFACE OldSurface;
+    GDIINFO GdiInfo;
+    DEVINFO DevInfo;
+    DEVMODEW DevMode;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Pdev->Enabled);
+    ASSERT(Pdev->DriverPdev != NULL);
+    ASSERT(Mode->dmSize >= FIELD_OFFSET(DEVMODEW, dmICMMethod));
+
+    Status = RtlStringCbPrintfW(DisplayName, sizeof(DisplayName), L"\\\\.\\DISPLAY%lu", Pdev->DeviceNumber + 1);
+    ASSERT(NT_SUCCESS(Status));
+    RtlZeroMemory(&DevMode, sizeof(DevMode));
+    RtlCopyMemory(&DevMode, Mode, min(Mode->dmSize, sizeof(DevMode)));
+    DevMode.dmSize = sizeof(DevMode);
+    DevMode.dmSpecVersion = DM_SPECVERSION;
+    DevMode.dmDriverExtra = 0;
+    DevMode.dmFields |= DM_LOGPIXELS;
+    DevMode.dmLogPixels = (WORD)W32kGetSystemDpi();
+    RtlZeroMemory(&GdiInfo, sizeof(GdiInfo));
+    RtlZeroMemory(&DevInfo, sizeof(DevInfo));
+    RtlZeroMemory(Patterns, sizeof(Patterns));
+
+    EngAcquireSemaphore(W32kModeChangeLock);
+    EngAcquireSemaphore(Pdev->Lock);
+    OldDriverPdev = Pdev->DriverPdev;
+    if (MovePointer != NULL && Pdev->PrimarySurface != NULL)
+        MovePointer(&Pdev->PrimarySurface->SurfObj, -1, -1, NULL);
+    if (AssertMode != NULL && !AssertMode(OldDriverPdev, FALSE))
+    {
+        EngReleaseSemaphore(Pdev->Lock);
+        EngReleaseSemaphore(W32kModeChangeLock);
+        return DISP_CHANGE_FAILED;
+    }
+
+    NewDriverPdev = ((PFN_DrvEnablePDEV)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvEnablePDEV))(
+        &DevMode, NULL, HS_DDI_MAX, Patterns, sizeof(GDIINFO), (PULONG)&GdiInfo, sizeof(DEVINFO), &DevInfo,
+        (HDEV)Pdev, DisplayName, (HANDLE)Pdev->Device);
+    if (NewDriverPdev == NULL)
+    {
+        if (AssertMode != NULL && !AssertMode(OldDriverPdev, TRUE))
+            DPRINT1("win32kbase: %wZ did not take its mode back\n", &Pdev->DeviceName);
+        EngReleaseSemaphore(Pdev->Lock);
+        EngReleaseSemaphore(W32kModeChangeLock);
+        return DISP_CHANGE_FAILED;
+    }
+    ((PFN_DrvCompletePDEV)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvCompletePDEV))(NewDriverPdev, (HDEV)Pdev);
+
+    /* EngAssociateSurface gives the new primary the driver PDEV the HDEV holds */
+    Pdev->DriverPdev = NewDriverPdev;
+    NewPrimary = ((PFN_DrvEnableSurface)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvEnableSurface))(NewDriverPdev);
+    if (NewPrimary != NULL)
+        NewSurface = EngLockSurface(NewPrimary);
+    if (NewPrimary == NULL || NewSurface == NULL || W32K_SURFACE_OF(NewSurface)->Pdev != Pdev ||
+        (ResetPdev != NULL && !ResetPdev(OldDriverPdev, NewDriverPdev)))
+    {
+        if (NewPrimary != NULL && NewSurface == NULL)
+            ((PFN_DrvDisableSurface)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvDisableSurface))(NewDriverPdev);
+        W32kEngDiscardMode(Pdev, OldDriverPdev, NewDriverPdev, NewSurface);
+        EngReleaseSemaphore(Pdev->Lock);
+        EngReleaseSemaphore(W32kModeChangeLock);
+        return DISP_CHANGE_FAILED;
+    }
+
+    OldSurface = Pdev->PrimarySurface;
+    ASSERT(OldSurface != NULL);
+    Pdev->Primary = NewPrimary;
+    Pdev->PrimarySurface = W32K_SURFACE_OF(NewSurface);
+    Pdev->GdiInfo = GdiInfo;
+    Pdev->DevInfo = DevInfo;
+    Pdev->DevMode = DevMode;
+    Pdev->Palette = DevInfo.hpalDefault;
+    Pdev->Pointer.Visible = FALSE;
+    RtlZeroMemory(&Pdev->Pointer.Saved, sizeof(Pdev->Pointer.Saved));
+    Pdev->ModeGeneration++;
+    EngUnlockSurface(&OldSurface->SurfObj);
+    ((PFN_DrvDisableSurface)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvDisableSurface))(OldDriverPdev);
+    ((PFN_DrvDisablePDEV)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvDisablePDEV))(OldDriverPdev);
+    EngReleaseSemaphore(Pdev->Lock);
+    EngReleaseSemaphore(W32kModeChangeLock);
+    return DISP_CHANGE_SUCCESSFUL;
 }
 
 BOOL

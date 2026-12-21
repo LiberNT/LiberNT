@@ -78,7 +78,6 @@ static struct user_api_hook original_user_api =
     USER_ScrollBarDraw,
     USER_ScrollBarProc,
 };
-static struct user_api_hook hooked_user_api;
 struct user_api_hook *user_api = &original_user_api;
 
 struct hook_info
@@ -91,14 +90,6 @@ struct hook_info
     WCHAR module[MAX_PATH];
 };
 
-static CRITICAL_SECTION api_hook_cs;
-static CRITICAL_SECTION_DEBUG critsect_debug =
-{
-    0, 0, &api_hook_cs,
-    { &critsect_debug.ProcessLocksList, &critsect_debug.ProcessLocksList },
-    0, 0, { (DWORD_PTR)(__FILE__ ": api_hook_cs") }
-};
-static CRITICAL_SECTION api_hook_cs = { &critsect_debug, -1, 0, 0, 0, 0 };
 
 
 #define WH_WINEVENT (WH_MAXHOOK+1)
@@ -542,23 +533,3 @@ BOOL WINAPI IsWinEventHookInstalled(DWORD dwEvent)
     return TRUE;
 }
 
-/* Undocumented RegisterUserApiHook() */
-BOOL WINAPI RegisterUserApiHook(const struct user_api_hook *new_hook, struct user_api_hook *old_hook)
-{
-    if (!new_hook)
-        return FALSE;
-
-    EnterCriticalSection( &api_hook_cs );
-    hooked_user_api = *new_hook;
-    user_api = &hooked_user_api;
-    if (old_hook)
-        *old_hook = original_user_api;
-    LeaveCriticalSection( &api_hook_cs );
-    return TRUE;
-}
-
-/* Undocumented UnregisterUserApiHook() */
-void WINAPI UnregisterUserApiHook(void)
-{
-    InterlockedExchangePointer((void **)&user_api, &original_user_api);
-}

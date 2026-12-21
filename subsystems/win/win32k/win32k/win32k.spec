@@ -110,3 +110,37 @@
 @ stdcall EngTextOut(ptr ptr ptr ptr ptr ptr ptr ptr ptr long) win32kfull.EngTextOut
 @ stdcall EngSetPointerShape(ptr ptr ptr ptr long long long long ptr long) win32kfull.EngSetPointerShape
 @ stdcall EngMovePointer(ptr long long ptr) win32kfull.EngMovePointer
+@ stdcall W32GetSessionState()
+@ stdcall W32GetUserSessionState()
+@ stdcall NtUserInitialize(ptr ptr) win32kbase.NtUserInitialize
+@ cdecl -arch=!i386 __C_specific_handler(ptr long ptr ptr) ntoskrnl.__C_specific_handler
+@ cdecl -arch=x86_64,arm64 __chkstk() ntoskrnl.__chkstk
+@ cdecl _itoa() ntoskrnl._itoa
+@ cdecl _itow() ntoskrnl._itow
+@ cdecl -arch=win64 _local_unwind() ntoskrnl._local_unwind
+@ cdecl -arch=arm,win64 _setjmp(ptr ptr) ntoskrnl._setjmp
+@ cdecl -arch=arm,win64 _setjmpex(ptr ptr) ntoskrnl._setjmpex
+@ cdecl -arch=arm,win64 longjmp(ptr long) ntoskrnl.longjmp
+@ cdecl memcmp() ntoskrnl.memcmp
+@ cdecl memcpy() ntoskrnl.memcpy
+@ cdecl memmove() ntoskrnl.memmove
+@ cdecl memset() ntoskrnl.memset
+@ stdcall RtlAnsiCharToUnicodeChar(ptr) ntoskrnl.RtlAnsiCharToUnicodeChar
+@ stdcall RtlCaptureContext(ptr) ntoskrnl.RtlCaptureContext
+@ stdcall -arch=win64 RtlCopyMemory(ptr ptr int64) ntoskrnl.RtlCopyMemory
+@ stdcall -arch=win64 RtlCopyMemoryNonTemporal(ptr ptr int64) ntoskrnl.RtlCopyMemoryNonTemporal
+@ stdcall RtlFillMemory(ptr long long) ntoskrnl.RtlFillMemory
+@ cdecl -arch=win64,ppc RtlLookupFunctionEntry(double ptr ptr) ntoskrnl.RtlLookupFunctionEntry
+@ stdcall RtlMoveMemory(ptr ptr long) ntoskrnl.RtlMoveMemory
+@ stdcall RtlMultiByteToUnicodeN(ptr long ptr str long) ntoskrnl.RtlMultiByteToUnicodeN
+@ cdecl -arch=win64 RtlPcToFileHeader(ptr ptr) ntoskrnl.RtlPcToFileHeader
+@ stdcall RtlRaiseException(ptr) ntoskrnl.RtlRaiseException
+@ cdecl -arch=win64 RtlRestoreContext(ptr ptr) ntoskrnl.RtlRestoreContext
+@ stdcall RtlUnicodeToMultiByteN(ptr long ptr wstr long) ntoskrnl.RtlUnicodeToMultiByteN
+@ stdcall RtlUnicodeToMultiByteSize(ptr wstr long) ntoskrnl.RtlUnicodeToMultiByteSize
+@ stdcall RtlUnwind(ptr ptr ptr ptr) ntoskrnl.RtlUnwind
+@ stdcall -arch=arm,win64 RtlUnwindEx(ptr ptr ptr ptr ptr ptr) ntoskrnl.RtlUnwindEx
+@ stdcall RtlUpcaseUnicodeChar(long) ntoskrnl.RtlUpcaseUnicodeChar
+@ stdcall RtlUpcaseUnicodeToMultiByteN(ptr long ptr wstr long) ntoskrnl.RtlUpcaseUnicodeToMultiByteN
+@ stdcall -arch=!i386 RtlVirtualUnwind(long int64 int64 ptr ptr ptr ptr ptr) ntoskrnl.RtlVirtualUnwind
+@ stdcall RtlZeroMemory(ptr long) ntoskrnl.RtlZeroMemory

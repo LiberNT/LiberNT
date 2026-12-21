@@ -11,6 +11,7 @@
 typedef struct _DWM_POINTER
 {
     BOOL GpuActive, Composed, Valid;
+    BOOL NoHardware, Software;
     ULONGLONG Handle;
     ULONG Step;
     LONG HotX, HotY, Width, Height;
@@ -22,6 +23,7 @@ DwmPointerOutputChanged(DWM_POINTER *Pointer)
 {
     Pointer->GpuActive = FALSE;
     Pointer->Composed = FALSE;
+    Pointer->NoHardware = FALSE;
 }
 
 /* TRUE when the caller has to ask the displays whether the compositor draws the pointer */
@@ -32,9 +34,17 @@ DwmPointerDeviceChanged(DWM_POINTER *Pointer, BOOL Active)
         return FALSE;
     Pointer->GpuActive = Active;
     Pointer->Composed = FALSE;
+    Pointer->NoHardware = FALSE;
     Pointer->Handle = 0;
     Pointer->Valid = FALSE;
     return Active;
+}
+
+/* The compositor draws the pointer when the displays have none, or when the kernel asks for it in screen captures */
+static __inline BOOL
+DwmPointerComposed(const DWM_POINTER *Pointer)
+{
+    return Pointer->GpuActive && (Pointer->NoHardware || Pointer->Software);
 }
 
 static __inline BOOL

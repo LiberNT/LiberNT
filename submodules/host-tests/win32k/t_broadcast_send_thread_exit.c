@@ -83,7 +83,7 @@ static VOID Broadcast(VOID)
     RtlZeroMemory(&Request, sizeof(Request));
     Request.Kind = W32kSentSync;
     Request.KernelLParam = TRUE;
-    W32kBroadcastSend(WM_SETTINGCHANGE, 0, 0, &Request);
+    W32kBroadcastSend(&Desktop, WM_SETTINGCHANGE, 0, 0, &Request);
 }
 
 static VOID TestReturningBroadcast(VOID)

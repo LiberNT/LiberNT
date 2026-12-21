@@ -19,19 +19,44 @@ typedef struct _W32K_UMFD_PENDING
     ULONG DataRoom;
 } W32K_UMFD_PENDING, *PW32K_UMFD_PENDING;
 
-static KGUARDED_MUTEX W32kUmfdLock;
-static LIST_ENTRY W32kUmfdQueue;
-static KEVENT W32kUmfdWork;
-static PETHREAD W32kUmfdHostThread;
-static PW32K_UMFD_PENDING W32kUmfdCurrent;
-static ULONG W32kUmfdSequence;
-static LONG W32kUmfdRegistered;
+typedef struct _W32K_UMFD_SESSION
+{
+    KGUARDED_MUTEX W32kUmfdLock;
+    LIST_ENTRY W32kUmfdQueue;
+    KEVENT W32kUmfdWork;
+    PETHREAD W32kUmfdHostThread;
+    PW32K_UMFD_PENDING W32kUmfdCurrent;
+    ULONG W32kUmfdSequence;
+    LONG W32kUmfdRegistered;
+    LIST_ENTRY W32kMemoryFonts;
+} W32K_UMFD_SESSION;
+
+/* The process that added a memory font: the font is private to it and goes when it exits */
+typedef struct _W32K_MEMORY_FONT
+{
+    LIST_ENTRY Link;
+    ULONG Id;
+    HANDLE ProcessId;
+} W32K_MEMORY_FONT, *PW32K_MEMORY_FONT;
+
+W32K_DEFINE_SESSION_PART(W32kUmfdSession, W32K_UMFD_SESSION, NULL);
+
+#define W32kUmfdSessionOf() W32K_FULL_SESSION(W32kUmfdSession, W32K_UMFD_SESSION)
+#define W32kUmfdLock (W32kUmfdSessionOf()->W32kUmfdLock)
+#define W32kUmfdQueue (W32kUmfdSessionOf()->W32kUmfdQueue)
+#define W32kUmfdWork (W32kUmfdSessionOf()->W32kUmfdWork)
+#define W32kUmfdHostThread (W32kUmfdSessionOf()->W32kUmfdHostThread)
+#define W32kUmfdCurrent (W32kUmfdSessionOf()->W32kUmfdCurrent)
+#define W32kUmfdSequence (W32kUmfdSessionOf()->W32kUmfdSequence)
+#define W32kUmfdRegistered (W32kUmfdSessionOf()->W32kUmfdRegistered)
+#define W32kMemoryFonts (W32kUmfdSessionOf()->W32kMemoryFonts)
 
 NTSTATUS
 W32kUmfdInitialize(VOID)
 {
     KeInitializeGuardedMutex(&W32kUmfdLock);
     InitializeListHead(&W32kUmfdQueue);
+    InitializeListHead(&W32kMemoryFonts);
     KeInitializeEvent(&W32kUmfdWork, SynchronizationEvent, FALSE);
     return STATUS_SUCCESS;
 }
@@ -560,14 +585,73 @@ static INT umfd_add_font(const WCHAR *file, UINT flags)
     return Added;
 }
 
+static
+PW32K_MEMORY_FONT
+W32kFindMemoryFont(
+    _In_ ULONG MemoryId)
+{
+    PW32K_MEMORY_FONT Font;
+    PLIST_ENTRY Entry;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&font_lock));
+
+    for (Entry = W32kMemoryFonts.Flink; Entry != &W32kMemoryFonts; Entry = Entry->Flink)
+    {
+        Font = CONTAINING_RECORD(Entry, W32K_MEMORY_FONT, Link);
+        if (Font->Id == MemoryId)
+            return Font;
+    }
+    return NULL;
+}
+
+BOOLEAN
+W32kMemoryFontOwned(
+    _In_ ULONG MemoryId)
+{
+    PW32K_MEMORY_FONT Font;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&font_lock));
+
+    Font = W32kFindMemoryFont(MemoryId);
+    return Font != NULL && Font->ProcessId == PsGetCurrentProcessId();
+}
+
+ULONG
+W32kProcessMemoryFont(
+    _In_ HANDLE ProcessId)
+{
+    PW32K_MEMORY_FONT Font;
+    PLIST_ENTRY Entry;
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&font_lock));
+
+    for (Entry = W32kMemoryFonts.Flink; Entry != &W32kMemoryFonts; Entry = Entry->Flink)
+    {
+        Font = CONTAINING_RECORD(Entry, W32K_MEMORY_FONT, Link);
+        if (Font->ProcessId == ProcessId)
+            return Font->Id;
+    }
+    return 0;
+}
+
 VOID
 W32kUmfdRemoveMemoryFont(
     _In_ ULONG MemoryId)
 {
-    PW32K_UMFD_REQUEST Request = W32kUmfdNewRequest(W32kUmfdRemoveMemFont, NULL);
+    PW32K_UMFD_REQUEST Request;
     PW32K_UMFD_REPLY Reply;
+    PW32K_MEMORY_FONT Font;
 
     ASSERT(MemoryId != 0);
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&font_lock));
+
+    Font = W32kFindMemoryFont(MemoryId);
+    if (Font != NULL)
+    {
+        RemoveEntryList(&Font->Link);
+        ExFreePoolWithTag(Font, W32K_UMFD_TAG);
+    }
+    Request = W32kUmfdNewRequest(W32kUmfdRemoveMemFont, NULL);
     if (Request == NULL)
         return;
     Request->Arg[0] = MemoryId;
@@ -586,15 +670,23 @@ W32kUmfdAddMemoryFont(
     PW32K_UMFD_REQUEST Request;
     PW32K_UMFD_REPLY Reply;
     PW32K_UMFD_FACE Face;
+    PW32K_MEMORY_FONT Font;
     ULONG Index, Id = 0;
     INT Added = 0;
 
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&font_lock));
     *MemoryId = 0;
     if (Size == 0 || Size > W32K_UMFD_MAX_DATA)
         return 0;
+    Font = ExAllocatePoolZero(PagedPool, sizeof(*Font), W32K_UMFD_TAG);
+    if (Font == NULL)
+        return 0;
     Request = W32kUmfdNewDataRequest(W32kUmfdAddMemFont, (ULONG)Size);
     if (Request == NULL)
+    {
+        ExFreePoolWithTag(Font, W32K_UMFD_TAG);
         return 0;
+    }
     RtlCopyMemory(W32K_UMFD_REQUEST_DATA(Request), Data, Size);
     Request->Arg[0] = Flags;
     Reply = W32kUmfdFontCall(Request, NULL, W32K_UMFD_MAX_FACES * sizeof(W32K_UMFD_FACE), FALSE);
@@ -602,6 +694,11 @@ W32kUmfdAddMemoryFont(
         Reply->DataSize == Reply->FaceCount * sizeof(W32K_UMFD_FACE))
     {
         Id = Reply->Arg[0];
+        ASSERT(W32kFindMemoryFont(Id) == NULL);
+        Font->Id = Id;
+        Font->ProcessId = PsGetCurrentProcessId();
+        InsertTailList(&W32kMemoryFonts, &Font->Link);
+        Font = NULL;
         Face = (PW32K_UMFD_FACE)W32K_UMFD_REPLY_DATA(Reply);
         for (Index = 0; Index < Reply->FaceCount; Index++, Face++)
         {
@@ -628,6 +725,8 @@ W32kUmfdAddMemoryFont(
     }
     W32kUmfdFreeReply(Reply);
     W32kUmfdFreeRequest(Request);
+    if (Font != NULL)
+        ExFreePoolWithTag(Font, W32K_UMFD_TAG);
     if (Added == 0 && Id != 0)
         W32kUmfdRemoveMemoryFont(Id);
     else

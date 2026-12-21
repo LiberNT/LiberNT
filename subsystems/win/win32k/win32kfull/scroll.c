@@ -248,6 +248,39 @@ W32kShowScrollBarLocked(
     return TRUE;
 }
 
+/* A theme without scroll arrows gives the whole bar to the track */
+static
+INT
+W32kScrollArrowSize(VOID)
+{
+    return W32kLntScrollMetrics()->bNoArrows ? 0 : W32kGetSystemMetric(SM_CXVSCROLL);
+}
+
+static
+INT
+W32kScrollThumbSize(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ PW32K_SCROLL_INFO Info,
+    _In_ INT Pixels)
+{
+    INT Dpi = (INT)W32kScrollDpi(Window);
+    INT MinThumb = W32kScrollMulDiv(W32kLntScrollMetrics()->iMinThumb, Dpi, USER_DEFAULT_SCREEN_DPI);
+    INT Size;
+
+    ASSERT(W32kLntScrollMetrics()->iMinThumb >= 0);
+
+    if (Info->Page != 0)
+    {
+        Size = W32kScrollMulDiv(Pixels, Info->Page, Info->Maximum - Info->Minimum + 1);
+        MinThumb = max(MinThumb, W32kScrollMulDiv(W32K_SCROLL_MIN_THUMB, Dpi, USER_DEFAULT_SCREEN_DPI));
+    }
+    else
+    {
+        Size = W32kGetSystemMetric(SM_CXVSCROLL);
+    }
+    return max(Size, MinThumb);
+}
+
 /* The rectangle of the bar in window coordinates for SB_HORZ and SB_VERT, client coordinates for SB_CTL */
 static
 BOOLEAN
@@ -261,9 +294,8 @@ W32kGetScrollBarRect(
 {
     PW32K_SCROLL_INFO Info;
     BOOLEAN Vertical;
-    INT Arrow = W32kGetSystemMetric(SM_CXVSCROLL);
+    INT Arrow = W32kScrollArrowSize();
     INT Pixels;
-    INT MinThumb;
     INT Max;
 
     ASSERT(W32kIsUserLockedExclusive());
@@ -324,17 +356,7 @@ W32kGetScrollBarRect(
 
     *ArrowSize = Arrow;
     Pixels -= 2 * (Arrow - W32K_SCROLL_ARROW_THUMB_OVERLAP);
-    if (Info->Page != 0)
-    {
-        *ThumbSize = W32kScrollMulDiv(Pixels, Info->Page, Info->Maximum - Info->Minimum + 1);
-        MinThumb = W32kScrollMulDiv(W32K_SCROLL_MIN_THUMB, (INT)W32kScrollDpi(Window), USER_DEFAULT_SCREEN_DPI);
-        if (*ThumbSize < MinThumb)
-            *ThumbSize = MinThumb;
-    }
-    else
-    {
-        *ThumbSize = Arrow;
-    }
+    *ThumbSize = W32kScrollThumbSize(Window, Info, Pixels);
 
     Pixels -= *ThumbSize;
     if (Pixels < 0 || (Info->Flags & ESB_DISABLE_BOTH) == ESB_DISABLE_BOTH)
@@ -595,9 +617,8 @@ W32kGetThumbValue(
     _In_ INT Position)
 {
     PW32K_SCROLL_INFO Info;
-    INT Arrow = W32kGetSystemMetric(SM_CXVSCROLL);
+    INT Arrow = W32kScrollArrowSize();
     INT ThumbSize;
-    INT MinThumb;
     INT Pixels;
     INT Range;
 
@@ -610,18 +631,7 @@ W32kGetThumbValue(
     if (Pixels <= 0)
         return Info->Minimum;
 
-    if (Info->Page != 0)
-    {
-        ThumbSize = W32kScrollMulDiv(Pixels, Info->Page, Info->Maximum - Info->Minimum + 1);
-        MinThumb = W32kScrollMulDiv(W32K_SCROLL_MIN_THUMB, (INT)W32kScrollDpi(Window), USER_DEFAULT_SCREEN_DPI);
-        if (ThumbSize < MinThumb)
-            ThumbSize = MinThumb;
-    }
-    else
-    {
-        ThumbSize = Arrow;
-    }
-
+    ThumbSize = W32kScrollThumbSize(Window, Info, Pixels);
     Pixels -= ThumbSize;
     if (Pixels <= 0)
         return Info->Minimum;
@@ -1032,9 +1042,18 @@ W32kTrackScrollBar(
 
     if (Bar != SB_CTL)
     {
-        Origin.x = Window->WindowRect.left - Window->ClientRect.left;
+        /* The bars of a WS_EX_LAYOUTRTL window lie in its mirrored window coordinates, as its window DC draws them */
+        if (Window->ExStyle & WS_EX_LAYOUTRTL)
+        {
+            Origin.x = Window->ClientRect.right - Window->WindowRect.right;
+            Point.x = Window->WindowRect.right - Point.x;
+        }
+        else
+        {
+            Origin.x = Window->WindowRect.left - Window->ClientRect.left;
+            Point.x -= Window->WindowRect.left;
+        }
         Origin.y = Window->WindowRect.top - Window->ClientRect.top;
-        Point.x -= Window->WindowRect.left;
         Point.y -= Window->WindowRect.top;
     }
 
@@ -1811,7 +1830,7 @@ W32kScrollBarProc(
             }
             Dc = W32kBeginPaint(Window, &Paint);
             W32kDrawScrollBar(Window, Dc, SB_CTL, HitTest, TRUE, TRUE);
-            W32kEndPaint(Dc);
+            W32kEndPaint(Window, Dc);
             return 0;
         }
 
@@ -1974,6 +1993,58 @@ NtUserGetScrollBarInfo(
     if (!Result)
         return FALSE;
     Status = W32kScrollCopyOut((LPARAM)UserInfo, &Info, sizeof(Info));
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* FIXME: the scroll data the caller read from its mapped copy is not used; the window's own scroll info answers */
+BOOL
+NTAPI
+NtUserSBGetParms(
+    _In_ HWND Handle,
+    _In_ INT Bar,
+    _In_opt_ PVOID ScrollData,
+    _Inout_ LPSCROLLINFO UserInfo)
+{
+    PW32K_WINDOW Window;
+    SCROLLINFO Info;
+    NTSTATUS Status;
+    BOOL Result;
+
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(ScrollData);
+
+    if (Bar != SB_HORZ && Bar != SB_VERT && Bar != SB_CTL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    Status = W32kCaptureScrollInfo(&Info, (LPARAM)UserInfo);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+
+    W32kEnterUserExclusive();
+    Window = W32kScrollServiceWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    Result = W32kGetScrollInfoLocked(Window, Bar, &Info);
+    W32kLeaveUser();
+
+    if (!Result)
+        return FALSE;
+    Status = W32kScrollCopyOut((LPARAM)UserInfo, &Info, (Info.cbSize == sizeof(Info)) ? sizeof(Info) :
+                               sizeof(Info) - sizeof(Info.nTrackPos));
     if (!NT_SUCCESS(Status))
     {
         W32kSetLastNtError(Status);

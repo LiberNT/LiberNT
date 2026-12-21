@@ -241,7 +241,6 @@ NtUserSuppressWindowDisplayChange(
     _In_ HWND Handle,
     _In_ BOOL Suppress)
 {
-    /* TODO: hold WM_DISPLAYCHANGE back from windows that suppress it */
     return W32kSetBehaviorFlag(Handle, W32K_BEHAVIOR_DISPLAY_CHANGE_SUPPRESSED, Suppress, FALSE);
 }
 
@@ -257,8 +256,11 @@ BOOL
 APIENTRY
 NtUserEnableWindowResizeOptimization(
     _In_ HWND Handle,
-    _In_ BOOL Enable)
+    _In_ BOOL Enable,
+    _In_ ULONG_PTR Argument3)
 {
+    /* FIXME: the third argument is not measured and is ignored */
+    UNREFERENCED_PARAMETER(Argument3);
     /* TODO: let the compositor stretch the old content of a window that asked for it while it resizes */
     return W32kSetBehaviorFlag(Handle, W32K_BEHAVIOR_RESIZE_OPTIMIZATION, Enable, FALSE);
 }
@@ -501,4 +503,384 @@ NtUserEnableShellWindowManagementBehavior(
     _In_ BOOL Enable)
 {
     return W32kSetBehaviorFlag(Handle, W32K_BEHAVIOR_SHELL_MANAGEMENT, Enable, FALSE);
+}
+
+static
+PW32K_FULL_PROCESS
+W32kCallerFullProcess(VOID)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    NTSTATUS Status;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
+    Status = W32kEnsureThreadState(W32Thread);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return NULL;
+    }
+    ASSERT(W32kFullProcess(W32Thread->Process) != NULL);
+    return W32kFullProcess(W32Thread->Process);
+}
+
+/* TODO: no window is filtered from the enumerations of a desktop application yet, so the switch changes nothing */
+BOOL
+APIENTRY
+NtUserDisableProcessWindowFiltering(VOID)
+{
+    PW32K_FULL_PROCESS FullProcess;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    FullProcess = W32kCallerFullProcess();
+    if (FullProcess != NULL)
+        FullProcess->WindowFilteringDisabled = TRUE;
+    W32kLeaveUser();
+    return FullProcess != NULL;
+}
+
+/* TODO: the UIAccess z-order band its top-level windows join */
+BOOL
+APIENTRY
+NtUserSetProcessUIAccessZorder(VOID)
+{
+    PW32K_FULL_PROCESS FullProcess;
+
+    PAGED_CODE();
+
+    if (!W32kProcessHasUIAccess(PsGetCurrentProcess()))
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    FullProcess = W32kCallerFullProcess();
+    if (FullProcess != NULL)
+        FullProcess->UIAccessZorder = TRUE;
+    W32kLeaveUser();
+    return FullProcess != NULL;
+}
+
+/* RegisterMessagePumpHook counts its registrations on the thread; the hook itself runs in user32 */
+BOOL
+APIENTRY
+NtUserDoInitMessagePumpHook(VOID)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_QUEUE Queue;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    Status = W32kEnsureThreadState(W32Thread);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kLeaveUser();
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    Queue = W32kThreadQueue(W32Thread);
+    ASSERT(Queue != NULL);
+    ASSERT(Queue->MessagePumpHooks < MAXULONG);
+    Queue->MessagePumpHooks++;
+    W32kLeaveUser();
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserDoUninitMessagePumpHook(VOID)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_QUEUE Queue;
+    BOOL Result = FALSE;
+
+    PAGED_CODE();
+
+    if (W32Thread == NULL)
+        return FALSE;
+    W32kEnterUserExclusive();
+    Queue = W32kThreadQueue(W32Thread);
+    if (Queue != NULL && Queue->MessagePumpHooks != 0)
+    {
+        Queue->MessagePumpHooks--;
+        Result = TRUE;
+    }
+    W32kLeaveUser();
+    /* FIXME: the last error of an unbalanced uninit is not measured */
+    return Result;
+}
+
+/* FIXME: what the IME level selects and who may set it are not measured; the window keeps the value of its process */
+DWORD
+APIENTRY
+NtUserGetAppImeLevel(
+    _In_ HWND Handle)
+{
+    PW32K_WINDOW Window;
+    DWORD Level = 0;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Window = W32kQueryWindowLocked(Handle);
+    if (Window != NULL)
+        Level = Window->AppImeLevel;
+    W32kLeaveUser();
+    return Level;
+}
+
+BOOL
+APIENTRY
+NtUserSetAppImeLevel(
+    _In_ HWND Handle,
+    _In_ DWORD Level)
+{
+    PW32K_WINDOW Window;
+    BOOL Result = FALSE;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kQueryWindowLocked(Handle);
+    if (Window != NULL && !W32kWindowOfCurrentProcess(Window))
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+    else if (Window != NULL)
+    {
+        Window->AppImeLevel = Level;
+        Result = TRUE;
+    }
+    W32kLeaveUser();
+    return Result;
+}
+
+/* FIXME: where the forced translation applies in keyboard input is not measured; the process keeps the switch */
+BOOL
+APIENTRY
+NtUserForceEnableNumpadTranslation(
+    _In_ BOOL Enable)
+{
+    PW32K_FULL_PROCESS FullProcess;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    FullProcess = W32kCallerFullProcess();
+    if (FullProcess != NULL)
+        FullProcess->NumpadTranslationForced = Enable != FALSE;
+    W32kLeaveUser();
+    return FullProcess != NULL;
+}
+
+/* FIXME: what the kernel does with the language pack entry points a process registers is not measured; the process keeps them */
+BOOL
+APIENTRY
+NtUserRegisterLPK(
+    _In_ DWORD EntryPoints)
+{
+    PW32K_FULL_PROCESS FullProcess;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    FullProcess = W32kCallerFullProcess();
+    if (FullProcess != NULL)
+        FullProcess->LpkEntryPoints = EntryPoints;
+    W32kLeaveUser();
+    return FullProcess != NULL;
+}
+
+/* TODO: the immersive owner of a window; none is kept, so disabling it is only recorded on the window */
+BOOL
+APIENTRY
+NtUserDisableImmersiveOwner(
+    _In_ HWND Handle)
+{
+    return W32kSetBehaviorFlag(Handle, W32K_BEHAVIOR_IMMERSIVE_OWNER_DISABLED, TRUE, FALSE);
+}
+
+/* TODO: the start screen glass the shell shows; there is none to show */
+BOOL
+APIENTRY
+NtUserShowStartGlass(
+    _In_ DWORD Flags)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Flags);
+    return TRUE;
+}
+
+static
+BOOL
+W32kForceWindowDpi(
+    _In_ HWND Handle,
+    _In_ UINT Dpi)
+{
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+
+    if (Dpi != 0 && (Dpi < USER_DEFAULT_SCREEN_DPI / 4 || Dpi > USER_DEFAULT_SCREEN_DPI * 16))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    W32kEnterUserExclusive();
+    Window = W32kQueryWindowLocked(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    if (!W32kWindowOfCurrentProcess(Window))
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    Window->ForcedDpi = Dpi;
+    W32kLeaveUser();
+    return TRUE;
+}
+
+/* FIXME: the DPI range and the rights of the caller are not measured; a window of the caller's process takes a DPI from 24 to 1536, 0 lifts it */
+BOOL
+APIENTRY
+NtUserForceWindowToDpiForTest(
+    _In_ HWND Handle,
+    _In_ UINT Dpi)
+{
+    return W32kForceWindowDpi(Handle, Dpi);
+}
+
+/* FIXME: what else setting a window's DPI changes is not measured; the window reports the DPI from then on */
+BOOL
+APIENTRY
+NtUserSetDpiForWindow(
+    _In_ HWND Handle,
+    _In_ UINT Dpi)
+{
+    return W32kForceWindowDpi(Handle, Dpi);
+}
+
+/* FIXME: the layout of the DPI information is not measured; the window's DPI fills its first UINT */
+BOOL
+APIENTRY
+NtUserGetCurrentDpiInfoForWindow(
+    _In_ HWND Handle,
+    _Out_ PUINT Info)
+{
+    PW32K_WINDOW Window;
+    NTSTATUS Status = STATUS_SUCCESS;
+    UINT Dpi;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Window = W32kQueryWindowLocked(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    Dpi = W32kWindowDpiLocked(Window);
+    W32kLeaveUser();
+    _SEH2_TRY
+    {
+        ProbeForWrite(Info, sizeof(*Info), sizeof(UINT));
+        *Info = Dpi;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* FIXME: the coordinate space of the result is not measured; a monitor's own rectangle, or its work area for a nonzero Work, is returned */
+BOOL
+APIENTRY
+NtUserGetOwnerTransformedMonitorRect(
+    _In_ HWND Handle,
+    _In_ HMONITOR Monitor,
+    _In_ BOOL Work,
+    _Out_ PRECT UserRect)
+{
+    PW32K_WINDOW Window;
+    RECT Rect, WorkRect;
+    NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Found;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Window = W32kQueryWindowLocked(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    Found = W32kGetMonitorHandleRectsLocked(Monitor, &Rect, &WorkRect);
+    W32kLeaveUser();
+    if (!Found)
+    {
+        W32kSetLastError(ERROR_INVALID_MONITOR_HANDLE);
+        return FALSE;
+    }
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserRect, sizeof(*UserRect), sizeof(ULONG));
+        *UserRect = Work ? WorkRect : Rect;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* TODO: an overlay window keeps its attributes over the windows it covers; the notification is only kept on the window */
+/* FIXME: the second argument is not measured: whether the window is an overlay stands in */
+BOOL
+APIENTRY
+NtUserNotifyOverlayWindow(
+    _In_ HWND Handle,
+    _In_ BOOL Overlay)
+{
+    return W32kSetBehaviorFlag(Handle, W32K_BEHAVIOR_OVERLAY, Overlay, FALSE);
+}
+
+/* TODO: the shell asks the window for its own dock targets while it is dragged; the registration is only kept */
+BOOL
+APIENTRY
+NtUserRegisterForCustomDockTargets(
+    _In_ HWND Handle)
+{
+    return W32kSetBehaviorFlag(Handle, W32K_BEHAVIOR_CUSTOM_DOCK_TARGETS, TRUE, FALSE);
 }

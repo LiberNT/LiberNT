@@ -1,23 +1,29 @@
 /*
  * PROJECT:     LiberNT Win32k
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Registration of the session's logon process and of the service control manager
+ * PURPOSE:     Registration of the session's logon process and of the service control manager, and the requests sent to the logon process
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#define _W32KFULL_
+#include "userp.h"
 
-#include <ntifs.h>
-#include <windef.h>
-#include <winerror.h>
-#include <pseh/pseh2.h>
+/* WM_LOGONNOTIFY and its LN_LOCK_WORKSTATION request, as the logon process takes them on its notify window */
+#define W32K_WM_LOGONNOTIFY 0x004C
+#define W32K_LN_LOCK_WORKSTATION 0x0005
 
-#include "../include/w32kbase.h"
-#include "../include/w32kfull.h"
+typedef struct _W32K_LOGON_SESSION
+{
+    volatile LONG W32kLogonProcessId;
+    volatile LONG W32kServicesProcessId;
+    volatile LONG W32kLogonSecure;
+} W32K_LOGON_SESSION;
 
-static volatile LONG W32kLogonProcessId;
-static volatile LONG W32kServicesProcessId;
-static volatile LONG W32kLogonSecure;
+W32K_DEFINE_SESSION_PART(W32kLogonSession, W32K_LOGON_SESSION, NULL);
+
+#define W32kLogonSessionOf() W32K_FULL_SESSION(W32kLogonSession, W32K_LOGON_SESSION)
+#define W32kLogonProcessId (W32kLogonSessionOf()->W32kLogonProcessId)
+#define W32kServicesProcessId (W32kLogonSessionOf()->W32kServicesProcessId)
+#define W32kLogonSecure (W32kLogonSessionOf()->W32kLogonSecure)
 
 static
 BOOL
@@ -40,6 +46,16 @@ W32kRegisterProcess(
         return FALSE;
     }
     return TRUE;
+}
+
+BOOLEAN
+W32kIsLogonProcess(
+    _In_ PEPROCESS Process)
+{
+    LONG LogonProcessId = ReadNoFence(&W32kLogonProcessId);
+
+    ASSERT(Process != NULL);
+    return LogonProcessId != 0 && (ULONG)LogonProcessId == HandleToULong(PsGetProcessId(Process));
 }
 
 BOOL
@@ -128,4 +144,29 @@ NtUserRegisterServicesProcess(
         return FALSE;
     ASSERT(ReadNoFence(&W32kServicesProcessId) == (LONG)ProcessId);
     return TRUE;
+}
+
+/* The lock runs in the logon process, which refuses it when no user is logged on or the workstation is locked already */
+BOOL
+APIENTRY
+NtUserLockWorkStation(VOID)
+{
+    PW32K_WINDOW Notify;
+    PW32K_QUEUE Queue;
+    BOOL Done = FALSE;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Notify = W32kFindLogonNotifyWindow();
+    Queue = (Notify != NULL) ? W32kWindowQueue(Notify) : NULL;
+    if (Queue != NULL)
+        Done = W32kPostMessage(Queue, W32kWindowHandle(Notify), W32K_WM_LOGONNOTIFY, W32K_LN_LOCK_WORKSTATION, 0);
+    if (!Done)
+    {
+        /* FIXME: the last error of a lock no logon process can take is not measured */
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+    }
+    W32kLeaveUser();
+    return Done;
 }

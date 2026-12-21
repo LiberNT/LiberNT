@@ -76,6 +76,7 @@ W32kDestroyProcessState(
     if (W32kFullCallbacks.ProcessExit != NULL)
         W32kFullCallbacks.ProcessExit(W32Process);
     W32kDestroyProcessUserObjects(W32Process);
+    W32kReleaseProcessPhysicalMonitors(PsGetProcessId(Process));
     if (W32kSession.CsrProcess == Process)
         W32kSession.CsrProcess = NULL;
     W32kLeaveUser();
@@ -95,6 +96,7 @@ W32kDestroyProcessState(
     {
         ObDereferenceObject(W32Process->WindowStation);
         W32Process->WindowStation = NULL;
+        W32Process->WindowStationAccess = 0;
     }
 
     Status = PsSetProcessWin32Process(Process, NULL, W32Process);

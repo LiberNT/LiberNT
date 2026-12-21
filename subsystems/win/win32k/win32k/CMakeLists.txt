@@ -3,6 +3,7 @@ spec2def(win32k.sys win32k.spec ADD_IMPORTLIB)
 
 add_library(win32k MODULE
     main.c
+    session.c
     ${CMAKE_CURRENT_BINARY_DIR}/win32k.def)
 
 set_module_type(win32k kernelmodedriver)

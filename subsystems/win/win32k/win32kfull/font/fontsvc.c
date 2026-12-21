@@ -897,6 +897,8 @@ NtGdiExtEscape(
 {
     if (Escape == W32K_UMFD_ESCAPE && Handle == NULL && Driver == NULL)
         return W32kUmfdEscape(InputSize, Input, OutputSize, Output);
+    if (Escape == W32K_DWM_ESCAPE && Handle == NULL && Driver == NULL && OutputSize == 0)
+        return W32kDwmEscape(InputSize, Input);
     /* TODO: driver escapes through the display driver (DxgkDdiEscape) and printer drivers */
     return 0;
 }
@@ -1266,8 +1268,28 @@ NtGdiGetCharacterPlacementW(
 }
 
 /* FIXME: the results and last errors of the services below stand in until measured */
-static volatile LONG W32kFontEnumeration;
-static volatile LONG W32kEudcEnabled = TRUE;
+typedef struct _W32K_FONT_SETTING_SESSION
+{
+    volatile LONG W32kFontEnumeration;
+    volatile LONG W32kEudcEnabled;
+} W32K_FONT_SETTING_SESSION;
+
+static
+VOID
+NTAPI
+W32kInitializeFontSettingSession(
+    _Inout_ PVOID Part)
+{
+    W32K_FONT_SETTING_SESSION *Session = Part;
+
+    Session->W32kEudcEnabled = TRUE;
+}
+
+W32K_DEFINE_SESSION_PART(W32kFontSettingSession, W32K_FONT_SETTING_SESSION, W32kInitializeFontSettingSession);
+
+#define W32kFontSettingSessionOf() W32K_FULL_SESSION(W32kFontSettingSession, W32K_FONT_SETTING_SESSION)
+#define W32kFontEnumeration (W32kFontSettingSessionOf()->W32kFontEnumeration)
+#define W32kEudcEnabled (W32kFontSettingSessionOf()->W32kEudcEnabled)
 
 DWORD
 APIENTRY

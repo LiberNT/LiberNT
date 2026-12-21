@@ -28,49 +28,6 @@
 #include "winnls.h"
 #include "controls.h"
 
-static HBRUSH hbrushPattern;
-static HBITMAP hbitmapWallPaper;
-static SIZE bitmapSize;
-
-
-/***********************************************************************
- *           DESKTOP_LoadBitmap
- */
-static HBITMAP DESKTOP_LoadBitmap( const WCHAR *filename )
-{
-    HBITMAP hbitmap;
-
-    if (!filename[0]) return 0;
-    hbitmap = LoadImageW( 0, filename, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION | LR_LOADFROMFILE );
-    if (!hbitmap)
-    {
-        WCHAR buffer[MAX_PATH];
-        UINT len = GetWindowsDirectoryW( buffer, MAX_PATH - 2 );
-        if (buffer[len - 1] != '\\') buffer[len++] = '\\';
-        lstrcpynW( buffer + len, filename, MAX_PATH - len );
-        hbitmap = LoadImageW( 0, buffer, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION | LR_LOADFROMFILE );
-    }
-    return hbitmap;
-}
-
-/***********************************************************************
- *           init_wallpaper
- */
-static void init_wallpaper( const WCHAR *wallpaper )
-{
-    HBITMAP hbitmap = DESKTOP_LoadBitmap( wallpaper );
-
-    if (hbitmapWallPaper) DeleteObject( hbitmapWallPaper );
-    hbitmapWallPaper = hbitmap;
-    if (hbitmap)
-    {
-	BITMAP bmp;
-	GetObjectA( hbitmap, sizeof(bmp), &bmp );
-	bitmapSize.cx = (bmp.bmWidth != 0) ? bmp.bmWidth : 1;
-	bitmapSize.cy = (bmp.bmHeight != 0) ? bmp.bmHeight : 1;
-    }
-}
-
 /***********************************************************************
  *           DesktopWndProcA
  */
@@ -117,37 +74,4 @@ LRESULT WINAPI DesktopWndProcW( HWND hwnd, UINT message, WPARAM wParam, LPARAM l
 BOOL WINAPI SetDeskWallpaper( const char *filename )
 {
     return SystemParametersInfoA( SPI_SETDESKWALLPAPER, MAX_PATH, (void *)filename, SPIF_UPDATEINIFILE );
-}
-
-/***********************************************************************
- *           update_wallpaper
- */
-BOOL update_wallpaper( const WCHAR *wallpaper, const WCHAR *pattern )
-{
-    int pat[8];
-
-    if (hbrushPattern) DeleteObject( hbrushPattern );
-    hbrushPattern = 0;
-    memset( pat, 0, sizeof(pat) );
-    if (pattern)
-    {
-        char buffer[64];
-        WideCharToMultiByte( CP_ACP, 0, pattern, -1, buffer, sizeof(buffer), NULL, NULL );
-        if (sscanf( buffer, " %d %d %d %d %d %d %d %d",
-                    &pat[0], &pat[1], &pat[2], &pat[3],
-                    &pat[4], &pat[5], &pat[6], &pat[7] ))
-        {
-            WORD ptrn[8];
-            HBITMAP hbitmap;
-            int i;
-
-            for (i = 0; i < 8; i++) ptrn[i] = pat[i] & 0xffff;
-            hbitmap = CreateBitmap( 8, 8, 1, 1, ptrn );
-            hbrushPattern = CreatePatternBrush( hbitmap );
-            DeleteObject( hbitmap );
-        }
-    }
-    init_wallpaper( wallpaper );
-    NtUserRedrawWindow( GetDesktopWindow(), 0, 0, RDW_INVALIDATE | RDW_ERASE | RDW_NOCHILDREN );
-    return TRUE;
 }
