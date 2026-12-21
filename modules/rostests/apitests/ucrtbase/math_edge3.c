@@ -39,6 +39,8 @@ static unsigned int FloatBits(float Value)
     return Bits;
 }
 
+typedef float (__cdecl *PFN_LOGBF)(float);
+
 static void CheckDoubleResult(const char *Name, double Result, unsigned long long ExpectedBits,
                               int ExpectedError, unsigned int ExpectedFp)
 {
@@ -241,6 +243,31 @@ START_TEST(math_edge3)
     CHECK_F("scalbfinf", _scalbf(FloatInf,1), 0x7f800000, 7, 0x0);
     CHECK_F("scalbfnan", _scalbf(FloatNan,1), 0x7fc00001, 33, 0x0);
 #endif
+    {
+        /* the changed shared _logbf implementation: amd64 selects a separate
+           SSE2 source and the underscored float export is absent on both
+           native i386 LiberNT and Windows 11 WoW64, so resolve it
+           dynamically -- these rows run wherever the export exists, which
+           covers Windows 11 amd64 and the targets that build the shared
+           implementation */
+        HMODULE Ucrtbase = GetModuleHandleA("ucrtbase.dll");
+        PFN_LOGBF DynLogbf = Ucrtbase ? (PFN_LOGBF)GetProcAddress(Ucrtbase, "_logbf") : NULL;
+
+        if (DynLogbf)
+        {
+            float FloatNegInf = Bits32(0xff800000U);
+            float FloatSnan = Bits32(0x7fa00001U);
+
+            CHECK_F("dlbfninf", DynLogbf(FloatNegInf), 0xff800000, 7, 0x0);
+#if defined(_M_IX86)
+            /* the x87 load quiets the signaling input and raises invalid */
+            CHECK_F("dlbfsnan", DynLogbf(FloatSnan), 0x7fe00001, 33, 0x1);
+#else
+            /* measured on Windows 11 amd64: quieted payload, no invalid flag */
+            CHECK_F("dlbfsnan", DynLogbf(FloatSnan), 0x7fe00001, 33, 0x0);
+#endif
+        }
+    }
     CHECK_D("ld11024", ldexp(1.0,1024), 0x7ff0000000000000, 34, 0x5);
     #if defined(_M_IX86)
     CHECK_D("ld1m1074", ldexp(1.0,-1074), 0x1, 7, 0x80003);
