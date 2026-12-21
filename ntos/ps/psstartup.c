@@ -71,6 +71,26 @@ GENERIC_MAPPING PspThreadMapping =
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
+/* TODO: refuse the rights that the other protected processes keep from callers that are less trusted than them */
+static
+BOOLEAN
+PspSystemProcessRefuses(
+    _In_ KPROCESSOR_MODE AccessMode,
+    _In_ PEPROCESS Target,
+    _In_ ACCESS_MASK GrantedAccess,
+    _In_ ACCESS_MASK AllowedAccess)
+{
+    ASSERT(Target != NULL);
+    ASSERT((AllowedAccess & ~THREAD_ALL_ACCESS) == 0);
+
+    if (AccessMode == KernelMode || Target != PsInitialSystemProcess)
+        return FALSE;
+
+    ASSERT(Target->Protection.Type == PsProtectedTypeProtected);
+    ASSERT(Target->Protection.Signer == PsProtectedSignerWinSystem);
+    return (GrantedAccess & ~AllowedAccess) != 0;
+}
+
 NTSTATUS
 NTAPI
 PspProcessOpen(
@@ -82,12 +102,18 @@ PspProcessOpen(
     _In_ ULONG HandleCount)
 {
     UNREFERENCED_PARAMETER(Reason);
-    UNREFERENCED_PARAMETER(AccessMode);
     UNREFERENCED_PARAMETER(Process);
-    UNREFERENCED_PARAMETER(ObjectBody);
     UNREFERENCED_PARAMETER(HandleCount);
 
     PAGED_CODE();
+
+    if (PspSystemProcessRefuses(AccessMode,
+                                (PEPROCESS)ObjectBody,
+                                *GrantedAccess,
+                                SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION))
+    {
+        return STATUS_ACCESS_DENIED;
+    }
 
     /* A handle that may query everything may also query the limited subset */
     if ((*GrantedAccess & PROCESS_QUERY_INFORMATION) ||
@@ -100,7 +126,6 @@ PspProcessOpen(
     if (*GrantedAccess & PROCESS_SET_INFORMATION)
         *GrantedAccess |= PROCESS_SET_LIMITED_INFORMATION;
 
-    /* TODO: refuse the rights a protected process keeps from callers that are less trusted than it */
     /* TODO: hold a reference on the process's session space while handles live */
     return STATUS_SUCCESS;
 }
@@ -132,12 +157,18 @@ PspThreadOpen(
     _In_ ULONG HandleCount)
 {
     UNREFERENCED_PARAMETER(Reason);
-    UNREFERENCED_PARAMETER(AccessMode);
     UNREFERENCED_PARAMETER(Process);
-    UNREFERENCED_PARAMETER(ObjectBody);
     UNREFERENCED_PARAMETER(HandleCount);
 
     PAGED_CODE();
+
+    if (PspSystemProcessRefuses(AccessMode,
+                                THREAD_TO_PROCESS((PETHREAD)ObjectBody),
+                                *GrantedAccess,
+                                SYNCHRONIZE | THREAD_QUERY_LIMITED_INFORMATION))
+    {
+        return STATUS_ACCESS_DENIED;
+    }
 
     /* The full query and set rights each bring their limited subset */
     if (*GrantedAccess & THREAD_QUERY_INFORMATION)
