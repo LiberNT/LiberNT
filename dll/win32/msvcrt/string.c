@@ -1240,8 +1240,13 @@ int CDECL _stricoll_l( const char* str1, const char* str2, _locale_t locale )
 
     if(!locinfo->lc_handle[LC_COLLATE])
         return _stricmp(str1, str2);
+#ifdef __LIBERNT__
+    return CompareStringA(locinfo->lc_handle[LC_COLLATE], NORM_IGNORECASE | SORT_STRINGSORT,
+            str1, -1, str2, -1)-CSTR_EQUAL;
+#else
     return CompareStringA(locinfo->lc_handle[LC_COLLATE], NORM_IGNORECASE,
             str1, -1, str2, -1)-CSTR_EQUAL;
+#endif
 }
 
 /*********************************************************************
@@ -1293,9 +1298,15 @@ int CDECL _strnicoll_l( const char* str1, const char* str2, size_t count, _local
 
     if(!locinfo->lc_handle[LC_COLLATE])
         return _strnicmp(str1, str2, count);
+#ifdef __LIBERNT__
+    return CompareStringA(locinfo->lc_handle[LC_COLLATE], NORM_IGNORECASE | SORT_STRINGSORT,
+            str1, strnlen(str1, count),
+            str2, strnlen(str2, count))-CSTR_EQUAL;
+#else
     return CompareStringA(locinfo->lc_handle[LC_COLLATE], NORM_IGNORECASE,
             str1, strnlen(str1, count),
             str2, strnlen(str2, count))-CSTR_EQUAL;
+#endif
 }
 
 /*********************************************************************

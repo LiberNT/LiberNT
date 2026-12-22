@@ -14,10 +14,6 @@ endif()
 if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang" OR MSVC)
     message(FATAL_ERROR "Mesa LLVMpipe requires the RosBE Clang toolchain.")
 endif()
-if(NOT TARGET mesa_gallium_build)
-    message(FATAL_ERROR "Mesa LLVMpipe requires MESA_GALLIUM_FROM_SOURCE or MESA_SOFTGPU_D3D, which build Mesa.")
-endif()
-
 set(MESA_SOURCE_DIR "${REACTOS_SOURCE_DIR}/submodules/mesa")
 if(NOT EXISTS "${MESA_SOURCE_DIR}/CMakeLists.txt")
     message(FATAL_ERROR "The vendored Mesa source is missing at ${MESA_SOURCE_DIR}")
@@ -54,9 +50,8 @@ else()
     set(MESA_SDK_ARCH ${MESA_CPU})
     set(MESA_TRIPLE "${MESA_CPU}-w64-mingw32")
 endif()
-find_program(MESA_STRIP NAMES llvm-strip HINTS "${REACTOS_CLANG_LLVM_MINGW_ROOT}/bin" NO_CACHE REQUIRED)
-find_program(MESA_NINJA NAMES ninja REQUIRED)
-find_program(MESA_PYTHON NAMES python3 python REQUIRED)
+include("${CMAKE_CURRENT_LIST_DIR}/mesa-cmake.cmake")
+find_program(MESA_GLSLANG_VALIDATOR NAMES glslangValidator HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
 find_program(MESA_PATCH NAMES patch REQUIRED)
 execute_process(COMMAND "${MESA_PYTHON}" -c "import mako, packaging, yaml" RESULT_VARIABLE _mesa_python_status ERROR_VARIABLE _mesa_python_error)
 if(NOT _mesa_python_status EQUAL 0)
@@ -65,36 +60,11 @@ endif()
 include("${REACTOS_SOURCE_DIR}/sdk/cmake/nested-build.cmake")
 
 set(MESA_WORK_DIR "${CMAKE_CURRENT_BINARY_DIR}/mesa-llvmpipe")
-set(MESA_SDK_LIBDIR "${MESA_WORK_DIR}/reactos-sdk-lib")
-set(MESA_CMAKE_BINARY_DIR "${REACTOS_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-source/cmake-build")
-set(MESA_LAVAPIPE_BUILD_DLL "${MESA_CMAKE_BINARY_DIR}/src/gallium/targets/lavapipe/vulkan_lvp.dll")
-set(MESA_LAVAPIPE_BUILD_MANIFEST "${MESA_CMAKE_BINARY_DIR}/src/gallium/targets/lavapipe/lvp_icd.json")
-set(MESA_LAVAPIPE_DLL "${MESA_WORK_DIR}/vulkan_lvp.dll")
-set(MESA_LAVAPIPE_MANIFEST "${MESA_WORK_DIR}/lvp_icd.json")
-set(VULKAN_HEADERS_SOURCE_DIR "${MESA_WORK_DIR}/vulkan-headers-source")
-set(VULKAN_HEADERS_BINARY_DIR "${MESA_WORK_DIR}/vulkan-headers-build")
-set(VULKAN_HEADERS_PREFIX "${MESA_WORK_DIR}/vulkan-headers-install")
-set(DIRECTX_HEADERS_SOURCE_DIR "${MESA_WORK_DIR}/directx-headers-source")
-set(DIRECTX_HEADERS_BINARY_DIR "${MESA_WORK_DIR}/directx-headers-build")
-set(DIRECTX_HEADERS_PREFIX "${MESA_WORK_DIR}/directx-headers-install")
-set(VULKAN_LOADER_SOURCE_DIR "${MESA_WORK_DIR}/vulkan-loader-source")
-set(VULKAN_LOADER_BINARY_DIR "${MESA_WORK_DIR}/vulkan-loader-build")
-set(VULKAN_LOADER_DLL "${MESA_WORK_DIR}/vulkan-1.dll")
-set(MESA_LICENSES "${MESA_WORK_DIR}/mesa-licenses.zip")
+set(MESA_SDK_LIBDIR "${CMAKE_CURRENT_BINARY_DIR}/softgpu-sdk")
+set(MESA_CMAKE_BINARY_DIR "${MESA_WORK_DIR}/softgpu-build")
 file(MAKE_DIRECTORY "${MESA_WORK_DIR}")
 include(ExternalProject)
 
-set(_mesa_sdk_targets
-    msvcrtex libucrtbase libmsvcrt libkernel32 libntdll ucrtoldnames libuser32 libgdi32 libwinspool
-    libshell32 libole32 liboleaut32 uuid libcomdlg32 libadvapi32 libcfgmgr32 libpsapi libws2_32)
-if(ARM64EC_RUNTIME)
-    list(APPEND _mesa_sdk_targets chpe)
-elseif(ARCH STREQUAL "arm64")
-    list(APPEND _mesa_sdk_targets setjmp loadconfig)
-endif()
-export_sdk_libraries(mesa_llvmpipe_sdk_libs "${MESA_SDK_LIBDIR}"
-    LIBRARIES ${_mesa_sdk_targets}
-    DEPENDS ${_mesa_sdk_targets} ucrtoldnames_target)
 string(JOIN " " _mesa_sdk_arch_flags ${MESA_ARCH_FLAGS})
 set(MESA_SDK_CMAKE_ARGS
     -DCMAKE_TOOLCHAIN_FILE:FILEPATH=${REACTOS_SOURCE_DIR}/submodules/reactos-sdk.cmake
@@ -194,145 +164,61 @@ else()
         INSTALL_COMMAND ${CMAKE_COMMAND} --install <BINARY_DIR>
         USES_TERMINAL_CONFIGURE TRUE
         USES_TERMINAL_BUILD TRUE)
-    ExternalProject_Add_StepDependencies(mesa-llvm configure mesa_llvmpipe_sdk_libs)
+    ExternalProject_Add_StepDependencies(mesa-llvm configure softgpu_sdk)
     set(_mesa_llvm_dependency mesa-llvm)
 endif()
 
-if(NOT (ENABLE_MESA_LLVMPIPE AND MESA_LLVMPIPE_FROM_SOURCE AND TARGET mesa_gallium))
-    # Only the Basic Render Direct3D drivers: they carry Mesa and LLVM, so their licenses ship with them
-    set(MESA_SOFTGPU_LICENSES "${MESA_WORK_DIR}/mesa-softgpu-licenses.zip")
-    add_custom_command(
-        OUTPUT "${MESA_SOFTGPU_LICENSES}"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${MESA_WORK_DIR}/softgpu-license-bundle"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MESA_SOURCE_DIR}/docs/license.rst" "${MESA_WORK_DIR}/softgpu-license-bundle/Mesa-LICENSE.rst"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${MESA_SOURCE_DIR}/licenses" "${MESA_WORK_DIR}/softgpu-license-bundle/mesa"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MESA_LLVM_LICENSE_FILE}" "${MESA_WORK_DIR}/softgpu-license-bundle/LLVM-LICENSE.TXT"
-        COMMAND ${CMAKE_COMMAND} -E chdir "${MESA_WORK_DIR}/softgpu-license-bundle" ${CMAKE_COMMAND} -E tar cf "${MESA_SOFTGPU_LICENSES}" --format=zip Mesa-LICENSE.rst mesa LLVM-LICENSE.TXT
-        DEPENDS mesa_gallium_build ${_mesa_llvm_dependency}
-        VERBATIM)
-    add_custom_target(mesa-softgpu-licenses DEPENDS "${MESA_SOFTGPU_LICENSES}")
-    add_cd_file(FILE "${MESA_SOFTGPU_LICENSES}" TARGET mesa-softgpu-licenses DESTINATION reactos/3rdParty FOR all)
-    add_dependencies(submodules mesa-softgpu-licenses)
-    message(STATUS "Modern Mesa: Basic Render Direct3D drivers on LLVMpipe ${MESA_CPU}, Windows LLVM ${MESA_LLVM_PREFIX}")
-    return()
-endif()
-if(NOT (ARCH MATCHES "^(amd64|arm64|i386|riscv64)$" AND NOT ARM64EC_RUNTIME))
-    message(STATUS "Modern Mesa: LLVMpipe ${MESA_CPU}, source ${MESA_SOURCE_DIR}, Windows LLVM ${MESA_LLVM_PREFIX}")
-    return()
-endif()
-
-# Keep the loader and headers on the same release as Mesa's Vulkan API files.
-ExternalProject_Add(vulkan-headers-build
-    EXCLUDE_FROM_ALL TRUE
-    PREFIX "${MESA_WORK_DIR}/vulkan-headers-prefix"
-    URL https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.354.tar.gz
-    URL_HASH SHA256=4ca3606e57728febf8aef097c9d7ba6c52385955bb4a6dc06fcf9fc3d76541de
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-    SOURCE_DIR "${VULKAN_HEADERS_SOURCE_DIR}"
-    BINARY_DIR "${VULKAN_HEADERS_BINARY_DIR}"
-    CMAKE_GENERATOR Ninja
-    CMAKE_ARGS
-        -DCMAKE_MAKE_PROGRAM=${MESA_NINJA}
-        -DCMAKE_BUILD_TYPE=Release
-        -DCMAKE_INSTALL_PREFIX=${VULKAN_HEADERS_PREFIX}
-        -DVULKAN_HEADERS_ENABLE_TESTS=OFF
-    BUILD_COMMAND ""
-    INSTALL_COMMAND ${CMAKE_COMMAND} --install <BINARY_DIR>
-    BUILD_BYPRODUCTS "${VULKAN_HEADERS_PREFIX}/include/vulkan/vulkan.h"
-    USES_TERMINAL_CONFIGURE TRUE)
-
-ExternalProject_Add(directx-headers-build
-    EXCLUDE_FROM_ALL TRUE
-    PREFIX "${MESA_WORK_DIR}/directx-headers-prefix"
-    URL https://github.com/microsoft/DirectX-Headers/archive/refs/tags/v1.619.1.tar.gz
-    URL_HASH SHA256=6193774904c940eebb9b0c51b816b93dd776cfeb25a951f0f4a58f22387e5008
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-    SOURCE_DIR "${DIRECTX_HEADERS_SOURCE_DIR}"
-    BINARY_DIR "${DIRECTX_HEADERS_BINARY_DIR}"
-    CMAKE_GENERATOR Ninja
-    CMAKE_ARGS
-        ${MESA_SDK_CMAKE_ARGS}
-        ${REACTOS_NESTED_COMPILER_LAUNCHER}
-        -DCMAKE_BUILD_TYPE=Release
-        -DCMAKE_INSTALL_PREFIX=${DIRECTX_HEADERS_PREFIX}
-        -DBUILD_TESTING=OFF
-        -DDXHEADERS_BUILD_TEST=OFF
-        -DDXHEADERS_BUILD_GOOGLE_TEST=OFF
-        -DDXHEADERS_INSTALL=ON
-    INSTALL_COMMAND ${CMAKE_COMMAND} --install <BINARY_DIR>
-    BUILD_BYPRODUCTS
-        "${DIRECTX_HEADERS_PREFIX}/include/directx/d3d12.h"
-        "${DIRECTX_HEADERS_PREFIX}/include/dxguids/dxguids.h"
-    USES_TERMINAL_CONFIGURE TRUE
-    USES_TERMINAL_BUILD TRUE)
-ExternalProject_Add_StepDependencies(directx-headers-build configure mesa_llvmpipe_sdk_libs)
-
-ExternalProject_Add(vulkan-loader-build
-    EXCLUDE_FROM_ALL TRUE
-    DEPENDS vulkan-headers-build
-    PREFIX "${MESA_WORK_DIR}/vulkan-loader-prefix"
-    URL https://github.com/KhronosGroup/Vulkan-Loader/archive/refs/tags/v1.4.354.tar.gz
-    URL_HASH SHA256=4ecec678f4f356ccab8074d3dda89cd898fc40c6dd98f2e027cc8192fefc9b46
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-    SOURCE_DIR "${VULKAN_LOADER_SOURCE_DIR}"
-    BINARY_DIR "${VULKAN_LOADER_BINARY_DIR}"
-    PATCH_COMMAND ${CMAKE_COMMAND}
-        -DPATCH_EXECUTABLE=${MESA_PATCH}
-        -DSOURCE_DIR=<SOURCE_DIR>
-        -DPATCH_FILE=${CMAKE_CURRENT_LIST_DIR}/vulkan-loader-reactos.patch
-        -P ${CMAKE_CURRENT_LIST_DIR}/vulkan-loader-apply-patch.cmake
-    CMAKE_GENERATOR Ninja
-    CMAKE_ARGS
-        ${MESA_SDK_CMAKE_ARGS}
-        ${REACTOS_NESTED_COMPILER_LAUNCHER}
-        -DCMAKE_BUILD_TYPE=Release
-        -DCMAKE_PREFIX_PATH=${VULKAN_HEADERS_PREFIX}
-        -DUSE_GAS=ON
-        -DBUILD_TESTS=OFF
-        -DBUILD_WERROR=OFF
-    BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target vulkan
-    INSTALL_COMMAND ""
-    BUILD_BYPRODUCTS "${VULKAN_LOADER_BINARY_DIR}/loader/vulkan-1.dll"
-    USES_TERMINAL_CONFIGURE TRUE
-    USES_TERMINAL_BUILD TRUE)
-ExternalProject_Add_StepDependencies(vulkan-loader-build configure mesa_llvmpipe_sdk_libs)
-
-# Declare the packaged files at the step that actually creates them. This
-# also regenerates any file if it was removed after a successful build.
-add_custom_command(
-    OUTPUT "${MESA_LAVAPIPE_DLL}" "${MESA_LAVAPIPE_MANIFEST}" "${VULKAN_LOADER_DLL}" "${MESA_LICENSES}"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MESA_LAVAPIPE_BUILD_DLL}" "${MESA_LAVAPIPE_DLL}"
-    COMMAND ${MESA_STRIP} --strip-debug "${MESA_LAVAPIPE_DLL}"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MESA_LAVAPIPE_BUILD_MANIFEST}" "${MESA_LAVAPIPE_MANIFEST}"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VULKAN_LOADER_BINARY_DIR}/loader/vulkan-1.dll" "${VULKAN_LOADER_DLL}"
-    COMMAND ${MESA_STRIP} --strip-debug "${VULKAN_LOADER_DLL}"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${MESA_WORK_DIR}/license-bundle"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MESA_SOURCE_DIR}/docs/license.rst" "${MESA_WORK_DIR}/license-bundle/Mesa-LICENSE.rst"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${MESA_SOURCE_DIR}/licenses" "${MESA_WORK_DIR}/license-bundle/mesa"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MESA_LLVM_LICENSE_FILE}" "${MESA_WORK_DIR}/license-bundle/LLVM-LICENSE.TXT"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VULKAN_HEADERS_SOURCE_DIR}/LICENSE.md" "${MESA_WORK_DIR}/license-bundle/Vulkan-Headers-LICENSE.md"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${VULKAN_HEADERS_SOURCE_DIR}/LICENSES" "${MESA_WORK_DIR}/license-bundle/vulkan-headers"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VULKAN_LOADER_SOURCE_DIR}/LICENSE.txt" "${MESA_WORK_DIR}/license-bundle/Vulkan-Loader-LICENSE.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${VULKAN_LOADER_SOURCE_DIR}/LICENSES" "${MESA_WORK_DIR}/license-bundle/vulkan-loader"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DIRECTX_HEADERS_SOURCE_DIR}/LICENSE" "${MESA_WORK_DIR}/license-bundle/DirectX-Headers-LICENSE.txt"
-    COMMAND ${CMAKE_COMMAND} -E chdir "${MESA_WORK_DIR}/license-bundle" ${CMAKE_COMMAND} -E tar cf "${MESA_LICENSES}" --format=zip Mesa-LICENSE.rst mesa LLVM-LICENSE.TXT Vulkan-Headers-LICENSE.md vulkan-headers Vulkan-Loader-LICENSE.txt vulkan-loader DirectX-Headers-LICENSE.txt
-    DEPENDS mesa_gallium_build vulkan-loader-build
-        "${MESA_LAVAPIPE_BUILD_DLL}"
-        "${MESA_LAVAPIPE_BUILD_MANIFEST}"
-        "${VULKAN_LOADER_BINARY_DIR}/loader/vulkan-1.dll"
-    VERBATIM)
-
-add_custom_target(mesa-llvmpipe DEPENDS "${MESA_LAVAPIPE_DLL}" "${MESA_LAVAPIPE_MANIFEST}" "${VULKAN_LOADER_DLL}" "${MESA_LICENSES}")
-add_dependencies(mesa-llvmpipe mesa_gallium)
-add_cd_file(FILE "${MESA_LAVAPIPE_DLL}" TARGET mesa-llvmpipe DESTINATION reactos/system32 FOR all)
-add_cd_file(FILE "${MESA_LAVAPIPE_MANIFEST}" TARGET mesa-llvmpipe DESTINATION reactos/system32 FOR all)
-add_cd_file(FILE "${VULKAN_LOADER_DLL}" TARGET mesa-llvmpipe DESTINATION reactos/system32 FOR all)
-add_cd_file(FILE "${MESA_LICENSES}" TARGET mesa-llvmpipe DESTINATION reactos/3rdParty FOR all)
-add_registry_inf(mesa-llvmpipe.inf)
-add_dependencies(submodules mesa-llvmpipe)
-if(ARCH STREQUAL "arm64")
-    set(_mesa_wgl_profile "VC4/V3D/LLVMpipe WGL")
+set(MESA_DIRECTX_HEADERS_ROOT "" CACHE PATH "Optional existing DirectX-Headers source tree with its LICENSE")
+if(MESA_DIRECTX_HEADERS_ROOT)
+    set(_headers "${MESA_DIRECTX_HEADERS_ROOT}")
+    if(NOT EXISTS "${_headers}/include/directx/d3d12.h" OR NOT EXISTS "${_headers}/LICENSE")
+        message(FATAL_ERROR "MESA_DIRECTX_HEADERS_ROOT must contain DirectX-Headers and its license.")
+    endif()
+    add_custom_target(directx-headers-build)
 else()
-    set(_mesa_wgl_profile "LLVMpipe WGL")
+    set(_headers "${MESA_WORK_DIR}/directx-headers-source")
+    ExternalProject_Add(directx-headers-build
+        EXCLUDE_FROM_ALL TRUE
+        PREFIX "${MESA_WORK_DIR}/directx-headers-prefix"
+        URL https://github.com/microsoft/DirectX-Headers/archive/refs/tags/v1.619.1.tar.gz
+        URL_HASH SHA256=6193774904c940eebb9b0c51b816b93dd776cfeb25a951f0f4a58f22387e5008
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        SOURCE_DIR "${_headers}"
+        CONFIGURE_COMMAND ""
+        BUILD_COMMAND ""
+        INSTALL_COMMAND "")
 endif()
-message(STATUS "Modern Mesa: ${_mesa_wgl_profile} and Lavapipe Vulkan ${MESA_CPU}, source ${MESA_SOURCE_DIR}, Windows LLVM ${MESA_LLVM_PREFIX}")
+
+set(_ec_build)
+if(ARCH STREQUAL "arm64" AND ENABLE_FEX_ARM64EC AND NOT ARM64EC_RUNTIME)
+    set(_ec_build "${REACTOS_BINARY_DIR}/_fex_arm64ec/submodules/mesa-llvmpipe/softgpu-build")
+endif()
+set(_package)
+if(NOT ARM64EC_RUNTIME)
+    set(_archive "${MESA_CMAKE_BINARY_DIR}/libernt-basicrender-source-${ARCH}.zip")
+    set(_package
+        COMMAND ${REACTOS_NESTED_BUILD} "${MESA_CMAKE_BINARY_DIR}" --target softgpu_prefab
+        COMMAND ${CMAKE_COMMAND} "-DARCHIVE=${_archive}" "-DROOT=${_payload_extract}" "-DLICENSES=${_licenses}"
+            "-DPYTHON=${MESA_PYTHON}" "-DARCH=${ARCH}" "-DOPTIONS=${_softgpu_options}"
+            -P "${CMAKE_CURRENT_LIST_DIR}/mesa-llvmpipe-unpack.cmake"
+        BYPRODUCTS "${_archive}" ${_swcore_outputs})
+endif()
+add_custom_target(mesa-llvmpipe
+    COMMAND ${CMAKE_COMMAND} -S "${MESA_SOURCE_DIR}" -B "${MESA_CMAKE_BINARY_DIR}" -G Ninja
+        "-DLIBERNT_BUILD_DIR=${REACTOS_BINARY_DIR}" -C "${MESA_SOURCE_DIR}/cmake/softgpu-sdk.cmake"
+        ${MESA_CMAKE_ARGS} ${REACTOS_NESTED_COMPILER_LAUNCHER}
+        -DMESA_SWCORE:BOOL=ON -DMESA_PREFAB_RELEASE:STRING=source
+        "-DMESA_LLVM_ROOT:PATH=${MESA_LLVM_PREFIX}" "-DMESA_LLVM_LICENSE:FILEPATH=${MESA_LLVM_LICENSE_FILE}"
+        "-DMESA_DIRECTX_HEADERS_ROOT:PATH=${_headers}" "-DMESA_DIRECTX_LICENSE:FILEPATH=${_headers}/LICENSE"
+        "-DMESA_GLSLANG_VALIDATOR:FILEPATH=${MESA_GLSLANG_VALIDATOR}" "-DMESA_ARM64EC_BUILD_DIR:PATH=${_ec_build}"
+    ${_package}
+    USES_TERMINAL VERBATIM)
+add_dependencies(mesa-llvmpipe softgpu_sdk directx-headers-build ${_mesa_llvm_dependency})
+if(_ec_build)
+    add_dependencies(mesa-llvmpipe fex_arm64ec_runtime)
+endif()
+if(NOT ARM64EC_RUNTIME)
+    add_dependencies(mesa-llvmpipe vulkan-1)
+    add_dependencies(submodules mesa-llvmpipe)
+endif()
+message(STATUS "BasicRender: shared software stack from ${MESA_SOURCE_DIR}, Windows LLVM ${MESA_LLVM_PREFIX}")

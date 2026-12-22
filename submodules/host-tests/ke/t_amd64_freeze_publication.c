@@ -64,6 +64,7 @@ LARGE_INTEGER NTAPI KeQueryPerformanceCounter(PLARGE_INTEGER PerformanceFrequenc
 KCONTINUE_STATUS NTAPI KdReportProcessorChange(VOID) { return ContinueSuccess; }
 VOID MiAmd64ProcessTlbRequest(ULONG Source) { (void)Source; }
 VOID NTAPI KiSaveProcessorControlState(PKPROCESSOR_STATE ProcessorState) { (void)ProcessorState; }
+VOID NTAPI KiRestoreProcessorControlState(PKPROCESSOR_STATE ProcessorState) { (void)ProcessorState; }
 
 VOID __cpuidex(int CpuInfo[4], int Function, int SubFunction)
 {

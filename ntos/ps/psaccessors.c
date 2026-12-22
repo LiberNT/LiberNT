@@ -751,6 +751,94 @@ PsIsHostSilo(
     return (BOOLEAN)(Silo == NULL);
 }
 
+ULONG
+NTAPI
+PsGetSiloIdentifier(
+    _In_opt_ PESILO Silo)
+{
+    return (Silo != NULL) ? ((PEJOB)Silo)->JobId : 0;
+}
+
+ULONG
+NTAPI
+PsGetProcessActiveThreadCount(
+    _In_ PEPROCESS Process)
+{
+    return ReadULongAcquire(&Process->ActiveThreads);
+}
+
+SE_SIGNING_LEVEL
+NTAPI
+PsGetProcessSignatureLevel(
+    _In_ PEPROCESS Process,
+    _Out_opt_ PSE_SIGNING_LEVEL SectionSignatureLevel)
+{
+    if (SectionSignatureLevel != NULL)
+        *SectionSignatureLevel = Process->SectionSignatureLevel;
+
+    return Process->SignatureLevel;
+}
+
+BOOLEAN
+NTAPI
+PsIsComponentEnabled(
+    _In_ ULONG Component)
+{
+    return (BOOLEAN)((PsGetCurrentProcess()->DisabledComponentFlags & Component) == 0);
+}
+
+NTSTATUS
+NTAPI
+PsGetEffectiveContainerId(
+    _In_ CONTAINER_TYPE ContainerType,
+    _In_ PETHREAD Thread,
+    _Out_ PCONTAINER_ID_INFO ContainerIdInfo)
+{
+    PETHREAD Charged = Thread;
+    PEJOB Job;
+
+    if ((ULONG)ContainerType >= ContainerTypeMaximumList)
+        return STATUS_INVALID_PARAMETER_1;
+    if (Thread == NULL)
+        return STATUS_INVALID_PARAMETER_2;
+
+    RtlZeroMemory(ContainerIdInfo, sizeof(*ContainerIdInfo));
+
+    /* TODO: a thread working on behalf of another is read without holding that other thread */
+    if (Thread->WorkOnBehalfThread != NULL)
+    {
+        Charged = Thread->WorkOnBehalfThread;
+        ContainerIdInfo->Flags |= CONTAINER_INFO_FLAG_CHARGE_ONLY;
+    }
+
+    Job = ReadPointerAcquire((PVOID volatile *)&((PEPROCESS)Charged->Tcb.Process)->Job);
+    if (Job == NULL)
+        return STATUS_SUCCESS;
+
+    switch (ContainerType)
+    {
+        case ContainerTypeCpu:
+        case ContainerTypeImmediate:
+            break;
+
+        case ContainerTypeNetIo:
+            Job = Job->EffectiveNetIoRateLimitJob;
+            break;
+
+        case ContainerTypeHeap:
+            Job = Job->EffectiveHeapAttributionJob;
+            break;
+
+        default:
+            return STATUS_SUCCESS;
+    }
+
+    if (Job != NULL)
+        ContainerIdInfo->ContainerId = Job->ContainerId;
+
+    return STATUS_SUCCESS;
+}
+
 PESILO
 NTAPI
 PsGetCurrentServerSilo(VOID)
@@ -926,6 +1014,7 @@ static const PSP_MITIGATION_LAYOUT PspMitigationLayouts[PSP_EXTENDED_POLICY_COUN
     /* RestrictIndirectBranchPrediction, IsolateSecurityDomain, DisablePageCombine, SpeculativeStoreBypassDisable, RestrictCoreSharing */
     /* FIXME: the side-channel flags are recorded, but no barrier or page-combining rule acts on them */
     [PSP_SIDE_CHANNEL_ISOLATION_POLICY] = {5, 0x1F, {{PSP_MF1, 30}, {PSP_MF1, 31}, {PSP_MF2, 12}, {PSP_MF2, 13}, {PSP_MF3, 0}}},
+    [PSP_REDIRECTION_TRUST_POLICY] = {2, 0x3, {{PSP_ELSEWHERE, 0}, {PSP_ELSEWHERE, 1}}},
 };
 
 static
@@ -984,6 +1073,14 @@ PspQueryOtherMitigationFlags(
             if (TokenFlags & TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE) Flags |= 0x4;
             break;
 
+        case PSP_REDIRECTION_TRUST_POLICY:
+            Token = PsReferencePrimaryToken(Process);
+            TokenFlags = SepQueryTokenFlags(Token);
+            PsDereferencePrimaryToken(Token);
+            if (TokenFlags & TOKEN_ENFORCE_REDIRECTION_TRUST) Flags |= 0x1;
+            if (TokenFlags & TOKEN_AUDIT_REDIRECTION_TRUST) Flags |= 0x2;
+            break;
+
         default:
             break;
     }
@@ -1019,6 +1116,17 @@ PspStoreOtherMitigationFlags(
             if (Flags & 0x1)
                 TokenFlags |= (Flags & 0x4) ? TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE : TOKEN_NO_CHILD_PROCESS;
             if (Flags & 0x2) TokenFlags |= TOKEN_AUDIT_NO_CHILD_PROCESS;
+            if (TokenFlags == 0) break;
+
+            Token = PsReferencePrimaryToken(Process);
+            SepSetTokenFlags(Token, TokenFlags);
+            PsDereferencePrimaryToken(Token);
+            break;
+
+        case PSP_REDIRECTION_TRUST_POLICY:
+            /* TODO: refuse or audit mount points a non-administrator created while the token asks for redirection trust */
+            if (Flags & 0x1) TokenFlags |= TOKEN_ENFORCE_REDIRECTION_TRUST;
+            if (Flags & 0x2) TokenFlags |= TOKEN_AUDIT_REDIRECTION_TRUST;
             if (TokenFlags == 0) break;
 
             Token = PsReferencePrimaryToken(Process);
@@ -1116,6 +1224,14 @@ PspSetExtendedMitigationPolicy(
     {
         PspUnlockMitigationPolicy();
         return STATUS_ACCESS_DENIED;
+    }
+
+    /* A process that already has win32k state can no longer have its win32k calls disallowed or audited */
+    if (Policy == PSP_SYSTEM_CALL_DISABLE_POLICY && ((Flags & ~Current) & 0x3) &&
+        ReadPointerAcquire((PVOID volatile *)&Process->Win32Process) != NULL)
+    {
+        PspUnlockMitigationPolicy();
+        return STATUS_TOO_LATE;
     }
 
     /* Core sharing cannot be restricted here, which a caller is told rather than given a policy that does nothing */

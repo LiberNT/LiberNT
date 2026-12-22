@@ -35,6 +35,12 @@
 #include "defaultref.h"
 #include "classicref.h"
 
+#define COBJMACROS
+#include <objbase.h>
+#include <initguid.h>
+#include <mmdeviceapi.h>
+#include <functiondiscoverykeys_devpkey.h>
+
 typedef HRESULT(WINAPI *PFN_LOAD)(PCWSTR, HLNTCOLORS *);
 typedef VOID(WINAPI *PFN_CLOSE)(HLNTCOLORS);
 typedef HRESULT(WINAPI *PFN_COLOR)(HLNTCOLORS, LNT_COLOR_SET, LNT_COLOR_STATE, LNT_COLOR_ROLE, COLORREF *);
@@ -5673,6 +5679,72 @@ TestAuroraeDecoration(VOID)
         }
         pClose(Style);
     }
+    {
+        typedef HRESULT(WINAPI * PFN_GLASS)(HLNTWIDGETSTYLE, BOOL, PLNT_FRAME_GLASS);
+        PFN_GLASS pGlass = (PFN_GLASS)GetProcAddress(Engine, "LntThemeGetWidgetFrameGlass");
+        static const char Mask[] = "<rect id=\"mask-center\" x=\"20\" y=\"0\" width=\"10\" height=\"10\" fill=\"#000000\"/>\n";
+        static const struct
+        {
+            const char *Name;
+            const char *Fill;
+            BOOL Masked;
+            BOOL Active;
+            const char *Text;
+            const char *InactiveText;
+            HRESULT Result;
+            COLORREF Tint;
+            BYTE Alpha;
+        } Frames[] = {
+            { "half transparent", "fill=\"#3060c0\" fill-opacity=\"0.5\"", TRUE, TRUE, "10,20,30", "10,20,30", S_OK, RGB(0x30, 0x60, 0xc0), 128 },
+            { "unfilled, dark title", "fill=\"#000000\" fill-opacity=\"0\"", TRUE, TRUE, "10,20,30", "10,20,30", S_OK, RGB(255, 255, 255), 0 },
+            { "unfilled, light title", "fill=\"#000000\" fill-opacity=\"0\"", TRUE, TRUE, "235,235,235", "10,20,30", S_OK, RGB(1, 1, 1), 0 },
+            { "unfilled, inactive, light title", "fill=\"#000000\" fill-opacity=\"0\"", TRUE, FALSE, "10,20,30", "235,235,235", S_OK, RGB(1, 1, 1), 0 },
+            { "opaque", "fill=\"#3060c0\"", TRUE, TRUE, "10,20,30", "10,20,30", S_FALSE, 0, 0 },
+            { "half transparent without a mask", "fill=\"#3060c0\" fill-opacity=\"0.5\"", FALSE, TRUE, "10,20,30", "10,20,30", S_FALSE, 0, 0 },
+        };
+
+        for (UINT i = 0; pGlass && i < _countof(Frames); i++)
+        {
+            LNT_FRAME_GLASS Glass = { 0 };
+            char Text[1024];
+
+            sprintf(Text,
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"10\">\n"
+                    "<rect id=\"decoration-center\" x=\"0\" y=\"0\" width=\"10\" height=\"10\" %s/>\n%s</svg>\n",
+                    Frames[i].Fill, Frames[i].Masked ? Mask : "");
+            wsprintfW(Path, L"%s\\aurorae\\themes\\lnttest\\decoration.svg", Root);
+            WriteFile2(Path, Text, strlen(Text));
+            sprintf(Text, "[General]\nActiveTextColor=%s\nInactiveTextColor=%s\n\n[Layout]\nTitleHeight=28\n",
+                    Frames[i].Text, Frames[i].InactiveText);
+            wsprintfW(Path, L"%s\\aurorae\\themes\\lnttest\\lnttestrc", Root);
+            WriteFile2(Path, Text, strlen(Text));
+            ok(pApply(L"org.lnttest.aurorae") == S_OK, "The %s frame could not be applied\n", Frames[i].Name);
+            Style = NULL;
+            ok(pOpen(&Style) == S_OK && Style, "No widget style opened for the %s frame\n", Frames[i].Name);
+            if (!Style)
+                continue;
+            Result = pGlass(Style, Frames[i].Active, &Glass);
+            ok(Result == Frames[i].Result, "The glass of the %s frame returned 0x%lx instead of 0x%lx\n", Frames[i].Name,
+               Result, Frames[i].Result);
+            if (Result == S_OK && Frames[i].Result == S_OK)
+            {
+                ok(Glass.Blur96 == 20 && Glass.Saturation == 100, "The %s frame has blur %lu and saturation %lu\n",
+                   Frames[i].Name, Glass.Blur96, Glass.Saturation);
+                ok(abs((INT)Glass.Alpha - Frames[i].Alpha) <= 1 &&
+                       abs(GetRValue(Glass.Tint) - GetRValue(Frames[i].Tint)) <= 1 &&
+                       abs(GetGValue(Glass.Tint) - GetGValue(Frames[i].Tint)) <= 1 &&
+                       abs(GetBValue(Glass.Tint) - GetBValue(Frames[i].Tint)) <= 1,
+                   "The %s frame has the tint 0x%06lx at %u instead of 0x%06lx at %u\n", Frames[i].Name, Glass.Tint,
+                   Glass.Alpha, Frames[i].Tint, Frames[i].Alpha);
+            }
+            pClose(Style);
+        }
+        wsprintfW(Path, L"%s\\aurorae\\themes\\lnttest\\decoration.svg", Root);
+        WriteFile2(Path, AuroraeDecoration, sizeof(AuroraeDecoration) - 1);
+        wsprintfW(Path, L"%s\\aurorae\\themes\\lnttest\\lnttestrc", Root);
+        WriteFile2(Path, AuroraeConfig, sizeof(AuroraeConfig) - 1);
+        ok(pApply(L"org.lnttest.aurorae") == S_OK, "The Aurorae global theme could not be restored\n");
+    }
     if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) == ERROR_SUCCESS)
     {
         typedef HRESULT(WINAPI * PFN_GLASS)(HLNTWIDGETSTYLE, BOOL, PLNT_FRAME_GLASS);
@@ -8137,6 +8209,657 @@ CheckTileTranslucency(HWND Backdrop, HWND Surface, POINT Glass, POINT Tile, PCST
        "--fill-tile (0x%06lx over black, 0x%06lx over white)\n", Name, TileMove, GlassMove, Black[1], White[1]);
 }
 
+#define CONTROL_CENTER_MEDIA_TIMER 0x59
+
+static ULONG *
+PrintControlCenterMediaButton(HWND Flyout, UINT Dpi, LONG *pSize)
+{
+    RECT Client;
+    HBITMAP Bitmap = NULL;
+    ULONG *Bits, *Button;
+    LONG Left, Top, Size = MulDiv(32, Dpi, 96);
+
+    *pSize = 0;
+    UpdateWindow(Flyout);
+    if (!GetClientRect(Flyout, &Client))
+        return NULL;
+    Left = Client.right - MulDiv(12 + 12 + 34 + 32, Dpi, 96);
+    Top = Client.bottom - MulDiv(12 + 32 + 8 + 76 - 22, Dpi, 96);
+    if (Left < 0 || Top < 0 || Left + Size > Client.right || Top + Size > Client.bottom)
+        return NULL;
+    Bits = PrintLauncher(Flyout, &Client, &Bitmap);
+    Button = Bits ? (ULONG *)HeapAlloc(GetProcessHeap(), 0, Size * Size * sizeof(ULONG)) : NULL;
+    for (LONG Y = 0; Button && Y < Size; Y++)
+    {
+        for (LONG X = 0; X < Size; X++)
+            Button[Y * Size + X] = Bits[(Top + Y) * Client.right + Left + X] & 0xFFFFFF;
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    if (Button)
+        *pSize = Size;
+    return Button;
+}
+
+static VOID
+TestDockControlCenterMediaState(HWND Flyout, HWND Session, UINT Dpi)
+{
+    ULONG *Playing, *Paused;
+    LONG PlayingSize, PausedSize, Changed = 0;
+
+    SendMessageW(Flyout, WM_TIMER, CONTROL_CENTER_MEDIA_TIMER, 0);
+    Playing = PrintControlCenterMediaButton(Flyout, Dpi, &PlayingSize);
+    SetPropW(Session, L"LiberNTMediaStatus", (HANDLE)(ULONG_PTR)5);
+    SendMessageW(Flyout, WM_TIMER, CONTROL_CENTER_MEDIA_TIMER, 0);
+    Paused = PrintControlCenterMediaButton(Flyout, Dpi, &PausedSize);
+    ok(Playing && Paused, "The control centre could not be printed\n");
+    ok(PlayingSize == PausedSize, "The play button of the control centre was %ld pixels wide while playing and %ld "
+       "once paused\n", PlayingSize, PausedSize);
+    for (LONG i = 0; Playing && Paused && PlayingSize == PausedSize && i < PausedSize * PausedSize; i++)
+        Changed += Playing[i] != Paused[i];
+    ok(Changed > 0, "The play button of the control centre's media card still shows pause after the session paused\n");
+    SetPropW(Session, L"LiberNTMediaStatus", (HANDLE)(ULONG_PTR)4);
+    if (Playing)
+        HeapFree(GetProcessHeap(), 0, Playing);
+    if (Paused)
+        HeapFree(GetProcessHeap(), 0, Paused);
+}
+
+static HWND
+CreateDockMediaSession(VOID)
+{
+    HWND Session = CreateWindowExW(0, L"LiberNTMediaSession", L"Blue Hour\nLiber Ensemble", 0, 0, 0, 0, 0, HWND_MESSAGE,
+                                   NULL, GetModuleHandleW(NULL), NULL);
+
+    if (Session)
+    {
+        SetPropW(Session, L"LiberNTMediaStatus", (HANDLE)(ULONG_PTR)4);
+        SetPropW(Session, L"LiberNTMediaTick", (HANDLE)(ULONG_PTR)GetTickCount());
+    }
+    return Session;
+}
+
+static VOID
+TestDockControlCenterMediaRelayout(HWND Flyout, HWND *pSession, UINT Dpi)
+{
+    RECT Open, Gone, Back;
+    LONG Card = MulDiv(76 + 8, Dpi, 96);
+
+    SendMessageW(Flyout, WM_TIMER, CONTROL_CENTER_MEDIA_TIMER, 0);
+    GetWindowRect(Flyout, &Open);
+    DestroyWindow(*pSession);
+    *pSession = NULL;
+    SendMessageW(Flyout, WM_TIMER, CONTROL_CENTER_MEDIA_TIMER, 0);
+    GetWindowRect(Flyout, &Gone);
+    ok(Gone.bottom - Gone.top == Open.bottom - Open.top - Card,
+       "Once its media session ended the control centre is %ld pixels high instead of %ld without the media card\n",
+       Gone.bottom - Gone.top, Open.bottom - Open.top - Card);
+    ok(Gone.bottom == Open.bottom, "The bottom of the control centre moved from %ld to %ld when its media card went "
+       "away\n", Open.bottom, Gone.bottom);
+    *pSession = CreateDockMediaSession();
+    ok(*pSession != NULL, "The media session could not be created again\n");
+    SendMessageW(Flyout, WM_TIMER, CONTROL_CENTER_MEDIA_TIMER, 0);
+    GetWindowRect(Flyout, &Back);
+    ok(Back.bottom - Back.top == Open.bottom - Open.top,
+       "Once a media session started again the control centre is %ld pixels high instead of %ld with the media card\n",
+       Back.bottom - Back.top, Open.bottom - Open.top);
+    ok(Back.bottom == Open.bottom, "The bottom of the control centre moved from %ld to %ld when its media card came "
+       "back\n", Open.bottom, Back.bottom);
+}
+
+#define CONTROL_CENTER_OUTPUT_KEY L"Software\\Wine\\Drivers\\wdmaud.drv"
+#define CONTROL_CENTER_AUDIO_TIMER 6
+#define CONTROL_CENTER_OUTPUT_ROWS 16
+
+typedef struct _SAVED_DEFAULT_OUTPUT
+{
+    LONG Error;
+    WCHAR Value[256];
+} SAVED_DEFAULT_OUTPUT;
+
+static LONG
+ReadDefaultOutput(PWSTR Buffer, DWORD Count)
+{
+    DWORD Size = Count * sizeof(WCHAR);
+    LONG Error = RegGetValueW(HKEY_CURRENT_USER, CONTROL_CENTER_OUTPUT_KEY, L"DefaultOutput", RRF_RT_REG_SZ, NULL,
+                              Buffer, &Size);
+
+    if (Error != ERROR_SUCCESS)
+        Buffer[0] = UNICODE_NULL;
+    return Error;
+}
+
+static BOOL
+WriteDefaultOutput(PCWSTR Value)
+{
+    HKEY Key;
+    LONG Error;
+
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, CONTROL_CENTER_OUTPUT_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) !=
+        ERROR_SUCCESS)
+        return FALSE;
+    if (Value)
+        Error = RegSetValueExW(Key, L"DefaultOutput", 0, REG_SZ, (const BYTE *)Value,
+                               (lstrlenW(Value) + 1) * sizeof(WCHAR));
+    else
+        Error = RegDeleteValueW(Key, L"DefaultOutput");
+    RegCloseKey(Key);
+    return Error == ERROR_SUCCESS || (!Value && Error == ERROR_FILE_NOT_FOUND);
+}
+
+static BOOL
+SaveDefaultOutput(SAVED_DEFAULT_OUTPUT *Saved)
+{
+    Saved->Error = ReadDefaultOutput(Saved->Value, _countof(Saved->Value));
+    return Saved->Error == ERROR_SUCCESS || Saved->Error == ERROR_FILE_NOT_FOUND;
+}
+
+static BOOL
+IsDefaultOutput(const SAVED_DEFAULT_OUTPUT *Saved)
+{
+    WCHAR Value[256];
+
+    return ReadDefaultOutput(Value, _countof(Value)) == Saved->Error && !wcscmp(Value, Saved->Value);
+}
+
+static VOID
+RestoreDefaultOutput(const SAVED_DEFAULT_OUTPUT *Saved)
+{
+    ok(WriteDefaultOutput(Saved->Error == ERROR_SUCCESS ? Saved->Value : NULL),
+       "The default output setting could not be restored\n");
+    ok(IsDefaultOutput(Saved), "The default output setting is not back to \"%ls\" (error %ld) after the test\n",
+       Saved->Value, Saved->Error);
+}
+
+static BOOL
+GetDefaultOutputId(IMMDeviceEnumerator *Enumerator, PWSTR Buffer, DWORD Count)
+{
+    IMMDevice *Device = NULL;
+    PWSTR Id = NULL;
+    BOOL Found = FALSE;
+
+    Buffer[0] = UNICODE_NULL;
+    if (SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(Enumerator, eRender, eMultimedia, &Device)) &&
+        SUCCEEDED(IMMDevice_GetId(Device, &Id)))
+        Found = (DWORD)lstrlenW(Id) < Count && lstrcpynW(Buffer, Id, Count) != NULL;
+    if (Id)
+        CoTaskMemFree(Id);
+    if (Device)
+        IMMDevice_Release(Device);
+    return Found;
+}
+
+static BOOL
+GetOutputId(IMMDeviceCollection *Outputs, UINT Index, PWSTR Buffer, DWORD Count)
+{
+    IMMDevice *Device = NULL;
+    PWSTR Id = NULL;
+    BOOL Found = FALSE;
+
+    Buffer[0] = UNICODE_NULL;
+    if (SUCCEEDED(IMMDeviceCollection_Item(Outputs, Index, &Device)) && SUCCEEDED(IMMDevice_GetId(Device, &Id)))
+        Found = (DWORD)lstrlenW(Id) < Count && lstrcpynW(Buffer, Id, Count) != NULL;
+    if (Id)
+        CoTaskMemFree(Id);
+    if (Device)
+        IMMDevice_Release(Device);
+    return Found;
+}
+
+static IPropertyStore *
+OpenOutputStore(IMMDeviceEnumerator *Enumerator, PCWSTR Id)
+{
+    IMMDevice *Device = NULL;
+    IPropertyStore *Store = NULL;
+
+    if (SUCCEEDED(IMMDeviceEnumerator_GetDevice(Enumerator, Id, &Device)) &&
+        FAILED(IMMDevice_OpenPropertyStore(Device, STGM_READWRITE, &Store)))
+        Store = NULL;
+    if (Device)
+        IMMDevice_Release(Device);
+    return Store;
+}
+
+static PSECURITY_DESCRIPTOR
+DenyDefaultOutputWrites(VOID)
+{
+    SID_IDENTIFIER_AUTHORITY World = { SECURITY_WORLD_SID_AUTHORITY };
+    SECURITY_DESCRIPTOR Descriptor;
+    ULONG Acl[32];
+    PSECURITY_DESCRIPTOR Saved = NULL;
+    PSID Everyone = NULL;
+    DWORD Size = 0;
+    BOOL Denied = FALSE;
+    HKEY Key;
+
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, CONTROL_CENTER_OUTPUT_KEY, 0, NULL, 0, READ_CONTROL | WRITE_DAC, NULL, &Key,
+                        NULL) != ERROR_SUCCESS)
+        return NULL;
+    if (RegGetKeySecurity(Key, DACL_SECURITY_INFORMATION, NULL, &Size) == ERROR_INSUFFICIENT_BUFFER)
+        Saved = HeapAlloc(GetProcessHeap(), 0, Size);
+    if (Saved && RegGetKeySecurity(Key, DACL_SECURITY_INFORMATION, Saved, &Size) == ERROR_SUCCESS &&
+        AllocateAndInitializeSid(&World, 1, SECURITY_WORLD_RID, 0, 0, 0, 0, 0, 0, 0, &Everyone) &&
+        InitializeAcl((PACL)Acl, sizeof(Acl), ACL_REVISION) &&
+        AddAccessAllowedAce((PACL)Acl, ACL_REVISION, KEY_READ | WRITE_DAC, Everyone) &&
+        InitializeSecurityDescriptor(&Descriptor, SECURITY_DESCRIPTOR_REVISION) &&
+        SetSecurityDescriptorDacl(&Descriptor, TRUE, (PACL)Acl, FALSE))
+        Denied = RegSetKeySecurity(Key, DACL_SECURITY_INFORMATION, &Descriptor) == ERROR_SUCCESS;
+    if (Everyone)
+        FreeSid(Everyone);
+    RegCloseKey(Key);
+    if (!Denied && Saved)
+    {
+        HeapFree(GetProcessHeap(), 0, Saved);
+        Saved = NULL;
+    }
+    return Saved;
+}
+
+static BOOL
+AllowDefaultOutputWrites(PSECURITY_DESCRIPTOR Saved)
+{
+    HKEY Key;
+    BOOL Allowed = FALSE;
+
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, CONTROL_CENTER_OUTPUT_KEY, 0, WRITE_DAC, &Key) == ERROR_SUCCESS)
+    {
+        Allowed = RegSetKeySecurity(Key, DACL_SECURITY_INFORMATION, Saved) == ERROR_SUCCESS;
+        RegCloseKey(Key);
+    }
+    HeapFree(GetProcessHeap(), 0, Saved);
+    return Allowed;
+}
+
+static ULONG *
+PrintFlyoutStrip(HWND Flyout, LONG Left, LONG Top, LONG Cx, LONG Cy)
+{
+    RECT Client;
+    HBITMAP Bitmap = NULL;
+    ULONG *Bits, *Strip;
+
+    UpdateWindow(Flyout);
+    if (Left < 0 || Top < 0 || Cx <= 0 || Cy <= 0 || !GetClientRect(Flyout, &Client) || Left + Cx > Client.right ||
+        Top + Cy > Client.bottom)
+        return NULL;
+    Bits = PrintLauncher(Flyout, &Client, &Bitmap);
+    Strip = Bits ? (ULONG *)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)Cx * (SIZE_T)Cy * sizeof(ULONG)) : NULL;
+    for (LONG Y = 0; Strip && Y < Cy; Y++)
+    {
+        for (LONG X = 0; X < Cx; X++)
+            Strip[Y * Cx + X] = Bits[(Top + Y) * Client.right + Left + X] & 0xFFFFFF;
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    return Strip;
+}
+
+static LONG
+FlyoutHeight(HWND Flyout)
+{
+    RECT Rect = { 0 };
+
+    GetWindowRect(Flyout, &Rect);
+    return Rect.bottom - Rect.top;
+}
+
+static VOID
+OpenControlCenterOutputs(HWND Flyout, LONG Width, LONG SoundTop, UINT Dpi)
+{
+    ClickClient(Flyout, Width - MulDiv(12 + 12 + 8, Dpi, 96), SoundTop + MulDiv(10 + 9, Dpi, 96));
+}
+
+static POINT
+ControlCenterOutputRow(LONG Width, LONG SoundTop, UINT Row, UINT Dpi)
+{
+    POINT Point = { Width / 2, SoundTop + MulDiv(74 + 18, Dpi, 96) + (LONG)Row * MulDiv(36, Dpi, 96) };
+
+    return Point;
+}
+
+static UINT
+ControlCenterOutputRows(const RECT *Work, LONG Height, UINT Count, UINT Dpi)
+{
+    LONG Row = MulDiv(36, Dpi, 96), Free = Work->bottom - Work->top - MulDiv(4 + 12, Dpi, 96) - Height;
+    UINT Rows = Free >= Row ? (UINT)(Free / Row) : 0;
+
+    return min(Rows, min(Count, CONTROL_CENTER_OUTPUT_ROWS));
+}
+
+static VOID
+TestDockControlCenterOutputRefused(HWND Flyout, LONG Width, LONG Height, LONG SoundTop, IMMDeviceEnumerator *Enumerator,
+                                   PCWSTR Default, PCWSTR Chosen, UINT Row, UINT Dpi)
+{
+    static WCHAR Marker[] = L"Refused Output";
+    IPropertyStore *Store = OpenOutputStore(Enumerator, Chosen);
+    PROPVARIANT Saved, Value;
+    SAVED_DEFAULT_OUTPUT Setting;
+    PSECURITY_DESCRIPTOR Allowed;
+    WCHAR Now[256];
+    LONG Left = MulDiv(12 + 12 + 60, Dpi, 96), Top = SoundTop + MulDiv(10, Dpi, 96);
+    LONG Cx = Width - MulDiv(12 + 12 + 20 + 4, Dpi, 96) - Left, Cy = MulDiv(18, Dpi, 96), Changed = 0;
+    ULONG *Before = NULL, *After = NULL;
+    POINT Point = ControlCenterOutputRow(Width, SoundTop, Row, Dpi);
+
+    PropVariantInit(&Saved);
+    if (!Store || FAILED(Store->lpVtbl->GetValue(Store, &PKEY_Device_DeviceDesc, &Saved)) || Saved.vt != VT_LPWSTR ||
+        !SaveDefaultOutput(&Setting))
+    {
+        skip("No writable output description, a refused output choice is not checked\n");
+        PropVariantClear(&Saved);
+        if (Store)
+            Store->lpVtbl->Release(Store);
+        return;
+    }
+    Before = PrintFlyoutStrip(Flyout, Left, Top, Cx, Cy);
+    PropVariantInit(&Value);
+    Value.vt = VT_LPWSTR;
+    Value.pwszVal = Marker;
+    ok(SUCCEEDED(Store->lpVtbl->SetValue(Store, &PKEY_Device_DeviceDesc, &Value)),
+       "The description of output %ls could not be changed\n", Chosen);
+    Allowed = DenyDefaultOutputWrites();
+    ok(Allowed != NULL, "Writes to the default output setting could not be refused\n");
+    if (Allowed)
+    {
+        OpenControlCenterOutputs(Flyout, Width, SoundTop, Dpi);
+        ClickClient(Flyout, Point.x, Point.y);
+        ok(AllowDefaultOutputWrites(Allowed), "Writes to the default output setting could not be allowed again\n");
+        After = PrintFlyoutStrip(Flyout, Left, Top, Cx, Cy);
+        ok(Before && After, "The control centre could not be printed\n");
+        for (LONG i = 0; Before && After && i < Cx * Cy; i++)
+            Changed += Before[i] != After[i];
+        ok(Changed == 0, "The control centre names an output it could not make the default, %ld pixels of the output "
+           "name changed\n", Changed);
+        ok(IsDefaultOutput(&Setting), "A refused write changed the default output setting\n");
+        ok(GetDefaultOutputId(Enumerator, Now, _countof(Now)) && !wcscmp(Now, Default),
+           "The default output is %ls after a refused choice instead of %ls\n", Now, Default);
+        ok(FlyoutHeight(Flyout) == Height, "The output list of the control centre stayed open after a refused choice "
+           "(%ld pixels high instead of %ld)\n", FlyoutHeight(Flyout), Height);
+    }
+    ok(SUCCEEDED(Store->lpVtbl->SetValue(Store, &PKEY_Device_DeviceDesc, &Saved)),
+       "The description of output %ls could not be restored\n", Chosen);
+    if (Before)
+        HeapFree(GetProcessHeap(), 0, Before);
+    if (After)
+        HeapFree(GetProcessHeap(), 0, After);
+    PropVariantClear(&Saved);
+    Store->lpVtbl->Release(Store);
+}
+
+static VOID
+TestDockControlCenterOutputScroll(HWND Flyout, LONG Width, LONG Height, LONG SoundTop, IMMDeviceCollection *Outputs,
+                                  UINT Rows, UINT Dpi)
+{
+    WCHAR First[256], Last[256], Written[256];
+    RECT Work, Small, Rect;
+    LONG Row = MulDiv(36, Dpi, 96);
+    POINT Point = ControlCenterOutputRow(Width, SoundTop, 0, Dpi), Screen = Point;
+
+    if (Rows < 2 || !GetOutputId(Outputs, 0, First, _countof(First)) ||
+        !GetOutputId(Outputs, Rows - 1, Last, _countof(Last)) || !SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0))
+    {
+        skip("Fewer than two audio outputs, the scrolling of the control centre's output list is not checked\n");
+        return;
+    }
+    Small = Work;
+    Small.top = Work.bottom - Height - MulDiv(4 + 12, Dpi, 96) - Row / 2;
+    if (!SystemParametersInfoW(SPI_SETWORKAREA, 0, &Small, 0))
+    {
+        ok(0, "The work area could not be reduced below one output row\n");
+        return;
+    }
+    OpenControlCenterOutputs(Flyout, Width, SoundTop, Dpi);
+    if (GetWindowRect(Flyout, &Rect))
+    {
+        ok(Rect.bottom - Rect.top == Height, "With no room for an output row the control centre grew from %ld to %ld\n",
+           Height, Rect.bottom - Rect.top);
+        ok(Rect.top >= Small.top, "The control centre starts at %ld, above the work area at %ld\n", Rect.top, Small.top);
+        if (Rect.bottom - Rect.top > Height)
+            OpenControlCenterOutputs(Flyout, Width, SoundTop, Dpi);
+    }
+    else
+        ok(0, "Could not read the control centre bounds\n");
+
+    Small.top -= Row;
+    if (!SystemParametersInfoW(SPI_SETWORKAREA, 0, &Small, 0))
+    {
+        ok(0, "The work area could not be set to fit one output row\n");
+        goto Restore;
+    }
+    OpenControlCenterOutputs(Flyout, Width, SoundTop, Dpi);
+    GetWindowRect(Flyout, &Rect);
+    ok(Rect.bottom - Rect.top == Height + Row, "In a work area with room for one output row, the output list of the "
+       "control centre made it %ld pixels high instead of %ld\n", Rect.bottom - Rect.top, Height + Row);
+    ok(Rect.top >= Small.top, "The control centre starts at %ld, above the work area at %ld\n", Rect.top, Small.top);
+    ClickClient(Flyout, Point.x, Point.y);
+    ok(ReadDefaultOutput(Written, _countof(Written)) == ERROR_SUCCESS && !wcscmp(Written, First),
+       "The first row of the control centre's output list chose %ls instead of the first output %ls\n", Written, First);
+    OpenControlCenterOutputs(Flyout, Width, SoundTop, Dpi);
+    ClientToScreen(Flyout, &Screen);
+    for (UINT i = 1; i < Rows; i++)
+        SendMessageW(Flyout, WM_MOUSEWHEEL, MAKEWPARAM(0, (WORD)-WHEEL_DELTA), MAKELPARAM(Screen.x, Screen.y));
+    ClickClient(Flyout, Point.x, Point.y);
+    ok(ReadDefaultOutput(Written, _countof(Written)) == ERROR_SUCCESS && !wcscmp(Written, Last),
+       "Scrolled to its end, the first row of the control centre's output list chose %ls instead of output %u, %ls\n",
+       Written, Rows - 1, Last);
+    ok(FlyoutHeight(Flyout) == Height, "The output list of the control centre stayed open after an output was chosen "
+       "(%ld pixels high instead of %ld)\n", FlyoutHeight(Flyout), Height);
+
+Restore:
+    ok(SystemParametersInfoW(SPI_SETWORKAREA, 0, &Work, 0), "The work area could not be restored\n");
+}
+
+static VOID
+TestDockControlCenterOutputs(HWND Flyout, LONG Width, LONG Height, LONG SoundTop, UINT Dpi)
+{
+    IMMDeviceEnumerator *Enumerator = NULL;
+    IMMDeviceCollection *Outputs = NULL;
+    SAVED_DEFAULT_OUTPUT Saved;
+    WCHAR Default[256], Chosen[256], Id[256], Written[256];
+    UINT Count = 0, Rows = 0, Target = 0;
+    LONG Row = MulDiv(36, Dpi, 96);
+    BOOL bCom = SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
+    RECT Rect = { 0 }, Work;
+    POINT Point;
+
+    if (FAILED(CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER, &IID_IMMDeviceEnumerator,
+                                (void **)&Enumerator)) ||
+        FAILED(IMMDeviceEnumerator_EnumAudioEndpoints(Enumerator, eRender, DEVICE_STATE_ACTIVE, &Outputs)) ||
+        FAILED(IMMDeviceCollection_GetCount(Outputs, &Count)) || Count == 0 ||
+        !GetDefaultOutputId(Enumerator, Default, _countof(Default)) ||
+        !SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0))
+    {
+        skip("No active audio output, the control centre's output list is not checked\n");
+        Count = 0;
+    }
+    else if (!SaveDefaultOutput(&Saved))
+    {
+        skip("The default output setting cannot be read (error %ld), the control centre's output list is not "
+             "checked\n", Saved.Error);
+        Count = 0;
+    }
+    Rows = Count ? ControlCenterOutputRows(&Work, Height, Count, Dpi) : 0;
+    Chosen[0] = UNICODE_NULL;
+    for (UINT i = 0; i < Rows && !Chosen[0]; i++)
+    {
+        if (GetOutputId(Outputs, i, Id, _countof(Id)) && (Count == 1 || wcscmp(Id, Default) != 0))
+        {
+            Target = i;
+            lstrcpynW(Chosen, Id, _countof(Chosen));
+        }
+    }
+    if (Count)
+    {
+        SendMessageW(Flyout, WM_TIMER, CONTROL_CENTER_AUDIO_TIMER, 0);
+        ok(FlyoutHeight(Flyout) == Height, "The control centre is %ld pixels high once its sound state is read, "
+           "instead of %ld\n", FlyoutHeight(Flyout), Height);
+    }
+    if (Count > 1 && Chosen[0])
+        TestDockControlCenterOutputRefused(Flyout, Width, Height, SoundTop, Enumerator, Default, Chosen, Target, Dpi);
+    if (Count && Chosen[0])
+    {
+        OpenControlCenterOutputs(Flyout, Width, SoundTop, Dpi);
+        GetWindowRect(Flyout, &Rect);
+        ok(Rect.bottom - Rect.top == Height + (LONG)Rows * Row,
+           "Clicking the sound output of the control centre left it %ld pixels high instead of %ld with a row for %u of "
+           "its %u outputs\n", Rect.bottom - Rect.top, Height + (LONG)Rows * Row, Rows, Count);
+        ok(Rect.top >= Work.top, "The output list moved the control centre to %ld, above the work area at %ld\n",
+           Rect.top, Work.top);
+    }
+    if (Count && Chosen[0] && Rect.bottom - Rect.top == Height + (LONG)Rows * Row)
+    {
+        Point = ControlCenterOutputRow(Width, SoundTop, Target, Dpi);
+        ClickClient(Flyout, Point.x, Point.y);
+        ok(FlyoutHeight(Flyout) == Height, "The output list of the control centre stayed open after an output was "
+           "chosen (%ld pixels high instead of %ld)\n", FlyoutHeight(Flyout), Height);
+        ok(ReadDefaultOutput(Written, _countof(Written)) == ERROR_SUCCESS && !wcscmp(Written, Chosen),
+           "Choosing output %u of the control centre made %ls the default output instead of %ls\n", Target,
+           Written[0] ? Written : L"no device", Chosen);
+        ok(GetDefaultOutputId(Enumerator, Default, _countof(Default)) && !wcscmp(Default, Chosen),
+           "The default audio output is %ls after output %u (%ls) was chosen in the control centre\n", Default, Target,
+           Chosen);
+    }
+    if (Count)
+    {
+        TestDockControlCenterOutputScroll(Flyout, Width, Height, SoundTop, Outputs, min(Count, CONTROL_CENTER_OUTPUT_ROWS),
+                                          Dpi);
+        RestoreDefaultOutput(&Saved);
+    }
+    if (Outputs)
+        IMMDeviceCollection_Release(Outputs);
+    if (Enumerator)
+        IMMDeviceEnumerator_Release(Enumerator);
+    if (bCom)
+        CoUninitialize();
+}
+
+static VOID
+ChooseControlCenterOutput(HWND Flyout, LONG Width, LONG SoundTop, UINT Index, UINT Dpi)
+{
+    POINT Point = ControlCenterOutputRow(Width, SoundTop, Index, Dpi);
+
+    OpenControlCenterOutputs(Flyout, Width, SoundTop, Dpi);
+    ClickClient(Flyout, Point.x, Point.y);
+}
+
+static BOOL
+OutputNameContains(IMMDeviceEnumerator *Enumerator, PCWSTR Id, PCWSTR Text)
+{
+    IMMDevice *Device = NULL;
+    IPropertyStore *Store = NULL;
+    PROPVARIANT Name;
+    BOOL Found = FALSE;
+
+    PropVariantInit(&Name);
+    if (SUCCEEDED(IMMDeviceEnumerator_GetDevice(Enumerator, Id, &Device)) &&
+        SUCCEEDED(IMMDevice_OpenPropertyStore(Device, STGM_READ, &Store)) &&
+        SUCCEEDED(Store->lpVtbl->GetValue(Store, &PKEY_Device_FriendlyName, &Name)) && Name.vt == VT_LPWSTR)
+        Found = wcsstr(Name.pwszVal, Text) != NULL;
+    PropVariantClear(&Name);
+    if (Store)
+        Store->lpVtbl->Release(Store);
+    if (Device)
+        IMMDevice_Release(Device);
+    return Found;
+}
+
+static LONG
+CountChangedPixels(const ULONG *Before, const ULONG *After, LONG Count)
+{
+    LONG Changed = 0;
+
+    for (LONG i = 0; Before && After && i < Count; i++)
+        Changed += Before[i] != After[i];
+    return Changed;
+}
+
+static VOID
+TestDockControlCenterLongOutputName(HWND Flyout, LONG Width, LONG SoundTop, UINT Dpi)
+{
+    static WCHAR LongName[] = L"Digital Audio Output With A Deliberately Long Endpoint Description";
+    IMMDeviceEnumerator *Enumerator = NULL;
+    IMMDeviceCollection *Outputs = NULL;
+    IPropertyStore *Store = NULL;
+    SAVED_DEFAULT_OUTPUT Setting;
+    PROPVARIANT Saved, Value, Restored;
+    WCHAR Default[256], Id[256], Written[256];
+    UINT Count = 0, Index;
+    LONG Left = MulDiv(12 + 12, Dpi, 96), Top = SoundTop + MulDiv(10, Dpi, 96);
+    LONG Cx = MulDiv(40, Dpi, 96), Cy = MulDiv(18, Dpi, 96);
+    LONG NameLeft = MulDiv(12 + 12 + 60, Dpi, 96), NameCx = Width - MulDiv(12 + 12 + 20 + 4, Dpi, 96) - NameLeft;
+    ULONG *Title, *Name, *LongTitle, *LongNameStrip;
+    BOOL bCom = SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
+
+    PropVariantInit(&Saved);
+    PropVariantInit(&Restored);
+    if (SUCCEEDED(CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER, &IID_IMMDeviceEnumerator,
+                                   (void **)&Enumerator)) &&
+        GetDefaultOutputId(Enumerator, Default, _countof(Default)) &&
+        SUCCEEDED(IMMDeviceEnumerator_EnumAudioEndpoints(Enumerator, eRender, DEVICE_STATE_ACTIVE, &Outputs)) &&
+        SUCCEEDED(IMMDeviceCollection_GetCount(Outputs, &Count)))
+        Store = OpenOutputStore(Enumerator, Default);
+    if (!Store || FAILED(Store->lpVtbl->GetValue(Store, &PKEY_Device_DeviceDesc, &Saved)) || Saved.vt != VT_LPWSTR ||
+        !SaveDefaultOutput(&Setting))
+    {
+        skip("No writable audio output description, the output name of the control centre is not checked\n");
+        Count = 0;
+    }
+    for (Index = 0; Index < Count && Index < CONTROL_CENTER_OUTPUT_ROWS; Index++)
+    {
+        if (GetOutputId(Outputs, Index, Id, _countof(Id)) && !wcscmp(Id, Default))
+            break;
+    }
+    if (Index < Count && Index < CONTROL_CENTER_OUTPUT_ROWS)
+    {
+        ChooseControlCenterOutput(Flyout, Width, SoundTop, Index, Dpi);
+        Title = PrintFlyoutStrip(Flyout, Left, Top, Cx, Cy);
+        Name = PrintFlyoutStrip(Flyout, NameLeft, Top, NameCx, Cy);
+        PropVariantInit(&Value);
+        Value.vt = VT_LPWSTR;
+        Value.pwszVal = LongName;
+        ok(SUCCEEDED(Store->lpVtbl->SetValue(Store, &PKEY_Device_DeviceDesc, &Value)),
+           "The description of the default output could not be changed\n");
+        ok(OutputNameContains(Enumerator, Default, LongName), "The name of the default output does not carry the "
+           "description \"%ls\"\n", LongName);
+        ChooseControlCenterOutput(Flyout, Width, SoundTop, Index, Dpi);
+        LongTitle = PrintFlyoutStrip(Flyout, Left, Top, Cx, Cy);
+        LongNameStrip = PrintFlyoutStrip(Flyout, NameLeft, Top, NameCx, Cy);
+        ok(ReadDefaultOutput(Written, _countof(Written)) == ERROR_SUCCESS && !wcscmp(Written, Default),
+           "Choosing output %u of the control centre made %ls the default output instead of %ls\n", Index,
+           Written[0] ? Written : L"no device", Default);
+        ok(Title && Name && LongTitle && LongNameStrip, "The control centre could not be printed\n");
+        ok(CountChangedPixels(Name, LongNameStrip, NameCx * Cy) > 0,
+           "The control centre still shows the previous output name after the description became \"%ls\"\n", LongName);
+        ok(CountChangedPixels(Title, LongTitle, Cx * Cy) == 0,
+           "The output name \"%ls\" is drawn over the title of the control centre's sound card, %ld of its pixels "
+           "changed\n", LongName, CountChangedPixels(Title, LongTitle, Cx * Cy));
+        ok(SUCCEEDED(Store->lpVtbl->SetValue(Store, &PKEY_Device_DeviceDesc, &Saved)),
+           "The description of the default output could not be restored\n");
+        ok(SUCCEEDED(Store->lpVtbl->GetValue(Store, &PKEY_Device_DeviceDesc, &Restored)) && Restored.vt == VT_LPWSTR &&
+               !wcscmp(Restored.pwszVal, Saved.pwszVal),
+           "The description of the default output is not back to \"%ls\"\n", Saved.pwszVal);
+        ChooseControlCenterOutput(Flyout, Width, SoundTop, Index, Dpi);
+        RestoreDefaultOutput(&Setting);
+        if (Title)
+            HeapFree(GetProcessHeap(), 0, Title);
+        if (Name)
+            HeapFree(GetProcessHeap(), 0, Name);
+        if (LongTitle)
+            HeapFree(GetProcessHeap(), 0, LongTitle);
+        if (LongNameStrip)
+            HeapFree(GetProcessHeap(), 0, LongNameStrip);
+    }
+    PropVariantClear(&Restored);
+    PropVariantClear(&Saved);
+    if (Store)
+        Store->lpVtbl->Release(Store);
+    if (Outputs)
+        IMMDeviceCollection_Release(Outputs);
+    if (Enumerator)
+        IMMDeviceEnumerator_Release(Enumerator);
+    if (bCom)
+        CoUninitialize();
+}
+
 static VOID
 TestTaskbarDockControlCenter(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
 {
@@ -8188,7 +8911,14 @@ TestTaskbarDockControlCenter(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
             ok(g_cMediaCommands == 1 && g_MediaCommands[0] == APPCOMMAND_MEDIA_PLAY_PAUSE,
                "The play button of the control centre's media card sent %u commands, the first %u\n", g_cMediaCommands,
                g_cMediaCommands ? g_MediaCommands[0] : 0);
+            TestDockControlCenterMediaState(Flyout, Session, Dpi);
+            TestDockControlCenterMediaRelayout(Flyout, &Session, Dpi);
         }
+        TestDockControlCenterOutputs(Flyout, Width, Height,
+                                     MulDiv(12 + 150 + 8, Dpi, 96) + (Height == Tiles + Display ? Display : 0), Dpi);
+        TestDockControlCenterLongOutputName(Flyout, Width,
+                                            MulDiv(12 + 150 + 8, Dpi, 96) + (Height == Tiles + Display ? Display : 0),
+                                            Dpi);
     }
     SendMessageW(Tray, WM_HOTKEY, 0x20a, MAKELPARAM(MOD_WIN, 'A'));
     if (Session)

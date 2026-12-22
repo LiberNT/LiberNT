@@ -9,6 +9,7 @@
 #include "settings.h"
 #include "networkview.h"
 #include "arrangectl.h"
+#include "refreshgate.h"
 #include "shadow.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -43,6 +44,7 @@ using namespace ShellFrame;
 #define TIMER_SCROLL 3
 #define WM_SETTINGS_CONTROL (WM_APP + 16)
 #define WM_SETTINGS_NAVIGATE (WM_APP + 17)
+#define WM_SETTINGS_DEFERRED_REFRESH (WM_APP + 18)
 
 HINSTANCE Instance;
 
@@ -354,7 +356,25 @@ public:
 
     void Refresh() override
     {
+        if (!SettingsShouldRebuildNow(m_Menu != NULL, &m_DeferredRefresh))
+            return;
         Rebuild(FALSE);
+    }
+
+    bool NextMessage(MSG &msg)
+    {
+        while (!m_Apps.Events.empty())
+        {
+            DWORD count = (DWORD)m_Apps.Events.size();
+            DWORD result = MsgWaitForMultipleObjectsEx(count, m_Apps.Events.data(), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if (result < WAIT_OBJECT_0 + count)
+                Rebuild(FALSE);
+            else if (result == WAIT_FAILED)
+                break;
+            else if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+                return msg.message != WM_QUIT;
+        }
+        return GetMessageW(&msg, NULL, 0, 0) > 0;
     }
 
     void Open(PageId page, const std::wstring &param) override
@@ -715,7 +735,7 @@ protected:
                 if ((HWND)lParam == m_NavButtons.Window() && LOWORD(wParam) == IDC_FORWARD)
                     GoForward();
                 if (index >= 0 && HIWORD(wParam) == BN_CLICKED)
-                    PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, index, 0);
+                    PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, (WPARAM)lParam, 0);
                 if (HIWORD(wParam) == BN_CLICKED && CrumbIndex((HWND)lParam) >= 0)
                     PostMessageW(m_hwnd, WM_SETTINGS_NAVIGATE, (WPARAM)m_CrumbPages[CrumbIndex((HWND)lParam)], 0);
                 if (index >= 0 && (HIWORD(wParam) == CBN_SELENDOK ||
@@ -725,7 +745,7 @@ protected:
                     if (selection != CB_ERR && selection != m_Controls[index].Committed)
                     {
                         m_Controls[index].Committed = selection;
-                        PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, index, selection);
+                        PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, (WPARAM)lParam, selection);
                     }
                 }
                 if (index >= 0 && HIWORD(wParam) == CBN_SELENDCANCEL)
@@ -733,7 +753,7 @@ protected:
                 if (index >= 0 && (HIWORD(wParam) == ACN_SELECT || HIWORD(wParam) == ACN_MOVED) &&
                     TakeArrangement(index, HIWORD(wParam) == ACN_MOVED))
                 {
-                    PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, index, 0);
+                    PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, (WPARAM)lParam, 0);
                 }
                 if (index >= 0 && HIWORD(wParam) == ACN_DRAGDONE && m_RebuildWaiting)
                     SetTimer(m_hwnd, TIMER_SETTING, USER_TIMER_MINIMUM, NULL);
@@ -867,7 +887,11 @@ protected:
                     UpdateTheme();
                 break;
             case WM_SETTINGS_CONTROL:
-                ActivateControl((int)wParam, (int)lParam);
+                ActivateControl(ControlIndex((HWND)wParam), (int)lParam);
+                return 0;
+            case WM_SETTINGS_DEFERRED_REFRESH:
+                if (SettingsTakeDeferredRefresh(m_Menu != NULL, &m_DeferredRefresh))
+                    Rebuild(FALSE);
                 return 0;
             case WM_TIMER:
                 if (wParam == TIMER_SCROLL)
@@ -879,7 +903,7 @@ protected:
                 {
                     KillTimer(m_hwnd, wParam);
                     if (!NetworkEditor())
-                        Rebuild(FALSE);
+                        Refresh();
                     return 0;
                 }
                 break;
@@ -969,6 +993,7 @@ protected:
                 return result;
             }
             case WM_DESTROY:
+                m_Apps.Reset(false);
                 RemovePropW(m_hwnd, UXTHEME_PROP_STABLE_DARK_FRAME);
                 if (m_AddressNotify)
                     CancelMibChangeNotify2(m_AddressNotify);
@@ -1224,6 +1249,9 @@ private:
         PageBuilder page(this, m_Param, false);
         int focusPlace = -1, focusAction = -1, focus = ControlIndex(GetFocus());
 
+        m_DeferredRefresh = 0;
+        CloseMenu(-1);
+
         if (focus >= 0)
         {
             focusPlace = m_Controls[focus].Place;
@@ -1231,6 +1259,7 @@ private:
         }
         DestroyControls();
         FreeImages();
+        m_Apps.Reset(m_Page == PageId::InstalledApps);
         if (m_Page == PageId::Search)
             BuildSearch(page);
         else if (info && info->Build)
@@ -3729,7 +3758,10 @@ private:
         else
             NotifySelect(owner, CBN_SELENDCANCEL);
         NotifySelect(owner, CBN_CLOSEUP);
-        RedrawWindow(owner, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        if (IsWindow(owner))
+            RedrawWindow(owner, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        if (m_DeferredRefresh)
+            PostMessageW(m_hwnd, WM_SETTINGS_DEFERRED_REFRESH, 0, 0);
     }
 
     static void NotifySelect(HWND select, WORD code)
@@ -4919,7 +4951,7 @@ private:
 
         if (code == TB_ENDTRACK)
         {
-            PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, index, value);
+            PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, (WPARAM)m_Controls[index].Window, value);
             return;
         }
         if (value == row.Position)
@@ -5257,6 +5289,7 @@ private:
     BOOL m_Admin = FALSE;
     int m_NameHeight = 0;
     int m_AccountTextHeight = 0;
+    InstalledAppsWatch m_Apps;
     HANDLE m_AddressNotify = NULL;
     HANDLE m_InterfaceNotify = NULL;
     HANDLE m_Wlan = NULL;
@@ -5273,6 +5306,7 @@ private:
     HICON m_BigIcon;
     WCHAR m_User[UNLEN + 1];
     bool m_IndexReady;
+    int m_DeferredRefresh = 0;
 };
 
 static void
@@ -5606,7 +5640,7 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
     }
     if (focusHome)
         window.FocusInitialSearch();
-    while (GetMessageW(&msg, NULL, 0, 0))
+    while (window.NextMessage(msg))
     {
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_TAB && IsDialogMessageW(window.Window(), &msg))
             continue;
