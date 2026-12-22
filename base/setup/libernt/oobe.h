@@ -26,6 +26,7 @@ typedef struct _OOBE_APP
     BOOL Unattended;
     BOOL Selected;
     BOOL SoftwareGraphics;
+    BOOL RestartRequired;
     DWORD Result;
     ULONG LanguageCount;
     LANGID Languages[8];
@@ -119,6 +120,11 @@ InstallOobeApps(
     _In_ ULONG Count,
     _In_ BOOL UnattendedOnly,
     _In_opt_ HWND Notify);
+
+DWORD
+OobeNormalizeInstallResult(
+    _Inout_ POOBE_APP App,
+    _In_ DWORD Code);
 
 VOID
 OobeResultText(

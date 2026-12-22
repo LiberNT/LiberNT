@@ -9,6 +9,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/base/setup/libernt/apps.c
     ${REACTOS_SOURCE_DIR}/base/setup/libernt/license.c
     Choice.c
+    InstallResult.c
     License.c
     testlist.c)
 

@@ -362,6 +362,7 @@
 #define IDS_LICENSE_ACCEPT          5644
 #define IDS_LICENSE_DECLINE         5645
 #define IDS_OOBE_APP_SUBSTITUTED    5646
+#define IDS_OOBE_RESTART_REQUIRED   5647
 
 #define IDS_TYPETITLE               5700
 #define IDS_TYPESUBTITLE            5701

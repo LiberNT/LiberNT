@@ -304,6 +304,7 @@ BEGIN
     IDS_LICENSE_ACCEPT "Accept"
     IDS_LICENSE_DECLINE "Don't accept"
     IDS_OOBE_APP_SUBSTITUTED "%s was not installed. %s was installed instead."
+    IDS_OOBE_RESTART_REQUIRED "Restart to finish installing optional components."
 END
 
 /* Progress Strings */
