@@ -4545,15 +4545,30 @@ CCabinetWindow::CommandEnabled(CabinetCommand command)
         case CabinetCommand::Copy:
         case CabinetCommand::Rename:
         case CabinetCommand::Delete:
+        {
+            SFGAOF attribute = command == CabinetCommand::Cut ? SFGAO_CANMOVE :
+                               command == CabinetCommand::Copy ? SFGAO_CANCOPY :
+                               command == CabinetCommand::Rename ? SFGAO_CANRENAME : SFGAO_CANDELETE;
+            SFGAOF attributes = 0;
+            IShellItemArray *items = NULL;
+
             view = CurrentView();
             if (view && SUCCEEDED(view->QueryInterface(IID_PPV_ARG(IFolderView, &folderView))))
             {
                 folderView->ItemCount(SVGIO_SELECTION, &selected);
+                if ((command == CabinetCommand::Rename ? selected == 1 : selected > 0) &&
+                    SUCCEEDED(folderView->Items(SVGIO_SELECTION, IID_PPV_ARG(IShellItemArray, &items))) && items)
+                {
+                    if (FAILED(items->GetAttributes(SIATTRIBFLAGS_AND, attribute, &attributes)))
+                        attributes = 0;
+                    items->Release();
+                }
                 folderView->Release();
             }
             if (view)
                 view->Release();
-            return command == CabinetCommand::Rename ? selected == 1 : selected > 0;
+            return (attributes & attribute) != 0;
+        }
         case CabinetCommand::Paste:
             return IsClipboardFormatAvailable(CF_HDROP) ||
                    IsClipboardFormatAvailable(RegisterClipboardFormatW(CFSTR_SHELLIDLIST));
