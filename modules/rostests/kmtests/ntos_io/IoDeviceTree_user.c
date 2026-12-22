@@ -229,12 +229,11 @@ IsNullDriverDevice(
     return !(Flags & (CONFIGFLAG_REINSTALL | CONFIGFLAG_FAILEDINSTALL));
 }
 
-/* A bus-reported device left needing install was offered to user mode: its install or its failure gave it a class */
+/* A bus-reported device left needing install was offered to user mode, which marked it as failed; Windows 11 gives it no class */
 static VOID CheckInstallOffered(PCWSTR Id, DEVINST Device, DEVINST Root)
 {
-    ULONG Status = 0, Problem = 0;
-    WCHAR Guid[64];
-    ULONG Size = sizeof(Guid);
+    ULONG Status = 0, Problem = 0, Flags = 0;
+    ULONG Size = sizeof(Flags);
     DEVINST Parent;
 
     if (CM_Get_DevNode_Status(&Status, &Problem, Device, 0) != CR_SUCCESS || !(Status & DN_HAS_PROBLEM) ||
@@ -243,8 +242,39 @@ static VOID CheckInstallOffered(PCWSTR Id, DEVINST Device, DEVINST Root)
         return;
     }
 
-    ok(CM_Get_DevNode_Registry_PropertyW(Device, CM_DRP_CLASSGUID, NULL, Guid, &Size, 0) == CR_SUCCESS,
-       "%ls needs install and was not offered to user mode\n", Id);
+    ok(CM_Get_DevNode_Registry_PropertyW(Device, CM_DRP_CONFIGFLAGS, NULL, &Flags, &Size, 0) == CR_SUCCESS &&
+       (Flags & CONFIGFLAG_FAILEDINSTALL),
+       "%ls needs install and was not offered to user mode (flags 0x%lx)\n", Id, Flags);
+}
+
+/* FALSE only when the whole hardware description was read and has no "ACPI BIOS" adapter */
+static BOOLEAN MachineHasAcpi(VOID)
+{
+    WCHAR Name[16], Identifier[32];
+    BOOLEAN Acpi = FALSE;
+    HKEY System, Adapters;
+    DWORD Index, Length;
+    LONG Error;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System", 0, KEY_READ, &System) != ERROR_SUCCESS)
+        return TRUE;
+    Error = RegOpenKeyExW(System, L"MultifunctionAdapter", 0, KEY_READ, &Adapters);
+    RegCloseKey(System);
+    if (Error != ERROR_SUCCESS)
+        return Error != ERROR_FILE_NOT_FOUND;
+
+    for (Index = 0; !Acpi; Index++)
+    {
+        Length = RTL_NUMBER_OF(Name);
+        Error = RegEnumKeyExW(Adapters, Index, Name, &Length, NULL, NULL, NULL, NULL);
+        if (Error != ERROR_SUCCESS)
+            break;
+        Length = sizeof(Identifier);
+        Error = RegGetValueW(Adapters, Name, L"Identifier", RRF_RT_REG_SZ, NULL, Identifier, &Length);
+        Acpi = (Error == ERROR_SUCCESS) ? wcscmp(Identifier, L"ACPI BIOS") == 0 : Error != ERROR_MORE_DATA;
+    }
+    RegCloseKey(Adapters);
+    return Acpi || Error != ERROR_NO_MORE_ITEMS;
 }
 
 /* A null-driver device that cannot run raw stays down without a problem, also after a setup (Windows 11: "Configured" only) */
@@ -282,7 +312,10 @@ static VOID CheckNullDrivers(VOID)
     }
 
     HeapFree(GetProcessHeap(), 0, List);
-    ok(Checked != 0, "No present device is configured with a null driver\n");
+
+    /* The null drivers are those of the ACPI motherboard devices (machine.inf) */
+    if (Checked != 0 || !skip(MachineHasAcpi(), "No ACPI firmware, whose devices have the null drivers\n"))
+        ok(Checked != 0, "No present device is configured with a null driver\n");
 }
 
 START_TEST(IoDeviceTree)
