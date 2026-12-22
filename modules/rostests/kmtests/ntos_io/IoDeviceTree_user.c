@@ -247,34 +247,18 @@ static VOID CheckInstallOffered(PCWSTR Id, DEVINST Device, DEVINST Root)
        "%ls needs install and was not offered to user mode (flags 0x%lx)\n", Id, Flags);
 }
 
-/* FALSE only when the whole hardware description was read and has no "ACPI BIOS" adapter */
+/* Asks the firmware table provider, not the registry; without ACPI it has no tables or reports ERROR_NOT_FOUND */
 static BOOLEAN MachineHasAcpi(VOID)
 {
-    WCHAR Name[16], Identifier[32];
-    BOOLEAN Acpi = FALSE;
-    HKEY System, Adapters;
-    DWORD Index, Length;
-    LONG Error;
+    DWORD Size, Error;
 
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System", 0, KEY_READ, &System) != ERROR_SUCCESS)
-        return TRUE;
-    Error = RegOpenKeyExW(System, L"MultifunctionAdapter", 0, KEY_READ, &Adapters);
-    RegCloseKey(System);
-    if (Error != ERROR_SUCCESS)
-        return Error != ERROR_FILE_NOT_FOUND;
+    SetLastError(ERROR_SUCCESS);
+    Size = EnumSystemFirmwareTables('ACPI', NULL, 0);
+    Error = GetLastError();
+    ok(Size != 0 || Error == ERROR_SUCCESS || Error == ERROR_NOT_FOUND, "The ACPI tables could not be listed: error %lu\n", Error);
+    trace("ACPI table list: %lu bytes, error %lu\n", Size, Error);
 
-    for (Index = 0; !Acpi; Index++)
-    {
-        Length = RTL_NUMBER_OF(Name);
-        Error = RegEnumKeyExW(Adapters, Index, Name, &Length, NULL, NULL, NULL, NULL);
-        if (Error != ERROR_SUCCESS)
-            break;
-        Length = sizeof(Identifier);
-        Error = RegGetValueW(Adapters, Name, L"Identifier", RRF_RT_REG_SZ, NULL, Identifier, &Length);
-        Acpi = (Error == ERROR_SUCCESS) ? wcscmp(Identifier, L"ACPI BIOS") == 0 : Error != ERROR_MORE_DATA;
-    }
-    RegCloseKey(Adapters);
-    return Acpi || Error != ERROR_NO_MORE_ITEMS;
+    return Size != 0 || (Error != ERROR_SUCCESS && Error != ERROR_NOT_FOUND);
 }
 
 /* A null-driver device that cannot run raw stays down without a problem, also after a setup (Windows 11: "Configured" only) */
@@ -282,6 +266,7 @@ static VOID CheckNullDrivers(VOID)
 {
     ULONG Status, Problem, Size = 0, Checked = 0;
     DEVINST Device, Root = 0;
+    BOOLEAN Acpi;
     PWSTR List, Id;
 
     ok_once(CMP_WaitNoPendingInstallEvents(5000), (ULONG)WAIT_OBJECT_0);
@@ -314,7 +299,9 @@ static VOID CheckNullDrivers(VOID)
     HeapFree(GetProcessHeap(), 0, List);
 
     /* The null drivers are those of the ACPI motherboard devices (machine.inf) */
-    if (Checked != 0 || !skip(MachineHasAcpi(), "No ACPI firmware, whose devices have the null drivers\n"))
+    Acpi = MachineHasAcpi();
+    trace("The null driver check is %s, %lu devices\n", Acpi ? "armed" : "skipped", Checked);
+    if (!skip(Acpi, "No ACPI firmware, whose devices have the null drivers\n"))
         ok(Checked != 0, "No present device is configured with a null driver\n");
 }
 
