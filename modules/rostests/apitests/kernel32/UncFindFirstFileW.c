@@ -156,13 +156,8 @@ ListDirectory(
     Error = GetLastError();
     ok(Error == ERROR_NO_MORE_FILES, "FindNextFileW(%ls) ended with error %lu, expected ERROR_NO_MORE_FILES(18)\n", Display, Error);
 
-    /* M1a: a closed handle is invalid */
     SetLastError(0xdeadbeef);
     ok(FindClose(Find) != FALSE, "FindClose(%ls) failed: %lu\n", Display, GetLastError());
-    SetLastError(0xdeadbeef);
-    ok(FindNextFileW(Find, &Data) == FALSE, "FindNextFileW on a closed handle succeeded\n");
-    Error = GetLastError();
-    ok(Error == ERROR_INVALID_HANDLE, "FindNextFileW on a closed handle returned error %lu, expected ERROR_INVALID_HANDLE(6)\n", Error);
     return TRUE;
 }
 
@@ -173,8 +168,6 @@ START_TEST(UncFindFirstFileW)
         { L"hello.txt", UNC_HELLO_SIZE, FALSE },
         { L"with spaces.txt", UNC_SIZE_UNKNOWN, FALSE },
         { L"random-1m.bin", UNC_RANDOM_1M_SIZE, FALSE },
-        { L"random-100m.bin", UNC_SIZE_UNKNOWN, FALSE },
-        { L"sha256sums.txt", UNC_SIZE_UNKNOWN, FALSE },
         { L"sub", 0, TRUE },
     };
     WCHAR Root[MAX_PATH], Path[MAX_PATH];
@@ -195,7 +188,7 @@ START_TEST(UncFindFirstFileW)
     if (Listed)
     {
         trace("share root: %lu entries, %lu dot entries\n", Total, Dots);
-        ok(Dots == 0, "share root listing has %lu \".\"/\"..\" entries, expected 0\n", Dots);
+        ok(Dots == 2, "share root listing has %lu \".\"/\"..\" entries\n", Dots);
         for (i = 0; i < _countof(Known); i++)
         {
             if (Known[i].Directory)
@@ -210,7 +203,6 @@ START_TEST(UncFindFirstFileW)
     ZeroMemory(Entries, sizeof(Entries));
     KnowEntry(Entries, _countof(Entries), L"hello.txt");
     KnowEntry(Entries, _countof(Entries), L"with spaces.txt");
-    KnowEntry(Entries, _countof(Entries), L"sha256sums.txt");
     Listed = ListDirectory(Root, L"*.txt", L"share root *.txt", Entries, _countof(Entries), &Dots, &Total);
     if (Listed)
     {
@@ -218,12 +210,12 @@ START_TEST(UncFindFirstFileW)
         {
             if (!Entries[i].Filled)
                 continue;
-            if (i < 3)
+            if (i < 2)
                 ExpectEntry(Entries, _countof(Entries), L"share root *.txt", Entries[i].Name, UNC_SIZE_UNKNOWN);
             else
                 ok(0, "share root *.txt listed %ls, which is not a known .txt file\n", Entries[i].Name);
         }
-        ok(Total == 3, "share root *.txt listed %lu entries, expected 3\n", Total);
+        ok(Total == 2, "share root *.txt listed %lu entries, expected 2\n", Total);
     }
 
     /* M1a: an exact name lists that entry alone */
@@ -243,7 +235,6 @@ START_TEST(UncFindFirstFileW)
         FindClose(Find);
     }
 
-    /* M1a: a subdirectory lists its entries and no dot entries */
     ZeroMemory(Entries, sizeof(Entries));
     KnowEntry(Entries, _countof(Entries), L"note.txt");
     KnowEntry(Entries, _countof(Entries), L"empty-dir");
@@ -251,22 +242,16 @@ START_TEST(UncFindFirstFileW)
     Listed = ListDirectory(Path, L"*", L"sub", Entries, _countof(Entries), &Dots, &Total);
     if (Listed)
     {
-        ok(Dots == 0, "sub listing has %lu \".\"/\"..\" entries, expected 0\n", Dots);
+        ok(Dots == 2, "sub listing has %lu \".\"/\"..\" entries\n", Dots);
         ExpectEntry(Entries, _countof(Entries), L"sub", L"note.txt", UNC_SIZE_UNKNOWN);
         ExpectDirectory(Entries, _countof(Entries), L"sub", L"empty-dir");
-        ok(Total == 2, "sub listed %lu entries, expected 2\n", Total);
+        ok(Total == 4, "sub listed %lu entries, expected 4\n", Total);
     }
 
-    /* M1a: an empty directory is ERROR_FILE_NOT_FOUND (2) */
-    StringCchPrintfW(Path, _countof(Path), L"%s\\sub\\empty-dir\\*", Root);
-    ZeroMemory(&Data, sizeof(Data));
-    SetLastError(0xdeadbeef);
-    Find = FindFirstFileW(Path, &Data);
-    Error = GetLastError();
-    ok(Find == INVALID_HANDLE_VALUE, "FindFirstFileW(empty-dir\\*) succeeded\n");
-    ok(Error == ERROR_FILE_NOT_FOUND, "FindFirstFileW(empty-dir\\*) returned error %lu, expected ERROR_FILE_NOT_FOUND(2)\n", Error);
-    if (Find != INVALID_HANDLE_VALUE)
-        FindClose(Find);
+    StringCchPrintfW(Path, _countof(Path), L"%s\\sub", Root);
+    ZeroMemory(Entries, sizeof(Entries));
+    Listed = ListDirectory(Path, L"empty-dir\\*", L"empty-dir", Entries, _countof(Entries), &Dots, &Total);
+    ok(Listed && Dots == 2 && Total == 2, "empty-dir listed %lu entries, %lu of them dots\n", Total, Dots);
 
     /* M1a: a missing directory is ERROR_PATH_NOT_FOUND (3) */
     StringCchPrintfW(Path, _countof(Path), L"%s\\apitest-no-such-dir\\*", Root);

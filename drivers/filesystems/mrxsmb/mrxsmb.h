@@ -16,11 +16,11 @@
 #pragma pack(push, 1)
 
 /* the control device, as the plan names it */
-#define SMB2_RDR_DEVICE_NAME          L"\\Device\\smb2_rdr"
+#define SMB2_RDR_DEVICE_NAME          L"\\Device\\LanmanRedirector"
 #define SMB2_RDR_SHADOW_DEVICE_NAME  L"\\??\\smb2_rdr"
 #define SMB2_RDR_USER_DEVICE_NAME     L"\\\\.\\smb2_rdr"
 #define SMB2_RDR_USER_DEVICE_NAME_A   "\\\\.\\smb2_rdr"
-#define SMB2_RDR_PROVIDER_NAME        L"LiberNT SMB"
+#define SMB2_RDR_PROVIDER_NAME        L"Microsoft Windows Network"
 
 #define SMB2_RDR_PROTOCOL_VERSION     1
 
@@ -28,6 +28,7 @@
 #define SMB2_RDR_CONNECT_BUDGET_MS    60000
 #define SMB2_RDR_COMMAND_BUDGET_MS    30000
 #define SMB2_RDR_SLACK_MS              5000
+#define SMB2_RDR_NO_TIMEOUT           0xFFFFFFFF  /* the answer comes when the server has one */
 #define SMB2_RDR_BUDGET_MS \
     (SMB2_RDR_CONNECT_BUDGET_MS + SMB2_RDR_COMMAND_BUDGET_MS + SMB2_RDR_SLACK_MS)
 
@@ -137,6 +138,8 @@ typedef struct _SMB2_CREATE_PARAMS {
     LARGE_INTEGER AllocationSize;
     ULONG EaLength;
     ULONG EaErrorOffset;        /* completed by the engine */
+    ULONG Drive;                /* the letter the name came through, or 0 */
+    ULONG Reserved;
 } SMB2_CREATE_PARAMS, *PSMB2_CREATE_PARAMS;
 
 typedef struct _SMB2_CLOSE_PARAMS {
@@ -175,7 +178,7 @@ typedef union _SMB2_UPCALL_PARAMS {
     SMB2_QUERY_DIRECTORY_PARAMS QueryDirectory;
     SMB2_QUERY_INFO_PARAMS QueryInfo;
     SMB2_CANCEL_PARAMS Cancel;
-    ULONGLONG Alignment[5];     /* 40 bytes, every member 8-byte aligned */
+    ULONGLONG Alignment[6];     /* 48 bytes, every member 8-byte aligned */
 } SMB2_UPCALL_PARAMS, *PSMB2_UPCALL_PARAMS;
 
 /* the completion record: what IOCTL_SMB2_WRITE carries (40 bytes + data) */
@@ -228,6 +231,9 @@ typedef enum _SMB2_ENTRY_STATE {
     Smb2EntryAbandoned     /* the waiter gave up; the entry is being freed */
 } SMB2_ENTRY_STATE;
 
+/* the answer to an upcall nobody waits for, below DISPATCH_LEVEL and without a lock of the channel */
+typedef VOID (*PSMB2_UPCALL_COMPLETION)(PVOID Context, NTSTATUS Status, ULONG Information, const VOID *Data, ULONG DataLength);
+
 typedef struct _SMB2_UPCALL_ENTRY {
     LIST_ENTRY ListEntry;
     KEVENT Done;
@@ -243,6 +249,8 @@ typedef struct _SMB2_UPCALL_ENTRY {
     ULONG DataCapacity;     /* bytes at DataOffset a completion may fill */
     ULONG DataLength;       /* in: initial data; out: what the completion copied */
     PVOID Owner;            /* the request's owner (a cancel from the driver's side finds the entry by it) */
+    PSMB2_UPCALL_COMPLETION Completion;
+    PVOID CompletionContext;
 } SMB2_UPCALL_ENTRY, *PSMB2_UPCALL_ENTRY;
 
 typedef struct _SMB2_CHANNEL {
@@ -316,6 +324,8 @@ typedef struct _SMB2_UPCALL_REQUEST {
     ULONG TimeoutMs;              /* 0 = SMB2_RDR_BUDGET_MS */
     BOOLEAN PagingIo;
     PVOID Owner;                  /* the request's owner, kept on the entry for a cancel (NULL = none) */
+    const volatile ULONG *OwnerFlags;   /* set to OwnerCancelled before Smb2ChannelCancelOwner is called */
+    ULONG OwnerCancelled;
 } SMB2_UPCALL_REQUEST, *PSMB2_UPCALL_REQUEST;
 
 #define MrxsmbGetSrvCall(SrvCall, pSrv) PSMB2_SRVCALL pSrv = (PSMB2_SRVCALL)((SrvCall)->Context)
@@ -328,11 +338,14 @@ extern PRDBSS_DEVICE_OBJECT MrxsmbDevice;
 #define SMB2_POOL_TAG 0x32626D73UL /* 'smb2' */
 
 NTSTATUS Smb2ChannelInitialize(PSMB2_CHANNEL Channel);
-NTSTATUS Smb2GetLogonId(PLUID LogonId);NTSTATUS NTAPI MrxsmbDeviceControl(PRX_CONTEXT RxContext);
+NTSTATUS Smb2GetLogonId(PLUID LogonId);
+NTSTATUS NTAPI MrxsmbDeviceControl(PRX_CONTEXT RxContext);
 VOID Smb2ChannelEngineGone(PSMB2_CHANNEL Channel);
 NTSTATUS Smb2ChannelUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request,
                            PVOID Output, ULONG OutputSize, PULONG OutputLength);
-ULONG Smb2ChannelCancelOwner(PSMB2_CHANNEL Channel, PVOID Owner);
+NTSTATUS Smb2ChannelSend(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request, PSMB2_UPCALL_COMPLETION Completion,
+                         PVOID Context);
+ULONG Smb2ChannelCancelOwner(PSMB2_CHANNEL Channel, PVOID Owner, NTSTATUS Status);
 
 /* ops.c */
 NTSTATUS MrxsmbCopyName(PCUNICODE_STRING Name, PUNICODE_STRING Copy, PWCH Buffer, ULONG BufferChars);

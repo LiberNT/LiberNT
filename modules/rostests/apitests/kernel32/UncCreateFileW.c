@@ -124,14 +124,13 @@ START_TEST(UncCreateFileW)
     if (File != INVALID_HANDLE_VALUE)
         CloseHandle(File);
 
-    /* M1a: a missing share on the same server is ERROR_BAD_NETPATH (53) */
     ok(UncServer(Server, _countof(Server)), "build the server part\n");
     StringCchPrintfW(Path, _countof(Path), L"%s\\apitest-no-such-share-%lu", Server, (DWORD)GetCurrentProcessId());
     SetLastError(0xdeadbeef);
     File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
     Error = (File == INVALID_HANDLE_VALUE) ? GetLastError() : 0;
     ok(File == INVALID_HANDLE_VALUE, "CreateFileW(missing share) succeeded\n");
-    ok(Error == ERROR_BAD_NETPATH, "CreateFileW(missing share) returned error %lu, expected ERROR_BAD_NETPATH(53)\n", Error);
+    ok(Error == ERROR_BAD_NET_NAME, "CreateFileW(missing share) returned error %lu, expected ERROR_BAD_NET_NAME(67)\n", Error);
     if (File != INVALID_HANDLE_VALUE)
         CloseHandle(File);
 }

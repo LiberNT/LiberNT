@@ -26,6 +26,7 @@
 #include "servers.h"
 #include "creds.h"
 #include "mapping_client.h"
+#include "shares_page.h"
 
 #define SMBC_SHARES_CONNECT_MS         30000
 #define SMBC_SHARES_SHARE       "ipc$"   /* the tree the share enumeration runs on */
@@ -134,61 +135,29 @@ SmbcSharesList(const LUID *LogonId, PCWSTR Server, struct smb2_context **Ctx, st
     return Status < 0 ? Status : SMBC_STATUS_UNSUCCESSFUL;
 }
 
-/* The control channel's SHARES command: the reply is "<Win32 error>\n" and then a line
- * "<share>\t<type>\t<remark>\n" for each share; the error is ERROR_MORE_DATA when they do not all fit. Returns the
- * reply's length with its NUL. */
+/* The control channel's SHARES command: a page of the server's shares from the share Start on */
 ULONG
-SmbcSharesControl(const LUID *LogonId, const WCHAR *Server, WCHAR *Reply, ULONG ReplyChars)
+SmbcSharesControl(const LUID *LogonId, const WCHAR *Server, ULONG Start, WCHAR *Reply, ULONG ReplyChars)
 {
-    WCHAR Name[SMBC_MAX_NAME + 1], Line[2 * SMBC_MAX_NAME + 32], Share[SMBC_MAX_NAME + 1], Remark[SMBC_MAX_NAME + 1];
-    struct smb2_share_enum_reply *List;
-    struct smb2_context *Ctx;
-    ULONG Used, Start = 6;
-    DWORD Error;
+    WCHAR Name[SMBC_MAX_NAME + 1];
+    struct smb2_share_enum_reply *List = NULL;
+    struct smb2_context *Ctx = NULL;
+    DWORD Error = ERROR_BAD_NETPATH;
     size_t Length;
-    UINT32 i;
+    ULONG Used;
 
     while (Server[0] == L'\\' || Server[0] == L'/')
         Server++;
     lstrcpynW(Name, Server, ARRAYSIZE(Name));
     for (Length = wcslen(Name); Length > 0 && (Name[Length - 1] == L'\\' || Name[Length - 1] == L'/'); Length--)
         Name[Length - 1] = 0;
-    Used = Start;
-    Reply[Used] = 0;
-    Error = Length == 0 ? ERROR_BAD_NETPATH : RtlNtStatusToDosError(SmbcSharesList(LogonId, Name, &Ctx, &List));
+    if (Length != 0)
+        Error = RtlNtStatusToDosError(SmbcSharesList(LogonId, Name, &Ctx, &List));
+    Used = SmbcSharesPage(Error == ERROR_SUCCESS ? List->share_info.info_1 : NULL,
+                          Error == ERROR_SUCCESS ? List->entries_read : 0, Start, Error, Reply, ReplyChars);
     if (Error == ERROR_SUCCESS)
-    {
-        for (i = 0; i < List->entries_read; i++)
-        {
-            const struct smb2_share_info_1 *Info = &List->share_info.info_1[i];
-            ULONG Type = Info->type & ~(SMB2_SHARE_TYPE_TEMPORARY | SMB2_SHARE_TYPE_HIDDEN);
-
-            Share[0] = Remark[0] = 0;
-            MultiByteToWideChar(CP_UTF8, 0, Info->netname != NULL ? Info->netname : "", -1, Share, ARRAYSIZE(Share));
-            MultiByteToWideChar(CP_UTF8, 0, Info->remark != NULL ? Info->remark : "", -1, Remark, ARRAYSIZE(Remark));
-            _snwprintf(Line, ARRAYSIZE(Line), L"%ls\t%ls\t%ls\n", Share,
-                       Type == SMB2_SHARE_TYPE_DISKTREE ? L"Disk" : Type == SMB2_SHARE_TYPE_PRINTQ ? L"Print" :
-                       Type == SMB2_SHARE_TYPE_DEVICE ? L"Comm" : Type == SMB2_SHARE_TYPE_IPC ? L"IPC" : L"Unknown",
-                       Remark);
-            Line[ARRAYSIZE(Line) - 1] = 0;
-            Length = wcslen(Line);
-            if (Used + Length >= ReplyChars)
-            {
-                Error = ERROR_MORE_DATA;
-                break;
-            }
-            wcscpy(Reply + Used, Line);
-            Used += (ULONG)Length;
-        }
         smb2_destroy_context(Ctx);
-    }
-    _snwprintf(Line, ARRAYSIZE(Line), L"%lu\n", Error);
-    Length = wcslen(Line);
-    if (Length > Start)
-        return 0;
-    CopyMemory(Reply, Line, Length * sizeof(WCHAR));
-    MoveMemory(Reply + Length, Reply + Start, (Used - Start + 1) * sizeof(WCHAR));
-    return (ULONG)Length + Used - Start + 1;
+    return Used;
 }
 
 /* `smbc --shares \\server`: the engine's list on stdout, the reason of a failure on stderr */

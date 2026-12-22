@@ -27,7 +27,7 @@ typedef struct _SMBC_SESSION {
     CRITICAL_SECTION Lock;
     struct smb2_context *Ctx;
     volatile LONG Generation;
-    BOOL Connected;
+    volatile BOOL Connected;
     BOOL Sign;
     BOOL Guest;
     BOOL HaveCred;
@@ -45,6 +45,8 @@ typedef struct _SMBC_SESSION {
     ULONGLONG RetryAt;
     NTSTATUS ConnectStatus;
     SOCKET Wake;
+    ULONG Commands;
+    ULONGLONG UsedAt;
 } SMBC_SESSION, *PSMBC_SESSION;
 
 typedef struct _SMBC_OPEN {
@@ -66,20 +68,46 @@ typedef struct _SMBC_OPEN {
     CONDITION_VARIABLE Landed;
     ULONGLONG CreatedAt;
     BOOL Changed;
+    PWSTR Share;
+    WCHAR Drive;                    /* the letter it was opened through, or 0 */
+    volatile LONG Revoked;
 } SMBC_OPEN, *PSMBC_OPEN;
+
+/* one upcall of the driver, from the reader loop to its completion: the driver may call it off at any time */
+typedef struct _SMBC_CALL {
+    LIST_ENTRY Link;
+    ULONGLONG Xid;
+    BOOL Cancelled;
+    PSMBC_SESSION Session;          /* a command that waits for the server, NULL without one */
+    UINT64 MessageId;
+} SMBC_CALL, *PSMBC_CALL;
+
+/* connection.c */
+VOID SmbcCallBegin(PSMBC_CALL Call, ULONGLONG Xid);
+VOID SmbcCallEnd(PSMBC_CALL Call);
+VOID SmbcCallCancel(ULONGLONG Xid);
+
+/* service.c: the call of the running thread */
+PSMBC_CALL SmbcCallCurrent(VOID);
 
 /* table.c */
 VOID SmbcTablesStart(VOID);
 VOID SmbcTablesStop(VOID);
+BOOL SmbcSessionIsConnected(PCWSTR Remote, const LUID *LogonId);
 PSMBC_SESSION SmbcSessionAcquire(PCWSTR Server, const LUID *LogonId);
 VOID SmbcSessionReference(PSMBC_SESSION Session);
 VOID SmbcSessionRelease(PSMBC_SESSION Session);
 ULONG SmbcSessionsSnapshot(PSMBC_SESSION **Sessions);
 PSMBC_OPEN SmbcOpenInsert(PSMBC_SESSION Session, const UCHAR *FileId, UINT32 TreeId, const SMB2_CREATE_RESULT *Create,
-                          BOOL IsDirectory, PCSTR Path);
+                          BOOL IsDirectory, PCSTR Path, PCWSTR Share, WCHAR Drive);
+ULONG SmbcOpensSnapshot(const LUID *LogonId, PCWSTR Remote, WCHAR Drive, PSMBC_OPEN *Opens, ULONG Max);
 PSMBC_OPEN SmbcOpenAcquire(ULONGLONG Id);
 VOID SmbcOpenRelease(PSMBC_OPEN Open);
 BOOL SmbcOpenRemove(PSMBC_OPEN Open);
+
+/* engine.c */
+ULONG SmbcOpensCount(const LUID *LogonId, PCWSTR Remote, WCHAR Drive);
+VOID SmbcOpensRevoke(const LUID *LogonId, WCHAR Drive);
 
 /* connection.c: the opens of an upcall, entered with Session->Lock */
 NTSTATUS SmbcOpenEnter(ULONGLONG Handle, PSMBC_OPEN *Open);

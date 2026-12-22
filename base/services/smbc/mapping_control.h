@@ -1,22 +1,16 @@
 /*
- * PROJECT:         LiberNT SMB client engine
- * FILE:            base/services/smbc/mapping_control.h
- * PURPOSE:         The drive-letter control channel of the engine (decisions D2): text
- *                  commands in the payload of the control device's ECHO IOCTL.
+ * PROJECT:     LiberNT SMB client engine
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The control channel of the engine: text commands in the payload of the redirector's ECHO request
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  *
- *                  MAP|<local>|<remote>|<user>|<flags>   -> OK | ERR|<win32 error>
- *                  UNMAP|<name>|<force>                 -> OK | ERR|2250
- *                  GET|<name>                           -> <local>|<remote>|<user>|<flags>|<status>
- *                                                         | ERR|2250
- *                  LIST|<index>                         -> record lines, then NEXT|<index>
+ * MAP|<local>|<remote>|<user>|<flags>  -> OK|0 or ERR|<win32 error>
+ * UNMAP|<name>|<force>                 -> OK|0 or ERR|<win32 error>
+ * GET|<name>                           -> a record or ERR|2250
+ * LIST|<index>                         -> records, then NEXT|<index>
  *
- *                  <local> is "X:" or empty (device-less), <name> is a local or a remote
- *                  name, lines end in \r\n. The request/reply layouts mirror the frozen wire
- *                  definitions in drivers/filesystems/mrxsmb/mrxsmb.h; that header needs
- *                  NTSTATUS next to WIN32_NO_STATUS user-mode modules, so the four structs
- *                  used here are restated instead of included.
- *
- *                  Header-only: ntlanman.dll and wkssvc.dll both carry the client.
+ * A record is <local>|<remote>|<user>|<flags>|<status>|<opens>|<connections>; <local> is "X:" or empty, <name> is a local
+ * or a remote name, a line ends in \r\n. The structures are those of mrxsmb.h, which needs the kernel's NTSTATUS.
  */
 
 #ifndef _MAPPING_CONTROL_H_

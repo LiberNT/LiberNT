@@ -31,6 +31,10 @@
 #include "npapi.h"
 #include "winreg.h"
 #include "winuser.h"
+#include "lmcons.h"
+#define SECURITY_WIN32
+#include "security.h"
+#include "libernt/netrestore.h"
 #ifndef __LIBERNT__
 #define WINE_MOUNTMGR_EXTENSIONS
 #include "ddk/mountmgr.h"
@@ -65,6 +69,8 @@ typedef struct _WNetProvider
     PF_NPCancelConnection cancelConnection;
 #ifdef __LIBERNT__
     PF_NPGetConnection getConnection;
+    PF_NPGetUser getUser;
+    PF_NPGetResourceParent getResourceParent;
 #endif
 } WNetProvider, *PWNetProvider;
 
@@ -259,6 +265,10 @@ static void _tryLoadProvider(PCWSTR provider)
 #ifdef __LIBERNT__
                         if (connectCap & WNNC_CON_GETCONNECTIONS)
                             provider->getConnection = MPR_GETPROC(NPGetConnection);
+                        if (getCaps(WNNC_USER) & WNNC_USR_GETUSER)
+                            provider->getUser = MPR_GETPROC(NPGetUser);
+                        if (getCaps(WNNC_DIALOG) & WNNC_DLG_GETRESOURCEPARENT)
+                            provider->getResourceParent = MPR_GETPROC(NPGetResourceParent);
 #endif
                         TRACE("NPAddConnection %p\n", provider->addConnection);
                         TRACE("NPAddConnection3 %p\n", provider->addConnection3);
@@ -1848,17 +1858,42 @@ DWORD WINAPI WNetGetResourceInformationW( LPNETRESOURCEW lpNetResource,
     return ret;
 }
 
+static LPWSTR strdupAtoW( LPCSTR str );
+
 /*********************************************************************
  * WNetGetResourceParentA [MPR.@]
  */
 DWORD WINAPI WNetGetResourceParentA( LPNETRESOURCEA lpNetResource,
                                      LPVOID lpBuffer, LPDWORD lpBufferSize )
 {
-    FIXME( "(%p, %p, %p): stub\n",
-           lpNetResource, lpBuffer, lpBufferSize );
+    NETRESOURCEW resource = { 0 }, *parent = NULL;
+    DWORD ret, count = 1, size = 0;
 
-    SetLastError(WN_NO_NETWORK);
-    return WN_NO_NETWORK;
+    TRACE( "(%p, %p, %p)\n", lpNetResource, lpBuffer, lpBufferSize );
+
+    if (!lpNetResource || !lpBufferSize)
+    {
+        SetLastError(WN_BAD_POINTER);
+        return WN_BAD_POINTER;
+    }
+    resource.lpRemoteName = strdupAtoW( lpNetResource->lpRemoteName );
+    resource.lpProvider = strdupAtoW( lpNetResource->lpProvider );
+    ret = WNetGetResourceParentW( &resource, NULL, &size );
+    if (ret == WN_MORE_DATA)
+    {
+        if ((parent = malloc( size )))
+            ret = WNetGetResourceParentW( &resource, parent, &size );
+        else
+            ret = WN_OUT_OF_MEMORY;
+        if (ret == WN_SUCCESS)
+            ret = _thunkNetResourceArrayWToA( parent, &count, lpBuffer, lpBufferSize );
+    }
+    free( parent );
+    free( resource.lpRemoteName );
+    free( resource.lpProvider );
+    if (ret)
+        SetLastError(ret);
+    return ret;
 }
 
 /*********************************************************************
@@ -1867,14 +1902,27 @@ DWORD WINAPI WNetGetResourceParentA( LPNETRESOURCEA lpNetResource,
 DWORD WINAPI WNetGetResourceParentW( LPNETRESOURCEW lpNetResource,
                                      LPVOID lpBuffer, LPDWORD lpBufferSize )
 {
-    FIXME( "(%p, %p, %p): stub\n",
-           lpNetResource, lpBuffer, lpBufferSize );
+    DWORD ret, index = BAD_PROVIDER_INDEX;
 
-    SetLastError(WN_NO_NETWORK);
-    return WN_NO_NETWORK;
+    TRACE( "(%p, %p, %p)\n", lpNetResource, lpBuffer, lpBufferSize );
+
+    if (!lpNetResource || !lpBufferSize)
+        ret = WN_BAD_POINTER;
+    else
+    {
+        if (providerTable && lpNetResource->lpProvider)
+            index = _findProviderIndexW( lpNetResource->lpProvider );
+        if (index == BAD_PROVIDER_INDEX)
+            ret = WN_BAD_PROVIDER;
+        else if (!providerTable->table[index].getResourceParent)
+            ret = WN_NOT_SUPPORTED;
+        else
+            ret = providerTable->table[index].getResourceParent( lpNetResource, lpBuffer, lpBufferSize );
+    }
+    if (ret)
+        SetLastError(ret);
+    return ret;
 }
-
-
 
 /*
  * Connection Functions
@@ -2031,6 +2079,58 @@ static DWORD wnet_use_provider( struct use_connection_context *ctxt, NETRESOURCE
     return ret;
 }
 
+/* the account the user typed into the provider's prompt, or else "" for the default one */
+static void wnet_prompted_user( WNetProvider *provider, LPWSTR local, WCHAR user[UNLEN + DNLEN + 2] )
+{
+#ifdef __LIBERNT__
+    WCHAR own[UNLEN + DNLEN + 2];
+    DWORD size = UNLEN + DNLEN + 2;
+    ULONG own_size = ARRAY_SIZE(own);
+
+    if (provider->getUser && provider->getUser( local, user, &size ) == WN_SUCCESS &&
+        GetUserNameExW( NameSamCompatible, own, &own_size ) && lstrcmpiW( user, own ))
+        return;
+#endif
+    user[0] = 0;
+}
+
+static void wnet_remember_connection( struct use_connection_context *ctxt, NETRESOURCEW *netres, WNetProvider *provider )
+{
+    static const DWORD disk = RESOURCETYPE_DISK, connect_flags = 0;
+    WCHAR subkey[] = L"Network\\?", prompted[UNLEN + DNLEN + 2] = L"";
+    const WCHAR *user = ctxt->userid;
+    HKEY user_profile, network;
+    DWORD defer_flags;
+
+    if (!user && (ctxt->flags & CONNECT_INTERACTIVE))
+    {
+        wnet_prompted_user( provider, netres->lpLocalName, prompted );
+        user = prompted;
+    }
+    if (!user)
+        user = L"";
+    defer_flags = user[0] ? 0 : 4;
+
+    if (RegOpenCurrentUser(KEY_ALL_ACCESS, &user_profile) != ERROR_SUCCESS)
+        return;
+    subkey[8] = netres->lpLocalName[0];
+    if (RegCreateKeyExW(user_profile, subkey, 0, NULL, REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &network, NULL) ==
+        ERROR_SUCCESS)
+    {
+        RegSetValueExW(network, L"RemotePath", 0, REG_SZ, (const BYTE *)netres->lpRemoteName,
+                       (lstrlenW(netres->lpRemoteName) + 1) * sizeof(WCHAR));
+        RegSetValueExW(network, L"UserName", 0, REG_SZ, (const BYTE *)user, (lstrlenW(user) + 1) * sizeof(WCHAR));
+        RegSetValueExW(network, L"ProviderName", 0, REG_SZ, (const BYTE *)provider->name,
+                       (lstrlenW(provider->name) + 1) * sizeof(WCHAR));
+        RegSetValueExW(network, L"ProviderType", 0, REG_DWORD, (const BYTE *)&provider->dwNetType, sizeof(DWORD));
+        RegSetValueExW(network, L"ConnectionType", 0, REG_DWORD, (const BYTE *)&disk, sizeof(DWORD));
+        RegSetValueExW(network, L"ConnectFlags", 0, REG_DWORD, (const BYTE *)&connect_flags, sizeof(DWORD));
+        RegSetValueExW(network, L"DeferFlags", 0, REG_DWORD, (const BYTE *)&defer_flags, sizeof(DWORD));
+        RegCloseKey(network);
+    }
+    RegCloseKey(user_profile);
+}
+
 static DWORD wnet_use_connection( struct use_connection_context *ctxt )
 {
     WNetProvider *provider = NULL;
@@ -2044,6 +2144,10 @@ static DWORD wnet_use_connection( struct use_connection_context *ctxt )
 
     if (!ctxt->resource)
         return ERROR_INVALID_PARAMETER;
+#ifdef __LIBERNT__
+    if (ctxt->flags & CONNECT_DEFERRED)
+        return ERROR_INVALID_PARAMETER;
+#endif
     netres = *ctxt->resource;
 
     if (!netres.lpLocalName && (ctxt->flags & CONNECT_REDIRECT))
@@ -2102,41 +2206,14 @@ static DWORD wnet_use_connection( struct use_connection_context *ctxt )
             ret = best;
     }
 
-    if (ret == WN_SUCCESS && ctxt->flags & CONNECT_UPDATE_PROFILE)
+    if (ret == WN_SUCCESS && (ctxt->flags & CONNECT_UPDATE_PROFILE) && netres.lpLocalName)
     {
-        HKEY user_profile;
-
         if (netres.dwType == RESOURCETYPE_PRINT)
         {
             FIXME("Persistent connection are not supported for printers\n");
             return ret;
         }
-
-        if (RegOpenCurrentUser(KEY_ALL_ACCESS, &user_profile) == ERROR_SUCCESS)
-        {
-            HKEY network;
-            WCHAR subkey[10] = {'N', 'e', 't', 'w', 'o', 'r', 'k', '\\', netres.lpLocalName[0], 0};
-
-            if (RegCreateKeyExW(user_profile, subkey, 0, NULL, REG_OPTION_NON_VOLATILE,
-                                KEY_ALL_ACCESS, NULL, &network, NULL) == ERROR_SUCCESS)
-            {
-                DWORD dword_arg = RESOURCETYPE_DISK;
-                DWORD len = (lstrlenW(provider->name) + 1) * sizeof(WCHAR);
-
-                RegSetValueExW(network, L"ConnectionType", 0, REG_DWORD, (const BYTE *)&dword_arg,
-                               sizeof(DWORD));
-                RegSetValueExW(network, L"ProviderName", 0, REG_SZ, (const BYTE *)provider->name, len);
-                RegSetValueExW(network, L"ProviderType", 0, REG_DWORD,
-                               (const BYTE *)&provider->dwNetType, sizeof(DWORD));
-                len = (lstrlenW(netres.lpRemoteName) + 1) * sizeof(WCHAR);
-                RegSetValueExW(network, L"RemotePath", 0, REG_SZ, (const BYTE *)netres.lpRemoteName, len);
-                len = sizeof(L"");
-                RegSetValueExW(network, L"UserName", 0, REG_SZ, (const BYTE *) L"", len);
-                RegCloseKey(network);
-            }
-
-            RegCloseKey(user_profile);
-        }
+        wnet_remember_connection( ctxt, &netres, provider );
     }
 
     return ret;
@@ -2311,7 +2388,7 @@ DWORD WINAPI WNetCancelConnection2A( LPCSTR lpName, DWORD dwFlags, BOOL fForce )
  */
 DWORD WINAPI WNetCancelConnection2W( LPCWSTR lpName, DWORD dwFlags, BOOL fForce )
 {
-    DWORD ret = WN_NO_NETWORK;
+    DWORD ret = WN_NO_NETWORK, best = WN_NO_NETWORK;
     DWORD index;
 
     if (providerTable != NULL)
@@ -2328,11 +2405,15 @@ DWORD WINAPI WNetCancelConnection2W( LPCWSTR lpName, DWORD dwFlags, BOOL fForce 
                 wnet_remember_provider_error( ret, providerTable->table + index );
                 if (ret == WN_SUCCESS || ret == WN_OPEN_FILES)
                     break;
+                if (wnet_error_rank(ret) > wnet_error_rank(best))
+                    best = ret;
             }
         }
+        if (ret != WN_SUCCESS && ret != WN_OPEN_FILES)
+            ret = best;
     }
 
-    if (ret == WN_SUCCESS && dwFlags & CONNECT_UPDATE_PROFILE)
+    if ((ret == WN_SUCCESS || ret == WN_NOT_CONNECTED) && dwFlags & CONNECT_UPDATE_PROFILE)
     {
         HKEY user_profile;
 
@@ -2342,7 +2423,9 @@ DWORD WINAPI WNetCancelConnection2W( LPCWSTR lpName, DWORD dwFlags, BOOL fForce 
         {
             WCHAR subkey[10] = {'N', 'e', 't', 'w', 'o', 'r', 'k', '\\', lpName[0], 0};
 
-            RegDeleteKeyW(user_profile, subkey);
+            /* a drive that is only remembered is forgotten */
+            if (RegDeleteKeyW(user_profile, subkey) == ERROR_SUCCESS)
+                ret = WN_SUCCESS;
 
             RegCloseKey(user_profile);
         }
@@ -2351,15 +2434,125 @@ DWORD WINAPI WNetCancelConnection2W( LPCWSTR lpName, DWORD dwFlags, BOOL fForce 
     return ret;
 }
 
+struct remembered_drive
+{
+    WCHAR local[3];
+    WCHAR remote[MAX_PATH];
+    WCHAR user[UNLEN + DNLEN + 2];
+    WCHAR provider[64];
+};
+
+/* what the caller's profile says of a drive letter; FALSE when it is not remembered */
+static BOOL wnet_get_remembered( WCHAR letter, struct remembered_drive *drive )
+{
+    WCHAR subkey[] = L"Network\\?";
+    HKEY user_profile;
+    DWORD size;
+    BOOL found;
+
+    subkey[8] = letter;
+    drive->local[0] = towupper( letter );
+    drive->local[1] = ':';
+    drive->local[2] = 0;
+    if (RegOpenCurrentUser( KEY_READ, &user_profile ) != ERROR_SUCCESS)
+        return FALSE;
+    size = sizeof(drive->remote);
+    found = RegGetValueW( user_profile, subkey, L"RemotePath", RRF_RT_REG_SZ, NULL, drive->remote, &size ) == ERROR_SUCCESS;
+    size = sizeof(drive->user);
+    if (!found || RegGetValueW( user_profile, subkey, L"UserName", RRF_RT_REG_SZ, NULL, drive->user, &size ) != ERROR_SUCCESS)
+        drive->user[0] = 0;
+    size = sizeof(drive->provider);
+    if (!found || RegGetValueW( user_profile, subkey, L"ProviderName", RRF_RT_REG_SZ, NULL, drive->provider, &size ) != ERROR_SUCCESS)
+        drive->provider[0] = 0;
+    RegCloseKey( user_profile );
+    return found;
+}
+
+static DWORD wnet_restore_drive( HWND owner, WCHAR letter, DWORD flags )
+{
+    struct remembered_drive drive;
+    NETRESOURCEW resource;
+    WNetProvider *provider;
+    DWORD index, caps, ret;
+    WCHAR target[MAX_PATH];
+
+    if (!wnet_get_remembered( letter, &drive ))
+        return WN_SUCCESS;
+    if (QueryDosDeviceW( drive.local, target, ARRAY_SIZE(target) ))
+        return WN_ALREADY_CONNECTED;
+    index = providerTable ? _findProviderIndexW( drive.provider ) : BAD_PROVIDER_INDEX;
+    if (index == BAD_PROVIDER_INDEX)
+        return WN_BAD_PROVIDER;
+    provider = &providerTable->table[index];
+
+    memset( &resource, 0, sizeof(resource) );
+    resource.dwType = RESOURCETYPE_DISK;
+    resource.lpLocalName = drive.local;
+    resource.lpRemoteName = drive.remote;
+    caps = provider->getCaps( WNNC_CONNECTION );
+    if (!(caps & WNNC_CON_DEFER))
+        flags &= ~CONNECT_DEFERRED;
+    if ((caps & WNNC_CON_ADDCONNECTION3) && provider->addConnection3)
+        ret = provider->addConnection3( owner, &resource, NULL, drive.user[0] ? drive.user : NULL, flags );
+    else if ((caps & WNNC_CON_ADDCONNECTION) && provider->addConnection)
+        ret = provider->addConnection( &resource, NULL, drive.user[0] ? drive.user : NULL );
+    else
+        ret = WN_BAD_PROVIDER;
+    wnet_remember_provider_error( ret, provider );
+    return ret;
+}
+
+/*****************************************************************
+ *  WNetRestoreSingleConnectionW [MPR.@]
+ */
+DWORD WINAPI WNetRestoreSingleConnectionW( HWND hwndParent, LPCWSTR lpDevice, BOOL fUseUI )
+{
+    DWORD ret;
+
+    TRACE( "(%p, %s, %d)\n", hwndParent, debugstr_w(lpDevice), fUseUI );
+
+    if (!lpDevice)
+        ret = ERROR_INVALID_PARAMETER;
+    else if (!iswalpha( lpDevice[0] ) || lpDevice[1] != ':' || lpDevice[2])
+        ret = WN_BAD_LOCALNAME;
+    else
+        ret = wnet_restore_drive( hwndParent, lpDevice[0], CONNECT_TEMPORARY | (fUseUI ? CONNECT_INTERACTIVE : 0) );
+    if (ret)
+        SetLastError(ret);
+    return ret;
+}
+
+/*****************************************************************
+ *  LntRestoreConnections [MPR.@]
+ */
+DWORD WINAPI LntRestoreConnections( void )
+{
+    DWORD ret = WN_SUCCESS, error;
+    WCHAR letter;
+
+    for (letter = 'A'; letter <= 'Z'; letter++)
+    {
+        error = wnet_restore_drive( NULL, letter, CONNECT_TEMPORARY | CONNECT_DEFERRED );
+        if (error == WN_ALREADY_CONNECTED)
+            continue;
+        if (error != WN_SUCCESS)
+            WARN( "%c: %lu\n", letter, error );
+        if (ret == WN_SUCCESS)
+            ret = error;
+    }
+    return ret;
+}
+
 /*****************************************************************
  *  WNetRestoreConnectionA [MPR.@]
  */
 DWORD WINAPI WNetRestoreConnectionA( HWND hwndOwner, LPCSTR lpszDevice )
 {
-    FIXME( "(%p, %s), stub\n", hwndOwner, debugstr_a(lpszDevice) );
+    WCHAR *device = strdupAtoW( lpszDevice );
+    DWORD ret = WNetRestoreConnectionW( hwndOwner, device );
 
-    SetLastError(WN_NO_NETWORK);
-    return WN_NO_NETWORK;
+    free( device );
+    return ret;
 }
 
 /*****************************************************************
@@ -2367,10 +2560,7 @@ DWORD WINAPI WNetRestoreConnectionA( HWND hwndOwner, LPCSTR lpszDevice )
  */
 DWORD WINAPI WNetRestoreConnectionW( HWND hwndOwner, LPCWSTR lpszDevice )
 {
-    FIXME( "(%p, %s), stub\n", hwndOwner, debugstr_w(lpszDevice) );
-
-    SetLastError(WN_NO_NETWORK);
-    return WN_NO_NETWORK;
+    return WNetRestoreSingleConnectionW( hwndOwner, lpszDevice, TRUE );
 }
 
 /**************************************************************************
@@ -2579,6 +2769,24 @@ DWORD WINAPI WNetGetConnectionW( LPCWSTR lpLocalName,
                 TRACE("file is local\n");
                 ret = WN_NOT_CONNECTED;
                 break;
+#ifdef __LIBERNT__
+            case DRIVE_NO_ROOT_DIR:
+            {
+                struct remembered_drive drive;
+                DWORD size;
+
+                ret = WN_NOT_CONNECTED;
+                if (lpLocalName[2] || !iswalpha( lpLocalName[0] ) || !wnet_get_remembered( lpLocalName[0], &drive ))
+                    break;
+                size = lstrlenW( drive.remote ) + 1;
+                ret = *lpBufferSize < size ? WN_MORE_DATA : WN_CONNECTION_CLOSED;
+                if (ret == WN_MORE_DATA)
+                    *lpBufferSize = size;
+                else
+                    lstrcpyW( lpRemoteName, drive.remote );
+                break;
+            }
+#endif
             default:
                 ret = WN_BAD_LOCALNAME;
             }
@@ -2763,8 +2971,7 @@ DWORD WINAPI WNetGetUniversalNameW ( LPCWSTR lpLocalPath, DWORD dwInfoLevel,
         lstrcpyW(p, remote);
         p += remote_len + 1;
         info->lpRemainingPath = p;
-        /* the remaining path is relative to the connection: no leading backslash */
-        lstrcpyW(p, rest[0] == '\\' ? rest + 1 : rest);
+        lstrcpyW(p, rest);
     }
     return WN_NO_ERROR;
 }
@@ -2835,24 +3042,87 @@ DWORD WINAPI WNetClearConnections ( HWND owner )
 
 /**************************************************************************
  * WNetGetUserA [MPR.@]
- *
- * FIXME: we should not return ourselves, but the owner of the drive lpName
  */
 DWORD WINAPI WNetGetUserA( LPCSTR lpName, LPSTR lpUserID, LPDWORD lpBufferSize )
 {
-    if (GetUserNameA( lpUserID, lpBufferSize )) return WN_SUCCESS;
-    return GetLastError();
+    WCHAR user[UNLEN + DNLEN + 2], *name = strdupAtoW( lpName );
+    DWORD ret, size = ARRAY_SIZE(user);
+
+    if (!lpBufferSize)
+        ret = WN_BAD_POINTER;
+    else if (lpName && !name)
+        ret = WN_OUT_OF_MEMORY;
+    else
+        ret = WNetGetUserW( name, user, &size );
+    free( name );
+    if (ret == WN_SUCCESS)
+    {
+        size = WideCharToMultiByte( CP_ACP, 0, user, -1, NULL, 0, NULL, NULL );
+        if (*lpBufferSize < size)
+        {
+            *lpBufferSize = size;
+            ret = WN_MORE_DATA;
+        }
+        else if (!lpUserID)
+            ret = WN_BAD_POINTER;
+        else
+            WideCharToMultiByte( CP_ACP, 0, user, -1, lpUserID, *lpBufferSize, NULL, NULL );
+    }
+    if (ret)
+        SetLastError(ret);
+    return ret;
 }
 
 /*****************************************************************
  * WNetGetUserW [MPR.@]
- *
- * FIXME: we should not return ourselves, but the owner of the drive lpName
  */
 DWORD WINAPI WNetGetUserW( LPCWSTR lpName, LPWSTR lpUserID, LPDWORD lpBufferSize )
 {
-    if (GetUserNameW( lpUserID, lpBufferSize )) return WN_SUCCESS;
-    return GetLastError();
+    DWORD ret = WN_NOT_CONNECTED;
+
+    if (!lpBufferSize)
+        ret = WN_BAD_POINTER;
+    else if (!lpName || !lpName[0])
+    {
+        WCHAR user[UNLEN + 1];
+        DWORD size = ARRAY_SIZE(user);
+
+        if (!GetUserNameW( user, &size ))
+            ret = GetLastError();
+        else if (*lpBufferSize < size)
+        {
+            *lpBufferSize = size;
+            ret = WN_MORE_DATA;
+        }
+        else if (!lpUserID)
+            ret = WN_BAD_POINTER;
+        else
+        {
+            memcpy( lpUserID, user, size * sizeof(WCHAR) );
+            ret = WN_SUCCESS;
+        }
+    }
+#ifdef __LIBERNT__
+    else if (providerTable)
+    {
+        DWORD index;
+
+        for (index = 0; index < providerTable->numProviders; index++)
+        {
+            WNetProvider *provider = &providerTable->table[index];
+
+            if (!provider->getUser)
+                continue;
+            ret = provider->getUser( (LPWSTR)lpName, lpUserID, lpBufferSize );
+            if (ret == WN_SUCCESS || ret == WN_MORE_DATA || ret == WN_BAD_POINTER)
+                break;
+            ret = WN_NOT_CONNECTED;
+        }
+    }
+#endif
+    if (ret)
+        SetLastError(ret);
+    return ret;
 }
 
 /*********************************************************************

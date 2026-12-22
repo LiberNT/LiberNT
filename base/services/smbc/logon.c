@@ -21,6 +21,7 @@
 #include "mappings.h"
 
 #define SMBC_REFUSED_MS 30000
+#define SMBC_IDLE_MS    10000
 
 BOOL
 SmbcLogonRefused(NTSTATUS Status)
@@ -94,12 +95,35 @@ SmbcLogonTry(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Account, DWORD WaitM
     if (Account != &Session->Cred)
         Session->Cred = *Account;
     Session->HaveCred = TRUE;
+    Session->UsedAt = GetTickCount64();
     Session->Sign = Sign;
     SmbcConnectionPeer(Session, Peer, ARRAYSIZE(Peer));
     SmbcServersRemember(Session->Server, Peer[0] ? Peer : NULL, L"connect", NULL);
     SmbcLog("smbc: %S: logged on as %s%s, signing %s\n", Session->Server,
             Account->User[0] ? Account->User : "anonymous", Session->Guest ? " (guest)" : "", Sign ? "on" : "off");
     return Status;
+}
+
+static VOID
+SmbcLogonForget(PSMBC_SESSION Session)
+{
+    SecureZeroMemory(&Session->Cred, sizeof(Session->Cred));
+    Session->HaveCred = FALSE;
+}
+
+/* The caller holds Session->Lock. A logon lasts as long as a mapped share or an open file uses it, and a little
+ * longer; after that the next open logs on anew, with an account of its own. */
+BOOL
+SmbcLogonExpire(PSMBC_SESSION Session)
+{
+    if (Session->OpenCount != 0 || Session->Commands != 0 || GetTickCount64() - Session->UsedAt < SMBC_IDLE_MS ||
+        SmbcMappingsUseServer(Session->Server, &Session->LogonId))
+    {
+        return FALSE;
+    }
+    SmbcConnectionDrop(Session, "nobody uses it");
+    SmbcLogonForget(Session);
+    return TRUE;
 }
 
 /* Offered is the account of a LOGON command, NULL for every other connect: then the account the session had, the
@@ -115,13 +139,12 @@ SmbcLogonConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD W
     SmbcResolveServer(Session->Server);
     if (Offered != NULL)
         return SmbcLogonTry(Session, Offered, WaitMs);
-    if (Session->HaveCred)
+    if (Session->HaveCred && !SmbcLogonExpire(Session))
     {
         Status = SmbcLogonTry(Session, &Session->Cred, WaitMs);
         if (!SmbcLogonRefused(Status))
             return Status;
-        SecureZeroMemory(&Session->Cred, sizeof(Session->Cred));
-        Session->HaveCred = FALSE;
+        SmbcLogonForget(Session);
     }
     if (!SmbcStoreFind(&Session->LogonId, Session->Server, &Account))
         SmbcStoreOwnAccount(&Session->LogonId, Session->Server, &Account);
@@ -142,9 +165,10 @@ SmbcLogonConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD W
     return Status;
 }
 
-/* the account the command names; what it leaves out comes from the user's own name or from the saved password */
+/* The account the command names; the caller holds Session->Lock. What it leaves out comes from the user's own name, and
+ * from the same account's logon that lasts or its saved password. */
 static NTSTATUS
-SmbcLogonAccount(const SMBC_LOGON *Logon, const LUID *LogonId, SMBC_CRED_RECORD *Account)
+SmbcLogonAccount(const SMBC_LOGON *Logon, PSMBC_SESSION Session, SMBC_CRED_RECORD *Account)
 {
     SMBC_CRED_RECORD Known;
     NTSTATUS Status = SMBC_STATUS_SUCCESS;
@@ -154,12 +178,14 @@ SmbcLogonAccount(const SMBC_LOGON *Logon, const LUID *LogonId, SMBC_CRED_RECORD 
         return SMBC_STATUS_BAD_USER_NAME;
     if (!Logon->HaveUser)
     {
-        SmbcStoreOwnAccount(LogonId, Logon->Server, &Known);
+        SmbcStoreOwnAccount(&Session->LogonId, Logon->Server, &Known);
         strcpy(Account->User, Known.User);
     }
     if (!Logon->HavePassword)
     {
-        if (SmbcStoreFind(LogonId, Logon->Server, &Known) && SmbcLogonSameUser(&Known, Account))
+        if (Session->HaveCred && !SmbcLogonExpire(Session) && SmbcLogonSameUser(&Session->Cred, Account))
+            memcpy(Account->Password, Session->Cred.Password, sizeof(Account->Password));
+        else if (SmbcStoreFind(&Session->LogonId, Logon->Server, &Known) && SmbcLogonSameUser(&Known, Account))
             memcpy(Account->Password, Known.Password, sizeof(Account->Password));
         else
             Status = SMBC_STATUS_LOGON_FAILURE;
@@ -181,9 +207,6 @@ SmbcLogonCommand(const LUID *LogonId, PCWSTR Command)
 
     if (!SmbcLogonDecode(Command, &Logon))
         goto out;
-    Offered = Logon.HaveUser || Logon.HavePassword;
-    if (Offered && (Status = SmbcLogonAccount(&Logon, LogonId, &Account)) != SMBC_STATUS_SUCCESS)
-        goto out;
     Session = SmbcSessionAcquire(Logon.Server, LogonId);
     if (Session == NULL)
     {
@@ -191,17 +214,22 @@ SmbcLogonCommand(const LUID *LogonId, PCWSTR Command)
         goto out;
     }
     EnterCriticalSection(&Session->Lock);
-    if (Offered && Session->Connected && !SmbcLogonSameAccount(&Account, &Session->Cred))
+    Offered = Logon.HaveUser || Logon.HavePassword;
+    if (Offered && (Status = SmbcLogonAccount(&Logon, Session, &Account)) != SMBC_STATUS_SUCCESS)
+        goto leave;
+    if (Offered && Session->HaveCred && !SmbcLogonSameAccount(&Account, &Session->Cred))
     {
         if (Session->OpenCount != 0 || SmbcMappingsUseServer(Logon.Server, LogonId))
         {
-            Status = SmbcLogonSameUser(&Account, &Session->Cred) ? SMBC_STATUS_WRONG_PASSWORD :
-                     SMBC_STATUS_NETWORK_CREDENTIAL_CONFLICT;
+            Status = SMBC_STATUS_NETWORK_CREDENTIAL_CONFLICT;
             goto leave;
         }
         SmbcConnectionDrop(Session, "another account takes its place");
+        SmbcLogonForget(Session);
     }
     Status = SmbcLinkConnect(Session, Offered ? &Account : NULL, SMBC_LOGON_TIMEOUT_MS / 2);
+    if (Status == SMBC_STATUS_SUCCESS)
+        Session->UsedAt = GetTickCount64();
 leave:
     LeaveCriticalSection(&Session->Lock);
     SmbcSessionRelease(Session);

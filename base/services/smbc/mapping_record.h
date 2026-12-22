@@ -1,23 +1,17 @@
 /*
- * PROJECT:         LiberNT SMB client engine
- * FILE:            base/services/smbc/mapping_record.h
- * PURPOSE:         The persisted form of one drive-letter / device-less mapping record.
- *
- * A record is stored as one REG_MULTI_SZ value with exactly four strings
- *     { remote, user, flags, status }
- * under the value name = the local name ("Z:") or, for a device-less record, the remote
- * name ("\\server\share"). The functions here are pure: they touch neither the registry nor the
- * engine, so a host test compiles this header with three typedefs (WCHAR, ULONG, ULONGLONG,
- * BOOL) and checks encode/decode against mutations.
+ * PROJECT:     LiberNT SMB client engine
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     A connection to a share, and the form of its names
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
-
 #ifndef _MAPPING_RECORD_H_
 #define _MAPPING_RECORD_H_
 
 #define SMBC_MAPPING_LOCAL_CHARS    4       /* "Z:" or L"" */
 #define SMBC_MAPPING_REMOTE_CHARS   512     /* \\server\share */
 #define SMBC_MAPPING_USER_CHARS     256
-#define SMBC_MAPPING_MAX_RECORDS    64
+#define SMBC_MAPPING_LINE_CHARS \
+    (SMBC_MAPPING_LOCAL_CHARS + SMBC_MAPPING_REMOTE_CHARS + SMBC_MAPPING_USER_CHARS + 6 * 11)
 
 #define SMBC_MAPPING_FLAG_PERSISTENT 0x00000001   /* CONNECT_UPDATE_PROFILE was set */
 
@@ -31,15 +25,10 @@ typedef struct _SMBC_MAPPING {
     WCHAR Remote[SMBC_MAPPING_REMOTE_CHARS];    /* \\server\share, no trailing backslash */
     WCHAR User[SMBC_MAPPING_USER_CHARS];        /* as given with /user:, or L"" */
     ULONG Flags;                                /* SMBC_MAPPING_FLAG_* */
-    ULONG Status;                               /* USE_* */
-    ULONGLONG LogonId;                          /* the creator's logon, from the upcall header */
+    LUID LogonId;
 } SMBC_MAPPING, *PSMBC_MAPPING;
 
-/* the REG_MULTI_SZ of one record needs at most this many characters, final NUL included */
-#define SMBC_MAPPING_VALUE_CHARS \
-    (SMBC_MAPPING_REMOTE_CHARS + SMBC_MAPPING_USER_CHARS + 2 * 11 + 5)
-
-static
+static inline
 ULONG
 SmbcMappingStrLen(const WCHAR *Text)
 {
@@ -51,7 +40,7 @@ SmbcMappingStrLen(const WCHAR *Text)
 }
 
 /* copies with the terminator; FALSE when Source does not fit (Dest is still terminated) */
-static
+static inline
 BOOL
 SmbcMappingCopy(WCHAR *Dest, ULONG DestChars, const WCHAR *Source)
 {
@@ -68,7 +57,7 @@ SmbcMappingCopy(WCHAR *Dest, ULONG DestChars, const WCHAR *Source)
     return TRUE;
 }
 
-static
+static inline
 BOOL
 SmbcMappingIsSeparator(WCHAR Char)
 {
@@ -76,7 +65,7 @@ SmbcMappingIsSeparator(WCHAR Char)
 }
 
 /* \\server\share: two leading separators, a server, a separator, a share, nothing after it */
-static
+static inline
 BOOL
 SmbcMappingIsRemoteName(const WCHAR *Text)
 {
@@ -108,7 +97,7 @@ SmbcMappingIsRemoteName(const WCHAR *Text)
 }
 
 /* "", "X", "X:" or "X:\": anything else is not a local name */
-static
+static inline
 BOOL
 SmbcMappingIsLocalName(const WCHAR *Text)
 {
@@ -131,7 +120,7 @@ SmbcMappingIsLocalName(const WCHAR *Text)
 }
 
 /* the canonical form: L"" or L"Z:" */
-static
+static inline
 VOID
 SmbcMappingNormalizeLocal(const WCHAR *Text, WCHAR Local[SMBC_MAPPING_LOCAL_CHARS])
 {
@@ -152,7 +141,7 @@ SmbcMappingNormalizeLocal(const WCHAR *Text, WCHAR Local[SMBC_MAPPING_LOCAL_CHAR
 
 /* "\\server\share\" -> "\\server\share" (the leading pair stays); a name that does not
  * fit becomes L"" */
-static
+static inline
 VOID
 SmbcMappingNormalizeRemote(const WCHAR *Text, WCHAR Remote[SMBC_MAPPING_REMOTE_CHARS])
 {
@@ -168,7 +157,7 @@ SmbcMappingNormalizeRemote(const WCHAR *Text, WCHAR Remote[SMBC_MAPPING_REMOTE_C
     }
 }
 
-static
+static inline
 BOOL
 SmbcMappingGetDecimal(const WCHAR *Text, ULONG *Value)
 {
@@ -185,6 +174,29 @@ SmbcMappingGetDecimal(const WCHAR *Text, ULONG *Value)
         Result = Result * 10 + (ULONG)(Text[Index] - L'0');
     }
     *Value = Result;
+    return TRUE;
+}
+
+/* the eight digits at Text */
+static inline BOOL
+SmbcMappingGetHexadecimal(PCWSTR Text, PULONG Value)
+{
+    ULONG i;
+
+    *Value = 0;
+    for (i = 0; i < 8; i++)
+    {
+        WCHAR Char = Text[i];
+
+        if (Char >= L'0' && Char <= L'9')
+            *Value = *Value << 4 | (ULONG)(Char - L'0');
+        else if (Char >= L'a' && Char <= L'f')
+            *Value = *Value << 4 | (ULONG)(Char - L'a' + 10);
+        else if (Char >= L'A' && Char <= L'F')
+            *Value = *Value << 4 | (ULONG)(Char - L'A' + 10);
+        else
+            return FALSE;
+    }
     return TRUE;
 }
 

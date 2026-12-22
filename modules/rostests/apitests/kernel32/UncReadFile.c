@@ -27,12 +27,31 @@ ReadExactly(
     return ReadFile(File, Buffer, Length, Read, NULL);
 }
 
+/* a redirector answers at once or later: the result counts */
+static DWORD ReadOverlapped(HANDLE File, DWORD Offset, PVOID Buffer, DWORD Size, LPDWORD Read)
+{
+    OVERLAPPED Overlapped = { 0 };
+    DWORD Error = NO_ERROR;
+
+    *Read = 0;
+    Overlapped.Offset = Offset;
+    Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Overlapped.hEvent != NULL, "CreateEventW failed: %lu\n", GetLastError());
+    if (Overlapped.hEvent == NULL)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    if (!ReadFile(File, Buffer, Size, NULL, &Overlapped))
+        Error = GetLastError();
+    if (Error == NO_ERROR || Error == ERROR_IO_PENDING)
+        Error = GetOverlappedResult(File, &Overlapped, Read, TRUE) ? NO_ERROR : GetLastError();
+    CloseHandle(Overlapped.hEvent);
+    return Error;
+}
+
 START_TEST(UncReadFile)
 {
     WCHAR Root[MAX_PATH], Path[MAX_PATH];
     BYTE Buffer[65536];
     HANDLE File;
-    OVERLAPPED Overlapped;
     DWORD Read, Total, Error;
     BOOL Result;
 
@@ -70,36 +89,17 @@ START_TEST(UncReadFile)
         CloseHandle(File);
     }
 
-    /* M1a: an overlapped handle reports end of file with ERROR_HANDLE_EOF */
     File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                        OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
     ok(File != INVALID_HANDLE_VALUE, "CreateFileW(hello.txt, OVERLAPPED) failed: %lu\n", GetLastError());
     if (File != INVALID_HANDLE_VALUE)
     {
-        memset(Buffer, 0xAA, sizeof(Buffer));
-        ZeroMemory(&Overlapped, sizeof(Overlapped));
-        Read = 0xdeadbeef;
-        SetLastError(0xdeadbeef);
-        Result = ReadFile(File, Buffer, sizeof(Buffer), &Read, &Overlapped);
-        Error = GetLastError();
-        ok(Result != FALSE, "overlapped ReadFile(hello.txt) failed: %lu\n", Error);
-        ok(Read == UNC_HELLO_SIZE, "overlapped ReadFile(hello.txt) read %lu, expected %lu\n", Read, (DWORD)UNC_HELLO_SIZE);
-
-        ZeroMemory(&Overlapped, sizeof(Overlapped));
-        Overlapped.Offset = UNC_HELLO_SIZE;
-        Read = 0xdeadbeef;
-        SetLastError(0xdeadbeef);
-        Result = ReadFile(File, Buffer, sizeof(Buffer), &Read, &Overlapped);
-        Error = GetLastError();
-        ok(Result == FALSE, "overlapped ReadFile at end of file succeeded\n");
-        ok(Error == ERROR_HANDLE_EOF, "overlapped ReadFile at end of file returned error %lu, expected ERROR_HANDLE_EOF(38)\n", Error);
-
-        ZeroMemory(&Overlapped, sizeof(Overlapped));
-        Overlapped.Offset = 10;
-        Overlapped.OffsetHigh = 0;
-        Read = 0;
-        Result = ReadFile(File, Buffer, 5, &Read, &Overlapped);
-        ok(Result != FALSE && Read == 5, "overlapped ReadFile at offset 10: result %d, read %lu, expected 5\n", Result, Read);
+        Error = ReadOverlapped(File, 0, Buffer, sizeof(Buffer), &Read);
+        ok(Error == NO_ERROR && Read == UNC_HELLO_SIZE, "overlapped ReadFile(hello.txt): %lu, read %lu\n", Error, Read);
+        Error = ReadOverlapped(File, UNC_HELLO_SIZE, Buffer, sizeof(Buffer), &Read);
+        ok(Error == ERROR_HANDLE_EOF && Read == 0, "overlapped ReadFile at end of file: %lu, read %lu\n", Error, Read);
+        Error = ReadOverlapped(File, 10, Buffer, 5, &Read);
+        ok(Error == NO_ERROR && Read == 5, "overlapped ReadFile at offset 10: %lu, read %lu\n", Error, Read);
         CloseHandle(File);
     }
 

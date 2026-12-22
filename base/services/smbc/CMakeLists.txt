@@ -32,15 +32,17 @@ list(APPEND SOURCE
     policy.c
     power.c
     link.c
+    log.c
     readahead.c
     pipeline.c
     mappings.c
+    letters.c
+    letters.h
     smbc.h
     mappings.h
     mapping_control.h
     mapping_client.h
-    mapping_record.h
-    mapping_record_codec.h)
+    mapping_record.h)
 
 add_executable(smbc ${SOURCE} smbc.rc)
 set_module_type(smbc win32cui)

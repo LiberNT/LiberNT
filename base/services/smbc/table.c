@@ -118,6 +118,30 @@ SmbcSessionAcquire(PCWSTR Server, const LUID *LogonId)
     return Session;
 }
 
+/* whether the logon has a connection to the server of \\server\share now */
+BOOL
+SmbcSessionIsConnected(PCWSTR Remote, const LUID *LogonId)
+{
+    PLIST_ENTRY Entry;
+    BOOL Connected = FALSE;
+
+    EnterCriticalSection(&g_TablesLock);
+    for (Entry = g_Sessions.Flink; Entry != &g_Sessions; Entry = Entry->Flink)
+    {
+        PSMBC_SESSION Session = CONTAINING_RECORD(Entry, SMBC_SESSION, Link);
+        size_t Server = wcslen(Session->Server);
+
+        if (Session->LogonId.LowPart == LogonId->LowPart && Session->LogonId.HighPart == LogonId->HighPart &&
+            _wcsnicmp(Remote + 2, Session->Server, Server) == 0 && Remote[2 + Server] == L'\\')
+        {
+            Connected = Session->Connected;
+            break;
+        }
+    }
+    LeaveCriticalSection(&g_TablesLock);
+    return Connected;
+}
+
 /* every session, each with a reference the caller releases; the array is the caller's to free */
 ULONG
 SmbcSessionsSnapshot(PSMBC_SESSION **Sessions)
@@ -139,15 +163,22 @@ SmbcSessionsSnapshot(PSMBC_SESSION **Sessions)
 
 PSMBC_OPEN
 SmbcOpenInsert(PSMBC_SESSION Session, const UCHAR *FileId, UINT32 TreeId, const SMB2_CREATE_RESULT *Create,
-               BOOL IsDirectory, PCSTR Path)
+               BOOL IsDirectory, PCSTR Path, PCWSTR Share, WCHAR Drive)
 {
     PSMBC_OPEN Open = calloc(1, sizeof(*Open));
 
-    if (Open == NULL || (Open->Path = _strdup(Path)) == NULL)
+    if (Open == NULL)
+        return NULL;
+    Open->Path = _strdup(Path);
+    Open->Share = _wcsdup(Share);
+    if (Open->Path == NULL || Open->Share == NULL)
     {
+        free(Open->Path);
+        free(Open->Share);
         free(Open);
         return NULL;
     }
+    Open->Drive = Drive;
     InitializeConditionVariable(&Open->Landed);
     SmbcSessionReference(Session);
     InterlockedIncrement(&Session->OpenCount);
@@ -198,8 +229,44 @@ SmbcOpenRelease(PSMBC_OPEN Open)
     InterlockedDecrement(&Open->Session->OpenCount);
     SmbcSessionRelease(Open->Session);
     free(Open->Path);
+    free(Open->Share);
     free(Open->DirQueue);
     free(Open);
+}
+
+/* the opens of a logon on \\server\share, or through a drive letter: how many there are, and up to Max of them with a
+ * reference each that the caller releases */
+ULONG
+SmbcOpensSnapshot(const LUID *LogonId, PCWSTR Remote, WCHAR Drive, PSMBC_OPEN *Opens, ULONG Max)
+{
+    PLIST_ENTRY Entry;
+    ULONG Count = 0, i;
+
+    assert((Remote != NULL) != (Drive != 0));
+    EnterCriticalSection(&g_TablesLock);
+    for (i = 0; i < SMBC_OPEN_BUCKETS; i++)
+        for (Entry = g_Opens[i].Flink; Entry != &g_Opens[i]; Entry = Entry->Flink)
+        {
+            PSMBC_OPEN Open = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
+            PSMBC_SESSION Session = Open->Session;
+            size_t Server = wcslen(Session->Server);
+
+            if (Open->Revoked || Session->LogonId.LowPart != LogonId->LowPart ||
+                Session->LogonId.HighPart != LogonId->HighPart)
+                continue;
+            if (Drive != 0 ? Open->Drive != Drive
+                           : _wcsnicmp(Remote + 2, Session->Server, Server) != 0 || Remote[2 + Server] != L'\\' ||
+                             _wcsicmp(Remote + 3 + Server, Open->Share) != 0)
+                continue;
+            if (Count < Max)
+            {
+                InterlockedIncrement(&Open->References);
+                Opens[Count] = Open;
+            }
+            Count++;
+        }
+    LeaveCriticalSection(&g_TablesLock);
+    return Count;
 }
 
 /* TRUE for the one caller that took the open out of the table */

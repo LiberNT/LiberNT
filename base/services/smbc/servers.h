@@ -78,7 +78,7 @@ SmbcResolveServer(const WCHAR *Name);
  * the account, 53 not reached or not listed, 234 not every line fit). Returns the reply's length
  * with its NUL, 0 when it does not fit ReplyChars characters */
 ULONG
-SmbcSharesControl(const LUID *LogonId, const WCHAR *Server, WCHAR *Reply, ULONG ReplyChars);
+SmbcSharesControl(const LUID *LogonId, const WCHAR *Server, ULONG Start, WCHAR *Reply, ULONG ReplyChars);
 
 /* ---- the console modes (smbc_console.c) --------------------------------------------------------- */
 

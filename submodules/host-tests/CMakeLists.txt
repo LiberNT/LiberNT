@@ -82,6 +82,7 @@ option(HOST_TEST_CDD "Build native display driver tests" ON)
 option(HOST_TEST_NTFS "Run native NTFS metadata and paging tests" ON)
 option(HOST_TEST_EXT4 "Build native ext4 driver core tests" ON)
 option(HOST_TEST_USB "Build native USB host controller tests" ON)
+option(HOST_TEST_WINLOGON "Build native sign-in tests" ON)
 option(HOST_TEST_WINMM "Build native multimedia API tests" ON)
 option(HOST_TEST_WINTYPES "Build native Windows Runtime property value tests" ON)
 option(HOST_TEST_DXGKRNL "Build native DirectX graphics kernel tests" ON)
@@ -130,13 +131,13 @@ option(HOST_TEST_SYSTEMSETTINGS "Build native Settings UI tests" ON)
 option(HOST_TEST_SHELL32 "Build native shell tests" ON)
 option(HOST_TEST_CALC "Build native calculator tests" ON)
 option(HOST_TEST_TASKMGR_USERS "Build native Task Manager session action tests" ON)
+option(HOST_TEST_CREDUI "Build native credentials UI tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
-option(HOST_TEST_CREDUI "Build native credentials UI tests" ON)
     add_subdirectory(dhcpcsvc)
 endif()
 
@@ -144,12 +145,12 @@ if(BUILD_TESTING AND HOST_TEST_SMBC)
     add_subdirectory(smbc)
 endif()
 
-if(BUILD_TESTING AND HOST_TEST_NLASVC)
-    add_subdirectory(nlasvc)
 if(BUILD_TESTING AND HOST_TEST_CREDUI)
     add_subdirectory(credui)
 endif()
 
+if(BUILD_TESTING AND HOST_TEST_NLASVC)
+    add_subdirectory(nlasvc)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_LNTWEB)
@@ -562,6 +563,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_WIMEXTRACT AND NOT CMAKE_HOST_WIN32)
     add_subdirectory(wimextract)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WINLOGON)
+    add_subdirectory(winlogon)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_WINMM)

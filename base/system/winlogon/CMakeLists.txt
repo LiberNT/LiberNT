@@ -10,6 +10,7 @@ list(APPEND SOURCE
     compositor.c
     devnodes.c
     environment.c
+    netdrives.c
     notify.c
     remote.c
     rpcserver.c
@@ -28,6 +29,6 @@ add_rc_deps(winlogon.rc ${CMAKE_CURRENT_SOURCE_DIR}/res/winlogon.ico)
 add_executable(winlogon ${SOURCE} winlogon.rc)
 target_link_libraries(winlogon wine win32ksys ${PSEH_LIB})
 set_module_type(winlogon win32gui)
-add_importlibs(winlogon user32 gdi32 advapi32 userenv secur32 rpcrt4 mpr msvcrt kernel32 ntdll)
+add_importlibs(winlogon user32 gdi32 advapi32 sechost userenv secur32 rpcrt4 mpr msvcrt kernel32 ntdll)
 add_pch(winlogon winlogon.h SOURCE)
 add_cd_file(TARGET winlogon DESTINATION reactos/system32 FOR all)

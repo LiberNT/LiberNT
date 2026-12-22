@@ -1,12 +1,13 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A request to the SMB engine survives a queued user APC, a paging request runs at APC_LEVEL, and only the system serves the channel
+ * PURPOSE:     Requests to the SMB engine: their waits, their cancels, the watches of folders, and who serves the channel
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
 #pragma GCC diagnostic ignored "-Wincompatible-pointer-types"
 #include "drivers/filesystems/mrxsmb/channel.c"
+#include "drivers/filesystems/mrxsmb/ops_notify.c"
 #include <hostrt.h>
 
 static SMB2_CHANNEL Channel;
@@ -122,6 +123,160 @@ static NTSTATUS Control(ULONG Code, PVOID Input, ULONG InputLength, PVOID Output
     return MrxsmbDeviceControl(&RxContext);
 }
 
+static struct { RDBSS_DEVICE_OBJECT Rdbss; SMB2_DEVICE_EXTENSION Extension; } Device;
+static ULONG Completed;
+
+BOOLEAN MrxsmbUpcallForOpen(SMB2_UPCALL_REQUEST *Request, PMRX_SRV_OPEN SrvOpen, ULONG Opcode, PVOID Params, ULONG Length)
+{
+    static const LUID LogonId = { 1, 0 };
+
+    RtlZeroMemory(Request, sizeof(*Request));
+    Request->Opcode = Opcode;
+    Request->Params = Params;
+    Request->ParamsLength = Length;
+    Request->LogonId = &LogonId;
+    return TRUE;
+}
+
+NTSTATUS NTAPI RxLowIoCompletion(PRX_CONTEXT RxContext)
+{
+    HOST_CHECK(Device.Extension.Channel.Lock.Owner == NULL);
+    HOST_CHECK(BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_ASYNC_OPERATION));
+    Completed++;
+    return STATUS_SUCCESS;
+}
+
+typedef struct _WATCH {
+    RX_CONTEXT Context;
+    IRP Irp;
+    MRX_SRV_OPEN SrvOpen;
+    UCHAR Buffer[64];
+} WATCH;
+
+static NTSTATUS StartWatch(WATCH *Watch, ULONG Flags)
+{
+    BOOLEAN Cancel = Watch->Irp.Cancel && BooleanFlagOn(Flags, RX_CONTEXT_FLAG_CANCELLED);
+
+    RtlZeroMemory(Watch, sizeof(*Watch));
+    Watch->Irp.Cancel = Cancel;
+    Watch->Context.CurrentIrp = &Watch->Irp;
+    Watch->Context.Flags = Flags;
+    Watch->Context.RxDeviceObject = &Device.Rdbss;
+    Watch->Context.pRelevantSrvOpen = &Watch->SrvOpen;
+    Watch->Context.LowIoContext.ParamsFor.NotifyChangeDirectory.pNotificationBuffer = Watch->Buffer;
+    Watch->Context.LowIoContext.ParamsFor.NotifyChangeDirectory.NotificationBufferLength = 16;
+    Watch->Context.LowIoContext.ParamsFor.NotifyChangeDirectory.CompletionFilter = 3;
+    return MrxsmbNotifyChangeDirectory(&Watch->Context);
+}
+
+/* what RDBSS does when the folder is closed, and when the caller cancels the request */
+static VOID CloseWatch(WATCH *Watch)
+{
+    SetFlag(Watch->Context.Flags, RX_CONTEXT_FLAG_CANCELLED);
+    if (Watch->Context.MRxCancelRoutine != NULL)
+        Watch->Context.MRxCancelRoutine(&Watch->Context);
+}
+
+static VOID CancelWatch(WATCH *Watch)
+{
+    Watch->Irp.Cancel = TRUE;
+    CloseWatch(Watch);
+}
+
+static ULONG FetchFrom(PSMB2_CHANNEL From, ULONGLONG *Xid)
+{
+    ULONG Returned;
+
+    HOST_CHECK(!IsListEmpty(&From->Queue));
+    if (IsListEmpty(&From->Queue) || Smb2ChannelRead(From, Record, sizeof(Record), &Returned) != STATUS_SUCCESS)
+        return 0;
+    *Xid = ((PSMB2_UPCALL_HEADER)Record)->Xid;
+    return ((PSMB2_UPCALL_HEADER)Record)->Opcode;
+}
+
+#define WATCH_ENDS(Watch, Count, Result, Bytes) \
+    HOST_CHECK_MSG(Completed == (Count) && (Watch).Context.IoStatusBlock.Status == (Result) && \
+                   (Watch).Context.IoStatusBlock.Information == (Bytes), "%u completed, 0x%08X, %u bytes", (unsigned)Completed, \
+                   (unsigned)(Watch).Context.IoStatusBlock.Status, (unsigned)(Watch).Context.IoStatusBlock.Information)
+
+static VOID CheckWatches(VOID)
+{
+    static const ULONG Async = RX_CONTEXT_FLAG_ASYNC_OPERATION;
+    PSMB2_CHANNEL Of = &Device.Extension.Channel;
+    static WATCH Watch, Many[20];
+    ULONGLONG Xid, Later, i;
+    PSMB2_UPCALL_HEADER Header = (PSMB2_UPCALL_HEADER)Record;
+
+    Reset(FALSE, FALSE, FALSE, FALSE);
+    Smb2ChannelInitialize(Of);
+
+    /* the caller has its thread back, and the answer comes with the change */
+    HOST_CHECK(StartWatch(&Watch, Async) == STATUS_PENDING && Completed == 0);
+    HOST_CHECK(FetchFrom(Of, &Xid) == SMB2_OP_NOTIFY && Header->TimeoutMs == SMB2_RDR_NO_TIMEOUT && Header->DataCapacity == 16);
+    HOST_CHECK(((PSMB2_NOTIFY_PARAMS)(Record + Header->Params.Offset))->CompletionFilter == 3);
+    HOST_CHECK(Smb2ChannelComplete(Of, Xid, STATUS_SUCCESS, 12, "twelve bytes", 12) == STATUS_SUCCESS);
+    WATCH_ENDS(Watch, 1, STATUS_SUCCESS, 12);
+    HOST_CHECK(!memcmp(Watch.Buffer, "twelve bytes", 12) && Watch.Buffer[12] == 0);
+    HOST_CHECK(Smb2ChannelComplete(Of, Xid, STATUS_SUCCESS, 12, "twelve bytes", 12) == STATUS_NOT_FOUND && Completed == 1);
+
+    /* more than the caller's buffer holds, and the server's word for that */
+    StartWatch(&Watch, Async);
+    FetchFrom(Of, &Xid);
+    Smb2ChannelComplete(Of, Xid, STATUS_SUCCESS, 24, "twenty-four bytes in all", 24);
+    WATCH_ENDS(Watch, 2, STATUS_SUCCESS, 16);
+    HOST_CHECK(Watch.Buffer[16] == 0);
+    StartWatch(&Watch, Async);
+    FetchFrom(Of, &Xid);
+    Smb2ChannelComplete(Of, Xid, STATUS_NOTIFY_ENUM_DIR, 0, NULL, 0);
+    WATCH_ENDS(Watch, 3, STATUS_NOTIFY_ENUM_DIR, 0);
+
+    /* cancelled before the engine has it, while the server has it, and before it is sent */
+    StartWatch(&Watch, Async);
+    CancelWatch(&Watch);
+    WATCH_ENDS(Watch, 4, STATUS_CANCELLED, 0);
+    HOST_CHECK(IsListEmpty(&Of->Queue) && IsListEmpty(&Of->InFlight) && Of->QueuedCount == 0);
+    StartWatch(&Watch, Async);
+    FetchFrom(Of, &Xid);
+    CancelWatch(&Watch);
+    WATCH_ENDS(Watch, 5, STATUS_CANCELLED, 0);
+    HOST_CHECK(FetchFrom(Of, &Later) == SMB2_OP_CANCEL && ((PSMB2_UPCALL_PARAMS)(Record + Header->Params.Offset))->Cancel.Xid == Xid);
+    HOST_CHECK(Smb2ChannelComplete(Of, Xid, STATUS_CANCELLED, 0, NULL, 0) == STATUS_NOT_FOUND && Completed == 5);
+    HOST_CHECK(StartWatch(&Watch, Async | RX_CONTEXT_FLAG_CANCELLED) == STATUS_CANCELLED && Completed == 5);
+    HOST_CHECK(IsListEmpty(&Of->Queue));
+
+    /* the same three when the folder is closed */
+    Completed = 0;
+    StartWatch(&Watch, Async);
+    CloseWatch(&Watch);
+    WATCH_ENDS(Watch, 1, STATUS_NOTIFY_CLEANUP, 0);
+    StartWatch(&Watch, Async);
+    FetchFrom(Of, &Xid);
+    CloseWatch(&Watch);
+    WATCH_ENDS(Watch, 2, STATUS_NOTIFY_CLEANUP, 0);
+    HOST_CHECK(FetchFrom(Of, &Later) == SMB2_OP_CANCEL && ((PSMB2_UPCALL_PARAMS)(Record + Header->Params.Offset))->Cancel.Xid == Xid);
+    HOST_CHECK(StartWatch(&Watch, Async | RX_CONTEXT_FLAG_CANCELLED) == STATUS_NOTIFY_CLEANUP && Completed == 2);
+    HOST_CHECK(IsListEmpty(&Of->Queue));
+    Completed = 5;
+
+    /* one of many */
+    for (i = 0; i < RTL_NUMBER_OF(Many); i++)
+        HOST_CHECK(StartWatch(&Many[i], Async) == STATUS_PENDING);
+    for (i = 0; i < RTL_NUMBER_OF(Many) / 2; i++)
+        FetchFrom(Of, &Xid);
+    CancelWatch(&Many[3]);
+    WATCH_ENDS(Many[3], 6, STATUS_CANCELLED, 0);
+    CancelWatch(&Many[15]);
+    WATCH_ENDS(Many[15], 7, STATUS_CANCELLED, 0);
+
+    /* the engine leaves: every watch ends, and a new one is refused */
+    Smb2ChannelEngineGone(Of);
+    WATCH_ENDS(Many[0], 5 + RTL_NUMBER_OF(Many), STATUS_CONNECTION_DISCONNECTED, 0);
+    WATCH_ENDS(Many[19], 5 + RTL_NUMBER_OF(Many), STATUS_CONNECTION_DISCONNECTED, 0);
+    HOST_CHECK(StartWatch(&Watch, Async) == STATUS_CONNECTION_DISCONNECTED);
+    HOST_CHECK(IsListEmpty(&Of->Queue) && IsListEmpty(&Of->InFlight) && Of->QueuedCount == 0);
+    HOST_CHECK_MSG(!Asserts, "%u assertions", (unsigned)Asserts);
+}
+
 /* the arguments are refused by each command itself, so none of them has an effect here */
 static VOID CheckPrivilege(VOID)
 {
@@ -191,6 +346,7 @@ int main(void)
     HOST_CHECK(IsListEmpty(&Channel.Queue));
     Smb2ChannelDrain(&Channel, STATUS_CONNECTION_DISCONNECTED);
 
+    CheckWatches();
     CheckPrivilege();
     HOST_CHECK_MSG(HostPoolAllocations == HostPoolFrees, "%u allocations, %u frees", (unsigned)HostPoolAllocations,
                    (unsigned)HostPoolFrees);

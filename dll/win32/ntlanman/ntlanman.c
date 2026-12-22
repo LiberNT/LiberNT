@@ -15,25 +15,30 @@
 #include <winerror.h>
 #include <npapi.h>
 #include <wincred.h>
+#define SECURITY_WIN32
+#include <security.h>
+#include <lmcons.h>
+#include <lmerr.h>
+#include <lmapibuf.h>
+#include <lmjoin.h>
+#include <lmshare.h>
 #include <wchar.h>
+#include <libernt/logonprompt.h>
 
 #include "mapping_control.h"
 #include "mapping_client.h"
 #include "mapping_record.h"
 #include "logon.h"
 
-#ifdef SMB_INTEGRATE_LANE_E
-/* INTEGRATION HOOK (lane E): the known-servers snapshot as \\NAME entries of a GLOBALNET
- * enumeration; servers.c (registry only) is compiled into this module with the hook */
 #include "servers.h"
-#endif
 
 #include <wine/debug.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(ntlanman);
 
-#define NP_PROVIDER_NAME  L"LiberNT SMB"
+#define NP_PROVIDER_NAME  L"Microsoft Windows Network"
 #define NP_REPLY_CHARS    (SMBC_CTL_PAYLOAD_CHARS + 1)
+#define NP_MAPPING_FIELDS 8
 #define NP_COMMENT_CHARS  256
 #define NP_SERVER_LIMIT   64
 
@@ -46,13 +51,14 @@ typedef struct _NP_ENUM {
     WCHAR Local[SMBC_MAPPING_LOCAL_CHARS];
     WCHAR Remote[SMBC_MAPPING_REMOTE_CHARS];
     WCHAR User[SMBC_MAPPING_USER_CHARS];
-    WCHAR Comment[NP_COMMENT_CHARS];  /* servers only */
+    WCHAR Comment[NP_COMMENT_CHARS];  /* servers and shares only */
+    PSHARE_INFO_1 Shares;            /* RESOURCE_GLOBALNET below a server: its shares */
+    DWORD ShareCount, ShareIndex, ShareType, Type;
+    WCHAR Container[SMBC_LOGON_SERVER_CHARS + 2];
     WCHAR *Cursor;                   /* the next line of Reply, NULL when the chunk is spent */
     WCHAR Reply[NP_REPLY_CHARS];
-#ifdef SMB_INTEGRATE_LANE_E
-    SMBC_SERVER_ENTRY ServerList[NP_SERVER_LIMIT]; /* INTEGRATION (lane E): the snapshot; `Servers` is the scope flag */
+    SMBC_SERVER_ENTRY ServerList[NP_SERVER_LIMIT];
     ULONG ServerCount, ServerIndex;
-#endif
 } NP_ENUM, *PNP_ENUM;
 
 /* a status reply of the engine: OK|0, or ERR|<code> as the Win32 code (WN_BAD_VALUE for a
@@ -82,6 +88,15 @@ NpExecute(PCWSTR Request, PWSTR Reply)
     return Error == NO_ERROR ? WN_SUCCESS : (Error == ERROR_NO_NETWORK ? WN_NO_NETWORK : Error);
 }
 
+/* the engine made or removed the letter; the windows of the caller's logon hear of it */
+static
+VOID
+NpAnnounceLetter(PCWSTR Local, BOOL Removed)
+{
+    if (!DefineDosDeviceW(DDD_LUID_BROADCAST_DRIVE | (Removed ? DDD_REMOVE_DEFINITION : 0), Local, NULL))
+        WARN("%s: %lu\n", debugstr_w(Local), GetLastError());
+}
+
 /* the share is opened once the mapping exists, as the redirector does: a share that cannot be
  * reached (missing, wrong account) undoes the mapping and its error is the answer */
 static
@@ -91,7 +106,8 @@ NpCheckShare(PCWSTR Remote, PCWSTR Local)
     WCHAR Request[SMBC_CTL_PAYLOAD_CHARS], Reply[NP_REPLY_CHARS];
     DWORD Error;
 
-    if (GetFileAttributesW(Remote) != INVALID_FILE_ATTRIBUTES)
+    /* a server's IPC$ is no folder: the logon has said all there is to say */
+    if (_wcsicmp(Remote + wcslen(Remote) - 5, L"\\IPC$") == 0 || GetFileAttributesW(Remote) != INVALID_FILE_ATTRIBUTES)
         return WN_SUCCESS;
     Error = GetLastError();
     _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s|1", SMBC_CTL_CMD_UNMAP, Local[0] != 0 ? Local : Remote);
@@ -148,10 +164,33 @@ NpEnumFetch(PNP_ENUM Enum)
     if (Enum->HaveCurrent)
         return WN_SUCCESS;
 
-#ifdef SMB_INTEGRATE_LANE_E
+    if (Enum->Container[0] != 0)
+    {
+        for (; Enum->ShareIndex < Enum->ShareCount; Enum->ShareIndex++)
+        {
+            PSHARE_INFO_1 Share = &Enum->Shares[Enum->ShareIndex];
+            size_t Length = wcslen(Share->shi1_netname);
+
+            if (Length == 0 || Share->shi1_netname[Length - 1] == L'$')
+                continue;
+            if (Share->shi1_type != STYPE_DISKTREE && Share->shi1_type != STYPE_PRINTQ)
+                continue;
+            Enum->ShareType = Share->shi1_type == STYPE_PRINTQ ? RESOURCETYPE_PRINT : RESOURCETYPE_DISK;
+            if (Enum->Type != RESOURCETYPE_ANY && Enum->Type != Enum->ShareType)
+                continue;
+            _snwprintf(Enum->Remote, SMBC_MAPPING_REMOTE_CHARS - 1, L"%s\\%s", Enum->Container, Share->shi1_netname);
+            Enum->Remote[SMBC_MAPPING_REMOTE_CHARS - 1] = 0;
+            _snwprintf(Enum->Comment, NP_COMMENT_CHARS - 1, L"%s", Share->shi1_remark);
+            Enum->Comment[NP_COMMENT_CHARS - 1] = 0;
+            Enum->ShareIndex++;
+            Enum->HaveCurrent = TRUE;
+            return WN_SUCCESS;
+        }
+        return WN_NO_MORE_ENTRIES;
+    }
+
     if (Enum->Servers)
     {
-        /* INTEGRATION HOOK (lane E): one \\NAME entry per known server, most recent first */
         if (Enum->ServerIndex >= Enum->ServerCount)
             return WN_NO_MORE_ENTRIES;
         Enum->Local[0] = 0;
@@ -163,7 +202,6 @@ NpEnumFetch(PNP_ENUM Enum)
         Enum->HaveCurrent = TRUE;
         return WN_SUCCESS;
     }
-#endif
 
     for (;;)
     {
@@ -180,7 +218,7 @@ NpEnumFetch(PNP_ENUM Enum)
                 break;
             }
             Count = SmbcCtlSplit(Line, Fields, ARRAYSIZE(Fields));
-            if (Count == 5 && SmbcMappingIsLocalName(Fields[0]) && SmbcMappingIsRemoteName(Fields[1]) &&
+            if (Count >= 5 && SmbcMappingIsLocalName(Fields[0]) && SmbcMappingIsRemoteName(Fields[1]) &&
                 SmbcMappingCopy(Enum->Local, ARRAYSIZE(Enum->Local), Fields[0]) &&
                 SmbcMappingCopy(Enum->Remote, ARRAYSIZE(Enum->Remote), Fields[1]) &&
                 SmbcMappingCopy(Enum->User, ARRAYSIZE(Enum->User), Fields[2]))
@@ -216,7 +254,7 @@ NpRecordBytes(const NP_ENUM *Enum)
 {
     DWORD Chars = (DWORD)wcslen(Enum->Local) + (DWORD)wcslen(Enum->Remote) + (DWORD)wcslen(NP_PROVIDER_NAME) + 3;
 
-    if (Enum->Comment[0] != 0)
+    if (Enum->Comment[0] != 0 || Enum->Container[0] != 0)
         Chars += (DWORD)wcslen(Enum->Comment) + 1;
     return sizeof(NETRESOURCEW) + Chars * sizeof(WCHAR);
 }
@@ -230,12 +268,12 @@ NpFillResource(PNP_ENUM Enum, LPNETRESOURCEW Resource, PUCHAR *Strings)
     ULONG Chars;
 
     ZeroMemory(Resource, sizeof(*Resource));
-    Resource->dwScope = Enum->Servers ? RESOURCE_GLOBALNET : RESOURCE_CONNECTED;
-    Resource->dwType = RESOURCETYPE_DISK;
+    Resource->dwScope = Enum->Servers || Enum->Container[0] != 0 ? RESOURCE_GLOBALNET : RESOURCE_CONNECTED;
+    Resource->dwType = Enum->Container[0] != 0 ? Enum->ShareType : RESOURCETYPE_DISK;
     Resource->dwDisplayType = Enum->Servers ? RESOURCEDISPLAYTYPE_SERVER : RESOURCEDISPLAYTYPE_SHARE;
     Resource->dwUsage = Enum->Servers ? RESOURCEUSAGE_CONTAINER : RESOURCEUSAGE_CONNECTABLE;
 
-    if (Enum->Comment[0] != 0)
+    if (Enum->Comment[0] != 0 || Enum->Container[0] != 0)
     {
         Chars = (DWORD)wcslen(Enum->Comment) + 1;
         End -= Chars * sizeof(WCHAR);
@@ -252,6 +290,12 @@ NpFillResource(PNP_ENUM Enum, LPNETRESOURCEW Resource, PUCHAR *Strings)
     End -= Chars * sizeof(WCHAR);
     CopyMemory(End, Enum->Remote, Chars * sizeof(WCHAR));
     Resource->lpRemoteName = (LPWSTR)End;
+
+    if (Enum->Container[0] != 0)
+    {
+        *Strings = End;
+        return;
+    }
 
     /* an empty local name is an empty string, never NULL: mpr measures it */
     Chars = (ULONG)wcslen(Enum->Local) + 1;
@@ -279,14 +323,16 @@ NPGetCaps(DWORD nIndex)
 
         case WNNC_CONNECTION:
             return WNNC_CON_ADDCONNECTION | WNNC_CON_ADDCONNECTION3 |
-                   WNNC_CON_CANCELCONNECTION | WNNC_CON_GETCONNECTIONS;
+                   WNNC_CON_CANCELCONNECTION | WNNC_CON_GETCONNECTIONS | WNNC_CON_DEFER;
+
+        case WNNC_USER:
+            return WNNC_USR_GETUSER;
+
+        case WNNC_DIALOG:
+            return WNNC_DLG_GETRESOURCEPARENT;
 
         case WNNC_ENUMERATION:
-#ifdef SMB_INTEGRATE_LANE_E
-            return WNNC_ENUM_LOCAL | WNNC_ENUM_GLOBAL;   /* INTEGRATION HOOK (lane E) */
-#else
-            return WNNC_ENUM_LOCAL;
-#endif
+            return WNNC_ENUM_LOCAL | WNNC_ENUM_GLOBAL;
 
         default:
             return 0;
@@ -344,7 +390,8 @@ DWORD
 NpConnect(PCWSTR Server, PCWSTR Local, PCWSTR Remote, PCWSTR User, PCWSTR Password, DWORD Flags)
 {
     WCHAR Request[SMBC_CTL_PAYLOAD_CHARS], Reply[NP_REPLY_CHARS];
-    DWORD Error = NpLogOn(Server, User, Password);
+    BOOL Deferred = (Flags & CONNECT_DEFERRED) != 0;
+    DWORD Error = Deferred ? WN_SUCCESS : NpLogOn(Server, User, Password);
 
     if (Error != WN_SUCCESS)
         return Error;
@@ -355,27 +402,19 @@ NpConnect(PCWSTR Server, PCWSTR Local, PCWSTR Remote, PCWSTR User, PCWSTR Passwo
     Error = NpExecute(Request, Reply);
     if (Error == WN_SUCCESS)
         Error = NpReplyStatus(Reply);
-    return Error == WN_SUCCESS ? NpCheckShare(Remote, Local) : Error;
+    if (Error == WN_SUCCESS && !Deferred)
+        Error = NpCheckShare(Remote, Local);
+    if (Error == WN_SUCCESS && Local[0] != 0)
+        NpAnnounceLetter(Local, FALSE);
+    return Error;
 }
 
+/* a connection that is to stay reports a refused logon as a wrong password, a temporary one as it is */
 static
 DWORD
-NpPrompt(HWND Owner, PCWSTR Server, DWORD Reason, PWSTR User, PWSTR Password, BOOL *Save)
+NpConnectError(DWORD Error, DWORD Flags)
 {
-    typedef DWORD (WINAPI *PROMPT)(PCREDUI_INFOW, PCWSTR, PCtxtHandle, DWORD, PWSTR, ULONG, PWSTR, ULONG, BOOL *, DWORD);
-    CREDUI_INFOW Info = { sizeof(Info), Owner };
-    HMODULE CredUi = LoadLibraryW(L"credui.dll");
-    PROMPT Prompt = CredUi != NULL ? (PROMPT)GetProcAddress(CredUi, "CredUIPromptForCredentialsW") : NULL;
-    DWORD Error = ERROR_PROC_NOT_FOUND;
-
-    if (Prompt != NULL)
-        Error = Prompt(&Info, Server, NULL, Reason, User, SMBC_LOGON_USER_CHARS - 1, Password,
-                       SMBC_LOGON_PASSWORD_CHARS - 1, Save,
-                       CREDUI_FLAGS_GENERIC_CREDENTIALS | CREDUI_FLAGS_ALWAYS_SHOW_UI | CREDUI_FLAGS_DO_NOT_PERSIST |
-                       CREDUI_FLAGS_SHOW_SAVE_CHECK_BOX | CREDUI_FLAGS_EXCLUDE_CERTIFICATES);
-    if (CredUi != NULL)
-        FreeLibrary(CredUi);
-    return Error;
+    return Error == ERROR_LOGON_FAILURE && !(Flags & CONNECT_TEMPORARY) ? ERROR_INVALID_PASSWORD : Error;
 }
 
 static
@@ -395,6 +434,81 @@ NpSaveAccount(PWSTR Server, PWSTR User, PWSTR Password)
         ERR("the account for %s was not saved: %lu\n", debugstr_w(Server), GetLastError());
 }
 
+typedef struct _NP_ATTEMPT
+{
+    PWSTR Server;
+    PCWSTR Local;
+    PCWSTR Remote;
+    DWORD Flags;
+    BOOL Connected;
+    BOOL Save;
+    WCHAR User[SMBC_LOGON_USER_CHARS];
+    WCHAR Password[SMBC_LOGON_PASSWORD_CHARS];
+} NP_ATTEMPT, *PNP_ATTEMPT;
+
+static
+DWORD
+CALLBACK
+NpAttempt(PVOID Context, PCWSTR User, PCWSTR Password, BOOL Save, BOOL *Retry)
+{
+    PNP_ATTEMPT Attempt = Context;
+    DWORD Error;
+
+    if (wcslen(User) >= SMBC_MAPPING_USER_CHARS || wcslen(Password) >= ARRAYSIZE(Attempt->Password) ||
+        wcschr(User, L'|') != NULL)
+    {
+        *Retry = TRUE;
+        return ERROR_LOGON_FAILURE;
+    }
+    Error = NpConnect(Attempt->Server, Attempt->Local, Attempt->Remote, User, Password, Attempt->Flags);
+    *Retry = NpIsLogonError(Error);
+    if (Error == WN_SUCCESS)
+    {
+        wcscpy(Attempt->User, User);
+        wcscpy(Attempt->Password, Password);
+        Attempt->Save = Save;
+        Attempt->Connected = TRUE;
+    }
+    return Error;
+}
+
+static
+DWORD
+NpPrompt(HWND Owner, BOOL Console, DWORD Reason, PCWSTR User, PNP_ATTEMPT Attempt)
+{
+    typedef DWORD (WINAPI *CONSOLE_PROMPT)(PCWSTR, PCtxtHandle, DWORD, PWSTR, ULONG, PWSTR, ULONG, BOOL *, DWORD);
+    WCHAR Account[SMBC_LOGON_USER_CHARS], Password[SMBC_LOGON_PASSWORD_CHARS] = L"";
+    HMODULE CredUi = LoadLibraryW(L"credui.dll");
+    CONSOLE_PROMPT ConsolePrompt;
+    PLNT_LOGON_PROMPT Window;
+    BOOL Save = FALSE, Retry;
+    DWORD Error = ERROR_PROC_NOT_FOUND;
+
+    if (CredUi == NULL)
+        return GetLastError();
+    if (Console)
+    {
+        ConsolePrompt = (CONSOLE_PROMPT)GetProcAddress(CredUi, "CredUICmdLinePromptForCredentialsW");
+        wcscpy(Account, User);
+        if (ConsolePrompt != NULL)
+            Error = ConsolePrompt(Attempt->Server, NULL, Reason, Account, ARRAYSIZE(Account) - 1, Password,
+                                  ARRAYSIZE(Password) - 1, &Save,
+                                  CREDUI_FLAGS_GENERIC_CREDENTIALS | CREDUI_FLAGS_DO_NOT_PERSIST |
+                                  CREDUI_FLAGS_EXCLUDE_CERTIFICATES);
+        if (Error == NO_ERROR)
+            Error = NpAttempt(Attempt, Account, Password, Save, &Retry);
+        SecureZeroMemory(Password, sizeof(Password));
+    }
+    else
+    {
+        Window = (PLNT_LOGON_PROMPT)GetProcAddress(CredUi, LNT_LOGON_PROMPT_ENTRY);
+        if (Window != NULL)
+            Error = Window(Owner, Attempt->Server, User, Reason, FALSE, NpAttempt, Attempt);
+    }
+    FreeLibrary(CredUi);
+    return Error;
+}
+
 DWORD
 WINAPI
 NPAddConnection3(HWND hwndOwner,
@@ -404,8 +518,8 @@ NPAddConnection3(HWND hwndOwner,
                  DWORD dwFlags)
 {
     WCHAR Local[SMBC_MAPPING_LOCAL_CHARS], Remote[SMBC_MAPPING_REMOTE_CHARS], Server[SMBC_LOGON_SERVER_CHARS];
-    WCHAR User[SMBC_LOGON_USER_CHARS] = L"", Password[SMBC_LOGON_PASSWORD_CHARS] = L"";
-    BOOL Interactive = (dwFlags & CONNECT_INTERACTIVE) != 0, Save = FALSE;
+    NP_ATTEMPT Attempt;
+    BOOL Interactive = (dwFlags & CONNECT_INTERACTIVE) != 0, Console = Interactive && (dwFlags & CONNECT_COMMANDLINE);
     DWORD Error, Reason = NO_ERROR;
     size_t Length;
 
@@ -433,33 +547,25 @@ NPAddConnection3(HWND hwndOwner,
     CopyMemory(Server, Remote + 2, Length * sizeof(WCHAR));
     Server[Length] = 0;
 
-    if (lpUserName != NULL)
-        wcscpy(User, lpUserName);
     if (!Interactive || !(dwFlags & CONNECT_PROMPT))
     {
         Error = NpConnect(Server, Local, Remote, lpUserName, lpPassword, dwFlags);
-        if (!Interactive || !NpIsLogonError(Error))
-            return Error;
+        if (!Interactive || !NpIsLogonError(Error) || (Console && lpPassword != NULL))
+            return NpConnectError(Error, dwFlags);
         Reason = Error;
     }
-    for (;;)
-    {
-        Error = NpPrompt(hwndOwner, Server, Reason, User, Password, &Save);
-        if (Error != NO_ERROR)
-        {
-            Error = Error == ERROR_CANCELLED ? WN_CANCEL : Error;
-            break;
-        }
-        Error = NpConnect(Server, Local, Remote, User, Password, dwFlags);
-        if (Error == WN_SUCCESS && Save)
-            NpSaveAccount(Server, User, Password);
-        SecureZeroMemory(Password, sizeof(Password));
-        if (!NpIsLogonError(Error))
-            break;
-        Reason = Error;
-    }
-    SecureZeroMemory(Password, sizeof(Password));
-    return Error;
+    ZeroMemory(&Attempt, sizeof(Attempt));
+    Attempt.Server = Server;
+    Attempt.Local = Local;
+    Attempt.Remote = Remote;
+    Attempt.Flags = dwFlags;
+    Error = NpPrompt(hwndOwner, Console, Reason, lpUserName != NULL ? lpUserName : L"", &Attempt);
+    if (Error == WN_SUCCESS && (Attempt.Save || (dwFlags & CONNECT_CMD_SAVECRED)))
+        NpSaveAccount(Server, Attempt.User, Attempt.Password);
+    if (Error != WN_SUCCESS && Attempt.Connected)
+        NPCancelConnection(Local[0] != 0 ? Local : Remote, TRUE);
+    SecureZeroMemory(&Attempt, sizeof(Attempt));
+    return Error == ERROR_CANCELLED ? WN_CANCEL : NpConnectError(Error, dwFlags);
 }
 
 DWORD
@@ -476,15 +582,13 @@ WINAPI
 NPCancelConnection(LPWSTR lpName,
                    BOOL fForce)
 {
-    WCHAR Request[SMBC_MAPPING_REMOTE_CHARS + 32], Reply[NP_REPLY_CHARS];
+    WCHAR Request[SMBC_MAPPING_REMOTE_CHARS + 32], Reply[NP_REPLY_CHARS], Local[SMBC_MAPPING_LOCAL_CHARS] = L"";
     DWORD Error;
 
     if (lpName == NULL || lpName[0] == 0)
         return WN_BAD_POINTER;
     if (SmbcMappingIsLocalName(lpName) && lpName[0] != 0)
     {
-        WCHAR Local[SMBC_MAPPING_LOCAL_CHARS];
-
         SmbcMappingNormalizeLocal(lpName, Local);
         _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s|%u", SMBC_CTL_CMD_UNMAP, Local, fForce ? 1 : 0);
     }
@@ -497,7 +601,31 @@ NPCancelConnection(LPWSTR lpName,
     Error = NpExecute(Request, Reply);
     if (Error != WN_SUCCESS)
         return Error;
-    return NpReplyStatus(Reply);
+    Error = NpReplyStatus(Reply);
+    if (Error == WN_SUCCESS && Local[0] != 0)
+        NpAnnounceLetter(Local, TRUE);
+    return Error;
+}
+
+/* the engine's record of a drive letter; Fields point into Reply */
+static DWORD
+NpGetMapping(LPCWSTR LocalName, PWSTR Reply, PWSTR *Fields)
+{
+    WCHAR Request[64], Local[SMBC_MAPPING_LOCAL_CHARS];
+    DWORD Error;
+    ULONG Count;
+
+    SmbcMappingNormalizeLocal(LocalName, Local);
+    _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s", SMBC_CTL_CMD_GET, Local);
+    Request[ARRAYSIZE(Request) - 1] = 0;
+    Error = NpExecute(Request, Reply);
+    if (Error != WN_SUCCESS)
+        return Error;
+
+    if (wcsncmp(Reply, SMBC_CTL_REPLY_ERR L"|", ARRAYSIZE(SMBC_CTL_REPLY_ERR)) == 0)
+        return NpReplyStatus(Reply);
+    Count = SmbcCtlSplit(Reply, Fields, NP_MAPPING_FIELDS);
+    return Count < 5 ? WN_BAD_PROVIDER : WN_SUCCESS;
 }
 
 DWORD
@@ -506,32 +634,19 @@ NPGetConnection(LPWSTR lpLocalName,
                 LPWSTR lpRemoteName,
                 LPDWORD lpBufferSize)
 {
-    WCHAR Request[64], Reply[NP_REPLY_CHARS], Text[NP_REPLY_CHARS];
-    WCHAR Local[SMBC_MAPPING_LOCAL_CHARS], Remote[SMBC_MAPPING_REMOTE_CHARS], *Fields[6];
+    WCHAR Reply[NP_REPLY_CHARS], *Fields[NP_MAPPING_FIELDS];
     DWORD Error, Chars;
-    ULONG Count;
 
     if (lpLocalName == NULL || lpBufferSize == NULL)
         return WN_BAD_POINTER;
     if (!SmbcMappingIsLocalName(lpLocalName) || lpLocalName[0] == 0)
         return WN_BAD_LOCALNAME;
 
-    SmbcMappingNormalizeLocal(lpLocalName, Local);
-    _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s", SMBC_CTL_CMD_GET, Local);
-    Request[ARRAYSIZE(Request) - 1] = 0;
-    Error = NpExecute(Request, Reply);
+    Error = NpGetMapping(lpLocalName, Reply, Fields);
     if (Error != WN_SUCCESS)
         return Error;
 
-    wcsncpy(Text, Reply, ARRAYSIZE(Text) - 1);
-    Text[ARRAYSIZE(Text) - 1] = 0;
-    Count = SmbcCtlSplit(Text, Fields, ARRAYSIZE(Fields));
-    if (Count == 2 && wcscmp(Fields[0], SMBC_CTL_REPLY_ERR) == 0)
-        return NpReplyStatus(Reply);
-    if (Count != 5 || !SmbcMappingCopy(Remote, ARRAYSIZE(Remote), Fields[1]))
-        return WN_BAD_PROVIDER;
-
-    Chars = (DWORD)wcslen(Remote) + 1;
+    Chars = (DWORD)wcslen(Fields[1]) + 1;
     if (lpRemoteName == NULL)
     {
         *lpBufferSize = Chars;
@@ -542,7 +657,7 @@ NPGetConnection(LPWSTR lpLocalName,
         *lpBufferSize = Chars;
         return WN_MORE_DATA;
     }
-    CopyMemory(lpRemoteName, Remote, Chars * sizeof(WCHAR));
+    CopyMemory(lpRemoteName, Fields[1], Chars * sizeof(WCHAR));
     *lpBufferSize = Chars;
     return WN_SUCCESS;
 }
@@ -557,21 +672,18 @@ NPOpenEnum(DWORD dwScope,
 {
     PNP_ENUM Enum;
     BOOL Servers = FALSE;
+    PCWSTR Container = lpNetResource != NULL ? lpNetResource->lpRemoteName : NULL;
+    DWORD Error, Total, Resume = 0;
 
-    UNREFERENCED_PARAMETER(lpNetResource);
     if (lphEnum == NULL)
         return WN_BAD_POINTER;
     if (dwScope == RESOURCE_GLOBALNET)
     {
-#ifdef SMB_INTEGRATE_LANE_E
-        Servers = TRUE;   /* INTEGRATION HOOK (lane E) */
-#else
-        return WN_NOT_SUPPORTED;
-#endif
+        Servers = TRUE;
     }
     else if (dwScope != RESOURCE_CONNECTED)
         return WN_NOT_SUPPORTED;
-    if (dwType != RESOURCETYPE_DISK && dwType != RESOURCETYPE_ANY)
+    if (dwType != RESOURCETYPE_DISK && dwType != RESOURCETYPE_ANY && !(Servers && dwType == RESOURCETYPE_PRINT))
         return WN_BAD_VALUE;
     if (!Servers && dwUsage != 0 && (dwUsage & RESOURCEUSAGE_CONNECTABLE) == 0)
         return WN_BAD_VALUE;
@@ -579,11 +691,29 @@ NPOpenEnum(DWORD dwScope,
     Enum = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Enum));
     if (Enum == NULL)
         return WN_OUT_OF_MEMORY;
+    if (Servers && Container != NULL && Container[0] != 0)
+    {
+        if (Container[0] != L'\\' || Container[1] != L'\\' || Container[2] == 0 || Container[2] == L'\\' ||
+            wcschr(Container + 2, L'\\') != NULL || wcslen(Container) >= ARRAYSIZE(Enum->Container))
+        {
+            HeapFree(GetProcessHeap(), 0, Enum);
+            return WN_BAD_NETNAME;
+        }
+        Error = NetShareEnum((LMSTR)Container, 1, (LPBYTE *)&Enum->Shares, MAX_PREFERRED_LENGTH, &Enum->ShareCount,
+                             &Total, &Resume);
+        if (Error != NERR_Success)
+        {
+            HeapFree(GetProcessHeap(), 0, Enum);
+            return Error;
+        }
+        wcscpy(Enum->Container, Container);
+        Enum->Type = dwType;
+        *lphEnum = (HANDLE)Enum;
+        return WN_SUCCESS;
+    }
     Enum->Servers = Servers;
-#ifdef SMB_INTEGRATE_LANE_E
     if (Servers)
         Enum->ServerCount = SmbcServersSnapshot(Enum->ServerList, NP_SERVER_LIMIT, &Enum->ServerCount);
-#endif
     *lphEnum = (HANDLE)Enum;
     return WN_SUCCESS;
 }
@@ -644,6 +774,8 @@ NPCloseEnum(HANDLE hEnum)
 
     if (Enum == NULL)
         return WN_BAD_HANDLE;
+    if (Enum->Shares != NULL)
+        NetApiBufferFree(Enum->Shares);
     HeapFree(GetProcessHeap(), 0, Enum);
     return WN_SUCCESS;
 }
@@ -681,7 +813,7 @@ NPGetUniversalName(LPCWSTR lpLocalPath,
     Count = SmbcCtlSplit(Text, Fields, ARRAYSIZE(Fields));
     if (Count == 2 && wcscmp(Fields[0], SMBC_CTL_REPLY_ERR) == 0)
         return NpReplyStatus(Reply);
-    if (Count != 5 || !SmbcMappingCopy(Remote, ARRAYSIZE(Remote), Fields[1]))
+    if (Count < 5 || !SmbcMappingCopy(Remote, ARRAYSIZE(Remote), Fields[1]))
         return WN_BAD_PROVIDER;
 
     Rest = lpLocalPath + 2;
@@ -731,7 +863,6 @@ NPFormatNetworkName(LPWSTR lpRemoteName,
         return WN_MORE_DATA;
     }
     CopyMemory(lpFormattedName, lpRemoteName, Chars * sizeof(WCHAR));
-    *lpBufferSize = Chars;
     return WN_SUCCESS;
 }
 
@@ -741,10 +872,36 @@ NPGetUser(LPWSTR lpName,
           LPWSTR lpUserName,
           LPDWORD lpBufferSize)
 {
-    UNREFERENCED_PARAMETER(lpName);
-    UNREFERENCED_PARAMETER(lpUserName);
-    UNREFERENCED_PARAMETER(lpBufferSize);
-    return WN_NOT_SUPPORTED;
+    WCHAR Reply[NP_REPLY_CHARS], Own[DNLEN + UNLEN + 2], *Fields[NP_MAPPING_FIELDS];
+    PCWSTR User;
+    DWORD Error, Chars = ARRAYSIZE(Own);
+
+    if (lpName == NULL || lpBufferSize == NULL)
+        return WN_BAD_POINTER;
+    if (!SmbcMappingIsLocalName(lpName) || lpName[0] == 0)
+        return WN_NOT_CONNECTED;
+
+    Error = NpGetMapping(lpName, Reply, Fields);
+    if (Error != WN_SUCCESS)
+        return Error;
+    User = Fields[2];
+    if (User[0] == 0)
+    {
+        if (!GetUserNameExW(NameSamCompatible, Own, &Chars))
+            return GetLastError();
+        User = Own;
+    }
+
+    Chars = (DWORD)wcslen(User) + 1;
+    if (*lpBufferSize < Chars)
+    {
+        *lpBufferSize = Chars;
+        return WN_MORE_DATA;
+    }
+    if (lpUserName == NULL)
+        return WN_BAD_POINTER;
+    CopyMemory(lpUserName, User, Chars * sizeof(WCHAR));
+    return WN_SUCCESS;
 }
 
 DWORD
@@ -753,10 +910,87 @@ NPGetResourceParent(LPNETRESOURCE lpNetResource,
                     LPVOID lpBuffer,
                     LPDWORD lpcbBuffer)
 {
-    UNREFERENCED_PARAMETER(lpNetResource);
-    UNREFERENCED_PARAMETER(lpBuffer);
-    UNREFERENCED_PARAMETER(lpcbBuffer);
-    return WN_NOT_SUPPORTED;
+    LPNETRESOURCEW Parent = lpBuffer;
+    NETSETUP_JOIN_STATUS Joined;
+    LPWSTR Group = NULL;
+    PCWSTR Name, End, Share, Below, Remote = NULL;
+    DWORD Display, Usage = RESOURCEUSAGE_CONTAINER, Error = WN_SUCCESS;
+    SIZE_T Chars = 0, Need;
+    PWSTR Text;
+
+    if (lpNetResource == NULL || lpNetResource->lpRemoteName == NULL || lpcbBuffer == NULL)
+        return WN_BAD_POINTER;
+    Name = lpNetResource->lpRemoteName;
+    End = Name + wcslen(Name);
+    if (Name[0] != L'\\')
+    {
+        if (Name[0] == 0 || wcspbrk(Name, L"\\:/") != NULL)
+            return WN_BAD_NETNAME;
+        Display = RESOURCEDISPLAYTYPE_NETWORK;
+    }
+    else
+    {
+        if (Name[1] != L'\\' || Name[2] == 0 || Name[2] == L'\\')
+            return WN_BAD_NETNAME;
+        if (End[-1] == L'\\')
+            End--;
+        Share = wcschr(Name + 2, L'\\');
+        if (Share == NULL || Share == End)
+        {
+            Error = NetGetJoinInformation(NULL, &Group, &Joined);
+            if (Error != NERR_Success)
+                return Error;
+            Display = RESOURCEDISPLAYTYPE_DOMAIN;
+            Remote = Group;
+            Chars = wcslen(Group);
+        }
+        else
+        {
+            Below = wcschr(Share + 1, L'\\');
+            Remote = Name;
+            for (End--; *End != L'\\'; End--)
+                ;
+            Chars = End - Name;
+            if (End == Share)
+                Display = RESOURCEDISPLAYTYPE_SERVER;
+            else if (End == Below)
+            {
+                Display = RESOURCEDISPLAYTYPE_SHARE;
+                Usage = RESOURCEUSAGE_CONNECTABLE | RESOURCEUSAGE_NOLOCALDEVICE;
+            }
+            else
+            {
+                Display = RESOURCEDISPLAYTYPE_DIRECTORY;
+                Usage = 0;
+            }
+        }
+    }
+
+    Need = sizeof(*Parent) + sizeof(NP_PROVIDER_NAME) + (Remote != NULL ? (Chars + 1) * sizeof(WCHAR) : 0);
+    if (Parent == NULL || *lpcbBuffer < Need)
+    {
+        *lpcbBuffer = (DWORD)Need;
+        Error = WN_MORE_DATA;
+    }
+    else
+    {
+        ZeroMemory(Parent, sizeof(*Parent));
+        Parent->dwDisplayType = Display;
+        Parent->dwUsage = Usage;
+        Text = (PWSTR)(Parent + 1);
+        Parent->lpProvider = Text;
+        CopyMemory(Text, NP_PROVIDER_NAME, sizeof(NP_PROVIDER_NAME));
+        if (Remote != NULL)
+        {
+            Text += ARRAYSIZE(NP_PROVIDER_NAME);
+            Parent->lpRemoteName = Text;
+            CopyMemory(Text, Remote, Chars * sizeof(WCHAR));
+            Text[Chars] = 0;
+        }
+    }
+    if (Group != NULL)
+        NetApiBufferFree(Group);
+    return Error;
 }
 
 DWORD

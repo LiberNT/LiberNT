@@ -9,5 +9,5 @@ HKLM,"SYSTEM\CurrentControlSet\Services\mrxsmb","Group",0x00000000,"Network"
 HKLM,"SYSTEM\CurrentControlSet\Services\mrxsmb","ImagePath",0x00020000,"system32\drivers\mrxsmb.sys"
 HKLM,"SYSTEM\CurrentControlSet\Services\mrxsmb","Start",0x00010001,0x00000003
 HKLM,"SYSTEM\CurrentControlSet\Services\mrxsmb","Type",0x00010001,0x00000002
-HKLM,"SYSTEM\CurrentControlSet\Services\mrxsmb\NetworkProvider","DeviceName",0x00000000,\Device\smb2_rdr
-HKLM,"SYSTEM\CurrentControlSet\Services\mrxsmb\NetworkProvider","Name",0x00000000,"LiberNT SMB"
+HKLM,"SYSTEM\CurrentControlSet\Services\mrxsmb\NetworkProvider","DeviceName",0x00000000,\Device\LanmanRedirector
+HKLM,"SYSTEM\CurrentControlSet\Services\mrxsmb\NetworkProvider","Name",0x00000000,"Microsoft Windows Network"

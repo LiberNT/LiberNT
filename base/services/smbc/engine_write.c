@@ -39,9 +39,6 @@ SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Params, PUL
         *Written = min(Reply.count, Params->Length);
         Open->Changed = TRUE;
     }
-    else
-        SmbcLog("smbc: WRITE handle %I64u offset %I64d length %lu failed %08lX\n", Upcall->Handle,
-                Params->ByteOffset.QuadPart, Params->Length, (ULONG)Status);
     SmbcOpenLeave(Open);
     return Status;
 }

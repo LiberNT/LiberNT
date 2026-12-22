@@ -23,6 +23,7 @@ add_library(mpr MODULE
 
 set_module_type(mpr win32dll ENTRYPOINT DllMain 12)
 target_link_libraries(mpr wine)
+add_delay_importlibs(mpr secur32)
 add_importlibs(mpr advapi32 user32 ucrtbase kernel32 ntdll)
 add_pch(mpr precomp.h SOURCE)
 add_cd_file(TARGET mpr DESTINATION reactos/system32 FOR all)

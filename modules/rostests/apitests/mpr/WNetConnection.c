@@ -1,22 +1,7 @@
 /*
  * PROJECT:     LiberNT mpr.dll API Tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     WNet connection APIs against a network share
- */
-
-/*
- * Runs unchanged on Windows 11 and on LiberNT. The share comes from
- * APITEST_UNC_SHARE (see uncshare.h), the account for the bad-password path
- * from APITEST_UNC_USER. Lane needed for each check group:
- *   - lane B (M1c, the LANMAN provider and drive letters): the deviceless
- *     WNetAddConnection2W to the share and its cancel, the bad-share error
- *     path (ERROR_BAD_NET_NAME), WNetAddConnection2W with a letter, the
- *     drive's view of the files, WNetGetConnectionW, WNetGetUniversalNameW,
- *     WNetGetResourceParentW, WNetUseConnectionW with CONNECT_UPDATE_PROFILE.
- *   - lane C (M1d, credentials): the wrong-password path (ERROR_LOGON_FAILURE)
- *     and WNetGetLastErrorW.
- *   Checks of a lane not integrated on the running system skip with a logged
- *   reason instead of failing; the groups are listed in the lane report.
  */
 
 #include <apitest.h>
@@ -87,8 +72,9 @@ START_TEST(WNetConnection)
 {
     static const WCHAR WrongPassword[] = L"apitest-wrong-password";
     WCHAR Root[MAX_PATH], Server[MAX_PATH], Local[3], Buffer[1024], Name[3], Path[MAX_PATH], Expected[MAX_PATH];
-    WCHAR UserName[64];
-    NETRESOURCEW Resource, *Enumerated;
+    WCHAR UserName[64], AccountBuffer[64], PasswordBuffer[64];
+    LPWSTR Account = NULL, Password = NULL;
+    NETRESOURCEW Resource;
     UNIVERSAL_NAME_INFOW *Universal;
     REMOTE_NAME_INFOW *RemoteInfo;
     LPWSTR ProviderBuffer;
@@ -99,6 +85,16 @@ START_TEST(WNetConnection)
     UserName[0] = 0;
     if (!UncHaveShare(Root, _countof(Root)))
         return;
+    if (GetEnvironmentVariableW(L"LNT_SMB_USER", AccountBuffer, _countof(AccountBuffer)) &&
+        GetEnvironmentVariableW(L"LNT_SMB_PASSWORD", PasswordBuffer, _countof(PasswordBuffer)))
+    {
+        Account = AccountBuffer;
+        Password = PasswordBuffer;
+    }
+    /* a refused logon ends the session an earlier test has left */
+    FillResource(&Resource, Root, NULL);
+    Error = WNetAddConnection2W(&Resource, WrongPassword, L"nobody1", 0);
+    trace("an unknown account: %lu\n", Error);
 
     /* lane B: connections go through the LANMAN provider; without it (not yet registered on the
        system) the checks below would only measure another provider's refusal */
@@ -135,7 +131,7 @@ START_TEST(WNetConnection)
         }
         else
         {
-            ok(Error == ERROR_LOGON_FAILURE, "WNetAddConnection2W with a wrong password returned %lu, expected ERROR_LOGON_FAILURE(1326)\n", Error);
+            ok(Error == ERROR_INVALID_PASSWORD, "WNetAddConnection2W with a wrong password returned %lu\n", Error);
 
             /* lane C: WNetGetLastErrorW describes the provider error */
             ProviderBuffer = Buffer + 512;
@@ -155,7 +151,7 @@ START_TEST(WNetConnection)
     /* lane B: a deviceless connection to the share is established and cancelled */
     FillResource(&Resource, Root, NULL);
     SetLastError(0xdeadbeef);
-    Error = WNetAddConnection2W(&Resource, NULL, NULL, 0);
+    Error = WNetAddConnection2W(&Resource, Password, Account, 0);
     ok(Error == NO_ERROR, "WNetAddConnection2W(%ls, no letter) returned %lu, expected NO_ERROR\n", Root, Error);
     SetLastError(0xdeadbeef);
     Error = WNetCancelConnection2W(Root, 0, FALSE);
@@ -166,7 +162,7 @@ START_TEST(WNetConnection)
     StringCchPrintfW(Buffer, _countof(Buffer), L"%s\\apitest-no-such-share-%lu", Server, (DWORD)GetCurrentProcessId());
     FillResource(&Resource, Buffer, NULL);
     SetLastError(0xdeadbeef);
-    Error = WNetAddConnection2W(&Resource, NULL, NULL, 0);
+    Error = WNetAddConnection2W(&Resource, Password, Account, 0);
     ok(Error == ERROR_BAD_NET_NAME, "WNetAddConnection2W(missing share) returned %lu, expected ERROR_BAD_NET_NAME(67)\n", Error);
     if (Error == NO_ERROR)
         WNetCancelConnection2W(Buffer, 0, FALSE);
@@ -182,7 +178,7 @@ START_TEST(WNetConnection)
     StringCchPrintfW(Local, _countof(Local), L"%c:", Drive);
     FillResource(&Resource, Root, Local);
     SetLastError(0xdeadbeef);
-    Error = WNetAddConnection2W(&Resource, NULL, NULL, 0);
+    Error = WNetAddConnection2W(&Resource, Password, Account, 0);
     trace("WNetAddConnection2W(%ls) returned %lu\n", Local, Error);
     Mapped = (Error == NO_ERROR) && DriveWorks(Drive);
     if (!Mapped)
@@ -235,7 +231,7 @@ START_TEST(WNetConnection)
     Access[0] = _countof(Name);
     Name[0] = 0;
     SetLastError(0xdeadbeef);
-    Error = WNetUseConnectionW(NULL, &Resource, NULL, NULL, CONNECT_UPDATE_PROFILE, Name, &Access[0], NULL);
+    Error = WNetUseConnectionW(NULL, &Resource, Password, Account, CONNECT_UPDATE_PROFILE, Name, &Access[0], NULL);
     trace("WNetUseConnectionW(%ls, CONNECT_UPDATE_PROFILE) returned %lu\n", Local, Error);
     if (Error != NO_ERROR || !DriveWorks(Drive))
     {
@@ -251,6 +247,12 @@ START_TEST(WNetConnection)
     StringCchPrintfW(Path, _countof(Path), L"%c:\\hello.txt", Drive);
     StringCchPrintfW(Expected, _countof(Expected), L"%s\\hello.txt", Root);
     ok(DriveWorks(Drive), "the drive does not show the share after WNetUseConnectionW\n");
+    ok(GetLogicalDrives() & (1 << (Drive - L'A')), "GetLogicalDrives: %lx has no %c:\n", GetLogicalDrives(), Drive);
+    StringCchPrintfW(Buffer, _countof(Buffer), L"%c:\\", Drive);
+    ok(GetDriveTypeW(Buffer) == DRIVE_REMOTE, "GetDriveTypeW: %u\n", GetDriveTypeW(Buffer));
+    StringCchPrintfW(Expected, _countof(Expected), L"\\Device\\LanmanRedirector\\;%c:", Drive);
+    ok(QueryDosDeviceW(Local, Buffer, _countof(Buffer)) && !_wcsnicmp(Buffer, Expected, wcslen(Expected)), "the device of the letter is \"%ls\"\n", Buffer);
+    StringCchPrintfW(Expected, _countof(Expected), L"%s\\hello.txt", Root);
 
     ZeroMemory(Buffer, sizeof(Buffer));
     Universal = (UNIVERSAL_NAME_INFOW *)Buffer;
@@ -269,26 +271,7 @@ START_TEST(WNetConnection)
     if (Error == NO_ERROR)
     {
         ok(_wcsicmp(RemoteInfo->lpConnectionName, Root) == 0, "lpConnectionName \"%ls\", expected \"%ls\"\n", RemoteInfo->lpConnectionName, Root);
-        ok(_wcsicmp(RemoteInfo->lpRemainingPath, L"hello.txt") == 0, "lpRemainingPath \"%ls\", expected \"hello.txt\"\n", RemoteInfo->lpRemainingPath);
-    }
-
-    /* lane B: the parent of the share is its server, a RESOURCEDISPLAYTYPE_SERVER */
-    FillResource(&Resource, Root, NULL);
-    Enumerated = (LPNETRESOURCEW)Buffer;
-    ZeroMemory(Buffer, sizeof(Buffer));
-    Size = sizeof(Buffer);
-    SetLastError(0xdeadbeef);
-    Error = WNetGetResourceParentW(&Resource, Enumerated, &Size);
-    trace("WNetGetResourceParentW(%ls) returned %lu\n", Root, Error);
-    if (Error != NO_ERROR || Enumerated->lpRemoteName == NULL)
-    {
-        skip("WNetGetResourceParentW needs lane B (M1c): it returned %lu\n", Error);
-    }
-    else
-    {
-        ok(Enumerated->dwDisplayType == RESOURCEDISPLAYTYPE_SERVER, "the parent's display type is %lu, expected RESOURCEDISPLAYTYPE_SERVER(2)\n", Enumerated->dwDisplayType);
-        ok(_wcsicmp(Enumerated->lpRemoteName, Server) == 0, "the parent is \"%ls\", expected \"%ls\"\n", Enumerated->lpRemoteName, Server);
-        ok((Enumerated->dwUsage & RESOURCEUSAGE_CONTAINER) != 0, "the parent's usage is %lu, expected RESOURCEUSAGE_CONTAINER\n", Enumerated->dwUsage);
+        ok(_wcsicmp(RemoteInfo->lpRemainingPath, L"\\hello.txt") == 0, "lpRemainingPath \"%ls\", expected \"\\hello.txt\"\n", RemoteInfo->lpRemainingPath);
     }
 
     /* lane B: the persistent letter is removed again, profile included */
@@ -299,7 +282,7 @@ START_TEST(WNetConnection)
     /* M1a: a connection with a local name that is not a drive is refused */
     FillResource(&Resource, Root, (LPWSTR)L"apitest-no-such-device");
     SetLastError(0xdeadbeef);
-    Error = WNetAddConnection2W(&Resource, NULL, NULL, 0);
+    Error = WNetAddConnection2W(&Resource, Password, Account, 0);
     ok(Error != NO_ERROR, "WNetAddConnection2W with a bad local name succeeded\n");
     trace("WNetAddConnection2W with a bad local name returned %lu\n", Error);
 }

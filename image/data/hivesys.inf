@@ -2249,7 +2249,7 @@ HKLM,"SYSTEM\CurrentControlSet\Services\lanmanworkstation","Type",0x00010001,0x0
 HKLM,"SYSTEM\CurrentControlSet\Services\lanmanworkstation\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\wkssvc.dll"
 ; the SMB client's network provider: mpr loads it for `net use`; no DeviceName, so MUP leaves
 ; \\server\share names to the redirector's own entry (mrxsmb) below
-HKLM,"SYSTEM\CurrentControlSet\Services\lanmanworkstation\NetworkProvider","Name",0x00000000,"LiberNT SMB"
+HKLM,"SYSTEM\CurrentControlSet\Services\lanmanworkstation\NetworkProvider","Name",0x00000000,"Microsoft Windows Network"
 HKLM,"SYSTEM\CurrentControlSet\Services\lanmanworkstation\NetworkProvider","ProviderPath",0x00020000,"%SystemRoot%\system32\ntlanman.dll"
 
 ; Multiple UNC provider driver
