@@ -332,7 +332,7 @@ static void vk_load_adapter_icds(void)
     BOOL HasNativeDx12Hw = FALSE;
     ULONG i;
 
-    if (sizeof(void *) == sizeof(ULONG) && IsWow64Process(GetCurrentProcess(), &Wow64) && Wow64)
+    if (IsWow64Process(GetCurrentProcess(), &Wow64) && Wow64)
         ValueName = L"VulkanDriverNameWow";
 
     ZeroMemory(&Enumeration, sizeof(Enumeration));
