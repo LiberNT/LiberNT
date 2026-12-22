@@ -232,9 +232,8 @@ SmbcHandleUpcall(PUCHAR Record, ULONG RecordSize)
             Status = SMBC_STATUS_INVALID_PARAMETER;
             break;
         }
-        Status = SmbcEngineCreate(Upcall, &Params->Create, (PSMB2_CREATE_RESULT)Buffer);
-        if (Status == SMBC_STATUS_SUCCESS)
-            DataLength = sizeof(SMB2_CREATE_RESULT);
+        Status = SmbcEngineCreate(Upcall, &Params->Create, Buffer, Capacity, &Information);
+        DataLength = Information <= Capacity ? Information : 0;
         _snprintf(Text, sizeof(Text) - 1, "create %.*S", Upcall->Path.Length / 2,
                   (PCWSTR)(Record + Upcall->Path.Offset));
         break;

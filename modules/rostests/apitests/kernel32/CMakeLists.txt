@@ -349,11 +349,14 @@ list(APPEND SOURCE
     UncCopyFileW.c
     UncCreateFileW.c
     UncDeleteFileW.c
+    UncDfs.c
     UncFindFirstFileW.c
     UncGetFileAttributesW.c
     UncGetFileInformationByHandle.c
+    UncLinks.c
     UncLockFileEx.c
     UncMoveFileExW.c
+    UncNamedPipe.c
     UncReadDirectoryChangesW.c
     UncReadFile.c
     UncServerCopy.c

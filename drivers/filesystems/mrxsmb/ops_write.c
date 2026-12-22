@@ -45,6 +45,8 @@ MrxsmbWrite(PRX_CONTEXT RxContext)
     RtlZeroMemory(&Write, sizeof(Write));
     if (Remaining == 0)
         return STATUS_SUCCESS;
+    if (MrxsmbIsPipe(RxContext))
+        return MrxsmbPipeIo(RxContext);
     Buffer = RxNewMapUserBuffer(RxContext);
     if (Buffer == NULL)
         return STATUS_INVALID_PARAMETER;

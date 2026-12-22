@@ -13,7 +13,19 @@ struct smb2_pdu;
 typedef struct _SMBC_TREE {
     WCHAR Share[SMBC_MAX_NAME + 1];
     UINT32 TreeId;
+    ULONG Capabilities;             /* SMB2_SHARE_CAP_* */
+    ULONG Flags;                    /* SMB2_SHAREFLAG_* */
+    BOOL Dfs;                       /* the share is part of a namespace: its files go by their full names */
 } SMBC_TREE, *PSMBC_TREE;
+
+/* what a server said about the paths below Prefix, which are on other servers (dfs.c) */
+typedef struct _SMBC_REFERRAL {
+    struct _SMBC_REFERRAL *Next;
+    PWSTR Prefix;
+    PUCHAR Reply;
+    ULONG Length;
+    ULONGLONG Until;
+} SMBC_REFERRAL, *PSMBC_REFERRAL;
 
 /* a file nobody has open here and the server keeps open (held.c) */
 typedef struct _SMBC_HELD {
@@ -87,6 +99,7 @@ typedef struct _SMBC_SESSION {
     ULONG HeldCount;
     PSMBC_NAMES Names;
     ULONG NamesEpoch;
+    PSMBC_REFERRAL Referrals;
 } SMBC_SESSION, *PSMBC_SESSION;
 
 typedef struct _SMBC_OPEN {
@@ -100,6 +113,7 @@ typedef struct _SMBC_OPEN {
     UINT32 TreeId;
     UCHAR FileId[16];
     BOOL IsDirectory;
+    BOOL Pipe;                      /* answers may take forever, and nothing of it is kept */
     SMB2_CREATE_RESULT Create;
     PUCHAR DirQueue;
     ULONG DirQueueLength;
@@ -125,6 +139,7 @@ typedef struct _SMBC_CALL {
     BOOL Cancelled;
     PSMBC_SESSION Session;          /* a command that waits for the server, NULL without one */
     UINT64 MessageId;
+    HANDLE Wake;                    /* set once the server was told that the call is over, NULL if it waits for the answer */
 } SMBC_CALL, *PSMBC_CALL;
 
 /* connection.c */
@@ -164,6 +179,7 @@ VOID SmbcOpensRevoke(const LUID *LogonId, WCHAR Drive);
 /* connection.c: the opens of an upcall, entered with Session->Lock */
 NTSTATUS SmbcOpenEnter(ULONGLONG Handle, PSMBC_OPEN *Open);
 VOID SmbcOpenLeave(PSMBC_OPEN Open);
+VOID SmbcConnectionLeave(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb);
 DWORD SmbcCommandBudget(PSMB2_UPCALL_HEADER Upcall);
 
 /* connection.c: the caller holds Session->Lock */

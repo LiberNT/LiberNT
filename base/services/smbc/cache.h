@@ -39,4 +39,7 @@ BOOL SmbcNamesMissing(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, ULONG Dis
 VOID SmbcNamesLearn(PSMBC_SESSION Session, UINT32 TreeId, PCWSTR Share, PCSTR Path, DWORD TimeoutMs);
 VOID SmbcNamesForget(PSMBC_SESSION Session);
 
+/* dfs.c */
+VOID SmbcReferralsForget(PSMBC_SESSION Session);
+
 #endif /* !_SMBC_CACHE_H_ */

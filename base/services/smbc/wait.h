@@ -23,6 +23,8 @@ typedef struct _SMBC_CB {
     ULONG CopyBufferCapacity;
     ULONG CopyBufferLength;
     HANDLE Event;
+    BOOL Owned;                     /* the first member of a heap block, with everything that the command refers to */
+    BOOL Left;                      /* nobody waits any more: the answer frees the block */
     const volatile LONG *ConnectState;
 } SMBC_CB, *PSMBC_CB;
 

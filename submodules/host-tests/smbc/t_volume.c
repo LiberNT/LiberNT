@@ -10,6 +10,10 @@
 #include "drivers/filesystems/mrxsmb/ops_query.c"
 #include <hostrt.h>
 
+static BOOLEAN Pipe;
+
+BOOLEAN MrxsmbIsPipe(PRX_CONTEXT RxContext) { return Pipe; }
+
 static struct
 {
     RDBSS_DEVICE_OBJECT Rdbss;
@@ -73,6 +77,11 @@ static NTSTATUS Query(FS_INFORMATION_CLASS Class, PUCHAR Buffer, ULONG Length, P
     Asked = 0;
     Status = MrxsmbQueryVolumeInfo(&Context);
     *Filled = Length - Context.Info.Length;
+    if (Class == FileFsDeviceInformation)
+    {
+        HOST_CHECK(Asked == 0);
+        return Status;
+    }
     HOST_CHECK_MSG(Asked == 1 && AskedClass == Class && AskedType == 2, "class %u: %u questions, class %u type %u",
                    (unsigned)Class, (unsigned)Asked, (unsigned)AskedClass, (unsigned)AskedType);
     HOST_CHECK(Length == 256 || Buffer[Length] == 0xCC);
@@ -105,6 +114,18 @@ int main(void)
         Status = Query(Classes[i], Buffer, sizeof(Buffer), &Filled);
         HOST_CHECK_MSG(Status == STATUS_NOT_SUPPORTED && Filled == 0, "class %u, refused: 0x%08X, %u bytes",
                        (unsigned)Classes[i], (unsigned)Status, (unsigned)Filled);
+    }
+    /* the server is not asked what kind of device a file or a pipe is on */
+    for (i = 0; i < 2; i++)
+    {
+        PFILE_FS_DEVICE_INFORMATION Kind = (PFILE_FS_DEVICE_INFORMATION)Buffer;
+
+        Pipe = i == 1;
+        HOST_CHECK(Query(FileFsDeviceInformation, Buffer, sizeof(*Kind), &Filled) == STATUS_SUCCESS && Filled == sizeof(*Kind));
+        HOST_CHECK(Kind->DeviceType == (Pipe ? FILE_DEVICE_NAMED_PIPE : FILE_DEVICE_DISK) &&
+                   Kind->Characteristics == FILE_REMOTE_DEVICE);
+        HOST_CHECK(Query(FileFsDeviceInformation, Buffer, sizeof(*Kind) - 1, &Filled) == STATUS_BUFFER_OVERFLOW);
+        HOST_CHECK(Buffer[0] == 0xCC);
     }
     HOST_CHECK(HostPoolAllocations == HostPoolFrees);
     return HOST_CHECK_DONE();

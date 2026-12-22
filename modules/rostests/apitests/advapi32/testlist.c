@@ -120,6 +120,7 @@ extern void func_TokenBnoIsolation(void);
 extern void func_TokenLinkedToken(void);
 extern void func_TraceEvents(void);
 extern void func_TraceGuids(void);
+extern void func_UncFileSecurity(void);
 extern void func_UserHiveAccess(void);
 
 extern void func_AuditPolicy(void);
@@ -255,6 +256,7 @@ const struct test winetest_testlist[] =
     { "TokenLinkedToken", func_TokenLinkedToken },
     { "TraceEvents", func_TraceEvents },
     { "TraceGuids", func_TraceGuids },
+    { "UncFileSecurity", func_UncFileSecurity },
     { "UserHiveAccess", func_UserHiveAccess },
     { "AuditPolicy", func_AuditPolicy },
     { "DefaultEnvironment", func_DefaultEnvironment },

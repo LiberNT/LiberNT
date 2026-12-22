@@ -32,4 +32,35 @@ NTSTATUS SmbcRecordUtf8(PSMB2_UPCALL_HEADER Upcall, const SMB2_REGION *Region, P
 /* engine_write.c: the WRITE upcall; the bytes the server took */
 NTSTATUS SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Params, PULONG Written);
 
+/* engine.c */
+NTSTATUS SmbcConnectTree(PSMBC_SESSION Session, PCWSTR Share, DWORD TimeoutMs, PUINT32 TreeId);
+
+/* the data of a symbolic link, MS-FSCC 2.1.2.4 */
+typedef struct _SMBC_LINK_DATA {
+    ULONG Tag;
+    USHORT DataLength, Unparsed;
+    USHORT NameOffset, NameLength, PrintNameOffset, PrintNameLength;
+    ULONG Flags;
+    WCHAR Names[ANYSIZE_ARRAY];
+} SMBC_LINK_DATA, *PSMBC_LINK_DATA;
+C_ASSERT(FIELD_OFFSET(SMBC_LINK_DATA, Names) == 20);
+
+/* dfs.c */
+BOOL SmbcReferralFind(PSMBC_SESSION Session, PCWSTR Path, PUCHAR *Reply, PULONG Length);
+NTSTATUS SmbcReferralAsk(PSMBC_SESSION Session, PCWSTR Path, DWORD TimeoutMs, PUCHAR *Reply, PULONG Length);
+NTSTATUS SmbcReferralLink(const UCHAR *Reply, ULONG ReplyLength, PCWSTR Path, const LUID *LogonId, DWORD TimeoutMs,
+                          PUCHAR Buffer, ULONG Capacity, PULONG Length);
+
+/* engine_control.c */
+typedef struct _SMBC_CONTROL_CB {
+    SMBC_CB Core;                 /* first: the connection completes it */
+    PUCHAR Buffer;
+    ULONG Capacity, Length;
+} SMBC_CONTROL_CB;
+
+void SmbcControlCallback(struct smb2_context *Ctx, int Status, void *CommandData, void *PrivateData);
+NTSTATUS SmbcLinkData(const struct smb2_error_reply *Error, PUCHAR Buffer, ULONG Capacity, PULONG Length);
+NTSTATUS SmbcEngineControl(PSMB2_UPCALL_HEADER Upcall, const SMB2_FSCTL_PARAMS *Params, PUCHAR Buffer, ULONG Capacity,
+                           PULONG Returned);
+
 #endif /* !_SMBC_ENGINE_CORE_H_ */

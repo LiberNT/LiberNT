@@ -24,6 +24,8 @@ static PWSTR HostDuplicate(PCWSTR Text)
 #include "base/services/smbc/engine.c"
 #include "base/services/smbc/engine_write.c"
 #include "base/services/smbc/engine_setinfo.c"
+#include "base/services/smbc/engine_control.c"
+#include "base/services/smbc/dfs.c"
 #include "base/services/smbc/table.c"
 #include "base/services/smbc/held.c"
 #include "base/services/smbc/names.c"
@@ -36,7 +38,7 @@ static PWSTR HostDuplicate(PCWSTR Text)
 #define FILE_SIZE (1024 * 1024 + 100)
 #define CHUNK     (64 * 1024)
 
-typedef enum { TreeConnect, Create, Close, Read, Write, Directory, Query, Cancel, Notify, Other, LeaseAnswer, Commands } COMMAND;
+typedef enum { TreeConnect, Create, Close, Read, Write, Directory, Query, Cancel, Notify, Other, LeaseAnswer, Control, Commands } COMMAND;
 
 struct smb2_pdu
 {
@@ -89,7 +91,41 @@ static char Journal[4096];              /* the commands in the order the server 
 static struct smb2_pdu Asked;           /* the last CREATE */
 static uint8_t LeaseContext[56];
 
+/* the reply to a CREATE that a link stops, and to a control request */
+static struct smb2_error_reply LinkReply;
+static struct smb2_ioctl_request ControlRequest;
+static BOOL RemoteAllowed, LocalAllowed;
+
+/* what the server of a namespace answers */
+static UCHAR Referral[512];
+static ULONG ReferralLength;
+static BOOL IsDfs;
+static ULONG DfsNames;
+
 /* ---- the system ---- */
+
+LSTATUS WINAPI RegOpenKeyExW(HKEY Root, LPCWSTR SubKey, DWORD Options, REGSAM Access, PHKEY Key)
+{
+    HOST_CHECK(Root == HKEY_LOCAL_MACHINE);
+    *Key = (HKEY)&LinkReply;
+    return ERROR_SUCCESS;
+}
+
+LSTATUS WINAPI RegQueryValueExW(HKEY Key, LPCWSTR Name, LPDWORD Reserved, LPDWORD Type, LPBYTE Data, LPDWORD Size)
+{
+    BOOL Remote = wcscmp(Name, L"SymlinkRemoteToRemoteEvaluation") == 0;
+
+    HOST_CHECK((Remote || wcscmp(Name, L"SymlinkRemoteToLocalEvaluation") == 0) && *Size == sizeof(DWORD));
+    *Type = REG_DWORD;
+    *(DWORD *)Data = Remote ? RemoteAllowed : LocalAllowed;
+    return ERROR_SUCCESS;
+}
+
+LSTATUS WINAPI RegCloseKey(HKEY Key)
+{
+    HOST_CHECK(Key == (HKEY)&LinkReply);
+    return ERROR_SUCCESS;
+}
 
 VOID WINAPI InitializeCriticalSection(LPCRITICAL_SECTION Lock) { RtlZeroMemory(Lock, sizeof(*Lock)); }
 VOID WINAPI DeleteCriticalSection(LPCRITICAL_SECTION Lock) { HOST_CHECK(Lock->RecursionCount == 0); }
@@ -224,6 +260,8 @@ static BOOL Answer(struct smb2_context *Ctx)
         struct smb2_write_reply Write;
         struct smb2_query_directory_reply Directory;
         struct smb2_query_info_reply Query;
+        struct smb2_ioctl_reply Control;
+        struct smb2_tree_connect_reply Tree;
     } Reply;
     struct smb2_pdu *Pdu, *Target;
     int Status;
@@ -249,7 +287,8 @@ static BOOL Answer(struct smb2_context *Ctx)
     case TreeConnect:
         if (Status == 0)
             Ctx->LastTree = ++NextTree;
-        Finish(Ctx, Pdu, Status, NULL);
+        Reply.Tree.capabilities = IsDfs ? SMB2_SHARE_CAP_DFS : 0;
+        Finish(Ctx, Pdu, Status, Status == 0 ? &Reply : NULL);
         break;
     case Create:
         Reply.Create.end_of_file = Reply.Create.allocation_size = FILE_SIZE;
@@ -280,18 +319,18 @@ static BOOL Answer(struct smb2_context *Ctx)
         }
         memcpy(Reply.Create.file_id, &NextFile, sizeof(NextFile));
         NextFile++;
-        Finish(Ctx, Pdu, Status, Status == 0 ? &Reply : NULL);
+        Finish(Ctx, Pdu, Status, Status == 0 ? (void *)&Reply : Status == (int)SMBC_STATUS_STOPPED_ON_SYMLINK ? &LinkReply : NULL);
         break;
     case Read:
         if (Status == 0 && Pdu->Offset >= FILE_SIZE)
             Status = (int)SMBC_STATUS_END_OF_FILE;
-        if (Status == 0)
+        if (Status == 0 || Status == (int)SMBC_STATUS_BUFFER_OVERFLOW)
         {
             Reply.Read.data_length = (uint32_t)min(Pdu->Length, FILE_SIZE - Pdu->Offset);
             for (i = 0; i < Reply.Read.data_length; i++)
                 Pdu->Buffer[i] = Content(Pdu->Offset + i);
         }
-        Finish(Ctx, Pdu, Status, Status == 0 ? &Reply : NULL);
+        Finish(Ctx, Pdu, Status, Status == 0 || Status == (int)SMBC_STATUS_BUFFER_OVERFLOW ? &Reply : NULL);
         break;
     case Write:
         Reply.Write.count = Pdu->Length;
@@ -306,6 +345,11 @@ static BOOL Answer(struct smb2_context *Ctx)
         Reply.Query.output_buffer = QueryAnswer;
         Reply.Query.output_buffer_length = min(Pdu->Length, sizeof(QueryAnswer));
         Finish(Ctx, Pdu, Status, Status == 0 ? &Reply : NULL);
+        break;
+    case Control:
+        Reply.Control.output = ReferralLength != 0 ? Referral : QueryAnswer;
+        Reply.Control.output_count = min(Pdu->Length, ReferralLength != 0 ? ReferralLength : sizeof(QueryAnswer));
+        Finish(Ctx, Pdu, Status, Status == 0 || Status == (int)SMBC_STATUS_BUFFER_OVERFLOW ? &Reply : NULL);
         break;
     case Notify:
         Reply.Directory.output_buffer = QueryAnswer;
@@ -355,10 +399,19 @@ DWORD WINAPI WaitForSingleObject(HANDLE Event, DWORD Timeout)
     return WAIT_TIMEOUT;
 }
 
+/* how long the connection takes for an answer, and what is left of it */
+static ULONG AnswerMs, AnswerLeft;
+
 BOOL WINAPI SleepConditionVariableCS(PCONDITION_VARIABLE Variable, PCRITICAL_SECTION Lock, DWORD Timeout)
 {
     BOOL Answered;
 
+    if (AnswerLeft == 0)
+        AnswerLeft = AnswerMs;
+    Clock += min(AnswerLeft, Timeout);
+    AnswerLeft -= min(AnswerLeft, Timeout);
+    if (AnswerLeft != 0)
+        return FALSE;
     LeaveCriticalSection(Lock);
     HOST_CHECK(LocksHeld == 0);
     RunMeanwhile();
@@ -399,19 +452,10 @@ void smb2_destroy_context(struct smb2_context *Ctx)
     Contexts--;
 }
 
-/* how long the connection takes for an answer, and what is left of it */
-static ULONG AnswerMs, AnswerLeft;
-
 const char *smb2_get_error(struct smb2_context *Ctx) { return ""; }
 t_socket smb2_get_fd(struct smb2_context *Ctx) { return 5; }
 int smb2_which_events(struct smb2_context *Ctx) { return POLLIN; }
 uint32_t smb2_get_max_read_size(struct smb2_context *Ctx) { return 1024 * 1024; }
-    if (AnswerLeft == 0)
-        AnswerLeft = AnswerMs;
-    Clock += min(AnswerLeft, Timeout);
-    AnswerLeft -= min(AnswerLeft, Timeout);
-    if (AnswerLeft != 0)
-        return FALSE;
 int smb2_is_guest(struct smb2_context *Ctx) { return 0; }
 void smb2_set_timeout(struct smb2_context *Ctx, int Seconds) { }
 void smb2_set_sign(struct smb2_context *Ctx, int Sign) { }
@@ -473,6 +517,40 @@ struct smb2_pdu *smb2_cmd_tree_connect_async(struct smb2_context *Ctx, struct sm
     return Pdu(Ctx, TreeConnect, NULL, Callback, Context);
 }
 
+static UCHAR Descriptor[64];
+static ULONG DescriptorLength;
+
+/* the chain of create contexts (MS-SMB2 2.2.13.2): each starts at a multiple of 8, and the last names no next one */
+static void ContextsPut(struct smb2_pdu *New, const uint8_t *Context, ULONG Left)
+{
+    ULONG Next, Length;
+
+    DescriptorLength = 0;
+    New->LeaseState = 0;
+    while (Left != 0)
+    {
+        Next = *(const ULONG *)Context;
+        Length = *(const ULONG *)(Context + 12);
+        HOST_CHECK(Left >= 24 && Next % 8 == 0 && Next < Left && (Next == 0 || Next >= 24 + Length) && 24 + Length <= Left);
+        HOST_CHECK(Context[4] == 16 && Context[6] == 4 && Context[10] == 24);
+        if (memcmp(Context + 16, "SecD", 4) == 0)
+        {
+            HOST_CHECK(DescriptorLength == 0 && Length <= sizeof(Descriptor));
+            memcpy(Descriptor, Context + 24, DescriptorLength = Length);
+        }
+        else
+        {
+            HOST_CHECK(memcmp(Context + 16, "RqLs", 4) == 0 && Length == 32 && New->LeaseState == 0);
+            memcpy(New->LeaseKey, Context + 24, 16);
+            New->LeaseState = Context[40];
+        }
+        if (Next == 0)
+            break;
+        Context += Next;
+        Left -= Next;
+    }
+}
+
 struct smb2_pdu *smb2_cmd_create_async(struct smb2_context *Ctx, struct smb2_create_request *Request,
                                        smb2_command_cb Callback, void *Context)
 {
@@ -482,14 +560,8 @@ struct smb2_pdu *smb2_cmd_create_async(struct smb2_context *Ctx, struct smb2_cre
     New->Access = Request->desired_access;
     New->Share = Request->share_access;
     New->Oplock = Request->requested_oplock_level;
-    if (Request->create_context_length != 0)
-    {
-        HOST_CHECK(Request->create_context_length == 56 && memcmp(Request->create_context + 16, "RqLs", 4) == 0);
-        HOST_CHECK(Request->create_context[10] == 24 && Request->create_context[12] == 32);
-        memcpy(New->LeaseKey, Request->create_context + 24, 16);
-        New->LeaseState = Request->create_context[40];
-    }
-    HOST_CHECK((New->Oplock == SMB2_OPLOCK_LEVEL_LEASE) == (Request->create_context_length != 0));
+    ContextsPut(New, Request->create_context, Request->create_context_length);
+    HOST_CHECK((New->Oplock == SMB2_OPLOCK_LEVEL_LEASE) == (New->LeaseState != 0));
     Asked = *New;
     return New;
 }
@@ -530,14 +602,37 @@ struct smb2_pdu *smb2_cmd_query_directory_async(struct smb2_context *Ctx, struct
     return New;
 }
 
+static ULONG QueryParts;
+
 struct smb2_pdu *smb2_cmd_query_info_raw_async(struct smb2_context *Ctx, struct smb2_query_info_request *Request,
                                                smb2_command_cb Callback, void *Context)
 {
     struct smb2_pdu *New = Pdu(Ctx, Query, Request->file_id, Callback, Context);
 
     New->Length = Request->output_buffer_length;
+    QueryParts = Request->additional_information;
     QueryType = Request->info_type;
     QueryClass = Request->file_info_class;
+    return New;
+}
+
+void smb2_pdu_set_dfs(struct smb2_pdu *Pdu)
+{
+    HOST_CHECK(Pdu->Command == Create && !Pdu->Sent);
+    DfsNames++;
+}
+
+static WCHAR AskedPath[64];
+
+struct smb2_pdu *smb2_cmd_ioctl_raw_async(struct smb2_context *Ctx, struct smb2_ioctl_request *Request,
+                                          smb2_command_cb Callback, void *Context)
+{
+    struct smb2_pdu *New = Pdu(Ctx, Control, Request->file_id, Callback, Context);
+
+    New->Length = Request->max_output_response;
+    ControlRequest = *Request;
+    if (Request->ctl_code == SMB2_FSCTL_DFS_GET_REFERRALS)
+        memcpy(AskedPath, (PUCHAR)Request->input + 2, min(Request->input_count - 2, sizeof(AskedPath)));
     return New;
 }
 
@@ -556,9 +651,12 @@ struct smb2_pdu *smb2_cmd_change_notify_async(struct smb2_context *Ctx, struct s
     return Pdu(Ctx, Notify, Request->file_id, Callback, Context);
 }
 
+static struct smb2_set_info_request SetRequest;
+
 struct smb2_pdu *smb2_cmd_set_info_async(struct smb2_context *Ctx, struct smb2_set_info_request *Request,
                                          smb2_command_cb Callback, void *Context)
 {
+    SetRequest = *Request;
     return Pdu(Ctx, Other, Request->file_id, Callback, Context);
 }
 
@@ -575,6 +673,10 @@ struct smb2_pdu *smb2_cmd_flush_async(struct smb2_context *Ctx, struct smb2_flus
 }
 
 uint16_t smb2_get_dialect(struct smb2_context *Ctx) { return Dialect; }
+static int Signed, Sealed;
+int smb2_is_signed(struct smb2_context *Ctx) { return Signed; }
+int smb2_is_sealed(struct smb2_context *Ctx) { return Sealed; }
+uint32_t smb2_get_server_capabilities(struct smb2_context *Ctx) { return 0x4F; }
 void smb2_set_opaque(struct smb2_context *Ctx, void *Opaque) { Ctx->Opaque = Opaque; }
 void *smb2_get_opaque(struct smb2_context *Ctx) { return Ctx->Opaque; }
 void smb2_set_oplock_or_lease_break_callback(struct smb2_context *Ctx, smb2_oplock_or_lease_break_cb Break) { Ctx->Break = Break; }
@@ -593,6 +695,7 @@ void smb2_set_passthrough(struct smb2_context *Ctx, int Passthrough) { }
 /* ---- the logon ---- */
 
 static NTSTATUS ConnectStatus;
+static PCWSTR DeadServer;
 
 NTSTATUS SmbcLinkConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD WaitMs)
 {
@@ -600,6 +703,8 @@ NTSTATUS SmbcLinkConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered,
         return SMBC_STATUS_SUCCESS;
     if (ConnectStatus != SMBC_STATUS_SUCCESS)
         return ConnectStatus;
+    if (DeadServer != NULL && wcscmp(Session->Server, DeadServer) == 0)
+        return (NTSTATUS)SMBC_STATUS_BAD_NETWORK_PATH;
     Session->Ctx = smb2_init_context();
     Session->MaxReadSize = smb2_get_max_read_size(Session->Ctx);
     return SmbcConnectionStart(Session);
@@ -636,7 +741,7 @@ static NTSTATUS Open(const char *Name, const char *Share, const char *Path, ULON
     SMB2_CREATE_PARAMS Params = { FILE_READ_DATA };
     SMB2_CREATE_RESULT Result;
     NTSTATUS Status;
-    ULONG Used = 0;
+    ULONG Used = 0, Length;
 
     Params.Drive = Drive;
     RtlZeroMemory(&Record, sizeof(Record));
@@ -644,8 +749,8 @@ static NTSTATUS Open(const char *Name, const char *Share, const char *Path, ULON
     Region(&Record.Header.Server, &Used, Name);
     Region(&Record.Header.Share, &Used, Share);
     Region(&Record.Header.Path, &Used, Path);
-    Status = SmbcEngineCreate(Upcall, &Params, &Result);
-    HOST_CHECK((Status == SMBC_STATUS_SUCCESS) == (Result.Handle != 0));
+    Status = SmbcEngineCreate(Upcall, &Params, (PUCHAR)&Result, sizeof(Result), &Length);
+    HOST_CHECK((Status == SMBC_STATUS_SUCCESS) == (Result.Handle != 0) && Length == (Status == SMBC_STATUS_SUCCESS ? sizeof(Result) : 0));
     *Handle = Result.Handle;
     return Status;
 }
@@ -730,6 +835,8 @@ static void Start(void)
     CreateAction = FILE_OPENED;
     CreateAttributes = 0;
     Files = NULL;
+    IsDfs = FALSE;
+    ReferralLength = DfsNames = 0;
     Journal[0] = 0;
     SmbcTablesStart();
 }
@@ -746,6 +853,8 @@ static void Stop(void)
 }
 
 /* ---- the tests ---- */
+
+static PSMBC_SESSION Only(void) { return CONTAINING_RECORD(g_Sessions.Flink, SMBC_SESSION, Link); }
 
 static NTSTATUS OtherStatus;
 static ULONG OtherReturned;
@@ -1090,6 +1199,31 @@ static void TestReadAhead(void)
     Stop();
 }
 
+static ULONG ReadsOfFile(ULONG Delay)
+{
+    ULONGLONG Offset;
+    ULONG Returned, Reads;
+
+    Start();
+    Open("server", "data", "a", &First);
+    AnswerMs = Delay;
+    for (Offset = 0; Offset < FILE_SIZE; Offset += CHUNK)
+        HOST_CHECK(ReadAt(First, Offset, CHUNK, &Returned) == SMBC_STATUS_SUCCESS && Returned == min(CHUNK, FILE_SIZE - Offset));
+    AnswerMs = AnswerLeft = 0;
+    Reads = Sent[Read];
+    Stop();
+    return Reads;
+}
+
+/* what is on its way over a slow connection is waited for, not asked for again */
+static void TestReadAheadSlow(void)
+{
+    ULONG Fast = ReadsOfFile(0), Slow = ReadsOfFile(2500), Slower = ReadsOfFile(8000);
+
+    HOST_CHECK_MSG(Slow == Fast, "%u reads, %u over a slow connection", Fast, Slow);
+    HOST_CHECK_MSG(Slower == Fast, "%u reads, %u over a slower connection", Fast, Slower);
+}
+
 static UCHAR Entries[512];
 
 static ULONG Entry(ULONG Offset, const char *Name, BOOL Last)
@@ -1180,6 +1314,348 @@ static void TestVolume(void)
     Stop();
 }
 
+/* the permissions of a file: the server's descriptor untouched, and the caller's with the parts to set */
+static void TestSecurity(void)
+{
+    struct { SMB2_UPCALL_HEADER Header; UCHAR Data[36]; } Change = { { 0 } };
+    SMB2_QUERY_INFO_PARAMS Params = { 0, SMB2_INFO_SECURITY, 0x80000007 };
+    SMB2_SET_INFO_PARAMS Set = { 0, 0, SMB2_INFO_SECURITY, 0x80000004 };
+    UCHAR Buffer[64];
+    ULONG Returned, i;
+
+    Start();
+    for (i = 0; i < sizeof(QueryAnswer); i++)
+        QueryAnswer[i] = (UCHAR)(i + 1);
+    Open("server", "data", "f", &Change.Header.Handle);
+    HOST_CHECK(SmbcEngineQueryInfo(&Change.Header, &Params, Buffer, sizeof(Buffer), &Returned) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(Returned == sizeof(QueryAnswer) && memcmp(Buffer, QueryAnswer, sizeof(QueryAnswer)) == 0);
+    HOST_CHECK(Sent[Query] == 1 && QueryType == SMB2_0_INFO_SECURITY && QueryClass == 0 && QueryParts == 0x80000007);
+    Answers[Query] = (int)0xC0000023;
+    HOST_CHECK(SmbcEngineQueryInfo(&Change.Header, &Params, Buffer, 8, &Returned) == (NTSTATUS)0xC0000023 && Returned == 0);
+
+    Change.Header.Data.Offset = FIELD_OFFSET(__typeof__(Change), Data);
+    Change.Header.Data.Length = sizeof(Change.Data);
+    HOST_CHECK(SmbcEngineSetInfo(&Change.Header, &Set) == SMBC_STATUS_SUCCESS && Sent[Other] == 1);
+    HOST_CHECK(SetRequest.info_type == SMB2_0_INFO_SECURITY && SetRequest.file_info_class == 0);
+    HOST_CHECK(SetRequest.additional_information == 0x80000004 && SetRequest.buffer_length == sizeof(Change.Data));
+    HOST_CHECK(SetRequest.input_data == Change.Data);
+    Change.Header.Data.Length = 19;
+    HOST_CHECK(SmbcEngineSetInfo(&Change.Header, &Set) == (NTSTATUS)SMBC_STATUS_INVALID_PARAMETER && Sent[Other] == 1);
+    HOST_CHECK(CloseHandleOf(Change.Header.Handle) == SMBC_STATUS_SUCCESS);
+    Stop();
+}
+
+/* the error data of a link (MS-SMB2 2.2.2.2.1), as one reply of 3.1.1 or of the dialects before it */
+static ULONG PutLink(PUCHAR Buffer, PCWSTR Name, ULONG Flags, USHORT Unparsed, BOOL Wrapped)
+{
+    USHORT Bytes = (USHORT)(wcslen(Name) * sizeof(WCHAR));
+    PUCHAR Data = Buffer + (Wrapped ? 8 : 0);
+
+    memset(Buffer, 0xEE, 256);
+    *(PULONG)Data = 24 + Bytes;
+    *(PULONG)(Data + 4) = 0x4C4D5953;
+    *(PULONG)(Data + 8) = IO_REPARSE_TAG_SYMLINK;
+    *(PUSHORT)(Data + 12) = 12 + Bytes;
+    *(PUSHORT)(Data + 14) = Unparsed;
+    *(PUSHORT)(Data + 16) = *(PUSHORT)(Data + 20) = 0;
+    *(PUSHORT)(Data + 18) = *(PUSHORT)(Data + 22) = Bytes;
+    *(PULONG)(Data + 24) = Flags;
+    memcpy(Data + 28, Name, Bytes);
+    LinkReply.error_context_count = Wrapped;
+    LinkReply.byte_count = 28 + Bytes + (Wrapped ? 8 : 0);
+    LinkReply.error_data = Buffer;
+    return 20 + Bytes;
+}
+
+static NTSTATUS OpenLink(PUCHAR Buffer, ULONG Capacity, PULONG Length)
+{
+    SMB2_CREATE_PARAMS Params = { FILE_READ_DATA };
+    ULONG Used = 0;
+
+    RtlZeroMemory(&Record, sizeof(Record));
+    Record.Header.LogonId = Luid;
+    Region(&Record.Header.Server, &Used, "server");
+    Region(&Record.Header.Share, &Used, "data");
+    Region(&Record.Header.Path, &Used, "link");
+    Answers[Create] = (int)SMBC_STATUS_STOPPED_ON_SYMLINK;
+    return SmbcEngineCreate(Upcall, &Params, Buffer, Capacity, Length);
+}
+
+static void TestLinks(void)
+{
+    static const struct { PCWSTR Name; ULONG Flags; BOOL Local, Remote; NTSTATUS Status; } Links[] =
+    {
+        { L"target.txt", 1, FALSE, FALSE, SMBC_STATUS_STOPPED_ON_SYMLINK },
+        { L"\\??\\C:\\file", 0, FALSE, TRUE, SMBC_STATUS_SYMLINK_CLASS_DISABLED },
+        { L"\\??\\C:\\file", 0, TRUE, FALSE, SMBC_STATUS_STOPPED_ON_SYMLINK },
+        { L"\\??\\UNC\\s\\d", 0, TRUE, FALSE, SMBC_STATUS_SYMLINK_CLASS_DISABLED },
+        { L"\\??\\unc\\s\\d", 0, FALSE, TRUE, SMBC_STATUS_STOPPED_ON_SYMLINK },
+        { L"\\??\\UNCLE", 0, FALSE, TRUE, SMBC_STATUS_SYMLINK_CLASS_DISABLED },
+    };
+    /* a field of the reply that does not hold together: the offset from the reparse data, and what it says */
+    static const struct { ULONG Offset; USHORT Value; } Wrong[] =
+    {
+        { 0, 3 }, { 4, 11 }, { 4, 34 }, { 6, 3 }, { 8, 2 }, { 8, 1 }, { 10, 22 }, { 10, 0 }, { 10, 0xFFFE }, { 8, 0xFFFE },
+    };
+    UCHAR Data[256], Buffer[256];
+    ULONG Length, Expected, i, Wrapped;
+    NTSTATUS Status;
+
+    Start();
+    for (Wrapped = 0; Wrapped < 2; Wrapped++)
+    {
+        for (i = 0; i < ARRAYSIZE(Links); i++)
+        {
+            LocalAllowed = Links[i].Local;
+            RemoteAllowed = Links[i].Remote;
+            Expected = PutLink(Data, Links[i].Name, Links[i].Flags, 6, Wrapped);
+            memset(Buffer, 0xCC, sizeof(Buffer));
+            Status = OpenLink(Buffer, 200, &Length);
+            HOST_CHECK_MSG(Status == Links[i].Status, "link %u: 0x%08X", i, (unsigned)Status);
+            if (Status == (NTSTATUS)SMBC_STATUS_STOPPED_ON_SYMLINK)
+                HOST_CHECK(Length == Expected && !memcmp(Buffer, Data + 8 + 8 * Wrapped, Length));
+            else
+                HOST_CHECK(Length == 0);
+        }
+        for (i = 0; i < ARRAYSIZE(Wrong); i++)
+        {
+            PutLink(Data, L"target.txt", 1, 6, Wrapped);
+            *(PUSHORT)(Data + 8 + 8 * Wrapped + Wrong[i].Offset) = Wrong[i].Value;
+            Status = OpenLink(Buffer, 200, &Length);
+            HOST_CHECK_MSG(Status == (NTSTATUS)SMBC_STATUS_INVALID_NETWORK_RESPONSE && Length == 0, "wrong %u: 0x%08X, %u bytes",
+                           i, (unsigned)Status, Length);
+        }
+        PutLink(Data, L"target.txt", 1, 6, Wrapped);
+        Data[4 + 8 * Wrapped]++;
+        HOST_CHECK(OpenLink(Buffer, 200, &Length) == (NTSTATUS)SMBC_STATUS_INVALID_NETWORK_RESPONSE);
+        for (i = 0; i < 48 + 8 * Wrapped; i++)
+        {
+            PutLink(Data, L"target.txt", 1, 6, Wrapped);
+            LinkReply.byte_count = i;
+            HOST_CHECK(OpenLink(Buffer, 200, &Length) == (NTSTATUS)SMBC_STATUS_INVALID_NETWORK_RESPONSE);
+        }
+    }
+
+    /* data that does not fit is not cut */
+    Expected = PutLink(Data, L"a name that is far too long for the room that the caller has for it, which is no more than an open needs", 1, 0, FALSE);
+    memset(Buffer, 0xCC, sizeof(Buffer));
+    HOST_CHECK(OpenLink(Buffer, sizeof(SMB2_CREATE_RESULT), &Length) == (NTSTATUS)SMBC_STATUS_STOPPED_ON_SYMLINK);
+    HOST_CHECK(Expected > sizeof(SMB2_CREATE_RESULT) && Length == Expected && Buffer[sizeof(SMB2_CREATE_RESULT)] == 0xCC);
+    LinkReply.error_data = NULL;
+    LinkReply.byte_count = 0;
+    HOST_CHECK(OpenLink(Buffer, 200, &Length) == (NTSTATUS)SMBC_STATUS_INVALID_NETWORK_RESPONSE && Length == 0);
+    HOST_CHECK(OpenLink(Buffer, 8, &Length) == (NTSTATUS)SMBC_STATUS_INVALID_PARAMETER);
+    Answers[Create] = 0;
+    Stop();
+}
+
+/* one entry of a referral of Version (MS-DFSC 2.2.5), whose names follow it */
+static VOID PutReferral(USHORT Version, USHORT Flags, ULONG Seconds, PCWSTR Target)
+{
+    static const UCHAR Sizes[] = { 0, 0, 22, 34, 34 };
+    PUCHAR Entry = Referral + ReferralLength;
+    ULONG Bytes = (ULONG)(wcslen(Target) + 1) * sizeof(WCHAR), Head = Version == 1 ? 8 : Sizes[Version];
+
+    memset(Entry, 0, Head);
+    memcpy(Entry + Head, Target, Bytes);
+    *(PUSHORT)Entry = Version;
+    *(PUSHORT)(Entry + 2) = Head + Bytes;
+    *(PUSHORT)(Entry + 6) = Flags;
+    if (Version >= 2)
+    {
+        *(PULONG)(Entry + (Version == 2 ? 12 : 8)) = Seconds;
+        *(PUSHORT)(Entry + (Version == 2 ? 20 : 16)) = Head;
+    }
+    ReferralLength += Head + Bytes;
+    (*(PUSHORT)(Referral + 2))++;
+}
+
+static VOID StartReferral(USHORT Consumed)
+{
+    memset(Referral, 0, sizeof(Referral));
+    *(PUSHORT)Referral = Consumed * sizeof(WCHAR);
+    ReferralLength = 8;
+}
+
+/* opens Path, which the server says it does not have; where the open goes on, or an empty name */
+static NTSTATUS OpenDfs(PCSTR Share, PCSTR Path, NTSTATUS Refusal, PWSTR Where)
+{
+    SMB2_CREATE_PARAMS Params = { FILE_READ_DATA };
+    union { SMBC_LINK_DATA Link; UCHAR Bytes[512]; } Buffer;
+    ULONG Used = 0, Length;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Record, sizeof(Record));
+    Record.Header.LogonId = Luid;
+    Region(&Record.Header.Server, &Used, "server");
+    Region(&Record.Header.Share, &Used, Share);
+    Region(&Record.Header.Path, &Used, Path);
+    Answers[Refusal == (NTSTATUS)SMBC_STATUS_BAD_NETWORK_NAME ? TreeConnect : Create] = Refusal;
+    Where[0] = 0;
+    Status = SmbcEngineCreate(Upcall, &Params, Buffer.Bytes, sizeof(Buffer), &Length);
+    Answers[Create] = 0;
+    if (Status == (NTSTATUS)SMBC_STATUS_STOPPED_ON_SYMLINK)
+    {
+        HOST_CHECK(Buffer.Link.Tag == IO_REPARSE_TAG_SYMLINK && Buffer.Link.Unparsed == 0 &&
+                   Buffer.Link.Flags == 0 &&
+                   Length == 8u + Buffer.Link.DataLength &&
+                   Length == 20u + Buffer.Link.NameLength);
+        memcpy(Where, Buffer.Bytes + 20, Length - 20);
+        Where[(Length - 20) / 2] = 0;
+    }
+    return Status;
+}
+
+static void TestDfs(void)
+{
+    const NTSTATUS NotCovered = (NTSTATUS)SMBC_STATUS_PATH_NOT_COVERED, Elsewhere = (NTSTATUS)SMBC_STATUS_STOPPED_ON_SYMLINK;
+    ULONGLONG Handle;
+    WCHAR Where[256];
+    NTSTATUS Status;
+    USHORT Version;
+    ULONG i, Full;
+
+    for (Version = 1; Version <= 4; Version++)
+    {
+        Start();
+        IsDfs = TRUE;
+        StartReferral(16);      /* \\server\\dfs\\link */
+        PutReferral(Version, 0, 60, L"\\other\\share\\dir");
+        Status = OpenDfs("dfs", "link\\sub\\f", NotCovered, Where);
+        HOST_CHECK_MSG(Status == Elsewhere && !wcscmp(Where, L"\\??\\UNC\\other\\share\\dir\\sub\\f"), "version %u: 0x%08X", Version,
+                       (unsigned)Status);
+        HOST_CHECK(ControlRequest.ctl_code == 0x00060194 && ControlRequest.file_id[0] == 0xFF &&
+                   ControlRequest.input_count == 2 + 23 * 2 && !wcscmp(AskedPath, L"\\server\\dfs\\link\\sub\\f"));
+        HOST_CHECK(DfsNames == 1 && strstr(Journal, " server\\dfs\\link\\sub\\f ") != NULL);
+
+        /* the engine remembers it, for the link and all below it, and not for a name that only begins the same */
+        HOST_CHECK(OpenDfs("dfs", "LINK", 0, Where) == Elsewhere && !wcscmp(Where, L"\\??\\UNC\\other\\share\\dir"));
+        HOST_CHECK(Sent[Control] == 1 && Sent[Create] == 1);
+        HOST_CHECK(OpenDfs("dfs", "links", 0, Where) == SMBC_STATUS_SUCCESS && Sent[Create] == 2);
+
+        /* until its time is up */
+        Clock += Version == 1 ? 300000 : 60000;
+        HOST_CHECK(OpenDfs("dfs", "link\\f", NotCovered, Where) == Elsewhere && Sent[Control] == 2 && Sent[Create] == 3);
+        Stop();
+    }
+
+    /* an ordinary share goes by its files' own names */
+    Start();
+    HOST_CHECK(Open("server", "data", "f", &Handle) == SMBC_STATUS_SUCCESS && DfsNames == 0 && strstr(Journal, " f ") != NULL);
+    Stop();
+
+    /* a share the server does not have can be a namespace; when it is not, the share is what is wrong */
+    Start();
+    StartReferral(11);
+    PutReferral(3, 0, 60, L"\\root\\dfs");
+    Status = OpenDfs("dfs", "a", (NTSTATUS)SMBC_STATUS_BAD_NETWORK_NAME, Where);
+    HOST_CHECK_MSG(Status == Elsewhere && !wcscmp(Where, L"\\??\\UNC\\root\\dfs\\a"), "0x%08X", (unsigned)Status);
+    Stop();
+    Start();
+    Answers[Control] = (int)0xC0000225;
+    HOST_CHECK(OpenDfs("dfs", "a", (NTSTATUS)SMBC_STATUS_BAD_NETWORK_NAME, Where) == (NTSTATUS)SMBC_STATUS_BAD_NETWORK_NAME);
+    Stop();
+    Start();
+    IsDfs = TRUE;
+    Answers[Control] = (int)0xC0000225;
+    HOST_CHECK(OpenDfs("dfs", "a", NotCovered, Where) == (NTSTATUS)0xC0000225);
+    Stop();
+
+    /* the first server that answers */
+    Start();
+    IsDfs = TRUE;
+    StartReferral(16);
+    PutReferral(4, 0, 60, L"\\dead\\share");
+    PutReferral(4, 0, 60, L"\\other\\share");
+    DeadServer = L"dead";
+    Status = OpenDfs("dfs", "link\\f", NotCovered, Where);
+    HOST_CHECK_MSG(Status == Elsewhere && !wcscmp(Where, L"\\??\\UNC\\other\\share\\f"), "0x%08X, a name of %u characters, %c",
+                   (unsigned)Status, (unsigned)wcslen(Where), (char)Where[8]);
+    DeadServer = NULL;
+    Stop();
+
+    /* what does not hold together is no referral */
+    for (i = 0; i < 6; i++)
+    {
+        Start();
+        IsDfs = TRUE;
+        StartReferral(i == 0 ? 15 : i == 1 ? 200 : 16);
+        PutReferral(3, i == 2 ? 2 : 0, 60, i == 3 ? L"other" : L"\\other\\share");
+        if (i == 4)
+            *(PUSHORT)(Referral + 2) = 0;
+        if (i == 5)
+            *(PUSHORT)(Referral + 10) = 4;
+        Status = OpenDfs("dfs", "link\\f", NotCovered, Where);
+        HOST_CHECK_MSG(Status == (NTSTATUS)SMBC_STATUS_INVALID_NETWORK_RESPONSE, "wrong referral %u: 0x%08X", i, (unsigned)Status);
+        Stop();
+    }
+    StartReferral(16);
+    PutReferral(3, 0, 60, L"\\other\\share");
+    Full = ReferralLength;
+    for (i = 1; i < Full; i++)
+    {
+        Start();
+        IsDfs = TRUE;
+        ReferralLength = i;
+        HOST_CHECK_MSG(OpenDfs("dfs", "link\\f", NotCovered, Where) == (NTSTATUS)SMBC_STATUS_INVALID_NETWORK_RESPONSE,
+                       "a referral of %u bytes", i);
+        Stop();
+    }
+
+    /* referrals do not pile up */
+    Start();
+    IsDfs = TRUE;
+    for (i = 0; i < 40; i++)
+    {
+        char Path[16];
+        PSMBC_REFERRAL Next;
+        ULONG Count = 0;
+
+        snprintf(Path, sizeof(Path), "l%02u\\f", i);
+        StartReferral(15);
+        PutReferral(3, 0, 60, L"\\other\\share");
+        HOST_CHECK(OpenDfs("dfs", Path, NotCovered, Where) == Elsewhere);
+        for (Next = Only()->Referrals; Next != NULL; Next = Next->Next)
+            Count++;
+        HOST_CHECK(Count == min(i + 1, SMBC_REFERRALS));
+    }
+    Stop();
+    ReferralLength = 0;
+}
+
+static void TestControl(void)
+{
+    struct { SMB2_UPCALL_HEADER Header; UCHAR Data[12]; } Ask = { { 0 }, "a question" };
+    SMB2_FSCTL_PARAMS Params = { 0x000900A8, 40 };
+    UCHAR Buffer[64];
+    ULONG Returned, i;
+
+    Start();
+    for (i = 0; i < sizeof(QueryAnswer); i++)
+        QueryAnswer[i] = (UCHAR)(i + 1);
+    Open("server", "data", "f", &Ask.Header.Handle);
+    Ask.Header.Data.Offset = FIELD_OFFSET(__typeof__(Ask), Data);
+    Ask.Header.Data.Length = sizeof(Ask.Data);
+    memset(Buffer, 0xCC, sizeof(Buffer));
+    HOST_CHECK(SmbcEngineControl(&Ask.Header, &Params, Buffer, sizeof(Buffer), &Returned) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(Returned == 40 && !memcmp(Buffer, QueryAnswer, 40) && Buffer[40] == 0xCC && Sent[Control] == 1);
+    HOST_CHECK(ControlRequest.ctl_code == 0x000900A8 && ControlRequest.max_output_response == 40 &&
+               ControlRequest.flags == SMB2_0_IOCTL_IS_FSCTL && ControlRequest.input == Ask.Data &&
+               ControlRequest.input_count == sizeof(Ask.Data));
+    Params.OutputLength = 10;
+    memset(Buffer, 0xCC, sizeof(Buffer));
+    Answers[Control] = (int)SMBC_STATUS_BUFFER_OVERFLOW;
+    HOST_CHECK(SmbcEngineControl(&Ask.Header, &Params, Buffer, sizeof(Buffer), &Returned) == (NTSTATUS)SMBC_STATUS_BUFFER_OVERFLOW);
+    HOST_CHECK(Returned == 10 && !memcmp(Buffer, QueryAnswer, 10) && Buffer[10] == 0xCC);
+    Answers[Control] = (int)0xC0000275;
+    HOST_CHECK(SmbcEngineControl(&Ask.Header, &Params, Buffer, sizeof(Buffer), &Returned) == (NTSTATUS)0xC0000275 && Returned == 0);
+    Params.OutputLength = sizeof(Buffer) + 1;
+    HOST_CHECK(SmbcEngineControl(&Ask.Header, &Params, Buffer, sizeof(Buffer), &Returned) == (NTSTATUS)SMBC_STATUS_INVALID_PARAMETER &&
+               Sent[Control] == 3);
+    HOST_CHECK(CloseHandleOf(Ask.Header.Handle) == SMBC_STATUS_SUCCESS);
+    Stop();
+}
+
 static NTSTATUS Put(ULONGLONG Handle)
 {
     struct { SMB2_UPCALL_HEADER Header; UCHAR Data[8]; } Upcall = { { 0 } };
@@ -1199,31 +1675,38 @@ static NTSTATUS QueryFile(ULONGLONG Handle, ULONG Class, PUCHAR Buffer, ULONG Le
 
     Header.Handle = Handle;
     return SmbcEngineQueryInfo(&Header, &Params, Buffer, Length, Returned);
-static ULONG ReadsOfFile(ULONG Delay)
-{
-    ULONGLONG Offset;
-    ULONG Returned, Reads;
-
-    Start();
-    Open("server", "data", "a", &First);
-    AnswerMs = Delay;
-    for (Offset = 0; Offset < FILE_SIZE; Offset += CHUNK)
-        HOST_CHECK(ReadAt(First, Offset, CHUNK, &Returned) == SMBC_STATUS_SUCCESS && Returned == min(CHUNK, FILE_SIZE - Offset));
-    AnswerMs = AnswerLeft = 0;
-    Reads = Sent[Read];
-    Stop();
-    return Reads;
 }
 
-/* what is on its way over a slow connection is waited for, not asked for again */
-static void TestReadAheadSlow(void)
+/* what Windows 11 tells of its connections to servers of each dialect, FileRemoteProtocolInfo */
+static void TestProtocol(void)
 {
-    ULONG Fast = ReadsOfFile(0), Slow = ReadsOfFile(2500), Slower = ReadsOfFile(8000);
+    static const struct { uint16_t Dialect; int Signed, Sealed; ULONG Version, Revision, Flags; } Known[] =
+    {
+        { 0x0202, 0, 0, 0x00000002, 2, 0x00 }, { 0x0210, 1, 0, 0x00010002, 0, 0x10 }, { 0x0300, 1, 0, 0x00000003, 0, 0x10 },
+        { 0x0302, 1, 0, 0x00000003, 2, 0x10 }, { 0x0311, 1, 0, 0x00010003, 1, 0x10 }, { 0x0311, 1, 1, 0x00010003, 1, 0x18 },
+    };
+    uint16_t Before = Dialect;
+    ULONG Out[32], Returned, i, Queries;
 
-    HOST_CHECK_MSG(Slow == Fast, "%u reads, %u over a slow connection", Fast, Slow);
-    HOST_CHECK_MSG(Slower == Fast, "%u reads, %u over a slower connection", Fast, Slower);
-}
-
+    for (i = 0; i < ARRAYSIZE(Known); i++)
+    {
+        Start();
+        Dialect = Known[i].Dialect;
+        Signed = Known[i].Signed;
+        Sealed = Known[i].Sealed;
+        Open("server", "data", "a", &First);
+        Queries = Sent[Query];
+        HOST_CHECK(QueryFile(First, 55, (PUCHAR)Out, 115, &Returned) == (NTSTATUS)0xC0000004 && Returned == 0);
+        HOST_CHECK(QueryFile(First, 55, (PUCHAR)Out, sizeof(Out), &Returned) == SMBC_STATUS_SUCCESS && Returned == 116);
+        HOST_CHECK(Out[0] == 0x00740004 && Out[1] == 0x00020000);
+        HOST_CHECK_MSG(Out[2] == Known[i].Version && Out[3] == Known[i].Revision && Out[4] == Known[i].Flags,
+                       "%x: %x %x %x", Known[i].Dialect, Out[2], Out[3], Out[4]);
+        HOST_CHECK(Out[13] == 0x4F && Out[14] == 0 && Out[15] == 0);
+        HOST_CHECK(Sent[Query] == Queries);
+        Stop();
+    }
+    Dialect = Before;
+    Signed = Sealed = 0;
 }
 
 /* what the server says of the file is reported, and it is asked again once the open's own copy can be wrong */
@@ -1293,7 +1776,7 @@ static NTSTATUS OpenAs(const char *Path, ULONG Access, ULONG Share, ULONG Dispos
     SMB2_CREATE_PARAMS Params = { 0 };
     SMB2_CREATE_RESULT Result;
     NTSTATUS Status;
-    ULONG Used = 0;
+    ULONG Used = 0, Length;
 
     Params.DesiredAccess = Access;
     Params.ShareAccess = Share;
@@ -1304,7 +1787,7 @@ static NTSTATUS OpenAs(const char *Path, ULONG Access, ULONG Share, ULONG Dispos
     Region(&Record.Header.Server, &Used, "server");
     Region(&Record.Header.Share, &Used, "data");
     Region(&Record.Header.Path, &Used, Path);
-    Status = SmbcEngineCreate(Upcall, &Params, &Result);
+    Status = SmbcEngineCreate(Upcall, &Params, (PUCHAR)&Result, sizeof(Result), &Length);
     *Handle = Result.Handle;
     HOST_CHECK(Status != SMBC_STATUS_SUCCESS || (Result.CreateAction == CreateAction && Result.EndOfFile.QuadPart == FILE_SIZE));
     return Status;
@@ -1327,7 +1810,6 @@ static void Leases(void)
     LeaseOffer = SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING;
 }
 
-static PSMBC_SESSION Only(void) { return CONTAINING_RECORD(g_Sessions.Flink, SMBC_SESSION, Link); }
 
 /* everything on its way to the server gets there and is answered */
 static void Settle(void)
@@ -1457,12 +1939,51 @@ static void TestHeldMatch(void)
     Stop();
 }
 
+/* a new file gets the descriptor of its creator, next to a lease and when the lease is refused too */
+static void TestCreateSecurity(void)
+{
+    static const ULONG Lengths[] = { 0, 20, 21, 40, 64 };
+    SMB2_CREATE_PARAMS Params = { FILE_READ_DATA };
+    SMB2_CREATE_RESULT Result;
+    ULONG Used, i, Round;
+
+    for (Round = 0; Round < 4; Round++)
+        for (i = 0; i < ARRAYSIZE(Lengths); i++)
+        {
+            if (Round == 0)
+                Start();
+            else
+                Leases();
+            LeaseRefused = Round == 3;
+            Params.DesiredAccess = Round == 2 ? FILE_WRITE_DATA : FILE_READ_DATA;
+            Params.ShareAccess = FILE_SHARE_READ;
+            Params.CreateDisposition = FILE_OPEN_IF;
+            RtlZeroMemory(&Record, sizeof(Record));
+            Record.Header.LogonId = Luid;
+            Used = 0;
+            Region(&Record.Header.Server, &Used, "server");
+            Region(&Record.Header.Share, &Used, "data");
+            Region(&Record.Header.Path, &Used, "new");
+            Record.Header.Data.Offset = FIELD_OFFSET(__typeof__(Record), Text) + Used * sizeof(WCHAR);
+            Record.Header.Data.Length = Lengths[i];
+            memset((PUCHAR)&Record + Record.Header.Data.Offset, 0x30 + i, Lengths[i]);
+            HOST_CHECK(SmbcEngineCreate(Upcall, &Params, (PUCHAR)&Result, sizeof(Result), &Used) == SMBC_STATUS_SUCCESS && Result.Handle != 0);
+            HOST_CHECK_MSG(DescriptorLength == Lengths[i], "round %u: %u of %u bytes", Round, DescriptorLength, Lengths[i]);
+            HOST_CHECK(Lengths[i] == 0 || (Descriptor[0] == 0x30 + i && Descriptor[Lengths[i] - 1] == 0x30 + i));
+            HOST_CHECK((Asked.LeaseState != 0) == (Round == 1) && Sent[Create] == (Round == 3 ? 2 : 1));
+            HOST_CHECK(CloseHandleOf(Result.Handle) == SMBC_STATUS_SUCCESS);
+            LeaseRefused = FALSE;
+            Stop();
+        }
+}
+
 /* nothing is kept that would stand in the way of a change made here */
 static void TestHeldChange(void)
 {
     ULONGLONG Change, Handle, Folder;
     ULONG Used = 0;
     struct { SMB2_UPCALL_HEADER Header; WCHAR Text[16]; } Rename = { { 0 } };
+    PSMBC_OPEN Renamed;
     SMB2_SET_INFO_PARAMS Params = { 0 };
 
     Leases();
@@ -1523,6 +2044,16 @@ static void TestHeldChange(void)
     HOST_CHECK(SmbcEngineSetInfo(&Rename.Header, &Params) == SMBC_STATUS_SUCCESS);
     SAW("-close -other ");
     HOST_CHECK(Only()->HeldCount == 0);
+
+    /* a second name for the file: it keeps the first */
+    Params.FileInformationClass = SMBC_FILE_LINK_INFORMATION;
+    Params.Flags = 0;
+    Rename.Text[0] = 'T';
+    HOST_CHECK(SmbcEngineSetInfo(&Rename.Header, &Params) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(SetRequest.file_info_class == 11 && SetRequest.info_type == SMB2_0_INFO_FILE && SetRequest.buffer_length == 32 &&
+               SetRequest.additional_information == 0);
+    HOST_CHECK(SmbcOpenEnter(Handle, &Renamed) == SMBC_STATUS_SUCCESS && strcmp(Renamed->Path, "target") == 0);
+    SmbcOpenLeave(Renamed);
     Stop();
 
     Leases();
@@ -1938,8 +2469,170 @@ static void TestNamesWrong(void)
     Stop();
 }
 
+static NTSTATUS PipeWrite(ULONGLONG Handle, PULONG Written)
+{
+    struct { SMB2_UPCALL_HEADER Header; UCHAR Data[72]; } Ask = { { 0 } };
+    SMB2_WRITE_PARAMS Params = { { { 0 } }, sizeof(Ask.Data) };
+
+    Ask.Header.Handle = Handle;
+    Ask.Header.Data.Offset = FIELD_OFFSET(__typeof__(Ask), Data);
+    Ask.Header.Data.Length = sizeof(Ask.Data);
+    return SmbcEngineWrite(&Ask.Header, &Params, Written);
+}
+
+static NTSTATUS PipeAs(ULONGLONG Xid, NTSTATUS (*Request)(ULONGLONG, PULONG), PULONG Returned)
+{
+    PSMBC_CALL Outer = Current;
+    SMBC_CALL Call;
+    NTSTATUS Status;
+
+    SmbcCallBegin(&Call, Xid);
+    Current = &Call;
+    Status = Request(First, Returned);
+    SmbcCallEnd(&Call);
+    Current = Outer;
+    return Status;
+}
+
+static NTSTATUS PipeRead(ULONGLONG Handle, PULONG Returned) { return ReadAt(Handle, 0, 512, Returned); }
+
+static NTSTATUS PipeWait(ULONGLONG Handle, PULONG Returned)
+{
+    struct { SMB2_UPCALL_HEADER Header; UCHAR Data[14]; } Ask = { { 0 } };
+    SMB2_FSCTL_PARAMS Params = { 0x00110018, 0 };
+    UCHAR Nothing[1];
+
+    Ask.Header.Handle = Handle;
+    Ask.Header.Data.Offset = FIELD_OFFSET(__typeof__(Ask), Data);
+    Ask.Header.Data.Length = sizeof(Ask.Data);
+    return SmbcEngineControl(&Ask.Header, &Params, Nothing, 0, Returned);
+}
+
+static ULONG PipeWritten;
+static VOID WriteToPipe(VOID) { OtherStatus = PipeWrite(First, &PipeWritten); Silent[Read] = FALSE; }
+
+/* a pipe answers when it has something to say: nothing of it is read ahead, kept or given up on */
+static void TestPipe(void)
+{
+    static const UCHAR All[16] = { 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255 };
+    ULONG Returned, i;
+
+    Start();
+    LeaseOffer = SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING;
+    Dialect = SMB2_VERSION_0311;
+    HOST_CHECK(Open("server", "IPC$", "srvsvc", &First) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(Asked.Oplock == SMB2_OPLOCK_LEVEL_NONE && Asked.LeaseState == 0 && !strcmp(Asked.Name, "srvsvc"));
+    for (i = 0; i < 20; i++)
+        HOST_CHECK(PipeAs(20, PipeRead, &Returned) == SMBC_STATUS_SUCCESS && Returned == 512 && Sent[Read] == i + 1);
+    HOST_CHECK(Waited == INFINITE);
+    Answers[Read] = (int)SMBC_STATUS_BUFFER_OVERFLOW;
+    HOST_CHECK(PipeAs(20, PipeRead, &Returned) == (NTSTATUS)SMBC_STATUS_BUFFER_OVERFLOW && Returned == 512);
+    Answers[Read] = 0;
+    HOST_CHECK(PipeAs(20, PipeWrite, &Returned) == SMBC_STATUS_SUCCESS && Returned == 72 && Waited == INFINITE);
+
+    /* the write that brings the answer goes past the read that waits for it */
+    Silent[Read] = TRUE;
+    Meanwhile = WriteToPipe;
+    HOST_CHECK(PipeAs(20, PipeRead, &Returned) == SMBC_STATUS_SUCCESS && Returned == 512);
+    HOST_CHECK(OtherStatus == SMBC_STATUS_SUCCESS && PipeWritten == 72 && Sent[Cancel] == 0);
+
+    Silent[Read] = Silent[Write] = TRUE;
+    Meanwhile = CancelFirst;
+    HOST_CHECK(PipeAs(11, PipeRead, &Returned) == (NTSTATUS)SMBC_STATUS_CANCELLED && Returned == 0 && Sent[Cancel] == 1);
+    Meanwhile = CancelFirst;
+    HOST_CHECK(PipeAs(11, PipeWrite, &Returned) == (NTSTATUS)SMBC_STATUS_CANCELLED && Returned == 0 && Sent[Cancel] == 2);
+    Silent[Read] = Silent[Write] = FALSE;
+    HOST_CHECK(CloseHandleOf(First) == SMBC_STATUS_SUCCESS && Sent[Close] == 1 && Only()->HeldCount == 0);
+
+    /* a name that is missing now may be there in a moment */
+    for (i = 0; i < 3; i++)
+    {
+        Answers[Create] = (int)SMBC_STATUS_OBJECT_NAME_NOT_FOUND;
+        HOST_CHECK(Open("server", "IPC$", "none", &First) == (NTSTATUS)SMBC_STATUS_OBJECT_NAME_NOT_FOUND && Sent[Create] == i + 2);
+    }
+    HOST_CHECK(Sent[Directory] == 0);
+
+    /* the place to wait for a pipe is no file of the server */
+    HOST_CHECK(Open("server", "ipc$", "", &First) == SMBC_STATUS_SUCCESS && Sent[Create] == 4);
+    HOST_CHECK(PipeAs(20, PipeWait, &Returned) == SMBC_STATUS_SUCCESS && Waited == INFINITE);
+    HOST_CHECK(ControlRequest.ctl_code == 0x00110018 && !memcmp(ControlRequest.file_id, All, sizeof(All)));
+    Silent[Control] = TRUE;
+    Meanwhile = CancelFirst;
+    HOST_CHECK(PipeAs(11, PipeWait, &Returned) == (NTSTATUS)SMBC_STATUS_CANCELLED && Sent[Cancel] == 3);
+    Silent[Control] = FALSE;
+    HOST_CHECK(CloseHandleOf(First) == SMBC_STATUS_SUCCESS && Sent[Close] == 1);
+    while (Answer(Server))
+        ;
+    HOST_CHECK(Outstanding() == 0);
+    LeaseOffer = 0;
+    Dialect = SMB2_VERSION_0202;
+    Stop();
+}
+
+static VOID PipeCloseThenCancel(VOID) { OtherStatus = CloseHandleOf(First); SmbcCallCancel(11); }
+
+/* A Samba server keeps a cancelled read of a pipe, and the close behind it, for as long as the pipe is silent. Windows 11
+ * ends the read for its caller and goes on with the same connection. */
+static void TestPipeDeafToCancel(void)
+{
+    static NTSTATUS (*const Requests[])(ULONGLONG, PULONG) = { PipeRead, PipeWrite, PipeWait };
+    static const COMMAND Kinds[] = { Read, Write, Control };
+    ULONG Returned, Calls, i;
+
+    Start();
+    HOST_CHECK(Open("server", "data", "a", &Second) == SMBC_STATUS_SUCCESS);
+    for (i = 0; i < ARRAYSIZE(Requests); i++)
+    {
+        HOST_CHECK(Open("server", "IPC$", "srvsvc", &First) == SMBC_STATUS_SUCCESS);
+        Silent[Kinds[i]] = Silent[Cancel] = Silent[Close] = TRUE;
+        Calls = Sent[Cancel];
+        Meanwhile = CancelFirst;
+        HOST_CHECK(PipeAs(11, Requests[i], &Returned) == (NTSTATUS)SMBC_STATUS_CANCELLED && Returned == 0);
+        HOST_CHECK(Sent[Cancel] == Calls + 1 && Only()->Commands == 0);
+        Calls = Sent[Close];
+        HOST_CHECK(CloseHandleOf(First) == SMBC_STATUS_SUCCESS && Sent[Close] == Calls + 1 && Only()->Commands == 0);
+        HOST_CHECK(Outstanding() == 3 && Contexts == 1);
+
+        /* what it says at last is nobody's */
+        Silent[Kinds[i]] = Silent[Cancel] = Silent[Close] = FALSE;
+        HOST_CHECK(ReadAt(Second, 600000 + i * CHUNK, 100, &Returned) == SMBC_STATUS_SUCCESS && Returned == 100);
+        while (Answer(Server))
+            ;
+        HOST_CHECK(Outstanding() == 0 && Contexts == 1);
+    }
+
+    /* the close may reach the server before the cancel does */
+    HOST_CHECK(Open("server", "IPC$", "srvsvc", &First) == SMBC_STATUS_SUCCESS);
+    Silent[Read] = Silent[Cancel] = Silent[Close] = TRUE;
+    Meanwhile = PipeCloseThenCancel;
+    HOST_CHECK(PipeAs(11, PipeRead, &Returned) == (NTSTATUS)SMBC_STATUS_CANCELLED);
+    HOST_CHECK(OtherStatus == SMBC_STATUS_SUCCESS && Contexts == 1);
+
+    /* and a connection that ends takes along what is left on it */
+    HOST_CHECK(Outstanding() == 3);
+    Silent[Read] = Silent[Cancel] = Silent[Close] = FALSE;
+    Stop();
+}
+
+/* Windows 11 never opens anything without this right: a Windows server refuses the audit right alone with another status */
+static void TestAttributesRight(void)
+{
+    ULONGLONG Handle;
+
+    Start();
+    HOST_CHECK(OpenAs("file", ACCESS_SYSTEM_SECURITY, SHARE_ALL, FILE_OPEN, 0, &Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK_MSG(Asked.Access == (ACCESS_SYSTEM_SECURITY | FILE_READ_ATTRIBUTES), "0x%X", (unsigned)Asked.Access);
+    HOST_CHECK(CloseHandleOf(Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(Open("server", "IPC$", "srvsvc", &Handle) == SMBC_STATUS_SUCCESS && (Asked.Access & FILE_READ_ATTRIBUTES));
+    HOST_CHECK(CloseHandleOf(Handle) == SMBC_STATUS_SUCCESS);
+    Stop();
+}
+
 int main(void)
 {
+    TestAttributesRight();
+    TestPipe();
+    TestPipeDeafToCancel();
     TestHeldReopen();
     TestHeldMatch();
     TestHeldChange();
@@ -1958,9 +2651,15 @@ int main(void)
     TestLostConnection();
     TestShareComesBack();
     TestReadAhead();
+    TestReadAheadSlow();
     TestDirectory();
     TestVolume();
+    TestSecurity();
+    TestCreateSecurity();
+    TestLinks();
+    TestDfs();
+    TestControl();
     TestFileInformation();
+    TestProtocol();
     return HOST_CHECK_DONE();
 }
-    TestReadAheadSlow();

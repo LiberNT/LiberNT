@@ -18,6 +18,9 @@ host_c_test(NAME smbc.channel SOURCE t_channel.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.rdbss SOURCE t_rdbss.c COMPONENT rdbsslib)
 host_c_test(NAME smbc.write SOURCE t_write.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.volume SOURCE t_volume.c COMPONENT mrxsmb)
+host_c_test(NAME smbc.security SOURCE t_security.c COMPONENT mrxsmb)
+host_c_test(NAME smbc.control SOURCE t_control.c COMPONENT mrxsmb)
+host_c_test(NAME smbc.pipe SOURCE t_pipe.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.engine SOURCE t_engine.c INCLUDES ${SmbIncludes}
     DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
 host_c_test(NAME smbc.logon SOURCE t_logon.c INCLUDES ${SmbIncludes}
@@ -37,3 +40,20 @@ host_c_test(NAME smbc.discovery SOURCE t_discovery.c INCLUDES ${SmbIncludes}
 host_c_test(NAME smbc.workers SOURCE t_workers.c
     DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
 host_c_test(NAME smbc.ccm SOURCE t_ccm.c INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2/include)
+
+# The whole library as it is, over a socket pair
+set(Smb2 ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libsmb2)
+file(GLOB Smb2Sources ${Smb2}/lib/*.c)
+list(FILTER Smb2Sources EXCLUDE REGEX "aes_apple")
+add_library(host_smb2 STATIC ${Smb2Sources})
+target_include_directories(host_smb2 PUBLIC ${Smb2}/include ${Smb2}/include/smb2 ${Smb2}/lib)
+target_compile_definitions(host_smb2 PUBLIC _GNU_SOURCE STDC_HEADERS HAVE_ARPA_INET_H HAVE_DEV_URANDOM HAVE_ERRNO_H HAVE_FCNTL_H
+    HAVE_INTTYPES_H HAVE_LINGER HAVE_NETDB_H HAVE_NETINET_IN_H HAVE_NETINET_TCP_H HAVE_POLL_H HAVE_SOCKADDR_STORAGE
+    HAVE_STDINT_H HAVE_STDIO_H HAVE_STDLIB_H HAVE_STRING_H HAVE_SYS_IOCTL_H HAVE_SYS_SOCKET_H HAVE_SYS_STAT_H
+    HAVE_SYS_TIME_H HAVE_SYS_TYPES_H HAVE_SYS_UIO_H HAVE_TIME_H HAVE_UNISTD_H "_U_=__attribute__((unused))")
+target_compile_options(host_smb2 PRIVATE -std=gnu11 -g -w)
+add_executable(smbc_break t_break.c)
+target_compile_options(smbc_break PRIVATE -std=gnu11 -g -Wall "SHELL:-idirafter ${HOSTWDK_DIR}/include")
+target_link_libraries(smbc_break PRIVATE host_smb2)
+add_test(NAME smbc.break COMMAND smbc_break)
+set_tests_properties(smbc.break PROPERTIES TIMEOUT 60)

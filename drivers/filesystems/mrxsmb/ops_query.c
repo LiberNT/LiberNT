@@ -34,6 +34,17 @@ MrxsmbQueryVolumeInfo(PRX_CONTEXT RxContext)
     RtlZeroMemory(&Query, sizeof(Query));
     Query.FileInformationClass = (ULONG)RxContext->Info.FsInformationClass;
     Query.InfoType = SMB2_INFO_FILESYSTEM;
+    if (RxContext->Info.FsInformationClass == FileFsDeviceInformation)
+    {
+        PFILE_FS_DEVICE_INFORMATION Device = RxContext->Info.Buffer;
+
+        if (RxContext->Info.Length < (LONG)sizeof(*Device))
+            return STATUS_BUFFER_OVERFLOW;
+        Device->DeviceType = MrxsmbIsPipe(RxContext) ? FILE_DEVICE_NAMED_PIPE : FILE_DEVICE_DISK;
+        Device->Characteristics = FILE_REMOTE_DEVICE;
+        RxContext->Info.Length -= sizeof(*Device);
+        return STATUS_SUCCESS;
+    }
     if (SrvOpen == NULL || !MrxsmbUpcallForOpen(&Request, SrvOpen, SMB2_OP_QUERY_INFO, &Query, sizeof(Query)))
         return STATUS_CONNECTION_DISCONNECTED;
     Answer = ExAllocatePoolWithTag(PagedPool, MRXSMB_VOLUME_BYTES, MRXSMB_VOLUME_TAG);

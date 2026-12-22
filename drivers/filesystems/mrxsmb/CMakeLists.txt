@@ -11,10 +11,13 @@ list(APPEND SOURCE
     ops.c
     ops_write.c
     ops_setinfo.c
+    ops_fsctl.c
     ops_lock.c
     ops_flush.c
     ops_notify.c
+    ops_pipe.c
     ops_query.c
+    ops_security.c
     mrxsmb.h
     mrxsmb_write.h)
 

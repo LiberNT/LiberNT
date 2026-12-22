@@ -18,6 +18,8 @@ list(APPEND SOURCE
     cache.h
     held.c
     names.c
+    dfs.c
+    engine_control.c
     engine_setinfo.c
     discovery.c
     discovery_core.h

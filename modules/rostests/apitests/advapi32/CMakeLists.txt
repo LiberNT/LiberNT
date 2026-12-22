@@ -125,6 +125,7 @@ list(APPEND SOURCE
     TokenLinkedToken.c
     TraceEvents.c
     TraceGuids.c
+    UncFileSecurity.c
     UserHiveAccess.c
     svchlp.c)
 

@@ -1214,6 +1214,7 @@ negotiate_cb(struct smb2_context *smb2, int status,
         }
 
         /* update the context with the server capabilities */
+        smb2->capabilities = rep->capabilities;
         if (rep->dialect_revision > SMB2_VERSION_0202) {
                 if (rep->capabilities & SMB2_GLOBAL_CAP_LARGE_MTU) {
                         smb2->supports_multi_credit = 1;

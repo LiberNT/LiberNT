@@ -1472,11 +1472,54 @@ RxCheckShareAccessPerSrvOpens(
     return STATUS_SUCCESS;
 }
 
+/* Mark a request that still waits for the pipe that is being closed as cancelled, and reference it */
+static
+PRX_CONTEXT
+RxCancelPipeRequest(
+    PRX_CONTEXT Cleanup)
+{
+    KIRQL OldIrql;
+    PLIST_ENTRY Entry;
+    PRX_CONTEXT Context, Found = NULL;
+
+    ASSERT(Cleanup->pFobx != NULL);
+
+    KeAcquireSpinLock(&RxStrucSupSpinLock, &OldIrql);
+    for (Entry = RxActiveContexts.Flink; Entry != &RxActiveContexts; Entry = Entry->Flink)
+    {
+        Context = CONTAINING_RECORD(Entry, RX_CONTEXT, ContextListEntry);
+        if (Context != Cleanup && Context->pFobx == Cleanup->pFobx &&
+            (Context->MajorFunction == IRP_MJ_READ || Context->MajorFunction == IRP_MJ_WRITE ||
+             Context->MajorFunction == IRP_MJ_FILE_SYSTEM_CONTROL) &&
+            !BooleanFlagOn(Context->Flags, RX_CONTEXT_FLAG_CANCELLED))
+        {
+            SetFlag(Context->Flags, RX_CONTEXT_FLAG_CANCELLED);
+            InterlockedIncrement((volatile long *)&Context->ReferenceCount);
+            Found = Context;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&RxStrucSupSpinLock, OldIrql);
+
+    return Found;
+}
+
 VOID
 RxCleanupPipeQueues(
     PRX_CONTEXT Context)
 {
-    UNIMPLEMENTED;
+    PRX_CONTEXT Request;
+
+    while ((Request = RxCancelPipeRequest(Context)) != NULL)
+    {
+        /* Pairs with the mini-redirector, which sets its routine before it looks at the flag */
+        KeMemoryBarrier();
+        if (Request->MRxCancelRoutine != NULL)
+        {
+            Request->MRxCancelRoutine(Request);
+        }
+        RxDereferenceAndDeleteRxContext(Request);
+    }
 }
 
 /*
@@ -2573,7 +2616,12 @@ RxCommonCreate(
                 }
                 else if (Status == STATUS_REPARSE)
                 {
-                    Context->CurrentIrp->IoStatus.Information = 0;
+                    /* The name was rewritten, or the mini-rdr says which reparse data goes with the IRP */
+                    Context->CurrentIrp->IoStatus.Information =
+                        BooleanFlagOn(Context->Create.Flags, RX_CONTEXT_CREATE_FLAG_REPARSE) ?
+                        IO_REPARSE : Context->Create.ReturnedCreateInformation;
+                    ASSERT((Context->CurrentIrp->IoStatus.Information == IO_REPARSE_TAG_SYMLINK) ==
+                           (Context->CurrentIrp->Tail.Overlay.AuxiliaryBuffer != NULL));
                 }
                 else
                 {
@@ -2827,6 +2875,8 @@ RxCommonFileSystemControl(
     PIRP Irp)
 {
     ULONG ControlCode;
+    NTSTATUS Status;
+    BOOLEAN IsPipe;
     PIO_STACK_LOCATION Stack;
 
     PAGED_CODE();
@@ -2834,11 +2884,31 @@ RxCommonFileSystemControl(
     ASSERT(Irp == Context->CurrentIrp);
     Stack = Context->CurrentIrpSp;
     ControlCode = Stack->Parameters.FileSystemControl.FsControlCode;
+    IsPipe = ((PFCB)Context->pFcb)->NetRoot->Type == NET_ROOT_PIPE;
 
     DPRINT("RxCommonFileSystemControl: %p, %p, %d, %lx\n", Context, Irp, Stack->MinorFunction, ControlCode);
 
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    if (Stack->MinorFunction != IRP_MN_USER_FS_REQUEST && Stack->MinorFunction != IRP_MN_KERNEL_CALL)
+    {
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+
+    /* The buffers may be the caller's own: the request stays on its thread */
+    SetFlag(Context->Flags, RX_CONTEXT_FLAG_WAIT);
+    if (!IsPipe)
+    {
+        ClearFlag(Context->Flags, RX_CONTEXT_FLAG_ASYNC_OPERATION);
+    }
+    Irp->IoStatus.Information = 0;
+    RxInitializeLowIoContext(Context, LOWIO_OP_FSCTL, &Context->LowIoContext);
+    Status = RxLowIoSubmit(Context, Irp, (PFCB)Context->pFcb, RxLowIoIoCtlShellCompletion);
+    ASSERT(Status != STATUS_PENDING || IsPipe);
+    if (Status == STATUS_PENDING)
+    {
+        RxDereferenceAndDeleteRxContext(Context);
+    }
+
+    return Status;
 }
 
 /*
@@ -3243,14 +3313,38 @@ RxCommonQueryQuotaInformation(
     return STATUS_NOT_IMPLEMENTED;
 }
 
+/*
+ * @implemented
+ */
 NTSTATUS
 NTAPI
 RxCommonQuerySecurity(
     PRX_CONTEXT Context,
     PIRP Irp)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PFCB Fcb;
+    NTSTATUS Status;
+    PIO_STACK_LOCATION Stack;
+
+    PAGED_CODE();
+
+    Fcb = (PFCB)Context->pFcb;
+    Stack = Context->CurrentIrpSp;
+    ASSERT(Irp == Context->CurrentIrp);
+    ASSERT(Stack->MajorFunction == IRP_MJ_QUERY_SECURITY);
+
+    Context->QuerySecurity.SecurityInformation = Stack->Parameters.QuerySecurity.SecurityInformation;
+    Context->QuerySecurity.Length = Stack->Parameters.QuerySecurity.Length;
+    Context->InformationToReturn = 0;
+
+    MINIRDR_CALL(Status, Context, Fcb->MRxDispatch, MRxQuerySdInfo, (Context));
+
+    /* The caller's buffer belongs to its thread */
+    ASSERT(!Context->PostRequest);
+    ASSERT(Status != STATUS_PENDING);
+    Irp->IoStatus.Information = Context->InformationToReturn;
+
+    return Status;
 }
 
 /*
@@ -3297,6 +3391,57 @@ RxCommonQueryVolumeInformation(
     }
 
     DPRINT("Status: %x\n", Status);
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+RxLowIoPipeCompletion(
+    PRX_CONTEXT RxContext)
+{
+    PAGED_CODE();
+
+    ASSERT(BooleanFlagOn(RxContext->FlagsForLowIo, RXCONTEXT_FLAG4LOWIO_PIPE_OPERATION));
+
+    RxSetIoStatusInfo(RxContext, RxContext->IoStatusBlock.Information);
+
+    return RxContext->IoStatusBlock.Status;
+}
+
+/* A pipe has no offsets, no cache and no locks, and it may keep a request waiting forever: the FCB stays free meanwhile */
+static
+NTSTATUS
+RxCommonPipeReadWrite(
+    PRX_CONTEXT RxContext,
+    PIRP Irp,
+    USHORT Operation,
+    ULONG Length)
+{
+    NTSTATUS Status;
+    PFCB Fcb = (PFCB)RxContext->pFcb;
+
+    PAGED_CODE();
+
+    ASSERT(Fcb->NetRoot->Type == NET_ROOT_PIPE);
+    ASSERT(BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_ASYNC_OPERATION));
+
+    Irp->IoStatus.Information = 0;
+    if (Length == 0)
+    {
+        return STATUS_SUCCESS;
+    }
+
+    RxInitializeLowIoContext(RxContext, Operation, &RxContext->LowIoContext);
+    RxContext->LowIoContext.ParamsFor.ReadWrite.ByteOffset = 0;
+    RxContext->LowIoContext.ParamsFor.ReadWrite.ByteCount = Length;
+    SetFlag(RxContext->FlagsForLowIo, RXCONTEXT_FLAG4LOWIO_PIPE_OPERATION);
+
+    Status = RxLowIoSubmit(RxContext, Irp, Fcb, RxLowIoPipeCompletion);
+    if (Status == STATUS_PENDING)
+    {
+        RxDereferenceAndDeleteRxContext(RxContext);
+    }
+
     return Status;
 }
 
@@ -3386,6 +3531,10 @@ RxCommonRead(
     if (IsPipe && PagingIo)
     {
         return STATUS_INVALID_DEVICE_REQUEST;
+    }
+    if (IsPipe)
+    {
+        return RxCommonPipeReadWrite(RxContext, Irp, LOWIO_OP_READ, ReadLength);
     }
 
     /* Null-length read is no-op */
@@ -4039,14 +4188,36 @@ RxCommonSetQuotaInformation(
     return STATUS_NOT_IMPLEMENTED;
 }
 
+/*
+ * @implemented
+ */
 NTSTATUS
 NTAPI
 RxCommonSetSecurity(
     PRX_CONTEXT Context,
     PIRP Irp)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PFCB Fcb;
+    NTSTATUS Status;
+    PIO_STACK_LOCATION Stack;
+
+    PAGED_CODE();
+
+    Fcb = (PFCB)Context->pFcb;
+    Stack = Context->CurrentIrpSp;
+    ASSERT(Irp == Context->CurrentIrp);
+    ASSERT(Stack->MajorFunction == IRP_MJ_SET_SECURITY);
+    ASSERT(Stack->Parameters.SetSecurity.SecurityDescriptor != NULL);
+
+    Context->SetSecurity.SecurityInformation = Stack->Parameters.SetSecurity.SecurityInformation;
+    Context->SetSecurity.SecurityDescriptor = Stack->Parameters.SetSecurity.SecurityDescriptor;
+
+    MINIRDR_CALL(Status, Context, Fcb->MRxDispatch, MRxSetSdInfo, (Context));
+
+    ASSERT(!Context->PostRequest);
+    ASSERT(Status != STATUS_PENDING);
+
+    return Status;
 }
 
 NTSTATUS
@@ -4101,10 +4272,15 @@ RxCommonWrite(
         return STATUS_INVALID_DEVICE_REQUEST;
     }
 
+    Stack = RxContext->CurrentIrpSp;
+    if (Fcb->NetRoot->Type == NET_ROOT_PIPE)
+    {
+        return RxCommonPipeReadWrite(RxContext, Irp, LOWIO_OP_WRITE, Stack->Parameters.Write.Length);
+    }
+
     /* We'll write to file, keep track of it */
     Fcb->IsFileWritten = TRUE;
 
-    Stack = RxContext->CurrentIrpSp;
     /* Set write through if asked */
     if (BooleanFlagOn(Stack->Flags, SL_WRITE_THROUGH))
     {
@@ -8687,8 +8863,33 @@ RxQueryPipeInfo(
     PRX_CONTEXT RxContext,
     PFILE_PIPE_INFORMATION PipeInfo)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PFOBX Fobx = (PFOBX)RxContext->pFobx;
+    FILE_INFORMATION_CLASS Class = RxContext->CurrentIrpSp->Parameters.QueryFile.FileInformationClass;
+
+    PAGED_CODE();
+
+    if (((PFCB)RxContext->pFcb)->NetRoot->Type != NET_ROOT_PIPE || Fobx == NULL)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* How this handle reads is the client's to know, everything else is the server's */
+    if (Class != FilePipeInformation)
+    {
+        return RxpQueryInfoMiniRdr(RxContext, Class, PipeInfo);
+    }
+
+    ASSERT(Fobx->PipeHandleInformation != NULL);
+    if (RxContext->Info.Length < (LONG)sizeof(FILE_PIPE_INFORMATION))
+    {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+
+    PipeInfo->ReadMode = Fobx->PipeHandleInformation->ReadMode;
+    PipeInfo->CompletionMode = Fobx->PipeHandleInformation->CompletionMode;
+    RxContext->Info.Length -= sizeof(FILE_PIPE_INFORMATION);
+
+    return STATUS_SUCCESS;
 }
 
 /*
@@ -9491,8 +9692,43 @@ NTSTATUS
 RxSetPipeInfo(
     PRX_CONTEXT RxContext)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PFOBX Fobx = (PFOBX)RxContext->pFobx;
+    PIO_STACK_LOCATION Stack = RxContext->CurrentIrpSp;
+    PFILE_PIPE_INFORMATION PipeInfo = RxContext->CurrentIrp->AssociatedIrp.SystemBuffer;
+
+    PAGED_CODE();
+
+    if (((PFCB)RxContext->pFcb)->NetRoot->Type != NET_ROOT_PIPE || Fobx == NULL)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if (Stack->Parameters.SetFile.FileInformationClass != FilePipeInformation)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    ASSERT(Fobx->PipeHandleInformation != NULL);
+    if (Stack->Parameters.SetFile.Length < sizeof(FILE_PIPE_INFORMATION))
+    {
+        return STATUS_INFO_LENGTH_MISMATCH;
+    }
+
+    if (PipeInfo->ReadMode > FILE_PIPE_MESSAGE_MODE || PipeInfo->CompletionMode > FILE_PIPE_COMPLETE_OPERATION)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* TODO: reads and writes that do not wait (FILE_PIPE_COMPLETE_OPERATION) */
+    if (PipeInfo->CompletionMode != FILE_PIPE_QUEUE_OPERATION)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    Fobx->PipeHandleInformation->ReadMode = PipeInfo->ReadMode;
+    Fobx->PipeHandleInformation->CompletionMode = PipeInfo->CompletionMode;
+
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS

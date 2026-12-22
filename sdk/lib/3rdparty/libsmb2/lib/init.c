@@ -769,6 +769,21 @@ uint16_t smb2_get_dialect(struct smb2_context *smb2)
         return smb2->dialect;
 }
 
+int smb2_is_signed(struct smb2_context *smb2)
+{
+        return smb2->sign;
+}
+
+int smb2_is_sealed(struct smb2_context *smb2)
+{
+        return smb2->seal;
+}
+
+uint32_t smb2_get_server_capabilities(struct smb2_context *smb2)
+{
+        return smb2->capabilities;
+}
+
 int smb2_get_ndr(struct smb2_context *smb2)
 {
         return smb2->ndr;

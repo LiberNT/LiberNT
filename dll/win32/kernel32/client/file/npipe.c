@@ -576,7 +576,7 @@ WaitNamedPipeW(LPCWSTR lpNamedPipeName,
         if ((*p) && !(_wcsnicmp(p + 1, L"pipe\\", sizeof("pipe\\") - sizeof(ANSI_NULL))))
         {
             /* Get to the pipe name itself now */
-            p += sizeof("pipe\\") - sizeof(ANSI_NULL);
+            p += sizeof("\\pipe\\") - sizeof(ANSI_NULL);
         }
         else
         {
@@ -587,16 +587,14 @@ WaitNamedPipeW(LPCWSTR lpNamedPipeName,
             return FALSE;
         }
 
-        /* Skip first backslash */
-        NewName.Buffer++;
-        /* And skip pipe for copying name */
-        PipeName = p + ((sizeof(L"pipe\\") - sizeof(UNICODE_NULL)) / sizeof(WCHAR));
-        /* Update the string */
+        /* Everything up to the pipe name is the path of the device */
+        PipeName = p;
+        NewName.Buffer += 2;
         NewName.Length = (USHORT)((ULONG_PTR)PipeName - (ULONG_PTR)NewName.Buffer);
-        NewName.MaximumLength = (USHORT)((ULONG_PTR)PipeName - (ULONG_PTR)NewName.Buffer);
+        NewName.MaximumLength = NewName.Length;
 
         /* DevicePath will contain the pipename + the DosDevice prefix */
-        DevicePath.MaximumLength = (USHORT)((ULONG_PTR)PipeName - (ULONG_PTR)NewName.Buffer) + sizeof(L"\\DosDevices\\UNC\\");
+        DevicePath.MaximumLength = NewName.Length + sizeof(L"\\DosDevices\\UNC\\");
 
         /* Allocate the buffer for DevicePath */
         DevicePathBuffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, DevicePath.MaximumLength);
@@ -614,7 +612,7 @@ WaitNamedPipeW(LPCWSTR lpNamedPipeName,
         /* And append the rest */
         RtlAppendUnicodeStringToString(&DevicePath, &NewName);
         /* And fix pipe name without its prefix */
-        RtlInitUnicodeString(&NewName, PipeName + 1);
+        RtlInitUnicodeString(&NewName, PipeName);
     }
     else
     {
@@ -1383,15 +1381,15 @@ TransactNamedPipe(IN HANDLE hNamedPipe,
                                  nInBufferSize,
                                  lpOutBuffer,
                                  nOutBufferSize);
+        if (!NT_ERROR(Status) && Status != STATUS_PENDING && lpBytesRead != NULL)
+        {
+            *lpBytesRead = lpOverlapped->InternalHigh;
+        }
+
         if (!NT_SUCCESS(Status) || Status == STATUS_PENDING)
         {
             BaseSetLastNTError(Status);
             return FALSE;
-        }
-
-        if (lpBytesRead != NULL)
-        {
-            *lpBytesRead = lpOverlapped->InternalHigh;
         }
     }
     else
@@ -1417,14 +1415,16 @@ TransactNamedPipe(IN HANDLE hNamedPipe,
                 Status = Iosb.Status;
         }
 
-        if (NT_SUCCESS(Status))
+        /* The first part of a longer message counts as well */
+        if (!NT_ERROR(Status))
         {
             /* lpNumberOfBytesRead must not be NULL here, in fact Win doesn't
                check that case either and crashes (only after the operation
                completed) */
             *lpBytesRead = Iosb.Information;
         }
-        else
+
+        if (!NT_SUCCESS(Status))
         {
             BaseSetLastNTError(Status);
             return FALSE;

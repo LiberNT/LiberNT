@@ -1192,6 +1192,9 @@ read_more_data:
             /* a server that no longer has the session has no key to sign
              * this with: the status is passed on (Samba does the same) */
             !(!smb2_is_server(smb2) && smb2->hdr.status == SMB2_STATUS_USER_SESSION_DELETED) &&
+            /* a server never signs the notice of an oplock or lease break (MS-SMB2 3.3.4.6, 3.3.4.7) */
+            !(!smb2_is_server(smb2) && smb2->hdr.command == SMB2_OPLOCK_BREAK &&
+              smb2->hdr.message_id == 0xffffffffffffffffULL) &&
             !smb2->enc) {
                 uint8_t signature[16] _U_;
 

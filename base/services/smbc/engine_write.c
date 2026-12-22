@@ -6,6 +6,38 @@
  */
 #include "engine_core.h"
 
+typedef struct _SMBC_PIPE_WRITE {
+    SMBC_CB Core;                 /* first: the connection frees the block with it */
+    struct smb2_write_reply Reply;
+    UCHAR Data[ANYSIZE_ARRAY];
+} SMBC_PIPE_WRITE, *PSMBC_PIPE_WRITE;
+
+/* a pipe takes the data when its other end reads, which may be never */
+static NTSTATUS
+SmbcPipeWrite(PSMBC_OPEN Open, struct smb2_write_request *Request, PULONG Written)
+{
+    PSMBC_PIPE_WRITE Write = calloc(1, FIELD_OFFSET(SMBC_PIPE_WRITE, Data) + (SIZE_T)Request->length);
+    NTSTATUS Status;
+
+    if (Write == NULL)
+        return SMBC_STATUS_INSUFFICIENT_RESOURCES;
+    memcpy(Write->Data, Request->buf, Request->length);
+    Request->buf = Write->Data;
+    Write->Core.Owned = TRUE;
+    Write->Core.Copy = &Write->Reply;
+    Write->Core.CopySize = sizeof(Write->Reply);
+    Status = SmbcConnectionCommand(Open->Session,
+                                   smb2_cmd_write_async(Open->Session->Ctx, Request, 0, SmbcConnectionCallback,
+                                                        &Write->Core),
+                                   &Write->Core, INFINITE, TRUE);
+    if (Write->Core.Left)
+        return Status;
+    if (Status == SMBC_STATUS_SUCCESS)
+        *Written = min(Write->Reply.count, Request->length);
+    free(Write);
+    return Status;
+}
+
 NTSTATUS
 SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Params, PULONG Written)
 {
@@ -27,6 +59,12 @@ SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Params, PUL
     Request.buf = (const uint8_t *)Upcall + Upcall->Data.Offset;
     memcpy(Request.file_id, Open->FileId, sizeof(Request.file_id));
     Request.flags = (Params->Flags & SMB2_WRITE_FLAG_WRITE_THROUGH) ? SMB2_WRITEFLAG_WRITE_THROUGH : 0;
+    if (Open->Pipe)
+    {
+        Status = SmbcPipeWrite(Open, &Request, Written);
+        SmbcOpenLeave(Open);
+        return Status;
+    }
     RtlZeroMemory(&Cb, sizeof(Cb));
     Cb.Copy = &Reply;
     Cb.CopySize = sizeof(Reply);

@@ -89,9 +89,19 @@ smb2_ioctl_errors_may_use_reply_format(uint32_t ctl_code)
  */
 static uint32_t
 smb2_ioctl_max_output_response(struct smb2_context *smb2,
+                               struct smb2_pdu *pdu,
                                struct smb2_ioctl_request *req)
 {
         uint32_t max = 65535;
+
+        if (pdu->raw_reply) {
+                max = req->max_output_response;
+                if (smb2->max_transact_size >= 8 + req->input_count &&
+                    max > smb2->max_transact_size - 8 - req->input_count) {
+                        max = smb2->max_transact_size - 8 - req->input_count;
+                }
+                return max;
+        }
 
         switch (req->ctl_code) {
         case SMB2_FSCTL_SET_REPARSE_POINT:
@@ -137,7 +147,7 @@ smb2_encode_ioctl_request(struct smb2_context *smb2,
                         (SMB2_IOCTL_REQUEST_SIZE & 0xfffffffe));
         smb2_set_uint32(iov, 28, req->input_count);
         smb2_set_uint32(iov, 32, 0); /* Max input response */
-        smb2_set_uint32(iov, 44, smb2_ioctl_max_output_response(smb2, req));
+        smb2_set_uint32(iov, 44, smb2_ioctl_max_output_response(smb2, pdu, req));
         smb2_set_uint32(iov, 48, req->flags);
 
         if (req->input_count) {
@@ -151,10 +161,10 @@ smb2_encode_ioctl_request(struct smb2_context *smb2,
         return 0;
 }
 
-struct smb2_pdu *
-smb2_cmd_ioctl_async(struct smb2_context *smb2,
-                     struct smb2_ioctl_request *req,
-                     smb2_command_cb cb, void *cb_data)
+static struct smb2_pdu *
+smb2_ioctl_pdu(struct smb2_context *smb2,
+               struct smb2_ioctl_request *req, int raw_reply,
+               smb2_command_cb cb, void *cb_data)
 {
         struct smb2_pdu *pdu;
 
@@ -163,6 +173,7 @@ smb2_cmd_ioctl_async(struct smb2_context *smb2,
                 return NULL;
         }
         pdu->ctl_code = req->ctl_code;
+        pdu->raw_reply = raw_reply;
 
         if (smb2_encode_ioctl_request(smb2, pdu, req)) {
                 smb2_free_pdu(smb2, pdu);
@@ -175,6 +186,22 @@ smb2_cmd_ioctl_async(struct smb2_context *smb2,
         }
 
         return pdu;
+}
+
+struct smb2_pdu *
+smb2_cmd_ioctl_async(struct smb2_context *smb2,
+                     struct smb2_ioctl_request *req,
+                     smb2_command_cb cb, void *cb_data)
+{
+        return smb2_ioctl_pdu(smb2, req, 0, cb, cb_data);
+}
+
+struct smb2_pdu *
+smb2_cmd_ioctl_raw_async(struct smb2_context *smb2,
+                         struct smb2_ioctl_request *req,
+                         smb2_command_cb cb, void *cb_data)
+{
+        return smb2_ioctl_pdu(smb2, req, 1, cb, cb_data);
 }
 
 static int
@@ -410,7 +437,7 @@ smb2_process_ioctl_variable(struct smb2_context *smb2,
         vec.buf = &iov->buf[IOV_OFFSET_IOCTL];
         vec.len = iov->len - IOV_OFFSET_IOCTL;
 
-        switch (rep->ctl_code) {
+        switch (pdu->raw_reply ? 0 : rep->ctl_code) {
         case SMB2_FSCTL_GET_REPARSE_POINT:
                 ptr = smb2_alloc_init(smb2,
                                       sizeof(struct smb2_reparse_data_buffer));

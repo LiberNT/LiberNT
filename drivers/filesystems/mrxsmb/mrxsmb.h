@@ -34,6 +34,8 @@
 
 /* the data section of an upcall record */
 #define SMB2_RDR_MAX_DATA             (64 * 1024)
+/* room for the reparse data of a link that stops a CREATE; a longer one is asked for again */
+#define SMB2_RDR_LINK_DATA            1024
 #define SMB2_RDR_MAX_ECHO_PAYLOAD     4096
 
 /* private IOCTLs on the control device; same macro as nfs41_driver.h */
@@ -161,10 +163,13 @@ typedef struct _SMB2_QUERY_DIRECTORY_PARAMS {
 
 #define SMB2_INFO_FILE       0
 #define SMB2_INFO_FILESYSTEM 2
+#define SMB2_INFO_SECURITY   3
 
 typedef struct _SMB2_QUERY_INFO_PARAMS {
     ULONG FileInformationClass;
     ULONG InfoType;             /* SMB2_INFO_*; Data receives the information */
+    ULONG SecurityInformation;  /* SMB2_INFO_SECURITY: the parts of the descriptor, and no class */
+    ULONG Reserved;
 } SMB2_QUERY_INFO_PARAMS, *PSMB2_QUERY_INFO_PARAMS;
 
 typedef struct _SMB2_CANCEL_PARAMS {
@@ -305,6 +310,8 @@ typedef struct _SMB2_SRV_OPEN {
     ULONGLONG Session;
     ULONGLONG Handle;             /* 0 once CLOSE went through */
     UCHAR IsDirectory;
+    LIST_ENTRY PipeReads;         /* what waits for a pipe of the server, in the order it came */
+    LIST_ENTRY PipeWrites;
 } SMB2_SRV_OPEN, *PSMB2_SRV_OPEN;
 
 /* one upcall raised from a mini-redirector callback: channel.c builds the record */

@@ -344,11 +344,14 @@ extern void func_XState(void);
 extern void func_UncCopyFileW(void);
 extern void func_UncCreateFileW(void);
 extern void func_UncDeleteFileW(void);
+extern void func_UncDfs(void);
 extern void func_UncFindFirstFileW(void);
 extern void func_UncGetFileAttributesW(void);
 extern void func_UncGetFileInformationByHandle(void);
+extern void func_UncLinks(void);
 extern void func_UncLockFileEx(void);
 extern void func_UncMoveFileExW(void);
+extern void func_UncNamedPipe(void);
 extern void func_UncReadDirectoryChangesW(void);
 extern void func_UncReadFile(void);
 extern void func_UncServerCopy(void);
@@ -726,14 +729,17 @@ const struct test winetest_testlist[] =
     { "UncCopyFileW", func_UncCopyFileW },
     { "UncCreateFileW", func_UncCreateFileW },
     { "UncDeleteFileW", func_UncDeleteFileW },
+    { "UncDfs", func_UncDfs },
     { "UncFindFirstFileW", func_UncFindFirstFileW },
     { "UncGetFileAttributesW", func_UncGetFileAttributesW },
     { "UncGetFileInformationByHandle", func_UncGetFileInformationByHandle },
+    { "UncLinks", func_UncLinks },
     { "UncLockFileEx", func_UncLockFileEx },
     { "UncMoveFileExW", func_UncMoveFileExW },
+    { "UncNamedPipe", func_UncNamedPipe },
     { "UncReadDirectoryChangesW", func_UncReadDirectoryChangesW },
-    { "UncServerCopy", func_UncServerCopy },
     { "UncReadFile", func_UncReadFile },
+    { "UncServerCopy", func_UncServerCopy },
     { "UncSetFilePointerEx", func_UncSetFilePointerEx },
     { "UncWriteFile", func_UncWriteFile },
     { 0, 0 }

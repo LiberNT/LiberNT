@@ -83,6 +83,11 @@ VOID
 SmbcConnectionComplete(PSMBC_CB Cb, int Status)
 {
     assert(!Cb->Done);
+    if (Cb->Left)
+    {
+        free(Cb);
+        return;
+    }
     Cb->Status = Status;
     Cb->Done = 1;
     if (Cb->Event != NULL)
@@ -274,6 +279,7 @@ SmbcConnectionDrop(PSMBC_SESSION Session, const char *Why)
     Session->TreeCount = 0;
     SmbcHeldForget(Session, NULL);
     SmbcNamesForget(Session);
+    SmbcReferralsForget(Session);
     Session->Ctx = NULL;
     smb2_destroy_context(Ctx);
 }
@@ -355,7 +361,7 @@ SmbcCallEnd(PSMBC_CALL Call)
 /* The call's command waits from here on, or none does (Session is NULL). FALSE: the call was called off before. The
  * caller holds the session's lock, so a command that SmbcCallCancel finds under that lock stays the call's. */
 static BOOL
-SmbcCallWaits(PSMBC_CALL Call, PSMBC_SESSION Session, UINT64 MessageId)
+SmbcCallWaits(PSMBC_CALL Call, PSMBC_SESSION Session, UINT64 MessageId, HANDLE Wake)
 {
     BOOL Wanted;
 
@@ -363,6 +369,7 @@ SmbcCallWaits(PSMBC_CALL Call, PSMBC_SESSION Session, UINT64 MessageId)
     assert(Session == NULL || Call->Session == NULL);
     Call->Session = Session;
     Call->MessageId = MessageId;
+    Call->Wake = Wake;
     Wanted = !Call->Cancelled;
     ReleaseSRWLockExclusive(&g_CallsLock);
     return Wanted;
@@ -379,13 +386,15 @@ SmbcCallFind(ULONGLONG Xid)
     return NULL;
 }
 
-/* nobody waits for the call's answer any more: its command is taken back from the server, which answers it at once */
+/* nobody waits for the call's answer any more: its command is taken back from the server, which answers it at once or,
+ * for the pipes of a Samba server, not before the pipe has something to say */
 VOID
 SmbcCallCancel(ULONGLONG Xid)
 {
     PSMBC_SESSION Session = NULL;
     UINT64 MessageId = 0;
     PSMBC_CALL Call;
+    HANDLE Wake;
     BOOL Waits;
 
     AcquireSRWLockExclusive(&g_CallsLock);
@@ -405,21 +414,25 @@ SmbcCallCancel(ULONGLONG Xid)
     AcquireSRWLockExclusive(&g_CallsLock);
     Call = SmbcCallFind(Xid);
     Waits = Call != NULL && Call->Session == Session && Call->MessageId == MessageId;
+    Wake = Waits ? Call->Wake : NULL;
     ReleaseSRWLockExclusive(&g_CallsLock);
     if (Waits && Session->Connected)
         SmbcCommandCancel(Session, MessageId);
+    if (Waits && Wake != NULL)
+        SetEvent(Wake);
     LeaveCriticalSection(&Session->Lock);
     SmbcSessionRelease(Session);
 }
 
 /* Queues the command and waits for its answer with the lock free. When this returns nothing refers to Cb or
- * to the command's buffers any more: a command without an answer is cancelled, or ends with its connection. */
+ * to the command's buffers any more: a command without an answer is cancelled, or ends with its connection. The one
+ * exception is an owned Cb whose call was called off: it may be Left to the answer, and is not the caller's then. */
 NTSTATUS
 SmbcConnectionCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, DWORD TimeoutMs, BOOL Cancellable)
 {
     PSMBC_CALL Call = Cancellable ? SmbcCallCurrent() : NULL;
     LONG Generation = Session->Generation;
-    BOOL TimedOut = FALSE;
+    BOOL TimedOut = FALSE, Wanted = TRUE;
     uint64_t MessageId;
     NTSTATUS Status;
 
@@ -441,12 +454,25 @@ SmbcConnectionCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, 
     MessageId = Cb->Done ? 0 : smb2_get_pdu_message_id(Session->Ctx, Pdu);
     if (!Cb->Done && SmbcConnectionFlush(Session) && !Cb->Done)
     {
-        if (Call != NULL && !SmbcCallWaits(Call, Session, MessageId))
+        if (Call != NULL)
+            Wanted = SmbcCallWaits(Call, Session, MessageId, Cb->Owned ? Cb->Event : NULL);
+        if (!Wanted)
             SmbcCommandCancel(Session, MessageId);
-        if (!Cb->Done)
+        if (!Cb->Done && (Wanted || !Cb->Owned))
             SmbcCommandWait(Session, Cb, TimeoutMs);
         if (Call != NULL)
-            SmbcCallWaits(Call, NULL, 0);
+            Wanted = SmbcCallWaits(Call, NULL, 0, NULL);
+    }
+    if (!Cb->Done && Cb->Owned && !Wanted)
+    {
+        assert(Session->Connected && Session->Generation == Generation);
+        assert(Session->Commands != 0);
+        Session->Commands--;
+        Session->UsedAt = GetTickCount64();
+        CloseHandle(Cb->Event);
+        Cb->Event = NULL;
+        Cb->Left = TRUE;
+        return SMBC_STATUS_CANCELLED;
     }
     if (!Cb->Done)
     {
@@ -478,6 +504,22 @@ SmbcConnectionCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, 
         Status = SMBC_STATUS_CONNECTION_DISCONNECTED;
     }
     return Status;
+}
+
+/* a command whose answer nobody waits for */
+VOID
+SmbcConnectionLeave(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb)
+{
+    assert(SmbcOwnsSession(Session));
+    assert(Cb->Owned && !Cb->Done);
+    if (Pdu == NULL)
+    {
+        free(Cb);
+        return;
+    }
+    Cb->Left = TRUE;
+    smb2_queue_pdu(Session->Ctx, Pdu);
+    SmbcConnectionFlush(Session);
 }
 
 /* the wait of one command of the upcall: the driver gives up on the upcall after its own budget */
