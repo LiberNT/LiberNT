@@ -47,6 +47,7 @@ extern void func_composition_damage(void);
 extern void func_composition_source(void);
 extern void func_hwnd_source(void);
 extern void func_frameless_present(void);
+extern void func_window_frames(void);
 extern void func_hwnd_damage(void);
 extern void func_composition_lifetime(void);
 extern void func_texture_dimensions(void);
@@ -116,6 +117,7 @@ const struct test winetest_testlist[] =
     { "composition_source", func_composition_source },
     { "hwnd_source", func_hwnd_source },
     { "frameless_present", func_frameless_present },
+    { "window_frames", func_window_frames },
     { "hwnd_damage", func_hwnd_damage },
     { "composition_lifetime", func_composition_lifetime },
     { "texture_dimensions", func_texture_dimensions },

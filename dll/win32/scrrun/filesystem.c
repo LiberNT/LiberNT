@@ -191,6 +191,10 @@ struct textstream {
     BOOL eof;
     WCHAR *read_buf;
     size_t read_buf_size;
+#ifdef __LIBERNT__
+    LONG line;
+    LONG column;
+#endif
 };
 
 enum iotype {
@@ -598,6 +602,7 @@ static HRESULT read_more_pipe_data(struct textstream *stream)
 
     if (stream->eof) return S_OK;
 
+    /* FIXME: a DBCS lead byte ending a chunk is dropped, as a pipe cannot be rewound to read it again */
     if (!ReadFile(stream->file, buf, sizeof(buf), &read, NULL))
     {
         if (GetLastError() != ERROR_BROKEN_PIPE)
@@ -611,6 +616,119 @@ static HRESULT read_more_pipe_data(struct textstream *stream)
         return S_OK;
     }
     return append_read_data(stream, buf, read);
+}
+
+#define CTL_E_OBJECTNOTSET STD_CTL_SCODE(91)
+
+static HRESULT pipestream_check_read(struct textstream *stream)
+{
+    if (textstream_check_iomode(stream, IORead))
+        return CTL_E_BADFILEMODE;
+    if (!stream->file)
+        return CTL_E_OBJECTNOTSET;
+    return S_OK;
+}
+
+static HRESULT pipestream_check_write(struct textstream *stream)
+{
+    if (!stream->file)
+        return CTL_E_OBJECTNOTSET;
+    if (textstream_check_iomode(stream, IOWrite))
+        return CTL_E_BADFILEMODE;
+    return S_OK;
+}
+
+static HRESULT pipestream_fill(struct textstream *stream, size_t len)
+{
+    HRESULT hr;
+
+    while (!stream->eof && stream->read_buf_size < len)
+    {
+        if (FAILED(hr = read_more_pipe_data(stream)))
+            return hr;
+    }
+    return S_OK;
+}
+
+static HRESULT pipestream_fill_line(struct textstream *stream, const WCHAR **nl)
+{
+    HRESULT hr;
+
+    *nl = NULL;
+    while (!(stream->read_buf_size && (*nl = wmemchr(stream->read_buf, '\n', stream->read_buf_size))) && !stream->eof)
+    {
+        if (FAILED(hr = read_more_pipe_data(stream)))
+            return hr;
+    }
+    return S_OK;
+}
+
+static void pipestream_advance(struct textstream *stream, const WCHAR *text, size_t count)
+{
+    size_t i;
+
+    for (i = 0; i < count; i++)
+    {
+        if (text[i] == '\n')
+        {
+            stream->line++;
+            stream->column = 1;
+        }
+        else
+        {
+            stream->column++;
+        }
+    }
+}
+
+static void pipestream_drop(struct textstream *stream, size_t count)
+{
+    assert(count <= stream->read_buf_size);
+    if (!count)
+        return;
+
+    pipestream_advance(stream, stream->read_buf, count);
+
+    stream->read_buf_size -= count;
+    if (stream->read_buf_size)
+        memmove(stream->read_buf, stream->read_buf + count, stream->read_buf_size * sizeof(WCHAR));
+    else
+        free(stream->read_buf);
+}
+
+static HRESULT pipestream_take(struct textstream *stream, size_t len, size_t skip, BSTR *text)
+{
+    assert(len + skip <= stream->read_buf_size);
+
+    if (!(*text = SysAllocStringLen(len ? stream->read_buf : NULL, len)))
+        return E_OUTOFMEMORY;
+    pipestream_drop(stream, len + skip);
+    return S_OK;
+}
+
+static HRESULT pipestream_write(struct textstream *stream, const WCHAR *text, DWORD len)
+{
+    DWORD size, written = 0;
+    char *bytes;
+    BOOL ret;
+
+    if (!len)
+        return S_OK;
+
+    size = WideCharToMultiByte(CP_ACP, 0, text, len, NULL, 0, NULL, NULL);
+    if (!(bytes = malloc(size)))
+        return E_OUTOFMEMORY;
+    WideCharToMultiByte(CP_ACP, 0, text, len, bytes, size, NULL, NULL);
+
+    ret = WriteFile(stream->file, bytes, size, &written, NULL);
+    free(bytes);
+    if (!ret)
+        return HRESULT_FROM_WIN32(GetLastError());
+    if (written != size)
+        return E_FAIL;
+
+    pipestream_advance(stream, text, len);
+    return S_OK;
 }
 #endif
 
@@ -871,30 +989,113 @@ static const ITextStreamVtbl textstreamvtbl =
 
 static HRESULT WINAPI pipestream_get_Line(ITextStream *iface, LONG *line)
 {
+#ifdef __LIBERNT__
+    struct textstream *stream = impl_from_ITextStream(iface);
+
+    TRACE("%p, %p.\n", iface, line);
+
+    if (!line)
+        return E_POINTER;
+
+    if (!stream->file)
+    {
+        *line = 0;
+        return CTL_E_OBJECTNOTSET;
+    }
+
+    *line = stream->line;
+    return S_OK;
+#else
     FIXME("%p, %p.\n", iface, line);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI pipestream_get_Column(ITextStream *iface, LONG *column)
 {
+#ifdef __LIBERNT__
+    struct textstream *stream = impl_from_ITextStream(iface);
+
+    TRACE("%p, %p.\n", iface, column);
+
+    if (!column)
+        return E_POINTER;
+
+    if (!stream->file)
+    {
+        *column = 0;
+        return CTL_E_OBJECTNOTSET;
+    }
+
+    *column = stream->column;
+    return S_OK;
+#else
     FIXME("%p, %p.\n", iface, column);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI pipestream_get_AtEndOfStream(ITextStream *iface, VARIANT_BOOL *eos)
 {
+#ifdef __LIBERNT__
+    struct textstream *stream = impl_from_ITextStream(iface);
+    HRESULT hr;
+
+    TRACE("%p, %p.\n", iface, eos);
+
+    if (!eos)
+        return E_POINTER;
+
+    *eos = VARIANT_TRUE;
+    if (!stream->file)
+        return CTL_E_OBJECTNOTSET;
+    if (textstream_check_iomode(stream, IORead))
+        return CTL_E_BADFILEMODE;
+
+    if (FAILED(hr = pipestream_fill(stream, 1)))
+        return hr;
+
+    if (stream->read_buf_size)
+    {
+        *eos = VARIANT_FALSE;
+        return S_OK;
+    }
+    return S_FALSE;
+#else
     FIXME("%p, %p.\n", iface, eos);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI pipestream_get_AtEndOfLine(ITextStream *iface, VARIANT_BOOL *eol)
 {
+#ifdef __LIBERNT__
+    struct textstream *stream = impl_from_ITextStream(iface);
+    HRESULT hr;
+
+    TRACE("%p, %p.\n", iface, eol);
+
+    if (!eol)
+        return E_POINTER;
+
+    *eol = VARIANT_FALSE;
+    if (FAILED(hr = pipestream_check_read(stream)))
+        return hr;
+
+    if (FAILED(hr = pipestream_fill(stream, 1)))
+        return hr;
+
+    if (!stream->read_buf_size || stream->read_buf[0] == '\r' || stream->read_buf[0] == '\n')
+        *eol = VARIANT_TRUE;
+    return S_OK;
+#else
     FIXME("%p, %p.\n", iface, eol);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI pipestream_Read(ITextStream *iface, LONG len, BSTR *text)
@@ -912,26 +1113,20 @@ static HRESULT WINAPI pipestream_Read(ITextStream *iface, LONG len, BSTR *text)
     if (len <= 0)
         return len == 0 ? S_OK : E_INVALIDARG;
 
-    if (textstream_check_iomode(stream, IORead))
-        return CTL_E_BADFILEMODE;
+    if (FAILED(hr = pipestream_check_read(stream)))
+        return hr;
 
-    while (!stream->eof && len > stream->read_buf_size)
-    {
-        if (FAILED(hr = read_more_pipe_data(stream)))
-            return hr;
-    }
+    if (FAILED(hr = pipestream_fill(stream, len)))
+        return hr;
 
-    if (stream->eof && !stream->read_buf_size)
-        return CTL_E_ENDOFFILE;
-
-    hr = S_OK;
     if (len > stream->read_buf_size)
     {
         len = stream->read_buf_size;
-        hr = S_FALSE;
+        hr = pipestream_take(stream, len, 0, text);
+        return FAILED(hr) ? hr : S_FALSE;
     }
 
-    return read_from_buffer(stream, len, text, 0) ? hr : E_OUTOFMEMORY;
+    return pipestream_take(stream, len, 0, text);
 #else
     FIXME("%p, %ld, %p.\n", iface, len, text);
 
@@ -941,53 +1136,206 @@ static HRESULT WINAPI pipestream_Read(ITextStream *iface, LONG len, BSTR *text)
 
 static HRESULT WINAPI pipestream_ReadLine(ITextStream *iface, BSTR *text)
 {
+#ifdef __LIBERNT__
+    struct textstream *stream = impl_from_ITextStream(iface);
+    const WCHAR *nl;
+    size_t len, skip;
+    HRESULT hr;
+
+    TRACE("%p, %p.\n", iface, text);
+
+    if (!text)
+        return E_POINTER;
+
+    *text = NULL;
+    if (FAILED(hr = pipestream_check_read(stream)))
+        return hr;
+
+    if (FAILED(hr = pipestream_fill_line(stream, &nl)))
+        return hr;
+
+    if (!nl)
+    {
+        hr = pipestream_take(stream, stream->read_buf_size, 0, text);
+        return FAILED(hr) ? hr : S_FALSE;
+    }
+
+    len = nl - stream->read_buf;
+    skip = 1;
+    if (len && stream->read_buf[len - 1] == '\r')
+    {
+        len--;
+        skip = 2;
+    }
+    return pipestream_take(stream, len, skip, text);
+#else
     FIXME("%p, %p.\n", iface, text);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI pipestream_ReadAll(ITextStream *iface, BSTR *text)
 {
+#ifdef __LIBERNT__
+    struct textstream *stream = impl_from_ITextStream(iface);
+    HRESULT hr;
+
+    TRACE("%p, %p.\n", iface, text);
+
+    if (!text)
+        return E_POINTER;
+
+    *text = NULL;
+    if (FAILED(hr = pipestream_check_read(stream)))
+        return hr;
+
+    if (FAILED(hr = pipestream_fill(stream, SIZE_MAX)))
+        return hr;
+
+    hr = pipestream_take(stream, stream->read_buf_size, 0, text);
+    return FAILED(hr) ? hr : S_FALSE;
+#else
     FIXME("%p, %p.\n", iface, text);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI pipestream_Write(ITextStream *iface, BSTR text)
 {
     struct textstream *stream = impl_from_ITextStream(iface);
+#ifdef __LIBERNT__
+    HRESULT hr;
+#endif
 
     TRACE("%p, %s.\n", iface, debugstr_w(text));
 
+#ifdef __LIBERNT__
+    if (FAILED(hr = pipestream_check_write(stream)))
+        return hr;
+
+    return pipestream_write(stream, text, SysStringLen(text));
+#else
     return textstream_write(stream, text);
+#endif
 }
 
 static HRESULT WINAPI pipestream_WriteLine(ITextStream *iface, BSTR text)
 {
+#ifdef __LIBERNT__
+    struct textstream *stream = impl_from_ITextStream(iface);
+    HRESULT hr;
+
+    TRACE("%p, %s.\n", iface, debugstr_w(text));
+
+    if (textstream_check_iomode(stream, IOWrite))
+        return CTL_E_BADFILEMODE;
+    if (FAILED(hr = pipestream_check_write(stream)))
+        return hr;
+
+    if (FAILED(hr = pipestream_write(stream, text, SysStringLen(text))))
+        return hr;
+    return pipestream_write(stream, L"\r\n", 2);
+#else
     FIXME("%p, %s.\n", iface, debugstr_w(text));
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI pipestream_WriteBlankLines(ITextStream *iface, LONG lines)
 {
+#ifdef __LIBERNT__
+    struct textstream *stream = impl_from_ITextStream(iface);
+    HRESULT hr;
+
+    TRACE("%p, %ld.\n", iface, lines);
+
+    if (FAILED(hr = pipestream_check_write(stream)))
+        return hr;
+
+    if (lines < 0)
+        return E_INVALIDARG;
+
+    for (hr = S_OK; lines > 0 && SUCCEEDED(hr); lines--)
+        hr = pipestream_write(stream, L"\r\n", 2);
+    return hr;
+#else
     FIXME("%p, %ld.\n", iface, lines);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI pipestream_Skip(ITextStream *iface, LONG count)
 {
+#ifdef __LIBERNT__
+    struct textstream *stream = impl_from_ITextStream(iface);
+    HRESULT hr;
+
+    TRACE("%p, %ld.\n", iface, count);
+
+    if (FAILED(hr = pipestream_check_read(stream)))
+        return hr;
+
+    if (count < 0)
+        return E_INVALIDARG;
+    if (!count)
+        return S_OK;
+
+    if (FAILED(hr = pipestream_fill(stream, count)))
+        return hr;
+
+    if (!stream->read_buf_size)
+        return CTL_E_ENDOFFILE;
+
+    if ((size_t)count > stream->read_buf_size)
+    {
+        pipestream_drop(stream, stream->read_buf_size);
+        return S_FALSE;
+    }
+
+    pipestream_drop(stream, count);
+    return S_OK;
+#else
     FIXME("%p, %ld.\n", iface, count);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI pipestream_SkipLine(ITextStream *iface)
 {
+#ifdef __LIBERNT__
+    struct textstream *stream = impl_from_ITextStream(iface);
+    const WCHAR *nl;
+    HRESULT hr;
+
+    TRACE("%p.\n", iface);
+
+    if (FAILED(hr = pipestream_check_read(stream)))
+        return hr;
+
+    if (FAILED(hr = pipestream_fill_line(stream, &nl)))
+        return hr;
+
+    if (!stream->read_buf_size)
+        return CTL_E_ENDOFFILE;
+
+    if (!nl)
+    {
+        pipestream_drop(stream, stream->read_buf_size);
+        return S_FALSE;
+    }
+
+    pipestream_drop(stream, nl - stream->read_buf + 1);
+    return S_OK;
+#else
     FIXME("%p.\n", iface);
 
     return E_NOTIMPL;
+#endif
 }
 
 static const ITextStreamVtbl pipestreamvtbl =
@@ -1137,6 +1485,10 @@ HRESULT WINAPI DoOpenPipeStream(HANDLE pipe, IOMode mode, ITextStream **ret)
     stream->ref = 1;
     stream->mode = mode;
     stream->file = pipe;
+#ifdef __LIBERNT__
+    stream->line = 1;
+    stream->column = 1;
+#endif
 
     init_classinfo(&CLSID_TextStream, (IUnknown *)&stream->ITextStream_iface, &stream->classinfo);
     *ret = &stream->ITextStream_iface;

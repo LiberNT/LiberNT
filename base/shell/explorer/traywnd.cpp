@@ -8,6 +8,7 @@
  */
 
 #include "precomp.h"
+#include "lntresource.h"
 #include <math.h>
 #include <menuglyphs.h>
 #include <commoncontrols.h>
@@ -2490,7 +2491,7 @@ public:
     {
         ShellExecute(hWndOwner,
                      TEXT("open"),
-                     TEXT("taskmgr11.exe"),
+                     TEXT("taskmgr.exe"),
                      NULL,
                      NULL,
                      SW_SHOWNORMAL);
@@ -2527,7 +2528,7 @@ public:
             WCHAR Path[MAX_PATH];
             const UINT Length = GetSystemDirectoryW(Path, ARRAYSIZE(Path));
             if (!Length || Length >= ARRAYSIZE(Path) ||
-                !PathAppendW(Path, L"taskmgr11.exe") ||
+                !PathAppendW(Path, L"taskmgr.exe") ||
                 reinterpret_cast<INT_PTR>(ShellExecuteW(m_hWnd, L"open", Path, NULL, NULL, SW_SHOWNORMAL)) <= 32)
             {
                 OpenTaskManager(m_hWnd);
@@ -2659,7 +2660,7 @@ public:
             DisplayRunFileDlg();
             break;
         case IDHK_HELP:
-            ExecResourceCmd(IDS_HELP_COMMAND);
+            ExecResourceCmd(IDS_LNT_HELP_COMMAND);
             break;
         case IDHK_EXPLORE:
             ShowFolder(CSIDL_DRIVES, TRUE);
@@ -2785,7 +2786,7 @@ public:
             case TRAYCMD_CUSTOMIZE_TASKBAR:
                 break;
             case TRAYCMD_HELP_AND_SUPPORT:
-                ExecResourceCmd(IDS_HELP_COMMAND);
+                ExecResourceCmd(IDS_LNT_HELP_COMMAND);
                 break;
             case TRAYCMD_CONTROL_PANEL:
                 if (!SHRestricted(REST_NOSETFOLDERS))

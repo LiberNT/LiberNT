@@ -1272,6 +1272,19 @@ XHCI_GetPortPowerRegister(
 
 static
 BOOLEAN
+XHCI_IsSuperSpeedPortSpeed(
+    _In_ PXHCI_EXTENSION Extension,
+    _In_ USHORT Port,
+    _In_ ULONG Speed)
+{
+    return Speed == XHCI_PORTSC_SPEED_SUPER ||
+           (Speed > XHCI_PORTSC_SPEED_SUPER &&
+            Port != 0 && Port <= XHCI_MAX_PORTS &&
+            Extension->PortProtocol[Port] >= 3);
+}
+
+static
+BOOLEAN
 XHCI_PortIsSuperSpeed(
     _In_ PXHCI_EXTENSION Extension,
     _In_ USHORT Port)
@@ -1284,8 +1297,8 @@ XHCI_PortIsSuperSpeed(
         return FALSE;
 
     PortValue = XHCI_READ_REGISTER_ULONG(PortStatusReg);
-    return ((PortValue & XHCI_PORTSC_SPEED_MASK) >> XHCI_PORTSC_SPEED_SHIFT) ==
-           XHCI_PORTSC_SPEED_SUPER;
+    return XHCI_IsSuperSpeedPortSpeed(Extension, Port,
+                                     (PortValue & XHCI_PORTSC_SPEED_MASK) >> XHCI_PORTSC_SPEED_SHIFT);
 }
 
 static
@@ -9570,7 +9583,7 @@ XHCI_PrepareDefaultControlContext(
         MaxPacketSize = USB_DEFAULT_MAX_PACKET;
     }
 
-    if (SpeedCode == XHCI_PORTSC_SPEED_SUPER &&
+    if (XHCI_IsSuperSpeedPortSpeed(Extension, RootPort, SpeedCode) &&
         MaxPacketSize != 512)
     {
         DPRINT1("usbxhci: SS EP0 context has MPS=%lu (expected 512) - FORCING CORRECTION\n",
@@ -17250,7 +17263,8 @@ XHCI_RH_UpdatePortStatusFields(
                 PortStatus30->NegotiatedDeviceSpeed = 4;
                 break;
             default:
-                PortStatus30->NegotiatedDeviceSpeed = 0;
+                PortStatus30->NegotiatedDeviceSpeed =
+                    XHCI_IsSuperSpeedPortSpeed(Extension, PortNumber, Speed) ? 4 : 0;
                 break;
         }
     }

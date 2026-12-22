@@ -55,7 +55,11 @@ static int run_delete(HKEY root, WCHAR *path, REGSAM sam, WCHAR *key_name, WCHAR
         if (!ret)
         {
             output_message(STRING_CANCELLED);
+#ifdef __LIBERNT__
+            return (value_name || value_empty || value_all) ? 1 : 0;
+#else
             return 0;
+#endif
         }
     }
 

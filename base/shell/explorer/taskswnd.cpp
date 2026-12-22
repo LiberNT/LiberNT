@@ -20,6 +20,7 @@
  */
 
 #include "precomp.h"
+#include "lntresource.h"
 #include <math.h>
 #include <winver.h>
 #include <menuglyphs.h>

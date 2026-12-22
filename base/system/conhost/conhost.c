@@ -730,7 +730,7 @@ static BOOL grow_request_buffer( char **buf, size_t *size, size_t len )
 static NTSTATUS get_next_request( struct console *console, int signal, int read, NTSTATUS status,
                                   const void *data1, size_t size1, const void *data2, size_t size2,
                                   void *reply_buf, size_t reply_size, unsigned int *code,
-                                  int *output, size_t *out_size, size_t *in_size )
+                                  int *output, unsigned int *input, size_t *out_size, size_t *in_size )
 {
     CONDRV_NEXT_REQUEST_PARAMS *params;
     CONDRV_NEXT_REQUEST_REPLY *reply;
@@ -765,7 +765,7 @@ static NTSTATUS get_next_request( struct console *console, int signal, int read,
     params->Signal = signal;
     params->Read = read;
     params->Status = status;
-    params->Reserved = 0;
+    params->Reserved = CONDRV_NEXT_REQUEST_INPUT_ID;
     if (size1) memcpy( in + sizeof(*params), data1, size1 );
     if (size2) memcpy( in + sizeof(*params) + size1, data2, size2 );
 
@@ -777,6 +777,21 @@ static NTSTATUS get_next_request( struct console *console, int signal, int read,
         status = reply->Status;
         if (code) *code = reply->Code;
         if (output) *output = reply->Output;
+        if (input)
+        {
+            *input = 0;
+            switch (reply->Code)
+            {
+            case IOCTL_CONDRV_READ_INPUT:
+            case IOCTL_CONDRV_READ_CONSOLE:
+            case IOCTL_CONDRV_READ_CONSOLE_CONTROL:
+            case IOCTL_CONDRV_READ_FILE:
+            case IOCTL_CONDRV_CLOSE_INPUT:
+                *input = reply->Output;
+                if (output) *output = 0;
+                break;
+            }
+        }
         if (out_size) *out_size = reply->OutSize;
         if (in_size) *in_size = 0;
         if (!status && io.Information > sizeof(*reply))
@@ -803,10 +818,10 @@ static NTSTATUS read_complete( struct console *console, NTSTATUS status, const v
 #ifdef __LIBERNT__
     if (console->read_ioctl == IOCTL_CONDRV_READ_CONSOLE_CONTROL)
         status = get_next_request( console, signal, 1, status, &console->key_state, sizeof(console->key_state),
-                                   buf, size, NULL, 0, NULL, NULL, NULL, NULL );
+                                   buf, size, NULL, 0, NULL, NULL, NULL, NULL, NULL );
     else
         status = get_next_request( console, signal, 1, status, buf, size, NULL, 0, NULL, 0,
-                                   NULL, NULL, NULL, NULL );
+                                   NULL, NULL, NULL, NULL, NULL );
 #else
     SERVER_START_REQ( get_next_console_request )
     {
@@ -889,6 +904,63 @@ static void read_from_buffer( struct console *console, size_t out_size )
 }
 
 #ifdef __LIBERNT__
+static BOOL select_read_remainder( struct console *console, unsigned int input )
+{
+    struct read_remainder **link, *remainder;
+
+    if (input == console->read_owner) return TRUE;
+    if (console->read_buffer_count)
+    {
+        if (console->read_owner)
+        {
+            if (!(remainder = malloc( sizeof(*remainder) ))) return FALSE;
+            remainder->input = console->read_owner;
+            remainder->buffer = console->read_buffer;
+            remainder->count = console->read_buffer_count;
+            remainder->size = console->read_buffer_size;
+            remainder->next = console->read_remainders;
+            console->read_remainders = remainder;
+        }
+        else free( console->read_buffer );
+        console->read_buffer = NULL;
+        console->read_buffer_count = 0;
+    }
+    console->read_owner = input;
+    for (link = &console->read_remainders; (remainder = *link); link = &remainder->next)
+    {
+        if (remainder->input != input) continue;
+        console->read_buffer = remainder->buffer;
+        console->read_buffer_count = remainder->count;
+        console->read_buffer_size = remainder->size;
+        *link = remainder->next;
+        free( remainder );
+        break;
+    }
+    return TRUE;
+}
+
+static void drop_read_remainder( struct console *console, unsigned int input )
+{
+    struct read_remainder **link, *remainder;
+
+    if (input == console->read_owner)
+    {
+        if (console->read_buffer_count) free( console->read_buffer );
+        console->read_buffer = NULL;
+        console->read_buffer_count = 0;
+        console->read_owner = 0;
+        return;
+    }
+    for (link = &console->read_remainders; (remainder = *link); link = &remainder->next)
+    {
+        if (remainder->input != input) continue;
+        *link = remainder->next;
+        free( remainder->buffer );
+        free( remainder );
+        return;
+    }
+}
+
 static BOOL is_history_line( const struct history_line *line, const WCHAR *str, size_t len )
 {
     return line->len == len && !memcmp( line->text, str, len );
@@ -2146,6 +2218,13 @@ static NTSTATUS read_console( struct console *console, unsigned int ioctl, size_
         read_complete( console, STATUS_NO_MEMORY, NULL, 0, console->record_count );
         return STATUS_NO_MEMORY;
     }
+#ifdef __LIBERNT__
+    if (!select_read_remainder( console, console->request_input ))
+    {
+        read_complete( console, STATUS_NO_MEMORY, NULL, 0, console->record_count );
+        return STATUS_NO_MEMORY;
+    }
+#endif
 
     console->read_ioctl = ioctl;
     console->key_state = 0;
@@ -4304,6 +4383,13 @@ static NTSTATUS console_input_ioctl( struct console *console, unsigned int code,
     case IOCTL_CONDRV_IS_UNIX:
         return console->is_unix ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
 
+#ifdef __LIBERNT__
+    case IOCTL_CONDRV_CLOSE_INPUT:
+        if (in_size || *out_size) return STATUS_INVALID_PARAMETER;
+        drop_read_remainder( console, console->request_input );
+        return STATUS_SUCCESS;
+#endif
+
     case IOCTL_CONDRV_READ_CONSOLE:
         if (in_size || *out_size % sizeof(WCHAR)) return STATUS_INVALID_PARAMETER;
         ensure_tty_input_thread( console );
@@ -4527,7 +4613,8 @@ static NTSTATUS process_console_ioctls( struct console *console )
         console->signaled = console->record_count != 0;
 #ifdef __LIBERNT__
         status = get_next_request( console, console->signaled, 0, status, ioctl_buffer, out_size, NULL, 0,
-                                   ioctl_buffer, ioctl_buffer_size, &code, &output, &out_size, &in_size );
+                                   ioctl_buffer, ioctl_buffer_size, &code, &output, &console->request_input,
+                                   &out_size, &in_size );
 #else
         SERVER_START_REQ( get_next_console_request )
         {

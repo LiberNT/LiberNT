@@ -471,7 +471,7 @@ Path: sdk/lib/3rdparty/linkedom
 Used Version: linkedom 0.18.15, core-js 3.51.0, htmlparser2 10.1.0, css-select 7.0.0, css-what 8.0.0, cssomnom 0.1.12, dom-serializer 3.1.1, domelementtype 3.0.0, domhandler 6.0.1, domutils 4.0.2, entities 8.1.0, nth-check 3.0.1, boolbase 2.0.0, uhyphen 0.2.0
 License: ISC, MIT, BSD-2-Clause and Apache-2.0; each package's text is in LICENSES.txt
 URL: https://github.com/WebReflection/linkedom
-Modifications: linkedom.js is generated from entry.mjs with "esbuild entry.mjs --bundle --minify --legal-comments=none --format=iife --platform=neutral --target=es2020 --main-fields=module,main --external:canvas"; then edited in place: the URL class and JSON.stringify are kept in private variables, the document type and the document of parseHTML get their parent and siblings, and a change of the style attribute records a mutation and keeps the style writes that follow it
+Modifications: linkedom.js is generated from entry.mjs with "esbuild entry.mjs --bundle --minify --legal-comments=none --format=iife --platform=neutral --target=es2020 --main-fields=module,main --external:canvas"; then edited in place: the URL class and JSON.stringify are kept in private variables, the document type and the document of parseHTML get their parent and siblings, a change of the style attribute records a mutation and keeps the style writes that follow it, and insertBefore, removeChild and replaceChild detach nodes without invoking a page-defined remove method
 
 Title: QuickJS-ng
 Path: sdk/lib/3rdparty/quickjs

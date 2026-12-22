@@ -7,6 +7,7 @@ list(APPEND SOURCE
     BootloaderPage.c
     ContentScrollBar.c
     InputPrompt.c
+    InstalledApps.c
     ArrangeControl.c
     ArrangeLayout.c
     DisplayArrangement.c

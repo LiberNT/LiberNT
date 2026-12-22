@@ -178,6 +178,7 @@ Setup(_In_ ULONG QueuedAfterReset)
     Scheduler.Initialized = TRUE;
     Scheduler.LifecycleState = VidSchSchedulerRunning;
     ExInitializeFastMutex(&Scheduler.LifecycleMutex);
+    KeInitializeEvent(&Scheduler.EngineResetLock, SynchronizationEvent, TRUE);
 }
 
 int main(void)

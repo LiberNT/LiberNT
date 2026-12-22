@@ -3331,11 +3331,8 @@ static BOOL copy_oem_inf(
             }
         }
 
-        if (CopyStyle & SP_COPY_OEMINF_CATALOG_ONLY)
-        {
-            install_oem_inf_catalog(SourceInfFileName, pFileName);
-        }
-        else if (CopyStyle & SP_COPY_DELETESOURCE)
+        install_oem_inf_catalog(SourceInfFileName, pFileName);
+        if (!(CopyStyle & SP_COPY_OEMINF_CATALOG_ONLY) && (CopyStyle & SP_COPY_DELETESOURCE))
         {
             if (!DeleteFileW(SourceInfFileName))
             {
