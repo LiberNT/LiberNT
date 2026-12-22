@@ -85,6 +85,7 @@ option(HOST_TEST_PCI "Build native PCI bus driver tests" ON)
 option(HOST_TEST_PCMCIA "Build native PCMCIA bus driver tests" ON)
 option(HOST_TEST_MOUNTMGR "Build native mount manager tests" ON)
 option(HOST_TEST_COMPOSITION "Build native window surface tests" ON)
+option(HOST_TEST_D3D11 "Build native Direct3D 11 runtime tests" ON)
 option(HOST_TEST_BEEP "Build native beep driver tests" ON)
 option(HOST_TEST_RAMDISK "Build native RAM disk driver tests" ON)
 option(HOST_TEST_PARTMGR "Build native partition manager tests" ON)
@@ -265,6 +266,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_COMPOSITION)
     add_subdirectory(composition)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_D3D11)
+    add_subdirectory(d3d11)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_BEEP)
