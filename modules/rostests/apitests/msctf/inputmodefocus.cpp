@@ -134,18 +134,21 @@ StartWindows(WINDOWS *Windows)
     return Windows->Window && Windows->Tip;
 }
 
-static void
+static BOOL
 StopWindows(WINDOWS *Windows)
 {
+    BOOL Stopped = TRUE;
+
     if (Windows->Thread)
     {
         ok(PostThreadMessageW(GetThreadId(Windows->Thread), WM_QUIT, 0, 0), "PostThreadMessageW failed, error %lu\n",
            GetLastError());
-        Wait(Windows->Thread);
+        Stopped = Wait(Windows->Thread);
         CloseHandle(Windows->Thread);
     }
     if (Windows->Event)
         CloseHandle(Windows->Event);
+    return Stopped;
 }
 
 static BOOL
@@ -173,6 +176,8 @@ SyncIndicator(HWND Indicator)
 static void
 TestFocus(HWND Indicator)
 {
+    DWORD_PTR HasFocus = FALSE;
+    LRESULT Answered;
     LONG Before;
 
     SetForegroundWindow(s_Host.Window);
@@ -183,7 +188,11 @@ TestFocus(HWND Indicator)
         return;
 
     Before = s_Child.Refreshes;
-    ok(SendMessageW(s_Child.Window, WM_FOCUS, 0, 0), "the child has no focus\n");
+    Answered = SendMessageTimeoutW(s_Child.Window, WM_FOCUS, 0, 0, SMTO_NORMAL, ANSWER_LIMIT, &HasFocus);
+    ok(Answered != 0, "the child did not answer, error %lu\n", GetLastError());
+    if (!Answered)
+        return;
+    ok(HasFocus, "the child has no focus\n");
     ok(GetForegroundWindow() == s_Host.Window, "foreground window %p\n", GetForegroundWindow());
     if (!SyncIndicator(Indicator))
         return;
@@ -235,9 +244,9 @@ START_TEST(inputmodefocus)
 
     StopWindows(&s_Sync);
     StopWindows(&s_Background);
-    StopWindows(&s_Child);
+    if (StopWindows(&s_Child))
+        DestroyWindow(s_Host.Window);
     DestroyWindow(s_Host.Tip);
-    DestroyWindow(s_Host.Window);
     UnregisterClassW(TEST_WNDCLASS, Class.hInstance);
     UnregisterClassW(INPUTINDICATOR_TIP_WNDCLASS, Class.hInstance);
 }
