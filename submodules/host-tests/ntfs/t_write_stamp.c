@@ -12,6 +12,7 @@ static PVolumeContextBlock StampedVolume;
 static PFileContextBlock StampedFile;
 static ULONG Stamps;
 static NTSTATUS StampStatus;
+static ULONG Flushes, Moves;
 
 BOOLEAN NTAPI KeAreApcsDisabled(VOID) { return TRUE; }
 VOID FASTCALL ExfAcquirePushLockExclusive(PEX_PUSH_LOCK PushLock) { }
@@ -19,6 +20,20 @@ VOID FASTCALL ExfReleasePushLockExclusive(PEX_PUSH_LOCK PushLock) { }
 BOOLEAN NTAPI CcCanIWrite(PFILE_OBJECT FileObject, ULONG BytesToWrite, BOOLEAN Wait, BOOLEAN Retrying) { return TRUE; }
 BOOLEAN NTAPI CcCopyWrite(PFILE_OBJECT FileObject, PLARGE_INTEGER FileOffset, ULONG Length, BOOLEAN Wait, PVOID Buffer) { return TRUE; }
 NTSTATUS NtfsRefreshDirectoryRecord(PVolumeContextBlock VolCB, PFileContextBlock FileCB) { return STATUS_SUCCESS; }
+UINT8 NtfsVolumeGetSectorsPerCluster(PNtfsVolume Volume) { return 8; }
+NTSTATUS NtfsDiskFlushMediaKm(PDEVICE_OBJECT Device) { return STATUS_SUCCESS; }
+
+NTSTATUS NtfsDiskFlushVolumeKm(PDEVICE_OBJECT Device)
+{
+    HOST_CHECK(!ExIsResourceAcquiredSharedLite(&StampedVolume->MetadataResource));
+    if (++Flushes <= Moves)
+    {
+        NtfsAcquireMetadata(StampedVolume);
+        ++StampedVolume->MetadataMoveGeneration;
+        NtfsReleaseMetadata(StampedVolume);
+    }
+    return STATUS_SUCCESS;
+}
 
 NTSTATUS NtfsFileRecordUpdateAutomaticTimestamps(NtfsFileRecord *FileRecord, UINT32 Fields)
 {
@@ -78,6 +93,20 @@ int main(void)
     HOST_CHECK(Write(&Volume, &File, &Object));
     HOST_CHECK_MSG(Stamps == 3, "a cached write after a change of the basic information did not stamp the times");
     HOST_CHECK(File.StampedBasicChanges == Stream.BasicChanges);
+
+    ExAcquireResourceExclusiveLite(&Stream.MainResource, TRUE);
+    ExAcquireResourceExclusiveLite(&Stream.PagingIoResource, TRUE);
+    NtfsAcquireMetadata(&Volume);
+    Moves = 3;
+    HOST_CHECK(NtfsFlushWriteThroughRecord(&Volume, &File, TRUE) == STATUS_RETRY);
+    HOST_CHECK(Flushes == 3);
+    Flushes = 0;
+    Moves = 2;
+    HOST_CHECK(NtfsFlushWriteThroughRecord(&Volume, &File, TRUE) == STATUS_SUCCESS);
+    HOST_CHECK(Flushes == 3);
+    NtfsReleaseMetadata(&Volume);
+    ExReleaseResourceLite(&Stream.PagingIoResource);
+    ExReleaseResourceLite(&Stream.MainResource);
 
     HOST_CHECK(!ExIsResourceAcquiredSharedLite(&Stream.MainResource));
     HOST_CHECK(!ExIsResourceAcquiredSharedLite(&Volume.MetadataResource));
