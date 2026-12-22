@@ -1,11 +1,12 @@
 /*
- * PROJECT:     LiberNT Subst Command
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Give a folder a drive letter
- * COPYRIGHT:   Copyright 2026 LiberNT
- * PROGRAMMERS: Sam Arun Raj
- *              Peter Hater
- *              Hermes Belusca-Maito
+ * PROJECT:         ReactOS Subst Command
+ * LICENSE:         GPL - See COPYING in the top level directory
+ * FILE:            base/system/subst/subst.c
+ * PURPOSE:         Maps a path with a drive letter
+ * PROGRAMMERS:     Sam Arun Raj
+ *                  Peter Hater
+ *                  Hermes Belusca-Maito
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #include <stdio.h>
