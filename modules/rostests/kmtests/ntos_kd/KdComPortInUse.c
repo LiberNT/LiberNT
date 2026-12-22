@@ -88,6 +88,23 @@ QueryDebugComPort(VOID)
     return Port;
 }
 
+static
+BOOLEAN
+ComPortExists(
+    _In_ ULONG Port)
+{
+#if defined(_M_IX86) || defined(_M_AMD64)
+    static const USHORT Bases[] = { 0x3F8, 0x2F8, 0x3E8, 0x2E8 };
+
+    /* No port decodes the address of a UART that is not there, and the bus reads as all ones */
+    if (Port <= RTL_NUMBER_OF(Bases))
+        return READ_PORT_UCHAR((PUCHAR)(ULONG_PTR)(Bases[Port - 1] + 5)) != 0xFF;
+#else
+    UNREFERENCED_PARAMETER(Port);
+#endif
+    return TRUE;
+}
+
 START_TEST(KdComPortInUse)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
@@ -100,6 +117,8 @@ START_TEST(KdComPortInUse)
 
     Port = QueryDebugComPort();
     if (skip(Port != 0 && KdDebuggerEnabled, "The debugger is not on a COM port\n"))
+        return;
+    if (skip(ComPortExists(Port), "The machine has no COM%lu\n", Port))
         return;
 
     ok(KdComPortInUse != NULL, "KdComPortInUse is NULL with the debugger on COM%lu\n", Port);
