@@ -1230,44 +1230,6 @@ pSetupGetVersionInfoFromImage(LPWSTR lpFileName,
 /***********************************************************************
  *      SetupUninstallOEMInfW  (SETUPAPI.@)
  */
-static BOOL
-IsOemInfInUse(
-    IN PCWSTR InfFileName)
-{
-    SP_DEVINFO_DATA DeviceInfoData;
-    HDEVINFO DeviceInfoSet;
-    BOOL InUse = FALSE;
-    DWORD Index;
-
-    DeviceInfoSet = SetupDiGetClassDevsW(NULL, NULL, NULL, DIGCF_ALLCLASSES);
-    if (DeviceInfoSet == INVALID_HANDLE_VALUE)
-        return FALSE;
-
-    DeviceInfoData.cbSize = sizeof(DeviceInfoData);
-    for (Index = 0; !InUse && SetupDiEnumDeviceInfo(DeviceInfoSet, Index, &DeviceInfoData); Index++)
-    {
-        WCHAR InfPath[MAX_PATH];
-        DWORD Size = sizeof(InfPath) - sizeof(WCHAR);
-        DWORD Type;
-        HKEY hKey;
-
-        hKey = SetupDiOpenDevRegKey(DeviceInfoSet, &DeviceInfoData, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_QUERY_VALUE);
-        if (hKey == INVALID_HANDLE_VALUE)
-            continue;
-
-        if (RegQueryValueExW(hKey, REGSTR_VAL_INFPATH, NULL, &Type, (LPBYTE)InfPath, &Size) == ERROR_SUCCESS &&
-            Type == REG_SZ)
-        {
-            InfPath[Size / sizeof(WCHAR)] = UNICODE_NULL;
-            InUse = !strcmpiW(InfPath, InfFileName);
-        }
-        RegCloseKey(hKey);
-    }
-
-    SetupDiDestroyDeviceInfoList(DeviceInfoSet);
-    return InUse;
-}
-
 BOOL WINAPI SetupUninstallOEMInfW( PCWSTR inf_file, DWORD flags, PVOID reserved )
 {
     static const WCHAR infW[] = {'\\','i','n','f','\\',0};
@@ -1316,7 +1278,7 @@ BOOL WINAPI SetupUninstallOEMInfW( PCWSTR inf_file, DWORD flags, PVOID reserved 
         return FALSE;
     }
 
-    if (!(flags & SUOI_FORCEDELETE) && IsOemInfInUse(inf_file))
+    if (!(flags & SUOI_FORCEDELETE) && SETUPAPI_IsInfInUse(inf_file))
     {
         SetLastError(ERROR_INF_IN_USE_BY_DEVICES);
         return FALSE;
@@ -1326,6 +1288,8 @@ BOOL WINAPI SetupUninstallOEMInfW( PCWSTR inf_file, DWORD flags, PVOID reserved 
     SETUPAPI_DeleteDriverStorePackage(target);
     if (!DeleteFileW(target))
         return FALSE;
+    if (flags & SUOI_FORCEDELETE)
+        SETUPAPI_ForgetInf(inf_file);
     SetLastError(ERROR_SUCCESS);
     return TRUE;
 }
