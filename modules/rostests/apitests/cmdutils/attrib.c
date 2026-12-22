@@ -441,7 +441,7 @@ TestLongPaths(VOID)
 {
     WCHAR Arguments[512];
     CHAR Line[MAX_PATH + 64];
-    SIZE_T Joined, Typed, Dots, Index;
+    size_t Joined, Typed, Dots, Index;
     PCWSTR File;
     PCSTR Shown;
 
