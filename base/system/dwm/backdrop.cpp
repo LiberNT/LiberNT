@@ -467,6 +467,12 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
             TintAlpha = Weight / 255.0f;
         }
         SetBrushColor(Data.Brush, TintColor, TintAlpha);
+        if (WinAlpha < 1.0f && DwmBackdropIsShellWindowGlass(Window))
+        {
+            /* The window layer covers this pass too: both together add up to the window's opacity */
+            FLOAT Opacity = min(Window->BackdropOpacity, 255u) / 255.0f;
+            Data.SourceSize[2] = WinAlpha * (1.0f - Opacity) / (1.0f - Opacity * WinAlpha);
+        }
         DwmGpuInternalSetSampleExtent(Data, *Blur.Texture, Blur.Width, Blur.Height);
         BackdropSrv = Blur.Texture->View;
     }
