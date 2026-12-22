@@ -30,6 +30,7 @@ host_c_test(NAME ntfs.dismount_vpb SOURCE t_dismount_vpb.c COMPONENT ntfs SOURCE
     "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/ntfsinit.c"
     "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/dismount.c"
     "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/pnp.c")
+host_c_test(NAME ntfs.volume_information SOURCE t_volume_information.c COMPONENT ntfs)
 host_c_test(NAME ntfs.dismount_information SOURCE t_dismount_information.c COMPONENT ntfs)
 host_c_test(NAME ntfs.system_volume_lock SOURCE t_system_volume_lock.c COMPONENT ntfs)
 host_c_test(NAME ntfs.volume_write_cache SOURCE t_volume_write_cache.c COMPONENT ntfs)

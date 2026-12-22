@@ -12,6 +12,9 @@ extern void func_MissingSecurity(void);
 extern void func_IndexMetadata(void);
 extern void func_FullBaseGrowth(void);
 extern void func_FreeClusters(void);
+extern void func_VolumeLock(void);
+extern void func_ShrinkLock(void);
+extern void func_DismountInformation(void);
 extern void func_DismountWrite(void);
 extern void func_DismountRemountWrite(void);
 extern void func_SurpriseRemovalWrite(void);
@@ -61,6 +64,9 @@ const struct test winetest_testlist[] =
     { "IndexMetadata", func_IndexMetadata },
     { "FullBaseGrowth", func_FullBaseGrowth },
     { "FreeClusters", func_FreeClusters },
+    { "VolumeLock", func_VolumeLock },
+    { "ShrinkLock", func_ShrinkLock },
+    { "DismountInformation", func_DismountInformation },
     { "DismountWrite", func_DismountWrite },
     { "DismountRemountWrite", func_DismountRemountWrite },
     { "SurpriseRemovalWrite", func_SurpriseRemovalWrite },
