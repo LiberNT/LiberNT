@@ -888,7 +888,7 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     validation.gpu_upload_heaps = gpu_upload.L1MemoryFullyCpuAccessible;
     validation.sample_positions_tier = options.ProgrammableSamplePositionsTier;
     validation.tiled_resources_tier = options.TiledResourcesTier;
-    FillFormatSupport();
+    FillFormatSupport(&initial_formats);
     if (ddi_build >= D3D12DDI_BUILD_VERSION_0091)
     {
         D3D12DDI_OPTIONS_DATA_0091 relaxed = {};
@@ -1459,14 +1459,15 @@ HRESULT Native12Device::GetFormatSupport(D3D12_FEATURE_DATA_FORMAT_SUPPORT *caps
             !!options.OutputMergerLogicOp, options.TiledResourcesTier != 0, SamplerFeedbackTier() != D3D12_SAMPLER_FEEDBACK_TIER_NOT_SUPPORTED, video);
 }
 
-void Native12Device::FillFormatSupport()
+void Native12Device::FillFormatSupport(struct d3d12_runtime_formats *formats)
 {
-    for (UINT format = DXGI_FORMAT_UNKNOWN + 1; format < ARRAYSIZE(validation.format_support); ++format)
+    for (UINT format = DXGI_FORMAT_UNKNOWN + 1; format < ARRAYSIZE(formats->support1); ++format)
     {
         D3D12_FEATURE_DATA_FORMAT_SUPPORT caps = { static_cast<DXGI_FORMAT>(format) };
 
-        validation.format_support[format] = SUCCEEDED(GetFormatSupport(&caps, 0)) ? caps.Support1 : 0;
+        formats->support1[format] = SUCCEEDED(GetFormatSupport(&caps, 0)) ? caps.Support1 : 0;
     }
+    d3d12_runtime_set_formats(&validation, formats);
 }
 
 D3D12_COMMAND_LIST_SUPPORT_FLAGS Native12Device::ImmediateWriteLists() const
