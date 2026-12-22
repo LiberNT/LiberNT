@@ -1140,6 +1140,20 @@ DxgkPagingExecute(
 
         if (!NT_SUCCESS(BuildStatus) && BuildStatus != STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER)
         {
+            if (BuildStatus == STATUS_NOT_SUPPORTED && Pass == 0 &&
+                BuildArgs.MultipassOffset == 0 && BuildArgs.pDmaBuffer == DmaBuffer->VirtualAddress &&
+                DmaBuffer->PrivateDataUsed == 0)
+            {
+                if (Op->Type == DxgkPagingOpFillVirtual)
+                    InterlockedOr(&Adapter->PagingScratchUnsupported, DXGKRNL_SCRATCH_FILL);
+                else if (Op->Type == DxgkPagingOpTransferVirtual)
+                {
+                    if (Op->TransferDirection == DXGK_MEMORY_TRANSFER_SYSTEM_TO_LOCAL)
+                        InterlockedOr(&Adapter->PagingScratchUnsupported, DXGKRNL_SCRATCH_UPLOAD);
+                    else if (Op->TransferDirection == DXGK_MEMORY_TRANSFER_LOCAL_TO_SYSTEM)
+                        InterlockedOr(&Adapter->PagingScratchUnsupported, DXGKRNL_SCRATCH_DOWNLOAD);
+                }
+            }
             Status = BuildStatus;
             goto Cleanup;
         }

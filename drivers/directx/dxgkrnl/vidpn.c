@@ -8512,6 +8512,15 @@ NTAPI
 DxgkOpenResource(
     _Inout_ D3DKMT_OPENRESOURCE *pOpenResource)
 {
+    return DxgkOpenResourceWithAccess(pOpenResource, NULL, FALSE);
+}
+
+NTSTATUS
+DxgkOpenResourceWithAccess(
+    _Inout_ D3DKMT_OPENRESOURCE *pOpenResource,
+    _In_opt_ PDXGKVMM_RESOURCE NtResource,
+    _In_ BOOLEAN ReadOnlyOpen)
+{
     PDXGKRNL_ADAPTER Adapter = NULL;
     PDXGKRNL_DEVICE Device = NULL;
     PDXGKVMM_RESOURCE Resource = NULL;
@@ -8546,10 +8555,18 @@ DxgkOpenResource(
     if (Device == NULL || Adapter == NULL)
         return STATUS_INVALID_PARAMETER;
 
-    Status = DxgkVidMmReferenceResource(pOpenResource->hGlobalShare, TRUE, NULL, &Resource);
-    if (!NT_SUCCESS(Status) || Resource->Adapter != Adapter)
+    if (NtResource != NULL)
+        Resource = DxgkVidMmReferenceBackingResource(NtResource);
+    else
+        Status = DxgkVidMmReferenceResource(pOpenResource->hGlobalShare, TRUE, NULL, &Resource);
+    if (!NT_SUCCESS(Status) || Resource->Adapter != Adapter || !Resource->Shareable)
     {
         Status = STATUS_INVALID_HANDLE;
+        goto Cleanup;
+    }
+    if (Resource->NtSecuritySharing != (NtResource != NULL))
+    {
+        Status = STATUS_ACCESS_DENIED;
         goto Cleanup;
     }
 
@@ -8622,7 +8639,7 @@ DxgkOpenResource(
         ASSERT(Offset == TotalPrivateSize);
     }
 
-    Status = DxgkVidMmCreateOpenResource(Device, Resource, Allocations, AllocationCount, ResourcePrivateCopy, Resource->ResourcePrivateDriverDataSize, TotalPrivateCopy, TotalPrivateSize, &OpenedResource, OpenedAllocationHandles);
+    Status = DxgkVidMmCreateOpenResource(Device, Resource, ReadOnlyOpen, Allocations, AllocationCount, ResourcePrivateCopy, Resource->ResourcePrivateDriverDataSize, TotalPrivateCopy, TotalPrivateSize, &OpenedResource, OpenedAllocationHandles);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
 
@@ -8964,6 +8981,7 @@ typedef struct _DXGKP_DISPLAY_MODE_CACHE
     D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId;
     D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId;
     BOOLEAN CanSetMode;
+    BOOLEAN FixedTarget;
 } DXGKP_DISPLAY_MODE_CACHE;
 
 static VOID
@@ -9479,8 +9497,40 @@ DxgkpEnsureDisplayModeCacheLocked(
         RtlZeroMemory(&Candidate->Paths[0].ContentTransformation.RotationSupport,
                       sizeof(Candidate->Paths[0].ContentTransformation.RotationSupport));
         ASSERT(Cache->Count == 1);
-        Cache->Entries[0].Rotate180 = NT_SUCCESS(DxgkpEnumerateDisplayModeCandidate(Adapter, Candidate, FALSE)) &&
-                                      Candidate->Paths[0].ContentTransformation.RotationSupport.Rotate180 != 0;
+        Status = DxgkpEnumerateDisplayModeCandidate(Adapter, Candidate, FALSE);
+        if (!NT_SUCCESS(Status))
+            goto PublishCache;
+        Cache->Entries[0].Rotate180 = Candidate->Paths[0].ContentTransformation.RotationSupport.Rotate180 != 0;
+        if (Candidate->NumPaths == 1 && Candidate->SourceModeSets[SourceId] != NULL &&
+            Adapter->MiniportContext->IsBasicDisplayFallback &&
+            !Adapter->IsBasicDisplayFallback && PinnedTarget->VideoSignalInfo.ActiveSize.cx == Adapter->PostDisplayWidth &&
+            PinnedTarget->VideoSignalInfo.ActiveSize.cy == Adapter->PostDisplayHeight)
+        {
+            /* Keep the firmware timing pinned while the miniport lists desktop sizes it can center. */
+            Sources = Candidate->SourceModeSets[SourceId];
+            Sources->NumModes = Sources->NextModeId = 0;
+            Sources->PinnedModeId = (UINT)-1;
+            Candidate->Paths[0].ContentTransformation.Scaling = D3DKMDT_VPPS_UNPINNED;
+            RtlZeroMemory(&Candidate->Paths[0].ContentTransformation.ScalingSupport,
+                          sizeof(Candidate->Paths[0].ContentTransformation.ScalingSupport));
+            if (NT_SUCCESS(DxgkpEnumerateDisplayModeCandidate(Adapter, Candidate, FALSE)) &&
+                Candidate->SourceModeSets[SourceId] != NULL && Candidate->Paths[0].ContentTransformation.ScalingSupport.Centered)
+            {
+                Sources = Candidate->SourceModeSets[SourceId];
+                for (SourceIndex = 0; SourceIndex < Sources->NumModes; ++SourceIndex)
+                {
+                    Status = DxgkpAppendDisplayMode(Cache, &Sources->Modes[SourceIndex], &PinnedTarget->VideoSignalInfo,
+                                                    D3DKMDT_VPPR_IDENTITY);
+                    if (!NT_SUCCESS(Status))
+                        goto Cleanup;
+                }
+                Cache->FixedTarget = Cache->Count > 1;
+                Cache->CanSetMode = Cache->FixedTarget;
+                if (Cache->FixedTarget)
+                    DXGKRNL_INFO("VidPn: %lu desktop modes on fixed %lux%lu output\n", Cache->Count,
+                                 Adapter->PostDisplayWidth, Adapter->PostDisplayHeight);
+            }
+        }
     }
     /* TODO: 90 and 270 degree modes, whose source mode swaps the target size */
     for (SourceIndex = 0, SourceCount = Cache->Count; SourceIndex < SourceCount; ++SourceIndex)
@@ -9942,11 +9992,20 @@ DxgkVidPnSetVideoMode(
     Sources->NumModes = 1;
     Sources->PinnedModeId = Entry->Source.Id;
     Sources->NextModeId = Entry->Source.Id + 1;
-    Targets = Candidate->TargetModeSets[TargetIndex];
-    Targets->NumModes = 0;
-    Targets->PinnedModeId = (UINT)-1;
-    Targets->NextModeId = 0;
-    DxgkpResetCloneTargetModeSets(Candidate, Cache->SourceId);
+    if (Cache->FixedTarget)
+    {
+        Candidate->Paths[PathIndex].ContentTransformation.Scaling =
+            Entry->Mode.Width == Entry->Target.ActiveSize.cx && Entry->Mode.Height == Entry->Target.ActiveSize.cy ?
+            D3DKMDT_VPPS_IDENTITY : D3DKMDT_VPPS_CENTERED;
+    }
+    else
+    {
+        Targets = Candidate->TargetModeSets[TargetIndex];
+        Targets->NumModes = 0;
+        Targets->PinnedModeId = (UINT)-1;
+        Targets->NextModeId = 0;
+        DxgkpResetCloneTargetModeSets(Candidate, Cache->SourceId);
+    }
     if (Cache->HotPlugGeneration != InterlockedCompareExchange64(&Adapter->HotPlugGeneration, 0, 0))
     {
         Status = STATUS_RETRY;

@@ -1588,6 +1588,7 @@ struct _DXGKRNL_ADAPTER
     ULONG                       PageTablePoolSegmentId;
     BOOLEAN                     PagingProcessInitializing;
     volatile LONG               PagingVirtualReady;
+    volatile LONG               PagingScratchUnsupported;
     volatile LONG               PagingApertureReady;
     volatile LONG               PagingAperturePoolCount;
     KSPIN_LOCK                  PagingBufferPoolLock;
@@ -2478,6 +2479,7 @@ typedef struct _DXGKRNL_SYNC_OBJECT
      */
     D3DKMT_HANDLE               GlobalShareHandle;
     BOOLEAN                     Shareable;
+    BOOLEAN                     MonitoredPageDmaLimited;
     struct _DXGKRNL_SYNC_OBJECT *BackingSyncObject;
     LIST_ENTRY                  GlobalShareListEntry;
     LIST_ENTRY                  ViewListHead;
@@ -3160,6 +3162,7 @@ NTSTATUS
 DxgkVidMmMapAllocationUser(
     _In_  PDXGKVMM_ALLOCATION Allocation,
     _In_  D3DKMT_HANDLE       DeviceHandle,
+    _In_  BOOLEAN               ReadOnly,
     _Out_ PVOID              *OutVa);
 
 VOID
@@ -3168,7 +3171,8 @@ DxgkVidMmUnmapAllocationCpu(
 
 BOOLEAN
 DxgkVidMmUnmapAllocationUser(
-    _In_ PDXGKVMM_ALLOCATION Allocation);
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ BOOLEAN ReadOnly);
 
 NTSTATUS
 DxgkVidMmEnsureAllocationApertureMapped(
@@ -4945,6 +4949,10 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
  * Paging-operation state machine (paging.c)
  * ====================================================================== */
 
+#define DXGKRNL_SCRATCH_FILL      0x01
+#define DXGKRNL_SCRATCH_UPLOAD    0x02
+#define DXGKRNL_SCRATCH_DOWNLOAD  0x04
+
 typedef enum _DXGKRNL_PAGING_OP_TYPE
 {
     DxgkPagingOpNone = 0,
@@ -5568,7 +5576,7 @@ DxgkDiagNow100ns(VOID)
 
     if (Frequency.QuadPart <= 0)
         return KeQueryInterruptTime();
-    return (ULONGLONG)((Counter.QuadPart * 10000000LL) / Frequency.QuadPart);
+    return (ULONGLONG)DxgkNodeStatsCoreTicksTo100ns(Counter.QuadPart, Frequency.QuadPart);
 }
 
 VOID DxgkPagingAccountBuild(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ const DXGKRNL_PAGING_OP *Op, _In_ ULONG Bytes, _In_ NTSTATUS BuildStatus);

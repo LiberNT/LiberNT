@@ -461,12 +461,11 @@ DxgkRender(
             ReferencedCount = Index + 1;
             continue;
         }
-        Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)CapturedAllocations[Index].hAllocation, Adapter, Device, &Reference);
+        Status = DxgkVidMmReferenceAllocationAccess((HANDLE)(ULONG_PTR)CapturedAllocations[Index].hAllocation,
+                                                    Adapter, Device, CapturedAllocations[Index].WriteOperation,
+                                                    NULL, &Reference);
         if (!NT_SUCCESS(Status))
-        {
-            Status = STATUS_INVALID_PARAMETER;
             goto Cleanup;
-        }
         /* Cache maintenance belongs at the final tracked-submission boundary,
          * after DxgkDdiRender has finished updating allocation-backed data. */
         Status = DxgkVidMmAcquireSubmissionResidencyPinEx(Reference,
@@ -1049,8 +1048,8 @@ DxgkpResolveWindowBltDestination(
         if (NT_SUCCESS(Status))
         {
             Entry->hDestination = Device->WindowBltAllocation;
-            Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)Entry->hDestination, Adapter, Device,
-                                                  &Entry->DestinationAllocation);
+            Status = DxgkVidMmReferenceAllocationAccess((HANDLE)(ULONG_PTR)Entry->hDestination, Adapter, Device,
+                                                        TRUE, NULL, &Entry->DestinationAllocation);
         }
         if (NT_SUCCESS(Status))
         {
@@ -1566,7 +1565,9 @@ DxgkpPresent(
 
     if (Entry.hDestination != 0)
     {
-        Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)Entry.hDestination, Adapter, DestinationIsInternal ? NULL : Device, &Entry.DestinationAllocation);
+        Status = DxgkVidMmReferenceAllocationAccess((HANDLE)(ULONG_PTR)Entry.hDestination, Adapter,
+                                                    DestinationIsInternal ? NULL : Device, TRUE, NULL,
+                                                    &Entry.DestinationAllocation);
         if (!NT_SUCCESS(Status))
         {
             DxgkpReleasePresentEntry(&Entry);

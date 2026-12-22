@@ -241,6 +241,7 @@ typedef struct _DXGKVMM_RESOURCE
 
     /* TRUE when sharing uses a secured NT object instead of hGlobalShare. */
     BOOLEAN            NtSecuritySharing;
+    BOOLEAN            ReadOnlyOpen;
     BOOLEAN            SharedAccessRestricted;
     LIST_ENTRY         SharedAccessList;
 
@@ -303,6 +304,7 @@ typedef struct _DXGKVMM_USER_MAPPING
      * A changed identity makes that dormant mapping stale and forces a
      * rebuild before it is returned again.
      */
+    BOOLEAN             ReadOnly;
     BOOLEAN             Resident;
     ULONG               SegmentId;
     ULONGLONG           SegmentOffset;
@@ -382,6 +384,7 @@ typedef struct _DXGKVMM_ALLOCATION
     volatile LONG        LogicalHandleReferenceDropped;
     KEVENT               LogicalReferencesDrainedEvent;
     BOOLEAN              Initializing;
+    BOOLEAN              ReadOnly;
 
     /* Optional parent resource wrapper. */
     PDXGKVMM_RESOURCE   Resource;
@@ -848,6 +851,7 @@ NTSTATUS
 DxgkVidMmMapAllocationUser(
     _In_  PDXGKVMM_ALLOCATION   Allocation,
     _In_  D3DKMT_HANDLE         DeviceHandle,
+    _In_  BOOLEAN               ReadOnly,
     _Out_ PVOID                *OutVa);
 
 VOID
@@ -856,7 +860,8 @@ DxgkVidMmUnmapAllocationCpu(
 
 BOOLEAN
 DxgkVidMmUnmapAllocationUser(
-    _In_ PDXGKVMM_ALLOCATION Allocation);
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ BOOLEAN ReadOnly);
 
 VOID
 DxgkVidMmProcessCleanup(
@@ -960,6 +965,15 @@ DxgkVidMmReferenceAllocation(
     _Out_ PDXGKVMM_ALLOCATION *OutAllocation);
 
 NTSTATUS
+DxgkVidMmReferenceAllocationAccess(
+    _In_opt_ HANDLE Handle,
+    _In_opt_ PDXGKRNL_ADAPTER ExpectedAdapter,
+    _In_opt_ PDXGKRNL_DEVICE ExpectedDevice,
+    _In_ BOOLEAN Write,
+    _Out_opt_ PBOOLEAN ReadOnly,
+    _Out_ PDXGKVMM_ALLOCATION *OutAllocation);
+
+NTSTATUS
 DxgkVidMmReferenceProcessAllocation(
     _In_ HANDLE Handle,
     _In_ PDXGKRNL_ADAPTER ExpectedAdapter,
@@ -971,6 +985,7 @@ DxgkVidMmAcquireGpuVaBindingReferences(
     _In_ HANDLE Handle,
     _In_ PDXGKRNL_ADAPTER ExpectedAdapter,
     _In_ PDXGKRNL_PROCESS ExpectedProcess,
+    _In_ BOOLEAN Write,
     _Out_ PDXGKVMM_ALLOCATION *OutLogicalAllocation,
     _Out_ PDXGKVMM_ALLOCATION *OutBackingAllocation);
 
@@ -1192,9 +1207,16 @@ DxgkVidMmValidateSharedResourceOwner(
     _In_ PEPROCESS ExpectedProcess);
 
 NTSTATUS
+DxgkOpenResourceWithAccess(
+    _Inout_ D3DKMT_OPENRESOURCE *Open,
+    _In_opt_ PDXGKVMM_RESOURCE NtResource,
+    _In_ BOOLEAN ReadOnlyOpen);
+
+NTSTATUS
 DxgkVidMmCreateOpenResource(
     _In_ PDXGKRNL_DEVICE Device,
     _In_ PDXGKVMM_RESOURCE BackingResource,
+    _In_ BOOLEAN ReadOnlyOpen,
     _In_reads_(AllocationCount) PDXGKVMM_ALLOCATION const *BackingAllocations,
     _In_ UINT AllocationCount,
     _In_reads_bytes_opt_(ResourcePrivateDriverDataSize) PVOID ResourcePrivateDriverData,
