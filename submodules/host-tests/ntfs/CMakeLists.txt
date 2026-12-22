@@ -7,6 +7,9 @@ find_program(NTFS_TEST_CXX NAMES c++ clang++ g++)
 
 set(journal "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/usn.c")
 host_c_test(NAME ntfs.write_stamp SOURCE t_write_stamp.c COMPONENT ntfs SOURCES "${journal}")
+host_c_test(NAME ntfs.system_volume_lock SOURCE t_system_volume_lock.c COMPONENT ntfs)
+host_c_test(NAME ntfs.volume_write_cache SOURCE t_volume_write_cache.c COMPONENT ntfs)
+host_c_test(NAME ntfs.system_volume_check SOURCE t_system_volume_check.c COMPONENT ntfslib)
 host_c_test(NAME ntfs.device_control SOURCE t_device_control.c COMPONENT ntfs)
 host_c_test(NAME ntfs.basic_archive SOURCE t_basic_archive.c COMPONENT ntfs SOURCES "${journal}")
 

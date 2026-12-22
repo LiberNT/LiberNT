@@ -17,6 +17,7 @@ list(APPEND SOURCE
      txf.c
      usn.c
      vol.c
+     volumelock.c
      write.c
 )
 
