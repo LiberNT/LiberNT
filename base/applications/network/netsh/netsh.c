@@ -107,6 +107,8 @@ wmain(
 
     /* Initialize the Console Standard Streams */
     ConInitStdStreams();
+    ConStreamSetMode(StdOut, UTF8Text, CP_UTF8);
+    ConStreamSetMode(StdErr, UTF8Text, CP_UTF8);
 
     /* FIXME: Init code goes here */
     InitAliases();
