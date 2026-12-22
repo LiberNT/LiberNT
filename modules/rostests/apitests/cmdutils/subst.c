@@ -10,35 +10,14 @@
 static WCHAR Folder[MAX_PATH];
 static CHAR FolderA[MAX_PATH];
 static WCHAR Drive[3], Other[3];
-static WCHAR DriveTarget[2 * MAX_PATH], OtherTarget[2 * MAX_PATH];
 static WCHAR Arguments[2 * MAX_PATH];
 static CHAR Expected[4 * MAX_PATH];
-
-static BOOL
-IsMapped(PCWSTR Name)
-{
-    WCHAR Target[2 * MAX_PATH];
-
-    return QueryDosDeviceW(Name, Target, ARRAYSIZE(Target)) != 0;
-}
-
-static VOID
-RecordTarget(PCWSTR Name, BOOL WasMapped, PWSTR Target, DWORD Count)
-{
-    if (!IsMapped(Name))
-        Target[0] = UNICODE_NULL;
-    else if (!WasMapped && !QueryDosDeviceW(Name, Target, Count))
-        Target[0] = UNICODE_NULL;
-}
 
 static VOID
 Check(int Line, DWORD Result, PCSTR Text)
 {
-    const BOOL DriveMapped = IsMapped(Drive), OtherMapped = IsMapped(Other);
     DWORD Actual = RunTool(L"subst", Arguments, NULL);
 
-    RecordTarget(Drive, DriveMapped, DriveTarget, ARRAYSIZE(DriveTarget));
-    RecordTarget(Other, OtherMapped, OtherTarget, ARRAYSIZE(OtherTarget));
     ok(Actual == Result, "line %d: subst %ls returned %ld\n", Line, Arguments, Actual);
     ok(!Errors[0], "line %d: subst %ls reported '%s'\n", Line, Arguments, Errors);
     if (IsEnglish())
@@ -164,13 +143,22 @@ TestSubstitute(VOID)
     CHECK(0, "", L"");
 }
 
-static VOID
-RemoveMapping(PCWSTR Name, PWSTR Target)
+static BOOL
+RemoveMapping(PCWSTR Name, PCWSTR Path, PCWSTR End)
 {
-    ok(!Target[0] ||
-       DefineDosDeviceW(DDD_RAW_TARGET_PATH | DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE, Name, Target),
-       "%ls is still %ls: error %lu\n", Name, Target, GetLastError());
-    Target[0] = UNICODE_NULL;
+    WCHAR Target[MAX_PATH + 8];
+
+    _snwprintf(Target, ARRAYSIZE(Target), L"\\??\\%ls%ls", Path, End);
+    return DefineDosDeviceW(DDD_RAW_TARGET_PATH | DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE, Name, Target);
+}
+
+static VOID
+RemoveMappings(VOID)
+{
+    RemoveMapping(Other, Drive, L"");
+    RemoveMapping(Other, Drive, L"\\");
+    RemoveMapping(Drive, Folder, L"");
+    RemoveMapping(Drive, Folder, L"\\");
 }
 
 static VOID
@@ -181,10 +169,14 @@ TestCleanup(VOID)
     swprintf(Newer, ARRAYSIZE(Newer), L"%ls\\newer", Folder);
     swprintf(Target, ARRAYSIZE(Target), L"\\??\\%ls", Newer);
     CHECK(0, "", L"%ls \"%ls\"", Drive, Folder);
+    CheckTarget(__LINE__, Drive, Folder);
+    CHECK(0, "", L"%ls %ls\\", Other, Drive);
+    CheckTarget(__LINE__, Other, Drive);
     ok(DefineDosDeviceW(DDD_RAW_TARGET_PATH, Drive, Target), "error %lu\n", GetLastError());
-    RemoveMapping(Drive, DriveTarget);
+    RemoveMappings();
+    CheckTarget(__LINE__, Other, NULL);
     CheckTarget(__LINE__, Drive, Newer);
-    RemoveMapping(Drive, Target);
+    ok(RemoveMapping(Drive, Newer, L""), "error %lu\n", GetLastError());
     CheckTarget(__LINE__, Drive, NULL);
 }
 
@@ -209,7 +201,6 @@ START_TEST(subst)
     ok(Result == 0, "The help returned %ld\n", Result);
     ok(OutputLength != 0, "There is no help\n");
 
-    RemoveMapping(Other, OtherTarget);
-    RemoveMapping(Drive, DriveTarget);
+    RemoveMappings();
     DeleteTestFolder(Folder);
 }
