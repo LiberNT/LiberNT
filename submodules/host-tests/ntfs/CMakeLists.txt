@@ -41,3 +41,13 @@ host_extract("${oplock}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/ap
     FUNCTIONS TestAttributeDuringBreak)
 host_c_test(NAME ntfs.overwrite_break_fixture SOURCE t_overwrite_break.c DEFINES _POSIX_C_SOURCE=200809L
     SOURCES "${oplock}" INCLUDES "${CMAKE_CURRENT_BINARY_DIR}")
+
+enable_language(CXX)
+set(range_header "${CMAKE_CURRENT_BINARY_DIR}/range_writeback.h")
+host_extract("${range_header}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new/env/km/km.cpp"
+    BLOCKS "#define NTFS_CACHE_BLOCK_SHIFT" "static ULONG NtfsCacheDirtyCount"
+           "#define NTFS_CACHE_WRITEBACK_RUN" "#define NTFS_CACHE_WRITEBACK_RUN"
+    FUNCTIONS NtfsCacheProbe NtfsCacheWriteBackOne NtfsCacheWriteBackRun NtfsCacheRunLimit? NtfsCacheFlushRange)
+add_executable(ntfs_range_writeback t_range_writeback.cpp "${range_header}")
+target_include_directories(ntfs_range_writeback PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME ntfs.range_writeback COMMAND ntfs_range_writeback)

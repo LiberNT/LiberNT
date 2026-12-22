@@ -474,7 +474,8 @@ static
 NTSTATUS
 NtfsCacheWriteBackRun(_In_ PDEVICE_OBJECT Owner,
                       _In_ ULONGLONG Block,
-                      _Out_ PULONG Written)
+                      _Out_ PULONG Written,
+                      _In_ ULONG Limit = NTFS_CACHE_WRITEBACK_RUN)
 {
     ULONGLONG Generations[NTFS_CACHE_WRITEBACK_RUN];
     NTSTATUS Status = STATUS_SUCCESS;
@@ -488,9 +489,12 @@ NtfsCacheWriteBackRun(_In_ PDEVICE_OBJECT Owner,
     ASSERT(Owner != NULL);
     ASSERT(Block != NTFS_CACHE_EMPTY);
 
+    ASSERT(Limit > 0);
+    ASSERT(Limit <= NTFS_CACHE_WRITEBACK_RUN);
+    C_ASSERT(NTFS_CACHE_WRITEBACK_RUN <= (ULONG)-1 / NTFS_CACHE_BLOCK_SIZE);
     *Written = 0;
     Staged = (PUCHAR)ExAllocatePoolUninitialized(NonPagedPoolNx,
-                                                NTFS_CACHE_WRITEBACK_RUN * NTFS_CACHE_BLOCK_SIZE,
+                                                (SIZE_T)Limit * NTFS_CACHE_BLOCK_SIZE,
                                                 'CftN');
     if (!Staged)
     {
@@ -500,12 +504,13 @@ NtfsCacheWriteBackRun(_In_ PDEVICE_OBJECT Owner,
 
     NtfsCacheBeginWriteback(Owner, &Writer);
     ExAcquireFastMutex(&NtfsCacheMutex);
-    for (Count = 0; Count < NTFS_CACHE_WRITEBACK_RUN; Count++)
+    for (Count = 0; Count < Limit; Count++)
     {
         Slot = NtfsCacheProbe(Owner, Block + Count);
         if (!Slot || !Slot->Dirty || !Slot->Data)
             break;
-        RtlCopyMemory(Staged + Count * NTFS_CACHE_BLOCK_SIZE, Slot->Data, NTFS_CACHE_BLOCK_SIZE);
+        ASSERT(Count < NTFS_CACHE_WRITEBACK_RUN);
+        RtlCopyMemory(Staged + (SIZE_T)Count * NTFS_CACHE_BLOCK_SIZE, Slot->Data, NTFS_CACHE_BLOCK_SIZE);
         Generations[Count] = Slot->Generation;
     }
     if (Count != 0)
@@ -514,7 +519,7 @@ NtfsCacheWriteBackRun(_In_ PDEVICE_OBJECT Owner,
 
     if (Count != 0)
     {
-        ASSERT(Count <= NTFS_CACHE_WRITEBACK_RUN);
+        ASSERT(Count <= Limit);
         Status = WriteDisk(Owner, Block << NTFS_CACHE_BLOCK_SHIFT,
                            Count * NTFS_CACHE_BLOCK_SIZE, Staged);
         ExAcquireFastMutex(&NtfsCacheMutex);
@@ -665,6 +670,21 @@ NtfsCacheLazyWorker(_In_opt_ PVOID Parameter)
     KeSetEvent(&NtfsCacheLazyIdle, IO_NO_INCREMENT, FALSE);
 }
 
+static
+ULONG
+NtfsCacheRunLimit(_In_ PDEVICE_OBJECT Owner, _In_ ULONGLONG Block, _In_ ULONGLONG LastBlock)
+{
+    ASSERT(NtfsCacheMutex.Owner == KeGetCurrentThread());
+    ASSERT(Block <= LastBlock);
+    if (Block == LastBlock)
+        return 1;
+
+    NTFS_CACHE_SLOT* Next = NtfsCacheProbe(Owner, Block + 1);
+    if (!Next || !Next->Dirty)
+        return 1;
+    return (ULONG)min(LastBlock - Block + 1, NTFS_CACHE_WRITEBACK_RUN);
+}
+
 /* Commits anything held for [Offset, Offset + Length) so the caller may read
  * or write those bytes on the disk directly. */
 static
@@ -673,13 +693,11 @@ NtfsCacheFlushRange(_In_ PDEVICE_OBJECT Owner,
                     _In_ ULONGLONG Offset,
                     _In_ ULONG Length)
 {
-    NTSTATUS Status = STATUS_SUCCESS;
     ULONGLONG Block;
     ULONGLONG LastBlock;
 
     if (!NtfsCacheReady || !Length || NtfsCacheDirtyCount == 0)
         return STATUS_SUCCESS;
-
 
     Block = Offset >> NTFS_CACHE_BLOCK_SHIFT;
     LastBlock = (Offset + Length - 1) >> NTFS_CACHE_BLOCK_SHIFT;
@@ -691,26 +709,30 @@ NtfsCacheFlushRange(_In_ PDEVICE_OBJECT Owner,
         for (Index = 0; Index < NTFS_CACHE_SLOTS; Index++)
         {
             ULONGLONG Tag;
-            BOOLEAN Dirty;
+            ULONG Limit = 0;
+            ULONG Run;
 
             ExAcquireFastMutex(&NtfsCacheMutex);
             Tag = NtfsCacheSlots[Index].Tag;
-            Dirty = NtfsCacheSlots[Index].Dirty && NtfsCacheSlots[Index].Owner == Owner;
+            if (NtfsCacheSlots[Index].Dirty && NtfsCacheSlots[Index].Owner == Owner &&
+                Tag >= Block && Tag <= LastBlock)
+                Limit = NtfsCacheRunLimit(Owner, Tag, LastBlock);
             ExReleaseFastMutex(&NtfsCacheMutex);
-            if (!Dirty || Tag == NTFS_CACHE_EMPTY || Tag < Block || Tag > LastBlock)
+            if (!Limit)
                 continue;
 
-            NTSTATUS One = NtfsCacheWriteBackOne(Owner, Tag);
+            NTSTATUS One = NtfsCacheWriteBackRun(Owner, Tag, &Run, Limit);
             if (!NT_SUCCESS(One))
-                Status = One;
+                return One;
         }
-        return Status;
+        return STATUS_SUCCESS;
     }
 
     for (; Block <= LastBlock; Block++)
     {
         NTSTATUS One;
-        BOOLEAN Dirty;
+        ULONG Limit = 0;
+        ULONG Run;
 
         /* Nearly every block a large transfer walks is clean, and committing
          * one costs a staging buffer, so look before paying for it. */
@@ -719,17 +741,21 @@ NtfsCacheFlushRange(_In_ PDEVICE_OBJECT Owner,
 
             ExAcquireFastMutex(&NtfsCacheMutex);
             Slot = NtfsCacheProbe(Owner, Block);
-            Dirty = (Slot != NULL && Slot->Dirty);
+            if (Slot && Slot->Dirty)
+                Limit = NtfsCacheRunLimit(Owner, Block, LastBlock);
             ExReleaseFastMutex(&NtfsCacheMutex);
         }
-        if (!Dirty)
+        if (!Limit)
             continue;
 
-        One = NtfsCacheWriteBackOne(Owner, Block);
+        One = NtfsCacheWriteBackRun(Owner, Block, &Run, Limit);
+        ASSERT(Run <= Limit);
         if (!NT_SUCCESS(One))
-            Status = One;
+            return One;
+        if (Run)
+            Block += Run - 1;
     }
-    return Status;
+    return STATUS_SUCCESS;
 }
 
 /* TRUE when the whole block was served from memory. */
