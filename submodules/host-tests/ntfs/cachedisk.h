@@ -23,7 +23,13 @@ struct TEST_DISK
 
 extern "C" {
 
-LONG_PTR FASTCALL ObfReferenceObject(PVOID Object) { return ++((PDEVICE_OBJECT)Object)->ReferenceCount; }
+static ULONG References;
+
+LONG_PTR FASTCALL ObfReferenceObject(PVOID Object)
+{
+    ++References;
+    return ++((PDEVICE_OBJECT)Object)->ReferenceCount;
+}
 
 LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object)
 {
