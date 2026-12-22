@@ -134,7 +134,12 @@ START_TEST(TrayClockFont)
     if (!FinishTaskbarUpdates(Toolbar) || !Classic)
         return;
     ok(IsThemeActive(), "The visual style did not come back\n");
-    Font = (HFONT)SendMessageW(Toolbar, WM_GETFONT, 0, 0);
+    if (!SendMessageTimeoutW(Toolbar, WM_GETFONT, 0, 0, SMTO_ABORTIFHUNG, SYNC_TIMEOUT, &Done))
+    {
+        ok(0, "The taskbar buttons did not report their font: %lu\n", GetLastError());
+        return;
+    }
+    Font = (HFONT)Done;
     ok(Font != NULL, "The taskbar buttons have no font\n");
     ok(GdiIsHandleValid(Font), "The taskbar buttons use the deleted font %p\n", Font);
 }
