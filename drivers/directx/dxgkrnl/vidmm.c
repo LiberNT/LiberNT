@@ -686,6 +686,16 @@ VidMmSegmentPlacementLimit(
 }
 
 FORCEINLINE
+ULONGLONG
+VidMmSegmentUsableLimit(
+    _In_ CONST PDXGKRNL_SEGMENT Segment)
+{
+    ULONGLONG Limit = VidMmSegmentPlacementLimit(Segment);
+
+    return Limit - min(Limit, Segment->InvalidBytes);
+}
+
+FORCEINLINE
 BOOLEAN
 VidMmAllocationSupportsSegment(_In_ CONST PDXGKVMM_ALLOCATION Allocation, _In_ ULONG SegmentId)
 {
@@ -5313,6 +5323,117 @@ DxgkVidMmQueryUEFIFrameBufferRanges(
     }
 }
 
+static NTSTATUS
+DxgkpVidMmQueryInvalidRanges(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_SEGMENT Segment,
+    _In_ UINT Count)
+{
+    DXGKARG_QUERYADAPTERINFO QueryInfo;
+    DXGK_SEGMENTMEMORYSTATE MemoryState;
+    DXGK_MEMORYRANGE *Ranges;
+    NTSTATUS Status;
+    UINT Index;
+
+    PAGED_CODE();
+    ASSERT(Count != 0);
+    ASSERT(Segment->InvalidRanges == NULL);
+    ASSERT(Segment->NumInvalidRanges == 0);
+    ASSERT(Segment->InvalidBytes == 0);
+
+    if (Count > MAXLONG / sizeof(DXGKVMM_INVALID_RANGE))
+        return STATUS_INVALID_PARAMETER;
+    Ranges = ExAllocatePoolWithTag(NonPagedPool, Count * sizeof(*Ranges), TAG_VIDMM_SEGMENT);
+    if (Ranges == NULL)
+        return STATUS_NO_MEMORY;
+    Segment->InvalidRanges = ExAllocatePoolWithTag(NonPagedPool, Count * sizeof(*Segment->InvalidRanges), TAG_VIDMM_SEGMENT);
+    if (Segment->InvalidRanges == NULL)
+    {
+        ExFreePoolWithTag(Ranges, TAG_VIDMM_SEGMENT);
+        return STATUS_NO_MEMORY;
+    }
+    RtlZeroMemory(Ranges, Count * sizeof(*Ranges));
+    RtlZeroMemory(Segment->InvalidRanges, Count * sizeof(*Segment->InvalidRanges));
+
+    RtlZeroMemory(&MemoryState, sizeof(MemoryState));
+    MemoryState.DriverSegmentId = DxgkPostDisplayCoreUefiRangeSegment(Segment->SegmentId);
+    MemoryState.NumInvalidMemoryRanges = Count;
+    MemoryState.pMemoryRanges = Ranges;
+    RtlZeroMemory(&QueryInfo, sizeof(QueryInfo));
+    QueryInfo.Type = DXGKQAITYPE_SEGMENTMEMORYSTATE;
+    QueryInfo.pInputData = &MemoryState;
+    QueryInfo.InputDataSize = sizeof(MemoryState);
+
+    Status = Adapter->MiniportContext->InitData.s.DxgkDdiQueryAdapterInfo(Adapter->MiniportDeviceContext, &QueryInfo);
+    for (Index = 0; NT_SUCCESS(Status) && Index < Count; Index++)
+    {
+        if (Ranges[Index].SizeInBytes == 0 || Ranges[Index].SegmentOffset >= Segment->Size ||
+            Ranges[Index].SizeInBytes > Segment->Size - Ranges[Index].SegmentOffset)
+        {
+            Status = STATUS_INVALID_PARAMETER;
+            break;
+        }
+        Segment->InvalidRanges[Index].Range = Ranges[Index];
+        Segment->InvalidBytes += Ranges[Index].SizeInBytes;
+        DXGKRNL_TRACE("VidMm: segment %lu withholds invalid memory [0x%I64x,+0x%I64x)\n",
+                      Segment->SegmentId, (ULONGLONG)Ranges[Index].SegmentOffset, (ULONGLONG)Ranges[Index].SizeInBytes);
+    }
+    ExFreePoolWithTag(Ranges, TAG_VIDMM_SEGMENT);
+    if (!NT_SUCCESS(Status))
+    {
+        DXGKRNL_ERR("VidMm: segment %lu reports %u invalid memory ranges that cannot be used 0x%08lX\n",
+                    Segment->SegmentId, Count, Status);
+        return Status;
+    }
+    Segment->NumInvalidRanges = Count;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+DxgkpVidMmWithholdInvalidRanges(
+    _In_ PDXGMMS2_VIDMM_INTERFACE_V1 VidMm,
+    _Inout_ PDXGKRNL_SEGMENT Segment)
+{
+    DXGMMS2_VIDMM_RESERVE_INFO_V1 Info;
+    NTSTATUS Status;
+    UINT Index;
+
+    PAGED_CODE();
+    if (Segment->NumInvalidRanges != 0 && VidMm->ReserveFixedPlacement == NULL)
+        return STATUS_NOT_SUPPORTED;
+    for (Index = 0; Index < Segment->NumInvalidRanges; Index++)
+    {
+        PDXGKVMM_INVALID_RANGE Invalid = &Segment->InvalidRanges[Index];
+
+        ASSERT(!Invalid->Withheld);
+        RtlZeroMemory(&Info, sizeof(Info));
+        Info.Size = Invalid->Range.SizeInBytes;
+        Info.Alignment = 1;
+        Info.OwnerCookie = (ULONGLONG)(ULONG_PTR)Invalid;
+        Info.Flags = DXGMMS2_VIDMM_RANGE_PINNED;
+        Status = VidMm->ReserveFixedPlacement(VidMm->VidMmHandle, Segment->SegmentId - 1, Invalid->Range.SegmentOffset, &Info);
+        if (!NT_SUCCESS(Status))
+        {
+            DXGKRNL_ERR("VidMm: segment %lu invalid memory [0x%I64x,+0x%I64x) not withheld 0x%08lX\n", Segment->SegmentId,
+                        (ULONGLONG)Invalid->Range.SegmentOffset, (ULONGLONG)Invalid->Range.SizeInBytes, Status);
+            return Status;
+        }
+        Invalid->Withheld = TRUE;
+    }
+    return STATUS_SUCCESS;
+}
+
+static VOID
+DxgkpVidMmFreeInvalidRanges(
+    _Inout_ PDXGKRNL_SEGMENT Segment)
+{
+    if (Segment->InvalidRanges != NULL)
+        ExFreePoolWithTag(Segment->InvalidRanges, TAG_VIDMM_SEGMENT);
+    Segment->InvalidRanges = NULL;
+    Segment->NumInvalidRanges = 0;
+    Segment->InvalidBytes = 0;
+}
+
 /* ========================================================================
  * CPU host aperture
  *
@@ -6076,6 +6197,13 @@ DxgkVidMmInitializeAdapter(
                 goto FailSegmentInitialization;
         }
 
+        if (UsingSeg4 && ((DXGK_SEGMENTDESCRIPTOR4 *)(DescBuffer + i * DescStride))->NumInvalidMemoryRanges != 0)
+        {
+            Status = DxgkpVidMmQueryInvalidRanges(Adapter, Seg, ((DXGK_SEGMENTDESCRIPTOR4 *)(DescBuffer + i * DescStride))->NumInvalidMemoryRanges);
+            if (!NT_SUCCESS(Status))
+                goto FailSegmentInitialization;
+        }
+
         InitializeListHead(&Seg->AllocationList);
         RtlZeroMemory(&Seg->AllocationTree, sizeof(Seg->AllocationTree));
         ExInitializeFastMutex(&Seg->Lock);
@@ -6148,6 +6276,7 @@ FailSegmentInitialization:
 
         if (Seg->DummyPageVa != NULL)
             MmFreeContiguousMemory(Seg->DummyPageVa);
+        DxgkpVidMmFreeInvalidRanges(Seg);
         DxgkpVidMmFreeHostAperture(Seg);
     }
     ExFreePoolWithTag(Segments, TAG_VIDMM_SEGMENT);
@@ -6454,6 +6583,13 @@ DxgkpVidMmRetireOwnerLedger(
                                               Segments[i].UEFIFrameBufferCookies[Range]);
                 Segments[i].UEFIFrameBufferCookies[Range] = 0;
             }
+            for (Range = 0; Range < Segments[i].NumInvalidRanges; Range++)
+            {
+                if (!Segments[i].InvalidRanges[Range].Withheld)
+                    continue;
+                (VOID)VidMm->ReleasePlacement(VidMm->VidMmHandle, i, (ULONGLONG)(ULONG_PTR)&Segments[i].InvalidRanges[Range]);
+                Segments[i].InvalidRanges[Range].Withheld = FALSE;
+            }
             if (Segments[i].NullPageCookie != 0)
             {
                 (VOID)VidMm->ReleasePlacement(VidMm->VidMmHandle, i,
@@ -6563,6 +6699,7 @@ DxgkVidMmTeardownAdapter(
             Seg->DummyPageVa = NULL;
             Seg->DummyPage.QuadPart = 0;
         }
+        DxgkpVidMmFreeInvalidRanges(Seg);
         /* Every placement, and so every run, is gone by now. */
         DxgkpVidMmFreeHostAperture(Seg);
     }
@@ -18567,7 +18704,7 @@ DxgkpVidMmQueryGroupMaximum(
         if (VidMmSegmentBudgetGroup(Adapter, &Segments[Index]) ==
             RequestedGroup)
         {
-            PlacementLimit = VidMmSegmentPlacementLimit(&Segments[Index]);
+            PlacementLimit = VidMmSegmentUsableLimit(&Segments[Index]);
             if (VidMmSegmentIsAperture(&Segments[Index]))
                 DxgkpVidMmSaturatingAdd(&ApertureBytes, PlacementLimit);
             else
@@ -19450,6 +19587,8 @@ DxgkVidMmQuerySegmentStatistics(
     DXGK_SEGMENTFLAGS Flags;
     ULONGLONG ResidentBytes;
     ULONGLONG PlacementLimit;
+    ULONGLONG InvalidBytes;
+    ULONG InvalidCount;
     ULONG SegmentId;
     ULONG ResidentCount;
     BOOLEAN Aperture;
@@ -19466,7 +19605,9 @@ DxgkVidMmQuerySegmentStatistics(
     ExAcquireFastMutex(&Segment->Lock);
     SegmentId = Segment->SegmentId;
     Flags = Segment->Flags;
-    PlacementLimit = VidMmSegmentPlacementLimit(Segment);
+    PlacementLimit = VidMmSegmentUsableLimit(Segment);
+    InvalidBytes = Segment->InvalidBytes;
+    InvalidCount = Segment->NumInvalidRanges;
     Aperture = VidMmSegmentIsAperture(Segment);
     ExReleaseFastMutex(&Segment->Lock);
 
@@ -19482,8 +19623,10 @@ DxgkVidMmQuerySegmentStatistics(
         RtlZeroMemory(&Status, sizeof(Status));
         if (NT_SUCCESS(VidMm->QuerySegmentStatus(VidMm->VidMmHandle, SegmentIndex, &Status)))
         {
-            Information->BytesCommitted = Status.UsedSize;
-            Information->Memory.AllocsCommitted = Status.PlacementCount;
+            ASSERT(Status.UsedSize >= InvalidBytes);
+            ASSERT(Status.PlacementCount >= InvalidCount);
+            Information->BytesCommitted = Status.UsedSize - InvalidBytes;
+            Information->Memory.AllocsCommitted = Status.PlacementCount - InvalidCount;
         }
     }
 
@@ -19696,6 +19839,10 @@ DxgkVidMmPublishSegments(
             DPRINT1("DxgkVidMmPublishSegments: segment %lu rejected 0x%08lX\n", i, Status);
             return Status;
         }
+
+        Status = DxgkpVidMmWithholdInvalidRanges(VidMm, Seg);
+        if (!NT_SUCCESS(Status))
+            return Status;
 
         /*
          * Keep the firmware framebuffer out of the allocator until the
