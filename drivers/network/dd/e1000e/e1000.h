@@ -961,6 +961,11 @@ E1000ResetHardware(
     _In_ PE1000_ADAPTER Adapter
     );
 
+VOID
+E1000RestartQueues(
+    _In_ PE1000_ADAPTER Adapter
+    );
+
 NDIS_STATUS
 E1000SetupLink(
     _In_ PE1000_ADAPTER Adapter

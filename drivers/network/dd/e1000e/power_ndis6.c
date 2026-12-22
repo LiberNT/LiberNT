@@ -95,6 +95,9 @@ E1000PowerUp(
 
     E1000RestoreInterruptConfiguration(Adapter);
 
+    if (!Adapter->IsIgc)
+        E1000RestartQueues(Adapter);
+
     /* Restore link */
     Status = E1000SetupLink(Adapter);
     if (Status != NDIS_STATUS_SUCCESS)
