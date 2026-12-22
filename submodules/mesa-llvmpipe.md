@@ -20,78 +20,53 @@ notice does not relicense Mesa or LLVM.
 The source feed contains the Windows WGL, Raspberry Pi VC4/V3D D3DKMT and
 ARM64EC port changes. Fetch it before enabling a source build.
 
-## Enable and build
+## Building system images
 
-On AMD64 and ARM64, **Software Direct3D (Basic Render)** is on by default
-in Clang builds. For a source build, enable **LLVMpipe OpenGL and Lavapipe
-Vulkan** and **Build LLVMpipe from source** in the graphics menu.
-Use llvm-mingw Clang for source builds on AMD64, ARM64, i386 and RISC-V64.
-The system image owns the drivers regardless of their build origin.
+On amd64, i386, arm64 and riscv64, run the usual configure script and
+build the image. Preinstalled, BootCD and LiveCD images all include
+BasicRender. No graphics option or first-boot download is required.
+The ordinary build needs network access to populate its cache. It uses
+the Mesa feed for Vulkan headers and skips building LLVM for BasicRender.
+On Windows, install Git for Windows so `configure.cmd` can fetch missing
+headers, or run `scripts/feeds update mesa` from a POSIX shell first.
 
-### BasicRender release
+CMake downloads the [BasicRender 26.2.2-1 archives](https://github.com/LiberNT/LiberNT/releases/tag/basicrender-26.2.2-1)
+and checks the SHA-256 values pinned in `mesa-llvmpipe-payload.cmake`.
+Each ABI has one `mesa_swcore.dll` shared by four drivers.
 
-The shared stack uses its own `basicrender-<release>` tag in `LiberNT/LiberNT`.
-Publish `libernt-basicrender-<release>-<arch>.zip` from Mesa's `softgpu_prefab`
-target, never a graphics MSI. Use the same `MESA_PREFAB_RELEASE` for every ABI.
-The release identifier is independent of the legacy package revision.
+| Driver | API |
+| --- | --- |
+| `softgpud3d.dll` | Direct3D 10 and 11 |
+| `softgpud3d12.dll` | Direct3D 12 |
+| `mesa_llvmpipe.dll` | Desktop OpenGL and WGL |
+| `vulkan_lvp.dll` | Vulkan via Lavapipe |
 
-To test a published set, pass `-DBASICRENDER_RELEASE=<release>` and
-`-DBASICRENDER_SHA256_<arch>=<sha256>` for the native architecture. With
-WoW64 enabled also supply `-DBASICRENDER_SHA256_i386=<sha256>`. Both archives
-must identify that release and pass `swcore-v1` validation. Do not mix a
-release with local ZIPs or a source build. There is no default shared release
-until the archives are published and clean installations are verified.
+The archive also supplies `lvp_icd.json` and licenses. LiberNT builds
+`vulkan-1.dll`. WoW64 images use the same release's i386 archive in
+SysWOW64, with independent validation, registration and code integrity
+catalogue entries. The arm64 archive contains ARM64X drivers for native
+and emulated x64 applications. The legacy LLVMpipe archives lack the
+required `swcore-v1` layout.
 
-### Frozen LLVMpipe releases (current pins)
+### Testing another release
 
-`ENABLE_MESA_LLVMPIPE=ON` alone builds nothing from LLVM or Mesa. Configure
-downloads `libernt-mesa-llvmpipe-<release>-<arch>.zip` from the
-`mesa-llvmpipe-<release>` LiberNT GitHub release, verifies the SHA-256 pinned in
-`submodules/mesa-llvmpipe-payload.cmake`, and packages:
+Use Mesa's `softgpu_prefab` target with a single `MESA_PREFAB_RELEASE`
+for every ABI. The `basicrender-<release>` tag in `LiberNT/LiberNT` holds
+`libernt-basicrender-<release>-<arch>.zip` for each architecture.
 
-- `mesa_llvmpipe.dll`: an LLVMpipe-only WGL ICD registered as the `MSOGL`
-  fallback. On ARM64 it is an ARM64X image, so x64 applications under
-  emulation load the same file.
-- `vulkan_lvp.dll` and `lvp_icd.json`: the Lavapipe Vulkan ICD and manifest
-  for the in-tree `vulkan-1.dll`.
-- `softgpud3d.dll` and `softgpud3d12.dll`: the Direct3D 10/11 and Direct3D 12
-  user-mode drivers of the Microsoft Basic Render adapter, on LLVMpipe and
-  Lavapipe. The adapter's registration names them; without them, Direct3D
-  devices on Basic Render and WARP are refused.
-- The Mesa, LLVM and DirectX-Headers licenses in
-  `reactos/3rdParty/mesa-llvmpipe-licenses.zip`.
-
-AMD64 and ARM64 Clang images with `SOFTGPU_D3D_PAYLOAD` now include all
-four drivers, not just the desktop compositor's D3D11 driver. These older
-archives still contain separate implementations. No first-boot download
-is offered. The Mesa feed supplies headers for the system Vulkan loader.
+To override the pins, pass `-DBASICRENDER_RELEASE=<release>` and
+`-DBASICRENDER_SHA256_<arch>=<sha256>` for the native architecture.
+With WoW64 enabled also supply `-DBASICRENDER_SHA256_i386=<sha256>`.
+Both manifests must identify the selected release. Clear these overrides
+before switching to local archives or a source build.
 
 ### Local archives
 
-`MESA_LLVMPIPE_PAYLOAD=<zip>` uses a local archive instead of a download.
-
-With a `swcore-v1` payload, the image always includes `mesa_swcore.dll`,
-all four driver DLLs and `lvp_icd.json`. Setup does not offer a separate MSI.
-Only LiberNT builds and installs `vulkan-1.dll` in System32 and, when enabled,
-SysWOW64. Mesa provides the ICD, not the loader.
-
-For a native i386 Clang image, pass `-DSOFTGPU_D3D_PAYLOAD=ON` and
-`-DMESA_LLVMPIPE_PAYLOAD=/absolute/path/to/i386.zip`. Only a local
-`swcore-v1` package is accepted. There is no default i386 release pin.
-
-For RISC-V64, build `softgpu_sdk` in a Clang `riscv64` tree, then use
-Mesa's standalone RISC-V64 instructions to produce the shared ZIP.
-Set `MESA_LLVMPIPE_PAYLOAD` to its absolute path. This enables
-`SOFTGPU_D3D_PAYLOAD` by default for that local build without changing
-the published `26.2.2-2` pin. The legacy release lacks the Direct3D
-drivers and cannot substitute for the shared ZIP.
-
-For a WoW64 image, select the native shared package as usual and pass
-`-DMESA_LLVMPIPE_WOW64_PAYLOAD=/absolute/path/to/i386.zip` separately.
-The build validates the i386 package before staging its drivers and manifest
-in SysWOW64. It registers the 32-bit OpenGL ICD separately and includes
-both sets of DLLs in the code integrity catalogue. This option does not
-enable an instruction translator or supply an ARM64EC driver.
+Pass `-DMESA_LLVMPIPE_PAYLOAD=/absolute/path/to/native.zip` for the native
+`swcore-v1` archive. With WoW64 enabled, also specify
+`-DMESA_LLVMPIPE_WOW64_PAYLOAD=/absolute/path/to/i386.zip`.
+The build rejects an incomplete pair. Neither archive enables an
+instruction translator.
 
 For ARM64 with `ENABLE_FEX_ARM64EC=ON`, use an `arm64` shared package
 produced with `MESA_ARM64EC_BUILD_DIR` (see Mesa's `cmake/README.md`).
@@ -125,13 +100,13 @@ remove anything and is not a required step for clean installations.
 
 ### From source
 
-Use a Mesa feed containing `cmake/softgpu-sdk.cmake`. The hardware Gallium
-ICD is independent of the BasicRender build. Clear the native ZIP override
+Use llvm-mingw Clang and a Mesa feed containing `cmake/softgpu-sdk.cmake`. The hardware Gallium
+ICD is independent of the BasicRender build. Clear the release and ZIP overrides
 when switching an existing build directory to source:
 
 ```sh
-cmake -S . -B output-Clang-arm64-debug -DENABLE_MESA_LLVMPIPE=ON \
-  -DMESA_LLVMPIPE_FROM_SOURCE=ON -DMESA_LLVMPIPE_PAYLOAD=
+cmake -S . -B output-Clang-arm64-debug -UBASICRENDER_RELEASE \
+  -DMESA_LLVMPIPE_FROM_SOURCE=ON -UMESA_LLVMPIPE_PAYLOAD -UMESA_LLVMPIPE_WOW64_PAYLOAD
 cmake --build output-Clang-arm64-debug --target mesa-llvmpipe
 ```
 
@@ -144,7 +119,7 @@ job limit. The first build needs
 network access and several GB of free space. Required host tools are CMake 3.24+,
 Ninja, Bison 2.7+, Flex, glslangValidator, Python with Mako, packaging and
 PyYAML, and llvm-mingw.
-Disabled builds do not probe these optional dependencies or download LLVM.
+Prebuilt BasicRender packages do not require these generator tools.
 `MESA_BISON`, `MESA_FLEX`, and `MESA_PYTHON` select host generator tools.
 
 CMake builds static Windows LLVM **22.1.8** from its official, SHA-256-pinned
