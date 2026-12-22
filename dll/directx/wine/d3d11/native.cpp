@@ -273,6 +273,8 @@ public:
     IDXGIAdapter *adapter = NULL;
     D3DKMT_HANDLE km_adapter = 0;
     D3DKMT_HANDLE km_device = 0;
+    D3DKMT_HANDLE removal_fence = 0;
+    const volatile UINT64 *removal_value = NULL;
     HANDLE runtime_device = NULL;
     HMODULE umd = NULL;
     HMODULE runtime = NULL;
@@ -410,7 +412,9 @@ public:
     void ReclaimRetired(bool all = false);
     HRESULT OpenSharedResourceData(D3DKMT_OPENRESOURCE &open, const NativeSharedResourceData &data, REFIID iid, void **out);
     void Unimplemented(const char *method) { FIXME("Native D3D11 %s is not implemented.\n", method); operation_error = E_NOTIMPL; }
-    void BeginCall() { operation_error = removed.Reason(); }
+    void BeginCall() { operation_error = FAILED(removed.Reason()) ? DXGI_ERROR_DEVICE_REMOVED : S_OK; }
+    void WatchRemoval();
+    bool Lost(bool pending);
     D3D11_CONSERVATIVE_RASTERIZATION_TIER ConservativeRasterizationTier() const
     {
         if (feature_level < D3D_FEATURE_LEVEL_11_1) return D3D11_CONSERVATIVE_RASTERIZATION_NOT_SUPPORTED;
@@ -2387,10 +2391,11 @@ static void APIENTRY NativeSetError(D3D10DDI_HRTCORELAYER layer, HRESULT error)
 {
     NativeDevice *device = static_cast<NativeDevice *>(layer.handle);
     error = NativeDriverErrorToApi(error);
-    device->operation_error = error;
     if (FAILED(error) && error != DXGI_ERROR_WAS_STILL_DRAWING)
         WARN("Native UMD reported error %#lx.\n", error);
     if (NativeRemovedState::IsRemoval(error)) device->removed.Set(error);
+    /* A lost device stays lost, whatever the driver reports afterwards. */
+    device->operation_error = FAILED(device->removed.Reason()) ? DXGI_ERROR_DEVICE_REMOVED : error;
 }
 
 static HRESULT APIENTRY NativeQueryAdapter2(HANDLE handle, const D3DDDICB_QUERYADAPTERINFO2 *args)
@@ -2796,6 +2801,7 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     create.hAdapter = km_adapter;
     if (FAILED(hr = StatusToHresult(D3DKMTCreateDevice(&create)))) return hr;
     km_device = create.hDevice;
+    WatchRemoval();
     runtime = LoadLibraryW(L"d3dumdrt.dll");
     if (!runtime) return HRESULT_FROM_WIN32(GetLastError());
     typedef HRESULT (WINAPI *CreateCallbacks)(D3DKMT_HANDLE, D3DKMT_HANDLE, D3DDDI_DEVICECALLBACKS *, HANDLE *);
@@ -2981,6 +2987,11 @@ NativeDevice::~NativeDevice()
         if (FAILED(hr)) ERR("Native UMD retained runtime objects at device teardown: %#lx.\n", hr);
     }
     HeapFree(GetProcessHeap(), 0, driver_device_storage);
+    if (removal_fence)
+    {
+        D3DKMT_DESTROYSYNCHRONIZATIONOBJECT args = {removal_fence};
+        D3DKMTDestroySynchronizationObject(&args);
+    }
     if (km_device)
     {
         D3DKMT_DESTROYDEVICE args = {};
@@ -3169,6 +3180,27 @@ HRESULT STDMETHODCALLTYPE NativeDevice::SetPrivateData(REFGUID guid, UINT size, 
 HRESULT STDMETHODCALLTYPE NativeDevice::SetPrivateDataInterface(REFGUID guid, const IUnknown *object) { NativeLock guard(this); return private_data.Set(guid, sizeof(object), &object, const_cast<IUnknown *>(object)); }
 D3D_FEATURE_LEVEL STDMETHODCALLTYPE NativeDevice::GetFeatureLevel() { return feature_level; }
 UINT STDMETHODCALLTYPE NativeDevice::GetCreationFlags() { return flags; }
+/* The kernel signals the monitored fences of a lost device to the maximum value, so one read tells whether it is gone. */
+void NativeDevice::WatchRemoval()
+{
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 create = {};
+    create.hDevice = km_device;
+    create.Info.Type = D3DDDI_MONITORED_FENCE;
+    create.Info.Flags.NoGPUAccess = 1;
+    if (FAILED(StatusToHresult(D3DKMTCreateSynchronizationObject2(&create)))) return;
+    removal_fence = create.hSyncObject;
+    removal_value = static_cast<const volatile UINT64 *>(create.Info.MonitoredFence.FenceValueCPUVirtualAddress);
+}
+
+bool NativeDevice::Lost(bool pending)
+{
+    if (FAILED(removed.Reason())) return true;
+    /* An adapter without monitored fences is asked only while the caller has to wait. */
+    if (removal_value ? *removal_value != ~0ull : !pending) return false;
+    GetDeviceRemovedReason();
+    return FAILED(removed.Reason());
+}
+
 HRESULT STDMETHODCALLTYPE NativeDevice::GetDeviceRemovedReason()
 {
     NativeLock guard(this);
@@ -8239,6 +8271,7 @@ HRESULT STDMETHODCALLTYPE NativeContext::GetData(ID3D11Asynchronous *async, void
     bool pending = device->operation_error == DXGI_DDI_ERR_WASSTILLDRAWING || device->operation_error == DXGI_ERROR_WAS_STILL_DRAWING;
     if (!(flags & D3D11_ASYNC_GETDATA_DONOTFLUSH)) query->pending_polls = NATIVE_QUERY_FLUSH_REQUESTED;
     else if (pending && query->pending_polls < NATIVE_QUERY_POLLS_BEFORE_FLUSH) ++query->pending_polls;
+    if (!(flags & D3D11_ASYNC_GETDATA_DONOTFLUSH) && device->Lost(pending)) return DXGI_ERROR_DEVICE_REMOVED;
     return pending ? S_FALSE : device->operation_error;
 }
 
