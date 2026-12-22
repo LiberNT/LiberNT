@@ -1278,6 +1278,19 @@ BOOL WINAPI SetupUninstallOEMInfW( PCWSTR inf_file, DWORD flags, PVOID reserved 
         return FALSE;
     }
 
+    if (flags & SUOI_FORCEDELETE)
+    {
+        SYSTEM_INFO System;
+
+        GetNativeSystemInfo(&System);
+        if (System.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_INTEL &&
+            System.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_AMD64 &&
+            System.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_IA64)
+        {
+            flags &= ~SUOI_FORCEDELETE;
+        }
+    }
+
     if (!(flags & SUOI_FORCEDELETE) && SETUPAPI_IsInfInUse(inf_file))
     {
         SetLastError(ERROR_INF_IN_USE_BY_DEVICES);

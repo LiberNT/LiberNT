@@ -311,7 +311,7 @@ TestUnusedPackage(PCWSTR Inf, PCWSTR ReusedName)
 }
 
 static VOID
-TestFailedRemoval(PCWSTR Name)
+TestFailedRemoval(PCWSTR Name, BOOL ForceSupported)
 {
     WCHAR Path[MAX_PATH], Removed[MAX_PATH];
     HANDLE File;
@@ -326,13 +326,13 @@ TestFailedRemoval(PCWSTR Name)
 
     SetLastError(0xdeadbeef);
     ok(!SetupUninstallOEMInfW(Name, SUOI_FORCEDELETE, NULL), "An open INF was removed\n");
-    ok(GetLastError() == ERROR_SHARING_VIOLATION, "Error 0x%lx\n", GetLastError());
+    ok(GetLastError() == (ForceSupported ? ERROR_SHARING_VIOLATION : ERROR_INF_IN_USE_BY_DEVICES), "Error 0x%lx\n", GetLastError());
     CloseHandle(File);
     ok(GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES, "%ls is gone\n", Path);
 
     wcscpy(Removed, Name);
     wcscpy(wcsrchr(Removed, L'.'), L".---");
-    CheckInfPath(1, Removed, Name);
+    CheckInfPath(1, ForceSupported ? Removed : Name, Name);
 }
 
 static VOID
@@ -340,6 +340,13 @@ TestForcedRemoval(PCWSTR First, PCWSTR Second, BOOL Present)
 {
     WCHAR Name[MAX_PATH], Removed[MAX_PATH];
     HSWDEVICE Device;
+    SYSTEM_INFO System;
+    BOOL ForceSupported;
+
+    GetNativeSystemInfo(&System);
+    ForceSupported = System.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_INTEL ||
+                     System.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64 ||
+                     System.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_IA64;
 
     if (!Publish(First, Name))
     {
@@ -362,20 +369,36 @@ TestForcedRemoval(PCWSTR First, PCWSTR Second, BOOL Present)
     ok(!SetupUninstallOEMInfW(Name, 0, NULL), "The INF of a device was removed\n");
     ok(GetLastError() == ERROR_INF_IN_USE_BY_DEVICES, "Error 0x%lx\n", GetLastError());
     CheckInfPath(1, Name, Name);
-    TestFailedRemoval(Name);
+    TestFailedRemoval(Name, ForceSupported);
 
-    ok(SetupUninstallOEMInfW(Name, SUOI_FORCEDELETE, NULL), "Error 0x%lx\n", GetLastError());
-    wcscpy(Removed, Name);
-    wcscpy(wcsrchr(Removed, L'.'), L".---");
-    CheckInfPath(1, Removed, Name);
+    if (ForceSupported)
+    {
+        ok(SetupUninstallOEMInfW(Name, SUOI_FORCEDELETE, NULL), "Error 0x%lx\n", GetLastError());
+        wcscpy(Removed, Name);
+        wcscpy(wcsrchr(Removed, L'.'), L".---");
+        CheckInfPath(1, Removed, Name);
+    }
+    else
+    {
+        SetLastError(0xdeadbeef);
+        ok(!SetupUninstallOEMInfW(Name, SUOI_FORCEDELETE, NULL), "An in-use INF was removed\n");
+        ok(GetLastError() == ERROR_INF_IN_USE_BY_DEVICES, "Error 0x%lx\n", GetLastError());
+        CheckInfPath(1, Name, Name);
+        if (Present)
+            SwDeviceClose(Device);
+        UninstallDevice(1);
+        ok(SetupUninstallOEMInfW(Name, 0, NULL), "Error 0x%lx\n", GetLastError());
+    }
 
     TestUnusedPackage(Second, Name);
     TestUnusedPackage(First, Name);
-    CheckInfPath(1, Removed, Name);
-
-    if (Present)
-        SwDeviceClose(Device);
-    UninstallDevice(1);
+    if (ForceSupported)
+    {
+        CheckInfPath(1, Removed, Name);
+        if (Present)
+            SwDeviceClose(Device);
+        UninstallDevice(1);
+    }
 }
 
 START_TEST(PublishedInfReuse)
