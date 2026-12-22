@@ -22,12 +22,37 @@ typedef struct _NAME_BUFFER
     WCHAR Name[MAX_PATH];
 } NAME_BUFFER, *PNAME_BUFFER;
 
+/* the name has its server and share: \\server\share\file without one of the leading backslashes */
+static
+VOID
+CheckNames(
+    _In_ HANDLE File,
+    _In_z_ LPCWSTR Path)
+{
+    NAME_BUFFER Name;
+    WCHAR Final[MAX_PATH] = L"", Expected[MAX_PATH];
+    DWORD Length;
+
+    ZeroMemory(&Name, sizeof(Name));
+    ok(GetFileInformationByHandleEx(File, FileNameInfo, &Name, sizeof(Name)), "%ls: FileNameInfo failed: %lu\n", Path, GetLastError());
+    ok(Name.Info.FileNameLength == wcslen(Path + 1) * sizeof(WCHAR) && _wcsicmp(Name.Info.FileName, Path + 1) == 0,
+       "%ls: FileNameInfo \"%ls\", %lu bytes\n", Path, Name.Info.FileName, Name.Info.FileNameLength);
+
+    StringCchPrintfW(Expected, _countof(Expected), L"\\\\?\\UNC%s", Path + 1);
+    Length = GetFinalPathNameByHandleW(File, Final, _countof(Final), FILE_NAME_OPENED);
+    ok(Length == wcslen(Expected) && _wcsicmp(Final, Expected) == 0, "%ls: opened as \"%ls\", %lu, error %lu\n", Path, Final, Length, GetLastError());
+    Final[0] = 0;
+    if (Expected[wcslen(Expected) - 1] == L'\\')
+        Expected[wcslen(Expected) - 1] = 0;
+    Length = GetFinalPathNameByHandleW(File, Final, _countof(Final), FILE_NAME_NORMALIZED);
+    ok(Length == wcslen(Expected) && _wcsicmp(Final, Expected) == 0, "%ls: normalized to \"%ls\", %lu, error %lu\n", Path, Final, Length, GetLastError());
+}
+
 static
 VOID
 TestFile(
     _In_z_ LPCWSTR Root,
     _In_z_ LPCWSTR Relative,
-    _In_ LPCWSTR LeafName,
     _In_ DWORD ExpectedSize)
 {
     WCHAR Path[MAX_PATH];
@@ -36,7 +61,6 @@ TestFile(
     FILE_BASIC_INFO Basic;
     FILE_STANDARD_INFO Standard;
     FILE_ATTRIBUTE_TAG_INFO Tag;
-    NAME_BUFFER Name;
     DWORD Error;
     BOOL Result;
 
@@ -93,17 +117,7 @@ TestFile(
         ok(Standard.DeletePending == FALSE, "FileStandardInfo says delete pending\n");
     }
 
-    /* M1a: FileNameInfo is the name of the file, not the path */
-    ZeroMemory(&Name, sizeof(Name));
-    Result = GetFileInformationByHandleEx(File, FileNameInfo, &Name, sizeof(Name));
-    ok(Result != FALSE, "GetFileInformationByHandleEx(FileNameInfo) failed: %lu\n", GetLastError());
-    if (Result)
-    {
-        trace("%ls: FileNameInfo \"%.*ls\"\n", Relative, (int)(Name.Info.FileNameLength / sizeof(WCHAR)), Name.Info.FileName);
-        ok(Name.Info.FileNameLength == wcslen(LeafName) * sizeof(WCHAR), "FileNameInfo length %lu, expected %lu\n", Name.Info.FileNameLength, (DWORD)(wcslen(LeafName) * sizeof(WCHAR)));
-        ok(Name.Info.FileNameLength <= sizeof(Name.Name) && _wcsnicmp(Name.Info.FileName, LeafName, wcslen(LeafName)) == 0,
-           "FileNameInfo \"%ls\", expected \"%ls\"\n", Name.Info.FileName, LeafName);
-    }
+    CheckNames(File, Path);
 
     /* M1a: FileAttributeTagInfo */
     ZeroMemory(&Tag, sizeof(Tag));
@@ -148,6 +162,7 @@ TestDirectory(
     ok(Result != FALSE, "GetFileInformationByHandleEx(FileStandardInfo) on %ls failed: %lu\n", Display, GetLastError());
     if (Result)
         ok(Standard.Directory != FALSE, "%ls: FileStandardInfo.Directory is FALSE\n", Display);
+    CheckNames(Directory, Path);
 
     CloseHandle(Directory);
 }
@@ -218,10 +233,10 @@ START_TEST(UncGetFileInformationByHandle)
         return;
 
     /* M1a: files */
-    TestFile(Root, L"hello.txt", L"hello.txt", UNC_HELLO_SIZE);
-    TestFile(Root, L"with spaces.txt", L"with spaces.txt", UNC_SIZE_UNKNOWN);
-    TestFile(Root, L"random-1m.bin", L"random-1m.bin", UNC_RANDOM_1M_SIZE);
-    TestFile(Root, L"sub\\note.txt", L"note.txt", UNC_SIZE_UNKNOWN);
+    TestFile(Root, L"hello.txt", UNC_HELLO_SIZE);
+    TestFile(Root, L"with spaces.txt", UNC_SIZE_UNKNOWN);
+    TestFile(Root, L"random-1m.bin", UNC_RANDOM_1M_SIZE);
+    TestFile(Root, L"sub\\note.txt", UNC_SIZE_UNKNOWN);
 
     /* the file index: the server's, not the FCB's */
     TestFileIndex(Root);
@@ -232,4 +247,8 @@ START_TEST(UncGetFileInformationByHandle)
     ok(UncJoin(Path, _countof(Path), L"sub\\empty-dir"), "build the path of sub\\empty-dir\n");
     TestDirectory(L"sub\\empty-dir", Path);
     TestDirectory(L"share root", Root);
+    StringCchCatW(Path, _countof(Path), L"\\");
+    TestDirectory(L"sub\\empty-dir\\", Path);
+    StringCchPrintfW(Path, _countof(Path), L"%s\\", Root);
+    TestDirectory(L"share root\\", Path);
 }
