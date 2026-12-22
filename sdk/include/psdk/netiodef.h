@@ -8,13 +8,13 @@ extern "C" {
 #endif
 
 #include <basetsd.h>
-#include "ws2def.h"
-#include "ws2ipdef.h"
-#include "mswsockdef.h"
-#include "mstcpip.h"
-#include "nldef.h"
+#include <ws2def.h>
+#include <ws2ipdef.h>
+#include <mswsockdef.h>
+#include <mstcpip.h>
+#include <nldef.h>
 
-#include "ifdef.h"
+#include <ifdef.h>
 
 #ifndef ASSERT
 #define ASSERT(x) ((void)0)

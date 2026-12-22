@@ -11,6 +11,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+POBJECT_TYPE ExDesktopObjectType;
 static PROCESSINFO Process;
 static CLIENTINFO Client;
 static THREADINFO Thread;

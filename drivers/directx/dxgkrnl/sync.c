@@ -1178,14 +1178,14 @@ NTSTATUS
 DxgkSyncObjectReferenceKmdCpuEvent(
     _In_ D3DKMT_HANDLE Handle,
     _In_ PEPROCESS OwnerProcess,
-    _In_ PDXGKRNL_DEVICE Device,
+    _In_opt_ PDXGKRNL_DEVICE Device,
     _Out_ PDXGKRNL_SYNC_OBJECT *OutSyncObject,
     _Out_ PHANDLE OutKmdCpuEvent)
 {
     PDXGKRNL_SYNC_OBJECT SyncObj;
     NTSTATUS Status;
 
-    if (OwnerProcess == NULL || Device == NULL ||
+    if (OwnerProcess == NULL ||
         OutSyncObject == NULL || OutKmdCpuEvent == NULL)
     {
         return STATUS_INVALID_PARAMETER;
@@ -1197,7 +1197,8 @@ DxgkSyncObjectReferenceKmdCpuEvent(
                  Handle, OwnerProcess, &SyncObj);
     if (!NT_SUCCESS(Status))
         return Status;
-    if (SyncObj->Device != Device ||
+    if (SyncObj->Device == NULL ||
+        (Device != NULL && SyncObj->Device != Device) ||
         SyncObj->PublicType != D3DDDI_CPU_NOTIFICATION ||
         !SyncObj->Flags.SignalByKmd ||
         !ExAcquireRundownProtection(&SyncObj->KmdCpuEventRundown))
@@ -1738,6 +1739,7 @@ DxgkSyncObjectAttachMonitoredPage(
     }
 #endif
 
+    ASSERT(!Flags.NoGPUAccess || SyncObj->MonitoredValueGpuVa == 0);
     *UserVa = SyncObj->MonitoredValueUserVa;
     if (GpuVa != NULL)
         *GpuVa = SyncObj->MonitoredValueGpuVa;
@@ -1893,29 +1895,15 @@ DxgkpCreateSynchronizationObjectInternal(
     }
     /*
      * NoGPUAccess says the fence value gets no GPU-visible address, so nothing
-     * on the GPU can read or write it.  Two combinations that asks for are
-     * contradictory, and Windows refuses both:
-     *
-     *   Shared -- a shared fence exists so another device can wait on it, and a
-     *   device waits on the GPU side.  Sharing a fence no GPU can see hands the
-     *   opener something it can only ever poll from the CPU, which is not what
-     *   the caller asked for and not what it will get told.
+     * on the GPU can read or write it.
      *
      *   Periodic -- a periodic fence is advanced by the display hardware on its
      *   own vblank cadence.  That advance is a GPU-side write, so a periodic
      *   fence with no GPU access has nothing to move it and would sit at its
      *   initial value forever while looking healthy.
-     *
-     * Both used to be accepted here, which is worse than refusing: the caller
-     * gets an object that behaves plausibly until something waits on it.
      */
-    if (Info->Flags.NoGPUAccess)
-    {
-        if (Info->Type == D3DDDI_PERIODIC_MONITORED_FENCE)
-            return STATUS_INVALID_PARAMETER;
-        if (Info->Type == D3DDDI_MONITORED_FENCE && Info->Flags.Shared)
-            return STATUS_INVALID_PARAMETER;
-    }
+    if (Info->Flags.NoGPUAccess && Info->Type == D3DDDI_PERIODIC_MONITORED_FENCE)
+        return STATUS_INVALID_PARAMETER;
     Status = DxgkReferenceOwnedDeviceByHandle(hDevice, PsGetCurrentProcess(), &Adapter, &Device);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -3251,6 +3239,47 @@ DxgkpSyncObjectPublishRetiredFence(
 
 VOID
 NTAPI
+DxgkTdrResetDeviceSynchronizationObjects(
+    _In_ PDXGKRNL_DEVICE Device)
+{
+    PLIST_ENTRY SyncLink;
+
+    PAGED_CODE();
+    ASSERT(Device != NULL);
+
+    ExAcquireFastMutex(&Device->DeviceMutex);
+    for (SyncLink = Device->SyncObjListHead.Flink; SyncLink != &Device->SyncObjListHead; SyncLink = SyncLink->Flink)
+    {
+        PDXGKRNL_SYNC_OBJECT SyncObj = CONTAINING_RECORD(SyncLink, DXGKRNL_SYNC_OBJECT, DeviceSyncObjListEntry);
+        PDXGKRNL_SYNC_OBJECT State = DxgkpSyncResolveShared(SyncObj);
+
+        ASSERT(State != NULL);
+        ASSERT(SyncObj->Device == Device);
+        InterlockedExchange(&SyncObj->TdrAffected, 1);
+        InterlockedExchange(&State->TdrAffected, 1);
+        if (State->MonitoredValueKernelVa != NULL && !State->Flags.NoSignal && !State->Flags.NoSignalMaxValueOnTdr)
+        {
+            (VOID)DxgkpSyncObjectPublishRetiredFence(State, (UINT64)-1);
+        }
+        else
+        {
+            KeSetEvent(&State->CpuEvent, IO_NO_INCREMENT, FALSE);
+            if (SyncObj->PublicType == D3DDDI_CPU_NOTIFICATION &&
+                SyncObj->CpuNotificationEvent != NULL
+#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
+                && !SyncObj->Flags.SignalByKmd
+#endif
+                )
+                KeSetEvent(SyncObj->CpuNotificationEvent, IO_NO_INCREMENT, FALSE);
+        }
+    }
+    DxgkSyncObjectCancelDeviceWaits(Device, STATUS_DEVICE_REMOVED, TRUE);
+    ExReleaseFastMutex(&Device->DeviceMutex);
+    DxgkContextOrderWakeDevice(Device);
+}
+
+VOID
+NTAPI
 DxgkTdrResetAdapterSynchronizationObjects(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
@@ -3264,38 +3293,9 @@ DxgkTdrResetAdapterSynchronizationObjects(
     for (DeviceLink = Adapter->DeviceListHead.Flink; DeviceLink != &Adapter->DeviceListHead; DeviceLink = DeviceLink->Flink)
     {
         PDXGKRNL_DEVICE Device = CONTAINING_RECORD(DeviceLink, DXGKRNL_DEVICE, DeviceListEntry);
-        PLIST_ENTRY SyncLink;
 
         DxgkDeviceSetExecutionState(Device, D3DKMT_DEVICEEXECUTION_RESET);
-        ExAcquireFastMutex(&Device->DeviceMutex);
-        for (SyncLink = Device->SyncObjListHead.Flink; SyncLink != &Device->SyncObjListHead; SyncLink = SyncLink->Flink)
-        {
-            PDXGKRNL_SYNC_OBJECT SyncObj = CONTAINING_RECORD(SyncLink, DXGKRNL_SYNC_OBJECT, DeviceSyncObjListEntry);
-            PDXGKRNL_SYNC_OBJECT State = DxgkpSyncResolveShared(SyncObj);
-
-            ASSERT(State != NULL);
-            ASSERT(SyncObj->Device == Device);
-            InterlockedExchange(&SyncObj->TdrAffected, 1);
-            InterlockedExchange(&State->TdrAffected, 1);
-            if (State->MonitoredValueKernelVa != NULL && !State->Flags.NoSignal && !State->Flags.NoSignalMaxValueOnTdr)
-            {
-                (VOID)DxgkpSyncObjectPublishRetiredFence(State, (UINT64)-1);
-            }
-            else
-            {
-                KeSetEvent(&State->CpuEvent, IO_NO_INCREMENT, FALSE);
-                if (SyncObj->PublicType == D3DDDI_CPU_NOTIFICATION &&
-                    SyncObj->CpuNotificationEvent != NULL
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
-                    && !SyncObj->Flags.SignalByKmd
-#endif
-                    )
-                    KeSetEvent(SyncObj->CpuNotificationEvent, IO_NO_INCREMENT, FALSE);
-            }
-        }
-        DxgkSyncObjectCancelDeviceWaits(Device, STATUS_DEVICE_REMOVED, TRUE);
-        ExReleaseFastMutex(&Device->DeviceMutex);
-        DxgkContextOrderWakeDevice(Device);
+        DxgkTdrResetDeviceSynchronizationObjects(Device);
     }
     KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
 }
@@ -3549,6 +3549,50 @@ DxgkSyncObjectReleaseTrackedSignal(
     DxgkpDereferenceSyncObject(SyncObj);
 }
 
+static VOID
+DxgkpSyncRefreshFromPage(
+    _In_ PDXGKRNL_SYNC_OBJECT Object)
+{
+#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+    if (InterlockedCompareExchange(&Object->Destroying, 0, 0) == 0 &&
+        ExAcquireRundownProtection(&Object->MonitoredInterruptRundown))
+    {
+        if (Object->MonitoredValueKernelVa != NULL &&
+            !Object->Flags.NoSignal)
+        {
+            UINT64 ObservedValue;
+
+            KeMemoryBarrier();
+            ObservedValue = (UINT64)InterlockedCompareExchange64(
+                                (volatile LONG64 *)Object->MonitoredValueKernelVa, 0, 0);
+            if (ObservedValue > (UINT64)InterlockedCompareExchange64(&Object->FenceValue, 0, 0))
+                (VOID)DxgkpSyncObjectPublishRetiredFence(Object, ObservedValue);
+        }
+        ExReleaseRundownProtection(&Object->MonitoredInterruptRundown);
+    }
+#else
+    UNREFERENCED_PARAMETER(Object);
+#endif
+}
+
+static BOOLEAN
+DxgkpCpuWaitReached(
+    _In_ const DXGKRNL_CPU_WAIT_REQUEST *Request,
+    _In_ BOOLEAN WaitAny)
+{
+    ULONG Index;
+
+    ASSERT(Request->ObjectCount != 0);
+    for (Index = 0; Index < Request->ObjectCount; ++Index)
+    {
+        const BOOLEAN Reached = (UINT64)InterlockedCompareExchange64(&Request->Objects[Index]->FenceValue, 0, 0) >= Request->Targets[Index].TargetValue;
+
+        if (Reached == WaitAny)
+            return WaitAny;
+    }
+    return !WaitAny;
+}
+
 NTSTATUS
 NTAPI
 DxgkSyncObjectCpuWaitBatch(
@@ -3605,27 +3649,18 @@ DxgkSyncObjectCpuWaitBatch(
     Request->ObjectCount = ObjectCount;
     for (Index = 0; Index < ObjectCount; ++Index)
     {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
-        if (InterlockedCompareExchange(&Request->Objects[Index]->Destroying, 0, 0) == 0 &&
-            ExAcquireRundownProtection(&Request->Objects[Index]->MonitoredInterruptRundown))
-        {
-            if (Request->Objects[Index]->MonitoredValueKernelVa != NULL &&
-                !Request->Objects[Index]->Flags.NoSignal)
-            {
-                UINT64 ObservedValue;
-
-                KeMemoryBarrier();
-                ObservedValue = (UINT64)InterlockedCompareExchange64(
-                                    (volatile LONG64 *)Request->Objects[Index]->MonitoredValueKernelVa, 0, 0);
-                if (ObservedValue > (UINT64)InterlockedCompareExchange64(&Request->Objects[Index]->FenceValue, 0, 0))
-                    (VOID)DxgkpSyncObjectPublishRetiredFence(Request->Objects[Index], ObservedValue);
-            }
-            ExReleaseRundownProtection(&Request->Objects[Index]->MonitoredInterruptRundown);
-        }
-#endif
+        DxgkpSyncRefreshFromPage(Request->Objects[Index]);
         Request->Targets[Index].Object = Request->Objects[Index];
         Request->Targets[Index].FenceValue = &Request->Objects[Index]->FenceValue;
         Request->Targets[Index].TargetValue = FenceValues[Index];
+    }
+    /* The fences of a lost device read the maximum value: a wait they satisfy succeeds, only a wait that would block is refused. */
+    if (DxgkpCpuWaitReached(Request, WaitAny))
+    {
+        if (Request->EventObjectReferenced)
+            KeSetEvent(Request->CompletionEvent, IO_NO_INCREMENT, FALSE);
+        DxgkpCpuWaitRequestDereference(Request);
+        return STATUS_SUCCESS;
     }
     ExInitializeWorkItem(&Request->CleanupWorkItem, DxgkpCpuWaitCleanupWorker, Request);
     DxgkSyncWaitCoreInitializeRequest(&Request->CoreRequest, Request->Targets, ObjectCount, WaitAny, DxgkpCpuWaitAdmission, DxgkpCpuWaitComplete, Request);
@@ -3678,6 +3713,118 @@ DxgkSyncObjectCpuWaitBatch(
         Status = Request->CoreRequest.CompletionStatus;
     DxgkpCpuWaitRequestDereference(Request);
     return Status;
+}
+
+NTSTATUS
+NTAPI
+DxgkSyncObjectReferenceUpdateFence(
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ D3DKMT_HANDLE hSyncObject,
+    _In_ BOOLEAN Wait,
+    _Outptr_ PVOID *Object)
+{
+    PDXGKRNL_SYNC_OBJECT Signal;
+    PDXGKRNL_SYNC_OBJECT Waited;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Device != NULL);
+    ASSERT(Object != NULL);
+    *Object = NULL;
+    Status = DxgkpReferenceMonitoredFenceArray(Device, &hSyncObject, 1, TRUE, &Signal);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Wait)
+    {
+        Status = DxgkpReferenceMonitoredFenceArray(Device, &hSyncObject, 1, FALSE, &Waited);
+        if (!NT_SUCCESS(Status))
+        {
+            DxgkpDereferenceSyncObject(Signal);
+            return Status;
+        }
+        ASSERT(Waited == Signal);
+        DxgkpDereferenceSyncObject(Waited);
+    }
+    *Object = Signal;
+    return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+DxgkSyncObjectDereferenceUpdateFence(
+    _In_ PVOID Object)
+{
+    PAGED_CODE();
+    ASSERT(Object != NULL);
+    DxgkpDereferenceSyncObject((PDXGKRNL_SYNC_OBJECT)Object);
+}
+
+NTSTATUS
+NTAPI
+DxgkSyncObjectSignalUpdateFence(
+    _In_ PVOID Object,
+    _In_ UINT64 FenceValue)
+{
+    PDXGKRNL_SYNC_OBJECT Objects[1];
+
+    PAGED_CODE();
+    ASSERT(Object != NULL);
+    Objects[0] = (PDXGKRNL_SYNC_OBJECT)Object;
+    if ((UINT64)InterlockedCompareExchange64(&Objects[0]->FenceValue, 0, 0) >= FenceValue)
+        return STATUS_SUCCESS;
+    return DxgkSyncPublishFenceBatch(Objects, &FenceValue, 1, FALSE, TRUE);
+}
+
+static NTSTATUS
+NTAPI
+DxgkpFenceWaitAdmission(
+    _In_ PDXGK_SYNC_WAIT_CORE_REQUEST CoreRequest,
+    _In_opt_ PVOID Context)
+{
+    PDXGKRNL_FENCE_WAIT Wait = CONTAINING_RECORD(CoreRequest, DXGKRNL_FENCE_WAIT, CoreRequest);
+    PDXGKRNL_SYNC_OBJECT Object = Wait->Object;
+
+    UNREFERENCED_PARAMETER(Context);
+    ASSERT(Wait->Device != NULL);
+    ASSERT(Object != NULL);
+    if (InterlockedCompareExchange(&Wait->Device->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&Wait->Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE)
+        return STATUS_DEVICE_REMOVED;
+    if (InterlockedCompareExchange(&Object->Destroying, 0, 0) != 0)
+        return STATUS_DELETE_PENDING;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+DxgkSyncObjectArmFenceWait(
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ PVOID Object,
+    _In_ UINT64 FenceValue,
+    _Out_ PDXGKRNL_FENCE_WAIT Wait,
+    _In_ PDXGK_SYNC_WAIT_CORE_COMPLETION CompletionRoutine,
+    _In_opt_ PVOID CompletionContext,
+    _Out_ PBOOLEAN Reached)
+{
+    PDXGKRNL_SYNC_OBJECT Fence = Object;
+
+    PAGED_CODE();
+    ASSERT(Device != NULL);
+    ASSERT(Fence != NULL);
+    ASSERT(Wait != NULL);
+    ASSERT(CompletionRoutine != NULL);
+    ASSERT(Reached != NULL);
+    RtlZeroMemory(Wait, sizeof(*Wait));
+    DxgkpSyncRefreshFromPage(Fence);
+    *Reached = (UINT64)InterlockedCompareExchange64(&Fence->FenceValue, 0, 0) >= FenceValue;
+    if (*Reached)
+        return STATUS_SUCCESS;
+    Wait->Device = Device;
+    Wait->Object = Fence;
+    Wait->Target.Object = Fence;
+    Wait->Target.FenceValue = &Fence->FenceValue;
+    Wait->Target.TargetValue = FenceValue;
+    DxgkSyncWaitCoreInitializeRequest(&Wait->CoreRequest, &Wait->Target, 1, FALSE, DxgkpFenceWaitAdmission, CompletionRoutine, CompletionContext);
+    return DxgkSyncWaitCoreRegister(&Device->SyncWaitRegistry, &Wait->CoreRequest);
 }
 
 VOID

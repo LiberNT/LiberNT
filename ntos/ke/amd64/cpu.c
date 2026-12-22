@@ -614,6 +614,7 @@ KiSaveProcessorControlState(
     ProcessorState->SpecialRegisters.KernelDr3 = __readdr(3);
     ProcessorState->SpecialRegisters.KernelDr6 = __readdr(6);
     ProcessorState->SpecialRegisters.KernelDr7 = __readdr(7);
+    __writedr(7, 0);
 
     __sgdt(&ProcessorState->SpecialRegisters.Gdtr.Limit);
     __sldt(&ProcessorState->SpecialRegisters.Ldtr);
@@ -714,18 +715,9 @@ void _mm_clflushopt(void const *);
 #pragma intrinsic(_mm_clflushopt)
 #endif
 
-static
-VOID
-KiFlushCacheLineUnordered(
-    _In_ PVOID Address)
-{
 #if defined(__GNUC__)
-    __asm__ __volatile__(".byte 0x66; clflush %0" : "+m"(*(volatile CHAR *)Address));
-#else
-    _mm_clflushopt(Address);
+__attribute__((__target__("clflushopt")))
 #endif
-}
-
 VOID
 FASTCALL
 KeInvalidateRangeAllCaches(
@@ -763,7 +755,7 @@ KeInvalidateRangeAllCaches(
     do
     {
         if (Unordered)
-            KiFlushCacheLineUnordered((PVOID)Address);
+            _mm_clflushopt((PVOID)Address);
         else
             _mm_clflush((PVOID)Address);
         Address += CacheLineSize;

@@ -66,6 +66,7 @@ extern void func_syncshare(void);
 extern void func_stubparity(void);
 extern void func_badptr(void);
 extern void func_ctxflags(void);
+extern void func_device_error(void);
 extern void func_eventcancel(void);
 extern void func_scheduling(void);
 extern void func_native11(void);
@@ -105,6 +106,7 @@ extern void func_public27(void);
 extern void func_cle(void);
 extern void func_v3dsmoke(void);
 extern void func_soft_icd(void);
+extern void func_soft_core(void);
 #ifdef REACTOS_D3DKMT_VC4KMT_TEST
 extern void func_vc4kmt_smoke(void);
 #endif
@@ -176,6 +178,7 @@ const struct test winetest_testlist[] =
     { "stubparity",    func_stubparity },
     { "badptr",        func_badptr },
     { "ctxflags",      func_ctxflags },
+    { "device_error",  func_device_error },
     { "eventcancel",   func_eventcancel },
     { "scheduling",    func_scheduling },
     { "native11",      func_native11 },
@@ -215,6 +218,7 @@ const struct test winetest_testlist[] =
     { "cle",           func_cle },
     { "v3dsmoke",      func_v3dsmoke },
     { "soft_icd",      func_soft_icd },
+    { "soft_core",     func_soft_core },
 #ifdef REACTOS_D3DKMT_VC4KMT_TEST
     { "vc4kmt_smoke",  func_vc4kmt_smoke },
 #endif

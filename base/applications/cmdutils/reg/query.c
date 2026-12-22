@@ -29,7 +29,17 @@ static const WCHAR *reg_type_to_wchar(DWORD type)
             return type_rels[i].name;
     }
 
-    return NULL;
+    switch (type)
+    {
+        case REG_LINK:
+            return L"REG_LINK";
+        case REG_RESOURCE_LIST:
+            return L"REG_RESOURCE_LIST";
+        case REG_FULL_RESOURCE_DESCRIPTOR:
+            return L"REG_FULL_RESOURCE_DESCRIPTOR";
+        default:
+            return L"REG_NONE";
+    }
 }
 
 static const WCHAR *multi_separator = L"\\0";
@@ -51,8 +61,7 @@ static WCHAR *reg_data_to_wchar(DWORD type, const BYTE *src, DWORD size_bytes)
             buffer[len] = 0;
             break;
         }
-        case REG_NONE:
-        case REG_BINARY:
+        default:
         {
             WCHAR *ptr;
 
@@ -75,18 +84,26 @@ static WCHAR *reg_data_to_wchar(DWORD type, const BYTE *src, DWORD size_bytes)
         case REG_DWORD_BIG_ENDIAN:
         {
             const int zero_x_dword = 10;
+            DWORD value = 0;
 
             buffer = malloc((zero_x_dword + 1) * sizeof(WCHAR));
-            swprintf(buffer, zero_x_dword + 1, L"0x%x", *(DWORD *)src);
+            memcpy(&value, src, min(size_bytes, sizeof(value)));
+            buffer[0] = 0;
+            if (size_bytes)
+                swprintf(buffer, zero_x_dword + 1, L"0x%x", value);
             break;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case REG_QWORD:
         {
             const int zero_x_qword = 18;
+            ULONGLONG value = 0;
 
             buffer = malloc((zero_x_qword + 1) * sizeof(WCHAR));
-            swprintf(buffer, zero_x_qword + 1, L"0x%I64x", *(ULONGLONG *)src);
+            memcpy(&value, src, min(size_bytes, sizeof(value)));
+            buffer[0] = 0;
+            if (size_bytes)
+                swprintf(buffer, zero_x_qword + 1, L"0x%I64x", value);
             break;
         }
 #endif
@@ -200,6 +217,9 @@ static int query_value(HKEY hkey, WCHAR *value_name, WCHAR *path, BOOL recurse)
         {
             if (value_name && *value_name)
             {
+#ifdef __LIBERNT__
+                output_string(newlineW);
+#endif
                 output_message(STRING_VALUE_NONEXIST);
                 return 1;
             }

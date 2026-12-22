@@ -48,8 +48,16 @@ capture_caption(HWND Window, DWORD *Pixels, int Height)
     HDC WindowDc, MemDc;
     HBITMAP Bitmap, Old;
     DWORD *Bits = NULL;
-    BOOL Result = FALSE;
+    BOOL Result = FALSE, Composed = FALSE;
+    RECT Rect = { 0 };
 
+    /* DWM draws the caption of a composed window, only the screen shows it. */
+    if (SUCCEEDED(DwmIsCompositionEnabled(&Composed)) && Composed)
+    {
+        GetWindowRect(Window, &Rect);
+        DwmFlush();
+        DwmFlush();
+    }
     ZeroMemory(&Info, sizeof(Info));
     Info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     Info.bmiHeader.biWidth = CAPTURE_WIDTH;
@@ -58,13 +66,13 @@ capture_caption(HWND Window, DWORD *Pixels, int Height)
     Info.bmiHeader.biBitCount = 32;
     Info.bmiHeader.biCompression = BI_RGB;
 
-    WindowDc = GetWindowDC(Window);
+    WindowDc = Composed ? GetDC(NULL) : GetWindowDC(Window);
     MemDc = CreateCompatibleDC(WindowDc);
     Bitmap = CreateDIBSection(WindowDc, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
     if (WindowDc && MemDc && Bitmap)
     {
         Old = SelectObject(MemDc, Bitmap);
-        Result = BitBlt(MemDc, 0, 0, CAPTURE_WIDTH, Height, WindowDc, 0, 0, SRCCOPY);
+        Result = BitBlt(MemDc, 0, 0, CAPTURE_WIDTH, Height, WindowDc, Rect.left, Rect.top, SRCCOPY);
         GdiFlush();
         CopyMemory(Pixels, Bits, CAPTURE_WIDTH * Height * sizeof(DWORD));
         SelectObject(MemDc, Old);
@@ -74,7 +82,7 @@ capture_caption(HWND Window, DWORD *Pixels, int Height)
     if (MemDc)
         DeleteDC(MemDc);
     if (WindowDc)
-        ReleaseDC(Window, WindowDc);
+        ReleaseDC(Composed ? NULL : Window, WindowDc);
     return Result;
 }
 
@@ -266,6 +274,55 @@ START_TEST(ToolWindowCaption)
         ok(Top >= 0, "tool window caption text was not painted\n");
         text_rows(EmptyScreen, TextScreen, Height, &Top, &Bottom);
         ok(Top >= 0, "tool window caption text was not composed to the screen\n");
+        HeapFree(GetProcessHeap(), 0, Pixels);
+    }
+    DestroyWindow(Window);
+}
+
+START_TEST(ScreenCaption)
+{
+    HWND Window;
+    RECT WindowRect;
+    POINT ClientOrigin = { 0, 0 };
+    DWORD *Pixels;
+    int Height, Top, Bottom;
+
+    if (!IsThemeActive())
+    {
+        skip("Visual styles are not active\n");
+        return;
+    }
+
+    Window = CreateWindowExW(WS_EX_TOPMOST, L"STATIC", L"", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                             60, 60, 360, 160, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (!Window)
+        return;
+    SetForegroundWindow(Window);
+
+    GetWindowRect(Window, &WindowRect);
+    ClientToScreen(Window, &ClientOrigin);
+    Height = ClientOrigin.y - WindowRect.top;
+    ok(Height > 0 && Height < 100, "unexpected caption band height %d\n", Height);
+    if (Height <= 0 || Height >= 100)
+    {
+        DestroyWindow(Window);
+        return;
+    }
+
+    Pixels = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 4 * CAPTURE_WIDTH * Height * sizeof(DWORD));
+    ok(Pixels != NULL, "HeapAlloc failed\n");
+    if (Pixels)
+    {
+        DWORD *EmptySurface = Pixels, *EmptyScreen = Pixels + CAPTURE_WIDTH * Height;
+        DWORD *TextSurface = EmptyScreen + CAPTURE_WIDTH * Height, *TextScreen = TextSurface + CAPTURE_WIDTH * Height;
+        BOOL Composited = FALSE;
+
+        DwmIsCompositionEnabled(&Composited);
+        compose_title(Window, L"", EmptySurface, EmptyScreen, Height);
+        compose_title(Window, L"oooo", TextSurface, TextScreen, Height);
+        text_rows(EmptyScreen, TextScreen, Height, &Top, &Bottom);
+        ok(Top >= 0, "caption text is not on the screen, composition %d\n", Composited);
         HeapFree(GetProcessHeap(), 0, Pixels);
     }
     DestroyWindow(Window);
@@ -517,7 +574,7 @@ static BOOL is_task_manager(HWND window)
 
     name = wcsrchr(image, L'\\');
     name = name ? name + 1 : image;
-    return !lstrcmpiW(name, L"taskmgr.exe") || !lstrcmpiW(name, L"taskmgr11.exe");
+    return !lstrcmpiW(name, L"taskmgr.exe");
 }
 
 static HWND foreground_root(void)

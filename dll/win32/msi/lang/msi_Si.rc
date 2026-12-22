@@ -31,7 +31,7 @@ STRINGTABLE
     13 "manjkajoč omrežni pogon za namestitev funkcijo"
     14 "funkcija z:"
     15 "izberite mapo, ki vsebuje %s"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     34 "LiberNT Installer Package"
     35 "LiberNT Installer Patch"
     36 "&Install"

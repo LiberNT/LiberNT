@@ -1,662 +1,1162 @@
 /*
- * PROJECT:     ReactOS FC Command
+ * PROJECT:     LiberNT File Compare Utility
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Comparing files
- * COPYRIGHT:   Copyright 2021 Katayama Hirofumi MZ <katayama.hirofumi.mz@gmail.com>
+ * PURPOSE:     Compare two files or sets of files and show where they differ
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ *              Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
-#include "fc.h"
+#include <assert.h>
+#include <limits.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
 
-#ifdef __REACTOS__
-#include <conutils.h>
-#else
-#include "conutils_noros.h"
-#endif
-#include <strsafe.h>
-#include <shlwapi.h>
+#include <windef.h>
+#include <winbase.h>
+#include <wincon.h>
+#include <winnls.h>
+#include <winuser.h>
 
-FCRET NoDifference(VOID)
-{
-    ConResPuts(StdOut, IDS_NO_DIFFERENCE);
-    return FCRET_IDENTICAL;
-}
+#include "resource.h"
 
-FCRET LongerThan(LPCWSTR file0, LPCWSTR file1)
-{
-    ConResPrintf(StdOut, IDS_LONGER_THAN, file0, file1);
-    ConPuts(StdOut, L"\n");
-    return FCRET_DIFFERENT;
-}
+#define FC_PATH_LENGTH 32768
+#define FC_FORMAT_LENGTH 4096
+#define FC_MESSAGE_LENGTH (2 * FC_PATH_LENGTH + FC_FORMAT_LENGTH)
+#define FC_READ_SIZE 65536
+#define FC_LINE_LIMIT 127
+#define FC_TAB_WIDTH 8
+#define FC_DEFAULT_BUFFER 100
+#define FC_DEFAULT_MATCH 2
 
-FCRET OutOfMemory(VOID)
-{
-    ConResPuts(StdErr, IDS_OUT_OF_MEMORY);
-    return FCRET_INVALID;
-}
+#define FC_SAME 0x0
+#define FC_DIFFERENT 0x1
+#define FC_FAILED 0x2
+#define FC_SKIPPED 0x4
+#define FC_ERROR (-1)
 
-FCRET CannotRead(LPCWSTR file)
-{
-    ConResPrintf(StdErr, IDS_CANNOT_READ, file);
-    return FCRET_INVALID;
-}
+#define FC_SEEN_A 0x0001
+#define FC_SEEN_B 0x0002
+#define FC_SEEN_C 0x0004
+#define FC_SEEN_L 0x0008
+#define FC_SEEN_N 0x0010
+#define FC_SEEN_T 0x0020
+#define FC_SEEN_U 0x0040
+#define FC_SEEN_W 0x0080
+#define FC_SEEN_OFF 0x0100
+#define FC_SEEN_OFFLINE 0x0200
+#define FC_SEEN_HELP 0x0400
+#define FC_SEEN_LB 0x0800
 
-FCRET InvalidSwitch(VOID)
+typedef enum _FC_WORD_KIND
 {
-    ConResPuts(StdErr, IDS_INVALID_SWITCH);
-    return FCRET_INVALID;
-}
+    FcWordPlain,
+    FcWordSwitch,
+    FcWordQuotedSwitch
+} FC_WORD_KIND;
 
-FCRET ResyncFailed(VOID)
+typedef struct _FC_WORD
 {
-    ConResPuts(StdOut, IDS_RESYNC_FAILED);
-    return FCRET_DIFFERENT;
-}
+    FC_WORD_KIND Kind;
+    PWSTR Value;
+} FC_WORD, *PFC_WORD;
 
-VOID PrintCaption(LPCWSTR file)
+typedef struct _FC_SWITCH
 {
-    ConPrintf(StdOut, L"***** %ls\n", file);
-}
+    PCWSTR Name;
+    ULONG Seen;
+} FC_SWITCH;
 
-VOID PrintEndOfDiff(VOID)
+typedef struct _FC_OPTIONS
 {
-    ConPuts(StdOut, L"*****\n\n");
-}
+    ULONG Seen;
+    LONG Buffer;
+    LONG Match;
+    PCWSTR Other;
+    PCWSTR Names[2];
+} FC_OPTIONS, *PFC_OPTIONS;
 
-VOID PrintDots(VOID)
+typedef struct _FC_LINE
 {
-    ConPuts(StdOut, L"...\n");
-}
+    ULONG Number;
+    PWSTR Text;
+    PWSTR Key;
+} FC_LINE, *PFC_LINE;
 
-VOID PrintLineW(const FILECOMPARE *pFC, DWORD lineno, LPCWSTR psz)
+typedef struct _FC_FILE
 {
-    if (pFC->dwFlags & FLAG_N)
-        ConPrintf(StdOut, L"%5d:  %ls\n", lineno, psz);
-    else
-        ConPrintf(StdOut, L"%ls\n", psz);
-}
-VOID PrintLineA(const FILECOMPARE *pFC, DWORD lineno, LPCSTR psz)
-{
-    if (pFC->dwFlags & FLAG_N)
-        ConPrintf(StdOut, L"%5d:  %hs\n", lineno, psz);
-    else
-        ConPrintf(StdOut, L"%hs\n", psz);
-}
+    HANDLE Handle;
+    PCWSTR Shown;
+    BOOL Unicode;
+    BOOL Ended;
+    BOOL Failed;
+    BOOL Pushed;
+    WCHAR PushedCharacter;
+    DWORD Used;
+    DWORD Filled;
+    ULONG Number;
+    PFC_LINE *Lines;
+    ULONG Count;
+    BYTE Buffer[FC_READ_SIZE];
+} FC_FILE, *PFC_FILE;
 
-HANDLE DoOpenFileForInput(LPCWSTR file)
+static const FC_SWITCH Switches[] =
 {
-    HANDLE hFile = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (hFile == INVALID_HANDLE_VALUE)
+    { L"/A", FC_SEEN_A }, { L"/B", FC_SEEN_B }, { L"/C", FC_SEEN_C }, { L"/L", FC_SEEN_L },
+    { L"/N", FC_SEEN_N }, { L"/T", FC_SEEN_T }, { L"/U", FC_SEEN_U }, { L"/W", FC_SEEN_W },
+    { L"/OFF", FC_SEEN_OFF }, { L"/OFFLINE", FC_SEEN_OFFLINE }, { L"/?", FC_SEEN_HELP },
+};
+
+static const PCWSTR BinaryExtensions[] = { L".EXE", L".COM", L".SYS", L".OBJ", L".LIB", L".BIN" };
+
+static WCHAR Format[FC_FORMAT_LENGTH];
+static WCHAR Message[FC_MESSAGE_LENGTH];
+static CHAR Bytes[3 * FC_MESSAGE_LENGTH];
+static WCHAR Path1[FC_PATH_LENGTH];
+static WCHAR Shown1[FC_PATH_LENGTH];
+static WCHAR Shown2[FC_PATH_LENGTH];
+static WCHAR Upper1[FC_PATH_LENGTH];
+static WCHAR Upper2[FC_PATH_LENGTH];
+static WCHAR Raw[FC_LINE_LIMIT + 1];
+static WCHAR OemTable[256];
+static BOOL OemDoubleByte;
+static FC_FILE Files[2];
+
+static VOID
+WriteText(DWORD StdHandle, PCWSTR Text, size_t Length)
+{
+    HANDLE Handle = GetStdHandle(StdHandle);
+    const CHAR *Next = Bytes;
+    DWORD Mode, Written;
+    int Size;
+
+    assert(Length <= FC_MESSAGE_LENGTH);
+    if (!Handle || Handle == INVALID_HANDLE_VALUE || !Length)
+        return;
+    if (GetConsoleMode(Handle, &Mode))
     {
-        ConResPrintf(StdErr, IDS_CANNOT_OPEN, file);
+        WriteConsoleW(Handle, Text, (DWORD)Length, &Written, NULL);
+        return;
     }
-    return hFile;
+    Size = WideCharToMultiByte(CP_ACP, 0, Text, (int)Length, Bytes, sizeof(Bytes), NULL, NULL);
+    while (Size > 0)
+    {
+        if (!WriteFile(Handle, Next, (DWORD)Size, &Written, NULL) || !Written)
+            return;
+        assert(Written <= (DWORD)Size);
+        Next += Written;
+        Size -= (int)Written;
+    }
 }
 
-static FCRET BinaryFileCompare(FILECOMPARE *pFC)
+static PCWSTR
+LoadText(UINT Id)
 {
-    FCRET ret;
-    HANDLE hFile0, hFile1, hMapping0 = NULL, hMapping1 = NULL;
-    LPBYTE pb0 = NULL, pb1 = NULL;
-    LARGE_INTEGER ib, cb0, cb1, cbCommon;
-    DWORD cbView, ibView;
-    BOOL fDifferent = FALSE;
+    if (LoadStringW(GetModuleHandleW(NULL), Id, Format, ARRAYSIZE(Format)) <= 0)
+        Format[0] = UNICODE_NULL;
+    return Format;
+}
 
-    hFile0 = DoOpenFileForInput(pFC->file[0]);
-    if (hFile0 == INVALID_HANDLE_VALUE)
-        return FCRET_CANT_FIND;
-    hFile1 = DoOpenFileForInput(pFC->file[1]);
-    if (hFile1 == INVALID_HANDLE_VALUE)
+static VOID
+Print(DWORD StdHandle, UINT Id, ...)
+{
+    va_list Arguments;
+    int Length;
+
+    va_start(Arguments, Id);
+    Length = _vsnwprintf(Message, ARRAYSIZE(Message) - 1, LoadText(Id), Arguments);
+    va_end(Arguments);
+    if (Length < 0)
+        Length = ARRAYSIZE(Message) - 1;
+    Message[Length] = UNICODE_NULL;
+    WriteText(StdHandle, Message, (size_t)Length);
+}
+
+static VOID
+PrintFormatted(PCWSTR Text, ...)
+{
+    va_list Arguments;
+    int Length;
+
+    va_start(Arguments, Text);
+    Length = _vsnwprintf(Message, ARRAYSIZE(Message) - 1, Text, Arguments);
+    va_end(Arguments);
+    if (Length < 0)
+        Length = ARRAYSIZE(Message) - 1;
+    Message[Length] = UNICODE_NULL;
+    WriteText(STD_OUTPUT_HANDLE, Message, (size_t)Length);
+}
+
+static BOOL
+IsBlank(WCHAR Character)
+{
+    return Character == L' ' || Character == L'\t';
+}
+
+static BOOL
+IsSeparator(WCHAR Character)
+{
+    return Character == L'\\' || Character == L'/' || Character == L':';
+}
+
+static size_t
+FolderLength(PCWSTR Path)
+{
+    size_t Length = wcslen(Path);
+
+    while (Length && !IsSeparator(Path[Length - 1]))
+        --Length;
+    return Length;
+}
+
+static BOOL
+HasWildcard(PCWSTR Path)
+{
+    return wcspbrk(Path + FolderLength(Path), L"*?") != NULL;
+}
+
+static BOOL
+Append(PWSTR Target, size_t *Used, PCWSTR Text, size_t Length)
+{
+    if (*Used + Length >= FC_PATH_LENGTH)
+        return FALSE;
+    memcpy(Target + *Used, Text, Length * sizeof(WCHAR));
+    *Used += Length;
+    Target[*Used] = UNICODE_NULL;
+    return TRUE;
+}
+
+static BOOL
+CopyUpper(PWSTR Target, PCWSTR Text, size_t Length)
+{
+    size_t Used = 0;
+
+    if (!Append(Target, &Used, Text, Length))
+        return FALSE;
+    if (Length)
+        CharUpperBuffW(Target, (DWORD)Length);
+    return TRUE;
+}
+
+/* A star takes the rest of the matching part of the found name; what follows it is dropped. */
+static BOOL
+ExpandPart(PWSTR Target, size_t *Used, PCWSTR Mask, size_t MaskLength, PCWSTR Source, size_t SourceLength)
+{
+    size_t Index;
+
+    for (Index = 0; Index < MaskLength; ++Index)
     {
-        CloseHandle(hFile0);
-        return FCRET_CANT_FIND;
+        if (Mask[Index] == L'*')
+            return Index >= SourceLength || Append(Target, Used, Source + Index, SourceLength - Index);
+        if (Mask[Index] == L'?')
+        {
+            if (Index >= SourceLength || !Append(Target, Used, Source + Index, 1))
+                return FALSE;
+            continue;
+        }
+        if (!Append(Target, Used, Mask + Index, 1))
+            return FALSE;
     }
+    return TRUE;
+}
 
-    do
+static BOOL
+ExpandName(PWSTR Target, size_t Used, PCWSTR Mask, PCWSTR Source)
+{
+    PCWSTR MaskDot = wcschr(Mask, L'.'), SourceDot;
+    size_t NameLength, Dot;
+
+    if (!MaskDot)
+        return ExpandPart(Target, &Used, Mask, wcslen(Mask), Source, wcslen(Source));
+    SourceDot = wcsrchr(Source, L'.');
+    NameLength = SourceDot ? (size_t)(SourceDot - Source) : wcslen(Source);
+    if (!ExpandPart(Target, &Used, Mask, (size_t)(MaskDot - Mask), Source, NameLength))
+        return FALSE;
+    Dot = Used;
+    if (!Append(Target, &Used, L".", 1))
+        return FALSE;
+    if (!SourceDot)
+        SourceDot = Source + NameLength;
+    else
+        ++SourceDot;
+    if (!ExpandPart(Target, &Used, MaskDot + 1, wcslen(MaskDot + 1), SourceDot, wcslen(SourceDot)))
+        return FALSE;
+    if (Used == Dot + 1)
+        Target[Dot] = UNICODE_NULL;
+    return TRUE;
+}
+
+static PCWSTR
+SkipProgramName(PCWSTR Line)
+{
+    if (*Line == L'"')
     {
-        if (_wcsicmp(pFC->file[0], pFC->file[1]) == 0)
+        ++Line;
+        while (*Line && *Line != L'"')
+            ++Line;
+        if (*Line)
+            ++Line;
+    }
+    while (*Line && !IsBlank(*Line))
+        ++Line;
+    return Line;
+}
+
+static PWSTR
+WordValue(PCWSTR Start, size_t Length)
+{
+    PWSTR Value = malloc((Length + 1) * sizeof(WCHAR));
+    size_t Index, Used = 0;
+
+    if (!Value)
+        return NULL;
+    for (Index = 0; Index < Length; ++Index)
+    {
+        if (Start[Index] != L'"')
+            Value[Used++] = Start[Index];
+    }
+    Value[Used] = UNICODE_NULL;
+    return Value;
+}
+
+/* Blanks outside quotes split words and quotes are dropped; an unclosed quote sets Unclosed. */
+static ULONG
+SplitWords(PCWSTR Line, PFC_WORD Words, PBOOL Unclosed, PBOOL NoMemory)
+{
+    ULONG Count = 0;
+    BOOL Quoted = FALSE;
+
+    while (*Line)
+    {
+        PCWSTR Start;
+
+        while (IsBlank(*Line))
+            ++Line;
+        if (!*Line)
+            break;
+        Start = Line;
+        while (*Line && (Quoted || !IsBlank(*Line)))
         {
-            ret = NoDifference();
+            if (*Line == L'"')
+                Quoted = !Quoted;
+            ++Line;
+        }
+        Words[Count].Value = WordValue(Start, (size_t)(Line - Start));
+        if (!Words[Count].Value)
+        {
+            *NoMemory = TRUE;
             break;
         }
-        if (!GetFileSizeEx(hFile0, &cb0))
-        {
-            ret = CannotRead(pFC->file[0]);
-            break;
-        }
-        if (!GetFileSizeEx(hFile1, &cb1))
-        {
-            ret = CannotRead(pFC->file[1]);
-            break;
-        }
-        cbCommon.QuadPart = min(cb0.QuadPart, cb1.QuadPart);
-        if (cbCommon.QuadPart > 0)
-        {
-            hMapping0 = CreateFileMappingW(hFile0, NULL, PAGE_READONLY,
-                                           cb0.HighPart, cb0.LowPart, NULL);
-            if (hMapping0 == NULL)
-            {
-                ret = CannotRead(pFC->file[0]);
-                break;
-            }
-            hMapping1 = CreateFileMappingW(hFile1, NULL, PAGE_READONLY,
-                                           cb1.HighPart, cb1.LowPart, NULL);
-            if (hMapping1 == NULL)
-            {
-                ret = CannotRead(pFC->file[1]);
-                break;
-            }
-
-            ret = FCRET_IDENTICAL;
-            for (ib.QuadPart = 0; ib.QuadPart < cbCommon.QuadPart; )
-            {
-                cbView = (DWORD)min(cbCommon.QuadPart - ib.QuadPart, MAX_VIEW_SIZE);
-                pb0 = MapViewOfFile(hMapping0, FILE_MAP_READ, ib.HighPart, ib.LowPart, cbView);
-                pb1 = MapViewOfFile(hMapping1, FILE_MAP_READ, ib.HighPart, ib.LowPart, cbView);
-                if (!pb0 || !pb1)
-                {
-                    ret = OutOfMemory();
-                    break;
-                }
-                for (ibView = 0; ibView < cbView; ++ib.QuadPart, ++ibView)
-                {
-                    if (pb0[ibView] == pb1[ibView])
-                        continue;
-
-                    fDifferent = TRUE;
-                    if (cbCommon.QuadPart > MAXDWORD)
-                    {
-                        ConPrintf(StdOut, L"%016I64X: %02X %02X\n", ib.QuadPart,
-                                  pb0[ibView], pb1[ibView]);
-                    }
-                    else
-                    {
-                        ConPrintf(StdOut, L"%08lX: %02X %02X\n", ib.LowPart,
-                                  pb0[ibView], pb1[ibView]);
-                    }
-                }
-                UnmapViewOfFile(pb0);
-                UnmapViewOfFile(pb1);
-                pb0 = pb1 = NULL;
-            }
-            if (ret != FCRET_IDENTICAL)
-                break;
-        }
-
-        if (cb0.QuadPart < cb1.QuadPart)
-            ret = LongerThan(pFC->file[1], pFC->file[0]);
-        else if (cb0.QuadPart > cb1.QuadPart)
-            ret = LongerThan(pFC->file[0], pFC->file[1]);
-        else if (fDifferent)
-            ret = FCRET_DIFFERENT;
+        if (*Start == L'/')
+            Words[Count].Kind = FcWordSwitch;
+        else if (Words[Count].Value[0] == L'/')
+            Words[Count].Kind = FcWordQuotedSwitch;
         else
-            ret = NoDifference();
-    } while (0);
-
-    UnmapViewOfFile(pb0);
-    UnmapViewOfFile(pb1);
-    CloseHandle(hMapping0);
-    CloseHandle(hMapping1);
-    CloseHandle(hFile0);
-    CloseHandle(hFile1);
-    return ret;
-}
-
-static FCRET TextFileCompare(FILECOMPARE *pFC)
-{
-    FCRET ret;
-    HANDLE hFile0, hFile1, hMapping0 = NULL, hMapping1 = NULL;
-    LARGE_INTEGER cb0, cb1;
-    BOOL fUnicode = !!(pFC->dwFlags & FLAG_U);
-
-    hFile0 = DoOpenFileForInput(pFC->file[0]);
-    if (hFile0 == INVALID_HANDLE_VALUE)
-        return FCRET_CANT_FIND;
-    hFile1 = DoOpenFileForInput(pFC->file[1]);
-    if (hFile1 == INVALID_HANDLE_VALUE)
-    {
-        CloseHandle(hFile0);
-        return FCRET_CANT_FIND;
+            Words[Count].Kind = FcWordPlain;
+        ++Count;
     }
-
-    do
-    {
-        if (_wcsicmp(pFC->file[0], pFC->file[1]) == 0)
-        {
-            ret = NoDifference();
-            break;
-        }
-        if (!GetFileSizeEx(hFile0, &cb0))
-        {
-            ret = CannotRead(pFC->file[0]);
-            break;
-        }
-        if (!GetFileSizeEx(hFile1, &cb1))
-        {
-            ret = CannotRead(pFC->file[1]);
-            break;
-        }
-        if (cb0.QuadPart == 0 && cb1.QuadPart == 0)
-        {
-            ret = NoDifference();
-            break;
-        }
-        if (cb0.QuadPart > 0)
-        {
-            hMapping0 = CreateFileMappingW(hFile0, NULL, PAGE_READONLY,
-                                           cb0.HighPart, cb0.LowPart, NULL);
-            if (hMapping0 == NULL)
-            {
-                ret = CannotRead(pFC->file[0]);
-                break;
-            }
-        }
-        if (cb1.QuadPart > 0)
-        {
-            hMapping1 = CreateFileMappingW(hFile1, NULL, PAGE_READONLY,
-                                           cb1.HighPart, cb1.LowPart, NULL);
-            if (hMapping1 == NULL)
-            {
-                ret = CannotRead(pFC->file[1]);
-                break;
-            }
-        }
-        if (fUnicode)
-            ret = TextCompareW(pFC, &hMapping0, &cb0, &hMapping1, &cb1);
-        else
-            ret = TextCompareA(pFC, &hMapping0, &cb0, &hMapping1, &cb1);
-    } while (0);
-
-    CloseHandle(hMapping0);
-    CloseHandle(hMapping1);
-    CloseHandle(hFile0);
-    CloseHandle(hFile1);
-    return ret;
+    *Unclosed = Quoted;
+    return Count;
 }
 
-static BOOL IsBinaryExt(LPCWSTR filename)
+static BOOL
+ParseNumber(PCWSTR Text, PLONG Value)
 {
-    // Don't change this array. This is by design.
-    // See also: https://docs.microsoft.com/en-us/windows-server/administration/windows-commands/fc
-    static const LPCWSTR s_exts[] = { L"EXE", L"COM", L"SYS", L"OBJ", L"LIB", L"BIN" };
-    size_t iext;
-    LPCWSTR pch, ext, pch0 = wcsrchr(filename, L'\\'), pch1 = wcsrchr(filename, L'/');
-    if (!pch0 && !pch1)
-        pch = filename;
-    else if (!pch0 && pch1)
-        pch = pch1;
-    else if (pch0 && !pch1)
-        pch = pch0;
-    else if (pch0 < pch1)
-        pch = pch1;
-    else
-        pch = pch0;
+    LONGLONG Number = 0;
+    BOOL Negative = FALSE;
 
-    ext = wcsrchr(pch, L'.');
-    if (ext)
+    if (*Text == L'+' || *Text == L'-')
+        Negative = *Text++ == L'-';
+    if (!*Text)
+        return FALSE;
+    for (; *Text; ++Text)
     {
-        ++ext;
-        for (iext = 0; iext < _countof(s_exts); ++iext)
+        if (*Text < L'0' || *Text > L'9')
+            return FALSE;
+        Number = Number * 10 + (*Text - L'0');
+        if (Number > (LONGLONG)LONG_MAX + Negative)
+            return FALSE;
+    }
+    *Value = (LONG)(Negative ? -Number : Number);
+    return TRUE;
+}
+
+/* Each switch is taken once; one other /word is kept aside and must turn out to be the /nnnn count. */
+static BOOL
+TakeSwitch(PFC_OPTIONS Options, const FC_WORD *Words, ULONG Count, ULONG *Index)
+{
+    PCWSTR Text = Words[*Index].Value;
+    LONG Value;
+    ULONG Switch;
+
+    for (Switch = 0; Switch < ARRAYSIZE(Switches); ++Switch)
+    {
+        if (!_wcsicmp(Text, Switches[Switch].Name) && !(Options->Seen & Switches[Switch].Seen))
         {
-            if (_wcsicmp(ext, s_exts[iext]) == 0)
+            Options->Seen |= Switches[Switch].Seen;
+            return TRUE;
+        }
+    }
+    if (!(Options->Seen & FC_SEEN_LB) && !_wcsnicmp(Text, L"/LB", 3))
+    {
+        if (!Text[3])
+        {
+            Options->Seen |= FC_SEEN_LB;
+            if (*Index + 1 < Count && Words[*Index + 1].Kind == FcWordPlain &&
+                ParseNumber(Words[*Index + 1].Value, &Value))
+            {
+                Options->Buffer = Value;
+                ++*Index;
+            }
+            return TRUE;
+        }
+        if (ParseNumber(Text + 3, &Value))
+        {
+            Options->Seen |= FC_SEEN_LB;
+            Options->Buffer = Value;
+            return TRUE;
+        }
+    }
+    if (Options->Other)
+        return FALSE;
+    Options->Other = Text;
+    return TRUE;
+}
+
+static VOID
+ParseWords(PFC_OPTIONS Options, const FC_WORD *Words, ULONG Count)
+{
+    ULONG Index, Names = 0;
+    BOOL Taken;
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        if (Words[Index].Kind == FcWordSwitch)
+        {
+            Taken = TakeSwitch(Options, Words, Count, &Index);
+        }
+        else if (Words[Index].Kind == FcWordPlain && Names < ARRAYSIZE(Options->Names))
+        {
+            Options->Names[Names++] = Words[Index].Value;
+            Taken = TRUE;
+        }
+        else
+        {
+            Taken = FALSE;
+        }
+        if (!Taken)
+        {
+            Print(STD_ERROR_HANDLE, IDS_INVALID_SWITCH);
+            return;
+        }
+    }
+}
+
+static BOOL
+IsBinaryName(PCWSTR Name)
+{
+    PCWSTR Dot = wcsrchr(Name, L'.');
+    ULONG Index;
+
+    if (!Dot)
+        return FALSE;
+    for (Index = 0; Index < ARRAYSIZE(BinaryExtensions); ++Index)
+    {
+        if (!_wcsicmp(Dot, BinaryExtensions[Index]))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL
+Fill(PFC_FILE File)
+{
+    DWORD Read = 0;
+
+    assert(File->Used == File->Filled);
+    File->Used = 0;
+    File->Filled = 0;
+    if (File->Ended)
+        return FALSE;
+    if (!ReadFile(File->Handle, File->Buffer, sizeof(File->Buffer), &Read, NULL))
+    {
+        if (GetLastError() != ERROR_HANDLE_EOF)
+            File->Failed = TRUE;
+        Read = 0;
+    }
+    if (!Read)
+    {
+        File->Ended = TRUE;
+        return FALSE;
+    }
+    File->Filled = Read;
+    return TRUE;
+}
+
+static BOOL
+NextByte(PFC_FILE File, PBYTE Byte)
+{
+    if (File->Used == File->Filled && !Fill(File))
+        return FALSE;
+    *Byte = File->Buffer[File->Used++];
+    return TRUE;
+}
+
+static VOID
+LoadOemTable(VOID)
+{
+    CPINFO Info;
+    ULONG Index;
+
+    OemDoubleByte = GetCPInfo(CP_OEMCP, &Info) && Info.MaxCharSize > 1;
+    for (Index = 0; Index < ARRAYSIZE(OemTable); ++Index)
+    {
+        CHAR Byte = (CHAR)Index;
+
+        if (MultiByteToWideChar(CP_OEMCP, 0, &Byte, 1, &OemTable[Index], 1) != 1)
+            OemTable[Index] = (WCHAR)Index;
+    }
+}
+
+static BOOL
+NextCharacter(PFC_FILE File, PWCHAR Character)
+{
+    BYTE Low, High;
+    CHAR Pair[2];
+
+    if (File->Pushed)
+    {
+        File->Pushed = FALSE;
+        *Character = File->PushedCharacter;
+        return TRUE;
+    }
+    if (!NextByte(File, &Low))
+        return FALSE;
+    if (File->Unicode)
+    {
+        if (!NextByte(File, &High))
+            return FALSE;
+        *Character = (WCHAR)(Low | (High << 8));
+        return TRUE;
+    }
+    *Character = OemTable[Low];
+    if (!OemDoubleByte || !IsDBCSLeadByteEx(CP_OEMCP, Low) || !NextByte(File, &High))
+        return TRUE;
+    /* FIXME: the piece length of lines in double-byte OEM code pages was not measured; a pair counts as one column */
+    Pair[0] = (CHAR)Low;
+    Pair[1] = (CHAR)High;
+    if (MultiByteToWideChar(CP_OEMCP, 0, Pair, 2, Character, 1) != 1)
+        *Character = OemTable[Low];
+    return TRUE;
+}
+
+static VOID
+PushBack(PFC_FILE File, WCHAR Character)
+{
+    assert(!File->Pushed);
+    File->Pushed = TRUE;
+    File->PushedCharacter = Character;
+}
+
+/* LF, NUL, or a CR before either, ends a line and takes no column; a line is cut after FC_LINE_LIMIT columns, less a CR in the last one. */
+static BOOL
+ReadPiece(PFC_OPTIONS Options, PFC_FILE File, size_t *Length)
+{
+    WCHAR Character, Next;
+    size_t Used = 0;
+    BOOL Any = FALSE;
+
+    while (Used < FC_LINE_LIMIT && NextCharacter(File, &Character))
+    {
+        Any = TRUE;
+        if (Character == L'\n' || Character == UNICODE_NULL)
+            break;
+        if (Character == L'\r')
+        {
+            if (!NextCharacter(File, &Next) || Next == L'\n' || Next == UNICODE_NULL)
+                break;
+            PushBack(File, Next);
+        }
+        if (Character == L'\t' && !(Options->Seen & FC_SEEN_T))
+        {
+            do
+            {
+                Raw[Used++] = L' ';
+            } while ((Used % FC_TAB_WIDTH) && Used < FC_LINE_LIMIT);
+            continue;
+        }
+        Raw[Used++] = Character;
+    }
+    assert(Used <= FC_LINE_LIMIT);
+    if (!Any)
+        return FALSE;
+    if (Used == FC_LINE_LIMIT && Raw[Used - 1] == L'\r')
+        --Used;
+    Raw[Used] = UNICODE_NULL;
+    *Length = Used;
+    return TRUE;
+}
+
+static PWSTR
+Duplicate(PCWSTR Text, size_t Length)
+{
+    PWSTR Copy = malloc((Length + 1) * sizeof(WCHAR));
+
+    if (!Copy)
+        return NULL;
+    memcpy(Copy, Text, Length * sizeof(WCHAR));
+    Copy[Length] = UNICODE_NULL;
+    return Copy;
+}
+
+/* Each run of blanks is kept as its last blank, and blanks at the start and the end are dropped. */
+static PWSTR
+Compress(PCWSTR Text)
+{
+    PWSTR Key = malloc((wcslen(Text) + 1) * sizeof(WCHAR));
+    size_t Used = 0;
+
+    if (!Key)
+        return NULL;
+    while (IsBlank(*Text))
+        ++Text;
+    for (; *Text; ++Text)
+    {
+        if (IsBlank(*Text) && (IsBlank(Text[1]) || !Text[1]))
+            continue;
+        Key[Used++] = *Text;
+    }
+    Key[Used] = UNICODE_NULL;
+    return Key;
+}
+
+static VOID
+FreeLine(PFC_LINE Line)
+{
+    if (!Line)
+        return;
+    if (Line->Key != Line->Text)
+        free(Line->Key);
+    free(Line->Text);
+    free(Line);
+}
+
+static PFC_LINE
+ReadLine(PFC_OPTIONS Options, PFC_FILE File, PBOOL NoMemory)
+{
+    PFC_LINE Line;
+    size_t Length;
+
+    if (!ReadPiece(Options, File, &Length))
+        return NULL;
+    Line = calloc(1, sizeof(*Line));
+    if (!Line)
+    {
+        *NoMemory = TRUE;
+        return NULL;
+    }
+    Line->Number = ++File->Number;
+    Line->Text = Duplicate(Raw, Length);
+    Line->Key = Line->Text;
+    if (Line->Text && (Options->Seen & FC_SEEN_W))
+        Line->Key = Compress(Line->Text);
+    else if (Line->Text && (Options->Seen & FC_SEEN_C))
+        Line->Key = Duplicate(Line->Text, wcslen(Line->Text));
+    if (!Line->Text || !Line->Key)
+    {
+        FreeLine(Line);
+        *NoMemory = TRUE;
+        return NULL;
+    }
+    if ((Options->Seen & FC_SEEN_C) && *Line->Key)
+        CharUpperBuffW(Line->Key, (DWORD)wcslen(Line->Key));
+    return Line;
+}
+
+static BOOL
+FillLines(PFC_OPTIONS Options, PFC_FILE File, PBOOL NoMemory)
+{
+    while (File->Count < (ULONG)Options->Buffer)
+    {
+        PFC_LINE Line = ReadLine(Options, File, NoMemory);
+
+        if (!Line)
+            return !*NoMemory;
+        File->Lines[File->Count++] = Line;
+    }
+    return TRUE;
+}
+
+static VOID
+DropLines(PFC_FILE File, ULONG Count)
+{
+    ULONG Index;
+
+    assert(Count <= File->Count);
+    if (!Count)
+        return;
+    assert(File->Lines);
+    for (Index = 0; Index < Count; ++Index)
+        FreeLine(File->Lines[Index]);
+    File->Count -= Count;
+    memmove(File->Lines, File->Lines + Count, File->Count * sizeof(PFC_LINE));
+}
+
+static BOOL
+SameLine(const FC_LINE *Line1, const FC_LINE *Line2)
+{
+    return !wcscmp(Line1->Key, Line2->Key);
+}
+
+static VOID
+ShowLine(PFC_OPTIONS Options, const FC_LINE *Line)
+{
+    if (Options->Seen & FC_SEEN_N)
+        PrintFormatted(L"%5lu:  %ls\r\n", Line->Number, Line->Text);
+    else
+        PrintFormatted(L"%ls\r\n", Line->Text);
+}
+
+static VOID
+ShowLines(PFC_OPTIONS Options, const FC_FILE *File, ULONG Count)
+{
+    ULONG Index;
+
+    assert(Count <= File->Count);
+    Print(STD_OUTPUT_HANDLE, IDS_CAPTION, File->Shown);
+    if (!(Options->Seen & FC_SEEN_A) || Count <= 3)
+    {
+        for (Index = 0; Index < Count; ++Index)
+            ShowLine(Options, File->Lines[Index]);
+        return;
+    }
+    ShowLine(Options, File->Lines[0]);
+    Print(STD_OUTPUT_HANDLE, IDS_DOTS);
+    ShowLine(Options, File->Lines[Count - 1]);
+}
+
+static VOID
+ShowBlock(PFC_OPTIONS Options, ULONG Count1, ULONG Count2)
+{
+    ShowLines(Options, &Files[0], Count1);
+    ShowLines(Options, &Files[1], Count2);
+    Print(STD_OUTPUT_HANDLE, IDS_BLOCK_END);
+}
+
+/* A run cut short by the end of either buffer still counts; a count of zero or below never matches. */
+static BOOL
+IsResync(PFC_OPTIONS Options, ULONG Index1, ULONG Index2)
+{
+    LONG Step;
+
+    for (Step = 0; Step < Options->Match; ++Step)
+    {
+        if (Index1 + (ULONG)Step >= Files[0].Count || Index2 + (ULONG)Step >= Files[1].Count)
+            break;
+        if (!SameLine(Files[0].Lines[Index1 + (ULONG)Step], Files[1].Lines[Index2 + (ULONG)Step]))
+            return FALSE;
+    }
+    return Step > 0;
+}
+
+/* Tries the pairs ring by ring, the farther line of the first file first. */
+static BOOL
+FindResync(PFC_OPTIONS Options, PULONG Index1, PULONG Index2)
+{
+    ULONG Ring, Step, Last = max(Files[0].Count, Files[1].Count);
+
+    for (Ring = 1; Ring < Last; ++Ring)
+    {
+        for (Step = 1; Step < Ring; ++Step)
+        {
+            if (IsResync(Options, Ring, Step))
+            {
+                *Index1 = Ring;
+                *Index2 = Step;
                 return TRUE;
+            }
+            if (IsResync(Options, Step, Ring))
+            {
+                *Index1 = Step;
+                *Index2 = Ring;
+                return TRUE;
+            }
+        }
+        if (IsResync(Options, Ring, Ring))
+        {
+            *Index1 = *Index2 = Ring;
+            return TRUE;
         }
     }
     return FALSE;
 }
 
-static FCRET FileCompare(FILECOMPARE *pFC)
+static int
+CompareText(PFC_OPTIONS Options)
 {
-    FCRET ret;
-    ConResPrintf(StdOut, IDS_COMPARING, pFC->file[0], pFC->file[1]);
+    BOOL Different = FALSE, NoMemory = FALSE;
+    ULONG Matched, Index1, Index2;
 
-    if (!(pFC->dwFlags & FLAG_L) &&
-        ((pFC->dwFlags & FLAG_B) || IsBinaryExt(pFC->file[0]) || IsBinaryExt(pFC->file[1])))
+    for (;;)
     {
-        ret = BinaryFileCompare(pFC);
+        if (!FillLines(Options, &Files[0], &NoMemory) || !FillLines(Options, &Files[1], &NoMemory))
+            break;
+        if (!Files[0].Count && !Files[1].Count)
+            break;
+        for (Matched = 0; Matched < Files[0].Count && Matched < Files[1].Count; ++Matched)
+        {
+            if (!SameLine(Files[0].Lines[Matched], Files[1].Lines[Matched]))
+                break;
+        }
+        if (Matched && (Matched == Files[0].Count || Matched == Files[1].Count))
+        {
+            DropLines(&Files[0], Matched);
+            DropLines(&Files[1], Matched);
+            continue;
+        }
+        Different = TRUE;
+        if (Matched)
+        {
+            DropLines(&Files[0], Matched - 1);
+            DropLines(&Files[1], Matched - 1);
+            if (!FillLines(Options, &Files[0], &NoMemory) || !FillLines(Options, &Files[1], &NoMemory))
+                break;
+        }
+        if (FindResync(Options, &Index1, &Index2))
+        {
+            ShowBlock(Options, Index1 + 1, Index2 + 1);
+            DropLines(&Files[0], Index1);
+            DropLines(&Files[1], Index2);
+            continue;
+        }
+        if (Files[0].Count == (ULONG)Options->Buffer || Files[1].Count == (ULONG)Options->Buffer)
+            Print(STD_OUTPUT_HANDLE, IDS_RESYNC_FAILED);
+        ShowBlock(Options, Files[0].Count, Files[1].Count);
+        break;
+    }
+    if (NoMemory)
+    {
+        Print(STD_ERROR_HANDLE, IDS_OUT_OF_MEMORY);
+        return FC_ERROR;
+    }
+    if (Files[0].Failed || Files[1].Failed)
+    {
+        /* FIXME: the message Windows 11 prints for a read failure after the open was not observed */
+        Print(STD_ERROR_HANDLE, IDS_CANT_READ, Files[Files[0].Failed ? 0 : 1].Shown);
+        return FC_FAILED;
+    }
+    if (Different)
+        return FC_DIFFERENT;
+    Print(STD_OUTPUT_HANDLE, IDS_NO_DIFFERENCES);
+    return FC_SAME;
+}
+
+static int
+CompareBytes(VOID)
+{
+    LARGE_INTEGER Size1, Size2;
+    ULONGLONG Offset = 0;
+    BOOL Different = FALSE;
+
+    if (!GetFileSizeEx(Files[0].Handle, &Size1) || !GetFileSizeEx(Files[1].Handle, &Size2))
+    {
+        Print(STD_ERROR_HANDLE, IDS_CANT_READ, Files[0].Shown);
+        return FC_FAILED;
+    }
+    for (;;)
+    {
+        BYTE Byte1, Byte2;
+        BOOL More1 = NextByte(&Files[0], &Byte1), More2 = NextByte(&Files[1], &Byte2);
+
+        if (!More1 || !More2)
+            break;
+        if (Byte1 != Byte2)
+        {
+            Different = TRUE;
+            /* FIXME: how Windows 11 writes offsets past 4 GB was not observed; they get more digits here */
+            PrintFormatted(L"%08I64X: %02X %02X\r\n", Offset, Byte1, Byte2);
+        }
+        ++Offset;
+    }
+    if (Files[0].Failed || Files[1].Failed)
+    {
+        /* FIXME: the message Windows 11 prints for a read failure after the open was not observed */
+        Print(STD_ERROR_HANDLE, IDS_CANT_READ, Files[Files[0].Failed ? 0 : 1].Shown);
+        return FC_FAILED;
+    }
+    if (Size1.QuadPart != Size2.QuadPart)
+    {
+        BOOL FirstLonger = Size1.QuadPart > Size2.QuadPart;
+
+        Print(STD_OUTPUT_HANDLE, IDS_LONGER, Files[FirstLonger ? 0 : 1].Shown, Files[FirstLonger ? 1 : 0].Shown);
+        return FC_DIFFERENT;
+    }
+    if (Different)
+        return FC_DIFFERENT;
+    Print(STD_OUTPUT_HANDLE, IDS_NO_DIFFERENCES);
+    return FC_SAME;
+}
+
+static VOID
+CloseFiles(VOID)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Files); ++Index)
+    {
+        DropLines(&Files[Index], Files[Index].Count);
+        free(Files[Index].Lines);
+        Files[Index].Lines = NULL;
+        if (Files[Index].Handle != INVALID_HANDLE_VALUE)
+            CloseHandle(Files[Index].Handle);
+        Files[Index].Handle = INVALID_HANDLE_VALUE;
+    }
+}
+
+static BOOL
+OpenSide(PFC_FILE File, PCWSTR Path, PCWSTR Shown, BOOL Unicode)
+{
+    File->Handle = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                               FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    File->Shown = Shown;
+    File->Unicode = Unicode;
+    File->Ended = FALSE;
+    File->Failed = FALSE;
+    File->Pushed = FALSE;
+    File->Used = 0;
+    File->Filled = 0;
+    File->Number = 0;
+    File->Count = 0;
+    if (File->Handle != INVALID_HANDLE_VALUE && GetFileType(File->Handle) == FILE_TYPE_DISK)
+        return TRUE;
+    if (File->Handle != INVALID_HANDLE_VALUE)
+        CloseHandle(File->Handle);
+    File->Handle = INVALID_HANDLE_VALUE;
+    Print(STD_ERROR_HANDLE, IDS_CANT_OPEN, Shown);
+    return FALSE;
+}
+
+static VOID
+SkipByteOrderMark(PFC_FILE File)
+{
+    if (Fill(File) && File->Filled >= 2 && File->Buffer[0] == 0xFF && File->Buffer[1] == 0xFE)
+        File->Used = 2;
+}
+
+static int
+CompareOpened(PFC_OPTIONS Options, BOOL Binary)
+{
+    ULONG Index;
+
+    if (Binary)
+        return CompareBytes();
+    if ((ULONG)Options->Buffer > MAXLONG / sizeof(PFC_LINE))
+    {
+        Print(STD_ERROR_HANDLE, IDS_OUT_OF_MEMORY);
+        return FC_ERROR;
+    }
+    for (Index = 0; Index < ARRAYSIZE(Files); ++Index)
+    {
+        Files[Index].Lines = malloc(max((ULONG)Options->Buffer, 1) * sizeof(PFC_LINE));
+        if (!Files[Index].Lines)
+        {
+            Print(STD_ERROR_HANDLE, IDS_OUT_OF_MEMORY);
+            return FC_ERROR;
+        }
+        if (Files[Index].Unicode)
+            SkipByteOrderMark(&Files[Index]);
+    }
+    return CompareText(Options);
+}
+
+/* The name shown and searched for the second file: its typed text in upper case, wildcards filled from Found. */
+static BOOL
+SecondName(PCWSTR Found)
+{
+    size_t Used = 0, Prefix;
+
+    if (!HasWildcard(Upper2))
+        return Append(Shown2, &Used, Upper2, wcslen(Upper2));
+    Prefix = FolderLength(Upper2);
+    return Append(Shown2, &Used, Upper2, Prefix) && ExpandName(Shown2, Used, Upper2 + Prefix, Found);
+}
+
+static int
+ComparePair(PFC_OPTIONS Options, const WIN32_FIND_DATAW *First, size_t Prefix1)
+{
+    WIN32_FIND_DATAW Second;
+    HANDLE Find;
+    size_t Used = 0;
+    BOOL Binary, Unicode;
+    int Result;
+
+    if (!SecondName(First->cFileName))
+    {
+        Print(STD_ERROR_HANDLE, IDS_CANT_EXPAND, First->cFileName, Upper2 + FolderLength(Upper2));
+        return FC_ERROR;
+    }
+    if (!Append(Path1, &Used, Options->Names[0], Prefix1) || !Append(Path1, &Used, First->cFileName, wcslen(First->cFileName)))
+        return FC_FAILED;
+    Used = 0;
+    if (!Append(Shown1, &Used, Upper1, Prefix1) || !Append(Shown1, &Used, First->cFileName, wcslen(First->cFileName)))
+        return FC_FAILED;
+    Print(STD_OUTPUT_HANDLE, IDS_COMPARING, Shown1, Shown2);
+    Find = FindFirstFileW(Shown2, &Second);
+    if (Find != INVALID_HANDLE_VALUE)
+        FindClose(Find);
+    if (Find == INVALID_HANDLE_VALUE || (Second.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+    {
+        Print(STD_ERROR_HANDLE, IDS_CANT_OPEN, Shown2);
+        return FC_FAILED;
+    }
+    if (((First->dwFileAttributes | Second.dwFileAttributes) & FILE_ATTRIBUTE_OFFLINE) &&
+        !(Options->Seen & (FC_SEEN_OFF | FC_SEEN_OFFLINE)))
+    {
+        return FC_SKIPPED;
+    }
+    Binary = (Options->Seen & FC_SEEN_B) || IsBinaryName(First->cFileName);
+    Unicode = !Binary && (Options->Seen & FC_SEEN_U);
+    if (!OpenSide(&Files[0], Path1, Shown1, Unicode) || !OpenSide(&Files[1], Shown2, Shown2, Unicode))
+    {
+        CloseFiles();
+        return FC_FAILED;
+    }
+    Result = CompareOpened(Options, Binary);
+    CloseFiles();
+    return Result;
+}
+
+/* A device such as NUL is found by name but is not a file to compare. */
+static BOOL
+IsDevice(PCWSTR Path)
+{
+    HANDLE Handle = CreateFileW(Path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    BOOL Device;
+
+    if (Handle == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Device = GetFileType(Handle) != FILE_TYPE_DISK;
+    CloseHandle(Handle);
+    return Device;
+}
+
+static int
+CompareSets(PFC_OPTIONS Options)
+{
+    WIN32_FIND_DATAW Data;
+    HANDLE Find;
+    size_t Prefix1 = FolderLength(Options->Names[0]);
+    BOOL Found = FALSE;
+    DWORD Error;
+    int Result = FC_SAME;
+
+    if (!CopyUpper(Upper1, Options->Names[0], wcslen(Options->Names[0])) ||
+        !CopyUpper(Upper2, Options->Names[1], wcslen(Options->Names[1])))
+    {
+        Print(STD_ERROR_HANDLE, IDS_OUT_OF_MEMORY);
+        return FC_ERROR;
+    }
+    Find = INVALID_HANDLE_VALUE;
+    if (HasWildcard(Options->Names[0]) || !IsDevice(Options->Names[0]))
+        Find = FindFirstFileW(Options->Names[0], &Data);
+    if (Find != INVALID_HANDLE_VALUE)
+    {
+        do
+        {
+            int Pair;
+
+            if (Data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                continue;
+            Found = TRUE;
+            Pair = ComparePair(Options, &Data, Prefix1);
+            if (Pair == FC_ERROR)
+            {
+                FindClose(Find);
+                return FC_ERROR;
+            }
+            Result |= Pair;
+        } while (FindNextFileW(Find, &Data));
+        Error = GetLastError();
+        FindClose(Find);
+        /* FIXME: an enumeration that fails part way is reported by the exit code only, with no message */
+        if (Error != ERROR_NO_MORE_FILES)
+            Result |= FC_FAILED;
+    }
+    if (!Found)
+    {
+        Print(STD_ERROR_HANDLE, IDS_CANT_OPEN, Upper1);
+        Result |= FC_FAILED;
+    }
+    return Result;
+}
+
+static int
+Run(PFC_OPTIONS Options)
+{
+    int Result;
+
+    if (Options->Seen & FC_SEEN_HELP)
+    {
+        Print(STD_OUTPUT_HANDLE, IDS_HELP);
+        return FC_ERROR;
+    }
+    if ((Options->Seen & FC_SEEN_B) && (Options->Seen & (FC_SEEN_L | FC_SEEN_N)))
+    {
+        Print(STD_ERROR_HANDLE, IDS_INCOMPATIBLE);
+        return FC_ERROR;
+    }
+    if (!Options->Names[1])
+    {
+        Print(STD_ERROR_HANDLE, IDS_INSUFFICIENT);
+        return FC_ERROR;
+    }
+    if (Options->Other && !ParseNumber(Options->Other + 1, &Options->Match))
+        Print(STD_ERROR_HANDLE, IDS_INVALID_SWITCH);
+    Result = CompareSets(Options);
+    if (Result != FC_ERROR && (Result & FC_SKIPPED))
+        Print(STD_ERROR_HANDLE, IDS_OFFLINE_SKIPPED);
+    return Result;
+}
+
+int
+wmain(int argc, WCHAR *argv[])
+{
+    FC_OPTIONS Options = { 0, FC_DEFAULT_BUFFER, FC_DEFAULT_MATCH, NULL, { NULL, NULL } };
+    PCWSTR Line = SkipProgramName(GetCommandLineW());
+    PFC_WORD Words;
+    ULONG Count, Index;
+    BOOL NoMemory = FALSE, Unclosed = FALSE;
+    int Result;
+
+    UNREFERENCED_PARAMETER(argc);
+    UNREFERENCED_PARAMETER(argv);
+    Files[0].Handle = Files[1].Handle = INVALID_HANDLE_VALUE;
+    Words = calloc(wcslen(Line) / 2 + 1, sizeof(*Words));
+    if (!Words)
+    {
+        Print(STD_ERROR_HANDLE, IDS_OUT_OF_MEMORY);
+        return FC_ERROR;
+    }
+    LoadOemTable();
+    Count = SplitWords(Line, Words, &Unclosed, &NoMemory);
+    if (NoMemory)
+    {
+        Print(STD_ERROR_HANDLE, IDS_OUT_OF_MEMORY);
+        Result = FC_ERROR;
+    }
+    else if (Unclosed)
+    {
+        Result = FC_ERROR;
     }
     else
     {
-        ret = TextFileCompare(pFC);
+        ParseWords(&Options, Words, Count);
+        Result = Run(&Options);
     }
-
-    if (ret != FCRET_DIFFERENT)
-        ConPuts(StdOut, L"\n");
-    return ret;
+    for (Index = 0; Index < Count; ++Index)
+        free(Words[Index].Value);
+    free(Words);
+    return Result;
 }
-
-/* Is it L"." or L".."? */
-#define IS_DOTS(pch) \
-    ((*(pch) == L'.') && (((pch)[1] == 0) || (((pch)[1] == L'.') && ((pch)[2] == 0))))
-#define HasWildcard(filename) \
-    ((wcschr((filename), L'*') != NULL) || (wcschr((filename), L'?') != NULL))
-
-static inline BOOL IsTitleWild(LPCWSTR filename)
-{
-    LPCWSTR pch = PathFindFileNameW(filename);
-    return (pch && *pch == L'*' && pch[1] == L'.' && !HasWildcard(&pch[2]));
-}
-
-static FCRET FileCompareOneSideWild(const FILECOMPARE *pFC, BOOL bWildRight)
-{
-    FCRET ret = FCRET_IDENTICAL;
-    WIN32_FIND_DATAW find;
-    HANDLE hFind;
-    WCHAR szPath[MAX_PATH];
-    FILECOMPARE fc;
-
-    hFind = FindFirstFileW(pFC->file[bWildRight], &find);
-    if (hFind == INVALID_HANDLE_VALUE)
-    {
-        ConResPrintf(StdErr, IDS_CANNOT_OPEN, pFC->file[bWildRight]);
-        ConPuts(StdOut, L"\n");
-        return FCRET_CANT_FIND;
-    }
-    StringCbCopyW(szPath, sizeof(szPath), pFC->file[bWildRight]);
-
-    fc = *pFC;
-    fc.file[!bWildRight] = pFC->file[!bWildRight];
-    fc.file[bWildRight] = szPath;
-    do
-    {
-        if (IS_DOTS(find.cFileName))
-            continue;
-
-        // replace file title
-        PathRemoveFileSpecW(szPath);
-        PathAppendW(szPath, find.cFileName);
-
-        switch (FileCompare(&fc))
-        {
-            case FCRET_IDENTICAL:
-                break;
-            case FCRET_DIFFERENT:
-                if (ret != FCRET_INVALID)
-                    ret = FCRET_DIFFERENT;
-                break;
-            default:
-                ret = FCRET_INVALID;
-                break;
-        }
-    } while (FindNextFileW(hFind, &find));
-
-    FindClose(hFind);
-    return ret;
-}
-
-static FCRET FileCompareWildTitle(const FILECOMPARE *pFC)
-{
-    FCRET ret = FCRET_IDENTICAL;
-    WIN32_FIND_DATAW find;
-    HANDLE hFind;
-    WCHAR szPath0[MAX_PATH], szPath1[MAX_PATH];
-    FILECOMPARE fc;
-    LPWSTR pch;
-
-    hFind = FindFirstFileW(pFC->file[0], &find);
-    if (hFind == INVALID_HANDLE_VALUE)
-    {
-        ConResPrintf(StdErr, IDS_CANNOT_OPEN, pFC->file[0]);
-        ConPuts(StdOut, L"\n");
-        return FCRET_CANT_FIND;
-    }
-    StringCbCopyW(szPath0, sizeof(szPath0), pFC->file[0]);
-    StringCbCopyW(szPath1, sizeof(szPath1), pFC->file[1]);
-    pch = PathFindExtensionW(pFC->file[1]);
-
-    fc = *pFC;
-    fc.file[0] = szPath0;
-    fc.file[1] = szPath1;
-    do
-    {
-        if (IS_DOTS(find.cFileName))
-            continue;
-
-        // replace file title
-        PathRemoveFileSpecW(szPath0);
-        PathRemoveFileSpecW(szPath1);
-        PathAppendW(szPath0, find.cFileName);
-        PathAppendW(szPath1, find.cFileName);
-
-        // replace dot extension
-        PathRemoveExtensionW(szPath1);
-        PathAddExtensionW(szPath1, pch);
-
-        switch (FileCompare(&fc))
-        {
-            case FCRET_IDENTICAL:
-                break;
-            case FCRET_DIFFERENT:
-                if (ret != FCRET_INVALID)
-                    ret = FCRET_DIFFERENT;
-                break;
-            default:
-                ret = FCRET_INVALID;
-                break;
-        }
-    } while (FindNextFileW(hFind, &find));
-
-    FindClose(hFind);
-    return ret;
-}
-
-static FCRET FileCompareBothWild(const FILECOMPARE *pFC)
-{
-    FCRET ret = FCRET_IDENTICAL;
-    WIN32_FIND_DATAW find0, find1;
-    HANDLE hFind0, hFind1;
-    WCHAR szPath0[MAX_PATH], szPath1[MAX_PATH];
-    FILECOMPARE fc;
-
-    hFind0 = FindFirstFileW(pFC->file[0], &find0);
-    if (hFind0 == INVALID_HANDLE_VALUE)
-    {
-        ConResPrintf(StdErr, IDS_CANNOT_OPEN, pFC->file[0]);
-        ConPuts(StdOut, L"\n");
-        return FCRET_CANT_FIND;
-    }
-    hFind1 = FindFirstFileW(pFC->file[1], &find1);
-    if (hFind1 == INVALID_HANDLE_VALUE)
-    {
-        CloseHandle(hFind0);
-        ConResPrintf(StdErr, IDS_CANNOT_OPEN, pFC->file[1]);
-        ConPuts(StdOut, L"\n");
-        return FCRET_CANT_FIND;
-    }
-    StringCbCopyW(szPath0, sizeof(szPath0), pFC->file[0]);
-    StringCbCopyW(szPath1, sizeof(szPath1), pFC->file[1]);
-
-    fc = *pFC;
-    fc.file[0] = szPath0;
-    fc.file[1] = szPath1;
-    do
-    {
-        while (IS_DOTS(find0.cFileName))
-        {
-            if (!FindNextFileW(hFind0, &find0))
-                goto quit;
-        }
-        while (IS_DOTS(find1.cFileName))
-        {
-            if (!FindNextFileW(hFind1, &find1))
-                goto quit;
-        }
-
-        // replace file title
-        PathRemoveFileSpecW(szPath0);
-        PathRemoveFileSpecW(szPath1);
-        PathAppendW(szPath0, find0.cFileName);
-        PathAppendW(szPath1, find1.cFileName);
-
-        switch (FileCompare(&fc))
-        {
-            case FCRET_IDENTICAL:
-                break;
-            case FCRET_DIFFERENT:
-                if (ret != FCRET_INVALID)
-                    ret = FCRET_DIFFERENT;
-                break;
-            default:
-                ret = FCRET_INVALID;
-                break;
-        }
-    } while (FindNextFileW(hFind0, &find0) && FindNextFileW(hFind1, &find1));
-quit:
-    CloseHandle(hFind0);
-    CloseHandle(hFind1);
-    return ret;
-}
-
-static FCRET WildcardFileCompare(FILECOMPARE *pFC)
-{
-    BOOL fWild0, fWild1;
-    WIN32_FIND_DATAW find;
-    HANDLE hFind;
-    WCHAR szPath0[MAX_PATH], szPath1[MAX_PATH];
-    LPWSTR pszTitle;
-
-    if (pFC->dwFlags & FLAG_HELP)
-    {
-        ConResPuts(StdOut, IDS_USAGE);
-        return FCRET_INVALID;
-    }
-
-    if (!pFC->file[0] || !pFC->file[1])
-    {
-        ConResPuts(StdErr, IDS_NEEDS_FILES);
-        return FCRET_INVALID;
-    }
-
-    fWild0 = HasWildcard(pFC->file[0]);
-    fWild1 = HasWildcard(pFC->file[1]);
-    if (fWild0 && fWild1)
-    {
-        if (IsTitleWild(pFC->file[0]) && IsTitleWild(pFC->file[1]))
-            return FileCompareWildTitle(pFC);
-        else
-            return FileCompareBothWild(pFC);
-    }
-    else if (fWild0)
-    {
-        return FileCompareOneSideWild(pFC, FALSE);
-    }
-    else if (fWild1)
-    {
-        return FileCompareOneSideWild(pFC, TRUE);
-    }
-
-    StringCbCopyW(szPath0, sizeof(szPath0), pFC->file[0]);
-    StringCbCopyW(szPath1, sizeof(szPath1), pFC->file[1]);
-    _wcsupr(szPath0);
-    _wcsupr(szPath1);
-    hFind = FindFirstFileW(szPath0, &find);
-    if (hFind == INVALID_HANDLE_VALUE)
-    {
-        ConResPrintf(StdErr, IDS_CANNOT_OPEN, szPath0);
-        ConPuts(StdOut, L"\n");
-        return FCRET_CANT_FIND;
-    }
-    FindClose(hFind);
-    pszTitle = PathFindFileNameW(szPath0);
-    StringCchCopyW(pszTitle, _countof(szPath0) - (pszTitle - szPath0), find.cFileName);
-    pFC->file[0] = szPath0;
-    pFC->file[1] = szPath1;
-    return FileCompare(pFC);
-}
-
-int wmain(int argc, WCHAR **argv)
-{
-    FILECOMPARE fc = { .dwFlags = 0, .n = 100, .nnnn = 2 };
-    PWCHAR endptr;
-    INT i;
-
-    /* Initialize the Console Standard Streams */
-    ConInitStdStreams();
-
-    for (i = 1; i < argc; ++i)
-    {
-        if (argv[i][0] != L'/')
-        {
-            if (!fc.file[0])
-                fc.file[0] = argv[i];
-            else if (!fc.file[1])
-                fc.file[1] = argv[i];
-            else
-                return InvalidSwitch();
-            continue;
-        }
-        switch (towupper(argv[i][1]))
-        {
-            case L'A':
-                fc.dwFlags |= FLAG_A;
-                break;
-            case L'B':
-                fc.dwFlags |= FLAG_B;
-                break;
-            case L'C':
-                fc.dwFlags |= FLAG_C;
-                break;
-            case L'L':
-                if (_wcsicmp(argv[i], L"/L") == 0)
-                {
-                    fc.dwFlags |= FLAG_L;
-                }
-                else if (towupper(argv[i][2]) == L'B')
-                {
-                    if (iswdigit(argv[i][3]))
-                    {
-                        fc.dwFlags |= FLAG_LBn;
-                        fc.n = wcstoul(&argv[i][3], &endptr, 10);
-                        if (endptr == NULL || *endptr != 0)
-                            return InvalidSwitch();
-                    }
-                    else
-                    {
-                        return InvalidSwitch();
-                    }
-                }
-                break;
-            case L'N':
-                fc.dwFlags |= FLAG_N;
-                break;
-            case L'O':
-                if (_wcsicmp(argv[i], L"/OFF") == 0 || _wcsicmp(argv[i], L"/OFFLINE") == 0)
-                {
-                    fc.dwFlags |= FLAG_OFFLINE;
-                }
-                break;
-            case L'T':
-                fc.dwFlags |= FLAG_T;
-                break;
-            case L'U':
-                fc.dwFlags |= FLAG_U;
-                break;
-            case L'W':
-                fc.dwFlags |= FLAG_W;
-                break;
-            case L'0': case L'1': case L'2': case L'3': case L'4':
-            case L'5': case L'6': case L'7': case L'8': case L'9':
-                fc.nnnn = wcstoul(&argv[i][1], &endptr, 10);
-                if (endptr == NULL || *endptr != 0)
-                    return InvalidSwitch();
-                fc.dwFlags |= FLAG_nnnn;
-                break;
-            case L'?':
-                fc.dwFlags |= FLAG_HELP;
-                break;
-            default:
-                return InvalidSwitch();
-        }
-    }
-    return WildcardFileCompare(&fc);
-}
-
-#ifndef __REACTOS__
-int main(int argc, char **argv)
-{
-    INT my_argc;
-    LPWSTR *my_argv = CommandLineToArgvW(GetCommandLineW(), &my_argc);
-    INT ret = wmain(my_argc, my_argv);
-    LocalFree(my_argv);
-    return ret;
-}
-#endif

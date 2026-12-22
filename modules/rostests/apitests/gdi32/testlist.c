@@ -10,6 +10,7 @@ extern void func_ArabicJoining(void);
 extern void func_BeginPath(void);
 extern void func_BrushOrgState(void);
 extern void func_CjkFaceNames(void);
+extern void func_ClearTypeBlend(void);
 extern void func_ClearTypeStrikes(void);
 extern void func_CombineRgn(void);
 extern void func_CombineTransform(void);
@@ -103,6 +104,8 @@ extern void func_SetWorldTransform(void);
 extern void func_StretchBlt(void);
 extern void func_StretchDIBitsLimits(void);
 extern void func_StretchDIBitsRle(void);
+extern void func_TextOutRows(void);
+extern void func_SymbolFont(void);
 extern void func_TextTransform(void);
 extern void func_TypoMetrics(void);
 
@@ -116,6 +119,7 @@ const struct test winetest_testlist[] =
     { "BeginPath", func_BeginPath },
     { "BrushOrgState", func_BrushOrgState },
     { "CjkFaceNames", func_CjkFaceNames },
+    { "ClearTypeBlend", func_ClearTypeBlend },
     { "ClearTypeStrikes", func_ClearTypeStrikes },
     { "CombineRgn", func_CombineRgn },
     { "CombineTransform", func_CombineTransform },
@@ -209,6 +213,8 @@ const struct test winetest_testlist[] =
     { "StretchBlt", func_StretchBlt },
     { "StretchDIBitsLimits", func_StretchDIBitsLimits },
     { "StretchDIBitsRle", func_StretchDIBitsRle },
+    { "TextOutRows", func_TextOutRows },
+    { "SymbolFont", func_SymbolFont },
     { "TextTransform", func_TextTransform },
     { "TypoMetrics", func_TypoMetrics },
 

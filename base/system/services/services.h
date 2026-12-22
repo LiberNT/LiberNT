@@ -56,6 +56,7 @@ typedef struct _SERVICE_IMAGE
     HANDLE hToken;
     HANDLE hProfile;
     ULONG ImageSerial;
+    BOOL bSharedProcess;
     BOOL bProcessWatched;
     BOOL bStopping;
     BOOL bConnecting;
@@ -77,6 +78,7 @@ typedef struct _SERVICE
 
     SERVICE_STATUS Status;
     DWORD dwStartType;
+    DWORD dwServiceSidType;
     DWORD dwErrorControl;
     DWORD dwTag;
 
@@ -316,6 +318,7 @@ DWORD ScmQueryServiceLockStatusA(OUT LPQUERY_SERVICE_LOCK_STATUSA lpLockStatus,
 VOID ScmStartRpcServer(VOID);
 VOID ScmInitServiceNotify(VOID);
 VOID ScmNotifyServiceStatus(PSERVICE lpService);
+VOID ScmNotifyServiceDatabase(LPCWSTR lpServiceName, DWORD dwEvent);
 extern CRITICAL_SECTION ScmStatusChangeLock;
 extern CONDITION_VARIABLE ScmStatusChanged;
 DWORD ScmReadFailureActions(HKEY hServiceKey,

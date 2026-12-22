@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Plug and Play Manager
  * LICENSE:     See COPYING in the top-level directory
- * PURPOSE:     Refuses the eject of a device no removable device leads to
+ * PURPOSE:     Refuses the eject of a device that is not removable
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -11,8 +11,6 @@
 
 #define NDEBUG
 #include <debug.h>
-
-#define EJECT_MAX_DEPTH 64
 
 static
 BOOL
@@ -33,25 +31,10 @@ CheckDeviceEjectable(
     _Out_writes_opt_(NameLength) PWSTR VetoName,
     _In_ ULONG NameLength)
 {
-    WCHAR Current[MAX_DEVICE_ID_LEN], Parent[MAX_DEVICE_ID_LEN];
-    PNP_RPC_STRING_LEN ParentLength;
-    ULONG Depth;
+    ASSERT(DeviceId != NULL);
 
-    StringCchCopyW(Current, ARRAYSIZE(Current), DeviceId);
-    for (Depth = 0; Depth < EJECT_MAX_DEPTH; Depth++)
-    {
-        if (IsDeviceRemovable(Current))
-            return CR_SUCCESS;
-        if (IsRootDeviceInstanceID(Current))
-            break;
-        ParentLength = ARRAYSIZE(Parent);
-        if (PNP_GetRelatedDeviceInstance(NULL, PNP_GET_PARENT_DEVICE_INSTANCE, Current, Parent, &ParentLength, 0) !=
-            CR_SUCCESS)
-        {
-            break;
-        }
-        StringCchCopyW(Current, ARRAYSIZE(Current), Parent);
-    }
+    if (IsDeviceRemovable(DeviceId))
+        return CR_SUCCESS;
 
     if (VetoType != NULL)
         *VetoType = PNP_VetoIllegalDeviceRequest;

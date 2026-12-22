@@ -1430,7 +1430,7 @@ static void testIcmpSendEcho(void)
     icmp = IcmpCreateFile();
     ok (icmp != INVALID_HANDLE_VALUE, "IcmpCreateFile failed unexpectedly with error %ld\n", GetLastError());
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     while (icmp_send_echo_test_apc_expect && SleepEx(10000, TRUE) == WAIT_IO_COMPLETION)
         ;
 #else

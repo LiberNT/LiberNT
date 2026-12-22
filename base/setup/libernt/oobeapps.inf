@@ -3,13 +3,12 @@ Signature = "$Windows NT$"
 
 [Apps.amd64]
 FFmpeg.amd64
-LLVMpipe.amd64
 ICU.amd64
 ICU.x86
 VCRedist.x64
 VCRedist.x86
 WineMono.x86
-NETFramework.x64
+WebView2.x64
 Chrome.x64
 Firefox.x64
 Steam.x64
@@ -17,13 +16,13 @@ GJI.x64
 
 [Apps.arm64]
 FFmpeg.arm64
-LLVMpipe.arm64
 ICU.arm64
 ICU.x86
 VCRedist.arm64
 VCRedist.x64
 VCRedist.x86
 WineMono.arm64
+WebView2.arm64
 Chrome.arm64
 Firefox.arm64
 GJI.x64
@@ -34,6 +33,7 @@ GJI.x64
 ICU.x86
 VCRedist.x86
 WineMono.x86
+WebView2.x86
 Chrome.x86
 Firefox.x86
 
@@ -79,18 +79,7 @@ Sha256 = "b0c47d374efaf22cbff76cb10488ac2d1627b067e085aef7acec573884120e0f"
 Detect = "%10%\mono\mono-2.0\lib\mono\4.5\mscorlib.dll"
 
 [NETFramework.x64]
-Name = "Microsoft .NET Framework 4.8 (needs Windows license)"
-Url = "https://download.microsoft.com/download/f/3/a/f3a6af84-da23-40a5-8d1c-49cc10c8e76f/NDP48-x86-x64-AllOS-ENU.exe"
-File = "NDP48-x86-x64-AllOS-ENU.exe"
-Type = "msi"
-Extract = "/q /x:"
-Package = "netfx_Full_x64.msi"
-WindowsLicense = "eula.rtf"
-Preselected = no
-Space = 3300
-Sha256 = "0a3a390c47e639d0f7fc65b21195fee6b7f65b066f80f70c60fab191d14b7e40"
 Detect = "%10%\Microsoft.NET\Framework64\v4.0.30319\clr.dll", "%10%\Microsoft.NET\Framework64\v4.0.30319\mscoreei.dll"
-Removes = "{DE624609-C6B5-486A-9274-EF0B854F6BC5}", "{DF105CC2-8FA2-4367-B1D3-95C63C0941FC}"
 
 [FFmpeg.amd64]
 Name = "FFmpeg codecs for H.264 and AAC (x64)"
@@ -109,26 +98,6 @@ Type = "msi"
 Space = 10
 Sha256 = "bd5e871ca61186a13684e4e0970720b7fd928f6e5236cbc11d6a9f2fca0bf7aa"
 Detect = "%11%\avcodec-62.dll"
-
-[LLVMpipe.amd64]
-Name = "Software OpenGL, Vulkan and Direct3D 11/12 drivers: LLVMpipe and Lavapipe (x64)"
-Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-5/libernt-mesa-llvmpipe-26.2.2-5-amd64.msi"
-File = "libernt-mesa-llvmpipe-26.2.2-5-amd64.msi"
-Type = "msi"
-Space = 535
-Sha256 = "49f722e9c09e25487a7f20f702c053971b1e73960bd87174cbe92b2969bef5d2"
-Detect = "%11%\mesa_llvmpipe.dll", "%11%\softgpud3d12.dll"
-SoftwareGraphics = yes
-
-[LLVMpipe.arm64]
-Name = "Software OpenGL, Vulkan and Direct3D 11/12 drivers: LLVMpipe and Lavapipe (ARM64)"
-Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-4/libernt-mesa-llvmpipe-26.2.2-4-arm64.msi"
-File = "libernt-mesa-llvmpipe-26.2.2-4-arm64.msi"
-Type = "msi"
-Space = 575
-Sha256 = "2219427e26a2d85877843d0c92c8239e8fa62224db13b6a8b91350781f2965c3"
-Detect = "%11%\mesa_llvmpipe.dll", "%11%\softgpud3d12.dll"
-SoftwareGraphics = yes
 
 [ICU.amd64]
 Name = "ICU Unicode support for .NET and Qt programs (x64)"
@@ -167,6 +136,39 @@ Space = 41
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
 DetectRegistry = "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\arm64", "Installed"
+
+[WebView2.x64]
+Name = "Microsoft Edge WebView2 Runtime (x64)"
+Url = "https://go.microsoft.com/fwlink/?linkid=2124701"
+File = "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+Type = "exe"
+Space = 2048
+Arguments = "/silent /install"
+Signer = "Microsoft Corporation"
+Preselected = no
+DetectVersion32 = "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}", "pv"
+
+[WebView2.arm64]
+Name = "Microsoft Edge WebView2 Runtime (arm64)"
+Url = "https://go.microsoft.com/fwlink/?linkid=2099616"
+File = "MicrosoftEdgeWebView2RuntimeInstallerARM64.exe"
+Type = "exe"
+Space = 2048
+Arguments = "/silent /install"
+Signer = "Microsoft Corporation"
+Preselected = no
+DetectVersion32 = "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}", "pv"
+
+[WebView2.x86]
+Name = "Microsoft Edge WebView2 Runtime (x86)"
+Url = "https://go.microsoft.com/fwlink/?linkid=2099617"
+File = "MicrosoftEdgeWebView2RuntimeInstallerX86.exe"
+Type = "exe"
+Space = 2048
+Arguments = "/silent /install"
+Signer = "Microsoft Corporation"
+Preselected = no
+DetectVersion32 = "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}", "pv"
 
 [Chrome.x64]
 Name = "Google Chrome"

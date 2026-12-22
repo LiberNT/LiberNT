@@ -5,6 +5,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/compat_runtime_targets.cmake")
 set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     activeds.tlb
     atl100
+    atlthunk
     d3d8thk
     difxapi
     dmusic
@@ -25,6 +26,7 @@ set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     stdole2.tlb
     stdole32.tlb
     windows_applicationmodel
+    windows_energy
     windows_system_profile_systemid
     windows_web_http
     winsqlite3
@@ -49,6 +51,7 @@ set(WOW64_I386_EXECUTABLES
     charmap
     chcp
     chkdsk
+    choice
     cleanmgr
     clip
     cmd
@@ -75,6 +78,7 @@ set(WOW64_I386_EXECUTABLES
     finger
     fltmc
     fontview
+    forfiles
     format
     fsutil
     ftp
@@ -107,6 +111,7 @@ set(WOW64_I386_EXECUTABLES
     regedt32
     regsvr32
     replace
+    robocopy
     route
     runas
     rundll32
@@ -114,11 +119,13 @@ set(WOW64_I386_EXECUTABLES
     sc
     schtasks
     sdbinst
+    setx
     shutdown
     sort
     start
     subst
     svchost
+    takeown
     taskkill
     tasklist
     taskmgr

@@ -156,6 +156,24 @@ typedef struct _AFD_ENUM_NETWORK_EVENTS_INFO {
     NTSTATUS EventStatus[AFD_MAX_EVENTS];
 } AFD_ENUM_NETWORK_EVENTS_INFO, *PAFD_ENUM_NETWORK_EVENTS_INFO;
 
+typedef struct _AFD_TRANSMIT_FILE_INFO {
+    LARGE_INTEGER			Offset;
+    ULONGLONG				FileHandle;
+    ULONGLONG				Head;
+    ULONGLONG				Tail;
+    ULONG				WriteLength;
+    ULONG				SendPacketLength;
+    ULONG				HeadLength;
+    ULONG				TailLength;
+    ULONG				Flags;
+    ULONG				Reserved;
+} AFD_TRANSMIT_FILE_INFO, *PAFD_TRANSMIT_FILE_INFO;
+
+C_ASSERT(sizeof(AFD_TRANSMIT_FILE_INFO) == 56);
+
+#define AFD_TF_DISCONNECT		0x01
+#define AFD_TF_REUSE_SOCKET		0x02
+
 typedef struct _AFD_DISCONNECT_INFO {
     ULONG				DisconnectType;
     LARGE_INTEGER			Timeout;
@@ -288,6 +306,7 @@ typedef struct _AFD_TDI_HANDLE_DATA
 #define AFD_ADDRESS_LIST_CHANGE		45
 #define AFD_SUPER_ACCEPT                32
 #define AFD_SUPER_CONNECT 49
+#define AFD_TRANSMIT_FILE 50
 
 /* AFD IOCTLs */
 
@@ -369,6 +388,8 @@ typedef struct _AFD_TDI_HANDLE_DATA
   _AFD_CONTROL_CODE(AFD_SUPER_CONNECT, METHOD_NEITHER)
 #define IOCTL_AFD_SUPER_ACCEPT \
   _AFD_CONTROL_CODE(AFD_SUPER_ACCEPT, METHOD_NEITHER)
+#define IOCTL_AFD_TRANSMIT_FILE \
+  _AFD_CONTROL_CODE(AFD_TRANSMIT_FILE, METHOD_BUFFERED)
 
 typedef struct _AFD_SOCKET_INFORMATION {
     BOOL CommandChannel;

@@ -97,6 +97,9 @@ static inline BOOLEAN XHCI_IsLockIrql(VOID)
 #define XHCI_IC_CONTEXT_COUNT 33
 #define XHCI_DC_CONTEXT_LENGTH(Ext) ((((SIZE_T)(Ext)->ContextSize * XHCI_DC_CONTEXT_COUNT) + 63) & ~0x3F)
 #define XHCI_IC_CONTEXT_LENGTH(Ext) ((((SIZE_T)(Ext)->ContextSize * XHCI_IC_CONTEXT_COUNT) + 63) & ~0x3F)
+#define XHCI_EVENT_RING_SEGMENT_BYTES (XHCI_EVENT_RING_SEGMENT_TRBS * sizeof(XHCI_TRB))
+#define XHCI_STATIC_EP_RING_BYTES (XHCI_STATIC_EP_RING_TRBS * sizeof(XHCI_TRB))
+#define XHCI_RING_SEGMENT_BOUNDARY 0x10000
 #define XHCI_COMMON_BUFFER_RESERVE_SLOTS      96
 #define XHCI_COMMON_BUFFER_RESERVE_SCRATCHPADS 64
 
@@ -377,7 +380,7 @@ XHCI_CalcCommonBufferFootprint(
 
     Offset = XHCI_ALIGN_UP(Offset, 64);
 
-    Offset += (SIZE_T)EventRingTrbs * sizeof(XHCI_TRB);
+    Offset += XHCI_EVENT_RING_SEGMENT_BYTES - 64 + (SIZE_T)EventRingTrbs * sizeof(XHCI_TRB);
 
     Offset = XHCI_ALIGN_UP(Offset, 64);
 
@@ -391,7 +394,7 @@ XHCI_CalcCommonBufferFootprint(
 
     Offset += (SIZE_T)(MaxSlots + 1) * ContextSize * XHCI_IC_CONTEXT_COUNT;
 
-    Offset = XHCI_ALIGN_UP(Offset, 64);
+    Offset = XHCI_ALIGN_UP(Offset, XHCI_STATIC_EP_RING_BYTES);
 
     Offset += (SIZE_T)(MaxSlots + 1) *
               sizeof(XHCI_TRB) *
@@ -1269,6 +1272,19 @@ XHCI_GetPortPowerRegister(
 
 static
 BOOLEAN
+XHCI_IsSuperSpeedPortSpeed(
+    _In_ PXHCI_EXTENSION Extension,
+    _In_ USHORT Port,
+    _In_ ULONG Speed)
+{
+    return Speed == XHCI_PORTSC_SPEED_SUPER ||
+           (Speed > XHCI_PORTSC_SPEED_SUPER &&
+            Port != 0 && Port <= XHCI_MAX_PORTS &&
+            Extension->PortProtocol[Port] >= 3);
+}
+
+static
+BOOLEAN
 XHCI_PortIsSuperSpeed(
     _In_ PXHCI_EXTENSION Extension,
     _In_ USHORT Port)
@@ -1281,8 +1297,8 @@ XHCI_PortIsSuperSpeed(
         return FALSE;
 
     PortValue = XHCI_READ_REGISTER_ULONG(PortStatusReg);
-    return ((PortValue & XHCI_PORTSC_SPEED_MASK) >> XHCI_PORTSC_SPEED_SHIFT) ==
-           XHCI_PORTSC_SPEED_SUPER;
+    return XHCI_IsSuperSpeedPortSpeed(Extension, Port,
+                                     (PortValue & XHCI_PORTSC_SPEED_MASK) >> XHCI_PORTSC_SPEED_SHIFT);
 }
 
 static
@@ -6280,13 +6296,35 @@ XHCI_AcknowledgeInterrupter(
 
 static
 VOID
+XHCI_WriteEventRingDequeueLocked(
+    _Inout_ PXHCI_EXTENSION Extension,
+    _In_ ULONG Flags)
+{
+    PXHCI_INTERRUPTER_REGISTER_SET Interrupter = &Extension->RuntimeRegisters->Interrupter[0];
+    ULONG Segment = Extension->EventRingDequeueIndex / XHCI_EVENT_RING_SEGMENT_TRBS;
+
+    ASSERT(Extension->EventRingDequeueIndex < Extension->EventRingTrbCount);
+    ASSERT(Segment < Extension->ErstEntryCount);
+    ASSERT((Flags & ~XHCI_ERDP_BUSY) == 0);
+
+    Extension->EventRingDequeuePointer =
+        Extension->EventRingPhysical.QuadPart +
+        ((ULONGLONG)Extension->EventRingDequeueIndex * sizeof(XHCI_TRB));
+
+    XHCI_WRITE_REGISTER_ULONG(&Interrupter->ErdpLow,
+                              (ULONG)(Extension->EventRingDequeuePointer & 0xFFFFFFFF) | Segment | Flags);
+    XHCI_WRITE_REGISTER_ULONG(&Interrupter->ErdpHigh,
+                              (ULONG)(Extension->EventRingDequeuePointer >> 32));
+}
+
+static
+VOID
 XHCI_ServiceEventRing(
     _In_ PXHCI_EXTENSION Extension,
     _In_ BOOLEAN AcknowledgeInterrupt,
     _In_ BOOLEAN AllowCallbacks)
 {
     ULONG Processed = 0;
-    PXHCI_INTERRUPTER_REGISTER_SET Interrupter;
     BOOLEAN NotifyRootHub = FALSE;
     BOOLEAN DoRootHubInvalidate = FALSE;
     KIRQL OldIrql;
@@ -6318,7 +6356,9 @@ XHCI_ServiceEventRing(
 
     while (TRUE)
     {
-        PXHCI_TRB EventTrb = &Extension->EventRing[Extension->EventRingDequeueIndex];
+        PXHCI_TRB RingTrb = &Extension->EventRing[Extension->EventRingDequeueIndex];
+        XHCI_TRB Event;
+        PXHCI_TRB EventTrb = &Event;
         ULONG Cycle;
         ULONG TrbType;
 
@@ -6334,12 +6374,13 @@ XHCI_ServiceEventRing(
          * should be allocated with appropriate caching attributes.
          */
         KeMemoryBarrier();
-        Cycle = *(volatile ULONG *)&EventTrb->Control & XHCI_TRB_CYCLE;
+        Cycle = *(volatile ULONG *)&RingTrb->Control & XHCI_TRB_CYCLE;
         KeMemoryBarrier();
 
         if (Cycle != Extension->EventRingCycleState)
             break;
 
+        Event = *RingTrb;
         TrbType = XHCI_GetTrbType(EventTrb);
 
         XHCI_DBG(XHCI_TRACE_EVENTS,
@@ -6451,11 +6492,10 @@ XHCI_ServiceEventRing(
         if (!Frozen)
             KeAcquireSpinLockAtDpcLevel(&Extension->EventRingLock);
         Processed++;
-    }
 
-    Extension->EventRingDequeuePointer =
-        Extension->EventRingPhysical.QuadPart +
-        ((ULONGLONG)Extension->EventRingDequeueIndex * sizeof(XHCI_TRB));
+        if (Processed % (XHCI_EVENT_RING_SEGMENT_TRBS / 2) == 0)
+            XHCI_WriteEventRingDequeueLocked(Extension, 0);
+    }
 
     /* Batch root-hub notifications so USBPORT only sees a single
      * invalidate call per DPC, even if several PORT_STATUS_CHANGE
@@ -6475,21 +6515,7 @@ XHCI_ServiceEventRing(
     }
 
     if (Processed || AcknowledgeInterrupt)
-    {
-        ULONG ErdpLow;
-        BOOLEAN SetBusy = (Processed != 0) || AcknowledgeInterrupt;
-        ULONG Segment = Extension->EventRingDequeueIndex / XHCI_EVENT_RING_SEGMENT_TRBS;
-
-        ASSERT(Segment < Extension->ErstEntryCount);
-        Interrupter = &Extension->RuntimeRegisters->Interrupter[0];
-        ErdpLow = (ULONG)(Extension->EventRingDequeuePointer & 0xFFFFFFFF) | Segment;
-        if (SetBusy)
-            ErdpLow |= XHCI_ERDP_BUSY;
-
-        XHCI_WRITE_REGISTER_ULONG(&Interrupter->ErdpLow, ErdpLow);
-        XHCI_WRITE_REGISTER_ULONG(&Interrupter->ErdpHigh,
-                             (ULONG)(Extension->EventRingDequeuePointer >> 32));
-    }
+        XHCI_WriteEventRingDequeueLocked(Extension, XHCI_ERDP_BUSY);
     KeReleaseSpinLock(&Extension->EventRingLock, OldIrql);
 
     ASSERT(PassiveResets.Count == 0 || KeGetCurrentIrql() == PASSIVE_LEVEL);
@@ -9557,7 +9583,7 @@ XHCI_PrepareDefaultControlContext(
         MaxPacketSize = USB_DEFAULT_MAX_PACKET;
     }
 
-    if (SpeedCode == XHCI_PORTSC_SPEED_SUPER &&
+    if (XHCI_IsSuperSpeedPortSpeed(Extension, RootPort, SpeedCode) &&
         MaxPacketSize != 512)
     {
         DPRINT1("usbxhci: SS EP0 context has MPS=%lu (expected 512) - FORCING CORRECTION\n",
@@ -10590,7 +10616,7 @@ XHCI_BuildCommonBufferLayout(
 
     Offset = XHCI_ALIGN_UP(Offset, 64);
     Layout.EventRingOffset = Offset;
-    Offset += (SIZE_T)Extension->EventRingTrbCount * sizeof(XHCI_TRB);
+    Offset += XHCI_EVENT_RING_SEGMENT_BYTES - 64 + (SIZE_T)Extension->EventRingTrbCount * sizeof(XHCI_TRB);
 
     Offset = XHCI_ALIGN_UP(Offset, 64);
     Layout.ErstOffset = Offset;
@@ -10604,7 +10630,7 @@ XHCI_BuildCommonBufferLayout(
     Layout.InputContextsOffset = Offset;
     Offset += (SIZE_T)(Extension->MaxSlots + 1) * XHCI_IC_CONTEXT_LENGTH(Extension);
 
-    Offset = XHCI_ALIGN_UP(Offset, 64);
+    Offset = XHCI_ALIGN_UP(Offset, XHCI_STATIC_EP_RING_BYTES);
     Layout.Ep0RingsOffset = Offset;
     Ep0RingBytes = (SIZE_T)(Extension->MaxSlots + 1) *
                    sizeof(XHCI_TRB) *
@@ -10681,6 +10707,15 @@ XHCI_BuildCommonBufferLayout(
     }
 
     RtlZeroMemory(BaseVa, SizeToZero);
+
+    /* The buffer is only page aligned. A segment aligned to its own size never crosses a 64 KB boundary (xHCI table 6-1) */
+    C_ASSERT(XHCI_EVENT_RING_SEGMENT_BYTES <= XHCI_RING_SEGMENT_BOUNDARY &&
+             XHCI_RING_SEGMENT_BOUNDARY % XHCI_EVENT_RING_SEGMENT_BYTES == 0);
+    C_ASSERT(PAGE_SIZE % XHCI_STATIC_EP_RING_BYTES == 0);
+    ASSERT((BasePa & (PAGE_SIZE - 1)) == 0);
+    Layout.EventRingOffset =
+        (SIZE_T)(XHCI_ALIGN_UP(BasePa + Layout.EventRingOffset, (ULONGLONG)XHCI_EVENT_RING_SEGMENT_BYTES) - BasePa);
+    ASSERT(Layout.EventRingOffset + (SIZE_T)Extension->EventRingTrbCount * sizeof(XHCI_TRB) <= Layout.ErstOffset);
 
     Extension->HcResources = (PXHCI_HC_RESOURCES)BaseVa;
     Extension->HcResourcesPhysical.QuadPart = BasePa;
@@ -17228,7 +17263,8 @@ XHCI_RH_UpdatePortStatusFields(
                 PortStatus30->NegotiatedDeviceSpeed = 4;
                 break;
             default:
-                PortStatus30->NegotiatedDeviceSpeed = 0;
+                PortStatus30->NegotiatedDeviceSpeed =
+                    XHCI_IsSuperSpeedPortSpeed(Extension, PortNumber, Speed) ? 4 : 0;
                 break;
         }
     }

@@ -3409,7 +3409,7 @@ static void test_device_install_params(void)
 #define MYEXT "ARM64"
 #define WOWEXT "ARM"
 #define WRONGEXT "AMD64"
-#elif defined(__REACTOS__) && defined(__riscv)
+#elif defined(__LIBERNT__) && defined(__riscv)
 #define MYEXT "RISCV64"
 #define WOWEXT "x86"
 #define WRONGEXT "AMD64"
@@ -4191,7 +4191,7 @@ static void test_call_class_installer(void)
     HMODULE coinst;
     HDEVINFO set;
     BOOL ret;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     char coinst_path[MAX_PATH];
 #endif
 
@@ -4230,7 +4230,7 @@ static void test_call_class_installer(void)
     ok(ret, "Failed to destroy device list.\n");
     ok(!GetLastError(), "Got unexpected error %#lx.\n", GetLastError());
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     GetSystemDirectoryA(coinst_path, MAX_PATH);
     strcat(coinst_path, "\\winetest_coinst.dll");
     load_resource("coinst.dll", coinst_path);
@@ -4247,7 +4247,7 @@ static void test_call_class_installer(void)
 
     FreeLibrary(coinst);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ret = DeleteFileA(coinst_path);
 #else
     ret = DeleteFileA("C:\\windows\\system32\\winetest_coinst.dll");
@@ -5371,7 +5371,7 @@ static void test_device_enum(void)
 
     i = 0;
     next = SetupDiEnumDeviceInfo(set, i, &devinfodata);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!next && GetLastError() == ERROR_NO_MORE_ITEMS)
         skip("No display adapter is present.\n");
     else

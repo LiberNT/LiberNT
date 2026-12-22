@@ -51,6 +51,8 @@ LRESULT CALLBACK TestProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     int iwnd = get_iwnd(hWnd);
 
+    if (message == WM_APP + 1)
+        return (LRESULT)SetActiveWindow(hWnd);
     if(iwnd >= 0 && message > 0 && message < WM_APP && message != WM_TIMER)
         record_message(&data[iwnd].cache, iwnd, message, SENT, wParam,0);
 
@@ -907,6 +909,142 @@ void Test_OtherSessionThreads()
     ok(Attached == 0, "AttachThreadInput attached to %lu threads of other sessions (first tid %lu)\n", Attached, FirstBadTid);
 }
 
+static void GetSharing(char *Out)
+{
+    int x, y;
+
+    for (y = 0; y < 3; y++)
+    {
+        SendMessageW(data[y].hWnd, WM_APP + 1, 0, 0);
+        for (x = 0; x < 3; x++)
+        {
+            GUITHREADINFO Info = {sizeof(Info)};
+
+            GetGUIThreadInfo(data[x].tid, &Info);
+            *Out++ = Info.hwndActive == data[y].hWnd ? '1' : '0';
+        }
+        *Out++ = ' ';
+    }
+    Out[-1] = 0;
+}
+
+void Test_AttachChains()
+{
+    static const struct
+    {
+        int Attach[4];
+        int Detach[4];
+        const char *Attached;
+        const char *OneDetached;
+    } Tests[] =
+    {
+        {{0, 1, 1, 2}, {0, 1, 1, 2}, "111 111 111", "100 011 011"},
+        {{0, 1, 2, 1}, {0, 1, 2, 1}, "111 111 111", "100 011 011"},
+        {{0, 1, 2, 0}, {0, 1, 2, 0}, "111 111 111", "101 010 101"},
+        {{0, 1, 1, 0}, {0, 1, 1, 0}, "110 110 001", "110 110 001"},
+        {{0, 1, 1, 2}, {1, 2, 0, 1}, "111 111 111", "110 110 001"},
+        {{0, 1, 2, 0}, {2, 0, 0, 1}, "111 111 111", "110 110 001"},
+    };
+    char Sharing[16];
+    unsigned i;
+    int j;
+
+    GetSharing(Sharing);
+    ok(!strcmp(Sharing, "100 010 001"), "Threads share queues before the test: %s\n", Sharing);
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        for (j = 0; j < 4; j += 2)
+            ok(AttachThreadInput(data[Tests[i].Attach[j]].tid, data[Tests[i].Attach[j + 1]].tid, TRUE),
+               "Test %u: attaching %d to %d failed with %lu\n", i, Tests[i].Attach[j], Tests[i].Attach[j + 1], GetLastError());
+        GetSharing(Sharing);
+        ok(!strcmp(Sharing, Tests[i].Attached), "Test %u: after attaching, sharing %s, expected %s\n", i, Sharing, Tests[i].Attached);
+        ok(AttachThreadInput(data[Tests[i].Detach[0]].tid, data[Tests[i].Detach[1]].tid, FALSE),
+           "Test %u: detaching %d from %d failed with %lu\n", i, Tests[i].Detach[0], Tests[i].Detach[1], GetLastError());
+        GetSharing(Sharing);
+        ok(!strcmp(Sharing, Tests[i].OneDetached), "Test %u: after one detach, sharing %s, expected %s\n", i, Sharing, Tests[i].OneDetached);
+        ok(AttachThreadInput(data[Tests[i].Detach[2]].tid, data[Tests[i].Detach[3]].tid, FALSE),
+           "Test %u: detaching %d from %d failed with %lu\n", i, Tests[i].Detach[2], Tests[i].Detach[3], GetLastError());
+        GetSharing(Sharing);
+        ok(!strcmp(Sharing, "100 010 001"), "Test %u: after both detaches, sharing %s\n", i, Sharing);
+    }
+}
+
+static BOOL Attach(int From, int To, BOOL Link)
+{
+    return AttachThreadInput(data[From].tid, data[To].tid, Link);
+}
+
+static void cleanup_extra_thread()
+{
+    int i;
+
+    for (i = 0; i < 5; i++)
+    {
+        AttachThreadInput(data[i].tid, data[5].tid, FALSE);
+        AttachThreadInput(data[5].tid, data[i].tid, FALSE);
+    }
+}
+
+void Test_AttachGroupToGroup()
+{
+    char Sharing[16];
+
+    ok(Attach(0, 1, TRUE), "attaching 0 to 1 failed with %lu\n", GetLastError());
+    ok(Attach(2, 5, TRUE), "attaching 2 to 5 failed with %lu\n", GetLastError());
+    GetSharing(Sharing);
+    ok(!strcmp(Sharing, "110 110 001"), "two pairs share %s\n", Sharing);
+    ok(Attach(1, 2, TRUE), "joining the pairs failed with %lu\n", GetLastError());
+    GetSharing(Sharing);
+    ok(!strcmp(Sharing, "111 111 111"), "the joined pairs share %s\n", Sharing);
+    ok(Attach(1, 2, FALSE), "splitting the pairs failed with %lu\n", GetLastError());
+    GetSharing(Sharing);
+    ok(!strcmp(Sharing, "110 110 001"), "the split pairs share %s\n", Sharing);
+    ok(Attach(0, 1, FALSE), "detaching 0 from 1 failed with %lu\n", GetLastError());
+    ok(Attach(2, 5, FALSE), "detaching 2 from 5 failed with %lu\n", GetLastError());
+    GetSharing(Sharing);
+    ok(!strcmp(Sharing, "100 010 001"), "after detaching the pairs, sharing %s\n", Sharing);
+}
+
+void Test_AttachTwice()
+{
+    char Sharing[16];
+    BOOL Ret;
+
+    ok(Attach(1, 2, TRUE), "attaching 1 to 2 failed with %lu\n", GetLastError());
+    ok(Attach(1, 2, TRUE), "attaching 1 to 2 again failed with %lu\n", GetLastError());
+    ok(Attach(1, 2, FALSE), "detaching 1 from 2 failed with %lu\n", GetLastError());
+    GetSharing(Sharing);
+    ok(!strcmp(Sharing, "100 011 011"), "after one of two detaches, sharing %s\n", Sharing);
+    SetLastError(0xdeadbeef);
+    Ret = Attach(1, 2, FALSE);
+    ok(Ret, "the second detach failed with %lu\n", GetLastError());
+    GetSharing(Sharing);
+    ok(!strcmp(Sharing, "100 010 001"), "after both detaches, sharing %s\n", Sharing);
+}
+
+void Test_ChainThreadExit()
+{
+    char Sharing[16];
+
+    ok(Attach(1, 5, TRUE), "attaching 1 to 5 failed with %lu\n", GetLastError());
+    ok(Attach(5, 2, TRUE), "attaching 5 to 2 failed with %lu\n", GetLastError());
+    GetSharing(Sharing);
+    ok(!strcmp(Sharing, "100 011 011"), "threads linked through a third share %s\n", Sharing);
+    if (!PostThreadMessageW(data[5].tid, WM_QUIT, 0, 0))
+    {
+        ok(0, "PostThreadMessage failed with %lu\n", GetLastError());
+        return;
+    }
+    if (WaitForSingleObject(data[5].hThread, 30000) != WAIT_OBJECT_0)
+    {
+        ok(0, "the linking thread did not end\n");
+        return;
+    }
+    GetSharing(Sharing);
+    ok(!strcmp(Sharing, "100 010 001"), "after the linking thread ended, sharing %s\n", Sharing);
+    ok(!Attach(1, 2, FALSE), "1 and 2 were still attached after the linking thread ended\n");
+}
+
 START_TEST(AttachThreadInput)
 {
     if(!InitThreads())
@@ -920,6 +1058,19 @@ START_TEST(AttachThreadInput)
     cleanup_attachments();
     Test_SendInput();
     cleanup_attachments();
+    Test_AttachChains();
+    cleanup_attachments();
+    if (CreateTestThread(5, NULL))
+    {
+        Test_AttachGroupToGroup();
+        cleanup_extra_thread();
+        cleanup_attachments();
+        Test_AttachTwice();
+        cleanup_attachments();
+        Test_ChainThreadExit();
+        cleanup_extra_thread();
+        cleanup_attachments();
+    }
     Test_DesktopSwitchAfterAttach();
     Test_OtherSessionThreads();
 

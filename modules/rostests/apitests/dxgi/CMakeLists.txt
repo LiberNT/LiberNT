@@ -47,6 +47,7 @@ add_executable(dxgi_apitest
     copy_depth_stencil.cpp
     volume_readback.cpp
     wait_vblank.cpp
+    window_frames.cpp
     dwm_render.cpp
     viewport_levels.cpp
     sampler_default.cpp
@@ -58,6 +59,7 @@ add_executable(dxgi_apitest
     swapchain_upload.cpp
     tearing_present.cpp
     factory_media.cpp
+    present_interval.cpp
     detached_output.cpp
     duplicated_outputs.cpp
     testlist.c)

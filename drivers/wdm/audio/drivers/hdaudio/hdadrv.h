@@ -71,15 +71,22 @@ typedef struct _HDA_ENDPOINT
 {
     HDACODEC_ENDPOINT Info;
     const GUID *ConnectorCategory;
-    WCHAR FriendlyName[64];
+    PCWSTR Name;
+    BOOLEAN NumberFirst;
     /* KS keeps a pointer to the subdevice name for as long as the create item exists */
-    WCHAR Reference[16];
+    PCWSTR Reference;
     WCHAR WaveName[32];
     WCHAR TopologyName[32];
     PPORTEVENTS TopologyEvents;
     LONG Volume[2];
     BOOL Mute[2];
 } HDA_ENDPOINT, *PHDA_ENDPOINT;
+
+typedef struct _HDA_SAVED_LEVELS
+{
+    LONG Volume[2];
+    ULONG Mute[2];
+} HDA_SAVED_LEVELS, *PHDA_SAVED_LEVELS;
 
 class CHdaAdapter : public CHdaObject<IAdapterPowerManagement>
 {
@@ -104,6 +111,10 @@ public:
     NTSTATUS StartStream(ULONG Index, UCHAR StreamId, const WAVEFORMATEX *Format);
     VOID StopStream(ULONG Index);
     NTSTATUS SetLevels(ULONG Index);
+    LONG ReadVolume(ULONG Index, ULONG Side);
+    BOOL ReadMute(ULONG Index, ULONG Side);
+    NTSTATUS ChangeVolume(ULONG Index, ULONG Side, LONG Volume);
+    NTSTATUS ChangeMute(ULONG Index, ULONG Side, BOOL Mute);
     INT PinPresent(UCHAR Node);
     VOID SetTopologyEvents(ULONG Index, PPORTEVENTS Events);
 
@@ -117,7 +128,12 @@ private:
     NTSTATUS QueryBusInterface();
     NTSTATUS RegisterEndpoint(ULONG Index, PIRP Irp, PRESOURCELIST ResourceList);
     VOID NameInterfaces(const GUID *Category, PCWSTR Reference, PCWSTR FriendlyName);
+    VOID PublishPacketSizes(PCWSTR Reference);
     VOID DescribeEndpoint(PHDA_ENDPOINT Endpoint);
+    NTSTATUS OpenSettings(PHANDLE Key);
+    VOID LoadLevels(PHDA_ENDPOINT Endpoint);
+    NTSTATUS WriteLevels(ULONG Index, PHDA_SAVED_LEVELS Snapshot);
+    VOID SaveLevels(PHDA_ENDPOINT Endpoint, const HDA_SAVED_LEVELS *Snapshot);
     VOID NotifyJacks();
     PHDA_CALLOUT FindCallout(struct callout *Callout, BOOLEAN Create);
     VOID BeginWork();
@@ -164,7 +180,7 @@ NTSTATUS HdaCreateTopologyMiniport(CHdaAdapter *Adapter, ULONG Index, PUNKNOWN *
 BOOLEAN HdaFormatSupported(const HDACODEC_ENDPOINT *Endpoint, const WAVEFORMATEX *Format);
 
 /* Pin numbers of the two filters of an endpoint */
-#define HDA_WAVE_PIN_STREAM(render) ((render) ? 0 : 1)
-#define HDA_WAVE_PIN_BRIDGE(render) ((render) ? 1 : 0)
-#define HDA_TOPO_PIN_BRIDGE(render) ((render) ? 0 : 1)
-#define HDA_TOPO_PIN_CONNECTOR(render) ((render) ? 1 : 0)
+#define HDA_WAVE_PIN_STREAM 0
+#define HDA_WAVE_PIN_BRIDGE 1
+#define HDA_TOPO_PIN_BRIDGE 0
+#define HDA_TOPO_PIN_CONNECTOR 1
