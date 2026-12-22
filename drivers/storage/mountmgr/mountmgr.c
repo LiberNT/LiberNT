@@ -1363,7 +1363,7 @@ MountMgrMountedDeviceArrival(IN PDEVICE_EXTENSION DeviceExtension,
         Status = GlobalCreateSymbolicLink(&(SymLinks[i]), &TargetDeviceName);
         if (!NT_SUCCESS(Status))
         {
-            BOOLEAN LinkError = TRUE;
+            BOOLEAN LinkValid = FALSE;
 
             if ((SavedLinkInformation && !RedirectSavedLink(SavedLinkInformation, &(SymLinks[i]), &TargetDeviceName)) ||
                 !SavedLinkInformation)
@@ -1371,11 +1371,11 @@ MountMgrMountedDeviceArrival(IN PDEVICE_EXTENSION DeviceExtension,
                 Status = QueryDeviceInformation(&(SymLinks[i]), &DeviceName, NULL, NULL, NULL, NULL, NULL, NULL);
                 if (NT_SUCCESS(Status))
                 {
-                    LinkError = RtlEqualUnicodeString(&TargetDeviceName, &DeviceName, TRUE);
+                    LinkValid = RtlEqualUnicodeString(&TargetDeviceName, &DeviceName, TRUE);
                     FreePool(DeviceName.Buffer);
                 }
 
-                if (!LinkError)
+                if (!LinkValid)
                 {
                     if (IsDriveLetter(&(SymLinks[i])))
                     {
