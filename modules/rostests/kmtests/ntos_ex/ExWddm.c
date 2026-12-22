@@ -699,30 +699,24 @@ TestUnavailableFrameworks(VOID)
     PIOMMU_DMA_DOMAIN Domain;
     IOMMU_DMA_DOMAIN_CREATION_FLAGS DomainFlags = {0};
     PVOID *Routines;
+    BOOLEAN Remapping = FALSE;
 
     RtlFillMemory(&LegacyInterface, sizeof(LegacyInterface), 0xA5);
     Status = IoGetIommuInterface(1, &LegacyInterface);
-    if (Status == STATUS_NOT_SUPPORTED)
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
     {
-        skip(FALSE, "legacy IOMMU interface provider is unavailable\n");
+        ok_eq_ulong(LegacyInterface.Version, 1);
+        Routines = (PVOID *)&LegacyInterface.CreateDomain;
+        for (Index = 0; Index != 13; Index++)
+            ok(Routines[Index] != NULL,
+               "legacy IOMMU routine[%lu] is NULL\n", Index);
     }
-    else
-    {
-        ok_eq_hex(Status, STATUS_SUCCESS);
-        if (NT_SUCCESS(Status))
-        {
-            ok_eq_ulong(LegacyInterface.Version, 1);
-            Routines = (PVOID *)&LegacyInterface.CreateDomain;
-            for (Index = 0; Index != 13; Index++)
-                ok(Routines[Index] != NULL,
-                   "legacy IOMMU routine[%lu] is NULL\n", Index);
-        }
 
-        RtlFillMemory(&LegacyInterface, sizeof(LegacyInterface), 0xA5);
-        Status = IoGetIommuInterface(0, &LegacyInterface);
-        ok_eq_hex(Status, STATUS_INVALID_PARAMETER_1);
-        ok_eq_ulong(LegacyInterface.Version, 0xA5A5A5A5);
-    }
+    RtlFillMemory(&LegacyInterface, sizeof(LegacyInterface), 0xA5);
+    Status = IoGetIommuInterface(0, &LegacyInterface);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER_1);
+    ok_eq_ulong(LegacyInterface.Version, 0xA5A5A5A5);
 
     RtlFillMemory(&Interface, sizeof(Interface), 0xA5);
     Status = IoGetIommuInterfaceEx(1, 0, &Interface);
@@ -742,12 +736,18 @@ TestUnavailableFrameworks(VOID)
         trace("IOMMU CreateDomain(TRUE) returned 0x%08lx, domain %p\n",
               Status,
               Domain);
-        ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
-        ok_eq_pointer(Domain, (PIOMMU_DMA_DOMAIN)(ULONG_PTR)0xA5A5A5A5);
-        if (NT_SUCCESS(Status))
+        /* A translated domain needs an IOMMU that is in use; every interface version gives the same answer */
+        Remapping = NT_SUCCESS(Status);
+        if (Remapping)
         {
+            ok(Domain != NULL && Domain != (PIOMMU_DMA_DOMAIN)(ULONG_PTR)0xA5A5A5A5, "Domain = %p\n", Domain);
             Status = Interface.V1.DeleteDomain(Domain);
             ok_eq_hex(Status, STATUS_SUCCESS);
+        }
+        else
+        {
+            ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+            ok_eq_pointer(Domain, (PIOMMU_DMA_DOMAIN)(ULONG_PTR)0xA5A5A5A5);
         }
 
         Domain = (PIOMMU_DMA_DOMAIN)(ULONG_PTR)0xA5A5A5A5;
@@ -817,9 +817,16 @@ TestUnavailableFrameworks(VOID)
                   Version,
                   Status,
                   Domain);
-            ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
-            ok_eq_pointer(Domain,
-                          (PIOMMU_DMA_DOMAIN)(ULONG_PTR)0xA5A5A5A5);
+            ok_eq_hex(Status, Remapping ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER);
+            if (NT_SUCCESS(Status))
+            {
+                Status = Version == 2 ? Interface.V2.DeleteDomain(Domain) : Interface.V3.DeleteDomain(Domain);
+                ok_eq_hex(Status, STATUS_SUCCESS);
+            }
+            else
+            {
+                ok_eq_pointer(Domain, (PIOMMU_DMA_DOMAIN)(ULONG_PTR)0xA5A5A5A5);
+            }
 
             Domain = (PIOMMU_DMA_DOMAIN)(ULONG_PTR)0xA5A5A5A5;
             if (Version == 2)
