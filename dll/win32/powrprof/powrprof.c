@@ -692,10 +692,15 @@ POWRPROF_ApplySettingValue(
     const void *Data,
     ULONG DataLength)
 {
-    UCHAR Buffer[FIELD_OFFSET(SET_POWER_SETTING_VALUE, Data) + sizeof(GUID)];
-    PSET_POWER_SETTING_VALUE Setting = (PSET_POWER_SETTING_VALUE)Buffer;
+    union
+    {
+        SET_POWER_SETTING_VALUE Value;
+        UCHAR Bytes[FIELD_OFFSET(SET_POWER_SETTING_VALUE, Data) + sizeof(GUID)];
+    } Buffer;
+    PSET_POWER_SETTING_VALUE Setting = &Buffer.Value;
     NTSTATUS Status;
 
+    ASSERT(DataLength <= sizeof(Buffer.Bytes) - FIELD_OFFSET(SET_POWER_SETTING_VALUE, Data));
     Setting->Version = POWER_SETTING_VALUE_VERSION;
     Setting->Guid = *SettingGuid;
     Setting->PowerCondition = PowerCondition;
