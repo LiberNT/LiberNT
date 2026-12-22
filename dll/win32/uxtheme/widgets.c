@@ -247,6 +247,12 @@ UXTHEME_GetWidgetCaptionMetrics(UINT Dpi, PLNT_CAPTION_METRICS Metrics)
     return Found;
 }
 
+BOOL WINAPI
+ThemeDwmGetCaptionLayout(UINT Dpi, PLNT_CAPTION_METRICS Metrics)
+{
+    return Metrics && Dpi && UXTHEME_GetWidgetCaptionMetrics(Dpi, Metrics) && Metrics->Border == 0;
+}
+
 BOOL
 UXTHEME_GetWidgetChromeBarMetrics(UINT Dpi, PINT BarHeight, PINT ButtonSize)
 {
