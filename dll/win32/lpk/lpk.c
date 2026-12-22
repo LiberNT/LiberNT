@@ -82,10 +82,11 @@ static BOOL LPK_FontCanShape(HDC hdc, LPCWSTR str, int count)
     {
         for (i = 0; i < items_count && can_shape; i++)
         {
-            int start = items[i].iCharPos;
+            int start = items[i].iCharPos, length = items[i + 1].iCharPos - start;
 
-            if (ScriptShape(hdc, &cache, str + start, items[i + 1].iCharPos - start, max_glyphs,
-                            &items[i].a, glyphs, clusters, attrs, &glyphs_count) == USP_E_SCRIPT_NOT_IN_FONT)
+            if (ScriptGetCMap(hdc, &cache, str + start, length, 0, glyphs) == S_FALSE ||
+                ScriptShape(hdc, &cache, str + start, length, max_glyphs, &items[i].a, glyphs, clusters, attrs,
+                            &glyphs_count) == USP_E_SCRIPT_NOT_IN_FONT)
             {
                 can_shape = FALSE;
             }
@@ -100,94 +101,108 @@ static BOOL LPK_FontCanShape(HDC hdc, LPCWSTR str, int count)
     return can_shape;
 }
 
-static HFONT LPK_TryLinkedFonts(HDC hdc, LPCWSTR str, int count, HKEY links_key, LPCWSTR face,
-                                LOGFONTW *lf, HGDIOBJ *old_font)
+static HRESULT LPK_AnalyseWithFallback(HDC hdc, LPCWSTR str, int count, BOOL rtl, const INT *dx,
+                                       SCRIPT_STRING_ANALYSIS *ssa)
 {
-    WCHAR links[1024];
-    DWORD size = sizeof(links) - 2 * sizeof(WCHAR), type;
-    WCHAR *entry, *name, *end;
+    SCRIPT_CONTROL control = {0};
+    SCRIPT_STATE state = {0};
 
-    if (RegQueryValueExW(links_key, face, NULL, &type, (BYTE *)links, &size) != ERROR_SUCCESS ||
-        type != REG_MULTI_SZ)
-    {
-        return NULL;
-    }
-    links[size / sizeof(WCHAR)] = 0;
-    links[size / sizeof(WCHAR) + 1] = 0;
-
-    for (entry = links; *entry; entry += lstrlenW(entry) + 1)
-    {
-        HFONT font;
-        HGDIOBJ previous;
-
-        if (!(name = wcschr(entry, L',')))
-            continue;
-        name++;
-        end = wcschr(name, L',');
-        if (FAILED(StringCchCopyNW(lf->lfFaceName, LF_FACESIZE, name, end ? (size_t)(end - name) : wcslen(name))))
-            continue;
-
-        if (!(font = CreateFontIndirectW(lf)))
-            continue;
-        previous = SelectObject(hdc, font);
-        if (LPK_FontCanShape(hdc, str, count))
-        {
-            *old_font = previous;
-            return font;
-        }
-        SelectObject(hdc, previous);
-        DeleteObject(font);
-    }
-    return NULL;
+    state.uBidiLevel = rtl ? 1 : 0;
+    return ScriptStringAnalyse(hdc, str, count, 3 * count / 2 + 16, -1, SSA_GLYPHS | SSA_FALLBACK, 0, &control, &state,
+                               dx, NULL, NULL, ssa);
 }
 
-static HFONT LPK_SelectFallbackFont(HDC hdc, LPCWSTR str, int count, HGDIOBJ *old_font)
+static BOOL LPK_DrawWithFallback(HDC hdc, int x, int y, UINT options, const RECT *rect, LPCWSTR str, int count,
+                                 const INT *dx, BOOL *result)
 {
-    WCHAR requested[LF_FACESIZE], actual[LF_FACESIZE];
-    HGDIOBJ current;
+    SCRIPT_STRING_ANALYSIS ssa;
+    UINT align = GetTextAlign(hdc);
+    TEXTMETRICW tm;
     LOGFONTW lf;
-    HFONT font = NULL;
-    HKEY links_key;
+    RECT cell, clip;
+    POINT position = {x, y};
+    INT *widths, width = 0, i, saved;
 
-    *old_font = NULL;
-    if (count <= 0 || LPK_FontCanShape(hdc, str, count))
-        return NULL;
-
-    current = GetCurrentObject(hdc, OBJ_FONT);
-    if (!current || !GetObjectW(current, sizeof(lf), &lf))
-        return NULL;
-    StringCchCopyW(requested, ARRAYSIZE(requested), lf.lfFaceName);
-    if (!GetTextFaceW(hdc, ARRAYSIZE(actual), actual))
-        actual[0] = 0;
-
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontLink\\SystemLink",
-                      0, KEY_QUERY_VALUE, &links_key) != ERROR_SUCCESS)
+    if ((options & ETO_PDY) || !GetObjectW(GetCurrentObject(hdc, OBJ_FONT), sizeof(lf), &lf) || lf.lfEscapement ||
+        !GetTextMetricsW(hdc, &tm) || !(widths = HeapAlloc(GetProcessHeap(), 0, count * sizeof(*widths))))
     {
-        return NULL;
+        return FALSE;
+    }
+    if (LPK_AnalyseWithFallback(hdc, str, count, (options & ETO_RTLREADING) != 0, dx, &ssa) != S_OK)
+    {
+        HeapFree(GetProcessHeap(), 0, widths);
+        return FALSE;
+    }
+    ScriptStringGetLogicalWidths(ssa, widths);
+    for (i = 0; i < count; i++)
+        width += widths[i];
+    HeapFree(GetProcessHeap(), 0, widths);
+
+    if (!(saved = SaveDC(hdc)))
+    {
+        ScriptStringFree(&ssa);
+        return FALSE;
     }
 
-    if (requested[0])
-        font = LPK_TryLinkedFonts(hdc, str, count, links_key, requested, &lf, old_font);
-    if (!font && actual[0] && lstrcmpiW(actual, requested) != 0)
-        font = LPK_TryLinkedFonts(hdc, str, count, links_key, actual, &lf, old_font);
+    if (align & TA_UPDATECP)
+        GetCurrentPositionEx(hdc, &position);
+    cell.left = position.x;
+    if ((align & TA_CENTER) == TA_CENTER)
+        cell.left -= width / 2;
+    else if (align & TA_RIGHT)
+        cell.left -= width;
+    cell.right = cell.left + width;
+    cell.top = position.y;
+    if ((align & TA_BASELINE) == TA_BASELINE)
+        cell.top -= tm.tmAscent;
+    else if (align & TA_BOTTOM)
+        cell.top -= tm.tmHeight;
+    cell.bottom = cell.top + tm.tmHeight;
+    if (rect)
+        clip = *rect;
 
-    RegCloseKey(links_key);
-    return font;
-}
+    /* ScriptStringOut places the parts from left to right, also in a mirrored DC */
+    if (GetLayout(hdc) & LAYOUT_RTL)
+    {
+        LONG left;
 
-static void LPK_RestoreFont(HDC hdc, HFONT fallback, HGDIOBJ old_font)
-{
-    if (!fallback)
-        return;
-    SelectObject(hdc, old_font);
-    DeleteObject(fallback);
+        LPtoDP(hdc, (POINT *)&cell, 2);
+        LPtoDP(hdc, (POINT *)&clip, rect ? 2 : 0);
+        SetLayout(hdc, 0);
+        DPtoLP(hdc, (POINT *)&cell, 2);
+        DPtoLP(hdc, (POINT *)&clip, rect ? 2 : 0);
+        left = cell.right + 1;
+        cell.right = cell.left + 1;
+        cell.left = left;
+        if (rect)
+        {
+            left = clip.right + 1;
+            clip.right = clip.left + 1;
+            clip.left = left;
+        }
+    }
+
+    if (rect && (options & ETO_CLIPPED))
+        IntersectClipRect(hdc, clip.left, clip.top, clip.right, clip.bottom);
+    if (rect && (options & ETO_OPAQUE))
+        ExtTextOutW(hdc, 0, 0, ETO_OPAQUE | ETO_IGNORELANGUAGE, &clip, NULL, 0, NULL);
+    else if (GetBkMode(hdc) == OPAQUE)
+        ExtTextOutW(hdc, 0, 0, ETO_OPAQUE | ETO_IGNORELANGUAGE, &cell, NULL, 0, NULL);
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextAlign(hdc, TA_LEFT | TA_TOP | TA_NOUPDATECP);
+    *result = ScriptStringOut(ssa, cell.left, cell.top, 0, NULL, 0, 0, FALSE) == S_OK;
+    RestoreDC(hdc, saved);
+    ScriptStringFree(&ssa);
+
+    if ((align & TA_UPDATECP) && (align & TA_CENTER) != TA_CENTER)
+        MoveToEx(hdc, (align & TA_RIGHT) ? position.x - width : position.x + width, position.y, NULL);
+    return TRUE;
 }
 
 /* Can be used with also LpkDrawTextEx() if it will be implemented */
 static void LPK_DrawUnderscore(HDC hdc, int x, int y, LPCWSTR str, int count, int offset)
 {
     SCRIPT_STRING_ANALYSIS ssa;
-    DWORD dwSSAFlags = SSA_GLYPHS;
     int prefix_x;
     int prefix_end;
     int pos;
@@ -195,21 +210,14 @@ static void LPK_DrawUnderscore(HDC hdc, int x, int y, LPCWSTR str, int count, in
     HPEN hpen;
     HPEN oldPen;
     HRESULT hr = S_FALSE;
-    HFONT fallback = NULL;
-    HGDIOBJ old_font = NULL;
 
     if (offset == -1)
         return;
 
     if (ScriptIsComplex(str, count, SIC_COMPLEX) == S_OK)
     {
-        if (GetLayout(hdc) & LAYOUT_RTL || GetTextAlign(hdc) & TA_RTLREADING)
-            dwSSAFlags |= SSA_RTL;
-
-        fallback = LPK_SelectFallbackFont(hdc, str, count, &old_font);
-        hr = ScriptStringAnalyse(hdc, str, count, (3 * count / 2 + 16),
-                                 -1, dwSSAFlags, -1, NULL, NULL, NULL, NULL, NULL, &ssa);
-        LPK_RestoreFont(hdc, fallback, old_font);
+        hr = LPK_AnalyseWithFallback(hdc, str, count,
+                                     GetLayout(hdc) & LAYOUT_RTL || GetTextAlign(hdc) & TA_RTLREADING, NULL, &ssa);
     }
 
     if (hr == S_OK)
@@ -377,8 +385,6 @@ LpkExtTextOut(
     LPWSTR reordered_str = NULL;
     INT cGlyphs;
     BOOL bResult, bReorder, bComplex;
-    HFONT fallback;
-    HGDIOBJ old_font;
 
     UNREFERENCED_PARAMETER(unknown);
 
@@ -395,11 +401,16 @@ LpkExtTextOut(
     /* Check if the string requires complex script processing and not a "glyph indices" array */
     if (bComplex && !(fuOptions & ETO_GLYPH_INDEX))
     {
+        if ((INT)uCount > 0 && !LPK_FontCanShape(hdc, lpString, uCount) &&
+            LPK_DrawWithFallback(hdc, x, y, fuOptions, lprc, lpString, uCount, lpDx, &bResult))
+        {
+            return bResult;
+        }
+
         /* reordered_str is used as fallback in case the glyphs array fails to generate,
            BIDI_Reorder() doesn't attempt to write into reordered_str if memory allocation fails */
         reordered_str = HeapAlloc(GetProcessHeap(), 0, uCount * sizeof(WCHAR));
 
-        fallback = LPK_SelectFallbackFont(hdc, lpString, uCount, &old_font);
         bReorder = BIDI_Reorder(hdc, lpString, uCount, GCP_REORDER,
                                 (fuOptions & ETO_RTLREADING) ? WINE_GCPW_FORCE_RTL : WINE_GCPW_FORCE_LTR,
                                 reordered_str, uCount, NULL, &glyphs, &cGlyphs);
@@ -422,7 +433,6 @@ LpkExtTextOut(
             bResult = ExtTextOutW(hdc, x, y, fuOptions, lprc, lpString, uCount, lpDx);
         }
 
-        LPK_RestoreFont(hdc, fallback, old_font);
         HeapFree(GetProcessHeap(), 0, glyphs);
         HeapFree(GetProcessHeap(), 0, reordered_str);
 
@@ -616,8 +626,6 @@ LpkGetTextExtentExPoint(
     HRESULT hr;
     INT i, extent, *Dx;
     TEXTMETRICW tm;
-    HFONT fallback;
-    HGDIOBJ old_font;
 
     UNREFERENCED_PARAMETER(dwUnused);
     UNREFERENCED_PARAMETER(unknown);
@@ -636,21 +644,16 @@ LpkGetTextExtentExPoint(
     if (ScriptIsComplex(lpString, cString, SIC_COMPLEX) != S_OK)
         goto fallback;
 
-    fallback = LPK_SelectFallbackFont(hdc, lpString, cString, &old_font);
     hr = ScriptStringAnalyse(hdc, lpString, cString, 3 * cString / 2 + 16, -1,
-                             SSA_GLYPHS, 0, NULL, NULL, NULL, NULL, NULL, &ssa);
+                             SSA_GLYPHS | SSA_FALLBACK, 0, NULL, NULL, NULL, NULL, NULL, &ssa);
     if (hr != S_OK)
-    {
-        LPK_RestoreFont(hdc, fallback, old_font);
         goto fallback;
-    }
 
     /* Use logic from TextIntGetTextExtentPoint() */
     Dx = HeapAlloc(GetProcessHeap(), 0, cString * sizeof(INT));
     if (!Dx)
     {
         ScriptStringFree(&ssa);
-        LPK_RestoreFont(hdc, fallback, old_font);
         goto fallback;
     }
 
@@ -672,7 +675,6 @@ LpkGetTextExtentExPoint(
 
     HeapFree(GetProcessHeap(), 0, Dx);
     ScriptStringFree(&ssa);
-    LPK_RestoreFont(hdc, fallback, old_font);
 
     if (!GetTextMetricsW(hdc, &tm))
         return GetTextExtentExPointWPri(hdc, lpString, cString, 0, NULL, NULL, lpSize);

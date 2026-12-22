@@ -51,6 +51,15 @@
 WINE_DEFAULT_DEBUG_CHANNEL(uniscribe);
 
 #ifdef __LIBERNT__
+#if DBG
+NTSYSAPI void WINAPI RtlAssert(void *FailedAssertion, void *FileName, ULONG LineNumber, char *Message);
+#define ASSERT(x) do { if (!(x)) RtlAssert((void *)#x, (void *)__FILE__, __LINE__, NULL); } while (0)
+#else
+#define ASSERT(x) ((void)0)
+#endif
+#endif
+
+#ifdef __LIBERNT__
 #define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 #define NtUserGetSysColor GetSysColor
 #endif
@@ -1927,6 +1936,7 @@ static inline int getGivenTabWidth(ScriptCache *psc, SCRIPT_TABDEF *pTabdef, int
 /***********************************************************************
  * Helper function for ScriptStringAnalyse
  */
+#ifndef __LIBERNT__
 static BOOL requires_fallback(HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANALYSIS *psa,
                               const WCHAR *pwcInChars, int cChars )
 {
@@ -1953,6 +1963,7 @@ static BOOL requires_fallback(HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANALYSIS *psa,
 
     return FALSE;
 }
+#endif
 
 static void find_fallback_font(enum usp10_script scriptid, WCHAR *FaceName)
 {
@@ -2010,6 +2021,187 @@ static void find_fallback_font(enum usp10_script scriptid, WCHAR *FaceName)
     }
 #endif
 }
+
+#ifdef __LIBERNT__
+static BOOL needs_no_glyph(DWORD ch)
+{
+    return ch < 0x20 || ch == 0x7f || ch == 0xad || ch == 0x34f || (ch >= 0x200b && ch <= 0x200f) ||
+           (ch >= 0x2028 && ch <= 0x202e) || (ch >= 0x2060 && ch <= 0x206f) || (ch >= 0xfe00 && ch <= 0xfe0f) ||
+           ch == 0xfeff;
+}
+
+static int count_missing_chars(HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANALYSIS *psa, const WCHAR *str, int count)
+{
+    int i, missing = 0;
+    WORD glyph;
+
+    if (init_script_cache(hdc, psc) != S_OK)
+        return count;
+
+    for (i = 0; i < count; i++)
+    {
+        DWORD ch = decode_surrogate_pair(str, i, count);
+
+        if (ch)
+            i++;
+        else
+            ch = str[i];
+        if (needs_no_glyph(ch))
+            continue;
+        if (OpenType_CMAP_GetGlyphIndex(hdc, (ScriptCache *)*psc, ch, &glyph, GGI_MARK_NONEXISTING_GLYPHS) == GDI_ERROR ||
+            glyph == 0xffff)
+        {
+            missing++;
+        }
+    }
+
+    if (!missing && SHAPE_CheckFontForRequiredFeatures(hdc, (ScriptCache *)*psc, psa) != S_OK)
+        missing = 1;
+    ASSERT(missing >= 0 && missing <= count);
+    return missing;
+}
+
+struct fallback_search
+{
+    HDC hdc;
+    SCRIPT_ANALYSIS *psa;
+    const WCHAR *str;
+    int count;
+    LOGFONTW lf;
+    HFONT font;
+    int missing;
+};
+
+static BOOL try_fallback_font(struct fallback_search *search, const WCHAR *face)
+{
+    SCRIPT_CACHE sc = NULL;
+    HGDIOBJ previous;
+    HFONT font;
+    int missing;
+
+    if (!*face || lstrlenW(face) >= LF_FACESIZE)
+        return FALSE;
+    lstrcpyW(search->lf.lfFaceName, face);
+    if (!(font = CreateFontIndirectW(&search->lf)))
+        return FALSE;
+
+    previous = SelectObject(search->hdc, font);
+    missing = count_missing_chars(search->hdc, &sc, search->psa, search->str, search->count);
+    ScriptFreeCache(&sc);
+    SelectObject(search->hdc, previous);
+
+    if (missing >= search->missing)
+    {
+        DeleteObject(font);
+        return FALSE;
+    }
+    if (search->font)
+        DeleteObject(search->font);
+    search->font = font;
+    search->missing = missing;
+    return !missing;
+}
+
+static BOOL try_linked_fonts(struct fallback_search *search, HKEY links_key, const WCHAR *face)
+{
+    WCHAR name[LF_FACESIZE], *links, *entry, *start, *end;
+    DWORD size = 0, type;
+    BOOL done = FALSE;
+    size_t length;
+
+    if (!*face || RegQueryValueExW(links_key, face, NULL, &type, NULL, &size) || type != REG_MULTI_SZ)
+        return FALSE;
+    if (!(links = calloc(1, size + 2 * sizeof(WCHAR))))
+        return FALSE;
+
+    if (!RegQueryValueExW(links_key, face, NULL, &type, (BYTE *)links, &size) && type == REG_MULTI_SZ)
+    {
+        for (entry = links; *entry && !done; entry += lstrlenW(entry) + 1)
+        {
+            if (!(start = wcschr(entry, ',')))
+                continue;
+            start++;
+            end = wcschr(start, ',');
+            length = end ? (size_t)(end - start) : (size_t)lstrlenW(start);
+            if (length >= ARRAY_SIZE(name))
+                continue;
+            memcpy(name, start, length * sizeof(WCHAR));
+            name[length] = 0;
+            done = try_fallback_font(search, name);
+        }
+    }
+    free(links);
+    return done;
+}
+
+static HFONT select_fallback_font(HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANALYSIS *psa, const WCHAR *str, int count)
+{
+    static const WCHAR links_path[] = L"Software\\Microsoft\\Windows NT\\CurrentVersion\\FontLink\\SystemLink";
+    struct fallback_search search = { hdc, psa, str, count };
+    WCHAR requested[LF_FACESIZE], actual[LF_FACESIZE], script_face[LF_FACESIZE];
+    HKEY links_key = NULL;
+    TEXTMETRICW metrics;
+    BOOL han;
+
+    if (!GetObjectW(GetCurrentObject(hdc, OBJ_FONT), sizeof(search.lf), &search.lf))
+        return NULL;
+    search.missing = count_missing_chars(hdc, psc, psa, str, count);
+    if (!search.missing)
+        return NULL;
+
+    lstrcpynW(requested, search.lf.lfFaceName, ARRAY_SIZE(requested));
+    if (!GetTextFaceW(hdc, ARRAY_SIZE(actual), actual))
+        actual[0] = 0;
+    search.lf.lfCharSet = DEFAULT_CHARSET;
+    script_face[0] = 0;
+    find_fallback_font(psa->eScript, script_face);
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, links_path, 0, KEY_QUERY_VALUE, &links_key))
+        links_key = NULL;
+
+    /* The forms of Han characters follow the system language, which the static link lists do not */
+    han = psa->eScript == Script_CJK_Han || psa->eScript == Script_Ideograph || psa->eScript == Script_Bopomofo ||
+          psa->eScript == Script_Kana || psa->eScript == Script_Hangul;
+
+    if ((han && try_fallback_font(&search, script_face)) ||
+        (links_key && try_linked_fonts(&search, links_key, requested)) ||
+        (links_key && lstrcmpiW(actual, requested) && try_linked_fonts(&search, links_key, actual)) ||
+        (GetTextMetricsW(hdc, &metrics) && !(metrics.tmPitchAndFamily & TMPF_FIXED_PITCH) &&
+         try_fallback_font(&search, L"Courier New")) ||
+        try_fallback_font(&search, script_face))
+    {
+        ASSERT(search.font != NULL);
+    }
+    else if (links_key)
+    {
+        try_linked_fonts(&search, links_key, L"Segoe UI");
+    }
+
+    if (links_key)
+        RegCloseKey(links_key);
+    return search.font;
+}
+
+static void apply_logical_widths(const int *widths, int chars, const WORD *clusters, int glyphs, BOOL rtl, int *advances)
+{
+    int i, glyph, first, total, step = rtl ? -1 : 1;
+
+    for (i = 0; i < chars; )
+    {
+        first = clusters[i];
+        for (total = 0; i < chars && clusters[i] == first; i++)
+            total += widths[i];
+        ASSERT(first < glyphs);
+        for (glyph = first + step; glyph >= 0 && glyph < glyphs; glyph += step)
+        {
+            if (USP10_FindGlyphInLogClust(clusters, chars, glyph) >= 0)
+                break;
+            total -= advances[rtl ? glyph : glyph - 1];
+        }
+        advances[rtl ? first : glyph - 1] = total;
+    }
+}
+#endif
 
 /***********************************************************************
  *      ScriptStringAnalyse (USP10.@)
@@ -2134,6 +2326,18 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
                 goto error;
             }
 
+#ifdef __LIBERNT__
+            if ((dwFlags & SSA_FALLBACK) && !analysis->pItem[i].a.fNoGlyphIndex)
+            {
+                analysis->glyphs[i].fallbackFont = select_fallback_font(hdc, sc, &analysis->pItem[i].a,
+                                                                        &pStr[analysis->pItem[i].iCharPos], cChar);
+                if (analysis->glyphs[i].fallbackFont)
+                {
+                    ScriptFreeCache(sc);
+                    originalFont = SelectObject(hdc, analysis->glyphs[i].fallbackFont);
+                }
+            }
+#else
             if ((dwFlags & SSA_FALLBACK) && requires_fallback(hdc, sc, &analysis->pItem[i].a, &pStr[analysis->pItem[i].iCharPos], cChar))
             {
                 LOGFONTW lf;
@@ -2151,6 +2355,7 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
                     }
                 }
             }
+#endif
 
             /* FIXME: When we properly shape Hangul remove this check */
             if ((dwFlags & SSA_LINK) && !analysis->glyphs[i].fallbackFont && analysis->pItem[i].a.eScript == Script_Hangul)
@@ -2209,6 +2414,12 @@ HRESULT WINAPI ScriptStringAnalyse(HDC hdc, const void *pString, int cString,
                 free(pGoffset);
                 goto error;
             }
+
+#ifdef __LIBERNT__
+            if (piDx)
+                apply_logical_widths(&piDx[analysis->pItem[i].iCharPos], cChar, pwLogClust, numGlyphsReturned,
+                                     analysis->pItem[i].a.fRTL && !analysis->pItem[i].a.fLogicalOrder, piAdvance);
+#endif
 
             if (dwFlags & SSA_TAB)
             {
