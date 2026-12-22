@@ -172,6 +172,7 @@ HTHEME UXTHEME_OpenNcThemeData(HWND hWnd, LPCWSTR pszClassList, DWORD flags);
 void UXTHEME_ClearNonClientLiquidProperties(HWND hwnd);
 BOOL UXTHEME_HasStableDarkFrame(HWND hwnd);
 void UXTHEME_ApplyWidgetFrameGlass(HWND hwnd);
+void UXTHEME_SetWidgetFrameGlass(HWND hwnd, BOOL active);
 void UXTHEME_ApplyAdaptiveMica(HWND hwnd);
 HTHEME GetNCCaptionTheme(HWND hWnd, DWORD style);
 HTHEME GetNCScrollbarTheme(HWND hWnd, DWORD style);

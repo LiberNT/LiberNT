@@ -25,9 +25,6 @@ ITEM_BORDER = "#aaddfa"
 ITEM = [(0, "#ffffff99"), (90, "#e6ecf5cc"), (100, "#ffffffcc")]
 HEADER = [(0, "#ffffff"), (45, "#ffffff"), (45, "#fafafa"), (100, "#f0f0f0")]
 HEADER_HOT = [(0, "#f3f9fc"), (45, "#f3f9fc"), (45, "#e4f0f8"), (100, "#d9eaf5")]
-CONTROL = [(0, "#ffffff80"), (45, "#ffffff4d"), (50, "#0000001a"), (75, "#0000001a"), (100, "#ffffff80")]
-CONTROL_HOT = [(0, "#b6d9ee"), (50, "#b6d9ee"), (50, "#1a6ca1"), (100, "#2aceda")]
-CONTROL_PRESSED = [(0, "#86a7bc"), (50, "#86a7bc"), (50, "#092747"), (100, "#0bfdfa")]
 CLOSE = [(0, "#e0a197e5"), (25, "#cf796a"), (50, "#cf796a"), (50, "#d54f36"), (100, "#d54f36")]
 CLOSE_HOT = [(0, "#fb9d8b"), (25, "#ee6d56"), (50, "#ee6d56"), (50, "#d42809"), (100, "#e48740")]
 CLOSE_PRESSED = [(0, "#d1a894"), (25, "#b67562"), (50, "#b67562"), (50, "#7d0d01"), (100, "#ac6620")]
@@ -320,7 +317,7 @@ enabled=true
 enabled=false
 
 [LiberNT:Shadow]
-active=0 0 12px #000000cf, 0 0 3px #00000082
+active=0 1px 12px #000000cf, 0 1px 3px #00000082
 inactive=0 0 8px #0000008f, 0 0 8px #0000001b
 """)
 
@@ -373,12 +370,9 @@ text.toggle.color=#222222
 
 
 # Face colours of the caption buttons from the second row to the row above the inner light line: left, centre and right
-FACE = [("#c1d3e2", "#c4d5e2", "#c6d7e4"), ("#c1d3e1", "#c4d5e2", "#c6d7e4"), ("#c1d3e1", "#c3d4e2", "#c6d6e4"),
-        ("#bbcede", "#bed0df", "#c0d2e1"), ("#b4c8d9", "#b7cbda", "#bacddc"), ("#a8bed1", "#abc0d2", "#aec3d4"),
-        ("#a2b9cc", "#a5bbce", "#a9bed0"), ("#9cb5c9", "#a0b7ca", "#a4bacd"), ("#6789a6", "#6b8ca8", "#7191aa"),
-        ("#6285a3", "#6788a5", "#6c8da7"), ("#6084a4", "#6688a6", "#6d8da8"), ("#6387a6", "#698aa7", "#6f8eaa"),
-        ("#678aaa", "#6c8dab", "#7291af"), ("#6c8eaf", "#7190b0", "#7795b4"), ("#7496b8", "#7998b8", "#7f9cbb"),
-        ("#87a6c4", "#7f9fbe", "#85a3c1")]
+NIGHT = [(0, "#4b6189"), (50, "#2a3c5e"), (50, "#15223a"), (100, "#26395c")]
+NIGHT_HOT = [(0, "#6f9fd0"), (50, "#3f74ad"), (50, "#1b4a80"), (100, "#2f8fe0")]
+NIGHT_PRESSED = [(0, "#1b2942"), (50, "#15223a"), (50, "#0a1120"), (100, "#1d4f86")]
 FACE_CLOSE = [("#d1a7a6", "#e6aaa5", "#d2a8a7"), ("#d1a3a1", "#e4a6a0", "#d2a4a2"), ("#cd9d9b", "#e4a29a", "#ce9e9c"),
               ("#c99793", "#e29a93", "#cc9894"), ("#c7908b", "#de928b", "#c9918c"), ("#bf837f", "#da877d", "#c28480"),
               ("#bd7d79", "#d88278", "#be7e7a"), ("#ba7773", "#d67c72", "#bb7874"), ("#9c3e35", "#c44333", "#a03f36"),
@@ -421,8 +415,7 @@ def caption_glyph(sheet, name, x, y):
 
 
 # Lines of the lit caption buttons, from the second row to the light line above the bottom one
-SEPARATOR = {"maximize": ("#7b848b", "#79838a", "#768088", "#727d86", "#6e7983", "#68747e", "#65727c", "#626f79", "#455867", "#425564",
-                          "#415565", "#435767", "#465869", "#475a6c", "#4b5e70", "#506274", "#58697a"),
+SEPARATOR = {"maximize": ("#0a1120",) * 17,
              "close": ("#936860", "#92655f", "#90615a", "#8f5c53", "#8e564e", "#894e45", "#884b41", "#86473c", "#781f11", "#761b0c",
                        "#761c0d", "#751f11", "#752315", "#79271b", "#792c23", "#7d3328", "#863a2e")}
 SEPARATOR["restore"] = SEPARATOR["maximize"]
@@ -441,7 +434,7 @@ def caption_button(sheet, prefix, name, width, rows, first, last, glyph):
         text += sheet.rect(x + x0, y + y0, w, h, paint(color))
 
     outer = "#ffffffa8" if lit else "#ffffff60"
-    dark = ("#4b231b" if close else "#304251" if first else "#3b4854") if lit else "#0000005a"
+    dark = ("#4b231b" if close else "#0a1120") if lit else "#0000005a"
     inner = "#ffffff66" if lit else "#ffffff3a"
     a, b = (4 if first else 0), (4 if last else 0)
     if first:
@@ -492,8 +485,8 @@ def caption_button(sheet, prefix, name, width, rows, first, last, glyph):
 
 # Pixels of the round outer corner: distance from the outer end, row and colour
 CAPTION_CORNER = {
-    "plain": ((0, 16, "#ffffff80"), (0, 17, "#ffffff30"), (1, 16, "#5a758a"), (2, 16, "#647482"), (3, 16, "#a7bed4"), (1, 17, "#b6c7d5"),
-              (2, 17, "#334554"), (3, 17, "#5d6e7d"), (1, 18, "#ffffff30"), (2, 18, "#ffffff88"), (3, 18, "#5c7a92"), (2, 19, "#ffffff38"),
+    "plain": ((0, 16, "#ffffff80"), (0, 17, "#ffffff30"), (1, 16, "#141e33"), (2, 16, "#2c3a56"), (3, 16, "#5a6f95"), (1, 17, "#8b9ab5"),
+              (2, 17, "#0a1120"), (3, 17, "#26334d"), (1, 18, "#ffffff30"), (2, 18, "#ffffff88"), (3, 18, "#1b2942"), (2, 19, "#ffffff38"),
               (3, 19, "#ffffff88")),
     "close": ((0, 16, "#ffffffa8"), (0, 17, "#ffffff38"), (1, 16, "#785454"), (2, 16, "#9a8d93"), (3, 16, "#c59d9b"), (1, 17, "#c1ced9"),
               (2, 17, "#4b2b27"), (3, 17, "#95878b"), (1, 18, "#ffffff30"), (2, 18, "#ffffff88"), (3, 18, "#875853"), (2, 19, "#ffffff38"),
@@ -520,9 +513,9 @@ def aurorae():
         sheet = Sheet()
         close = name == "close"
         glyph = None if name == "help" else name
-        rest = FACE_CLOSE if close else FACE if name == "minimize" else [(row[2],) * 3 for row in FACE]
-        faces = {"active": rest, "hover": face(CLOSE_HOT if close else CONTROL_HOT),
-                 "pressed": face(CLOSE_PRESSED if close else CONTROL_PRESSED), "inactive": None, "deactivated": None}
+        rest = FACE_CLOSE if close else face(NIGHT)
+        faces = {"active": rest, "hover": face(CLOSE_HOT if close else NIGHT_HOT),
+                 "pressed": face(CLOSE_PRESSED if close else NIGHT_PRESSED), "inactive": None, "deactivated": None}
         faces["hover-inactive"], faces["pressed-inactive"] = faces["hover"], faces["pressed"]
         for state, rows in faces.items():
             caption_button(sheet, state + "-", name, width, rows, name in ("minimize", "help"), close, glyph)
@@ -569,9 +562,12 @@ PaddingBottom=0
 
 [LiberNT:Glass]
 blur=12
+inactiveBlur=9
 saturation=0.49
-tint=33,5,0
-glow=47,89,123
+inactiveSaturation=0.71
+tint=43,22,15
+glow=43,82,117
+inactiveGlow=41,68,97
 opacity=0.21
 """)
     write(base + "metadata.json", metadata(STYLE, "Frutiger Aero", "Glass window frame drawn with the values of 7.css",

@@ -46,6 +46,9 @@ struct AuroraeDecoration
     COLORREF GlassTint;
     double GlassOpacity;
     COLORREF GlassGlow;
+    COLORREF GlassInactiveGlow;
+    double GlassInactiveSaturation;
+    double GlassInactiveBlur;
     double ChromeBarHeight;
     double ChromeButtonHeight;
 };
@@ -120,6 +123,9 @@ OpenAurorae(const std::wstring &Name)
         Result->GlassTinted = Rc.ColorValue("LiberNT:Glass", "tint", Tint);
         Result->GlassTint = Result->GlassTinted ? ToColorRef(Tint) : 0;
         Result->GlassGlow = Rc.ColorValue("LiberNT:Glass", "glow", Tint) ? ToColorRef(Tint) : 0;
+        Result->GlassInactiveGlow = Rc.ColorValue("LiberNT:Glass", "inactiveGlow", Tint) ? ToColorRef(Tint) : Result->GlassGlow;
+        Result->GlassInactiveSaturation = Rc.Number("LiberNT:Glass", "inactiveSaturation", Result->GlassSaturation);
+        Result->GlassInactiveBlur = Rc.Number("LiberNT:Glass", "inactiveBlur", Result->GlassBlur);
         Result->GlassOpacity = Rc.Number("LiberNT:Glass", "opacity", -1.0);
     }
     Result->ChromeBarHeight = Rc.Number("LiberNT:ChromeBar", "BarHeight", 0);
@@ -414,10 +420,11 @@ AuroraeFrameGlass(AuroraeDecoration *Decoration, BOOL Active, PLNT_FRAME_GLASS G
         return S_FALSE;
     if (Decoration->Glass && Decoration->GlassTinted && Decoration->GlassOpacity > 0.0 && Decoration->GlassOpacity < 1.0)
     {
-        Glass->Blur96 = (ULONG)std::lround(Decoration->GlassBlur);
-        Glass->Saturation = (ULONG)std::lround(Decoration->GlassSaturation * 100.0);
+        Glass->Blur96 = (ULONG)std::lround(Active ? Decoration->GlassBlur : min(1024.0, max(0.0, Decoration->GlassInactiveBlur)));
+        Glass->Saturation = (ULONG)std::lround((Active ? Decoration->GlassSaturation :
+                                                         min(10.0, max(0.0, Decoration->GlassInactiveSaturation))) * 100.0);
         Glass->Tint = Decoration->GlassTint;
-        Glass->Glow = Decoration->GlassGlow;
+        Glass->Glow = Active ? Decoration->GlassGlow : Decoration->GlassInactiveGlow;
         Glass->Alpha = (BYTE)std::lround(Decoration->GlassOpacity * 255.0);
         return S_OK;
     }

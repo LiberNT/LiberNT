@@ -220,7 +220,7 @@ CabinetAeroSurface::Glass()
             else
                 glow = side < inner ? SideGlow(py, active) : 0.0f;
             if (!active)
-                Over(pixel, 15.0f, 39.0f, 56.0f, 0.0f);
+                Over(pixel, 3.0f, 14.0f, 20.0f, 0.0f);
             Over(pixel, RGB(255, 255, 255), glow);
             if (frame)
                 Over(pixel, 136.0f, 136.0f, 136.0f, 0.54f);

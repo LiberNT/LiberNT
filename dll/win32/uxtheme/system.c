@@ -830,12 +830,19 @@ void UXTHEME_ApplyAdaptiveMica(HWND hwnd)
     pClose(style);
 }
 
-void UXTHEME_ApplyWidgetFrameGlass(HWND hwnd)
+static BOOL UXTHEME_GetStateFrameGlass(BOOL active, PLNT_FRAME_GLASS glass)
+{
+    if (!active && UXTHEME_GetWidgetFrameGlass(FALSE, glass) && glass->Glow)
+        return TRUE;
+    return UXTHEME_GetWidgetFrameGlass(TRUE, glass);
+}
+
+void UXTHEME_SetWidgetFrameGlass(HWND hwnd, BOOL active)
 {
     LNT_FRAME_GLASS glass;
 
     if ((ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_REGION) != DWM_BACKDROP_REGION_WINDOW &&
-        UXTHEME_WindowExtendsFrame(hwnd) && UXTHEME_GetWidgetFrameGlass(TRUE, &glass) &&
+        UXTHEME_WindowExtendsFrame(hwnd) && UXTHEME_GetStateFrameGlass(active, &glass) &&
         SetPropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE, (HANDLE)(ULONG_PTR)DWM_BACKDROP_TRANSIENT) &&
         SetPropW(hwnd, DWM_PROP_BACKDROP_OPACITY, (HANDLE)(ULONG_PTR)(glass.Alpha + 1)) &&
         SetPropW(hwnd, DWM_PROP_BACKDROP_COLOR, (HANDLE)(ULONG_PTR)((ULONG)glass.Tint + 1)) &&
@@ -851,6 +858,13 @@ void UXTHEME_ApplyWidgetFrameGlass(HWND hwnd)
         return;
     }
     UXTHEME_ClearLiquidProperties(hwnd, DWM_BACKDROP_REGION_NONCLIENT);
+}
+
+void UXTHEME_ApplyWidgetFrameGlass(HWND hwnd)
+{
+    WINDOWINFO info = { sizeof(info) };
+
+    UXTHEME_SetWidgetFrameGlass(hwnd, !GetWindowInfo(hwnd, &info) || (info.dwWindowStatus & WS_ACTIVECAPTION));
 }
 
 enum

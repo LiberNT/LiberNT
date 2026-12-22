@@ -2002,6 +2002,8 @@ ThemeWndProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, WNDPROC DefWndPr
     case WM_NCUAHDRAWFRAME:
     case WM_NCACTIVATE:
 
+        if (Msg == WM_NCACTIVATE && GetPropW(hWnd, DWM_PROP_BACKDROP_GLASS) && UXTHEME_WidgetStyleDrawsFrames())
+            UXTHEME_SetWidgetFrameGlass(hWnd, wParam != 0);
         if (Msg == WM_NCACTIVATE && lParam == -1)
             return DefWndProc(hWnd, Msg, wParam, lParam);
 

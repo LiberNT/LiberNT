@@ -32,7 +32,10 @@ PaddingBottom=0
 
 [LiberNT:Glass]
 blur=12
+inactiveBlur=9
 saturation=0.49
-tint=33,5,0
-glow=47,89,123
+inactiveSaturation=0.71
+tint=43,22,15
+glow=43,82,117
+inactiveGlow=41,68,97
 opacity=0.21
