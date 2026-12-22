@@ -25,6 +25,7 @@ static const struct { int fn; uint64_t x, w32, w64; } rows[] = {
     { 0, 0x4059800000000000ULL, 0x3fefd59efec23502ULL, 0x3fefd59efec23502ULL },  /* tsin(1.020000e+02) */
     { 0, 0x408f400000000000ULL, 0x3fea75cc150a206bULL, 0x3fea75cc150a206bULL },  /* tsin(1.000000e+03) */
     { 0, 0x40c3880000000000ULL, 0xbfd38f2fa75d9289ULL, 0xbfd38f2fa75d9289ULL },  /* tsin(1.000000e+04) */
+    { 0, 0x40f0000000000000ULL, 0x3fe62566735b8513ULL, 0x3fe62566735b8513ULL },  /* tsin(6.553600e+04) */
     { 0, 0x40f86a0000000000ULL, 0x3fa24daa9c527e84ULL, 0x3fa24daa9c527e96ULL },  /* tsin(1.000000e+05) */
     { 0, 0x40fe240c9fbe76c9ULL, 0xbfeff50e60ab53f9ULL, 0xbfeff50e60ab53f9ULL },  /* tsin(1.234568e+05) */
     { 0, 0x412e848000000000ULL, 0xbfd6664b2568d852ULL, 0xbfd6664b2568d867ULL },  /* tsin(1.000000e+06) */
@@ -47,6 +48,7 @@ static const struct { int fn; uint64_t x, w32, w64; } rows[] = {
     { 1, 0x4059800000000000ULL, 0x3fba01854b1e3e18ULL, 0x3fba01854b1e3e18ULL },  /* tcos(1.020000e+02) */
     { 1, 0x408f400000000000ULL, 0x3fe1ff026793f1bbULL, 0x3fe1ff026793f1bbULL },  /* tcos(1.000000e+03) */
     { 1, 0x40c3880000000000ULL, 0xbfee780e88ec4409ULL, 0xbfee780e88ec4409ULL },  /* tcos(1.000000e+04) */
+    { 1, 0x40f0000000000000ULL, 0xbfe719453109288bULL, 0xbfe719453109288bULL },  /* tcos(6.553600e+04) */
     { 1, 0x40f86a0000000000ULL, 0xbfeffac3841b3da7ULL, 0xbfeffac3841b3da7ULL },  /* tcos(1.000000e+05) */
     { 1, 0x40fe240c9fbe76c9ULL, 0x3faa74d27c41b241ULL, 0x3faa74d27c41b22aULL },  /* tcos(1.234568e+05) */
     { 1, 0x412e848000000000ULL, 0x3fedf9df9906d330ULL, 0x3fedf9df9906d32cULL },  /* tcos(1.000000e+06) */
@@ -68,7 +70,10 @@ static const struct { int fn; uint64_t x, w32, w64; } rows[] = {
     { 1, 0xc30c6bf526340000ULL, 0xbfe06c1797415982ULL, 0xbfe06c154609d33eULL },  /* tcos(-1.000000e+15) */
     { 2, 0x4059800000000000ULL, 0x40239601825484efULL, 0x40239601825484efULL },  /* ttan(1.020000e+02) */
     { 2, 0x408f400000000000ULL, 0x3ff786729f34311aULL, 0x3ff786729f34311aULL },  /* ttan(1.000000e+03) */
+    { 2, 0x40b0000000000000ULL, 0xbfe7aae915eb67f3ULL, 0xbfe7aae915eb67f3ULL },  /* ttan(4.096000e+03) */
     { 2, 0x40c3880000000000ULL, 0x3fd48aca838ad5c5ULL, 0x3fd48aca838ad5c5ULL },  /* ttan(1.000000e+04) */
+    { 2, 0x40d0000000000000ULL, 0x3fe5a04d6e15c566ULL, 0x3fe5a04d6e15c565ULL },  /* ttan(1.638400e+04) */
+    { 2, 0x40f0000000000000ULL, 0xbfeeae2708cf5424ULL, 0xbfeeae2708cf5425ULL },  /* ttan(6.553600e+04) */
     { 2, 0x40f86a0000000000ULL, 0xbfa250a9d503312aULL, 0xbfa250a9d503313dULL },  /* ttan(1.000000e+05) */
     { 2, 0x40fe240c9fbe76c9ULL, 0xc03353a85fe8d6c4ULL, 0xc03353a85fe8d6d5ULL },  /* ttan(1.234568e+05) */
     { 2, 0x412e848000000000ULL, 0xbfd7e9768ab734a6ULL, 0xbfd7e9768ab734c0ULL },  /* ttan(1.000000e+06) */
@@ -132,12 +137,15 @@ static const struct { int fn; uint64_t x, w32, w64; } rows[] = {
     { 2, 0xfff0000000000123ULL, 0xfff8000000000123ULL, 0xfff8000000000123ULL },  /* ttan(-snan) */
 };
 
-/* Directed-rounding tiny-input rows (x393 oracle on WoW64): Windows evaluates
-   the 32-bit trig through the x87 hardware at round-to-nearest regardless of
-   the ambient rounding mode — every oracle measurement is identical across
-   nearest, toward-zero, upward and downward, in that order. The amd64 software
-   implementation's directed-rounding behavior is not oracle-measured yet, so
-   these rows run in the i386 selector only. */
+/* Directed-rounding rows (x393/x407 oracle on WoW64): the 32-bit oracle CRT
+   forces every trig evaluation to round-to-nearest, so the three directed
+   columns are identical everywhere. At round-to-nearest the CRT dispatches
+   small inputs to the SSE2 composition and large ones to the x87 hardware;
+   where the two paths agree all four columns coincide — as they do for the
+   tiny inputs below — and where they disagree the nearest column departs.
+   The amd64 software implementation's directed-rounding behavior is not
+   oracle-measured yet, so these rows run in the i386 selector only.
+   Column order: nearest, toward-zero, upward, downward. */
 #ifdef _M_IX86
 static const struct { int fn; uint64_t x; uint64_t w32[4]; } rrows[] = {
     { 0, 0x0000000000000001ULL, { 0x0000000000000001ULL, 0x0000000000000001ULL, 0x0000000000000001ULL, 0x0000000000000001ULL } },  /* tsin(minsub) */
@@ -195,6 +203,25 @@ static const struct { int fn; uint64_t x; uint64_t w32[4]; } rrows[] = {
     { 2, 0x3ff91fef0a89cee3ULL, { 0x409f3fffd44f2fffULL, 0x409f3fffd44f3000ULL, 0x409f3fffd44f3000ULL, 0x409f3fffd44f3000ULL } },  /* ttan(pi/2-5e-4 rad) */
     { 1, 0x3ff91de2c0cf70aeULL, { 0x3f50624da5218980ULL, 0x3f50624da5218980ULL, 0x3f50624da5218980ULL, 0x3f50624da5218980ULL } },  /* tcos(pi/2-1e-3 rad) */
     { 2, 0x3ff91de2c0cf70aeULL, { 0x408f3fff513cc2cbULL, 0x408f3fff513cc2cbULL, 0x408f3fff513cc2cbULL, 0x408f3fff513cc2cbULL } },  /* ttan(pi/2-1e-3 rad) */
+    /* reduction-boundary rows (x406/x407 oracle on WoW64): at round-to-nearest
+       the oracle CRT evaluates sin and cos through the SSE2 composition below
+       90112 and through the x87 hardware at 90112 and beyond, while the
+       directed modes always take the x87 hardware. Where the two reductions
+       disagree by one ulp the nearest column departs from the directed
+       columns, pinning the dispatch boundary itself. */
+    { 0, 0x40f1170000000000ULL, { 0xbfea59e631ba6f3dULL, 0xbfea59e631ba6f3cULL, 0xbfea59e631ba6f3cULL, 0xbfea59e631ba6f3cULL } },  /* tsin(7.000000e+04) */
+    { 0, 0x40f3880000000000ULL, { 0x3fe38ab87c8733f8ULL, 0x3fe38ab87c8733f7ULL, 0x3fe38ab87c8733f7ULL, 0x3fe38ab87c8733f7ULL } },  /* tsin(8.000000e+04) */
+    { 1, 0x40f3880000000000ULL, { 0xbfe957097e2c1a8aULL, 0xbfe957097e2c1a8bULL, 0xbfe957097e2c1a8bULL, 0xbfe957097e2c1a8bULL } },  /* tcos(8.000000e+04) */
+    { 0, 0x40f5f90000000000ULL, { 0xbfd5b9abc00c4d18ULL, 0xbfd5b9abc00c4d16ULL, 0xbfd5b9abc00c4d16ULL, 0xbfd5b9abc00c4d16ULL } },  /* tsin(9.000000e+04) */
+    { 0, 0x40f5fff000000000ULL, { 0xbfe4905e81783622ULL, 0xbfe4905e81783623ULL, 0xbfe4905e81783623ULL, 0xbfe4905e81783623ULL } },  /* tsin(9.011100e+04) */
+    { 0, 0x40f6000000000000ULL, { 0xbfefbde6256f07e5ULL, 0xbfefbde6256f07e5ULL, 0xbfefbde6256f07e5ULL, 0xbfefbde6256f07e5ULL } },  /* tsin(9.011200e+04) */
+    { 1, 0x40f6000000000000ULL, { 0x3fc03a487f06b7fcULL, 0x3fc03a487f06b7fcULL, 0x3fc03a487f06b7fcULL, 0x3fc03a487f06b7fcULL } },  /* tcos(9.011200e+04) */
+    /* tan reduction-boundary rows (x407 oracle on WoW64): tan switches from
+       the composition to the x87 hardware at exactly 12800 — composition
+       through 12768, hardware at 12800 — earlier than sin and cos because
+       the quotient degrades faster than the operands. */
+    { 2, 0x40c8f00000000000ULL, { 0x3fe465751b7add9fULL, 0x3fe465751b7adda0ULL, 0x3fe465751b7adda0ULL, 0x3fe465751b7adda0ULL } },  /* ttan(1.276800e+04) */
+    { 2, 0x40c9000000000000ULL, { 0x4001f31577f13681ULL, 0x4001f31577f13681ULL, 0x4001f31577f13681ULL, 0x4001f31577f13681ULL } },  /* ttan(1.280000e+04) */
 };
 #endif
 

@@ -93,29 +93,36 @@ static __inline int x87_trig_invalid(double x)
     return (bits.i & 0x7fffffffffffffffULL) >= 0x7ff0000000000000ULL;
 }
 
-/* ...and only below the measured reduction boundary: the x406 oracle probe
-   shows the composition evaluation at round-to-nearest for inputs through
-   65536 — at exactly 65536 the oracle cos value already departs from the raw
-   x87 hardware and matches the composition — while inputs at 1e5 and beyond
-   evaluate through the x87 hardware in every rounding mode, the inexact
-   exception in the x87 status word and MXCSR untouched. The hardware reduction
+/* ...and only below the measured reduction boundary, which the x407 oracle
+   probe pins per function: the composition evaluation at round-to-nearest
+   shows in the x87 status word as untouched (sw stays zero) for sin and cos
+   inputs through 90111, while exactly 90112 — a clean 2^16 x 1.375 — already
+   raises the x87 inexact flag of the hardware path. Tan switches far earlier,
+   composition through 12768 and hardware at exactly 12800, because the
+   quotient degrades faster than the operands. Above the boundary the oracle evaluates through
+   the x87 hardware in every rounding mode: the inexact exception lands in
+   the x87 status word and MXCSR stays untouched. The hardware reduction
    keeps its 66-bit pi accuracy at magnitudes where the composition reduction
-   degrades, so the oracle keeps it on the large-input path. The exact switch
-   inside 65536..1e5 is not measured yet; the boundary below picks the proven
-   composition side, which is also the side the values agree on almost
-   everywhere in the interval. */
-static __inline int x87_trig_small(double x)
+   degrades, so the oracle keeps it on the large-input path. */
+static __inline int x87_trig_small_sincos(double x)
 {
     union { uint64_t i; double f; } bits;
     bits.f = x;
-    return (bits.i & 0x7fffffffffffffffULL) <= 0x40f0000000000000ULL /* 65536.0 */;
+    return (bits.i & 0x7fffffffffffffffULL) < 0x40f6000000000000ULL /* 90112.0 */;
+}
+
+static __inline int x87_trig_small_tan(double x)
+{
+    union { uint64_t i; double f; } bits;
+    bits.f = x;
+    return (bits.i & 0x7fffffffffffffffULL) < 0x40c9000000000000ULL /* 12800.0 */;
 }
 
 double __cdecl cos(double x)
 {
     if (x87_trig_inrange(x))
     {
-        if (x87_trig_invalid(x) || !x87_rc_nearest() || !x87_trig_small(x))
+        if (x87_trig_invalid(x) || !x87_rc_nearest() || !x87_trig_small_sincos(x))
             return x87_hw_cos(x);
     }
     return __libm_sse2_core_cos(x);
@@ -145,7 +152,7 @@ double __cdecl sin(double x)
 {
     if (x87_trig_inrange(x))
     {
-        if (x87_trig_invalid(x) || !x87_rc_nearest() || !x87_trig_small(x))
+        if (x87_trig_invalid(x) || !x87_rc_nearest() || !x87_trig_small_sincos(x))
             return x87_hw_sin(x);
     }
     return __libm_sse2_core_sin(x);
@@ -165,7 +172,7 @@ double __cdecl tan(double x)
 {
     if (x87_trig_inrange(x))
     {
-        if (x87_trig_invalid(x) || !x87_rc_nearest() || !x87_trig_small(x))
+        if (x87_trig_invalid(x) || !x87_rc_nearest() || !x87_trig_small_tan(x))
             return x87_hw_tan(x);
     }
     return __libm_sse2_core_tan(x);
