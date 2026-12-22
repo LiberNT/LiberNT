@@ -102,6 +102,8 @@ PVOID ExAllocatePoolWithTag(int PoolType, size_t Size, ULONG Tag);
 VOID ExFreePoolWithTag(PVOID Block, ULONG Tag);
 VOID NTAPI HalpRegisterPciRouteQuery(PHAL_ACPI_PCI_ROUTE_QUERY Provider);
 ACPI_STATUS BuspGetCurrentResources(ACPI_HANDLE Handle, ACPI_BUFFER *Buffer);
+ACPI_STATUS BuspSetCurrentResources(ACPI_HANDLE Handle, ACPI_BUFFER *Buffer);
 ACPI_STATUS BuspGetIrqRoutingTable(ACPI_HANDLE Handle, ACPI_BUFFER *Buffer);
 int acpi_pci_link_init(VOID);
 void acpi_pci_link_exit(VOID);
+void acpi_pci_link_resume(VOID);

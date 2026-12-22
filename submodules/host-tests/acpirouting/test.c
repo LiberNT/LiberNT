@@ -102,6 +102,13 @@ ACPI_STATUS BuspGetCurrentResources(ACPI_HANDLE Handle, ACPI_BUFFER *Buffer)
     return AE_NOT_FOUND;
 }
 
+ACPI_STATUS BuspSetCurrentResources(ACPI_HANDLE Handle, ACPI_BUFFER *Buffer)
+{
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Buffer);
+    return AE_NOT_FOUND;
+}
+
 ACPI_STATUS BuspGetIrqRoutingTable(ACPI_HANDLE Handle, ACPI_BUFFER *Buffer)
 {
     const FAKE_NODE *Node = (const FAKE_NODE *)Handle;
