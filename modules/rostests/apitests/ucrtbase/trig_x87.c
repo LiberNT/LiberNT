@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 #include <apitest.h>
+#include <fenv.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -126,6 +127,35 @@ static const struct { int fn; uint64_t x, w32, w64; } rows[] = {
     { 2, 0xfff0000000000123ULL, 0xfff8000000000123ULL, 0xfff8000000000123ULL },  /* ttan(-snan) */
 };
 
+/* Directed-rounding tiny-input rows (x393 oracle on WoW64): Windows evaluates
+   the 32-bit trig through the x87 hardware at round-to-nearest regardless of
+   the ambient rounding mode — every oracle measurement is identical across
+   nearest, toward-zero, upward and downward, in that order. The amd64 software
+   implementation's directed-rounding behavior is not oracle-measured yet, so
+   these rows run in the i386 selector only. */
+#ifdef _M_IX86
+static const struct { int fn; uint64_t x; uint64_t w32[4]; } rrows[] = {
+    { 0, 0x0000000000000001ULL, { 0x0000000000000001ULL, 0x0000000000000001ULL, 0x0000000000000001ULL, 0x0000000000000001ULL } },  /* tsin(minsub) */
+    { 1, 0x0000000000000001ULL, { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL } },  /* tcos(minsub) */
+    { 2, 0x0000000000000001ULL, { 0x0000000000000001ULL, 0x0000000000000001ULL, 0x0000000000000001ULL, 0x0000000000000001ULL } },  /* ttan(minsub) */
+    { 0, 0x0000000000000100ULL, { 0x0000000000000100ULL, 0x0000000000000100ULL, 0x0000000000000100ULL, 0x0000000000000100ULL } },  /* tsin(sub-low) */
+    { 1, 0x0000000000000100ULL, { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL } },  /* tcos(sub-low) */
+    { 2, 0x0000000000000100ULL, { 0x0000000000000100ULL, 0x0000000000000100ULL, 0x0000000000000100ULL, 0x0000000000000100ULL } },  /* ttan(sub-low) */
+    { 0, 0x000fffffffffffffULL, { 0x000fffffffffffffULL, 0x000fffffffffffffULL, 0x000fffffffffffffULL, 0x000fffffffffffffULL } },  /* tsin(maxsub) */
+    { 1, 0x000fffffffffffffULL, { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL } },  /* tcos(maxsub) */
+    { 2, 0x000fffffffffffffULL, { 0x000fffffffffffffULL, 0x000fffffffffffffULL, 0x000fffffffffffffULL, 0x000fffffffffffffULL } },  /* ttan(maxsub) */
+    { 0, 0x0010000000000000ULL, { 0x0010000000000000ULL, 0x0010000000000000ULL, 0x0010000000000000ULL, 0x0010000000000000ULL } },  /* tsin(minnorm) */
+    { 1, 0x0010000000000000ULL, { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL } },  /* tcos(minnorm) */
+    { 2, 0x0010000000000000ULL, { 0x0010000000000000ULL, 0x0010000000000000ULL, 0x0010000000000000ULL, 0x0010000000000000ULL } },  /* ttan(minnorm) */
+    { 0, 0x8000000000000001ULL, { 0x8000000000000001ULL, 0x8000000000000001ULL, 0x8000000000000001ULL, 0x8000000000000001ULL } },  /* tsin(tiny-negsub) */
+    { 1, 0x8000000000000001ULL, { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL } },  /* tcos(tiny-negsub) */
+    { 2, 0x8000000000000001ULL, { 0x8000000000000001ULL, 0x8000000000000001ULL, 0x8000000000000001ULL, 0x8000000000000001ULL } },  /* ttan(tiny-negsub) */
+    { 0, 0x3ff0000000000000ULL, { 0x3feaed548f090ceeULL, 0x3feaed548f090ceeULL, 0x3feaed548f090ceeULL, 0x3feaed548f090ceeULL } },  /* tsin(one) */
+    { 1, 0x3ff0000000000000ULL, { 0x3fe14a280fb5068cULL, 0x3fe14a280fb5068cULL, 0x3fe14a280fb5068cULL, 0x3fe14a280fb5068cULL } },  /* tcos(one) */
+    { 2, 0x3ff0000000000000ULL, { 0x3ff8eb245cbee3a6ULL, 0x3ff8eb245cbee3a6ULL, 0x3ff8eb245cbee3a6ULL, 0x3ff8eb245cbee3a6ULL } },  /* ttan(one) */
+};
+#endif
+
 START_TEST(trig_x87)
 {
     size_t i;
@@ -160,4 +190,72 @@ START_TEST(trig_x87)
                (unsigned)i, (unsigned long long)rb);
         }
     }
+
+    /* quiet-NaN inputs must leave the invalid flag clear in every rounding
+       mode (x393 oracle): neither the dispatch comparisons nor the x87 or
+       SSE evaluation may treat a quiet NaN as signaling. i386 only: the
+       WoW64 x87 path is where the review measured the divergence, and the
+       amd64 flag behavior is not oracle-measured yet. */
+#ifdef _M_IX86
+    {
+        static const uint64_t QnanInputs[] = {
+            0x7ff8000000000000ULL, 0xfff8000000000000ULL, 0x7ff8000000000123ULL,
+        };
+        static const int QModes[] = { FE_TONEAREST, FE_TOWARDZERO, FE_UPWARD, FE_DOWNWARD };
+        static const char *const QModeNames[] = { "nearest", "toward-zero", "upward", "downward" };
+        size_t qi, qm;
+        int qf;
+
+        for (qm = 0; qm < 4; qm++)
+        {
+            ok_eq_int(fesetround(QModes[qm]), 0);
+            for (qi = 0; qi < sizeof(QnanInputs) / sizeof(QnanInputs[0]); qi++)
+            {
+                double x, r;
+                memcpy(&x, &QnanInputs[qi], 8);
+                for (qf = 0; qf < 3; qf++)
+                {
+                    feclearexcept(FE_ALL_EXCEPT);
+                    r = (qf == 0) ? sin(x) : (qf == 1) ? cos(x) : tan(x);
+                    ok((fetestexcept(FE_ALL_EXCEPT) & FE_INVALID) == 0,
+                       "trig_x87 qnan fn=%d x=%016llx %s: invalid flag raised\n",
+                       qf, (unsigned long long)QnanInputs[qi], QModeNames[qm]);
+                    ok(memcmp(&r, &x, 8) == 0,
+                       "trig_x87 qnan fn=%d x=%016llx %s: result bits differ\n",
+                       qf, (unsigned long long)QnanInputs[qi], QModeNames[qm]);
+                }
+            }
+        }
+        ok_eq_int(fesetround(FE_TONEAREST), 0);
+    }
+#endif
+
+    /* directed-rounding tiny-input rows: i386 only until the amd64 software
+       implementation's directed-rounding behavior is oracle-measured */
+#ifdef _M_IX86
+    {
+        static const int RModes[] = { FE_TONEAREST, FE_TOWARDZERO, FE_UPWARD, FE_DOWNWARD };
+        size_t ri, rm;
+        for (rm = 0; rm < 4; rm++)
+        {
+            ok_eq_int(fesetround(RModes[rm]), 0);
+            for (ri = 0; ri < sizeof(rrows) / sizeof(rrows[0]); ri++)
+            {
+                double x, r;
+                uint64_t rb, expect;
+                memcpy(&x, &rrows[ri].x, 8);
+                if (rrows[ri].fn == 0) r = sin(x);
+                else if (rrows[ri].fn == 1) r = cos(x);
+                else r = tan(x);
+                memcpy(&rb, &r, 8);
+                expect = rrows[ri].w32[rm];
+                ok(rb == expect,
+                   "trig_x87 rrow %u fn=%d x=%016llx mode=%u: got %016llx expect %016llx\n",
+                   (unsigned)ri, rrows[ri].fn, (unsigned long long)rrows[ri].x,
+                   (unsigned)rm, (unsigned long long)rb, (unsigned long long)expect);
+            }
+        }
+        ok_eq_int(fesetround(FE_TONEAREST), 0);
+    }
+#endif
 }

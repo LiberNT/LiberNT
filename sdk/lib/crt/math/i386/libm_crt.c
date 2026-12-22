@@ -51,9 +51,24 @@ double __cdecl acos(double x)
     return __libm_sse2_core_acos(x);
 }
 
+/* Dispatch on the exponent bits rather than a floating-point comparison:
+   the invalid flag a quiet NaN picks up on the comparison path (review on
+   native i386) cannot raise through an integer test. The routing is
+   identical: magnitudes strictly below 2^63 evaluate through the x87
+   hardware, NaNs included since their exponent bits sit above every
+   finite magnitude. */
+static __inline int x87_trig_inrange(double x)
+{
+    union { uint64_t i; double f; } bits;
+    uint64_t mag;
+    bits.f = x;
+    mag = bits.i & 0x7fffffffffffffffULL;
+    return mag < 0x43e0000000000000ULL || mag > 0x7ff0000000000000ULL;
+}
+
 double __cdecl cos(double x)
 {
-    if (!(x >= X87_TRIG_BOUNDARY) && !(x <= -X87_TRIG_BOUNDARY))
+    if (x87_trig_inrange(x))
         return x87_hw_cos(x);
     return __libm_sse2_core_cos(x);
 }
@@ -80,7 +95,7 @@ double __cdecl pow(double x, double y)
 
 double __cdecl sin(double x)
 {
-    if (!(x >= X87_TRIG_BOUNDARY) && !(x <= -X87_TRIG_BOUNDARY))
+    if (x87_trig_inrange(x))
         return x87_hw_sin(x);
     return __libm_sse2_core_sin(x);
 }
@@ -97,7 +112,7 @@ double __cdecl sqrt(double x)
 
 double __cdecl tan(double x)
 {
-    if (!(x >= X87_TRIG_BOUNDARY) && !(x <= -X87_TRIG_BOUNDARY))
+    if (x87_trig_inrange(x))
         return x87_hw_tan(x);
     return __libm_sse2_core_tan(x);
 }
