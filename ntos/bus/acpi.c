@@ -63,6 +63,31 @@ LbpNotify(AML_CONTEXT *Context, AML_NODE *Node, uint64_t Code)
     return 1;
 }
 
+static BOOLEAN
+LbpGpioRegistration(AML_NODE *Node, BOOLEAN Available)
+{
+    AML_NODE *Method = AmlChild(Node, "_REG"), *Region;
+    AML_VALUE Args[2] = {{AmlInteger, 0, {8}}, {AmlInteger, 0, {Available}}}, Result;
+    BUS_HEAP Heap = {0};
+    AML_CONTEXT Context;
+    BOOLEAN Success;
+
+    ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
+    if (!Method)
+        return TRUE;
+    for (Region = Node->Child; Region; Region = Region->Next)
+    {
+        if (Region->Value.Kind != AmlRegion || Region->Space != 8)
+            continue;
+        /* ACPI 6.6 section 6.5.4 specifies one notification per space and scope. */
+        LbpOpenContext(&Context, &Heap);
+        Success = AmlEvaluate(&Context, Method, Args, 2, &Result) != 0;
+        LbpFreeHeap(&Heap);
+        return Success;
+    }
+    return TRUE;
+}
+
 NTSTATUS NTAPI
 LbpGpioConnect(PVOID Context, PACPI_GPIO_REGION_ACCESS Access, PVOID AccessContext)
 {
@@ -81,7 +106,14 @@ LbpGpioConnect(PVOID Context, PACPI_GPIO_REGION_ACCESS Access, PVOID AccessConte
     {
         Device->GpioContext = AccessContext;
         Device->GpioAccess = Access;
-        LbpRequestCheck(Device->Parent);
+        if (LbpGpioRegistration(Device->Node, TRUE))
+            LbpRequestCheck(Device->Parent);
+        else
+        {
+            Device->GpioAccess = NULL;
+            Device->GpioContext = NULL;
+            Status = STATUS_ACPI_INVALID_DATA;
+        }
     }
     LbpReleaseAml();
     return Status;
@@ -96,7 +128,10 @@ LbpGpioDisconnect(PVOID Context)
     ASSERT(Device != NULL);
     LbpAcquireAml();
     if (Device->GpioAccess && Device->Node->Binding == Device)
+    {
+        (void)LbpGpioRegistration(Device->Node, FALSE);
         LbpRequestCheck(Device->Parent);
+    }
     Device->GpioAccess = NULL;
     Device->GpioContext = NULL;
     LbpReleaseAml();
@@ -109,7 +144,11 @@ LbpDetachNode(PBUS_DEVICE Device)
     ASSERT(!Device->Pci);
     LbpAcquireAml();
     if (Device->Node->Binding == Device)
+    {
+        if (Device->GpioAccess)
+            (void)LbpGpioRegistration(Device->Node, FALSE);
         Device->Node->Binding = NULL;
+    }
     if (!Device->Fdo && Device->Reported && Device->Missing && !Device->Absent)
         LbpRequestCheck(Device->Parent);
     Device->GpioAccess = NULL;

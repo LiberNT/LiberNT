@@ -105,7 +105,7 @@ add_test(NAME acpi.pdo_power COMMAND acpi_pdo_removal power)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/power_set.h SOURCE ${BUS_DIR}/bus.h
     BLOCKS "typedef struct _BUS_POWER_SET" "} BUS_POWER_SET, *PBUS_POWER_SET;")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/gpio_binding.h SOURCE ${BUS_DIR}/acpi.c
-    FUNCTIONS LbpRequestCheck LbpNotify LbpGpioConnect LbpGpioDisconnect LbpDetachNode LbpGpioAccess
+    FUNCTIONS LbpRequestCheck LbpNotify LbpGpioRegistration LbpGpioConnect LbpGpioDisconnect LbpDetachNode LbpGpioAccess
               LbpValue LbpInteger LbpDependenciesReady LbpPresent LbpDropPower LbpPowerList LbpChangePower)
 add_executable(acpi_connections t_connections.c ${BUS_DIR}/aml.c
     ${CMAKE_CURRENT_BINARY_DIR}/gpio_binding.h ${CMAKE_CURRENT_BINARY_DIR}/power_set.h)
@@ -116,3 +116,4 @@ add_test(NAME acpi.forward_connection COMMAND acpi_connections gpio)
 add_test(NAME acpi.gpio_events COMMAND acpi_connections events)
 add_test(NAME acpi.device_check COMMAND acpi_connections check)
 add_test(NAME acpi.power_resource_gpio COMMAND acpi_connections power)
+add_test(NAME acpi.gpio_registration COMMAND acpi_connections registration)

@@ -68,6 +68,14 @@ static struct { int OwnerThread; } LbpAmlMutex;
 #define NT_SUCCESS(s) ((s) >= 0)
 #define LbpAcquireAml() do { HOST_CHECK(!LbpAmlMutex.OwnerThread); LbpAmlMutex.OwnerThread = 1; } while (0)
 #define LbpReleaseAml() do { HOST_CHECK(LbpAmlMutex.OwnerThread); LbpAmlMutex.OwnerThread = 0; } while (0)
+typedef struct { size_t Mark; } BUS_HEAP;
+static void
+LbpOpenContext(AML_CONTEXT *Interpreter, BUS_HEAP *Arena)
+{
+    Arena->Mark = Used;
+    *Interpreter = Context;
+}
+#define LbpFreeHeap(h) do { Used = (h)->Mark; } while (0)
 #include "gpio_binding.h"
 
 static NTSTATUS
@@ -108,6 +116,11 @@ Run(const char *Name, uint64_t Expected)
 static void
 TestConnections(void)
 {
+    /* The handler must be usable from inside both _REG calls. */
+    static const uint8_t ReadOnRegistration[] = {
+        0x10,24,0x5c,0x2e,'_','S','B','_','G','P','I','O',
+        20,12,'_','R','E','G',2,0x70,'L','I','D','S',0x60
+    };
     static const char *Names[] = {"RBKW", "RLID", "RLI2", "RAIR"};
     BUS_DEVICE Device = {0};
     AML_NODE *Template;
@@ -155,11 +168,52 @@ TestConnections(void)
     HOST_CHECK(Run("RLID", 1) && Transfers == 6);
     LbpGpioDisconnect(&Device);
     HOST_CHECK(!Run("RLID", 1) && Transfers == 6);
+    HOST_CHECK(AmlLoad(&Context, ReadOnRegistration, sizeof(ReadOnRegistration)));
     HOST_CHECK(LbpGpioConnect(&Device, Gpio, Controller) == STATUS_SUCCESS);
+    HOST_CHECK(Transfers == 7);
     LbpDetachNode(&Device);
     HOST_CHECK(!Controller->Binding && !Device.GpioAccess && !Device.GpioContext);
     HOST_CHECK(LbpGpioConnect(&Device, Gpio, Controller) == STATUS_NO_SUCH_DEVICE);
-    HOST_CHECK(!Run("RLID", 1) && Transfers == 6);
+    HOST_CHECK(!Run("RLID", 1) && Transfers == 8);
+}
+
+static void
+TestRegistration(void)
+{
+    /* Two regions share one _REG. Record both arguments and count calls. */
+    static const uint8_t Table[] = {
+        0x5b,0x82,0x42,4,'G','P','I','0',
+        0x5b,0x80,'R','E','G','0',8,0,1, 0x5b,0x80,'R','E','G','1',8,0,1,
+        8,'C','N','T','0',0, 8,'S','P','A','C',0, 8,'A','V','A','I',0,
+        20,23,'_','R','E','G',2,0x75,'C','N','T','0',
+        0x70,0x68,'S','P','A','C',0x70,0x69,'A','V','A','I'
+    };
+    BUS_DEVICE Device = {0};
+    int Loaded = AmlLoad(&Context, Table, sizeof(Table));
+
+    HOST_CHECK(Loaded);
+    if (!Loaded)
+        return;
+    Controller = AmlChild(Context.Root, "GPI0");
+    HOST_CHECK(Controller != NULL);
+    if (!Controller)
+        return;
+    Controller->Binding = &Device;
+    Device.Node = Controller;
+    HOST_CHECK(LbpGpioConnect(&Device, Gpio, Controller) == STATUS_SUCCESS);
+    HOST_CHECK(LbpGpioConnect(&Device, Gpio, NULL) == STATUS_OBJECT_NAME_COLLISION);
+    HOST_CHECK(Run("CNT0", 1) && Run("SPAC", 8) && Run("AVAI", 1));
+    LbpGpioDisconnect(&Device);
+    LbpGpioDisconnect(&Device);
+    HOST_CHECK(Run("CNT0", 2) && Run("SPAC", 8) && Run("AVAI", 0));
+    HOST_CHECK(LbpGpioConnect(&Device, Gpio, Controller) == STATUS_SUCCESS);
+    LbpDetachNode(&Device);
+    LbpGpioDisconnect(&Device);
+    HOST_CHECK(Run("CNT0", 4) && Run("AVAI", 0));
+    Controller->Binding = &Device;
+    AmlChild(Controller, "_REG")->Flags = 0;
+    HOST_CHECK(LbpGpioConnect(&Device, Gpio, Controller) == STATUS_ACPI_INVALID_DATA);
+    HOST_CHECK(!Device.GpioAccess && !Device.GpioContext);
 }
 
 static void
@@ -325,6 +379,8 @@ int main(int argc, char **argv)
     Context.Allocate = Allocate;
     if (argc == 2 && !strcmp(argv[1], "gpio"))
         TestConnections();
+    else if (argc == 2 && !strcmp(argv[1], "registration"))
+        TestRegistration();
     else if (argc == 2 && !strcmp(argv[1], "power"))
         TestPower();
     else if (argc == 2 && !strcmp(argv[1], "check"))
