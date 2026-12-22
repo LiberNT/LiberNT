@@ -279,6 +279,8 @@ struct dcomp_visual
     struct dcomp_effect_group *effect_object;
     struct dcomp_transform *effect_transform_object;
     BOOL shared;
+    UINT link_visual_id;
+    UINT link_target_id;
 };
 
 struct dcomp_target
@@ -1992,6 +1994,66 @@ static ULONG STDMETHODCALLTYPE dcomp_visual_AddRef(IDCompositionVisual *iface)
     return InterlockedIncrement(&visual->refcount);
 }
 
+static HRESULT dcomp_shared_pair_create(HANDLE *handle);
+static HRESULT dcomp_channel_set_shared_handle(struct dcomp_device *device, UINT res_id, HANDLE handle);
+
+/* The parent on another device shows the child through a shared pair, and holds no reference to it */
+static BOOL dcomp_visual_is_foreign(const struct dcomp_visual *parent, const struct dcomp_visual *child)
+{
+    return child->device != parent->device;
+}
+
+static UINT dcomp_visual_child_id(const struct dcomp_visual *parent, const struct dcomp_visual *child)
+{
+    return dcomp_visual_is_foreign(parent, child) ? child->link_visual_id : child->res_id;
+}
+
+static void dcomp_visual_unlink(struct dcomp_visual *parent, struct dcomp_visual *child)
+{
+    dcomp_channel_release_resource(parent->device, child->link_visual_id);
+    dcomp_channel_release_resource(child->device, child->link_target_id);
+    child->link_visual_id = child->link_target_id = 0;
+}
+
+static HRESULT dcomp_visual_link(struct dcomp_visual *parent, struct dcomp_visual *child)
+{
+    HANDLE handle;
+    HRESULT hr;
+
+    if (FAILED(hr = dcomp_shared_pair_create(&handle)))
+        return hr;
+    hr = dcomp_channel_create_resource(parent->device, DCOMP_RESOURCE_VISUAL, &child->link_visual_id);
+    if (SUCCEEDED(hr))
+        hr = dcomp_channel_set_shared_handle(parent->device, child->link_visual_id, handle);
+    if (SUCCEEDED(hr))
+        hr = dcomp_channel_create_resource(child->device, DCOMP_RESOURCE_SHARED_TARGET, &child->link_target_id);
+    if (SUCCEEDED(hr))
+        hr = dcomp_channel_set_shared_handle(child->device, child->link_target_id, handle);
+    if (SUCCEEDED(hr))
+        hr = dcomp_channel_set_ref(child->device, child->link_target_id, DCOMP_REF_TARGET_ROOT, child->res_id);
+    CloseHandle(handle);
+    if (FAILED(hr))
+        dcomp_visual_unlink(parent, child);
+    return hr;
+}
+
+static HRESULT dcomp_visual_send_remove(struct dcomp_visual *parent, struct dcomp_visual *child)
+{
+    UINT cmd[3] = {DCompCommandRemoveVisualChild, parent->res_id, dcomp_visual_child_id(parent, child)};
+
+    return dcomp_channel_write(parent->device, cmd, sizeof(cmd));
+}
+
+static void dcomp_visual_drop_child(struct dcomp_visual *parent, struct dcomp_visual *child)
+{
+    list_remove(&child->entry);
+    child->parent = NULL;
+    if (dcomp_visual_is_foreign(parent, child))
+        dcomp_visual_unlink(parent, child);
+    else
+        child->IDCompositionVisual_iface.lpVtbl->Release(&child->IDCompositionVisual_iface);
+}
+
 static ULONG STDMETHODCALLTYPE dcomp_visual_Release(IDCompositionVisual *iface)
 {
     struct dcomp_visual *visual = impl_from_IDCompositionVisual(iface);
@@ -2000,11 +2062,11 @@ static ULONG STDMETHODCALLTYPE dcomp_visual_Release(IDCompositionVisual *iface)
     if (!refcount)
     {
         while (!list_empty(&visual->children))
+            dcomp_visual_drop_child(visual, LIST_ENTRY(visual->children.next, struct dcomp_visual, entry));
+        if (visual->parent)
         {
-            struct dcomp_visual *child = LIST_ENTRY(visual->children.next, struct dcomp_visual, entry);
-            list_remove(&child->entry);
-            child->parent = NULL;
-            dcomp_visual_Release(&child->IDCompositionVisual_iface);
+            dcomp_visual_send_remove(visual->parent, visual);
+            dcomp_visual_drop_child(visual->parent, visual);
         }
         if (visual->content)
             IUnknown_Release(visual->content);
@@ -2261,7 +2323,7 @@ static HRESULT STDMETHODCALLTYPE dcomp_visual_AddVisual(IDCompositionVisual *ifa
     if (parent->shared || !visual || visual->lpVtbl != &dcomp_visual_vtbl || visual == iface)
         return E_INVALIDARG;
     child = impl_from_IDCompositionVisual(visual);
-    if (child->device != parent->device || child->parent || child->target)
+    if (child->parent || child->target)
         return E_INVALIDARG;
 
     if (reference_visual)
@@ -2273,16 +2335,23 @@ static HRESULT STDMETHODCALLTYPE dcomp_visual_AddVisual(IDCompositionVisual *ifa
             return E_INVALIDARG;
     }
 
-    cmd[0] = DCompCommandAddVisualChild;
-    cmd[1] = parent->res_id;
-    cmd[2] = child->res_id;
-    cmd[3] = insert_above ? 1u : 0u;
-    cmd[4] = reference ? reference->res_id : 0u;
-    hr = dcomp_channel_write(parent->device, cmd, sizeof(cmd));
-    if (FAILED(hr))
+    if (dcomp_visual_is_foreign(parent, child) && FAILED(hr = dcomp_visual_link(parent, child)))
         return hr;
 
-    visual->lpVtbl->AddRef(visual);
+    cmd[0] = DCompCommandAddVisualChild;
+    cmd[1] = parent->res_id;
+    cmd[2] = dcomp_visual_child_id(parent, child);
+    cmd[3] = insert_above ? 1u : 0u;
+    cmd[4] = reference ? dcomp_visual_child_id(parent, reference) : 0u;
+    hr = dcomp_channel_write(parent->device, cmd, sizeof(cmd));
+    if (FAILED(hr))
+    {
+        dcomp_visual_unlink(parent, child);
+        return hr;
+    }
+
+    if (!dcomp_visual_is_foreign(parent, child))
+        visual->lpVtbl->AddRef(visual);
     child->parent = parent;
     if (reference)
     {
@@ -2307,7 +2376,6 @@ static HRESULT STDMETHODCALLTYPE dcomp_visual_RemoveVisual(IDCompositionVisual *
 {
     struct dcomp_visual *parent = impl_from_IDCompositionVisual(iface);
     struct dcomp_visual *child;
-    UINT cmd[3];
     HRESULT hr;
 
     if (!visual || visual->lpVtbl != &dcomp_visual_vtbl)
@@ -2316,16 +2384,10 @@ static HRESULT STDMETHODCALLTYPE dcomp_visual_RemoveVisual(IDCompositionVisual *
     if (child->parent != parent)
         return E_INVALIDARG;
 
-    cmd[0] = DCompCommandRemoveVisualChild;
-    cmd[1] = parent->res_id;
-    cmd[2] = child->res_id;
-    hr = dcomp_channel_write(parent->device, cmd, sizeof(cmd));
-    if (FAILED(hr))
+    if (FAILED(hr = dcomp_visual_send_remove(parent, child)))
         return hr;
 
-    list_remove(&child->entry);
-    child->parent = NULL;
-    visual->lpVtbl->Release(visual);
+    dcomp_visual_drop_child(parent, child);
     return S_OK;
 }
 
@@ -2343,12 +2405,7 @@ static HRESULT STDMETHODCALLTYPE dcomp_visual_RemoveAllVisuals(IDCompositionVisu
     (void)dcomp_channel_write(parent->device, cmd, sizeof(cmd));
 
     while (!list_empty(&parent->children))
-    {
-        struct dcomp_visual *child = LIST_ENTRY(parent->children.next, struct dcomp_visual, entry);
-        list_remove(&child->entry);
-        child->parent = NULL;
-        dcomp_visual_Release(&child->IDCompositionVisual_iface);
-    }
+        dcomp_visual_drop_child(parent, LIST_ENTRY(parent->children.next, struct dcomp_visual, entry));
     return S_OK;
 }
 

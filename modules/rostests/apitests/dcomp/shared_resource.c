@@ -514,3 +514,100 @@ Cleanup:
     Release(&Devices[1]);
     DestroyWindow(Window);
 }
+
+static void
+SetOffset(IUnknown *Visual, FLOAT X)
+{
+    ok(METHOD(Visual, VisualSetOffsetX, (void *, FLOAT))(Visual, X) == S_OK, "no offset\n");
+}
+
+START_TEST(visual_other_device)
+{
+    IUnknown *Devices[2], *Root = NULL, *WindowTarget = NULL, *Red, *Green, *Blue, *Plain;
+    ULONG Count;
+    HWND Window;
+    HRESULT hr;
+
+    if (!CreateDevices(Devices, 2))
+    {
+        skip("no composition device\n");
+        return;
+    }
+    Window = CreateHost();
+    ok(CALL3(Devices[0], DeviceTargetForHwnd, Window, TRUE, &WindowTarget) == S_OK, "no window target\n");
+    ok(CALL1(Devices[0], DeviceCreateVisual, &Root) == S_OK, "no root\n");
+    ok(CALL1(Devices[1], DeviceCreateVisual, &Plain) == S_OK, "no visual\n");
+    hr = CALL1(WindowTarget, TargetSetRoot, Plain);
+    ok(hr == E_INVALIDARG, "the visual of the other device as the root gave 0x%08lx\n", hr);
+    ok(CALL1(WindowTarget, TargetSetRoot, Root) == S_OK, "no root set\n");
+
+    Red = CreateContent(Devices[1], RED);
+    hr = CALL3(Root, VisualAdd, Red, TRUE, NULL);
+    ok(hr == S_OK, "adding it gave 0x%08lx\n", hr);
+    if (FAILED(hr))
+        goto Cleanup;
+    hr = CALL3(Root, VisualAdd, Red, TRUE, NULL);
+    ok(hr == E_INVALIDARG, "adding it again gave 0x%08lx\n", hr);
+    Show(Devices[0]);
+    ok(PixelOf(Window) == WHITE, "before its device committed: 0x%06lx\n", PixelOf(Window));
+    Show(Devices[1]);
+    ok(PixelOf(Window) == RED, "after its device committed: 0x%06lx\n", PixelOf(Window));
+    SetOffset(Red, 40.0f);
+    Show(Devices[1]);
+    ok(PixelOf(Window) == WHITE, "moved away: 0x%06lx\n", PixelOf(Window));
+    SetOffset(Red, 0.0f);
+    Show(Devices[1]);
+    ok(PixelOf(Window) == RED, "moved back: 0x%06lx\n", PixelOf(Window));
+
+    hr = CALL1(Root, VisualRemove, Plain);
+    ok(hr == E_INVALIDARG, "removing one that is no child gave 0x%08lx\n", hr);
+    hr = CALL1(Root, VisualRemove, Red);
+    ok(hr == S_OK, "removing it gave 0x%08lx\n", hr);
+    Show(Devices[0]);
+    ok(PixelOf(Window) == WHITE, "removed: 0x%06lx\n", PixelOf(Window));
+    ok(CALL3(Root, VisualAdd, Red, TRUE, NULL) == S_OK, "it was not added again\n");
+    Show(Devices[0]);
+    ok(PixelOf(Window) == WHITE, "added again, before its device committed: 0x%06lx\n", PixelOf(Window));
+    Show(Devices[1]);
+    ok(PixelOf(Window) == RED, "added again: 0x%06lx\n", PixelOf(Window));
+
+    Green = CreateContent(Devices[0], GREEN);
+    hr = CALL3(Root, VisualAdd, Green, TRUE, Red);
+    ok(hr == S_OK, "adding above it gave 0x%08lx\n", hr);
+    Show(Devices[0]);
+    ok(PixelOf(Window) == GREEN, "above it: 0x%06lx\n", PixelOf(Window));
+    ok(CALL1(Root, VisualRemove, Green) == S_OK, "the own visual was not removed\n");
+    hr = CALL3(Root, VisualAdd, Green, FALSE, Red);
+    ok(hr == S_OK, "adding below it gave 0x%08lx\n", hr);
+    Show(Devices[0]);
+    ok(PixelOf(Window) == RED, "below it: 0x%06lx\n", PixelOf(Window));
+
+    Blue = CreateContent(Devices[0], BLUE);
+    ok(CALL3(Red, VisualAdd, Blue, TRUE, NULL) == S_OK, "no child of it\n");
+    Show(Devices[0]);
+    Show(Devices[1]);
+    ok(PixelOf(Window) == BLUE, "a child of it: 0x%06lx\n", PixelOf(Window));
+    ok(CALL0(Red, VisualRemoveAll) == S_OK, "its child was not removed\n");
+    Show(Devices[1]);
+    ok(PixelOf(Window) == RED, "without its child: 0x%06lx\n", PixelOf(Window));
+
+    Count = IUnknown_Release(Red);
+    Red = NULL;
+    ok(Count == 0, "its parent holds %lu references\n", Count);
+    Show(Devices[1]);
+    ok(PixelOf(Window) == GREEN, "released: 0x%06lx\n", PixelOf(Window));
+    ok(CALL0(Root, VisualRemoveAll) == S_OK, "the children were not removed\n");
+    Show(Devices[0]);
+    ok(PixelOf(Window) == WHITE, "all removed: 0x%06lx\n", PixelOf(Window));
+    Release(&Green);
+    Release(&Blue);
+
+Cleanup:
+    Release(&Red);
+    Release(&Plain);
+    Release(&Root);
+    Release(&WindowTarget);
+    Release(&Devices[0]);
+    Release(&Devices[1]);
+    DestroyWindow(Window);
+}
