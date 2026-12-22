@@ -83,8 +83,17 @@ enum class CabinetCommand
     NewTab,
     ViewDetails,
     ViewLarge,
+    Recent,
+    Open,
+    SystemProperties,
+    Programs,
+    MapDrive,
+    ControlPanel,
+    About,
     Count
 };
+
+#define IDC_COMMAND(command) (0x400 + (int)(command))
 
 HINSTANCE CabinetModule();
 HRESULT CabinetSite_Create(CCabinetWindow *window, IExplorerBrowser *browser, IUnknown **site);
@@ -237,9 +246,9 @@ private:
     int CaptionButtonsWidth();
     BOOL ClientCaption();
     int SidebarWidth() const { return m_Spec && m_NavigationVisible ? Scale(248) : 0; }
-    int TabStripHeight() const { return m_Styled && (!m_Spec || m_TabCount > 1) ? Scale(40) : 0; }
-    int AddressBottom() const { return TabStripHeight() + Scale(48); }
-    int CommandBottom() const { return AddressBottom() + Scale(m_Spec ? 44 : 48); }
+    int TabStripHeight() const { return m_Styled && ((!m_Spec && !m_Aero) || m_TabCount > 1) ? Scale(40) : 0; }
+    int AddressBottom() const { return TabStripHeight() + Scale(m_Aero ? 65 : 48); }
+    int CommandBottom() const { return AddressBottom() + Scale(m_Aero ? 31 : m_Spec ? 44 : 48); }
     void PaintSidebarHead(HDC dc);
     COLORREF GlassKey();
     BOOL GlassNavigation();
@@ -258,6 +267,22 @@ private:
     BOOL ShowsComputer();
     void ClearNavigationIcons();
     void OnSizeStyled();
+    void SelectLayout();
+    void CreateAeroBars();
+    void SizeAeroBars();
+    void OnSizeAero();
+    void PaintAero(HDC dc);
+    void InvalidateAeroFrame();
+    void PaintAeroDetails(HDC dc);
+    void PaintAeroCommand(NMTBCUSTOMDRAW *draw);
+    BOOL PaintAeroNavBar();
+    static LRESULT CALLBACK NavBarProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data);
+    BOOL NavigationGroup(UINT index) const
+    {
+        return !index || index == m_LibraryStart || index == m_LocationStart || index + 1 == m_NavigationRootCount;
+    }
+    BOOL DrawAeroNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item);
+    void ShowRecentMenu();
 
     HWND m_hwnd;
     CabinetTab m_Tabs[CABINET_MAX_TABS];
@@ -265,6 +290,11 @@ private:
     int m_ActiveTab;
     BOOL m_Styled;
     BOOL m_Spec;
+    BOOL m_Aero;
+    BOOL m_NavigationAero;
+    UINT m_LibraryStart;
+    HWND m_AeroBar;
+    HWND m_AeroTools;
     CCabinetTabBand *m_TabBand;
     CCabinetAddressBand *m_AddressBand;
     CCabinetSearchBox *m_SearchBox;

@@ -1518,7 +1518,8 @@ LayoutLauncher(const std::string &Script)
     } Names[] = { { "org.kde.plasma.desktop.defaultPanel", LntLauncherKickoff },
                   { "org.kde.plasma.kickoff", LntLauncherKickoff },
                   { "org.kde.plasma.kickerdash", LntLauncherDashboard },
-                  { "org.kde.plasma.kicker", LntLauncherKicker } };
+                  { "org.kde.plasma.kicker", LntLauncherKicker },
+                  { "org.libernt.aero.start", LntLauncherAero } };
     size_t First = std::string::npos;
     LNT_LAUNCHER Result = LntLauncherDefault;
 

@@ -75,6 +75,8 @@ ShellPlasmaPanelColor(COLORREF *pcr)
     typedef HLNTCOLORS(WINAPI *PFN_STYLE_COLORS)(HLNTSTYLE);
     typedef HRESULT(WINAPI *PFN_SCHEME_COLOR)(HLNTCOLORS, LNT_COLOR_SET, LNT_COLOR_STATE, LNT_COLOR_ROLE, COLORREF *);
     typedef VOID(WINAPI *PFN_CLOSE_STYLE)(HLNTSTYLE);
+    typedef HRESULT(WINAPI *PFN_ACTIVE_LAUNCHER)(LNT_LAUNCHER *);
+    static PFN_ACTIVE_LAUNCHER pActiveLauncher;
     static PFN_ACTIVE_STYLE_COLOR pActiveStyleColor;
     static PFN_PANEL_LAYOUT pPanelLayout;
     static PFN_LAYOUT_STYLE pLayoutStyle;
@@ -83,6 +85,7 @@ ShellPlasmaPanelColor(COLORREF *pcr)
     static PFN_CLOSE_STYLE pCloseStyle;
     static BOOL bLoaded;
     LNT_PANEL_LAYOUT Layout;
+    LNT_LAUNCHER Launcher;
     HLNTSTYLE Style = NULL;
     BOOL bFound;
 
@@ -94,6 +97,7 @@ ShellPlasmaPanelColor(COLORREF *pcr)
         if (hEngine)
         {
             pActiveStyleColor = (PFN_ACTIVE_STYLE_COLOR)GetProcAddress(hEngine, "LntThemeGetActiveStyleColor");
+            pActiveLauncher = (PFN_ACTIVE_LAUNCHER)GetProcAddress(hEngine, "LntThemeGetActiveLauncher");
             pPanelLayout = (PFN_PANEL_LAYOUT)GetProcAddress(hEngine, "LntThemeGetActivePanelLayout");
             pLayoutStyle = (PFN_LAYOUT_STYLE)GetProcAddress(hEngine, "LntThemeOpenLayoutStyle");
             pStyleColors = (PFN_STYLE_COLORS)GetProcAddress(hEngine, "LntThemeGetStyleColors");
@@ -101,6 +105,9 @@ ShellPlasmaPanelColor(COLORREF *pcr)
             pCloseStyle = (PFN_CLOSE_STYLE)GetProcAddress(hEngine, "LntThemeCloseStyle");
         }
     }
+    if (pActiveLauncher && pActiveStyleColor && pActiveLauncher(&Launcher) == S_OK && Launcher == LntLauncherAero &&
+        pActiveStyleColor(LntColorSetComplementary, LntBackgroundNormal, pcr) == S_OK)
+        return TRUE;
     if (pActiveStyleColor && pActiveStyleColor(LntColorSetWindow, LntBackgroundNormal, pcr) == S_OK)
         return TRUE;
     if (!pPanelLayout || !pLayoutStyle || !pStyleColors || !pSchemeColor || !pCloseStyle ||

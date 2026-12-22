@@ -40,6 +40,7 @@ static PFN_WIDGET_PART_SIZE pWidgetPartSize;
 static HRESULT (WINAPI *pWidgetCaptionMetrics)(HLNTWIDGETSTYLE, const LOGFONTW *, UINT, PLNT_CAPTION_METRICS);
 static PFN_WIDGET_PART_TRANSPARENT pWidgetPartTransparent;
 static HRESULT (WINAPI *pWidgetFrameGlass)(HLNTWIDGETSTYLE, BOOL, PLNT_FRAME_GLASS);
+static HRESULT (WINAPI *pWidgetButtonWidth)(HLNTWIDGETSTYLE, INT, UINT, PINT);
 static HRESULT (WINAPI *pWidgetChromeBar)(HLNTWIDGETSTYLE, UINT, PINT, PINT);
 
 static BOOL
@@ -87,6 +88,8 @@ LoadWidgetsLocked(VOID)
     pWidgetPartTransparent = (PFN_WIDGET_PART_TRANSPARENT)GetProcAddress(Engine, "LntThemeIsWidgetPartTransparent");
     pWidgetFrameGlass = (HRESULT (WINAPI *)(HLNTWIDGETSTYLE, BOOL, PLNT_FRAME_GLASS))
         GetProcAddress(Engine, "LntThemeGetWidgetFrameGlass");
+    pWidgetButtonWidth = (HRESULT (WINAPI *)(HLNTWIDGETSTYLE, INT, UINT, PINT))
+        GetProcAddress(Engine, "LntThemeGetWidgetCaptionButtonWidth");
     pWidgetChromeBar = (HRESULT (WINAPI *)(HLNTWIDGETSTYLE, UINT, PINT, PINT))
         GetProcAddress(Engine, "LntThemeGetWidgetChromeBarMetrics");
     if (!pOpenWidgetStyle || !pCloseWidgetStyle || !pDrawWidgetPart || !pWidgetPartColor || !pWidgetPartSize ||
@@ -243,6 +246,19 @@ UXTHEME_GetWidgetCaptionMetrics(UINT Dpi, PLNT_CAPTION_METRICS Metrics)
     if (!(Style = AcquireWidgetStyle()))
         return FALSE;
     Found = pWidgetCaptionMetrics && pWidgetCaptionMetrics(Style, &NonClient.lfCaptionFont, Dpi, Metrics) == S_OK;
+    LeaveCriticalSection(&WidgetLock);
+    return Found;
+}
+
+BOOL
+UXTHEME_GetWidgetCaptionButtonWidth(INT PartId, UINT Dpi, PINT Width)
+{
+    HLNTWIDGETSTYLE Style;
+    BOOL Found;
+
+    if (!(Style = AcquireWidgetStyle()))
+        return FALSE;
+    Found = pWidgetButtonWidth && pWidgetButtonWidth(Style, PartId, Dpi, Width) == S_OK;
     LeaveCriticalSection(&WidgetLock);
     return Found;
 }

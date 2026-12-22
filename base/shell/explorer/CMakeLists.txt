@@ -5,6 +5,8 @@ if(DBG)
 endif()
 
 list(APPEND SOURCE
+    aeroglass.cpp
+    aerostart.cpp
     appbar.cpp
     host/autostart.cpp
     host/desktophost.cpp

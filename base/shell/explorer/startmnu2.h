@@ -143,3 +143,9 @@ HRESULT Kickoff_Popup(IN ITrayWindow *Tray, IN HWND hwndTray, IN HWND hwndPanel,
 BOOL Kickoff_IsVisible(VOID);
 VOID Kickoff_Hide(VOID);
 VOID Kickoff_Destroy(VOID);
+
+HRESULT AeroStart_Popup(IN ITrayWindow *Tray, IN HWND hwndTray, IN HWND hwndPanel, IN const RECT *prcStartBtn,
+                        IN UINT uPosition, IN BOOL bFromClick);
+BOOL AeroStart_IsVisible(VOID);
+VOID AeroStart_Hide(VOID);
+VOID AeroStart_Destroy(VOID);

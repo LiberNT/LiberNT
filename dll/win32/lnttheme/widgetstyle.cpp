@@ -724,6 +724,17 @@ LntThemeGetWidgetChromeBarMetrics(HLNTWIDGETSTYLE Style, UINT Dpi, PINT BarHeigh
 }
 
 extern "C" HRESULT WINAPI
+LntThemeGetWidgetCaptionButtonWidth(HLNTWIDGETSTYLE Style, INT PartId, UINT Dpi, PINT Width)
+{
+    if (!Style || !Dpi || !Width)
+        return E_INVALIDARG;
+    if (!Style->Aurorae)
+        return S_FALSE;
+    *Width = AuroraeCaptionButtonWidth(Style->Aurorae, PartId, Dpi);
+    return S_OK;
+}
+
+extern "C" HRESULT WINAPI
 LntThemeGetWidgetCaptionMetrics(HLNTWIDGETSTYLE Style, const LOGFONTW *TitleFont, UINT Dpi, PLNT_CAPTION_METRICS Metrics)
 {
     static const MAT2 Identity = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };

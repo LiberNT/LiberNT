@@ -34,7 +34,7 @@ CLOSE_PRESSED = [(0, "#d1a894"), (25, "#b67562"), (50, "#b67562"), (50, "#7d0d01
 PROGRESS = [(0, "#f3f3f3"), (20, "#fcfcfc"), (40, "#dbdbdb"), (40, "#cacaca"), (100, "#d5d5d5")]
 PROGRESS_FILL = [(0, "#acebb5"), (20, "#b2f1bb"), (40, "#99dda5"), (40, "#0bd82c"), (100, "#5fe574")]
 # color-schemes/FrutigerAero.colors, [WM] and [Colors:Selection]
-GLASS, GLASS_INACTIVE, FOCUS = "#aad7f5", "#d7e8f4", "#2696dc"
+GLASS, GLASS_INACTIVE, FOCUS = "#6fa5cf", "#86bee8", "#2696dc"
 
 
 def num(value):
@@ -206,12 +206,10 @@ def plasma():
 
     glass = [(0, "#f2faffd9"), (40, "#dceffbb8"), (40, "#c3e2f5b8"), (100, "#b4daf3b8")]
     solid = [(0, "#f2faff"), (40, "#dceffb"), (40, "#c3e2f5"), (100, "#b4daf3")]
-    bar = [(0, "#f2faffbf"), (45, "#cde8f8a6"), (45, "#aad7f5a6"), (100, "#bfe2f7a6")]
-    bar_solid = [(at, color[:7]) for at, color in bar]
     tip = [(0, "#ffffff"), (100, "#ebebeb")]
-    for folder, dialog, panel in (("", solid, bar_solid), ("translucent/", glass, bar), ("opaque/", solid, bar_solid)):
+    for folder, dialog in (("", solid), ("translucent/", glass), ("opaque/", solid)):
         surface(folder + "dialogs/background.svg", dialog, "#0000008c", "#ffffffcc", 6, 8, (8, 8, 8, 8), 14)
-        surface(folder + "widgets/panel-background.svg", panel, "#00000073", "#ffffffcc", 0, 2, (2, 2, 2, 2), 8, "t")
+        surface(folder + "widgets/panel-background.svg", "#ffffff00", "#0000009e", "#ffffff6b", 0, 2, (2, 0, 0, 0), 8, "t")
         surface(folder + "widgets/tooltip.svg", tip, "#00000066", "#ffffffcc", 3, 4, (4, 6, 4, 6), 6)
 
     def sheet_of(path, frames, extra=None):
@@ -245,11 +243,14 @@ def plasma():
     sheet_of("tabbar.svg", [("north-active-tab-", "#ffffff", BORDER, None, tight), ("south-active-tab-", "#ffffff", BORDER, None, tight)])
     sheet_of("bar_meter_horizontal.svg", [("bar-inactive-", PROGRESS, BORDER, None, None), ("bar-active-", PROGRESS_FILL, None, None, None)],
              lambda s: s.hint("hint-bar-size", 20, 10))
-    sheet_of("tasks.svg", [("normal-", tool, "#00000059", "#ffffff99", tight),
-                           ("minimized-", [(0, "#ffffff59"), (45, "#ffffff33"), (45, "#ffffff1a"), (100, "#ffffff40")], "#00000040", "#ffffff66", tight),
-                           ("hover-", [(0, "#ffffffd9"), (45, "#e4f6ffb3"), (45, "#9fdcf799"), (100, "#5dc4f0cc")], "#0000006b", "#ffffffb3", tight),
-                           ("focus-", [(0, "#fffffff2"), (45, "#ffffffbf"), (45, "#ffffff8c"), (100, "#ffffffcc")], "#00000080", "#ffffffcc", tight),
-                           ("stack-", tool, "#00000059", "#ffffff99", tight),
+    # Task buttons over the taskbar glass, measured on public Windows 7 captures at 96 DPI
+    running = [(0, "#ffffff70"), (45, "#ffffff38"), (55, "#ffffff24"), (100, "#ffffff40")]
+    active = [(0, "#ffffffd8"), (60, "#ffffff73"), (100, "#ffffff87")]
+    sheet_of("tasks.svg", [("normal-", running, "#0000008c", "#ffffff80", tight),
+                           ("minimized-", running, "#0000008c", "#ffffff80", tight),
+                           ("hover-", [(0, "#ffffffa0"), (50, "#ffffff66"), (100, "#ffffff8c")], "#0000008c", "#ffffffb3", tight),
+                           ("focus-", active, "#0000008c", "#ffffffe6", tight),
+                           ("stack-", running, "#0000008c", "#ffffff80", tight),
                            ("attention-", [(0, "#ffe9b8"), (45, "#ffcf70"), (45, "#ffb52e"), (100, "#ffd98a")], "#8c6a1f", "#ffffff99", tight)])
 
     def scroll(sheet):
@@ -371,36 +372,114 @@ text.toggle.color=#222222
 """)
 
 
+# Face colours of the caption buttons from the second row to the row above the inner light line: left, centre and right
+FACE = [("#c1d3e2", "#c4d5e2", "#c6d7e4"), ("#c1d3e1", "#c4d5e2", "#c6d7e4"), ("#c1d3e1", "#c3d4e2", "#c6d6e4"),
+        ("#bbcede", "#bed0df", "#c0d2e1"), ("#b4c8d9", "#b7cbda", "#bacddc"), ("#a8bed1", "#abc0d2", "#aec3d4"),
+        ("#a2b9cc", "#a5bbce", "#a9bed0"), ("#9cb5c9", "#a0b7ca", "#a4bacd"), ("#6789a6", "#6b8ca8", "#7191aa"),
+        ("#6285a3", "#6788a5", "#6c8da7"), ("#6084a4", "#6688a6", "#6d8da8"), ("#6387a6", "#698aa7", "#6f8eaa"),
+        ("#678aaa", "#6c8dab", "#7291af"), ("#6c8eaf", "#7190b0", "#7795b4"), ("#7496b8", "#7998b8", "#7f9cbb"),
+        ("#87a6c4", "#7f9fbe", "#85a3c1")]
+FACE_CLOSE = [("#d1a7a6", "#e6aaa5", "#d2a8a7"), ("#d1a3a1", "#e4a6a0", "#d2a4a2"), ("#cd9d9b", "#e4a29a", "#ce9e9c"),
+              ("#c99793", "#e29a93", "#cc9894"), ("#c7908b", "#de928b", "#c9918c"), ("#bf837f", "#da877d", "#c28480"),
+              ("#bd7d79", "#d88278", "#be7e7a"), ("#ba7773", "#d67c72", "#bb7874"), ("#9c3e35", "#c44333", "#a03f36"),
+              ("#99372f", "#c23e2c", "#9d3930"), ("#9b3831", "#c2402e", "#9e3a32"), ("#9d4037", "#c24936", "#9e4438"),
+              ("#a04b43", "#c25340", "#a24e44"), ("#a4584f", "#c5614c", "#a85e54"), ("#ab665f", "#c9715c", "#b1726c"),
+              ("#b1726d", "#ce7d68", "#b9807a")]
+WHITE = ["#ffffff"] * 3 + ["#f0f0f0", "#e8e8e8", "#e3e3e3", "#dedede", "#dadada"]
+
+
+def face(stops):
+    """The rows of a face from the stops of a style sheet gradient"""
+    rows = []
+    for row in range(16):
+        at = (row + 0.5) * 100 / 16
+        below, above = max(s for s in stops if s[0] <= at), min(s for s in stops if s[0] >= at)
+        share = (at - below[0]) / (above[0] - below[0]) if above[0] > below[0] else 0
+        color = "#" + "".join(f"{round(int(below[1][k:k + 2], 16) * (1 - share) + int(above[1][k:k + 2], 16) * share):02x}"
+                              for k in (1, 3, 5))
+        rows.append((color,) * 3)
+    return rows
+
+
+def caption_glyph(sheet, name, x, y):
+    """Runs of white pixels per row, with a dark outline around them"""
+    runs = {"minimize": [(row, 1, 10) for row in (5, 6, 7)],
+            "maximize": [(row, 1, 10) for row in (0, 1, 6, 7)] + [(2, 1, 2), (2, 9, 2)] + [(r, a, 2) for r in (3, 4, 5) for a in (1, 9)],
+            "restore": [(0, 4, 7), (1, 4, 7), (2, 9, 2), (3, 9, 2), (4, 9, 2)] + [(3, 1, 7), (4, 1, 2), (4, 6, 2), (5, 1, 2), (5, 6, 2), (6, 1, 7), (7, 1, 7)],
+            "close": [(0, 1, 3), (0, 7, 3), (1, 2, 3), (1, 6, 3), (2, 3, 5), (3, 4, 3), (4, 4, 3), (5, 3, 5), (6, 2, 3),
+                      (6, 6, 3), (7, 1, 3), (7, 7, 3)]}[name]
+    inside = {(a + k, row) for row, a, w in runs for k in range(w)}
+    near = {(cx + dx, cy + dy) for cx, cy in inside for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))} - inside
+    corners = {(cx + dx, cy + dy) for cx, cy in inside for dx in (-1, 1) for dy in (-1, 1)} - inside - near
+    text = ""
+    for cx, cy in sorted(inside, key=lambda c: (c[1], c[0])):
+        text += sheet.rect(x + cx, y + cy, 1, 1, paint({5: "#fefefe", 6: "#eeeeee", 7: "#e4e4e4"}[cy] if name == "minimize" else WHITE[cy]))
+    for points, color in ((near, "#545767"), (corners, "#54576780")):
+        for cx, cy in sorted(points, key=lambda c: (c[1], c[0])):
+            text += sheet.rect(x + cx, y + cy, 1, 1, paint(color))
+    return text
+
+
+def caption_button(sheet, prefix, name, width, rows, colors, first, last, glyph):
+    """One 20 pixel high button hanging from the top edge; the outer buttons end in a round corner and a light line"""
+    x, y = 10, sheet.y
+    outer, dark, light, top = colors
+    left, right = (1 if first else 0), (width - 1 if last else width)
+    edge = right - 1 if last else right
+
+    def shape(x0, x1, bottom, radius):
+        a, b = (radius if first else 0), (radius if last else 0)
+        return (f"M{num(x + x0)},{num(y)} L{num(x + x1)},{num(y)} L{num(x + x1)},{num(y + bottom - b)} "
+                f"L{num(x + x1 - b)},{num(y + bottom)} L{num(x + x0 + a)},{num(y + bottom)} L{num(x + x0)},{num(y + bottom - a)} Z")
+
+    text = f'<rect x="{x}" y="{num(y)}" width="{width}" height="20" fill="none"/>'
+    text += f'<path d="{shape(0, width, 20, 4)} {shape(left, right, 19, 3)}" fill-rule="evenodd" {paint(outer)}/>'
+    text += f'<path d="{shape(left, right, 19, 3)} {shape(left + 1, edge, 18, 2)}" fill-rule="evenodd" {paint(dark)}/>'
+    text += f'<path d="{shape(left + 1, edge, 18, 2)} {shape(left + 2, edge - 1, 17, 1)}" fill-rule="evenodd" {paint(light)}/>'
+    for row, (a, b, c) in enumerate(rows or []):
+        ident = f"g{len(sheet.defs) + 1}"
+        sheet.defs.append(f'<linearGradient id="{ident}" gradientUnits="userSpaceOnUse" x1="{x + left + 2}" y1="0" x2="{x + edge - 1}" y2="0">'
+                          f'<stop offset="0" stop-color="{a}"/><stop offset="0.4" stop-color="{b}"/>'
+                          f'<stop offset="0.6" stop-color="{b}"/><stop offset="1" stop-color="{c}"/></linearGradient>')
+        text += sheet.rect(x + left + 2, y + 1 + row, edge - left - 3, 1, f'fill="url(#{ident})"')
+    text += sheet.rect(x, y, width, 1, paint(top))
+    if glyph:
+        text += caption_glyph(sheet, glyph, *{"minimize": (x + 10, y + 5), "maximize": (x + 8, y + 5), "restore": (x + 8, y + 5),
+                                              "close": (x + 19, y + 5)}[glyph])
+    sheet.add(f'<g id="{prefix}center">{text}</g>')
+    sheet.y += 24
+
+
 def aurorae():
     base = f"aurorae/themes/{STYLE}/"
     sheet = Sheet()
 
-    for prefix, color, alpha, border in (("decoration-", GLASS, 0xBF, "#000000b3"), ("decoration-inactive-", GLASS_INACTIVE, 0xA6, "#00000073")):
-        sheet.frame(prefix, f"{color}{alpha:02x}", border, "#ffffffdd", (6, 6, 6, 6), (8, 8, 8, 8))
+    for prefix, color, border in (("decoration-", GLASS, "#0e1a24"), ("decoration-inactive-", GLASS_INACTIVE, "#22435d")):
+        sheet.frame(prefix, color, border, "#e4ecf3", (6, 6, 6, 6), (8, 8, 8, 8))
         sheet.margins(prefix, (8, 8, 8, 8))
-        sheet.frame(prefix.replace("decoration-", "decoration-maximized-"), f"{color}{alpha:02x}", None, None, (0,) * 4, (1,) * 4)
+        sheet.frame(prefix.replace("decoration-", "decoration-maximized-"), color, None, None, (0,) * 4, (1,) * 4)
     sheet.frame("mask-", "#000000", None, None, (6,) * 4, (8,) * 4)
     write(base + "decoration.svg", sheet.text())
 
     glyphs = Path("aurorae/themes")
-    shapes = {"minimize": ((0, 0, 0, 5), "rbl"), "maximize": ((0,) * 4, "rb"), "restore": ((0,) * 4, "rb"),
-              "help": ((0, 0, 0, 5), "rbl"), "close": ((0, 0, 5, 0), "rb")}
-    for name, (radius, sides) in shapes.items():
+    widths = {"minimize": 29, "maximize": 27, "restore": 27, "help": 28, "close": 49}
+    for name, width in widths.items():
         sheet = Sheet()
         close = name == "close"
-        dim = [(0, "#ffffff59"), (50, "#ffffff26"), (100, "#ffffff40")]
-        states = (("active", CLOSE if close else CONTROL, "#000000b3", close), ("hover", CLOSE_HOT if close else CONTROL_HOT, "#000000b3", True),
-                  ("pressed", CLOSE_PRESSED if close else CONTROL_PRESSED, "#000000b3", True), ("inactive", dim, "#0000004d", False),
-                  ("deactivated", dim, "#0000004d", False), ("hover-inactive", CLOSE_HOT if close else CONTROL_HOT, "#0000004d", True),
-                  ("pressed-inactive", CLOSE_PRESSED if close else CONTROL_PRESSED, "#0000004d", True))
-        for state, stops, border, white in states:
-            sheet.frame(state + "-", stops, border, "#ffffffaa", radius, (0, 5, 5, 5), sides, middle=15)
-            source = (ROOT / glyphs / ("aero-caption" if white else "aero-caption-light") / f"{name}.svg").read_text(encoding="utf-8")
+        lines = ("#ffffffa8", "#4f3022" if close else "#304251", "#ffffff99", "#ffffffee")
+        quiet = ("#ffffff60", "#0000005a", "#ffffff40", "#ffffff40")
+        glyph = None if name == "help" else name
+        faces = {"active": FACE_CLOSE if close else FACE, "hover": face(CLOSE_HOT if close else CONTROL_HOT),
+                 "pressed": face(CLOSE_PRESSED if close else CONTROL_PRESSED), "inactive": None, "deactivated": None}
+        faces["hover-inactive"], faces["pressed-inactive"] = faces["hover"], faces["pressed"]
+        for state, rows in faces.items():
+            caption_button(sheet, state + "-", name, width, rows, lines if rows else quiet, name in ("minimize", "help"),
+                           close, glyph)
+            if glyph:
+                continue
+            source = (ROOT / glyphs / "aero-caption" / f"{name}.svg").read_text(encoding="utf-8")
             x = 60
-            found = re.findall(r'<image id="(\d+)-(\d+)-' + state + r'-glyph"[^>]*href="([^"]+)"/>', source)
-            if not found:
-                raise SystemExit(f"{name}: no {state} glyph")
-            for w, h, data in found:
+            for w, h, data in re.findall(r'<image id="(\d+)-(\d+)-' + state + r'-glyph"[^>]*href="([^"]+)"/>', source):
                 sheet.add(f'<image id="{w}-{h}-{state}-glyph" x="{x}" y="{num(sheet.y)}" width="{w}" height="{h}" href="{data}"/>')
                 x += int(w) + 4
             sheet.y += 34
@@ -424,11 +503,14 @@ TitleEdgeRight=6
 TitleBorderLeft=6
 TitleBorderRight=6
 TitleHeight=21
-ButtonWidth=34
+ButtonWidth=27
+ButtonWidthMinimize=29
+ButtonWidthMaximizeRestore=27
+ButtonWidthClose=49
 ButtonWidthMenu=16
-ButtonHeight=21
+ButtonHeight=20
 ButtonSpacing=0
-ButtonMarginTop=0
+ButtonMarginTop=1
 PaddingLeft=0
 PaddingTop=0
 PaddingRight=0
@@ -436,7 +518,9 @@ PaddingBottom=0
 
 [LiberNT:Glass]
 blur=12
-saturation=1.2
+saturation=1
+tint=57,19,14
+opacity=0.21
 """)
     write(base + "metadata.json", metadata(STYLE, "Frutiger Aero", "Glass window frame drawn with the values of 7.css",
                                            KPackageStructure="KWin/Decoration",
@@ -447,9 +531,18 @@ def look_and_feel():
     base = "plasma/look-and-feel/org.libernt.frutigeraero/"
     write(base + "metadata.json", metadata("org.libernt.frutigeraero", "Frutiger Aero", "Blue glass in the style of Windows 7",
                                            KPackageStructure="Plasma/LookAndFeel", **{"X-Plasma-APIVersion": "2"}))
+    write(base + "contents/layouts/org.kde.plasma.desktop-layout.js", """var panel = new Panel
+panel.location = "bottom"
+panel.height = 40
+panel.addWidget("org.libernt.aero.start")
+panel.addWidget("org.kde.plasma.icontasks")
+panel.addWidget("org.kde.plasma.systemtray")
+panel.addWidget("org.kde.plasma.digitalclock")
+""")
     write(base + "contents/defaults", f"""[kdeglobals][General]
 AccentColor=38,150,220
 ColorScheme={NAME}
+font=Segoe UI,9
 
 [kdeglobals][KDE]
 widgetStyle=kvantum

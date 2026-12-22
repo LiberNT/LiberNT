@@ -68,6 +68,7 @@ struct AuroraeDecoration;
 AuroraeDecoration *OpenAurorae(const std::wstring &Name);
 VOID CloseAurorae(AuroraeDecoration *Decoration);
 HRESULT AuroraeCaptionMetrics(AuroraeDecoration *Decoration, UINT Dpi, PLNT_CAPTION_METRICS Metrics);
+INT AuroraeCaptionButtonWidth(AuroraeDecoration *Decoration, int PartId, UINT Dpi);
 HRESULT AuroraeChromeBarMetrics(AuroraeDecoration *Decoration, UINT Dpi, PINT BarHeight, PINT ButtonSize);
 HRESULT AuroraeDrawPart(AuroraeDecoration *Decoration, HDC Dc, const LNT_MSSTYLES_PART *Part, const RECT *Rect,
                         const RECT *Clip);

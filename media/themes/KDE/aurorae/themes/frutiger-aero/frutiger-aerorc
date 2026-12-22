@@ -17,11 +17,14 @@ TitleEdgeRight=6
 TitleBorderLeft=6
 TitleBorderRight=6
 TitleHeight=21
-ButtonWidth=34
+ButtonWidth=27
+ButtonWidthMinimize=29
+ButtonWidthMaximizeRestore=27
+ButtonWidthClose=49
 ButtonWidthMenu=16
-ButtonHeight=21
+ButtonHeight=20
 ButtonSpacing=0
-ButtonMarginTop=0
+ButtonMarginTop=1
 PaddingLeft=0
 PaddingTop=0
 PaddingRight=0
@@ -29,4 +32,6 @@ PaddingBottom=0
 
 [LiberNT:Glass]
 blur=12
-saturation=1.2
+saturation=1
+tint=57,19,14
+opacity=0.21

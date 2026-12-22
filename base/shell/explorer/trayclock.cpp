@@ -453,6 +453,8 @@ WORD CTrayClockWnd::GetMinimumSize(IN BOOL Horizontal, IN OUT PSIZE pSize)
 
     if (m_bModern && ShellTrayOnPanel(m_hWnd))
         szMax.cx += 2 * TRAY_CLOCK_PANEL_PAD;
+    else if (m_bModern && ShellAeroActive())
+        szMax.cx = max(szMax.cx + 2 * TRAY_CLOCK_MODERN_PAD, ShellScaleForDpi(72));
     else if (m_bModern)
         szMax.cx += 3 * TRAY_CLOCK_MODERN_PAD + TRAY_CLOCK_MODERN_BELL;
     else
@@ -803,7 +805,7 @@ VOID CTrayClockWnd::PaintModern(IN HDC hDC)
     rcBell = rcPill;
     rcBell.right = rcClient.right - TRAY_CLOCK_MODERN_PAD;
     rcBell.left = rcBell.right - TRAY_CLOCK_MODERN_BELL;
-    if (!ShellTrayOnPanel(m_hWnd))
+    if (!ShellTrayOnPanel(m_hWnd) && !ShellAeroActive())
         ShellDrawTrayGlyphEx(hdcMem, &rcBell, TrayNotifications_GetUnread() ? IDI_FLU_BELLUNREAD : IDI_FLU_BELL,
                              ShellTrayIsLight(m_hWnd), ShellTrayOnWallpaper(m_hWnd));
 
@@ -822,6 +824,24 @@ VOID CTrayClockWnd::PaintModern(IN HDC hDC)
             ShellDrawTextLayer(hdcMem, 0, 0, rcClient.right, rcClient.bottom, pText, FALSE);
         if (hbmText)
             DeleteObject(hbmText);
+    }
+    else if (ShellAeroActive())
+    {
+        TEXTMETRICW Metrics = { 0 };
+
+        SetBkMode(hdcMem, TRANSPARENT);
+        ::SetTextColor(hdcMem, RGB(255, 255, 255));
+        hFontOld = SelectObject(hdcMem, GetClockFont());
+        GetTextMetricsW(hdcMem, &Metrics);
+        for (i = 0; i < cLines; i++)
+        {
+            UINT Line = Lines[i];
+            INT Baseline = cLines == 1 ? (rcClient.bottom + ShellScaleForDpi(9)) / 2 : ShellScaleForDpi(17 + 17 * i);
+
+            TextOut(hdcMem, (rcClient.right - LineSizes[Line].cx) / 2, Baseline - Metrics.tmAscent, szLines[Line],
+                    wcslen(szLines[Line]));
+        }
+        SelectObject(hdcMem, hFontOld);
     }
     else
     {

@@ -133,6 +133,7 @@ BOOL UXTHEME_DrawWidgetBackground(PTHEME_CLASS ThemeClass, HDC Dc, int PartId, i
 BOOL UXTHEME_GetWidgetTextColor(PTHEME_CLASS ThemeClass, int PartId, int StateId, COLORREF *Color);
 BOOL UXTHEME_GetWidgetPartSize(PTHEME_CLASS ThemeClass, int PartId, int StateId, THEMESIZE ThemeSize, SIZE *Size);
 BOOL UXTHEME_GetWidgetCaptionMetrics(UINT Dpi, PLNT_CAPTION_METRICS Metrics);
+BOOL UXTHEME_GetWidgetCaptionButtonWidth(INT PartId, UINT Dpi, PINT Width);
 BOOL UXTHEME_GetWidgetChromeBarMetrics(UINT Dpi, PINT BarHeight, PINT ButtonSize);
 HMODULE UXTHEME_ThemeEngine(VOID);
 VOID UXTHEME_ApplySchemeColors(VOID);

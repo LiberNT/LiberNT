@@ -6,6 +6,7 @@
  */
 
 #include "cabinet.h"
+#include "aero.h"
 #include <shellframe.h>
 #include <commoncontrols.h>
 #include <libernt/dwmframe.h>
@@ -453,6 +454,8 @@ CCabinetAddressBand::CCabinetAddressBand() :
     m_CrumbCount(0),
     m_FirstVisible(0),
     m_Editing(FALSE),
+    m_Printing(FALSE),
+    m_Padding(),
     m_BoxBrush(NULL),
     m_DismissId(0),
     m_DismissTick(0)
@@ -529,6 +532,11 @@ CCabinetAddressBand::Create(HWND parent, ICabinetBandHost *host, HFONT font)
     SetWindowTheme(m_Edit, L"", L"");
     SHAutoComplete(m_Edit, SHACF_FILESYS_DIRS | SHACF_URLALL);
     SetWindowSubclass(m_Edit, EditProc, 1, (DWORD_PTR)this);
+    SetWindowSubclass(m_Toolbar, AeroProc, 2, (DWORD_PTR)this);
+    TBMETRICS metrics = { sizeof(metrics), TBMF_PAD };
+    SendMessageW(m_Toolbar, TB_GETMETRICS, 0, (LPARAM)&metrics);
+    m_Padding.cx = metrics.cxPad;
+    m_Padding.cy = metrics.cyPad;
     return TRUE;
 }
 
@@ -587,7 +595,8 @@ void
 CCabinetAddressBand::Layout()
 {
     RECT client;
-    int count, available, padding = Scale(4), width;
+    BOOL aero = CabinetAeroActive();
+    int count, available, padding = Scale(aero ? 3 : 4), width;
     TBBUTTON button;
     HICON root;
     WCHAR names[CABINET_MAX_CRUMBS][MAX_PATH];
@@ -599,8 +608,8 @@ CCabinetAddressBand::Layout()
     {
         int height = EditLineHeight(m_Edit, Scale(20));
         ShowWindow(m_Toolbar, SW_HIDE);
-        MoveWindow(m_Edit, Scale(12), (client.bottom - height) / 2, max(0, (int)client.right - Scale(24)), height,
-                   TRUE);
+        MoveWindow(m_Edit, Scale(12), (client.bottom - height) / 2,
+                   max(0, (int)client.right - Scale(aero ? 60 : 24)), height, TRUE);
         ShowWindow(m_Edit, SW_SHOW);
         return;
     }
@@ -615,7 +624,7 @@ CCabinetAddressBand::Layout()
         PIDLIST_ABSOLUTE computer = NULL;
 
         if (SUCCEEDED(SHGetKnownFolderIDList(FOLDERID_ComputerFolder, KF_FLAG_DEFAULT, NULL, &computer)) &&
-            ILIsEqual(computer, m_Crumbs[m_CrumbCount - 1]))
+            ILIsEqual(computer, m_Crumbs[m_CrumbCount - 1]) && !aero)
         {
             CabinetPalette palette;
 
@@ -640,8 +649,12 @@ CCabinetAddressBand::Layout()
             name = NULL;
         StringCchCopyW(names[i], MAX_PATH, name ? name : L"");
         CoTaskMemFree(name);
+        if (aero && CabinetIsComputer(m_Crumbs[i]))
+            LoadStringW(CabinetModule(), IDS_CAB_COMPUTER, names[i], MAX_PATH);
     }
-    available = client.right - padding * 2;
+    available = client.right - padding * 2 - (aero ? Scale(46) : 0);
+    TBMETRICS metrics = { sizeof(metrics), TBMF_PAD, aero ? 0 : m_Padding.cx, aero ? 0 : m_Padding.cy };
+    SendMessageW(m_Toolbar, TB_SETMETRICS, 0, (LPARAM)&metrics);
     for (m_FirstVisible = 0; m_FirstVisible < m_CrumbCount; m_FirstVisible++)
     {
         count = (int)SendMessageW(m_Toolbar, TB_BUTTONCOUNT, 0, 0);
@@ -685,7 +698,7 @@ CCabinetAddressBand::Layout()
                 GetTextExtentPoint32W(dc, names[i], lstrlenW(names[i]), &extent);
                 SelectObject(dc, old);
                 ReleaseDC(m_Toolbar, dc);
-                info.cx = (WORD)(extent.cx + Scale(16));
+                info.cx = (WORD)(extent.cx + Scale(aero ? 8 : 16));
                 SendMessageW(m_Toolbar, TB_SETBUTTONINFOW, IDC_CRUMB(i), (LPARAM)&info);
             }
         }
@@ -697,6 +710,18 @@ CCabinetAddressBand::Layout()
             button.iString = 0;
             SendMessageW(m_Toolbar, TB_ADDBUTTONSW, 1, (LPARAM)&button);
         }
+        for (int i = -2; aero && i < m_CrumbCount; i++)
+        {
+            TBBUTTONINFOW info = { sizeof(info), TBIF_SIZE | TBIF_STYLE };
+
+            info.fsStyle = BTNS_BUTTON;
+            info.cx = (WORD)Scale(i == -2 ? 20 : 14);
+            SendMessageW(m_Toolbar, TB_SETBUTTONINFOW,
+                         i == -2 ? IDC_CRUMB_ROOT : i == -1 ? IDC_CRUMB_ROOT_CHEVRON : IDC_CRUMB_CHEVRON(i), (LPARAM)&info);
+            SendMessageW(m_Toolbar, TB_SETBUTTONINFOW, IDC_CRUMB_OVERFLOW, (LPARAM)&info);
+        }
+        if (aero)
+            SendMessageW(m_Toolbar, TB_SETBUTTONSIZE, 0, MAKELPARAM(Scale(14), Scale(20)));
         SendMessageW(m_Toolbar, TB_AUTOSIZE, 0, 0);
         {
             SIZE size = { 0, 0 };
@@ -716,6 +741,66 @@ CCabinetAddressBand::Layout()
     ShowWindow(m_Toolbar, SW_SHOW);
     InvalidateRect(m_hwnd, NULL, TRUE);
     InvalidateRect(m_Toolbar, NULL, TRUE);
+}
+
+void
+CCabinetAddressBand::PaintAero()
+{
+    RECT client, crumbs;
+
+    /* The toolbar asks its parent for a background while it prints itself */
+    if (m_Printing)
+        return;
+    GetClientRect(m_hwnd, &client);
+    GetWindowRect(m_Toolbar, &crumbs);
+    MapWindowPoints(NULL, m_hwnd, (POINT *)&crumbs, 2);
+    IntersectRect(&crumbs, &crumbs, &client);
+    CabinetAeroSurface surface(m_hwnd, client);
+    int split = client.right - 1 - Scale(26);
+
+    if (!surface.Valid())
+        return;
+    surface.Glass();
+    surface.Field(0, m_Editing, split);
+    if (!m_Editing)
+    {
+        CabinetAeroSurface items(m_hwnd, crumbs);
+
+        if (items.Valid())
+        {
+            items.White();
+            m_Printing = TRUE;
+            SendMessageW(m_Toolbar, WM_PRINTCLIENT, (WPARAM)items.Dc(), PRF_CLIENT);
+            m_Printing = FALSE;
+            items.KeyInto(surface);
+        }
+    }
+    surface.Drop(split - Scale(10), Scale(11));
+    surface.Refresh(split + Scale(5), Scale(6));
+    surface.Present(m_hwnd);
+    if (!m_Editing)
+        surface.Present(m_Toolbar);
+}
+
+LRESULT CALLBACK
+CCabinetAddressBand::AeroProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data)
+{
+    CCabinetAddressBand *self = (CCabinetAddressBand *)data;
+
+    if (msg == WM_NCDESTROY)
+        RemoveWindowSubclass(hwnd, AeroProc, id);
+    else if ((msg == WM_PAINT || msg == WM_ERASEBKGND) && CabinetAeroActive())
+    {
+        PAINTSTRUCT paint;
+
+        if (msg == WM_ERASEBKGND)
+            return 1;
+        BeginPaint(hwnd, &paint);
+        EndPaint(hwnd, &paint);
+        self->PaintAero();
+        return 0;
+    }
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
 void
@@ -952,6 +1037,74 @@ CCabinetAddressBand::EditProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
     return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
+BOOL
+CabinetIsComputer(PCIDLIST_ABSOLUTE pidl)
+{
+    PIDLIST_ABSOLUTE computer = NULL;
+    BOOL result;
+
+    if (!pidl || FAILED(SHGetKnownFolderIDList(FOLDERID_ComputerFolder, KF_FLAG_DEFAULT, NULL, &computer)))
+        return FALSE;
+    result = ILIsEqual(computer, pidl);
+    ILFree(computer);
+    return result;
+}
+
+LRESULT
+CCabinetAddressBand::DrawAeroCrumb(NMTBCUSTOMDRAW *draw)
+{
+    HDC dc = draw->nmcd.hdc;
+    RECT rc = draw->nmcd.rc;
+    UINT id = (UINT)draw->nmcd.dwItemSpec;
+    int middle = (rc.top + rc.bottom) / 2;
+
+    if (draw->nmcd.dwDrawStage == CDDS_PREPAINT)
+        return CDRF_NOTIFYITEMDRAW;
+    if (draw->nmcd.dwDrawStage != CDDS_ITEMPREPAINT)
+        return CDRF_DODEFAULT;
+    if ((draw->nmcd.uItemState & (CDIS_HOT | CDIS_SELECTED)) && id != IDC_CRUMB_ROOT)
+    {
+        HBRUSH fill = CreateSolidBrush((draw->nmcd.uItemState & CDIS_SELECTED) ? RGB(0xC2, 0xE4, 0xF6) : RGB(0xDC, 0xF0, 0xFB));
+        HBRUSH edge = CreateSolidBrush(RGB(0x3C, 0x7F, 0xB1));
+
+        FillRect(dc, &rc, fill);
+        FrameRect(dc, &rc, edge);
+        DeleteObject(fill);
+        DeleteObject(edge);
+    }
+    if (id == IDC_CRUMB_ROOT)
+        ImageList_Draw(m_Images, 1, dc, rc.left + Scale(1), middle - Scale(8), ILD_TRANSPARENT);
+    else if (id == IDC_CRUMB_OVERFLOW)
+        ImageList_Draw(m_Images, 5, dc, rc.left - Scale(1), middle - Scale(8), ILD_TRANSPARENT);
+    else if (id >= IDC_CRUMB(0) && id < IDC_CRUMB(CABINET_MAX_CRUMBS))
+    {
+        WCHAR text[MAX_PATH];
+        HGDIOBJ old = SelectObject(dc, m_Font);
+
+        if (SendMessageW(m_Toolbar, TB_GETBUTTONTEXTW, id, (LPARAM)text) < 0)
+            text[0] = UNICODE_NULL;
+        rc.left += Scale(4);
+        rc.bottom -= Scale(2);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(0, 0, 0));
+        DrawTextW(dc, text, -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(dc, old);
+    }
+    else
+    {
+        HBRUSH ink = (HBRUSH)GetStockObject(BLACK_BRUSH);
+
+        for (int i = 0; i < Scale(4); i++)
+        {
+            RECT column = { rc.left + Scale(5) + i, middle - Scale(4) + i, rc.left + Scale(5) + i + 1,
+                            middle + Scale(3) - i };
+
+            FillRect(dc, &column, ink);
+        }
+    }
+    return CDRF_SKIPDEFAULT;
+}
+
 LRESULT
 CCabinetAddressBand::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
 {
@@ -963,6 +1116,11 @@ CCabinetAddressBand::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             RECT client;
             HBRUSH brush;
             HDC dc = (HDC)wParam;
+            if (CabinetAeroActive())
+            {
+                PaintAero();
+                return 1;
+            }
             CabinetGetPalette(&palette);
             GetClientRect(m_hwnd, &client);
             brush = CreateSolidBrush(palette.Band);
@@ -975,8 +1133,16 @@ CCabinetAddressBand::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             Layout();
             return 0;
         case WM_LBUTTONDOWN:
-            BeginEdit();
+        {
+            RECT client;
+
+            GetClientRect(m_hwnd, &client);
+            if (CabinetAeroActive() && GET_X_LPARAM(lParam) > client.right - 1 - Scale(26))
+                PostMessageW(GetParent(m_hwnd), WM_COMMAND, IDC_COMMAND(CabinetCommand::Refresh), 0);
+            else
+                BeginEdit();
             return 0;
+        }
         case WM_NOTIFY:
             if (((NMHDR *)lParam)->hwndFrom == m_Toolbar && ((NMHDR *)lParam)->code == NM_CUSTOMDRAW)
             {
@@ -985,6 +1151,8 @@ CCabinetAddressBand::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
                 LRESULT result;
                 UINT id = (UINT)draw->nmcd.dwItemSpec;
 
+                if (CabinetAeroActive())
+                    return DrawAeroCrumb(draw);
                 CabinetGetPalette(&palette);
                 result = CabinetToolbarCustomDraw(draw, CabinetFieldFill(m_Editing));
                 if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT && id >= IDC_CRUMB(0) &&
@@ -1064,6 +1232,7 @@ CCabinetSearchBox::CCabinetSearchBox() :
     m_Glyph(NULL),
     m_BoxBrush(NULL)
 {
+    m_Cue[0] = UNICODE_NULL;
 }
 
 CCabinetSearchBox::~CCabinetSearchBox()
@@ -1097,7 +1266,88 @@ CCabinetSearchBox::Create(HWND parent, HFONT font)
                              m_hwnd, NULL, CabinetModule(), NULL);
     SendMessageW(m_Edit, WM_SETFONT, (WPARAM)font, FALSE);
     SetWindowTheme(m_Edit, L"", L"");
+    SetWindowSubclass(m_Edit, AeroProc, 2, (DWORD_PTR)this);
     return m_Edit != NULL;
+}
+
+void
+CCabinetSearchBox::SetCue(LPCWSTR text)
+{
+    StringCchCopyW(m_Cue, _countof(m_Cue), text);
+    SendMessageW(m_Edit, EM_SETCUEBANNER, FALSE, (LPARAM)text);
+    InvalidateRect(m_hwnd, NULL, TRUE);
+    InvalidateRect(m_Edit, NULL, TRUE);
+}
+
+void
+CCabinetSearchBox::PaintAero()
+{
+    BOOL focus = GetFocus() == m_Edit;
+    RECT client, box;
+
+    GetClientRect(m_hwnd, &client);
+    CabinetAeroSurface surface(m_hwnd, client);
+
+    if (!surface.Valid())
+        return;
+    surface.Glass();
+    surface.Field(0, focus, 0);
+    if (!focus)
+    {
+        SetRect(&box, Scale(9), 0, max(Scale(9), (int)client.right - Scale(24)), client.bottom - Scale(2));
+        CabinetAeroSurface text(m_hwnd, box);
+
+        if (text.Valid())
+        {
+            HFONT font = (HFONT)SendMessageW(m_Edit, WM_GETFONT, 0, 0), italic = NULL;
+            WCHAR value[MAX_PATH];
+            LOGFONTW face;
+            HGDIOBJ old;
+            RECT rc = { 0, 0, box.right - box.left, box.bottom - box.top };
+
+            GetWindowTextW(m_Edit, value, _countof(value));
+            if (!value[0] && GetObjectW(font, sizeof(face), &face) == sizeof(face))
+            {
+                face.lfItalic = TRUE;
+                italic = CreateFontIndirectW(&face);
+            }
+            text.White();
+            old = SelectObject(text.Dc(), italic ? italic : font);
+            SetBkMode(text.Dc(), TRANSPARENT);
+            SetTextColor(text.Dc(), value[0] ? RGB(0, 0, 0) : RGB(0x6D, 0x6D, 0x6D));
+            DrawTextW(text.Dc(), value[0] ? value : m_Cue, -1, &rc,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            SelectObject(text.Dc(), old);
+            if (italic)
+                DeleteObject(italic);
+            text.KeyInto(surface);
+        }
+    }
+    surface.Magnifier(client.right - Scale(20), Scale(6));
+    surface.Present(m_hwnd);
+    if (!focus)
+        surface.Present(m_Edit);
+}
+
+LRESULT CALLBACK
+CCabinetSearchBox::AeroProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data)
+{
+    CCabinetSearchBox *self = (CCabinetSearchBox *)data;
+
+    if (msg == WM_NCDESTROY)
+        RemoveWindowSubclass(hwnd, AeroProc, id);
+    else if ((msg == WM_PAINT || msg == WM_ERASEBKGND) && GetFocus() != hwnd && CabinetAeroActive())
+    {
+        PAINTSTRUCT paint;
+
+        if (msg == WM_ERASEBKGND)
+            return 1;
+        BeginPaint(hwnd, &paint);
+        EndPaint(hwnd, &paint);
+        self->PaintAero();
+        return 0;
+    }
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
 void
@@ -1122,6 +1372,11 @@ CCabinetSearchBox::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             HBRUSH brush;
             HDC dc = (HDC)wParam;
             BOOL focus = GetFocus() == m_Edit;
+            if (CabinetAeroActive())
+            {
+                PaintAero();
+                return 1;
+            }
             CabinetGetPalette(&palette);
             GetClientRect(m_hwnd, &client);
             brush = CreateSolidBrush(palette.Band);
@@ -1136,7 +1391,10 @@ CCabinetSearchBox::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_SIZE:
         {
             int height = m_Edit ? EditLineHeight(m_Edit, Scale(20)) : 0;
-            if (m_Edit)
+            if (m_Edit && CabinetAeroActive())
+                MoveWindow(m_Edit, Scale(10), (HIWORD(lParam) - height) / 2,
+                           max(0, (int)LOWORD(lParam) - Scale(10 + 24)), height, TRUE);
+            else if (m_Edit)
                 MoveWindow(m_Edit, Scale(12 + 16 + 8), (HIWORD(lParam) - height) / 2,
                            max(0, (int)LOWORD(lParam) - Scale(12 + 16 + 8 + 12)), height, TRUE);
             return 0;
@@ -1156,7 +1414,7 @@ CCabinetSearchBox::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             CabinetPalette palette;
             COLORREF back;
             CabinetGetPalette(&palette);
-            back = CabinetFieldFill(GetFocus() == m_Edit);
+            back = CabinetAeroActive() ? RGB(255, 255, 255) : CabinetFieldFill(GetFocus() == m_Edit);
             if (m_BoxBrush)
                 DeleteObject(m_BoxBrush);
             m_BoxBrush = CreateSolidBrush(back);

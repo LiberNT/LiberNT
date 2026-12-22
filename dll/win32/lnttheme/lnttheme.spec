@@ -61,6 +61,7 @@
 @ stdcall LntThemeGetWidgetPartColor(ptr ptr long ptr)
 @ stdcall LntThemeGetWidgetPartSize(ptr ptr long ptr)
 @ stdcall LntThemeGetWidgetCaptionMetrics(ptr ptr long ptr)
+@ stdcall LntThemeGetWidgetCaptionButtonWidth(ptr long long ptr)
 @ stdcall LntThemeGetWidgetChromeBarMetrics(ptr long ptr ptr)
 @ stdcall LntThemeGetWidgetFrameGlass(ptr long ptr)
 @ stdcall LntThemeGetShellColors(ptr)

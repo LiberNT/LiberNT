@@ -35,7 +35,7 @@ CTrayShowDesktopButton::CTrayShowDesktopButton() :
 INT CTrayShowDesktopButton::WidthOrHeight() const
 {
     if (m_bModern)
-        return ShellScaleForDpi(12);
+        return ShellScaleForDpi(ShellAeroActive() ? 15 : 12);
 
     if (IsThemeActive() && !m_highContrastMode)
     {
@@ -426,6 +426,8 @@ VOID CTrayShowDesktopButton::OnDraw(HDC hdc, LPRECT prc)
     if (m_bModern)
     {
         ::DrawThemeParentBackground(m_hWnd, hdc, prc);
+        if (ShellAeroActive() && ShellAeroPaintPeek(hdc, prc, GetDeviceCaps(hdc, LOGPIXELSX), m_bHovering || m_bPressed))
+            return;
         if ((m_bHovering || m_bPressed) && ShellTrayOnWallpaper(m_hWnd))
         {
             DrawPanelPeek(hdc, prc, m_bPressed);

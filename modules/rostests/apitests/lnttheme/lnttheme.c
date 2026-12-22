@@ -5283,6 +5283,7 @@ TestGlobalThemeLauncher(VOID)
           LntLauncherKicker },
         { L"org.lnttest.dashboard", "var panel = new Panel\npanel.addWidget('org.kde.plasma.kickerdash')\n",
           LntLauncherDashboard },
+        { L"org.lnttest.aero", "var panel = new Panel\npanel.addWidget(\"org.libernt.aero.start\")\n", LntLauncherAero },
         { L"org.lnttest.plain", NULL, LntLauncherDefault },
     };
     typedef HRESULT(WINAPI *PFN_APPLY)(PCWSTR);

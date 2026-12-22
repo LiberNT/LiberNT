@@ -70,6 +70,22 @@ BEGIN
     IDS_CAB_PINNED "Pinned"
     IDS_CAB_LOCATION "Location"
     IDS_CAB_NEW_FOLDER "New folder"
+    IDS_CAB_ORGANIZE "Organize"
+    IDS_CAB_OPEN "Open"
+    IDS_CAB_SYSTEM_PROPERTIES "System properties"
+    IDS_CAB_PROGRAMS "Uninstall or change a program"
+    IDS_CAB_MAP_DRIVE "Map network drive"
+    IDS_CAB_CONTROL_PANEL "Open Control Panel"
+    IDS_CAB_FAVORITES "Favorites"
+    IDS_CAB_LIBRARIES "Libraries"
+    IDS_CAB_RECENT_PLACES "Recent Places"
+    IDS_CAB_COMPUTER "Computer"
+    IDS_CAB_WORKGROUP "Workgroup:"
+    IDS_CAB_PROCESSOR "Processor:"
+    IDS_CAB_MEMORY "Memory:"
+    IDS_CAB_MODIFIED "Date modified:"
+    IDS_CAB_SIZE "Size:"
+    IDS_CAB_ABOUT "About LiberNT"
 END
 
 #pragma code_page(65001)

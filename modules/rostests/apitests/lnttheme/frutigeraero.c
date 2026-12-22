@@ -129,12 +129,15 @@ TestStyle(HMODULE Engine)
                    { L"widgets/plasmoidheading", { L"header", L"footer" } } };
     HRESULT (WINAPI *pOpen)(DWORD, HLNTSTYLE *) = (PVOID)GetProcAddress(Engine, "LntThemeOpenActiveStyle");
     HRESULT (WINAPI *pHas)(HLNTSTYLE, PCWSTR, PCWSTR) = (PVOID)GetProcAddress(Engine, "LntThemeHasFrame");
+    HRESULT (WINAPI *pLauncher)(LNT_LAUNCHER *) = (PVOID)GetProcAddress(Engine, "LntThemeGetActiveLauncher");
+    LNT_LAUNCHER Launcher = LntLauncherDefault;
     HRESULT (WINAPI *pBlur)(HLNTSTYLE) = (PVOID)GetProcAddress(Engine, "LntThemeGetStyleBlurBehind");
     VOID (WINAPI *pClose)(HLNTSTYLE) = (PVOID)GetProcAddress(Engine, "LntThemeCloseStyle");
     HLNTSTYLE Style = NULL;
     HRESULT Result;
     UINT i, j;
 
+    ok(pLauncher && pLauncher(&Launcher) == S_OK && Launcher == LntLauncherAero, "The launcher is %d\n", Launcher);
     Result = pOpen(0, &Style);
     ok(Result == S_OK, "The Plasma style could not be opened: 0x%08lx\n", Result);
     if (Result != S_OK)
@@ -154,11 +157,20 @@ TestStyle(HMODULE Engine)
 static VOID
 TestControls(HMODULE Engine)
 {
+    static const struct
+    {
+        INT Part;
+        UINT Dpi;
+        INT Width;
+    } Widths[] = { { WP_MINBUTTON, 96, 29 }, { WP_MAXBUTTON, 96, 27 }, { WP_RESTOREBUTTON, 96, 27 },
+                   { WP_CLOSEBUTTON, 96, 49 }, { WP_CLOSEBUTTON, 192, 98 } };
     static const INT Buttons[] = { WP_MINBUTTON, WP_MAXBUTTON, WP_RESTOREBUTTON, WP_CLOSEBUTTON, WP_HELPBUTTON };
     HRESULT (WINAPI *pOpen)(HLNTWIDGETSTYLE *) = (PVOID)GetProcAddress(Engine, "LntThemeOpenActiveWidgetStyle");
     VOID (WINAPI *pClose)(HLNTWIDGETSTYLE) = (PVOID)GetProcAddress(Engine, "LntThemeCloseWidgetStyle");
     HRESULT (WINAPI *pMetrics)(HLNTWIDGETSTYLE, const LOGFONTW *, UINT, PLNT_CAPTION_METRICS) =
         (PVOID)GetProcAddress(Engine, "LntThemeGetWidgetCaptionMetrics");
+    HRESULT (WINAPI *pWidth)(HLNTWIDGETSTYLE, INT, UINT, PINT) =
+        (PVOID)GetProcAddress(Engine, "LntThemeGetWidgetCaptionButtonWidth");
     HRESULT (WINAPI *pGlass)(HLNTWIDGETSTYLE, BOOL, PLNT_FRAME_GLASS) =
         (PVOID)GetProcAddress(Engine, "LntThemeGetWidgetFrameGlass");
     HRESULT (WINAPI *pShell)(PLNT_SHELL_COLORS) = (PVOID)GetProcAddress(Engine, "LntThemeGetShellColors");
@@ -182,20 +194,29 @@ TestControls(HMODULE Engine)
        "The shell window is 0x%06lx, its content 0x%06lx\n", Shell.Window, Shell.Content);
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Fonts), &Fonts, 0);
     ok(pMetrics(Style, &Fonts.lfCaptionFont, 96, &Metrics) == S_OK, "The caption metrics could not be read\n");
-    ok(Metrics.ButtonWidth == 34 && Metrics.ButtonSize == 21 && Metrics.ButtonSpacing == 0 && Metrics.TopMargin == 0,
+    ok(Metrics.ButtonWidth == 27 && Metrics.ButtonSize == 20 && Metrics.ButtonSpacing == 0 && Metrics.TopMargin == 1,
        "The caption buttons are %dx%d, %d apart and %d from the top\n", (INT)Metrics.ButtonWidth, (INT)Metrics.ButtonSize,
        (INT)Metrics.ButtonSpacing, (INT)Metrics.TopMargin);
+    ok(pWidth != NULL, "LntThemeGetWidgetCaptionButtonWidth is missing\n");
+    for (i = 0; pWidth && i < ARRAYSIZE(Widths); i++)
+    {
+        INT Width = 0;
+
+        Result = pWidth(Style, Widths[i].Part, Widths[i].Dpi, &Width);
+        ok(Result == S_OK && Width == Widths[i].Width, "Caption button %d at %u DPI is %d wide instead of %d (0x%08lx)\n",
+           Widths[i].Part, Widths[i].Dpi, Width, Widths[i].Width, Result);
+    }
 
     ok(pGlass(Style, TRUE, &Glass) == S_OK, "The active frame has no glass\n");
-    ok(abs(GetRValue(Glass.Tint) - 170) <= 1 && abs(GetGValue(Glass.Tint) - 215) <= 1 &&
-           abs(GetBValue(Glass.Tint) - 245) <= 1 && abs(Glass.Alpha - 0xBF) <= 1,
+    ok(abs(GetRValue(Glass.Tint) - 57) <= 1 && abs(GetGValue(Glass.Tint) - 19) <= 1 &&
+           abs(GetBValue(Glass.Tint) - 14) <= 1 && abs(Glass.Alpha - 0x36) <= 1 && Glass.Blur96 == 12 && Glass.Saturation == 100,
        "The active glass is 0x%06lx at %u\n", Glass.Tint, Glass.Alpha);
     ok(pGlass(Style, FALSE, &Glass) == S_OK, "The inactive frame has no glass\n");
-    ok(abs(GetRValue(Glass.Tint) - 215) <= 1 && abs(GetGValue(Glass.Tint) - 232) <= 1 &&
-           abs(GetBValue(Glass.Tint) - 244) <= 1 && abs(Glass.Alpha - 0xA6) <= 1,
+    ok(abs(GetRValue(Glass.Tint) - 57) <= 1 && abs(GetGValue(Glass.Tint) - 19) <= 1 &&
+           abs(GetBValue(Glass.Tint) - 14) <= 1 && abs(Glass.Alpha - 0x36) <= 1,
        "The inactive glass is 0x%06lx at %u\n", Glass.Tint, Glass.Alpha);
 
-    if (CreateSurface(&Surface, 34, 21))
+    if (CreateSurface(&Surface, 49, 20))
     {
         for (i = 0; i < ARRAYSIZE(Buttons); i++)
         {
@@ -206,9 +227,8 @@ TestControls(HMODULE Engine)
             ok(Hash[0] != Hash[4], "Caption button %d looks the same in an inactive window\n", Buttons[i]);
         }
         DrawPart(Style, &Surface, L"WINDOW", WP_CLOSEBUTTON, CBS_NORMAL);
-        CheckPixel(&Surface, 4, 14, 0xD54F36, "The lower half of the close button");
-        DrawPart(Style, &Surface, L"WINDOW", WP_MINBUTTON, MINBS_HOT);
-        CheckPixel(&Surface, 4, 4, 0xB6D9EE, "The upper half of the hot minimize button");
+        CheckPixel(&Surface, 24, 15, 0xC9715C, "The lower half of the close button");
+        CheckPixel(&Surface, 24, 4, 0xE29A93, "The upper half of the close button");
     }
     DeleteSurface(&Surface);
 

@@ -91,12 +91,15 @@ public:
     void RefreshGlyphs();
     void SetFont(HFONT font);
     HWND EditWindow() const { return m_Edit; }
+    void PaintAero();
 
 protected:
     LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) override;
 
 private:
+    static LRESULT CALLBACK AeroProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data);
     static LRESULT CALLBACK EditProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data);
+    LRESULT DrawAeroCrumb(NMTBCUSTOMDRAW *draw);
     void FreeCrumbs();
     void Layout();
     void AnimateChevron(UINT id, BOOL open);
@@ -113,6 +116,8 @@ private:
     int m_CrumbCount;
     int m_FirstVisible;
     BOOL m_Editing;
+    BOOL m_Printing;
+    SIZE m_Padding;
     HBRUSH m_BoxBrush;
     UINT m_DismissId;
     DWORD m_DismissTick;
@@ -128,12 +133,17 @@ public:
     HWND EditWindow() const { return m_Edit; }
     void RefreshGlyphs();
     void SetFont(HFONT font);
+    void SetCue(LPCWSTR text);
+    void PaintAero();
 
 protected:
     LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) override;
 
 private:
+    static LRESULT CALLBACK AeroProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data);
+
     HWND m_Edit;
+    WCHAR m_Cue[MAX_PATH + 64];
     HICON m_Glyph;
     HBRUSH m_BoxBrush;
 };

@@ -738,6 +738,9 @@ BEGIN
     IDS_COMPUTER_SYSTEM_LOCATIONS "System locations"
     IDS_COMPUTER_FREE_SPACE "%s free of %s"
     IDS_COMPUTER_FOLDERS "Folders"
+    IDS_COMPUTER_HARD_DISKS "Hard Disk Drives (%u)"
+    IDS_COMPUTER_REMOVABLE "Devices with Removable Storage (%u)"
+    IDS_COMPUTER_OTHER "Other (%u)"
 
     /* special folders */
     IDS_DESKTOP "Desktop"

@@ -404,6 +404,9 @@
 #define IDS_COMPUTER_SYSTEM_LOCATIONS               60021
 #define IDS_COMPUTER_FREE_SPACE                     60022
 #define IDS_COMPUTER_FOLDERS                        60023
+#define IDS_COMPUTER_HARD_DISKS                     60064
+#define IDS_COMPUTER_REMOVABLE                      60065
+#define IDS_COMPUTER_OTHER                          60066
 #define IDS_FILE_EXPLORER                           60030
 #define IDS_OPEN_NEW_WINDOW_VERB                    60048
 #define IDS_FOLDER_EMPTY                            60049

@@ -3262,7 +3262,7 @@ public:
 
                 /* We might need to update the button spacing */
                 int cxButtonSpacing = m_TaskBar.UpdateTbButtonSpacing(
-                    Horizontal, m_Theme != NULL,
+                    Horizontal, m_Theme != NULL || ShellAeroActive(),
                     uiRows, uiBtnsPerLine);
 
                 if (Cell)
@@ -3398,7 +3398,7 @@ public:
         m_IsGroupingEnabled = g_TaskbarSettings.bGroupButtons || IsModernTaskbar();
         UpdateTaskGroupLayout();
 
-        m_TaskBar.UpdateTbButtonSpacing(m_Tray->IsHorizontal(), m_Theme != NULL);
+        m_TaskBar.UpdateTbButtonSpacing(m_Tray->IsHorizontal(), m_Theme != NULL || ShellAeroActive());
         UpdateButtonsSize(FALSE);
         if (bWasModernTaskbar != IsModernTaskbar())
             RefreshTaskButtons();
@@ -3421,7 +3421,7 @@ public:
         ApplyTaskRowHeight();
 
         /* Set proper spacing between buttons */
-        m_TaskBar.UpdateTbButtonSpacing(m_Tray->IsHorizontal(), m_Theme != NULL);
+        m_TaskBar.UpdateTbButtonSpacing(m_Tray->IsHorizontal(), m_Theme != NULL || ShellAeroActive());
 
         /* Register the shell hook */
         m_ShellHookMsg = RegisterWindowMessageW(L"SHELLHOOK");
@@ -4472,6 +4472,41 @@ public:
         }
     }
 
+    COLORREF TaskIconGlow(INT IconIndex)
+    {
+        ULONGLONG Sum[3] = { 0, 0, 0 };
+        ULONG *Bits = NULL, Peak;
+        INT cx, cy;
+        HDC hdcMem;
+        HBITMAP hbm;
+        HGDIOBJ hOld;
+
+        if (IconIndex < 0 || !m_ImageList || !ImageList_GetIconSize(m_ImageList, &cx, &cy) || cx <= 0 || cy <= 0)
+            return RGB(255, 255, 255);
+        BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), cx, -cy, 1, 32, BI_RGB } };
+        hdcMem = CreateCompatibleDC(NULL);
+        hbm = hdcMem ? CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0) : NULL;
+        if (hbm)
+        {
+            hOld = SelectObject(hdcMem, hbm);
+            ImageList_Draw(m_ImageList, IconIndex, hdcMem, 0, 0, ILD_TRANSPARENT);
+            GdiFlush();
+            for (INT i = 0; i < cx * cy; i++)
+                for (INT c = 0; c < 3; c++)
+                    Sum[c] += (Bits[i] >> (8 * c)) & 0xFF;
+            SelectObject(hdcMem, hOld);
+            DeleteObject(hbm);
+        }
+        if (hdcMem)
+            DeleteDC(hdcMem);
+        Peak = (ULONG)(max(Sum[0], max(Sum[1], Sum[2])) / (cx * cy));
+        if (!Peak)
+            return RGB(255, 255, 255);
+        for (INT c = 0; c < 3; c++)
+            Sum[c] = min(255ULL, Sum[c] * 255 / ((ULONGLONG)Peak * cx * cy));
+        return RGB(Sum[2], Sum[1], Sum[0]);
+    }
+
     LRESULT DrawWin7TaskButtonWorker(IN OUT NMTBCUSTOMDRAW *nmtbcd, IN INT IconIndex, IN INT nLayers)
     {
         HDC hdc = nmtbcd->nmcd.hdc;
@@ -4494,7 +4529,26 @@ public:
         if (Cell && nLayers > 1 && (uState & (CDIS_CHECKED | CDIS_SELECTED | CDIS_HOT)))
             DrawPlasmaStack(hdc, &rcFace, LOWORD(Cell), (uState & (CDIS_CHECKED | CDIS_SELECTED)) ? 255 : 153);
 
-        BOOL bPlasma = DrawPlasmaTaskFrame(hdc, &rcFace, uState);
+        BOOL bAero = m_PlasmaStyle && !Cell && ShellAeroActive(), bPlasma;
+
+        if (bAero)
+        {
+            rcFace = rc;
+            rcFace.right -= ShellScaleForDpi(2);
+            if (nLayers > 0 || bHot || bPressed || bChecked)
+            {
+                RECT rcCell = rcFace;
+
+                ShellAeroPaintTask(hdc, &rcCell, GetDeviceCaps(hdc, LOGPIXELSX), nLayers, bChecked || bPressed,
+                                   (uState & CDIS_MARKED) ? RGB(255, 181, 46) : bHot ? TaskIconGlow(IconIndex) : CLR_NONE,
+                                   &rcFace);
+            }
+            bPlasma = TRUE;
+        }
+        else
+        {
+            bPlasma = DrawPlasmaTaskFrame(hdc, &rcFace, uState);
+        }
 
         if (!bPlasma && m_bMaterial && (nLayers > 0 || bHot || bPressed || bChecked))
         {
@@ -4972,7 +5026,7 @@ public:
     {
         SetWindowTheme(m_TaskBar.m_hWnd, m_Tray->IsHorizontal() ? L"TaskBand" : L"TaskBandVert", NULL);
         /* Update the button spacing */
-        m_TaskBar.UpdateTbButtonSpacing(m_Tray->IsHorizontal(), m_Theme != NULL);
+        m_TaskBar.UpdateTbButtonSpacing(m_Tray->IsHorizontal(), m_Theme != NULL || ShellAeroActive());
         UpdateButtonsSize(FALSE);
         return TRUE;
     }

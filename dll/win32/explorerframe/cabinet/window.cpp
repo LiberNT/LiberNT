@@ -20,6 +20,9 @@
 #include <dwmapi.h>
 #include <shellframe.h>
 #include <propsys.h>
+#include <winnetwk.h>
+#include <lm.h>
+#include "aero.h"
 
 #define IDC_CABINET_NAVBAR 103
 #define IDC_CABINET_COMMANDS 107
@@ -27,7 +30,8 @@
 #define IDC_CABINET_DETAILS 109
 #define IDC_CABINET_DETAILSBAR 110
 #define IDC_CABINET_VIEWBAR 111
-#define IDC_COMMAND(command) (0x400 + (int)(command))
+#define IDC_CABINET_AEROBAR 112
+#define IDC_CABINET_AEROTOOLS 113
 #define IDC_SEPARATOR(index) (0x500 + (index))
 #define WM_CABINET_STATUS (WM_APP + 1)
 #define WM_CABINET_CHANGED (WM_APP + 2)
@@ -135,6 +139,11 @@ CCabinetWindow::CCabinetWindow() :
     m_ActiveTab(-1),
     m_Styled(TRUE),
     m_Spec(FALSE),
+    m_Aero(FALSE),
+    m_NavigationAero(FALSE),
+    m_LibraryStart(0),
+    m_AeroBar(NULL),
+    m_AeroTools(NULL),
     m_TabBand(NULL),
     m_AddressBand(NULL),
     m_SearchBox(NULL),
@@ -325,6 +334,14 @@ CabinetSpecLayout()
 
     CabinetGetPalette(&palette);
     return palette.SpecSelection;
+}
+
+void
+CCabinetWindow::SelectLayout()
+{
+    m_Styled = IsAppThemed();
+    m_Aero = m_Styled && CabinetAeroActive();
+    m_Spec = m_Styled && !m_Aero && CabinetSpecLayout();
 }
 
 void
@@ -560,6 +577,7 @@ CCabinetWindow::CreateBands()
                                      0, 0, m_hwnd, NULL, g_hInstance, NULL);
     SendMessageW(m_PreviewText, WM_SETFONT, (WPARAM)m_Font, FALSE);
     SendMessageW(m_PreviewLabel, WM_SETFONT, (WPARAM)m_Font, FALSE);
+    CreateAeroBars();
     ApplyFonts();
 }
 
@@ -649,6 +667,8 @@ CCabinetWindow::ApplyFonts()
         m_AddressBand->SetFont(m_Font);
     if (m_SearchBox)
         m_SearchBox->SetFont(m_Font);
+    SendMessageW(m_AeroBar, WM_SETFONT, (WPARAM)m_Font, FALSE);
+    SendMessageW(m_AeroTools, WM_SETFONT, (WPARAM)m_Font, FALSE);
     SizeDropButtons();
     for (UINT i = 0; i < _countof(toolbars); i++)
         SendMessageW(toolbars[i], TB_AUTOSIZE, 0, 0);
@@ -702,8 +722,7 @@ CCabinetWindow::OnCreate()
 {
     CreateFonts();
     UpdateWindowIcon();
-    m_Styled = IsAppThemed();
-    m_Spec = m_Styled && CabinetSpecLayout();
+    SelectLayout();
     CreateBands();
     InitializeUserFolders();
     CreateNavigationPane();
@@ -740,6 +759,12 @@ CCabinetWindow::ExtendFrame()
     {
         margins.cxLeftWidth = SidebarWidth();
         margins.cyTopHeight = AddressBottom();
+    }
+    if (m_Aero)
+    {
+        margins.cxLeftWidth = margins.cxRightWidth = margins.cyBottomHeight = Scale(CABINET_AERO_BORDER);
+        margins.cyTopHeight = AddressBottom();
+        SetPropW(m_hwnd, CABINET_AERO_HEAD_PROP, (HANDLE)(LONG_PTR)AddressBottom());
     }
 
     DwmExtendFrameIntoClientArea(m_hwnd, &margins);
@@ -839,6 +864,11 @@ CCabinetWindow::PaintBackground(HDC dc)
     GetClientRect(m_hwnd, &client);
     if (GetClipBox(dc, &clip) == ERROR)
         clip = client;
+    if (m_Aero)
+    {
+        PaintAero(dc);
+        return;
+    }
     if (m_Spec)
     {
         RECT pane = { SidebarWidth(), 0, client.right, client.bottom }, side = { 0, 0, SidebarWidth(), client.bottom };
@@ -1013,6 +1043,15 @@ CCabinetWindow::OnSize()
 
     if (!m_TabBand || !m_TabBand->Window())
         return;
+    ShowWindow(m_AeroBar, m_Aero ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(m_AeroTools, m_Aero ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(m_CommandBar, m_Aero ? SW_HIDE : SW_SHOWNA);
+    ShowWindow(m_DetailsBar, m_Aero ? SW_HIDE : SW_SHOWNA);
+    if (m_Aero)
+    {
+        OnSizeAero();
+        return;
+    }
     if (m_Spec)
     {
         OnSizeStyled();
@@ -1160,14 +1199,17 @@ CCabinetWindow::SizeToolbarButtons()
     info.cx = (WORD)(m_Spec ? Scale(32) : 0);
     SendMessageW(m_DetailsBar, TB_SETBUTTONINFOW, IDC_COMMAND(CabinetCommand::Details), (LPARAM)&info);
     info.dwMask = TBIF_SIZE;
-    info.cx = (WORD)(m_Spec ? Scale(34) : m_Styled ? Scale(32) : 0);
+    info.cx = (WORD)(m_Aero ? Scale(28) : m_Spec ? Scale(34) : m_Styled ? Scale(32) : 0);
     for (UINT i = 0; i < _countof(Navigation); i++)
+    {
         SendMessageW(m_NavBar, TB_SETBUTTONINFOW, IDC_COMMAND(Navigation[i]), (LPARAM)&info);
+        SendMessageW(m_NavBar, TB_HIDEBUTTON, IDC_COMMAND(Navigation[i]), MAKELONG(m_Aero && i >= 2, 0));
+    }
     if (!m_Spec)
     {
         TBMETRICS metrics = { sizeof(metrics), TBMF_BUTTONSPACING };
 
-        metrics.cxButtonSpacing = m_Styled ? Scale(16) : 0;
+        metrics.cxButtonSpacing = m_Aero ? 0 : m_Styled ? Scale(16) : 0;
         SendMessageW(m_NavBar, TB_SETMETRICS, 0, (LPARAM)&metrics);
     }
     info.cx = (WORD)(m_Spec ? Scale(34) : 0);
@@ -1180,7 +1222,7 @@ CCabinetWindow::SizeToolbarButtons()
     if (!m_Spec)
     {
         if (m_Styled)
-            SendMessageW(m_NavBar, TB_SETBUTTONSIZE, 0, MAKELPARAM(Scale(32), Scale(32)));
+            SendMessageW(m_NavBar, TB_SETBUTTONSIZE, 0, MAKELPARAM(Scale(m_Aero ? 28 : 32), Scale(m_Aero ? 31 : 32)));
         return;
     }
     SendMessageW(m_NavBar, TB_SETBUTTONSIZE, 0, MAKELPARAM(Scale(34), Scale(32)));
@@ -1271,6 +1313,21 @@ CCabinetWindow::StatusProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UI
 
     if (msg == WM_NCDESTROY)
         RemoveWindowSubclass(hwnd, StatusProc, id);
+    else if (window->m_Aero && msg == WM_ERASEBKGND)
+        return 1;
+    else if (window->m_Aero && msg == WM_PAINT)
+    {
+        PAINTSTRUCT paint;
+
+        window->PaintAeroDetails(BeginPaint(hwnd, &paint));
+        EndPaint(hwnd, &paint);
+        return 0;
+    }
+    else if (window->m_Aero && msg == WM_PRINTCLIENT)
+    {
+        window->PaintAeroDetails((HDC)wParam);
+        return 0;
+    }
     else if (window->m_Spec && msg == WM_ERASEBKGND)
         return 1;
     else if (window->m_Spec && msg == WM_PAINT)
@@ -2076,7 +2133,7 @@ CCabinetWindow::SyncTabs()
         items[i].IconIndex = m_Tabs[i].IconIndex;
     }
     m_TabBand->SetTabs(items, m_TabCount, m_ActiveTab);
-    if (m_Spec && (m_TabCount > 1) != (IsWindowVisible(m_TabBand->Window()) != FALSE))
+    if ((m_Spec || m_Aero) && (m_TabCount > 1) != (IsWindowVisible(m_TabBand->Window()) != FALSE))
     {
         ExtendFrame();
         OnSize();
@@ -2499,7 +2556,7 @@ CCabinetWindow::QueryNavigationDrives(IShellItem **drives, UINT limit)
             bit >>= 1;
         }
         type = GetDriveTypeW(root);
-        if (m_NavigationSpec ? type != DRIVE_FIXED && type != DRIVE_REMOVABLE && type != DRIVE_CDROM
+        if (m_NavigationSpec || m_NavigationAero ? type != DRIVE_FIXED && type != DRIVE_REMOVABLE && type != DRIVE_CDROM
                              : type != DRIVE_REMOVABLE)
             continue;
         if (SUCCEEDED(SHCreateItemFromParsingName(root, NULL, IID_PPV_ARG(IShellItem, &drives[count]))))
@@ -2517,7 +2574,29 @@ CCabinetWindow::LoadNavigationRoots()
 
     m_QuickAccess = QuickAccessEnabled();
     m_NavigationSpec = m_Spec;
+    m_NavigationAero = m_Aero;
     m_NavigationHot = NULL;
+    if (m_Aero)
+    {
+        /* TODO: libraries are missing, their group shows the folders of the profile */
+        static const struct { const KNOWNFOLDERID *Folder; BOOL Library; } Roots[] =
+        {
+            { &FOLDERID_Links, FALSE }, { &FOLDERID_Desktop, FALSE }, { &FOLDERID_Downloads, FALSE },
+            { &FOLDERID_Recent, FALSE }, { &FOLDERID_Profile, TRUE }, { &FOLDERID_Documents, FALSE },
+            { &FOLDERID_Music, FALSE }, { &FOLDERID_Pictures, FALSE }, { &FOLDERID_Videos, FALSE }
+        };
+
+        expand = 0;
+        for (UINT i = 0; i < _countof(Roots); i++)
+        {
+            if (FAILED(SHGetKnownFolderItem(*Roots[i].Folder, KF_FLAG_CREATE, NULL, IID_PPV_ARG(IShellItem, &item))))
+                continue;
+            if (Roots[i].Library)
+                m_LibraryStart = m_NavigationRootCount;
+            AppendNavigationRoot(item, 0);
+        }
+    }
+    else
     if (m_Spec)
     {
         if (SUCCEEDED(SHGetKnownFolderItem(FOLDERID_Profile, KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &item))))
@@ -2529,7 +2608,7 @@ CCabinetWindow::LoadNavigationRoots()
         AppendNavigationRoot(item, 0);
     }
     m_PinStart = m_NavigationRootCount;
-    count = QueryNavigationPins(pins, _countof(m_NavigationRoots) - m_NavigationRootCount - 8);
+    count = m_Aero ? 0 : QueryNavigationPins(pins, _countof(m_NavigationRoots) - m_NavigationRootCount - 8);
     for (UINT i = 0; i < count; i++)
         AppendNavigationRoot(pins[i], expand);
     m_PinnedCount = m_NavigationRootCount;
@@ -2556,7 +2635,8 @@ CCabinetWindow::ReloadNavigationRoots()
 {
     INameSpaceTreeControl2 *control;
 
-    if (!m_Navigation || (m_QuickAccess == QuickAccessEnabled() && m_NavigationSpec == m_Spec))
+    if (!m_Navigation || (m_QuickAccess == QuickAccessEnabled() && m_NavigationSpec == m_Spec &&
+                          m_NavigationAero == m_Aero))
         return;
     m_Navigation->RemoveAllRoots();
     for (UINT i = 0; i < m_NavigationRootCount; i++)
@@ -2568,7 +2648,7 @@ CCabinetWindow::ReloadNavigationRoots()
     m_LocationStart = 0;
     if (SUCCEEDED(m_Navigation->QueryInterface(IID_PPV_ARG(INameSpaceTreeControl2, &control))))
     {
-        control->SetControlStyle(NSTCS_SINGLECLICKEXPAND, CabinetNavigationStyle(m_Spec));
+        control->SetControlStyle(NSTCS_SINGLECLICKEXPAND, CabinetNavigationStyle(m_Spec || m_Aero));
         control->Release();
     }
     LoadNavigationRoots();
@@ -2582,7 +2662,7 @@ CCabinetWindow::ReloadNavigationPins()
     SHCONTF expand = m_NavigationSpec ? 0 : SHCONTF_FOLDERS;
     UINT count, removed = m_PinnedCount - m_PinStart;
 
-    if (!m_Navigation)
+    if (!m_Navigation || m_NavigationAero)
         return;
     for (UINT i = m_PinStart; i < m_PinnedCount; i++)
     {
@@ -2617,7 +2697,7 @@ void
 CCabinetWindow::ReloadNavigationDrives(IShellItem *changed)
 {
     IShellItem *drives[_countof(m_NavigationRoots)];
-    SHCONTF expand = m_NavigationSpec ? 0 : SHCONTF_FOLDERS;
+    SHCONTF expand = m_NavigationSpec || m_NavigationAero ? 0 : SHCONTF_FOLDERS;
     UINT start = m_LocationStart + m_DriveOffset, count;
 
     if (!m_Navigation || start + m_DriveCount > m_NavigationRootCount)
@@ -2720,7 +2800,7 @@ CCabinetWindow::CreateNavigationPane()
     if (FAILED(CoCreateInstance(CLSID_NamespaceTreeControl, NULL, CLSCTX_INPROC_SERVER,
                                 IID_PPV_ARG(INameSpaceTreeControl, &m_Navigation))))
         return;
-    if (FAILED(m_Navigation->Initialize(m_hwnd, &rc, CabinetNavigationStyle(m_Spec))))
+    if (FAILED(m_Navigation->Initialize(m_hwnd, &rc, CabinetNavigationStyle(m_Spec || m_Aero))))
     {
         m_Navigation->Release();
         m_Navigation = NULL;
@@ -2764,6 +2844,8 @@ CCabinetWindow::SetNavigationBackground(COLORREF color)
     CabinetPalette palette;
 
     CabinetGetPalette(&palette);
+    if (m_Aero)
+        color = CABINET_AERO_BACK;
     if (tree)
     {
         TreeView_SetBkColor(tree, color);
@@ -2777,7 +2859,7 @@ CCabinetWindow::NavigationGlassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     CCabinetWindow *window = (CCabinetWindow *)data;
 
     UNREFERENCED_PARAMETER(id);
-    if (!window->m_Spec && window->NavigationMouse(hwnd, msg, lParam))
+    if (!window->m_Spec && !window->m_Aero && window->NavigationMouse(hwnd, msg, lParam))
         return 0;
     if (msg == WM_ERASEBKGND && window->GlassNavigation())
         return 1;
@@ -3564,8 +3646,8 @@ CCabinetWindow::ApplyViewColors(IShellView *view)
     if (!view || FAILED(view->QueryInterface(IID_PPV_ARG(IVisualProperties, &visual))))
         return;
     CabinetGetPalette(&palette);
-    visual->SetColor(VPCF_BACKGROUND, m_Spec ? palette.Body : CLR_DEFAULT);
-    visual->SetColor(VPCF_TEXT, m_Spec ? palette.Text : CLR_DEFAULT);
+    visual->SetColor(VPCF_BACKGROUND, m_Aero ? CABINET_AERO_BACK : m_Spec ? palette.Body : CLR_DEFAULT);
+    visual->SetColor(VPCF_TEXT, m_Aero ? RGB(0, 0, 0) : m_Spec ? palette.Text : CLR_DEFAULT);
     visual->Release();
 }
 
@@ -3699,7 +3781,7 @@ CCabinetWindow::SetViewToggleSpacing()
 HICON
 CCabinetWindow::NavigationIcon(int index, int image)
 {
-    const int size = Scale(20);
+    const int size = Scale(m_Aero ? 16 : 20);
     IExtractIconW *extract = NULL;
     WCHAR file[MAX_PATH];
     int location;
@@ -3753,13 +3835,20 @@ CCabinetWindow::ApplyNavigationTitles()
     HTREEITEM item = tree ? TreeView_GetRoot(tree) : NULL;
 
     if (tree)
-        TreeView_SetItemHeight(tree, Scale(m_Spec ? 36 : 32));
+    {
+        LONG style = GetWindowLongW(tree, GWL_STYLE);
+
+        SetWindowLongW(tree, GWL_STYLE, m_Aero ? style | TVS_NONEVENHEIGHT : style & ~TVS_NONEVENHEIGHT);
+        TreeView_SetItemHeight(tree, Scale(m_Aero ? 21 : m_Spec ? 36 : 32));
+    }
     for (UINT index = 0; item; index++, item = TreeView_GetNextSibling(tree, item))
     {
         TVITEMEXW data = { TVIF_INTEGRAL };
 
         data.hItem = item;
-        if (m_Spec)
+        if (m_Aero)
+            data.iIntegral = index && NavigationGroup(index) ? 2 : 1;
+        else if (m_Spec)
             data.iIntegral = (index == 1 && m_PinnedCount > 1) || index == m_LocationStart ? 2 : 1;
         else
             data.iIntegral = NavigationDivider(index) ? 2 : 1;
@@ -3779,6 +3868,8 @@ CCabinetWindow::DrawNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW 
     BOOL scheme;
     HICON icon;
 
+    if (m_Aero)
+        return DrawAeroNavigationItem(dc, rc, item);
     if (!m_Spec)
         return DrawPlainNavigationItem(dc, rc, item);
     if (!item || item->iLevel)
@@ -4094,6 +4185,8 @@ CCabinetWindow::UpdateTitle(CabinetTab *tab)
         StringCchCopyW(tab->Title, _countof(tab->Title), name);
         CoTaskMemFree(name);
     }
+    if (m_Aero && CabinetIsComputer(tab->Pidl))
+        LoadText(IDS_CAB_COMPUTER, tab->Title, _countof(tab->Title));
     StringCchCopyW(folder, _countof(folder), tab->Title);
     if (SHRegGetBoolUSValueW(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState", L"FullPath", FALSE, FALSE) &&
         SUCCEEDED(SHGetNameFromIDList(tab->Pidl, SIGDN_DESKTOPABSOLUTEEDITING, &name)))
@@ -4106,12 +4199,11 @@ CCabinetWindow::UpdateTitle(CabinetTab *tab)
     {
         WCHAR format[64], cue[MAX_PATH + 64];
         LoadText(IDS_CAB_TITLE_FORMAT, format, _countof(format));
-        StringCchPrintfW(title, _countof(title), format, tab->Title);
+        StringCchPrintfW(title, _countof(title), m_Aero ? L"%s" : format, tab->Title);
         SetWindowTextW(m_hwnd, title);
         LoadText(IDS_CAB_SEARCH_IN, format, _countof(format));
         StringCchPrintfW(cue, _countof(cue), format, folder);
-        SendMessageW(m_SearchEdit, EM_SETCUEBANNER, FALSE, (LPARAM)cue);
-        InvalidateRect(m_SearchEdit, NULL, TRUE);
+        m_SearchBox->SetCue(cue);
     }
 }
 
@@ -4481,6 +4573,11 @@ CCabinetWindow::UpdateStatus(BOOL mouseIdle)
     SendMessageW(m_Status, SB_SETTEXTW, 0, (LPARAM)items);
     PlaceStatusParts();
     SendMessageW(m_Status, SB_SETTEXTW, 1, (LPARAM)selection);
+    if (m_Aero)
+    {
+        SizeAeroBars();
+        InvalidateRect(m_Status, NULL, FALSE);
+    }
     UpdateViewToggles();
 }
 
@@ -4622,6 +4719,15 @@ CCabinetWindow::MenuAnchor(CabinetCommand command)
     RECT rc = { 0, 0, 0, 0 };
     HWND bar = command <= CabinetCommand::Up ? m_NavBar : m_CommandBar;
 
+    if (m_Aero)
+    {
+        if (command != CabinetCommand::View)
+            command = CabinetCommand::More;
+        bar = command == CabinetCommand::View ? m_AeroTools : m_AeroBar;
+        SendMessageW(bar, TB_GETRECT, IDC_COMMAND(command), (LPARAM)&rc);
+        MapWindowPoints(bar, NULL, (POINT *)&rc, 2);
+        return rc;
+    }
     if (!SendMessageW(bar, TB_GETRECT, IDC_COMMAND(command), (LPARAM)&rc) || IsRectEmpty(&rc) ||
         (SendMessageW(bar, TB_GETSTATE, IDC_COMMAND(command), 0) & TBSTATE_HIDDEN))
     {
@@ -4839,7 +4945,7 @@ CCabinetWindow::ShowViewMenu()
         LoadText(IDS_CAB_SHOW, text, _countof(text));
         AppendMenuW(popup, MF_POPUP, (UINT_PTR)show, text);
         ShellFrame::SetMenuGlyph(popup, GetMenuItemCount(popup) - 1, TRUE, L"eye_16_regular");
-        if (m_Spec)
+        if (m_Spec || m_Aero)
         {
             LoadText(IDS_CAB_OPTIONS, text, _countof(text));
             AppendMenuW(popup, MF_STRING, 60, text);
@@ -4909,7 +5015,7 @@ CCabinetWindow::ShowMoreMenu()
 
     for (UINT i = 0; i < _countof(Hidden); i++)
     {
-        if (!SendMessageW(m_CommandBar, TB_ISBUTTONHIDDEN, IDC_COMMAND(Hidden[i].Command), 0))
+        if (!m_Aero && !SendMessageW(m_CommandBar, TB_ISBUTTONHIDDEN, IDC_COMMAND(Hidden[i].Command), 0))
             continue;
         LoadText(Hidden[i].Text, text, _countof(text));
         AppendMenuW(popup, MF_STRING | (CommandEnabled(Hidden[i].Command) ? 0 : MF_GRAYED),
@@ -5041,7 +5147,7 @@ CCabinetWindow::ExecuteCommand(CabinetCommand command)
         case CabinetCommand::Up: NavigateUp(); break;
         case CabinetCommand::Refresh: Refresh(); break;
         case CabinetCommand::NewItem:
-            if (m_Spec)
+            if (m_Spec || m_Aero)
                 CreateNewFolder();
             else
                 ShowNewMenu();
@@ -5087,6 +5193,19 @@ CCabinetWindow::ExecuteCommand(CabinetCommand command)
                 InvokeBackgroundVerb("properties");
             break;
         }
+        case CabinetCommand::Recent: ShowRecentMenu(); break;
+        case CabinetCommand::Open: InvokeSelectionVerb("open"); break;
+        case CabinetCommand::SystemProperties:
+            ShellExecuteW(m_hwnd, NULL, L"control.exe", L"sysdm.cpl", NULL, SW_SHOWNORMAL);
+            break;
+        case CabinetCommand::Programs:
+            ShellExecuteW(m_hwnd, NULL, L"control.exe", L"appwiz.cpl", NULL, SW_SHOWNORMAL);
+            break;
+        case CabinetCommand::MapDrive: WNetConnectionDialog(m_hwnd, RESOURCETYPE_DISK); break;
+        case CabinetCommand::ControlPanel:
+            ShellExecuteW(m_hwnd, NULL, L"control.exe", NULL, NULL, SW_SHOWNORMAL);
+            break;
+        case CabinetCommand::About: ShellAboutW(m_hwnd, L"LiberNT", NULL, NULL); break;
         case CabinetCommand::ViewDetails:
         case CabinetCommand::ViewLarge:
         {
@@ -5500,6 +5619,17 @@ CCabinetWindow::OnNotify(NMHDR *header)
     switch (header->code)
     {
         case NM_CUSTOMDRAW:
+            if (header->hwndFrom == m_AeroBar || header->hwndFrom == m_AeroTools)
+            {
+                NMTBCUSTOMDRAW *draw = (NMTBCUSTOMDRAW *)header;
+
+                if (draw->nmcd.dwDrawStage == CDDS_PREPAINT)
+                    return CDRF_NOTIFYITEMDRAW;
+                if (draw->nmcd.dwDrawStage != CDDS_ITEMPREPAINT)
+                    return CDRF_DODEFAULT;
+                PaintAeroCommand(draw);
+                return CDRF_SKIPDEFAULT;
+            }
             if (header->hwndFrom == m_DetailsList)
             {
                 NMLVCUSTOMDRAW *draw = (NMLVCUSTOMDRAW *)header;
@@ -5606,6 +5736,563 @@ CCabinetWindow::OnNotify(NMHDR *header)
     return 0;
 }
 
+static const struct { CabinetCommand Command; UINT Text; BOOL Drop; } g_AeroCommands[] =
+{
+    { CabinetCommand::More, IDS_CAB_ORGANIZE, TRUE }, { CabinetCommand::Open, IDS_CAB_OPEN, FALSE },
+    { CabinetCommand::SystemProperties, IDS_CAB_SYSTEM_PROPERTIES, FALSE },
+    { CabinetCommand::Programs, IDS_CAB_PROGRAMS, FALSE }, { CabinetCommand::MapDrive, IDS_CAB_MAP_DRIVE, FALSE },
+    { CabinetCommand::ControlPanel, IDS_CAB_CONTROL_PANEL, FALSE },
+    { CabinetCommand::NewItem, IDS_CAB_NEW_FOLDER, FALSE }
+};
+static const struct { CabinetCommand Command; UINT Text; LPCWSTR Glyph; int Width; } g_AeroTools[] =
+{
+    { CabinetCommand::View, IDS_CAB_VIEW, L"apps_list_detail_20_regular", 50 },
+    { CabinetCommand::Preview, IDS_CAB_SHOW_PREVIEW, L"panel_right_16_regular", 36 },
+    { CabinetCommand::About, IDS_CAB_ABOUT, L"question_circle_16_regular", 34 }
+};
+
+void
+CCabinetWindow::CreateAeroBars()
+{
+    TBBUTTON buttons[_countof(g_AeroCommands)] = { }, tools[_countof(g_AeroTools)] = { };
+    WCHAR text[_countof(g_AeroCommands)][64], tips[_countof(g_AeroTools)][64];
+
+    for (UINT i = 0; i < _countof(g_AeroCommands); i++)
+    {
+        LoadText(g_AeroCommands[i].Text, text[i], _countof(text[i]));
+        buttons[i].iBitmap = I_IMAGENONE;
+        buttons[i].idCommand = IDC_COMMAND(g_AeroCommands[i].Command);
+        buttons[i].fsState = TBSTATE_ENABLED;
+        buttons[i].fsStyle = BTNS_BUTTON | BTNS_SHOWTEXT;
+        buttons[i].iString = (INT_PTR)text[i];
+    }
+    for (UINT i = 0; i < _countof(g_AeroTools); i++)
+    {
+        LoadText(g_AeroTools[i].Text, tips[i], _countof(tips[i]));
+        tools[i].iBitmap = I_IMAGENONE;
+        tools[i].idCommand = IDC_COMMAND(g_AeroTools[i].Command);
+        tools[i].fsState = TBSTATE_ENABLED;
+        tools[i].fsStyle = BTNS_BUTTON;
+        tools[i].iString = (INT_PTR)tips[i];
+    }
+    m_AeroBar = CreateToolbar(m_hwnd, IDC_CABINET_AEROBAR, NULL, NULL, buttons, _countof(buttons), 0);
+    m_AeroTools = CreateToolbar(m_hwnd, IDC_CABINET_AEROTOOLS, NULL, NULL, tools, _countof(tools), 0);
+    SetWindowSubclass(m_NavBar, NavBarProc, 3, (DWORD_PTR)this);
+}
+
+void
+CCabinetWindow::SizeAeroBars()
+{
+    BOOL computer = ShowsComputer(), changed = FALSE;
+    TBMETRICS metrics = { sizeof(metrics), TBMF_PAD | TBMF_BARPAD | TBMF_BUTTONSPACING };
+    RECT client;
+    HDC dc = GetDC(m_AeroBar);
+    HGDIOBJ old = SelectObject(dc, m_Font);
+    int left = Scale(CABINET_AERO_BORDER + 4), tools = 0, room, used = 0;
+
+    GetClientRect(m_hwnd, &client);
+    SendMessageW(m_AeroTools, TB_SETMETRICS, 0, (LPARAM)&metrics);
+    metrics.cxButtonSpacing = Scale(2);
+    SendMessageW(m_AeroBar, TB_SETMETRICS, 0, (LPARAM)&metrics);
+    SendMessageW(m_AeroBar, TB_SETBUTTONSIZE, 0, MAKELPARAM(Scale(20), Scale(24)));
+    SendMessageW(m_AeroTools, TB_SETBUTTONSIZE, 0, MAKELPARAM(Scale(20), Scale(24)));
+    for (UINT i = 0; i < _countof(g_AeroTools); i++)
+    {
+        TBBUTTONINFOW info = { sizeof(info), TBIF_SIZE };
+
+        info.cx = (WORD)Scale(g_AeroTools[i].Width);
+        tools += info.cx;
+        SendMessageW(m_AeroTools, TB_SETBUTTONINFOW, IDC_COMMAND(g_AeroTools[i].Command), (LPARAM)&info);
+    }
+    room = client.right - Scale(CABINET_AERO_BORDER + 4) - tools - Scale(8) - left;
+    for (UINT i = 0; i < _countof(g_AeroCommands); i++)
+    {
+        CabinetCommand command = g_AeroCommands[i].Command;
+        TBBUTTONINFOW info = { sizeof(info), TBIF_SIZE };
+        SIZE extent = { 0, 0 };
+        WCHAR label[64];
+        BOOL show, hidden = SendMessageW(m_AeroBar, TB_ISBUTTONHIDDEN, IDC_COMMAND(command), 0) != 0;
+
+        if (command >= CabinetCommand::SystemProperties && command <= CabinetCommand::ControlPanel)
+            show = computer;
+        else if (command == CabinetCommand::Open)
+            show = !computer && CommandEnabled(CabinetCommand::Copy);
+        else if (command == CabinetCommand::NewItem)
+            show = !computer && CommandEnabled(command);
+        else
+            show = TRUE;
+        LoadText(g_AeroCommands[i].Text, label, _countof(label));
+        GetTextExtentPoint32W(dc, label, lstrlenW(label), &extent);
+        info.cx = (WORD)(extent.cx + Scale(g_AeroCommands[i].Drop ? 14 + 6 + 7 + 14 : 14 + 14));
+        if (show && used + info.cx > room)
+            show = FALSE;
+        if (show)
+            used += info.cx + Scale(2);
+        SendMessageW(m_AeroBar, TB_SETBUTTONINFOW, IDC_COMMAND(command), (LPARAM)&info);
+        if (show == hidden)
+        {
+            SendMessageW(m_AeroBar, TB_HIDEBUTTON, IDC_COMMAND(command), MAKELONG(!show, 0));
+            changed = TRUE;
+        }
+    }
+    SelectObject(dc, old);
+    ReleaseDC(m_AeroBar, dc);
+    MoveWindow(m_AeroBar, left, AddressBottom() + Scale(3), max(0, room), Scale(24), TRUE);
+    MoveWindow(m_AeroTools, client.right - Scale(CABINET_AERO_BORDER + 4) - tools, AddressBottom() + Scale(3), tools,
+               Scale(24), TRUE);
+    if (changed)
+        InvalidateRect(m_AeroBar, NULL, TRUE);
+}
+
+void
+CCabinetWindow::OnSizeAero()
+{
+    RECT client;
+    LONG style = GetWindowLongW(m_Status, GWL_STYLE);
+    int frame = Scale(CABINET_AERO_BORDER), tab = TabStripHeight(), top = CommandBottom(), details, bottom, side, pane;
+    int search, left, right;
+
+    ExtendFrame();
+    SizeToolbarButtons();
+    GetClientRect(m_hwnd, &client);
+    ShowWindow(m_TabBand->Window(), tab ? SW_SHOWNA : SW_HIDE);
+    if (tab)
+        MoveWindow(m_TabBand->Window(), frame, 0, max(0, (int)client.right - CaptionButtonsWidth() - frame * 3), tab, TRUE);
+    m_TabBand->SetShadeBottom(tab);
+    MoveWindow(m_NavBar, Scale(9), tab + Scale(31), Scale(69), Scale(31), TRUE);
+    search = min(Scale(244), max(Scale(100), (int)client.right / 3));
+    right = client.right - Scale(8) - search;
+    if (m_SearchBox->Window())
+        MoveWindow(m_SearchBox->Window(), right, tab + Scale(34), search, Scale(CABINET_AERO_FIELD), TRUE);
+    if (m_AddressBand->Window())
+        MoveWindow(m_AddressBand->Window(), Scale(78), tab + Scale(34), max(0, right - Scale(4) - Scale(78)),
+                   Scale(CABINET_AERO_FIELD), TRUE);
+    SizeAeroBars();
+    ShowWindow(m_ViewBar, SW_HIDE);
+    if ((style & (CCS_NORESIZE | CCS_NOPARENTALIGN)) != (CCS_NORESIZE | CCS_NOPARENTALIGN))
+        SetWindowLongW(m_Status, GWL_STYLE, style | CCS_NORESIZE | CCS_NOPARENTALIGN);
+    details = IsWindowVisible(m_Status) ? Scale(CABINET_AERO_DETAILS) : 0;
+    bottom = client.bottom - frame - details;
+    MoveWindow(m_Status, frame, bottom, max(0, (int)client.right - frame * 2), details, TRUE);
+    side = m_NavigationVisible ? Scale(212) : frame;
+    if (m_NavigationWindow)
+    {
+        ShowWindow(m_NavigationWindow, m_NavigationVisible ? SW_SHOW : SW_HIDE);
+        if (m_NavigationVisible)
+            MoveWindow(m_NavigationWindow, frame + Scale(1), top + Scale(9), side - frame - Scale(2),
+                       max(0, bottom - top - Scale(9)), TRUE);
+    }
+    left = m_NavigationVisible ? side + max(1, Scale(1)) : side;
+    pane = m_DetailsPane || m_PreviewPane ? Scale(300) : 0;
+    right = client.right - frame - pane;
+    SetRect(&m_PanelRect, left, top, client.right - frame, bottom);
+    SetRect(&m_ViewRect, left, top, max(left, right), bottom);
+    SetRect(&m_PaneRect, max(left, right), top, client.right - frame, bottom);
+    PlaceBrowsers();
+    PlacePanes();
+    RedrawWindow(m_hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_NOCHILDREN);
+    RedrawWindow(m_hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN);
+}
+
+void
+CCabinetWindow::InvalidateAeroFrame()
+{
+    int frame = Scale(CABINET_AERO_BORDER), head = AddressBottom();
+    HWND children[] = { m_NavBar, m_AddressBand ? m_AddressBand->Window() : NULL, m_SearchBox ? m_SearchBox->Window() : NULL };
+    RECT client;
+
+    GetClientRect(m_hwnd, &client);
+    const RECT Parts[] =
+    {
+        { 0, 0, client.right, head }, { 0, head, frame, client.bottom },
+        { client.right - frame, head, client.right, client.bottom },
+        { frame, client.bottom - frame, client.right - frame, client.bottom }
+    };
+    for (UINT i = 0; i < _countof(Parts); i++)
+        InvalidateRect(m_hwnd, &Parts[i], TRUE);
+    for (UINT i = 0; i < _countof(children); i++)
+    {
+        if (children[i])
+            RedrawWindow(children[i], NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    }
+}
+
+void
+CCabinetWindow::PaintAero(HDC dc)
+{
+    int frame = Scale(CABINET_AERO_BORDER), head = AddressBottom(), top = CommandBottom();
+    RECT client, bar, body, line, clip;
+
+    GetClientRect(m_hwnd, &client);
+    if (GetClipBox(dc, &clip) == ERROR)
+        clip = client;
+    const RECT Parts[] =
+    {
+        { 0, 0, client.right, head }, { 0, head, frame, client.bottom },
+        { client.right - frame, head, client.right, client.bottom },
+        { frame, client.bottom - frame, client.right - frame, client.bottom }
+    };
+    for (UINT i = 0; i < _countof(Parts); i++)
+    {
+        RECT hit;
+
+        if (!IntersectRect(&hit, &clip, &Parts[i]))
+            continue;
+        CabinetAeroSurface surface(m_hwnd, Parts[i]);
+
+        if (!surface.Valid())
+            continue;
+        surface.Glass();
+        surface.Present(dc);
+    }
+    SetRect(&bar, frame, head, client.right - frame, top);
+    CabinetAeroCommandBar(dc, bar);
+    SetRect(&body, frame, top, client.right - frame, client.bottom - frame);
+    HBRUSH brush = CreateSolidBrush(CABINET_AERO_BACK);
+    FillRect(dc, &body, brush);
+    DeleteObject(brush);
+    brush = CreateSolidBrush(CABINET_AERO_LINE);
+    if (m_NavigationVisible)
+    {
+        SetRect(&line, m_PanelRect.left - max(1, Scale(1)), top, m_PanelRect.left, m_PanelRect.bottom);
+        FillRect(dc, &line, brush);
+    }
+    if ((m_DetailsPane || m_PreviewPane) && !IsRectEmpty(&m_PaneRect))
+    {
+        SetRect(&line, m_PaneRect.left, m_PaneRect.top, m_PaneRect.left + 1, m_PaneRect.bottom);
+        FillRect(dc, &line, brush);
+    }
+    DeleteObject(brush);
+}
+
+void
+CCabinetWindow::PaintAeroCommand(NMTBCUSTOMDRAW *draw)
+{
+    HWND bar = draw->nmcd.hdr.hwndFrom;
+    HDC dc = draw->nmcd.hdc;
+    RECT rc = draw->nmcd.rc, head = { 0, 0, 0, 0 };
+    UINT id = (UINT)draw->nmcd.dwItemSpec, state = draw->nmcd.uItemState;
+    CabinetCommand command = (CabinetCommand)(id - IDC_COMMAND(CabinetCommand::None));
+    int middle, y = AddressBottom(), saved = SaveDC(dc);
+
+    MapWindowPoints(m_hwnd, bar, (POINT *)&head, 1);
+    head.left = rc.left;
+    head.right = rc.right;
+    head.top += y;
+    head.bottom = head.top + Scale(CABINET_AERO_COMMANDS);
+    IntersectClipRect(dc, rc.left, rc.top, rc.right, rc.bottom);
+    CabinetAeroCommandBar(dc, head);
+    rc.top = head.top + Scale(3);
+    rc.bottom = rc.top + Scale(24);
+    middle = head.top + Scale(15);
+    if (state & (CDIS_HOT | CDIS_SELECTED))
+        CabinetAeroButton(dc, rc, (state & CDIS_SELECTED) != 0);
+    if (bar == m_AeroTools)
+    {
+        for (UINT i = 0; i < _countof(g_AeroTools); i++)
+        {
+            int size = Scale(16);
+            HICON icon;
+
+            if (g_AeroTools[i].Command != command)
+                continue;
+            icon = ShellFrame::CreateGlyphIcon(g_AeroTools[i].Glyph, size,
+                                               command == CabinetCommand::About ? RGB(0x2B, 0x57, 0xA8) : CABINET_AERO_INK);
+            if (icon)
+            {
+                DrawIconEx(dc, rc.left + Scale(9), middle - size / 2, icon, size, size, 0, NULL, DI_NORMAL);
+                DestroyIcon(icon);
+            }
+            if (command == CabinetCommand::View)
+                CabinetAeroArrow(dc, rc.left + Scale(34), middle - Scale(2), CABINET_AERO_INK);
+        }
+        RestoreDC(dc, saved);
+        return;
+    }
+    for (UINT i = 0; i < _countof(g_AeroCommands); i++)
+    {
+        WCHAR label[64];
+        HGDIOBJ old;
+        RECT box = { rc.left + Scale(14), head.top, rc.right, head.top + Scale(28) };
+
+        if (g_AeroCommands[i].Command != command)
+            continue;
+        LoadText(g_AeroCommands[i].Text, label, _countof(label));
+        old = SelectObject(dc, m_Font);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, CABINET_AERO_INK);
+        DrawTextW(dc, label, -1, &box, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+        SelectObject(dc, old);
+        if (g_AeroCommands[i].Drop)
+            CabinetAeroArrow(dc, rc.right - Scale(14 + 7), middle - Scale(2), CABINET_AERO_INK);
+    }
+    RestoreDC(dc, saved);
+}
+
+BOOL
+CCabinetWindow::PaintAeroNavBar()
+{
+    RECT client;
+    int hot = (int)SendMessageW(m_NavBar, TB_GETHOTITEM, 0, 0);
+    UINT pressed = 0;
+
+    GetClientRect(m_NavBar, &client);
+    CabinetAeroSurface surface(m_NavBar, client);
+    if (!surface.Valid())
+        return FALSE;
+    if (SendMessageW(m_NavBar, TB_ISBUTTONPRESSED, IDC_COMMAND(CabinetCommand::Back), 0))
+        pressed = 1;
+    else if (SendMessageW(m_NavBar, TB_ISBUTTONPRESSED, IDC_COMMAND(CabinetCommand::Forward), 0))
+        pressed = 2;
+    surface.Glass();
+    surface.Travel(CommandEnabled(CabinetCommand::Back), CommandEnabled(CabinetCommand::Forward),
+                   ActiveTab() && ActiveTab()->HistoryCount > 1, (UINT)(hot + 1), pressed);
+    surface.Present(m_NavBar);
+    return TRUE;
+}
+
+LRESULT CALLBACK
+CCabinetWindow::NavBarProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data)
+{
+    CCabinetWindow *window = (CCabinetWindow *)data;
+
+    if (msg == WM_NCDESTROY)
+        RemoveWindowSubclass(hwnd, NavBarProc, id);
+    else if (window->m_Aero && msg == WM_ERASEBKGND)
+        return 1;
+    else if (window->m_Aero && msg == WM_PAINT)
+    {
+        PAINTSTRUCT paint;
+
+        BeginPaint(hwnd, &paint);
+        EndPaint(hwnd, &paint);
+        window->PaintAeroNavBar();
+        return 0;
+    }
+    else if (window->m_Aero && msg == WM_LBUTTONDOWN && GET_X_LPARAM(lParam) >= window->Scale(56))
+    {
+        window->ExecuteCommand(CabinetCommand::Recent);
+        return 0;
+    }
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
+void
+CCabinetWindow::ShowRecentMenu()
+{
+    CabinetTab *tab = ActiveTab();
+    HMENU popup;
+    RECT anchor;
+    UINT command;
+
+    if (!tab || tab->HistoryCount < 2 || !(popup = CreatePopupMenu()))
+        return;
+    for (int i = tab->HistoryCount - 1; i >= 0; i--)
+    {
+        PWSTR name = NULL;
+
+        if (FAILED(SHGetNameFromIDList(tab->History[i], SIGDN_NORMALDISPLAY, &name)))
+            continue;
+        AppendMenuW(popup, MF_STRING | (i == tab->HistoryIndex ? MF_CHECKED : 0), 1 + i, name);
+        CoTaskMemFree(name);
+    }
+    GetWindowRect(m_NavBar, &anchor);
+    command = TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, anchor.left, anchor.bottom, m_hwnd, NULL);
+    DestroyMenu(popup);
+    tab = ActiveTab();
+    if (command && tab && (int)command <= tab->HistoryCount && (int)command - 1 != tab->HistoryIndex)
+        NavigateHistory((int)command - 1 - tab->HistoryIndex);
+}
+
+BOOL
+CCabinetWindow::DrawAeroNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item)
+{
+    HWND tree = m_NavigationWindow ? FindWindowExW(m_NavigationWindow, NULL, WC_TREEVIEWW, NULL) : NULL;
+    int index, height = Scale(21), left, size = Scale(16);
+    RECT client, row, label;
+    WCHAR text[MAX_PATH];
+    HBRUSH brush;
+    HICON icon;
+    BOOL group;
+
+    if (!tree || !item || item->iLevel)
+        return FALSE;
+    index = NavigationRoot(item->psi);
+    if (index < 0)
+        return FALSE;
+    group = NavigationGroup(index);
+    GetClientRect(tree, &client);
+    SetRect(&row, client.left, rc.top, client.right, rc.bottom);
+    brush = CreateSolidBrush(CABINET_AERO_BACK);
+    FillRect(dc, &row, brush);
+    DeleteObject(brush);
+    row.top = row.bottom - height;
+    if ((item->uItemState & CDIS_SELECTED) || (item->nstcis & NSTCIS_SELECTED))
+        CabinetAeroSelection(dc, row, FALSE, CABINET_AERO_BACK);
+    else if (item->uItemState & CDIS_HOT)
+        CabinetAeroSelection(dc, row, TRUE, CABINET_AERO_BACK);
+    left = Scale(group ? 20 : 29);
+    if ((icon = NavigationIcon(index, item->iImage)) != NULL)
+        DrawIconEx(dc, left, row.top + Scale(2), icon, size, size, 0, NULL, DI_NORMAL);
+    else if (item->himl && item->iImage >= 0)
+        ImageList_Draw(item->himl, item->iImage, dc, left, row.top + Scale(2), ILD_TRANSPARENT);
+    StringCchCopyW(text, _countof(text), item->pszText ? item->pszText : L"");
+    if (group && index == 0)
+        LoadText(IDS_CAB_FAVORITES, text, _countof(text));
+    else if (group && index == (int)m_LibraryStart)
+        LoadText(IDS_CAB_LIBRARIES, text, _countof(text));
+    else if (group && index == (int)m_LocationStart)
+        LoadText(IDS_CAB_COMPUTER, text, _countof(text));
+    else if (index + 1 == (int)m_LibraryStart)
+        LoadText(IDS_CAB_RECENT_PLACES, text, _countof(text));
+    SetRect(&label, left + Scale(group ? 20 : 21), row.top, row.right - Scale(4), row.bottom);
+    SetBkMode(dc, TRANSPARENT);
+    NavigationText(dc, text, label, m_Font, RGB(0, 0, 0), DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+    if ((item->uItemState & CDIS_FOCUS) && GetFocus() == tree &&
+        !(SendMessageW(m_hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
+        DrawFocusRect(dc, &row);
+    return TRUE;
+}
+
+static int
+AeroDetail(HDC dc, HFONT font, int left, int split, int top, int height, int right, PCWSTR label, PCWSTR value)
+{
+    HGDIOBJ old = SelectObject(dc, font);
+    RECT rc = { left, top, split - 4, top + height };
+    SIZE extent = { 0, 0 };
+
+    SetTextColor(dc, RGB(0x5A, 0x67, 0x79));
+    DrawTextW(dc, label, -1, &rc, DT_SINGLELINE | DT_RIGHT | DT_TOP | DT_NOPREFIX);
+    SetRect(&rc, split, top, right, top + height);
+    SetTextColor(dc, CABINET_AERO_INK);
+    DrawTextW(dc, value, -1, &rc, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX | DT_END_ELLIPSIS);
+    GetTextExtentPoint32W(dc, value, lstrlenW(value), &extent);
+    SelectObject(dc, old);
+    return split + extent.cx;
+}
+
+void
+CCabinetWindow::PaintAeroDetails(HDC target)
+{
+    RECT client, rc;
+    CabinetTab *tab = ActiveTab();
+    HDC dc = CreateCompatibleDC(target);
+    HBITMAP bitmap;
+    HGDIOBJ oldBitmap, oldFont;
+    WCHAR text[MAX_PATH] = L"", label[64], value[MAX_PATH];
+    int line = Scale(18), top = Scale(8), left = Scale(79), size = Scale(48);
+    IShellItem *selected = NULL;
+    PIDLIST_ABSOLUTE pidl = NULL;
+    HICON icon = NULL;
+
+    GetClientRect(m_Status, &client);
+    bitmap = CreateCompatibleBitmap(target, max(1L, client.right), max(1L, client.bottom));
+    oldBitmap = SelectObject(dc, bitmap);
+    oldFont = SelectObject(dc, m_Font);
+    CabinetAeroDetailsBack(dc, client);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, CABINET_AERO_INK);
+    if (LOWORD(SendMessageW(m_Status, SB_GETTEXTLENGTHW, 1, 0)))
+    {
+        IShellView *view = CurrentView();
+        IFolderView *folder = NULL;
+        IShellItemArray *items = NULL;
+        DWORD count = 0;
+
+        if (view && SUCCEEDED(view->QueryInterface(IID_PPV_ARG(IFolderView, &folder))) &&
+            SUCCEEDED(folder->Items(SVGIO_SELECTION, IID_PPV_ARG(IShellItemArray, &items))) &&
+            SUCCEEDED(items->GetCount(&count)) && count == 1)
+            items->GetItemAt(0, &selected);
+        if (items)
+            items->Release();
+        if (folder)
+            folder->Release();
+        if (view)
+            view->Release();
+    }
+    if (selected)
+        SHGetIDListFromObject(selected, &pidl);
+    if (pidl || (tab && tab->Pidl))
+        icon = JumboIcon(pidl ? pidl : tab->Pidl);
+    if (icon)
+    {
+        DrawIconEx(dc, Scale(16), (client.bottom + Scale(2) - size) / 2, icon, size, size, 0, NULL, DI_NORMAL);
+        DestroyIcon(icon);
+    }
+    if (selected)
+    {
+        SHFILEINFOW info;
+        PWSTR name = NULL;
+
+        if (SUCCEEDED(selected->GetDisplayName(SIGDN_NORMALDISPLAY, &name)))
+        {
+            StringCchCopyW(text, _countof(text), name);
+            CoTaskMemFree(name);
+        }
+        SetRect(&rc, left, top, client.right, top + line);
+        DrawTextW(dc, text, -1, &rc, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX | DT_END_ELLIPSIS);
+        if (pidl && SHGetFileInfoW((LPCWSTR)pidl, 0, &info, sizeof(info), SHGFI_PIDL | SHGFI_TYPENAME))
+        {
+            OffsetRect(&rc, 0, line);
+            SetTextColor(dc, RGB(0x5A, 0x67, 0x79));
+            DrawTextW(dc, info.szTypeName, -1, &rc, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
+        }
+    }
+    else if (ShowsComputer() && !LOWORD(SendMessageW(m_Status, SB_GETTEXTLENGTHW, 1, 0)))
+    {
+        MEMORYSTATUSEX memory = { sizeof(memory) };
+        NETSETUP_JOIN_STATUS join;
+        DWORD length = _countof(value), cb = sizeof(value);
+        SIZE extent;
+        LPWSTR group = NULL;
+        int split, second = Scale(345 + 80);
+
+        GetComputerNameW(value, &length);
+        SetRect(&rc, left, top, client.right, top + line);
+        DrawTextW(dc, value, -1, &rc, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
+        GetTextExtentPoint32W(dc, value, lstrlenW(value), &extent);
+        LoadText(IDS_CAB_WORKGROUP, label, _countof(label));
+        split = left + extent.cx + Scale(6);
+        GetTextExtentPoint32W(dc, label, lstrlenW(label), &extent);
+        split += extent.cx + 4;
+        if (NetGetJoinInformation(NULL, &group, &join) == NERR_Success && group)
+        {
+            AeroDetail(dc, m_Font, 0, split, top, line, second - Scale(60), label, group);
+            NetApiBufferFree(group);
+        }
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", L"ProcessorNameString",
+                         RRF_RT_REG_SZ, NULL, value, &cb) == ERROR_SUCCESS)
+        {
+            LoadText(IDS_CAB_PROCESSOR, label, _countof(label));
+            StrTrimW(value, L" ");
+            AeroDetail(dc, m_Font, 0, split, top + line, line, split + Scale(134), label, value);
+        }
+        if (GlobalMemoryStatusEx(&memory) && StrFormatByteSizeW((LONGLONG)memory.ullTotalPhys, value, _countof(value)))
+        {
+            LoadText(IDS_CAB_MEMORY, label, _countof(label));
+            AeroDetail(dc, m_Font, 0, second, top, line, client.right, label, value);
+        }
+    }
+    else
+    {
+        UINT part = LOWORD(SendMessageW(m_Status, SB_GETTEXTLENGTHW, 1, 0)) ? 1 : 0;
+
+        if (LOWORD(SendMessageW(m_Status, SB_GETTEXTLENGTHW, part, 0)) < _countof(text))
+            SendMessageW(m_Status, SB_GETTEXTW, part, (LPARAM)text);
+        SetRect(&rc, left, top, client.right, top + line);
+        DrawTextW(dc, text, -1, &rc, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX | DT_END_ELLIPSIS);
+    }
+    if (pidl)
+        ILFree(pidl);
+    if (selected)
+        selected->Release();
+    SelectObject(dc, oldFont);
+    BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
+    SelectObject(dc, oldBitmap);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+}
+
 LRESULT CALLBACK
 CCabinetWindow::WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
@@ -5687,7 +6374,19 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             }
             if (pt.y < TabStripHeight())
                 return HTCAPTION;
-            if (m_Spec && ClientCaption() && pt.y < AddressBottom())
+            if (m_Aero && !IsZoomed(m_hwnd))
+            {
+                const int frame = Scale(CABINET_AERO_BORDER), corner = frame * 2;
+                const BOOL low = pt.y >= client.bottom - corner;
+
+                if (pt.x < frame)
+                    return pt.y < corner ? HTTOPLEFT : low ? HTBOTTOMLEFT : HTLEFT;
+                if (pt.x >= client.right - frame)
+                    return pt.y < corner ? HTTOPRIGHT : low ? HTBOTTOMRIGHT : HTRIGHT;
+                if (pt.y >= client.bottom - frame)
+                    return pt.x < corner ? HTBOTTOMLEFT : pt.x >= client.right - corner ? HTBOTTOMRIGHT : HTBOTTOM;
+            }
+            if ((m_Spec || m_Aero) && ClientCaption() && pt.y < AddressBottom())
                 return HTCAPTION;
             return HTCLIENT;
         }
@@ -5699,6 +6398,18 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_SIZE:
             OnSize();
             return 0;
+        case WM_MOVE:
+            if (m_Aero)
+                InvalidateAeroFrame();
+            break;
+        case WM_NCACTIVATE:
+            if (wParam)
+                RemovePropW(m_hwnd, CABINET_AERO_INACTIVE_PROP);
+            else
+                SetPropW(m_hwnd, CABINET_AERO_INACTIVE_PROP, (HANDLE)1);
+            if (m_Aero)
+                InvalidateAeroFrame();
+            break;
         case WM_ERASEBKGND:
             PaintBackground((HDC)wParam);
             return 1;
@@ -5867,8 +6578,7 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_THEMECHANGED:
             if (m_Status)
                 SendMessageW(m_Status, WM_THEMECHANGED, 0, 0);
-            m_Styled = IsAppThemed();
-            m_Spec = m_Styled && CabinetSpecLayout();
+            SelectLayout();
             UpdateWindowIcon();
             UpdateFonts();
             RefreshGlyphs();
@@ -5917,6 +6627,8 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             CloseTab(0);
             return 0;
         case WM_DESTROY:
+            RemovePropW(m_hwnd, CABINET_AERO_INACTIVE_PROP);
+            RemovePropW(m_hwnd, CABINET_AERO_HEAD_PROP);
             RevokeNavigationPinDrop();
             for (int i = 0; i < m_TabCount; i++)
                 RevokeTab(&m_Tabs[i]);

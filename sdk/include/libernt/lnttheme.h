@@ -219,7 +219,8 @@ typedef enum _LNT_LAUNCHER
     LntLauncherDefault,
     LntLauncherKickoff,
     LntLauncherKicker,
-    LntLauncherDashboard
+    LntLauncherDashboard,
+    LntLauncherAero
 } LNT_LAUNCHER;
 
 HRESULT WINAPI LntThemeGetActiveLauncher(LNT_LAUNCHER *Launcher);
@@ -281,6 +282,7 @@ typedef struct _LNT_FRAME_GLASS
 HRESULT WINAPI LntThemeGetWidgetFrameGlass(HLNTWIDGETSTYLE Style, BOOL Active, PLNT_FRAME_GLASS Glass);
 HRESULT WINAPI LntThemeGetWidgetCaptionMetrics(HLNTWIDGETSTYLE Style, const LOGFONTW *TitleFont, UINT Dpi,
                                                PLNT_CAPTION_METRICS Metrics);
+HRESULT WINAPI LntThemeGetWidgetCaptionButtonWidth(HLNTWIDGETSTYLE Style, INT PartId, UINT Dpi, PINT Width);
 HRESULT WINAPI LntThemeGetWidgetChromeBarMetrics(HLNTWIDGETSTYLE Style, UINT Dpi, PINT BarHeight, PINT ButtonSize);
 
 typedef struct _LNT_SHELL_COLORS

@@ -360,6 +360,8 @@ private:
     COLORREF                  m_VisualColors[VPCF_TEXTBACKGROUND + 1];
     BOOL                      m_HeaderStyled;
     BOOL                      m_HostRowImages;
+    BOOL                      m_HostRowAero = FALSE;
+    BOOL                      m_AeroList = FALSE;
     BOOL                      m_HostGrid;
     BOOL                      m_HostGridTracking;
     LPARAM                    m_HostGridHot;
@@ -505,6 +507,13 @@ private:
     INT ComputerItemFromPoint(POINT point);
     void DrawComputerHeader(HDC hdc, const RECT &rect, UINT id);
     void DrawHostComputerCard(NMLVCUSTOMDRAW *pDraw, PCUITEMID_CHILD pidl);
+    BOOL HostAeroLook();
+    BOOL HostListLook() { return m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID && !HostAeroLook(); }
+    void ArrangeAeroComputerView();
+    void DrawAeroComputerHeader(HDC hdc, RECT rect, UINT id, UINT count);
+    void DrawAeroComputerItem(NMLVCUSTOMDRAW *pDraw, PCUITEMID_CHILD pidl);
+    void DrawAeroListItem(NMLVCUSTOMDRAW *pDraw);
+    void DrawAeroListIcon(NMLVCUSTOMDRAW *pDraw);
     void DrawComputerItem(NMLVCUSTOMDRAW *pDraw);
     BOOL IsDesktop() const { return m_FolderSettings.fFlags & FWF_DESKTOP; }
 
@@ -561,6 +570,9 @@ public:
     COLORREF                  m_HostSelectedText = CLR_INVALID;
     HFONT                     m_HostNameFont = NULL;
     INT                       m_HostSpecLook = -1;
+    INT                       m_HostAeroLook = -1;
+    RECT                      m_AeroHeaders[3] = {};
+    UINT                      m_AeroCounts[3] = {};
     HFONT                     m_HostNameBase = NULL;
     void ColumnListChanged();
     SFGAOF GetItemAttributes(PCUITEMID_CHILD pidl, UINT Query);
@@ -1284,6 +1296,11 @@ void CDefView::ArrangeComputerView()
 {
     if (!IsComputerTileView() || !m_ListView)
         return;
+    if (HostAeroLook())
+    {
+        ArrangeAeroComputerView();
+        return;
+    }
 
     const UINT dpi = ComputerViewDpi();
     const BOOL host = m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID;
@@ -1619,12 +1636,296 @@ void CDefView::DrawHostComputerCard(NMLVCUSTOMDRAW *pDraw, PCUITEMID_CHILD pidl)
     }
 }
 
+BOOL CDefView::HostAeroLook()
+{
+    if (m_HostAeroLook < 0)
+    {
+        typedef HRESULT(WINAPI * PFN_ACTIVE_LAUNCHER)(LNT_LAUNCHER *);
+        HMODULE engine = LoadLibraryW(L"lnttheme.dll");
+        PFN_ACTIVE_LAUNCHER active =
+            engine ? (PFN_ACTIVE_LAUNCHER)GetProcAddress(engine, "LntThemeGetActiveLauncher") : NULL;
+        LNT_LAUNCHER launcher;
+
+        m_HostAeroLook = active && active(&launcher) == S_OK && launcher == LntLauncherAero;
+        if (engine)
+            FreeLibrary(engine);
+    }
+    return m_HostAeroLook > 0 && m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID;
+}
+
+static UINT AeroComputerGroup(PCUITEMID_CHILD pidl)
+{
+    WCHAR drive[MAX_PATH];
+
+    if (!IsComputerDriveItem(pidl))
+        return IsComputerDeviceItem(pidl) ? 1 : 2;
+    return _ILGetDrive(pidl, drive, _countof(drive)) && GetDriveTypeW(drive) == DRIVE_FIXED ? 0 : 1;
+}
+
+void CDefView::ArrangeAeroComputerView()
+{
+    const UINT dpi = ComputerViewDpi();
+    const INT left = MulDiv(15, dpi, 96), width = MulDiv(255, dpi, 96), height = MulDiv(56, dpi, 96);
+    const INT header = MulDiv(26, dpi, 96), itemCount = m_ListView.GetItemCount();
+    const INT scrollX = ::GetScrollPos(m_ListView, SB_HORZ), scrollY = ::GetScrollPos(m_ListView, SB_VERT);
+    HIMAGELIST imageList = ListView_GetImageList(m_ListView, LVSIL_NORMAL);
+    INT iconWidth = GetSystemMetrics(SM_CXICON), iconHeight, y = MulDiv(4, dpi, 96);
+    RECT client;
+
+    ::GetClientRect(m_ListView, &client);
+    if (imageList)
+        ImageList_GetIconSize(imageList, &iconWidth, &iconHeight);
+    const INT columns = max(1, (client.right - left) / width);
+
+    m_ListView.ModifyStyle(LVS_AUTOARRANGE, 0);
+    m_ListView.SetRedraw(FALSE);
+    ListView_SetIconSpacing(m_ListView, width, height);
+    for (UINT group = 0; group < _countof(m_AeroHeaders); group++)
+    {
+        INT slot = 0;
+
+        for (INT i = 0; i < itemCount; ++i)
+        {
+            if (AeroComputerGroup(_PidlByItem(i)) != group)
+                continue;
+            POINT point = { left + (slot % columns) * width + (width - iconWidth) / 2 - scrollX,
+                            y + header + (slot / columns) * height - scrollY };
+            m_ListView.SetItemPosition(i, &point);
+            ++slot;
+        }
+        m_AeroCounts[group] = slot;
+        SetRectEmpty(&m_AeroHeaders[group]);
+        if (!slot)
+            continue;
+        SetRect(&m_AeroHeaders[group], 0, y, client.right, y + header);
+        y += header + (slot + columns - 1) / columns * height + MulDiv(2, dpi, 96);
+    }
+    m_ListView.SetRedraw(TRUE);
+}
+
+void CDefView::DrawAeroComputerHeader(HDC hdc, RECT rect, UINT id, UINT count)
+{
+    const UINT dpi = ComputerViewDpi();
+    const INT middle = (rect.top + rect.bottom) / 2, size = MulDiv(6, dpi, 96);
+    WCHAR format[96], text[128];
+    LOGFONTW face = {};
+    SIZE extent = {};
+
+    if (IsRectEmpty(&rect) || !LoadStringW(shell32_hInstance, id, format, _countof(format)))
+        return;
+    StringCchPrintfW(text, _countof(text), format, count);
+    HFONT listFont = (HFONT)m_ListView.SendMessage(WM_GETFONT);
+    if (!listFont || ::GetObjectW(listFont, sizeof(face), &face) != sizeof(face))
+        SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(face), &face, 0);
+    face.lfHeight = -MulDiv(15, dpi, 96);
+    face.lfWeight = FW_NORMAL;
+    HFONT font = CreateFontIndirectW(&face);
+    HGDIOBJ oldFont = SelectObject(hdc, font);
+
+    HBRUSH ink = CreateSolidBrush(RGB(0x40, 0x40, 0x40)), light = CreateSolidBrush(RGB(0xE2, 0xE2, 0xE2));
+    for (INT row = 0; row < size; ++row)
+    {
+        RECT run = { MulDiv(15, dpi, 96) - row, middle - size / 2 + row, MulDiv(16, dpi, 96), middle - size / 2 + row + 1 };
+        FillRect(hdc, &run, ink);
+    }
+    rect.left = MulDiv(22, dpi, 96);
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, RGB(0x00, 0x33, 0x99));
+    DrawTextW(hdc, text, -1, &rect, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    GetTextExtentPoint32W(hdc, text, lstrlenW(text), &extent);
+    RECT line = { rect.left + extent.cx + MulDiv(7, dpi, 96), middle + 1, rect.right - MulDiv(7, dpi, 96), middle + 2 };
+    if (line.right > line.left)
+        FillRect(hdc, &line, light);
+    DeleteObject(ink);
+    DeleteObject(light);
+    SelectObject(hdc, oldFont);
+    DeleteObject(font);
+}
+
+static COLORREF AeroRamp(COLORREF from, COLORREF to, INT at, INT span)
+{
+    return BlendHeaderColor(from, to, span > 1 ? at * 255 / (span - 1) : 0);
+}
+
+static void FillAeroRow(HDC hdc, INT left, INT top, INT right, COLORREF color)
+{
+    RECT row = { left, top, right, top + 1 };
+    HBRUSH brush = CreateSolidBrush(color);
+
+    FillRect(hdc, &row, brush);
+    DeleteObject(brush);
+}
+
+static void DrawAeroSpaceBar(HDC hdc, const RECT &bar, ULONGLONG used, ULONGLONG total)
+{
+    const BOOL low = total - used <= total / 10;
+    const INT height = bar.bottom - bar.top - 2, half = height / 2;
+    const INT end = bar.left + 1 + (INT)(used * (ULONGLONG)(bar.right - bar.left - 2) / total);
+    HBRUSH frame = CreateSolidBrush(RGB(0xBC, 0xBC, 0xBC));
+
+    FrameRect(hdc, &bar, frame);
+    DeleteObject(frame);
+    for (INT row = 0; row < height; ++row)
+    {
+        const INT y = bar.top + 1 + row;
+        COLORREF edge, core;
+
+        if (row < half)
+        {
+            edge = low ? AeroRamp(RGB(0xF2, 0x7C, 0x7C), RGB(0xE0, 0x4A, 0x4A), row, half) :
+                         AeroRamp(RGB(0x35, 0xCC, 0xF2), RGB(0x30, 0xB0, 0xD6), row, half);
+            core = low ? AeroRamp(RGB(0xFA, 0xA8, 0xA8), RGB(0xEC, 0x70, 0x70), row, half) :
+                         AeroRamp(RGB(0x68, 0xE0, 0xF8), RGB(0x64, 0xD4, 0xE8), row, half);
+        }
+        else
+        {
+            edge = low ? RGB(0xA8, 0x10, 0x10) : AeroRamp(RGB(0x00, 0x5E, 0x80), RGB(0x00, 0x48, 0x6A), row - half, height - half);
+            core = low ? RGB(0xD0, 0x26, 0x26) : AeroRamp(RGB(0x12, 0x9E, 0xB6), RGB(0x00, 0x98, 0xB0), row - half, height - half);
+        }
+        FillAeroRow(hdc, bar.left + 1, y, bar.right - 1, row < half ? RGB(0xFB, 0xFB, 0xFB) : AeroRamp(RGB(0xF8, 0xF8, 0xF8), RGB(0xFF, 0xFF, 0xFF), row - half, height - half));
+        for (INT x = bar.left + 1; x < end; ++x)
+        {
+            const INT side = min(x - bar.left - 1, end - 1 - x), reach = min(7, max(1, (end - bar.left - 1) / 2));
+
+            SetPixelV(hdc, x, y, side >= reach ? core : AeroRamp(edge, core, side, reach + 1));
+        }
+    }
+}
+
+static void DrawAeroSelection(HDC hdc, const RECT &cell, BOOL selected, BOOL hot, BOOL focus)
+{
+    static const struct
+    {
+        COLORREF from, to, edge;
+    } looks[] = { { RGB(0xFA, 0xFB, 0xFD), RGB(0xEB, 0xF3, 0xFD), RGB(0xB8, 0xD6, 0xFB) },
+                  { RGB(0xDC, 0xEB, 0xFC), RGB(0xC1, 0xDB, 0xFC), RGB(0x7D, 0xA2, 0xCE) },
+                  { RGB(0xF8, 0xF8, 0xF8), RGB(0xE5, 0xE5, 0xE5), RGB(0xD9, 0xD9, 0xD9) } };
+    const auto &look = looks[!selected ? 0 : focus || hot ? 1 : 2];
+    HPEN pen = CreatePen(PS_SOLID, 1, look.edge);
+    HGDIOBJ oldPen = SelectObject(hdc, pen), oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+
+    for (INT y = cell.top + 1; y < cell.bottom - 1; ++y)
+        FillAeroRow(hdc, cell.left + 1, y, cell.right - 1, AeroRamp(look.from, look.to, y - cell.top, cell.bottom - cell.top));
+    RoundRect(hdc, cell.left, cell.top, cell.right, cell.bottom, 4, 4);
+    SelectObject(hdc, oldBrush);
+    SelectObject(hdc, oldPen);
+    DeleteObject(pen);
+}
+
+void CDefView::DrawAeroListItem(NMLVCUSTOMDRAW *pDraw)
+{
+    const BOOL selected = !!(pDraw->nmcd.uItemState & CDIS_SELECTED);
+    const BOOL hot = m_HostGridHot && pDraw->nmcd.lItemlParam == m_HostGridHot;
+    HWND header = ListView_GetHeader(m_ListView.m_hWnd);
+    RECT cell = pDraw->nmcd.rc, column;
+
+    if (selected || hot)
+    {
+        const INT count = m_FolderSettings.ViewMode == FVM_DETAILS && header ? Header_GetItemCount(header) : 0;
+
+        if (count > 0 && Header_GetItemRect(header, Header_OrderToIndex(header, count - 1), &column))
+        {
+            ::MapWindowPoints(header, m_ListView, (POINT *)&column, 2);
+            cell.right = column.right;
+            if (Header_GetItemRect(header, Header_OrderToIndex(header, 0), &column))
+            {
+                ::MapWindowPoints(header, m_ListView, (POINT *)&column, 2);
+                cell.left = column.left + MulDiv(3, GetDpiForWindow(m_ListView), 96);
+            }
+        }
+        DrawAeroSelection(pDraw->nmcd.hdc, cell, selected, hot, ::GetFocus() == m_ListView);
+    }
+    pDraw->nmcd.uItemState &= ~CDIS_SELECTED;
+    pDraw->clrText = RGB(0, 0, 0);
+    pDraw->clrTextBk = CLR_NONE;
+}
+
+void CDefView::DrawAeroListIcon(NMLVCUSTOMDRAW *pDraw)
+{
+    LVITEMW item = { LVIF_IMAGE | LVIF_STATE, (INT)pDraw->nmcd.dwItemSpec };
+    const BOOL large = m_FolderSettings.ViewMode == FVM_ICON || m_FolderSettings.ViewMode == FVM_TILE;
+    HIMAGELIST icons = ListView_GetImageList(m_ListView, large ? LVSIL_NORMAL : LVSIL_SMALL);
+    INT width, height;
+    RECT rect;
+
+    item.stateMask = LVIS_OVERLAYMASK | LVIS_CUT | LVIS_SELECTED;
+    if (!icons || !ListView_GetItem(m_ListView, &item) || (item.state & (LVIS_SELECTED | LVIS_CUT)) != LVIS_SELECTED ||
+        !ImageList_GetIconSize(icons, &width, &height) ||
+        !ListView_GetItemRect(m_ListView, item.iItem, &rect, LVIR_ICON))
+        return;
+    if (large)
+        OffsetRect(&rect, (rect.right - rect.left - width) / 2, (rect.bottom - rect.top - height) / 2);
+    ImageList_Draw(icons, item.iImage, pDraw->nmcd.hdc, rect.left, rect.top,
+                   ILD_TRANSPARENT | (item.state & LVIS_OVERLAYMASK));
+}
+
+void CDefView::DrawAeroComputerItem(NMLVCUSTOMDRAW *pDraw, PCUITEMID_CHILD pidl)
+{
+    const UINT dpi = ComputerViewDpi();
+    const DWORD spacing = ListView_GetItemSpacing(m_ListView, FALSE);
+    const INT iconSize = MulDiv(48, dpi, 96), line = MulDiv(16, dpi, 96);
+    const BOOL selected = !!(pDraw->nmcd.uItemState & CDIS_SELECTED), hot = !!(pDraw->nmcd.uItemState & CDIS_HOT);
+    const COMPUTER_TILE *tile = GetComputerTile(pidl, iconSize);
+    HIMAGELIST imageList = ListView_GetImageList(m_ListView, LVSIL_NORMAL);
+    INT iconWidth = GetSystemMetrics(SM_CXICON), iconHeight;
+    HDC hdc = pDraw->nmcd.hdc;
+    POINT position;
+
+    if (imageList)
+        ImageList_GetIconSize(imageList, &iconWidth, &iconHeight);
+    if (!tile || !m_ListView.GetItemPosition((INT)pDraw->nmcd.dwItemSpec, &position))
+        return;
+    position.x -= (LOWORD(spacing) - iconWidth) / 2;
+    RECT cell = { position.x + 1, position.y + 1, position.x + LOWORD(spacing) - 2, position.y + HIWORD(spacing) - 1 };
+    if (selected || hot)
+        DrawAeroSelection(hdc, cell, selected, hot, TRUE);
+    const INT middle = position.y + HIWORD(spacing) / 2;
+    if (tile->icon)
+        DrawIconEx(hdc, position.x + MulDiv(4, dpi, 96) + (iconSize - tile->drawWidth) / 2, middle - tile->drawHeight / 2,
+                   tile->icon, tile->drawWidth, tile->drawHeight, 0, NULL, DI_NORMAL);
+
+    const BOOL drive = IsComputerDriveItem(pidl) && tile->hasSpace;
+    RECT text = { position.x + MulDiv(56, dpi, 96), middle - line / 2, position.x + MulDiv(245, dpi, 96), middle + line / 2 };
+    HFONT font = (HFONT)m_ListView.SendMessage(WM_GETFONT);
+    HGDIOBJ oldFont = font ? SelectObject(hdc, font) : NULL;
+
+    if (drive)
+        OffsetRect(&text, 0, -MulDiv(16, dpi, 96));
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, RGB(0, 0, 0));
+    DrawTextW(hdc, tile->name, -1, &text, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    if (drive)
+    {
+        const ULONGLONG total = tile->totalBytes.QuadPart, freeBytes = min(total, tile->freeBytes.QuadPart);
+        const RECT bar = { text.left, middle - MulDiv(6, dpi, 96), text.right, middle + MulDiv(7, dpi, 96) };
+        WCHAR freeText[32], totalText[32], format[80], capacity[128];
+
+        if (total)
+            DrawAeroSpaceBar(hdc, bar, total - freeBytes, total);
+        StrFormatByteSizeW(freeBytes, freeText, _countof(freeText));
+        StrFormatByteSizeW(total, totalText, _countof(totalText));
+        if (!LoadStringW(shell32_hInstance, IDS_COMPUTER_FREE_SPACE, format, _countof(format)))
+            StringCchCopyW(format, _countof(format), L"%s / %s");
+        StringCchPrintfW(capacity, _countof(capacity), format, freeText, totalText);
+        OffsetRect(&text, 0, MulDiv(31, dpi, 96));
+        SetTextColor(hdc, RGB(0x6D, 0x6D, 0x6D));
+        DrawTextW(hdc, capacity, -1, &text, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    }
+    if (oldFont)
+        SelectObject(hdc, oldFont);
+}
+
 void CDefView::DrawComputerItem(NMLVCUSTOMDRAW *pDraw)
 {
     const INT item = (INT)pDraw->nmcd.dwItemSpec;
     PCUITEMID_CHILD pidl = _PidlByItem(item);
     if (!pidl)
         return;
+    if (HostAeroLook())
+    {
+        DrawAeroComputerItem(pDraw, pidl);
+        return;
+    }
     if (m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID)
     {
         DrawHostComputerCard(pDraw, pidl);
@@ -3430,6 +3731,7 @@ LRESULT CDefView::OnSysColorChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL
 LRESULT CDefView::OnThemeChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
     m_HostSpecLook = -1;
+    m_HostAeroLook = -1;
     SIC_ThemeChanged();
     if (m_ListView.m_hWnd)
         m_ListView.InvalidateRect(NULL, TRUE);
@@ -4523,6 +4825,18 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
                         PostMessage(SHV_ARRANGE_COMPUTER, 0, 0);
                     }
 
+                    if (HostAeroLook())
+                    {
+                        for (UINT i = 0; i < _countof(m_AeroHeaders); i++)
+                        {
+                            RECT header = m_AeroHeaders[i];
+
+                            OffsetRect(&header, -::GetScrollPos(m_ListView, SB_HORZ), -::GetScrollPos(m_ListView, SB_VERT));
+                            DrawAeroComputerHeader(pDraw->nmcd.hdc, header, IDS_COMPUTER_HARD_DISKS + i, m_AeroCounts[i]);
+                        }
+                        return CDRF_NOTIFYITEMDRAW;
+                    }
+
                     RECT foldersHeader = m_ComputerFoldersHeader;
                     RECT drivesHeader = m_ComputerDrivesHeader;
                     RECT locationsHeader = m_ComputerLocationsHeader;
@@ -4553,7 +4867,21 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
                     return CDRF_SKIPDEFAULT;
                 }
             }
-            else if (lpnmh->hwndFrom == m_ListView && m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID &&
+            else if (lpnmh->hwndFrom == m_ListView && m_AeroList)
+            {
+                NMLVCUSTOMDRAW *pDraw = (NMLVCUSTOMDRAW *)lpnmh;
+
+                if (pDraw->nmcd.dwDrawStage == CDDS_PREPAINT)
+                    return CDRF_NOTIFYITEMDRAW;
+                if (pDraw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT)
+                {
+                    DrawAeroListItem(pDraw);
+                    return CDRF_NOTIFYPOSTPAINT;
+                }
+                if (pDraw->nmcd.dwDrawStage == CDDS_ITEMPOSTPAINT && ::GetFocus() == m_ListView)
+                    DrawAeroListIcon(pDraw);
+            }
+            else if (lpnmh->hwndFrom == m_ListView && HostListLook() &&
                      m_FolderSettings.ViewMode == FVM_DETAILS && !(m_FolderSettings.fFlags & FWF_DESKTOP))
             {
                 NMLVCUSTOMDRAW *pDraw = (NMLVCUSTOMDRAW *)lpnmh;
@@ -5086,6 +5414,7 @@ LRESULT CDefView::OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL 
         return S_OK;
 
     m_HostSpecLook = -1;
+    m_HostAeroLook = -1;
     ClearComputerTiles();
 
     if (wParam == SPI_SETWORKAREA)
@@ -6112,16 +6441,28 @@ void CDefView::UpdateHostRows()
 
     if (!m_ListView.IsWindow())
         return;
-    if (host && !padded)
+    if (m_AeroList != (HostAeroLook() && !(m_FolderSettings.fFlags & FWF_DESKTOP)))
+    {
+        m_AeroList = !m_AeroList;
+        if (m_AeroList)
+            SetWindowSubclass(m_ListView, HostGridProc, 1, (DWORD_PTR)this);
+        else
+            RemoveWindowSubclass(m_ListView, HostGridProc, 1);
+        m_ListView.SendMessageW(WM_CHANGEUISTATE, MAKEWPARAM(m_AeroList ? UIS_SET : UIS_CLEAR, UISF_HIDEFOCUS), 0);
+    }
+    if (host && (!padded || m_HostRowAero != HostAeroLook()))
     {
         const UINT dpi = GetDpiForWindow(m_ListView) ? GetDpiForWindow(m_ListView) : 96;
-        HIMAGELIST rows = SIC_AcquirePaddedViewImageList(MulDiv(54, dpi, 96), MulDiv(35, dpi, 96), MulDiv(26, dpi, 96),
-                                                         MulDiv(8, dpi, 96), MulDiv(20, dpi, 96));
+        const BOOL aero = HostAeroLook();
+        HIMAGELIST rows = SIC_AcquirePaddedViewImageList(MulDiv(aero ? 33 : 54, dpi, 96), MulDiv(aero ? 20 : 35, dpi, 96),
+                                                         MulDiv(aero ? 14 : 26, dpi, 96), MulDiv(aero ? 2 : 8, dpi, 96),
+                                                         MulDiv(aero ? 16 : 20, dpi, 96));
 
         if (rows)
         {
             SetViewImageList(LVSIL_SMALL, rows, TRUE);
             m_HostRowImages = TRUE;
+            m_HostRowAero = aero;
         }
     }
     else if (!host && padded)
@@ -6133,7 +6474,7 @@ void CDefView::UpdateHostRows()
 
 void CDefView::UpdateHostGrid()
 {
-    const BOOL host = m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID && m_FolderSettings.ViewMode == FVM_ICON &&
+    const BOOL host = HostListLook() && m_FolderSettings.ViewMode == FVM_ICON &&
                       !(m_FolderSettings.fFlags & FWF_DESKTOP) && !IsComputerTileView();
 
     if (!m_ListView.IsWindow())
@@ -6251,6 +6592,14 @@ LRESULT CALLBACK CDefView::HostGridProc(HWND List, UINT Msg, WPARAM wParam, LPAR
             POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
 
             Result = DefSubclassProc(List, Msg, wParam, lParam);
+            if (View->m_AeroList)
+            {
+                LVHITTESTINFO hit = {pt};
+                const INT item = (INT)::SendMessageW(List, LVM_HITTEST, 0, (LPARAM)&hit);
+
+                View->SetHostGridHot((hit.flags & LVHT_ONITEM) ? item : -1);
+                return Result;
+            }
             View->SetHostGridHot(View->m_HostGrid && View->m_FolderSettings.ViewMode == FVM_ICON
                                      ? View->HostGridItemFromPoint(pt)
                                      : -1);
@@ -6331,7 +6680,7 @@ void CDefView::DrawHostGridItem(NMLVCUSTOMDRAW *pDraw)
 void CDefView::UpdateHostHeader()
 {
     HWND Header = ListView_GetHeader(m_ListView.m_hWnd);
-    BOOL Styled = m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID;
+    BOOL Styled = HostListLook();
 
     if (!Header || Styled == m_HeaderStyled)
     {
@@ -6428,7 +6777,7 @@ void CDefView::ApplyHostColumnWidths()
 {
     HWND Header = m_ListView.IsWindow() ? ListView_GetHeader(m_ListView.m_hWnd) : NULL;
 
-    if (!Header || !m_HostColumnWidths || !m_TemplateColumns || m_VisualColors[VPCF_BACKGROUND] == CLR_INVALID ||
+    if (!Header || !m_HostColumnWidths || !m_TemplateColumns || !HostListLook() ||
         m_FolderSettings.ViewMode != FVM_DETAILS || Header_GetItemCount(Header) != 4)
         return;
 

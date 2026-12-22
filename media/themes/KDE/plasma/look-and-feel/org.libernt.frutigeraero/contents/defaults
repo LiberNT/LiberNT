@@ -1,6 +1,7 @@
 [kdeglobals][General]
 AccentColor=38,150,220
 ColorScheme=FrutigerAero
+font=Segoe UI,9
 
 [kdeglobals][KDE]
 widgetStyle=kvantum

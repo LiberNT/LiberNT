@@ -603,8 +603,10 @@ static void ThemeCalculateCaptionButtonsPosEx(WINDOWINFO* wi, HWND hWnd, HTHEME 
         {
             INT right = hasLastButton ? rcLastButton.left - captionMetrics.ButtonSpacing
                                       : rcCurrent.right - captionMetrics.SideMargin - captionMetrics.Border;
+            INT width = captionMetrics.ButtonWidth;
 
-            SetRect(&pwndData->rcCaptionButtons[i], right - captionMetrics.ButtonWidth,
+            UXTHEME_GetWidgetCaptionButtonWidth(iPartId, dpi, &width);
+            SetRect(&pwndData->rcCaptionButtons[i], right - width,
                     rcCurrent.top + captionMetrics.TopMargin, right,
                     rcCurrent.top + captionMetrics.TopMargin + captionMetrics.ButtonSize);
         }

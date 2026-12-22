@@ -27,8 +27,8 @@ static const WCHAR szTrayNotifyWndClass[] = L"TrayNotifyWnd";
 
 #define TRAY_NOTIFY_WND_SPACING_X   ShellScaleForDpi(1)
 #define TRAY_NOTIFY_WND_SPACING_Y   ShellScaleForDpi(1)
-#define TRAY_CHEVRON_WIDTH          ShellScaleForDpi(32)
-#define TRAY_QS_WIDTH               ShellScaleForDpi(32)
+#define TRAY_CHEVRON_WIDTH          ShellTrayCellWidth()
+#define TRAY_QS_WIDTH               ShellTrayCellWidth()
 
 static const WCHAR szTrayChevronClass[] = L"TrayChevronButton";
 static const WCHAR szTrayQuickSettingsClass[] = L"TrayQuickSettingsButton";
@@ -86,6 +86,11 @@ class CTrayChevronButton :
             iState = TRAY_PILL_HOT;
         ShellGetTrayPillRect(prc, &rcPill);
         ShellDrawTrayPill(hdc, &rcPill, iState);
+        if (ShellAeroActive() && !ShellTrayOnPanel(hWnd))
+        {
+            ShellAeroPaintArrow(hdc, prc, GetDeviceCaps(hdc, LOGPIXELSX), bOpen);
+            return;
+        }
         ShellDrawTrayGlyphEx(hdc, &rcPill, bOpen ? IDI_FLU_TRAYCHEVDOWN : IDI_FLU_TRAYCHEVUP, ShellTrayIsLight(hWnd),
                              ShellTrayOnWallpaper(hWnd));
     }

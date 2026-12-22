@@ -1921,7 +1921,7 @@ public:
     VOID WarmStep()
     {
         /* Kickoff shows the same items */
-        if (IsWindowVisible() || Kickoff_IsVisible())
+        if (IsWindowVisible() || Kickoff_IsVisible() || AeroStart_IsVisible())
         {
             KillTimer(SM2_TIMER_WARM);
             return;
@@ -4726,7 +4726,14 @@ HRESULT StartMenu2_Popup(IN HWND hwndPanel, IN const RECT *prcStartBtn, IN UINT 
         return E_FAIL;
     if (Engine && Engine->ActiveLauncher(&Launcher) != S_OK)
         Launcher = LntLauncherDefault;
-    if (Launcher != LntLauncherDefault)
+    if (Launcher == LntLauncherAero)
+    {
+        hr = AeroStart_Popup(g_pStartMenu2->m_Tray, g_pStartMenu2->m_hwndTray, hwndPanel, prcStartBtn, uPosition,
+                             bFromClick);
+        if (hr != E_NOTIMPL)
+            return hr;
+    }
+    else if (Launcher != LntLauncherDefault)
     {
         /* TODO: Kicker and the application dashboard open Kickoff until they exist */
         hr = Kickoff_Popup(g_pStartMenu2->m_Tray, g_pStartMenu2->m_hwndTray, hwndPanel, prcStartBtn, uPosition, bFromClick);
@@ -4739,13 +4746,14 @@ HRESULT StartMenu2_Popup(IN HWND hwndPanel, IN const RECT *prcStartBtn, IN UINT 
 VOID StartMenu2_Hide(VOID)
 {
     Kickoff_Hide();
+    AeroStart_Hide();
     if (g_pStartMenu2)
         g_pStartMenu2->Hide();
 }
 
 BOOL StartMenu2_IsVisible(VOID)
 {
-    return Kickoff_IsVisible() || (g_pStartMenu2 && g_pStartMenu2->IsMenuVisible());
+    return Kickoff_IsVisible() || AeroStart_IsVisible() || (g_pStartMenu2 && g_pStartMenu2->IsMenuVisible());
 }
 
 VOID StartMenu2_ClearHistory(VOID)
@@ -4819,6 +4827,7 @@ VOID StartMenu2_OpenPlace(IN INT nCmd)
 VOID StartMenu2_Destroy(VOID)
 {
     Kickoff_Destroy();
+    AeroStart_Destroy();
     if (g_pStartMenu2)
     {
         g_pStartMenu2->Term();

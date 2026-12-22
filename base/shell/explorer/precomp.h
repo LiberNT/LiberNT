@@ -158,6 +158,15 @@ BOOL ShellAdaptiveGlass(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, ULONG Luma);
 BOOL ShellPlasmaGlass(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, PCWSTR Prefix, INT Width, INT Height, UINT Dpi,
                       COLORREF *Tint);
 BOOL ShellPlasmaComposited(VOID);
+BOOL ShellAeroActive(VOID);
+BOOL ShellAeroPaintBar(HWND hwnd, HDC hdc);
+BOOL ShellAeroPaintOrb(HDC hdc, const RECT *prc, INT Dpi, BOOL Lit);
+BOOL ShellAeroPaintPeek(HDC hdc, const RECT *prc, INT Dpi, BOOL Lit);
+VOID ShellAeroPaintTask(HDC hdc, const RECT *prc, INT Dpi, INT Layers, BOOL Active, COLORREF Glow, RECT *prcFace);
+VOID ShellAeroPaintMagnifier(HDC hdc, INT Left, INT Top, INT Dpi);
+VOID ShellAeroPaintArrow(HDC hdc, const RECT *prc, INT Dpi, BOOL Down);
+VOID ShellAeroPaintPlay(HDC hdc, INT x, INT Middle, INT Dpi);
+INT ShellAeroStreak(INT x, INT y, INT ScreenWidth, INT ScreenHeight);
 VOID ShellPlasmaBlurBehind(HWND hwnd, HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, DWORD Borders);
 HBITMAP ShellComposePlasmaDialog(HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, DWORD Borders,
                                  PFN_SHELL_PLASMA_CONTENT pfnContent, PVOID Context);
@@ -250,7 +259,11 @@ ShellGetTaskbarMaterial(COLORREF *pcr, INT *pcyTaskRow = NULL)
     if (ShellLayoutIsClassic())
         return FALSE;
     if (ShellPlasmaPanelColor(pcr))
+    {
+        if (pcyTaskRow && ShellAeroActive())
+            *pcyTaskRow = ShellScaleForDpi(40);
         return TRUE;
+    }
     if (!IsThemeActive())
         return FALSE;
     hTheme = ShellOpenTaskbarMaterial();
@@ -290,7 +303,13 @@ ShellTaskbarIsLight(VOID)
 {
     COLORREF cr;
 
-    return ShellGetTaskbarMaterial(&cr) && ShellColorIsLight(cr);
+    return !ShellAeroActive() && ShellGetTaskbarMaterial(&cr) && ShellColorIsLight(cr);
+}
+
+static inline INT
+ShellTrayCellWidth(VOID)
+{
+    return ShellScaleForDpi(ShellAeroActive() ? 24 : 32);
 }
 
 #define SHELL_TRAY_PANEL_CLASS L"PlasmaTrayPanel"

@@ -1554,7 +1554,7 @@ VOID CNotifyToolbar::UpdateVisibility()
 VOID CNotifyToolbar::ApplyButtonSize()
 {
     if (m_bModern)
-        SetButtonSize(ShellScaleForDpi(32), m_cyModern);
+        SetButtonSize(ShellTrayCellWidth(), m_cyModern);
     else
         SetButtonSize(TrayIconRenderSize(), TrayIconRenderSize());
 }
@@ -1563,7 +1563,7 @@ VOID CNotifyToolbar::SetModern(BOOL bModern, INT cyButton)
 {
     if (bModern == m_bModern && (!bModern || cyButton == m_cyModern))
     {
-        if (bModern && (DWORD)SendMessageW(TB_GETBUTTONSIZE, 0, 0) != (DWORD)MAKELONG(ShellScaleForDpi(32), m_cyModern))
+        if (bModern && (DWORD)SendMessageW(TB_GETBUTTONSIZE, 0, 0) != (DWORD)MAKELONG(ShellTrayCellWidth(), m_cyModern))
             ApplyButtonSize();
         return;
     }
@@ -2323,7 +2323,7 @@ void CSysPagerWnd::GetSize(IN BOOL IsHorizontal, IN PSIZE size)
         Toolbar.SetModern(TRUE, size->cy);
         Toolbar.SetPanel(bPanel);
         Count = Toolbar.GetVisibleButtonCount();
-        size->cx = Count * ShellScaleForDpi(32);
+        size->cx = Count * ShellTrayCellWidth();
         if (bPanel && Count > 1)
             size->cx += (Count - 1) * ShellScaleForDpi(SHELL_PANEL_TRAY_GAP);
         return;

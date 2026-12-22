@@ -31,6 +31,9 @@ struct AuroraeDecoration
     double TitleHeight;
     double ButtonWidth;
     double ButtonWidthMenu;
+    double ButtonWidthMinimize;
+    double ButtonWidthMaximize;
+    double ButtonWidthClose;
     double ButtonHeight;
     double ButtonSpacing;
     double ButtonMarginTop;
@@ -96,6 +99,9 @@ OpenAurorae(const std::wstring &Name)
     Result->TitleHeight = Rc.Number("Layout", "TitleHeight", 20);
     Result->ButtonWidth = Rc.Number("Layout", "ButtonWidth", 20);
     Result->ButtonWidthMenu = Rc.Number("Layout", "ButtonWidthMenu", Result->ButtonWidth);
+    Result->ButtonWidthMinimize = Rc.Number("Layout", "ButtonWidthMinimize", Result->ButtonWidth);
+    Result->ButtonWidthMaximize = Rc.Number("Layout", "ButtonWidthMaximizeRestore", Result->ButtonWidth);
+    Result->ButtonWidthClose = Rc.Number("Layout", "ButtonWidthClose", Result->ButtonWidth);
     Result->ButtonHeight = Rc.Number("Layout", "ButtonHeight", 20);
     Result->ButtonSpacing = Rc.Number("Layout", "ButtonSpacing", 5);
     Result->ButtonMarginTop = Rc.Number("Layout", "ButtonMarginTop", 0);
@@ -150,6 +156,24 @@ AuroraeCaptionMetrics(AuroraeDecoration *Decoration, UINT Dpi, PLNT_CAPTION_METR
     /* FIXME: the BorderSize of kwinrc is not read; the frame behaves as NoSides */
     Metrics->Border = 0;
     return S_OK;
+}
+
+INT
+AuroraeCaptionButtonWidth(AuroraeDecoration *Decoration, int PartId, UINT Dpi)
+{
+    switch (PartId)
+    {
+        case WP_MINBUTTON:
+            return Scaled(Decoration->ButtonWidthMinimize, Dpi);
+        case WP_MAXBUTTON:
+        case WP_RESTOREBUTTON:
+            return Scaled(Decoration->ButtonWidthMaximize, Dpi);
+        case WP_CLOSEBUTTON:
+        case WP_SMALLCLOSEBUTTON:
+            return Scaled(Decoration->ButtonWidthClose, Dpi);
+        default:
+            return Scaled(Decoration->ButtonWidth, Dpi);
+    }
 }
 
 static bool

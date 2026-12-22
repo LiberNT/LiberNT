@@ -236,6 +236,7 @@ class CStartButton
     : public CWindowImpl<CStartButton>
 {
     HIMAGELIST m_ImageList;
+    HIMAGELIST m_AeroLogo;
     SIZE       m_Size;
     HFONT      m_Font;
 
@@ -261,6 +262,7 @@ class CStartButton
 public:
     CStartButton()
         : m_ImageList(NULL),
+          m_AeroLogo(NULL),
           m_Font(NULL),
           m_bOrbIcon(FALSE),
           m_bMaterial(FALSE),
@@ -294,6 +296,8 @@ public:
 
         if (m_ImageList != NULL)
             ImageList_Destroy(m_ImageList);
+        if (m_AeroLogo)
+            ImageList_Destroy(m_AeroLogo);
 
         if (m_Font != NULL)
             DeleteObject(m_Font);
@@ -450,7 +454,7 @@ public:
         COLORREF crMaterial = 0;
         BOOL bModernTaskbar = ShellGetTaskbarMaterial(&crMaterial);
         BOOL bThemeStyle = Engine && Engine->OpenActiveStyle(0, &ActiveStyle) == S_OK && ActiveStyle;
-        BOOL bWhiteLogo = bModernTaskbar && !bThemeStyle && !ShellColorIsLight(crMaterial);
+        BOOL bWhiteLogo = bModernTaskbar && (ShellAeroActive() || (!bThemeStyle && !ShellColorIsLight(crMaterial)));
         BOOL bRebuildImages = (bModernTaskbar != m_bModernTaskbar || bWhiteLogo != m_bWhiteLogo || !m_ImageList);
         WCHAR szStartCaption[32];
 
@@ -815,6 +819,16 @@ public:
         BOOL bDock = IsInDock();
 
         DrawThemeParentBackground(m_hWnd, hdc, &rcBack);
+        if (ShellAeroActive() && ShellAeroPaintOrb(hdc, prc, GetDeviceCaps(hdc, LOGPIXELSX), m_bPressed || bOpen || bHot))
+        {
+            INT Size = ShellScaleForDpi(34);
+
+            if (!m_AeroLogo)
+                m_AeroLogo = CreateStartOrbImageList(Size, TRUE);
+            if (m_AeroLogo)
+                ImageList_Draw(m_AeroLogo, 0, hdc, (prc->right - Size) / 2, (prc->bottom - Size) / 2, ILD_TRANSPARENT);
+            return;
+        }
         if ((m_bPressed || bOpen || bHot) && !(bDock && DrawDockPlate(hdc, prc, bOpen)))
         {
             INT Size = ShellScaleForDpi(40);
@@ -3704,7 +3718,7 @@ ChangePos:
                                        GetSystemMetrics(SM_CYDLGFRAME));
         }
 
-        INT Height = StartSize.cy - GetSystemMetrics(SM_CYEDGE);
+        INT Height = ShellAeroActive() ? ShellScaleForDpi(40) : StartSize.cy - GetSystemMetrics(SM_CYEDGE);
         if (!g_TaskbarSettings.bLock)
             Height += GetSystemMetrics(SM_CYSIZEFRAME);
         return Height;
@@ -3890,7 +3904,7 @@ ChangePos:
         if (m_StartButton.IsModernTaskbar() && Horizontal)
         {
             StartSize.cy = rcClient.bottom;
-            StartSize.cx = MulDiv(StartSize.cy, 6, 5);
+            StartSize.cx = ShellAeroActive() ? ShellScaleForDpi(54) : MulDiv(StartSize.cy, 6, 5);
         }
         BOOL Dock = m_Dock && Horizontal;
         INT DockPad = DockInset(), DockCell = DockCellSize(), DockSpacing = DockScale(2);
@@ -3989,7 +4003,8 @@ ChangePos:
             }
             else if (Horizontal)
             {
-                ptRebar.x = StartSize.cx + GetSystemMetrics(SM_CXSIZEFRAME);
+                ptRebar.x = ShellAeroActive() ? ShellScaleForDpi(58) :
+                                                StartSize.cx + GetSystemMetrics(SM_CXSIZEFRAME);
                 szRebar.cx = ptTrayNotify.x - ptRebar.x;
                 szRebar.cy = rcClient.bottom;
             }
@@ -4941,6 +4956,13 @@ ChangePos:
         if (!Engine || !m_PlasmaStyle || m_Position > ABE_BOTTOM)
             return FALSE;
         GetClientRect(&rect);
+        if (!m_Dock && ShellAeroActive() && ShellAeroPaintBar(m_hWnd, hdc))
+        {
+            Engine->DrawFrame(m_PlasmaStyle, hdc, &rect, L"widgets/panel-background", Prefixes[m_Position],
+                              Borders[m_Position], GetDeviceCaps(hdc, LOGPIXELSY), LntColorSetWindow,
+                              LntSvgStatusNormal);
+            return TRUE;
+        }
         if (m_DockBare)
         {
             HBRUSH hbr = CreateSolidBrush(m_DockTint);
