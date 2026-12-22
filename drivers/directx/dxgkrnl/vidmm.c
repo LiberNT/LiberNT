@@ -12978,7 +12978,7 @@ DxgkVidMmOfferReferencedAllocation(
     ExAcquireFastMutex(&DxgkVidMmPolicyLock);
     if (Allocation->Offered)
     {
-        Status = STATUS_INVALID_DEVICE_STATE;
+        Status = STATUS_INVALID_PARAMETER;
     }
     else
     {

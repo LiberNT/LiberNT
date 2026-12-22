@@ -13,6 +13,7 @@ list(APPEND SOURCE
     lost_device_memory.c
     offer_flags.c
     lost_device_submit.c
+    offer_state.c
     eventcancel.c
     d3dkmt_adapter.c
     d3dkmt_device.c
