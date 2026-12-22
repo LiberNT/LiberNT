@@ -71,9 +71,9 @@ SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Params, PUL
         RtlZeroMemory(&Cb, sizeof(Cb));
         Cb.Copy = &Reply;
         Cb.CopySize = sizeof(Reply);
-        if (SmbcOpenWriteShared(Open, Request.offset, Params->Length))
-            Status = SmbcLocksSend(Open, SmbcCommandBudget(Upcall));
-        if (Status == SMBC_STATUS_SUCCESS)
+        if (SmbcOpenRangeLocked(Open, Request.offset, Params->Length, TRUE))
+            Status = SMBC_STATUS_FILE_LOCK_CONFLICT;
+        else
             Status = SmbcConnectionCommand(Open->Session,
                                            smb2_cmd_write_async(Open->Session->Ctx, &Request, 0, SmbcConnectionCallback,
                                                                 &Cb),

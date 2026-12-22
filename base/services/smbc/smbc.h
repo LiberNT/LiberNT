@@ -123,16 +123,11 @@ BOOL SmbcStoreFind(const LUID *LogonId, PCWSTR Server, SMBC_CRED_RECORD *Record)
 
 /* link.c: the caller of SmbcLinkConnect holds Session->Lock */
 NTSTATUS SmbcLinkConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD WaitMs);
-VOID SmbcLinkDropAll(const char *Why);
 BOOL SmbcLinkStopping(VOID);
 BOOL SmbcLinkUnreachable(NTSTATUS Status);
 VOID SmbcLinkStart(VOID);
 VOID SmbcLinkStop(VOID);
 
-/* power.c: SERVICE_ACCEPT_POWEREVENT; the service's handler passes every power event here */
-VOID SmbcPowerStart(VOID);
-VOID SmbcPowerStop(VOID);
-VOID SmbcPowerEventHandler(DWORD EventType, PVOID EventData);
 /* Integration hook (the write path): engine_setinfo.c's dispatcher for the opcodes service.c's
  * switch does not know; SMBC_STATUS_NOT_IMPLEMENTED for one it does not know either. WRITE's
  * data is the bytes the server took (a ULONG); NOTIFY's data is the server's notify list */

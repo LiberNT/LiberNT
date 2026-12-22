@@ -42,7 +42,6 @@ list(APPEND SOURCE
     workers.c
     workers.h
     policy.c
-    power.c
     link.c
     log.c
     readahead.c

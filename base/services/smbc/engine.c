@@ -1153,7 +1153,7 @@ SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params, PUCHA
             return Status;
         if (Open->Pipe)
             Status = SmbcPipeRead(Open, Params->Length, Buffer, Returned);
-        else if (SmbcOpenReadLocked(Open, Params->ByteOffset.QuadPart, Params->Length))
+        else if (SmbcOpenRangeLocked(Open, Params->ByteOffset.QuadPart, Params->Length, FALSE))
             Status = SMBC_STATUS_FILE_LOCK_CONFLICT;
         else if (SmbcDataServe(Open, Params->ByteOffset.QuadPart, Params->Length, Buffer, Returned))
             SmbcReadAheadSeen(Open, Params->ByteOffset.QuadPart, Params->Length);

@@ -84,7 +84,7 @@ ReportStatus(DWORD State, DWORD Win32ExitCode, DWORD WaitHint)
     g_Status.dwCurrentState = State;
     g_Status.dwWin32ExitCode = Win32ExitCode;
     g_Status.dwWaitHint = WaitHint;
-    g_Status.dwControlsAccepted = (State == SERVICE_RUNNING) ? SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_POWEREVENT : 0;
+    g_Status.dwControlsAccepted = (State == SERVICE_RUNNING) ? SERVICE_ACCEPT_STOP : 0;
     if (State == SERVICE_RUNNING || State == SERVICE_STOPPED)
         g_Status.dwCheckPoint = 0;
     else
@@ -436,6 +436,8 @@ ServiceCtrlHandler(DWORD Code, DWORD EventType, PVOID EventData, PVOID Context)
      * this returns (rpcserver.c:1443-1460) and RSetServiceStatus takes the same lock (:1955).
      * The STOP IOCTL goes from a thread of its own on a handle of its own: on the reader's
      * synchronous handle it waited behind the pending READ (section 21 of the design note). */
+    UNREFERENCED_PARAMETER(EventType);
+    UNREFERENCED_PARAMETER(EventData);
     UNREFERENCED_PARAMETER(Context);
     switch (Code)
     {
@@ -445,9 +447,6 @@ ServiceCtrlHandler(DWORD Code, DWORD EventType, PVOID EventData, PVOID Context)
         Thread = CreateThread(NULL, 0, SmbcStopHelper, NULL, 0, NULL);
         if (Thread != NULL)
             CloseHandle(Thread);
-        break;
-    case SERVICE_CONTROL_POWEREVENT:
-        SmbcPowerEventHandler(EventType, EventData); /* lane C: suspend and resume drop every session */
         break;
     default:
         break;
@@ -490,7 +489,6 @@ ServiceMain(DWORD Argc, LPTSTR *Argv)
         goto out;
     SmbcDiscoveryStart();
     SmbcLinkStart();   /* lane C: the interface change notifications */
-    SmbcPowerStart();  /* lane C: SERVICE_ACCEPT_POWEREVENT and the sleep watcher */
 
     SmbcLog("smbc: starting the redirector, protocol version %lu\n", Version);
     if (!SmbcIoControl(IOCTL_SMB2_START, &Version, sizeof(Version), NULL, 0, &Returned))
@@ -509,7 +507,6 @@ out:
     SmbcLog("smbc: leaving the reader loop, stopping (tick %lu)\n", GetTickCount());
     ReportStatus(SERVICE_STOP_PENDING, NO_ERROR, 5000);
     SmbcStopRedirector();
-    SmbcPowerStop();
     SmbcLinkStop();
     SmbcWorkersStop();
     while (InterlockedCompareExchange(&g_Workers, 0, 0) != 0)

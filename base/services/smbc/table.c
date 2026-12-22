@@ -391,20 +391,6 @@ SmbcOpenLocksHere(PSMBC_OPEN Open, const SMB2_LOCK_ELEMENT *Elements, ULONG Coun
     return Here;
 }
 
-/* a write to what its own open has locked as shared is refused, and the server does not know the lock */
-BOOL
-SmbcOpenWriteShared(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length)
-{
-    BOOL Shared = FALSE;
-    PSMBC_LOCK Lock;
-
-    EnterCriticalSection(&g_TablesLock);
-    for (Lock = Open->Locks; Lock != NULL && !Shared; Lock = Lock->Next)
-        Shared = !Lock->There && !Lock->Exclusive && SmbcRangesMeet(Lock, Offset, Length);
-    LeaveCriticalSection(&g_TablesLock);
-    return Shared;
-}
-
 /* the caller holds Session->Lock and tells the server the locks of this open, which are up to SMBC_LOCKS_HERE */
 ULONG
 SmbcOpenLocksTake(PSMBC_OPEN Open, SMB2_LOCK_ELEMENT *Elements)
@@ -505,9 +491,10 @@ SmbcOpensGiveUp(PSMBC_SESSION Session)
     LeaveCriticalSection(&g_TablesLock);
 }
 
-/* the caller holds Session->Lock: another open of the file here has some of the range locked for itself */
+/* the caller holds Session->Lock: some of the range is locked against this open. A shared lock lets nobody write, and the
+ * server does not look when this client may write alone. */
 BOOL
-SmbcOpenReadLocked(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length)
+SmbcOpenRangeLocked(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length, BOOL Write)
 {
     PLIST_ENTRY Entry;
     PSMBC_LOCK Lock;
@@ -522,12 +509,12 @@ SmbcOpenReadLocked(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length)
         {
             PSMBC_OPEN Other = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
 
-            if (Other == Open || Other->Locks == NULL || Other->Session != Open->Session ||
+            if ((Other == Open && !Write) || Other->Locks == NULL || Other->Session != Open->Session ||
                 (Other->Generation != Open->Generation && !Other->Durable) || _wcsicmp(Other->Share, Open->Share) != 0 ||
                 strlen(Other->Path) != strlen(Open->Path) || !SmbcPathBelow(Other->Path, Open->Path))
                 continue;
             for (Lock = Other->Locks; Lock != NULL && !Locked; Lock = Lock->Next)
-                Locked = Lock->Exclusive && SmbcRangesMeet(Lock, Offset, Length);
+                Locked = (Lock->Exclusive ? Other != Open : Write) && SmbcRangesMeet(Lock, Offset, Length);
         }
     LeaveCriticalSection(&g_TablesLock);
     return Locked;
