@@ -2,7 +2,8 @@
  * PROJECT:     LiberNT MARTA provider
  * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
  * PURPOSE:     Inherited and protected DACLs of files
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:   Copyright 2005-2006 ReactOS Team
+ *              Copyright 2026 LiberNT
  */
 
 #include "ntmarta.h"
