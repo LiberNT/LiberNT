@@ -7848,6 +7848,19 @@ static void allocate_semantic_register(struct hlsl_ctx *ctx, struct hlsl_ir_var 
         if ((builtin = sm4_register_from_semantic_name(&version, var->semantic.name, output, &type, &has_idx)))
             reg = has_idx ? var->semantic.index : 0;
 
+#ifdef __LIBERNT__
+        if (semantic == VKD3D_SHADER_SV_POSITION && version.type == VKD3D_SHADER_TYPE_PIXEL && !output)
+        {
+            if ((var->storage_modifiers & HLSL_STORAGE_NOINTERPOLATION) && var->last_read)
+            {
+                hlsl_error(ctx, &var->loc, VKD3D_SHADER_ERROR_HLSL_INVALID_MODIFIER,
+                        "Semantic '%s' cannot use constant interpolation.", var->semantic.name);
+                return;
+            }
+            var->storage_modifiers |= HLSL_STORAGE_NOPERSPECTIVE;
+        }
+#endif
+
         if (semantic == VKD3D_SHADER_SV_TESS_FACTOR_TRIINT)
         {
             /* While SV_InsideTessFactor can be declared as 'float' for "tri"
