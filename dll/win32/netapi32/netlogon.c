@@ -30,6 +30,54 @@ DsGetDcNameWithAccountA(
     _In_ ULONG Flags,
     _Out_ PDOMAIN_CONTROLLER_INFOA *DomainControllerInfo);
 
+static
+DWORD
+PackDomainControllerInfo(
+    _Inout_ PDOMAIN_CONTROLLER_INFOW *DomainControllerInfo)
+{
+    PDOMAIN_CONTROLLER_INFOW Info = *DomainControllerInfo, Packed;
+    PWSTR *Texts[] =
+    {
+        &Info->DomainControllerName, &Info->DomainControllerAddress, &Info->DomainName,
+        &Info->DnsForestName, &Info->DcSiteName, &Info->ClientSiteName
+    };
+    SIZE_T Size = sizeof(*Info), Length;
+    NET_API_STATUS Status;
+    PWSTR Next;
+    ULONG i;
+
+    for (i = 0; i < ARRAY_SIZE(Texts); i++)
+    {
+        if (*Texts[i])
+            Size += (wcslen(*Texts[i]) + 1) * sizeof(WCHAR);
+    }
+
+    Status = NetApiBufferAllocate((DWORD)Size, (PVOID *)&Packed);
+    if (Status == NERR_Success)
+        Next = (PWSTR)(Packed + 1);
+    for (i = 0; i < ARRAY_SIZE(Texts); i++)
+    {
+        PWSTR Text = *Texts[i];
+
+        if (!Text)
+            continue;
+        if (Status == NERR_Success)
+        {
+            Length = wcslen(Text) + 1;
+            CopyMemory(Next, Text, Length * sizeof(WCHAR));
+            *Texts[i] = Next;
+            Next += Length;
+        }
+        midl_user_free(Text);
+    }
+    if (Status == NERR_Success)
+        *Packed = *Info;
+    midl_user_free(Info);
+    *DomainControllerInfo = Status == NERR_Success ? Packed : NULL;
+    return Status;
+}
+
+
 DWORD
 WINAPI
 DsGetDcNameWithAccountW(
@@ -1179,7 +1227,9 @@ DsGetDcNameWithAccountW(
     }
     RpcEndExcept;
 
-    if (status == RPC_S_SERVER_UNAVAILABLE && NETAPI_IsLocalComputer(ComputerName))
+    if (status == NERR_Success && *DomainControllerInfo)
+        status = PackDomainControllerInfo(DomainControllerInfo);
+    else if ((status == RPC_S_SERVER_UNAVAILABLE || status == RPC_S_UNKNOWN_IF) && NETAPI_IsLocalComputer(ComputerName))
         status = LocateDomainController(DomainName, DomainGuid, SiteName, Flags, DomainControllerInfo);
 
     return status;

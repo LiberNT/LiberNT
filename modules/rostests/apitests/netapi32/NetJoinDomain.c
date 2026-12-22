@@ -12,6 +12,7 @@
 #include <lmjoin.h>
 #include <ntsecapi.h>
 #include <winldap.h>
+#include <dsgetdc.h>
 #include <rpc.h>
 #include <strsafe.h>
 
@@ -118,6 +119,24 @@ CheckPolicy(
 
 static
 VOID
+CheckLogonService(
+    _In_ PCSTR Label,
+    _In_ BOOL Joined)
+{
+    ULONG Expected = Joined ? SERVICE_RUNNING : SERVICE_STOPPED;
+    SC_HANDLE Manager, Service;
+    SERVICE_STATUS Status = { 0 };
+
+    Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    Service = OpenServiceW(Manager, L"Netlogon", SERVICE_QUERY_STATUS);
+    ok(QueryServiceStatus(Service, &Status), "%s: got %lu\n", Label, GetLastError());
+    ok(Status.dwCurrentState == Expected, "%s: Netlogon state %lu\n", Label, Status.dwCurrentState);
+    CloseServiceHandle(Service);
+    CloseServiceHandle(Manager);
+}
+
+static
+VOID
 CheckComputer(
     _In_ PCSTR Label,
     _In_ BOOL Joined)
@@ -144,6 +163,7 @@ CheckComputer(
                          RRF_RT_REG_DWORD, NULL, &Start, &Size);
     ok(Error == ERROR_SUCCESS, "%s: got %lu\n", Label, Error);
     ok(Start == (Joined ? SERVICE_AUTO_START : SERVICE_DEMAND_START), "%s: Netlogon start %lu\n", Label, Start);
+    CheckLogonService(Label, Joined);
 }
 
 static
@@ -313,6 +333,112 @@ TestJoined(
 
 static
 VOID
+CheckInBuffer(
+    _In_ PCSTR Label,
+    _In_ PDOMAIN_CONTROLLER_INFOW Info,
+    _In_opt_ PCWSTR Text)
+{
+    ULONG_PTR Start = (ULONG_PTR)Info;
+    DWORD Size = 0;
+
+    ok(NetApiBufferSize(Info, &Size) == NERR_Success, "%s: no size\n", Label);
+    ok(!Text || ((ULONG_PTR)Text >= Start && (ULONG_PTR)(Text + wcslen(Text) + 1) <= Start + Size),
+       "%s: %ls is outside of the buffer\n", Label, Text);
+}
+
+static
+VOID
+CheckController(
+    _In_ PCSTR Label,
+    _In_opt_ PCWSTR Name,
+    _In_ ULONG Flags,
+    _In_ PCWSTR ExpectedDomain)
+{
+    PDOMAIN_CONTROLLER_INFOW Info = NULL;
+    DWORD Error = DsGetDcNameW(NULL, Name, NULL, NULL, Flags, &Info);
+
+    ok(Error == ERROR_SUCCESS, "%s: got %lu\n", Label, Error);
+    if (Error != ERROR_SUCCESS)
+        return;
+    ok(!_wcsicmp(Info->DomainName, ExpectedDomain), "%s: domain %ls\n", Label, Info->DomainName);
+    ok(!wcsncmp(Info->DomainControllerName, L"\\\\", 2), "%s: controller %ls\n", Label, Info->DomainControllerName);
+    CheckInBuffer(Label, Info, Info->DomainControllerName);
+    CheckInBuffer(Label, Info, Info->DomainControllerAddress);
+    CheckInBuffer(Label, Info, Info->DomainName);
+    CheckInBuffer(Label, Info, Info->DnsForestName);
+    CheckInBuffer(Label, Info, Info->DcSiteName);
+    CheckInBuffer(Label, Info, Info->ClientSiteName);
+    NetApiBufferFree(Info);
+}
+
+static
+VOID
+CheckControllers(
+    _In_ PCSTR Label)
+{
+    CheckController(Label, Domain, 0, Domain);
+    CheckController(Label, Domain, DS_FORCE_REDISCOVERY | DS_RETURN_FLAT_NAME, FlatDomain);
+    CheckController(Label, FlatDomain, DS_RETURN_DNS_NAME, Domain);
+    CheckController(Label, NULL, DS_RETURN_DNS_NAME, Domain);
+    CheckController(Label, NULL, DS_RETURN_FLAT_NAME, FlatDomain);
+    CheckController(Label, L"", DS_FORCE_REDISCOVERY | DS_RETURN_DNS_NAME, Domain);
+}
+
+static
+VOID
+WaitForState(
+    _In_ SC_HANDLE Service,
+    _In_ ULONG Pending,
+    _In_ ULONG Expected)
+{
+    SERVICE_STATUS Status = { 0 };
+
+    do
+    {
+        if (!QueryServiceStatus(Service, &Status))
+            break;
+    } while (Status.dwCurrentState == Pending);
+    ok(Status.dwCurrentState == Expected, "state %lu, expected %lu, exit code %lu\n",
+       Status.dwCurrentState, Expected, Status.dwWin32ExitCode);
+}
+
+static
+VOID
+TestLogonService(VOID)
+{
+    PDOMAIN_CONTROLLER_INFOW Info = NULL;
+    SC_HANDLE Manager, Service;
+    SERVICE_STATUS Status;
+    DWORD Error;
+
+    Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    Service = OpenServiceW(Manager, L"Netlogon", SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS);
+    ok(Service != NULL, "got %lu\n", GetLastError());
+    if (Service)
+    {
+        ok(StartServiceW(Service, 0, NULL) || GetLastError() == ERROR_SERVICE_ALREADY_RUNNING,
+           "got %lu\n", GetLastError());
+        WaitForState(Service, SERVICE_START_PENDING, SERVICE_RUNNING);
+        CheckControllers("service running");
+        Error = DsGetDcNameW(NULL, L"nosuch.invalid", NULL, NULL, 0, &Info);
+        ok(Error == ERROR_NO_SUCH_DOMAIN, "unknown domain: got %lu\n", Error);
+
+        ok(ControlService(Service, SERVICE_CONTROL_STOP, &Status), "got %lu\n", GetLastError());
+        WaitForState(Service, SERVICE_STOP_PENDING, SERVICE_STOPPED);
+        CheckControllers("service stopped");
+        CheckPolicy("service stopped", TRUE);
+
+        ok(StartServiceW(Service, 0, NULL), "got %lu\n", GetLastError());
+        WaitForState(Service, SERVICE_START_PENDING, SERVICE_RUNNING);
+        CheckControllers("service started again");
+        CheckComputer("service started again", TRUE);
+        CloseServiceHandle(Service);
+    }
+    CloseServiceHandle(Manager);
+}
+
+static
+VOID
 TestAccountNames(VOID)
 {
     WCHAR Account[2 * NAME_LENGTH], Unit[2 * NAME_LENGTH];
@@ -334,6 +460,7 @@ static
 VOID
 TestDomain(VOID)
 {
+    PDOMAIN_CONTROLLER_INFOW Info;
     WCHAR Account[2 * NAME_LENGTH];
 
     StringCchPrintfW(Account, ARRAYSIZE(Account), L"%ls\\%ls", Domain, User);
@@ -355,9 +482,11 @@ TestDomain(VOID)
     Join("existing account", Domain, NULL, Account, Password, NETSETUP_JOIN_DOMAIN, NERR_Success);
     CheckComputer("existing account", TRUE);
     CheckAccount("existing account", L"4096");
+    TestLogonService();
     Leave("keep", NULL, NULL, 0, NERR_Success);
     CheckComputer("keep", FALSE);
     CheckAccount("keep", L"4096");
+    ok(DsGetDcNameW(NULL, NULL, NULL, NULL, 0, &Info) == ERROR_NO_SUCH_DOMAIN, "found a domain without being joined\n");
 
     TestAccountNames();
     DeleteAccount();

@@ -15,34 +15,30 @@ WINE_DEFAULT_DEBUG_CHANNEL(netlogon);
 
 /* FUNCTIONS *****************************************************************/
 
-DWORD
-WINAPI
-RpcThreadRoutine(
-    LPVOID lpParameter)
+RPC_STATUS
+StartRpcServer(VOID)
 {
     RPC_STATUS Status;
 
     Status = RpcServerUseProtseqEpW(L"ncacn_np", 20, L"\\pipe\\netlogon", NULL);
-    if (Status != RPC_S_OK)
+    if (Status == RPC_S_OK)
+        Status = RpcServerRegisterIf(logon_v1_0_s_ifspec, NULL, NULL);
+    if (Status == RPC_S_OK)
     {
-        ERR("RpcServerUseProtseqEpW() failed (Status %lx)\n", Status);
-        return 0;
+        Status = RpcServerListen(1, RPC_C_LISTEN_MAX_CALLS_DEFAULT, TRUE);
+        if (Status == RPC_S_ALREADY_LISTENING)
+            Status = RPC_S_OK;
+        if (Status != RPC_S_OK)
+            StopRpcServer();
     }
+    return Status;
+}
 
-    Status = RpcServerRegisterIf(logon_v1_0_s_ifspec, NULL, NULL);
-    if (Status != RPC_S_OK)
-    {
-        ERR("RpcServerRegisterIf() failed (Status %lx)\n", Status);
-        return 0;
-    }
 
-    Status = RpcServerListen(1, RPC_C_LISTEN_MAX_CALLS_DEFAULT, FALSE);
-    if (Status != RPC_S_OK)
-    {
-        ERR("RpcServerListen() failed (Status %lx)\n", Status);
-    }
-
-    return 0;
+VOID
+StopRpcServer(VOID)
+{
+    RpcServerUnregisterIf(logon_v1_0_s_ifspec, NULL, TRUE);
 }
 
 
@@ -613,8 +609,8 @@ DsrGetDcNameEx2(
     _In_ ULONG Flags,
     _Out_ PDOMAIN_CONTROLLER_INFOW *DomainControllerInfo)
 {
-    UNIMPLEMENTED;
-    return NERR_DCNotFound;
+    /* TODO: AccountName and AllowableAccountControlBits do not limit which controllers are accepted */
+    return FindDomainController(DomainName, DomainGuid, SiteName, Flags, DomainControllerInfo);
 }
 
 

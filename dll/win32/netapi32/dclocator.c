@@ -632,6 +632,41 @@ FindThroughDns(
     return Error;
 }
 
+static
+DWORD
+LocateInOwnDomain(
+    _In_opt_ const GUID *DomainGuid,
+    _In_opt_ PCWSTR SiteName,
+    _In_ ULONG Flags,
+    _Outptr_ PDOMAIN_CONTROLLER_INFOW *DomainControllerInfo)
+{
+    LSA_OBJECT_ATTRIBUTES Attributes = { sizeof(Attributes) };
+    PPOLICY_DNS_DOMAIN_INFO Domain;
+    WCHAR DomainName[DNS_MAX_NAME_BUFFER_LENGTH];
+    LSA_HANDLE Policy;
+    NTSTATUS Status;
+
+    Status = LsaOpenPolicy(NULL, &Attributes, POLICY_VIEW_LOCAL_INFORMATION, &Policy);
+    if (!NT_SUCCESS(Status))
+        return LsaNtStatusToWinError(Status);
+    Status = LsaQueryInformationPolicy(Policy, PolicyDnsDomainInformation, (PVOID *)&Domain);
+    LsaClose(Policy);
+    if (!NT_SUCCESS(Status))
+        return LsaNtStatusToWinError(Status);
+
+    DomainName[0] = UNICODE_NULL;
+    if (Domain->Sid && Domain->DnsDomainName.Length < sizeof(DomainName))
+    {
+        CopyMemory(DomainName, Domain->DnsDomainName.Buffer, Domain->DnsDomainName.Length);
+        DomainName[Domain->DnsDomainName.Length / sizeof(WCHAR)] = UNICODE_NULL;
+    }
+    LsaFreeMemory(Domain);
+
+    if (!DomainName[0])
+        return ERROR_NO_SUCH_DOMAIN;
+    return LocateDomainController(DomainName, DomainGuid, SiteName, Flags, DomainControllerInfo);
+}
+
 DWORD
 LocateDomainController(
     _In_opt_ PCWSTR DomainName,
@@ -648,9 +683,8 @@ LocateDomainController(
     ULONG Kind;
     DWORD Error;
 
-    /* TODO: a missing domain name means the primary domain when the machine is joined to one */
     if (!DomainName || !DomainName[0])
-        return ERROR_NO_SUCH_DOMAIN;
+        return LocateInOwnDomain(DomainGuid, SiteName, Flags, DomainControllerInfo);
 
     IsFlat = IsFlatName(DomainName);
     IsDns = CheckDnsName(DomainName) == ERROR_SUCCESS && CopyToUtf8(DomainName, Search.DomainName);

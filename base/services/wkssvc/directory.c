@@ -85,7 +85,7 @@ ReadText(
     _In_ PCWSTR Filter,
     _In_opt_ PCWSTR Attribute,
     _Out_writes_z_(Length) PWSTR Text,
-    _In_ SIZE_T Length)
+    _In_ size_t Length)
 {
     LDAPMessage *Result, *Entry;
     NET_API_STATUS Error;
@@ -155,7 +155,7 @@ static
 HRESULT
 EscapeFilter(
     _Out_writes_z_(Length) PWSTR Escaped,
-    _In_ SIZE_T Length,
+    _In_ size_t Length,
     _In_ PCWSTR Text)
 {
     HRESULT Result = StringCchCopyW(Escaped, Length, L"");
@@ -174,7 +174,7 @@ static
 HRESULT
 EscapeName(
     _Out_writes_z_(Length) PWSTR Escaped,
-    _In_ SIZE_T Length,
+    _In_ size_t Length,
     _In_ PCWSTR Text)
 {
     HRESULT Result = StringCchCopyW(Escaped, Length, L"");

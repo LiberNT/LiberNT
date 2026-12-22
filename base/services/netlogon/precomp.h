@@ -26,9 +26,18 @@
 
 extern HINSTANCE hDllInstance;
 
+RPC_STATUS
+StartRpcServer(VOID);
+
+VOID
+StopRpcServer(VOID);
+
 DWORD
-WINAPI
-RpcThreadRoutine(
-    LPVOID lpParameter);
+FindDomainController(
+    _In_opt_ PCWSTR DomainName,
+    _In_opt_ const GUID *DomainGuid,
+    _In_opt_ PCWSTR SiteName,
+    _In_ ULONG Flags,
+    _Outptr_ PDOMAIN_CONTROLLER_INFOW *DomainControllerInfo);
 
 #endif /* _NETLOGON_PCH_ */

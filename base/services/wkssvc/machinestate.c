@@ -102,20 +102,29 @@ SetText(
 
 static
 NET_API_STATUS
-SetLogonServiceStart(
-    _In_ ULONG StartType)
+SetLogonService(
+    _In_ BOOL Joined)
 {
+    ULONG StartType = Joined ? SERVICE_AUTO_START : SERVICE_DEMAND_START;
     NET_API_STATUS Error = NERR_Success;
     SC_HANDLE Manager, Service;
+    SERVICE_STATUS Status;
 
     Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
     if (!Manager)
         return GetLastError();
-    Service = OpenServiceW(Manager, L"Netlogon", SERVICE_CHANGE_CONFIG);
+    Service = OpenServiceW(Manager, L"Netlogon", SERVICE_CHANGE_CONFIG | SERVICE_START | SERVICE_STOP);
     if (!Service || !ChangeServiceConfigW(Service, SERVICE_NO_CHANGE, StartType, SERVICE_NO_CHANGE,
                                           NULL, NULL, NULL, NULL, NULL, NULL, NULL))
     {
         Error = GetLastError();
+    }
+    if (Error == NERR_Success && !(Joined ? StartServiceW(Service, 0, NULL)
+                                          : ControlService(Service, SERVICE_CONTROL_STOP, &Status)))
+    {
+        Error = GetLastError();
+        if (Error == (Joined ? ERROR_SERVICE_ALREADY_RUNNING : ERROR_SERVICE_NOT_ACTIVE))
+            Error = NERR_Success;
     }
     if (Service)
         CloseServiceHandle(Service);
@@ -150,9 +159,9 @@ Apply(
     if (Error == NERR_Success && New->Sid)
         Error = SetText(TCPIP_PARAMETERS, L"Domain", New->DnsDomainName.Buffer, New->DnsDomainName.Length);
     if (Error == NERR_Success)
-        Error = SetLogonServiceStart(New->Sid ? SERVICE_AUTO_START : SERVICE_DEMAND_START);
-    if (Error == NERR_Success)
         Error = SetText(TIME_PARAMETERS, L"Type", TimeSource, (ULONG)(wcslen(TimeSource) * sizeof(WCHAR)));
+    if (Error == NERR_Success)
+        Error = SetLogonService(New->Sid != NULL);
     return Error;
 }
 
