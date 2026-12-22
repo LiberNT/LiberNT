@@ -232,6 +232,13 @@ static void ExpectedFor(const ROW *Row, ULONGLONG *Expected, int *Errno, unsigne
     if (Row->Function == Exp2F && (Row->X == F_M140 || Row->X == F_M1405))
         *Status |= _SW_DENORMAL;
 
+    /* The i386 exp evaluates the subnormal-threshold inputs through the x87
+       hardware and reports denormal, underflow and inexact where the amd64
+       path keeps the status clear — measured on Windows 11 WoW64, which
+       reports 0x80003 for both inputs */
+    if (Row->Function == Exp && (Row->X == D_M7445 || Row->X == D_EXP_MINTH))
+        *Status |= _SW_DENORMAL | _SW_UNDERFLOW | _SW_INEXACT;
+
     /* Windows WoW64 raises underflow on both sides of the deep-underflow transition and never sets ERANGE there */
     if (Row->Function == Pow && Row->X == D_HALF && (Row->Y == D_Y1477_3125 || Row->Y == D_Y1477_375))
     {
