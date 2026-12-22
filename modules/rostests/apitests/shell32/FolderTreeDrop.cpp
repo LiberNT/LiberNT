@@ -780,7 +780,8 @@ TestDrag(HWND Host, HWND TargetWindow, NSTCSTYLE Style, UINT Code, PCWSTR Dir)
     MSG Msg;
     WCHAR LongDir[MAX_PATH];
     RECT rc = { 0, 0, 300, 200 };
-    HWND View = NULL, Tree = NULL;
+    CViewWindow View;
+    HWND Tree = NULL;
     HTREEITEM Root;
     POINT Point;
     BOOL Disabled = (Style & NSTCS_DISABLEDRAGDROP) != 0;
@@ -812,24 +813,24 @@ TestDrag(HWND Host, HWND TargetWindow, NSTCSTYLE Style, UINT Code, PCWSTR Dir)
         Tree = FindWindowExW(View, NULL, WC_TREEVIEWW, NULL);
     ok(Tree != NULL, "The folder tree has no tree view control\n");
     if (!Tree)
-        goto Cleanup;
+        return;
 
     ok_long(GetWindowLongPtrW(Tree, GWL_STYLE) & TVS_DISABLEDRAGDROP, Disabled ? TVS_DISABLEDRAGDROP : 0);
     if (Disabled)
-        goto Cleanup;
+        return;
 
     Root = TreeView_GetRoot(Tree);
     ok(Root != NULL, "The folder tree has no root item\n");
     if (!Root || !TreeView_GetItemRect(Tree, Root, &rc, TRUE))
     {
         skip("The root item has no rectangle\n");
-        goto Cleanup;
+        return;
     }
 
     hr = RegisterDragDrop(TargetWindow, &Target);
     ok_hex(hr, S_OK);
     if (FAILED(hr))
-        goto Cleanup;
+        return;
     GetWindowRect(TargetWindow, &rc);
     Point.x = (rc.left + rc.right) / 2;
     Point.y = (rc.top + rc.bottom) / 2;
@@ -883,7 +884,7 @@ TestDrag(HWND Host, HWND TargetWindow, NSTCSTYLE Style, UINT Code, PCWSTR Dir)
     {
         Target.ReleaseButton();
         RevokeDragDrop(TargetWindow);
-        goto Cleanup;
+        return;
     }
     SendMessageW(View, WM_NOTIFY, Notify.hdr.idFrom, (LPARAM)&Notify);
     Target.ReleaseButton();
@@ -895,10 +896,6 @@ TestDrag(HWND Host, HWND TargetWindow, NSTCSTYLE Style, UINT Code, PCWSTR Dir)
         StringCchCopyW(LongDir, _countof(LongDir), Dir);
     ok(!lstrcmpiW(Target.m_Path, LongDir), "The dragged item is '%S', expected '%S'\n", Target.m_Path, LongDir);
     ok(GetFileAttributesW(Dir) != INVALID_FILE_ATTRIBUTES, "The dragged folder is gone\n");
-
-Cleanup:
-    if (View)
-        DestroyWindow(View);
 }
 
 START_TEST(FolderTreeDrop)
