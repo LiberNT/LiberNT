@@ -25,6 +25,13 @@
 #define OOBE_APPLY_TIMEOUT      5000
 #define PM_APPLY_DONE           (WM_APP + 3)
 
+#define ILOT_DEFPROFILE               0x00000002
+#define ILOT_CLEANINSTALL             0x00000040
+#define ILOT_NOAPPLYTOCURRENTSESSION  0x00000020
+#define KEYBOARD_TIP_CATID            L"{34745C63-B2F0-4784-8B67-5E12C8701A31}"
+
+typedef BOOL (WINAPI *PFN_INSTALLLAYOUTORTIPUSERREG)(LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, DWORD);
+
 NTSTATUS
 WINAPI
 SetAccountsDomainSid(
@@ -91,7 +98,7 @@ CALLBACK
 AddLocaleChoice(
     LPWSTR LocaleString)
 {
-    WCHAR Name[128];
+    WCHAR Name[192];
     LCID Lcid = wcstoul(LocaleString, NULL, 16);
 
     if (GetLocaleInfoW(Lcid, LOCALE_SLOCALIZEDDISPLAYNAME, Name, ARRAYSIZE(Name)))
@@ -99,63 +106,303 @@ AddLocaleChoice(
     return TRUE;
 }
 
+static BOOL
+IsCarrierAliasLayout(
+    _In_ HKEY hLayout,
+    _In_ PCWSTR Klid)
+{
+    WCHAR File[64];
+    DWORD cbFile = sizeof(File);
+    DWORD Value = wcstoul(Klid, NULL, 16);
+
+    if ((Value >> 28) == 0xE)
+        return TRUE;
+    if (Value == 0x00000409)
+        return FALSE;
+    if (RegGetValueW(hLayout, NULL, L"Layout File", RRF_RT_REG_SZ, NULL, File, &cbFile) != ERROR_SUCCESS)
+        return FALSE;
+    return _wcsicmp(File, L"kbdus.dll") == 0;
+}
+
+static BOOL
+IsTipDllOnDisk(
+    _In_ PCWSTR Clsid)
+{
+    static const DWORD Views[] = { RRF_SUBKEY_WOW6464KEY, RRF_SUBKEY_WOW6432KEY };
+    WCHAR KeyPath[128], RawPath[MAX_PATH], Expanded[MAX_PATH];
+    DWORD cbRaw, Index;
+
+    if (FAILED(StringCchPrintfW(KeyPath, ARRAYSIZE(KeyPath), L"SOFTWARE\\Classes\\CLSID\\%s\\InprocServer32", Clsid)))
+        return FALSE;
+
+    for (Index = 0; Index < ARRAYSIZE(Views); Index++)
+    {
+        PWSTR Path = Expanded;
+        SIZE_T Length;
+
+        cbRaw = sizeof(RawPath);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, KeyPath, NULL,
+                         RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND | Views[Index],
+                         NULL, RawPath, &cbRaw) != ERROR_SUCCESS)
+        {
+            continue;
+        }
+        if (!ExpandEnvironmentStringsW(RawPath, Expanded, ARRAYSIZE(Expanded)))
+            continue;
+        if (*Path == L'"')
+        {
+            Path++;
+            Length = wcslen(Path);
+            if (Length > 0 && Path[Length - 1] == L'"')
+                Path[Length - 1] = UNICODE_NULL;
+        }
+        if (GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL
+IsKeyboardCategoryTip(
+    _In_ HKEY hTip,
+    _In_ PCWSTR Clsid)
+{
+    WCHAR CatPath[160];
+    HKEY hCat;
+
+    if (FAILED(StringCchPrintfW(CatPath, ARRAYSIZE(CatPath), L"Category\\Category\\%s\\%s", KEYBOARD_TIP_CATID, Clsid)))
+        return FALSE;
+    if (RegOpenKeyExW(hTip, CatPath, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &hCat) != ERROR_SUCCESS)
+        return FALSE;
+    RegCloseKey(hCat);
+    return TRUE;
+}
+
+static int __cdecl
+CompareChoicesByName(
+    const void* Left,
+    const void* Right)
+{
+    return lstrcmpiW(((const SETUP_CHOICE*)Left)->Name, ((const SETUP_CHOICE*)Right)->Name);
+}
+
+static VOID
+EnumerateRegisteredKeyboardTips(
+    _Out_ PCHOICE_LIST OutTips)
+{
+    HKEY hTips, hTip, hLangs, hLang, hProfile;
+    WCHAR Clsid[64], LangKey[32], Profile[64];
+    DWORD iTip, iLang, iProf;
+
+    ASSERT(OutTips != NULL);
+    OutTips->Items = NULL;
+    OutTips->Count = 0;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\CTF\\TIP",
+                      0, KEY_ENUMERATE_SUB_KEYS | KEY_WOW64_64KEY, &hTips) != ERROR_SUCCESS)
+    {
+        return;
+    }
+
+    for (iTip = 0; ; iTip++)
+    {
+        DWORD cchClsid = ARRAYSIZE(Clsid);
+
+        if (RegEnumKeyExW(hTips, iTip, Clsid, &cchClsid, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+            break;
+        if (RegOpenKeyExW(hTips, Clsid, 0, KEY_READ | KEY_WOW64_64KEY, &hTip) != ERROR_SUCCESS)
+            continue;
+        if (!IsKeyboardCategoryTip(hTip, Clsid) || !IsTipDllOnDisk(Clsid) ||
+            RegOpenKeyExW(hTip, L"LanguageProfile", 0, KEY_ENUMERATE_SUB_KEYS | KEY_WOW64_64KEY, &hLangs) != ERROR_SUCCESS)
+        {
+            RegCloseKey(hTip);
+            continue;
+        }
+
+        for (iLang = 0; ; iLang++)
+        {
+            DWORD cchLang = ARRAYSIZE(LangKey);
+            ULONG ParsedLang;
+            LANGID LangId;
+
+            if (RegEnumKeyExW(hLangs, iLang, LangKey, &cchLang, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+                break;
+            ParsedLang = wcstoul(LangKey, NULL, 16);
+            LangId = LOWORD(ParsedLang);
+            if (!LangId ||
+                RegOpenKeyExW(hLangs, LangKey, 0, KEY_ENUMERATE_SUB_KEYS | KEY_WOW64_64KEY, &hLang) != ERROR_SUCCESS)
+            {
+                continue;
+            }
+
+            for (iProf = 0; ; iProf++)
+            {
+                DWORD cchProf = ARRAYSIZE(Profile), cbLoaded = 0, cbDesc, Enabled = 1, cbEnabled = sizeof(Enabled);
+                WCHAR Desc[128] = L"", LangName[128] = L"", Label[192], Id[96];
+
+                if (RegEnumKeyExW(hLang, iProf, Profile, &cchProf, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+                    break;
+                if (RegOpenKeyExW(hLang, Profile, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &hProfile) != ERROR_SUCCESS)
+                    continue;
+
+                if (RegGetValueW(hProfile, NULL, L"Enable", RRF_RT_REG_DWORD, NULL, &Enabled, &cbEnabled) == ERROR_SUCCESS &&
+                    Enabled == 0)
+                {
+                    RegCloseKey(hProfile);
+                    continue;
+                }
+
+                cbDesc = sizeof(Desc);
+                if (RegLoadMUIStringW(hProfile, L"Display Description", Desc, sizeof(Desc), &cbLoaded, 0, NULL) != ERROR_SUCCESS &&
+                    RegGetValueW(hProfile, NULL, L"Description", RRF_RT_REG_SZ, NULL, Desc, &cbDesc) != ERROR_SUCCESS)
+                {
+                    Desc[0] = UNICODE_NULL;
+                }
+                RegCloseKey(hProfile);
+
+                if (!Desc[0] || FAILED(StringCchPrintfW(Id, ARRAYSIZE(Id), L"%04X:%s%s", (UINT)LangId, Clsid, Profile)))
+                    continue;
+                if (GetLocaleInfoW(MAKELCID(LangId, SORT_DEFAULT), LOCALE_SLOCALIZEDDISPLAYNAME, LangName, ARRAYSIZE(LangName)) &&
+                    LangName[0])
+                {
+                    StringCchPrintfW(Label, ARRAYSIZE(Label), L"%s - %s", LangName, Desc);
+                }
+                else
+                {
+                    StringCchCopyW(Label, ARRAYSIZE(Label), Desc);
+                }
+                AddChoice(OutTips, Id, Label);
+            }
+            RegCloseKey(hLang);
+        }
+        RegCloseKey(hLangs);
+        RegCloseKey(hTip);
+    }
+    RegCloseKey(hTips);
+
+    if (OutTips->Count > 1)
+        qsort(OutTips->Items, OutTips->Count, sizeof(*OutTips->Items), CompareChoicesByName);
+}
+
 VOID
 LoadLanguageChoices(
     _Inout_ PSETUPDATA pSetupData)
 {
     CHOICE_LIST Layouts = { NULL, 0 };
+    CHOICE_LIST RealTips = { NULL, 0 };
+    CHOICE_LIST Unified = { NULL, 0 };
+    CHOICE_LIST Second = { NULL, 0 };
     WCHAR Klid[KL_NAMELENGTH];
     WCHAR Name[128];
     DWORD cchKlid, cbName, cbLoaded, Index;
     HKEY hLayouts, hLayout;
 
     if (pSetupData->Locales)
-        return;
+        HeapFree(ProcessHeap, 0, pSetupData->Locales);
+    if (pSetupData->Layouts)
+        HeapFree(ProcessHeap, 0, pSetupData->Layouts);
+    if (pSetupData->SecondLayouts)
+        HeapFree(ProcessHeap, 0, pSetupData->SecondLayouts);
+    pSetupData->Locales = NULL;
+    pSetupData->LocaleCount = 0;
+    pSetupData->Layouts = NULL;
+    pSetupData->LayoutCount = 0;
+    pSetupData->SecondLayouts = NULL;
+    pSetupData->SecondLayoutCount = 0;
+    LocaleList.Items = NULL;
+    LocaleList.Count = 0;
 
     EnumSystemLocalesW(AddLocaleChoice, LCID_INSTALLED);
     pSetupData->Locales = LocaleList.Items;
     pSetupData->LocaleCount = LocaleList.Count;
 
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Keyboard Layouts",
-                      0, KEY_ENUMERATE_SUB_KEYS, &hLayouts) != ERROR_SUCCESS)
+                      0, KEY_ENUMERATE_SUB_KEYS, &hLayouts) == ERROR_SUCCESS)
     {
-        return;
-    }
-
-    for (Index = 0; ; Index++)
-    {
-        cchKlid = ARRAYSIZE(Klid);
-        if (RegEnumKeyExW(hLayouts, Index, Klid, &cchKlid, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
-            break;
-        if (RegOpenKeyExW(hLayouts, Klid, 0, KEY_QUERY_VALUE, &hLayout) != ERROR_SUCCESS)
-            continue;
-        cbName = sizeof(Name);
-        if (RegLoadMUIStringW(hLayout, L"Layout Display Name", Name, sizeof(Name), &cbLoaded, 0, NULL) == ERROR_SUCCESS ||
-            RegGetValueW(hLayout, NULL, L"Layout Text", RRF_RT_REG_SZ, NULL, Name, &cbName) == ERROR_SUCCESS)
+        for (Index = 0; ; Index++)
         {
-            AddChoice(&Layouts, Klid, Name);
-        }
-        RegCloseKey(hLayout);
-    }
-    RegCloseKey(hLayouts);
+            cchKlid = ARRAYSIZE(Klid);
+            if (RegEnumKeyExW(hLayouts, Index, Klid, &cchKlid, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+                break;
+            if (RegOpenKeyExW(hLayouts, Klid, 0, KEY_QUERY_VALUE, &hLayout) != ERROR_SUCCESS)
+                continue;
+            if (!IsCarrierAliasLayout(hLayout, Klid))
+            {
+                cbName = sizeof(Name);
+                if (RegLoadMUIStringW(hLayout, L"Layout Display Name", Name, sizeof(Name), &cbLoaded, 0, NULL) == ERROR_SUCCESS ||
+                    RegGetValueW(hLayout, NULL, L"Layout Text", RRF_RT_REG_SZ, NULL, Name, &cbName) == ERROR_SUCCESS)
+                {
+                    WCHAR LangName[128], Label[192];
+                    LANGID LayoutLang = LOWORD(wcstoul(Klid, NULL, 16));
 
-    pSetupData->Layouts = Layouts.Items;
-    pSetupData->LayoutCount = Layouts.Count;
+                    if (LayoutLang == 0x081a)
+                        LayoutLang = 0x241a;
+                    else if (LayoutLang == 0x0c1a)
+                        LayoutLang = 0x281a;
+
+                    if (LayoutLang != 0 &&
+                        GetLocaleInfoW(MAKELCID(LayoutLang, SORT_DEFAULT),
+                                       LOCALE_SLOCALIZEDDISPLAYNAME,
+                                       LangName,
+                                       ARRAYSIZE(LangName)) &&
+                        LangName[0])
+                    {
+                        StringCchPrintfW(Label, ARRAYSIZE(Label), L"%s - %s", LangName, Name);
+                    }
+                    else
+                    {
+                        StringCchCopyW(Label, ARRAYSIZE(Label), Name);
+                    }
+                    AddChoice(&Layouts, Klid, Label);
+                }
+            }
+            RegCloseKey(hLayout);
+        }
+        RegCloseKey(hLayouts);
+    }
+
+    if (Layouts.Count > 1)
+        qsort(Layouts.Items, Layouts.Count, sizeof(*Layouts.Items), CompareChoicesByName);
+
+    EnumerateRegisteredKeyboardTips(&RealTips);
+    for (Index = 0; Index < RealTips.Count; Index++)
+        AddChoice(&Unified, RealTips.Items[Index].Id, RealTips.Items[Index].Name);
+    for (Index = 0; Index < Layouts.Count; Index++)
+        AddChoice(&Unified, Layouts.Items[Index].Id, Layouts.Items[Index].Name);
+    if (RealTips.Items)
+        HeapFree(ProcessHeap, 0, RealTips.Items);
+    if (Layouts.Items)
+        HeapFree(ProcessHeap, 0, Layouts.Items);
+
+    pSetupData->Layouts = Unified.Items;
+    pSetupData->LayoutCount = Unified.Count;
+
+    if (!LoadStringW(pSetupData->hInstance, IDS_OOBE_SECOND_NONE, Name, ARRAYSIZE(Name)))
+        StringCchCopyW(Name, ARRAYSIZE(Name), L"None");
+    AddChoice(&Second, L"", Name);
+    for (Index = 0; Index < Unified.Count; Index++)
+        AddChoice(&Second, Unified.Items[Index].Id, Unified.Items[Index].Name);
+    pSetupData->SecondLayouts = Second.Items;
+    pSetupData->SecondLayoutCount = Second.Count;
 }
 
 VOID
 ApplyLanguageChoice(
     _Inout_ PSETUPDATA pSetupData,
     _In_ PCWSTR LocaleId,
-    _In_ PCWSTR LayoutId)
+    _In_ PCWSTR LayoutId,
+    _In_opt_ PCWSTR SecondLayoutId)
 {
     WCHAR Locale[ARRAYSIZE(pSetupData->DefaultLanguage)];
     WCHAR Layout[ARRAYSIZE(pSetupData->DefaultKBLayout)];
+    WCHAR Second[ARRAYSIZE(pSetupData->SecondKBLayout)];
 
     StringCchCopyW(Locale, ARRAYSIZE(Locale), LocaleId);
     StringCchCopyW(Layout, ARRAYSIZE(Layout), LayoutId);
+    StringCchCopyW(Second, ARRAYSIZE(Second), SecondLayoutId ? SecondLayoutId : L"");
     StringCchCopyW(pSetupData->DefaultLanguage, ARRAYSIZE(pSetupData->DefaultLanguage), Locale);
     StringCchCopyW(pSetupData->DefaultKBLayout, ARRAYSIZE(pSetupData->DefaultKBLayout), Layout);
+    StringCchCopyW(pSetupData->SecondKBLayout, ARRAYSIZE(pSetupData->SecondKBLayout), Second);
 }
 
 static BOOL
@@ -190,8 +437,7 @@ SetStringValue(
 static VOID
 WriteUserRegion(
     _In_ HKEY hUser,
-    _In_ LCID Lcid,
-    _In_ PCWSTR LayoutId)
+    _In_ LCID Lcid)
 {
     static const struct
     {
@@ -247,6 +493,8 @@ WriteUserRegion(
     {
         StringCchPrintfW(Text, ARRAYSIZE(Text), L"%08lX", Lcid);
         SetStringValue(hKey, L"Locale", Text);
+        StringCchPrintfW(Text, ARRAYSIZE(Text), L"%08lX", (ULONG)LANGIDFROMLCID(Lcid));
+        SetStringValue(hKey, L"MultiUILanguageId", Text);
         for (Index = 0; Index < ARRAYSIZE(Values); Index++)
         {
             if (GetLocaleInfoW(Lcid, Values[Index].Type | LOCALE_NOUSEROVERRIDE, Text, ARRAYSIZE(Text)))
@@ -261,14 +509,232 @@ WriteUserRegion(
         SetStringValue(hKey, L"Nation", Text);
         RegCloseKey(hKey);
     }
+}
 
-    /* FIXME: Preload keeps only the chosen layout; a layout of another language loses the substitute pair Setup wrote */
-    RegDeleteTreeW(hUser, L"Keyboard Layout\\Preload");
-    if (RegCreateKeyExW(hUser, L"Keyboard Layout\\Preload", 0, NULL, 0, KEY_SET_VALUE, NULL, &hKey, NULL) == ERROR_SUCCESS)
+static PFN_INSTALLLAYOUTORTIPUSERREG
+GetInstallLayoutOrTipUserReg(VOID)
+{
+    static HMODULE hInput;
+    static PFN_INSTALLLAYOUTORTIPUSERREG pInstall;
+
+    if (!hInput)
     {
-        SetStringValue(hKey, L"1", LayoutId);
-        RegCloseKey(hKey);
+        hInput = LoadLibraryW(L"input.dll");
+        if (hInput)
+            pInstall = (PFN_INSTALLLAYOUTORTIPUSERREG)GetProcAddress(hInput, "InstallLayoutOrTipUserReg");
     }
+    return pInstall;
+}
+
+static VOID
+EnsureDisplayLanguageInUserProfile(
+    _In_opt_ PCWSTR UserReg,
+    _In_ LANGID UiLang)
+{
+    WCHAR UiTag[LOCALE_NAME_MAX_LENGTH];
+    WCHAR SubKey[256];
+    WCHAR OldList[1024];
+    WCHAR NewList[1152];
+    DWORD dwType = 0, cbOld = sizeof(OldList) - 2 * sizeof(WCHAR);
+    SIZE_T Used = 0, TagLen;
+    HKEY hRoot, hProfile;
+
+    if (!UiLang)
+        return;
+    if (!GetLocaleInfoW(MAKELCID(UiLang, SORT_DEFAULT), LOCALE_SNAME, UiTag, ARRAYSIZE(UiTag)) || !UiTag[0])
+        return;
+
+    if (UserReg && UserReg[0])
+    {
+        hRoot = HKEY_USERS;
+        if (FAILED(StringCchPrintfW(SubKey, ARRAYSIZE(SubKey),
+                                    L"%s\\Control Panel\\International\\User Profile", UserReg)))
+        {
+            return;
+        }
+    }
+    else
+    {
+        hRoot = HKEY_CURRENT_USER;
+        StringCchCopyW(SubKey, ARRAYSIZE(SubKey), L"Control Panel\\International\\User Profile");
+    }
+
+    if (RegCreateKeyExW(hRoot, SubKey, 0, NULL, REG_OPTION_NON_VOLATILE,
+                        KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &hProfile, NULL) != ERROR_SUCCESS)
+    {
+        return;
+    }
+
+    ZeroMemory(OldList, sizeof(OldList));
+    ZeroMemory(NewList, sizeof(NewList));
+
+    TagLen = wcslen(UiTag);
+    ASSERT(TagLen + 2 < ARRAYSIZE(NewList));
+    memcpy(NewList, UiTag, (TagLen + 1) * sizeof(WCHAR));
+    Used = TagLen + 1;
+
+    if (RegQueryValueExW(hProfile, L"Languages", NULL, &dwType, (LPBYTE)OldList, &cbOld) == ERROR_SUCCESS &&
+        (dwType == REG_MULTI_SZ || dwType == REG_SZ))
+    {
+        PCWSTR Cursor;
+
+        for (Cursor = OldList; *Cursor; Cursor += wcslen(Cursor) + 1)
+        {
+            SIZE_T EntryLen = wcslen(Cursor);
+
+            if (_wcsicmp(Cursor, UiTag) == 0)
+                continue;
+            if (Used + EntryLen + 2 > ARRAYSIZE(NewList))
+                break;
+            memcpy(NewList + Used, Cursor, (EntryLen + 1) * sizeof(WCHAR));
+            Used += EntryLen + 1;
+        }
+    }
+
+    NewList[Used++] = UNICODE_NULL;
+    RegSetValueExW(hProfile, L"Languages", 0, REG_MULTI_SZ,
+                   (const BYTE *)NewList, (DWORD)(Used * sizeof(WCHAR)));
+    RegCloseKey(hProfile);
+}
+
+static VOID
+ApplyInputPlanToHive(
+    _In_opt_ PCWSTR UserReg,
+    _In_ LANGID UiLang,
+    _In_ const OOBE_INPUT_PLAN* Plan)
+{
+    PFN_INSTALLLAYOUTORTIPUSERREG pInstall = GetInstallLayoutOrTipUserReg();
+
+    ASSERT(Plan != NULL);
+    if (!pInstall)
+        return;
+
+    pInstall(UserReg, NULL, NULL, Plan->PrimaryProfile,
+             ILOT_CLEANINSTALL | ILOT_DEFPROFILE | ILOT_NOAPPLYTOCURRENTSESSION);
+    if (Plan->SecondaryProfile[0])
+        pInstall(UserReg, NULL, NULL, Plan->SecondaryProfile, ILOT_NOAPPLYTOCURRENTSESSION);
+    EnsureDisplayLanguageInUserProfile(UserReg, UiLang);
+}
+
+static BOOL
+ChoiceListContainsId(
+    _In_ const CHOICE_LIST* List,
+    _In_ PCWSTR Id)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < List->Count; Index++)
+    {
+        if (_wcsicmp(List->Items[Index].Id, Id) == 0)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static VOID
+SyncNewTipToHive(
+    _In_opt_ PCWSTR UserReg,
+    _In_ LANGID UiLang,
+    _In_ PCWSTR TipId,
+    _In_opt_ PCWSTR SecondChoice,
+    _In_ BOOL ReplacePrimary)
+{
+    PFN_INSTALLLAYOUTORTIPUSERREG pInstall = GetInstallLayoutOrTipUserReg();
+    OOBE_INPUT_PLAN SubPlan;
+
+    if (ReplacePrimary)
+    {
+        BuildOobeInputPlan(UiLang, TipId, SecondChoice, &SubPlan);
+        ApplyInputPlanToHive(UserReg, UiLang, &SubPlan);
+        return;
+    }
+
+    if (pInstall)
+        pInstall(UserReg, NULL, NULL, TipId, ILOT_NOAPPLYTOCURRENTSESSION);
+    EnsureDisplayLanguageInUserProfile(UserReg, UiLang);
+}
+
+static VOID
+ApplyCurrentSessionInput(VOID);
+
+static VOID
+SyncNewlyInstalledTips(
+    _In_ PSETUPDATA pSetupData,
+    _In_ const CHOICE_LIST* BeforeTips)
+{
+    CHOICE_LIST AfterTips = { NULL, 0 };
+    LANGID UiLang = LANGIDFROMLCID(wcstoul(pSetupData->DefaultLanguage, NULL, 16));
+    WCHAR HivePath[MAX_PATH];
+    DWORD cchHivePath = ARRAYSIZE(HivePath);
+    BOOL HiveLoaded = FALSE, HasNew = FALSE;
+    HKEY hDefaultUser = NULL, hDotDefault = NULL;
+    ULONG Index;
+
+    EnumerateRegisteredKeyboardTips(&AfterTips);
+    for (Index = 0; Index < AfterTips.Count; Index++)
+    {
+        if (!ChoiceListContainsId(BeforeTips, AfterTips.Items[Index].Id))
+        {
+            HasNew = TRUE;
+            break;
+        }
+    }
+    if (!HasNew)
+    {
+        if (AfterTips.Items)
+            HeapFree(ProcessHeap, 0, AfterTips.Items);
+        return;
+    }
+
+    RegOpenKeyExW(HKEY_USERS, L".DEFAULT", 0,
+                  KEY_CREATE_SUB_KEY | KEY_SET_VALUE | KEY_QUERY_VALUE | KEY_ENUMERATE_SUB_KEYS,
+                  &hDotDefault);
+    if (!ComponentsOnly &&
+        GetDefaultUserProfileDirectoryW(HivePath, &cchHivePath) &&
+        SUCCEEDED(StringCchCatW(HivePath, ARRAYSIZE(HivePath), L"\\NTUSER.DAT")))
+    {
+        EnableTokenPrivilege(SE_BACKUP_NAME);
+        EnableTokenPrivilege(SE_RESTORE_NAME);
+        if (RegLoadKeyW(HKEY_USERS, OOBE_DEFAULT_HIVE, HivePath) == ERROR_SUCCESS)
+        {
+            HiveLoaded = TRUE;
+            RegOpenKeyExW(HKEY_USERS, OOBE_DEFAULT_HIVE, 0,
+                          KEY_CREATE_SUB_KEY | KEY_SET_VALUE | DELETE | KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE,
+                          &hDefaultUser);
+        }
+    }
+
+    for (Index = 0; Index < AfterTips.Count; Index++)
+    {
+        PCWSTR TipId = AfterTips.Items[Index].Id;
+        LANGID TipLang;
+        BOOL MakeDefault;
+
+        if (ChoiceListContainsId(BeforeTips, TipId))
+            continue;
+        TipLang = ParseOobeTipLanguage(TipId);
+        MakeDefault = (!ComponentsOnly && TipLang == UiLang &&
+                       ParseOobeTipLanguage(pSetupData->DefaultKBLayout) == 0);
+
+        SyncNewTipToHive(NULL, UiLang, TipId, pSetupData->SecondKBLayout, MakeDefault);
+        if (hDotDefault)
+            SyncNewTipToHive(L".DEFAULT", UiLang, TipId, pSetupData->SecondKBLayout, MakeDefault);
+        if (hDefaultUser)
+            SyncNewTipToHive(OOBE_DEFAULT_HIVE, UiLang, TipId, pSetupData->SecondKBLayout, MakeDefault);
+        if (MakeDefault)
+            StringCchCopyW(pSetupData->DefaultKBLayout, ARRAYSIZE(pSetupData->DefaultKBLayout), TipId);
+    }
+
+    ApplyCurrentSessionInput();
+
+    if (hDefaultUser)
+        RegCloseKey(hDefaultUser);
+    if (HiveLoaded)
+        RegUnLoadKeyW(HKEY_USERS, OOBE_DEFAULT_HIVE);
+    if (hDotDefault)
+        RegCloseKey(hDotDefault);
+    if (AfterTips.Items)
+        HeapFree(ProcessHeap, 0, AfterTips.Items);
 }
 
 static VOID
@@ -317,23 +783,81 @@ WriteSystemLanguage(
 }
 
 static VOID
+ApplyCurrentSessionInput(VOID)
+{
+    HKL Keep[32], Loaded[64];
+    ULONG KeepCount = 0, Index, Check;
+    int LoadedCount, LoadedIndex;
+    WCHAR ValueName[16], LogicalText[16];
+    HKEY hPreload;
+
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Keyboard Layout\\Preload", 0, KEY_QUERY_VALUE, &hPreload) != ERROR_SUCCESS)
+        return;
+
+    for (Index = 1; Index <= ARRAYSIZE(Keep); Index++)
+    {
+        DWORD cbText = sizeof(LogicalText);
+        HKL hKl;
+
+        StringCchPrintfW(ValueName, ARRAYSIZE(ValueName), L"%lu", Index);
+        if (RegGetValueW(hPreload, NULL, ValueName, RRF_RT_REG_SZ, NULL, LogicalText, &cbText) != ERROR_SUCCESS)
+            break;
+        hKl = LoadKeyboardLayoutW(LogicalText, KLF_SUBSTITUTE_OK | (KeepCount == 0 ? KLF_ACTIVATE : KLF_NOTELLSHELL));
+        if (hKl)
+            Keep[KeepCount++] = hKl;
+    }
+    RegCloseKey(hPreload);
+
+    if (KeepCount == 0)
+        return;
+
+    SystemParametersInfoW(SPI_SETDEFAULTINPUTLANG, 0, &Keep[0], SPIF_SENDCHANGE);
+    ActivateKeyboardLayout(Keep[0], KLF_SETFORPROCESS);
+    PostMessageW(HWND_BROADCAST, WM_INPUTLANGCHANGEREQUEST, INPUTLANGCHANGE_SYSCHARSET, (LPARAM)Keep[0]);
+
+    LoadedCount = GetKeyboardLayoutList(ARRAYSIZE(Loaded), Loaded);
+    for (LoadedIndex = 0; LoadedIndex < LoadedCount; LoadedIndex++)
+    {
+        for (Check = 0; Check < KeepCount && Keep[Check] != Loaded[LoadedIndex]; Check++)
+            ;
+        if (Check == KeepCount)
+            UnloadKeyboardLayout(Loaded[LoadedIndex]);
+    }
+
+    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"intl", SMTO_ABORTIFHUNG, 1000, NULL);
+}
+
+static VOID
 ApplyRegion(
     _In_ PSETUPDATA pSetupData)
 {
     WCHAR HivePath[MAX_PATH];
     DWORD cchHivePath = ARRAYSIZE(HivePath);
     LCID Lcid = wcstoul(pSetupData->DefaultLanguage, NULL, 16);
+    OOBE_INPUT_PLAN Plan;
     HKEY hUser;
     LONG Error;
 
-    WriteSystemLanguage(Lcid);
-    WriteUserRegion(HKEY_CURRENT_USER, Lcid, pSetupData->DefaultKBLayout);
+    BuildOobeInputPlan(LANGIDFROMLCID(Lcid),
+                       pSetupData->DefaultKBLayout,
+                       pSetupData->SecondKBLayout,
+                       &Plan);
 
-    if (RegOpenKeyExW(HKEY_USERS, L".DEFAULT", 0, KEY_CREATE_SUB_KEY | KEY_SET_VALUE, &hUser) == ERROR_SUCCESS)
+    WriteSystemLanguage(Lcid);
+    WriteUserRegion(HKEY_CURRENT_USER, Lcid);
+    ApplyInputPlanToHive(NULL, LANGIDFROMLCID(Lcid), &Plan);
+    NtSetDefaultLocale(TRUE, Lcid);
+    NtSetDefaultUILanguage(LANGIDFROMLCID(Lcid));
+
+    if (RegOpenKeyExW(HKEY_USERS, L".DEFAULT", 0,
+                      KEY_CREATE_SUB_KEY | KEY_SET_VALUE | DELETE | KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE,
+                      &hUser) == ERROR_SUCCESS)
     {
-        WriteUserRegion(hUser, Lcid, pSetupData->DefaultKBLayout);
+        WriteUserRegion(hUser, Lcid);
+        ApplyInputPlanToHive(L".DEFAULT", LANGIDFROMLCID(Lcid), &Plan);
         RegCloseKey(hUser);
     }
+    ApplyCurrentSessionInput();
 
     if (!GetDefaultUserProfileDirectoryW(HivePath, &cchHivePath) ||
         FAILED(StringCchCatW(HivePath, ARRAYSIZE(HivePath), L"\\NTUSER.DAT")))
@@ -350,9 +874,12 @@ ApplyRegion(
         return;
     }
 
-    if (RegOpenKeyExW(HKEY_USERS, OOBE_DEFAULT_HIVE, 0, KEY_CREATE_SUB_KEY | KEY_SET_VALUE | DELETE | KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE, &hUser) == ERROR_SUCCESS)
+    if (RegOpenKeyExW(HKEY_USERS, OOBE_DEFAULT_HIVE, 0,
+                      KEY_CREATE_SUB_KEY | KEY_SET_VALUE | DELETE | KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE,
+                      &hUser) == ERROR_SUCCESS)
     {
-        WriteUserRegion(hUser, Lcid, pSetupData->DefaultKBLayout);
+        WriteUserRegion(hUser, Lcid);
+        ApplyInputPlanToHive(OOBE_DEFAULT_HIVE, LANGIDFROMLCID(Lcid), &Plan);
         RegCloseKey(hUser);
     }
     RegUnLoadKeyW(HKEY_USERS, OOBE_DEFAULT_HIVE);
@@ -713,13 +1240,22 @@ FinishThread(
     }
 
 Components:
-    PostMessageW(Context->hwndDlg, PM_APPLY_DONE, 0, 0);
-    hrCom = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    Error = InstallOobeApps(OobeApps, OobeAppCount, FALSE, Context->hwndDlg);
-    if (Error != ERROR_SUCCESS)
-        DPRINT1("The components could not be queued, error %lu\n", Error);
-    if (SUCCEEDED(hrCom))
-        CoUninitialize();
+    {
+        CHOICE_LIST BeforeTips = { NULL, 0 };
+
+        EnumerateRegisteredKeyboardTips(&BeforeTips);
+        PostMessageW(Context->hwndDlg, PM_APPLY_DONE, 0, 0);
+        hrCom = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+        Error = InstallOobeApps(OobeApps, OobeAppCount, FALSE, Context->hwndDlg);
+        if (Error != ERROR_SUCCESS)
+            DPRINT1("The components could not be queued, error %lu\n", Error);
+        else
+            SyncNewlyInstalledTips(pSetupData, &BeforeTips);
+        if (SUCCEEDED(hrCom))
+            CoUninitialize();
+        if (BeforeTips.Items)
+            HeapFree(ProcessHeap, 0, BeforeTips.Items);
+    }
 
     PostMessageW(Context->hwndDlg, PM_INSTALL_DONE, ERROR_SUCCESS, 0);
     return ERROR_SUCCESS;
@@ -1192,8 +1728,8 @@ wWinMain(
 
     StringCchPrintfW(SetupData.DefaultLanguage, ARRAYSIZE(SetupData.DefaultLanguage), L"%08lX", GetUserDefaultLCID());
     SetSetupLanguage(SetupData.DefaultLanguage);
-    if (!GetKeyboardLayoutNameW(SetupData.DefaultKBLayout))
-        StringCchCopyW(SetupData.DefaultKBLayout, ARRAYSIZE(SetupData.DefaultKBLayout), L"00000409");
+    SetupData.DefaultKBLayout[0] = UNICODE_NULL;
+    SetupData.SecondKBLayout[0] = UNICODE_NULL;
     OobeInProgress = IsOobeInProgress();
     if (OobeInProgress || !GetComputerNameExW(ComputerNamePhysicalNetBIOS, SetupData.ComputerName, &cchName))
         GenerateComputerName(SetupData.ComputerName);
@@ -1201,6 +1737,7 @@ wWinMain(
     GetTimeZoneListIndex(&SetupData.TimeZoneIndex);
     SetupData.AutoDaylight = TRUE;
     OobeAppCount = LoadOobeApps(&OobeApps, ComponentsOnly);
+    SetupData.HasOptionalApps = (OobeAppCount != 0);
     DPRINT1("First-boot setup lists %lu components\n", OobeAppCount);
 
     if (!ComponentsOnly && UpgradeInstalledCopy())

@@ -64,7 +64,7 @@ int main(void)
     CHECK(!Apps[0].WindowsLicense[0]);
     CHECK(!Apps[0].Extract[0] && !Apps[0].Package[0] && !Apps[0].Arguments[0]);
     CHECK(!Apps[0].Sha256[0]);
-    CHECK(!Apps[0].SoftwareGraphics && !Apps[0].Unattended && Apps[0].LanguageCount == 0 && Apps[0].SpaceMb == 0);
+    CHECK(!Apps[0].SoftwareGraphics && !Apps[0].Unattended && Apps[0].SpaceMb == 0);
     free(Apps);
 
     CHECK(!IsOobeAppPresent(NULL, L"Runtime"));

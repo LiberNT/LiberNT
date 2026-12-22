@@ -222,8 +222,7 @@ LoadOobeApps(
     WCHAR Space[16];
     WCHAR Unattended[8];
     WCHAR SoftwareGraphics[8];
-    WCHAR Language[8];
-    INFCONTEXT Context, LangContext;
+    INFCONTEXT Context;
     POOBE_APP Items = NULL, NewItems;
     ULONG Count = 0;
     PWSTR Name;
@@ -282,16 +281,6 @@ LoadOobeApps(
                 App->Unattended = (_wcsicmp(Unattended, L"yes") == 0);
             if (GetInfString(hInf, AppSection, L"SoftwareGraphics", SoftwareGraphics, ARRAYSIZE(SoftwareGraphics)))
                 App->SoftwareGraphics = (_wcsicmp(SoftwareGraphics, L"yes") == 0);
-            if (SetupFindFirstLineW(hInf, AppSection, L"Languages", &LangContext))
-            {
-                DWORD Field, Fields = SetupGetFieldCount(&LangContext);
-
-                for (Field = 1; Field <= Fields && App->LanguageCount < ARRAYSIZE(App->Languages); Field++)
-                {
-                    if (SetupGetStringFieldW(&LangContext, Field, Language, ARRAYSIZE(Language), NULL) && Language[0])
-                        App->Languages[App->LanguageCount++] = (LANGID)wcstoul(Language, NULL, 16);
-                }
-            }
             if (!App->Signer[0] && !App->Sha256[0])
             {
                 DPRINT1("Component %S has neither a signer nor a hash\n", AppSection);
@@ -419,35 +408,6 @@ FillAppList(
 }
 
 static VOID
-ApplyAppLanguage(
-    _In_ HWND hList,
-    _In_ PCWSTR LocaleId)
-{
-    static LANGID AppliedLanguage;
-    LANGID LangId = LANGIDFROMLCID(wcstoul(LocaleId, NULL, 16));
-    INT iItem, Items;
-    LVITEMW Item;
-
-    if (LangId == AppliedLanguage)
-        return;
-    AppliedLanguage = LangId;
-    SelectOobeAppsForLanguage(OobeApps, OobeAppCount, LangId);
-
-    Items = ListView_GetItemCount(hList);
-    for (iItem = 0; iItem < Items; iItem++)
-    {
-        ZeroMemory(&Item, sizeof(Item));
-        Item.mask = LVIF_PARAM;
-        Item.iItem = iItem;
-        if (ListView_GetItem(hList, &Item) && (ULONG)Item.lParam < OobeAppCount &&
-            OobeApps[Item.lParam].LanguageCount != 0)
-        {
-            ListView_SetCheckState(hList, iItem, OobeApps[Item.lParam].Selected);
-        }
-    }
-}
-
-static VOID
 ClearRivalApps(
     _In_ HWND hList,
     _In_ ULONG Chosen)
@@ -547,7 +507,6 @@ AppsPageProc(
             break;
 
         case SPN_SETACTIVE:
-            ApplyAppLanguage(hList, ((PSETUPDATA)GetWindowLongPtrW(hwndDlg, DWLP_USER))->DefaultLanguage);
             ShowAppSpace(hwndDlg);
             SetFocus(hList);
             return TRUE;

@@ -59,8 +59,12 @@ BEGIN
     LTEXT "&Language and region:", IDC_STATIC, 0, 4, 95, 9
     COMBOBOX IDC_LANGUAGELIST, 100, 2, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "&Keyboard or input method:", IDC_STATIC, 0, 24, 95, 9
-    COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
-    LTEXT "The keyboard works in Setup as soon as you choose it, so you can type your account name and password with it.", IDC_STATIC, 0, 128, 290, 26
+    COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&Second keyboard or IME:", IDC_SECONDLAYOUTLABEL, 0, 44, 95, 9
+    COMBOBOX IDC_SECONDLAYOUTLIST, 100, 42, 190, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "The selected second keyboard or input method will take effect after first-boot setup (OOBE) finishes.", IDC_SECONDHINT, 0, 60, 290, 18
+    LTEXT "No built-in language input method is currently available. For optional external input methods such as Google Japanese Input, kindly select them for download on the upcoming optional components page.", IDC_IMEHINT, 0, 62, 290, 38
+    LTEXT "The keyboard and input method work in Setup as soon as you choose them, so you can type your account name and password with them.", IDC_STATIC, 0, 128, 290, 26
 END
 
 IDD_APPSPAGE DIALOGEX 0, 0, 290, 160
@@ -250,8 +254,8 @@ BEGIN
     IDS_READY_ACCOUNT "Account: %s"
     IDS_READY_TIMEZONE "Time zone: %s"
     IDS_READY_LANGUAGE "Language and region: %s"
-    IDS_READY_KEYBOARD "Keyboard: %s"
-    IDS_LANGUAGETITLE "Choose your language and keyboard"
+    IDS_READY_KEYBOARD "Keyboard and input method: %s"
+    IDS_LANGUAGETITLE "Choose your language, keyboard and input method"
     IDS_LANGUAGESUBTITLE "Setup and LiberNT use this language, and its format for dates, times, numbers and currency."
 END
 
@@ -267,8 +271,8 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_OOBE_REGIONTITLE "Choose your language and keyboard"
-    IDS_OOBE_REGIONSUBTITLE "LiberNT uses this language, its format for dates, times, numbers and currency, and this keyboard for typing."
+    IDS_OOBE_REGIONTITLE "Choose your language, keyboard and input method"
+    IDS_OOBE_REGIONSUBTITLE "LiberNT uses this language, its format for dates, times, numbers and currency, and the selected keyboard and input method for typing."
     IDS_APPSTITLE "Get the components most programs need"
     IDS_APPSSUBTITLE "LiberNT downloads them from their publishers and installs them for every account."
     IDS_APPS_COL_NAME "Component"
@@ -286,7 +290,7 @@ BEGIN
     IDS_PKGQ_ACTIVE "%lu in progress"
     IDS_OOBE_FINISHTITLE "Getting LiberNT ready"
     IDS_OOBE_FINISHSUBTITLE "This can take a few minutes. Keep your computer on."
-    IDS_OOBE_APPLY_REGION "Applying your language and keyboard..."
+    IDS_OOBE_APPLY_REGION "Applying your language, keyboard and input method..."
     IDS_OOBE_APPLY_TIMEZONE "Setting the time zone..."
     IDS_OOBE_APPLY_NAME "Naming your computer..."
     IDS_OOBE_APPLY_ACCOUNT "Creating your account..."
@@ -311,6 +315,7 @@ BEGIN
     IDS_LICENSE_ACCEPT "Accept"
     IDS_LICENSE_DECLINE "Don't accept"
     IDS_OOBE_APP_SUBSTITUTED "%s was not installed. %s was installed instead."
+    IDS_OOBE_SECOND_NONE "None"
 END
 
 /* Progress Strings */

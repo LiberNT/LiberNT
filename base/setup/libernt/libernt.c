@@ -1116,20 +1116,27 @@ GetLocaleKeyboardLayout(
     _In_ SIZE_T cchLayout)
 {
     WCHAR Keyboards[256];
-    PWSTR Colon, End;
+    PWSTR Entry, Colon, End;
 
-    if (GetLocaleInfoW(Lcid, LOCALE_SKEYBOARDSTOINSTALL, Keyboards, ARRAYSIZE(Keyboards)) &&
-        (Colon = wcschr(Keyboards, L':')) != NULL)
+    if (GetLocaleInfoW(Lcid, LOCALE_SKEYBOARDSTOINSTALL, Keyboards, ARRAYSIZE(Keyboards)))
     {
-        End = wcschr(Colon, L';');
-        if (End)
-            *End = UNICODE_NULL;
-        StringCchCopyW(Layout, cchLayout, Colon + 1);
-        if (SelectListEntryById(pSetupData->USetupData.LayoutList, Layout))
-            return;
+        for (Entry = Keyboards; Entry && *Entry; Entry = End)
+        {
+            End = wcspbrk(Entry, L";,");
+            if (End)
+                *End++ = UNICODE_NULL;
+            Colon = wcschr(Entry, L':');
+            if (!Colon)
+                continue;
+            StringCchCopyW(Layout, cchLayout, Colon + 1);
+            if (SelectListEntryById(pSetupData->USetupData.LayoutList, Layout))
+                return;
+        }
     }
 
     StringCchPrintfW(Layout, cchLayout, L"%08lX", (ULONG)LANGIDFROMLCID(Lcid));
+    if (!SelectListEntryById(pSetupData->USetupData.LayoutList, Layout))
+        StringCchCopyW(Layout, cchLayout, L"00000409");
 }
 
 static VOID
@@ -1170,9 +1177,8 @@ DetectLanguageDefaults(
     if (!*Layout || !SelectListEntryById(pSetupData->USetupData.LayoutList, Layout))
         GetLocaleKeyboardLayout(pSetupData, Lcid, Layout, ARRAYSIZE(Layout));
 
-    ApplyLanguageChoice(pSetupData, Locale, Layout);
-    if (!LoadKeyboardLayoutW(pSetupData->DefaultKBLayout, KLF_ACTIVATE | KLF_SETFORPROCESS))
-        DPRINT1("LoadKeyboardLayoutW(%S) failed, error %lu\n", pSetupData->DefaultKBLayout, GetLastError());
+    ApplyLanguageChoice(pSetupData, Locale, Layout, NULL);
+    ReplacePreviewKeyboardLayout(pSetupData->DefaultKBLayout);
 }
 
 static BOOL
@@ -1224,6 +1230,61 @@ LoadSetupData(
     return TRUE;
 }
 
+static int __cdecl
+CompareSetupChoicesByName(
+    const void* Left,
+    const void* Right)
+{
+    return lstrcmpiW(((const SETUP_CHOICE*)Left)->Name, ((const SETUP_CHOICE*)Right)->Name);
+}
+
+static VOID
+FormatSetupLayoutLabel(
+    _In_ PCWSTR Klid,
+    _In_opt_ PCWSTR FallbackText,
+    _Out_writes_(cchLabel) PWSTR Label,
+    _In_ SIZE_T cchLabel)
+{
+    WCHAR KeyPath[128], LayoutName[128] = L"", LangName[128] = L"";
+    DWORD cbName = sizeof(LayoutName), cbLoaded = 0;
+    LANGID LayoutLang = LOWORD(wcstoul(Klid, NULL, 16));
+    HKEY hLayout;
+
+    if (LayoutLang == 0x081a)
+        LayoutLang = 0x241a;
+    else if (LayoutLang == 0x0c1a)
+        LayoutLang = 0x281a;
+
+    if (SUCCEEDED(StringCchPrintfW(KeyPath, ARRAYSIZE(KeyPath),
+                                   L"SYSTEM\\CurrentControlSet\\Control\\Keyboard Layouts\\%s", Klid)) &&
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, KeyPath, 0, KEY_QUERY_VALUE, &hLayout) == ERROR_SUCCESS)
+    {
+        if (RegLoadMUIStringW(hLayout, L"Layout Display Name", LayoutName, sizeof(LayoutName), &cbLoaded, 0, NULL) != ERROR_SUCCESS &&
+            RegGetValueW(hLayout, NULL, L"Layout Text", RRF_RT_REG_SZ, NULL, LayoutName, &cbName) != ERROR_SUCCESS)
+        {
+            LayoutName[0] = UNICODE_NULL;
+        }
+        RegCloseKey(hLayout);
+    }
+
+    if (!LayoutName[0])
+        StringCchCopyW(LayoutName, ARRAYSIZE(LayoutName), (FallbackText && FallbackText[0]) ? FallbackText : Klid);
+
+    if (LayoutLang != 0 &&
+        GetLocaleInfoW(MAKELCID(LayoutLang, SORT_DEFAULT),
+                       LOCALE_SLOCALIZEDDISPLAYNAME,
+                       LangName,
+                       ARRAYSIZE(LangName)) &&
+        LangName[0])
+    {
+        StringCchPrintfW(Label, cchLabel, L"%s - %s", LangName, LayoutName);
+    }
+    else
+    {
+        StringCchCopyW(Label, cchLabel, LayoutName);
+    }
+}
+
 static ULONG
 CreateChoicesFromList(
     _In_opt_ PGENERIC_LIST List,
@@ -1258,14 +1319,23 @@ CreateChoicesFromList(
             continue;
 
         StringCchCopyW(Items[Count].Id, ARRAYSIZE(Items[Count].Id), Data->Id);
-        if (!LocaleNames ||
-            !GetLocaleInfoW(wcstoul(Data->Id, NULL, 16), LOCALE_SLOCALIZEDDISPLAYNAME,
-                            Items[Count].Name, ARRAYSIZE(Items[Count].Name)))
+        if (LocaleNames)
         {
-            StringCchCopyW(Items[Count].Name, ARRAYSIZE(Items[Count].Name), Data->Value ? Data->Value : Data->Id);
+            if (!GetLocaleInfoW(wcstoul(Data->Id, NULL, 16), LOCALE_SLOCALIZEDDISPLAYNAME,
+                                Items[Count].Name, ARRAYSIZE(Items[Count].Name)))
+            {
+                StringCchCopyW(Items[Count].Name, ARRAYSIZE(Items[Count].Name), Data->Value ? Data->Value : Data->Id);
+            }
+        }
+        else
+        {
+            FormatSetupLayoutLabel(Data->Id, Data->Value, Items[Count].Name, ARRAYSIZE(Items[Count].Name));
         }
         Count++;
     }
+
+    if (!LocaleNames && Count > 1)
+        qsort(Items, Count, sizeof(*Items), CompareSetupChoicesByName);
 
     *Choices = Items;
     return Count;
@@ -1284,19 +1354,24 @@ LoadLanguageChoices(
                                                     &pSetupData->Locales);
     pSetupData->LayoutCount = CreateChoicesFromList(pSetupData->USetupData.LayoutList, FALSE,
                                                     &pSetupData->Layouts);
+    pSetupData->SecondLayouts = NULL;
+    pSetupData->SecondLayoutCount = 0;
 }
 
 VOID
 ApplyLanguageChoice(
     _Inout_ PSETUPDATA pSetupData,
     _In_ PCWSTR LocaleId,
-    _In_ PCWSTR LayoutId)
+    _In_ PCWSTR LayoutId,
+    _In_opt_ PCWSTR SecondLayoutId)
 {
     WCHAR Locale[ARRAYSIZE(pSetupData->DefaultLanguage)];
     WCHAR Layout[ARRAYSIZE(pSetupData->DefaultKBLayout)];
+    WCHAR Second[ARRAYSIZE(pSetupData->SecondKBLayout)];
 
     StringCchCopyW(Locale, ARRAYSIZE(Locale), LocaleId);
     StringCchCopyW(Layout, ARRAYSIZE(Layout), LayoutId);
+    StringCchCopyW(Second, ARRAYSIZE(Second), SecondLayoutId ? SecondLayoutId : L"");
 
     if (SelectListEntryById(pSetupData->USetupData.LanguageList, Locale))
     {
@@ -1308,6 +1383,7 @@ ApplyLanguageChoice(
 
     if (SelectListEntryById(pSetupData->USetupData.LayoutList, Layout))
         StringCchCopyW(pSetupData->DefaultKBLayout, ARRAYSIZE(pSetupData->DefaultKBLayout), Layout);
+    StringCchCopyW(pSetupData->SecondKBLayout, ARRAYSIZE(pSetupData->SecondKBLayout), Second);
 
     DPRINT1("Setup language %S, keyboard %S\n", pSetupData->DefaultLanguage, pSetupData->DefaultKBLayout);
 }

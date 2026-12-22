@@ -45,6 +45,7 @@
 #define NTOS_MODE_USER
 #include <ndk/cmtypes.h> // For CM_DISK stuff
 #include <ndk/iofuncs.h> // For NtCreate/OpenFile
+#include <ndk/exfuncs.h>
 #include <ndk/rtlfuncs.h>
 
 
@@ -73,8 +74,8 @@ extern UI_CONTEXT UiContext;
 
 typedef struct _SETUP_CHOICE
 {
-    WCHAR Id[KL_NAMELENGTH];
-    WCHAR Name[128];
+    WCHAR Id[96];
+    WCHAR Name[192];
 } SETUP_CHOICE, *PSETUP_CHOICE;
 
 typedef struct _SETUPDATA
@@ -123,11 +124,15 @@ typedef struct _SETUPDATA
     // LONG DefaultKBLayout; // default keyboard layout (table index)
     PCWSTR SelectedLanguageId;
     WCHAR DefaultLanguage[20];   // Copy of string inside LanguageList
-    WCHAR DefaultKBLayout[20];   // Copy of string inside KeyboardList
+    WCHAR DefaultKBLayout[96];
+    WCHAR SecondKBLayout[96];
+    BOOL HasOptionalApps;
     PSETUP_CHOICE Locales;
     ULONG LocaleCount;
     PSETUP_CHOICE Layouts;
     ULONG LayoutCount;
+    PSETUP_CHOICE SecondLayouts;
+    ULONG SecondLayoutCount;
 
     WCHAR ComputerName[MAX_COMPUTERNAME_LENGTH + 1];
     WCHAR UserName[UNLEN + 1];
@@ -392,7 +397,12 @@ VOID
 ApplyLanguageChoice(
     _Inout_ PSETUPDATA pSetupData,
     _In_ PCWSTR LocaleId,
-    _In_ PCWSTR LayoutId);
+    _In_ PCWSTR LayoutId,
+    _In_opt_ PCWSTR SecondLayoutId);
+
+BOOL
+ReplacePreviewKeyboardLayout(
+    _In_ PCWSTR PreviewKlid);
 
 VOID
 EnableSetupCancel(

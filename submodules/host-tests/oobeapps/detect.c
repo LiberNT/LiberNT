@@ -234,6 +234,54 @@ CheckDotNetChoice(void)
     }
 }
 
+static const char *
+FirstSectionItem(int Section)
+{
+    int Index;
+
+    if (Section < 0)
+        return NULL;
+    for (Index = Section + 1; Index < LineCount && Lines[Index][0] != '['; Index++)
+    {
+        if (Lines[Index][0] && Lines[Index][0] != ';')
+            return Lines[Index];
+    }
+    return NULL;
+}
+
+static void
+CheckDownloadableImeDefaults(void)
+{
+    static const char *ArchSections[] = { "Apps.amd64", "Apps.arm64" };
+    int Gji = FindSection("GJI.x64"), Index;
+    const char *Preselected = Gji < 0 ? NULL : SectionValue(Gji, "Preselected");
+    size_t Arch;
+
+    if (Gji < 0 || !Preselected || strcmp(Preselected, "no") != 0 || SectionHasKey(Gji, "Unattended"))
+    {
+        printf("GJI.x64: downloadable IME must not be preselected or unattended\n");
+        Failures++;
+    }
+    for (Arch = 0; Arch < sizeof(ArchSections) / sizeof(ArchSections[0]); Arch++)
+    {
+        const char *First = FirstSectionItem(FindSection(ArchSections[Arch]));
+        if (!First || strcmp(First, "GJI.x64") != 0)
+        {
+            printf("%s: downloadable IME GJI.x64 must be listed first (got %s)\n",
+                   ArchSections[Arch], First ? First : "none");
+            Failures++;
+        }
+    }
+    for (Index = 0; Index < LineCount; Index++)
+    {
+        if (Lines[Index][0] == '[' && SectionHasKey(Index, "Languages"))
+        {
+            printf("%s: uses retired Languages auto-selection key\n", Lines[Index]);
+            Failures++;
+        }
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -289,6 +337,7 @@ main(int argc, char **argv)
     CheckWebView2("Apps.amd64", "WebView2.x64", "MicrosoftEdgeWebView2RuntimeInstallerX64.exe", "https://go.microsoft.com/fwlink/?linkid=2124701");
     CheckWebView2("Apps.x86", "WebView2.x86", "MicrosoftEdgeWebView2RuntimeInstallerX86.exe", "https://go.microsoft.com/fwlink/?linkid=2099617");
     CheckWebView2("Apps.arm64", "WebView2.arm64", "MicrosoftEdgeWebView2RuntimeInstallerARM64.exe", "https://go.microsoft.com/fwlink/?linkid=2099616");
+    CheckDownloadableImeDefaults();
     printf("oobeapps detection: %d components, %d failure(s)\n", Checked, Failures);
     return Failures != 0;
 }

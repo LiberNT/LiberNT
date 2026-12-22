@@ -52,8 +52,12 @@ BEGIN
     LTEXT "ال&لغة والمنطقة:", IDC_STATIC, 0, 4, 95, 9
     COMBOBOX IDC_LANGUAGELIST, 100, 2, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "لوحة ال&مفاتيح أو أسلوب الإدخال:", IDC_STATIC, 0, 24, 95, 9
-    COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
-    LTEXT "تعمل لوحة المفاتيح في برنامج الإعداد بمجرد اختيارها، لذا يمكنك استخدامها لكتابة اسم حسابك وكلمة المرور.", IDC_STATIC, 0, 128, 290, 26
+    COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "لوحة المفاتيح ال&ثانية:", IDC_SECONDLAYOUTLABEL, 0, 44, 95, 9
+    COMBOBOX IDC_SECONDLAYOUTLIST, 100, 42, 190, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "The selected second keyboard or input method will take effect after first-boot setup (OOBE) finishes.", IDC_SECONDHINT, 0, 60, 290, 18
+    LTEXT "No built-in language input method is currently available. For optional external input methods such as Google Japanese Input, kindly select them for download on the upcoming optional components page.", IDC_IMEHINT, 0, 62, 290, 38
+    LTEXT "تعمل لوحة المفاتيح وطريقة الإدخال في برنامج الإعداد بمجرد اختيارهما، لذا يمكنك استخدامهما لكتابة اسم حسابك وكلمة المرور.", IDC_STATIC, 0, 128, 290, 26
 END
 
 IDD_APPSPAGE DIALOGEX 0, 0, 290, 160
@@ -304,6 +308,7 @@ BEGIN
     IDS_LICENSE_ACCEPT "موافق"
     IDS_LICENSE_DECLINE "غير موافق"
     IDS_OOBE_APP_SUBSTITUTED "لم يتم تثبيت %s. تم تثبيت %s بدلاً منه."
+    IDS_OOBE_SECOND_NONE "بلا"
 END
 
 /* Progress Strings */

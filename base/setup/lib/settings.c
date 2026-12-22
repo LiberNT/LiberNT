@@ -858,8 +858,12 @@ ProcessKeyboardLayoutRegistry(
     for (uIndex = 1; LayoutsList[uIndex].LangID != 0 && LayoutsList[uIndex].LayoutID != LayoutId; ++uIndex);
     if (LayoutsList[uIndex].LangID == 0)
     {
-        /* A layout of another language comes first, under the chosen language */
-        NewLayoutsList[0].LangID   = (LANGID)wcstoul(LanguageId, NULL, 16);
+        LANGID ChosenLang = (LANGID)wcstoul(LanguageId, NULL, 16);
+        LANGID LayoutLang = LOWORD(LayoutId);
+
+        NewLayoutsList[0].LangID   = (PRIMARYLANGID(ChosenLang) == LANG_CHINESE && LayoutLang != 0)
+                                     ? LayoutLang
+                                     : ChosenLang;
         NewLayoutsList[0].LayoutID = LayoutId;
         for (uIndex = 0; LayoutsList[uIndex].LangID != 0 && uIndex + 1 < _countof(NewLayoutsList) - 1; ++uIndex)
             NewLayoutsList[uIndex + 1] = LayoutsList[uIndex];
