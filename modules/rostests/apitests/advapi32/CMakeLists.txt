@@ -96,6 +96,7 @@ list(APPEND SOURCE
     WaitChain.c
     SaferLevels.c
     SaferRules.c
+    SddlNullAcl.c
     SeclogonCaller.c
     SetSecurityClosedFolder.c
     SecurityInheritance.c
