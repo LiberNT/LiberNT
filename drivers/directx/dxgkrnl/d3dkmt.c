@@ -8367,6 +8367,21 @@ DxgkpQueryStatisticsResolveProcess(
     return STATUS_SUCCESS;
 }
 
+/* The video memory of a display-only adapter is that of the BasicRender it is paired with. */
+static PDXGKRNL_ADAPTER
+DxgkpSelectMemoryAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PDXGKRNL_ADAPTER Render = DxgkReferenceBasicRender(&Adapter->AdapterLuid);
+
+    PAGED_CODE();
+    if (Render == NULL)
+        return Adapter;
+    ASSERT(Render != Adapter);
+    DxgkDereferenceAdapter(Adapter);
+    return Render;
+}
+
 static BOOLEAN
 DxgkpProcessCreatedDevice(
     _In_ PDXGKRNL_PROCESS ProcessRecord)
@@ -11257,6 +11272,7 @@ DxgkQueryVideoMemoryInfo(
     Adapter = DxgkLookupAdapterByHandle(pData->hAdapter);
     if (Adapter == NULL)
         return STATUS_INVALID_PARAMETER;
+    Adapter = DxgkpSelectMemoryAdapter(Adapter);
 
     if (pData->hProcess != NULL)
     {
@@ -11733,6 +11749,7 @@ DxgkChangeVideoMemoryReservation(
     Status = DxgkReferenceAdapterByHandle(pData->hAdapter, PsGetCurrentProcess(), &Adapter);
     if (!NT_SUCCESS(Status))
         return Status;
+    Adapter = DxgkpSelectMemoryAdapter(Adapter);
 
     if (pData->hProcess == NULL)
     {
