@@ -232,31 +232,68 @@ TestAccounting(
         CloseHandle(File);
 }
 
+static BOOL
+GetDeviceNumber(
+    _In_ PCWSTR Path,
+    _Out_ STORAGE_DEVICE_NUMBER *Number)
+{
+    HANDLE Device = OpenDevice(Path);
+    DWORD Bytes;
+    BOOL Success;
+
+    ok(Device != INVALID_HANDLE_VALUE, "%ls: error %lu\n", Path, GetLastError());
+    if (Device == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Success = DeviceIoControl(Device, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0, Number, sizeof(*Number), &Bytes, NULL);
+    ok(Success, "%ls: error %lu\n", Path, GetLastError());
+    CloseHandle(Device);
+    return Success;
+}
+
 START_TEST(DiskStatistics)
 {
     WCHAR Windows[MAX_PATH], Drive[3], Volume[16], Disk[32], Target[MAX_PATH], Sibling[64], Folder[MAX_PATH];
-    STORAGE_DEVICE_NUMBER Number = { 0 };
-    DWORD VolumeNumber = 0, Bytes;
-    HANDLE Device;
-    BOOL HasSibling;
+    STORAGE_DEVICE_NUMBER Number, SiblingNumber;
+    DWORD VolumeNumber;
+    UINT Length;
+    BOOL Success, HasSibling;
 
-    GetWindowsDirectoryW(Windows, ARRAYSIZE(Windows));
+    Length = GetWindowsDirectoryW(Windows, ARRAYSIZE(Windows));
+    ok(Length != 0 && Length < ARRAYSIZE(Windows), "length %u, error %lu\n", Length, GetLastError());
+    if (Length == 0 || Length >= ARRAYSIZE(Windows))
+        return;
     swprintf(Drive, ARRAYSIZE(Drive), L"%lc:", Windows[0]);
     swprintf(Volume, ARRAYSIZE(Volume), L"\\\\.\\%ls", Drive);
-    ok(QueryDosDeviceW(Drive, Target, ARRAYSIZE(Target)) != 0, "error %lu\n", GetLastError());
-    ok(swscanf(Target, L"\\Device\\HarddiskVolume%lu", &VolumeNumber) == 1, "%ls is '%ls'\n", Drive, Target);
-    Device = OpenDevice(Volume);
-    ok(Device != INVALID_HANDLE_VALUE, "error %lu\n", GetLastError());
-    ok(DeviceIoControl(Device, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0, &Number, sizeof(Number), &Bytes, NULL),
-       "error %lu\n", GetLastError());
-    CloseHandle(Device);
+    Success = QueryDosDeviceW(Drive, Target, ARRAYSIZE(Target)) != 0;
+    ok(Success, "%ls: error %lu\n", Drive, GetLastError());
+    if (!Success)
+        return;
+    Success = swscanf(Target, L"\\Device\\HarddiskVolume%lu", &VolumeNumber) == 1;
+    ok(Success, "%ls is '%ls'\n", Drive, Target);
+    if (!Success || !GetDeviceNumber(Volume, &Number))
+        return;
     swprintf(Disk, ARRAYSIZE(Disk), L"\\\\.\\PhysicalDrive%lu", Number.DeviceNumber);
+    trace("Tested volume: %ls, %ls, disk %lu, partition %lu\n", Drive, Target, Number.DeviceNumber,
+          Number.PartitionNumber);
 
     TestDevice(Disk, L"Partmgr ", Number.DeviceNumber, ERROR_INSUFFICIENT_BUFFER);
     TestDevice(Volume, L"VOLMGR  ", VolumeNumber, ERROR_INVALID_PARAMETER);
     HasSibling = FindSibling(&Number, Sibling, ARRAYSIZE(Sibling));
     if (!HasSibling)
+    {
         skip("No other volume on disk %lu\n", Number.DeviceNumber);
+    }
+    else
+    {
+        if (!GetDeviceNumber(Sibling, &SiblingNumber))
+            return;
+        trace("Other volume: %ls, disk %lu, partition %lu\n", Sibling, SiblingNumber.DeviceNumber,
+              SiblingNumber.PartitionNumber);
+        ok(SiblingNumber.DeviceNumber == Number.DeviceNumber, "disk %lu, expected %lu\n", SiblingNumber.DeviceNumber,
+           Number.DeviceNumber);
+        ok(SiblingNumber.PartitionNumber != Number.PartitionNumber, "both are partition %lu\n",
+           Number.PartitionNumber);
+    }
     swprintf(Folder, ARRAYSIZE(Folder), L"%ls\\Temp", Windows);
     TestAccounting(Volume, Disk, HasSibling ? Sibling : NULL, Folder);
 }
