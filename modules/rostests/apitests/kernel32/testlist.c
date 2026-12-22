@@ -356,6 +356,7 @@ extern void func_UncReadDirectoryChangesW(void);
 extern void func_UncOtherClient(void);
 extern void func_UncReadFile(void);
 extern void func_UncPreviousVersions(void);
+extern void func_UncRelative(void);
 extern void func_UncServerCopy(void);
 extern void func_UncSetFilePointerEx(void);
 extern void func_UncWriteFile(void);
@@ -743,6 +744,7 @@ const struct test winetest_testlist[] =
     { "UncOtherClient", func_UncOtherClient },
     { "UncReadFile", func_UncReadFile },
     { "UncPreviousVersions", func_UncPreviousVersions },
+    { "UncRelative", func_UncRelative },
     { "UncServerCopy", func_UncServerCopy },
     { "UncSetFilePointerEx", func_UncSetFilePointerEx },
     { "UncWriteFile", func_UncWriteFile },

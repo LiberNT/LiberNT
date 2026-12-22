@@ -96,13 +96,12 @@ MrxsmbSkipChars(PUNICODE_STRING Name, ULONG Bytes)
  */
 static NTSTATUS
 MrxsmbRenameTarget(PMRX_SRV_OPEN SrvOpen, PUNICODE_STRING Target, PUNICODE_STRING Relative,
-                   PWCH Buffer, ULONG BufferChars)
+                   PWCH Buffer, ULONG BufferChars, PULONG Flags)
 {
     PMRX_NET_ROOT NetRoot = SrvOpen->pVNetRoot->pNetRoot;
     PSMB2_SRVCALL Srv = (PSMB2_SRVCALL)NetRoot->pSrvCall->Context;
-    UNICODE_STRING Name = *Target, Share, ShareCopy, Dir, Unc;
+    UNICODE_STRING Name = *Target, Share, ShareCopy, Unc;
     WCHAR ShareBuffer[SMB2_MAX_NAME];
-    ULONG i, DirChars, Start, Copy, NameChars;
     NTSTATUS status;
 
     /* the share of the file, as the CREATE upcall names it (ops.c, MrxsmbOpenNames) */
@@ -145,31 +144,9 @@ MrxsmbRenameTarget(PMRX_SRV_OPEN SrvOpen, PUNICODE_STRING Target, PUNICODE_STRIN
     }
     else
     {
-        /* a bare name: the file's directory, a separator, the name */
-        RtlInitEmptyUnicodeString(&Dir, NULL, 0);
-        if (SrvOpen->pAlreadyPrefixedName != NULL)
-            Dir = *SrvOpen->pAlreadyPrefixedName;
-        DirChars = 0;
-        for (i = Dir.Length / sizeof(WCHAR); i > 0; i--)
-        {
-            if (Dir.Buffer[i - 1] == OBJ_NAME_PATH_SEPARATOR)
-            {
-                DirChars = i;
-                break;
-            }
-        }
-        for (Start = 0; Start < DirChars && Dir.Buffer[Start] == OBJ_NAME_PATH_SEPARATOR; Start++)
-            ;
-        Copy = DirChars - Start;
-        NameChars = Name.Length / sizeof(WCHAR);
-        if (Copy + NameChars > BufferChars)
-            return STATUS_NAME_TOO_LONG;
-        if (Copy != 0)
-            RtlCopyMemory(Buffer, Dir.Buffer + Start, Copy * sizeof(WCHAR));
-        RtlCopyMemory(Buffer + Copy, Name.Buffer, Name.Length);
-        Relative->Buffer = Buffer;
-        Relative->Length = Relative->MaximumLength = (USHORT)((Copy + NameChars) * sizeof(WCHAR));
-        return STATUS_SUCCESS;
+        /* a bare name: the service knows the file's folder, also after an earlier rename */
+        *Flags |= SMB2_SET_INFO_FLAG_SAME_FOLDER;
+        goto relative;
     }
 
     /* a full path: the file's own server, its own share, a separator, then the name */
@@ -255,12 +232,10 @@ MrxsmbSetFileInfo(PRX_CONTEXT RxContext)
         Target.Buffer = Rename->FileName;
         Target.Length = Target.MaximumLength = (USHORT)Rename->FileNameLength;
         Chars = Target.Length / sizeof(WCHAR) + 1;
-        if (SrvOpen->pAlreadyPrefixedName != NULL)
-            Chars += SrvOpen->pAlreadyPrefixedName->Length / sizeof(WCHAR);
         Buffer = RxAllocatePoolWithTag(NonPagedPool, Chars * sizeof(WCHAR), SMB2_POOL_TAG);
         if (Buffer == NULL)
             return STATUS_INSUFFICIENT_RESOURCES;
-        status = MrxsmbRenameTarget(SrvOpen, &Target, &Relative, Buffer, Chars);
+        status = MrxsmbRenameTarget(SrvOpen, &Target, &Relative, Buffer, Chars, &SetInfo.Flags);
         if (status == STATUS_SUCCESS)
         {
             Request.Path = &Relative;

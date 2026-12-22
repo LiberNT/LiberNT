@@ -434,6 +434,10 @@ RxQueryInternalInfo(
     PRX_CONTEXT RxContext,
     PFILE_INTERNAL_INFORMATION InternalInfo);
 
+VOID
+RxFreeRenamedPath(
+    PFCB Fcb);
+
 NTSTATUS
 RxQueryNameInfo(
     PRX_CONTEXT RxContext,
@@ -1271,7 +1275,7 @@ RxCanonicalizeFileNameByServerSpecs(
         {
             if ((CurChar - NextChar) == 1)
             {
-                if (NetRootName->Buffer[NextChar + 2] != '.')
+                if (NetRootName->Buffer[NextChar + 1] != '.')
                 {
                     continue;
                 }
@@ -1298,6 +1302,83 @@ RxCanonicalizeFileNameByServerSpecs(
     }
 
     return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+/* The name of a file below an open one: the name of the connection, of the open file, and the one that was asked for */
+static
+NTSTATUS
+RxCanonicalizeRelativeName(
+    PRX_CONTEXT RxContext,
+    PFCB Fcb,
+    PFOBX Fobx,
+    PUNICODE_STRING FileName,
+    PUNICODE_STRING CanonicalName,
+    PNET_ROOT_TYPE NetRootType)
+{
+    PUNICODE_STRING Prefix, Path;
+    PV_NET_ROOT VNetRoot;
+    NTSTATUS Status;
+    ULONG Length;
+
+    PAGED_CODE();
+
+    if (NodeType(Fobx) != RDBSS_NTC_FOBX || Fobx->pSrvOpen == NULL)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if (FileName->Length != 0 && FileName->Buffer[0] == OBJ_NAME_PATH_SEPARATOR)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    VNetRoot = (PV_NET_ROOT)Fobx->pSrvOpen->pVNetRoot;
+    ASSERT(VNetRoot != NULL);
+    ASSERT(VNetRoot->NetRoot == (PNET_ROOT)Fcb->pNetRoot);
+    Prefix = &VNetRoot->PrefixEntry.Prefix;
+
+    /* A rename changes the path under the table's lock */
+    RxAcquireFcbTableLockShared(&VNetRoot->NetRoot->FcbTable, TRUE);
+    Path = &Fcb->FcbTableEntry.Path;
+
+    Length = Prefix->Length + Path->Length + FileName->Length;
+    if (FileName->Length != 0)
+    {
+        Length += sizeof(WCHAR);
+    }
+    if (Length > UNICODE_STRING_MAX_BYTES)
+    {
+        Status = STATUS_INVALID_PARAMETER;
+        goto Leave;
+    }
+
+    Status = RxAllocateCanonicalNameBuffer(RxContext, CanonicalName, (USHORT)Length);
+    if (!NT_SUCCESS(Status))
+    {
+        goto Leave;
+    }
+
+    RtlCopyUnicodeString(CanonicalName, Prefix);
+    RtlAppendUnicodeStringToString(CanonicalName, Path);
+    if (FileName->Length != 0)
+    {
+        /* The path of the share itself is empty, or a separator alone */
+        ASSERT(CanonicalName->Length != 0);
+        if (CanonicalName->Buffer[CanonicalName->Length / sizeof(WCHAR) - 1] != OBJ_NAME_PATH_SEPARATOR)
+        {
+            CanonicalName->Buffer[CanonicalName->Length / sizeof(WCHAR)] = OBJ_NAME_PATH_SEPARATOR;
+            CanonicalName->Length += sizeof(WCHAR);
+        }
+        RtlAppendUnicodeStringToString(CanonicalName, FileName);
+    }
+    ASSERT(CanonicalName->Length <= Length);
+
+    *NetRootType = VNetRoot->NetRoot->Type;
+    Status = STATUS_SUCCESS;
+
+Leave:
+    RxReleaseFcbTableLock(&VNetRoot->NetRoot->FcbTable);
+    return Status;
 }
 
 NTSTATUS
@@ -1345,12 +1426,17 @@ RxCanonicalizeNameAndObtainNetRoot(
             return STATUS_INVALID_PARAMETER;
         }
 
-        UNIMPLEMENTED;
+        Status = RxCanonicalizeRelativeName(RxContext, Fcb, capFileObject->RelatedFileObject->FsContext2,
+                                            FileName, &CanonicalName, &NetRootType);
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
     }
 
     /* Get/Create the associated VNetRoot for opening */
     Status = RxFindOrConstructVirtualNetRoot(RxContext, RxContext->CurrentIrp, &CanonicalName, NetRootType, NetRootName);
-    if (!NT_SUCCESS(Status) && Status != STATUS_PENDING &&
+    if (!NT_SUCCESS(Status) && Status != STATUS_PENDING && capFileObject->RelatedFileObject == NULL &&
         BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_MAILSLOT_REPARSE))
     {
         ASSERT(CanonicalName.Buffer == RxContext->Create.CanonicalNameBuffer);
@@ -2500,6 +2586,12 @@ RxCommonCreate(
         if (BooleanFlagOn(Stack->Parameters.Create.Options, FILE_CREATE_TREE_CONNECTION))
         {
             Status = RxCreateTreeConnect(Context);
+        }
+        else if (FileObject->RelatedFileObject != NULL && FileObject->FileName.Length != 0 &&
+                 FileObject->FileName.Buffer[0] == OBJ_NAME_PATH_SEPARATOR)
+        {
+            /* A name below an open folder doesn't start with a separator */
+            Status = STATUS_INVALID_PARAMETER;
         }
         else
         {
@@ -5237,10 +5329,17 @@ RxConjureOriginalName(
     RX_NAME_CONJURING_METHODS NameConjuringMethod)
 {
     PWSTR Prefix, Name;
+    UNICODE_STRING Opened;
     PV_NET_ROOT VNetRoot;
     USHORT PrefixLength, NameLength, ToCopy;
 
     PAGED_CODE();
+
+    /* An open file keeps the name it was opened by, also when it gets another one */
+    Opened = Fcb->PrivateAlreadyPrefixedName;
+    ASSERT(Opened.Length >= ((PNET_ROOT)Fcb->pNetRoot)->InnerNamePrefix.Length);
+    Opened.Length -= ((PNET_ROOT)Fcb->pNetRoot)->InnerNamePrefix.Length;
+    Opened.Buffer = Add2Ptr(Opened.Buffer, ((PNET_ROOT)Fcb->pNetRoot)->InnerNamePrefix.Length);
 
     VNetRoot = Fcb->VNetRoot;
     /* We will use the prefix contained in NET_ROOT, if we don't have
@@ -5288,8 +5387,8 @@ RxConjureOriginalName(
         PrefixLength = 0;
 
         /* And make sure we arrive at a backslash */
-        if (Fcb->FcbTableEntry.Path.Length > NameLength &&
-            Fcb->FcbTableEntry.Path.Buffer[NameLength / sizeof(WCHAR)] != L'\\')
+        if (Opened.Length > NameLength &&
+            Opened.Buffer[NameLength / sizeof(WCHAR)] != L'\\')
         {
             NameLength -= sizeof(WCHAR);
         }
@@ -5316,10 +5415,10 @@ RxConjureOriginalName(
     }
 
     /* Do we have a name to copy now? */
-    if (Fcb->FcbTableEntry.Path.Length > NameLength)
+    if (Opened.Length > NameLength)
     {
-        ToCopy = Fcb->FcbTableEntry.Path.Length - NameLength;
-        Name = Fcb->FcbTableEntry.Path.Buffer;
+        ToCopy = Opened.Length - NameLength;
+        Name = Opened.Buffer;
     }
     else
     {
@@ -6336,7 +6435,7 @@ RxFirstCanonicalize(
     NTSTATUS Status;
     NET_ROOT_TYPE Type;
     BOOLEAN UncName, PrependString, IsSpecial;
-    USHORT CanonicalLength;
+    ULONG CanonicalLength;
     UNICODE_STRING SessionIdString;
     WCHAR SessionIdBuffer[16];
 
@@ -6434,7 +6533,11 @@ RxFirstCanonicalize(
     }
 
     /* Allocate the buffer */
-    Status = RxAllocateCanonicalNameBuffer(RxContext, CanonicalName, CanonicalLength);
+    if (CanonicalLength > UNICODE_STRING_MAX_BYTES)
+    {
+        return STATUS_OBJECT_PATH_INVALID;
+    }
+    Status = RxAllocateCanonicalNameBuffer(RxContext, CanonicalName, (USHORT)CanonicalLength);
     if (!NT_SUCCESS(Status))
     {
         return Status;
@@ -9739,6 +9842,88 @@ RxSetPositionInfo(
     return STATUS_NOT_IMPLEMENTED;
 }
 
+/* The path a file has once its rename is done, in a buffer of its own */
+static
+NTSTATUS
+RxpRenamedPath(
+    PRX_CONTEXT RxContext,
+    PUNICODE_STRING NewPath)
+{
+    PFCB Fcb = (PFCB)RxContext->pFcb;
+    PIO_STACK_LOCATION Stack = RxContext->CurrentIrpSp;
+    PFILE_RENAME_INFORMATION UserInfo = RxContext->CurrentIrp->AssociatedIrp.SystemBuffer;
+    UNICODE_STRING Folder, Name;
+    ULONG Length;
+
+    PAGED_CODE();
+
+    RtlInitEmptyUnicodeString(&Folder, NULL, 0);
+    if (Stack->Parameters.SetFile.FileObject != NULL)
+    {
+        Name = ((PFCB)Stack->Parameters.SetFile.FileObject->FsContext)->FcbTableEntry.Path;
+    }
+    else
+    {
+        /* A bare name stays in the folder */
+        Length = Stack->Parameters.SetFile.Length;
+        if (Length < FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) || UserInfo->FileNameLength == 0 ||
+            UserInfo->FileNameLength > Length - FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) ||
+            UserInfo->FileNameLength % sizeof(WCHAR) != 0)
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+        if (UserInfo->FileNameLength > UNICODE_STRING_MAX_BYTES)
+        {
+            return STATUS_OBJECT_NAME_INVALID;
+        }
+
+        Name.Buffer = UserInfo->FileName;
+        Name.Length = Name.MaximumLength = (USHORT)UserInfo->FileNameLength;
+        Folder = Fcb->FcbTableEntry.Path;
+        while (Folder.Length != 0 && Folder.Buffer[Folder.Length / sizeof(WCHAR) - 1] != OBJ_NAME_PATH_SEPARATOR)
+        {
+            Folder.Length -= sizeof(WCHAR);
+        }
+    }
+
+    Length = Folder.Length + Name.Length;
+    if (Length > UNICODE_STRING_MAX_BYTES)
+    {
+        return STATUS_OBJECT_NAME_INVALID;
+    }
+
+    NewPath->Buffer = RxAllocatePoolWithTag(PagedPool, max(Length, sizeof(WCHAR)), RX_MISC_POOLTAG);
+    if (NewPath->Buffer == NULL)
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    NewPath->Length = 0;
+    NewPath->MaximumLength = (USHORT)Length;
+    RtlCopyUnicodeString(NewPath, &Folder);
+    RtlAppendUnicodeStringToString(NewPath, &Name);
+    ASSERT(NewPath->Length == Length);
+
+    return STATUS_SUCCESS;
+}
+
+/* Files below an open folder are looked for at the path it has now */
+static
+VOID
+RxpSetRenamedPath(
+    PFCB Fcb,
+    PUNICODE_STRING NewPath)
+{
+    PAGED_CODE();
+
+    ASSERT(RxIsFcbTableLockExclusive(&((PNET_ROOT)Fcb->pNetRoot)->FcbTable));
+
+    /* Out of the table before the path is another one */
+    RxRemoveNameNetFcb(Fcb);
+    RxFreeRenamedPath(Fcb);
+    Fcb->FcbTableEntry.Path = *NewPath;
+}
+
 /*
  * @implemented
  */
@@ -9751,6 +9936,8 @@ RxSetRenameInfo(
     PFCB RenameFcb, Fcb;
     PIO_STACK_LOCATION Stack;
     PFILE_RENAME_INFORMATION RenameInfo, UserInfo;
+    UNICODE_STRING NewPath;
+    BOOLEAN Rename;
 
     PAGED_CODE();
 
@@ -9759,14 +9946,26 @@ RxSetRenameInfo(
     Stack = RxContext->CurrentIrpSp;
     DPRINT("FO: %p, Replace: %d\n", Stack->Parameters.SetFile.FileObject, Stack->Parameters.SetFile.ReplaceIfExists);
 
+    Fcb = (PFCB)RxContext->pFcb;
+    Rename = (Stack->Parameters.SetFile.FileInformationClass == FileRenameInformation);
+
     /* If there's no FO, we won't do extra operation, so directly pass to mini-rdr and quit */
     RxContext->Info.ReplaceIfExists = Stack->Parameters.SetFile.ReplaceIfExists;
     if (Stack->Parameters.SetFile.FileObject == NULL)
     {
-        return RxpSetInfoMiniRdr(RxContext, Stack->Parameters.SetFile.FileInformationClass);
+        if (Rename)
+        {
+            Status = RxpRenamedPath(RxContext, &NewPath);
+            if (Status != STATUS_SUCCESS)
+            {
+                return Status;
+            }
+        }
+
+        Status = RxpSetInfoMiniRdr(RxContext, Stack->Parameters.SetFile.FileInformationClass);
+        goto Leave;
     }
 
-    Fcb = (PFCB)RxContext->pFcb;
     RenameFcb = Stack->Parameters.SetFile.FileObject->FsContext;
     /* First, validate the received file object */
     ASSERT(NodeType(RenameFcb) == RDBSS_NTC_OPENTARGETDIR_FCB);
@@ -9784,12 +9983,23 @@ RxSetRenameInfo(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
+    if (Rename)
+    {
+        Status = RxpRenamedPath(RxContext, &NewPath);
+        if (Status != STATUS_SUCCESS)
+        {
+            RxFreePoolWithTag(RenameInfo, '??xR');
+            return Status;
+        }
+    }
+
     _SEH2_TRY
     {
         /* Copy the data */
         UserInfo = RxContext->CurrentIrp->AssociatedIrp.SystemBuffer;
         RenameInfo->ReplaceIfExists = UserInfo->ReplaceIfExists;
-        RenameInfo->RootDirectory = UserInfo->RootDirectory;
+        /* The name of the target's folder is complete */
+        RenameInfo->RootDirectory = NULL;
         RenameInfo->FileNameLength = RenameFcb->FcbTableEntry.Path.Length;
         RtlMoveMemory(&RenameInfo->FileName[0], RenameFcb->FcbTableEntry.Path.Buffer, RenameFcb->FcbTableEntry.Path.Length);
 
@@ -9807,6 +10017,19 @@ RxSetRenameInfo(
         RxFreePoolWithTag(RenameInfo, '??xR');
     }
     _SEH2_END;
+
+Leave:
+    if (Rename)
+    {
+        if (Status == STATUS_SUCCESS)
+        {
+            RxpSetRenamedPath(Fcb, &NewPath);
+        }
+        else
+        {
+            RxFreePoolWithTag(NewPath.Buffer, RX_MISC_POOLTAG);
+        }
+    }
 
     /* Done! */
     return Status;

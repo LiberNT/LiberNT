@@ -15,6 +15,7 @@
  * FLUSH and CHANGE_NOTIFY need no input buffer. The library's NT status is the completion's
  * status unchanged (design A2.5).
  */
+#include <assert.h>
 #include "engine_core.h"
 #include "cache.h"
 
@@ -35,6 +36,46 @@
 #define SMBC_FILE_ALLOCATION_INFORMATION  19
 #define SMBC_FILE_END_OF_FILE_INFORMATION 20
 
+/* the caller holds the open. The new name is relative to the share, unless the flag says that it is relative to the folder
+ * the file is in: only this side knows that one after an earlier rename. NewPath is relative to the share afterwards. */
+static NTSTATUS
+SmbcRenameBuffer(PSMBC_OPEN Open, PSMB2_UPCALL_HEADER Upcall, ULONG Flags, PSTR *NewPath, PUCHAR *Buffer, PULONG Length)
+{
+    PCSTR Last = (Flags & SMB2_SET_INFO_FLAG_SAME_FOLDER) ? strrchr(Open->Path, '\\') : NULL;
+    size_t Folder = Last != NULL ? Last - Open->Path + 1 : 0;
+    ULONG NameBytes, FolderBytes = 0;
+    PWSTR Name;
+    PSTR Path;
+
+    /* no text has more characters than bytes in UTF-8 */
+    *Buffer = calloc(1, SMBC_RENAME_FIXED + (Folder + 1) * sizeof(WCHAR) + Upcall->Path.Length);
+    if (*Buffer == NULL)
+        return SMBC_STATUS_INSUFFICIENT_RESOURCES;
+    Name = (PWSTR)(*Buffer + SMBC_RENAME_FIXED);
+    if (Folder != 0)
+    {
+        int Chars;
+
+        Path = malloc(Folder + strlen(*NewPath) + 1);
+        if (Path == NULL)
+            return SMBC_STATUS_INSUFFICIENT_RESOURCES;
+        memcpy(Path, Open->Path, Folder);
+        Path[Folder] = 0;
+        Chars = MultiByteToWideChar(CP_UTF8, 0, Path, -1, Name, (int)Folder + 1);
+        assert(Chars > 1);
+        FolderBytes = (Chars - 1) * sizeof(WCHAR);
+        strcpy(Path + Folder, *NewPath);
+        free(*NewPath);
+        *NewPath = Path;
+    }
+    memcpy((PUCHAR)Name + FolderBytes, (PUCHAR)Upcall + Upcall->Path.Offset, Upcall->Path.Length);
+    NameBytes = FolderBytes + Upcall->Path.Length;
+    (*Buffer)[0] = (Flags & SMB2_SET_INFO_FLAG_REPLACE_IF_EXISTS) ? 1 : 0;
+    memcpy(*Buffer + 16, &NameBytes, sizeof(NameBytes));
+    *Length = SMBC_RENAME_FIXED + NameBytes;
+    return SMBC_STATUS_SUCCESS;
+}
+
 static NTSTATUS
 SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params)
 {
@@ -44,7 +85,8 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
     SMBC_CB Cb;
     PUCHAR Input, RenameBuffer = NULL;
     PSTR NewPath = NULL;
-    ULONG InputLength, Expected, NameBytes;
+    ULONG InputLength, Expected;
+    BOOL Rename = FALSE;
     NTSTATUS Status;
 
     Input = (PUCHAR)Upcall + Upcall->Data.Offset;
@@ -58,22 +100,11 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
     else if (Params->FileInformationClass == SMBC_FILE_RENAME_INFORMATION ||
              Params->FileInformationClass == SMBC_FILE_LINK_INFORMATION)
     {
-        /* the name relative to the share, as the driver reduced it */
-        NameBytes = Upcall->Path.Length;
+        /* the name relative to the share, or to the file's folder, as the driver reduced it */
+        Rename = TRUE;
         Status = SmbcRecordUtf8(Upcall, &Upcall->Path, &NewPath);
         if (Status != SMBC_STATUS_SUCCESS)
             return Status;
-        RenameBuffer = calloc(1, SMBC_RENAME_FIXED + NameBytes);
-        if (RenameBuffer == NULL)
-        {
-            free(NewPath);
-            return SMBC_STATUS_INSUFFICIENT_RESOURCES;
-        }
-        RenameBuffer[0] = (Params->Flags & SMB2_SET_INFO_FLAG_REPLACE_IF_EXISTS) ? 1 : 0;
-        memcpy(RenameBuffer + 16, &NameBytes, sizeof(NameBytes));
-        memcpy(RenameBuffer + SMBC_RENAME_FIXED, (PUCHAR)Upcall + Upcall->Path.Offset, NameBytes);
-        Input = RenameBuffer;
-        InputLength = SMBC_RENAME_FIXED + NameBytes;
     }
     else
     {
@@ -101,6 +132,16 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
     Status = SmbcOpenEnter(Upcall, &Open);
     if (Status != SMBC_STATUS_SUCCESS)
         goto out;
+    if (Rename)
+    {
+        Status = SmbcRenameBuffer(Open, Upcall, Params->Flags, &NewPath, &RenameBuffer, &InputLength);
+        if (Status != SMBC_STATUS_SUCCESS)
+        {
+            SmbcOpenLeave(Open);
+            goto out;
+        }
+        Input = RenameBuffer;
+    }
     RtlZeroMemory(&Request, sizeof(Request));
     Request.info_type = Params->InfoType == SMB2_INFO_SECURITY ? SMB2_0_INFO_SECURITY : SMB2_0_INFO_FILE;
     Request.file_info_class = (uint8_t)Params->FileInformationClass;

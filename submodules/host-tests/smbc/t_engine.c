@@ -819,10 +819,20 @@ struct smb2_pdu *smb2_cmd_change_notify_async(struct smb2_context *Ctx, struct s
 
 static struct smb2_set_info_request SetRequest;
 
+static WCHAR SetName[64];
+static ULONG SetNameChars;
+
 struct smb2_pdu *smb2_cmd_set_info_async(struct smb2_context *Ctx, struct smb2_set_info_request *Request,
                                          smb2_command_cb Callback, void *Context)
 {
     SetRequest = *Request;
+    SetNameChars = 0;
+    if (Request->file_info_class == 10 || Request->file_info_class == 11)
+    {
+        SetNameChars = *(ULONG *)(Request->input_data + 16) / sizeof(WCHAR);
+        HOST_CHECK(Request->buffer_length == 20 + SetNameChars * sizeof(WCHAR) && SetNameChars < ARRAYSIZE(SetName));
+        memcpy(SetName, Request->input_data + 20, SetNameChars * sizeof(WCHAR));
+    }
     return Pdu(Ctx, Other, Request->file_id, Callback, Context);
 }
 
@@ -2175,6 +2185,49 @@ static void TestCreateSecurity(void)
 }
 
 /* nothing is kept that would stand in the way of a change made here */
+/* a name without a folder stays in the one that the file is in, which an earlier rename may have changed */
+static void TestRenameTwice(void)
+{
+    static const struct { const char *Name; ULONG Class, Flags; const char *Sent, *Path; } Steps[] =
+    {
+        { "b", SMBC_FILE_RENAME_INFORMATION, SMB2_SET_INFO_FLAG_SAME_FOLDER, "dir\\b", "dir\\b" },
+        { "dir\\sub\\c", SMBC_FILE_RENAME_INFORMATION, 0, "dir\\sub\\c", "dir\\sub\\c" },
+        { "d", SMBC_FILE_RENAME_INFORMATION, SMB2_SET_INFO_FLAG_SAME_FOLDER, "dir\\sub\\d", "dir\\sub\\d" },
+        { "e", SMBC_FILE_LINK_INFORMATION, SMB2_SET_INFO_FLAG_SAME_FOLDER, "dir\\sub\\e", "dir\\sub\\d" },
+        { "f", SMBC_FILE_RENAME_INFORMATION, 0, "f", "f" },
+        { "g", SMBC_FILE_RENAME_INFORMATION, SMB2_SET_INFO_FLAG_SAME_FOLDER, "g", "g" },
+    };
+    struct { SMB2_UPCALL_HEADER Header; WCHAR Text[16]; } Rename = { { 0 } };
+    SMB2_SET_INFO_PARAMS Params = { 0 };
+    ULONGLONG Handle;
+    PSMBC_OPEN Open;
+    ULONG i, k;
+
+    Leases();
+    HOST_CHECK(OpenAs("dir\\a", DELETE | SYNCHRONIZE, SHARE_ALL, FILE_OPEN, 0, &Handle) == SMBC_STATUS_SUCCESS);
+    Rename.Header.Handle = Handle;
+    Rename.Header.Path.Offset = FIELD_OFFSET(__typeof__(Rename), Text);
+    for (i = 0; i < ARRAYSIZE(Steps); i++)
+    {
+        char Name[64] = "";
+
+        for (k = 0; Steps[i].Name[k] != 0; k++)
+            Rename.Text[k] = Steps[i].Name[k];
+        Rename.Header.Path.Length = k * sizeof(WCHAR);
+        Params.FileInformationClass = Steps[i].Class;
+        Params.Flags = Steps[i].Flags;
+        HOST_CHECK(SmbcEngineSetInfo(&Rename.Header, &Params) == SMBC_STATUS_SUCCESS);
+        for (k = 0; k < SetNameChars; k++)
+            Name[k] = (char)SetName[k];
+        HOST_CHECK_MSG(strcmp(Name, Steps[i].Sent) == 0, "step %u: the server is told \"%s\"", i, Name);
+        HOST_CHECK(SmbcOpenEnter(&(SMB2_UPCALL_HEADER){ .Handle = Handle }, &Open) == SMBC_STATUS_SUCCESS);
+        HOST_CHECK_MSG(strcmp(Open->Path, Steps[i].Path) == 0, "step %u: the file is \"%s\"", i, Open->Path);
+        SmbcOpenLeave(Open);
+    }
+    CloseHandleOf(Handle);
+    Stop();
+}
+
 static void TestHeldChange(void)
 {
     ULONGLONG Change, Handle, Folder;
@@ -2534,6 +2587,7 @@ static void TestNames(void)
 {
     static const char *const Asking[] = { "dir\\pr\xC3\xB6g.dll", "dir\\prog~1.dll", "dir\\prog.", "dir\\prog ", "dir\\p.dll:s",
                                           "dir\\@GMT-2026.12.22-09.00.00" };
+    char Long[4 + 256 + 1] = "dir\\";
     ULONGLONG Handle;
     ULONG i;
 
@@ -2554,6 +2608,13 @@ static void TestNames(void)
         Look(Asking[i]);
         HOST_CHECK_MSG(Sent[Create] == 1, "%s: %u", Asking[i], Sent[Create]);
     }
+    /* a name that no folder can hold is not missing, it is wrong, and the server says so */
+    memset(Long + 4, 'n', 255);
+    Sent[Create] = 0;
+    HOST_CHECK(Look(Long) == GONE && Sent[Create] == 0);
+    Long[4 + 255] = 'n';
+    Look(Long);
+    HOST_CHECK(Sent[Create] == 1);
     Sent[Create] = 0;
     HOST_CHECK(Look("dir2\\c.dll") == GONE && Look("c.dll") == GONE && Look("dir\\sub\\c.dll") == GONE);
     HOST_CHECK(Sent[Create] == 3);
@@ -3957,6 +4018,7 @@ int main(void)
     TestHeldReopen();
     TestHeldMatch();
     TestHeldChange();
+    TestRenameTwice();
     TestHeldBreak();
     TestHeldEnd();
     TestLocks();

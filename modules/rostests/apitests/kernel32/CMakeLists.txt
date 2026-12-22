@@ -361,6 +361,7 @@ list(APPEND SOURCE
     UncOtherClient.c
     UncReadFile.c
     UncPreviousVersions.c
+    UncRelative.c
     UncServerCopy.c
     UncSetFilePointerEx.c
     UncWriteFile.c

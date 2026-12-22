@@ -114,6 +114,32 @@ Exit:
     return Status;
 }
 
+/* A server that cannot tell the name of an open file leaves only the name it was opened by, which is wrong once the file
+ * was renamed: it is good only while there is such a file */
+static
+NTSTATUS
+CheckOpenedName(
+    _In_ HANDLE File)
+{
+    struct
+    {
+        OBJECT_NAME_INFORMATION Object;
+        WCHAR String[MAX_PATH];
+    } Name;
+    FILE_BASIC_INFORMATION Basic;
+    OBJECT_ATTRIBUTES Attributes;
+    NTSTATUS Status;
+
+    Status = NtQueryObject(File, ObjectNameInformation, &Name, sizeof(Name), NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    InitializeObjectAttributes(&Attributes, &Name.Object.Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtQueryAttributesFile(&Attributes, &Basic);
+    if (Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_OBJECT_PATH_NOT_FOUND)
+        return Status;
+    return STATUS_SUCCESS;
+}
+
 DWORD
 WINAPI
 GetFinalPathNameByHandleW(
@@ -166,6 +192,12 @@ GetFinalPathNameByHandleW(
                                         &NameInfoBuffer,
                                         sizeof(NameInfoBuffer),
                                         FileNormalizedNameInformation);
+    }
+    if (Status == STATUS_NOT_SUPPORTED)
+    {
+        Status = CheckOpenedName(hFile);
+        if (NT_SUCCESS(Status))
+            Status = STATUS_NOT_SUPPORTED;
     }
     if (Status == STATUS_INVALID_INFO_CLASS ||
         Status == STATUS_INVALID_PARAMETER ||

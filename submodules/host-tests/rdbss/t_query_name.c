@@ -84,7 +84,8 @@ static NTSTATUS Query(FILE_INFORMATION_CLASS Class, PCWSTR Path, BOOLEAN Folder,
     Fcb.MRxDispatch = &Dispatch;
     Fcb.pNetRoot = (PMRX_NET_ROOT)&NetRoot;
     Fcb.VNetRoot = &VNetRoot;
-    RtlInitUnicodeString(&Fcb.FcbTableEntry.Path, Path);
+    RtlInitUnicodeString(&Fcb.PrivateAlreadyPrefixedName, Path);
+    Fcb.FcbTableEntry.Path = Fcb.PrivateAlreadyPrefixedName;
     RtlInitUnicodeString(&FileObject.FileName, Opened != NULL ? Opened : Path);
     Stack.FileObject = &FileObject;
     Stack.Parameters.QueryFile.FileInformationClass = Class;

@@ -47,6 +47,7 @@ typedef struct _SMB2_SET_INFO_PARAMS {
 } SMB2_SET_INFO_PARAMS, *PSMB2_SET_INFO_PARAMS;   /* 16 bytes */
 
 #define SMB2_SET_INFO_FLAG_REPLACE_IF_EXISTS 0x00000001
+#define SMB2_SET_INFO_FLAG_SAME_FOLDER       0x00000002   /* the name goes into the folder that the file is in now */
 
 typedef struct _SMB2_LOCK_PARAMS {
     LARGE_INTEGER ByteOffset;   /* the element of the single-element operations */
