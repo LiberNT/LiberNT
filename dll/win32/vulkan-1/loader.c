@@ -321,6 +321,13 @@ static void vk_load_adapter_manifest(D3DKMT_HANDLE Adapter, const WCHAR *ValueNa
     HeapFree(GetProcessHeap(), 0, Value);
 }
 
+static BOOL vk_is_wow64_process(void)
+{
+    BOOL Wow64;
+
+    return IsWow64Process(GetCurrentProcess(), &Wow64) && Wow64;
+}
+
 static void vk_load_adapter_icds(void)
 {
     D3DKMT_ENUMADAPTERS2 Enumeration;
@@ -328,11 +335,10 @@ static void vk_load_adapter_icds(void)
     D3DKMT_ADAPTERTYPE *Types;
     D3DKMT_CLOSEADAPTER Close;
     const WCHAR *ValueName = L"VulkanDriverName";
-    BOOL Wow64 = FALSE;
     BOOL HasNativeDx12Hw = FALSE;
     ULONG i;
 
-    if (IsWow64Process(GetCurrentProcess(), &Wow64) && Wow64)
+    if (sizeof(void *) == sizeof(ULONG) && vk_is_wow64_process())
         ValueName = L"VulkanDriverNameWow";
 
     ZeroMemory(&Enumeration, sizeof(Enumeration));
