@@ -1,3 +1,7 @@
+# PROJECT:     LiberNT
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Build the cryptui tests
+# COPYRIGHT:   Copyright 2026 LiberNT
 
 add_executable(cryptui_apitest DigitalSign.c testlist.c)
 set_module_type(cryptui_apitest win32cui)
