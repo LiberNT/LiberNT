@@ -133,6 +133,7 @@ option(HOST_TEST_SHELL32 "Build native shell tests" ON)
 option(HOST_TEST_CALC "Build native calculator tests" ON)
 option(HOST_TEST_TASKMGR_USERS "Build native Task Manager session action tests" ON)
 option(HOST_TEST_CREDUI "Build native credentials UI tests" ON)
+option(HOST_TEST_MPR "Build native network drive tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -148,6 +149,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_CREDUI)
     add_subdirectory(credui)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MPR)
+    add_subdirectory(mpr)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_NLASVC)

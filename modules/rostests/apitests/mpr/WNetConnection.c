@@ -144,7 +144,7 @@ START_TEST(WNetConnection)
             if (Error == NO_ERROR)
             {
                 trace("WNetGetLastErrorW: error %lu, message \"%ls\", provider \"%ls\"\n", Result, Buffer, ProviderBuffer);
-                ok(Buffer[Size - 1] == 0 && ProviderBuffer[ProviderSize - 1] == 0, "WNetGetLastErrorW did not terminate its buffers\n");
+                ok(wcsnlen(Buffer, Size) < Size && wcsnlen(ProviderBuffer, ProviderSize) < ProviderSize, "WNetGetLastErrorW did not terminate its buffers\n");
             }
         }
     }

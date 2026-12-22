@@ -5128,16 +5128,7 @@ CCabinetWindow::ExecuteCommand(CabinetCommand command)
             WNetConnectionDialog1W(&connect);
             break;
         }
-        case CabinetCommand::DisconnectDrive:
-        {
-            DISCDLGSTRUCTW disconnect;
-
-            ZeroMemory(&disconnect, sizeof(disconnect));
-            disconnect.cbStructure = sizeof(disconnect);
-            disconnect.hwndOwner = m_hwnd;
-            WNetDisconnectDialog1W(&disconnect);
-            break;
-        }
+        case CabinetCommand::DisconnectDrive: WNetDisconnectDialog(m_hwnd, RESOURCETYPE_DISK); break;
         case CabinetCommand::Details: SetPane(!m_DetailsPane, FALSE); break;
         case CabinetCommand::Preview: SetPane(FALSE, !m_PreviewPane); break;
         case CabinetCommand::Properties:

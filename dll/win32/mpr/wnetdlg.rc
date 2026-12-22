@@ -1,50 +1,38 @@
 /*
- * MPR resources: the network drive dialogs
- *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
- *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
- *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, write to the Free
- * Software Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
- * 02110-1301, USA
+ * PROJECT:     LiberNT Multiple Provider Router
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Windows for network drives, for languages read from the left and from the right
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
 #include "mprres.h"
 
-/* The dialogs exist in English only; every language build falls back to them */
-LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+#pragma code_page(65001)
 
-IDD_MAPDRIVE DIALOGEX 0, 0, 224, 112
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+
+IDD_MAPDRIVE DIALOGEX 0, 0, 255, 117
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Map Network Drive"
 FONT 8, "MS Shell Dlg"
 {
-    LTEXT "&Drive:", -1, 6, 10, 40, 10
-    COMBOBOX IDC_MAP_DRIVE, 50, 8, 64, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "&Folder:", -1, 6, 28, 40, 10
-    EDITTEXT IDC_MAP_PATH, 50, 26, 168, 14, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP
-    LTEXT "Example: \\\\server\\share", -1, 50, 44, 168, 10
-    CONTROL "&Reconnect at sign-in", IDC_MAP_RECONNECT, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 50, 60, 100, 10
-    CONTROL "Connect using &different credentials", IDC_MAP_CREDENTIALS, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 50, 73, 160, 10
-    DEFPUSHBUTTON "Finish", IDOK, 110, 94, 50, 14, WS_GROUP | WS_TABSTOP
-    PUSHBUTTON "Cancel", IDCANCEL, 168, 94, 50, 14, WS_GROUP | WS_TABSTOP
+    LTEXT "", IDC_MAP_DRIVE_LABEL, 7, 10, 62, 10
+    COMBOBOX IDC_MAP_DRIVE, 72, 8, 176, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "", IDC_MAP_PATH_LABEL, 7, 29, 62, 10
+    EDITTEXT IDC_MAP_PATH, 72, 27, 176, 14, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP
+    LTEXT "", IDC_MAP_EXAMPLE, 72, 45, 176, 10
+    AUTOCHECKBOX "", IDC_MAP_RECONNECT, 72, 60, 176, 10, WS_TABSTOP
+    AUTOCHECKBOX "", IDC_MAP_CREDENTIALS, 72, 74, 176, 10, WS_TABSTOP
+    LTEXT "", IDC_MAP_STATUS, 7, 99, 120, 10
+    DEFPUSHBUTTON "", IDOK, 130, 96, 57, 14, WS_GROUP | WS_TABSTOP
+    PUSHBUTTON "", IDCANCEL, 191, 96, 57, 14, WS_GROUP | WS_TABSTOP
 }
 
-IDD_DISCONNECTDRIVE DIALOGEX 0, 0, 224, 120
+IDD_DISCONNECTDRIVE DIALOGEX 0, 0, 255, 119
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Disconnect Network Drives"
 FONT 8, "MS Shell Dlg"
 {
-    LTEXT "Select the network drive(s) you want to disconnect:", -1, 6, 8, 212, 10
-    LISTBOX IDC_DISC_LIST, 6, 22, 212, 62, LBS_NOTIFY | LBS_EXTENDEDSEL | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER | WS_TABSTOP
-    DEFPUSHBUTTON "OK", IDOK, 110, 102, 50, 14, WS_GROUP | WS_TABSTOP
-    PUSHBUTTON "Cancel", IDCANCEL, 168, 102, 50, 14, WS_GROUP | WS_TABSTOP
+    LTEXT "", IDC_DISC_LABEL, 7, 8, 241, 18
+    LISTBOX IDC_DISC_LIST, 7, 28, 241, 62, LBS_NOTIFY | LBS_EXTENDEDSEL | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER | WS_TABSTOP
+    DEFPUSHBUTTON "", IDOK, 130, 98, 57, 14, WS_GROUP | WS_TABSTOP
+    PUSHBUTTON "", IDCANCEL, 191, 98, 57, 14, WS_GROUP | WS_TABSTOP
 }

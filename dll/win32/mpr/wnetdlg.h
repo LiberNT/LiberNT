@@ -24,5 +24,6 @@
 
 DWORD WINAPI MPR_ConnectionDialog1W( LPCONNECTDLGSTRUCTW lpConnDlgStruct );
 DWORD WINAPI MPR_DisconnectDialog1W( LPDISCDLGSTRUCTW lpDiscDlgStruct );
+DWORD WINAPI MPR_DisconnectDialog( HWND hwndOwner );
 
 #endif /* ndef __WINE_WNETDLG_H__ */
