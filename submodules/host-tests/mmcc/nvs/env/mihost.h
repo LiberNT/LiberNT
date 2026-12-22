@@ -157,6 +157,10 @@ extern _Thread_local KIRQL MiHostIrql;
 extern _Thread_local ULONG MiHostReadClusterSize;
 
 typedef VOID (*MI_HOST_DPC_ROUTINE)(PVOID Context);
+typedef VOID (*MI_HOST_PAUSE_HOOK)(PVOID Context);
+
+extern _Thread_local MI_HOST_PAUSE_HOOK MiHostPauseHook;
+extern _Thread_local PVOID MiHostPauseHookContext;
 
 KIRQL MiHostRaiseIrql(KIRQL NewIrql);
 VOID MiHostLowerIrql(KIRQL NewIrql);
@@ -225,7 +229,14 @@ static inline __attribute__((no_sanitize("thread"))) ULONG64 MiHostPeek(const vo
 #define MI_PEEK(v)                      MiHostPeek(&(v), sizeof(v))
 #define MI_ATOMIC_READ_POINTER(v)        __atomic_load_n((v), __ATOMIC_SEQ_CST)
 #define MI_ATOMIC_WRITE_POINTER(v, n)    __atomic_store_n((v), (n), __ATOMIC_SEQ_CST)
-#define MI_PAUSE()                      sched_yield()
+static inline void MiHostPause(void)
+{
+    if (MiHostPauseHook != NULL)
+        MiHostPauseHook(MiHostPauseHookContext);
+    else
+        sched_yield();
+}
+#define MI_PAUSE()                      MiHostPause()
 PVOID MiHostWindowPointer(PVOID Window, ULONG Slot);
 ULONG64 MiHostWindowSlot(PVOID Window, PVOID Mapping);
 VOID MiHostWindowRelease(PVOID Window, ULONG Slot);
@@ -236,6 +247,8 @@ VOID MiHostWindowRelease(PVOID Window, ULONG Slot);
 #define ASSERT(e)                       MI_ASSERT(e)
 #define MI_FAULT_READ_AHEAD()           MiHostReadClusterSize
 #define MI_COUNT_EVENT(f, n)            ((VOID)(n))
+#define MiKmSegmentFile(s)             ((s)->FileContext)
+#define MiKmPagingFile(p)              ((p)->Context)
 
 static inline void MiHostAcquireShared(PMI_RWLOCK Lock)
 {

@@ -3123,7 +3123,15 @@ D3DUmdRtOpenSyncObjectFromNtHandle(HANDLE hRuntimeDevice, HANDLE NtHandle, D3DKM
     ZeroMemory(&Open, sizeof(Open));
     Open.hNtHandle = NtHandle;
     Open.hDevice = Device->hDevice;
+    Open.Flags.Shared = 1;
+    Open.Flags.NtSecuritySharing = 1;
+    Open.Flags.NoGPUAccess = 1;
     Status = pfnOpenSyncObjectFromNtHandle2(&Open);
+    if (Status == STATUS_INVALID_PARAMETER)
+    {
+        Open.Flags.NoGPUAccess = 0;
+        Status = pfnOpenSyncObjectFromNtHandle2(&Open);
+    }
     if (Status < 0 || Open.hSyncObject == 0)
     {
         HeapFree(GetProcessHeap(), 0, SyncObject);

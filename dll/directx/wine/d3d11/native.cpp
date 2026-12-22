@@ -32,6 +32,7 @@
 #include <stdlib.h>
 #include "native_wddm20.h"
 #include "nativeerror.h"
+#include "nativeadapter.h"
 #include "nativeremoved.h"
 #include "../d3d12/native12_shared.h"
 #include "../dxgi/swapchain_rules.h"
@@ -304,6 +305,7 @@ public:
     bool software_render = false;
     bool null_render = false;
     LUID adapter_luid = {};
+    LUID display_luid = {};
     ROS_UMD_ADAPTER_CALLBACKS adapter_callbacks = {};
     D3DDDI_DEVICECALLBACKS kernel_callbacks = {};
     D3D11DDI_CORELAYER_DEVICECALLBACKS core_callbacks = {};
@@ -2683,10 +2685,13 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     }
     if (!null_render)
         software_render = !!d3d11_native_adapter_is_software_render(selected_adapter);
-    D3DKMT_OPENADAPTERFROMLUID open = {};
-    open.AdapterLuid = adapter_luid;
-    if (FAILED(hr = StatusToHresult(D3DKMTOpenAdapterFromLuid(&open)))) return hr;
-    km_adapter = open.hAdapter;
+    hr = NativeOpenRenderAdapter(&adapter_luid, &km_adapter);
+    if (FAILED(hr)) return hr;
+    if (!null_render && (adapter_luid.LowPart != desc.AdapterLuid.LowPart || adapter_luid.HighPart != desc.AdapterLuid.HighPart))
+    {
+        display_luid = desc.AdapterLuid;
+        software_render = true;
+    }
     PFND3D10DDI_OPENADAPTER open_adapter = NULL;
     D3DKMT_UMDFILENAMEINFO name = {};
     if (FAILED(hr = d3d11_native_open_umd(km_adapter, software_render, &umd, &open_adapter, name.UmdFileName)))
@@ -4525,7 +4530,8 @@ HRESULT NativeDevice::CreateTexture(const D3D11_TEXTURE2D_DESC *input,
     texture->handle.pDrvPrivate = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size ? size : 1);
     texture->mapped = static_cast<BYTE *>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, mip_count * input->ArraySize));
     if (!texture->handle.pDrvPrivate || !texture->mapped) { texture->Release(); return E_OUTOFMEMORY; }
-    NativeSharedTextureData shared_data = {native_shared_texture_signature, 1, texture->desc};
+    NativeProjectedTextureData projected = {{native_shared_texture_signature, 1, texture->desc}, display_luid};
+    NativeSharedTextureData &shared_data = projected.texture;
     D3DKMT_CREATEALLOCATIONFLAGS allocation_flags = {};
     allocation_flags.CreateShared = !!(input->MiscFlags & (D3D11_RESOURCE_MISC_SHARED
             | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX)) || (present && !primary);
@@ -4544,7 +4550,9 @@ HRESULT NativeDevice::CreateTexture(const D3D11_TEXTURE2D_DESC *input,
                 &shared_data.keyed_mutex, &shared_data.keyed_sync);
         if (FAILED(keyed_hr)) { texture->Release(); return keyed_hr; }
     }
-    HRESULT hr = register_resource(runtime_device, texture->runtime_handle.handle, allocation_flags, &shared_data, sizeof(shared_data));
+    bool expose_display = allocation_flags.CreateShared && !present && (display_luid.LowPart || display_luid.HighPart);
+    HRESULT hr = register_resource(runtime_device, texture->runtime_handle.handle, allocation_flags, &projected,
+            expose_display ? sizeof(projected) : sizeof(shared_data));
     if (FAILED(hr))
     {
         WARN("Failed to register native texture, hr %#lx.\n", hr);
@@ -4732,11 +4740,13 @@ HRESULT NativeDevice::OpenSharedTexture(HANDLE nt_handle, D3DKMT_HANDLE global, 
     }
     if (FAILED(hr)) return hr;
     if ((query.PrivateRuntimeDataSize != sizeof(NativeSharedTextureData)
+            && query.PrivateRuntimeDataSize != sizeof(NativeProjectedTextureData)
             && query.PrivateRuntimeDataSize != sizeof(NativeSharedResourceData)
             && query.PrivateRuntimeDataSize != sizeof(Native12SharedObjectData)
             && query.PrivateRuntimeDataSize != sizeof(DWM_DX_SHARED_SURFACE_INFO)) || !query.NumAllocations
             || query.NumAllocations > ~0u / sizeof(D3DDDI_OPENALLOCATIONINFO)) return DXGI_ERROR_UNSUPPORTED;
-    NativeSharedTextureData data = {};
+    NativeProjectedTextureData projected = {};
+    NativeSharedTextureData &data = projected.texture;
     NativeSharedResourceData resource_data = {};
     Native12SharedObjectData object12 = {};
     DWM_DX_SHARED_SURFACE_INFO composition_data = {};
@@ -4745,7 +4755,8 @@ HRESULT NativeDevice::OpenSharedTexture(HANDLE nt_handle, D3DKMT_HANDLE global, 
     open.hDevice = km_device;
     open.hGlobalShare = query.hGlobalShare;
     open.NumAllocations = query.NumAllocations;
-    open.pPrivateRuntimeData = query.PrivateRuntimeDataSize == sizeof(data) ? static_cast<void *>(&data)
+    open.pPrivateRuntimeData = query.PrivateRuntimeDataSize == sizeof(data) || query.PrivateRuntimeDataSize == sizeof(projected)
+            ? static_cast<void *>(&projected)
             : query.PrivateRuntimeDataSize == sizeof(resource_data) ? static_cast<void *>(&resource_data)
             : query.PrivateRuntimeDataSize == sizeof(object12) ? static_cast<void *>(&object12)
             : static_cast<void *>(&composition_data);
@@ -8802,7 +8813,7 @@ public:
         {
             IDXGIOutput *candidate = NULL;
             HRESULT hr = device->adapter->EnumOutputs(index, &candidate);
-            if (FAILED(hr)) return hr;
+            if (FAILED(hr)) return NativeOutputError(device->km_adapter, index, hr);
             DXGI_OUTPUT_DESC output_desc;
             hr = candidate->GetDesc(&output_desc);
             if (SUCCEEDED(hr) && output_desc.Monitor == monitor) { *out = candidate; return S_OK; }
@@ -9603,13 +9614,10 @@ HRESULT NativeSwapChain::PublishForeign(NativeTexture2D *texture)
         if (!get_surface || !update_surface) return DXGI_ERROR_UNSUPPORTED;
     }
     if (IsIconic(window)) return S_OK;
-    DXGI_ADAPTER_DESC adapter_desc;
-    HRESULT hr = device->adapter->GetDesc(&adapter_desc);
-    if (FAILED(hr)) return hr;
     UINT format = 0;
     HANDLE shared = NULL;
     ULONGLONG update = 0;
-    hr = get_surface(window, adapter_desc.AdapterLuid, NULL, 0, &format, &shared, &update);
+    HRESULT hr = get_surface(window, device->adapter_luid, NULL, 0, &format, &shared, &update);
     /* FIXME: DWM composes only visible windows of the presenting process; it drops frames for the others */
     if (hr == S_FALSE || hr == E_ACCESSDENIED || hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND)
             || hr == HRESULT_FROM_WIN32(ERROR_NOT_READY)) return S_OK;
@@ -9678,6 +9686,7 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
     exchange.Info.Height = desc.Height;
     exchange.Info.Format = format;
     exchange.Flags = DWM_DX_PUBLISH_RETAINED;
+    if (DxgiIsFlipEffect(desc.SwapEffect)) exchange.Flags |= DWM_DX_PUBLISH_FLIP;
     if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
         exchange.Flags |= DWM_DX_PUBLISH_PREMULTIPLIED;
     if (composition)

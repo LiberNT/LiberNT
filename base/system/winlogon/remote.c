@@ -370,7 +370,7 @@ ConnectRemote(
 
     if (RemoteConnected)
         return ERROR_ALREADY_EXISTS;
-    if (Session->LogonState == STATE_LOGGED_OFF && Message->UserName[0] && Message->Password[0] && RemoteLogonDone)
+    if (Session->LogonState == STATE_LOGGED_OFF && Message->UserName[0] && RemoteLogonDone)
     {
         StringCchCopyW(RemoteLogonUser, ARRAYSIZE(RemoteLogonUser), Message->UserName);
         StringCchCopyW(RemoteLogonDomain, ARRAYSIZE(RemoteLogonDomain), Message->Domain);

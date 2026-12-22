@@ -455,7 +455,7 @@ Cleanup:
 }
 
 static void
-TestRejectedDrop(HWND Host, IShellItem *RootItem);
+TestRejectedDrop(HWND Host, IShellItem *RootItem, PCWSTR Source);
 static void
 TestItemTargetDrop(HWND Host, IShellItem *Folder, HRESULT OverResult, DWORD Accept);
 
@@ -480,7 +480,7 @@ TestFolder(HWND Host, NSTCSTYLE Style, PCWSTR Dir, PCWSTR Name, PCWSTR Source, U
     if (DestItem && Index == 1)
     {
         trace("Folder, rejected drop\n");
-        TestRejectedDrop(Host, DestItem);
+        TestRejectedDrop(Host, DestItem, Source);
         trace("Folder, item target fails its last DragOver\n");
         TestItemTargetDrop(Host, DestItem, E_FAIL, DROPEFFECT_COPY);
         trace("Folder, item target rejects the drop\n");
@@ -565,7 +565,7 @@ public:
 };
 
 static void
-TestRejectedDrop(HWND Host, IShellItem *RootItem)
+TestRejectedDrop(HWND Host, IShellItem *RootItem, PCWSTR Source)
 {
     CComPtr<INameSpaceTreeControl> Control;
     CComPtr<IDropTarget> DropTarget;
@@ -577,7 +577,6 @@ TestRejectedDrop(HWND Host, IShellItem *RootItem)
     POINT Point;
     POINTL DropPoint, Away;
     CComPtr<IDataObject> FileData;
-    WCHAR Path[MAX_PATH];
     DWORD Effect;
     HRESULT hr;
 
@@ -657,12 +656,7 @@ TestRejectedDrop(HWND Host, IShellItem *RootItem)
     hr = DropTarget->DragLeave();
     ok_hex(hr, S_OK);
 
-    if (!GetModuleFileNameW(NULL, Path, _countof(Path)))
-    {
-        ok(0, "GetModuleFileNameW failed: %lu\n", GetLastError());
-        goto Cleanup;
-    }
-    hr = GetFileDataObject(Path, &FileData);
+    hr = GetFileDataObject(Source, &FileData);
     ok_hex(hr, S_OK);
     if (FAILED(hr))
         goto Cleanup;

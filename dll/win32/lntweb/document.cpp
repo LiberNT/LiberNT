@@ -105,6 +105,18 @@ MimeDisplayName(PCWSTR ContentType)
     return WideToUtf8(Name);
 }
 
+static PCWSTR
+ResourceIdentifier(const std::wstring &Value)
+{
+    if (!Value.empty() && Value.find_first_not_of(L"0123456789") == std::wstring::npos)
+    {
+        unsigned long Id = wcstoul(Value.c_str(), nullptr, 10);
+        if (Id <= std::numeric_limits<WORD>::max())
+            return MAKEINTRESOURCEW(Id);
+    }
+    return Value.c_str();
+}
+
 static BOOL
 FetchResource(const std::wstring &Url, PSTR *Data, SIZE_T *Length)
 {
@@ -131,7 +143,8 @@ FetchResource(const std::wstring &Url, PSTR *Data, SIZE_T *Length)
     Library = LoadLibraryExW(Module.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
     if (!Library)
         return FALSE;
-    Resource = FindResourceW(Library, Name.c_str(), Type.empty() ? MAKEINTRESOURCEW(23) : Type.c_str());
+    PCWSTR ResourceType = Type.empty() ? RT_HTML : ResourceIdentifier(Type);
+    Resource = FindResourceW(Library, ResourceIdentifier(Name), ResourceType);
     Loaded = Resource ? LoadResource(Library, Resource) : nullptr;
     Bytes = Loaded ? LockResource(Loaded) : nullptr;
     Size = Resource ? SizeofResource(Library, Resource) : 0;
