@@ -653,6 +653,8 @@ SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params, PUCHA
 {
     struct smb2_read_request Request;
     struct smb2_read_reply Reply;
+    DWORD TimeoutMs = SmbcCommandBudget(Upcall);
+    ULONGLONG Start = GetTickCount64(), Spent;
     PSMBC_OPEN Open;
     SMBC_CB Cb;
     NTSTATUS Status;
@@ -666,7 +668,7 @@ SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params, PUCHA
     if (SmbcOpenReadLocked(Open, Params->ByteOffset.QuadPart, Params->Length))
         Status = SMBC_STATUS_FILE_LOCK_CONFLICT;
     else if (!Open->IsDirectory && Params->Length != 0 &&
-        SmbcReadAheadServe(Open, Params->ByteOffset.QuadPart, Params->Length, Buffer))
+        SmbcReadAheadServe(Open, Params->ByteOffset.QuadPart, Params->Length, Buffer, TimeoutMs))
         *Returned = Params->Length;
     else if ((Status = SmbcConnectionSelect(Open)) == SMBC_STATUS_SUCCESS)
     {
@@ -678,9 +680,10 @@ SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params, PUCHA
         RtlZeroMemory(&Cb, sizeof(Cb));
         Cb.Copy = &Reply;
         Cb.CopySize = sizeof(Reply);
+        Spent = GetTickCount64() - Start;
         Status = SmbcConnectionCommand(Open->Session,
                                        smb2_cmd_read_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb),
-                                       &Cb, SmbcCommandBudget(Upcall), TRUE);
+                                       &Cb, Spent < TimeoutMs ? TimeoutMs - (DWORD)Spent : 0, TRUE);
         if (Status == SMBC_STATUS_SUCCESS)
             *Returned = min(Reply.data_length, Params->Length);
         else if (Status == SMBC_STATUS_END_OF_FILE)
