@@ -83,75 +83,137 @@ static NTSTATUS WaitFence(D3DKMT_HANDLE Device, D3DKMT_HANDLE Fence, UINT64 Valu
     return D3DKMTWaitForSynchronizationObjectFromCpu(&Wait);
 }
 
-static void TestReason(D3DKMT_HANDLE Adapter, ULONG Reason, ULONG Expected)
+typedef struct _MARK_FIXTURE
 {
-    const D3DKMT_HANDLE Device = CreateDevice(Adapter), Other = CreateDevice(Adapter);
-    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 Fence, Neighbor;
-    HANDLE Event = CreateEventW(NULL, TRUE, FALSE, NULL);
-    D3DKMT_CREATECONTEXT Context = {0};
+    D3DKMT_HANDLE Device;
+    D3DKMT_HANDLE Other;
+    D3DKMT_HANDLE OtherContext;
+    D3DKMT_HANDLE Fence;
+    D3DKMT_HANDLE OtherFence;
     volatile const UINT64 *Value;
-    ULONG State;
+    volatile const UINT64 *OtherValue;
+    HANDLE Event;
+} MARK_FIXTURE;
+
+static BOOL SetUp(D3DKMT_HANDLE Adapter, MARK_FIXTURE *Fixture)
+{
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 Create;
     NTSTATUS Status;
 
-    ok(Device && Other, "D3DKMTCreateDevice failed\n");
-    State = ExecutionState(Device);
-    ok(State == D3DKMT_DEVICEEXECUTION_ACTIVE, "a new device is not active\n");
-    Status = CreateFence(Device, &Fence);
+    memset(Fixture, 0, sizeof(*Fixture));
+    Fixture->Device = CreateDevice(Adapter);
+    Fixture->Other = CreateDevice(Adapter);
+    Fixture->Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Fixture->Device && Fixture->Other, "D3DKMTCreateDevice failed\n");
+    ok(Fixture->Event != NULL, "CreateEventW failed %lu\n", GetLastError());
+    if (!Fixture->Device || !Fixture->Other || !Fixture->Event)
+        return FALSE;
+    Status = CreateFence(Fixture->Device, &Create);
     ok(Status == STATUS_SUCCESS, "fence: %#lx\n", Status);
-    Status = CreateFence(Other, &Neighbor);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    Fixture->Fence = Create.hSyncObject;
+    Fixture->Value = Create.Info.MonitoredFence.FenceValueCPUVirtualAddress;
+    Status = CreateFence(Fixture->Other, &Create);
     ok(Status == STATUS_SUCCESS, "fence of the other device: %#lx\n", Status);
-    Value = Fence.Info.MonitoredFence.FenceValueCPUVirtualAddress;
-    Status = WaitFence(Device, Fence.hSyncObject, 9, Event);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    Fixture->OtherFence = Create.hSyncObject;
+    Fixture->OtherValue = Create.Info.MonitoredFence.FenceValueCPUVirtualAddress;
+    ok(Fixture->Value && Fixture->OtherValue, "a fence is not mapped\n");
+    return Fixture->Value && Fixture->OtherValue;
+}
+
+static void TearDown(const MARK_FIXTURE *Fixture)
+{
+    if (Fixture->OtherContext)
+    {
+        D3DKMT_DESTROYCONTEXT Destroy = { Fixture->OtherContext };
+
+        ok(D3DKMTDestroyContext(&Destroy) == STATUS_SUCCESS, "destroying the context failed\n");
+    }
+    if (Fixture->Fence)
+        DestroyFence(Fixture->Fence);
+    if (Fixture->OtherFence)
+        DestroyFence(Fixture->OtherFence);
+    if (Fixture->Device)
+        DestroyDevice(Fixture->Device);
+    if (Fixture->Other)
+        DestroyDevice(Fixture->Other);
+    if (Fixture->Event)
+        CloseHandle(Fixture->Event);
+}
+
+static void CheckReason(MARK_FIXTURE *Fixture, ULONG Reason, ULONG Expected)
+{
+    D3DKMT_CREATECONTEXT Context = {0};
+    NTSTATUS Status;
+    ULONG State;
+
+    State = ExecutionState(Fixture->Device);
+    ok(State == D3DKMT_DEVICEEXECUTION_ACTIVE, "a new device is not active\n");
+    Status = WaitFence(Fixture->Device, Fixture->Fence, 9, Fixture->Event);
     ok(Status == STATUS_SUCCESS, "wait: %#lx\n", Status);
-    ok(WaitForSingleObject(Event, 0) == WAIT_TIMEOUT, "the wait ended early\n");
+    ok(WaitForSingleObject(Fixture->Event, 0) == WAIT_TIMEOUT, "the wait ended early\n");
 
-    Status = Mark(Device, Reason);
+    Status = Mark(Fixture->Device, Reason);
     ok(Status == STATUS_SUCCESS, "%#lx: mark: %#lx\n", Reason, Status);
-    State = ExecutionState(Device);
+    State = ExecutionState(Fixture->Device);
     ok(State == Expected, "%#lx: state %lu, expected %lu\n", Reason, State, Expected);
-    ok(*Value == ~0ull, "%#lx: the fence has %#I64x\n", Reason, *Value);
-    ok(WaitForSingleObject(Event, 0) == WAIT_OBJECT_0, "%#lx: the pending wait was not released\n", Reason);
-    State = ExecutionState(Other);
+    ok(*Fixture->Value == ~0ull, "%#lx: the fence has %#I64x\n", Reason, *Fixture->Value);
+    ok(WaitForSingleObject(Fixture->Event, 0) == WAIT_OBJECT_0, "%#lx: the pending wait was not released\n", Reason);
+    State = ExecutionState(Fixture->Other);
     ok(State == D3DKMT_DEVICEEXECUTION_ACTIVE, "%#lx: the other device is in state %lu\n", Reason, State);
-    ok(*(volatile const UINT64 *)Neighbor.Info.MonitoredFence.FenceValueCPUVirtualAddress == 5, "%#lx: the fence of the other device changed\n", Reason);
+    ok(*Fixture->OtherValue == 5, "%#lx: the fence of the other device changed\n", Reason);
 
-    Status = Mark(Device, Reason ^ 6);
+    Status = Mark(Fixture->Device, Reason ^ 6);
     ok(Status == STATUS_SUCCESS, "%#lx: second mark: %#lx\n", Reason, Status);
-    State = ExecutionState(Device);
+    State = ExecutionState(Fixture->Device);
     ok(State == Expected, "%#lx: state %lu after a second mark\n", Reason, State);
-    ResetEvent(Event);
-    Status = WaitFence(Device, Fence.hSyncObject, 9, Event);
+    ResetEvent(Fixture->Event);
+    Status = WaitFence(Fixture->Device, Fixture->Fence, 9, Fixture->Event);
     ok(Status == STATUS_SUCCESS, "%#lx: later wait: %#lx\n", Reason, Status);
-    ok(WaitForSingleObject(Event, 0) == WAIT_OBJECT_0, "%#lx: a later wait was not released\n", Reason);
-    Context.hDevice = Device;
+    ok(WaitForSingleObject(Fixture->Event, 0) == WAIT_OBJECT_0, "%#lx: a later wait was not released\n", Reason);
+    Context.hDevice = Fixture->Device;
     Status = D3DKMTCreateContext(&Context);
     ok(!NT_SUCCESS(Status), "%#lx: a context on the marked device: %#lx\n", Reason, Status);
-    Context.hDevice = Other;
+    Context.hDevice = Fixture->Other;
+    Context.hContext = 0;
     Status = D3DKMTCreateContext(&Context);
     ok(Status == STATUS_SUCCESS, "%#lx: a context on the other device: %#lx\n", Reason, Status);
+    if (NT_SUCCESS(Status))
+        Fixture->OtherContext = Context.hContext;
+}
 
-    DestroyFence(Fence.hSyncObject);
-    DestroyFence(Neighbor.hSyncObject);
-    DestroyDevice(Device);
-    DestroyDevice(Other);
-    CloseHandle(Event);
+static void TestReason(D3DKMT_HANDLE Adapter, ULONG Reason, ULONG Expected)
+{
+    MARK_FIXTURE Fixture;
+
+    if (SetUp(Adapter, &Fixture))
+        CheckReason(&Fixture, Reason, Expected);
+    TearDown(&Fixture);
 }
 
 START_TEST(device_error)
 {
     const D3DKMT_HANDLE Adapter = OpenDisplay();
-    D3DKMT_HANDLE Device = Adapter ? CreateDevice(Adapter) : 0;
+    const D3DKMT_HANDLE Device = Adapter ? CreateDevice(Adapter) : 0;
+    D3DKMT_CLOSEADAPTER Close = { Adapter };
 
     MarkDeviceAsError = (PFND3DKMT_MARKDEVICEASERROR)D3dkmtResolve("D3DKMTMarkDeviceAsError");
     GetDeviceState = (PFND3DKMT_GETDEVICESTATE)D3dkmtResolve("D3DKMTGetDeviceState");
-    if (!Device)
+    if (Device)
+    {
+        ok(Mark(0, D3DKMT_DEVICE_ERROR_REASON_GENERIC) == STATUS_INVALID_PARAMETER, "no device accepted\n");
+        ok(Mark(Adapter, D3DKMT_DEVICE_ERROR_REASON_GENERIC) == STATUS_INVALID_PARAMETER, "an adapter accepted\n");
+        DestroyDevice(Device);
+        TestReason(Adapter, D3DKMT_DEVICE_ERROR_REASON_GENERIC, D3DKMT_DEVICEEXECUTION_RESET);
+        TestReason(Adapter, (ULONG)D3DKMT_DEVICE_ERROR_REASON_DRIVER_ERROR, D3DKMT_DEVICEEXECUTION_ERROR_DMAFAULT);
+    }
+    else
     {
         skip("no device\n");
-        return;
     }
-    ok(Mark(0, D3DKMT_DEVICE_ERROR_REASON_GENERIC) == STATUS_INVALID_PARAMETER, "no device accepted\n");
-    ok(Mark(Adapter, D3DKMT_DEVICE_ERROR_REASON_GENERIC) == STATUS_INVALID_PARAMETER, "an adapter accepted\n");
-    DestroyDevice(Device);
-    TestReason(Adapter, D3DKMT_DEVICE_ERROR_REASON_GENERIC, D3DKMT_DEVICEEXECUTION_RESET);
-    TestReason(Adapter, (ULONG)D3DKMT_DEVICE_ERROR_REASON_DRIVER_ERROR, D3DKMT_DEVICEEXECUTION_ERROR_DMAFAULT);
+    if (Adapter)
+        ok(D3DKMTCloseAdapter(&Close) == STATUS_SUCCESS, "closing the adapter failed\n");
 }
