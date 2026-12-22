@@ -67,10 +67,11 @@ static ULONG
 ReadZones(VOID)
 {
     HKEY Root, Key;
-    DWORD Size, Type;
+    DWORD Size, Type, Required;
     LONG Tzi[11];
     ULONG Count = 0, Index;
-    WCHAR Name[128];
+    WCHAR Name[128], Directory[MAX_PATH];
+    UINT Length = GetSystemDirectoryW(Directory, ARRAYSIZE(Directory));
 
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, ZONES_KEY, 0, KEY_READ, &Root))
         return 0;
@@ -83,7 +84,8 @@ ReadZones(VOID)
         if (!QueryDword(Key, L"IsObsolete"))
         {
             wcscpy(Zone->Key, Name);
-            if (RegLoadMUIStringW(Key, L"MUI_Display", Zone->Display, sizeof(Zone->Display), NULL, 0, NULL))
+            if (!Length || Length >= ARRAYSIZE(Directory) ||
+                RegLoadMUIStringW(Key, L"MUI_Display", Zone->Display, sizeof(Zone->Display), &Required, 0, Directory))
             {
                 Size = sizeof(Zone->Display) - sizeof(WCHAR);
                 if (RegQueryValueExW(Key, L"Display", NULL, &Type, (PBYTE)Zone->Display, &Size) || Type != REG_SZ)
@@ -141,6 +143,110 @@ TestList(VOID)
     ok(!strcmp(Errors, ""), "tzutil /l reported '%s'\n", Errors);
     TestObsoleteZone(L"Mid-Atlantic Standard Time", "\r\nMid-Atlantic Standard Time\r\n");
     TestObsoleteZone(L"Kamchatka Standard Time", "\r\nKamchatka Standard Time\r\n");
+}
+
+static BOOL
+ReadKoreaDisplay(PSTR Display, size_t Size)
+{
+    PCSTR Begin, End;
+    DWORD Result = RunTool(L"tzutil", L"/l", NULL);
+
+    ok(Result == 0, "tzutil /l returned %lu\n", Result);
+    End = strstr(Output, "\r\nKorea Standard Time\r\n");
+    ok(End != NULL, "tzutil /l has no Korea Standard Time entry\n");
+    if (!End)
+        return FALSE;
+
+    for (Begin = End; Begin > Output && Begin[-1] != '\n'; --Begin)
+        ;
+    if ((size_t)(End - Begin) >= Size)
+    {
+        ok(FALSE, "Korea display is too long: %Iu bytes\n", (size_t)(End - Begin));
+        return FALSE;
+    }
+
+    memcpy(Display, Begin, End - Begin);
+    Display[End - Begin] = '\0';
+    return TRUE;
+}
+
+START_TEST(tzutil_list_names)
+{
+    static const WCHAR Plain[] = L"LiberNT plain Korea display";
+    static const CHAR PlainRow[] = "LiberNT plain Korea display ";
+    WCHAR Enable[2], Mui[256], RawDisplay[256], Directory[MAX_PATH], Rooted[512];
+    CHAR Original[512], Current[512];
+    DWORD MuiSize = sizeof(Mui), MuiType, RawSize = sizeof(RawDisplay), RawType;
+    LONG Status;
+    UINT Length;
+    HKEY Key;
+
+    if (GetEnvironmentVariableW(L"LIBERNT_TEST_TZUTIL_LIST_NAMES", Enable, ARRAYSIZE(Enable)) != 1 ||
+        Enable[0] != L'1')
+    {
+        skip("Set LIBERNT_TEST_TZUTIL_LIST_NAMES=1 to test temporary changes to the Korea list entry\n");
+        return;
+    }
+
+    Status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, ZONES_KEY L"\\Korea Standard Time", 0,
+                           KEY_QUERY_VALUE | KEY_SET_VALUE, &Key);
+    ok(Status == ERROR_SUCCESS, "Opening Korea Standard Time returned %ld\n", Status);
+    if (Status != ERROR_SUCCESS)
+        return;
+
+    Status = RegQueryValueExW(Key, L"Display", NULL, &RawType, (BYTE *)RawDisplay, &RawSize);
+    ok(Status == ERROR_SUCCESS, "Reading Display returned %ld\n", Status);
+    if (Status != ERROR_SUCCESS)
+        goto Close;
+    Status = RegQueryValueExW(Key, L"MUI_Display", NULL, &MuiType, (BYTE *)Mui, &MuiSize);
+    ok(Status == ERROR_SUCCESS, "Reading MUI_Display returned %ld\n", Status);
+    if (Status != ERROR_SUCCESS)
+        goto Close;
+    if ((MuiType != REG_SZ && MuiType != REG_EXPAND_SZ) ||
+        MuiSize < sizeof(L"@tzres.dll,") || MuiSize % sizeof(WCHAR) ||
+        Mui[MuiSize / sizeof(WCHAR) - 1] || _wcsnicmp(Mui, L"@tzres.dll,", 11) != 0)
+    {
+        skip("The installed Korea entry has no relative tzres.dll reference\n");
+        goto Close;
+    }
+
+    Length = GetSystemDirectoryW(Directory, ARRAYSIZE(Directory));
+    if (!Length || Length >= ARRAYSIZE(Directory) ||
+        _snwprintf(Rooted, ARRAYSIZE(Rooted), L"@%ls\\%ls", Directory, Mui + 1) < 0)
+    {
+        ok(FALSE, "Building the rooted resource reference failed\n");
+        goto Close;
+    }
+    if (!ReadKoreaDisplay(Original, sizeof(Original)))
+        goto Close;
+
+    Status = RegSetValueExW(Key, L"Display", 0, REG_SZ, (const BYTE *)Plain, sizeof(Plain));
+    ok(Status == ERROR_SUCCESS, "Writing the plain Korea display returned %ld\n", Status);
+    if (Status != ERROR_SUCCESS)
+        goto Close;
+
+    if (ReadKoreaDisplay(Current, sizeof(Current)))
+        ok(!strcmp(Current, Original), "The relative reference gave '%s', expected '%s'\n", Current, Original);
+
+    Status = RegDeleteValueW(Key, L"MUI_Display");
+    ok(Status == ERROR_SUCCESS, "Removing MUI_Display returned %ld\n", Status);
+    if (Status == ERROR_SUCCESS && ReadKoreaDisplay(Current, sizeof(Current)))
+        ok(!strcmp(Current, PlainRow), "Without MUI_Display the Korea row was '%s'\n", Current);
+
+    Status = RegSetValueExW(Key, L"MUI_Display", 0, MuiType, (const BYTE *)Rooted, (lstrlenW(Rooted) + 1) * sizeof(WCHAR));
+    ok(Status == ERROR_SUCCESS, "Writing the rooted MUI_Display returned %ld\n", Status);
+    if (Status == ERROR_SUCCESS && ReadKoreaDisplay(Current, sizeof(Current)))
+        ok(!strcmp(Current, PlainRow), "With a rooted MUI_Display the Korea row was '%s'\n", Current);
+
+    Status = RegSetValueExW(Key, L"MUI_Display", 0, MuiType, (const BYTE *)Mui, MuiSize);
+    ok(Status == ERROR_SUCCESS, "Restoring MUI_Display returned %ld\n", Status);
+    Status = RegSetValueExW(Key, L"Display", 0, RawType, (const BYTE *)RawDisplay, RawSize);
+    ok(Status == ERROR_SUCCESS, "Restoring Display returned %ld\n", Status);
+    if (Status == ERROR_SUCCESS && ReadKoreaDisplay(Current, sizeof(Current)))
+        ok(!strcmp(Current, Original), "After restoration the Korea row was '%s', expected '%s'\n", Current, Original);
+
+Close:
+    RegCloseKey(Key);
 }
 
 static VOID
