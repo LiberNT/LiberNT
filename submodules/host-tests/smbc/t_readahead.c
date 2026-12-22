@@ -1,46 +1,19 @@
 /*
- * PROJECT:     LiberNT SMB engine
+ * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Host unit test of the read-ahead detector and window (readahead.c)
+ * PURPOSE:     Every byte the SMB engine reads ahead is the byte the file has there
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
- *
- * Builds natively on the host, without the engine, and also as smbc-readahead-test.exe:
- *   cc -std=gnu99 -Wall -Wextra -Werror -I base/services/smbc \
- *      base/services/smbc/readahead.c base/services/smbc/readahead-test.c -o readahead-test
- * The reads below follow the engine's hook (pipeline.c, SmbcReadAheadServe) step by step
- * against a fake server that holds every chunk until Release() lands it, as a network does;
- * the bytes of the fake file are a function of their offset, so every answer is checked to
- * the byte. Retry = 1 is the hook's wait for a chunk that is on its way.
  */
+#include "base/services/smbc/readahead.c"
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include <hostcheck.h>
 
-#include "readahead.h"
-
-#ifdef _WIN32
-#define FMT64 "I64"
-#else
 #define FMT64 "ll"
-#endif
-
 #define K64 (64 * 1024)
 #define M1  (1024 * 1024)
 #define U64(x) ((unsigned long long)(x))
 
-static int g_Failures;
-static int g_Checks;
-
-#define CHECK(Condition, ...) \
-    do { \
-        g_Checks++; \
-        if (!(Condition)) { \
-            g_Failures++; \
-            printf("FAIL %s:%d: ", __FUNCTION__, __LINE__); \
-            printf(__VA_ARGS__); \
-            printf("\n"); \
-        } \
-    } while (0)
+#define CHECK HOST_CHECK_MSG
 
 /* ---- the fake file and server ------------------------------------------------------------------------- */
 
@@ -513,6 +486,5 @@ int main(void)
     TestOrphanAndSerial();
     TestUnalignedStream();
     TestServerMaximum();
-    printf("readahead-test: %d checks, %d failures\n", g_Checks, g_Failures);
-    return g_Failures != 0;
+    return HOST_CHECK_DONE();
 }

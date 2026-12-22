@@ -30,3 +30,9 @@ host_c_test(NAME smbc.shares SOURCE t_shares.c INCLUDES ${SmbIncludes}
 host_c_test(NAME smbc.letters SOURCE t_letters.c INCLUDES ${SmbIncludes} DEFINES UNICODE _UNICODE)
 host_c_test(NAME smbc.mappings SOURCE t_mappings.c INCLUDES ${SmbIncludes}
     DEFINES UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
+host_c_test(NAME smbc.readahead SOURCE t_readahead.c)
+host_c_test(NAME smbc.llmnr SOURCE t_llmnr.c)
+host_c_test(NAME smbc.discovery SOURCE t_discovery.c INCLUDES ${SmbIncludes}
+    DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
+host_c_test(NAME smbc.workers SOURCE t_workers.c
+    DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)

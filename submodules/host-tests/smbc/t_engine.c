@@ -6,6 +6,7 @@
  */
 #include <string.h>
 #define _strdup strdup
+#define _strnicmp strncasecmp
 #define _vsnprintf(...) 0
 #include <stdlib.h>
 #include <windef.h>
@@ -24,6 +25,8 @@ static PWSTR HostDuplicate(PCWSTR Text)
 #include "base/services/smbc/engine_write.c"
 #include "base/services/smbc/engine_setinfo.c"
 #include "base/services/smbc/table.c"
+#include "base/services/smbc/held.c"
+#include "base/services/smbc/names.c"
 #include "base/services/smbc/connection.c"
 #include "base/services/smbc/pipeline.c"
 #include "base/services/smbc/readahead.c"
@@ -33,7 +36,7 @@ static PWSTR HostDuplicate(PCWSTR Text)
 #define FILE_SIZE (1024 * 1024 + 100)
 #define CHUNK     (64 * 1024)
 
-typedef enum { TreeConnect, Create, Close, Read, Write, Directory, Query, Cancel, Notify, Other, Commands } COMMAND;
+typedef enum { TreeConnect, Create, Close, Read, Write, Directory, Query, Cancel, Notify, Other, LeaseAnswer, Commands } COMMAND;
 
 struct smb2_pdu
 {
@@ -45,6 +48,9 @@ struct smb2_pdu
     uint8_t *Buffer;
     uint8_t Flags;
     smb2_file_id File;
+    char Name[64];
+    uint32_t Access, Share, LeaseState;
+    uint8_t Oplock, Class, LeaseKey[16];
     smb2_command_cb Callback;
     void *Context;
 };
@@ -53,6 +59,8 @@ struct smb2_context
 {
     struct smb2_pdu *Queue;
     uint32_t Tree, LastTree;
+    void *Opaque;
+    smb2_oplock_or_lease_break_cb Break;
     BOOL Lost;
 };
 
@@ -71,6 +79,15 @@ static VOID (*DirectoryAnswer)(struct smb2_pdu *Pdu, struct smb2_query_directory
 static UCHAR QueryAnswer[40], QueryType, QueryClass;
 static ULONGLONG Clock = 1;
 static ULONG Quiet, Expired;
+
+/* what the scripted server does with leases and names; all of it is off unless a test turns it on */
+static uint16_t Dialect = SMB2_VERSION_0202;
+static uint32_t LeaseOffer, CreateAction = FILE_OPENED, CreateAttributes;
+static BOOL LeaseRefused;
+static const char *const *Files;        /* the files that exist, or NULL for every one */
+static char Journal[4096];              /* the commands in the order the server saw them */
+static struct smb2_pdu Asked;           /* the last CREATE */
+static uint8_t LeaseContext[56];
 
 /* ---- the system ---- */
 
@@ -236,7 +253,31 @@ static BOOL Answer(struct smb2_context *Ctx)
         break;
     case Create:
         Reply.Create.end_of_file = Reply.Create.allocation_size = FILE_SIZE;
-        Reply.Create.create_action = FILE_OPENED;
+        Reply.Create.create_action = CreateAction;
+        Reply.Create.file_attributes = CreateAttributes;
+        if (Pdu->Oplock == SMB2_OPLOCK_LEVEL_LEASE && LeaseRefused && Status == 0)
+            Status = (int)SMBC_STATUS_INVALID_PARAMETER;
+        if (Pdu->Oplock == SMB2_OPLOCK_LEVEL_LEASE && LeaseOffer != 0)
+        {
+            Reply.Create.oplock_level = SMB2_OPLOCK_LEVEL_LEASE;
+            RtlZeroMemory(LeaseContext, sizeof(LeaseContext));
+            LeaseContext[4] = 16;
+            LeaseContext[6] = 4;
+            LeaseContext[10] = 24;
+            LeaseContext[12] = 32;
+            memcpy(LeaseContext + 16, "RqLs", 4);
+            memcpy(LeaseContext + 24, Pdu->LeaseKey, 16);
+            LeaseContext[40] = (uint8_t)(LeaseOffer & Pdu->LeaseState);
+            Reply.Create.create_context = LeaseContext;
+            Reply.Create.create_context_length = sizeof(LeaseContext);
+        }
+        if (Files != NULL && Status == 0 && Pdu->Name[0] != 0)
+        {
+            for (i = 0; Files[i] != NULL && strcasecmp(Files[i], Pdu->Name) != 0; i++)
+                ;
+            if (Files[i] == NULL)
+                Status = (int)SMBC_STATUS_OBJECT_NAME_NOT_FOUND;
+        }
         memcpy(Reply.Create.file_id, &NextFile, sizeof(NextFile));
         NextFile++;
         Finish(Ctx, Pdu, Status, Status == 0 ? &Reply : NULL);
@@ -409,6 +450,10 @@ int smb2_service_fd(struct smb2_context *Ctx, t_socket Fd, int Ready)
         {
             Queued->Sent = TRUE;
             Sent[Queued->Command]++;
+            if (strlen(Journal) < sizeof(Journal) - 100)
+                sprintf(Journal + strlen(Journal), "%s ", Queued->Command == Create ? Queued->Name :
+                        Queued->Command == Close ? "-close" : Queued->Command == LeaseAnswer ? "-answer" :
+                        Queued->Command == Directory ? "-list" : "-other");
         }
     return 0;
 }
@@ -422,7 +467,22 @@ struct smb2_pdu *smb2_cmd_tree_connect_async(struct smb2_context *Ctx, struct sm
 struct smb2_pdu *smb2_cmd_create_async(struct smb2_context *Ctx, struct smb2_create_request *Request,
                                        smb2_command_cb Callback, void *Context)
 {
-    return Pdu(Ctx, Create, NULL, Callback, Context);
+    struct smb2_pdu *New = Pdu(Ctx, Create, NULL, Callback, Context);
+
+    snprintf(New->Name, sizeof(New->Name), "%s", Request->name);
+    New->Access = Request->desired_access;
+    New->Share = Request->share_access;
+    New->Oplock = Request->requested_oplock_level;
+    if (Request->create_context_length != 0)
+    {
+        HOST_CHECK(Request->create_context_length == 56 && memcmp(Request->create_context + 16, "RqLs", 4) == 0);
+        HOST_CHECK(Request->create_context[10] == 24 && Request->create_context[12] == 32);
+        memcpy(New->LeaseKey, Request->create_context + 24, 16);
+        New->LeaseState = Request->create_context[40];
+    }
+    HOST_CHECK((New->Oplock == SMB2_OPLOCK_LEVEL_LEASE) == (Request->create_context_length != 0));
+    Asked = *New;
+    return New;
 }
 
 struct smb2_pdu *smb2_cmd_close_async(struct smb2_context *Ctx, struct smb2_close_request *Request,
@@ -457,6 +517,7 @@ struct smb2_pdu *smb2_cmd_query_directory_async(struct smb2_context *Ctx, struct
     struct smb2_pdu *New = Pdu(Ctx, Directory, Request->file_id, Callback, Context);
 
     New->Flags = Request->flags;
+    New->Class = Request->file_information_class;
     return New;
 }
 
@@ -502,6 +563,20 @@ struct smb2_pdu *smb2_cmd_flush_async(struct smb2_context *Ctx, struct smb2_flus
                                       smb2_command_cb Callback, void *Context)
 {
     return Pdu(Ctx, Other, Request->file_id, Callback, Context);
+}
+
+uint16_t smb2_get_dialect(struct smb2_context *Ctx) { return Dialect; }
+void smb2_set_opaque(struct smb2_context *Ctx, void *Opaque) { Ctx->Opaque = Opaque; }
+void *smb2_get_opaque(struct smb2_context *Ctx) { return Ctx->Opaque; }
+void smb2_set_oplock_or_lease_break_callback(struct smb2_context *Ctx, smb2_oplock_or_lease_break_cb Break) { Ctx->Break = Break; }
+
+static struct smb2_lease_break_acknowledgement Acknowledged;
+
+struct smb2_pdu *smb2_cmd_lease_break_async(struct smb2_context *Ctx, struct smb2_lease_break_acknowledgement *Request,
+                                            smb2_command_cb Callback, void *Context)
+{
+    Acknowledged = *Request;
+    return Pdu(Ctx, LeaseAnswer, NULL, Callback, Context);
 }
 
 void smb2_set_passthrough(struct smb2_context *Ctx, int Passthrough) { }
@@ -640,6 +715,13 @@ static void Start(void)
     RtlZeroMemory(Sent, sizeof(Sent));
     ConnectStatus = SMBC_STATUS_SUCCESS;
     Meanwhile = NULL;
+    Dialect = SMB2_VERSION_0202;
+    LeaseOffer = 0;
+    LeaseRefused = FALSE;
+    CreateAction = FILE_OPENED;
+    CreateAttributes = 0;
+    Files = NULL;
+    Journal[0] = 0;
     SmbcTablesStart();
 }
 
@@ -1167,8 +1249,671 @@ static void TestFileInformation(void)
     Stop();
 }
 
+/* ---- files that are kept open under a lease ---- */
+
+#define SHARE_ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+#define CHANGE    (FILE_WRITE_DATA | SYNCHRONIZE)
+
+static NTSTATUS OpenAs(const char *Path, ULONG Access, ULONG Share, ULONG Disposition, ULONG Options, ULONGLONG *Handle)
+{
+    SMB2_CREATE_PARAMS Params = { 0 };
+    SMB2_CREATE_RESULT Result;
+    NTSTATUS Status;
+    ULONG Used = 0;
+
+    Params.DesiredAccess = Access;
+    Params.ShareAccess = Share;
+    Params.CreateDisposition = Disposition;
+    Params.CreateOptions = Options;
+    RtlZeroMemory(&Record, sizeof(Record));
+    Record.Header.LogonId = Luid;
+    Region(&Record.Header.Server, &Used, "server");
+    Region(&Record.Header.Share, &Used, "data");
+    Region(&Record.Header.Path, &Used, Path);
+    Status = SmbcEngineCreate(Upcall, &Params, &Result);
+    *Handle = Result.Handle;
+    HOST_CHECK(Status != SMBC_STATUS_SUCCESS || (Result.CreateAction == CreateAction && Result.EndOfFile.QuadPart == FILE_SIZE));
+    return Status;
+}
+
+static ULONGLONG Reader(const char *Path)
+{
+    ULONGLONG Handle;
+
+    HOST_CHECK(OpenAs(Path, FILE_GENERIC_READ, SHARE_ALL, FILE_OPEN, FILE_NON_DIRECTORY_FILE, &Handle) == SMBC_STATUS_SUCCESS);
+    return Handle;
+}
+
+static void ReadAndClose(const char *Path) { HOST_CHECK(CloseHandleOf(Reader(Path)) == SMBC_STATUS_SUCCESS); }
+
+static void Leases(void)
+{
+    Start();
+    Dialect = SMB2_VERSION_0311;
+    LeaseOffer = SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING;
+}
+
+static PSMBC_SESSION Only(void) { return CONTAINING_RECORD(g_Sessions.Flink, SMBC_SESSION, Link); }
+
+/* everything on its way to the server gets there and is answered */
+static void Settle(void)
+{
+    EnterCriticalSection(&Only()->Lock);
+    if (Server != NULL)
+        smb2_service_fd(Server, 0, 0);
+    LeaveCriticalSection(&Only()->Lock);
+    while (Server != NULL && Answer(Server))
+        ;
+}
+
+static void Break(const uint8_t *Key, uint32_t From, uint32_t To, BOOL Wait)
+{
+    struct smb2_oplock_or_lease_break_reply Notice = { 0 };
+    uint8_t Level;
+    uint32_t State = 0;
+
+    Notice.break_type = SMB2_BREAK_TYPE_LEASE_NOTIFICATION;
+    Notice.lock.lease.flags = Wait ? 1 : 0;
+    memcpy(Notice.lock.lease.lease_key, Key, 16);
+    Notice.lock.lease.current_lease_state = From;
+    Notice.lock.lease.new_lease_state = To;
+    EnterCriticalSection(&Only()->Lock);
+    Server->Break(Server, 0, &Notice, &Level, &State);
+    LeaveCriticalSection(&Only()->Lock);
+    HOST_CHECK(State == SMB2_LEASE_STATE_NO_AUTO_ACK);
+    Settle();
+}
+
+#define SAW(Text) HOST_CHECK_MSG(strcmp(Journal, Text) == 0, "line %d: the server saw \"%s\", not \"%s\"", __LINE__, Journal, Text)
+
+static void TestHeldReopen(void)
+{
+    static const struct { const char *Name; uint16_t Dialect; uint32_t Offer; ULONG Access, Options, Attributes; BOOL Kept, Asks; } Cases[] =
+    {
+        { "leases",          SMB2_VERSION_0311, 3, FILE_GENERIC_READ, 0, 0, TRUE, TRUE },
+        { "2.1",             SMB2_VERSION_0210, 3, FILE_GENERIC_READ, 0, 0, TRUE, TRUE },
+        { "2.0.2",           SMB2_VERSION_0202, 3, FILE_GENERIC_READ, 0, 0, FALSE, FALSE },
+        { "none granted",    SMB2_VERSION_0311, 0, FILE_GENERIC_READ, 0, 0, FALSE, TRUE },
+        { "data only",       SMB2_VERSION_0311, 1, FILE_GENERIC_READ, 0, 0, FALSE, TRUE },
+        { "attributes",      SMB2_VERSION_0311, 3, FILE_READ_ATTRIBUTES, FILE_OPEN_REPARSE_POINT, 0, TRUE, TRUE },
+        { "generic",         SMB2_VERSION_0311, 3, GENERIC_READ | GENERIC_EXECUTE, 0, 0, TRUE, TRUE },
+        { "write",           SMB2_VERSION_0311, 3, FILE_GENERIC_READ | FILE_WRITE_DATA, 0, 0, FALSE, FALSE },
+        { "attribute write", SMB2_VERSION_0311, 3, FILE_WRITE_ATTRIBUTES, 0, 0, FALSE, FALSE },
+        { "delete",          SMB2_VERSION_0311, 3, DELETE, 0, 0, FALSE, FALSE },
+        { "all allowed",     SMB2_VERSION_0311, 3, MAXIMUM_ALLOWED, 0, 0, FALSE, FALSE },
+        { "all",             SMB2_VERSION_0311, 3, GENERIC_ALL, 0, 0, FALSE, FALSE },
+        { "delete on close", SMB2_VERSION_0311, 3, FILE_GENERIC_READ, FILE_DELETE_ON_CLOSE, 0, FALSE, FALSE },
+        { "folder",          SMB2_VERSION_0311, 3, FILE_GENERIC_READ, FILE_DIRECTORY_FILE, 0, FALSE, FALSE },
+        { "turns out a folder", SMB2_VERSION_0311, 3, FILE_GENERIC_READ, 0, FILE_ATTRIBUTE_DIRECTORY, FALSE, TRUE },
+        { "link",            SMB2_VERSION_0311, 3, FILE_GENERIC_READ, 0, FILE_ATTRIBUTE_REPARSE_POINT, FALSE, TRUE },
+    };
+    ULONGLONG Handle, Again;
+    ULONG i, Returned;
+
+    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    {
+        Leases();
+        Dialect = Cases[i].Dialect;
+        LeaseOffer = Cases[i].Offer;
+        CreateAttributes = Cases[i].Attributes;
+        HOST_CHECK(OpenAs("dir\\file", Cases[i].Access, SHARE_ALL, FILE_OPEN, Cases[i].Options, &Handle) == SMBC_STATUS_SUCCESS);
+        /* a server that gave a lease leaves the byte-range locks of its holder to the holder */
+        HOST_CHECK_MSG((Asked.Oplock == SMB2_OPLOCK_LEVEL_LEASE) == (Cases[i].Asks), "%s: oplock %x", Cases[i].Name, Asked.Oplock);
+        HOST_CHECK(CloseHandleOf(Handle) == SMBC_STATUS_SUCCESS);
+        HOST_CHECK_MSG(Sent[Close] == !Cases[i].Kept, "%s: %u closes", Cases[i].Name, Sent[Close]);
+        HOST_CHECK_MSG(Only()->OpenCount == 0, "%s: %d opens", Cases[i].Name, (int)Only()->OpenCount);
+        HOST_CHECK(ReadAt(Handle, 0, 10, &Returned) == SMBC_STATUS_FILE_CLOSED);
+        HOST_CHECK(OpenAs("DIR\\File", Cases[i].Access, SHARE_ALL, FILE_OPEN, Cases[i].Options, &Again) == SMBC_STATUS_SUCCESS);
+        HOST_CHECK_MSG(Sent[Create] == 1 + !Cases[i].Kept, "%s: %u creates", Cases[i].Name, Sent[Create]);
+        HOST_CHECK(Again != Handle);
+        HOST_CHECK(ReadAt(Again, 100, 10, &Returned) == SMBC_STATUS_SUCCESS && Returned == 10);
+        HOST_CHECK(CloseHandleOf(Again) == SMBC_STATUS_SUCCESS);
+        Stop();
+    }
+}
+
+/* a kept file answers only for an open the server would have let have the same handle */
+static void TestHeldMatch(void)
+{
+    static const struct { const char *Name; ULONG Access, Share, Disposition, Options; const char *Seen; } Cases[] =
+    {
+        { "the same",       FILE_GENERIC_READ, SHARE_ALL, FILE_OPEN, 0, "" },
+        { "less",           FILE_READ_ATTRIBUTES, SHARE_ALL, FILE_OPEN, 0, "" },
+        { "or create",      FILE_GENERIC_READ, SHARE_ALL, FILE_OPEN_IF, 0, "" },
+        { "for backup",     FILE_GENERIC_READ, SHARE_ALL, FILE_OPEN, FILE_OPEN_FOR_BACKUP_INTENT, "" },
+        { "more rights",    FILE_GENERIC_READ | FILE_EXECUTE, SHARE_ALL, FILE_OPEN, 0, "f " },
+        { "shares less",    FILE_GENERIC_READ, FILE_SHARE_READ, FILE_OPEN, 0, "f " },
+        { "shares nothing", FILE_GENERIC_READ, 0, FILE_OPEN, 0, "-close f " },
+        { "writes",         CHANGE, SHARE_ALL, FILE_OPEN, 0, "-close f " },
+        { "replaces",       FILE_GENERIC_READ, SHARE_ALL, FILE_OVERWRITE_IF, 0, "-close f " },
+        { "deletes",        DELETE, SHARE_ALL, FILE_OPEN, FILE_DELETE_ON_CLOSE, "-close f " },
+        { "wants a folder", FILE_GENERIC_READ, SHARE_ALL, FILE_OPEN, FILE_DIRECTORY_FILE, "f " },
+    };
+    ULONGLONG Handle;
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    {
+        Leases();
+        ReadAndClose("f");
+        Journal[0] = 0;
+        HOST_CHECK(OpenAs("f", Cases[i].Access, Cases[i].Share, Cases[i].Disposition, Cases[i].Options, &Handle) ==
+                   SMBC_STATUS_SUCCESS);
+        HOST_CHECK_MSG(strcmp(Journal, Cases[i].Seen) == 0, "%s: the server saw \"%s\"", Cases[i].Name, Journal);
+        Stop();
+    }
+
+    /* opened for backup, it may not serve somebody who did not ask for that */
+    Leases();
+    HOST_CHECK(OpenAs("f", FILE_GENERIC_READ, SHARE_ALL, FILE_OPEN, FILE_OPEN_FOR_BACKUP_INTENT, &Handle) == SMBC_STATUS_SUCCESS);
+    CloseHandleOf(Handle);
+    Journal[0] = 0;
+    ReadAndClose("f");
+    SAW("f ");
+    ReadAndClose("other");
+    SAW("f other ");
+    Stop();
+
+    /* a kept file that shares nothing goes before anybody else opens it */
+    Leases();
+    HOST_CHECK(OpenAs("f", FILE_GENERIC_READ, 0, FILE_OPEN, 0, &Handle) == SMBC_STATUS_SUCCESS);
+    CloseHandleOf(Handle);
+    ReadAndClose("f");
+    SAW("-other f -close f ");
+    Stop();
+}
+
+/* nothing is kept that would stand in the way of a change made here */
+static void TestHeldChange(void)
+{
+    ULONGLONG Change, Handle, Folder;
+    ULONG Used = 0;
+    struct { SMB2_UPCALL_HEADER Header; WCHAR Text[16]; } Rename = { { 0 } };
+    SMB2_SET_INFO_PARAMS Params = { 0 };
+
+    Leases();
+    HOST_CHECK(OpenAs("f", CHANGE, SHARE_ALL, FILE_OPEN, 0, &Change) == SMBC_STATUS_SUCCESS);
+    ReadAndClose("f");
+    HOST_CHECK(Only()->HeldCount == 0 && Sent[Close] == 1);
+    CloseHandleOf(Change);
+    ReadAndClose("f");
+    HOST_CHECK(Only()->HeldCount == 1 && Sent[Close] == 2);
+    Stop();
+
+    Leases();
+    ReadAndClose("dir\\a");
+    ReadAndClose("dir\\sub\\b");
+    ReadAndClose("dir2\\c");
+    Journal[0] = 0;
+    HOST_CHECK(OpenAs("dir", FILE_LIST_DIRECTORY, SHARE_ALL, FILE_OPEN, FILE_DIRECTORY_FILE, &Handle) == SMBC_STATUS_SUCCESS);
+    SAW("dir ");
+    HOST_CHECK(OpenAs("DIR", DELETE | SYNCHRONIZE, SHARE_ALL, FILE_OPEN, FILE_DIRECTORY_FILE, &Folder) == SMBC_STATUS_SUCCESS);
+    SAW("dir -close -close DIR ");
+    HOST_CHECK(Only()->HeldCount == 1);
+    ReadAndClose("dir\\a");
+    ReadAndClose("dir2\\d");
+    HOST_CHECK(Only()->HeldCount == 2);
+    CloseHandleOf(Folder);
+    ReadAndClose("dir\\a");
+    HOST_CHECK(Only()->HeldCount == 3);
+    Stop();
+
+    /* a reader that was there before the change knows the size from before it; the server breaks no lease for its own key */
+    Leases();
+    First = Reader("f");
+    Second = Reader("dir\\sub\\f");
+    Handle = Reader("other");
+    HOST_CHECK(OpenAs("F", CHANGE, SHARE_ALL, FILE_OPEN, 0, &Change) == SMBC_STATUS_SUCCESS);
+    CloseHandleOf(Change);
+    HOST_CHECK(OpenAs("dir", DELETE | SYNCHRONIZE, SHARE_ALL, FILE_OPEN, FILE_DIRECTORY_FILE, &Folder) == SMBC_STATUS_SUCCESS);
+    CloseHandleOf(Folder);
+    CloseHandleOf(First);
+    CloseHandleOf(Second);
+    HOST_CHECK_MSG(Only()->HeldCount == 0, "%u files from before a change are kept", Only()->HeldCount);
+    CloseHandleOf(Handle);
+    HOST_CHECK(Only()->HeldCount == 1);
+    Stop();
+
+    Leases();
+    ReadAndClose("target");
+    HOST_CHECK(OpenAs("source", DELETE | SYNCHRONIZE, SHARE_ALL, FILE_OPEN, 0, &Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(Only()->HeldCount == 1);
+    Rename.Header.Handle = Handle;
+    Rename.Header.Path.Offset = FIELD_OFFSET(__typeof__(Rename), Text);
+    Rename.Header.Path.Length = 6 * sizeof(WCHAR);
+    for (Used = 0; Used < 6; Used++)
+        Rename.Text[Used] = "target"[Used];
+    Params.FileInformationClass = SMBC_FILE_RENAME_INFORMATION;
+    Params.Flags = SMB2_SET_INFO_FLAG_REPLACE_IF_EXISTS;
+    Journal[0] = 0;
+    HOST_CHECK(SmbcEngineSetInfo(&Rename.Header, &Params) == SMBC_STATUS_SUCCESS);
+    SAW("-close -other ");
+    HOST_CHECK(Only()->HeldCount == 0);
+    Stop();
+
+    Leases();
+    Handle = Reader("f");
+    {
+        SMB2_LOCK_PARAMS Lock = { 0 };
+        SMB2_UPCALL_HEADER Header = { 0 };
+
+        Header.Handle = Handle;
+        HOST_CHECK(SmbcEngineLock(&Header, &Lock) == SMBC_STATUS_SUCCESS);
+    }
+    CloseHandleOf(Handle);
+    HOST_CHECK(Only()->HeldCount == 0 && Sent[Close] == 1);
+    Stop();
+}
+
+/* the server takes the lease back: the file is closed first, and then the server is told */
+static void TestHeldBreak(void)
+{
+    uint8_t Key[16], Another[16] = { 1, 2, 3 };
+    ULONGLONG Handle;
+
+    Leases();
+    Handle = Reader("f");
+    memcpy(Key, Asked.LeaseKey, 16);
+    HOST_CHECK(Asked.LeaseState == 3);
+    ReadAndClose("F");
+    HOST_CHECK(memcmp(Key, Asked.LeaseKey, 16) == 0);
+    HOST_CHECK(Only()->HeldCount == 1);
+    ReadAndClose("g");
+    HOST_CHECK(memcmp(Key, Asked.LeaseKey, 16) != 0 && Only()->HeldCount == 2);
+    Journal[0] = 0;
+    Break(Another, 3, 1, TRUE);
+    SAW("-answer ");
+    HOST_CHECK(Only()->HeldCount == 2);
+    Journal[0] = 0;
+    Break(Key, 3, 1, TRUE);
+    SAW("-close -answer ");
+    HOST_CHECK(Only()->HeldCount == 1);
+    HOST_CHECK(Acknowledged.lease_state == 1 && Acknowledged.flags == 0 && memcmp(Acknowledged.lease_key, Key, 16) == 0);
+    Journal[0] = 0;
+    CloseHandleOf(Handle);
+    SAW("-close ");
+    HOST_CHECK(Only()->HeldCount == 1);
+    ReadAndClose("f");
+    HOST_CHECK(Only()->HeldCount == 2);
+    Journal[0] = 0;
+    Break(Key, 1, 0, FALSE);
+    SAW("-close ");
+    Stop();
+}
+
+static NTSTATUS LockAs(ULONGLONG Handle, ULONGLONG Offset, ULONGLONG Length, ULONG Flags)
+{
+    SMB2_LOCK_PARAMS Lock = { 0 };
+    SMB2_UPCALL_HEADER Header = { 0 };
+
+    Header.Handle = Handle;
+    Lock.ByteOffset.QuadPart = Offset;
+    Lock.Length = Length;
+    Lock.Flags = Flags;
+    return SmbcEngineLock(&Header, &Lock);
+}
+
+/* the server does not look at the locks of the holder of a read lease, and every open of a file here has the same lease */
+static void TestLocks(void)
+{
+    static const struct { ULONGLONG Offset; ULONG Length; BOOL Free; } Reads[] =
+    {
+        { 100, 16, FALSE }, { 90, 11, FALSE }, { 115, 1, FALSE }, { 90, 50, FALSE }, { 104, 4, FALSE },
+        { 90, 10, TRUE }, { 116, 10, TRUE }, { 0, 1, TRUE },
+    };
+    struct { SMB2_UPCALL_HEADER Header; SMB2_LOCK_ELEMENT Elements[2]; } List = { { 0 } };
+    SMB2_LOCK_PARAMS Params = { 0 };
+    ULONGLONG Another;
+    NTSTATUS Status;
+    ULONG i, Returned;
+
+    Leases();
+    First = Reader("f");
+    Second = Reader("F");
+    Another = Reader("g");
+    HOST_CHECK(LockAs(First, 100, 16, SMB2_LOCK_FLAG_EXCLUSIVE) == SMBC_STATUS_SUCCESS);
+    for (i = 0; i < ARRAYSIZE(Reads); i++)
+    {
+        Status = ReadAt(Second, Reads[i].Offset, Reads[i].Length, &Returned);
+        HOST_CHECK_MSG(Status == (Reads[i].Free ? SMBC_STATUS_SUCCESS : SMBC_STATUS_FILE_LOCK_CONFLICT) &&
+                       Returned == (Reads[i].Free ? Reads[i].Length : 0), "read %u: %x, %u bytes", i, (unsigned)Status, Returned);
+        HOST_CHECK(ReadAt(First, Reads[i].Offset, Reads[i].Length, &Returned) == SMBC_STATUS_SUCCESS);
+        HOST_CHECK(ReadAt(Another, Reads[i].Offset, Reads[i].Length, &Returned) == SMBC_STATUS_SUCCESS);
+    }
+    HOST_CHECK(ReadAt(Second, 100, 0, &Returned) == SMBC_STATUS_SUCCESS);
+
+    /* a lock the server refused is none, and neither is one that another range's unlock leaves */
+    Answers[Other] = (int)(NTSTATUS)0xC0000055;
+    HOST_CHECK(LockAs(First, 300, 16, SMB2_LOCK_FLAG_EXCLUSIVE) == (NTSTATUS)0xC0000055);
+    Answers[Other] = (int)0xC0000055;
+    HOST_CHECK(LockAs(First, 100, 16, SMB2_LOCK_FLAG_UNLOCK) == (NTSTATUS)0xC0000055);
+    Answers[Other] = 0;
+    HOST_CHECK(ReadAt(Second, 300, 16, &Returned) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(ReadAt(Second, 100, 16, &Returned) == SMBC_STATUS_FILE_LOCK_CONFLICT);
+    HOST_CHECK(LockAs(First, 100, 16, SMB2_LOCK_FLAG_UNLOCK) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(ReadAt(Second, 100, 16, &Returned) == SMBC_STATUS_SUCCESS);
+
+    HOST_CHECK(LockAs(First, 100, 16, SMB2_LOCK_FLAG_SHARED) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(ReadAt(Second, 100, 16, &Returned) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(LockAs(First, 100, 16, SMB2_LOCK_FLAG_UNLOCK) == SMBC_STATUS_SUCCESS);
+
+    /* to the end of everything, and no bytes at all, which a read may not go across */
+    HOST_CHECK(LockAs(First, 200, ~0ull, SMB2_LOCK_FLAG_EXCLUSIVE) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(ReadAt(Second, 5000, 16, &Returned) == SMBC_STATUS_FILE_LOCK_CONFLICT);
+    HOST_CHECK(ReadAt(Second, 199, 1, &Returned) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(LockAs(First, 200, ~0ull, SMB2_LOCK_FLAG_UNLOCK) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(LockAs(First, 200, 0, SMB2_LOCK_FLAG_EXCLUSIVE) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(ReadAt(Second, 190, 20, &Returned) == SMBC_STATUS_FILE_LOCK_CONFLICT);
+    HOST_CHECK(ReadAt(Second, 190, 10, &Returned) == SMBC_STATUS_SUCCESS && ReadAt(Second, 200, 10, &Returned) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(LockAs(First, 200, 0, SMB2_LOCK_FLAG_UNLOCK) == SMBC_STATUS_SUCCESS);
+
+    /* the list of an unlock of everything */
+    HOST_CHECK(LockAs(First, 10, 5, SMB2_LOCK_FLAG_EXCLUSIVE) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(LockAs(First, 20, 5, SMB2_LOCK_FLAG_EXCLUSIVE) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(LockAs(First, 30, 5, SMB2_LOCK_FLAG_EXCLUSIVE) == SMBC_STATUS_SUCCESS);
+    List.Elements[0].Offset = 10;
+    List.Elements[1].Offset = 30;
+    List.Elements[0].Length = List.Elements[1].Length = 5;
+    List.Elements[0].Flags = List.Elements[1].Flags = SMB2_LOCK_FLAG_UNLOCK;
+    List.Header.Handle = First;
+    List.Header.Data.Offset = FIELD_OFFSET(__typeof__(List), Elements);
+    List.Header.Data.Length = sizeof(List.Elements);
+    Params.Count = 2;
+    HOST_CHECK(SmbcEngineLock(&List.Header, &Params) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(ReadAt(Second, 10, 5, &Returned) == SMBC_STATUS_SUCCESS && ReadAt(Second, 30, 5, &Returned) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(ReadAt(Second, 20, 5, &Returned) == SMBC_STATUS_FILE_LOCK_CONFLICT);
+    CloseHandleOf(First);
+    HOST_CHECK(ReadAt(Second, 20, 5, &Returned) == SMBC_STATUS_SUCCESS);
+    Stop();
+}
+
+static VOID OpenMeanwhile(VOID) { ReadAndClose("meanwhile"); }
+
+static void TestHeldEnd(void)
+{
+    char Name[16];
+    ULONG i;
+
+    Leases();
+    ReadAndClose("f");
+    Clock += SMBC_HELD_MS - 1;
+    ReadAndClose("f");
+    HOST_CHECK(Sent[Create] == 1);
+    Clock += SMBC_HELD_MS;
+    ReadAndClose("f");
+    HOST_CHECK_MSG(Sent[Create] == 2, "a file is kept too long: %u", Sent[Create]);
+    Clock += SMBC_HELD_MS;
+    Quiet = 2;
+    Expired = 0;
+    Sent[Close] = 0;
+    EnterCriticalSection(&Only()->Lock);
+    SmbcHeldExpire(Only());
+    LeaveCriticalSection(&Only()->Lock);
+    HOST_CHECK_MSG(Only()->Held == NULL && Sent[Close] == 2, "%u closes", Sent[Close]);
+    Quiet = 0;
+    Stop();
+
+    Leases();
+    ReadAndClose("f");
+    DropAll("the cable is out");
+    HOST_CHECK(Only()->Held == NULL);
+    ReadAndClose("f");
+    HOST_CHECK(Sent[Create] == 2 && Sent[Close] == 0);
+    Stop();
+
+    Leases();
+    for (i = 0; i < SMBC_HELD_MAX + 5; i++)
+    {
+        snprintf(Name, sizeof(Name), "f%u", i);
+        ReadAndClose(Name);
+    }
+    HOST_CHECK(Only()->HeldCount == SMBC_HELD_MAX && Sent[Close] == 5);
+    ReadAndClose("f5");
+    HOST_CHECK(Sent[Create] == SMBC_HELD_MAX + 5);
+    ReadAndClose("f4");
+    HOST_CHECK(Sent[Create] == SMBC_HELD_MAX + 6);
+    Stop();
+
+    /* the key belongs to a file that has another name now */
+    Leases();
+    LeaseRefused = TRUE;
+    ReadAndClose("f");
+    HOST_CHECK(Sent[Create] == 2 && Sent[Close] == 1 && Asked.Oplock == SMB2_OPLOCK_LEVEL_NONE);
+    Stop();
+
+    /* the share goes away under a kept file */
+    Leases();
+    ReadAndClose("f");
+    Answers[Create] = (int)SMBC_STATUS_NETWORK_NAME_DELETED;
+    ReadAndClose("g");
+    HOST_CHECK(Only()->HeldCount == 1 && Sent[TreeConnect] == 2);
+    ReadAndClose("f");
+    HOST_CHECK(Sent[Create] == 4);
+    Stop();
+
+    Leases();
+    Meanwhile = OpenMeanwhile;
+    ReadAndClose("f");
+    HOST_CHECK(Only()->HeldCount == 2);
+    Stop();
+}
+
+/* ---- files that are not there ---- */
+
+static const char *Listed[] = { "dir", "dir\\prog.exe", "dir\\Data.TXT", "dir\\later.dll", "dir\\x~1.txt", "dir\\caf\xC3\xA9", NULL };
+static UCHAR Page[64 * 1024];
+static ULONG Pages, PageAt;
+static VOID (*WhileListing)(VOID);
+
+static ULONG NameEntry(ULONG At, const char *Name, BOOL Last)
+{
+    SMBC_NAME_ENTRY *Entry = (SMBC_NAME_ENTRY *)(Page + At);
+    ULONG Length = (ULONG)strlen(Name), i, Size = (FIELD_OFFSET(SMBC_NAME_ENTRY, FileName) + Length * 2 + 7) & ~7u;
+
+    Entry->FileNameLength = Length * 2;
+    for (i = 0; i < Length; i++)
+        Entry->FileName[i] = Name[i];
+    Entry->NextEntryOffset = Last ? 0 : Size;
+    return Last ? FIELD_OFFSET(SMBC_NAME_ENTRY, FileName) + Length * 2 : Size;
+}
+
+static VOID ListFolder(struct smb2_pdu *Query, struct smb2_query_directory_reply *Reply)
+{
+    ULONG Used;
+
+    HOST_CHECK(Query->Class == 12 && Query->Flags == 0);
+    if (PageAt == Pages)
+    {
+        PageAt = 0;
+        Answers[Directory] = 0;
+        Reply->output_buffer_length = 0;
+        return;
+    }
+    RtlZeroMemory(Page, sizeof(Page));
+    if (PageAt == 0)
+    {
+        Used = NameEntry(0, ".", FALSE);
+        Used += NameEntry(Used, "prog.exe", FALSE);
+        Used += NameEntry(Used, "Data.TXT", TRUE);
+    }
+    else
+        Used = NameEntry(0, "later.dll", TRUE);
+    if (++PageAt == Pages)
+        Answers[Directory] = (int)SMBC_STATUS_NO_MORE_FILES;
+    Reply->output_buffer = Page;
+    Reply->output_buffer_length = Used;
+    if (WhileListing != NULL)
+        WhileListing();
+}
+
+static NTSTATUS Look(const char *Path)
+{
+    ULONGLONG Handle;
+    NTSTATUS Status = OpenAs(Path, FILE_READ_ATTRIBUTES, SHARE_ALL, FILE_OPEN, 0, &Handle);
+
+    if (Status == SMBC_STATUS_SUCCESS)
+        CloseHandleOf(Handle);
+    return Status;
+}
+
+#define GONE SMBC_STATUS_OBJECT_NAME_NOT_FOUND
+
+static void Names(ULONG Count)
+{
+    Start();
+    Files = Listed;
+    DirectoryAnswer = ListFolder;
+    Pages = Count;
+    PageAt = 0;
+    WhileListing = NULL;
+}
+
+static void TestNames(void)
+{
+    static const char *const Asking[] = { "dir\\pr\xC3\xB6g.dll", "dir\\prog~1.dll", "dir\\prog.", "dir\\prog ", "dir\\p.dll:s",
+                                          "dir\\@GMT-2026.12.22-09.00.00" };
+    ULONGLONG Handle;
+    ULONG i;
+
+    Names(2);
+    HOST_CHECK(Look("dir\\a.dll") == GONE);
+    SAW("-other dir\\a.dll ");
+    HOST_CHECK(Look("dir\\b.dll") == GONE);
+    SAW("-other dir\\a.dll dir\\b.dll dir -list -list -list -close ");
+    Journal[0] = 0;
+    HOST_CHECK(Look("dir\\c.dll") == GONE && Look("DIR\\a.dll") == GONE && Look("dir\\dat") == GONE);
+    SAW("");
+    HOST_CHECK(Look("dir\\PROG.exe") == SMBC_STATUS_SUCCESS && Look("dir\\data.txt") == SMBC_STATUS_SUCCESS &&
+               Look("dir\\later.dll") == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(Sent[Create] == 6);
+    for (i = 0; i < ARRAYSIZE(Asking); i++)
+    {
+        Sent[Create] = 0;
+        Look(Asking[i]);
+        HOST_CHECK_MSG(Sent[Create] == 1, "%s: %u", Asking[i], Sent[Create]);
+    }
+    Sent[Create] = 0;
+    HOST_CHECK(Look("dir2\\c.dll") == GONE && Look("c.dll") == GONE && Look("dir\\sub\\c.dll") == GONE);
+    HOST_CHECK(Sent[Create] == 3);
+    /* a program that makes the file is not told that it is missing */
+    Sent[Create] = 0;
+    CreateAction = FILE_CREATED;
+    Files = NULL;
+    HOST_CHECK(OpenAs("dir\\c.dll", CHANGE, SHARE_ALL, FILE_OPEN_IF, 0, &Handle) == SMBC_STATUS_SUCCESS && Sent[Create] == 1);
+    CreateAction = FILE_OPENED;
+    HOST_CHECK(Look("dir\\c.dll") == SMBC_STATUS_SUCCESS && Sent[Create] == 2);
+    Stop();
+
+    Names(1);
+    Look("dir\\a.dll");
+    Look("dir\\b.dll");
+    Clock += SMBC_NAMES_MS;
+    Sent[Create] = 0;
+    HOST_CHECK(Look("dir\\a.dll") == GONE && Sent[Create] == 1);
+    Stop();
+}
+
+static VOID MakeFile(VOID)
+{
+    ULONGLONG Handle;
+
+    CreateAction = FILE_CREATED;
+    Files = NULL;
+    HOST_CHECK(OpenAs("dir\\new.txt", CHANGE, SHARE_ALL, FILE_CREATE, 0, &Handle) == SMBC_STATUS_SUCCESS);
+    CreateAction = FILE_OPENED;
+}
+
+static VOID MakeSoon(VOID) { WhileListing = NULL; Meanwhile = MakeFile; }
+
+static VOID ListBroken(struct smb2_pdu *Query, struct smb2_query_directory_reply *Reply)
+{
+    static const ULONG Bad[][3] = { { 0, 0, 0xFFFFFFF0 }, { 4, 0, 2 }, { 0x7FFFFFF8, 0, 2 }, { 0, 0, 6 } };
+
+    RtlZeroMemory(Page, sizeof(Page));
+    memcpy(Page, Bad[PageAt], sizeof(Bad[0]));
+    Reply->output_buffer = Page;
+    Reply->output_buffer_length = 14;
+}
+
+static VOID ListEndless(struct smb2_pdu *Query, struct smb2_query_directory_reply *Reply)
+{
+    ULONG Used = 0;
+
+    RtlZeroMemory(Page, sizeof(Page));
+    while (Used < sizeof(Page) - 64)
+        Used += NameEntry(Used, "name", FALSE);
+    Used += NameEntry(Used, "name", TRUE);
+    Reply->output_buffer = Page;
+    Reply->output_buffer_length = Used;
+}
+
+static void TestNamesWrong(void)
+{
+    ULONG i;
+
+    /* a file that is made while the list is read is not in it */
+    Names(2);
+    WhileListing = MakeSoon;
+    Look("dir\\a.dll");
+    Look("dir\\b.dll");
+    HOST_CHECK(Sent[Directory] == 3 && Only()->Names == NULL);
+    HOST_CHECK(Look("dir\\new.txt") == SMBC_STATUS_SUCCESS);
+    Stop();
+
+    /* a folder that may not be listed is asked for its list once */
+    Names(1);
+    Answers[Directory] = (int)SMBC_STATUS_ACCESS_DENIED;
+    Look("dir\\a.dll");
+    Look("dir\\b.dll");
+    HOST_CHECK(Sent[Directory] == 1 && Sent[Close] == 1);
+    HOST_CHECK(Look("dir\\c.dll") == GONE && Sent[Directory] == 1 && Sent[Create] == 4);
+    Stop();
+
+    for (i = 0; i < 4; i++)
+    {
+        Names(1);
+        DirectoryAnswer = ListBroken;
+        PageAt = i;
+        Look("dir\\a.dll");
+        Look("dir\\b.dll");
+        HOST_CHECK_MSG(Sent[Directory] == 1 && !Only()->Names->Listed, "broken list %u was used", i);
+        Stop();
+    }
+
+    Names(1);
+    DirectoryAnswer = ListEndless;
+    Look("dir\\a.dll");
+    Look("dir\\b.dll");
+    HOST_CHECK(Sent[Directory] == SMBC_NAMES_MAX / SMBC_NAMES_REPLY + 1 && !Only()->Names->Listed && Sent[Close] == 1);
+    Stop();
+
+    /* the folders do not pile up */
+    Names(1);
+    for (i = 0; i < 3 * SMBC_NAMES_FOLDERS; i++)
+    {
+        char Path[32];
+        PSMBC_NAMES Folder;
+        ULONG Count = 0;
+
+        snprintf(Path, sizeof(Path), "d%u\\a", i);
+        Look(Path);
+        for (Folder = Only()->Names; Folder != NULL; Folder = Folder->Next)
+            Count++;
+        HOST_CHECK(Count == min(i + 1, SMBC_NAMES_FOLDERS));
+    }
+    Stop();
+}
+
 int main(void)
 {
+    TestHeldReopen();
+    TestHeldMatch();
+    TestHeldChange();
+    TestHeldBreak();
+    TestHeldEnd();
+    TestLocks();
+    TestNames();
+    TestNamesWrong();
     TestDrive();
     TestIdle();
     TestWatch();

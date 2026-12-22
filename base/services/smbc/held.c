@@ -1,0 +1,363 @@
+/*
+ * PROJECT:     LiberNT SMB client engine
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Files that their owner closed and the server keeps open under a lease, for the next open of them
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+#include <winsock2.h>
+#include <windows.h>
+#include <winternl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+
+#undef FILE_DEVICE_CD_ROM
+#undef FILE_DEVICE_DISK
+
+#include <smb2/smb2.h>
+#include <smb2/libsmb2.h>
+#include <smb2/libsmb2-raw.h>
+#include <smb2/smb2-errors.h>
+
+#include "smbc.h"
+#include "pipeline.h"
+#include "cache.h"
+
+/* MS-SMB2 2.2.23.2 */
+#define SMB2_NOTIFY_BREAK_LEASE_FLAG_ACK_REQUIRED 0x01
+
+#define SMBC_READ_ACCESS (FILE_READ_DATA | FILE_READ_EA | FILE_READ_ATTRIBUTES | FILE_EXECUTE | READ_CONTROL | SYNCHRONIZE)
+
+/* what an option changes for a file that exists and is read: nothing */
+#define SMBC_PLAIN_OPTIONS (FILE_SEQUENTIAL_ONLY | FILE_NO_INTERMEDIATE_BUFFERING | FILE_SYNCHRONOUS_IO_ALERT | \
+                            FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_COMPLETE_IF_OPLOCKED | \
+                            FILE_RANDOM_ACCESS | FILE_OPEN_REPARSE_POINT | FILE_WRITE_THROUGH)
+
+static BOOL
+SmbcSamePath(PCSTR First, PCSTR Second, size_t Length)
+{
+    return _strnicmp(First, Second, Length) == 0;
+}
+
+static ACCESS_MASK
+SmbcSpecificAccess(ACCESS_MASK Access)
+{
+    if (Access & GENERIC_READ)
+        Access |= FILE_GENERIC_READ;
+    if (Access & GENERIC_EXECUTE)
+        Access |= FILE_GENERIC_EXECUTE;
+    return Access & ~(GENERIC_READ | GENERIC_EXECUTE);
+}
+
+static BOOL
+SmbcOnlyReads(const SMB2_CREATE_PARAMS *Params)
+{
+    return (SmbcSpecificAccess(Params->DesiredAccess) & ~SMBC_READ_ACCESS) == 0 &&
+           (Params->CreateDisposition == FILE_OPEN || Params->CreateDisposition == FILE_OPEN_IF) &&
+           (Params->CreateOptions & ~(SMBC_PLAIN_OPTIONS | FILE_OPEN_FOR_BACKUP_INTENT)) == 0;
+}
+
+/* an open that can change the file, or for a folder what is below it */
+BOOL
+SmbcMayChange(const SMB2_CREATE_PARAMS *Params)
+{
+    return (SmbcSpecificAccess(Params->DesiredAccess) & ~SMBC_READ_ACCESS) != 0 ||
+           (Params->CreateDisposition != FILE_OPEN && Params->CreateDisposition != FILE_OPEN_IF) ||
+           (Params->CreateOptions & FILE_DELETE_ON_CLOSE) != 0;
+}
+
+/* Path is Above, or below it */
+BOOL
+SmbcPathBelow(PCSTR Path, PCSTR Above)
+{
+    size_t Length = strlen(Above);
+
+    return Length == 0 || (_strnicmp(Path, Above, Length) == 0 && (Path[Length] == 0 || Path[Length] == '\\'));
+}
+
+static uint64_t
+SmbcHash(uint64_t Hash, const void *Data, size_t Length)
+{
+    const UCHAR *Bytes = Data;
+    size_t i;
+
+    for (i = 0; i < Length; i++)
+        Hash = (Hash ^ (Bytes[i] >= 'A' && Bytes[i] <= 'Z' ? Bytes[i] | 0x20 : Bytes[i])) * 0x100000001B3ull;
+    return Hash;
+}
+
+/* every open of a file on this connection names the same key, or its leases would break each other */
+VOID
+SmbcLeaseKey(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, PUCHAR Key)
+{
+    uint64_t Halves[2] = { 0xCBF29CE484222325ull, 0x84222325CBF29CE4ull };
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Halves); i++)
+    {
+        Halves[i] = SmbcHash(Halves[i], &Session->Id, sizeof(Session->Id));
+        Halves[i] = SmbcHash(Halves[i], Share, (wcslen(Share) + 1) * sizeof(WCHAR));
+        Halves[i] = SmbcHash(Halves[i], Path, strlen(Path));
+    }
+    memcpy(Key, Halves, sizeof(Halves));
+}
+
+BOOL
+SmbcLeaseWanted(PSMBC_SESSION Session, const SMB2_CREATE_PARAMS *Params, PCSTR Path)
+{
+    return Path[0] != 0 && SmbcOnlyReads(Params) &&
+           smb2_get_dialect(Session->Ctx) >= SMB2_VERSION_0210;
+}
+
+/* the state of the lease in the contexts of the reply (MS-SMB2 2.2.14.2.10), or none */
+ULONG
+SmbcLeaseGranted(const struct smb2_create_reply *Reply, const UCHAR *Key)
+{
+    const UCHAR *Context = Reply->create_context;
+    ULONG Left = Reply->create_context_length, Next;
+
+    if (Reply->oplock_level != SMB2_OPLOCK_LEVEL_LEASE || Context == NULL)
+        return SMB2_LEASE_NONE;
+    while (Left >= 16)
+    {
+        USHORT Name = *(const USHORT UNALIGNED *)(Context + 4), NameLength = *(const USHORT UNALIGNED *)(Context + 6);
+        USHORT Data = *(const USHORT UNALIGNED *)(Context + 10);
+        ULONG DataLength = *(const ULONG UNALIGNED *)(Context + 12);
+
+        if (NameLength == 4 && Name <= Left - 4 && memcmp(Context + Name, "RqLs", 4) == 0 && Data <= Left &&
+            DataLength >= 32 && DataLength <= Left - Data && memcmp(Context + Data, Key, SMB2_LEASE_KEY_SIZE) == 0)
+            return *(const ULONG UNALIGNED *)(Context + Data + 16);
+        Next = *(const ULONG UNALIGNED *)Context;
+        if (Next < 16 || Next > Left)
+            break;
+        Context += Next;
+        Left -= Next;
+    }
+    return SMB2_LEASE_NONE;
+}
+
+static VOID
+SmbcHeldAnswered(struct smb2_context *Ctx, int Status, void *Data, void *Context)
+{
+    UNREFERENCED_PARAMETER(Ctx);
+    UNREFERENCED_PARAMETER(Status);
+    UNREFERENCED_PARAMETER(Data);
+    UNREFERENCED_PARAMETER(Context);
+}
+
+static VOID
+SmbcHeldFree(PSMBC_SESSION Session, PSMBC_HELD Held)
+{
+    PSMBC_HELD *Link = &Session->Held;
+
+    while (*Link != Held)
+    {
+        assert(*Link != NULL);
+        Link = &(*Link)->Next;
+    }
+    *Link = Held->Next;
+    assert(Session->HeldCount != 0);
+    Session->HeldCount--;
+    free(Held->Path);
+    free(Held->Share);
+    free(Held);
+}
+
+/* nobody waits for the answer; what the caller asks of the server next comes after it on the connection */
+static VOID
+SmbcHeldClose(PSMBC_SESSION Session, PSMBC_HELD Held)
+{
+    struct smb2_close_request Request;
+    struct smb2_pdu *Pdu;
+
+    if (Session->Connected && smb2_select_tree_id(Session->Ctx, Held->TreeId) == 0)
+    {
+        RtlZeroMemory(&Request, sizeof(Request));
+        memcpy(Request.file_id, Held->FileId, sizeof(Request.file_id));
+        Pdu = smb2_cmd_close_async(Session->Ctx, &Request, SmbcHeldAnswered, NULL);
+        if (Pdu != NULL)
+            smb2_queue_pdu(Session->Ctx, Pdu);
+    }
+    SmbcHeldFree(Session, Held);
+}
+
+BOOL
+SmbcHeldKeep(PSMBC_OPEN Open)
+{
+    PSMBC_SESSION Session = Open->Session;
+    PSMBC_HELD Held, Oldest;
+
+    if (!Open->Leased || Open->Changed || Open->Locked || Open->IsDirectory || !SmbcOnlyReads(&Open->Params) ||
+        Open->Generation != Session->Generation || !Session->Connected ||
+        (Open->Create.FileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+        SmbcOpensMayChange(Session, Open->Share, Open->Path))
+        return FALSE;
+    Held = calloc(1, sizeof(*Held));
+    if (Held == NULL)
+        return FALSE;
+    Held->Path = _strdup(Open->Path);
+    Held->Share = _wcsdup(Open->Share);
+    if (Held->Path == NULL || Held->Share == NULL)
+    {
+        free(Held->Path);
+        free(Held->Share);
+        free(Held);
+        return FALSE;
+    }
+    Held->TreeId = Open->TreeId;
+    memcpy(Held->FileId, Open->FileId, sizeof(Held->FileId));
+    memcpy(Held->LeaseKey, Open->LeaseKey, sizeof(Held->LeaseKey));
+    Held->Params = Open->Params;
+    Held->Create = Open->Create;
+    Held->CreatedAt = Open->CreatedAt;
+    Held->Until = GetTickCount64() + SMBC_HELD_MS;
+    Held->Next = Session->Held;
+    Session->Held = Held;
+    if (++Session->HeldCount > SMBC_HELD_MAX)
+    {
+        for (Oldest = Held; Oldest->Next != NULL; Oldest = Oldest->Next)
+            ;
+        SmbcHeldClose(Session, Oldest);
+        SmbcConnectionFlush(Session);
+    }
+    return TRUE;
+}
+
+/* a file the server still holds open the way the caller wants it opened */
+BOOL
+SmbcHeldTake(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CREATE_PARAMS *Params, PSMBC_HELD Taken)
+{
+    ACCESS_MASK Wanted = SmbcSpecificAccess(Params->DesiredAccess);
+    PSMBC_HELD Held;
+
+    if (!SmbcOnlyReads(Params))
+        return FALSE;
+    for (Held = Session->Held; Held != NULL; Held = Held->Next)
+        if (GetTickCount64() < Held->Until && (Wanted & ~SmbcSpecificAccess(Held->Params.DesiredAccess)) == 0 &&
+            Held->Params.ShareAccess == Params->ShareAccess &&
+            (Held->Params.CreateOptions & ~Params->CreateOptions & FILE_OPEN_FOR_BACKUP_INTENT) == 0 &&
+            strlen(Held->Path) == strlen(Path) && SmbcSamePath(Held->Path, Path, strlen(Path)) &&
+            _wcsicmp(Held->Share, Share) == 0)
+        {
+            *Taken = *Held;
+            Taken->Next = NULL;
+            Taken->Path = NULL;
+            Taken->Share = NULL;
+            SmbcHeldFree(Session, Held);
+            return TRUE;
+        }
+    return FALSE;
+}
+
+static BOOL
+SmbcSharingAllows(ACCESS_MASK Access, ULONG Share)
+{
+    return !((Access & (FILE_READ_DATA | FILE_EXECUTE)) && !(Share & FILE_SHARE_READ)) &&
+           !((Access & (FILE_WRITE_DATA | FILE_APPEND_DATA)) && !(Share & FILE_SHARE_WRITE)) &&
+           !((Access & DELETE) && !(Share & FILE_SHARE_DELETE));
+}
+
+/* The caller is about to open Path on the server: a file that nobody has open here must not stand in its way. An open
+ * that can change a folder may move or delete everything below it. */
+VOID
+SmbcHeldYield(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CREATE_PARAMS *Params)
+{
+    ACCESS_MASK Wanted = SmbcSpecificAccess(Params->DesiredAccess);
+    BOOL Change = SmbcMayChange(Params);
+    PSMBC_HELD Held, Next;
+
+    if (Change)
+        SmbcOpensChange(Session, Share, Path);
+    for (Held = Session->Held; Held != NULL; Held = Next)
+    {
+        Next = Held->Next;
+        if (_wcsicmp(Held->Share, Share) != 0 || !SmbcPathBelow(Held->Path, Path))
+            continue;
+        if (Change || (strlen(Held->Path) == strlen(Path) &&
+                       (!SmbcSharingAllows(Wanted, Held->Params.ShareAccess) ||
+                        !SmbcSharingAllows(SmbcSpecificAccess(Held->Params.DesiredAccess), Params->ShareAccess))))
+            SmbcHeldClose(Session, Held);
+    }
+}
+
+VOID
+SmbcHeldExpire(PSMBC_SESSION Session)
+{
+    PSMBC_HELD Held, Next;
+    BOOL Closed = FALSE;
+
+    for (Held = Session->Held; Held != NULL; Held = Next)
+    {
+        Next = Held->Next;
+        if (GetTickCount64() >= Held->Until)
+        {
+            SmbcHeldClose(Session, Held);
+            Closed = TRUE;
+        }
+    }
+    if (Closed)
+        SmbcConnectionFlush(Session);
+}
+
+VOID
+SmbcHeldCloseAll(PSMBC_SESSION Session)
+{
+    while (Session->Held != NULL)
+        SmbcHeldClose(Session, Session->Held);
+}
+
+/* the server closed them itself: with the connection (no TreeId), or with the share */
+VOID
+SmbcHeldForget(PSMBC_SESSION Session, const UINT32 *TreeId)
+{
+    PSMBC_HELD Held, Next;
+
+    for (Held = Session->Held; Held != NULL; Held = Next)
+    {
+        Next = Held->Next;
+        if (TreeId == NULL || Held->TreeId == *TreeId)
+            SmbcHeldFree(Session, Held);
+    }
+    assert(TreeId != NULL || Session->HeldCount == 0);
+}
+
+/* Somebody else wants the file: what nobody uses here is closed, and only then the server gets its answer. The reader
+ * thread calls this with the session's lock held. */
+VOID
+SmbcLeaseBroken(struct smb2_context *Ctx, int Status, struct smb2_oplock_or_lease_break_reply *Break,
+                uint8_t *Level, uint32_t *State)
+{
+    PSMBC_SESSION Session = smb2_get_opaque(Ctx);
+    struct smb2_lease_break_acknowledgement Answer;
+    struct smb2_pdu *Pdu;
+    PSMBC_HELD Held, Next;
+    UINT32 TreeId = 0;
+
+    *Level = SMB2_OPLOCK_LEVEL_NONE;
+    *State = SMB2_LEASE_STATE_NO_AUTO_ACK;
+    if (Status != SMBC_STATUS_SUCCESS || Break == NULL || Break->break_type != SMB2_BREAK_TYPE_LEASE_NOTIFICATION ||
+        Session == NULL)
+        return;
+    for (Held = Session->Held; Held != NULL; Held = Next)
+    {
+        Next = Held->Next;
+        if (memcmp(Held->LeaseKey, Break->lock.lease.lease_key, sizeof(Held->LeaseKey)) == 0)
+        {
+            TreeId = Held->TreeId;
+            SmbcHeldClose(Session, Held);
+        }
+    }
+    SmbcOpensUnlease(Session, Break->lock.lease.lease_key, &TreeId);
+    if (!(Break->lock.lease.flags & SMB2_NOTIFY_BREAK_LEASE_FLAG_ACK_REQUIRED))
+        return;
+    RtlZeroMemory(&Answer, sizeof(Answer));
+    memcpy(Answer.lease_key, Break->lock.lease.lease_key, sizeof(Answer.lease_key));
+    Answer.lease_state = Break->lock.lease.new_lease_state;
+    if (TreeId != 0)
+        smb2_select_tree_id(Ctx, TreeId);
+    Pdu = smb2_cmd_lease_break_async(Ctx, &Answer, SmbcHeldAnswered, NULL);
+    if (Pdu != NULL)
+        smb2_queue_pdu(Ctx, Pdu);
+}

@@ -13,6 +13,8 @@
 
 #include "smbc.h"
 #include "pipeline.h"
+#include "cache.h"
+#include "mrxsmb_write.h"
 
 #define SMBC_OPEN_BUCKETS 256
 
@@ -72,6 +74,7 @@ SmbcSessionRelease(PSMBC_SESSION Session)
     assert(Session->ReadAheads.Flink == &Session->ReadAheads);
     assert(!Session->Listed);
     assert(Session->Ctx == NULL);
+    assert(Session->Held == NULL && Session->HeldCount == 0 && Session->Names == NULL);
     assert(Session->OpenCount == 0);
     DeleteCriticalSection(&Session->Lock);
     free(Session->Trees);
@@ -216,6 +219,85 @@ SmbcOpenAcquire(ULONGLONG Id)
     return Open;
 }
 
+/* ---- byte-range locks: a server that gave a read lease does not hold the reads of its holder against the holder's own
+ * locks (checking them is then the client's work), and all opens of a file on a session have one lease ---- */
+
+VOID
+SmbcOpenLocksFree(PSMBC_LOCK Locks)
+{
+    while (Locks != NULL)
+    {
+        PSMBC_LOCK Next = Locks->Next;
+
+        free(Locks);
+        Locks = Next;
+    }
+}
+
+/* the server did what the elements say */
+VOID
+SmbcOpenLocksDone(PSMBC_OPEN Open, const SMB2_LOCK_ELEMENT *Elements, ULONG Count, PSMBC_LOCK *Spare)
+{
+    PSMBC_LOCK Lock, *Link;
+    ULONG i;
+
+    EnterCriticalSection(&g_TablesLock);
+    for (i = 0; i < Count; i++)
+    {
+        if (Elements[i].Flags & SMB2_LOCK_FLAG_UNLOCK)
+        {
+            for (Link = &Open->Locks; *Link != NULL; Link = &(*Link)->Next)
+                if ((*Link)->Offset == Elements[i].Offset && (*Link)->Length == Elements[i].Length)
+                {
+                    Lock = *Link;
+                    *Link = Lock->Next;
+                    free(Lock);
+                    break;
+                }
+            continue;
+        }
+        Lock = *Spare;
+        if (Lock == NULL)
+            break;
+        *Spare = Lock->Next;
+        Lock->Offset = Elements[i].Offset;
+        Lock->Length = Elements[i].Length;
+        Lock->Exclusive = (Elements[i].Flags & SMB2_LOCK_FLAG_EXCLUSIVE) != 0;
+        Lock->Next = Open->Locks;
+        Open->Locks = Lock;
+    }
+    LeaveCriticalSection(&g_TablesLock);
+}
+
+/* the caller holds Session->Lock: another open of the file here has some of the range locked for itself */
+BOOL
+SmbcOpenReadLocked(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length)
+{
+    PLIST_ENTRY Entry;
+    PSMBC_LOCK Lock;
+    BOOL Locked = FALSE;
+    ULONG i;
+
+    if (Length == 0)
+        return FALSE;
+    EnterCriticalSection(&g_TablesLock);
+    for (i = 0; i < SMBC_OPEN_BUCKETS && !Locked; i++)
+        for (Entry = g_Opens[i].Flink; Entry != &g_Opens[i] && !Locked; Entry = Entry->Flink)
+        {
+            PSMBC_OPEN Other = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
+
+            if (Other == Open || Other->Locks == NULL || Other->Session != Open->Session ||
+                Other->Generation != Open->Generation || _wcsicmp(Other->Share, Open->Share) != 0 ||
+                strlen(Other->Path) != strlen(Open->Path) || !SmbcPathBelow(Other->Path, Open->Path))
+                continue;
+            for (Lock = Other->Locks; Lock != NULL && !Locked; Lock = Lock->Next)
+                Locked = Lock->Exclusive &&
+                         (Offset < Lock->Offset ? Lock->Offset - Offset < Length : Offset - Lock->Offset < Lock->Length);
+        }
+    LeaveCriticalSection(&g_TablesLock);
+    return Locked;
+}
+
 VOID
 SmbcOpenRelease(PSMBC_OPEN Open)
 {
@@ -231,6 +313,7 @@ SmbcOpenRelease(PSMBC_OPEN Open)
     free(Open->Path);
     free(Open->Share);
     free(Open->DirQueue);
+    SmbcOpenLocksFree(Open->Locks);
     free(Open);
 }
 
@@ -267,6 +350,68 @@ SmbcOpensSnapshot(const LUID *LogonId, PCWSTR Remote, WCHAR Drive, PSMBC_OPEN *O
         }
     LeaveCriticalSection(&g_TablesLock);
     return Count;
+}
+
+/* the caller holds Session->Lock: the server took back the lease of a file; TreeId is a share it is open on */
+VOID
+SmbcOpensUnlease(PSMBC_SESSION Session, const UCHAR *LeaseKey, PUINT32 TreeId)
+{
+    PLIST_ENTRY Entry;
+    ULONG i;
+
+    EnterCriticalSection(&g_TablesLock);
+    for (i = 0; i < SMBC_OPEN_BUCKETS; i++)
+        for (Entry = g_Opens[i].Flink; Entry != &g_Opens[i]; Entry = Entry->Flink)
+        {
+            PSMBC_OPEN Open = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
+
+            if (Open->Session != Session || memcmp(Open->LeaseKey, LeaseKey, sizeof(Open->LeaseKey)) != 0)
+                continue;
+            Open->Leased = FALSE;
+            *TreeId = Open->TreeId;
+        }
+    LeaveCriticalSection(&g_TablesLock);
+}
+
+/* the caller holds Session->Lock: what these opens know of their files is about to be out of date */
+VOID
+SmbcOpensChange(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path)
+{
+    PLIST_ENTRY Entry;
+    ULONG i;
+
+    EnterCriticalSection(&g_TablesLock);
+    for (i = 0; i < SMBC_OPEN_BUCKETS; i++)
+        for (Entry = g_Opens[i].Flink; Entry != &g_Opens[i]; Entry = Entry->Flink)
+        {
+            PSMBC_OPEN Open = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
+
+            if (Open->Session == Session && _wcsicmp(Open->Share, Share) == 0 && SmbcPathBelow(Open->Path, Path))
+                Open->Leased = FALSE;
+        }
+    LeaveCriticalSection(&g_TablesLock);
+}
+
+/* an open of the file, or of a folder above it, that can write, delete or move it */
+BOOL
+SmbcOpensMayChange(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path)
+{
+    PLIST_ENTRY Entry;
+    BOOL Change = FALSE;
+    ULONG i;
+
+    EnterCriticalSection(&g_TablesLock);
+    for (i = 0; i < SMBC_OPEN_BUCKETS && !Change; i++)
+        for (Entry = g_Opens[i].Flink; Entry != &g_Opens[i] && !Change; Entry = Entry->Flink)
+        {
+            PSMBC_OPEN Open = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
+
+            /* a rename changes the path of an open under its session's lock */
+            Change = Open->Session == Session && SmbcMayChange(&Open->Params) && _wcsicmp(Open->Share, Share) == 0 &&
+                     SmbcPathBelow(Path, Open->Path);
+        }
+    LeaveCriticalSection(&g_TablesLock);
+    return Change;
 }
 
 /* TRUE for the one caller that took the open out of the table */

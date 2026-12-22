@@ -9,33 +9,12 @@
  * configured unicast ProbeHost (a network without multicast, a VM with user-mode networking);
  * ProbeMatches are collected for the window; then each match's XAddr gets the Get over HTTP
  * (host:5357) and the GetResponse's names go to the known-servers cache. A thread repeats the
- * cycle at the service's start and every interval. The host test compiles the cycle itself
- * (SMBC_DISCOVERY_HOST) against a responder on the loopback.
+ * cycle at the service's start and every interval.
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef SMBC_DISCOVERY_HOST
-/* the host test: POSIX sockets, no Windows */
-#include <sys/types.h>
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
-#include <netdb.h>
-#include <unistd.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <time.h>
-#include <sys/select.h>
-#include <sys/time.h>
-typedef int SOCKET;
-#define INVALID_SOCKET (-1)
-#define SOCKET_ERROR   (-1)
-#define closesocket close
-#define SMBC_WSD_LOG(...)  fprintf(stderr, __VA_ARGS__)
-#include "discovery_core.h"
-#else
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <ws2ipdef.h>
@@ -44,8 +23,6 @@ typedef int SOCKET;
 #include "smbc.h"
 #include "discovery_core.h"
 #include "servers.h"
-#define SMBC_WSD_LOG SmbcLog
-#endif
 
 #define SMBC_WSD_PORT_WIRE      3702
 #define SMBC_WSD_HOPS           1        /* the link only, as the protocol's multicast goes */
@@ -66,17 +43,10 @@ typedef struct _SMBC_WSD_TARGET {
 
 /* ---- the clock, the UUID, the sockets ----------------------------------------------------------- */
 
-static unsigned long
+static ULONGLONG
 SmbcWsdNow(void)
 {
-#ifdef SMBC_DISCOVERY_HOST
-    struct timespec Ts;
-
-    clock_gettime(CLOCK_MONOTONIC, &Ts);
-    return (unsigned long)(Ts.tv_sec * 1000 + Ts.tv_nsec / 1000000);
-#else
-    return (unsigned long)GetTickCount();
-#endif
+    return GetTickCount64();
 }
 
 /* text into a bounded buffer, always terminated */
@@ -94,20 +64,6 @@ SmbcWsdCopyText(char *Dst, size_t Cap, const char *Src)
 static void
 SmbcWsdUuid(unsigned char Uuid[16])
 {
-#ifdef SMBC_DISCOVERY_HOST
-    static unsigned long Seed;
-    int i;
-
-    if (Seed == 0)
-        Seed = (unsigned long)time(NULL) ^ ((unsigned long)getpid() << 16);
-    for (i = 0; i < 16; i++)
-    {
-        Seed = Seed * 1103515245 + 12345;
-        Uuid[i] = (unsigned char)(Seed >> 16);
-    }
-    Uuid[6] = (unsigned char)((Uuid[6] & 0x0F) | 0x40);   /* version 4 */
-    Uuid[8] = (unsigned char)((Uuid[8] & 0x3F) | 0x80);   /* the variant */
-#else
     UUID Value;
 
     if (UuidCreate(&Value) != RPC_S_OK)
@@ -116,7 +72,6 @@ SmbcWsdUuid(unsigned char Uuid[16])
         return;
     }
     memcpy(Uuid, &Value, 16);
-#endif
 }
 
 static void
@@ -127,7 +82,7 @@ SmbcWsdClose(SOCKET Socket)
 }
 
 static void
-SmbcWsdTimeout(struct timeval *Timeout, unsigned long Ms)
+SmbcWsdTimeout(struct timeval *Timeout, ULONG Ms)
 {
     Timeout->tv_sec = (long)(Ms / 1000);
     Timeout->tv_usec = (long)((Ms % 1000) * 1000);
@@ -135,7 +90,7 @@ SmbcWsdTimeout(struct timeval *Timeout, unsigned long Ms)
 
 /* a TCP connection to Host:Port within the timeout, INVALID_SOCKET when it failed */
 static SOCKET
-SmbcWsdConnect(const char *Host, unsigned short Port, unsigned long TimeoutMs)
+SmbcWsdConnect(const char *Host, unsigned short Port, ULONG TimeoutMs)
 {
     struct addrinfo Hints, *Res, *Ai;
     SOCKET Sock = INVALID_SOCKET;
@@ -157,22 +112,14 @@ SmbcWsdConnect(const char *Host, unsigned short Port, unsigned long TimeoutMs)
         Sock = socket(Ai->ai_family, Ai->ai_socktype, Ai->ai_protocol);
         if (Sock == INVALID_SOCKET)
             continue;
-#ifdef SMBC_DISCOVERY_HOST
-        fcntl(Sock, F_SETFL, fcntl(Sock, F_GETFL, 0) | O_NONBLOCK);
-#else
         {
             u_long NonBlocking = 1;
 
             ioctlsocket(Sock, FIONBIO, &NonBlocking);
         }
-#endif
         if (connect(Sock, Ai->ai_addr, Ai->ai_addrlen) == 0)
             break;
-#ifdef SMBC_DISCOVERY_HOST
-        if (errno != EINPROGRESS)
-#else
         if (WSAGetLastError() != WSAEWOULDBLOCK)
-#endif
         {
             SmbcWsdClose(Sock);
             Sock = INVALID_SOCKET;
@@ -200,33 +147,29 @@ SmbcWsdConnect(const char *Host, unsigned short Port, unsigned long TimeoutMs)
     freeaddrinfo(Res);
     if (Sock != INVALID_SOCKET)
     {
-#ifdef SMBC_DISCOVERY_HOST
-        fcntl(Sock, F_SETFL, fcntl(Sock, F_GETFL, 0) & ~O_NONBLOCK);
-#else
         u_long Blocking = 0;
 
         ioctlsocket(Sock, FIONBIO, &Blocking);
-#endif
     }
     return Sock;
 }
 
 /* the whole buffer out on a connected socket before the deadline; 0 on success */
 static int
-SmbcWsdSendAll(SOCKET Sock, const char *Buffer, size_t Length, unsigned long Deadline)
+SmbcWsdSendAll(SOCKET Sock, const char *Buffer, size_t Length, ULONGLONG Deadline)
 {
     while (Length != 0)
     {
         fd_set WriteFds;
         struct timeval Timeout;
-        unsigned long Now = SmbcWsdNow();
+        ULONGLONG Now = SmbcWsdNow();
         int Sent;
 
         if (Now >= Deadline)
             return -1;
         FD_ZERO(&WriteFds);
         FD_SET(Sock, &WriteFds);
-        SmbcWsdTimeout(&Timeout, Deadline - Now);
+        SmbcWsdTimeout(&Timeout, (ULONG)(Deadline - Now));
         if (select((int)Sock + 1, NULL, &WriteFds, NULL, &Timeout) <= 0)
             return -1;
         Sent = (int)send(Sock, Buffer, Length, 0);
@@ -254,12 +197,12 @@ SmbcWsdGet(const char *XAddr, PSMBC_WSD_DEVICE Device)
     unsigned short Port;
     SOCKET Sock;
     size_t Used = 0, BodyStart = 0, BodyLength = 0, Needed = 0;
-    unsigned long Deadline;
+    ULONGLONG Deadline;
     int Status, Length, Complete = 0, Result = -1;
 
     if (SmbcWsdSplitXAddr(XAddr, Host, sizeof(Host), &Port, Path, sizeof(Path)))
     {
-        SMBC_WSD_LOG("smbc: wsd: not an http transport address: %s\n", XAddr);
+        SmbcLog("smbc: wsd: not an http transport address: %s\n", XAddr);
         return -1;
     }
     SmbcWsdUuid(Uuid);
@@ -279,7 +222,7 @@ SmbcWsdGet(const char *XAddr, PSMBC_WSD_DEVICE Device)
     Sock = SmbcWsdConnect(Host, Port, SMBC_WSD_CONNECT_MS);
     if (Sock == INVALID_SOCKET)
     {
-        SMBC_WSD_LOG("smbc: wsd: cannot connect to %s\n", HostHeader);
+        SmbcLog("smbc: wsd: cannot connect to %s\n", HostHeader);
         return -1;
     }
     Deadline = SmbcWsdNow() + SMBC_WSD_HTTP_MS;
@@ -290,14 +233,14 @@ SmbcWsdGet(const char *XAddr, PSMBC_WSD_DEVICE Device)
     {
         fd_set ReadFds;
         struct timeval Timeout;
-        unsigned long Now = SmbcWsdNow();
+        ULONGLONG Now = SmbcWsdNow();
         int Received;
 
         if (Now >= Deadline)
             break;
         FD_ZERO(&ReadFds);
         FD_SET(Sock, &ReadFds);
-        SmbcWsdTimeout(&Timeout, Deadline - Now);
+        SmbcWsdTimeout(&Timeout, (ULONG)(Deadline - Now));
         if (select((int)Sock + 1, &ReadFds, NULL, NULL, &Timeout) <= 0)
             break;
         Received = (int)recv(Sock, Reply + Used, sizeof(Reply) - Used - 1, 0);
@@ -325,7 +268,7 @@ SmbcWsdGet(const char *XAddr, PSMBC_WSD_DEVICE Device)
     if (Status != 200)
     {
         if (Status > 0)
-            SMBC_WSD_LOG("smbc: wsd: %s answered %d to the Get\n", HostHeader, Status);
+            SmbcLog("smbc: wsd: %s answered %d to the Get\n", HostHeader, Status);
         goto out;
     }
     if (SmbcWsdParseGetResponse(Reply + BodyStart, BodyLength, MessageId, Device) != 0)
@@ -380,7 +323,7 @@ SmbcWsdLogNamespaces(const char *Packet, size_t Len)
     if (Count > 0)
     {
         SmbcWsdAppend(Line, sizeof(Line), &Used, "\n", 1);
-        SMBC_WSD_LOG("%s", Line);
+        SmbcLog("%s", Line);
     }
 }
 
@@ -395,7 +338,7 @@ SmbcWsdReceive(SOCKET Sock, PSMBC_WSD_PROBE Probe, char *Packet, size_t PacketSi
         return;
     Fed = SmbcWsdProbeFeed(Probe, Packet, (size_t)Length);
     if (Fed < 0)
-        SMBC_WSD_LOG("smbc: wsd: a malformed ProbeMatches was ignored\n");
+        SmbcLog("smbc: wsd: a malformed ProbeMatches was ignored\n");
     else if (Fed > 0)
         SmbcWsdLogNamespaces(Packet, (size_t)Length);
 }
@@ -404,15 +347,17 @@ SmbcWsdReceive(SOCKET Sock, PSMBC_WSD_PROBE Probe, char *Packet, size_t PacketSi
  * match; the devices whose names were read are handed to Found; returns them, -1 when no
  * target could be probed */
 static int
-SmbcDiscoveryCycle(const SMBC_WSD_TARGET *Targets, size_t Count, unsigned long WindowMs,
+SmbcDiscoveryCycle(const SMBC_WSD_TARGET *Targets, size_t Count, ULONG WindowMs,
                    void (*Found)(const SMBC_WSD_DEVICE *Device, void *Context), void *Context)
 {
     SMBC_WSD_PROBE Probe;
     char Envelope[SMBC_WSD_ENVELOPE_SIZE];
     char Packet[SMBC_WSD_PACKET_SIZE];
+    char MessageId[SMBC_WSD_MESSAGE_ID_SIZE];
     unsigned char Uuid[16];
     int Hops = SMBC_WSD_HOPS;
-    unsigned long Start, Sent = 0;
+    ULONGLONG Start;
+    ULONG Sent = 0;
     SOCKET Sock4 = INVALID_SOCKET, Sock6 = INVALID_SOCKET;
     int Length, FoundCount = 0;
     const SMBC_WSD_MATCH *Match;
@@ -421,9 +366,9 @@ SmbcDiscoveryCycle(const SMBC_WSD_TARGET *Targets, size_t Count, unsigned long W
     if (Count == 0)
         return 0;
     SmbcWsdUuid(Uuid);
-    SmbcWsdMessageId(Uuid, Probe.MessageId);
-    SmbcWsdProbeStart(&Probe, Probe.MessageId);
-    Length = SmbcWsdBuildProbe(Envelope, sizeof(Envelope), Probe.MessageId);
+    SmbcWsdMessageId(Uuid, MessageId);
+    SmbcWsdProbeStart(&Probe, MessageId);
+    Length = SmbcWsdBuildProbe(Envelope, sizeof(Envelope), MessageId);
     if (Length < 0)
         return -1;
     /* one socket per family: an answer comes back to the port the Probe left from */
@@ -453,7 +398,7 @@ SmbcDiscoveryCycle(const SMBC_WSD_TARGET *Targets, size_t Count, unsigned long W
         if (sendto(Sock, Envelope, Length, 0, (const struct sockaddr *)&Targets[i].Address, Targets[i].Length) > 0)
             Sent++;
         else
-            SMBC_WSD_LOG("smbc: wsd: the Probe to a target did not go out\n");
+            SmbcLog("smbc: wsd: the Probe to a target did not go out\n");
     }
     if (Sent == 0)
     {
@@ -467,7 +412,7 @@ SmbcDiscoveryCycle(const SMBC_WSD_TARGET *Targets, size_t Count, unsigned long W
     {
         fd_set ReadFds;
         struct timeval Timeout;
-        unsigned long Now = SmbcWsdNow();
+        ULONGLONG Now = SmbcWsdNow();
         int N = 0, Ready;
 
         FD_ZERO(&ReadFds);
@@ -482,7 +427,7 @@ SmbcDiscoveryCycle(const SMBC_WSD_TARGET *Targets, size_t Count, unsigned long W
             if ((int)Sock6 + 1 > N)
                 N = (int)Sock6 + 1;
         }
-        SmbcWsdTimeout(&Timeout, WindowMs - (Now - Start));
+        SmbcWsdTimeout(&Timeout, (ULONG)(WindowMs - (Now - Start)));
         Ready = select(N, &ReadFds, NULL, NULL, &Timeout);
         if (Ready <= 0)
             break;
@@ -509,7 +454,6 @@ SmbcDiscoveryCycle(const SMBC_WSD_TARGET *Targets, size_t Count, unsigned long W
     return FoundCount;
 }
 
-#ifndef SMBC_DISCOVERY_HOST
 /* ---- the service side: the interfaces, the configuration, the thread, the cache -------------------- */
 
 /* the configuration of the probe thread, as SmbcWsdReadSettings reads it */
@@ -809,4 +753,3 @@ SmbcDiscoveryStop(VOID)
         g_WsdStop = NULL;
     }
 }
-#endif /* !SMBC_DISCOVERY_HOST */

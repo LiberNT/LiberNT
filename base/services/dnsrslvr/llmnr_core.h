@@ -7,7 +7,7 @@
  * The LLMNR packet (RFC 4795: a DNS message with one question, class IN) as functions of
  * (buffer, length): the question's encoding, the name matcher the responder uses (llmnr.c), the
  * query the SMB client engine's connect path sends and the reply it parses (smbc/resolve.c).
- * Everything compiles natively for the host test (hosttest/), as the engine's discovery_core.h
+ * Everything compiles natively for the host test, as the engine's discovery_core.h
  * does. A single-label name is the only name LLMNR carries: one label, then the root, compared
  * without regard to case. Every length is explicit; a truncated or oversized packet is refused,
  * never read past its end.

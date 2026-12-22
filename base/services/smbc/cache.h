@@ -1,0 +1,42 @@
+/*
+ * PROJECT:     LiberNT SMB client engine
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     What the engine keeps of a session: closed files the server still holds open, and the names of folders
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+#ifndef _SMBC_CACHE_H_
+#define _SMBC_CACHE_H_
+
+#include <stdint.h>
+
+struct smb2_context;
+struct smb2_create_reply;
+struct smb2_oplock_or_lease_break_reply;
+
+#define SMBC_HELD_MAX       64
+#define SMBC_HELD_MS        10000
+#define SMBC_NAMES_FOLDERS  16
+#define SMBC_NAMES_MS       10000
+#define SMBC_NAMES_MAX      (512 * 1024)
+
+/* held.c: the caller holds Session->Lock */
+BOOL SmbcMayChange(const SMB2_CREATE_PARAMS *Params);
+BOOL SmbcPathBelow(PCSTR Path, PCSTR Above);
+VOID SmbcLeaseKey(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, PUCHAR Key);
+BOOL SmbcLeaseWanted(PSMBC_SESSION Session, const SMB2_CREATE_PARAMS *Params, PCSTR Path);
+ULONG SmbcLeaseGranted(const struct smb2_create_reply *Reply, const UCHAR *Key);
+VOID SmbcLeaseBroken(struct smb2_context *Ctx, int Status, struct smb2_oplock_or_lease_break_reply *Break,
+                     uint8_t *Level, uint32_t *State);
+BOOL SmbcHeldKeep(PSMBC_OPEN Open);
+BOOL SmbcHeldTake(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CREATE_PARAMS *Params, PSMBC_HELD Taken);
+VOID SmbcHeldYield(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CREATE_PARAMS *Params);
+VOID SmbcHeldCloseAll(PSMBC_SESSION Session);
+VOID SmbcHeldExpire(PSMBC_SESSION Session);
+VOID SmbcHeldForget(PSMBC_SESSION Session, const UINT32 *TreeId);
+
+/* names.c: the caller holds Session->Lock */
+BOOL SmbcNamesMissing(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, ULONG Disposition);
+VOID SmbcNamesLearn(PSMBC_SESSION Session, UINT32 TreeId, PCWSTR Share, PCSTR Path, DWORD TimeoutMs);
+VOID SmbcNamesForget(PSMBC_SESSION Session);
+
+#endif /* !_SMBC_CACHE_H_ */

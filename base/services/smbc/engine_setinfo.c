@@ -16,6 +16,7 @@
  * status unchanged (design A2.5).
  */
 #include "engine_core.h"
+#include "cache.h"
 
 /* SMB2 header (64 bytes) + SET_INFO fixed part (32 bytes): where the InputBuffer starts */
 #define SMBC_SET_INFO_BUFFER_OFFSET   96
@@ -104,12 +105,20 @@ SmbcEngineSetInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_SET_INFO_PARAMS *Params
     Request.input_data = Input;
     RtlZeroMemory(&Cb, sizeof(Cb));
 
+    /* the new name may be the one of a file that is kept open here */
+    if (RenameBuffer != NULL)
+    {
+        SmbcHeldCloseAll(Open->Session);
+        smb2_select_tree_id(Open->Session->Ctx, Open->TreeId);
+    }
     /* the raw buffer goes out as it is: the mode is the context's, and only this command is encoded in it */
     smb2_set_passthrough(Open->Session->Ctx, 1);
     Pdu = smb2_cmd_set_info_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb);
     smb2_set_passthrough(Open->Session->Ctx, 0);
     Status = SmbcConnectionCommand(Open->Session, Pdu, &Cb, SmbcCommandBudget(Upcall), FALSE);
     SmbcReadAheadForget(Open->Session, Open->TreeId, Open->Path);
+    if (RenameBuffer != NULL)
+        SmbcNamesForget(Open->Session);
     if (Status == SMBC_STATUS_SUCCESS)
     {
         Open->Changed = TRUE;
@@ -133,10 +142,12 @@ SmbcEngineLock(PSMB2_UPCALL_HEADER Upcall, const SMB2_LOCK_PARAMS *Params)
 {
     struct smb2_lock_request Request;
     struct smb2_lock_element Element;
+    PSMBC_LOCK Spare;
     PSMBC_OPEN Open;
     SMBC_CB Cb;
     NTSTATUS Status;
 
+    C_ASSERT(sizeof(SMB2_LOCK_ELEMENT) == sizeof(struct smb2_lock_element));
     RtlZeroMemory(&Request, sizeof(Request));
     if (Params->Count == 0)
     {
@@ -155,14 +166,24 @@ SmbcEngineLock(PSMB2_UPCALL_HEADER Upcall, const SMB2_LOCK_PARAMS *Params)
         Request.locks = (struct smb2_lock_element *)((PUCHAR)Upcall + Upcall->Data.Offset);
         Request.lock_count = (uint16_t)Params->Count;
     }
+    Spare = Params->Count == 0 && !(Element.flags & SMB2_LOCK_FLAG_UNLOCK) ? calloc(1, sizeof(*Spare)) : NULL;
+    if (Spare == NULL && Params->Count == 0 && !(Element.flags & SMB2_LOCK_FLAG_UNLOCK))
+        return SMBC_STATUS_INSUFFICIENT_RESOURCES;
     Status = SmbcOpenEnter(Upcall->Handle, &Open);
     if (Status != SMBC_STATUS_SUCCESS)
+    {
+        SmbcOpenLocksFree(Spare);
         return Status;
+    }
     memcpy(Request.file_id, Open->FileId, sizeof(Request.file_id));
     RtlZeroMemory(&Cb, sizeof(Cb));
     Status = SmbcConnectionCommand(Open->Session,
                                    smb2_cmd_lock_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb), &Cb,
                                    SmbcCommandBudget(Upcall), TRUE);
+    if (Status == SMBC_STATUS_SUCCESS)
+        SmbcOpenLocksDone(Open, (const SMB2_LOCK_ELEMENT *)Request.locks, Request.lock_count, &Spare);
+    SmbcOpenLocksFree(Spare);
+    Open->Locked = TRUE;
     /* the owner of a lock reads what the file holds now */
     SmbcReadAheadForget(Open->Session, Open->TreeId, Open->Path);
     SmbcOpenLeave(Open);
