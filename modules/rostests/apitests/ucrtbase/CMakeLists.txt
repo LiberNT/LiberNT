@@ -16,6 +16,7 @@ list(APPEND SOURCE
     wcsdup.c
     wcsrev.c
     C99Math.c
+    CxxFrameHandler4.c
     bessel.c
     memory_casecmp.c
     fenv_flags.c
