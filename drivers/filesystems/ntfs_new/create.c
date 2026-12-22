@@ -7,6 +7,7 @@
  */
 
 #include "ntfspch.h"
+#include "include/pathname.h"
 
 /* GLOBALS *****************************************************************/
 
@@ -299,129 +300,6 @@ NtfsResolveFileIdName(
     FileObject->FileName.Length = (USHORT)(PathLength * sizeof(WCHAR));
     FileObject->FileName.MaximumLength = (USHORT)((PathLength + 1) * sizeof(WCHAR));
     return STATUS_SUCCESS;
-}
-
-static
-NTSTATUS
-NtfsValidateCreateName(
-    _In_ PUNICODE_STRING Name,
-    _In_ BOOLEAN AllowWildLeaf)
-{
-    ULONG CharacterCount;
-    ULONG LeadingSeparators = 0;
-    ULONG ComponentStart;
-    ULONG Index;
-    BOOLEAN InStream;
-    BOOLEAN WildComponent = FALSE;
-
-    if (!Name->Length)
-        return STATUS_SUCCESS;
-    if (!Name->Buffer || (Name->Length & (sizeof(WCHAR) - 1)) != 0)
-        return STATUS_OBJECT_NAME_INVALID;
-
-    CharacterCount = Name->Length / sizeof(WCHAR);
-    while (LeadingSeparators < CharacterCount && Name->Buffer[LeadingSeparators] == L'\\')
-        LeadingSeparators++;
-    if (LeadingSeparators > 2)
-        return STATUS_OBJECT_NAME_INVALID;
-
-    ComponentStart = LeadingSeparators;
-    InStream = FALSE;
-    for (Index = LeadingSeparators; Index < CharacterCount; Index++)
-    {
-        ULONG ComponentLength;
-        WCHAR Character = Name->Buffer[Index];
-
-        if (Character != L'\\')
-        {
-            if (Character == L':')
-                InStream = TRUE;
-            else if (!InStream &&
-                     (Character < 0x20 || Character == L'/' || Character == L'|'))
-                return STATUS_OBJECT_NAME_INVALID;
-            else if (!InStream && FsRtlIsUnicodeCharacterWild(Character))
-                WildComponent = TRUE;
-            continue;
-        }
-        if (InStream || WildComponent)
-            return STATUS_OBJECT_NAME_INVALID;
-        if (Index == ComponentStart)
-            return STATUS_OBJECT_NAME_INVALID;
-
-        ComponentLength = Index - ComponentStart;
-        if (ComponentLength == 1 && Name->Buffer[ComponentStart] == L'.')
-            return Index + 1 < CharacterCount ? STATUS_OBJECT_PATH_NOT_FOUND : STATUS_OBJECT_NAME_INVALID;
-        if (ComponentLength == 2 && Name->Buffer[ComponentStart] == L'.' && Name->Buffer[ComponentStart + 1] == L'.')
-            return STATUS_OBJECT_NAME_INVALID;
-        ComponentStart = Index + 1;
-    }
-
-    if (ComponentStart < CharacterCount)
-    {
-        ULONG ComponentLength = CharacterCount - ComponentStart;
-
-        if (ComponentLength == 1 && Name->Buffer[ComponentStart] == L'.')
-            return STATUS_OBJECT_NAME_INVALID;
-        if (ComponentLength == 2 && Name->Buffer[ComponentStart] == L'.' && Name->Buffer[ComponentStart + 1] == L'.')
-            return STATUS_OBJECT_NAME_INVALID;
-    }
-
-    if (WildComponent && !AllowWildLeaf)
-        return STATUS_OBJECT_NAME_INVALID;
-
-    return STATUS_SUCCESS;
-}
-
-static
-NTSTATUS
-NtfsTranslateNotFoundStatus(
-    _In_ PNtfsMasterFileTable Mft,
-    _In_ PUNICODE_STRING Name)
-{
-    UNICODE_STRING ParentName;
-    UNICODE_STRING TrimmedName;
-    PNtfsFileRecord ParentFile = NULL;
-    PWCHAR LeafName;
-    USHORT ParentLength;
-    USHORT LeafLength;
-    ULONG RemainingNameLength = 0;
-    BOOLEAN InvalidLeaf = FALSE;
-    USHORT Index;
-    NTSTATUS Status;
-
-    /*
-     * Trailing separators only constrain the object type, they are not part
-     * of the name hierarchy: classify the path by its last real component,
-     * so that a missing intermediate directory reports as an object path
-     * failure rather than a missing leaf.
-     */
-    TrimmedName = *Name;
-    while (TrimmedName.Length > sizeof(WCHAR) &&
-           TrimmedName.Buffer[TrimmedName.Length / sizeof(WCHAR) - 1] == L'\\')
-        TrimmedName.Length -= sizeof(WCHAR);
-
-    if (!NtfsSplitParentName(&TrimmedName, &ParentLength, &LeafName, &LeafLength))
-        return STATUS_OBJECT_NAME_NOT_FOUND;
-
-    for (Index = 0; Index < LeafLength; Index++)
-    {
-        if (LeafName[Index] == L'?' || LeafName[Index] == L'*')
-        {
-            InvalidLeaf = TRUE;
-            break;
-        }
-    }
-    ParentName.Buffer = Name->Buffer;
-    ParentName.Length = ParentLength * sizeof(WCHAR);
-    ParentName.MaximumLength = ParentName.Length;
-    Status = NtfsMasterFileTableGetFileRecordFromQueryEx(Mft, ParentName.Buffer, ParentName.Length / sizeof(WCHAR), TRUE, &RemainingNameLength, &ParentFile);
-    if (NT_SUCCESS(Status) && RemainingNameLength == 0 && ParentFile && (NtfsFileRecordGetHeader(ParentFile)->Flags & FR_IS_DIRECTORY))
-        Status = InvalidLeaf ? STATUS_OBJECT_NAME_INVALID : STATUS_OBJECT_NAME_NOT_FOUND;
-    else
-        Status = STATUS_OBJECT_PATH_NOT_FOUND;
-    if (ParentFile)
-        NtfsFileRecordDestroy(ParentFile);
-    return Status;
 }
 
 static
@@ -2569,6 +2447,7 @@ NtfsCommonCreate(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     USHORT FileNameLength;
     USHORT TraverseNameOffset = 0;
     USHORT TargetLeafLength = 0;
+    USHORT InvalidParentLength;
     USHORT TargetParentLength = 0;
     ULONGLONG TraverseRelatedReference = 0;
     BOOLEAN WriterLocked;
@@ -2867,6 +2746,15 @@ LookupName:
         IoCompleteRequest(Irp,
                           IO_DISK_INCREMENT);
         return Status;
+    }
+
+    /* Another system can have written such a name; it still cannot be opened. */
+    if (NT_SUCCESS(Status) && !OpenTargetDirectory && !(CreateOptions & FILE_OPEN_BY_FILE_ID) &&
+        NtfsFindInvalidComponent(&FileObject->FileName, &InvalidParentLength))
+    {
+        NtfsReleaseMetadata(VolCB);
+        KeLeaveCriticalRegion();
+        return NtfsCompleteFailedCreate(VolumeDeviceObject, Irp, NULL, CurrentFile, CachedRecord, STATUS_OBJECT_NAME_INVALID);
     }
 
     if (Status == STATUS_NOT_FOUND ||
