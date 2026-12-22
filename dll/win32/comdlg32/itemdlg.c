@@ -742,6 +742,46 @@ static void browse_focused_folder(FileDialogImpl *This)
     IFolderView_Release(pfv);
     IShellView_Release(shv);
 }
+
+static BOOL shell_item_has_path(IShellItem *psi, LPCWSTR path)
+{
+    LPWSTR item_path;
+    BOOL ret;
+
+    if (!psi || FAILED(IShellItem_GetDisplayName(psi, SIGDN_FILESYSPATH, &item_path)))
+        return FALSE;
+    ret = !lstrcmpiW(item_path, path);
+    CoTaskMemFree(item_path);
+    return ret;
+}
+
+static BOOL browse_typed_folder(FileDialogImpl *This, LPCITEMIDLIST pidl)
+{
+    WCHAR path[MAX_PATH];
+    IShellItem *selected;
+    DWORD count;
+    BOOL picked;
+    HRESULT hr;
+
+    if (!This->peb || !SHGetPathFromIDListW(pidl, path) || !PathIsDirectoryW(path))
+        return FALSE;
+    if (shell_item_has_path(This->psi_folder, path))
+        return FALSE;
+    if (This->psia_selection && SUCCEEDED(IShellItemArray_GetCount(This->psia_selection, &count)) && count == 1 &&
+        SUCCEEDED(IShellItemArray_GetItemAt(This->psia_selection, 0, &selected)))
+    {
+        picked = shell_item_has_path(selected, path);
+        IShellItem_Release(selected);
+        if (picked)
+            return FALSE;
+    }
+
+    set_file_name(This, path);
+    hr = IExplorerBrowser_BrowseToIDList(This->peb, pidl, SBSP_ABSOLUTE);
+    if (FAILED(hr))
+        WARN("Failed to browse to %s: %08lx\n", debugstr_w(path), hr);
+    return TRUE;
+}
 #endif
 
 static HRESULT on_default_action(FileDialogImpl *This)
@@ -907,7 +947,10 @@ static HRESULT on_default_action(FileDialogImpl *This)
     {
         if(psf_parent)
             IShellFolder_Release(psf_parent);
+        psf_parent = NULL;
         open_action = ONOPEN_OPEN; /* FIXME: Multiple folders? */
+        if(file_count == 1 && browse_typed_folder(This, pidla[0]))
+            open_action = ONOPEN_BROWSE;
     }
 #else
         open_action = ONOPEN_OPEN; /* FIXME: Multiple folders? */
@@ -920,6 +963,10 @@ static HRESULT on_default_action(FileDialogImpl *This)
         break;
 
     case ONOPEN_BROWSE:
+#ifdef __LIBERNT__
+        if(!psf_parent)
+            break;
+#endif
         hr = IExplorerBrowser_BrowseToObject(This->peb, (IUnknown*)psf_parent, SBSP_DEFBROWSER);
         if(FAILED(hr))
             ERR("Failed to browse to directory: %08lx\n", hr);
