@@ -2326,6 +2326,21 @@ static BOOLEAN DxgkpDeviceExecutionActive(_In_opt_ PDXGKRNL_DEVICE Device)
     return Device != NULL && InterlockedCompareExchange(&Device->ExecutionState, 0, 0) == D3DKMT_DEVICEEXECUTION_ACTIVE;
 }
 
+/* A device in error accepts work and drops it; only a stopped or closing one refuses it. */
+static NTSTATUS
+DxgkpLostDeviceSubmitStatus(
+    _In_ PDXGKRNL_DEVICE Device)
+{
+    ASSERT(Device != NULL);
+    if (DxgkpDeviceExecutionActive(Device) ||
+        !DxgkDeviceMemoryAvailable(Device) ||
+        InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0)
+    {
+        return STATUS_DEVICE_REMOVED;
+    }
+    return STATUS_SUCCESS;
+}
+
 static VOID
 DxgkpMarkDeviceAsError(
     _In_ PDXGKRNL_DEVICE Device,
@@ -11924,7 +11939,7 @@ DxgkSubmitCommand(
                     SubmitCommand->BroadcastContext[0], Status);
         return Status;
     }
-    if (!DxgkpDeviceExecutionActive(Device))
+    if (!DxgkDeviceMemoryAvailable(Device))
     {
         DxgkDereferenceContext(Context);
         return STATUS_DEVICE_REMOVED;
@@ -11988,9 +12003,10 @@ DxgkSubmitCommand(
     KmdTransaction = TRUE;
     if (!DxgkpDeviceExecutionActive(Device))
     {
+        Status = DxgkpLostDeviceSubmitStatus(Device);
         DxgkEndKmdTransaction(Adapter);
         DxgkDereferenceContext(Context);
-        return STATUS_DEVICE_REMOVED;
+        return Status;
     }
     {
         /*
@@ -12092,7 +12108,12 @@ DxgkSubmitCommand(
     if (KmdTransaction)
         DxgkEndKmdTransaction(Adapter);
     if (!NT_SUCCESS(Status))
+    {
+        /* The device can fail after the check above. */
+        if (Status == STATUS_DEVICE_REMOVED)
+            Status = DxgkpLostDeviceSubmitStatus(Device);
         DxgkDereferenceContext(Context);
+    }
     return Status;
 }
 
