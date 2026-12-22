@@ -7,8 +7,10 @@
 
 #pragma once
 
+#include <libernt/drivers/directx/shared_texture.h>
+
 /* The runtime data of a shared 2D texture, as Direct3D 11 lays it out. */
-static const UINT native_shared_texture_signature = 0x54313144;
+static const UINT native_shared_texture_signature = LNT_SHARED_TEXTURE_SIGNATURE;
 
 struct NativeSharedTextureData
 {
@@ -20,6 +22,15 @@ struct NativeSharedTextureData
 };
 
 static_assert(sizeof(NativeSharedTextureData) == 60, "32-bit and 64-bit processes share this data");
+
+struct NativeProjectedTextureData
+{
+    NativeSharedTextureData texture;
+    LUID display;
+};
+
+static_assert(offsetof(NativeProjectedTextureData, display) == LNT_SHARED_TEXTURE_SIZE, "Shared texture prefix");
+static_assert(sizeof(NativeProjectedTextureData) == LNT_SHARED_TEXTURE_SIZE + sizeof(LUID), "Shared texture owner");
 
 /* The same for a shared buffer, 1D or 3D texture. */
 static const UINT native_shared_resource_signature = 0x52313144;

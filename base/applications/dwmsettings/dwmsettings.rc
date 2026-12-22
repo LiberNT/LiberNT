@@ -22,3 +22,6 @@ IDI_SETTINGS ICON "res/dwm-settings.ico"
 #ifdef LANGUAGE_ZH_CN
 #include "lang/zh-CN.rc"
 #endif
+#ifdef LANGUAGE_RU_RU
+#include "lang/ru-RU.rc"
+#endif

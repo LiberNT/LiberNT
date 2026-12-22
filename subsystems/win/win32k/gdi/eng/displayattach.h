@@ -60,3 +60,8 @@ EngpFirstDisplayJoinsDesktop(BOOL bSaved, DWORD dwSavedAttach, BOOL bKnownNoMoni
 {
     return (!bSaved || dwSavedAttach != 0) && !bKnownNoMonitor;
 }
+
+VOID
+NTAPI
+VideoPortCallout(
+    _In_ PVOID Params);

@@ -10,6 +10,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/etw.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -182,7 +183,7 @@ KiPpcExternalInterrupt(_Inout_ PKTRAP_FRAME TrapFrame)
             if (Interrupt->SynchronizeIrql > KI_PPC_EXTERNAL_IRQL)
                 RaisedIrql = KfRaiseIrql(Interrupt->SynchronizeIrql);
             KeAcquireSpinLockAtDpcLevel(Interrupt->ActualLock);
-            Handled = Interrupt->ServiceRoutine(Interrupt, Interrupt->ServiceContext);
+            Handled = KiCallInterruptServiceRoutine(Interrupt);
             KeReleaseSpinLockFromDpcLevel(Interrupt->ActualLock);
             if (Interrupt->SynchronizeIrql > KI_PPC_EXTERNAL_IRQL)
                 KfLowerIrql(RaisedIrql);
