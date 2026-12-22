@@ -12,6 +12,7 @@
  */
 
 #include <msafd.h>
+#include <mstcpip.h>
 #include <ntsecapi.h>
 
 #include <winuser.h>
@@ -3259,6 +3260,7 @@ WSPIoctl(IN  SOCKET Handle,
                 GUID GetAcceptExSockaddrsGUID = WSAID_GETACCEPTEXSOCKADDRS;
                 GUID RecvMsgGUID = WSAID_WSARECVMSG;
                 GUID SendMsgGUID = WSAID_WSASENDMSG;
+                GUID TransmitFileGUID = WSAID_TRANSMITFILE;
 
                 if (IsEqualGUID(&AcceptExGUID, lpvInBuffer))
                 {
@@ -3302,9 +3304,16 @@ WSPIoctl(IN  SOCKET Handle,
                     Errno = NO_ERROR;
                     Ret = NO_ERROR;
                 }
+                else if (IsEqualGUID(&TransmitFileGUID, lpvInBuffer))
+                {
+                    *((PVOID *)lpvOutBuffer) = WSPTransmitFile;
+                    cbRet = sizeof(PVOID);
+                    Errno = NO_ERROR;
+                    Ret = NO_ERROR;
+                }
                 else
                 {
-                    /* TODO: WSAID_TRANSMITFILE and WSAID_TRANSMITPACKETS need an AFD transmit request; they fail with WSAEOPNOTSUPP. */
+                    /* TODO: WSAID_TRANSMITPACKETS needs an AFD transmit request for packet arrays; it fails with WSAEOPNOTSUPP. */
                     ERR("Querying unknown extension function: %x\n", ((GUID*)lpvInBuffer)->Data1);
                     Errno = WSAEOPNOTSUPP;
                 }
@@ -3359,8 +3368,10 @@ WSPIoctl(IN  SOCKET Handle,
             Errno = NO_ERROR;
             Ret = NO_ERROR;
             break;
+        case SIO_LOOPBACK_FAST_PATH:
         case SIO_ADDRESS_LIST_CHANGE:
         {
+            ULONG ControlCode = IOCTL_AFD_ADDRESS_LIST_CHANGE;
             ULONG AfdFlags = 0;
             IO_STATUS_BLOCK SyncIosb;
             PIO_STATUS_BLOCK Iosb = &SyncIosb;
@@ -3371,12 +3382,38 @@ WSPIoctl(IN  SOCKET Handle,
             NTSTATUS Status;
 
             NeedsCompletion = FALSE;
+            if (dwIoControlCode == SIO_LOOPBACK_FAST_PATH)
+            {
+                BOOLEAN Enable;
+
+                if (!lpcbBytesReturned)
+                {
+                    Errno = WSAEFAULT;
+                    break;
+                }
+                if ((Socket->SharedData->AddressFamily != AF_INET && Socket->SharedData->AddressFamily != AF_INET6) ||
+                    Socket->SharedData->SocketType != SOCK_STREAM ||
+                    Socket->SharedData->Protocol != IPPROTO_TCP ||
+                    Socket->SharedData->State == SocketConnected)
+                {
+                    Errno = WSAEOPNOTSUPP;
+                    break;
+                }
+
+                /* Windows 11 accepts a single byte for this deprecated hint. */
+                if (!cbInBuffer || !ReadProcessMemory(GetCurrentProcess(), lpvInBuffer, &Enable, sizeof(Enable), NULL))
+                {
+                    Errno = WSAEFAULT;
+                    break;
+                }
+                ControlCode = SIO_LOOPBACK_FAST_PATH;
+                AfdFlags = !!Enable;
+            }
+            else if (!lpOverlapped && Socket->SharedData->NonBlocking)
+                AfdFlags = AFD_IMMEDIATE;
 
             if (!lpOverlapped)
             {
-                if (Socket->SharedData->NonBlocking)
-                    AfdFlags = AFD_IMMEDIATE;
-
                 Status = NtCreateEvent(&ChangeEvent, EVENT_ALL_ACCESS, NULL, SynchronizationEvent, FALSE);
                 if (!NT_SUCCESS(Status))
                 {
@@ -3417,7 +3454,7 @@ WSPIoctl(IN  SOCKET Handle,
                                            ApcFunction,
                                            ApcContext,
                                            Iosb,
-                                           IOCTL_AFD_ADDRESS_LIST_CHANGE,
+                                           ControlCode,
                                            &AfdFlags,
                                            sizeof(AfdFlags),
                                            NULL,
@@ -3432,6 +3469,8 @@ WSPIoctl(IN  SOCKET Handle,
                 }
                 NtClose(ChangeEvent);
             }
+            else if (ApcFunction && !NT_SUCCESS(Status))
+                HeapFree(GlobalHeap, 0, ApcContext);
 
             Errno = TranslateNtStatusError(Status);
             if (Errno == NO_ERROR)
@@ -3467,6 +3506,15 @@ WSPIoctl(IN  SOCKET Handle,
             Errno = NO_ERROR;
             Ret = NO_ERROR;
             break;
+        case SIO_TCP_INITIAL_RTO:
+            if (Socket->SharedData->SocketType == SOCK_STREAM &&
+                (Socket->SharedData->State == SocketConnected ||
+                 (Socket->SharedData->State == SocketBound && MsafdAfdReportsConnected(Socket))))
+            {
+                NeedsCompletion = FALSE;
+                Errno = WSAEINVAL;
+                break;
+            }
         default:
             Errno = Socket->HelperData->WSHIoctl(Socket->HelperContext,
                                                  Handle,

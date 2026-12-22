@@ -9,10 +9,6 @@ LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
 
 STRINGTABLE
 BEGIN
-    IDS_HLP_INTERFACE_SHOW "情報を表示します。\n"
-    IDS_HLP_INTERFACE_SHOW_INTERFACE "インターフェイスを表示します。\n"
-    IDS_HLP_INTERFACE_SHOW_INTERFACE_EX "\n使用法:\n"
-
     IDS_HLP_IP_ADD "テーブルに構成エントリを追加します。\n"
     IDS_HLP_IP_ADD_ADDRESS     "指定されたインターフェイスに IP アドレスを追加します。\n"
     IDS_HLP_IP_ADD_ADDRESS_EX  "\n使用法: %1!s! [name=]<string> [[addr=]IP address [mask=]IP subnet mask]\n\

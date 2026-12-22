@@ -809,6 +809,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateFence(UINT64 initial_value, D3D11_
     if (!fence) return E_OUTOFMEMORY;
     D3DDDICB_CREATESYNCHRONIZATIONOBJECT2 create = {};
     create.Info.Type = D3DDDI_MONITORED_FENCE;
+    create.Info.Flags.NoGPUAccess = 1;
     create.Info.MonitoredFence.InitialFenceValue = initial_value;
     create.Info.MonitoredFence.EngineAffinity = 1;
     /* TODO: D3D11_FENCE_FLAG_SHARED_CROSS_ADAPTER fences on another adapter */

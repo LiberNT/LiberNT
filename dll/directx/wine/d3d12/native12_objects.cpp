@@ -1983,14 +1983,16 @@ HRESULT STDMETHODCALLTYPE Native12Device::OpenSharedHandle(HANDLE handle, REFIID
     HRESULT hr = Native12StatusToHresult(D3DKMTQueryResourceInfoFromNtHandle(&query));
     if (FAILED(hr)) return OpenSharedFence(handle, iid, out);
     if ((query.PrivateRuntimeDataSize != sizeof(NativeSharedTextureData)
+            && query.PrivateRuntimeDataSize != sizeof(NativeProjectedTextureData)
             && query.PrivateRuntimeDataSize != sizeof(NativeSharedResourceData)
             && query.PrivateRuntimeDataSize != sizeof(Native12SharedObjectData)) || !query.NumAllocations
             || query.NumAllocations > ~0u / sizeof(D3DDDI_OPENALLOCATIONINFO2)) return E_INVALIDARG;
 
-    NativeSharedTextureData data = {};
+    NativeProjectedTextureData projected = {};
+    NativeSharedTextureData &data = projected.texture;
     NativeSharedResourceData resource_data = {};
     Native12SharedObjectData object_data = {};
-    const bool texture2d = query.PrivateRuntimeDataSize == sizeof(data);
+    const bool texture2d = query.PrivateRuntimeDataSize == sizeof(data) || query.PrivateRuntimeDataSize == sizeof(projected);
     const bool object12 = query.PrivateRuntimeDataSize == sizeof(object_data);
     static_assert(sizeof(data) != sizeof(resource_data) && sizeof(data) != sizeof(object_data)
             && sizeof(resource_data) != sizeof(object_data), "Shared runtime data sizes must differ");
@@ -2002,7 +2004,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::OpenSharedHandle(HANDLE handle, REFIID
             query.NumAllocations * sizeof(*open.pOpenAllocationInfo2)));
     open.PrivateRuntimeDataSize = query.PrivateRuntimeDataSize;
     open.pPrivateRuntimeData = object12 ? static_cast<void *>(&object_data)
-            : texture2d ? static_cast<void *>(&data) : static_cast<void *>(&resource_data);
+            : texture2d ? static_cast<void *>(&projected) : static_cast<void *>(&resource_data);
     open.ResourcePrivateDriverDataSize = query.ResourcePrivateDriverDataSize;
     open.pResourcePrivateDriverData = HeapAlloc(GetProcessHeap(), 0,
             query.ResourcePrivateDriverDataSize ? query.ResourcePrivateDriverDataSize : 1);

@@ -877,11 +877,15 @@ WEAK VOID IoReuseIrp(PIRP Irp, NTSTATUS Status)
     Irp->AllocationFlags = AllocationFlags;
     Irp->IoStatus.Status = Status;
 }
+/* The type of a packet the runtime has completed, until IoInitializeIrp makes a packet of it again */
+#define HOST_IRP_COMPLETED ((CSHORT)(IO_TYPE_IRP | 0x4000))
 WEAK NTSTATUS IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     PIO_STACK_LOCATION Stack;
     if (Irp->CurrentLocation <= 1)
         HostFail("IRP %p has no stack location left", (void *)Irp);
+    if (Irp->Type == HOST_IRP_COMPLETED)
+        HostFail("IRP %p was sent after its completion", (void *)Irp);
     IoSetNextIrpStackLocation(Irp);
     Stack = IoGetCurrentIrpStackLocation(Irp);
     Stack->DeviceObject = DeviceObject;
@@ -898,7 +902,7 @@ WEAK VOID IofCompleteRequest(PIRP Irp, CCHAR PriorityBoost)
         HostFail("IRP %p completed with STATUS_PENDING", (void *)Irp);
     if (Irp->CancelRoutine)
         HostFail("IRP %p completed with a cancel routine set", (void *)Irp);
-    if (Irp->CurrentLocation > Irp->StackCount + 1)
+    if (Irp->Type == HOST_IRP_COMPLETED || Irp->CurrentLocation > Irp->StackCount + 1)
         HostFail("IRP %p completed twice", (void *)Irp);
     for (Stack = IoGetCurrentIrpStackLocation(Irp); Irp->CurrentLocation <= Irp->StackCount; Stack++)
     {
@@ -920,6 +924,7 @@ WEAK VOID IofCompleteRequest(PIRP Irp, CCHAR PriorityBoost)
             IoMarkIrpPending(Irp);
         }
     }
+    Irp->Type = HOST_IRP_COMPLETED; /* One a completion routine held keeps its type and is completed from where it stopped */
     HostCompletedIrps++;
     if (Irp->UserIosb)
         *Irp->UserIosb = Irp->IoStatus;

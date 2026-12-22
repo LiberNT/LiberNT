@@ -17,7 +17,22 @@ static DEVICE_INFORMATION Source, Target;
 static BOOLEAN FailReplica;
 static NTSTATUS WriteStatus;
 static LONG Outstanding;
-static ULONG Writes, OpenDatabases;
+static ULONG Writes, OpenDatabases, OpenAttempts, Waits, Releases;
+static NTSTATUS WaitStatus;
+
+NTSTATUS WaitForRemoteDatabaseSemaphore(PDEVICE_EXTENSION Extension)
+{
+    HOST_CHECK(KeReadStateMutex(&Extension->DeviceLock) == 1);
+    Waits++;
+    return WaitStatus;
+}
+
+VOID ReleaseRemoteDatabaseSemaphore(PDEVICE_EXTENSION Extension)
+{
+    Releases++;
+}
+
+VOID ReconcileThisDatabaseWithMaster(PDEVICE_EXTENSION Extension, PDEVICE_INFORMATION Device) { }
 
 PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag)
 {
@@ -107,6 +122,7 @@ VOID MountMgrNotifyNameChange(PDEVICE_EXTENSION DeviceExtension, PUNICODE_STRING
 
 HANDLE OpenRemoteDatabase(PDEVICE_INFORMATION DeviceInformation, BOOLEAN MigrateDatabase)
 {
+    OpenAttempts++;
     OpenDatabases++;
     return (HANDLE)2;
 }
@@ -125,9 +141,11 @@ NTSTATUS AddRemoteDatabaseEntry(HANDLE Database, PDATABASE_ENTRY Entry)
     return WriteStatus;
 }
 
-static NTSTATUS Create(BOOLEAN NoReplica, NTSTATUS Write)
+static NTSTATUS Dispatch(ULONG Code, NTSTATUS Wait, BOOLEAN NoReplica, NTSTATUS Write)
 {
     static DEVICE_EXTENSION Extension;
+    static DEVICE_OBJECT Device;
+    ULONG Completed = HostCompletedIrps;
     static struct
     {
         MOUNTMGR_VOLUME_MOUNT_POINT Point;
@@ -144,11 +162,19 @@ static NTSTATUS Create(BOOLEAN NoReplica, NTSTATUS Write)
     Input.Point.TargetVolumeNameLength = sizeof(TARGET_VOLUME) - sizeof(WCHAR);
     Irp->AssociatedIrp.SystemBuffer = &Input;
     Stack->Parameters.DeviceIoControl.InputBufferLength = sizeof(Input);
+    Device.DeviceExtension = &Extension;
+    KeInitializeMutex(&Extension.DeviceLock, 0);
+    Stack->Parameters.DeviceIoControl.IoControlCode = Code;
+    WaitStatus = Wait;
+    Waits = Releases = OpenAttempts = 0;
     FailReplica = NoReplica;
     WriteStatus = Write;
     Writes = 0;
     Outstanding = 0;
-    Status = MountMgrVolumeMountPointCreated(&Extension, Irp, STATUS_UNSUCCESSFUL);
+    Status = MountMgrDeviceControl(&Device, Irp);
+    HOST_CHECK(Waits == 1 && Releases == (NT_SUCCESS(Wait) ? 1 : 0));
+    HOST_CHECK(KeReadStateMutex(&Extension.DeviceLock) == 1);
+    HOST_CHECK(HostCompletedIrps == Completed + 1 && Irp->IoStatus.Status == Status);
     free(Irp);
     return Status;
 }
@@ -168,16 +194,30 @@ int main(void)
     InitializeListHead(&Target.AssociatedDevicesHead);
     Target.SkipNotifications = TRUE;
 
-    Status = Create(TRUE, STATUS_SUCCESS);
+    Status = Dispatch(IOCTL_MOUNTMGR_VOLUME_MOUNT_POINT_DELETED, STATUS_IO_TIMEOUT, FALSE, STATUS_SUCCESS);
+    HOST_CHECK(Status == STATUS_IO_TIMEOUT);
+    HOST_CHECK(!OpenAttempts);
+    HOST_CHECK(!Writes && Unchanged());
+
+    Status = Dispatch(IOCTL_MOUNTMGR_VOLUME_MOUNT_POINT_CREATED, STATUS_IO_TIMEOUT, FALSE, STATUS_DISK_FULL);
+    HOST_CHECK(Status == STATUS_IO_TIMEOUT);
+    HOST_CHECK(!OpenAttempts);
+    HOST_CHECK(!Writes && Unchanged());
+
+    Status = Dispatch(IOCTL_MOUNTMGR_VOLUME_MOUNT_POINT_DELETED, STATUS_SUCCESS, FALSE, STATUS_SUCCESS);
+    HOST_CHECK(Status == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(OpenAttempts == 1 && !Writes && Unchanged());
+
+    Status = Dispatch(IOCTL_MOUNTMGR_VOLUME_MOUNT_POINT_CREATED, STATUS_SUCCESS, TRUE, STATUS_SUCCESS);
     HOST_CHECK_MSG(Status == STATUS_INSUFFICIENT_RESOURCES, "without memory for the replica: 0x%08x", (unsigned)Status);
     HOST_CHECK_MSG(!Writes, "the database was written without a replica in memory");
     HOST_CHECK_MSG(Unchanged(), "without memory for the replica: %d blocks left", (int)Outstanding);
 
-    Status = Create(FALSE, STATUS_DISK_FULL);
+    Status = Dispatch(IOCTL_MOUNTMGR_VOLUME_MOUNT_POINT_CREATED, STATUS_SUCCESS, FALSE, STATUS_DISK_FULL);
     HOST_CHECK_MSG(Status == STATUS_DISK_FULL, "a failed write gave 0x%08x", (unsigned)Status);
     HOST_CHECK_MSG(Unchanged(), "a failed write left %d blocks", (int)Outstanding);
 
-    Status = Create(FALSE, STATUS_SUCCESS);
+    Status = Dispatch(IOCTL_MOUNTMGR_VOLUME_MOUNT_POINT_CREATED, STATUS_SUCCESS, FALSE, STATUS_SUCCESS);
     HOST_CHECK(Status == STATUS_SUCCESS && Writes == 1 && !OpenDatabases);
     HOST_CHECK(!IsListEmpty(&Source.ReplicatedUniqueIdsListHead) && !IsListEmpty(&Target.AssociatedDevicesHead));
     HOST_CHECK_MSG(Outstanding == 4, "a created mount point keeps %d blocks", (int)Outstanding);
