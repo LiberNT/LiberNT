@@ -826,6 +826,7 @@ TestUtf16BigEndianReadPastLastCharacter(IDispatch *Stream)
         {-2, 3, VARIANT_TRUE, E_INVALIDARG},
     };
     static const BYTE Bytes[] = {0, 'A', '\r'};
+    static const LONG SkipPositions[] = {0, 2};
     UINT i;
 
     SetLong(Stream, L"Type", 2);
@@ -846,6 +847,21 @@ TestUtf16BigEndianReadPastLastCharacter(IDispatch *Stream)
         ok(V_VT(&Result) == VT_BOOL, "EOS has type %u\n", V_VT(&Result));
         if (V_VT(&Result) == VT_BOOL)
             ok(V_BOOL(&Result) == Cases[i].Eos, "EOS is %d, expected %d\n", V_BOOL(&Result), Cases[i].Eos);
+        VariantClear(&Result);
+        winetest_pop_context();
+    }
+    for (i = 0; i < ARRAY_SIZE(SkipPositions); ++i)
+    {
+        VARIANT Result = {0};
+
+        winetest_push_context("UTF-16BE SkipLine at %ld", SkipPositions[i]);
+        SetLong(Stream, L"Position", SkipPositions[i]);
+        Invoke(Stream, L"SkipLine", DISPATCH_METHOD, NULL, 0, NULL, E_INVALIDARG);
+        CheckLong(Stream, L"Position", sizeof(Bytes));
+        Invoke(Stream, L"EOS", DISPATCH_PROPERTYGET, NULL, 0, &Result, S_OK);
+        ok(V_VT(&Result) == VT_BOOL, "EOS has type %u\n", V_VT(&Result));
+        if (V_VT(&Result) == VT_BOOL)
+            ok(V_BOOL(&Result) == VARIANT_TRUE, "EOS is %d\n", V_BOOL(&Result));
         VariantClear(&Result);
         winetest_pop_context();
     }

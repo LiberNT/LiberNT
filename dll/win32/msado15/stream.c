@@ -861,7 +861,7 @@ static HRESULT stream_read_text( struct stream *stream, LONG len, BSTR *ret )
         {
             bytes = remaining;
             consumed = encoding->codepage == STREAM_UTF16BE ? stream->size - pos : remaining;
-            if (ret && consumed != bytes)
+            if (consumed != bytes)
             {
                 stream->pos = stream->size;
                 return E_INVALIDARG;
