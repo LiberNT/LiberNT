@@ -312,6 +312,8 @@ typedef struct _DXGKRNL_FILE_CONTEXT
 
 typedef struct _DXGKRNL_SHARED_RESOURCE_OBJECT
 {
+    LIST_ENTRY Link;
+    /* NULL once the adapter is gone. */
     PDXGKVMM_RESOURCE Resource;
     /* The handle keeps the contents alive after the creator destroys the resource. */
     PDXGKVMM_ALLOCATION *Allocations;
@@ -322,6 +324,75 @@ typedef struct _DXGKRNL_SHARED_RESOURCE_OBJECT
 } DXGKRNL_SHARED_RESOURCE_OBJECT, *PDXGKRNL_SHARED_RESOURCE_OBJECT;
 
 static POBJECT_TYPE DxgkSharedResourceObjectType;
+static FAST_MUTEX DxgkSharedResourceListLock;
+static LIST_ENTRY DxgkSharedResourceList;
+
+/* The caller owns what comes back, and releases it after dropping the lock. */
+static PDXGKVMM_RESOURCE
+DxgkpDetachSharedResourceLocked(
+    _Inout_ PDXGKRNL_SHARED_RESOURCE_OBJECT SharedObject,
+    _Outptr_result_maybenull_ PDXGKVMM_ALLOCATION **Allocations)
+{
+    PDXGKVMM_RESOURCE Resource = SharedObject->Resource;
+
+    ASSERT(DxgkSharedResourceListLock.Owner == KeGetCurrentThread());
+    ASSERT((SharedObject->Resource == NULL) == (SharedObject->Allocations == NULL));
+    *Allocations = SharedObject->Allocations;
+    SharedObject->Resource = NULL;
+    SharedObject->Allocations = NULL;
+    return Resource;
+}
+
+static PDXGKVMM_RESOURCE
+DxgkpReferenceSharedObjectResource(
+    _In_ PDXGKRNL_SHARED_RESOURCE_OBJECT SharedObject)
+{
+    PDXGKVMM_RESOURCE Resource = NULL;
+
+    ExAcquireFastMutex(&DxgkSharedResourceListLock);
+    if (SharedObject->Resource != NULL)
+        Resource = DxgkVidMmReferenceBackingResource(SharedObject->Resource);
+    ExReleaseFastMutex(&DxgkSharedResourceListLock);
+    return Resource;
+}
+
+/* A program's handle must not keep the memory of a stopped adapter. */
+ULONG
+DxgkRevokeSharedResources(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    ULONG Revoked = 0;
+
+    PAGED_CODE();
+    ASSERT(InterlockedCompareExchange(&Adapter->VidMmDestroyQueuesBlocked, 0, 0) != 0);
+    if (DxgkSharedResourceObjectType == NULL)
+        return 0;
+    for (;;)
+    {
+        PDXGKVMM_ALLOCATION *Allocations = NULL;
+        PDXGKVMM_RESOURCE Resource = NULL;
+        UINT AllocationCount = 0;
+        PLIST_ENTRY Entry;
+
+        ExAcquireFastMutex(&DxgkSharedResourceListLock);
+        for (Entry = DxgkSharedResourceList.Flink; Entry != &DxgkSharedResourceList; Entry = Entry->Flink)
+        {
+            PDXGKRNL_SHARED_RESOURCE_OBJECT SharedObject = CONTAINING_RECORD(Entry, DXGKRNL_SHARED_RESOURCE_OBJECT, Link);
+
+            if (SharedObject->Resource == NULL || SharedObject->Resource->Adapter != Adapter)
+                continue;
+            AllocationCount = SharedObject->AllocationCount;
+            Resource = DxgkpDetachSharedResourceLocked(SharedObject, &Allocations);
+            break;
+        }
+        ExReleaseFastMutex(&DxgkSharedResourceListLock);
+        if (Resource == NULL)
+            return Revoked;
+        DxgkVidMmReleaseAllocationSnapshot(Allocations, AllocationCount);
+        DxgkVidMmDereferenceResource(Resource);
+        ++Revoked;
+    }
+}
 
 static VOID
 NTAPI
@@ -329,6 +400,8 @@ DxgkpDeleteSharedResourceObject(
     _In_ PVOID Object)
 {
     PDXGKRNL_SHARED_RESOURCE_OBJECT SharedObject = Object;
+    PDXGKVMM_ALLOCATION *Allocations;
+    PDXGKVMM_RESOURCE Resource;
 
     ASSERT((SharedObject->KeyedMutex == NULL) == (SharedObject->SyncObject == NULL));
     if (SharedObject->SyncObject != NULL)
@@ -341,15 +414,14 @@ DxgkpDeleteSharedResourceObject(
         DxgkKeyedMutexDereference(SharedObject->KeyedMutex);
         SharedObject->KeyedMutex = NULL;
     }
-    if (SharedObject->Allocations != NULL)
+    ExAcquireFastMutex(&DxgkSharedResourceListLock);
+    RemoveEntryList(&SharedObject->Link);
+    Resource = DxgkpDetachSharedResourceLocked(SharedObject, &Allocations);
+    ExReleaseFastMutex(&DxgkSharedResourceListLock);
+    if (Resource != NULL)
     {
-        DxgkVidMmReleaseAllocationSnapshot(SharedObject->Allocations, SharedObject->AllocationCount);
-        SharedObject->Allocations = NULL;
-    }
-    if (SharedObject->Resource != NULL)
-    {
-        DxgkVidMmDereferenceResource(SharedObject->Resource);
-        SharedObject->Resource = NULL;
+        DxgkVidMmReleaseAllocationSnapshot(Allocations, SharedObject->AllocationCount);
+        DxgkVidMmDereferenceResource(Resource);
     }
 }
 
@@ -398,6 +470,8 @@ DxgkSharedObjectsInitialize(VOID)
     TypeInitializer.DeleteProcedure =
         DxgkpDeleteSharedResourceObject;
 
+    ExInitializeFastMutex(&DxgkSharedResourceListLock);
+    InitializeListHead(&DxgkSharedResourceList);
     Status = ObCreateObjectType(&TypeName,
                                 &TypeInitializer,
                                 NULL,
@@ -584,6 +658,9 @@ DxgkpShareObjects(
     SharedObject->Resource = Resource;
     SharedObject->Allocations = Allocations;
     SharedObject->AllocationCount = AllocationCount;
+    ExAcquireFastMutex(&DxgkSharedResourceListLock);
+    InsertTailList(&DxgkSharedResourceList, &SharedObject->Link);
+    ExReleaseFastMutex(&DxgkSharedResourceListLock);
 
     Status = ObInsertObject(SharedObject,
                             NULL,
@@ -629,7 +706,7 @@ DxgkpResolveSharedResourceNtHandle(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Resource = SharedObject->Resource;
+    Resource = DxgkpReferenceSharedObjectResource(SharedObject);
     if (Resource == NULL ||
         !Resource->Shareable ||
         !Resource->NtSecuritySharing ||
@@ -642,6 +719,8 @@ DxgkpResolveSharedResourceNtHandle(
         Packet->GlobalShareHandle = Resource->GlobalShareHandle;
         Status = STATUS_SUCCESS;
     }
+    if (Resource != NULL)
+        DxgkVidMmDereferenceResource(Resource);
 
     ObDereferenceObject(SharedObject);
     return Status;
@@ -2195,8 +2274,10 @@ DxgkpGetSharedResourceAdapterLuid(
                                            NULL);
         if (!NT_SUCCESS(Status))
             return STATUS_INVALID_PARAMETER;
-        Resource = DxgkVidMmReferenceBackingResource(SharedObject->Resource);
+        Resource = DxgkpReferenceSharedObjectResource(SharedObject);
         ObDereferenceObject(SharedObject);
+        if (Resource == NULL)
+            return STATUS_INVALID_PARAMETER;
     }
     else
     {

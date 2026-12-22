@@ -50,6 +50,7 @@ host_c_test(NAME dxgkrnl.moved_mappings SOURCE t_moved_mappings.c COMPONENT dxgk
 host_c_test(NAME dxgkrnl.shared_mappings SOURCE t_shared_mappings.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.present_destroy SOURCE t_present_destroy.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.forced_batch_drain SOURCE t_forced_batch_drain.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.stop_shared_handles SOURCE t_stop_shared_handles.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.context_allocation_backing SOURCE t_context_allocation_backing.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.block_list_memory SOURCE t_block_list_memory.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.render_only_boot_screen SOURCE t_render_only_boot_screen.c COMPONENT dxgkrnl)

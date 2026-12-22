@@ -6626,6 +6626,7 @@ DxgkVidMmTeardownAdapter(
             DxgkVidMmCleanupAdapterAllocations(Adapter);
             ForcedCount = DxgkpVidMmForceQuarantinedDestroyBatches(Adapter);
         }
+        ForcedCount += DxgkRevokeSharedResources(Adapter);
         if (InterlockedCompareExchange(&Adapter->VidMmBackingCount, 0, 0) < BeforeCount || ForcedCount != 0)
             StallCount = 0;
         else
