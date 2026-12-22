@@ -13,6 +13,7 @@ include(hostwdk/hostwdk.cmake)
 host_c_test(NAME hostwdk.complete_twice SOURCE hostwdk/t_complete_twice.c)
 
 if(BUILD_TESTING)
+    add_subdirectory(aclui)
     add_subdirectory(audio)
     add_subdirectory(cmdutils)
     add_subdirectory(netapi32)
