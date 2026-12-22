@@ -38,6 +38,7 @@ TODO:
 #include "backgroundicons.h"
 #include <libernt/lnttheme.h>
 #include "prop.h"
+#include <propkey.h>
 
 #include <atlwin.h>
 #include <ui/rosctrls.h>
@@ -502,6 +503,7 @@ private:
     COLORREF ComputerViewBackgroundColor() const;
     COLORREF ExplorerContentTextColor() const;
     HICON GetComputerItemIcon(PCUITEMID_CHILD pidl, INT size, INT &drawWidth, INT &drawHeight);
+    BOOL GetComputerItemSize(PCUITEMID_CHILD pidl, const PROPERTYKEY &key, ULARGE_INTEGER &size);
     const COMPUTER_TILE *GetComputerTile(PCUITEMID_CHILD pidl, INT iconSize);
     void ClearComputerTiles();
     void ArrangeComputerView();
@@ -1481,6 +1483,17 @@ void CDefView::DrawComputerHeader(HDC hdc, const RECT &rect, UINT id)
         DeleteObject(strong);
 }
 
+BOOL CDefView::GetComputerItemSize(PCUITEMID_CHILD pidl, const PROPERTYKEY &key, ULARGE_INTEGER &size)
+{
+    const SHCOLUMNID property = {key.fmtid, key.pid};
+    CComVariant value;
+
+    if (!m_pSF2Parent || m_pSF2Parent->GetDetailsEx(pidl, &property, &value) != S_OK || value.vt != VT_UI8)
+        return FALSE;
+    size.QuadPart = value.ullVal;
+    return TRUE;
+}
+
 const CDefView::COMPUTER_TILE *CDefView::GetComputerTile(PCUITEMID_CHILD pidl, INT iconSize)
 {
     UINT size = ILGetSize(pidl);
@@ -1502,9 +1515,9 @@ const CDefView::COMPUTER_TILE *CDefView::GetComputerTile(PCUITEMID_CHILD pidl, I
     if (SUCCEEDED(GetDetailsByFolderColumn(pidl, 0, details)))
         StrRetToStrNW(tile.name, _countof(tile.name), &details.str, NULL);
 
-    WCHAR drive[MAX_PATH];
-    if (IsComputerDriveItem(pidl) && _ILGetDrive(pidl, drive, _countof(drive)))
-        tile.hasSpace = GetDiskFreeSpaceExW(drive, &tile.freeBytes, &tile.totalBytes, NULL) && tile.totalBytes.QuadPart;
+    if (IsComputerDriveItem(pidl))
+        tile.hasSpace = GetComputerItemSize(pidl, PKEY_FreeSpace, tile.freeBytes) &&
+                        GetComputerItemSize(pidl, PKEY_Capacity, tile.totalBytes) && tile.totalBytes.QuadPart;
 
     if (!m_ComputerTiles.Add(tile))
     {
@@ -5172,6 +5185,8 @@ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
             UpdateStatusbar();
             break;
         case SHCNE_FREESPACE:
+            if (m_IsComputerFolder)
+                LV_RefreshItems();
             UpdateStatusbar();
             break;
     }

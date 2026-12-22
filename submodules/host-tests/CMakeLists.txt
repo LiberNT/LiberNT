@@ -83,6 +83,7 @@ option(HOST_TEST_NTFS "Run native NTFS metadata and paging tests" ON)
 option(HOST_TEST_EXT4 "Build native ext4 driver core tests" ON)
 option(HOST_TEST_USB "Build native USB host controller tests" ON)
 option(HOST_TEST_WINLOGON "Build native sign-in tests" ON)
+option(HOST_TEST_WINDOWSSTORAGE "Build native shell storage tests" ON)
 option(HOST_TEST_WINMM "Build native multimedia API tests" ON)
 option(HOST_TEST_WINTYPES "Build native Windows Runtime property value tests" ON)
 option(HOST_TEST_DXGKRNL "Build native DirectX graphics kernel tests" ON)
@@ -567,6 +568,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_WINLOGON)
     add_subdirectory(winlogon)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WINDOWSSTORAGE)
+    add_subdirectory(windowsstorage)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_WINMM)
