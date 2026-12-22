@@ -230,6 +230,7 @@ struct smb2_context {
         int credits;
 
         char client_guid[16];
+        uint64_t previous_session_id;
         char server_guid[16];
 
         uint32_t tree_id[SMB2_MAX_TREE_NESTING];

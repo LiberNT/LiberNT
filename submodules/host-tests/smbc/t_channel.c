@@ -11,9 +11,12 @@
 #include <hostrt.h>
 
 static SMB2_CHANNEL Channel;
+static struct { RDBSS_DEVICE_OBJECT Rdbss; SMB2_DEVICE_EXTENSION Extension; } Device;
 static ULONG Asserts, UnlockedSets;
 static BOOLEAN UserApcQueued, ThreadTerminating, EngineFetches, EngineAnswers;
 static UCHAR Record[4096];
+static ULONG Starts;
+static VOID (*InStart)(PRKEVENT Started);
 
 VOID NTAPI RtlAssert(PVOID FailedAssertion, PVOID FileName, ULONG LineNumber, PCHAR Message)
 {
@@ -22,7 +25,8 @@ VOID NTAPI RtlAssert(PVOID FailedAssertion, PVOID FileName, ULONG LineNumber, PC
 
 LONG NTAPI KeSetEvent(PRKEVENT Event, KPRIORITY Increment, BOOLEAN Wait)
 {
-    if (Event != &Channel.UpcallEvent && Channel.Lock.Owner == NULL)
+    if (Event != &Channel.UpcallEvent && Event != &Device.Extension.Channel.UpcallEvent && Channel.Lock.Owner == NULL &&
+        Device.Extension.Channel.Lock.Owner == NULL)
         UnlockedSets++;
     return InterlockedExchange((volatile LONG *)&Event->Header.SignalState, 1);
 }
@@ -42,6 +46,22 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPRO
 {
     ULONGLONG Xid = 0;
 
+    /* a watch waits here until the engine has sent it */
+    if (WaitMode == KernelMode && Timeout == NULL)
+    {
+        VOID (*Now)(PRKEVENT Started) = InStart;
+
+        HOST_CHECK(!Alertable && Device.Extension.Channel.Lock.Owner == NULL);
+        Starts++;
+        InStart = NULL;
+        if (Now != NULL)
+        {
+            HOST_CHECK(((PRKEVENT)Object)->Header.SignalState == 0);
+            Now(Object);
+            HOST_CHECK(((PRKEVENT)Object)->Header.SignalState == 1);
+        }
+        return STATUS_SUCCESS;
+    }
     if (EngineFetches)
         HOST_CHECK_MSG(Fetch(&Xid) == SMB2_OP_READ, "the engine did not get the read");
     if (WaitMode == UserMode && (ThreadTerminating || (Alertable && UserApcQueued)))
@@ -123,7 +143,6 @@ static NTSTATUS Control(ULONG Code, PVOID Input, ULONG InputLength, PVOID Output
     return MrxsmbDeviceControl(&RxContext);
 }
 
-static struct { RDBSS_DEVICE_OBJECT Rdbss; SMB2_DEVICE_EXTENSION Extension; } Device;
 static ULONG Completed;
 
 BOOLEAN MrxsmbUpcallForOpen(SMB2_UPCALL_REQUEST *Request, PMRX_SRV_OPEN SrvOpen, ULONG Opcode, PVOID Params, ULONG Length)
@@ -198,6 +217,61 @@ static ULONG FetchFrom(PSMB2_CHANNEL From, ULONGLONG *Xid)
     HOST_CHECK_MSG(Completed == (Count) && (Watch).Context.IoStatusBlock.Status == (Result) && \
                    (Watch).Context.IoStatusBlock.Information == (Bytes), "%u completed, 0x%08X, %u bytes", (unsigned)Completed, \
                    (unsigned)(Watch).Context.IoStatusBlock.Status, (unsigned)(Watch).Context.IoStatusBlock.Information)
+
+static WATCH *Starting;
+static ULONGLONG StartingXid;
+
+static VOID EngineSends(PRKEVENT Started)
+{
+    PSMB2_CHANNEL Of = &Device.Extension.Channel;
+
+    HOST_CHECK(FetchFrom(Of, &StartingXid) == SMB2_OP_NOTIFY && Started->Header.SignalState == 0);
+    HOST_CHECK(Smb2ChannelComplete(Of, StartingXid, STATUS_PENDING, 0, NULL, 0) == STATUS_SUCCESS);
+}
+
+static VOID EngineAnswersAtOnce(PRKEVENT Started)
+{
+    HOST_CHECK(FetchFrom(&Device.Extension.Channel, &StartingXid) == SMB2_OP_NOTIFY);
+    Smb2ChannelComplete(&Device.Extension.Channel, StartingXid, STATUS_SUCCESS, 4, "four", 4);
+}
+
+static VOID CallerCancels(PRKEVENT Started) { CancelWatch(Starting); }
+static VOID EngineLeaves(PRKEVENT Started) { Smb2ChannelEngineGone(&Device.Extension.Channel); }
+
+/* the caller has its thread back when the server has been asked: what it changes next is seen by the watch */
+static VOID CheckStart(VOID)
+{
+    PSMB2_CHANNEL Of = &Device.Extension.Channel;
+    static WATCH Watch;
+    PSMB2_UPCALL_ENTRY Entry;
+
+    Reset(FALSE, FALSE, FALSE, FALSE);
+    Smb2ChannelInitialize(Of);
+    Completed = Starts = 0;
+    Starting = &Watch;
+    InStart = EngineSends;
+    HOST_CHECK(StartWatch(&Watch, RX_CONTEXT_FLAG_ASYNC_OPERATION) == STATUS_PENDING);
+    HOST_CHECK(Starts == 1 && InStart == NULL && Completed == 0 && !IsListEmpty(&Of->InFlight));
+    /* said twice, it changes nothing */
+    HOST_CHECK(Smb2ChannelComplete(Of, StartingXid, STATUS_PENDING, 0, NULL, 0) == STATUS_SUCCESS && Completed == 0);
+    Smb2ChannelComplete(Of, StartingXid, STATUS_SUCCESS, 4, "four", 4);
+    WATCH_ENDS(Watch, 1, STATUS_SUCCESS, 4);
+    HOST_CHECK(IsListEmpty(&Of->InFlight));
+
+    InStart = EngineAnswersAtOnce;
+    HOST_CHECK(StartWatch(&Watch, RX_CONTEXT_FLAG_ASYNC_OPERATION) == STATUS_PENDING);
+    WATCH_ENDS(Watch, 2, STATUS_SUCCESS, 4);
+    InStart = CallerCancels;
+    HOST_CHECK(StartWatch(&Watch, RX_CONTEXT_FLAG_ASYNC_OPERATION) == STATUS_PENDING);
+    WATCH_ENDS(Watch, 3, STATUS_CANCELLED, 0);
+    InStart = EngineLeaves;
+    HOST_CHECK(StartWatch(&Watch, RX_CONTEXT_FLAG_ASYNC_OPERATION) == STATUS_PENDING);
+    WATCH_ENDS(Watch, 4, STATUS_CONNECTION_DISCONNECTED, 0);
+    /* nothing was sent, nothing is waited for */
+    HOST_CHECK(StartWatch(&Watch, RX_CONTEXT_FLAG_ASYNC_OPERATION) == STATUS_CONNECTION_DISCONNECTED && Starts == 4);
+    HOST_CHECK(UnlockedSets == 0 && Asserts == 0);
+    Completed = 0;
+}
 
 static VOID CheckWatches(VOID)
 {
@@ -346,6 +420,7 @@ int main(void)
     HOST_CHECK(IsListEmpty(&Channel.Queue));
     Smb2ChannelDrain(&Channel, STATUS_CONNECTION_DISCONNECTED);
 
+    CheckStart();
     CheckWatches();
     CheckPrivilege();
     HOST_CHECK_MSG(HostPoolAllocations == HostPoolFrees, "%u allocations, %u frees", (unsigned)HostPoolAllocations,

@@ -29,6 +29,7 @@ static PWSTR HostDuplicate(PCWSTR Text)
 #include "base/services/smbc/table.c"
 #include "base/services/smbc/held.c"
 #include "base/services/smbc/data.c"
+#include "base/services/smbc/durable.c"
 #include "base/services/smbc/snapshot.c"
 #include "base/services/smbc/names.c"
 #include "base/services/smbc/connection.c"
@@ -57,6 +58,10 @@ struct smb2_pdu
     BOOL Snapshot;
     ULONGLONG SnapshotTime;
     uint8_t Oplock, Class, LeaseKey[16];
+    char Durable[5];
+    UCHAR CreateGuid[16];
+    uint64_t Claimed;
+    uint32_t Disposition;
     smb2_command_cb Callback;
     void *Context;
 };
@@ -94,7 +99,13 @@ static BOOL LeaseRefused;
 static const char *const *Files;        /* the files that exist, or NULL for every one */
 static char Journal[4096];              /* the commands in the order the server saw them */
 static struct smb2_pdu Asked;           /* the last CREATE */
-static uint8_t LeaseContext[56];
+static uint8_t LeaseContext[56 + 32];
+
+/* a server that keeps the open files of a connection that was lost for the client that comes back (MS-SMB2 3.3.5.9.6,
+ * 3.3.5.9.7, 3.3.5.9.10 and 3.3.5.9.12) */
+static BOOL Keeps;
+static struct { uint64_t Id, Volatile; UCHAR Guid[16], LeaseKey[16]; struct smb2_context *On; BOOL Used, Durable; } Kept[32];
+static ULONG Claims, Refused, OldFiles;
 
 /* the reply to a CREATE that a link stops, and to a control request */
 static struct smb2_error_reply LinkReply;
@@ -193,6 +204,18 @@ HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES Security, SIZE_T Stack, LPTHREA
 
 VOID SmbcWorkerEnter(VOID) { Workers++; }
 VOID SmbcWorkerLeave(VOID) { Workers--; }
+static BOOL Stopping;
+BOOL SmbcLinkStopping(VOID) { return Stopping; }
+BOOL SmbcLinkUnreachable(NTSTATUS Status) { return Status == (NTSTATUS)SMBC_STATUS_BAD_NETWORK_PATH; }
+
+RPC_STATUS RPC_ENTRY UuidCreate(UUID *Uuid)
+{
+    static ULONG Count;
+
+    RtlFillMemory(Uuid, sizeof(*Uuid), 0x5A);
+    Uuid->Data1 = ++Count;
+    return RPC_S_OK;
+}
 VOID WINAPI InitializeConditionVariable(PCONDITION_VARIABLE Variable) { }
 VOID WINAPI WakeAllConditionVariable(PCONDITION_VARIABLE Variable) { }
 ULONGLONG WINAPI GetTickCount64(VOID) { return Clock; }
@@ -255,6 +278,57 @@ static void Finish(struct smb2_context *Ctx, struct smb2_pdu *Pdu, int Status, v
     Pdus--;
 }
 
+static LONG KeptFind(struct smb2_context *Ctx, const smb2_file_id File)
+{
+    LONG i;
+
+    for (i = 0; i < ARRAYSIZE(Kept); i++)
+        if (Kept[i].Used && Kept[i].On == Ctx && memcmp(File, &Kept[i].Id, 8) == 0 && memcmp(File + 8, &Kept[i].Volatile, 8) == 0)
+            return i;
+    return -1;
+}
+
+static int KeptCreate(struct smb2_context *Ctx, struct smb2_pdu *Pdu, struct smb2_create_reply *Reply)
+{
+    BOOL Claim = Pdu->Durable[3] == 'C';
+    LONG i;
+
+    for (i = 0; i < ARRAYSIZE(Kept); i++)
+        if (!Claim ? !Kept[i].Used : Kept[i].Used && Kept[i].Durable && Kept[i].On == NULL && Kept[i].Id == Pdu->Claimed &&
+            memcmp(Kept[i].Guid, Pdu->CreateGuid, 16) == 0 && memcmp(Kept[i].LeaseKey, Pdu->LeaseKey, 16) == 0)
+            break;
+    Claims += Claim;
+    if (i == ARRAYSIZE(Kept))
+    {
+        HOST_CHECK(Claim);
+        Refused++;
+        return (int)SMBC_STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+    Kept[i].Used = TRUE;
+    Kept[i].On = Ctx;
+    Kept[i].Volatile = NextFile++;
+    if (!Claim)
+    {
+        Kept[i].Id = Kept[i].Volatile;
+        Kept[i].Durable = Pdu->Durable[0] != 0 && (Pdu->LeaseState & LeaseOffer & SMB2_LEASE_HANDLE_CACHING) != 0;
+        memcpy(Kept[i].Guid, Pdu->CreateGuid, 16);
+        memcpy(Kept[i].LeaseKey, Pdu->LeaseKey, 16);
+        if (Kept[i].Durable)
+        {
+            LeaseContext[0] = 56;
+            LeaseContext[56 + 4] = 16;
+            LeaseContext[56 + 6] = 4;
+            LeaseContext[56 + 10] = 24;
+            LeaseContext[56 + 12] = 8;
+            memcpy(LeaseContext + 56 + 16, Pdu->Durable, 4);
+            Reply->create_context_length = sizeof(LeaseContext);
+        }
+    }
+    memcpy(Reply->file_id, &Kept[i].Id, 8);
+    memcpy(Reply->file_id + 8, &Kept[i].Volatile, 8);
+    return 0;
+}
+
 /* the server answers the oldest command it is not silent about */
 static BOOL Answer(struct smb2_context *Ctx)
 {
@@ -279,6 +353,19 @@ static BOOL Answer(struct smb2_context *Ctx)
     RtlZeroMemory(&Reply, sizeof(Reply));
     Status = Answers[Pdu->Command];
     Answers[Pdu->Command] = 0;
+    if (Keeps && Status == 0 && (Pdu->Command == Read || Pdu->Command == Write || Pdu->Command == Query ||
+                                 Pdu->Command == Close || Pdu->Command == Other))
+    {
+        LONG File = KeptFind(Ctx, Pdu->File);
+
+        if (File < 0)
+        {
+            Status = (int)SMBC_STATUS_FILE_CLOSED;
+            OldFiles++;
+        }
+        else if (Pdu->Command == Close)
+            Kept[File].Used = FALSE;
+    }
     EnterCriticalSection(&CONTAINING_RECORD(g_Sessions.Flink, SMBC_SESSION, Link)->Lock);
     switch (Pdu->Command)
     {
@@ -313,7 +400,7 @@ static BOOL Answer(struct smb2_context *Ctx)
             memcpy(LeaseContext + 24, Pdu->LeaseKey, 16);
             LeaseContext[40] = (uint8_t)(LeaseOffer & Pdu->LeaseState);
             Reply.Create.create_context = LeaseContext;
-            Reply.Create.create_context_length = sizeof(LeaseContext);
+            Reply.Create.create_context_length = 56;
         }
         if (Files != NULL && Status == 0 && Pdu->Name[0] != 0)
         {
@@ -324,6 +411,8 @@ static BOOL Answer(struct smb2_context *Ctx)
         }
         memcpy(Reply.Create.file_id, &NextFile, sizeof(NextFile));
         NextFile++;
+        if (Keeps && Status == 0)
+            Status = KeptCreate(Ctx, Pdu, &Reply.Create);
         Finish(Ctx, Pdu, Status, Status == 0 ? (void *)&Reply : Status == (int)SMBC_STATUS_STOPPED_ON_SYMLINK ? &LinkReply : NULL);
         break;
     case Read:
@@ -459,6 +548,14 @@ struct smb2_context *smb2_init_context(void)
 
 void smb2_destroy_context(struct smb2_context *Ctx)
 {
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Kept); i++)
+        if (Kept[i].Used && Kept[i].On == Ctx)
+        {
+            Kept[i].On = NULL;
+            Kept[i].Used = Kept[i].Durable;
+        }
     while (Ctx->Queue != NULL)
         Finish(Ctx, Ctx->Queue, SMB2_STATUS_SHUTDOWN, NULL);
     if (Server == Ctx)
@@ -541,6 +638,7 @@ static void ContextsPut(struct smb2_pdu *New, const uint8_t *Context, ULONG Left
     ULONG Next, Length;
 
     DescriptorLength = 0;
+    New->Durable[0] = 0;
     New->LeaseState = 0;
     New->Snapshot = FALSE;
     while (Left != 0)
@@ -559,6 +657,24 @@ static void ContextsPut(struct smb2_pdu *New, const uint8_t *Context, ULONG Left
             HOST_CHECK(!New->Snapshot && Length == sizeof(New->SnapshotTime));
             New->Snapshot = TRUE;
             memcpy(&New->SnapshotTime, Context + 24, sizeof(New->SnapshotTime));
+        }
+        else if (memcmp(Context + 16, "DH", 2) == 0)
+        {
+            const uint8_t *Data = Context + 24;
+            uint64_t Volatile;
+            BOOL Second = Context[18] == '2', Claim = Context[19] == 'C';
+
+            HOST_CHECK(New->Durable[0] == 0 && Second == (Dialect >= SMB2_VERSION_0300) && Dialect >= SMB2_VERSION_0210);
+            HOST_CHECK(Length == (Second ? Claim ? 36 : 32 : 16));
+            memcpy(New->Durable, Context + 16, 4);
+            if (Claim)
+            {
+                memcpy(&New->Claimed, Data, 8);
+                memcpy(&Volatile, Data + 8, 8);
+                HOST_CHECK(Volatile == 0);
+            }
+            if (Second)
+                memcpy(New->CreateGuid, Data + 16, 16);
         }
         else
         {
@@ -582,6 +698,7 @@ struct smb2_pdu *smb2_cmd_create_async(struct smb2_context *Ctx, struct smb2_cre
     New->Access = Request->desired_access;
     New->Share = Request->share_access;
     New->Oplock = Request->requested_oplock_level;
+    New->Disposition = Request->create_disposition;
     ContextsPut(New, Request->create_context, Request->create_context_length);
     HOST_CHECK((New->Oplock == SMB2_OPLOCK_LEVEL_LEASE) == (New->LeaseState != 0));
     Asked = *New;
@@ -693,6 +810,13 @@ struct smb2_pdu *smb2_cmd_flush_async(struct smb2_context *Ctx, struct smb2_flus
 {
     return Pdu(Ctx, Other, Request->file_id, Callback, Context);
 }
+
+static UCHAR UsedGuid[16];
+static uint64_t UsedPrevious;
+const char *smb2_get_client_guid(struct smb2_context *Ctx) { return "a random client"; }
+void smb2_set_client_guid(struct smb2_context *Ctx, const uint8_t Guid[16]) { memcpy(UsedGuid, Guid, 16); }
+void smb2_set_previous_session_id(struct smb2_context *Ctx, uint64_t Id) { UsedPrevious = Id; }
+int smb2_get_session_id(struct smb2_context *Ctx, uint64_t *Id) { *Id = 0x5E55; return 0; }
 
 uint16_t smb2_get_dialect(struct smb2_context *Ctx) { return Dialect; }
 static int Signed, Sealed;
@@ -857,15 +981,20 @@ static void Start(void)
     CreateAction = FILE_OPENED;
     CreateAttributes = 0;
     Files = NULL;
+    Keeps = FALSE;
+    RtlZeroMemory(Kept, sizeof(Kept));
+    Claims = Refused = OldFiles = 0;
     IsDfs = FALSE;
     ReferralLength = DfsNames = 0;
     Journal[0] = 0;
+    Stopping = FALSE;
     SmbcTablesStart();
 }
 
 /* nothing that a test made is left behind */
 static void Stop(void)
 {
+    Stopping = TRUE;
     DropAll("the test ends");
     RunReaders();
     SmbcTablesStop();
@@ -949,6 +1078,10 @@ static NTSTATUS Watch(ULONGLONG Handle, ULONGLONG Xid, PULONG Returned)
     return Status;
 }
 
+static VOID CancelOther(VOID);
+static ULONGLONG Announced;
+VOID SmbcCallSent(ULONGLONG Xid) { HOST_CHECK(Sent[Notify] != 0); Announced = Xid; }
+static VOID SeeAnnounced(VOID) { HOST_CHECK_MSG(Announced == 9, "call %u", (unsigned)Announced); CancelOther(); }
 static VOID CancelOther(VOID) { SmbcCallCancel(99); Silent[Notify] = FALSE; }
 static VOID CancelFirst(VOID) { SmbcCallCancel(11); }
 static VOID ReadThenCancel(VOID) { ReadSecond(); SmbcCallCancel(12); }
@@ -963,6 +1096,10 @@ static void TestWatch(void)
     HOST_CHECK(Open("server", "data", "a", &Second) == SMBC_STATUS_SUCCESS);
     HOST_CHECK(Watch(First, 10, &Returned) == SMBC_STATUS_SUCCESS && Returned == 24);
 
+    /* the driver hears that the server was asked, before the answer */
+    Silent[Notify] = TRUE;
+    Meanwhile = SeeAnnounced;
+    HOST_CHECK(Watch(First, 9, &Returned) == SMBC_STATUS_SUCCESS && Meanwhile == NULL);
     Silent[Notify] = TRUE;
     Meanwhile = CancelOther;
     HOST_CHECK(Watch(First, 10, &Returned) == SMBC_STATUS_SUCCESS && Sent[Cancel] == 0);
@@ -1706,6 +1843,7 @@ static void TestProtocol(void)
     {
         { 0x0202, 0, 0, 0x00000002, 2, 0x00 }, { 0x0210, 1, 0, 0x00010002, 0, 0x10 }, { 0x0300, 1, 0, 0x00000003, 0, 0x10 },
         { 0x0302, 1, 0, 0x00000003, 2, 0x10 }, { 0x0311, 1, 0, 0x00010003, 1, 0x10 }, { 0x0311, 1, 1, 0x00010003, 1, 0x18 },
+        { 0x0311, 0, 1, 0x00010003, 1, 0x18 },   /* the library does not sign what it encrypts */
     };
     uint16_t Before = Dialect;
     ULONG Out[32], Returned, i, Queries;
@@ -1875,11 +2013,11 @@ static void TestHeldReopen(void)
         { "data only",       SMB2_VERSION_0311, 1, FILE_GENERIC_READ, 0, 0, FALSE, TRUE },
         { "attributes",      SMB2_VERSION_0311, 3, FILE_READ_ATTRIBUTES, FILE_OPEN_REPARSE_POINT, 0, TRUE, TRUE },
         { "generic",         SMB2_VERSION_0311, 3, GENERIC_READ | GENERIC_EXECUTE, 0, 0, TRUE, TRUE },
-        { "write",           SMB2_VERSION_0311, 3, FILE_GENERIC_READ | FILE_WRITE_DATA, 0, 0, FALSE, FALSE },
+        { "write",           SMB2_VERSION_0311, 3, FILE_GENERIC_READ | FILE_WRITE_DATA, 0, 0, FALSE, TRUE },
         { "attribute write", SMB2_VERSION_0311, 3, FILE_WRITE_ATTRIBUTES, 0, 0, FALSE, FALSE },
         { "delete",          SMB2_VERSION_0311, 3, DELETE, 0, 0, FALSE, FALSE },
         { "all allowed",     SMB2_VERSION_0311, 3, MAXIMUM_ALLOWED, 0, 0, FALSE, FALSE },
-        { "all",             SMB2_VERSION_0311, 3, GENERIC_ALL, 0, 0, FALSE, FALSE },
+        { "all",             SMB2_VERSION_0311, 3, GENERIC_ALL, 0, 0, FALSE, TRUE },
         { "delete on close", SMB2_VERSION_0311, 3, FILE_GENERIC_READ, FILE_DELETE_ON_CLOSE, 0, FALSE, FALSE },
         { "folder",          SMB2_VERSION_0311, 3, FILE_GENERIC_READ, FILE_DIRECTORY_FILE, 0, FALSE, FALSE },
         { "turns out a folder", SMB2_VERSION_0311, 3, FILE_GENERIC_READ, 0, FILE_ATTRIBUTE_DIRECTORY, FALSE, TRUE },
@@ -1977,7 +2115,7 @@ static void TestCreateSecurity(void)
             else
                 Leases();
             LeaseRefused = Round == 3;
-            Params.DesiredAccess = Round == 2 ? FILE_WRITE_DATA : FILE_READ_DATA;
+            Params.DesiredAccess = Round == 2 ? DELETE : FILE_READ_DATA;
             Params.ShareAccess = FILE_SHARE_READ;
             Params.CreateDisposition = FILE_OPEN_IF;
             RtlZeroMemory(&Record, sizeof(Record));
@@ -2074,7 +2212,7 @@ static void TestHeldChange(void)
     HOST_CHECK(SmbcEngineSetInfo(&Rename.Header, &Params) == SMBC_STATUS_SUCCESS);
     HOST_CHECK(SetRequest.file_info_class == 11 && SetRequest.info_type == SMB2_0_INFO_FILE && SetRequest.buffer_length == 32 &&
                SetRequest.additional_information == 0);
-    HOST_CHECK(SmbcOpenEnter(Handle, &Renamed) == SMBC_STATUS_SUCCESS && strcmp(Renamed->Path, "target") == 0);
+    HOST_CHECK(SmbcOpenEnter(&(SMB2_UPCALL_HEADER){ .Handle = Handle }, &Renamed) == SMBC_STATUS_SUCCESS && strcmp(Renamed->Path, "target") == 0);
     SmbcOpenLeave(Renamed);
     Stop();
 
@@ -2989,8 +3127,312 @@ static void TestDataUnheard(void)
     Stop();
 }
 
+/* ---- a connection that was lost and comes back ---- */
+
+static void Keeping(void)
+{
+    Leases();
+    Keeps = TRUE;
+}
+
+static ULONG StillOpen(void)
+{
+    ULONG Count = 0, i;
+
+    for (i = 0; i < ARRAYSIZE(Kept); i++)
+        Count += Kept[i].Used;
+    return Count;
+}
+
+static NTSTATUS WriteTo(ULONGLONG Handle, PULONG Written)
+{
+    struct { SMB2_UPCALL_HEADER Header; UCHAR Data[100]; } Ask = { { 0 } };
+    SMB2_WRITE_PARAMS Params = { { { 0 } } };
+
+    Ask.Header.Handle = Handle;
+    Ask.Header.Data.Offset = FIELD_OFFSET(__typeof__(Ask), Data);
+    Ask.Header.Data.Length = Params.Length = sizeof(Ask.Data);
+    return SmbcEngineWrite(&Ask.Header, &Params, Written);
+}
+
+/* the threads that wait to run, without those that listen to a connection */
+static ULONG RunOthers(void)
+{
+    ULONG i, Count = ReaderCount, Ran = 0;
+    READER Waiting[ARRAYSIZE(Readers)];
+
+    memcpy(Waiting, Readers, sizeof(Waiting));
+    ReaderCount = 0;
+    for (i = 0; i < Count; i++)
+        if (Waiting[i].Start == SmbcReaderThread)
+            Readers[ReaderCount++] = Waiting[i];
+    for (i = 0; i < Count; i++)
+        if (Waiting[i].Start != SmbcReaderThread)
+        {
+            Waiting[i].Start(Waiting[i].Context);
+            Ran++;
+        }
+    return Ran;
+}
+
+static void StopKeeping(void)
+{
+    HOST_CHECK_MSG(OldFiles == 0, "%u commands named a file of the old connection", OldFiles);
+    if (Only()->Connected)
+    {
+        EnterCriticalSection(&Only()->Lock);
+        SmbcHeldCloseAll(Only());
+        LeaveCriticalSection(&Only()->Lock);
+        Settle();
+    }
+    HOST_CHECK_MSG(StillOpen() == 0, "the server still has %u files open", StillOpen());
+    Stop();
+}
+
+static VOID LoseOnce(VOID) { DropAll("the cable is out"); Silent[Read] = Silent[Write] = FALSE; }
+
+/* a file that is open stays usable when the connection is lost and there is a new one, as in Windows 11 */
+static void TestComesBack(void)
+{
+    static const uint16_t Dialects[] = { SMB2_VERSION_0210, SMB2_VERSION_0300, SMB2_VERSION_0311 };
+    UCHAR Guid[16];
+    ULONGLONG Handle;
+    ULONG i, Done;
+
+    for (i = 0; i < ARRAYSIZE(Dialects); i++)
+    {
+        Keeping();
+        Dialect = Dialects[i];
+        First = Reader("a");
+        HOST_CHECK_MSG(strcmp(Asked.Durable, Dialect >= SMB2_VERSION_0300 ? "DH2Q" : "DHnQ") == 0, "%x: \"%s\"", Dialect,
+                       Asked.Durable);
+        memcpy(Guid, Asked.CreateGuid, 16);
+        Second = Writer("b");
+        HOST_CHECK(Asked.Durable[0] != 0 && (Dialect < SMB2_VERSION_0300 || memcmp(Guid, Asked.CreateGuid, 16) != 0));
+        DropAll("the cable is out");
+        ReadOk(First, 4096, 100, 100);
+        HOST_CHECK(Asked.Disposition == FILE_OPEN && Asked.Oplock == SMB2_OPLOCK_LEVEL_LEASE);
+        HOST_CHECK(WriteTo(Second, &Done) == SMBC_STATUS_SUCCESS && Done == 100);
+        HOST_CHECK_MSG(Claims == 2 && Refused == 0, "%x: %u asked for, %u refused", Dialect, Claims, Refused);
+        /* and again */
+        DropAll("the cable is out");
+        HOST_CHECK(WriteTo(Second, &Done) == SMBC_STATUS_SUCCESS && Claims == 3 && Refused == 0);
+        ReadOk(First, 0, 100, 100);
+        HOST_CHECK(Claims == 4 && Refused == 0);
+        HOST_CHECK(CloseHandleOf(First) == SMBC_STATUS_SUCCESS && CloseHandleOf(Second) == SMBC_STATUS_SUCCESS);
+        RunOthers();
+        StopKeeping();
+    }
+
+    /* the server gives no such promise */
+    Keeping();
+    Dialect = SMB2_VERSION_0202;
+    First = Reader("a");
+    HOST_CHECK(Asked.Durable[0] == 0);
+    DropAll("the cable is out");
+    HOST_CHECK(ReadAt(First, 0, 100, &Done) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED && Claims == 0);
+    CloseHandleOf(First);
+    Stop();
+    Keeping();
+    LeaseOffer = SMB2_LEASE_READ_CACHING;
+    First = Reader("a");
+    DropAll("the cable is out");
+    HOST_CHECK(ReadAt(First, 0, 100, &Done) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED && Claims == 0);
+    CloseHandleOf(First);
+    Stop();
+
+    /* it was gone for too long: the file is lost, and asked for once */
+    Keeping();
+    First = Reader("a");
+    DropAll("the cable is out");
+    RtlZeroMemory(Kept, sizeof(Kept));
+    HOST_CHECK(ReadAt(First, 0, 100, &Done) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED && Claims == 1 && Refused == 1);
+    HOST_CHECK(ReadAt(First, 0, 100, &Done) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED && Claims == 1);
+    HOST_CHECK(OpenAs("a", FILE_GENERIC_READ, SHARE_ALL, FILE_OPEN, 0, &Handle) == SMBC_STATUS_SUCCESS);
+    ReadOk(Handle, 0, 100, 100);
+    CloseHandleOf(Handle);
+    CloseHandleOf(First);
+    RunOthers();
+    StopKeeping();
+
+    /* out of reach is not lost */
+    Keeping();
+    First = Reader("a");
+    DropAll("the cable is out");
+    ConnectStatus = (NTSTATUS)SMBC_STATUS_BAD_NETWORK_PATH;
+    HOST_CHECK(ReadAt(First, 0, 100, &Done) == (NTSTATUS)SMBC_STATUS_BAD_NETWORK_PATH);
+    HOST_CHECK(ReadAt(First, 0, 100, &Done) == (NTSTATUS)SMBC_STATUS_BAD_NETWORK_PATH && Claims == 0);
+    ConnectStatus = SMBC_STATUS_SUCCESS;
+    ReadOk(First, 0, 100, 100);
+    HOST_CHECK(Claims == 1);
+    CloseHandleOf(First);
+    RunOthers();
+    StopKeeping();
+}
+
+static ULONG OtherWritten;
+static VOID WriteOther(VOID) { OtherStatus = WriteTo(Second, &OtherWritten); }
+static VOID LoseClaim(VOID) { DropAll("out again"); }
+
+/* what was on its way when the connection was lost is asked again, if asking twice does no harm */
+static void TestLostOnTheWay(void)
+{
+    ULONG Done;
+
+    Keeping();
+    First = Reader("a");
+    Second = Writer("b");
+    Silent[Read] = TRUE;
+    Meanwhile = LoseOnce;
+    ReadOk(First, 0, 100, 100);
+    HOST_CHECK(Claims == 1);
+    HOST_CHECK(WriteTo(Second, &Done) == SMBC_STATUS_SUCCESS && Claims == 2);
+    Silent[Write] = TRUE;
+    Meanwhile = LoseOnce;
+    HOST_CHECK(WriteTo(Second, &Done) == SMBC_STATUS_SUCCESS && Done == 100 && Claims == 3);
+    Silent[Other] = TRUE;
+    Meanwhile = LoseClaim;
+    HOST_CHECK(LockAs(Second, 0, 1, SMB2_LOCK_FLAG_EXCLUSIVE) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED);
+    Silent[Other] = FALSE;
+
+    /* another thread uses its file while the files are asked for */
+    Meanwhile = WriteOther;
+    ReadOk(First, 200000, 100, 100);
+    HOST_CHECK_MSG(OtherStatus == SMBC_STATUS_SUCCESS && OtherWritten == 100, "%08X", (unsigned)OtherStatus);
+    HOST_CHECK_MSG(Claims == 5 && Refused == 0, "%u asked for, %u refused", Claims, Refused);
+
+    /* the new connection is lost as well */
+    DropAll("the cable is out");
+    Silent[Create] = TRUE;
+    Meanwhile = LoseClaim;
+    HOST_CHECK(ReadAt(First, 0, 100, &Done) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED);
+    Silent[Create] = FALSE;
+    ReadOk(First, 0, 100, 100);
+    HOST_CHECK(WriteTo(Second, &Done) == SMBC_STATUS_SUCCESS && Refused == 0);
+    CloseHandleOf(First);
+    CloseHandleOf(Second);
+    RunOthers();
+    StopKeeping();
+}
+
+/* the server has files open for this client that nobody uses here any more: they do not stay in the way */
+static void TestLeftBehind(void)
+{
+    ULONGLONG Handle;
+
+    Keeping();
+    ReadAndClose("a");
+    First = Writer("b");
+    Second = Reader("c");
+    HOST_CHECK(StillOpen() == 3 && Only()->HeldCount == 1);
+    DropAll("the cable is out");
+    HOST_CHECK(Only()->HeldCount == 0 && StillOpen() == 3);
+    CloseHandleOf(First);
+    Journal[0] = 0;
+    HOST_CHECK(OpenAs("a", FILE_GENERIC_READ, 0, FILE_OPEN, 0, &Handle) == SMBC_STATUS_SUCCESS);
+    /* "b" does not concern this open */
+    HOST_CHECK_MSG(StillOpen() == 3 && Refused == 0, "%u open, %u refused", StillOpen(), Refused);
+    HOST_CHECK_MSG(strlen(Journal) > 2 && strcmp(Journal + strlen(Journal) - 3, " a ") == 0, "the new open is not last: %s", Journal);
+    CloseHandleOf(Handle);
+    ReadOk(Second, 0, 100, 100);
+    CloseHandleOf(Second);
+    RunOthers();
+    StopKeeping();
+}
+
+/* the server took the lease back: with the right to keep the file open the promise is gone */
+static void TestPromiseBroken(void)
+{
+    uint8_t Key[16];
+    ULONG Done;
+
+    Keeping();
+    First = Writer("a");
+    memcpy(Key, Asked.LeaseKey, 16);
+    Break(Key, 3, 2, TRUE);
+    DropAll("the cable is out");
+    HOST_CHECK(WriteTo(First, &Done) == SMBC_STATUS_SUCCESS && Claims == 1);
+    Break(Key, 2, 0, TRUE);
+    DropAll("the cable is out");
+    HOST_CHECK(WriteTo(First, &Done) == (NTSTATUS)SMBC_STATUS_CONNECTION_DISCONNECTED && Claims == 1);
+    CloseHandleOf(First);
+    Stop();
+}
+
+static VOID NetworkBack(VOID) { ConnectStatus = SMBC_STATUS_SUCCESS; }
+
+/* the server keeps a file for a minute: it is asked for without waiting until somebody uses it */
+static void TestAskedForSoon(void)
+{
+    ULONG Done;
+
+    Keeping();
+    First = Reader("a");
+    Second = Writer("b");
+    DropAll("the cable is out");
+    HOST_CHECK(RunOthers() == 1);
+    HOST_CHECK_MSG(Claims == 2 && Refused == 0 && Only()->Connected, "%u asked for", Claims);
+    ReadOk(First, 0, 100, 100);
+    HOST_CHECK(WriteTo(Second, &Done) == SMBC_STATUS_SUCCESS && Claims == 2);
+
+    /* nobody is there to answer the logon: that is not tried over and over */
+    DropAll("the cable is out");
+    ConnectStatus = (NTSTATUS)SMBC_STATUS_LOGON_FAILURE;
+    HOST_CHECK(RunOthers() == 1 && Claims == 2);
+    ConnectStatus = SMBC_STATUS_SUCCESS;
+    ReadOk(First, 0, 100, 100);
+    CloseHandleOf(First);
+    CloseHandleOf(Second);
+    HOST_CHECK(Claims == 4);
+
+    /* the network comes back while the files are waited for */
+    First = Reader("a");
+    DropAll("the cable is out");
+    ConnectStatus = (NTSTATUS)SMBC_STATUS_BAD_NETWORK_PATH;
+    Meanwhile = NetworkBack;
+    HOST_CHECK(RunOthers() == 1);
+    HOST_CHECK_MSG(Claims == 5 && Refused == 0, "%u asked for, %u refused", Claims, Refused);
+    CloseHandleOf(First);
+    EnterCriticalSection(&Only()->Lock);
+    SmbcHeldCloseAll(Only());
+    LeaveCriticalSection(&Only()->Lock);
+    Settle();
+
+    /* without open files nothing is asked */
+    DropAll("the cable is out");
+    HOST_CHECK(RunOthers() == 0);
+    Stop();
+}
+
+/* the server knows the client again, and ends what is left of the lost connection */
+static void TestSameClient(void)
+{
+    static const SMBC_CRED_RECORD Account;
+    UCHAR Guid[16];
+
+    Start();
+    Open("server", "data", "a", &First);
+    DropAll("the cable is out");
+    EnterCriticalSection(&Only()->Lock);
+    SmbcConnectionOpen(Only(), "server", &Account, FALSE, 1000);
+    HOST_CHECK(UsedPrevious == 0x5E55);
+    memcpy(Guid, Only()->ClientGuid, 16);
+    HOST_CHECK(memcmp(Guid, "a random client", 16) == 0);
+    SmbcConnectionOpen(Only(), "server", &Account, FALSE, 1000);
+    HOST_CHECK(memcmp(UsedGuid, Guid, 16) == 0);
+    LeaveCriticalSection(&Only()->Lock);
+    CloseHandleOf(First);
+    Stop();
+}
+
 int main(void)
 {
+    TestSameClient();
+    TestComesBack();
+    TestLostOnTheWay();
+    TestLeftBehind();
+    TestPromiseBroken();
+    TestAskedForSoon();
     TestDataUnheard();
     TestLeaseBrokenAtOnce();
     TestData();

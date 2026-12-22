@@ -675,13 +675,6 @@ read_more_data:
                         smb2->recv_state = SMB2_RECV_TRFM;
                         goto read_more_data;
                 }
-                /* once sealing keys exist, refuse any PDU that did not arrive inside a transform */
-                if (!smb2_is_server(smb2) && smb2->seal &&
-                    smb2->enc_keys_ready && smb2->enc == NULL) {
-                        smb2_set_error(smb2, "Unencrypted PDU received on an "
-                                       "encrypted session");
-                        return -1;
-                }
                 /* a server encrypts its responses once the client encrypts */
                 if (smb2_is_server(smb2) && smb2->enc != NULL) {
                         smb2->seal = 1;
@@ -690,6 +683,16 @@ read_more_data:
                                        &smb2->hdr) != 0) {
                         smb2_set_error(smb2, "Failed to decode smb2 "
                                        "header: %s", smb2_get_error(smb2));
+                        return -1;
+                }
+                /* once sealing keys exist, refuse any PDU that did not arrive inside a transform, but for the notice of an
+                 * oplock or lease break: it belongs to no session */
+                if (!smb2_is_server(smb2) && smb2->seal &&
+                    smb2->enc_keys_ready && smb2->enc == NULL &&
+                    !(smb2->hdr.command == SMB2_OPLOCK_BREAK &&
+                      smb2->hdr.message_id == 0xffffffffffffffffULL)) {
+                        smb2_set_error(smb2, "Unencrypted PDU received on an "
+                                       "encrypted session");
                         return -1;
                 }
                 /* if serving, and this is an smb1 negotiate, just short-circuit and flush

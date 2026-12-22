@@ -123,6 +123,15 @@ Smb2ChannelRemove(PSMB2_CHANNEL Channel, PSMB2_UPCALL_ENTRY Entry)
     }
 }
 
+/* the server has been asked, or never will be; the channel's lock is held */
+static VOID
+Smb2ChannelStarted(PSMB2_UPCALL_ENTRY Entry)
+{
+    if (Entry->Started != NULL)
+        KeSetEvent(Entry->Started, IO_NO_INCREMENT, FALSE);
+    Entry->Started = NULL;
+}
+
 /* Answers an entry that is off its list and releases the channel's lock, which the caller took. A waiter frees the
  * entry as soon as its event is set. */
 static VOID
@@ -133,6 +142,7 @@ Smb2ChannelFinish(PSMB2_CHANNEL Channel, PSMB2_UPCALL_ENTRY Entry, NTSTATUS Stat
     Entry->Information = Information;
     Entry->DataLength = DataLength;
     Entry->State = Smb2EntryCompleted;
+    Smb2ChannelStarted(Entry);
     if (Entry->WaiterPresent && Entry->Completion == NULL)
     {
         KeSetEvent(&Entry->Done, IO_NO_INCREMENT, FALSE);
@@ -340,7 +350,8 @@ Smb2ChannelRead(PSMB2_CHANNEL Channel, PVOID Output, ULONG OutputLength, PULONG 
     return STATUS_SUCCESS;
 }
 
-/* IOCTL_SMB2_WRITE / IOCTL_SMB2_CANCEL: complete one fetched upcall */
+/* IOCTL_SMB2_WRITE / IOCTL_SMB2_CANCEL: complete one fetched upcall. STATUS_PENDING says that the server has been asked,
+ * and the answer follows */
 static NTSTATUS
 Smb2ChannelComplete(PSMB2_CHANNEL Channel, ULONGLONG Xid, NTSTATUS Status, ULONG Information,
                     const VOID *Data, ULONG DataLength)
@@ -355,6 +366,12 @@ Smb2ChannelComplete(PSMB2_CHANNEL Channel, ULONGLONG Xid, NTSTATUS Status, ULONG
         if (Entry->Xid != Xid)
             continue;
 
+        if (Status == STATUS_PENDING)
+        {
+            Smb2ChannelStarted(Entry);
+            ExReleaseFastMutex(&Channel->Lock);
+            return STATUS_SUCCESS;
+        }
         Smb2ChannelRemove(Channel, Entry);
         if (DataLength > Entry->DataCapacity)
             DataLength = Entry->DataCapacity;
@@ -541,6 +558,7 @@ Smb2ChannelBuild(const SMB2_UPCALL_REQUEST *Request, PSMB2_UPCALL_ENTRY *Built)
     if (Entry == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
     Entry->Owner = Request->Owner;
+    Entry->Started = Request->Started;
     Header = Entry->Buffer;
     Base = Entry->Buffer;
     Params = (PSMB2_UPCALL_PARAMS)(Header + 1);

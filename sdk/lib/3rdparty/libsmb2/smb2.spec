@@ -182,6 +182,7 @@
 @ cdecl smb2_set_pdu_status()
 @ cdecl smb2_set_seal()
 @ cdecl smb2_set_security_mode()
+@ cdecl smb2_set_previous_session_id()
 @ cdecl smb2_set_sign()
 @ cdecl smb2_set_timeout()
 @ cdecl smb2_set_tree_id_for_pdu()

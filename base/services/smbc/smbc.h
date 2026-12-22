@@ -49,6 +49,7 @@
 #define SMBC_STATUS_PATH_NOT_COVERED           0xC0000257
 #define SMBC_STATUS_SYMLINK_CLASS_DISABLED     0xC0000715
 #define SMBC_STATUS_NO_MORE_FILES              0x80000006 /* :267 */
+#define SMBC_STATUS_PENDING                    0x00000103 /* a completion with it: the server has been asked */
 #define SMBC_STATUS_NOTIFY_ENUM_DIR            0x0000010C /* STATUS_NOTIFY_ENUM_DIR: the caller enumerates again */
 #define SMBC_STATUS_NETWORK_CREDENTIAL_CONFLICT 0xC0000195 /* STATUS_NETWORK_CREDENTIAL_CONFLICT: ERROR_SESSION_CREDENTIAL_CONFLICT */
 #define SMBC_STATUS_FILE_LOCK_CONFLICT          0xC0000054
@@ -123,6 +124,8 @@ BOOL SmbcStoreFind(const LUID *LogonId, PCWSTR Server, SMBC_CRED_RECORD *Record)
 /* link.c: the caller of SmbcLinkConnect holds Session->Lock */
 NTSTATUS SmbcLinkConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD WaitMs);
 VOID SmbcLinkDropAll(const char *Why);
+BOOL SmbcLinkStopping(VOID);
+BOOL SmbcLinkUnreachable(NTSTATUS Status);
 VOID SmbcLinkStart(VOID);
 VOID SmbcLinkStop(VOID);
 

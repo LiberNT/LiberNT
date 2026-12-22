@@ -186,6 +186,12 @@ SmbcWriteCompletion(ULONGLONG Xid, NTSTATUS Status, ULONG Information, const VOI
     return Ok;
 }
 
+VOID
+SmbcCallSent(ULONGLONG Xid)
+{
+    SmbcWriteCompletion(Xid, SMBC_STATUS_PENDING, 0, NULL, 0);
+}
+
 /* the operation behind one upcall: the data section is filled, the completion goes out */
 static VOID
 SmbcHandleUpcall(PUCHAR Record, ULONG RecordSize)

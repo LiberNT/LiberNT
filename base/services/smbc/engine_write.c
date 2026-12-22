@@ -43,6 +43,7 @@ SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Params, PUL
 {
     struct smb2_write_request Request;
     struct smb2_write_reply Reply;
+    BOOL Retried = FALSE, Again;
     PSMBC_OPEN Open;
     SMBC_CB Cb;
     NTSTATUS Status;
@@ -50,33 +51,37 @@ SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Params, PUL
     *Written = 0;
     if (Upcall->Data.Length != Params->Length)
         return SMBC_STATUS_INVALID_PARAMETER;
-    Status = SmbcOpenEnter(Upcall->Handle, &Open);
-    if (Status != SMBC_STATUS_SUCCESS)
-        return Status;
-    RtlZeroMemory(&Request, sizeof(Request));
-    Request.length = Params->Length;
-    Request.offset = Params->ByteOffset.QuadPart;
-    Request.buf = (const uint8_t *)Upcall + Upcall->Data.Offset;
-    memcpy(Request.file_id, Open->FileId, sizeof(Request.file_id));
-    Request.flags = (Params->Flags & SMB2_WRITE_FLAG_WRITE_THROUGH) ? SMB2_WRITEFLAG_WRITE_THROUGH : 0;
-    if (Open->Pipe)
+    do
     {
-        Status = SmbcPipeWrite(Open, &Request, Written);
+        Status = SmbcOpenEnter(Upcall, &Open);
+        if (Status != SMBC_STATUS_SUCCESS)
+            return Status;
+        RtlZeroMemory(&Request, sizeof(Request));
+        Request.length = Params->Length;
+        Request.offset = Params->ByteOffset.QuadPart;
+        Request.buf = (const uint8_t *)Upcall + Upcall->Data.Offset;
+        memcpy(Request.file_id, Open->FileId, sizeof(Request.file_id));
+        Request.flags = (Params->Flags & SMB2_WRITE_FLAG_WRITE_THROUGH) ? SMB2_WRITEFLAG_WRITE_THROUGH : 0;
+        if (Open->Pipe)
+        {
+            Status = SmbcPipeWrite(Open, &Request, Written);
+            SmbcOpenLeave(Open);
+            return Status;
+        }
+        RtlZeroMemory(&Cb, sizeof(Cb));
+        Cb.Copy = &Reply;
+        Cb.CopySize = sizeof(Reply);
+        Status = SmbcConnectionCommand(Open->Session,
+                                       smb2_cmd_write_async(Open->Session->Ctx, &Request, 0, SmbcConnectionCallback, &Cb),
+                                       &Cb, SmbcCommandBudget(Upcall), FALSE);
+        SmbcReadAheadForget(Open->Session, Open->TreeId, Open->Path);
+        if (Status == SMBC_STATUS_SUCCESS)
+        {
+            *Written = min(Reply.count, Params->Length);
+            Open->Changed = TRUE;
+        }
+        Again = SmbcOpenAgain(Open, Status, &Retried);
         SmbcOpenLeave(Open);
-        return Status;
-    }
-    RtlZeroMemory(&Cb, sizeof(Cb));
-    Cb.Copy = &Reply;
-    Cb.CopySize = sizeof(Reply);
-    Status = SmbcConnectionCommand(Open->Session,
-                                   smb2_cmd_write_async(Open->Session->Ctx, &Request, 0, SmbcConnectionCallback, &Cb),
-                                   &Cb, SmbcCommandBudget(Upcall), FALSE);
-    SmbcReadAheadForget(Open->Session, Open->TreeId, Open->Path);
-    if (Status == SMBC_STATUS_SUCCESS)
-    {
-        *Written = min(Reply.count, Params->Length);
-        Open->Changed = TRUE;
-    }
-    SmbcOpenLeave(Open);
+    } while (Again);
     return Status;
 }

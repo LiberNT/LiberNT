@@ -21,7 +21,7 @@
 static HANDLE g_InterfaceChange;
 static volatile LONG g_Stopping;
 
-static BOOL
+BOOL
 SmbcLinkUnreachable(NTSTATUS Status)
 {
     switch ((ULONG)Status)
@@ -37,6 +37,12 @@ SmbcLinkUnreachable(NTSTATUS Status)
     }
 }
 
+BOOL
+SmbcLinkStopping(VOID)
+{
+    return InterlockedCompareExchange(&g_Stopping, 0, 0) != 0;
+}
+
 /* A server that was just found unreachable is not tried again for a moment: the callers that queued behind the
  * attempt get its answer instead of waiting out one of their own each. A user who offers an account is not made to
  * wait. */
@@ -50,7 +56,7 @@ SmbcLinkConnect(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Offered, DWORD Wa
     if (Offered == NULL && GetTickCount64() < Session->RetryAt)
         return Session->ConnectStatus;
     InterlockedExchange(&Session->ConnectState, SMBC_CONNECT_RUNNING);
-    Status = InterlockedCompareExchange(&g_Stopping, 0, 0) != 0 ? SMBC_STATUS_CONNECTION_DISCONNECTED :
+    Status = SmbcLinkStopping() ? SMBC_STATUS_CONNECTION_DISCONNECTED :
              SmbcLogonConnect(Session, Offered, WaitMs);
     if (InterlockedExchange(&Session->ConnectState, SMBC_CONNECT_IDLE) == SMBC_CONNECT_ABORTED)
     {
@@ -110,6 +116,7 @@ SmbcLinkDrop(ULONG Index, const char *Why)
             EnterCriticalSection(&Session->Lock);
             SmbcConnectionDrop(Session, Why);
             Session->RetryAt = 0;
+            WakeAllConditionVariable(&Session->Restored);
             LeaveCriticalSection(&Session->Lock);
         }
         SmbcSessionRelease(Session);

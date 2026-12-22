@@ -35,6 +35,17 @@ NTSTATUS SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Pa
 /* engine.c */
 NTSTATUS SmbcConnectTree(PSMBC_SESSION Session, PCWSTR Share, DWORD TimeoutMs, PUINT32 TreeId);
 
+/* a file that the server kept for the client when their connection was lost */
+typedef struct _SMBC_CLAIM {
+    UCHAR FileId[16];
+    UCHAR CreateGuid[16];
+    UCHAR LeaseKey[16];
+} SMBC_CLAIM;
+
+NTSTATUS SmbcClaimFile(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CREATE_PARAMS *Params,
+                       const SMBC_CLAIM *Claim, DWORD TimeoutMs, PSMB2_CREATE_RESULT Facts, PUINT32 TreeId,
+                       PULONG LeaseState, PBOOL Refused);
+
 /* the data of a symbolic link, MS-FSCC 2.1.2.4 */
 typedef struct _SMBC_LINK_DATA {
     ULONG Tag;

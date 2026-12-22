@@ -51,7 +51,7 @@ SmbcSpecificAccess(ACCESS_MASK Access)
     return Access & ~(GENERIC_READ | GENERIC_EXECUTE);
 }
 
-static BOOL
+BOOL
 SmbcOnlyReads(const SMB2_CREATE_PARAMS *Params)
 {
     return (SmbcSpecificAccess(Params->DesiredAccess) & ~SMBC_READ_ACCESS) == 0 &&
@@ -104,38 +104,62 @@ SmbcLeaseKey(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, PUCHAR Key)
     memcpy(Key, Halves, sizeof(Halves));
 }
 
+/* the data of a file is used through it */
+static BOOL
+SmbcUsesData(const SMB2_CREATE_PARAMS *Params)
+{
+    return (SmbcSpecificAccess(Params->DesiredAccess) &
+            (FILE_READ_DATA | FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_EXECUTE | GENERIC_WRITE | GENERIC_ALL)) != 0 &&
+           (Params->CreateOptions & (FILE_DIRECTORY_FILE | FILE_DELETE_ON_CLOSE)) == 0;
+}
+
+/* without a lease on its handle a server keeps no file for a client that lost its connection (MS-SMB2 3.3.5.9.6) */
 BOOL
 SmbcLeaseWanted(PSMBC_SESSION Session, const SMB2_CREATE_PARAMS *Params, PCSTR Path)
 {
-    return Path[0] != 0 && SmbcOnlyReads(Params) &&
+    return Path[0] != 0 && (SmbcOnlyReads(Params) || SmbcUsesData(Params)) &&
            smb2_get_dialect(Session->Ctx) >= SMB2_VERSION_0210;
 }
 
-/* the state of the lease in the contexts of the reply (MS-SMB2 2.2.14.2.10), or none */
-ULONG
-SmbcLeaseGranted(const struct smb2_create_reply *Reply, const UCHAR *Key)
+/* the data of a context of the reply (MS-SMB2 2.2.14.2), or NULL */
+static const UCHAR *
+SmbcReplyContext(const struct smb2_create_reply *Reply, const char *Tag, ULONG Length)
 {
     const UCHAR *Context = Reply->create_context;
     ULONG Left = Reply->create_context_length, Next;
 
-    if (Reply->oplock_level != SMB2_OPLOCK_LEVEL_LEASE || Context == NULL)
-        return SMB2_LEASE_NONE;
-    while (Left >= 16)
+    while (Context != NULL && Left >= 16)
     {
         USHORT Name = *(const USHORT UNALIGNED *)(Context + 4), NameLength = *(const USHORT UNALIGNED *)(Context + 6);
         USHORT Data = *(const USHORT UNALIGNED *)(Context + 10);
         ULONG DataLength = *(const ULONG UNALIGNED *)(Context + 12);
 
-        if (NameLength == 4 && Name <= Left - 4 && memcmp(Context + Name, "RqLs", 4) == 0 && Data <= Left &&
-            DataLength >= 32 && DataLength <= Left - Data && memcmp(Context + Data, Key, SMB2_LEASE_KEY_SIZE) == 0)
-            return *(const ULONG UNALIGNED *)(Context + Data + 16);
+        if (NameLength == 4 && Name <= Left - 4 && memcmp(Context + Name, Tag, 4) == 0 && Data <= Left &&
+            DataLength >= Length && DataLength <= Left - Data)
+            return Context + Data;
         Next = *(const ULONG UNALIGNED *)Context;
         if (Next < 16 || Next > Left)
             break;
         Context += Next;
         Left -= Next;
     }
-    return SMB2_LEASE_NONE;
+    return NULL;
+}
+
+/* the state of the lease in the contexts of the reply (MS-SMB2 2.2.14.2.10), or none */
+ULONG
+SmbcLeaseGranted(const struct smb2_create_reply *Reply, const UCHAR *Key)
+{
+    const UCHAR *Lease = Reply->oplock_level == SMB2_OPLOCK_LEVEL_LEASE ? SmbcReplyContext(Reply, "RqLs", 32) : NULL;
+
+    return Lease != NULL && memcmp(Lease, Key, SMB2_LEASE_KEY_SIZE) == 0 ? *(const ULONG UNALIGNED *)(Lease + 16) :
+                                                                          SMB2_LEASE_NONE;
+}
+
+BOOL
+SmbcDurableGranted(const struct smb2_create_reply *Reply)
+{
+    return SmbcReplyContext(Reply, "DH2Q", 8) != NULL || SmbcReplyContext(Reply, "DHnQ", 8) != NULL;
 }
 
 static VOID
@@ -145,6 +169,15 @@ SmbcHeldAnswered(struct smb2_context *Ctx, int Status, void *Data, void *Context
     UNREFERENCED_PARAMETER(Status);
     UNREFERENCED_PARAMETER(Data);
     UNREFERENCED_PARAMETER(Context);
+}
+
+VOID
+SmbcHeldRelease(PSMBC_HELD Held)
+{
+    SmbcDataDrop(&Held->Data);
+    free(Held->Path);
+    free(Held->Share);
+    free(Held);
 }
 
 static VOID
@@ -160,10 +193,7 @@ SmbcHeldFree(PSMBC_SESSION Session, PSMBC_HELD Held)
     *Link = Held->Next;
     assert(Session->HeldCount != 0);
     Session->HeldCount--;
-    SmbcDataDrop(&Held->Data);
-    free(Held->Path);
-    free(Held->Share);
-    free(Held);
+    SmbcHeldRelease(Held);
 }
 
 /* nobody waits for the answer; what the caller asks of the server next comes after it on the connection */
@@ -211,6 +241,8 @@ SmbcHeldKeep(PSMBC_OPEN Open)
     memcpy(Held->FileId, Open->FileId, sizeof(Held->FileId));
     memcpy(Held->LeaseKey, Open->LeaseKey, sizeof(Held->LeaseKey));
     Held->Params = Open->Params;
+    Held->Durable = Open->Durable;
+    memcpy(Held->CreateGuid, Open->CreateGuid, sizeof(Held->CreateGuid));
     Held->Create = Open->Create;
     Held->Data = Open->Data;
     Open->Data = NULL;
@@ -376,7 +408,7 @@ SmbcLeaseBroken(struct smb2_context *Ctx, int Status, struct smb2_oplock_or_leas
     for (Leasing = Session->Leasings; Leasing != NULL; Leasing = Leasing->Next)
         if (memcmp(Leasing->Key, Break->lock.lease.lease_key, sizeof(Leasing->Key)) == 0)
             Leasing->State = SMB2_LEASE_NONE;
-    SmbcOpensUnlease(Session, Break->lock.lease.lease_key, &TreeId);
+    SmbcOpensUnlease(Session, Break->lock.lease.lease_key, Break->lock.lease.new_lease_state, &TreeId);
     if (!(Break->lock.lease.flags & SMB2_NOTIFY_BREAK_LEASE_FLAG_ACK_REQUIRED))
         return;
     RtlZeroMemory(&Answer, sizeof(Answer));

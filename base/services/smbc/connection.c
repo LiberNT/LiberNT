@@ -239,6 +239,13 @@ SmbcConnectionOpen(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *
     smb2_set_user(Ctx, Account->User);
     smb2_set_password(Ctx, Account->User[0] != 0 ? (const char *)Account->Password : NULL);
     smb2_set_domain(Ctx, Account->Domain[0] != 0 ? Account->Domain : NULL);
+    /* the server gives the files of a lost connection back to the client it knows, once that connection is over */
+    if (Session->Known)
+        smb2_set_client_guid(Ctx, Session->ClientGuid);
+    else
+        memcpy(Session->ClientGuid, smb2_get_client_guid(Ctx), sizeof(Session->ClientGuid));
+    Session->Known = TRUE;
+    smb2_set_previous_session_id(Ctx, Session->PreviousId);
     Result = smb2_connect_share_async(Ctx, Target, "IPC$", NULL, SmbcConnectionCallback, &Cb);
     if (Result == 0)
     {
@@ -268,6 +275,7 @@ VOID
 SmbcConnectionDrop(PSMBC_SESSION Session, const char *Why)
 {
     struct smb2_context *Ctx = Session->Ctx;
+    uint64_t PreviousId;
 
     assert(SmbcOwnsSession(Session));
     if (Ctx == NULL)
@@ -278,11 +286,15 @@ SmbcConnectionDrop(PSMBC_SESSION Session, const char *Why)
     Session->Connected = FALSE;
     InterlockedIncrement(&Session->Generation);
     Session->TreeCount = 0;
-    SmbcHeldForget(Session, NULL);
+    if (smb2_get_session_id(Ctx, &PreviousId) == 0 && PreviousId != 0)
+        Session->PreviousId = PreviousId;
+    Session->LostAt = GetTickCount64();
+    SmbcLostKeep(Session);
     SmbcNamesForget(Session);
     SmbcReferralsForget(Session);
     Session->Ctx = NULL;
     smb2_destroy_context(Ctx);
+    SmbcRestoreLater(Session);
 }
 
 BOOL
@@ -460,6 +472,8 @@ SmbcConnectionCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, 
             Wanted = SmbcCallWaits(Call, Session, MessageId, Cb->Owned ? Cb->Event : NULL);
         if (!Wanted)
             SmbcCommandCancel(Session, MessageId);
+        else if (Cb->Announce && Call != NULL)
+            SmbcCallSent(Call->Xid);
         if (!Cb->Done && (Wanted || !Cb->Owned))
             SmbcCommandWait(Session, Cb, TimeoutMs);
         if (Call != NULL)
@@ -537,9 +551,9 @@ SmbcCommandBudget(PSMB2_UPCALL_HEADER Upcall)
 }
 
 NTSTATUS
-SmbcOpenEnter(ULONGLONG Handle, PSMBC_OPEN *Entered)
+SmbcOpenEnter(PSMB2_UPCALL_HEADER Upcall, PSMBC_OPEN *Entered)
 {
-    PSMBC_OPEN Open = SmbcOpenAcquire(Handle);
+    PSMBC_OPEN Open = SmbcOpenAcquire(Upcall->Handle);
     NTSTATUS Status = SMBC_STATUS_CONNECTION_DISCONNECTED;
 
     *Entered = NULL;
@@ -550,11 +564,13 @@ SmbcOpenEnter(ULONGLONG Handle, PSMBC_OPEN *Entered)
         SmbcOpenRelease(Open);
         return SMBC_STATUS_UNEXPECTED_NETWORK_ERROR;
     }
-    /* the session's lock is held over a connect, which an open of the lost connection need not wait for */
-    if (Open->Generation == Open->Session->Generation)
+    /* the session's lock is held over a connect, which an open that is gone with its connection need not wait for */
+    if (Open->Durable || Open->Generation == Open->Session->Generation)
     {
         EnterCriticalSection(&Open->Session->Lock);
-        Status = SmbcConnectionSelect(Open);
+        Status = SmbcOpenRestore(Open, SmbcCommandBudget(Upcall));
+        if (Status == SMBC_STATUS_SUCCESS)
+            Status = SmbcConnectionSelect(Open);
         if (Status == SMBC_STATUS_SUCCESS)
         {
             *Entered = Open;

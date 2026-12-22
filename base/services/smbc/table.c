@@ -11,6 +11,12 @@
 #include <string.h>
 #include <assert.h>
 
+#undef FILE_DEVICE_CD_ROM
+#undef FILE_DEVICE_DISK
+
+#include <stdint.h>
+#include <smb2/smb2.h>
+
 #include "smbc.h"
 #include "pipeline.h"
 #include "cache.h"
@@ -76,6 +82,8 @@ SmbcSessionRelease(PSMBC_SESSION Session)
     assert(Session->Ctx == NULL);
     assert(Session->Held == NULL && Session->HeldCount == 0 && Session->Names == NULL);
     assert(Session->Leasings == NULL);
+    assert(!Session->Restorer && !Session->LostBusy);
+    SmbcLostForget(Session);
     assert(Session->DataBytes == 0 && Session->DataRecent.Flink == &Session->DataRecent);
     assert(Session->OpenCount == 0);
     DeleteCriticalSection(&Session->Lock);
@@ -109,6 +117,7 @@ SmbcSessionAcquire(PCWSTR Server, const LUID *LogonId)
     if (Session == NULL && (Session = calloc(1, sizeof(*Session))) != NULL)
     {
         InitializeCriticalSection(&Session->Lock);
+        InitializeConditionVariable(&Session->Restored);
         wcscpy(Session->Server, Server);
         Session->LogonId = *LogonId;
         Session->Id = g_NextId++;
@@ -290,7 +299,7 @@ SmbcOpenReadLocked(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length)
             PSMBC_OPEN Other = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
 
             if (Other == Open || Other->Locks == NULL || Other->Session != Open->Session ||
-                Other->Generation != Open->Generation || _wcsicmp(Other->Share, Open->Share) != 0 ||
+                (Other->Generation != Open->Generation && !Other->Durable) || _wcsicmp(Other->Share, Open->Share) != 0 ||
                 strlen(Other->Path) != strlen(Open->Path) || !SmbcPathBelow(Other->Path, Open->Path))
                 continue;
             for (Lock = Other->Locks; Lock != NULL && !Locked; Lock = Lock->Next)
@@ -383,9 +392,33 @@ SmbcOpensData(PSMBC_SESSION Session, const UCHAR *LeaseKey)
     return Data;
 }
 
+/* the caller holds Session->Lock: a file that the server may still have from the lost connection, with a reference */
+PSMBC_OPEN
+SmbcOpensStale(PSMBC_SESSION Session)
+{
+    PSMBC_OPEN Stale = NULL;
+    PLIST_ENTRY Entry;
+    ULONG i;
+
+    EnterCriticalSection(&g_TablesLock);
+    for (i = 0; i < SMBC_OPEN_BUCKETS && Stale == NULL; i++)
+        for (Entry = g_Opens[i].Flink; Entry != &g_Opens[i] && Stale == NULL; Entry = Entry->Flink)
+        {
+            PSMBC_OPEN Open = CONTAINING_RECORD(Entry, SMBC_OPEN, Link);
+
+            if (Open->Session == Session && Open->Durable && !Open->Closing && Open->Generation != Session->Generation)
+            {
+                InterlockedIncrement(&Open->References);
+                Stale = Open;
+            }
+        }
+    LeaveCriticalSection(&g_TablesLock);
+    return Stale;
+}
+
 /* the caller holds Session->Lock: the server took back the lease of a file; TreeId is a share it is open on */
 VOID
-SmbcOpensUnlease(PSMBC_SESSION Session, const UCHAR *LeaseKey, PUINT32 TreeId)
+SmbcOpensUnlease(PSMBC_SESSION Session, const UCHAR *LeaseKey, ULONG State, PUINT32 TreeId)
 {
     PLIST_ENTRY Entry;
     ULONG i;
@@ -399,6 +432,8 @@ SmbcOpensUnlease(PSMBC_SESSION Session, const UCHAR *LeaseKey, PUINT32 TreeId)
             if (Open->Session != Session || memcmp(Open->LeaseKey, LeaseKey, sizeof(Open->LeaseKey)) != 0)
                 continue;
             Open->Leased = FALSE;
+            if (!(State & SMB2_LEASE_HANDLE_CACHING))
+                Open->Durable = FALSE;
             SmbcDataDrop(&Open->Data);
             *TreeId = Open->TreeId;
         }

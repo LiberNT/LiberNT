@@ -25,6 +25,7 @@ typedef struct _SMBC_CB {
     HANDLE Event;
     BOOL Owned;                     /* the first member of a heap block, with everything that the command refers to */
     BOOL Left;                      /* nobody waits any more: the answer frees the block */
+    BOOL Announce;                  /* the driver hears that the server has been asked */
     const volatile LONG *ConnectState;
 } SMBC_CB, *PSMBC_CB;
 

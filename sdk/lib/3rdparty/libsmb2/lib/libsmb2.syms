@@ -158,6 +158,7 @@ smb2_service
 smb2_service_fd
 smb2_set_authentication
 smb2_set_client_guid
+smb2_set_previous_session_id
 smb2_set_domain
 smb2_set_error
 smb2_set_opaque
