@@ -437,6 +437,10 @@ static BOOL print_ace(void *pace, WCHAR **pwptr, ULONG *plen)
     return TRUE;
 }
 
+#ifdef __LIBERNT__
+static const WCHAR null_aclW[] = L"NO_ACCESS_CONTROL";
+#endif
+
 static BOOL print_acl(ACL *pacl, WCHAR **pwptr, ULONG *plen, SECURITY_DESCRIPTOR_CONTROL control)
 {
     WORD count;
@@ -450,7 +454,14 @@ static BOOL print_acl(ACL *pacl, WCHAR **pwptr, ULONG *plen, SECURITY_DESCRIPTOR
         print_string(L"AI", -1, pwptr, plen);
 
     if (pacl == NULL)
+#ifdef __LIBERNT__
+    {
+        print_string(null_aclW, -1, pwptr, plen);
         return TRUE;
+    }
+#else
+        return TRUE;
+#endif
 
     if (!IsValidAcl(pacl))
         return FALSE;
@@ -541,7 +552,11 @@ static BOOL print_sacl(PSECURITY_DESCRIPTOR sd, WCHAR **pwptr, ULONG *plen)
         return TRUE;
 
     print_string(L"S:", -1, pwptr, plen);
+#ifdef __LIBERNT__
+    if (!print_acl(pacl, pwptr, plen, control >> 1))
+#else
     if (!print_acl(pacl, pwptr, plen, control))
+#endif
         return FALSE;
     return TRUE;
 }
@@ -1028,6 +1043,51 @@ BOOL WINAPI DECLSPEC_HOTPATCH ConvertStringSidToSidW( const WCHAR *string, PSID 
     return TRUE;
 }
 
+#ifdef __LIBERNT__
+static BOOL parse_acl_flags( const WCHAR **string_ptr, DWORD *flags, BOOL *null )
+{
+    const WCHAR *string = *string_ptr;
+
+    *flags = 0;
+    *null = FALSE;
+    while (*string && *string != '(')
+    {
+        if (*null) goto err;
+        if (*string == 'P')
+        {
+            *flags |= SE_DACL_PROTECTED;
+            string++;
+        }
+        else if (string[0] == 'A' && string[1] == 'R')
+        {
+            *flags |= SE_DACL_AUTO_INHERIT_REQ;
+            string += 2;
+        }
+        else if (string[0] == 'A' && string[1] == 'I')
+        {
+            *flags |= SE_DACL_AUTO_INHERITED;
+            string += 2;
+        }
+        else if (!wcsncmp( string, null_aclW, ARRAY_SIZE(null_aclW) - 1 ))
+        {
+            *null = TRUE;
+            string += ARRAY_SIZE(null_aclW) - 1;
+        }
+        else if (*string == ' ')
+            string++;
+        else
+            goto err;
+    }
+    if (*null && *string) goto err;
+
+    *string_ptr = string;
+    return TRUE;
+
+err:
+    SetLastError( ERROR_INVALID_PARAMETER );
+    return FALSE;
+}
+#else
 static DWORD parse_acl_flags( const WCHAR **string_ptr )
 {
     DWORD flags = 0;
@@ -1053,6 +1113,7 @@ static DWORD parse_acl_flags( const WCHAR **string_ptr )
     *string_ptr = string;
     return flags;
 }
+#endif
 
 static BYTE parse_ace_type( const WCHAR **string_ptr )
 {
@@ -1193,6 +1254,9 @@ static BOOL parse_acl( const WCHAR *string, DWORD *flags, ACL *acl, DWORD *ret_s
     DWORD acesize = 0;
     DWORD acecount = 0;
     ACCESS_ALLOWED_ACE *ace = NULL; /* pointer to current ACE */
+#ifdef __LIBERNT__
+    BOOL null;
+#endif
 
     TRACE("%s\n", debugstr_w(string));
 
@@ -1200,7 +1264,17 @@ static BOOL parse_acl( const WCHAR *string, DWORD *flags, ACL *acl, DWORD *ret_s
         ace = (ACCESS_ALLOWED_ACE *)(acl + 1);
 
     /* Parse ACL flags */
+#ifdef __LIBERNT__
+    if (!parse_acl_flags( &string, flags, &null ))
+        return FALSE;
+    if (null)
+    {
+        *ret_size = 0;
+        return TRUE;
+    }
+#else
     *flags = parse_acl_flags( &string );
+#endif
 
     /* Parse ACE */
     while (*string == '(')
@@ -1427,7 +1501,11 @@ static BOOL parse_sd( const WCHAR *string, SECURITY_DESCRIPTOR_RELATIVE *sd, DWO
                 if (sd)
                 {
                     sd->Control |= SE_DACL_PRESENT | flags;
+#ifdef __LIBERNT__
+                    sd->Dacl = bytes ? next - (BYTE *)sd : 0;
+#else
                     sd->Dacl = next - (BYTE *)sd;
+#endif
                     next += bytes; /* Advance to next token */
                 }
 
@@ -1455,7 +1533,11 @@ static BOOL parse_sd( const WCHAR *string, SECURITY_DESCRIPTOR_RELATIVE *sd, DWO
 #else
                     sd->Control |= SE_SACL_PRESENT | flags;
 #endif
+#ifdef __LIBERNT__
+                    sd->Sacl = bytes ? next - (BYTE *)sd : 0;
+#else
                     sd->Sacl = next - (BYTE *)sd;
+#endif
                     next += bytes; /* Advance to next token */
                 }
 
