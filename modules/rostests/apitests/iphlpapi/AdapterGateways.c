@@ -57,15 +57,52 @@ CountGateways(
 }
 
 static
-VOID
-TestIpv6(
-    _In_ NET_IFINDEX IfIndex)
+NET_IFINDEX
+FindIpv6Interface(VOID)
+{
+    PIP_ADAPTER_ADDRESSES List = NULL, Adapter;
+    NET_IFINDEX IfIndex = 0;
+    ULONG Size = 16384, Error;
+
+    for (;;)
+    {
+        List = HeapAlloc(GetProcessHeap(), 0, Size);
+        if (!List)
+            return 0;
+        Error = GetAdaptersAddresses(AF_INET6, 0, NULL, List, &Size);
+        if (Error != ERROR_BUFFER_OVERFLOW)
+            break;
+        HeapFree(GetProcessHeap(), 0, List);
+    }
+    ok(Error == ERROR_SUCCESS || Error == ERROR_NO_DATA, "GetAdaptersAddresses returned %lu\n", Error);
+
+    for (Adapter = (Error == ERROR_SUCCESS) ? List : NULL; Adapter && !IfIndex; Adapter = Adapter->Next)
+    {
+        if (Adapter->OperStatus == IfOperStatusUp && Adapter->IfType != IF_TYPE_SOFTWARE_LOOPBACK &&
+            Adapter->IfType != IF_TYPE_TUNNEL && Adapter->FirstUnicastAddress)
+        {
+            IfIndex = Adapter->Ipv6IfIndex;
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, List);
+    return IfIndex;
+}
+
+START_TEST(AdapterGatewaysIpv6)
 {
     static const IN6_ADDR Host = { { { 0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0x41 } } };
     static const IN6_ADDR Router = { { { 0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0x41 } } };
+    NET_IFINDEX IfIndex;
     MIB_IPFORWARD_ROW2 Route;
     ULONG Before, After, TotalBefore, TotalAfter;
     DWORD Error;
+
+    IfIndex = FindIpv6Interface();
+    if (!IfIndex)
+    {
+        skip("A connected interface with an IPv6 address is required\n");
+        return;
+    }
 
     InitializeIpForwardEntry(&Route);
     Route.InterfaceIndex = IfIndex;
@@ -81,6 +118,11 @@ TestIpv6(
     ok(Before == 0, "The IPv6 router is listed %lu times without a route\n", Before);
 
     Error = CreateIpForwardEntry2(&Route);
+    if (Error == ERROR_ACCESS_DENIED)
+    {
+        skip("Changing IPv6 routes requires elevation\n");
+        return;
+    }
     ok(Error == NO_ERROR, "Creating the IPv6 host route returned %lu\n", Error);
     if (Error != NO_ERROR)
         return;
@@ -149,6 +191,4 @@ START_TEST(AdapterGateways)
 
     Error = DeleteIpForwardEntry(&Route);
     ok(Error == NO_ERROR, "Deleting the host route returned %lu\n", Error);
-
-    TestIpv6(Best.dwForwardIfIndex);
 }
