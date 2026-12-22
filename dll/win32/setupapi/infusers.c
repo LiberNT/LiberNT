@@ -94,14 +94,27 @@ SETUPAPI_DetachInf(
          Error == ERROR_SUCCESS && SetupDiEnumDeviceInfo(DeviceInfoSet, Index, &DeviceInfoData);
          Index++)
     {
-        DriverKey = SetupDiOpenDevRegKey(DeviceInfoSet, &DeviceInfoData, DICS_FLAG_GLOBAL, 0, DIREG_DRV,
-                                         KEY_QUERY_VALUE | KEY_SET_VALUE);
+        BOOL Matches;
+
+        DriverKey = SetupDiOpenDevRegKey(DeviceInfoSet, &DeviceInfoData, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_QUERY_VALUE);
         if (DriverKey == INVALID_HANDLE_VALUE)
         {
             Error = GetLastError();
             if (Error == ERROR_KEY_DOES_NOT_EXIST)
                 Error = ERROR_SUCCESS;
             continue;
+        }
+
+        Matches = DriverKeyRecordsInf(DriverKey, InfFileName);
+        RegCloseKey(DriverKey);
+        if (!Matches)
+            continue;
+
+        DriverKey = SetupDiOpenDevRegKey(DeviceInfoSet, &DeviceInfoData, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_QUERY_VALUE | KEY_SET_VALUE);
+        if (DriverKey == INVALID_HANDLE_VALUE)
+        {
+            Error = GetLastError();
+            break;
         }
 
         /* FIXME: The InfPath value of the driver key changes too, only the device property should */

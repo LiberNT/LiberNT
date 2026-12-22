@@ -8,6 +8,7 @@
 #include <apitest.h>
 
 #include <winreg.h>
+#include <sddl.h>
 #include <winuser.h>
 #include <setupapi.h>
 #include <cfgmgr32.h>
@@ -211,6 +212,87 @@ Publish(PCWSTR Inf, PWSTR Name)
 }
 
 static VOID
+TestUnrelatedReadOnlyKey(PCWSTR Inf)
+{
+    SP_DEVINFO_DATA Data = { sizeof(Data) };
+    WCHAR Id[MAX_DEVICE_ID_LEN], Name[MAX_PATH];
+    PSECURITY_DESCRIPTOR Saved = NULL, ReadOnly = NULL;
+    DWORD Size = 0;
+    HDEVINFO Set;
+    HKEY Key, Probe;
+    LSTATUS Status;
+    BOOL Success;
+
+    GetDeviceId(3, Id, RTL_NUMBER_OF(Id));
+    Set = SetupDiCreateDeviceInfoList(NULL, NULL);
+    ok(Set != INVALID_HANDLE_VALUE, "No device list: %lu\n", GetLastError());
+    if (Set == INVALID_HANDLE_VALUE)
+        return;
+
+    Success = SetupDiOpenDeviceInfoW(Set, Id, NULL, 0, &Data);
+    ok(Success, "Cannot open the control device: %lu\n", GetLastError());
+    if (!Success)
+        goto done;
+
+    Key = SetupDiOpenDevRegKey(Set, &Data, DICS_FLAG_GLOBAL, 0, DIREG_DRV, READ_CONTROL | WRITE_DAC);
+    ok(Key != INVALID_HANDLE_VALUE, "Cannot open the control key: %lu\n", GetLastError());
+    if (Key == INVALID_HANDLE_VALUE)
+        goto done;
+
+    Status = RegGetKeySecurity(Key, DACL_SECURITY_INFORMATION, NULL, &Size);
+    ok(Status == ERROR_INSUFFICIENT_BUFFER && Size, "DACL size: %lu, error %ld\n", Size, Status);
+    if (Status != ERROR_INSUFFICIENT_BUFFER || !Size)
+        goto close;
+    Saved = HeapAlloc(GetProcessHeap(), 0, Size);
+    ok(Saved != NULL, "Cannot save the control DACL\n");
+    if (!Saved)
+        goto close;
+    Status = RegGetKeySecurity(Key, DACL_SECURITY_INFORMATION, Saved, &Size);
+    ok(Status == ERROR_SUCCESS, "Reading control DACL: %ld\n", Status);
+    if (Status != ERROR_SUCCESS)
+        goto close;
+    Success = ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;KR;;;SY)(A;;KR;;;BA)", SDDL_REVISION_1, &ReadOnly, NULL);
+    ok(Success, "Cannot build read-only DACL: %lu\n", GetLastError());
+    if (!Success)
+        goto close;
+
+    Success = Publish(Inf, Name);
+    ok(Success, "Publishing unused INF: %lu\n", GetLastError());
+    if (!Success)
+        goto close;
+    Status = RegSetKeySecurity(Key, DACL_SECURITY_INFORMATION, ReadOnly);
+    ok(Status == ERROR_SUCCESS, "Setting read-only DACL: %ld\n", Status);
+    if (Status == ERROR_SUCCESS)
+    {
+        Probe = SetupDiOpenDevRegKey(Set, &Data, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_QUERY_VALUE);
+        ok(Probe != INVALID_HANDLE_VALUE, "Cannot read the control key: %lu\n", GetLastError());
+        if (Probe != INVALID_HANDLE_VALUE)
+            RegCloseKey(Probe);
+        Probe = SetupDiOpenDevRegKey(Set, &Data, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_SET_VALUE);
+        ok(Probe == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED, "Expected access denied, got %lu\n", GetLastError());
+        if (Probe != INVALID_HANDLE_VALUE)
+            RegCloseKey(Probe);
+
+        Success = SetupUninstallOEMInfW(Name, SUOI_FORCEDELETE, NULL);
+        ok(Success, "Unrelated read-only driver key blocked removal of %ls: %lu\n", Name, GetLastError());
+        Status = RegSetKeySecurity(Key, DACL_SECURITY_INFORMATION, Saved);
+        ok(Status == ERROR_SUCCESS, "Restoring the control DACL: %ld\n", Status);
+        if (Success)
+            goto close;
+    }
+    SetupUninstallOEMInfW(Name, 0, NULL);
+
+close:
+    if (ReadOnly)
+        LocalFree(ReadOnly);
+    if (Saved)
+        HeapFree(GetProcessHeap(), 0, Saved);
+    RegCloseKey(Key);
+done:
+    SetupDiDestroyDeviceInfoList(Set);
+}
+
+static VOID
 TestUnusedPackage(PCWSTR Inf, PCWSTR ReusedName)
 {
     WCHAR Name[MAX_PATH];
@@ -321,6 +403,7 @@ START_TEST(PublishedInfReuse)
         {
             TestForcedRemoval(First, Second, FALSE);
             TestForcedRemoval(First, Second, TRUE);
+            TestUnrelatedReadOnlyKey(Second);
             CheckInfPath(3, ControlName, ControlName);
             SwDeviceClose(ControlDevice);
         }
