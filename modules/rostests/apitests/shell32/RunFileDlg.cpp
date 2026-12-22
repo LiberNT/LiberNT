@@ -79,6 +79,48 @@ static int FindShellMessage(WPARAM code, HWND hwnd)
     return -1;
 }
 
+static void TestHistoryScrollbar(HWND hwndDlg)
+{
+    HWND hwndCombo = FindWindowExW(hwndDlg, NULL, WC_COMBOBOXW, NULL);
+    COMBOBOXINFO info = { sizeof(info) };
+    BOOL gotInfo = hwndCombo && GetComboBoxInfo(hwndCombo, &info);
+
+    ok(gotInfo && info.hwndList, "Run dialog history list is missing\n");
+    if (!gotInfo || !info.hwndList)
+        return;
+
+    int itemHeight = (int)SendMessageW(hwndCombo, CB_GETITEMHEIGHT, 0, 0);
+    ok(itemHeight > 0, "history item height is %d\n", itemHeight);
+    if (itemHeight <= 0)
+        return;
+
+    const int shortCount = 3;
+    const int counts[] = { shortCount, GetSystemMetrics(SM_CYVIRTUALSCREEN) / itemHeight + 2 };
+    for (int count : counts)
+    {
+        SCROLLINFO scroll = { sizeof(scroll), SIF_RANGE | SIF_PAGE };
+        BOOL canScroll = count > shortCount;
+
+        SendMessageW(hwndCombo, CB_RESETCONTENT, 0, 0);
+        for (int i = 0; i < count; ++i)
+            SendMessageW(hwndCombo, CB_ADDSTRING, 0, (LPARAM)L"notepad.exe");
+        ok(SendMessageW(hwndCombo, CB_GETCOUNT, 0, 0) == count, "expected %d history items\n", count);
+
+        SendMessageW(hwndCombo, CB_SHOWDROPDOWN, TRUE, 0);
+        ok(IsWindowVisible(info.hwndList), "history list with %d items is hidden\n", count);
+        ok(GetWindowLongW(info.hwndList, GWL_STYLE) & WS_VSCROLL,
+           "history list with %d items has no scrollbar\n", count);
+        ok(GetScrollInfo(info.hwndList, SB_VERT, &scroll), "could not read history scrollbar\n");
+        trace("history list with %d items has scroll range %d to %d and page %u\n",
+              count, scroll.nMin, scroll.nMax, scroll.nPage);
+
+        SendMessageW(info.hwndList, WM_VSCROLL, SB_LINEDOWN, 0);
+        LONG topIndex = (LONG)SendMessageW(hwndCombo, CB_GETTOPINDEX, 0, 0);
+        ok(topIndex == (canScroll ? 1 : 0), "history list with %d items moved to %ld\n", count, topIndex);
+        SendMessageW(hwndCombo, CB_SHOWDROPDOWN, FALSE, 0);
+    }
+}
+
 static void TestDialog(HWND hwndDlg, HWND hwndOwner)
 {
     DWORD dwExStyle = (DWORD)GetWindowLongPtrW(hwndDlg, GWL_EXSTYLE);
@@ -100,6 +142,7 @@ static void TestDialog(HWND hwndDlg, HWND hwndOwner)
     ok(iCreated < iActivated, "HSHELL_WINDOWCREATED %d, HSHELL_WINDOWACTIVATED %d\n", iCreated, iActivated);
     ok(SendMessageW(hwndDlg, WM_GETICON, ICON_SMALL, 0) != 0, "the dialog has no small icon\n");
     ok(SendMessageW(hwndDlg, WM_GETICON, ICON_BIG, 0) == 0, "the dialog has a big icon\n");
+    TestHistoryScrollbar(hwndDlg);
 }
 
 START_TEST(RunFileDlg)
