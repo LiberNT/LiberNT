@@ -219,6 +219,7 @@ TestOrder(
     PIP_ADAPTER_ADDRESSES Adapter;
     SERVERS Own = { 0 }, Dhcp;
     ULONG Index, Other;
+    DWORD Error;
 
     GetDhcpServers(Interface, &Dhcp);
     Adapter = FindAdapter(List, Luid);
@@ -244,7 +245,10 @@ TestOrder(
     if (Own.Count == 1)
         skip("Neither DHCPv6 nor a router supplies a DNS server\n");
 
-    ok_long(SetServers(Interface, DNS_SETTING_IPV6, L"2001:db8::1"), ERROR_SUCCESS);
+    Error = SetServers(Interface, DNS_SETTING_IPV6, L"2001:db8::1");
+    ok(!Error, "both set: setting the server returned %lu\n", Error);
+    if (Error)
+        return;
     Adapter = FindAdapter(List, Luid);
     ok(Adapter != NULL, "the adapter is gone\n");
     if (!Adapter)
@@ -277,10 +281,14 @@ TestTwoAdapters(
     };
     DNS_INTERFACE_SETTINGS Old4 = { DNS_INTERFACE_SETTINGS_VERSION1 }, Old6 = { DNS_INTERFACE_SETTINGS_VERSION1 };
     PIP_ADAPTER_ADDRESSES Adapter;
+    BOOL Changed4 = FALSE, Changed6 = FALSE;
+    DWORD Error, Error6;
     GUID Second;
     ULONG Index;
 
-    if (!FindAdapter(List, Luid))
+    Adapter = FindAdapter(List, Luid);
+    ok(Adapter != NULL, "the adapter is gone\n");
+    if (!Adapter)
         return;
     for (Adapter = List; Adapter; Adapter = Adapter->Next)
     {
@@ -295,23 +303,40 @@ TestTwoAdapters(
 
     Old4.Flags = DNS_SETTING_NAMESERVER;
     Old6.Flags = DNS_SETTING_NAMESERVER | DNS_SETTING_IPV6;
-    if (!GetInterfaceDnsSettings(Second, &Old4) && !GetInterfaceDnsSettings(Second, &Old6))
+    Error = GetInterfaceDnsSettings(Second, &Old4);
+    Error6 = GetInterfaceDnsSettings(Second, &Old6);
+    ok(!Error && !Error6, "reading the servers of the second adapter returned %lu and %lu\n", Error, Error6);
+    if (!Error && !Error6)
     {
         for (Index = 0; Index < ARRAYSIZE(Tests); Index++)
         {
-            ok_long(SetServers(Interface, 0, Tests[Index].First4), ERROR_SUCCESS);
-            ok_long(SetServers(Interface, DNS_SETTING_IPV6, Tests[Index].First6), ERROR_SUCCESS);
-            ok_long(SetServers(&Second, 0, Tests[Index].Second4), ERROR_SUCCESS);
-            ok_long(SetServers(&Second, DNS_SETTING_IPV6, Tests[Index].Second6), ERROR_SUCCESS);
-            if (FindAdapter(List, Luid))
-                CheckGlobal(Tests[Index].Label, List);
+            Error = SetServers(Interface, 0, Tests[Index].First4);
+            if (!Error)
+                Error = SetServers(Interface, DNS_SETTING_IPV6, Tests[Index].First6);
+            if (!Error)
+            {
+                Error = SetServers(&Second, 0, Tests[Index].Second4);
+                Changed4 |= !Error;
+            }
+            if (!Error)
+            {
+                Error = SetServers(&Second, DNS_SETTING_IPV6, Tests[Index].Second6);
+                Changed6 |= !Error;
+            }
+            ok(!Error, "%s: setting the servers returned %lu\n", Tests[Index].Label, Error);
+            if (Error)
+                break;
+
+            Adapter = FindAdapter(List, Luid);
+            ok(Adapter != NULL, "%s: the adapter is gone\n", Tests[Index].Label);
+            if (!Adapter)
+                break;
+            CheckGlobal(Tests[Index].Label, List);
         }
-        ok_long(SetServers(&Second, 0, Old4.NameServer), ERROR_SUCCESS);
-        ok_long(SetServers(&Second, DNS_SETTING_IPV6, Old6.NameServer), ERROR_SUCCESS);
-    }
-    else
-    {
-        ok(FALSE, "Reading the servers of the second adapter failed\n");
+        if (Changed4)
+            ok_long(SetServers(&Second, 0, Old4.NameServer), ERROR_SUCCESS);
+        if (Changed6)
+            ok_long(SetServers(&Second, DNS_SETTING_IPV6, Old6.NameServer), ERROR_SUCCESS);
     }
     FreeInterfaceDnsSettings(&Old4);
     FreeInterfaceDnsSettings(&Old6);
