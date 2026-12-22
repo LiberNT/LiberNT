@@ -638,6 +638,7 @@ HCATINFO WINAPI CryptCATAdminAddCatalog(HCATADMIN catAdmin, PWSTR catalogFile,
     struct catinfo *ci;
 #ifdef __LIBERNT__
     WCHAR generated_name[MAX_PATH];
+    DWORD attributes, error;
 #endif
     WCHAR *target;
     DWORD len;
@@ -684,11 +685,26 @@ HCATINFO WINAPI CryptCATAdminAddCatalog(HCATADMIN catAdmin, PWSTR catalogFile,
     lstrcatW(target, slashW);
     lstrcatW(target, selectBaseName);
 
+#ifdef __LIBERNT__
+    attributes = GetFileAttributesW(target);
+    if (attributes != INVALID_FILE_ATTRIBUTES)
+        SetFileAttributesW(target, FILE_ATTRIBUTE_NORMAL);
+    if (!CopyFileW(catalogFile, target, FALSE))
+    {
+        error = GetLastError();
+        if (attributes != INVALID_FILE_ATTRIBUTES)
+            SetFileAttributesW(target, attributes);
+        free(target);
+        SetLastError(error);
+        return NULL;
+    }
+#else
     if (!CopyFileW(catalogFile, target, FALSE))
     {
         free(target);
         return NULL;
     }
+#endif
     SetFileAttributesW(target, FILE_ATTRIBUTE_SYSTEM);
 
     if (!(ci = malloc(sizeof(*ci))))
