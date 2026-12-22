@@ -92,6 +92,15 @@ DsGetDcNameWithAccountW(
 
 /* FUNCTIONS *****************************************************************/
 
+static
+BOOL
+IsLogonServiceStopped(
+    _In_ NET_API_STATUS Status)
+{
+    return Status == RPC_S_SERVER_UNAVAILABLE || Status == RPC_S_UNKNOWN_IF;
+}
+
+
 handle_t
 __RPC_USER
 LOGONSRV_HANDLE_bind(
@@ -1229,7 +1238,7 @@ DsGetDcNameWithAccountW(
 
     if (status == NERR_Success && *DomainControllerInfo)
         status = PackDomainControllerInfo(DomainControllerInfo);
-    else if ((status == RPC_S_SERVER_UNAVAILABLE || status == RPC_S_UNKNOWN_IF) && NETAPI_IsLocalComputer(ComputerName))
+    else if (IsLogonServiceStopped(status) && NETAPI_IsLocalComputer(ComputerName))
         status = LocateDomainController(DomainName, DomainGuid, SiteName, Flags, DomainControllerInfo);
 
     return status;
@@ -1493,7 +1502,7 @@ DsGetSiteNameW(
     }
     RpcEndExcept;
 
-    if (status == RPC_S_SERVER_UNAVAILABLE && ComputerName == NULL)
+    if (IsLogonServiceStopped(status) && ComputerName == NULL)
         status = ERROR_NO_SITENAME;
 
     return status;

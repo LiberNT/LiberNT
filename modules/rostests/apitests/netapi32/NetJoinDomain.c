@@ -438,6 +438,28 @@ TestLogonService(VOID)
 
 static
 VOID
+TestStoppedLogonService(VOID)
+{
+    PDS_DOMAIN_TRUSTSW Trusts = NULL;
+    PDOMAIN_CONTROLLER_INFOW Info = NULL;
+    PWSTR *Sites = NULL, Name = NULL;
+    ULONG Count = 0;
+    DWORD Error;
+
+    Error = DsGetDcNameW(NULL, NULL, NULL, NULL, 0, &Info);
+    ok(Error == ERROR_NO_SUCH_DOMAIN, "own domain: got %lu\n", Error);
+    Error = DsGetSiteNameW(NULL, &Name);
+    ok(Error == ERROR_NO_SITENAME, "site: got %lu\n", Error);
+    Error = DsEnumerateDomainTrustsW(NULL, DS_DOMAIN_PRIMARY, &Trusts, &Count);
+    ok(Error == RPC_S_UNKNOWN_IF, "trusts: got %lu\n", Error);
+    Error = DsGetDcSiteCoverageW(NULL, &Count, &Sites);
+    ok(Error == RPC_S_UNKNOWN_IF, "site coverage: got %lu\n", Error);
+    Error = NetGetAnyDCName(NULL, NULL, (PBYTE *)&Name);
+    ok(Error == RPC_S_UNKNOWN_IF, "any controller: got %lu\n", Error);
+}
+
+static
+VOID
 TestAccountNames(VOID)
 {
     WCHAR Account[2 * NAME_LENGTH], Unit[2 * NAME_LENGTH];
@@ -459,7 +481,6 @@ static
 VOID
 TestDomain(VOID)
 {
-    PDOMAIN_CONTROLLER_INFOW Info;
     WCHAR Account[2 * NAME_LENGTH];
 
     StringCchPrintfW(Account, ARRAYSIZE(Account), L"%ls\\%ls", Domain, User);
@@ -485,7 +506,7 @@ TestDomain(VOID)
     Leave("keep", NULL, NULL, 0, NERR_Success);
     CheckComputer("keep", FALSE);
     CheckAccount("keep", L"4096");
-    ok(DsGetDcNameW(NULL, NULL, NULL, NULL, 0, &Info) == ERROR_NO_SUCH_DOMAIN, "found a domain without being joined\n");
+    TestStoppedLogonService();
 
     TestAccountNames();
     DeleteAccount();
