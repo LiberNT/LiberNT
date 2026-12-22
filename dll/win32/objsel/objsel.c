@@ -115,7 +115,12 @@ static HRESULT WINAPI OBJSEL_IDsObjectPicker_Initialize(
     PDSOP_INIT_INFO pInitInfo)
 {
     FIXME("stub!\n");
+#ifdef __LIBERNT__
+    /* there is no dialog yet, and whoever offers it has to know */
+    return E_NOTIMPL;
+#else
     return S_OK;
+#endif
 }
 
 

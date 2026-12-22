@@ -835,6 +835,7 @@ windows/system32/robocopy.exe
 windows/system32/route.exe
 windows/system32/rpcrt4.dll
 windows/system32/rsaenh.dll
+windows/system32/rshx32.dll
 windows/system32/rstrtmgr.dll
 windows/system32/rtworkq.dll
 windows/system32/runas.exe

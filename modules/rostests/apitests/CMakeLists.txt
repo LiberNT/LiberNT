@@ -3,6 +3,7 @@ PROJECT(ApiTests)
 
 include_directories(include)
 
+add_subdirectory(aclui)
 add_subdirectory(acpi)
 add_subdirectory(adsnt)
 add_subdirectory(advapi32)
