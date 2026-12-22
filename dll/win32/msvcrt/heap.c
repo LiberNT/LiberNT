@@ -41,7 +41,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(msvcrt);
 
 #define SB_HEAP_ALIGN 16
 
-#if defined(__REACTOS__) && defined(MSVCRT_ARCH_PROCESS_HEAP)
+#if defined(__LIBERNT__) && defined(MSVCRT_ARCH_PROCESS_HEAP)
 #define MSVCRT_PRIVATE_HEAP 0
 #else
 #define MSVCRT_PRIVATE_HEAP (_MSVCR_VER <= 100)

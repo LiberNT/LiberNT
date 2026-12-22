@@ -323,7 +323,7 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
    POINT minTrack, maxTrack;
    POINT capturePoint, pt;
    ULONG Style, ExStyle;
-   UINT orgSnap = IntGetWindowSnapEdge(pwnd), snap = orgSnap;
+   UINT orgSnap, snap;
    BOOL thickframe, bMouseDrag;
    BOOL iconic;
    BOOL moved = FALSE;
@@ -336,6 +336,15 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
    //                  The task bar can grow in size and can not reduce due to the change
    //                  in the work area.
 
+   ASSERT(UserIsEnteredExclusive());
+   ASSERT(pwnd != NULL);
+   ASSERT(syscommand == SC_MOVE || syscommand == SC_SIZE);
+
+   /* An existing capture owns the button release, even if it is ours. */
+   if (IntGetCapture())
+       return;
+
+   orgSnap = snap = IntGetWindowSnapEdge(pwnd);
    Style = pwnd->style;
    ExStyle = pwnd->ExStyle;
    iconic = (Style & WS_MINIMIZE) != 0;

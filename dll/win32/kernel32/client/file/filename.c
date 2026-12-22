@@ -154,6 +154,9 @@ GetTempFileNameW(IN LPCWSTR lpPathName,
     TempFileName += PrefixString.Length / sizeof(WCHAR);
     IDStart = TempFileName;
 
+    /* A zero low word requests a generated name even when the high word is set. */
+    uUnique &= 0xffffu;
+
     /* Then, generate filename */
     do
     {

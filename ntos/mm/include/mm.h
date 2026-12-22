@@ -439,6 +439,15 @@ typedef enum _MI_FAULT_ACCESS
     MiFaultExecute
 } MI_FAULT_ACCESS;
 
+typedef struct _MI_FAULT_TRACE
+{
+    MI_SOFT_KIND Kind;
+    BOOLEAN CopyOnWrite;
+    ULONG Bytes;
+    ULONG64 Offset;
+    PVOID File;
+} MI_FAULT_TRACE, *PMI_FAULT_TRACE;
+
 typedef struct _MI_PAGEFILE_OPS
 {
     NTSTATUS (*Read)(_In_opt_ PVOID Context, _In_ ULONG64 Slot, _Out_ PVOID PageBuffer);
@@ -560,6 +569,7 @@ VOID MiReleasePageBacking(_Inout_ struct _MI_SYSTEM *System, _In_ ULONG Frame);
 NTSTATUS MiSetPrivatePageProtection(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress,
                                     _In_ ULONG Protection);
 BOOLEAN MiViewPageCommitted(_In_ PMI_VAD Vad, _In_ ULONG64 VirtualAddress);
+ULONG64 MiViewUncommittedEnd(_In_ PMI_VAD Vad, _In_ ULONG64 VirtualAddress);
 ULONG MiViewPageProtection(_In_ PMI_ADDRESS_SPACE Space, _In_ PMI_VAD Vad, _In_ ULONG64 VirtualAddress,
                            _In_ MI_PTE Pte);
 ULONG MiViewPteProtection(_In_ PMI_ADDRESS_SPACE Space, _In_ PMI_VAD Vad, _In_ ULONG64 VirtualAddress,
@@ -572,6 +582,9 @@ NTSTATUS MiFault(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress, _
 NTSTATUS MiFaultWithWriteAllowance(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress,
                                    _In_ MI_FAULT_ACCESS Access, _In_ BOOLEAN UserMode,
                                    _In_ BOOLEAN AllowExecutableWrite);
+NTSTATUS MiTraceFault(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress,
+                      _In_ MI_FAULT_ACCESS Access, _In_ BOOLEAN UserMode,
+                      _In_ BOOLEAN AllowExecutableWrite, _Out_opt_ PMI_FAULT_TRACE Trace);
 NTSTATUS MiPopulateContiguous(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start, _In_ ULONG Pages);
 NTSTATUS MiFaultForCopy(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress,
                         _In_ BOOLEAN UserMode, _In_ BOOLEAN WriteAccess);
@@ -747,10 +760,7 @@ typedef struct _MI_SEGMENT
     ULONG Protection;
     volatile LONG64 SizeInBytes;
     volatile LONG64 PageCount;
-    ULONG64 ChunkCount;
-    ULONG64 ChunkCapacity;
-    PMI_PTE * volatile Chunk;
-    PVOID RetiredDirectories;
+    PVOID volatile ChunkRoot;
     LONG64 CommitCharge;
     MI_FILE_OPS FileOps;
     PVOID FileContext;
@@ -833,11 +843,14 @@ VOID MiSegmentDereferenceCloseLater(_Inout_ PMI_SEGMENT Segment);
 NTSTATUS MiSegmentExtend(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 NewSizeInBytes);
 NTSTATUS MiSegmentFlush(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 BOOLEAN MiSegmentPurge(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
+BOOLEAN MiSegmentPurgeTruncation(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 BOOLEAN MiSegmentHoldsFrames(_Inout_ PMI_SEGMENT Segment);
 BOOLEAN MiSegmentIsResident(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 NTSTATUS MiSegmentMakeResident(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 NTSTATUS MiSegmentFaultIn(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Page, _In_ ULONG ReadAhead,
                           _Out_opt_ PBOOLEAN InPage);
+NTSTATUS MiSegmentFaultInEx(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Page, _In_ ULONG ReadAhead,
+                            _Out_opt_ PBOOLEAN InPage, _Inout_opt_ PMI_FAULT_TRACE Trace);
 NTSTATUS MiSegmentMakeResidentBeyond(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length,
                                      _In_ ULONG64 ValidDataLength);
 NTSTATUS MiSegmentPrefetch(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);

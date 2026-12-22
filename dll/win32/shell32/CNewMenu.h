@@ -71,7 +71,6 @@ private:
     void UnloadItem(SHELLNEW_ITEM *pItem);
     void UnloadAllItems();
     BOOL CacheItems();
-    BOOL LoadCachedItems();
     BOOL LoadAllItems();
     void InsertFolderItem(HMENU hMenu, UINT idCmd);
     void InsertShellNewItems(HMENU hMenu, UINT idCmd, UINT Pos);

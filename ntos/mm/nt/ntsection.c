@@ -233,6 +233,16 @@ MiControlImageRead(
     return Status;
 }
 
+PVOID
+MiKmSegmentFile(
+    _In_ PMI_SEGMENT Segment)
+{
+    if (Segment->FileOps.Read != MiControlRead && Segment->FileOps.Read != MiControlImageRead)
+        return NULL;
+    ASSERT(Segment->FileContext != NULL);
+    return ((PMI_CONTROL_AREA)Segment->FileContext)->FileObject;
+}
+
 /* Called only by the modified page writer threads, which run with no top-level
  * IRP of their own. */
 static
@@ -1913,7 +1923,6 @@ MiCreateSectionWithMode(
 
     if (File == NULL)
     {
-        ULONG64 SizeLimit = ((ULONG64)MmSizeOfPagedPoolInBytes / sizeof(MI_PTE)) << PAGE_SHIFT;
         ULONG SegmentProtection = MI_PROT_EXECUTE_READWRITE;
 
         if (AllocationAttributes & SEC_NOCACHE)
@@ -1930,11 +1939,18 @@ MiCreateSectionWithMode(
         if (Size == 0)
             return STATUS_INVALID_PARAMETER_4;
 
-        if (Size > MI_NT_MAXIMUM_PAGEFILE_SECTION_SIZE)
+        if (Size > MAXLONGLONG)
             return STATUS_SECTION_TOO_BIG;
 
-        if ((AllocationAttributes & SEC_RESERVE) && Size > SizeLimit)
-            return STATUS_INSUFFICIENT_RESOURCES;
+        if (AllocationAttributes & SEC_RESERVE)
+        {
+            if (Size > MI_NT_MAXIMUM_RESERVED_SECTION_SIZE)
+                return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        else if (Size > MI_NT_MAXIMUM_PAGEFILE_SECTION_SIZE)
+        {
+            return STATUS_SECTION_TOO_BIG;
+        }
 
         Size = (Size + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1);
 
@@ -2947,6 +2963,83 @@ NtCreateSection(
     _SEH2_END;
 
     return Status;
+}
+
+NTSTATUS
+NTAPI
+NtCreateSectionEx(
+    _Out_ PHANDLE SectionHandle,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_opt_ PLARGE_INTEGER MaximumSize,
+    _In_ ULONG SectionPageProtection,
+    _In_ ULONG AllocationAttributes,
+    _In_opt_ HANDLE FileHandle,
+    _Inout_updates_opt_(ExtendedParameterCount) PMEM_EXTENDED_PARAMETER ExtendedParameters,
+    _In_ ULONG ExtendedParameterCount)
+{
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    NTSTATUS Status = STATUS_SUCCESS;
+    MEM_EXTENDED_PARAMETER Parameter;
+    ULONG i;
+
+    PAGED_CODE();
+
+    if (ExtendedParameterCount != 0 && ExtendedParameters == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode && ExtendedParameterCount != 0)
+        {
+            ProbeForRead(ExtendedParameters,
+                         (SIZE_T)ExtendedParameterCount * sizeof(MEM_EXTENDED_PARAMETER),
+                         sizeof(ULONG64));
+        }
+
+        for (i = 0; i < ExtendedParameterCount; i++)
+        {
+            Parameter = ExtendedParameters[i];
+
+            switch (Parameter.Type)
+            {
+                case MemSectionExtendedParameterNumaNode:
+                    /* The node is a preference; it only has to exist */
+                    if (Parameter.ULong >= KeNumberNodes)
+                        Status = STATUS_INVALID_PARAMETER;
+                    break;
+
+                case MemSectionExtendedParameterUserPhysicalFlags:
+                case MemSectionExtendedParameterSigningLevel:
+                    /* TODO: user physical flags and a signing level are not taken */
+                    Status = STATUS_NOT_SUPPORTED;
+                    break;
+
+                default:
+                    Status = STATUS_INVALID_PARAMETER;
+                    break;
+            }
+
+            if (!NT_SUCCESS(Status))
+                break;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    return NtCreateSection(SectionHandle,
+                           DesiredAccess,
+                           ObjectAttributes,
+                           MaximumSize,
+                           SectionPageProtection,
+                           AllocationAttributes,
+                           FileHandle);
 }
 
 NTSTATUS

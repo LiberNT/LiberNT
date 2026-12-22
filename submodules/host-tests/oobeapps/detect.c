@@ -11,7 +11,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #define MAX_LINES 1024
 #define MAX_LINE 512
@@ -89,101 +88,18 @@ SectionValue(int Section, const char *Key)
 }
 
 static void
-TouchFile(const char *Directory, const char *Name)
-{
-    char Path[MAX_LINE];
-    FILE *File;
-
-    snprintf(Path, sizeof(Path), "%s/%s", Directory, Name);
-    File = fopen(Path, "w");
-    if (File)
-        fclose(File);
-}
-
-/* Like Setup, which takes a component as installed when every file of its Detect entry is there */
-static int
-DetectedIn(const char *Directory, const char *Detect)
-{
-    char Files[MAX_LINE], Path[MAX_LINE * 2];
-    char *File;
-
-    snprintf(Files, sizeof(Files), "%s", Detect);
-    for (File = strtok(Files, "\", "); File; File = strtok(NULL, "\", "))
-    {
-        if (strncmp(File, "%11%\\", 5) != 0)
-            return -1;
-        snprintf(Path, sizeof(Path), "%s/%s", Directory, File + 5);
-        if (access(Path, F_OK) != 0)
-            return 0;
-    }
-    return 1;
-}
-
-static void
-CheckLlvmpipeDetection(const char *Directory, int Expected, const char *State)
+CheckSoftwareGraphicsPackage(void)
 {
     int Index;
 
     for (Index = 0; Index < LineCount; Index++)
     {
-        const char *Detect;
-
-        if (strncmp(Lines[Index], "[LLVMpipe.", 10) != 0)
-            continue;
-        Detect = SectionValue(Index, "Detect");
-        if (!Detect || DetectedIn(Directory, Detect) != Expected)
+        if (strstr(Lines[Index], "LLVMpipe") || strstr(Lines[Index], "SoftwareGraphics"))
         {
-            printf("%s: %s with %s\n", Lines[Index], Expected ? "not detected" : "detected as installed", State);
+            printf("System graphics must not be an optional component: %s\n", Lines[Index]);
             Failures++;
         }
     }
-}
-
-/* An image that ships the Basic Render Direct3D drivers without the software graphics package still offers it,
- * and so does a system with a package from before it carried the Direct3D drivers */
-static void
-CheckSoftwareGraphicsPackage(void)
-{
-    char Directory[] = "/tmp/oobeapps-system32-XXXXXX";
-    char Path[MAX_LINE];
-    int Index, Found = 0;
-
-    if (!mkdtemp(Directory))
-    {
-        printf("cannot create a temporary system directory\n");
-        Failures++;
-        return;
-    }
-    TouchFile(Directory, "mesa_llvmpipe.dll");
-    CheckLlvmpipeDetection(Directory, 0, "a package that has no Direct3D drivers");
-    TouchFile(Directory, "softgpud3d.dll");
-    CheckLlvmpipeDetection(Directory, 0, "a package that has no Direct3D drivers on an image with the base driver");
-    TouchFile(Directory, "softgpud3d12.dll");
-    CheckLlvmpipeDetection(Directory, 1, "the whole package");
-    snprintf(Path, sizeof(Path), "%s/mesa_llvmpipe.dll", Directory);
-    unlink(Path);
-    CheckLlvmpipeDetection(Directory, 0, "only the base Direct3D drivers");
-    for (Index = 0; Index < LineCount; Index++)
-    {
-        if (strncmp(Lines[Index], "[LLVMpipe.", 10) != 0)
-            continue;
-        Found++;
-        if (!SectionHasKey(Index, "SoftwareGraphics"))
-        {
-            printf("%s: Setup does not warn when it is cleared\n", Lines[Index]);
-            Failures++;
-        }
-    }
-    if (!Found)
-    {
-        printf("no software graphics package entry found\n");
-        Failures++;
-    }
-    snprintf(Path, sizeof(Path), "%s/softgpud3d.dll", Directory);
-    unlink(Path);
-    snprintf(Path, sizeof(Path), "%s/softgpud3d12.dll", Directory);
-    unlink(Path);
-    rmdir(Directory);
 }
 
 /* The most drive space that downloading and installing each pinned package took at once, in units of 1048576 bytes
@@ -199,8 +115,6 @@ static const struct
     { "ICU.amd64", 93 },
     { "ICU.arm64", 92 },
     { "ICU.x86", 93 },
-    { "LLVMpipe.amd64", 499 },
-    { "LLVMpipe.arm64", 565 },
     { "WineMono.x86", 394 },
 };
 
@@ -237,22 +151,45 @@ CheckPackageSpace(void)
     }
 }
 
-/* Microsoft licenses the .NET Framework to Windows licensees only: Setup has to show its terms. */
-static void
-CheckWindowsLicense(void)
+static int
+FieldEquals(int Section, const char *Key, const char *Expected)
 {
-    int Section = FindSection("NETFramework.x64");
-    const char *Terms = Section < 0 ? NULL : SectionValue(Section, "WindowsLicense");
-    const char *Preselected = Section < 0 ? NULL : SectionValue(Section, "Preselected");
+    const char *Value = SectionValue(Section, Key);
+    size_t Length = strlen(Expected);
 
-    if (!Terms || !strstr(Terms, "eula.rtf") || !SectionHasKey(Section, "Extract"))
+    return Value && !strncmp(Value, Expected, Length) &&
+           (!Value[Length] || !strcmp(Value + Length, "\""));
+}
+
+static void
+CheckWebView2(const char *Architecture, const char *Component, const char *File, const char *Url)
+{
+    int Apps = FindSection(Architecture);
+    int Section = FindSection(Component);
+    int Index, Count = 0;
+
+    if (Apps >= 0)
     {
-        printf("NETFramework.x64: names no license terms to accept\n");
-        Failures++;
+        for (Index = Apps + 1; Index < LineCount && Lines[Index][0] != '['; Index++)
+        {
+            if (strncmp(Lines[Index], "WebView2.", 9) != 0)
+                continue;
+            if (strcmp(Lines[Index], Component) != 0)
+            {
+                printf("%s: wrong installer %s\n", Architecture, Lines[Index]);
+                Failures++;
+            }
+            Count++;
+        }
     }
-    if (!Preselected || strcmp(Preselected, "no") != 0 || SectionHasKey(Section, "Unattended"))
+    if (Count != 1 || Section < 0 ||
+        !FieldEquals(Section, "File", File) || !FieldEquals(Section, "Url", Url) ||
+        !FieldEquals(Section, "Type", "exe") || !FieldEquals(Section, "Signer", "Microsoft Corporation") ||
+        !FieldEquals(Section, "Arguments", "/silent /install") || !FieldEquals(Section, "Preselected", "no") ||
+        !ParseSpace(SectionValue(Section, "Space")) ||
+        !FieldEquals(Section, "DetectVersion32", "SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}\", \"pv"))
     {
-        printf("NETFramework.x64: is installed without being chosen\n");
+        printf("%s: missing or incorrect WebView2 Runtime installer\n", Architecture);
         Failures++;
     }
 }
@@ -261,9 +198,8 @@ CheckWindowsLicense(void)
 static void
 CheckDotNetChoice(void)
 {
-    int Net = FindSection("NETFramework.x64"), Mono = FindSection("WineMono.x86"), Index, Offered = 0;
+    int Net = FindSection("NETFramework.x64"), Mono = FindSection("WineMono.x86"), Index, Offered = 0, NetOffered = 0;
     const char *Detect = Net < 0 ? NULL : SectionValue(Net, "Detect");
-    const char *Removes = Net < 0 ? NULL : SectionValue(Net, "Removes");
     const char *ReplacedBy = Mono < 0 ? NULL : SectionValue(Mono, "ReplacedBy");
 
     if (!Detect || !strstr(Detect, "\\clr.dll") || !strstr(Detect, "\\mscoreei.dll") || SectionHasKey(Net, "DetectRegistry"))
@@ -271,10 +207,9 @@ CheckDotNetChoice(void)
         printf("NETFramework.x64: Wine Mono passes for it\n");
         Failures++;
     }
-    if (!Removes || !strstr(Removes, "{DE624609-C6B5-486A-9274-EF0B854F6BC5}") ||
-        !strstr(Removes, "{DF105CC2-8FA2-4367-B1D3-95C63C0941FC}"))
+    if (Net >= 0 && (SectionHasKey(Net, "Url") || SectionHasKey(Net, "File")))
     {
-        printf("NETFramework.x64: leaves Wine Mono installed\n");
+        printf("NETFramework.x64: is still downloaded\n");
         Failures++;
     }
     if (!ReplacedBy || strcmp(ReplacedBy, "NETFramework.x64") != 0 || SectionHasKey(Mono, "Preselected"))
@@ -283,7 +218,15 @@ CheckDotNetChoice(void)
         Failures++;
     }
     for (Index = 0; Index < LineCount; Index++)
+    {
         Offered += strncmp(Lines[Index], "WineMono.", 9) == 0;
+        NetOffered += strcmp(Lines[Index], "NETFramework.x64") == 0;
+    }
+    if (NetOffered != 0)
+    {
+        printf("NETFramework.x64: is offered next to Wine Mono\n");
+        Failures++;
+    }
     if (Offered != 3)
     {
         printf("Wine Mono is offered on %d architectures\n", Offered);
@@ -326,9 +269,10 @@ main(int argc, char **argv)
                 printf("%s: section %s is missing\n", Lines[Index], Lines[Entry]);
                 Failures++;
             }
-            else if (!SectionHasKey(Section, "Detect") && !SectionHasKey(Section, "DetectRegistry"))
+            else if (!SectionHasKey(Section, "Detect") && !SectionHasKey(Section, "DetectRegistry") &&
+                     !SectionHasKey(Section, "DetectVersion32"))
             {
-                printf("%s: %s has no Detect or DetectRegistry entry\n", Lines[Index], Lines[Entry]);
+                printf("%s: %s has no installation detector\n", Lines[Index], Lines[Entry]);
                 Failures++;
             }
         }
@@ -341,8 +285,10 @@ main(int argc, char **argv)
     }
     CheckSoftwareGraphicsPackage();
     CheckPackageSpace();
-    CheckWindowsLicense();
     CheckDotNetChoice();
+    CheckWebView2("Apps.amd64", "WebView2.x64", "MicrosoftEdgeWebView2RuntimeInstallerX64.exe", "https://go.microsoft.com/fwlink/?linkid=2124701");
+    CheckWebView2("Apps.x86", "WebView2.x86", "MicrosoftEdgeWebView2RuntimeInstallerX86.exe", "https://go.microsoft.com/fwlink/?linkid=2099617");
+    CheckWebView2("Apps.arm64", "WebView2.arm64", "MicrosoftEdgeWebView2RuntimeInstallerARM64.exe", "https://go.microsoft.com/fwlink/?linkid=2099616");
     printf("oobeapps detection: %d components, %d failure(s)\n", Checked, Failures);
     return Failures != 0;
 }

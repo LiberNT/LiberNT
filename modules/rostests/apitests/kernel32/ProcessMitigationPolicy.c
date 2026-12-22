@@ -16,13 +16,19 @@ static const struct
     PCSTR Name;
     DWORD FlagCount;
     DWORD Flags;
+    DWORD Error;
 } Policies[] =
 {
     { ProcessDynamicCodePolicy, "dynamic code", 4, 0x3 },
     { ProcessStrictHandleCheckPolicy, "strict handle check", 2, 0x3 },
-    { ProcessSystemCallDisablePolicy, "system call disable", 4, 0x1 },
+    /* This process has loaded user32, so its win32k calls can no longer be disallowed or audited */
+    { ProcessSystemCallDisablePolicy, "win32k system call disable", 4, 0x1, ERROR_WRITE_PROTECT },
+    { ProcessSystemCallDisablePolicy, "win32k system call audit", 4, 0x2, ERROR_WRITE_PROTECT },
+    { ProcessSystemCallDisablePolicy, "fsctl system call disable", 4, 0x4 },
     { ProcessSignaturePolicy, "signature", 5, 0x1 },
     { ProcessChildProcessPolicy, "child process", 3, 0x1 },
+    { ProcessRedirectionTrustPolicy, "redirection trust", 2, 0x1 },
+    { ProcessRedirectionTrustPolicy, "redirection trust audit", 2, 0x2 },
 };
 
 static DWORD
@@ -119,6 +125,15 @@ TestPolicyChild(ULONG Index)
     ok(!SetPolicy(Policy, 1UL << Policies[Index].FlagCount), "%s policy took an undefined flag\n", Policies[Index].Name);
     ok(GetLastError() == ERROR_INVALID_PARAMETER, "%s undefined flag error %lu\n", Policies[Index].Name, GetLastError());
     ok(GetPolicy(Policy) == 0, "%s policy after an undefined flag: 0x%lx\n", Policies[Index].Name, GetPolicy(Policy));
+
+    if (Policies[Index].Error)
+    {
+        SetLastError(0xdeadbeef);
+        ok(!SetPolicy(Policy, Flags), "%s policy 0x%lx was set\n", Policies[Index].Name, Flags);
+        ok(GetLastError() == Policies[Index].Error, "%s policy error %lu\n", Policies[Index].Name, GetLastError());
+        ok(GetPolicy(Policy) == 0, "%s policy after a refused set: 0x%lx\n", Policies[Index].Name, GetPolicy(Policy));
+        return;
+    }
 
     ok(SetPolicy(Policy, Flags), "%s policy 0x%lx failed %lu\n", Policies[Index].Name, Flags, GetLastError());
     ok(GetPolicy(Policy) == Flags, "%s policy reads 0x%lx, set 0x%lx\n", Policies[Index].Name, GetPolicy(Policy), Flags);

@@ -63,7 +63,11 @@ HRESULT d3d12_runtime_check_heap(const struct d3d12_runtime *runtime, const D3D1
 
     if (out)
         *out = NULL;
-    if (!desc || !desc->SizeInBytes || (desc->Flags & D3D12_HEAP_FLAG_ALLOW_DISPLAY))
+    if (!desc)
+        return E_INVALIDARG;
+    if (d3d12_runtime_device_removed(runtime))
+        return DXGI_ERROR_DEVICE_REMOVED;
+    if (!desc->SizeInBytes || (desc->Flags & D3D12_HEAP_FLAG_ALLOW_DISPLAY))
         return E_INVALIDARG;
     if (desc->SizeInBytes > ~0ull - D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT)
         return E_INVALIDARG;
@@ -99,6 +103,8 @@ HRESULT d3d12_runtime_check_committed_resource(const struct d3d12_runtime *runti
         return E_INVALIDARG;
     if (out)
         *out = NULL;
+    if (d3d12_runtime_device_removed(runtime))
+        return DXGI_ERROR_DEVICE_REMOVED;
     if (flags & (D3D12_HEAP_FLAG_DENY_BUFFERS | D3D12_HEAP_FLAG_DENY_RT_DS_TEXTURES
             | D3D12_HEAP_FLAG_DENY_NON_RT_DS_TEXTURES))
         return E_INVALIDARG;
@@ -127,6 +133,8 @@ HRESULT d3d12_runtime_check_placed_resource(const struct d3d12_runtime *runtime,
         *out = NULL;
     if (!have_heap || !desc)
         return E_INVALIDARG;
+    if (d3d12_runtime_device_removed(runtime))
+        return DXGI_ERROR_DEVICE_REMOVED;
     return d3d12_runtime_validate_resource(runtime, heap_type, heap_flags, desc, state, clear_value);
 }
 
@@ -137,6 +145,8 @@ HRESULT d3d12_runtime_check_reserved_resource(const struct d3d12_runtime *runtim
         *out = NULL;
     if (!desc)
         return E_INVALIDARG;
+    if (d3d12_runtime_device_removed(runtime))
+        return DXGI_ERROR_DEVICE_REMOVED;
     if (desc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && desc->Layout != D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE)
         return E_INVALIDARG;
     return d3d12_runtime_validate_resource(runtime, D3D12_HEAP_TYPE_DEFAULT, D3D12_HEAP_FLAG_NONE, desc, state, clear_value);

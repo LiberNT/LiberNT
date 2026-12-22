@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
+#include <assert.h>
 
 #define COBJMACROS
 #include "windef.h"
@@ -34,7 +35,7 @@
 #include "winternl.h"
 
 #include "winemm.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "devmap.h"
 #endif
 #include "resource.h"
@@ -45,7 +46,7 @@
 #include "mmdeviceapi.h"
 #include "audioclient.h"
 #include "audiopolicy.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "endpointvolume.h"
 #endif
 
@@ -124,7 +125,7 @@ struct _WINMM_MMDevice {
     EDataFlow dataflow;
 
     ISimpleAudioVolume *volume;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IAudioEndpointVolume *endpoint_volume;
 #endif
 
@@ -166,7 +167,7 @@ static CRITICAL_SECTION_DEBUG g_devthread_lock_debug =
 };
 static CRITICAL_SECTION g_devthread_lock = { &g_devthread_lock_debug, -1, 0, 0, 0, 0 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Taken inside g_devthread_lock, and alone by WINMM_InitMMDevices */
 static CRITICAL_SECTION g_map_lock;
 static CRITICAL_SECTION_DEBUG g_map_lock_debug =
@@ -241,7 +242,7 @@ void WINMM_DeleteWaveform(void)
 
         if(mmdevice->volume)
             ISimpleAudioVolume_Release(mmdevice->volume);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(mmdevice->endpoint_volume)
             IAudioEndpointVolume_Release(mmdevice->endpoint_volume);
 #endif
@@ -263,7 +264,7 @@ void WINMM_DeleteWaveform(void)
 
         if(mmdevice->volume)
             ISimpleAudioVolume_Release(mmdevice->volume);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(mmdevice->endpoint_volume)
             IAudioEndpointVolume_Release(mmdevice->endpoint_volume);
 #endif
@@ -283,7 +284,7 @@ void WINMM_DeleteWaveform(void)
     free(g_device_handles);
     free(g_handle_devices);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     free(g_out_startup_default);
     free(g_in_startup_default);
 
@@ -308,7 +309,7 @@ static inline void WINMM_DecomposeHWAVE(HWAVE hwave, UINT *mmdevice_index,
     *junk = l >> 15;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL WINMM_InitDevice(WINMM_Device *device)
 {
     if(!InitializeCriticalSectionEx(&device->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO))
@@ -352,7 +353,7 @@ static WINMM_Device *WINMM_FindUnusedDevice(WINMM_Device **devices,
             if(!device)
                 return NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if(!WINMM_InitDevice(device)){
                 devices[i] = NULL;
                 free(device);
@@ -547,7 +548,7 @@ static HRESULT WINMM_InitMMDevice(EDataFlow flow, IMMDevice *device,
 
     dev->index = index;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!InitializeCriticalSectionEx(&dev->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO)){
         hr = HRESULT_FROM_WIN32(GetLastError());
         CoTaskMemFree(dev->dev_id);
@@ -562,7 +563,7 @@ static HRESULT WINMM_InitMMDevice(EDataFlow flow, IMMDevice *device,
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void free_unpublished_devices(WINMM_MMDevice *devices, WINMM_MMDevice **map, UINT count)
 {
     UINT i;
@@ -578,6 +579,22 @@ static void free_unpublished_devices(WINMM_MMDevice *devices, WINMM_MMDevice **m
     }
     free(map);
     free(devices);
+}
+#endif
+
+#ifdef __LIBERNT__
+/* Two objects of one device have the same id only */
+static WCHAR *get_default_id(IMMDeviceEnumerator *devenum, EDataFlow flow, ERole role)
+{
+    IMMDevice *device;
+    WCHAR *id;
+
+    if(FAILED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(devenum, flow, role, &device)))
+        return NULL;
+    if(FAILED(IMMDevice_GetId(device, &id)))
+        id = NULL;
+    IMMDevice_Release(device);
+    return id;
 }
 #endif
 
@@ -602,14 +619,15 @@ static HRESULT WINMM_EnumDevices(WINMM_MMDevice **devices,
     *voicecom_id = -1;
 
     if(*devcount > 0){
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UINT n, def_idx = -1;
         WINMM_MMDevice *def_mmdevice;
+        WCHAR *def_dev, *voicecom_dev;
 #else
         UINT n, idx, count = 1;
-#endif
         IMMDevice *def_dev = NULL;
         IMMDevice *voicecom_dev = NULL;
+#endif
 
         *devices = calloc(*devcount, sizeof(WINMM_MMDevice));
         if(!*devices){
@@ -625,24 +643,29 @@ static HRESULT WINMM_EnumDevices(WINMM_MMDevice **devices,
         }
 
         /* make sure that device 0 is the default device */
+#ifdef __LIBERNT__
+        def_dev = get_default_id(devenum, flow, eConsole);
+        voicecom_dev = get_default_id(devenum, flow, eCommunications);
+#else
         IMMDeviceEnumerator_GetDefaultAudioEndpoint(devenum,
                 flow, eConsole, &def_dev);
         IMMDeviceEnumerator_GetDefaultAudioEndpoint(devenum,
                 flow, eCommunications, &voicecom_dev);
+#endif
 
         for(n = 0; n < *devcount; ++n){
             IMMDevice *device;
 
             hr = IMMDeviceCollection_Item(devcoll, n, &device);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if(FAILED(hr))
                 break;
             hr = WINMM_InitMMDevice(flow, device, &(*devices)[n], n);
             if(SUCCEEDED(hr)){
                 (*map)[n] = &(*devices)[n];
-                if(device == def_dev)
+                if(def_dev && !lstrcmpiW((*devices)[n].dev_id, def_dev))
                     def_idx = n;
-                if(device == voicecom_dev)
+                if(voicecom_dev && !lstrcmpiW((*devices)[n].dev_id, voicecom_dev))
                     *voicecom_id = n;
             }
             IMMDevice_Release(device);
@@ -650,10 +673,8 @@ static HRESULT WINMM_EnumDevices(WINMM_MMDevice **devices,
                 break;
         }
 
-        if(voicecom_dev)
-            IMMDevice_Release(voicecom_dev);
-        if(def_dev)
-            IMMDevice_Release(def_dev);
+        CoTaskMemFree(voicecom_dev);
+        CoTaskMemFree(def_dev);
 
         if(FAILED(hr)){
             free_unpublished_devices(*devices, *map, *devcount);
@@ -738,7 +759,7 @@ static HRESULT WINAPI notif_OnDeviceRemoved(IMMNotificationClient *iface,
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const WCHAR *mmdevice_id(const void *entry)
 {
     return ((const WINMM_MMDevice *)entry)->dev_id;
@@ -838,6 +859,7 @@ static HRESULT update_mapping(WINMM_MMDevice ***map, UINT count,
 static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
 {
     WINMM_OpenInfo info;
+    WAVEFORMATEX *format;
     BOOL stopped;
     MMRESULT mr;
     HRESULT hr;
@@ -856,9 +878,16 @@ static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
 
     stopped = device->stopped;
 
+    format = malloc(sizeof(WAVEFORMATEX) + device->orig_fmt->cbSize);
+    if(!format){
+        LeaveCriticalSection(&device->lock);
+        return E_OUTOFMEMORY;
+    }
+    memcpy(format, device->orig_fmt, sizeof(WAVEFORMATEX) + device->orig_fmt->cbSize);
+
     info.handle = 0;
     info.req_device = WAVE_MAPPER;
-    info.format = device->orig_fmt;
+    info.format = format;
     info.callback = device->cb_info.callback;
     info.cb_user = device->cb_info.user;
     /* We have to use direct here so that we don't suddenly introduce ACM
@@ -873,6 +902,7 @@ static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
 
     if(mr != MMSYSERR_NOERROR){
         TRACE("New default device doesn't support this stream: %p\n", device->handle);
+        free(format);
         LeaveCriticalSection(&device->lock);
         return S_FALSE;
     }
@@ -884,6 +914,7 @@ static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
     hr = IAudioClock_GetFrequency(device->clock, &clock_freq);
     if(FAILED(hr)){
         WARN("GetFrequency failed: %08lx\n", hr);
+        free(format);
         LeaveCriticalSection(&device->lock);
         return hr;
     }
@@ -891,6 +922,7 @@ static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
     hr = IAudioClock_GetPosition(device->clock, &clock_pos, NULL);
     if(FAILED(hr)){
         WARN("GetPosition failed: %08lx\n", hr);
+        free(format);
         LeaveCriticalSection(&device->lock);
         return hr;
     }
@@ -910,13 +942,13 @@ static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
         mr = WID_Open(&info);
     }
 
+    free(format);
+
     if(mr != MMSYSERR_NOERROR){
         ERR("Opening new default device failed! %u\n", mr);
         LeaveCriticalSection(&device->lock);
         return E_FAIL;
     }
-
-    free(info.format);
 
     if(!stopped){
         if(is_out)
@@ -941,7 +973,7 @@ static HRESULT WINAPI notif_OnDefaultDeviceChanged(IMMNotificationClient *iface,
 
     EnterCriticalSection(&g_devthread_lock);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     change_default_device(flow, device_id);
 #else
     if(flow == eRender)
@@ -983,7 +1015,7 @@ static IMMNotificationClient g_notif = { &g_notif_vtbl };
 
 static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **context)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WINMM_MMDevice *out_mmdevices = NULL, *in_mmdevices = NULL;
     WINMM_MMDevice **out_map = NULL, **in_map = NULL;
     UINT out_count = 0, in_count = 0, out_voicecom_id = -1, in_voicecom_id = -1;
@@ -992,7 +1024,7 @@ static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **cont
 
     init_hr = CoInitialize(NULL);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     EnterCriticalSection(&g_map_lock);
     g_maps_published = FALSE;
     free(g_out_startup_default);
@@ -1010,7 +1042,7 @@ static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **cont
     if(FAILED(hr))
         goto exit;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = WINMM_EnumDevices(&out_mmdevices, &out_map, &out_count, &out_voicecom_id,
             eRender, g_devenum);
     if(FAILED(hr))
@@ -1180,14 +1212,14 @@ static LRESULT WINMM_OpenDevice(WINMM_Device *device, WINMM_OpenInfo *info,
 
         if (info->format->nSamplesPerSec == 0)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             ret = (info->flags & WAVE_FORMAT_DIRECT) ? MMSYSERR_INVALPARAM : WAVERR_BADFORMAT;
 #else
             ret = MMSYSERR_INVALPARAM;
 #endif
             goto error;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (info->format->wBitsPerSample % 8 != 0 ||
             info->format->nBlockAlign != info->format->nChannels * info->format->wBitsPerSample / 8)
         {
@@ -1199,7 +1231,7 @@ static LRESULT WINMM_OpenDevice(WINMM_Device *device, WINMM_OpenInfo *info,
         /* we aren't guaranteed that the struct in lpFormat is a full
          * WAVEFORMATEX struct, which IAC::IsFormatSupported requires */
         device->orig_fmt = malloc(sizeof(WAVEFORMATEX));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!device->orig_fmt) goto error;
 #endif
         memcpy(device->orig_fmt, info->format, sizeof(PCMWAVEFORMAT));
@@ -1219,7 +1251,7 @@ static LRESULT WINMM_OpenDevice(WINMM_Device *device, WINMM_OpenInfo *info,
         }
     }else{
         device->orig_fmt = malloc(sizeof(WAVEFORMATEX) + info->format->cbSize);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!device->orig_fmt) goto error;
 #endif
         memcpy(device->orig_fmt, info->format,
@@ -1250,7 +1282,7 @@ static LRESULT WINMM_OpenDevice(WINMM_Device *device, WINMM_OpenInfo *info,
             AC_BUFLEN, 0, device->orig_fmt, &device->parent->session);
 
     if(FAILED(hr)){
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if((hr == AUDCLNT_E_UNSUPPORTED_FORMAT || hr == E_INVALIDARG) && !(info->flags & WAVE_FORMAT_DIRECT)){
 #else
         if(hr == AUDCLNT_E_UNSUPPORTED_FORMAT && !(info->flags & WAVE_FORMAT_DIRECT)){
@@ -1272,14 +1304,14 @@ static LRESULT WINMM_OpenDevice(WINMM_Device *device, WINMM_OpenInfo *info,
             (void**)&device->clock);
     if(FAILED(hr)){
         WARN("GetService failed: %08lx\n", hr);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ret = hr2mmr(hr);
 #endif
         goto error;
     }
 
     if(!device->event){
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         HANDLE *new_handles;
         WINMM_Device **new_devices;
 
@@ -1287,7 +1319,7 @@ static LRESULT WINMM_OpenDevice(WINMM_Device *device, WINMM_OpenInfo *info,
         device->event = CreateEventW(NULL, FALSE, FALSE, NULL);
         if(!device->event){
             WARN("CreateEvent failed: %08lx\n", hr);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             ret = MMSYSERR_NOMEM;
 #endif
             goto error;
@@ -1295,7 +1327,7 @@ static LRESULT WINMM_OpenDevice(WINMM_Device *device, WINMM_OpenInfo *info,
 
         /* As the devices thread is waiting on g_device_handles, it can
          * only be modified from within this same thread. */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (g_devhandle_count == UINT_MAX ||
             (size_t)g_devhandle_count >= ~(size_t)0 / sizeof(*g_device_handles) ||
             (size_t)g_devhandle_count >= ~(size_t)0 / sizeof(*g_handle_devices))
@@ -1322,7 +1354,7 @@ static LRESULT WINMM_OpenDevice(WINMM_Device *device, WINMM_OpenInfo *info,
     hr = IAudioClient_SetEventHandle(device->client, device->event);
     if(FAILED(hr)){
         WARN("SetEventHandle failed: %08lx\n", hr);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ret = hr2mmr(hr);
 #endif
         goto error;
@@ -1347,7 +1379,7 @@ static LRESULT WINMM_OpenDevice(WINMM_Device *device, WINMM_OpenInfo *info,
 
     return MMSYSERR_NOERROR;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 event_error:
     CloseHandle(device->event);
     device->event = NULL;
@@ -1355,7 +1387,7 @@ event_error:
 
 #endif
 error:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!(info->flags & WAVE_FORMAT_QUERY) && !ret) ret = MMSYSERR_ERROR;
 #endif
     if(device->client){
@@ -1747,8 +1779,13 @@ static WAVEHDR *WOD_MarkDoneHeaders(WINMM_Device *device)
                 clock_frames - device->last_clock_pos + device->remainder_frames){
         if(!nloops){
             last = queue;
-            device->last_clock_pos += queue_frames;
-            device->remainder_frames = 0;
+            if(device->remainder_frames >= queue_frames)
+                device->remainder_frames -= queue_frames;
+            else{
+                device->last_clock_pos += queue_frames - device->remainder_frames;
+                device->remainder_frames = 0;
+            }
+            assert(device->last_clock_pos <= clock_frames);
             queue_frames = 0;
             queue = device->first = queue->lpNext;
         }else{
@@ -2157,6 +2194,7 @@ static LRESULT WINMM_Reset(HWAVE hwave)
     device->played_frames = 0;
     device->loop_counter = 0;
     device->last_clock_pos = 0;
+    device->remainder_frames = 0;
     IAudioClient_Reset(device->client);
 
     cb_info = device->cb_info;
@@ -2325,7 +2363,7 @@ static MMRESULT WINMM_SetupMMDeviceVolume(WINMM_MMDevice *mmdevice)
     return MMSYSERR_NOERROR;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static MMRESULT WINMM_SetupMMDeviceEndpointVolume(WINMM_MMDevice *mmdevice)
 {
     IMMDevice *device;
@@ -2357,7 +2395,7 @@ static MMRESULT WINMM_SetupMMDeviceEndpointVolume(WINMM_MMDevice *mmdevice)
 
 static BOOL WINMM_MMDeviceVolumeReady(WINMM_MMDevice *mmdevice)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (mmdevice->dataflow == eRender)
         return mmdevice->endpoint_volume != NULL;
 #endif
@@ -2366,7 +2404,7 @@ static BOOL WINMM_MMDeviceVolumeReady(WINMM_MMDevice *mmdevice)
 
 static MMRESULT WINMM_SetupMMDeviceMixerVolume(WINMM_MMDevice *mmdevice)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (mmdevice->dataflow == eRender)
         return WINMM_SetupMMDeviceEndpointVolume(mmdevice);
 #endif
@@ -2375,7 +2413,7 @@ static MMRESULT WINMM_SetupMMDeviceMixerVolume(WINMM_MMDevice *mmdevice)
 
 static HRESULT WINMM_GetMMDeviceMasterVolume(WINMM_MMDevice *mmdevice, float *volume)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (mmdevice->dataflow == eRender)
         return IAudioEndpointVolume_GetMasterVolumeLevelScalar(mmdevice->endpoint_volume, volume);
 #endif
@@ -2384,7 +2422,7 @@ static HRESULT WINMM_GetMMDeviceMasterVolume(WINMM_MMDevice *mmdevice, float *vo
 
 static HRESULT WINMM_SetMMDeviceMasterVolume(WINMM_MMDevice *mmdevice, float volume)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (mmdevice->dataflow == eRender)
         return IAudioEndpointVolume_SetMasterVolumeLevelScalar(mmdevice->endpoint_volume, volume, NULL);
 #endif
@@ -2393,7 +2431,7 @@ static HRESULT WINMM_SetMMDeviceMasterVolume(WINMM_MMDevice *mmdevice, float vol
 
 static HRESULT WINMM_GetMMDeviceMute(WINMM_MMDevice *mmdevice, BOOL *mute)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (mmdevice->dataflow == eRender)
         return IAudioEndpointVolume_GetMute(mmdevice->endpoint_volume, mute);
 #endif
@@ -2402,7 +2440,7 @@ static HRESULT WINMM_GetMMDeviceMute(WINMM_MMDevice *mmdevice, BOOL *mute)
 
 static HRESULT WINMM_SetMMDeviceMute(WINMM_MMDevice *mmdevice, BOOL mute)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (mmdevice->dataflow == eRender)
         return IAudioEndpointVolume_SetMute(mmdevice->endpoint_volume, mute, NULL);
 #endif
@@ -3581,7 +3619,7 @@ UINT WINAPI waveOutMessage(HWAVEOUT hWaveOut, UINT uMessage,
             return MMSYSERR_NODRIVER;
 
         /* Device ID */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         *(DWORD *)dwParam1 = get_voicecom_id(&g_out_voicecom_id);
 #else
         *(DWORD *)dwParam1 = g_out_voicecom_id;
@@ -4006,7 +4044,7 @@ UINT WINAPI waveInMessage(HWAVEIN hWaveIn, UINT uMessage,
             return MMSYSERR_NODRIVER;
 
         /* Device ID */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         *(DWORD *)dwParam1 = get_voicecom_id(&g_in_voicecom_id);
 #else
         *(DWORD *)dwParam1 = g_in_voicecom_id;
@@ -4676,7 +4714,7 @@ UINT WINAPI mixerGetLineInfoW(HMIXEROBJ hmix, LPMIXERLINEW lpmliW, DWORD fdwInfo
 UINT WINAPI mixerGetLineInfoA(HMIXEROBJ hmix, LPMIXERLINEA lpmliA,
 			      DWORD fdwInfo)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     MIXERLINEW		mliW = {0};
 #else
     MIXERLINEW		mliW;

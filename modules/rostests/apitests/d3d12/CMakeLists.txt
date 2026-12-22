@@ -24,6 +24,7 @@ list(APPEND SOURCE
     fencekill.cpp
     clear_formats.cpp
     clip_cull.cpp
+    removedfence.cpp
     so_declarations.cpp
     so_streams.cpp
     so_values.cpp
@@ -76,6 +77,7 @@ list(APPEND SOURCE
     sampling.cpp sampling_lod.cpp
     shaderops.cpp so_stages.cpp
     shaders.cpp
+    removed_calls.cpp
     stablepower.cpp
     swapchain.cpp
     swapformat.cpp

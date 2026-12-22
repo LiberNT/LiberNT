@@ -136,9 +136,10 @@ KdpReport(
             return FALSE;
     }
 
+    /* After a failed freeze there is no debugger, and the owner of the stop has handlers of its own */
     Enable = KdEnterDebugger(TrapFrame, ExceptionFrame);
     if (KiHasFreezeFailure())
-        return TRUE;
+        return FALSE;
 
     KdpReportedMode = PreviousMode;
     KdpReportedFirstChance = !SecondChanceException;
@@ -152,7 +153,7 @@ KdpReport(
 
     KdExitDebugger(Enable);
     if (KiHasFreezeFailure())
-        return TRUE;
+        return Handled;
 
     /*
      * The machine was held for as long as somebody took to read a screen, and

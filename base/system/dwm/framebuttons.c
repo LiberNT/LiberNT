@@ -21,6 +21,7 @@
 typedef BOOL (WINAPI *PFN_DRAW_CAPTION_BUTTON)(HDC, const RECT *, UINT, ULONG, BOOL, BOOL);
 typedef ULONG (WINAPI *PFN_CAPTION_BUTTON_GENERATION)(VOID);
 typedef BOOL (WINAPI *PFN_FRAME_OUTLINE)(BOOL, COLORREF *);
+typedef BOOL (WINAPI *PFN_CAPTION_LAYOUT)(UINT, PLNT_CAPTION_METRICS);
 
 typedef struct _DWM_FRAME_BUTTON
 {
@@ -39,6 +40,7 @@ static ULONG g_frameButtonStamp;
 static PFN_DRAW_CAPTION_BUTTON g_drawCaptionButton;
 static PFN_CAPTION_BUTTON_GENERATION g_captionButtonGeneration;
 static PFN_FRAME_OUTLINE g_frameOutline;
+static PFN_CAPTION_LAYOUT g_captionLayout;
 static BOOL g_drawCaptionButtonLoaded;
 
 static VOID
@@ -56,6 +58,14 @@ DwmFrameLoadButtonDrawing(VOID)
     g_captionButtonGeneration =
         (PFN_CAPTION_BUTTON_GENERATION)GetProcAddress(Module, "ThemeDwmCaptionButtonGeneration");
     g_frameOutline = (PFN_FRAME_OUTLINE)GetProcAddress(Module, "ThemeDwmGetFrameOutline");
+    g_captionLayout = (PFN_CAPTION_LAYOUT)GetProcAddress(Module, "ThemeDwmGetCaptionLayout");
+}
+
+BOOL
+DwmFrameCaptionLayout(const DWM_WIN *Window, PLNT_CAPTION_METRICS Metrics)
+{
+    DwmFrameLoadButtonDrawing();
+    return g_captionLayout != NULL && g_captionLayout(GetDpiForWindow((HWND)(ULONG_PTR)Window->WindowHandle), Metrics);
 }
 
 static ULONG

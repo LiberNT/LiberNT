@@ -1,5 +1,6 @@
 
 add_subdirectory(appinitdll)
+add_subdirectory(actctxdep)
 add_subdirectory(consoleversion)
 add_subdirectory(loaderwait)
 add_subdirectory(muitest)
@@ -11,6 +12,7 @@ add_message_headers(ANSI FormatMessage.mc)
 list(APPEND SOURCE
     CheckForReadOnlyResource.c
     CommReadTimeout.c
+    DelayLoadFailureHook.c
     HeapGrowInPlace.c
     IsDeveloperModeEnabled.c
     LoadStringByReference.c
@@ -57,6 +59,7 @@ list(APPEND SOURCE
     Arm64X86ProcessorFeatures.c
     ProcessorFeatures.c
     PrefetchVirtualMemory.c
+    ProcessActCtxDependency.c
     ProcessAddressSpaceIsolation.c
     ConsoleCommandHistory.c
     ConsoleCP.c
@@ -65,6 +68,7 @@ list(APPEND SOURCE
     ConsoleHostStart.c
     ConsoleInputSignal.c
     ConsoleManifestVersion.c
+    ConsoleNotConsoleHandle.c
     ConsoleRepaintRate.c
     ConsoleRequestStress.c
     ConsoleServerProtocol.c
@@ -74,6 +78,7 @@ list(APPEND SOURCE
     ConsoleInsertMode.c
     ConsoleProcessInheritance.c
     ConsoleReadSharedInput.c
+    ConsoleReadRemainder.c
     ConsoleScrollFill.c
     ConsoleVirtualTerminal.c
     CopyContext.c
@@ -89,6 +94,7 @@ list(APPEND SOURCE
     CreateDirectoryReparse.c
     CreateDirectoryRoot.c
     CreateFileDirectory.c
+    CreateFileTruncate.c
     CreateProcess.c
     CreateProcessProtection.c
     FatFileSecurity.c
@@ -110,6 +116,7 @@ list(APPEND SOURCE
     ProcessorAffinity.c
     ProcessorGroups.c
     CreateSymbolicLink.c
+    CreateSymbolicLinkDevMode.c
     dosdev.c
     ExportStubs.c
     DirectoryEntryUpdates.c
@@ -178,6 +185,7 @@ list(APPEND SOURCE
     LockFileClose.c
     LockFileEx.c
     OpenFileByIdRename.c
+    OpenFileModes.c
     LoaderLock.c
     PagingFileOpen.c
     ProcessMitigationPolicy.c
@@ -229,6 +237,7 @@ list(APPEND SOURCE
     ProcessPreferredUILanguages.c
     PseudoConsoleCtrlC.c
     PseudoConsoleDuplexPipe.c
+    PseudoConsoleLifetime.c
     PseudoConsoleNamedPipe.c
     PseudoConsoleVtInput.c
     PseudoConsoleVtOutput.c
@@ -314,6 +323,7 @@ list(APPEND SOURCE
     WinSaferRestrictions.c
     Wow64GetThreadContext.c
     Wow64ChildProcess.c
+    Wow64NativeChild.c
     Wow64SuspendThread.c
     WriteFile.c
     WriteFileBadBuffer.c
@@ -337,7 +347,7 @@ target_link_libraries(kernel32_apitest wine ${PSEH_LIB})
 set_module_type(kernel32_apitest win32cui)
 add_delay_importlibs(kernel32_apitest advapi32 shlwapi)
 add_importlibs(kernel32_apitest advapi32 netapi32 user32 gdi32 wintrust msvcrt kernel32 ntdll)
-add_dependencies(kernel32_apitest FormatMessage kernel32_consoleversion)
+add_dependencies(kernel32_apitest FormatMessage kernel32_consoleversion kernel32_actctxchild kernel32_actctxdep)
 add_pch(kernel32_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET kernel32_apitest)
 

@@ -3,8 +3,10 @@ add_subdirectory(makeimg)
 list(APPEND SOURCE
     CompositionInputSink.c
     DelegateInput.c
+    FrameChangeUpdateRegion.c
     FrameworkExports.c
     LayeredHitTest.c
+    LayeredNoAttributes.c
     LayeredWindowAlpha.c
     PointerData.c
     ThreadCompletions.c
@@ -91,6 +93,7 @@ list(APPEND SOURCE
     EnableScrollBar.c
     EnumDisplaySettings.c
     ForegroundAfterClick.c
+    ForegroundLockClick.c
     ForegroundAfterHide.c
     FindWindowExBadName.c
     ForegroundConsoleMessageBox.c
@@ -111,6 +114,7 @@ list(APPEND SOURCE
     GetKeyState.c
     MouseLLNoMotion.c
     MouseMoveOnWindowChange.c
+    MoveSizeCapture.c
     GuiThreadConversion.c
     KeyboardTypeAhead.c
     GetMessageTime.c
@@ -126,6 +130,7 @@ list(APPEND SOURCE
     GhostWindow.c
     GW_ENABLEDPOPUP.c
     HiddenChildWindowPos.c
+    HiddenTopmostActivation.c
     ImeWindow.c
     ImeWindowZOrder.c
     HookEntry.c
@@ -194,6 +199,7 @@ list(APPEND SOURCE
     PhysicalPoint.c
     PhysicalToLogicalPoint.c
     LogicalToPhysicalPoint.c
+    PrintScreenCapture.c
     PrintWindowContent.c
     PrivateExtractIcons.c
     RealGetWindowClass.c

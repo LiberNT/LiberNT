@@ -35,8 +35,10 @@
 
 #include "irpcss.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+#include <errhandlingapi.h>
 #include <wine/irot.h>
+#include "comlaunch_c.h"
 #endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(ole);
@@ -103,6 +105,10 @@ typedef struct
     DWORD                  server_pid; /* id of server process */
     HANDLE                 event; /* cached event handle */
     IID                    iid; /* IID of the proxy this belongs to */
+#ifdef __LIBERNT__
+    DWORD imp_level;
+    RPC_BINDING_HANDLE bindings[RPC_C_IMP_LEVEL_DELEGATE + 1];
+#endif
 } ClientRpcChannelBuffer;
 
 struct dispatch_params
@@ -128,7 +134,7 @@ struct message_state
     /* client only */
     HWND target_hwnd;
     DWORD target_tid;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     OXID target_oxid;
 #endif
     struct dispatch_params params;
@@ -384,7 +390,7 @@ HRESULT rpc_revoke_local_server(unsigned int cookie)
     RPCSS_CALL_END
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static LONG CALLBACK server_invoke_filter(EXCEPTION_POINTERS *eptr)
 {
     ULONG_PTR mode = get_global_option(COMGLB_EXCEPTION_HANDLING);
@@ -408,14 +414,37 @@ static HRESULT rpcss_get_class_object(REFCLSID rclsid, PMInterfacePointer *objre
     RPCSS_CALL_END
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT create_local_service(REFCLSID rclsid)
 {
+    unsigned short protseq[] = COMLAUNCH_PROTSEQ;
+    unsigned short endpoint[] = COMLAUNCH_ENDPOINT;
+    RPC_BINDING_HANDLE handle;
+    HRESULT hr;
+
     TRACE("Attempting to start Local service for %s\n", debugstr_guid(rclsid));
 
-    RPCSS_CALL_START
-    hr = irpcss_start_local_service(get_irpcss_handle(), rclsid);
-    RPCSS_CALL_END
+    if (!(handle = get_rpc_handle(protseq, endpoint)))
+        return E_OUTOFMEMORY;
+
+    __TRY
+    {
+        hr = ComLaunchStartService(handle, rclsid);
+    }
+    __EXCEPT(rpc_filter)
+    {
+        hr = HRESULT_FROM_WIN32(GetExceptionCode());
+    }
+    __ENDTRY
+
+    RpcBindingFree(&handle);
+    return hr;
+}
+
+static BOOL is_local_service_missing(HRESULT hr)
+{
+    return hr == REGDB_E_CLASSNOTREG || hr == HRESULT_FROM_WIN32(ERROR_SERVICE_DOES_NOT_EXIST) ||
+           hr == HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE);
 }
 #else
 static DWORD start_local_service(const WCHAR *name, DWORD num, LPCWSTR *params)
@@ -683,12 +712,18 @@ HRESULT rpc_get_local_class_object(REFCLSID rclsid, REFIID riid, void **obj)
 
         if (tries == 1)
         {
+#ifdef __LIBERNT__
+            if ((hr = create_local_service(rclsid)) && !is_local_service_missing(hr))
+                return hr;
+            if (hr && (hr = create_server(rclsid, &process)) &&
+#else
             if ((hr = create_local_service(rclsid)) && (hr = create_server(rclsid, &process)) &&
+#endif
                 (hr = create_surrogate_server(rclsid, &process)) )
                 return hr;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* Ask again as soon as the server may have registered instead of after a whole second */
         wait_handle = process ? process : CreateEventW(NULL, TRUE, FALSE, NULL);
         start_ticks = GetTickCount();
@@ -786,7 +821,7 @@ static HRESULT unmarshal_ORPCTHAT(RPC_MESSAGE *msg, ORPCTHAT *orpcthat, ORPC_EXT
 static ULONG ChannelHooks_ClientGetSize(SChannelHookCallInfo *info, struct channel_hook_buffer_data **data,
         unsigned int *hook_count, ULONG *extension_count)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SChannelHookCallInfo hook_iid;
 #endif
     struct channel_hook_entry *entry;
@@ -796,7 +831,7 @@ static ULONG ChannelHooks_ClientGetSize(SChannelHookCallInfo *info, struct chann
     *hook_count = 0;
     *extension_count = 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     memset(&hook_iid, 0, sizeof(hook_iid));
     hook_iid.iid = info->iid;
 #endif
@@ -815,7 +850,7 @@ static ULONG ChannelHooks_ClientGetSize(SChannelHookCallInfo *info, struct chann
     {
         ULONG extension_size = 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IChannelHook_ClientGetSize(entry->hook, &entry->id, &hook_iid.iid, &extension_size);
 #else
         IChannelHook_ClientGetSize(entry->hook, &entry->id, &info->iid, &extension_size);
@@ -846,12 +881,12 @@ static unsigned char * ChannelHooks_ClientFillBuffer(SChannelHookCallInfo *info,
     unsigned char *buffer, struct channel_hook_buffer_data *data,
     unsigned int hook_count)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SChannelHookCallInfo hook_iid;
 #endif
     struct channel_hook_entry *entry;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     memset(&hook_iid, 0, sizeof(hook_iid));
     hook_iid.iid = info->iid;
 #endif
@@ -872,7 +907,7 @@ static unsigned char * ChannelHooks_ClientFillBuffer(SChannelHookCallInfo *info,
         if (!extension_size)
             continue;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IChannelHook_ClientFillBuffer(entry->hook, &entry->id, &hook_iid.iid,
             &extension_size, buffer + FIELD_OFFSET(WIRE_ORPC_EXTENT, data[0]));
 #else
@@ -899,13 +934,13 @@ static void ChannelHooks_ServerNotify(SChannelHookCallInfo *info,
     DWORD lDataRep, WIRE_ORPC_EXTENT *first_wire_orpc_extent,
     ULONG extension_count)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SChannelHookCallInfo hook_iid;
 #endif
     struct channel_hook_entry *entry;
     ULONG i;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     memset(&hook_iid, 0, sizeof(hook_iid));
     hook_iid.iid = info->iid;
 #endif
@@ -924,7 +959,7 @@ static void ChannelHooks_ServerNotify(SChannelHookCallInfo *info,
         }
         if (i == extension_count) wire_orpc_extent = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IChannelHook_ServerNotify(entry->hook, &entry->id, &hook_iid.iid,
 #else
         IChannelHook_ServerNotify(entry->hook, &entry->id, &info->iid,
@@ -941,7 +976,7 @@ static ULONG ChannelHooks_ServerGetSize(SChannelHookCallInfo *info,
                                         struct channel_hook_buffer_data **data, unsigned int *hook_count,
                                         ULONG *extension_count)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SChannelHookCallInfo hook_iid;
 #endif
     struct channel_hook_entry *entry;
@@ -951,7 +986,7 @@ static ULONG ChannelHooks_ServerGetSize(SChannelHookCallInfo *info,
     *hook_count = 0;
     *extension_count = 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     memset(&hook_iid, 0, sizeof(hook_iid));
     hook_iid.iid = info->iid;
 #endif
@@ -970,7 +1005,7 @@ static ULONG ChannelHooks_ServerGetSize(SChannelHookCallInfo *info,
     {
         ULONG extension_size = 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IChannelHook_ServerGetSize(entry->hook, &entry->id, &hook_iid.iid, S_OK,
                                    &extension_size);
 #else
@@ -1003,12 +1038,12 @@ static unsigned char * ChannelHooks_ServerFillBuffer(SChannelHookCallInfo *info,
                                                      unsigned char *buffer, struct channel_hook_buffer_data *data,
                                                      unsigned int hook_count)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SChannelHookCallInfo hook_iid;
 #endif
     struct channel_hook_entry *entry;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     memset(&hook_iid, 0, sizeof(hook_iid));
     hook_iid.iid = info->iid;
 #endif
@@ -1029,7 +1064,7 @@ static unsigned char * ChannelHooks_ServerFillBuffer(SChannelHookCallInfo *info,
         if (!extension_size)
             continue;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IChannelHook_ServerFillBuffer(entry->hook, &entry->id, &hook_iid.iid,
                                       &extension_size, buffer + FIELD_OFFSET(WIRE_ORPC_EXTENT, data[0]),
                                       S_OK);
@@ -1058,13 +1093,13 @@ static void ChannelHooks_ClientNotify(SChannelHookCallInfo *info,
                                       DWORD lDataRep, WIRE_ORPC_EXTENT *first_wire_orpc_extent,
                                       ULONG extension_count, HRESULT hrFault)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SChannelHookCallInfo hook_iid;
 #endif
     struct channel_hook_entry *entry;
     ULONG i;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     memset(&hook_iid, 0, sizeof(hook_iid));
     hook_iid.iid = info->iid;
 #endif
@@ -1083,7 +1118,7 @@ static void ChannelHooks_ClientNotify(SChannelHookCallInfo *info,
         }
         if (i == extension_count) wire_orpc_extent = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IChannelHook_ClientNotify(entry->hook, &entry->id, &hook_iid.iid,
                                   wire_orpc_extent ? wire_orpc_extent->size : 0,
                                   wire_orpc_extent ? wire_orpc_extent->data : NULL,
@@ -1174,6 +1209,10 @@ static ULONG WINAPI ClientRpcChannelBuffer_Release(LPRPCCHANNELBUFFER iface)
         return ref;
 
     if (This->event) CloseHandle(This->event);
+#ifdef __LIBERNT__
+    for (unsigned int i = 0; i < ARRAY_SIZE(This->bindings); ++i)
+        if (This->bindings[i]) RpcBindingFree(&This->bindings[i]);
+#endif
     RpcBindingFree(&This->bind);
     free(This);
     return 0;
@@ -1292,6 +1331,46 @@ static void ClientRpcChannelBuffer_ReleaseEventHandle(ClientRpcChannelBuffer *Th
         CloseHandle(event);
 }
 
+#ifdef __LIBERNT__
+DWORD *rpc_client_imp_level(IRpcChannelBuffer *iface)
+{
+    ClientRpcChannelBuffer *channel = (ClientRpcChannelBuffer *)iface;
+    return &channel->imp_level;
+}
+
+/* A binding's QoS cannot change while another call is using it. */
+static RPC_STATUS client_binding(ClientRpcChannelBuffer *channel, RPC_BINDING_HANDLE *out)
+{
+    RPC_SECURITY_QOS qos = {RPC_C_SECURITY_QOS_VERSION, RPC_C_QOS_CAPABILITIES_DEFAULT, RPC_C_QOS_IDENTITY_STATIC};
+    DWORD level = InterlockedCompareExchange((LONG *)&channel->imp_level, 0, 0);
+    RPC_BINDING_HANDLE bind, existing;
+    RPC_CSTR string;
+    RPC_STATUS status;
+
+    if (level == RPC_C_IMP_LEVEL_DEFAULT) level = com_default_imp_level;
+    assert(level >= RPC_C_IMP_LEVEL_ANONYMOUS && level <= RPC_C_IMP_LEVEL_DELEGATE);
+    if ((*out = InterlockedCompareExchangePointer(&channel->bindings[level], NULL, NULL)))
+        return RPC_S_OK;
+
+    if ((status = RpcBindingToStringBindingA(channel->bind, &string))) return status;
+    status = RpcBindingFromStringBindingA(string, &bind);
+    RpcStringFreeA(&string);
+    if (status) return status;
+
+    qos.ImpersonationType = level;
+    status = RpcBindingSetAuthInfoExW(bind, NULL, RPC_C_AUTHN_LEVEL_NONE, RPC_C_AUTHN_NONE, NULL, RPC_C_AUTHZ_NONE, &qos);
+    if (status)
+    {
+        RpcBindingFree(&bind);
+        return status;
+    }
+    existing = InterlockedCompareExchangePointer(&channel->bindings[level], bind, NULL);
+    if (existing) RpcBindingFree(&bind);
+    *out = existing ? existing : bind;
+    return RPC_S_OK;
+}
+#endif
+
 static HRESULT WINAPI ClientRpcChannelBuffer_GetBuffer(LPRPCCHANNELBUFFER iface, RPCOLEMESSAGE* olemsg, REFIID riid)
 {
     ClientRpcChannelBuffer *This = (ClientRpcChannelBuffer *)iface;
@@ -1327,11 +1406,21 @@ static HRESULT WINAPI ClientRpcChannelBuffer_GetBuffer(LPRPCCHANNELBUFFER iface,
     /* COM objects always have a version of 0.0 */
     cif->InterfaceId.SyntaxVersion.MajorVersion = 0;
     cif->InterfaceId.SyntaxVersion.MinorVersion = 0;
+#ifdef __LIBERNT__
+    status = client_binding(This, &msg->Handle);
+    if (status)
+    {
+        free(message_state);
+        free(cif);
+        return HRESULT_FROM_WIN32(status);
+    }
+#else
     msg->Handle = This->bind;
+#endif
     msg->RpcInterfaceInformation = cif;
 
     message_state->prefix_data_len = 0;
-    message_state->binding_handle = This->bind;
+    message_state->binding_handle = msg->Handle;
 
     message_state->channel_hook_info.iid = *riid;
     message_state->channel_hook_info.cbSize = sizeof(message_state->channel_hook_info);
@@ -1341,7 +1430,7 @@ static HRESULT WINAPI ClientRpcChannelBuffer_GetBuffer(LPRPCCHANNELBUFFER iface,
     message_state->channel_hook_info.pObject = NULL; /* only present on server-side */
     message_state->target_hwnd = NULL;
     message_state->target_tid = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     message_state->target_oxid = 0;
 #endif
     memset(&message_state->params, 0, sizeof(message_state->params));
@@ -1379,7 +1468,7 @@ static HRESULT WINAPI ClientRpcChannelBuffer_GetBuffer(LPRPCCHANNELBUFFER iface,
             message_state->params.bypass_rpcrt = TRUE;
             message_state->target_hwnd = apartment_getwindow(apt);
             message_state->target_tid = apt->tid;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             message_state->target_oxid = apartment_getoxid(apt);
 #endif
             /* we assume later on that this being non-NULL is the indicator that
@@ -1460,7 +1549,7 @@ static HRESULT WINAPI ClientRpcChannelBuffer_GetBuffer(LPRPCCHANNELBUFFER iface,
 
     TRACE("-- %ld\n", status);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (status == RPC_S_UNKNOWN_IF)
         return RPC_E_DISCONNECTED;
 #endif
@@ -1515,7 +1604,7 @@ static HRESULT WINAPI ClientRpcChannelBuffer_SendReceive(LPRPCCHANNELBUFFER ifac
 
     TRACE("%p, iMethod %ld\n", olemsg, olemsg->iMethod);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!apt)
         return CO_E_NOTINITIALIZED;
 #endif
@@ -1561,7 +1650,7 @@ static HRESULT WINAPI ClientRpcChannelBuffer_SendReceive(LPRPCCHANNELBUFFER ifac
     message_state->params.msg = olemsg;
     if (message_state->params.bypass_rpcrt)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         struct apartment *target_apt;
         BOOL posted = FALSE;
 #endif
@@ -1569,7 +1658,7 @@ static HRESULT WINAPI ClientRpcChannelBuffer_SendReceive(LPRPCCHANNELBUFFER ifac
 
         msg->ProcNum &= ~RPC_FLAGS_VALID_BIT;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         target_apt = apartment_findfromoxid(message_state->target_oxid);
         if (target_apt)
         {
@@ -1632,7 +1721,7 @@ static HRESULT WINAPI ClientRpcChannelBuffer_SendReceive(LPRPCCHANNELBUFFER ifac
     orpcthat.extensions = NULL;
 
     TRACE("RPC call status: %#lx\n", status);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (status == RPC_S_UNKNOWN_IF)
         hr = RPC_E_DISCONNECTED;
     else
@@ -1864,6 +1953,10 @@ HRESULT rpc_create_clientchannel(const OXID *oxid, const IPID *ipid,
     This->super.dest_context = dest_context;
     This->super.dest_context_data = dest_context_data;
     This->bind = bind;
+#ifdef __LIBERNT__
+    This->imp_level = RPC_C_IMP_LEVEL_DEFAULT;
+    memset(This->bindings, 0, sizeof(This->bindings));
+#endif
     This->oxid = apartment_getoxid(apt);
     This->server_pid = oxid_info->dwPid;
     This->event = NULL;
@@ -2039,6 +2132,182 @@ static HRESULT unmarshal_ORPCTHAT(RPC_MESSAGE *msg, ORPCTHAT *orpcthat,
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+struct server_security
+{
+    IServerSecurity IServerSecurity_iface;
+    LONG refs;
+    DWORD thread_id;
+    RPC_BINDING_HANDLE binding;
+    HANDLE previous_token;
+    BOOL impersonating;
+};
+
+static struct server_security *security_from_iface(IServerSecurity *iface)
+{
+    return CONTAINING_RECORD(iface, struct server_security, IServerSecurity_iface);
+}
+
+static HRESULT WINAPI server_security_QueryInterface(IServerSecurity *iface, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IServerSecurity))
+        return E_NOINTERFACE;
+    IServerSecurity_AddRef(iface);
+    *out = iface;
+    return S_OK;
+}
+
+static ULONG WINAPI server_security_AddRef(IServerSecurity *iface)
+{
+    struct server_security *security = security_from_iface(iface);
+    LONG refs = InterlockedIncrement(&security->refs);
+
+    assert(refs > 1);
+    return refs;
+}
+
+static ULONG WINAPI server_security_Release(IServerSecurity *iface)
+{
+    struct server_security *security = security_from_iface(iface);
+    LONG refs = InterlockedDecrement(&security->refs);
+
+    assert(refs >= 0);
+    if (!refs)
+    {
+        assert(!security->binding);
+        assert(!security->impersonating);
+        free(security);
+    }
+    return refs;
+}
+
+static HRESULT WINAPI server_security_QueryBlanket(IServerSecurity *iface, DWORD *authn, DWORD *authz,
+        WCHAR **principal, DWORD *authn_level, DWORD *imp_level, void **privs, DWORD *capabilities)
+{
+    struct server_security *security = security_from_iface(iface);
+    RPC_WSTR name = NULL;
+    RPC_STATUS status;
+
+    if (security->thread_id != GetCurrentThreadId() || !security->binding) return RPC_E_CALL_COMPLETE;
+    if (principal) *principal = NULL;
+    status = RpcBindingInqAuthClientW(security->binding, privs, principal ? &name : NULL, authn_level, authn, authz);
+    if (status != RPC_S_OK) return HRESULT_FROM_WIN32(status);
+    if (name)
+    {
+        SIZE_T size = (wcslen((WCHAR *)name) + 1) * sizeof(WCHAR);
+        *principal = CoTaskMemAlloc(size);
+        if (*principal) memcpy(*principal, name, size);
+        RpcStringFreeW(&name);
+        if (!*principal) return E_OUTOFMEMORY;
+    }
+    if (imp_level) *imp_level = RPC_C_IMP_LEVEL_ANONYMOUS;
+    if (capabilities) *capabilities = EOAC_NONE;
+    return S_OK;
+}
+
+static HRESULT WINAPI server_security_ImpersonateClient(IServerSecurity *iface)
+{
+    struct server_security *security = security_from_iface(iface);
+    HANDLE previous = NULL;
+    RPC_STATUS status;
+
+    if (security->thread_id != GetCurrentThreadId() || !security->binding) return RPC_E_CALL_COMPLETE;
+    if (security->impersonating) return S_OK;
+
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_IMPERSONATE, TRUE, &previous))
+    {
+        DWORD error = GetLastError();
+        if (error != ERROR_NO_TOKEN) return HRESULT_FROM_WIN32(error);
+        previous = NULL;
+    }
+    status = RpcImpersonateClient(security->binding);
+    if (status != RPC_S_OK)
+    {
+        if (previous) CloseHandle(previous);
+        return HRESULT_FROM_WIN32(status);
+    }
+    security->previous_token = previous;
+    security->impersonating = TRUE;
+    return S_OK;
+}
+
+static HRESULT WINAPI server_security_RevertToSelf(IServerSecurity *iface)
+{
+    struct server_security *security = security_from_iface(iface);
+    RPC_STATUS status;
+
+    if (security->thread_id != GetCurrentThreadId() || !security->binding) return RPC_E_CALL_COMPLETE;
+    if (!security->impersonating) return S_OK;
+
+    status = RpcRevertToSelfEx(security->binding);
+    if (status != RPC_S_OK) return HRESULT_FROM_WIN32(status);
+    if (security->previous_token)
+    {
+        if (!SetThreadToken(NULL, security->previous_token)) return HRESULT_FROM_WIN32(GetLastError());
+        CloseHandle(security->previous_token);
+        security->previous_token = NULL;
+    }
+    security->impersonating = FALSE;
+    return S_OK;
+}
+
+static BOOL WINAPI server_security_IsImpersonating(IServerSecurity *iface)
+{
+    struct server_security *security = security_from_iface(iface);
+
+    return security->thread_id == GetCurrentThreadId() && security->impersonating;
+}
+
+static const IServerSecurityVtbl server_security_vtbl =
+{
+    server_security_QueryInterface,
+    server_security_AddRef,
+    server_security_Release,
+    server_security_QueryBlanket,
+    server_security_ImpersonateClient,
+    server_security_RevertToSelf,
+    server_security_IsImpersonating
+};
+
+static void invoke_server(struct dispatch_params *params, struct tlsdata *tlsdata, RPC_BINDING_HANDLE binding)
+{
+    IUnknown *previous = tlsdata->call_state;
+    struct server_security *security = NULL;
+
+    if (!params->bypass_rpcrt)
+    {
+        if (!(security = calloc(1, sizeof(*security))))
+        {
+            params->hr = E_OUTOFMEMORY;
+            return;
+        }
+        security->IServerSecurity_iface.lpVtbl = &server_security_vtbl;
+        security->refs = 1;
+        security->thread_id = GetCurrentThreadId();
+        security->binding = binding;
+    }
+    tlsdata->call_state = security ? (IUnknown *)&security->IServerSecurity_iface : NULL;
+    _SEH2_TRY
+    {
+        params->hr = IRpcStubBuffer_Invoke(params->stub, params->msg, params->chan);
+    }
+    _SEH2_FINALLY
+    {
+        tlsdata->call_state = previous;
+        if (security)
+        {
+            if (security->impersonating && FAILED(IServerSecurity_RevertToSelf(&security->IServerSecurity_iface)))
+                RaiseFailFastException(NULL, NULL, 0);
+            security->binding = NULL;
+            IServerSecurity_Release(&security->IServerSecurity_iface);
+        }
+    }
+    _SEH2_END;
+}
+#endif
+
 void rpc_execute_call(struct dispatch_params *params)
 {
     struct message_state *message_state = NULL;
@@ -2143,10 +2412,10 @@ void rpc_execute_call(struct dispatch_params *params)
     old_causality_id = tlsdata->causality_id;
     tlsdata->causality_id = orpcthis.cid;
     tlsdata->pending_call_count_server++;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     __TRY
     {
-        params->hr = IRpcStubBuffer_Invoke(params->stub, params->msg, params->chan);
+        invoke_server(params, tlsdata, message_state->binding_handle);
     }
     __EXCEPT(server_invoke_filter)
     {
@@ -2227,14 +2496,14 @@ static void __RPC_STUB dispatch_rpc(RPC_MESSAGE *msg)
      * apartment (i.e. the one that pumps messages to the window) */
     if (!apt->multi_threaded)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         BOOL posted;
 #endif
         params->handle = CreateEventW(NULL, FALSE, FALSE, NULL);
 
         TRACE("Calling apartment thread %#lx...\n", apt->tid);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         EnterCriticalSection(&apt->cs);
         posted = !apt->leaving && PostMessageW(apartment_getwindow(apt), DM_EXECUTERPC, 0, (LPARAM)params);
         LeaveCriticalSection(&apt->cs);

@@ -352,7 +352,7 @@ ScmNotifyServiceStatus(PSERVICE lpService)
 }
 
 
-static VOID
+VOID
 ScmNotifyServiceDatabase(LPCWSTR lpServiceName,
                          DWORD dwEvent)
 {
@@ -1634,8 +1634,6 @@ RDeleteService(
     lpService->bDeleted = TRUE;
 
     dwError = ScmMarkServiceForDelete(lpService);
-    if (dwError == ERROR_SUCCESS)
-        ScmNotifyServiceDatabase(lpService->lpServiceName, SERVICE_NOTIFY_DELETED);
 
 Done:
     /* Unlock the service database */
@@ -5997,6 +5995,9 @@ RQueryServiceConfig2A(
     DPRINT("RQueryServiceConfig2A() called hService %p dwInfoLevel %u, lpBuffer %p cbBufSize %u pcbBytesNeeded %p\n",
            hService, dwInfoLevel, lpBuffer, cbBufSize, pcbBytesNeeded);
 
+    if (dwInfoLevel == SERVICE_CONFIG_SERVICE_SID_INFO)
+        return RQueryServiceConfig2W(hService, dwInfoLevel, lpBuffer, cbBufSize, pcbBytesNeeded);
+
     if (!lpBuffer)
         return ERROR_INVALID_ADDRESS;
 
@@ -6232,7 +6233,7 @@ RQueryServiceConfig2W(
     if (ScmShutdown)
         return ERROR_SHUTDOWN_IN_PROGRESS;
 
-    if (!ScmIsSupportedConfigLevel(dwInfoLevel))
+    if (dwInfoLevel != SERVICE_CONFIG_SERVICE_SID_INFO && !ScmIsSupportedConfigLevel(dwInfoLevel))
     {
         return ERROR_INVALID_LEVEL;
     }
@@ -6260,6 +6261,15 @@ RQueryServiceConfig2W(
 
     /* Lock the service database shared */
     ScmLockDatabaseShared();
+    if (dwInfoLevel == SERVICE_CONFIG_SERVICE_SID_INFO)
+    {
+        *pcbBytesNeeded = sizeof(SERVICE_SID_INFO);
+        if (cbBufSize < sizeof(SERVICE_SID_INFO))
+            dwError = ERROR_INSUFFICIENT_BUFFER;
+        else
+            ((LPSERVICE_SID_INFO)lpBuffer)->dwServiceSidType = lpService->dwServiceSidType;
+        goto done;
+    }
 
     dwError = ScmOpenServiceKey(lpService->lpServiceName,
                                 KEY_READ,
