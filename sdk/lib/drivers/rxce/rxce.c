@@ -655,56 +655,13 @@ RxAssert(
     ULONG Line,
     PVOID Message)
 {
-    CHAR Response[2];
-    CONTEXT Context;
-
     /* If we're not asked to continue, just stop the system */
     if (!RxContinueFromAssert)
     {
         KeBugCheckEx(RDBSS_FILE_SYSTEM, RDBSS_BUG_CHECK_ASSERT | Line, 0, 0, 0);
     }
 
-    /* Otherwise, capture context to offer the user to dump it */
-    RtlCaptureContext(&Context);
-
-    /* Loop until the user hits 'i' */
-    while (TRUE)
-    {
-        /* If no file provided, use empty name */
-        if (File == NULL)
-        {
-            File = "";
-        }
-
-        /* If no message provided, use empty one */
-        if (Message == NULL)
-        {
-            Message = "";
-        }
-
-        /* Display the message */
-        DbgPrint("\n*** Assertion failed: %s%s\n***   Source File: %s, line %ld\n\n", Message, Assert, File, Line);
-        /* And ask the user */
-        DbgPrompt("Break, Ignore (bi)? ", Response, sizeof(Response));
-        /* If he asks for ignore, quit
-         * In case of invalid input, ask again
-         */
-        if (Response[0] != 'B' && Response[0] != 'b')
-        {
-            if (Response[0] == 'I' || Response[0] == 'i')
-            {
-                return;
-            }
-
-            continue;
-        }
-
-        /* Break: offer the user to dump the context and break */
-        DbgPrint("Execute '!cxr %lx' to dump context\n", &Context);
-        DbgBreakPoint();
-
-        /* Continue looping, so that after dump, execution can continue (with ignore) */
-    }
+    RtlAssert(Assert, File != NULL ? File : "", Line, Message);
 }
 
 /*
@@ -1029,8 +986,9 @@ RxCompleteRequest_Real(
     IoSetCancelRoutine(Irp, NULL);
     IoReleaseCancelSpinLock(OldIrql);
 
-    /* Select the boost, given the success/paging operation */
-    if (NT_SUCCESS(Status) || !BooleanFlagOn(Irp->Flags, IRP_SYNCHRONOUS_PAGING_IO))
+    /* Select the boost, given the success/paging operation; without IRP_PAGING_IO the other bit is IRP_INPUT_OPERATION */
+    if (NT_SUCCESS(Status) || !BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) ||
+        !BooleanFlagOn(Irp->Flags, IRP_SYNCHRONOUS_PAGING_IO))
     {
         Boost = IO_DISK_INCREMENT;
     }
