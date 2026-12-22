@@ -352,14 +352,13 @@ int ros_dbg_log( enum __wine_debug_class cls, struct __wine_debug_channel *chann
 /* FIXME: this is not 100% thread-safe */
 static char *get_temp_buffer( size_t size )
 {
-    static char *list[32];
-    static long pos = 0;
-    char *ret;
-    long idx;
+    static char list[32][512];
+    static LONG pos = 0;
+    ULONG idx;
 
-    idx = interlocked_xchg_add( &pos, 1 ) % (sizeof(list)/sizeof(list[0]));
-    if ((ret = realloc( list[idx], size ))) list[idx] = ret;
-    return ret;
+    if (size > sizeof(list[0])) return NULL;
+    idx = (ULONG)interlocked_xchg_add( &pos, 1 ) % (sizeof(list)/sizeof(list[0]));
+    return list[idx];
 }
 
 

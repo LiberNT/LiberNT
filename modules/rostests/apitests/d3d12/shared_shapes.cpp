@@ -682,6 +682,98 @@ static void OpenD3D11(SHARED_SETUP &S)
     DROP(Factory);
 }
 
+static void TestSwapChainSharing(SHARED_SETUP &S, IDXGISwapChain1 *SwapChain, const char *Kind, UINT Count)
+{
+    D3D12_HEAP_PROPERTIES Heap = {}, GotHeap = {};
+    D3D12_HEAP_FLAGS HeapFlags = D3D12_HEAP_FLAG_NONE, GotFlags = D3D12_HEAP_FLAG_NONE;
+    UINT Index;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        ID3D12Resource *Buffer = NULL, *Opened = NULL;
+        D3D12_RESOURCE_DESC Desc, Got;
+        HANDLE Handle = NULL;
+
+        check_hr(SwapChain->GetBuffer(Index, IID_PPV_ARGS(&Buffer)), S_OK, "%s swap chain: buffer %u\n", Kind, Index);
+        if (!Buffer)
+            continue;
+        check_hr(S.Context.device->CreateSharedHandle(Buffer, NULL, GENERIC_ALL, NULL, &Handle), S_OK,
+                 "%s swap chain: share buffer %u\n", Kind, Index);
+        if (Handle)
+        {
+            check_hr(S.Context.device->OpenSharedHandle(Handle, IID_PPV_ARGS(&Opened)), S_OK,
+                     "%s swap chain: open buffer %u\n", Kind, Index);
+            if (Opened)
+            {
+                Desc = Buffer->GetDesc();
+                Got = Opened->GetDesc();
+                ok(Got.Dimension == Desc.Dimension && Got.Width == Desc.Width && Got.Height == Desc.Height
+                   && Got.Format == Desc.Format && Got.Flags == Desc.Flags,
+                   "%s swap chain: opened buffer %u dimension %u, %ux%u, format %u, flags %#x\n", Kind, Index,
+                   Got.Dimension, (UINT)Got.Width, Got.Height, Got.Format, Got.Flags);
+                check_hr(Buffer->GetHeapProperties(&Heap, &HeapFlags), S_OK, "%s swap chain: buffer %u heap\n", Kind, Index);
+                check_hr(Opened->GetHeapProperties(&GotHeap, &GotFlags), S_OK,
+                         "%s swap chain: opened buffer %u heap\n", Kind, Index);
+                ok(GotHeap.Type == Heap.Type && GotFlags == HeapFlags,
+                   "%s swap chain: opened buffer %u heap type %u flags %#x, expected %u and %#x\n",
+                   Kind, Index, GotHeap.Type, GotFlags, Heap.Type, HeapFlags);
+            }
+            CloseHandle(Handle);
+        }
+        DROP(Opened);
+        DROP(Buffer);
+    }
+}
+
+static void TestSwapChainBuffers(SHARED_SETUP &S)
+{
+    typedef HRESULT (WINAPI *IS_ENABLED)(BOOL *);
+    DXGI_SWAP_CHAIN_DESC1 Chain = {};
+    IDXGISwapChain1 *SwapChain = NULL;
+    IDXGIFactory2 *Factory = NULL;
+    HMODULE Dwm = LoadLibraryW(L"dwmapi.dll");
+    IS_ENABLED IsEnabled = Dwm ? reinterpret_cast<IS_ENABLED>(GetProcAddress(Dwm, "DwmIsCompositionEnabled")) : NULL;
+    BOOL Enabled = FALSE;
+    HWND Window;
+
+    if (!IsEnabled || FAILED(IsEnabled(&Enabled)) || !Enabled)
+    {
+        skip("Flip swap chains need desktop composition\n");
+        if (Dwm) FreeLibrary(Dwm);
+        return;
+    }
+    FreeLibrary(Dwm);
+    check_hr(CreateDXGIFactory2(0, IID_PPV_ARGS(&Factory)), S_OK, "swap chain: factory\n");
+    if (!Factory)
+        return;
+    Chain.Width = 64;
+    Chain.Height = 48;
+    Chain.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    Chain.SampleDesc.Count = 1;
+    Chain.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    Chain.BufferCount = 3;
+    Chain.Scaling = DXGI_SCALING_STRETCH;
+    Chain.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    check_hr(Factory->CreateSwapChainForComposition(S.Context.queue, &Chain, NULL, &SwapChain), S_OK,
+             "composition swap chain: create\n");
+    if (SwapChain)
+        TestSwapChainSharing(S, SwapChain, "composition", Chain.BufferCount);
+    DROP(SwapChain);
+
+    Window = CreateWindowExW(0, L"STATIC", L"shared_shapes", WS_POPUP | WS_VISIBLE, 0, 0, 64, 48, NULL, NULL, NULL, NULL);
+    ok(Window != NULL, "swap chain: window %lu\n", GetLastError());
+    if (Window)
+    {
+        check_hr(Factory->CreateSwapChainForHwnd(S.Context.queue, Window, &Chain, NULL, NULL, &SwapChain), S_OK,
+                 "window swap chain: create\n");
+        if (SwapChain)
+            TestSwapChainSharing(S, SwapChain, "window", Chain.BufferCount);
+        DROP(SwapChain);
+        DestroyWindow(Window);
+    }
+    DROP(Factory);
+}
+
 static void SharedShapes(void *Argument)
 {
     SHARED_SETUP S;
@@ -703,6 +795,7 @@ static void SharedShapes(void *Argument)
             TestFromD3D11(S);
             TestSharedFormats(S);
             TestOneBitTextures(S);
+            TestSwapChainBuffers(S);
         }
         check_hr(S.Context.device->GetDeviceRemovedReason(), S_OK, "%s: device\n", Index < ARRAYSIZE(Shapes) ? Shapes[Index].Name : "heap");
         DROP(S.Device11);

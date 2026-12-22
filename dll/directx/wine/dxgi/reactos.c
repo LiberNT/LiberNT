@@ -1,6 +1,6 @@
 /* ReactOS-specific DXGI integration. */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 #define WIN32_NO_STATUS
 #include "dxgi_private.h"
@@ -95,6 +95,50 @@ static BOOL dxgi_get_wddm_primary_move(struct dxgi_factory *factory, LUID *owner
     return !dxgi_luid_equal(owner, first);
 }
 
+struct dxgi_display_place
+{
+    const WCHAR *device_name;
+    POINT position;
+    BOOL has_monitor;
+    BOOL covered;
+};
+
+static BOOL CALLBACK dxgi_display_place_proc(HMONITOR monitor, HDC hdc, LPRECT rect, LPARAM lparam)
+{
+    struct dxgi_display_place *place = (struct dxgi_display_place *)lparam;
+    MONITORINFOEXW info;
+
+    (void)hdc;
+    (void)rect;
+    memset(&info, 0, sizeof(info));
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(monitor, (MONITORINFO *)&info))
+        return TRUE;
+    if (!lstrcmpiW(info.szDevice, place->device_name))
+        place->has_monitor = TRUE;
+    else if (PtInRect(&info.rcMonitor, place->position))
+        place->covered = TRUE;
+    return TRUE;
+}
+
+/* Displays that duplicate each other share one monitor, named after one of them */
+static BOOL dxgi_display_is_duplicate(const WCHAR *device_name)
+{
+    struct dxgi_display_place place;
+    DEVMODEW mode;
+
+    memset(&mode, 0, sizeof(mode));
+    mode.dmSize = sizeof(mode);
+    if (!EnumDisplaySettingsExW(device_name, ENUM_CURRENT_SETTINGS, &mode, 0))
+        return FALSE;
+    memset(&place, 0, sizeof(place));
+    place.device_name = device_name;
+    place.position.x = mode.dmPosition.x;
+    place.position.y = mode.dmPosition.y;
+    EnumDisplayMonitors(NULL, NULL, dxgi_display_place_proc, (LPARAM)&place);
+    return place.covered && !place.has_monitor;
+}
+
 HRESULT dxgi_get_wddm_output_device_name(struct dxgi_factory *factory, const LUID *luid,
         UINT output_idx, WCHAR device_name[CCHDEVICENAME])
 {
@@ -114,7 +158,8 @@ HRESULT dxgi_get_wddm_output_device_name(struct dxgi_factory *factory, const LUI
     for (i = 0; EnumDisplayDevicesW(NULL, i, &device, 0); ++i)
     {
         if (!(device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)
-                || !dxgi_get_wddm_display_owner(device.DeviceName, &owner))
+                || !dxgi_get_wddm_display_owner(device.DeviceName, &owner)
+                || dxgi_display_is_duplicate(device.DeviceName))
         {
             memset(&device, 0, sizeof(device));
             device.cb = sizeof(device);
@@ -359,6 +404,23 @@ HRESULT dxgi_set_wddm_video_memory_reservation(LONG kmt_adapter, UINT node_index
     return status == STATUS_INVALID_PARAMETER ? E_INVALIDARG : E_FAIL;
 }
 
+static BOOL dxgi_display_uses_renderer(D3DKMT_HANDLE display, D3DKMT_HANDLE renderer)
+{
+    D3DKMT_QUERYADAPTERINFO query = {0};
+    GUID partner, guid;
+
+    query.hAdapter = display;
+    query.Type = KMTQAITYPE_ADAPTERGUID_RENDER;
+    query.pPrivateDriverData = &partner;
+    query.PrivateDriverDataSize = sizeof(partner);
+    if (!NT_SUCCESS(D3DKMTQueryAdapterInfo(&query)))
+        return FALSE;
+    query.hAdapter = renderer;
+    query.Type = KMTQAITYPE_ADAPTERGUID;
+    query.pPrivateDriverData = &guid;
+    return NT_SUCCESS(D3DKMTQueryAdapterInfo(&query)) && IsEqualGUID(&partner, &guid);
+}
+
 HRESULT dxgi_get_shared_resource_luid(HANDLE resource, LUID *luid)
 {
     D3DKMT_GETSHAREDRESOURCEADAPTERLUID query = {0};
@@ -552,8 +614,6 @@ HRESULT dxgi_get_wddm_adapter_desc(LUID luid, DXGI_ADAPTER_DESC3 *desc)
     /* Windows 11 pairs an adapter that displays but cannot render (and is not an indirect display) with the WARP
      * render-only adapter (DxgkpGetPairingAdapters), and DXGI describes it as that renderer: "Microsoft Basic Render
      * Driver" 1414:008c with the display adapter's LUID and outputs, whoever wrote its display-only driver. */
-    /* FIXME: the kernel has no WARP render-only adapter to pair with; DXGI applies the pairing's result here instead
-     * of reading the render adapter's description (KMTQAITYPE_DRIVER_DESCRIPTION_RENDER) and device ids. */
     if (type.SoftwareDevice || (type.DisplaySupported && !type.RenderSupported && !type.IndirectDisplayDevice))
     {
         desc->VendorId = 0x1414;
@@ -563,7 +623,6 @@ HRESULT dxgi_get_wddm_adapter_desc(LUID luid, DXGI_ADAPTER_DESC3 *desc)
         desc->DedicatedVideoMemory = 0;
         desc->DedicatedSystemMemory = 0;
         lstrcpynW(desc->Description, L"Microsoft Basic Render Driver", ARRAY_SIZE(desc->Description));
-        desc->Flags |= DXGI_ADAPTER_FLAG3_SOFTWARE;
     }
     hr = S_OK;
 done:
@@ -682,27 +741,6 @@ BOOL dxgi_wddm_adapters_have_d3d11_umd(void)
     return result;
 }
 
-static unsigned int dxgi_get_wddm_adapter_priority(const D3DKMT_ADAPTERINFO *adapter, BOOL *render_supported)
-{
-    D3DKMT_QUERYADAPTERINFO query_info = {0};
-    D3DKMT_ADAPTERTYPE adapter_type = {0};
-
-    *render_supported = FALSE;
-    query_info.hAdapter = adapter->hAdapter;
-    query_info.Type = KMTQAITYPE_ADAPTERTYPE;
-    query_info.pPrivateDriverData = &adapter_type;
-    query_info.PrivateDriverDataSize = sizeof(adapter_type);
-    if (!NT_SUCCESS(D3DKMTQueryAdapterInfo(&query_info)))
-        return 2;
-
-    *render_supported = adapter_type.RenderSupported != 0;
-    if (adapter_type.SoftwareDevice)
-        return adapter_type.RenderSupported ? 1 : 2;
-    if (adapter_type.RenderSupported)
-        return 0;
-    return 2;
-}
-
 DXGI_GPU_PREFERENCE dxgi_get_user_gpu_preference(void)
 {
     WCHAR path[MAX_PATH], setting[256];
@@ -743,6 +781,7 @@ struct dxgi_wddm_candidate
     enum dxgi_wddm_output_class outputs;
     unsigned int priority;
     BOOL integrated;
+    BOOL display_only;
     ULONGLONG dedicated_memory;
 };
 
@@ -782,13 +821,19 @@ static BOOL dxgi_describe_wddm_candidate(const D3DKMT_ADAPTERINFO *adapter, stru
     D3DKMT_ADAPTERTYPE type = {0};
     BOOL render_supported = FALSE;
 
-    candidate->priority = dxgi_get_wddm_adapter_priority(adapter, &render_supported);
+    candidate->priority = 2;
     query.hAdapter = adapter->hAdapter;
     query.Type = KMTQAITYPE_ADAPTERTYPE;
     query.pPrivateDriverData = &type;
     query.PrivateDriverDataSize = sizeof(type);
     if (NT_SUCCESS(D3DKMTQueryAdapterInfo(&query)))
+    {
         candidate->integrated = type.HybridIntegrated;
+        render_supported = type.RenderSupported;
+        if (render_supported)
+            candidate->priority = type.SoftwareDevice ? 1 : 0;
+        candidate->display_only = type.DisplaySupported && !type.RenderSupported && !type.IndirectDisplayDevice;
+    }
     query.Type = KMTQAITYPE_GETSEGMENTSIZE;
     query.pPrivateDriverData = &segments;
     query.PrivateDriverDataSize = sizeof(segments);
@@ -831,6 +876,7 @@ HRESULT dxgi_get_wddm_adapter(struct dxgi_factory *factory, UINT wddm_adapter_id
     D3DKMT_ADAPTERINFO *adapters;
     unsigned int capacity;
     unsigned int candidate_count = 0;
+    struct dxgi_wddm_candidate paired_display = {0};
     unsigned int selected_idx;
     unsigned int i, j;
     NTSTATUS status;
@@ -878,6 +924,15 @@ HRESULT dxgi_get_wddm_adapter(struct dxgi_factory *factory, UINT wddm_adapter_id
         candidate.index = i;
         if (dxgi_describe_wddm_candidate(&adapters[i], &candidate))
             candidates[candidate_count++] = candidate;
+        else if (candidate.display_only)
+            paired_display = candidate;
+    }
+    if (enum_adapters.NumAdapters == 2 && candidate_count == 1 && candidates[0].priority == 1
+            && paired_display.display_only && dxgi_display_uses_renderer(adapters[paired_display.index].hAdapter,
+            adapters[candidates[0].index].hAdapter))
+    {
+        paired_display.priority = 0;
+        candidates[candidate_count++] = paired_display;
     }
     if (!candidate_count)
     {
@@ -989,4 +1044,4 @@ HRESULT WINAPI DXGIDeclareAdapterRemovalSupport(void)
     return S_OK;
 }
 
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */

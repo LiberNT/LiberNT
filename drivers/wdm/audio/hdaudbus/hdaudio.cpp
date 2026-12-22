@@ -343,8 +343,16 @@ HDA_FreeDmaEngine(
 		return STATUS_INVALID_DEVICE_REQUEST;
 	}
 
-	stream->PdoContext = NULL;
 	WdfInterruptReleaseLock(devData->FdoContext->Interrupt);
+
+	/* The next owner of the engine must not signal the events of this one */
+	KIRQL oldIrql;
+	KeAcquireSpinLock(&stream->eventLock, &oldIrql);
+	RtlZeroMemory(stream->registeredEvents, sizeof(stream->registeredEvents));
+	KeReleaseSpinLock(&stream->eventLock, oldIrql);
+	/* TODO: drop the callbacks that are still registered */
+
+	InterlockedExchangePointer((PVOID *)&stream->PdoContext, NULL);
 
 	WdfDeviceResumeIdle(devData->FdoContext->WdfDevice);
 
@@ -523,18 +531,22 @@ HDA_GetDeviceInformation(
 		return STATUS_NO_SUCH_DEVICE;
 	}
 
-	if (DeviceInformation->Size >= sizeof(HDAUDIO_DEVICE_INFORMATION)) {
-		DeviceInformation->CodecsDetected = devData->FdoContext->numCodecs;
-		DeviceInformation->DeviceVersion = devData->FdoContext->hwVersion;
-		DeviceInformation->DriverVersion = 0x100;
-		DeviceInformation->IsStripingSupported = TRUE;
-	}
+	if (DeviceInformation->Size < sizeof(HDAUDIO_DEVICE_INFORMATION))
+		return STATUS_BUFFER_TOO_SMALL;
+
+	USHORT filledSize = sizeof(HDAUDIO_DEVICE_INFORMATION);
+	DeviceInformation->CodecsDetected = devData->FdoContext->codecMask;
+	DeviceInformation->DeviceVersion = devData->FdoContext->hwVersion;
+	DeviceInformation->DriverVersion = 0x100;
+	DeviceInformation->IsStripingSupported = devData->FdoContext->isStripingSupported;
 	if (DeviceInformation->Size >= sizeof(HDAUDIO_DEVICE_INFORMATION_V2)) {
 		PHDAUDIO_DEVICE_INFORMATION_V2 DeviceInformationV2 = (PHDAUDIO_DEVICE_INFORMATION_V2)DeviceInformation;
 		DeviceInformationV2->CtrlRevision = devData->FdoContext->revId;
 		DeviceInformationV2->CtrlVendorId = devData->FdoContext->venId;
 		DeviceInformationV2->CtrlDeviceId = devData->FdoContext->devId;
+		filledSize = sizeof(HDAUDIO_DEVICE_INFORMATION_V2);
 	}
+	DeviceInformation->Size = filledSize;
 
 	return STATUS_SUCCESS;
 }
@@ -816,6 +828,8 @@ HDA_RegisterNotificationEvent(
 
 	BOOL registered = FALSE;
 
+	KIRQL oldIrql;
+	KeAcquireSpinLock(&stream->eventLock, &oldIrql);
 	for (int i = 0; i < MAX_NOTIF_EVENTS; i++) {
 		if (stream->registeredEvents[i])
 			continue;
@@ -823,6 +837,7 @@ HDA_RegisterNotificationEvent(
 		registered = true;
 		break;
 	}
+	KeReleaseSpinLock(&stream->eventLock, oldIrql);
 
 	return registered ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
 }
@@ -846,6 +861,8 @@ HDA_UnregisterNotificationEvent(
 
 	BOOL registered = FALSE;
 
+	KIRQL oldIrql;
+	KeAcquireSpinLock(&stream->eventLock, &oldIrql);
 	for (int i = 0; i < MAX_NOTIF_EVENTS; i++) {
 		if (stream->registeredEvents[i] != NotificationEvent)
 			continue;
@@ -853,6 +870,7 @@ HDA_UnregisterNotificationEvent(
 		registered = true;
 		break;
 	}
+	KeReleaseSpinLock(&stream->eventLock, oldIrql);
 
 	return registered ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
 }

@@ -51,6 +51,7 @@
 #define STATUS_INVALID_DEVICE_REQUEST ((NTSTATUS)0xC0000010)
 #define STATUS_FILE_LOCK_CONFLICT ((NTSTATUS)0xC0000054)
 #define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001)
+#define STATUS_VOLUME_DISMOUNTED ((NTSTATUS)0xC000026E)
 #define EXCEPTION_EXECUTE_HANDLER 1
 #define EXCEPTION_CONTINUE_SEARCH 0
 #define ASSERT(x) ((void)0)
@@ -190,6 +191,7 @@ struct FileContextBlock
 using PFileContextBlock = FileContextBlock*;
 struct VolumeContextBlock
 {
+    BOOLEAN Dismounted;
     ULONG BytesPerSector;
     PNtfsVolume DiskVolume;
     PDEVICE_OBJECT StorageDevice;
@@ -237,6 +239,7 @@ static FSRTL_ADVANCED_FCB_HEADER *NtfsGetCommonFcbHeader(PFileContextBlock FileC
 }
 static PERESOURCE NtfsGetMainResource(PFileContextBlock FileCB) { return &FileCB->StreamCB->MainResource; }
 static PERESOURCE NtfsGetPagingIoResource(PFileContextBlock FileCB) { return &FileCB->StreamCB->PagingIoResource; }
+static BOOLEAN ReadBooleanAcquire(BOOLEAN const volatile *Source) { return *Source; }
 static void NtfsAcquireMetadata(PVolumeContextBlock) {}
 static void NtfsReleaseMetadata(PVolumeContextBlock) {}
 static void KeEnterCriticalRegion() {}
@@ -373,7 +376,8 @@ static void Check(bool Condition, const char *Message)
     }
 }
 
-static void RunRead(NTSTATUS ExpectedStatus, int ExpectedCopyCalls, ULONG_PTR ExpectedInformation)
+static void RunRead(NTSTATUS ExpectedStatus, int ExpectedCopyCalls, ULONG_PTR ExpectedInformation,
+                    BOOLEAN Dismounted = FALSE)
 {
     VolumeContextBlock Volume = {};
     DEVICE_OBJECT Storage = {};
@@ -389,6 +393,7 @@ static void RunRead(NTSTATUS ExpectedStatus, int ExpectedCopyCalls, ULONG_PTR Ex
     Volume.BytesPerSector = 512;
     Volume.DiskVolume = reinterpret_cast<PNtfsVolume>(&RecordOwner);
     Volume.StorageDevice = &Storage;
+    Volume.Dismounted = Dismounted;
     Device.DeviceExtension = &Volume;
     Stream.CommonFCBHeader.FileSize.QuadPart = sizeof(Buffer);
     Stream.CommonFCBHeader.AllocationSize.QuadPart = sizeof(Buffer);
@@ -470,6 +475,7 @@ int main()
 {
     RecordHeader.Flags = 0;
     RunRead(STATUS_SUCCESS, 1, 4);
+    RunRead(STATUS_VOLUME_DISMOUNTED, 0, 0, TRUE);
     DurableStatus = STATUS_FILE_CORRUPT_ERROR;
     RunRead(STATUS_FILE_CORRUPT_ERROR, 0, 0);
     RunPoisonedDirectRead();

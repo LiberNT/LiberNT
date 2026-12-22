@@ -224,7 +224,13 @@ static BOOL fill_ndis_entry(UINT index, NET_LUID *key, struct nsi_ndis_ifinfo_rw
         name = description;
     }
     guid = interface_guid(index, name);
-    if (type != MIB_IF_TYPE_LOOPBACK && (rw || stat))
+    if (type == MIB_IF_TYPE_LOOPBACK)
+    {
+        wcscpy(alias, L"Loopback Pseudo-Interface 1");
+        wcscpy(driver, L"Software Loopback Interface 1");
+        has_alias = has_driver = TRUE;
+    }
+    else if (rw || stat)
     {
         has_alias = interface_alias(&guid, alias, sizeof(alias));
         has_driver = interface_description(&guid, driver, sizeof(driver));

@@ -11,6 +11,7 @@ list(APPEND SOURCE
     dispatch.c
     crypt.c
     bcrypt.c
+    hashinput.c
     random.c
     sid.c
     stubs.c

@@ -842,7 +842,8 @@ Ext4DispatchSetInformation(
     if (Vcb->Dismounted) return Ext4CompleteRequest(Irp, STATUS_VOLUME_DISMOUNTED, 0);
 
     Names = (Class == FileRenameInformation || Class == FileRenameInformationEx || Class == FileLinkInformation ||
-             Class == FileLinkInformationEx || Class == FileDispositionInformationEx);
+             Class == FileLinkInformationEx || Class == FileDispositionInformation || Class == FileDispositionInformationEx ||
+             Class == FileEndOfFileInformation || Class == FileAllocationInformation);
 
     KeEnterCriticalRegion();
     if (Names)

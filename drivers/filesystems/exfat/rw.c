@@ -175,6 +175,8 @@ ExFatRead(
         return STATUS_INVALID_HANDLE;
     if (Fcb->IsDirectory)
         return STATUS_INVALID_DEVICE_REQUEST;
+    if (!Vcb->Mounted)
+        return STATUS_FILE_INVALID;
     if (!Length)
         return STATUS_SUCCESS;
 
@@ -358,6 +360,7 @@ ExFatWrite(
     BOOLEAN NoCache;
     LARGE_INTEGER EndOffset;
     LARGE_INTEGER OldValidDataLength;
+    BOOLEAN Extended = FALSE;
     IO_STATUS_BLOCK FlushStatus;
 
     if (DeviceObject == ExFatGlobalData->DeviceObject || !FileObject)
@@ -379,6 +382,8 @@ ExFatWrite(
         return STATUS_INVALID_HANDLE;
     if (Fcb->IsDirectory)
         return STATUS_INVALID_DEVICE_REQUEST;
+    if (!Vcb->Mounted)
+        return STATUS_FILE_INVALID;
     if (Vcb->ReadOnly)
         return STATUS_MEDIA_WRITE_PROTECTED;
 
@@ -458,6 +463,7 @@ ExFatWrite(
                         Fcb->Header.FileSize.QuadPart = f_size(&Fcb->FatFile);
                         Fcb->Header.AllocationSize.QuadPart = ExFatRoundUp(f_size(&Fcb->FatFile),
                                                                           Vcb->BytesPerCluster);
+                        Extended = TRUE;
                     }
                     ExFatReleaseFatFs(Vcb);
                     Status = ExFatMapResult(Result);
@@ -547,6 +553,8 @@ ExFatWrite(
             if (NT_SUCCESS(Status))
                 FileObject->Flags |= FO_FILE_MODIFIED;
             ExReleaseResourceLite(&Fcb->MainResource);
+            if (Extended)
+                ExFatCommitFcbMetadata(Fcb);
         }
         else
         {

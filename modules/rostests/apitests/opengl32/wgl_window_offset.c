@@ -76,6 +76,44 @@ static void draw_banded_frame(int width, int height,
     glFinish();
 }
 
+static void expect_frame(HDC dc, int x, int y, int w, int h,
+                         const char *tag, const char *where,
+                         const BYTE top_rgb[3],
+                         const BYTE left_rgb[3],
+                         const BYTE right_rgb[3],
+                         const BYTE bottom_rgb[3],
+                         const BYTE center_rgb[3])
+{
+    COLORREF px_top, px_left, px_right, px_bottom, px_center;
+
+    px_top = GetPixel(dc, x + w / 2, y + 4);
+    px_bottom = GetPixel(dc, x + w / 2, y + h - 5);
+    px_left = GetPixel(dc, x + 3, y + h / 2);
+    px_right = GetPixel(dc, x + w - 4, y + h / 2);
+    px_center = GetPixel(dc, x + w / 2, y + h / 2);
+
+    ok(color_near(px_top, top_rgb[0], top_rgb[1], top_rgb[2]),
+       "%s %s top strip got (%u,%u,%u) expected (%u,%u,%u)\n", tag, where,
+       GetRValue(px_top), GetGValue(px_top), GetBValue(px_top),
+       top_rgb[0], top_rgb[1], top_rgb[2]);
+    ok(color_near(px_bottom, bottom_rgb[0], bottom_rgb[1], bottom_rgb[2]),
+       "%s %s bottom strip got (%u,%u,%u) expected (%u,%u,%u)\n", tag, where,
+       GetRValue(px_bottom), GetGValue(px_bottom), GetBValue(px_bottom),
+       bottom_rgb[0], bottom_rgb[1], bottom_rgb[2]);
+    ok(color_near(px_left, left_rgb[0], left_rgb[1], left_rgb[2]),
+       "%s %s left strip got (%u,%u,%u) expected (%u,%u,%u)\n", tag, where,
+       GetRValue(px_left), GetGValue(px_left), GetBValue(px_left),
+       left_rgb[0], left_rgb[1], left_rgb[2]);
+    ok(color_near(px_right, right_rgb[0], right_rgb[1], right_rgb[2]),
+       "%s %s right strip got (%u,%u,%u) expected (%u,%u,%u)\n", tag, where,
+       GetRValue(px_right), GetGValue(px_right), GetBValue(px_right),
+       right_rgb[0], right_rgb[1], right_rgb[2]);
+    ok(color_near(px_center, center_rgb[0], center_rgb[1], center_rgb[2]),
+       "%s %s center got (%u,%u,%u) expected (%u,%u,%u)\n", tag, where,
+       GetRValue(px_center), GetGValue(px_center), GetBValue(px_center),
+       center_rgb[0], center_rgb[1], center_rgb[2]);
+}
+
 static void verify_phase(HWND hwnd, HDC wgl_dc, PFN_DWM_FLUSH pDwmFlush,
                          const char *tag,
                          const BYTE top_rgb[3],
@@ -87,7 +125,6 @@ static void verify_phase(HWND hwnd, HDC wgl_dc, PFN_DWM_FLUSH pDwmFlush,
     RECT client, win_rect;
     POINT origin = {0, 0};
     HDC screen_dc;
-    COLORREF px_top, px_left, px_right, px_bottom, px_center;
     int i, w, h;
 
     ok(GetClientRect(hwnd, &client), "%s: GetClientRect failed\n", tag);
@@ -111,36 +148,15 @@ static void verify_phase(HWND hwnd, HDC wgl_dc, PFN_DWM_FLUSH pDwmFlush,
 
     screen_dc = GetDC(NULL);
     ok(screen_dc != NULL, "%s: GetDC(NULL) failed\n", tag);
-    if (screen_dc == NULL)
-        return;
+    if (screen_dc != NULL)
+    {
+        expect_frame(screen_dc, origin.x, origin.y, w, h, tag, "screen",
+                     top_rgb, left_rgb, right_rgb, bottom_rgb, center_rgb);
+        ReleaseDC(NULL, screen_dc);
+    }
 
-    px_top = GetPixel(screen_dc, origin.x + w / 2, origin.y + 4);
-    px_bottom = GetPixel(screen_dc, origin.x + w / 2, origin.y + h - 5);
-    px_left = GetPixel(screen_dc, origin.x + 3, origin.y + h / 2);
-    px_right = GetPixel(screen_dc, origin.x + w - 4, origin.y + h / 2);
-    px_center = GetPixel(screen_dc, origin.x + w / 2, origin.y + h / 2);
-    ReleaseDC(NULL, screen_dc);
-
-    ok(color_near(px_top, top_rgb[0], top_rgb[1], top_rgb[2]),
-       "%s top strip got (%u,%u,%u) expected (%u,%u,%u)\n", tag,
-       GetRValue(px_top), GetGValue(px_top), GetBValue(px_top),
-       top_rgb[0], top_rgb[1], top_rgb[2]);
-    ok(color_near(px_bottom, bottom_rgb[0], bottom_rgb[1], bottom_rgb[2]),
-       "%s bottom strip got (%u,%u,%u) expected (%u,%u,%u)\n", tag,
-       GetRValue(px_bottom), GetGValue(px_bottom), GetBValue(px_bottom),
-       bottom_rgb[0], bottom_rgb[1], bottom_rgb[2]);
-    ok(color_near(px_left, left_rgb[0], left_rgb[1], left_rgb[2]),
-       "%s left strip got (%u,%u,%u) expected (%u,%u,%u)\n", tag,
-       GetRValue(px_left), GetGValue(px_left), GetBValue(px_left),
-       left_rgb[0], left_rgb[1], left_rgb[2]);
-    ok(color_near(px_right, right_rgb[0], right_rgb[1], right_rgb[2]),
-       "%s right strip got (%u,%u,%u) expected (%u,%u,%u)\n", tag,
-       GetRValue(px_right), GetGValue(px_right), GetBValue(px_right),
-       right_rgb[0], right_rgb[1], right_rgb[2]);
-    ok(color_near(px_center, center_rgb[0], center_rgb[1], center_rgb[2]),
-       "%s center got (%u,%u,%u) expected (%u,%u,%u)\n", tag,
-       GetRValue(px_center), GetGValue(px_center), GetBValue(px_center),
-       center_rgb[0], center_rgb[1], center_rgb[2]);
+    expect_frame(wgl_dc, 0, 0, w, h, tag, "window",
+                 top_rgb, left_rgb, right_rgb, bottom_rgb, center_rgb);
 }
 
 static void verify_vsync_off_burst(HWND hwnd, HDC wgl_dc, PFN_DWM_FLUSH pDwmFlush,
@@ -156,7 +172,6 @@ static void verify_vsync_off_burst(HWND hwnd, HDC wgl_dc, PFN_DWM_FLUSH pDwmFlus
     RECT client;
     POINT origin = {0, 0};
     HDC screen_dc;
-    COLORREF px_top, px_left, px_right, px_bottom, px_center;
     int i, w, h;
 
     if (pSwapInterval != NULL)
@@ -181,36 +196,15 @@ static void verify_vsync_off_burst(HWND hwnd, HDC wgl_dc, PFN_DWM_FLUSH pDwmFlus
 
     screen_dc = GetDC(NULL);
     ok(screen_dc != NULL, "%s: GetDC(NULL) failed\n", tag);
-    if (screen_dc == NULL)
-        return;
+    if (screen_dc != NULL)
+    {
+        expect_frame(screen_dc, origin.x, origin.y, w, h, tag, "screen",
+                     top_rgb, left_rgb, right_rgb, bottom_rgb, center_rgb);
+        ReleaseDC(NULL, screen_dc);
+    }
 
-    px_top = GetPixel(screen_dc, origin.x + w / 2, origin.y + 4);
-    px_bottom = GetPixel(screen_dc, origin.x + w / 2, origin.y + h - 5);
-    px_left = GetPixel(screen_dc, origin.x + 3, origin.y + h / 2);
-    px_right = GetPixel(screen_dc, origin.x + w - 4, origin.y + h / 2);
-    px_center = GetPixel(screen_dc, origin.x + w / 2, origin.y + h / 2);
-    ReleaseDC(NULL, screen_dc);
-
-    ok(color_near(px_top, top_rgb[0], top_rgb[1], top_rgb[2]),
-       "%s top strip got (%u,%u,%u) expected (%u,%u,%u)\n", tag,
-       GetRValue(px_top), GetGValue(px_top), GetBValue(px_top),
-       top_rgb[0], top_rgb[1], top_rgb[2]);
-    ok(color_near(px_bottom, bottom_rgb[0], bottom_rgb[1], bottom_rgb[2]),
-       "%s bottom strip got (%u,%u,%u) expected (%u,%u,%u)\n", tag,
-       GetRValue(px_bottom), GetGValue(px_bottom), GetBValue(px_bottom),
-       bottom_rgb[0], bottom_rgb[1], bottom_rgb[2]);
-    ok(color_near(px_left, left_rgb[0], left_rgb[1], left_rgb[2]),
-       "%s left strip got (%u,%u,%u) expected (%u,%u,%u)\n", tag,
-       GetRValue(px_left), GetGValue(px_left), GetBValue(px_left),
-       left_rgb[0], left_rgb[1], left_rgb[2]);
-    ok(color_near(px_right, right_rgb[0], right_rgb[1], right_rgb[2]),
-       "%s right strip got (%u,%u,%u) expected (%u,%u,%u)\n", tag,
-       GetRValue(px_right), GetGValue(px_right), GetBValue(px_right),
-       right_rgb[0], right_rgb[1], right_rgb[2]);
-    ok(color_near(px_center, center_rgb[0], center_rgb[1], center_rgb[2]),
-       "%s center got (%u,%u,%u) expected (%u,%u,%u)\n", tag,
-       GetRValue(px_center), GetGValue(px_center), GetBValue(px_center),
-       center_rgb[0], center_rgb[1], center_rgb[2]);
+    expect_frame(wgl_dc, 0, 0, w, h, tag, "window",
+                 top_rgb, left_rgb, right_rgb, bottom_rgb, center_rgb);
 }
 
 START_TEST(wgl_window_offset)
