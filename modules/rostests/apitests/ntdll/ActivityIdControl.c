@@ -25,7 +25,7 @@ TestProcessor(
     _In_ ULONG Processor,
     _Inout_ PULONG64 Base)
 {
-    ACTIVITY_ID First, Second, Third;
+    ACTIVITY_ID First = { { 0 } }, Second = { { 0 } }, Third = { { 0 } };
     ULONG Error, Length = 0;
     NTSTATUS Status;
 
@@ -59,7 +59,7 @@ static
 VOID
 TestMany(VOID)
 {
-    ACTIVITY_ID Id, Last = { { 0 } };
+    ACTIVITY_ID Id = { { 0 } }, Last = { { 0 } };
     ULONG Index, Error = ERROR_SUCCESS;
 
     for (Index = 0; Index < ID_COUNT; Index++)
