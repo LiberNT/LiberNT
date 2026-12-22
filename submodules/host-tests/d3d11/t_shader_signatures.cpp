@@ -124,10 +124,16 @@ CheckStream(UINT Stream, UINT Kept, UINT ExpectedCount)
     Code[At++] = 2;
     Code[6] = At * sizeof(UINT);
 
-    CHECK(Bytecode.Parse(Code, Code[6], 2) == S_OK);
+    const HRESULT Hr = Bytecode.Parse(Code, Code[6], 2);
+    CHECK(Hr == S_OK);
+    if (Hr != S_OK)
+        return;
     Bytecode.KeepOutputStream(Kept);
     CHECK(Bytecode.modern_signatures.NumOutputSignatureEntries == ExpectedCount);
     CHECK(Bytecode.signatures.NumOutputSignatureEntries == ExpectedCount);
+    if (Bytecode.modern_signatures.NumOutputSignatureEntries != ExpectedCount
+        || Bytecode.signatures.NumOutputSignatureEntries != ExpectedCount)
+        return;
     for (UINT i = 0; i < ARRAYSIZE(Entries); i++)
     {
         if (((i & 1) ? Stream : 0) != Kept)
