@@ -338,6 +338,7 @@ list(APPEND SOURCE
     RtlUnicodeStringToCountedOemString.c
     RtlUnicodeToOemN.c
     RtlIsTextUnicode.c
+    RtlNtStatusToDosError.c
     RtlUpcaseUnicodeStringToCountedOemString.c
     RtlValidateUnicodeString.c
     RtlWaitOnAddress.c

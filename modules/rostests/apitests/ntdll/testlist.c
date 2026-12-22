@@ -279,6 +279,7 @@ extern void func_RtlHeapApis(void);
 extern void func_RtlGetProductInfo(void);
 extern void func_RtlGetThreadErrorMode(void);
 extern void func_RtlSetLastWin32Error(void);
+extern void func_RtlNtStatusToDosError(void);
 extern void func_RtlNtStatusToDosErrorNoTeb(void);
 extern void func_RtlSetLastWin32ErrorAndNtStatusFromNtStatus(void);
 extern void func_RtlSetSearchPathMode(void);
@@ -662,6 +663,7 @@ const struct test winetest_testlist[] =
     { "RtlGetProductInfo",              func_RtlGetProductInfo },
     { "RtlGetThreadErrorMode",          func_RtlGetThreadErrorMode },
     { "RtlSetLastWin32Error", func_RtlSetLastWin32Error },
+    { "RtlNtStatusToDosError",     func_RtlNtStatusToDosError },
     { "RtlNtStatusToDosErrorNoTeb", func_RtlNtStatusToDosErrorNoTeb },
     { "RtlSetLastWin32ErrorAndNtStatusFromNtStatus", func_RtlSetLastWin32ErrorAndNtStatusFromNtStatus },
     { "RtlSetSearchPathMode",        func_RtlSetSearchPathMode },
