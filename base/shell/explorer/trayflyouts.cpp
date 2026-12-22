@@ -1,4 +1,5 @@
 #include "precomp.h"
+#include "lntresource.h"
 #include <math.h>
 #include <commctrl.h>
 #include <windowsx.h>
