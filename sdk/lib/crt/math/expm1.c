@@ -111,6 +111,7 @@ double __cdecl __acrt_report_math_error(int type, char const* name, double arg1,
 static const double
 o_threshold = 7.09782712893383973096e+02, /* 0x40862E42, 0xFEFA39EF */
 u_threshold = -7.45133219101941108420e+02,
+exp_report_limit = -7.44034606813273060652e+02, /* log(1.5 * 2^-1074) */
 ln2_hi      = 6.93147180369123816490e-01, /* 0x3fe62e42, 0xfee00000 */
 ln2_lo      = 1.90821492927058770002e-10, /* 0x3dea39ef, 0x35793c76 */
 invln2      = 1.44269504088896338700e+00, /* 0x3ff71547, 0x652b82fe */
@@ -135,13 +136,14 @@ double __cdecl expm1(double x)
 		if (isinf(x))
 			return sign ? -1 : x;
 		if (sign) {
-			if (x < u_threshold)
+			if (x < u_threshold) {
 				__acrt_report_math_error(_UNDERFLOW, "exp", x, 0, 0, 0);
-			{
-				double z = exp(x);
-				z -= 1.0;
-				return z;
+				fp_force_eval(fp_barrier(DBL_MIN) * DBL_MIN);
 			}
+			/* exp() reports an underflow of its own below this limit */
+			if (x < exp_report_limit)
+				return fp_barrier(DBL_MIN) - 1.0;
+			return exp(x) - 1.0;
 		}
 		if (x > o_threshold) {
 			y = x * 0x1p1023;
