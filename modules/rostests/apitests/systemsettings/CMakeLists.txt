@@ -25,6 +25,7 @@ list(APPEND SOURCE
     SettingsChrome.c
     SettingsColdFocus.c
     SettingsEarzuText.c
+    SettingsEnterKey.c
     SettingsGlassBand.c
     SettingsControls.c
     SettingsNavText.c
