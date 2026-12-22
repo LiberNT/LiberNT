@@ -8,6 +8,7 @@
 
 #include <windows.h>
 #include <d3d11.h>
+#include <vssym32.h>
 #include <string.h>
 
 #ifndef min
@@ -134,8 +135,16 @@ PaintNoRedirectionCaptionPass(HDC Dc, const DWM_WIN *Window, LONG Width, LONG He
     BOOL ToolWindow = (Window->ChromeFlags & DWM_CHROME_TOOLWINDOW) != 0;
     BOOL HasSysMenu = (Window->ChromeFlags & DWM_CHROME_SYSMENU) != 0;
     BOOL Rtl = (Window->ChromeFlags & DWM_CHROME_RTL_LAYOUT) != 0;
-    LONG LeftEdge = max(Window->ClientX, 8L);
-    LONG RightEdge = Width - max(Window->ClientX, 8L);
+    LNT_CAPTION_METRICS Layout = {};
+    BOOL Themed = DwmFrameCaptionLayout(Window, &Layout);
+    LONG FrameX = max(0L, Window->FrameBorderX);
+    LONG Near = Themed ? FrameX + Layout.TitleMargin : max(Window->ClientX, 8L);
+    LONG Far = Themed ? FrameX + Layout.SideMargin : max(Window->ClientX, 8L);
+    LONG ButtonGap = Themed ? Layout.SideMargin : 6;
+    LONG LeftEdge = Rtl ? Far : Near;
+    LONG RightEdge = Width - (Rtl ? Near : Far);
+    LONG Top = Themed ? max(0L, Window->FrameBorderY) + Layout.TopMargin : 0;
+    LONG Bottom = Themed ? Height - Layout.BottomMargin : Height;
 
     for (ULONG b = 0; b < DWM_CAPTION_BUTTONS; ++b)
     {
@@ -143,20 +152,27 @@ PaintNoRedirectionCaptionPass(HDC Dc, const DWM_WIN *Window, LONG Width, LONG He
         if (Btn.right <= Btn.left || Btn.bottom <= Btn.top)
             continue;
         if (Window->CaptionState & DWM_CAPTION_STATE_RIGHT(b))
-            RightEdge = min(RightEdge, Btn.left - 6);
+            RightEdge = min(RightEdge, Btn.left - ButtonGap);
         else
-            LeftEdge = max(LeftEdge, Btn.right + 6);
+            LeftEdge = max(LeftEdge, Btn.right + ButtonGap);
     }
 
     if (HasSysMenu && !ToolWindow)
     {
         INT IconW = GetSystemMetrics(SM_CXSMICON);
         INT IconH = GetSystemMetrics(SM_CYSMICON);
-        LONG IconY = max(0L, (Height - IconH) / 2);
+        if (Themed)
+            IconW = IconH = min(Layout.IconWidth, Layout.ButtonSize);
+        LONG IconY = Themed ? Top + (Layout.ButtonSize - IconH) / 2 : max(0L, (Height - IconH) / 2);
         HICON Icon = Window->IconHandle != 0 ? (HICON)(ULONG_PTR)Window->IconHandle : NULL;
         LONG IconX = Rtl ? max(LeftEdge, RightEdge - IconW) : LeftEdge;
         BOOL IconDrawn = FALSE;
 
+        if (Themed)
+        {
+            LONG Inset = FrameX + Layout.IconLeft + (Layout.IconWidth - IconW) / 2;
+            IconX = Rtl ? Width - Inset - IconW : Inset;
+        }
         if (Icon != NULL)
             IconDrawn = DrawIconEx(Dc, IconX, IconY, Icon, IconW, IconH, 0, NULL, DI_NORMAL);
         if (!IconDrawn)
@@ -167,7 +183,12 @@ PaintNoRedirectionCaptionPass(HDC Dc, const DWM_WIN *Window, LONG Width, LONG He
         }
         if (IconDrawn)
         {
-            if (Rtl)
+            LONG TextInset = FrameX + Layout.IconLeft + Layout.IconWidth + Layout.IconGap;
+            if (Themed && Rtl)
+                RightEdge = Width - TextInset;
+            else if (Themed)
+                LeftEdge = TextInset;
+            else if (Rtl)
                 RightEdge = IconX - 6;
             else
                 LeftEdge = IconX + IconW + 6;
@@ -176,12 +197,27 @@ PaintNoRedirectionCaptionPass(HDC Dc, const DWM_WIN *Window, LONG Width, LONG He
 
     if (TitleLen > 0 && RightEdge > LeftEdge)
     {
-        RECT TextRect = {LeftEdge, 0, RightEdge, Height};
+        RECT TextRect = {LeftEdge, Top, RightEdge, Bottom};
         HGDIOBJ OldFont = Font != NULL ? SelectObject(Dc, Font) : NULL;
         SetBkMode(Dc, TRANSPARENT);
         SetTextColor(Dc, TitleColor);
         UINT Format = DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX |
                       (Rtl ? (DT_RIGHT | DT_RTLREADING) : DT_LEFT);
+        if (Themed && Layout.TitleAlignment == CA_CENTER)
+        {
+            RECT Extent = TextRect;
+            DrawTextW(Dc, Title, TitleLen, &Extent, (Format & ~DT_END_ELLIPSIS) | DT_CALCRECT);
+            LONG TextWidth = Extent.right - Extent.left;
+            if (TextWidth < RightEdge - LeftEdge)
+            {
+                TextRect.left = min(max((Width - TextWidth) / 2, LeftEdge), RightEdge - TextWidth);
+                TextRect.right = TextRect.left + TextWidth;
+            }
+        }
+        else if (Themed && Layout.TitleAlignment == CA_RIGHT)
+        {
+            Format = Rtl ? (Format & ~DT_RIGHT) : (Format | DT_RIGHT);
+        }
         DrawTextW(Dc, Title, TitleLen, &TextRect, Format);
         if (OldFont != NULL)
             SelectObject(Dc, OldFont);
