@@ -794,6 +794,101 @@ static void test_set_p_prompt(void)
     delete_file("sp.txt");
 }
 
+START_TEST(chcp)
+{
+    static const struct
+    {
+        const char *args;
+        DWORD result;
+        UINT page;
+        const char *text;
+    } cases[] =
+    {
+        { "", 0, 437, "Active code page: 437\r\n" },
+        { "1252", 0, 1252, "Active code page: 1252\r\n" },
+        { "65001", 0, 65001, "Active code page: 65001\r\n" },
+        { "+1252", 0, 1252, "Active code page: 1252\r\n" },
+        { "01252", 0, 1252, "Active code page: 1252\r\n" },
+        { "9999", 1, 437, "Invalid code page\r\n" },
+        { "0", 1, 437, "Invalid code page\r\n" },
+        { "-1252", 1, 437, "Invalid code page\r\n" },
+        { "0x4e4", 1, 437, "Parameter format not correct - 0x4e4\r\n" },
+        { "nope", 1, 437, "Parameter format not correct - nope\r\n" },
+        { "1252junk", 1, 437, "Parameter format not correct - 1252junk\r\n" },
+        { "65001tag", 1, 437, "Parameter format not correct - 65001tag\r\n" },
+        { "1252.0", 1, 437, "Parameter format not correct - 1252.0\r\n" },
+        { "1252,437", 1, 437, "Parameter format not correct - 1252,437\r\n" },
+        { "1252;437", 1, 437, "Parameter format not correct - 1252;437\r\n" },
+        { "1252=437", 1, 437, "Parameter format not correct - 1252=437\r\n" },
+        { "1252 437", 1, 437, "Parameter format not correct - 437\r\n" },
+        { "nope 437", 1, 437, "Parameter format not correct - nope\r\n" },
+        { "0 437", 1, 437, "Parameter format not correct - 437\r\n" },
+        { "1252 437 65001", 1, 437, "Parameter format not correct - 437\r\n" },
+        { "999999999999", 1, 437, "Parameter format not correct - 999999999999\r\n" },
+        { "+", 1, 437, "Invalid code page\r\n" },
+        { "1252\t", 0, 1252, "Active code page: 1252\r\n" },
+        { "-", 1, 437, "Invalid code page\r\n" },
+        { "++1252", 1, 437, "Invalid code page\r\n" },
+        { "--1252", 1, 437, "Invalid code page\r\n" },
+        { "+-1252", 1, 437, "Invalid code page\r\n" },
+        { "1+252", 1, 437, "Invalid code page\r\n" },
+        { "1252+", 0, 1252, "Active code page: 1252\r\n" },
+        { "1252-", 0, 1252, "Active code page: 1252\r\n" },
+        { "+1252+", 0, 1252, "Active code page: 1252\r\n" },
+        { "++1252junk", 1, 437, "Parameter format not correct - ++1252junk\r\n" },
+        { "2147483648", 1, 437, "Parameter format not correct - 2147483648\r\n" },
+        { "000000000001252", 0, 1252, "Active code page: 1252\r\n" },
+        { "\"1252\"", 1, 437, "Parameter format not correct - \"1252\"\r\n" },
+        { "\" 1252 \"", 1, 437, "Parameter format not correct - \"\r\n" },
+        { "/1252", 1, 437, "Parameter format not correct - /1252\r\n" },
+    };
+    UINT input_cp = GetConsoleCP(), output_cp = GetConsoleOutputCP();
+    BOOL english = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH;
+    DWORD length, index;
+
+    if (!input_cp || !output_cp)
+    {
+        skip("An attached console is required\n");
+        return;
+    }
+
+    length = GetCurrentDirectoryA(ARRAYSIZE(s_dir), s_dir);
+    ok(length && length < ARRAYSIZE(s_dir), "Could not read the working directory: %lu\n", GetLastError());
+    if (!length || length >= ARRAYSIZE(s_dir))
+        return;
+
+    for (index = 0; index < ARRAYSIZE(cases); ++index)
+    {
+        char cmdline[100], output[256];
+        DWORD code;
+        BOOL ret = SetConsoleCP(437) && SetConsoleOutputCP(437);
+
+        ok(ret, "%s: could not reset the code pages to 437: %lu\n", cases[index].args, GetLastError());
+        if (!ret)
+            break;
+
+        StringCbPrintfA(cmdline, sizeof(cmdline), "cmd /d /c chcp.com %s 2>&1", cases[index].args);
+        ret = run_cmd(cmdline, NULL, &code, output, sizeof(output));
+        ok(ret, "%s: could not run chcp.com: %lu\n", cases[index].args, GetLastError());
+        if (!ret)
+            break;
+
+        ok(code == cases[index].result, "%s: exit code %lu, wanted %lu\n",
+           cases[index].args, code, cases[index].result);
+        if (english)
+            ok(!strcmp(output, cases[index].text), "%s: output '%s', wanted '%s'\n",
+               cases[index].args, output, cases[index].text);
+        length = GetConsoleCP();
+        ok(length == cases[index].page, "%s: input page %lu, wanted %u\n",
+           cases[index].args, length, cases[index].page);
+        length = GetConsoleOutputCP();
+        ok(length == cases[index].page, "%s: output page %lu, wanted %u\n",
+           cases[index].args, length, cases[index].page);
+    }
+    ok(SetConsoleCP(input_cp), "Could not restore the input code page: %lu\n", GetLastError());
+    ok(SetConsoleOutputCP(output_cp), "Could not restore the output code page: %lu\n", GetLastError());
+}
+
 START_TEST(script)
 {
     char temp[MAX_PATH];
