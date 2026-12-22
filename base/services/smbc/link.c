@@ -124,12 +124,6 @@ SmbcLinkDrop(ULONG Index, const char *Why)
     free(Sessions);
 }
 
-VOID
-SmbcLinkDropAll(const char *Why)
-{
-    SmbcLinkDrop(0, Why);
-}
-
 /* this tree's iphlpapi reports "something changed" with a NULL row */
 static VOID WINAPI
 SmbcLinkInterfaceChanged(PVOID Context, PMIB_IPINTERFACE_ROW Row, MIB_NOTIFICATION_TYPE Type)
@@ -161,5 +155,5 @@ SmbcLinkStop(VOID)
         CancelMibChangeNotify2(g_InterfaceChange);
     g_InterfaceChange = NULL;
     InterlockedExchange(&g_Stopping, 1);
-    SmbcLinkDropAll("the service stops");
+    SmbcLinkDrop(0, "the service stops");
 }

@@ -23,6 +23,8 @@ host_c_test(NAME smbc.control SOURCE t_control.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.pipe SOURCE t_pipe.c COMPONENT mrxsmb)
 host_c_test(NAME smbc.engine SOURCE t_engine.c INCLUDES ${SmbIncludes}
     DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
+host_c_test(NAME smbc.service SOURCE t_service.c INCLUDES ${SmbIncludes}
+    DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
 host_c_test(NAME smbc.logon SOURCE t_logon.c INCLUDES ${SmbIncludes}
     DEFINES __u_char_defined _SYS_SELECT_H __timeval_defined)
 host_c_test(NAME smbc.provider SOURCE t_provider.c

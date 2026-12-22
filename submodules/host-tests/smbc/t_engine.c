@@ -3192,6 +3192,39 @@ static NTSTATUS WriteTo(ULONGLONG Handle, PULONG Written)
     return SmbcEngineWrite(&Ask.Header, &Params, Written);
 }
 
+/* the server lets the holder of a lease write alone, whatever is locked: WriteTo writes the first 100 bytes */
+static void TestLockedWrites(void)
+{
+    static const struct { ULONGLONG Offset, Length; BOOL Free; } Locks[] =
+    {
+        { 0, 16, FALSE }, { 99, 1, FALSE }, { 40, 1000, FALSE }, { 0, ~0ull, FALSE }, { 100, 16, TRUE }, { 5000, 1, TRUE },
+    };
+    ULONG i, Flags, Done;
+    NTSTATUS Status;
+
+    for (Flags = SMB2_LOCK_FLAG_SHARED; Flags <= SMB2_LOCK_FLAG_EXCLUSIVE; Flags++)
+        for (i = 0; i < ARRAYSIZE(Locks); i++)
+        {
+            Leases();
+            First = Writer("f");
+            Second = Writer("F");
+            HOST_CHECK(LockAs(First, Locks[i].Offset, Locks[i].Length, Flags) == SMBC_STATUS_SUCCESS);
+            Status = WriteTo(Second, &Done);
+            HOST_CHECK_MSG(Status == (Locks[i].Free ? SMBC_STATUS_SUCCESS : SMBC_STATUS_FILE_LOCK_CONFLICT) &&
+                           Done == (Locks[i].Free ? 100 : 0), "lock %u of kind %u: %x, %u bytes", i, Flags, (unsigned)Status, Done);
+            /* the owner writes to what it has for itself alone, and not to what it lets others read */
+            Status = WriteTo(First, &Done);
+            HOST_CHECK_MSG(Status == (Locks[i].Free || Flags == SMB2_LOCK_FLAG_EXCLUSIVE ? SMBC_STATUS_SUCCESS :
+                           SMBC_STATUS_FILE_LOCK_CONFLICT), "own lock %u of kind %u: %x", i, Flags, (unsigned)Status);
+            HOST_CHECK(LockAs(First, Locks[i].Offset, Locks[i].Length, SMB2_LOCK_FLAG_UNLOCK) == SMBC_STATUS_SUCCESS);
+            HOST_CHECK(WriteTo(Second, &Done) == SMBC_STATUS_SUCCESS && Done == 100);
+            HOST_CHECK(WriteTo(First, &Done) == SMBC_STATUS_SUCCESS && Done == 100);
+            CloseHandleOf(Second);
+            CloseHandleOf(First);
+            Stop();
+        }
+}
+
 /* the threads that wait to run, without those that listen to a connection */
 static ULONG RunOthers(void)
 {
@@ -3626,7 +3659,7 @@ static void TestLocksUnusual(void)
         StopKeeping();
     }
 
-    /* the owner of a shared lock may not write there either, which the server says */
+    /* the owner of a shared lock may not write there either, and the server need not hear of it */
     KeepingAlone();
     First = Writer("a");
     LOCK_OK(First, 100, 16, SMB2_LOCK_FLAG_SHARED);
@@ -3635,9 +3668,9 @@ static void TestLocksUnusual(void)
     ASKED(0);
     LOCK_OK(First, 99, 1, SMB2_LOCK_FLAG_SHARED);
     Journal[0] = 0;
-    HOST_CHECK(WriteTo(First, &Done) == SMBC_STATUS_SUCCESS);
-    SAW("-lock -write ");
-    HOST_CHECK(Locking.LockCount == 3);
+    HOST_CHECK(WriteTo(First, &Done) == SMBC_STATUS_FILE_LOCK_CONFLICT && Done == 0);
+    SAW("");
+    ASKED(0);
     CloseHandleOf(First);
     StopKeeping();
 
@@ -3927,6 +3960,7 @@ int main(void)
     TestHeldBreak();
     TestHeldEnd();
     TestLocks();
+    TestLockedWrites();
     TestNames();
     TestNamesWrong();
     TestDrive();
