@@ -59,6 +59,70 @@ static const UNKNOWN_LOCALE Locales[] =
     { L"zh-Hans-US", L"zh-Hans-US", L"zh-Hans", L"zh", L"zho", L"US", L"ZZZ", L"zh-Hans", L"Hans;", L"0804", L"$", L"USD", 244, 1, 936, FALSE },
 };
 
+typedef struct _LOCALE_FORMAT
+{
+    PCWSTR Name;
+    PCWSTR Closest;
+    PCWSTR ShortDate;
+    PCWSTR Time;
+    PCWSTR Number;
+    PCWSTR Currency;
+    DWORD ClosestLayout;
+} LOCALE_FORMAT;
+
+static const LOCALE_FORMAT Formats[] =
+{
+    { L"en-US", NULL, L"12/21/2026", L"1:05:09 PM", L"1,234,567.50", L"$1,234.50", DATE_AUTOLAYOUT },
+    { L"de-DE", NULL, L"21.12.2026", L"13:05:09", L"1.234.567,50", L"1.234,50 \x20ac", DATE_AUTOLAYOUT },
+    { L"sv-SE", NULL, L"2026-12-21", L"13:05:09", L"1\xa0" L"234\xa0" L"567,50", L"1\xa0" L"234,50 kr", DATE_AUTOLAYOUT },
+    { L"tr-TR", NULL, L"21.12.2026", L"13:05:09", L"1.234.567,50", L"\x20ba" L"1.234,50", DATE_AUTOLAYOUT },
+    { L"en-SE", NULL, L"2026-12-21", L"13:05:09", L"1\xa0" L"234\xa0" L"567,50", L"1\xa0" L"234,50 kr", DATE_AUTOLAYOUT },
+    { L"", NULL, L"12/21/2026", L"13:05:09", L"1,234,567.50", L"\xa4" L"1,234.50", DATE_AUTOLAYOUT },
+    { L"zz", L"", L"12/21/2026", L"13:05:09", L"1,234,567.50", L"\xa4" L"1,234.50", DATE_AUTOLAYOUT },
+    { L"i-foo", L"", L"12/21/2026", L"13:05:09", L"1,234,567.50", L"\xa4" L"1,234.50", DATE_AUTOLAYOUT },
+    { L"xx-YY", L"", L"12/21/2026", L"13:05:09", L"1,234,567.50", L"\xa4" L"1,234.50", DATE_AUTOLAYOUT },
+    { L"xx-GB", L"", L"12/21/2026", L"13:05:09", L"1,234,567.50", L"\xa4" L"1,234.50", DATE_AUTOLAYOUT },
+    { L"xx-US", L"", L"12/21/2026", L"13:05:09", L"1,234,567.50", L"\xa4" L"1,234.50", DATE_AUTOLAYOUT },
+    { L"xx-Arab", L"", L"12/21/2026", L"13:05:09", L"1,234,567.50", L"\xa4" L"1,234.50", DATE_RTLREADING },
+    { L"en-XX", L"en-US", L"12/21/2026", L"1:05:09 PM", L"1,234,567.50", L"\xa4" L"1,234.50", DATE_AUTOLAYOUT },
+    { L"en-Latn", L"en-US", L"12/21/2026", L"1:05:09 PM", L"1,234,567.50", L"\xa4" L"1,234.50", DATE_AUTOLAYOUT },
+    { L"en-us-foo", L"en-US", L"12/21/2026", L"1:05:09 PM", L"1,234,567.50", L"$1,234.50", DATE_AUTOLAYOUT },
+    { L"de-XX", L"de-DE", L"21.12.2026", L"13:05:09", L"1.234.567,50", L"1.234,50 \xa4", DATE_AUTOLAYOUT },
+    { L"de-US", L"de-DE", L"21.12.2026", L"13:05:09", L"1.234.567,50", L"1.234,50 \xa4", DATE_AUTOLAYOUT },
+    { L"de-DE-1996", L"de-DE", L"21.12.2026", L"13:05:09", L"1.234.567,50", L"1.234,50 \x20ac", DATE_AUTOLAYOUT },
+    { L"sv-XX", L"sv-SE", L"2026-12-21", L"13:05:09", L"1\xa0" L"234\xa0" L"567,50", L"1\xa0" L"234,50 \xa4", DATE_AUTOLAYOUT },
+    { L"sv-Latn-SE", L"sv-SE", L"2026-12-21", L"13:05:09", L"1\xa0" L"234\xa0" L"567,50", L"1\xa0" L"234,50 kr", DATE_AUTOLAYOUT },
+    { L"tr-XX", L"tr-TR", L"21.12.2026", L"13:05:09", L"1.234.567,50", L"\xa4" L"1.234,50", DATE_AUTOLAYOUT },
+    { L"he-US", L"he-IL", NULL, L"13:05:09", L"1,234,567.50", NULL, DATE_AUTOLAYOUT },
+    { L"ja-XX", L"ja-JP", L"2026/12/21", L"13:05:09", L"1,234,567.50", NULL, DATE_AUTOLAYOUT },
+    { L"zh-Hans-US", L"zh-CN", L"2026/12/21", L"13:05:09", L"1,234,567.50", NULL, DATE_AUTOLAYOUT },
+};
+
+typedef struct _LOCALE_COLLATION
+{
+    PCWSTR Name;
+    PCWSTR Closest;
+    int Umlaut;
+    PCWSTR UpperI;
+} LOCALE_COLLATION;
+
+static const LOCALE_COLLATION Collations[] =
+{
+    { L"en-US", NULL, CSTR_LESS_THAN, L"I" },
+    { L"de-DE", NULL, CSTR_LESS_THAN, L"I" },
+    { L"sv-SE", NULL, CSTR_GREATER_THAN, L"I" },
+    { L"tr-TR", NULL, CSTR_LESS_THAN, L"\x130" },
+    { L"zz", L"", CSTR_LESS_THAN, L"I" },
+    { L"xx-SE", L"", CSTR_LESS_THAN, L"I" },
+    { L"de-XX", L"de-DE", CSTR_LESS_THAN, L"I" },
+    { L"de-SE", L"de-DE", CSTR_LESS_THAN, L"I" },
+    { L"sv-XX", L"sv-SE", CSTR_GREATER_THAN, L"I" },
+    { L"sv-Latn-SE", L"sv-SE", CSTR_GREATER_THAN, L"I" },
+    { L"tr-XX", L"tr-TR", CSTR_LESS_THAN, L"\x130" },
+};
+
+static const SYSTEMTIME FormatTime = { 2026, 12, 1, 21, 13, 5, 9, 0 };
+
 static const PCWSTR Malformed[] =
 {
     L"1-foo", L"xxxx", L"xx-yyy-YY", L"xx-YY-ABCDEFGHI", L"xx-YY-x-", L"xx-Latn-foo", L"xx-Latn-abcde", L"xx-1ab",
@@ -178,6 +242,123 @@ CheckLocale(
 
 static
 VOID
+CheckFormatted(
+    _In_ PCWSTR Name,
+    _In_ PCSTR What,
+    _In_ int Result,
+    _In_ PCWSTR Buffer,
+    _In_opt_ PCWSTR Expected)
+{
+    ok(Result != 0, "%s: no %s, error %lu\n", wine_dbgstr_w(Name), What, GetLastError());
+    if (!Result || !Expected)
+        return;
+    ok(Result == (int)wcslen(Expected) + 1, "%s: %s length %d\n", wine_dbgstr_w(Name), What, Result);
+    ok(!wcscmp(Buffer, Expected), "%s: %s %s, expected %s\n",
+       wine_dbgstr_w(Name), What, wine_dbgstr_w(Buffer), wine_dbgstr_w(Expected));
+}
+
+static
+VOID
+CheckFormat(
+    _In_ const LOCALE_FORMAT *Format)
+{
+    static const DWORD DateFlags[] = { DATE_SHORTDATE, DATE_LONGDATE, DATE_YEARMONTH, DATE_SHORTDATE | DATE_AUTOLAYOUT };
+    static const DWORD TimeFlags[] = { 0, TIME_NOSECONDS, TIME_FORCE24HOURFORMAT };
+    static const DWORD PictureFlags[] = { 0, DATE_AUTOLAYOUT };
+    WCHAR Buffer[128], Other[128];
+    DWORD Flags;
+    int Result;
+    ULONG i;
+
+    Buffer[0] = UNICODE_NULL;
+    Result = GetDateFormatEx(Format->Name, DATE_SHORTDATE, &FormatTime, NULL, Buffer, ARRAYSIZE(Buffer), NULL);
+    CheckFormatted(Format->Name, "short date", Result, Buffer, Format->ShortDate);
+    Buffer[0] = UNICODE_NULL;
+    Result = GetTimeFormatEx(Format->Name, 0, &FormatTime, NULL, Buffer, ARRAYSIZE(Buffer));
+    CheckFormatted(Format->Name, "time", Result, Buffer, Format->Time);
+    Buffer[0] = UNICODE_NULL;
+    Result = GetNumberFormatEx(Format->Name, 0, L"1234567.5", NULL, Buffer, ARRAYSIZE(Buffer));
+    CheckFormatted(Format->Name, "number", Result, Buffer, Format->Number);
+    Buffer[0] = UNICODE_NULL;
+    Result = GetCurrencyFormatEx(Format->Name, 0, L"1234.5", NULL, Buffer, ARRAYSIZE(Buffer));
+    CheckFormatted(Format->Name, "currency", Result, Buffer, Format->Currency);
+
+    if (!Format->Closest)
+        return;
+
+    for (i = 0; i < ARRAYSIZE(DateFlags); i++)
+    {
+        Flags = DateFlags[i];
+        if (Flags & DATE_AUTOLAYOUT)
+            Flags = (Flags & ~DATE_AUTOLAYOUT) | Format->ClosestLayout;
+        Buffer[0] = Other[0] = UNICODE_NULL;
+        Result = GetDateFormatEx(Format->Closest, Flags, &FormatTime, NULL, Other, ARRAYSIZE(Other), NULL);
+        ok(Result != 0, "%s: no date %lx, error %lu\n", wine_dbgstr_w(Format->Closest), Flags, GetLastError());
+        Result = GetDateFormatEx(Format->Name, DateFlags[i], &FormatTime, NULL, Buffer, ARRAYSIZE(Buffer), NULL);
+        CheckFormatted(Format->Name, "date like the closest locale", Result, Buffer, Other);
+    }
+    for (i = 0; i < ARRAYSIZE(PictureFlags); i++)
+    {
+        Flags = PictureFlags[i];
+        if (Flags & DATE_AUTOLAYOUT)
+            Flags = (Flags & ~DATE_AUTOLAYOUT) | Format->ClosestLayout;
+        Buffer[0] = Other[0] = UNICODE_NULL;
+        Result = GetDateFormatEx(Format->Closest, Flags, &FormatTime, L"dddd ddd d MMMM MMM yyyy", Other, ARRAYSIZE(Other), NULL);
+        ok(Result != 0, "%s: no picture %lx, error %lu\n", wine_dbgstr_w(Format->Closest), Flags, GetLastError());
+        Result = GetDateFormatEx(Format->Name, PictureFlags[i], &FormatTime, L"dddd ddd d MMMM MMM yyyy", Buffer, ARRAYSIZE(Buffer), NULL);
+        CheckFormatted(Format->Name, "picture like the closest locale", Result, Buffer, Other);
+    }
+    for (i = 0; i < ARRAYSIZE(TimeFlags); i++)
+    {
+        Buffer[0] = Other[0] = UNICODE_NULL;
+        Result = GetTimeFormatEx(Format->Closest, TimeFlags[i], &FormatTime, NULL, Other, ARRAYSIZE(Other));
+        ok(Result != 0, "%s: no time %lx, error %lu\n", wine_dbgstr_w(Format->Closest), TimeFlags[i], GetLastError());
+        Result = GetTimeFormatEx(Format->Name, TimeFlags[i], &FormatTime, NULL, Buffer, ARRAYSIZE(Buffer));
+        CheckFormatted(Format->Name, "time like the closest locale", Result, Buffer, Other);
+    }
+    Buffer[0] = Other[0] = UNICODE_NULL;
+    Result = GetNumberFormatEx(Format->Closest, LOCALE_NOUSEROVERRIDE, L"-1234567.5", NULL, Other, ARRAYSIZE(Other));
+    ok(Result != 0, "%s: no number, error %lu\n", wine_dbgstr_w(Format->Closest), GetLastError());
+    Result = GetNumberFormatEx(Format->Name, LOCALE_NOUSEROVERRIDE, L"-1234567.5", NULL, Buffer, ARRAYSIZE(Buffer));
+    CheckFormatted(Format->Name, "number like the closest locale", Result, Buffer, Other);
+}
+
+static
+VOID
+CheckCollation(
+    _In_ const LOCALE_COLLATION *Collation)
+{
+    static const PCWSTR Words[] = { L"\xe4", L"\xf6", L"i", L"z" };
+    WCHAR Buffer[16];
+    BYTE Key[64], Other[64];
+    int Result, Length;
+    ULONG i;
+
+    SetLastError(0xdeadbeef);
+    Result = CompareStringEx(Collation->Name, 0, L"\xe4", -1, L"z", -1, NULL, NULL, 0);
+    ok(Result == Collation->Umlaut, "%s: comparison %d, expected %d, error %lu\n",
+       wine_dbgstr_w(Collation->Name), Result, Collation->Umlaut, GetLastError());
+    Buffer[0] = UNICODE_NULL;
+    Result = LCMapStringEx(Collation->Name, LCMAP_UPPERCASE | LCMAP_LINGUISTIC_CASING, L"i", -1,
+                           Buffer, ARRAYSIZE(Buffer), NULL, NULL, 0);
+    CheckFormatted(Collation->Name, "uppercase letter", Result, Buffer, Collation->UpperI);
+
+    if (!Collation->Closest)
+        return;
+
+    for (i = 0; i < ARRAYSIZE(Words); i++)
+    {
+        Length = LCMapStringEx(Collation->Closest, LCMAP_SORTKEY, Words[i], -1, (PWSTR)Other, sizeof(Other), NULL, NULL, 0);
+        ok(Length != 0, "%s: no sort key, error %lu\n", wine_dbgstr_w(Collation->Closest), GetLastError());
+        Result = LCMapStringEx(Collation->Name, LCMAP_SORTKEY, Words[i], -1, (PWSTR)Key, sizeof(Key), NULL, NULL, 0);
+        ok(Result == Length, "%s: sort key length %d, expected %d\n", wine_dbgstr_w(Collation->Name), Result, Length);
+        if (Result && Result == Length)
+            ok(!memcmp(Key, Other, Length), "%s: the sort key of %s differs\n", wine_dbgstr_w(Collation->Name), wine_dbgstr_w(Words[i]));
+    }
+}
+
+static
+VOID
 CheckMalformed(
     _In_ PCWSTR Name)
 {
@@ -194,6 +375,23 @@ CheckMalformed(
     Result = GetLocaleInfoEx(Name, LOCALE_SNAME, Buffer, ARRAYSIZE(Buffer));
     ok(Result == 0, "%s: length %d\n", wine_dbgstr_w(Name), Result);
     ok(GetLastError() == ERROR_INVALID_PARAMETER, "%s: error %lu\n", wine_dbgstr_w(Name), GetLastError());
+
+    SetLastError(0xdeadbeef);
+    Result = GetDateFormatEx(Name, DATE_SHORTDATE, &FormatTime, NULL, Buffer, ARRAYSIZE(Buffer), NULL);
+    ok(Result == 0, "%s: date length %d\n", wine_dbgstr_w(Name), Result);
+    ok(GetLastError() == ERROR_INVALID_PARAMETER, "%s: date error %lu\n", wine_dbgstr_w(Name), GetLastError());
+    SetLastError(0xdeadbeef);
+    Result = GetTimeFormatEx(Name, 0, &FormatTime, NULL, Buffer, ARRAYSIZE(Buffer));
+    ok(Result == 0, "%s: time length %d\n", wine_dbgstr_w(Name), Result);
+    ok(GetLastError() == ERROR_INVALID_PARAMETER, "%s: time error %lu\n", wine_dbgstr_w(Name), GetLastError());
+    SetLastError(0xdeadbeef);
+    Result = GetNumberFormatEx(Name, 0, L"1234.5", NULL, Buffer, ARRAYSIZE(Buffer));
+    ok(Result == 0, "%s: number length %d\n", wine_dbgstr_w(Name), Result);
+    ok(GetLastError() == ERROR_INVALID_PARAMETER, "%s: number error %lu\n", wine_dbgstr_w(Name), GetLastError());
+    SetLastError(0xdeadbeef);
+    Result = GetCurrencyFormatEx(Name, 0, L"1234.5", NULL, Buffer, ARRAYSIZE(Buffer));
+    ok(Result == 0, "%s: currency length %d\n", wine_dbgstr_w(Name), Result);
+    ok(GetLastError() == ERROR_INVALID_PARAMETER, "%s: currency error %lu\n", wine_dbgstr_w(Name), GetLastError());
 }
 
 START_TEST(UnknownLocale)
@@ -205,6 +403,10 @@ START_TEST(UnknownLocale)
 
     for (i = 0; i < ARRAYSIZE(Locales); i++)
         CheckLocale(&Locales[i]);
+    for (i = 0; i < ARRAYSIZE(Formats); i++)
+        CheckFormat(&Formats[i]);
+    for (i = 0; i < ARRAYSIZE(Collations); i++)
+        CheckCollation(&Collations[i]);
     for (i = 0; i < ARRAYSIZE(Malformed); i++)
         CheckMalformed(Malformed[i]);
 
