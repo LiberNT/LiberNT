@@ -90,7 +90,7 @@ endif()
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bindings.h SOURCE ${BUS_DIR}/eval.c
     FUNCTIONS LbpBindFunction LbpUnbindFunction)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/removal.h SOURCE ${BUS_DIR}/bus.c
-    FUNCTIONS LbpCleanup LbpDeleteChild LbpComplete LbpRemove LbpDispatch)
+    FUNCTIONS LbpDisableInterface LbpCleanup LbpDeleteChild LbpComplete LbpRemove LbpDispatch)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/requests.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/xdk/iotypes.h
     BLOCKS "#define IRP_MJ_DEVICE_CONTROL" "#define IRP_MN_SURPRISE_REMOVAL"
            "#define IRP_MN_WAIT_WAKE" "#define IRP_MN_QUERY_POWER")

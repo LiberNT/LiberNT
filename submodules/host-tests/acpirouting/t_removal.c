@@ -55,6 +55,10 @@ static BUS_DEVICE Bus;
 static int AmlHeld;
 static NTSTATUS FirmwareStatus;
 static int FirmwareCalls;
+static INTERFACE *FailDisable;
+static unsigned Warnings;
+#define DPRINT1(...) (++Warnings)
+typedef INTERFACE *PUNICODE_STRING;
 
 #define ASSERT HOST_CHECK
 #define PAGED_CODE() ((void)0)
@@ -181,12 +185,12 @@ RemoveEntryList(LINK *Entry)
     Entry->Blink->Flink = Entry->Flink;
 }
 
-static int
+static int __attribute__((warn_unused_result))
 IoSetDeviceInterfaceState(INTERFACE *Name, int Enable)
 {
     HOST_CHECK(!Enable && Name->Buffer && !Name->Disabled);
     Name->Disabled = 1;
-    return STATUS_SUCCESS;
+    return Name == FailDisable ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
 }
 
 static void
@@ -334,7 +338,10 @@ TestRemoval(void)
     Attach(&Last);
     Middle.Interface.Buffer = Middle.SystemInterface.Buffer = Middle.Resources = &Middle;
     HOST_CHECK(LbpFunctions == &Last && Last.NextFunction == &Middle && Middle.NextFunction == &First);
+    FailDisable = &Middle.Interface;
     Remove(&Middle);
+    HOST_CHECK(Warnings == 1);
+    FailDisable = NULL;
     HOST_CHECK(Middle.Interface.Disabled && Middle.SystemInterface.Disabled);
     HOST_CHECK(LbpFunctions == &Last && Last.NextFunction == &First && !First.NextFunction);
     HOST_CHECK(First.Link.Flink == &Last.Link && Last.Link.Blink == &First.Link);
@@ -360,6 +367,7 @@ TestRemoval(void)
     Attach(&Orphan);
     Orphan.Reported = Bus.Missing = 1;
     Remove(&Orphan);
+    HOST_CHECK(Warnings == 1);
     HOST_CHECK(!LbpFunctions && !Bus.References && Head->Flink == Head && Head->Blink == Head);
 }
 

@@ -126,16 +126,28 @@ LbpRegister(PBUS_DEVICE Device, const GUID *Class, PUNICODE_STRING Name)
 }
 
 static VOID
+LbpDisableInterface(PUNICODE_STRING Name)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Name->Buffer != NULL);
+    Status = IoSetDeviceInterfaceState(Name, FALSE);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("Failed to disable bus interface %wZ: 0x%08lx\n", Name, Status);
+}
+
+static VOID
 LbpCleanup(PBUS_DEVICE Device)
 {
     if (Device->Interface.Buffer)
     {
-        (void)IoSetDeviceInterfaceState(&Device->Interface, FALSE);
+        LbpDisableInterface(&Device->Interface);
         RtlFreeUnicodeString(&Device->Interface);
     }
     if (Device->SystemInterface.Buffer)
     {
-        (void)IoSetDeviceInterfaceState(&Device->SystemInterface, FALSE);
+        LbpDisableInterface(&Device->SystemInterface);
         RtlFreeUnicodeString(&Device->SystemInterface);
     }
     if (Device->Resources)
@@ -610,7 +622,7 @@ LbpRemove(PBUS_DEVICE Device, PIRP Irp)
             KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
             Device->Started = FALSE;
             if (Device->Interface.Buffer)
-                (void)IoSetDeviceInterfaceState(&Device->Interface, FALSE);
+                LbpDisableInterface(&Device->Interface);
             KeReleaseMutex(&Device->Lock, FALSE);
             IoReleaseRemoveLock(&Device->RemoveLock, Irp);
             return LbpComplete(Irp, STATUS_SUCCESS);
