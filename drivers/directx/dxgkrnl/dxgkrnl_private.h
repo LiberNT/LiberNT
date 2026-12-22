@@ -3668,6 +3668,10 @@ DxgkD3dkmtDeviceCleanup(
 NTSTATUS
 DxgkSharedObjectsInitialize(VOID);
 
+ULONG
+DxgkRevokeSharedResources(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
 NTSTATUS
 DxgkSwapChainInitialize(VOID);
 
