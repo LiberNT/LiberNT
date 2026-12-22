@@ -4243,6 +4243,15 @@ DxgkpQueryAdapterOpenGlInfoDirect(
     return STATUS_SUCCESS;
 }
 
+static BOOLEAN
+DxgkpIsDisplayOnlyAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    ASSERT(Adapter != NULL);
+    return Adapter->MiniportContext != NULL &&
+           (Adapter->MiniportContext->IsBasicDisplayFallback || Adapter->MiniportContext->IsDisplayOnlyDriver);
+}
+
 PDXGKRNL_ADAPTER
 DxgkReferenceBasicRender(
     _In_ const LUID *DisplayLuid)
@@ -4260,7 +4269,7 @@ DxgkReferenceBasicRender(
         PDXGKRNL_ADAPTER Candidate = Snapshot[Index];
         if (!Candidate->MiniportContext)
             continue;
-        if (Candidate->MiniportContext->IsBasicDisplayFallback && RtlEqualLuid(DisplayLuid, &Candidate->AdapterLuid))
+        if (DxgkpIsDisplayOnlyAdapter(Candidate) && RtlEqualLuid(DisplayLuid, &Candidate->AdapterLuid))
             DisplayFound = TRUE;
         if (!Render && Candidate->MiniportContext->IsBasicRenderAdapter &&
             DxgkpAdapterSupportsRender(Candidate))
@@ -4294,7 +4303,7 @@ DxgkpQueryAdapterInfoCaptured(
 
 #define DXGKP_QUERY_RETURN(Result) do { NTSTATUS ReturnStatus = (Result); DxgkDereferenceAdapter(Adapter); return ReturnStatus; } while (0)
 
-    if (Adapter->MiniportContext && Adapter->MiniportContext->IsBasicDisplayFallback &&
+    if (DxgkpIsDisplayOnlyAdapter(Adapter) &&
         (pQueryAdapterInfo->Type == KMTQAITYPE_ADAPTERTYPE_RENDER ||
          pQueryAdapterInfo->Type == KMTQAITYPE_DRIVERVERSION_RENDER ||
          pQueryAdapterInfo->Type == KMTQAITYPE_ADAPTERGUID_RENDER ||
@@ -4457,8 +4466,7 @@ DxgkpQueryAdapterInfoCaptured(
             if ((UINT)DriverName.Version >= NUM_KMTUMDVERSIONS)
                 DXGKP_QUERY_RETURN(STATUS_INVALID_PARAMETER);
 
-            if (Adapter->MiniportContext != NULL &&
-                Adapter->MiniportContext->IsBasicDisplayFallback)
+            if (DxgkpIsDisplayOnlyAdapter(Adapter))
             {
                 /* Basic Display names the software render adapter's driver. */
                 PDXGKRNL_ADAPTER Render = DxgkReferenceBasicRender(&Adapter->AdapterLuid);
@@ -4471,12 +4479,6 @@ DxgkpQueryAdapterInfoCaptured(
                                                     ARRAYSIZE(DriverName.UmdFileName));
                     DxgkDereferenceAdapter(Render);
                 }
-            }
-            else if (Adapter->MiniportContext != NULL &&
-                     Adapter->MiniportContext->IsDisplayOnlyDriver)
-            {
-                /* TODO: report the paired render adapter's user-mode driver once devices created on a display-only adapter run on that render adapter */
-                Status = STATUS_OBJECT_NAME_NOT_FOUND;
             }
             else
             {
