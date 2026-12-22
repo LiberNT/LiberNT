@@ -124,16 +124,32 @@ START_TEST(FontSetMatchingFonts)
             }
             IDWriteFontSet_Release(Matches);
         }
+    }
 
-        /* A full name finds its font */
+    /* A full name that is not a family name finds an empty set */
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (GetEntryString(Set, Index, DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME, Family, ARRAYSIZE(Family)) &&
+            GetEntryString(Set, Index, DWRITE_FONT_PROPERTY_ID_FULL_NAME, FullName, ARRAYSIZE(FullName)) &&
+            !EntryHasString(Set, Index, DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME, FullName) &&
+            !EntryHasString(Set, Index, DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME, FullName) &&
+            !EntryHasString(Set, Index, DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME, FullName))
+            break;
+    }
+    ok(Index < Count, "Every full name of %u fonts is a family name\n", Count);
+    if (Index < Count)
+    {
+        Weight = GetEntryNumber(Set, Index, DWRITE_FONT_PROPERTY_ID_WEIGHT);
+        Stretch = GetEntryNumber(Set, Index, DWRITE_FONT_PROPERTY_ID_STRETCH);
+        Style = GetEntryNumber(Set, Index, DWRITE_FONT_PROPERTY_ID_STYLE);
+        Matches = NULL;
         hr = IDWriteFontSet_GetMatchingFonts_(Set, FullName, (DWRITE_FONT_WEIGHT)Weight, (DWRITE_FONT_STRETCH)Stretch,
                                               (DWRITE_FONT_STYLE)Style, &Matches);
         ok(hr == S_OK, "GetMatchingFonts(%S) failed, hr %#lx\n", FullName, hr);
-        if (SUCCEEDED(hr))
+        if (SUCCEEDED(hr) && Matches)
         {
-            ok(IDWriteFontSet_GetFontCount(Matches) >= 1 &&
-               EntryHasString(Matches, 0, DWRITE_FONT_PROPERTY_ID_FULL_NAME, FullName),
-               "GetMatchingFonts(%S) did not find the font first among %u\n", FullName, IDWriteFontSet_GetFontCount(Matches));
+            ok(IDWriteFontSet_GetFontCount(Matches) == 0, "GetMatchingFonts(%S) of family %S found %u fonts\n",
+               FullName, Family, IDWriteFontSet_GetFontCount(Matches));
             IDWriteFontSet_Release(Matches);
         }
     }
