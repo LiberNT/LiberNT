@@ -55,6 +55,7 @@ set(WOW64_I386_EXECUTABLES
     clip
     cmd
     cmd_help
+    cmdkey
     comp
     control
     cscript
