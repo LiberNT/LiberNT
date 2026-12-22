@@ -1385,6 +1385,13 @@ Language=Polish
 Nie można odnaleźć określonego zakresu.
 .
 
+MessageId=0x180
+Severity=Success
+Facility=System
+Language=Polish
+Serwer oferuje tylko przestarzały i niebezpieczny protokół SMB1. Ten komputer łączy się przez SMB2 lub nowszy.
+.
+
 MessageId=0x1E7
 Severity=Success
 Facility=System
@@ -4281,6 +4288,13 @@ Severity=Success
 Facility=System
 Language=Polish
 Komputer jest zablokowany i nie można go zamknąć bez opcji wymuszenia.
+.
+
+MessageId=0x4F8
+Severity=Success
+Facility=System
+Language=Polish
+Serwer przyjął użytkownika tylko jako gościa, a zasady zabezpieczeń tego komputera nie zezwalają na dostęp gościa bez hasła.
 .
 
 MessageId=0x4F9
@@ -7312,6 +7326,20 @@ Severity=Success
 Facility=System
 Language=Polish
 Sterownik drukarki jest znany jako szkodliwy dla systemu.
+.
+
+MessageId=0xBD0
+Severity=Success
+Facility=System
+Language=Polish
+Żądanie podania konta sieciowego zostało anulowane.
+.
+
+MessageId=0xBD1
+Severity=Success
+Facility=System
+Language=Polish
+Skrytki pocztowe na innych komputerach nie są już obsługiwane.
 .
 
 MessageId=0xFA0

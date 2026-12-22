@@ -1383,6 +1383,13 @@ Language=Romanian
 Domeniul de acțiune specificat nu a fost găsit.
 .
 
+MessageId=0x180
+Severity=Success
+Facility=System
+Language=Romanian
+Serverul oferă doar protocolul SMB1, învechit și nesigur. Acest computer se conectează cu SMB2 sau o versiune mai nouă.
+.
+
 MessageId=0x1E7
 Severity=Success
 Facility=System
@@ -1508,3 +1515,25 @@ Facility=System
 Language=Romanian
 În subsistemul ACPI a apărut o eroare.
 .
+
+MessageId=0x4F8
+Severity=Success
+Facility=System
+Language=Romanian
+Serverul a acceptat utilizatorul doar ca invitat, iar politica de securitate a acestui computer nu permite accesul invitaților fără parolă.
+.
+
+MessageId=0xBD0
+Severity=Success
+Facility=System
+Language=Romanian
+Solicitarea unui cont de rețea a fost anulată.
+.
+
+MessageId=0xBD1
+Severity=Success
+Facility=System
+Language=Romanian
+Casetele poștale de pe alte computere nu mai sunt acceptate.
+.
+

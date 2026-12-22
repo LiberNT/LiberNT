@@ -1384,6 +1384,13 @@ Language=Japanese
 指定されたスコープが見つかりません。
 .
 
+MessageId=0x180
+Severity=Success
+Facility=System
+Language=Japanese
+サーバーは古く安全でない SMB1 プロトコルのみを提供しています。このコンピューターは SMB2 以降で接続します。
+.
+
 MessageId=0x1E7
 Severity=Success
 Facility=System
@@ -4291,6 +4298,13 @@ Severity=Success
 Facility=System
 Language=Japanese
 マシンがロックされているため、強制オプションを使用しないとシャットダウンできません。
+.
+
+MessageId=0x4F8
+Severity=Success
+Facility=System
+Language=Japanese
+サーバーはユーザーをゲストとしてのみ受け入れましたが、このコンピューターのセキュリティ ポリシーではパスワードなしのゲスト アクセスは許可されていません。
 .
 
 MessageId=0x4F9
@@ -7386,6 +7400,20 @@ Severity=Success
 Facility=System
 Language=Japanese
 プリンタドライバがシステムに悪影響を与えることが判明しました。
+.
+
+MessageId=0xBD0
+Severity=Success
+Facility=System
+Language=Japanese
+ネットワーク アカウントの要求は取り消されました。
+.
+
+MessageId=0xBD1
+Severity=Success
+Facility=System
+Language=Japanese
+他のコンピューターのメールスロットはサポートされなくなりました。
 .
 
 MessageId=0xFA0

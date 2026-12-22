@@ -22,11 +22,15 @@ static const struct
 
 START_TEST(RtlNtStatusToDosError)
 {
+    WCHAR Text[512];
     ULONG i, Error;
 
     for (i = 0; i < _countof(Errors); i++)
     {
         Error = RtlNtStatusToDosError((NTSTATUS)Errors[i].Status);
         ok(Error == Errors[i].Error, "0x%08lx is %lu, expected %lu\n", Errors[i].Status, Error, Errors[i].Error);
+        if (!(Error & 0x80000000))
+            ok(FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, Error, 0, Text,
+                              _countof(Text), NULL) != 0, "error %lu has no text\n", Error);
     }
 }
