@@ -12,8 +12,8 @@
 #define TEST_WNDCLASS L"InputModeFocus"
 #define WM_INDICATOR_WINDOW_ACTIVATE (WM_USER + 10300)
 #define WM_FOCUS  WM_APP
-#define WM_FINISH (WM_APP + 1)
-#define WM_FLUSH  (WM_APP + 2)
+#define WM_FLUSH  (WM_APP + 1)
+#define ANSWER_LIMIT 30000
 
 typedef struct _WINDOWS
 {
@@ -58,11 +58,6 @@ WindowProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
         case WM_FOCUS:
             SetFocus(Window);
             return GetFocus() == Window;
-
-        case WM_FINISH:
-            DestroyWindow(Window);
-            PostQuitMessage(0);
-            return 0;
     }
     return DefWindowProcW(Window, Message, wParam, lParam);
 }
@@ -87,6 +82,7 @@ WindowThread(PVOID Param)
     SetEvent(Windows->Event);
     while (GetMessageW(&Msg, NULL, 0, 0) > 0)
         DispatchMessageW(&Msg);
+    DestroyWindow(Windows->Window);
     DestroyWindow(Windows->Tip);
     return 0;
 }
@@ -100,48 +96,118 @@ Pump(void)
         DispatchMessageW(&Msg);
 }
 
-static void
+static BOOL
 Wait(HANDLE Object)
 {
-    while (MsgWaitForMultipleObjects(1, &Object, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0)
+    const ULONGLONG Start = GetTickCount64();
+    ULONGLONG Elapsed;
+    DWORD Result;
+
+    while ((Elapsed = GetTickCount64() - Start) < ANSWER_LIMIT)
+    {
+        Result = MsgWaitForMultipleObjects(1, &Object, FALSE, ANSWER_LIMIT - (DWORD)Elapsed, QS_ALLINPUT);
+        if (Result == WAIT_OBJECT_0)
+            return TRUE;
+        if (Result != WAIT_OBJECT_0 + 1)
+        {
+            ok(0, "The wait returned %lu, error %lu\n", Result, GetLastError());
+            return FALSE;
+        }
         Pump();
+    }
+    ok(0, "The wait took longer than %u ms\n", ANSWER_LIMIT);
+    return FALSE;
 }
 
-static void
+static BOOL
 StartWindows(WINDOWS *Windows)
 {
     Windows->Event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(Windows->Event != NULL, "CreateEventW failed, error %lu\n", GetLastError());
+    if (!Windows->Event)
+        return FALSE;
     Windows->Thread = CreateThread(NULL, 0, WindowThread, Windows, 0, NULL);
-    Wait(Windows->Event);
+    ok(Windows->Thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
+    if (!Windows->Thread || !Wait(Windows->Event))
+        return FALSE;
+    ok(Windows->Window && Windows->Tip, "windows %p %p\n", Windows->Window, Windows->Tip);
+    return Windows->Window && Windows->Tip;
 }
 
 static void
 StopWindows(WINDOWS *Windows)
 {
-    SendMessageW(Windows->Window, WM_FINISH, 0, 0);
-    Wait(Windows->Thread);
-    CloseHandle(Windows->Thread);
-    CloseHandle(Windows->Event);
+    if (Windows->Thread)
+    {
+        ok(PostThreadMessageW(GetThreadId(Windows->Thread), WM_QUIT, 0, 0), "PostThreadMessageW failed, error %lu\n",
+           GetLastError());
+        Wait(Windows->Thread);
+        CloseHandle(Windows->Thread);
+    }
+    if (Windows->Event)
+        CloseHandle(Windows->Event);
+}
+
+static BOOL
+PostAndWait(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam, HANDLE Event)
+{
+    BOOL Posted = PostMessageW(Window, Message, wParam, lParam);
+
+    ok(Posted, "PostMessageW(%p, %u) failed, error %lu\n", Window, Message, GetLastError());
+    return Posted && Wait(Event);
+}
+
+static BOOL
+SyncIndicator(HWND Indicator)
+{
+    if (!PostAndWait(Indicator, WM_INDICATOR_WINDOW_ACTIVATE, (WPARAM)s_Sync.Window, 0, s_Sync.Event) ||
+        !PostAndWait(s_Child.Tip, WM_FLUSH, 0, (LPARAM)s_Child.Event, s_Child.Event) ||
+        !PostAndWait(s_Background.Tip, WM_FLUSH, 0, (LPARAM)s_Background.Event, s_Background.Event))
+    {
+        return FALSE;
+    }
+    Pump();
+    return TRUE;
 }
 
 static void
-SyncIndicator(HWND Indicator)
+TestFocus(HWND Indicator)
 {
-    ok(PostMessageW(Indicator, WM_INDICATOR_WINDOW_ACTIVATE, (WPARAM)s_Sync.Window, 0),
-       "PostMessageW failed, error %lu\n", GetLastError());
-    Wait(s_Sync.Event);
-    PostMessageW(s_Child.Tip, WM_FLUSH, 0, (LPARAM)s_Child.Event);
-    Wait(s_Child.Event);
-    PostMessageW(s_Background.Tip, WM_FLUSH, 0, (LPARAM)s_Background.Event);
-    Wait(s_Background.Event);
-    Pump();
+    LONG Before;
+
+    SetForegroundWindow(s_Host.Window);
+    SetFocus(s_Host.Window);
+    ok(GetForegroundWindow() == s_Host.Window, "foreground window %p\n", GetForegroundWindow());
+    ok(GetFocus() == s_Host.Window, "focus window %p\n", GetFocus());
+    if (!SyncIndicator(Indicator))
+        return;
+
+    Before = s_Child.Refreshes;
+    ok(SendMessageW(s_Child.Window, WM_FOCUS, 0, 0), "the child has no focus\n");
+    ok(GetForegroundWindow() == s_Host.Window, "foreground window %p\n", GetForegroundWindow());
+    if (!SyncIndicator(Indicator))
+        return;
+    ok(s_Child.Refreshes > Before, "the indicator did not ask the thread of the child with the focus\n");
+
+    Before = s_Host.Refreshes;
+    SetFocus(s_Host.Window);
+    ok(GetFocus() == s_Host.Window, "focus window %p\n", GetFocus());
+    if (!SyncIndicator(Indicator))
+        return;
+    ok(s_Host.Refreshes > Before, "the indicator did not ask the thread of the host with the focus\n");
+
+    Before = s_Background.Refreshes;
+    NotifyWinEvent(EVENT_OBJECT_FOCUS, s_Background.Window, OBJID_CLIENT, CHILDID_SELF);
+    ok(GetForegroundWindow() == s_Host.Window, "foreground window %p\n", GetForegroundWindow());
+    if (!SyncIndicator(Indicator))
+        return;
+    ok(s_Background.Refreshes == Before, "the indicator asked the thread of a window in the background\n");
 }
 
 START_TEST(inputmodefocus)
 {
     WNDCLASSW Class = { 0 };
     HWND Indicator = FindWindowW(INDICATOR_CLASSW, NULL);
-    LONG Before;
 
     if (!Indicator)
     {
@@ -159,41 +225,13 @@ START_TEST(inputmodefocus)
 
     s_Host.Style = WS_OVERLAPPEDWINDOW;
     Create(&s_Host);
+    ok(s_Host.Window && s_Host.Tip, "host windows %p %p\n", s_Host.Window, s_Host.Tip);
     s_Child.Style = WS_CHILD;
     s_Child.Parent = s_Host.Window;
-    StartWindows(&s_Child);
     s_Background.Style = WS_POPUP;
-    StartWindows(&s_Background);
     s_Sync.Style = WS_POPUP;
-    StartWindows(&s_Sync);
-    ok(s_Host.Window && s_Host.Tip, "host windows %p %p\n", s_Host.Window, s_Host.Tip);
-    ok(s_Child.Window && s_Child.Tip, "child windows %p %p\n", s_Child.Window, s_Child.Tip);
-    ok(s_Background.Window && s_Background.Tip, "background windows %p %p\n", s_Background.Window, s_Background.Tip);
-    ok(s_Sync.Window && s_Sync.Tip, "sync windows %p %p\n", s_Sync.Window, s_Sync.Tip);
-
-    SetForegroundWindow(s_Host.Window);
-    SetFocus(s_Host.Window);
-    ok(GetForegroundWindow() == s_Host.Window, "foreground window %p\n", GetForegroundWindow());
-    ok(GetFocus() == s_Host.Window, "focus window %p\n", GetFocus());
-    SyncIndicator(Indicator);
-
-    Before = s_Child.Refreshes;
-    ok(SendMessageW(s_Child.Window, WM_FOCUS, 0, 0), "the child has no focus\n");
-    ok(GetForegroundWindow() == s_Host.Window, "foreground window %p\n", GetForegroundWindow());
-    SyncIndicator(Indicator);
-    ok(s_Child.Refreshes > Before, "the indicator did not ask the thread of the child with the focus\n");
-
-    Before = s_Host.Refreshes;
-    SetFocus(s_Host.Window);
-    ok(GetFocus() == s_Host.Window, "focus window %p\n", GetFocus());
-    SyncIndicator(Indicator);
-    ok(s_Host.Refreshes > Before, "the indicator did not ask the thread of the host with the focus\n");
-
-    Before = s_Background.Refreshes;
-    NotifyWinEvent(EVENT_OBJECT_FOCUS, s_Background.Window, OBJID_CLIENT, CHILDID_SELF);
-    ok(GetForegroundWindow() == s_Host.Window, "foreground window %p\n", GetForegroundWindow());
-    SyncIndicator(Indicator);
-    ok(s_Background.Refreshes == Before, "the indicator asked the thread of a window in the background\n");
+    if (s_Host.Window && s_Host.Tip && StartWindows(&s_Child) && StartWindows(&s_Background) && StartWindows(&s_Sync))
+        TestFocus(Indicator);
 
     StopWindows(&s_Sync);
     StopWindows(&s_Background);
