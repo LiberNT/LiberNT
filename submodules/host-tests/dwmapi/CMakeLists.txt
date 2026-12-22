@@ -4,3 +4,4 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME dwmapi.os_surface_refused SOURCE t_os_surface_refused.c COMPONENT dwmapi)
+host_c_test(NAME dwmapi.gdi_blt_via_gdi SOURCE t_gdi_blt_via_gdi.c COMPONENT dwmapi)

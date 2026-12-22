@@ -32,6 +32,7 @@ extern void func_SettingsNavText(void);
 extern void func_SettingsNetwork(void);
 extern void func_SettingsRows(void);
 extern void func_SettingsShadow(void);
+extern void func_TaskbarCombine(void);
 extern void func_ThemeChoice(void);
 extern void func_ThemeParts(void);
 extern void func_ThemePick(void);
@@ -72,6 +73,7 @@ const struct test winetest_testlist[] =
     { "SettingsNetwork", func_SettingsNetwork },
     { "SettingsRows", func_SettingsRows },
     { "SettingsShadow", func_SettingsShadow },
+    { "TaskbarCombine", func_TaskbarCombine },
     { "ThemeChoice", func_ThemeChoice },
     { "ThemeParts", func_ThemeParts },
     { "ThemePick", func_ThemePick },

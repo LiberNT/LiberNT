@@ -35,6 +35,7 @@ list(APPEND SOURCE
     DevicePowerOnDisable.c
     DeviceRemoveVeto.c
     DeviceSafeRemoval.c
+    DeviceSurpriseRemoval.c
     GenericButtonStart.c
     HostBridgeStart.c
     InboxClasses.c
@@ -69,6 +70,7 @@ list(APPEND SOURCE
     SetupInstallRegisterDlls.c
     AddRegRegistryView.c
     SetupInstallServicesFromInfSectionEx.c
+    SetupOpenAppendInfFile.c
     RamdiskBus.c
     ReenumerateFlags.c
     ServiceFilterNoLegacyNode.c

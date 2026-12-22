@@ -34,9 +34,24 @@ static BOOL CALLBACK FindTaskToolbar(HWND Window, LPARAM Parameter)
     return TRUE;
 }
 
+static BOOL Ask(HWND Toolbar, UINT Message, WPARAM wParam, LPARAM lParam, LRESULT *Answer)
+{
+    DWORD_PTR Result = 0;
+
+    if (!SendMessageTimeoutW(Toolbar, Message, wParam, lParam, SMTO_ABORTIFHUNG, SYNC_TIMEOUT, &Result))
+        return FALSE;
+    *Answer = (LRESULT)Result;
+    return TRUE;
+}
+
 static INT ButtonCount(HWND Toolbar)
 {
-    return (INT)SendMessageW(Toolbar, TB_BUTTONCOUNT, 0, 0);
+    LRESULT Count;
+
+    if (Ask(Toolbar, TB_BUTTONCOUNT, 0, 0, &Count))
+        return (INT)Count;
+    ok(0, "The taskbar did not report its button count: %lu\n", GetLastError());
+    return -1;
 }
 
 static BOOL GetMarkerColor(HWND Toolbar, DWORD Timeout, COLORREF *Color)
@@ -101,7 +116,8 @@ static BOOL RemoteButton(HWND Toolbar, INT Index, PWSTR Text, SIZE_T cchText, RE
     HANDLE Handle;
     REMOTE_BUTTON *Remote, Local;
     SIZE_T Done = 0;
-    BOOL Found = FALSE;
+    LRESULT Answer;
+    BOOL Found = FALSE, Answered = TRUE;
 
     Text[0] = 0;
     SetRectEmpty(Rect);
@@ -119,11 +135,14 @@ static BOOL RemoteButton(HWND Toolbar, INT Index, PWSTR Text, SIZE_T cchText, RE
         Local.Info.pszText = Remote->Text;
         Local.Info.cchText = ARRAYSIZE(Local.Text);
         Found = WriteProcessMemory(Handle, Remote, &Local, sizeof(Local), &Done) && Done == sizeof(Local) &&
-                SendMessageW(Toolbar, TB_GETBUTTONINFOW, Index, (LPARAM)&Remote->Info) == Index &&
+                (Answered = Ask(Toolbar, TB_GETBUTTONINFOW, Index, (LPARAM)&Remote->Info, &Answer)) &&
+                Answer == Index &&
                 ReadProcessMemory(Handle, Remote, &Local, sizeof(Local), &Done) && Done == sizeof(Local) &&
-                SendMessageW(Toolbar, TB_GETITEMRECT, Index, (LPARAM)&Remote->Info) &&
+                (Answered = Ask(Toolbar, TB_GETITEMRECT, Index, (LPARAM)&Remote->Info, &Answer)) && Answer &&
                 ReadProcessMemory(Handle, &Remote->Info, Rect, sizeof(*Rect), &Done) && Done == sizeof(*Rect);
-        VirtualFreeEx(Handle, Remote, 0, MEM_RELEASE);
+        ok(Answered, "The taskbar did not answer about button %d, its buffer stays allocated\n", Index);
+        if (Answered)
+            VirtualFreeEx(Handle, Remote, 0, MEM_RELEASE);
     }
     CloseHandle(Handle);
     if (Found)
@@ -208,13 +227,17 @@ static BOOL NotifyTaskbar(HWND Toolbar)
     return Sent && FinishTaskbarUpdates(Toolbar);
 }
 
+static BOOL SetValue(PCWSTR Value, DWORD Data)
+{
+    LSTATUS Status = RegSetKeyValueW(HKEY_CURRENT_USER, ADVANCED_KEY, Value, REG_DWORD, &Data, sizeof(Data));
+
+    ok(Status == ERROR_SUCCESS, "%s could not be set to %lu: %ld\n", wine_dbgstr_w(Value), Data, Status);
+    return Status == ERROR_SUCCESS;
+}
+
 static BOOL SetLevel(HWND Toolbar, DWORD Level)
 {
-    LSTATUS Status;
-
-    Status = RegSetKeyValueW(HKEY_CURRENT_USER, ADVANCED_KEY, L"TaskbarGlomLevel", REG_DWORD, &Level, sizeof(Level));
-    ok(Status == ERROR_SUCCESS, "TaskbarGlomLevel %lu could not be set: %ld\n", Level, Status);
-    return Status == ERROR_SUCCESS && NotifyTaskbar(Toolbar);
+    return SetValue(L"TaskbarGlomLevel", Level) && NotifyTaskbar(Toolbar);
 }
 
 static HWND OpenWindow(PCWSTR Title, INT Offset)
@@ -348,6 +371,38 @@ static BOOL TestLegacyGlomming(HWND Toolbar, PCWSTR Name, BOOL Modern)
     return TRUE;
 }
 
+static VOID TestOtherTaskbar(HWND Toolbar)
+{
+    HWND Tray = FindWindowW(L"Shell_SecondaryTrayWnd", NULL), Other = NULL, Windows[2];
+
+    if (Tray)
+        EnumChildWindows(Tray, FindTaskToolbar, (LPARAM)&Other);
+    if (!Other)
+    {
+        skip("No taskbar on a second display\n");
+        return;
+    }
+    Windows[0] = OpenWindow(ShortTitle, 0);
+    Windows[1] = OpenWindow(LongTitle, 20);
+    for (DWORD Level = 0; Level <= 2; Level += 2)
+    {
+        const INT Main = Level ? 0 : 1, Second = Level ? 1 : 0;
+
+        if (!SetValue(L"TaskbarGlomLevel", 2 - Level) || !SetValue(L"MMTaskbarGlomLevel", Level) ||
+            !NotifyTaskbar(Toolbar) || !FinishTaskbarUpdates(Other))
+        {
+            break;
+        }
+        ok(ButtonsLabelled(Toolbar, ShortTitle, NULL) == Main,
+           "MMTaskbarGlomLevel %lu: wrong number of labelled buttons on the main taskbar\n", Level);
+        ok(ButtonsLabelled(Other, ShortTitle, NULL) == Second,
+           "MMTaskbarGlomLevel %lu: wrong number of labelled buttons on the other taskbar\n", Level);
+        ok(ButtonsLabelled(Other, LongTitle, NULL) == Second,
+           "MMTaskbarGlomLevel %lu: wrong number of long labels on the other taskbar\n", Level);
+    }
+    CloseWindows(Toolbar, Windows, ARRAYSIZE(Windows));
+}
+
 static VOID RestoreValue(PCWSTR Value, BOOL Present, DWORD Saved)
 {
     LSTATUS Status;
@@ -365,9 +420,11 @@ START_TEST(TaskbarGlomLevel)
     HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL), Toolbar = NULL;
     WNDCLASSW Class = { 0 };
     WCHAR Name[MAX_PATH];
-    DWORD Saved = 0, SavedGlomming = 0, Size = sizeof(Saved);
+    static const PCWSTR Values[] = { L"TaskbarGlomLevel", L"MMTaskbarGlomLevel", L"MMTaskbarMode",
+                                     L"TaskbarGlomming" };
+    DWORD Saved[ARRAYSIZE(Values)], Size;
+    BOOL Present[ARRAYSIZE(Values)];
     LSTATUS Status;
-    BOOL Present, PresentGlomming;
 
     if (!winetest_interactive || !Tray)
     {
@@ -381,14 +438,14 @@ START_TEST(TaskbarGlomLevel)
         return;
     }
 
-    Status = RegGetValueW(HKEY_CURRENT_USER, ADVANCED_KEY, L"TaskbarGlomLevel", RRF_RT_REG_DWORD, NULL, &Saved, &Size);
-    ok(Status == ERROR_SUCCESS || Status == ERROR_FILE_NOT_FOUND, "TaskbarGlomLevel could not be read: %ld\n", Status);
-    Present = Status == ERROR_SUCCESS;
-    Size = sizeof(SavedGlomming);
-    Status = RegGetValueW(HKEY_CURRENT_USER, ADVANCED_KEY, L"TaskbarGlomming", RRF_RT_REG_DWORD, NULL, &SavedGlomming,
-                          &Size);
-    ok(Status == ERROR_SUCCESS || Status == ERROR_FILE_NOT_FOUND, "TaskbarGlomming could not be read: %ld\n", Status);
-    PresentGlomming = Status == ERROR_SUCCESS;
+    for (UINT i = 0; i < ARRAYSIZE(Values); i++)
+    {
+        Size = sizeof(Saved[i]);
+        Status = RegGetValueW(HKEY_CURRENT_USER, ADVANCED_KEY, Values[i], RRF_RT_REG_DWORD, NULL, &Saved[i], &Size);
+        ok(Status == ERROR_SUCCESS || Status == ERROR_FILE_NOT_FOUND, "%s could not be read: %ld\n",
+           wine_dbgstr_w(Values[i]), Status);
+        Present[i] = Status == ERROR_SUCCESS;
+    }
 
     Class.lpfnWndProc = DefWindowProcW;
     Class.hInstance = GetModuleHandleW(NULL);
@@ -397,14 +454,16 @@ START_TEST(TaskbarGlomLevel)
     ok(RegisterClassW(&Class) != 0, "The window class could not be registered: %lu\n", GetLastError());
     AppName(Name, ARRAYSIZE(Name));
 
+    if (SetValue(L"MMTaskbarMode", 0))
+        TestOtherTaskbar(Toolbar);
     if (TestLevel(Toolbar, 0, Name, IsThemeActive()) && TestLevel(Toolbar, 2, Name, IsThemeActive()) &&
         TestLevel(Toolbar, 1, Name, IsThemeActive()))
     {
         TestLegacyGlomming(Toolbar, Name, IsThemeActive());
     }
 
-    RestoreValue(L"TaskbarGlomLevel", Present, Saved);
-    RestoreValue(L"TaskbarGlomming", PresentGlomming, SavedGlomming);
+    for (UINT i = 0; i < ARRAYSIZE(Values); i++)
+        RestoreValue(Values[i], Present[i], Saved[i]);
     NotifyTaskbar(Toolbar);
     UnregisterClassW(ClassName, GetModuleHandleW(NULL));
 }

@@ -74,6 +74,7 @@ extern void func_ConsoleInsertMode(void);
 extern void func_ConsoleCtrlCRead(void);
 extern void func_ConsoleProcessInheritance(void);
 extern void func_ConsoleReadSharedInput(void);
+extern void func_ConsoleReadRemainder(void);
 extern void func_ConsoleScrollFill(void);
 extern void func_ConsoleVirtualTerminal(void);
 extern void func_CopyContext(void);
@@ -88,6 +89,7 @@ extern void func_CreateAfterMissingName(void);
 extern void func_CreateDirectoryReparse(void);
 extern void func_CreateDirectoryRoot(void);
 extern void func_CreateFileDirectory(void);
+extern void func_CreateFileTruncate(void);
 extern void func_CreateProcess(void);
 extern void func_CreateProcessProtection(void);
 extern void func_FatFileSecurity(void);
@@ -229,6 +231,7 @@ extern void func_PssSnapshot(void);
 extern void func_PssWalk(void);
 extern void func_ResourceUILanguage(void);
 extern void func_OpenFileByIdRename(void);
+extern void func_OpenFileModes(void);
 extern void func_LoaderLock(void);
 extern void func_PagingFileOpen(void);
 extern void func_PrivMoveFileIdentityW(void);
@@ -410,6 +413,7 @@ const struct test winetest_testlist[] =
     { "ConsoleCtrlCRead",            func_ConsoleCtrlCRead },
     { "ConsoleProcessInheritance",   func_ConsoleProcessInheritance },
     { "ConsoleReadSharedInput",      func_ConsoleReadSharedInput },
+    { "ConsoleReadRemainder",        func_ConsoleReadRemainder },
     { "ConsoleScrollFill",           func_ConsoleScrollFill },
     { "ConsoleVirtualTerminal",      func_ConsoleVirtualTerminal },
     { "CopyContext",                 func_CopyContext },
@@ -424,6 +428,7 @@ const struct test winetest_testlist[] =
     { "CreateDirectoryReparse",      func_CreateDirectoryReparse },
     { "CreateDirectoryRoot",         func_CreateDirectoryRoot },
     { "CreateFileDirectory",         func_CreateFileDirectory },
+    { "CreateFileTruncate",          func_CreateFileTruncate },
     { "CreateProcess",               func_CreateProcess },
     { "CreateProcessProtection",     func_CreateProcessProtection },
     { "FatFileSecurity",             func_FatFileSecurity },
@@ -565,6 +570,7 @@ const struct test winetest_testlist[] =
     { "PssWalk", func_PssWalk },
     { "ResourceUILanguage",          func_ResourceUILanguage },
     { "OpenFileByIdRename",          func_OpenFileByIdRename },
+    { "OpenFileModes",               func_OpenFileModes },
     { "LoaderLock",                  func_LoaderLock },
     { "PagingFileOpen",              func_PagingFileOpen },
     { "PrivMoveFileIdentityW",       func_PrivMoveFileIdentityW },

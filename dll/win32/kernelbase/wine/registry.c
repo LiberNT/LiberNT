@@ -307,6 +307,26 @@ static NTSTATUS open_subkey( HKEY *subkey, HKEY root, UNICODE_STRING *name, DWOR
     return status;
 }
 
+#ifdef __LIBERNT__
+static BOOL is_same_key( HANDLE key1, HANDLE key2 )
+{
+    char buffer1[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+    char buffer2[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+    KEY_NAME_INFORMATION *info1 = (KEY_NAME_INFORMATION *)buffer1;
+    KEY_NAME_INFORMATION *info2 = (KEY_NAME_INFORMATION *)buffer2;
+    UNICODE_STRING name1, name2;
+    ULONG len;
+
+    if (NtQueryKey( key1, KeyNameInformation, info1, sizeof(buffer1), &len )) return FALSE;
+    if (NtQueryKey( key2, KeyNameInformation, info2, sizeof(buffer2), &len )) return FALSE;
+    name1.Buffer = info1->Name;
+    name1.Length = name1.MaximumLength = info1->NameLength;
+    name2.Buffer = info2->Name;
+    name2.Length = name2.MaximumLength = info2->NameLength;
+    return RtlEqualUnicodeString( &name1, &name2, TRUE );
+}
+#endif
+
 static NTSTATUS open_wow6432node_parent( HKEY *retkey, HKEY root, DWORD options, ACCESS_MASK access )
 {
     char buffer[256], *buf_ptr = buffer;
@@ -389,6 +409,11 @@ static NTSTATUS open_key( HKEY *retkey, HKEY root, UNICODE_STRING *name, DWORD o
         {
             subkey_root = root;
             status = STATUS_SUCCESS;
+        }
+        else if (subkey_root != root && is_same_key( subkey_root, root ))
+        {
+            NtClose( subkey_root );
+            subkey_root = root;
         }
 #endif
     }

@@ -268,7 +268,8 @@ typedef struct _LNT_CAPTION_METRICS
 } LNT_CAPTION_METRICS, *PLNT_CAPTION_METRICS;
 
 /* The window decoration's glass: its fill colour and alpha over the backdrop blurred by Blur96 at 96 DPI and saturated
- * by Saturation percent; S_FALSE when the decoration is opaque or declares no glass */
+ * by Saturation percent. [LiberNT:Glass] of the decoration declares it, or else the mask elements of a frame that is
+ * not opaque; Alpha is 0 when the frame has no fill of its own. S_FALSE when the decoration has no glass */
 typedef struct _LNT_FRAME_GLASS
 {
     ULONG Blur96;

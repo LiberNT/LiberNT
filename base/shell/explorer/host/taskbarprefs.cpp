@@ -34,7 +34,6 @@ ReadGlomLevel(LPCWSTR Name)
     {
         return Data;
     }
-    /* Profiles saved before TaskbarGlomLevel keep the choice they made with TaskbarGlomming */
     Size = sizeof(Data);
     if (RegGetValueW(HKEY_CURRENT_USER, ADVANCED_KEY, L"TaskbarGlomming", RRF_RT_REG_DWORD, NULL, &Data, &Size) ==
         ERROR_SUCCESS)

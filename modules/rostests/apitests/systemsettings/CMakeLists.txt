@@ -25,6 +25,7 @@ list(APPEND SOURCE
     SettingsShadow.cpp
     SystemPage.c
     SystemPagePower.c
+    TaskbarCombine.c
     ThemeChoice.c
     ThemeParts.c
     ThemePick.c

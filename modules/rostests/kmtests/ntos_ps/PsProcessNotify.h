@@ -42,4 +42,7 @@ typedef struct _PSNOTIFY_THREAD
     ULONG NonSystemCreations;
     ULONG NonSystemCurrentProcessId;
     ULONG NonSystemCurrentThreadId;
+    ULONG SubsystemsCreations;
+    ULONG SubsystemsCurrentProcessId;
+    ULONG SubsystemsCurrentThreadId;
 } PSNOTIFY_THREAD, *PPSNOTIFY_THREAD;

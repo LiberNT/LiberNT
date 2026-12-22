@@ -36,6 +36,7 @@ extern void func_DeviceDisablePersist(void);
 extern void func_DevicePowerOnDisable(void);
 extern void func_DeviceRemoveVeto(void);
 extern void func_DeviceSafeRemoval(void);
+extern void func_DeviceSurpriseRemoval(void);
 extern void func_GenericButtonStart(void);
 extern void func_HostBridgeStart(void);
 extern void func_InboxClasses(void);
@@ -63,6 +64,7 @@ extern void func_HalDeviceIds(void);
 extern void func_ProcessorDeviceIds(void);
 extern void func_SoftwareBusRestart(void);
 extern void func_SetupInstallServicesFromInfSectionEx(void);
+extern void func_SetupOpenAppendInfFile(void);
 extern void func_RamdiskBus(void);
 extern void func_ReenumerateFlags(void);
 extern void func_ServiceFilterNoLegacyNode(void);
@@ -118,6 +120,7 @@ const struct test winetest_testlist[] =
     { "DevicePowerOnDisable", func_DevicePowerOnDisable },
     { "DeviceRemoveVeto", func_DeviceRemoveVeto },
     { "DeviceSafeRemoval", func_DeviceSafeRemoval },
+    { "DeviceSurpriseRemoval", func_DeviceSurpriseRemoval },
     { "GenericButtonStart", func_GenericButtonStart },
     { "HostBridgeStart", func_HostBridgeStart },
     { "InboxClasses", func_InboxClasses },
@@ -145,6 +148,7 @@ const struct test winetest_testlist[] =
     { "ProcessorDeviceIds", func_ProcessorDeviceIds },
     { "SoftwareBusRestart", func_SoftwareBusRestart },
     { "SetupInstallServicesFromInfSectionEx", func_SetupInstallServicesFromInfSectionEx},
+    { "SetupOpenAppendInfFile", func_SetupOpenAppendInfFile},
     { "RamdiskBus", func_RamdiskBus },
     { "ReenumerateFlags", func_ReenumerateFlags },
     { "ServiceFilterNoLegacyNode", func_ServiceFilterNoLegacyNode },

@@ -18,13 +18,13 @@ typedef NTSTATUS (NTAPI *PCHECK_CAPABILITY)(HANDLE, PSID, PBOOLEAN);
 typedef BOOLEAN (NTAPI *PIS_AVAILABLE)(ULONG);
 typedef NTSTATUS (NTAPI *PDERIVE)(PUNICODE_STRING, PSID, PSID);
 typedef NTSTATUS (NTAPI *PRES_SEARCH)(PVOID, PULONG_PTR, ULONG, ULONG, PVOID *, PULONG_PTR, PVOID, PULONG);
+typedef PVOID (NTAPI *PPC_TO_FILE_HEADER)(PVOID, PVOID *);
 
 NTSYSAPI VOID NTAPI RtlInitializeRangeList(_Out_ PRTL_RANGE_LIST RangeList);
 NTSYSAPI VOID NTAPI RtlFreeRangeList(_In_ PRTL_RANGE_LIST RangeList);
 NTSYSAPI NTSTATUS NTAPI RtlAddRange(_Inout_ PRTL_RANGE_LIST RangeList, _In_ ULONGLONG Start, _In_ ULONGLONG End, _In_ UCHAR Attributes, _In_ ULONG Flags, _In_opt_ PVOID UserData, _In_opt_ PVOID Owner);
 NTSYSAPI NTSTATUS NTAPI RtlGetFirstRange(_In_ PRTL_RANGE_LIST RangeList, _Out_ PRTL_RANGE_LIST_ITERATOR Iterator, _Outptr_ PRTL_RANGE *Range);
 NTSYSAPI NTSTATUS NTAPI RtlGetNextRange(_Inout_ PRTL_RANGE_LIST_ITERATOR Iterator, _Outptr_ PRTL_RANGE *Range, _In_ BOOLEAN MoveForwards);
-NTSYSAPI PVOID NTAPI RtlPcToFileHeader(_In_ PVOID PcValue, _Out_ PVOID *BaseOfImage);
 
 static
 PVOID
@@ -299,19 +299,20 @@ VOID
 TestResourceSearch(VOID)
 {
     PRES_SEARCH pSearch = Routine(L"LdrResSearchResource");
+    PPC_TO_FILE_HEADER pPcToFileHeader = Routine(L"RtlPcToFileHeader");
     ULONG_PTR Path[3] = {16, 1, 0x409};
     ULONG_PTR Size = 0;
     PVOID Resource = NULL;
     PVOID Kernel;
     ULONG Language;
 
-    if (!pSearch)
+    if (!pSearch || !pPcToFileHeader)
     {
-        skip(FALSE, "LdrResSearchResource missing\n");
+        skip(FALSE, "LdrResSearchResource or RtlPcToFileHeader missing\n");
         return;
     }
 
-    RtlPcToFileHeader(pSearch, &Kernel);
+    pPcToFileHeader(pSearch, &Kernel);
     ok(Kernel != NULL, "the kernel's base was not found\n");
     if (Kernel == NULL)
         return;

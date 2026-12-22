@@ -67,6 +67,7 @@ list(APPEND SOURCE
     RegCreateKeyBackupRestore.c
     RegCreateKeyEx.c
     RegCreateKeyTransacted.c
+    RegDeleteKeyTransacted.c
     RegDamagedHive.c
     RegDisablePredefinedCache.c
     RegEnumKey.c

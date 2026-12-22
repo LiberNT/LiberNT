@@ -30,6 +30,7 @@ extern void func_FilesSelectionOxygen(void);
 extern void func_EarzuListHeader(void);
 extern void func_FilesNavSelection(void);
 extern void func_FilesNavigation(void);
+extern void func_FolderIcons(void);
 extern void func_FolderNavigation(void);
 extern void func_MinimizeTarget(void);
 extern void func_OpenFolderCalls(void);
@@ -51,6 +52,7 @@ extern void func_StartLogo(void);
 extern void func_StartOnSecondaryTaskbar(void);
 extern void func_StartSearchCommand(void);
 extern void func_StartSearchField(void);
+extern void func_StartSearchPrefix(void);
 extern void func_DockRunningDots(void);
 extern void func_TaskPreview(void);
 extern void func_TaskIconScale(void);
@@ -98,6 +100,7 @@ const struct test winetest_testlist[] =
     { "EarzuListHeader", func_EarzuListHeader },
     { "FilesNavSelection", func_FilesNavSelection },
     { "FilesNavigation", func_FilesNavigation },
+    { "FolderIcons", func_FolderIcons },
     { "FolderNavigation", func_FolderNavigation },
     { "MinimizeTarget", func_MinimizeTarget },
     { "OpenFolderCalls", func_OpenFolderCalls },
@@ -119,6 +122,7 @@ const struct test winetest_testlist[] =
     { "StartOnSecondaryTaskbar", func_StartOnSecondaryTaskbar },
     { "StartSearchCommand", func_StartSearchCommand },
     { "StartSearchField", func_StartSearchField },
+    { "StartSearchPrefix", func_StartSearchPrefix },
     { "DockRunningDots", func_DockRunningDots },
     { "TaskPreview", func_TaskPreview },
     { "TaskIconScale", func_TaskIconScale },

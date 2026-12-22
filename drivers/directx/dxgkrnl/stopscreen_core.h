@@ -138,7 +138,11 @@ DxgkStopScreenCoreOrigin(
     _In_ ULONG SourceExtent,
     _In_ ULONG DisplayExtent)
 {
-    return (LONG)(((LONGLONG)DisplayExtent - (LONGLONG)SourceExtent) / 2);
+    /* A display that cannot show the whole screen shows its top left corner, where the text starts */
+    if (SourceExtent >= DisplayExtent)
+        return 0;
+
+    return (LONG)((DisplayExtent - SourceExtent) / 2);
 }
 
 FORCEINLINE
@@ -167,6 +171,27 @@ DxgkStopScreenCoreClip(
     *Length = (ULONG)(Last - First);
     *Position = (ULONG)First;
     return TRUE;
+}
+
+typedef NTSTATUS (NTAPI *PDXGK_STOP_SCREEN_ENABLE)(_In_ PVOID Context, _In_ ULONG TargetId);
+
+FORCEINLINE
+NTSTATUS
+DxgkStopScreenCoreEnable(
+    _In_reads_(Count) const unsigned int *TargetIds,
+    _In_ ULONG Count,
+    _In_ PDXGK_STOP_SCREEN_ENABLE Enable,
+    _In_ PVOID Context)
+{
+    NTSTATUS Status = STATUS_NOT_SUPPORTED;
+    ULONG Index;
+
+    if (Count == 0)
+        return Enable(Context, 0);
+
+    for (Index = 0; Index < Count && !NT_SUCCESS(Status); Index++)
+        Status = Enable(Context, TargetIds[Index]);
+    return Status;
 }
 
 #endif /* _DXGK_STOPSCREEN_CORE_H_ */

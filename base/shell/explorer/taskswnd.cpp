@@ -54,9 +54,6 @@
 #define VALIDATE_RUDE_INTERVAL 1000
 #define VALIDATE_RUDE_MAX_COUNT 5
 #define TIMER_ID_BUTTON_ANIM 7
-#define TASK_LABEL_PAD 8
-#define TASK_LABEL_GAP 8
-#define TASK_LABEL_TEXT_MAX 84
 #define BUTTON_ANIM_INTERVAL 15
 #define BUTTON_ANIM_DURATION 180
 #define TSWM_TASKDRAGBEGIN (WM_USER + 4)
@@ -659,13 +656,18 @@ enum
     TASK_PLACES_WINDOW = 2
 };
 
+#include "host/tasklabels.h"
+
 class CTaskSwitchWnd :
     public CComCoClass<CTaskSwitchWnd>,
     public CComObjectRootEx<CComMultiThreadModelNoCS>,
     public CWindowImpl < CTaskSwitchWnd, CWindow, CControlWinTraits >,
     public IOleWindow,
-    public IDropTarget
+    public IDropTarget,
+    public CTaskLabels<CTaskSwitchWnd>
 {
+    friend class CTaskLabels<CTaskSwitchWnd>;
+
     CTaskToolbar m_TaskBar;
 
     CComPtr<ITrayWindow> m_Tray;
@@ -694,7 +696,6 @@ class CTaskSwitchWnd :
     HIMAGELIST m_ImageList;
 
     BOOL m_IsGroupingEnabled;
-    DWORD m_GlomLevel;
     BOOL m_IsDestroying;
     UINT m_IconWaits;
     DWORD m_TaskPlaces;
@@ -741,7 +742,6 @@ public:
         m_ButtonCount(0),
         m_ImageList(NULL),
         m_IsGroupingEnabled(FALSE),
-        m_GlomLevel(TASKBAR_GLOM_ALWAYS),
         m_IsDestroying(FALSE),
         m_IconWaits(0),
         m_TaskPlaces(TASK_PLACES_ALL),
@@ -2082,211 +2082,7 @@ public:
             GetTaskItemLabel(item, text, _countof(text));
             m_TaskBar.SetButtonInfo(item->Index, &info);
         }
-        for (PTASK_GROUP Group = m_TaskGroups; Group; Group = Group->Next)
-        {
-            if (!Group->IsCollapsed || Group->Index < 0)
-                continue;
-            GetTaskGroupLabel(Group, text, _countof(text));
-            m_TaskBar.SetButtonInfo(Group->Index, &info);
-        }
-    }
-
-    DWORD GlomLevelOf(IN const TaskbarSettings *Settings)
-    {
-        return IsMainTaskbar() ? Settings->dwGlomLevel : Settings->dwMMGlomLevel;
-    }
-
-    BOOL ShowTaskLabels()
-    {
-        if (m_GlomLevel == TASKBAR_GLOM_ALWAYS)
-            return FALSE;
-        return !IsModernTaskbar() || (m_Tray->IsHorizontal() && !DockCell());
-    }
-
-    BOOL LabelledTaskButtons()
-    {
-        return IsModernTaskbar() && ShowTaskLabels();
-    }
-
-    VOID GetTaskGroupName(IN PTASK_GROUP TaskGroup, OUT LPWSTR pszOut, IN size_t cch)
-    {
-        pszOut[0] = 0;
-        if (TaskGroup->szPinAppId[0])
-            GetPinnedLinkName(TaskGroup, pszOut, cch);
-        if (!pszOut[0])
-            GetAppDisplayName(TaskGroup->szExePath, pszOut, cch);
-    }
-
-    VOID GetTaskItemLabel(IN PTASK_ITEM TaskItem, OUT LPWSTR pszOut, IN DWORD cch)
-    {
-        ASSERT(cch > 0);
-        pszOut[0] = 0;
-        if (!ShowTaskLabels())
-            return;
-        if (m_IsGroupingEnabled && TaskItem->Group)
-            GetTaskGroupName(TaskItem->Group, pszOut, cch);
-        if (!pszOut[0])
-            GetWndTextFromTaskItem(TaskItem, pszOut, cch);
-    }
-
-    VOID GetTaskGroupLabel(IN PTASK_GROUP TaskGroup, OUT LPWSTR pszOut, IN DWORD cch, IN BOOL bGrouped)
-    {
-        PTASK_ITEM First;
-
-        ASSERT(cch > 0);
-        pszOut[0] = 0;
-        if (!ShowTaskLabels() || !TaskGroup->dwTaskCount)
-            return;
-        First = FirstTaskOfGroup(TaskGroup);
-        if (TaskGroup->dwTaskCount > 1 || bGrouped)
-            GetTaskGroupName(TaskGroup, pszOut, cch);
-        if (!pszOut[0] && First)
-            GetWndTextFromTaskItem(First, pszOut, cch);
-    }
-
-    VOID GetTaskGroupLabel(IN PTASK_GROUP TaskGroup, OUT LPWSTR pszOut, IN DWORD cch)
-    {
-        GetTaskGroupLabel(TaskGroup, pszOut, cch, m_IsGroupingEnabled);
-    }
-
-    HDC BeginLabelMeasure(OUT HGDIOBJ *phOldFont)
-    {
-        HDC hdc = m_TaskBar.GetDC();
-        HFONT hFont = (HFONT)m_TaskBar.SendMessageW(WM_GETFONT, 0, 0);
-
-        *phOldFont = NULL;
-        if (hdc && hFont)
-            *phOldFont = SelectObject(hdc, hFont);
-        return hdc;
-    }
-
-    VOID EndLabelMeasure(IN HDC hdc, IN HGDIOBJ hOldFont)
-    {
-        if (hOldFont)
-            SelectObject(hdc, hOldFont);
-        m_TaskBar.ReleaseDC(hdc);
-    }
-
-    INT LabelledButtonWidth(IN HDC hdc, IN LPCWSTR pszLabel)
-    {
-        INT Width = 2 * ShellScaleForDpi(TASK_LABEL_PAD) + TaskIconSize();
-        SIZE Size = { 0, 0 };
-
-        if (!pszLabel[0])
-            return max(Width, ShellScaleForDpi(62));
-        if (!GetTextExtentPoint32W(hdc, pszLabel, lstrlenW(pszLabel), &Size))
-            Size.cx = 0;
-        return Width + ShellScaleForDpi(TASK_LABEL_GAP) + min((INT)Size.cx, ShellScaleForDpi(TASK_LABEL_TEXT_MAX));
-    }
-
-    VOID GetButtonLabel(IN INT Index, OUT LPWSTR pszOut, IN INT cch)
-    {
-        TBBUTTONINFOW tbbi = { sizeof(tbbi) };
-
-        ASSERT(cch > 0);
-        pszOut[0] = 0;
-        tbbi.dwMask = TBIF_BYINDEX | TBIF_TEXT;
-        tbbi.pszText = pszOut;
-        tbbi.cchText = cch;
-        if (m_TaskBar.GetButtonInfo(Index, &tbbi) < 0)
-            pszOut[0] = 0;
-    }
-
-    BOOL UngroupedLabelsFit()
-    {
-        TBMETRICS tbm = { sizeof(tbm), TBMF_BUTTONSPACING };
-        WCHAR szLabel[255];
-        RECT rcClient;
-        HGDIOBJ hOldFont;
-        HDC hdc;
-        INT Total = 0, Count = 0;
-
-        if (!m_TaskBar.m_hWnd || !GetClientRect(&rcClient))
-            return TRUE;
-        m_TaskBar.GetMetrics(&tbm);
-        if (!IsModernTaskbar())
-            return ClassicButtonsFit(UngroupedButtonCount(), &rcClient, &tbm);
-        hdc = BeginLabelMeasure(&hOldFont);
-        if (!hdc)
-            return TRUE;
-        for (PTASK_GROUP Group = m_TaskGroups; Group; Group = Group->Next)
-        {
-            if (!Group->IsPinned)
-                continue;
-            GetTaskGroupLabel(Group, szLabel, _countof(szLabel), FALSE);
-            Total += LabelledButtonWidth(hdc, szLabel);
-            Count++;
-        }
-        for (INT i = 0; i < m_TaskItemCount; ++i)
-        {
-            PTASK_ITEM Item = &m_TaskItems[i];
-
-            if (Item->Group && Item->Group->IsPinned)
-                continue;
-            szLabel[0] = 0;
-            GetWndTextFromTaskItem(Item, szLabel, _countof(szLabel));
-            Total += LabelledButtonWidth(hdc, szLabel);
-            Count++;
-        }
-        EndLabelMeasure(hdc, hOldFont);
-        if (Count > 1)
-            Total += (Count - 1) * tbm.cxButtonSpacing;
-        return Total <= rcClient.right;
-    }
-
-    UINT UngroupedButtonCount()
-    {
-        UINT Count = 0;
-
-        for (PTASK_GROUP Group = m_TaskGroups; Group; Group = Group->Next)
-        {
-            if (Group->IsPinned)
-                Count++;
-        }
-        for (INT i = 0; i < m_TaskItemCount; ++i)
-        {
-            if (!m_TaskItems[i].Group || !m_TaskItems[i].Group->IsPinned)
-                Count++;
-        }
-        return Count;
-    }
-
-    BOOL ClassicButtonsFit(IN UINT Count, IN const RECT *prcClient, IN const TBMETRICS *ptbm)
-    {
-        LONG cyRow = m_ButtonSize.cy + ptbm->cyButtonSpacing;
-        LONG Rows, PerRow;
-
-        if (!Count || cyRow <= 0)
-            return TRUE;
-        Rows = max(1L, (prcClient->bottom + ptbm->cyButtonSpacing) / cyRow);
-        if (!m_Tray->IsHorizontal())
-            return (LONG)Count <= Rows;
-        PerRow = (prcClient->right + ptbm->cxButtonSpacing) /
-                 (GetSystemMetrics(SM_CXMINIMIZED) + ptbm->cxButtonSpacing);
-        return (LONG)Count <= PerRow * Rows;
-    }
-
-    BOOL WantGrouping()
-    {
-        if (!ShowTaskLabels())
-            return TRUE;
-        return m_GlomLevel == TASKBAR_GLOM_WHEN_FULL && !UngroupedLabelsFit();
-    }
-
-    BOOL ApplyGrouping()
-    {
-        BOOL bWant;
-
-        if (m_IsDestroying || m_GlomLevel != TASKBAR_GLOM_WHEN_FULL)
-            return FALSE;
-        bWant = WantGrouping();
-        if (bWant == m_IsGroupingEnabled)
-            return FALSE;
-        m_IsGroupingEnabled = bWant;
-        UpdateTaskGroupLayout();
-        RefreshTaskButtonLabels();
-        UpdateButtonsSize(FALSE);
-        return TRUE;
+        RefreshGroupLabels();
     }
 
     BOOL IsModernTaskbar()
@@ -3363,17 +3159,7 @@ public:
             return 0;
         m_TaskBar.GetMetrics(&tbm);
         if (LabelledTaskButtons())
-        {
-            LRESULT Width = (LRESULT)(m_ButtonCount - 1) * tbm.cxButtonSpacing;
-            RECT rc;
-
-            for (INT i = 0; i < (INT)m_ButtonCount; ++i)
-            {
-                if (m_TaskBar.GetItemRect(i, &rc))
-                    Width += rc.right - rc.left;
-            }
-            return Width;
-        }
+            return LabelledButtonsWidth(tbm.cxButtonSpacing);
         if (Cell)
             return m_ButtonCount * uiMax + (m_ButtonCount - 1) * DockGap(Cell) + MulDiv(4, LOWORD(Cell), 48);
         return m_ButtonCount * uiMax + (m_ButtonCount - 1) * tbm.cxButtonSpacing;
@@ -3508,29 +3294,8 @@ public:
                 m_ButtonSize.cx = NewBtnSize;
 
                 CAtlArray<INT> LabelWidths;
-                if (Horizontal && LabelledTaskButtons() && LabelWidths.SetCount(m_ButtonCount))
-                {
-                    WCHAR szLabel[255];
-                    HGDIOBJ hOldFont;
-                    HDC hdc = BeginLabelMeasure(&hOldFont);
-                    LONG Total = 0, Room = rcClient.right - (LONG)(m_ButtonCount - 1) * cxButtonSpacing;
-
-                    for (ui = 0; ui != m_ButtonCount; ui++)
-                    {
-                        GetButtonLabel((INT)ui, szLabel, _countof(szLabel));
-                        LabelWidths[ui] = hdc ? LabelledButtonWidth(hdc, szLabel) : (INT)NewBtnSize;
-                        Total += LabelWidths[ui];
-                    }
-                    if (hdc)
-                        EndLabelMeasure(hdc, hOldFont);
-                    /* TODO: move the buttons that do not fit into an overflow flyout, as Windows 11 does */
-                    if (Total > Room && Total > 0)
-                    {
-                        for (ui = 0; ui != m_ButtonCount; ui++)
-                            LabelWidths[ui] = max((INT)uiMin, MulDiv(LabelWidths[ui], max(Room, 0L), Total));
-                    }
+                if (Horizontal && FitLabelledButtons(LabelWidths, rcClient.right, cxButtonSpacing, uiMin, NewBtnSize))
                     uiBtnsPerLine = m_ButtonCount;
-                }
 
                 m_ButtonsPerLine = uiBtnsPerLine;
 
@@ -4795,9 +4560,7 @@ public:
         }
 
         WCHAR szLabel[255];
-        szLabel[0] = 0;
-        if (!Cell && LabelledTaskButtons())
-            GetButtonLabel((INT)nmtbcd->nmcd.dwItemSpec, szLabel, _countof(szLabel));
+        GetDrawnLabel((INT)nmtbcd->nmcd.dwItemSpec, szLabel, _countof(szLabel));
 
         if (IconIndex >= 0 && m_ImageList)
         {
@@ -4808,24 +4571,12 @@ public:
                 cx = GetSystemMetrics(UseSmallTaskIcons() ? SM_CXSMICON : SM_CXICON);
                 cy = GetSystemMetrics(UseSmallTaskIcons() ? SM_CYSMICON : SM_CYICON);
             }
-            x = szLabel[0] ? rcFace.left + ShellScaleForDpi(TASK_LABEL_PAD) :
+            x = szLabel[0] ? rcFace.left + LabelPadding() :
                              rcFace.left + ((rcFace.right - rcFace.left) - cx) / 2;
             y = rcFace.top + ((rcFace.bottom - rcFace.top) - cy) / 2;
             ImageList_Draw(m_ImageList, IconIndex, hdc, x, y, ILD_TRANSPARENT);
         }
-        if (szLabel[0])
-        {
-            RECT rcText = rcFace;
-            COLORREF crOld = SetTextColor(hdc, ShellColorIsLight(m_crMaterial) ? RGB(0, 0, 0) : RGB(255, 255, 255));
-            INT OldMode = SetBkMode(hdc, TRANSPARENT);
-
-            rcText.left += ShellScaleForDpi(TASK_LABEL_PAD) + TaskIconSize() + ShellScaleForDpi(TASK_LABEL_GAP);
-            rcText.right -= ShellScaleForDpi(TASK_LABEL_PAD);
-            if (rcText.right > rcText.left)
-                DrawTextW(hdc, szLabel, -1, &rcText, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_LEFT);
-            SetBkMode(hdc, OldMode);
-            SetTextColor(hdc, crOld);
-        }
+        DrawTaskLabel(hdc, &rcFace, szLabel);
         if (bPlasma && DockCell())
             DrawPlasmaRunning(hdc, &rcFace, nLayers);
 
@@ -5242,12 +4993,8 @@ public:
             g_TaskbarSettings.bSmallIcons = newSettings->bSmallIcons;
         }
 
-        if (newSettings && GlomLevelOf(newSettings) != m_GlomLevel)
-        {
-            bSettingsChanged = TRUE;
-            bLabelsChanged = TRUE;
-            m_GlomLevel = GlomLevelOf(newSettings);
-        }
+        if (newSettings && TakeGlomLevel(newSettings))
+            bSettingsChanged = bLabelsChanged = TRUE;
 
         if (bSettingsChanged && !DeferWhileAskingForIcon(uMsg, 0, 0))
         {
@@ -5468,7 +5215,7 @@ public:
     {
         m_Tray = tray;
         m_bMaterial = ShellGetTaskbarMaterial(&m_crMaterial, &m_cyTaskRow);
-        m_GlomLevel = GlomLevelOf(&g_TaskbarSettings);
+        TakeGlomLevel(&g_TaskbarSettings);
         m_IsGroupingEnabled = WantGrouping();
         Create(hWndParent, 0, szRunningApps, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | WS_TABSTOP);
         if (!m_hWnd)
