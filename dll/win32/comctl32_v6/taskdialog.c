@@ -89,6 +89,9 @@ struct taskdialog_info
     BOOL had_first_layout;
     HTHEME theme;
     BOOL expando_hovered;
+#ifdef __LIBERNT__
+    HHOOK copy_hook;
+#endif
 };
 
 struct button_layout_info
@@ -1309,6 +1312,214 @@ static void taskdialog_draw_expando_control(struct taskdialog_info *dialog_info,
     if(draw_focus) DrawFocusRect(hdc, &rect);
 }
 
+#ifdef __LIBERNT__
+struct taskdialog_copy_text
+{
+    WCHAR *buffer;
+    SIZE_T length;
+    SIZE_T size;
+    BOOL failed;
+};
+
+static void taskdialog_copy_append(struct taskdialog_copy_text *text, const WCHAR *string, SIZE_T length)
+{
+    WCHAR *buffer;
+    SIZE_T size;
+
+    if (text->failed) return;
+    if (text->length + length + 1 > text->size)
+    {
+        size = max(text->size * 2, text->length + length + 1);
+        size = max(size, 256);
+        buffer = text->buffer ? ReAlloc(text->buffer, size * sizeof(WCHAR)) : Alloc(size * sizeof(WCHAR));
+        if (!buffer)
+        {
+            text->failed = TRUE;
+            return;
+        }
+        text->buffer = buffer;
+        text->size = size;
+    }
+    memcpy(text->buffer + text->length, string, length * sizeof(WCHAR));
+    text->length += length;
+    text->buffer[text->length] = 0;
+}
+
+static void taskdialog_copy_append_string(struct taskdialog_copy_text *text, const WCHAR *string)
+{
+    taskdialog_copy_append(text, string, lstrlenW(string));
+}
+
+static BOOL taskdialog_copy_is_link_tag(const WCHAR *string, SIZE_T *length)
+{
+    const WCHAR *end;
+
+    if (string[0] != '<') return FALSE;
+    if ((string[1] == 'a' || string[1] == 'A') && (string[2] == '>' || string[2] == ' ' || string[2] == '\t'))
+    {
+        if (!(end = wcschr(string, '>'))) return FALSE;
+        *length = end - string + 1;
+        return TRUE;
+    }
+    if (string[1] == '/' && (string[2] == 'a' || string[2] == 'A') && string[3] == '>')
+    {
+        *length = 4;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void taskdialog_copy_append_text(struct taskdialog_copy_text *text, const WCHAR *string, BOOL strip_prefix,
+                                        BOOL first_line, BOOL strip_links)
+{
+    SIZE_T i, tag;
+
+    for (i = 0; string[i]; i++)
+    {
+        if (first_line && (string[i] == '\r' || string[i] == '\n')) break;
+        if (strip_links && taskdialog_copy_is_link_tag(string + i, &tag))
+        {
+            i += tag - 1;
+            continue;
+        }
+        if (strip_prefix && string[i] == '&')
+        {
+            if (string[i + 1] != '&') continue;
+            i++;
+        }
+        if (string[i] == '\n' && (!i || string[i - 1] != '\r'))
+            taskdialog_copy_append(text, L"\r\n", 2);
+        else
+            taskdialog_copy_append(text, string + i, 1);
+    }
+}
+
+static WCHAR *taskdialog_copy_window_text(HWND hwnd)
+{
+    INT length = GetWindowTextLengthW(hwnd);
+    WCHAR *text = Alloc((length + 1) * sizeof(WCHAR));
+
+    if (text) GetWindowTextW(hwnd, text, length + 1);
+    return text;
+}
+
+static void taskdialog_copy_append_window(struct taskdialog_copy_text *text, HWND hwnd, BOOL strip_prefix,
+                                          BOOL first_line, BOOL strip_links)
+{
+    WCHAR *window_text = taskdialog_copy_window_text(hwnd);
+
+    if (!window_text)
+    {
+        text->failed = TRUE;
+        return;
+    }
+    taskdialog_copy_append_text(text, window_text, strip_prefix, first_line, strip_links);
+    Free(window_text);
+}
+
+static void taskdialog_copy_append_section(struct taskdialog_copy_text *text, const WCHAR *name, HWND hwnd,
+                                           BOOL strip_links)
+{
+    if (!hwnd) return;
+    taskdialog_copy_append_string(text, L"\r\n\r\n[");
+    taskdialog_copy_append_string(text, name);
+    taskdialog_copy_append_string(text, L"]\r\n");
+    taskdialog_copy_append_window(text, hwnd, FALSE, FALSE, strip_links);
+}
+
+static void taskdialog_copy_append_button(struct taskdialog_copy_text *text, HWND hwnd, BOOL first_line,
+                                          BOOL *separator)
+{
+    if (*separator) taskdialog_copy_append_string(text, L" ");
+    taskdialog_copy_append_string(text, L"[");
+    taskdialog_copy_append_window(text, hwnd, TRUE, first_line, FALSE);
+    taskdialog_copy_append_string(text, L"]");
+    *separator = TRUE;
+}
+
+static void taskdialog_copy_append_controls(struct taskdialog_copy_text *text, struct taskdialog_info *dialog_info)
+{
+    BOOL separator = FALSE;
+    INT i;
+
+    taskdialog_copy_append_string(text, L"\r\n\r\n");
+    if (dialog_info->expando_button)
+    {
+        taskdialog_copy_append_string(text, dialog_info->expanded ? L"[^] " : L"[V] ");
+        taskdialog_copy_append_text(text, dialog_info->expanded ? dialog_info->expanded_text
+                                                                : dialog_info->collapsed_text, TRUE, FALSE, FALSE);
+        taskdialog_copy_append_string(text, L"  ");
+    }
+    if (dialog_info->verification_box)
+    {
+        taskdialog_copy_append_string(text, L"[ ] ");
+        taskdialog_copy_append_window(text, dialog_info->verification_box, TRUE, FALSE, FALSE);
+        taskdialog_copy_append_string(text, L"  ");
+    }
+    for (i = 0; i < dialog_info->command_link_count; i++)
+        taskdialog_copy_append_button(text, dialog_info->command_links[i], TRUE, &separator);
+    for (i = 0; i < dialog_info->button_count; i++)
+        taskdialog_copy_append_button(text, dialog_info->buttons[i], FALSE, &separator);
+}
+
+static void taskdialog_copy(struct taskdialog_info *dialog_info)
+{
+    BOOL links = taskdialog_hyperlink_enabled(dialog_info);
+    BOOL footer_area = dialog_info->taskconfig->dwFlags & TDF_EXPAND_FOOTER_AREA;
+    struct taskdialog_copy_text text = { 0 };
+    HGLOBAL memory;
+    WCHAR *data;
+
+    taskdialog_copy_append_string(&text, L"[Window Title]\r\n");
+    taskdialog_copy_append_window(&text, dialog_info->hwnd, FALSE, FALSE, FALSE);
+    taskdialog_copy_append_section(&text, L"Main Instruction", dialog_info->main_instruction, FALSE);
+    taskdialog_copy_append_section(&text, L"Content", dialog_info->content, links);
+    if (!footer_area)
+        taskdialog_copy_append_section(&text, L"Expanded Information", dialog_info->expanded_info, links);
+    taskdialog_copy_append_controls(&text, dialog_info);
+    taskdialog_copy_append_section(&text, L"Footer", dialog_info->footer_text, links);
+    if (footer_area)
+        taskdialog_copy_append_section(&text, L"Expanded Information", dialog_info->expanded_info, links);
+    if (text.failed || !text.buffer)
+    {
+        Free(text.buffer);
+        return;
+    }
+
+    memory = GlobalAlloc(GMEM_MOVEABLE, (text.length + 1) * sizeof(WCHAR));
+    if (memory && (data = GlobalLock(memory)))
+    {
+        memcpy(data, text.buffer, (text.length + 1) * sizeof(WCHAR));
+        GlobalUnlock(memory);
+        if (OpenClipboard(dialog_info->hwnd))
+        {
+            EmptyClipboard();
+            if (SetClipboardData(CF_UNICODETEXT, memory)) memory = NULL;
+            CloseClipboard();
+        }
+    }
+    if (memory) GlobalFree(memory);
+    Free(text.buffer);
+}
+
+static LRESULT CALLBACK taskdialog_copy_hook(INT code, WPARAM wparam, LPARAM lparam)
+{
+    const MSG *msg = (const MSG *)lparam;
+    struct taskdialog_info *dialog_info;
+    HWND root;
+
+    if (code == MSGF_DIALOGBOX && msg->message == WM_KEYDOWN && msg->wParam == 'C' &&
+        (GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000) &&
+        (root = GetAncestor(msg->hwnd, GA_ROOT)) && root != msg->hwnd &&
+        (dialog_info = GetPropW(root, L"TaskDialogInfo")))
+    {
+        taskdialog_copy(dialog_info);
+        return TRUE;
+    }
+    return CallNextHookEx(NULL, code, wparam, lparam);
+}
+#endif
+
 static void taskdialog_init(struct taskdialog_info *dialog_info, HWND hwnd)
 {
     const TASKDIALOGCONFIG *taskconfig = dialog_info->taskconfig;
@@ -1325,6 +1536,9 @@ static void taskdialog_init(struct taskdialog_info *dialog_info, HWND hwnd)
     memset(dialog_info, 0, sizeof(*dialog_info));
     dialog_info->taskconfig = taskconfig;
     dialog_info->hwnd = hwnd;
+#ifdef __LIBERNT__
+    dialog_info->copy_hook = SetWindowsHookExW(WH_MSGFILTER, taskdialog_copy_hook, NULL, GetCurrentThreadId());
+#endif
     dialog_info->theme = OpenThemeData(hwnd, L"TaskDialog");
     dialog_info->font = CreateFontIndirectW(&ncm.lfMessageFont);
 
@@ -1383,6 +1597,10 @@ static BOOL CALLBACK takdialog_destroy_control(HWND hwnd, LPARAM lParam)
 static void taskdialog_destroy(struct taskdialog_info *dialog_info)
 {
     EnumChildWindows(dialog_info->hwnd, takdialog_destroy_control, 0);
+#ifdef __LIBERNT__
+    if (dialog_info->copy_hook) UnhookWindowsHookEx(dialog_info->copy_hook);
+    dialog_info->copy_hook = NULL;
+#endif
 
     if (dialog_info->taskconfig->dwFlags & TDF_CALLBACK_TIMER) KillTimer(dialog_info->hwnd, ID_TIMER);
     if (dialog_info->theme)

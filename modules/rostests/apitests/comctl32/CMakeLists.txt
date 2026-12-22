@@ -41,6 +41,7 @@ list(APPEND SOURCE
     StatusBarResize.c
     SysLinkIdealSize.c
     TaskDialogCloseButton.c
+    TaskDialogCopy.c
     TaskDialogExpando.c
     TaskDialogFont.c
     TaskDialogTitle.c
