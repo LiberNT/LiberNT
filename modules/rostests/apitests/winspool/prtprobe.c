@@ -29,7 +29,6 @@
 #endif
 
 #define PRTP_WAIT_MS     45000
-#define PRTP_POLL_MS     100
 
 static void
 prtp_line(const char* pszKey, const char* pszFmt, ...)
