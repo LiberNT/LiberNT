@@ -152,6 +152,7 @@ LbpCleanup(PBUS_DEVICE Device)
         LbpDisableInterface(&Device->SystemInterface);
         RtlFreeUnicodeString(&Device->SystemInterface);
     }
+    LbpFreeMessages(Device);
     if (Device->Resources)
         ExFreePoolWithTag(Device->Resources, BUS_TAG);
 }
@@ -217,7 +218,8 @@ LbpStart(PBUS_DEVICE Device, PIRP Irp)
         }
     }
     else if (!Device->Fdo && Device->Pci)
-        Status = LbpConfigurePci(Device, Stack->Parameters.StartDevice.AllocatedResources);
+        Status = LbpConfigurePci(Device, Stack->Parameters.StartDevice.AllocatedResources,
+                                 Stack->Parameters.StartDevice.AllocatedResourcesTranslated);
     else if (!Device->Fdo && Device->Node &&
              (Device->Node->Value.Kind == AmlProcessor || !wcscmp(Device->Hardware, L"ACPI0007")))
         Status = LbpRegister(Device, &GUID_DEVICE_PROCESSOR, &Device->Interface);
@@ -400,6 +402,7 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Resource;
     PIO_RESOURCE_REQUIREMENTS_LIST Resources;
     PIO_RESOURCE_DESCRIPTOR Request;
+    NTSTATUS Status;
     SIZE_T Size;
     ULONG Count, I;
 
@@ -455,6 +458,15 @@ LbpQueryResources(PBUS_DEVICE Device, BOOLEAN Requirements, PULONG_PTR Informati
             Request->u.Memory.Length = Resource->u.Memory.Length;
             Request->u.Memory.MinimumAddress = Resource->u.Memory.Start;
             Request->u.Memory.MaximumAddress.QuadPart = Resource->u.Memory.Start.QuadPart + Resource->u.Memory.Length - 1;
+        }
+    }
+    if (Device->Pci)
+    {
+        Status = LbpOfferMessages(Device, &Resources);
+        if (!NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(Resources, BUS_TAG);
+            return Status;
         }
     }
     *Information = (ULONG_PTR)Resources;
@@ -581,6 +593,9 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
                 (IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_ACPI_INTERFACE_STANDARD) ||
                  IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_ACPI_INTERFACE_STANDARD2)))
                 return LbpQueryAcpiInterface(Device, Stack);
+            if (Device->Pci &&
+                IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_MSIX_TABLE_CONFIG_INTERFACE))
+                return LbpQueryMessageTable(Device, Stack, LbpReference, LbpDereference);
             if (!IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_BUS_INTERFACE_STANDARD))
                 break;
             Interface = (PBUS_INTERFACE_STANDARD)Stack->Parameters.QueryInterface.Interface;
@@ -609,11 +624,22 @@ LbpPdo(PBUS_DEVICE Device, PIRP Irp, PIO_STACK_LOCATION Stack)
             if (Stack->Parameters.QueryDeviceRelations.Type == TargetDeviceRelation)
                 return LbpRelations(Device, Irp);
             break;
+        case IRP_MN_QUERY_PNP_DEVICE_STATE:
+            if (!Device->Pci)
+                break;
+            if (LbpMessagesChanged(Device))
+                *Information |= PNP_DEVICE_RESOURCE_REQUIREMENTS_CHANGED;
+            return STATUS_SUCCESS;
+        case IRP_MN_STOP_DEVICE:
+            KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
+            if (Device->Pci)
+                LbpStopMessages(Device);
+            KeReleaseMutex(&Device->Lock, FALSE);
+            return STATUS_SUCCESS;
         case IRP_MN_QUERY_REMOVE_DEVICE:
         case IRP_MN_CANCEL_REMOVE_DEVICE:
         case IRP_MN_QUERY_STOP_DEVICE:
         case IRP_MN_CANCEL_STOP_DEVICE:
-        case IRP_MN_STOP_DEVICE:
         case IRP_MN_SURPRISE_REMOVAL:
         case IRP_MN_DEVICE_USAGE_NOTIFICATION:
             return STATUS_SUCCESS;
@@ -650,6 +676,8 @@ LbpRemove(PBUS_DEVICE Device, PIRP Irp)
         {
             KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
             Device->Started = FALSE;
+            if (Device->Pci)
+                LbpStopMessages(Device);
             if (Device->Interface.Buffer)
                 LbpDisableInterface(&Device->Interface);
             KeReleaseMutex(&Device->Lock, FALSE);
@@ -730,8 +758,12 @@ LbpDispatch(PDEVICE_OBJECT Object, PIRP Irp)
             LbpPowerEvents(Stack->Parameters.Power.State.SystemState);
         if (!Forward && Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == DevicePowerState)
         {
+            if (Device->Pci && Stack->Parameters.Power.State.DeviceState != PowerDeviceD0)
+                LbpSaveMessages(Device);
             if (Device->Node && (Stack->Parameters.Power.State.DeviceState == PowerDeviceD0 || !LbpDebuggerPath(Device)))
                 Status = LbpSetPower(Device, Stack->Parameters.Power.State.DeviceState);
+            if (NT_SUCCESS(Status) && Device->Pci && Stack->Parameters.Power.State.DeviceState == PowerDeviceD0)
+                Status = LbpRestoreMessages(Device);
             if (NT_SUCCESS(Status))
                 PoSetPowerState(Object, DevicePowerState, Stack->Parameters.Power.State);
         }

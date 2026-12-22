@@ -126,6 +126,8 @@ LbpCreateChild(PBUS_DEVICE Bus, PBUS_DEVICE *Child)
     return STATUS_SUCCESS;
 }
 
+VOID LbpFindMessages(PBUS_DEVICE Device) { }
+NTSTATUS LbpStartMessages(PBUS_DEVICE Device, PCM_RESOURCE_LIST Raw, PCM_RESOURCE_LIST Translated) { return STATUS_SUCCESS; }
 AML_NODE *LbpFindFunction(AML_NODE *Root, ULONG Address) { return NULL; }
 BOOLEAN NTAPI LbpRoute(ULONG Segment, UCHAR Bus, UCHAR Device, UCHAR Function, UCHAR Pin, PULONG Gsi, PUCHAR Polarity, PUCHAR Trigger) { return FALSE; }
 

@@ -86,6 +86,10 @@ typedef INTERFACE *PUNICODE_STRING;
 #define LbpStopEvents(device) HOST_CHECK(0)
 #define LbpPowerEvents(state) HOST_CHECK(0)
 #define PoCallDriver(...) STATUS_NOT_SUPPORTED
+#define LbpFreeMessages(device) ((void)0)
+#define LbpStopMessages(device) HOST_CHECK((device)->Lock.OwnerThread == KeGetCurrentThread())
+#define LbpSaveMessages(device) ((void)0)
+#define LbpRestoreMessages(device) STATUS_SUCCESS
 
 static NTSTATUS
 IoAcquireRemoveLock(int *Lock, PIRP Irp)

@@ -41,6 +41,14 @@ typedef struct _BUS_CONTROLLER_INFO
     USHORT Gpe;
     BOOLEAN Locked;
 } BUS_CONTROLLER_INFO;
+typedef struct _BUS_MESSAGES
+{
+    USHORT Msi, Msix;
+    ULONG MsiCount, Entries, Bar, Offset, Active;
+    BOOLEAN Extended, Offered, SavedValid;
+    PVOID Routes, Table, Saved;
+    PULONG Numbers;
+} BUS_MESSAGES;
 typedef struct _BUS_HEAP
 {
     SINGLE_LIST_ENTRY Blocks;
@@ -70,6 +78,7 @@ struct _BUS_DEVICE
     PCI_COMMON_CONFIG PciConfig;
     WCHAR Hardware[48], Compatible[48], Instance[64];
     PCM_RESOURCE_LIST Resources;
+    BUS_MESSAGES Messages;
     BUS_BUTTON Button;
     PBUS_DEVICE FixedButton;
     KSPIN_LOCK NotifyLock;
@@ -93,7 +102,17 @@ NTSTATUS LbpRefreshAcpi(PBUS_DEVICE Bus);
 BOOLEAN NTAPI LbpRoute(ULONG Segment, UCHAR Bus, UCHAR Device, UCHAR Function, UCHAR Pin, PULONG Gsi, PUCHAR Polarity, PUCHAR Trigger);
 VOID LbpLocateDebugger(VOID);
 BOOLEAN LbpDebuggerPath(PBUS_DEVICE Device);
-NTSTATUS LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources);
+BOOLEAN LbpConfig(PBUS_DEVICE Device, ULONG Offset, PVOID Data, ULONG Size, BOOLEAN Write);
+NTSTATUS LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LIST Translated);
+VOID LbpFindMessages(PBUS_DEVICE Device);
+BOOLEAN LbpMessagesChanged(PBUS_DEVICE Device);
+NTSTATUS LbpOfferMessages(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST *Requirements);
+NTSTATUS LbpStartMessages(PBUS_DEVICE Device, PCM_RESOURCE_LIST Raw, PCM_RESOURCE_LIST Translated);
+VOID LbpStopMessages(PBUS_DEVICE Device);
+VOID LbpFreeMessages(PBUS_DEVICE Device);
+VOID LbpSaveMessages(PBUS_DEVICE Device);
+NTSTATUS LbpRestoreMessages(PBUS_DEVICE Device);
+NTSTATUS LbpQueryMessageTable(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack, PINTERFACE_REFERENCE Reference, PINTERFACE_DEREFERENCE Dereference);
 NTSTATUS LbpAcpiControl(PBUS_DEVICE Device, PIRP Irp);
 NTSTATUS LbpRegister(PBUS_DEVICE Device, const GUID *Class, PUNICODE_STRING Name);
 PCM_RESOURCE_LIST LbpResources(ULONG Count, INTERFACE_TYPE Type, ULONG BusNumber);

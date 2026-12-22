@@ -7,7 +7,7 @@
 
 #include "bus.h"
 
-static BOOLEAN
+BOOLEAN
 LbpConfig(PBUS_DEVICE Device, ULONG Offset, PVOID Data, ULONG Size, BOOLEAN Write)
 {
     ULONG Done;
@@ -247,7 +247,7 @@ LbpPciResources(PBUS_DEVICE Device)
 }
 
 NTSTATUS
-LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources)
+LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PCM_RESOURCE_LIST Translated)
 {
     USHORT Command, Enabled;
     ULONG Index;
@@ -268,13 +268,15 @@ LbpConfigurePci(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources)
                 Enabled |= PCI_ENABLE_MEMORY_SPACE;
             else if (Descriptor->Type == CmResourceTypePort)
                 Enabled |= PCI_ENABLE_IO_SPACE;
+            else if (Descriptor->Type == CmResourceTypeInterrupt && (Descriptor->Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
+                Enabled |= PCI_DISABLE_LEVEL_INTERRUPT | PCI_ENABLE_BUS_MASTER;
             else if (Descriptor->Type == CmResourceTypeInterrupt)
                 Enabled &= ~PCI_DISABLE_LEVEL_INTERRUPT;
         }
     }
     if (Enabled != Command && !LbpConfig(Device, FIELD_OFFSET(PCI_COMMON_CONFIG, Command), &Enabled, sizeof(Enabled), TRUE))
         return STATUS_DEVICE_CONFIGURATION_ERROR;
-    return STATUS_SUCCESS;
+    return LbpStartMessages(Device, Resources, Translated);
 }
 
 NTSTATUS
@@ -316,6 +318,7 @@ LbpDiscoverPci(PBUS_DEVICE Bus)
             Status = LbpPciResources(Child);
             if (!NT_SUCCESS(Status))
                 return Status;
+            LbpFindMessages(Child);
             if (!Function && !PCI_MULTIFUNCTION_DEVICE(&Header))
                 break;
         }

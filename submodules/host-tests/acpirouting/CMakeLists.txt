@@ -244,6 +244,7 @@ add_test(NAME acpi.cmos_region COMMAND acpi_regions)
 
 host_c_test(NAME acpi.dispatch_tables SOURCE t_dispatch_tables.c COMPONENT ntoskrnl)
 host_c_test(NAME acpi.pci_debugger SOURCE t_pci_debugger.c COMPONENT ntoskrnl)
+host_c_test(NAME acpi.pci_messages SOURCE t_pci_messages.c COMPONENT ntoskrnl)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bridge_bus.h SOURCE ${BUS_DIR}/eval.c FUNCTIONS LbpBridgeBus)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bridge_acpi.h SOURCE ${BUS_DIR}/acpi.c
