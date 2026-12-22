@@ -101,6 +101,7 @@ extern void func_ProgramFilesDir(void);
 extern void func_SHGetFolderPathToken(void);
 extern void func_SHSetFolderPath(void);
 extern void func_PIDL(void);
+extern void func_PreviousVersionsPage(void);
 extern void func_RealShellExecuteEx(void);
 extern void func_ScriptFiles(void);
 extern void func_RegItemDisplayName(void);
@@ -293,6 +294,7 @@ const struct test winetest_testlist[] =
     { "SHGetFolderPathToken", func_SHGetFolderPathToken },
     { "SHSetFolderPath", func_SHSetFolderPath },
     { "PIDL", func_PIDL },
+    { "PreviousVersionsPage", func_PreviousVersionsPage },
     { "RealShellExecuteEx", func_RealShellExecuteEx },
     { "ScriptFiles", func_ScriptFiles },
     { "RegItemDisplayName", func_RegItemDisplayName },

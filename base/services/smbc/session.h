@@ -27,6 +27,16 @@ typedef struct _SMBC_REFERRAL {
     ULONGLONG Until;
 } SMBC_REFERRAL, *PSMBC_REFERRAL;
 
+/* contents of a file (data.c) */
+typedef struct _SMBC_DATA SMBC_DATA, *PSMBC_DATA;
+
+/* the lease of a CREATE that nobody has taken the answer of yet */
+typedef struct _SMBC_LEASING {
+    struct _SMBC_LEASING *Next;
+    UCHAR Key[16];
+    ULONG State;
+} SMBC_LEASING, *PSMBC_LEASING;
+
 /* a file nobody has open here and the server keeps open (held.c) */
 typedef struct _SMBC_HELD {
     struct _SMBC_HELD *Next;
@@ -39,6 +49,7 @@ typedef struct _SMBC_HELD {
     SMB2_CREATE_RESULT Create;
     ULONGLONG CreatedAt;
     ULONGLONG Until;
+    PSMBC_DATA Data;
 } SMBC_HELD, *PSMBC_HELD;
 
 /* a folder a file was missing in (names.c) */
@@ -97,6 +108,10 @@ typedef struct _SMBC_SESSION {
     ULONGLONG UsedAt;
     PSMBC_HELD Held;
     ULONG HeldCount;
+    PSMBC_LEASING Leasings;
+    ULONGLONG HeardAt;              /* the last answer of the server */
+    LIST_ENTRY DataRecent;          /* the blocks of data.c, the one that was not used for the longest time first */
+    SIZE_T DataBytes;
     PSMBC_NAMES Names;
     ULONG NamesEpoch;
     PSMBC_REFERRAL Referrals;
@@ -128,6 +143,8 @@ typedef struct _SMBC_OPEN {
     SMB2_CREATE_PARAMS Params;
     BOOL Leased;
     UCHAR LeaseKey[16];
+    PSMBC_DATA Data;                /* only while it is leased */
+    BOOL Direct;                    /* the caller wants the data of the server */
     BOOL Locked;                    /* a byte range of it was locked: closing it is what unlocks */
     PSMBC_LOCK Locks;               /* under the lock of the tables */
 } SMBC_OPEN, *PSMBC_OPEN;
@@ -164,6 +181,7 @@ ULONG SmbcOpensSnapshot(const LUID *LogonId, PCWSTR Remote, WCHAR Drive, PSMBC_O
 PSMBC_OPEN SmbcOpenAcquire(ULONGLONG Id);
 VOID SmbcOpenRelease(PSMBC_OPEN Open);
 BOOL SmbcOpenRemove(PSMBC_OPEN Open);
+PSMBC_DATA SmbcOpensData(PSMBC_SESSION Session, const UCHAR *LeaseKey);
 VOID SmbcOpensUnlease(PSMBC_SESSION Session, const UCHAR *LeaseKey, PUINT32 TreeId);
 BOOL SmbcOpenReadLocked(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length);
 VOID SmbcOpenLocksFree(PSMBC_LOCK Locks);

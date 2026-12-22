@@ -15,6 +15,10 @@ struct smb2_oplock_or_lease_break_reply;
 
 #define SMBC_HELD_MAX       64
 #define SMBC_HELD_MS        10000
+#define SMBC_TRUST_MS       10000               /* a server that was silent for longer is asked again */
+#define SMBC_DATA_BLOCK     (32 * 1024)
+#define SMBC_DATA_MAX       (32 * 1024 * 1024)  /* of a session */
+#define SMBC_DATA_STREAM    (8 * 1024 * 1024)   /* of a longer file that is read from start to end nothing is kept */
 #define SMBC_NAMES_FOLDERS  16
 #define SMBC_NAMES_MS       10000
 #define SMBC_NAMES_MAX      (512 * 1024)
@@ -30,9 +34,20 @@ VOID SmbcLeaseBroken(struct smb2_context *Ctx, int Status, struct smb2_oplock_or
 BOOL SmbcHeldKeep(PSMBC_OPEN Open);
 BOOL SmbcHeldTake(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CREATE_PARAMS *Params, PSMBC_HELD Taken);
 VOID SmbcHeldYield(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, const SMB2_CREATE_PARAMS *Params);
+PSMBC_DATA SmbcHeldData(PSMBC_SESSION Session, const UCHAR *LeaseKey);
 VOID SmbcHeldCloseAll(PSMBC_SESSION Session);
 VOID SmbcHeldExpire(PSMBC_SESSION Session);
 VOID SmbcHeldForget(PSMBC_SESSION Session, const UINT32 *TreeId);
+
+/* held.c: whether the server would have been able to take a lease back */
+BOOL SmbcServerHeard(PSMBC_SESSION Session);
+
+/* data.c: the caller holds Session->Lock */
+PSMBC_DATA SmbcDataCreate(PSMBC_SESSION Session);
+PSMBC_DATA SmbcDataReference(PSMBC_DATA Data);
+VOID SmbcDataDrop(PSMBC_DATA *Link);
+BOOL SmbcDataServe(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length, PUCHAR Buffer, PULONG Returned);
+VOID SmbcDataKeep(PSMBC_OPEN Open, ULONGLONG Offset, const UCHAR *Bytes, ULONG Asked, ULONG Length);
 
 /* names.c: the caller holds Session->Lock */
 BOOL SmbcNamesMissing(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, ULONG Disposition);

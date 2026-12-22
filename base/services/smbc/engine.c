@@ -26,6 +26,7 @@
 
 #include "engine_core.h"
 #include "cache.h"
+#include "snapshot.h"
 #include "wait.h"
 #include "servers.h" /* the known-servers cache and the LLMNR resolver before the system resolver */
 #include "pipeline.h" /* INTEGRATION HOOK (lane F): the read-ahead window */
@@ -419,8 +420,7 @@ SmbcCloseOnServer(PSMBC_OPEN Open, DWORD TimeoutMs)
 typedef struct _SMBC_CREATE_CB {
     SMBC_CB Core;
     struct smb2_create_reply Reply;
-    UCHAR LeaseKey[16];
-    ULONG Lease;
+    SMBC_LEASING Lease;
     PUCHAR Link;                  /* the reparse data of the link that stopped the open */
     ULONG LinkCapacity, LinkLength;
     NTSTATUS LinkStatus;
@@ -435,7 +435,7 @@ SmbcCreateCallback(struct smb2_context *Ctx, int Status, void *CommandData, void
     if (Status == SMBC_STATUS_SUCCESS && CommandData != NULL)
     {
         Cb->Reply = *(const struct smb2_create_reply *)CommandData;
-        Cb->Lease = SmbcLeaseGranted(&Cb->Reply, Cb->LeaseKey);
+        Cb->Lease.State = SmbcLeaseGranted(&Cb->Reply, Cb->Lease.Key);
         Cb->Reply.create_context = NULL;
     }
     if (Status == (int)SMBC_STATUS_STOPPED_ON_SYMLINK && CommandData != NULL)
@@ -459,27 +459,32 @@ SmbcContextPut(PUCHAR Place, const char *Tag, const void *Data, ULONG DataLength
     return Place + SMBC_CONTEXT_BYTES(DataLength);
 }
 
-/* one CREATE; with a lease it names the file's key and asks for its data and its handle (MS-SMB2 2.2.13.2.8), and a
- * new file gets the caller's security descriptor (2.2.13.2.2) */
+/* one CREATE, of a previous version when Snapshot has its time (MS-SMB2 2.2.13.2.7); with a lease it names the file's key
+ * and asks for its data and its handle (2.2.13.2.8), and a new file gets the caller's security descriptor (2.2.13.2.2) */
 static NTSTATUS
 SmbcAskCreate(PSMBC_SESSION Session, struct smb2_create_request *Request, const void *Security, ULONG SecurityLength,
-              BOOL Lease, BOOL Dfs, SMBC_CREATE_CB *Cb, DWORD TimeoutMs)
+              const ULONGLONG *Snapshot, BOOL Lease, BOOL Dfs, SMBC_CREATE_CB *Cb, DWORD TimeoutMs)
 {
     struct { UCHAR Key[16]; ULONG State, Flags, Duration[2]; } Wanted = { { 0 } };
     PUCHAR Contexts = NULL, End;
+    PSMBC_LEASING *Link;
     struct smb2_pdu *Pdu;
+    NTSTATUS Status;
 
     C_ASSERT(sizeof(Wanted) == 32);
     RtlZeroMemory(&Cb->Core, sizeof(Cb->Core));
-    Cb->Lease = SMB2_LEASE_NONE;
-    if (SecurityLength != 0 || Lease)
+    Cb->Lease.State = SMB2_LEASE_NONE;
+    if (SecurityLength != 0 || Snapshot != NULL || Lease)
     {
-        End = Contexts = calloc(1, SMBC_CONTEXT_BYTES(SecurityLength) + SMBC_CONTEXT_BYTES(sizeof(Wanted)));
+        End = Contexts = calloc(1, SMBC_CONTEXT_BYTES(SecurityLength) + SMBC_CONTEXT_BYTES(sizeof(*Snapshot)) +
+                                   SMBC_CONTEXT_BYTES(sizeof(Wanted)));
         if (Contexts == NULL)
             return SMBC_STATUS_INSUFFICIENT_RESOURCES;
         if (SecurityLength != 0)
-            End = SmbcContextPut(End, "SecD", Security, SecurityLength, !Lease);
-        memcpy(Wanted.Key, Cb->LeaseKey, sizeof(Wanted.Key));
+            End = SmbcContextPut(End, "SecD", Security, SecurityLength, Snapshot == NULL && !Lease);
+        if (Snapshot != NULL)
+            End = SmbcContextPut(End, "TWrp", Snapshot, sizeof(*Snapshot), !Lease);
+        memcpy(Wanted.Key, Cb->Lease.Key, sizeof(Wanted.Key));
         Wanted.State = SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING;
         if (Lease)
             End = SmbcContextPut(End, "RqLs", &Wanted, sizeof(Wanted), TRUE);
@@ -493,12 +498,19 @@ SmbcAskCreate(PSMBC_SESSION Session, struct smb2_create_request *Request, const 
     free(Contexts);
     Request->create_context = NULL;
     Request->create_context_length = 0;
-    return SmbcConnectionCommand(Session, Pdu, &Cb->Core, TimeoutMs, TRUE);
+    /* the server may take the lease back before this thread sees that there is one */
+    Cb->Lease.Next = Session->Leasings;
+    Session->Leasings = &Cb->Lease;
+    Status = SmbcConnectionCommand(Session, Pdu, &Cb->Core, TimeoutMs, TRUE);
+    for (Link = &Session->Leasings; *Link != &Cb->Lease; Link = &(*Link)->Next)
+        assert(*Link != NULL);
+    *Link = Cb->Lease.Next;
+    return Status;
 }
 
 /* an open of the engine that needed no question */
 static NTSTATUS
-SmbcReopenHeld(PSMBC_SESSION Session, const SMB2_CREATE_PARAMS *Params, const SMBC_HELD *Held, PCWSTR Share, PCSTR Path,
+SmbcReopenHeld(PSMBC_SESSION Session, const SMB2_CREATE_PARAMS *Params, PSMBC_HELD Held, PCWSTR Share, PCSTR Path,
                DWORD TimeoutMs, PSMB2_CREATE_RESULT Result)
 {
     PSMBC_OPEN Open;
@@ -508,6 +520,7 @@ SmbcReopenHeld(PSMBC_SESSION Session, const SMB2_CREATE_PARAMS *Params, const SM
     Open = SmbcOpenInsert(Session, Held->FileId, Held->TreeId, Result, FALSE, Path, Share, (WCHAR)Params->Drive);
     if (Open == NULL)
     {
+        SmbcDataDrop(&Held->Data);
         SmbcCloseFile(Session, Held->TreeId, Held->FileId, TimeoutMs);
         return SMBC_STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -516,6 +529,9 @@ SmbcReopenHeld(PSMBC_SESSION Session, const SMB2_CREATE_PARAMS *Params, const SM
     Open->CreatedAt = Held->CreatedAt;
     memcpy(Open->LeaseKey, Held->LeaseKey, sizeof(Open->LeaseKey));
     Open->Leased = TRUE;
+    Open->Data = Held->Data != NULL || SmbcOpensMayChange(Session, Share, Path) ? Held->Data :
+                 SmbcHeldData(Session, Open->LeaseKey);
+    Open->Direct = (Params->CreateOptions & FILE_NO_INTERMEDIATE_BUFFERING) != 0;
     Result->Handle = Open->Id;
     SmbcOpenRelease(Open);
     return SMBC_STATUS_SUCCESS;
@@ -548,7 +564,7 @@ SmbcCreatePipe(PSMBC_SESSION Session, const SMB2_CREATE_PARAMS *Params, PCWSTR S
         Request.create_options = Params->CreateOptions;
         Request.name = Path;
         Cb.LinkStatus = SMBC_STATUS_INVALID_NETWORK_RESPONSE;
-        Status = SmbcAskCreate(Session, &Request, NULL, 0, FALSE, FALSE, &Cb, TimeoutMs);
+        Status = SmbcAskCreate(Session, &Request, NULL, 0, NULL, FALSE, FALSE, &Cb, TimeoutMs);
         if (Status == SMBC_STATUS_NETWORK_NAME_DELETED && Session->Generation == Generation)
             SmbcForgetTree(Session, TreeId);
         if (Status == SMBC_STATUS_SUCCESS && Session->Generation != Generation)
@@ -587,7 +603,9 @@ SmbcCreateFile(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, PSM
     SMBC_HELD Held;
     PSMBC_OPEN Open;
     UINT32 TreeId;
-    PSTR DfsName = NULL;
+    PSTR DfsName = NULL, Plain;
+    const ULONGLONG *Snapshot;
+    ULONGLONG Moment;
     NTSTATUS Status;
     BOOL Lease;
 
@@ -604,6 +622,10 @@ SmbcCreateFile(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, PSM
     Generation = Session->Generation;
     if (smb2_select_tree_id(Session->Ctx, TreeId) != 0)
         return SMBC_STATUS_INVALID_NETWORK_RESPONSE;
+    /* here the path keeps the moment, which tells the versions of a file from each other */
+    if (!SmbcSnapshotSplit(Path, &Plain, &Moment))
+        return SMBC_STATUS_INSUFFICIENT_RESOURCES;
+    Snapshot = Plain != NULL ? &Moment : NULL;
     RtlZeroMemory(&Request, sizeof(Request));
     Request.impersonation_level = Params->ImpersonationLevel;
     Request.desired_access = Params->DesiredAccess | FILE_READ_ATTRIBUTES;
@@ -611,30 +633,36 @@ SmbcCreateFile(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, PSM
     Request.share_access = Params->ShareAccess;
     Request.create_disposition = Params->CreateDisposition;
     Request.create_options = Params->CreateOptions;
-    Request.name = Path;
+    Request.name = Plain != NULL ? Plain : Path;
     if (SmbcTreeIsDfs(Session, TreeId))
     {
-        Request.name = DfsName = SmbcDfsName(Session, Share, Path);
+        Request.name = DfsName = SmbcDfsName(Session, Share, Request.name);
         if (DfsName == NULL)
+        {
+            free(Plain);
             return SMBC_STATUS_INSUFFICIENT_RESOURCES;
+        }
     }
     RtlZeroMemory(&Cb, sizeof(Cb));
     Cb.Link = Link;
     Cb.LinkCapacity = LinkCapacity;
     Cb.LinkStatus = SMBC_STATUS_INVALID_NETWORK_RESPONSE;
-    SmbcLeaseKey(Session, Share, Path, Cb.LeaseKey);
+    SmbcLeaseKey(Session, Share, Path, Cb.Lease.Key);
     Lease = SmbcLeaseWanted(Session, Params, Path);
-    Status = SmbcAskCreate(Session, &Request, Security, Upcall->Data.Length, Lease, DfsName != NULL, &Cb, TimeoutMs);
+    Status = SmbcAskCreate(Session, &Request, Security, Upcall->Data.Length, Snapshot, Lease, DfsName != NULL, &Cb,
+                           TimeoutMs);
     /* a file that was renamed while it is open still has the key of its old name (MS-SMB2 3.3.5.9.8) */
     if (Status == SMBC_STATUS_INVALID_PARAMETER && Lease && Session->Generation == Generation &&
         smb2_select_tree_id(Session->Ctx, TreeId) == 0)
-        Status = SmbcAskCreate(Session, &Request, Security, Upcall->Data.Length, FALSE, DfsName != NULL, &Cb, TimeoutMs);
+        Status = SmbcAskCreate(Session, &Request, Security, Upcall->Data.Length, Snapshot, FALSE, DfsName != NULL, &Cb,
+                               TimeoutMs);
     free(DfsName);
+    free(Plain);
     if (Status == SMBC_STATUS_NETWORK_NAME_DELETED && Session->Generation == Generation)
         SmbcForgetTree(Session, TreeId);
     if (Status == SMBC_STATUS_SUCCESS && Session->Generation != Generation)
         Status = SMBC_STATUS_CONNECTION_DISCONNECTED;
-    if (Status == SMBC_STATUS_OBJECT_NAME_NOT_FOUND && Session->Generation == Generation)
+    if (Status == SMBC_STATUS_OBJECT_NAME_NOT_FOUND && Session->Generation == Generation && Snapshot == NULL)
         SmbcNamesLearn(Session, TreeId, Share, Path, min(TimeoutMs, SMBC_LEARN_MS));
     if (Status == SMBC_STATUS_SUCCESS ? Cb.Reply.create_action != FILE_OPENED :
         Params->CreateDisposition != FILE_OPEN && Params->CreateDisposition != FILE_OVERWRITE)
@@ -667,9 +695,15 @@ SmbcCreateFile(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, PSM
         return SMBC_STATUS_INSUFFICIENT_RESOURCES;
     }
     Open->Params = *Params;
-    memcpy(Open->LeaseKey, Cb.LeaseKey, sizeof(Open->LeaseKey));
-    Open->Leased = (Cb.Lease & (SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING)) ==
+    memcpy(Open->LeaseKey, Cb.Lease.Key, sizeof(Open->LeaseKey));
+    Open->Leased = (Cb.Lease.State & (SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING)) ==
                    (SMB2_LEASE_READ_CACHING | SMB2_LEASE_HANDLE_CACHING);
+    Open->Direct = (Params->CreateOptions & FILE_NO_INTERMEDIATE_BUFFERING) != 0;
+    /* the file may have been opened by others here while the server made up its mind */
+    if (SmbcMayChange(Params))
+        SmbcHeldYield(Session, Share, Path, Params);
+    else if (Open->Leased && !Open->IsDirectory && !SmbcOpensMayChange(Session, Share, Path))
+        Open->Data = SmbcHeldData(Session, Open->LeaseKey);
     Result->Handle = Open->Id;
     SmbcOpenRelease(Open);
     return SMBC_STATUS_SUCCESS;
@@ -815,6 +849,7 @@ SmbcCloseOpen(ULONGLONG Handle, DWORD TimeoutMs)
             Open->Closing = TRUE;
             if (Open->Generation == Session->Generation && (Open->Pipe || !SmbcHeldKeep(Open)))
                 SmbcCloseOnServer(Open, TimeoutMs);
+            SmbcDataDrop(&Open->Data);
         }
         LeaveCriticalSection(&Session->Lock);
     }
@@ -859,6 +894,7 @@ SmbcOpensRevoke(const LUID *LogonId, WCHAR Drive)
                 Opens[i]->Generation == Session->Generation)
             {
                 SmbcReadAheadStop(Opens[i]);
+                SmbcDataDrop(&Opens[i]->Data);
                 Opens[i]->Closing = TRUE;
                 if (Opens[i]->Generation == Session->Generation)
                     SmbcCloseOnServer(Opens[i], SMB2_RDR_COMMAND_BUDGET_MS);
@@ -921,16 +957,67 @@ SmbcPipeRead(PSMBC_OPEN Open, ULONG Length, PUCHAR Buffer, PULONG Returned)
     return Status;
 }
 
+/* the caller holds the open and has selected it */
+static NTSTATUS
+SmbcAskRead(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length, PUCHAR Buffer, PULONG Returned, DWORD TimeoutMs)
+{
+    struct smb2_read_request Request;
+    struct smb2_read_reply Reply;
+    NTSTATUS Status;
+    SMBC_CB Cb;
+
+    *Returned = 0;
+    RtlZeroMemory(&Request, sizeof(Request));
+    Request.length = Length;
+    Request.offset = Offset;
+    Request.buf = Buffer;
+    memcpy(Request.file_id, Open->FileId, sizeof(Request.file_id));
+    RtlZeroMemory(&Cb, sizeof(Cb));
+    Cb.Copy = &Reply;
+    Cb.CopySize = sizeof(Reply);
+    Status = SmbcConnectionCommand(Open->Session,
+                                   smb2_cmd_read_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb), &Cb,
+                                   TimeoutMs, TRUE);
+    if (Status == SMBC_STATUS_SUCCESS)
+        *Returned = min(Reply.data_length, Length);
+    else if (Status == SMBC_STATUS_END_OF_FILE)
+        Status = SMBC_STATUS_SUCCESS;
+    if (Status == SMBC_STATUS_SUCCESS)
+        SmbcDataKeep(Open, Offset, Buffer, Length, *Returned);
+    return Status;
+}
+
+/* the whole blocks around a range whose data can be kept; FALSE when the server has not said what is in the range */
+static BOOL
+SmbcAskBlocks(PSMBC_OPEN Open, ULONGLONG Offset, ULONG Length, PUCHAR Buffer, PULONG Returned, DWORD TimeoutMs,
+              PNTSTATUS Status)
+{
+    ULONG Head = (ULONG)(Offset % SMBC_DATA_BLOCK), Size = (Head + Length + SMBC_DATA_BLOCK - 1) & ~(SMBC_DATA_BLOCK - 1);
+    PUCHAR Blocks;
+    ULONG Got;
+
+    if (Open->Data == NULL || Open->Direct || Length == 0 || Size == Length || Size > Open->Session->MaxReadSize)
+        return FALSE;
+    Blocks = malloc(Size);
+    if (Blocks == NULL)
+        return FALSE;
+    *Status = SmbcAskRead(Open, Offset - Head, Size, Blocks, &Got, TimeoutMs);
+    if (*Status == SMBC_STATUS_SUCCESS)
+    {
+        *Returned = Got > Head ? min(Got - Head, Length) : 0;
+        memcpy(Buffer, Blocks + Head, *Returned);
+    }
+    free(Blocks);
+    return *Status != (NTSTATUS)SMBC_STATUS_FILE_LOCK_CONFLICT;
+}
+
 NTSTATUS
 SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params, PUCHAR Buffer, ULONG Capacity,
                PULONG Returned)
 {
-    struct smb2_read_request Request;
-    struct smb2_read_reply Reply;
     DWORD TimeoutMs = SmbcCommandBudget(Upcall);
     ULONGLONG Start = GetTickCount64(), Spent;
     PSMBC_OPEN Open;
-    SMBC_CB Cb;
     NTSTATUS Status;
 
     *Returned = 0;
@@ -943,27 +1030,18 @@ SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params, PUCHA
         Status = SmbcPipeRead(Open, Params->Length, Buffer, Returned);
     else if (SmbcOpenReadLocked(Open, Params->ByteOffset.QuadPart, Params->Length))
         Status = SMBC_STATUS_FILE_LOCK_CONFLICT;
+    else if (SmbcDataServe(Open, Params->ByteOffset.QuadPart, Params->Length, Buffer, Returned))
+        SmbcReadAheadSeen(Open, Params->ByteOffset.QuadPart, Params->Length);
     else if (!Open->IsDirectory && Params->Length != 0 &&
         SmbcReadAheadServe(Open, Params->ByteOffset.QuadPart, Params->Length, Buffer, TimeoutMs))
         *Returned = Params->Length;
     else if ((Status = SmbcConnectionSelect(Open)) == SMBC_STATUS_SUCCESS)
     {
-        RtlZeroMemory(&Request, sizeof(Request));
-        Request.length = Params->Length;
-        Request.offset = Params->ByteOffset.QuadPart;
-        Request.buf = Buffer;
-        memcpy(Request.file_id, Open->FileId, sizeof(Request.file_id));
-        RtlZeroMemory(&Cb, sizeof(Cb));
-        Cb.Copy = &Reply;
-        Cb.CopySize = sizeof(Reply);
         Spent = GetTickCount64() - Start;
-        Status = SmbcConnectionCommand(Open->Session,
-                                       smb2_cmd_read_async(Open->Session->Ctx, &Request, SmbcConnectionCallback, &Cb),
-                                       &Cb, Spent < TimeoutMs ? TimeoutMs - (DWORD)Spent : 0, TRUE);
-        if (Status == SMBC_STATUS_SUCCESS)
-            *Returned = min(Reply.data_length, Params->Length);
-        else if (Status == SMBC_STATUS_END_OF_FILE)
-            Status = SMBC_STATUS_SUCCESS;
+        TimeoutMs = Spent < TimeoutMs ? TimeoutMs - (DWORD)Spent : 0;
+        if (!SmbcAskBlocks(Open, Params->ByteOffset.QuadPart, Params->Length, Buffer, Returned, TimeoutMs, &Status) &&
+            (Status = SmbcConnectionSelect(Open)) == SMBC_STATUS_SUCCESS)
+            Status = SmbcAskRead(Open, Params->ByteOffset.QuadPart, Params->Length, Buffer, Returned, TimeoutMs);
     }
     SmbcOpenLeave(Open);
     return Status;

@@ -358,7 +358,9 @@ list(APPEND SOURCE
     UncMoveFileExW.c
     UncNamedPipe.c
     UncReadDirectoryChangesW.c
+    UncOtherClient.c
     UncReadFile.c
+    UncPreviousVersions.c
     UncServerCopy.c
     UncSetFilePointerEx.c
     UncWriteFile.c

@@ -1,0 +1,42 @@
+/*
+ * PROJECT:     LiberNT Previous Versions Shell Extension
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English (United States) strings and dialogs
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDD_VERSIONS DIALOGEX 0, 0, 240, 205
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+CAPTION "Previous Versions"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    ICON "", IDC_ICON_OF_FILE, 8, 8, 21, 20
+    LTEXT "Previous versions come from the snapshots that the server keeps.", IDC_ABOUT, 40, 9, 192, 26
+    LTEXT "", IDC_LIST_LABEL, 8, 40, 224, 9
+    CONTROL "", IDC_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS | WS_BORDER | WS_TABSTOP, 8, 52, 224, 126
+    CTEXT "", IDC_NOTHING, 12, 78, 216, 26
+    PUSHBUTTON "&Open", IDC_OPEN, 74, 184, 50, 14, WS_DISABLED
+    PUSHBUTTON "&Copy...", IDC_COPY, 128, 184, 50, 14, WS_DISABLED
+    PUSHBUTTON "&Restore", IDC_RESTORE, 182, 184, 50, 14, WS_DISABLED
+END
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE "Previous Versions"
+    IDS_FILE_VERSIONS "&File versions:"
+    IDS_FOLDER_VERSIONS "&Folder versions:"
+    IDS_NAME "Name"
+    IDS_DATE "Date modified"
+    IDS_SEARCHING "Searching for previous versions..."
+    IDS_NONE "There are no previous versions available"
+    IDS_FAILED "The previous versions cannot be shown.%n%1"
+    IDS_ASK "Are you sure you want to restore the previous version of ""%1"" from %2?"
+    IDS_ASK_FILE "This will replace the current version of this file on the network and cannot be undone."
+    IDS_ASK_FOLDER "This will replace the current version of this folder on the network and cannot be undone. Files that were added since then stay."
+    IDS_RESTORE "&Restore"
+    IDS_RESTORED_FILE "The file has been successfully restored to the previous version."
+    IDS_RESTORED_FOLDER "The folder has been successfully restored to the previous version."
+    IDS_COPY_TO "Choose where to copy the previous version of ""%1"" to."
+END

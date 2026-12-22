@@ -384,6 +384,7 @@ set(COMPAT_RUNTIME_MODULES
     tdh
     thumbcache
     traffic
+    twext
     twinapi
     tzres
     ucrtbase

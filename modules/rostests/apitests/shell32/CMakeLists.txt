@@ -62,6 +62,7 @@ list(APPEND SOURCE
     PathMakeUniqueName.cpp
     PathProcessCommand.cpp
     PathResolve.cpp
+    PreviousVersionsPage.cpp
     PreviewHandler.cpp
     ProgramFilesDir.cpp
     QuickAccessPin.cpp

@@ -1303,6 +1303,8 @@ extern "C" {
 #endif
 HRESULT WINAPI GetProcessReference(IUnknown ** punk);
 void WINAPI SetProcessReference(IUnknown * punk);
+int WINAPI SHFormatDateTimeA(const FILETIME UNALIGNED *pft, DWORD *pdwFlags, LPSTR pszBuf, UINT cchBuf);
+int WINAPI SHFormatDateTimeW(const FILETIME UNALIGNED *pft, DWORD *pdwFlags, LPWSTR pszBuf, UINT cchBuf);
 int WINAPI SHAnsiToAnsi(PCSTR pszSrc, PSTR pszDst, int cchBuf);
 LRESULT WINAPI SHSendMessageBroadcastA(UINT uMsg, WPARAM wParam, LPARAM lParam);
 #ifdef __cplusplus
