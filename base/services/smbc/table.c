@@ -84,6 +84,7 @@ SmbcSessionRelease(PSMBC_SESSION Session)
     assert(Session->Leasings == NULL);
     assert(!Session->Restorer && !Session->LostBusy);
     SmbcLostForget(Session);
+    SmbcConnectionForget(Session);
     assert(Session->DataBytes == 0 && Session->DataRecent.Flink == &Session->DataRecent);
     assert(Session->OpenCount == 0);
     DeleteCriticalSection(&Session->Lock);
@@ -106,6 +107,7 @@ SmbcSessionCreate(PCWSTR Server, const LUID *LogonId)
     wcscpy(Session->Server, Server);
     Session->LogonId = *LogonId;
     Session->Wake = INVALID_SOCKET;
+    Session->Old = INVALID_SOCKET;
     Session->ReadAheads.Flink = Session->ReadAheads.Blink = &Session->ReadAheads;
     Session->DataRecent.Flink = Session->DataRecent.Blink = &Session->DataRecent;
     Session->References = 1;

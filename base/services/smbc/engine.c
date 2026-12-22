@@ -348,6 +348,7 @@ SmbcForgetTree(PSMBC_SESSION Session, UINT32 TreeId)
         }
 }
 
+#define SMBC_LATE_MS 5000            /* what a command gets when a connect took the time */
 #define SMBC_LEARN_MS 5000
 
 /* ---- CREATE (design section 16) ------------------------------------------------------------------ */
@@ -414,7 +415,9 @@ SmbcCloseOnServer(PSMBC_OPEN Open, DWORD TimeoutMs)
     assert(Open->Closing);
     if (!Open->Pipe)
     {
-        SmbcCloseFile(Open->Session, Open->TreeId, Open->FileId, TimeoutMs);
+        SmbcConnectionAwake(Open->Session, TimeoutMs);
+        if (Open->Generation == Open->Session->Generation)
+            SmbcCloseFile(Open->Session, Open->TreeId, Open->FileId, TimeoutMs);
         if (Open->Durable && Open->Generation != Open->Session->Generation)
             SmbcLostAdd(Open, TimeoutMs);
     }
@@ -1163,7 +1166,7 @@ SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params, PUCHA
         else if ((Status = SmbcConnectionSelect(Open)) == SMBC_STATUS_SUCCESS)
         {
             Spent = GetTickCount64() - Start;
-            TimeoutMs = Spent < TimeoutMs ? TimeoutMs - (DWORD)Spent : 0;
+            TimeoutMs = Spent + SMBC_LATE_MS < TimeoutMs ? TimeoutMs - (DWORD)Spent : SMBC_LATE_MS;
             if (!SmbcAskBlocks(Open, Params->ByteOffset.QuadPart, Params->Length, Buffer, Returned, TimeoutMs, &Status) &&
                 (Status = SmbcConnectionSelect(Open)) == SMBC_STATUS_SUCCESS)
                 Status = SmbcAskRead(Open, Params->ByteOffset.QuadPart, Params->Length, Buffer, Returned, TimeoutMs);

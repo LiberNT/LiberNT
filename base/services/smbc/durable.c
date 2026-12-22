@@ -11,8 +11,10 @@
 
 #define SMBC_KEPT_MS    60000       /* how long a server keeps the files of a client that is gone */
 #define SMBC_RETRY_MS   1000
+#define SMBC_NOTICE_MS  960000      /* a server that gets no answer has noticed the loss by then, and its minute is over */
+#define SMBC_LATE_MS    10000       /* between two attempts once a minute is over */
 
-static BOOL
+BOOL
 SmbcRestoredWait(PSMBC_SESSION Session, ULONGLONG Until)
 {
     ULONGLONG Now = GetTickCount64();
@@ -78,6 +80,15 @@ SmbcOpenRestore(PSMBC_OPEN Open, DWORD TimeoutMs)
     while (Open->Restoring)
         if (!SmbcRestoredWait(Session, Until))
             return SMBC_STATUS_IO_TIMEOUT;
+    if (Open->Generation == Session->Generation)
+    {
+        Status = SmbcConnectionAwake(Session, TimeoutMs);
+        if (Status != SMBC_STATUS_SUCCESS)
+            return Status;
+        while (Open->Restoring)
+            if (!SmbcRestoredWait(Session, Until))
+                return SMBC_STATUS_IO_TIMEOUT;
+    }
     if (Open->Closing)
         return SMBC_STATUS_FILE_CLOSED;
     if (Open->Generation == Session->Generation)
@@ -245,12 +256,25 @@ SmbcLostYield(PSMBC_SESSION Session, PCWSTR Share, PCSTR Path, DWORD TimeoutMs)
     }
 }
 
-/* ---- the server keeps the files for a minute, and their users may not come before it is over ---- */
+/* ---- the server keeps the files for a minute, and their users may not come before it is over ----
+ * The minute begins when the server notices the loss: at once, or with the first thing it has to say, which can be when the
+ * network is back after a long time. */
+
+BOOL
+SmbcLostAny(PSMBC_SESSION Session)
+{
+    PSMBC_OPEN Open = SmbcOpensStale(Session);
+
+    if (Open != NULL)
+        SmbcOpenRelease(Open);
+    return Open != NULL || Session->Lost != NULL;
+}
 
 static DWORD WINAPI
 SmbcRestoreThread(PVOID Context)
 {
     PSMBC_SESSION Session = Context;
+    ULONGLONG Now, Away;
     BOOL More = TRUE;
     PSMBC_OPEN Open;
     NTSTATUS Status;
@@ -274,13 +298,20 @@ SmbcRestoreThread(PVOID Context)
         /* a file that the server refused is not asked for again, and the others are */
         if (Status != SMBC_STATUS_SUCCESS && (Open == NULL || Open->Durable))
         {
-            More = SmbcLinkUnreachable(Status) && GetTickCount64() - Session->LostAt < SMBC_KEPT_MS;
+            Now = GetTickCount64();
+            assert(Now >= Session->LostAt);
+            Away = Now - Session->LostAt;
+            More = SmbcLinkUnreachable(Status) && Away < (Open != NULL ? SMBC_NOTICE_MS : SMBC_KEPT_MS);
+            /* a user who comes this late is not answered with an attempt of this thread */
+            if (Away >= SMBC_KEPT_MS)
+                Session->RetryAt = min(Session->RetryAt, Now + SMBC_RETRY_MS);
             if (More)
-                SmbcRestoredWait(Session, GetTickCount64() + SMBC_RETRY_MS);
+                SmbcRestoredWait(Session, Now + (Away < SMBC_KEPT_MS ? SMBC_RETRY_MS : SMBC_LATE_MS));
         }
         if (Open != NULL)
             SmbcOpenRelease(Open);
     }
+    SmbcConnectionForget(Session);
     Session->Restorer = FALSE;
     LeaveCriticalSection(&Session->Lock);
     SmbcSessionRelease(Session);
@@ -291,16 +322,10 @@ SmbcRestoreThread(PVOID Context)
 VOID
 SmbcRestoreLater(PSMBC_SESSION Session)
 {
-    PSMBC_OPEN Open;
     HANDLE Thread;
 
-    if (Session->Restorer || SmbcLinkStopping())
+    if (Session->Restorer || SmbcLinkStopping() || !SmbcLostAny(Session))
         return;
-    Open = SmbcOpensStale(Session);
-    if (Open == NULL && Session->Lost == NULL)
-        return;
-    if (Open != NULL)
-        SmbcOpenRelease(Open);
     Session->Restorer = TRUE;
     SmbcSessionReference(Session);
     SmbcWorkerEnter();
