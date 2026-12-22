@@ -958,6 +958,7 @@ QueryIpv6Suffixes(PCWSTR AdapterName, PWSTR List, DWORD Count)
 typedef struct _DNS_SERVER_LIST
 {
     SOCKADDR_INET *Addresses;
+    DWORD First;
     DWORD Count;
     DWORD Capacity;
 } DNS_SERVER_LIST, *PDNS_SERVER_LIST;
@@ -967,7 +968,7 @@ AddDnsServer(PDNS_SERVER_LIST List, const SOCKADDR_INET *Address)
 {
     DWORD Index;
 
-    for (Index = 0; Index < List->Count; Index++)
+    for (Index = List->First; Index < List->Count; Index++)
     {
         if (!memcmp(&List->Addresses[Index], Address, sizeof(*Address)))
             return ERROR_SUCCESS;
@@ -1013,6 +1014,7 @@ AppendAdapterDnsServers(PCWSTR AdapterName, USHORT Family, PDNS_SERVER_LIST List
     DWORD Index, Configured6 = 0;
     DNS_STATUS Status = ERROR_SUCCESS;
 
+    List->First = List->Count;
     if (Family != AF_INET6)
         Status = WalkInterfaceKeys(Tcpip4InterfacesPath, AdapterName, AppendIpv4DnsServers, &Servers4);
     if ((Status == ERROR_SUCCESS || Status == ERROR_FILE_NOT_FOUND) && Family != AF_INET)
@@ -1046,38 +1048,33 @@ AppendAdapterDnsServers(PCWSTR AdapterName, USHORT Family, PDNS_SERVER_LIST List
 }
 
 static DNS_STATUS
-AppendAllDnsServers(PCWSTR InterfacesPath, PCWSTR SkipPath, USHORT Family, PDNS_SERVER_LIST List)
+AppendAllDnsServers(USHORT Family, PDNS_SERVER_LIST List)
 {
-    DNS_STATUS Status = ERROR_SUCCESS;
-    HKEY InterfacesKey, SkipKey = NULL, Key;
+    const ULONG Flags = GAA_FLAG_SKIP_UNICAST | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
+                        GAA_FLAG_SKIP_DNS_SERVER | GAA_FLAG_SKIP_FRIENDLY_NAME;
+    PIP_ADAPTER_ADDRESSES Adapters = NULL, Adapter;
+    ULONG Size = 16384, Error;
     WCHAR Name[64];
-    DWORD Index, Length;
-    LSTATUS Error;
+    DNS_STATUS Status = ERROR_SUCCESS;
 
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, InterfacesPath, 0, KEY_READ, &InterfacesKey) != ERROR_SUCCESS)
-        return ERROR_SUCCESS;
-    if (SkipPath && RegOpenKeyExW(HKEY_LOCAL_MACHINE, SkipPath, 0, KEY_READ, &SkipKey) != ERROR_SUCCESS)
-        SkipKey = NULL;
-
-    for (Index = 0; Status == ERROR_SUCCESS; Index++)
+    do
     {
-        Length = ARRAYSIZE(Name);
-        Error = RegEnumKeyExW(InterfacesKey, Index, Name, &Length, NULL, NULL, NULL, NULL);
-        if (Error == ERROR_MORE_DATA)
-            continue;
-        if (Error != ERROR_SUCCESS)
-            break;
-        if (SkipKey && RegOpenKeyExW(SkipKey, Name, 0, KEY_READ, &Key) == ERROR_SUCCESS)
-        {
-            RegCloseKey(Key);
-            continue;
-        }
-        Status = AppendAdapterDnsServers(Name, Family, List);
-    }
+        HeapFree(GetProcessHeap(), 0, Adapters);
+        Adapters = HeapAlloc(GetProcessHeap(), 0, Size);
+        if (!Adapters)
+            return ERROR_NOT_ENOUGH_MEMORY;
+        Error = GetAdaptersAddresses(AF_UNSPEC, Flags, NULL, Adapters, &Size);
+    } while (Error == ERROR_BUFFER_OVERFLOW);
 
-    if (SkipKey)
-        RegCloseKey(SkipKey);
-    RegCloseKey(InterfacesKey);
+    for (Adapter = Error ? NULL : Adapters; Adapter && Status == ERROR_SUCCESS; Adapter = Adapter->Next)
+    {
+        if (Adapter->OperStatus == IfOperStatusUp && Adapter->IfType != IF_TYPE_SOFTWARE_LOOPBACK &&
+            MultiByteToWideChar(CP_ACP, 0, Adapter->AdapterName, -1, Name, ARRAYSIZE(Name)))
+        {
+            Status = AppendAdapterDnsServers(Name, Family, List);
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, Adapters);
     return Status;
 }
 
@@ -1092,15 +1089,9 @@ QueryDnsServerAddrArray(PCWSTR AdapterName, USHORT Family, PDNS_ADDR_ARRAY Outpu
         return ERROR_INVALID_PARAMETER;
 
     if (AdapterName && *AdapterName)
-    {
         Status = AppendAdapterDnsServers(AdapterName, Family, &List);
-    }
     else
-    {
-        Status = AppendAllDnsServers(Tcpip4InterfacesPath, NULL, Family, &List);
-        if (Status == ERROR_SUCCESS)
-            Status = AppendAllDnsServers(Tcpip6InterfacesPath, Tcpip4InterfacesPath, Family, &List);
-    }
+        Status = AppendAllDnsServers(Family, &List);
 
     Required = FIELD_OFFSET(DNS_ADDR_ARRAY, AddrArray[List.Count]);
     if (Status == ERROR_SUCCESS && (!Output || *OutputLength < Required))

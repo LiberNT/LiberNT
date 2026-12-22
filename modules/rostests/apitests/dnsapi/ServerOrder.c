@@ -23,6 +23,15 @@ typedef struct _SERVERS
 } SERVERS;
 
 static
+BOOL
+IsConnected(
+    _In_ const IP_ADAPTER_ADDRESSES *Adapter)
+{
+    return Adapter->OperStatus == IfOperStatusUp && Adapter->IfType != IF_TYPE_SOFTWARE_LOOPBACK &&
+           Adapter->IfType != IF_TYPE_TUNNEL;
+}
+
+static
 PIP_ADAPTER_ADDRESSES
 FindAdapter(
     _In_ PIP_ADAPTER_ADDRESSES List,
@@ -107,9 +116,10 @@ static
 VOID
 TraceServers(
     _In_ PCSTR Label,
+    _In_ PCSTR List,
     _In_ const SERVERS *Servers)
 {
-    WCHAR Text[INET6_ADDRSTRLEN];
+    WCHAR Line[MAX_SERVERS * (INET6_ADDRSTRLEN + 1) + 1] = L"", Text[INET6_ADDRSTRLEN];
     ULONG Index;
 
     for (Index = 0; Index < Servers->Count; Index++)
@@ -121,9 +131,11 @@ TraceServers(
                                                      : (PVOID)&Address->Ipv4.sin_addr,
                       Text, ARRAYSIZE(Text)))
         {
-            trace("%s: %ls\n", Label, Text);
+            wcscat(Line, L" ");
+            wcscat(Line, Text);
         }
     }
+    trace("%s, %s:%ls\n", Label, List, Line);
 }
 
 static
@@ -170,22 +182,18 @@ static
 VOID
 CheckGlobal(
     _In_ PCSTR Label,
-    _In_ PIP_ADAPTER_ADDRESSES List,
-    _In_ const SERVERS *Own)
+    _In_ PIP_ADAPTER_ADDRESSES List)
 {
     static union { DNS_ADDR_ARRAY Array; BYTE Bytes[8192]; } Buffer;
     PIP_ADAPTER_ADDRESSES Adapter;
-    SERVERS Global = { 0 }, All = { 0 };
-    DWORD Size = sizeof(Buffer), Index, First;
+    SERVERS Global = { 0 }, Expected = { 0 };
+    DWORD Size = sizeof(Buffer), Index;
     DNS_STATUS Status;
 
     for (Adapter = List; Adapter; Adapter = Adapter->Next)
     {
-        if (Adapter->OperStatus == IfOperStatusUp && Adapter->IfType != IF_TYPE_SOFTWARE_LOOPBACK &&
-            Adapter->IfType != IF_TYPE_TUNNEL)
-        {
-            AddAdapterServers(Adapter, &All);
-        }
+        if (IsConnected(Adapter))
+            AddAdapterServers(Adapter, &Expected);
     }
 
     Status = DnsQueryConfig(DnsConfigDnsServersUnspec, 0, NULL, NULL, &Buffer, &Size);
@@ -194,16 +202,11 @@ CheckGlobal(
         return;
     for (Index = 0; Index < Buffer.Array.AddrCount; Index++)
         AddServer(&Global, Buffer.Array.AddrArray[Index].MaxSa);
-    TraceServers(Label, &Global);
-    ok(Global.Count == All.Count, "%s: %lu servers in all, the adapters have %lu\n", Label, Global.Count, All.Count);
-
-    for (First = 0; First < Global.Count && !IsSameServer(&Global.Address[First], &Own->Address[0]); First++);
-    ok(First + Own->Count <= Global.Count, "%s: servers of the adapter are missing\n", Label);
-    for (Index = 0; Index < Own->Count && First + Index < Global.Count; Index++)
-    {
-        ok(IsSameServer(&Global.Address[First + Index], &Own->Address[Index]), "%s: server %lu differs\n",
-           Label, Index);
-    }
+    TraceServers(Label, "expected", &Expected);
+    TraceServers(Label, "actual", &Global);
+    ok(Global.Count == Expected.Count, "%s: %lu servers in all, expected %lu\n", Label, Global.Count, Expected.Count);
+    for (Index = 0; Index < min(Global.Count, Expected.Count); Index++)
+        ok(IsSameServer(&Global.Address[Index], &Expected.Address[Index]), "%s: server %lu differs\n", Label, Index);
 }
 
 static
@@ -223,8 +226,8 @@ TestOrder(
     if (!Adapter)
         return;
     AddAdapterServers(Adapter, &Own);
-    TraceServers("adapter", &Own);
-    TraceServers("from DHCPv6", &Dhcp);
+    TraceServers("IPv4 set", "adapter", &Own);
+    TraceServers("IPv4 set", "DHCPv6", &Dhcp);
     for (Index = 0; Index < Dhcp.Count; Index++)
     {
         ok(Index < Own.Count && IsSameServer(&Own.Address[Index], &Dhcp.Address[Index]),
@@ -237,7 +240,7 @@ TestOrder(
         for (Other = 0; Other < Dhcp.Count; Other++)
             ok(!IsSameServer(&Own.Address[Index], &Dhcp.Address[Other]), "server %lu is there twice\n", Other);
     }
-    CheckGlobal("IPv4 set", List, &Own);
+    CheckGlobal("IPv4 set", List);
     if (Own.Count == 1)
         skip("Neither DHCPv6 nor a router supplies a DNS server\n");
 
@@ -251,7 +254,67 @@ TestOrder(
     ok(Own.Count == 2, "both set: %lu servers\n", Own.Count);
     ok(IsServer(&Own, 0, L"2001:db8::1"), "both set: the IPv6 server is not first\n");
     ok(IsServer(&Own, 1, L"192.0.2.1"), "both set: the IPv4 server is not second\n");
-    CheckGlobal("both set", List, &Own);
+    CheckGlobal("both set", List);
+}
+
+static
+VOID
+TestTwoAdapters(
+    _In_ PIP_ADAPTER_ADDRESSES List,
+    _In_ const NET_LUID *Luid,
+    _In_ const GUID *Interface)
+{
+    static const struct
+    {
+        PCSTR Label;
+        PCWSTR First4, First6, Second4, Second6;
+    } Tests[] =
+    {
+        { "two adapters", L"192.0.2.1", L"2001:db8::1", L"192.0.2.2", L"2001:db8::2" },
+        { "same IPv4 server", L"192.0.2.1,192.0.2.3", L"2001:db8::1", L"192.0.2.2,192.0.2.1", L"2001:db8::2" },
+        { "same IPv6 server", L"192.0.2.1", L"2001:db8::1,2001:db8::3", L"192.0.2.2", L"2001:db8::2,2001:db8::1" },
+        { "same servers", L"192.0.2.1", L"2001:db8::1", L"192.0.2.1", L"2001:db8::1" },
+    };
+    DNS_INTERFACE_SETTINGS Old4 = { DNS_INTERFACE_SETTINGS_VERSION1 }, Old6 = { DNS_INTERFACE_SETTINGS_VERSION1 };
+    PIP_ADAPTER_ADDRESSES Adapter;
+    GUID Second;
+    ULONG Index;
+
+    if (!FindAdapter(List, Luid))
+        return;
+    for (Adapter = List; Adapter; Adapter = Adapter->Next)
+    {
+        if (IsConnected(Adapter) && Adapter->Luid.Value != Luid->Value)
+            break;
+    }
+    if (!Adapter || ConvertInterfaceLuidToGuid(&Adapter->Luid, &Second))
+    {
+        skip("Needs two connected adapters\n");
+        return;
+    }
+
+    Old4.Flags = DNS_SETTING_NAMESERVER;
+    Old6.Flags = DNS_SETTING_NAMESERVER | DNS_SETTING_IPV6;
+    if (!GetInterfaceDnsSettings(Second, &Old4) && !GetInterfaceDnsSettings(Second, &Old6))
+    {
+        for (Index = 0; Index < ARRAYSIZE(Tests); Index++)
+        {
+            ok_long(SetServers(Interface, 0, Tests[Index].First4), ERROR_SUCCESS);
+            ok_long(SetServers(Interface, DNS_SETTING_IPV6, Tests[Index].First6), ERROR_SUCCESS);
+            ok_long(SetServers(&Second, 0, Tests[Index].Second4), ERROR_SUCCESS);
+            ok_long(SetServers(&Second, DNS_SETTING_IPV6, Tests[Index].Second6), ERROR_SUCCESS);
+            if (FindAdapter(List, Luid))
+                CheckGlobal(Tests[Index].Label, List);
+        }
+        ok_long(SetServers(&Second, 0, Old4.NameServer), ERROR_SUCCESS);
+        ok_long(SetServers(&Second, DNS_SETTING_IPV6, Old6.NameServer), ERROR_SUCCESS);
+    }
+    else
+    {
+        ok(FALSE, "Reading the servers of the second adapter failed\n");
+    }
+    FreeInterfaceDnsSettings(&Old4);
+    FreeInterfaceDnsSettings(&Old6);
 }
 
 START_TEST(ServerOrder)
@@ -298,7 +361,10 @@ START_TEST(ServerOrder)
             ok(!Error, "setting the servers returned %lu\n", Error);
 
         if (Changed4 && Changed6)
+        {
             TestOrder(List, &Luid, &Interface);
+            TestTwoAdapters(List, &Luid, &Interface);
+        }
         if (Changed4)
             ok_long(SetServers(&Interface, 0, Old4.NameServer), ERROR_SUCCESS);
         if (Changed6)
