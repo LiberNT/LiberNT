@@ -78,6 +78,10 @@ else()
 endif()
 set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/expm1f.c
     PROPERTIES COMPILE_DEFINITIONS "EXPM1F_NARROW_ONLY_LIMIT=${expm1f_narrow_only_limit}")
+if(NOT ARCH STREQUAL "i386")
+    set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/expm1.c
+        PROPERTIES COMPILE_DEFINITIONS "EXPM1_EXP_REPORT_LIMIT=-7.44034606813273060652e+02") # log(1.5 * 2^-1074)
+endif()
 if(ARCH STREQUAL "amd64")
     target_sources(ucrtbase PRIVATE
         amd64/fabs.c
