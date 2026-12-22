@@ -18,10 +18,6 @@
 #include <devpkey.h>
 
 #define TEST_ENUMERATOR L"LntInfReuse"
-#define TEST_INSTANCE   L"0001"
-#define TEST_DEVICE_ID  L"SWD\\" TEST_ENUMERATOR L"\\" TEST_INSTANCE
-
-static const WCHAR HardwareIds[] = L"LNTINFREUSE1\0";
 
 typedef struct _CREATE_RESULT
 {
@@ -89,57 +85,85 @@ DeletePackage(PCWSTR Dir, ULONG Number)
 }
 
 static VOID
-CheckInfPath(PCWSTR Expected)
+GetDeviceId(ULONG Number, PWSTR DeviceId, SIZE_T Count)
+{
+    swprintf(DeviceId, Count, L"SWD\\" TEST_ENUMERATOR L"\\%04lu", Number);
+}
+
+static VOID
+CheckInfPath(ULONG Number, PCWSTR Expected, PCWSTR Installed)
 {
     SP_DEVINFO_DATA Data = { sizeof(Data) };
-    WCHAR InfPath[MAX_PATH] = L"";
+    WCHAR InfPath[MAX_PATH] = L"", DeviceId[MAX_DEVICE_ID_LEN];
     DEVPROPTYPE Type = DEVPROP_TYPE_EMPTY;
     ULONG Size = sizeof(InfPath);
+    LSTATUS Status = ERROR_KEY_DOES_NOT_EXIST;
     DEVINST DevInst;
     CONFIGRET Result;
     HDEVINFO Set;
     BOOL Success;
+    HKEY Key;
 
+    GetDeviceId(Number, DeviceId, RTL_NUMBER_OF(DeviceId));
     Set = SetupDiCreateDeviceInfoList(NULL, NULL);
     ok(Set != INVALID_HANDLE_VALUE, "No device list: 0x%lx\n", GetLastError());
     if (Set != INVALID_HANDLE_VALUE)
     {
-        Success = SetupDiOpenDeviceInfoW(Set, TEST_DEVICE_ID, NULL, 0, &Data) &&
+        Success = SetupDiOpenDeviceInfoW(Set, DeviceId, NULL, 0, &Data) &&
                   SetupDiGetDevicePropertyW(Set, &Data, &DEVPKEY_Device_DriverInfPath, &Type,
                                             (PBYTE)InfPath, sizeof(InfPath), NULL, 0);
         ok(Success && Type == DEVPROP_TYPE_STRING, "Error 0x%lx, type 0x%lx\n", GetLastError(), Type);
-        ok(!_wcsicmp(InfPath, Expected), "The device records '%ls', not '%ls'\n", InfPath, Expected);
+        ok(!_wcsicmp(InfPath, Expected), "Device %lu records '%ls', not '%ls'\n", Number, InfPath, Expected);
+
+        ZeroMemory(InfPath, sizeof(InfPath));
+        Size = sizeof(InfPath) - sizeof(WCHAR);
+        Key = SetupDiOpenDevRegKey(Set, &Data, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_QUERY_VALUE);
+        if (Key != INVALID_HANDLE_VALUE)
+        {
+            Status = RegQueryValueExW(Key, L"InfPath", NULL, NULL, (PBYTE)InfPath, &Size);
+            RegCloseKey(Key);
+        }
+        ok(Status == ERROR_SUCCESS, "No InfPath value: %ld\n", Status);
+        /* FIXME: LiberNT keeps the property in this value, so a forced removal changes both */
+        todo_if(is_reactos() && _wcsicmp(Expected, Installed))
+        ok(!_wcsicmp(InfPath, Installed), "The driver key of device %lu has '%ls', not '%ls'\n", Number, InfPath, Installed);
         SetupDiDestroyDeviceInfoList(Set);
     }
 
     InfPath[0] = UNICODE_NULL;
+    Size = sizeof(InfPath);
     Type = DEVPROP_TYPE_EMPTY;
-    Result = CM_Locate_DevNodeW(&DevInst, (DEVINSTID_W)TEST_DEVICE_ID, CM_LOCATE_DEVNODE_PHANTOM);
+    Result = CM_Locate_DevNodeW(&DevInst, DeviceId, CM_LOCATE_DEVNODE_PHANTOM);
     if (Result == CR_SUCCESS)
         Result = CM_Get_DevNode_PropertyW(DevInst, &DEVPKEY_Device_DriverInfPath, &Type, (PBYTE)InfPath, &Size, 0);
     ok(Result == CR_SUCCESS && Type == DEVPROP_TYPE_STRING, "Result 0x%lx, type 0x%lx\n", Result, Type);
-    ok(!_wcsicmp(InfPath, Expected), "The device node records '%ls', not '%ls'\n", InfPath, Expected);
+    ok(!_wcsicmp(InfPath, Expected), "Device node %lu records '%ls', not '%ls'\n", Number, InfPath, Expected);
 }
 
 static VOID
-UninstallDevice(VOID)
+UninstallDevice(ULONG Number)
 {
+    WCHAR DeviceId[MAX_DEVICE_ID_LEN];
     DEVINST DevInst;
 
-    if (CM_Locate_DevNodeW(&DevInst, (DEVINSTID_W)TEST_DEVICE_ID, CM_LOCATE_DEVNODE_PHANTOM) == CR_SUCCESS)
+    GetDeviceId(Number, DeviceId, RTL_NUMBER_OF(DeviceId));
+    if (CM_Locate_DevNodeW(&DevInst, DeviceId, CM_LOCATE_DEVNODE_PHANTOM) == CR_SUCCESS)
         CM_Uninstall_DevNode(DevInst, 0);
 }
 
 static HSWDEVICE
-InstallDevice(PCWSTR Inf)
+InstallDevice(ULONG Number, PCWSTR Inf)
 {
+    WCHAR Instance[8], HardwareIds[24] = { 0 };
     SW_DEVICE_CREATE_INFO Info = { sizeof(Info) };
     CREATE_RESULT Created;
     HSWDEVICE Device = NULL;
     BOOL Reboot, Success;
     HRESULT hr;
 
-    Info.pszInstanceId = TEST_INSTANCE;
+    swprintf(Instance, RTL_NUMBER_OF(Instance), L"%04lu", Number);
+    swprintf(HardwareIds, RTL_NUMBER_OF(HardwareIds) - 1, L"LNTINFREUSE%lu", Number);
+    Info.pszInstanceId = Instance;
     Info.pszzHardwareIds = HardwareIds;
     Info.CapabilityFlags = SWDeviceCapabilitiesSilentInstall | SWDeviceCapabilitiesNoDisplayInUI;
     Info.pszDeviceDescription = L"LiberNT INF name test";
@@ -174,17 +198,29 @@ InstallDevice(PCWSTR Inf)
     return Device;
 }
 
-static VOID
-TestUnusedPackage(PCWSTR Inf)
+static BOOL
+Publish(PCWSTR Inf, PWSTR Name)
 {
     WCHAR Published[MAX_PATH];
-    PWSTR Name = NULL;
+    PWSTR FileName = NULL;
+
+    if (!SetupCopyOEMInfW(Inf, NULL, SPOST_PATH, 0, Published, RTL_NUMBER_OF(Published), NULL, &FileName))
+        return FALSE;
+    wcscpy(Name, FileName);
+    return TRUE;
+}
+
+static VOID
+TestUnusedPackage(PCWSTR Inf, PCWSTR ReusedName)
+{
+    WCHAR Name[MAX_PATH];
     BOOL Success;
 
-    Success = SetupCopyOEMInfW(Inf, NULL, SPOST_PATH, 0, Published, RTL_NUMBER_OF(Published), NULL, &Name);
+    Success = Publish(Inf, Name);
     ok(Success, "The package was not published: 0x%lx\n", GetLastError());
     if (!Success)
         return;
+    ok(!_wcsicmp(Name, ReusedName), "The package is %ls, not %ls\n", Name, ReusedName);
 
     Success = SetupUninstallOEMInfW(Name, 0, NULL);
     ok(Success, "Removing %ls, the INF of no device, failed: 0x%lx\n", Name, GetLastError());
@@ -193,66 +229,107 @@ TestUnusedPackage(PCWSTR Inf)
 }
 
 static VOID
+TestFailedRemoval(PCWSTR Name)
+{
+    WCHAR Path[MAX_PATH], Removed[MAX_PATH];
+    HANDLE File;
+
+    GetWindowsDirectoryW(Path, RTL_NUMBER_OF(Path));
+    wcscat(Path, L"\\inf\\");
+    wcscat(Path, Name);
+    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "%ls was not opened: %lu\n", Path, GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+
+    SetLastError(0xdeadbeef);
+    ok(!SetupUninstallOEMInfW(Name, SUOI_FORCEDELETE, NULL), "An open INF was removed\n");
+    ok(GetLastError() == ERROR_SHARING_VIOLATION, "Error 0x%lx\n", GetLastError());
+    CloseHandle(File);
+    ok(GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES, "%ls is gone\n", Path);
+
+    wcscpy(Removed, Name);
+    wcscpy(wcsrchr(Removed, L'.'), L".---");
+    CheckInfPath(1, Removed, Name);
+}
+
+static VOID
 TestForcedRemoval(PCWSTR First, PCWSTR Second, BOOL Present)
 {
-    WCHAR Published[MAX_PATH], Removed[MAX_PATH];
+    WCHAR Name[MAX_PATH], Removed[MAX_PATH];
     HSWDEVICE Device;
-    PWSTR Name = NULL;
 
-    if (!SetupCopyOEMInfW(First, NULL, SPOST_PATH, 0, Published, RTL_NUMBER_OF(Published), NULL, &Name))
+    if (!Publish(First, Name))
     {
         skip("The first package cannot be published: 0x%lx\n", GetLastError());
         return;
     }
 
-    Device = InstallDevice(First);
+    Device = InstallDevice(1, First);
     if (!Device)
     {
         SetupUninstallOEMInfW(Name, SUOI_FORCEDELETE, NULL);
-        UninstallDevice();
+        UninstallDevice(1);
         return;
     }
     if (!Present)
         SwDeviceClose(Device);
 
-    CheckInfPath(Name);
+    CheckInfPath(1, Name, Name);
     SetLastError(0xdeadbeef);
     ok(!SetupUninstallOEMInfW(Name, 0, NULL), "The INF of a device was removed\n");
     ok(GetLastError() == ERROR_INF_IN_USE_BY_DEVICES, "Error 0x%lx\n", GetLastError());
-    CheckInfPath(Name);
+    CheckInfPath(1, Name, Name);
+    TestFailedRemoval(Name);
 
     ok(SetupUninstallOEMInfW(Name, SUOI_FORCEDELETE, NULL), "Error 0x%lx\n", GetLastError());
     wcscpy(Removed, Name);
     wcscpy(wcsrchr(Removed, L'.'), L".---");
-    CheckInfPath(Removed);
+    CheckInfPath(1, Removed, Name);
 
-    TestUnusedPackage(Second);
-    TestUnusedPackage(First);
-    CheckInfPath(Removed);
+    TestUnusedPackage(Second, Name);
+    TestUnusedPackage(First, Name);
+    CheckInfPath(1, Removed, Name);
 
     if (Present)
         SwDeviceClose(Device);
-    UninstallDevice();
+    UninstallDevice(1);
 }
 
 START_TEST(PublishedInfReuse)
 {
-    WCHAR Dir[MAX_PATH], First[MAX_PATH], Second[MAX_PATH];
+    WCHAR Dir[MAX_PATH], First[MAX_PATH], Second[MAX_PATH], Control[MAX_PATH], ControlName[MAX_PATH];
+    HSWDEVICE ControlDevice = NULL;
     BOOL Success;
 
-    UninstallDevice();
+    UninstallDevice(1);
+    UninstallDevice(3);
     GetTempPathW(RTL_NUMBER_OF(Dir), Dir);
     wcscat(Dir, L"lntreuse");
     CreateDirectoryW(Dir, NULL);
-    Success = WritePackage(Dir, 1, First) && WritePackage(Dir, 2, Second);
+    Success = WritePackage(Dir, 1, First) && WritePackage(Dir, 2, Second) && WritePackage(Dir, 3, Control);
     ok(Success, "Writing the packages failed: %lu\n", GetLastError());
+    if (Success && !Publish(Control, ControlName))
+    {
+        skip("The control package cannot be published: 0x%lx\n", GetLastError());
+        Success = FALSE;
+    }
     if (Success)
     {
-        TestForcedRemoval(First, Second, FALSE);
-        TestForcedRemoval(First, Second, TRUE);
+        ControlDevice = InstallDevice(3, Control);
+        if (ControlDevice)
+        {
+            TestForcedRemoval(First, Second, FALSE);
+            TestForcedRemoval(First, Second, TRUE);
+            CheckInfPath(3, ControlName, ControlName);
+            SwDeviceClose(ControlDevice);
+        }
+        UninstallDevice(3);
+        ok(SetupUninstallOEMInfW(ControlName, 0, NULL), "Removing the control package failed: 0x%lx\n", GetLastError());
     }
 
     DeletePackage(Dir, 1);
     DeletePackage(Dir, 2);
+    DeletePackage(Dir, 3);
     RemoveDirectoryW(Dir);
 }

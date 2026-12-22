@@ -1235,7 +1235,7 @@ BOOL WINAPI SetupUninstallOEMInfW( PCWSTR inf_file, DWORD flags, PVOID reserved 
     static const WCHAR infW[] = {'\\','i','n','f','\\',0};
     WCHAR target[MAX_PATH];
     PCWSTR digits;
-    DWORD attributes;
+    DWORD attributes, error;
     UINT length;
 
     TRACE("%s, 0x%08x, %p\n", debugstr_w(inf_file), flags, reserved);
@@ -1284,12 +1284,17 @@ BOOL WINAPI SetupUninstallOEMInfW( PCWSTR inf_file, DWORD flags, PVOID reserved 
         return FALSE;
     }
 
+    /* The name is free for another package from the deletion on */
+    if ((flags & SUOI_FORCEDELETE) && (error = SETUPAPI_DetachInf(inf_file)) != ERROR_SUCCESS)
+    {
+        SetLastError(error);
+        return FALSE;
+    }
+
     SETUPAPI_DeleteDriverDatabasePackage(inf_file);
     SETUPAPI_DeleteDriverStorePackage(target);
     if (!DeleteFileW(target))
         return FALSE;
-    if (flags & SUOI_FORCEDELETE)
-        SETUPAPI_ForgetInf(inf_file);
     SetLastError(ERROR_SUCCESS);
     return TRUE;
 }

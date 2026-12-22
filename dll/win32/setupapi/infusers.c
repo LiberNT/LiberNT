@@ -25,16 +25,22 @@ DriverKeyRecordsInf(
     return !_wcsicmp(InfPath, InfFileName);
 }
 
-/* Returns whether a device, present or not, records the INF; Replacement, when given, takes the place of the name */
-static BOOL
-FindInfUsers(
-    _In_ PCWSTR InfFileName,
-    _In_opt_ PCWSTR Replacement)
+static LSTATUS
+RecordInf(
+    _In_ HKEY DriverKey,
+    _In_ PCWSTR InfFileName)
+{
+    return RegSetValueExW(DriverKey, REGSTR_VAL_INFPATH, 0, REG_SZ, (const BYTE *)InfFileName,
+                          (wcslen(InfFileName) + 1) * sizeof(WCHAR));
+}
+
+BOOL
+SETUPAPI_IsInfInUse(
+    IN PCWSTR InfFileName)
 {
     SP_DEVINFO_DATA DeviceInfoData;
     HDEVINFO DeviceInfoSet;
-    BOOL Found = FALSE;
-    LSTATUS Error;
+    BOOL InUse = FALSE;
     HKEY DriverKey;
     DWORD Index;
 
@@ -43,57 +49,67 @@ FindInfUsers(
         return FALSE;
 
     DeviceInfoData.cbSize = sizeof(DeviceInfoData);
-    for (Index = 0;
-         (Replacement || !Found) && SetupDiEnumDeviceInfo(DeviceInfoSet, Index, &DeviceInfoData);
-         Index++)
+    for (Index = 0; !InUse && SetupDiEnumDeviceInfo(DeviceInfoSet, Index, &DeviceInfoData); Index++)
     {
-        DriverKey = SetupDiOpenDevRegKey(DeviceInfoSet, &DeviceInfoData, DICS_FLAG_GLOBAL, 0, DIREG_DRV,
-                                         Replacement ? KEY_QUERY_VALUE | KEY_SET_VALUE : KEY_QUERY_VALUE);
+        DriverKey = SetupDiOpenDevRegKey(DeviceInfoSet, &DeviceInfoData, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_QUERY_VALUE);
         if (DriverKey == INVALID_HANDLE_VALUE)
             continue;
 
-        if (DriverKeyRecordsInf(DriverKey, InfFileName))
-        {
-            Found = TRUE;
-            if (Replacement)
-            {
-                Error = RegSetValueExW(DriverKey, REGSTR_VAL_INFPATH, 0, REG_SZ, (const BYTE *)Replacement,
-                                       (wcslen(Replacement) + 1) * sizeof(WCHAR));
-                if (Error != ERROR_SUCCESS)
-                    ERR("A device still records the removed %s: %ld\n", debugstr_w(InfFileName), Error);
-            }
-        }
+        InUse = DriverKeyRecordsInf(DriverKey, InfFileName);
         RegCloseKey(DriverKey);
     }
 
     SetupDiDestroyDeviceInfoList(DeviceInfoSet);
-    return Found;
+    return InUse;
 }
 
-BOOL
-SETUPAPI_IsInfInUse(
+/*
+ * Makes every device of an INF stop recording its name, which another package can get once the INF is deleted.
+ * An error leaves the devices already changed as they are; the INF is not to be deleted then.
+ */
+DWORD
+SETUPAPI_DetachInf(
     IN PCWSTR InfFileName)
 {
-    return FindInfUsers(InfFileName, NULL);
-}
-
-/* The name of a removed INF can be given to another package, so no device may go on recording it */
-VOID
-SETUPAPI_ForgetInf(
-    IN PCWSTR InfFileName)
-{
-    WCHAR Replacement[MAX_PATH];
+    WCHAR Removed[MAX_PATH];
+    SP_DEVINFO_DATA DeviceInfoData;
+    HDEVINFO DeviceInfoSet;
+    DWORD Error = ERROR_SUCCESS, Index;
     PWSTR Extension;
+    HKEY DriverKey;
 
-    if (wcslen(InfFileName) >= ARRAY_SIZE(Replacement))
-        return;
-
-    wcscpy(Replacement, InfFileName);
-    Extension = wcsrchr(Replacement, L'.');
-    if (!Extension || wcslen(Extension) != wcslen(L".---"))
-        return;
-
+    if (wcslen(InfFileName) >= ARRAY_SIZE(Removed))
+        return ERROR_INVALID_NAME;
+    wcscpy(Removed, InfFileName);
+    Extension = wcsrchr(Removed, L'.');
+    ASSERT(Extension && wcslen(Extension) == wcslen(L".---"));
     wcscpy(Extension, L".---");
-    /* FIXME: The InfPath value of the driver key changes too, only the device property should */
-    FindInfUsers(InfFileName, Replacement);
+
+    DeviceInfoSet = SetupDiGetClassDevsW(NULL, NULL, NULL, DIGCF_ALLCLASSES);
+    if (DeviceInfoSet == INVALID_HANDLE_VALUE)
+        return GetLastError();
+
+    DeviceInfoData.cbSize = sizeof(DeviceInfoData);
+    for (Index = 0;
+         Error == ERROR_SUCCESS && SetupDiEnumDeviceInfo(DeviceInfoSet, Index, &DeviceInfoData);
+         Index++)
+    {
+        DriverKey = SetupDiOpenDevRegKey(DeviceInfoSet, &DeviceInfoData, DICS_FLAG_GLOBAL, 0, DIREG_DRV,
+                                         KEY_QUERY_VALUE | KEY_SET_VALUE);
+        if (DriverKey == INVALID_HANDLE_VALUE)
+        {
+            Error = GetLastError();
+            if (Error == ERROR_KEY_DOES_NOT_EXIST)
+                Error = ERROR_SUCCESS;
+            continue;
+        }
+
+        /* FIXME: The InfPath value of the driver key changes too, only the device property should */
+        if (DriverKeyRecordsInf(DriverKey, InfFileName))
+            Error = RecordInf(DriverKey, Removed);
+        RegCloseKey(DriverKey);
+    }
+
+    SetupDiDestroyDeviceInfoList(DeviceInfoSet);
+    return Error;
 }

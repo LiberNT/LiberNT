@@ -455,8 +455,8 @@ BOOL
 SETUPAPI_IsInfInUse(
     IN PCWSTR InfFileName);
 
-VOID
-SETUPAPI_ForgetInf(
+DWORD
+SETUPAPI_DetachInf(
     IN PCWSTR InfFileName);
 
 VOID
