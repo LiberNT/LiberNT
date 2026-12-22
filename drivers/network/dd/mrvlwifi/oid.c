@@ -86,6 +86,7 @@ NDIS_OID MrvlSupportedOids[] =
     OID_DOT11_DISCONNECT_REQUEST,
     OID_DOT11_PRIVACY_EXEMPTION_LIST,
     OID_DOT11_RESET_REQUEST,
+    OID_DOT11_POWER_MGMT_REQUEST,
 };
 
 ULONG MrvlSupportedOidCount = sizeof(MrvlSupportedOids) / sizeof(MrvlSupportedOids[0]);
@@ -303,6 +304,8 @@ MrvlOidQuery(
             return MrvlOidQueryBuffer(Request, &Adapter->RadioOn, sizeof(Adapter->RadioOn));
         case OID_DOT11_AUTO_CONFIG_ENABLED:
             return MrvlOidQueryUlong(Request, Adapter->AutoConfigEnabled);
+        case OID_DOT11_POWER_MGMT_REQUEST:
+            return MrvlOidQueryUlong(Request, Adapter->PowerSavingLevel);
         case OID_DOT11_PERMANENT_ADDRESS:
             return MrvlOidQueryBuffer(Request, Adapter->PermanentAddress, MRVL_ADDRESS_LENGTH);
         case OID_DOT11_CURRENT_ADDRESS:
@@ -626,6 +629,21 @@ MrvlOidSet(
             Adapter->AutoConfigEnabled = *(PULONG)Buffer;
             Request->DATA.SET_INFORMATION.BytesRead = sizeof(ULONG);
             return NDIS_STATUS_SUCCESS;
+        case OID_DOT11_POWER_MGMT_REQUEST:
+        {
+            NDIS_STATUS Status;
+
+            if (Length < sizeof(ULONG))
+            {
+                return MrvlOidSetInvalidLength(Request, sizeof(ULONG));
+            }
+            Status = MrvlPsSetLevel(Adapter, *(PULONG)Buffer);
+            if (Status == NDIS_STATUS_SUCCESS)
+            {
+                Request->DATA.SET_INFORMATION.BytesRead = sizeof(ULONG);
+            }
+            return Status;
+        }
         case OID_DOT11_DESIRED_SSID_LIST:
         {
             PDOT11_SSID_LIST List = Buffer;
@@ -913,6 +931,7 @@ MrvlOidResetRequest(
         Adapter->DefaultKeyId = 0;
         Adapter->AutoConfigEnabled = DOT11_PHY_AUTO_CONFIG_ENABLED_FLAG | DOT11_MAC_AUTO_CONFIG_ENABLED_FLAG;
         NdisReleaseSpinLock(&Adapter->Lock);
+        (VOID)MrvlPsSetLevel(Adapter, DOT11_POWER_SAVING_NO_POWER_SAVING);
     }
 
     Confirm->uStatusType = DOT11_STATUS_RESET_CONFIRM;

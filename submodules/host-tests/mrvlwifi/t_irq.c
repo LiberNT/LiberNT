@@ -54,6 +54,7 @@ typedef struct { int Signaled; } KEVENT;
 
 #include "fwdl.h"
 #include "port.h"
+#include "ps.h"
 #include "mrvlwifi_irq_defs.h"
 
 typedef struct _MRVL_SDIO
@@ -77,6 +78,7 @@ typedef struct _MRVL_ADAPTER
     LONG64 TxErrCount;
     struct { ULONG Buffered; } Reorder;
     volatile LONG ReorderPending;
+    volatile LONG PsState;
 } MRVL_ADAPTER, *PMRVL_ADAPTER;
 
 /* Every card and bus operation appends one letter, so each test checks the order the driver used. */
@@ -118,6 +120,9 @@ static VOID MrvlIoWake(PMRVL_ADAPTER A) { KeSetEvent(&A->ServiceWake, IO_NO_INCR
 static ULONGLONG KeQueryInterruptTime(void) { return 0; }
 static VOID MrvlReorderExpire(PVOID R, ULONGLONG Now) { (void)R; (void)Now; CHECK(0); }
 static VOID MrvlIoReorderUpdated(PMRVL_ADAPTER A) { (void)A; CHECK(0); }
+static VOID MrvlPsInterrupted(PMRVL_ADAPTER A) { (void)A; }
+static BOOLEAN MrvlPsCardAwake(PMRVL_ADAPTER A) { (void)A; return TRUE; }
+static NTSTATUS MrvlPsServiceLocked(PMRVL_ADAPTER A, BOOLEAN SendPending, ULONGLONG Now) { (void)A; (void)SendPending; (void)Now; return STATUS_SUCCESS; }
 static VOID MrvlIoIndicateRx(PMRVL_ADAPTER A) { (void)A; Note('i'); }
 static VOID MrvlIoProcessEvents(PMRVL_ADAPTER A) { (void)A; Note('e'); }
 static NDIS_STATUS MrvlIoSendOne(PMRVL_ADAPTER A, PNET_BUFFER Nb) { (void)A; (void)Nb; Note('s'); return NDIS_STATUS_SUCCESS; }

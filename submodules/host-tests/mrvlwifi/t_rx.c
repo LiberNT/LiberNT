@@ -20,6 +20,8 @@ static KIRQL KeGetCurrentIrql(void) { return 0; }
 #include "cmd.h"
 #include "port.h"
 
+#define MRVL_CMD_LOCK_HELD(_Adapter) ((void)(_Adapter), 1)
+
 typedef struct _MRVL_SDIO
 {
     int Unused;
@@ -157,6 +159,13 @@ static VOID MrvlIoHandleEvent(PMRVL_ADAPTER Adapter, const UCHAR *Packet, ULONG 
     (void)Length;
     CHECK(Packet[2] == MRVL_SDIO_TYPE_EVENT);
     EventCount++;
+}
+
+static BOOLEAN MrvlPsHandleResponse(PMRVL_ADAPTER Adapter, const UCHAR *Packet, ULONG Length)
+{
+    (void)Adapter; (void)Length;
+    CHECK(Packet[2] == MRVL_SDIO_TYPE_CMD);
+    return FALSE;
 }
 
 #include "mrvlwifi_rx_port.h"

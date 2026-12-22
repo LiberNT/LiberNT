@@ -30,6 +30,7 @@
 #define MRVL_CMD_VERSION_EXT            0x0097
 #define MRVL_CMD_FUNC_INIT              0x00A9
 #define MRVL_CMD_11N_CFG                0x00CD
+#define MRVL_CMD_802_11_PS_MODE_ENH     0x00E4
 
 #define MRVL_CMD_MAX_BODY \
     (MRVL_FW_UPLD_SIZE - MRVL_SDIO_HDR_LEN - MRVL_HOSTCMD_HDR_LEN)

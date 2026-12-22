@@ -205,6 +205,7 @@ MrvlMiniportHaltEx(
     InterlockedExchange(&Adapter->Halting, 1);
     KeReleaseSpinLock(&Adapter->WorkItemLock, OldIrql);
     KeWaitForSingleObject(&Adapter->WorkItemsDrainedEvent, Executive, KernelMode, FALSE, NULL);
+    (VOID)MrvlPsSetLevel(Adapter, DOT11_POWER_SAVING_NO_POWER_SAVING);
     MrvlIoStop(Adapter);
     MrvlIoFailQueuedSends(Adapter, NDIS_STATUS_FAILURE);
     MrvlIoResetReorder(Adapter);

@@ -119,10 +119,10 @@ MrvlCmdExchangeTimeout(
     ULONG Waited;
     ULONG RespBodyLength;
     BOOLEAN Got = FALSE;
-    USHORT Sequence;
+    USHORT Sequence = 0;
     USHORT Result;
     const UCHAR *RespBody;
-    PCSTR Step = "build";
+    PCSTR Step = "wake";
     NTSTATUS Status;
 
     ASSERT(Adapter != NULL);
@@ -135,10 +135,16 @@ MrvlCmdExchangeTimeout(
 
     KeWaitForSingleObject(&Adapter->CmdLock, Executive, KernelMode, FALSE, NULL);
 
-    Adapter->CmdSequence = (Adapter->CmdSequence + 1) & MRVL_CMD_SEQ_MASK;
-    Sequence = Adapter->CmdSequence;
-    ASSERT((Sequence & ~MRVL_CMD_SEQ_MASK) == 0);
-    Status = MrvlCmdBuild(Adapter->CmdBuffer, MRVL_CMD_WIRE_MAX, CmdId, Sequence, Body, BodyLength, &WireLength);
+    Status = MrvlPsWakeLocked(Adapter, TimeoutMs);
+    if (NT_SUCCESS(Status))
+    {
+        ASSERT(Adapter->PsState == MRVL_PS_AWAKE);
+        Adapter->CmdSequence = (Adapter->CmdSequence + 1) & MRVL_CMD_SEQ_MASK;
+        Sequence = Adapter->CmdSequence;
+        ASSERT((Sequence & ~MRVL_CMD_SEQ_MASK) == 0);
+        Step = "build";
+        Status = MrvlCmdBuild(Adapter->CmdBuffer, MRVL_CMD_WIRE_MAX, CmdId, Sequence, Body, BodyLength, &WireLength);
+    }
     if (NT_SUCCESS(Status))
     {
         Step = "write command";
@@ -190,6 +196,10 @@ MrvlCmdExchangeTimeout(
         }
     }
 
+    if (Adapter->PsState == MRVL_PS_PRE_SLEEP)
+    {
+        MrvlIoWake(Adapter);
+    }
     KeReleaseMutex(&Adapter->CmdLock, FALSE);
     MrvlIoIndicateRx(Adapter);
     return Status;

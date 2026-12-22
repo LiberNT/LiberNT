@@ -38,6 +38,7 @@ static LONG KeReleaseMutex(KMUTEX *M, BOOLEAN Wait) { (void)Wait; CHECK(M->Held 
 #include "fwdl.h"
 #include "cmd.h"
 #include "port.h"
+#include "ps.h"
 #include "mrvlwifi_chip_defs.h"
 
 typedef struct _MRVL_ADAPTER
@@ -56,6 +57,7 @@ typedef struct _MRVL_ADAPTER
     ULONG FwCapInfo;
     ULONG Dot11nDevCap;
     UCHAR DevMcsSupport;
+    volatile LONG PsState;
 } MRVL_ADAPTER, *PMRVL_ADAPTER;
 
 /* Scripted card: the response to the last written command shows up on the given drain, built from that command. */
@@ -109,6 +111,8 @@ static NTSTATUS MrvlIoDrain(PMRVL_ADAPTER A, PBOOLEAN Got)
     return STATUS_SUCCESS;
 }
 static VOID MrvlIoIndicateRx(PMRVL_ADAPTER A) { CHECK(A->CmdLock.Held == 0); IndicateRxCalls++; }
+static NTSTATUS MrvlPsWakeLocked(PMRVL_ADAPTER A, ULONG TimeoutMs) { (void)TimeoutMs; CHECK(A->CmdLock.Held == 1); return STATUS_SUCCESS; }
+static VOID MrvlIoWake(PMRVL_ADAPTER A) { (void)A; CHECK(0); }
 
 #include "mrvlwifi_chip_cmd.h"
 #include "mrvlwifi_chip_port.h"

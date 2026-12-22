@@ -119,6 +119,7 @@ extern const MRVL_SDIO_OPS MrvlSdioOps;
 #include "key.h"
 #include "frame.h"
 #include "reorder.h"
+#include "ps.h"
 
 typedef struct _MRVL_RX_BUF
 {
@@ -176,6 +177,9 @@ typedef struct _MRVL_ADAPTER
     volatile LONG EventFlags;
     MRVL_REORDER Reorder;
     volatile LONG ReorderPending;
+    volatile LONG PsState;
+    ULONGLONG PsWakeStart;
+    ULONG PowerSavingLevel;
     MRVL_BA_REQUEST PendingAddba[MRVL_BA_PENDING_MAX];
     ULONG PendingAddbaCount;
     UCHAR PendingDelba;
@@ -298,6 +302,41 @@ MRVL_REORDER_RELEASE MrvlIoDiscardRx;
 VOID
 MrvlIoResetReorder(
     _Inout_ PMRVL_ADAPTER Adapter);
+
+BOOLEAN
+MrvlPsCardAwake(
+    _In_ PMRVL_ADAPTER Adapter);
+
+VOID
+MrvlPsInterrupted(
+    _Inout_ PMRVL_ADAPTER Adapter);
+
+VOID
+MrvlPsHandleEvent(
+    _Inout_ PMRVL_ADAPTER Adapter,
+    _In_ ULONG EventId);
+
+BOOLEAN
+MrvlPsHandleResponse(
+    _Inout_ PMRVL_ADAPTER Adapter,
+    _In_reads_bytes_(Length) const UCHAR *Packet,
+    _In_ ULONG Length);
+
+NTSTATUS
+MrvlPsServiceLocked(
+    _Inout_ PMRVL_ADAPTER Adapter,
+    _In_ BOOLEAN SendPending,
+    _In_ ULONGLONG Now);
+
+NTSTATUS
+MrvlPsWakeLocked(
+    _Inout_ PMRVL_ADAPTER Adapter,
+    _In_ ULONG TimeoutMs);
+
+NDIS_STATUS
+MrvlPsSetLevel(
+    _Inout_ PMRVL_ADAPTER Adapter,
+    _In_ ULONG Level);
 
 NDIS_STATUS
 MrvlConnectRequest(

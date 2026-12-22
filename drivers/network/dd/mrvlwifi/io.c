@@ -195,6 +195,10 @@ MrvlIoHandleEvent(
             MrvlIoHandleBlockAckEvent(Adapter, EventId, Packet + MRVL_EVENT_HDR_LEN,
                                       (ULONG)(Packet[0] | (Packet[1] << 8)) - MRVL_EVENT_HDR_LEN);
             break;
+        case MRVL_EVENT_PS_SLEEP:
+        case MRVL_EVENT_PS_AWAKE:
+            MrvlPsHandleEvent(Adapter, EventId);
+            break;
         default:
             DPRINT("MRVL: event 0x%lx ignored\n", EventId);
             break;
@@ -501,6 +505,32 @@ MrvlIoReadAggr(
     return Status;
 }
 
+static
+VOID
+MrvlIoHandleControl(
+    _Inout_ PMRVL_ADAPTER Adapter,
+    _In_ ULONG Length,
+    _Inout_ PBOOLEAN GotResponse)
+{
+    ASSERT(MRVL_CMD_LOCK_HELD(Adapter));
+
+    switch (Adapter->RespBuffer[2])
+    {
+        case MRVL_SDIO_TYPE_CMD:
+            if (!MrvlPsHandleResponse(Adapter, Adapter->RespBuffer, Length))
+            {
+                *GotResponse = TRUE;
+            }
+            break;
+        case MRVL_SDIO_TYPE_EVENT:
+            MrvlIoHandleEvent(Adapter, Adapter->RespBuffer, Length);
+            break;
+        default:
+            DPRINT1("MRVL: control port packet of type %u dropped\n", Adapter->RespBuffer[2]);
+            break;
+    }
+}
+
 NTSTATUS
 MrvlIoDrain(
     _Inout_ PMRVL_ADAPTER Adapter,
@@ -543,18 +573,7 @@ MrvlIoDrain(
             {
                 return Status;
             }
-            switch (Adapter->RespBuffer[2])
-            {
-                case MRVL_SDIO_TYPE_CMD:
-                    *GotResponse = TRUE;
-                    break;
-                case MRVL_SDIO_TYPE_EVENT:
-                    MrvlIoHandleEvent(Adapter, Adapter->RespBuffer, Length);
-                    break;
-                default:
-                    DPRINT1("MRVL: control port packet of type %u dropped\n", Adapter->RespBuffer[2]);
-                    break;
-            }
+            MrvlIoHandleControl(Adapter, Length, GotResponse);
         }
         else
         {
@@ -880,6 +899,20 @@ MrvlIoQueueSend(
     MrvlIoWake(Adapter);
 }
 
+static
+BOOLEAN
+MrvlIoSendPending(
+    _Inout_ PMRVL_ADAPTER Adapter)
+{
+    BOOLEAN Pending;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&Adapter->TxLock, &OldIrql);
+    Pending = !IsListEmpty(&Adapter->TxQueue);
+    KeReleaseSpinLock(&Adapter->TxLock, OldIrql);
+    return Pending;
+}
+
 VOID
 MrvlIoFailQueuedSends(
     _Inout_ PMRVL_ADAPTER Adapter,
@@ -903,9 +936,18 @@ MrvlIoServiceOnce(
     BOOLEAN Interrupted;
     NTSTATUS Status;
 
-    Interrupted = InterlockedExchange(&Adapter->CardInterruptPending, 0) != 0;
     KeWaitForSingleObject(&Adapter->CmdLock, Executive, KernelMode, FALSE, NULL);
-    Status = MrvlIoDrain(Adapter, &Got);
+    Interrupted = InterlockedExchange(&Adapter->CardInterruptPending, 0) != 0;
+    if (Interrupted)
+    {
+        MrvlPsInterrupted(Adapter);
+    }
+    Status = STATUS_SUCCESS;
+    Got = FALSE;
+    if (Interrupted || MrvlPsCardAwake(Adapter))
+    {
+        Status = MrvlIoDrain(Adapter, &Got);
+    }
     if (Interrupted)
     {
         MrvlSdioAcknowledgeInterrupt(&Adapter->Sdio);
@@ -925,7 +967,7 @@ MrvlIoServiceOnce(
         DPRINT1("MRVL: unexpected command response dropped\n");
     }
 
-    while (NT_SUCCESS(Status) && (Nbl = MrvlIoDequeueSend(Adapter)) != NULL)
+    while (NT_SUCCESS(Status) && Adapter->PsState == MRVL_PS_AWAKE && (Nbl = MrvlIoDequeueSend(Adapter)) != NULL)
     {
         PNET_BUFFER Nb;
         NDIS_STATUS SendStatus = NDIS_STATUS_SUCCESS;
@@ -936,6 +978,10 @@ MrvlIoServiceOnce(
         }
         MrvlIoCompleteSend(Adapter, Nbl, SendStatus);
     }
+    if (NT_SUCCESS(Status))
+    {
+        Status = MrvlPsServiceLocked(Adapter, MrvlIoSendPending(Adapter), KeQueryInterruptTime());
+    }
     if (!NT_SUCCESS(Status))
     {
         MrvlIoFailQueuedSends(Adapter, NDIS_STATUS_FAILURE);
@@ -944,6 +990,14 @@ MrvlIoServiceOnce(
 
     MrvlIoIndicateRx(Adapter);
     MrvlIoProcessEvents(Adapter);
+}
+
+static
+BOOLEAN
+MrvlIoNeedsPoll(
+    _In_ PMRVL_ADAPTER Adapter)
+{
+    return Adapter->ReorderPending != 0 || Adapter->PsState == MRVL_PS_WAKING;
 }
 
 static
@@ -964,7 +1018,7 @@ MrvlIoServiceThread(
     for (;;)
     {
         Status = KeWaitForMultipleObjects(2, Events, WaitAny, Executive, KernelMode, FALSE,
-                                          Adapter->ReorderPending != 0 ? &ExpirePoll : NULL, NULL);
+                                          MrvlIoNeedsPoll(Adapter) ? &ExpirePoll : NULL, NULL);
         ASSERT(Status == STATUS_WAIT_0 || Status == STATUS_WAIT_1 || Status == STATUS_TIMEOUT);
         if (Status == STATUS_WAIT_0)
         {

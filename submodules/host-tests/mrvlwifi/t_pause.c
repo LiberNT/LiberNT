@@ -29,11 +29,14 @@
 #define IO_NO_INCREMENT 0
 #define DPRINT1(...) ((void)0)
 #define CONTAINING_RECORD(a, t, f) ((t *)((char *)(a) - offsetof(t, f)))
+#define MRVL_PS_AWAKE 0 /* ps.h */
+#define DOT11_POWER_SAVING_NO_POWER_SAVING 0 /* windot11.h */
 typedef int NTSTATUS, NDIS_STATUS, LONG, BOOLEAN, *PBOOLEAN;
 typedef unsigned int ULONG;
 typedef long long LONG64;
 typedef unsigned char KIRQL;
 typedef void *PVOID, *NDIS_HANDLE, *PNDIS_MINIPORT_PAUSE_PARAMETERS;
+typedef enum { NdisHaltDeviceDisabled, NdisHaltDeviceInstanceDeInitialized } NDIS_HALT_ACTION;
 
 static int Failures;
 static int Checks;
@@ -83,6 +86,9 @@ typedef struct _MRVL_ADAPTER
     LONG64 TxErrCount;
     struct { ULONG Buffered; } Reorder;
     volatile LONG ReorderPending;
+    volatile LONG PsState;
+    KSPIN_LOCK WorkItemLock;
+    KEVENT WorkItemsDrainedEvent;
 } MRVL_ADAPTER, *PMRVL_ADAPTER;
 
 /* Explicit rendezvous points: the test waits only on these, never on time. */
@@ -151,6 +157,9 @@ static VOID MrvlIoResetReorder(PMRVL_ADAPTER A)
     KeReleaseMutex(&A->CmdLock, FALSE);
 }
 static VOID MrvlSdioAcknowledgeInterrupt(PMRVL_SDIO Sdio) { (void)Sdio; CHECK(0); }
+static VOID MrvlPsInterrupted(PMRVL_ADAPTER A) { (void)A; }
+static BOOLEAN MrvlPsCardAwake(PMRVL_ADAPTER A) { (void)A; return TRUE; }
+static NTSTATUS MrvlPsServiceLocked(PMRVL_ADAPTER A, BOOLEAN SendPending, unsigned long long Now) { (void)A; (void)SendPending; (void)Now; return STATUS_SUCCESS; }
 static VOID MrvlIoIndicateRx(PMRVL_ADAPTER A) { (void)A; }
 static VOID MrvlIoProcessEvents(PMRVL_ADAPTER A) { (void)A; }
 static NTSTATUS MrvlIoDrain(PMRVL_ADAPTER A, PBOOLEAN Got) { (void)A; *Got = FALSE; return STATUS_SUCCESS; }
@@ -161,6 +170,21 @@ static NDIS_STATUS MrvlIoSendOne(PMRVL_ADAPTER A, PNET_BUFFER Nb)
     WaitFor(&SendGo);
     return NDIS_STATUS_SUCCESS;
 }
+
+/* Halt steps in the order the driver took them: p power saving level, t service thread stopped, f adapter freed. */
+static char HaltTrace[8];
+static ULONG HaltTraceLength;
+static ULONG PowerSavingLevelSet;
+static void HaltNote(char C) { if (HaltTraceLength + 1 < sizeof(HaltTrace)) { HaltTrace[HaltTraceLength++] = C; HaltTrace[HaltTraceLength] = 0; } }
+static NDIS_STATUS MrvlPsSetLevel(PMRVL_ADAPTER A, ULONG Level)
+{
+    CHECK(A->Halting == 1);
+    HaltNote('p');
+    PowerSavingLevelSet = Level;
+    return NDIS_STATUS_SUCCESS;
+}
+static VOID MrvlIoStop(PMRVL_ADAPTER A) { (void)A; HaltNote('t'); }
+static VOID MrvlFreeAdapter(PMRVL_ADAPTER A) { (void)A; HaltNote('f'); }
 
 #include "mrvlwifi_io_send_code.h"
 #include "mrvlwifi_pause_code.h"
@@ -180,7 +204,11 @@ static void Reset(void)
     memset(&NblB, 0, sizeof(NblB));
     NblA.FirstNb = &Nb;
     NblB.FirstNb = &Nb;
+    pthread_mutex_init(&Adapter.WorkItemLock.M, NULL);
     ResetReorderCalls = 0;
+    HaltTrace[0] = 0;
+    HaltTraceLength = 0;
+    PowerSavingLevelSet = ~0U;
     InSend = SendGo = PauseBlocked = PauseReturned = AtQueueLock = QueueGo = Completed = CompletedAtPause = 0;
 }
 
@@ -251,11 +279,24 @@ static void TestPauseDropsHeldFrames(void)
     CHECK(Adapter.Reorder.Buffered == 0);
 }
 
+/* Halt turns power saving off while the service thread still runs: the command wakes a sleeping card, so the teardown
+ * that follows reaches an awake card. */
+static void TestHaltLeavesPowerSave(void)
+{
+    Reset();
+    Adapter.WorkItemsDrainedEvent.Signaled = 1;
+    MrvlMiniportHaltEx(&Adapter, NdisHaltDeviceInstanceDeInitialized);
+    CHECK(strcmp(HaltTrace, "ptf") == 0);
+    CHECK(PowerSavingLevelSet == DOT11_POWER_SAVING_NO_POWER_SAVING);
+    CHECK(ResetReorderCalls == 1);
+}
+
 int main(void)
 {
     TestInFlightSend();
     TestSendRacingPause();
     TestPauseDropsHeldFrames();
+    TestHaltLeavesPowerSave();
     printf("mrvlwifi pause: %d checks, %d failures\n", Checks, Failures);
     return Failures != 0;
 }

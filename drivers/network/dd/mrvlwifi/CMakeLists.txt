@@ -21,6 +21,7 @@ list(APPEND SOURCE
     fwdl.c
     oid.c
     port.c
+    ps.c
     reorder.c
     scan.c
     sdio.c
@@ -31,6 +32,7 @@ list(APPEND SOURCE
     fwdl.h
     mrvlwifi.h
     port.h
+    ps.h
     reorder.h
     scan.h)
 

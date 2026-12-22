@@ -59,6 +59,11 @@ typedef void (*NDIS_IO_WORKITEM_ROUTINE)(PVOID, NDIS_HANDLE);
 #define NDIS_STATUS_RESET_IN_PROGRESS           ((NDIS_STATUS)0xC001000DL)
 #define NDIS_STATUS_INVALID_LENGTH              ((NDIS_STATUS)0xC0010014L)
 #define NDIS_STATUS_INVALID_DATA                ((NDIS_STATUS)0xC0010015L)
+#define NDIS_STATUS_FAILURE                     ((NDIS_STATUS)0xC0000001L)
+#define DOT11_POWER_SAVING_NO_POWER_SAVING      0
+#define DOT11_POWER_SAVING_FAST_PSP             8
+#define DOT11_POWER_SAVING_MAX_PSP              16
+#define DOT11_POWER_SAVING_MAXIMUM_LEVEL        24
 #define OID_DOT11_NDIS_START                    0x0D010300
 #define OID_DOT11_RESET_REQUEST                 (OID_DOT11_NDIS_START + 16)
 #define OID_DOT11_ENUM_BSS_LIST                 0x0E010179
@@ -116,6 +121,7 @@ typedef struct
 #include "key.h"
 #include "frame.h"
 #include "reorder.h"
+#include "ps.h"
 #include "mrvlwifi_conn_defs.h"
 
 typedef struct _MRVL_ADAPTER
@@ -145,6 +151,8 @@ typedef struct _MRVL_ADAPTER
     UCHAR PendingDelba;
     UCHAR PendingDelbaPeer[MRVL_BA_MAX_TID][MRVL_ADDRESS_LENGTH];
     ULONG64 LinkSpeed;
+    volatile LONG PsState;
+    ULONG PowerSavingLevel;
 } MRVL_ADAPTER, *PMRVL_ADAPTER;
 
 static __thread int CmdLockDepth;
@@ -302,6 +310,7 @@ VOID MrvlIoResetReorder(PMRVL_ADAPTER Adapter);
 #include "mrvlwifi_conn_frame.h"
 #include "mrvlwifi_conn_key.h"
 #include "mrvlwifi_conn_conn.h"
+#include "mrvlwifi_conn_ps.h"
 #include "mrvlwifi_conn_io.h"
 #include "mrvlwifi_conn_oid.h"
 
@@ -422,6 +431,19 @@ static void TestEvents(void)
     CHECK(Disassociations == 0);
     CHECK(LinkDowns == 0);
     CHECK(Adapter.EventFlags == 0);
+
+    /* PS_SLEEP and PS_AWAKE move the card's power state only: the connection and the event flags stay as they are. */
+    Reset(TRUE);
+    HandleEvent(Packet, MakeEvent(Packet, MRVL_EVENT_PS_SLEEP));
+    CHECK(Adapter.PsState == MRVL_PS_PRE_SLEEP);
+    HandleEvent(Packet, MakeEvent(Packet, MRVL_EVENT_PS_AWAKE));
+    CHECK(Adapter.PsState == MRVL_PS_AWAKE);
+    MrvlIoProcessEvents(&Adapter);
+    CHECK(Adapter.Associated == TRUE);
+    CHECK(Adapter.EventFlags == 0);
+    CHECK(Wakes == 0);
+    CHECK(Disassociations == 0);
+    CHECK(Commands == 0);
 
     /* Unknown or malformed events leave the connection alone. */
     Reset(TRUE);
@@ -594,6 +616,7 @@ static void SetMib(void)
     Adapter.MulticastCipher = DOT11_CIPHER_ALGO_TKIP;
     Adapter.DefaultKeyId = 2;
     Adapter.AutoConfigEnabled = 0;
+    Adapter.PowerSavingLevel = DOT11_POWER_SAVING_MAX_PSP;
 }
 
 static void CheckMibKept(void)
@@ -605,6 +628,7 @@ static void CheckMibKept(void)
     CHECK(Adapter.MulticastCipher == DOT11_CIPHER_ALGO_TKIP);
     CHECK(Adapter.DefaultKeyId == 2);
     CHECK(Adapter.AutoConfigEnabled == 0);
+    CHECK(Adapter.PowerSavingLevel == DOT11_POWER_SAVING_MAX_PSP);
 }
 
 static void CheckUntouched(void)
@@ -675,6 +699,11 @@ static void TestReset(void)
     CHECK(Adapter.MulticastCipher == DOT11_CIPHER_ALGO_NONE);
     CHECK(Adapter.DefaultKeyId == 0);
     CHECK(Adapter.AutoConfigEnabled == (DOT11_PHY_AUTO_CONFIG_ENABLED_FLAG | DOT11_MAC_AUTO_CONFIG_ENABLED_FLAG));
+    CHECK(Adapter.PowerSavingLevel == DOT11_POWER_SAVING_NO_POWER_SAVING);
+    CHECK(Commands == 2);
+    CHECK(LastCmd == MRVL_CMD_802_11_PS_MODE_ENH);
+    CHECK(LastBodyLength == MRVL_PS_DISABLE_BODY_LENGTH);
+    CHECK(LastBody[0] == 0xFE && LastBody[1] == 0x00 && LastBody[2] == 0x10 && LastBody[3] == 0x00);
 
     /* An output buffer too small for the confirm: BUFFER_OVERFLOW with the size needed, nothing reset. */
     Reset(TRUE);

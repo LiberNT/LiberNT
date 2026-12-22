@@ -57,9 +57,9 @@ target_include_directories(mrvlwifi_frame PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${
 add_test(NAME mrvlwifi.frame COMMAND mrvlwifi_frame)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_io_send_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/io.c
-    FUNCTIONS MrvlIoCompleteSend MrvlIoDequeueSend MrvlIoQueueSend MrvlIoFailQueuedSends MrvlIoServiceOnce)
+    FUNCTIONS MrvlIoCompleteSend MrvlIoDequeueSend MrvlIoQueueSend MrvlIoSendPending MrvlIoFailQueuedSends MrvlIoServiceOnce)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_pause_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/mrvlwifi.c
-    FUNCTIONS MrvlMiniportPauseEx)
+    FUNCTIONS MrvlMiniportPauseEx MrvlMiniportHaltEx)
 add_executable(mrvlwifi_pause t_pause.c ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_io_send_code.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_pause_code.h)
 target_compile_options(mrvlwifi_pause PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
 target_include_directories(mrvlwifi_pause PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
@@ -82,11 +82,13 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_reorder.h SOURCE ${REACTO
     FUNCTIONS MrvlBaGetLe16 MrvlBaPutLe16 MrvlReorderInit MrvlReorderTake MrvlReorderAdvance MrvlReorderReleaseInOrder MrvlReorderEnd
     MrvlReorderStart MrvlReorderStop MrvlReorderReset MrvlReorderRx MrvlReorderBar MrvlReorderExpire
     MrvlBaParseAddba MrvlBaBuildAddbaRsp MrvlBaParseAddbaRsp MrvlBaParseDelba MrvlBaParseTimeout MrvlBaBuildDelba)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_ps.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/ps.c
+    FUNCTIONS MrvlPsPutLe16 MrvlPsValidLevel MrvlPsBuildMode MrvlPsHandleEvent MrvlPsSetLevel)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_oid.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/oid.c
     FUNCTIONS MrvlOidResetRequest MrvlMiniportOidRequest)
 add_executable(mrvlwifi_conn t_conn.c ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_defs.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_frame.h
     ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_key.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_conn.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_io.h
-    ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_oid.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_reorder.h)
+    ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_oid.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_reorder.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_conn_ps.h)
 target_compile_options(mrvlwifi_conn PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
 target_include_directories(mrvlwifi_conn PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi)
 target_link_libraries(mrvlwifi_conn PRIVATE pthread)
@@ -110,7 +112,7 @@ add_test(NAME mrvlwifi.chip COMMAND mrvlwifi_chip)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_irq_defs.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/mrvlwifi.h
     BLOCKS "#define MRVL_REG_HOST_INT_RSR" "#define MRVL_MISC_CFG_AUTO_REENABLE")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_irq_io.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/io.c
-    FUNCTIONS MrvlIoCardInterrupt MrvlIoCompleteSend MrvlIoDequeueSend MrvlIoFailQueuedSends MrvlIoServiceOnce)
+    FUNCTIONS MrvlIoCardInterrupt MrvlIoCompleteSend MrvlIoDequeueSend MrvlIoSendPending MrvlIoFailQueuedSends MrvlIoServiceOnce)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_irq_chip.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/chip.c
     FUNCTIONS MrvlChipDisableInterrupts MrvlChipEnableInterrupts)
 add_executable(mrvlwifi_irq t_irq.c ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_irq_defs.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_irq_io.h
@@ -132,7 +134,7 @@ add_test(NAME mrvlwifi.reorder COMMAND mrvlwifi_reorder)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_rx_port.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/port.c
     FUNCTIONS MrvlPortsInit MrvlPortsLoadRdBitmap MrvlPortsGetRdPort MrvlPortsRdLength MrvlRxAggrReset MrvlRxAggrAdd MrvlRxAggrAddress)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_rx_io.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/io.c
-    FUNCTIONS MrvlIoPortLength MrvlIoReadPacket MrvlIoReadAggr MrvlIoDrain)
+    FUNCTIONS MrvlIoPortLength MrvlIoReadPacket MrvlIoReadAggr MrvlIoHandleControl MrvlIoDrain)
 add_executable(mrvlwifi_rx t_rx.c ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_rx_port.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_rx_io.h)
 target_compile_options(mrvlwifi_rx PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
 target_include_directories(mrvlwifi_rx PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi)
@@ -146,3 +148,21 @@ add_executable(mrvlwifi_rxdata t_rxdata.c ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_r
 target_compile_options(mrvlwifi_rxdata PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
 target_include_directories(mrvlwifi_rxdata PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi)
 add_test(NAME mrvlwifi.rxdata COMMAND mrvlwifi_rxdata)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_ps_defs.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/mrvlwifi.h
+    BLOCKS "#define MRVL_CMD_POLL_TRIES" "#define MRVL_CMD_TIMEOUT_MS")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_ps_cmd.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/cmd.c
+    FUNCTIONS MrvlPutLe16 MrvlGetLe16 MrvlCmdBuild MrvlCmdParseResponse)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_ps_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/ps.c
+    FUNCTIONS MrvlPsPutLe16 MrvlPsGetLe16 MrvlPsValidLevel MrvlPsBuildMode MrvlPsCardAwake MrvlPsInterrupted MrvlPsHandleEvent
+    MrvlPsHandleResponse MrvlPsSendSleepConfirmLocked MrvlPsRequestWakeLocked MrvlPsServiceLocked MrvlPsWakeLocked MrvlPsSetLevel)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_ps_io.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/io.c
+    FUNCTIONS MrvlIoCardInterrupt MrvlIoHandleControl MrvlIoCompleteSend MrvlIoDequeueSend MrvlIoSendPending MrvlIoFailQueuedSends
+    MrvlIoServiceOnce MrvlIoNeedsPoll)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_ps_chip.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi/chip.c
+    FUNCTIONS MrvlCmdExchangeTimeout MrvlCmdExchange)
+add_executable(mrvlwifi_ps t_ps.c ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_ps_defs.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_ps_cmd.h
+    ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_ps_code.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_ps_io.h ${CMAKE_CURRENT_BINARY_DIR}/mrvlwifi_ps_chip.h)
+target_compile_options(mrvlwifi_ps PRIVATE -std=gnu11 -g -Wall -Wno-unused-function -Wno-unused-but-set-variable)
+target_include_directories(mrvlwifi_ps PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd/mrvlwifi)
+add_test(NAME mrvlwifi.ps COMMAND mrvlwifi_ps)
