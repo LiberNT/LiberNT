@@ -214,6 +214,7 @@ list(APPEND SOURCE
     SystemTimeChangeTimers.c
     TzSpecificLocalTimeEx.c
     TimeZoneKeepsTime.c
+    TimeZonePanelSelection.c
     TimeZoneKeyNameType.c
     StdHandleInheritance.c
     StdHandleStartupFlags.c
