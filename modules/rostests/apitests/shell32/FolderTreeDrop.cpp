@@ -280,6 +280,22 @@ IsDropRegistered(HWND Window)
     return hr == DRAGDROP_E_ALREADYREGISTERED;
 }
 
+class CViewWindow
+{
+public:
+    ~CViewWindow()
+    {
+        if (m_hWnd)
+            DestroyWindow(m_hWnd);
+    }
+
+    operator HWND() const { return m_hWnd; }
+    HWND *operator&() { return &m_hWnd; }
+
+private:
+    HWND m_hWnd = NULL;
+};
+
 static void
 TestDrop(HWND Host, NSTCSTYLE Style, IShellItem *RootItem, PCWSTR Source, PCWSTR Target)
 {
@@ -289,7 +305,8 @@ TestDrop(HWND Host, NSTCSTYLE Style, IShellItem *RootItem, PCWSTR Source, PCWSTR
     CComPtr<IAsyncOperation> Async;
     CDropSource DropSource;
     RECT rc = { 0, 0, 300, 200 };
-    HWND View = NULL, Tree = NULL;
+    CViewWindow View;
+    HWND Tree = NULL;
     HTREEITEM Root;
     POINT Point;
     DWORD Effect = DROPEFFECT_NONE;
@@ -316,7 +333,7 @@ TestDrop(HWND Host, NSTCSTYLE Style, IShellItem *RootItem, PCWSTR Source, PCWSTR
         Tree = FindWindowExW(View, NULL, WC_TREEVIEWW, NULL);
     ok(Tree != NULL, "The folder tree has no tree view control\n");
     if (!Tree)
-        goto Cleanup;
+        return;
 
     ok(!IsDropRegistered(View), "The control window is a drop target\n");
     ok(IsDropRegistered(Tree), "The tree view is not a drop target\n");
@@ -326,7 +343,7 @@ TestDrop(HWND Host, NSTCSTYLE Style, IShellItem *RootItem, PCWSTR Source, PCWSTR
     if (!Root || !TreeView_GetItemRect(Tree, Root, &rc, TRUE))
     {
         skip("The root item has no rectangle\n");
-        goto Cleanup;
+        return;
     }
     Point.x = (rc.left + rc.right) / 2;
     Point.y = (rc.top + rc.bottom) / 2;
@@ -337,7 +354,7 @@ TestDrop(HWND Host, NSTCSTYLE Style, IShellItem *RootItem, PCWSTR Source, PCWSTR
     hr = GetFileDataObject(Source, &DataObject);
     ok_hex(hr, S_OK);
     if (FAILED(hr))
-        goto Cleanup;
+        return;
 
     hr = DataObject->QueryInterface(IID_PPV_ARG(IAsyncOperation, &Async));
     ok_hex(hr, S_OK);
@@ -352,10 +369,6 @@ TestDrop(HWND Host, NSTCSTYLE Style, IShellItem *RootItem, PCWSTR Source, PCWSTR
 
     ok(GetFileAttributesW(Target) != INVALID_FILE_ATTRIBUTES, "The file was not copied into the folder\n");
     ok(GetFileAttributesW(Source) != INVALID_FILE_ATTRIBUTES, "The source file is gone\n");
-
-Cleanup:
-    if (View)
-        DestroyWindow(View);
     if (GetFileAttributesW(Target) != INVALID_FILE_ATTRIBUTES)
         ok(DeleteFileW(Target), "The copied file could not be deleted: %lu\n", GetLastError());
 }
@@ -470,11 +483,12 @@ static void
 TestRejectedDrop(HWND Host, IShellItem *RootItem, PCWSTR Source)
 {
     CComPtr<INameSpaceTreeControl> Control;
-    CComPtr<IDropTarget> DropTarget;
     CComPtr<IOleWindow> Window;
     CEmptyDataObject DataObject;
     RECT rc = { 0, 0, 300, 200 };
-    HWND View = NULL, Tree = NULL;
+    CViewWindow View;
+    CComPtr<IDropTarget> DropTarget;
+    HWND Tree = NULL;
     HTREEITEM Root;
     POINT Point;
     POINTL DropPoint, Away;
@@ -494,30 +508,30 @@ TestRejectedDrop(HWND Host, IShellItem *RootItem, PCWSTR Source)
     hr = Control->AppendRoot(RootItem, SHCONTF_FOLDERS, NSTCRS_VISIBLE, NULL);
     ok_hex(hr, S_OK);
     if (FAILED(hr))
-        goto Cleanup;
+        return;
     hr = Control->QueryInterface(IID_PPV_ARG(IOleWindow, &Window));
     ok_hex(hr, S_OK);
     if (FAILED(hr))
-        goto Cleanup;
+        return;
     hr = Window->GetWindow(&View);
     ok_hex(hr, S_OK);
     if (FAILED(hr) || !View)
-        goto Cleanup;
+        return;
     Tree = FindWindowExW(View, NULL, WC_TREEVIEWW, NULL);
     ok(Tree != NULL, "The folder tree has no tree view control\n");
     if (!Tree)
-        goto Cleanup;
+        return;
     hr = Control->QueryInterface(IID_PPV_ARG(IDropTarget, &DropTarget));
     ok_hex(hr, S_OK);
     if (FAILED(hr))
-        goto Cleanup;
+        return;
 
     Root = TreeView_GetRoot(Tree);
     ok(Root != NULL, "The folder tree has no root item\n");
     if (!Root || !TreeView_GetItemRect(Tree, Root, &rc, TRUE))
     {
         ok(0, "The root item has no rectangle\n");
-        goto Cleanup;
+        return;
     }
     Point.x = (rc.left + rc.right) / 2;
     Point.y = (rc.top + rc.bottom) / 2;
@@ -561,7 +575,7 @@ TestRejectedDrop(HWND Host, IShellItem *RootItem, PCWSTR Source)
     hr = GetFileDataObject(Source, &FileData);
     ok_hex(hr, S_OK);
     if (FAILED(hr))
-        goto Cleanup;
+        return;
     Effect = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
     hr = DropTarget->DragEnter(FileData, 0, DropPoint, &Effect);
     ok_hex(hr, S_OK);
@@ -578,25 +592,20 @@ TestRejectedDrop(HWND Host, IShellItem *RootItem, PCWSTR Source)
     hr = DropTarget->DragLeave();
     ok_hex(hr, S_OK);
     ok(TreeView_GetDropHilight(Tree) == NULL, "An item is still highlighted after DragLeave\n");
-
-Cleanup:
-    FileData.Release();
-    DropTarget.Release();
-    if (View)
-        DestroyWindow(View);
 }
 
 static void
 TestItemTargetDrop(HWND Host, IShellItem *Folder, HRESULT OverResult, DWORD Accept)
 {
     CComPtr<INameSpaceTreeControl> Control;
-    CComPtr<IDropTarget> DropTarget;
     CComPtr<IOleWindow> Window;
     CItemDropTarget Target(OverResult, Accept);
     CDropTargetItem Item(&Target, Folder);
     CEmptyDataObject DataObject;
     RECT rc = { 0, 0, 300, 200 };
-    HWND View = NULL, Tree = NULL;
+    CViewWindow View;
+    CComPtr<IDropTarget> DropTarget;
+    HWND Tree = NULL;
     HTREEITEM Root;
     POINT Point;
     POINTL DropPoint;
@@ -615,30 +624,30 @@ TestItemTargetDrop(HWND Host, IShellItem *Folder, HRESULT OverResult, DWORD Acce
     hr = Control->AppendRoot(&Item, SHCONTF_FOLDERS, NSTCRS_VISIBLE, NULL);
     ok_hex(hr, S_OK);
     if (FAILED(hr))
-        goto Cleanup;
+        return;
     hr = Control->QueryInterface(IID_PPV_ARG(IOleWindow, &Window));
     ok_hex(hr, S_OK);
     if (FAILED(hr))
-        goto Cleanup;
+        return;
     hr = Window->GetWindow(&View);
     ok_hex(hr, S_OK);
     if (FAILED(hr) || !View)
-        goto Cleanup;
+        return;
     Tree = FindWindowExW(View, NULL, WC_TREEVIEWW, NULL);
     ok(Tree != NULL, "The folder tree has no tree view control\n");
     if (!Tree)
-        goto Cleanup;
+        return;
     hr = Control->QueryInterface(IID_PPV_ARG(IDropTarget, &DropTarget));
     ok_hex(hr, S_OK);
     if (FAILED(hr))
-        goto Cleanup;
+        return;
 
     Root = TreeView_GetRoot(Tree);
     ok(Root != NULL, "The folder tree has no root item\n");
     if (!Root || !TreeView_GetItemRect(Tree, Root, &rc, TRUE))
     {
         ok(0, "The root item has no rectangle\n");
-        goto Cleanup;
+        return;
     }
     Point.x = (rc.left + rc.right) / 2;
     Point.y = (rc.top + rc.bottom) / 2;
@@ -659,11 +668,6 @@ TestItemTargetDrop(HWND Host, IShellItem *Folder, HRESULT OverResult, DWORD Acce
     ok_long(Effect, DROPEFFECT_NONE);
     ok_long(Target.m_DropCount, 0);
     ok(TreeView_GetDropHilight(Tree) == NULL, "The root item is still highlighted after the drop\n");
-
-Cleanup:
-    DropTarget.Release();
-    if (View)
-        DestroyWindow(View);
 }
 
 START_TEST(FolderTreeDrop)
