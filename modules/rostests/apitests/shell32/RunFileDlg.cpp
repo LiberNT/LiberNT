@@ -38,8 +38,7 @@ static DWORD WINAPI RunDialogThread(LPVOID pv)
     HWND hwndOwner = CreateWindowExW(0, WC_STATICW, NULL, WS_OVERLAPPED | WS_DISABLED | WS_CLIPSIBLINGS | WS_BORDER,
                                      0, 0, 40, 40, NULL, NULL, NULL, NULL);
 
-    if (pv)
-        *(HWND *)pv = hwndOwner;
+    *(HWND *)pv = hwndOwner;
     g_pRunFileDlg(hwndOwner, NULL, NULL, NULL, NULL, 0);
     if (hwndOwner)
         DestroyWindow(hwndOwner);
@@ -71,42 +70,67 @@ static void PumpMessages(DWORD dwMilliseconds)
     }
 }
 
-static HWND FindRunDialog(DWORD threadId)
+static struct
 {
-    HWND dialog = NULL;
+    PCWSTR command;
+    UINT_PTR timer;
+    DWORD start;
+    BOOL submitted;
+    BOOL timedOut;
+} historySubmission;
 
-    for (int i = 0; i < 250 && !dialog; ++i)
+static void CALLBACK HistoryCommandTimer(HWND, UINT, UINT_PTR timer, DWORD)
+{
+    if (timer != historySubmission.timer || historySubmission.timedOut)
+        return;
+
+    if (GetTickCount() - historySubmission.start >= 5000)
     {
-        PumpMessages(20);
-        EnumThreadWindows(threadId, FindDialogProc, (LPARAM)&dialog);
+        historySubmission.timedOut = TRUE;
+        PostQuitMessage(0);
+        return;
     }
-    return dialog;
+
+    if (historySubmission.submitted)
+        return;
+
+    HWND dialog = NULL;
+    EnumThreadWindows(GetCurrentThreadId(), FindDialogProc, (LPARAM)&dialog);
+    HWND combo = dialog ? FindWindowExW(dialog, NULL, WC_COMBOBOXW, NULL) : NULL;
+    if (combo)
+    {
+        historySubmission.submitted = SetWindowTextW(combo, historySubmission.command);
+        PostMessageW(dialog, WM_COMMAND, historySubmission.submitted ? IDOK : IDCANCEL, 0);
+    }
 }
 
 static BOOL SubmitHistoryCommand(PCWSTR command)
 {
-    DWORD threadId;
-    HANDLE thread = CreateThread(NULL, 0, RunDialogThread, NULL, 0, &threadId);
-    ok(thread != NULL, "Could not start the Run dialog with error %lu\n", GetLastError());
-    if (!thread)
+    HWND owner = CreateWindowExW(0, WC_STATICW, NULL, WS_OVERLAPPED | WS_DISABLED | WS_BORDER,
+                                 0, 0, 40, 40, NULL, NULL, NULL, NULL);
+    ok(owner != NULL, "Could not create the Run dialog owner with error %lu\n", GetLastError());
+    if (!owner)
         return FALSE;
 
-    HWND dialog = FindRunDialog(threadId);
-    HWND combo = dialog ? FindWindowExW(dialog, NULL, WC_COMBOBOXW, NULL) : NULL;
-    BOOL submitted = combo && SetWindowTextW(combo, command);
-    ok(submitted, "Could not enter the command in the Run dialog\n");
-    if (dialog)
-        PostMessageW(dialog, WM_COMMAND, submitted ? IDOK : IDCANCEL, 0);
-
-    DWORD wait = WaitForSingleObject(thread, 5000);
-    ok(wait == WAIT_OBJECT_0, "The Run dialog did not close, wait %#lx\n", wait);
-    if (wait != WAIT_OBJECT_0 && dialog)
+    historySubmission = { command, 0, GetTickCount(), FALSE, FALSE };
+    historySubmission.timer = SetTimer(NULL, 0, 50, HistoryCommandTimer);
+    ok(historySubmission.timer != 0, "Could not create the Run dialog timer with error %lu\n", GetLastError());
+    if (historySubmission.timer)
     {
-        PostMessageW(dialog, WM_COMMAND, IDCANCEL, 0);
-        WaitForSingleObject(thread, 1000);
+        g_pRunFileDlg(owner, NULL, NULL, NULL, NULL, 0);
+        KillTimer(NULL, historySubmission.timer);
+        historySubmission.timer = 0;
+        if (historySubmission.timedOut)
+        {
+            MSG quit;
+            PeekMessageW(&quit, NULL, WM_QUIT, WM_QUIT, PM_REMOVE);
+        }
     }
-    CloseHandle(thread);
-    return submitted && wait == WAIT_OBJECT_0;
+    DestroyWindow(owner);
+    BOOL completed = historySubmission.submitted && !historySubmission.timedOut;
+    ok(completed, "Run command did not complete, submitted %d, timed out %d\n",
+       historySubmission.submitted, historySubmission.timedOut);
+    return completed;
 }
 
 static const WCHAR HistoryKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RunMRU";
@@ -238,7 +262,11 @@ START_TEST(RunFileDlg)
     ok(hThread != NULL, "CreateThread failed with %lu\n", GetLastError());
     if (hThread)
     {
-        hwndDlg = FindRunDialog(dwThreadId);
+        for (int i = 0; i < 250 && !hwndDlg; i++)
+        {
+            PumpMessages(20);
+            EnumThreadWindows(dwThreadId, FindDialogProc, (LPARAM)&hwndDlg);
+        }
         ok(hwndDlg != NULL, "the Run dialog did not appear\n");
         if (hwndDlg)
         {
