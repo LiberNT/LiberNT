@@ -41,6 +41,7 @@ private:
     HWND AddEdit(int id, DWORD style);
     HWND AddText(int id, PCWSTR text);
     void UpdateFonts();
+    WCHAR HidingCharacter();
     void Layout(BOOL center);
     void Paint();
     void PaintField(Canvas &canvas, const RECT &box, HWND edit);
@@ -149,21 +150,34 @@ LogonWindow::Run()
         WORD Class;
         WORD Title;
     } dialog = {};
+    ACTCTXW context = { sizeof(context) };
+    HANDLE controls;
+    ULONG_PTR cookie = 0;
     BOOL composed = FALSE;
+    BOOL activated;
     DWORD error = NO_ERROR;
 
     m_Metrics.Caption = IsAppThemed() && SUCCEEDED(DwmIsCompositionEnabled(&composed)) && composed;
     m_Metrics.Save = m_Prompt->ShowSave;
     dialog.Header.style = WS_POPUP | WS_SYSMENU | WS_CLIPCHILDREN;
-    if (!m_Metrics.Caption)
-        dialog.Header.style |= WS_CAPTION | DS_MODALFRAME;
+    dialog.Header.style |= m_Metrics.Caption ? WS_DLGFRAME : WS_CAPTION | DS_MODALFRAME;
     dialog.Header.dwExtendedStyle = WS_EX_CONTROLPARENT;
+    /* The labels of the other version do not read from the right on every system */
+    context.dwFlags = ACTCTX_FLAG_HMODULE_VALID | ACTCTX_FLAG_RESOURCE_NAME_VALID;
+    context.hModule = hinstCredUI;
+    context.lpResourceName = MAKEINTRESOURCEW(123);
+    controls = CreateActCtxW(&context);
+    activated = controls != INVALID_HANDLE_VALUE && ActivateActCtx(controls, &cookie);
     if (DialogBoxIndirectParamW(hinstCredUI, &dialog.Header, m_Prompt->Owner, DialogProc, (LPARAM)this) == -1)
     {
         error = GetLastError();
         if (error == NO_ERROR)
             error = ERROR_GEN_FAILURE;
     }
+    if (activated)
+        DeactivateActCtx(0, cookie);
+    if (controls != INVALID_HANDLE_VALUE)
+        ReleaseActCtx(controls);
     if (m_Thread)
     {
         WaitForSingleObject(m_Thread, INFINITE);
@@ -251,7 +265,6 @@ LogonWindow::OnInit()
     SendMessageW(m_hwnd, DM_SETDEFID, IDOK, 0);
     SendMessageW(m_User, EM_LIMITTEXT, CREDUI_MAX_USERNAME_LENGTH, 0);
     SendMessageW(m_Password, EM_LIMITTEXT, CREDUI_MAX_PASSWORD_LENGTH, 0);
-    SendMessageW(m_Password, EM_SETPASSWORDCHAR, 0x25CF, 0);
     SetWindowTextW(m_User, m_Prompt->User);
     ShowWindow(m_Reveal, SW_HIDE);
     SetWindowTextW(m_Password, m_Prompt->Password);
@@ -273,6 +286,31 @@ LogonWindow::UpdateFonts()
             SendMessageW(child, WM_SETFONT, (WPARAM)m_Theme.Font(TextStyle::Body), FALSE);
     }
     SendMessageW(m_HeadingText, WM_SETFONT, (WPARAM)m_Theme.Font(TextStyle::Subtitle), FALSE);
+    if (!m_Revealed)
+        SendMessageW(m_Password, EM_SETPASSWORDCHAR, HidingCharacter(), 0);
+}
+
+WCHAR
+LogonWindow::HidingCharacter()
+{
+    static const WCHAR candidates[] = { 0x25CF, 0x2022 };
+    WCHAR result = L'*';
+    HDC hdc = GetDC(m_Password);
+    HGDIOBJ old = SelectObject(hdc, m_Theme.Font(TextStyle::Body));
+
+    for (WCHAR candidate : candidates)
+    {
+        WORD glyph = 0xFFFF;
+
+        if (GetGlyphIndicesW(hdc, &candidate, 1, &glyph, GGI_MARK_NONEXISTING_GLYPHS) == 1 && glyph != 0xFFFF)
+        {
+            result = candidate;
+            break;
+        }
+    }
+    SelectObject(hdc, old);
+    ReleaseDC(m_Password, hdc);
+    return result;
 }
 
 int
@@ -328,8 +366,11 @@ LogonWindow::Layout(BOOL center)
     }
 
     SetRect(&frame, 0, 0, m_Layout.Client.cx, m_Layout.Client.cy);
-    AdjustWindowRectExForDpi(&frame, (DWORD)GetWindowLongPtrW(m_hwnd, GWL_STYLE), FALSE,
-                             (DWORD)GetWindowLongPtrW(m_hwnd, GWL_EXSTYLE), m_Metrics.Dpi);
+    if (!m_Metrics.Caption)
+    {
+        AdjustWindowRectExForDpi(&frame, (DWORD)GetWindowLongPtrW(m_hwnd, GWL_STYLE), FALSE,
+                                 (DWORD)GetWindowLongPtrW(m_hwnd, GWL_EXSTYLE), m_Metrics.Dpi);
+    }
     OffsetRect(&frame, -frame.left, -frame.top);
     if (center)
     {
@@ -345,7 +386,8 @@ LogonWindow::Layout(BOOL center)
     {
         flags |= SWP_NOMOVE;
     }
-    SetWindowPos(m_hwnd, NULL, frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top, flags);
+    SetWindowPos(m_hwnd, NULL, frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top,
+                 flags | SWP_FRAMECHANGED);
     RedrawWindow(m_hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
@@ -520,13 +562,8 @@ LogonWindow::DrawButton(const DRAWITEMSTRUCT *item)
 
         case IDC_SHOW:
             canvas.Fill(rc, typing ? c.ControlFillFocus : c.ControlFill);
-            inner.right -= m_Theme.Scale(2);
-            inner.top = rc.bottom - m_Theme.Scale(typing ? 2 : 1);
-            canvas.Fill(inner, typing ? c.Accent : c.ControlStrongStroke);
-            inner = rc;
-            InflateRect(&inner, -m_Theme.Scale(3), -m_Theme.Scale(4));
             if (hot || pressed)
-                canvas.FillRound(inner, radius, pressed ? c.SubtlePressed : c.SubtleHover);
+                canvas.FillRound(rc, radius, pressed ? c.SubtlePressed : c.SubtleHover);
             canvas.Icon(m_Revealed ? L"eye_off_16_regular" : L"eye_16_regular", glyph, c.TextSecondary);
             break;
 
@@ -652,7 +689,7 @@ LogonWindow::SetReveal(BOOL reveal)
     m_Revealed = reveal;
     SendMessageW(m_Password, EM_GETSEL, (WPARAM)&start, (LPARAM)&end);
     SetWindowLongPtrW(m_Password, GWL_STYLE, reveal ? style & ~ES_PASSWORD : style | ES_PASSWORD);
-    SendMessageW(m_Password, EM_SETPASSWORDCHAR, reveal ? 0 : 0x25CF, 0);
+    SendMessageW(m_Password, EM_SETPASSWORDCHAR, reveal ? 0 : HidingCharacter(), 0);
     SendMessageW(m_Password, EM_SETSEL, start, end);
     LoadStringW(hinstCredUI, reveal ? IDS_LOGON_HIDE : IDS_LOGON_SHOW, text, ARRAYSIZE(text));
     SetWindowTextW(m_Reveal, text);
@@ -780,6 +817,12 @@ LogonWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             SetDCBrushColor((HDC)wParam, back);
             return (INT_PTR)GetStockObject(DC_BRUSH);
         }
+
+        case WM_NCCALCSIZE:
+            if (!wParam || !m_Metrics.Caption)
+                return FALSE;
+            SetWindowLongPtrW(m_hwnd, DWLP_MSGRESULT, 0);
+            return TRUE;
 
         case WM_NCHITTEST:
         {
