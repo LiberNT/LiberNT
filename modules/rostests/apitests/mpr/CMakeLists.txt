@@ -10,6 +10,7 @@ list(APPEND SOURCE
     WNetGetResourceParentW.c
     WNetGetUser.c
     WNetRestoreSingleConnectionW.c
+    WNetSetConnection.c
     testlist.c)
 
 add_executable(mpr_apitest ${SOURCE} ${CMAKE_CURRENT_BINARY_DIR}/mpr_apitest.def)
