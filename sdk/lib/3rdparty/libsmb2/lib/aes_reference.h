@@ -31,6 +31,11 @@
 
 #if defined(ECB) && ECB
 
+// The key expanded once, for the many blocks of one message
+#define AES128_EXPANDED_LEN 176
+void AES128_expand_reference(const uint8_t* key, uint8_t roundKey[AES128_EXPANDED_LEN]);
+void AES128_ECB_encrypt_expanded_reference(uint8_t* block, uint8_t roundKey[AES128_EXPANDED_LEN]);
+
 void AES128_ECB_encrypt_reference(uint8_t* input, const uint8_t* key, uint8_t *output);
 void AES128_ECB_decrypt_reference(uint8_t* input, const uint8_t* key, uint8_t *output);
 

@@ -66,6 +66,7 @@
 #endif
 
 #include "aes.h"
+#include "aesni.h"
 #include "sha.h"
 #include "sha-private.h"
 
@@ -128,71 +129,6 @@ void aes_cmac_sub_keys(
  * instructions. The portable code below expands the key again for every 16-byte block and runs AES a
  * byte at a time, which limited a signed SMB3 transfer to a few MB/s on a PS5. Results are the same
  * (RFC 4493). Used when the compiler targets AES-NI (the PS5's Zen 2) or CPUID reports it. */
-#include <emmintrin.h>
-#include <wmmintrin.h>
-#ifndef __AES__
-#include <cpuid.h>
-#endif
-
-#define SMB2_AESNI __attribute__((target("aes,sse2")))
-
-SMB2_AESNI static __m128i smb2_aesni_expand(__m128i key, __m128i assist)
-{
-        assist = _mm_shuffle_epi32(assist, 0xff);
-        key = _mm_xor_si128(key, _mm_slli_si128(key, 4));
-        key = _mm_xor_si128(key, _mm_slli_si128(key, 4));
-        key = _mm_xor_si128(key, _mm_slli_si128(key, 4));
-        return _mm_xor_si128(key, assist);
-}
-
-#define SMB2_AESNI_ROUND(i, rcon) \
-        rk[i] = smb2_aesni_expand(rk[i - 1], _mm_aeskeygenassist_si128(rk[i - 1], rcon))
-
-SMB2_AESNI static void smb2_aesni_key(const uint8_t key[16], __m128i rk[11])
-{
-        rk[0] = _mm_loadu_si128((const __m128i *)(const void *)key);
-        SMB2_AESNI_ROUND(1, 0x01);
-        SMB2_AESNI_ROUND(2, 0x02);
-        SMB2_AESNI_ROUND(3, 0x04);
-        SMB2_AESNI_ROUND(4, 0x08);
-        SMB2_AESNI_ROUND(5, 0x10);
-        SMB2_AESNI_ROUND(6, 0x20);
-        SMB2_AESNI_ROUND(7, 0x40);
-        SMB2_AESNI_ROUND(8, 0x80);
-        SMB2_AESNI_ROUND(9, 0x1b);
-        SMB2_AESNI_ROUND(10, 0x36);
-}
-
-SMB2_AESNI static __m128i smb2_aesni_encrypt(__m128i b, const __m128i rk[11])
-{
-        int r;
-
-        b = _mm_xor_si128(b, rk[0]);
-        for (r = 1; r < 10; r++) {
-                b = _mm_aesenc_si128(b, rk[r]);
-        }
-        return _mm_aesenclast_si128(b, rk[10]);
-}
-
-static int smb2_aesni_available(void)
-{
-#ifdef __AES__
-        return 1;
-#else
-        /* contexts on several threads ask at once: every one finds the same
-         * answer, but the cache still has to be atomic */
-        static int known = -1;
-        int v = __atomic_load_n(&known, __ATOMIC_RELAXED);
-        unsigned int a, b, c, d;
-
-        if (v < 0) {
-                v = __get_cpuid(1, &a, &b, &c, &d) && (c & bit_AES) != 0;
-                __atomic_store_n(&known, v, __ATOMIC_RELAXED);
-        }
-        return v;
-#endif
-}
-
 /* the expanded key and CMAC's two subkeys (RFC 4493 2.3) */
 SMB2_AESNI static void smb2_aesni_setup(const uint8_t key[16], __m128i rk[11], uint8_t sub_key1[16],
                                         uint8_t sub_key2[16])

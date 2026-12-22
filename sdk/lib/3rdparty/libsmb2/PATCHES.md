@@ -118,6 +118,19 @@ Nothing else in an imported file differs from the revision above.
   `smb2_cmd_query_info_raw_async()` returns the bytes the server sent. The redirector's
   callers want the NT structures, which are the ones on the wire, for every class.
 
+- `lib/smb2-cmd-ioctl.c`, `include/smb2/libsmb2-raw.h`: `smb2_cmd_ioctl_raw_async()` asks
+  for exactly as much output as its caller has room for and returns it as it came.
+
+- `lib/aes128ccm.c`, `lib/aes_reference.c`, `lib/aesni.h`: the encryption expands the key once
+  per message instead of once per 16 bytes and uses the AES instructions of the processor where
+  it has them, as the signatures did. `lib/aesni.h` holds what `lib/smb2-signing.c` had for that.
+
+- `lib/pdu.c`, `include/smb2/libsmb2-raw.h`: `smb2_pdu_set_dfs()` marks a command whose
+  names are paths of a DFS namespace.
+
+- `lib/init.c`, `lib/libsmb2.c`, `include/smb2/libsmb2.h`: `smb2_is_signed()`, `smb2_is_sealed()`
+  and `smb2_get_server_capabilities()` tell how a connection is protected.
+
 - `lib/socket.c`, `include/smb2/libsmb2.h`: `smb2_is_connected()` tells an address that
   nothing answers from a server that is slow to log on.
 
