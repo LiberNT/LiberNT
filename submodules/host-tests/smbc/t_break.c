@@ -69,6 +69,9 @@ static size_t Message(uint8_t *Bytes, int Command, uint64_t MessageId, const uin
     return 4 + HEADER + Length;
 }
 
+static size_t Received, Sent;
+static void OnTraffic(struct smb2_context *Ctx, size_t In, size_t Out) { Received += In; Sent += Out; }
+
 static struct smb2_context *Connect(int *Server, int Encrypted)
 {
     struct smb2_context *Ctx = smb2_init_context();
@@ -87,6 +90,8 @@ static struct smb2_context *Connect(int *Server, int Encrypted)
         Ctx->signing_key[i] = (uint8_t)i;
     Ctx->seal = Ctx->enc_keys_ready = Encrypted;
     smb2_set_oplock_or_lease_break_callback(Ctx, OnBreak);
+    smb2_set_traffic_callback(Ctx, OnTraffic);
+    Received = Sent = 0;
     Broken = Answered = 0;
     memset(&Last, 0, sizeof(Last));
     return Ctx;
@@ -100,8 +105,14 @@ static void Close(struct smb2_context *Ctx, int Server)
 
 static int Receive(struct smb2_context *Ctx, int Server, const uint8_t *Bytes, size_t Length)
 {
+    size_t Before = Received;
+    int Result;
+
     HOST_CHECK(write(Server, Bytes, Length) == (ssize_t)Length);
-    return smb2_service(Ctx, POLLIN);
+    Result = smb2_service(Ctx, POLLIN);
+    if (Result == 0)
+        HOST_CHECK_MSG(Received == Before + Length, "%zu bytes counted as %zu", Length, Received - Before);
+    return Result;
 }
 
 /* MS-SMB2 3.3.4.6 and 3.3.4.7: the server does not sign the notice, and 3.2.5.1.3: the client does not ask for it.
@@ -140,6 +151,7 @@ static void TestAnswer(int Encrypted)
     struct smb2_context *Ctx;
     uint8_t Bytes[200];
     int Server, i;
+    ssize_t Size;
 
     for (i = 0; i < 2; i++)
     {
@@ -150,7 +162,9 @@ static void TestAnswer(int Encrypted)
         HOST_CHECK(Pdu != NULL);
         smb2_queue_pdu(Ctx, Pdu);
         HOST_CHECK(smb2_service(Ctx, POLLOUT) == 0);
-        HOST_CHECK(read(Server, Bytes, sizeof(Bytes)) >= 4 + HEADER + 4 && Bytes[4] == (Encrypted ? 0xfd : 0xfe));
+        Size = read(Server, Bytes, sizeof(Bytes));
+        HOST_CHECK(Size >= 4 + HEADER + 4 && Bytes[4] == (Encrypted ? 0xfd : 0xfe));
+        HOST_CHECK_MSG(Sent == (size_t)Size && Received == 0, "%zd bytes: %zu sent, %zu received", Size, Sent, Received);
         Receive(Ctx, Server, Bytes, Message(Bytes, SMB2_ECHO, Ids[i], Body, sizeof(Body)));
         HOST_CHECK(Answered == 0 && Broken == 0);
         if (i == 0 || Encrypted)

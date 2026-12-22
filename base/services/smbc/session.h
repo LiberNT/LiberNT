@@ -130,6 +130,8 @@ typedef struct _SMBC_SESSION {
     BOOL Restorer;                  /* a thread asks for the files */
     ULONGLONG LostAt;
     CONDITION_VARIABLE Restored;
+    volatile LONG64 Received;       /* bytes on the wire, of every connection of the session */
+    volatile LONG64 Sent;
 } SMBC_SESSION, *PSMBC_SESSION;
 
 typedef struct _SMBC_OPEN {
@@ -192,6 +194,8 @@ VOID SmbcCallSent(ULONGLONG Xid);
 VOID SmbcTablesStart(VOID);
 VOID SmbcTablesStop(VOID);
 BOOL SmbcSessionIsConnected(PCWSTR Remote, const LUID *LogonId);
+BOOL SmbcSessionTraffic(PCWSTR Server, const LUID *LogonId, ULONGLONG *Received, ULONGLONG *Sent);
+PSMBC_SESSION SmbcSessionCreate(PCWSTR Server, const LUID *LogonId);
 PSMBC_SESSION SmbcSessionAcquire(PCWSTR Server, const LUID *LogonId);
 VOID SmbcSessionReference(PSMBC_SESSION Session);
 VOID SmbcSessionRelease(PSMBC_SESSION Session);

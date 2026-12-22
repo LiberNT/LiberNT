@@ -6,6 +6,7 @@
  *
  * "LOGON|<server>|<user length>|<password length>|<user><password>". A length is a decimal number, or "-" when the
  * caller names no user or no password. The reply is the status reply of mapping_control.h.
+ * "CHECK|..." asks the server for the same logon and ends it: the connection in use stays as it is.
  */
 #ifndef _SMBC_LOGON_H_
 #define _SMBC_LOGON_H_
@@ -16,7 +17,8 @@
 #include <wchar.h>
 
 #define SMBC_LOGON_COMMAND        L"LOGON|"
-#define SMBC_LOGON_COMMAND_CHARS  6
+#define SMBC_LOGON_CHECK_COMMAND  L"CHECK|"
+#define SMBC_LOGON_COMMAND_CHARS  6      /* of either */
 #define SMBC_LOGON_SERVER_CHARS   256
 #define SMBC_LOGON_USER_CHARS     514
 #define SMBC_LOGON_PASSWORD_CHARS 257
@@ -24,6 +26,7 @@
 
 typedef struct _SMBC_LOGON {
     WCHAR Server[SMBC_LOGON_SERVER_CHARS];
+    BOOL Check;
     BOOL HaveUser;
     BOOL HavePassword;
     WCHAR User[SMBC_LOGON_USER_CHARS];
@@ -33,12 +36,13 @@ typedef struct _SMBC_LOGON {
 static inline BOOL
 SmbcLogonIsCommand(PCWSTR Text)
 {
-    return wcsncmp(Text, SMBC_LOGON_COMMAND, SMBC_LOGON_COMMAND_CHARS) == 0;
+    return wcsncmp(Text, SMBC_LOGON_COMMAND, SMBC_LOGON_COMMAND_CHARS) == 0 ||
+           wcsncmp(Text, SMBC_LOGON_CHECK_COMMAND, SMBC_LOGON_COMMAND_CHARS) == 0;
 }
 
 /* the command's characters with its NUL, or 0 when a field is too long or Text is too small */
 static inline ULONG
-SmbcLogonEncode(PCWSTR Server, PCWSTR User, PCWSTR Password, PWSTR Text, ULONG Chars)
+SmbcLogonEncodeCommand(PCWSTR Command, PCWSTR Server, PCWSTR User, PCWSTR Password, PWSTR Text, ULONG Chars)
 {
     WCHAR UserLength[12] = L"-", PasswordLength[12] = L"-";
     int Length;
@@ -51,9 +55,15 @@ SmbcLogonEncode(PCWSTR Server, PCWSTR User, PCWSTR Password, PWSTR Text, ULONG C
         _snwprintf(UserLength, 12, L"%u", (ULONG)wcslen(User));
     if (Password != NULL)
         _snwprintf(PasswordLength, 12, L"%u", (ULONG)wcslen(Password));
-    Length = _snwprintf(Text, Chars, SMBC_LOGON_COMMAND L"%ls|%ls|%ls|%ls%ls", Server, UserLength, PasswordLength,
+    Length = _snwprintf(Text, Chars, L"%ls%ls|%ls|%ls|%ls%ls", Command, Server, UserLength, PasswordLength,
                         User != NULL ? User : L"", Password != NULL ? Password : L"");
     return Length < 0 || (ULONG)Length >= Chars ? 0 : (ULONG)Length + 1;
+}
+
+static inline ULONG
+SmbcLogonEncode(PCWSTR Server, PCWSTR User, PCWSTR Password, PWSTR Text, ULONG Chars)
+{
+    return SmbcLogonEncodeCommand(SMBC_LOGON_COMMAND, Server, User, Password, Text, Chars);
 }
 
 static inline BOOL
@@ -88,6 +98,7 @@ SmbcLogonDecode(PCWSTR Text, PSMBC_LOGON Logon)
     ZeroMemory(Logon, sizeof(*Logon));
     if (!SmbcLogonIsCommand(Text))
         return FALSE;
+    Logon->Check = Text[0] == SMBC_LOGON_CHECK_COMMAND[0];
     Text += SMBC_LOGON_COMMAND_CHARS;
     End = wcschr(Text, L'|');
     if (End == NULL || End == Text || End - Text >= SMBC_LOGON_SERVER_CHARS)

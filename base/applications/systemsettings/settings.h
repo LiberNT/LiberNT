@@ -396,6 +396,7 @@ struct PageInfo
 };
 
 const PageInfo *FindPage(PageId id);
+std::vector<const PageInfo *> PageTrail(const PageInfo *page, const std::wstring &param);
 bool PageAvailable(const PageInfo *info);
 const PageInfo *PageTable(UINT *count);
 

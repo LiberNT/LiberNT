@@ -859,6 +859,9 @@ struct smb2_pdu *smb2_cmd_lease_break_async(struct smb2_context *Ctx, struct smb
     return Pdu(Ctx, LeaseAnswer, NULL, Callback, Context);
 }
 
+static smb2_traffic_cb Traffic;
+void smb2_set_traffic_callback(struct smb2_context *Ctx, smb2_traffic_cb Callback) { Traffic = Callback; }
+
 void smb2_set_passthrough(struct smb2_context *Ctx, int Passthrough) { }
 
 /* ---- the logon ---- */
@@ -3776,8 +3779,34 @@ static void TestLocksBreak(void)
     Stop();
 }
 
+static void TestTraffic(void)
+{
+    const LUID Other = { 6, 0 };
+    ULONGLONG Handle, In = 1, Out = 1;
+
+    Start();
+    HOST_CHECK(!SmbcSessionTraffic(L"counted", &Luid, &In, &Out));
+    HOST_CHECK(Open("counted", "s", "a.txt", &Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(SmbcSessionTraffic(L"COUNTED", &Luid, &In, &Out) && In == 0 && Out == 0);
+    Traffic(Only()->Ctx, 0xFFFFFFF0u, 40);
+    Traffic(Only()->Ctx, 0x20, 2);
+    HOST_CHECK(SmbcSessionTraffic(L"counted", &Luid, &In, &Out) && In == 0x100000010ull && Out == 42);
+    HOST_CHECK(!SmbcSessionTraffic(L"counted", &Other, &In, &Out));
+    HOST_CHECK(!SmbcSessionTraffic(L"count", &Luid, &In, &Out));
+
+    /* a new connection goes on counting */
+    DropAll("the cable is out");
+    HOST_CHECK(CloseHandleOf(Handle) != SMBC_STATUS_PENDING);
+    HOST_CHECK(Open("counted", "s", "a.txt", &Handle) == SMBC_STATUS_SUCCESS);
+    Traffic(Only()->Ctx, 1, 1);
+    HOST_CHECK(SmbcSessionTraffic(L"counted", &Luid, &In, &Out) && In == 0x100000011ull && Out == 43);
+    HOST_CHECK(CloseHandleOf(Handle) == SMBC_STATUS_SUCCESS);
+    Stop();
+}
+
 int main(void)
 {
+    TestTraffic();
     TestSameClient();
     TestLocksHere();
     TestLocksUnusual();

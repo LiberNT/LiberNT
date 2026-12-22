@@ -141,6 +141,9 @@ Nothing else in an imported file differs from the revision above.
 - `lib/init.c`, `lib/libsmb2.c`, `include/smb2/libsmb2.h`: `smb2_set_previous_session_id()` names
   the session of a lost connection in the logon, so that the server ends it at once.
 
+- `lib/init.c`, `lib/socket.c`, `include/smb2/libsmb2.h`: `smb2_set_traffic_callback()` reports the
+  bytes on the wire, for the speed of a connection.
+
 ## Build settings in `CMakeLists.txt`
 
 Upstream's own Windows build adds `WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS

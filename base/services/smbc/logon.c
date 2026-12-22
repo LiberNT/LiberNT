@@ -194,6 +194,23 @@ SmbcLogonAccount(const SMBC_LOGON *Logon, PSMBC_SESSION Session, SMBC_CRED_RECOR
     return Status;
 }
 
+/* The caller holds Session->Lock. The logon goes over a connection of its own, which nobody else uses. */
+static NTSTATUS
+SmbcLogonCheck(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Account)
+{
+    PSMBC_SESSION Own = SmbcSessionCreate(Session->Server, &Session->LogonId);
+    NTSTATUS Status;
+
+    if (Own == NULL)
+        return SMBC_STATUS_INSUFFICIENT_RESOURCES;
+    EnterCriticalSection(&Own->Lock);
+    Status = SmbcLinkConnect(Own, Account, SMBC_LOGON_TIMEOUT_MS / 2);
+    SmbcConnectionDrop(Own, "the account was checked");
+    LeaveCriticalSection(&Own->Lock);
+    SmbcSessionRelease(Own);
+    return Status;
+}
+
 /* A server gets one account from a logon session at a time. The account changes as long as nothing uses the old
  * one: an open file or a mapped share does. */
 NTSTATUS
@@ -217,6 +234,11 @@ SmbcLogonCommand(const LUID *LogonId, PCWSTR Command)
     Offered = Logon.HaveUser || Logon.HavePassword;
     if (Offered && (Status = SmbcLogonAccount(&Logon, Session, &Account)) != SMBC_STATUS_SUCCESS)
         goto leave;
+    if (Logon.Check)
+    {
+        Status = Offered ? SmbcLogonCheck(Session, &Account) : SMBC_STATUS_INVALID_PARAMETER;
+        goto leave;
+    }
     if (Offered && Session->HaveCred && !SmbcLogonSameAccount(&Account, &Session->Cred))
     {
         if (Session->OpenCount != 0 || SmbcMappingsUseServer(Logon.Server, LogonId))
@@ -234,7 +256,7 @@ leave:
     LeaveCriticalSection(&Session->Lock);
     SmbcSessionRelease(Session);
 out:
-    SmbcLog("smbc: LOGON %S -> %08lX\n", Logon.Server, (ULONG)Status);
+    SmbcLog("smbc: %s %S -> %08lX\n", Logon.Check ? "CHECK" : "LOGON", Logon.Server, (ULONG)Status);
     SecureZeroMemory(&Logon, sizeof(Logon));
     SecureZeroMemory(&Account, sizeof(Account));
     return Status;

@@ -55,6 +55,49 @@ ServerConnectionTitle(const ServerConnection &connection)
     return connection.Local.empty() ? connection.Remote : connection.Local + L"  " + connection.Remote;
 }
 
+/* The name of the server in "\\\\server\\share" */
+inline std::wstring
+ServerOfShare(const std::wstring &remote)
+{
+    size_t end;
+
+    if (remote.length() < 3 || remote[0] != L'\\' || remote[1] != L'\\')
+        return std::wstring();
+    end = remote.find(L'\\', 2);
+    return remote.substr(2, end == std::wstring::npos ? end : end - 2);
+}
+
+/* Bytes per second between two readings of a counter. One that went back belongs to a new connection. */
+inline unsigned long long
+ServerRate(unsigned long long before, unsigned long long now, unsigned long long milliseconds)
+{
+    if (milliseconds == 0 || now < before)
+        return 0;
+    return (now - before) * 1000 / milliseconds;
+}
+
+/* "TRAFFIC|received|sent" */
+inline bool
+ServerTraffic(const wchar_t *reply, unsigned long long &received, unsigned long long &sent)
+{
+    static const wchar_t Name[] = L"TRAFFIC|";
+    unsigned long long *values[] = { &received, &sent };
+
+    for (size_t i = 0; Name[i]; i++)
+        if (*reply++ != Name[i])
+            return false;
+    for (int i = 0; i < 2; i++)
+    {
+        if (*reply < L'0' || *reply > L'9')
+            return false;
+        for (*values[i] = 0; *reply >= L'0' && *reply <= L'9'; reply++)
+            *values[i] = *values[i] * 10 + (*reply - L'0');
+        if (i == 0 && *reply++ != L'|')
+            return false;
+    }
+    return *reply == 0 || *reply == L'\r';
+}
+
 #define SERVER_PROTOCOL_SMB       0x00020000
 #define SERVER_PROTOCOL_PRIVACY   0x00000008
 #define SERVER_PROTOCOL_INTEGRITY 0x00000010

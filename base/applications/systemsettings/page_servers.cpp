@@ -9,13 +9,24 @@
 #include "serverrows.h"
 #include <wincred.h>
 #include <winnetwk.h>
+#include <libernt/logonprompt.h>
+#include <logon.h>
+#include <mapping_client.h>
 
 #define DETAILS_LIFETIME 10000
+#define SPEED_INTERVAL   1000
+#define PROPERTY_PERSISTENT 1 /* of WNetSetConnectionW */
+
+/* what the page is about, in its parameter */
+static const std::wstring CONNECTION_PAGE = L"connection|";
+static const std::wstring ACCOUNT_PAGE = L"account|";
 
 struct ServerDetail
 {
     std::wstring Remote;
     std::wstring Text;
+    std::wstring Version;
+    std::wstring Protection;
 };
 
 static std::vector<ServerDetail> Details;
@@ -51,22 +62,30 @@ ReadConnections(DWORD scope, std::vector<ServerConnection> &list)
     WNetCloseEnum(handle);
 }
 
-static std::wstring
-DescribeConnection(const std::wstring &remote)
+static void
+DescribeConnection(ServerDetail &detail)
 {
     FILE_REMOTE_PROTOCOL_INFO info = { };
-    std::wstring text;
-    HANDLE folder = CreateFileW((remote + L"\\").c_str(), FILE_READ_ATTRIBUTES,
+    HANDLE folder = CreateFileW((detail.Remote + L"\\").c_str(), FILE_READ_ATTRIBUTES,
                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                                 FILE_FLAG_BACKUP_SEMANTICS, NULL);
 
     if (folder == INVALID_HANDLE_VALUE)
-        return Win32Message(GetLastError());
+    {
+        detail.Text = Win32Message(GetLastError());
+        return;
+    }
     if (GetFileInformationByHandleEx(folder, FileRemoteProtocolInfo, &info, sizeof(info)))
-        text = ServerProtocolText(info.Protocol, info.ProtocolMajorVersion, info.ProtocolMinorVersion,
-                                  info.ProtocolRevision, info.Flags, Str(IDS_SERVERS_ENCRYPTED), Str(IDS_SERVERS_SIGNED));
+    {
+        detail.Version = ServerProtocolText(info.Protocol, info.ProtocolMajorVersion, info.ProtocolMinorVersion,
+                                            info.ProtocolRevision, 0, std::wstring(), std::wstring());
+        detail.Text = ServerProtocolText(info.Protocol, info.ProtocolMajorVersion, info.ProtocolMinorVersion,
+                                         info.ProtocolRevision, info.Flags, Str(IDS_SERVERS_ENCRYPTED),
+                                         Str(IDS_SERVERS_SIGNED));
+        detail.Protection = Str(info.Flags & SERVER_PROTOCOL_PRIVACY ? IDS_SERVERS_ENCRYPTED :
+                                info.Flags & SERVER_PROTOCOL_INTEGRITY ? IDS_SERVERS_SIGNED : IDS_SERVERS_UNPROTECTED);
+    }
     CloseHandle(folder);
-    return text;
 }
 
 static void
@@ -76,12 +95,12 @@ AskDetails(SettingsHost *host, const std::vector<ServerConnection> &list, const 
 
     for (const ServerConnection &connection : list)
         if (connection.Connected)
-            found->push_back({ connection.Remote, std::wstring() });
+            found->push_back({ connection.Remote });
     Asking = true;
     host->RunJob([found]()
                  {
                      for (ServerDetail &detail : *found)
-                         detail.Text = DescribeConnection(detail.Remote);
+                         DescribeConnection(detail);
                  },
                  [host, found, names]()
                  {
@@ -94,13 +113,13 @@ AskDetails(SettingsHost *host, const std::vector<ServerConnection> &list, const 
                  });
 }
 
-static std::wstring
+static ServerDetail
 KnownDetail(const std::wstring &remote)
 {
     for (const ServerDetail &detail : Details)
         if (!lstrcmpiW(detail.Remote.c_str(), remote.c_str()))
-            return detail.Text;
-    return std::wstring();
+            return detail;
+    return ServerDetail();
 }
 
 static void
@@ -126,9 +145,27 @@ Disconnect(SettingsHost *host, const ServerConnection &connection, bool force)
                          return;
                      }
                      if (error != NO_ERROR && error != ERROR_NOT_CONNECTED)
+                     {
                          ShowError(host->Window(), error);
-                     host->Refresh();
+                         host->Refresh();
+                         return;
+                     }
+                     host->Back();
                  });
+}
+
+static void
+ReadAll(SettingsHost *host, std::vector<ServerConnection> &list)
+{
+    std::wstring names;
+
+    ReadConnections(RESOURCE_CONNECTED, list);
+    ReadConnections(RESOURCE_REMEMBERED, list);
+    for (const ServerConnection &connection : list)
+        if (connection.Connected)
+            names += connection.Remote + L"\n";
+    if (!Asking && !names.empty() && (names != DetailsFor || GetTickCount64() - DetailsAt >= DETAILS_LIFETIME))
+        AskDetails(host, list, names);
 }
 
 static void
@@ -136,7 +173,6 @@ AddConnections(PageBuilder &page)
 {
     SettingsHost *host = page.Host;
     std::vector<ServerConnection> list;
-    std::wstring names;
 
     page.Group(Str(IDS_SERVERS_CONNECTED));
     page.Button(Str(IDS_SERVERS_MAP), Str(IDS_SERVERS_MAP_DESC), L"hard_drive_20_regular", Str(IDS_ADD),
@@ -147,20 +183,183 @@ AddConnections(PageBuilder &page)
                 });
     if (page.Indexing)
         return;
-    ReadConnections(RESOURCE_CONNECTED, list);
-    ReadConnections(RESOURCE_REMEMBERED, list);
+    ReadAll(host, list);
     if (list.empty())
         page.Text(Str(IDS_SERVERS_NONE));
     for (const ServerConnection &connection : list)
-        if (connection.Connected)
-            names += connection.Remote + L"\n";
-    if (!Asking && !names.empty() && (names != DetailsFor || GetTickCount64() - DetailsAt >= DETAILS_LIFETIME))
-        AskDetails(host, list, names);
-    for (const ServerConnection &connection : list)
-        page.Button(ServerConnectionTitle(connection),
-                    connection.Connected ? KnownDetail(connection.Remote) : Str(IDS_SERVERS_NOT_CONNECTED),
-                    connection.Local.empty() ? L"folder_open_20_regular" : L"hard_drive_20_regular", Str(IDS_DISCONNECT),
-                    [host, connection](int) { Disconnect(host, connection, false); });
+        page.Navigate(ServerConnectionTitle(connection),
+                      connection.Connected ? KnownDetail(connection.Remote).Text : Str(IDS_SERVERS_NOT_CONNECTED),
+                      connection.Local.empty() ? L"folder_open_20_regular" : L"hard_drive_20_regular", PageId::Servers,
+                      CONNECTION_PAGE + connection.Local + L"|" + connection.Remote);
+}
+
+static struct
+{
+    std::wstring Server;
+    unsigned long long Received;
+    unsigned long long Sent;
+    ULONGLONG At;
+    std::wstring Text;
+    bool Busy;
+} Speed;
+
+static std::wstring
+SizeText(unsigned long long bytes)
+{
+    WCHAR text[64] = L"";
+
+    StrFormatByteSizeW((LONGLONG)bytes, text, _countof(text));
+    return text;
+}
+
+struct SpeedSample
+{
+    std::wstring Server;
+    unsigned long long Received;
+    unsigned long long Sent;
+    bool Known;
+};
+
+/* The counters of the client are read once a second while the page is open. */
+static void
+AskSpeed(SettingsHost *host, const std::wstring &server)
+{
+    SpeedSample *sample;
+
+    host->SetTimerRefresh(SPEED_INTERVAL);
+    if (Speed.Busy || (Speed.Server == server && GetTickCount64() - Speed.At < SPEED_INTERVAL * 9 / 10))
+        return;
+    sample = new SpeedSample { server, 0, 0, false };
+    Speed.Busy = true;
+    host->RunJob([sample]()
+                 {
+                     WCHAR reply[128];
+                     ULONG chars;
+
+                     sample->Known = SmbcCtlExecute((SMBC_CTL_CMD_TRAFFIC L"|" + sample->Server).c_str(), reply,
+                                                    _countof(reply), &chars) == NO_ERROR &&
+                                     ServerTraffic(reply, sample->Received, sample->Sent);
+                 },
+                 [sample]()
+                 {
+                     ULONGLONG now = GetTickCount64();
+                     bool again = Speed.Server == sample->Server && Speed.At != 0;
+
+                     Speed.Text = !sample->Known ? std::wstring() :
+                         Format(IDS_SERVERS_SPEED_TEXT,
+                                SizeText(again ? ServerRate(Speed.Received, sample->Received, now - Speed.At) : 0).c_str(),
+                                SizeText(again ? ServerRate(Speed.Sent, sample->Sent, now - Speed.At) : 0).c_str());
+                     Speed.Server = sample->Server;
+                     Speed.Received = sample->Received;
+                     Speed.Sent = sample->Sent;
+                     Speed.At = sample->Known ? now : 0;
+                     Speed.Busy = false;
+                     delete sample;
+                 });
+}
+
+static std::wstring TestedRemote, TestText;
+static bool Testing;
+
+static void
+TestConnection(SettingsHost *host, const std::wstring &remote)
+{
+    std::wstring *text;
+
+    if (Testing)
+        return;
+    text = new std::wstring();
+    Testing = true;
+    TestedRemote = remote;
+    TestText = Str(IDS_SERVERS_TESTING);
+    host->RunJob([text, remote]()
+                 {
+                     ULONGLONG start = GetTickCount64();
+                     ULARGE_INTEGER available;
+
+                     if (GetDiskFreeSpaceExW((remote + L"\\").c_str(), &available, NULL, NULL))
+                         *text = Format(IDS_SERVERS_TEST_OK, Printf(L"%lu", (ULONG)(GetTickCount64() - start)).c_str());
+                     else
+                         *text = Win32Message(GetLastError());
+                 },
+                 [host, text]()
+                 {
+                     TestText.swap(*text);
+                     delete text;
+                     Testing = false;
+                     host->Refresh();
+                 });
+    host->Refresh();
+}
+
+static void
+SetReconnect(SettingsHost *host, const std::wstring &local, bool on)
+{
+    DWORD value = on, error = WNetSetConnectionW(local.c_str(), PROPERTY_PERSISTENT, &value);
+
+    if (error != NO_ERROR)
+        ShowError(host->Window(), error);
+    host->Refresh();
+}
+
+static void
+BuildConnection(PageBuilder &page, const std::wstring &name)
+{
+    SettingsHost *host = page.Host;
+    std::vector<ServerConnection> list, remembered;
+    ServerConnection connection = { };
+    size_t bar = name.find(L'|');
+    std::wstring local = name.substr(0, bar), remote = bar == std::wstring::npos ? L"" : name.substr(bar + 1);
+    WCHAR user[UNLEN + DNLEN + 2] = L"";
+    DWORD chars = _countof(user);
+    bool reconnect = false;
+
+    ReadAll(host, list);
+    for (const ServerConnection &other : list)
+        if (ServerSameName(other.Local, local) && ServerSameName(other.Remote, remote))
+            connection = other;
+    page.Title = local.empty() ? remote : local + L" " + remote;
+    page.Group();
+    if (connection.Remote.empty())
+    {
+        page.Text(Str(IDS_SERVERS_NOT_CONNECTED));
+        return;
+    }
+    if (connection.Connected)
+    {
+        ServerDetail detail = KnownDetail(remote);
+
+        if (detail.Version.empty())
+            page.Info(Str(IDS_SERVERS_VERSION), detail.Text, L"info_20_regular");
+        else
+        {
+            page.Info(Str(IDS_SERVERS_VERSION), detail.Version, L"info_20_regular");
+            page.Info(Str(IDS_SERVERS_PROTECTION), detail.Protection, L"shield_20_regular");
+        }
+        if (WNetGetUserW(local.empty() ? remote.c_str() : local.c_str(), user, &chars) == NO_ERROR)
+            page.Info(Str(IDS_SERVERS_ACCOUNT), user, L"person_20_regular");
+        AskSpeed(host, ServerOfShare(remote));
+        page.Info(Str(IDS_SERVERS_SPEED), Speed.Server == ServerOfShare(remote) ? Speed.Text : L"",
+                  L"arrow_sort_20_regular");
+    }
+    else
+    {
+        page.Text(Str(IDS_SERVERS_OFFLINE));
+    }
+    page.Group();
+    if (connection.Connected && !local.empty())
+    {
+        ReadConnections(RESOURCE_REMEMBERED, remembered);
+        for (const ServerConnection &other : remembered)
+            reconnect = reconnect || ServerSameName(other.Local, local);
+        page.Toggle(Str(IDS_SERVERS_RECONNECT), Str(IDS_SERVERS_RECONNECT_DESC), L"arrow_sync_20_regular", reconnect,
+                    [host, local](int on) { SetReconnect(host, local, on != 0); });
+    }
+    page.Button(Str(IDS_SERVERS_TEST), ServerSameName(TestedRemote, remote) ? TestText : Str(IDS_SERVERS_TEST_DESC),
+                L"globe_20_regular", Str(IDS_SERVERS_TEST_ACTION),
+                [host, remote](int) { TestConnection(host, remote); });
+    page.Button(Str(IDS_DISCONNECT), L"", L"plug_disconnected_20_regular", Str(IDS_DISCONNECT),
+                [host, connection](int) { Disconnect(host, connection, false); });
 }
 
 static void
@@ -170,14 +369,114 @@ RemoveAccount(SettingsHost *host, const std::wstring &target, DWORD type)
                  Str(IDS_REMOVE)))
         return;
     if (!CredDeleteW(target.c_str(), type, 0) && GetLastError() != ERROR_NOT_FOUND)
+    {
         ShowError(host->Window(), GetLastError());
+        host->Refresh();
+        return;
+    }
+    host->Back();
+}
+
+struct PasswordChange
+{
+    std::wstring Target;
+    DWORD Persist;
+    bool Saved;
+};
+
+static DWORD
+CheckAccount(const std::wstring &server, PCWSTR user, PCWSTR password)
+{
+    WCHAR request[SMBC_CTL_PAYLOAD_CHARS], reply[64];
+    ULONG chars;
+    DWORD error;
+
+    if (!SmbcLogonEncodeCommand(SMBC_LOGON_CHECK_COMMAND, server.c_str(), user, password, request, _countof(request)))
+        return ERROR_BAD_USERNAME;
+    error = SmbcCtlExecuteWait(request, reply, _countof(reply), &chars, SMBC_LOGON_TIMEOUT_MS);
+    SecureZeroMemory(request, sizeof(request));
+    if (error == NO_ERROR && !SmbcCtlParseStatus(reply, &error))
+        error = ERROR_INVALID_DATA;
+    return error;
+}
+
+static DWORD CALLBACK
+TryPassword(PVOID context, PCWSTR user, PCWSTR password, BOOL save, BOOL *retry)
+{
+    PasswordChange *change = (PasswordChange *)context;
+    CREDENTIALW credential = { };
+    DWORD error = CheckAccount(change->Target, user, password);
+
+    *retry = error != NO_ERROR;
+    if (error != NO_ERROR || !save)
+        return error;
+    credential.Type = CRED_TYPE_DOMAIN_PASSWORD;
+    credential.TargetName = &change->Target[0];
+    credential.UserName = (PWSTR)user;
+    credential.CredentialBlob = (LPBYTE)password;
+    credential.CredentialBlobSize = lstrlenW(password) * sizeof(WCHAR);
+    credential.Persist = change->Persist;
+    change->Saved = CredWriteW(&credential, 0) != FALSE;
+    return change->Saved ? NO_ERROR : GetLastError();
+}
+
+static std::wstring ChangedTarget;
+
+static void
+ChangePassword(SettingsHost *host, const std::wstring &target, const std::wstring &user, DWORD persist)
+{
+    HMODULE credui = LoadLibraryW(L"credui.dll");
+    PLNT_LOGON_PROMPT prompt = credui ? (PLNT_LOGON_PROMPT)GetProcAddress(credui, LNT_LOGON_PROMPT_ENTRY) : NULL;
+    PasswordChange change = { target, persist, false };
+    DWORD error;
+
+    if (!prompt)
+        ShowError(host->Window(), ERROR_PROC_NOT_FOUND);
+    else
+    {
+        error = prompt(host->Window(), target.c_str(), user.c_str(), NO_ERROR, TRUE, TryPassword, &change);
+        if (change.Saved)
+            ChangedTarget = target;
+        if (error != NO_ERROR && error != ERROR_CANCELLED)
+            ShowError(host->Window(), error);
+    }
+    if (credui)
+        FreeLibrary(credui);
     host->Refresh();
+}
+
+static void
+BuildAccount(PageBuilder &page, const std::wstring &target)
+{
+    SettingsHost *host = page.Host;
+    std::wstring user;
+    PCREDENTIALW credential;
+    DWORD persist;
+
+    page.Title = target;
+    page.Group();
+    if (!CredReadW(target.c_str(), CRED_TYPE_DOMAIN_PASSWORD, 0, &credential))
+    {
+        page.Text(Win32Message(GetLastError()));
+        return;
+    }
+    user = credential->UserName ? credential->UserName : L"";
+    persist = credential->Persist;
+    CredFree(credential);
+    page.Info(Str(IDS_USER_NAME), user, L"person_20_regular");
+    page.Group();
+    if (target.find_first_of(L"*/\\|") == std::wstring::npos)
+        page.Button(Str(IDS_SERVERS_CHANGE_PASSWORD),
+                    Str(ServerSameName(ChangedTarget, target) ? IDS_SERVERS_PASSWORD_SAVED : IDS_SERVERS_PASSWORD_DESC),
+                    L"key_20_regular", Str(IDS_CHANGE),
+                    [host, target, user, persist](int) { ChangePassword(host, target, user, persist); });
+    page.Button(Str(IDS_SERVERS_REMOVE_ACCOUNT), Str(IDS_SERVERS_REMOVE_TEXT), L"delete_20_regular", Str(IDS_REMOVE),
+                [host, target](int) { RemoveAccount(host, target, CRED_TYPE_DOMAIN_PASSWORD); });
 }
 
 static void
 AddAccounts(PageBuilder &page)
 {
-    SettingsHost *host = page.Host;
     PCREDENTIALW *list = NULL;
     DWORD count = 0;
     bool any = false;
@@ -195,8 +494,8 @@ AddAccounts(PageBuilder &page)
             if (type != CRED_TYPE_DOMAIN_PASSWORD || target.empty())
                 continue;
             any = true;
-            page.Button(target, list[i]->UserName ? list[i]->UserName : L"", L"key_20_regular", Str(IDS_REMOVE),
-                        [host, target, type](int) { RemoveAccount(host, target, type); });
+            page.Navigate(target, list[i]->UserName ? list[i]->UserName : L"", L"key_20_regular", PageId::Servers,
+                          ACCOUNT_PAGE + target);
         }
         CredFree(list);
     }
@@ -207,6 +506,13 @@ AddAccounts(PageBuilder &page)
 void
 BuildServers(PageBuilder &page)
 {
+    if (page.Param.compare(0, CONNECTION_PAGE.length(), CONNECTION_PAGE) == 0)
+        return BuildConnection(page, page.Param.substr(CONNECTION_PAGE.length()));
+    if (page.Param.compare(0, ACCOUNT_PAGE.length(), ACCOUNT_PAGE) == 0)
+        return BuildAccount(page, page.Param.substr(ACCOUNT_PAGE.length()));
+    ChangedTarget.clear();
+    if (!Testing)
+        TestedRemote.clear();
     AddConnections(page);
     AddAccounts(page);
 }

@@ -517,6 +517,12 @@ void smb2_set_oplock_or_lease_break_callback(struct smb2_context *smb2,
                     smb2_oplock_or_lease_break_cb cb);
 
 /*
+ * Called with the bytes that a read from, or a write to, the socket moved.
+ */
+typedef void (*smb2_traffic_cb)(struct smb2_context *smb2, size_t received, size_t sent);
+void smb2_set_traffic_callback(struct smb2_context *smb2, smb2_traffic_cb cb);
+
+/*
  * Set the smb2 context passworkd from a file (see NTLM_USER_FILE)
  * depends on user/domain being already set in smb2 context
  */

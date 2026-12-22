@@ -336,6 +336,8 @@ struct smb2_context {
         /* for oplock/lease breaks, inform the app */
         smb2_oplock_or_lease_break_cb oplock_or_lease_break_cb;
 
+        smb2_traffic_cb traffic_cb;
+
         /* oplock state, needed to discriminate between notification or response */
         int oplock_break_count;
 
