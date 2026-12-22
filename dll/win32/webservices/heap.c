@@ -45,7 +45,7 @@ struct heap
     HANDLE           handle;
     SIZE_T           max_size;
     SIZE_T           allocated;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SIZE_T           actual;
     SIZE_T           first_chunk;
     SIZE_T           chunk_size;
@@ -68,7 +68,7 @@ static BOOL ensure_heap( struct heap *heap )
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void add_actual_size( struct heap *heap, SIZE_T size )
 {
     SIZE_T chunk;
@@ -96,7 +96,7 @@ void *ws_alloc( WS_HEAP *handle, SIZE_T size )
 
     if (heap->magic != HEAP_MAGIC) goto done;
     if (!ensure_heap( heap ) || size > heap->max_size - heap->allocated) goto done;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((ret = HeapAlloc( heap->handle, 0, size )))
     {
         heap->allocated += size;
@@ -120,7 +120,7 @@ void *ws_alloc_zero( WS_HEAP *handle, SIZE_T size )
 
     if (heap->magic != HEAP_MAGIC) goto done;
     if (!ensure_heap( heap ) || size > heap->max_size - heap->allocated) goto done;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((ret = HeapAlloc( heap->handle, HEAP_ZERO_MEMORY, size )))
     {
         heap->allocated += size;
@@ -147,7 +147,7 @@ void *ws_realloc( WS_HEAP *handle, void *ptr, SIZE_T old_size, SIZE_T new_size )
     {
         SIZE_T size = new_size - old_size;
         if (size > heap->max_size - heap->allocated) goto done;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((ret = HeapReAlloc( heap->handle, 0, ptr, new_size )))
         {
             heap->allocated += size;
@@ -180,7 +180,7 @@ void *ws_realloc_zero( WS_HEAP *handle, void *ptr, SIZE_T old_size, SIZE_T new_s
     {
         SIZE_T size = new_size - old_size;
         if (size > heap->max_size - heap->allocated) goto done;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((ret = HeapReAlloc( heap->handle, HEAP_ZERO_MEMORY, ptr, new_size )))
         {
             heap->allocated += size;
@@ -276,7 +276,7 @@ static void reset_heap( struct heap *heap )
     if (heap->handle) HeapDestroy( heap->handle );
     heap->handle   = NULL;
     heap->max_size = heap->allocated = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     heap->actual     = heap->first_chunk;
     heap->chunk_size = heap->first_chunk;
     heap->chunk_left = heap->first_chunk;
@@ -369,7 +369,7 @@ HRESULT WINAPI WsGetHeapProperty( WS_HEAP *handle, WS_HEAP_PROPERTY_ID id, void 
     {
         SIZE_T *heap_size = buf;
         if (!buf || size != sizeof(heap_size)) hr = E_INVALIDARG;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else if (id == WS_HEAP_PROPERTY_ACTUAL_SIZE) *heap_size = heap->actual;
 #endif
         else *heap_size = heap->allocated;

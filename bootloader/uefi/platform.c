@@ -85,6 +85,12 @@ FwGetAcpiRootPointer(VOID)
     return Table ? Table : FwFindConfigurationTable(&FwAcpi10Guid);
 }
 
+VOID
+FwPrepareNetworkAdapters(VOID)
+{
+    UefiLattePandaPrepareNic();
+}
+
 PVOID
 FwGetSmbiosEntryPoint(VOID)
 {

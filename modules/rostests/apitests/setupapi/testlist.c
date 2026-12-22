@@ -5,8 +5,10 @@
 extern void func_ClassAddProperty(void);
 extern void func_AcpiDeviceCapabilities(void);
 extern void func_CfgMgr32EnumSubkeys(void);
+extern void func_ClassDriverId(void);
 extern void func_ClassInstallParams(void);
 extern void func_CM_Set_DevNode_Registry_Property(void);
+extern void func_CopyFilesRenameList(void);
 extern void func_NewClassInstall(void);
 extern void func_devclass(void);
 extern void func_DeviceClassName(void);
@@ -17,6 +19,7 @@ extern void func_DeviceSecurityAlias(void);
 extern void func_DisabledService(void);
 extern void func_InstallCatalog(void);
 extern void func_DeviceListLowIntegrity(void);
+extern void func_InterfaceKeySection(void);
 extern void func_InterfaceListLowIntegrity(void);
 extern void func_InterfaceNeedsSection(void);
 extern void func_KmdfServiceSection(void);
@@ -25,16 +28,21 @@ extern void func_DriverFeatureScore(void);
 extern void func_DriverFilesNeedReboot(void);
 extern void func_DriverFilesNeedsSection(void);
 extern void func_DriverInfoDetailIds(void);
+extern void func_DriverPackageIncludes(void);
 extern void func_DriverPackageSignerScore(void);
 extern void func_DriverStoreDestination(void);
 extern void func_DevicePdoName(void);
 extern void func_DeviceDisablePersist(void);
 extern void func_DevicePowerOnDisable(void);
 extern void func_DeviceRemoveVeto(void);
+extern void func_DeviceSafeRemoval(void);
+extern void func_DeviceSurpriseRemoval(void);
 extern void func_GenericButtonStart(void);
 extern void func_HostBridgeStart(void);
 extern void func_InboxClasses(void);
+extern void func_InboxAudioIncludes(void);
 extern void func_InboxDriverDate(void);
+extern void func_InboxIdeControllers(void);
 extern void func_InboxNetworkAdapters(void);
 extern void func_InterruptAffinityPolicy(void);
 extern void func_SetupDiGetActualModelsSection(void);
@@ -56,11 +64,13 @@ extern void func_HalDeviceIds(void);
 extern void func_ProcessorDeviceIds(void);
 extern void func_SoftwareBusRestart(void);
 extern void func_SetupInstallServicesFromInfSectionEx(void);
+extern void func_SetupOpenAppendInfFile(void);
 extern void func_RamdiskBus(void);
 extern void func_ReenumerateFlags(void);
 extern void func_ServiceFilterNoLegacyNode(void);
 extern void func_SoftwareComponent(void);
 extern void func_SetupCommitFileQueue(void);
+extern void func_UsbCyclePort(void);
 extern void func_SetupDiInstallClassExA(void);
 extern void func_SetupDiInterfaceSubkeys(void);
 extern void func_SetupDiOpenDeviceInterface(void);
@@ -71,6 +81,7 @@ extern void func_SysButtonDevices(void);
 extern void func_UsbHubInformation(void);
 extern void func_SwDevice(void);
 extern void func_UsbInterfaceIds(void);
+extern void func_WineFakeDlls(void);
 
 extern void func_ClassPropertyAndLog(void);
 const struct test winetest_testlist[] =
@@ -78,8 +89,10 @@ const struct test winetest_testlist[] =
     { "ClassAddProperty", func_ClassAddProperty },
     { "AcpiDeviceCapabilities", func_AcpiDeviceCapabilities },
     { "CfgMgr32EnumSubkeys", func_CfgMgr32EnumSubkeys },
+    { "ClassDriverId", func_ClassDriverId },
     { "ClassInstallParams", func_ClassInstallParams },
     { "CM_Set_DevNode_Registry_Property", func_CM_Set_DevNode_Registry_Property },
+    { "CopyFilesRenameList", func_CopyFilesRenameList },
     { "NewClassInstall", func_NewClassInstall },
     { "devclass", func_devclass },
     { "DeviceClassName", func_DeviceClassName },
@@ -90,6 +103,7 @@ const struct test winetest_testlist[] =
     { "DisabledService", func_DisabledService },
     { "InstallCatalog", func_InstallCatalog },
     { "DeviceListLowIntegrity", func_DeviceListLowIntegrity },
+    { "InterfaceKeySection", func_InterfaceKeySection },
     { "InterfaceListLowIntegrity", func_InterfaceListLowIntegrity },
     { "InterfaceNeedsSection", func_InterfaceNeedsSection },
     { "KmdfServiceSection", func_KmdfServiceSection },
@@ -98,16 +112,21 @@ const struct test winetest_testlist[] =
     { "DriverFilesNeedReboot", func_DriverFilesNeedReboot },
     { "DriverFilesNeedsSection", func_DriverFilesNeedsSection },
     { "DriverInfoDetailIds", func_DriverInfoDetailIds },
+    { "DriverPackageIncludes", func_DriverPackageIncludes },
     { "DriverPackageSignerScore", func_DriverPackageSignerScore },
     { "DriverStoreDestination", func_DriverStoreDestination },
     { "DevicePdoName", func_DevicePdoName },
     { "DeviceDisablePersist", func_DeviceDisablePersist },
     { "DevicePowerOnDisable", func_DevicePowerOnDisable },
     { "DeviceRemoveVeto", func_DeviceRemoveVeto },
+    { "DeviceSafeRemoval", func_DeviceSafeRemoval },
+    { "DeviceSurpriseRemoval", func_DeviceSurpriseRemoval },
     { "GenericButtonStart", func_GenericButtonStart },
     { "HostBridgeStart", func_HostBridgeStart },
     { "InboxClasses", func_InboxClasses },
+    { "InboxAudioIncludes", func_InboxAudioIncludes },
     { "InboxDriverDate", func_InboxDriverDate },
+    { "InboxIdeControllers", func_InboxIdeControllers },
     { "InboxNetworkAdapters", func_InboxNetworkAdapters },
     { "InterruptAffinityPolicy", func_InterruptAffinityPolicy },
     { "SetupDiGetActualModelsSection", func_SetupDiGetActualModelsSection },
@@ -129,11 +148,13 @@ const struct test winetest_testlist[] =
     { "ProcessorDeviceIds", func_ProcessorDeviceIds },
     { "SoftwareBusRestart", func_SoftwareBusRestart },
     { "SetupInstallServicesFromInfSectionEx", func_SetupInstallServicesFromInfSectionEx},
+    { "SetupOpenAppendInfFile", func_SetupOpenAppendInfFile},
     { "RamdiskBus", func_RamdiskBus },
     { "ReenumerateFlags", func_ReenumerateFlags },
     { "ServiceFilterNoLegacyNode", func_ServiceFilterNoLegacyNode },
     { "SoftwareComponent", func_SoftwareComponent },
     { "SetupCommitFileQueue", func_SetupCommitFileQueue },
+    { "UsbCyclePort", func_UsbCyclePort },
     { "SetupDiInstallClassExA", func_SetupDiInstallClassExA},
     { "SetupDiInterfaceSubkeys", func_SetupDiInterfaceSubkeys },
     { "SetupDiOpenDeviceInterface", func_SetupDiOpenDeviceInterface },
@@ -144,6 +165,7 @@ const struct test winetest_testlist[] =
     { "UsbHubInformation", func_UsbHubInformation },
     { "SwDevice", func_SwDevice },
     { "UsbInterfaceIds", func_UsbInterfaceIds },
+    { "WineFakeDlls", func_WineFakeDlls },
     { "ClassPropertyAndLog", func_ClassPropertyAndLog },
     { 0, 0 }
 };

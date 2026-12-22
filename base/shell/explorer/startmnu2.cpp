@@ -1,4 +1,5 @@
 #include "precomp.h"
+#include "starttools.h"
 #include <libernt/startpins.h>
 #include <commctrl.h>
 #include <menuglyphs.h>
@@ -625,14 +626,37 @@ SM2LoadSizedIcon(LPCWSTR pszPath, INT cxIcon)
     return SM2LoadLinkIcon(pszPath);
 }
 
+static HWND g_hwndStartPanel = NULL;
+
+static BOOL
+SM2ExecuteOnPanel(SHELLEXECUTEINFOW *pInfo)
+{
+    if (IsWindow(g_hwndStartPanel))
+    {
+        pInfo->fMask |= SEE_MASK_HMONITOR;
+        pInfo->hMonitor = MonitorFromWindow(g_hwndStartPanel, MONITOR_DEFAULTTONEAREST);
+    }
+    return ShellExecuteExW(pInfo);
+}
+
+BOOL StartMenu2_Execute(IN PCWSTR pszVerb, IN PCWSTR pszFile)
+{
+    SHELLEXECUTEINFOW Info = { sizeof(Info) };
+
+    Info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    Info.lpVerb = pszVerb;
+    Info.lpFile = pszFile;
+    Info.nShow = SW_SHOWNORMAL;
+    return SM2ExecuteOnPanel(&Info);
+}
+
 static VOID
 SM2LaunchItem(SM2ITEM *pItem)
 {
     if (!pItem || pItem->bFolder)
         return;
 
-    HINSTANCE hResult = ShellExecuteW(NULL, NULL, pItem->szPath, NULL, NULL, SW_SHOWNORMAL);
-    if ((INT_PTR)hResult > 32 && GetAdvancedBool(L"Start_TrackProgs", TRUE))
+    if (StartMenu2_Execute(NULL, pItem->szPath) && GetAdvancedBool(L"Start_TrackProgs", TRUE))
         SM2SetLastUsed(SM2_RECENT_LINK_KEY, pItem->szPath);
 }
 
@@ -829,7 +853,7 @@ SM2DoShutdownCmd(HWND hwndOwner, int nCmd)
 static VOID
 SM2OpenPath(LPCWSTR pszPath)
 {
-    ShellExecuteW(NULL, L"open", pszPath, NULL, NULL, SW_SHOWNORMAL);
+    StartMenu2_Execute(L"open", pszPath);
 }
 
 static VOID
@@ -851,7 +875,7 @@ SM2OpenCsidlIdList(int csidl)
     sei.lpIDList = SHCloneSpecialIDList(NULL, csidl, FALSE);
     if (sei.lpIDList)
     {
-        ShellExecuteExW(&sei);
+        SM2ExecuteOnPanel(&sei);
         ILFree((LPITEMIDLIST)sei.lpIDList);
     }
 }
@@ -907,10 +931,10 @@ SM2ExecRightCmd(int nCmd)
         case SM2C_MUSIC:     SM2OpenCsidlFolder(CSIDL_MYMUSIC); break;
         case SM2C_GAMES:     SM2OpenGames(); break;
         case SM2C_COMPUTER:  SM2OpenCsidlIdList(CSIDL_DRIVES); break;
-        case SM2C_CONTROL:   ShellExecuteW(NULL, NULL, L"ms-settings:", NULL, NULL, SW_SHOWNORMAL); break;
-        case SM2C_PRINTERS:  ShellExecuteW(NULL, NULL, L"ms-settings:devices", NULL, NULL, SW_SHOWNORMAL); break;
+        case SM2C_CONTROL:   StartMenu2_Execute(NULL, L"ms-settings:"); break;
+        case SM2C_PRINTERS:  StartMenu2_Execute(NULL, L"ms-settings:devices"); break;
 #ifdef REMOTE_ASSISTANCE
-        case SM2C_ASSIST:    ShellExecuteW(NULL, NULL, L"netassist.exe", NULL, NULL, SW_SHOWNORMAL); break;
+        case SM2C_ASSIST:    StartMenu2_Execute(NULL, L"netassist.exe"); break;
 #endif
     }
 }
@@ -1308,6 +1332,7 @@ public:
     SM2ITEM m_Root;
     CAtlArray<SM2ITEM*> m_Flat;
     CAtlArray<SM2ITEM*> m_RecentExecutables;
+    HINF m_hSystemTools;
     SM2ITEM *m_pCommand;
     SM2ITEM *m_pEzSettings;
     CAtlArray<SM2ITEM*> m_Recent;
@@ -1379,7 +1404,8 @@ public:
         m_Tray(NULL), m_hwndTray(NULL), m_hwndEdit(NULL), m_szRun(), m_RightW(0),
         m_hFont(NULL), m_hFontCue(NULL), m_hFontUser(NULL), m_hSearchIcon(NULL),
         m_hLiquidTheme(NULL), m_PlasmaStyle(NULL), m_iDpi(96),
-        m_pCommand(NULL), m_pEzSettings(NULL), m_nPinned(0), m_nView(SM2V_MAIN), m_nScroll(0), m_nContentH(0),
+        m_hSystemTools(NULL), m_pCommand(NULL), m_pEzSettings(NULL), m_nPinned(0),
+        m_nView(SM2V_MAIN), m_nScroll(0), m_nContentH(0),
         m_bScrollVis(FALSE), m_bDragScroll(FALSE), m_nDragOff(0),
         m_iHot(-1), m_iSel(-1), m_iPressed(-1),
         m_AnimPhase(SM2A_NONE), m_AnimT0(0), m_dxSlide(0), m_dySlide(0),
@@ -2010,6 +2036,13 @@ public:
         else
         {
             DWORD cch = SearchPathW(NULL, szFile, NULL, cchPath, pszPath, NULL);
+            if (!cch && !m_Results.GetCount() && !*PathFindExtensionW(pszQuery))
+            {
+                if (!m_hSystemTools)
+                    m_hSystemTools = SetupOpenInfFileW(L"shortcuts.inf", NULL, INF_STYLE_WIN4, NULL);
+                return m_hSystemTools != INVALID_HANDLE_VALUE &&
+                       StartFindSystemTool(m_hSystemTools, pszQuery, pszPath, cchPath);
+            }
             if (!cch || cch >= cchPath)
                 return FALSE;
         }
@@ -3373,7 +3406,7 @@ public:
         return Align == LntPanelAlignRight ? prcScreen->right - Gap - Width : prcScreen->left + Gap;
     }
 
-    HRESULT Popup(const RECT *prcBtn, UINT uPos, BOOL bFromClick)
+    HRESULT Popup(HWND hwndPanel, const RECT *prcBtn, UINT uPos, BOOL bFromClick)
     {
         if (!IsWindow())
             return E_FAIL;
@@ -3404,7 +3437,7 @@ public:
         mi.cbSize = sizeof(mi);
         POINT ptRef = { prcBtn->left, prcBtn->top };
         GetMonitorInfoW(MonitorFromPoint(ptRef, MONITOR_DEFAULTTONEAREST), &mi);
-        ::GetWindowRect(m_hwndTray, &rcTray);
+        ::GetWindowRect(hwndPanel, &rcTray);
 
         m_RightW = MeasureRightW();
         int w = MenuW(), h = MenuH();
@@ -4313,6 +4346,9 @@ public:
         ClearRecentExecutables();
         ClearRecentFiles();
         FreeBuffers();
+        if (m_hSystemTools && m_hSystemTools != INVALID_HANDLE_VALUE)
+            SetupCloseInfFile(m_hSystemTools);
+        m_hSystemTools = NULL;
         delete m_pCommand;
         m_pCommand = NULL;
         ClearPinItems();
@@ -4679,12 +4715,13 @@ HRESULT StartMenu2_Create(IN ITrayWindow *Tray, IN HWND hwndTray)
     return S_OK;
 }
 
-HRESULT StartMenu2_Popup(IN const RECT *prcStartBtn, IN UINT uPosition, IN BOOL bFromClick)
+HRESULT StartMenu2_Popup(IN HWND hwndPanel, IN const RECT *prcStartBtn, IN UINT uPosition, IN BOOL bFromClick)
 {
     const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
     LNT_LAUNCHER Launcher = LntLauncherDefault;
     HRESULT hr;
 
+    g_hwndStartPanel = hwndPanel;
     if (!g_pStartMenu2)
         return E_FAIL;
     if (Engine && Engine->ActiveLauncher(&Launcher) != S_OK)
@@ -4692,11 +4729,11 @@ HRESULT StartMenu2_Popup(IN const RECT *prcStartBtn, IN UINT uPosition, IN BOOL 
     if (Launcher != LntLauncherDefault)
     {
         /* TODO: Kicker and the application dashboard open Kickoff until they exist */
-        hr = Kickoff_Popup(g_pStartMenu2->m_Tray, g_pStartMenu2->m_hwndTray, prcStartBtn, uPosition, bFromClick);
+        hr = Kickoff_Popup(g_pStartMenu2->m_Tray, g_pStartMenu2->m_hwndTray, hwndPanel, prcStartBtn, uPosition, bFromClick);
         if (hr != E_NOTIMPL)
             return hr;
     }
-    return g_pStartMenu2->Popup(prcStartBtn, uPosition, bFromClick);
+    return g_pStartMenu2->Popup(hwndPanel, prcStartBtn, uPosition, bFromClick);
 }
 
 VOID StartMenu2_Hide(VOID)
@@ -4709,6 +4746,13 @@ VOID StartMenu2_Hide(VOID)
 BOOL StartMenu2_IsVisible(VOID)
 {
     return Kickoff_IsVisible() || (g_pStartMenu2 && g_pStartMenu2->IsMenuVisible());
+}
+
+VOID StartMenu2_ClearHistory(VOID)
+{
+    SHAddToRecentDocs(SHARD_PIDL, NULL);
+    SHDeleteKeyW(HKEY_CURRENT_USER, L"Software\\ReactOS\\StartMenu2\\RecentApps");
+    /* TODO: clear the jump lists too, as the policy that calls this documents */
 }
 
 VOID StartMenu2_RecordUsage(IN HWND hWnd)

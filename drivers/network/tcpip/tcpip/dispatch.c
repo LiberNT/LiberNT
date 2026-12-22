@@ -432,6 +432,7 @@ NTSTATUS DispTdiAssociateAddress(
   if (AddrFile->Connection == NULL)
   {
       AddrFile->Connection = Connection;
+      WriteULongRelease(&Connection->InitialRto, AddrFile->InitialRto);
 
       if (AddrFile->PendingKeepAliveSet)
           TCPSetKeepAlive(Connection, AddrFile->PendingKeepAlive);
@@ -702,6 +703,7 @@ NTSTATUS DispTdiListen(
           ReferenceObject(Connection->AddressFile);
 	  Connection->AddressFile->Listener->AddressFile =
 	      Connection->AddressFile;
+          WriteULongRelease(&Connection->AddressFile->Listener->InitialRto, Connection->AddressFile->InitialRto);
 	  NewListener = TRUE;
       }
   }

@@ -107,6 +107,7 @@ int		 res_hnok(const char *dn);
 char		*option_as_string(unsigned int code, unsigned char *data, int len);
 int		 fork_privchld(int, int);
 int              check_arp( struct interface_info *ip, struct client_lease *lp );
+static void      apipa_check(void *ipp);
 static void      apipa_watch(void *ipp);
 
 #define	ADVANCE(x, n) (x += ROUNDUP((n)->sa_len))
@@ -209,6 +210,20 @@ state_reboot(void *ipp)
 
 	/* Send out the first DHCPREQUEST packet. */
 	send_request(ip);
+}
+
+void
+state_stop(void *ipp)
+{
+	struct interface_info *ip = ipp;
+
+	cancel_timeout(send_discover, ip);
+	cancel_timeout(discover_panic, ip);
+	cancel_timeout(send_request, ip);
+	cancel_timeout(state_selecting, ip);
+	cancel_timeout(state_bound, ip);
+	cancel_timeout(apipa_check, ip);
+	cancel_timeout(apipa_watch, ip);
 }
 
 /*
@@ -424,7 +439,7 @@ dhcpack(struct packet *packet)
 		ip->client->new->rebind = ip->client->new->renewal +
 		    ip->client->new->renewal / 2 + ip->client->new->renewal / 4;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	ip->client->new->lease = ip->client->new->expiry;
 	ip->client->new->obtained = cur_time;
 #endif
@@ -824,7 +839,7 @@ apipa_address_changed(unsigned int Index)
 {
     PDHCP_ADAPTER Adapter = AdapterFindIndex(Index);
 
-    if (Adapter && (!Adapter->NteContext || Adapter->ApipaAddress))
+    if (Adapter && !Adapter->MediaDisconnected && (!Adapter->NteContext || Adapter->ApipaAddress))
         add_timeout_ms(GetTickCount64(), apipa_watch, &Adapter->DhclientInfo);
 }
 
@@ -1365,7 +1380,7 @@ packet_to_lease(struct packet *packet)
 
 	lease->address.len = sizeof(packet->raw->yiaddr);
 	memcpy(lease->address.iabuf, &packet->raw->yiaddr, lease->address.len);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (packet->raw->siaddr.S_un.S_addr == 0)
 	{
 		lease->serveraddress.len = packet->client_addr.len;

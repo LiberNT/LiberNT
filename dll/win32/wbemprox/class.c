@@ -27,7 +27,7 @@
 
 #include "wine/debug.h"
 #include "wbemprox_private.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "wmirepo.h"
 #endif
 
@@ -129,7 +129,7 @@ static HRESULT WINAPI enum_class_object_Next(
 
     *puReturned = 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (view->type == VIEW_TYPE_SELECT && !view->table_count) return WBEM_E_INVALID_CLASS;
 #endif
 
@@ -241,7 +241,7 @@ static struct record *create_record( struct table *table )
     {
         record->fields[i].type    = table->columns[i].type & COL_TYPE_MASK;
         record->fields[i].u.ival  = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         record->fields[i].assigned = FALSE;
 #endif
     }
@@ -342,7 +342,7 @@ static HRESULT WINAPI class_object_QueryInterface(
         *ppvObject = &client_security;
         return S_OK;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (IsEqualGUID( riid, &IID_IMarshal ))
     {
         return WmiObjectGetMarshal( iface, ppvObject );
@@ -394,7 +394,7 @@ static HRESULT record_get_value( const struct record *record, UINT index, VARIAN
     case CIM_UINT32:
         V_UI4( var ) = record->fields[index].u.ival;
         break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case CIM_BOOLEAN:
         V_BOOL( var ) = record->fields[index].u.ival ? VARIANT_TRUE : VARIANT_FALSE;
         break;
@@ -421,7 +421,7 @@ static HRESULT record_get_value( const struct record *record, UINT index, VARIAN
         FIXME("unhandled type %u\n", record->fields[index].type);
         return WBEM_E_INVALID_PARAMETER;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!record->fields[index].assigned && record->fields[index].type != CIM_STRING &&
         record->fields[index].type != CIM_DATETIME && record->fields[index].type != CIM_REFERENCE)
         vartype = VT_NULL;
@@ -430,7 +430,7 @@ static HRESULT record_get_value( const struct record *record, UINT index, VARIAN
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT class_definition_value( struct class_object *co, const WCHAR *name, VARIANT *val, CIMTYPE *type,
                                        LONG *flavor )
 {
@@ -470,7 +470,7 @@ static HRESULT WINAPI class_object_Get(
         if ((hr = get_column_index( co->record->table, wszName, &index )) != S_OK) return hr;
         return record_get_value( co->record, index, pVal, pType );
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         HRESULT hr = get_propval( ec->query->view, co->index, wszName, pVal, pType, plFlavor );
 
@@ -482,7 +482,7 @@ static HRESULT WINAPI class_object_Get(
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_integer_cimtype( CIMTYPE type )
 {
     switch (type)
@@ -509,14 +509,14 @@ static HRESULT record_set_value( struct record *record, UINT index, VARIANT *var
     HRESULT hr;
 
     if ((hr = to_longlong( var, &val, &type )) != S_OK) return hr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (type != record->fields[index].type && !(type & CIM_FLAG_ARRAY) &&
         !(record->fields[index].type & CIM_FLAG_ARRAY) && is_integer_cimtype( type ) &&
         is_integer_cimtype( record->fields[index].type ))
         type = record->fields[index].type;
 #endif
     if (type != record->fields[index].type) return WBEM_E_TYPE_MISMATCH;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     record->fields[index].assigned = TRUE;
 #endif
 
@@ -538,7 +538,7 @@ static HRESULT record_set_value( struct record *record, UINT index, VARIANT *var
     case CIM_UINT32:
         record->fields[index].u.ival = val;
         return S_OK;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case CIM_BOOLEAN:
         record->fields[index].u.ival = val != 0;
         return S_OK;
@@ -687,7 +687,7 @@ static HRESULT WINAPI class_object_Next(
         }
         else
             hr = get_propval( view, obj->index, prop, pVal, pType, plFlavor );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (hr == WBEM_E_NOT_FOUND) hr = class_definition_value( obj, prop, pVal, pType, plFlavor );
 #endif
 
@@ -798,7 +798,7 @@ static HRESULT WINAPI class_object_GetObjectText(
 
     if (lFlags) FIXME( "flags %#lx not implemented\n", lFlags );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the text of a class */
     if (!view->result_count) return E_NOTIMPL;
 #endif
@@ -1232,7 +1232,7 @@ HRESULT create_class_object( enum wbm_namespace ns, const WCHAR *name, IEnumWbem
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* The class itself is an object of a view without rows. */
 HRESULT create_class_definition( enum wbm_namespace ns, const WCHAR *name, IEnumWbemClassObject *iter,
                                  IWbemClassObject **obj )

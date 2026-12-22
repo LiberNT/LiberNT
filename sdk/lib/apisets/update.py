@@ -86,6 +86,7 @@ CONTRACT_FAMILY_HOST_OVERRIDES = {
     'api-ms-win-core-memory-l1-1': 'kernelbase.dll',
     'api-ms-win-core-sysinfo-l1-2': 'kernelbase.dll',
     'api-ms-win-core-wow64-l1-1': 'kernelbase.dll',
+    'api-ms-win-downlevel-advapi32-l1-1': 'kernelbase.dll',
 }
 
 OUTPUT_HEADER = """/*
@@ -213,6 +214,7 @@ class CombinedSchemas:
         for contract, host in (
             ('api-ms-win-core-commandlinetoargv-l1-1-0.dll', 'kernelbase.dll'),
             ('api-ms-win-core-kernel32-private-l1-2-0.dll', 'kernel32.dll'),
+            ('api-ms-win-downlevel-advapi32-l1-1-1.dll', 'kernelbase.dll'),
             ('api-ms-win-dwmapi-l1-1-0.dll', 'dwmapi.dll'),
             ('ext-ms-win-appmodel-shellexecute-l1-1-0.dll', 'windows.storage.dll'),
             ('ext-ms-win-bluetooth-apis-internal-l1-1-0.dll', 'bluetoothapis.dll'),

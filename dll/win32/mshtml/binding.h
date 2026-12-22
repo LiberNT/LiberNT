@@ -86,7 +86,7 @@ struct BSCallback {
     DWORD bindf;
     DWORD bindinfo_options;
     BOOL bindinfo_ready;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL post_data_as_stream;
 #endif
     binding_bom_t bom;
@@ -152,7 +152,7 @@ HRESULT super_navigate(HTMLOuterWindow*,IUri*,DWORD,const WCHAR*,BYTE*,DWORD);
 HRESULT load_uri(HTMLOuterWindow*,IUri*,DWORD);
 HRESULT navigate_new_window(HTMLOuterWindow*,IUri*,const WCHAR*,request_data_t*,IHTMLWindow2**);
 HRESULT navigate_url(HTMLOuterWindow*,const WCHAR*,IUri*,DWORD);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT submit_form(HTMLOuterWindow*,HTMLOuterWindow*,const WCHAR*,IUri*,nsIInputStream*);
 #else
 HRESULT submit_form(HTMLOuterWindow*,const WCHAR*,IUri*,nsIInputStream*);

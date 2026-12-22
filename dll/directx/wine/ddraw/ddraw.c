@@ -149,7 +149,7 @@ static HRESULT WINAPI ddraw7_QueryInterface(IDirectDraw7 *iface, REFIID riid, vo
      * be queried from a DirectDraw object that was created as an IDirectDraw7
      * interface. The older interfaces can query any IDirect3D version except
      * 7, because they are all initially created as IDirectDraw. */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: objects created through COM still offer every version */
     if (((ddraw->flags & DDRAW_CREATED_LEGACY) && IsEqualGUID(&IID_IDirect3D7, riid))
             || ((ddraw->flags & DDRAW_CREATED_EX) && (IsEqualGUID(&IID_IDirect3D3, riid)

@@ -216,18 +216,20 @@ CcUninitializeCacheMap(
     return TRUE;
 }
 
-VOID
-NTAPI
-CcSetFileSizes(
+static
+NTSTATUS
+CcNtSetFileSizes(
     _In_ PFILE_OBJECT FileObject,
-    _In_ PCC_FILE_SIZES FileSizes)
+    _In_ PCC_FILE_SIZES FileSizes,
+    _Out_ PBOOLEAN Purged)
 {
     PCC_NT_MAP NtMap = CcNtReferenceFileMap(FileObject);
     ULONG64 NewFileSize = (ULONG64)FileSizes->FileSize.QuadPart;
     ULONG64 SectionSize;
 
+    *Purged = TRUE;
     if (NtMap == NULL)
-        return;
+        return STATUS_SUCCESS;
 
     SectionSize = CcNtSectionSize(FileSizes);
     if (SectionSize < NtMap->Map.SectionSize)
@@ -240,22 +242,58 @@ CcSetFileSizes(
         if (!NT_SUCCESS(Status))
         {
             CcNtDereferenceMap(NtMap);
-            ExRaiseStatus(Status);
+            return Status;
         }
     }
 
     if (NewFileSize < NtMap->Map.FileSize)
     {
-        ULONG64 Boundary = ROUND_TO_PAGES(NewFileSize);
+        ULONG64 Boundary = (NewFileSize + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1);
+        ULONG64 ViewStart = Boundary & ~(ULONG64)CC_VIEW_MASK;
+        BOOLEAN Detached;
+        BOOLEAN SegmentPurged;
 
-        CcDirtyDiscard(&NtMap->Map, Boundary, (ULONG64)-1);
-        CcMapDetachViews(&NtMap->Map, ROUND_UP(NewFileSize, CC_VIEW_SIZE), (ULONG64)-1);
-        MiSegmentPurge(NtMap->Control->Segment, Boundary, 0);
+        if (!CcBcbTruncateDetach(&NtMap->Map, ViewStart, Boundary))
+        {
+            *Purged = FALSE;
+        }
+        else
+        {
+            Detached = CcMapDetachViews(&NtMap->Map, Boundary, (ULONG64)-1);
+            if (!Detached)
+            {
+                *Purged = FALSE;
+            }
+            else
+            {
+                SegmentPurged = MiSegmentPurgeTruncation(NtMap->Control->Segment, Boundary, 0);
+                *Purged = SegmentPurged;
+            }
+        }
     }
 
-    NtMap->AllocationSize = FileSizes->AllocationSize;
-    CcMapSetSizes(&NtMap->Map, SectionSize, NewFileSize, (ULONG64)FileSizes->ValidDataLength.QuadPart);
+    if (*Purged)
+    {
+        NtMap->AllocationSize = FileSizes->AllocationSize;
+        CcMapSetSizes(&NtMap->Map, SectionSize, NewFileSize, (ULONG64)FileSizes->ValidDataLength.QuadPart);
+    }
     CcNtDereferenceMap(NtMap);
+    return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+CcSetFileSizes(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PCC_FILE_SIZES FileSizes)
+{
+    BOOLEAN Purged;
+    NTSTATUS Status = CcNtSetFileSizes(FileObject, FileSizes, &Purged);
+
+    if (!NT_SUCCESS(Status))
+        ExRaiseStatus(Status);
+    if (!Purged)
+        ExRaiseStatus(STATUS_PURGE_FAILED);
 }
 
 PFILE_OBJECT
@@ -346,6 +384,33 @@ CcGetLsnForFileObject(
     return Result;
 }
 
+typedef struct _CC_NT_DIRTY_SCAN
+{
+    PFILE_OBJECT FileObject;
+    PDIRTY_PAGE_ROUTINE Routine;
+    PVOID Context1;
+    PVOID Context2;
+} CC_NT_DIRTY_SCAN, *PCC_NT_DIRTY_SCAN;
+
+static
+VOID
+CcNtReportDirtyBcb(
+    _In_opt_ PVOID Context,
+    _In_ ULONG64 FileOffset,
+    _In_ ULONG Length,
+    _In_ ULONG64 OldestLsn,
+    _In_ ULONG64 NewestLsn)
+{
+    PCC_NT_DIRTY_SCAN Scan = Context;
+    LARGE_INTEGER Offset, Oldest, Newest;
+
+    ASSERT(Scan != NULL && Scan->FileObject != NULL);
+    Offset.QuadPart = (LONGLONG)FileOffset;
+    Oldest.QuadPart = (LONGLONG)OldestLsn;
+    Newest.QuadPart = (LONGLONG)NewestLsn;
+    Scan->Routine(Scan->FileObject, &Offset, Length, &Oldest, &Newest, Scan->Context1, Scan->Context2);
+}
+
 LARGE_INTEGER
 NTAPI
 CcGetDirtyPages(
@@ -371,8 +436,8 @@ CcGetDirtyPages(
         while (Entry != &Bucket->List)
         {
             PCC_NT_MAP NtMap = CONTAINING_RECORD(Entry, CC_NT_MAP, Link);
-            ULONG64 Oldest, Newest;
-            ULONG DirtyBcbs;
+            CC_NT_DIRTY_SCAN Scan;
+            ULONG64 Oldest;
 
             if (NtMap->LogHandle != LogHandle)
             {
@@ -388,19 +453,13 @@ CcGetDirtyPages(
 
             Previous = NtMap;
 
-            if (CcBcbDirtyLsns(&NtMap->Map, &Oldest, &Newest, &DirtyBcbs) && DirtyBcbs != 0)
-            {
-                LARGE_INTEGER Offset, OldestLsn, NewestLsn;
-
-                Offset.QuadPart = 0;
-                OldestLsn.QuadPart = (LONGLONG)Oldest;
-                NewestLsn.QuadPart = (LONGLONG)Newest;
-                DirtyPageRoutine(NtMap->FileObject, &Offset, (ULONG)min(NtMap->Map.FileSize, 0xFFFFFFFFULL),
-                                 &OldestLsn, &NewestLsn, Context1, Context2);
-
-                if (Oldest != 0 && (OldestOverall == 0 || Oldest < OldestOverall))
-                    OldestOverall = Oldest;
-            }
+            Scan.FileObject = NtMap->FileObject;
+            Scan.Routine = DirtyPageRoutine;
+            Scan.Context1 = Context1;
+            Scan.Context2 = Context2;
+            Oldest = CcBcbEnumerateDirty(&NtMap->Map, CcNtReportDirtyBcb, &Scan);
+            if (Oldest != 0 && (OldestOverall == 0 || Oldest < OldestOverall))
+                OldestOverall = Oldest;
 
             KeAcquireSpinLock(&Bucket->Lock, &OldIrql);
             Entry = NtMap->Link.Flink;
@@ -529,19 +588,13 @@ CcSetFileSizesEx(
     _In_ PFILE_OBJECT FileObject,
     _In_ PCC_FILE_SIZES FileSizes)
 {
-    NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Purged;
+    NTSTATUS Status = CcNtSetFileSizes(FileObject, FileSizes, &Purged);
 
-    _SEH2_TRY
-    {
-        CcSetFileSizes(FileObject, FileSizes);
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        Status = _SEH2_GetExceptionCode();
-    }
-    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+        ExRaiseStatus(Status);
 
-    return Status;
+    return Purged ? STATUS_SUCCESS : STATUS_PURGE_FAILED;
 }
 
 BOOLEAN
@@ -604,4 +657,186 @@ CcErrorCallbackRoutine(
     UNREFERENCED_PARAMETER(Context);
     /* TODO: STATUS_CC_NEEDS_CALLBACK_SECTION_DRAIN waits for the lazy writer's section drain on Windows; ours has none to wait for */
     return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+CcFlushCacheToLsn(
+    _In_ PSECTION_OBJECT_POINTERS SectionObjectPointer,
+    _In_opt_ PLARGE_INTEGER LargestLsn,
+    _Out_opt_ PIO_STATUS_BLOCK IoStatus)
+{
+    /* TODO: everything dirty is written, not only what was logged at or before the given sequence number */
+    UNREFERENCED_PARAMETER(LargestLsn);
+
+    CcFlushCache(SectionObjectPointer, NULL, 0, IoStatus);
+}
+
+ULONG
+NTAPI
+CcGetCachedDirtyPageCountForFile(
+    _In_opt_ PSECTION_OBJECT_POINTERS SectionObjectPointer)
+{
+    PCC_NT_MAP NtMap;
+    ULONG Count;
+
+    if (SectionObjectPointer == NULL)
+        return MAXULONG;
+
+    NtMap = CcNtReferenceMap(SectionObjectPointer);
+    if (NtMap == NULL)
+        return MAXULONG;
+
+    Count = (ULONG)min(ReadNoFence64(&NtMap->Map.DirtyPages), (LONG64)(MAXULONG - 1));
+    CcNtDereferenceMap(NtMap);
+    return Count;
+}
+
+#define CC_NT_PAGES_PER_VIEW (VACB_MAPPING_GRANULARITY / PAGE_SIZE)
+
+VOID
+NTAPI
+CcGetNumberOfMappedPages(
+    _In_ PSECTION_OBJECT_POINTERS SectionObjectPointer,
+    _Out_ PULONG64 MappedPages,
+    _Out_ PULONG64 ActivePages)
+{
+    PCC_NT_MAP NtMap;
+
+    *MappedPages = 0;
+    *ActivePages = 0;
+
+    NtMap = CcNtReferenceMap(SectionObjectPointer);
+    if (NtMap == NULL)
+        return;
+
+    /* TODO: views in use are not counted apart from views attached, so the second count stays zero */
+    *MappedPages = (ULONG64)NtMap->Map.ViewsAttached * CC_NT_PAGES_PER_VIEW;
+    CcNtDereferenceMap(NtMap);
+}
+
+VOID
+NTAPI
+CcUnmapFileOffsetFromSystemCache(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PLARGE_INTEGER FileOffset,
+    _In_ ULONG Length,
+    _In_ ULONG Flags)
+{
+    PCC_NT_MAP NtMap = CcNtReferenceFileMap(FileObject);
+
+    /* TODO: what the flags ask for is not known */
+    UNREFERENCED_PARAMETER(Flags);
+
+    if (NtMap == NULL)
+        return;
+
+    /* Views still in use stay; the rest of the range gives its address space back */
+    CcMapDetachViews(&NtMap->Map, (ULONG64)FileOffset->QuadPart, Length);
+    CcNtDereferenceMap(NtMap);
+}
+
+VOID
+NTAPI
+CcSetReadAheadGranularityEx(
+    _In_ PFILE_OBJECT FileObject,
+    _In_opt_ PREAD_AHEAD_PARAMETERS ReadAheadParameters)
+{
+    if (ReadAheadParameters == NULL)
+        return;
+
+    /* TODO: the pipelined request size and the growth percentage are not used by read ahead */
+    CcSetReadAheadGranularity(FileObject, ReadAheadParameters->Granularity);
+}
+
+VOID
+NTAPI
+CcSetLogHandleForFileEx(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PVOID LogHandle,
+    _In_ PFLUSH_TO_LSN FlushToLsnRoutine,
+    _In_ PQUERY_LOG_USAGE QueryLogUsageRoutine,
+    _In_opt_ PFILE_OBJECT RelatedLogHandleFileObject)
+{
+    /* TODO: the log is not asked how full it is, and a related log file is not followed */
+    UNREFERENCED_PARAMETER(QueryLogUsageRoutine);
+    UNREFERENCED_PARAMETER(RelatedLogHandleFileObject);
+
+    CcSetLogHandleForFile(FileObject, LogHandle, FlushToLsnRoutine);
+}
+
+BOOLEAN
+NTAPI
+CcIsThereDirtyLoggedPages(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Out_opt_ PULONG NumberOfDirtyPages)
+{
+    ULONG64 Total = 0;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+    ULONG Index;
+
+    for (Index = 0; Index < CC_NT_MAP_BUCKETS; Index++)
+    {
+        PCC_NT_MAP_BUCKET Bucket = &CcNtMapBuckets[Index];
+
+        KeAcquireSpinLock(&Bucket->Lock, &OldIrql);
+        for (Entry = Bucket->List.Flink; Entry != &Bucket->List; Entry = Entry->Flink)
+        {
+            PCC_NT_MAP NtMap = CONTAINING_RECORD(Entry, CC_NT_MAP, Link);
+            PFILE_OBJECT FileObject = NtMap->FileObject;
+
+            if (NtMap->LogHandle == NULL || FileObject == NULL)
+                continue;
+            if (FileObject->DeviceObject != DeviceObject &&
+                (FileObject->Vpb == NULL || FileObject->Vpb->DeviceObject != DeviceObject))
+                continue;
+
+            Total += (ULONG64)ReadNoFence64(&NtMap->Map.DirtyPages);
+        }
+        KeReleaseSpinLock(&Bucket->Lock, OldIrql);
+    }
+
+    if (Total == 0)
+        return FALSE;
+
+    if (NumberOfDirtyPages != NULL)
+        *NumberOfDirtyPages = (ULONG)min(Total, (ULONG64)MAXULONG);
+
+    return TRUE;
+}
+
+/* Every stream of a log shares the log's threshold; logged data past it is written back without waiting for the next lazy pass */
+VOID
+NTAPI
+CcSetLoggedDataThreshold(
+    _In_ PVOID LogHandle,
+    _In_ ULONG NumberOfPages)
+{
+    ULONG64 Dirty = 0;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+    ULONG Index;
+
+    for (Index = 0; Index < CC_NT_MAP_BUCKETS; Index++)
+    {
+        PCC_NT_MAP_BUCKET Bucket = &CcNtMapBuckets[Index];
+
+        KeAcquireSpinLock(&Bucket->Lock, &OldIrql);
+        for (Entry = Bucket->List.Flink; Entry != &Bucket->List; Entry = Entry->Flink)
+        {
+            PCC_NT_MAP NtMap = CONTAINING_RECORD(Entry, CC_NT_MAP, Link);
+
+            if (NtMap->LogHandle != LogHandle)
+                continue;
+
+            NtMap->LoggedDataThreshold = NumberOfPages;
+            Dirty += (ULONG64)ReadNoFence64(&NtMap->Map.DirtyPages);
+        }
+        KeReleaseSpinLock(&Bucket->Lock, OldIrql);
+    }
+
+    /* TODO: the threshold is checked when it is set, not each time a logged page is dirtied; a stream opened later starts without it */
+    if (NumberOfPages != 0 && Dirty >= NumberOfPages)
+        CcNtKickLazyWriter();
 }

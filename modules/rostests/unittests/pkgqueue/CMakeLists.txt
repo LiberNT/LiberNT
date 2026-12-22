@@ -5,6 +5,7 @@ list(APPEND SOURCE
     PkgqCache.c
     PkgqCore.c
     PkgqRun.c
+    PkgqView.c
     testlist.c)
 
 add_executable(pkgqueue_unittest ${SOURCE})

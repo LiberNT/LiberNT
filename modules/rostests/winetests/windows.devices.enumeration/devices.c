@@ -42,7 +42,7 @@
 
 #include "wine/test.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define DEVICES_WAIT(ms) 120000
 #else
 #define DEVICES_WAIT(ms) (ms)

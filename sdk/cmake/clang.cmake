@@ -196,6 +196,7 @@ endif()
 if(ARCH STREQUAL "amd64")
     add_compile_options(-mcx16) # Generate CMPXCHG16
     add_definitions(-U_X86_ -UWIN32)
+    add_compile_definitions("$<$<COMPILE_LANGUAGE:C,CXX>:DECLSPEC_HOTPATCH=__attribute__((__patchable_function_entry__(5)))>")
 endif()
 
 # Fix build with GLIBCXX + our c++ headers
@@ -363,7 +364,7 @@ function(set_module_type_toolchain MODULE TYPE)
     target_link_options(${MODULE} PRIVATE
         -Wl,--major-image-version,${_NT_MAJOR} -Wl,--minor-image-version,0${_NT_MINOR} -Wl,--major-os-version,${_NT_MAJOR} -Wl,--minor-os-version,0${_NT_MINOR})
 
-    if(ARCH STREQUAL "i386")
+    if(ARCH MATCHES "^(i386|arm|arm64)$")
         set_property(TARGET ${MODULE} PROPERTY REACTOS_STACK_PROBE chkstk)
     endif()
 
@@ -750,7 +751,7 @@ target_link_libraries(libgcc INTERFACE ${_clang_rt_builtins} libkernel32)
 if(ARCH STREQUAL "arm64" AND NOT ARM64EC_RUNTIME)
     link_libraries("$<TARGET_PROPERTY:REACTOS_LSE_ATOMICS>")
 endif()
-if(ARCH STREQUAL "i386")
+if(ARCH MATCHES "^(i386|arm|arm64)$")
     link_libraries("$<TARGET_PROPERTY:REACTOS_STACK_PROBE>")
 endif()
 link_libraries(${_clang_rt_builtins})
