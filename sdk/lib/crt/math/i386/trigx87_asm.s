@@ -17,6 +17,7 @@
 PUBLIC _x87_hw_sin
 PUBLIC _x87_hw_cos
 PUBLIC _x87_hw_tan
+PUBLIC _x87_rc_nearest
 
 /* FUNCTIONS ***************************************************************/
 
@@ -75,6 +76,21 @@ _x87_hw_tan:
     fstp    qword ptr [ebp-16]  /* convert to double while RC=nearest */
     fldcw   word ptr [ebp-4]    /* restore caller control word */
     fld     qword ptr [ebp-16]  /* exact double: the return store is exact in any mode */
+    mov     esp, ebp
+    pop     ebp
+    ret
+
+_x87_rc_nearest:
+    push    ebp
+    mov     ebp, esp
+    sub     esp, 4
+    fnstcw  word ptr [ebp-4]
+    movzx   eax, word ptr [ebp-4]
+    and     eax, HEX(0c00)      /* RC bits: zero selects round-to-nearest */
+    xor     ecx, ecx
+    test    eax, eax
+    sete    cl
+    mov     eax, ecx
     mov     esp, ebp
     pop     ebp
     ret
