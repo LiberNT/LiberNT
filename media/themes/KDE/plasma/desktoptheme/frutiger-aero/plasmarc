@@ -1,0 +1,12 @@
+[AdaptiveTransparency]
+enabled=true
+
+[BlurBehindEffect]
+enabled=true
+
+[ContrastEffect]
+enabled=false
+
+[LiberNT:Shadow]
+active=2px 2px 14px #00000080, 0 0 4px #00000059
+inactive=1px 1px 8px #0000004d, 0 0 3px #00000033

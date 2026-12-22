@@ -1,0 +1,16 @@
+[kdeglobals][General]
+AccentColor=38,150,220
+ColorScheme=FrutigerAero
+
+[kdeglobals][KDE]
+widgetStyle=kvantum
+
+[Kvantum/kvantum.kvconfig][General]
+theme=FrutigerAero
+
+[plasmarc][Theme]
+name=frutiger-aero
+
+[kwinrc][org.kde.kdecoration2]
+library=org.kde.kwin.aurorae
+theme=__aurorae__svg__frutiger-aero

@@ -1,0 +1,17 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "LiberNT"
+            }
+        ],
+        "Category": "",
+        "Description": "Blue glass in the style of Windows 7",
+        "Id": "org.libernt.frutigeraero",
+        "License": "MIT",
+        "Name": "Frutiger Aero",
+        "Version": "1.0"
+    },
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "X-Plasma-APIVersion": "2"
+}

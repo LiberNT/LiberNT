@@ -1,0 +1,16 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "LiberNT"
+            }
+        ],
+        "Category": "",
+        "Description": "Glass style drawn with the values of 7.css",
+        "Id": "frutiger-aero",
+        "License": "MIT",
+        "Name": "Frutiger Aero",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

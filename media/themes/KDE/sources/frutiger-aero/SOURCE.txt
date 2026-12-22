@@ -1,0 +1,20 @@
+Source: tema-frutiger-aero
+Repository: https://github.com/Almonfr3y/tema-frutiger-aero
+Revision: c7a2b57b0b0e6f3b9ba3865b2a2466fc716aeb16
+License: MIT (see LICENSE-tema-frutiger-aero)
+Files used: FrutigerAero.colors, with a [LiberNT:Shell] group added
+
+Source: 7.css
+Repository: https://github.com/khang-nd/7.css
+Revision: 76d29abe7e76598fc521e707933f9ffa1b320259
+License: MIT (see LICENSE-7.css)
+Files used: the colour, gradient and size values of gui/_variables.scss, _button.scss, _window.scss, _menu.scss,
+_listview.scss, _balloon.scss, _progressbar.scss, _radiobutton.scss, _scrollbar.scss and _textbox.scss
+
+A radial glow of a 7.css button becomes the last colour of a linear gradient, because the pieces of a KDE frame
+stretch. The taskbar and menu glass, the task buttons, the switch and the shadows have no 7.css counterpart: they
+are LiberNT's own, in the colours of the scheme.
+
+gen.py writes the Plasma style, the Kvantum theme, the decoration and the global theme from those values:
+
+    python3 media/themes/KDE/sources/frutiger-aero/gen.py

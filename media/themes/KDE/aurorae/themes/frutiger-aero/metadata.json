@@ -1,0 +1,17 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "LiberNT"
+            }
+        ],
+        "Category": "",
+        "Description": "Glass window frame drawn with the values of 7.css",
+        "Id": "frutiger-aero",
+        "License": "MIT",
+        "Name": "Frutiger Aero",
+        "Version": "1.0"
+    },
+    "KPackageStructure": "KWin/Decoration",
+    "X-LiberNT-Glyphs": "Fluent UI System Icons (MIT), media/themes/KDE/sources/caption-glyphs"
+}
