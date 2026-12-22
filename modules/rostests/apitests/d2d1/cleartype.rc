@@ -1,0 +1,10 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <windef.h>
+#include <winuser.h>
+
+1 RCDATA "../../winetests/dwrite/wine_test.ttf"
