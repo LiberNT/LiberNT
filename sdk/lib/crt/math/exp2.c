@@ -92,9 +92,17 @@ exp2(
                instructions, so this path runs on the Pentium Pro target. */
             unsigned short Env[14];
             double Result;
+#if defined(__GNUC__)
             __asm__ __volatile__ ("fnstenv %0" : "=m" (Env));
+#else
+            __asm fnstenv [Env];
+#endif
             Result = pow(TWO, x);
+#if defined(__GNUC__)
             __asm__ __volatile__ ("fldenv %0" : : "m" (Env));
+#else
+            __asm fldenv [Env];
+#endif
             raise_fp_flags(FE_DENORMAL | FE_INEXACT);
             return Result;
 #else
