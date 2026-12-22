@@ -43,6 +43,10 @@ if(MSVC)
         /wd4305 # Disable warning C4305: '=': truncation from 'double' to 'REAL'
         /wd4334 # Disable warning C4334: '<<': result of 32-bit shift implicitly converted to 64 bits (was 64-bit shift intended?)
     )
+elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND ARCH STREQUAL "amd64")
+    # Callers can enable floating-point traps. Packed division can raise
+    # invalid operation in unused lanes even when the scalar inputs are valid.
+    target_compile_options(gdiplus PRIVATE $<$<COMPILE_LANGUAGE:C>:-ffp-exception-behavior=maytrap>)
 endif()
 
 set_module_type(gdiplus win32dll)
