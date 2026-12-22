@@ -948,8 +948,10 @@ BOOL HasNativeDriver(const LUID &Luid)
     return Native;
 }
 
-BOOL IsSoftwareAdapter(const LUID &Luid, const DXGI_ADAPTER_DESC1 &Desc)
+BOOL IsSoftwareAdapter(const LUID &Luid, const DXGI_ADAPTER_DESC1 &Desc, BOOL *RenderSupported = NULL)
 {
+    if (RenderSupported)
+        *RenderSupported = FALSE;
     D3DKMT_OPENADAPTERFROMLUID Open = {};
     Open.AdapterLuid = Luid;
     if (D3DKMTOpenAdapterFromLuid(&Open) >= 0)
@@ -965,7 +967,11 @@ BOOL IsSoftwareAdapter(const LUID &Luid, const DXGI_ADAPTER_DESC1 &Desc)
         Close.hAdapter = Open.hAdapter;
         D3DKMTCloseAdapter(&Close);
         if (Status >= 0)
+        {
+            if (RenderSupported)
+                *RenderSupported = Type.RenderSupported != 0;
             return Type.SoftwareDevice != 0;
+        }
     }
     return (Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0 ||
            (Desc.VendorId == 0x1414 && Desc.DeviceId == 0x008c);
@@ -1118,13 +1124,15 @@ BOOL CheckSharedSurfaceSupport()
 
 static IDXGIAdapter1 *CreateScanoutDevice(const WCHAR *DeviceName, ID3D11Device **Device, ID3D11DeviceContext **Context);
 
-BOOL CreateDevice(IDXGIAdapter1 **Selected)
+BOOL CreateDevice(IDXGIAdapter1 **Selected, BOOL SoftwareOnly)
 {
     typedef HRESULT (WINAPI *CreateFactoryProc)(REFIID, void **);
+    typedef HRESULT (WINAPI *CreateCompositionProc)(IDXGIAdapter *, ID3D11Device **);
     typedef HRESULT (WINAPI *CreateDeviceProc)(IDXGIAdapter *, D3D_DRIVER_TYPE, HMODULE, UINT,
         const D3D_FEATURE_LEVEL *, UINT, UINT, ID3D11Device **, D3D_FEATURE_LEVEL *, ID3D11DeviceContext **);
     CreateFactoryProc CreateFactory = (CreateFactoryProc)GetProcAddress(State.Dxgi, "CreateDXGIFactory1");
     CreateDeviceProc Create = (CreateDeviceProc)GetProcAddress(State.Runtime, "D3D11CreateDevice");
+    CreateCompositionProc Compose = (CreateCompositionProc)GetProcAddress(State.Runtime, "RosD3D11CreateCompositionDevice");
     if (CreateFactory == NULL || Create == NULL)
         return FALSE;
     IDXGIFactory1 *Factory = NULL;
@@ -1135,8 +1143,9 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
     WCHAR MainDevice[CCHDEVICENAME] = L"";
     QueryMainDisplay(MainDevice);
     LUID Owner;
-    BOOL SkippedOwner = QueryPrimaryOutputAdapter(&Owner) && !HasNativeDriver(Owner);
-    for (ULONG Pass = 0; Pass < 4 && !Success; ++Pass)
+    BOOL OwnerKnown = QueryPrimaryOutputAdapter(&Owner);
+    BOOL SkippedOwner = OwnerKnown && !HasNativeDriver(Owner);
+    for (ULONG Pass = SoftwareOnly ? 2 : 0; Pass < 4 && !Success; ++Pass)
     {
         for (ULONG Index = 0; !Success; ++Index)
         {
@@ -1148,8 +1157,10 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
                 break;
             DXGI_ADAPTER_DESC1 Desc = {};
             Status = Adapter->GetDesc1(&Desc);
-            BOOL IsSoftware = IsSoftwareAdapter(Desc.AdapterLuid, Desc);
+            BOOL RenderSupported;
+            BOOL IsSoftware = IsSoftwareAdapter(Desc.AdapterLuid, Desc, &RenderSupported);
             BOOL OwnsOutput = FALSE;
+            BOOL RenderOnly = FALSE;
             BOOL ScansOut = TRUE;
             if (SUCCEEDED(Status) && Desc.VendorId != 0 &&
                 (Pass < 2 ? !IsSoftware : IsSoftware) &&
@@ -1162,8 +1173,14 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
                 for (ULONG OutputIndex = 0; !OwnsOutput; ++OutputIndex)
                 {
                     IDXGIOutput *Output = NULL;
-                    if (Adapter->EnumOutputs(OutputIndex, &Output) != S_OK)
+                    HRESULT OutputStatus = Adapter->EnumOutputs(OutputIndex, &Output);
+                    if (OutputStatus != S_OK)
+                    {
+                        RenderOnly = Pass == 1 && OutputIndex == 0 && OutputStatus == DXGI_ERROR_NOT_FOUND &&
+                            Compose && RenderSupported && MainDevice[0] && OwnerKnown &&
+                            (Desc.AdapterLuid.LowPart != Owner.LowPart || Desc.AdapterLuid.HighPart != Owner.HighPart);
                         break;
+                    }
                     DXGI_OUTPUT_DESC OutputDesc = {};
                     if (SUCCEEDED(Output->GetDesc(&OutputDesc)) && OutputDesc.AttachedToDesktop && OutputDesc.Monitor == Monitor)
                     {
@@ -1177,12 +1194,23 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
                 }
             }
             BOOL ScanoutCopy = OwnsOutput && DwmGpuComposesForScanoutDevice(ScansOut, Desc.DedicatedVideoMemory);
-            if (OwnsOutput)
+            if (OwnsOutput || RenderOnly)
             {
                 const D3D_FEATURE_LEVEL Levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
-                D3D_FEATURE_LEVEL Obtained;
-                Status = Create(Adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                    Levels, ARRAYSIZE(Levels), D3D11_SDK_VERSION, &State.Device, &Obtained, &State.Context);
+                D3D_FEATURE_LEVEL Obtained = {};
+                if (OwnsOutput)
+                    Status = Create(Adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                        Levels, ARRAYSIZE(Levels), D3D11_SDK_VERSION, &State.Device, &Obtained, &State.Context);
+                if (RenderOnly || (Status == DXGI_ERROR_UNSUPPORTED && Compose && !IsSoftware && RenderSupported))
+                {
+                    Status = Compose(Adapter, &State.Device);
+                    if (SUCCEEDED(Status))
+                    {
+                        State.Device->GetImmediateContext(&State.Context);
+                        Obtained = State.Device->GetFeatureLevel();
+                        ScanoutCopy = RenderOnly || !ScansOut;
+                    }
+                }
                 Success = Result(Status, "D3D11CreateDevice");
                 if (Success)
                 {
@@ -1215,6 +1243,13 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
                 }
                 if (Success)
                 {
+                    char Message[192];
+                    _snprintf(Message, sizeof(Message),
+                              "DWM: Direct3D adapter selected: backend=%s id=%04x:%04x luid=%08lx:%08lx level=0x%04x pass=%lu scanoutCopy=%u\n",
+                              DwmGpuBackendName(IsSoftware, RenderSupported), Desc.VendorId, Desc.DeviceId,
+                              (ULONG)Desc.AdapterLuid.HighPart, Desc.AdapterLuid.LowPart, (UINT)Obtained, Pass, (UINT)ScanoutCopy);
+                    Message[sizeof(Message) - 1] = 0;
+                    DwmGpuLog(Message);
                     *Selected = Adapter;
                     State.Software = IsSoftware;
                     WideCharToMultiByte(CP_UTF8, 0, Desc.Description, -1, State.Renderer, sizeof(State.Renderer), NULL, NULL);
@@ -2867,11 +2902,6 @@ DwmD3dPrepare(void)
         if (State.Window == NULL)
             return FALSE;
     }
-    {
-        WCHAR LpThreads[16];
-        if (!GetEnvironmentVariableW(L"LP_NUM_THREADS", LpThreads, ARRAYSIZE(LpThreads)))
-            SetEnvironmentVariableW(L"LP_NUM_THREADS", L"0");
-    }
     DwmGpuLog("DWM: preparing the Direct3D device\n");
     DwmGpuPrepareStart(&State.Prepare, PrepareDevice, NULL);
     if (DwmGpuPrepareRunning(&State.Prepare))
@@ -2899,7 +2929,7 @@ FinishPrepare(void)
 }
 
 /* The pipelines a frame can draw with */
-static const struct
+static const struct FramePipeline
 {
     Shader Program;
     BlendMode Blend;
@@ -2947,6 +2977,87 @@ static const struct
     {DwmShaderChrome, BlendPremultiplied, FALSE, TRUE, FALSE},
 };
 
+static void SetFramePipelineConstants(Constants &Data, const FramePipeline &Pipeline, const Texture &Image)
+{
+    const FLOAT Width = (FLOAT)Image.Width, Height = (FLOAT)Image.Height;
+    SetRectangle(Data, 0, 0, Image.Width, Image.Height);
+    Data.SourceSize[0] = Width;
+    Data.SourceSize[1] = Height;
+    Data.SourceSize[2] = 1.0f;
+    if ((Pipeline.Source || Pipeline.Backdrop) && Pipeline.Program != DwmShaderShadow)
+        SetSampleExtent(Data, Image, Image.Width, Image.Height);
+
+    switch (Pipeline.Program)
+    {
+        case DwmShaderSolid:
+            Data.Brush[3] = 1.0f;
+            break;
+        case DwmShaderCopy:
+        case DwmShaderWindow:
+            Data.SourceScale[0] = Data.SourceScale[1] = 1.0f;
+            Data.Extra[3] = Pipeline.Blend == BlendPremultiplied;
+            break;
+        case DwmShaderFilter:
+        case DwmShaderFilterInner:
+            BuildWeights(1, Data);
+            Data.Filter[0] = 1.0f / Width;
+            Data.Flags[0] = Pipeline.Program == DwmShaderFilter;
+            break;
+        case DwmShaderKawase:
+            Data.Filter[0] = 0.5f / Width;
+            Data.Filter[1] = 0.5f / Height;
+            Data.Filter[2] = (FLOAT)DwmKawaseTaps(TRUE, Data.Taps);
+            break;
+        case DwmShaderProgressive:
+            Data.Extra[0] = Height;
+            Data.Extra[1] = 1.0f;
+            break;
+        case DwmShaderVisual:
+            Data.WorldMatrix[0] = Data.WorldMatrix[5] = Data.WorldMatrix[10] = Data.WorldMatrix[15] = 1.0f;
+            if (Pipeline.Source)
+            {
+                Data.SourceScale[0] = Data.SourceScale[1] = 1.0f;
+                Data.Extra[3] = 1.0f;
+            }
+            else
+            {
+                Data.Flags[0] = 2.0f;
+                Data.Flags[2] = (FLOAT)Pipeline.Backdrop;
+                Data.Extra[1] = 1.0f;
+                if (Pipeline.Backdrop)
+                {
+                    Data.ClientRect[2] = Width;
+                    Data.ClientRect[3] = Height;
+                }
+                else
+                    Data.Brush[3] = 1.0f;
+            }
+            break;
+        case DwmShaderBackdrop:
+        case DwmShaderBackdropPlain:
+            Data.ClientRect[0] = Data.ClientRect[2] = Width * 0.5f;
+            Data.ClientRect[1] = Data.ClientRect[3] = Height * 0.5f;
+            Data.Extra[1] = Data.Extra[3] = 1.0f;
+            if (Pipeline.Source)
+            {
+                Data.CaptureRect[2] = 1.0f / Width;
+                Data.CaptureRect[3] = 1.0f / Height;
+                Data.Brush[3] = Pipeline.Program == DwmShaderBackdrop ? 0.5f : 0.0f;
+            }
+            else
+                Data.Brush[3] = 1.0f;
+            break;
+        case DwmShaderBorder:
+        case DwmShaderChrome:
+            Data.ClientRect[2] = Width;
+            Data.ClientRect[3] = Height;
+            Data.Brush[3] = 1.0f;
+            break;
+        default:
+            break;
+    }
+}
+
 /* A software renderer builds the code of a pipeline when the pipeline first draws, which would hold up the frame */
 static BOOL DrawFramePipelines(void)
 {
@@ -2961,9 +3072,7 @@ static BOOL DrawFramePipelines(void)
         const RECT Clip = {0, 0, 1, 1};
         ID3D11ShaderResourceView *Source = FramePipelines[Index].Program == DwmShaderShadow ? Table.View : Image.View;
 
-        SetRectangle(Data, 0, 0, Width, Height);
-        SetSampleExtent(Data, Image, Width, Height);
-        Data.SourceScale[0] = Data.SourceScale[1] = 1.0f;
+        SetFramePipelineConstants(Data, FramePipelines[Index], Image);
         Success = Draw(Target, FramePipelines[Index].Program, Clip, Data, FramePipelines[Index].Source ? Source : NULL,
                        FramePipelines[Index].Backdrop ? Image.View : NULL, FramePipelines[Index].Blend == BlendAlpha,
                        FramePipelines[Index].Blend == BlendPremultiplied, NULL,
@@ -2976,6 +3085,45 @@ static BOOL DrawFramePipelines(void)
     return Success;
 }
 
+static void
+ReleaseDeviceResources(void)
+{
+    State.EmptyTexture.Reset();
+    ReleaseCompletionFence();
+    Release(State.ClientCopies);
+    Release(State.Completion);
+    Release(State.Rasterizer);
+    Release(State.PremultipliedBlend);
+    Release(State.InvertBlend);
+    Release(State.Blend);
+    Release(State.PointSampler);
+    Release(State.Sampler);
+    while (State.ConstantsHead != NULL)
+    {
+        ConstantBuffer *Upload = State.ConstantsHead;
+        State.ConstantsHead = Upload->Next;
+        Release(Upload->Resource);
+        HeapFree(GetProcessHeap(), 0, Upload);
+    }
+    for (ULONG Index = 0; Index < ARRAYSIZE(State.PixelShaders); ++Index)
+        Release(State.PixelShaders[Index]);
+    Release(State.VisualVertexShader);
+    Release(State.LayerVertexShader);
+    Release(State.VertexShader);
+    Release(State.OverlayChain);
+    Release(State.SwapChain);
+    Release(State.ScanoutContext);
+    Release(State.ScanoutDevice);
+    Release(State.ScanoutAdapter);
+    Release(State.Context);
+    Release(State.Device);
+    Release(State.PreparedAdapter);
+    State.ConstantsTail = State.NextConstants = NULL;
+    State.WorkPending = FALSE;
+    ZeroMemory(State.Drawn, sizeof(State.Drawn));
+    State.LatePipelines = 0;
+}
+
 static BOOL
 PrepareDevice(void *Context)
 {
@@ -2985,14 +3133,27 @@ PrepareDevice(void *Context)
     if (!State.Dxgi) State.Dxgi = LoadLibraryW(L"dxgi.dll");
     if (!State.Compiler) State.Compiler = LoadLibraryW(L"d3dcompiler_47.dll");
     static const BYTE ZeroPixel[4] = {};
+    if (!State.Runtime || !State.Dxgi || !State.Compiler)
+        return FALSE;
+    BOOL SoftwareOnly = FALSE;
     IDXGIAdapter1 *Adapter = NULL;
-    if (State.Runtime && State.Dxgi && State.Compiler && CreateDevice(&Adapter) && CreateShaders() &&
-        CreateTexture(State.EmptyTexture, 1, 1, FALSE, ZeroPixel, sizeof(ZeroPixel)) && DrawFramePipelines())
+    while (CreateDevice(&Adapter, SoftwareOnly))
     {
-        State.PreparedAdapter = Adapter;
-        return TRUE;
+        if (CreateShaders() && CreateTexture(State.EmptyTexture, 1, 1, FALSE, ZeroPixel, sizeof(ZeroPixel)) &&
+            DrawFramePipelines() && SUCCEEDED(State.Device->GetDeviceRemovedReason()))
+        {
+            State.PreparedAdapter = Adapter;
+            return TRUE;
+        }
+        Release(Adapter);
+        if (SoftwareOnly || State.Software)
+            break;
+        DwmGpuLog("DWM: hardware pipeline preparation failed, retrying software composition\n");
+        State.Context->ClearState();
+        State.Context->Flush();
+        ReleaseDeviceResources();
+        SoftwareOnly = TRUE;
     }
-    Release(Adapter);
     return FALSE;
 }
 
@@ -3253,36 +3414,7 @@ DwmD3dShutdown(void)
         NtUserCallOneParam((DWORD_PTR)&Output, DWM_ROUTINE_SETGPUOUTPUT);
     }
     ReleaseSessionResources();
-    State.EmptyTexture.Reset();
-    ReleaseCompletionFence();
-    Release(State.ClientCopies);
-    Release(State.Completion);
-    Release(State.Rasterizer);
-    Release(State.PremultipliedBlend);
-    Release(State.InvertBlend);
-    Release(State.Blend);
-    Release(State.PointSampler);
-    Release(State.Sampler);
-    while (State.ConstantsHead != NULL)
-    {
-        ConstantBuffer *Upload = State.ConstantsHead;
-        State.ConstantsHead = Upload->Next;
-        Release(Upload->Resource);
-        HeapFree(GetProcessHeap(), 0, Upload);
-    }
-    for (ULONG Index = 0; Index < ARRAYSIZE(State.PixelShaders); ++Index)
-        Release(State.PixelShaders[Index]);
-    Release(State.VisualVertexShader);
-    Release(State.LayerVertexShader);
-    Release(State.VertexShader);
-    Release(State.OverlayChain);
-    Release(State.SwapChain);
-    Release(State.ScanoutContext);
-    Release(State.ScanoutDevice);
-    Release(State.ScanoutAdapter);
-    Release(State.Context);
-    Release(State.Device);
-    Release(State.PreparedAdapter);
+    ReleaseDeviceResources();
     if (State.Window != NULL)
     {
         RemovePropW(State.Window, DWM_PROP_GPU_OUTPUT);
@@ -3674,8 +3806,7 @@ PinCachedCaptures(void)
         ULONG Filter;
         RECT Bounds;
 
-        if (Window->BlurRectBase < State.Scene.BlurRectCount)
-            Rectangles = &State.Scene.BlurRects[Window->BlurRectBase];
+        Rectangles = DwmGpuWindowBlurRects(Window, State.Scene.BlurRects, State.Scene.BlurRectCount);
         if (!State.LowerUnchanged[Index] ||
             !DwmGpuServableCapture(Window, Rectangles, State.Scene.Space.BlurRadius, State.Scene.Space.OriginX,
                                    State.Scene.Space.OriginY, State.Width, State.Height, &Filter, &Bounds))
@@ -3837,7 +3968,7 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
     PinCachedCaptures();
     DwmRepairExpandBlur(&State.Repair, State.Width, State.Height, State.Scene.Windows, State.Scene.Count,
                         State.Scene.Space.OriginX, State.Scene.Space.OriginY, State.Scene.Space.BlurRadius,
-                        State.CachedCapture);
+                        State.Scene.BlurRects, State.Scene.BlurRectCount, State.CachedCapture);
     State.Clip = State.Repair;
     SetRectEmpty(&State.Draw);
     for (ULONG Index = 0; Index < State.Clip.Count; ++Index)

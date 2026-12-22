@@ -702,10 +702,11 @@ DwmPointerUpdate(HDC hdcScreen, const DWM_FRAME_HEADER *Frame)
         return FALSE;
     if (ImageChanged)
     {
-        g_pointer.Handle = Frame->PointerHandle;
-        g_pointer.Step = Frame->PointerStep;
         g_pointer.Valid = Frame->PointerHandle != 0 &&
                           DwmPointerLoadImage(hdcScreen, (HCURSOR)(ULONG_PTR)Frame->PointerHandle, Frame->PointerStep);
+        g_pointer.Handle = g_pointer.Valid ? Frame->PointerHandle : 0;
+        g_pointer.Step = g_pointer.Valid ? Frame->PointerStep : 0;
+        ImageChanged = g_pointer.Valid;
     }
     SetRectEmpty(&g_pointer.Rect);
     if (g_pointer.Valid)
@@ -857,7 +858,7 @@ typedef struct
 static void
 DwmStatCounter(LARGE_INTEGER *Counter)
 {
-    if (g_frameStats)
+    if (g_frameStats || g_statFirstFrames < 4)
         QueryPerformanceCounter(Counter);
     else
         Counter->QuadPart = 0;
@@ -884,7 +885,7 @@ DwmFrameStat(ULONGLONG BackdropTicks, ULONGLONG ComposeTicks,
     ULONGLONG Total = BackdropTicks + ComposeTicks + PresentTicks;
     char Message[224];
 
-    if (!g_frameStats)
+    if (!g_frameStats && g_statFirstFrames >= 4)
         return;
 
     g_statFetchTicks += g_frameFetchTicks;
@@ -912,7 +913,7 @@ DwmFrameStat(ULONGLONG BackdropTicks, ULONGLONG ComposeTicks,
                   (PresentTicks * 1000000ull) / g_qpcPerSecond,
                   Pixels);
         Message[sizeof(Message) - 1] = '\0';
-        OutputDebugStringA(Message);
+        DwmLog(Message);
         ++g_statFirstFrames;
     }
 
@@ -931,7 +932,7 @@ DwmFrameStat(ULONGLONG BackdropTicks, ULONGLONG ComposeTicks,
                   g_statGpuDrawUser100ns / (10 * Frames),
                   g_statGpuDrawKernel100ns / (10 * Frames), Frames);
         Message[sizeof(Message) - 1] = '\0';
-        OutputDebugStringA(Message);
+        DwmLog(Message);
 
         _snprintf(Message, sizeof(Message) - 1,
                   "DWM: preparation avg fetch %llu us, backdrop/metadata %llu us, "
@@ -940,7 +941,7 @@ DwmFrameStat(ULONGLONG BackdropTicks, ULONGLONG ComposeTicks,
                   (g_statPrepareTicks * Us) / (g_qpcPerSecond * Frames),
                   (AllTicks * Us) / (g_qpcPerSecond * Frames), Frames);
         Message[sizeof(Message) - 1] = '\0';
-        OutputDebugStringA(Message);
+        DwmLog(Message);
 
         _snprintf(Message, sizeof(Message) - 1,
                   "DWM: frame avg %llu us (backdrop %llu, compose %llu, "
@@ -955,14 +956,14 @@ DwmFrameStat(ULONGLONG BackdropTicks, ULONGLONG ComposeTicks,
                   g_statPixels ? (AllTicks * 1000000000ull) /
                                      (g_qpcPerSecond * g_statPixels) : 0);
         Message[sizeof(Message) - 1] = '\0';
-        OutputDebugStringA(Message);
+        DwmLog(Message);
 
         DwmGpuComposeBlurStats(&Filtered, &Reused);
         _snprintf(Message, sizeof(Message) - 1,
                   "DWM: GPU blur filtered %llu, reused %llu over %llu frames\n",
                   Filtered, Reused, Frames);
         Message[sizeof(Message) - 1] = '\0';
-        OutputDebugStringA(Message);
+        DwmLog(Message);
     }
 
     g_statFrames = 0;
@@ -1159,6 +1160,8 @@ DwmComposeLoop(HANDLE hStopEvent)
         DWORD Length = GetEnvironmentVariableW(L"DWM_FRAME_STATS", Value,
                                                ARRAYSIZE(Value));
         g_frameStats = Length == 1 && Value[0] == L'1';
+        if (!g_frameStats)
+            g_frameStats = TRUE; /* temporary performance diagnostics: always log 60-frame averages */
     }
 
     {
@@ -1214,7 +1217,7 @@ DwmComposeLoop(HANDLE hStopEvent)
         goto Cleanup;
     }
     if (InitializeResult == DWM_GPU_INITIALIZE_READY)
-        DwmLog("DWM: Direct3D composition enabled; GPU copy to scanout\n");
+        DwmLog("DWM: Direct3D composition enabled\n");
 
     if (DwmSettingsRead(&Settings.Effects) != ERROR_SUCCESS)
         DwmLog("DWM: could not read effect preferences\n");
@@ -1322,7 +1325,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             }
             if (InitializeResult == DWM_GPU_INITIALIZE_READY)
             {
-                DwmLog(prepared ? "DWM: Direct3D composition enabled; GPU copy to scanout\n"
+                DwmLog(prepared ? "DWM: Direct3D composition enabled\n"
                                 : "DWM: Direct3D compositor available again\n");
                 forceFull = TRUE;
                 g_lastFrameQpc = 0;
