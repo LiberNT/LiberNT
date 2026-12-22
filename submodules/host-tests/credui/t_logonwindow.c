@@ -28,7 +28,7 @@ static BOOL Empty(const RECT *Part)
 static VOID CheckLayout(const LOGON_METRICS *Metrics)
 {
     LOGON_LAYOUT Layout;
-    RECT Client = { 0, 0, 0, 0 };
+    RECT Client = { 0, 0, 0, 0 }, Field;
     ULONG One, Other;
 
     memset(&Layout, 0xCC, sizeof(Layout));
@@ -69,6 +69,13 @@ static VOID CheckLayout(const LOGON_METRICS *Metrics)
     HOST_CHECK(Inside(&Layout.Password, &Layout.PasswordBox) && !Empty(&Layout.Password));
     HOST_CHECK(Inside(&Layout.Reveal, &Layout.PasswordBox) && !Empty(&Layout.Reveal));
     HOST_CHECK(Apart(&Layout.Password, &Layout.Reveal));
+    Field = Layout.PasswordBox;
+    Field.left += LogonScale(Metrics, 2);
+    Field.top += LogonScale(Metrics, 2);
+    Field.right -= LogonScale(Metrics, 2);
+    Field.bottom -= LogonScale(Metrics, 2);
+    HOST_CHECK_MSG(Inside(&Layout.Reveal, &Field), "the eye covers the edge of the password field at %u dpi",
+                   (unsigned)Metrics->Dpi);
     HOST_CHECK(Inside(&Layout.Ok, &Layout.Footer) && Inside(&Layout.Cancel, &Layout.Footer));
     HOST_CHECK(Layout.Footer.left == 0 && Layout.Footer.right == Layout.Client.cx &&
                Layout.Footer.bottom == Layout.Client.cy);

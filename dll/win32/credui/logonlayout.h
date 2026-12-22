@@ -97,7 +97,7 @@ static __inline void LogonComputeLayout(const LOGON_METRICS *Metrics, PLOGON_LAY
     Top += Field + Inset;
     Layout->PasswordBox = LogonRect(Metrics, Margin, Top, Text, Field);
     Layout->Password = LogonRect(Metrics, Margin + Inset, Top + (Field - Line) / 2, Text - 2 * Inset - Field, Line);
-    Layout->Reveal = LogonRect(Metrics, Margin + Text - Field, Top, Field, Field);
+    Layout->Reveal = LogonRect(Metrics, Margin + Text - Field, Top + Gap / 2, Field - Gap / 2, Field - Gap);
     Top += Field;
     if (Metrics->Status != 0)
     {
