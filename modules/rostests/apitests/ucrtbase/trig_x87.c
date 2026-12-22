@@ -192,11 +192,10 @@ START_TEST(trig_x87)
     }
 
     /* quiet-NaN inputs must leave the invalid flag clear in every rounding
-       mode (x393 oracle): neither the dispatch comparisons nor the x87 or
-       SSE evaluation may treat a quiet NaN as signaling. i386 only: the
-       WoW64 x87 path is where the review measured the divergence, and the
-       amd64 flag behavior is not oracle-measured yet. */
-#ifdef _M_IX86
+       mode on both architectures: neither the dispatch comparisons nor the
+       x87 or SSE evaluation may treat a quiet NaN as signaling. Measured on
+       the Windows oracle base with the x393 probe on WoW64 and the x395
+       probe on amd64 — the invalid flag stays clear in every mode. */
     {
         static const uint64_t QnanInputs[] = {
             0x7ff8000000000000ULL, 0xfff8000000000000ULL, 0x7ff8000000000123ULL,
@@ -228,7 +227,45 @@ START_TEST(trig_x87)
         }
         ok_eq_int(fesetround(FE_TONEAREST), 0);
     }
-#endif
+
+    /* infinite inputs must raise the invalid flag and return the negative
+       indefinite quiet NaN in every rounding mode on both architectures.
+       Measured on the Windows oracle base (x393 probe on WoW64, x395 probe
+       on amd64): Windows routes infinity through the same evaluation as
+       finite inputs — on WoW64 the x87 hardware raises invalid for the
+       infinite input — and the amd64 build raises it as well. */
+    {
+        static const uint64_t InfInputs[] = { 0x7ff0000000000000ULL, 0xfff0000000000000ULL };
+        static const int IModes[] = { FE_TONEAREST, FE_TOWARDZERO, FE_UPWARD, FE_DOWNWARD };
+        static const uint64_t Indefinite = 0xfff8000000000000ULL;
+        size_t ii, im;
+        int ifn;
+
+        for (im = 0; im < 4; im++)
+        {
+            ok_eq_int(fesetround(IModes[im]), 0);
+            for (ii = 0; ii < sizeof(InfInputs) / sizeof(InfInputs[0]); ii++)
+            {
+                double x, r;
+                uint64_t rb;
+                memcpy(&x, &InfInputs[ii], 8);
+                for (ifn = 0; ifn < 3; ifn++)
+                {
+                    feclearexcept(FE_ALL_EXCEPT);
+                    r = (ifn == 0) ? sin(x) : (ifn == 1) ? cos(x) : tan(x);
+                    ok((fetestexcept(FE_ALL_EXCEPT) & FE_INVALID) != 0,
+                       "trig_x87 inf fn=%d x=%016llx mode=%u: invalid flag not raised\n",
+                       ifn, (unsigned long long)InfInputs[ii], (unsigned)im);
+                    memcpy(&rb, &r, 8);
+                    ok(rb == Indefinite,
+                       "trig_x87 inf fn=%d x=%016llx mode=%u: got %016llx expect %016llx\n",
+                       ifn, (unsigned long long)InfInputs[ii], (unsigned)im,
+                       (unsigned long long)rb, (unsigned long long)Indefinite);
+                }
+            }
+        }
+        ok_eq_int(fesetround(FE_TONEAREST), 0);
+    }
 
     /* directed-rounding tiny-input rows: i386 only until the amd64 software
        implementation's directed-rounding behavior is oracle-measured */
