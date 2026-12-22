@@ -187,7 +187,7 @@ SmbcWsdSendAll(SOCKET Sock, const char *Buffer, size_t Length, ULONGLONG Deadlin
 static void SmbcWsdLogNamespaces(const char *Packet, size_t Len);
 
 static int
-SmbcWsdGet(const char *XAddr, PSMBC_WSD_DEVICE Device)
+SmbcWsdGet(const char *XAddr, const char *Endpoint, PSMBC_WSD_DEVICE Device)
 {
     char Host[SMBC_WSD_HOST_SIZE], Path[SMBC_WSD_HOST_SIZE], HostHeader[SMBC_WSD_HOST_SIZE + 8];
     char Envelope[SMBC_WSD_ENVELOPE_SIZE], Request[SMBC_WSD_ENVELOPE_SIZE + 256];
@@ -207,7 +207,7 @@ SmbcWsdGet(const char *XAddr, PSMBC_WSD_DEVICE Device)
     }
     SmbcWsdUuid(Uuid);
     SmbcWsdMessageId(Uuid, MessageId);
-    Length = SmbcWsdBuildGet(Envelope, sizeof(Envelope), MessageId, XAddr);
+    Length = SmbcWsdBuildGet(Envelope, sizeof(Envelope), MessageId, Endpoint);
     if (Length < 0)
         return -1;
     if (strchr(Host, ':') != NULL)
@@ -444,7 +444,7 @@ SmbcDiscoveryCycle(const SMBC_WSD_TARGET *Targets, size_t Count, ULONG WindowMs,
     {
         SMBC_WSD_DEVICE Device;
 
-        if (SmbcWsdGet(Match->XAddrs, &Device) == 0)
+        if (SmbcWsdGet(Match->XAddrs, Match->Endpoint, &Device) == 0)
         {
             FoundCount++;
             if (Found != NULL)
@@ -497,16 +497,14 @@ SmbcWsdServerName(const SMBC_WSD_DEVICE *Device, PWSTR Name, ULONG Chars)
     return SmbcWsdUtf8ToWide(Source, Name, Chars);
 }
 
-/* the GetResponse of one device: its name, its transport address and its friendly name as the
- * comment go to the cache (the friendly name is the comment only when it is not the name) */
+/* the GetResponse of one device: its name and the address that answered go to the cache */
 static void
 SmbcWsdFeed(const SMBC_WSD_DEVICE *Device, void *Context)
 {
-    WCHAR Name[SMBC_WSD_NAME_SIZE], Address[SMBC_WSD_HOST_SIZE], Comment[SMBC_WSD_NAME_SIZE];
-    char Host[SMBC_WSD_HOST_SIZE], Path[SMBC_WSD_HOST_SIZE];
-    const char *Source = Device->Computer[0] ? Device->Computer : Device->FriendlyName;
+    char Host[SMBC_WSD_HOST_SIZE], Path[SMBC_WSD_HOST_SIZE], XAddr[SMBC_WSD_HOST_SIZE + 16];
+    WCHAR Name[SMBC_WSD_NAME_SIZE], Address[SMBC_WSD_HOST_SIZE];
     unsigned short Port;
-    PWSTR Where = NULL, Remark = NULL;
+    PWSTR Where = NULL;
 
     UNREFERENCED_PARAMETER(Context);
     if (!SmbcWsdServerName(Device, Name, ARRAYSIZE(Name)))
@@ -514,13 +512,12 @@ SmbcWsdFeed(const SMBC_WSD_DEVICE *Device, void *Context)
         SmbcLog("smbc: wsd: a device without a computer name (friendly %s)\n", Device->FriendlyName);
         return;
     }
-    if (SmbcWsdSplitXAddr(Device->XAddrs, Host, sizeof(Host), &Port, Path, sizeof(Path)) == 0 &&
+    /* a link-local address says nothing without its interface */
+    snprintf(XAddr, sizeof(XAddr), "http://%s", Device->Address);
+    if (SmbcWsdSplitXAddr(XAddr, Host, sizeof(Host), &Port, Path, sizeof(Path)) == 0 && _strnicmp(Host, "fe80:", 5) != 0 &&
         SmbcWsdUtf8ToWide(Host, Address, ARRAYSIZE(Address)))
         Where = Address;
-    if (Device->FriendlyName[0] != 0 && _stricmp(Device->FriendlyName, Source) != 0 &&
-        SmbcWsdUtf8ToWide(Device->FriendlyName, Comment, ARRAYSIZE(Comment)))
-        Remark = Comment;
-    if (!SmbcServersRemember(Name, Where, L"wsd", Remark))
+    if (!SmbcServersRemember(Name, Where, L"wsd", NULL))
         SmbcLog("smbc: wsd: %S could not be written to the known servers\n", Name);
 }
 

@@ -137,9 +137,10 @@ SmbcWsdBuildProbe(char *Out, size_t Cap, const char *MessageId)
     return (int)Used;
 }
 
-/* the metadata exchange: Get to the device's XAddr over HTTP, answered with GetResponse */
+/* the metadata exchange: Get over HTTP, answered with GetResponse. To is the endpoint of the ProbeMatch (urn:uuid:...):
+ * Windows answers a Get that names its transport address with DestinationUnreachable. */
 static inline int
-SmbcWsdBuildGet(char *Out, size_t Cap, const char *MessageId, const char *XAddr)
+SmbcWsdBuildGet(char *Out, size_t Cap, const char *MessageId, const char *Endpoint)
 {
     size_t Used = 0;
 
@@ -148,7 +149,7 @@ SmbcWsdBuildGet(char *Out, size_t Cap, const char *MessageId, const char *XAddr)
         SmbcWsdAppendStr(Out, Cap, &Used, "<a:MessageID>") ||
         SmbcWsdAppend(Out, Cap, &Used, MessageId, strlen(MessageId)) ||
         SmbcWsdAppendStr(Out, Cap, &Used, "</a:MessageID><a:To>") ||
-        SmbcWsdAppend(Out, Cap, &Used, XAddr, strlen(XAddr)) ||
+        SmbcWsdAppend(Out, Cap, &Used, Endpoint, strlen(Endpoint)) ||
         SmbcWsdAppendStr(Out, Cap, &Used, "</a:To><a:ReplyTo><a:Address>"
                            "http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous</a:Address></a:ReplyTo>") ||
         SmbcWsdAppendStr(Out, Cap, &Used, "</s:Header><s:Body><m:Get xmlns:m=\"http://schemas.xmlsoap.org/ws/2004/09/mex\"/>") ||
@@ -513,7 +514,6 @@ typedef struct _SMBC_WSD_DEVICE {
     char FriendlyName[SMBC_WSD_NAME_SIZE];               /* wsdp:ThisDevice/wsdp:FriendlyName */
     char Computer[SMBC_WSD_NAME_SIZE];                   /* pub:Computer: the name a UNC names it by */
     char Domain[SMBC_WSD_NAME_SIZE];                     /* pub:Computer: its workgroup or domain */
-    char XAddrs[SMBC_WSD_XADDRS_SIZE];                   /* the host service's XAddrs */
     char Address[SMBC_WSD_HOST_SIZE + 8];                /* the host:port the names came from */
 } SMBC_WSD_DEVICE, *PSMBC_WSD_DEVICE;
 
@@ -675,6 +675,24 @@ SmbcWsdProbeFeed(SMBC_WSD_PROBE *Probe, const char *Packet, size_t Len)
     return Added;
 }
 
+/* "PC/Workgroup:HOME" or "PC\Domain:EXAMPLE", as Windows and the Samba companions publish it, into its two names */
+static inline void
+SmbcWsdSplitComputer(PSMBC_WSD_DEVICE Device)
+{
+    size_t Name = strcspn(Device->Computer, "/\\"), Length;
+    const char *Rest = Device->Computer + Name;
+
+    if (*Rest == 0)
+        return;
+    Rest = strchr(Rest, ':');
+    if (Rest != NULL && !Device->Domain[0])
+    {
+        Length = strlen(++Rest);
+        memcpy(Device->Domain, Rest, Length + 1);
+    }
+    Device->Computer[Name] = 0;
+}
+
 /* the GetResponse for our MessageID: the device's names; 0 when read, 1 when it is another
  * message's answer, -1 when the document is malformed */
 static inline int
@@ -687,7 +705,7 @@ SmbcWsdParseGetResponse(const char *Reply, size_t Len, const char *MessageId, PS
     memset(Device, 0, sizeof(*Device));
     Related = SmbcWsdRelatesTo(Reply, Len, MessageId);
     if (Related != 1)
-        return Related;
+        return Related == 0 ? 1 : -1;
     /* ThisDevice/FriendlyName: the name the device shows (the first of its languages) */
     if (SmbcXmlFind(Reply, Len, "ThisDevice", 0, &Tag, &Start, &End) == 0 &&
         SmbcXmlFind(Reply, End, "FriendlyName", Start, &Tag, &S, &E) == 0)
@@ -717,14 +735,7 @@ SmbcWsdParseGetResponse(const char *Reply, size_t Len, const char *MessageId, PS
             else if (SmbcXmlAttribute(Reply, Tag, Start - 1, "NameDomain", Text, sizeof(Text)) > 0)
                 memcpy(Device->Domain, Text, strlen(Text) + 1);
         }
-    }
-    /* the host service's XAddrs (the relationship's Host) */
-    if (SmbcXmlFind(Reply, Len, "Relationship", 0, &Tag, &Start, &End) == 0 &&
-        SmbcXmlFind(Reply, End, "Host", Start, &Tag, &S, &E) == 0 &&
-        SmbcXmlFind(Reply, E, "XAddrs", S, &Tag, &S, &E) == 0)
-    {
-        SmbcXmlText(Reply, S, E, Text, sizeof(Text));
-        SmbcWsdFirstToken(Text, Device->XAddrs, sizeof(Device->XAddrs));
+        SmbcWsdSplitComputer(Device);
     }
     return 0;
 }

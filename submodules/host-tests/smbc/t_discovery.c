@@ -190,8 +190,13 @@ int WSAAPI send(SOCKET Socket, const char *Buffer, int Length, int Flags)
     Name = strstr(Request, "\r\nHost: nas-one:") != NULL ? "NAS-ONE" : "NAS-TWO";
     MessageIdOf(Request, Id);
     snprintf(Body, sizeof(Body), DEVICE, Id, Name);
-    ResponseLength = snprintf(Response, sizeof(Response), "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n%s", strlen(Body), Body);
     ResponseRead = 0;
+    if (strstr(Request, "<a:To>urn:uuid:") == NULL)
+    {
+        ResponseLength = snprintf(Response, sizeof(Response), "HTTP/1.1 500 \r\nContent-Length: 0\r\n\r\n");
+        return Sent;
+    }
+    ResponseLength = snprintf(Response, sizeof(Response), "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n%s", strlen(Body), Body);
     return Sent;
 }
 
@@ -250,6 +255,42 @@ static const char ExampleGetResponse[] =
     "</wsa10:EndpointReference></wsdp:Hosted>"
     "</wsdp:Relationship></wsx:Metadata></s12:Body></s12:Envelope>";
 
+/* what a Windows 11 computer answers to the Get when its own address is in it */
+#define WINDOWS_RESPONSE(Computer) \
+    "<?xml version=\"1.0\" encoding=\"utf-8\"?><soap:Envelope xmlns:soap=\"http://www.w3.org/2003/05/soap-envelope\"" \
+    " xmlns:wsa=\"http://schemas.xmlsoap.org/ws/2004/08/addressing\" xmlns:wsx=\"http://schemas.xmlsoap.org/ws/2004/09/mex\"" \
+    " xmlns:wsdp=\"http://schemas.xmlsoap.org/ws/2006/02/devprof\" xmlns:pub=\"http://schemas.microsoft.com/windows/pub/2005/07\">" \
+    "<soap:Header><wsa:Action>http://schemas.xmlsoap.org/ws/2004/09/transfer/GetResponse</wsa:Action>" \
+    "<wsa:RelatesTo>" EXAMPLE_ID "</wsa:RelatesTo></soap:Header><soap:Body><wsx:Metadata>" \
+    "<wsx:MetadataSection Dialect=\"http://schemas.xmlsoap.org/ws/2006/02/devprof/ThisDevice\"><wsdp:ThisDevice>" \
+    "<wsdp:FriendlyName>Microsoft Publication Service Device Host</wsdp:FriendlyName></wsdp:ThisDevice></wsx:MetadataSection>" \
+    "<wsx:MetadataSection Dialect=\"http://schemas.xmlsoap.org/ws/2006/02/devprof/Relationship\">" \
+    "<wsdp:Relationship Type=\"http://schemas.xmlsoap.org/ws/2006/02/devprof/host\"><wsdp:Host><wsdp:Types>pub:Computer</wsdp:Types>" \
+    "<pub:Computer>" Computer "</pub:Computer></wsdp:Host></wsdp:Relationship></wsx:MetadataSection></wsx:Metadata></soap:Body></soap:Envelope>"
+
+static void
+TestWindowsNames(void)
+{
+    static const struct { const char *Reply, *Computer, *Domain; } Cases[] =
+    {
+        { WINDOWS_RESPONSE("OFFICE-PC/Workgroup:WORKGROUP"), "OFFICE-PC", "WORKGROUP" },
+        { WINDOWS_RESPONSE("OFFICE-PC\\Domain:EXAMPLE"), "OFFICE-PC", "EXAMPLE" },
+        { WINDOWS_RESPONSE("OFFICE-PC/Domain:EXAMPLE"), "OFFICE-PC", "EXAMPLE" },
+        { WINDOWS_RESPONSE("OFFICE-PC/Workgroup:"), "OFFICE-PC", "" },
+        { WINDOWS_RESPONSE("OFFICE-PC\\NotJoined"), "OFFICE-PC", "" },
+        { WINDOWS_RESPONSE("OFFICE-PC"), "OFFICE-PC", "" },
+    };
+    SMBC_WSD_DEVICE Device;
+    size_t i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    {
+        CHECK(SmbcWsdParseGetResponse(Cases[i].Reply, strlen(Cases[i].Reply), EXAMPLE_ID, &Device) == 0);
+        CHECK(strcmp(Device.Computer, Cases[i].Computer) == 0);
+        CHECK(strcmp(Device.Domain, Cases[i].Domain) == 0);
+    }
+}
+
 static void
 TestProbeRecord(void)
 {
@@ -268,8 +309,8 @@ TestProbeRecord(void)
     CHECK(SmbcWsdAction(Envelope, (size_t)Length, Action, sizeof(Action)) == 5 &&
           strcmp(Action, "Probe") == 0);
     CHECK(SmbcWsdBuildProbe(Envelope, 64, MessageId) == -1);        /* does not fit */
-    Length = SmbcWsdBuildGet(Envelope, sizeof(Envelope), MessageId, "http://host-one:5357/id");
-    CHECK(Length > 0 && strstr(Envelope, "/transfer/Get</") != NULL && strstr(Envelope, "<a:To>http://host-one:5357/id</a:To>") != NULL);
+    Length = SmbcWsdBuildGet(Envelope, sizeof(Envelope), MessageId, "urn:uuid:f0e1d2c3-b4a5-9678-8901-23456789abcd");
+    CHECK(Length > 0 && strstr(Envelope, "/transfer/Get</") != NULL && strstr(Envelope, "<a:To>urn:uuid:f0e1d2c3-b4a5-9678-8901-23456789abcd</a:To>") != NULL);
 
     /* an answer to another probe joins nothing; a cut document is refused */
     SmbcWsdProbeStart(&Probe, "urn:uuid:00000000-0000-0000-0000-000000000001");
@@ -300,7 +341,7 @@ TestGetResponse(void)
     SMBC_WSD_DEVICE Device;
     size_t Len = strlen(ExampleGetResponse);
 
-    CHECK(SmbcWsdParseGetResponse(ExampleGetResponse, Len, "urn:uuid:other", &Device) == 0);
+    CHECK(SmbcWsdParseGetResponse(ExampleGetResponse, Len, "urn:uuid:other", &Device) == 1);
     CHECK(SmbcWsdParseGetResponse(ExampleGetResponse, Len, EXAMPLE_ID, &Device) == 0);
     CHECK(strcmp(Device.FriendlyName, "Ben & Jerry's NAS") == 0);
     CHECK(strcmp(Device.Computer, "NAS-BOX") == 0 && strcmp(Device.Domain, "WORKGROUP") == 0);
@@ -382,11 +423,55 @@ TestEveryPrefix(void)
         CHECK(SmbcWsdProbeFeed(&Probe, ExampleProbeMatches, Len) == 0);
         /* ours longer than the RelatesTo (no probe carries such an ID, the compare still must not match) */
         CHECK(SmbcWsdRelatesTo(ExampleProbeMatches, Len, EXAMPLE_ID "0") == 0);
-        CHECK(SmbcWsdParseGetResponse(ExampleGetResponse, strlen(ExampleGetResponse), EXAMPLE_ID "0", &Device) == 0);
+        CHECK(SmbcWsdParseGetResponse(ExampleGetResponse, strlen(ExampleGetResponse), EXAMPLE_ID "0", &Device) == 1);
     }
 }
 
 static char Found[256];
+static WCHAR Remembered[256];
+
+int WINAPI MultiByteToWideChar(UINT CodePage, DWORD Flags, LPCSTR Text, int TextLength, LPWSTR Wide, int WideChars)
+{
+    int i, Length = (int)strlen(Text) + 1;
+
+    HOST_CHECK(CodePage == CP_UTF8 && Flags == 0 && TextLength == -1);
+    if (Length > WideChars)
+        return 0;
+    for (i = 0; i < Length; i++)
+        Wide[i] = (UCHAR)Text[i];
+    return Length;
+}
+
+BOOL SmbcServersRemember(const WCHAR *Name, const WCHAR *Address, const WCHAR *Learned, const WCHAR *Comment)
+{
+    HOST_CHECK(wcscmp(Learned, L"wsd") == 0);
+    _snwprintf(Remembered, ARRAYSIZE(Remembered), L"%ls|%ls|%ls", Name, Address ? Address : L"-", Comment ? Comment : L"-");
+    return TRUE;
+}
+
+/* the address is the one that answered, and the label every Windows computer has is no comment */
+static void TestRemember(void)
+{
+    static const struct { const char *Reply, *Address; const WCHAR *Remembered; } Cases[] =
+    {
+        { WINDOWS_RESPONSE("OFFICE-PC/Workgroup:WORKGROUP"), "192.0.2.7:5357", L"OFFICE-PC|192.0.2.7|-" },
+        { WINDOWS_RESPONSE("OFFICE-PC/Workgroup:WORKGROUP"), "[2001:db8::7]:5357", L"OFFICE-PC|2001:db8::7|-" },
+        { WINDOWS_RESPONSE("OFFICE-PC/Workgroup:WORKGROUP"), "[fe80::7]:5357", L"OFFICE-PC|-|-" },
+        { ExampleGetResponse, "192.0.2.8:5357", L"NAS-BOX|192.0.2.8|-" },
+        { WINDOWS_RESPONSE(""), "192.0.2.9:5357", L"" },
+    };
+    SMBC_WSD_DEVICE Device;
+    size_t i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    {
+        Remembered[0] = 0;
+        HOST_CHECK(SmbcWsdParseGetResponse(Cases[i].Reply, strlen(Cases[i].Reply), EXAMPLE_ID, &Device) == 0);
+        strcpy(Device.Address, Cases[i].Address);
+        SmbcWsdFeed(&Device, NULL);
+        HOST_CHECK(wcscmp(Remembered, Cases[i].Remembered) == 0);
+    }
+}
 
 static void Collect(const SMBC_WSD_DEVICE *Device, void *Context)
 {
@@ -432,8 +517,10 @@ int main(void)
 {
     TestProbeRecord();
     TestGetResponse();
+    TestWindowsNames();
     TestHttp();
     TestEveryPrefix();
     TestCycle();
+    TestRemember();
     return HOST_CHECK_DONE();
 }
