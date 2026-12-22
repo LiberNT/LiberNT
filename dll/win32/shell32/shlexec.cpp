@@ -3217,13 +3217,13 @@ SplitParams(LPCWSTR psz, LPWSTR pszArg0, size_t cchArg0)
     return pch;
 }
 
-HRESULT WINAPI ShellExecCmdLine(
+static HRESULT ExecCmdLine(
     HWND hwnd,
     LPCWSTR pwszCommand,
     LPCWSTR pwszStartDir,
     int nShow,
-    LPVOID pUnused,
-    DWORD dwSeclFlags)
+    DWORD dwSeclFlags,
+    BOOL useExecutableDirectory)
 {
     SHELLEXECUTEINFOW info;
     DWORD dwSize, dwType, dwFlags = SEE_MASK_DOENVSUBST | SEE_MASK_NOASYNC;
@@ -3232,6 +3232,7 @@ HRESULT WINAPI ShellExecCmdLine(
     HRESULT hr;
     LPCWSTR pchParams;
     LPWSTR lpCommand = NULL;
+    BOOL useResolvedDirectory = FALSE;
 
     if (pwszCommand == NULL)
         RaiseException(EXCEPTION_ACCESS_VIOLATION, EXCEPTION_NONCONTINUABLE,
@@ -3267,6 +3268,9 @@ HRESULT WINAPI ShellExecCmdLine(
         PCWSTR apPathList[2];
 
         pchParams = SplitParams(lpCommand, szFile, _countof(szFile));
+        useResolvedDirectory = useExecutableDirectory &&
+            (PathIsUNCW(szFile) || (szFile[0] && szFile[1] == L':' &&
+             (szFile[2] == L'\\' || szFile[2] == L'/') && PathGetDriveNumberW(szFile) >= 0));
         if (szFile[0] != UNICODE_NULL && szFile[1] == L':' &&
             szFile[2] == UNICODE_NULL)
         {
@@ -3340,10 +3344,31 @@ HRESULT WINAPI ShellExecCmdLine(
     info.lpFile = szFile;
     info.lpParameters = (pchParams && *pchParams) ? pchParams : NULL;
     info.lpDirectory = pwszStartDir;
+    if (useResolvedDirectory && !PathIsRelativeW(szFile) && !lstrcmpiW(PathFindExtensionW(szFile), L".exe") &&
+        SUCCEEDED(StringCchCopyW(szFile2, _countof(szFile2), szFile)) && PathRemoveFileSpecW(szFile2))
+    {
+        info.lpDirectory = szFile2;
+    }
     info.nShow = nShow;
     UINT error = ShellExecuteExW(&info) ? ERROR_SUCCESS : GetLastError();
     SHFree(lpCommand);
     return HRESULT_FROM_WIN32(error);
+}
+
+HRESULT WINAPI ShellExecCmdLine(
+    HWND hwnd,
+    LPCWSTR pwszCommand,
+    LPCWSTR pwszStartDir,
+    int nShow,
+    LPVOID pUnused,
+    DWORD dwSeclFlags)
+{
+    return ExecCmdLine(hwnd, pwszCommand, pwszStartDir, nShow, dwSeclFlags, FALSE);
+}
+
+HRESULT SHELL_ExecuteRunCommand(HWND hwnd, LPCWSTR command, LPCWSTR directory)
+{
+    return ExecCmdLine(hwnd, command, directory, SW_SHOWNORMAL, SECL_ALLOW_NONEXE | SECL_NO_UI, TRUE);
 }
 
 /*************************************************************************

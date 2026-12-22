@@ -70,6 +70,7 @@ list(APPEND SOURCE
     RecycleBin.cpp
     RecentDocs.cpp
     RunFileDlg.cpp
+    RunFileDlgDirectory.cpp
     RegItemDisplayName.cpp
     RegItemParse.cpp
     SearchFolder.cpp

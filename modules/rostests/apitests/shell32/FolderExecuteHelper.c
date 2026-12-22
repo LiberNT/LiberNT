@@ -13,6 +13,30 @@ int wmain(int argc, WCHAR **argv)
     DWORD written;
     int i;
 
+    if (argc == 3 && !lstrcmpW(argv[1], L"--working-directory"))
+    {
+        struct
+        {
+            DWORD ProcessId;
+            WCHAR Directory[MAX_PATH];
+        } result = { GetCurrentProcessId() };
+        WCHAR output[MAX_PATH];
+        DWORD length = GetCurrentDirectoryW(ARRAYSIZE(result.Directory), result.Directory);
+        if (!length || length >= ARRAYSIZE(result.Directory))
+            return 2;
+
+        length = GetEnvironmentVariableW(argv[2], output, ARRAYSIZE(output));
+        if (!length || length >= ARRAYSIZE(output))
+            return 2;
+
+        file = CreateFileW(output, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (file == INVALID_HANDLE_VALUE)
+            return 3;
+        BOOL saved = WriteFile(file, &result, sizeof(result), &written, NULL) && written == sizeof(result);
+        CloseHandle(file);
+        return saved ? 0 : 4;
+    }
+
     if (argc < 4 || lstrcmpW(argv[1], L"--capture"))
         return 2;
 
