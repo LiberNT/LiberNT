@@ -136,6 +136,7 @@ set(WOW64_I386_EXECUTABLES
     timeout
     tracert
     tree
+    tzutil
     userinit
     utilman
     werfault
