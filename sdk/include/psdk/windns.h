@@ -110,6 +110,7 @@ typedef _Return_type_success_(return == 0) DWORD DNS_STATUS;
 #ifdef __LIBERNT__
 #define DNS_MAX_NAME_LENGTH 255
 #define DNS_MAX_NAME_BUFFER_LENGTH 256
+#define DNS_MAX_LABEL_LENGTH 63
 #endif
 
 typedef enum _DNS_CHARSET {

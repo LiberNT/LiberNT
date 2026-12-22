@@ -5,6 +5,7 @@ extern void func_AddressName(void);
 extern void func_DnsQuery(void);
 extern void func_DnsQueryTwoAdapters(void);
 extern void func_HostsFile(void);
+extern void func_QueryName(void);
 extern void func_ResolverCore(void);
 
 const struct test winetest_testlist[] =
@@ -13,6 +14,7 @@ const struct test winetest_testlist[] =
     { "DnsQuery", func_DnsQuery },
     { "DnsQueryTwoAdapters", func_DnsQueryTwoAdapters },
     { "HostsFile", func_HostsFile },
+    { "QueryName", func_QueryName },
     { "ResolverCore", func_ResolverCore },
     { 0, 0 }
 };
