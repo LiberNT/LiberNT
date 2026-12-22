@@ -96,6 +96,10 @@ int main(void)
     RunRemoval("the second device goes, the first has a monitor", 2, 0, 2, 1);
     RunRemoval("no monitor is left and no device goes", 2, 3, 0, 3);
     RunRemoval("every device goes", 2, 0, 3, 3);
+    CancelRemovalAfterRead = TRUE;
+    RunRemoval("the second removal is cancelled after it was observed", 2, 1, 2, 1);
+    HOST_CHECK(!Removed[1]);
+    CancelRemovalAfterRead = FALSE;
     ForgetLayouts();
     return HOST_CHECK_DONE();
 }
