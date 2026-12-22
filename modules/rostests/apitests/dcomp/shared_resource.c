@@ -611,3 +611,238 @@ Cleanup:
     Release(&Devices[1]);
     DestroyWindow(Window);
 }
+
+static LRESULT CALLBACK
+SourceProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    PAINTSTRUCT Paint;
+    HBRUSH Brush;
+    RECT Client;
+
+    if (Message != WM_PAINT)
+        return DefWindowProcW(Window, Message, WParam, LParam);
+    GetClientRect(Window, &Client);
+    BeginPaint(Window, &Paint);
+    Brush = CreateSolidBrush((COLORREF)GetWindowLongPtrW(Window, GWLP_USERDATA));
+    FillRect(Paint.hdc, &Client, Brush);
+    DeleteObject(Brush);
+    EndPaint(Window, &Paint);
+    return 0;
+}
+
+static void
+Paint(HWND Window, COLORREF Color)
+{
+    SetWindowLongPtrW(Window, GWLP_USERDATA, Color);
+    RedrawWindow(Window, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+    pFlush();
+    pFlush();
+}
+
+static HWND
+CreateSource(DWORD ExStyle, DWORD Style, HWND Parent, LONG Size, COLORREF Color)
+{
+    HWND Window = CreateWindowExW(ExStyle, L"WindowSurfaceSource", L"", Style, Parent ? 0 : 500, Parent ? 0 : 200,
+                                  Size, Size, Parent, NULL, NULL, NULL);
+
+    ok(Window != NULL, "no window, error %lu\n", GetLastError());
+    if (ExStyle & WS_EX_LAYERED)
+        SetLayeredWindowAttributes(Window, 0, 0, LWA_ALPHA);
+    Paint(Window, Color);
+    return Window;
+}
+
+static HRESULT
+FromWindow(IUnknown *Device, HWND Window, IUnknown **Out)
+{
+    HRESULT hr;
+
+    *Out = (IUnknown *)1;
+    hr = CALL2(Device, DeviceSurfaceFromHwnd, Window, Out);
+    ok(SUCCEEDED(hr) == (*Out != NULL) && *Out != (IUnknown *)1, "0x%08lx left %p\n", hr, *Out);
+    if (FAILED(hr))
+        *Out = NULL;
+    return hr;
+}
+
+static void
+Settle(void)
+{
+    MSG Message;
+
+    while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Message);
+    pFlush();
+    pFlush();
+}
+
+static COLORREF
+ShowWindowSurface(IUnknown *Device, IUnknown *Visual, HWND Host, HWND Source)
+{
+    IUnknown *Surface;
+    COLORREF Color;
+    HRESULT hr;
+
+    hr = FromWindow(Device, Source, &Surface);
+    ok(hr == S_OK, "the window gave 0x%08lx\n", hr);
+    if (FAILED(hr))
+        return CLR_INVALID;
+    hr = CALL1(Visual, VisualSetContent, Surface);
+    ok(hr == S_OK, "the content gave 0x%08lx\n", hr);
+    Show(Device);
+    Color = PixelOf(Host);
+    ok(CALL1(Visual, VisualSetContent, NULL) == S_OK, "the content stayed\n");
+    Release(&Surface);
+    Show(Device);
+    ok(PixelOf(Host) == WHITE, "without content: 0x%06lx\n", PixelOf(Host));
+    return Color;
+}
+
+START_TEST(window_surface)
+{
+    static const DWORD Plain = WS_POPUP | WS_VISIBLE;
+    HRESULT (WINAPI *pSetAttribute)(HWND, DWORD, LPCVOID, DWORD);
+    IUnknown *Devices[2], *Root = NULL, *Foreign = NULL, *Target = NULL, *Surface = NULL, *Other = NULL;
+    IUnknown *ChildTarget = NULL, *Content;
+    WNDCLASSW Class = { 0 };
+    HWND Host, Source, Child;
+    BOOL Cloak = TRUE;
+    COLORREF Color;
+    HRESULT hr;
+
+    if (!CreateDevices(Devices, 2))
+    {
+        skip("no composition device\n");
+        return;
+    }
+    pSetAttribute = (void *)GetProcAddress(GetModuleHandleW(L"dwmapi.dll"), "DwmSetWindowAttribute");
+    Class.lpfnWndProc = SourceProc;
+    Class.lpszClassName = L"WindowSurfaceSource";
+    RegisterClassW(&Class);
+    Host = CreateHost();
+    ok(CALL3(Devices[0], DeviceTargetForHwnd, Host, TRUE, &Target) == S_OK, "no window target\n");
+    ok(CALL1(Devices[0], DeviceCreateVisual, &Root) == S_OK, "no root\n");
+    ok(CALL1(Devices[1], DeviceCreateVisual, &Foreign) == S_OK, "no visual\n");
+    ok(CALL1(Target, TargetSetRoot, Root) == S_OK, "no root set\n");
+
+    hr = CALL2(Devices[0], DeviceSurfaceFromHwnd, Host, NULL);
+    ok(hr == E_INVALIDARG, "no result pointer gave 0x%08lx\n", hr);
+    hr = FromWindow(Devices[0], NULL, &Other);
+    ok(hr == E_INVALIDARG, "no window gave 0x%08lx\n", hr);
+    hr = FromWindow(Devices[0], (HWND)(ULONG_PTR)0x1234567, &Other);
+    ok(hr == E_INVALIDARG, "a bad window gave 0x%08lx\n", hr);
+    hr = FromWindow(Devices[0], GetDesktopWindow(), &Other);
+    ok(hr == E_INVALIDARG, "the desktop gave 0x%08lx\n", hr);
+    ok(FindWindowW(L"Shell_TrayWnd", NULL) != NULL, "no window of another process\n");
+    hr = FromWindow(Devices[0], FindWindowW(L"Shell_TrayWnd", NULL), &Other);
+    ok(hr == E_INVALIDARG, "a window of another process gave 0x%08lx\n", hr);
+
+    Source = CreateSource(0, Plain, NULL, 80, RED);
+    Color = ShowWindowSurface(Devices[0], Root, Host, Source);
+    ok(Color == RED, "a plain window: 0x%06lx\n", Color);
+    Child = CreateSource(0, WS_CHILD | WS_VISIBLE, Source, 60, GREEN);
+    Color = ShowWindowSurface(Devices[0], Root, Host, Child);
+    ok(Color == WHITE, "a child window: 0x%06lx\n", Color);
+    Color = ShowWindowSurface(Devices[0], Root, Host, Source);
+    ok(Color == GREEN, "a window with a child: 0x%06lx\n", Color);
+    DestroyWindow(Source);
+    Source = CreateSource(0, WS_POPUP, NULL, 80, RED);
+    Color = ShowWindowSurface(Devices[0], Root, Host, Source);
+    ok(Color == WHITE, "a hidden window: 0x%06lx\n", Color);
+    DestroyWindow(Source);
+    Source = CreateSource(0, WS_OVERLAPPEDWINDOW | WS_VISIBLE, NULL, 200, BLUE);
+    Color = ShowWindowSurface(Devices[0], Root, Host, Source);
+    ok(Color == BLUE, "a window with a frame: 0x%06lx\n", Color);
+    DestroyWindow(Source);
+
+    Source = CreateSource(WS_EX_LAYERED, Plain, NULL, 80, RED);
+    hr = FromWindow(Devices[0], Source, &Surface);
+    ok(hr == S_OK, "a transparent window gave 0x%08lx\n", hr);
+    if (FAILED(hr))
+        goto Cleanup;
+    ok(IUnknown_QueryInterface(Surface, &IID_Surface, (void **)&Other) == E_NOINTERFACE, "it is a surface\n");
+    ok(IUnknown_QueryInterface(Surface, &IID_IDXGIObject, (void **)&Other) == E_NOINTERFACE, "it is of DXGI\n");
+    hr = CALL1(Foreign, VisualSetContent, Surface);
+    ok(hr == E_INVALIDARG, "a visual of the other device gave 0x%08lx\n", hr);
+    ok(CALL1(Root, VisualSetContent, Surface) == S_OK, "no content set\n");
+    Settle();
+    ok(PixelOf(Host) == WHITE, "before the commit: 0x%06lx\n", PixelOf(Host));
+    Show(Devices[0]);
+    ok(PixelOf(Host) == RED, "a transparent window: 0x%06lx\n", PixelOf(Host));
+    Paint(Source, GREEN);
+    ok(PixelOf(Host) == GREEN, "painted again: 0x%06lx\n", PixelOf(Host));
+    SetLayeredWindowAttributes(Source, 0, 128, LWA_ALPHA);
+    Settle();
+    ok(PixelOf(Host) == GREEN, "with half its opacity: 0x%06lx\n", PixelOf(Host));
+    SetLayeredWindowAttributes(Source, 0, 0, LWA_ALPHA);
+    SetWindowPos(Source, NULL, -2000, -2000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    Settle();
+    ok(PixelOf(Host) == GREEN, "off the screen: 0x%06lx\n", PixelOf(Host));
+    Paint(Source, BLUE);
+    ok(PixelOf(Host) == BLUE, "painted off the screen: 0x%06lx\n", PixelOf(Host));
+    pSetAttribute(Source, 13, &Cloak, sizeof(Cloak));
+    Settle();
+    ok(PixelOf(Host) == BLUE, "cloaked: 0x%06lx\n", PixelOf(Host));
+    Cloak = FALSE;
+    pSetAttribute(Source, 13, &Cloak, sizeof(Cloak));
+    SetWindowPos(Source, NULL, 0, 0, 20, 20, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    Settle();
+    ok(PixelOf(Host) == WHITE, "made smaller: 0x%06lx\n", PixelOf(Host));
+    SetWindowPos(Source, NULL, 0, 0, 80, 80, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    Paint(Source, BLUE);
+    ok(PixelOf(Host) == BLUE, "made larger: 0x%06lx\n", PixelOf(Host));
+    ShowWindow(Source, SW_HIDE);
+    Settle();
+    ok(PixelOf(Host) == BLUE, "hidden after it was shown: 0x%06lx\n", PixelOf(Host));
+    ShowWindow(Source, SW_SHOWNA);
+    Settle();
+    ok(PixelOf(Host) == BLUE, "shown again: 0x%06lx\n", PixelOf(Host));
+    SetOffset(Root, 40.0f);
+    Show(Devices[0]);
+    ok(PixelOf(Host) == WHITE, "moved away: 0x%06lx\n", PixelOf(Host));
+    SetOffset(Root, 0.0f);
+    Show(Devices[0]);
+    ok(PixelOf(Host) == BLUE, "moved back: 0x%06lx\n", PixelOf(Host));
+    DestroyWindow(Source);
+    Settle();
+    ok(PixelOf(Host) == WHITE, "destroyed: 0x%06lx\n", PixelOf(Host));
+    ok(CALL1(Root, VisualSetContent, Surface) == S_OK, "it was refused after its window\n");
+    Release(&Surface);
+
+    Source = CreateSource(WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP, Plain, NULL, 100, RED);
+    Child = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, L"SharedResource", L"", WS_CHILD | WS_VISIBLE, 20, 20, 60, 60,
+                            Source, NULL, NULL, NULL);
+    ok(CALL3(Devices[1], DeviceTargetForHwnd, Child, TRUE, &ChildTarget) == S_OK, "no target of the child\n");
+    Content = CreateContent(Devices[1], GREEN);
+    ok(CALL1(ChildTarget, TargetSetRoot, Content) == S_OK, "no root of the child\n");
+    Show(Devices[1]);
+    hr = FromWindow(Devices[0], Source, &Surface);
+    ok(hr == S_OK, "a window without a bitmap gave 0x%08lx\n", hr);
+    ok(CALL1(Root, VisualSetContent, Surface) == S_OK, "no content set\n");
+    Show(Devices[0]);
+    ok(PixelOf(Host) == GREEN, "the visuals of its child: 0x%06lx\n", PixelOf(Host));
+    SetOffset(Content, 40.0f);
+    Show(Devices[1]);
+    ok(PixelOf(Host) == WHITE, "its visual moved away: 0x%06lx\n", PixelOf(Host));
+    SetOffset(Content, 0.0f);
+    Show(Devices[1]);
+    ok(PixelOf(Host) == GREEN, "its visual moved back: 0x%06lx\n", PixelOf(Host));
+    ShowWindow(Source, SW_HIDE);
+    Settle();
+    ok(PixelOf(Host) == WHITE, "hidden with its child: 0x%06lx\n", PixelOf(Host));
+    ShowWindow(Source, SW_SHOWNA);
+    Settle();
+    ok(PixelOf(Host) == GREEN, "shown with its child: 0x%06lx\n", PixelOf(Host));
+    Release(&Content);
+    Release(&ChildTarget);
+
+Cleanup:
+    DestroyWindow(Source);
+    Release(&Surface);
+    Release(&Foreign);
+    Release(&Root);
+    Release(&Target);
+    Release(&Devices[0]);
+    Release(&Devices[1]);
+    DestroyWindow(Host);
+}

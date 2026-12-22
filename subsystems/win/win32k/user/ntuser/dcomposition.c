@@ -165,6 +165,7 @@ typedef struct _DCOMP_SURFACE
     ULONG Flags;
     ULONG SourceWidth;
     ULONG SourceHeight;
+    ULONGLONG Window;
     BOOLEAN PendingUpdate;
     BOOLEAN Destroyed;
     BOOLEAN InProcessList;
@@ -2926,11 +2927,26 @@ DCompOpSurfaceCreate(DWM_DCOMP_EXCHANGE *Request)
     PPROCESSINFO ProcessInfo = PsGetCurrentProcessWin32Process();
     PEPROCESS Process = PsGetCurrentProcess();
     DCOMP_PROCESS *Data;
+    DCOMP_CONNECTION *Connection;
     DCOMP_SURFACE *Surface;
     NTSTATUS Status = STATUS_SUCCESS;
 
     if (ProcessInfo == NULL)
         return STATUS_UNSUCCESSFUL;
+    if (Request->Flags & DWM_DCOMP_SURFACE_WINDOW)
+    {
+        PWND Window;
+
+        ASSERT(UserIsEnteredExclusive());
+        if (Request->Window == 0 || Request->Window > (ULONGLONG)MAXULONG_PTR)
+            return STATUS_INVALID_HANDLE;
+        Window = UserGetWindowObject((HWND)(ULONG_PTR)Request->Window);
+        if (Window == NULL || Window->head.pti == NULL || Window->head.pti->ppi != ProcessInfo ||
+            (Window->state & WNDS_DESTROYED) || (Window->state2 & WNDS2_INDESTROY))
+        {
+            return STATUS_INVALID_HANDLE;
+        }
+    }
 
     Surface = ExAllocatePoolWithQuotaTag(PagedPool | POOL_QUOTA_FAIL_INSTEAD_OF_RAISE, sizeof(*Surface), DCOMP_TAG);
     if (Surface == NULL)
@@ -2954,6 +2970,19 @@ DCompOpSurfaceCreate(DWM_DCOMP_EXCHANGE *Request)
         InsertTailList(&g_DCompSurfaces, &Surface->GlobalEntry);
         InsertTailList(&Data->Surfaces, &Surface->ProcessEntry);
         Request->SurfaceToken = Surface->Token;
+        if (Request->Flags & DWM_DCOMP_SURFACE_WINDOW)
+        {
+            Surface->Window = Request->Window;
+            Surface->Flags = DWM_DCOMP_SURFACE_WINDOW;
+            Surface->PublishedUpdateId = ++g_NextSurfaceUpdateId;
+            Connection = DCompFindConnectionLocked(Surface->SessionId);
+            if (Connection != NULL && Connection->Owner != NULL)
+            {
+                Surface->PendingUpdate = TRUE;
+                if (Connection->Event != NULL)
+                    KeSetEvent(Connection->Event, IO_NO_INCREMENT, FALSE);
+            }
+        }
         Surface = NULL;
     }
     DCompUnlock();
@@ -3398,6 +3427,7 @@ DCompOpPullBatches(DWM_DCOMP_EXCHANGE *Request)
                     Rec.Flags = Surface->Flags;
                     Rec.SourceWidth = Surface->SourceWidth;
                     Rec.SourceHeight = Surface->SourceHeight;
+                    Rec.Window = Surface->Window;
                     RtlCopyMemory(Scratch + Written, &Header, sizeof(Header));
                     Written += sizeof(Header);
                     RtlCopyMemory(Scratch + Written, &Rec, sizeof(Rec));

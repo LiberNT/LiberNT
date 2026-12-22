@@ -1931,6 +1931,117 @@ fail:
     return hr;
 }
 
+/* ==================== window surface ==================== */
+
+struct dcomp_window_surface
+{
+    IUnknown IUnknown_iface;
+    LONG refcount;
+    struct dcomp_device *device;
+    UINT res_id;
+    ULONGLONG surface_token;
+};
+
+static inline struct dcomp_window_surface *window_surface_from_IUnknown(IUnknown *iface)
+{
+    return CONTAINING_RECORD(iface, struct dcomp_window_surface, IUnknown_iface);
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_window_surface_QueryInterface(IUnknown *iface, REFIID iid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    if (!IsEqualGUID(iid, &IID_IUnknown))
+    {
+        *out = NULL;
+        return E_NOINTERFACE;
+    }
+    IUnknown_AddRef(iface);
+    *out = iface;
+    return S_OK;
+}
+
+static ULONG STDMETHODCALLTYPE dcomp_window_surface_AddRef(IUnknown *iface)
+{
+    return InterlockedIncrement(&window_surface_from_IUnknown(iface)->refcount);
+}
+
+static ULONG STDMETHODCALLTYPE dcomp_window_surface_Release(IUnknown *iface)
+{
+    struct dcomp_window_surface *surface = window_surface_from_IUnknown(iface);
+    ULONG refcount = InterlockedDecrement(&surface->refcount);
+    DWM_DCOMP_EXCHANGE req;
+
+    if (!refcount)
+    {
+        if (surface->surface_token)
+        {
+            memset(&req, 0, sizeof(req));
+            req.StructSize = sizeof(req);
+            req.Op = DWM_DCOMP_OP_SURFACE_DESTROY;
+            req.SurfaceToken = surface->surface_token;
+            NtUserCallOneParam((DWORD_PTR)&req, DWM_ROUTINE_DCOMP);
+        }
+        if (surface->res_id)
+            dcomp_channel_release_resource(surface->device, surface->res_id);
+        dcomp_device_release(surface->device);
+        free(surface);
+    }
+    return refcount;
+}
+
+static const IUnknownVtbl dcomp_window_surface_vtbl =
+{
+    dcomp_window_surface_QueryInterface,
+    dcomp_window_surface_AddRef,
+    dcomp_window_surface_Release,
+};
+
+static HRESULT dcomp_window_surface_create(struct dcomp_device *device, HWND window, IUnknown **out)
+{
+    struct dcomp_window_surface *surface;
+    DWM_DCOMP_EXCHANGE req;
+    NTSTATUS status;
+    UINT cmd[4];
+    HRESULT hr;
+
+    if (!(surface = calloc(1, sizeof(*surface))))
+        return E_OUTOFMEMORY;
+    surface->IUnknown_iface.lpVtbl = &dcomp_window_surface_vtbl;
+    surface->refcount = 1;
+    surface->device = device;
+    dcomp_device_addref(device);
+
+    memset(&req, 0, sizeof(req));
+    req.StructSize = sizeof(req);
+    req.Op = DWM_DCOMP_OP_SURFACE_CREATE;
+    req.Flags = DWM_DCOMP_SURFACE_WINDOW;
+    req.Window = (ULONG_PTR)window;
+    status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&req, DWM_ROUTINE_DCOMP);
+    if (status < 0)
+    {
+        hr = status == STATUS_INVALID_HANDLE ? E_INVALIDARG : HRESULT_FROM_NT(status);
+        goto fail;
+    }
+    surface->surface_token = req.SurfaceToken;
+
+    if (FAILED(hr = dcomp_channel_create_resource(device, DCOMP_RESOURCE_SURFACE, &surface->res_id)))
+        goto fail;
+    cmd[0] = DCompCommandSetSurfaceToken;
+    cmd[1] = surface->res_id;
+    cmd[2] = (UINT)(surface->surface_token & 0xffffffffu);
+    cmd[3] = (UINT)(surface->surface_token >> 32);
+    if (FAILED(hr = dcomp_channel_write(device, cmd, sizeof(cmd))))
+        goto fail;
+
+    *out = &surface->IUnknown_iface;
+    return S_OK;
+
+fail:
+    IUnknown_Release(&surface->IUnknown_iface);
+    return hr;
+}
+
 /* ==================== IDCompositionVisual ==================== */
 
 static void dcomp_visual_set_clip_obj(struct dcomp_visual *visual, struct dcomp_rectangle_clip *clip)
@@ -2254,7 +2365,15 @@ static HRESULT STDMETHODCALLTYPE dcomp_visual_SetContent(IDCompositionVisual *if
         IDCompositionSurface *surf = NULL;
         IDXGIObject *dxgi_obj = NULL;
 
-        if (SUCCEEDED(IUnknown_QueryInterface(content, &IID_IDCompositionSurface_local, (void **)&surf)))
+        if (content->lpVtbl == &dcomp_window_surface_vtbl)
+        {
+            struct dcomp_window_surface *window = window_surface_from_IUnknown(content);
+
+            if (window->device != visual->device)
+                return E_INVALIDARG;
+            surf_res_id = window->res_id;
+        }
+        else if (SUCCEEDED(IUnknown_QueryInterface(content, &IID_IDCompositionSurface_local, (void **)&surf)))
         {
             if (surf->lpVtbl != &dcomp_surface_vtbl)
             {
@@ -3235,8 +3354,10 @@ static HRESULT STDMETHODCALLTYPE dcomp_device_CreateSurfaceFromHandle(IDComposit
 static HRESULT STDMETHODCALLTYPE dcomp_device_CreateSurfaceFromHwnd(IDCompositionDevice *iface,
         HWND window, IUnknown **out)
 {
-    if (out) *out = NULL;
-    return E_NOTIMPL;
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    return dcomp_window_surface_create(impl_from_IDCompositionDevice(iface), window, out);
 }
 
 static HRESULT STDMETHODCALLTYPE dcomp_device_CreateTranslateTransform(IDCompositionDevice *iface,

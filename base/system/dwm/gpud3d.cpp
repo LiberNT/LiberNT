@@ -303,6 +303,7 @@ struct Compositor
     Surface Surfaces[DWM_MAX_WINDOWS * 2];
     ClientSource ClientSources[DWM_MAX_WINDOWS * 2];
     DCompGpuSurface DCompSurfaces[256];
+    Texture WindowCapture;
     StableWindow StableWindows[DWM_MAX_WINDOWS];
     AnimSnapshot AnimSnapshots[16];
     BOOL CapturingSnapshot;
@@ -3090,6 +3091,7 @@ static void ReleaseSessionResources(void)
         State.ClientSources[Index].Reset();
     for (ULONG Index = 0; Index < ARRAYSIZE(State.DCompSurfaces); ++Index)
         State.DCompSurfaces[Index].Reset();
+    State.WindowCapture.Reset();
     for (ULONG Index = 0; Index < ARRAYSIZE(State.Layers); ++Index)
         State.Layers[Index].Scratch.Reset();
     State.LayerDepth = 0;
@@ -4625,6 +4627,83 @@ DwmD3dVisualRetainSurface(ULONGLONG FromToken, ULONGLONG ToToken)
     ToSlot->Foreign = TRUE;
     ToSlot->Retained = TRUE;
     ToSlot->Used = TRUE;
+    return TRUE;
+}
+
+extern "C" BOOL
+DwmD3dVisualHasCapture(ULONGLONG SurfaceToken)
+{
+    for (ULONG i = 0; i < ARRAYSIZE(State.DCompSurfaces); ++i)
+    {
+        const DCompGpuSurface *Cur = &State.DCompSurfaces[i];
+        if (Cur->Used && Cur->Token == SurfaceToken)
+            return Cur->Retained && Cur->View != NULL;
+    }
+    return FALSE;
+}
+
+extern "C" BOOL
+DwmD3dVisualCaptureWindow(ULONGLONG SurfaceToken, const DWM_WIN *Window, const BYTE *Pixels)
+{
+    LONG Left = max(Window->ClientX, 0), Top = max(Window->ClientY, 0);
+    LONG Right = min(Window->ClientX + Window->ClientWidth, Window->cx);
+    LONG Bottom = min(Window->ClientY + Window->ClientHeight, Window->cy);
+    DCompGpuSurface *Slot = NULL, *Oldest = NULL;
+    DWM_WIN Source = *Window;
+
+    if (!State.Active || SurfaceToken == 0 || State.LayerDepth != 0)
+        return FALSE;
+    Source.CornerRadius = 0;
+    if (!FlattenWindowToTexture(&Source, Pixels, State.WindowCapture, FALSE))
+        return FALSE;
+
+    for (ULONG i = 0; i < ARRAYSIZE(State.DCompSurfaces); ++i)
+    {
+        DCompGpuSurface *Cur = &State.DCompSurfaces[i];
+        if (Cur->Used && Cur->Token == SurfaceToken)
+        {
+            Slot = Cur;
+            break;
+        }
+        if (!Cur->Used && Slot == NULL)
+            Slot = Cur;
+        else if (Cur->Used && (Oldest == NULL || Cur->LastFrame < Oldest->LastFrame))
+            Oldest = Cur;
+    }
+    if (Slot == NULL)
+        Slot = Oldest;
+
+    if (!Slot->Used || Slot->Token != SurfaceToken || !Slot->Retained ||
+        Slot->Width != Window->ClientWidth || Slot->Height != Window->ClientHeight ||
+        Slot->Format != DXGI_FORMAT_B8G8R8A8_UNORM)
+    {
+        Texture Image = {};
+
+        Slot->Reset();
+        if (!CreateTexture(Image, Window->ClientWidth, Window->ClientHeight, TRUE))
+            return FALSE;
+        FLOAT Clear[4] = {};
+        State.Context->ClearRenderTargetView(Image.Target, Clear);
+        Release(Image.Target);
+        Slot->Resource = Image.Resource;
+        Slot->View = Image.View;
+        Slot->Token = SurfaceToken;
+        Slot->Width = Window->ClientWidth;
+        Slot->Height = Window->ClientHeight;
+        Slot->Format = Image.Format;
+        Slot->Foreign = TRUE;
+        Slot->Retained = TRUE;
+        Slot->Used = TRUE;
+    }
+    Slot->LastFrame = State.Frame;
+    UnbindTextures();
+    if (Right > Left && Bottom > Top)
+    {
+        D3D11_BOX Box = {(UINT)Left, (UINT)Top, 0, (UINT)Right, (UINT)Bottom, 1};
+        State.Context->CopySubresourceRegion(Slot->Resource, 0, Left - Window->ClientX, Top - Window->ClientY, 0,
+                                             State.WindowCapture.Resource, 0, &Box);
+    }
+    State.WorkPending = TRUE;
     return TRUE;
 }
 

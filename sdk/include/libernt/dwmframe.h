@@ -805,6 +805,8 @@ typedef struct _DWM_DX_SURFACE_EXCHANGE
 #define DWM_DCOMP_SURFACE_CLEAR          0x00000010u
 /* GlobalShare holds the producer's NT handle to an NT-shared resource. */
 #define DWM_DCOMP_SURFACE_NT_HANDLE      0x00000020u
+/* The surface shows the client area of Window. */
+#define DWM_DCOMP_SURFACE_WINDOW         0x00000040u
 
 typedef struct _DWM_DCOMP_EXCHANGE
 {
@@ -881,6 +883,7 @@ typedef struct _DWM_DCOMP_SURFACE_UPDATE_RECORD
     ULONG Flags;
     ULONG SourceWidth;
     ULONG SourceHeight;
+    ULONGLONG Window;
 } DWM_DCOMP_SURFACE_UPDATE_RECORD, *PDWM_DCOMP_SURFACE_UPDATE_RECORD;
 
 typedef struct _DWM_DCOMP_TARGET_DETACHED_RECORD

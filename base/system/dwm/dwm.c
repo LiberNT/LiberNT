@@ -1531,6 +1531,8 @@ DwmComposeLoop(HANDLE hStopEvent)
         ULONGLONG dcompBatchSeq = 0;
 
         DwmVisualTreePull(&dcompBatchSeq, &dcompChanged, &dcompAnimating);
+        if (DwmVisualTreeUpdateSources(wins, hdr->Count, dcompChanged || dcompAnimating))
+            dcompChanged = TRUE;
 
         pointerChanged = DwmPointerUpdate(hdcScreen, hdr);
         screenRead = hdr->ScreenReadRequest;
@@ -1819,6 +1821,24 @@ DwmComposeLoop(HANDLE hStopEvent)
                     TraceDrawStart = DptNow();
 
                 DwmStatThreadTime(&statDrawCpuStart);
+                for (i = 0; gpuFrame && i < hdr->Count; i++)
+                {
+                    const BYTE *sourcePixels = NULL;
+
+                    if (!DwmVisualTreeWantsSource(&wins[i]))
+                        continue;
+                    if (DwmGpuComposeNeedsSurfacePixels(&wins[i]))
+                    {
+                        sourcePixels = DwmGetSurfaceView(&wins[i]);
+                        if (sourcePixels == NULL)
+                        {
+                            gpuStale = TRUE;
+                            gpuFrame = FALSE;
+                            break;
+                        }
+                    }
+                    gpuFrame = DwmVisualTreeCaptureSource(&wins[i], sourcePixels);
+                }
                 for (i = 0; gpuFrame && i < hdr->Count; i++)
                 {
                     const BYTE *gpix = NULL;
