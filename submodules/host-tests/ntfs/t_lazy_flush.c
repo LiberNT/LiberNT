@@ -6,26 +6,37 @@
  */
 
 #include "../hostwdk/include/hostcheck.h"
+#include <stdint.h>
+#include <string.h>
 
 unsigned int HostChecks, HostCheckFailures;
 #define _In_
+#define _Out_
 #define ASSERT(c) do { if (!(c)) abort(); } while (0)
+#define C_ASSERT(c) _Static_assert(c, #c)
 #define _In_opt_
 #define NTAPI
 #define VOID void
 #define UNREFERENCED_PARAMETER(x) (void)(x)
 #define NT_SUCCESS(s) ((s) >= 0)
 #define max(a,b) ((a) > (b) ? (a) : (b))
-typedef unsigned long long ULONGLONG;
-typedef unsigned long ULONG;
+#define NTFS_METADATA_BLOCK_SIZE 4096
+#define NTFS_CACHE_EMPTY UINT64_MAX
+#define ExAllocatePoolUninitialized(pool, n, tag) malloc(n)
+#define ExFreePoolWithTag(p, tag) free(p)
+#define RtlCopyMemory memcpy
+#define KeGetCurrentIrql() 0
+#define NtfsCacheWriteBackOne(d, b) (abort(), 0)
+typedef uint64_t ULONGLONG;
+typedef uint32_t ULONG, *PULONG;
+typedef unsigned char *PUCHAR;
 typedef int BOOLEAN, NTSTATUS;
 typedef void *PVOID;
-typedef struct { int Error, Attempts, References; } Device, *PDEVICE_OBJECT;
-typedef struct { ULONGLONG Tag; BOOLEAN Dirty; Device *Owner; } NTFS_CACHE_SLOT;
-enum { NTFS_CACHE_SLOTS = 4, NTFS_CACHE_DIRTY_SLICE = 1, NTFS_CACHE_LAZY_DIVISOR = 8,
-       STATUS_SUCCESS = 0, NTFS_CACHE_EMPTY = -1, IO_NO_INCREMENT = 0, FALSE = 0 };
-static NTFS_CACHE_SLOT NtfsCacheSlots[NTFS_CACHE_SLOTS];
-static ULONG NtfsCacheDirtyCount;
+typedef struct { int Error, Attempts, References; ULONG AttemptedBlocks; } Device, *PDEVICE_OBJECT;
+typedef Device *NTFS_CACHE_WRITER;
+#define NtfsCacheBeginWriteback(d, w) (*(w) = (d))
+#define NtfsCacheEndWriteback(w) ASSERT((*(w))->References > 0)
+enum { STATUS_SUCCESS = 0, DISPATCH_LEVEL = 2, FALSE = 0 };
 static int NtfsCacheReady = 1, Locked, Scheduled;
 #define ExAcquireFastMutex(m) (++Locked)
 #define ExReleaseFastMutex(m) (--Locked)
@@ -38,21 +49,16 @@ static void NtfsCacheScheduleLazyWrite(void) { ++Scheduled; }
 static int Overlap;
 static NTSTATUS NestedStatus;
 static NTSTATUS NtfsCacheFlushSome(ULONG Budget);
-static NTSTATUS NtfsCacheWriteBackRun(Device *Owner, ULONGLONG Block, ULONG *Written)
+static NTSTATUS WriteDisk(Device *Owner, ULONGLONG Offset, ULONG Length, PUCHAR Data)
 {
-    if (Locked || Owner->References < 1 || Block >= NTFS_CACHE_SLOTS)
-        abort();
+    ASSERT(!Locked && Owner->References >= 2);
+    ASSERT(Data && Offset % NTFS_METADATA_BLOCK_SIZE == 0);
+    Owner->AttemptedBlocks += Length / NTFS_METADATA_BLOCK_SIZE;
     ++Owner->Attempts;
     if (Overlap)
     {
         Overlap = 0;
         NestedStatus = NtfsCacheFlushSome(1);
-    }
-    *Written = 1;
-    if (!Owner->Error)
-    {
-        NtfsCacheSlots[Block].Dirty = 0;
-        --NtfsCacheDirtyCount;
     }
     return Owner->Error;
 }
@@ -61,30 +67,45 @@ static NTSTATUS NtfsCacheWriteBackRun(Device *Owner, ULONGLONG Block, ULONG *Wri
 
 int main(void)
 {
-    static Device Failing = {-1}, Healthy = {0};
-    NtfsCacheSlots[0] = (NTFS_CACHE_SLOT){0, 1, &Failing};
-    NtfsCacheSlots[3] = (NTFS_CACHE_SLOT){3, 1, &Healthy};
-    NtfsCacheDirtyCount = 2;
+    enum { FailedBlocks = 64, HealthyBatch = 8 };
+    static Device Failing = { .Error = -1 }, Healthy;
+    static unsigned char Data[FailedBlocks + 1][NTFS_CACHE_BLOCK_SIZE];
+    for (size_t Block = 0; Block <= FailedBlocks; ++Block)
+    {
+        Device *Owner = Block == FailedBlocks ? &Healthy : &Failing;
+        NtfsCacheSlots[Block * NTFS_CACHE_WAYS] = (NTFS_CACHE_SLOT){Block, Data[Block], Owner, 1, 1};
+    }
+    NtfsCacheDirtyCount = FailedBlocks + 1;
     HOST_CHECK(NtfsCacheFlushSome(0) == STATUS_SUCCESS);
     HOST_CHECK(!Failing.Attempts && !Healthy.Attempts);
-    NtfsCacheLazyWorker(NULL);
-    HOST_CHECK(Failing.Attempts == 1 && !Healthy.Attempts && Scheduled == 1);
-    NtfsCacheLazyWorker(NULL);
-    HOST_CHECK(Healthy.Attempts == 1 && !NtfsCacheSlots[3].Dirty);
-    HOST_CHECK(NtfsCacheSlots[0].Dirty && NtfsCacheDirtyCount == 1 && Scheduled == 2);
+    for (int Batch = 1; Batch <= HealthyBatch; ++Batch)
+    {
+        NtfsCacheLazyWorker(NULL);
+        HOST_CHECK_MSG(Healthy.Attempts == (Batch == HealthyBatch),
+                       "batch %d, healthy writes %d", Batch, Healthy.Attempts);
+        HOST_CHECK(NtfsCacheDirtyCount == (ULONG)FailedBlocks + (Batch < HealthyBatch));
+        HOST_CHECK(Scheduled == Batch);
+        if (Batch == 1)
+        {
+            HOST_CHECK(Failing.AttemptedBlocks == NTFS_CACHE_DIRTY_SLICE);
+            HOST_CHECK(Failing.Attempts == NTFS_CACHE_DIRTY_SLICE / NTFS_CACHE_WRITEBACK_RUN);
+        }
+    }
+    Failing.AttemptedBlocks = 0;
     Failing.Error = 0;
     NtfsCacheLazyWorker(NULL);
-    HOST_CHECK(Failing.Attempts == 2 && !NtfsCacheSlots[0].Dirty);
-    HOST_CHECK(!NtfsCacheDirtyCount && Scheduled == 2);
+    HOST_CHECK(Failing.AttemptedBlocks == FailedBlocks && !NtfsCacheSlots[0].Dirty);
+    HOST_CHECK(!NtfsCacheDirtyCount && Scheduled == HealthyBatch);
     HOST_CHECK(!Locked && !Failing.References && !Healthy.References);
     Failing.Error = -1;
     Healthy.Attempts = 0;
-    NtfsCacheSlots[0].Dirty = NtfsCacheSlots[3].Dirty = 1;
+    NtfsCacheSlots[0] = (NTFS_CACHE_SLOT){0, Data[0], &Healthy, 1, 1};
+    NtfsCacheSlots[1] = (NTFS_CACHE_SLOT){0, Data[1], &Failing, 1, 1};
     NtfsCacheDirtyCount = 2;
     Overlap = 1;
     HOST_CHECK(NtfsCacheFlushSome(1) == STATUS_SUCCESS);
-    HOST_CHECK(NestedStatus == -1 && NtfsCacheSlots[0].Dirty);
-    HOST_CHECK(Healthy.Attempts == 1 && !NtfsCacheSlots[3].Dirty);
+    HOST_CHECK(NestedStatus == -1 && NtfsCacheSlots[1].Dirty);
+    HOST_CHECK(Healthy.Attempts == 1 && !NtfsCacheSlots[0].Dirty);
     HOST_CHECK(!Failing.References && !Healthy.References && !Locked);
     return HOST_CHECK_DONE();
 }
