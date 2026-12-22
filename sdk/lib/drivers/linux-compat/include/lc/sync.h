@@ -35,7 +35,9 @@ static inline void list_del_init(struct list_head *entry) { __list_del(entry->pr
 static inline void list_move(struct list_head *list, struct list_head *head) { __list_del(list->prev, list->next); list_add(list, head); }
 static inline void list_move_tail(struct list_head *list, struct list_head *head) { __list_del(list->prev, list->next); list_add_tail(list, head); }
 static inline bool list_empty(const struct list_head *head) { return READ_ONCE(head->next) == head; }
+static inline bool list_is_first(const struct list_head *list, const struct list_head *head) { return list->prev == head; }
 static inline bool list_is_last(const struct list_head *list, const struct list_head *head) { return list->next == head; }
+static inline void list_rotate_to_front(struct list_head *list, struct list_head *head) { list_move(list, head); }
 static inline bool list_is_singular(const struct list_head *head) { return !list_empty(head) && head->next == head->prev; }
 static inline void __list_splice(const struct list_head *list, struct list_head *prev, struct list_head *next)
 {
@@ -91,14 +93,104 @@ static inline void list_splice_tail(struct list_head *list, struct list_head *he
     for (pos = list_last_entry(head, typeof(*pos), member), n = list_prev_entry(pos, member); \
          !list_entry_is_head(pos, head, member); pos = n, n = list_prev_entry(n, member))
 #define list_for_each_prev(pos, head) for (pos = (head)->prev; pos != (head); pos = pos->prev)
+#define list_for_each_prev_safe(pos, n, head) for (pos = (head)->prev, n = pos->prev; pos != (head); pos = n, n = pos->prev)
 #define list_count_nodes(head) ({ size_t __lc_n = 0; struct list_head *__lc_p; list_for_each(__lc_p, head) __lc_n++; __lc_n; })
 #define list_for_each_entry_continue(pos, head, member) \
     for (pos = list_next_entry(pos, member); !list_entry_is_head(pos, head, member); pos = list_next_entry(pos, member))
+#define list_for_each_entry_continue_reverse(pos, head, member) \
+    for (pos = list_prev_entry(pos, member); !list_entry_is_head(pos, head, member); pos = list_prev_entry(pos, member))
 #define list_for_each_entry_from(pos, head, member) \
     for (; !list_entry_is_head(pos, head, member); pos = list_next_entry(pos, member))
+#define list_for_each_entry_safe_from(pos, n, head, member) \
+    for (n = list_next_entry(pos, member); !list_entry_is_head(pos, head, member); pos = n, n = list_next_entry(n, member))
+static inline void list_bulk_move_tail(struct list_head *head, struct list_head *first, struct list_head *last)
+{
+    first->prev->next = last->next;
+    last->next->prev = first->prev;
+    head->prev->next = first;
+    first->prev = head->prev;
+    last->next = head;
+    head->prev = last;
+}
 
 struct hlist_node { struct hlist_node *next, **pprev; };
 struct hlist_head { struct hlist_node *first; };
+#define HLIST_HEAD_INIT { .first = NULL }
+#define HLIST_HEAD(name) struct hlist_head name = HLIST_HEAD_INIT
+#define INIT_HLIST_HEAD(ptr) ((ptr)->first = NULL)
+static inline void INIT_HLIST_NODE(struct hlist_node *h) { h->next = NULL; h->pprev = NULL; }
+static inline int hlist_unhashed(const struct hlist_node *h) { return !h->pprev; }
+static inline int hlist_empty(const struct hlist_head *h) { return !READ_ONCE(h->first); }
+static inline void hlist_add_head(struct hlist_node *n, struct hlist_head *h)
+{
+    struct hlist_node *first = h->first;
+    n->next = first;
+    if (first)
+        first->pprev = &n->next;
+    h->first = n;
+    n->pprev = &h->first;
+}
+static inline void hlist_del(struct hlist_node *n)
+{
+    struct hlist_node *next = n->next;
+    struct hlist_node **pprev = n->pprev;
+    if (pprev)
+        *pprev = next;
+    if (next)
+        next->pprev = pprev;
+    n->next = NULL;
+    n->pprev = NULL;
+}
+static inline void hlist_del_init(struct hlist_node *n)
+{
+    if (!hlist_unhashed(n))
+        hlist_del(n);
+}
+#define hlist_entry(ptr, type, member) container_of(ptr, type, member)
+#define hlist_entry_safe(ptr, type, member) ({ typeof(ptr) __p = (ptr); __p ? hlist_entry(__p, type, member) : NULL; })
+#define hlist_for_each_entry(pos, head, member) \
+    for (pos = hlist_entry_safe((head)->first, typeof(*(pos)), member); pos; \
+         pos = hlist_entry_safe((pos)->member.next, typeof(*(pos)), member))
+#define hlist_for_each_entry_safe(pos, n, head, member) \
+    for (pos = hlist_entry_safe((head)->first, typeof(*(pos)), member); \
+         pos && ({ n = (pos)->member.next; 1; }); \
+         pos = hlist_entry_safe(n, typeof(*(pos)), member))
+
+#define DECLARE_HASHTABLE(name, bits) struct hlist_head name[1 << (bits)]
+#define DEFINE_HASHTABLE(name, bits) struct hlist_head name[1 << (bits)] = { [0 ... ((1 << (bits)) - 1)] = HLIST_HEAD_INIT }
+#define HASH_SIZE(name) (ARRAY_SIZE(name))
+#define HASH_BITS(name) ilog2(HASH_SIZE(name))
+static inline u32 lc_hash_64(u64 val, unsigned int bits)
+{
+    return (u32)((val * 0x61C8864680B583EBULL) >> (64 - bits));
+}
+#define hash_64(val, bits) lc_hash_64((u64)(val), (bits))
+#define hash_min(val, bits) lc_hash_64((u64)(val), (bits))
+#define hash_init(hashtable) do { \
+    unsigned int __i; \
+    for (__i = 0; __i < HASH_SIZE(hashtable); ++__i) \
+        INIT_HLIST_HEAD(&(hashtable)[__i]); \
+} while (0)
+#define hash_add(hashtable, node, key) \
+    hlist_add_head(node, &(hashtable)[hash_min(key, HASH_BITS(hashtable))])
+#define hash_del(node) hlist_del_init(node)
+#define hash_empty(hashtable) ({ \
+    unsigned int __i; \
+    bool __empty = true; \
+    for (__i = 0; __i < HASH_SIZE(hashtable); ++__i) { \
+        if (!hlist_empty(&(hashtable)[__i])) { __empty = false; break; } \
+    } \
+    __empty; })
+#define hash_for_each(name, bkt, obj, member) \
+    for ((bkt) = 0, (obj) = NULL; (obj) == NULL && (bkt) < HASH_SIZE(name); (bkt)++) \
+        hlist_for_each_entry(obj, &(name)[bkt], member)
+#define hash_for_each_safe(name, bkt, tmp, obj, member) \
+    for ((bkt) = 0, (obj) = NULL; (obj) == NULL && (bkt) < HASH_SIZE(name); (bkt)++) \
+        hlist_for_each_entry_safe(obj, tmp, &(name)[bkt], member)
+#define hash_for_each_possible(name, obj, member, key) \
+    hlist_for_each_entry(obj, &(name)[hash_min(key, HASH_BITS(name))], member)
+#define hash_for_each_possible_safe(name, obj, tmp, member, key) \
+    hlist_for_each_entry_safe(obj, tmp, &(name)[hash_min(key, HASH_BITS(name))], member)
 
 typedef struct { int counter; } atomic_t;
 typedef struct { s64 counter; } atomic64_t;
@@ -125,11 +217,15 @@ static inline void atomic64_set(atomic64_t *v, s64 i) { __atomic_store_n(&v->cou
 static inline s64 atomic64_inc_return(atomic64_t *v) { return __atomic_add_fetch(&v->counter, 1, __ATOMIC_SEQ_CST); }
 static inline s64 atomic64_add_return(s64 i, atomic64_t *v) { return __atomic_add_fetch(&v->counter, i, __ATOMIC_SEQ_CST); }
 static inline void atomic64_inc(atomic64_t *v) { __atomic_fetch_add(&v->counter, 1, __ATOMIC_SEQ_CST); }
+static inline void atomic64_add(s64 i, atomic64_t *v) { __atomic_fetch_add(&v->counter, i, __ATOMIC_SEQ_CST); }
+static inline void atomic64_sub(s64 i, atomic64_t *v) { __atomic_fetch_sub(&v->counter, i, __ATOMIC_SEQ_CST); }
 #define atomic_long_read atomic64_read
 #define atomic_long_set atomic64_set
 #define atomic_long_xchg atomic64_xchg
 #define atomic_long_cmpxchg atomic64_cmpxchg
 #define atomic_long_inc atomic64_inc
+#define atomic_long_add atomic64_add
+#define atomic_long_sub atomic64_sub
 #define atomic_long_add_return atomic64_add_return
 #define xchg(ptr, v) __atomic_exchange_n(ptr, v, __ATOMIC_SEQ_CST)
 #define cmpxchg(ptr, o, n) ({ typeof(*(ptr)) __o = (o); __atomic_compare_exchange_n(ptr, &__o, n, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); __o; })
@@ -266,23 +362,52 @@ struct lc_waiter
     bool queued;
 };
 
+struct wait_queue_entry;
+typedef int (*wait_queue_func_t)(struct wait_queue_entry *wq_entry, unsigned mode, int flags, void *key);
+
+typedef struct wait_queue_entry
+{
+    unsigned int flags;
+    void *private;
+    wait_queue_func_t func;
+    struct list_head entry;
+} wait_queue_entry_t;
+
 typedef struct wait_queue_head
 {
     spinlock_t lock;
     struct list_head head;
+    struct list_head cb_head;
     int initialized;
 } wait_queue_head_t;
 
 void lc_init_waitqueue_head(wait_queue_head_t *wq);
 void lc_wake_up_all(wait_queue_head_t *wq);
+void lc_wake_up_all_locked(wait_queue_head_t *wq);
 void lc_prepare_to_wait(wait_queue_head_t *wq, struct lc_waiter *waiter);
 void lc_finish_wait(wait_queue_head_t *wq, struct lc_waiter *waiter);
 long lc_waiter_sleep(struct lc_waiter *waiter, long timeout);
-static inline bool waitqueue_active(wait_queue_head_t *wq) { return wq->initialized && !list_empty(&wq->head); }
-#define DECLARE_WAIT_QUEUE_HEAD(name) wait_queue_head_t name = { __SPIN_LOCK_UNLOCKED(name), { NULL, NULL }, 0 }
+static inline void __add_wait_queue(wait_queue_head_t *wq, wait_queue_entry_t *wq_entry)
+{
+    if (!wq->cb_head.next)
+        INIT_LIST_HEAD(&wq->cb_head);
+    list_add(&wq_entry->entry, &wq->cb_head);
+}
+static inline void __remove_wait_queue(wait_queue_head_t *wq, wait_queue_entry_t *wq_entry)
+{
+    (void)wq;
+    if (wq_entry->entry.next && wq_entry->entry.prev)
+        list_del_init(&wq_entry->entry);
+}
+static inline bool waitqueue_active(wait_queue_head_t *wq)
+{
+    return wq->initialized && (!list_empty(&wq->head) || (wq->cb_head.next && !list_empty(&wq->cb_head)));
+}
+#define DECLARE_WAIT_QUEUE_HEAD(name) wait_queue_head_t name = { __SPIN_LOCK_UNLOCKED(name), { NULL, NULL }, { NULL, NULL }, 0 }
 #define init_waitqueue_head(wq) lc_init_waitqueue_head(wq)
 #define wake_up(wq) lc_wake_up_all(wq)
 #define wake_up_all(wq) lc_wake_up_all(wq)
+#define wake_up_all_locked(wq) lc_wake_up_all_locked(wq)
 #define wake_up_interruptible(wq) lc_wake_up_all(wq)
 #define wake_up_interruptible_all(wq) lc_wake_up_all(wq)
 
@@ -311,6 +436,11 @@ static inline bool waitqueue_active(wait_queue_head_t *wq) { return wq->initiali
 #define wait_event_interruptible(wq, condition) ({ wait_event(wq, condition); 0; })
 #define wait_event_killable(wq, condition) ({ wait_event(wq, condition); 0; })
 #define wait_event_lock_irq(wq, condition, lock) do { spin_unlock(&(lock)); wait_event(wq, condition); spin_lock(&(lock)); } while (0)
+#define wait_event_interruptible_locked(wq, condition) ({ \
+    spin_unlock(&(wq).lock); \
+    wait_event(wq, condition); \
+    spin_lock(&(wq).lock); \
+    0; })
 
 struct mutex
 {
@@ -334,19 +464,50 @@ bool lc_mutex_is_locked(struct mutex *lock);
 #define mutex_trylock(l) lc_mutex_trylock(l)
 #define mutex_unlock(l) lc_mutex_unlock(l)
 #define mutex_is_locked(l) lc_mutex_is_locked(l)
-#define DEFINE_MUTEX(name) struct mutex name = { { { 0 } }, NULL, 0, 0 }
+#define __MUTEX_INITIALIZER(lockname) { { { 0 } }, NULL, 0, 0 }
+#define DEFINE_MUTEX(name) struct mutex name = __MUTEX_INITIALIZER(name)
 
-struct rw_semaphore { struct mutex lock; };
-#define init_rwsem(s) lc_mutex_init(&(s)->lock)
-#define down_read(s) lc_mutex_lock(&(s)->lock)
-#define up_read(s) lc_mutex_unlock(&(s)->lock)
-#define down_write(s) lc_mutex_lock(&(s)->lock)
-#define up_write(s) lc_mutex_unlock(&(s)->lock)
-#define down_read_trylock(s) lc_mutex_trylock(&(s)->lock)
-#define down_write_trylock(s) lc_mutex_trylock(&(s)->lock)
-#define down_read_interruptible(s) (lc_mutex_lock(&(s)->lock), 0)
-#define downgrade_write(s) do { (void)(s); } while (0)
+struct rw_semaphore
+{
+    spinlock_t lock;
+    wait_queue_head_t wq;
+    int readers;
+    int writer;
+    int waiting_writers;
+};
+void lc_rwsem_init(struct rw_semaphore *s);
+void lc_rwsem_down_read(struct rw_semaphore *s);
+void lc_rwsem_up_read(struct rw_semaphore *s);
+void lc_rwsem_down_write(struct rw_semaphore *s);
+void lc_rwsem_up_write(struct rw_semaphore *s);
+int lc_rwsem_down_read_trylock(struct rw_semaphore *s);
+int lc_rwsem_down_write_trylock(struct rw_semaphore *s);
+void lc_rwsem_downgrade_write(struct rw_semaphore *s);
+int lc_rwsem_is_contended(struct rw_semaphore *s);
+#define DECLARE_RWSEM(name) \
+    struct rw_semaphore name = { __SPIN_LOCK_UNLOCKED(name), { __SPIN_LOCK_UNLOCKED(name), { NULL, NULL }, { NULL, NULL }, 0 }, 0, 0, 0 }
+#define init_rwsem(s) lc_rwsem_init(s)
+#define down_read(s) lc_rwsem_down_read(s)
+#define up_read(s) lc_rwsem_up_read(s)
+#define down_write(s) lc_rwsem_down_write(s)
+#define up_write(s) lc_rwsem_up_write(s)
+#define down_read_trylock(s) lc_rwsem_down_read_trylock(s)
+#define down_write_trylock(s) lc_rwsem_down_write_trylock(s)
+#define down_read_interruptible(s) (lc_rwsem_down_read(s), 0)
+#define downgrade_write(s) lc_rwsem_downgrade_write(s)
+#define rwsem_is_contended(s) lc_rwsem_is_contended(s)
 #define lockdep_assert_held_read(s) do { (void)(s); } while (0)
+
+struct semaphore
+{
+    struct mutex lock;
+    int count;
+};
+static inline void sema_init(struct semaphore *sem, int val) { lc_mutex_init(&sem->lock); sem->count = val; }
+static inline void down(struct semaphore *sem) { lc_mutex_lock(&sem->lock); }
+static inline int down_interruptible(struct semaphore *sem) { lc_mutex_lock(&sem->lock); return 0; }
+static inline int down_trylock(struct semaphore *sem) { return lc_mutex_trylock(&sem->lock) ? 0 : 1; }
+static inline void up(struct semaphore *sem) { lc_mutex_unlock(&sem->lock); }
 
 struct completion
 {
@@ -397,8 +558,8 @@ DEFINE_GUARD(mutex, struct mutex *, lc_mutex_lock(_T), lc_mutex_unlock(_T))
 DEFINE_GUARD(spinlock, spinlock_t *, spin_lock(_T), spin_unlock(_T))
 DEFINE_GUARD(spinlock_irq, spinlock_t *, spin_lock(_T), spin_unlock(_T))
 DEFINE_GUARD(spinlock_irqsave, spinlock_t *, spin_lock(_T), spin_unlock(_T))
-DEFINE_GUARD(rwsem_read, struct rw_semaphore *, lc_mutex_lock(&_T->lock), lc_mutex_unlock(&_T->lock))
-DEFINE_GUARD(rwsem_write, struct rw_semaphore *, lc_mutex_lock(&_T->lock), lc_mutex_unlock(&_T->lock))
+DEFINE_GUARD(rwsem_read, struct rw_semaphore *, lc_rwsem_down_read(_T), lc_rwsem_up_read(_T))
+DEFINE_GUARD(rwsem_write, struct rw_semaphore *, lc_rwsem_down_write(_T), lc_rwsem_up_write(_T))
 #define __free(f) __attribute__((cleanup(lc_free_##f)))
 #define no_free_ptr(p) ({ typeof(p) __p = (p); (p) = NULL; __p; })
 #define return_ptr(p) return no_free_ptr(p)

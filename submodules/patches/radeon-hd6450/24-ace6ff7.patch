@@ -1,0 +1,81 @@
+From ace6ff739357f9f87a582f2cad2e8803ddb47219 Mon Sep 17 00:00:00 2001
+From: ChenghaoLiu <linkmecry@gmail.com>
+Date: Sat, 19 Dec 2026 08:18:06 +0800
+Subject: [PATCH] [r600] Default desktop DWM rendering to physical HD 6450 GPU
+ with opt-out config
+
+---
+ src/gallium/targets/d3d10umd/d3d10_r600.c | 32 +++++++++++++----------
+ 1 file changed, 18 insertions(+), 14 deletions(-)
+
+diff --git a/src/gallium/targets/d3d10umd/d3d10_r600.c b/src/gallium/targets/d3d10umd/d3d10_r600.c
+index 5d33fc2..7f5d337 100644
+--- a/src/gallium/targets/d3d10umd/d3d10_r600.c
++++ b/src/gallium/targets/d3d10umd/d3d10_r600.c
+@@ -269,27 +269,34 @@ HRESULT
+ d3d10_r600_fallback_open_adapter(D3D10DDIARG_OPENADAPTER *pOpenData, bool is_10_2);
+ 
+ static bool
+-r600_is_dwm_process(void)
++r600_is_dwm_disabled_by_config(void)
+ {
+    WCHAR path[MAX_PATH];
+    WCHAR env[8];
+    DWORD len;
+    const WCHAR *base;
+    HKEY hkey = NULL;
++   bool disable_dwm = false;
+ 
+-   if (GetEnvironmentVariableW(L"LIBERNT_R600_FORCE_DWM", env,
++   if (GetEnvironmentVariableW(L"LIBERNT_R600_DISABLE_DWM", env,
+                                (DWORD)(sizeof(env) / sizeof(env[0]))) > 0 &&
+        env[0] == L'1' && env[1] == L'\0')
+-      return false;
+-
+-   if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\LiberNT\\R600", 0, KEY_READ, &hkey) == ERROR_SUCCESS) {
+-      DWORD val = 0, type = 0, sz = sizeof(val);
++      disable_dwm = true;
++   else if (GetEnvironmentVariableW(L"LIBERNT_R600_FORCE_DWM", env,
++                                    (DWORD)(sizeof(env) / sizeof(env[0]))) > 0 &&
++            env[0] == L'0' && env[1] == L'\0')
++      disable_dwm = true;
++   else if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\LiberNT\\R600", 0, KEY_READ, &hkey) == ERROR_SUCCESS) {
++      DWORD val = 1, type = 0, sz = sizeof(val);
+       LONG rc = RegQueryValueExW(hkey, L"ForceDwm", NULL, &type, (LPBYTE)&val, &sz);
+       RegCloseKey(hkey);
+-      if (rc == ERROR_SUCCESS && type == REG_DWORD && val != 0)
+-         return false;
++      if (rc == ERROR_SUCCESS && type == REG_DWORD && val == 0)
++         disable_dwm = true;
+    }
+ 
++   if (!disable_dwm)
++      return false;
++
+    len = GetModuleFileNameW(NULL, path, (DWORD)(sizeof(path) / sizeof(path[0])));
+    if (len == 0 || len >= (DWORD)(sizeof(path) / sizeof(path[0])))
+       return false;
+@@ -305,17 +312,14 @@ bool
+ d3d10_r600_adapter_allowed(void)
+ {
+    int fd = radeonkmt_open_primary();
+-   bool is_proxy;
+ 
+    if (fd < 0)
+       return false;
+-   is_proxy = radeonkmt_is_proxy(fd) != 0;
+    radeonkmt_close(fd);
+ 
+-   /* In no-reboot KVM proxy mode, let dwm.exe composite directly via softgpud3d.dll
+-    * (zero TCP round-trip / zero 1080p desktop readback) while user apps (VLC, MF, etc.)
+-    * get dedicated physical HD 6450 3D + UVD 3.0 hardware acceleration. */
+-   if (is_proxy && r600_is_dwm_process())
++   /* Desktop DWM defaults to physical HD 6450 GPU in both bare-metal and KVM proxy modes.
++    * Set HKLM\SOFTWARE\LiberNT\R600\ForceDwm=0 (or LIBERNT_R600_DISABLE_DWM=1) to opt out. */
++   if (r600_is_dwm_disabled_by_config())
+       return false;
+    return true;
+ }
+-- 
+2.47.3
+

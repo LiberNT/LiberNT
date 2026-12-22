@@ -287,6 +287,8 @@ void *__xa_store(struct xarray *xa, unsigned long index, void *entry, gfp_t gfp)
 void *xa_store(struct xarray *xa, unsigned long index, void *entry, gfp_t gfp);
 void *__xa_erase(struct xarray *xa, unsigned long index);
 void *xa_erase(struct xarray *xa, unsigned long index);
+#define xa_store_irq(xa, idx, entry, gfp) xa_store(xa, idx, entry, gfp)
+#define xa_erase_irq(xa, idx) xa_erase(xa, idx)
 int __xa_alloc(struct xarray *xa, u32 *id, void *entry, struct xa_limit limit, gfp_t gfp);
 int xa_alloc(struct xarray *xa, u32 *id, void *entry, struct xa_limit limit, gfp_t gfp);
 int xa_alloc_cyclic(struct xarray *xa, u32 *id, void *entry, struct xa_limit limit, u32 *next, gfp_t gfp);
@@ -306,3 +308,158 @@ static inline int xa_err(void *entry) { return IS_ERR(entry) ? (int)PTR_ERR(entr
     for (index = start, entry = xa_find(xa, &index, last, XA_PRESENT); entry; entry = xa_find_after(xa, &index, last, XA_PRESENT))
 #define xa_for_each_start(xa, index, entry, start) xa_for_each_range(xa, index, entry, start, ULONG_MAX)
 #define xa_for_each(xa, index, entry) xa_for_each_start(xa, index, entry, 0)
+
+struct idr
+{
+    struct xarray idr_rt;
+    unsigned int idr_base;
+    unsigned int idr_next;
+};
+#define IDR_INIT_BASE(name, base) { .idr_rt = XARRAY_INIT(name, XA_FLAGS_ALLOC), .idr_base = (base), .idr_next = 0 }
+#define IDR_INIT(name) IDR_INIT_BASE(name, 0)
+#define DEFINE_IDR(name) struct idr name = IDR_INIT(name)
+static inline void idr_init_base(struct idr *idr, int base)
+{
+    xa_init_flags(&idr->idr_rt, XA_FLAGS_ALLOC);
+    idr->idr_base = (unsigned int)base;
+    idr->idr_next = 0;
+}
+static inline void idr_init(struct idr *idr) { idr_init_base(idr, 0); }
+static inline void idr_destroy(struct idr *idr) { xa_destroy(&idr->idr_rt); }
+static inline bool idr_is_empty(const struct idr *idr) { return READ_ONCE(idr->idr_rt.count) == 0; }
+#define XA_ZERO_ENTRY_PTR ((void *)2)
+static inline int idr_alloc_u32(struct idr *idr, void *ptr, u32 *nextid, unsigned long max, gfp_t gfp)
+{
+    u32 id = nextid ? *nextid : idr->idr_base;
+    u32 hi = max > UINT_MAX ? UINT_MAX : (u32)max;
+    struct xa_limit lim = XA_LIMIT(id, hi);
+    int err;
+
+    if (!ptr)
+        ptr = XA_ZERO_ENTRY_PTR;
+    err = xa_alloc(&idr->idr_rt, &id, ptr, lim, gfp);
+    if (!err && nextid)
+        *nextid = id;
+    return err;
+}
+static inline int idr_alloc(struct idr *idr, void *ptr, int start, int end, gfp_t gfp)
+{
+    u32 id = start > 0 ? (u32)start : 0;
+    u32 hi = (end > 0) ? (u32)(end - 1) : (u32)INT_MAX;
+    struct xa_limit lim = XA_LIMIT(id, hi);
+    void *val = ptr ? ptr : XA_ZERO_ENTRY_PTR;
+    int err = xa_alloc(&idr->idr_rt, &id, val, lim, gfp);
+    return err ? err : (int)id;
+}
+static inline int idr_alloc_cyclic(struct idr *idr, void *ptr, int start, int end, gfp_t gfp)
+{
+    u32 id = 0;
+    u32 lo = start > 0 ? (u32)start : 0;
+    u32 hi = (end > 0) ? (u32)(end - 1) : (u32)INT_MAX;
+    struct xa_limit lim = XA_LIMIT(lo, hi);
+    void *val = ptr ? ptr : XA_ZERO_ENTRY_PTR;
+    int err = xa_alloc_cyclic(&idr->idr_rt, &id, val, lim, &idr->idr_next, gfp);
+    return err < 0 ? err : (int)id;
+}
+static inline void *idr_find(const struct idr *idr, unsigned long id)
+{
+    void *p = xa_load((struct xarray *)&idr->idr_rt, id);
+    return p == XA_ZERO_ENTRY_PTR ? NULL : p;
+}
+static inline void *idr_remove(struct idr *idr, unsigned long id)
+{
+    void *p = xa_erase(&idr->idr_rt, id);
+    return p == XA_ZERO_ENTRY_PTR ? NULL : p;
+}
+static inline void *idr_replace(struct idr *idr, void *ptr, unsigned long id)
+{
+    void *old;
+    void *val = ptr ? ptr : XA_ZERO_ENTRY_PTR;
+    if (!xa_load(&idr->idr_rt, id))
+        return ERR_PTR(-ENOENT);
+    old = xa_store(&idr->idr_rt, id, val, GFP_KERNEL);
+    return old == XA_ZERO_ENTRY_PTR ? NULL : old;
+}
+static inline void *idr_get_next(struct idr *idr, int *nextid)
+{
+    unsigned long idx = *nextid > 0 ? (unsigned long)*nextid : 0;
+    void *entry = xa_find(&idr->idr_rt, &idx, INT_MAX, XA_PRESENT);
+    if (!entry)
+        return NULL;
+    *nextid = (int)idx;
+    return entry == XA_ZERO_ENTRY_PTR ? NULL : entry;
+}
+static inline void *idr_get_next_ul(struct idr *idr, unsigned long *nextid)
+{
+    void *entry = xa_find(&idr->idr_rt, nextid, ULONG_MAX, XA_PRESENT);
+    return entry == XA_ZERO_ENTRY_PTR ? NULL : entry;
+}
+#define idr_for_each_entry(idr, entry, id) \
+    for ((id) = 0; ((entry) = idr_get_next((idr), &(id))) != NULL; ++(id))
+#define idr_for_each_entry_continue(idr, entry, id) \
+    for (; ((entry) = idr_get_next((idr), &(id))) != NULL; ++(id))
+#define idr_for_each_entry_ul(idr, entry, id) \
+    for ((id) = 0; ((entry) = idr_get_next_ul((idr), &(id))) != NULL; ++(id))
+static inline int idr_for_each(const struct idr *idr, int (*fn)(int id, void *p, void *data), void *data)
+{
+    unsigned long idx;
+    void *entry;
+    int err = 0;
+    xa_for_each((struct xarray *)&idr->idr_rt, idx, entry)
+    {
+        err = fn((int)idx, entry == XA_ZERO_ENTRY_PTR ? NULL : entry, data);
+        if (err)
+            break;
+    }
+    return err;
+}
+
+struct ida
+{
+    struct xarray xa;
+};
+#define IDA_INIT(name) { .xa = XARRAY_INIT(name, XA_FLAGS_ALLOC) }
+#define DEFINE_IDA(name) struct ida name = IDA_INIT(name)
+static inline void ida_init(struct ida *ida) { xa_init_flags(&ida->xa, XA_FLAGS_ALLOC); }
+static inline void ida_destroy(struct ida *ida) { xa_destroy(&ida->xa); }
+static inline bool ida_is_empty(const struct ida *ida) { return READ_ONCE(ida->xa.count) == 0; }
+static inline int ida_alloc_range(struct ida *ida, unsigned int min, unsigned int max, gfp_t gfp)
+{
+    u32 id = 0;
+    struct xa_limit lim = XA_LIMIT(min, max);
+    int err = xa_alloc(&ida->xa, &id, XA_ZERO_ENTRY_PTR, lim, gfp);
+    return err ? err : (int)id;
+}
+static inline int ida_alloc(struct ida *ida, gfp_t gfp) { return ida_alloc_range(ida, 0, INT_MAX, gfp); }
+static inline int ida_alloc_min(struct ida *ida, unsigned int min, gfp_t gfp) { return ida_alloc_range(ida, min, INT_MAX, gfp); }
+static inline int ida_alloc_max(struct ida *ida, unsigned int max, gfp_t gfp) { return ida_alloc_range(ida, 0, max, gfp); }
+static inline void ida_free(struct ida *ida, unsigned int id) { (void)xa_erase(&ida->xa, id); }
+static inline int ida_simple_get(struct ida *ida, unsigned int start, unsigned int end, gfp_t gfp)
+{
+    unsigned int max = end ? end - 1 : INT_MAX;
+    return ida_alloc_range(ida, start, max, gfp);
+}
+static inline void ida_simple_remove(struct ida *ida, unsigned int id) { ida_free(ida, id); }
+
+struct radix_tree_root
+{
+    struct xarray xa;
+};
+struct radix_tree_iter
+{
+    unsigned long index;
+    unsigned long next_index;
+};
+#define INIT_RADIX_TREE(root, mask) xa_init(&(root)->xa)
+static inline int radix_tree_insert(struct radix_tree_root *root, unsigned long index, void *item)
+{
+    return xa_insert(&root->xa, index, item, GFP_KERNEL);
+}
+static inline void *radix_tree_lookup(const struct radix_tree_root *root, unsigned long index)
+{
+    return xa_load((struct xarray *)&root->xa, index);
+}
+static inline void *radix_tree_delete(struct radix_tree_root *root, unsigned long index)
+{
+    return xa_erase(&root->xa, index);
+}

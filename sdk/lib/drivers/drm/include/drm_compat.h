@@ -61,14 +61,18 @@ struct drm_driver
     u32 driver_features;
     int (*open)(struct drm_device *dev, struct drm_file *file);
     void (*postclose)(struct drm_device *dev, struct drm_file *file);
+    void (*unload)(struct drm_device *dev);
     void (*release)(struct drm_device *dev);
     const struct drm_ioctl_desc *ioctls;
     int num_ioctls;
     const struct file_operations *fops;
     void (*debugfs_init)(struct drm_minor *minor);
     struct drm_gem_object *(*gem_create_object)(struct drm_device *dev, size_t size);
+    struct drm_gem_object *(*gem_prime_import)(struct drm_device *dev, struct dma_buf *dma_buf);
     struct drm_gem_object *(*gem_prime_import_sg_table)(struct drm_device *dev, struct dma_buf_attachment *attach,
                                                         struct sg_table *sgt);
+    int (*dumb_create)(struct drm_file *file_priv, struct drm_device *dev, struct drm_mode_create_dumb *args);
+    int (*dumb_map_offset)(struct drm_file *file_priv, struct drm_device *dev, u32 handle, u64 *offset);
     const char *name;
     const char *desc;
     const char *date;
@@ -84,14 +88,47 @@ struct drm_minor
     struct dentry *debugfs_root;
 };
 
+struct drm_vma_offset_manager
+{
+    struct drm_device *dev;
+};
+
+struct drm_mode_config
+{
+    struct list_head connector_list;
+    struct list_head crtc_list;
+    struct list_head encoder_list;
+    struct list_head fb_list;
+    struct mutex mutex;
+    struct mutex connection_mutex;
+    int num_crtc;
+    int num_connector;
+    int min_width, min_height;
+    int max_width, max_height;
+    bool poll_enabled;
+};
+
 struct drm_device
 {
     struct kref ref;
     struct device *dev;
     const struct drm_driver *driver;
+    u32 driver_features;
+    u32 max_vblank_count;
+    bool vblank_disable_immediate;
+    int switch_power_state;
+    atomic_t open_count;
+    const char *unique;
+    void *fb_helper;
     void *dev_private;
     struct drm_minor *render;
     struct drm_minor *primary;
+    struct inode *anon_inode;
+    struct inode lc_anon_inode;
+    struct address_space lc_anon_mapping;
+    struct drm_vma_offset_manager *vma_offset_manager;
+    struct drm_vma_offset_manager lc_vma_manager;
+    struct drm_mode_config mode_config;
     bool registered;
     bool unplugged;
     atomic_t lc_inflight;
@@ -100,6 +137,8 @@ struct drm_device
     spinlock_t lc_managed_lock;
     struct mutex filelist_mutex;
     struct list_head filelist;
+    struct mutex object_name_lock;
+    struct xarray lc_object_names;
     struct xarray lc_mmap_offsets;
     u64 lc_next_mmap_page;
     void *lc_allocation;
@@ -108,6 +147,7 @@ struct drm_device
 struct drm_file
 {
     struct drm_device *dev;
+    struct drm_minor *minor;
     void *driver_priv;
     struct file *filp;
     u64 client_id;
@@ -121,6 +161,7 @@ struct drm_file
     struct list_head lc_mappings;
     struct mutex lc_mappings_lock;
     pid_t lc_pid;
+    void *lc_process;
 };
 
 struct drm_vma_offset_node
@@ -128,13 +169,24 @@ struct drm_vma_offset_node
     u64 start;
     u64 pages;
 };
+static inline u64 drm_vma_node_start(const struct drm_vma_offset_node *node) { return node->start; }
 static inline u64 drm_vma_node_offset_addr(struct drm_vma_offset_node *node) { return node->start << PAGE_SHIFT; }
 static inline bool drm_vma_node_has_offset(struct drm_vma_offset_node *node) { return node->start != 0; }
+static inline void drm_vma_node_reset(struct drm_vma_offset_node *node) { node->start = 0; node->pages = 0; }
+int drm_vma_offset_add(struct drm_vma_offset_manager *mgr, struct drm_vma_offset_node *node, unsigned long pages);
+void drm_vma_offset_remove(struct drm_vma_offset_manager *mgr, struct drm_vma_offset_node *node);
+static inline void drm_vma_node_unmap(struct drm_vma_offset_node *node, struct address_space *file_mapping)
+{
+    (void)node;
+    (void)file_mapping;
+}
 
 struct vm_operations_struct
 {
     void (*open)(struct vm_area_struct *area);
     void (*close)(struct vm_area_struct *area);
+    vm_fault_t (*fault)(struct vm_fault *vmf);
+    int (*access)(struct vm_area_struct *vma, unsigned long addr, void *buf, int len, int write);
 };
 
 struct drm_gem_object_funcs
@@ -314,6 +366,13 @@ int drm_mm_reserve_node(struct drm_mm *mm, struct drm_mm_node *node);
 void drm_mm_remove_node(struct drm_mm_node *node);
 static inline bool drm_mm_node_allocated(const struct drm_mm_node *node) { return node->allocated; }
 static inline bool drm_mm_clean(const struct drm_mm *mm) { return list_empty(&mm->nodes); }
+#define drm_mm_for_each_node(entry, mm) list_for_each_entry(entry, &(mm)->nodes, node_list)
+void drm_mm_print(const struct drm_mm *mm, struct drm_printer *p);
+
+#define DRM_UT_CORE 0x01u
+#define DRM_UT_DRIVER 0x02u
+#define DRM_UT_KMS 0x04u
+#define DRM_UT_PRIME 0x08u
 
 struct drm_printer
 {
@@ -324,6 +383,23 @@ struct drm_printer
 void drm_printf(struct drm_printer *p, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 struct drm_printer drm_info_printer(struct device *dev);
 struct drm_printer drm_err_printer(struct drm_device *drm, const char *prefix);
+struct drm_printer drm_dbg_printer(struct drm_device *drm, unsigned int category, const char *prefix);
+
+static inline void drm_memcpy_from_wc(struct iosys_map *dst, const struct iosys_map *src, unsigned long len)
+{
+    if (!dst || !src || !len)
+        return;
+    memcpy(dst->vaddr, src->vaddr, len);
+}
+static inline void drm_clflush_pages(struct page *pages[], unsigned long num_pages) { (void)pages; (void)num_pages; }
+static inline void drm_clflush_sg(struct sg_table *st) { (void)st; }
+static inline void drm_clflush_virt_range(void *addr, unsigned long length) { (void)addr; (void)length; }
+static inline bool drm_need_swiotlb(int dma_bits) { (void)dma_bits; return false; }
+
+int drm_gem_ttm_mmap(struct drm_gem_object *gem, struct vm_area_struct *vma);
+int drm_gem_ttm_vmap(struct drm_gem_object *gem, struct iosys_map *map);
+void drm_gem_ttm_vunmap(struct drm_gem_object *gem, struct iosys_map *map);
+void drm_gem_ttm_print_info(struct drm_printer *p, unsigned int indent, const struct drm_gem_object *gem);
 int lc_drm_printk(const char *level, const struct drm_device *drm, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 #define drm_err(drm, fmt, ...) lc_drm_printk(KERN_ERR, drm, fmt, ##__VA_ARGS__)
 #define drm_warn(drm, fmt, ...) lc_drm_printk(KERN_WARNING, drm, fmt, ##__VA_ARGS__)
@@ -344,12 +420,53 @@ int lc_drm_printk(const char *level, const struct drm_device *drm, const char *f
 #define drm_WARN_ON(drm, x) WARN_ON(x)
 #define drm_WARN_ON_ONCE(drm, x) WARN_ON_ONCE(x)
 #define DRM_ERROR(fmt, ...) lc_printk(KERN_ERR "[drm] " fmt, ##__VA_ARGS__)
+#define DRM_ERROR_RATELIMITED(fmt, ...) lc_printk(KERN_ERR "[drm] " fmt, ##__VA_ARGS__)
 #define DRM_WARN(fmt, ...) lc_printk(KERN_WARNING "[drm] " fmt, ##__VA_ARGS__)
 #define DRM_NOTE(fmt, ...) lc_printk(KERN_NOTICE "[drm] " fmt, ##__VA_ARGS__)
+#define DRM_NOTE_ONCE(fmt, ...) lc_printk(KERN_NOTICE "[drm] " fmt, ##__VA_ARGS__)
 #define DRM_INFO(fmt, ...) lc_printk(KERN_INFO "[drm] " fmt, ##__VA_ARGS__)
+#define DRM_INFO_ONCE(fmt, ...) lc_printk(KERN_INFO "[drm] " fmt, ##__VA_ARGS__)
 #define DRM_DEBUG(fmt, ...) do { } while (0)
 #define DRM_DEBUG_DRIVER(fmt, ...) do { } while (0)
+#define DRM_DEBUG_KMS(fmt, ...) do { } while (0)
+#define DRM_DEBUG_VBL(fmt, ...) do { } while (0)
 #define DRM_DEV_ERROR(dev, fmt, ...) dev_err(dev, fmt, ##__VA_ARGS__)
+#define DRM_DEV_DEBUG(dev, fmt, ...) dev_dbg(dev, fmt, ##__VA_ARGS__)
+#define DRM_WARN_ONCE(fmt, ...) WARN_ONCE(1, fmt, ##__VA_ARGS__)
+
+static inline bool drm_can_sleep(void) { return in_task(); }
+static inline bool drm_arch_can_wc_memory(void)
+{
+#if defined(_M_LOONGARCH64)
+    return false;
+#else
+    return true;
+#endif
+}
+static inline void drm_prime_gem_destroy(struct drm_gem_object *obj, struct sg_table *sg)
+{
+    (void)obj; (void)sg;
+}
+static inline bool drm_gem_object_is_shared_for_memory_stats(struct drm_gem_object *obj)
+{
+    return obj && (obj->handle_count > 1 || obj->dma_buf != NULL);
+}
+
+static inline int drm_prime_sg_to_dma_addr_array(struct sg_table *sgt, dma_addr_t *addrs, int max_entries)
+{
+    struct sg_dma_page_iter dma_iter;
+    int i = 0;
+
+    if (!sgt || !addrs || max_entries < 0)
+        return -EINVAL;
+    for_each_sgtable_dma_page(sgt, &dma_iter, 0)
+    {
+        if (i >= max_entries)
+            return -ENOSPC;
+        addrs[i++] = sg_page_iter_dma_address(&dma_iter);
+    }
+    return 0;
+}
 
 struct drm_device *__devm_drm_dev_alloc(struct device *parent, const struct drm_driver *driver, size_t size, size_t offset);
 #define devm_drm_dev_alloc(parent, driver, type, member) \

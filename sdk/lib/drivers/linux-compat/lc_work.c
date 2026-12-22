@@ -189,6 +189,8 @@ struct workqueue_struct *lc_alloc_workqueue(const char *name, unsigned int flags
         wq->workers[i].wq = wq;
         if (lc_nt_create_thread(lc_worker_main, &wq->workers[i], &wq->workers[i].thread))
             break;
+        if (flags & WQ_HIGHPRI)
+            lc_nt_set_thread_highpri(wq->workers[i].thread);
         wq->nr_workers++;
     }
     if (!wq->nr_workers)

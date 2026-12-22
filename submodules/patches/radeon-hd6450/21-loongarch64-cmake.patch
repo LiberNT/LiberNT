@@ -1,0 +1,198 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index ca8a339..27d7094 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -20,7 +20,7 @@ elseif(MESA_ARCH MATCHES "^(x86|i686)$")
+ elseif(MESA_ARCH MATCHES "^armv7")
+     set(MESA_ARCH arm)
+ endif()
+-if(NOT MESA_ARCH MATCHES "^(arm|arm64|arm64ec|amd64|i386|riscv64)$")
++if(NOT MESA_ARCH MATCHES "^(arm|arm64|arm64ec|amd64|i386|riscv64|loongarch64)$")
+     message(FATAL_ERROR "Unsupported MESA_ARCH: ${MESA_ARCH}")
+ endif()
+ option(MESA_LLVMPIPE "Build LLVMpipe instead of softpipe" ON)
+@@ -70,8 +70,8 @@ if(MESA_LLVMPIPE AND NOT MESA_ARCH MATCHES "^(arm64|arm64ec|amd64|i386)$")
+     set(MESA_GALLIVM_ORCJIT 1)
+ endif()
+ if(MESA_LLVMPIPE)
+-    if(NOT MESA_ARCH MATCHES "^(arm64|arm64ec|amd64|i386|riscv64)$")
+-        message(FATAL_ERROR "The LiberNT LLVMpipe configuration supports arm64, arm64ec, amd64, i386 and riscv64 only.")
++    if(NOT MESA_ARCH MATCHES "^(arm64|arm64ec|amd64|i386|riscv64|loongarch64)$")
++        message(FATAL_ERROR "The LiberNT LLVMpipe configuration supports arm64, arm64ec, amd64, i386, riscv64 and loongarch64 only.")
+     endif()
+     if(NOT EXISTS "${MESA_LLVM_ROOT}/lib/cmake/llvm/LLVMConfig.cmake")
+         message(FATAL_ERROR "MESA_LLVM_ROOT must contain a static Windows LLVM installation for ${MESA_ARCH}.")
+@@ -85,6 +85,8 @@ if(MESA_LLVMPIPE)
+         set(_mesa_llvm_target AArch64)
+     elseif(MESA_ARCH STREQUAL "riscv64")
+         set(_mesa_llvm_target RISCV)
++    elseif(MESA_ARCH STREQUAL "loongarch64")
++        set(_mesa_llvm_target LoongArch)
+     else()
+         set(_mesa_llvm_target X86)
+     endif()
+diff --git a/cmake/CompileOptions.cmake b/cmake/CompileOptions.cmake
+index 3ce4cf4..b0ac310 100644
+--- a/cmake/CompileOptions.cmake
++++ b/cmake/CompileOptions.cmake
+@@ -112,7 +112,7 @@ if(NOT MESA_LLVMPIPE)
+         "-DAMD_LLVM_AVAILABLE=0"
+     )
+ endif()
+-if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64")
++if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "loongarch64")
+     list(APPEND MESA_C_OPTIONS
+         "-DHAVE_UINT128"
+     )
+@@ -256,7 +256,7 @@ if(NOT MESA_LLVMPIPE)
+         "-DAMD_LLVM_AVAILABLE=0"
+     )
+ endif()
+-if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64")
++if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "loongarch64")
+     list(APPEND MESA_CXX_OPTIONS
+         "-DHAVE_UINT128"
+     )
+diff --git a/cmake/Generators.cmake b/cmake/Generators.cmake
+index 2d5bb32..c10b0da 100644
+--- a/cmake/Generators.cmake
++++ b/cmake/Generators.cmake
+@@ -874,7 +874,7 @@ mesa_generate(
+         "${PROJECT_SOURCE_DIR}/src/mesa/glapi/new/genCommon.py"
+         "${Python3_EXECUTABLE}"
+ )
+-if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "arm")
++if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "loongarch64" OR MESA_PROFILE STREQUAL "arm")
+     mesa_generate(
+         OUTPUT
+             "${PROJECT_BINARY_DIR}/src/mesa/glapi/glapi/gen/marshal_generated.h"
+@@ -893,7 +893,7 @@ if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROF
+             "${Python3_EXECUTABLE}"
+     )
+ endif()
+-if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "arm")
++if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "loongarch64" OR MESA_PROFILE STREQUAL "arm")
+     mesa_generate(
+         OUTPUT
+             "${PROJECT_BINARY_DIR}/src/mesa/glapi/glapi/gen/unmarshal_table.c"
+@@ -929,7 +929,7 @@ mesa_generate(
+         "${PROJECT_SOURCE_DIR}/src/mesa/glapi/new/genCommon.py"
+         "${Python3_EXECUTABLE}"
+ )
+-if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "arm")
++if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "loongarch64" OR MESA_PROFILE STREQUAL "arm")
+     mesa_generate(
+         OUTPUT
+             "${PROJECT_BINARY_DIR}/src/mesa/glapi/glapi/gen/marshal_generated0.c"
+@@ -950,7 +950,7 @@ if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROF
+             "${Python3_EXECUTABLE}"
+     )
+ endif()
+-if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "arm")
++if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "loongarch64" OR MESA_PROFILE STREQUAL "arm")
+     mesa_generate(
+         OUTPUT
+             "${PROJECT_BINARY_DIR}/src/mesa/glapi/glapi/gen/marshal_generated1.c"
+@@ -971,7 +971,7 @@ if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROF
+             "${Python3_EXECUTABLE}"
+     )
+ endif()
+-if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "arm")
++if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "loongarch64" OR MESA_PROFILE STREQUAL "arm")
+     mesa_generate(
+         OUTPUT
+             "${PROJECT_BINARY_DIR}/src/mesa/glapi/glapi/gen/marshal_generated2.c"
+@@ -992,7 +992,7 @@ if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROF
+             "${Python3_EXECUTABLE}"
+     )
+ endif()
+-if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "arm")
++if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "loongarch64" OR MESA_PROFILE STREQUAL "arm")
+     mesa_generate(
+         OUTPUT
+             "${PROJECT_BINARY_DIR}/src/mesa/glapi/glapi/gen/marshal_generated3.c"
+@@ -1013,7 +1013,7 @@ if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROF
+             "${Python3_EXECUTABLE}"
+     )
+ endif()
+-if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "arm")
++if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "loongarch64" OR MESA_PROFILE STREQUAL "arm")
+     mesa_generate(
+         OUTPUT
+             "${PROJECT_BINARY_DIR}/src/mesa/glapi/glapi/gen/marshal_generated4.c"
+@@ -1034,7 +1034,7 @@ if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROF
+             "${Python3_EXECUTABLE}"
+     )
+ endif()
+-if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "arm")
++if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "loongarch64" OR MESA_PROFILE STREQUAL "arm")
+     mesa_generate(
+         OUTPUT
+             "${PROJECT_BINARY_DIR}/src/mesa/glapi/glapi/gen/marshal_generated5.c"
+@@ -1055,7 +1055,7 @@ if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROF
+             "${Python3_EXECUTABLE}"
+     )
+ endif()
+-if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "arm")
++if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "loongarch64" OR MESA_PROFILE STREQUAL "arm")
+     mesa_generate(
+         OUTPUT
+             "${PROJECT_BINARY_DIR}/src/mesa/glapi/glapi/gen/marshal_generated6.c"
+@@ -1076,7 +1076,7 @@ if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROF
+             "${Python3_EXECUTABLE}"
+     )
+ endif()
+-if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "arm")
++if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "loongarch64" OR MESA_PROFILE STREQUAL "arm")
+     mesa_generate(
+         OUTPUT
+             "${PROJECT_BINARY_DIR}/src/mesa/glapi/glapi/gen/marshal_generated7.c"
+@@ -1388,7 +1388,7 @@ mesa_generate(
+         "${PROJECT_SOURCE_DIR}/src/gallium/auxiliary/indices/u_unfilled_gen.py"
+         "${Python3_EXECUTABLE}"
+ )
+-if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "arm")
++if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "loongarch64" OR MESA_PROFILE STREQUAL "arm")
+     mesa_generate(
+         OUTPUT
+             "${PROJECT_BINARY_DIR}/src/gallium/targets/wgl/gallium_wgl.def"
+@@ -1411,7 +1411,7 @@ if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROF
+             "${Python3_EXECUTABLE}"
+     )
+ endif()
+-if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "arm")
++if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "loongarch64" OR MESA_PROFILE STREQUAL "arm")
+     mesa_generate(
+         OUTPUT
+             "${PROJECT_BINARY_DIR}/src/gallium/targets/libgl-gdi/opengl32.def"
+@@ -1434,7 +1434,7 @@ if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROF
+             "${Python3_EXECUTABLE}"
+     )
+ endif()
+-if((MESA_PROFILE STREQUAL "i386" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "arm") AND NOT (MESA_LAVAPIPE OR MESA_IMAGINATION OR MESA_ZINK))
++if((MESA_PROFILE STREQUAL "i386" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64" OR MESA_PROFILE STREQUAL "llvm-arm64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "loongarch64" OR MESA_PROFILE STREQUAL "arm") AND NOT (MESA_LAVAPIPE OR MESA_IMAGINATION OR MESA_ZINK))
+     mesa_generate(
+         OUTPUT
+             "${PROJECT_BINARY_DIR}/src/util/driconf_static.h"
+diff --git a/cmake/Targets.cmake b/cmake/Targets.cmake
+index b383d4f..625aa63 100644
+--- a/cmake/Targets.cmake
++++ b/cmake/Targets.cmake
+@@ -197,7 +197,7 @@ if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROF
+         "${PROJECT_SOURCE_DIR}/src/util/cache_ops_aarch64.c"
+     )
+ endif()
+-if(MESA_PROFILE STREQUAL "riscv64")
++if(MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "loongarch64")
+     target_sources(mesa_util PRIVATE
+         "${PROJECT_SOURCE_DIR}/src/util/cache_ops_null.c"
+     )
+@@ -1837,7 +1837,7 @@ if(NOT MESA_LLVMPIPE)
+             "${MESA_LIBERNT_INCLUDE_DIR}/libs/zlib"
+         )
+     endif()
+-    if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "i386" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "riscv64")
++    if(MESA_PROFILE STREQUAL "arm64" OR MESA_PROFILE STREQUAL "arm64ec" OR MESA_PROFILE STREQUAL "i386" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "riscv64" OR MESA_PROFILE STREQUAL "loongarch64")
+         target_compile_options(softpipe PRIVATE
+             "$<$<COMPILE_LANGUAGE:C>:-fvisibility=hidden>"
+             "$<$<COMPILE_LANGUAGE:C>:-DXXH_FORCE_ALIGN_CHECK=0>"

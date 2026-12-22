@@ -26,6 +26,8 @@ static DECLARE_WAIT_QUEUE_HEAD(lc_drm_inflight_wq);
 static atomic64_t lc_drm_client_id = ATOMIC64_INIT(0);
 
 int drm_gem_close_ioctl(struct drm_device *dev, void *data, struct drm_file *file);
+int drm_gem_flink_ioctl(struct drm_device *dev, void *data, struct drm_file *file);
+int drm_gem_open_ioctl(struct drm_device *dev, void *data, struct drm_file *file);
 void drm_gem_release(struct drm_device *dev, struct drm_file *file);
 
 static void drm_dev_release(struct kref *kref)
@@ -52,6 +54,7 @@ static void drm_dev_release(struct kref *kref)
 
     if (dev->driver->release)
         dev->driver->release(dev);
+    xa_destroy(&dev->lc_object_names);
     xa_destroy(&dev->lc_mmap_offsets);
     kfree(dev->lc_allocation);
 }
@@ -86,11 +89,25 @@ struct drm_device *__devm_drm_dev_alloc(struct device *parent, const struct drm_
     kref_init(&dev->ref);
     dev->dev = parent;
     dev->driver = driver;
+    dev->driver_features = driver ? driver->driver_features : 0;
+    dev->unique = driver && driver->name ? driver->name : "drm";
     dev->lc_allocation = container;
+    dev->lc_anon_inode.i_mapping = &dev->lc_anon_mapping;
+    dev->anon_inode = &dev->lc_anon_inode;
+    dev->lc_vma_manager.dev = dev;
+    dev->vma_offset_manager = &dev->lc_vma_manager;
+    INIT_LIST_HEAD(&dev->mode_config.connector_list);
+    INIT_LIST_HEAD(&dev->mode_config.crtc_list);
+    INIT_LIST_HEAD(&dev->mode_config.encoder_list);
+    INIT_LIST_HEAD(&dev->mode_config.fb_list);
+    mutex_init(&dev->mode_config.mutex);
+    mutex_init(&dev->mode_config.connection_mutex);
     INIT_LIST_HEAD(&dev->lc_managed);
     spin_lock_init(&dev->lc_managed_lock);
     mutex_init(&dev->filelist_mutex);
     INIT_LIST_HEAD(&dev->filelist);
+    mutex_init(&dev->object_name_lock);
+    xa_init_flags(&dev->lc_object_names, XA_FLAGS_ALLOC1);
     xa_init_flags(&dev->lc_mmap_offsets, 0);
     dev->lc_next_mmap_page = 0x100000;
 
@@ -225,9 +242,11 @@ struct drm_file *lc_drm_file_open(struct drm_device *dev)
         return ERR_PTR(-ENOMEM);
     }
     file->dev = dev;
+    file->minor = dev->render;
     file->client_id = (u64)atomic64_inc_return(&lc_drm_client_id);
     file->authenticated = true;
     file->lc_pid = (pid_t)lc_nt_current_pid();
+    file->lc_process = lc_nt_ref_current_process();
     xa_init_flags(&file->object_idr, XA_FLAGS_ALLOC1);
     spin_lock_init(&file->table_lock);
     INIT_LIST_HEAD(&file->lhead);
@@ -244,6 +263,8 @@ struct drm_file *lc_drm_file_open(struct drm_device *dev)
             if (drm_core_check_feature(dev, DRIVER_SYNCOBJ))
                 drm_syncobj_release(file);
             xa_destroy(&file->object_idr);
+            lc_nt_deref_process(file->lc_process);
+            file->lc_process = NULL;
             kfree(file);
             drm_dev_exit(0);
             return ERR_PTR(err);
@@ -260,8 +281,14 @@ struct drm_file *lc_drm_file_open(struct drm_device *dev)
 
 static void lc_drm_unmap(struct drm_file *file, struct lc_drm_mapping *mapping)
 {
-    (void)file;
-    lc_nt_unmap_pfns((void *)mapping->vma.vm_start, mapping->vma.lc_cookie);
+    const struct vm_operations_struct *vm_ops = mapping->vma.vm_ops;
+
+    lc_nt_unmap_user_pfns((void *)mapping->vma.vm_start,
+                          mapping->vma.lc_cookie,
+                          file ? file->lc_process : NULL);
+    mapping->vma.lc_cookie = NULL;
+    if (vm_ops && vm_ops->close)
+        vm_ops->close(&mapping->vma);
     drm_gem_object_put(mapping->obj);
     kfree(mapping);
 }
@@ -280,15 +307,7 @@ void lc_drm_file_close(struct drm_file *file)
         struct lc_drm_mapping *mapping = list_first_entry(&file->lc_mappings, struct lc_drm_mapping, node);
 
         list_del(&mapping->node);
-        if (file->lc_pid == (pid_t)lc_nt_current_pid())
-        {
-            lc_drm_unmap(file, mapping);
-        }
-        else
-        {
-            drm_gem_object_put(mapping->obj);
-            kfree(mapping);
-        }
+        lc_drm_unmap(file, mapping);
     }
     mutex_unlock(&file->lc_mappings_lock);
 
@@ -299,6 +318,8 @@ void lc_drm_file_close(struct drm_file *file)
     if (dev->driver->postclose)
         dev->driver->postclose(dev, file);
     xa_destroy(&file->object_idr);
+    lc_nt_deref_process(file->lc_process);
+    file->lc_process = NULL;
     kfree(file);
     drm_dev_put(dev);
 }
@@ -306,7 +327,7 @@ void lc_drm_file_close(struct drm_file *file)
 static int lc_copy_string(char __user *dst, __kernel_size_t *len, const char *src)
 {
     size_t full = src ? strlen(src) : 0;
-    size_t copy = min((size_t)*len, full);
+    size_t copy = dst ? min((size_t)*len, full) : 0;
 
     *len = full;
     if (copy && copy_to_user(dst, src, copy))
@@ -329,6 +350,60 @@ static int drm_version_ioctl(struct drm_device *dev, void *data, struct drm_file
     if (!err)
         err = lc_copy_string(version->desc, &version->desc_len, dev->driver->desc);
     return err;
+}
+
+struct lc_drm_version32
+{
+    int version_major;
+    int version_minor;
+    int version_patchlevel;
+    u32 name_len;
+    u32 name;
+    u32 date_len;
+    u32 date;
+    u32 desc_len;
+    u32 desc;
+};
+
+_Static_assert(sizeof(struct lc_drm_version32) == 36, "32-bit drm_version ABI size");
+
+static long lc_drm_version_ioctl32(struct drm_device *dev, struct drm_file *file,
+                                   void __user *arg, unsigned int arg_size)
+{
+    struct lc_drm_version32 v32;
+    struct drm_version v64;
+    long ret;
+    int idx;
+
+    if (!arg || arg_size < sizeof(v32))
+        return -EINVAL;
+    if (copy_from_user(&v32, arg, sizeof(v32)))
+        return -EFAULT;
+
+    memset(&v64, 0, sizeof(v64));
+    v64.name_len = v32.name_len;
+    v64.name = (char __user *)(uintptr_t)v32.name;
+    v64.date_len = v32.date_len;
+    v64.date = (char __user *)(uintptr_t)v32.date;
+    v64.desc_len = v32.desc_len;
+    v64.desc = (char __user *)(uintptr_t)v32.desc;
+
+    if (!drm_dev_enter(dev, &idx))
+        return -ENODEV;
+    ret = drm_version_ioctl(dev, &v64, file);
+    drm_dev_exit(idx);
+    if (ret)
+        return ret;
+
+    v32.version_major = v64.version_major;
+    v32.version_minor = v64.version_minor;
+    v32.version_patchlevel = v64.version_patchlevel;
+    v32.name_len = v64.name_len > 0xFFFFFFFFULL ? 0xFFFFFFFFU : (u32)v64.name_len;
+    v32.date_len = v64.date_len > 0xFFFFFFFFULL ? 0xFFFFFFFFU : (u32)v64.date_len;
+    v32.desc_len = v64.desc_len > 0xFFFFFFFFULL ? 0xFFFFFFFFU : (u32)v64.desc_len;
+    if (copy_to_user(arg, &v32, sizeof(v32)))
+        return -EFAULT;
+    return 0;
 }
 
 static int drm_getcap_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
@@ -368,6 +443,8 @@ static int drm_unsupported_ioctl(struct drm_device *dev, void *data, struct drm_
 static const struct drm_ioctl_desc lc_drm_core_ioctls[DRM_COMMAND_BASE + 0x100] = {
     LC_DRM_CORE_IOCTL(VERSION, drm_version_ioctl),
     LC_DRM_CORE_IOCTL(GEM_CLOSE, drm_gem_close_ioctl),
+    LC_DRM_CORE_IOCTL(GEM_FLINK, drm_gem_flink_ioctl),
+    LC_DRM_CORE_IOCTL(GEM_OPEN, drm_gem_open_ioctl),
     LC_DRM_CORE_IOCTL(GET_CAP, drm_getcap_ioctl),
     LC_DRM_CORE_IOCTL(PRIME_HANDLE_TO_FD, drm_unsupported_ioctl),
     LC_DRM_CORE_IOCTL(PRIME_FD_TO_HANDLE, drm_unsupported_ioctl),
@@ -385,32 +462,52 @@ static const struct drm_ioctl_desc lc_drm_core_ioctls[DRM_COMMAND_BASE + 0x100] 
     LC_DRM_CORE_IOCTL(SYNCOBJ_EVENTFD, drm_syncobj_eventfd_ioctl),
 };
 
+static const struct drm_ioctl_desc *lc_drm_lookup_ioctl(struct drm_device *dev, unsigned int cmd)
+{
+    unsigned int nr = DRM_IOCTL_NR(cmd);
+
+    if (nr >= DRM_COMMAND_BASE && nr < DRM_COMMAND_END)
+    {
+        unsigned int index = nr - DRM_COMMAND_BASE;
+
+        if (dev && dev->driver && dev->driver->ioctls && dev->driver->num_ioctls > 0 &&
+            index < (unsigned int)dev->driver->num_ioctls)
+            return &dev->driver->ioctls[index];
+        return NULL;
+    }
+    if (nr < ARRAY_SIZE(lc_drm_core_ioctls))
+        return &lc_drm_core_ioctls[nr];
+    return NULL;
+}
+
 long lc_drm_ioctl(struct drm_file *file, unsigned int cmd, void __user *arg, unsigned int arg_size)
 {
-    struct drm_device *dev = file->dev;
-    const struct drm_ioctl_desc *desc = NULL;
-    unsigned int nr = DRM_IOCTL_NR(cmd);
+    struct drm_device *dev = file ? file->dev : NULL;
+    const struct drm_ioctl_desc *desc;
     unsigned int in_size, out_size, drv_size, ksize;
     u8 stack_data[128];
     u8 *kdata;
     long ret;
     int idx;
 
+    if (!file || !dev)
+        return -EINVAL;
     if (DRM_IOCTL_TYPE(cmd) != DRM_IOCTL_BASE)
         return -ENOTTY;
-    if (nr >= DRM_COMMAND_BASE && nr < DRM_COMMAND_END)
-    {
-        unsigned int index = nr - DRM_COMMAND_BASE;
-
-        if (index < (unsigned int)dev->driver->num_ioctls)
-            desc = &dev->driver->ioctls[index];
-    }
-    else if (nr < ARRAY_SIZE(lc_drm_core_ioctls))
-    {
-        desc = &lc_drm_core_ioctls[nr];
-    }
+    desc = lc_drm_lookup_ioctl(dev, cmd);
     if (!desc || !desc->func)
         return -EINVAL;
+
+    if (DRM_IOCTL_NR(cmd) == DRM_IOCTL_NR(DRM_IOCTL_VERSION))
+    {
+        unsigned int req_size = _IOC_SIZE(cmd);
+        if ((cmd & (IOC_IN | IOC_OUT)) != (IOC_IN | IOC_OUT))
+            return -EINVAL;
+        if (req_size == sizeof(struct lc_drm_version32))
+            return lc_drm_version_ioctl32(dev, file, arg, arg_size);
+        if (req_size != sizeof(struct drm_version))
+            return -EINVAL;
+    }
 
     drv_size = _IOC_SIZE(desc->cmd);
     out_size = in_size = _IOC_SIZE(cmd);
@@ -451,16 +548,19 @@ out:
 
 long lc_drm_ioctl_kernel(struct drm_file *file, unsigned int cmd, void *data)
 {
-    struct drm_device *dev = file->dev;
-    unsigned int nr = DRM_IOCTL_NR(cmd);
+    struct drm_device *dev = file ? file->dev : NULL;
     const struct drm_ioctl_desc *desc;
     long ret;
     int idx;
 
-    if (DRM_IOCTL_TYPE(cmd) != DRM_IOCTL_BASE || nr >= ARRAY_SIZE(lc_drm_core_ioctls))
+    if (!file || !dev)
+        return -EINVAL;
+    if (DRM_IOCTL_TYPE(cmd) != DRM_IOCTL_BASE)
         return -ENOTTY;
-    desc = &lc_drm_core_ioctls[nr];
-    if (!desc->func || _IOC_SIZE(desc->cmd) != _IOC_SIZE(cmd))
+    desc = lc_drm_lookup_ioctl(dev, cmd);
+    if (!desc || !desc->func || _IOC_SIZE(desc->cmd) != _IOC_SIZE(cmd))
+        return -EINVAL;
+    if (_IOC_SIZE(desc->cmd) != 0 && !data)
         return -EINVAL;
     if (!drm_dev_enter(dev, &idx))
         return -ENODEV;
@@ -484,13 +584,17 @@ static bool lc_drm_file_owns(struct drm_file *file, struct drm_gem_object *obj)
 
 int lc_drm_mmap(struct drm_file *file, u64 offset, u64 size, u64 *user_address)
 {
-    struct drm_device *dev = file->dev;
+    struct drm_device *dev = file ? file->dev : NULL;
     struct lc_drm_mapping *mapping;
     struct drm_gem_object *obj;
     int err;
 
-    if (!size || (offset | size) & ~PAGE_MASK)
+    if (user_address)
+        *user_address = 0;
+    if (!file || !dev || !user_address || !size || (offset | size) & ~PAGE_MASK)
         return -EINVAL;
+    if (file->lc_pid != (pid_t)lc_nt_current_pid())
+        return -EACCES;
 
     xa_lock(&dev->lc_mmap_offsets);
     obj = xa_load(&dev->lc_mmap_offsets, (unsigned long)(offset >> PAGE_SHIFT));
@@ -535,6 +639,8 @@ int lc_drm_munmap(struct drm_file *file, u64 user_address)
 {
     struct lc_drm_mapping *mapping, *found = NULL;
 
+    if (!file)
+        return -EINVAL;
     mutex_lock(&file->lc_mappings_lock);
     list_for_each_entry(mapping, &file->lc_mappings, node)
     {
@@ -595,4 +701,55 @@ struct drm_printer drm_err_printer(struct drm_device *drm, const char *prefix)
     struct drm_printer p = { lc_drm_printer_log, drm, prefix };
 
     return p;
+}
+
+static void lc_drm_printer_noop(struct drm_printer *p, const char *fmt, va_list args)
+{
+    (void)p;
+    (void)fmt;
+    (void)args;
+}
+
+struct drm_printer drm_dbg_printer(struct drm_device *drm, unsigned int category, const char *prefix)
+{
+    struct drm_printer p = { lc_drm_printer_noop, drm, prefix };
+
+    (void)category;
+    return p;
+}
+
+void drm_mm_print(const struct drm_mm *mm, struct drm_printer *p)
+{
+    if (!mm || !p)
+        return;
+    drm_printf(p, "drm_mm: start=0x%llx size=0x%llx\n",
+               (unsigned long long)mm->start, (unsigned long long)mm->size);
+}
+
+int drm_vma_offset_add(struct drm_vma_offset_manager *mgr, struct drm_vma_offset_node *node, unsigned long pages)
+{
+    struct drm_gem_object *obj;
+
+    (void)mgr;
+    if (!node)
+        return -EINVAL;
+    obj = container_of(node, struct drm_gem_object, vma_node);
+    if (!obj->dev)
+        return -EINVAL;
+    if (!obj->size && pages)
+        obj->size = (size_t)pages << PAGE_SHIFT;
+    return drm_gem_create_mmap_offset(obj);
+}
+
+void drm_vma_offset_remove(struct drm_vma_offset_manager *mgr, struct drm_vma_offset_node *node)
+{
+    struct drm_gem_object *obj;
+
+    (void)mgr;
+    if (!node)
+        return;
+    obj = container_of(node, struct drm_gem_object, vma_node);
+    if (!obj->dev)
+        return;
+    drm_gem_free_mmap_offset(obj);
 }

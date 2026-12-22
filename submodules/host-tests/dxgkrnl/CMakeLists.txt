@@ -72,3 +72,43 @@ host_c_test(NAME dxgkrnl.open_resource_reset SOURCE t_open_resource_reset.c COMP
 host_c_test(NAME dxgkrnl.vram_cpu_cache SOURCE t_vram_cpu_cache.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.tdr_hung_device SOURCE t_tdr_hung_device.c COMPONENT dxgkrnl
             SOURCES ${REACTOS_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/vidsch.c)
+
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(RadeonCompat ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/drivers/linux-compat)
+    add_executable(radeon_flip_detach_test
+        radeon-flip-detach-test.c
+        ${RadeonCompat}/lc_fence.c)
+    target_include_directories(radeon_flip_detach_test PRIVATE ${REACTOS_HOST_SOURCE_ROOT} ${RadeonCompat}/include)
+    target_compile_options(radeon_flip_detach_test PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(radeon_flip_detach_test PRIVATE -Wl,--gc-sections)
+    target_link_libraries(radeon_flip_detach_test PRIVATE pthread)
+    add_test(NAME radeon.flip_detach COMMAND radeon_flip_detach_test)
+    set_tests_properties(radeon.flip_detach PROPERTIES TIMEOUT 15)
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "${REACTOS_BINARY_DIR}/sdk/lib/drivers/linux-compat/include/linux/module.h")
+    set(RadeonDrm ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/drivers/drm)
+    add_executable(radeon_ttm_pool_test radeon-ttm-pool-test.c)
+    target_include_directories(radeon_ttm_pool_test PRIVATE
+        ${REACTOS_HOST_SOURCE_ROOT}
+        ${RadeonCompat}/include
+        ${RadeonDrm}/include
+        ${RadeonDrm}/include/uapi
+        ${REACTOS_BINARY_DIR}/sdk/lib/drivers/linux-compat/include
+        ${REACTOS_BINARY_DIR}/sdk/lib/drivers/drm/include)
+    target_compile_definitions(radeon_ttm_pool_test PRIVATE __LIBERNT__ __KERNEL__)
+    target_compile_options(radeon_ttm_pool_test PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(radeon_ttm_pool_test PRIVATE -Wl,--gc-sections)
+    add_test(NAME radeon.ttm_pool COMMAND radeon_ttm_pool_test)
+endif()
+
+foreach(Family IN ITEMS r600 evergreen)
+    add_executable(radeon_${Family}_mask_test radeon-mask-test.c)
+    target_include_directories(radeon_${Family}_mask_test PRIVATE ${REACTOS_HOST_SOURCE_ROOT})
+    target_compile_definitions(radeon_${Family}_mask_test PRIVATE __LIBERNT__)
+    if(Family STREQUAL "evergreen")
+        target_compile_definitions(radeon_${Family}_mask_test PRIVATE RADEON_EVERGREEN)
+    endif()
+    add_test(NAME radeon.${Family}_mask COMMAND radeon_${Family}_mask_test)
+endforeach()

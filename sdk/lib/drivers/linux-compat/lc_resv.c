@@ -8,52 +8,104 @@
 #include <linux_compat.h>
 
 DEFINE_WW_CLASS(reservation_ww_class);
-static DEFINE_MUTEX(lc_ww_acquire_lock);
+static atomic64_t lc_ww_stamp_seq = ATOMIC64_INIT(0);
 
 void ww_acquire_init(struct ww_acquire_ctx *ctx, struct ww_class *ww_class)
 {
-    mutex_lock(&lc_ww_acquire_lock);
     ctx->ww_class = ww_class;
+    ctx->stamp = (u64)atomic64_inc_return(&lc_ww_stamp_seq);
     ctx->acquired = 0;
+    ctx->done_acquire = 0;
 }
 
 void ww_acquire_fini(struct ww_acquire_ctx *ctx)
 {
     WARN_ON(ctx->acquired);
-    mutex_unlock(&lc_ww_acquire_lock);
+}
+
+static int lc_ww_mutex_lock_common(struct ww_mutex *lock, struct ww_acquire_ctx *ctx, bool slow)
+{
+    struct lc_waiter waiter = { .queued = false };
+
+    for (;;)
+    {
+        spin_lock(&lock->lc_lock);
+        if (lock->lc_owner == NULL)
+        {
+            lock->lc_owner = lc_nt_current_thread();
+            WRITE_ONCE(lock->ctx, ctx);
+            if (ctx)
+                ctx->acquired++;
+            spin_unlock(&lock->lc_lock);
+            lc_finish_wait(&lock->lc_wq, &waiter);
+            return 0;
+        }
+        if (ctx && lock->ctx == ctx)
+        {
+            spin_unlock(&lock->lc_lock);
+            lc_finish_wait(&lock->lc_wq, &waiter);
+            return -EALREADY;
+        }
+        /* Wait-die deadlock avoidance: when holding at least one ww lock and
+         * not in the slowpath, wait only on strictly younger ww transactions;
+         * if held by an older transaction or non-ww lock, back off with -EDEADLK. */
+        if (!slow && ctx && ctx->acquired > 0)
+        {
+            struct ww_acquire_ctx *holder = lock->ctx;
+
+            if (!holder || holder->stamp < ctx->stamp)
+            {
+                spin_unlock(&lock->lc_lock);
+                lc_finish_wait(&lock->lc_wq, &waiter);
+                return -EDEADLK;
+            }
+        }
+        lc_prepare_to_wait(&lock->lc_wq, &waiter);
+        spin_unlock(&lock->lc_lock);
+        lc_waiter_sleep(&waiter, MAX_SCHEDULE_TIMEOUT);
+    }
 }
 
 int ww_mutex_lock(struct ww_mutex *lock, struct ww_acquire_ctx *ctx)
 {
-    if (ctx && READ_ONCE(lock->ctx) == ctx)
-        return -EALREADY;
-    mutex_lock(&lock->base);
-    WRITE_ONCE(lock->ctx, ctx);
-    if (ctx)
-        ctx->acquired++;
-    return 0;
+    return lc_ww_mutex_lock_common(lock, ctx, false);
+}
+
+void ww_mutex_lock_slow(struct ww_mutex *lock, struct ww_acquire_ctx *ctx)
+{
+    (void)lc_ww_mutex_lock_common(lock, ctx, true);
 }
 
 int ww_mutex_trylock(struct ww_mutex *lock, struct ww_acquire_ctx *ctx)
 {
-    if (ctx && READ_ONCE(lock->ctx) == ctx)
-        return -EALREADY;
-    if (!mutex_trylock(&lock->base))
-        return 0;
-    WRITE_ONCE(lock->ctx, ctx);
-    if (ctx)
-        ctx->acquired++;
-    return 1;
+    int acquired = 0;
+
+    spin_lock(&lock->lc_lock);
+    if (lock->lc_owner == NULL)
+    {
+        lock->lc_owner = lc_nt_current_thread();
+        WRITE_ONCE(lock->ctx, ctx);
+        if (ctx)
+            ctx->acquired++;
+        acquired = 1;
+    }
+    spin_unlock(&lock->lc_lock);
+    return acquired;
 }
 
 void ww_mutex_unlock(struct ww_mutex *lock)
 {
-    struct ww_acquire_ctx *ctx = lock->ctx;
+    struct ww_acquire_ctx *ctx;
 
-    if (ctx)
+    spin_lock(&lock->lc_lock);
+    WARN_ON(lock->lc_owner == NULL);
+    ctx = lock->ctx;
+    if (ctx && ctx->acquired > 0)
         ctx->acquired--;
     WRITE_ONCE(lock->ctx, NULL);
-    mutex_unlock(&lock->base);
+    WRITE_ONCE(lock->lc_owner, NULL);
+    lc_wake_up_all(&lock->lc_wq);
+    spin_unlock(&lock->lc_lock);
 }
 
 void dma_resv_init(struct dma_resv *obj)
@@ -119,13 +171,19 @@ void dma_resv_add_fence(struct dma_resv *obj, struct dma_fence *fence, enum dma_
     for (i = 0; i < obj->count; ++i)
     {
         struct dma_resv_entry *entry = &obj->entries[i];
+        bool old_signaled = test_bit(DMA_FENCE_FLAG_SIGNALED_BIT, &entry->fence->flags);
 
-        if ((entry->fence->context == fence->context && dma_fence_is_later_or_same(fence, entry->fence)) ||
-            test_bit(DMA_FENCE_FLAG_SIGNALED_BIT, &entry->fence->flags))
+        if (old_signaled ||
+            (entry->fence->context == fence->context && dma_fence_is_later_or_same(fence, entry->fence)))
         {
             old = entry->fence;
             entry->fence = fence;
-            entry->usage = usage;
+            /* Never downgrade an unsignaled KERNEL/WRITE fence to a weaker usage
+             * (e.g. READ) when a later fence on the same ring context replaces it;
+             * cross-ring syncs (such as GFX/DMA reading UVD output) rely on seeing
+             * DMA_RESV_USAGE_WRITE until the write actually signals. */
+            if (old_signaled || usage < entry->usage)
+                entry->usage = usage;
             spin_unlock(&obj->lc_entries_lock);
             dma_fence_put(old);
             return;
@@ -179,6 +237,81 @@ struct dma_fence *dma_resv_iter_next(struct dma_resv_iter *cursor)
     }
     cursor->fence = NULL;
     return NULL;
+}
+
+void dma_resv_iter_end(struct dma_resv_iter *cursor)
+{
+    unsigned int i;
+
+    if (!cursor || !cursor->lc_snapshot)
+        return;
+    for (i = 0; i < cursor->lc_snapshot_count; ++i)
+        dma_fence_put(cursor->lc_snapshot[i].fence);
+    kfree(cursor->lc_snapshot);
+    cursor->lc_snapshot = NULL;
+    cursor->lc_snapshot_count = 0;
+    cursor->fence = NULL;
+}
+
+struct dma_fence *dma_resv_iter_next_unlocked(struct dma_resv_iter *cursor)
+{
+    if (!cursor || cursor->index >= cursor->lc_snapshot_count)
+    {
+        if (cursor)
+            cursor->fence = NULL;
+        return NULL;
+    }
+    if (cursor->fence)
+        cursor->is_restarted = false;
+    cursor->fence = cursor->lc_snapshot[cursor->index].fence;
+    cursor->fence_usage = cursor->lc_snapshot[cursor->index].usage;
+    cursor->index++;
+    return cursor->fence;
+}
+
+struct dma_fence *dma_resv_iter_first_unlocked(struct dma_resv_iter *cursor)
+{
+    struct dma_resv *obj;
+    struct dma_resv_entry *snap = NULL;
+    unsigned int capacity, count = 0, i;
+
+    if (!cursor || !cursor->obj)
+        return NULL;
+    dma_resv_iter_end(cursor);
+    obj = cursor->obj;
+    cursor->index = 0;
+    cursor->is_restarted = true;
+
+    for (;;)
+    {
+        capacity = READ_ONCE(obj->count);
+        kfree(snap);
+        snap = capacity ? kmalloc_array(capacity, sizeof(*snap), GFP_KERNEL) : NULL;
+        if (capacity && !snap)
+            return NULL;
+        spin_lock(&obj->lc_entries_lock);
+        if (obj->count > capacity)
+        {
+            spin_unlock(&obj->lc_entries_lock);
+            continue;
+        }
+        count = 0;
+        for (i = 0; i < obj->count; ++i)
+        {
+            if (obj->entries[i].usage <= cursor->usage)
+            {
+                snap[count].fence = dma_fence_get(obj->entries[i].fence);
+                snap[count].usage = obj->entries[i].usage;
+                count++;
+            }
+        }
+        spin_unlock(&obj->lc_entries_lock);
+        break;
+    }
+
+    cursor->lc_snapshot = snap;
+    cursor->lc_snapshot_count = count;
+    return dma_resv_iter_next_unlocked(cursor);
 }
 
 static unsigned int lc_resv_snapshot(struct dma_resv *obj, enum dma_resv_usage usage, struct dma_fence ***out)
@@ -280,5 +413,56 @@ int dma_resv_get_singleton(struct dma_resv *obj, enum dma_resv_usage usage, stru
         return -ENOMEM;
     }
     *fence = &array->base;
+    return 0;
+}
+
+int dma_resv_copy_fences(struct dma_resv *dst, struct dma_resv *src)
+{
+    struct dma_resv_entry *copy = NULL, *old_entries;
+    unsigned int old_count, count = 0, capacity = 0, i;
+
+    if (!dst || !src)
+        return -EINVAL;
+    if (dst == src)
+        return 0;
+
+    for (;;)
+    {
+        capacity = READ_ONCE(src->count);
+        kfree(copy);
+        copy = capacity ? kmalloc_array(capacity, sizeof(*copy), GFP_KERNEL) : NULL;
+        if (capacity && !copy)
+            return -ENOMEM;
+        spin_lock(&src->lc_entries_lock);
+        if (src->count > capacity)
+        {
+            spin_unlock(&src->lc_entries_lock);
+            continue;
+        }
+        count = 0;
+        for (i = 0; i < src->count; ++i)
+        {
+            if (dma_fence_is_signaled(src->entries[i].fence))
+                continue;
+            copy[count].fence = dma_fence_get(src->entries[i].fence);
+            copy[count].usage = src->entries[i].usage;
+            count++;
+        }
+        spin_unlock(&src->lc_entries_lock);
+        break;
+    }
+
+    spin_lock(&dst->lc_entries_lock);
+    old_entries = dst->entries;
+    old_count = dst->count;
+    dst->entries = copy;
+    dst->count = count;
+    dst->capacity = capacity;
+    dst->reserved = 0;
+    spin_unlock(&dst->lc_entries_lock);
+
+    for (i = 0; i < old_count; ++i)
+        dma_fence_put(old_entries[i].fence);
+    kfree(old_entries);
     return 0;
 }

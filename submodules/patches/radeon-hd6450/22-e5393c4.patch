@@ -1,0 +1,2488 @@
+From e5393c4a34fe78c828e2eec11807e5d55f7800d7 Mon Sep 17 00:00:00 2001
+From: ChenghaoLiu <linkmecry@gmail.com>
+Date: Fri, 18 Dec 2026 21:28:46 +0800
+Subject: [PATCH] [r600] Add zero-LLVM r600 OpenGL, D3D10/11, and D3D11.1 UVD
+ video decode UMD for LiberNT
+
+---
+ CMakeLists.txt                                |   21 +-
+ cmake/R600Generators.cmake                    |   26 +
+ cmake/R600Targets.cmake                       |  240 ++++
+ src/gallium/drivers/r600/r600_pipe_common.c   |    8 +
+ src/gallium/drivers/r600/r600_texture.c       |    2 +-
+ .../drivers/r600/sfn/sfn_memorypool.cpp       |   26 +-
+ src/gallium/frontends/d3d10umd/Device.cpp     |   14 +-
+ src/gallium/frontends/d3d10umd/Resource.cpp   |   12 +-
+ .../frontends/d3d10umd/VideoDecode.cpp        | 1225 +++++++++++++++++
+ src/gallium/frontends/d3d10umd/VideoDecode.h  |   23 +
+ src/gallium/targets/d3d10umd/d3d10_r600.c     |  220 +++
+ src/gallium/targets/d3d10umd/d3d10r600.def    |    5 +
+ src/gallium/targets/wgl/wgl.c                 |   26 +
+ src/gallium/winsys/radeon/drm/r600_d3dkmt.c   |  135 ++
+ .../winsys/radeon/drm/r600_d3dkmt_public.h    |   29 +
+ src/gallium/winsys/radeon/drm/radeon_drm_bo.c |   24 +-
+ .../winsys/radeon/drm/radeon_drm_winsys.c     |   28 +-
+ src/util/os_mman.h                            |    9 +-
+ 18 files changed, 2055 insertions(+), 18 deletions(-)
+ create mode 100644 cmake/R600Generators.cmake
+ create mode 100644 cmake/R600Targets.cmake
+ create mode 100644 src/gallium/frontends/d3d10umd/VideoDecode.cpp
+ create mode 100644 src/gallium/frontends/d3d10umd/VideoDecode.h
+ create mode 100644 src/gallium/targets/d3d10umd/d3d10_r600.c
+ create mode 100644 src/gallium/targets/d3d10umd/d3d10r600.def
+ create mode 100644 src/gallium/winsys/radeon/drm/r600_d3dkmt.c
+ create mode 100644 src/gallium/winsys/radeon/drm/r600_d3dkmt_public.h
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 27d7094..50c40a7 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1,6 +1,7 @@
+ # SPDX-License-Identifier: MIT
+ cmake_minimum_required(VERSION 3.24)
+ project(MesaLiberNT LANGUAGES C CXX ASM)
++set_property(GLOBAL PROPERTY JOB_POOLS link=1)
+ file(STRINGS "${PROJECT_SOURCE_DIR}/VERSION" MESA_VERSION LIMIT_COUNT 1)
+ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/VERSION")
+ 
+@@ -26,6 +27,7 @@ endif()
+ option(MESA_LLVMPIPE "Build LLVMpipe instead of softpipe" ON)
+ option(MESA_LAVAPIPE "Build the Lavapipe Vulkan ICD" OFF)
+ option(MESA_IMAGINATION "Build the Imagination PowerVR Vulkan ICD over the LiberNT KMT transport" OFF)
++option(MESA_R600 "Build the AMD Radeon HD 5000/6000 r600 Gallium OpenGL and D3D10/11 drivers over radeonkmt" OFF)
+ option(MESA_ZINK "Build the Zink Gallium driver into the WGL ICD" OFF)
+ option(MESA_D3D12 "Build the D3D12 Gallium driver into the WGL ICD" OFF)
+ option(MESA_DOZEN "Build the Mesa Dozen Vulkan-on-D3D12 ICD" OFF)
+@@ -143,6 +145,14 @@ if(MESA_IMAGINATION)
+         message(FATAL_ERROR "Build the LiberNT pvrkmt transport first (missing ${MESA_LIBERNT_BUILD_DIR}/sdk/lib/pvrkmt/libpvrkmt.a).")
+     endif()
+ endif()
++if(MESA_R600)
++    if(NOT MESA_LIBERNT_SDK)
++        message(FATAL_ERROR "MESA_R600 requires the LiberNT SDK toolchain (MESA_LIBERNT_SDK).")
++    endif()
++    if(NOT EXISTS "${MESA_LIBERNT_BUILD_DIR}/sdk/lib/radeonkmt/libradeonkmt.a")
++        message(FATAL_ERROR "Build the LiberNT radeonkmt transport first (missing ${MESA_LIBERNT_BUILD_DIR}/sdk/lib/radeonkmt/libradeonkmt.a).")
++    endif()
++endif()
+ 
+ find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+ execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import mako, packaging, yaml"
+@@ -181,6 +191,9 @@ endif()
+ if(MESA_CROCUS)
+     include(cmake/IntelGenerators.cmake)
+ endif()
++if(MESA_R600)
++    include(cmake/R600Generators.cmake)
++endif()
+ add_custom_target(mesa_generated DEPENDS ${MESA_GENERATED_OUTPUTS})
+ if(MESA_ASSERTIONS)
+     add_library(mesa_assert_report STATIC EXCLUDE_FROM_ALL cmake/assert/assert_report.c)
+@@ -195,6 +208,9 @@ endif()
+ if(MESA_CROCUS)
+     include(cmake/CrocusTargets.cmake)
+ endif()
++if(MESA_R600)
++    include(cmake/R600Targets.cmake)
++endif()
+ if(MESA_LAVAPIPE)
+     include(cmake/VulkanTargets.cmake)
+ endif()
+@@ -242,4 +258,7 @@ endif()
+ if(MESA_CROCUS)
+     set(_mesa_renderer "Crocus + ${_mesa_renderer}")
+ endif()
+-message(STATUS "Mesa CMake: ${MESA_ARCH} ${_mesa_renderer}, WGL=${MESA_WGL_DLL_NAME}.dll, Lavapipe=${MESA_LAVAPIPE}, PowerVR=${MESA_IMAGINATION}")
++if(MESA_R600)
++    set(_mesa_renderer "R600 + ${_mesa_renderer}")
++endif()
++message(STATUS "Mesa CMake: ${MESA_ARCH} ${_mesa_renderer}, WGL=${MESA_WGL_DLL_NAME}.dll, Lavapipe=${MESA_LAVAPIPE}, PowerVR=${MESA_IMAGINATION}, R600=${MESA_R600}")
+diff --git a/cmake/R600Generators.cmake b/cmake/R600Generators.cmake
+new file mode 100644
+index 0000000..9204f60
+--- /dev/null
++++ b/cmake/R600Generators.cmake
+@@ -0,0 +1,26 @@
++# SPDX-License-Identifier: MIT
++# Code generation rules for the Mesa r600 Gallium driver (Evergreen / Northern Islands)
++
++mesa_generate(
++    OUTPUT "${PROJECT_BINARY_DIR}/src/gallium/drivers/r600/egd_tables.h"
++    CAPTURE "${PROJECT_BINARY_DIR}/src/gallium/drivers/r600/egd_tables.h"
++    COMMAND
++        "${Python3_EXECUTABLE}"
++        "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/egd_tables.py"
++        "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/evergreend.h"
++    DEPENDS
++        "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/egd_tables.py"
++        "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/evergreend.h"
++)
++
++mesa_generate(
++    OUTPUT "${PROJECT_BINARY_DIR}/src/gallium/drivers/r600/sfn_nir_algebraic.c"
++    CAPTURE "${PROJECT_BINARY_DIR}/src/gallium/drivers/r600/sfn_nir_algebraic.c"
++    COMMAND
++        "${Python3_EXECUTABLE}"
++        "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_nir_algebraic.py"
++        -p "${PROJECT_SOURCE_DIR}/src/compiler/nir"
++    DEPENDS
++        "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_nir_algebraic.py"
++        "${PROJECT_SOURCE_DIR}/src/compiler/nir/nir_algebraic.py"
++)
+diff --git a/cmake/R600Targets.cmake b/cmake/R600Targets.cmake
+new file mode 100644
+index 0000000..6adc2c3
+--- /dev/null
++++ b/cmake/R600Targets.cmake
+@@ -0,0 +1,240 @@
++# SPDX-License-Identifier: MIT
++# Native CMake target graph for the Mesa r600 Gallium driver (AMD Radeon HD 5000/6000)
++# over the LiberNT radeonkmt D3DKMT transport (zero LLVM; native SFN NIR compiler).
++
++function(mesa_r600_target_defaults target)
++    mesa_target_defaults(${target})
++    target_include_directories(${target} BEFORE PRIVATE
++        "${MESA_LIBERNT_SOURCE_DIR}/sdk/lib/radeonkmt/include")
++    target_include_directories(${target} PRIVATE
++        "${PROJECT_BINARY_DIR}/include"
++        "${PROJECT_SOURCE_DIR}/include"
++        "${PROJECT_SOURCE_DIR}/include/drm-uapi"
++        "${PROJECT_BINARY_DIR}/src"
++        "${PROJECT_SOURCE_DIR}/src"
++        "${PROJECT_BINARY_DIR}/src/util"
++        "${PROJECT_SOURCE_DIR}/src/util"
++        "${PROJECT_BINARY_DIR}/src/util/format"
++        "${PROJECT_SOURCE_DIR}/src/util/format"
++        "${PROJECT_BINARY_DIR}/src/compiler"
++        "${PROJECT_SOURCE_DIR}/src/compiler"
++        "${PROJECT_BINARY_DIR}/src/compiler/nir"
++        "${PROJECT_SOURCE_DIR}/src/compiler/nir"
++        "${PROJECT_BINARY_DIR}/src/mesa"
++        "${PROJECT_SOURCE_DIR}/src/mesa"
++        "${PROJECT_BINARY_DIR}/src/gallium/auxiliary"
++        "${PROJECT_SOURCE_DIR}/src/gallium/auxiliary"
++        "${PROJECT_SOURCE_DIR}/src/gallium/include"
++        "${PROJECT_BINARY_DIR}/src/gallium/drivers"
++        "${PROJECT_SOURCE_DIR}/src/gallium/drivers"
++        "${PROJECT_BINARY_DIR}/src/gallium/drivers/r600"
++        "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600"
++        "${PROJECT_SOURCE_DIR}/src/gallium/winsys"
++        "${PROJECT_SOURCE_DIR}/src/gallium/winsys/radeon/drm"
++        "${PROJECT_SOURCE_DIR}/src/amd/common"
++        "${MESA_LIBERNT_INCLUDE_DIR}")
++    target_compile_definitions(${target} PRIVATE
++        LIBERNT_RADEONKMT=1
++        HAVE_GALLIUM_R600=1)
++    target_compile_options(${target} PRIVATE
++        "$<$<COMPILE_LANGUAGE:C>:-fvisibility=hidden>"
++        "$<$<COMPILE_LANGUAGE:CXX>:-fvisibility=hidden>"
++        "$<$<COMPILE_LANGUAGE:C>:-Wstrict-overflow=0>"
++        "$<$<COMPILE_LANGUAGE:C>:-Wno-override-init>"
++        "$<$<COMPILE_LANGUAGE:C>:-Wno-initializer-overrides>")
++endfunction()
++
++add_library(radeonwinsys STATIC EXCLUDE_FROM_ALL)
++mesa_r600_target_defaults(radeonwinsys)
++target_sources(radeonwinsys PRIVATE
++    "${PROJECT_SOURCE_DIR}/src/gallium/winsys/radeon/drm/radeon_drm_bo.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/winsys/radeon/drm/radeon_drm_cs.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/winsys/radeon/drm/radeon_drm_surface.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/winsys/radeon/drm/radeon_drm_winsys.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/winsys/radeon/drm/radeon_surface.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/winsys/radeon/drm/r600_d3dkmt.c"
++)
++
++add_library(r600 STATIC EXCLUDE_FROM_ALL)
++mesa_r600_target_defaults(r600)
++target_sources(r600 PRIVATE
++    "${PROJECT_BINARY_DIR}/src/gallium/drivers/r600/sfn_nir_algebraic.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/cayman_msaa.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/compute_memory_pool.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/eg_asm.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/eg_debug.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/evergreen_compute.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/evergreen_hw_context.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/evergreen_state.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_asm.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_blit.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_buffer_common.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_dump.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_gpu_load.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_hw_context.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_isa.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_perfcounter.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_pipe.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_pipe_common.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_query.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_sfn.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_shader.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_state.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_state_common.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_streamout.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_test_dma.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_texture.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_uvd.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r600_viewport.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/r700_asm.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/radeon_uvd.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/radeon_vce.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/radeon_video.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_alu_defines.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_alu_readport_validation.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_assembler.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_callstack.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_conditionaljumptracker.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_debug.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_fill_bytecode.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_instr.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_instr_alu.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_instr_alugroup.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_instr_controlflow.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_instr_export.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_instr_fetch.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_instr_lds.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_instr_mem.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_instr_tex.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_instrfactory.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_liverangeevaluator.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_liverangeevaluator_helpers.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_memorypool.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_nir.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_nir_legalize_image_load_store.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_nir_lower_64bit.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_nir_lower_alu.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_nir_lower_fs_out_to_vector.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_nir_lower_tess_io.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_nir_lower_tex.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_nir_vectorize_vs_inputs.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_optimizer.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_peephole.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_ra.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_scheduler.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_shader.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_shader_cs.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_shader_fs.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_shader_gs.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_shader_tess.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_shader_vs.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_split_address_loads.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_valuefactory.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers/r600/sfn/sfn_virtualvalues.cpp"
++)
++
++# Wire r600 hardware OpenGL driver into mesa_gallium.dll (WGL ICD)
++target_compile_definitions(mesa_gallium PRIVATE GALLIUM_R600)
++target_include_directories(mesa_gallium PRIVATE
++    "${PROJECT_SOURCE_DIR}/src/gallium/winsys/radeon/drm")
++target_link_libraries(mesa_gallium PRIVATE
++    radeonwinsys
++    r600
++    "${MESA_LIBERNT_BUILD_DIR}/sdk/lib/radeonkmt/libradeonkmt.a")
++set_property(TARGET mesa_gallium PROPERTY JOB_POOL_LINK link)
++
++# Real Gallium video buffer helper for r600 UVD hardware video decoding
++add_library(galliumvl_video STATIC EXCLUDE_FROM_ALL
++    "${PROJECT_SOURCE_DIR}/src/gallium/auxiliary/vl/vl_video_buffer.c")
++mesa_target_defaults(galliumvl_video)
++target_include_directories(galliumvl_video PRIVATE
++    "${PROJECT_BINARY_DIR}/include"
++    "${PROJECT_SOURCE_DIR}/include"
++    "${PROJECT_BINARY_DIR}/src"
++    "${PROJECT_SOURCE_DIR}/src"
++    "${PROJECT_BINARY_DIR}/src/util"
++    "${PROJECT_SOURCE_DIR}/src/util"
++    "${PROJECT_BINARY_DIR}/src/util/format"
++    "${PROJECT_SOURCE_DIR}/src/util/format"
++    "${PROJECT_SOURCE_DIR}/src/gallium/include"
++    "${PROJECT_BINARY_DIR}/src/gallium/auxiliary"
++    "${PROJECT_SOURCE_DIR}/src/gallium/auxiliary")
++
++# Hardware Direct3D 10.0 / 10.1 / 11.0/11.1 UMD + UVD Video Decode backed by Mesa r600 + vkd3d-shader NIR
++add_library(d3d10r600 SHARED EXCLUDE_FROM_ALL
++    ${_mesa_d3d10umd_sources}
++    "${PROJECT_SOURCE_DIR}/src/gallium/frontends/d3d10umd/ShaderNIR.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/frontends/d3d10umd/VideoDecode.cpp"
++    "${PROJECT_SOURCE_DIR}/src/gallium/targets/d3d10umd/d3d10_r600.c"
++    "${PROJECT_SOURCE_DIR}/src/gallium/targets/d3d10umd/d3d10r600.def")
++mesa_target_defaults(d3d10r600)
++target_include_directories(d3d10r600 BEFORE PRIVATE
++    "${MESA_LIBERNT_SOURCE_DIR}/sdk/include/ddk"
++    "${MESA_LIBERNT_SOURCE_DIR}/sdk/lib/radeonkmt/include")
++target_include_directories(d3d10r600 PRIVATE
++    "${PROJECT_BINARY_DIR}/include"
++    "${PROJECT_SOURCE_DIR}/include"
++    "${PROJECT_SOURCE_DIR}/include/winddk"
++    "${PROJECT_BINARY_DIR}/src"
++    "${PROJECT_SOURCE_DIR}/src"
++    "${PROJECT_BINARY_DIR}/src/util"
++    "${PROJECT_BINARY_DIR}/src/util/format"
++    "${PROJECT_BINARY_DIR}/src/compiler"
++    "${PROJECT_SOURCE_DIR}/src/compiler"
++    "${PROJECT_BINARY_DIR}/src/compiler/nir"
++    "${PROJECT_SOURCE_DIR}/src/compiler/nir"
++    "${PROJECT_SOURCE_DIR}/src/compiler/spirv"
++    "${PROJECT_SOURCE_DIR}/src/gallium/include"
++    "${PROJECT_BINARY_DIR}/src/gallium/auxiliary"
++    "${PROJECT_SOURCE_DIR}/src/gallium/auxiliary"
++    "${PROJECT_BINARY_DIR}/src/gallium/frontends/d3d10umd"
++    "${PROJECT_SOURCE_DIR}/src/gallium/frontends/d3d10umd"
++    "${PROJECT_BINARY_DIR}/src/gallium/drivers"
++    "${PROJECT_SOURCE_DIR}/src/gallium/drivers"
++    "${PROJECT_BINARY_DIR}/src/gallium/winsys"
++    "${PROJECT_SOURCE_DIR}/src/gallium/winsys"
++    "${PROJECT_SOURCE_DIR}/src/gallium/winsys/radeon/drm"
++    "${MESA_LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/vkd3d/include"
++    "${MESA_LIBERNT_INCLUDE_DIR}")
++target_compile_definitions(d3d10r600 PRIVATE
++    HAVE_VKD3D_SHADER=1
++    HAVE_GALLIUM_VIDEO_DECODE=1
++    GALLIUM_R600=1
++    LIBERNT_RADEONKMT=1)
++target_compile_options(d3d10r600 PRIVATE
++    "-idirafter${MESA_LIBERNT_SOURCE_DIR}/sdk/include/psdk"
++    "$<$<COMPILE_LANGUAGE:C>:-DXXH_FORCE_ALIGN_CHECK=0>"
++    "$<$<COMPILE_LANGUAGE:C>:-DXXH_FORCE_MEMORY_ACCESS=0>")
++target_link_libraries(d3d10r600 PRIVATE
++    "-Wl,-O1"
++    "-Wl,--gc-sections"
++    "-Wl,--nxcompat"
++    "-Wl,--dynamicbase"
++    radeonwinsys
++    r600
++    gallium
++    galliumvl_video
++    nir
++    compiler
++    mesa_util
++    mesa_util_simd
++    blake3
++    mesa_util_c11
++    vtn
++    xmlconfig
++    "${MESA_LIBERNT_BUILD_DIR}/sdk/lib/radeonkmt/libradeonkmt.a"
++    "${MESA_LIBERNT_BUILD_DIR}/sdk/lib/3rdparty/vkd3d/libvkd3d_shader_core.a"
++    "-static-libgcc"
++    "-static-libstdc++"
++    ${MESA_LINK_LIBM}
++    "-lkernel32"
++    "-luser32"
++    "-lgdi32"
++    "-ladvapi32"
++    ${MESA_LINK_SYNCHRONIZATION}
++    "-lws2_32")
++set_target_properties(d3d10r600 PROPERTIES
++    PREFIX ""
++    LINKER_LANGUAGE CXX
++    JOB_POOL_LINK link
++    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/src/gallium/targets/d3d10umd")
+diff --git a/src/gallium/drivers/r600/r600_pipe_common.c b/src/gallium/drivers/r600/r600_pipe_common.c
+index 53221f5..53422a9 100644
+--- a/src/gallium/drivers/r600/r600_pipe_common.c
++++ b/src/gallium/drivers/r600/r600_pipe_common.c
+@@ -18,7 +18,9 @@
+ #include "git_sha1.h"
+ 
+ #include <inttypes.h>
++#ifndef _WIN32
+ #include <sys/utsname.h>
++#endif
+ #include <stdlib.h>
+ 
+ struct r600_multi_fence {
+@@ -972,7 +974,9 @@ bool r600_common_screen_init(struct r600_common_screen *rscreen,
+ 			     struct radeon_winsys *ws)
+ {
+ 	char family_name[32] = {}, kernel_version[128] = {};
++#ifndef _WIN32
+ 	struct utsname uname_data;
++#endif
+ 	const char *chip_name;
+ 
+ 	ws->query_info(ws, &rscreen->info);
+@@ -980,9 +984,13 @@ bool r600_common_screen_init(struct r600_common_screen *rscreen,
+ 
+ 	chip_name = r600_get_family_name(rscreen);
+ 
++#ifndef _WIN32
+ 	if (uname(&uname_data) == 0)
+ 		snprintf(kernel_version, sizeof(kernel_version),
+ 			 " / %s", uname_data.release);
++#else
++	snprintf(kernel_version, sizeof(kernel_version), " / LiberNT");
++#endif
+ 
+ 	snprintf(rscreen->renderer_string, sizeof(rscreen->renderer_string),
+ 		 "%s (%sDRM %i.%i.%i%s)",
+diff --git a/src/gallium/drivers/r600/r600_texture.c b/src/gallium/drivers/r600/r600_texture.c
+index d031bbf..2e686ad 100644
+--- a/src/gallium/drivers/r600/r600_texture.c
++++ b/src/gallium/drivers/r600/r600_texture.c
+@@ -475,7 +475,7 @@ static bool r600_texture_get_param(struct pipe_screen *screen,
+ 		if (!screen->resource_get_handle(screen, context, resource, &whandle, handle_usage))
+ 			return false;
+ 
+-		*value = whandle.handle;
++		*value = (uintptr_t)whandle.handle;
+ 		return true;
+ 
+ 	case PIPE_RESOURCE_PARAM_DISJOINT_PLANES:
+diff --git a/src/gallium/drivers/r600/sfn/sfn_memorypool.cpp b/src/gallium/drivers/r600/sfn/sfn_memorypool.cpp
+index 9197ca2..770aedc 100644
+--- a/src/gallium/drivers/r600/sfn/sfn_memorypool.cpp
++++ b/src/gallium/drivers/r600/sfn/sfn_memorypool.cpp
+@@ -12,8 +12,12 @@
+ #ifdef HAVE_MEMORY_RESOURCE
+ #include <memory_resource>
+ #else
++#include <cstddef>
+ #include <list>
+ #include <stdlib.h>
++#ifdef _WIN32
++#include <malloc.h>
++#endif
+ #endif
+ 
+ namespace r600 {
+@@ -117,23 +121,39 @@ MemoryPoolImpl::~MemoryPoolImpl() { delete pool; }
+ #ifndef HAVE_MEMORY_RESOURCE
+ MemoryBacking::~MemoryBacking()
+ {
+-   for (auto p : m_data)
++   for (auto p : m_data) {
++#ifdef _WIN32
++      _aligned_free(p);
++#else
+       free(p);
++#endif
++   }
+ }
+ 
+ void *
+ MemoryBacking::allocate(size_t size)
+ {
++#ifdef _WIN32
++   void *retval = _aligned_malloc(size ? size : 1, alignof(std::max_align_t));
++#else
+    void *retval = malloc(size);
+-   m_data.push_back(retval);
++#endif
++   if (retval)
++      m_data.push_back(retval);
+    return retval;
+ }
+ 
+ void *
+ MemoryBacking::allocate(size_t size, size_t align)
+ {
++#ifdef _WIN32
++   size_t eff_align = align ? align : alignof(std::max_align_t);
++   void *retval = _aligned_malloc(size ? size : 1, eff_align);
++#else
+    void *retval = aligned_alloc(align, size);
+-   m_data.push_back(retval);
++#endif
++   if (retval)
++      m_data.push_back(retval);
+    return retval;
+ }
+ 
+diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
+index 7f80cc2..dbe73a6 100644
+--- a/src/gallium/frontends/d3d10umd/Device.cpp
++++ b/src/gallium/frontends/d3d10umd/Device.cpp
+@@ -42,6 +42,9 @@
+ #include "Shader.h"
+ #include "State.h"
+ #include "Format.h"
++#ifdef HAVE_GALLIUM_VIDEO_DECODE
++#include "VideoDecode.h"
++#endif
+ 
+ #include <float.h>
+ 
+@@ -1000,6 +1003,10 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
+          FillDeviceFuncs11_1(pCreateData->p11_1DeviceFuncs, p11DeviceFuncs);
+          if (OrderCreate(pDevice))
+             OrderInstall(pCreateData->p11_1DeviceFuncs);
++#ifdef HAVE_GALLIUM_VIDEO_DECODE
++         if (pCreateData->ppfnRetrieveSubObject && VideoDecodeSupported(pDevice))
++            *pCreateData->ppfnRetrieveSubObject = RetrieveSubObject11_1;
++#endif
+       }
+    }
+ #endif
+@@ -1517,9 +1524,14 @@ CheckFormatSupport(D3D10DDI_HDEVICE hDevice, // IN
+ 
+    if (Format == DXGI_FORMAT_NV12 || Format == DXGI_FORMAT_YUY2) {
+       *pFormatCaps = D3D10_DDI_FORMAT_SUPPORT_SHADER_SAMPLE | D3D11_1DDI_FORMAT_SUPPORT_UAV_WRITES;
+-      if (Format == DXGI_FORMAT_NV12)
++      if (Format == DXGI_FORMAT_NV12) {
+          *pFormatCaps |= D3D11_1DDI_FORMAT_SUPPORT_SHADER_GATHER | D3D10_DDI_FORMAT_SUPPORT_RENDERTARGET |
+                          D3D10_DDI_FORMAT_SUPPORT_BLENDABLE;
++#ifdef HAVE_GALLIUM_VIDEO_DECODE
++         if (VideoDecodeSupported(CastDevice(hDevice)))
++            *pFormatCaps |= D3D11_1DDI_FORMAT_SUPPORT_DECODER_OUTPUT;
++#endif
++      }
+       return;
+    }
+ 
+diff --git a/src/gallium/frontends/d3d10umd/Resource.cpp b/src/gallium/frontends/d3d10umd/Resource.cpp
+index d7b1038..46bf379 100644
+--- a/src/gallium/frontends/d3d10umd/Resource.cpp
++++ b/src/gallium/frontends/d3d10umd/Resource.cpp
+@@ -317,10 +317,16 @@ CreatePlanes(struct pipe_screen *screen, Resource *pResource, const struct pipe_
+       return S_OK;
+    assert(pResource->resource && !pResource->chroma && pResource->NumSubResources);
+    assert(!((luma->width0 | luma->height0) & 1) && luma->nr_samples <= 1);
+-   if (shared) {
+-      if (!pResource->resource->next)
+-         return DXGI_DDI_ERR_UNSUPPORTED;
++   if (shared && pResource->resource->next) {
+       pipe_resource_reference(&pResource->chroma, pResource->resource->next);
++   } else if (shared) {
++      /* On drivers whose resource_create does not chain chroma onto next, allocate chroma plane. */
++      struct pipe_resource chroma = *luma;
++
++      chroma.format = PIPE_FORMAT_R8G8_UNORM;
++      chroma.width0 /= 2;
++      chroma.height0 /= 2;
++      pResource->chroma = screen->resource_create(screen, &chroma);
+    } else {
+       struct pipe_resource chroma = *luma;
+ 
+diff --git a/src/gallium/frontends/d3d10umd/VideoDecode.cpp b/src/gallium/frontends/d3d10umd/VideoDecode.cpp
+new file mode 100644
+index 0000000..9c31744
+--- /dev/null
++++ b/src/gallium/frontends/d3d10umd/VideoDecode.cpp
+@@ -0,0 +1,1225 @@
++/*
++ * PROJECT:     LiberNT Direct3D 11 Gallium UMD (r600 UVD hardware video decoding)
++ * LICENSE:     MIT
++ * PURPOSE:     D3D11.1 Video Decoder DDI bridged to Gallium pipe_video_codec (H.264 / MPEG-2 / VC-1)
++ * COPYRIGHT:   Copyright 2026 LiberNT Contributors
++ */
++
++#include "VideoDecode.h"
++#include "State.h"
++#include "Order.h"
++#include "Debug.h"
++
++#include <limits.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include <dxva.h>
++
++#include "pipe/p_context.h"
++#include "pipe/p_screen.h"
++#include "pipe/p_state.h"
++#include "pipe/p_video_codec.h"
++#include "pipe/p_video_state.h"
++#include "util/os_time.h"
++#include "util/u_inlines.h"
++#include "util/u_math.h"
++#include "util/u_video.h"
++#include "util/vl_zscan_data.h"
++#include "vl/vl_defines.h"
++
++static_assert(sizeof(DXVA_PicEntry_H264) == 1, "DXVA_PicEntry_H264 ABI");
++static_assert(sizeof(DXVA_Qmatrix_H264) == 6 * 16 + 2 * 64, "DXVA_Qmatrix_H264 ABI");
++static_assert(sizeof(DXVA_Slice_H264_Short) == 10, "DXVA_Slice_H264_Short ABI");
++
++/* Standard DXVA / D3D11 Video Decoder Profile GUIDs */
++static const GUID kProfileH264VldNoFgt = {
++   0x1b81be68, 0xa0c7, 0x11d3, {0xb9, 0x84, 0x00, 0xc0, 0x4f, 0x2e, 0x73, 0xc5}
++};
++static const GUID kProfileMpeg2Vld = {
++   0xee27417f, 0x5e28, 0x4e65, {0xbe, 0xea, 0x1d, 0x26, 0xb5, 0x08, 0xad, 0xc9}
++};
++static const GUID kProfileVc1D2010 = {
++   0x1b81bea4, 0xa0c7, 0x11d3, {0xb9, 0x84, 0x00, 0xc0, 0x4f, 0x2e, 0x73, 0xc5}
++};
++static const GUID kProfileVc1D = {
++   0x1b81bea3, 0xa0c7, 0x11d3, {0xb9, 0x84, 0x00, 0xc0, 0x4f, 0x2e, 0x73, 0xc5}
++};
++static const GUID kNoEncrypt = {
++   0x1b81bed0, 0xa0c7, 0x11d3, {0xb9, 0x84, 0x00, 0xc0, 0x4f, 0x2e, 0x73, 0xc5}
++};
++
++enum VideoCodecKind {
++   VIDEO_CODEC_NONE = 0,
++   VIDEO_CODEC_H264,
++   VIDEO_CODEC_MPEG2,
++   VIDEO_CODEC_VC1,
++};
++
++struct VideoProfileEntry {
++   const GUID *guid;
++   enum pipe_video_profile pipe_profile;
++   VideoCodecKind kind;
++};
++
++static const VideoProfileEntry kSupportedProfiles[] = {
++   { &kProfileH264VldNoFgt, PIPE_VIDEO_PROFILE_MPEG4_AVC_HIGH, VIDEO_CODEC_H264 },
++   { &kProfileMpeg2Vld,     PIPE_VIDEO_PROFILE_MPEG2_MAIN,     VIDEO_CODEC_MPEG2 },
++   { &kProfileVc1D2010,     PIPE_VIDEO_PROFILE_VC1_ADVANCED,   VIDEO_CODEC_VC1 },
++   { &kProfileVc1D,         PIPE_VIDEO_PROFILE_VC1_ADVANCED,   VIDEO_CODEC_VC1 },
++};
++
++#define VIDEO_DECODER_MAX_SLOTS 128u
++#define VIDEO_DECODER_BITSTREAM_BUF_SIZE (8u * 1024u * 1024u)
++#define VIDEO_DECODER_PIC_PARAM_BUF_SIZE 4096u
++#define VIDEO_DECODER_QMATRIX_BUF_SIZE   4096u
++#define VIDEO_DECODER_SLICE_CTRL_BUF_SIZE (256u * 1024u)
++#define VIDEO_DECODER_MAX_FRAME_BITSTREAM (32u * 1024u * 1024u)
++
++struct VideoDecoderOutputView {
++   Resource *resource;
++   UINT array_slice;
++   UINT mip_slice;
++   GUID profile;
++};
++
++struct VideoDecoder {
++   VideoCodecKind kind;
++   enum pipe_video_profile pipe_profile;
++   UINT width;
++   UINT height;
++   UINT config_bitstream_raw;
++
++   struct pipe_video_codec *codec;
++   struct pipe_video_buffer *slot_buffers[VIDEO_DECODER_MAX_SLOTS];
++
++   VideoDecoderOutputView *current_view;
++   bool frame_begun;
++
++   bool has_pic_params;
++   bool has_qmatrix;
++   UINT slice_count;
++   union {
++      DXVA_PicParams_H264 h264;
++      DXVA_PictureParameters mpeg_vc1;
++   } pic_params;
++   union {
++      DXVA_Qmatrix_H264 h264;
++      DXVA_QmatrixData mpeg2;
++   } qmatrix;
++
++   uint8_t *bitstream;
++   size_t bitstream_size;
++   size_t bitstream_cap;
++};
++
++static inline VideoDecoder *
++CastVideoDecoder(D3D11_1DDI_HDECODE hDecode)
++{
++   return static_cast<VideoDecoder *>(hDecode.pDrvPrivate);
++}
++
++static inline VideoDecoderOutputView *
++CastVideoOutputView(D3D11_1DDI_HVIDEODECODEROUTPUTVIEW hView)
++{
++   return static_cast<VideoDecoderOutputView *>(hView.pDrvPrivate);
++}
++
++static bool
++GuidEqual(const GUID &a, const GUID &b)
++{
++   return memcmp(&a, &b, sizeof(GUID)) == 0;
++}
++
++static bool
++ScreenSupportsProfile(struct pipe_screen *screen, enum pipe_video_profile profile)
++{
++   if (!screen || !screen->get_video_param)
++      return false;
++   return screen->get_video_param(screen, profile, PIPE_VIDEO_ENTRYPOINT_BITSTREAM,
++                                  PIPE_VIDEO_CAP_SUPPORTED) != 0;
++}
++
++static const VideoProfileEntry *
++FindProfileEntry(struct pipe_screen *screen, const GUID *guid)
++{
++   if (!guid || !screen)
++      return NULL;
++   for (unsigned i = 0; i < ARRAYSIZE(kSupportedProfiles); ++i) {
++      if (GuidEqual(*guid, *kSupportedProfiles[i].guid) &&
++          ScreenSupportsProfile(screen, kSupportedProfiles[i].pipe_profile))
++         return &kSupportedProfiles[i];
++   }
++   return NULL;
++}
++
++static UINT
++CollectSupportedProfiles(struct pipe_screen *screen, const VideoProfileEntry **out_list, UINT max_out)
++{
++   UINT count = 0;
++   if (!screen)
++      return 0;
++   for (unsigned i = 0; i < ARRAYSIZE(kSupportedProfiles); ++i) {
++      if (ScreenSupportsProfile(screen, kSupportedProfiles[i].pipe_profile)) {
++         if (out_list && count < max_out)
++            out_list[count] = &kSupportedProfiles[i];
++         ++count;
++      }
++   }
++   return count;
++}
++
++bool
++VideoDecodeSupported(Device *pDevice)
++{
++   if (!pDevice || !pDevice->pipe || !pDevice->screen)
++      return false;
++   if (!pDevice->pipe->create_video_codec || !pDevice->pipe->create_video_buffer)
++      return false;
++   return CollectSupportedProfiles(pDevice->screen, NULL, 0) > 0;
++}
++
++static void APIENTRY
++GetVideoDecoderProfileCount(D3D10DDI_HDEVICE hDevice, UINT *pDecodeProfileCount)
++{
++   LOG_ENTRYPOINT();
++   Device *pDevice = CastDevice(hDevice);
++   if (!pDecodeProfileCount) {
++      SetError(hDevice, E_INVALIDARG);
++      return;
++   }
++   *pDecodeProfileCount = 0;
++   if (!VideoDecodeSupported(pDevice))
++      return;
++   *pDecodeProfileCount = CollectSupportedProfiles(pDevice->screen, NULL, 0);
++}
++
++static void APIENTRY
++GetVideoDecoderProfile(D3D10DDI_HDEVICE hDevice, UINT Index, GUID *pGuid)
++{
++   LOG_ENTRYPOINT();
++   Device *pDevice = CastDevice(hDevice);
++   if (!pGuid) {
++      SetError(hDevice, E_INVALIDARG);
++      return;
++   }
++   memset(pGuid, 0, sizeof(*pGuid));
++   if (!VideoDecodeSupported(pDevice)) {
++      SetError(hDevice, E_INVALIDARG);
++      return;
++   }
++   const VideoProfileEntry *entries[ARRAYSIZE(kSupportedProfiles)];
++   UINT count = CollectSupportedProfiles(pDevice->screen, entries, ARRAYSIZE(entries));
++   if (Index >= count) {
++      SetError(hDevice, E_INVALIDARG);
++      return;
++   }
++   *pGuid = *entries[Index]->guid;
++}
++
++static void APIENTRY
++CheckVideoDecoderFormat(D3D10DDI_HDEVICE hDevice,
++                        const GUID *pDecodeProfile,
++                        DXGI_FORMAT Format,
++                        BOOL *pSupported)
++{
++   LOG_ENTRYPOINT();
++   Device *pDevice = CastDevice(hDevice);
++   if (!pSupported) {
++      SetError(hDevice, E_INVALIDARG);
++      return;
++   }
++   *pSupported = FALSE;
++   if (!pDecodeProfile || !VideoDecodeSupported(pDevice))
++      return;
++   const VideoProfileEntry *entry = FindProfileEntry(pDevice->screen, pDecodeProfile);
++   if (!entry)
++      return;
++   if (Format != DXGI_FORMAT_NV12)
++      return;
++   if (pDevice->screen->is_video_format_supported &&
++       !pDevice->screen->is_video_format_supported(pDevice->screen,
++                                                   PIPE_FORMAT_NV12,
++                                                   entry->pipe_profile,
++                                                   PIPE_VIDEO_ENTRYPOINT_BITSTREAM))
++      return;
++   *pSupported = TRUE;
++}
++
++static bool
++ValidateDecoderDesc(Device *pDevice, const D3D11_1DDI_VIDEO_DECODER_DESC *pDesc,
++                    const VideoProfileEntry **ppEntry)
++{
++   if (ppEntry)
++      *ppEntry = NULL;
++   if (!pDevice || !pDesc || !VideoDecodeSupported(pDevice))
++      return false;
++   if (pDesc->OutputFormat != DXGI_FORMAT_NV12)
++      return false;
++   if (!pDesc->SampleWidth || !pDesc->SampleHeight)
++      return false;
++   const VideoProfileEntry *entry = FindProfileEntry(pDevice->screen, &pDesc->Guid);
++   if (!entry)
++      return false;
++
++   int max_w = pDevice->screen->get_video_param(pDevice->screen, entry->pipe_profile,
++                                                PIPE_VIDEO_ENTRYPOINT_BITSTREAM,
++                                                PIPE_VIDEO_CAP_MAX_WIDTH);
++   int max_h = pDevice->screen->get_video_param(pDevice->screen, entry->pipe_profile,
++                                                PIPE_VIDEO_ENTRYPOINT_BITSTREAM,
++                                                PIPE_VIDEO_CAP_MAX_HEIGHT);
++   if ((max_w > 0 && pDesc->SampleWidth > (UINT)max_w) ||
++       (max_h > 0 && pDesc->SampleHeight > (UINT)max_h))
++      return false;
++
++   if (ppEntry)
++      *ppEntry = entry;
++   return true;
++}
++
++static void APIENTRY
++GetVideoDecoderConfigCount(D3D10DDI_HDEVICE hDevice,
++                           const D3D11_1DDI_VIDEO_DECODER_DESC *pDecodeDesc,
++                           UINT *pConfigCount)
++{
++   LOG_ENTRYPOINT();
++   Device *pDevice = CastDevice(hDevice);
++   if (!pConfigCount) {
++      SetError(hDevice, E_INVALIDARG);
++      return;
++   }
++   *pConfigCount = 0;
++   const VideoProfileEntry *entry = NULL;
++   if (!ValidateDecoderDesc(pDevice, pDecodeDesc, &entry))
++      return;
++   /* H.264 supports short (ConfigBitstreamRaw=2) and long (=1); MPEG-2/VC-1 use =1. */
++   *pConfigCount = (entry->kind == VIDEO_CODEC_H264) ? 2 : 1;
++}
++
++static void APIENTRY
++GetVideoDecoderConfig(D3D10DDI_HDEVICE hDevice,
++                      const D3D11_1DDI_VIDEO_DECODER_DESC *pDecodeDesc,
++                      UINT Index,
++                      D3D11_1DDI_VIDEO_DECODER_CONFIG *pConfig)
++{
++   LOG_ENTRYPOINT();
++   Device *pDevice = CastDevice(hDevice);
++   if (!pConfig) {
++      SetError(hDevice, E_INVALIDARG);
++      return;
++   }
++   memset(pConfig, 0, sizeof(*pConfig));
++   const VideoProfileEntry *entry = NULL;
++   if (!ValidateDecoderDesc(pDevice, pDecodeDesc, &entry)) {
++      SetError(hDevice, E_INVALIDARG);
++      return;
++   }
++   UINT max_cfg = (entry->kind == VIDEO_CODEC_H264) ? 2 : 1;
++   if (Index >= max_cfg) {
++      SetError(hDevice, E_INVALIDARG);
++      return;
++   }
++
++   pConfig->guidConfigBitstreamEncryption = kNoEncrypt;
++   pConfig->guidConfigMBcontrolEncryption = kNoEncrypt;
++   pConfig->guidConfigResidDiffEncryption = kNoEncrypt;
++   if (entry->kind == VIDEO_CODEC_H264) {
++      /* Index 0: short slice control (preferred by FFmpeg d3d11va); Index 1: long slice control. */
++      pConfig->ConfigBitstreamRaw = (Index == 0) ? 2 : 1;
++      pConfig->ConfigMinRenderTargetBuffCount = 16;
++   } else {
++      pConfig->ConfigBitstreamRaw = 1;
++      pConfig->ConfigMinRenderTargetBuffCount = 6;
++   }
++   pConfig->ConfigMBcontrolRasterOrder = 0;
++   pConfig->ConfigResidDiffHost = 0;
++   pConfig->ConfigSpatialResid8 = 0;
++   pConfig->ConfigResid8Subtraction = 0;
++   pConfig->ConfigSpatialHost8or9Clipping = 0;
++   pConfig->ConfigSpatialResidInterleaved = 0;
++   pConfig->ConfigIntraResidUnsigned = 0;
++   pConfig->ConfigResidDiffAccelerator = 0;
++   pConfig->ConfigHostInverseScan = 0;
++   pConfig->ConfigSpecificIDCT = 0;
++   pConfig->Config4GroupedCoefs = 0;
++   pConfig->ConfigDecoderSpecific = 0;
++}
++
++static void APIENTRY
++GetVideoDecoderBufferTypeCount(D3D10DDI_HDEVICE hDevice,
++                               const D3D11_1DDI_VIDEO_DECODER_DESC *pDecodeDesc,
++                               UINT *pBufferTypeCount)
++{
++   LOG_ENTRYPOINT();
++   Device *pDevice = CastDevice(hDevice);
++   if (!pBufferTypeCount) {
++      SetError(hDevice, E_INVALIDARG);
++      return;
++   }
++   *pBufferTypeCount = 0;
++   const VideoProfileEntry *entry = NULL;
++   if (!ValidateDecoderDesc(pDevice, pDecodeDesc, &entry)) {
++      SetError(hDevice, E_INVALIDARG);
++      return;
++   }
++   /* PicParams, IQMatrix (H.264/MPEG-2), SliceControl, Bitstream */
++   *pBufferTypeCount = (entry->kind == VIDEO_CODEC_VC1) ? 3 : 4;
++}
++
++static void APIENTRY
++GetVideoDecoderBufferInfo(D3D10DDI_HDEVICE hDevice,
++                          const D3D11_1DDI_VIDEO_DECODER_DESC *pDecodeDesc,
++                          UINT Index,
++                          D3D11_1DDI_VIDEO_DECODER_BUFFER_INFO *pInfo)
++{
++   LOG_ENTRYPOINT();
++   Device *pDevice = CastDevice(hDevice);
++   if (!pInfo) {
++      SetError(hDevice, E_INVALIDARG);
++      return;
++   }
++   memset(pInfo, 0, sizeof(*pInfo));
++   const VideoProfileEntry *entry = NULL;
++   if (!ValidateDecoderDesc(pDevice, pDecodeDesc, &entry)) {
++      SetError(hDevice, E_INVALIDARG);
++      return;
++   }
++
++   if (entry->kind == VIDEO_CODEC_VC1) {
++      switch (Index) {
++      case 0:
++         pInfo->Type = D3D11_1DDI_VIDEO_DECODER_BUFFER_PICTURE_PARAMETERS;
++         pInfo->Size = VIDEO_DECODER_PIC_PARAM_BUF_SIZE;
++         pInfo->Usage = D3D10_DDI_USAGE_STAGING;
++         return;
++      case 1:
++         pInfo->Type = D3D11_1DDI_VIDEO_DECODER_BUFFER_SLICE_CONTROL;
++         pInfo->Size = VIDEO_DECODER_SLICE_CTRL_BUF_SIZE;
++         pInfo->Usage = D3D10_DDI_USAGE_STAGING;
++         return;
++      case 2:
++         pInfo->Type = D3D11_1DDI_VIDEO_DECODER_BUFFER_BITSTREAM;
++         pInfo->Size = VIDEO_DECODER_BITSTREAM_BUF_SIZE;
++         pInfo->Usage = D3D10_DDI_USAGE_STAGING;
++         return;
++      default:
++         SetError(hDevice, E_INVALIDARG);
++         return;
++      }
++   }
++
++   switch (Index) {
++   case 0:
++      pInfo->Type = D3D11_1DDI_VIDEO_DECODER_BUFFER_PICTURE_PARAMETERS;
++      pInfo->Size = VIDEO_DECODER_PIC_PARAM_BUF_SIZE;
++      pInfo->Usage = D3D10_DDI_USAGE_STAGING;
++      break;
++   case 1:
++      pInfo->Type = D3D11_1DDI_VIDEO_DECODER_BUFFER_INVERSE_QUANTIZATION_MATRIX;
++      pInfo->Size = VIDEO_DECODER_QMATRIX_BUF_SIZE;
++      pInfo->Usage = D3D10_DDI_USAGE_STAGING;
++      break;
++   case 2:
++      pInfo->Type = D3D11_1DDI_VIDEO_DECODER_BUFFER_SLICE_CONTROL;
++      pInfo->Size = VIDEO_DECODER_SLICE_CTRL_BUF_SIZE;
++      pInfo->Usage = D3D10_DDI_USAGE_STAGING;
++      break;
++   case 3:
++      pInfo->Type = D3D11_1DDI_VIDEO_DECODER_BUFFER_BITSTREAM;
++      pInfo->Size = VIDEO_DECODER_BITSTREAM_BUF_SIZE;
++      pInfo->Usage = D3D10_DDI_USAGE_STAGING;
++      break;
++   default:
++      SetError(hDevice, E_INVALIDARG);
++      break;
++   }
++}
++
++static SIZE_T APIENTRY
++CalcPrivateVideoDecoderSize(D3D10DDI_HDEVICE hDevice,
++                            const D3D11_1DDIARG_CREATEVIDEODECODER *pDecodeDesc)
++{
++   LOG_ENTRYPOINT();
++   (void)hDevice;
++   (void)pDecodeDesc;
++   return sizeof(VideoDecoder);
++}
++
++static HRESULT APIENTRY
++CreateVideoDecoder(D3D10DDI_HDEVICE hDevice,
++                   const D3D11_1DDIARG_CREATEVIDEODECODER *pDecodeDesc,
++                   D3D11_1DDI_HDECODE hDecode,
++                   D3D11_1DDI_HRTDECODE hRTDecode)
++{
++   LOG_ENTRYPOINT();
++   (void)hRTDecode;
++   Device *pDevice = CastDevice(hDevice);
++   VideoDecoder *dec = CastVideoDecoder(hDecode);
++   if (!dec || !pDecodeDesc)
++      return E_INVALIDARG;
++
++   memset(dec, 0, sizeof(*dec));
++
++   const VideoProfileEntry *entry = NULL;
++   if (!ValidateDecoderDesc(pDevice, &pDecodeDesc->Desc, &entry))
++      return E_INVALIDARG;
++
++   struct pipe_video_codec templat;
++   memset(&templat, 0, sizeof(templat));
++   templat.profile = entry->pipe_profile;
++   templat.entrypoint = PIPE_VIDEO_ENTRYPOINT_BITSTREAM;
++   templat.width = pDecodeDesc->Desc.SampleWidth;
++   templat.height = pDecodeDesc->Desc.SampleHeight;
++   if (entry->kind == VIDEO_CODEC_H264) {
++      templat.level = 41;
++      templat.max_references = 16;
++   } else if (entry->kind == VIDEO_CODEC_MPEG2) {
++      templat.level = 8;
++      templat.max_references = 2;
++   } else {
++      templat.level = 4;
++      templat.max_references = 2;
++   }
++
++   OrderFinish(pDevice);
++   dec->codec = pDevice->pipe->create_video_codec(pDevice->pipe, &templat);
++   if (!dec->codec)
++      return E_OUTOFMEMORY;
++
++   dec->kind = entry->kind;
++   dec->pipe_profile = entry->pipe_profile;
++   dec->width = pDecodeDesc->Desc.SampleWidth;
++   dec->height = pDecodeDesc->Desc.SampleHeight;
++   dec->config_bitstream_raw = pDecodeDesc->Config.ConfigBitstreamRaw;
++   return S_OK;
++}
++
++static void APIENTRY
++DestroyVideoDecoder(D3D10DDI_HDEVICE hDevice, D3D11_1DDI_HDECODE hDecode)
++{
++   LOG_ENTRYPOINT();
++   Device *pDevice = CastDevice(hDevice);
++   VideoDecoder *dec = CastVideoDecoder(hDecode);
++   if (!dec)
++      return;
++
++   if (pDevice)
++      OrderFinish(pDevice);
++
++   for (unsigned i = 0; i < VIDEO_DECODER_MAX_SLOTS; ++i) {
++      if (dec->slot_buffers[i]) {
++         dec->slot_buffers[i]->destroy(dec->slot_buffers[i]);
++         dec->slot_buffers[i] = NULL;
++      }
++   }
++   if (dec->codec) {
++      dec->codec->destroy(dec->codec);
++      dec->codec = NULL;
++   }
++   free(dec->bitstream);
++   dec->bitstream = NULL;
++   dec->bitstream_size = 0;
++   dec->bitstream_cap = 0;
++   dec->current_view = NULL;
++   dec->frame_begun = false;
++}
++
++static SIZE_T APIENTRY
++CalcPrivateVideoDecoderOutputViewSize(D3D10DDI_HDEVICE hDevice,
++                                      const D3D11_1DDIARG_CREATEVIDEODECODEROUTPUTVIEW *pViewDesc)
++{
++   LOG_ENTRYPOINT();
++   (void)hDevice;
++   (void)pViewDesc;
++   return sizeof(VideoDecoderOutputView);
++}
++
++static HRESULT APIENTRY
++CreateVideoDecoderOutputView(D3D10DDI_HDEVICE hDevice,
++                             const D3D11_1DDIARG_CREATEVIDEODECODEROUTPUTVIEW *pViewDesc,
++                             D3D11_1DDI_HVIDEODECODEROUTPUTVIEW hView,
++                             D3D11_1DDI_HRTVIDEODECODEROUTPUTVIEW hRTView)
++{
++   LOG_ENTRYPOINT();
++   (void)hRTView;
++   Device *pDevice = CastDevice(hDevice);
++   VideoDecoderOutputView *view = CastVideoOutputView(hView);
++   if (!pDevice || !pViewDesc || !view)
++      return E_INVALIDARG;
++
++   memset(view, 0, sizeof(*view));
++
++   Resource *pRes = CastResource(pViewDesc->hDrvResource);
++   if (!pRes || !pRes->resource || pRes->Format != DXGI_FORMAT_NV12 || !pRes->chroma)
++      return E_INVALIDARG;
++   if (pViewDesc->FirstArraySlice >= pRes->resource->array_size ||
++       pViewDesc->MipSlice > pRes->resource->last_level)
++      return E_INVALIDARG;
++
++   view->resource = pRes;
++   view->array_slice = pViewDesc->FirstArraySlice;
++   view->mip_slice = pViewDesc->MipSlice;
++   view->profile = pViewDesc->DecodeProfile;
++   return S_OK;
++}
++
++static void APIENTRY
++DestroyVideoDecoderOutputView(D3D10DDI_HDEVICE hDevice,
++                              D3D11_1DDI_HVIDEODECODEROUTPUTVIEW hView)
++{
++   LOG_ENTRYPOINT();
++   (void)hDevice;
++   VideoDecoderOutputView *view = CastVideoOutputView(hView);
++   if (!view)
++      return;
++   memset(view, 0, sizeof(*view));
++}
++
++static struct pipe_video_buffer *
++EnsureSlotVideoBuffer(Device *pDevice, VideoDecoder *dec, UINT slot)
++{
++   if (slot >= VIDEO_DECODER_MAX_SLOTS)
++      return NULL;
++   if (dec->slot_buffers[slot])
++      return dec->slot_buffers[slot];
++
++   struct pipe_video_buffer tmpl;
++   memset(&tmpl, 0, sizeof(tmpl));
++   tmpl.buffer_format = PIPE_FORMAT_NV12;
++   tmpl.width = dec->width;
++   tmpl.height = dec->height;
++   tmpl.interlaced = false;
++
++   dec->slot_buffers[slot] = pDevice->pipe->create_video_buffer(pDevice->pipe, &tmpl);
++   return dec->slot_buffers[slot];
++}
++
++static bool
++AppendBitstream(VideoDecoder *dec, const uint8_t *data, size_t size)
++{
++   if (!size)
++      return true;
++   if (size > VIDEO_DECODER_MAX_FRAME_BITSTREAM ||
++       dec->bitstream_size > VIDEO_DECODER_MAX_FRAME_BITSTREAM - size)
++      return false;
++
++   size_t needed = dec->bitstream_size + size;
++   /* Reserve up to 128 bytes of zero-padding room so UVD padding never exceeds allocation. */
++   size_t alloc_need = align64(needed, 128);
++   if (alloc_need > dec->bitstream_cap) {
++      size_t new_cap = dec->bitstream_cap ? dec->bitstream_cap * 2 : 256 * 1024;
++      while (new_cap < alloc_need) {
++         if (new_cap > SIZE_MAX / 2) {
++            new_cap = alloc_need;
++            break;
++         }
++         new_cap *= 2;
++      }
++      uint8_t *grown = static_cast<uint8_t *>(realloc(dec->bitstream, new_cap));
++      if (!grown)
++         return false;
++      dec->bitstream = grown;
++      dec->bitstream_cap = new_cap;
++   }
++
++   memcpy(dec->bitstream + dec->bitstream_size, data, size);
++   dec->bitstream_size += size;
++   return true;
++}
++
++static HRESULT APIENTRY
++VideoDecoderBeginFrame(D3D10DDI_HDEVICE hDevice,
++                       D3D11_1DDI_HDECODE hDecode,
++                       const D3D11_1DDIARG_VIDEODECODERBEGINFRAME *pBeginFrame)
++{
++   LOG_ENTRYPOINT();
++   (void)hDevice;
++   VideoDecoder *dec = CastVideoDecoder(hDecode);
++   if (!dec || !dec->codec || !pBeginFrame)
++      return E_INVALIDARG;
++
++   VideoDecoderOutputView *view = CastVideoOutputView(pBeginFrame->hOutputView);
++   if (!view || !view->resource || !view->resource->resource || !view->resource->chroma)
++      return E_INVALIDARG;
++   if (view->array_slice >= VIDEO_DECODER_MAX_SLOTS)
++      return E_INVALIDARG;
++
++   dec->current_view = view;
++   dec->frame_begun = true;
++   dec->has_pic_params = false;
++   dec->has_qmatrix = false;
++   dec->slice_count = 0;
++   dec->bitstream_size = 0;
++   memset(&dec->pic_params, 0, sizeof(dec->pic_params));
++   memset(&dec->qmatrix, 0, sizeof(dec->qmatrix));
++   return S_OK;
++}
++
++static HRESULT APIENTRY
++VideoDecoderSubmitBuffers(D3D10DDI_HDEVICE hDevice,
++                          D3D11_1DDI_HDECODE hDecode,
++                          UINT BufferCount,
++                          const D3D11_1DDI_VIDEO_DECODER_BUFFER_DESC *pBufferDesc)
++{
++   LOG_ENTRYPOINT();
++   Device *pDevice = CastDevice(hDevice);
++   VideoDecoder *dec = CastVideoDecoder(hDecode);
++   if (!pDevice || !pDevice->pipe || !dec || !dec->codec || !dec->frame_begun)
++      return E_INVALIDARG;
++   if (!BufferCount || !pBufferDesc)
++      return E_INVALIDARG;
++
++   OrderFinish(pDevice);
++
++   for (UINT i = 0; i < BufferCount; ++i) {
++      const D3D11_1DDI_VIDEO_DECODER_BUFFER_DESC &desc = pBufferDesc[i];
++      if (!desc.DataSize)
++         continue;
++
++      Resource *pBufRes = CastResource(desc.hResource);
++      if (!pBufRes || !pBufRes->resource || !pBufRes->buffer)
++         return E_INVALIDARG;
++
++      const UINT buf_width = pBufRes->resource->width0;
++      if (desc.DataOffset > buf_width || desc.DataSize > buf_width - desc.DataOffset)
++         return E_INVALIDARG;
++
++      struct pipe_transfer *transfer = NULL;
++      const uint8_t *mapped = static_cast<const uint8_t *>(
++         pipe_buffer_map_range(pDevice->pipe, pBufRes->resource,
++                               desc.DataOffset, desc.DataSize,
++                               PIPE_MAP_READ, &transfer));
++      if (!mapped || !transfer)
++         return E_FAIL;
++
++      HRESULT hr = S_OK;
++      switch (desc.BufferType) {
++      case D3D11_1DDI_VIDEO_DECODER_BUFFER_PICTURE_PARAMETERS:
++         if (dec->kind == VIDEO_CODEC_H264) {
++            if (desc.DataSize < offsetof(DXVA_PicParams_H264, SliceGroupMap)) {
++               hr = E_INVALIDARG;
++            } else {
++               size_t copy_len = MIN2((size_t)desc.DataSize, sizeof(DXVA_PicParams_H264));
++               memset(&dec->pic_params.h264, 0, sizeof(dec->pic_params.h264));
++               memcpy(&dec->pic_params.h264, mapped, copy_len);
++               dec->has_pic_params = true;
++            }
++         } else {
++            if (desc.DataSize < sizeof(DXVA_PictureParameters)) {
++               hr = E_INVALIDARG;
++            } else {
++               memcpy(&dec->pic_params.mpeg_vc1, mapped, sizeof(DXVA_PictureParameters));
++               dec->has_pic_params = true;
++            }
++         }
++         break;
++
++      case D3D11_1DDI_VIDEO_DECODER_BUFFER_INVERSE_QUANTIZATION_MATRIX:
++         if (dec->kind == VIDEO_CODEC_H264) {
++            if (desc.DataSize < sizeof(DXVA_Qmatrix_H264)) {
++               hr = E_INVALIDARG;
++            } else {
++               memcpy(&dec->qmatrix.h264, mapped, sizeof(DXVA_Qmatrix_H264));
++               dec->has_qmatrix = true;
++            }
++         } else if (dec->kind == VIDEO_CODEC_MPEG2) {
++            if (desc.DataSize < sizeof(DXVA_QmatrixData)) {
++               hr = E_INVALIDARG;
++            } else {
++               memcpy(&dec->qmatrix.mpeg2, mapped, sizeof(DXVA_QmatrixData));
++               dec->has_qmatrix = true;
++            }
++         }
++         break;
++
++      case D3D11_1DDI_VIDEO_DECODER_BUFFER_SLICE_CONTROL: {
++         size_t entry_size = sizeof(DXVA_SliceInfo);
++         if (dec->kind == VIDEO_CODEC_H264) {
++            entry_size = (dec->config_bitstream_raw == 2)
++               ? sizeof(DXVA_Slice_H264_Short)
++               : sizeof(DXVA_Slice_H264_Long);
++         }
++         UINT add = (UINT)(desc.DataSize / entry_size);
++         if (add > UINT_MAX - dec->slice_count)
++            dec->slice_count = UINT_MAX;
++         else
++            dec->slice_count += add;
++         break;
++      }
++
++      case D3D11_1DDI_VIDEO_DECODER_BUFFER_BITSTREAM:
++         if (!AppendBitstream(dec, mapped, desc.DataSize))
++            hr = E_OUTOFMEMORY;
++         break;
++
++      default:
++         break;
++      }
++
++      pipe_buffer_unmap(pDevice->pipe, transfer);
++      if (FAILED(hr))
++         return hr;
++   }
++
++   return S_OK;
++}
++
++static unsigned
++PadBitstreamTo128(VideoDecoder *dec)
++{
++   size_t aligned = align64(dec->bitstream_size, 128);
++   if (aligned > dec->bitstream_cap)
++      aligned = dec->bitstream_size;
++   if (aligned > dec->bitstream_size)
++      memset(dec->bitstream + dec->bitstream_size, 0, aligned - dec->bitstream_size);
++   return (unsigned)aligned;
++}
++
++static bool
++DecodeH264Frame(Device *pDevice, VideoDecoder *dec, struct pipe_video_buffer *target)
++{
++   const DXVA_PicParams_H264 *pp = &dec->pic_params.h264;
++   const uint16_t bf = pp->wBitFields;
++
++   struct pipe_h264_sps sps;
++   struct pipe_h264_pps pps;
++   struct pipe_h264_picture_desc pic;
++   memset(&sps, 0, sizeof(sps));
++   memset(&pps, 0, sizeof(pps));
++   memset(&pic, 0, sizeof(pic));
++
++   /* Extract wBitFields using explicit shifts (identical to dxva2_h264.c). */
++   const uint8_t field_pic_flag              = (bf >>  0) & 1;
++   const uint8_t mbaff_frame_flag            = (bf >>  1) & 1;
++   const uint8_t residual_colour_transform   = (bf >>  2) & 1;
++   const uint8_t chroma_format_idc           = (bf >>  4) & 3;
++   const uint8_t ref_pic_flag                = (bf >>  6) & 1;
++   const uint8_t constrained_intra_pred      = (bf >>  7) & 1;
++   const uint8_t weighted_pred_flag          = (bf >>  8) & 1;
++   const uint8_t weighted_bipred_idc         = (bf >>  9) & 3;
++   const uint8_t frame_mbs_only_flag         = (bf >> 12) & 1;
++   const uint8_t transform_8x8_mode_flag     = (bf >> 13) & 1;
++   const uint8_t min_luma_bipred_8x8         = (bf >> 14) & 1;
++
++   sps.level_idc = 41;
++   sps.chroma_format_idc = chroma_format_idc ? chroma_format_idc : 1;
++   sps.separate_colour_plane_flag = residual_colour_transform;
++   sps.bit_depth_luma_minus8 = pp->bit_depth_luma_minus8;
++   sps.bit_depth_chroma_minus8 = pp->bit_depth_chroma_minus8;
++   sps.log2_max_frame_num_minus4 = pp->log2_max_frame_num_minus4;
++   sps.pic_order_cnt_type = pp->pic_order_cnt_type;
++   sps.log2_max_pic_order_cnt_lsb_minus4 = pp->log2_max_pic_order_cnt_lsb_minus4;
++   sps.delta_pic_order_always_zero_flag = pp->delta_pic_order_always_zero_flag;
++   sps.max_num_ref_frames = pp->num_ref_frames;
++   sps.frame_mbs_only_flag = frame_mbs_only_flag;
++   sps.mb_adaptive_frame_field_flag = mbaff_frame_flag;
++   sps.direct_8x8_inference_flag = pp->direct_8x8_inference_flag;
++   sps.MinLumaBiPredSize8x8 = min_luma_bipred_8x8;
++   sps.pic_width_in_mbs_minus1 = pp->wFrameWidthInMbsMinus1;
++   sps.pic_height_in_mbs_minus1 = pp->wFrameHeightInMbsMinus1;
++
++   pps.sps = &sps;
++   pps.entropy_coding_mode_flag = pp->entropy_coding_mode_flag;
++   pps.bottom_field_pic_order_in_frame_present_flag = pp->pic_order_present_flag;
++   pps.num_slice_groups_minus1 = pp->num_slice_groups_minus1;
++   pps.slice_group_map_type = pp->slice_group_map_type;
++   pps.slice_group_change_rate_minus1 = (uint8_t)pp->slice_group_change_rate_minus1;
++   pps.num_ref_idx_l0_default_active_minus1 = pp->num_ref_idx_l0_active_minus1;
++   pps.num_ref_idx_l1_default_active_minus1 = pp->num_ref_idx_l1_active_minus1;
++   pps.weighted_pred_flag = weighted_pred_flag;
++   pps.weighted_bipred_idc = weighted_bipred_idc;
++   pps.pic_init_qp_minus26 = pp->pic_init_qp_minus26;
++   pps.pic_init_qs_minus26 = pp->pic_init_qs_minus26;
++   pps.chroma_qp_index_offset = pp->chroma_qp_index_offset;
++   pps.second_chroma_qp_index_offset = pp->second_chroma_qp_index_offset;
++   pps.deblocking_filter_control_present_flag = pp->deblocking_filter_control_present_flag;
++   pps.constrained_intra_pred_flag = constrained_intra_pred;
++   pps.redundant_pic_cnt_present_flag = pp->redundant_pic_cnt_present_flag;
++   pps.transform_8x8_mode_flag = transform_8x8_mode_flag;
++
++   if (dec->has_qmatrix) {
++      memcpy(pps.ScalingList4x4, dec->qmatrix.h264.bScalingLists4x4, 6 * 16);
++      memcpy(pps.ScalingList8x8, dec->qmatrix.h264.bScalingLists8x8, 2 * 64);
++   } else {
++      memset(pps.ScalingList4x4, 16, sizeof(pps.ScalingList4x4));
++      memset(pps.ScalingList8x8, 16, sizeof(pps.ScalingList8x8));
++   }
++
++   pic.base.profile = dec->pipe_profile;
++   pic.base.entry_point = PIPE_VIDEO_ENTRYPOINT_BITSTREAM;
++   pic.pps = &pps;
++   pic.frame_num = pp->frame_num;
++   pic.field_pic_flag = field_pic_flag;
++   pic.bottom_field_flag = field_pic_flag && ((pp->CurrPic.bPicEntry >> 7) & 1);
++   pic.num_ref_idx_l0_active_minus1 = pp->num_ref_idx_l0_active_minus1;
++   pic.num_ref_idx_l1_active_minus1 = pp->num_ref_idx_l1_active_minus1;
++   pic.slice_count = dec->slice_count ? dec->slice_count : 1;
++   pic.field_order_cnt[0] = pp->CurrFieldOrderCnt[0];
++   pic.field_order_cnt[1] = pp->CurrFieldOrderCnt[1];
++   pic.is_reference = (ref_pic_flag != 0);
++   pic.num_ref_frames = pp->num_ref_frames;
++
++   for (unsigned i = 0; i < 16; ++i) {
++      uint8_t entry = pp->RefFrameList[i].bPicEntry;
++      if (entry == 0xff) {
++         pic.ref[i] = NULL;
++         pic.frame_num_list[i] = 0;
++         pic.field_order_cnt_list[i][0] = 0;
++         pic.field_order_cnt_list[i][1] = 0;
++         continue;
++      }
++
++      UINT idx = entry & 0x7fu;
++      bool long_term = ((entry >> 7) & 1) != 0;
++      bool top_ref = ((pp->UsedForReferenceFlags >> (2 * i + 0)) & 1) != 0;
++      bool bot_ref = ((pp->UsedForReferenceFlags >> (2 * i + 1)) & 1) != 0;
++
++      pic.ref[i] = (idx < VIDEO_DECODER_MAX_SLOTS) ? dec->slot_buffers[idx] : NULL;
++      pic.frame_num_list[i] = pp->FrameNumList[i];
++      pic.is_long_term[i] = long_term;
++      pic.top_is_reference[i] = top_ref;
++      pic.bottom_is_reference[i] = bot_ref;
++      pic.is_non_existing[i] = ((pp->NonExistingFrameFlags >> i) & 1) != 0;
++      pic.field_order_cnt_list[i][0] = top_ref ? (uint32_t)pp->FieldOrderCntList[i][0] : (uint32_t)INT_MAX;
++      pic.field_order_cnt_list[i][1] = bot_ref ? (uint32_t)pp->FieldOrderCntList[i][1] : (uint32_t)INT_MAX;
++   }
++
++   struct pipe_fence_handle *fence = NULL;
++   pic.base.out_fence = &fence;
++
++   const void *bs_buf = dec->bitstream;
++   unsigned bs_len = PadBitstreamTo128(dec);
++
++   dec->codec->begin_frame(dec->codec, target, &pic.base);
++   dec->codec->decode_bitstream(dec->codec, target, &pic.base, 1, &bs_buf, &bs_len);
++   int ret = dec->codec->end_frame(dec->codec, target, &pic.base);
++   dec->codec->flush(dec->codec);
++
++   if (fence) {
++      if (dec->codec->fence_wait)
++         dec->codec->fence_wait(dec->codec, fence, OS_TIMEOUT_INFINITE);
++      pDevice->screen->fence_reference(pDevice->screen, &fence, NULL);
++   }
++   return ret == 0;
++}
++
++static bool
++DecodeMpeg2Frame(Device *pDevice, VideoDecoder *dec, struct pipe_video_buffer *target)
++{
++   const DXVA_PictureParameters *pp = &dec->pic_params.mpeg_vc1;
++   struct pipe_mpeg12_picture_desc pic;
++   uint8_t intra_matrix[64];
++   uint8_t non_intra_matrix[64];
++   memset(&pic, 0, sizeof(pic));
++
++   pic.base.profile = dec->pipe_profile;
++   pic.base.entry_point = PIPE_VIDEO_ENTRYPOINT_BITSTREAM;
++
++   if (pp->bPicIntra)
++      pic.picture_coding_type = 1; /* I */
++   else if (pp->bPicBackwardPrediction)
++      pic.picture_coding_type = 3; /* B */
++   else
++      pic.picture_coding_type = 2; /* P */
++
++   pic.f_code[0][0] = ((pp->wBitstreamFcodes >> 12) & 0xf) ? (((pp->wBitstreamFcodes >> 12) & 0xf) - 1) : 0;
++   pic.f_code[0][1] = ((pp->wBitstreamFcodes >>  8) & 0xf) ? (((pp->wBitstreamFcodes >>  8) & 0xf) - 1) : 0;
++   pic.f_code[1][0] = ((pp->wBitstreamFcodes >>  4) & 0xf) ? (((pp->wBitstreamFcodes >>  4) & 0xf) - 1) : 0;
++   pic.f_code[1][1] = ((pp->wBitstreamFcodes >>  0) & 0xf) ? (((pp->wBitstreamFcodes >>  0) & 0xf) - 1) : 0;
++
++   const uint16_t pce = pp->wBitstreamPCEelements;
++   pic.intra_dc_precision         = (pce >> 14) & 3;
++   pic.picture_structure          = (pce >> 12) & 3;
++   pic.top_field_first            = (pce >> 11) & 1;
++   pic.frame_pred_frame_dct       = (pce >> 10) & 1;
++   pic.concealment_motion_vectors = (pce >>  9) & 1;
++   pic.q_scale_type               = (pce >>  8) & 1;
++   pic.intra_vlc_format           = (pce >>  7) & 1;
++   pic.alternate_scan             = (pce >>  6) & 1;
++   pic.num_slices                 = dec->slice_count ? dec->slice_count : 1;
++
++   if (pp->wForwardRefPictureIndex < VIDEO_DECODER_MAX_SLOTS)
++      pic.ref[0] = dec->slot_buffers[pp->wForwardRefPictureIndex];
++   if (pp->wBackwardRefPictureIndex < VIDEO_DECODER_MAX_SLOTS)
++      pic.ref[1] = dec->slot_buffers[pp->wBackwardRefPictureIndex];
++
++   if (dec->has_qmatrix) {
++      const int *zscan = pic.alternate_scan ? vl_zscan_alternate : vl_zscan_normal;
++      for (unsigned i = 0; i < 64; ++i) {
++         intra_matrix[zscan[i]] = (uint8_t)dec->qmatrix.mpeg2.Qmatrix[0][i];
++         non_intra_matrix[zscan[i]] = (uint8_t)dec->qmatrix.mpeg2.Qmatrix[1][i];
++      }
++   } else {
++      static const uint8_t kDefaultIntra[64] = {
++          8, 16, 19, 22, 26, 27, 29, 34,
++         16, 16, 22, 24, 27, 29, 34, 37,
++         19, 22, 26, 27, 29, 34, 34, 38,
++         22, 22, 26, 27, 29, 34, 37, 40,
++         22, 26, 27, 29, 32, 35, 40, 48,
++         26, 27, 29, 32, 35, 40, 48, 58,
++         26, 27, 29, 34, 38, 46, 56, 69,
++         27, 29, 35, 38, 46, 56, 69, 83
++      };
++      memcpy(intra_matrix, kDefaultIntra, 64);
++      memset(non_intra_matrix, 16, 64);
++   }
++   pic.intra_matrix = intra_matrix;
++   pic.non_intra_matrix = non_intra_matrix;
++
++   struct pipe_fence_handle *fence = NULL;
++   pic.base.out_fence = &fence;
++
++   const void *bs_buf = dec->bitstream;
++   unsigned bs_len = PadBitstreamTo128(dec);
++
++   dec->codec->begin_frame(dec->codec, target, &pic.base);
++   dec->codec->decode_bitstream(dec->codec, target, &pic.base, 1, &bs_buf, &bs_len);
++   int ret = dec->codec->end_frame(dec->codec, target, &pic.base);
++   dec->codec->flush(dec->codec);
++
++   if (fence) {
++      if (dec->codec->fence_wait)
++         dec->codec->fence_wait(dec->codec, fence, OS_TIMEOUT_INFINITE);
++      pDevice->screen->fence_reference(pDevice->screen, &fence, NULL);
++   }
++   return ret == 0;
++}
++
++static bool
++DecodeVc1Frame(Device *pDevice, VideoDecoder *dec, struct pipe_video_buffer *target)
++{
++   const DXVA_PictureParameters *pp = &dec->pic_params.mpeg_vc1;
++   struct pipe_vc1_picture_desc pic;
++   memset(&pic, 0, sizeof(pic));
++
++   pic.base.profile = ((pp->bBidirectionalAveragingMode >> 3) & 1)
++      ? PIPE_VIDEO_PROFILE_VC1_ADVANCED
++      : PIPE_VIDEO_PROFILE_VC1_MAIN;
++   pic.base.entry_point = PIPE_VIDEO_ENTRYPOINT_BITSTREAM;
++
++   pic.slice_count = dec->slice_count ? dec->slice_count : 1;
++   if (pp->bPicIntra)
++      pic.picture_type = 0; /* I */
++   else if (pp->bPicBackwardPrediction)
++      pic.picture_type = 2; /* B */
++   else
++      pic.picture_type = 1; /* P */
++
++   pic.is_first_field = !pp->bSecondField;
++   pic.panscan_flag   = (pp->bPicSpatialResid8 >> 7) & 1;
++   pic.refdist_flag   = (pp->bPicSpatialResid8 >> 6) & 1;
++   pic.loopfilter     = (pp->bPicSpatialResid8 >> 5) & 1;
++   pic.fastuvmc       = (pp->bPicSpatialResid8 >> 4) & 1;
++   pic.extended_mv    = (pp->bPicSpatialResid8 >> 3) & 1;
++   pic.dquant         = (pp->bPicSpatialResid8 >> 1) & 3;
++   pic.vstransform    = (pp->bPicSpatialResid8 >> 0) & 1;
++
++   pic.quantizer      = (pp->bPicOverflowBlocks >> 6) & 3;
++   pic.multires       = (pp->bPicOverflowBlocks >> 5) & 1;
++   pic.syncmarker     = (pp->bPicOverflowBlocks >> 4) & 1;
++   pic.rangered       = (pp->bPicOverflowBlocks >> 3) & 1;
++   pic.maxbframes     = (pp->bPicOverflowBlocks >> 0) & 7;
++
++   pic.overlap        = (pp->bPicDeblocked >> 6) & 1;
++
++   pic.postprocflag   = (pp->bPicDeblockConfined >> 7) & 1;
++   pic.pulldown       = (pp->bPicDeblockConfined >> 6) & 1;
++   pic.interlace      = (pp->bPicDeblockConfined >> 5) & 1;
++   pic.tfcntrflag     = (pp->bPicDeblockConfined >> 4) & 1;
++   pic.finterpflag    = (pp->bPicDeblockConfined >> 3) & 1;
++   pic.psf            = (pp->bPicDeblockConfined >> 1) & 1;
++   pic.extended_dmv   = (pp->bPicDeblockConfined >> 0) & 1;
++
++   pic.range_mapy_flag  = (pp->bPicOBMC >> 7) & 1;
++   pic.range_mapy       = (pp->bPicOBMC >> 4) & 7;
++   pic.range_mapuv_flag = (pp->bPicOBMC >> 3) & 1;
++   pic.range_mapuv      = (pp->bPicOBMC >> 0) & 7;
++   pic.pquant           = pp->bReservedBits;
++
++   if (pp->wForwardRefPictureIndex < VIDEO_DECODER_MAX_SLOTS)
++      pic.ref[0] = dec->slot_buffers[pp->wForwardRefPictureIndex];
++   if (pp->wBackwardRefPictureIndex < VIDEO_DECODER_MAX_SLOTS)
++      pic.ref[1] = dec->slot_buffers[pp->wBackwardRefPictureIndex];
++
++   struct pipe_fence_handle *fence = NULL;
++   pic.base.out_fence = &fence;
++
++   const void *bs_buf = dec->bitstream;
++   unsigned bs_len = PadBitstreamTo128(dec);
++
++   dec->codec->begin_frame(dec->codec, target, &pic.base);
++   dec->codec->decode_bitstream(dec->codec, target, &pic.base, 1, &bs_buf, &bs_len);
++   int ret = dec->codec->end_frame(dec->codec, target, &pic.base);
++   dec->codec->flush(dec->codec);
++
++   if (fence) {
++      if (dec->codec->fence_wait)
++         dec->codec->fence_wait(dec->codec, fence, OS_TIMEOUT_INFINITE);
++      pDevice->screen->fence_reference(pDevice->screen, &fence, NULL);
++   }
++   return ret == 0;
++}
++
++static void APIENTRY
++VideoDecoderEndFrame(D3D10DDI_HDEVICE hDevice, D3D11_1DDI_HDECODE hDecode)
++{
++   LOG_ENTRYPOINT();
++   Device *pDevice = CastDevice(hDevice);
++   VideoDecoder *dec = CastVideoDecoder(hDecode);
++   if (!pDevice || !pDevice->pipe || !dec || !dec->codec || !dec->frame_begun) {
++      SetError(hDevice, E_INVALIDARG);
++      return;
++   }
++
++   VideoDecoderOutputView *view = dec->current_view;
++   dec->frame_begun = false;
++   dec->current_view = NULL;
++
++   if (!view || !view->resource || !view->resource->resource || !view->resource->chroma ||
++       !dec->has_pic_params || !dec->bitstream || !dec->bitstream_size) {
++      SetError(hDevice, E_INVALIDARG);
++      return;
++   }
++
++   OrderFinish(pDevice);
++
++   struct pipe_video_buffer *target = EnsureSlotVideoBuffer(pDevice, dec, view->array_slice);
++   if (!target) {
++      SetError(hDevice, E_OUTOFMEMORY);
++      return;
++   }
++
++   bool ok = false;
++   switch (dec->kind) {
++   case VIDEO_CODEC_H264:
++      ok = DecodeH264Frame(pDevice, dec, target);
++      break;
++   case VIDEO_CODEC_MPEG2:
++      ok = DecodeMpeg2Frame(pDevice, dec, target);
++      break;
++   case VIDEO_CODEC_VC1:
++      ok = DecodeVc1Frame(pDevice, dec, target);
++      break;
++   default:
++      ok = false;
++      break;
++   }
++
++   if (!ok) {
++      SetError(hDevice, E_FAIL);
++      return;
++   }
++
++   /* Copy decoded NV12 Y & UV planes from UVD video buffer to caller's D3D11 Texture2D slice. */
++   struct pipe_resource *planes[VL_NUM_COMPONENTS] = {};
++   target->get_resources(target, planes);
++
++   Resource *dst = view->resource;
++   if (planes[0] && dst->resource) {
++      struct pipe_box box;
++      box.x = 0;
++      box.y = 0;
++      box.z = 0;
++      box.width = MIN2(planes[0]->width0, dst->resource->width0);
++      box.height = MIN2(planes[0]->height0, dst->resource->height0);
++      box.depth = 1;
++      if (box.width > 0 && box.height > 0) {
++         pDevice->pipe->resource_copy_region(pDevice->pipe,
++                                             dst->resource, view->mip_slice,
++                                             0, 0, view->array_slice,
++                                             planes[0], 0, &box);
++      }
++   }
++
++   if (planes[1] && dst->chroma) {
++      struct pipe_box box;
++      box.x = 0;
++      box.y = 0;
++      box.z = 0;
++      box.width = MIN2(planes[1]->width0, dst->chroma->width0);
++      box.height = MIN2(planes[1]->height0, dst->chroma->height0);
++      box.depth = 1;
++      if (box.width > 0 && box.height > 0) {
++         pDevice->pipe->resource_copy_region(pDevice->pipe,
++                                             dst->chroma, view->mip_slice,
++                                             0, 0, view->array_slice,
++                                             planes[1], 0, &box);
++      }
++   }
++}
++
++static HRESULT APIENTRY
++VideoDecoderExtension(D3D10DDI_HDEVICE hDevice,
++                      D3D11_1DDI_HDECODE hDecode,
++                      const D3D11_1DDIARG_VIDEODECODEREXTENSION *pExtension)
++{
++   (void)hDevice;
++   (void)hDecode;
++   (void)pExtension;
++   return E_NOTIMPL;
++}
++
++static HRESULT APIENTRY
++VideoDecoderGetHandle(D3D10DDI_HDEVICE hDevice,
++                      D3D11_1DDI_HDECODE hDecode,
++                      HANDLE *pHandle)
++{
++   (void)hDevice;
++   if (!pHandle)
++      return E_INVALIDARG;
++   *pHandle = hDecode.pDrvPrivate;
++   return S_OK;
++}
++
++HRESULT APIENTRY
++RetrieveSubObject11_1(D3D10DDI_HDEVICE hDevice,
++                      UINT32 SubObject,
++                      SIZE_T ParamSize,
++                      void *pParams,
++                      SIZE_T OutputParamSize,
++                      void *pOutputParamsBuffer)
++{
++   LOG_ENTRYPOINT();
++   (void)OutputParamSize;
++   (void)pOutputParamsBuffer;
++
++   Device *pDevice = CastDevice(hDevice);
++   if (!pDevice || !pParams)
++      return E_INVALIDARG;
++
++   if (SubObject != D3D11_1DDI_VIDEO_FUNCTIONS)
++      return E_NOINTERFACE;
++
++   if (ParamSize < sizeof(D3D11_1DDI_VIDEO_INPUT))
++      return E_INVALIDARG;
++
++   if (!VideoDecodeSupported(pDevice))
++      return E_NOINTERFACE;
++
++   D3D11_1DDI_VIDEO_INPUT *input = static_cast<D3D11_1DDI_VIDEO_INPUT *>(pParams);
++   if (!input->p11VideoDeviceFuncs)
++      return E_INVALIDARG;
++
++   D3D11_1DDI_VIDEODEVICEFUNCS *f = input->p11VideoDeviceFuncs;
++   memset(f, 0, sizeof(*f));
++   f->pfnGetVideoDecoderProfileCount = GetVideoDecoderProfileCount;
++   f->pfnGetVideoDecoderProfile = GetVideoDecoderProfile;
++   f->pfnCheckVideoDecoderFormat = CheckVideoDecoderFormat;
++   f->pfnGetVideoDecoderConfigCount = GetVideoDecoderConfigCount;
++   f->pfnGetVideoDecoderConfig = GetVideoDecoderConfig;
++   f->pfnGetVideoDecoderBufferTypeCount = GetVideoDecoderBufferTypeCount;
++   f->pfnGetVideoDecoderBufferInfo = GetVideoDecoderBufferInfo;
++   f->pfnCalcPrivateVideoDecoderSize = CalcPrivateVideoDecoderSize;
++   f->pfnCreateVideoDecoder = CreateVideoDecoder;
++   f->pfnDestroyVideoDecoder = DestroyVideoDecoder;
++   f->pfnVideoDecoderExtension = VideoDecoderExtension;
++   f->pfnVideoDecoderBeginFrame = VideoDecoderBeginFrame;
++   f->pfnVideoDecoderEndFrame = VideoDecoderEndFrame;
++   f->pfnVideoDecoderSubmitBuffers = VideoDecoderSubmitBuffers;
++   f->pfnCalcPrivateVideoDecoderOutputViewSize = CalcPrivateVideoDecoderOutputViewSize;
++   f->pfnCreateVideoDecoderOutputView = CreateVideoDecoderOutputView;
++   f->pfnDestroyVideoDecoderOutputView = DestroyVideoDecoderOutputView;
++   f->pfnVideoDecoderGetHandle = VideoDecoderGetHandle;
++   return S_OK;
++}
+diff --git a/src/gallium/frontends/d3d10umd/VideoDecode.h b/src/gallium/frontends/d3d10umd/VideoDecode.h
+new file mode 100644
+index 0000000..8a4b8f0
+--- /dev/null
++++ b/src/gallium/frontends/d3d10umd/VideoDecode.h
+@@ -0,0 +1,23 @@
++/*
++ * PROJECT:     LiberNT Direct3D 11 Gallium UMD (r600 UVD hardware video decoding)
++ * LICENSE:     MIT
++ * PURPOSE:     D3D11.1 Video Decoder DDI bridged to Gallium pipe_video_codec
++ * COPYRIGHT:   Copyright 2026 LiberNT Contributors
++ */
++
++#pragma once
++
++#include "DriverIncludes.h"
++
++struct Device;
++
++bool
++VideoDecodeSupported(Device *pDevice);
++
++HRESULT APIENTRY
++RetrieveSubObject11_1(D3D10DDI_HDEVICE hDevice,
++                      UINT32 SubObject,
++                      SIZE_T ParamSize,
++                      void *pParams,
++                      SIZE_T OutputParamSize,
++                      void *pOutputParamsBuffer);
+diff --git a/src/gallium/targets/d3d10umd/d3d10_r600.c b/src/gallium/targets/d3d10umd/d3d10_r600.c
+new file mode 100644
+index 0000000..02a48cf
+--- /dev/null
++++ b/src/gallium/targets/d3d10umd/d3d10_r600.c
+@@ -0,0 +1,220 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ * Direct3D 10/11 Gallium UMD target backed by Mesa r600 over LiberNT radeonkmt.
++ */
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <string.h>
++
++#include <windows.h>
++#include "winddk_compat.h"
++#include <d3dkmthk.h>
++
++#include "pipe/p_defines.h"
++#include "pipe/p_screen.h"
++#include "target-helpers/inline_debug_helper.h"
++#include "r600_d3dkmt_public.h"
++#include "Resource.h"
++
++static bool
++d3d10_r600_resolve_hardware_luid(D3DKMT_HANDLE hAdapter, uint64_t *luid_out)
++{
++   D3DKMT_ADAPTERTYPE adapter_type;
++   D3DKMT_QUERYADAPTERINFO query;
++   GUID target_guid;
++   D3DKMT_ENUMADAPTERS2 enum_adapters;
++   D3DKMT_ADAPTERINFO infos[16];
++
++   *luid_out = 0;
++   if (!hAdapter)
++      return false;
++
++   memset(&adapter_type, 0, sizeof(adapter_type));
++   memset(&query, 0, sizeof(query));
++   query.hAdapter = hAdapter;
++   query.Type = KMTQAITYPE_ADAPTERTYPE;
++   query.pPrivateDriverData = &adapter_type;
++   query.PrivateDriverDataSize = sizeof(adapter_type);
++   if (D3DKMTQueryAdapterInfo(&query) < 0 ||
++       adapter_type.SoftwareDevice || !adapter_type.RenderSupported)
++      return false;
++
++   memset(&target_guid, 0, sizeof(target_guid));
++   query.Type = KMTQAITYPE_ADAPTERGUID;
++   query.pPrivateDriverData = &target_guid;
++   query.PrivateDriverDataSize = sizeof(target_guid);
++   if (D3DKMTQueryAdapterInfo(&query) < 0)
++      return true;
++
++   memset(&enum_adapters, 0, sizeof(enum_adapters));
++   memset(infos, 0, sizeof(infos));
++   enum_adapters.NumAdapters = sizeof(infos) / sizeof(infos[0]);
++   enum_adapters.pAdapters = infos;
++   if (D3DKMTEnumAdapters2(&enum_adapters) >= 0) {
++      for (ULONG i = 0; i < enum_adapters.NumAdapters && i < sizeof(infos) / sizeof(infos[0]); ++i) {
++         GUID guid;
++         memset(&guid, 0, sizeof(guid));
++         query.hAdapter = infos[i].hAdapter;
++         query.Type = KMTQAITYPE_ADAPTERGUID;
++         query.pPrivateDriverData = &guid;
++         query.PrivateDriverDataSize = sizeof(guid);
++         if (*luid_out == 0 &&
++             D3DKMTQueryAdapterInfo(&query) >= 0 &&
++             memcmp(&guid, &target_guid, sizeof(guid)) == 0) {
++            memcpy(luid_out, &infos[i].AdapterLuid, sizeof(*luid_out));
++         }
++         D3DKMT_CLOSEADAPTER close_arg = { infos[i].hAdapter };
++         (void)D3DKMTCloseAdapter(&close_arg);
++      }
++   }
++
++   return true;
++}
++
++struct pipe_screen *
++d3d10_create_screen(void *adapter, void *device, const void *callbacks);
++
++UINT
++d3d10_get_pipeline_support_caps(void);
++
++struct pipe_resource *
++d3d10_create_resource(struct pipe_screen *screen,
++                      const struct pipe_resource *templ,
++                      const D3D10GalliumResourceDesc *desc,
++                      void *runtime_resource, D3DKMT_HANDLE *allocation);
++
++bool
++d3d10_get_open_resource_desc(
++   const D3D10DDIARG_OPENRESOURCE *open_resource,
++   D3D10GalliumResourceDesc *desc);
++
++struct pipe_resource *
++d3d10_open_resource(struct pipe_screen *screen,
++                    const struct pipe_resource *templ,
++                    const D3D10DDIARG_OPENRESOURCE *open_resource,
++                    void *runtime_resource,
++                    D3DKMT_HANDLE *allocation);
++
++void *
++d3d10_get_present_context(struct pipe_screen *screen);
++
++void
++d3d10_finish_present(struct pipe_context *pipe);
++
++bool
++d3d10_rotate_resource_identities(struct pipe_context *pipe,
++                                 struct pipe_resource *const *resources,
++                                 void *const *runtime_resources,
++                                 unsigned count);
++
++void
++d3d10_destroy_resource(struct pipe_context *pipe,
++                       struct pipe_resource *resource);
++
++struct pipe_screen *
++d3d10_create_screen(void *adapter, void *device, const void *callbacks)
++{
++   struct pipe_screen *screen;
++   D3DKMT_HANDLE hAdapter = (D3DKMT_HANDLE)(ULONG_PTR)adapter;
++   uint64_t luid64 = 0;
++
++   (void)device;
++   (void)callbacks;
++
++   if (hAdapter && !d3d10_r600_resolve_hardware_luid(hAdapter, &luid64))
++      return NULL;
++
++   screen = r600_d3dkmt_screen_create_luid(luid64);
++   if (!screen)
++      return NULL;
++   return debug_screen_wrap(screen);
++}
++
++UINT
++d3d10_get_pipeline_support_caps(void)
++{
++#ifdef HAVE_VKD3D_SHADER
++   return D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_10_0) |
++          D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_10_1) |
++          D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_11_0);
++#else
++   return D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_10_0);
++#endif
++}
++
++void *
++d3d10_get_present_context(struct pipe_screen *screen)
++{
++   (void)screen;
++   return NULL;
++}
++
++void
++d3d10_finish_present(struct pipe_context *pipe)
++{
++   (void)pipe;
++}
++
++bool
++d3d10_rotate_resource_identities(struct pipe_context *pipe,
++                                 struct pipe_resource *const *resources,
++                                 void *const *runtime_resources,
++                                 unsigned count)
++{
++   (void)pipe;
++   (void)resources;
++   (void)runtime_resources;
++   (void)count;
++   return false;
++}
++
++struct pipe_resource *
++d3d10_create_resource(struct pipe_screen *screen,
++                      const struct pipe_resource *templ,
++                      const D3D10GalliumResourceDesc *desc,
++                      void *runtime_resource, D3DKMT_HANDLE *allocation)
++{
++   struct pipe_resource local = *templ;
++
++   (void)desc;
++   (void)runtime_resource;
++   if (allocation)
++      *allocation = 0;
++   local.bind &= ~(PIPE_BIND_DISPLAY_TARGET | PIPE_BIND_SCANOUT | PIPE_BIND_SHARED);
++   return screen->resource_create(screen, &local);
++}
++
++bool
++d3d10_get_open_resource_desc(
++   const D3D10DDIARG_OPENRESOURCE *open_resource,
++   D3D10GalliumResourceDesc *desc)
++{
++   (void)open_resource;
++   (void)desc;
++   return false;
++}
++
++struct pipe_resource *
++d3d10_open_resource(struct pipe_screen *screen,
++                    const struct pipe_resource *templ,
++                    const D3D10DDIARG_OPENRESOURCE *open_resource,
++                    void *runtime_resource,
++                    D3DKMT_HANDLE *allocation)
++{
++   (void)screen;
++   (void)templ;
++   (void)open_resource;
++   (void)runtime_resource;
++   if (allocation)
++      *allocation = 0;
++   return NULL;
++}
++
++void
++d3d10_destroy_resource(struct pipe_context *pipe,
++                       struct pipe_resource *resource)
++{
++   (void)pipe;
++   (void)resource;
++}
+diff --git a/src/gallium/targets/d3d10umd/d3d10r600.def b/src/gallium/targets/d3d10umd/d3d10r600.def
+new file mode 100644
+index 0000000..18a3d16
+--- /dev/null
++++ b/src/gallium/targets/d3d10umd/d3d10r600.def
+@@ -0,0 +1,5 @@
++; SPDX-License-Identifier: GPL-3.0-or-later
++
++EXPORTS
++OpenAdapter10
++OpenAdapter10_2
+diff --git a/src/gallium/targets/wgl/wgl.c b/src/gallium/targets/wgl/wgl.c
+index ae9245b..b297a4e 100644
+--- a/src/gallium/targets/wgl/wgl.c
++++ b/src/gallium/targets/wgl/wgl.c
+@@ -89,6 +89,9 @@
+ #ifdef GALLIUM_CROCUS
+ #include "crocus/d3dkmt/crocus_d3dkmt_public.h"
+ #endif
++#ifdef GALLIUM_R600
++#include "radeon/drm/r600_d3dkmt_public.h"
++#endif
+ 
+ static struct stw_winsys stw_winsys;
+ 
+@@ -110,6 +113,9 @@ static bool use_v3d = false;
+ #ifdef GALLIUM_CROCUS
+ static bool use_crocus = false;
+ #endif
++#ifdef GALLIUM_R600
++static bool use_r600 = false;
++#endif
+ 
+ static const char *created_driver_name = NULL;
+ 
+@@ -311,6 +317,13 @@ wgl_screen_create_by_name(HDC hDC, const char* driver, struct sw_winsys *winsys)
+          use_crocus = true;
+    }
+ #endif
++#ifdef GALLIUM_R600
++   if (strcmp(driver, "r600") == 0) {
++      screen = r600_d3dkmt_screen_create();
++      if (screen)
++         use_r600 = true;
++   }
++#endif
+ #ifdef GALLIUM_SOFTPIPE
+    if (strcmp(driver, "softpipe") == 0) {
+       screen = softpipe_create_screen(winsys);
+@@ -341,6 +354,9 @@ wgl_screen_create(HDC hDC)
+ #ifdef GALLIUM_CROCUS
+       sw_only ? "" : "crocus",
+ #endif
++#ifdef GALLIUM_R600
++      sw_only ? "" : "r600",
++#endif
+ #ifdef GALLIUM_D3D12
+       sw_only ? "" : "d3d12",
+ #endif
+@@ -373,6 +389,10 @@ wgl_screen_create(HDC hDC)
+          if (use_crocus)
+             winsys->destroy(winsys);
+ #endif
++#ifdef GALLIUM_R600
++         if (use_r600)
++            winsys->destroy(winsys);
++#endif
+ #ifdef GALLIUM_V3D
+          if (use_v3d) {
+             winsys->destroy(winsys);
+@@ -454,6 +474,12 @@ wgl_present(struct pipe_screen *screen,
+       return;
+    }
+ #endif
++#ifdef GALLIUM_R600
++   if (use_r600) {
++      r600_d3dkmt_present(ctx, res, hDC);
++      return;
++   }
++#endif
+ 
+ #ifdef GALLIUM_SOFTPIPE
+    winsys = softpipe_screen(screen)->winsys,
+diff --git a/src/gallium/winsys/radeon/drm/r600_d3dkmt.c b/src/gallium/winsys/radeon/drm/r600_d3dkmt.c
+new file mode 100644
+index 0000000..bfcb53e
+--- /dev/null
++++ b/src/gallium/winsys/radeon/drm/r600_d3dkmt.c
+@@ -0,0 +1,135 @@
++/*
++ * PROJECT:     LiberNT Mesa r600 WGL/D3D10 winsys bridge
++ * LICENSE:     MIT
++ * PURPOSE:     Create Mesa r600 pipe_screen over radeonkmt D3DKMT transport and present to Win32 HDC
++ * COPYRIGHT:   Copyright 2026 LiberNT Contributors
++ */
++
++#include <limits.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <windows.h>
++
++#include <radeonkmt.h>
++
++#include "pipe/p_context.h"
++#include "pipe/p_screen.h"
++#include "pipe/p_state.h"
++#include "util/format/u_format.h"
++#include "util/box.h"
++#include "util/u_inlines.h"
++#include "r600/r600_public.h"
++#include "winsys/radeon_winsys.h"
++#include "r600_d3dkmt_public.h"
++
++static struct pipe_screen *
++r600_d3dkmt_screen_from_fd(int fd)
++{
++   struct radeon_winsys *rws;
++
++   if (fd < 0)
++      return NULL;
++
++   rws = radeon_drm_winsys_create(fd, NULL, r600_screen_create);
++   /* radeon_drm_winsys_create dup()ed fd; release our caller fd handle now. */
++   radeonkmt_close(fd);
++   if (!rws)
++      return NULL;
++
++   return rws->screen;
++}
++
++struct pipe_screen *
++r600_d3dkmt_screen_create(void)
++{
++   return r600_d3dkmt_screen_from_fd(radeonkmt_open_primary());
++}
++
++struct pipe_screen *
++r600_d3dkmt_screen_create_luid(uint64_t luid64)
++{
++   if (luid64) {
++      struct pipe_screen *screen = r600_d3dkmt_screen_from_fd(radeonkmt_open_luid(luid64));
++      if (screen)
++         return screen;
++   }
++   return r600_d3dkmt_screen_create();
++}
++
++void
++r600_d3dkmt_present(struct pipe_context *context,
++                    struct pipe_resource *resource,
++                    HDC hdc)
++{
++   struct pipe_transfer *transfer = NULL;
++   struct pipe_box box;
++   const uint8_t *map;
++   BITMAPINFO bmi;
++
++   if (!context || !resource || !hdc || !resource->width0 || !resource->height0)
++      return;
++   if (util_format_get_blocksize(resource->format) != 4 ||
++       resource->width0 > (unsigned)(INT_MAX / 4) ||
++       resource->height0 > (unsigned)INT_MAX)
++      return;
++
++   u_box_2d(0, 0, resource->width0, resource->height0, &box);
++   map = context->texture_map(context, resource, 0, PIPE_MAP_READ, &box, &transfer);
++   if (!map || !transfer)
++      return;
++
++   size_t row_bytes = (size_t)resource->width0 * 4;
++   if ((size_t)transfer->stride < row_bytes) {
++      context->texture_unmap(context, transfer);
++      return;
++   }
++
++   memset(&bmi, 0, sizeof(bmi));
++   bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
++   bmi.bmiHeader.biHeight = -(LONG)resource->height0;
++   bmi.bmiHeader.biPlanes = 1;
++   bmi.bmiHeader.biBitCount = 32;
++   bmi.bmiHeader.biCompression = BI_RGB;
++
++   if (resource->format == PIPE_FORMAT_R8G8B8A8_UNORM ||
++       resource->format == PIPE_FORMAT_R8G8B8X8_UNORM ||
++       resource->format == PIPE_FORMAT_R8G8B8A8_SRGB ||
++       resource->format == PIPE_FORMAT_R8G8B8X8_SRGB ||
++       (transfer->stride % 4) != 0 ||
++       (size_t)(transfer->stride / 4) > (size_t)INT_MAX) {
++      if (row_bytes <= SIZE_MAX / resource->height0) {
++         uint8_t *tmp = malloc(row_bytes * resource->height0);
++         if (tmp) {
++            bool swap_rb = (resource->format == PIPE_FORMAT_R8G8B8A8_UNORM ||
++                            resource->format == PIPE_FORMAT_R8G8B8X8_UNORM ||
++                            resource->format == PIPE_FORMAT_R8G8B8A8_SRGB ||
++                            resource->format == PIPE_FORMAT_R8G8B8X8_SRGB);
++            for (unsigned y = 0; y < resource->height0; ++y) {
++               const uint8_t *src = map + (size_t)y * transfer->stride;
++               uint8_t *dst = tmp + (size_t)y * row_bytes;
++               if (swap_rb) {
++                  for (unsigned x = 0; x < resource->width0; ++x) {
++                     dst[x * 4 + 0] = src[x * 4 + 2];
++                     dst[x * 4 + 1] = src[x * 4 + 1];
++                     dst[x * 4 + 2] = src[x * 4 + 0];
++                     dst[x * 4 + 3] = src[x * 4 + 3];
++                  }
++               } else {
++                  memcpy(dst, src, row_bytes);
++               }
++            }
++            bmi.bmiHeader.biWidth = (LONG)resource->width0;
++            SetDIBitsToDevice(hdc, 0, 0, resource->width0, resource->height0,
++                              0, 0, 0, resource->height0, tmp, &bmi, DIB_RGB_COLORS);
++            free(tmp);
++         }
++      }
++   } else {
++      bmi.bmiHeader.biWidth = (LONG)(transfer->stride / 4);
++      SetDIBitsToDevice(hdc, 0, 0, resource->width0, resource->height0,
++                        0, 0, 0, resource->height0, map, &bmi, DIB_RGB_COLORS);
++   }
++
++   context->texture_unmap(context, transfer);
++}
+diff --git a/src/gallium/winsys/radeon/drm/r600_d3dkmt_public.h b/src/gallium/winsys/radeon/drm/r600_d3dkmt_public.h
+new file mode 100644
+index 0000000..28d6eda
+--- /dev/null
++++ b/src/gallium/winsys/radeon/drm/r600_d3dkmt_public.h
+@@ -0,0 +1,29 @@
++/*
++ * PROJECT:     LiberNT Mesa r600 WGL/D3D10 winsys bridge
++ * LICENSE:     MIT
++ * PURPOSE:     Public helpers for creating r600 pipe_screen over radeonkmt and presenting to Win32 HDC
++ * COPYRIGHT:   Copyright 2026 LiberNT Contributors
++ */
++
++#pragma once
++
++#include <stdint.h>
++#include <windows.h>
++
++struct pipe_screen;
++struct pipe_context;
++struct pipe_resource;
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++struct pipe_screen *r600_d3dkmt_screen_create(void);
++struct pipe_screen *r600_d3dkmt_screen_create_luid(uint64_t luid64);
++void r600_d3dkmt_present(struct pipe_context *context,
++                         struct pipe_resource *resource,
++                         HDC hdc);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/src/gallium/winsys/radeon/drm/radeon_drm_bo.c b/src/gallium/winsys/radeon/drm/radeon_drm_bo.c
+index 50a08c8..f37446e 100644
+--- a/src/gallium/winsys/radeon/drm/radeon_drm_bo.c
++++ b/src/gallium/winsys/radeon/drm/radeon_drm_bo.c
+@@ -1158,7 +1158,7 @@ static struct pb_buffer_lean *radeon_winsys_bo_from_handle(struct radeon_winsys
+    struct radeon_drm_winsys *ws = radeon_drm_winsys(rws);
+    struct radeon_bo *bo;
+    int r;
+-   unsigned handle;
++   unsigned handle = 0;
+    uint64_t size = 0;
+ 
+    /* We must maintain a list of pairs <handle, bo>, so that we always return
+@@ -1173,11 +1173,15 @@ static struct pb_buffer_lean *radeon_winsys_bo_from_handle(struct radeon_winsys
+       /* First check if there already is an existing bo for the handle. */
+       bo = util_hash_table_get(ws->bo_names, (void*)(uintptr_t)whandle->handle);
+    } else if (whandle->type == WINSYS_HANDLE_TYPE_FD) {
++#ifdef LIBERNT_RADEONKMT
++      goto fail;
++#else
+       /* We must first get the GEM handle, as fds are unreliable keys */
+       r = drmPrimeFDToHandle(ws->fd, whandle->handle, &handle);
+       if (r)
+          goto fail;
+       bo = util_hash_table_get(ws->bo_handles, (void*)(uintptr_t)handle);
++#endif
+    } else {
+       /* Unknown handle type */
+       goto fail;
+@@ -1203,15 +1207,19 @@ static struct pb_buffer_lean *radeon_winsys_bo_from_handle(struct radeon_winsys
+       struct drm_gem_open open_arg = {};
+       memset(&open_arg, 0, sizeof(open_arg));
+       /* Open the BO. */
+-      open_arg.name = whandle->handle;
++      open_arg.name = (uint32_t)(uintptr_t)whandle->handle;
+       if (drmIoctl(ws->fd, DRM_IOCTL_GEM_OPEN, &open_arg)) {
+          FREE(bo);
+          goto fail;
+       }
+       handle = open_arg.handle;
+       size = open_arg.size;
+-      bo->flink_name = whandle->handle;
++      bo->flink_name = (uint32_t)(uintptr_t)whandle->handle;
+    } else if (whandle->type == WINSYS_HANDLE_TYPE_FD) {
++#ifdef LIBERNT_RADEONKMT
++      FREE(bo);
++      goto fail;
++#else
+       size = lseek(whandle->handle, 0, SEEK_END);
+       /*
+        * Could check errno to determine whether the kernel is new enough, but
+@@ -1222,6 +1230,7 @@ static struct pb_buffer_lean *radeon_winsys_bo_from_handle(struct radeon_winsys
+          goto fail;
+       }
+       lseek(whandle->handle, 0, SEEK_SET);
++#endif
+    }
+ 
+    assert(handle != 0);
+@@ -1323,6 +1332,14 @@ static bool radeon_winsys_bo_get_handle(struct radeon_winsys *rws,
+          _mesa_hash_table_insert(ws->bo_names, (void*)(uintptr_t)bo->flink_name, bo);
+          mtx_unlock(&ws->bo_handles_mutex);
+       }
++#ifdef LIBERNT_RADEONKMT
++      whandle->handle = (void *)(uintptr_t)bo->flink_name;
++   } else if (whandle->type == WINSYS_HANDLE_TYPE_KMS) {
++      whandle->handle = (void *)(uintptr_t)bo->handle;
++   } else if (whandle->type == WINSYS_HANDLE_TYPE_FD) {
++      return false;
++   }
++#else
+       whandle->handle = bo->flink_name;
+    } else if (whandle->type == WINSYS_HANDLE_TYPE_KMS) {
+       whandle->handle = bo->handle;
+@@ -1330,6 +1347,7 @@ static bool radeon_winsys_bo_get_handle(struct radeon_winsys *rws,
+       if (drmPrimeHandleToFD(ws->fd, bo->handle, DRM_CLOEXEC | DRM_RDWR, (int*)&whandle->handle))
+          return false;
+    }
++#endif
+ 
+    return true;
+ }
+diff --git a/src/gallium/winsys/radeon/drm/radeon_drm_winsys.c b/src/gallium/winsys/radeon/drm/radeon_drm_winsys.c
+index 9813436..524666c 100644
+--- a/src/gallium/winsys/radeon/drm/radeon_drm_winsys.c
++++ b/src/gallium/winsys/radeon/drm/radeon_drm_winsys.c
+@@ -64,7 +64,7 @@ static bool radeon_set_fd_access(struct radeon_drm_cs *applier,
+    }
+ 
+    /* Pass through the request to the kernel. */
+-   info.value = (unsigned long)&value;
++   info.value = (uintptr_t)&value;
+    info.request = request;
+    if (drmCommandWriteRead(applier->ws->fd, DRM_RADEON_INFO,
+                            &info, sizeof(info)) != 0) {
+@@ -95,7 +95,7 @@ static bool radeon_get_drm_value(int fd, unsigned request,
+ 
+    memset(&info, 0, sizeof(info));
+ 
+-   info.value = (unsigned long)out;
++   info.value = (uintptr_t)out;
+    info.request = request;
+ 
+    retval = drmCommandWriteRead(fd, DRM_RADEON_INFO, &info, sizeof(info));
+@@ -736,8 +736,13 @@ static void radeon_winsys_destroy(struct radeon_winsys *rws)
+    mtx_destroy(&ws->vm64.mutex);
+    mtx_destroy(&ws->bo_fence_lock);
+ 
+-   if (ws->fd >= 0)
++   if (ws->fd >= 0) {
++#ifdef LIBERNT_RADEONKMT
++      radeonkmt_close(ws->fd);
++#else
+       close(ws->fd);
++#endif
++   }
+ 
+    FREE(rws);
+ }
+@@ -928,7 +933,11 @@ radeon_drm_winsys_create(int fd, const struct pipe_screen_config *config,
+ 
+    simple_mtx_lock(&fd_tab_mutex);
+    if (!fd_tab) {
++#ifdef LIBERNT_RADEONKMT
++      fd_tab = util_hash_table_create_ptr_keys();
++#else
+       fd_tab = util_hash_table_create_fd_keys();
++#endif
+    }
+ 
+    ws = util_hash_table_get(fd_tab, intptr_to_pointer(fd));
+@@ -944,7 +953,13 @@ radeon_drm_winsys_create(int fd, const struct pipe_screen_config *config,
+       return NULL;
+    }
+ 
++#ifdef LIBERNT_RADEONKMT
++   ws->fd = radeonkmt_dup(fd);
++   if (ws->fd < 0)
++      goto fail1;
++#else
+    ws->fd = os_dupfd_cloexec(fd);
++#endif
+ 
+    if (!do_winsys_init(ws))
+       goto fail1;
+@@ -1073,8 +1088,13 @@ fail1:
+    simple_mtx_unlock(&fd_tab_mutex);
+    if (ws->surf_man)
+       radeon_surface_manager_free(ws->surf_man);
+-   if (ws->fd >= 0)
++   if (ws->fd >= 0) {
++#ifdef LIBERNT_RADEONKMT
++      radeonkmt_close(ws->fd);
++#else
+       close(ws->fd);
++#endif
++   }
+ 
+    FREE(ws);
+    return NULL;
+diff --git a/src/util/os_mman.h b/src/util/os_mman.h
+index 1567ee7..4864a68 100644
+--- a/src/util/os_mman.h
++++ b/src/util/os_mman.h
+@@ -40,7 +40,7 @@
+ 
+ #include "util/detect_os.h"
+ 
+-#if DETECT_OS_POSIX
++#if DETECT_OS_POSIX || defined(LIBERNT_RADEONKMT)
+ #  include <sys/mman.h>
+ #else
+ #  error Unsupported OS
+@@ -51,7 +51,12 @@ extern "C" {
+ #endif
+ 
+ 
+-#if DETECT_OS_ANDROID && !defined(__LP64__)
++#if defined(LIBERNT_RADEONKMT)
++#  define os_mmap(addr, length, prot, flags, fd, offset) \
++             radeonkmt_mmap(addr, length, prot, flags, fd, (int64_t)(offset))
++#  define os_munmap(addr, length) \
++             radeonkmt_munmap(addr, length)
++#elif DETECT_OS_ANDROID && !defined(__LP64__)
+ /* 32-bit needs mmap64 for 64-bit offsets */
+ #  define os_mmap(addr, length, prot, flags, fd, offset) \
+              mmap64(addr, length, prot, flags, fd, offset)
+-- 
+2.47.3
+

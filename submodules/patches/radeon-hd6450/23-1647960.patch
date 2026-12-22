@@ -1,0 +1,1566 @@
+From 16479609620c32b11208b1c0a952bb20632ce6a2 Mon Sep 17 00:00:00 2001
+From: ChenghaoLiu <linkmecry@gmail.com>
+Date: Sat, 19 Dec 2026 03:55:05 +0800
+Subject: [PATCH] [r600] Enable HD 6450 UVD 3.0 VLC/MF D3D11VA playback,
+ Chromium SwapChain rotation, and DWM/fallback support
+
+---
+ cmake/R600Targets.cmake                       |   7 +
+ src/gallium/drivers/r600/r600_pipe.c          |   2 +
+ src/gallium/drivers/r600/r600_streamout.c     |   3 +
+ src/gallium/drivers/r600/radeon_uvd.c         |  23 +-
+ src/gallium/frontends/d3d10umd/Adapter.cpp    |  19 +
+ src/gallium/frontends/d3d10umd/Device.cpp     |   2 +
+ src/gallium/frontends/d3d10umd/DxgiFns.cpp    |   9 +
+ src/gallium/frontends/d3d10umd/Resource.cpp   |  35 +-
+ src/gallium/frontends/d3d10umd/Shader.cpp     |  10 +
+ .../frontends/d3d10umd/VideoDecode.cpp        |  33 +-
+ src/gallium/targets/d3d10umd/d3d10_r600.c     | 996 +++++++++++++++++-
+ src/gallium/winsys/radeon/drm/radeon_drm_bo.c |  28 +-
+ 12 files changed, 1104 insertions(+), 63 deletions(-)
+
+diff --git a/cmake/R600Targets.cmake b/cmake/R600Targets.cmake
+index 6adc2c3..8b51d78 100644
+--- a/cmake/R600Targets.cmake
++++ b/cmake/R600Targets.cmake
+@@ -35,6 +35,7 @@ function(mesa_r600_target_defaults target)
+         "${MESA_LIBERNT_INCLUDE_DIR}")
+     target_compile_definitions(${target} PRIVATE
+         LIBERNT_RADEONKMT=1
++        HAVE_LIBDRM=1
+         HAVE_GALLIUM_R600=1)
+     target_compile_options(${target} PRIVATE
+         "$<$<COMPILE_LANGUAGE:C>:-fvisibility=hidden>"
+@@ -233,6 +234,12 @@ target_link_libraries(d3d10r600 PRIVATE
+     "-ladvapi32"
+     ${MESA_LINK_SYNCHRONIZATION}
+     "-lws2_32")
++if(MESA_PROFILE STREQUAL "i386" OR MESA_PROFILE STREQUAL "amd64" OR MESA_PROFILE STREQUAL "llvm-amd64")
++    target_link_libraries(d3d10r600 PRIVATE
++        mesa_util_clflush
++        mesa_util_clflushopt
++        mesa_sse41)
++endif()
+ set_target_properties(d3d10r600 PROPERTIES
+     PREFIX ""
+     LINKER_LANGUAGE CXX
+diff --git a/src/gallium/drivers/r600/r600_pipe.c b/src/gallium/drivers/r600/r600_pipe.c
+index f9320ec..576678a 100644
+--- a/src/gallium/drivers/r600/r600_pipe.c
++++ b/src/gallium/drivers/r600/r600_pipe.c
+@@ -385,6 +385,8 @@ static inline unsigned
+ r600_get_drm_version(struct r600_screen *rscreen)
+ {
+ 	drmVersionPtr version = drmGetVersion(rscreen->b.ws->get_fd(rscreen->b.ws));
++	if (!version)
++		return r600_version_simple(2, 50, 0);
+ 	const unsigned drm_version = r600_version_simple(version->version_major,
+ 							 version->version_minor,
+ 							 version->version_patchlevel);
+diff --git a/src/gallium/drivers/r600/r600_streamout.c b/src/gallium/drivers/r600/r600_streamout.c
+index e7277a1..c5bad52 100644
+--- a/src/gallium/drivers/r600/r600_streamout.c
++++ b/src/gallium/drivers/r600/r600_streamout.c
+@@ -166,6 +166,9 @@ static void r600_emit_streamout_begin(struct r600_common_context *rctx, struct r
+ 	uint16_t *stride_in_dw = rctx->streamout.stride_in_dw;
+ 	unsigned i, update_flags = 0;
+ 
++	if (!stride_in_dw)
++		return;
++
+ 	r600_flush_vgt_streamout(rctx);
+ 
+ 	for (i = 0; i < rctx->streamout.num_targets; i++) {
+diff --git a/src/gallium/drivers/r600/radeon_uvd.c b/src/gallium/drivers/r600/radeon_uvd.c
+index d83a0d8..2f25df9 100644
+--- a/src/gallium/drivers/r600/radeon_uvd.c
++++ b/src/gallium/drivers/r600/radeon_uvd.c
+@@ -127,7 +127,9 @@ static void map_msg_fb_it_buf(struct ruvd_decoder *dec)
+ 
+ 	/* and map it for CPU access */
+ 	ptr = dec->ws->buffer_map(dec->ws, buf->res->buf, &dec->cs,
+-                                  PIPE_MAP_WRITE | RADEON_MAP_TEMPORARY);
++                                  PIPE_MAP_WRITE |
++                                  PIPE_MAP_DISCARD_WHOLE_RESOURCE |
++                                  RADEON_MAP_TEMPORARY);
+ 
+ 	/* calc buffer offsets */
+ 	dec->msg = (struct ruvd_msg *)ptr;
+@@ -722,7 +724,8 @@ static void ruvd_begin_frame(struct pipe_video_codec *decoder,
+ 	dec->bs_size = 0;
+ 	dec->bs_ptr = dec->ws->buffer_map(dec->ws,
+ 		dec->bs_buffers[dec->cur_buffer].res->buf,
+-		&dec->cs, PIPE_MAP_WRITE | RADEON_MAP_TEMPORARY);
++		&dec->cs,
++		PIPE_MAP_WRITE | PIPE_MAP_DISCARD_WHOLE_RESOURCE | RADEON_MAP_TEMPORARY);
+ }
+ 
+ /**
+@@ -893,7 +896,7 @@ static int ruvd_end_frame(struct pipe_video_codec *decoder,
+ 			 FB_BUFFER_OFFSET + dec->fb_size, RADEON_USAGE_READ, RADEON_DOMAIN_GTT);
+ 	set_reg(dec, dec->reg.cntl, 1);
+ 
+-	flush(dec, PIPE_FLUSH_ASYNC, picture->out_fence);
++	flush(dec, picture->out_fence ? PIPE_FLUSH_ASYNC : 0, picture->out_fence);
+ 	next_buffer(dec);
+ 	return 0;
+ }
+@@ -913,6 +916,13 @@ static int ruvd_fence_wait(struct pipe_video_codec *decoder,
+   return dec->ws->fence_wait(dec->ws, fence, timeout);
+ }
+ 
++static void ruvd_destroy_fence(struct pipe_video_codec *decoder,
++                               struct pipe_fence_handle *fence) {
++  struct ruvd_decoder *dec = (struct ruvd_decoder *)decoder;
++  if (fence)
++     dec->ws->fence_reference(dec->ws, &fence, NULL);
++}
++
+ /**
+  * create and UVD decoder
+  */
+@@ -965,6 +975,7 @@ struct pipe_video_codec *ruvd_create_decoder(struct pipe_context *context,
+ 	dec->base.end_frame = ruvd_end_frame;
+ 	dec->base.flush = ruvd_flush;
+ 	dec->base.fence_wait = ruvd_fence_wait;
++	dec->base.destroy_fence = ruvd_destroy_fence;
+ 
+ 	dec->stream_type = profile2stream_type(dec, info.family);
+ 	dec->set_dtb = set_dtb;
+@@ -979,6 +990,12 @@ struct pipe_video_codec *ruvd_create_decoder(struct pipe_context *context,
+ 
+ 	dec->fb_size = FB_BUFFER_SIZE;
+ 	bs_buf_size = width * height * (512 / (16 * 16));
++#ifdef _WIN32
++	/* Start with a compact bitstream staging BO (auto-resized on demand in
++	 * ruvd_decode_bitstream) to avoid scanning multi-MB zero tails per frame. */
++	if (bs_buf_size > 128 * 1024)
++		bs_buf_size = 128 * 1024;
++#endif
+ 	for (i = 0; i < NUM_BUFFERS; ++i) {
+ 		unsigned msg_fb_it_size = FB_BUFFER_OFFSET + dec->fb_size;
+ 		STATIC_ASSERT(sizeof(struct ruvd_msg) <= FB_BUFFER_OFFSET);
+diff --git a/src/gallium/frontends/d3d10umd/Adapter.cpp b/src/gallium/frontends/d3d10umd/Adapter.cpp
+index c4bf151..758a430 100644
+--- a/src/gallium/frontends/d3d10umd/Adapter.cpp
++++ b/src/gallium/frontends/d3d10umd/Adapter.cpp
+@@ -40,6 +40,13 @@
+ #include "compiler/glsl_types.h"
+ #include "util/u_memory.h"
+ 
++#ifdef GALLIUM_R600
++EXTERN_C bool
++d3d10_r600_adapter_allowed(void);
++EXTERN_C HRESULT
++d3d10_r600_fallback_open_adapter(D3D10DDIARG_OPENADAPTER *pOpenData, bool is_10_2);
++#endif
++
+ 
+ EXTERN_C struct pipe_screen *
+ d3d10_create_screen(void *adapter, void *device, const void *callbacks);
+@@ -103,6 +110,12 @@ OpenAdapter10(__inout D3D10DDIARG_OPENADAPTER *pOpenData)   // IN
+ {
+    LOG_ENTRYPOINT();
+ 
++#ifdef GALLIUM_R600
++   if (!d3d10_r600_adapter_allowed()) {
++      return d3d10_r600_fallback_open_adapter(pOpenData, false);
++   }
++#endif
++
+    /*
+     * This is checked here and not on the common code because MSDN docs
+     * state that it should be ignored on OpenAdapter10_2.
+@@ -261,6 +274,12 @@ OpenAdapter10_2(__inout D3D10DDIARG_OPENADAPTER *pOpenData)   // IN
+ {
+    LOG_ENTRYPOINT();
+ 
++#ifdef GALLIUM_R600
++   if (!d3d10_r600_adapter_allowed()) {
++      return d3d10_r600_fallback_open_adapter(pOpenData, true);
++   }
++#endif
++
+    HRESULT hr = OpenAdapterCommon(pOpenData);
+ 
+    if (SUCCEEDED(hr)) {
+diff --git a/src/gallium/frontends/d3d10umd/Device.cpp b/src/gallium/frontends/d3d10umd/Device.cpp
+index dbe73a6..5f3eebc 100644
+--- a/src/gallium/frontends/d3d10umd/Device.cpp
++++ b/src/gallium/frontends/d3d10umd/Device.cpp
+@@ -1001,8 +1001,10 @@ CreateDevice(D3D10DDI_HADAPTER hAdapter,                 // IN
+       if (isD3D11_1) {
+          memset(pCreateData->p11_1DeviceFuncs, 0, sizeof(*pCreateData->p11_1DeviceFuncs));
+          FillDeviceFuncs11_1(pCreateData->p11_1DeviceFuncs, p11DeviceFuncs);
++#ifndef GALLIUM_R600
+          if (OrderCreate(pDevice))
+             OrderInstall(pCreateData->p11_1DeviceFuncs);
++#endif
+ #ifdef HAVE_GALLIUM_VIDEO_DECODE
+          if (pCreateData->ppfnRetrieveSubObject && VideoDecodeSupported(pDevice))
+             *pCreateData->ppfnRetrieveSubObject = RetrieveSubObject11_1;
+diff --git a/src/gallium/frontends/d3d10umd/DxgiFns.cpp b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
+index 87cf5f9..cc1fbac 100644
+--- a/src/gallium/frontends/d3d10umd/DxgiFns.cpp
++++ b/src/gallium/frontends/d3d10umd/DxgiFns.cpp
+@@ -44,6 +44,12 @@
+ EXTERN_C void
+ d3d10_finish_present(struct pipe_context *pipe);
+ 
++#ifdef GALLIUM_R600
++EXTERN_C void
++d3d10_r600_sync_present_resource(struct pipe_context *pipe,
++                                 struct pipe_resource *resource);
++#endif
++
+ EXTERN_C bool
+ d3d10_rotate_resource_identities(struct pipe_context *pipe,
+                                  struct pipe_resource *const *resources,
+@@ -78,6 +84,9 @@ _Present(DXGI_DDI_ARG_PRESENT *pPresentData)
+        device->pDXGIBaseCallbacks->pfnPresentCb &&
+        device->hContext &&
+        pSrcResource->allocation) {
++#ifdef GALLIUM_R600
++      d3d10_r600_sync_present_resource(device->pipe, pSrcResource->resource);
++#endif
+       DXGIDDICB_PRESENT present = {};
+       present.hSrcAllocation = pSrcResource->allocation;
+       present.pDXGIContext = pPresentData->pDXGIContext;
+diff --git a/src/gallium/frontends/d3d10umd/Resource.cpp b/src/gallium/frontends/d3d10umd/Resource.cpp
+index 46bf379..e82ade1 100644
+--- a/src/gallium/frontends/d3d10umd/Resource.cpp
++++ b/src/gallium/frontends/d3d10umd/Resource.cpp
+@@ -66,6 +66,12 @@ EXTERN_C void
+ d3d10_destroy_resource(struct pipe_context *pipe,
+                        struct pipe_resource *resource);
+ 
++#ifdef GALLIUM_R600
++EXTERN_C void
++d3d10_r600_sync_shared_resource(struct pipe_context *pipe,
++                                struct pipe_resource *resource);
++#endif
++
+ 
+ /*
+  * ----------------------------------------------------------------------
+@@ -867,8 +873,25 @@ MapPlanes(D3D10DDI_HDEVICE hDevice, Resource *pResource, UINT SubResource, unsig
+    const unsigned pitch = PlanarMapPitch(luma);
+    const bool discard = usage & (PIPE_MAP_DISCARD_WHOLE_RESOURCE | PIPE_MAP_DISCARD_RANGE);
+ 
++   pMappedSubResource->pData = NULL;
++   pMappedSubResource->RowPitch = 0;
++   pMappedSubResource->DepthPitch = 0;
++
+    assert(!map->data);
+-   map->data = (uint8_t *)malloc((size_t)pitch * luma->height * 3 / 2);
++   if (luma->height <= 0 || !pitch) {
++      SetError(hDevice, E_OUTOFMEMORY);
++      return;
++   }
++   const uint64_t luma_bytes = (uint64_t)pitch * (uint64_t)luma->height;
++   const uint64_t total_size64 = luma_bytes + (luma_bytes / 2u);
++   if (!luma_bytes || luma_bytes > UINT32_MAX ||
++       total_size64 == 0 || total_size64 > UINT32_MAX ||
++       total_size64 > SIZE_MAX) {
++      SetError(hDevice, E_OUTOFMEMORY);
++      return;
++   }
++   const size_t total_size = (size_t)total_size64;
++   map->data = (uint8_t *)malloc(total_size);
+    if (!map->data) {
+       SetError(hDevice, E_OUTOFMEMORY);
+       return;
+@@ -891,7 +914,7 @@ MapPlanes(D3D10DDI_HDEVICE hDevice, Resource *pResource, UINT SubResource, unsig
+ 
+    pMappedSubResource->pData = map->data;
+    pMappedSubResource->RowPitch = pitch;
+-   pMappedSubResource->DepthPitch = pitch * luma->height;
++   pMappedSubResource->DepthPitch = (UINT)total_size;
+ }
+ 
+ 
+@@ -1165,6 +1188,10 @@ ResourceCopy(D3D10DDI_HDEVICE hDevice,          // IN
+    struct pipe_resource *src_resource = pSrcResource->resource;
+    bool compatible;
+ 
++#ifdef GALLIUM_R600
++   d3d10_r600_sync_shared_resource(pipe, src_resource);
++#endif
++
+    assert(dst_resource->target == src_resource->target);
+    assert(dst_resource->last_level == src_resource->last_level);
+    assert(dst_resource->array_size == src_resource->array_size);
+@@ -1368,6 +1395,10 @@ ResourceCopyRegion(D3D10DDI_HDEVICE hDevice,                // IN
+    Resource *pDstResource = CastResource(hDstResource);
+    Resource *pSrcResource = CastResource(hSrcResource);
+ 
++#ifdef GALLIUM_R600
++   d3d10_r600_sync_shared_resource(pDevice->pipe, pSrcResource->resource);
++#endif
++
+    assert(PlaneCount(pDstResource) == PlaneCount(pSrcResource));
+    for (unsigned i = 0; i < PlaneCount(pDstResource); ++i) {
+       const Plane dst = GetPlane(pDstResource, i), src = GetPlane(pSrcResource, i);
+diff --git a/src/gallium/frontends/d3d10umd/Shader.cpp b/src/gallium/frontends/d3d10umd/Shader.cpp
+index 7131922..0c7c0c9 100644
+--- a/src/gallium/frontends/d3d10umd/Shader.cpp
++++ b/src/gallium/frontends/d3d10umd/Shader.cpp
+@@ -38,6 +38,12 @@
+ #include "State.h"
+ #include "Query.h"
+ 
++#ifdef GALLIUM_R600
++EXTERN_C void
++d3d10_r600_sync_shared_resource(struct pipe_context *pipe,
++                                struct pipe_resource *resource);
++#endif
++
+ #include "Debug.h"
+ #include "Format.h"
+ 
+@@ -313,6 +319,10 @@ SetShaderResources(mesa_shader_stage shader_type,                  // IN
+    ShaderResourceView **srvs = pDevice->srvs[shader_type];
+    for (UINT i = 0; i < NumViews; i++) {
+       srvs[Offset + i] = CastShaderResourceView(phShaderResourceViews[i]);
++#ifdef GALLIUM_R600
++      if (srvs[Offset + i] && srvs[Offset + i]->handle && srvs[Offset + i]->handle->texture)
++         d3d10_r600_sync_shared_resource(pipe, srvs[Offset + i]->handle->texture);
++#endif
+    }
+ 
+    if (max_views)
+diff --git a/src/gallium/frontends/d3d10umd/VideoDecode.cpp b/src/gallium/frontends/d3d10umd/VideoDecode.cpp
+index 9c31744..981555e 100644
+--- a/src/gallium/frontends/d3d10umd/VideoDecode.cpp
++++ b/src/gallium/frontends/d3d10umd/VideoDecode.cpp
+@@ -885,9 +885,8 @@ DecodeH264Frame(Device *pDevice, VideoDecoder *dec, struct pipe_video_buffer *ta
+       pic.field_order_cnt_list[i][1] = bot_ref ? (uint32_t)pp->FieldOrderCntList[i][1] : (uint32_t)INT_MAX;
+    }
+ 
+-   struct pipe_fence_handle *fence = NULL;
+-   pic.base.out_fence = &fence;
+-
++   /* Kernel DRM/TTM serializes UVD writes to target before subsequent GFX/DMA reads;
++    * synchronous CS submit (out_fence == NULL) avoids a CPU GEM_WAIT_IDLE stall per frame. */
+    const void *bs_buf = dec->bitstream;
+    unsigned bs_len = PadBitstreamTo128(dec);
+ 
+@@ -895,12 +894,6 @@ DecodeH264Frame(Device *pDevice, VideoDecoder *dec, struct pipe_video_buffer *ta
+    dec->codec->decode_bitstream(dec->codec, target, &pic.base, 1, &bs_buf, &bs_len);
+    int ret = dec->codec->end_frame(dec->codec, target, &pic.base);
+    dec->codec->flush(dec->codec);
+-
+-   if (fence) {
+-      if (dec->codec->fence_wait)
+-         dec->codec->fence_wait(dec->codec, fence, OS_TIMEOUT_INFINITE);
+-      pDevice->screen->fence_reference(pDevice->screen, &fence, NULL);
+-   }
+    return ret == 0;
+ }
+ 
+@@ -967,9 +960,8 @@ DecodeMpeg2Frame(Device *pDevice, VideoDecoder *dec, struct pipe_video_buffer *t
+    pic.intra_matrix = intra_matrix;
+    pic.non_intra_matrix = non_intra_matrix;
+ 
+-   struct pipe_fence_handle *fence = NULL;
+-   pic.base.out_fence = &fence;
+-
++   /* Kernel DRM/TTM serializes UVD writes to target before subsequent GFX/DMA reads;
++    * synchronous CS submit (out_fence == NULL) avoids a CPU GEM_WAIT_IDLE stall per frame. */
+    const void *bs_buf = dec->bitstream;
+    unsigned bs_len = PadBitstreamTo128(dec);
+ 
+@@ -977,12 +969,6 @@ DecodeMpeg2Frame(Device *pDevice, VideoDecoder *dec, struct pipe_video_buffer *t
+    dec->codec->decode_bitstream(dec->codec, target, &pic.base, 1, &bs_buf, &bs_len);
+    int ret = dec->codec->end_frame(dec->codec, target, &pic.base);
+    dec->codec->flush(dec->codec);
+-
+-   if (fence) {
+-      if (dec->codec->fence_wait)
+-         dec->codec->fence_wait(dec->codec, fence, OS_TIMEOUT_INFINITE);
+-      pDevice->screen->fence_reference(pDevice->screen, &fence, NULL);
+-   }
+    return ret == 0;
+ }
+ 
+@@ -1042,9 +1028,8 @@ DecodeVc1Frame(Device *pDevice, VideoDecoder *dec, struct pipe_video_buffer *tar
+    if (pp->wBackwardRefPictureIndex < VIDEO_DECODER_MAX_SLOTS)
+       pic.ref[1] = dec->slot_buffers[pp->wBackwardRefPictureIndex];
+ 
+-   struct pipe_fence_handle *fence = NULL;
+-   pic.base.out_fence = &fence;
+-
++   /* Kernel DRM/TTM serializes UVD writes to target before subsequent GFX/DMA reads;
++    * synchronous CS submit (out_fence == NULL) avoids a CPU GEM_WAIT_IDLE stall per frame. */
+    const void *bs_buf = dec->bitstream;
+    unsigned bs_len = PadBitstreamTo128(dec);
+ 
+@@ -1052,12 +1037,6 @@ DecodeVc1Frame(Device *pDevice, VideoDecoder *dec, struct pipe_video_buffer *tar
+    dec->codec->decode_bitstream(dec->codec, target, &pic.base, 1, &bs_buf, &bs_len);
+    int ret = dec->codec->end_frame(dec->codec, target, &pic.base);
+    dec->codec->flush(dec->codec);
+-
+-   if (fence) {
+-      if (dec->codec->fence_wait)
+-         dec->codec->fence_wait(dec->codec, fence, OS_TIMEOUT_INFINITE);
+-      pDevice->screen->fence_reference(pDevice->screen, &fence, NULL);
+-   }
+    return ret == 0;
+ }
+ 
+diff --git a/src/gallium/targets/d3d10umd/d3d10_r600.c b/src/gallium/targets/d3d10umd/d3d10_r600.c
+index 02a48cf..5d33fc2 100644
+--- a/src/gallium/targets/d3d10umd/d3d10_r600.c
++++ b/src/gallium/targets/d3d10umd/d3d10_r600.c
+@@ -1,21 +1,210 @@
+ /*
+  * SPDX-License-Identifier: GPL-3.0-or-later
+- * Direct3D 10/11 Gallium UMD target backed by Mesa r600 over LiberNT radeonkmt.
++ * Direct3D 10/11 Gallium UMD target backed by Mesa r600 over LiberNT radeonkmt
++ * (supports both bare-metal radeon.sys and no-reboot KVM host radeon-drm-proxy),
++ * bridged to softgpu_engine WDDM allocations for SwapChain Present & DWM sharing.
+  */
+ 
+ #include <stdbool.h>
++#include <stddef.h>
+ #include <stdint.h>
++#include <stdlib.h>
+ #include <string.h>
+ 
+ #include <windows.h>
+ #include "winddk_compat.h"
+ #include <d3dkmthk.h>
++#include <radeonkmt.h>
+ 
++#include "pipe/p_context.h"
+ #include "pipe/p_defines.h"
+ #include "pipe/p_screen.h"
++#include "pipe/p_state.h"
++#include "util/box.h"
++#include "util/format/u_format.h"
++#include "util/u_inlines.h"
++#include "util/u_math.h"
++#include "util/u_memory.h"
++#include "util/u_thread.h"
+ #include "target-helpers/inline_debug_helper.h"
+ #include "r600_d3dkmt_public.h"
+ #include "Resource.h"
++#include <drivers/directx/softgpu_2d_shared.h>
++
++struct r600_kmt_surface
++{
++   struct pipe_resource *resource;
++   D3DKMT_HANDLE allocation;
++   HANDLE runtime_resource;
++   uint8_t *last_upload;
++   unsigned width;
++   unsigned height;
++   unsigned stride;
++   size_t size;
++   enum pipe_format format;
++   bool is_primary;
++   bool owner;
++   struct r600_kmt_surface *next;
++};
++
++struct r600_d3d_ctx
++{
++   struct pipe_screen *outer_screen;
++   struct pipe_screen *inner_screen;
++   void (*orig_destroy)(struct pipe_screen *screen);
++   bool has_kmt;
++   HANDLE runtime_device;
++   D3DDDI_DEVICECALLBACKS callbacks;
++   HANDLE kmt_context;
++   mtx_t lock;
++   struct r600_kmt_surface *surfaces;
++   struct r600_d3d_ctx *next;
++};
++
++static once_flag g_r600_ctx_once = ONCE_FLAG_INIT;
++static mtx_t g_r600_ctx_lock;
++static struct r600_d3d_ctx *g_r600_ctx_head;
++
++static void
++r600_ctx_registry_init(void)
++{
++   (void)mtx_init(&g_r600_ctx_lock, mtx_plain);
++}
++
++static struct r600_d3d_ctx *
++r600_ctx_from_screen(struct pipe_screen *screen)
++{
++   struct r600_d3d_ctx *it;
++
++   if (!screen)
++      return NULL;
++   call_once(&g_r600_ctx_once, r600_ctx_registry_init);
++   mtx_lock(&g_r600_ctx_lock);
++   for (it = g_r600_ctx_head; it != NULL; it = it->next) {
++      if (it->outer_screen == screen || it->inner_screen == screen)
++         break;
++   }
++   mtx_unlock(&g_r600_ctx_lock);
++   return it;
++}
++
++static void *
++r600_lock_allocation(struct r600_d3d_ctx *ctx, D3DKMT_HANDLE allocation)
++{
++   D3DDDICB_LOCK lock_args;
++   if (!ctx || !ctx->has_kmt || !allocation || !ctx->callbacks.pfnLockCb)
++      return NULL;
++   memset(&lock_args, 0, sizeof(lock_args));
++   lock_args.hAllocation = allocation;
++   lock_args.Flags.IgnoreSync = 1;
++   if (FAILED(ctx->callbacks.pfnLockCb(ctx->runtime_device, &lock_args)))
++      return NULL;
++   return lock_args.pData;
++}
++
++static void
++r600_unlock_allocation(struct r600_d3d_ctx *ctx, D3DKMT_HANDLE allocation)
++{
++   D3DDDICB_UNLOCK unlock_args;
++   if (!ctx || !ctx->has_kmt || !allocation || !ctx->callbacks.pfnUnlockCb)
++      return;
++   memset(&unlock_args, 0, sizeof(unlock_args));
++   unlock_args.NumAllocations = 1;
++   unlock_args.phAllocations = &allocation;
++   (void)ctx->callbacks.pfnUnlockCb(ctx->runtime_device, &unlock_args);
++}
++
++static void
++r600_release_kmt_surface(struct r600_d3d_ctx *ctx, struct r600_kmt_surface *surf)
++{
++   if (!surf)
++      return;
++   if (ctx && ctx->has_kmt) {
++      if (surf->owner && surf->allocation && surf->runtime_resource &&
++          ctx->callbacks.pfnDeallocateCb) {
++         D3DDDICB_DEALLOCATE dealloc_args;
++         memset(&dealloc_args, 0, sizeof(dealloc_args));
++         dealloc_args.hResource = surf->runtime_resource;
++         (void)ctx->callbacks.pfnDeallocateCb(ctx->runtime_device, &dealloc_args);
++      }
++   }
++   if (surf->last_upload) {
++      FREE(surf->last_upload);
++      surf->last_upload = NULL;
++   }
++   FREE(surf);
++}
++
++static void
++r600_d3d_flush_frontbuffer(struct pipe_screen *screen,
++                           struct pipe_context *pipe,
++                           struct pipe_resource *resource,
++                           unsigned level,
++                           unsigned layer,
++                           void *winsys_drawable_handle,
++                           unsigned nboxes,
++                           struct pipe_box *sub_box)
++{
++   D3DKMT_PRESENT *present_info = (D3DKMT_PRESENT *)winsys_drawable_handle;
++
++   (void)screen;
++   (void)level;
++   (void)layer;
++   (void)nboxes;
++   (void)sub_box;
++
++   if (!pipe || !resource || !present_info || !present_info->hWindow)
++      return;
++
++   HDC hdc = GetDC(present_info->hWindow);
++   if (hdc) {
++      r600_d3dkmt_present(pipe, resource, hdc);
++      ReleaseDC(present_info->hWindow, hdc);
++   }
++}
++
++static void
++r600_d3d_destroy_screen(struct pipe_screen *screen)
++{
++   struct r600_d3d_ctx *ctx = NULL;
++   struct r600_d3d_ctx **link;
++
++   call_once(&g_r600_ctx_once, r600_ctx_registry_init);
++   mtx_lock(&g_r600_ctx_lock);
++   for (link = &g_r600_ctx_head; *link != NULL; link = &(*link)->next) {
++      if ((*link)->inner_screen == screen || (*link)->outer_screen == screen) {
++         ctx = *link;
++         *link = ctx->next;
++         ctx->next = NULL;
++         break;
++      }
++   }
++   mtx_unlock(&g_r600_ctx_lock);
++
++   if (ctx && ctx->orig_destroy)
++      ctx->orig_destroy(screen);
++
++   if (ctx) {
++      mtx_lock(&ctx->lock);
++      while (ctx->surfaces) {
++         struct r600_kmt_surface *surf = ctx->surfaces;
++         ctx->surfaces = surf->next;
++         r600_release_kmt_surface(ctx, surf);
++      }
++      mtx_unlock(&ctx->lock);
++
++      if (ctx->has_kmt && ctx->kmt_context && ctx->callbacks.pfnDestroyContextCb) {
++         D3DDDICB_DESTROYCONTEXT destroy_ctx;
++         memset(&destroy_ctx, 0, sizeof(destroy_ctx));
++         destroy_ctx.hContext = ctx->kmt_context;
++         (void)ctx->callbacks.pfnDestroyContextCb(ctx->runtime_device, &destroy_ctx);
++         ctx->kmt_context = NULL;
++      }
++
++      mtx_destroy(&ctx->lock);
++      FREE(ctx);
++   }
++}
+ 
+ static bool
+ d3d10_r600_resolve_hardware_luid(D3DKMT_HANDLE hAdapter, uint64_t *luid_out)
+@@ -72,6 +261,93 @@ d3d10_r600_resolve_hardware_luid(D3DKMT_HANDLE hAdapter, uint64_t *luid_out)
+    return true;
+ }
+ 
++/* Fallback delegation to softgpud3d.dll when neither radeon.sys nor KVM proxy is available */
++bool
++d3d10_r600_adapter_allowed(void);
++
++HRESULT
++d3d10_r600_fallback_open_adapter(D3D10DDIARG_OPENADAPTER *pOpenData, bool is_10_2);
++
++static bool
++r600_is_dwm_process(void)
++{
++   WCHAR path[MAX_PATH];
++   WCHAR env[8];
++   DWORD len;
++   const WCHAR *base;
++   HKEY hkey = NULL;
++
++   if (GetEnvironmentVariableW(L"LIBERNT_R600_FORCE_DWM", env,
++                               (DWORD)(sizeof(env) / sizeof(env[0]))) > 0 &&
++       env[0] == L'1' && env[1] == L'\0')
++      return false;
++
++   if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\LiberNT\\R600", 0, KEY_READ, &hkey) == ERROR_SUCCESS) {
++      DWORD val = 0, type = 0, sz = sizeof(val);
++      LONG rc = RegQueryValueExW(hkey, L"ForceDwm", NULL, &type, (LPBYTE)&val, &sz);
++      RegCloseKey(hkey);
++      if (rc == ERROR_SUCCESS && type == REG_DWORD && val != 0)
++         return false;
++   }
++
++   len = GetModuleFileNameW(NULL, path, (DWORD)(sizeof(path) / sizeof(path[0])));
++   if (len == 0 || len >= (DWORD)(sizeof(path) / sizeof(path[0])))
++      return false;
++   base = path;
++   for (DWORD i = 0; i < len; ++i) {
++      if (path[i] == L'\\' || path[i] == L'/')
++         base = &path[i + 1];
++   }
++   return _wcsicmp(base, L"dwm.exe") == 0;
++}
++
++bool
++d3d10_r600_adapter_allowed(void)
++{
++   int fd = radeonkmt_open_primary();
++   bool is_proxy;
++
++   if (fd < 0)
++      return false;
++   is_proxy = radeonkmt_is_proxy(fd) != 0;
++   radeonkmt_close(fd);
++
++   /* In no-reboot KVM proxy mode, let dwm.exe composite directly via softgpud3d.dll
++    * (zero TCP round-trip / zero 1080p desktop readback) while user apps (VLC, MF, etc.)
++    * get dedicated physical HD 6450 3D + UVD 3.0 hardware acceleration. */
++   if (is_proxy && r600_is_dwm_process())
++      return false;
++   return true;
++}
++
++HRESULT
++d3d10_r600_fallback_open_adapter(D3D10DDIARG_OPENADAPTER *pOpenData, bool is_10_2)
++{
++   typedef HRESULT (APIENTRY *PFN_OpenAdapter)(D3D10DDIARG_OPENADAPTER *);
++   static HMODULE volatile fallback_mod = NULL;
++   HMODULE mod = (HMODULE)InterlockedCompareExchangePointer((PVOID volatile *)&fallback_mod, NULL, NULL);
++   PFN_OpenAdapter fn;
++
++   if (!mod) {
++      HMODULE loaded = LoadLibraryW(L"softgpud3d.dll");
++      if (!loaded)
++         return E_FAIL;
++      HMODULE prev = (HMODULE)InterlockedCompareExchangePointer(
++         (PVOID volatile *)&fallback_mod, loaded, NULL);
++      if (prev) {
++         FreeLibrary(loaded);
++         mod = prev;
++      } else {
++         mod = loaded;
++      }
++   }
++   fn = (PFN_OpenAdapter)(void *)GetProcAddress(
++      mod, is_10_2 ? "OpenAdapter10_2" : "OpenAdapter10");
++   if (!fn)
++      return E_FAIL;
++   return fn(pOpenData);
++}
++
+ struct pipe_screen *
+ d3d10_create_screen(void *adapter, void *device, const void *callbacks);
+ 
+@@ -102,6 +378,14 @@ d3d10_get_present_context(struct pipe_screen *screen);
+ void
+ d3d10_finish_present(struct pipe_context *pipe);
+ 
++void
++d3d10_r600_sync_present_resource(struct pipe_context *pipe,
++                                 struct pipe_resource *resource);
++
++void
++d3d10_r600_sync_shared_resource(struct pipe_context *pipe,
++                                struct pipe_resource *resource);
++
+ bool
+ d3d10_rotate_resource_identities(struct pipe_context *pipe,
+                                  struct pipe_resource *const *resources,
+@@ -116,19 +400,60 @@ struct pipe_screen *
+ d3d10_create_screen(void *adapter, void *device, const void *callbacks)
+ {
+    struct pipe_screen *screen;
++   struct pipe_screen *wrapped;
++   struct r600_d3d_ctx *ctx;
++   const D3DDDI_DEVICECALLBACKS *cb = (const D3DDDI_DEVICECALLBACKS *)callbacks;
+    D3DKMT_HANDLE hAdapter = (D3DKMT_HANDLE)(ULONG_PTR)adapter;
+    uint64_t luid64 = 0;
+ 
+-   (void)device;
+-   (void)callbacks;
+-
+    if (hAdapter && !d3d10_r600_resolve_hardware_luid(hAdapter, &luid64))
+       return NULL;
+ 
+    screen = r600_d3dkmt_screen_create_luid(luid64);
+    if (!screen)
+       return NULL;
+-   return debug_screen_wrap(screen);
++
++   ctx = CALLOC_STRUCT(r600_d3d_ctx);
++   if (!ctx) {
++      screen->destroy(screen);
++      return NULL;
++   }
++   if (mtx_init(&ctx->lock, mtx_plain) != thrd_success) {
++      FREE(ctx);
++      screen->destroy(screen);
++      return NULL;
++   }
++
++   if (device && cb && cb->pfnAllocateCb && cb->pfnDeallocateCb &&
++       cb->pfnLockCb && cb->pfnUnlockCb && cb->pfnCreateContextCb &&
++       cb->pfnDestroyContextCb) {
++      D3DDDICB_CREATECONTEXT create_ctx;
++      memset(&create_ctx, 0, sizeof(create_ctx));
++      if (SUCCEEDED(cb->pfnCreateContextCb((HANDLE)device, &create_ctx)) &&
++          create_ctx.hContext != NULL) {
++         ctx->has_kmt = true;
++         ctx->runtime_device = (HANDLE)device;
++         ctx->callbacks = *cb;
++         ctx->kmt_context = create_ctx.hContext;
++      }
++   }
++
++   ctx->inner_screen = screen;
++   ctx->orig_destroy = screen->destroy;
++   screen->destroy = r600_d3d_destroy_screen;
++   if (!screen->flush_frontbuffer)
++      screen->flush_frontbuffer = r600_d3d_flush_frontbuffer;
++
++   wrapped = debug_screen_wrap(screen);
++   ctx->outer_screen = wrapped;
++
++   call_once(&g_r600_ctx_once, r600_ctx_registry_init);
++   mtx_lock(&g_r600_ctx_lock);
++   ctx->next = g_r600_ctx_head;
++   g_r600_ctx_head = ctx;
++   mtx_unlock(&g_r600_ctx_lock);
++
++   return wrapped;
+ }
+ 
+ UINT
+@@ -146,14 +471,195 @@ d3d10_get_pipeline_support_caps(void)
+ void *
+ d3d10_get_present_context(struct pipe_screen *screen)
+ {
+-   (void)screen;
+-   return NULL;
++   struct r600_d3d_ctx *ctx = r600_ctx_from_screen(screen);
++   return (ctx && ctx->has_kmt) ? ctx->kmt_context : NULL;
+ }
+ 
+ void
+ d3d10_finish_present(struct pipe_context *pipe)
+ {
+-   (void)pipe;
++   if (!pipe)
++      return;
++   pipe->flush(pipe, NULL, PIPE_FLUSH_END_OF_FRAME);
++}
++
++void
++d3d10_r600_sync_present_resource(struct pipe_context *pipe,
++                                 struct pipe_resource *resource)
++{
++   struct r600_d3d_ctx *ctx;
++   struct r600_kmt_surface *surf = NULL;
++   D3DKMT_HANDLE allocation = 0;
++   void *dst_base = NULL;
++   unsigned dst_stride = 0;
++   size_t dst_size = 0;
++   unsigned width = 0, height = 0;
++   enum pipe_format fmt = PIPE_FORMAT_NONE;
++   bool is_primary = false;
++   struct pipe_transfer *transfer = NULL;
++   struct pipe_box box;
++   const uint8_t *src_map;
++   unsigned cpp;
++
++   if (!pipe || !pipe->screen || !resource)
++      return;
++   ctx = r600_ctx_from_screen(pipe->screen);
++   if (!ctx || !ctx->has_kmt)
++      return;
++
++   mtx_lock(&ctx->lock);
++   for (surf = ctx->surfaces; surf != NULL; surf = surf->next) {
++      if (surf->resource == resource) {
++         allocation = surf->allocation;
++         dst_stride = surf->stride;
++         dst_size = surf->size;
++         width = surf->width;
++         height = surf->height;
++         fmt = surf->format;
++         is_primary = surf->is_primary;
++         break;
++      }
++   }
++   mtx_unlock(&ctx->lock);
++
++   if (!allocation || !width || !height || !dst_stride || !dst_size)
++      return;
++
++   cpp = util_format_get_blocksize(fmt);
++   if (!cpp || width > resource->width0 || height > resource->height0)
++      return;
++   if ((uint64_t)dst_stride > (uint64_t)dst_size / height)
++      return;
++
++   u_box_2d(0, 0, width, height, &box);
++   src_map = pipe->texture_map(pipe, resource, 0, PIPE_MAP_READ, &box, &transfer);
++   if (!src_map || !transfer)
++      return;
++
++   dst_base = r600_lock_allocation(ctx, allocation);
++   if (dst_base) {
++      size_t row_bytes = (size_t)width * cpp;
++      bool swap_rb = is_primary && cpp == 4 &&
++                     (fmt == PIPE_FORMAT_R8G8B8A8_UNORM ||
++                      fmt == PIPE_FORMAT_R8G8B8X8_UNORM ||
++                      fmt == PIPE_FORMAT_R8G8B8A8_SRGB ||
++                      fmt == PIPE_FORMAT_R8G8B8X8_SRGB);
++
++      if (transfer->stride > 0 &&
++          (size_t)transfer->stride >= row_bytes &&
++          (size_t)dst_stride >= row_bytes) {
++         if (!swap_rb && (size_t)transfer->stride == dst_stride && dst_stride == row_bytes) {
++            memcpy(dst_base, src_map, (size_t)height * row_bytes);
++         } else {
++            for (unsigned y = 0; y < height; ++y) {
++               const uint8_t *src = src_map + (size_t)y * transfer->stride;
++               uint8_t *dst = (uint8_t *)dst_base + (size_t)y * dst_stride;
++               if (swap_rb) {
++                  for (unsigned x = 0; x < width; ++x) {
++                     dst[x * 4 + 0] = src[x * 4 + 2];
++                     dst[x * 4 + 1] = src[x * 4 + 1];
++                     dst[x * 4 + 2] = src[x * 4 + 0];
++                     dst[x * 4 + 3] = src[x * 4 + 3];
++                  }
++               } else {
++                  memcpy(dst, src, row_bytes);
++               }
++            }
++         }
++      }
++      r600_unlock_allocation(ctx, allocation);
++   }
++
++   pipe->texture_unmap(pipe, transfer);
++}
++
++void
++d3d10_r600_sync_shared_resource(struct pipe_context *pipe,
++                                struct pipe_resource *resource)
++{
++   struct r600_d3d_ctx *ctx;
++   struct r600_kmt_surface *surf = NULL;
++   D3DKMT_HANDLE allocation = 0;
++   unsigned width = 0, height = 0, stride = 0;
++   size_t size = 0;
++   void *locked_src = NULL;
++   uint8_t *upload_buf = NULL;
++   bool changed = false;
++
++   if (!pipe || !pipe->screen || !resource || resource->target != PIPE_TEXTURE_2D)
++      return;
++   ctx = r600_ctx_from_screen(pipe->screen);
++   if (!ctx || !ctx->has_kmt)
++      return;
++
++   mtx_lock(&ctx->lock);
++   for (surf = ctx->surfaces; surf != NULL; surf = surf->next) {
++      if (surf->resource == resource && !surf->owner &&
++          surf->allocation && surf->size > 0) {
++         allocation = surf->allocation;
++         width = surf->width;
++         height = surf->height;
++         stride = surf->stride;
++         size = surf->size;
++         break;
++      }
++   }
++   mtx_unlock(&ctx->lock);
++
++   if (!allocation || !width || !height || !stride || !size ||
++       (uint64_t)stride > (uint64_t)size / height)
++      return;
++
++   /* Transiently lock only long enough to diff/snapshot so VidMm never pins the allocation */
++   locked_src = r600_lock_allocation(ctx, allocation);
++   if (!locked_src)
++      return;
++
++   mtx_lock(&ctx->lock);
++   for (surf = ctx->surfaces; surf != NULL; surf = surf->next) {
++      if (surf->resource == resource && surf->allocation == allocation &&
++          surf->size == size) {
++         if (surf->last_upload &&
++             memcmp(surf->last_upload, locked_src, size) == 0) {
++            changed = false;
++         } else {
++            changed = true;
++            upload_buf = (uint8_t *)MALLOC(size);
++            if (upload_buf)
++               memcpy(upload_buf, locked_src, size);
++            if (surf->last_upload) {
++               memcpy(surf->last_upload, locked_src, size);
++            } else {
++               surf->last_upload = (uint8_t *)MALLOC(size);
++               if (surf->last_upload)
++                  memcpy(surf->last_upload, locked_src, size);
++            }
++         }
++         break;
++      }
++   }
++   mtx_unlock(&ctx->lock);
++
++   if (!changed) {
++      r600_unlock_allocation(ctx, allocation);
++      return;
++   }
++
++   if (upload_buf) {
++      /* Release KMT lock before issuing GPU upload so VidMm stays completely unpinned */
++      r600_unlock_allocation(ctx, allocation);
++      struct pipe_box box;
++      u_box_2d(0, 0, width, height, &box);
++      pipe->texture_subdata(pipe, resource, 0, PIPE_MAP_WRITE,
++                            &box, upload_buf, stride, size);
++      FREE(upload_buf);
++   } else {
++      struct pipe_box box;
++      u_box_2d(0, 0, width, height, &box);
++      pipe->texture_subdata(pipe, resource, 0, PIPE_MAP_WRITE,
++                            &box, locked_src, stride, size);
++      r600_unlock_allocation(ctx, allocation);
++   }
+ }
+ 
+ bool
+@@ -162,11 +668,225 @@ d3d10_rotate_resource_identities(struct pipe_context *pipe,
+                                  void *const *runtime_resources,
+                                  unsigned count)
+ {
+-   (void)pipe;
+-   (void)resources;
+-   (void)runtime_resources;
+-   (void)count;
+-   return false;
++   struct r600_d3d_ctx *ctx;
++   struct r600_kmt_surface *entries[16];
++   struct pipe_resource tmpl;
++   struct pipe_resource *tmp = NULL;
++   struct pipe_box box;
++   D3DKMT_HANDLE first_alloc;
++   unsigned first_stride;
++   size_t first_size;
++
++   if (!pipe || !pipe->screen || !resources || !runtime_resources ||
++       count < 2 || count > 16)
++      return false;
++
++   ctx = r600_ctx_from_screen(pipe->screen);
++   if (!ctx || !ctx->has_kmt)
++      return false;
++
++   for (unsigned i = 0; i < count; ++i) {
++      if (!resources[i] || resources[i]->target != PIPE_TEXTURE_2D ||
++          resources[i]->width0 != resources[0]->width0 ||
++          resources[i]->height0 != resources[0]->height0 ||
++          resources[i]->format != resources[0]->format ||
++          resources[i]->array_size != 1 || resources[i]->depth0 != 1)
++         return false;
++   }
++
++   /* Verify all KMT entries exist and match before touching GPU textures */
++   mtx_lock(&ctx->lock);
++   for (unsigned i = 0; i < count; ++i) {
++      struct r600_kmt_surface *it;
++      entries[i] = NULL;
++      for (it = ctx->surfaces; it != NULL; it = it->next) {
++         if (it->resource == resources[i]) {
++            entries[i] = it;
++            break;
++         }
++      }
++      if (!entries[i] || !entries[i]->allocation || !entries[i]->owner) {
++         mtx_unlock(&ctx->lock);
++         return false;
++      }
++      if (i > 0 && (entries[i]->width != entries[0]->width ||
++                    entries[i]->height != entries[0]->height ||
++                    entries[i]->format != entries[0]->format)) {
++         mtx_unlock(&ctx->lock);
++         return false;
++      }
++   }
++   mtx_unlock(&ctx->lock);
++
++   /* Rotate GPU VRAM texture contents in place (X,Y,Z -> Y,Z,X) so existing Gallium
++    * views keep their GPU VA while seeing the rotated SwapChain buffer contents. */
++   tmpl = *resources[0];
++   tmpl.bind &= ~(PIPE_BIND_DISPLAY_TARGET | PIPE_BIND_SCANOUT | PIPE_BIND_SHARED);
++   tmp = pipe->screen->resource_create(pipe->screen, &tmpl);
++   if (!tmp)
++      return false;
++
++   u_box_2d(0, 0, resources[0]->width0, resources[0]->height0, &box);
++   pipe->resource_copy_region(pipe, tmp, 0, 0, 0, 0, resources[0], 0, &box);
++   for (unsigned i = 0; i + 1 < count; ++i)
++      pipe->resource_copy_region(pipe, resources[i], 0, 0, 0, 0, resources[i + 1], 0, &box);
++   pipe->resource_copy_region(pipe, resources[count - 1], 0, 0, 0, 0, tmp, 0, &box);
++   pipe->flush(pipe, NULL, 0);
++   pipe_resource_reference(&tmp, NULL);
++
++   mtx_lock(&ctx->lock);
++   for (unsigned i = 0; i < count; ++i) {
++      struct r600_kmt_surface *it;
++      entries[i] = NULL;
++      for (it = ctx->surfaces; it != NULL; it = it->next) {
++         if (it->resource == resources[i]) {
++            entries[i] = it;
++            break;
++         }
++      }
++      if (!entries[i] || !entries[i]->allocation || !entries[i]->owner) {
++         mtx_unlock(&ctx->lock);
++         return false;
++      }
++   }
++
++   first_alloc = entries[0]->allocation;
++   first_stride = entries[0]->stride;
++   first_size = entries[0]->size;
++   for (unsigned i = 0; i + 1 < count; ++i) {
++      entries[i]->allocation = entries[i + 1]->allocation;
++      entries[i]->stride = entries[i + 1]->stride;
++      entries[i]->size = entries[i + 1]->size;
++   }
++   entries[count - 1]->allocation = first_alloc;
++   entries[count - 1]->stride = first_stride;
++   entries[count - 1]->size = first_size;
++   mtx_unlock(&ctx->lock);
++   return true;
++}
++
++static bool
++r600_attach_kmt_surface(struct r600_d3d_ctx *ctx,
++                        struct pipe_resource *resource,
++                        const struct pipe_resource *templ,
++                        const D3D10GalliumResourceDesc *desc,
++                        HANDLE runtime_resource,
++                        D3DKMT_HANDLE *allocation_out)
++{
++   unsigned cpp = util_format_get_blocksize(templ->format);
++   unsigned bpp = util_format_get_blocksizebits(templ->format);
++   struct r600_kmt_surface *surf;
++   D3DDDI_ALLOCATIONINFO alloc_info;
++   D3DDDICB_ALLOCATE allocate;
++   SOFTGPU_ALLOCATION_PRIVATE_DATA primary_priv;
++   SOFTGPU_SWD3D_ALLOCATION_DATA sw_priv;
++   HRESULT hr;
++
++   if (allocation_out)
++      *allocation_out = 0;
++   if (!ctx->has_kmt || !runtime_resource || !cpp || !desc->Width || !desc->Height)
++      return false;
++
++   surf = CALLOC_STRUCT(r600_kmt_surface);
++   if (!surf)
++      return false;
++
++   surf->resource = resource;
++   surf->runtime_resource = runtime_resource;
++   surf->width = desc->Width;
++   surf->height = desc->Height;
++   surf->format = templ->format;
++   surf->is_primary = desc->Primary;
++   surf->owner = true;
++
++   memset(&alloc_info, 0, sizeof(alloc_info));
++   memset(&allocate, 0, sizeof(allocate));
++
++   if (desc->Primary) {
++      if (cpp != 4 || desc->Width > (UINT32_MAX / 4u)) {
++         FREE(surf);
++         return false;
++      }
++      surf->stride = desc->Width * 4u;
++      if ((uint64_t)surf->stride > (uint64_t)SOFTGPU_MAX_SWD3D_ALLOCATION_SIZE / desc->Height) {
++         FREE(surf);
++         return false;
++      }
++      surf->size = (size_t)surf->stride * desc->Height;
++
++      memset(&primary_priv, 0, sizeof(primary_priv));
++      primary_priv.Width = desc->Width;
++      primary_priv.Height = desc->Height;
++      primary_priv.BitsPerPixel = 32;
++      primary_priv.Magic = SOFTGPU_ALLOCATION_PRIVATE_MAGIC;
++      primary_priv.Version = SOFTGPU_ALLOCATION_PRIVATE_VERSION;
++      primary_priv.Pitch = surf->stride;
++      primary_priv.Format = D3DDDIFMT_A8R8G8B8;
++      primary_priv.StorageHeight = desc->Height;
++      primary_priv.PlaneCount = 1;
++      primary_priv.PlaneOffsets[0] = 0;
++      primary_priv.PlanePitches[0] = surf->stride;
++
++      alloc_info.pPrivateDriverData = &primary_priv;
++      alloc_info.PrivateDriverDataSize = sizeof(primary_priv);
++      alloc_info.VidPnSourceId = desc->PrimaryVidPnSourceId;
++      alloc_info.Flags.Primary = 1;
++   } else {
++      uint64_t row_bytes = align64((uint64_t)desc->Width * cpp, 64u);
++      uint64_t total_bytes = row_bytes * (uint64_t)desc->Height;
++      if (!row_bytes || row_bytes > UINT32_MAX ||
++          !total_bytes || total_bytes > SOFTGPU_MAX_SWD3D_ALLOCATION_SIZE) {
++         FREE(surf);
++         return false;
++      }
++      surf->stride = (unsigned)row_bytes;
++      surf->size = (size_t)total_bytes;
++
++      memset(&sw_priv, 0, sizeof(sw_priv));
++      sw_priv.Width = desc->Width;
++      sw_priv.Height = desc->Height;
++      sw_priv.BitsPerPixel = bpp;
++      sw_priv.Magic = SOFTGPU_SWD3D_ALLOCATION_MAGIC;
++      sw_priv.Version = SOFTGPU_SWD3D_ALLOCATION_VERSION;
++      sw_priv.ByteSize = (ULONG)total_bytes;
++      sw_priv.Stride = surf->stride;
++      sw_priv.ResourceDimension = (ULONG)desc->ResourceDimension;
++      sw_priv.Usage = desc->Usage;
++      sw_priv.BindFlags = desc->BindFlags;
++      sw_priv.MapFlags = desc->MapFlags;
++      sw_priv.MiscFlags = desc->MiscFlags;
++      sw_priv.Format = (ULONG)desc->Format;
++      sw_priv.SampleCount = desc->SampleDesc.Count ? desc->SampleDesc.Count : 1;
++      sw_priv.SampleQuality = desc->SampleDesc.Quality;
++      sw_priv.MipLevels = desc->MipLevels ? desc->MipLevels : 1;
++      sw_priv.ArraySize = desc->ArraySize ? desc->ArraySize : 1;
++      sw_priv.Depth = desc->Depth ? desc->Depth : 1;
++
++      alloc_info.pPrivateDriverData = &sw_priv;
++      alloc_info.PrivateDriverDataSize = sizeof(sw_priv);
++      alloc_info.VidPnSourceId = D3DDDI_ID_UNINITIALIZED;
++   }
++
++   allocate.hResource = runtime_resource;
++   allocate.NumAllocations = 1;
++   allocate.pAllocationInfo = &alloc_info;
++   hr = ctx->callbacks.pfnAllocateCb(ctx->runtime_device, &allocate);
++   if (FAILED(hr) || !alloc_info.hAllocation) {
++      FREE(surf);
++      return false;
++   }
++
++   /* Leave the WDDM allocation unlocked so VidMm can evict/compact freely */
++   surf->allocation = alloc_info.hAllocation;
++
++   mtx_lock(&ctx->lock);
++   surf->next = ctx->surfaces;
++   ctx->surfaces = surf;
++   mtx_unlock(&ctx->lock);
++
++   if (allocation_out)
++      *allocation_out = surf->allocation;
++   return true;
+ }
+ 
+ struct pipe_resource *
+@@ -175,14 +895,138 @@ d3d10_create_resource(struct pipe_screen *screen,
+                       const D3D10GalliumResourceDesc *desc,
+                       void *runtime_resource, D3DKMT_HANDLE *allocation)
+ {
+-   struct pipe_resource local = *templ;
++   struct pipe_resource local;
++   struct pipe_resource *resource;
++   bool needs_kmt = false;
+ 
+-   (void)desc;
+-   (void)runtime_resource;
+    if (allocation)
+       *allocation = 0;
++   if (!screen || !templ)
++      return NULL;
++
++   local = *templ;
+    local.bind &= ~(PIPE_BIND_DISPLAY_TARGET | PIPE_BIND_SCANOUT | PIPE_BIND_SHARED);
+-   return screen->resource_create(screen, &local);
++   resource = screen->resource_create(screen, &local);
++   if (!resource)
++      return NULL;
++
++   if (desc && runtime_resource &&
++       templ->target == PIPE_TEXTURE_2D &&
++       templ->array_size == 1 && templ->last_level == 0 &&
++       templ->depth0 == 1 && templ->nr_samples <= 1 &&
++       desc->Format != DXGI_FORMAT_NV12) {
++      needs_kmt = desc->Primary ||
++                  (templ->bind & (PIPE_BIND_DISPLAY_TARGET | PIPE_BIND_SCANOUT | PIPE_BIND_SHARED)) != 0;
++   }
++
++   if (needs_kmt) {
++      struct r600_d3d_ctx *ctx = r600_ctx_from_screen(screen);
++      if (ctx && ctx->has_kmt) {
++         if (!r600_attach_kmt_surface(ctx, resource, &local, desc,
++                                      (HANDLE)runtime_resource, allocation)) {
++            pipe_resource_reference(&resource, NULL);
++            return NULL;
++         }
++      }
++   }
++
++   return resource;
++}
++
++static bool
++r600_parse_open_data(const D3D10DDIARG_OPENRESOURCE *open_resource,
++                     D3D10GalliumResourceDesc *desc,
++                     uint32_t *stride_out,
++                     uint32_t *size_out)
++{
++   const D3DDDI_OPENALLOCATIONINFO *alloc;
++
++   if (desc)
++      memset(desc, 0, sizeof(*desc));
++   if (stride_out)
++      *stride_out = 0;
++   if (size_out)
++      *size_out = 0;
++
++   if (!open_resource || !desc || open_resource->NumAllocations != 1 ||
++       !open_resource->pOpenAllocationInfo ||
++       !open_resource->pOpenAllocationInfo[0].hAllocation ||
++       !open_resource->pOpenAllocationInfo[0].pPrivateDriverData)
++      return false;
++
++   alloc = &open_resource->pOpenAllocationInfo[0];
++   if (alloc->PrivateDriverDataSize == sizeof(SOFTGPU_SWD3D_ALLOCATION_DATA)) {
++      const SOFTGPU_SWD3D_ALLOCATION_DATA *sw =
++         (const SOFTGPU_SWD3D_ALLOCATION_DATA *)alloc->pPrivateDriverData;
++      if (sw->Magic != SOFTGPU_SWD3D_ALLOCATION_MAGIC ||
++          sw->Version != SOFTGPU_SWD3D_ALLOCATION_VERSION ||
++          !sw->ByteSize || sw->ByteSize > SOFTGPU_MAX_SWD3D_ALLOCATION_SIZE ||
++          !sw->Stride || !sw->Width || !sw->Height || !sw->Depth ||
++          !sw->ArraySize || !sw->MipLevels || !sw->SampleCount)
++         return false;
++
++      memset(desc, 0, sizeof(*desc));
++      desc->ResourceDimension = (D3D10DDIRESOURCE_TYPE)sw->ResourceDimension;
++      desc->Usage = sw->Usage;
++      desc->BindFlags = sw->BindFlags;
++      desc->MapFlags = sw->MapFlags;
++      desc->MiscFlags = sw->MiscFlags;
++      desc->Format = (DXGI_FORMAT)sw->Format;
++      desc->SampleDesc.Count = sw->SampleCount;
++      desc->SampleDesc.Quality = sw->SampleQuality;
++      desc->MipLevels = sw->MipLevels;
++      desc->ArraySize = sw->ArraySize;
++      desc->Width = sw->Width;
++      desc->Height = sw->Height;
++      desc->Depth = sw->Depth;
++      desc->Primary = false;
++      desc->PrimaryVidPnSourceId = D3DDDI_ID_UNINITIALIZED;
++      if (stride_out) *stride_out = sw->Stride;
++      if (size_out) *size_out = sw->ByteSize;
++      return true;
++   }
++
++   if (alloc->PrivateDriverDataSize >= SOFTGPU_ALLOCATION_PRIVATE_VERSION_1_SIZE) {
++      const SOFTGPU_ALLOCATION_PRIVATE_DATA *priv =
++         (const SOFTGPU_ALLOCATION_PRIVATE_DATA *)alloc->pPrivateDriverData;
++      DXGI_FORMAT dxgi_fmt;
++      uint64_t total;
++
++      if (priv->Magic != SOFTGPU_ALLOCATION_PRIVATE_MAGIC ||
++          !priv->Width || !priv->Height || !priv->Pitch)
++         return false;
++      if (priv->Format == D3DDDIFMT_A8R8G8B8)
++         dxgi_fmt = DXGI_FORMAT_B8G8R8A8_UNORM;
++      else if (priv->Format == D3DDDIFMT_X8R8G8B8)
++         dxgi_fmt = DXGI_FORMAT_B8G8R8X8_UNORM;
++      else
++         return false;
++
++      total = (uint64_t)priv->Pitch * priv->Height;
++      if (!total || total > SOFTGPU_MAX_SWD3D_ALLOCATION_SIZE)
++         return false;
++
++      memset(desc, 0, sizeof(*desc));
++      desc->ResourceDimension = D3D10DDIRESOURCE_TEXTURE2D;
++      desc->Usage = D3D10_DDI_USAGE_DEFAULT;
++      desc->BindFlags = D3D10_DDI_BIND_SHADER_RESOURCE | D3D10_DDI_BIND_RENDER_TARGET;
++      desc->MiscFlags = D3D10_DDI_RESOURCE_MISC_SHARED;
++      desc->Format = dxgi_fmt;
++      desc->SampleDesc.Count = 1;
++      desc->SampleDesc.Quality = 0;
++      desc->MipLevels = 1;
++      desc->ArraySize = 1;
++      desc->Width = priv->Width;
++      desc->Height = priv->Height;
++      desc->Depth = 1;
++      desc->Primary = false;
++      desc->PrimaryVidPnSourceId = D3DDDI_ID_UNINITIALIZED;
++      if (stride_out) *stride_out = priv->Pitch;
++      if (size_out) *size_out = (uint32_t)total;
++      return true;
++   }
++
++   return false;
+ }
+ 
+ bool
+@@ -190,9 +1034,7 @@ d3d10_get_open_resource_desc(
+    const D3D10DDIARG_OPENRESOURCE *open_resource,
+    D3D10GalliumResourceDesc *desc)
+ {
+-   (void)open_resource;
+-   (void)desc;
+-   return false;
++   return r600_parse_open_data(open_resource, desc, NULL, NULL);
+ }
+ 
+ struct pipe_resource *
+@@ -200,21 +1042,115 @@ d3d10_open_resource(struct pipe_screen *screen,
+                     const struct pipe_resource *templ,
+                     const D3D10DDIARG_OPENRESOURCE *open_resource,
+                     void *runtime_resource,
+-                    D3DKMT_HANDLE *allocation)
++                    D3DKMT_HANDLE *allocation_out)
+ {
+-   (void)screen;
+-   (void)templ;
+-   (void)open_resource;
+-   (void)runtime_resource;
+-   if (allocation)
+-      *allocation = 0;
+-   return NULL;
++   struct r600_d3d_ctx *ctx;
++   D3D10GalliumResourceDesc parsed;
++   struct pipe_resource local;
++   struct pipe_resource *resource;
++   struct r600_kmt_surface *surf;
++   void *locked_data;
++   uint32_t stride = 0, byte_size = 0;
++   D3DKMT_HANDLE allocation;
++
++   if (allocation_out)
++      *allocation_out = 0;
++   if (!screen || !templ || !runtime_resource ||
++       !r600_parse_open_data(open_resource, &parsed, &stride, &byte_size))
++      return NULL;
++
++   ctx = r600_ctx_from_screen(screen);
++   if (!ctx || !ctx->has_kmt)
++      return NULL;
++
++   allocation = open_resource->pOpenAllocationInfo[0].hAllocation;
++
++   local = *templ;
++   local.bind &= ~(PIPE_BIND_DISPLAY_TARGET | PIPE_BIND_SCANOUT | PIPE_BIND_SHARED);
++   resource = screen->resource_create(screen, &local);
++   if (!resource)
++      return NULL;
++
++   surf = CALLOC_STRUCT(r600_kmt_surface);
++   if (!surf) {
++      pipe_resource_reference(&resource, NULL);
++      return NULL;
++   }
++
++   surf->resource = resource;
++   surf->allocation = allocation;
++   surf->runtime_resource = (HANDLE)runtime_resource;
++   surf->width = parsed.Width;
++   surf->height = parsed.Height;
++   surf->stride = stride;
++   surf->size = byte_size;
++   surf->format = local.format;
++   surf->owner = false;
++
++   /* Transiently lock only for the initial snapshot + upload to r600 VRAM */
++   locked_data = r600_lock_allocation(ctx, allocation);
++   if (!locked_data) {
++      FREE(surf);
++      pipe_resource_reference(&resource, NULL);
++      return NULL;
++   }
++
++   surf->last_upload = (uint8_t *)MALLOC(byte_size);
++   if (surf->last_upload)
++      memcpy(surf->last_upload, locked_data, byte_size);
++
++   if (local.target == PIPE_TEXTURE_2D && parsed.Width && parsed.Height &&
++       stride > 0 && (uint64_t)stride <= (uint64_t)byte_size / parsed.Height) {
++      struct pipe_context *upload_pipe = screen->context_create(screen, NULL, 0);
++      if (upload_pipe) {
++         struct pipe_box box;
++         u_box_2d(0, 0, parsed.Width, parsed.Height, &box);
++         upload_pipe->texture_subdata(upload_pipe, resource, 0, PIPE_MAP_WRITE,
++                                      &box, locked_data, stride, byte_size);
++         upload_pipe->flush(upload_pipe, NULL, 0);
++         upload_pipe->destroy(upload_pipe);
++      }
++   }
++
++   r600_unlock_allocation(ctx, allocation);
++
++   mtx_lock(&ctx->lock);
++   surf->next = ctx->surfaces;
++   ctx->surfaces = surf;
++   mtx_unlock(&ctx->lock);
++
++   if (allocation_out)
++      *allocation_out = allocation;
++   return resource;
+ }
+ 
+ void
+ d3d10_destroy_resource(struct pipe_context *pipe,
+                        struct pipe_resource *resource)
+ {
+-   (void)pipe;
+-   (void)resource;
++   struct r600_d3d_ctx *ctx;
++   struct r600_kmt_surface **link;
++   struct r600_kmt_surface *surf = NULL;
++
++   if (!pipe || !pipe->screen || !resource)
++      return;
++   ctx = r600_ctx_from_screen(pipe->screen);
++   if (!ctx)
++      return;
++
++   mtx_lock(&ctx->lock);
++   for (link = &ctx->surfaces; *link != NULL; link = &(*link)->next) {
++      if ((*link)->resource == resource) {
++         surf = *link;
++         *link = surf->next;
++         surf->next = NULL;
++         break;
++      }
++   }
++   mtx_unlock(&ctx->lock);
++
++   if (surf) {
++      pipe->flush(pipe, NULL, 0);
++      r600_release_kmt_surface(ctx, surf);
++   }
+ }
+diff --git a/src/gallium/winsys/radeon/drm/radeon_drm_bo.c b/src/gallium/winsys/radeon/drm/radeon_drm_bo.c
+index f37446e..2021db0 100644
+--- a/src/gallium/winsys/radeon/drm/radeon_drm_bo.c
++++ b/src/gallium/winsys/radeon/drm/radeon_drm_bo.c
+@@ -16,6 +16,9 @@
+ 
+ #include <sys/ioctl.h>
+ #include <xf86drm.h>
++#ifdef _WIN32
++#include <radeonkmt.h>
++#endif
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <stdio.h>
+@@ -474,6 +477,8 @@ void *radeon_bo_do_map(struct radeon_bo *bo)
+    return (uint8_t*)bo->u.real.ptr + offset;
+ }
+ 
++static void radeon_bo_unmap(struct radeon_winsys *rws, struct pb_buffer_lean *_buf);
++
+ static void *radeon_bo_map(struct radeon_winsys *rws,
+                            struct pb_buffer_lean *buf,
+                            struct radeon_cmdbuf *rcs,
+@@ -554,7 +559,28 @@ static void *radeon_bo_map(struct radeon_winsys *rws,
+       }
+    }
+ 
+-   return radeon_bo_do_map(bo);
++   {
++      void *ptr = radeon_bo_do_map(bo);
++#ifdef _WIN32
++      if (ptr && !bo->user_ptr) {
++         struct radeon_bo *real_bo = bo->handle ? bo : bo->u.slab.real;
++         if (real_bo && real_bo->handle) {
++            uint32_t mflags = 0;
++            if (usage & PIPE_MAP_READ)
++               mflags |= RADEONKMT_MAP_READ;
++            if (usage & PIPE_MAP_WRITE)
++               mflags |= RADEONKMT_MAP_WRITE;
++            if (usage & PIPE_MAP_DISCARD_WHOLE_RESOURCE)
++               mflags |= RADEONKMT_MAP_DISCARD_WHOLE;
++            if (radeonkmt_bo_prepare_map(real_bo->rws->fd, real_bo->handle, mflags) < 0) {
++               radeon_bo_unmap(rws, buf);
++               return NULL;
++            }
++         }
++      }
++#endif
++      return ptr;
++   }
+ }
+ 
+ static void radeon_bo_unmap(struct radeon_winsys *rws, struct pb_buffer_lean *_buf)
+-- 
+2.47.3
+
