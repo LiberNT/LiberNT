@@ -505,10 +505,6 @@ BasepCopyFileExW(IN LPCWSTR lpExistingFileName,
                 }
                 else
                 {
-                    /* CREATE_NEW fails with STATUS_OBJECT_NAME_COLLISION, ERROR_FILE_EXISTS to the caller;
-                     * a copy told to fail on an existing destination reports ERROR_ALREADY_EXISTS instead */
-                    if ((dwCopyFlags & COPY_FILE_FAIL_IF_EXISTS) && GetLastError() == ERROR_FILE_EXISTS)
-                        SetLastError(ERROR_ALREADY_EXISTS);
                     WARN("Error %lu during opening of dest file\n", GetLastError());
                 }
             }
