@@ -37,7 +37,7 @@ struct Image
 class Resources
 {
 public:
-    explicit Resources(const LNTWEB_HOST &Host) : m_Host(Host) {}
+    Resources(const LNTWEB_HOST &Host, const std::string &DocumentUrl);
     ~Resources();
 
     bool Fetch(const std::string &Url, std::string &Data);
@@ -48,6 +48,7 @@ public:
 
 private:
     LNTWEB_HOST m_Host;
+    const std::wstring m_FileDirectory;
     SRWLOCK m_Lock = SRWLOCK_INIT;
     std::map<std::string, std::string> m_Data;
     std::map<std::string, bool> m_Failed;

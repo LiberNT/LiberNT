@@ -86,7 +86,8 @@ static const IOP_SD_ENTRY IopRestrictedPublicAces[] =
 {
     {&SeLocalSystemSid, GENERIC_ALL},
     {&SeAliasAdminsSid, GENERIC_ALL},
-    {&SeWorldSid, GENERIC_READ | GENERIC_EXECUTE}
+    {&SeWorldSid, GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE},
+    {&SeRestrictedSid, GENERIC_READ | GENERIC_EXECUTE}
 };
 
 static const IOP_SD_ENTRY IopUnrestrictedPublicAces[] =
@@ -446,7 +447,7 @@ IopCreateSecurityDescriptors(VOID)
 
     Status = IopBuildSecurityDescriptor(IopRestrictedPublicAces,
                                         RTL_NUMBER_OF(IopRestrictedPublicAces),
-                                        SeLocalSystemSid,
+                                        SeAliasAdminsSid,
                                         NULL,
                                         &IopRestrictedPublicSd);
     if (!NT_SUCCESS(Status)) return FALSE;
@@ -531,6 +532,7 @@ IopCreateDefaultDeviceSecurityDescriptor(
     ULONG Length;
 
     UNREFERENCED_PARAMETER(Buffer);
+    UNREFERENCED_PARAMETER(HasName);
 
     if (DefaultSdPresent != NULL) *DefaultSdPresent = FALSE;
     *Descriptor = NULL;
@@ -553,10 +555,6 @@ IopCreateDefaultDeviceSecurityDescriptor(
     {
         Type = UnrestrictedPublic;
     }
-    else if (!HasName)
-    {
-        Type = SystemDefault;
-    }
     else
     {
         Type = RestrictedPublic;
@@ -564,6 +562,8 @@ IopCreateDefaultDeviceSecurityDescriptor(
 
     Status = IopCreateSecurityDescriptorPerType(Type, &Source);
     if (!NT_SUCCESS(Status)) return Status;
+    ASSERT(Source != NULL);
+    ASSERT(RtlValidSecurityDescriptor(Source));
 
     Length = RtlLengthSecurityDescriptor(Source);
     if (Length > SIZE_OF_SUBSET_SD) return STATUS_BUFFER_TOO_SMALL;
@@ -924,9 +924,6 @@ IoInitSystem(
     InitializeListHead(&IopFsRegistrationOps);
     InitializeListHead(&IopDeviceActionRequestList);
     InitializeListHead(&IopDeviceInterfaceListHead);
-
-    DriverReinitTailEntry = NULL;
-    DriverBootReinitTailEntry = NULL;
 
     KeInitializeGuardedMutex(&IopDeviceInterfaceLock);
 

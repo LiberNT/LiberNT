@@ -2829,7 +2829,7 @@ DxgkVidPnRefreshConnectedChildEdids(
     }
 }
 
-static NTSTATUS DxgkpVidPnRebuildForHotPlugGeneration(_In_ PDXGKRNL_ADAPTER Adapter, _In_ LONG64 ExpectedGeneration);
+static NTSTATUS DxgkpVidPnRebuildForHotPlugGeneration(_In_ PDXGKRNL_ADAPTER Adapter, _In_ LONG64 ExpectedGeneration, _Out_opt_ PBOOLEAN ChildrenRead);
 
 
 /* Marks or clears a target's source as mid link-configuration. */
@@ -2913,6 +2913,7 @@ DxgkpDrainConnectionChanges(
                  * documented response; a failure on that commit's own
                  * SetTimingsFromVidPn result is retried there, bounded. */
                 DxgkpSetLinkConfiguring(Adapter, Args.ConnectionChange.TargetId, FALSE);
+                DxgkDisplaySetLinkFailed(Adapter, Args.ConnectionChange.TargetId, TRUE);
                 LinkFailed = TRUE;
                 DXGKRNL_WARN("CONNECTOR_CHANGE: adapter %p target %u link "
                              "training failed; the rebuild retries with "
@@ -2930,6 +2931,7 @@ DxgkpDrainConnectionChanges(
                 DxgkpSetLinkConfiguring(Adapter, Args.ConnectionChange.TargetId,
                                         Args.ConnectionChange.ConnectionStatus ==
                                             LinkConfigurationStarted);
+                DxgkDisplaySetLinkFailed(Adapter, Args.ConnectionChange.TargetId, FALSE);
                 if (Args.ConnectionChange.ConnectionStatus == LinkConfigurationSucceeded)
                     RearmVsync = TRUE;
                 DXGKRNL_TRACE("CONNECTOR_CHANGE: adapter %p target %u link "
@@ -3017,6 +3019,8 @@ DxgkpHotPlugRebuildWorker(
     LONG64 RetryGeneration = 0;
     ULONG RetryCount = 0;
     BOOLEAN AwaitsEnumeration;
+    BOOLEAN ChildrenRead = FALSE;
+    BOOLEAN PassReadChildren;
     KIRQL OldIrql;
     NTSTATUS Status;
 
@@ -3054,7 +3058,10 @@ DxgkpHotPlugRebuildWorker(
         }
         AwaitsEnumeration = DxgkHotPlugWorkCoreAwaitsEnumerationLocked(&Adapter->ChildRelationsEnumerated);
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
-        Status = AwaitsEnumeration ? STATUS_SUCCESS : DxgkpVidPnRebuildForHotPlugGeneration(Adapter, ObservedGeneration);
+        PassReadChildren = FALSE;
+        Status = AwaitsEnumeration ? STATUS_SUCCESS : DxgkpVidPnRebuildForHotPlugGeneration(Adapter, ObservedGeneration, &PassReadChildren);
+        ASSERT(!PassReadChildren || !AwaitsEnumeration);
+        ChildrenRead = ChildrenRead || PassReadChildren;
         KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
         if (Adapter->State != DxgkAdapterStateStarted || InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0)
         {
@@ -3098,6 +3105,8 @@ DxgkpHotPlugRebuildWorker(
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
         break;
     }
+    if (ChildrenRead)
+        DxgkpSharedPowerEnableInterface(Adapter);
     ExReleaseRundownProtection(&Adapter->RundownRef);
 }
 
@@ -3118,7 +3127,7 @@ DxgkpQueueHotPlugWork(
 
     if (Adapter == NULL)
         return STATUS_INVALID_PARAMETER;
-    if (Adapter->NumberOfVideoPresentSources == 0 && Adapter->NumberOfChildren == 0)
+    if (!DxgkVidPnHasHotPlugWork(Adapter))
         return STATUS_SUCCESS;
     if (Adapter->State != DxgkAdapterStateStarted || InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0)
         return STATUS_DELETE_PENDING;
@@ -3158,6 +3167,13 @@ DxgkVidPnQueueHotPlugRebuild(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     return DxgkpQueueHotPlugWork(Adapter, TRUE);
+}
+
+BOOLEAN
+DxgkVidPnHasHotPlugWork(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    return Adapter->NumberOfVideoPresentSources != 0 || Adapter->NumberOfChildren != 0;
 }
 
 NTSTATUS
@@ -4089,7 +4105,8 @@ DxgkpCommitHotPlugCandidate(
 static NTSTATUS
 DxgkpVidPnRebuildForHotPlugGeneration(
     _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ LONG64 ExpectedGeneration)
+    _In_ LONG64 ExpectedGeneration,
+    _Out_opt_ PBOOLEAN ChildrenRead)
 {
     PDXGKP_HOTPLUG_MONITOR_SNAPSHOT Snapshot = NULL;
     D3DKMDT_HVIDPN OldVidPn = NULL;
@@ -4117,6 +4134,8 @@ DxgkpVidPnRebuildForHotPlugGeneration(
 
     PAGED_CODE();
 
+    if (ChildrenRead != NULL)
+        *ChildrenRead = FALSE;
     if (Adapter == NULL)
         return STATUS_INVALID_PARAMETER;
     if (KeGetCurrentIrql() != PASSIVE_LEVEL)
@@ -4163,6 +4182,8 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     Status = DxgkpSnapshotHotPlugMonitor(Adapter, (PDXGKP_VIDPN)OldVidPn, ExpectedGeneration, Snapshot);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
+    if (ChildrenRead != NULL)
+        *ChildrenRead = TRUE;
     Status = DxgkpRefreshHotPlugEdid(Adapter, Snapshot);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
@@ -4369,7 +4390,7 @@ DxgkVidPnRebuildForHotPlug(
     if (Adapter == NULL)
         return STATUS_INVALID_PARAMETER;
     ExpectedGeneration = InterlockedCompareExchange64(&Adapter->HotPlugGeneration, 0, 0);
-    Status = DxgkpVidPnRebuildForHotPlugGeneration(Adapter, ExpectedGeneration);
+    Status = DxgkpVidPnRebuildForHotPlugGeneration(Adapter, ExpectedGeneration, NULL);
     if (Status == STATUS_RETRY)
         Status = DxgkVidPnQueueHotPlugRebuild(Adapter);
     return Status;
@@ -6941,6 +6962,7 @@ DxgkpCreateGdiSurface(
     Create->ResourceHandle = Resource->Handle;
     Create->GlobalShare = Resource->GlobalShareHandle;
     Create->CpuAddress = (ULONGLONG)(ULONG_PTR)CpuAddress;
+    Create->Flags = SurfaceType == D3DKMDT_GDISURFACE_STAGING_CPUVISIBLE ? 0 : DXGK_REDIRECTION_SURFACE_VIDEO_MEMORY;
     Status = STATUS_SUCCESS;
 
 Cleanup:
@@ -6990,18 +7012,11 @@ DxgkCreateRedirectionSurface(
         if (NT_SUCCESS(Status))
             return Status;
     }
+    /* TODO: a GDI hardware-accelerated adapter backs device-less redirection bitmaps with TEXTURE; the STAGING_CPUVISIBLE fallback sends windowed ICD presents through GDI */
     return DxgkpCreateGdiSurface(Adapter, Device, Create,
                                 Device == NULL ?
                                     D3DKMDT_GDISURFACE_STAGING_CPUVISIBLE :
                                     D3DKMDT_GDISURFACE_TEXTURE);
-}
-
-NTSTATUS
-DxgkCreateGdiTextureSurface(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _Inout_ PDXGK_REDIRECTION_SURFACE_CREATE Create)
-{
-    return DxgkpCreateGdiSurface(Adapter, NULL, Create, D3DKMDT_GDISURFACE_TEXTURE);
 }
 
 NTSTATUS
@@ -7031,7 +7046,6 @@ DxgkDestroyRedirectionSurface(
         return STATUS_INVALID_PARAMETER;
     }
 
-    DxgkRetireGdiBltTexture(Adapter, Destroy->GlobalShare);
     Status = DxgkVidMmReferenceResource(
         Destroy->ResourceHandle, FALSE, NULL, &Resource);
     if (!NT_SUCCESS(Status))
@@ -8419,6 +8433,7 @@ DxgkQueryResourceInfo(
     _Inout_ D3DKMT_QUERYRESOURCEINFO *pQueryResourceInfo)
 {
     PDXGKRNL_ADAPTER Adapter = NULL;
+    PDXGKRNL_ADAPTER Render = NULL;
     PDXGKRNL_DEVICE Device = NULL;
     PDXGKVMM_RESOURCE Resource = NULL;
     PDXGKVMM_ALLOCATION *Allocations = NULL;
@@ -8438,10 +8453,22 @@ DxgkQueryResourceInfo(
         return STATUS_INVALID_PARAMETER;
 
     Status = DxgkVidMmReferenceResource(pQueryResourceInfo->hGlobalShare, TRUE, NULL, &Resource);
-    if (!NT_SUCCESS(Status) || Resource->Adapter != Adapter)
+    if (!NT_SUCCESS(Status))
     {
         Status = STATUS_INVALID_HANDLE;
         goto Cleanup;
+    }
+    if (Resource->Adapter != Adapter)
+    {
+        if (Adapter->MiniportContext && Adapter->MiniportContext->IsBasicDisplayFallback)
+            Render = DxgkReferenceBasicRender(&Adapter->AdapterLuid);
+        if (!Render || Resource->Adapter != Render)
+        {
+            Status = STATUS_INVALID_HANDLE;
+            goto Cleanup;
+        }
+        ASSERT(Render != Adapter);
+        Adapter = Render;
     }
 
     Status = DxgkVidMmSnapshotResourceAllocations(Resource, Adapter, &Allocations, &AllocationCount, &TotalPrivateDriverDataSize);
@@ -8474,6 +8501,8 @@ Cleanup:
         DxgkVidMmReleaseAllocationSnapshot(Allocations, AllocationCount);
     if (Resource != NULL)
         DxgkVidMmDereferenceResource(Resource);
+    if (Render != NULL)
+        DxgkDereferenceAdapter(Render);
     DxgkDereferenceDevice(Device);
     return Status;
 }

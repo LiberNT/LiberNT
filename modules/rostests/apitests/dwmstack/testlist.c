@@ -22,6 +22,7 @@ extern void func_repair_set(void);
 extern void func_web_page(void);
 extern void func_present_cost(void);
 extern void func_resize_frames(void);
+extern void func_layered_flush(void);
 extern void func_background_effect(void);
 extern void func_blur_shader(void);
 extern void func_blur_finish(void);
@@ -31,6 +32,7 @@ extern void func_glass_frame(void);
 extern void func_shadow_reuse(void);
 extern void func_flush_wait(void);
 extern void func_blur_scale(void);
+extern void func_blur_strength(void);
 extern void func_dwmstack(void);
 extern void func_dwm_restart(void);
 extern void func_rim_light(void);
@@ -104,6 +106,7 @@ const struct test winetest_testlist[] =
     { "web_page", func_web_page },
     { "present_cost", func_present_cost },
     { "resize_frames", func_resize_frames },
+    { "layered_flush", func_layered_flush },
     { "background_effect", func_background_effect },
     { "blur_shader", func_blur_shader },
     { "blur_finish", func_blur_finish },
@@ -113,6 +116,7 @@ const struct test winetest_testlist[] =
     { "shadow_reuse", func_shadow_reuse },
     { "flush_wait", func_flush_wait },
     { "blur_scale", func_blur_scale },
+    { "blur_strength", func_blur_strength },
     { "dwmstack", func_dwmstack },
     { "rim_light", func_rim_light },
     { "caption_cache", func_caption_cache },

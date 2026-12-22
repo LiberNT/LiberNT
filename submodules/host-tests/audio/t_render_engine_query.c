@@ -11,7 +11,7 @@
 
 /* The host C library has its own timeval */
 #define timeval mmdevapi_timeval
-#include "dll/win32/mmdevapi/reactos_render_engine.c"
+#include "dll/win32/audioses/reactos_render_engine.c"
 #undef timeval
 
 static unsigned Checks, Failures;

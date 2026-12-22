@@ -952,7 +952,7 @@ HRESULT WINAPI CreateAsyncBindCtxEx(IBindCtx *ibind, DWORD options,
     }
 
     ret = malloc(sizeof(AsyncBindCtx));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

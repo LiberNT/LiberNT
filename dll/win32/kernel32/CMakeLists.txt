@@ -4,6 +4,7 @@ set(KERNEL32_API_SOURCE
     client/ApplicationRestart.c
     client/CheckElevationEnabled.c
     client/CompareObjectHandles.c
+    client/DelayLoadFailureHook.c
     client/DepPolicy.c
     client/DiscardVirtualMemory.c
     client/DllDirectory.c

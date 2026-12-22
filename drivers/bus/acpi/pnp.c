@@ -21,7 +21,6 @@ static const GUID *Bus_ControllerInterfaces[] =
 C_ASSERT(RTL_NUMBER_OF(Bus_ControllerInterfaces) ==
          RTL_NUMBER_OF(((PFDO_DEVICE_DATA)NULL)->ControllerNotificationEntries));
 
-static
 VOID
 Bus_InvalidateUnreportedRelations(
     PFDO_DEVICE_DATA FdoData)
@@ -34,7 +33,7 @@ Bus_InvalidateUnreportedRelations(
     {
         PPDO_DEVICE_DATA PdoData = CONTAINING_RECORD(Entry, PDO_DEVICE_DATA, Link);
 
-        if (PdoData->Reported)
+        if (PdoData->Enumerated && (!PdoData->Missing || PdoData->ReportedMissing))
             continue;
         if (!PdoData->ParentPciRoot)
             Root = TRUE;
@@ -61,7 +60,9 @@ Bus_UpdateReportedPdos(
     ExAcquireFastMutex(&FdoData->Mutex);
     for (Entry = FdoData->ListOfPDOs.Flink; Entry != &FdoData->ListOfPDOs; Entry = Entry->Flink)
     {
-        if (!CONTAINING_RECORD(Entry, PDO_DEVICE_DATA, Link)->Reported)
+        PPDO_DEVICE_DATA PdoData = CONTAINING_RECORD(Entry, PDO_DEVICE_DATA, Link);
+
+        if (!PdoData->Reported && !PdoData->Missing)
             Count++;
     }
 
@@ -75,7 +76,12 @@ Bus_UpdateReportedPdos(
     if (!Pending)
     {
         for (Entry = FdoData->ListOfPDOs.Flink; Entry != &FdoData->ListOfPDOs; Entry = Entry->Flink)
-            CONTAINING_RECORD(Entry, PDO_DEVICE_DATA, Link)->Reported = TRUE;
+        {
+            PPDO_DEVICE_DATA PdoData = CONTAINING_RECORD(Entry, PDO_DEVICE_DATA, Link);
+
+            if (!PdoData->Missing)
+                PdoData->Reported = TRUE;
+        }
         ExReleaseFastMutex(&FdoData->Mutex);
         return;
     }
@@ -86,10 +92,12 @@ Bus_UpdateReportedPdos(
     {
         PPDO_DEVICE_DATA PdoData = CONTAINING_RECORD(Entry, PDO_DEVICE_DATA, Link);
 
-        if (!PdoData->Reported)
-            Pending[Index++] = PdoData;
+        if (PdoData->Reported || PdoData->Missing)
+            continue;
+        ObReferenceObject(PdoData->Common.Self);
+        Pending[Index++] = PdoData;
     }
-    Count = Index;
+    ASSERT(Index == Count);
     ExReleaseFastMutex(&FdoData->Mutex);
 
     for (Index = 0; Index < Count; Index++)
@@ -98,12 +106,63 @@ Bus_UpdateReportedPdos(
     ExAcquireFastMutex(&FdoData->Mutex);
     for (Index = 0; Index < Count; Index++)
     {
-        if (Ready[Index])
+        if (Ready[Index] && !Pending[Index]->Missing)
             Pending[Index]->Reported = TRUE;
     }
     ExReleaseFastMutex(&FdoData->Mutex);
 
+    for (Index = 0; Index < Count; Index++)
+        ObDereferenceObject(Pending[Index]->Common.Self);
+
     ExFreePoolWithTag(Pending, 'IpcA');
+}
+
+static
+VOID
+Bus_UpdateGsbRegions(
+    PFDO_DEVICE_DATA FdoData)
+{
+    PLIST_ENTRY Entry;
+    PPDO_DEVICE_DATA *Pdos;
+    ULONG Count = 0;
+    ULONG Index;
+
+    ExAcquireFastMutex(&FdoData->Mutex);
+    for (Entry = FdoData->ListOfPDOs.Flink; Entry != &FdoData->ListOfPDOs; Entry = Entry->Flink)
+        Count++;
+    if (Count == 0)
+    {
+        ExReleaseFastMutex(&FdoData->Mutex);
+        return;
+    }
+    Pdos = ExAllocatePoolWithTag(NonPagedPool, Count * sizeof(*Pdos), 'GpcA');
+    if (!Pdos)
+    {
+        ExReleaseFastMutex(&FdoData->Mutex);
+        DPRINT1("ACPI: GenericSerialBus handlers not updated, out of memory\n");
+        return;
+    }
+    Index = 0;
+    for (Entry = FdoData->ListOfPDOs.Flink; Entry != &FdoData->ListOfPDOs; Entry = Entry->Flink)
+    {
+        PPDO_DEVICE_DATA PdoData = CONTAINING_RECORD(Entry, PDO_DEVICE_DATA, Link);
+
+        ASSERT(Index < Count);
+        ObReferenceObject(PdoData->Common.Self);
+        Pdos[Index++] = PdoData;
+    }
+    ASSERT(Index == Count);
+    ExReleaseFastMutex(&FdoData->Mutex);
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        PPDO_DEVICE_DATA PdoData = Pdos[Index];
+
+        AcpiGsbRegionUpdate(PdoData, BuspControllerHasInterface(PdoData->Common.Self, &GUID_DEVINTERFACE_RESOURCE_HUB_CONTROLLER));
+        ObDereferenceObject(PdoData->Common.Self);
+    }
+
+    ExFreePoolWithTag(Pdos, 'GpcA');
 }
 
 static
@@ -115,6 +174,8 @@ Bus_ControllerInterfaceChange(
 {
     PDEVICE_INTERFACE_CHANGE_NOTIFICATION Notification = NotificationStructure;
     PFDO_DEVICE_DATA FdoData = Context;
+
+    Bus_UpdateGsbRegions(FdoData);
 
     if (IsEqualGUID(&Notification->Event, &GUID_DEVICE_INTERFACE_ARRIVAL))
         Bus_InvalidateUnreportedRelations(FdoData);
@@ -179,6 +240,20 @@ Bus_UnregisterControllerNotifications(
 #pragma alloc_text (PAGE, Bus_SendIrpSynchronously)
 #endif
 
+static
+VOID
+Bus_DestroyUnlinkedPdos(
+    _Inout_ PLIST_ENTRY Gone)
+{
+    while (!IsListEmpty(Gone))
+    {
+        PPDO_DEVICE_DATA PdoData = CONTAINING_RECORD(RemoveHeadList(Gone), PDO_DEVICE_DATA, Link);
+
+        InitializeListHead(&PdoData->Link);
+        Bus_DestroyPdo(PdoData->Common.Self, PdoData);
+    }
+}
+
 NTSTATUS
 Bus_QueryChildRelations(
     _In_ PFDO_DEVICE_DATA FdoData,
@@ -186,10 +261,12 @@ Bus_QueryChildRelations(
     _Inout_ PIRP Irp)
 {
     PDEVICE_RELATIONS OldRelations = (PDEVICE_RELATIONS)Irp->IoStatus.Information;
-    PDEVICE_RELATIONS Relations;
-    PLIST_ENTRY Entry;
+    PDEVICE_RELATIONS Relations = NULL;
+    PLIST_ENTRY Entry, Next;
+    LIST_ENTRY Gone;
     ULONG PrevCount = OldRelations ? OldRelations->Count : 0;
     ULONG Count = 0;
+    NTSTATUS Status;
 
     PAGED_CODE();
 
@@ -199,19 +276,34 @@ Bus_QueryChildRelations(
 
     Bus_UpdateReportedPdos(FdoData);
 
+    InitializeListHead(&Gone);
     ExAcquireFastMutex(&FdoData->Mutex);
-    for (Entry = FdoData->ListOfPDOs.Flink; Entry != &FdoData->ListOfPDOs; Entry = Entry->Flink)
+    for (Entry = FdoData->ListOfPDOs.Flink; Entry != &FdoData->ListOfPDOs; Entry = Next)
     {
         PPDO_DEVICE_DATA PdoData = CONTAINING_RECORD(Entry, PDO_DEVICE_DATA, Link);
 
-        if (PdoData->Reported && PdoData->ParentPciRoot == ParentPciRoot)
+        Next = Entry->Flink;
+        if (PdoData->ParentPciRoot != ParentPciRoot)
+            continue;
+
+        /* The PnP manager never saw it: nothing but this driver holds it */
+        if (PdoData->Missing && !PdoData->Enumerated)
+        {
+            ASSERT(FdoData->NumPDOs > 0);
+            RemoveEntryList(&PdoData->Link);
+            InsertTailList(&Gone, &PdoData->Link);
+            FdoData->NumPDOs--;
+            continue;
+        }
+
+        if (PdoData->Reported && !PdoData->Missing)
             Count++;
     }
 
     if (Count == 0 && (OldRelations || ParentPciRoot))
     {
-        ExReleaseFastMutex(&FdoData->Mutex);
-        return ParentPciRoot ? Irp->IoStatus.Status : STATUS_SUCCESS;
+        Status = ParentPciRoot ? Irp->IoStatus.Status : STATUS_SUCCESS;
+        goto Done;
     }
 
     Relations = ExAllocatePoolWithTag(PagedPool,
@@ -220,8 +312,8 @@ Bus_QueryChildRelations(
                                       'IpcA');
     if (!Relations)
     {
-        ExReleaseFastMutex(&FdoData->Mutex);
-        return STATUS_INSUFFICIENT_RESOURCES;
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Done;
     }
 
     if (PrevCount)
@@ -232,20 +324,76 @@ Bus_QueryChildRelations(
     {
         PPDO_DEVICE_DATA PdoData = CONTAINING_RECORD(Entry, PDO_DEVICE_DATA, Link);
 
-        if (!PdoData->Reported || PdoData->ParentPciRoot != ParentPciRoot)
+        if (!PdoData->Reported || PdoData->Missing || PdoData->ParentPciRoot != ParentPciRoot)
             continue;
         ASSERT(Relations->Count < PrevCount + Count);
         Relations->Objects[Relations->Count++] = PdoData->Common.Self;
         ObReferenceObject(PdoData->Common.Self);
     }
+    ASSERT(Relations->Count == PrevCount + Count);
+    Status = STATUS_SUCCESS;
+
+Done:
+    if (NT_SUCCESS(Status))
+    {
+        for (Entry = FdoData->ListOfPDOs.Flink; Entry != &FdoData->ListOfPDOs; Entry = Entry->Flink)
+        {
+            PPDO_DEVICE_DATA PdoData = CONTAINING_RECORD(Entry, PDO_DEVICE_DATA, Link);
+
+            if (PdoData->ParentPciRoot != ParentPciRoot)
+                continue;
+            if (PdoData->Missing)
+            {
+                ASSERT(PdoData->Reported);
+                ASSERT(PdoData->Enumerated);
+                PdoData->ReportedMissing = TRUE;
+            }
+            else if (PdoData->Reported)
+            {
+                ASSERT(Relations != NULL);
+                PdoData->Enumerated = TRUE;
+            }
+        }
+    }
     ExReleaseFastMutex(&FdoData->Mutex);
 
-    ASSERT(Relations->Count == PrevCount + Count);
-    if (OldRelations)
-        ExFreePool(OldRelations);
-    Irp->IoStatus.Information = (ULONG_PTR)Relations;
+    if (Relations)
+    {
+        if (OldRelations)
+            ExFreePool(OldRelations);
+        Irp->IoStatus.Information = (ULONG_PTR)Relations;
+    }
 
-    return STATUS_SUCCESS;
+    Bus_DestroyUnlinkedPdos(&Gone);
+
+    return Status;
+}
+
+/* A PDO reported missing goes with this IRP_MN_REMOVE_DEVICE; one still present stays for the next enumeration */
+BOOLEAN
+Bus_UnlinkMissingPdo(
+    _In_ PPDO_DEVICE_DATA PdoData)
+{
+    PFDO_DEVICE_DATA FdoData = PdoData->ParentFdo->DeviceExtension;
+    BOOLEAN Unlink;
+
+    PAGED_CODE();
+
+    ExAcquireFastMutex(&FdoData->Mutex);
+    Unlink = PdoData->ReportedMissing && !IsListEmpty(&PdoData->Link);
+    if (Unlink)
+    {
+        ASSERT(PdoData->Missing);
+        ASSERT(PdoData->Reported);
+        ASSERT(PdoData->Enumerated);
+        ASSERT(FdoData->NumPDOs > 0);
+        RemoveEntryList(&PdoData->Link);
+        InitializeListHead(&PdoData->Link);
+        FdoData->NumPDOs--;
+    }
+    ExReleaseFastMutex(&FdoData->Mutex);
+
+    return Unlink;
 }
 
 NTSTATUS
@@ -533,6 +681,8 @@ Bus_StartFdo (
     //
     AcpiGbl_EnableInterpreterSlack = TRUE;
 
+    AcpiDeviceCheckInitialize(FdoData);
+
     DPRINT("Bus_StartFdo: Calling AcpiInitializeSubsystem\n");
     //
     // Initialize ACPICA robustly (let it allocate as needed).
@@ -584,6 +734,8 @@ Bus_StartFdo (
     DPRINT("Bus_StartFdo: Calling ACPIEnumerateDevices\n");
     status = ACPIEnumerateDevices(FdoData);
     DPRINT("Bus_StartFdo: ACPIEnumerateDevices done (Status 0x%x)\n", status);
+    if (NT_SUCCESS(status))
+        AcpiDeviceCheckStart();
     return status;
 }
 
@@ -647,12 +799,35 @@ Bus_DestroyPdo (
     PPDO_DEVICE_DATA    PdoData
     )
 {
-    struct acpi_device *AcpiDevice = NULL;
+    PFDO_DEVICE_DATA FdoData = PdoData->ParentFdo->DeviceExtension;
+    PLIST_ENTRY Entry, Next;
+    LIST_ENTRY Children;
 
     PAGED_CODE();
 
-    if (PdoData->AcpiHandle && !acpi_bus_get_device(PdoData->AcpiHandle, &AcpiDevice) && AcpiDevice->pdo == Device)
-        AcpiDevice->pdo = NULL;
+    ASSERT(PdoData->Common.Self == Device);
+    ASSERT(PdoData->Missing);
+    ASSERT(PdoData->AcpiHandle == AcpiDepartedHandle);
+    ASSERT(IsListEmpty(&PdoData->Link));
+
+    /* The PDOs reported under a PCI root went with it */
+    InitializeListHead(&Children);
+    ExAcquireFastMutex(&FdoData->Mutex);
+    for (Entry = FdoData->ListOfPDOs.Flink; Entry != &FdoData->ListOfPDOs; Entry = Next)
+    {
+        PPDO_DEVICE_DATA Child = CONTAINING_RECORD(Entry, PDO_DEVICE_DATA, Link);
+
+        Next = Entry->Flink;
+        if (Child->ParentPciRoot != Device)
+            continue;
+        ASSERT(Child->Missing);
+        ASSERT(FdoData->NumPDOs > 0);
+        RemoveEntryList(&Child->Link);
+        InsertTailList(&Children, &Child->Link);
+        FdoData->NumPDOs--;
+    }
+    ExReleaseFastMutex(&FdoData->Mutex);
+    Bus_DestroyUnlinkedPdos(&Children);
 
     if (PdoData->HardwareIDs)
     {
@@ -661,6 +836,8 @@ Bus_DestroyPdo (
     }
 
     AcpiInterfaceResetNotifications(PdoData);
+    AcpiGsbRegionClose(PdoData);
+    AcpiGpioEventsFree(PdoData);
 
     DPRINT("\tDeleting PDO: 0x%p\n", Device);
     IoDeleteDevice(Device);
@@ -727,13 +904,12 @@ Bus_InitializePdo (
         }
     }
 
+    Pdo->Flags &= ~DO_DEVICE_INITIALIZING;
+
     ExAcquireFastMutex(&FdoData->Mutex);
     InsertTailList(&FdoData->ListOfPDOs, &pdoData->Link);
     FdoData->NumPDOs++;
     ExReleaseFastMutex(&FdoData->Mutex);
-
-    // Last step
-    Pdo->Flags &= ~DO_DEVICE_INITIALIZING;
 }
 
 #if DBG

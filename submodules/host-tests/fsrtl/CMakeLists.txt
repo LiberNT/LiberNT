@@ -17,3 +17,4 @@ target_link_options(fsrtl_expression PRIVATE -fsanitize=address,undefined)
 add_test(NAME fsrtl_expression COMMAND fsrtl_expression)
 set_tests_properties(fsrtl_expression PROPERTIES TIMEOUT 20)
 
+host_c_test(NAME fsrtl.filter_no_pool SOURCE t_filter_no_pool.c COMPONENT ntoskrnl)

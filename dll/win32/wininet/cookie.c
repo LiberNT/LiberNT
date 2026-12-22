@@ -23,7 +23,7 @@
 #include "ws2tcpip.h"
 
 #include <stdarg.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <ctype.h>
 #include <errno.h>
 #endif
@@ -101,7 +101,7 @@ static struct list domain_list = LIST_INIT(domain_list);
 
 static cookie_domain_t *get_cookie_domain(substr_t domain, BOOL create)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const WCHAR *ptr, *ptr_end, *subdomain_ptr;
 #else
     const WCHAR *ptr = domain.str + domain.len, *ptr_end, *subdomain_ptr;
@@ -109,7 +109,7 @@ static cookie_domain_t *get_cookie_domain(substr_t domain, BOOL create)
     cookie_domain_t *iter, *current_domain, *prev_domain = NULL;
     struct list *current_list = &domain_list;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!domain.len) {
         SetLastError(ERROR_INVALID_NAME);
         return NULL;
@@ -135,24 +135,24 @@ static cookie_domain_t *get_cookie_domain(substr_t domain, BOOL create)
                 return prev_domain;
 
             current_domain = malloc(sizeof(*current_domain));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if(!current_domain) {
                 SetLastError(ERROR_NOT_ENOUGH_MEMORY);
 #else
             if(!current_domain)
 #endif
                 return NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             }
 #endif
 
             current_domain->domain = strndupW(subdomain_ptr, domain.str + domain.len - subdomain_ptr);
             if(!current_domain->domain) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 DWORD error = GetLastError();
 #endif
                 free(current_domain);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 SetLastError(error);
 #endif
                 return NULL;
@@ -178,7 +178,7 @@ static cookie_domain_t *get_cookie_domain(substr_t domain, BOOL create)
 static WCHAR *create_cookie_url(substr_t domain, substr_t path, substr_t *ret_path)
 {
     WCHAR *p, *url;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD user_len;
     size_t len, i;
 #else
@@ -191,7 +191,7 @@ static WCHAR *create_cookie_url(substr_t domain, substr_t path, substr_t *ret_pa
     if(GetUserNameW(NULL, &user_len) || GetLastError() != ERROR_INSUFFICIENT_BUFFER)
         return NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     len = (size_t)-1 / sizeof(WCHAR) - ARRAY_SIZE(cookie_prefix) - 1;
     if(user_len > len || domain.len > len - user_len || path.len > len - user_len - domain.len) {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -202,14 +202,14 @@ static WCHAR *create_cookie_url(substr_t domain, substr_t path, substr_t *ret_pa
     /* user_len already accounts for terminating NULL */
     len = ARRAY_SIZE(cookie_prefix) + user_len + 1 /* @ */ + domain.len + path.len;
     url = malloc(len * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!url) {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
 #else
     if(!url)
 #endif
         return NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     }
 #endif
 
@@ -217,11 +217,11 @@ static WCHAR *create_cookie_url(substr_t domain, substr_t path, substr_t *ret_pa
     p = url + ARRAY_SIZE(cookie_prefix);
 
     if(!GetUserNameW(p, &user_len)) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         DWORD error = GetLastError();
 #endif
         free(url);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         SetLastError(error);
 #endif
         return NULL;
@@ -263,24 +263,24 @@ static cookie_container_t *get_cookie_container(substr_t domain, substr_t path, 
         return NULL;
 
     cookie_container = malloc(sizeof(*cookie_container));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!cookie_container) {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
 #else
     if(!cookie_container)
 #endif
         return NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     }
 #endif
 
     cookie_container->cookie_url = create_cookie_url(substrz(cookie_domain->domain), path, &cookie_container->path);
     if(!cookie_container->cookie_url) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         DWORD error = GetLastError();
 #endif
         free(cookie_container);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         SetLastError(error);
 #endif
         return NULL;
@@ -314,14 +314,14 @@ static cookie_t *alloc_cookie(substr_t name, substr_t data, FILETIME expiry, FIL
     cookie_t *new_cookie;
 
     new_cookie = calloc(1, sizeof(*new_cookie));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!new_cookie) {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
 #else
     if(!new_cookie)
 #endif
         return NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     }
 #endif
 
@@ -331,22 +331,22 @@ static cookie_t *alloc_cookie(substr_t name, substr_t data, FILETIME expiry, FIL
     list_init(&new_cookie->entry);
 
     if(name.str && !(new_cookie->name = strndupW(name.str, name.len))) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         DWORD error = GetLastError();
 #endif
         delete_cookie(new_cookie);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         SetLastError(error);
 #endif
         return NULL;
     }
 
     if(data.str && !(new_cookie->data = strndupW(data.str, data.len))) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         DWORD error = GetLastError();
 #endif
         delete_cookie(new_cookie);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         SetLastError(error);
 #endif
         return NULL;
@@ -392,7 +392,7 @@ static BOOL cookie_match_path(cookie_container_t *container, substr_t path)
     return path.len >= container->path.len && !wcsnicmp(container->path.str, path.str, container->path.len);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL read_cookie_dword(char **cursor, DWORD *value)
 {
     char *ptr = *cursor, *end;
@@ -418,7 +418,7 @@ static BOOL load_persistent_cookie(substr_t domain, substr_t path)
     HANDLE cookie;
     char *str = NULL, *pbeg, *pend;
     DWORD size, flags;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR *name = NULL, *data = NULL;
 #else
     WCHAR *name, *data;
@@ -437,7 +437,7 @@ static BOOL load_persistent_cookie(substr_t domain, substr_t path)
     if(!info)
         return FALSE;
     cookie = RetrieveUrlCacheEntryStreamW(cookie_container->cookie_url, info, &size, FALSE, 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!cookie) {
         DWORD error = GetLastError();
         free(info);
@@ -453,12 +453,12 @@ static BOOL load_persistent_cookie(substr_t domain, substr_t path)
 #endif
     size = info->dwSizeLow;
     free(info);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if(!cookie)
         return FALSE;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!(str = malloc((size_t)size + 1)) || !ReadUrlCacheEntryStream(cookie, 0, str, &size, 0)) {
 #else
     if(!(str = malloc(size + 1)) || !ReadUrlCacheEntryStream(cookie, 0, str, &size, 0)) {
@@ -477,7 +477,7 @@ static BOOL load_persistent_cookie(substr_t domain, substr_t path)
             break;
         *pend = 0;
         name = strdupAtoW(pbeg);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(!name)
             break;
 #endif
@@ -488,7 +488,7 @@ static BOOL load_persistent_cookie(substr_t domain, substr_t path)
             break;
         *pend = 0;
         data = strdupAtoW(pbeg);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(!data)
             break;
 #endif
@@ -496,7 +496,7 @@ static BOOL load_persistent_cookie(substr_t domain, substr_t path)
         pbeg = strchr(pend+1, '\n');
         if(!pbeg)
             break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(!read_cookie_dword(&pbeg, &flags)
                 || !read_cookie_dword(&pbeg, &expiry.dwLowDateTime)
                 || !read_cookie_dword(&pbeg, &expiry.dwHighDateTime)
@@ -516,7 +516,7 @@ static BOOL load_persistent_cookie(substr_t domain, substr_t path)
                 pbeg++;
         }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         if(!name || !data)
             break;
 
@@ -542,7 +542,7 @@ static BOOL load_persistent_cookie(substr_t domain, substr_t path)
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL write_cookie_data(HANDLE file, const char *data, size_t len)
 {
     while(len) {
@@ -580,13 +580,13 @@ static BOOL save_persistent_cookie(cookie_container_t *container)
     HANDLE cookie_handle;
     cookie_t *cookie_container = NULL, *cookie_iter;
     BOOL do_save = FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     char buf[64];
 #else
     char buf[64], *dyn_buf;
 #endif
     FILETIME time;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = ERROR_SUCCESS;
 #else
     DWORD bytes_written;
@@ -619,11 +619,11 @@ static BOOL save_persistent_cookie(cookie_container_t *container)
 
     cookie_handle = CreateFileW(cookie_file, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
     if(cookie_handle == INVALID_HANDLE_VALUE) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         error = GetLastError();
 #endif
         DeleteFileW(cookie_file);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         SetLastError(error);
 #endif
         return FALSE;
@@ -634,7 +634,7 @@ static BOOL save_persistent_cookie(cookie_container_t *container)
         if(cookie_container->flags & INTERNET_COOKIE_IS_SESSION)
             continue;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(!write_cookie_string(cookie_handle, cookie_container->name)
                 || !write_cookie_data(cookie_handle, "\n", 1)
                 || !write_cookie_string(cookie_handle, cookie_container->data)
@@ -656,7 +656,7 @@ static BOOL save_persistent_cookie(cookie_container_t *container)
             break;
         }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         dyn_buf = strdupWtoA(cookie_container->data);
         if(!dyn_buf || !WriteFile(cookie_handle, dyn_buf, strlen(dyn_buf), &bytes_written, NULL)) {
             free(dyn_buf);
@@ -694,7 +694,7 @@ static BOOL save_persistent_cookie(cookie_container_t *container)
         sprintf(buf, "\n%lu\n%lu\n%lu\n%lu\n%lu\n*\n", cookie_container->flags,
                 cookie_container->expiry.dwLowDateTime, cookie_container->expiry.dwHighDateTime,
                 cookie_container->create.dwLowDateTime, cookie_container->create.dwHighDateTime);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(!write_cookie_data(cookie_handle, buf, strlen(buf))) {
             error = GetLastError();
 #else
@@ -705,7 +705,7 @@ static BOOL save_persistent_cookie(cookie_container_t *container)
         }
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!CloseHandle(cookie_handle) && do_save) {
         error = GetLastError();
         do_save = FALSE;
@@ -716,14 +716,14 @@ static BOOL save_persistent_cookie(cookie_container_t *container)
     if(!do_save) {
         ERR("error saving cookie file\n");
         DeleteFileW(cookie_file);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         SetLastError(error);
 #endif
         return FALSE;
     }
 
     memset(&time, 0, sizeof(time));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!CommitUrlCacheEntryW(container->cookie_url, cookie_file, time, time, 0, NULL, 0, L"txt", 0)) {
         error = GetLastError();
         DeleteFileW(cookie_file);
@@ -770,7 +770,7 @@ static DWORD get_cookie(substr_t host, substr_t path, DWORD flags, cookie_set_t 
     cookie_container_t *container;
     FILETIME tm;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!host.len) return ERROR_NO_MORE_ITEMS;
     if(!path.len) path = substr(L"/", 1);
 
@@ -810,7 +810,7 @@ static DWORD get_cookie(substr_t host, substr_t path, DWORD flags, cookie_set_t 
 
             LIST_FOR_EACH_SAFE(cursor, cursor2, &container->cookie_list) {
                 cookie_t *cookie_iter = LIST_ENTRY(cursor, cookie_t, entry);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 size_t name_len, data_len, remaining;
 #endif
 
@@ -825,7 +825,7 @@ static DWORD get_cookie(substr_t host, substr_t path, DWORD flags, cookie_set_t 
                 if((cookie_iter->flags & INTERNET_COOKIE_HTTPONLY) && !(flags & INTERNET_COOKIE_HTTPONLY))
                     continue;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 name_len = wcslen(cookie_iter->name);
                 data_len = wcslen(cookie_iter->data);
                 remaining = MAXDWORD / sizeof(WCHAR) - 1 - res->string_len;
@@ -841,14 +841,14 @@ static DWORD get_cookie(substr_t host, substr_t path, DWORD flags, cookie_set_t 
                 if(!res->size) {
                     res->cookies = malloc(4 * sizeof(*res->cookies));
                     if(!res->cookies)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                         goto failed;
 #else
                         continue;
 #endif
                     res->size = 4;
                 }else if(res->cnt == res->size) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     cookie_t **new_cookies;
 
                     if(res->size > UINT_MAX / 2 || (size_t)res->size > (size_t)-1 / (2 * sizeof(*res->cookies)))
@@ -858,7 +858,7 @@ static DWORD get_cookie(substr_t host, substr_t path, DWORD flags, cookie_set_t 
                     cookie_t **new_cookies = realloc(res->cookies, res->size * 2 * sizeof(*res->cookies));
 #endif
                     if(!new_cookies)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                         goto failed;
 #else
                         continue;
@@ -882,7 +882,7 @@ static DWORD get_cookie(substr_t host, substr_t path, DWORD flags, cookie_set_t 
     }
 
     return ERROR_SUCCESS;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 failed:
     free(res->cookies);
@@ -925,7 +925,7 @@ DWORD get_cookie_header(const WCHAR *host, const WCHAR *path, WCHAR **ret)
 
     static const WCHAR cookieW[] = {'C','o','o','k','i','e',':',' '};
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *ret = NULL;
 #endif
     EnterCriticalSection(&cookie_cs);
@@ -939,7 +939,7 @@ DWORD get_cookie_header(const WCHAR *host, const WCHAR *path, WCHAR **ret)
     if(cookie_set.cnt) {
         WCHAR *header, *ptr;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(cookie_set.string_len > INT_MAX - ARRAY_SIZE(cookieW) - 3) {
             free(cookie_set.cookies);
             LeaveCriticalSection(&cookie_cs);
@@ -953,7 +953,7 @@ DWORD get_cookie_header(const WCHAR *host, const WCHAR *path, WCHAR **ret)
             ptr += ARRAY_SIZE(cookieW);
 
             cookie_set_to_string(&cookie_set, ptr);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
             free(cookie_set.cookies);
 #endif
             ptr += cookie_set.string_len;
@@ -970,7 +970,7 @@ DWORD get_cookie_header(const WCHAR *host, const WCHAR *path, WCHAR **ret)
         *ret = NULL;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     free(cookie_set.cookies);
 #endif
     LeaveCriticalSection(&cookie_cs);
@@ -1030,7 +1030,7 @@ BOOL WINAPI InternetGetCookieExW(LPCWSTR lpszUrl, LPCWSTR lpszCookieName,
     if (flags & ~INTERNET_COOKIE_HTTPONLY)
         FIXME("flags 0x%08lx not supported\n", flags);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!lpszUrl || !lpdwSize)
 #else
     if (!lpszUrl)
@@ -1042,7 +1042,7 @@ BOOL WINAPI InternetGetCookieExW(LPCWSTR lpszUrl, LPCWSTR lpszCookieName,
 
     ret = cookie_parse_url(lpszUrl, &host, &path);
     if (!ret) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (GetLastError() != ERROR_INTERNET_UNRECOGNIZED_SCHEME)
 #endif
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -1107,7 +1107,7 @@ BOOL WINAPI InternetGetCookieW(const WCHAR *url, const WCHAR *name, WCHAR *data,
 BOOL WINAPI InternetGetCookieExA(LPCSTR lpszUrl, LPCSTR lpszCookieName,
         LPSTR lpCookieData, LPDWORD lpdwSize, DWORD flags, void *reserved)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR *url = NULL, *name = NULL;
     DWORD len = 0, size = 0, error;
     BOOL r = FALSE;
@@ -1120,7 +1120,7 @@ BOOL WINAPI InternetGetCookieExA(LPCSTR lpszUrl, LPCSTR lpszCookieName,
     TRACE("(%s %s %p %p(%lu) %lx %p)\n", debugstr_a(lpszUrl), debugstr_a(lpszCookieName),
           lpCookieData, lpdwSize, lpdwSize ? *lpdwSize : 0, flags, reserved);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!lpszUrl || !lpdwSize)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -1138,28 +1138,28 @@ BOOL WINAPI InternetGetCookieExA(LPCSTR lpszUrl, LPCSTR lpszCookieName,
     {
         WCHAR *szCookieData;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         szCookieData = malloc(len);
 #else
         szCookieData = malloc(len * sizeof(WCHAR));
 #endif
         if( !szCookieData )
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             SetLastError(ERROR_OUTOFMEMORY);
 #endif
             r = FALSE;
         }
         else
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             len /= sizeof(WCHAR);
 #endif
             r = InternetGetCookieExW( url, name, szCookieData, &len, flags, reserved );
 
             if(r) {
                 size = WideCharToMultiByte( CP_ACP, 0, szCookieData, len, NULL, 0, NULL, NULL);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!size)
                     r = FALSE;
                 else if(lpCookieData) {
@@ -1167,7 +1167,7 @@ BOOL WINAPI InternetGetCookieExA(LPCSTR lpszUrl, LPCSTR lpszCookieName,
                 if(lpCookieData) {
 #endif
                     if(*lpdwSize >= size) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                         r = WideCharToMultiByte(CP_ACP, 0, szCookieData, len, lpCookieData, size, NULL, NULL) != 0;
 #else
                         WideCharToMultiByte( CP_ACP, 0, szCookieData, len, lpCookieData, *lpdwSize, NULL, NULL);
@@ -1179,23 +1179,23 @@ BOOL WINAPI InternetGetCookieExA(LPCSTR lpszUrl, LPCSTR lpszCookieName,
                 }
             }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             error = GetLastError();
 #endif
             free( szCookieData );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!r) SetLastError(error);
 #endif
         }
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 done:
     error = GetLastError();
 #endif
     *lpdwSize = size;
     free(name);
     free(url);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!r) SetLastError(error);
 #endif
     return r;
@@ -1213,7 +1213,7 @@ BOOL WINAPI InternetGetCookieA(const char *url, const char *name, char *data, DW
     return InternetGetCookieExA(url, name, data, size, 0, NULL);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "public_suffix_list.h"
 
 static int compare_public_suffix(const void *key, const void *entry)
@@ -1274,7 +1274,7 @@ static BOOL is_domain_legal_for_cookie(substr_t domain, substr_t full_domain)
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (is_public_suffix(domain)) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -1314,7 +1314,7 @@ DWORD set_cookie(substr_t domain, substr_t path, substr_t name, substr_t data, D
     const WCHAR *end_ptr;
     FILETIME expiry, create;
     BOOL expired = FALSE, update_persistent = FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD cookie_flags = 0, len, error;
 #else
     DWORD cookie_flags = 0, len;
@@ -1373,20 +1373,20 @@ DWORD set_cookie(substr_t domain, substr_t path, substr_t name, substr_t data, D
             TRACE("Parsing new path %s\n", debugstr_wn(path.str, path.len));
         }else if(data.len >= (len = ARRAY_SIZE(szExpires)) && !wcsnicmp(data.str, szExpires, len)) {
             SYSTEMTIME st;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             FILETIME new_expiry;
 #endif
             WCHAR buf[128];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             size_t expiry_len;
 #endif
 
             substr_skip(&data, len);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             expiry_len = end_ptr - data.str;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if(expiry_len && expiry_len < ARRAY_SIZE(buf)) {
                 memcpy(buf, data.str, expiry_len*sizeof(WCHAR));
                 buf[expiry_len] = 0;
@@ -1396,7 +1396,7 @@ DWORD set_cookie(substr_t domain, substr_t path, substr_t name, substr_t data, D
                 buf[data.len] = 0;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (InternetTimeToSystemTimeW(buf, &st, 0) && SystemTimeToFileTime(&st, &new_expiry)) {
                     expiry = new_expiry;
 #else
@@ -1443,11 +1443,11 @@ DWORD set_cookie(substr_t domain, substr_t path, substr_t name, substr_t data, D
 
     container = get_cookie_container(domain, path, !expired);
     if(!container) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         error = GetLastError();
 #endif
         LeaveCriticalSection(&cookie_cs);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(expired) return COOKIE_STATE_ACCEPT;
         SetLastError(error);
         return COOKIE_STATE_UNKNOWN;
@@ -1471,7 +1471,7 @@ DWORD set_cookie(substr_t domain, substr_t path, substr_t name, substr_t data, D
 
         if (!(thisCookie->flags & INTERNET_COOKIE_IS_SESSION))
             update_persistent = TRUE;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         delete_cookie(thisCookie);
 #endif
     }
@@ -1485,21 +1485,21 @@ DWORD set_cookie(substr_t domain, substr_t path, substr_t name, substr_t data, D
 
         new_cookie = alloc_cookie(name, value, expiry, create, cookie_flags);
         if(!new_cookie) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             error = GetLastError();
 #endif
             LeaveCriticalSection(&cookie_cs);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             SetLastError(error);
 #endif
             return COOKIE_STATE_UNKNOWN;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(thisCookie) delete_cookie(thisCookie);
 #endif
         add_cookie(container, new_cookie);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     }else if(thisCookie) delete_cookie(thisCookie);
 #else
     }
@@ -1510,11 +1510,11 @@ DWORD set_cookie(substr_t domain, substr_t path, substr_t name, substr_t data, D
         LeaveCriticalSection(&cookie_cs);
         return COOKIE_STATE_ACCEPT;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     error = GetLastError();
 #endif
     LeaveCriticalSection(&cookie_cs);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SetLastError(error);
 #endif
     return COOKIE_STATE_UNKNOWN;
@@ -1530,7 +1530,7 @@ DWORD WINAPI InternetSetCookieExW(LPCWSTR lpszUrl, LPCWSTR lpszCookieName,
 {
     substr_t host, path, name, data;
     BOOL ret;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD state;
 #endif
 
@@ -1565,7 +1565,7 @@ DWORD WINAPI InternetSetCookieExW(LPCWSTR lpszUrl, LPCWSTR lpszCookieName,
         data = substrz(lpCookieData);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     state = set_cookie(host, path, name, data, flags);
     if(state == COOKIE_STATE_UNKNOWN && GetLastError() == ERROR_OUTOFMEMORY)
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -1600,7 +1600,7 @@ BOOL WINAPI InternetSetCookieW(const WCHAR *url, const WCHAR *name, const WCHAR 
 BOOL WINAPI InternetSetCookieA(LPCSTR lpszUrl, LPCSTR lpszCookieName,
     LPCSTR lpCookieData)
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     LPWSTR data, url, name;
     BOOL r;
 
@@ -1608,7 +1608,7 @@ BOOL WINAPI InternetSetCookieA(LPCSTR lpszUrl, LPCSTR lpszCookieName,
     TRACE("(%s,%s,%s)\n", debugstr_a(lpszUrl),
         debugstr_a(lpszCookieName), debugstr_a(lpCookieData));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return InternetSetCookieExA(lpszUrl, lpszCookieName, lpCookieData, 0, 0) == COOKIE_STATE_ACCEPT;
 #else
     url = strdupAtoW(lpszUrl);
@@ -1632,7 +1632,7 @@ BOOL WINAPI InternetSetCookieA(LPCSTR lpszUrl, LPCSTR lpszCookieName,
 DWORD WINAPI InternetSetCookieExA( LPCSTR lpszURL, LPCSTR lpszCookieName, LPCSTR lpszCookieData,
                                    DWORD dwFlags, DWORD_PTR dwReserved)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR *data = NULL, *url = NULL, *name = NULL;
     DWORD r = COOKIE_STATE_UNKNOWN, error;
 #else
@@ -1643,7 +1643,7 @@ DWORD WINAPI InternetSetCookieExA( LPCSTR lpszURL, LPCSTR lpszCookieName, LPCSTR
     TRACE("(%s, %s, %s, %lx, %Ix)\n", debugstr_a(lpszURL), debugstr_a(lpszCookieName),
           debugstr_a(lpszCookieData), dwFlags, dwReserved);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (lpszURL && !(url = strdupAtoW(lpszURL))) goto done;
     if (lpszCookieName && !(name = strdupAtoW(lpszCookieName))) goto done;
     if (lpszCookieData && !(data = strdupAtoW(lpszCookieData))) goto done;
@@ -1655,14 +1655,14 @@ DWORD WINAPI InternetSetCookieExA( LPCSTR lpszURL, LPCSTR lpszCookieName, LPCSTR
 
     r = InternetSetCookieExW(url, name, data, dwFlags, dwReserved);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 done:
     error = GetLastError();
 #endif
     free(data);
     free(name);
     free(url);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (r == COOKIE_STATE_UNKNOWN)
         SetLastError(error == ERROR_OUTOFMEMORY ? ERROR_NOT_ENOUGH_MEMORY : error);
 #endif

@@ -500,7 +500,7 @@ static HRESULT UXTHEME_DrawImageBackground(HDC hdc, HBITMAP bmpSrc, RECT *prcSrc
         dstSize.y = abs(dstSize.y);
 
         /* Resize source image if destination smaller than margins */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         /* Revert Wine Commit 2b650fa as it breaks themed Explorer Toolbar Separators
            FIXME: Revisit this when the bug is fixed. CORE-9636 and Wine Bug #38538 */
         if (sm.cyTopHeight + sm.cyBottomHeight > dstSize.y || sm.cxLeftWidth + sm.cxRightWidth > dstSize.x) {
@@ -529,7 +529,7 @@ static HRESULT UXTHEME_DrawImageBackground(HDC hdc, HBITMAP bmpSrc, RECT *prcSrc
             rcSrc.right = srcSize.x;
             rcSrc.bottom = srcSize.y;
         }
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 
         hdcDst = hdc;
         OffsetViewportOrgEx(hdcDst, rcDst.left, rcDst.top, &org);

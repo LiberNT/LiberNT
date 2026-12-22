@@ -76,7 +76,9 @@ NTSTATUS GetHDACapabilities(PFDO_CONTEXT fdoCtx) {
 	SklHdAudBusPrint(DEBUG_LEVEL_INFO, DBG_INIT,
 		"chipset global capabilities = 0x%x\n", gcap);
 
+	UINT16 nsdo = (gcap >> 1) & 0x3;
 	fdoCtx->is64BitOK = !!(gcap & 0x1);
+	fdoCtx->isStripingSupported = nsdo == 0x1 || nsdo == 0x2;
 	SklHdAudBusPrint(DEBUG_LEVEL_INFO, DBG_INIT,
 		"64 bit OK? %d\n", fdoCtx->is64BitOK);
 
@@ -290,7 +292,7 @@ NTSTATUS RunSingleHDACmd(PFDO_CONTEXT fdoCtx, ULONG val, ULONG* res) {
 	HDAUDIO_CODEC_TRANSFER transfer = { 0 };
 	transfer.Output.Command = val;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	SklHdAudBusPrint(DEBUG_LEVEL_VERBOSE, DBG_IOCTL,
 		"%s: Called. Command: 0x%x\n", __func__, val);
 #else

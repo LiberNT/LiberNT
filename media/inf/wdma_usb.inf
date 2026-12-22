@@ -1,0 +1,84 @@
+; WDMA_USB.INF
+;
+; Sound and MIDI devices on the USB
+
+[Version]
+Signature   = "$Windows NT$"
+LayoutFile  = layout.inf
+Class       = MEDIA
+ClassGUID   = {4d36e96c-e325-11ce-bfc1-08002be10318}
+Provider    = %LiberNT%
+DriverVer   = 12/17/2026,10.0.26100.1
+PnPLockdown = 1
+
+[ControlFlags]
+ExcludeFromSelect = *
+
+[DestinationDirs]
+USBAudio.CopyFiles = 12
+
+[Manufacturer]
+%Generic% = Generic, NTx86, NTamd64, NTarm64, NTriscv64
+
+[Generic.NTx86]
+%USB\CLASS_01.DeviceDesc% = USBAudio, USB\CLASS_01
+
+[Generic.NTamd64]
+%USB\CLASS_01.DeviceDesc% = USBAudio, USB\CLASS_01
+
+[Generic.NTarm64]
+%USB\CLASS_01.DeviceDesc% = USBAudio, USB\CLASS_01
+
+[Generic.NTriscv64]
+%USB\CLASS_01.DeviceDesc% = USBAudio, USB\CLASS_01
+
+[USBAudio.NT]
+Include     = ks.inf, wdmaudio.inf
+Needs       = KS.Registration, WDMAUDIO.Registration
+CopyFiles   = USBAudio.CopyFiles
+AddProperty = USBAudio.AddProperty
+
+; Devices of the second class have a driver of their own
+ExcludeID = USB\Class_01&SubClass_00&Prot_20
+ExcludeID = USB\Class_01&SubClass_01&Prot_20
+ExcludeID = USB\Class_01&SubClass_02&Prot_20
+ExcludeID = USB\Class_01&SubClass_03&Prot_20
+
+[USBAudio.CopyFiles]
+usbaudio.sys
+
+[USBAudio.AddProperty]
+GenericDriverInstalled,,,,1
+
+[USBAudio.NT.Interfaces]
+AddInterface = %KSCATEGORY_AUDIO%, "GLOBAL", USBAudio.Interface
+AddInterface = %KSCATEGORY_RENDER%, "GLOBAL", USBAudio.Interface
+AddInterface = %KSCATEGORY_CAPTURE%, "GLOBAL", USBAudio.Interface
+
+[USBAudio.Interface]
+AddReg = USBAudio.Interface.AddReg
+
+[USBAudio.Interface.AddReg]
+HKR,, CLSID,, %Proxy.CLSID%
+HKR,, FriendlyName,, %USB\CLASS_01.DeviceDesc%
+
+[USBAudio.NT.Services]
+AddService = usbaudio, 0x00000002, USBAudio.Service
+
+[USBAudio.Service]
+DisplayName   = %USBAudio.SvcDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\usbaudio.sys
+
+[Strings]
+LiberNT = "LiberNT Project"
+Proxy.CLSID = "{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
+KSCATEGORY_AUDIO = "{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
+KSCATEGORY_RENDER = "{65E8773E-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_CAPTURE = "{65E8773D-8F56-11D0-A3B9-00A0C9223196}"
+
+Generic = "(Generic USB Audio)"
+USB\CLASS_01.DeviceDesc = "USB Audio Device"
+USBAudio.SvcDesc = "USB Audio Driver (WDM)"

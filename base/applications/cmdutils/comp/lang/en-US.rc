@@ -1,23 +1,51 @@
+/*
+ * PROJECT:     LiberNT Comp Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 STRINGTABLE
 BEGIN
-    IDS_HELP "Compares the contents of two files or sets of files.\n\n\
-COMP [/L] [/A] [data1] [data2]\n\n\
-  data1      Specifies location and name of first file to compare.\n\
-  data2      Specifies location and name of second file to compare.\n\
-  /A         Display differences in ASCII characters (default: hexadecimal).\n\
-  /L         Display line numbers for differences.\n"
-    IDS_INVALIDSWITCH "Invalid switch - /%c\n"
-    IDS_BADSYNTAX "Bad command line syntax\n"
-    IDS_FILEERROR "Cannot find/open file: %s\n"
-    IDS_COMPARING "Comparing %s and %s...\n"
-    IDS_FILESIZEERROR "Cannot determine size of file: %s\n"
-    IDS_SIZEDIFFERS "Files are different sizes.\n"
-    IDS_READERROR "Files read error.\n"
-    IDS_MISMATCHLINE "Compare error at LINE %d\n"
-    IDS_MISMATCHOFFSET "Compare error at OFFSET 0x%X\n"
-    IDS_ASCIIDIFF "file%d = %c\n"
-    IDS_HEXADECIMALDIFF "file%d = %X\n"
-    IDS_MATCH "Files compare OK\n"
+    IDS_HELP "Compare two files, or two sets of files, byte by byte.\r\n\
+\r\n\
+COMP [data1] [data2] [/D] [/A] [/L] [/N=number] [/C] [/OFF[LINE]] [/M]\r\n\
+\r\n\
+  data1      The first file, or a folder or wildcard name for a set of files.\r\n\
+  data2      The second file, or the folder or wildcard name each first file maps to.\r\n\
+  /D         Show the differing bytes as decimal numbers.\r\n\
+  /A         Show the differing bytes as characters.\r\n\
+  /L         Show line numbers instead of byte offsets.\r\n\
+  /N=number  Compare only that number of lines at the start of each file.\r\n\
+  /C         Treat upper and lower case ASCII letters as equal.\r\n\
+  /OFF[LINE] Compare files marked offline instead of skipping them.\r\n\
+  /M         Do not ask whether to compare more files.\r\n\
+\r\n\
+Names left out are asked for.\r\n"
+    IDS_COMPARE_OK "Files compare OK\r\n\r\n"
+    IDS_CANT_OPEN "Can't find/open file: %ls\r\n\r\n"
+    IDS_CANT_READ "Can't read file: %ls\r\n\r\n"
+    IDS_SYNTAX "Bad command line syntax\r\n\r\n"
+    IDS_BAD_NUMBER "Bad numeric argument:\r\n%ls\r\n\r\n"
+    IDS_COMPARE_ERROR "Compare error at %ls %ls\r\nfile1 = %ls\r\nfile2 = %ls\r\n"
+    IDS_FIRST_PROMPT "Name of first file to compare: "
+    IDS_SECOND_PROMPT "Name of second file to compare: "
+    IDS_OPTION_PROMPT "Option: "
+    IDS_COMPARING "Comparing %ls and %ls...\r\n"
+    IDS_DIFFERENT_SIZES "Files are different sizes.\r\n\r\n"
+    IDS_LINE_FORMAT "Format for /n switch is /n=XXXX\r\n"
+    IDS_MORE_PROMPT "Compare more files (Y/N) ? "
+    IDS_CANT_EXPAND "%ls      %ls\r\nCould not expand second file name so as to match first\r\n\r\n"
+    IDS_TOO_MANY "10 mismatches - ending compare\r\n\r\n"
+    IDS_UNEXPECTED_END "Unexpected end of file\r\n\r\n"
+    IDS_INVALID_SWITCH "Invalid switch - %ls\r\n\r\n"
+    IDS_FILE1_SHORT "\r\nFile1 only has %ls lines\r\n\r\n"
+    IDS_FILE2_SHORT "\r\nFile2 only has %ls lines\r\n\r\n"
+    IDS_OFFSET "OFFSET"
+    IDS_LINE "LINE"
+    IDS_OFFLINE_SKIPPED "Files with offline attribute were skipped.\r\nUse /OFFLINE for not skipping such files.\r\n"
+    IDS_ANSWER_YES "Y"
+    IDS_ANSWER_NO "N"
 END

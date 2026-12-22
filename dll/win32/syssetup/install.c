@@ -1593,7 +1593,7 @@ error:
     if (!pSetupEnablePrivilege(SE_SHUTDOWN_NAME, TRUE))
         DPRINT1("pSetupEnablePrivilege(SE_SHUTDOWN_NAME) failed (Error %lu)\n", GetLastError());
     ExitWindowsEx(EWX_REBOOT, 0);
-    return 0;
+    return ERROR_INSTALL_FAILURE;
 }
 
 

@@ -3483,7 +3483,7 @@ todo_wine {
             hr = IMFTopologyNode_GetInputPrefType(sink_node2, 0, &media_type);
             todo_wine
             ok(hr == S_OK, "Failed to get sink pref type, hr %#lx.\n", hr);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (hr == S_OK)
             {
                 IMFMediaType *up_type = NULL;
